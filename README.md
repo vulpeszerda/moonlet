@@ -78,6 +78,9 @@ scripts/release-android.sh 0.1.2 "변경 내용"        # versionCode +1 → 릴
 ## 실행
 
 ### 서버
+운영은 launchd가 상시 실행한다. 코드 반영 후 재시작:
+`launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server`
+
 ```bash
 cd server
 cp .env.example .env     # 값 채우기 (이미 만들어져 있으면 생략)
@@ -97,9 +100,10 @@ cd apps/ios && xcodegen generate && open Moonlet.xcodeproj   # iOS (Xcode 필요
 
 ## 남은 일
 
-- [ ] 운영 전환: `MOONLET_DEV_AUTH=false` 후 Cloudflare Tunnel에 `moonlet.stella-forge.com → localhost:8790` 추가
+- [x] 운영 전환: `MOONLET_DEV_AUTH=false`, Cloudflare Tunnel `moonlet.stella-forge.com → localhost:8790`
 - [ ] iOS: Xcode 설치 후 빌드 확인, APNs 키를 Firebase에 등록해 FCM 연결 (Apple Developer 계정 필요)
 - [ ] Android 릴리스 서명 키 SHA-1을 Android OAuth 클라이언트에 추가
 - [ ] 웹 푸시(FCM Web + 서비스 워커) — 지금은 탭이 열려 있을 때만 수신
-- [ ] 서버 상시 실행(launchd), DB 마이그레이션(Alembic)
+- [x] 서버 상시 실행: launchd `com.stellaforge.moonlet.server` (`ops/` 참고, 로그 `~/Library/Logs/moonlet-server.log`)
+- [ ] DB 마이그레이션(Alembic)
 - [ ] 더미 메뉴를 실제 기능으로 교체
