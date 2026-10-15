@@ -1,0 +1,60 @@
+from collections.abc import Callable, Iterator
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
+
+from .config import Settings
+from .models import User, UserStatus
+from .security import GoogleVerifier, InvalidToken, read_session_token
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def get_settings_dep(request: Request) -> Settings:
+    return request.app.state.settings
+
+
+def get_session(request: Request) -> Iterator[Session]:
+    yield from request.app.state.db.session()
+
+
+def get_google_verifier(request: Request) -> GoogleVerifier:
+    return request.app.state.google_verifier
+
+
+SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
+SessionDep = Annotated[Session, Depends(get_session)]
+
+
+def get_current_user(
+    session: SessionDep,
+    settings: SettingsDep,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> User:
+    if credentials is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "로그인이 필요합니다")
+    try:
+        user_id = read_session_token(credentials.credentials, settings.jwt_secret)
+    except InvalidToken:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "세션이 만료되었거나 올바르지 않습니다")
+    user = session.get(User, user_id)
+    # 비활성화된 계정은 토큰이 남아 있어도 즉시 차단된다.
+    if user is None or user.status == UserStatus.DISABLED:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "사용할 수 없는 계정입니다")
+    return user
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def require_permission(*keys: str) -> Callable[[User], User]:
+    """나열한 권한 중 하나라도 있으면 통과한다."""
+
+    def checker(user: CurrentUser) -> User:
+        if user.role.permission_keys.isdisjoint(keys):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "권한이 없습니다")
+        return user
+
+    return checker

@@ -1,0 +1,25 @@
+[project]
+name = "moonlet-server"
+version = "0.1.0"
+description = "Moonlet family app API server"
+requires-python = ">=3.12"
+dependencies = [
+    "email-validator>=2.3.0",
+    "fastapi>=0.143.1",
+    "google-auth>=2.62.0",
+    "pydantic-settings>=2.16.0",
+    "pyjwt>=2.15.1",
+    "requests>=2.34.2",
+    "sqlalchemy>=2.1.4",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.1.1",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

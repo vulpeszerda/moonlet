@@ -1,0 +1,37 @@
+# XcodeGen 프로젝트 정의. `xcodegen generate`로 Moonlet.xcodeproj를 만든다(생성물은 커밋하지 않음).
+name: Moonlet
+options:
+  bundleIdPrefix: com.stellaforge
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Moonlet:
+    type: application
+    platform: iOS
+    sources: [Moonlet]
+    info:
+      path: Moonlet/Info.plist
+      properties:
+        CFBundleDisplayName: Moonlet
+        UILaunchScreen: {}
+        # 앱이 바라볼 API 서버. 시뮬레이터는 맥의 localhost를 그대로 쓴다.
+        MoonletApiBaseUrl: $(MOONLET_API_BASE_URL)
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.stellaforge.moonlet
+        MOONLET_API_BASE_URL: http://localhost:8790
+        FRAMEWORK_SEARCH_PATHS: $(SRCROOT)/../../shared/ui/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
+        OTHER_LDFLAGS: [-framework, MoonletKit]
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    preBuildScripts:
+      - name: Build MoonletKit (Kotlin)
+        basedOnDependencyAnalysis: false
+        script: |
+          cd "$SRCROOT/../.."
+          ./gradlew :shared:ui:embedAndSignAppleFrameworkForXcode

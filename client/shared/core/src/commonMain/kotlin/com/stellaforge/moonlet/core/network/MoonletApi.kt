@@ -1,0 +1,129 @@
+package com.stellaforge.moonlet.core.network
+
+import com.stellaforge.moonlet.core.model.DevLoginRequest
+import com.stellaforge.moonlet.core.model.FeatureContent
+import com.stellaforge.moonlet.core.model.GoogleLoginRequest
+import com.stellaforge.moonlet.core.model.InviteRequest
+import com.stellaforge.moonlet.core.model.LoginResponse
+import com.stellaforge.moonlet.core.model.Me
+import com.stellaforge.moonlet.core.model.Member
+import com.stellaforge.moonlet.core.model.MemberUpdateRequest
+import com.stellaforge.moonlet.core.model.Permission
+import com.stellaforge.moonlet.core.model.Role
+import com.stellaforge.moonlet.core.model.RoleCreateRequest
+import com.stellaforge.moonlet.core.model.RoleUpdateRequest
+import com.stellaforge.moonlet.core.model.ServerConfig
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+
+internal val MoonletJson = Json {
+    ignoreUnknownKeys = true
+    explicitNulls = false
+}
+
+/** 서버가 4xx/5xx로 응답했거나 연결에 실패한 경우. [message]는 서버의 detail을 그대로 쓴다. */
+class ApiException(val status: Int, override val message: String) : Exception(message) {
+    val isUnauthorized: Boolean get() = status == 401
+}
+
+/** Moonlet 서버 REST API. 인증 토큰은 [tokenProvider]에서 매 요청마다 읽는다. */
+class MoonletApi(
+    baseUrl: String,
+    private val tokenProvider: () -> String?,
+    httpClient: HttpClient = HttpClient(),
+) {
+    /** 토큰을 보낸 요청이 401을 받으면 호출된다(세션 만료·계정 비활성화). */
+    var onUnauthorized: () -> Unit = {}
+
+    private val client = httpClient.config {
+        expectSuccess = false
+        install(ContentNegotiation) { json(MoonletJson) }
+        defaultRequest {
+            url(baseUrl.trimEnd('/') + "/")
+            contentType(ContentType.Application.Json)
+        }
+    }
+
+    // ---- 인증 ----
+    suspend fun serverConfig(): ServerConfig = call(HttpMethod.Get, "api/config", auth = false)
+
+    internal suspend fun loginWithGoogle(idToken: String): LoginResponse =
+        call(HttpMethod.Post, "api/auth/google", auth = false) { setBody(GoogleLoginRequest(idToken)) }
+
+    internal suspend fun loginDev(email: String): LoginResponse =
+        call(HttpMethod.Post, "api/auth/dev", auth = false) { setBody(DevLoginRequest(email)) }
+
+    suspend fun me(): Me = call(HttpMethod.Get, "api/me")
+
+    // ---- 기능 ----
+    suspend fun feature(key: String): FeatureContent = call(HttpMethod.Get, "api/features/$key")
+
+    // ---- 관리자: 구성원 ----
+    suspend fun members(): List<Member> = call(HttpMethod.Get, "api/admin/members")
+
+    suspend fun invite(email: String, roleKey: String): Member =
+        call(HttpMethod.Post, "api/admin/members") { setBody(InviteRequest(email, roleKey)) }
+
+    internal suspend fun updateMember(id: Int, request: MemberUpdateRequest): Member =
+        call(HttpMethod.Patch, "api/admin/members/$id") { setBody(request) }
+
+    suspend fun removeMember(id: Int): Unit = call(HttpMethod.Delete, "api/admin/members/$id")
+
+    // ---- 관리자: 역할 ----
+    suspend fun permissions(): List<Permission> = call(HttpMethod.Get, "api/admin/permissions")
+
+    suspend fun roles(): List<Role> = call(HttpMethod.Get, "api/admin/roles")
+
+    internal suspend fun createRole(request: RoleCreateRequest): Role =
+        call(HttpMethod.Post, "api/admin/roles") { setBody(request) }
+
+    internal suspend fun updateRole(key: String, request: RoleUpdateRequest): Role =
+        call(HttpMethod.Patch, "api/admin/roles/$key") { setBody(request) }
+
+    suspend fun deleteRole(key: String): Unit = call(HttpMethod.Delete, "api/admin/roles/$key")
+
+    private suspend inline fun <reified T> call(
+        method: HttpMethod,
+        path: String,
+        auth: Boolean = true,
+        crossinline block: HttpRequestBuilder.() -> Unit = {},
+    ): T {
+        val token = if (auth) tokenProvider() else null
+        val response = try {
+            client.request(path) {
+                this.method = method
+                token?.let { bearerAuth(it) }
+                block()
+            }
+        } catch (e: Exception) {
+            throw ApiException(0, "서버에 연결할 수 없습니다 (${e.message})")
+        }
+        if (!response.status.isSuccess()) {
+            if (response.status.value == 401 && token != null) onUnauthorized()
+            throw ApiException(response.status.value, response.errorDetail())
+        }
+        return if (T::class == Unit::class) Unit as T else response.body()
+    }
+
+    private suspend fun HttpResponse.errorDetail(): String {
+        val text = runCatching { bodyAsText() }.getOrDefault("")
+        val detail = runCatching { MoonletJson.parseToJsonElement(text).jsonObject["detail"] }.getOrNull()
+        return (detail as? JsonPrimitive)?.content ?: "요청 실패 (${status.value})"
+    }
+}

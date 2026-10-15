@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Moonlet" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/space</item>
+    </style>
+    <color name="space">#FF0A0E1F</color>
+</resources>
