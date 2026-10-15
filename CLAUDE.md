@@ -1,0 +1,112 @@
+# Moonlet — 작업 가이드
+
+집주인(teksu.lee@gmail.com)과 가족만 쓰는 개인 앱. Google 로그인 + 집주인 초대로만 들어오고, 역할(권한)에 따라 메뉴가 갈린다.
+우주 테마: 집 = 행성, 가족 = 주위를 도는 작은 달(moonlet). 사용자 대상 문구는 한국어.
+
+## 구조
+
+```
+server/                 Python 3.12 · FastAPI · SQLAlchemy 2 · SQLite (uv 관리)
+client/                 Kotlin Multiplatform Gradle 루트
+  shared/core/          모델 · Ktor API · 세션 · 실시간(웹소켓) · 메시지/중복제거 · 업데이트 상태  (UI 없음)
+  shared/ui/            Compose Multiplatform 화면 · 테마 · MoonletApp(core) 진입 컴포저블
+  apps/android|desktop|web   플랫폼 진입점(얇게). iOS는 apps/ios(XcodeGen project.yml, 프레임워크 MoonletKit)
+scripts/release-android.sh   Android 릴리스 빌드·게시·알림
+ops/                    launchd plist 사본
+.secrets/               (git 제외) OAuth secret, FCM 서비스 계정 키, 릴리스 서명 키
+dist/                   (git 제외) 수동 배포용 APK 사본
+```
+
+## 핵심 설계 (바꿀 때 지킬 것)
+
+- **플랫폼 경계는 `PlatformServices` 하나** (`shared/core/.../MoonletCore.kt`). 각 앱은 API 주소, `GoogleSignInProvider`,
+  `DedupStore`, `PushTokenSource`, `AppInstaller`, `SessionStore`만 채워 `MoonletCore`를 만들고 `MoonletApp(core)`를 띄운다.
+  공통 코드에 플랫폼 분기(`if android`)를 넣지 말고 이 인터페이스로 주입한다.
+- **`MoonletCore`는 프로세스당 하나**(Android는 `MoonletApplication`, iOS는 `sharedCore`). 생성 시 세션 복원을 스스로 시작하고,
+  로그인 상태를 따라 기기 등록 · 웹소켓 상시 연결 · 받은편지함 · 업데이트 확인을 관리한다. UI는 상태만 관찰.
+- **권한 = 메뉴**: 서버 `catalog.py`의 기능 키 하나가 메뉴 하나. 클라이언트는 `/api/me`의 메뉴만 그리고, 모르는 키는
+  범용 `FeatureScreen`으로 처리(서버에서 메뉴 추가해도 앱 배포 불필요). 서버는 API마다 권한을 다시 검사한다.
+  전용 화면이 필요하면 `Shell.kt`의 `Destination`에 키를 연결한다.
+- **역할**: `captain`(전체 권한, 수정 불가, 새 기능 키 자동 부여) · `crew` · `visitor` + 앱에서 만든 사용자 역할.
+  집주인(`MOONLET_OWNER_EMAIL`)은 항상 captain이고 강등·비활성화·삭제 불가. captain 부여는 captain만.
+- **초대**: 이메일 허용 목록. 목록에 없는 Google 계정은 로그인 거부. OAuth 동의 화면은 "운영" 게시 상태라 누구나
+  동의 화면까지는 오지만 서버가 막는다.
+
+## 통신 채널 (웹소켓 + FCM)
+
+- 서버 `Messenger.send`: 기기별로 웹소켓 연결 시 `/ws`로 보내고 `ws_ack_timeout_seconds`(3초) 안에 ack 없으면 FCM
+  data-only로 폴백. 연결도 토큰도 없으면 pending → 다음 웹소켓 연결 시 재전송(7일). 기록: `deliveries.channel/status`.
+- `/ws` 프로토콜: 첫 프레임 `{"type":"auth","token","device_id","platform"}` → `ready`. `ping/pong`, `msg`/`ack`.
+  토큰을 URL에 싣지 않는다(브라우저 WebSocket은 헤더 불가). 실패 시 close 4401.
+- 연결 상태는 서버 메모리(`ConnectionHub`)에 있으므로 **uvicorn 단일 워커 전제**.
+- 클라이언트 `RealtimeClient`: 로그인 동안 상시 연결, 지수 백오프(≤30s), 20s 핑/45s 무응답 재연결, 포그라운드 시 즉시 재연결.
+- 중복 제거: `MessageCenter`가 유일한 입구. `MessageDeduplicator`가 최근 512개 ID를 `RingBuffer`로 기억하고 디스크에
+  원자적 저장(Android `files/messaging/dedup.ring`, iOS·데스크톱 Application Support, 웹 localStorage).
+  FCM으로 받은 건 `POST /api/messages/ack`로 ack.
+- 메시지 `kind="app_update"`를 받으면 업데이트 확인을 트리거한다.
+
+## 인앱 업데이트 (Android)
+
+- `scripts/release-android.sh <versionName> "노트"` → versionCode+1, 전용 키 서명 릴리스 빌드, `release_cli`로 서버 게시
+  (`server/data/releases/android/<code>.apk` + `latest.json`), Captain 토큰으로 `/api/app/android/announce` 호출(전 기기 알림).
+  게시 성공 시 `client/apps/android/version.properties`가 올라가니 **커밋할 것**.
+- 앱: `UpdateManager`(core) → `PackageInstallerUpdater`(android): 다운로드(로그인 토큰) → SHA-256 검증 → PackageInstaller 세션.
+  `REQUEST_INSTALL_PACKAGES` + `UPDATE_PACKAGES_WITHOUT_USER_ACTION` 선언 필수(후자 빠지면 매번 확인 창).
+  Moonlet이 한 번 설치한 뒤로는 Android 확인 창 없이 설치되지만 Play Protect "검사 권장" 창은 새 APK마다 뜰 수 있다.
+- 첫 설치 통로: Firebase App Distribution(테스터 이메일 초대 → App Tester 앱). 휴대폰 Chrome은 이 도메인의 APK 다운로드를
+  막는 경우가 있었다.
+
+## 실행 · 검증 명령
+
+```bash
+# 서버
+cd server && uv run pytest                      # 25개 통과 상태 유지
+launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 코드 반영(운영은 launchd 상시 실행)
+tail -f ~/Library/Logs/moonlet-server.log
+
+# 클라이언트 (client/)  — 셸 JAVA_HOME이 깨져 있을 수 있으니 명시
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+./gradlew :shared:core:jvmTest                  # 링버퍼·중복제거·파일 저장 테스트
+./gradlew :apps:android:assembleDebug :apps:android:assembleRelease
+./gradlew :apps:desktop:run
+./gradlew :apps:web:wasmJsBrowserDevelopmentRun # http://localhost:8080 (CORS 허용 origin)
+./gradlew :shared:ui:compileKotlinIosSimulatorArm64   # Xcode 없이 가능한 iOS 확인은 여기까지
+```
+
+- 에뮬레이터: AVD `moonlet_pixel`(Play 포함 이미지). 운영 서버는 개발용 로그인이 꺼져 있으므로 에뮬레이터 테스트는
+  **별도 서버 인스턴스**로 한다: `MOONLET_DEV_AUTH=true MOONLET_DATABASE_URL=sqlite:////tmp/x/test.db
+  MOONLET_RELEASES_DIR=/tmp/x/releases uv run uvicorn moonlet_server.main:app --port 8791` +
+  APK는 `-Pmoonlet.apiBaseUrl.android=http://10.0.2.2:8791`(필요하면 `-Pmoonlet.versionCode=N`).
+  **운영 서버에서 `MOONLET_DEV_AUTH`를 켜지 말 것**(공개 주소라 이메일만으로 집주인 로그인 가능해짐).
+
+## 운영 환경
+
+- API: `https://moonlet.stella-forge.com` → Cloudflare Tunnel(로컬 config `~/.cloudflared/config.yaml`, 터널
+  `13035421-…`) → `127.0.0.1:8790`. 이 터널은 st/daehan/ssh/games와 공유하므로 재시작 시 함께 잠깐 끊긴다.
+- 서버 프로세스: launchd `com.stellaforge.moonlet.server`(KeepAlive). 설정: `server/.env`(git 제외, 예시는 `.env.example`).
+- Google Cloud/Firebase 프로젝트 `moonlet-909ac`. OAuth 클라이언트: Web(웹·Android 서버 검증 aud 겸용), Android(debug SHA-1
+  `D1:EC:…`, release SHA-1 `74:B8:…` 각각), iOS, Desktop. 서버 허용 aud = Web·iOS·Desktop 클라이언트 ID.
+- Android 서명: `.secrets/moonlet-release.jks`(SHA-256 `1B:34:0A:…:DD:7E`). Android Developer Console 계정 **Moonlet**
+  (개인·제한 배포, 기기 20대)에 이 키로 `com.stellaforge.moonlet` 등록. **배포 APK는 반드시 이 키로 서명**(다르면 업데이트 불가).
+  Play Console(vulpeszerda)은 조직 인증 미완료로 제한된 계정이라 쓰지 않는다.
+- Firebase Messaging 26: `getToken()/onNewToken` 대신 `register()`/`onRegistered()`, 매니페스트에
+  `firebase_messaging_installation_id_enabled=true` 필요.
+
+## 버전 (2026-10 기준, 최신 안정판으로 맞춰 둠)
+
+Kotlin 2.4.21 · Compose Multiplatform 1.12.1(material3 1.9.0) · AGP 9.4.1(빌트인 Kotlin, KMP 모듈은
+`com.android.kotlin.multiplatform.library`) · Gradle 9.8.1 · compileSdk 37 / targetSdk 36 / minSdk 26 · Ktor 3.6 ·
+Firebase BoM 35.0.1 · JDK 21(brew openjdk@21).
+
+## 컨벤션
+
+- 코드 주석·사용자 문구는 한국어, 식별자는 영어. 주석은 "왜"를 짧게.
+- 커밋 메시지 한국어, 기능 단위. 비밀값(`.secrets/`, `server/.env`, `client/local.properties`)은 절대 커밋하지 않는다 —
+  커밋 전 `git diff --cached | grep -E "GOCSPX|private_key|storePassword"`로 확인.
+- 아이콘은 라이브러리 없이 `MoonletIcons`(Material path)로 추가.
+
+## 남은 일
+
+- iOS: Xcode 설치 후 빌드 확인, APNs 키 등록 후 FCM 연결(Apple Developer 계정 필요).
+- 기기 인증: Developer Console Devices에서 기기별 초대 링크 → 기기에서 받은 코드 입력(한국은 2027 단속 전까지 선택).
+- 웹 푸시(FCM Web), 데스크톱 자동 업데이트, DB 마이그레이션(Alembic), 더미 메뉴(alpha/beta/gamma)를 실제 기능으로 교체.
