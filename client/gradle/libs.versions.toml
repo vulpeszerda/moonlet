@@ -15,6 +15,7 @@ kotlinx-io = "0.9.1"
 firebase-bom = "35.0.1"
 google-services = "4.5.0"
 androidx-lifecycle-process = "2.11.0"
+androidx-fragment = "1.9.1"
 
 android-compileSdk = "37"
 android-targetSdk = "36"
@@ -50,6 +51,7 @@ androidx-credentials-play-services = { module = "androidx.credentials:credential
 firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebase-bom" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "androidx-lifecycle-process" }
+androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "androidx-fragment" }
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
 
 [plugins]
