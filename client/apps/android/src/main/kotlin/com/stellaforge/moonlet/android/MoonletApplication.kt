@@ -12,6 +12,7 @@ import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.PlatformServices
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
+import com.stellaforge.moonlet.android.update.PackageInstallerUpdater
 import kotlinx.coroutines.launch
 import java.io.File
 import java.lang.ref.WeakReference
@@ -35,6 +36,7 @@ class MoonletApplication : Application() {
                 },
                 // FCM 토큰은 MoonletMessagingService.onRegistered로 비동기로 들어와 여기에 저장된다.
                 pushTokens = { pushTokenStore.token },
+                appInstaller = PackageInstallerUpdater(this),
             ),
         )
     }

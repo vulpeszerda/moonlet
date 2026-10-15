@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import com.stellaforge.moonlet.core.realtime.ConnectionState
 import com.stellaforge.moonlet.ui.messages.MessagesScreen
+import com.stellaforge.moonlet.ui.update.UpdateBanner
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -89,7 +90,10 @@ internal fun Shell(core: MoonletCore, me: Me) {
                     }
                 },
             ) {
-                Destination(core, me, selected)
+                Column {
+                    UpdateBanner(core.updates)
+                    Destination(core, me, selected)
+                }
             }
         } else {
             val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -123,7 +127,10 @@ internal fun Shell(core: MoonletCore, me: Me) {
                         )
                     },
                 ) { padding ->
-                    Column(Modifier.padding(padding)) { Destination(core, me, selected) }
+                    Column(Modifier.padding(padding)) {
+                        UpdateBanner(core.updates)
+                        Destination(core, me, selected)
+                    }
                 }
             }
         }

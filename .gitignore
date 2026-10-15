@@ -14,3 +14,4 @@ client/apps/ios/Moonlet.xcodeproj/
 client/apps/ios/Moonlet/Info.plist
 xcuserdata/
 .secrets/
+dist/

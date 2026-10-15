@@ -47,6 +47,25 @@ moonlet/
 - **플랫폼별 푸시**: Android = FCM(data-only, 앱이 꺼져 있어도 수신). iOS = APNs 키 등록 전까지 웹소켓만.
   데스크톱·웹 = 웹소켓만(켜져 있는 동안) + 재연결 시 pending 재전송.
 
+## 인앱 업데이트 (Android)
+
+```bash
+scripts/release-android.sh 0.1.2 "변경 내용"        # versionCode +1 → 릴리스 빌드(전용 키) → 서버 게시 → 전 기기 알림
+```
+
+- 서버: `server/data/releases/android/<code>.apk` + `latest.json`. `GET /api/app/android/latest`,
+  `GET /api/app/android/download/<code>`(로그인 필요), `POST /api/app/android/announce`(Captain, kind=app_update 메시지).
+- 앱: 로그인·포그라운드·`app_update` 메시지 수신 시 확인 → 배너 → 다운로드(SHA-256 검증) → PackageInstaller 세션.
+- 첫 업데이트 때 "이 출처 앱 설치 허용"을 한 번 켠다. Moonlet이 한 번 설치한 뒤로는 `UPDATE_PACKAGES_WITHOUT_USER_ACTION`
+  덕분에 Android 확인 창 없이 설치된다(에뮬레이터 Android 16에서 확인). 단 **Google Play Protect가 새 APK마다
+  "검사 권장" 창을 띄울 수 있다** — 앱이 제어할 수 없는 부분.
+- 배포 APK는 반드시 `.secrets/moonlet-release.jks`로 서명한다(개발자 인증 등록 키, 서명이 다르면 설치 거부).
+
+## Android 개발자 인증
+
+- Android Developer Console 계정 **Moonlet**(개인, 제한 배포: 무료·기기 20대), 패키지 `com.stellaforge.moonlet`을
+  전용 키 SHA-256 `1B:34:0A:…:DD:7E`로 등록. 기기는 콘솔 Devices에서 기기별 초대 링크 → 기기에서 받은 코드 입력으로 추가.
+
 ## Google 계정 설정 (완료)
 
 - Google Cloud / Firebase 프로젝트: `moonlet-909ac`

@@ -17,6 +17,8 @@ import com.stellaforge.moonlet.core.messaging.PushTokenSource
 import com.stellaforge.moonlet.core.network.MoonletApi
 import com.stellaforge.moonlet.core.realtime.RealtimeClient
 import com.stellaforge.moonlet.core.realtime.RealtimeCredentials
+import com.stellaforge.moonlet.core.update.AppInstaller
+import com.stellaforge.moonlet.core.update.UpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +37,8 @@ class PlatformServices(
     val dedupStore: DedupStore,
     val googleSignIn: GoogleSignInProvider? = null,
     val pushTokens: PushTokenSource? = null,
+    /** 인앱 업데이트 설치기. 지원하지 않는 플랫폼은 null. */
+    val appInstaller: AppInstaller? = null,
     val sessionStore: SessionStore = SettingsSessionStore(),
 )
 
@@ -62,6 +66,13 @@ class MoonletCore(private val platform: PlatformServices) {
         // 서버가 토큰을 거부하면 /api/me로 확인해 세션 만료 처리를 태운다.
         onAuthRejected = { scope.launch { session.refresh() } },
     )
+    val updates = UpdateManager(
+        api = api,
+        installer = platform.appInstaller,
+        apiBaseUrl = platform.apiBaseUrl,
+        tokenProvider = platform.sessionStore::readToken,
+        scope = scope,
+    )
 
     init {
         session.beforeSignOut = { messages.unregisterDevice() }
@@ -71,6 +82,10 @@ class MoonletCore(private val platform: PlatformServices) {
                 .distinctUntilChanged()
                 .collect { signedIn -> if (signedIn) onSignedIn() else onSignedOut() }
         }
+        // 서버가 새 버전을 알리면(kind=app_update) 바로 확인한다.
+        scope.launch {
+            messages.incoming.collect { if (it.kind == "app_update") updates.check() }
+        }
         scope.launch { session.restore() }
     }
 
@@ -79,6 +94,7 @@ class MoonletCore(private val platform: PlatformServices) {
         realtime.start(scope)
         scope.launch { runCatching { messages.registerDevice(platform.pushTokens?.currentToken()) } }
         scope.launch { runCatching { messages.refreshInbox() } }
+        scope.launch { updates.check() }
     }
 
     private fun onSignedOut() {
@@ -92,6 +108,9 @@ class MoonletCore(private val platform: PlatformServices) {
         scope.launch { runCatching { messages.registerDevice(token) } }
     }
 
-    /** 앱이 포그라운드로 돌아왔을 때. 끊겨 있던 웹소켓을 백오프 없이 바로 다시 붙인다. */
-    fun onForeground() = realtime.reconnectNow()
+    /** 앱이 포그라운드로 돌아왔을 때. 끊겨 있던 웹소켓을 바로 다시 붙이고 업데이트를 확인한다. */
+    fun onForeground() {
+        realtime.reconnectNow()
+        if (session.state.value is SessionState.SignedIn) scope.launch { updates.check() }
+    }
 }

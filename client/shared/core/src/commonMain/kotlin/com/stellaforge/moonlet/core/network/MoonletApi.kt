@@ -6,6 +6,7 @@ import com.stellaforge.moonlet.core.messaging.InboxMessage
 import com.stellaforge.moonlet.core.messaging.Recipient
 import com.stellaforge.moonlet.core.messaging.SendMessageRequest
 import com.stellaforge.moonlet.core.model.DevLoginRequest
+import com.stellaforge.moonlet.core.update.AppRelease
 import com.stellaforge.moonlet.core.model.FeatureContent
 import com.stellaforge.moonlet.core.model.GoogleLoginRequest
 import com.stellaforge.moonlet.core.model.InviteRequest
@@ -118,6 +119,9 @@ class MoonletApi(
 
     internal suspend fun ackMessages(request: AckRequest): Unit =
         call(HttpMethod.Post, "api/messages/ack") { setBody(request) }
+
+    // ---- 앱 업데이트 ----
+    suspend fun latestRelease(platform: String): AppRelease = call(HttpMethod.Get, "api/app/$platform/latest")
 
     private suspend inline fun <reified T> call(
         method: HttpMethod,

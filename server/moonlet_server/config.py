@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     ws_ack_timeout_seconds: float = 3.0
     # 이 시간(초) 동안 클라이언트에게서 아무 프레임도 없으면 끊긴 연결로 보고 정리한다.
     ws_idle_timeout_seconds: float = 60.0
+    # 인앱 업데이트용 앱 릴리스 보관 위치. 플랫폼별 하위 폴더에 APK와 latest.json을 둔다.
+    releases_dir: str = str(SERVER_ROOT / "data" / "releases")
 
     @property
     def google_client_id_list(self) -> list[str]:

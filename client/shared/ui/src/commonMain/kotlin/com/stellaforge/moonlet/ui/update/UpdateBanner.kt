@@ -1,0 +1,61 @@
+package com.stellaforge.moonlet.ui.update
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.update.UpdateManager
+import com.stellaforge.moonlet.core.update.UpdateState
+
+/** 새 버전이 있을 때 화면 위에 뜨는 업데이트 안내. 인앱 업데이트를 지원하는 플랫폼에서만 보인다. */
+@Composable
+internal fun UpdateBanner(updates: UpdateManager) {
+    val state by updates.state.collectAsState()
+    val (title, detail, action) = when (val s = state) {
+        UpdateState.None -> return
+        is UpdateState.Available -> Triple(
+            "새 버전 ${s.release.versionName}이 있어요",
+            s.release.notes.ifBlank { null },
+            "업데이트",
+        )
+        is UpdateState.Downloading -> Triple("${s.release.versionName} 받는 중", null, null)
+        is UpdateState.Installing -> Triple("설치를 시작했어요", "확인 창이 뜨면 '업데이트'를 눌러 주세요.", null)
+        is UpdateState.NeedsPermission -> Triple(
+            "설치 권한이 필요해요",
+            "열린 설정 화면에서 'Moonlet 앱 설치 허용'을 켠 뒤 다시 눌러 주세요.",
+            "다시 시도",
+        )
+        is UpdateState.Failed -> Triple("업데이트하지 못했어요", s.message, "다시 시도")
+    }
+
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+                action?.let { Button(onClick = updates::startUpdate) { Text(it) } }
+            }
+            (state as? UpdateState.Downloading)?.let {
+                LinearProgressIndicator(progress = { it.progress }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}

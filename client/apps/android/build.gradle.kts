@@ -14,8 +14,11 @@ android {
         applicationId = "com.stellaforge.moonlet"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        // version.properties가 기준이고, 테스트용으로 -Pmoonlet.versionCode / -Pmoonlet.versionName으로 덮어쓸 수 있다.
+        val versionProps = Properties().apply { file("version.properties").inputStream().use { load(it) } }
+        versionCode = providers.gradleProperty("moonlet.versionCode").orNull?.toInt()
+            ?: versionProps.getProperty("versionCode").toInt()
+        versionName = providers.gradleProperty("moonlet.versionName").orNull ?: versionProps.getProperty("versionName")
 
         fun prop(name: String) = providers.gradleProperty(name).getOrElse("")
         buildConfigField("String", "API_BASE_URL", "\"${prop("moonlet.apiBaseUrl.android")}\"")
