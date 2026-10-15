@@ -1,0 +1,92 @@
+package com.stellaforge.moonlet.core.messaging
+
+import com.russhwolf.settings.Settings
+import com.stellaforge.moonlet.core.network.MoonletApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+/** 플랫폼 푸시(FCM 등) 토큰 공급자. 푸시가 없는 플랫폼(웹·데스크톱)은 null로 둔다. */
+fun interface PushTokenSource {
+    suspend fun currentToken(): String?
+}
+
+/** 이 설치를 식별하는 기기 ID. 처음 실행할 때 만들어 저장해 두고 계속 쓴다. */
+class DeviceIdentity(val platform: ClientPlatform, settings: Settings = Settings()) {
+    @OptIn(ExperimentalUuidApi::class)
+    val deviceId: String = settings.getStringOrNull(KEY) ?: Uuid.random().toString().also { settings.putString(KEY, it) }
+
+    private companion object {
+        const val KEY = "moonlet.device_id"
+    }
+}
+
+/**
+ * 메시지 수신의 단일 입구. 웹소켓이든 FCM이든 여기로 들어오고, 링버퍼로 중복을 걸러
+ * 처음 보는 메시지만 [incoming]으로 내보낸다.
+ */
+class MessageCenter(
+    private val api: MoonletApi,
+    private val dedup: MessageDeduplicator,
+    private val device: DeviceIdentity,
+) {
+    private val _incoming = MutableSharedFlow<InboxMessage>(extraBufferCapacity = 64)
+
+    /** 새 메시지(중복 제외). 화면 알림·시스템 알림은 이걸 구독한다. */
+    val incoming: SharedFlow<InboxMessage> = _incoming.asSharedFlow()
+
+    private val _inbox = MutableStateFlow<List<InboxMessage>>(emptyList())
+    val inbox: StateFlow<List<InboxMessage>> = _inbox.asStateFlow()
+
+    /** @return 처음 받은 메시지면 true */
+    suspend fun receive(message: InboxMessage, channel: DeliveryChannel): Boolean {
+        val isNew = dedup.markIfNew(message.id)
+        if (isNew) {
+            _inbox.update { current -> (listOf(message) + current.filterNot { it.id == message.id }).take(INBOX_LIMIT) }
+            _incoming.emit(message)
+        }
+        // 웹소켓은 RealtimeClient가 프레임으로 ack한다. 푸시는 여기서 HTTP로 ack해 재전송을 막는다.
+        if (channel == DeliveryChannel.Push) {
+            runCatching { api.ackMessages(AckRequest(device.deviceId, listOf(message.id))) }
+        }
+        return isNew
+    }
+
+    /** FCM data 페이로드 수신. 새 메시지면 돌려준다(플랫폼이 시스템 알림을 띄울지 결정). */
+    suspend fun receivePush(data: Map<String, String>): InboxMessage? {
+        val message = InboxMessage.fromPushData(data) ?: return null
+        return message.takeIf { receive(it, DeliveryChannel.Push) }
+    }
+
+    suspend fun refreshInbox() {
+        _inbox.value = api.messages()
+    }
+
+    suspend fun recipients(): List<Recipient> = api.recipients()
+
+    suspend fun send(toUserId: Int, title: String, body: String) {
+        api.sendMessage(SendMessageRequest(toUserId, title.trim(), body.trim()))
+    }
+
+    internal suspend fun registerDevice(pushToken: String?) {
+        api.registerDevice(DeviceRegisterRequest(device.deviceId, device.platform.wire, pushToken))
+    }
+
+    internal suspend fun unregisterDevice() {
+        runCatching { api.unregisterDevice(device.deviceId) }
+    }
+
+    internal fun clear() {
+        _inbox.value = emptyList()
+    }
+
+    private companion object {
+        const val INBOX_LIMIT = 100
+    }
+}

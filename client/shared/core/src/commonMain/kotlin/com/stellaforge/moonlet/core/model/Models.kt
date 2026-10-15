@@ -21,6 +21,7 @@ data class Menu(
     companion object {
         const val GROUP_ADMIN = "admin"
         const val HOME = "home"
+        const val MESSAGES = "messages"
         const val ADMIN_MEMBERS = "admin.members"
         const val ADMIN_ROLES = "admin.roles"
     }

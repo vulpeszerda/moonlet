@@ -25,7 +25,13 @@ kotlin {
             implementation(libs.ktor.client.core)
             implementation(libs.ktor.client.content.negotiation)
             implementation(libs.ktor.serialization.kotlinx.json)
-            implementation(libs.multiplatform.settings)
+            implementation(libs.ktor.client.websockets)
+            implementation(libs.kotlinx.io.core)
+            api(libs.multiplatform.settings)
+        }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+            implementation(libs.kotlinx.coroutines.test)
         }
         // 플랫폼별 HTTP 엔진. HttpClient()는 타깃마다 하나뿐인 엔진을 자동으로 고른다.
         androidMain.dependencies { implementation(libs.ktor.client.okhttp) }

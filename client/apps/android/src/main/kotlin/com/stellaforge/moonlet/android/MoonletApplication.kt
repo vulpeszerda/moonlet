@@ -2,23 +2,70 @@ package com.stellaforge.moonlet.android
 
 import android.app.Activity
 import android.app.Application
+import android.util.Log
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import com.google.firebase.messaging.FirebaseMessaging
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.PlatformServices
+import com.stellaforge.moonlet.core.messaging.ClientPlatform
+import com.stellaforge.moonlet.core.messaging.FileDedupStore
+import kotlinx.coroutines.launch
+import java.io.File
 import java.lang.ref.WeakReference
 
 class MoonletApplication : Application() {
     /** Credential Manager는 Activity 컨텍스트가 필요해서 현재 화면을 약하게 참조해 둔다. */
     var currentActivity = WeakReference<Activity>(null)
 
-    /** 화면 회전 등으로 Activity가 다시 만들어져도 세션 상태가 유지되도록 앱 수명 동안 하나만 둔다. */
+    /**
+     * 앱 프로세스 동안 하나만 둔다. 화면 없이 FCM으로 깨어난 경우에도 여기서 만들어져
+     * 세션 복원과 웹소켓 연결이 시작된다.
+     */
     val core: MoonletCore by lazy {
         MoonletCore(
             PlatformServices(
+                platform = ClientPlatform.Android,
                 apiBaseUrl = BuildConfig.API_BASE_URL,
+                dedupStore = FileDedupStore(File(filesDir, "messaging/dedup.ring").path),
                 googleSignIn = BuildConfig.GOOGLE_SERVER_CLIENT_ID.takeIf { it.isNotBlank() }?.let { clientId ->
                     CredentialManagerGoogleSignIn(clientId) { currentActivity.get() }
                 },
+                // FCM 토큰은 MoonletMessagingService.onRegistered로 비동기로 들어와 여기에 저장된다.
+                pushTokens = { pushTokenStore.token },
             ),
         )
+    }
+
+    val isInForeground: Boolean
+        get() = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+    private val notifier by lazy { MessageNotifier(this) }
+
+    val pushTokenStore by lazy { PushTokenStore(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        notifier.ensureChannel()
+        // 토큰 발급(또는 갱신)을 요청한다. 결과는 MoonletMessagingService.onRegistered로 온다.
+        FirebaseMessaging.getInstance().register().addOnCompleteListener { task ->
+            if (!task.isSuccessful) Log.w(TAG, "FCM 등록 실패", task.exception)
+        }
+
+        // 웹소켓이든 FCM이든 새 메시지(중복 제거 후)는 여기로 모인다. 화면을 보고 있으면 앱 안 스낵바가,
+        // 백그라운드면 시스템 알림이 보여준다.
+        core.scope.launch {
+            core.messages.incoming.collect { if (!isInForeground) notifier.show(it) }
+        }
+
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) = core.onForeground()
+        })
+    }
+
+    private companion object {
+        const val TAG = "Moonlet"
     }
 }

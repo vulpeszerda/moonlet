@@ -5,9 +5,11 @@ import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.ServerConfig
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.network.MoonletApi
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 sealed interface SessionState {
     data object Restoring : SessionState
@@ -26,12 +28,17 @@ class SessionManager(
     private val api: MoonletApi,
     private val store: SessionStore,
     private val googleSignIn: GoogleSignInProvider?,
+    private val scope: CoroutineScope,
 ) {
     private val _state = MutableStateFlow<SessionState>(SessionState.Restoring)
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
     init {
-        api.onUnauthorized = { clear("세션이 만료되었습니다. 다시 로그인해 주세요.") }
+        // 어느 요청에서든 401이 나면 토큰을 버리고 로그인 화면으로 보낸다.
+        api.onUnauthorized = {
+            store.writeToken(null)
+            scope.launch { signedOut(error = "세션이 만료되었습니다. 다시 로그인해 주세요.") }
+        }
     }
 
     /** 앱 시작 시 저장된 토큰으로 세션을 복원한다. */
@@ -62,7 +69,14 @@ class SessionManager(
         runCatching { api.me() }.onSuccess { _state.value = SessionState.SignedIn(it) }
     }
 
-    suspend fun signOut() = clear(null)
+    /** 로그아웃 직전(토큰이 아직 유효할 때) 실행할 정리 작업. 기기 등록 해제 등. */
+    var beforeSignOut: suspend () -> Unit = {}
+
+    suspend fun signOut() {
+        runCatching { beforeSignOut() }
+        store.writeToken(null)
+        signedOut()
+    }
 
     private suspend fun login(request: suspend () -> LoginResponse) {
         try {
@@ -72,12 +86,6 @@ class SessionManager(
         } catch (e: ApiException) {
             signedOut(error = e.message)
         }
-    }
-
-    private fun clear(error: String?) {
-        store.writeToken(null)
-        val current = _state.value as? SessionState.SignedOut
-        _state.value = SessionState.SignedOut(current?.serverConfig, current?.googleAvailable ?: false, error)
     }
 
     private suspend fun signedOut(error: String? = null) {

@@ -1,5 +1,10 @@
 package com.stellaforge.moonlet.core.network
 
+import com.stellaforge.moonlet.core.messaging.AckRequest
+import com.stellaforge.moonlet.core.messaging.DeviceRegisterRequest
+import com.stellaforge.moonlet.core.messaging.InboxMessage
+import com.stellaforge.moonlet.core.messaging.Recipient
+import com.stellaforge.moonlet.core.messaging.SendMessageRequest
 import com.stellaforge.moonlet.core.model.DevLoginRequest
 import com.stellaforge.moonlet.core.model.FeatureContent
 import com.stellaforge.moonlet.core.model.GoogleLoginRequest
@@ -97,6 +102,22 @@ class MoonletApi(
         call(HttpMethod.Patch, "api/admin/roles/$key") { setBody(request) }
 
     suspend fun deleteRole(key: String): Unit = call(HttpMethod.Delete, "api/admin/roles/$key")
+
+    // ---- 기기 · 메시지 ----
+    internal suspend fun registerDevice(request: DeviceRegisterRequest): Unit =
+        call(HttpMethod.Put, "api/devices") { setBody(request) }
+
+    internal suspend fun unregisterDevice(deviceId: String): Unit = call(HttpMethod.Delete, "api/devices/$deviceId")
+
+    suspend fun messages(): List<InboxMessage> = call(HttpMethod.Get, "api/messages")
+
+    suspend fun recipients(): List<Recipient> = call(HttpMethod.Get, "api/messages/recipients")
+
+    internal suspend fun sendMessage(request: SendMessageRequest): InboxMessage =
+        call(HttpMethod.Post, "api/messages") { setBody(request) }
+
+    internal suspend fun ackMessages(request: AckRequest): Unit =
+        call(HttpMethod.Post, "api/messages/ack") { setBody(request) }
 
     private suspend inline fun <reified T> call(
         method: HttpMethod,

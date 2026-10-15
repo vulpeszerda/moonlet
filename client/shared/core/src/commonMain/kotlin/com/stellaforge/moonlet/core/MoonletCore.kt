@@ -2,26 +2,96 @@ package com.stellaforge.moonlet.core
 
 import com.stellaforge.moonlet.core.auth.GoogleSignInProvider
 import com.stellaforge.moonlet.core.auth.SessionManager
+import com.stellaforge.moonlet.core.auth.SessionState
 import com.stellaforge.moonlet.core.auth.SessionStore
 import com.stellaforge.moonlet.core.auth.SettingsSessionStore
 import com.stellaforge.moonlet.core.data.AdminRepository
 import com.stellaforge.moonlet.core.data.FeatureRepository
+import com.stellaforge.moonlet.core.messaging.ClientPlatform
+import com.stellaforge.moonlet.core.messaging.DedupStore
+import com.stellaforge.moonlet.core.messaging.DeliveryChannel
+import com.stellaforge.moonlet.core.messaging.DeviceIdentity
+import com.stellaforge.moonlet.core.messaging.MessageCenter
+import com.stellaforge.moonlet.core.messaging.MessageDeduplicator
+import com.stellaforge.moonlet.core.messaging.PushTokenSource
 import com.stellaforge.moonlet.core.network.MoonletApi
+import com.stellaforge.moonlet.core.realtime.RealtimeClient
+import com.stellaforge.moonlet.core.realtime.RealtimeCredentials
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * 플랫폼 앱이 진입점에서 채워 넘기는 의존성.
  * 공통 코드는 이것만 보고 플랫폼 차이를 모른다.
  */
 class PlatformServices(
+    val platform: ClientPlatform,
     val apiBaseUrl: String,
+    /** 메시지 중복 제거 링버퍼를 디스크(웹은 localStorage)에 남기는 곳. */
+    val dedupStore: DedupStore,
     val googleSignIn: GoogleSignInProvider? = null,
+    val pushTokens: PushTokenSource? = null,
     val sessionStore: SessionStore = SettingsSessionStore(),
 )
 
-/** 공통 계층의 컴포지션 루트. 앱 하나당 하나만 만든다. */
-class MoonletCore(platform: PlatformServices) {
+/**
+ * 공통 계층의 컴포지션 루트. 앱(프로세스) 하나당 하나만 만든다.
+ * 로그인 상태를 따라 기기 등록, 웹소켓 상시 연결, 받은편지함 동기화를 스스로 관리한다.
+ */
+class MoonletCore(private val platform: PlatformServices) {
+    /** 화면 수명과 무관하게 앱 프로세스 동안 도는 작업용. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     val api = MoonletApi(platform.apiBaseUrl, tokenProvider = platform.sessionStore::readToken)
-    val session = SessionManager(api, platform.sessionStore, platform.googleSignIn)
+    val session = SessionManager(api, platform.sessionStore, platform.googleSignIn, scope)
     val admin = AdminRepository(api)
     val features = FeatureRepository(api)
+
+    val device = DeviceIdentity(platform.platform)
+    val messages = MessageCenter(api, MessageDeduplicator(platform.dedupStore), device)
+    val realtime = RealtimeClient(
+        baseUrl = platform.apiBaseUrl,
+        credentials = {
+            platform.sessionStore.readToken()?.let { RealtimeCredentials(it, device.deviceId, platform.platform.wire) }
+        },
+        onMessage = { messages.receive(it, DeliveryChannel.WebSocket) },
+        // 서버가 토큰을 거부하면 /api/me로 확인해 세션 만료 처리를 태운다.
+        onAuthRejected = { scope.launch { session.refresh() } },
+    )
+
+    init {
+        session.beforeSignOut = { messages.unregisterDevice() }
+        scope.launch {
+            session.state
+                .map { it is SessionState.SignedIn }
+                .distinctUntilChanged()
+                .collect { signedIn -> if (signedIn) onSignedIn() else onSignedOut() }
+        }
+        scope.launch { session.restore() }
+    }
+
+    private fun onSignedIn() {
+        // 앱이 살아 있는 동안 웹소켓은 항상 붙어 있게 한다.
+        realtime.start(scope)
+        scope.launch { runCatching { messages.registerDevice(platform.pushTokens?.currentToken()) } }
+        scope.launch { runCatching { messages.refreshInbox() } }
+    }
+
+    private fun onSignedOut() {
+        realtime.stop()
+        messages.clear()
+    }
+
+    /** 플랫폼이 새 푸시 토큰을 받았을 때(FCM onNewToken 등). */
+    fun onPushTokenChanged(token: String) {
+        if (session.state.value !is SessionState.SignedIn) return
+        scope.launch { runCatching { messages.registerDevice(token) } }
+    }
+
+    /** 앱이 포그라운드로 돌아왔을 때. 끊겨 있던 웹소켓을 백오프 없이 바로 다시 붙인다. */
+    fun onForeground() = realtime.reconnectNow()
 }

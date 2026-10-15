@@ -8,11 +8,18 @@ settings:
   base:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
+packages:
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    from: 10.0.0
 targets:
   Moonlet:
     type: application
     platform: iOS
     sources: [Moonlet]
+    dependencies:
+      - package: GoogleSignIn
+        product: GoogleSignIn
     info:
       path: Moonlet/Info.plist
       properties:
@@ -22,6 +29,11 @@ targets:
         MoonletApiBaseUrl: $(MOONLET_API_BASE_URL)
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        # Google 로그인: iOS OAuth 클라이언트 ID와 그 역순 표기(리다이렉트 URL 스킴)
+        GIDClientID: 828624349271-umfhrfsqtv07iputlk4reh4gfbnmb04q.apps.googleusercontent.com
+        CFBundleURLTypes:
+          - CFBundleURLSchemes:
+              - com.googleusercontent.apps.828624349271-umfhrfsqtv07iputlk4reh4gfbnmb04q
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.stellaforge.moonlet

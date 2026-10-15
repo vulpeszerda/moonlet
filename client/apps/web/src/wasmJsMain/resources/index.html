@@ -7,11 +7,51 @@
     <style>
         html, body { margin: 0; height: 100%; background: #0A0E1F; }
         #moonlet { width: 100%; height: 100%; }
+        #moonlet-gsi {
+            position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+            background: rgba(5, 7, 16, .72); z-index: 1000; font-family: sans-serif;
+        }
+        #moonlet-gsi .card {
+            background: #151B38; color: #E3E5F5; border-radius: 16px; padding: 28px 32px;
+            display: flex; flex-direction: column; align-items: center; gap: 16px; min-width: 280px;
+        }
+        #moonlet-gsi button.cancel {
+            background: none; border: 0; color: #B9BDD8; cursor: pointer; font-size: 14px;
+        }
     </style>
     <script>
         // 배포 시 API 주소. 비워두면 개발 기본값(http://localhost:8790)을 쓴다.
         // window.MOONLET_API_URL = "https://moonlet.stella-forge.com";
+        // Web OAuth 클라이언트 ID(공개 값). 승인된 JavaScript 원본: http://localhost:8080, https://moonlet.stella-forge.com
+        window.MOONLET_GOOGLE_CLIENT_ID = "828624349271-7cbudih9ocbbp1e3eeeod60t37cgbok8.apps.googleusercontent.com";
+
+        // Google Identity Services 버튼을 오버레이로 띄우고 ID 토큰(credential)을 돌려준다.
+        // Compose 화면은 캔버스라 DOM 버튼을 그 위에 잠깐 올리는 방식이다. 취소하면 null.
+        window.moonletGoogleSignIn = function (clientId) {
+            return new Promise(function (resolve, reject) {
+                if (!window.google || !google.accounts || !google.accounts.id) {
+                    reject(new Error("Google 로그인 스크립트를 불러오지 못했습니다"));
+                    return;
+                }
+                var overlay = document.createElement("div");
+                overlay.id = "moonlet-gsi";
+                overlay.innerHTML = '<div class="card"><div>Google 계정으로 로그인</div><div class="btn"></div>' +
+                    '<button class="cancel">취소</button></div>';
+                document.body.appendChild(overlay);
+                var done = function (value) { overlay.remove(); resolve(value); };
+                overlay.querySelector(".cancel").onclick = function () { done(null); };
+                google.accounts.id.initialize({
+                    client_id: clientId,
+                    callback: function (response) { done(response.credential); },
+                    ux_mode: "popup",
+                });
+                google.accounts.id.renderButton(overlay.querySelector(".btn"), {
+                    theme: "filled_black", size: "large", shape: "pill", text: "signin_with", locale: "ko",
+                });
+            });
+        };
     </script>
+    <script src="https://accounts.google.com/gsi/client" async></script>
     <script type="application/javascript" src="moonlet.js"></script>
 </head>
 <body>

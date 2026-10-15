@@ -1,0 +1,77 @@
+"""기기별 웹소켓 연결과 ack 대기를 관리한다.
+
+연결 상태는 프로세스 메모리에만 있으므로 서버는 단일 워커(uvicorn 기본값)로 실행해야 한다.
+"""
+
+import asyncio
+import logging
+from typing import Any
+
+from fastapi import WebSocket
+
+log = logging.getLogger(__name__)
+
+
+class Connection:
+    def __init__(self, websocket: WebSocket, device_id: str, user_id: int):
+        self.websocket = websocket
+        self.device_id = device_id
+        self.user_id = user_id
+        self._send_lock = asyncio.Lock()
+
+    async def send(self, payload: dict[str, Any]) -> None:
+        # 여러 전달 태스크가 동시에 보내도 프레임이 섞이지 않게 직렬화한다.
+        async with self._send_lock:
+            await self.websocket.send_json(payload)
+
+
+class ConnectionHub:
+    def __init__(self) -> None:
+        self._connections: dict[str, Connection] = {}
+        self._pending_acks: dict[tuple[str, str], asyncio.Future[None]] = {}
+
+    def is_connected(self, device_id: str) -> bool:
+        return device_id in self._connections
+
+    async def register(self, connection: Connection) -> None:
+        previous = self._connections.get(connection.device_id)
+        self._connections[connection.device_id] = connection
+        if previous is not None:
+            # 같은 기기가 다시 붙으면 이전 연결은 버린다.
+            try:
+                await previous.websocket.close(code=4000, reason="replaced")
+            except Exception:
+                pass
+
+    def unregister(self, connection: Connection) -> None:
+        if self._connections.get(connection.device_id) is connection:
+            del self._connections[connection.device_id]
+
+    async def send_and_wait_ack(self, device_id: str, message_id: str, payload: dict[str, Any], timeout: float) -> bool:
+        """웹소켓으로 보내고 timeout 안에 ack가 오면 True."""
+        connection = self._connections.get(device_id)
+        if connection is None:
+            return False
+        key = (device_id, message_id)
+        future = self._pending_acks.get(key)
+        if future is None or future.done():
+            future = asyncio.get_running_loop().create_future()
+            self._pending_acks[key] = future
+        try:
+            await connection.send(payload)
+            await asyncio.wait_for(asyncio.shield(future), timeout)
+            return True
+        except (asyncio.TimeoutError, RuntimeError, ConnectionError) as e:
+            log.info("웹소켓 전달 실패(%s): device=%s message=%s", type(e).__name__, device_id, message_id)
+            return False
+        except Exception as e:  # 전송 중 연결이 끊기는 경우 등
+            log.info("웹소켓 전달 오류: %s", e)
+            return False
+        finally:
+            if self._pending_acks.get(key) is future:
+                del self._pending_acks[key]
+
+    def resolve_ack(self, device_id: str, message_id: str) -> None:
+        future = self._pending_acks.get((device_id, message_id))
+        if future is not None and not future.done():
+            future.set_result(None)

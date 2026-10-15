@@ -18,14 +18,43 @@ moonlet/
 
 ## 설계
 
-- **플랫폼 경계는 `PlatformServices` 하나**: 각 앱은 API 주소, `GoogleSignInProvider`, `SessionStore`만 채워서
-  `MoonletCore`를 만들고 `MoonletApp(core)`를 띄운다. 공통 코드는 플랫폼을 모른다.
+- **플랫폼 경계는 `PlatformServices` 하나**: 각 앱은 API 주소, `GoogleSignInProvider`, `DedupStore`,
+  `PushTokenSource`, `SessionStore`만 채워서 `MoonletCore`를 만들고 `MoonletApp(core)`를 띄운다. 공통 코드는 플랫폼을 모른다.
 - **권한 = 메뉴**: 서버 `catalog.py`의 기능 키 하나가 메뉴 하나다. 클라이언트는 `/api/me`가 준 메뉴만 그리고,
   모르는 키는 범용 화면으로 처리한다. 서버도 API마다 권한을 다시 확인한다.
 - **역할**: `captain`(전체 권한, 수정 불가) · `crew` · `visitor` + 앱에서 만드는 사용자 정의 역할.
   집주인(`MOONLET_OWNER_EMAIL`)은 항상 captain이며 강등·비활성화·삭제할 수 없다.
 - **초대**: 관리자가 이메일+역할을 등록 → 그 Google 계정으로 로그인하면 활성화. 목록에 없는 계정은 로그인 불가.
 - **화면 크기 대응**: 840dp 이상은 고정 사이드바(데스크톱·웹·태블릿), 그보다 좁으면 서랍 메뉴(폰).
+
+## 통신 채널 (웹소켓 + FCM)
+
+```
+서버 Messenger.send ─┬─ 기기가 웹소켓 연결됨 ─ /ws로 전송 ─ ack 3초 안에 옴 ─ 끝 (ws, acked)
+                     │                                    └ ack 없음 ─────┐
+                     └─ 연결 없음 ───────────────────────────────────────┴─ FCM data 메시지 (fcm)
+                                                                          └ 토큰도 없음 → pending
+앱 (웹소켓·FCM 공통 입구 MessageCenter) ─ 링버퍼(디스크)로 중복 제거 ─ 새 메시지만 화면/알림
+```
+
+- **상시 연결**: 로그인 상태면 `RealtimeClient`가 앱 프로세스 내내 `/ws`에 붙어 있다. 끊기면 지수 백오프(최대 30초)로
+  재연결하고, 앱이 포그라운드로 오면 즉시 재시도한다. 20초 핑 / 45초 무응답이면 재연결.
+- **ack**: 웹소켓은 `{"type":"ack"}` 프레임, FCM으로 받은 건 `POST /api/messages/ack`. ack 전까지는 pending이며
+  다음 웹소켓 연결 때 서버가 재전송한다(최근 7일).
+- **중복 제거**: 같은 메시지가 웹소켓과 FCM으로 둘 다 올 수 있다(ack 지연 폴백). 앱은 최근 512개 메시지 ID를
+  링버퍼로 기억하고 파일(Android `files/messaging/dedup.ring`, iOS·데스크톱 Application Support, 웹 localStorage)에
+  원자적으로 저장해 프로세스가 죽었다 살아나도 중복을 걸러낸다.
+- **플랫폼별 푸시**: Android = FCM(data-only, 앱이 꺼져 있어도 수신). iOS = APNs 키 등록 전까지 웹소켓만.
+  데스크톱·웹 = 웹소켓만(켜져 있는 동안) + 재연결 시 pending 재전송.
+
+## Google 계정 설정 (완료)
+
+- Google Cloud / Firebase 프로젝트: `moonlet-909ac`
+- OAuth 동의 화면: 외부, **운영(In production)**, 승인 도메인 `stella-forge.com`
+  (서버가 `/privacy`, `/terms` 제공). Google 계정이 있으면 누구나 동의 화면은 통과하지만 **서버 초대 목록에 없으면 로그인 거부**.
+- OAuth 클라이언트: Web(`localhost:8080`, `moonlet.stella-forge.com`) · Android(디버그 SHA-1) · iOS · Desktop
+- 비밀 값은 `moonlet/.secrets/`(git 제외): OAuth secret, FCM 서비스 계정 키. 데스크톱 클라이언트 secret은 `client/local.properties`.
+- 서버가 허용하는 ID 토큰 aud: Web(웹·Android 공용) · iOS · Desktop 클라이언트 ID
 
 ## 실행
 
@@ -45,12 +74,13 @@ uv run pytest            # 테스트
 cd apps/ios && xcodegen generate && open Moonlet.xcodeproj   # iOS (Xcode 필요)
 ```
 
-Google OAuth를 붙이기 전에는 서버 `.env`의 `MOONLET_DEV_AUTH=true`로 **개발용 이메일 로그인**을 쓴다.
+`MOONLET_DEV_AUTH=true`면 로그인 화면에 **개발용 이메일 로그인**이 함께 나온다(에뮬레이터처럼 Google 계정이 없는 기기 테스트용).
 
 ## 남은 일
 
-- [ ] Google Cloud Console에서 OAuth 클라이언트 발급 → 서버 `MOONLET_GOOGLE_CLIENT_IDS`, `client/gradle.properties`의 `moonlet.googleServerClientId`
-- [ ] Google 로그인 구현: iOS(GoogleSignIn SDK), Desktop(loopback + PKCE), Web(Google Identity Services). Android는 구현됨
-- [ ] 운영 전환: `MOONLET_DEV_AUTH=false` 확인 후 Cloudflare Tunnel에 `moonlet.stella-forge.com → localhost:8790` 추가
+- [ ] 운영 전환: `MOONLET_DEV_AUTH=false` 후 Cloudflare Tunnel에 `moonlet.stella-forge.com → localhost:8790` 추가
+- [ ] iOS: Xcode 설치 후 빌드 확인, APNs 키를 Firebase에 등록해 FCM 연결 (Apple Developer 계정 필요)
+- [ ] Android 릴리스 서명 키 SHA-1을 Android OAuth 클라이언트에 추가
+- [ ] 웹 푸시(FCM Web + 서비스 워커) — 지금은 탭이 열려 있을 때만 수신
 - [ ] 서버 상시 실행(launchd), DB 마이그레이션(Alembic)
 - [ ] 더미 메뉴를 실제 기능으로 교체

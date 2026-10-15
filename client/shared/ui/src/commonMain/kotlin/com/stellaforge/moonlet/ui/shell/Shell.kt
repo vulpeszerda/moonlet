@@ -1,5 +1,17 @@
 package com.stellaforge.moonlet.ui.shell
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import com.stellaforge.moonlet.core.realtime.ConnectionState
+import com.stellaforge.moonlet.ui.messages.MessagesScreen
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -60,13 +72,20 @@ internal fun Shell(core: MoonletCore, me: Me) {
 
     val scope = rememberCoroutineScope()
     val signOut: () -> Unit = { scope.launch { core.session.signOut() } }
+    val connection by core.realtime.state.collectAsState()
+
+    // 앱을 보고 있는 동안 새 메시지가 오면 화면 아래에 잠깐 띄운다(중복은 MessageCenter가 이미 걸렀다).
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(core) {
+        core.messages.incoming.collect { snackbar.showSnackbar("${it.title}  ${it.body}", withDismissAction = true) }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (maxWidth >= WideLayoutBreakpoint) {
             PermanentNavigationDrawer(
                 drawerContent = {
                     PermanentDrawerSheet(Modifier.width(260.dp)) {
-                        DrawerContent(me, selected?.key, onSelect = { selectedKey = it }, onSignOut = signOut)
+                        DrawerContent(me, connection, selected?.key, onSelect = { selectedKey = it }, onSignOut = signOut)
                     }
                 },
             ) {
@@ -80,6 +99,7 @@ internal fun Shell(core: MoonletCore, me: Me) {
                     ModalDrawerSheet(Modifier.width(280.dp)) {
                         DrawerContent(
                             me,
+                            connection,
                             selected?.key,
                             onSelect = {
                                 selectedKey = it
@@ -107,6 +127,7 @@ internal fun Shell(core: MoonletCore, me: Me) {
                 }
             }
         }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
     }
 }
 
@@ -117,18 +138,20 @@ private fun Destination(core: MoonletCore, me: Me, menu: Menu?) {
         null -> Text("사용할 수 있는 메뉴가 없습니다. 관리자에게 권한을 요청하세요.", Modifier.padding(24.dp))
         Menu.ADMIN_MEMBERS -> MembersScreen(core, me)
         Menu.ADMIN_ROLES -> RolesScreen(core)
+        Menu.MESSAGES -> MessagesScreen(core)
         else -> FeatureScreen(core, menu)
     }
 }
 
 @Composable
-private fun DrawerContent(me: Me, selectedKey: String?, onSelect: (String) -> Unit, onSignOut: () -> Unit) {
+private fun DrawerContent(me: Me, connection: ConnectionState, selectedKey: String?, onSelect: (String) -> Unit, onSignOut: () -> Unit) {
     Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(12.dp)) {
         Text("Moonlet", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(12.dp))
         Column(Modifier.padding(horizontal = 12.dp)) {
             Text(me.user.label, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.padding(2.dp))
             Badge(me.user.role.name)
+            ConnectionIndicator(connection)
         }
         Spacer(Modifier.padding(8.dp))
 
@@ -143,6 +166,19 @@ private fun DrawerContent(me: Me, selectedKey: String?, onSelect: (String) -> Un
         Spacer(Modifier.weight(1f))
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         TextButton(onClick = onSignOut) { Text("로그아웃") }
+    }
+}
+
+@Composable
+private fun ConnectionIndicator(state: ConnectionState) {
+    val (label, color) = when (state) {
+        ConnectionState.Connected -> "실시간 연결됨" to MaterialTheme.colorScheme.secondary
+        ConnectionState.Connecting -> "연결 중" to MaterialTheme.colorScheme.tertiary
+        ConnectionState.Disconnected -> "연결 끊김 · 재시도 중" to MaterialTheme.colorScheme.error
+    }
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).background(color, CircleShape))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = color, modifier = Modifier.padding(start = 6.dp))
     }
 }
 

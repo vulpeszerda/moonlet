@@ -1,16 +1,38 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 
 from .bootstrap import seed
 from .config import Settings, get_settings
 from .db import Database
-from .routers import admin, auth, features, me
+from .messaging import Messenger
+from .push import FcmPushSender, NullPushSender, PushSender
+from .realtime import ConnectionHub
+from .routers import admin, auth, features, me, messages, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier
 
+log = logging.getLogger(__name__)
+# uvicorn은 자기 로거만 설정하므로 앱 로거(전달 경로 등)도 보이게 한다.
+logging.getLogger("moonlet_server").setLevel(logging.INFO)
+if not logging.getLogger().handlers:
+    logging.basicConfig(format="%(levelname)s:     %(name)s %(message)s")
 
-def create_app(settings: Settings | None = None, google_verifier: GoogleVerifier | None = None) -> FastAPI:
+
+def _make_push_sender(settings: Settings) -> PushSender:
+    if not settings.fcm_credentials_file:
+        log.warning("MOONLET_FCM_CREDENTIALS_FILE 미설정: FCM 폴백 없이 웹소켓만 사용합니다")
+        return NullPushSender()
+    return FcmPushSender(settings.fcm_credentials_file)
+
+
+def create_app(
+    settings: Settings | None = None,
+    google_verifier: GoogleVerifier | None = None,
+    push_sender: PushSender | None = None,
+) -> FastAPI:
     settings = settings or get_settings()
 
     @asynccontextmanager
@@ -19,8 +41,14 @@ def create_app(settings: Settings | None = None, google_verifier: GoogleVerifier
         db.create_all()
         with db.open() as session:
             seed(session, settings.owner_email)
+        push = push_sender or _make_push_sender(settings)
         app.state.db = db
+        app.state.hub = ConnectionHub()
+        app.state.messenger = Messenger(db, app.state.hub, push, settings.ws_ack_timeout_seconds)
         yield
+        await app.state.messenger.drain()
+        if isinstance(push, FcmPushSender):
+            await push.aclose()
         db.engine.dispose()
 
     app = FastAPI(title="Moonlet", version="0.1.0", lifespan=lifespan)
@@ -33,14 +61,32 @@ def create_app(settings: Settings | None = None, google_verifier: GoogleVerifier
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for module in (auth, me, features, admin):
+    for module in (auth, me, features, admin, messages, ws):
         app.include_router(module.router)
 
     @app.get("/health")
     def health() -> dict:
         return {"status": "ok"}
 
+    # OAuth 동의 화면(Branding)에 등록한 링크.
+    @app.get("/privacy", response_class=HTMLResponse)
+    def privacy() -> str:
+        return _page(
+            "Moonlet 개인정보처리방침",
+            "Moonlet은 초대받은 가족 구성원만 쓰는 개인용 앱입니다. 로그인에 쓰는 Google 계정의 이메일·이름·프로필 사진과 "
+            "앱 안에서 주고받는 메시지만 집주인의 서버에 저장하며, 제3자에게 제공하지 않습니다. "
+            "삭제를 원하면 집주인에게 요청하세요.",
+        )
+
+    @app.get("/terms", response_class=HTMLResponse)
+    def terms() -> str:
+        return _page("Moonlet 이용약관", "Moonlet은 집주인이 초대한 가족만 쓸 수 있는 비공개 서비스입니다.")
+
     return app
+
+
+def _page(title: str, body: str) -> str:
+    return f"<!doctype html><meta charset=utf-8><title>{title}</title><h1>{title}</h1><p>{body}</p>"
 
 
 app = create_app()

@@ -6,6 +6,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from .config import Settings
+from .messaging import Messenger
 from .models import User, UserStatus
 from .security import GoogleVerifier, InvalidToken, read_session_token
 
@@ -24,7 +25,12 @@ def get_google_verifier(request: Request) -> GoogleVerifier:
     return request.app.state.google_verifier
 
 
+def get_messenger(request: Request) -> Messenger:
+    return request.app.state.messenger
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
+MessengerDep = Annotated[Messenger, Depends(get_messenger)]
 SessionDep = Annotated[Session, Depends(get_session)]
 
 

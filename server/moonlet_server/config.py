@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{SERVER_ROOT / 'data' / 'moonlet.db'}"
     # 웹 클라이언트 개발 서버 등 브라우저 Origin 허용 목록(쉼표 구분).
     cors_origins: str = "http://localhost:8080"
+    # FCM HTTP v1 발송용 Firebase 서비스 계정 키(JSON) 경로. 비어 있으면 FCM 없이 웹소켓만 쓴다.
+    fcm_credentials_file: str = ""
+    # 웹소켓으로 보낸 메시지의 ack를 이 시간(초) 안에 못 받으면 FCM으로 다시 보낸다.
+    ws_ack_timeout_seconds: float = 3.0
+    # 이 시간(초) 동안 클라이언트에게서 아무 프레임도 없으면 끊긴 연결로 보고 정리한다.
+    ws_idle_timeout_seconds: float = 60.0
 
     @property
     def google_client_id_list(self) -> list[str]:

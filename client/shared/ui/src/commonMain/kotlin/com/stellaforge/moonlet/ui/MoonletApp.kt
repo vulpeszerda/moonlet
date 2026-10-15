@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -20,10 +19,8 @@ import com.stellaforge.moonlet.ui.theme.MoonletTheme
 /** 모든 플랫폼이 공유하는 앱 진입 컴포저블. [core]는 플랫폼 앱이 한 번만 만들어 넘긴다. */
 @Composable
 fun MoonletApp(core: MoonletCore) {
+    // 세션 복원은 MoonletCore가 생성 시점에 스스로 시작한다(화면 없이 푸시로 깨어난 경우도 포함).
     val state by core.session.state.collectAsState()
-    LaunchedEffect(core) {
-        if (core.session.state.value == SessionState.Restoring) core.session.restore()
-    }
     MoonletTheme {
         // 배경은 시스템 바 뒤까지 칠하고, 내용은 상태바·노치·키보드를 피한다.
         Surface(Modifier.fillMaxSize()) {
