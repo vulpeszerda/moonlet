@@ -102,3 +102,36 @@ class Delivery(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     message: Mapped[Message] = relationship(lazy="joined")
+
+
+class VpnNode(Base):
+    """해외 VPN 출구 서버(WireGuard) 하나. 노드의 에이전트가 토큰으로 인증해 peer 목록을 가져간다."""
+
+    __tablename__ = "vpn_nodes"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)  # 예: tokyo-1
+    name: Mapped[str] = mapped_column(String(64))  # 화면 표시용 위치 이름
+    country: Mapped[str] = mapped_column(String(2))  # ISO 3166-1 alpha-2
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # 아래 값은 에이전트가 처음 붙을 때(hello) 알려 준다. 노드의 개인키는 노드 밖으로 나오지 않는다.
+    public_key: Mapped[str | None] = mapped_column(String(44))
+    endpoint_host: Mapped[str | None] = mapped_column(String(255))
+    endpoint_port: Mapped[int] = mapped_column(default=51820)
+    enabled: Mapped[bool] = mapped_column(default=True)
+    last_seen_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class VpnPeer(Base):
+    """기기 하나의 WireGuard 공개키와 터널 주소. 개인키는 기기에서 만들어 기기 밖으로 나가지 않는다."""
+
+    __tablename__ = "vpn_peers"
+
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True)
+    public_key: Mapped[str] = mapped_column(String(44), unique=True)
+    # 터널 주소 번호. 모든 노드에서 같은 주소를 쓰므로 위치를 바꿔도 다시 등록할 필요가 없다.
+    address_index: Mapped[int] = mapped_column(unique=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    device: Mapped[Device] = relationship(lazy="joined")

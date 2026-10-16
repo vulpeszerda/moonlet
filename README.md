@@ -47,6 +47,36 @@ moonlet/
 - **플랫폼별 푸시**: Android = FCM(data-only, 앱이 꺼져 있어도 수신). iOS = APNs 키 등록 전까지 웹소켓만.
   데스크톱·웹 = 웹소켓만(켜져 있는 동안) + 재연결 시 pending 재전송.
 
+## 해외 경유 VPN
+
+Hotspot Shield처럼 위치를 골라 원탭으로 연결하는 VPN을 직접 운영한다. WireGuard 기반이며 Android만 지원한다.
+
+```
+앱(Android) ─ WireGuard UDP ─▶ 해외 VPS 노드(wg0 + NAT) ─▶ 인터넷
+     │                              ▲
+     └─ HTTPS: 공개키 등록 ─▶ Moonlet 서버 ◀─ HTTPS 5초 폴링: peer 목록 ─ 노드 에이전트
+```
+
+- **키**: 기기와 노드 모두 개인키를 스스로 만들고 공개키만 서버에 올린다.
+- **권한**: `vpn` 메뉴 권한이 있는 활성 구성원 기기만 노드에 등록된다. 권한을 빼면 5초 안에 노드에서 빠지고 앱도 터널을 내린다.
+- **누출 방지**: 모든 IPv4·IPv6가 터널로 가고 터널 밖 통신은 막힌다(Moonlet 앱 자신의 서버 통신만 예외).
+  Android 설정 → VPN → Moonlet에서 '항상 켜기'와 'VPN 없는 연결 차단'을 켜면 재부팅 후에도 자동 연결된다.
+- **상주**: 연결된 동안 포그라운드 서비스가 상단 알림(위치·사용량·연결 끊기)으로 떠 있다.
+
+### 노드 추가
+
+```bash
+# 1) Moonlet 서버(맥)에서 노드 등록 → 토큰이 한 번만 출력된다
+cd server && uv run python -m moonlet_server.vpn_cli add tokyo-1 --name 도쿄 --country JP
+
+# 2) 해외 VPS(Ubuntu 22.04+/Debian 12+)에 ops/vpn-node/를 복사하고 root로
+MOONLET_URL=https://moonlet.stella-forge.com NODE_TOKEN=<토큰> ./install.sh
+#    클라우드 방화벽(보안 그룹)에서 UDP 51820 인바운드 허용
+
+# 3) 확인
+uv run python -m moonlet_server.vpn_cli list     # 온라인이면 앱 위치 목록에 바로 나온다
+```
+
 ## 인앱 업데이트 (Android)
 
 ```bash
@@ -107,3 +137,4 @@ cd apps/ios && xcodegen generate && open Moonlet.xcodeproj   # iOS (Xcode 필요
 - [x] 서버 상시 실행: launchd `com.stellaforge.moonlet.server` (`ops/` 참고, 로그 `~/Library/Logs/moonlet-server.log`)
 - [ ] DB 마이그레이션(Alembic)
 - [ ] 더미 메뉴를 실제 기능으로 교체
+- [ ] VPN: 해외 VPS 노드 구축, iOS(NetworkExtension) 지원

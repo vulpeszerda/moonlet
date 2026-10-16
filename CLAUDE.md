@@ -12,7 +12,7 @@ client/                 Kotlin Multiplatform Gradle 루트
   shared/ui/            Compose Multiplatform 화면 · 테마 · MoonletApp(core) 진입 컴포저블
   apps/android|desktop|web   플랫폼 진입점(얇게). iOS는 apps/ios(XcodeGen project.yml, 프레임워크 MoonletKit)
 scripts/release-android.sh   Android 릴리스 빌드·게시·알림
-ops/                    launchd plist 사본
+ops/                    launchd plist 사본 · vpn-node/(해외 VPN 노드 설치 스크립트·에이전트·검증용 Dockerfile)
 .secrets/               (git 제외) OAuth secret, FCM 서비스 계정 키, 릴리스 서명 키
 dist/                   (git 제외) 수동 배포용 APK 사본
 ```
@@ -45,6 +45,25 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   FCM으로 받은 건 `POST /api/messages/ack`로 ack.
 - 메시지 `kind="app_update"`를 받으면 업데이트 확인을 트리거한다.
 
+## 해외 경유 VPN (WireGuard)
+
+- 구조: 기기 ─WireGuard UDP→ 해외 VPS 노드 ─NAT→ 인터넷. Moonlet 서버는 패킷을 만지지 않고 키·주소·권한만 관리한다.
+  권한 키 `vpn`(Captain 자동, 다른 역할은 Roles에서 켠다).
+- 서버(`vpn.py`, `routers/vpn.py`): 기기가 `PUT /api/vpn/peer`로 공개키 등록 → 주소(10.66.x.y/32 + fd66:6d6f:6f6e::/128)와
+  노드 목록을 받는다. 주소는 기기당 하나라 위치를 바꿔도 재등록이 없다. 노드 에이전트는 노드 토큰(해시만 저장)으로
+  `POST /agent/hello`(노드 공개키·접속 주소), `GET /agent/peers`(5초 폴링)를 부른다. 활성 계정 + `vpn` 권한인 기기만
+  peer 목록에 들어가므로 권한 회수·비활성화·로그아웃 시 5초 안에 노드에서 빠진다. 노드는 30초 안에 폴링했으면 온라인.
+- 노드(`ops/vpn-node`): `install.sh`(Ubuntu/Debian, root) → `wg-quick@wg0`(주소·NAT·기기 간 차단·MSS 클램프) +
+  `moonlet-vpn-agent`(stdlib만, 실제 `wg show`와 비교해 차이만 반영). 노드에는 WireGuard UDP 포트 외 인바운드가 필요 없다.
+  주소 대역은 `vpn.py`의 SUBNET과 `render-wg-conf.sh`를 같이 바꿔야 한다.
+- 클라이언트: core `VpnManager`(위치 선택 저장, 연결 시마다 peer 재등록, 핸드셰이크 3분 끊기면 재확인 → 403이면 터널 내림,
+  권한 빠지면 내림, 로그아웃 시 내림) + 플랫폼 `VpnTunnel`(`PlatformServices.vpnTunnel`, 없으면 화면이 "Android만 지원" 안내).
+- Android: `vpn/WireGuardVpnTunnel`(wireguard `tunnel` 라이브러리 GoBackend, AllowedIPs 0.0.0.0/0·::/0 단일 peer라 터널 밖
+  누출 차단, **Moonlet 앱 자신은 터널 제외**, 개인키는 `noBackupFilesDir`) + `vpn/VpnForegroundService`(터널이 떠 있는 동안
+  포그라운드 서비스, 타입 `systemExempted` → 거부되면 `specialUse`, 알림에 위치·사용량·연결 끊기). 시스템 VPN 동의는
+  `MainActivity`의 launcher로 받고, '항상 켜기 VPN'으로 깨워지면 마지막 설정(`last-config.json`)으로 재연결.
+- iOS는 NetworkExtension(Packet Tunnel) + WireGuardKit이 필요해 Apple Developer 계정 이후로 미룸.
+
 ## 인앱 업데이트 (Android)
 
 - `scripts/release-android.sh <versionName> "노트"` → versionCode+1, 전용 키 서명 릴리스 빌드, `release_cli`로 서버 게시
@@ -60,7 +79,8 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 ```bash
 # 서버
-cd server && uv run pytest                      # 25개 통과 상태 유지
+cd server && uv run pytest                      # 32개 통과 상태 유지
+uv run python -m moonlet_server.vpn_cli add tokyo-1 --name 도쿄 --country JP   # VPN 노드 등록(토큰 1회 표시) · list/disable/remove/rotate-token
 launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 코드 반영(운영은 launchd 상시 실행)
 tail -f ~/Library/Logs/moonlet-server.log
 
@@ -78,6 +98,9 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
   MOONLET_RELEASES_DIR=/tmp/x/releases uv run uvicorn moonlet_server.main:app --port 8791` +
   APK는 `-Pmoonlet.apiBaseUrl.android=http://10.0.2.2:8791`(필요하면 `-Pmoonlet.versionCode=N`).
   **운영 서버에서 `MOONLET_DEV_AUTH`를 켜지 말 것**(공개 주소라 이메일만으로 집주인 로그인 가능해짐).
+- VPN 로컬 검증: `ops/vpn-node/Dockerfile`로 노드 컨테이너(Colima VM에 커널 WireGuard 있음, `ENDPOINT_HOST=10.0.2.2`,
+  `MOONLET_URL=http://host.docker.internal:8791`). **Colima는 UDP 포트를 호스트로 넘기지 않으므로** 에뮬레이터 테스트에는
+  호스트 UDP 51820 ↔ TCP ↔ 컨테이너 UDP 중계가 필요했다(2026-10 검증: 핸드셰이크·NAT·7시간 상주·알림 끊기 확인).
 
 ## 운영 환경
 
@@ -109,4 +132,5 @@ Firebase BoM 35.0.1 · JDK 21(brew openjdk@21).
 
 - iOS: Xcode 설치 후 빌드 확인, APNs 키 등록 후 FCM 연결(Apple Developer 계정 필요).
 - 기기 인증: Developer Console Devices에서 기기별 초대 링크 → 기기에서 받은 코드 입력(한국은 2027 단속 전까지 선택).
+- VPN: 해외 VPS 노드 실제 구축(`vpn_cli add` → `install.sh`, 클라우드 방화벽에서 UDP 51820), iOS Packet Tunnel.
 - 웹 푸시(FCM Web), 데스크톱 자동 업데이트, DB 마이그레이션(Alembic), 더미 메뉴(alpha/beta/gamma)를 실제 기능으로 교체.

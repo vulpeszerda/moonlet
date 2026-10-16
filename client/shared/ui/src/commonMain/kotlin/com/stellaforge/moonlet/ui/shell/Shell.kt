@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import com.stellaforge.moonlet.core.realtime.ConnectionState
 import com.stellaforge.moonlet.ui.messages.MessagesScreen
 import com.stellaforge.moonlet.ui.update.UpdateBanner
+import com.stellaforge.moonlet.ui.vpn.VpnScreen
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -146,6 +147,7 @@ private fun Destination(core: MoonletCore, me: Me, menu: Menu?) {
         Menu.ADMIN_MEMBERS -> MembersScreen(core, me)
         Menu.ADMIN_ROLES -> RolesScreen(core)
         Menu.MESSAGES -> MessagesScreen(core)
+        Menu.VPN -> VpnScreen(core)
         else -> FeatureScreen(core, menu)
     }
 }

@@ -13,6 +13,9 @@ import com.stellaforge.moonlet.core.PlatformServices
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
 import com.stellaforge.moonlet.android.update.PackageInstallerUpdater
+import com.stellaforge.moonlet.android.vpn.VpnForegroundService
+import com.stellaforge.moonlet.android.vpn.WireGuardVpnTunnel
+import com.wireguard.android.backend.GoBackend
 import kotlinx.coroutines.launch
 import java.io.File
 import java.lang.ref.WeakReference
@@ -37,6 +40,7 @@ class MoonletApplication : Application() {
                 // FCM 토큰은 MoonletMessagingService.onRegistered로 비동기로 들어와 여기에 저장된다.
                 pushTokens = { pushTokenStore.token },
                 appInstaller = PackageInstallerUpdater(this),
+                vpnTunnel = vpnTunnel,
             ),
         )
     }
@@ -46,11 +50,16 @@ class MoonletApplication : Application() {
 
     private val notifier by lazy { MessageNotifier(this) }
 
+    val vpnTunnel by lazy { WireGuardVpnTunnel(this) }
+
     val pushTokenStore by lazy { PushTokenStore(this) }
 
     override fun onCreate() {
         super.onCreate()
         notifier.ensureChannel()
+        VpnForegroundService.ensureChannel(this)
+        // 시스템 설정의 '항상 켜기 VPN'으로 서비스가 깨워지면 마지막 위치로 다시 붙는다.
+        GoBackend.setAlwaysOnCallback { core.scope.launch { vpnTunnel.reconnectLast() } }
         // 토큰 발급(또는 갱신)을 요청한다. 결과는 MoonletMessagingService.onRegistered로 온다.
         FirebaseMessaging.getInstance().register().addOnCompleteListener { task ->
             if (!task.isSuccessful) Log.w(TAG, "FCM 등록 실패", task.exception)

@@ -72,4 +72,6 @@ dependencies {
     implementation(project.dependencies.platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     implementation(libs.kotlinx.coroutines.play.services)
+    // 해외 경유 VPN: wireguard-go 기반 사용자 공간 WireGuard(GoBackend)
+    implementation(libs.wireguard.tunnel)
 }

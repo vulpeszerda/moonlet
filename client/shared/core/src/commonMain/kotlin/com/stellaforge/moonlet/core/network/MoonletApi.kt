@@ -19,6 +19,8 @@ import com.stellaforge.moonlet.core.model.Role
 import com.stellaforge.moonlet.core.model.RoleCreateRequest
 import com.stellaforge.moonlet.core.model.RoleUpdateRequest
 import com.stellaforge.moonlet.core.model.ServerConfig
+import com.stellaforge.moonlet.core.vpn.VpnPeerRequest
+import com.stellaforge.moonlet.core.vpn.VpnProfile
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -122,6 +124,10 @@ class MoonletApi(
 
     // ---- 앱 업데이트 ----
     suspend fun latestRelease(platform: String): AppRelease = call(HttpMethod.Get, "api/app/$platform/latest")
+
+    // ---- VPN ----
+    internal suspend fun registerVpnPeer(request: VpnPeerRequest): VpnProfile =
+        call(HttpMethod.Put, "api/vpn/peer") { setBody(request) }
 
     private suspend inline fun <reified T> call(
         method: HttpMethod,

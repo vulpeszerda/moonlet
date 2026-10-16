@@ -14,16 +14,20 @@ import com.stellaforge.moonlet.core.messaging.DeviceIdentity
 import com.stellaforge.moonlet.core.messaging.MessageCenter
 import com.stellaforge.moonlet.core.messaging.MessageDeduplicator
 import com.stellaforge.moonlet.core.messaging.PushTokenSource
+import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.network.MoonletApi
 import com.stellaforge.moonlet.core.realtime.RealtimeClient
 import com.stellaforge.moonlet.core.realtime.RealtimeCredentials
 import com.stellaforge.moonlet.core.update.AppInstaller
 import com.stellaforge.moonlet.core.update.UpdateManager
+import com.stellaforge.moonlet.core.vpn.VpnManager
+import com.stellaforge.moonlet.core.vpn.VpnTunnel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 
 /**
@@ -39,6 +43,8 @@ class PlatformServices(
     val pushTokens: PushTokenSource? = null,
     /** 인앱 업데이트 설치기. 지원하지 않는 플랫폼은 null. */
     val appInstaller: AppInstaller? = null,
+    /** 해외 경유 VPN 터널. 지원하지 않는 플랫폼은 null(메뉴는 보이되 안내만 한다). */
+    val vpnTunnel: VpnTunnel? = null,
     val sessionStore: SessionStore = SettingsSessionStore(),
 )
 
@@ -73,15 +79,34 @@ class MoonletCore(private val platform: PlatformServices) {
         tokenProvider = platform.sessionStore::readToken,
         scope = scope,
     )
+    val vpn = VpnManager(api, platform.vpnTunnel, device)
 
     init {
-        session.beforeSignOut = { messages.unregisterDevice() }
+        session.beforeSignOut = {
+            vpn.disconnect()
+            messages.unregisterDevice()
+        }
         scope.launch {
             session.state
                 .map { it is SessionState.SignedIn }
                 .distinctUntilChanged()
                 .collect { signedIn -> if (signedIn) onSignedIn() else onSignedOut() }
         }
+        // VPN 권한이 빠지면(역할 변경) 터널을 내린다. 서버도 노드에서 이 기기를 지우므로 붙어 있어 봐야 통신이 안 된다.
+        // 세션 복원 중(Restoring)에는 판단하지 않는다 — 부팅 시 '항상 켜기'로 올라온 터널을 내리지 않도록.
+        scope.launch {
+            session.state
+                .mapNotNull {
+                    when (it) {
+                        SessionState.Restoring -> null
+                        is SessionState.SignedOut -> false
+                        is SessionState.SignedIn -> it.me.can(Menu.VPN)
+                    }
+                }
+                .distinctUntilChanged()
+                .collect { allowed -> if (!allowed) vpn.disconnect() }
+        }
+        scope.launch { vpn.watchdog() }
         // 서버가 새 버전을 알리면(kind=app_update) 바로 확인한다.
         scope.launch {
             messages.incoming.collect { if (it.kind == "app_update") updates.check() }
@@ -100,6 +125,7 @@ class MoonletCore(private val platform: PlatformServices) {
     private fun onSignedOut() {
         realtime.stop()
         messages.clear()
+        vpn.clear()
     }
 
     /** 플랫폼이 새 푸시 토큰을 받았을 때(FCM onNewToken 등). */

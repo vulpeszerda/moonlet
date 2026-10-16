@@ -33,6 +33,15 @@ class Settings(BaseSettings):
     ws_idle_timeout_seconds: float = 60.0
     # 인앱 업데이트용 앱 릴리스 보관 위치. 플랫폼별 하위 폴더에 APK와 latest.json을 둔다.
     releases_dir: str = str(SERVER_ROOT / "data" / "releases")
+    # VPN 터널 안에서 기기가 쓸 DNS(쉼표 구분). 노드를 거쳐 나가므로 해외 위치 기준으로 응답한다.
+    vpn_dns: str = "1.1.1.1,1.0.0.1"
+    vpn_mtu: int = 1280
+    # 노드 에이전트가 이 시간(초) 안에 peer 목록을 가져갔으면 온라인으로 본다(에이전트는 5초마다 가져간다).
+    vpn_node_online_seconds: float = 30.0
+
+    @property
+    def vpn_dns_list(self) -> list[str]:
+        return [d.strip() for d in self.vpn_dns.split(",") if d.strip()]
 
     @property
     def google_client_id_list(self) -> list[str]:

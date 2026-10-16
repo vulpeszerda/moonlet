@@ -18,6 +18,7 @@ class Feature:
 FEATURES: tuple[Feature, ...] = (
     Feature("home", "Home", "main", 0),
     Feature("messages", "Messages", "main", 5),
+    Feature("vpn", "VPN", "main", 8),
     Feature("alpha", "Dummy Alpha", "main", 10),
     Feature("beta", "Dummy Beta", "main", 20),
     Feature("gamma", "Dummy Gamma", "main", 30),
