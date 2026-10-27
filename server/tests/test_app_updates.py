@@ -124,3 +124,27 @@ def test_announce_reaches_only_that_platforms_devices(env):
         targets = set(session.scalars(select(Delivery.device_id)))
     assert targets == {"mac-00001"}
     assert client.get("/api/messages", headers=owner).json()[0]["title"] == "Moonlet 데스크톱 업데이트"
+
+
+def test_windows_release_public_download_and_desktop_devices_announce(env):
+    from sqlalchemy import select
+
+    from moonlet_server.models import Delivery
+
+    client, store, tmp = env
+    msi = tmp / "Moonlet.msi"
+    msi.write_bytes(b"msi-v2")
+    store.publish("windows", msi, version_code=2, version_name="1.0.2")
+
+    r = client.get("/download/windows")
+    assert r.status_code == 200 and r.content == b"msi-v2"
+    assert r.headers["content-type"] == "application/x-msi"
+    assert "Moonlet-1.0.2.msi" in r.headers["content-disposition"]
+
+    # Windows 앱도 기기 플랫폼은 desktop이므로 desktop 기기에 알림이 간다.
+    owner = login(client, OWNER)
+    for device_id, platform in (("phone-0001", "android"), ("win-00001", "desktop")):
+        client.put("/api/devices", json={"device_id": device_id, "platform": platform}, headers=owner)
+    assert client.post("/api/app/windows/announce", headers=owner).status_code == 202
+    with client.app.state.db.open() as session:
+        assert set(session.scalars(select(Delivery.device_id))) == {"win-00001"}

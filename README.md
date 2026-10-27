@@ -111,10 +111,13 @@ uv run python -m moonlet_server.vpn_cli list     # 온라인이면 앱 위치 �
 "Claude 로그인 시작" → 열린 승인 페이지에서 허용 → 화면에 나온 코드를 붙여 "코드 보내기". 서버가 맥에서
 `claude auth login`을 대신 띄우고 코드를 넣어 주며, 끝나면 `claude auth status`로 확인한다.
 
-## 데스크톱 앱 (macOS)
+## 데스크톱 앱 (Windows · macOS)
 
-- 설치: https://moonlet.stella-forge.com/download/desktop 에서 DMG를 받아 응용 프로그램 폴더로 옮긴다(처음 한 번 우클릭 → 열기).
-- 배포: `scripts/release-desktop.sh 1.0.2 "변경 내용"` → 서버 게시 + 데스크톱 기기 알림. 앱이 스스로 받아 교체하고 다시 열린다.
+- 설치: Windows는 https://moonlet.stella-forge.com/download/windows (MSI, 관리자 권한 불필요),
+  macOS는 https://moonlet.stella-forge.com/download/desktop (DMG). 서명이 없어 처음 한 번 SmartScreen "추가 정보 → 실행" /
+  macOS 우클릭 → 열기가 필요하다.
+- 배포: `scripts/release-desktop.sh 1.0.3 "변경 내용"` — Windows MSI는 GitHub Actions에서, macOS DMG는 이 맥에서 빌드해
+  서버에 게시하고 데스크톱 기기에 알린다. 앱이 스스로 받아 설치하고 다시 열린다.
 
 ## 인앱 업데이트 (Android)
 
