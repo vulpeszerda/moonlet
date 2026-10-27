@@ -18,6 +18,7 @@ class Feature:
 FEATURES: tuple[Feature, ...] = (
     Feature("home", "Home", "main", 0),
     Feature("messages", "Messages", "main", 5),
+    Feature("checklist", "Checklist", "main", 6),
     Feature("vpn", "VPN", "main", 8),
     Feature("alpha", "Dummy Alpha", "main", 10),
     Feature("beta", "Dummy Beta", "main", 20),
@@ -49,6 +50,6 @@ class SystemRole:
 # Captain은 항상 전체 권한을 가지며 편집할 수 없다. 나머지는 초기값일 뿐 앱에서 바꿀 수 있다.
 SYSTEM_ROLES: tuple[SystemRole, ...] = (
     SystemRole(CAPTAIN, "Captain", FEATURE_KEYS),
-    SystemRole(CREW, "Crew", frozenset({"home", "messages", "alpha", "beta"})),
+    SystemRole(CREW, "Crew", frozenset({"home", "messages", "checklist", "alpha", "beta"})),
     SystemRole(VISITOR, "Visitor", frozenset({"home"})),
 )

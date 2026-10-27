@@ -71,6 +71,16 @@ class ConnectionHub:
             if self._pending_acks.get(key) is future:
                 del self._pending_acks[key]
 
+    async def broadcast(self, payload: dict[str, Any], user_ids: set[int] | None = None) -> None:
+        """연결된 기기 전체(또는 user_ids의 기기)에 ack 없이 보낸다. 실패한 연결은 무시한다."""
+        for connection in list(self._connections.values()):
+            if user_ids is not None and connection.user_id not in user_ids:
+                continue
+            try:
+                await connection.send(payload)
+            except Exception as e:
+                log.info("브로드캐스트 실패 device=%s: %s", connection.device_id, e)
+
     def resolve_ack(self, device_id: str, message_id: str) -> None:
         future = self._pending_acks.get((device_id, message_id))
         if future is not None and not future.done():

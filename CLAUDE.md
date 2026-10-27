@@ -24,19 +24,44 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   공통 코드에 플랫폼 분기(`if android`)를 넣지 말고 이 인터페이스로 주입한다.
 - **`MoonletCore`는 프로세스당 하나**(Android는 `MoonletApplication`, iOS는 `sharedCore`). 생성 시 세션 복원을 스스로 시작하고,
   로그인 상태를 따라 기기 등록 · 웹소켓 상시 연결 · 받은편지함 · 업데이트 확인을 관리한다. UI는 상태만 관찰.
-- **권한 = 메뉴**: 서버 `catalog.py`의 기능 키 하나가 메뉴 하나. 클라이언트는 `/api/me`의 메뉴만 그리고, 모르는 키는
-  범용 `FeatureScreen`으로 처리(서버에서 메뉴 추가해도 앱 배포 불필요). 서버는 API마다 권한을 다시 검사한다.
-  전용 화면이 필요하면 `Shell.kt`의 `Destination`에 키를 연결한다.
+- **권한 = 메뉴**: 서버 `catalog.py`의 기능 키 하나가 메뉴 하나. 클라이언트는 `/api/me`의 메뉴만 그리고, 전용 화면이 없는
+  키(홈 포함)는 **서버 정의 화면(SDUI)** `ServerScreen`으로 그린다(아래 절). 서버는 API마다 권한을 다시 검사한다.
+  네이티브 전용 화면이 꼭 필요할 때만(VPN 터널처럼 플랫폼 기능) `Shell.kt`의 `Destination`에 키를 연결한다.
 - **역할**: `captain`(전체 권한, 수정 불가, 새 기능 키 자동 부여) · `crew` · `visitor` + 앱에서 만든 사용자 역할.
   집주인(`MOONLET_OWNER_EMAIL`)은 항상 captain이고 강등·비활성화·삭제 불가. captain 부여는 captain만.
 - **초대**: 이메일 허용 목록. 목록에 없는 Google 계정은 로그인 거부. OAuth 동의 화면은 "운영" 게시 상태라 누구나
   동의 화면까지는 오지만 서버가 막는다.
 
+## 서버 정의 화면 (SDUI) — 앱 배포 없이 UI 바꾸기
+
+- 목표: 화면 구성·동작을 서버 코드로 정해 **서버만 재시작하면** 모든 플랫폼(Android·iOS·데스크톱·웹) 화면이 바뀐다.
+  서버가 JSON 노드 트리를 주고 앱(`shared/ui/.../sdui/`)이 Compose로 그린다. Redwood/Treehouse(코드 내려받기)는 Cash App이
+  개발을 멈췄고 Wasm 웹·빌드 복잡도 문제가 있어 쓰지 않는다.
+- 서버: `ui/nodes.py`(노드·명령 빌더, 형식 설명) · `ui/registry.py`(`@ui_screen(route)`, `@ui_action(route, name)`, `UiContext`,
+  `UiError`) · `ui/screens/*.py`(화면 모듈, `screens/__init__.py`에 등록) · `ui/icons.py`(아이콘 SVG 경로, 앱 배포 없이 추가) ·
+  `ui/store.py`(범용 `Record` 테이블: collection + JSON — 기능마다 테이블·마이그레이션 없이 저장) · `routers/ui.py`.
+- API: `POST /api/ui/screen {route, params}` → 화면 `{route, params, title, body:[노드], actions:[노드], topics}`,
+  `POST /api/ui/action {route, params, action, args, form}` → `{effects:[명령]}`. route = `<메뉴 키>[/하위]`, 권한은 메뉴 키로 검사.
+  화면을 안 만든 메뉴는 자리표시 화면. 앱은 렌더러 버전을 `X-Moonlet-UI` 헤더로 보낸다(`ctx.client_version`).
+- 노드: column·row(wrap)·box·card·text·icon·image·button·icon_button·text_field·switch·checkbox·chips·list_item·divider·spacer·
+  progress·badge. 공통 속성 padding/width/height/weight/aspect/bg/radius/border/click, 색은 테마 토큰 또는 `#hex`.
+  명령: call(서버 액션, confirm 가능)·navigate·back·reload·toast·open_url·open_menu·render(액션 결과 전용).
+- 액션 반환: `None` → 같은 화면을 다시 그려 render(폼 초기화), 화면 dict → render, 리스트 → 명령 그대로.
+  `ctx.invalidate(topic…)` → 웹소켓 `{"type":"ui","topics"}` 브로드캐스트 → 그 topic을 보고 있는 기기가 다시 불러온다
+  (화면 기본 topic = 메뉴 키). 웹소켓 재연결 시 앱이 열린 화면을 전부 다시 불러온다(놓친 알림 보정).
+- 앱: 메뉴마다 화면 스택(`ServerScreenViewModel`, 뒤로 가기는 `NavigationBackHandler` + 왼쪽 위 화살표). 입력 노드의
+  id/value가 폼 상태이고 call 때 form으로 올라간다. 실시간 갱신으로 다시 그릴 때 사용자가 쓰던 text_field 값은 유지.
+  **모르는 노드 타입은 `fallback` 노드를 그리거나 건너뛰고, 모르는 명령·속성은 무시**한다 — 서버가 새 기능을 먼저 써도 구버전
+  앱이 깨지지 않는다. 렌더러에 노드/명령을 추가할 땐 `UI_RENDERER_VERSION`을 올리고 서버 `NODE_TYPES`에도 추가한다.
+- 화면 예: `home`(인사·체크리스트 요약·바로가기), `checklist`(가족 공용 체크리스트, 실시간 동기화, 하위 `checklist/item`),
+  `alpha`(컴포넌트 갤러리 — 렌더러 확인용). `tests/test_ui.py`가 등록된 모든 화면이 아는 노드 타입만 쓰는지 검사한다.
+
 ## 통신 채널 (웹소켓 + FCM)
 
 - 서버 `Messenger.send`: 기기별로 웹소켓 연결 시 `/ws`로 보내고 `ws_ack_timeout_seconds`(3초) 안에 ack 없으면 FCM
   data-only로 폴백. 연결도 토큰도 없으면 pending → 다음 웹소켓 연결 시 재전송(7일). 기록: `deliveries.channel/status`.
-- `/ws` 프로토콜: 첫 프레임 `{"type":"auth","token","device_id","platform"}` → `ready`. `ping/pong`, `msg`/`ack`.
+- `/ws` 프로토콜: 첫 프레임 `{"type":"auth","token","device_id","platform"}` → `ready`. `ping/pong`, `msg`/`ack`,
+  `ui`(SDUI 갱신 알림, ack 없음).
   토큰을 URL에 싣지 않는다(브라우저 WebSocket은 헤더 불가). 실패 시 close 4401.
 - 연결 상태는 서버 메모리(`ConnectionHub`)에 있으므로 **uvicorn 단일 워커 전제**.
 - 클라이언트 `RealtimeClient`: 로그인 동안 상시 연결, 지수 백오프(≤30s), 20s 핑/45s 무응답 재연결, 포그라운드 시 즉시 재연결.
@@ -93,7 +118,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 ```bash
 # 서버
-cd server && uv run pytest                      # 37개 통과 상태 유지
+cd server && uv run pytest                      # 45개 통과 상태 유지
 uv run python -m moonlet_server.vpn_cli add tokyo-1 --name 도쿄 --country JP   # VPN 노드 등록(토큰 1회 표시) · list/disable/remove/rotate-token
 launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 코드 반영(운영은 launchd 상시 실행)
 tail -f ~/Library/Logs/moonlet-server.log
@@ -140,11 +165,11 @@ Firebase BoM 35.0.1 · JDK 21(brew openjdk@21).
 - 코드 주석·사용자 문구는 한국어, 식별자는 영어. 주석은 "왜"를 짧게.
 - 커밋 메시지 한국어, 기능 단위. 비밀값(`.secrets/`, `server/.env`, `client/local.properties`)은 절대 커밋하지 않는다 —
   커밋 전 `git diff --cached | grep -E "GOCSPX|private_key|storePassword"`로 확인.
-- 아이콘은 라이브러리 없이 `MoonletIcons`(Material path)로 추가.
+- 아이콘은 라이브러리 없이 `MoonletIcons`(Material path)로 추가. SDUI 화면용 아이콘은 서버 `ui/icons.py`에.
 
 ## 남은 일
 
 - iOS: Xcode 설치 후 빌드 확인, APNs 키 등록 후 FCM 연결(Apple Developer 계정 필요).
 - 기기 인증: Developer Console Devices에서 기기별 초대 링크 → 기기에서 받은 코드 입력(한국은 2027 단속 전까지 선택).
 - VPN: 해외 VPS 노드 실제 구축(`vpn_cli add` → `install.sh`, 클라우드 방화벽에서 UDP 51820), iOS Packet Tunnel.
-- 웹 푸시(FCM Web), 데스크톱 자동 업데이트, DB 마이그레이션(Alembic), 더미 메뉴(alpha/beta/gamma)를 실제 기능으로 교체.
+- 웹 푸시(FCM Web), 데스크톱 자동 업데이트, DB 마이그레이션(Alembic), 더미 메뉴(beta/gamma)를 실제 기능(SDUI 화면)으로 교체.

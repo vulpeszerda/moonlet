@@ -25,6 +25,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -41,12 +42,14 @@ class RealtimeCredentials(val sessionToken: String, val deviceId: String, val pl
 /**
  * 서버 실시간 채널(/ws) 클라이언트. [start] 이후로는 끊겨도 지수 백오프로 계속 다시 붙는다.
  * 받은 메시지는 [onMessage] 처리(중복 제거·디스크 기록)가 끝난 다음에 ack한다.
+ * 서버 정의 화면 갱신 알림({"type":"ui"})은 ack 없이 [onUiInvalidate]로 넘긴다.
  */
 class RealtimeClient(
     baseUrl: String,
     private val credentials: () -> RealtimeCredentials?,
     private val onMessage: suspend (InboxMessage) -> Unit,
     private val onAuthRejected: () -> Unit = {},
+    private val onUiInvalidate: (Set<String>) -> Unit = {},
     httpClient: HttpClient = HttpClient(),
 ) {
     private val url = baseUrl.trimEnd('/').replaceFirst(Regex("^http"), "ws") + "/ws"
@@ -135,6 +138,11 @@ class RealtimeClient(
                             _state.value = ConnectionState.Connected
                         }
                         "msg" -> handleMessage(obj)
+                        "ui" -> obj["topics"]?.let { topics ->
+                            runCatching { topics.jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull }.toSet() }
+                                .getOrNull()
+                                ?.let(onUiInvalidate)
+                        }
                     }
                 }
             } finally {

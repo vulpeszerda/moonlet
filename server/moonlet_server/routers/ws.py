@@ -7,6 +7,7 @@
   서버 → 클라이언트: {"type":"ready"}
                      {"type":"msg","id":...,"kind":...,"title":...,"body":...,"created_at":...}
                      {"type":"pong"}
+                     {"type":"ui","topics":[...]}   (서버 정의 화면 갱신 알림, ack 없음)
 토큰을 URL에 싣지 않으려고 인증은 첫 프레임으로 한다(브라우저 WebSocket은 헤더를 못 붙인다).
 """
 

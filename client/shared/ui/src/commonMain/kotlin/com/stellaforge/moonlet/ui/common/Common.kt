@@ -59,11 +59,13 @@ fun ScreenScaffold(
     loading: Boolean,
     error: String?,
     onRefresh: () -> Unit,
+    navigation: (@Composable () -> Unit)? = null,
     actions: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            navigation?.invoke()
             Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             if (loading) CircularProgressIndicator(Modifier.padding(8.dp).padding(end = 4.dp), strokeWidth = 2.dp)
             IconButton(onClick = onRefresh) { Icon(MoonletIcons.Refresh, contentDescription = "새로고침") }

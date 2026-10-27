@@ -1,0 +1,66 @@
+package com.stellaforge.moonlet.core.ui
+
+import com.stellaforge.moonlet.core.network.MoonletApi
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * 서버 정의 화면(SDUI)의 렌더러 버전. 서버는 X-Moonlet-UI 헤더로 이 값을 받아 구버전 앱에 다른 화면을 줄 수 있다.
+ * 렌더러에 노드 타입·명령을 추가하면 올린다.
+ */
+const val UI_RENDERER_VERSION = 1
+
+/**
+ * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
+ * (모르는 속성·타입이 와도 앱이 깨지지 않게). 형식은 server/moonlet_server/ui/nodes.py 참고.
+ */
+@Serializable
+data class UiScreen(
+    val route: String,
+    val params: Map<String, String> = emptyMap(),
+    val title: String = "",
+    val body: List<JsonObject> = emptyList(),
+    val actions: List<JsonObject> = emptyList(),
+    val topics: List<String> = emptyList(),
+)
+
+@Serializable
+data class UiActionResult(val effects: List<JsonObject> = emptyList())
+
+@Serializable
+internal data class UiScreenRequest(val route: String, val params: Map<String, String>)
+
+@Serializable
+internal data class UiActionRequest(
+    val route: String,
+    val params: Map<String, String>,
+    val action: String,
+    val args: JsonObject,
+    val form: Map<String, JsonElement>,
+)
+
+class ServerUiRepository(private val api: MoonletApi) {
+    private val _invalidations = MutableSharedFlow<Set<String>>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** 서버가 갱신을 알린 주제들. [ALL_TOPICS]면 열린 화면을 모두 다시 불러온다(재연결로 알림을 놓쳤을 수 있을 때). */
+    val invalidations: SharedFlow<Set<String>> = _invalidations.asSharedFlow()
+
+    suspend fun screen(route: String, params: Map<String, String>): UiScreen =
+        api.uiScreen(UiScreenRequest(route, params))
+
+    suspend fun action(route: String, params: Map<String, String>, action: String, args: JsonObject, form: Map<String, JsonElement>): UiActionResult =
+        api.uiAction(UiActionRequest(route, params, action, args, form))
+
+    internal fun invalidate(topics: Set<String>) {
+        _invalidations.tryEmit(topics)
+    }
+
+    companion object {
+        const val ALL_TOPICS = "*"
+    }
+}

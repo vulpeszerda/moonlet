@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 /** 필요한 아이콘 몇 개만 Material 경로로 직접 정의한다(아이콘 라이브러리 의존성 없이). */
 object MoonletIcons {
     val Menu = icon("Menu", "M3,18h18v-2H3v2zM3,13h18v-2H3v2zM3,6v2h18V6H3z")
+    val Back = icon("Back", "M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z")
     val Add = icon("Add", "M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z")
     val Refresh = icon(
         "Refresh",

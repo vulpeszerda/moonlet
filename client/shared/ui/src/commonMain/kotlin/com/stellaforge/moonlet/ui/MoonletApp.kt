@@ -10,6 +10,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import coil3.ImageLoader
+import coil3.compose.setSingletonImageLoaderFactory
+import coil3.network.ktor3.KtorNetworkFetcherFactory
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.auth.SessionState
 import com.stellaforge.moonlet.ui.login.LoginScreen
@@ -21,6 +24,10 @@ import com.stellaforge.moonlet.ui.theme.MoonletTheme
 fun MoonletApp(core: MoonletCore) {
     // 세션 복원은 MoonletCore가 생성 시점에 스스로 시작한다(화면 없이 푸시로 깨어난 경우도 포함).
     val state by core.session.state.collectAsState()
+    // 서버 정의 화면의 이미지 로더. 네트워크 가져오기는 플랫폼마다 자동 등록에 기대지 않고 명시한다.
+    setSingletonImageLoaderFactory { context ->
+        ImageLoader.Builder(context).components { add(KtorNetworkFetcherFactory()) }.build()
+    }
     MoonletTheme {
         // 배경은 시스템 바 뒤까지 칠하고, 내용은 상태바·노치·키보드를 피한다.
         Surface(Modifier.fillMaxSize()) {

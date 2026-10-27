@@ -1,0 +1,169 @@
+"""가족 공용 체크리스트(장보기·할 일). 누가 고치면 열어 둔 다른 기기도 바로 갱신된다."""
+
+from datetime import UTC, datetime, timedelta, timezone
+
+from ..nodes import (
+    back, button, call, card, checkbox, chips, column, icon, icon_button, list_item, navigate, reload, row, screen,
+    spacer, text, text_field, toast,
+)
+from ..registry import UiContext, UiError, ui_action, ui_screen
+from .. import store
+
+COLLECTION = "checklist"
+KST = timezone(timedelta(hours=9))
+FILTERS = [("open", "남은 것"), ("done", "완료"), ("all", "전체")]
+MAX_TEXT = 200
+
+
+def _kst(value: datetime) -> str:
+    # SQLite는 tzinfo를 잃으므로 UTC로 간주한다.
+    return value.replace(tzinfo=UTC).astimezone(KST).strftime("%m/%d %H:%M")
+
+
+def _item_or_error(ctx: UiContext, record_id: int):
+    record = store.get(ctx.session, COLLECTION, record_id)
+    if record is None:
+        raise UiError("이미 지워진 항목입니다")
+    return record
+
+
+@ui_screen("checklist")
+def checklist(ctx: UiContext) -> dict:
+    current = ctx.params.get("filter", "open")
+    items = store.records(ctx.session, COLLECTION)
+    done_count = sum(1 for r in items if r.data.get("done"))
+    shown = [r for r in items if current == "all" or bool(r.data.get("done")) == (current == "done")]
+
+    rows = []
+    for r in shown:
+        done = bool(r.data.get("done"))
+        who = r.created_by.display_name or r.created_by.email if r.created_by else "알 수 없음"
+        memo = r.data.get("memo")
+        rows.append(
+            list_item(
+                r.data.get("text", ""),
+                supporting=f"{memo} · {who}" if memo else f"{who} · {_kst(r.created_at)}",
+                leading=checkbox(f"done:{r.id}", done, action=call("toggle", id=r.id)),
+                trailing=icon_button("chevron_right", navigate("checklist/item", id=r.id), description="자세히"),
+                action=navigate("checklist/item", id=r.id),
+                color="on_surface_variant" if done else None,
+                decoration="line_through" if done else None,
+            )
+        )
+
+    return screen(
+        "체크리스트",
+        card(
+            row(
+                text_field("text", placeholder="장볼 것, 할 일…", submit=call("add"), weight=1),
+                button("추가", call("add"), icon="add"),
+                spacing=8,
+                align="center",
+            ),
+            variant="outlined",
+        ),
+        row(
+            chips("filter", FILTERS, current, action=call("filter")),
+            text(f"{done_count}/{len(items)} 완료", style="label_medium", color="on_surface_variant"),
+            align="center",
+            arrange="space_between",
+            width="fill",
+        ),
+        *rows,
+        not rows and column(
+            icon("check_circle", size=40, color="primary"),
+            text("남은 항목이 없어요" if current == "open" else "항목이 없어요", style="body_medium", color="on_surface_variant"),
+            align="center",
+            spacing=8,
+            width="fill",
+            padding=32,
+        ),
+        done_count > 0 and current != "open" and button(
+            f"완료 항목 {done_count}개 지우기", call("clear_done", confirm="완료한 항목을 모두 지울까요?"), variant="text"
+        ),
+    )
+
+
+@ui_action("checklist", "filter")
+def set_filter(ctx: UiContext) -> None:
+    value = ctx.text("filter", "open")
+    ctx.params["filter"] = value if value in dict(FILTERS) else "open"
+
+
+@ui_action("checklist", "add")
+def add(ctx: UiContext) -> None:
+    value = ctx.text("text")
+    if not value:
+        raise UiError("내용을 입력하세요")
+    store.add(ctx.session, COLLECTION, {"text": value[:MAX_TEXT], "done": False}, created_by_id=ctx.user.id)
+    ctx.invalidate()
+
+
+@ui_action("checklist", "toggle")
+def toggle(ctx: UiContext) -> None:
+    record_id = ctx.int_arg("id")
+    record = _item_or_error(ctx, record_id)
+    # 체크박스가 바꾼 값을 그대로 쓴다(다른 기기와 동시에 눌러도 마지막 값으로 맞춰진다).
+    done = ctx.form.get(f"done:{record_id}", not record.data.get("done"))
+    store.update(ctx.session, record, done=bool(done))
+    ctx.invalidate()
+
+
+@ui_action("checklist", "clear_done")
+def clear_done(ctx: UiContext) -> list:
+    removed = [r for r in store.records(ctx.session, COLLECTION) if r.data.get("done")]
+    for r in removed:
+        ctx.session.delete(r)
+    ctx.session.commit()
+    ctx.invalidate()
+    return [toast(f"{len(removed)}개를 지웠어요"), reload()]
+
+
+# ---- 항목 상세 ----
+
+
+@ui_screen("checklist/item")
+def item(ctx: UiContext) -> dict:
+    record = _item_or_error(ctx, _id_param(ctx))
+    who = record.created_by.display_name or record.created_by.email if record.created_by else "알 수 없음"
+    return screen(
+        "항목",
+        text_field("text", label="내용", value=record.data.get("text", "")),
+        text_field("memo", label="메모", value=record.data.get("memo", ""), multiline=True),
+        text(f"{who}님이 {_kst(record.created_at)}에 추가 · 마지막 수정 {_kst(record.updated_at)}", style="body_small", color="on_surface_variant"),
+        spacer(8),
+        row(
+            button("삭제", call("delete", confirm="이 항목을 지울까요?"), variant="danger", icon="delete"),
+            button("저장", call("save"), icon="check"),
+            spacing=8,
+            arrange="end",
+            width="fill",
+        ),
+        topics=[f"checklist:{record.id}"],
+    )
+
+
+def _id_param(ctx: UiContext) -> int:
+    try:
+        return int(ctx.params.get("id", ""))
+    except ValueError:
+        raise UiError("잘못된 요청입니다") from None
+
+
+@ui_action("checklist/item", "save")
+def save(ctx: UiContext) -> list:
+    record = _item_or_error(ctx, _id_param(ctx))
+    value = ctx.text("text")
+    if not value:
+        raise UiError("내용을 입력하세요")
+    store.update(ctx.session, record, text=value[:MAX_TEXT], memo=ctx.text("memo")[:1000] or None)
+    ctx.invalidate("checklist", f"checklist:{record.id}")
+    return [toast("저장했어요"), back()]
+
+
+@ui_action("checklist/item", "delete")
+def delete(ctx: UiContext) -> list:
+    record = _item_or_error(ctx, _id_param(ctx))
+    store.delete(ctx.session, record)
+    ctx.invalidate("checklist", f"checklist:{record.id}")
+    return [toast("지웠어요"), back()]
