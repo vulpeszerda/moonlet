@@ -6,9 +6,13 @@ from sqlalchemy import select
 from ..catalog import CAPTAIN
 from ..deps import CurrentUser, MessengerDep, SessionDep
 from ..models import User, UserStatus
-from ..releases import Release, ReleaseStore
+from ..releases import PLATFORMS, Release, ReleaseStore
 
 router = APIRouter(prefix="/api/app", tags=["app-updates"])
+# 첫 설치용 공개 다운로드. 앱이 없으니 로그인 토큰을 실을 수 없다(받아도 초대된 계정만 로그인된다).
+public_router = APIRouter(tags=["app-updates"])
+PUBLIC_DOWNLOAD_PLATFORMS = {"desktop"}
+APP_NAMES = {"android": "Moonlet", "desktop": "Moonlet 데스크톱"}
 
 
 class ReleaseOut(BaseModel):
@@ -56,25 +60,34 @@ def latest_release(platform: str, request: Request, _: CurrentUser) -> ReleaseOu
 
 @router.get("/{platform}/download/{version_code}")
 def download_release(platform: str, version_code: int, request: Request, _: CurrentUser) -> FileResponse:
-    """로그인한 구성원만 받을 수 있다(공개 링크 없음)."""
+    """인앱 업데이트용. 로그인한 구성원만 받을 수 있다."""
     try:
         path = _store(request).artifact(platform, version_code)
     except ValueError:
         path = None
     if path is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND)
-    return FileResponse(
-        path,
-        media_type="application/vnd.android.package-archive",
-        filename=f"moonlet-{version_code}.apk",
-    )
+    media_type, suffix = PLATFORMS[platform][1], PLATFORMS[platform][0]
+    return FileResponse(path, media_type=media_type, filename=f"moonlet-{version_code}{suffix}")
+
+
+@public_router.get("/download/{platform}")
+def download_latest_public(platform: str, request: Request) -> FileResponse:
+    """첫 설치용 최신본(데스크톱만). 예: https://moonlet.stella-forge.com/download/desktop"""
+    if platform not in PUBLIC_DOWNLOAD_PLATFORMS:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    release = _latest_or_404(request, platform)
+    path = _store(request).artifact(platform, release.version_code)
+    if path is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    return FileResponse(path, media_type=release.media_type, filename=f"Moonlet-{release.version_name}.dmg")
 
 
 @router.post("/{platform}/announce", status_code=status.HTTP_202_ACCEPTED)
 async def announce_release(
     platform: str, request: Request, user: CurrentUser, session: SessionDep, messenger: MessengerDep
 ) -> ReleaseOut:
-    """최신 릴리스를 모든 구성원 기기에 알린다(배포 스크립트가 게시 직후 호출). Captain만 가능."""
+    """최신 릴리스를 구성원의 그 플랫폼 기기에 알린다(배포 스크립트가 게시 직후 호출). Captain만 가능."""
     if user.role_key != CAPTAIN:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Captain만 업데이트를 알릴 수 있습니다")
     release = _latest_or_404(request, platform)
@@ -82,8 +95,9 @@ async def announce_release(
     for user_id in recipients:
         messenger.send(
             user_id,
-            title="Moonlet 업데이트",
+            title=f"{APP_NAMES.get(platform, 'Moonlet')} 업데이트",
             body=f"{release.version_name} 버전이 나왔어요. {release.notes}".strip(),
             kind="app_update",
+            platforms={platform},
         )
     return _out(release)

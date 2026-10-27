@@ -23,6 +23,8 @@ fun main() {
             // 데스크톱은 FCM이 없다. 앱이 켜져 있는 동안 웹소켓으로 받고, 꺼져 있던 동안의 메시지는
             // 다시 연결될 때 서버가 미확인(pending) 메시지를 재전송한다.
             pushTokens = null,
+            // 패키지된 macOS 앱이면 서버에 게시된 새 DMG로 스스로 업데이트한다.
+            appInstaller = DesktopUpdater.createOrNull(),
         ),
     )
     application {

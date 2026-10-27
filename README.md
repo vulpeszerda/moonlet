@@ -111,6 +111,11 @@ uv run python -m moonlet_server.vpn_cli list     # 온라인이면 앱 위치 �
 "Claude 로그인 시작" → 열린 승인 페이지에서 허용 → 화면에 나온 코드를 붙여 "코드 보내기". 서버가 맥에서
 `claude auth login`을 대신 띄우고 코드를 넣어 주며, 끝나면 `claude auth status`로 확인한다.
 
+## 데스크톱 앱 (macOS)
+
+- 설치: https://moonlet.stella-forge.com/download/desktop 에서 DMG를 받아 응용 프로그램 폴더로 옮긴다(처음 한 번 우클릭 → 열기).
+- 배포: `scripts/release-desktop.sh 1.0.2 "변경 내용"` → 서버 게시 + 데스크톱 기기 알림. 앱이 스스로 받아 교체하고 다시 열린다.
+
 ## 인앱 업데이트 (Android)
 
 ```bash

@@ -116,17 +116,24 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 ## 데스크톱 배포 (macOS)
 
-- `./gradlew :apps:desktop:packageDmg` → `apps/desktop/build/compose/binaries/main/dmg/Moonlet-<ver>.dmg`(앱은 `.../app/Moonlet.app`).
-  이 맥에서는 `/Applications`에 `ditto`로 설치하고, DMG 사본은 `dist/`에 둔다. 버전은 `build.gradle.kts`의 `packageVersion`
-  (macOS 규칙상 1.x 이상). API 주소는 `gradle.properties`의 `moonlet.apiBaseUrl.desktop`이 JVM 옵션으로 박힌다.
-- 서명·공증을 안 하므로 다른 맥에서는 처음 한 번 Finder에서 우클릭 → 열기(또는 `xattr -dr com.apple.quarantine`)가 필요하다.
-  자동 업데이트는 아직 없다(새 DMG를 다시 설치).
+- `scripts/release-desktop.sh <versionName> "노트"` → `client/apps/desktop/version.properties`의 versionCode+1로 DMG 빌드 →
+  `release_cli desktop`으로 서버 게시(`server/data/releases/desktop/<code>.dmg`) → 데스크톱 기기에만 업데이트 알림.
+  versionName은 DMG 버전이라 macOS 규칙상 1.x 이상. 게시 후 `version.properties` 변경은 PR로 커밋.
+- 첫 설치: **`https://moonlet.stella-forge.com/download/desktop`**(로그인 없는 공개 최신본, 데스크톱만). 서명·공증을 안 해서
+  브라우저로 받은 DMG는 처음 한 번 Finder 우클릭 → 열기(또는 `xattr -dr com.apple.quarantine`)가 필요하다.
+- 자체 업데이트(`apps/desktop/.../DesktopUpdater.kt`): 패키지 앱(`jpackage.app-path`가 있을 때)만 켜진다. 배너 → DMG 다운로드
+  (로그인 토큰, SHA-256 검증, `~/Library/Caches/Moonlet/updates`) → 설치 스크립트가 앱 종료를 기다렸다가 실행 중인 `.app` 번들을
+  `ditto`로 교체(실패 시 롤백)하고 다시 연다. 직접 받은 파일이라 격리 속성이 없어 재확인 창이 없다. 번들 위치에 쓰기 권한이
+  없으면 DMG만 열어 준다. 로그는 같은 폴더의 `install.log`.
+- 앱의 API 주소·versionCode는 JVM 옵션으로 박힌다(`moonlet.apiBaseUrl.desktop`, `-Dmoonlet.versionCode`). 이 맥은 Homebrew
+  JDK뿐이라 `compose.desktop.packaging.checkJdkVendor=false`.
+- 업데이트 알림(`/api/app/<platform>/announce`)은 그 플랫폼 기기에만 간다(`Messenger.send(platforms=…)`).
 
 ## 실행 · 검증 명령
 
 ```bash
 # 서버
-cd server && uv run pytest                      # 45개 통과 상태 유지
+cd server && uv run pytest                      # 47개 통과 상태 유지
 uv run python -m moonlet_server.vpn_cli add tokyo-1 --name 도쿄 --country JP   # VPN 노드 등록(토큰 1회 표시) · list/disable/remove/rotate-token
 launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 코드 반영(운영은 launchd 상시 실행)
 tail -f ~/Library/Logs/moonlet-server.log
@@ -180,4 +187,4 @@ Firebase BoM 35.0.1 · JDK 21(brew openjdk@21).
 - iOS: Xcode 설치 후 빌드 확인, APNs 키 등록 후 FCM 연결(Apple Developer 계정 필요).
 - 기기 인증: Developer Console Devices에서 기기별 초대 링크 → 기기에서 받은 코드 입력(한국은 2027 단속 전까지 선택).
 - VPN: 해외 VPS 노드 실제 구축(`vpn_cli add` → `install.sh`, 클라우드 방화벽에서 UDP 51820), iOS Packet Tunnel.
-- 웹 푸시(FCM Web), 데스크톱 자동 업데이트, DB 마이그레이션(Alembic), 더미 메뉴(beta/gamma)를 실제 기능(SDUI 화면)으로 교체.
+- 웹 푸시(FCM Web), DB 마이그레이션(Alembic), 더미 메뉴(beta/gamma)를 실제 기능(SDUI 화면)으로 교체.

@@ -68,6 +68,7 @@ def create_app(
     )
     for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, ws):
         app.include_router(module.router)
+    app.include_router(app_updates.public_router)
 
     @app.get("/health")
     def health() -> dict:

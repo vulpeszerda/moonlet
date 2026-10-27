@@ -84,3 +84,43 @@ def test_announce_is_captain_only_and_sends_update_message(env):
     assert client.post("/api/app/android/announce", headers=owner).status_code == 202
     inbox = client.get("/api/messages", headers=kid).json()
     assert inbox[0]["kind"] == "app_update" and "0.1.1" in inbox[0]["body"]
+
+
+def test_desktop_release_public_download(env):
+    client, store, tmp = env
+    dmg = tmp / "Moonlet.dmg"
+    dmg.write_bytes(b"dmg-v2")
+    assert client.get("/download/desktop").status_code == 404  # 아직 게시본 없음
+    store.publish("desktop", dmg, version_code=2, version_name="1.0.1")
+
+    # 첫 설치용 공개 다운로드는 로그인 없이 최신본을 준다(데스크톱만).
+    r = client.get("/download/desktop")
+    assert r.status_code == 200 and r.content == b"dmg-v2"
+    assert r.headers["content-type"] == "application/x-apple-diskimage"
+    assert "Moonlet-1.0.1.dmg" in r.headers["content-disposition"]
+    assert client.get("/download/android").status_code == 404
+
+    latest = client.get("/api/app/desktop/latest", headers=login(client, OWNER)).json()
+    assert latest["download_path"] == "/api/app/desktop/download/2"
+    assert client.get(latest["download_path"], headers=login(client, OWNER)).content == b"dmg-v2"
+
+
+def test_announce_reaches_only_that_platforms_devices(env):
+    from sqlalchemy import select
+
+    from moonlet_server.models import Delivery
+
+    client, store, tmp = env
+    dmg = tmp / "Moonlet.dmg"
+    dmg.write_bytes(b"d")
+    store.publish("desktop", dmg, version_code=2, version_name="1.0.1")
+    owner = login(client, OWNER)
+    for device_id, platform in (("phone-0001", "android"), ("mac-00001", "desktop")):
+        body = {"device_id": device_id, "platform": platform}
+        assert client.put("/api/devices", json=body, headers=owner).status_code == 204
+
+    assert client.post("/api/app/desktop/announce", headers=owner).status_code == 202
+    with client.app.state.db.open() as session:
+        targets = set(session.scalars(select(Delivery.device_id)))
+    assert targets == {"mac-00001"}
+    assert client.get("/api/messages", headers=owner).json()[0]["title"] == "Moonlet 데스크톱 업데이트"

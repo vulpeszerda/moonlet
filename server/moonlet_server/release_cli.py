@@ -1,4 +1,4 @@
-"""릴리스 게시 CLI. 배포 스크립트(scripts/release-android.sh)가 호출한다.
+"""릴리스 게시 CLI. 배포 스크립트(scripts/release-android.sh, release-desktop.sh)가 호출한다.
 
 uv run python -m moonlet_server.release_cli android path/to/app.apk \
     --version-code 2 --version-name 0.1.1 --notes "변경 내용" [--mandatory] [--no-announce]
@@ -14,7 +14,7 @@ from sqlalchemy import select
 from .config import get_settings
 from .db import Database
 from .models import User
-from .releases import ReleaseStore
+from .releases import PLATFORMS, ReleaseStore
 from .security import issue_session_token
 
 
@@ -30,7 +30,7 @@ def _owner_token(settings) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Moonlet 앱 릴리스 게시")
-    parser.add_argument("platform", choices=["android"])
+    parser.add_argument("platform", choices=sorted(PLATFORMS))
     parser.add_argument("artifact", type=Path)
     parser.add_argument("--version-code", type=int, required=True)
     parser.add_argument("--version-name", required=True)
