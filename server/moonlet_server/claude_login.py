@@ -1,0 +1,279 @@
+"""맥에 깔린 Claude Code CLI의 로그인을 앱에서 대신 진행한다.
+
+`claude auth login`을 PTY로 띄워 인증 URL을 받아 두고(코드 교환용 PKCE 값은 그 프로세스 안에만 있다),
+사용자가 휴대폰에서 승인한 뒤 받은 코드를 같은 프로세스의 "Paste code" 프롬프트에 넣어 끝낸다.
+서버(uvicorn 단일 워커)에 진행 중인 로그인은 하나뿐이다.
+"""
+
+import asyncio
+import contextlib
+import fcntl
+import getpass
+import json
+import logging
+import os
+import re
+import signal
+import struct
+import sys
+import tempfile
+import termios
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+PERMISSION = "admin.claude"
+
+KEYCHAIN_SERVICE = "Claude Code-credentials"
+_ANSI = re.compile(r"\x1b\][^\x07]*\x07|\x1b\[[0-?]*[ -/]*[@-~]")
+# 휴대폰에서 열 수동 승인 URL(code=true). 브라우저용 localhost 콜백 URL은 쓰지 않는다.
+_AUTH_URL = re.compile(r"https://\S+?/oauth/authorize\?\S*code=true\S*")
+_CODE = re.compile(r"[A-Za-z0-9_\-#.~]{8,1024}")
+
+
+class ClaudeLoginError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class ClaudeStatus:
+    logged_in: bool
+    email: str | None = None
+    auth_method: str | None = None
+    subscription: str | None = None
+    error: str | None = None
+
+
+@dataclass
+class PendingLogin:
+    url: str
+    started_at: float
+    expires_at: float
+    process: asyncio.subprocess.Process
+    master_fd: int
+    # 부모도 슬레이브를 쥐고 있어야 자식이 끝난 뒤에도 마지막 출력이 PTY에 남는다(macOS는 닫히면 버린다).
+    slave_fd: int
+    output: bytearray
+
+
+@dataclass(frozen=True)
+class LoginResult:
+    ok: bool
+    message: str
+    status: ClaudeStatus
+
+
+class ClaudeLoginManager:
+    def __init__(self, claude_bin: str, config_dir: str = "", ttl_seconds: float = 600, keychain_sync: bool = True):
+        self.claude_bin = claude_bin
+        self.config_dir = config_dir
+        self.ttl_seconds = ttl_seconds
+        # 기본 설정 폴더(~/.claude)를 쓰는 macOS에서만 키체인을 맞춘다.
+        self.keychain_sync = keychain_sync and sys.platform == "darwin" and not config_dir
+        self._pending: PendingLogin | None = None
+        self._lock = asyncio.Lock()
+        # 로그인 중 CLI가 맥 화면에 브라우저를 띄우지 않도록 아무것도 안 하는 `open`을 PATH 앞에 둔다.
+        self._stub_dir = tempfile.mkdtemp(prefix="moonlet-claude-")
+        stub = Path(self._stub_dir) / "open"
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+
+    # ---- 상태 ----
+
+    @property
+    def pending(self) -> PendingLogin | None:
+        p = self._pending
+        if p is not None and (time.time() > p.expires_at or p.process.returncode is not None):
+            self._discard()
+            return None
+        return p
+
+    async def status(self) -> ClaudeStatus:
+        try:
+            code, out = await self._run("auth", "status")
+        except (OSError, asyncio.TimeoutError) as e:
+            return ClaudeStatus(False, error=f"claude 실행 실패: {e}")
+        try:
+            data = json.loads(out)
+        except json.JSONDecodeError:
+            return ClaudeStatus(False, error=f"상태를 읽지 못했습니다 (exit {code})")
+        return ClaudeStatus(
+            logged_in=bool(data.get("loggedIn")),
+            email=data.get("email"),
+            auth_method=data.get("authMethod"),
+            subscription=data.get("subscriptionType"),
+        )
+
+    # ---- 로그인 ----
+
+    async def start(self) -> PendingLogin:
+        """새 로그인을 띄우고 승인 URL을 돌려준다. 진행 중인 로그인은 버린다(이전 URL은 무효)."""
+        async with self._lock:
+            self._discard()
+            master, slave = os.openpty()
+            # 좁은 터미널로 보이면 CLI가 URL을 줄바꿈할 수 있으니 넓게 잡는다.
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 1000, 0, 0))
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    self.claude_bin, "auth", "login", "--claudeai",
+                    stdin=slave, stdout=slave, stderr=slave,
+                    env=self._env(), start_new_session=True,
+                )
+            except OSError as e:
+                os.close(master)
+                os.close(slave)
+                raise ClaudeLoginError(f"claude 실행 실패: {e}")
+            os.set_blocking(master, False)
+            now = time.time()
+            pending = PendingLogin("", now, now + self.ttl_seconds, process, master, slave, bytearray())
+            self._pending = pending
+            text = await self._read_until(pending, lambda t: _AUTH_URL.search(t) and "Paste code" in t, timeout=30)
+            match = _AUTH_URL.search(text)
+            if match is None:
+                self._discard()
+                raise ClaudeLoginError(_last_line(text) or "로그인 URL을 받지 못했습니다")
+            pending.url = match.group(0)
+            return pending
+
+    async def submit(self, code: str) -> LoginResult:
+        code = code.strip()
+        if not _CODE.fullmatch(code):
+            raise ValueError("코드 형식이 올바르지 않습니다. 화면에 나온 코드를 그대로 붙여 주세요")
+        async with self._lock:
+            pending = self.pending
+            if pending is None:
+                raise ClaudeLoginError("진행 중인 로그인이 없거나 만료됐습니다. 다시 시작해 주세요")
+            mark = len(pending.output)
+            os.write(pending.master_fd, code.encode() + b"\r")
+            # 코드 교환·저장이 끝나 CLI가 종료할 때까지 기다린다.
+            text = await self._read_until(pending, lambda _: False, timeout=60, start=mark)
+            exit_code = pending.process.returncode
+            self._discard()
+
+        message = _last_line(text)
+        if exit_code != 0:
+            return LoginResult(False, message or "로그인에 실패했습니다", await self.status())
+        status = await self.status()
+        if not status.logged_in and self.keychain_sync and await asyncio.to_thread(_sync_keychain_from_file):
+            # CLI가 키체인에 못 쓰고 파일에만 저장한 경우, 키체인의 낡은 값이 우선 읽혀 로그아웃으로 보인다.
+            log.info("Claude 인증을 .credentials.json에서 키체인으로 옮겼습니다")
+            status = await self.status()
+        if not status.logged_in:
+            return LoginResult(False, "로그인은 끝났지만 상태 확인에서 로그인으로 보이지 않습니다", status)
+        return LoginResult(True, message or "로그인했습니다", status)
+
+    async def cancel(self) -> None:
+        async with self._lock:
+            self._discard()
+
+    def close(self) -> None:
+        self._discard()
+        with contextlib.suppress(OSError):
+            (Path(self._stub_dir) / "open").unlink()
+            os.rmdir(self._stub_dir)
+
+    # ---- 내부 ----
+
+    def _env(self) -> dict[str, str]:
+        env = dict(os.environ)
+        env["PATH"] = self._stub_dir + os.pathsep + env.get("PATH", "")
+        env["BROWSER"] = str(Path(self._stub_dir) / "open")
+        env.setdefault("TERM", "xterm-256color")
+        if self.config_dir:
+            env["CLAUDE_CONFIG_DIR"] = self.config_dir
+        return env
+
+    async def _run(self, *args: str, timeout: float = 20) -> tuple[int, str]:
+        process = await asyncio.create_subprocess_exec(
+            self.claude_bin, *args,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            env=self._env(),
+        )
+        try:
+            out, _ = await asyncio.wait_for(process.communicate(), timeout)
+        except asyncio.TimeoutError:
+            process.kill()
+            raise
+        return process.returncode, out.decode(errors="replace")
+
+    async def _read_until(self, pending: PendingLogin, done, timeout: float, start: int = 0) -> str:
+        """PTY 출력을 모으다가 done(정리된 텍스트)이 참이 되거나 프로세스가 끝나거나 시간이 지나면 돌려준다."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            # 종료를 먼저 확인하고 나서 비워야 종료 직전에 쓴 출력까지 읽는다.
+            exited = pending.process.returncode is not None
+            while True:
+                try:
+                    chunk = os.read(pending.master_fd, 65536)
+                except (BlockingIOError, OSError):
+                    break
+                if not chunk:
+                    break
+                pending.output += chunk
+            text = _clean(pending.output[start:])
+            if done(text) or exited or loop.time() >= deadline:
+                return text
+            await asyncio.sleep(0.05)
+
+    def _discard(self) -> None:
+        p, self._pending = self._pending, None
+        if p is None:
+            return
+        if p.process.returncode is None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(p.process.pid, signal.SIGTERM)
+        for fd in (p.master_fd, p.slave_fd):
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
+def _clean(raw: bytes | bytearray) -> str:
+    return _ANSI.sub("", bytes(raw).decode(errors="replace")).replace("\r", "")
+
+
+def _last_line(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1][:300] if lines else ""
+
+
+def merge_credentials(keychain_raw: str | None, file_raw: str) -> str | None:
+    """키체인 값에 파일의 claudeAiOauth만 덮어쓴 JSON. 파일 쪽이 더 새롭지 않으면 None."""
+    fresh = json.loads(file_raw).get("claudeAiOauth")
+    if not isinstance(fresh, dict) or not fresh.get("accessToken"):
+        return None
+    try:
+        current = json.loads(keychain_raw) if keychain_raw else {}
+        if not isinstance(current, dict):
+            current = {}
+    except json.JSONDecodeError:
+        current = {}
+    old = current.get("claudeAiOauth")
+    if isinstance(old, dict) and old.get("expiresAt", 0) >= fresh.get("expiresAt", 0):
+        return None
+    current["claudeAiOauth"] = fresh
+    return json.dumps(current)
+
+
+def _sync_keychain_from_file() -> bool:
+    import subprocess
+
+    path = Path.home() / ".claude" / ".credentials.json"
+    if not path.exists():
+        return False
+    account = getpass.getuser()
+    found = subprocess.run(
+        ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"],
+        capture_output=True, text=True,
+    )
+    try:
+        merged = merge_credentials(found.stdout.strip() if found.returncode == 0 else None, path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return False
+    if merged is None:
+        return False
+    # 비밀값이 프로세스 인자(ps)에 보이지 않도록 security 대화형 모드에 stdin으로 넘긴다.
+    command = f'add-generic-password -U -a "{account}" -s "{KEYCHAIN_SERVICE}" -X {merged.encode().hex()}\n'
+    return subprocess.run(["security", "-i"], input=command, capture_output=True, text=True).returncode == 0

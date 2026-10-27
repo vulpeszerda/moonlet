@@ -64,6 +64,19 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   `MainActivity`의 launcher로 받고, '항상 켜기 VPN'으로 깨워지면 마지막 설정(`last-config.json`)으로 재연결.
 - iOS는 NetworkExtension(Packet Tunnel) + WireGuardKit이 필요해 Apple Developer 계정 이후로 미룸.
 
+## Claude Code 재로그인 (`admin.claude`)
+
+- 맥의 Claude Code CLI 인증이 만료됐을 때 앱에서 다시 로그인한다. 권한 키 `admin.claude`(Captain 자동, 관리 메뉴 "Claude").
+- 서버 `claude_login.py`: `claude auth login --claudeai`를 PTY로 띄워 수동 승인 URL(`code=true`)을 받고 → 앱이 그 URL을 열어
+  승인 → 화면에 나온 `코드#state`를 앱이 보내면 같은 프로세스의 "Paste code" 프롬프트에 넣는다. PKCE 값이 그 프로세스에만
+  있으므로 로그인은 동시에 하나, 10분(`MOONLET_CLAUDE_LOGIN_TTL_SECONDS`) 지나면 정리. 맥 화면에 브라우저가 뜨지 않게
+  빈 `open`을 PATH 앞에 둔다. 부모가 PTY 슬레이브를 쥐고 있어야 종료 직전 출력(성공/실패 문구)이 남는다(macOS).
+- 성공 후 `claude auth status`가 로그아웃이면 `~/.claude/.credentials.json`의 `claudeAiOauth`를 키체인
+  `Claude Code-credentials`에 옮긴다(2026-10 실제 사례: CLI가 파일에만 쓰고 키체인의 낡은 값이 우선 읽힘). 비밀값은
+  `security -i` stdin으로 넘겨 ps에 안 보이게 한다. 이미 떠 있던 claude 프로세스는 재시작해야 새 인증을 읽을 수 있다.
+- API: `GET /api/claude/status` · `POST /api/claude/login`(URL) · `POST /api/claude/login/code` · `DELETE /api/claude/login`.
+  테스트는 실제 CLI처럼 동작하는 가짜 `claude`(`tests/test_claude.py`)와 `MOONLET_CLAUDE_BIN`/`MOONLET_CLAUDE_CONFIG_DIR`로 한다.
+
 ## 인앱 업데이트 (Android)
 
 - `scripts/release-android.sh <versionName> "노트"` → versionCode+1, 전용 키 서명 릴리스 빌드, `release_cli`로 서버 게시
@@ -79,7 +92,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 ```bash
 # 서버
-cd server && uv run pytest                      # 32개 통과 상태 유지
+cd server && uv run pytest                      # 37개 통과 상태 유지
 uv run python -m moonlet_server.vpn_cli add tokyo-1 --name 도쿄 --country JP   # VPN 노드 등록(토큰 1회 표시) · list/disable/remove/rotate-token
 launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 코드 반영(운영은 launchd 상시 실행)
 tail -f ~/Library/Logs/moonlet-server.log

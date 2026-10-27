@@ -6,12 +6,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 
 from .bootstrap import seed
+from .claude_login import ClaudeLoginManager
 from .config import Settings, get_settings
 from .db import Database
 from .messaging import Messenger
 from .push import FcmPushSender, NullPushSender, PushSender
 from .realtime import ConnectionHub
-from .routers import admin, app_updates, auth, features, me, messages, vpn, ws
+from .routers import admin, app_updates, auth, claude, features, me, messages, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier
 
 log = logging.getLogger(__name__)
@@ -45,7 +46,11 @@ def create_app(
         app.state.db = db
         app.state.hub = ConnectionHub()
         app.state.messenger = Messenger(db, app.state.hub, push, settings.ws_ack_timeout_seconds)
+        app.state.claude_login = ClaudeLoginManager(
+            settings.claude_bin, settings.claude_config_dir, settings.claude_login_ttl_seconds
+        )
         yield
+        app.state.claude_login.close()
         await app.state.messenger.drain()
         if isinstance(push, FcmPushSender):
             await push.aclose()
@@ -61,7 +66,7 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for module in (auth, me, features, admin, messages, app_updates, vpn, ws):
+    for module in (auth, me, features, admin, messages, app_updates, vpn, claude, ws):
         app.include_router(module.router)
 
     @app.get("/health")

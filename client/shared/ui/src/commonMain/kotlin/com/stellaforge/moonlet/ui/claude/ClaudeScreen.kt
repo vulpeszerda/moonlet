@@ -1,0 +1,154 @@
+package com.stellaforge.moonlet.ui.claude
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.stellaforge.moonlet.core.MoonletCore
+import com.stellaforge.moonlet.core.claude.ClaudeAuthRepository
+import com.stellaforge.moonlet.core.claude.ClaudeAuthStatus
+import com.stellaforge.moonlet.ui.common.Badge
+import com.stellaforge.moonlet.ui.common.ScreenScaffold
+import com.stellaforge.moonlet.ui.common.ScreenViewModel
+
+internal class ClaudeViewModel(private val claude: ClaudeAuthRepository) : ScreenViewModel() {
+    var status by mutableStateOf<ClaudeAuthStatus?>(null)
+        private set
+    var notice by mutableStateOf<String?>(null)
+        private set
+
+    init {
+        load()
+    }
+
+    fun load() = launch { status = claude.status() }
+
+    /** 맥에서 로그인을 새로 띄우고, 받은 승인 URL을 [open]으로 연다. */
+    fun start(open: (String) -> Unit) = launch {
+        notice = null
+        val pending = claude.startLogin()
+        status = status?.copy(pending = pending) ?: claude.status()
+        runCatching { open(pending.url) }
+    }
+
+    fun submit(code: String) = launch {
+        val result = claude.submitCode(code)
+        status = result.status
+        if (result.ok) notice = "로그인했어요. ${result.message}" else error = result.message
+    }
+
+    fun cancel() = launch {
+        claude.cancelLogin()
+        notice = null
+        status = claude.status()
+    }
+}
+
+/** 맥의 Claude Code 인증이 만료됐을 때 휴대폰에서 다시 로그인한다(Captain 전용 메뉴). */
+@Composable
+internal fun ClaudeScreen(core: MoonletCore) {
+    val vm = viewModel { ClaudeViewModel(core.claude) }
+    val uriHandler = LocalUriHandler.current
+    val status = vm.status
+    val pending = status?.pending
+
+    ScreenScaffold("Claude", vm.loading, vm.error, onRefresh = vm::load) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (status != null) StatusCard(status)
+            vm.notice?.let { Text(it, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodyMedium) }
+            if (pending == null) {
+                Button(onClick = { vm.start(uriHandler::openUri) }, enabled = !vm.loading) {
+                    Text(if (status?.loggedIn == true) "다시 로그인" else "Claude 로그인 시작")
+                }
+                Text(
+                    "맥에서 로그인을 준비하고 승인 페이지를 열어요. 승인한 뒤 화면에 나온 코드를 여기에 붙이면 끝나요.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                CodeCard(
+                    url = pending.url,
+                    busy = vm.loading,
+                    onOpen = { runCatching { uriHandler.openUri(pending.url) } },
+                    onSubmit = vm::submit,
+                    onCancel = vm::cancel,
+                )
+            }
+            Text(
+                "이미 떠 있던 Claude 세션이 계속 로그인 오류를 내면 그 세션만 다시 시작해 주세요.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusCard(status: ClaudeAuthStatus) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("맥의 Claude Code", style = MaterialTheme.typography.titleSmall)
+                if (status.loggedIn) {
+                    Badge("로그인됨")
+                } else {
+                    Badge("로그아웃", MaterialTheme.colorScheme.errorContainer)
+                }
+            }
+            status.email?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            status.subscription?.let { Text("플랜: $it", style = MaterialTheme.typography.bodySmall) }
+            status.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+@Composable
+private fun CodeCard(url: String, busy: Boolean, onOpen: () -> Unit, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
+    var code by rememberSaveable { mutableStateOf("") }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("로그인 대기 중", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "1. 승인 페이지에서 Claude 계정으로 로그인하고 허용을 눌러요.\n" +
+                    "2. 화면에 나온 코드를 복사해요.\n" +
+                    "3. 아래에 붙이고 보내요. 10분이 지나면 다시 시작해야 해요.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(onClick = onOpen) { Text("승인 페이지 열기") }
+            SelectionContainer {
+                Text(url, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
+            }
+            OutlinedTextField(code, { code = it }, label = { Text("인증 코드") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        onSubmit(code)
+                        code = ""
+                    },
+                    enabled = code.isNotBlank() && !busy,
+                ) { Text("코드 보내기") }
+                TextButton(onClick = onCancel, enabled = !busy) { Text("취소") }
+            }
+        }
+    }
+}

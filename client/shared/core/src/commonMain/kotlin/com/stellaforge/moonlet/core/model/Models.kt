@@ -25,6 +25,7 @@ data class Menu(
         const val VPN = "vpn"
         const val ADMIN_MEMBERS = "admin.members"
         const val ADMIN_ROLES = "admin.roles"
+        const val ADMIN_CLAUDE = "admin.claude"
     }
 }
 

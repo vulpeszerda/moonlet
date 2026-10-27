@@ -1,5 +1,9 @@
 package com.stellaforge.moonlet.core.network
 
+import com.stellaforge.moonlet.core.claude.ClaudeAuthStatus
+import com.stellaforge.moonlet.core.claude.ClaudeCodeRequest
+import com.stellaforge.moonlet.core.claude.ClaudeLoginResult
+import com.stellaforge.moonlet.core.claude.ClaudePendingLogin
 import com.stellaforge.moonlet.core.messaging.AckRequest
 import com.stellaforge.moonlet.core.messaging.DeviceRegisterRequest
 import com.stellaforge.moonlet.core.messaging.InboxMessage
@@ -128,6 +132,16 @@ class MoonletApi(
     // ---- VPN ----
     internal suspend fun registerVpnPeer(request: VpnPeerRequest): VpnProfile =
         call(HttpMethod.Put, "api/vpn/peer") { setBody(request) }
+
+    // ---- 관리자: Claude Code 로그인 ----
+    suspend fun claudeStatus(): ClaudeAuthStatus = call(HttpMethod.Get, "api/claude/status")
+
+    suspend fun startClaudeLogin(): ClaudePendingLogin = call(HttpMethod.Post, "api/claude/login")
+
+    internal suspend fun submitClaudeCode(request: ClaudeCodeRequest): ClaudeLoginResult =
+        call(HttpMethod.Post, "api/claude/login/code") { setBody(request) }
+
+    suspend fun cancelClaudeLogin(): Unit = call(HttpMethod.Delete, "api/claude/login")
 
     private suspend inline fun <reified T> call(
         method: HttpMethod,

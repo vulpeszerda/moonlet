@@ -24,6 +24,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature("gamma", "Dummy Gamma", "main", 30),
     Feature("admin.members", "Members", "admin", 100),
     Feature("admin.roles", "Roles", "admin", 110),
+    Feature("admin.claude", "Claude", "admin", 120),
 )
 
 FEATURE_KEYS = frozenset(f.key for f in FEATURES)

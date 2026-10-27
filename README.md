@@ -77,6 +77,12 @@ MOONLET_URL=https://moonlet.stella-forge.com NODE_TOKEN=<토큰> ./install.sh
 uv run python -m moonlet_server.vpn_cli list     # 온라인이면 앱 위치 목록에 바로 나온다
 ```
 
+## Claude Code 재로그인
+
+맥의 Claude Code 로그인이 만료되면 앱의 **관리 → Claude**에서 다시 로그인한다(Captain 전용).
+"Claude 로그인 시작" → 열린 승인 페이지에서 허용 → 화면에 나온 코드를 붙여 "코드 보내기". 서버가 맥에서
+`claude auth login`을 대신 띄우고 코드를 넣어 주며, 끝나면 `claude auth status`로 확인한다.
+
 ## 인앱 업데이트 (Android)
 
 ```bash

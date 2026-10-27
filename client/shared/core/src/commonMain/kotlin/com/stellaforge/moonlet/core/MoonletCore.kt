@@ -5,6 +5,7 @@ import com.stellaforge.moonlet.core.auth.SessionManager
 import com.stellaforge.moonlet.core.auth.SessionState
 import com.stellaforge.moonlet.core.auth.SessionStore
 import com.stellaforge.moonlet.core.auth.SettingsSessionStore
+import com.stellaforge.moonlet.core.claude.ClaudeAuthRepository
 import com.stellaforge.moonlet.core.data.AdminRepository
 import com.stellaforge.moonlet.core.data.FeatureRepository
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
@@ -60,6 +61,7 @@ class MoonletCore(private val platform: PlatformServices) {
     val session = SessionManager(api, platform.sessionStore, platform.googleSignIn, scope)
     val admin = AdminRepository(api)
     val features = FeatureRepository(api)
+    val claude = ClaudeAuthRepository(api)
 
     val device = DeviceIdentity(platform.platform)
     val messages = MessageCenter(api, MessageDeduplicator(platform.dedupStore), device)

@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     vpn_mtu: int = 1280
     # 노드 에이전트가 이 시간(초) 안에 peer 목록을 가져갔으면 온라인으로 본다(에이전트는 5초마다 가져간다).
     vpn_node_online_seconds: float = 30.0
+    # 앱에서 로그인을 대신 진행할 Claude Code CLI. 설정 폴더가 비어 있으면 기본값(~/.claude)을 쓴다.
+    claude_bin: str = "claude"
+    claude_config_dir: str = ""
+    # 승인 URL을 받은 뒤 코드를 넣기까지 기다리는 시간(초). 지나면 로그인 프로세스를 정리한다.
+    claude_login_ttl_seconds: float = 600.0
 
     @property
     def vpn_dns_list(self) -> list[str]:

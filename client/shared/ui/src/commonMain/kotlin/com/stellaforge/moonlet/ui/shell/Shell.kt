@@ -11,6 +11,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import com.stellaforge.moonlet.core.realtime.ConnectionState
+import com.stellaforge.moonlet.ui.claude.ClaudeScreen
 import com.stellaforge.moonlet.ui.messages.MessagesScreen
 import com.stellaforge.moonlet.ui.update.UpdateBanner
 import com.stellaforge.moonlet.ui.vpn.VpnScreen
@@ -146,6 +147,7 @@ private fun Destination(core: MoonletCore, me: Me, menu: Menu?) {
         null -> Text("사용할 수 있는 메뉴가 없습니다. 관리자에게 권한을 요청하세요.", Modifier.padding(24.dp))
         Menu.ADMIN_MEMBERS -> MembersScreen(core, me)
         Menu.ADMIN_ROLES -> RolesScreen(core)
+        Menu.ADMIN_CLAUDE -> ClaudeScreen(core)
         Menu.MESSAGES -> MessagesScreen(core)
         Menu.VPN -> VpnScreen(core)
         else -> FeatureScreen(core, menu)
