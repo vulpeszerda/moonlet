@@ -114,6 +114,14 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - 첫 설치 통로: Firebase App Distribution(테스터 이메일 초대 → App Tester 앱). 휴대폰 Chrome은 이 도메인의 APK 다운로드를
   막는 경우가 있었다.
 
+## 데스크톱 배포 (macOS)
+
+- `./gradlew :apps:desktop:packageDmg` → `apps/desktop/build/compose/binaries/main/dmg/Moonlet-<ver>.dmg`(앱은 `.../app/Moonlet.app`).
+  이 맥에서는 `/Applications`에 `ditto`로 설치하고, DMG 사본은 `dist/`에 둔다. 버전은 `build.gradle.kts`의 `packageVersion`
+  (macOS 규칙상 1.x 이상). API 주소는 `gradle.properties`의 `moonlet.apiBaseUrl.desktop`이 JVM 옵션으로 박힌다.
+- 서명·공증을 안 하므로 다른 맥에서는 처음 한 번 Finder에서 우클릭 → 열기(또는 `xattr -dr com.apple.quarantine`)가 필요하다.
+  자동 업데이트는 아직 없다(새 DMG를 다시 설치).
+
 ## 실행 · 검증 명령
 
 ```bash
