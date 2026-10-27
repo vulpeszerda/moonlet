@@ -54,14 +54,25 @@ class Messenger:
         while self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
-    def send(self, user_id: int, title: str, body: str, kind: str = "message", sender_id: int | None = None) -> Message:
-        """메시지를 저장하고 사용자의 모든 기기로 전달을 시작한다."""
+    def send(
+        self,
+        user_id: int,
+        title: str,
+        body: str,
+        kind: str = "message",
+        sender_id: int | None = None,
+        platforms: set[str] | None = None,
+    ) -> Message:
+        """메시지를 저장하고 사용자의 기기로 전달을 시작한다. platforms를 주면 그 플랫폼 기기에만 보낸다."""
         with self._db.open() as session:
             message = Message(
                 id=str(uuid.uuid4()), user_id=user_id, sender_id=sender_id, kind=kind, title=title, body=body
             )
             session.add(message)
-            device_ids = list(session.scalars(select(Device.id).where(Device.user_id == user_id)))
+            query = select(Device.id).where(Device.user_id == user_id)
+            if platforms is not None:
+                query = query.where(Device.platform.in_(platforms))
+            device_ids = list(session.scalars(query))
             for device_id in device_ids:
                 session.add(Delivery(message_id=message.id, device_id=device_id))
             session.commit()

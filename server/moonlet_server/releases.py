@@ -1,7 +1,7 @@
 """앱 릴리스(인앱 업데이트) 저장소.
 
 <releases_dir>/<platform>/
-  ├── <version_code>.apk
+  ├── <version_code>.apk|.dmg
   └── latest.json   ← 가장 최근 게시본의 메타데이터
 """
 
@@ -12,7 +12,11 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-PLATFORMS = {"android"}
+# 플랫폼 → (파일 확장자, 다운로드 MIME)
+PLATFORMS: dict[str, tuple[str, str]] = {
+    "android": (".apk", "application/vnd.android.package-archive"),
+    "desktop": (".dmg", "application/x-apple-diskimage"),  # macOS 데스크톱 앱
+}
 
 
 @dataclass(frozen=True)
@@ -28,7 +32,11 @@ class Release:
 
     @property
     def filename(self) -> str:
-        return f"{self.version_code}.apk"
+        return f"{self.version_code}{PLATFORMS[self.platform][0]}"
+
+    @property
+    def media_type(self) -> str:
+        return PLATFORMS[self.platform][1]
 
 
 class ReleaseStore:
@@ -47,7 +55,7 @@ class ReleaseStore:
         return Release(**json.loads(manifest.read_text()))
 
     def artifact(self, platform: str, version_code: int) -> Path | None:
-        path = self._dir(platform) / f"{version_code}.apk"
+        path = self._dir(platform) / f"{version_code}{PLATFORMS[platform][0]}"
         return path if path.exists() else None
 
     def publish(
@@ -64,7 +72,7 @@ class ReleaseStore:
             raise ValueError(f"versionCode {version_code}는 현재 최신({current.version_code})보다 커야 합니다")
         target_dir = self._dir(platform)
         target_dir.mkdir(parents=True, exist_ok=True)
-        target = target_dir / f"{version_code}.apk"
+        target = target_dir / f"{version_code}{PLATFORMS[platform][0]}"
         shutil.copyfile(artifact, target)
         release = Release(
             platform=platform,
