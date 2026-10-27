@@ -55,6 +55,15 @@ def get_current_user(
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
+def require_owner(user: CurrentUser) -> User:
+    if not user.is_owner:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "집주인만 쓸 수 있습니다")
+    return user
+
+
+OwnerUser = Annotated[User, Depends(require_owner)]
+
+
 def require_permission(*keys: str) -> Callable[[User], User]:
     """나열한 권한 중 하나라도 있으면 통과한다."""
 

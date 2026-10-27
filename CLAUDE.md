@@ -66,7 +66,8 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 ## Claude Code 재로그인 (`admin.claude`)
 
-- 맥의 Claude Code CLI 인증이 만료됐을 때 앱에서 다시 로그인한다. 권한 키 `admin.claude`(Captain 자동, 관리 메뉴 "Claude").
+- 맥의 Claude Code CLI 인증이 만료됐을 때 앱에서 다시 로그인한다. 메뉴 키 `admin.claude`(관리 메뉴 "Claude")는 역할 권한이 아니라
+  `catalog.OWNER_FEATURES` — **집주인 계정에만** 붙고 API도 `require_owner`로 막는다(Captain으로 올려도, Roles에서도 못 준다).
 - 서버 `claude_login.py`: `claude auth login --claudeai`를 PTY로 띄워 수동 승인 URL(`code=true`)을 받고 → 앱이 그 URL을 열어
   승인 → 화면에 나온 `코드#state`를 앱이 보내면 같은 프로세스의 "Paste code" 프롬프트에 넣는다. PKCE 값이 그 프로세스에만
   있으므로 로그인은 동시에 하나, 10분(`MOONLET_CLAUDE_LOGIN_TTL_SECONDS`) 지나면 정리. 맥 화면에 브라우저가 뜨지 않게

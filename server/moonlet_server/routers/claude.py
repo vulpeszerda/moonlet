@@ -4,13 +4,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
-from ..claude_login import PERMISSION, ClaudeLoginError, ClaudeLoginManager, ClaudeStatus, PendingLogin
-from ..deps import require_permission
-from ..models import User
+from ..claude_login import ClaudeLoginError, ClaudeLoginManager, ClaudeStatus, PendingLogin
+from ..deps import OwnerUser
 
 router = APIRouter(prefix="/api/claude", tags=["claude"])
-
-ClaudeUser = Annotated[User, Depends(require_permission(PERMISSION))]
 
 
 def _manager(request: Request) -> ClaudeLoginManager:
@@ -67,12 +64,12 @@ def _status_out(s: ClaudeStatus, manager: ClaudeLoginManager) -> StatusOut:
 
 
 @router.get("/status")
-async def claude_status(_: ClaudeUser, manager: Manager) -> StatusOut:
+async def claude_status(_: OwnerUser, manager: Manager) -> StatusOut:
     return _status_out(await manager.status(), manager)
 
 
 @router.post("/login")
-async def start_login(_: ClaudeUser, manager: Manager) -> PendingOut:
+async def start_login(_: OwnerUser, manager: Manager) -> PendingOut:
     """맥에서 `claude auth login`을 새로 띄우고 휴대폰에서 열 승인 URL을 돌려준다."""
     try:
         return _pending_out(await manager.start())
@@ -81,7 +78,7 @@ async def start_login(_: ClaudeUser, manager: Manager) -> PendingOut:
 
 
 @router.post("/login/code")
-async def submit_code(body: CodeRequest, _: ClaudeUser, manager: Manager) -> LoginResultOut:
+async def submit_code(body: CodeRequest, _: OwnerUser, manager: Manager) -> LoginResultOut:
     """승인 후 화면에 나온 코드를 대기 중인 로그인에 넣는다. 실패하면 로그인은 끝나므로 다시 시작해야 한다."""
     try:
         result = await manager.submit(body.code)
@@ -93,6 +90,6 @@ async def submit_code(body: CodeRequest, _: ClaudeUser, manager: Manager) -> Log
 
 
 @router.delete("/login", status_code=status.HTTP_204_NO_CONTENT)
-async def cancel_login(_: ClaudeUser, manager: Manager) -> Response:
+async def cancel_login(_: OwnerUser, manager: Manager) -> Response:
     await manager.cancel()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -24,8 +24,6 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-PERMISSION = "admin.claude"
-
 KEYCHAIN_SERVICE = "Claude Code-credentials"
 _ANSI = re.compile(r"\x1b\][^\x07]*\x07|\x1b\[[0-?]*[ -/]*[@-~]")
 # 휴대폰에서 열 수동 승인 URL(code=true). 브라우저용 localhost 콜백 URL은 쓰지 않는다.

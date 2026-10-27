@@ -24,6 +24,10 @@ FEATURES: tuple[Feature, ...] = (
     Feature("gamma", "Dummy Gamma", "main", 30),
     Feature("admin.members", "Members", "admin", 100),
     Feature("admin.roles", "Roles", "admin", 110),
+)
+
+# 집주인 계정에만 붙는 메뉴. 역할 권한이 아니므로 Captain으로 올리거나 Roles에서 켜도 다른 사람에게는 생기지 않는다.
+OWNER_FEATURES: tuple[Feature, ...] = (
     Feature("admin.claude", "Claude", "admin", 120),
 )
 

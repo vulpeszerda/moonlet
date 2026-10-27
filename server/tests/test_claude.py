@@ -108,13 +108,19 @@ def test_code_format_and_cancel(client):
     assert client.get("/api/claude/status", headers=owner).json()["pending"] is None
 
 
-def test_claude_menu_is_captain_only_by_default(client):
+def test_claude_is_owner_only_even_for_other_captains(client):
     owner = login(client, OWNER)
     assert "admin.claude" in {m["key"] for m in client.get("/api/me", headers=owner).json()["menus"]}
-    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "crew"}, headers=owner)
-    kid = login(client, "kid@example.com")
-    assert client.get("/api/claude/status", headers=kid).status_code == 403
-    assert client.post("/api/claude/login", headers=kid).status_code == 403
+    # 역할 권한이 아니므로 Roles에서 켤 수도 없다.
+    assert "admin.claude" not in {p["key"] for p in client.get("/api/admin/permissions", headers=owner).json()}
+    r = client.patch("/api/admin/roles/crew", json={"permissions": ["home", "admin.claude"]}, headers=owner)
+    assert r.status_code == 400
+
+    client.post("/api/admin/members", json={"email": "mate@example.com", "role_key": "captain"}, headers=owner)
+    mate = login(client, "mate@example.com")
+    assert "admin.claude" not in {m["key"] for m in client.get("/api/me", headers=mate).json()["menus"]}
+    assert client.get("/api/claude/status", headers=mate).status_code == 403
+    assert client.post("/api/claude/login", headers=mate).status_code == 403
 
 
 def test_merge_credentials_only_when_file_is_newer():
