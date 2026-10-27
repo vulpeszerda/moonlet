@@ -12,6 +12,8 @@ client/                 Kotlin Multiplatform Gradle 루트
   shared/ui/            Compose Multiplatform 화면 · 테마 · MoonletApp(core) 진입 컴포저블
   apps/android|desktop|web   플랫폼 진입점(얇게). iOS는 apps/ios(XcodeGen project.yml, 프레임워크 MoonletKit)
 scripts/release-android.sh   Android 릴리스 빌드·게시·알림
+scripts/release-desktop.sh   데스크톱(Windows MSI·macOS DMG) 릴리스 빌드·게시·알림
+.github/workflows/      windows-desktop.yml(Windows MSI 빌드)
 ops/                    launchd plist 사본 · vpn-node/(해외 VPN 노드 설치 스크립트·에이전트·검증용 Dockerfile)
 .secrets/               (git 제외) OAuth secret, FCM 서비스 계정 키, 릴리스 서명 키
 dist/                   (git 제외) 수동 배포용 APK 사본
@@ -114,26 +116,33 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - 첫 설치 통로: Firebase App Distribution(테스터 이메일 초대 → App Tester 앱). 휴대폰 Chrome은 이 도메인의 APK 다운로드를
   막는 경우가 있었다.
 
-## 데스크톱 배포 (macOS)
+## 데스크톱 배포 (Windows · macOS)
 
-- `scripts/release-desktop.sh <versionName> "노트"` → `client/apps/desktop/version.properties`의 versionCode+1로 DMG 빌드 →
-  `release_cli desktop`으로 서버 게시(`server/data/releases/desktop/<code>.dmg`) → 데스크톱 기기에만 업데이트 알림.
-  versionName은 DMG 버전이라 macOS 규칙상 1.x 이상. 게시 후 `version.properties` 변경은 PR로 커밋.
-- 첫 설치: **`https://moonlet.stella-forge.com/download/desktop`**(로그인 없는 공개 최신본, 데스크톱만). 서명·공증을 안 해서
-  브라우저로 받은 DMG는 처음 한 번 Finder 우클릭 → 열기(또는 `xattr -dr com.apple.quarantine`)가 필요하다.
-- 자체 업데이트(`apps/desktop/.../DesktopUpdater.kt`): 패키지 앱(`jpackage.app-path`가 있을 때)만 켜진다. 배너 → DMG 다운로드
-  (로그인 토큰, SHA-256 검증, `~/Library/Caches/Moonlet/updates`) → 설치 스크립트가 앱 종료를 기다렸다가 실행 중인 `.app` 번들을
-  `ditto`로 교체(실패 시 롤백)하고 다시 연다. 직접 받은 파일이라 격리 속성이 없어 재확인 창이 없다. 번들 위치에 쓰기 권한이
-  없으면 DMG만 열어 준다. 로그는 같은 폴더의 `install.log`.
-- 앱의 API 주소·versionCode는 JVM 옵션으로 박힌다(`moonlet.apiBaseUrl.desktop`, `-Dmoonlet.versionCode`). 이 맥은 Homebrew
-  JDK뿐이라 `compose.desktop.packaging.checkJdkVendor=false`.
+- `scripts/release-desktop.sh <versionName> "노트" [--only mac|windows]` → `client/apps/desktop/version.properties`의 versionCode+1로
+  **Windows MSI는 GitHub Actions**(`.github/workflows/windows-desktop.yml`, windows-latest·Temurin 21 — MSI는 Windows에서만 빌드
+  가능)에서, **macOS DMG는 이 맥**에서 빌드 → 스크립트가 Actions 실행을 기다려 MSI를 받아 → `release_cli windows|desktop`으로 서버
+  게시(`server/data/releases/{windows,desktop}/<code>.msi|.dmg`) → 데스크톱 기기에 알림 한 번. Actions는 origin/main을 빌드하므로
+  **메인 체크아웃이 origin/main과 같아야** 실행된다. versionName은 MSI/DMG 규칙상 1.x 이상. 게시 후 `version.properties`는 PR로.
+- 릴리스 플랫폼 키: `windows`(MSI), `desktop`(macOS DMG — 먼저 생겨서 이 이름). 기기 플랫폼은 둘 다 `desktop`이라 알림은
+  `DEVICE_PLATFORMS`로 desktop 기기에 가고, 각 앱은 자기 OS 키로 최신본을 확인한다.
+- 첫 설치(로그인 없는 공개 최신본): **`https://moonlet.stella-forge.com/download/windows`**, macOS는 `/download/desktop`.
+  서명을 안 해서 Windows는 SmartScreen "추가 정보 → 실행", macOS는 Finder 우클릭 → 열기가 처음 한 번 필요하다.
+- Windows 설치: 사용자 단위 MSI(`perUserInstall`, `%LOCALAPPDATA%`)라 관리자 권한이 필요 없고, 고정 `upgradeUuid`로 새 MSI가
+  이전 버전을 교체한다(**upgradeUuid를 바꾸면 업그레이드가 끊김**). 시작 메뉴·바탕화면 바로가기 생성.
+- 자체 업데이트(`apps/desktop/.../DesktopUpdater.kt`): 패키지 앱(`jpackage.app-path`가 있을 때)만 켜진다. 배너 → 설치 파일 다운로드
+  (로그인 토큰, SHA-256 검증) → 앱 종료를 기다리는 설치 스크립트 → Windows는 `msiexec /i … /passive` 후 `Moonlet.exe` 재실행
+  (`%LOCALAPPDATA%\Moonlet\updates\install.cmd`, 로그 `msiexec.log`), macOS는 DMG의 `.app`을 `ditto`로 교체(실패 시 롤백) 후
+  재실행(`~/Library/Caches/Moonlet/updates`).
+- 앱의 API 주소·versionCode는 JVM 옵션으로 박힌다(`moonlet.apiBaseUrl.desktop`, `-Dmoonlet.versionCode`). Desktop OAuth 값은
+  로컬은 `client/local.properties`, Actions는 저장소 시크릿 `MOONLET_DESKTOP_CLIENT_ID/SECRET`. 이 맥은 Homebrew JDK뿐이라
+  `compose.desktop.packaging.checkJdkVendor=false`.
 - 업데이트 알림(`/api/app/<platform>/announce`)은 그 플랫폼 기기에만 간다(`Messenger.send(platforms=…)`).
 
 ## 실행 · 검증 명령
 
 ```bash
 # 서버
-cd server && uv run pytest                      # 47개 통과 상태 유지
+cd server && uv run pytest                      # 48개 통과 상태 유지
 uv run python -m moonlet_server.vpn_cli add tokyo-1 --name 도쿄 --country JP   # VPN 노드 등록(토큰 1회 표시) · list/disable/remove/rotate-token
 launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 코드 반영(운영은 launchd 상시 실행)
 tail -f ~/Library/Logs/moonlet-server.log

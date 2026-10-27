@@ -1,0 +1,51 @@
+# Windows 데스크톱 MSI 빌드. MSI는 Windows에서만 만들 수 있어 이 러너에서 빌드하고,
+# 맥의 scripts/release-desktop.sh가 실행·대기·다운로드한 뒤 Moonlet 서버에 게시한다.
+name: windows-desktop
+run-name: windows ${{ inputs.version_name }} (${{ inputs.version_code }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: versionCode (인앱 업데이트 비교용 정수)
+        required: true
+      version_name:
+        description: versionName (MSI 버전, 1.x 이상)
+        required: true
+
+jobs:
+  msi:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Desktop OAuth 클라이언트 값(배포물에 들어가는 공개 성격의 값)은 git에 없으니 저장소 시크릿에서 만든다.
+      - name: local.properties
+        shell: bash
+        env:
+          CLIENT_ID: ${{ secrets.MOONLET_DESKTOP_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.MOONLET_DESKTOP_CLIENT_SECRET }}
+        run: printf 'moonlet.desktopClientId=%s\nmoonlet.desktopClientSecret=%s\n' "$CLIENT_ID" "$CLIENT_SECRET" > client/local.properties
+
+      - name: packageMsi
+        shell: bash
+        working-directory: client
+        run: >
+          ./gradlew :apps:desktop:packageMsi --no-configuration-cache
+          -Pmoonlet.versionCode=${{ inputs.version_code }}
+          -Pmoonlet.versionName=${{ inputs.version_name }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moonlet-msi
+          path: client/apps/desktop/build/compose/binaries/main/msi/*.msi
+          if-no-files-found: error
+          retention-days: 7

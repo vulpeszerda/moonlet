@@ -34,11 +34,20 @@ compose.desktop {
             "-Dmoonlet.googleClientSecret=${localProps.getProperty("moonlet.desktopClientSecret", "")}",
         )
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg)
+            // DMG는 맥에서, MSI는 Windows에서만 만들 수 있다(MSI는 GitHub Actions .github/workflows/windows-desktop.yml).
+            targetFormats(TargetFormat.Dmg, TargetFormat.Msi)
             packageName = "Moonlet"
             packageVersion = appVersionName
             modules("jdk.httpserver", "java.net.http")
             macOS { bundleID = "com.stellaforge.moonlet.desktop" }
+            windows {
+                // 사용자 단위 설치라 관리자 권한 없이 설치·자체 업데이트된다. upgradeUuid는 바꾸면 업그레이드가 끊기니 고정.
+                perUserInstall = true
+                upgradeUuid = "1805ecd9-fbb7-46e0-9b22-9092744ef5f3"
+                menuGroup = "Moonlet"
+                shortcut = true
+                dirChooser = false
+            }
         }
     }
 }

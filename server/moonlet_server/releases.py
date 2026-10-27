@@ -15,8 +15,12 @@ from pathlib import Path
 # 플랫폼 → (파일 확장자, 다운로드 MIME)
 PLATFORMS: dict[str, tuple[str, str]] = {
     "android": (".apk", "application/vnd.android.package-archive"),
-    "desktop": (".dmg", "application/x-apple-diskimage"),  # macOS 데스크톱 앱
+    "desktop": (".dmg", "application/x-apple-diskimage"),  # macOS 데스크톱 앱(이름은 호환 때문에 desktop)
+    "windows": (".msi", "application/x-msi"),  # Windows 데스크톱 앱
 }
+
+# 릴리스 플랫폼 → 알림 받을 기기 플랫폼(devices.platform). 데스크톱 앱은 OS와 무관하게 기기 플랫폼이 desktop이다.
+DEVICE_PLATFORMS = {"android": "android", "desktop": "desktop", "windows": "desktop"}
 
 
 @dataclass(frozen=True)

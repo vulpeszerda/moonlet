@@ -6,13 +6,13 @@ from sqlalchemy import select
 from ..catalog import CAPTAIN
 from ..deps import CurrentUser, MessengerDep, SessionDep
 from ..models import User, UserStatus
-from ..releases import PLATFORMS, Release, ReleaseStore
+from ..releases import DEVICE_PLATFORMS, PLATFORMS, Release, ReleaseStore
 
 router = APIRouter(prefix="/api/app", tags=["app-updates"])
 # 첫 설치용 공개 다운로드. 앱이 없으니 로그인 토큰을 실을 수 없다(받아도 초대된 계정만 로그인된다).
 public_router = APIRouter(tags=["app-updates"])
-PUBLIC_DOWNLOAD_PLATFORMS = {"desktop"}
-APP_NAMES = {"android": "Moonlet", "desktop": "Moonlet 데스크톱"}
+PUBLIC_DOWNLOAD_PLATFORMS = {"desktop", "windows"}
+APP_NAMES = {"android": "Moonlet", "desktop": "Moonlet 데스크톱", "windows": "Moonlet 데스크톱"}
 
 
 class ReleaseOut(BaseModel):
@@ -73,14 +73,14 @@ def download_release(platform: str, version_code: int, request: Request, _: Curr
 
 @public_router.get("/download/{platform}")
 def download_latest_public(platform: str, request: Request) -> FileResponse:
-    """첫 설치용 최신본(데스크톱만). 예: https://moonlet.stella-forge.com/download/desktop"""
+    """첫 설치용 최신본(데스크톱만). 예: https://moonlet.stella-forge.com/download/windows (macOS는 /download/desktop)"""
     if platform not in PUBLIC_DOWNLOAD_PLATFORMS:
         raise HTTPException(status.HTTP_404_NOT_FOUND)
     release = _latest_or_404(request, platform)
     path = _store(request).artifact(platform, release.version_code)
     if path is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND)
-    return FileResponse(path, media_type=release.media_type, filename=f"Moonlet-{release.version_name}.dmg")
+    return FileResponse(path, media_type=release.media_type, filename=f"Moonlet-{release.version_name}{PLATFORMS[platform][0]}")
 
 
 @router.post("/{platform}/announce", status_code=status.HTTP_202_ACCEPTED)
@@ -98,6 +98,6 @@ async def announce_release(
             title=f"{APP_NAMES.get(platform, 'Moonlet')} 업데이트",
             body=f"{release.version_name} 버전이 나왔어요. {release.notes}".strip(),
             kind="app_update",
-            platforms={platform},
+            platforms={DEVICE_PLATFORMS[platform]},
         )
     return _out(release)
