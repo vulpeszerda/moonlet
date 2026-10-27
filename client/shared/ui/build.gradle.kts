@@ -32,7 +32,11 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
             implementation(libs.compose.material3)
+            implementation(libs.navigationevent.compose)
             implementation(libs.lifecycle.viewmodel.compose)
+            // 서버 정의 화면의 image 노드(네트워크 이미지). HTTP 엔진은 core가 플랫폼별로 넣어 둔 Ktor 엔진을 쓴다.
+            implementation(libs.coil.compose)
+            implementation(libs.coil.network.ktor3)
         }
     }
 }

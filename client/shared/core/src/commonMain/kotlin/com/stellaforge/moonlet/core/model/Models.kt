@@ -77,9 +77,6 @@ data class Role(
 )
 
 @Serializable
-data class FeatureContent(val key: String, val title: String, val body: String)
-
-@Serializable
 internal data class LoginResponse(
     @SerialName("access_token") val accessToken: String,
     val me: Me,

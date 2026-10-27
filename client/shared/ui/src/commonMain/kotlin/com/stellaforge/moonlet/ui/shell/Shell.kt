@@ -55,7 +55,7 @@ import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.ui.admin.MembersScreen
 import com.stellaforge.moonlet.ui.admin.RolesScreen
 import com.stellaforge.moonlet.ui.common.Badge
-import com.stellaforge.moonlet.ui.feature.FeatureScreen
+import com.stellaforge.moonlet.ui.sdui.ServerScreen
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import kotlinx.coroutines.launch
 
@@ -94,7 +94,7 @@ internal fun Shell(core: MoonletCore, me: Me) {
             ) {
                 Column {
                     UpdateBanner(core.updates)
-                    Destination(core, me, selected)
+                    Destination(core, me, selected, onOpenMenu = { selectedKey = it })
                 }
             }
         } else {
@@ -131,7 +131,7 @@ internal fun Shell(core: MoonletCore, me: Me) {
                 ) { padding ->
                     Column(Modifier.padding(padding)) {
                         UpdateBanner(core.updates)
-                        Destination(core, me, selected)
+                        Destination(core, me, selected, onOpenMenu = { selectedKey = it })
                     }
                 }
             }
@@ -140,9 +140,12 @@ internal fun Shell(core: MoonletCore, me: Me) {
     }
 }
 
-/** 메뉴 키 → 화면. 모르는 키는 범용 기능 화면으로 처리해 서버에서 메뉴를 추가해도 깨지지 않는다. */
+/**
+ * 메뉴 키 → 화면. 전용 화면이 없는 키(홈 포함)는 서버 정의 화면(SDUI)으로 그리므로
+ * 서버에서 메뉴·화면을 추가하거나 고쳐도 앱 배포가 필요 없다.
+ */
 @Composable
-private fun Destination(core: MoonletCore, me: Me, menu: Menu?) {
+private fun Destination(core: MoonletCore, me: Me, menu: Menu?, onOpenMenu: (String) -> Unit) {
     when (menu?.key) {
         null -> Text("사용할 수 있는 메뉴가 없습니다. 관리자에게 권한을 요청하세요.", Modifier.padding(24.dp))
         Menu.ADMIN_MEMBERS -> MembersScreen(core, me)
@@ -150,7 +153,8 @@ private fun Destination(core: MoonletCore, me: Me, menu: Menu?) {
         Menu.ADMIN_CLAUDE -> ClaudeScreen(core)
         Menu.MESSAGES -> MessagesScreen(core)
         Menu.VPN -> VpnScreen(core)
-        else -> FeatureScreen(core, menu)
+        // 메뉴 키마다 화면 스택을 따로 둔다(key가 바뀌면 다른 ViewModel).
+        else -> ServerScreen(core, menu, onOpenMenu)
     }
 }
 

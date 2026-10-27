@@ -21,11 +21,39 @@ moonlet/
 - **플랫폼 경계는 `PlatformServices` 하나**: 각 앱은 API 주소, `GoogleSignInProvider`, `DedupStore`,
   `PushTokenSource`, `SessionStore`만 채워서 `MoonletCore`를 만들고 `MoonletApp(core)`를 띄운다. 공통 코드는 플랫폼을 모른다.
 - **권한 = 메뉴**: 서버 `catalog.py`의 기능 키 하나가 메뉴 하나다. 클라이언트는 `/api/me`가 준 메뉴만 그리고,
-  모르는 키는 범용 화면으로 처리한다. 서버도 API마다 권한을 다시 확인한다.
+  전용 화면이 없는 키는 서버 정의 화면으로 그린다. 서버도 API마다 권한을 다시 확인한다.
 - **역할**: `captain`(전체 권한, 수정 불가) · `crew` · `visitor` + 앱에서 만드는 사용자 정의 역할.
   집주인(`MOONLET_OWNER_EMAIL`)은 항상 captain이며 강등·비활성화·삭제할 수 없다.
 - **초대**: 관리자가 이메일+역할을 등록 → 그 Google 계정으로 로그인하면 활성화. 목록에 없는 계정은 로그인 불가.
 - **화면 크기 대응**: 840dp 이상은 고정 사이드바(데스크톱·웹·태블릿), 그보다 좁으면 서랍 메뉴(폰).
+
+## 서버 정의 화면 (앱 배포 없이 UI 바꾸기)
+
+홈·체크리스트처럼 전용 네이티브 화면이 없는 메뉴는 서버가 JSON 노드 트리로 내려주고, 앱이 Compose로 그린다.
+서버 코드만 고치고 재시작하면 Android·iOS·데스크톱·웹 화면이 동시에 바뀐다.
+
+```python
+# server/moonlet_server/ui/screens/example.py  (screens/__init__.py에 import 추가)
+from ..nodes import button, call, screen, text, text_field, toast
+from ..registry import UiContext, ui_action, ui_screen
+
+@ui_screen("beta")                       # 메뉴 키 = catalog.py의 기능 키
+def beta(ctx: UiContext) -> dict:
+    return screen("인사", text_field("name", label="이름"), button("보내기", call("hello")))
+
+@ui_action("beta", "hello")
+def hello(ctx: UiContext):
+    return [toast(f"안녕하세요 {ctx.text('name')}님")]
+```
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 반영 — 앱은 다시 열거나 새로고침하면 끝
+```
+
+- 쓸 수 있는 노드·명령은 `server/moonlet_server/ui/nodes.py`, 전체 예시는 `alpha` 메뉴의 **UI 갤러리**.
+- 데이터는 범용 저장소 `ui/store.py`(collection + JSON)에 두면 테이블 추가 없이 기능을 붙일 수 있다.
+- 액션에서 `ctx.invalidate()`를 부르면 그 화면을 열어 둔 다른 기기들도 웹소켓 알림으로 바로 갱신된다.
+- 렌더러에 없는 새 노드 타입이 필요할 때만 앱 배포가 필요하다(구버전 앱은 `fallback` 노드로 대신 그린다).
 
 ## 통신 채널 (웹소켓 + FCM)
 
@@ -142,5 +170,5 @@ cd apps/ios && xcodegen generate && open Moonlet.xcodeproj   # iOS (Xcode 필요
 - [ ] 웹 푸시(FCM Web + 서비스 워커) — 지금은 탭이 열려 있을 때만 수신
 - [x] 서버 상시 실행: launchd `com.stellaforge.moonlet.server` (`ops/` 참고, 로그 `~/Library/Logs/moonlet-server.log`)
 - [ ] DB 마이그레이션(Alembic)
-- [ ] 더미 메뉴를 실제 기능으로 교체
+- [ ] 더미 메뉴(beta/gamma)를 실제 기능(서버 정의 화면)으로 교체
 - [ ] VPN: 해외 VPS 노드 구축, iOS(NetworkExtension) 지원

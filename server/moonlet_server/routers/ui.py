@@ -1,0 +1,112 @@
+"""서버 정의 화면(SDUI) API.
+
+  POST /api/ui/screen  {"route","params"}                         → 화면
+  POST /api/ui/action  {"route","params","action","args","form"}  → {"effects":[명령…]}
+화면 = {"route","params","title","body":[노드…],"actions":[노드…],"topics":[…]}. 노드·명령 형식은 ui/nodes.py.
+앱은 렌더러 버전을 X-Moonlet-UI 헤더로 보낸다. 액션이 ctx.invalidate()한 주제는 웹소켓 {"type":"ui","topics"}로 알린다.
+"""
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Header, HTTPException, Request, status
+from pydantic import BaseModel, Field
+
+from ..catalog import FEATURES_BY_KEY
+from ..deps import CurrentUser, SessionDep
+from ..ui import screens  # noqa: F401  (화면·액션 등록)
+from ..ui.nodes import render, screen, text
+from ..ui.registry import ACTIONS, SCREENS, UiContext, UiError
+
+router = APIRouter(prefix="/api/ui", tags=["ui"])
+
+ROUTE_PATTERN = r"^[a-z][a-z0-9._-]*(/[a-z0-9._-]+)*$"
+
+
+class ScreenRequest(BaseModel):
+    route: str = Field(pattern=ROUTE_PATTERN, max_length=128)
+    params: dict[str, str] = {}
+
+
+class ActionRequest(ScreenRequest):
+    action: str = Field(min_length=1, max_length=64)
+    args: dict[str, Any] = {}
+    form: dict[str, Any] = {}
+
+
+UiVersion = Annotated[int, Header(alias="X-Moonlet-UI")]
+
+
+def _context(body: ScreenRequest, user, session, request: Request, version: int) -> UiContext:
+    feature = FEATURES_BY_KEY.get(body.route.split("/", 1)[0])
+    if feature is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "없는 화면입니다")
+    if feature.key not in user.role.permission_keys:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "권한이 없습니다")
+    return UiContext(
+        user=user, session=session, route=body.route, params=dict(body.params), client_version=version, app=request.app
+    )
+
+
+def _placeholder(ctx: UiContext) -> dict:
+    """화면을 아직 안 만든 메뉴. 메뉴만 추가해도 깨지지 않게 한다."""
+    feature = FEATURES_BY_KEY[ctx.feature]
+    return screen(
+        feature.title,
+        text(f"{ctx.user_label}님({ctx.user.role.name})에게 보이는 {feature.title} 화면입니다.", style="body_medium"),
+        text("아직 서버에 화면이 없어요. server/moonlet_server/ui/screens/ 에 추가하세요.", style="body_small", color="on_surface_variant"),
+    )
+
+
+def _finish(ctx: UiContext, out: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **out,
+        "route": ctx.route,
+        "params": ctx.params,
+        "actions": out.get("actions") or [],
+        "topics": out.get("topics") or [ctx.feature],
+    }
+
+
+def _render(ctx: UiContext) -> dict[str, Any]:
+    fn = SCREENS.get(ctx.route)
+    if fn is None:
+        if "/" in ctx.route:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "없는 화면입니다")
+        fn = _placeholder
+    try:
+        return _finish(ctx, fn(ctx))
+    except UiError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+
+
+@router.post("/screen")
+def get_screen(body: ScreenRequest, user: CurrentUser, session: SessionDep, request: Request, version: UiVersion = 1) -> dict:
+    return _render(_context(body, user, session, request, version))
+
+
+@router.post("/action")
+async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep, request: Request, version: UiVersion = 1) -> dict:
+    """웹소켓 알림을 보내야 해서 async다. 핸들러는 SQLite 짧은 작업이라 루프에서 바로 돌린다."""
+    ctx = _context(body, user, session, request, version)
+    fn = ACTIONS.get((body.route, body.action))
+    if fn is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "없는 동작입니다")
+    ctx.form = body.form
+    ctx.args = body.args
+    try:
+        result = fn(ctx)
+    except UiError as e:
+        session.rollback()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+
+    # None이면 같은 화면을 다시 그리고(폼 초기화), 화면 dict면 그걸로 바꾸고, 리스트면 명령 그대로.
+    if result is None:
+        effects = [render(_render(ctx))]
+    elif isinstance(result, dict):
+        effects = [render(_finish(ctx, result))]
+    else:
+        effects = result
+
+    if ctx.invalidated:
+        await request.app.state.hub.broadcast({"type": "ui", "topics": sorted(ctx.invalidated)})
+    return {"effects": effects}

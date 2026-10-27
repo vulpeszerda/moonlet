@@ -12,7 +12,7 @@ from .db import Database
 from .messaging import Messenger
 from .push import FcmPushSender, NullPushSender, PushSender
 from .realtime import ConnectionHub
-from .routers import admin, app_updates, auth, claude, features, me, messages, vpn, ws
+from .routers import admin, app_updates, auth, claude, features, me, messages, ui, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier
 
 log = logging.getLogger(__name__)
@@ -66,7 +66,7 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for module in (auth, me, features, admin, messages, app_updates, vpn, claude, ws):
+    for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, ws):
         app.include_router(module.router)
 
     @app.get("/health")

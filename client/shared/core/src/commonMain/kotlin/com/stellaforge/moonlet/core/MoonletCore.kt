@@ -7,7 +7,6 @@ import com.stellaforge.moonlet.core.auth.SessionStore
 import com.stellaforge.moonlet.core.auth.SettingsSessionStore
 import com.stellaforge.moonlet.core.claude.ClaudeAuthRepository
 import com.stellaforge.moonlet.core.data.AdminRepository
-import com.stellaforge.moonlet.core.data.FeatureRepository
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.messaging.DedupStore
 import com.stellaforge.moonlet.core.messaging.DeliveryChannel
@@ -17,8 +16,10 @@ import com.stellaforge.moonlet.core.messaging.MessageDeduplicator
 import com.stellaforge.moonlet.core.messaging.PushTokenSource
 import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.network.MoonletApi
+import com.stellaforge.moonlet.core.realtime.ConnectionState
 import com.stellaforge.moonlet.core.realtime.RealtimeClient
 import com.stellaforge.moonlet.core.realtime.RealtimeCredentials
+import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.update.AppInstaller
 import com.stellaforge.moonlet.core.update.UpdateManager
 import com.stellaforge.moonlet.core.vpn.VpnManager
@@ -60,7 +61,8 @@ class MoonletCore(private val platform: PlatformServices) {
     val api = MoonletApi(platform.apiBaseUrl, tokenProvider = platform.sessionStore::readToken)
     val session = SessionManager(api, platform.sessionStore, platform.googleSignIn, scope)
     val admin = AdminRepository(api)
-    val features = FeatureRepository(api)
+    /** 서버 정의 화면(SDUI). */
+    val ui = ServerUiRepository(api)
     val claude = ClaudeAuthRepository(api)
 
     val device = DeviceIdentity(platform.platform)
@@ -73,6 +75,7 @@ class MoonletCore(private val platform: PlatformServices) {
         onMessage = { messages.receive(it, DeliveryChannel.WebSocket) },
         // 서버가 토큰을 거부하면 /api/me로 확인해 세션 만료 처리를 태운다.
         onAuthRejected = { scope.launch { session.refresh() } },
+        onUiInvalidate = ui::invalidate,
     )
     val updates = UpdateManager(
         api = api,
@@ -109,6 +112,15 @@ class MoonletCore(private val platform: PlatformServices) {
                 .collect { allowed -> if (!allowed) vpn.disconnect() }
         }
         scope.launch { vpn.watchdog() }
+        // 끊겨 있던 동안의 화면 갱신 알림은 다시 오지 않으므로, 다시 붙으면 열린 서버 정의 화면을 모두 새로 불러온다.
+        scope.launch {
+            var wasConnected = false
+            realtime.state.collect { state ->
+                val connected = state == ConnectionState.Connected
+                if (connected && !wasConnected) ui.invalidate(setOf(ServerUiRepository.ALL_TOPICS))
+                wasConnected = connected
+            }
+        }
         // 서버가 새 버전을 알리면(kind=app_update) 바로 확인한다.
         scope.launch {
             messages.incoming.collect { if (it.kind == "app_update") updates.check() }

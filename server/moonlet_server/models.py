@@ -1,7 +1,9 @@
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from sqlalchemy import ForeignKey, String
+from typing import Any
+
+from sqlalchemy import JSON, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -135,3 +137,22 @@ class VpnPeer(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     device: Mapped[Device] = relationship(lazy="joined")
+
+
+class Record(Base):
+    """서버 정의 화면(SDUI) 기능이 쓰는 범용 저장소.
+
+    기능마다 테이블을 만들면 마이그레이션이 필요하므로, 서버 코드만으로 기능을 붙일 수 있게 collection + JSON으로 둔다.
+    data를 고칠 때는 새 dict를 대입해야 변경이 감지된다.
+    """
+
+    __tablename__ = "records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    collection: Mapped[str] = mapped_column(String(64), index=True)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    created_by: Mapped[User | None] = relationship(lazy="joined")

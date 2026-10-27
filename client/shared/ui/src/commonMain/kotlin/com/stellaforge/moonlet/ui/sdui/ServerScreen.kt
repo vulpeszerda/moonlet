@@ -1,0 +1,287 @@
+package com.stellaforge.moonlet.ui.sdui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
+import com.stellaforge.moonlet.core.MoonletCore
+import com.stellaforge.moonlet.core.model.Menu
+import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.core.ui.ServerUiRepository
+import com.stellaforge.moonlet.core.ui.UiScreen
+import com.stellaforge.moonlet.ui.common.ScreenScaffold
+import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+
+private val UiJson = Json { ignoreUnknownKeys = true }
+private val INPUT_TYPES = setOf("text_field", "switch", "checkbox", "chips")
+
+/** 뒤로 가기 스택의 화면 하나. 입력 값(폼)은 화면마다 따로 둔다. */
+internal class UiEntry(val route: String, params: Map<String, String>) {
+    var params by mutableStateOf(params)
+    var screen by mutableStateOf<UiScreen?>(null)
+    val form = mutableStateMapOf<String, JsonElement>()
+
+    /** 사용자가 고친 입력 칸. 실시간 갱신으로 다시 그려도 쓰던 글을 날리지 않으려고 기억한다. */
+    val dirty = mutableSetOf<String>()
+
+    /** 서버가 준 값으로 폼을 채운다. [keepEdits]면 사용자가 고치던 글 입력 칸은 그대로 둔다. */
+    fun show(next: UiScreen, keepEdits: Boolean) {
+        val inputs = buildMap { (next.body + next.actions).forEach { collectInputs(it, this) } }
+        val kept = if (keepEdits) {
+            inputs.keys.filter { id -> id in dirty && form.containsKey(id) && inputs[id]?.first == "text_field" }.associateWith { form.getValue(it) }
+        } else {
+            emptyMap()
+        }
+        form.clear()
+        inputs.forEach { (id, typed) -> form[id] = kept[id] ?: typed.second }
+        dirty.retainAll(kept.keys)
+        params = next.params
+        screen = next
+    }
+}
+
+/** 입력 노드의 id → (타입, 초기값). 자식·leading/trailing 등 어디에 있든 찾는다. */
+private fun collectInputs(element: JsonElement, out: MutableMap<String, Pair<String, JsonElement>>) {
+    when (element) {
+        is JsonObject -> {
+            val id = element.str("id")
+            val value = element["value"]
+            if (element.type in INPUT_TYPES && id != null && value != null) out[id] = element.type to value
+            element.values.forEach { collectInputs(it, out) }
+        }
+        is JsonArray -> element.forEach { collectInputs(it, out) }
+        else -> {}
+    }
+}
+
+internal sealed interface UiEvent {
+    data class Toast(val message: String) : UiEvent
+    data class OpenUrl(val url: String) : UiEvent
+    data class OpenMenu(val key: String) : UiEvent
+}
+
+internal class PendingConfirm(val message: String, val commands: List<JsonObject>)
+
+/** 메뉴 하나의 서버 정의 화면 스택. 명령(call·navigate·back …)을 순서대로 실행한다. */
+internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootRoute: String) : ViewModel() {
+    val stack = mutableStateListOf(UiEntry(rootRoute, emptyMap()))
+    val current: UiEntry get() = stack.last()
+
+    var loading by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var confirm by mutableStateOf<PendingConfirm?>(null)
+        private set
+
+    private val _events = Channel<UiEvent>(Channel.BUFFERED)
+    val events = _events.receiveAsFlow()
+
+    init {
+        viewModelScope.launch { fetch(current, keepEdits = false) }
+        viewModelScope.launch {
+            repo.invalidations.collect { topics ->
+                val entry = current
+                val topicsOnScreen = entry.screen?.topics.orEmpty()
+                if (ServerUiRepository.ALL_TOPICS in topics || topicsOnScreen.any { it in topics }) fetch(entry, keepEdits = true)
+            }
+        }
+    }
+
+    fun run(commands: List<JsonObject>) {
+        if (commands.isEmpty()) return
+        viewModelScope.launch { execute(commands) }
+    }
+
+    fun reload() {
+        viewModelScope.launch { fetch(current, keepEdits = true) }
+    }
+
+    fun back() {
+        if (stack.size <= 1) return
+        stack.removeAt(stack.lastIndex)
+        // 하위 화면에서 바꾼 내용이 보이도록 돌아온 화면은 새로 불러온다.
+        reload()
+    }
+
+    fun answerConfirm(accepted: Boolean) {
+        val pending = confirm ?: return
+        confirm = null
+        if (accepted) run(pending.commands)
+    }
+
+    private suspend fun execute(commands: List<JsonObject>) {
+        for ((index, command) in commands.withIndex()) {
+            when (command.type) {
+                "call" -> {
+                    val message = command.str("confirm")
+                    if (message != null) {
+                        // 확인을 받은 뒤 이 명령(확인 없이)부터 나머지를 이어서 실행한다.
+                        confirm = PendingConfirm(message, listOf(JsonObject(command - "confirm")) + commands.drop(index + 1))
+                        return
+                    }
+                    if (!call(command)) return
+                }
+                "navigate" -> {
+                    val route = command.str("route") ?: continue
+                    val params = command.obj("params")?.mapNotNull { (k, v) -> v.text?.let { k to it } }?.toMap().orEmpty()
+                    val entry = UiEntry(route, params)
+                    stack.add(entry)
+                    fetch(entry, keepEdits = false)
+                }
+                "back" -> back()
+                "reload" -> fetch(current, keepEdits = true)
+                "render" -> command.obj("screen")
+                    ?.let { runCatching { UiJson.decodeFromJsonElement<UiScreen>(it) }.getOrNull() }
+                    ?.let { current.show(it, keepEdits = false) }
+                "toast" -> command.str("message")?.let { _events.send(UiEvent.Toast(it)) }
+                "open_url" -> command.str("url")?.let { _events.send(UiEvent.OpenUrl(it)) }
+                "open_menu" -> command.str("key")?.let { _events.send(UiEvent.OpenMenu(it)) }
+                // 모르는 명령은 건너뛴다(새 명령을 서버가 먼저 써도 구버전 앱이 멈추지 않게).
+            }
+        }
+    }
+
+    /** 서버 액션을 호출하고 돌아온 명령을 실행한다. 실패하면 알림만 띄우고 false. */
+    private suspend fun call(command: JsonObject): Boolean {
+        val name = command.str("name") ?: return true
+        val entry = current
+        loading = true
+        val result = try {
+            repo.action(entry.route, entry.params, name, command.obj("args") ?: JsonObject(emptyMap()), entry.form.toMap())
+        } catch (e: ApiException) {
+            _events.send(UiEvent.Toast(e.message))
+            return false
+        } finally {
+            loading = false
+        }
+        // 호출하는 동안 다른 화면으로 옮겨 갔으면 render 결과를 엉뚱한 화면에 덮어쓰지 않는다.
+        if (entry !== current) return true
+        execute(result.effects)
+        return true
+    }
+
+    private suspend fun fetch(entry: UiEntry, keepEdits: Boolean) {
+        loading = true
+        try {
+            val screen = repo.screen(entry.route, entry.params)
+            entry.show(screen, keepEdits)
+            if (entry === current) error = null
+        } catch (e: ApiException) {
+            if (entry === current) error = e.message
+        } finally {
+            loading = false
+        }
+    }
+}
+
+/**
+ * 서버가 내려준 화면을 그리는 범용 화면. 전용 화면이 없는 메뉴는 모두 여기로 온다.
+ * 화면 구성·동작은 서버(server/moonlet_server/ui/screens/)가 정하므로 앱 배포 없이 바꿀 수 있다.
+ */
+@Composable
+internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) -> Unit) {
+    val vm = viewModel(key = "sdui:${menu.key}") { ServerScreenViewModel(core.ui, menu.key) }
+    val entry = vm.current
+    val screen = entry.screen
+    val snackbar = remember { SnackbarHostState() }
+    val uriHandler = LocalUriHandler.current
+    val scope = remember(entry) {
+        RenderScope(
+            form = entry.form,
+            onCommands = vm::run,
+            onEdit = { id, value ->
+                entry.form[id] = value
+                entry.dirty += id
+            },
+        )
+    }
+
+    LaunchedEffect(vm) {
+        vm.events.collect { event ->
+            when (event) {
+                is UiEvent.Toast -> launch { snackbar.showSnackbar(event.message, withDismissAction = true) }
+                is UiEvent.OpenUrl -> runCatching { uriHandler.openUri(event.url) }
+                is UiEvent.OpenMenu -> onOpenMenu(event.key)
+            }
+        }
+    }
+    // 하위 화면이 있으면 시스템 뒤로 가기(Android 뒤로, 웹 브라우저 뒤로 등)로 한 단계 돌아간다.
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = vm.stack.size > 1,
+        onBackCompleted = vm::back,
+    )
+
+    Box(Modifier.fillMaxSize()) {
+        ScreenScaffold(
+            title = screen?.title ?: menu.title,
+            loading = vm.loading,
+            error = vm.error,
+            onRefresh = vm::reload,
+            navigation = if (vm.stack.size > 1) {
+                { IconButton(onClick = vm::back) { Icon(MoonletIcons.Back, contentDescription = "뒤로") } }
+            } else {
+                null
+            },
+            actions = { screen?.actions?.forEach { UiNode(it, scope) } },
+        ) {
+            if (screen != null) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 72.dp),
+                ) {
+                    items(screen.body) { node -> UiNode(node, scope) }
+                }
+            }
+        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth())
+    }
+
+    vm.confirm?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { vm.answerConfirm(false) },
+            text = { Text(pending.message) },
+            confirmButton = { TextButton(onClick = { vm.answerConfirm(true) }) { Text("확인") } },
+            dismissButton = { TextButton(onClick = { vm.answerConfirm(false) }) { Text("취소") } },
+        )
+    }
+}

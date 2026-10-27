@@ -11,7 +11,6 @@ import com.stellaforge.moonlet.core.messaging.Recipient
 import com.stellaforge.moonlet.core.messaging.SendMessageRequest
 import com.stellaforge.moonlet.core.model.DevLoginRequest
 import com.stellaforge.moonlet.core.update.AppRelease
-import com.stellaforge.moonlet.core.model.FeatureContent
 import com.stellaforge.moonlet.core.model.GoogleLoginRequest
 import com.stellaforge.moonlet.core.model.InviteRequest
 import com.stellaforge.moonlet.core.model.LoginResponse
@@ -23,6 +22,11 @@ import com.stellaforge.moonlet.core.model.Role
 import com.stellaforge.moonlet.core.model.RoleCreateRequest
 import com.stellaforge.moonlet.core.model.RoleUpdateRequest
 import com.stellaforge.moonlet.core.model.ServerConfig
+import com.stellaforge.moonlet.core.ui.UI_RENDERER_VERSION
+import com.stellaforge.moonlet.core.ui.UiActionRequest
+import com.stellaforge.moonlet.core.ui.UiActionResult
+import com.stellaforge.moonlet.core.ui.UiScreen
+import com.stellaforge.moonlet.core.ui.UiScreenRequest
 import com.stellaforge.moonlet.core.vpn.VpnPeerRequest
 import com.stellaforge.moonlet.core.vpn.VpnProfile
 import io.ktor.client.HttpClient
@@ -31,6 +35,7 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.header
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -43,6 +48,8 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+
+private const val UI_VERSION_HEADER = "X-Moonlet-UI"
 
 internal val MoonletJson = Json {
     ignoreUnknownKeys = true
@@ -83,8 +90,18 @@ class MoonletApi(
 
     suspend fun me(): Me = call(HttpMethod.Get, "api/me")
 
-    // ---- 기능 ----
-    suspend fun feature(key: String): FeatureContent = call(HttpMethod.Get, "api/features/$key")
+    // ---- 서버 정의 화면(SDUI) ----
+    internal suspend fun uiScreen(request: UiScreenRequest): UiScreen =
+        call(HttpMethod.Post, "api/ui/screen") {
+            header(UI_VERSION_HEADER, UI_RENDERER_VERSION)
+            setBody(request)
+        }
+
+    internal suspend fun uiAction(request: UiActionRequest): UiActionResult =
+        call(HttpMethod.Post, "api/ui/action") {
+            header(UI_VERSION_HEADER, UI_RENDERER_VERSION)
+            setBody(request)
+        }
 
     // ---- 관리자: 구성원 ----
     suspend fun members(): List<Member> = call(HttpMethod.Get, "api/admin/members")
