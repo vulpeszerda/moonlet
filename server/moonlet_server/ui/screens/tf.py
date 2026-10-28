@@ -230,6 +230,14 @@ def tf_home(ctx: UiContext) -> dict:
                         text(f"{_who(names, t['to'])}  {t['progress'] or t['title']}", style="body_small",
                              color="on_surface_variant", max_lines=1)
                     )
+                if not doing:
+                    closed = sorted((t for m in board["modules"] for t in m["closed"]), key=lambda t: t["updated_at"] or 0)
+                    if closed:
+                        last = closed[-1]
+                        lines.append(
+                            text(f"최근 {_ago(last['updated_at'])} · {_who(names, last['to'])}  {last['title'] or _kind(last['kind'])}", style="body_small",
+                                 color="on_surface_variant", max_lines=1)
+                        )
         cards.append(
             card(
                 row(
@@ -266,13 +274,14 @@ def _inbox_card(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
             text(f"{_who(names, t['from'])}{' · 감사 직통' if t.get('to') == '@up:AU' else ''} · {_ago(t['created_at'])}", style="label_small", color="on_surface_variant", weight=1),
             align="center", spacing=8, width="fill",
         ),
-        text(headline, style="body_medium", max_lines=3),
         row(
-            not readonly and t["kind"] != "decision" and button("확인", call("ack", t=t["id"]), variant="tonal", icon="check"),
-            button("열기", open_ticket, variant="text"),
-            spacing=8, arrange="end", width="fill",
+            text(headline, style="body_small", max_lines=2, weight=1),
+            # 보고는 카드에서 바로 확인, 결정은 내용을 봐야 하니 열어서 답한다
+            not readonly and t["kind"] != "decision" and button("확인", call("ack", t=t["id"]), variant="tonal"),
+            spacing=8, align="center", width="fill",
         ),
-        spacing=6,
+        spacing=4,
+        padding=12,
         variant="outlined",
         click=open_ticket,
     )
@@ -321,7 +330,8 @@ def node_screen(ctx: UiContext) -> dict:
             )
 
     module_rows = []
-    for m in modules:
+    busy = lambda m: bool(m.get("paused") or m["doing"] or m["blocked"] or m["todo"])  # noqa: E731
+    for m in sorted(modules, key=lambda m: not busy(m)):
         icon_name, state, color = _module_state(m)
         counts = " · ".join([state] + [f"{label} {len(m[k])}" for k, label in (("doing", "처리 중"), ("todo", "대기"), ("blocked", "막힘")) if m[k]])
         current = next((t for t in m["doing"] if t.get("progress")), None)
@@ -334,7 +344,7 @@ def node_screen(ctx: UiContext) -> dict:
         module_rows.append(
             list_item(
                 names[m["address"]],
-                supporting=f"{counts}\n{detail}" if detail else counts,
+                supporting=(f"{counts}\n{detail}" if detail else counts) if busy(m) else detail,
                 leading=icon(icon_name, color=color),
                 trailing=icon("chevron_right", color="on_surface_variant"),
                 action=navigate("tf/module", node=node.id, addr=m["address"]),
@@ -412,9 +422,10 @@ def module_screen(ctx: UiContext) -> dict:
     board = _tf(_cli(ctx).board, node)
     names = _remember(node, board)
     m = _find_module(board, ctx.params.get("addr", ""))
-    current = ctx.params.get("filter", "open")
+    current = ctx.params.get("filter", "")
     if current not in dict(MODULE_FILTERS):
-        current = "open"
+        # 들어가자마자 빈 화면이 아니게: 진행·대기 → 막힘 → 최근 끝남 중 처음으로 비지 않은 것
+        current = "open" if m["doing"] or m["todo"] else "blocked" if m["blocked"] else "closed" if m["closed"] else "open"
     tickets = {"open": m["doing"] + m["todo"], "blocked": m["blocked"], "closed": m["closed"]}[current]
     icon_name, state, color = _module_state(m)
     counts = {"open": len(m["doing"]) + len(m["todo"]), "blocked": len(m["blocked"]), "closed": len(m["closed"])}
@@ -570,14 +581,23 @@ def ticket_screen(ctx: UiContext) -> dict:
     ))[-3:]
     collapsible = not full and (_is_long(t.get("body")) or _is_long(t.get("result") or ""))
 
-    answer_card = answerable and card(
-        text("답하기", style="title_small"),
-        chips("choice", [(c, c) for c in choices], "확인" if len(choices) == 1 else ""),
-        text_field("note", placeholder="코멘트(선택)" + (" — 보고에 달면 Leader에게 피드백으로 가요" if t["kind"] != "decision" else ""), multiline=True),
-        row(button("답 보내기", call("answer"), icon="send"), arrange="end", width="fill"),
-        spacing=8,
-        variant="outlined",
-    )
+    if t["kind"] == "decision":
+        answer_card = answerable and card(
+            text("답하기", style="title_small"),
+            chips("choice", [(c, c) for c in choices], ""),
+            text_field("note", placeholder="코멘트(선택)", multiline=True),
+            row(button("답 보내기", call("answer"), icon="send"), arrange="end", width="fill"),
+            spacing=8,
+            variant="outlined",
+        )
+    else:
+        # 보고는 고를 게 "확인" 하나뿐이라 칩 없이 버튼으로
+        answer_card = answerable and card(
+            text_field("note", placeholder="코멘트(선택) — 달면 리더에게 피드백으로 가요", multiline=True),
+            row(button("확인", call("answer", choice="확인"), icon="check"), arrange="end", width="fill"),
+            spacing=8,
+            variant="outlined",
+        )
 
     return screen(
         tid,
@@ -629,7 +649,7 @@ def expand(ctx: UiContext) -> None:
 @ui_action("tf/ticket", "answer")
 def answer(ctx: UiContext) -> list:
     node = _writable(ctx)
-    choice = ctx.text("choice")
+    choice = ctx.text("choice") or str(ctx.arg("choice", "") or "")
     if not choice:
         raise UiError("답을 골라 주세요")
     _answered(_tf(_cli(ctx).answer, node, ctx.user, [(ctx.params.get("t", ""), choice, ctx.text("note"))]))

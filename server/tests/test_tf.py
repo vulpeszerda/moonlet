@@ -210,3 +210,12 @@ def test_modules_are_shown_by_korean_name(env):
     assert "구축" in heads and "감사" in heads and "DV" not in heads
     ticket = json.dumps(screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json(), ensure_ascii=False)
     assert "→ 나" in ticket and "엔진" in ticket and "@engine" not in ticket
+
+
+def test_report_is_confirmed_with_button_choice(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    r = action(client, owner, "tf/ticket", "answer", params={"node": "tftf:/", "t": "UP-7"}, args={"choice": "확인"},
+               form={"note": "잘 봤어요"})
+    assert r.status_code == 200, r.text
+    assert "- UP-7 | 확인 | 잘 봤어요" in calls(bin_dir)[-1]["stdin"]
