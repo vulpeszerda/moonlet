@@ -37,11 +37,11 @@ moonlet/
 from ..nodes import button, call, screen, text, text_field, toast
 from ..registry import UiContext, ui_action, ui_screen
 
-@ui_screen("beta")                       # 메뉴 키 = catalog.py의 기능 키
-def beta(ctx: UiContext) -> dict:
+@ui_screen("example")                    # 메뉴 키 = catalog.py의 기능 키
+def example(ctx: UiContext) -> dict:
     return screen("인사", text_field("name", label="이름"), button("보내기", call("hello")))
 
-@ui_action("beta", "hello")
+@ui_action("example", "hello")
 def hello(ctx: UiContext):
     return [toast(f"안녕하세요 {ctx.text('name')}님")]
 ```
@@ -50,7 +50,7 @@ def hello(ctx: UiContext):
 launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 반영 — 앱은 다시 열거나 새로고침하면 끝
 ```
 
-- 쓸 수 있는 노드·명령은 `server/moonlet_server/ui/nodes.py`, 전체 예시는 `alpha` 메뉴의 **UI 갤러리**.
+- 쓸 수 있는 노드·명령은 `server/moonlet_server/ui/nodes.py`, 실제 예시는 `ui/screens/checklist.py`·`home.py`.
 - 데이터는 범용 저장소 `ui/store.py`(collection + JSON)에 두면 테이블 추가 없이 기능을 붙일 수 있다.
 - 액션에서 `ctx.invalidate()`를 부르면 그 화면을 열어 둔 다른 기기들도 웹소켓 알림으로 바로 갱신된다.
 - 렌더러에 없는 새 노드 타입이 필요할 때만 앱 배포가 필요하다(구버전 앱은 `fallback` 노드로 대신 그린다).
@@ -178,5 +178,4 @@ cd apps/ios && xcodegen generate && open Moonlet.xcodeproj   # iOS (Xcode 필요
 - [ ] 웹 푸시(FCM Web + 서비스 워커) — 지금은 탭이 열려 있을 때만 수신
 - [x] 서버 상시 실행: launchd `com.stellaforge.moonlet.server` (`ops/` 참고, 로그 `~/Library/Logs/moonlet-server.log`)
 - [ ] DB 마이그레이션(Alembic)
-- [ ] 더미 메뉴(beta/gamma)를 실제 기능(서버 정의 화면)으로 교체
 - [ ] VPN: 해외 VPS 노드 구축, iOS(NetworkExtension) 지원
