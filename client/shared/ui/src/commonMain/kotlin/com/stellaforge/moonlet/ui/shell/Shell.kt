@@ -39,6 +39,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.text.style.TextOverflow
+import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.TopBarState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -99,6 +104,7 @@ internal fun Shell(core: MoonletCore, me: Me) {
             }
         } else {
             val drawerState = rememberDrawerState(DrawerValue.Closed)
+            val topBar = remember { TopBarState() }
             ModalNavigationDrawer(
                 drawerState = drawerState,
                 drawerContent = {
@@ -120,10 +126,26 @@ internal fun Shell(core: MoonletCore, me: Me) {
                     topBar = {
                         TopAppBar(
                             // 화면 제목은 각 화면이 그리므로 상단 바에는 앱 이름만 둔다.
-                            title = { Text("Moonlet", color = MaterialTheme.colorScheme.primary) },
+                            // 하위 화면이면 뒤로 가기 + 화면 제목, 아니면 메뉴 + 앱 이름.
+                            title = {
+                                val sub = topBar.title
+                                if (sub != null) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                else Text("Moonlet", color = MaterialTheme.colorScheme.primary)
+                            },
                             navigationIcon = {
-                                IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                    Icon(MoonletIcons.Menu, contentDescription = "메뉴")
+                                val back = topBar.onBack
+                                if (back != null) {
+                                    IconButton(onClick = back) { Icon(MoonletIcons.Back, contentDescription = "뒤로") }
+                                } else {
+                                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                        Icon(MoonletIcons.Menu, contentDescription = "메뉴")
+                                    }
+                                }
+                            },
+                            actions = {
+                                topBar.onRefresh?.let { refresh ->
+                                    if (topBar.loading) CircularProgressIndicator(Modifier.padding(8.dp).size(20.dp), strokeWidth = 2.dp)
+                                    IconButton(onClick = refresh) { Icon(MoonletIcons.Refresh, contentDescription = "새로고침") }
                                 }
                             },
                         )
@@ -131,7 +153,9 @@ internal fun Shell(core: MoonletCore, me: Me) {
                 ) { padding ->
                     Column(Modifier.padding(padding)) {
                         UpdateBanner(core.updates)
-                        Destination(core, me, selected, onOpenMenu = { selectedKey = it })
+                        CompositionLocalProvider(LocalTopBar provides topBar) {
+                            Destination(core, me, selected, onOpenMenu = { selectedKey = it })
+                        }
                     }
                 }
             }
