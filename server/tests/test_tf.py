@@ -1,0 +1,202 @@
+import json
+import os
+import stat
+import sys
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from moonlet_server.config import Settings
+from moonlet_server.main import create_app
+from moonlet_server.ui.nodes import COMMAND_TYPES, NODE_TYPES
+
+from test_api import OWNER, FakeGoogle, login
+from test_ui import action, screen, walk
+
+# 실제 taskforce처럼 동작하는 가짜 cli: 받은 인자·stdin을 calls.jsonl에 남기고, 명령마다 정해 둔 JSON을 낸다.
+FAKE_CLI = r'''#!{python}
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+args = sys.argv[1:]
+stdin = sys.stdin.read() if "apply" in args else None
+with open(os.path.join(here, "calls.jsonl"), "a") as f:
+    f.write(json.dumps({{"args": args, "stdin": stdin}}) + "\n")
+fail = os.path.join(here, "fail")
+if os.path.exists(fail):
+    print(json.dumps({{"error": open(fail).read()}}), file=sys.stderr); sys.exit(1)
+pos = [a for a in args if not a.startswith("--")]
+data = json.load(open(os.path.join(here, "data.json")))
+if pos[0] == "human":
+    cmd = pos[2]
+    if cmd == "apply":
+        lines = [l for l in stdin.splitlines() if l.startswith("- ")]
+        out = [{{"id": l[2:].split(" | ")[0], "choice": l.split(" | ")[1], "result": "처리"}} for l in lines]
+    elif cmd == "show":
+        out = data["show"]
+    elif cmd == "send":
+        out = {{"id": "LEADER-9"}}
+    else:
+        out = data.get(cmd, {{}})
+    print(json.dumps(out, ensure_ascii=False))
+elif pos[0] == "logs":
+    print("로그 내용")
+else:
+    print("ok")
+'''
+
+BOARD = {
+    "layer": "/", "leader": "/Leader", "now": 0,
+    "modules": [
+        {"address": "/DV", "summary": "구축", "paused": False,
+         "doing": [{"id": "DV-45", "from": "/EW", "to": "/DV", "kind": "engine-fix", "priority": "P2", "status": "doing",
+                    "title": "#80 한도 분류", "progress": "테스트 실행 중", "progress_at": 0, "blocked_by": [], "result": None,
+                    "created_at": 0, "updated_at": 0}],
+         "todo": [], "blocked": [], "closed": []},
+        {"address": "/AU", "summary": "감사", "paused": {"by": "@outer", "reason": "점검", "at": "x"},
+         "doing": [], "todo": [], "blocked": [], "closed": []},
+    ],
+    "inbox": [
+        {"id": "UP-7", "from": "/Leader", "to": "@up", "kind": "report", "priority": "P2", "status": "todo", "title": "보고",
+         "created_at": 0, "body": {"summary": "재시작 확인"}, "choices": ["확인"], "via": "/Leader"},
+        {"id": "UP-8", "from": "/Leader", "to": "@up", "kind": "report", "priority": "P2", "status": "todo", "title": "보고2",
+         "created_at": 0, "body": {"summary": "머지 완료"}, "choices": ["확인"], "via": "/Leader"},
+        {"id": "UP-10", "from": "/Leader", "to": "@up", "kind": "decision", "priority": "P1", "status": "todo", "title": "결정",
+         "created_at": 0, "body": {"question": "진행할까요?"}, "choices": ["채택"], "via": "/Leader"},
+    ],
+    "mine": [],
+}
+SHOW = {
+    "id": "UP-10", "from_addr": "/Leader", "to_addr": "@up", "kind": "decision", "priority": "P1", "status": "todo",
+    "body": {"question": "진행할까요?", "recommendation": "진행", "options": [{"choice": "A", "effect": "바로"}]},
+    "result": None, "run_id": "R-12", "progress": None, "progress_at": None, "created_at": 0, "blockers": [],
+    "thread": [{"seq": 1, "at": 0, "author": "@engine", "type": "error", "text": "실행 실패"}],
+}
+
+
+@pytest.fixture
+def env(tmp_path):
+    bin_dir = tmp_path / "tfbin"
+    bin_dir.mkdir()
+    cli = bin_dir / "taskforce"
+    cli.write_text(FAKE_CLI.format(python=sys.executable))
+    cli.chmod(cli.stat().st_mode | stat.S_IEXEC)
+    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD, "show": SHOW}, ensure_ascii=False))
+    inst = tmp_path / "tftf"
+    inst.mkdir()
+    now = time.time()
+    nodes = tmp_path / "nodes.toml"
+    nodes.write_text(
+        "".join(
+            f'[[nodes]]\nid = "{i}"\npath = "{inst}"\nparent = "{p}"\npid = {os.getpid()}\ncli = "{cli}"\n'
+            f'alive_at = {now}\nbeat = 30.0\nstate = "running"\n\n'
+            for i, p in [("tftf:/", ""), ("tftf:/DV", "tftf:/"), ("other:/", "")]
+        )
+    )
+    settings = Settings(
+        _env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}", tf_nodes_file=str(nodes), tf_watch=False,
+    )
+    with TestClient(create_app(settings, FakeGoogle())) as c:
+        yield c, bin_dir
+
+
+def calls(bin_dir):
+    path = bin_dir / "calls.jsonl"
+    return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+
+
+def assert_known_types(data):
+    for node in walk(data["body"] + data["actions"]):
+        kind = node.get("type")
+        if kind is None or "label" in node and "value" in node and len(node) == 2:
+            continue
+        assert kind in NODE_TYPES | COMMAND_TYPES, kind
+
+
+def test_owner_sees_all_screens(env):
+    client, _ = env
+    owner = login(client, OWNER)
+    assert "tf" in {m["key"] for m in client.get("/api/me", headers=owner).json()["menus"]}
+    routes = [
+        ("tf", {}), ("tf/node", {"node": "tftf:/"}), ("tf/node", {"node": "tftf:/DV"}),
+        ("tf/module", {"node": "tftf:/", "addr": "/DV"}), ("tf/module", {"node": "tftf:/", "addr": "/AU"}),
+        ("tf/ticket", {"node": "tftf:/", "t": "UP-10"}), ("tf/log", {"node": "tftf:/", "run": "R-12"}),
+        ("tf/send", {"node": "tftf:/"}), ("tf/access", {}),
+    ]
+    for route, params in routes:
+        r = screen(client, owner, route, **params)
+        assert r.status_code == 200, (route, r.text)
+        assert_known_types(r.json())
+    root = json.dumps(screen(client, owner, "tf").json(), ensure_ascii=False)
+    assert "사람 대기 3" in root and "테스트 실행 중" in root
+
+
+def test_menu_only_with_granted_instance(env):
+    client, _ = env
+    owner = login(client, OWNER)
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    # captain이어도 받은 tf가 없으면 메뉴도 화면도 없다
+    assert "tf" not in {m["key"] for m in client.get("/api/me", headers=kid).json()["menus"]}
+    assert screen(client, kid, "tf").status_code == 403
+
+    kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")
+    r = action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"}, form={f"{kid_id}:tftf": True})
+    assert r.status_code == 200, r.text
+    assert "tf" in {m["key"] for m in client.get("/api/me", headers=kid).json()["menus"]}
+
+    text = json.dumps(screen(client, kid, "tf").json(), ensure_ascii=False)
+    assert "tftf" in text and "other" not in text
+    assert screen(client, kid, "tf/node", node="tftf:/DV").status_code == 200  # 하위 노드도 같이
+    assert screen(client, kid, "tf/node", node="other:/").status_code == 400
+    assert screen(client, kid, "tf/access").status_code == 400
+    assert action(client, kid, "tf/access", "grant", args={"user": kid_id, "instance": "other"}).status_code == 400
+
+
+def test_answer_and_bulk_ack_go_through_apply_with_via(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    r = action(client, owner, "tf/ticket", "answer", params={"node": "tftf:/", "t": "UP-10"},
+               form={"choice": "수정 채택", "note": "범위는\n작게"})
+    assert r.status_code == 200, r.text
+    call_ = calls(bin_dir)[-1]
+    assert call_["args"][:4] == ["human", "--via=moonlet", f"--user={OWNER}", call_["args"][3]]
+    assert "apply" in call_["args"]
+    assert "- UP-10 | 수정 채택 | 범위는 작게" in call_["stdin"]
+
+    r = action(client, owner, "tf/node", "ack_all", params={"node": "tftf:/"})
+    assert r.status_code == 200, r.text
+    stdin = calls(bin_dir)[-1]["stdin"]
+    assert "- UP-7 | 확인 | " in stdin and "- UP-8 | 확인 | " in stdin and "UP-10" not in stdin
+
+
+def test_positional_text_cannot_become_option(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    r = action(client, owner, "tf/ticket", "note", params={"node": "tftf:/", "t": "UP-10"}, form={"text": "--drop 장난"})
+    assert r.status_code == 200, r.text
+    [args] = [c["args"] for c in calls(bin_dir) if "note" in c["args"]]
+    assert args[args.index("--"):] == ["--", "UP-10", "--drop 장난"]
+    action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "-x 지시", "priority": "P1", "refs": "up-3 DV-1"})
+    args = calls(bin_dir)[-1]["args"]
+    assert "--priority=P1" in args and "--refs=UP-3,DV-1" in args and args[-2:] == ["--", "-x 지시"]
+
+
+def test_invalid_ids_and_readonly_nodes_are_rejected(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    assert screen(client, owner, "tf/ticket", node="tftf:/", t="../x").status_code == 400
+    assert screen(client, owner, "tf/node", node="nope:/").status_code == 400
+    r = action(client, owner, "tf/ticket", "answer", params={"node": "tftf:/DV", "t": "UP-10"}, form={"choice": "채택"})
+    assert r.status_code == 400 and "보기만" in r.json()["detail"]
+    sub = json.dumps(screen(client, owner, "tf/node", node="tftf:/DV").json(), ensure_ascii=False)
+    assert "새 지시" not in sub and "ack" not in sub
+
+
+def test_tf_error_is_shown(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    (bin_dir / "fail").write_text("이미 done")
+    r = action(client, owner, "tf/node", "ack", params={"node": "tftf:/"}, args={"t": "UP-7"})
+    assert r.status_code == 400 and r.json()["detail"] == "이미 done"

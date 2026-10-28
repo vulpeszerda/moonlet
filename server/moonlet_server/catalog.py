@@ -32,6 +32,9 @@ OWNER_FEATURES: tuple[Feature, ...] = (
     Feature("admin.claude", "Claude", "admin", 120),
 )
 
+# tf 인스턴스 보기·처리. 역할이 아니라 사람마다 집주인이 인스턴스를 골라 준다(tf.py) — 받은 인스턴스가 있을 때만 메뉴가 생긴다.
+TF_FEATURE = Feature("tf", "TF", "admin", 105)
+
 FEATURE_KEYS = frozenset(f.key for f in FEATURES)
 FEATURES_BY_KEY = {f.key: f for f in FEATURES}
 

@@ -45,6 +45,8 @@ def test_every_registered_screen_uses_only_known_types(client):
     )
     params = {"checklist/item": {"id": item_id}, "alpha/detail": {"n": "1"}}
     for route in SCREENS:
+        if route.startswith("tf/"):
+            continue  # tf 하위 화면은 노드가 있어야 해서 test_tf.py가 따로 검사한다
         r = screen(client, owner, route, **params.get(route, {}))
         assert r.status_code == 200, (route, r.text)
         data = r.json()

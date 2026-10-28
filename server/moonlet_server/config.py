@@ -43,6 +43,14 @@ class Settings(BaseSettings):
     claude_config_dir: str = ""
     # 승인 URL을 받은 뒤 코드를 넣기까지 기다리는 시간(초). 지나면 로그인 프로세스를 정리한다.
     claude_login_ttl_seconds: float = 600.0
+    # tf(taskforce) 노드 목록. 비어 있으면 tf 기본 위치(~/.config/taskforce/nodes.toml).
+    tf_nodes_file: str = ""
+    tf_cli_timeout_seconds: float = 20.0
+    # 노드마다 `taskforce watch`를 띄워 화면을 실시간 갱신할지. 노드 목록은 tf_scan_seconds마다 다시 읽는다.
+    tf_watch: bool = True
+    tf_scan_seconds: float = 15.0
+    # 진행 한 줄처럼 잦은 사건은 이 시간(초) 동안 모았다가 한 번에 알린다.
+    tf_flush_seconds: float = 1.5
 
     @property
     def vpn_dns_list(self) -> list[str]:
