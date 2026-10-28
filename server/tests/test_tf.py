@@ -296,3 +296,42 @@ def test_blocked_ticket_row_links_blockers(env):
     page = screen(client, owner, "tf/module", node="tftf:/", addr="/DV", filter="blocked").json()
     pills = [n for n in walk(page["body"]) if n.get("type") == "badge" and n.get("text") in ("AU-7", "LN-3")]
     assert len(pills) == 2 and all(p["click"]["params"]["t"] == p["text"] for p in pills)
+
+
+def _set_show(bin_dir, **fields):
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["show"].update(fields)
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+
+
+def test_ticket_uses_tf_title_body_data(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _set_show(bin_dir, kind="directive", title="타이머 주기를 앞당긴다", body="## 배경\n학습을 더 자주 돌린다.\n\n- LN 매시",
+              data={"url": "https://github.com/vulpeszerda/taskforce-engine/issues/80", "secret_field": 1})
+    page = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()
+    t = texts(page)
+    assert "타이머 주기를 앞당긴다" in t and "배경" in t and "학습을 더 자주 돌린다." in t and "LN 매시" in t
+    assert "secret_field" not in t  # data 중 사람이 볼 것만
+    assert any(n.get("label") == "taskforce-engine issue #80" for n in walk(page["body"]))
+
+
+def test_migrated_ticket_shows_data_with_korean_labels(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _set_show(bin_dir, kind="improve", title="improve 티켓", body="**observation**\n\n관찰한 것\n\n**suggestion**\n\n주기를 바꾼다",
+              data={"observation": "관찰한 것", "suggestion": "주기를 바꾼다"})
+    t = texts(screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json())
+    assert "주기를 바꾼다" in t and "관찰" in t and "관찰한 것" in t
+    assert "improve 티켓" not in t and "observation" not in t and "**observation**" not in t
+
+
+def test_migrated_bullet_format_is_detected(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _set_show(bin_dir, kind="improve", title="improve 티켓",
+              body="- **observation**: 두 번 있었다\n\n**suggestion**\n\n규칙을 넣자\n둘째 줄",
+              data={"observation": "두 번 있었다", "suggestion": "규칙을 넣자\n둘째 줄"})
+    t = texts(screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json())
+    assert "규칙을 넣자" in t and "관찰" in t and "두 번 있었다" in t
+    assert not any("observation" in x or "suggestion" in x for x in t)
