@@ -38,5 +38,8 @@ kotlin {
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor3)
         }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
     }
 }

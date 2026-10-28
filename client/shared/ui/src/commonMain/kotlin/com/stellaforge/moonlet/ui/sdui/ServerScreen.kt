@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -58,6 +59,9 @@ internal class UiEntry(val route: String, params: Map<String, String>) {
     var screen by mutableStateOf<UiScreen?>(null)
     val form = mutableStateMapOf<String, JsonElement>()
 
+    /** 화면마다 스크롤 위치를 따로 둔다(하위 화면에 들어갔다 돌아와도 보던 곳에 있게). */
+    val listState = LazyListState()
+
     /** 사용자가 고친 입력 칸. 실시간 갱신으로 다시 그려도 쓰던 글을 날리지 않으려고 기억한다. */
     val dirty = mutableSetOf<String>()
 
@@ -69,11 +73,15 @@ internal class UiEntry(val route: String, params: Map<String, String>) {
         } else {
             emptyMap()
         }
-        form.clear()
-        inputs.forEach { (id, typed) -> form[id] = kept[id] ?: typed.second }
+        // 바뀐 칸만 고친다(같은 응답이 다시 와도 입력 칸을 비웠다 채우며 다시 그리지 않게).
+        (form.keys - inputs.keys).forEach { form.remove(it) }
+        inputs.forEach { (id, typed) ->
+            val value = kept[id] ?: typed.second
+            if (form[id] != value) form[id] = value
+        }
         dirty.retainAll(kept.keys)
         params = next.params
-        screen = next
+        if (next != screen) screen = next
     }
 }
 
@@ -120,7 +128,8 @@ internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootR
             repo.invalidations.collect { topics ->
                 val entry = current
                 val topicsOnScreen = entry.screen?.topics.orEmpty()
-                if (ServerUiRepository.ALL_TOPICS in topics || topicsOnScreen.any { it in topics }) fetch(entry, keepEdits = true)
+                // 배경 갱신은 로딩 표시 없이 지금 화면을 둔 채 바꾼다(주기적으로 번쩍이지 않게).
+                if (ServerUiRepository.ALL_TOPICS in topics || topicsOnScreen.any { it in topics }) fetch(entry, keepEdits = true, quiet = true)
             }
         }
     }
@@ -137,8 +146,8 @@ internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootR
     fun back() {
         if (stack.size <= 1) return
         stack.removeAt(stack.lastIndex)
-        // 하위 화면에서 바꾼 내용이 보이도록 돌아온 화면은 새로 불러온다.
-        reload()
+        // 하위 화면에서 바꾼 내용이 보이도록 돌아온 화면은 새로 불러온다(보던 화면은 그대로 둔 채).
+        viewModelScope.launch { fetch(current, keepEdits = true, quiet = true) }
     }
 
     fun answerConfirm(accepted: Boolean) {
@@ -162,9 +171,18 @@ internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootR
                 "navigate" -> {
                     val route = command.str("route") ?: continue
                     val params = command.obj("params")?.mapNotNull { (k, v) -> v.text?.let { k to it } }?.toMap().orEmpty()
+                    val from = current
                     val entry = UiEntry(route, params)
+                    // 응답이 올 때까지 지금 화면을 보여 주고, 받은 뒤에 쌓는다(빈 화면이 잠깐 보이지 않게).
+                    val failure = load(entry, keepEdits = false)
+                    if (failure != null) {
+                        _events.send(UiEvent.Toast(failure))
+                        return
+                    }
+                    // 기다리는 동안 다른 화면으로 옮겨 갔으면 엉뚱한 곳에 쌓지 않는다.
+                    if (current !== from) return
                     stack.add(entry)
-                    fetch(entry, keepEdits = false)
+                    error = null
                 }
                 "back" -> back()
                 "reload" -> fetch(current, keepEdits = true)
@@ -198,16 +216,21 @@ internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootR
         return true
     }
 
-    private suspend fun fetch(entry: UiEntry, keepEdits: Boolean) {
-        loading = true
-        try {
-            val screen = repo.screen(entry.route, entry.params)
-            entry.show(screen, keepEdits)
-            if (entry === current) error = null
+    private suspend fun fetch(entry: UiEntry, keepEdits: Boolean, quiet: Boolean = false) {
+        val failure = load(entry, keepEdits, quiet)
+        if (entry === current) error = failure
+    }
+
+    /** 화면을 불러와 [entry]에 채운다. 실패하면 오류 문구를 돌려준다. [quiet]면 로딩 표시를 켜지 않는다. */
+    private suspend fun load(entry: UiEntry, keepEdits: Boolean, quiet: Boolean = false): String? {
+        if (!quiet) loading = true
+        return try {
+            entry.show(repo.screen(entry.route, entry.params), keepEdits)
+            null
         } catch (e: ApiException) {
-            if (entry === current) error = e.message
+            e.message
         } finally {
-            loading = false
+            if (!quiet) loading = false
         }
     }
 }
@@ -262,6 +285,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
             if (screen != null) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
+                    state = entry.listState,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = 72.dp),
                 ) {
