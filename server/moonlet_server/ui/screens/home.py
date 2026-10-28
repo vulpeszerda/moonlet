@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from ...catalog import FEATURES
 from ...models import Message
 from ..nodes import (
-    badge, card, column, icon, list_item, open_menu, progress, row, screen, text,
+    card, column, icon, list_item, open_menu, progress, row, screen, text,
 )
 from ..registry import UiContext, ui_screen
 from . import checklist
@@ -41,12 +41,17 @@ def home(ctx: UiContext) -> dict:
             row(
                 icon("check_circle", color="primary"),
                 text("체크리스트", style="title_medium", weight=1),
-                badge(f"남은 것 {len(left)}"),
+                left and text(f"{len(left)}개 남음", style="label_large", color="primary"),
                 spacing=8,
                 align="center",
             ),
             items and progress(done / len(items)),
-            text(", ".join(left[:5]) + (" …" if len(left) > 5 else "") if left else "모두 끝냈어요", style="body_medium", color="on_surface_variant"),
+            text(
+                ", ".join(left[:5]) + (" …" if len(left) > 5 else "") if left else "모두 끝냈어요" if items else "아직 항목이 없어요",
+                style="body_medium",
+                color="on_surface_variant",
+                max_lines=2,
+            ),
             spacing=10,
             click=open_menu("checklist"),
         )

@@ -122,10 +122,15 @@ def test_action_broadcasts_invalidation_over_websocket(client):
 
 def test_home_shows_checklist_summary_and_shortcuts(client):
     owner = login(client, OWNER)
+    texts = [n.get("text") for n in walk(screen(client, owner, "home").json()["body"])]
+    assert "아직 항목이 없어요" in texts and not any(t and t.endswith("개 남음") for t in texts)
+
     action(client, owner, "checklist", "add", form={"text": "휴지"})
     data = screen(client, owner, "home").json()
-    texts = [n.get("text") for n in walk(data["body"])]
-    assert "남은 것 1" in texts and "휴지" in texts
+    nodes = list(walk(data["body"]))
+    texts = [n.get("text") for n in nodes]
+    assert "1개 남음" in texts and "휴지" in texts
+    assert next(n for n in nodes if n.get("text") == "휴지")["max_lines"] == 2
     assert {"type": "open_menu", "key": "alpha"} in list(walk(data["body"]))
     assert set(data["topics"]) == {"home", "checklist"}
 
