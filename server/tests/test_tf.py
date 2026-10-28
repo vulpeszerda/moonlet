@@ -73,7 +73,7 @@ BOARD = {
         {"id": "UP-8", "from": "/Leader", "to": "@up", "kind": "report", "priority": "P2", "status": "todo", "title": "보고2",
          "created_at": 0, "body": {"summary": "머지 완료"}, "choices": ["확인"], "via": "/Leader"},
         {"id": "UP-10", "from": "/Leader", "to": "@up", "kind": "decision", "priority": "P1", "status": "todo", "title": "결정",
-         "created_at": 0, "body": {"question": "진행할까요?"}, "choices": ["채택"], "via": "/Leader"},
+         "created_at": 0, "body": {"question": "진행할까요?"}, "choices": ["채택", "수정 채택", "기각", "보류"], "via": "/Leader"},
     ],
     "mine": [],
 }
@@ -344,3 +344,63 @@ def test_migrated_bullet_format_is_detected(env):
     t = texts(screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json())
     assert "규칙을 넣자" in t and "관찰" in t and "두 번 있었다" in t
     assert not any("observation" in x or "suggestion" in x for x in t)
+
+
+# ---- 티켓별 선택지(moonlet #23, tf #131) ----
+
+
+def _set_inbox(bin_dir, tid, **fields):
+    data = json.loads((bin_dir / "data.json").read_text())
+    for item in data["board"]["inbox"]:
+        if item["id"] == tid:
+            item.update(fields)
+            if item.get("choices") is None:
+                item.pop("choices")
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+
+
+def _chip_labels(page):
+    return [o["label"] for n in walk(page["body"]) if n.get("type") == "chips" and n.get("id") == "choice" for o in n["options"]]
+
+
+def test_decision_with_options_uses_tf_choices(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    options = [{"id": "A", "label": "작게", "effect": "이번 주 안", "recommended": True}, {"id": "B", "label": "크게"}]
+    _set_show(bin_dir, title="결정", body="둘 중 하나", data={"options": options})
+    _set_inbox(bin_dir, "UP-10", choices=["A: 작게 (추천)", "B: 크게", "기각", "보류", "다른 방향"])
+    page = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()
+    assert _chip_labels(page) == ["A: 작게 (추천)", "B: 크게", "기각", "보류", "다른 방향"]
+    t = texts(page)
+    assert any("A: 작게 (추천)" in x and "이번 주 안" in x for x in t) and any("B: 크게" in x for x in t)
+
+    params = {"node": "tftf:/", "t": "UP-10"}
+    r = action(client, owner, "tf/ticket", "answer", params=params, form={"choice": "다른 방향"})
+    assert r.status_code == 400 and "코멘트" in r.json()["detail"]
+    r = action(client, owner, "tf/ticket", "answer", params=params, form={"choice": "B: 크게"})
+    assert r.status_code == 200, r.text
+    assert "- UP-10 | B: 크게 | " in calls(bin_dir)[-1]["stdin"]
+
+
+def test_decision_without_choices_falls_back_to_old_list(env):
+    # choices가 없는 옛 tf
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _set_inbox(bin_dir, "UP-10", choices=None)
+    page = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()
+    assert _chip_labels(page) == ["채택", "수정 채택", "기각", "보류"]
+
+
+def test_report_new_choices_need_comment(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _set_show(bin_dir, id="UP-7", kind="report", title="보고", body="머지했어요", data={})
+    _set_inbox(bin_dir, "UP-7", choices=["확인", "다시 해 줘", "후속 지시"])
+    page = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-7").json()
+    assert _chip_labels(page) == ["확인", "다시 해 줘", "후속 지시"]
+    params = {"node": "tftf:/", "t": "UP-7"}
+    r = action(client, owner, "tf/ticket", "answer", params=params, form={"choice": "다시 해 줘"})
+    assert r.status_code == 400 and "코멘트" in r.json()["detail"]
+    r = action(client, owner, "tf/ticket", "answer", params=params, form={"choice": "후속 지시", "note": "테스트도 더해 줘"})
+    assert r.status_code == 200, r.text
+    assert "- UP-7 | 후속 지시 | 테스트도 더해 줘" in calls(bin_dir)[-1]["stdin"]

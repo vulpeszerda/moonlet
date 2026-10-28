@@ -29,8 +29,10 @@ KIND_LABELS = {
     "feedback": "피드백", "ops": "운영",
 }
 STATUS_LABELS = {"todo": "대기", "doing": "처리 중", "done": "완료", "dropped": "포기", "cancelled": "취소", "blocked": "막힘"}
-# tf humanboard.choices와 같은 규칙(결정 외에는 "확인"뿐). tf가 받지 않는 선택이면 tf가 오류로 돌려준다.
+# 선택지는 tf가 inbox 항목마다 주는 choices를 그대로 쓴다(tf #131). 아래는 choices가 없는 옛 tf용 대체 목록.
 DECISION_CHOICES = ("채택", "수정 채택", "기각", "보류")
+# tf #131에서 코멘트가 있어야 받는 선택. tf도 거절하지만 화면에서 먼저 막는다.
+NEEDS_COMMENT = ("다른 방향", "다시 해 줘", "후속 지시")
 # 티켓 본문(JSON)의 흔한 키를 사람이 읽는 순서·이름으로. 나머지 키는 뒤에 키 이름 그대로.
 BODY_LABELS = {
     "question": "질문", "summary": "요약", "text": "내용", "title": "제목", "recommendation": "추천",
@@ -667,8 +669,15 @@ def _value_nodes(value, full: bool) -> list:
         out = []
         for item in value:
             if isinstance(item, dict):
-                head = item.get("choice") or item.get("title") or ""
-                rest = " · ".join(f"{v}" for k, v in item.items() if k not in ("choice", "title") and v)
+                if item.get("label"):
+                    # tf #131 data.options: {"id", "label", "effect", "recommended"}
+                    head = f"{item['id']}: {item['label']}" if item.get("id") else str(item["label"])
+                    head += " (추천)" if item.get("recommended") is True else ""
+                    skip = ("id", "label", "recommended")
+                else:
+                    head = item.get("choice") or item.get("title") or ""
+                    skip = ("choice", "title")
+                rest = " · ".join(f"{v}" for k, v in item.items() if k not in skip and v)
                 out.append(text(md.inline(f"• {head}" + (f"\n  {rest}" if rest else "")), style="body_medium", max_lines=None if full else LONG_TEXT))
             else:
                 out.append(text(md.inline(f"• {item}"), style="body_medium"))
@@ -767,6 +776,15 @@ def _is_legacy_body(body: str, data: dict) -> bool:
     return bool(m and m.group(1).strip() in data)
 
 
+def _choices(ctx: UiContext, node: tf.Node, t: dict) -> list[str]:
+    """사람이 고를 수 있는 답. tf가 inbox 항목에 주는 choices(show에는 없다)를 쓰고, 없는 옛 tf면 대체 목록."""
+    board = _tf(_cli(ctx).board, node)
+    item = next((i for i in board["inbox"] if i.get("id") == t["id"]), {})
+    if isinstance(item.get("choices"), list) and item["choices"]:
+        return [str(c) for c in item["choices"]]
+    return list(DECISION_CHOICES) if t["kind"] == "decision" else ["확인"]
+
+
 @ui_screen("tf/ticket")
 def ticket_screen(ctx: UiContext) -> dict:
     node = _node(ctx)
@@ -805,16 +823,19 @@ def ticket_screen(ctx: UiContext) -> dict:
         sections += _body_nodes({k: v for k, v in data.items() if k in DATA_KEYS}, full)
     thread = t.get("thread") or []
 
-    if t["kind"] == "decision":
+    choices = _choices(ctx, node, t) if answerable else []
+    if t["kind"] == "decision" or len(choices) > 1:
+        must = [c for c in choices if c in NEEDS_COMMENT]
+        hint = "코멘트(선택)" + (f" — {'·'.join(must)}{_josa(must[-1], '은')} 꼭 적어 주세요" if must else "")
         answer_card = answerable and column(
             text("답하기", style="title_small", font_weight="semibold"),
-            chips("choice", [(c, c) for c in DECISION_CHOICES], ""),
-            text_field("note", placeholder="코멘트(선택)", multiline=True),
+            chips("choice", [(c, c) for c in choices], ""),
+            text_field("note", placeholder=hint, multiline=True),
             button("답 보내기", call("answer"), icon="send", width="fill"),
-            spacing=10, bg=HUMAN_BG, radius=16, padding=16, width="fill",
+            spacing=10, bg=HUMAN_BG if t["kind"] == "decision" else "surface_container_high", radius=16, padding=16, width="fill",
         )
     else:
-        # 보고는 고를 게 "확인" 하나뿐이라 칩 없이 버튼으로
+        # 고를 게 "확인" 하나뿐인 보고(옛 tf)는 칩 없이 버튼으로
         answer_card = answerable and column(
             text_field("note", placeholder="코멘트(선택) — 달면 리더에게 피드백으로 가요", multiline=True),
             button("확인", call("answer", choice="확인"), icon="check", width="fill"),
@@ -877,6 +898,8 @@ def answer(ctx: UiContext) -> list:
     choice = ctx.text("choice") or str(ctx.arg("choice", "") or "")
     if not choice:
         raise UiError("답을 골라 주세요")
+    if choice in NEEDS_COMMENT and not ctx.text("note"):
+        raise UiError(f"'{choice}'{_josa(choice, '은')} 코멘트를 적어 주세요")
     _answered(_tf(_cli(ctx).answer, node, ctx.user, [(ctx.params.get("t", ""), choice, ctx.text("note"))]))
     ctx.invalidate("tf", f"tf:{node.id}", f"tf:{node.id}:{ctx.params.get('t', '')}")
     return [toast(f"'{choice}'로 답했어요"), back()]
