@@ -834,7 +834,6 @@ def ticket_screen(ctx: UiContext) -> dict:
         ),
         waiting and _section("기다리는 티켓", len(waiting), alert=True),
         waiting and _group(*[_blocker_row(ctx, node, b, names) for b in waiting]),
-        answer_card,
         _group(*sections),
         t.get("result") and column(
             text("결과", style="label_medium", color="primary", font_weight="semibold"),
@@ -842,6 +841,7 @@ def ticket_screen(ctx: UiContext) -> dict:
             spacing=6, bg="surface_container_low", radius=16, padding=[12, 14], width="fill",
         ),
         collapsible and button("전체 펼치기", call("expand"), variant="text"),
+        answer_card,
         (cancellable or runs) and row(
             cancellable and button("지시 취소", call("cancel", confirm="이 지시를 취소할까요?"), variant="danger", icon="close"),
             *[button(f"로그 {r}", navigate("tf/log", node=node.id, run=r), variant="text", icon="description") for r in runs],

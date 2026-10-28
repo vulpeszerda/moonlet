@@ -316,6 +316,15 @@ def test_ticket_uses_tf_title_body_data(env):
     assert any(n.get("label") == "taskforce-engine issue #80" for n in walk(page["body"]))
 
 
+def test_answer_card_comes_after_body(env):
+    # moonlet #29: 질문을 다 읽은 자리 바로 아래에서 답한다
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _set_show(bin_dir, title="결정", body="## 배경\n질문 본문", data={})
+    t = texts(screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json())
+    assert t.index("질문 본문") < t.index("답하기") < t.index("진행 스레드")
+
+
 def test_migrated_ticket_shows_data_with_korean_labels(env):
     client, bin_dir = env
     owner = login(client, OWNER)
