@@ -1,8 +1,10 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from moonlet_server.bootstrap import seed
 from moonlet_server.config import Settings
 from moonlet_server.main import create_app
+from moonlet_server.models import Role, RolePermission
 from moonlet_server.security import GoogleIdentity, InvalidToken
 
 OWNER = "owner@example.com"
@@ -55,7 +57,7 @@ def test_owner_is_captain_with_all_menus(client):
     me = client.get("/api/me", headers=login(client, OWNER)).json()
     assert me["user"]["role"]["key"] == "captain"
     assert me["user"]["is_owner"] is True
-    assert {m["key"] for m in me["menus"]} >= {"home", "alpha", "admin.members", "admin.roles"}
+    assert {m["key"] for m in me["menus"]} >= {"home", "vpn", "admin.members", "admin.roles"}
 
 
 def test_invite_then_menus_follow_role_permissions(client):
@@ -67,13 +69,48 @@ def test_invite_then_menus_follow_role_permissions(client):
     kid = login(client, "kid@example.com")
     me = client.get("/api/me", headers=kid).json()
     assert [m["key"] for m in me["menus"]] == ["home"]
-    assert client.get("/api/features/alpha", headers=kid).status_code == 403
+    assert client.get("/api/features/checklist", headers=kid).status_code == 403
     assert client.get("/api/admin/members", headers=kid).status_code == 403
 
-    # 관리자가 Visitor 역할에 alpha 권한을 주면 즉시 반영된다.
-    r = client.patch("/api/admin/roles/visitor", json={"permissions": ["home", "alpha"]}, headers=owner)
+    # 관리자가 Visitor 역할에 checklist 권한을 주면 즉시 반영된다.
+    r = client.patch("/api/admin/roles/visitor", json={"permissions": ["home", "checklist"]}, headers=owner)
     assert r.status_code == 200
-    assert client.get("/api/features/alpha", headers=kid).status_code == 200
+    assert client.get("/api/features/checklist", headers=kid).status_code == 200
+
+
+def test_dummy_menus_are_gone(client):
+    owner = login(client, OWNER)
+    dummies = {"alpha", "beta", "gamma"}
+    keys = {p["key"] for p in client.get("/api/admin/permissions", headers=owner).json()}
+    assert keys and not keys & dummies
+    assert not {m["key"] for m in client.get("/api/me", headers=owner).json()["menus"]} & dummies
+    roles = client.get("/api/admin/roles", headers=owner).json()
+    crew = next(r for r in roles if r["key"] == "crew")
+    assert set(crew["permissions"]) == {"home", "messages", "checklist"}
+
+
+def test_stale_permissions_in_db_are_hidden_and_cleaned(client):
+    """운영 DB에 지운 메뉴의 권한(alpha·beta)이 남아 있어도 깨지지 않고, 재시작 때 seed가 지운다."""
+    owner = login(client, OWNER)
+    client.post("/api/admin/members", json={"email": "mom@example.com", "role_key": "crew"}, headers=owner)
+    db = client.app.state.db
+    with db.open() as session:
+        crew = session.get(Role, "crew")
+        crew.permissions += [RolePermission(permission_key=k) for k in ("alpha", "beta")]
+        session.commit()
+
+    mom = login(client, "mom@example.com")
+    me = client.get("/api/me", headers=mom)
+    assert me.status_code == 200
+    assert not {m["key"] for m in me.json()["menus"]} & {"alpha", "beta"}
+    home = client.post("/api/ui/screen", json={"route": "home", "params": {}}, headers=mom | {"X-Moonlet-UI": "1"})
+    assert home.status_code == 200
+    assert client.get("/api/admin/roles", headers=owner).status_code == 200
+
+    with db.open() as session:
+        seed(session, OWNER)
+    with db.open() as session:
+        assert session.get(Role, "crew").permission_keys == {"home", "messages", "checklist"}
 
 
 def test_owner_cannot_be_changed(client):

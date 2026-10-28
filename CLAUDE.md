@@ -55,8 +55,8 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   id/value가 폼 상태이고 call 때 form으로 올라간다. 실시간 갱신으로 다시 그릴 때 사용자가 쓰던 text_field 값은 유지.
   **모르는 노드 타입은 `fallback` 노드를 그리거나 건너뛰고, 모르는 명령·속성은 무시**한다 — 서버가 새 기능을 먼저 써도 구버전
   앱이 깨지지 않는다. 렌더러에 노드/명령을 추가할 땐 `UI_RENDERER_VERSION`을 올리고 서버 `NODE_TYPES`에도 추가한다.
-- 화면 예: `home`(인사·체크리스트 요약·바로가기), `checklist`(가족 공용 체크리스트, 실시간 동기화, 하위 `checklist/item`),
-  `alpha`(컴포넌트 갤러리 — 렌더러 확인용). `tests/test_ui.py`가 등록된 모든 화면이 아는 노드 타입만 쓰는지 검사한다.
+- 화면 예: `home`(인사·체크리스트 요약·바로가기), `checklist`(가족 공용 체크리스트, 실시간 동기화, 하위 `checklist/item`).
+  `tests/test_ui.py`가 등록된 모든 화면이 아는 노드 타입만 쓰는지 검사한다.
 
 ## 통신 채널 (웹소켓 + FCM)
 
@@ -216,4 +216,4 @@ Firebase BoM 35.0.1 · JDK 21(brew openjdk@21).
 - iOS: Xcode 설치 후 빌드 확인, APNs 키 등록 후 FCM 연결(Apple Developer 계정 필요).
 - 기기 인증: Developer Console Devices에서 기기별 초대 링크 → 기기에서 받은 코드 입력(한국은 2027 단속 전까지 선택).
 - VPN: 해외 VPS 노드 실제 구축(`vpn_cli add` → `install.sh`, 클라우드 방화벽에서 UDP 51820), iOS Packet Tunnel.
-- 웹 푸시(FCM Web), DB 마이그레이션(Alembic), 더미 메뉴(beta/gamma)를 실제 기능(SDUI 화면)으로 교체.
+- 웹 푸시(FCM Web), DB 마이그레이션(Alembic).

@@ -43,7 +43,7 @@ def test_every_registered_screen_uses_only_known_types(client):
     item_id = next(
         n["action"]["params"]["id"] for n in walk(screen(client, owner, "checklist").json()) if n.get("type") == "list_item"
     )
-    params = {"checklist/item": {"id": item_id}, "alpha/detail": {"n": "1"}}
+    params = {"checklist/item": {"id": item_id}}
     for route in SCREENS:
         if route.startswith("tf/"):
             continue  # tf 하위 화면은 노드가 있어야 해서 test_tf.py가 따로 검사한다
@@ -59,9 +59,9 @@ def test_every_registered_screen_uses_only_known_types(client):
 
 
 def test_unregistered_menu_gets_placeholder_screen(client):
-    r = screen(client, login(client, OWNER), "beta")
+    r = screen(client, login(client, OWNER), "vpn")
     assert r.status_code == 200
-    assert r.json()["title"] == "시험 메뉴 베타"
+    assert r.json()["title"] == "VPN"
 
 
 def test_permission_and_unknown_routes(client):
@@ -72,7 +72,8 @@ def test_permission_and_unknown_routes(client):
     assert screen(client, guest, "checklist").status_code == 403
     assert action(client, guest, "checklist", "add", form={"text": "x"}).status_code == 403
     assert screen(client, owner, "nope").status_code == 404
-    assert screen(client, owner, "alpha/nope").status_code == 404
+    assert screen(client, owner, "checklist/nope").status_code == 404
+    assert screen(client, owner, "alpha").status_code == 404  # 지운 더미 메뉴
     assert screen(client, owner, "../etc").status_code == 422
     assert action(client, owner, "checklist", "nope").status_code == 404
 
@@ -131,7 +132,7 @@ def test_home_shows_checklist_summary_and_shortcuts(client):
     texts = [n.get("text") for n in nodes]
     assert "1개 남음" in texts and "휴지" in texts
     assert next(n for n in nodes if n.get("text") == "휴지")["max_lines"] == 2
-    assert {"type": "open_menu", "key": "alpha"} in list(walk(data["body"]))
+    assert {"type": "open_menu", "key": "vpn"} in list(walk(data["body"]))
     assert set(data["topics"]) == {"home", "checklist"}
 
 
@@ -144,14 +145,6 @@ def test_home_entries_are_cards_with_chevrons(client):
     assert rows and all(n["trailing"]["name"] == "chevron_right" for n in rows)
     shortcuts = next(c for c in cards if c.get("spacing") == 0)
     assert len(shortcuts["children"]) > 1 and shortcuts["padding"] == 0
-
-
-def test_gallery_echo_action(client):
-    owner = login(client, OWNER)
-    r = action(client, owner, "alpha", "echo", form={"name": "달", "count": "2", "polite": True, "mood": "happy", "tags": ["a", "c"]})
-    [effect] = r.json()["effects"]
-    assert effect == {"type": "toast", "message": "안녕하세요 달 ×2 · 기분 happy · 태그 a,c"}
-    assert action(client, owner, "alpha", "echo", form={"count": "많이"}).status_code == 400
 
 
 def test_unknown_icon_is_rejected_at_build_time():
