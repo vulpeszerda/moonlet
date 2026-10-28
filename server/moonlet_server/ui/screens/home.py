@@ -57,12 +57,15 @@ def home(ctx: UiContext) -> dict:
         count = ctx.session.scalar(
             select(func.count()).select_from(Message).where(Message.user_id == ctx.user.id, Message.created_at >= since)
         )
-        recent = list_item(
-            "메시지",
-            supporting=f"최근 하루 동안 {count}개 받았어요" if count else "최근 하루 동안 받은 메시지가 없어요",
-            leading=icon("mail", color="primary"),
-            trailing=icon("chevron_right", color="on_surface_variant"),
-            action=open_menu("messages"),
+        recent = card(
+            list_item(
+                "메시지",
+                supporting=f"최근 하루 동안 {count}개 받았어요" if count else "최근 하루 동안 받은 메시지가 없어요",
+                leading=icon("mail", color="primary"),
+                trailing=icon("chevron_right", color="on_surface_variant"),
+                action=open_menu("messages"),
+            ),
+            padding=0,
         )
 
     granted = ctx.user.role.permission_keys
@@ -70,6 +73,7 @@ def home(ctx: UiContext) -> dict:
         list_item(
             f.title,
             leading=icon(MENU_ICONS.get(f.key, "star"), color="secondary"),
+            trailing=icon("chevron_right", color="on_surface_variant"),
             action=open_menu(f.key),
         )
         for f in sorted(FEATURES, key=lambda f: f.order)
@@ -87,6 +91,6 @@ def home(ctx: UiContext) -> dict:
         summary,
         recent,
         shortcuts and text("바로가기", style="label_large", color="on_surface_variant", padding=[8, 0, 0, 0]),
-        *shortcuts,
+        shortcuts and card(*shortcuts, padding=0, spacing=0),
         topics=["home", "checklist"],
     )

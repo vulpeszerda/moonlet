@@ -130,6 +130,17 @@ def test_home_shows_checklist_summary_and_shortcuts(client):
     assert set(data["topics"]) == {"home", "checklist"}
 
 
+def test_home_entries_are_cards_with_chevrons(client):
+    data = screen(client, login(client, OWNER), "home").json()
+    cards = [n for n in data["body"] if n.get("type") == "card"]
+    rows = [n for c in cards for n in c["children"] if n.get("type") == "list_item"]
+    # 메시지 줄과 바로가기 줄은 모두 카드 안에 있고, 줄마다 › 화살표가 있다.
+    assert not [n for n in data["body"] if n.get("type") == "list_item"]
+    assert rows and all(n["trailing"]["name"] == "chevron_right" for n in rows)
+    shortcuts = next(c for c in cards if c.get("spacing") == 0)
+    assert len(shortcuts["children"]) > 1 and shortcuts["padding"] == 0
+
+
 def test_gallery_echo_action(client):
     owner = login(client, OWNER)
     r = action(client, owner, "alpha", "echo", form={"name": "달", "count": "2", "polite": True, "mood": "happy", "tags": ["a", "c"]})
