@@ -1,6 +1,9 @@
 """ORM 객체 → 응답 스키마 변환."""
 
-from .catalog import FEATURES, OWNER_FEATURES
+from sqlalchemy.orm import object_session
+
+from . import tf
+from .catalog import FEATURES, OWNER_FEATURES, TF_FEATURE
 from .models import User
 from .schemas import MenuOut, MeOut, RoleRef, UserOut
 
@@ -19,13 +22,22 @@ def user_out(user: User) -> UserOut:
     )
 
 
-def me_out(user: User) -> MeOut:
+def granted_keys(user: User) -> set[str]:
+    """역할 권한 + 집주인 전용 메뉴 + 사람마다 주는 메뉴(tf)."""
     granted = set(user.role.permission_keys)
     if user.is_owner:
         granted |= {f.key for f in OWNER_FEATURES}
+    session = object_session(user)
+    if session is not None and tf.has_access(session, user):
+        granted.add(TF_FEATURE.key)
+    return granted
+
+
+def me_out(user: User) -> MeOut:
+    granted = granted_keys(user)
     menus = [
         MenuOut(key=f.key, title=f.title, group=f.group, order=f.order)
-        for f in sorted(FEATURES + OWNER_FEATURES, key=lambda f: f.order)
+        for f in sorted(FEATURES + OWNER_FEATURES + (TF_FEATURE,), key=lambda f: f.order)
         if f.key in granted
     ]
     return MeOut(user=user_out(user), permissions=sorted(granted), menus=menus)

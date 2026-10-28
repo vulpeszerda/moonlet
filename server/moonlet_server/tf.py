@@ -1,0 +1,329 @@
+"""tf(taskforce) 인스턴스 연동 — 이 맥에서 도는 tf를 moonlet `tf` 메뉴에서 보고 처리한다.
+
+tf를 import하지 않는다. 인스턴스마다 tf 버전이 다를 수 있으므로 노드 목록(`~/.config/taskforce/nodes.toml`, 엔진이 스스로
+등록)에 적힌 그 인스턴스의 `cli`(taskforce 실행 파일)를 subprocess로 불러 JSON을 받는다(tf issue #78·#79).
+  - 읽기: `human <path> board|show`, `logs <path> <run>`
+  - 처리: `human --via moonlet --user <이메일> <path> apply|send|cancel|note`, `pause|resume <path> <모듈>`
+  - 실시간: 노드마다 `watch <path> --since-seq N`을 띄워 두고, 사건을 SDUI 주제 갱신(`tf`, `tf:<노드>`, `tf:<노드>:<티켓>`)으로 넘긴다.
+
+접근 권한은 역할이 아니라 사람마다 준다: 집주인은 전부, 다른 사람은 집주인이 준 인스턴스(그 아래 하위 노드 포함)만.
+하위 노드(부모가 있는 노드)는 보기만 한다 — 사람 판단이 필요한 일은 이미 루트 inbox로 올라온다.
+"""
+
+import asyncio
+import json
+import logging
+import os
+import re
+import subprocess
+import time
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .models import Record, User
+
+log = logging.getLogger(__name__)
+
+ACCESS_COLLECTION = "tf_access"
+DEFAULT_NODES_FILE = Path.home() / ".config" / "taskforce" / "nodes.toml"
+TICKET_ID = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
+MODULE_ADDR = re.compile(r"^/?[A-Za-z0-9_-]{1,32}$")
+RUN_ID = re.compile(r"^R-\d+$")
+
+
+class TfError(Exception):
+    """tf 명령 실패 — 사용자에게 그대로 보여 줄 문구."""
+
+
+@dataclass(frozen=True)
+class Node:
+    id: str  # "<인스턴스>:<층 경로>" 예 "tftf:/", "tftf:/DV"
+    path: str
+    parent: str
+    cli: str
+    pid: int
+    state: str
+    alive_at: float
+    beat: float
+
+    @property
+    def instance(self) -> str:
+        return self.id.split(":", 1)[0]
+
+    @property
+    def layer(self) -> str:
+        return self.id.split(":", 1)[1] if ":" in self.id else "/"
+
+    @property
+    def is_root(self) -> bool:
+        return not self.parent
+
+    @property
+    def alive(self) -> bool:
+        """tf의 기준과 같다: 실행 중 표시 + 최근 하트비트 3번 안 + pid 살아 있음."""
+        if self.state != "running" or time.time() - self.alive_at > self.beat * 3:
+            return False
+        try:
+            os.kill(self.pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass
+        return True
+
+
+def nodes_file(settings) -> Path:
+    return Path(settings.tf_nodes_file).expanduser() if settings.tf_nodes_file else DEFAULT_NODES_FILE
+
+
+def load_nodes(settings) -> list[Node]:
+    try:
+        raw = tomllib.loads(nodes_file(settings).read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        if not isinstance(e, FileNotFoundError):
+            log.warning("tf 노드 목록을 읽지 못했습니다: %s", e)
+        return []
+    out = []
+    for n in raw.get("nodes", []):
+        if not n.get("id") or not n.get("path") or not n.get("cli"):
+            continue  # cli 경로가 없는 옛 tf(#79 이전)는 부를 방법이 없다
+        out.append(
+            Node(
+                id=str(n["id"]), path=str(n["path"]), parent=str(n.get("parent") or ""), cli=str(n["cli"]),
+                pid=int(n.get("pid") or 0), state=str(n.get("state") or ""),
+                alive_at=float(n.get("alive_at") or 0), beat=float(n.get("beat") or 30),
+            )
+        )
+    return out
+
+
+# ---- 접근 권한 ----
+
+
+def access_record(session: Session, user_id: int) -> Record | None:
+    for r in session.scalars(select(Record).where(Record.collection == ACCESS_COLLECTION)):
+        if r.data.get("user_id") == user_id:
+            return r
+    return None
+
+
+def granted_instances(session: Session, user: User) -> set[str] | None:
+    """볼 수 있는 인스턴스 이름. None이면 전부(집주인)."""
+    if user.is_owner:
+        return None
+    record = access_record(session, user.id)
+    return set(record.data.get("instances", [])) if record else set()
+
+
+def has_access(session: Session, user: User) -> bool:
+    granted = granted_instances(session, user)
+    return granted is None or bool(granted)
+
+
+def set_instances(session: Session, user_id: int, instances: set[str]) -> None:
+    record = access_record(session, user_id)
+    data = {"user_id": user_id, "instances": sorted(instances)}
+    if record is None:
+        session.add(Record(collection=ACCESS_COLLECTION, data=data))
+    else:
+        record.data = data
+    session.commit()
+
+
+def users_for_instance(session: Session, instance: str) -> set[int]:
+    """그 인스턴스 갱신을 받을 사용자(집주인 + 받은 사람)."""
+    ids = set(session.scalars(select(User.id).where(User.is_owner.is_(True))))
+    for r in session.scalars(select(Record).where(Record.collection == ACCESS_COLLECTION)):
+        if instance in r.data.get("instances", []):
+            ids.add(r.data["user_id"])
+    return ids
+
+
+# ---- 명령 실행 ----
+
+
+class TfCli:
+    def __init__(self, settings):
+        self.settings = settings
+
+    def run(self, node: Node, *args: str, stdin: str | None = None, parse: bool = True) -> Any:
+        """그 노드의 taskforce를 부른다. 위치 인자는 호출하는 쪽이 `--` 뒤에 둬서 '-'로 시작하는 글이 옵션으로 읽히지 않게 한다."""
+        cmd = [node.cli, *args]
+        try:
+            p = subprocess.run(
+                cmd, input=stdin, capture_output=True, text=True, timeout=self.settings.tf_cli_timeout_seconds,
+                cwd=node.path,
+            )
+        except subprocess.TimeoutExpired:
+            raise TfError("tf가 제때 응답하지 않았어요") from None
+        except OSError as e:
+            raise TfError(f"tf를 실행하지 못했어요: {e.strerror or e}") from None
+        if p.returncode != 0:
+            raise TfError(_error_text(p.stderr) or f"tf 명령이 실패했어요(종료 코드 {p.returncode})")
+        if not parse:
+            return p.stdout
+        try:
+            return json.loads(p.stdout)
+        except json.JSONDecodeError:
+            raise TfError("tf 응답을 읽지 못했어요") from None
+
+    def human(self, node: Node, *args: str, user: User | None = None, stdin: str | None = None) -> Any:
+        via = ["--via=moonlet", f"--user={user.email}"] if user is not None else []
+        return self.run(node, "human", *via, node.path, *args, stdin=stdin)
+
+    # 읽기
+    def board(self, node: Node) -> dict:
+        return self.human(node, "board")
+
+    def show(self, node: Node, tid: str) -> dict:
+        return self.human(node, "show", "--", _ticket(tid))
+
+    def logs(self, node: Node, run_id: str, stream: str) -> str:
+        if not RUN_ID.match(run_id) or stream not in ("out", "err"):
+            raise TfError("잘못된 요청이에요")
+        return self.run(node, "logs", f"--stream={stream}", "--", node.path, run_id, parse=False)
+
+    # 처리
+    def answer(self, node: Node, user: User, answers: list[tuple[str, str, str]]) -> list[dict]:
+        """(티켓, 선택, 코멘트)들. `apply`를 쓰는 이유: 보류는 코멘트만 남기고, 보고 코멘트는 Leader 피드백으로 가는 tf 규칙을 그대로 탄다."""
+        lines = ["결정 보드 답변"]
+        for tid, choice, note in answers:
+            lines.append(f"- {_ticket(tid)} | {_one_line(choice)} | {_one_line(note)}")
+        return self.human(node, "apply", "-", user=user, stdin="\n".join(lines) + "\n")
+
+    def send(self, node: Node, user: User, text: str, priority: str, refs: list[str]) -> dict:
+        args = [f"--priority={priority}"] if priority else []
+        if refs:
+            args.append("--refs=" + ",".join(_ticket(r) for r in refs))
+        return self.human(node, "send", *args, "--", text, user=user)
+
+    def cancel(self, node: Node, user: User, tid: str, reason: str) -> dict:
+        return self.human(node, "cancel", "--", _ticket(tid), reason, user=user)
+
+    def note(self, node: Node, user: User, tid: str, text: str) -> dict:
+        return self.human(node, "note", "--", _ticket(tid), text, user=user)
+
+    def pause(self, node: Node, user: User, module: str, reason: str, resume: bool = False) -> Any:
+        if not MODULE_ADDR.match(module):
+            raise TfError("잘못된 모듈이에요")
+        # pause/resume에는 경유 기록 옵션이 없어서 이유 앞에 누가 했는지 붙인다.
+        why = f"[moonlet · {user.email}] {reason}".strip()
+        return self.run(node, "resume" if resume else "pause", f"--reason={why}", "--", node.path, module.lstrip("/"), parse=False)
+
+
+def _ticket(tid: str) -> str:
+    if not TICKET_ID.match(tid or ""):
+        raise TfError("잘못된 티켓 번호예요")
+    return tid
+
+
+def _one_line(value: str) -> str:
+    return " ".join((value or "").split())
+
+
+def _error_text(stderr: str) -> str:
+    for line in reversed(stderr.strip().splitlines()):
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict) and data.get("error"):
+            return str(data["error"])
+    return stderr.strip().splitlines()[-1][:300] if stderr.strip() else ""
+
+
+# ---- 실시간: watch → SDUI 주제 갱신 ----
+
+
+class TfWatcher:
+    """살아 있는 노드마다 `watch`를 하나씩 띄워 두고, 사건을 모아 SDUI 주제 갱신으로 보낸다.
+
+    진행 한 줄(ticket.progress)은 자주 오므로 주제를 잠깐 모았다가 한 번에 보낸다. 끊기면 마지막 seq부터 이어 받는다.
+    """
+
+    def __init__(self, settings, db, hub):
+        self.settings = settings
+        self.db = db
+        self.hub = hub
+        self.tasks: dict[str, asyncio.Task] = {}
+        self.seq: dict[str, int] = {}
+        self.pending: dict[str, set[str]] = {}  # 인스턴스 → 주제
+        self._main: asyncio.Task | None = None
+
+    def start(self) -> None:
+        self._main = asyncio.create_task(self._loop())
+
+    async def close(self) -> None:
+        for t in [self._main, *self.tasks.values()]:
+            if t:
+                t.cancel()
+        await asyncio.gather(*[t for t in [self._main, *self.tasks.values()] if t], return_exceptions=True)
+
+    async def _loop(self) -> None:
+        last_flush = 0.0
+        last_scan = 0.0
+        while True:
+            now = time.monotonic()
+            if now - last_scan >= self.settings.tf_scan_seconds:
+                last_scan = now
+                self._sync(load_nodes(self.settings))
+            if self.pending and now - last_flush >= self.settings.tf_flush_seconds:
+                last_flush = now
+                await self._flush()
+            await asyncio.sleep(0.5)
+
+    def _sync(self, nodes: list[Node]) -> None:
+        alive = {n.id: n for n in nodes if n.alive}
+        for node_id in list(self.tasks):
+            if node_id not in alive or self.tasks[node_id].done():
+                self.tasks.pop(node_id).cancel()
+        for node_id, node in alive.items():
+            if node_id not in self.tasks:
+                self.tasks[node_id] = asyncio.create_task(self._watch(node))
+
+    async def _watch(self, node: Node) -> None:
+        # 처음 붙을 때는 지금부터 받는다(지난 사건은 화면을 새로 불러오면 그만). 다시 붙을 때만 이어 받는다.
+        args = [node.cli, "watch", node.path]
+        if node.id in self.seq:
+            args.append(f"--since-seq={self.seq[node.id]}")
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *args, cwd=node.path, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=1 << 20
+            )
+        except OSError as e:
+            log.warning("tf watch 실행 실패 %s: %s", node.id, e)
+            return
+        try:
+            assert proc.stdout is not None
+            async for line in proc.stdout:
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(event.get("seq"), int):
+                    self.seq[node.id] = event["seq"]
+                self._collect(node, event)
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+
+    def _collect(self, node: Node, event: dict) -> None:
+        topics = self.pending.setdefault(node.instance, set())
+        topics.add(f"tf:{node.id}")
+        if event.get("ticket"):
+            topics.add(f"tf:{node.id}:{event['ticket']}")
+        if str(event.get("type", "")).startswith(("ticket.", "engine.", "module.")):
+            topics.add("tf")
+
+    async def _flush(self) -> None:
+        pending, self.pending = self.pending, {}
+        for instance, topics in pending.items():
+            with self.db.open() as session:
+                user_ids = users_for_instance(session, instance)
+            await self.hub.broadcast({"type": "ui", "topics": sorted(topics)}, user_ids=user_ids)

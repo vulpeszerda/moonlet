@@ -9,17 +9,21 @@
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from ..catalog import FEATURES_BY_KEY
+from ..catalog import FEATURES_BY_KEY, TF_FEATURE
 from ..deps import CurrentUser, SessionDep
 from ..ui import screens  # noqa: F401  (화면·액션 등록)
 from ..ui.nodes import render, screen, text
 from ..ui.registry import ACTIONS, SCREENS, UiContext, UiError
+from ..views import granted_keys
 
 router = APIRouter(prefix="/api/ui", tags=["ui"])
 
 ROUTE_PATTERN = r"^[a-z][a-z0-9._-]*(/[a-z0-9._-]+)*$"
+# 역할 권한 메뉴 + 사람마다 주는 메뉴(tf). 권한은 granted_keys로 검사한다.
+SDUI_FEATURES = {**FEATURES_BY_KEY, TF_FEATURE.key: TF_FEATURE}
 
 
 class ScreenRequest(BaseModel):
@@ -37,10 +41,10 @@ UiVersion = Annotated[int, Header(alias="X-Moonlet-UI")]
 
 
 def _context(body: ScreenRequest, user, session, request: Request, version: int) -> UiContext:
-    feature = FEATURES_BY_KEY.get(body.route.split("/", 1)[0])
+    feature = SDUI_FEATURES.get(body.route.split("/", 1)[0])
     if feature is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "없는 화면입니다")
-    if feature.key not in user.role.permission_keys:
+    if feature.key not in granted_keys(user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "권한이 없습니다")
     return UiContext(
         user=user, session=session, route=body.route, params=dict(body.params), client_version=version, app=request.app
@@ -49,7 +53,7 @@ def _context(body: ScreenRequest, user, session, request: Request, version: int)
 
 def _placeholder(ctx: UiContext) -> dict:
     """화면을 아직 안 만든 메뉴. 메뉴만 추가해도 깨지지 않게 한다."""
-    feature = FEATURES_BY_KEY[ctx.feature]
+    feature = SDUI_FEATURES[ctx.feature]
     return screen(
         feature.title,
         text(f"{ctx.user_label}님({ctx.user.role.name})에게 보이는 {feature.title} 화면입니다.", style="body_medium"),
@@ -86,7 +90,7 @@ def get_screen(body: ScreenRequest, user: CurrentUser, session: SessionDep, requ
 
 @router.post("/action")
 async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep, request: Request, version: UiVersion = 1) -> dict:
-    """웹소켓 알림을 보내야 해서 async다. 핸들러는 SQLite 짧은 작업이라 루프에서 바로 돌린다."""
+    """웹소켓 알림을 보내야 해서 async다. 핸들러는 외부 명령(tf)을 부르기도 하므로 스레드에서 돌린다."""
     ctx = _context(body, user, session, request, version)
     fn = ACTIONS.get((body.route, body.action))
     if fn is None:
@@ -94,14 +98,14 @@ async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep
     ctx.form = body.form
     ctx.args = body.args
     try:
-        result = fn(ctx)
+        result = await run_in_threadpool(fn, ctx)
     except UiError as e:
         session.rollback()
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 
     # None이면 같은 화면을 다시 그리고(폼 초기화), 화면 dict면 그걸로 바꾸고, 리스트면 명령 그대로.
     if result is None:
-        effects = [render(_render(ctx))]
+        effects = [render(await run_in_threadpool(_render, ctx))]
     elif isinstance(result, dict):
         effects = [render(_finish(ctx, result))]
     else:

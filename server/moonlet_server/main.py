@@ -14,6 +14,7 @@ from .push import FcmPushSender, NullPushSender, PushSender
 from .realtime import ConnectionHub
 from .routers import admin, app_updates, auth, claude, features, me, messages, ui, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier
+from .tf import TfCli, TfWatcher
 
 log = logging.getLogger(__name__)
 # uvicorn은 자기 로거만 설정하므로 앱 로거(전달 경로 등)도 보이게 한다.
@@ -49,7 +50,13 @@ def create_app(
         app.state.claude_login = ClaudeLoginManager(
             settings.claude_bin, settings.claude_config_dir, settings.claude_login_ttl_seconds
         )
+        app.state.tf = TfCli(settings)
+        tf_watcher = TfWatcher(settings, db, app.state.hub) if settings.tf_watch else None
+        if tf_watcher:
+            tf_watcher.start()
         yield
+        if tf_watcher:
+            await tf_watcher.close()
         app.state.claude_login.close()
         await app.state.messenger.drain()
         if isinstance(push, FcmPushSender):

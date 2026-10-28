@@ -105,6 +105,23 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - API: `GET /api/claude/status` · `POST /api/claude/login`(URL) · `POST /api/claude/login/code` · `DELETE /api/claude/login`.
   테스트는 실제 CLI처럼 동작하는 가짜 `claude`(`tests/test_claude.py`)와 `MOONLET_CLAUDE_BIN`/`MOONLET_CLAUDE_CONFIG_DIR`로 한다.
 
+## tf 모니터링 (`tf`)
+
+- 이 맥에서 도는 tf(taskforce, `vulpeszerda/taskforce-engine`) 인스턴스의 모듈 상태·티켓을 보고, 루트 tf의 사람 inbox(`@up`)를
+  처리한다. 전부 SDUI 화면(`ui/screens/tf.py`): `tf`(루트 목록) → `tf/node`(요약·inbox·모듈·하위 tf·내 지시) → `tf/module` →
+  `tf/ticket`(본문·답하기·취소·진행 스레드·로그) · `tf/send` · `tf/log` · `tf/access`(집주인).
+- **tf를 import하지 않는다**(인스턴스마다 버전이 다를 수 있음). `tf.py`가 노드 목록(`~/.config/taskforce/nodes.toml`, 엔진이
+  스스로 등록 — tf #78)에 적힌 그 인스턴스의 `cli`를 subprocess로 불러 JSON을 받는다(tf #79): `human <path> board|show`,
+  답하기·일괄 확인은 `human apply`(보류는 코멘트만, 보고 코멘트는 Leader 피드백으로 가는 tf 규칙을 그대로 탐), 처리 명령엔
+  `--via=moonlet --user=<이메일>`. 위치 인자는 항상 `--` 뒤에 둬서 '-'로 시작하는 글이 옵션이 되지 않게 한다.
+- **권한은 역할이 아니라 사람마다**: 메뉴 키 `tf`(`catalog.TF_FEATURE`, 관리 묶음)는 집주인이거나 `tf/access`에서 인스턴스를
+  하나라도 받은 사람에게만 붙는다(`views.granted_keys`, 저장은 `Record` collection `tf_access`). 받은 인스턴스와 그 하위 노드만
+  보이고, 하위 노드(부모 있음)는 보기만 한다. captain이어도 받은 게 없으면 메뉴가 없다.
+- 실시간: `TfWatcher`가 살아 있는 노드마다 `taskforce watch`를 띄워 사건을 `tf` · `tf:<노드>` · `tf:<노드>:<티켓>` 주제 갱신으로
+  모아 보낸다(1.5초, 그 인스턴스를 볼 수 있는 사람에게만). 끊기면 마지막 seq부터 이어 받는다.
+- SDUI 액션은 스레드풀에서 돈다(`routers/ui.py`) — tf 명령처럼 오래 걸리는 처리가 웹소켓 루프를 막지 않게.
+- 테스트는 가짜 taskforce(`tests/test_tf.py`)로. 다른 테스트 fixture는 실제 노드 목록·watch를 쓰지 않게 막아 둔다.
+
 ## 인앱 업데이트 (Android)
 
 - `scripts/release-android.sh <versionName> "노트"` → versionCode+1, 전용 키 서명 릴리스 빌드, `release_cli`로 서버 게시
@@ -142,7 +159,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 ```bash
 # 서버
-cd server && uv run pytest                      # 48개 통과 상태 유지
+cd server && uv run pytest                      # 56개 통과 상태 유지
 uv run python -m moonlet_server.vpn_cli add tokyo-1 --name 도쿄 --country JP   # VPN 노드 등록(토큰 1회 표시) · list/disable/remove/rotate-token
 launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 코드 반영(운영은 launchd 상시 실행)
 tail -f ~/Library/Logs/moonlet-server.log

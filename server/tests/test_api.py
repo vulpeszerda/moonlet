@@ -24,6 +24,9 @@ def client(tmp_path):
         owner_email=OWNER,
         jwt_secret="test-secret-0123456789abcdef0123456789",
         database_url=f"sqlite:///{tmp_path / 'test.db'}",
+        # 이 맥의 실제 tf 노드 목록을 읽거나 watch를 띄우지 않게
+        tf_nodes_file=str(tmp_path / "no-nodes.toml"),
+        tf_watch=False,
     )
     with TestClient(create_app(settings, FakeGoogle())) as c:
         yield c
