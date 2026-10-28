@@ -56,7 +56,7 @@ internal fun MessagesScreen(core: MoonletCore) {
     val vm = viewModel { MessagesViewModel(core.messages) }
     val inbox by core.messages.inbox.collectAsState()
 
-    ScreenScaffold("Messages", vm.loading, vm.error, onRefresh = vm::load) {
+    ScreenScaffold("메시지", vm.loading, vm.error, onRefresh = vm::load) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { Composer(vm.recipients, vm.lastSent, onSend = vm::send) }
             item {
