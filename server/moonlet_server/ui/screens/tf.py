@@ -35,7 +35,8 @@ BODY_LABELS = {
     "reasons": "근거", "background": "배경", "options": "선택지", "check": "확인한 것", "effect": "영향",
     "refs": "참고", "url": "링크",
 }
-MODULE_FILTERS = (("open", "진행·대기"), ("blocked", "막힘"), ("closed", "최근 끝남"))
+MODULE_FILTERS = (("open", "진행·대기"), ("blocked", "막힘"), ("closed", "끝남"))
+CLOSED_PAGE = 20  # 끝남 탭 [더 보기] 한 번에 더 받는 수
 PRIORITIES = (("P0", "P0"), ("P1", "P1"), ("P2", "P2"), ("P3", "P3"))
 LONG_TEXT = 8  # 접어 둘 때 보여 줄 줄 수
 RUN_REF = re.compile(r"\bR-\d+\b")
@@ -427,8 +428,15 @@ def module_screen(ctx: UiContext) -> dict:
         # 들어가자마자 빈 화면이 아니게: 진행·대기 → 막힘 → 최근 끝남 중 처음으로 비지 않은 것
         current = "open" if m["doing"] or m["todo"] else "blocked" if m["blocked"] else "closed" if m["closed"] else "open"
     tickets = {"open": m["doing"] + m["todo"], "blocked": m["blocked"], "closed": m["closed"]}[current]
+    more = False
+    if current == "closed":
+        raw = ctx.params.get("pages", "1")
+        pages = min(int(raw), 50) if raw.isdigit() and int(raw) > 0 else 1
+        paged = _closed_tickets(ctx, node, m["address"], CLOSED_PAGE * pages)
+        if paged is not None:
+            tickets, more = paged
     icon_name, state, color = _module_state(m)
-    counts = {"open": len(m["doing"]) + len(m["todo"]), "blocked": len(m["blocked"]), "closed": len(m["closed"])}
+    counts = {"open": len(m["doing"]) + len(m["todo"]), "blocked": len(m["blocked"])}
 
     pause_area = None
     if not readonly and m.get("paused") is not None:
@@ -474,8 +482,9 @@ def module_screen(ctx: UiContext) -> dict:
             spacing=8,
             variant="filled",
         ),
-        chips("filter", [(k, f"{label} {counts[k]}") for k, label in MODULE_FILTERS], current, action=call("filter")),
+        chips("filter", [(k, f"{label} {counts[k]}" if k in counts else label) for k, label in MODULE_FILTERS], current, action=call("filter")),
         *rows,
+        more and button("더 보기", call("more"), variant="outlined", width="fill"),
         not rows and _empty("티켓이 없어요"),
         topics=[f"tf:{node.id}"],
     )
@@ -485,6 +494,30 @@ def module_screen(ctx: UiContext) -> dict:
 def module_filter(ctx: UiContext) -> None:
     value = ctx.text("filter", "open")
     ctx.params["filter"] = value if value in dict(MODULE_FILTERS) else "open"
+    ctx.params.pop("pages", None)
+
+
+@ui_action("tf/module", "more")
+def module_more(ctx: UiContext) -> None:
+    pages = ctx.params.get("pages", "1")
+    ctx.params["pages"] = str(min(int(pages) + 1 if pages.isdigit() else 2, 50))
+
+
+def _closed_tickets(ctx: UiContext, node: tf.Node, addr: str, want: int) -> tuple[list[dict], bool] | None:
+    """끝난 티켓 최신순 want건과 더 있는지. 화면을 다시 그릴 때마다 처음부터 받는다(실시간 갱신에도 목록이 어긋나지 않게).
+    tickets 명령이 없는 옛 tf면 None — board의 최근 5건만 보여 준다."""
+    out: list[dict] = []
+    before = None
+    try:
+        while len(out) < want:
+            page = _cli(ctx).tickets(node, addr, "closed", min(100, want - len(out)), before)
+            out += page["tickets"]
+            before = page.get("next")
+            if not before:
+                return out, False
+    except tf.TfError:
+        return None if not out else (out, False)
+    return out, True
 
 
 @ui_action("tf/module", "pause")

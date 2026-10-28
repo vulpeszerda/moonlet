@@ -12,7 +12,7 @@ from moonlet_server.main import create_app
 from moonlet_server.ui.nodes import COMMAND_TYPES, NODE_TYPES
 
 from test_api import OWNER, FakeGoogle, login
-from test_ui import action, screen, walk
+from test_ui import action, rendered, screen, walk
 
 # 실제 taskforce처럼 동작하는 가짜 cli: 받은 인자·stdin을 calls.jsonl에 남기고, 명령마다 정해 둔 JSON을 낸다.
 FAKE_CLI = r'''#!{python}
@@ -34,6 +34,17 @@ if pos[0] == "human":
         out = [{{"id": l[2:].split(" | ")[0], "choice": l.split(" | ")[1], "result": "처리"}} for l in lines]
     elif cmd == "show":
         out = data["show"]
+    elif cmd == "tickets":
+        if os.path.exists(os.path.join(here, "old_tf")):
+            print("usage: taskforce human ... invalid choice: 'tickets'", file=sys.stderr); sys.exit(2)
+        opt = dict(a[2:].split("=", 1) for a in args if a.startswith("--") and "=" in a)
+        start = int(opt.get("before", "0"))
+        limit = int(opt["limit"])
+        rows = [{{"id": f"DV-{{100 - i}}", "from": "/EW", "to": "/DV", "kind": "engine-fix", "priority": "P2", "status": "done",
+                 "title": f"끝난 일 {{i}}", "progress": None, "progress_at": None, "blocked_by": [], "result": "완료",
+                 "created_at": 0, "updated_at": 0}} for i in range(45)]
+        page = rows[start:start + limit]
+        out = {{"tickets": page, "next": str(start + limit) if start + limit < len(rows) else None}}
     elif cmd == "send":
         out = {{"id": "LEADER-9"}}
     else:
@@ -219,3 +230,32 @@ def test_report_is_confirmed_with_button_choice(env):
                form={"note": "잘 봤어요"})
     assert r.status_code == 200, r.text
     assert "- UP-7 | 확인 | 잘 봤어요" in calls(bin_dir)[-1]["stdin"]
+
+
+def test_closed_tab_loads_more(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    params = {"node": "tftf:/", "addr": "/DV", "filter": "closed"}
+    first = screen(client, owner, "tf/module", **params).json()
+    heads = [n["headline"] for n in walk(first["body"]) if n.get("type") == "list_item"]
+    assert len(heads) == 20 and heads[0] == "끝난 일 0"
+    assert any(n.get("label") == "더 보기" for n in walk(first["body"]))
+
+    r = action(client, owner, "tf/module", "more", params=params)
+    second = rendered(r.json()["effects"])
+    assert second["params"]["pages"] == "2"
+    assert len([n for n in walk(second["body"]) if n.get("type") == "list_item"]) == 40
+
+    third = screen(client, owner, "tf/module", **params, pages="3").json()
+    heads = [n["headline"] for n in walk(third["body"]) if n.get("type") == "list_item"]
+    assert len(heads) == 45 and heads[-1] == "끝난 일 44"
+    assert not any(n.get("label") == "더 보기" for n in walk(third["body"]))
+
+
+def test_closed_tab_falls_back_on_old_tf(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    (bin_dir / "old_tf").write_text("")
+    r = screen(client, owner, "tf/module", node="tftf:/", addr="/DV", filter="closed")
+    assert r.status_code == 200, r.text
+    assert not any(n.get("label") == "더 보기" for n in walk(r.json()["body"]))

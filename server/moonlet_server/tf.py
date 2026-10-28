@@ -183,6 +183,13 @@ class TfCli:
     def show(self, node: Node, tid: str) -> dict:
         return self.human(node, "show", "--", _ticket(tid))
 
+    def tickets(self, node: Node, to: str, status: str, limit: int, before: str | None = None) -> dict:
+        """티켓 목록 한 페이지(tf #87). {"tickets": [...], "next": 커서|None}. 옛 tf에는 이 명령이 없어 TfError."""
+        if not MODULE_ADDR.match(to) or status not in ("open", "closed"):
+            raise TfError("잘못된 요청이에요")
+        args = [f"--to={to}", f"--status={status}", f"--limit={limit}"] + ([f"--before={before}"] if before else [])
+        return self.human(node, "tickets", *args)
+
     def logs(self, node: Node, run_id: str, stream: str) -> str:
         if not RUN_ID.match(run_id) or stream not in ("out", "err"):
             raise TfError("잘못된 요청이에요")
