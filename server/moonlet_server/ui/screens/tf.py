@@ -628,7 +628,7 @@ def _is_long(value) -> bool:
 
 def _value_nodes(value, full: bool) -> list:
     if isinstance(value, str) and value.startswith(("https://", "http://")):
-        return [button(value[:60], open_url(value), variant="text", icon="open_in_new")]
+        return [md.link_buttons(value)]
     if isinstance(value, str):
         # 모듈이 쓴 본문·결과는 마크다운이라 블록으로 풀어 그린다
         out = md.blocks(value)
@@ -642,6 +642,7 @@ def _value_nodes(value, full: bool) -> list:
                 out.append(text(md.inline(f"• {head}" + (f"\n  {rest}" if rest else "")), style="body_medium", max_lines=None if full else LONG_TEXT))
             else:
                 out.append(text(md.inline(f"• {item}"), style="body_medium"))
+                out.append(md.link_buttons(str(item)))
         return out
     if isinstance(value, dict):
         return [text(f"{k}: {v}", style="body_medium") for k, v in value.items()]
@@ -670,7 +671,7 @@ def _body_nodes(body, full: bool, skip: str | None = None) -> list:
 def _thread_text(value: str, is_error: bool) -> list:
     if "\n" in value.strip():
         return md.blocks(value)
-    return [text(md.inline(value), style="body_small", color="error" if is_error else "on_surface_variant")]
+    return [text(md.inline(value), style="body_small", color="error" if is_error else "on_surface_variant"), md.link_buttons(value)]
 
 
 def _author_color(author: str, is_error: bool) -> str:

@@ -45,10 +45,27 @@ def test_blocks_cover_common_markdown():
     assert "사람 지시" in texts and "모듈" in texts and "매시 10분" in texts
     assert 'cron = "10 * * * *"' in texts
     assert not any("**" in t or "`" in t or "](" in t for t in texts)
-    nested = [n for n in out if n.get("type") == "row" and n.get("padding") == [0, 0, 0, 16]]
+    nested = [n for n in out if n.get("type") == "row" and n.get("padding") == [0, 0, 0, 16] and n["children"][0].get("text") == "•"]
     assert len(nested) == 2
     assert all(n["type"] in NODE_TYPES for n in walk(out) if "type" in n and "children" in n or n.get("type") in ("text", "divider"))
 
 
 def test_plain_one_line():
     assert md.plain("## 제목\n- **굵게** 항목\n1. `코드`") == "제목 굵게 항목 코드"
+
+
+def test_links_become_buttons_under_their_block():
+    out = md.blocks("PR https://github.com/vulpeszerda/taskforce-engine/pull/86 머지(테스트 통과).\n\n"
+                    "- 참고: [설계 문서](https://example.com/docs/design) 와 https://example.com/a.\n")
+    buttons = [n for n in walk(out) if n.get("type") == "button"]
+    assert [(b["label"], b["action"]["url"]) for b in buttons] == [
+        ("taskforce-engine PR #86", "https://github.com/vulpeszerda/taskforce-engine/pull/86"),
+        ("설계 문서", "https://example.com/docs/design"),
+        ("example.com/a", "https://example.com/a"),
+    ]
+    # 버튼 줄은 해당 블록 바로 다음에 온다
+    assert out[1]["type"] == "row" and out[1]["children"][0]["type"] == "button"
+
+
+def test_no_links_no_buttons():
+    assert md.link_buttons("링크 없는 글") is None

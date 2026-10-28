@@ -2,17 +2,55 @@
 
 다루는 것: 제목(#), 문단, 글머리·번호 목록(들여쓰기 단계·이어지는 줄), 인용(>), 코드 블록(```), 표(|…|), 구분선(---).
 글자 안 꾸밈(**굵게**, `코드`, [링크](url))은 text 노드가 한 가지 스타일만 지원하므로 기호만 걷어 낸다.
+글 안의 링크는 일부만 누르게 할 수 없어서, 그 블록 바로 아래에 링크 버튼을 붙인다.
 """
 
 import re
 
-from .nodes import Node, column, divider, row, text
+from urllib.parse import urlparse
+
+from .nodes import Node, button, column, divider, open_url, row, text
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _BULLET = re.compile(r"^(\s*)[-*+]\s+(.*)$")
 _ORDERED = re.compile(r"^(\s*)(\d+)[.)]\s+(.*)$")
 _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
 _RULE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
+
+
+_MD_LINK = re.compile(r"\[([^\]]*)\]\((https?://[^)\s]+)\)")
+_BARE_URL = re.compile(r"https?://[^\s<>\"'`\]]+")
+_GITHUB = re.compile(r"^https?://github\.com/[^/]+/([^/]+)/(pull|issues)/(\d+)")
+MAX_LINKS = 4
+
+
+def _link_label(url: str) -> str:
+    if m := _GITHUB.match(url):
+        return f"{m.group(1)} {'PR' if m.group(2) == 'pull' else 'issue'} #{m.group(3)}"
+    u = urlparse(url)
+    label = (u.netloc + u.path).rstrip("/")
+    return label if len(label) <= 40 else label[:39] + "…"
+
+
+def links(value: str) -> list[tuple[str, str]]:
+    """(보여 줄 이름, 주소). [글](주소)는 그 글을, 맨 주소는 줄인 이름을 쓴다."""
+    found: dict[str, str] = {}
+    for m in _MD_LINK.finditer(value):
+        found.setdefault(m.group(2), m.group(1).strip() or _link_label(m.group(2)))
+    for m in _BARE_URL.finditer(_MD_LINK.sub("", value)):
+        url = m.group(0).rstrip(".,;:!?")
+        while url.endswith(")") and url.count(")") > url.count("("):
+            url = url[:-1]
+        found.setdefault(url, _link_label(url))
+    return [(label, url) for url, label in list(found.items())[:MAX_LINKS]]
+
+
+def link_buttons(value: str, indent: float = 0) -> Node | None:
+    found = links(value)
+    if not found:
+        return None
+    return row(*[button(label, open_url(url), variant="text", icon="open_in_new") for label, url in found],
+               spacing=0, wrap=True, padding=[0, 0, 0, indent] if indent else None)
 
 
 def inline(value: str) -> str:
@@ -49,22 +87,28 @@ def blocks(value: str) -> list[Node]:
     lines = value.replace("\r\n", "\n").split("\n")
     out: list[Node] = []
     para: list[str] = []
+
+    def emit(node: Node, source: str = "", indent: float = 0):
+        out.append(node)
+        if buttons := link_buttons(source, indent):
+            out.append(buttons)
+
     item: dict | None = None  # 열려 있는 목록 항목 {"level","marker","lines"}
 
     def flush_para():
         nonlocal para
         if para:
-            out.append(text(inline("\n".join(para)), style="body_medium"))
+            emit(text(inline("\n".join(para)), style="body_medium"), "\n".join(para))
             para = []
 
     def flush_item():
         nonlocal item
         if item:
-            out.append(row(
+            emit(row(
                 text(item["marker"], style="body_medium", color="primary", width=18 if item["marker"] == "•" else 24),
                 text(inline("\n".join(item["lines"])), style="body_medium", weight=1),
                 spacing=4, width="fill", padding=[0, 0, 0, 16 * item["level"]],
-            ))
+            ), "\n".join(item["lines"]), 16 * item["level"] + 16)
             item = None
 
     i = 0
@@ -96,7 +140,8 @@ def blocks(value: str) -> list[Node]:
             for r in rows:
                 table.append(row(*[text(c, style="body_small", weight=1) for c in (r + [""] * len(header))[:len(header)]],
                                  spacing=8, width="fill", padding=[8, 10]))
-            out.append(column(*table, spacing=0, radius=8, border="outline_variant", width="fill"))
+            emit(column(*table, spacing=0, radius=8, border="outline_variant", width="fill"),
+                 "\n".join(" ".join(r) for r in [header, *rows]))
             continue
 
         if not stripped:
@@ -107,8 +152,8 @@ def blocks(value: str) -> list[Node]:
         elif m := _HEADING.match(stripped):
             flush_para(); flush_item()
             level = len(m.group(1))
-            out.append(text(inline(m.group(2)), style="title_medium" if level <= 2 else "title_small", font_weight="semibold",
-                            padding=[6, 0, 0, 0]))
+            emit(text(inline(m.group(2)), style="title_medium" if level <= 2 else "title_small", font_weight="semibold",
+                      padding=[6, 0, 0, 0]), m.group(2))
         elif m := _BULLET.match(line):
             flush_para(); flush_item()
             lead = len(m.group(1).expandtabs(4))
@@ -123,8 +168,8 @@ def blocks(value: str) -> list[Node]:
             while i < len(lines) and lines[i].strip().startswith(">"):
                 quote.append(lines[i].strip()[1:].lstrip())
                 i += 1
-            out.append(column(text(inline("\n".join(quote)), style="body_medium", color="on_surface_variant"),
-                              bg="surface_container_high", radius=8, padding=[8, 12], width="fill"))
+            emit(column(text(inline("\n".join(quote)), style="body_medium", color="on_surface_variant"),
+                        bg="surface_container_high", radius=8, padding=[8, 12], width="fill"), "\n".join(quote))
             continue
         elif item is not None and line[:1] in (" ", "\t"):
             indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
@@ -133,7 +178,8 @@ def blocks(value: str) -> list[Node]:
             else:
                 # 하위 항목보다 덜 들여쓴 줄 = 바깥 항목에 딸린 문장. 그 항목 글자 줄에 맞춰 따로 그린다.
                 flush_item()
-                out.append(text(inline(stripped), style="body_medium", padding=[0, 0, 0, 16 * max(indent // 2 - 1, 0) + 28]))
+                pad = 16 * max(indent // 2 - 1, 0) + 28
+                emit(text(inline(stripped), style="body_medium", padding=[0, 0, 0, pad]), stripped, pad)
         else:
             flush_item()
             para.append(stripped)
