@@ -16,15 +16,15 @@ class Feature:
 
 
 FEATURES: tuple[Feature, ...] = (
-    Feature("home", "Home", "main", 0),
-    Feature("messages", "Messages", "main", 5),
-    Feature("checklist", "Checklist", "main", 6),
+    Feature("home", "홈", "main", 0),
+    Feature("messages", "메시지", "main", 5),
+    Feature("checklist", "체크리스트", "main", 6),
     Feature("vpn", "VPN", "main", 8),
-    Feature("alpha", "Dummy Alpha", "main", 10),
-    Feature("beta", "Dummy Beta", "main", 20),
-    Feature("gamma", "Dummy Gamma", "main", 30),
-    Feature("admin.members", "Members", "admin", 100),
-    Feature("admin.roles", "Roles", "admin", 110),
+    Feature("alpha", "시험 메뉴 알파", "main", 10),
+    Feature("beta", "시험 메뉴 베타", "main", 20),
+    Feature("gamma", "시험 메뉴 감마", "main", 30),
+    Feature("admin.members", "구성원", "admin", 100),
+    Feature("admin.roles", "역할", "admin", 110),
 )
 
 # 집주인 계정에만 붙는 메뉴. 역할 권한이 아니므로 Captain으로 올리거나 Roles에서 켜도 다른 사람에게는 생기지 않는다.
