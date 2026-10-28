@@ -61,7 +61,7 @@ def test_every_registered_screen_uses_only_known_types(client):
 def test_unregistered_menu_gets_placeholder_screen(client):
     r = screen(client, login(client, OWNER), "beta")
     assert r.status_code == 200
-    assert r.json()["title"] == "Dummy Beta"
+    assert r.json()["title"] == "시험 메뉴 베타"
 
 
 def test_permission_and_unknown_routes(client):
