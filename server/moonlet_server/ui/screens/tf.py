@@ -39,6 +39,10 @@ MODULE_FILTERS = (("open", "진행·대기"), ("blocked", "막힘"), ("closed", 
 PRIORITIES = (("P0", "P0"), ("P1", "P1"), ("P2", "P2"), ("P3", "P3"))
 LONG_TEXT = 8  # 접어 둘 때 보여 줄 줄 수
 RUN_REF = re.compile(r"\bR-\d+\b")
+# 화면에는 모듈 주소(/AU) 대신 한글 이름을 쓴다. 모듈 이름은 tf 모듈 설명(manifest summary)의 " — " 앞부분.
+SPECIAL_ADDRS = {"@up": "나", "@up:AU": "나(감사 직통)", "@outer": "나", "@engine": "엔진", "@timer": "정기 일정"}
+NAME_TTL = 300
+_NAMES: dict[str, tuple[float, dict[str, str]]] = {}  # 노드 → (저장 시각, 주소 → 이름)
 
 
 # ---- 공통 ----
@@ -92,6 +96,71 @@ def _clock(ts) -> str:
     if isinstance(ts, (int, float)):
         return datetime.fromtimestamp(ts, KST).strftime("%m/%d %H:%M")
     return str(ts or "")[5:16].replace("T", " ")
+
+
+def _module_name(m: dict, leader: str) -> str:
+    if m["address"] == leader:
+        return "리더"
+    head = (m.get("summary") or "").split(" — ", 1)[0].strip()
+    return head if head and len(head) <= 12 else m["address"].lstrip("/")
+
+
+def _module_desc(m: dict) -> str:
+    """설명에서 이름 부분을 뺀 나머지(이름과 겹치지 않게)."""
+    parts = (m.get("summary") or "").split(" — ", 1)
+    return parts[1].strip() if len(parts) == 2 else (m.get("summary") or "")
+
+
+def _remember(node: tf.Node, board: dict) -> dict[str, str]:
+    names = {m["address"]: _module_name(m, board.get("leader", "")) for m in board["modules"]}
+    _NAMES[node.id] = (time.time(), names)
+    return names
+
+
+def _names(ctx: UiContext, node: tf.Node) -> dict[str, str]:
+    """티켓 화면처럼 board를 안 부르는 곳용. 모듈 구성은 잘 안 바뀌어서 잠깐 기억해 둔다."""
+    cached = _NAMES.get(node.id)
+    if cached and time.time() - cached[0] < NAME_TTL:
+        return cached[1]
+    try:
+        return _remember(node, _cli(ctx).board(node))
+    except tf.TfError:
+        return {}
+
+
+def _who(names: dict[str, str], addr: str) -> str:
+    return SPECIAL_ADDRS.get(addr) or names.get(addr) or (addr or "").lstrip("/")
+
+
+JOSA = {"이": ("이", "가"), "가": ("이", "가"), "을": ("을", "를"), "를": ("을", "를"), "은": ("은", "는"), "는": ("은", "는"),
+        "과": ("과", "와"), "와": ("과", "와")}
+
+
+def _josa(word: str, particle: str) -> str:
+    """앞말 받침에 맞춰 조사를 고른다(로/으로는 ㄹ받침도 '로')."""
+    last = word[-1] if word else ""
+    jong = (ord(last) - 0xAC00) % 28 if "가" <= last <= "힣" else 0
+    if particle in ("로", "으로"):
+        return "으로" if jong and jong != 8 else "로"
+    with_batchim, without = JOSA[particle]
+    return with_batchim if jong else without
+
+
+def _humanize(names: dict[str, str], value: str) -> str:
+    """엔진이 쓴 글("/DV가 꺼냄", "@outer가 끝냄")의 주소를 이름으로 바꾸고 조사를 맞춘다."""
+    table = {**SPECIAL_ADDRS, "@outer": "사람", "@up": "사람", **names}
+    pattern = "|".join(re.escape(a) for a in sorted(table, key=len, reverse=True))
+    if not pattern:
+        return value
+
+    def sub(m: re.Match) -> str:
+        name = table[m.group(1)]
+        return name + (_josa(name, m.group(2)) if m.group(2) else "")
+
+    states = "|".join(STATUS_LABELS)
+    value = re.sub(rf"\b({states}) → ({states})\b", lambda m: f"{STATUS_LABELS[m.group(1)]} → {STATUS_LABELS[m.group(2)]}", value)
+    # 경계는 ASCII로만 본다 — 한글 조사("/DV가")는 붙어도 바꾸고, "/AUX"나 경로 속 "/DV"는 그대로 둔다.
+    return re.sub(rf"(?<![A-Za-z0-9_/@~.])({pattern})(?![A-Za-z0-9_:])(으로|로|이|가|을|를|은|는|과|와)?", sub, value)
 
 
 def _kind(kind: str) -> str:
@@ -150,6 +219,7 @@ def tf_home(ctx: UiContext) -> dict:
             except tf.TfError as e:
                 lines.append(text(f"불러오지 못했어요: {e}", style="body_small", color="error"))
             else:
+                names = _remember(node, board)
                 doing = [t for m in board["modules"] for t in m["doing"]]
                 blocked = sum(len(m["blocked"]) for m in board["modules"])
                 paused = sum(1 for m in board["modules"] if m.get("paused"))
@@ -157,7 +227,7 @@ def tf_home(ctx: UiContext) -> dict:
                 lines.append(text(counts + (f" · 멈춘 모듈 {paused}" if paused else ""), style="body_small"))
                 for t in doing[:2]:
                     lines.append(
-                        text(f"{t['to'].lstrip('/')}  {t['progress'] or t['title']}", style="body_small",
+                        text(f"{_who(names, t['to'])}  {t['progress'] or t['title']}", style="body_small",
                              color="on_surface_variant", max_lines=1)
                     )
         cards.append(
@@ -185,7 +255,7 @@ def tf_home(ctx: UiContext) -> dict:
 # ---- 인스턴스(노드) ----
 
 
-def _inbox_card(node: tf.Node, t: dict, readonly: bool):
+def _inbox_card(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
     body = t.get("body") if isinstance(t.get("body"), dict) else {}
     headline = body.get("question") or body.get("summary") or t.get("title") or ""
     open_ticket = navigate("tf/ticket", node=node.id, t=t["id"])
@@ -193,7 +263,7 @@ def _inbox_card(node: tf.Node, t: dict, readonly: bool):
         row(
             text(t["id"], style="label_large", font_weight="semibold"),
             badge(_kind(t["kind"]), color="tertiary_container" if t["kind"] == "decision" else None),
-            text(f"{t.get('via') or t['from']} · {_ago(t['created_at'])}", style="label_small", color="on_surface_variant", weight=1),
+            text(f"{_who(names, t['from'])}{' · 감사 직통' if t.get('to') == '@up:AU' else ''} · {_ago(t['created_at'])}", style="label_small", color="on_surface_variant", weight=1),
             align="center", spacing=8, width="fill",
         ),
         text(headline, style="body_medium", max_lines=3),
@@ -213,6 +283,7 @@ def node_screen(ctx: UiContext) -> dict:
     node = _node(ctx)
     readonly = not node.is_root
     board = _tf(_cli(ctx).board, node)
+    names = _remember(node, board)
     modules = board["modules"]
     doing = sum(len(m["doing"]) for m in modules)
     blocked = sum(len(m["blocked"]) for m in modules)
@@ -240,7 +311,7 @@ def node_screen(ctx: UiContext) -> dict:
     inbox_nodes = []
     if not readonly:
         inbox_nodes.append(_section(f"내 처리 필요 {len(inbox)}"))
-        inbox_nodes += [_inbox_card(node, t, readonly) for t in inbox]
+        inbox_nodes += [_inbox_card(node, t, readonly, names) for t in inbox]
         if not inbox:
             inbox_nodes.append(text("처리할 일이 없어요", style="body_small", color="on_surface_variant", padding=[0, 4]))
         if len(reports) >= 2:
@@ -259,10 +330,10 @@ def node_screen(ctx: UiContext) -> dict:
         elif current:
             detail = f"{current['progress']} · {_ago(current['progress_at'])}"
         else:
-            detail = m.get("summary") or ""
+            detail = _module_desc(m)
         module_rows.append(
             list_item(
-                m["address"].lstrip("/"),
+                names[m["address"]],
                 supporting=f"{counts}\n{detail}" if detail else counts,
                 leading=icon(icon_name, color=color),
                 trailing=icon("chevron_right", color="on_surface_variant"),
@@ -338,7 +409,9 @@ def _find_module(board: dict, addr: str) -> dict:
 def module_screen(ctx: UiContext) -> dict:
     node = _node(ctx)
     readonly = not node.is_root
-    m = _find_module(_tf(_cli(ctx).board, node), ctx.params.get("addr", ""))
+    board = _tf(_cli(ctx).board, node)
+    names = _remember(node, board)
+    m = _find_module(board, ctx.params.get("addr", ""))
     current = ctx.params.get("filter", "open")
     if current not in dict(MODULE_FILTERS):
         current = "open"
@@ -371,7 +444,7 @@ def module_screen(ctx: UiContext) -> dict:
         elif t["status"] not in OPEN and t.get("result"):
             supporting = t["result"].splitlines()[0][:160]
         else:
-            supporting = f"{t['from']}에서 · {_ago(t['created_at'])}"
+            supporting = f"{_who(names, t['from'])}에게서 · {_ago(t['created_at'])}"
         rows.append(
             list_item(
                 t["title"] or t["id"],
@@ -382,10 +455,10 @@ def module_screen(ctx: UiContext) -> dict:
         )
 
     return screen(
-        f"{node.instance} › {m['address'].lstrip('/')}",
+        f"{node.instance} › {names[m['address']]}",
         card(
             row(icon(icon_name, color=color), text(state, style="title_small"), spacing=8, align="center"),
-            m.get("summary") and text(m["summary"], style="body_small", color="on_surface_variant"),
+            _module_desc(m) and text(_module_desc(m), style="body_small", color="on_surface_variant"),
             pause_area,
             spacing=8,
             variant="filled",
@@ -465,15 +538,15 @@ def _body_nodes(body, full: bool) -> list:
     return out
 
 
-def _thread_entry(entry: dict):
+def _thread_entry(entry: dict, names: dict[str, str]):
     is_error = any(w in str(entry.get("type", "")) for w in ("error", "fail"))
     return column(
         row(
             is_error and icon("warning", size=16, color="error"),
-            text(f"{_clock(entry.get('at'))}  {entry.get('author', '')}", style="label_small", color="error" if is_error else "on_surface_variant"),
+            text(f"{_clock(entry.get('at'))}  {_who(names, entry.get('author', ''))}", style="label_small", color="error" if is_error else "on_surface_variant"),
             spacing=4, align="center",
         ),
-        text(str(entry.get("text", "")), style="body_small", color="error" if is_error else None),
+        text(_humanize(names, str(entry.get("text", ""))), style="body_small", color="error" if is_error else None),
         spacing=2, padding=[4, 4],
     )
 
@@ -484,6 +557,7 @@ def ticket_screen(ctx: UiContext) -> dict:
     readonly = not node.is_root
     tid = ctx.params.get("t", "")
     t = _tf(_cli(ctx).show, node, tid)
+    names = _names(ctx, node)
     full = ctx.params.get("full") == "1"
     is_open = t["status"] in OPEN
     answerable = not readonly and is_open and t["to_addr"] in HUMAN_ADDRS
@@ -514,7 +588,7 @@ def ticket_screen(ctx: UiContext) -> dict:
                 badge(_status(t["status"]), color="primary_container" if t["status"] == "doing" else None),
                 spacing=6, wrap=True,
             ),
-            text(f"{t['from_addr']} → {t['to_addr']} · {_ago(t['created_at'])}", style="body_small", color="on_surface_variant"),
+            text(f"{_who(names, t['from_addr'])} → {_who(names, t['to_addr'])} · {_ago(t['created_at'])}", style="body_small", color="on_surface_variant"),
             spacing=6,
         ),
         t.get("progress") and is_open and card(
@@ -536,7 +610,7 @@ def ticket_screen(ctx: UiContext) -> dict:
         ),
         divider(),
         _section(f"진행 스레드 {len(t.get('thread') or [])}"),
-        *[_thread_entry(e) for e in t.get("thread") or []],
+        *[_thread_entry(e, names) for e in t.get("thread") or []],
         not t.get("thread") and text("아직 기록이 없어요", style="body_small", color="on_surface_variant", padding=[0, 4]),
         not readonly and row(
             text_field("text", placeholder="스레드에 글 달기", multiline=True, weight=1),

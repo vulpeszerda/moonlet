@@ -200,3 +200,13 @@ def test_tf_error_is_shown(env):
     (bin_dir / "fail").write_text("이미 done")
     r = action(client, owner, "tf/node", "ack", params={"node": "tftf:/"}, args={"t": "UP-7"})
     assert r.status_code == 400 and r.json()["detail"] == "이미 done"
+
+
+def test_modules_are_shown_by_korean_name(env):
+    client, _ = env
+    owner = login(client, OWNER)
+    node = screen(client, owner, "tf/node", node="tftf:/").json()
+    heads = [n["headline"] for n in walk(node["body"]) if n.get("type") == "list_item"]
+    assert "구축" in heads and "감사" in heads and "DV" not in heads
+    ticket = json.dumps(screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json(), ensure_ascii=False)
+    assert "→ 나" in ticket and "엔진" in ticket and "@engine" not in ticket
