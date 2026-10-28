@@ -120,6 +120,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - 실시간: `TfWatcher`가 살아 있는 노드마다 `taskforce watch`를 띄워 사건을 `tf` · `tf:<노드>` · `tf:<노드>:<티켓>` 주제 갱신으로
   모아 보낸다(1.5초, 그 인스턴스를 볼 수 있는 사람에게만). 끊기면 마지막 seq부터 이어 받는다.
 - 모듈 화면 끝남 탭은 `human tickets`(tf #87)로 20건씩 [더 보기] — 화면 params `pages`만큼 처음부터 다시 받는다. 이 명령이 없는 옛 tf는 board의 최근 5건.
+- 티켓 본문·결과·스레드는 마크다운이라 `ui/markdown.py`가 SDUI 블록(제목·들여쓴 목록·인용·코드·표)으로 풀어 그린다(앱에 마크다운 렌더러 없음, 글자 꾸밈 기호는 걷어 냄).
 - SDUI 액션은 스레드풀에서 돈다(`routers/ui.py`) — tf 명령처럼 오래 걸리는 처리가 웹소켓 루프를 막지 않게.
 - 테스트는 가짜 taskforce(`tests/test_tf.py`)로. 다른 테스트 fixture는 실제 노드 목록·watch를 쓰지 않게 막아 둔다.
 
@@ -160,7 +161,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 ```bash
 # 서버
-cd server && uv run pytest                      # 60개 통과 상태 유지
+cd server && uv run pytest                      # 62개 통과 상태 유지
 uv run python -m moonlet_server.vpn_cli add tokyo-1 --name 도쿄 --country JP   # VPN 노드 등록(토큰 1회 표시) · list/disable/remove/rotate-token
 launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 코드 반영(운영은 launchd 상시 실행)
 tail -f ~/Library/Logs/moonlet-server.log

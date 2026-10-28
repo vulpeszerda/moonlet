@@ -17,6 +17,7 @@ from ..nodes import (
     back, badge, button, call, card, checkbox, chips, column, divider, icon, icon_button, list_item, navigate, open_url, reload,
     row, screen, spacer, text, text_field, toast,
 )
+from .. import markdown as md
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
@@ -40,7 +41,8 @@ BODY_LABELS = {
 MODULE_FILTERS = (("open", "진행·대기"), ("blocked", "막힘"), ("closed", "끝남"))
 CLOSED_PAGE = 20  # 끝남 탭 [더 보기] 한 번에 더 받는 수
 PRIORITIES = (("P0", "P0"), ("P1", "P1"), ("P2", "P2"), ("P3", "P3"))
-LONG_TEXT = 8  # 접어 둘 때 보여 줄 줄 수
+LONG_TEXT = 8  # 접어 둘 때 보여 줄 줄 수(한 줄짜리 글)
+MD_BLOCKS = 8  # 접어 둘 때 보여 줄 마크다운 블록 수
 RUN_REF = re.compile(r"\bR-\d+\b")
 # 화면에는 모듈 주소(/AU) 대신 한글 이름을 쓴다. 모듈 이름은 tf 모듈 설명(manifest summary)의 " — " 앞부분.
 SPECIAL_ADDRS = {"@up": "나", "@up:AU": "나(감사 직통)", "@outer": "나", "@engine": "엔진", "@timer": "정기 일정"}
@@ -345,7 +347,7 @@ def tf_home(ctx: UiContext) -> dict:
 
 def _inbox_row(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
     body = t.get("body") if isinstance(t.get("body"), dict) else {}
-    headline = next((body[k] for k in TITLE_KEYS if isinstance(body.get(k), str) and body[k]), None) or t.get("title") or _kind(t["kind"])
+    headline = md.plain(next((body[k] for k in TITLE_KEYS if isinstance(body.get(k), str) and body[k]), None) or t.get("title") or _kind(t["kind"]))
     sender = _who(names, t["from"]) + (" · 감사 직통" if t.get("to") == "@up:AU" else "")
     return _row_item(
         column(
@@ -539,7 +541,7 @@ def _ticket_row(node: tf.Node, t: dict, names: dict[str, str]):
     elif t.get("blocked_by"):
         sub, sub_color = None, None  # 아래에 누를 수 있는 블로커 줄로 따로 보여 준다
     elif t["status"] not in OPEN and t.get("result"):
-        sub, sub_color = t["result"].splitlines()[0][:160], "on_surface_variant"
+        sub, sub_color = md.plain(t["result"])[:160], "on_surface_variant"
     else:
         sub, sub_color = f"{_who(names, t['from'])}에게서", "on_surface_variant"
     when = t["updated_at"] if t["status"] not in OPEN else t["created_at"]
@@ -616,7 +618,7 @@ def resume(ctx: UiContext) -> list:
 
 def _is_long(value) -> bool:
     if isinstance(value, str):
-        return len(value) > 250 or value.count("\n") >= LONG_TEXT
+        return len(md.blocks(value)) > MD_BLOCKS or len(value) > 1200
     if isinstance(value, list):
         return any(_is_long(v) for v in value)
     if isinstance(value, dict):
@@ -628,16 +630,18 @@ def _value_nodes(value, full: bool) -> list:
     if isinstance(value, str) and value.startswith(("https://", "http://")):
         return [button(value[:60], open_url(value), variant="text", icon="open_in_new")]
     if isinstance(value, str):
-        return [text(value, style="body_medium", max_lines=None if full else LONG_TEXT)]
+        # 모듈이 쓴 본문·결과는 마크다운이라 블록으로 풀어 그린다
+        out = md.blocks(value)
+        return out if full else out[:MD_BLOCKS]
     if isinstance(value, list):
         out = []
         for item in value:
             if isinstance(item, dict):
                 head = item.get("choice") or item.get("title") or ""
                 rest = " · ".join(f"{v}" for k, v in item.items() if k not in ("choice", "title") and v)
-                out.append(text(f"• {head}" + (f"\n  {rest}" if rest else ""), style="body_medium", max_lines=None if full else LONG_TEXT))
+                out.append(text(md.inline(f"• {head}" + (f"\n  {rest}" if rest else "")), style="body_medium", max_lines=None if full else LONG_TEXT))
             else:
-                out.append(text(f"• {item}", style="body_medium"))
+                out.append(text(md.inline(f"• {item}"), style="body_medium"))
         return out
     if isinstance(value, dict):
         return [text(f"{k}: {v}", style="body_medium") for k, v in value.items()]
@@ -658,9 +662,15 @@ def _body_nodes(body, full: bool, skip: str | None = None) -> list:
         out.append(column(
             text(BODY_LABELS.get(k, k), style="label_medium", color="primary", font_weight="semibold"),
             *_value_nodes(body[k], full),
-            spacing=4, padding=[12, 14], width="fill",
+            spacing=6, padding=[12, 14], width="fill",
         ))
     return out
+
+
+def _thread_text(value: str, is_error: bool) -> list:
+    if "\n" in value.strip():
+        return md.blocks(value)
+    return [text(md.inline(value), style="body_small", color="error" if is_error else "on_surface_variant")]
 
 
 def _author_color(author: str, is_error: bool) -> str:
@@ -684,7 +694,7 @@ def _thread_entry(entry: dict, names: dict[str, str]):
                 text(_clock(entry.get("at")), style="label_small", color="outline"),
                 spacing=8, align="center",
             ),
-            text(_humanize(names, str(entry.get("text", ""))), style="body_small", color="error" if is_error else "on_surface_variant"),
+            *_thread_text(_humanize(names, str(entry.get("text", ""))), is_error),
             spacing=2, weight=1,
         ),
         spacing=12, width="fill", padding=[6, 4],
@@ -716,7 +726,7 @@ def _blocker_row(ctx: UiContext, node: tf.Node, b: dict, names: dict[str, str]):
 def _ticket_title(t: dict) -> str:
     body = t.get("body") if isinstance(t.get("body"), dict) else {}
     key = next((k for k in TITLE_KEYS if isinstance(body.get(k), str) and body[k]), None)
-    return body[key] if key else _kind(t.get("kind", ""))
+    return md.plain(body[key]) if key else _kind(t.get("kind", ""))
 
 
 @ui_screen("tf/ticket")
@@ -741,7 +751,17 @@ def ticket_screen(ctx: UiContext) -> dict:
     collapsible = not full and (_is_long(t.get("body")) or _is_long(t.get("result") or ""))
     body = t.get("body") if isinstance(t.get("body"), dict) else {}
     title_key = next((k for k in TITLE_KEYS if isinstance(body.get(k), str) and body[k]), None)
-    title = body[title_key] if title_key else _kind(t["kind"])
+    title, skip_key = _kind(t["kind"]), None
+    if title_key:
+        raw = body[title_key].strip()
+        first = md.plain(next(line for line in raw.splitlines() if line.strip()))
+        title = first if len(first) <= 120 else first[:118] + "…"
+        # 짧은 한 줄짜리만 제목으로 옮기고, 여러 줄 본문(지시 등)은 아래에 마크다운으로 전부 보여 준다
+        skip_key = title_key if "\n" not in raw and len(raw) <= 120 else None
+        if skip_key is None and len(first) <= 120:
+            # 첫 줄은 제목으로 올렸으니 본문에서는 그 다음부터
+            rest = raw.split("\n", 1)[1].strip() if "\n" in raw else ""
+            body = {**body, title_key: rest} if rest else {k: v for k, v in body.items() if k != title_key}
     thread = t.get("thread") or []
 
     if t["kind"] == "decision":
@@ -779,11 +799,11 @@ def ticket_screen(ctx: UiContext) -> dict:
         waiting and _section("기다리는 티켓", len(waiting), alert=True),
         waiting and _group(*[_blocker_row(ctx, node, b, names) for b in waiting]),
         answer_card,
-        _group(*_body_nodes(t.get("body"), full, skip=title_key)),
+        _group(*_body_nodes(body or t.get("body"), full, skip=skip_key)),
         t.get("result") and column(
             text("결과", style="label_medium", color="primary", font_weight="semibold"),
-            text(t["result"], style="body_medium", max_lines=None if full else LONG_TEXT),
-            spacing=4, bg="surface_container_low", radius=16, padding=[12, 14], width="fill",
+            *_value_nodes(t["result"], full),
+            spacing=6, bg="surface_container_low", radius=16, padding=[12, 14], width="fill",
         ),
         collapsible and button("전체 펼치기", call("expand"), variant="text"),
         (cancellable or runs) and row(
