@@ -216,15 +216,20 @@ def _module_state(m: dict) -> tuple[str, str]:
     if m.get("doing"):
         return "처리 중", LIVE
     if m.get("blocked"):
-        return "막힘", "tertiary"
+        return "막힘", "error"
     if m.get("todo"):
         return "대기", "secondary"
     return "쉼", "outline"
 
 
 LIVE = "#4CC38A"  # 돌고 있음(엔진 실행·모듈 처리 중). 테마 primary는 연보라라 쉼(회색)과 잘 구분되지 않는다.
+# 상태 색 규칙(#30): 초록 = 처리 중, 별빛 노랑 = 사람 차례, 빨강 = 막힘·멈춤, 회색 = 대기·쉼.
+# 테마에 없는 배경(tertiaryContainer 등)은 앱 배포 없이 쓰려고 hex로 둔다. 글자 #E3E5F5 대비 8:1 이상.
+LIVE_BG = "#1D4A36"  # 처리 중
+HUMAN_BG = "#4A3B12"  # 사람 차례
+URGENT_BG = "#5C3410"  # P1
 # 상태 알약 색(배경 토큰). 글자색은 앱이 배경에 맞춰 고른다.
-STATUS_TONES = {"doing": "primary_container", "todo": "surface_container_highest", "blocked": "error_container",
+STATUS_TONES = {"doing": LIVE_BG, "todo": "surface_container_highest", "blocked": "error_container",
                 "done": "secondary_container", "dropped": "surface_container_highest", "cancelled": "surface_container_highest"}
 
 
@@ -238,7 +243,7 @@ def _pill(label: str, tone: str | None = None):
 
 def _priority_pill(priority: str):
     # 평범한 우선순위(P2·P3)는 색을 빼서 급한 것만 눈에 띄게
-    return _pill(priority, {"P0": "error_container", "P1": "tertiary_container"}.get(priority, "surface_container_highest"))
+    return _pill(priority, {"P0": "error_container", "P1": URGENT_BG}.get(priority, "surface_container_highest"))
 
 
 def _status_pill(status: str):
@@ -246,7 +251,7 @@ def _status_pill(status: str):
 
 
 def _kind_pill(kind: str):
-    return _pill(_kind(kind), "tertiary_container" if kind == "decision" else "surface_container_highest")
+    return _pill(_kind(kind), HUMAN_BG if kind == "decision" else "surface_container_highest")
 
 
 def _stat(value: int, label: str, tone: str | None):
@@ -261,8 +266,8 @@ def _stat(value: int, label: str, tone: str | None):
 
 def _stats(inbox: int | None, doing: int, blocked: int):
     return row(
-        inbox is not None and _stat(inbox, "사람 대기", "tertiary_container"),
-        _stat(doing, "처리 중", "primary_container"),
+        inbox is not None and _stat(inbox, "사람 대기", HUMAN_BG),
+        _stat(doing, "처리 중", LIVE_BG),
         _stat(blocked, "막힘", "error_container"),
         spacing=8, width="fill",
     )
@@ -296,7 +301,7 @@ def _empty(message: str, icon_name: str = "info"):
 def _section(title: str, count: int | None = None, trailing=None, alert: bool = False):
     return row(
         text(title, style="title_medium", font_weight="semibold"),
-        count is not None and _pill(str(count), "tertiary_container" if alert and count else "surface_container_highest"),
+        count is not None and _pill(str(count), HUMAN_BG if alert and count else "surface_container_highest"),
         spacer(0, weight=1),
         trailing,
         spacing=8, align="center", width="fill", padding=[18, 4, 2, 4],
@@ -407,7 +412,7 @@ def _module_row(node: tf.Node, m: dict, names: dict[str, str]):
         column(
             row(
                 text(names[m["address"]], style="title_small", font_weight="semibold", color=None if busy else "on_surface_variant"),
-                busy and _pill(counts or state, "primary_container" if state == "처리 중" else "error_container" if state in ("멈춤", "막힘") else None),
+                busy and _pill(counts or state, LIVE_BG if state == "처리 중" else "error_container" if state in ("멈춤", "막힘") else "surface_container_highest"),
                 spacing=8, align="center",
             ),
             detail and text(detail, style="body_small", color="on_surface_variant", max_lines=1),
@@ -806,7 +811,7 @@ def ticket_screen(ctx: UiContext) -> dict:
             chips("choice", [(c, c) for c in DECISION_CHOICES], ""),
             text_field("note", placeholder="코멘트(선택)", multiline=True),
             button("답 보내기", call("answer"), icon="send", width="fill"),
-            spacing=10, bg="tertiary_container", radius=16, padding=16, width="fill",
+            spacing=10, bg=HUMAN_BG, radius=16, padding=16, width="fill",
         )
     else:
         # 보고는 고를 게 "확인" 하나뿐이라 칩 없이 버튼으로
