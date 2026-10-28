@@ -37,6 +37,9 @@ BODY_LABELS = {
     "reasons": "근거", "background": "배경", "options": "선택지", "check": "확인한 것", "effect": "영향",
     "refs": "참고", "url": "링크", "scheduled_at": "예정 시각", "issue": "issue 번호",
     "suggestion": "제안", "observation": "관찰", "evidence": "근거 자료",
+    "facts": "사실", "source": "출처", "subject": "주제", "note": "메모", "target": "대상", "suspicion": "의심",
+    "module": "모듈", "reason": "이유", "problem": "문제", "action": "할 일", "approval": "승인", "type": "종류",
+    "check": "확인한 것", "result": "결과",
 }
 MODULE_FILTERS = (("open", "진행·대기"), ("blocked", "막힘"), ("closed", "끝남"))
 CLOSED_PAGE = 20  # 끝남 탭 [더 보기] 한 번에 더 받는 수
@@ -166,6 +169,29 @@ def _humanize(names: dict[str, str], value: str) -> str:
     value = re.sub(rf"\b({states}) → ({states})\b", lambda m: f"{STATUS_LABELS[m.group(1)]} → {STATUS_LABELS[m.group(2)]}", value)
     # 경계는 ASCII로만 본다 — 한글 조사("/DV가")는 붙어도 바꾸고, "/AUX"나 경로 속 "/DV"는 그대로 둔다.
     return re.sub(rf"(?<![A-Za-z0-9_/@~.])({pattern})(?![A-Za-z0-9_:])(으로|로|이|가|을|를|은|는|과|와)?", sub, value)
+
+
+def _ticket_data(t: dict) -> dict:
+    """기계용 JSON. tf #105부터는 data 칸, 그 전 tf는 body가 JSON이었다."""
+    if isinstance(t.get("data"), dict):
+        return t["data"]
+    return t["body"] if isinstance(t.get("body"), dict) else {}
+
+
+def _data_title(data: dict) -> str | None:
+    key = next((k for k in TITLE_KEYS if isinstance(data.get(k), str) and data[k].strip()), None)
+    if not key:
+        return None
+    first = md.plain(next(line for line in data[key].strip().splitlines() if line.strip()))
+    return first if len(first) <= 120 else first[:118] + "…"
+
+
+def _title_of(t: dict) -> str:
+    """한 줄 제목. tf #105의 title을 쓰되, 옛 티켓을 옮기며 생긴 '<종류> 티켓' 같은 빈 제목이면 data에서 찾고, 그래도 없으면 종류 이름."""
+    title = (t.get("title") or "").strip()
+    if title and title != f"{t.get('kind')} 티켓":
+        return md.plain(title)
+    return _data_title(_ticket_data(t)) or (md.plain(t["progress"]) if t.get("progress") else "") or _kind(t.get("kind", ""))
 
 
 def _kind(kind: str) -> str:
@@ -305,7 +331,7 @@ def tf_home(ctx: UiContext) -> dict:
                     body.append(row(
                         _dot(LIVE, 8),
                         text(_who(names, t["to"]), style="label_medium", font_weight="semibold"),
-                        text(t["progress"] or t["title"] or _kind(t["kind"]), style="body_small", color="on_surface_variant", max_lines=1, weight=1),
+                        text(t["progress"] or _title_of(t), style="body_small", color="on_surface_variant", max_lines=1, weight=1),
                         spacing=8, align="center", width="fill",
                     ))
                 if not doing:
@@ -314,7 +340,7 @@ def tf_home(ctx: UiContext) -> dict:
                         last = closed[-1]
                         body.append(row(
                             icon("history", size=16, color="outline"),
-                            text(f"{_ago(last['updated_at'])} · {_who(names, last['to'])} · {last['title'] or _kind(last['kind'])}",
+                            text(f"{_ago(last['updated_at'])} · {_who(names, last['to'])} · {_title_of(last)}",
                                  style="body_small", color="on_surface_variant", max_lines=1, weight=1),
                             spacing=8, align="center", width="fill",
                         ))
@@ -346,8 +372,7 @@ def tf_home(ctx: UiContext) -> dict:
 
 
 def _inbox_row(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
-    body = t.get("body") if isinstance(t.get("body"), dict) else {}
-    headline = md.plain(next((body[k] for k in TITLE_KEYS if isinstance(body.get(k), str) and body[k]), None) or t.get("title") or _kind(t["kind"]))
+    headline = _title_of(t)
     sender = _who(names, t["from"]) + (" · 감사 직통" if t.get("to") == "@up:AU" else "")
     return _row_item(
         column(
@@ -438,7 +463,7 @@ def node_screen(ctx: UiContext) -> dict:
         mine and _section("내가 보낸 지시"),
         mine and _group(*[
             _row_item(column(row(_status_pill(t["status"]), text(f"{t['id']} · {_ago(t['created_at'])}", style="label_small", color="on_surface_variant"), spacing=8, align="center"),
-                             text(t["title"], style="body_medium", max_lines=2), spacing=6, weight=1),
+                             text(_title_of(t), style="body_medium", max_lines=2), spacing=6, weight=1),
                       _chevron(), click=navigate("tf/ticket", node=node.id, t=t["id"]))
             for t in mine
         ]),
@@ -554,7 +579,7 @@ def _ticket_row(node: tf.Node, t: dict, names: dict[str, str]):
                 text(_ago(when), style="label_small", color="outline"),
                 spacing=8, align="center", width="fill",
             ),
-            text(t["title"] or _kind(t["kind"]), style="body_medium", font_weight="medium", max_lines=2),
+            text(_title_of(t), style="body_medium", font_weight="medium", max_lines=2),
             sub and text(sub, style="body_small", color=sub_color, max_lines=2),
             t.get("blocked_by") and row(
                 text("기다리는 티켓", style="label_small", color="error"),
@@ -650,6 +675,8 @@ def _value_nodes(value, full: bool) -> list:
 
 
 TITLE_KEYS = ("title", "question", "summary", "suggestion", "text", "observation")
+# tf #105 data(기계용) 중 화면에 덧붙일 것
+DATA_KEYS = ("url", "issue", "refs", "options", "scheduled_at")
 
 
 def _body_nodes(body, full: bool, skip: str | None = None) -> list:
@@ -725,9 +752,14 @@ def _blocker_row(ctx: UiContext, node: tf.Node, b: dict, names: dict[str, str]):
 
 
 def _ticket_title(t: dict) -> str:
-    body = t.get("body") if isinstance(t.get("body"), dict) else {}
-    key = next((k for k in TITLE_KEYS if isinstance(body.get(k), str) and body[k]), None)
-    return md.plain(body[key]) if key else _kind(t.get("kind", ""))
+    return _title_of(t)
+
+
+def _is_legacy_body(body: str, data: dict) -> bool:
+    """옛 티켓을 옮기며 data에서 만든 본문("**키**\n\n값…")인지. 그런 본문은 data를 한글 항목으로 다시 그린다."""
+    # tf legacy_text의 두 형식: "**키**\n\n값"(여러 줄 값) · "- **키**: 값"(한 줄 값)
+    m = re.match(r"\s*(?:-\s+)?\*\*([^*]+)\*\*(?::|\s*\n)", body)
+    return bool(m and m.group(1).strip() in data)
 
 
 @ui_screen("tf/ticket")
@@ -749,20 +781,23 @@ def ticket_screen(ctx: UiContext) -> dict:
     runs = list(dict.fromkeys([t["run_id"]] if t.get("run_id") else []) | dict.fromkeys(
         m for e in t.get("thread") or [] for m in RUN_REF.findall(str(e.get("text", "")))
     ))[-3:]
-    collapsible = not full and (_is_long(t.get("body")) or _is_long(t.get("result") or ""))
-    body = t.get("body") if isinstance(t.get("body"), dict) else {}
-    title_key = next((k for k in TITLE_KEYS if isinstance(body.get(k), str) and body[k]), None)
-    title, skip_key = _kind(t["kind"]), None
-    if title_key:
-        raw = body[title_key].strip()
-        first = md.plain(next(line for line in raw.splitlines() if line.strip()))
-        title = first if len(first) <= 120 else first[:118] + "…"
-        # 짧은 한 줄짜리만 제목으로 옮기고, 여러 줄 본문(지시 등)은 아래에 마크다운으로 전부 보여 준다
-        skip_key = title_key if "\n" not in raw and len(raw) <= 120 else None
-        if skip_key is None and len(first) <= 120:
-            # 첫 줄은 제목으로 올렸으니 본문에서는 그 다음부터
-            rest = raw.split("\n", 1)[1].strip() if "\n" in raw else ""
-            body = {**body, title_key: rest} if rest else {k: v for k, v in body.items() if k != title_key}
+    collapsible = not full and (_is_long(t.get("body")) or _is_long(_ticket_data(t)) or _is_long(t.get("result") or ""))
+    data = _ticket_data(t)
+    raw_body = t.get("body")
+    legacy = not isinstance(raw_body, str) or _is_legacy_body(raw_body, data)
+    title = _title_of(t)
+    if legacy:
+        # 옛 형식: data의 항목들을 본문으로. 제목으로 쓴 첫 줄은 본문에서 빼고 나머지는 전부 보여 준다.
+        body = dict(data)
+        key = next((k for k in TITLE_KEYS if isinstance(body.get(k), str) and body[k].strip()), None)
+        if key and md.plain(next(x for x in body[key].strip().splitlines() if x.strip())) == title.rstrip("…"):
+            rest = body[key].strip().split("\n", 1)[1].strip() if "\n" in body[key].strip() else ""
+            body = {**body, key: rest} if rest else {k: v for k, v in body.items() if k != key}
+        sections = _body_nodes(body, full)
+    else:
+        # tf #105: 본문은 마크다운, data는 기계용이라 링크·번호처럼 사람이 볼 만한 것만 덧붙인다
+        sections = [column(*_value_nodes(raw_body, full), spacing=6, padding=[12, 14], width="fill")] if raw_body.strip() else []
+        sections += _body_nodes({k: v for k, v in data.items() if k in DATA_KEYS}, full)
     thread = t.get("thread") or []
 
     if t["kind"] == "decision":
@@ -800,7 +835,7 @@ def ticket_screen(ctx: UiContext) -> dict:
         waiting and _section("기다리는 티켓", len(waiting), alert=True),
         waiting and _group(*[_blocker_row(ctx, node, b, names) for b in waiting]),
         answer_card,
-        _group(*_body_nodes(body or t.get("body"), full, skip=skip_key)),
+        _group(*sections),
         t.get("result") and column(
             text("결과", style="label_medium", color="primary", font_weight="semibold"),
             *_value_nodes(t["result"], full),
