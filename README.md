@@ -170,6 +170,11 @@ cd apps/ios && xcodegen generate && open Moonlet.xcodeproj   # iOS (Xcode 필요
 
 `MOONLET_DEV_AUTH=true`면 로그인 화면에 **개발용 이메일 로그인**이 함께 나온다(에뮬레이터처럼 Google 계정이 없는 기기 테스트용).
 
+## issue로 고칠 일 맡기기 (moonlet tf)
+
+- 이 레포에 issue를 올리면 moonlet tf(이 Moonlet을 개선하는 에이전트 팀)가 집어 브랜치에서 고치고 PR을 연다. 머지는 사람이 한다.
+- moonlet tf가 집지 않게 하려면 issue에 `on-hold` 라벨을 단다.
+
 ## 남은 일
 
 - [x] 운영 전환: `MOONLET_DEV_AUTH=false`, Cloudflare Tunnel `moonlet.stella-forge.com → localhost:8790`
