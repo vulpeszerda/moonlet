@@ -112,6 +112,14 @@ def env(tmp_path):
         yield c, bin_dir
 
 
+def texts(data):
+    return [n["text"] for n in walk(data["body"]) if n.get("type") == "text"]
+
+
+def done_titles(data):
+    return [t for t in texts(data) if t.startswith("끝난 일")]
+
+
 def calls(bin_dir):
     path = bin_dir / "calls.jsonl"
     return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
@@ -140,7 +148,7 @@ def test_owner_sees_all_screens(env):
         assert r.status_code == 200, (route, r.text)
         assert_known_types(r.json())
     root = json.dumps(screen(client, owner, "tf").json(), ensure_ascii=False)
-    assert "사람 대기 3" in root and "테스트 실행 중" in root
+    assert '"text": "3"' in root and "사람 대기" in root and "테스트 실행 중" in root
 
 
 def test_menu_only_with_granted_instance(env):
@@ -217,7 +225,7 @@ def test_modules_are_shown_by_korean_name(env):
     client, _ = env
     owner = login(client, OWNER)
     node = screen(client, owner, "tf/node", node="tftf:/").json()
-    heads = [n["headline"] for n in walk(node["body"]) if n.get("type") == "list_item"]
+    heads = texts(node)
     assert "구축" in heads and "감사" in heads and "DV" not in heads
     ticket = json.dumps(screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json(), ensure_ascii=False)
     assert "→ 나" in ticket and "엔진" in ticket and "@engine" not in ticket
@@ -237,17 +245,17 @@ def test_closed_tab_loads_more(env):
     owner = login(client, OWNER)
     params = {"node": "tftf:/", "addr": "/DV", "filter": "closed"}
     first = screen(client, owner, "tf/module", **params).json()
-    heads = [n["headline"] for n in walk(first["body"]) if n.get("type") == "list_item"]
+    heads = done_titles(first)
     assert len(heads) == 20 and heads[0] == "끝난 일 0"
     assert any(n.get("label") == "더 보기" for n in walk(first["body"]))
 
     r = action(client, owner, "tf/module", "more", params=params)
     second = rendered(r.json()["effects"])
     assert second["params"]["pages"] == "2"
-    assert len([n for n in walk(second["body"]) if n.get("type") == "list_item"]) == 40
+    assert len(done_titles(second)) == 40
 
     third = screen(client, owner, "tf/module", **params, pages="3").json()
-    heads = [n["headline"] for n in walk(third["body"]) if n.get("type") == "list_item"]
+    heads = done_titles(third)
     assert len(heads) == 45 and heads[-1] == "끝난 일 44"
     assert not any(n.get("label") == "더 보기" for n in walk(third["body"]))
 
