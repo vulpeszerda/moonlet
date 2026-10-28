@@ -256,12 +256,8 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
             loading = vm.loading,
             error = vm.error,
             onRefresh = vm::reload,
-            navigation = if (vm.stack.size > 1) {
-                { IconButton(onClick = vm::back) { Icon(MoonletIcons.Back, contentDescription = "뒤로") } }
-            } else {
-                null
-            },
-            actions = { screen?.actions?.forEach { UiNode(it, scope) } },
+            onBack = if (vm.stack.size > 1) vm::back else null,
+            actions = screen?.actions?.takeIf { it.isNotEmpty() }?.let { nodes -> { nodes.forEach { UiNode(it, scope) } } },
         ) {
             if (screen != null) {
                 LazyColumn(

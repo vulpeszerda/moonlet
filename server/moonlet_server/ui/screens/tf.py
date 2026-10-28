@@ -345,7 +345,7 @@ def tf_home(ctx: UiContext) -> dict:
 
 def _inbox_row(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
     body = t.get("body") if isinstance(t.get("body"), dict) else {}
-    headline = body.get("question") or body.get("summary") or t.get("title") or ""
+    headline = next((body[k] for k in TITLE_KEYS if isinstance(body.get(k), str) and body[k]), None) or t.get("title") or _kind(t["kind"])
     sender = _who(names, t["from"]) + (" · 감사 직통" if t.get("to") == "@up:AU" else "")
     return _row_item(
         column(
@@ -537,7 +537,7 @@ def _ticket_row(node: tf.Node, t: dict, names: dict[str, str]):
     if t.get("progress") and t["status"] == "doing":
         sub, sub_color = f"{t['progress']} · {_ago(t['progress_at'])}", "primary"
     elif t.get("blocked_by"):
-        sub, sub_color = "기다리는 티켓: " + ", ".join(t["blocked_by"]), "error"
+        sub, sub_color = None, None  # 아래에 누를 수 있는 블로커 줄로 따로 보여 준다
     elif t["status"] not in OPEN and t.get("result"):
         sub, sub_color = t["result"].splitlines()[0][:160], "on_surface_variant"
     else:
@@ -553,7 +553,12 @@ def _ticket_row(node: tf.Node, t: dict, names: dict[str, str]):
                 spacing=8, align="center", width="fill",
             ),
             text(t["title"] or _kind(t["kind"]), style="body_medium", font_weight="medium", max_lines=2),
-            text(sub, style="body_small", color=sub_color, max_lines=2),
+            sub and text(sub, style="body_small", color=sub_color, max_lines=2),
+            t.get("blocked_by") and row(
+                text("기다리는 티켓", style="label_small", color="error"),
+                *[_pill(b, "error_container") | {"click": navigate("tf/ticket", node=node.id, t=b)} for b in t["blocked_by"]],
+                spacing=6, align="center", wrap=True,
+            ),
             spacing=5, weight=1,
         ),
         click=navigate("tf/ticket", node=node.id, t=t["id"]),

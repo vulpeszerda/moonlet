@@ -284,3 +284,15 @@ def test_blockers_split_and_link(env):
     assert "기다리는 티켓" in raw and "풀린 블로커" in raw
     targets = [n["params"]["t"] for n in walk(page["body"]) if n.get("type") == "navigate" and "t" in n.get("params", {})]
     assert "DV-9" in targets and "AU-2" in targets
+
+
+def test_blocked_ticket_row_links_blockers(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    data = json.loads((bin_dir / "data.json").read_text())
+    dv = data["board"]["modules"][0]
+    dv["blocked"] = [dict(dv["doing"][0], id="DV-50", status="todo", blocked_by=["AU-7", "LN-3"])]
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    page = screen(client, owner, "tf/module", node="tftf:/", addr="/DV", filter="blocked").json()
+    pills = [n for n in walk(page["body"]) if n.get("type") == "badge" and n.get("text") in ("AU-7", "LN-3")]
+    assert len(pills) == 2 and all(p["click"]["params"]["t"] == p["text"] for p in pills)
