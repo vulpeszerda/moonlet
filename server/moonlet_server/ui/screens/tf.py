@@ -355,7 +355,7 @@ def tf_home(ctx: UiContext) -> dict:
             row(
                 _dot(LIVE if alive else "outline", 12),
                 text(node.instance, style="title_large", font_weight="semibold", weight=1),
-                text("실행 중" if alive else "꺼짐", style="label_medium", color=LIVE if alive else "outline"),
+                text("실행 중" if alive else "꺼짐", style="label_medium", color=LIVE if alive else "on_surface_variant"),
                 _chevron(),
                 spacing=10, align="center", width="fill",
             ),
@@ -581,7 +581,7 @@ def _ticket_row(node: tf.Node, t: dict, names: dict[str, str]):
                 _status_pill(t["status"] if not t.get("blocked_by") else "blocked"),
                 text(f"{t['id']} · {_kind(t['kind'])}" + (f" · {t['priority']}" if t["priority"] in ("P0", "P1") else ""),
                      style="label_small", color="on_surface_variant", max_lines=1, weight=1),
-                text(_ago(when), style="label_small", color="outline"),
+                text(_ago(when), style="label_small", color="on_surface_variant"),
                 spacing=8, align="center", width="fill",
             ),
             text(_title_of(t), style="body_medium", font_weight="medium", max_lines=2),
@@ -724,7 +724,7 @@ def _thread_entry(entry: dict, names: dict[str, str]):
         column(
             row(
                 text(_who(names, author), style="label_medium", font_weight="semibold", color="error" if is_error else None),
-                text(_clock(entry.get("at")), style="label_small", color="outline"),
+                text(_clock(entry.get("at")), style="label_small", color="on_surface_variant"),
                 spacing=8, align="center",
             ),
             *_thread_text(_humanize(names, str(entry.get("text", ""))), is_error),
