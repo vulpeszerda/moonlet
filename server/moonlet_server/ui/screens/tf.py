@@ -35,6 +35,7 @@ BODY_LABELS = {
     "question": "질문", "summary": "요약", "text": "내용", "title": "제목", "recommendation": "추천",
     "reasons": "근거", "background": "배경", "options": "선택지", "check": "확인한 것", "effect": "영향",
     "refs": "참고", "url": "링크", "scheduled_at": "예정 시각", "issue": "issue 번호",
+    "suggestion": "제안", "observation": "관찰", "evidence": "근거 자료",
 }
 MODULE_FILTERS = (("open", "진행·대기"), ("blocked", "막힘"), ("closed", "끝남"))
 CLOSED_PAGE = 20  # 끝남 탭 [더 보기] 한 번에 더 받는 수
@@ -638,7 +639,7 @@ def _value_nodes(value, full: bool) -> list:
     return [text(str(value), style="body_medium")]
 
 
-TITLE_KEYS = ("title", "question", "summary", "text")
+TITLE_KEYS = ("title", "question", "summary", "suggestion", "text", "observation")
 
 
 def _body_nodes(body, full: bool, skip: str | None = None) -> list:
@@ -686,6 +687,33 @@ def _thread_entry(entry: dict, names: dict[str, str]):
     )
 
 
+def _blocker_row(ctx: UiContext, node: tf.Node, b: dict, names: dict[str, str]):
+    """블로커 한 줄 — 제목·상태를 보여 주고 누르면 그 티켓으로."""
+    bid = str(b.get("blocker_id") or b.get("id") or "")
+    try:
+        info = _cli(ctx).show(node, bid)
+    except tf.TfError:
+        info = {}
+    status = info.get("status") or ("done" if b.get("resolved_at") else "todo")
+    title = _ticket_title(info) if info else bid
+    when = f"{_ago(b['resolved_at'])}에 풀림" if b.get("resolved_at") else f"{_who(names, info.get('to_addr', ''))} 처리 대기"
+    return _row_item(
+        column(
+            row(_status_pill(status), text(f"{bid} · {when}", style="label_small", color="on_surface_variant", max_lines=1), spacing=8, align="center"),
+            text(title, style="body_medium", max_lines=2),
+            spacing=5, weight=1,
+        ),
+        _chevron(),
+        click=navigate("tf/ticket", node=node.id, t=bid),
+    )
+
+
+def _ticket_title(t: dict) -> str:
+    body = t.get("body") if isinstance(t.get("body"), dict) else {}
+    key = next((k for k in TITLE_KEYS if isinstance(body.get(k), str) and body[k]), None)
+    return body[key] if key else _kind(t.get("kind", ""))
+
+
 @ui_screen("tf/ticket")
 def ticket_screen(ctx: UiContext) -> dict:
     node = _node(ctx)
@@ -697,7 +725,10 @@ def ticket_screen(ctx: UiContext) -> dict:
     is_open = t["status"] in OPEN
     answerable = not readonly and is_open and t["to_addr"] in HUMAN_ADDRS
     cancellable = not readonly and is_open and t["from_addr"] == "@outer"
-    blockers = [b.get("id", b) if isinstance(b, dict) else b for b in t.get("blockers") or []]
+    # tf는 블로커를 {blocker_id, resolved_at, outcome}로 준다 — 풀린 것(resolved_at 있음)과 아직 기다리는 것을 나눈다.
+    blockers = [b if isinstance(b, dict) else {"blocker_id": str(b)} for b in t.get("blockers") or []]
+    waiting = [b for b in blockers if not b.get("resolved_at")]
+    resolved = [b for b in blockers if b.get("resolved_at")]
     # 끝난 티켓은 run_id가 비므로 진행 스레드에 남은 실행 번호로 로그를 연다.
     runs = list(dict.fromkeys([t["run_id"]] if t.get("run_id") else []) | dict.fromkeys(
         m for e in t.get("thread") or [] for m in RUN_REF.findall(str(e.get("text", "")))
@@ -727,8 +758,10 @@ def ticket_screen(ctx: UiContext) -> dict:
     return screen(
         tid,
         column(
-            row(_kind_pill(t["kind"]), _status_pill(t["status"]), _priority_pill(t["priority"]), spacing=6, wrap=True),
-            title and text(title, style="title_large", font_weight="semibold", max_lines=None if full else 4),
+            row(_kind_pill(t["kind"]), _status_pill("blocked" if waiting and t["status"] == "todo" else t["status"]),
+                _priority_pill(t["priority"]), spacing=6, wrap=True),
+            title and text(title, style="title_large" if len(title) <= 60 else "title_medium", font_weight="semibold",
+                           max_lines=None if full else 3),
             text(f"{_who(names, t['from_addr'])} → {_who(names, t['to_addr'])} · {_ago(t['created_at'])}", style="body_small", color="on_surface_variant"),
             spacing=8, padding=[0, 4],
         ),
@@ -738,8 +771,8 @@ def ticket_screen(ctx: UiContext) -> dict:
                    text(f"지금 하는 일 · {_ago(t.get('progress_at'))}", style="label_small", color="on_surface_variant"), spacing=2, weight=1),
             spacing=12, align="center", bg="primary_container", radius=16, padding=[12, 16], width="fill",
         ),
-        blockers and row(icon("block", size=18, color="error"), text("기다리는 티켓: " + ", ".join(map(str, blockers)), style="body_small", weight=1),
-                         spacing=8, align="center", bg="error_container", radius=12, padding=[10, 14], width="fill"),
+        waiting and _section("기다리는 티켓", len(waiting), alert=True),
+        waiting and _group(*[_blocker_row(ctx, node, b, names) for b in waiting]),
         answer_card,
         _group(*_body_nodes(t.get("body"), full, skip=title_key)),
         t.get("result") and column(
@@ -753,6 +786,8 @@ def ticket_screen(ctx: UiContext) -> dict:
             *[button(f"로그 {r}", navigate("tf/log", node=node.id, run=r), variant="text", icon="description") for r in runs],
             spacing=4, wrap=True,
         ),
+        resolved and _section("풀린 블로커", len(resolved)),
+        resolved and _group(*[_blocker_row(ctx, node, b, names) for b in resolved]),
         _section("진행 스레드", len(thread)),
         column(*[_thread_entry(e, names) for e in thread], spacing=6, width="fill") if thread
         else text("아직 기록이 없어요", style="body_small", color="on_surface_variant", padding=[0, 4]),

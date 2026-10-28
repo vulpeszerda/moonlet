@@ -267,3 +267,20 @@ def test_closed_tab_falls_back_on_old_tf(env):
     r = screen(client, owner, "tf/module", node="tftf:/", addr="/DV", filter="closed")
     assert r.status_code == 200, r.text
     assert not any(n.get("label") == "더 보기" for n in walk(r.json()["body"]))
+
+
+def test_blockers_split_and_link(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["show"]["blockers"] = [
+        {"blocker_id": "AU-2", "resolved_at": 1793183809.4, "outcome": "done"},
+        {"blocker_id": "DV-9", "resolved_at": None, "outcome": None},
+    ]
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    page = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()
+    raw = json.dumps(page, ensure_ascii=False)
+    assert "blocker_id" not in json.dumps(texts(page), ensure_ascii=False)
+    assert "기다리는 티켓" in raw and "풀린 블로커" in raw
+    targets = [n["params"]["t"] for n in walk(page["body"]) if n.get("type") == "navigate" and "t" in n.get("params", {})]
+    assert "DV-9" in targets and "AU-2" in targets
