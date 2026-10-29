@@ -20,6 +20,8 @@ import com.stellaforge.moonlet.core.network.MoonletApi
 import com.stellaforge.moonlet.core.realtime.ConnectionState
 import com.stellaforge.moonlet.core.realtime.RealtimeClient
 import com.stellaforge.moonlet.core.realtime.RealtimeCredentials
+import com.stellaforge.moonlet.core.remote.RemoteControlAgent
+import com.stellaforge.moonlet.core.remote.RemoteControlHost
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.update.AppInstaller
 import com.stellaforge.moonlet.core.update.UpdateManager
@@ -50,6 +52,8 @@ class PlatformServices(
     /** 해외 경유 VPN 터널. 지원하지 않는 플랫폼은 null(메뉴는 보이되 안내만 한다). */
     val vpnTunnel: VpnTunnel? = null,
     val sessionStore: SessionStore = SettingsSessionStore(),
+    /** 원격 조종(맥미니 AI가 이 화면을 보고 누름). Windows 데스크톱만 넘긴다. 다른 플랫폼은 null. */
+    val remoteControl: RemoteControlHost? = null,
 )
 
 /**
@@ -81,7 +85,11 @@ class MoonletCore(private val platform: PlatformServices) {
         // 서버가 토큰을 거부하면 /api/me로 확인해 세션 만료 처리를 태운다.
         onAuthRejected = { scope.launch { session.refresh() } },
         onUiInvalidate = ui::invalidate,
+        onRemoteCommand = { remote?.onFrame(it) },
+        onReady = { remote?.onConnected() },
     )
+    /** 원격 조종. 허용은 이 기기에서만 켠다(데스크톱 창 메뉴). 호스트가 없는 플랫폼은 null. */
+    val remote: RemoteControlAgent? = platform.remoteControl?.let { RemoteControlAgent(it, realtime::send, scope) }
     val updates = UpdateManager(
         api = api,
         installer = platform.appInstaller,
@@ -97,6 +105,7 @@ class MoonletCore(private val platform: PlatformServices) {
     val openRequests = MutableStateFlow<ScreenLink?>(null)
 
     init {
+        remote?.start()
         session.beforeSignOut = {
             vpn.disconnect()
             messages.unregisterDevice()

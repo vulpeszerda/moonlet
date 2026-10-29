@@ -1,5 +1,6 @@
 package com.stellaforge.moonlet.desktop
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
@@ -25,18 +26,26 @@ fun main() {
             pushTokens = null,
             // 패키지된 앱(macOS DMG·Windows MSI)이면 서버에 게시된 새 버전으로 스스로 업데이트한다.
             appInstaller = desktopUpdaterOrNull(),
+            // 원격 조종(맥미니 AI가 이 화면을 보고 누름)은 Windows만. macOS는 화면 기록·손쉬운 사용 권한이 따로 필요해 뺀다.
+            remoteControl = if (isWindows()) runCatching { RobotRemoteHost() }.getOrNull() else null,
         ),
     )
+    val remote = core.remote
     application {
+        val remoteStatus = remote?.status?.collectAsState()
         Window(
             onCloseRequest = ::exitApplication,
-            title = "Moonlet",
+            title = remoteStatus?.value?.let(::remoteLabel)?.let { "Moonlet — $it" } ?: "Moonlet",
             state = rememberWindowState(width = 1100.dp, height = 720.dp),
         ) {
+            if (remote != null) RemoteControlMenu(remote)
             MoonletApp(core)
         }
+        if (remote != null) RemoteControlIndicator(remote)
     }
 }
+
+private fun isWindows(): Boolean = "win" in System.getProperty("os.name").lowercase()
 
 private fun appDataDir(): File {
     val home = System.getProperty("user.home")
