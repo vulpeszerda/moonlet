@@ -21,8 +21,8 @@ V3 = {"X-Moonlet-UI": "3"}
 DOC = Path(__file__).resolve().parents[2] / "docs" / "design-system.md"
 HINT = "토큰 이름을 쓰세요. 없는 값이면 docs/design-system.md에 먼저 추가하세요"
 
-# 아직 새 토큰으로 옮기지 않은 화면(스냅샷 이름). PR-5에서 비운다 — 비운 뒤에는 새 화면도 이 시험을 통과해야 한다.
-NOT_MIGRATED = {"checklist", "checklist-item", "tf", "tf-node", "tf-module", "tf-ticket", "tf-log", "tf-send", "tf-access"}
+# 아직 새 토큰으로 옮기지 않은 화면(스냅샷 이름). 모두 옮겼으니 비어 있다 — 새 화면도 이 시험을 통과해야 한다.
+NOT_MIGRATED: set[str] = set()
 
 
 def _violations(screen_json) -> list[str]:

@@ -18,9 +18,10 @@ from sqlalchemy import select
 from ... import tf
 from ...models import User, UserStatus
 from ..nodes import (
-    back, badge, button, call, card, checkbox, chips, column, divider, icon, icon_button, image, image_picker, list_item, navigate,
-    open_url, reload, row, screen, spacer, text, text_field, toast,
+    back, badge, button, call, card, checkbox, chips, column, divider, empty_state, icon, icon_button, image, image_picker, list_item,
+    navigate, open_url, reload, row, screen, spacer, status, text, text_field, toast,
 )
+from ..nodes import count as nodes_count  # _section의 인자 이름 count와 겹치지 않게
 from .. import markdown as md
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
@@ -219,68 +220,63 @@ def _answered(results: list[dict]) -> int:
 
 
 def _module_state(m: dict) -> tuple[str, str]:
-    """(상태 이름, 색)."""
+    """(상태 이름, 상태 tone)."""
     if m.get("paused"):
-        return "멈춤", "error"
+        return "멈춤", "blocked"
     if m.get("doing"):
-        return "처리 중", LIVE
+        return "처리 중", "live"
     if m.get("blocked"):
-        return "막힘", "error"
+        return "막힘", "blocked"
     if m.get("todo"):
-        return "대기", "secondary"
-    return "쉼", "outline"
+        return "대기", "idle"
+    return "쉼", "idle"
 
 
-LIVE = "#4CC38A"  # 돌고 있음(엔진 실행·모듈 처리 중). 테마 primary는 연보라라 쉼(회색)과 잘 구분되지 않는다.
-# 상태 색 규칙(#30): 초록 = 처리 중, 별빛 노랑 = 사람 차례, 빨강 = 막힘·멈춤, 회색 = 대기·쉼.
-# 테마에 없는 배경(tertiaryContainer 등)은 앱 배포 없이 쓰려고 hex로 둔다. 글자 #E3E5F5 대비 8:1 이상.
-LIVE_BG = "#1D4A36"  # 처리 중
-HUMAN_BG = "#4A3B12"  # 사람 차례
-URGENT_BG = "#5C3410"  # P1
-# 상태 알약 색(배경 토큰). 글자색은 앱이 배경에 맞춰 고른다.
-STATUS_TONES = {"doing": LIVE_BG, "todo": "surface_container_highest", "blocked": "error_container",
-                "done": "secondary_container", "dropped": "surface_container_highest", "cancelled": "surface_container_highest"}
+# 상태 색 규칙(#30): 초록 live = 처리 중, 노랑 human = 사람 차례, 빨강 blocked = 막힘·멈춤, 회색 idle = 대기·쉼, 청록 done = 끝남.
+# 색 값은 앱 테마(라이트·다크)에 있고, 여기서는 tone 이름만 쓴다(docs/design-system.md '상태 표시').
+STATUS_TONES = {"doing": "live", "todo": "idle", "blocked": "blocked", "done": "done", "dropped": "idle", "cancelled": "idle"}
 
 
-def _dot(color: str, size: float = 10):
-    return icon("dot", size=size, color=color)
+def _dot(tone: str):
+    return status("", tone, style="dot")
 
 
-def _pill(label: str, tone: str | None = None):
-    return badge(label, color=tone)
+def _pill(label: str, tone: str = "idle"):
+    return status(label, tone)
 
 
 def _priority_pill(priority: str):
-    # 평범한 우선순위(P2·P3)는 색을 빼서 급한 것만 눈에 띄게
-    return _pill(priority, {"P0": "error_container", "P1": URGENT_BG}.get(priority, "surface_container_highest"))
+    # 평범한 우선순위(P2·P3)는 회색으로 두어 급한 것만 눈에 띄게. P1은 주의 색(warning).
+    if priority == "P1":
+        return badge(priority, color="warning_bg")
+    return _pill(priority, "blocked" if priority == "P0" else "idle")
 
 
-def _status_pill(status: str):
-    return _pill(_status(status), STATUS_TONES.get(status))
+def _status_pill(state: str):
+    return _pill(_status(state), STATUS_TONES.get(state, "idle"))
 
 
 def _kind_pill(kind: str):
-    return _pill(_kind(kind), HUMAN_BG if kind == "decision" else "surface_container_highest")
+    return _pill(_kind(kind), "human" if kind == "decision" else "idle")
 
 
-def _stat(value: int, label: str, tone: str | None):
-    """숫자 타일. 0이면 차분하게, 아니면 tone 색으로."""
-    bg = tone if value else "surface_container_high"
+def _stat(value: int, label: str, tone: str):
+    """숫자 타일. 0이면 차분하게, 아니면 tone 바탕으로."""
     return column(
-        text(str(value), style="headline_small", font_weight="semibold"),
-        text(label, style="label_small", color="on_surface_variant" if not value else None),
-        spacing=0, bg=bg, radius=14, padding=[10, 12], weight=1,
+        text(str(value), style="headline_small", font_weight="semibold", color=f"status_{tone}_text" if value else "text"),
+        text(label, style="label_small", color=f"status_{tone}_text" if value else "text_muted"),
+        spacing="none", bg=f"status_{tone}_bg" if value else "track", radius="lg", padding=["sm", "md"], weight=1,
     )
 
 
 def _stats(inbox: list[dict] | None, doing: int, blocked: int):
     reports = None if inbox is None else sum(map(_is_report, inbox))
     return row(
-        inbox is not None and _stat(len(inbox) - reports, "의견 필요", HUMAN_BG),
-        inbox is not None and _stat(reports, "보고", "secondary_container"),
-        _stat(doing, "처리 중", LIVE_BG),
-        _stat(blocked, "막힘", "error_container"),
-        spacing=8, width="fill",
+        inbox is not None and _stat(len(inbox) - reports, "의견 필요", "human"),
+        inbox is not None and _stat(reports, "보고", "done"),
+        _stat(doing, "처리 중", "live"),
+        _stat(blocked, "막힘", "blocked"),
+        spacing="sm", width="fill",
     )
 
 
@@ -292,35 +288,31 @@ def _group(*rows):
     children = []
     for i, r in enumerate(items):
         if i:
-            children.append(divider(color="outline_variant", padding=[0, 14]))
+            children.append(divider(color="line", padding=["none", "md"]))
         children.append(r)
-    return column(*children, spacing=0, bg="surface_container_low", radius=16, width="fill")
+    return column(*children, spacing="none", bg="surface", radius="lg", width="fill")
 
 
 def _row_item(*children, click=None):
-    return row(*children, spacing=12, align="center", width="fill", padding=[12, 14], click=click)
+    return row(*children, spacing="md", align="center", width="fill", padding=["md", "md"], click=click)
 
 
 def _empty(message: str, icon_name: str = "info"):
-    return column(
-        icon(icon_name, size=36, color="outline"),
-        text(message, style="body_medium", color="on_surface_variant", align="center"),
-        align="center", spacing=8, width="fill", padding=28,
-    )
+    return empty_state(icon_name, message)
 
 
 def _section(title: str, count: int | None = None, trailing=None, alert: bool = False):
     return row(
         text(title, style="title_medium", font_weight="semibold"),
-        count is not None and _pill(str(count), HUMAN_BG if alert and count else "surface_container_highest"),
-        spacer(0, weight=1),
+        count is not None and (nodes_count(count, tone="human") if alert and count else _pill(str(count))),
+        spacer("none", weight=1),
         trailing,
-        spacing=8, align="center", width="fill", padding=[18, 4, 2, 4],
+        spacing="sm", align="center", width="fill", padding=["lg", "xs", "none", "xs"],
     )
 
 
 def _chevron():
-    return icon("chevron_right", size=20, color="outline")
+    return icon("chevron_right", size="m", color="text_faint")
 
 
 def human_turns(ctx: UiContext) -> int | None:
@@ -359,38 +351,38 @@ def tf_home(ctx: UiContext) -> dict:
                 body.append(_stats(board["inbox"], len(doing), blocked))
                 for t in doing[:2]:
                     body.append(row(
-                        _dot(LIVE, 8),
+                        _dot("live"),
                         text(_who(names, t["to"]), style="label_medium", font_weight="semibold"),
                         text(t["progress"] or _title_of(t), style="body_small", color="on_surface_variant", max_lines=1, weight=1),
-                        spacing=8, align="center", width="fill",
+                        spacing="sm", align="center", width="fill",
                     ))
                 if not doing:
                     closed = sorted((t for m in board["modules"] for t in m["closed"]), key=lambda t: t["updated_at"] or 0)
                     if closed:
                         last = closed[-1]
                         body.append(row(
-                            icon("history", size=16, color="outline"),
+                            icon("history", size="s", color="outline"),
                             text(f"{_ago(last['updated_at'])} · {_who(names, last['to'])} · {_title_of(last)}",
                                  style="body_small", color="on_surface_variant", max_lines=1, weight=1),
-                            spacing=8, align="center", width="fill",
+                            spacing="sm", align="center", width="fill",
                         ))
         else:
             body.append(text(f"마지막 신호 {_ago(node.alive_at)}", style="body_small", color="on_surface_variant"))
         cards.append(card(
             row(
-                _dot(LIVE if alive else "outline", 12),
+                _dot("live" if alive else "idle"),
                 text(node.instance, style="title_large", font_weight="semibold", weight=1),
-                text("실행 중" if alive else "꺼짐", style="label_medium", color=LIVE if alive else "on_surface_variant"),
+                text("실행 중" if alive else "꺼짐", style="label_medium", color="status_live_text" if alive else "text_muted"),
                 _chevron(),
-                spacing=10, align="center", width="fill",
+                spacing="sm", align="center", width="fill",
             ),
             *body,
-            spacing=12, padding=18, color="surface_container",
+            spacing="md", padding="lg",
             click=navigate("tf/node", node=node.id),
         ))
     return screen(
         "TF",
-        text("이 맥에서 도는 tf", style="body_medium", color="on_surface_variant", padding=[0, 4]),
+        text("이 맥에서 도는 tf", style="body_medium", color="on_surface_variant", padding=["none", "xs"]),
         *cards,
         not cards and _empty("이 맥에서 도는 tf가 없어요" if ctx.user.is_owner else "받은 tf가 없어요"),
         actions=[icon_button("person", navigate("tf/access"), description="접근 관리")] if ctx.user.is_owner else None,
@@ -409,10 +401,10 @@ def _inbox_row(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
             row(
                 _kind_pill(t["kind"]),
                 text(f"{t['id']} · {sender} · {_ago(t['created_at'])}", style="label_small", color="on_surface_variant", max_lines=1),
-                spacing=8, align="center",
+                spacing="sm", align="center",
             ),
             text(headline, style="body_medium", max_lines=2),
-            spacing=6, weight=1,
+            spacing="xs", weight=1,
         ),
         # 보고는 바로 확인, 의견이 필요한 것은 내용을 봐야 하니 열어서 답한다
         not readonly and _is_report(t) and button("확인", call("ack", t=t["id"]), variant="tonal")
@@ -422,7 +414,7 @@ def _inbox_row(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
 
 
 def _module_row(node: tf.Node, m: dict, names: dict[str, str]):
-    state, color = _module_state(m)
+    state, tone = _module_state(m)
     busy = state != "쉼"
     current = next((t for t in m["doing"] if t.get("progress")), None)
     if m.get("paused"):
@@ -433,15 +425,15 @@ def _module_row(node: tf.Node, m: dict, names: dict[str, str]):
         detail = _module_desc(m)
     counts = " · ".join(f"{label} {len(m[k])}" for k, label in (("doing", "처리 중"), ("todo", "대기"), ("blocked", "막힘")) if m[k])
     return _row_item(
-        _dot(color, 12),
+        _dot(tone),
         column(
             row(
                 text(names[m["address"]], style="title_small", font_weight="semibold", color=None if busy else "on_surface_variant"),
-                busy and _pill(counts or state, LIVE_BG if state == "처리 중" else "error_container" if state in ("멈춤", "막힘") else "surface_container_highest"),
-                spacing=8, align="center",
+                busy and _pill(counts or state, tone),
+                spacing="sm", align="center",
             ),
             detail and text(detail, style="body_small", color="on_surface_variant", max_lines=1),
-            spacing=3, weight=1,
+            spacing="none", weight=1,
         ),
         _chevron(),
         click=navigate("tf/module", node=node.id, addr=m["address"]),
@@ -470,10 +462,10 @@ def node_screen(ctx: UiContext) -> dict:
     return screen(
         node.instance if node.is_root else f"{node.instance} {node.layer}",
         row(
-            _dot(LIVE if node.alive else "outline", 10),
+            _dot("live" if node.alive else "idle"),
             text(f"엔진 {'실행 중' if node.alive else '꺼짐'} · 신호 {_ago(node.alive_at)}" + (" · 보기 전용" if readonly else ""),
                  style="body_medium", color="on_surface_variant"),
-            spacing=8, align="center", padding=[0, 4],
+            spacing="sm", align="center", padding=["none", "xs"],
         ),
         # 가장 자주 하는 일이라 스크롤 없이 보이게 상태 줄 바로 아래에 둔다(issue #43)
         not readonly and button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send", width="fill"),
@@ -487,21 +479,21 @@ def node_screen(ctx: UiContext) -> dict:
         ),
         not readonly and reports and _group(*[_inbox_row(node, t, readonly, names) for t in reports]),
         not readonly and not inbox and _section("내 처리 필요"),
-        not readonly and not inbox and _group(_row_item(icon("check_circle", size=20, color="primary"),
+        not readonly and not inbox and _group(_row_item(icon("check_circle", size="m", color="primary"),
                                                         text("처리할 일이 없어요", style="body_medium", color="on_surface_variant"))),
         _section("모듈", len(modules)),
         _group(*[_module_row(node, m, names) for m in ordered]),
         children and _section("하위 tf"),
         children and _group(*[
-            _row_item(icon("account_tree", size=20, color="secondary"),
-                      column(text(c.layer, style="title_small"), text(f"{'실행 중' if c.alive else '꺼짐'} · 보기 전용", style="body_small", color="on_surface_variant"), spacing=2, weight=1),
+            _row_item(icon("account_tree", size="m", color="secondary"),
+                      column(text(c.layer, style="title_small"), text(f"{'실행 중' if c.alive else '꺼짐'} · 보기 전용", style="body_small", color="on_surface_variant"), spacing="none", weight=1),
                       _chevron(), click=navigate("tf/node", node=c.id))
             for c in children
         ]),
         mine and _section("내가 보낸 지시"),
         mine and _group(*[
-            _row_item(column(row(_status_pill(t["status"]), text(f"{t['id']} · {_ago(t['created_at'])}", style="label_small", color="on_surface_variant"), spacing=8, align="center"),
-                             text(_title_of(t), style="body_medium", max_lines=2), spacing=6, weight=1),
+            _row_item(column(row(_status_pill(t["status"]), text(f"{t['id']} · {_ago(t['created_at'])}", style="label_small", color="on_surface_variant"), spacing="sm", align="center"),
+                             text(_title_of(t), style="body_medium", max_lines=2), spacing="xs", weight=1),
                       _chevron(), click=navigate("tf/ticket", node=node.id, t=t["id"]))
             for t in mine
         ]),
@@ -558,7 +550,7 @@ def module_screen(ctx: UiContext) -> dict:
         paged = _closed_tickets(ctx, node, m["address"], CLOSED_PAGE * pages)
         if paged is not None:
             tickets, more = paged
-    state, color = _module_state(m)
+    state, tone = _module_state(m)
     counts = {"open": len(m["doing"]) + len(m["todo"]), "blocked": len(m["blocked"])}
 
     # 멈춰 있으면 중요한 정보라 머리 카드에, 아니면 멈추기는 거의 안 쓰는 비상용이라 맨 아래에 작게 둔다.
@@ -569,7 +561,7 @@ def module_screen(ctx: UiContext) -> dict:
             pause_area = row(
                 text(f"{_who(names, info.get('by') or '')} · {info.get('reason') or '이유 없음'}", style="body_small", color="error", weight=1),
                 button("다시 켜기", call("resume", confirm=f"{names[m['address']]}를 다시 켤까요?"), variant="tonal", icon="play_arrow"),
-                spacing=8, align="center", width="fill",
+                spacing="sm", align="center", width="fill",
             )
         elif ctx.params.get("pausing") == "1":
             pause_footer = column(
@@ -578,9 +570,9 @@ def module_screen(ctx: UiContext) -> dict:
                 row(
                     button("취소", call("pausing", on=""), variant="text"),
                     button("멈춤", call("pause", confirm=f"{names[m['address']]}가 새 일을 잡지 않게 멈출까요?"), variant="outlined", icon="pause"),
-                    spacing=8, align="center",
+                    spacing="sm", align="center",
                 ),
-                spacing=8, padding=16, width="fill",
+                spacing="sm", padding="lg", width="fill",
             )
         else:
             pause_footer = button("이 모듈 멈추기", call("pausing", on="1"), variant="text")
@@ -589,12 +581,12 @@ def module_screen(ctx: UiContext) -> dict:
     return screen(
         f"{node.instance} › {names[m['address']]}",
         column(
-            row(_dot(color, 12), text(state, style="title_medium", font_weight="semibold"),
+            row(_dot(tone), text(state, style="title_medium", font_weight="semibold"),
                 *[_pill(f"{label} {len(m[k])}") for k, label in (("doing", "처리 중"), ("todo", "대기"), ("blocked", "막힘")) if m[k] and not (label == state and len(m[k]) == 1)],  # "처리 중"에 "처리 중 1"을 또 달지 않게
-                spacing=8, align="center"),
+                spacing="sm", align="center"),
             _module_desc(m) and text(_module_desc(m), style="body_small", color="on_surface_variant"),
             pause_area,
-            spacing=10, bg="surface_container", radius=16, padding=16, width="fill",
+            spacing="sm", bg="surface_container", radius="lg", padding="lg", width="fill",
         ),
         chips("filter", [(k, f"{label} {counts[k]}" if k in counts else label) for k, label in MODULE_FILTERS], current, action=call("filter")),
         _group(*rows),
@@ -622,16 +614,16 @@ def _ticket_row(node: tf.Node, t: dict, names: dict[str, str]):
                 text(f"{t['id']} · {_kind(t['kind'])}" + (f" · {t['priority']}" if t["priority"] in ("P0", "P1") else ""),
                      style="label_small", color="on_surface_variant", max_lines=1, weight=1),
                 text(_ago(when), style="label_small", color="on_surface_variant"),
-                spacing=8, align="center", width="fill",
+                spacing="sm", align="center", width="fill",
             ),
             text(_title_of(t), style="body_medium", font_weight="medium", max_lines=2),
             sub and text(sub, style="body_small", color=sub_color, max_lines=2),
             t.get("blocked_by") and row(
                 text("기다리는 티켓", style="label_small", color="error"),
-                *[_pill(b, "error_container") | {"click": navigate("tf/ticket", node=node.id, t=b)} for b in t["blocked_by"]],
-                spacing=6, align="center", wrap=True,
+                *[_pill(b, "blocked") | {"click": navigate("tf/ticket", node=node.id, t=b)} for b in t["blocked_by"]],
+                spacing="xs", align="center", wrap=True,
             ),
-            spacing=5, weight=1,
+            spacing="xs", weight=1,
         ),
         click=navigate("tf/ticket", node=node.id, t=t["id"]),
     )
@@ -752,7 +744,7 @@ def _body_nodes(body, full: bool, skip: str | None = None) -> list:
         out.append(column(
             text(BODY_LABELS.get(k, k), style="label_medium", color="primary", font_weight="semibold"),
             *_value_nodes(body[k], full),
-            spacing=6, padding=[12, 14], width="fill",
+            spacing="xs", padding=["md", "md"], width="fill",
         ))
     return out
 
@@ -763,32 +755,33 @@ def _thread_text(value: str, is_error: bool) -> list:
     return [text(md.inline(value), style="body_small", color="error" if is_error else "on_surface_variant"), md.link_buttons(value)]
 
 
-def _author_color(author: str, is_error: bool) -> str:
+def _author_tone(author: str, is_error: bool) -> str:
+    """스레드 점 색: 오류 = 빨강, 사람(@up·@outer) = 노랑, 엔진 = 회색, 모듈 = 청록."""
     if is_error:
-        return "error"
+        return "blocked"
     if author.startswith("@outer") or author.startswith("@up"):
-        return "tertiary"
+        return "human"
     if author.startswith("@"):
-        return "outline"
-    return "primary"
+        return "idle"
+    return "done"
 
 
 def _thread_entry(entry: dict, names: dict[str, str]):
     is_error = any(w in str(entry.get("type", "")) for w in ("error", "fail"))
     author = str(entry.get("author", ""))
     return row(
-        column(_dot(_author_color(author, is_error), 10), padding=[5, 0, 0, 0]),
+        column(_dot(_author_tone(author, is_error)), padding=["xs", "none", "none", "none"]),
         column(
             row(
                 text(_who(names, author), style="label_medium", font_weight="semibold", color="error" if is_error else None),
                 text(_clock(entry.get("at")), style="label_small", color="on_surface_variant"),
-                spacing=8, align="center",
+                spacing="sm", align="center",
             ),
             *_thread_text(_humanize(names, str(entry.get("text", ""))), is_error),
-            spacing=2, weight=1,
+            spacing="none", weight=1,
         ),
-        spacing=12, width="fill", padding=[6, 4],
-        bg="error_container" if is_error else None, radius=12 if is_error else None,
+        spacing="md", width="fill", padding=["xs", "xs"],
+        bg="error_container" if is_error else None, radius="md" if is_error else None,
     )
 
 
@@ -804,9 +797,9 @@ def _blocker_row(ctx: UiContext, node: tf.Node, b: dict, names: dict[str, str]):
     when = f"{_ago(b['resolved_at'])}에 풀림" if b.get("resolved_at") else f"{_who(names, info.get('to_addr', ''))} 처리 대기"
     return _row_item(
         column(
-            row(_status_pill(status), text(f"{bid} · {when}", style="label_small", color="on_surface_variant", max_lines=1), spacing=8, align="center"),
+            row(_status_pill(status), text(f"{bid} · {when}", style="label_small", color="on_surface_variant", max_lines=1), spacing="sm", align="center"),
             text(title, style="body_medium", max_lines=2),
-            spacing=5, weight=1,
+            spacing="xs", weight=1,
         ),
         _chevron(),
         click=navigate("tf/ticket", node=node.id, t=bid),
@@ -829,18 +822,18 @@ def _attachment_nodes(ctx: UiContext, node: tf.Node, attachments: list[dict]) ->
         url = tf.attachment_link(ctx.app.state.settings.jwt_secret, ctx.user.id, node.id, ref)
         is_image = str(a.get("mime") or "").startswith("image/")
         out.append(column(
-            not old_app and is_image and image(url, scale="fit", description=name, width="fill", radius=12, click=open_url(url)),
+            not old_app and is_image and image(url, scale="fit", description=name, width="fill", radius="md", click=open_url(url)),
             row(
-                icon("image" if is_image else "description", size=18, color="outline"),
+                icon("image" if is_image else "description", size="m", color="outline"),
                 text(" · ".join(x for x in (name, _size(a.get("size"))) if x), style="body_small", color="on_surface_variant",
                      max_lines=1, weight=1),
                 not old_app and button("열기", open_url(url), variant="text"),
-                spacing=8, align="center", width="fill",
+                spacing="sm", align="center", width="fill",
             ),
-            spacing=6, padding=[10, 14], width="fill",
+            spacing="xs", padding=["sm", "md"], width="fill",
         ))
     if old_app and out:
-        out.append(text("앱을 업데이트하면 첨부를 볼 수 있어요", style="body_small", color="on_surface_variant", padding=[0, 14, 10, 14]))
+        out.append(text("앱을 업데이트하면 첨부를 볼 수 있어요", style="body_small", color="on_surface_variant", padding=["none", "md", "sm", "md"]))
     return out
 
 
@@ -899,7 +892,7 @@ def ticket_screen(ctx: UiContext) -> dict:
         sections = _body_nodes(body, full)
     else:
         # tf #105: 본문은 마크다운, data는 기계용이라 링크·번호처럼 사람이 볼 만한 것만 덧붙인다
-        sections = [column(*_value_nodes(raw_body, full), spacing=6, padding=[12, 14], width="fill")] if raw_body.strip() else []
+        sections = [column(*_value_nodes(raw_body, full), spacing="xs", padding=["md", "md"], width="fill")] if raw_body.strip() else []
         sections += _body_nodes({k: v for k, v in data.items() if k in DATA_KEYS}, full)
     thread = t.get("thread") or []
     # 옛 tf(#143 전)는 name·mime이 비어 있어 해시 앞부분과 열기 링크만 보인다(받기는 attachment 명령이 있는 tf만)
@@ -914,31 +907,31 @@ def ticket_screen(ctx: UiContext) -> dict:
             chips("choice", [(c, c) for c in choices], ""),
             text_field("note", placeholder=hint, multiline=True),
             button("답 보내기", call("answer"), icon="send", width="fill"),
-            spacing=10, bg=HUMAN_BG if t["kind"] == "decision" else "surface_container_high", radius=16, padding=16, width="fill",
+            spacing="sm", bg="status_human_bg" if t["kind"] == "decision" else "surface_container_high", radius="lg", padding="lg", width="fill",
         )
     else:
         # 고를 게 "확인" 하나뿐인 보고(옛 tf)는 칩 없이 버튼으로
         answer_card = answerable and column(
             text_field("note", placeholder="코멘트(선택) — 달면 리더에게 피드백으로 가요", multiline=True),
             button("확인", call("answer", choice="확인"), icon="check", width="fill"),
-            spacing=10, bg="surface_container_high", radius=16, padding=16, width="fill",
+            spacing="sm", bg="surface_container_high", radius="lg", padding="lg", width="fill",
         )
 
     return screen(
         tid,
         column(
             row(_kind_pill(t["kind"]), _status_pill("blocked" if waiting and t["status"] == "todo" else t["status"]),
-                _priority_pill(t["priority"]), spacing=6, wrap=True),
+                _priority_pill(t["priority"]), spacing="xs", wrap=True),
             title and text(title, style="title_large" if len(title) <= 60 else "title_medium", font_weight="semibold",
                            max_lines=None if full else 3),
             text(f"{_who(names, t['from_addr'])} → {_who(names, t['to_addr'])} · {_ago(t['created_at'])}", style="body_small", color="on_surface_variant"),
-            spacing=8, padding=[0, 4],
+            spacing="sm", padding=["none", "xs"],
         ),
         t.get("progress") and is_open and row(
-            _dot(LIVE, 10),
+            _dot("live"),
             column(text(t["progress"], style="body_medium", font_weight="medium"),
-                   text(f"지금 하는 일 · {_ago(t.get('progress_at'))}", style="label_small", color="on_surface_variant"), spacing=2, weight=1),
-            spacing=12, align="center", bg="primary_container", radius=16, padding=[12, 16], width="fill",
+                   text(f"지금 하는 일 · {_ago(t.get('progress_at'))}", style="label_small", color="on_surface_variant"), spacing="none", weight=1),
+            spacing="md", align="center", bg="accent_soft", radius="lg", padding=["md", "lg"], width="fill",
         ),
         waiting and _section("기다리는 티켓", len(waiting), alert=True),
         waiting and _group(*[_blocker_row(ctx, node, b, names) for b in waiting]),
@@ -948,24 +941,24 @@ def ticket_screen(ctx: UiContext) -> dict:
         t.get("result") and column(
             text("결과", style="label_medium", color="primary", font_weight="semibold"),
             *_value_nodes(t["result"], full),
-            spacing=6, bg="surface_container_low", radius=16, padding=[12, 14], width="fill",
+            spacing="xs", bg="surface_container_low", radius="lg", padding=["md", "md"], width="fill",
         ),
         collapsible and button("전체 펼치기", call("expand"), variant="text"),
         answer_card,
         (cancellable or runs) and row(
             cancellable and button("지시 취소", call("cancel", confirm="이 지시를 취소할까요?"), variant="danger", icon="close"),
             *[button(f"로그 {r}", navigate("tf/log", node=node.id, run=r), variant="text", icon="description") for r in runs],
-            spacing=4, wrap=True,
+            spacing="xs", wrap=True,
         ),
         resolved and _section("풀린 블로커", len(resolved)),
         resolved and _group(*[_blocker_row(ctx, node, b, names) for b in resolved]),
         _section("진행 스레드", len(thread)),
-        column(*[_thread_entry(e, names) for e in thread], spacing=6, width="fill") if thread
-        else text("아직 기록이 없어요", style="body_small", color="on_surface_variant", padding=[0, 4]),
+        column(*[_thread_entry(e, names) for e in thread], spacing="xs", width="fill") if thread
+        else text("아직 기록이 없어요", style="body_small", color="on_surface_variant", padding=["none", "xs"]),
         not readonly and row(
             text_field("text", placeholder="스레드에 글 달기", multiline=True, weight=1),
             icon_button("send", call("note"), description="글 달기"),
-            spacing=4, align="center", width="fill",
+            spacing="xs", align="center", width="fill",
         ),
         topics=[f"tf:{node.id}:{tid}"],
     )
@@ -1124,9 +1117,9 @@ def access_screen(ctx: UiContext) -> dict:
                 u.display_name and text(u.email, style="body_small", color="on_surface_variant"),
                 row(
                     *[checkbox(f"{u.id}:{i}", i in granted, label=i, action=call("grant", user=u.id, instance=i)) for i in instances],
-                    spacing=8, wrap=True,
+                    spacing="sm", wrap=True,
                 ),
-                spacing=4,
+                spacing="xs",
                 variant="outlined",
             )
         )

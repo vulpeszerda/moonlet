@@ -28,6 +28,7 @@ SNAPSHOTS = [
     ("home-admin", "home/admin", {}),
     ("checklist", "checklist", {}),
     ("checklist-item", "checklist/item", {"id": ITEM}),
+    ("checklist-add", "checklist/add", {}),
     ("tf", "tf", {}),
     ("tf-node", "tf/node", {"node": "tftf:/"}),
     ("tf-module", "tf/module", {"node": "tftf:/", "addr": "/DV"}),

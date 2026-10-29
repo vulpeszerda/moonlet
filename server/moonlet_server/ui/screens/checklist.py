@@ -3,8 +3,8 @@
 from datetime import UTC, datetime, timedelta, timezone
 
 from ..nodes import (
-    back, button, call, card, checkbox, chips, column, icon, icon_button, list_item, navigate, reload, row, screen,
-    spacer, text, text_field, toast,
+    back, button, call, card, checkbox, chips, empty_state, icon, list_item, navigate, reload, row, screen, spacer, text,
+    text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 from .. import store
@@ -39,48 +39,36 @@ def checklist(ctx: UiContext) -> dict:
         done = bool(r.data.get("done"))
         who = r.created_by.display_name or r.created_by.email if r.created_by else "알 수 없음"
         memo = r.data.get("memo")
+        # 큰 할 일 행: 둥근 체크 + 두 줄 글(최소 68dp)
         rows.append(
             list_item(
                 r.data.get("text", ""),
                 supporting=f"{memo} · {who}" if memo else f"{who} · {_kst(r.created_at)}",
-                leading=checkbox(f"done:{r.id}", done, action=call("toggle", id=r.id)),
-                trailing=icon_button("chevron_right", navigate("checklist/item", id=r.id), description="자세히"),
+                leading=checkbox(f"done:{r.id}", done, action=call("toggle", id=r.id), shape="circle"),
+                trailing=icon("chevron_right", size="m", color="text_faint"),
                 action=navigate("checklist/item", id=r.id),
-                color="on_surface_variant" if done else None,
+                size="large",
+                color="text_muted" if done else None,
                 decoration="line_through" if done else None,
             )
         )
 
     return screen(
         "체크리스트",
-        card(
-            row(
-                text_field("text", placeholder="장볼 것, 할 일…", submit=call("add"), weight=1),
-                button("추가", call("add"), icon="add"),
-                spacing=8,
-                align="center",
-            ),
-            variant="outlined",
-        ),
         row(
-            chips("filter", FILTERS, current, action=call("filter")),
-            text(f"{done_count}/{len(items)} 완료", style="label_medium", color="on_surface_variant"),
+            chips("filter", FILTERS, current, action=call("filter"), style="segmented", weight=1),
+            text(f"{done_count}/{len(items)} 완료", style="label_medium", color="text_muted"),
+            spacing="md",
             align="center",
-            arrange="space_between",
             width="fill",
         ),
-        *rows,
-        not rows and column(
-            icon("check_circle", size=40, color="primary"),
-            text("남은 항목이 없어요" if current == "open" else "항목이 없어요", style="body_medium", color="on_surface_variant"),
-            align="center",
-            spacing=8,
-            width="fill",
-            padding=32,
-        ),
+        rows and card(*rows, padding="none", spacing="none"),
+        not rows and empty_state("check_circle", "남은 항목이 없어요" if current == "open" else "항목이 없어요"),
         done_count > 0 and current != "open" and button(
-            f"완료 항목 {done_count}개 지우기", call("clear_done", confirm="완료한 항목을 모두 지울까요?"), variant="text"
+            f"완료 항목 {done_count}개 지우기", call("clear_done", confirm="완료한 항목을 모두 지울까요?"), variant="danger"
         ),
+        # 렌더러 2 앱은 compat.py가 이 버튼을 본문 맨 위에 둔다.
+        fab=button("추가하기", navigate("checklist/add"), icon="add"),
     )
 
 
@@ -90,23 +78,55 @@ def set_filter(ctx: UiContext) -> None:
     ctx.params["filter"] = value if value in dict(FILTERS) else "open"
 
 
-@ui_action("checklist", "add")
-def add(ctx: UiContext) -> None:
+def _add(ctx: UiContext) -> None:
     value = ctx.text("text")
     if not value:
         raise UiError("내용을 입력하세요")
-    store.add(ctx.session, COLLECTION, {"text": value[:MAX_TEXT], "done": False}, created_by_id=ctx.user.id)
-    ctx.invalidate()
+    data = {"text": value[:MAX_TEXT], "done": False}
+    if memo := ctx.text("memo")[:1000]:
+        data["memo"] = memo
+    store.add(ctx.session, COLLECTION, data, created_by_id=ctx.user.id)
+    ctx.invalidate("checklist")
+
+
+@ui_action("checklist", "add")
+def add(ctx: UiContext) -> None:
+    """목록 화면에서 바로 추가(옛 입력 칸 — 이 액션을 부르는 구버전 화면이 남아 있을 수 있어 둔다)."""
+    _add(ctx)
 
 
 @ui_action("checklist", "toggle")
-def toggle(ctx: UiContext) -> None:
+def toggle(ctx: UiContext) -> list | None:
     record_id = ctx.int_arg("id")
     record = _item_or_error(ctx, record_id)
-    # 체크박스가 바꾼 값을 그대로 쓴다(다른 기기와 동시에 눌러도 마지막 값으로 맞춰진다).
-    done = ctx.form.get(f"done:{record_id}", not record.data.get("done"))
+    # 실행 취소는 args.done(False)으로 오고, 체크박스는 바꾼 값을 form에 싣는다(다른 기기와 동시에 눌러도 마지막 값으로).
+    done = ctx.arg("done")
+    if done is None:
+        done = ctx.form.get(f"done:{record_id}", not record.data.get("done"))
     store.update(ctx.session, record, done=bool(done))
     ctx.invalidate()
+    if done:
+        return [toast("완료했어요", action={"label": "실행 취소", "command": call("toggle", id=record_id, done=False)}), reload()]
+    return None
+
+
+# ---- 추가 ----
+
+
+@ui_screen("checklist/add")
+def add_screen(ctx: UiContext) -> dict:
+    return screen(
+        "추가하기",
+        text_field("text", label="내용", placeholder="장볼 것, 할 일…", submit=call("save")),
+        text_field("memo", label="메모(선택)", multiline=True),
+        button("저장", call("save"), icon="check", width="fill"),
+    )
+
+
+@ui_action("checklist/add", "save")
+def add_save(ctx: UiContext) -> list:
+    _add(ctx)
+    return [toast("추가했어요"), back()]
 
 
 @ui_action("checklist", "clear_done")
@@ -131,11 +151,11 @@ def item(ctx: UiContext) -> dict:
         text_field("text", label="내용", value=record.data.get("text", "")),
         text_field("memo", label="메모", value=record.data.get("memo", ""), multiline=True),
         text(f"{who}님이 {_kst(record.created_at)}에 추가 · 마지막 수정 {_kst(record.updated_at)}", style="body_small", color="on_surface_variant"),
-        spacer(8),
+        spacer("sm"),
         row(
             button("삭제", call("delete", confirm="이 항목을 지울까요?"), variant="danger", icon="delete"),
             button("저장", call("save"), icon="check"),
-            spacing=8,
+            spacing="sm",
             arrange="end",
             width="fill",
         ),

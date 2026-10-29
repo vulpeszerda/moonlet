@@ -45,7 +45,7 @@ def test_blocks_cover_common_markdown():
     assert "사람 지시" in texts and "모듈" in texts and "매시 10분" in texts
     assert 'cron = "10 * * * *"' in texts
     assert not any("**" in t or "`" in t or "](" in t for t in texts)
-    nested = [n for n in out if n.get("type") == "row" and n.get("padding") == [0, 0, 0, 16] and n["children"][0].get("text") == "•"]
+    nested = [n for n in out if n.get("type") == "row" and n.get("padding") == ["none", "none", "none", "lg"] and n["children"][0].get("text") == "•"]
     assert len(nested) == 2
     assert all(n["type"] in NODE_TYPES for n in walk(out) if "type" in n and "children" in n or n.get("type") in ("text", "divider"))
 
