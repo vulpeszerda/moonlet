@@ -47,6 +47,7 @@ def hello(ctx: UiContext):
 ```
 
 ```bash
+git -C ~/srv/moonlet/app pull --ff-only                               # 머지된 main을 배포 클론에
 launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 반영 — 앱은 다시 열거나 새로고침하면 끝
 ```
 
@@ -125,7 +126,7 @@ uv run python -m moonlet_server.vpn_cli list     # 온라인이면 앱 위치 �
 scripts/release-android.sh 0.1.2 "변경 내용"        # versionCode +1 → 릴리스 빌드(전용 키) → 서버 게시 → 전 기기 알림
 ```
 
-- 서버: `server/data/releases/android/<code>.apk` + `latest.json`. `GET /api/app/android/latest`,
+- 서버: `~/srv/moonlet/data/releases/android/<code>.apk` + `latest.json`. `GET /api/app/android/latest`,
   `GET /api/app/android/download/<code>`(로그인 필요), `POST /api/app/android/announce`(Captain, kind=app_update 메시지).
 - 앱: 로그인·포그라운드·`app_update` 메시지 수신 시 확인 → 배너 → 다운로드(SHA-256 검증) → PackageInstaller 세션.
 - 첫 업데이트 때 "이 출처 앱 설치 허용"을 한 번 켠다. Moonlet이 한 번 설치한 뒤로는 `UPDATE_PACKAGES_WITHOUT_USER_ACTION`
@@ -150,12 +151,14 @@ scripts/release-android.sh 0.1.2 "변경 내용"        # versionCode +1 → 릴
 ## 실행
 
 ### 서버
-운영은 launchd가 상시 실행한다. 코드 반영 후 재시작:
-`launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server`
+운영은 launchd가 **배포 클론** `~/srv/moonlet/app`(`origin/main`만 따라감)에서 상시 실행한다.
+설정은 `~/srv/moonlet/server.env`(각 체크아웃의 `server/.env`는 이 파일로의 symlink), 데이터(DB·releases)는 `~/srv/moonlet/data/`.
+머지 후 반영:
+`git -C ~/srv/moonlet/app pull --ff-only` → `launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server` → `curl http://127.0.0.1:8790/health`
 
 ```bash
 cd server
-cp .env.example .env     # 값 채우기 (이미 만들어져 있으면 생략)
+cp .env.example .env     # 값 채우기 (운영 맥에서는 ~/srv/moonlet/server.env로의 symlink라 생략)
 uv run pytest            # 테스트
 ./run.sh                 # http://127.0.0.1:8790
 ```
