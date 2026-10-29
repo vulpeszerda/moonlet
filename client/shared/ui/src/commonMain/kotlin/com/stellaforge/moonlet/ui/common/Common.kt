@@ -29,6 +29,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlinx.coroutines.launch
 
 /** 로딩·에러 상태를 공통으로 다루는 화면용 ViewModel. */
@@ -118,14 +119,7 @@ fun ScreenScaffold(
             }
             actions?.invoke()
         }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        error?.let { Text(it, color = MoonletTheme.colors.danger) }
         Box(Modifier.fillMaxWidth().weight(1f)) { content() }
-    }
-}
-
-@Composable
-fun Badge(text: String, color: Color = MaterialTheme.colorScheme.secondaryContainer) {
-    Surface(color = color, shape = MaterialTheme.shapes.small) {
-        Text(text, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
     }
 }

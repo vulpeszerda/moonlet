@@ -3,7 +3,8 @@
 # 디자인 점검(UX 모듈)이 코드만이 아니라 실제로 그려진 화면을 보게 하려는 것이다.
 #
 #   scripts/ui-snapshot.sh <출력 폴더>
-#   → <출력>/json/<화면>.json · <출력>/png/<화면>.phone.png · <출력>/png/<화면>.full.png · <출력>/index.html
+#   → <출력>/json/<화면>.json · <출력>/png/<화면>.{phone,dark.phone,x130.phone,full}.png · <출력>/index.html
+#     (라이트 · 다크 · 글자 1.3배를 한 줄에 나란히)
 #
 # 운영 경로(~/srv/moonlet/)·server/.env·client/local.properties를 읽지 않고, 포트를 열지 않는다.
 set -euo pipefail
@@ -33,13 +34,14 @@ echo "==> 3/3 index.html"
 {
     echo '<!doctype html><meta charset="utf-8"><title>Moonlet 화면 스냅샷</title>'
     echo '<style>body{font-family:sans-serif;background:#222;color:#eee;margin:16px}'
-    echo 'main{display:flex;flex-wrap:wrap;gap:24px}figure{margin:0}img{width:360px;display:block;border:1px solid #555}</style>'
-    echo '<h1>Moonlet 화면 스냅샷</h1><p>그림을 누르면 내용 끝까지 그린 그림이 열려요.</p><main>'
+    echo 'main{display:flex;flex-direction:column;gap:24px}figure{margin:0}.row{display:flex;gap:12px}img{width:360px;display:block;border:1px solid #555}</style>'
+    echo '<h1>Moonlet 화면 스냅샷</h1><p>화면마다 라이트 · 다크 · 글자 1.3배. 라이트 그림을 누르면 내용 끝까지 그린 그림이 열려요.</p><main>'
     for f in "$OUT"/json/*.json; do
         name="$(basename "$f" .json)"
-        echo "<figure><a href=\"png/$name.full.png\"><img src=\"png/$name.phone.png\" alt=\"$name\"></a><figcaption>$name</figcaption></figure>"
+        echo "<figure><div class=\"row\"><a href=\"png/$name.full.png\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"></a>"
+        echo "<img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\"><img src=\"png/$name.x130.phone.png\" alt=\"$name 1.3배\"></div><figcaption>$name</figcaption></figure>"
     done
     echo '</main>'
 } > "$OUT/index.html"
 
-echo "완료: $OUT/index.html ($(ls "$OUT"/png/*.phone.png | wc -l | tr -d ' ')개 화면)"
+echo "완료: $OUT/index.html ($(ls "$OUT"/json/*.json | wc -l | tr -d ' ')개 화면)"

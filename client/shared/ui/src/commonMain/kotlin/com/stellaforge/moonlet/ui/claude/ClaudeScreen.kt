@@ -27,7 +27,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.claude.ClaudeAuthRepository
 import com.stellaforge.moonlet.core.claude.ClaudeAuthStatus
-import com.stellaforge.moonlet.ui.common.Badge
+import com.stellaforge.moonlet.ui.components.StatusIndicator
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.moonletButtonColors
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
 
@@ -75,9 +77,9 @@ internal fun ClaudeScreen(core: MoonletCore) {
     ScreenScaffold("Claude", vm.loading, vm.error, onRefresh = vm::load) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (status != null) StatusCard(status)
-            vm.notice?.let { Text(it, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodyMedium) }
+            vm.notice?.let { Text(it, color = MoonletTheme.colors.success, style = MaterialTheme.typography.bodyMedium) }
             if (pending == null) {
-                Button(onClick = { vm.start(uriHandler::openUri) }, enabled = !vm.loading) {
+                Button(onClick = { vm.start(uriHandler::openUri) }, enabled = !vm.loading, colors = moonletButtonColors()) {
                     Text(if (status?.loggedIn == true) "다시 로그인" else "Claude 로그인 시작")
                 }
                 Text(
@@ -110,14 +112,14 @@ private fun StatusCard(status: ClaudeAuthStatus) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("맥의 Claude Code", style = MaterialTheme.typography.titleSmall)
                 if (status.loggedIn) {
-                    Badge("로그인됨")
+                    StatusIndicator("로그인됨", "live")
                 } else {
-                    Badge("로그아웃", MaterialTheme.colorScheme.errorContainer)
+                    StatusIndicator("로그아웃", "blocked")
                 }
             }
             status.email?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             status.subscription?.let { Text("플랜: $it", style = MaterialTheme.typography.bodySmall) }
-            status.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            status.error?.let { Text(it, color = MoonletTheme.colors.danger, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
@@ -146,6 +148,7 @@ private fun CodeCard(url: String, busy: Boolean, onOpen: () -> Unit, onSubmit: (
                         code = ""
                     },
                     enabled = code.isNotBlank() && !busy,
+                    colors = moonletButtonColors(),
                 ) { Text("코드 보내기") }
                 TextButton(onClick = onCancel, enabled = !busy) { Text("취소") }
             }

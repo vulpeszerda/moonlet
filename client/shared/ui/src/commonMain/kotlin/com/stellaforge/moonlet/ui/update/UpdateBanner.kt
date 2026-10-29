@@ -5,9 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,6 +16,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.update.UpdateManager
 import com.stellaforge.moonlet.core.update.UpdateState
+import com.stellaforge.moonlet.ui.components.CardVariant
+import com.stellaforge.moonlet.ui.components.MoonletButton
+import com.stellaforge.moonlet.ui.components.MoonletCard
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Space
 
 /** 새 버전이 있을 때 화면 위에 뜨는 업데이트 안내. 인앱 업데이트를 지원하는 플랫폼에서만 보인다. */
 @Composable
@@ -41,17 +43,14 @@ internal fun UpdateBanner(updates: UpdateManager) {
         is UpdateState.Failed -> Triple("업데이트하지 못했어요", s.message, "다시 시도")
     }
 
-    Card(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    MoonletCard(Modifier.fillMaxWidth().padding(horizontal = Space.LG, vertical = Space.SM), CardVariant.TINTED) {
+        Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall)
-                    detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    Text(title, style = MaterialTheme.typography.titleSmall, color = MoonletTheme.colors.onAccentSoft)
+                    detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MoonletTheme.colors.text) }
                 }
-                action?.let { Button(onClick = updates::startUpdate) { Text(it) } }
+                action?.let { MoonletButton(it, onClick = updates::startUpdate) }
             }
             (state as? UpdateState.Downloading)?.let {
                 LinearProgressIndicator(progress = { it.progress }, modifier = Modifier.fillMaxWidth())

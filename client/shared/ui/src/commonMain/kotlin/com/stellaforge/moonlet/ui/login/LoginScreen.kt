@@ -28,6 +28,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.auth.SessionState
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.moonletButtonColors
 import kotlinx.coroutines.launch
 
 @Composable
@@ -54,7 +56,7 @@ internal fun LoginScreen(core: MoonletCore, state: SessionState.SignedOut) {
             )
 
             if (state.googleAvailable) {
-                Button(onClick = { run { core.session.signInWithGoogle() } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = { run { core.session.signInWithGoogle() } }, enabled = !busy, modifier = Modifier.fillMaxWidth(), colors = moonletButtonColors()) {
                     Text("Google로 로그인")
                 }
             }
@@ -68,7 +70,7 @@ internal fun LoginScreen(core: MoonletCore, state: SessionState.SignedOut) {
             }
 
             state.error?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                Text(it, color = MoonletTheme.colors.danger, textAlign = TextAlign.Center)
             }
         }
     }
@@ -78,7 +80,7 @@ internal fun LoginScreen(core: MoonletCore, state: SessionState.SignedOut) {
 private fun DevLogin(enabled: Boolean, onSubmit: (String) -> Unit) {
     var email by rememberSaveable { mutableStateOf("") }
     HorizontalDivider()
-    Text("개발용 로그인", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
+    Text("개발용 로그인", style = MaterialTheme.typography.labelLarge, color = MoonletTheme.colors.warning)
     OutlinedTextField(
         value = email,
         onValueChange = { email = it },

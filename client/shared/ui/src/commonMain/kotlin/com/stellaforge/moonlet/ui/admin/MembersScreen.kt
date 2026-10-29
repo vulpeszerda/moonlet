@@ -38,7 +38,9 @@ import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Member
 import com.stellaforge.moonlet.core.model.Role
 import com.stellaforge.moonlet.core.model.UserStatus
-import com.stellaforge.moonlet.ui.common.Badge
+import com.stellaforge.moonlet.ui.components.StatusIndicator
+import com.stellaforge.moonlet.ui.components.TextPill
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
@@ -141,8 +143,8 @@ private fun MemberRow(member: Member, onClick: (() -> Unit)?) {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (member.isOwner) Badge("집주인", MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f))
-                Badge(member.role.name)
+                if (member.isOwner) StatusIndicator("집주인", "human")
+                TextPill(member.role.name, MoonletTheme.colors.statusIdleBg)
                 StatusBadge(member.status)
             }
         }
@@ -152,8 +154,8 @@ private fun MemberRow(member: Member, onClick: (() -> Unit)?) {
 @Composable
 private fun StatusBadge(status: UserStatus) = when (status) {
     UserStatus.ACTIVE -> Unit
-    UserStatus.INVITED -> Badge("초대됨", MaterialTheme.colorScheme.primaryContainer)
-    UserStatus.DISABLED -> Badge("비활성", MaterialTheme.colorScheme.errorContainer)
+    UserStatus.INVITED -> TextPill("초대됨", MoonletTheme.colors.accentSoft, MoonletTheme.colors.onAccentSoft)
+    UserStatus.DISABLED -> StatusIndicator("비활성", "blocked")
 }
 
 @OptIn(ExperimentalLayoutApi::class)

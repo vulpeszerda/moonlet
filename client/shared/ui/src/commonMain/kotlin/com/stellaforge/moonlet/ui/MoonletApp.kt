@@ -28,7 +28,10 @@ fun MoonletApp(core: MoonletCore) {
     setSingletonImageLoaderFactory { context ->
         ImageLoader.Builder(context).components { add(KtorNetworkFetcherFactory()) }.build()
     }
-    MoonletTheme {
+    // 모양·글자 크기는 '나' 화면에서 고르면 바로 바뀐다(기기마다 저장).
+    val mode by core.appearance.mode.collectAsState()
+    val textScale by core.appearance.textScale.collectAsState()
+    MoonletTheme(mode, textScale.factor) {
         // 배경은 시스템 바 뒤까지 칠하고, 내용은 상태바·노치·키보드를 피한다.
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.safeDrawingPadding()) {

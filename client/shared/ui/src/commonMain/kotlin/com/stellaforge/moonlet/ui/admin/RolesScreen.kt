@@ -32,7 +32,8 @@ import com.stellaforge.moonlet.core.auth.SessionManager
 import com.stellaforge.moonlet.core.data.AdminRepository
 import com.stellaforge.moonlet.core.model.Permission
 import com.stellaforge.moonlet.core.model.Role
-import com.stellaforge.moonlet.ui.common.Badge
+import com.stellaforge.moonlet.ui.components.TextPill
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
@@ -111,16 +112,16 @@ private fun RoleCard(role: Role, permissions: List<Permission>, onToggle: (Strin
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(role.name, style = MaterialTheme.typography.titleMedium)
                 Text(role.key, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (role.isSystem) Badge("기본")
+                if (role.isSystem) TextPill("기본", MoonletTheme.colors.statusIdleBg)
                 Text("${role.memberCount}명", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 if (!role.isSystem) {
                     TextButton(onClick = onDelete, enabled = role.memberCount == 0) {
-                        Text("삭제", color = MaterialTheme.colorScheme.error)
+                        Text("삭제", color = MoonletTheme.colors.danger)
                     }
                 }
             }
             if (!role.editable) {
-                Text("Captain은 항상 모든 권한을 가집니다.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                Text("Captain은 항상 모든 권한을 가집니다.", style = MaterialTheme.typography.bodySmall, color = MoonletTheme.colors.statusHumanText)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 permissions.forEach { p ->

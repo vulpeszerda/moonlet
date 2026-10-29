@@ -29,6 +29,8 @@ import com.stellaforge.moonlet.core.messaging.MessageCenter
 import com.stellaforge.moonlet.core.messaging.Recipient
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.moonletButtonColors
 
 internal class MessagesViewModel(private val center: MessageCenter) : ScreenViewModel() {
     var recipients by mutableStateOf<List<Recipient>>(emptyList())
@@ -94,8 +96,9 @@ private fun Composer(recipients: List<Recipient>, lastSent: String?, onSend: (Re
                     body = ""
                 },
                 enabled = to != null && title.isNotBlank() && body.isNotBlank(),
+                colors = moonletButtonColors(),
             ) { Text("보내기") }
-            lastSent?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
+            lastSent?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MoonletTheme.colors.success) }
         }
     }
 }

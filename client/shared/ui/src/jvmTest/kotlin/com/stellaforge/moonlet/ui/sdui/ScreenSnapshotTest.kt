@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.settings.TextScale
+import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
@@ -42,8 +44,10 @@ import kotlin.test.assertTrue
 /**
  * 서버 테스트(test_ui_snapshot.py)가 쓴 화면 JSON마다 폰 화면 그림을 만든다. scripts/ui-snapshot.sh가 부른다.
  * MOONLET_UI_SNAPSHOT_DIR이 없으면 아무것도 하지 않는다(평소 테스트에 영향 없음).
- *   <dir>/png/<이름>.phone.png — 360×780dp 폰 첫 화면(맨 위 64dp는 상단 바)
- *   <dir>/png/<이름>.full.png  — 360dp 폭, 내용 끝까지
+ *   <dir>/png/<이름>.phone.png      — 360×780dp 폰 첫 화면, 라이트(맨 위 64dp는 상단 바)
+ *   <dir>/png/<이름>.dark.phone.png — 같은 화면, 다크
+ *   <dir>/png/<이름>.x130.phone.png — 라이트, 글자 1.3배('나' 화면의 '아주 크게')
+ *   <dir>/png/<이름>.full.png       — 360dp 폭, 내용 끝까지(라이트)
  */
 class ScreenSnapshotTest {
     private val json = Json { ignoreUnknownKeys = true }
@@ -57,14 +61,17 @@ class ScreenSnapshotTest {
         for (file in files) {
             val element = withoutImageUrls(json.parseToJsonElement(file.readText()))
             val screen = json.decodeFromJsonElement<UiScreen>(element)
-            File(out, "${file.nameWithoutExtension}.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT)))
-            File(out, "${file.nameWithoutExtension}.full.png").writeBytes(png(cropToContent(draw(screen, FULL_HEIGHT))))
+            val name = file.nameWithoutExtension
+            File(out, "$name.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT)))
+            File(out, "$name.dark.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, ThemeMode.DARK)))
+            File(out, "$name.x130.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, textScale = TextScale.XLARGE.factor)))
+            File(out, "$name.full.png").writeBytes(png(cropToContent(draw(screen, FULL_HEIGHT))))
         }
     }
 
-    private fun draw(screen: UiScreen, heightDp: Int): Image {
+    private fun draw(screen: UiScreen, heightDp: Int, mode: ThemeMode = ThemeMode.LIGHT, textScale: Float = 1f): Image {
         val scene = ImageComposeScene(WIDTH * DENSITY, heightDp * DENSITY, Density(DENSITY.toFloat())) {
-            MoonletTheme { Phone(screen) }
+            MoonletTheme(mode, textScale) { Phone(screen) }
         }
         try {
             // 상단 바 제목은 첫 프레임의 효과(DisposableEffect)로 채워지니 한 번 더 그린다.

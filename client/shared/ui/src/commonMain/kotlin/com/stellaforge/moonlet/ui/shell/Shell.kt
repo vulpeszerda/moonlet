@@ -59,7 +59,10 @@ import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.ui.admin.MembersScreen
 import com.stellaforge.moonlet.ui.admin.RolesScreen
-import com.stellaforge.moonlet.ui.common.Badge
+import com.stellaforge.moonlet.ui.components.StatusIndicator
+import com.stellaforge.moonlet.ui.components.StatusStyle
+import com.stellaforge.moonlet.ui.components.TextPill
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.sdui.ServerScreen
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import kotlinx.coroutines.launch
@@ -191,7 +194,7 @@ private fun DrawerContent(me: Me, connection: ConnectionState, selectedKey: Stri
         Column(Modifier.padding(horizontal = 12.dp)) {
             Text(me.user.label, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.padding(2.dp))
-            Badge(me.user.role.name)
+            TextPill(me.user.role.name, MoonletTheme.colors.statusIdleBg)
             ConnectionIndicator(connection)
         }
         Spacer(Modifier.padding(8.dp))
@@ -212,15 +215,12 @@ private fun DrawerContent(me: Me, connection: ConnectionState, selectedKey: Stri
 
 @Composable
 private fun ConnectionIndicator(state: ConnectionState) {
-    val (label, color) = when (state) {
-        ConnectionState.Connected -> "실시간 연결됨" to MaterialTheme.colorScheme.secondary
-        ConnectionState.Connecting -> "연결 중" to MaterialTheme.colorScheme.tertiary
-        ConnectionState.Disconnected -> "연결 끊김 · 재시도 중" to MaterialTheme.colorScheme.error
+    val (label, tone) = when (state) {
+        ConnectionState.Connected -> "실시간 연결됨" to "live"
+        ConnectionState.Connecting -> "연결 중" to "human"
+        ConnectionState.Disconnected -> "연결 끊김 · 재시도 중" to "blocked"
     }
-    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(8.dp).background(color, CircleShape))
-        Text(label, style = MaterialTheme.typography.labelSmall, color = color, modifier = Modifier.padding(start = 6.dp))
-    }
+    StatusIndicator(label, tone, StatusStyle.DOT_TEXT, Modifier.padding(top = 8.dp))
 }
 
 @Composable

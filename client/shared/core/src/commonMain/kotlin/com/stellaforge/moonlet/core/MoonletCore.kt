@@ -5,6 +5,7 @@ import com.stellaforge.moonlet.core.auth.SessionManager
 import com.stellaforge.moonlet.core.auth.SessionState
 import com.stellaforge.moonlet.core.auth.SessionStore
 import com.stellaforge.moonlet.core.auth.SettingsSessionStore
+import com.stellaforge.moonlet.core.settings.AppearanceStore
 import com.stellaforge.moonlet.core.claude.ClaudeAuthRepository
 import com.stellaforge.moonlet.core.data.AdminRepository
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
@@ -89,6 +90,8 @@ class MoonletCore(private val platform: PlatformServices) {
         scope = scope,
     )
     val vpn = VpnManager(api, platform.vpnTunnel, device)
+    /** 모양(시스템·라이트·다크)·글자 크기. '나' 화면에서 고른다. */
+    val appearance = AppearanceStore()
 
     /** 바깥(알림 등)에서 열어 달라는 서버 정의 화면. 화면 틀이 그 메뉴로 옮겨 화면을 쌓은 뒤 비운다. */
     val openRequests = MutableStateFlow<ScreenLink?>(null)
