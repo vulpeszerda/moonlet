@@ -28,7 +28,7 @@ echo "==> 1/3 서버: 화면 JSON"
 (cd "$ROOT/server" && uv run pytest -q tests/test_ui_snapshot.py)
 
 echo "==> 2/3 앱 렌더러: PNG"
-(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --rerun)
+(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --rerun)
 
 echo "==> 3/3 index.html"
 {
@@ -40,6 +40,11 @@ echo "==> 3/3 index.html"
         name="$(basename "$f" .json)"
         echo "<figure><div class=\"row\"><a href=\"png/$name.full.png\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"></a>"
         echo "<img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\"><img src=\"png/$name.x130.phone.png\" alt=\"$name 1.3배\"></div><figcaption>$name</figcaption></figure>"
+    done
+    # 네이티브 화면('나'·메시지 — NativeSnapshotTest)
+    for name in native-me native-messages; do
+        echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\">"
+        echo "<img src=\"png/$name.x130.phone.png\" alt=\"$name 1.3배\"></div><figcaption>$name(네이티브)</figcaption></figure>"
     done
     echo '</main>'
 } > "$OUT/index.html"

@@ -61,6 +61,9 @@ class UpdateManager(
     private val _state = MutableStateFlow<UpdateState>(UpdateState.None)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
+    /** 설치된 앱의 빌드 번호('나' 화면). 인앱 업데이트가 없는 플랫폼(웹 등)은 null. */
+    val currentVersionCode: Int? get() = installer?.currentVersionCode
+
     val supported: Boolean get() = installer != null
 
     /** 서버의 최신 릴리스와 현재 버전을 비교한다. 진행 중인 다운로드·설치는 건드리지 않는다. */
