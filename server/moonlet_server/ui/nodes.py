@@ -22,6 +22,7 @@ NODE_TYPES = frozenset(
     {
         "column", "row", "box", "card", "text", "icon", "image", "button", "icon_button",
         "text_field", "switch", "checkbox", "chips", "list_item", "divider", "spacer", "progress", "badge",
+        "image_picker",  # 렌더러 2
     }
 )
 COMMAND_TYPES = frozenset({"call", "navigate", "back", "reload", "toast", "open_url", "open_menu", "render"})
@@ -168,6 +169,12 @@ def checkbox(id: str, value: bool, label: str | None = None, action: Command | l
 def chips(id: str, options: list[tuple[str, str]], value: str | list[str], multi: bool | None = None, action: Command | list[Command] | None = None, **mod: Any) -> Node:
     """선택 칩 묶음. options: [(값, 표시)], multi면 value는 리스트."""
     return _node("chips", id=id, options=[{"value": v, "label": l} for v, l in options], value=value, multi=multi, action=action, **mod)
+
+
+def image_picker(id: str, label: str = "사진 붙이기", max: int = 4, fallback: Node | None = None, **mod: Any) -> Node:
+    """사진 고르기(렌더러 2). 고른 사진은 form[id] = [{"name", "mime", "data"(base64)}]로 올라온다.
+    고를 수 없는 기기(iOS·웹은 아직)와 구버전 앱은 fallback을 그린다."""
+    return _node("image_picker", id=id, label=label, max=max, value=[], fallback=fallback, **mod)
 
 
 # ---- 명령 ----

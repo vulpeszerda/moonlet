@@ -58,6 +58,9 @@ class MoonletCore(private val platform: PlatformServices) {
     /** 화면 수명과 무관하게 앱 프로세스 동안 도는 작업용. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    /** 서버 주소. SDUI가 주는 "/api/…" 같은 상대 주소를 열 때 쓴다. */
+    val apiBaseUrl: String get() = platform.apiBaseUrl
+
     val api = MoonletApi(platform.apiBaseUrl, tokenProvider = platform.sessionStore::readToken)
     val session = SessionManager(api, platform.sessionStore, platform.googleSignIn, scope)
     val admin = AdminRepository(api)

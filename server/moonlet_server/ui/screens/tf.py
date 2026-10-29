@@ -5,17 +5,21 @@
 데이터는 전부 그 인스턴스의 taskforce 명령줄(tf.py)에서 온다. 하위 노드는 보기만 한다.
 """
 
+import base64
+import binascii
 import re
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from sqlalchemy import select
 
 from ... import tf
 from ...models import User, UserStatus
 from ..nodes import (
-    back, badge, button, call, card, checkbox, chips, column, divider, icon, icon_button, list_item, navigate, open_url, reload,
-    row, screen, spacer, text, text_field, toast,
+    back, badge, button, call, card, checkbox, chips, column, divider, icon, icon_button, image, image_picker, list_item, navigate,
+    open_url, reload, row, screen, spacer, text, text_field, toast,
 )
 from .. import markdown as md
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -53,6 +57,11 @@ RUN_REF = re.compile(r"\bR-\d+\b")
 SPECIAL_ADDRS = {"@up": "나", "@up:AU": "나(감사 직통)", "@outer": "나", "@engine": "엔진", "@timer": "정기 일정"}
 NAME_TTL = 300
 _NAMES: dict[str, tuple[float, dict[str, str]]] = {}  # 노드 → (저장 시각, 주소 → 이름)
+# 새 지시에 붙이는 사진(moonlet #45). 앱이 base64로 올린다.
+IMAGE_EXTS = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/heic": ".heic"}
+MAX_IMAGES = 4
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+ATTACH_RENDERER = 2  # 상대 주소 이미지·링크를 여는 앱 렌더러 버전
 
 
 # ---- 공통 ----
@@ -784,6 +793,37 @@ def _blocker_row(ctx: UiContext, node: tf.Node, b: dict, names: dict[str, str]):
     )
 
 
+def _size(n) -> str:
+    if not isinstance(n, int):
+        return ""
+    return f"{n} B" if n < 1024 else f"{n / 1024:.0f} KB" if n < 1024 * 1024 else f"{n / 1024 / 1024:.1f} MB"
+
+
+def _attachment_nodes(ctx: UiContext, node: tf.Node, attachments: list[dict]) -> list:
+    """첨부 목록(moonlet #45): 이미지는 미리보기, 그 밖(HTML 등)은 이름과 열기. 누르면 원본을 연다."""
+    old_app = ctx.client_version < ATTACH_RENDERER
+    out = []
+    for a in attachments:
+        ref = tf.ref_of(a)
+        name = a.get("name") or ref[7:19]
+        url = tf.attachment_link(ctx.app.state.settings.jwt_secret, ctx.user.id, node.id, ref)
+        is_image = str(a.get("mime") or "").startswith("image/")
+        out.append(column(
+            not old_app and is_image and image(url, scale="fit", description=name, width="fill", radius=12, click=open_url(url)),
+            row(
+                icon("image" if is_image else "description", size=18, color="outline"),
+                text(" · ".join(x for x in (name, _size(a.get("size"))) if x), style="body_small", color="on_surface_variant",
+                     max_lines=1, weight=1),
+                not old_app and button("열기", open_url(url), variant="text"),
+                spacing=8, align="center", width="fill",
+            ),
+            spacing=6, padding=[10, 14], width="fill",
+        ))
+    if old_app and out:
+        out.append(text("앱을 업데이트하면 첨부를 볼 수 있어요", style="body_small", color="on_surface_variant", padding=[0, 14, 10, 14]))
+    return out
+
+
 def _ticket_title(t: dict) -> str:
     return _title_of(t)
 
@@ -841,6 +881,8 @@ def ticket_screen(ctx: UiContext) -> dict:
         sections = [column(*_value_nodes(raw_body, full), spacing=6, padding=[12, 14], width="fill")] if raw_body.strip() else []
         sections += _body_nodes({k: v for k, v in data.items() if k in DATA_KEYS}, full)
     thread = t.get("thread") or []
+    # 옛 tf(#143 전)는 name·mime이 비어 있어 해시 앞부분과 열기 링크만 보인다(받기는 attachment 명령이 있는 tf만)
+    files = [a for a in t.get("attachments") or [] if isinstance(a, dict) and a.get("hash")]
 
     choices = _choices(ctx, node, t) if answerable else []
     if t["kind"] == "decision" or len(choices) > 1:
@@ -880,6 +922,8 @@ def ticket_screen(ctx: UiContext) -> dict:
         waiting and _section("기다리는 티켓", len(waiting), alert=True),
         waiting and _group(*[_blocker_row(ctx, node, b, names) for b in waiting]),
         _group(*sections),
+        files and _section("첨부", len(files)),
+        files and _group(*_attachment_nodes(ctx, node, files)),
         t.get("result") and column(
             text("결과", style="label_medium", color="primary", font_weight="semibold"),
             *_value_nodes(t["result"], full),
@@ -984,6 +1028,8 @@ def send_screen(ctx: UiContext) -> dict:
         text("우선순위", style="label_medium", color="on_surface_variant"),
         chips("priority", list(PRIORITIES), "P2"),
         text_field("refs", label="참고 티켓(선택)", placeholder="UP-3, DV-12"),
+        image_picker("images", max=MAX_IMAGES, fallback=text("이 기기에서는 아직 사진을 붙일 수 없어요(Android·데스크톱 앱 최신 버전에서 돼요)",
+                                                             style="body_small", color="on_surface_variant")),
         row(button("보내기", call("send"), icon="send"), arrange="end", width="fill"),
         topics=[f"tf:{node.id}:send"],
     )
@@ -999,9 +1045,38 @@ def send(ctx: UiContext) -> list:
     if priority not in dict(PRIORITIES):
         priority = "P2"
     refs = [r.strip().upper() for r in ctx.text("refs").replace(" ", ",").split(",") if r.strip()]
-    r = _tf(_cli(ctx).send, node, ctx.user, value[:8000], priority, refs)
+    images = _images(ctx.form.get("images"))
+    # tf가 파일을 읽어 자기 저장소에 넣으므로 보내고 나면 지운다
+    with tempfile.TemporaryDirectory(prefix="moonlet-tf-") as tmp:
+        paths = []
+        for i, (ext, data) in enumerate(images, 1):
+            path = Path(tmp) / f"image-{i}{ext}"
+            path.write_bytes(data)
+            paths.append(path)
+        r = _tf(_cli(ctx).send, node, ctx.user, value[:8000], priority, refs, paths)
     ctx.invalidate("tf", f"tf:{node.id}")
-    return [toast(f"{r.get('id', '')}로 보냈어요"), back()]
+    return [toast(f"{r.get('id', '')}로 보냈어요" + (f"(사진 {len(paths)}장)" if paths else "")), back()]
+
+
+def _images(value) -> list[tuple[str, bytes]]:
+    """image_picker 값 [{"name","mime","data"}] → (확장자, 내용). 이미지가 아니거나 너무 크면 거절."""
+    if not value:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_IMAGES:
+        raise UiError(f"사진은 {MAX_IMAGES}장까지 붙일 수 있어요")
+    out = []
+    for item in value:
+        ext = IMAGE_EXTS.get(str(item.get("mime") or "") if isinstance(item, dict) else "")
+        if ext is None:
+            raise UiError("사진(PNG·JPEG·GIF·WebP·HEIC)만 붙일 수 있어요")
+        try:
+            data = base64.b64decode(str(item.get("data") or ""), validate=True)
+        except (binascii.Error, ValueError):
+            raise UiError("사진을 읽지 못했어요") from None
+        if not data or len(data) > MAX_IMAGE_BYTES:
+            raise UiError(f"사진 한 장은 {MAX_IMAGE_BYTES // 1024 // 1024}MB까지예요")
+        out.append((ext, data))
+    return out
 
 
 # ---- 접근 관리(집주인) ----
