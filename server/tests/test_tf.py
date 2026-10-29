@@ -271,6 +271,36 @@ def test_closed_tab_loads_more(env):
     assert not any(n.get("label") == "더 보기" for n in walk(third["body"]))
 
 
+def labels(nodes):
+    return [n.get("label") for n in walk(nodes) if n.get("type") == "button"]
+
+
+def test_pause_is_at_bottom_unless_paused(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    params = {"node": "tftf:/", "addr": "/DV"}
+    body = screen(client, owner, "tf/module", **params).json()["body"]
+    # 멈추지 않은 모듈: 머리 카드에는 상태·설명만, 멈추기는 맨 아래 작은 버튼
+    assert not labels(body[0]) and not any(n.get("type") == "text_field" for n in walk(body[0]))
+    assert labels(body[-1]) == ["이 모듈 멈추기"]
+
+    r = action(client, owner, "tf/module", "pausing", params=params, args={"on": "1"})
+    opened = rendered(r.json()["effects"])
+    assert opened["params"]["pausing"] == "1"
+    assert labels(opened["body"][-1]) == ["취소", "멈춤"]
+    assert any(n.get("id") == "reason" for n in walk(opened["body"][-1]))
+
+    r = action(client, owner, "tf/module", "pause", params={**params, "pausing": "1"}, form={"reason": "점검"})
+    assert r.status_code == 200, r.text
+    args = calls(bin_dir)[-1]["args"]
+    assert "pause" in args and args[-1] == "DV" and any("점검" in a for a in args)
+
+    # 멈춘 모듈: 머리 카드에 멈춤 정보와 다시 켜기, 아래에는 멈추기가 없다
+    paused = screen(client, owner, "tf/module", node="tftf:/", addr="/AU").json()["body"]
+    assert labels(paused[0]) == ["다시 켜기"] and any("점검" in t for t in texts({"body": paused[0:1]}))
+    assert "이 모듈 멈추기" not in labels(paused)
+
+
 def test_closed_tab_falls_back_on_old_tf(env):
     client, bin_dir = env
     owner = login(client, OWNER)

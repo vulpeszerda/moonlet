@@ -532,7 +532,8 @@ def module_screen(ctx: UiContext) -> dict:
     state, color = _module_state(m)
     counts = {"open": len(m["doing"]) + len(m["todo"]), "blocked": len(m["blocked"])}
 
-    pause_area = None
+    # 멈춰 있으면 중요한 정보라 머리 카드에, 아니면 멈추기는 거의 안 쓰는 비상용이라 맨 아래에 작게 둔다.
+    pause_area = pause_footer = None
     if not readonly and m.get("paused") is not None:
         if m.get("paused"):
             info = m["paused"]
@@ -541,12 +542,19 @@ def module_screen(ctx: UiContext) -> dict:
                 button("다시 켜기", call("resume", confirm=f"{names[m['address']]}를 다시 켤까요?"), variant="tonal", icon="play_arrow"),
                 spacing=8, align="center", width="fill",
             )
-        else:
-            pause_area = row(
-                text_field("reason", placeholder="멈추는 이유(선택)", weight=1),
-                button("멈춤", call("pause", confirm=f"{names[m['address']]}가 새 일을 잡지 않게 멈출까요?"), variant="outlined", icon="pause"),
-                spacing=8, align="center", width="fill",
+        elif ctx.params.get("pausing") == "1":
+            pause_footer = column(
+                text(f"{names[m['address']]}가 새 일을 잡지 않게 멈춰요", style="body_small", color="on_surface_variant"),
+                text_field("reason", placeholder="멈추는 이유(선택)", width="fill"),
+                row(
+                    button("취소", call("pausing", on=""), variant="text"),
+                    button("멈춤", call("pause", confirm=f"{names[m['address']]}가 새 일을 잡지 않게 멈출까요?"), variant="outlined", icon="pause"),
+                    spacing=8, align="center",
+                ),
+                spacing=8, padding=16, width="fill",
             )
+        else:
+            pause_footer = button("이 모듈 멈추기", call("pausing", on="1"), variant="text")
 
     rows = [_ticket_row(node, t, names) for t in tickets]
     return screen(
@@ -563,6 +571,7 @@ def module_screen(ctx: UiContext) -> dict:
         _group(*rows),
         more and button("더 보기", call("more"), variant="outlined", width="fill"),
         not rows and _empty("티켓이 없어요"),
+        pause_footer,
         topics=[f"tf:{node.id}"],
     )
 
@@ -629,10 +638,20 @@ def _closed_tickets(ctx: UiContext, node: tf.Node, addr: str, want: int) -> tupl
     return out, True
 
 
+@ui_action("tf/module", "pausing")
+def pausing(ctx: UiContext) -> None:
+    """맨 아래 "이 모듈 멈추기"를 누르면 이유 입력과 멈춤 버튼을 펼친다(취소면 접는다)."""
+    if ctx.arg("on", "") == "1":
+        ctx.params["pausing"] = "1"
+    else:
+        ctx.params.pop("pausing", None)
+
+
 @ui_action("tf/module", "pause")
 def pause(ctx: UiContext) -> list:
     node = _writable(ctx)
     _tf(_cli(ctx).pause, node, ctx.user, ctx.params.get("addr", ""), ctx.text("reason"))
+    ctx.params.pop("pausing", None)
     ctx.invalidate("tf", f"tf:{node.id}")
     return [toast("멈췄어요"), reload()]
 
