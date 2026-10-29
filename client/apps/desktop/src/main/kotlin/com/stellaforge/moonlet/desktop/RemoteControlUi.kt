@@ -31,23 +31,11 @@ import androidx.compose.ui.window.rememberWindowState
 import com.stellaforge.moonlet.core.remote.RemoteControlAgent
 import com.stellaforge.moonlet.core.remote.RemoteStatus
 import kotlinx.coroutines.delay
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import kotlin.time.Duration.Companion.hours
-
-private val TIME = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
-private val DATE_TIME = DateTimeFormatter.ofPattern("M/d HH:mm").withZone(ZoneId.systemDefault())
 
 /** 창 제목·메뉴에 붙이는 한 줄. 꺼져 있으면 null. */
-fun remoteLabel(status: RemoteStatus, nowMillis: Long = System.currentTimeMillis()): String? {
-    if (!status.enabled) return null
-    val until = status.untilMillis ?: return "원격 조종 허용됨(끌 때까지)"
-    val sameDay = until - nowMillis < 20 * 3_600_000L
-    return "원격 조종 허용됨(${(if (sameDay) TIME else DATE_TIME).format(Instant.ofEpochMilli(until))}까지)"
-}
+fun remoteLabel(status: RemoteStatus): String? = if (status.enabled) "원격 조종 허용됨" else null
 
-/** 창 메뉴 막대 "원격 조종". 켜는 것은 여기서만 한다(서버·AI는 끄기만). */
+/** 창 메뉴 막대 "원격 조종". 켜는 것은 여기서만 한다(서버·AI는 끄기만). 켜면 끌 때까지 유지된다. */
 @Composable
 fun FrameWindowScope.RemoteControlMenu(agent: RemoteControlAgent) {
     val status by agent.status.collectAsState()
@@ -55,9 +43,7 @@ fun FrameWindowScope.RemoteControlMenu(agent: RemoteControlAgent) {
         Menu("원격 조종") {
             Item(remoteLabel(status) ?: "꺼짐 — 맥미니 AI가 이 PC를 조종할 수 없어요", enabled = false, onClick = {})
             Separator()
-            Item("이 기기 원격 조종 허용 — 8시간(기본)", onClick = { agent.enable(8.hours) })
-            Item("이 기기 원격 조종 허용 — 1시간", onClick = { agent.enable(1.hours) })
-            Item("이 기기 원격 조종 허용 — 끌 때까지", onClick = { agent.enable(null) })
+            Item("이 기기 원격 조종 허용", enabled = !status.enabled, onClick = agent::enable)
             Separator()
             Item("원격 조종 끄기", enabled = status.enabled, onClick = agent::disable)
         }
