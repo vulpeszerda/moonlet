@@ -88,12 +88,12 @@ def test_checklist_flow(client):
         assert r.status_code == 200
     data = rendered(r.json()["effects"])
     assert headlines(data) == ["우유", "계란"]
-    # 추가 후 다시 그린 화면의 입력 칸은 비어 있다.
-    assert next(n for n in walk(data["body"]) if n.get("id") == "text")["value"] == ""
 
     milk_id = next(n for n in walk(data["body"]) if n.get("headline") == "우유")["action"]["params"]["id"]
     r = action(client, owner, "checklist", "toggle", args={"id": int(milk_id)}, form={f"done:{milk_id}": True})
-    assert headlines(rendered(r.json()["effects"])) == ["계란"]  # 기본 필터는 남은 것
+    # 완료로 바꾸면 실행 취소가 붙은 토스트 + 다시 불러오기
+    assert [e["type"] for e in r.json()["effects"]] == ["toast", "reload"]
+    assert headlines(screen(client, owner, "checklist").json()) == ["계란"]  # 기본 필터는 남은 것
 
     r = action(client, owner, "checklist", "filter", form={"filter": "done"})
     data = rendered(r.json()["effects"])
@@ -109,6 +109,31 @@ def test_checklist_flow(client):
     assert [e["type"] for e in r.json()["effects"]] == ["toast", "reload"]
     assert headlines(screen(client, owner, "checklist", filter="all").json()) == ["계란"]
     assert screen(client, owner, "checklist/item", id=milk_id).status_code == 400
+
+
+def test_checklist_undo_and_add_screen(client):
+    owner = login(client, OWNER)
+    r = client.post("/api/ui/action", json={"route": "checklist/add", "params": {}, "action": "save", "args": {},
+                                            "form": {"text": "휴지", "memo": "두 묶음"}}, headers=owner | V3)
+    assert [e["type"] for e in r.json()["effects"]] == ["toast", "back"]
+    page = _v3(client, owner, "checklist")
+    item = next(n for n in walk(page["body"]) if n.get("type") == "list_item")
+    assert item["size"] == "large" and item["leading"]["shape"] == "circle" and item["supporting"].startswith("두 묶음")
+    item_id = int(item["action"]["params"]["id"])
+
+    r = action(client, owner, "checklist", "toggle", args={"id": item_id}, form={f"done:{item_id}": True})
+    undo = r.json()["effects"][0]["action"]
+    assert undo["label"] == "실행 취소" and undo["command"]["args"] == {"id": item_id, "done": False}
+    r = action(client, owner, "checklist", "toggle", args=undo["command"]["args"])
+    assert headlines(screen(client, owner, "checklist").json()) == ["휴지"]
+
+
+def test_checklist_fab_for_renderer3_and_top_button_for_old_apps(client):
+    owner = login(client, OWNER)
+    new = _v3(client, owner, "checklist")
+    assert new["fab"]["label"] == "추가하기" and new["fab"]["action"]["route"] == "checklist/add"
+    old = client.post("/api/ui/screen", json={"route": "checklist", "params": {}}, headers=owner | {"X-Moonlet-UI": "2"}).json()
+    assert "fab" not in old and old["body"][0]["label"] == "추가하기"
 
 
 def test_action_broadcasts_invalidation_over_websocket(client):

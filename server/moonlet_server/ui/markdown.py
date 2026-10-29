@@ -9,7 +9,7 @@ import re
 
 from urllib.parse import urlparse
 
-from .nodes import Node, button, column, divider, open_url, row, text
+from .nodes import SPACE, Node, button, column, divider, open_url, row, text
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _BULLET = re.compile(r"^(\s*)[-*+]\s+(.*)$")
@@ -45,12 +45,18 @@ def links(value: str) -> list[tuple[str, str]]:
     return [(label, url) for url, label in list(found.items())[:MAX_LINKS]]
 
 
+def _indent(dp: float) -> list[str]:
+    """왼쪽 들여쓰기 dp → 그보다 크지 않은 가장 큰 간격 토큰(화면 JSON에는 토큰 이름만 — docs/design-system.md)."""
+    name = max((k for k, v in SPACE.items() if v <= dp), key=SPACE.get)
+    return ["none", "none", "none", name]
+
+
 def link_buttons(value: str, indent: float = 0) -> Node | None:
     found = links(value)
     if not found:
         return None
     return row(*[button(label, open_url(url), variant="text", icon="open_in_new") for label, url in found],
-               spacing=0, wrap=True, padding=[0, 0, 0, indent] if indent else None)
+               spacing="none", wrap=True, padding=_indent(indent) if indent else None)
 
 
 def inline(value: str) -> str:
@@ -107,7 +113,7 @@ def blocks(value: str) -> list[Node]:
             emit(row(
                 text(item["marker"], style="body_medium", color="primary", width=18 if item["marker"] == "•" else 24),
                 text(inline("\n".join(item["lines"])), style="body_medium", weight=1),
-                spacing=4, width="fill", padding=[0, 0, 0, 16 * item["level"]],
+                spacing="xs", width="fill", padding=_indent(16 * item["level"]),
             ), "\n".join(item["lines"]), 16 * item["level"] + 16)
             item = None
 
@@ -123,7 +129,7 @@ def blocks(value: str) -> list[Node]:
             while i < len(lines) and not lines[i].strip().startswith("```"):
                 code.append(lines[i])
                 i += 1
-            out.append(column(text("\n".join(code), style="body_small"), bg="surface_container_highest", radius=8, padding=10, width="fill"))
+            out.append(column(text("\n".join(code), style="body_small"), bg="surface_container_highest", radius="sm", padding="sm", width="fill"))
             i += 1
             continue
 
@@ -136,11 +142,11 @@ def blocks(value: str) -> list[Node]:
                 rows.append(_cells(lines[i]))
                 i += 1
             table = [row(*[text(c, style="label_medium", font_weight="semibold", weight=1) for c in header],
-                         spacing=8, width="fill", padding=[8, 10], bg="surface_container_high")]
+                         spacing="sm", width="fill", padding=["sm", "sm"], bg="surface_container_high")]
             for r in rows:
                 table.append(row(*[text(c, style="body_small", weight=1) for c in (r + [""] * len(header))[:len(header)]],
-                                 spacing=8, width="fill", padding=[8, 10]))
-            emit(column(*table, spacing=0, radius=8, border="outline_variant", width="fill"),
+                                 spacing="sm", width="fill", padding=["sm", "sm"]))
+            emit(column(*table, spacing="none", radius="sm", border="line", width="fill"),
                  "\n".join(" ".join(r) for r in [header, *rows]))
             continue
 
@@ -153,7 +159,7 @@ def blocks(value: str) -> list[Node]:
             flush_para(); flush_item()
             level = len(m.group(1))
             emit(text(inline(m.group(2)), style="title_medium" if level <= 2 else "title_small", font_weight="semibold",
-                      padding=[6, 0, 0, 0]), m.group(2))
+                      padding=["xs", "none", "none", "none"]), m.group(2))
         elif m := _BULLET.match(line):
             flush_para(); flush_item()
             lead = len(m.group(1).expandtabs(4))
@@ -169,7 +175,7 @@ def blocks(value: str) -> list[Node]:
                 quote.append(lines[i].strip()[1:].lstrip())
                 i += 1
             emit(column(text(inline("\n".join(quote)), style="body_medium", color="on_surface_variant"),
-                        bg="surface_container_high", radius=8, padding=[8, 12], width="fill"), "\n".join(quote))
+                        bg="surface_container_high", radius="sm", padding=["sm", "md"], width="fill"), "\n".join(quote))
             continue
         elif item is not None and line[:1] in (" ", "\t"):
             indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
@@ -179,7 +185,7 @@ def blocks(value: str) -> list[Node]:
                 # 하위 항목보다 덜 들여쓴 줄 = 바깥 항목에 딸린 문장. 그 항목 글자 줄에 맞춰 따로 그린다.
                 flush_item()
                 pad = 16 * max(indent // 2 - 1, 0) + 28
-                emit(text(inline(stripped), style="body_medium", padding=[0, 0, 0, pad]), stripped, pad)
+                emit(text(inline(stripped), style="body_medium", padding=_indent(pad)), stripped, pad)
         else:
             flush_item()
             para.append(stripped)
