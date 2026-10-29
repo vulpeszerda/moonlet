@@ -64,8 +64,12 @@ def checklist(ctx: UiContext) -> dict:
         ),
         rows and card(*rows, padding="none", spacing="none"),
         not rows and empty_state("check_circle", "남은 항목이 없어요" if current == "open" else "항목이 없어요"),
-        done_count > 0 and current != "open" and button(
-            f"완료 항목 {done_count}개 지우기", call("clear_done", confirm="완료한 항목을 모두 지울까요?"), variant="danger"
+        # 조건부 버튼은 늘 같은 자리에, 지울 게 없으면 흐리게(design-system.md 배치 규칙)
+        button(
+            f"완료 항목 {done_count}개 지우기" if done_count else "완료 항목 지우기",
+            call("clear_done", confirm="완료한 항목을 모두 지울까요?"),
+            variant="danger",
+            enabled=done_count > 0,
         ),
         # 렌더러 2 앱은 compat.py가 이 버튼을 본문 맨 위에 둔다.
         fab=button("추가하기", navigate("checklist/add"), icon="add"),

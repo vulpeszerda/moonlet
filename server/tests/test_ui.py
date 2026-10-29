@@ -105,8 +105,19 @@ def test_checklist_flow(client):
     r = action(client, owner, "checklist/item", "save", params={"id": milk_id}, form={"text": "저지방 우유", "memo": "2개"})
     assert [e["type"] for e in r.json()["effects"]] == ["toast", "back"]
 
+    # 완료 항목 지우기 버튼은 기본 탭('남은 것')에서도 같은 자리에 나온다
+    def clear_button(**params):
+        page = screen(client, owner, "checklist", **params).json()
+        return next(n for n in walk(page["body"]) if n.get("type") == "button" and "지우기" in n["label"])
+
+    for f in ("open", "done", "all"):
+        b = clear_button(filter=f)
+        assert b["label"] == "완료 항목 1개 지우기" and b["enabled"] is True and b["variant"] == "danger"
+
     r = action(client, owner, "checklist", "clear_done", params={"filter": "all"})
     assert [e["type"] for e in r.json()["effects"]] == ["toast", "reload"]
+    b = clear_button()
+    assert b["label"] == "완료 항목 지우기" and b["enabled"] is False
     assert headlines(screen(client, owner, "checklist", filter="all").json()) == ["계란"]
     assert screen(client, owner, "checklist/item", id=milk_id).status_code == 400
 
