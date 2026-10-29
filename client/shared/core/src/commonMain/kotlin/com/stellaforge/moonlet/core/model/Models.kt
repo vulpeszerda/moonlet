@@ -15,6 +15,11 @@ data class Menu(
     val title: String,
     val group: String,
     val order: Int,
+    /** 아이콘 이름과 경로 데이터(서버 ui/icons.py). 경로째 오므로 새 아이콘도 앱 배포 없이 그린다. */
+    val icon: String? = null,
+    @SerialName("icon_path") val iconPath: String? = null,
+    /** 폰 하단 막대 순서. 없으면 막대에 두지 않고 '전체' 화면에서 연다. */
+    val pin: Int? = null,
 ) {
     val isAdmin: Boolean get() = group == GROUP_ADMIN
 
@@ -27,8 +32,12 @@ data class Menu(
         const val ADMIN_MEMBERS = "admin.members"
         const val ADMIN_ROLES = "admin.roles"
         const val ADMIN_CLAUDE = "admin.claude"
+        const val MAX_PINS = 4
     }
 }
+
+/** 폰 하단 막대에 둘 메뉴: pin 순, 최대 [Menu.MAX_PINS]개. 맨 끝 '전체' 칸은 앱이 붙인다. */
+fun List<Menu>.pinned(): List<Menu> = filter { it.pin != null }.sortedBy { it.pin }.take(Menu.MAX_PINS)
 
 @Serializable
 data class RoleRef(val key: String, val name: String)

@@ -135,6 +135,12 @@ def test_snapshot_screens_render(env):
         # 렌더러 3 견본: 새 노드·속성을 한 화면에(fab은 그림, toast action은 JSON으로만 — 시험이 따로 본다)
         sample = {**renderer3_sample(), "route": "sample", "params": {}, "actions": [], "topics": []}
         (Path(out) / "json" / "renderer3-sample.json").write_text(json.dumps(sample, ensure_ascii=False, indent=1))
+        # 폰 하단 막대 그림(앱 ShellSnapshotTest)용: 집주인·가족의 /api/me(메뉴의 icon·pin)
+        (Path(out) / "me").mkdir(exist_ok=True)
+        client = env[0]
+        for who, email in (("owner", OWNER), ("family", FAMILY)):
+            me = client.get("/api/me", headers=login(client, email)).json()
+            (Path(out) / "me" / f"{who}.json").write_text(json.dumps(me, ensure_ascii=False, indent=1))
 
 
 def renderer3_sample() -> dict:
