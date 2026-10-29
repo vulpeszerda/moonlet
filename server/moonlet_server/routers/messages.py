@@ -61,6 +61,9 @@ class MessageOut(BaseModel):
     title: str
     body: str
     created_at: str
+    # 사람이 보낸 메시지만 있다(시스템 메시지는 None). 앱은 아바타 색에 id를, 행 머리에 이름을 쓴다.
+    sender_id: int | None = None
+    sender_name: str | None = None
 
 
 class SendRequest(BaseModel):
@@ -100,7 +103,7 @@ async def send_message(body: SendRequest, user: MessagesUser, session: SessionDe
         raise HTTPException(status.HTTP_404_NOT_FOUND, "받는 사람을 찾을 수 없습니다")
     title = f"{user.display_name or user.email}: {body.title}"
     message = messenger.send(target.id, title=title, body=body.body, sender_id=user.id)
-    return MessageOut(**message_payload(message))
+    return MessageOut(**message_payload(message, sender=user))
 
 
 @router.post("/messages/ack", status_code=status.HTTP_204_NO_CONTENT)

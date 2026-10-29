@@ -85,6 +85,8 @@ class Message(Base):
     body: Mapped[str] = mapped_column(String(4000))
     created_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
 
+    sender: Mapped[User | None] = relationship(foreign_keys=[sender_id])
+
 
 class DeliveryStatus(StrEnum):
     PENDING = "pending"  # 아직 기기가 받았다고 확인하지 않음 (웹소켓 재연결 시 다시 보냄)

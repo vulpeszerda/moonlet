@@ -122,6 +122,19 @@ def test_missing_ack_falls_back_to_fcm(client, auth, push):
         ws.__exit__(None, None, None)
 
 
+def test_message_carries_sender_in_api_and_push(client, auth, push):
+    register(client, auth, push_token="tok-1")
+    message_id = send(client, auth)
+    [listed] = [m for m in client.get("/api/messages", headers=auth["headers"]).json() if m["id"] == message_id]
+    me = client.get("/api/me", headers=auth["headers"]).json()["user"]
+    name = me["display_name"] or me["email"]
+    assert listed["sender_id"] == auth["user_id"] and listed["sender_name"] == name
+    assert wait_until(lambda: len(push.sent) == 1)
+    data = push.sent[0][1]
+    # FCM data는 문자열만 된다
+    assert data["sender_id"] == str(auth["user_id"]) and data["sender_name"] == name
+
+
 def test_offline_device_gets_fcm_immediately(client, auth, push):
     register(client, auth, push_token="tok-1")
     message_id = send(client, auth)

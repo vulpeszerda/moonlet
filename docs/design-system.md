@@ -1,0 +1,85 @@
+# Moonlet 디자인 시스템
+
+Moonlet 화면은 이 문서의 **토큰**(색·글자·간격·모서리·아이콘 크기 이름)과 **컴포넌트**로만 만든다.
+새 화면을 그릴 때 모양을 새로 짜지 않고 아래 컴포넌트를 재사용·확장한다. 없는 부품이 필요하면 먼저 이 문서에 더한다.
+
+- 값(색 hex·dp)은 코드가 기준이다: 앱 `client/shared/ui/.../theme/`(`Theme.kt`·`Type.kt`·`Tokens.kt`). 이 문서는 이름과 뜻만 적는다.
+- 서버 화면(SDUI)은 `server/moonlet_server/ui/nodes.py`의 빌더와 토큰 이름만 쓴다. `server/tests/test_ui_design_tokens.py`가
+  화면 JSON에 `#hex` 색이나 숫자 간격·모서리·크기가 있으면 실패시키고, `NODE_TYPES`의 모든 노드가 아래 컴포넌트 표에 있는지 본다.
+- 렌더러 3을 모르는 앱(렌더러 2 이하)에는 `server/moonlet_server/ui/compat.py`가 새 노드·이름을 옛 노드·값으로 낮춰 보낸다.
+
+## 토큰
+
+### 색
+라이트·다크 묶음이 따로 있고 이름은 같다. 모양은 기본으로 기기(시스템) 설정을 따르고, '나' 화면에서 시스템 따름·라이트·다크를 고른다.
+
+| 묶음 | 이름 | 뜻 |
+|---|---|---|
+| 강조 | `accent` · `accent_fill` · `on_accent` · `accent_soft` · `on_accent_soft` | 글자용 강조 · 채운 면 · 그 위 글자 · 옅은 면 · 그 위 글자 |
+| 면 | `bg` · `bg_grouped` · `surface` · `surface_raised` · `nav` · `on_nav` · `track` | 바탕 · 묶음 바탕 · 카드 면 · 한 단계 뜬 면 · 사이드바 · 그 위 글자 · 분할 버튼 바탕 |
+| 글·선 | `text` · `text_muted` · `text_faint` · `line` · `line_strong` | 본문 · 보조 글 · 흐린 장식(글자에 쓰지 않는다) · 구분선 · 테두리 |
+| 뜻 | `success` · `warning` · `warning_bg` · `danger` · `info` | 성공 · 주의(P1 알약 글자) · 주의 바탕 · 위험 · 안내 |
+| 상태 | `status_{live,human,blocked,idle,done}` · `…_text` · `…_bg` · `status_human_fill` · `on_status_human` | 점 · 알약 글자 · 알약 바탕 · 사람 차례 채운 면 · 그 위 글자 |
+| 사람 | `avatar_1` ~ `avatar_4` | 아바타 바탕(사용자 id % 4) |
+
+Material 이름(`primary`·`on_surface_variant`·`error_container` …)도 계속 읽는다. 새 화면은 위 이름을 쓴다.
+
+### 글자
+Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`body`·`label` × `large`·`medium`·`small`, 예: `body_medium` 14sp, `title_medium` 16sp).
+바꾸는 것은 둘뿐이다(사람 결정 UP-59).
+
+- 가장 작은 `label_small`만 11 → **12sp**(숫자 알약·시간·탭 이름을 어르신도 읽게). 본문 기본 크기는 키우지 않는다.
+- 글꼴은 Pretendard(굵기 400·600·700만, 500을 쓰던 스타일은 600). '나' 화면의 글자 크기 설정(보통 1.0 · 크게 1.15 · 아주 크게 1.3배)의 기본은 지금 크기(1.0)다.
+
+글자 굵기 이름(`font_weight`): `normal` · `semibold` · `bold`(`medium`은 `semibold`로 그린다).
+
+### 간격 · 모서리 · 아이콘 크기
+
+| 종류 | 속성 | 이름(dp) |
+|---|---|---|
+| 간격 | `padding`(배열 안에도) · `spacing` · `spacer`의 `size` | `none` 0 · `xs` 4 · `sm` 8 · `md` 12 · `lg` 16 · `xl` 24 · `xxl` 32 |
+| 모서리 | `radius` | `sm` 8 · `md` 12 · `lg` 16 · `full`(동그라미) |
+| 아이콘 크기 | `icon`의 `size` | `s` 16 · `m` 20 · `l` 24 · `xl` 40 |
+
+`width`·`height`(`fill` 또는 이미지 상자 dp)·`weight`·`aspect`·`max_lines`는 배치 값이라 숫자 그대로 쓴다.
+
+## 컴포넌트
+
+| 이름 | 변형 | 쓰는 곳 | SDUI 노드 | 컴포넌트 |
+|---|---|---|---|---|
+| 배치 | 세로·가로(줄바꿈)·겹침·띄우기 | 모든 곳 | `column` · `row` · `box` · `spacer` | (Compose 그대로) |
+| 글·아이콘·이미지 | — | 모든 곳 | `text` · `icon` · `image` | (Compose 그대로) |
+| 글 배지·사진 고르기 | — | tf | `badge` · `image_picker` | `StatusIndicator`(pill) · `ImagePicker` |
+| 앱 바 | 기본·하위 | 모든 화면 | (화면 `title`) | `shell/` |
+| 채널 목록 | 폰 홈·데스크톱 사이드바 | 홈·Shell | `list_item` | `ListRow` |
+| 하단 탭 바 | — | Shell | — | `shell/` |
+| 업데이트 배너 | — | Shell | — | `update/` |
+| 섹션 머리 | — | 홈·tf·나 | `section` | `SectionHeader` |
+| 리스트 행 | 기본·large | 체크리스트·tf·홈 | `list_item` | `ListRow` |
+| 카드 | filled·elevated·outlined·tinted | 홈·tf | `card` | `MoonletCard` |
+| 메시지 행 | — | 메시지(네이티브) | — | `MessageRow` |
+| 메시지 입력줄 | 한 줄(48dp) → 펼침 | 메시지(네이티브) | — | `messages/MessagesScreen.kt` |
+| 아바타 | s·m·l | 홈·메시지·나 | `avatar` | `Avatar` |
+| 상태 표시 | dot·dot_text·pill × 5 tone | tf·나(연결) | `status` | `StatusIndicator` |
+| 숫자 배지 | accent·human | 홈 | `count` | `CountBadge` |
+| 진행 표시 | 막대·고리 | 홈 | `progress` | (Material 그대로) |
+| 구분선 | 선·날짜 | 메시지 | `divider` | (Material 그대로) |
+| 빈 화면 | empty·error | 체크리스트·tf | `empty_state` | `EmptyState` |
+| 버튼 | filled·tonal·outlined·text·danger | 모든 곳 | `button` | `MoonletButton` |
+| 떠 있는 버튼 | — | 체크리스트 | 화면 `fab` | `FloatingAction` |
+| 아이콘 버튼 | — | 모든 곳 | `icon_button` | (Material 그대로) |
+| 텍스트 입력 | — | 체크리스트·메시지 | `text_field` | (Material 그대로) |
+| 분할 버튼 / 칩 | segmented·chips | 체크리스트·나 | `chips` | `Segmented` |
+| 체크·스위치 | 네모·circle | 체크리스트·홈 | `checkbox` · `switch` | `RoundCheck` |
+| 확인 대화상자 | — | 위험 동작 | 명령 `call.confirm` | (Material 그대로) |
+| 토스트 | 기본·실행 취소 | 액션 결과 | 명령 `toast` | `UndoSnackbar` |
+
+### 배치 규칙
+- 위험 동작(`danger`)은 채운 버튼으로 쓰지 않고(테두리 버튼), 화면 맨 위에 두지 않는다.
+- 조건부 버튼은 늘 같은 자리에 나온다. 조건이 안 맞으면 흐리게(`enabled: false`) 두고, 권한이 없을 때만 숨긴다.
+
+## 새 컴포넌트 추가 순서
+1. 이 문서의 컴포넌트 표에 행을 더한다.
+2. 토큰이 필요하면 앱 `theme/`에 더한다(이 문서 토큰 표도).
+3. 앱 `components/`에 컴포넌트를 만든다(토큰만 쓰고, 색·dp가 아니라 `tone`·`variant`·`size` 이름을 받는다).
+4. SDUI가 쓸 거면 `UiNode.kt`·`nodes.py`(`NODE_TYPES`)·`compat.py`에 노드를 더하고 렌더러 버전(`UI_RENDERER_VERSION`)을 올린다.

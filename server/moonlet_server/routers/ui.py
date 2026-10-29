@@ -3,7 +3,7 @@
   POST /api/ui/screen  {"route","params"}                         → 화면
   POST /api/ui/action  {"route","params","action","args","form"}  → {"effects":[명령…]}
 화면 = {"route","params","title","body":[노드…],"actions":[노드…],"topics":[…]}. 노드·명령 형식은 ui/nodes.py.
-앱은 렌더러 버전을 X-Moonlet-UI 헤더로 보낸다. 액션이 ctx.invalidate()한 주제는 웹소켓 {"type":"ui","topics"}로 알린다.
+앱은 렌더러 버전을 X-Moonlet-UI 헤더로 보낸다(그보다 새 노드·토큰은 ui/compat.py가 낮춘다). 액션이 ctx.invalidate()한 주제는 웹소켓 {"type":"ui","topics"}로 알린다.
 """
 
 from typing import Annotated, Any
@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from ..catalog import FEATURES_BY_KEY, TF_FEATURE
 from ..deps import CurrentUser, SessionDep
 from ..ui import screens  # noqa: F401  (화면·액션 등록)
+from ..ui.compat import downgrade, downgrade_effects
 from ..ui.nodes import render, screen, text
 from ..ui.registry import ACTIONS, SCREENS, UiContext, UiError
 from ..views import granted_keys
@@ -85,7 +86,7 @@ def _render(ctx: UiContext) -> dict[str, Any]:
 
 @router.post("/screen")
 def get_screen(body: ScreenRequest, user: CurrentUser, session: SessionDep, request: Request, version: UiVersion = 1) -> dict:
-    return _render(_context(body, user, session, request, version))
+    return downgrade(_render(_context(body, user, session, request, version)), version)
 
 
 @router.post("/action")
@@ -113,4 +114,4 @@ async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep
 
     if ctx.invalidated:
         await request.app.state.hub.broadcast({"type": "ui", "topics": sorted(ctx.invalidated)})
-    return {"effects": effects}
+    return {"effects": downgrade_effects(effects, version)}
