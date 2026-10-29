@@ -29,6 +29,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlin.concurrent.Volatile
 import kotlin.math.min
 import kotlin.random.Random
 import kotlin.time.Duration
@@ -43,6 +44,7 @@ class RealtimeCredentials(val sessionToken: String, val deviceId: String, val pl
  * 서버 실시간 채널(/ws) 클라이언트. [start] 이후로는 끊겨도 지수 백오프로 계속 다시 붙는다.
  * 받은 메시지는 [onMessage] 처리(중복 제거·디스크 기록)가 끝난 다음에 ack한다.
  * 서버 정의 화면 갱신 알림({"type":"ui"})은 ack 없이 [onUiInvalidate]로 넘긴다.
+ * 원격 조종 프레임(rc·rc_off)은 [onRemoteCommand]로 넘기고, 결과·상태는 [send]로 보낸다(데스크톱만 쓴다).
  */
 class RealtimeClient(
     baseUrl: String,
@@ -50,6 +52,10 @@ class RealtimeClient(
     private val onMessage: suspend (InboxMessage) -> Unit,
     private val onAuthRejected: () -> Unit = {},
     private val onUiInvalidate: (Set<String>) -> Unit = {},
+    /** 원격 조종 rc·rc_off 프레임(core/remote). 받기 루프를 막지 않게 바로 돌아와야 한다. */
+    private val onRemoteCommand: (JsonObject) -> Unit = {},
+    /** ready를 받을 때마다(연결마다). */
+    private val onReady: () -> Unit = {},
     httpClient: HttpClient = HttpClient(),
 ) {
     private val url = baseUrl.trimEnd('/').replaceFirst(Regex("^http"), "ws") + "/ws"
@@ -61,6 +67,14 @@ class RealtimeClient(
 
     private var job: Job? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
+    @Volatile
+    private var current: DefaultClientWebSocketSession? = null
+
+    /** 지금 연결(ready 뒤)로 텍스트 프레임 하나를 보낸다. 연결이 없으면 false — 줄 세우지 않는다. */
+    suspend fun send(text: String): Boolean {
+        val session = current ?: return false
+        return runCatching { session.send(Frame.Text(text)) }.isSuccess
+    }
 
     fun start(scope: CoroutineScope) {
         if (job?.isActive == true) return
@@ -135,7 +149,9 @@ class RealtimeClient(
                     when (obj.type) {
                         "ready" -> {
                             ready = true
+                            current = this
                             _state.value = ConnectionState.Connected
+                            onReady()
                         }
                         "msg" -> handleMessage(obj)
                         "ui" -> obj["topics"]?.let { topics ->
@@ -143,9 +159,11 @@ class RealtimeClient(
                                 .getOrNull()
                                 ?.let(onUiInvalidate)
                         }
+                        "rc", "rc_off" -> onRemoteCommand(obj)
                     }
                 }
             } finally {
+                if (current === this) current = null
                 pinger.cancel()
             }
             close(CloseReason(CloseReason.Codes.NORMAL, "idle"))
