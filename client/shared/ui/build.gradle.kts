@@ -45,5 +45,9 @@ kotlin {
         commonTest.dependencies {
             implementation(kotlin("test"))
         }
+        // 화면 스냅샷(ScreenSnapshotTest)이 ImageComposeScene으로 그린다.
+        jvmTest.dependencies {
+            implementation(compose.desktop.currentOs)
+        }
     }
 }
