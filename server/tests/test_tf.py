@@ -232,6 +232,24 @@ def test_send_button_is_at_top_of_node_screen(env):
     assert not any(n.get("label") == "새 지시 보내기" for n in walk(sub))
 
 
+def test_module_order_is_fixed_regardless_of_state(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    idle = {"paused": False, "doing": [], "todo": [], "blocked": [], "closed": []}
+    busy = BOARD["modules"][0]
+    modules = [
+        {**idle, "address": "/AU", "summary": "감사"},
+        {**busy, "address": "/DV", "summary": "구축"},
+        {**idle, "address": "/Leader", "summary": "창구"},
+        {**idle, "address": "/UX", "summary": "화면", "todo": busy["doing"]},
+    ]
+    (bin_dir / "data.json").write_text(json.dumps({"board": {**BOARD, "modules": modules}, "show": SHOW}, ensure_ascii=False))
+    body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
+    order = [n["params"]["addr"] for n in walk(body) if n.get("type") == "navigate" and n.get("route") == "tf/module"]
+    # 처리 중·대기가 섞여 있어도 Leader → tf가 주는 순서(알파벳순)
+    assert order == ["/Leader", "/AU", "/DV", "/UX"]
+
+
 def test_tf_error_is_shown(env):
     client, bin_dir = env
     owner = login(client, OWNER)
