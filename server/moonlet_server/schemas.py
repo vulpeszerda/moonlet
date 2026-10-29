@@ -18,6 +18,9 @@ class MenuOut(BaseModel):
     title: str
     group: str
     order: int
+    icon: str  # 아이콘 이름(ui/icons.py)
+    icon_path: str  # 아이콘 경로 데이터 — 앱이 그대로 그려서 새 아이콘도 앱 배포 없이 쓴다
+    pin: int | None = None  # 폰 하단 막대 순서. 없으면 막대에 두지 않는다
 
 
 class RoleRef(BaseModel):

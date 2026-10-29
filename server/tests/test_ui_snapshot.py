@@ -21,11 +21,10 @@ from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 UI = {"X-Moonlet-UI": "3"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
-FAMILY = "family@example.com"  # crew(가족) 계정 — 탭에 없는 메뉴가 없어 홈이 카드 모양이 된다
+FAMILY = "family@example.com"  # crew(가족) 계정 — '전체' 화면에 메뉴가 대화·할 일 둘뿐이다
 SNAPSHOTS = [
     ("home", "home", {}),
     ("home.family", "home", {}),  # 이름이 .family로 끝나면 가족 계정으로 그린다
-    ("home-admin", "home/admin", {}),
     ("checklist", "checklist", {}),
     ("checklist-item", "checklist/item", {"id": ITEM}),
     ("checklist-add", "checklist/add", {}),

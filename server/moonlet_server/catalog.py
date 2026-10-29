@@ -13,24 +13,28 @@ class Feature:
     title: str
     group: str  # "main" | "admin"
     order: int
+    icon: str  # ui/icons.py의 이름. 폰 하단 막대와 '전체' 화면에 그린다.
+    pin: int | None = None  # 폰 하단 막대 순서(작은 것부터, 권한 있는 것 최대 4개). None이면 '전체' 화면에서만 연다.
 
 
 FEATURES: tuple[Feature, ...] = (
-    Feature("home", "홈", "main", 0),
-    Feature("messages", "메시지", "main", 5),
-    Feature("checklist", "체크리스트", "main", 6),
-    Feature("vpn", "VPN", "main", 8),
-    Feature("admin.members", "구성원", "admin", 100),
-    Feature("admin.roles", "역할", "admin", 110),
+    Feature("home", "홈", "main", 0, "home"),  # 폰에서는 하단 막대 끝 '전체' 칸이 연다
+    Feature("messages", "대화", "main", 5, "chat", pin=1),
+    Feature("checklist", "할 일", "main", 6, "task_alt", pin=2),
+    Feature("vpn", "VPN", "main", 8, "open_in_new"),
+    Feature("admin.members", "구성원", "admin", 100, "person"),
+    Feature("admin.roles", "역할", "admin", 110, "star"),
 )
 
 # 집주인 계정에만 붙는 메뉴. 역할 권한이 아니므로 Captain으로 올리거나 Roles에서 켜도 다른 사람에게는 생기지 않는다.
 OWNER_FEATURES: tuple[Feature, ...] = (
-    Feature("admin.claude", "Claude", "admin", 120),
+    Feature("admin.claude", "Claude", "admin", 120, "info"),
 )
 
 # tf 인스턴스 보기·처리. 역할이 아니라 사람마다 집주인이 인스턴스를 골라 준다(tf.py) — 받은 인스턴스가 있을 때만 메뉴가 생긴다.
-TF_FEATURE = Feature("tf", "TF", "admin", 105)
+TF_FEATURE = Feature("tf", "TF", "admin", 105, "account_tree", pin=3)
+
+ALL_FEATURES: tuple[Feature, ...] = tuple(sorted(FEATURES + OWNER_FEATURES + (TF_FEATURE,), key=lambda f: f.order))
 
 FEATURE_KEYS = frozenset(f.key for f in FEATURES)
 FEATURES_BY_KEY = {f.key: f for f in FEATURES}
