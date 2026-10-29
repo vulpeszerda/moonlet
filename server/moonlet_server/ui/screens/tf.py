@@ -275,9 +275,11 @@ def _stat(value: int, label: str, tone: str | None):
     )
 
 
-def _stats(inbox: int | None, doing: int, blocked: int):
+def _stats(inbox: list[dict] | None, doing: int, blocked: int):
+    reports = None if inbox is None else sum(map(_is_report, inbox))
     return row(
-        inbox is not None and _stat(inbox, "사람 대기", HUMAN_BG),
+        inbox is not None and _stat(len(inbox) - reports, "의견 필요", HUMAN_BG),
+        inbox is not None and _stat(reports, "보고", "secondary_container"),
         _stat(doing, "처리 중", LIVE_BG),
         _stat(blocked, "막힘", "error_container"),
         spacing=8, width="fill",
@@ -342,7 +344,7 @@ def tf_home(ctx: UiContext) -> dict:
                 names = _remember(node, board)
                 doing = [t for m in board["modules"] for t in m["doing"]]
                 blocked = sum(len(m["blocked"]) for m in board["modules"])
-                body.append(_stats(len(board["inbox"]), len(doing), blocked))
+                body.append(_stats(board["inbox"], len(doing), blocked))
                 for t in doing[:2]:
                     body.append(row(
                         _dot(LIVE, 8),
@@ -400,8 +402,8 @@ def _inbox_row(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
             text(headline, style="body_medium", max_lines=2),
             spacing=6, weight=1,
         ),
-        # 보고는 바로 확인, 결정은 내용을 봐야 하니 열어서 답한다
-        not readonly and t["kind"] != "decision" and button("확인", call("ack", t=t["id"]), variant="tonal")
+        # 보고는 바로 확인, 의견이 필요한 것은 내용을 봐야 하니 열어서 답한다
+        not readonly and _is_report(t) and button("확인", call("ack", t=t["id"]), variant="tonal")
         or _chevron(),
         click=navigate("tf/ticket", node=node.id, t=t["id"]),
     )
@@ -444,7 +446,9 @@ def node_screen(ctx: UiContext) -> dict:
     doing = sum(len(m["doing"]) for m in modules)
     blocked = sum(len(m["blocked"]) for m in modules)
     inbox = board["inbox"]
-    reports = [t for t in inbox if t["kind"] != "decision"]
+    # 답을 골라야 하는 것과 확인만 하면 되는 보고를 나눠 보인다(#54)
+    asks = [t for t in inbox if not _is_report(t)]
+    reports = [t for t in inbox if _is_report(t)]
     # 순서는 고정한다(#47): 상태로 정렬하면 갱신 때마다 줄이 뛴다. Leader(사람의 창구)만 맨 위, 나머지는 tf가 주는 순서.
     ordered = sorted(modules, key=lambda m: m["address"] != board.get("leader"))
 
@@ -461,15 +465,18 @@ def node_screen(ctx: UiContext) -> dict:
         ),
         # 가장 자주 하는 일이라 스크롤 없이 보이게 상태 줄 바로 아래에 둔다(issue #43)
         not readonly and button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send", width="fill"),
-        _stats(None if readonly else len(inbox), doing, blocked),
-        not readonly and _section(
-            "내 처리 필요", len(inbox), alert=True,
-            trailing=len(reports) >= 2 and button(f"보고 {len(reports)}건 확인", call("ack_all", confirm=f"보고 {len(reports)}건을 모두 '확인'으로 닫을까요?"),
-                                         variant="text", icon="done_all"),
+        _stats(None if readonly else inbox, doing, blocked),
+        not readonly and asks and _section("의견이 필요해요", len(asks), alert=True),
+        not readonly and asks and _group(*[_inbox_row(node, t, readonly, names) for t in asks]),
+        not readonly and reports and _section(
+            "보고", len(reports),
+            trailing=button("모두 확인", call("ack_all", confirm=f"보고 {len(reports)}건을 모두 '확인'으로 닫을까요?"),
+                            variant="tonal", icon="done_all"),
         ),
-        not readonly and (_group(*[_inbox_row(node, t, readonly, names) for t in inbox])
-                          or _group(_row_item(icon("check_circle", size=20, color="primary"),
-                                              text("처리할 일이 없어요", style="body_medium", color="on_surface_variant")))),
+        not readonly and reports and _group(*[_inbox_row(node, t, readonly, names) for t in reports]),
+        not readonly and not inbox and _section("내 처리 필요"),
+        not readonly and not inbox and _group(_row_item(icon("check_circle", size=20, color="primary"),
+                                                        text("처리할 일이 없어요", style="body_medium", color="on_surface_variant"))),
         _section("모듈", len(modules)),
         _group(*[_module_row(node, m, names) for m in ordered]),
         children and _section("하위 tf"),
@@ -502,7 +509,7 @@ def ack(ctx: UiContext) -> list:
 def ack_all(ctx: UiContext) -> list:
     node = _writable(ctx)
     board = _tf(_cli(ctx).board, node)
-    ids = [t["id"] for t in board["inbox"] if t["kind"] != "decision"]
+    ids = [t["id"] for t in board["inbox"] if _is_report(t)]
     if not ids:
         raise UiError("확인할 보고가 없어요")
     n = _answered(_tf(_cli(ctx).answer, node, ctx.user, [(i, "확인", "") for i in ids]))
@@ -839,10 +846,19 @@ def _is_legacy_body(body: str, data: dict) -> bool:
 def _choices(ctx: UiContext, node: tf.Node, t: dict) -> list[str]:
     """사람이 고를 수 있는 답. tf가 inbox 항목에 주는 choices(show에는 없다)를 쓰고, 없는 옛 tf면 대체 목록."""
     board = _tf(_cli(ctx).board, node)
-    item = next((i for i in board["inbox"] if i.get("id") == t["id"]), {})
+    return _item_choices(next((i for i in board["inbox"] if i.get("id") == t["id"]), t))
+
+
+def _item_choices(item: dict) -> list[str]:
     if isinstance(item.get("choices"), list) and item["choices"]:
         return [str(c) for c in item["choices"]]
-    return list(DECISION_CHOICES) if t["kind"] == "decision" else ["확인"]
+    return list(DECISION_CHOICES) if item.get("kind") == "decision" else ["확인"]
+
+
+def _is_report(item: dict) -> bool:
+    """확인만 하면 되는 보고 — 고를 답이 "확인" 하나뿐(#54). 종류(kind)가 아니라 답으로 나눠, 선택지가 있는 보고는 의견 필요로 간다.
+    노드 화면의 "보고" 구역과 "모두 확인"(ack_all)이 같은 기준을 쓴다."""
+    return _item_choices(item) == ["확인"]
 
 
 @ui_screen("tf/ticket")

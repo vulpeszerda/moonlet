@@ -46,7 +46,8 @@ def test_owner_sees_all_screens(env):
         assert r.status_code == 200, (route, r.text)
         assert_known_types(r.json())
     root = json.dumps(screen(client, owner, "tf").json(), ensure_ascii=False)
-    assert '"text": "3"' in root and "사람 대기" in root and "테스트 실행 중" in root
+    assert "의견 필요" in root and "보고" in root and "테스트 실행 중" in root
+    assert root.index('"text": "1"') < root.index('"text": "의견 필요"') < root.index('"text": "2"') < root.index('"text": "보고"')
 
 
 def test_menu_only_with_granted_instance(env):
@@ -459,6 +460,44 @@ def test_decision_without_choices_falls_back_to_old_list(env):
     _set_inbox(bin_dir, "UP-10", choices=None)
     page = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()
     assert _chip_labels(page) == ["채택", "수정 채택", "기각", "보류"]
+
+
+def test_inbox_splits_asks_and_reports_by_choices(env):
+    # 고를 답이 "확인" 하나뿐인 것만 보고(#54). 선택지가 있는 보고는 의견 필요로, 모두 확인에서도 빠진다.
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _set_inbox(bin_dir, "UP-8", choices=["확인", "다시 해 줘", "후속 지시"])
+    page = screen(client, owner, "tf/node", node="tftf:/").json()
+    t = texts(page)
+    asks = t.index("의견이 필요해요")
+    reports = t.index("보고", asks)
+    assert asks < t.index("보고2") < t.index("결정") < reports < t.index("보고", reports + 1)  # 구역 머리 뒤에 UP-7
+    assert "내 처리 필요" not in t and "모두 확인" in _buttons(page)
+
+    r = action(client, owner, "tf/node", "ack_all", params={"node": "tftf:/"})
+    assert r.status_code == 200, r.text
+    stdin = calls(bin_dir)[-1]["stdin"]
+    assert "- UP-7 | 확인 | " in stdin and "UP-8" not in stdin and "UP-10" not in stdin
+
+
+def test_single_report_has_ack_all_and_empty_inbox_says_nothing_to_do(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["board"]["inbox"] = data["board"]["inbox"][:1]
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    page = screen(client, owner, "tf/node", node="tftf:/").json()
+    assert "모두 확인" in _buttons(page) and "의견이 필요해요" not in texts(page)
+
+    data["board"]["inbox"] = []
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    page = screen(client, owner, "tf/node", node="tftf:/").json()
+    t = texts(page)
+    assert "처리할 일이 없어요" in t and "의견이 필요해요" not in t and "모두 확인" not in _buttons(page)
+
+
+def _buttons(page):
+    return [n["label"] for n in walk(page["body"]) if n.get("type") == "button"]
 
 
 def test_report_new_choices_need_comment(env):
