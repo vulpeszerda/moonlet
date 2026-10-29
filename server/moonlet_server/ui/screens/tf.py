@@ -449,6 +449,8 @@ def node_screen(ctx: UiContext) -> dict:
                  style="body_medium", color="on_surface_variant"),
             spacing=8, align="center", padding=[0, 4],
         ),
+        # 가장 자주 하는 일이라 스크롤 없이 보이게 상태 줄 바로 아래에 둔다(issue #43)
+        not readonly and button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send", width="fill"),
         _stats(None if readonly else len(inbox), doing, blocked),
         not readonly and _section(
             "내 처리 필요", len(inbox), alert=True,
@@ -474,8 +476,6 @@ def node_screen(ctx: UiContext) -> dict:
                       _chevron(), click=navigate("tf/ticket", node=node.id, t=t["id"]))
             for t in mine
         ]),
-        not readonly and spacer(8),
-        not readonly and button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send", width="fill"),
         topics=[f"tf:{node.id}"],
     )
 

@@ -213,6 +213,17 @@ def test_invalid_ids_and_readonly_nodes_are_rejected(env):
     assert "새 지시" not in sub and "ack" not in sub
 
 
+def test_send_button_is_at_top_of_node_screen(env):
+    client, _ = env
+    owner = login(client, OWNER)
+    body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
+    labels = [[n.get("label") for n in walk(line) if n.get("type") == "button"] for line in body]
+    at = [i for i, ls in enumerate(labels) if "새 지시 보내기" in ls]
+    assert at == [1]  # 엔진 상태 줄 바로 아래 한 번만 — 통계·목록보다 위
+    sub = screen(client, owner, "tf/node", node="tftf:/DV").json()["body"]
+    assert not any(n.get("label") == "새 지시 보내기" for n in walk(sub))
+
+
 def test_tf_error_is_shown(env):
     client, bin_dir = env
     owner = login(client, OWNER)
