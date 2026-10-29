@@ -28,7 +28,7 @@ echo "==> 1/3 서버: 화면 JSON"
 (cd "$ROOT/server" && uv run pytest -q tests/test_ui_snapshot.py)
 
 echo "==> 2/3 앱 렌더러: PNG"
-(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --rerun)
+(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --rerun)
 
 echo "==> 3/3 index.html"
 {
@@ -45,6 +45,10 @@ echo "==> 3/3 index.html"
     for name in native-me native-messages; do
         echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\">"
         echo "<img src=\"png/$name.x130.phone.png\" alt=\"$name 1.3배\"></div><figcaption>$name(네이티브)</figcaption></figure>"
+    done
+    # 폰 하단 막대(ShellSnapshotTest): 할 일 → 전체 → VPN → TF, 전체 끝까지·가족
+    for name in shell-route shell-all; do
+        echo "<figure><img src=\"png/$name.png\" alt=\"$name\" style=\"width:auto;max-width:100%\"><figcaption>$name(하단 막대)</figcaption></figure>"
     done
     echo '</main>'
 } > "$OUT/index.html"

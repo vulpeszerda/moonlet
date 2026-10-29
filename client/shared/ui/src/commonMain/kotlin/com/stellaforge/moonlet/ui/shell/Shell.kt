@@ -50,6 +50,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Menu
+import com.stellaforge.moonlet.core.model.pinned
 import com.stellaforge.moonlet.ui.admin.MembersScreen
 import com.stellaforge.moonlet.ui.admin.RolesScreen
 import com.stellaforge.moonlet.ui.claude.ClaudeScreen
@@ -60,6 +61,7 @@ import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.me.MeScreen
 import com.stellaforge.moonlet.ui.messages.MessagesScreen
 import com.stellaforge.moonlet.ui.sdui.ServerScreen
+import com.stellaforge.moonlet.ui.sdui.rememberPathIcon
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Radius
@@ -73,21 +75,62 @@ private val WideLayoutBreakpoint = 840.dp
 /** '나'는 서버 메뉴가 아니라 앱 화면이다(모양·글자 크기·로그아웃). */
 internal const val ME = "me"
 
-private data class Tab(val key: String, val label: String, val icon: ImageVector)
+/** 하단 막대 칸. 아이콘은 서버가 준 경로 데이터(iconPath)로 그리고, 앱이 정한 칸('전체')만 icon을 쓴다. */
+internal data class Tab(val key: String, val label: String, val iconPath: String?, val icon: ImageVector? = null)
 
 /**
- * 로그인 후 화면 틀('섞은 A'). 서버가 내려준 메뉴(=권한)만 보여 준다.
- * - 폰(< 840dp): 하단 탭 홈 · 대화 · 할 일 · 나. 탭에 없는 메뉴(VPN·TF·관리)는 홈 탭 안에서 열리고 위 막대의 뒤로 가기로 홈에 돌아온다.
+ * 폰 하단 막대: pin 순 메뉴 + 맨 끝 늘 '전체'. '전체'는 서버 '전체' 화면(home)을 연다.
+ * home 권한이 없으면 '전체'가 '나'를 연다(로그아웃은 늘 닿아야 한다).
+ */
+internal fun phoneTabs(me: Me): List<Tab> {
+    val allKey = if (me.menus.any { it.key == Menu.HOME }) Menu.HOME else ME
+    return me.menus.pinned().map { Tab(it.key, it.title, it.iconPath) } + Tab(allKey, "전체", null, MoonletIcons.Menu)
+}
+
+/** 막대에 없는 메뉴(VPN·관리·나 등)는 '전체' 칸이 선택된 채 그 위에 쌓인 화면으로 본다. */
+internal fun activeTab(tabs: List<Tab>, selectedKey: String): String =
+    if (tabs.any { it.key == selectedKey }) selectedKey else tabs.last().key
+
+/** 앱을 열면 처음 보는 화면: 첫 막대 메뉴, 없으면 '전체'(home), 그것도 없으면 첫 메뉴. */
+internal fun startKey(me: Me): String? =
+    me.menus.pinned().firstOrNull()?.key ?: me.menus.firstOrNull { it.key == Menu.HOME }?.key ?: me.menus.firstOrNull()?.key
+
+@Composable
+internal fun PhoneBar(tabs: List<Tab>, activeTab: String, onSelect: (String) -> Unit) {
+    val c = MoonletTheme.colors
+    NavigationBar(containerColor = c.surface, contentColor = c.text) {
+        tabs.forEach { tab ->
+            NavigationBarItem(
+                selected = tab.key == activeTab,
+                onClick = { onSelect(tab.key) },
+                icon = { Icon(tab.icon ?: rememberPathIcon(tab.iconPath) ?: MoonletIcons.Home, contentDescription = null) },
+                label = { Text(tab.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                colors = NavigationBarItemDefaults.colors(
+                    indicatorColor = c.accentSoft,
+                    selectedIconColor = c.onAccentSoft,
+                    selectedTextColor = c.text,
+                    unselectedIconColor = c.textMuted,
+                    unselectedTextColor = c.textMuted,
+                ),
+            )
+        }
+    }
+}
+
+/**
+ * 로그인 후 화면 틀('섞은 A', 메뉴 3안 AR-13). 서버가 내려준 메뉴(=권한)만 보여 준다.
+ * - 폰(< 840dp): 하단 막대 = 서버가 pin으로 정한 메뉴(최대 4개) + 맨 끝 늘 '전체'. 막대에 없는 메뉴(VPN·관리·나)는
+ *   '전체' 화면에서 열고, '전체' 칸이 선택된 채 쌓인다. 위 막대의 뒤로 가기나 '전체'를 다시 누르면 '전체'로 돌아온다.
  * - 넓은 화면: 고정 사이드바(nav 색)에 메뉴 목록, '관리' 묶음, 맨 아래 내 이름 + '나'.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Shell(core: MoonletCore, me: Me) {
-    var selectedKey by rememberSaveable { mutableStateOf(Menu.HOME) }
-    // 권한이 바뀌어 현재 메뉴가 사라지면 첫 메뉴로 돌아간다.
+    var selectedKey by rememberSaveable { mutableStateOf(startKey(me) ?: Menu.HOME) }
+    // 권한이 바뀌어 현재 메뉴가 사라지면 처음 화면으로 돌아간다.
     val selected = me.menus.firstOrNull { it.key == selectedKey }
     LaunchedEffect(selected, selectedKey) {
-        if (selected == null && selectedKey != ME) me.menus.firstOrNull()?.let { selectedKey = it.key }
+        if (selected == null && selectedKey != ME) startKey(me)?.let { selectedKey = it }
     }
     // 알림 등에서 화면을 열어 달라고 하면 그 메뉴로 옮긴다(화면은 그 메뉴의 ServerScreen이 쌓는다).
     LaunchedEffect(core) { core.openRequests.collect { link -> link?.let { selectedKey = it.menu } } }
@@ -131,23 +174,17 @@ private fun PhoneShell(
     onSignOut: () -> Unit,
 ) {
     val c = MoonletTheme.colors
-    val keys = me.menus.map { it.key }.toSet()
-    val tabs = listOfNotNull(
-        Tab(Menu.HOME, "홈", MoonletIcons.Home).takeIf { Menu.HOME in keys },
-        Tab(Menu.MESSAGES, "대화", MoonletIcons.Chat).takeIf { Menu.MESSAGES in keys },
-        Tab(Menu.CHECKLIST, "할 일", MoonletIcons.Todo).takeIf { Menu.CHECKLIST in keys },
-        Tab(ME, "나", MoonletIcons.Person),
-    )
-    // 탭에 없는 메뉴는 홈 탭 안에 쌓인 화면으로 본다.
-    val inTab = tabs.any { it.key == selectedKey }
-    val activeTab = if (inTab) selectedKey else Menu.HOME
+    val tabs = phoneTabs(me)
+    val allKey = tabs.last().key
+    val activeTab = activeTab(tabs, selectedKey)
+    val inTab = activeTab == selectedKey
     val topBar = remember { TopBarState() }
-    val backToHome: (() -> Unit)? = if (!inTab) ({ onSelect(Menu.HOME) }) else null
-    // 화면 스택의 뒤로 가기가 먼저고, 스택 맨 아래에서 한 번 더 누르면 홈으로.
+    val backToAll: (() -> Unit)? = if (!inTab) ({ onSelect(allKey) }) else null
+    // 화면 스택의 뒤로 가기가 먼저고, 스택 맨 아래에서 한 번 더 누르면 '전체'로.
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = backToHome != null && topBar.onBack == null,
-        onBackCompleted = { onSelect(Menu.HOME) },
+        isBackEnabled = backToAll != null && topBar.onBack == null,
+        onBackCompleted = { onSelect(allKey) },
     )
 
     Scaffold(
@@ -159,7 +196,7 @@ private fun PhoneShell(
                     else Text("Moonlet", color = c.accent, fontWeight = FontWeight.Bold)
                 },
                 navigationIcon = {
-                    (topBar.onBack ?: backToHome)?.let { back ->
+                    (topBar.onBack ?: backToAll)?.let { back ->
                         IconButton(onClick = back) { Icon(MoonletIcons.Back, contentDescription = "뒤로") }
                     }
                 },
@@ -172,25 +209,7 @@ private fun PhoneShell(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = c.bg, titleContentColor = c.text),
             )
         },
-        bottomBar = {
-            NavigationBar(containerColor = c.surface, contentColor = c.text) {
-                tabs.forEach { tab ->
-                    NavigationBarItem(
-                        selected = tab.key == activeTab,
-                        onClick = { onSelect(tab.key) },
-                        icon = { Icon(tab.icon, contentDescription = null) },
-                        label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
-                        colors = NavigationBarItemDefaults.colors(
-                            indicatorColor = c.accentSoft,
-                            selectedIconColor = c.onAccentSoft,
-                            selectedTextColor = c.text,
-                            unselectedIconColor = c.textMuted,
-                            unselectedTextColor = c.textMuted,
-                        ),
-                    )
-                }
-            }
-        },
+        bottomBar = { PhoneBar(tabs, activeTab, onSelect) },
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = c.bg,
     ) { padding ->
