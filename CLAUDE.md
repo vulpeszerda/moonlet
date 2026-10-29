@@ -128,7 +128,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 ## 인앱 업데이트 (Android)
 
 - `scripts/release-android.sh <versionName> "노트"` → versionCode+1, 전용 키 서명 릴리스 빌드, `release_cli`로 서버 게시
-  (`server/data/releases/android/<code>.apk` + `latest.json`), Captain 토큰으로 `/api/app/android/announce` 호출(전 기기 알림).
+  (`~/srv/moonlet/data/releases/android/<code>.apk` + `latest.json`), Captain 토큰으로 `/api/app/android/announce` 호출(전 기기 알림).
   게시 성공 시 `client/apps/android/version.properties`가 올라가니 **커밋할 것**.
 - 앱: `UpdateManager`(core) → `PackageInstallerUpdater`(android): 다운로드(로그인 토큰) → SHA-256 검증 → PackageInstaller 세션.
   `REQUEST_INSTALL_PACKAGES` + `UPDATE_PACKAGES_WITHOUT_USER_ACTION` 선언 필수(후자 빠지면 매번 확인 창).
@@ -141,7 +141,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - `scripts/release-desktop.sh <versionName> "노트" [--only mac|windows]` → `client/apps/desktop/version.properties`의 versionCode+1로
   **Windows MSI는 GitHub Actions**(`.github/workflows/windows-desktop.yml`, windows-latest·Temurin 21 — MSI는 Windows에서만 빌드
   가능)에서, **macOS DMG는 이 맥**에서 빌드 → 스크립트가 Actions 실행을 기다려 MSI를 받아 → `release_cli windows|desktop`으로 서버
-  게시(`server/data/releases/{windows,desktop}/<code>.msi|.dmg`) → 데스크톱 기기에 알림 한 번. Actions는 origin/main을 빌드하므로
+  게시(`~/srv/moonlet/data/releases/{windows,desktop}/<code>.msi|.dmg`) → 데스크톱 기기에 알림 한 번. Actions는 origin/main을 빌드하므로
   **메인 체크아웃이 origin/main과 같아야** 실행된다. versionName은 MSI/DMG 규칙상 1.x 이상. 게시 후 `version.properties`는 PR로.
 - 릴리스 플랫폼 키: `windows`(MSI), `desktop`(macOS DMG — 먼저 생겨서 이 이름). 기기 플랫폼은 둘 다 `desktop`이라 알림은
   `DEVICE_PLATFORMS`로 desktop 기기에 가고, 각 앱은 자기 OS 키로 최신본을 확인한다.
@@ -164,7 +164,9 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 # 서버
 cd server && uv run pytest                      # 67개 통과 상태 유지
 uv run python -m moonlet_server.vpn_cli add tokyo-1 --name 도쿄 --country JP   # VPN 노드 등록(토큰 1회 표시) · list/disable/remove/rotate-token
-launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 코드 반영(운영은 launchd 상시 실행)
+git -C ~/srv/moonlet/app pull --ff-only          # 운영 반영 1) 배포 클론을 origin/main으로(아래 "운영 환경")
+launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 2) 재시작(운영은 launchd 상시 실행)
+curl http://127.0.0.1:8790/health                # 3) {"status":"ok"} 확인
 tail -f ~/Library/Logs/moonlet-server.log
 
 # 클라이언트 (client/)  — 셸 JAVA_HOME이 깨져 있을 수 있으니 명시
@@ -189,7 +191,14 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 
 - API: `https://moonlet.stella-forge.com` → Cloudflare Tunnel(로컬 config `~/.cloudflared/config.yaml`, 터널
   `13035421-…`) → `127.0.0.1:8790`. 이 터널은 st/daehan/ssh/games와 공유하므로 재시작 시 함께 잠깐 끊긴다.
-- 서버 프로세스: launchd `com.stellaforge.moonlet.server`(KeepAlive). 설정: `server/.env`(git 제외, 예시는 `.env.example`).
+- 서버 프로세스: launchd `com.stellaforge.moonlet.server`(KeepAlive, 사본 `ops/com.stellaforge.moonlet.server.plist`).
+  **배포 클론** `~/srv/moonlet/app/server`에서 돈다. 이 클론은 `origin/main`만 따라가며 `pull --ff-only` 말고는 손대지 않는다
+  (브랜치 전환·커밋·직접 수정 금지). 개발 체크아웃은 운영과 분리돼 있다.
+- 운영 반영: 머지 → `git -C ~/srv/moonlet/app pull --ff-only` → `launchctl kickstart -k …` → `curl http://127.0.0.1:8790/health`.
+- 설정: `~/srv/moonlet/server.env`(git 밖, 예시는 `server/.env.example`). 개발 체크아웃과 배포 클론의 `server/.env`는 둘 다
+  이 파일로의 symlink다.
+- 운영 데이터: `~/srv/moonlet/data/`(DB·releases). `server.env`의 `MOONLET_DATABASE_URL`·`MOONLET_RELEASES_DIR`로 지정한다 —
+  설정이 없을 때의 기본값 `server/data/`는 운영에서 쓰지 않는다.
 - Google Cloud/Firebase 프로젝트 `moonlet-909ac`. OAuth 클라이언트: Web(웹·Android 서버 검증 aud 겸용), Android(debug SHA-1
   `D1:EC:…`, release SHA-1 `74:B8:…` 각각), iOS, Desktop. 서버 허용 aud = Web·iOS·Desktop 클라이언트 ID.
 - Android 서명: `.secrets/moonlet-release.jks`(SHA-256 `1B:34:0A:…:DD:7E`). Android Developer Console 계정 **Moonlet**

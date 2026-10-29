@@ -6,10 +6,10 @@
     <string>com.stellaforge.moonlet.server</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/stella/workspace/personal/moonlet/server/run.sh</string>
+        <string>/Users/stella/srv/moonlet/app/server/run.sh</string>
     </array>
     <key>WorkingDirectory</key>
-    <string>/Users/stella/workspace/personal/moonlet/server</string>
+    <string>/Users/stella/srv/moonlet/app/server</string>
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>
