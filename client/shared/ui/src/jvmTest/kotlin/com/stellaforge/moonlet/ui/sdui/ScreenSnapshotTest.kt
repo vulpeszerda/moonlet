@@ -67,11 +67,20 @@ class ScreenSnapshotTest {
             File(out, "$name.x130.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, textScale = TextScale.XLARGE.factor)))
             File(out, "$name.full.png").writeBytes(png(cropToContent(draw(screen, FULL_HEIGHT))))
         }
+        // 서버 응답 전 뼈대(AR-15): 저장된 모양 하나를 밝은·어두운 테마로.
+        File(out, "_skeleton.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, skeleton = SKELETON_SAMPLE)))
+        File(out, "_skeleton.dark.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, ThemeMode.DARK, skeleton = SKELETON_SAMPLE)))
     }
 
-    private fun draw(screen: UiScreen, heightDp: Int, mode: ThemeMode = ThemeMode.LIGHT, textScale: Float = 1f): Image {
+    private fun draw(
+        screen: UiScreen?,
+        heightDp: Int,
+        mode: ThemeMode = ThemeMode.LIGHT,
+        textScale: Float = 1f,
+        skeleton: List<String> = emptyList(),
+    ): Image {
         val scene = ImageComposeScene(WIDTH * DENSITY, heightDp * DENSITY, Density(DENSITY.toFloat())) {
-            MoonletTheme(mode, textScale) { Phone(screen) }
+            MoonletTheme(mode, textScale) { Phone(screen, skeleton) }
         }
         try {
             // 상단 바 제목은 첫 프레임의 효과(DisposableEffect)로 채워지니 한 번 더 그린다.
@@ -84,11 +93,12 @@ class ScreenSnapshotTest {
 
     /** 앱 Shell의 폰 배치: 상단 바(뒤로 가기·제목) 아래에 실제 화면과 같은 ServerScreenContent. */
     @Composable
-    private fun Phone(screen: UiScreen) {
-        val entry = remember { UiEntry(screen.route, screen.params).also { it.show(screen, keepEdits = false) } }
+    private fun Phone(screen: UiScreen?, skeleton: List<String>) {
+        val route = screen?.route ?: "skeleton/sample"
+        val entry = remember { UiEntry(route, screen?.params.orEmpty(), skeleton).also { e -> screen?.let { e.show(it, keepEdits = false) } } }
         val topBar = remember { TopBarState() }
         val scope = remember { RenderScope(baseUrl = "", form = entry.form, onCommands = {}, onEdit = { _, _ -> }) }
-        val sub = "/" in screen.route
+        val sub = "/" in route
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column {
                 Surface(Modifier.fillMaxWidth().height(TOP_BAR.dp), color = MaterialTheme.colorScheme.surface) {
@@ -108,7 +118,8 @@ class ScreenSnapshotTest {
                 CompositionLocalProvider(LocalTopBar provides topBar) {
                     ServerScreenContent(
                         screen = screen,
-                        title = screen.title,
+                        title = screen?.title.orEmpty(),
+                        skeleton = entry.skeleton,
                         scope = scope,
                         listState = remember { LazyListState() },
                         loading = false,
@@ -154,5 +165,6 @@ class ScreenSnapshotTest {
         const val DENSITY = 2
         const val MARGIN = 24
         const val FRAME_NANOS = 16_000_000L
+        val SKELETON_SAMPLE = listOf("s", "l", "l", "l", "c2", "s", "L", "L", "b")
     }
 }

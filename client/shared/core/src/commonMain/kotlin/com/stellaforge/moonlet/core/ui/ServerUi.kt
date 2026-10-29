@@ -50,14 +50,18 @@ internal data class UiActionRequest(
     val form: Map<String, JsonElement>,
 )
 
-class ServerUiRepository(private val api: MoonletApi) {
+class ServerUiRepository(private val api: MoonletApi, private val skeletons: SkeletonCache = SkeletonCache()) {
     private val _invalidations = MutableSharedFlow<Set<String>>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** 서버가 갱신을 알린 주제들. [ALL_TOPICS]면 열린 화면을 모두 다시 불러온다(재연결로 알림을 놓쳤을 수 있을 때). */
     val invalidations: SharedFlow<Set<String>> = _invalidations.asSharedFlow()
 
+    /** 받은 화면마다 모양을 저장해 두고, 다음에 그 화면을 열 때 [skeleton]으로 먼저 그린다. */
     suspend fun screen(route: String, params: Map<String, String>): UiScreen =
-        api.uiScreen(UiScreenRequest(route, params))
+        api.uiScreen(UiScreenRequest(route, params)).also { skeletons.put(it, route) }
+
+    /** [route]에 저장된 뼈대. 처음 여는 화면이면 기본 뼈대. */
+    fun skeleton(route: String): List<String> = skeletons.get(route) ?: DEFAULT_SKELETON
 
     suspend fun action(route: String, params: Map<String, String>, action: String, args: JsonObject, form: Map<String, JsonElement>): UiActionResult =
         api.uiAction(UiActionRequest(route, params, action, args, form))

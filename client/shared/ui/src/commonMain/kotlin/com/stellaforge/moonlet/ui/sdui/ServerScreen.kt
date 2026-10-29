@@ -44,9 +44,13 @@ import com.stellaforge.moonlet.ui.components.FloatingAction
 import com.stellaforge.moonlet.ui.components.showUndo
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.Space
+import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -60,12 +64,15 @@ private val INPUT_TYPES = setOf("text_field", "switch", "checkbox", "chips", "im
 /** 실시간 갱신으로 다시 그려도 사용자가 넣은 값을 지키는 입력(쓰던 글·고른 사진). */
 private val KEPT_TYPES = setOf("text_field", "image_picker")
 
+/** 하위 화면을 누른 뒤 이만큼 안에 응답이 오면 뼈대 없이 바로 보여 준다. */
+private const val SKELETON_DELAY_MS = 120L
+
 /** SDUI가 주는 "/api/…" 같은 상대 주소를 서버 주소 기준으로 푼다. */
 internal fun resolveUrl(baseUrl: String, url: String): String =
     if (url.startsWith("/") && !url.startsWith("//")) baseUrl.trimEnd('/') + url else url
 
-/** 뒤로 가기 스택의 화면 하나. 입력 값(폼)은 화면마다 따로 둔다. */
-internal class UiEntry(val route: String, params: Map<String, String>) {
+/** 뒤로 가기 스택의 화면 하나. 입력 값(폼)은 화면마다 따로 둔다. [skeleton]은 화면을 받기 전에 그릴 뼈대. */
+internal class UiEntry(val route: String, params: Map<String, String>, val skeleton: List<String> = DEFAULT_SKELETON) {
     var params by mutableStateOf(params)
     var screen by mutableStateOf<UiScreen?>(null)
     val form = mutableStateMapOf<String, JsonElement>()
@@ -121,8 +128,11 @@ internal class PendingConfirm(val message: String, val commands: List<JsonObject
 
 /** 메뉴 하나의 서버 정의 화면 스택. 명령(call·navigate·back …)을 순서대로 실행한다. */
 internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootRoute: String) : ViewModel() {
-    val stack = mutableStateListOf(UiEntry(rootRoute, emptyMap()))
+    val stack = mutableStateListOf(UiEntry(rootRoute, emptyMap(), repo.skeleton(rootRoute)))
     val current: UiEntry get() = stack.last()
+
+    /** 여는 중인 하위 화면. 그동안 또 누른 navigate는 무시한다(두 번 눌러 두 화면이 쌓이지 않게). */
+    private var opening: UiEntry? = null
 
     var loading by mutableStateOf(false)
         private set
@@ -166,7 +176,9 @@ internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootR
 
     fun back() {
         if (stack.size <= 1) return
-        stack.removeAt(stack.lastIndex)
+        val left = stack.removeAt(stack.lastIndex)
+        // 뼈대만 보이던 화면에서 나왔으면 늦게 올 응답은 버리고 다른 화면을 바로 열 수 있게 한다.
+        if (left === opening) opening = null
         // 하위 화면에서 바꾼 내용이 보이도록 돌아온 화면은 새로 불러온다(보던 화면은 그대로 둔 채).
         viewModelScope.launch { fetch(current, keepEdits = true, quiet = true) }
     }
@@ -192,18 +204,7 @@ internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootR
                 "navigate" -> {
                     val route = command.str("route") ?: continue
                     val params = command.obj("params")?.mapNotNull { (k, v) -> v.text?.let { k to it } }?.toMap().orEmpty()
-                    val from = current
-                    val entry = UiEntry(route, params)
-                    // 응답이 올 때까지 지금 화면을 보여 주고, 받은 뒤에 쌓는다(빈 화면이 잠깐 보이지 않게).
-                    val failure = load(entry, keepEdits = false)
-                    if (failure != null) {
-                        _events.send(UiEvent.Toast(failure))
-                        return
-                    }
-                    // 기다리는 동안 다른 화면으로 옮겨 갔으면 엉뚱한 곳에 쌓지 않는다.
-                    if (current !== from) return
-                    stack.add(entry)
-                    error = null
+                    if (!navigate(route, params)) return
                 }
                 "back" -> back()
                 "reload" -> fetch(current, keepEdits = true)
@@ -215,6 +216,47 @@ internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootR
                 "open_menu" -> command.str("key")?.let { _events.send(UiEvent.OpenMenu(it)) }
                 // 모르는 명령은 건너뛴다(새 명령을 서버가 먼저 써도 구버전 앱이 멈추지 않게).
             }
+        }
+    }
+
+    /**
+     * 하위 화면을 연다. [SKELETON_DELAY_MS] 안에 응답이 오면 받은 화면을 바로 쌓고(빠른 응답에 뼈대가 번쩍이지 않게, #25),
+     * 늦으면 먼저 쌓아 뼈대를 그린 뒤 응답으로 채운다. 실패하면 쌓았던 화면을 빼고 알림. 이어서 다음 명령을 실행할지 돌려준다.
+     */
+    private suspend fun navigate(route: String, params: Map<String, String>): Boolean {
+        if (opening != null) return false
+        val from = current
+        val entry = UiEntry(route, params, repo.skeleton(route))
+        opening = entry
+        try {
+            return coroutineScope {
+                val loaded = async { load(entry, keepEdits = false) }
+                withTimeoutOrNull(SKELETON_DELAY_MS) { loaded.join() }
+                // 기다리는 동안 다른 화면으로 옮겨 갔으면 엉뚱한 곳에 쌓지 않는다.
+                if (current !== from) {
+                    loaded.cancel()
+                    return@coroutineScope false
+                }
+                if (!loaded.isCompleted) {
+                    stack.add(entry)
+                    error = null
+                }
+                val failure = loaded.await()
+                if (failure != null) {
+                    stack.remove(entry)
+                    _events.send(UiEvent.Toast(failure))
+                    return@coroutineScope false
+                }
+                if (entry !in stack) {
+                    // 빨리 왔으면 여기서 쌓는다. 뼈대 동안 뒤로 갔으면 이미 빠졌으니 버린다.
+                    if (current !== from || opening !== entry) return@coroutineScope false
+                    stack.add(entry)
+                    error = null
+                }
+                entry === current
+            }
+        } finally {
+            if (opening === entry) opening = null
         }
     }
 
@@ -309,7 +351,9 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     Box(Modifier.fillMaxSize()) {
         ServerScreenContent(
             screen = screen,
-            title = screen?.title ?: menu.title,
+            // 뼈대 동안 하위 화면 제목은 비워 둔다(제목은 내용이라 기기에 저장하지 않는다).
+            title = screen?.title ?: if (vm.stack.size > 1) "" else menu.title,
+            skeleton = entry.skeleton,
             scope = scope,
             listState = entry.listState,
             loading = vm.loading,
@@ -341,6 +385,7 @@ internal fun ServerScreenContent(
     error: String?,
     onRefresh: () -> Unit,
     onBack: (() -> Unit)?,
+    skeleton: List<String> = DEFAULT_SKELETON,
 ) {
     ScreenScaffold(
         title = title,
@@ -371,6 +416,8 @@ internal fun ServerScreenContent(
                     )
                 }
             }
+        } else if (error == null) {
+            SkeletonBody(skeleton)
         }
     }
 }
