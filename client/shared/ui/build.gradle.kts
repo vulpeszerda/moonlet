@@ -12,6 +12,8 @@ kotlin {
         namespace = "com.stellaforge.moonlet.ui"
         compileSdk = libs.versions.android.compileSdk.get().toInt()
         minSdk = libs.versions.android.minSdk.get().toInt()
+        // Compose 리소스(Pretendard 글꼴)를 APK assets에 싣는다. 끄면 Android에서 글꼴을 못 찾아 앱이 죽는다.
+        androidResources { enable = true }
     }
     // iOS 앱(apps/ios)이 링크하는 프레임워크. core의 타입(PlatformServices 등)도 Swift에 노출한다.
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
@@ -32,6 +34,8 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
             implementation(libs.compose.material3)
+            // Pretendard 글꼴(composeResources/font). 라이선스는 third_party/pretendard/OFL.txt
+            implementation(libs.compose.components.resources)
             implementation(libs.navigationevent.compose)
             implementation(libs.lifecycle.viewmodel.compose)
             // 서버 정의 화면의 image 노드(네트워크 이미지). HTTP 엔진은 core가 플랫폼별로 넣어 둔 Ktor 엔진을 쓴다.
@@ -50,4 +54,8 @@ kotlin {
             implementation(compose.desktop.currentOs)
         }
     }
+}
+
+compose.resources {
+    packageOfResClass = "com.stellaforge.moonlet.ui.resources"
 }

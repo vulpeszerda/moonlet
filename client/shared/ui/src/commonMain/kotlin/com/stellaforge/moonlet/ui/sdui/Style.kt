@@ -29,7 +29,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.ui.theme.IconSize
+import com.stellaforge.moonlet.ui.theme.LocalMoonletColors
+import com.stellaforge.moonlet.ui.theme.Radius
+import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -68,11 +74,12 @@ internal val JsonElement.flag: Boolean get() = (this as? JsonPrimitive)?.boolean
 
 // ---- 색 · 글자 ----
 
+/** 색: Moonlet 토큰 이름(docs/design-system.md)을 먼저 찾고, 없으면 Material 이름. "#hex"도 읽지만 Moonlet 화면은 쓰지 않는다. */
 @Composable
 internal fun uiColor(value: String?): Color? {
     value ?: return null
     if (value.startsWith("#")) return parseHex(value)
-    return MaterialTheme.colorScheme.token(value)
+    return LocalMoonletColors.current.token(value) ?: MaterialTheme.colorScheme.token(value)
 }
 
 private fun parseHex(value: String): Color? {
@@ -207,14 +214,34 @@ internal fun verticalArrangement(name: String?, spacing: Float?): Arrangement.Ve
     else -> Arrangement.spacedBy((spacing ?: 0f).dp)
 }
 
-/** padding: 숫자 하나, [세로, 가로], [위, 오른쪽, 아래, 왼쪽](CSS 순서). */
+// ---- 크기 토큰: 이름("sm") 또는 숫자(dp, 옛 서버 화면) ----
+
+private fun JsonElement?.dpOf(named: (String) -> Dp?): Dp? {
+    val p = this as? JsonPrimitive ?: return null
+    return if (p.isString) named(p.content) else p.floatOrNull?.dp
+}
+
+/** 간격(spacing·spacer size): Space 이름 또는 dp. */
+internal fun JsonObject.space(key: String): Float? = this[key].dpOf(Space::named)?.value
+
+/** 아이콘 크기: IconSize 이름 또는 dp. */
+internal fun JsonObject.iconSize(key: String = "size"): Dp? = this[key].dpOf(IconSize::named)
+
+/** 모서리: Radius 이름("full"은 동그라미) 또는 dp. 없으면 null. */
+internal fun JsonObject.radiusShape(): Shape? {
+    val p = this["radius"] as? JsonPrimitive ?: return null
+    if (p.isString && p.content == "full") return RoundedCornerShape(percent = 50)
+    return p.dpOf(Radius::named)?.let { RoundedCornerShape(it) }
+}
+
+/** padding: 간격 이름·숫자 하나, [세로, 가로], [위, 오른쪽, 아래, 왼쪽](CSS 순서). */
 internal fun JsonObject.paddingValues(key: String = "padding"): PaddingValues? {
     val value = this[key] ?: return null
-    (value as? JsonPrimitive)?.floatOrNull?.let { return PaddingValues(it.dp) }
-    val numbers = (value as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.floatOrNull } ?: return null
-    return when (numbers.size) {
-        2 -> PaddingValues(horizontal = numbers[1].dp, vertical = numbers[0].dp)
-        4 -> PaddingValues(start = numbers[3].dp, top = numbers[0].dp, end = numbers[1].dp, bottom = numbers[2].dp)
+    if (value is JsonPrimitive) return value.dpOf(Space::named)?.let { PaddingValues(it) }
+    val sizes = (value as? JsonArray)?.map { it.dpOf(Space::named) ?: return null } ?: return null
+    return when (sizes.size) {
+        2 -> PaddingValues(horizontal = sizes[1], vertical = sizes[0])
+        4 -> PaddingValues(start = sizes[3], top = sizes[0], end = sizes[1], bottom = sizes[2])
         else -> null
     }
 }
@@ -243,9 +270,9 @@ internal fun Modifier.common(
     }
     node.float("aspect")?.takeIf { it > 0f }?.let { m = m.aspectRatio(it) }
 
-    val radius = node.float("radius")
-    val shape = radius?.let { RoundedCornerShape(it.dp) } ?: RectangleShape
-    if (radius != null) m = m.clip(shape)
+    val rounded = node.radiusShape()
+    val shape = rounded ?: RectangleShape
+    if (rounded != null) m = m.clip(shape)
     uiColor(node.str("bg"))?.let { m = m.background(it, shape) }
     uiColor(node.str("border"))?.let { m = m.border(1.dp, it, shape) }
 

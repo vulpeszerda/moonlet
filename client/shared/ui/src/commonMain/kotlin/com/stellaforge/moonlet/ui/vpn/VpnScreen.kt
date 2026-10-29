@@ -47,7 +47,10 @@ import com.stellaforge.moonlet.core.vpn.VpnNode
 import com.stellaforge.moonlet.core.vpn.VpnStartResult
 import com.stellaforge.moonlet.core.vpn.VpnStatus
 import com.stellaforge.moonlet.core.vpn.VpnTraffic
-import com.stellaforge.moonlet.ui.common.Badge
+import com.stellaforge.moonlet.ui.components.StatusIndicator
+import com.stellaforge.moonlet.ui.components.StatusStyle
+import com.stellaforge.moonlet.ui.components.TextPill
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
 import kotlinx.coroutines.delay
@@ -115,7 +118,7 @@ internal fun VpnScreen(core: MoonletCore) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     OrbitButton(status, onClick = vm::toggle)
                     StatusText(status, selected, traffic)
-                    vm.notice?.let { Text(it, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall) }
+                    vm.notice?.let { Text(it, color = MoonletTheme.colors.warning, style = MaterialTheme.typography.bodySmall) }
                 }
             }
             if (status is VpnStatus.Connected && traffic != null) item { TrafficCard(traffic) }
@@ -168,9 +171,9 @@ private fun OrbitButton(status: VpnStatus, onClick: () -> Unit) {
         animationSpec = infiniteRepeatable(tween(if (connecting) 1_200 else 9_000), RepeatMode.Restart),
     )
     val planet = when {
-        connected -> MaterialTheme.colorScheme.secondary
-        connecting -> MaterialTheme.colorScheme.tertiary
-        else -> MaterialTheme.colorScheme.surfaceVariant
+        connected -> MoonletTheme.colors.success
+        connecting -> MoonletTheme.colors.statusHumanFill
+        else -> MoonletTheme.colors.track
     }
     val orbit = MaterialTheme.colorScheme.outlineVariant
     val moon = MaterialTheme.colorScheme.primary
@@ -197,7 +200,11 @@ private fun OrbitButton(status: VpnStatus, onClick: () -> Unit) {
                     },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (connected) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurface,
+                    color = when {
+                        connected -> MoonletTheme.colors.onAccent
+                        connecting -> MoonletTheme.colors.onStatusHuman
+                        else -> MoonletTheme.colors.text
+                    },
                 )
             }
         }
@@ -253,11 +260,10 @@ private fun LocationRow(node: VpnNode, selected: Boolean, active: Boolean, onCli
         colors = CardDefaults.cardColors(containerColor = container),
     ) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Badge(node.country)
+            TextPill(node.country, MoonletTheme.colors.statusIdleBg)
             Text(node.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(start = 12.dp))
-            if (active) Text("사용 중", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-            val dot = if (node.online) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
-            Box(Modifier.padding(start = 10.dp).size(8.dp).background(dot, CircleShape))
+            if (active) Text("사용 중", style = MaterialTheme.typography.labelSmall, color = MoonletTheme.colors.success)
+            StatusIndicator("", if (node.online) "live" else "blocked", StatusStyle.DOT, Modifier.padding(start = 10.dp))
             if (!node.online) Text("꺼짐", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 6.dp))
         }
     }

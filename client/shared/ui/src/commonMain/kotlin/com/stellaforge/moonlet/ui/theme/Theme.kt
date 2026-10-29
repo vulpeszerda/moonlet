@@ -1,37 +1,223 @@
 package com.stellaforge.moonlet.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import com.stellaforge.moonlet.core.settings.ThemeMode
 
-private val SpaceColors = darkColorScheme(
-    primary = Color(0xFFC9D1FF),          // 달빛
-    onPrimary = Color(0xFF1A2050),
-    primaryContainer = Color(0xFF2E3670),
-    onPrimaryContainer = Color(0xFFE2E6FF),
-    secondary = Color(0xFF9AE6F0),        // 성운
-    onSecondary = Color(0xFF00363D),
-    secondaryContainer = Color(0xFF1F4A55),
-    onSecondaryContainer = Color(0xFFC8F4FA),
-    tertiary = Color(0xFFFFD98E),         // 별빛
-    onTertiary = Color(0xFF3F2E00),
-    background = Color(0xFF0A0E1F),
-    onBackground = Color(0xFFE3E5F5),
-    surface = Color(0xFF0F1428),
-    onSurface = Color(0xFFE3E5F5),
-    surfaceVariant = Color(0xFF1C2347),
-    onSurfaceVariant = Color(0xFFB9BDD8),
-    surfaceContainerLowest = Color(0xFF080B18),
-    surfaceContainerLow = Color(0xFF111730),
-    surfaceContainer = Color(0xFF151B38),
-    surfaceContainerHigh = Color(0xFF1B2242),
-    surfaceContainerHighest = Color(0xFF222A4E),
-    outline = Color(0xFF6E7398),
-    outlineVariant = Color(0xFF353B5E),
+/**
+ * Moonlet 색 토큰(docs/design-system.md). 라이트·다크 묶음의 이름이 같고, 화면·컴포넌트는 이 이름만 쓴다.
+ * 서버 화면(SDUI)은 같은 이름을 snake_case로 보낸다([token]).
+ */
+@Immutable
+data class MoonletColors(
+    val isDark: Boolean,
+    val accent: Color, val accentFill: Color, val onAccent: Color, val accentSoft: Color, val onAccentSoft: Color,
+    val bg: Color, val bgGrouped: Color, val surface: Color, val surfaceRaised: Color,
+    val nav: Color, val onNav: Color, val track: Color,
+    val text: Color, val textMuted: Color, val textFaint: Color, val line: Color, val lineStrong: Color,
+    val success: Color, val warning: Color, val warningBg: Color, val danger: Color, val info: Color,
+    val statusLive: Color, val statusLiveText: Color, val statusLiveBg: Color,
+    val statusHuman: Color, val statusHumanText: Color, val statusHumanBg: Color, val statusHumanFill: Color, val onStatusHuman: Color,
+    val statusBlocked: Color, val statusBlockedText: Color, val statusBlockedBg: Color,
+    val statusIdle: Color, val statusIdleText: Color, val statusIdleBg: Color,
+    val statusDone: Color, val statusDoneText: Color, val statusDoneBg: Color,
+    val avatars: List<Color>,
+) {
+    /** 서버 화면의 색 이름 → 색. 모르는 이름이면 null(호출하는 쪽이 Material 이름을 찾는다). */
+    fun token(name: String): Color? = when (name) {
+        "accent" -> accent
+        "accent_fill" -> accentFill
+        "on_accent" -> onAccent
+        "accent_soft" -> accentSoft
+        "on_accent_soft" -> onAccentSoft
+        "bg" -> bg
+        "bg_grouped" -> bgGrouped
+        "surface" -> surface
+        "surface_raised" -> surfaceRaised
+        "nav" -> nav
+        "on_nav" -> onNav
+        "track" -> track
+        "text" -> text
+        "text_muted" -> textMuted
+        "text_faint" -> textFaint
+        "line" -> line
+        "line_strong" -> lineStrong
+        "success" -> success
+        "warning" -> warning
+        "warning_bg" -> warningBg
+        "danger" -> danger
+        "info" -> info
+        "status_human_fill" -> statusHumanFill
+        "on_status_human" -> onStatusHuman
+        else -> when {
+            name.startsWith("status_") -> status(name.removePrefix("status_").substringBefore('_'))?.let { s ->
+                when (name.substringAfter("status_").substringAfter('_', "")) {
+                    "" -> s.dot
+                    "text" -> s.text
+                    "bg" -> s.bg
+                    else -> null
+                }
+            }
+            name.startsWith("avatar_") -> name.removePrefix("avatar_").toIntOrNull()?.let { avatars.getOrNull(it - 1) }
+            else -> null
+        }
+    }
+
+    /** 상태 tone(live·human·blocked·idle·done) → 점·글자·바탕 색. */
+    fun status(tone: String): StatusColors? = when (tone) {
+        "live" -> StatusColors(statusLive, statusLiveText, statusLiveBg)
+        "human" -> StatusColors(statusHuman, statusHumanText, statusHumanBg)
+        "blocked" -> StatusColors(statusBlocked, statusBlockedText, statusBlockedBg)
+        "idle" -> StatusColors(statusIdle, statusIdleText, statusIdleBg)
+        "done" -> StatusColors(statusDone, statusDoneText, statusDoneBg)
+        else -> null
+    }
+
+    /** 사용자 id → 아바타 바탕(가족마다 늘 같은 색). */
+    fun avatar(seed: Int): Color = avatars[((seed % avatars.size) + avatars.size) % avatars.size]
+
+    companion object {
+        /** 서버 화면이 쓸 수 있는 색 이름 전부(ContrastTest가 모두 찾아지는지 본다). */
+        val TOKEN_NAMES: List<String> = listOf(
+            "accent", "accent_fill", "on_accent", "accent_soft", "on_accent_soft",
+            "bg", "bg_grouped", "surface", "surface_raised", "nav", "on_nav", "track",
+            "text", "text_muted", "text_faint", "line", "line_strong",
+            "success", "warning", "warning_bg", "danger", "info",
+            "status_human_fill", "on_status_human",
+        ) + listOf("live", "human", "blocked", "idle", "done").flatMap { listOf("status_$it", "status_${it}_text", "status_${it}_bg") } +
+            (1..4).map { "avatar_$it" }
+    }
+}
+
+data class StatusColors(val dot: Color, val text: Color, val bg: Color)
+
+private val FamilyColors = listOf(Color(0xFFB5482F), Color(0xFF2F6DA8), Color(0xFF7550B8), Color(0xFF1F7A70))
+
+val LightMoonletColors = MoonletColors(
+    isDark = false,
+    accent = Color(0xFF5B5BD6), accentFill = Color(0xFF5B5BD6), onAccent = Color(0xFFFFFFFF),
+    accentSoft = Color(0xFFEEEEFC), onAccentSoft = Color(0xFF5B5BD6),
+    bg = Color(0xFFFFFFFF), bgGrouped = Color(0xFFF6F6FA), surface = Color(0xFFFFFFFF), surfaceRaised = Color(0xFFFFFFFF),
+    nav = Color(0xFF1F2042), onNav = Color(0xFFC9CBEA), track = Color(0xFFECECF2),
+    text = Color(0xFF1C1D2E), textMuted = Color(0xFF626479), textFaint = Color(0xFF9A9CB0),
+    line = Color(0xFFE6E6EF), lineStrong = Color(0xFFC9CAD8),
+    success = Color(0xFF1E7A50), warning = Color(0xFFA35400), warningBg = Color(0xFFFFF0E0), danger = Color(0xFFC0303D), info = Color(0xFF5B5BD6),
+    statusLive = Color(0xFF2F9E6B), statusLiveText = Color(0xFF1E7A50), statusLiveBg = Color(0xFFE3F5EC),
+    statusHuman = Color(0xFFB37F00), statusHumanText = Color(0xFF8A6200), statusHumanBg = Color(0xFFFFF4D6),
+    statusHumanFill = Color(0xFFF2C14E), onStatusHuman = Color(0xFF3F2E00),
+    statusBlocked = Color(0xFFD9434F), statusBlockedText = Color(0xFFC0303D), statusBlockedBg = Color(0xFFFDE8EA),
+    statusIdle = Color(0xFF9A9CB0), statusIdleText = Color(0xFF626479), statusIdleBg = Color(0xFFEFEFF4),
+    statusDone = Color(0xFF1F8A8A), statusDoneText = Color(0xFF17706F), statusDoneBg = Color(0xFFE0F3F3),
+    avatars = FamilyColors,
 )
 
-@Composable
-fun MoonletTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = SpaceColors, content = content)
+val DarkMoonletColors = MoonletColors(
+    isDark = true,
+    accent = Color(0xFF7C83FF), accentFill = Color(0xFF5865E8), onAccent = Color(0xFFFFFFFF),
+    accentSoft = Color(0xFF2E3266), onAccentSoft = Color(0xFFD7DAFF),
+    bg = Color(0xFF1A1D36), bgGrouped = Color(0xFF1A1D36), surface = Color(0xFF232745), surfaceRaised = Color(0xFF2E3359),
+    nav = Color(0xFF14162B), onNav = Color(0xFFA3A7C7), track = Color(0xFF14162B),
+    text = Color(0xFFE6E8F6), textMuted = Color(0xFFA3A7C7), textFaint = Color(0xFF7378A0),
+    line = Color(0xFF2A2E4C), lineStrong = Color(0xFF3B4068),
+    success = Color(0xFF4CC38A), warning = Color(0xFFF0A35E), warningBg = Color(0xFF5C3410), danger = Color(0xFFF16A72), info = Color(0xFF7C83FF),
+    statusLive = Color(0xFF4CC38A), statusLiveText = Color(0xFF4CC38A), statusLiveBg = Color(0xFF1D4A36),
+    statusHuman = Color(0xFFF2C14E), statusHumanText = Color(0xFFF2C14E), statusHumanBg = Color(0xFF4A3B12),
+    statusHumanFill = Color(0xFFF2C14E), onStatusHuman = Color(0xFF3F2E00),
+    statusBlocked = Color(0xFFF16A72), statusBlockedText = Color(0xFFF16A72), statusBlockedBg = Color(0xFF4D1F27),
+    statusIdle = Color(0xFF7E83A3), statusIdleText = Color(0xFFA3A7C7), statusIdleBg = Color(0xFF2E3359),
+    statusDone = Color(0xFF9AE6F0), statusDoneText = Color(0xFF9AE6F0), statusDoneBg = Color(0xFF1F4A55),
+    avatars = FamilyColors,
+)
+
+/** Material 이름도 같은 값에서 만든다 — 지금 서버 화면이 쓰는 이름(primary, surface_container_high …)이 그대로 산다. */
+internal fun MoonletColors.materialScheme(): ColorScheme {
+    val base = if (isDark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = accent,
+        onPrimary = if (isDark) nav else onAccent,
+        primaryContainer = accentSoft,
+        onPrimaryContainer = onAccentSoft,
+        inversePrimary = if (isDark) Color(0xFFD7DAFF) else Color(0xFFC9CBEA),
+        secondary = success,
+        onSecondary = if (isDark) nav else onAccent,
+        secondaryContainer = statusDoneBg,
+        onSecondaryContainer = statusDoneText,
+        tertiary = statusHumanFill,
+        onTertiary = onStatusHuman,
+        tertiaryContainer = statusHumanBg,
+        onTertiaryContainer = statusHumanText,
+        error = danger,
+        onError = if (isDark) nav else onAccent,
+        errorContainer = statusBlockedBg,
+        onErrorContainer = statusBlockedText,
+        background = bg,
+        onBackground = text,
+        surface = surface,
+        onSurface = text,
+        surfaceVariant = track,
+        onSurfaceVariant = textMuted,
+        surfaceTint = Color.Transparent,
+        inverseSurface = if (isDark) surfaceRaised else nav,
+        inverseOnSurface = if (isDark) text else onAccent,
+        outline = lineStrong,
+        outlineVariant = line,
+        surfaceContainerLowest = if (isDark) nav else surface,
+        surfaceContainerLow = bgGrouped,
+        surfaceContainer = if (isDark) surface else Color(0xFFF1F1F6),
+        surfaceContainerHigh = if (isDark) surfaceRaised else track,
+        surfaceContainerHighest = if (isDark) lineStrong else line,
+    )
 }
+
+val LocalMoonletColors = staticCompositionLocalOf { DarkMoonletColors }
+
+/** 화면·컴포넌트에서 `MoonletTheme.colors.accent`처럼 쓴다. */
+object MoonletTheme {
+    val colors: MoonletColors
+        @Composable get() = LocalMoonletColors.current
+}
+
+private val MoonletShapes = Shapes(
+    small = RoundedCornerShape(Radius.SM),
+    medium = RoundedCornerShape(Radius.MD),
+    large = RoundedCornerShape(Radius.LG),
+)
+
+/**
+ * 앱 테마. [mode]가 SYSTEM이면 기기 설정을 따르고, [textScale]은 기기 글자 배율에 곱한다(기본 1.0 = 지금 크기).
+ */
+@Composable
+fun MoonletTheme(mode: ThemeMode = ThemeMode.SYSTEM, textScale: Float = 1f, content: @Composable () -> Unit) {
+    val dark = when (mode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val colors = if (dark) DarkMoonletColors else LightMoonletColors
+    val density = LocalDensity.current
+    CompositionLocalProvider(
+        LocalMoonletColors provides colors,
+        LocalDensity provides Density(density.density, density.fontScale * textScale),
+    ) {
+        MaterialTheme(colorScheme = colors.materialScheme(), typography = moonletTypography(), shapes = MoonletShapes, content = content)
+    }
+}
+
+/** 채운 버튼 색. 다크에서 primary(글자용 accent)가 아니라 accent_fill + 흰 글자로 칠한다(둘 다 4.5:1 이상). */
+@Composable
+fun moonletButtonColors(): ButtonColors =
+    ButtonDefaults.buttonColors(containerColor = MoonletTheme.colors.accentFill, contentColor = MoonletTheme.colors.onAccent)

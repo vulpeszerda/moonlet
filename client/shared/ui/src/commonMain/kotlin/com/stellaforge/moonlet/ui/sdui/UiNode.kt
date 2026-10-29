@@ -56,7 +56,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.stellaforge.moonlet.ui.common.Badge
+import com.stellaforge.moonlet.ui.components.ButtonVariant
+import com.stellaforge.moonlet.ui.components.CardVariant
+import com.stellaforge.moonlet.ui.components.ListRow
+import com.stellaforge.moonlet.ui.components.MoonletButton
+import com.stellaforge.moonlet.ui.components.MoonletCard
+import com.stellaforge.moonlet.ui.components.TextPill
+import com.stellaforge.moonlet.ui.theme.IconSize
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -88,7 +96,7 @@ internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = M
             Icon(
                 it,
                 contentDescription = node.str("description"),
-                modifier = modifier.common(node, scope.onCommands).size((node.float("size") ?: 24f).dp),
+                modifier = modifier.common(node, scope.onCommands).size(node.iconSize() ?: IconSize.L),
                 tint = uiColor(node.str("color")) ?: LocalContentColor.current,
             )
         }
@@ -105,10 +113,10 @@ internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = M
         "image_picker" -> UiImagePicker(node, scope, modifier)
         "list_item" -> UiListItem(node, scope, modifier)
         "divider" -> HorizontalDivider(modifier.common(node, scope.onCommands), color = uiColor(node.str("color")) ?: MaterialTheme.colorScheme.outlineVariant)
-        "spacer" -> Spacer(modifier.size((node.float("size") ?: 8f).dp))
+        "spacer" -> Spacer(modifier.size((node.space("size") ?: 8f).dp))
         "progress" -> UiProgress(node, scope, modifier)
         "badge" -> Box(modifier.common(node, scope.onCommands)) {
-            Badge(node.str("text").orEmpty(), uiColor(node.str("color")) ?: MaterialTheme.colorScheme.secondaryContainer)
+            TextPill(node.str("text").orEmpty(), uiColor(node.str("color")) ?: MoonletTheme.colors.statusIdleBg)
         }
         else -> node.obj("fallback")?.let { UiNode(it, scope, modifier) }
     }
@@ -128,7 +136,7 @@ private fun RowScope.Child(child: JsonObject, scope: RenderScope) {
 private fun UiColumn(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     Column(
         modifier.common(node, scope.onCommands),
-        verticalArrangement = verticalArrangement(node.str("arrange"), node.float("spacing")),
+        verticalArrangement = verticalArrangement(node.str("arrange"), node.space("spacing")),
         horizontalAlignment = horizontalAlignment(node.str("align")),
     ) {
         node.objects("children").forEach { Child(it, scope) }
@@ -138,7 +146,7 @@ private fun UiColumn(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UiRow(node: JsonObject, scope: RenderScope, modifier: Modifier) {
-    val spacing = node.float("spacing")
+    val spacing = node.space("spacing")
     val arrangement = horizontalArrangement(node.str("arrange"), spacing)
     if (node.bool("wrap") == true) {
         FlowRow(
@@ -157,31 +165,16 @@ private fun UiRow(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 
 @Composable
 private fun UiCard(node: JsonObject, scope: RenderScope, modifier: Modifier) {
-    // 카드의 padding은 바깥 여백이 아니라 안쪽 여백(기본 16)이고, click은 카드 자체의 onClick으로 건다.
+    // 카드의 padding은 바깥 여백이 아니라 안쪽 여백(기본 lg)이고, click은 카드 자체의 onClick으로 건다.
     val m = modifier.common(node, scope.onCommands, fillWidthByDefault = true, includePadding = false, includeClick = false)
     val click = node.commands("click")
     val onClick: (() -> Unit)? = if (click.isEmpty()) null else ({ scope.onCommands(click) })
-    val content: @Composable ColumnScope.() -> Unit = {
+    MoonletCard(m, CardVariant.of(node.str("variant")), container = uiColor(node.str("color")), onClick = onClick) {
         Column(
-            Modifier.padding(node.paddingValues() ?: PaddingValues(16.dp)),
-            verticalArrangement = verticalArrangement(null, node.float("spacing") ?: 8f),
+            Modifier.padding(node.paddingValues() ?: PaddingValues(Space.LG)),
+            verticalArrangement = verticalArrangement(null, node.space("spacing") ?: Space.SM.value),
         ) {
             node.objects("children").forEach { Child(it, scope) }
-        }
-    }
-    val color = uiColor(node.str("color"))
-    when (node.str("variant")) {
-        "elevated" -> {
-            val colors = color?.let { CardDefaults.elevatedCardColors(containerColor = it) } ?: CardDefaults.elevatedCardColors()
-            if (onClick != null) ElevatedCard(onClick, m, colors = colors, content = content) else ElevatedCard(m, colors = colors, content = content)
-        }
-        "outlined" -> {
-            val colors = color?.let { CardDefaults.outlinedCardColors(containerColor = it) } ?: CardDefaults.outlinedCardColors()
-            if (onClick != null) OutlinedCard(onClick, m, colors = colors, content = content) else OutlinedCard(m, colors = colors, content = content)
-        }
-        else -> {
-            val colors = color?.let { CardDefaults.cardColors(containerColor = it) } ?: CardDefaults.cardColors()
-            if (onClick != null) Card(onClick, m, colors = colors, content = content) else Card(m, colors = colors, content = content)
         }
     }
 }
@@ -220,28 +213,14 @@ private fun UiImage(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 
 @Composable
 private fun UiButton(node: JsonObject, scope: RenderScope, modifier: Modifier) {
-    val onClick = { scope.onCommands(node.commands("action")) }
-    val enabled = node.bool("enabled") ?: true
-    val m = modifier.common(node, scope.onCommands)
-    val icon = rememberPathIcon(node.str("icon"))
-    val content: @Composable RowScope.() -> Unit = {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-        }
-        Text(node.str("label").orEmpty())
-    }
-    when (node.str("variant")) {
-        "tonal" -> FilledTonalButton(onClick, m, enabled, content = content)
-        "outlined" -> OutlinedButton(onClick, m, enabled, content = content)
-        "text" -> TextButton(onClick, m, enabled, content = content)
-        "danger" -> Button(
-            onClick, m, enabled,
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
-            content = content,
-        )
-        else -> Button(onClick, m, enabled, content = content)
-    }
+    MoonletButton(
+        label = node.str("label").orEmpty(),
+        onClick = { scope.onCommands(node.commands("action")) },
+        modifier = modifier.common(node, scope.onCommands),
+        variant = ButtonVariant.of(node.str("variant")),
+        icon = rememberPathIcon(node.str("icon")),
+        enabled = node.bool("enabled") ?: true,
+    )
 }
 
 @Composable
@@ -313,7 +292,7 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
         null -> emptySet()
         else -> setOfNotNull(current.text)
     }
-    FlowRow(modifier.common(node, scope.onCommands), horizontalArrangement = horizontalArrangement(null, node.float("spacing") ?: 8f)) {
+    FlowRow(modifier.common(node, scope.onCommands), horizontalArrangement = horizontalArrangement(null, node.space("spacing") ?: 8f)) {
         node.objects("options").forEach { option ->
             val value = option.str("value") ?: return@forEach
             val isSelected = value in selected
@@ -337,21 +316,17 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 @Composable
 private fun UiListItem(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val action = node.commands("action")
-    val m = if (action.isEmpty()) modifier else modifier.clickable { scope.onCommands(action) }
-    ListItem(
-        headlineContent = {
-            Text(
-                node.str("headline").orEmpty(),
-                color = uiColor(node.str("color")) ?: Color.Unspecified,
-                textDecoration = textDecoration(node.str("decoration")),
-            )
-        },
-        modifier = m.common(node, scope.onCommands, fillWidthByDefault = true),
-        overlineContent = node.str("overline")?.let { { Text(it) } },
-        supportingContent = node.str("supporting")?.let { { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
-        leadingContent = node.obj("leading")?.let { { UiNode(it, scope) } },
-        trailingContent = node.obj("trailing")?.let { { UiNode(it, scope) } },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    ListRow(
+        headline = node.str("headline").orEmpty(),
+        modifier = modifier.common(node, scope.onCommands, fillWidthByDefault = true),
+        supporting = node.str("supporting"),
+        overline = node.str("overline"),
+        leading = node.obj("leading")?.let { { UiNode(it, scope) } },
+        trailing = node.obj("trailing")?.let { { UiNode(it, scope) } },
+        large = node.str("size") == "large",
+        headlineColor = uiColor(node.str("color")) ?: Color.Unspecified,
+        headlineDecoration = textDecoration(node.str("decoration")),
+        onClick = if (action.isEmpty()) null else ({ scope.onCommands(action) }),
     )
 }
 
