@@ -213,13 +213,25 @@ def switch(id: str, value: bool, label: str | None = None, action: Command | lis
     return _node("switch", id=id, value=value, label=label, action=action, **mod)
 
 
-def checkbox(id: str, value: bool, label: str | None = None, action: Command | list[Command] | None = None, **mod: Any) -> Node:
-    return _node("checkbox", id=id, value=value, label=label, action=action, **mod)
+def checkbox(
+    id: str, value: bool, label: str | None = None, action: Command | list[Command] | None = None, shape: str | None = None, **mod: Any
+) -> Node:
+    """shape="circle"(렌더러 3): 28dp 둥근 큰 체크(RoundCheck). 구버전은 네모 체크로 그린다."""
+    return _node("checkbox", id=id, value=value, label=label, action=action, shape=shape, **mod)
 
 
-def chips(id: str, options: list[tuple[str, str]], value: str | list[str], multi: bool | None = None, action: Command | list[Command] | None = None, **mod: Any) -> Node:
-    """선택 칩 묶음. options: [(값, 표시)], multi면 value는 리스트."""
-    return _node("chips", id=id, options=[{"value": v, "label": l} for v, l in options], value=value, multi=multi, action=action, **mod)
+def chips(
+    id: str,
+    options: list[tuple[str, str]],
+    value: str | list[str],
+    multi: bool | None = None,
+    action: Command | list[Command] | None = None,
+    style: str | None = None,
+    **mod: Any,
+) -> Node:
+    """선택 칩 묶음. options: [(값, 표시)], multi면 value는 리스트.
+    style="segmented"(렌더러 3): 하나만 고르는 분할 버튼(Segmented). 구버전은 칩으로 그린다."""
+    return _node("chips", id=id, options=[{"value": v, "label": l} for v, l in options], value=value, multi=multi, action=action, style=style, **mod)
 
 
 def image_picker(id: str, label: str = "사진 붙이기", max: int = 4, fallback: Node | None = None, **mod: Any) -> Node:
@@ -249,8 +261,12 @@ def reload() -> Command:
     return {"type": "reload"}
 
 
-def toast(message: str) -> Command:
-    return {"type": "toast", "message": message}
+def toast(message: str, action: dict[str, Any] | None = None) -> Command:
+    """action(렌더러 3): {"label": "실행 취소", "command": 명령} — 5초 동안 버튼이 붙는다. 구버전은 글만 보인다."""
+    out = {"type": "toast", "message": message}
+    if action:
+        out["action"] = action
+    return out
 
 
 def open_url(url: str) -> Command:

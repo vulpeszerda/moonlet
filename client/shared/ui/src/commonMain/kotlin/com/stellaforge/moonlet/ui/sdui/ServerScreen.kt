@@ -40,7 +40,10 @@ import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
+import com.stellaforge.moonlet.ui.components.FloatingAction
+import com.stellaforge.moonlet.ui.components.showUndo
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -108,7 +111,8 @@ private fun collectInputs(element: JsonElement, out: MutableMap<String, Pair<Str
 }
 
 internal sealed interface UiEvent {
-    data class Toast(val message: String) : UiEvent
+    /** [action]: {"label", "command"} — 있으면 실행 취소 같은 버튼이 붙은 토스트(렌더러 3). */
+    data class Toast(val message: String, val action: JsonObject? = null) : UiEvent
     data class OpenUrl(val url: String) : UiEvent
     data class OpenMenu(val key: String) : UiEvent
 }
@@ -206,7 +210,7 @@ internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootR
                 "render" -> command.obj("screen")
                     ?.let { runCatching { UiJson.decodeFromJsonElement<UiScreen>(it) }.getOrNull() }
                     ?.let { current.show(it, keepEdits = false) }
-                "toast" -> command.str("message")?.let { _events.send(UiEvent.Toast(it)) }
+                "toast" -> command.str("message")?.let { _events.send(UiEvent.Toast(it, command.obj("action"))) }
                 "open_url" -> command.str("url")?.let { _events.send(UiEvent.OpenUrl(it)) }
                 "open_menu" -> command.str("key")?.let { _events.send(UiEvent.OpenMenu(it)) }
                 // 모르는 명령은 건너뛴다(새 명령을 서버가 먼저 써도 구버전 앱이 멈추지 않게).
@@ -278,7 +282,12 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     LaunchedEffect(vm) {
         vm.events.collect { event ->
             when (event) {
-                is UiEvent.Toast -> launch { snackbar.showSnackbar(event.message, withDismissAction = true) }
+                is UiEvent.Toast -> launch {
+                    val label = event.action?.str("label")
+                    val commands = event.action?.commands("command").orEmpty()
+                    if (label == null || commands.isEmpty()) snackbar.showSnackbar(event.message, withDismissAction = true)
+                    else if (snackbar.showUndo(event.message, label)) vm.run(commands)
+                }
                 is UiEvent.OpenUrl -> runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, event.url)) }
                 is UiEvent.OpenMenu -> onOpenMenu(event.key)
             }
@@ -342,13 +351,25 @@ internal fun ServerScreenContent(
         actions = screen?.actions?.takeIf { it.isNotEmpty() }?.let { nodes -> { nodes.forEach { UiNode(it, scope) } } },
     ) {
         if (screen != null) {
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 72.dp),
-            ) {
-                items(screen.body) { node -> UiNode(node, scope) }
+            val fab = screen.fab
+            Box(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    // 떠 있는 버튼이 있으면 목록 끝이 가리지 않게 더 띄운다.
+                    contentPadding = PaddingValues(bottom = if (fab != null) 88.dp else 72.dp),
+                ) {
+                    items(screen.body) { node -> UiNode(node, scope) }
+                }
+                fab?.let { node ->
+                    FloatingAction(
+                        label = node.str("label").orEmpty(),
+                        onClick = { scope.onCommands(node.commands("action")) },
+                        icon = rememberPathIcon(node.str("icon")),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = Space.LG),
+                    )
+                }
             }
         }
     }

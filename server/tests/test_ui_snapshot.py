@@ -8,6 +8,9 @@ import json
 import os
 from pathlib import Path
 
+from moonlet_server.ui.nodes import (
+    avatar, button, card, checkbox, chips, count, empty_state, list_item, navigate, row, screen, section, status, text,
+)
 from moonlet_server.ui.registry import SCREENS
 
 from test_api import OWNER, login
@@ -15,7 +18,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "2"}
+UI = {"X-Moonlet-UI": "3"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 FAMILY = "family@example.com"  # crew(가족) 계정 — 탭에 없는 메뉴가 없어 홈이 카드 모양이 된다
@@ -128,3 +131,32 @@ def test_snapshot_screens_render(env):
         assert r.status_code == 200, (name, r.text)
         if out:
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
+    if out:
+        # 렌더러 3 견본: 새 노드·속성을 한 화면에(fab은 그림, toast action은 JSON으로만 — 시험이 따로 본다)
+        sample = {**renderer3_sample(), "route": "sample", "params": {}, "actions": [], "topics": []}
+        (Path(out) / "json" / "renderer3-sample.json").write_text(json.dumps(sample, ensure_ascii=False, indent=1))
+
+
+def renderer3_sample() -> dict:
+    return screen(
+        "렌더러 3 견본",
+        section("상태 표시"),
+        row(*(status(label, tone) for label, tone in [("처리 중", "live"), ("사람 차례", "human"), ("막힘", "blocked"),
+                                                      ("쉼", "idle"), ("끝남", "done")]), spacing="sm", wrap=True),
+        row(status("실행 중", "live", style="dot_text"), count(3), count(12, tone="human"), spacing="md", align="center"),
+        section("가족"),
+        row(*(avatar(n, i, size=s) for i, (n, s) in enumerate([("엄마", "l"), ("아빠", "m"), ("하늘", "s"), ("스텔라", "m")])),
+            spacing="md", align="center"),
+        card(text("오늘", style="label_large", color="accent"), text("체크리스트 2개 남음", color="on_accent_soft"), variant="tinted"),
+        chips("filter", [("open", "남은 것"), ("done", "완료"), ("all", "전체")], "open", style="segmented"),
+        card(
+            list_item("우유 사기", supporting="엄마 · 오늘", size="large",
+                      leading=checkbox("done:1", False, shape="circle"), action=navigate("x")),
+            list_item("계란 한 판", supporting="아빠 · 어제", size="large",
+                      leading=checkbox("done:2", True, shape="circle"), action=navigate("x")),
+            padding="none", spacing="none",
+        ),
+        row(button("저장", navigate("x")), button("삭제", navigate("x"), variant="danger"), spacing="sm"),
+        empty_state("check_circle", "남은 항목이 없어요"),
+        fab=button("추가하기", navigate("x/add"), icon="add"),
+    )
