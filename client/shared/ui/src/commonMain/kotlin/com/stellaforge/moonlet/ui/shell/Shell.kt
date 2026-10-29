@@ -1,171 +1,205 @@
 package com.stellaforge.moonlet.ui.shell
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
-import com.stellaforge.moonlet.core.realtime.ConnectionState
-import com.stellaforge.moonlet.ui.claude.ClaudeScreen
-import com.stellaforge.moonlet.ui.messages.MessagesScreen
-import com.stellaforge.moonlet.ui.update.UpdateBanner
-import com.stellaforge.moonlet.ui.vpn.VpnScreen
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.PermanentDrawerSheet
-import androidx.compose.material3.PermanentNavigationDrawer
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.text.style.TextOverflow
-import com.stellaforge.moonlet.ui.common.LocalTopBar
-import com.stellaforge.moonlet.ui.common.TopBarState
-import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.ui.admin.MembersScreen
 import com.stellaforge.moonlet.ui.admin.RolesScreen
-import com.stellaforge.moonlet.ui.components.StatusIndicator
-import com.stellaforge.moonlet.ui.components.StatusStyle
-import com.stellaforge.moonlet.ui.components.TextPill
-import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.claude.ClaudeScreen
+import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.components.Avatar
+import com.stellaforge.moonlet.ui.components.AvatarSize
+import com.stellaforge.moonlet.ui.me.MeScreen
+import com.stellaforge.moonlet.ui.messages.MessagesScreen
 import com.stellaforge.moonlet.ui.sdui.ServerScreen
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Radius
+import com.stellaforge.moonlet.ui.theme.Space
+import com.stellaforge.moonlet.ui.update.UpdateBanner
+import com.stellaforge.moonlet.ui.vpn.VpnScreen
 import kotlinx.coroutines.launch
 
 private val WideLayoutBreakpoint = 840.dp
 
+/** '나'는 서버 메뉴가 아니라 앱 화면이다(모양·글자 크기·로그아웃). */
+internal const val ME = "me"
+
+private data class Tab(val key: String, val label: String, val icon: ImageVector)
+
 /**
- * 로그인 후 화면 틀. 서버가 내려준 메뉴(=권한)만 보여주며,
- * 넓은 화면(데스크톱·웹·태블릿)은 고정 사이드바, 좁은 화면(폰)은 서랍 메뉴를 쓴다.
+ * 로그인 후 화면 틀('섞은 A'). 서버가 내려준 메뉴(=권한)만 보여 준다.
+ * - 폰(< 840dp): 하단 탭 홈 · 대화 · 할 일 · 나. 탭에 없는 메뉴(VPN·TF·관리)는 홈 탭 안에서 열리고 위 막대의 뒤로 가기로 홈에 돌아온다.
+ * - 넓은 화면: 고정 사이드바(nav 색)에 메뉴 목록, '관리' 묶음, 맨 아래 내 이름 + '나'.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Shell(core: MoonletCore, me: Me) {
     var selectedKey by rememberSaveable { mutableStateOf(Menu.HOME) }
     // 권한이 바뀌어 현재 메뉴가 사라지면 첫 메뉴로 돌아간다.
-    val selected = me.menus.firstOrNull { it.key == selectedKey } ?: me.menus.firstOrNull()
-    LaunchedEffect(selected?.key) { selected?.let { selectedKey = it.key } }
+    val selected = me.menus.firstOrNull { it.key == selectedKey }
+    LaunchedEffect(selected, selectedKey) {
+        if (selected == null && selectedKey != ME) me.menus.firstOrNull()?.let { selectedKey = it.key }
+    }
     // 알림 등에서 화면을 열어 달라고 하면 그 메뉴로 옮긴다(화면은 그 메뉴의 ServerScreen이 쌓는다).
     LaunchedEffect(core) { core.openRequests.collect { link -> link?.let { selectedKey = it.menu } } }
 
     val scope = rememberCoroutineScope()
     val signOut: () -> Unit = { scope.launch { core.session.signOut() } }
-    val connection by core.realtime.state.collectAsState()
 
     // 앱을 보고 있는 동안 새 메시지가 오면 화면 아래에 잠깐 띄운다(중복은 MessageCenter가 이미 걸렀다).
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(core) {
         core.messages.incoming.collect { snackbar.showSnackbar("${it.title}  ${it.body}", withDismissAction = true) }
     }
+    val open: (String) -> Unit = { selectedKey = it }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (maxWidth >= WideLayoutBreakpoint) {
-            PermanentNavigationDrawer(
-                drawerContent = {
-                    PermanentDrawerSheet(Modifier.width(260.dp)) {
-                        DrawerContent(me, connection, selected?.key, onSelect = { selectedKey = it }, onSignOut = signOut)
+            Row(Modifier.fillMaxSize()) {
+                Sidebar(me, selectedKey, onSelect = open)
+                Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+                    Column(Modifier.padding(padding)) {
+                        UpdateBanner(core.updates)
+                        Destination(core, me, selectedKey, selected, onOpenMenu = open, onSignOut = signOut)
                     }
-                },
-            ) {
-                Column {
-                    UpdateBanner(core.updates)
-                    Destination(core, me, selected, onOpenMenu = { selectedKey = it })
                 }
             }
         } else {
-            val drawerState = rememberDrawerState(DrawerValue.Closed)
-            val topBar = remember { TopBarState() }
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                drawerContent = {
-                    ModalDrawerSheet(Modifier.width(280.dp)) {
-                        DrawerContent(
-                            me,
-                            connection,
-                            selected?.key,
-                            onSelect = {
-                                selectedKey = it
-                                scope.launch { drawerState.close() }
-                            },
-                            onSignOut = signOut,
-                        )
+            PhoneShell(core, me, selectedKey, selected, snackbar, onSelect = open, onSignOut = signOut)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PhoneShell(
+    core: MoonletCore,
+    me: Me,
+    selectedKey: String,
+    selected: Menu?,
+    snackbar: SnackbarHostState,
+    onSelect: (String) -> Unit,
+    onSignOut: () -> Unit,
+) {
+    val c = MoonletTheme.colors
+    val keys = me.menus.map { it.key }.toSet()
+    val tabs = listOfNotNull(
+        Tab(Menu.HOME, "홈", MoonletIcons.Home).takeIf { Menu.HOME in keys },
+        Tab(Menu.MESSAGES, "대화", MoonletIcons.Chat).takeIf { Menu.MESSAGES in keys },
+        Tab(Menu.CHECKLIST, "할 일", MoonletIcons.Todo).takeIf { Menu.CHECKLIST in keys },
+        Tab(ME, "나", MoonletIcons.Person),
+    )
+    // 탭에 없는 메뉴는 홈 탭 안에 쌓인 화면으로 본다.
+    val inTab = tabs.any { it.key == selectedKey }
+    val activeTab = if (inTab) selectedKey else Menu.HOME
+    val topBar = remember { TopBarState() }
+    val backToHome: (() -> Unit)? = if (!inTab) ({ onSelect(Menu.HOME) }) else null
+    // 화면 스택의 뒤로 가기가 먼저고, 스택 맨 아래에서 한 번 더 누르면 홈으로.
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = backToHome != null && topBar.onBack == null,
+        onBackCompleted = { onSelect(Menu.HOME) },
+    )
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    val title = topBar.title ?: selected?.title?.takeIf { !inTab }
+                    if (title != null) Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    else Text("Moonlet", color = c.accent, fontWeight = FontWeight.Bold)
+                },
+                navigationIcon = {
+                    (topBar.onBack ?: backToHome)?.let { back ->
+                        IconButton(onClick = back) { Icon(MoonletIcons.Back, contentDescription = "뒤로") }
                     }
                 },
-            ) {
-                Scaffold(
-                    topBar = {
-                        TopAppBar(
-                            // 화면 제목은 각 화면이 그리므로 상단 바에는 앱 이름만 둔다.
-                            // 하위 화면이면 뒤로 가기 + 화면 제목, 아니면 메뉴 + 앱 이름.
-                            title = {
-                                val sub = topBar.title
-                                if (sub != null) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                else Text("Moonlet", color = MaterialTheme.colorScheme.primary)
-                            },
-                            navigationIcon = {
-                                val back = topBar.onBack
-                                if (back != null) {
-                                    IconButton(onClick = back) { Icon(MoonletIcons.Back, contentDescription = "뒤로") }
-                                } else {
-                                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                        Icon(MoonletIcons.Menu, contentDescription = "메뉴")
-                                    }
-                                }
-                            },
-                            actions = {
-                                topBar.onRefresh?.let { refresh ->
-                                    if (topBar.loading) CircularProgressIndicator(Modifier.padding(8.dp).size(20.dp), strokeWidth = 2.dp)
-                                    IconButton(onClick = refresh) { Icon(MoonletIcons.Refresh, contentDescription = "새로고침") }
-                                }
-                            },
-                        )
-                    },
-                ) { padding ->
-                    Column(Modifier.padding(padding)) {
-                        UpdateBanner(core.updates)
-                        CompositionLocalProvider(LocalTopBar provides topBar) {
-                            Destination(core, me, selected, onOpenMenu = { selectedKey = it })
-                        }
+                actions = {
+                    topBar.onRefresh?.let { refresh ->
+                        if (topBar.loading) CircularProgressIndicator(Modifier.padding(8.dp).size(20.dp), strokeWidth = 2.dp)
+                        IconButton(onClick = refresh) { Icon(MoonletIcons.Refresh, contentDescription = "새로고침") }
                     }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = c.bg, titleContentColor = c.text),
+            )
+        },
+        bottomBar = {
+            NavigationBar(containerColor = c.surface, contentColor = c.text) {
+                tabs.forEach { tab ->
+                    NavigationBarItem(
+                        selected = tab.key == activeTab,
+                        onClick = { onSelect(tab.key) },
+                        icon = { Icon(tab.icon, contentDescription = null) },
+                        label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = c.accentSoft,
+                            selectedIconColor = c.onAccentSoft,
+                            selectedTextColor = c.text,
+                            unselectedIconColor = c.textMuted,
+                            unselectedTextColor = c.textMuted,
+                        ),
+                    )
                 }
             }
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+        containerColor = c.bg,
+    ) { padding ->
+        Column(Modifier.padding(padding)) {
+            UpdateBanner(core.updates)
+            CompositionLocalProvider(LocalTopBar provides topBar) {
+                Destination(core, me, selectedKey, selected, onOpenMenu = onSelect, onSignOut = onSignOut)
+            }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
     }
 }
 
@@ -174,56 +208,73 @@ internal fun Shell(core: MoonletCore, me: Me) {
  * 서버에서 메뉴·화면을 추가하거나 고쳐도 앱 배포가 필요 없다.
  */
 @Composable
-private fun Destination(core: MoonletCore, me: Me, menu: Menu?, onOpenMenu: (String) -> Unit) {
-    when (menu?.key) {
-        null -> Text("사용할 수 있는 메뉴가 없습니다. 관리자에게 권한을 요청하세요.", Modifier.padding(24.dp))
-        Menu.ADMIN_MEMBERS -> MembersScreen(core, me)
-        Menu.ADMIN_ROLES -> RolesScreen(core)
-        Menu.ADMIN_CLAUDE -> ClaudeScreen(core)
-        Menu.MESSAGES -> MessagesScreen(core)
-        Menu.VPN -> VpnScreen(core)
+private fun Destination(core: MoonletCore, me: Me, key: String, menu: Menu?, onOpenMenu: (String) -> Unit, onSignOut: () -> Unit) {
+    when {
+        key == ME -> MeScreen(core, me, onSignOut)
+        menu == null -> Text("사용할 수 있는 메뉴가 없습니다. 관리자에게 권한을 요청하세요.", Modifier.padding(Space.XL))
+        menu.key == Menu.ADMIN_MEMBERS -> MembersScreen(core, me)
+        menu.key == Menu.ADMIN_ROLES -> RolesScreen(core)
+        menu.key == Menu.ADMIN_CLAUDE -> ClaudeScreen(core)
+        menu.key == Menu.MESSAGES -> MessagesScreen(core, me)
+        menu.key == Menu.VPN -> VpnScreen(core)
         // 메뉴 키마다 화면 스택을 따로 둔다(key가 바뀌면 다른 ViewModel).
         else -> ServerScreen(core, menu, onOpenMenu)
     }
 }
 
+/** 넓은 화면의 고정 사이드바. 숫자 알약은 두지 않는다(서버가 계산하는 값이라 — 폰 홈에서 본다). */
 @Composable
-private fun DrawerContent(me: Me, connection: ConnectionState, selectedKey: String?, onSelect: (String) -> Unit, onSignOut: () -> Unit) {
-    Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(12.dp)) {
-        Text("Moonlet", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(12.dp))
-        Column(Modifier.padding(horizontal = 12.dp)) {
-            Text(me.user.label, style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.padding(2.dp))
-            TextPill(me.user.role.name, MoonletTheme.colors.statusIdleBg)
-            ConnectionIndicator(connection)
+private fun Sidebar(me: Me, selectedKey: String, onSelect: (String) -> Unit) {
+    val c = MoonletTheme.colors
+    Column(Modifier.width(260.dp).fillMaxHeight().background(c.nav).padding(Space.MD)) {
+        Text(
+            "Moonlet",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = c.onAccent,
+            modifier = Modifier.padding(horizontal = Space.MD, vertical = Space.LG),
+        )
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            val (admin, main) = me.menus.partition { it.isAdmin }
+            main.forEach { SidebarItem(it.title, it.key == selectedKey) { onSelect(it.key) } }
+            if (admin.isNotEmpty()) {
+                Text(
+                    "관리",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.onNav,
+                    modifier = Modifier.padding(start = Space.MD, top = Space.LG, bottom = Space.XS),
+                )
+                admin.forEach { SidebarItem(it.title, it.key == selectedKey) { onSelect(it.key) } }
+            }
         }
-        Spacer(Modifier.padding(8.dp))
-
-        val (admin, main) = me.menus.partition { it.isAdmin }
-        main.forEach { MenuItem(it, it.key == selectedKey, onSelect) }
-        if (admin.isNotEmpty()) {
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Text("관리", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp))
-            admin.forEach { MenuItem(it, it.key == selectedKey, onSelect) }
+        Row(
+            Modifier.clickable { onSelect(ME) }
+                .background(if (selectedKey == ME) c.onNav.copy(alpha = 0.16f) else c.nav, RoundedCornerShape(Radius.MD))
+                .padding(Space.MD),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Avatar(me.user.label, me.user.id, AvatarSize.M)
+            Column(Modifier.padding(start = Space.MD).weight(1f)) {
+                Text(me.user.label, color = c.onAccent, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("나 · 설정", color = c.onNav, style = MaterialTheme.typography.labelSmall)
+            }
         }
-
-        Spacer(Modifier.weight(1f))
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        TextButton(onClick = onSignOut) { Text("로그아웃") }
     }
 }
 
 @Composable
-private fun ConnectionIndicator(state: ConnectionState) {
-    val (label, tone) = when (state) {
-        ConnectionState.Connected -> "실시간 연결됨" to "live"
-        ConnectionState.Connecting -> "연결 중" to "human"
-        ConnectionState.Disconnected -> "연결 끊김 · 재시도 중" to "blocked"
-    }
-    StatusIndicator(label, tone, StatusStyle.DOT_TEXT, Modifier.padding(top = 8.dp))
-}
-
-@Composable
-private fun MenuItem(menu: Menu, selected: Boolean, onSelect: (String) -> Unit) {
-    NavigationDrawerItem(label = { Text(menu.title) }, selected = selected, onClick = { onSelect(menu.key) })
+private fun SidebarItem(title: String, selected: Boolean, onClick: () -> Unit) {
+    val c = MoonletTheme.colors
+    Text(
+        title,
+        style = MaterialTheme.typography.bodyLarge,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        color = if (selected) c.onAccent else c.onNav,
+        maxLines = 1,
+        modifier = Modifier.fillMaxWidth()
+            .padding(vertical = 1.dp)
+            .background(if (selected) c.onNav.copy(alpha = 0.16f) else c.nav, RoundedCornerShape(Radius.MD))
+            .clickable(onClick = onClick)
+            .padding(horizontal = Space.MD, vertical = 10.dp),
+    )
 }
