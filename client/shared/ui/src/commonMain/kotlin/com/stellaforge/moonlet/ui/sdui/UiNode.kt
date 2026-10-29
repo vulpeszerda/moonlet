@@ -64,6 +64,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /** 노드를 그리는 데 필요한 화면 상태: 입력 값(폼)과 명령 실행기. */
 internal class RenderScope(
+    val baseUrl: String,
     val form: SnapshotStateMap<String, JsonElement>,
     val onCommands: (List<JsonObject>) -> Unit,
     val onEdit: (id: String, value: JsonElement) -> Unit,
@@ -101,6 +102,7 @@ internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = M
         "text_field" -> UiTextField(node, scope, modifier)
         "switch", "checkbox" -> UiToggle(node, scope, modifier)
         "chips" -> UiChips(node, scope, modifier)
+        "image_picker" -> UiImagePicker(node, scope, modifier)
         "list_item" -> UiListItem(node, scope, modifier)
         "divider" -> HorizontalDivider(modifier.common(node, scope.onCommands), color = uiColor(node.str("color")) ?: MaterialTheme.colorScheme.outlineVariant)
         "spacer" -> Spacer(modifier.size((node.float("size") ?: 8f).dp))
@@ -209,7 +211,7 @@ private fun UiImage(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     var m = modifier.common(node, scope.onCommands)
     if (shape != null) m = m.clip(shape)
     AsyncImage(
-        model = node.str("url"),
+        model = node.str("url")?.let { resolveUrl(scope.baseUrl, it) },
         contentDescription = node.str("description"),
         modifier = m,
         contentScale = if (node.str("scale") == "fit") ContentScale.Fit else ContentScale.Crop,

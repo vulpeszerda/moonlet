@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import stat
@@ -46,7 +47,14 @@ if pos[0] == "human":
         page = rows[start:start + limit]
         out = {{"tickets": page, "next": str(start + limit) if start + limit < len(rows) else None}}
     elif cmd == "send":
+        # 붙인 파일은 부르는 동안만 있으니 내용을 옮겨 둔다
+        for a in args:
+            if a.startswith("--attach="):
+                p = a.split("=", 1)[1]
+                open(os.path.join(here, "sent-" + os.path.basename(p)), "wb").write(open(p, "rb").read())
         out = {{"id": "LEADER-9"}}
+    elif cmd == "attachment":
+        out = data["attachments"][pos[-1]]
     else:
         out = data.get(cmd, {{}})
     print(json.dumps(out, ensure_ascii=False))
@@ -421,6 +429,119 @@ def test_decision_with_options_uses_tf_choices(env):
     r = action(client, owner, "tf/ticket", "answer", params=params, form={"choice": "B: 크게"})
     assert r.status_code == 200, r.text
     assert "- UP-10 | B: 크게 | " in calls(bin_dir)[-1]["stdin"]
+
+
+# ---- 첨부(moonlet #45, tf #143) ----
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
+UI2 = {"X-Moonlet-UI": "2"}
+REF_IMG = "sha256:" + "a" * 64
+REF_HTML = "sha256:" + "b" * 64
+
+
+def test_send_with_images_passes_attach_and_cleans_up(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    images = [{"name": "cap.png", "mime": "image/png", "data": base64.b64encode(PNG).decode()},
+              {"name": "b.jpg", "mime": "image/jpeg", "data": base64.b64encode(b"jpeg").decode()}]
+    r = action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "버튼 위치가 이상해", "images": images})
+    assert r.status_code == 200, r.text
+    assert "사진 2장" in json.dumps(r.json(), ensure_ascii=False)
+    args = calls(bin_dir)[-1]["args"]
+    attach = [a.split("=", 1)[1] for a in args if a.startswith("--attach=")]
+    assert [os.path.basename(p) for p in attach] == ["image-1.png", "image-2.jpg"]
+    assert args[-2:] == ["--", "버튼 위치가 이상해"]
+    assert (bin_dir / "sent-image-1.png").read_bytes() == PNG
+    assert not any(os.path.exists(p) for p in attach)  # 보낸 뒤 지운다
+
+
+def test_send_rejects_non_images(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    bad = [{"name": "x.html", "mime": "text/html", "data": base64.b64encode(b"<script>").decode()}]
+    r = action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "지시", "images": bad})
+    assert r.status_code == 400 and "사진" in r.json()["detail"]
+    r = action(client, owner, "tf/send", "send", params={"node": "tftf:/"},
+               form={"text": "지시", "images": [{"mime": "image/png", "data": "!!!"}]})
+    assert r.status_code == 400
+    assert not [c for c in calls(bin_dir) if "send" in c["args"]]
+
+
+def test_send_screen_has_image_picker_with_fallback(env):
+    client, _ = env
+    owner = login(client, OWNER)
+    page = screen(client, owner, "tf/send", node="tftf:/").json()
+    [picker] = [n for n in walk(page["body"]) if n.get("type") == "image_picker"]
+    assert picker["id"] == "images" and picker["value"] == [] and picker["fallback"]["type"] == "text"
+
+
+def _with_attachments(bin_dir, tmp):
+    img, html = tmp / "img", tmp / "page"
+    img.write_bytes(PNG)
+    html.write_text("<html><script>alert(1)</script></html>")
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["show"]["attachments"] = [{"hash": REF_IMG, "name": "cap.png", "size": len(PNG), "mime": "image/png"},
+                                   {"hash": "b" * 64, "name": "compare.html", "size": 2048, "mime": "text/html"}]
+    data["attachments"] = {REF_IMG: {"ref": REF_IMG, "name": "cap.png", "size": len(PNG), "mime": "image/png", "path": str(img)},
+                           REF_HTML: {"ref": REF_HTML, "name": "compare.html", "size": 2048, "mime": "text/html", "path": str(html)}}
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+
+
+def test_ticket_shows_attachments_with_signed_links(env, tmp_path):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _with_attachments(bin_dir, tmp_path)
+    r = client.post("/api/ui/screen", json={"route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-10"}}, headers=owner | UI2)
+    page = r.json()
+    assert "첨부" in texts(page) and any("compare.html" in x and "2 KB" in x for x in texts(page))
+    [img] = [n for n in walk(page["body"]) if n.get("type") == "image"]
+    links = {n["url"] for n in walk(page["body"]) if n.get("type") == "open_url"}
+    assert img["url"] in links and len(links) == 2  # HTML은 미리보기 없이 열기만
+
+    got = client.get(img["url"])
+    assert got.status_code == 200 and got.content == PNG
+    assert got.headers["content-type"] == "image/png" and got.headers["content-security-policy"] == "sandbox"
+    html_url = next(u for u in links if u != img["url"])
+    assert "sha256%3A" + "b" * 64 in html_url  # 해시만 준 tf도 sha256: 참조로
+    assert client.get(html_url).headers["content-security-policy"] == "sandbox"
+
+    # 서명을 바꾸거나 다른 노드로 돌려 쓰면 막는다
+    assert client.get(img["url"].replace("sig=", "sig=0")).status_code == 403
+    assert client.get(img["url"].replace("tftf%3A%2F", "other%3A%2F")).status_code == 403
+
+
+def test_attachment_link_follows_node_access(env, tmp_path):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _with_attachments(bin_dir, tmp_path)
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "crew"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")
+    action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"}, form={f"{kid_id}:tftf": True})
+    page = client.post("/api/ui/screen", json={"route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-10"}}, headers=kid | UI2).json()
+    [img] = [n for n in walk(page["body"]) if n.get("type") == "image"]
+    assert client.get(img["url"]).status_code == 200
+    # 접근을 거두면 받은 링크도 더는 안 열린다
+    action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"}, form={f"{kid_id}:tftf": False})
+    assert client.get(img["url"]).status_code == 404
+
+
+def test_expired_link_is_rejected():
+    from moonlet_server import tf as tfmod
+    url = tfmod.attachment_link("s", 1, "tftf:/", REF_IMG, now=time.time() - 3 * 3600)
+    q = dict(p.split("=", 1) for p in url.split("?", 1)[1].split("&"))
+    assert not tfmod.check_link("s", 1, "tftf:/", REF_IMG, int(q["exp"]), q["sig"])
+    fresh = dict(p.split("=", 1) for p in tfmod.attachment_link("s", 1, "tftf:/", REF_IMG).split("?", 1)[1].split("&"))
+    assert tfmod.check_link("s", 1, "tftf:/", REF_IMG, int(fresh["exp"]), fresh["sig"])
+
+
+def test_old_app_sees_attachment_names_only(env, tmp_path):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _with_attachments(bin_dir, tmp_path)
+    page = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()  # 렌더러 1
+    assert not [n for n in walk(page["body"]) if n.get("type") == "image"]
+    assert "앱을 업데이트하면 첨부를 볼 수 있어요" in texts(page)
 
 
 def test_decision_without_choices_falls_back_to_old_list(env):

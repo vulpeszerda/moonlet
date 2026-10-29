@@ -4,6 +4,7 @@ tf를 import하지 않는다. 인스턴스마다 tf 버전이 다를 수 있으�
 등록)에 적힌 그 인스턴스의 `cli`(taskforce 실행 파일)를 subprocess로 불러 JSON을 받는다(tf issue #78·#79).
   - 읽기: `human <path> board|show`, `logs <path> <run>`
   - 처리: `human --via moonlet --user <이메일> <path> apply|send|cancel|note`, `pause|resume <path> <모듈>`
+  - 첨부: `send --attach <파일>`, `human <path> attachment <sha256:…>`(tf #143)
   - 실시간: 노드마다 `watch <path> --since-seq N`을 띄워 두고, 사건을 SDUI 주제 갱신(`tf`, `tf:<노드>`, `tf:<노드>:<티켓>`)으로 넘긴다.
 
 접근 권한은 역할이 아니라 사람마다 준다: 집주인은 전부, 다른 사람은 집주인이 준 인스턴스(그 아래 하위 노드 포함)만.
@@ -11,6 +12,8 @@ tf를 import하지 않는다. 인스턴스마다 tf 버전이 다를 수 있으�
 """
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -21,6 +24,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -34,6 +38,8 @@ DEFAULT_NODES_FILE = Path.home() / ".config" / "taskforce" / "nodes.toml"
 TICKET_ID = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 MODULE_ADDR = re.compile(r"^/?[A-Za-z0-9_-]{1,32}$")
 RUN_ID = re.compile(r"^R-\d+$")
+ATTACH_REF = re.compile(r"^sha256:[0-9a-f]{64}$")
+LINK_HOURS = 2  # 첨부 링크 유효 시간(시 단위로 끊어 같은 화면이면 같은 주소 — 이미지 캐시가 맞게)
 
 
 class TfError(Exception):
@@ -144,6 +150,31 @@ def users_for_instance(session: Session, instance: str) -> set[int]:
     return ids
 
 
+# ---- 첨부 링크 ----
+# 앱의 이미지 노드·브라우저는 로그인 헤더를 못 실으므로, 화면을 그릴 때 사람·노드·첨부를 묶어 서명한 짧은 링크를 준다.
+# 받을 때 그 사람의 노드 접근 권한을 다시 확인한다(routers/tf.py).
+
+
+def ref_of(attachment: dict) -> str:
+    h = str(attachment.get("hash") or "")
+    return h if h.startswith("sha256:") else "sha256:" + h
+
+
+def attachment_link(secret: str, user_id: int, node_id: str, ref: str, now: float | None = None) -> str:
+    exp = (int(now or time.time()) // 3600 + LINK_HOURS) * 3600
+    query = urlencode({"u": user_id, "node": node_id, "ref": ref, "exp": exp, "sig": _sign(secret, user_id, node_id, ref, exp)})
+    return f"/api/tf/attachment?{query}"
+
+
+def check_link(secret: str, user_id: int, node_id: str, ref: str, exp: int, sig: str) -> bool:
+    return exp > time.time() and hmac.compare_digest(sig, _sign(secret, user_id, node_id, ref, exp))
+
+
+def _sign(secret: str, user_id: int, node_id: str, ref: str, exp: int) -> str:
+    msg = f"tf-attachment\n{user_id}\n{node_id}\n{ref}\n{exp}".encode()
+    return hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
+
+
 # ---- 명령 실행 ----
 
 
@@ -203,11 +234,19 @@ class TfCli:
             lines.append(f"- {_ticket(tid)} | {_one_line(choice)} | {_one_line(note)}")
         return self.human(node, "apply", "-", user=user, stdin="\n".join(lines) + "\n")
 
-    def send(self, node: Node, user: User, text: str, priority: str, refs: list[str]) -> dict:
+    def send(self, node: Node, user: User, text: str, priority: str, refs: list[str], attach: list[Path] = ()) -> dict:
+        """attach: 붙일 파일 경로(tf가 읽어 내용 해시로 저장한다 — tf #143)."""
         args = [f"--priority={priority}"] if priority else []
         if refs:
             args.append("--refs=" + ",".join(_ticket(r) for r in refs))
+        args += [f"--attach={p}" for p in attach]
         return self.human(node, "send", *args, "--", text, user=user)
+
+    def attachment(self, node: Node, ref: str) -> dict:
+        """첨부의 name·size·mime·path(읽기 전용 원본) — tf #143."""
+        if not ATTACH_REF.match(ref or ""):
+            raise TfError("잘못된 첨부예요")
+        return self.human(node, "attachment", "--", ref)
 
     def cancel(self, node: Node, user: User, tid: str, reason: str) -> dict:
         return self.human(node, "cancel", "--", _ticket(tid), reason, user=user)

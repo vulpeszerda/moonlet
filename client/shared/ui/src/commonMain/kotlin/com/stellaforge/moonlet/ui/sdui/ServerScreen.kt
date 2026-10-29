@@ -51,7 +51,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 
 private val UiJson = Json { ignoreUnknownKeys = true }
-private val INPUT_TYPES = setOf("text_field", "switch", "checkbox", "chips")
+private val INPUT_TYPES = setOf("text_field", "switch", "checkbox", "chips", "image_picker")
+
+/** 실시간 갱신으로 다시 그려도 사용자가 넣은 값을 지키는 입력(쓰던 글·고른 사진). */
+private val KEPT_TYPES = setOf("text_field", "image_picker")
+
+/** SDUI가 주는 "/api/…" 같은 상대 주소를 서버 주소 기준으로 푼다. */
+internal fun resolveUrl(baseUrl: String, url: String): String =
+    if (url.startsWith("/") && !url.startsWith("//")) baseUrl.trimEnd('/') + url else url
 
 /** 뒤로 가기 스택의 화면 하나. 입력 값(폼)은 화면마다 따로 둔다. */
 internal class UiEntry(val route: String, params: Map<String, String>) {
@@ -69,7 +76,7 @@ internal class UiEntry(val route: String, params: Map<String, String>) {
     fun show(next: UiScreen, keepEdits: Boolean) {
         val inputs = buildMap { (next.body + next.actions).forEach { collectInputs(it, this) } }
         val kept = if (keepEdits) {
-            inputs.keys.filter { id -> id in dirty && form.containsKey(id) && inputs[id]?.first == "text_field" }.associateWith { form.getValue(it) }
+            inputs.keys.filter { id -> id in dirty && form.containsKey(id) && inputs[id]?.first in KEPT_TYPES }.associateWith { form.getValue(it) }
         } else {
             emptyMap()
         }
@@ -248,6 +255,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     val uriHandler = LocalUriHandler.current
     val scope = remember(entry) {
         RenderScope(
+            baseUrl = core.apiBaseUrl,
             form = entry.form,
             onCommands = vm::run,
             onEdit = { id, value ->
@@ -261,7 +269,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         vm.events.collect { event ->
             when (event) {
                 is UiEvent.Toast -> launch { snackbar.showSnackbar(event.message, withDismissAction = true) }
-                is UiEvent.OpenUrl -> runCatching { uriHandler.openUri(event.url) }
+                is UiEvent.OpenUrl -> runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, event.url)) }
                 is UiEvent.OpenMenu -> onOpenMenu(event.key)
             }
         }

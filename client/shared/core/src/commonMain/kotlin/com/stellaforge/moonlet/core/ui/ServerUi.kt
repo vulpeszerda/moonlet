@@ -12,8 +12,9 @@ import kotlinx.serialization.json.JsonObject
 /**
  * 서버 정의 화면(SDUI)의 렌더러 버전. 서버는 X-Moonlet-UI 헤더로 이 값을 받아 구버전 앱에 다른 화면을 줄 수 있다.
  * 렌더러에 노드 타입·명령을 추가하면 올린다.
+ * 2: image_picker 노드, image·open_url의 "/"로 시작하는 주소를 서버 주소 기준으로 연다.
  */
-const val UI_RENDERER_VERSION = 1
+const val UI_RENDERER_VERSION = 2
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

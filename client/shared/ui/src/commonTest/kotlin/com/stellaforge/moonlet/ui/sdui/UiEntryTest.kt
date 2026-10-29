@@ -1,6 +1,7 @@
 package com.stellaforge.moonlet.ui.sdui
 
 import com.stellaforge.moonlet.core.ui.UiScreen
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -40,6 +41,40 @@ class UiEntryTest {
 
         assertEquals(JsonPrimitive("쓰던 글"), entry.form["a"])
         assertFalse("b" in entry.form)
+    }
+
+    @Test
+    fun refreshKeepsPickedImages() {
+        val picker = buildJsonObject {
+            put("type", "image_picker")
+            put("id", "images")
+            put("value", JsonArray(emptyList()))
+        }
+        val entry = UiEntry("r", emptyMap())
+        val page = UiScreen(route = "r", title = "t", body = listOf(picker))
+        entry.show(page, keepEdits = false)
+        val picked = JsonArray(listOf(buildJsonObject { put("mime", "image/png"); put("data", "AA==") }))
+        entry.form["images"] = picked
+        entry.dirty += "images"
+
+        entry.show(page.copy(title = "t2"), keepEdits = true)
+
+        assertEquals(picked, entry.form["images"])
+    }
+
+    @Test
+    fun pickedImageGoesUpAsBase64() {
+        val json = PickedImage("cap.PNG", mimeOf("cap.PNG")!!, byteArrayOf(0)).toJson()
+        assertEquals("image/png", json.str("mime"))
+        assertEquals("AA==", json.str("data"))
+        assertEquals(null, mimeOf("page.html"))
+    }
+
+    @Test
+    fun relativeUrlsResolveAgainstServer() {
+        assertEquals("https://m.example/api/tf/attachment?x=1", resolveUrl("https://m.example/", "/api/tf/attachment?x=1"))
+        assertEquals("https://github.com/a", resolveUrl("https://m.example", "https://github.com/a"))
+        assertEquals("//cdn.example/x", resolveUrl("https://m.example", "//cdn.example/x"))
     }
 
     @Test
