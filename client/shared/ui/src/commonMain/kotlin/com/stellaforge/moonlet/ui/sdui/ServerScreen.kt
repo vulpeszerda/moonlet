@@ -282,25 +282,16 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     )
 
     Box(Modifier.fillMaxSize()) {
-        ScreenScaffold(
+        ServerScreenContent(
+            screen = screen,
             title = screen?.title ?: menu.title,
+            scope = scope,
+            listState = entry.listState,
             loading = vm.loading,
             error = vm.error,
             onRefresh = vm::reload,
             onBack = if (vm.stack.size > 1) vm::back else null,
-            actions = screen?.actions?.takeIf { it.isNotEmpty() }?.let { nodes -> { nodes.forEach { UiNode(it, scope) } } },
-        ) {
-            if (screen != null) {
-                LazyColumn(
-                    Modifier.fillMaxSize(),
-                    state = entry.listState,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 72.dp),
-                ) {
-                    items(screen.body) { node -> UiNode(node, scope) }
-                }
-            }
-        }
+        )
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth())
     }
 
@@ -311,5 +302,38 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
             confirmButton = { TextButton(onClick = { vm.answerConfirm(true) }) { Text("확인") } },
             dismissButton = { TextButton(onClick = { vm.answerConfirm(false) }) { Text("취소") } },
         )
+    }
+}
+
+/** 화면 JSON 한 장 → 화면. 실제 화면(ServerScreen)과 화면 스냅샷(ScreenSnapshotTest)이 같이 쓴다. */
+@Composable
+internal fun ServerScreenContent(
+    screen: UiScreen?,
+    title: String,
+    scope: RenderScope,
+    listState: LazyListState,
+    loading: Boolean,
+    error: String?,
+    onRefresh: () -> Unit,
+    onBack: (() -> Unit)?,
+) {
+    ScreenScaffold(
+        title = title,
+        loading = loading,
+        error = error,
+        onRefresh = onRefresh,
+        onBack = onBack,
+        actions = screen?.actions?.takeIf { it.isNotEmpty() }?.let { nodes -> { nodes.forEach { UiNode(it, scope) } } },
+    ) {
+        if (screen != null) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 72.dp),
+            ) {
+                items(screen.body) { node -> UiNode(node, scope) }
+            }
+        }
     }
 }

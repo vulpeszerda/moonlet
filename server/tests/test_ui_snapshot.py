@@ -1,0 +1,115 @@
+"""모든 서버 정의 화면(SDUI)을 실제와 비슷한 시험 데이터로 그린다.
+
+MOONLET_UI_SNAPSHOT_DIR이 있으면 <dir>/json/<이름>.json에 응답을 그대로 쓴다.
+앱 쪽 ScreenSnapshotTest가 이 JSON으로 폰 화면 그림을 만든다(scripts/ui-snapshot.sh).
+"""
+
+import json
+import os
+from pathlib import Path
+
+from moonlet_server.ui.registry import SCREENS
+
+from test_api import OWNER, login
+from test_ui import action, walk
+from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
+
+# 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
+UI = {"X-Moonlet-UI": "2"}
+
+ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
+SNAPSHOTS = [
+    ("home", "home", {}),
+    ("checklist", "checklist", {}),
+    ("checklist-item", "checklist/item", {"id": ITEM}),
+    ("tf", "tf", {}),
+    ("tf-node", "tf/node", {"node": "tftf:/"}),
+    ("tf-module", "tf/module", {"node": "tftf:/", "addr": "/DV"}),
+    ("tf-ticket", "tf/ticket", {"node": "tftf:/", "t": "UP-10"}),
+    ("tf-log", "tf/log", {"node": "tftf:/", "run": "R-12"}),
+    ("tf-send", "tf/send", {"node": "tftf:/"}),
+    ("tf-access", "tf/access", {}),
+]
+
+CHECKLIST = [
+    "우유", "계란 한 판",
+    "주말에 할머니 댁 가기 전에 꽃집에 들러서 카네이션 화분 두 개 사고 포장해 달라고 하기",
+    "휴지", "세제", "건전지(AA)",
+]
+
+
+def _ticket(tid, to, title, status="doing", progress=None, blocked_by=()):
+    return {"id": tid, "from": "/Leader", "to": to, "kind": "moonlet-fix", "priority": "P2", "status": status,
+            "title": title, "progress": progress, "progress_at": 0, "blocked_by": list(blocked_by), "result": None,
+            "created_at": 0, "updated_at": 0}
+
+
+def _module(addr, summary, paused=False, doing=(), todo=(), blocked=()):
+    return {"address": addr, "summary": summary, "paused": paused,
+            "doing": list(doing), "todo": list(todo), "blocked": list(blocked), "closed": []}
+
+
+def _inbox(tid, kind, title, choices, priority="P2"):
+    return {"id": tid, "from": "/Leader", "to": "@up", "kind": kind, "priority": priority, "status": "todo",
+            "title": title, "created_at": 0, "body": {}, "choices": choices, "via": "/Leader"}
+
+
+# tf 모듈 6개(하나는 멈춤), 처리 중·대기·막힌 티켓, 사람 대기 4건
+BOARD_FULL = {
+    **BOARD,
+    "modules": [
+        _module("/Leader", "창구", doing=[_ticket("LEADER-120", "/Leader", "하루 보고 정리", progress="보고 3건 모으는 중")]),
+        _module("/AR", "설계", todo=[_ticket("AR-7", "/AR", "알림 화면 설계안", status="todo")]),
+        _module("/AU", "감사", paused={"by": "@up", "reason": "점검 기간이라 잠시 멈춤", "at": "x"}),
+        _module("/DV", "구축", doing=[
+            _ticket("DV-77", "/DV", "화면 스냅샷 스크립트", progress="Gradle 테스트 실행 중"),
+            _ticket("DV-78", "/DV", "체크리스트 정렬 고치기", progress="서버 테스트 통과, PR 여는 중"),
+        ], blocked=[_ticket("DV-70", "/DV", "알림 권한 안내", status="todo", blocked_by=["UP-12"])]),
+        _module("/IssueWatcher", "issue 감시"),
+        _module("/UX", "화면 점검", doing=[_ticket("UX-9", "/UX", "tf 화면 배치 점검", progress="화면 10개 중 4개 봄")]),
+    ],
+    "inbox": [
+        _inbox("UP-10", "decision", "알림 화면을 새로 만들까요?", ["A: 작게 (추천)", "B: 크게", "기각", "보류"], "P1"),
+        _inbox("UP-11", "report", "Android 0.1.7 배포를 마쳤어요", ["확인"]),
+        _inbox("UP-12", "decision", "알림 권한을 처음 켤 때 안내를 띄울까요?", ["채택", "기각", "보류"]),
+        _inbox("UP-13", "report", "서버 반영을 마쳤어요(체크리스트 정렬)", ["확인"]),
+    ],
+}
+SHOW_FULL = {
+    **SHOW,
+    "title": "알림 화면을 새로 만들까요?",
+    "body": "## 배경\n가족이 체크리스트가 바뀐 걸 늦게 알아요.\n\n## 선택지\n- A: 바뀐 항목만 알림\n- B: 알림 설정 화면까지",
+    "data": {"options": [{"id": "A", "label": "작게", "effect": "이번 주 안", "recommended": True},
+                         {"id": "B", "label": "크게", "effect": "2주"}]},
+    "thread": [{"seq": 1, "at": 0, "author": "/Leader", "type": "note", "text": "UX 점검에서 나온 제안이에요."},
+               {"seq": 2, "at": 0, "author": "@engine", "type": "error", "text": "실행 실패"}],
+}
+
+
+def _post(client, headers, route, params):
+    return client.post("/api/ui/screen", json={"route": route, "params": params}, headers=headers | UI)
+
+
+def test_every_screen_has_a_snapshot():
+    # 새 화면을 만들면 여기에 시험 데이터도 같이 넣는다.
+    assert set(SCREENS) - {route for _, route, _ in SNAPSHOTS} == set()
+
+
+def test_snapshot_screens_render(env):
+    client, bin_dir = env
+    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL}, ensure_ascii=False))
+    owner = login(client, OWNER)
+    for text in CHECKLIST:
+        action(client, owner, "checklist", "add", form={"text": text})
+    page = _post(client, owner, "checklist", {}).json()
+    item = next(n["action"]["params"]["id"] for n in walk(page) if n.get("type") == "list_item")
+
+    out = os.environ.get("MOONLET_UI_SNAPSHOT_DIR")
+    if out:
+        (Path(out) / "json").mkdir(parents=True, exist_ok=True)
+    for name, route, params in SNAPSHOTS:
+        params = {k: item if v == ITEM else v for k, v in params.items()}
+        r = _post(client, owner, route, params)
+        assert r.status_code == 200, (name, r.text)
+        if out:
+            (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))

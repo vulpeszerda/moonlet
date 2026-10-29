@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# 화면 스냅샷: 시험 데이터로 모든 서버 정의 화면(SDUI)을 그려 JSON과 360dp 폰 그림(PNG)을 만든다.
+# 디자인 점검(UX 모듈)이 코드만이 아니라 실제로 그려진 화면을 보게 하려는 것이다.
+#
+#   scripts/ui-snapshot.sh <출력 폴더>
+#   → <출력>/json/<화면>.json · <출력>/png/<화면>.phone.png · <출력>/png/<화면>.full.png · <출력>/index.html
+#
+# 운영 경로(~/srv/moonlet/)·server/.env·client/local.properties를 읽지 않고, 포트를 열지 않는다.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+OUT_ARG="${1:?사용법: $0 <출력 폴더>}"
+mkdir -p "$OUT_ARG"
+OUT="$(cd "$OUT_ARG" && pwd)"
+rm -rf "$OUT/json" "$OUT/png" "$OUT/index.html"
+
+# 깨끗한 클론에는 local.properties가 없으니 SDK 위치는 환경 변수로만 준다.
+if [ -z "${ANDROID_HOME:-}" ] && [ -d "$HOME/Library/Android/sdk" ]; then
+    export ANDROID_HOME="$HOME/Library/Android/sdk"
+fi
+if [ ! -x "${JAVA_HOME:-}/bin/java" ] && [ -d /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home ]; then
+    export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+fi
+export MOONLET_UI_SNAPSHOT_DIR="$OUT"
+
+echo "==> 1/3 서버: 화면 JSON"
+(cd "$ROOT/server" && uv run pytest -q tests/test_ui_snapshot.py)
+
+echo "==> 2/3 앱 렌더러: PNG"
+(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --rerun)
+
+echo "==> 3/3 index.html"
+{
+    echo '<!doctype html><meta charset="utf-8"><title>Moonlet 화면 스냅샷</title>'
+    echo '<style>body{font-family:sans-serif;background:#222;color:#eee;margin:16px}'
+    echo 'main{display:flex;flex-wrap:wrap;gap:24px}figure{margin:0}img{width:360px;display:block;border:1px solid #555}</style>'
+    echo '<h1>Moonlet 화면 스냅샷</h1><p>그림을 누르면 내용 끝까지 그린 그림이 열려요.</p><main>'
+    for f in "$OUT"/json/*.json; do
+        name="$(basename "$f" .json)"
+        echo "<figure><a href=\"png/$name.full.png\"><img src=\"png/$name.phone.png\" alt=\"$name\"></a><figcaption>$name</figcaption></figure>"
+    done
+    echo '</main>'
+} > "$OUT/index.html"
+
+echo "완료: $OUT/index.html ($(ls "$OUT"/png/*.phone.png | wc -l | tr -d ' ')개 화면)"
