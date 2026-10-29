@@ -10,7 +10,7 @@ from pathlib import Path
 
 from moonlet_server.ui import compat
 from moonlet_server.ui.nodes import (
-    COMMAND_TYPES, NODE_TYPES, avatar, button, card, count, empty_state, navigate, screen, section, spacer, status, text,
+    COMMAND_TYPES, NODE_TYPES, avatar, button, card, count, empty_state, navigate, screen, section, spacer, status, text, toast,
 )
 
 from test_ui import walk
@@ -85,6 +85,21 @@ def test_compat_lowers_renderer3_screen_to_renderer2():
             assert all(v is None or isinstance(v, (int, float)) for v in values), node
     tinted = next(n for n in low["body"] if n["type"] == "card")
     assert "variant" not in tinted and tinted["color"] == "primary_container"
+
+
+def test_renderer3_sample_uses_tokens_and_lowers_cleanly():
+    from test_ui_snapshot import renderer3_sample
+
+    sample = renderer3_sample()
+    assert not _violations(sample)
+    low = compat.downgrade(sample, 2)
+    assert {n["type"] for n in walk(low["body"]) if "type" in n} <= NODE_TYPES | COMMAND_TYPES
+
+
+def test_toast_action_is_kept_for_old_apps():
+    # 구버전은 action을 모르는 속성으로 무시하고 글만 보인다 — 낮출 필요가 없다.
+    effects = [toast("완료했어요", action={"label": "실행 취소", "command": navigate("x")})]
+    assert compat.downgrade_effects(effects, 2) == effects
 
 
 def test_compat_keeps_renderer3_screen_as_is():

@@ -1,13 +1,16 @@
 package com.stellaforge.moonlet.ui.sdui
 
 import com.stellaforge.moonlet.core.ui.UiScreen
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 class UiEntryTest {
@@ -88,5 +91,29 @@ class UiEntryTest {
 
         assertEquals(JsonPrimitive("1"), entry.form["a"])
         assertFalse("a" in entry.dirty)
+    }
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun renderer3ScreenReadsFabAndToastAction() {
+        val screen = json.decodeFromString<UiScreen>(
+            """{"route":"checklist","title":"체크리스트","body":[],
+               "fab":{"type":"button","label":"추가하기","action":{"type":"navigate","route":"checklist/add","params":{}}}}""",
+        )
+        assertEquals("추가하기", screen.fab?.str("label"))
+        val toast = json.parseToJsonElement(
+            """{"type":"toast","message":"완료했어요","action":{"label":"실행 취소","command":{"type":"call","name":"toggle","args":{"id":1}}}}""",
+        ) as JsonObject
+        assertEquals("실행 취소", toast.obj("action")?.str("label"))
+        assertEquals("toggle", toast.obj("action")?.commands("command")?.single()?.str("name"))
+    }
+
+    @Test
+    fun unknownScreenKeysAreIgnored() {
+        // 렌더러 2 앱처럼 모르는 키(앞으로 생길 것)가 와도 화면을 읽는다.
+        val screen = json.decodeFromString<UiScreen>("""{"route":"r","title":"t","body":[],"footer":{"type":"text"},"future":1}""")
+        assertNull(screen.fab)
+        assertEquals("t", screen.title)
     }
 }

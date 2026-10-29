@@ -13,8 +13,11 @@ import kotlinx.serialization.json.JsonObject
  * 서버 정의 화면(SDUI)의 렌더러 버전. 서버는 X-Moonlet-UI 헤더로 이 값을 받아 구버전 앱에 다른 화면을 줄 수 있다.
  * 렌더러에 노드 타입·명령을 추가하면 올린다.
  * 2: image_picker 노드, image·open_url의 "/"로 시작하는 주소를 서버 주소 기준으로 연다.
+ * 3: 디자인 시스템(docs/design-system.md) — 새 색 이름(Theme.kt MoonletColors)·간격·모서리·아이콘 크기 이름,
+ *    노드 status·count·avatar·section·empty_state, 화면 fab, toast action, checkbox shape circle,
+ *    chips style segmented, list_item size large, card variant tinted, danger 버튼은 테두리.
  */
-const val UI_RENDERER_VERSION = 2
+const val UI_RENDERER_VERSION = 3
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
@@ -28,6 +31,8 @@ data class UiScreen(
     val body: List<JsonObject> = emptyList(),
     val actions: List<JsonObject> = emptyList(),
     val topics: List<String> = emptyList(),
+    /** 화면 오른쪽 아래에 떠 있는 button 노드(렌더러 3). */
+    val fab: JsonObject? = null,
 )
 
 @Serializable

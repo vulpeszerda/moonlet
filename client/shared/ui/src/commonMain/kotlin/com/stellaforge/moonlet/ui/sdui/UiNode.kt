@@ -56,7 +56,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.stellaforge.moonlet.ui.components.Avatar
+import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.components.ButtonVariant
+import com.stellaforge.moonlet.ui.components.CountBadge
+import com.stellaforge.moonlet.ui.components.EmptyState
+import com.stellaforge.moonlet.ui.components.RoundCheck
+import com.stellaforge.moonlet.ui.components.SectionHeader
+import com.stellaforge.moonlet.ui.components.Segmented
+import com.stellaforge.moonlet.ui.components.StatusIndicator
+import com.stellaforge.moonlet.ui.components.StatusStyle
 import com.stellaforge.moonlet.ui.components.CardVariant
 import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.MoonletButton
@@ -118,6 +127,36 @@ internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = M
         "badge" -> Box(modifier.common(node, scope.onCommands)) {
             TextPill(node.str("text").orEmpty(), uiColor(node.str("color")) ?: MoonletTheme.colors.statusIdleBg)
         }
+        // 렌더러 3: 디자인 시스템 컴포넌트와 1:1(docs/design-system.md)
+        "status" -> StatusIndicator(
+            node.str("label").orEmpty(),
+            node.str("tone") ?: "idle",
+            when (node.str("style")) {
+                "dot" -> StatusStyle.DOT
+                "dot_text" -> StatusStyle.DOT_TEXT
+                else -> StatusStyle.PILL
+            },
+            modifier.common(node, scope.onCommands),
+        )
+        "count" -> CountBadge(node.int("value") ?: 0, node.str("tone") ?: "accent", modifier.common(node, scope.onCommands))
+        "avatar" -> Avatar(
+            node.str("name").orEmpty(),
+            node.int("seed") ?: 0,
+            when (node.str("size")) {
+                "s" -> AvatarSize.S
+                "l" -> AvatarSize.L
+                else -> AvatarSize.M
+            },
+            modifier.common(node, scope.onCommands),
+        )
+        "section" -> SectionHeader(node.str("title").orEmpty(), modifier.common(node, scope.onCommands))
+        "empty_state" -> EmptyState(
+            node.str("text").orEmpty(),
+            modifier.common(node, scope.onCommands),
+            icon = rememberPathIcon(node.str("icon")),
+            error = node.str("variant") == "error",
+            button = node.obj("button")?.let { { UiNode(it, scope) } },
+        )
         else -> node.obj("fallback")?.let { UiNode(it, scope, modifier) }
     }
 }
@@ -262,6 +301,14 @@ private fun UiToggle(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     }
     val label = node.str("label")
     val isSwitch = node.type == "switch"
+    // 둥근 큰 체크(렌더러 3): 28dp 동그라미, 누르는 영역 48dp. 할 일 행의 앞자리에 쓴다.
+    if (!isSwitch && node.str("shape") == "circle") {
+        Row(modifier.common(node, scope.onCommands), verticalAlignment = Alignment.CenterVertically) {
+            RoundCheck(checked, onChange)
+            label?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+        }
+        return
+    }
     if (label == null) {
         if (isSwitch) Switch(checked, onChange, modifier.common(node, scope.onCommands))
         else Checkbox(checked, onChange, modifier.common(node, scope.onCommands))
@@ -291,6 +338,19 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
         is JsonArray -> current.mapNotNull { it.text }.toSet()
         null -> emptySet()
         else -> setOfNotNull(current.text)
+    }
+    // 분할 버튼(렌더러 3): 하나만 고르는 칩 묶음을 Segmented로.
+    if (node.str("style") == "segmented" && !multi) {
+        Segmented(
+            node.objects("options").mapNotNull { o -> o.str("value")?.let { it to (o.str("label") ?: it) } },
+            selected.firstOrNull(),
+            onSelect = { value ->
+                scope.onEdit(id, JsonPrimitive(value))
+                scope.onCommands(node.commands("action"))
+            },
+            modifier = modifier.common(node, scope.onCommands),
+        )
+        return
     }
     FlowRow(modifier.common(node, scope.onCommands), horizontalArrangement = horizontalArrangement(null, node.space("spacing") ?: 8f)) {
         node.objects("options").forEach { option ->
