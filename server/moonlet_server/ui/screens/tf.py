@@ -445,7 +445,8 @@ def node_screen(ctx: UiContext) -> dict:
     blocked = sum(len(m["blocked"]) for m in modules)
     inbox = board["inbox"]
     reports = [t for t in inbox if t["kind"] != "decision"]
-    busy_first = sorted(modules, key=lambda m: _module_state(m)[0] == "쉼")
+    # 순서는 고정한다(#47): 상태로 정렬하면 갱신 때마다 줄이 뛴다. Leader(사람의 창구)만 맨 위, 나머지는 tf가 주는 순서.
+    ordered = sorted(modules, key=lambda m: m["address"] != board.get("leader"))
 
     children = [n for n in tf.load_nodes(ctx.app.state.settings) if n.parent == node.id]
     mine = [] if readonly else board.get("mine", [])[:5]
@@ -470,7 +471,7 @@ def node_screen(ctx: UiContext) -> dict:
                           or _group(_row_item(icon("check_circle", size=20, color="primary"),
                                               text("처리할 일이 없어요", style="body_medium", color="on_surface_variant")))),
         _section("모듈", len(modules)),
-        _group(*[_module_row(node, m, names) for m in busy_first]),
+        _group(*[_module_row(node, m, names) for m in ordered]),
         children and _section("하위 tf"),
         children and _group(*[
             _row_item(icon("account_tree", size=20, color="secondary"),
