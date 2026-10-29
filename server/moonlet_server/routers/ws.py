@@ -8,10 +8,12 @@
                      {"type":"msg","id":...,"kind":...,"title":...,"body":...,"created_at":...}
                      {"type":"pong"}
                      {"type":"ui","topics":[...]}   (서버 정의 화면 갱신 알림, ack 없음)
+  원격 조종(데스크톱): rc_state·rc_result(기기 → 서버), rc·rc_off(서버 → 기기) — 형식은 rc.py.
 토큰을 URL에 싣지 않으려고 인증은 첫 프레임으로 한다(브라우저 WebSocket은 헤더를 못 붙인다).
 """
 
 import asyncio
+import json
 import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -71,7 +73,7 @@ async def realtime(websocket: WebSocket) -> None:
 
     hub = app.state.hub
     messenger = app.state.messenger
-    connection = Connection(websocket, device_id, user_id)
+    connection = Connection(websocket, device_id, user_id, str(frame.get("platform")))
     await hub.register(connection)
     log.info("웹소켓 연결 user=%s device=%s", user_id, device_id)
     try:
@@ -79,16 +81,22 @@ async def realtime(websocket: WebSocket) -> None:
         messenger.replay_pending(device_id)
         idle = app.state.settings.ws_idle_timeout_seconds
         while True:
-            frame = await asyncio.wait_for(websocket.receive_json(), idle)
+            raw = await asyncio.wait_for(websocket.receive_text(), idle)
+            frame = json.loads(raw)
             match frame.get("type"):
                 case "ping":
                     await connection.send({"type": "pong"})
                 case "ack":
                     messenger.ack(device_id, [str(frame.get("id"))], channel="ws")
+                case "rc_state":
+                    app.state.rc.on_state(connection, frame)
+                case "rc_result":
+                    app.state.rc.on_result(connection, frame, len(raw))
     except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, RuntimeError):
         pass
     finally:
         hub.unregister(connection)
+        app.state.rc.on_disconnect(connection)
         log.info("웹소켓 종료 user=%s device=%s", user_id, device_id)
         await _close(websocket, 1000, "bye")
 

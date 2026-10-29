@@ -29,7 +29,10 @@ FEATURES: tuple[Feature, ...] = (
 # 집주인 계정에만 붙는 메뉴. 역할 권한이 아니므로 Captain으로 올리거나 Roles에서 켜도 다른 사람에게는 생기지 않는다.
 OWNER_FEATURES: tuple[Feature, ...] = (
     Feature("admin.claude", "Claude", "admin", 120, "info"),
+    # 맥미니의 AI가 Windows PC를 조종하는 것(rc.py)의 상태·기록·[모두 끊기]. 서버 정의 화면(ui/screens/remote.py).
+    Feature("admin.remote", "원격 조종", "admin", 125, "computer"),
 )
+OWNER_FEATURES_BY_KEY = {f.key: f for f in OWNER_FEATURES}
 
 # tf 인스턴스 보기·처리. 역할이 아니라 사람마다 집주인이 인스턴스를 골라 준다(tf.py) — 받은 인스턴스가 있을 때만 메뉴가 생긴다.
 TF_FEATURE = Feature("tf", "TF", "admin", 105, "account_tree", pin=3)

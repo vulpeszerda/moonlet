@@ -12,7 +12,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from ..catalog import FEATURES_BY_KEY, TF_FEATURE
+from ..catalog import FEATURES_BY_KEY, OWNER_FEATURES_BY_KEY, TF_FEATURE
 from ..deps import CurrentUser, SessionDep
 from ..ui import screens  # noqa: F401  (화면·액션 등록)
 from ..ui.compat import downgrade, downgrade_effects
@@ -23,8 +23,8 @@ from ..views import granted_keys
 router = APIRouter(prefix="/api/ui", tags=["ui"])
 
 ROUTE_PATTERN = r"^[a-z][a-z0-9._-]*(/[a-z0-9._-]+)*$"
-# 역할 권한 메뉴 + 사람마다 주는 메뉴(tf). 권한은 granted_keys로 검사한다.
-SDUI_FEATURES = {**FEATURES_BY_KEY, TF_FEATURE.key: TF_FEATURE}
+# 역할 권한 메뉴 + 집주인 전용 메뉴 + 사람마다 주는 메뉴(tf). 권한은 granted_keys로 검사한다.
+SDUI_FEATURES = {**FEATURES_BY_KEY, **OWNER_FEATURES_BY_KEY, TF_FEATURE.key: TF_FEATURE}
 
 
 class ScreenRequest(BaseModel):
@@ -112,6 +112,9 @@ async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep
     else:
         effects = result
 
+    # 액션은 스레드에서 돌아 웹소켓으로 바로 못 보낸다. 미뤄 둔 일(ctx.after)을 여기서 한다.
+    for job in ctx.after:
+        await job()
     if ctx.invalidated:
         await request.app.state.hub.broadcast({"type": "ui", "topics": sorted(ctx.invalidated)})
     return {"effects": downgrade_effects(effects, version)}

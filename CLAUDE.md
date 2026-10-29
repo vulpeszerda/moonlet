@@ -115,6 +115,20 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - API: `GET /api/claude/status` · `POST /api/claude/login`(URL) · `POST /api/claude/login/code` · `DELETE /api/claude/login`.
   테스트는 실제 CLI처럼 동작하는 가짜 `claude`(`tests/test_claude.py`)와 `MOONLET_CLAUDE_BIN`/`MOONLET_CLAUDE_CONFIG_DIR`로 한다.
 
+## 원격 조종 (`admin.remote`, 설계 AR-16)
+
+- 맥미니의 AI(Claude Code)가 Windows PC의 Moonlet 데스크톱 앱을 통해 화면을 찍고 마우스·키보드를 움직인다.
+  통로는 기존 웹소켓 `/ws`(`rc_state`·`rc_result` 기기→서버, `rc`·`rc_off` 서버→기기, 형식은 `rc.py` 머리말).
+- **조종 API는 공개 포트에 없다.** `MOONLET_RC_LOCAL_PORT`(기본 0 = 꺼짐)를 주면 서버가 같은 프로세스 안에서
+  `127.0.0.1:<포트>`에 작은 앱(`rc_local.py`: `GET /rc/devices`·`POST /rc/devices/{기기}/do`·`GET /rc/log`)을 따로 연다.
+  Cloudflare Tunnel은 8790만 가리키므로 밖에서 닿지 않는다. 인증은 `MOONLET_RC_TOKEN_FILE`(없으면 서버가 0600으로 만든다)의 값을
+  `Authorization: Bearer`로. 시그널 처리기를 건드리지 않는 `uvicorn.Server` 하위 클래스라 launchd 재시작은 바깥 서버가 받는다.
+- 조종 가능 = 연결 중 · 집주인 계정 기기 · `desktop` · 기기의 마지막 `rc_state`가 허용이고 기한 안. 아니면 바로 409(줄 세우지 않음).
+  한 기기에 한 명령씩(잠금), 결과가 안 오면 504/502 "결과를 모름"(다시 보내지 않음). 허용은 **기기에서만** 켠다 — 서버·AI는 끄기만(`rc_off`).
+- 모든 명령은 `Record` `rc_log`(최근 5000건)에 남는다. `type` 글자는 앞 200자, `secret`이면 글자 수만. 서버 로그 파일에는 args를 안 쓴다.
+- 관리 화면 `admin.remote`(SDUI, `ui/screens/remote.py`): `catalog.OWNER_FEATURES`라 집주인에게만 — 기기·허용 상태, 최근 기록 50건, [모두 끊기].
+- AI 쪽 창구는 CLI `scripts/moonlet-rc`와 스킬 `ops/claude-skills/moonlet-remote`. 시험: `tests/test_rc.py`(로컬 앱을 같은 이벤트 루프에서 부른다).
+
 ## tf 모니터링 (`tf`)
 
 - 이 맥에서 도는 tf(taskforce, `vulpeszerda/taskforce-engine`) 인스턴스의 모듈 상태·티켓을 보고, 루트 tf의 사람 inbox(`@up`)를

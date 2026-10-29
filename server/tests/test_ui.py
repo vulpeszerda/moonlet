@@ -185,7 +185,7 @@ def test_owner_home_is_all_menus(client):
     assert "오늘 할 일 1개 남음 · 0/1 끝냄" in [n.get("text") for n in nodes]
     assert [n["title"] for n in nodes if n.get("type") == "section"] == ["메뉴", "관리", "가족"]
     # 맨 위 내 이름 줄 → 앱 '나' 화면, 그다음 묶음별 모든 메뉴(막대에 있는 대화·할 일·TF도)
-    assert _menu_keys(nodes) == ["me", "messages", "checklist", "vpn", "admin.members", "tf", "admin.roles", "admin.claude"]
+    assert _menu_keys(nodes) == ["me", "messages", "checklist", "vpn", "admin.members", "tf", "admin.roles", "admin.claude", "admin.remote"]
     menu = {n["headline"]: n for n in nodes if n.get("type") == "list_item"}
     assert menu["할 일"]["leading"]["name"] == "task_alt"
     assert {"type": "count", "value": 1, "tone": "accent"} in list(walk(menu["할 일"]["trailing"]))

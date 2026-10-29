@@ -35,6 +35,7 @@ SNAPSHOTS = [
     ("tf-log", "tf/log", {"node": "tftf:/", "run": "R-12"}),
     ("tf-send", "tf/send", {"node": "tftf:/"}),
     ("tf-access", "tf/access", {}),
+    ("admin-remote", "admin.remote", {}),
 ]
 
 CHECKLIST = [
