@@ -1,6 +1,7 @@
 package com.stellaforge.moonlet.android
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -16,16 +17,15 @@ import com.stellaforge.moonlet.core.messaging.InboxMessage
 class MessageNotifier(private val context: Context) {
 
     fun ensureChannel() {
-        val channel = NotificationChannel(CHANNEL_ID, "메시지", NotificationManager.IMPORTANCE_HIGH)
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "메시지", NotificationManager.IMPORTANCE_HIGH))
+        // 메시지와 따로 둬서 휴대폰 설정에서 이것만 끌 수 있다(#55).
+        manager.createNotificationChannel(
+            NotificationChannel(TF_ASK_CHANNEL_ID, "tf 의견 요청", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) },
+        )
     }
 
     fun show(message: InboxMessage) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
         val open = PendingIntent.getActivity(
             context,
             0,
@@ -41,10 +41,45 @@ class MessageNotifier(private val context: Context) {
             .setContentIntent(open)
             .build()
         // 같은 메시지가 혹시 다시 와도 알림이 하나로 합쳐지도록 메시지 ID로 식별한다.
-        NotificationManagerCompat.from(context).notify(message.id, 0, notification)
+        notify(message.id, notification)
+    }
+
+    /** 서버가 보낸 tf 의견 요청(type=tf_ask). 누르면 그 티켓 화면(menu·route·params)을 연다. */
+    fun showTfAsk(data: Map<String, String>) {
+        val ticket = data["ticket"] ?: return
+        val intent = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_MENU, data["menu"])
+            .putExtra(MainActivity.EXTRA_ROUTE, data["route"])
+            .putExtra(MainActivity.EXTRA_PARAMS, data["params"])
+        // 티켓마다 따로 둬야 앞 알림의 화면 경로로 덮이지 않는다.
+        val open = PendingIntent.getActivity(
+            context, ticket.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val body = data["body"].orEmpty()
+        val notification = NotificationCompat.Builder(context, TF_ASK_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(data["title"] ?: "의견이 필요해요")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .build()
+        notify("tf:$ticket", notification)
+    }
+
+    private fun notify(tag: String, notification: Notification) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        NotificationManagerCompat.from(context).notify(tag, 0, notification)
     }
 
     private companion object {
         const val CHANNEL_ID = "messages"
+        const val TF_ASK_CHANNEL_ID = "tf_ask"
     }
 }

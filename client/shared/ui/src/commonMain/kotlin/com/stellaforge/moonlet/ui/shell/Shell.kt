@@ -77,6 +77,8 @@ internal fun Shell(core: MoonletCore, me: Me) {
     // 권한이 바뀌어 현재 메뉴가 사라지면 첫 메뉴로 돌아간다.
     val selected = me.menus.firstOrNull { it.key == selectedKey } ?: me.menus.firstOrNull()
     LaunchedEffect(selected?.key) { selected?.let { selectedKey = it.key } }
+    // 알림 등에서 화면을 열어 달라고 하면 그 메뉴로 옮긴다(화면은 그 메뉴의 ServerScreen이 쌓는다).
+    LaunchedEffect(core) { core.openRequests.collect { link -> link?.let { selectedKey = it.menu } } }
 
     val scope = rememberCoroutineScope()
     val signOut: () -> Unit = { scope.launch { core.session.signOut() } }

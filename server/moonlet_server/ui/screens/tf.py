@@ -33,8 +33,6 @@ KIND_LABELS = {
     "feedback": "피드백", "ops": "운영",
 }
 STATUS_LABELS = {"todo": "대기", "doing": "처리 중", "done": "완료", "dropped": "포기", "cancelled": "취소", "blocked": "막힘"}
-# 선택지는 tf가 inbox 항목마다 주는 choices를 그대로 쓴다(tf #131). 아래는 choices가 없는 옛 tf용 대체 목록.
-DECISION_CHOICES = ("채택", "수정 채택", "기각", "보류")
 # tf #131에서 코멘트가 있어야 받는 선택. tf도 거절하지만 화면에서 먼저 막는다.
 NEEDS_COMMENT = ("다른 방향", "다시 해 줘", "후속 지시")
 # 티켓 본문(JSON)의 흔한 키를 사람이 읽는 순서·이름으로. 나머지 키는 뒤에 키 이름 그대로.
@@ -849,16 +847,8 @@ def _choices(ctx: UiContext, node: tf.Node, t: dict) -> list[str]:
     return _item_choices(next((i for i in board["inbox"] if i.get("id") == t["id"]), t))
 
 
-def _item_choices(item: dict) -> list[str]:
-    if isinstance(item.get("choices"), list) and item["choices"]:
-        return [str(c) for c in item["choices"]]
-    return list(DECISION_CHOICES) if item.get("kind") == "decision" else ["확인"]
-
-
-def _is_report(item: dict) -> bool:
-    """확인만 하면 되는 보고 — 고를 답이 "확인" 하나뿐(#54). 종류(kind)가 아니라 답으로 나눠, 선택지가 있는 보고는 의견 필요로 간다.
-    노드 화면의 "보고" 구역과 "모두 확인"(ack_all)이 같은 기준을 쓴다."""
-    return _item_choices(item) == ["확인"]
+_item_choices = tf.item_choices
+_is_report = tf.is_report
 
 
 @ui_screen("tf/ticket")

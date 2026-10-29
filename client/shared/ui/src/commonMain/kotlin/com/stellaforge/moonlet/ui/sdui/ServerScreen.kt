@@ -48,6 +48,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 
 private val UiJson = Json { ignoreUnknownKeys = true }
@@ -148,6 +149,15 @@ internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootR
 
     fun reload() {
         viewModelScope.launch { fetch(current, keepEdits = true) }
+    }
+
+    /** 바깥에서 화면 하나를 연다 — 서버가 주는 navigate 명령과 같다. */
+    fun open(route: String, params: Map<String, String>) {
+        run(listOf(JsonObject(mapOf(
+            "type" to JsonPrimitive("navigate"),
+            "route" to JsonPrimitive(route),
+            "params" to JsonObject(params.mapValues { JsonPrimitive(it.value) }),
+        ))))
     }
 
     fun back() {
@@ -272,6 +282,12 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                 is UiEvent.OpenUrl -> runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, event.url)) }
                 is UiEvent.OpenMenu -> onOpenMenu(event.key)
             }
+        }
+    }
+    // 알림 등에서 이 메뉴의 화면을 열어 달라고 하면 navigate처럼 쌓는다(한 번만).
+    LaunchedEffect(vm) {
+        core.openRequests.collect { link ->
+            if (link?.menu == menu.key && core.openRequests.compareAndSet(link, null)) vm.open(link.route, link.params)
         }
     }
     // 하위 화면이 있으면 시스템 뒤로 가기(Android 뒤로, 웹 브라우저 뒤로 등)로 한 단계 돌아간다.

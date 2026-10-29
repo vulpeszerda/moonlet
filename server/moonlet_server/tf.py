@@ -29,11 +29,13 @@ from urllib.parse import urlencode
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import Record, User
+from .models import Device, Record, User
+from .push import PushSender
 
 log = logging.getLogger(__name__)
 
 ACCESS_COLLECTION = "tf_access"
+NOTIFIED_COLLECTION = "tf_notified"  # 노드마다 의견 요청 알림을 보낸 티켓(#55)
 DEFAULT_NODES_FILE = Path.home() / ".config" / "taskforce" / "nodes.toml"
 TICKET_ID = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 MODULE_ADDR = re.compile(r"^/?[A-Za-z0-9_-]{1,32}$")
@@ -262,6 +264,22 @@ class TfCli:
         return self.run(node, "resume" if resume else "pause", f"--reason={why}", "--", node.path, module.lstrip("/"), parse=False)
 
 
+# 선택지는 tf가 inbox 항목마다 주는 choices를 그대로 쓴다(tf #131). 아래는 choices가 없는 옛 tf용 대체 목록.
+DECISION_CHOICES = ("채택", "수정 채택", "기각", "보류")
+
+
+def item_choices(item: dict) -> list[str]:
+    if isinstance(item.get("choices"), list) and item["choices"]:
+        return [str(c) for c in item["choices"]]
+    return list(DECISION_CHOICES) if item.get("kind") == "decision" else ["확인"]
+
+
+def is_report(item: dict) -> bool:
+    """확인만 하면 되는 보고 — 고를 답이 "확인" 하나뿐(#54). 종류(kind)가 아니라 답으로 나눠, 선택지가 있는 보고는 의견 필요로 간다.
+    노드 화면의 "보고" 구역·"모두 확인"(ack_all)과 의견 요청 알림(#55)이 같은 기준을 쓴다."""
+    return item_choices(item) == ["확인"]
+
+
 def _ticket(tid: str) -> str:
     if not TICKET_ID.match(tid or ""):
         raise TfError("잘못된 티켓 번호예요")
@@ -290,15 +308,19 @@ class TfWatcher:
     """살아 있는 노드마다 `watch`를 하나씩 띄워 두고, 사건을 모아 SDUI 주제 갱신으로 보낸다.
 
     진행 한 줄(ticket.progress)은 자주 오므로 주제를 잠깐 모았다가 한 번에 보낸다. 끊기면 마지막 seq부터 이어 받는다.
+    루트 노드에 티켓 사건이 오면 inbox를 읽어, 새로 온 의견 요청을 안드로이드 기기에 푸시로 알린다(#55).
     """
 
-    def __init__(self, settings, db, hub):
+    def __init__(self, settings, db, hub, push: PushSender | None = None):
         self.settings = settings
         self.db = db
         self.hub = hub
+        self.push = push
+        self.cli = TfCli(settings)
         self.tasks: dict[str, asyncio.Task] = {}
         self.seq: dict[str, int] = {}
         self.pending: dict[str, set[str]] = {}  # 인스턴스 → 주제
+        self.inbox_changed: dict[str, Node] = {}  # 노드 → inbox를 다시 볼 루트 노드
         self._main: asyncio.Task | None = None
 
     def start(self) -> None:
@@ -366,6 +388,8 @@ class TfWatcher:
             topics.add(f"tf:{node.id}:{event['ticket']}")
         if str(event.get("type", "")).startswith(("ticket.", "engine.", "module.")):
             topics.add("tf")
+        if node.is_root and str(event.get("type", "")).startswith("ticket."):
+            self.inbox_changed[node.id] = node
 
     async def _flush(self) -> None:
         pending, self.pending = self.pending, {}
@@ -373,3 +397,62 @@ class TfWatcher:
             with self.db.open() as session:
                 user_ids = users_for_instance(session, instance)
             await self.hub.broadcast({"type": "ui", "topics": sorted(topics)}, user_ids=user_ids)
+        changed, self.inbox_changed = self.inbox_changed, {}
+        for node in changed.values():
+            await self.notify_asks(node)
+
+    async def notify_asks(self, node: Node) -> None:
+        """inbox의 의견 요청 중 아직 알리지 않은 것을 그 인스턴스를 볼 수 있는 사람의 안드로이드 기기로 보낸다.
+
+        보낸 티켓은 DB에 남겨 watch 재연결·서버 재시작 뒤에도 다시 보내지 않는다. 노드를 처음 볼 때는 지금 inbox를
+        기록만 한다(이 기능을 켠 날 쌓여 있던 요청이 한꺼번에 울리지 않게).
+        """
+        if self.push is None:
+            return
+        try:
+            board = await asyncio.to_thread(self.cli.board, node)
+        except TfError as e:
+            log.warning("tf 의견 요청 확인 실패 %s: %s", node.id, e)
+            return
+        asks = [i for i in board.get("inbox", []) if i.get("id") and not is_report(i)]
+        with self.db.open() as session:
+            record = next(
+                (r for r in session.scalars(select(Record).where(Record.collection == NOTIFIED_COLLECTION))
+                 if r.data.get("node") == node.id),
+                None,
+            )
+            fresh = [] if record is None else [i for i in asks if i["id"] not in record.data.get("tickets", [])]
+            # 지금 inbox에 남은 것만 기억한다(답한 티켓은 다시 오지 않는다).
+            data = {"node": node.id, "tickets": sorted(i["id"] for i in asks)}
+            if record is None:
+                session.add(Record(collection=NOTIFIED_COLLECTION, data=data))
+            else:
+                record.data = data
+            session.commit()
+            if not fresh:
+                return
+            user_ids = users_for_instance(session, node.instance)
+            tokens = list(session.scalars(
+                select(Device.push_token).where(
+                    Device.user_id.in_(user_ids), Device.platform == "android", Device.push_token.is_not(None)
+                )
+            ))
+        for item in fresh:
+            for token in tokens:
+                result = await self.push.send(token, ask_payload(node, item))
+                log.info("tf 의견 요청 알림 %s %s → %s", node.id, item["id"], result)
+
+
+def ask_payload(node: Node, item: dict) -> dict[str, str]:
+    """의견 요청 푸시(FCM data — 값은 모두 문자열). 메시지와 달리 `id`를 넣지 않는다:
+    옛 앱은 `id`가 없는 푸시를 무시하므로 메시지로 잘못 보이지 않는다."""
+    return {
+        "type": "tf_ask",
+        "title": f"의견이 필요해요 · {node.instance}",
+        "body": str(item.get("title") or item["id"]),
+        "ticket": item["id"],
+        # 알림을 누르면 열 화면: tf 메뉴에서 tf/ticket(node, t)
+        "menu": "tf",
+        "route": "tf/ticket",
+        "params": json.dumps({"node": node.id, "t": item["id"]}),
+    }

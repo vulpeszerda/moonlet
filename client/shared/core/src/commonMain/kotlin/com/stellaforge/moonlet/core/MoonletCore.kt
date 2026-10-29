@@ -27,6 +27,7 @@ import com.stellaforge.moonlet.core.vpn.VpnTunnel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
@@ -88,6 +89,9 @@ class MoonletCore(private val platform: PlatformServices) {
         scope = scope,
     )
     val vpn = VpnManager(api, platform.vpnTunnel, device)
+
+    /** 바깥(알림 등)에서 열어 달라는 서버 정의 화면. 화면 틀이 그 메뉴로 옮겨 화면을 쌓은 뒤 비운다. */
+    val openRequests = MutableStateFlow<ScreenLink?>(null)
 
     init {
         session.beforeSignOut = {
@@ -157,3 +161,6 @@ class MoonletCore(private val platform: PlatformServices) {
         if (session.state.value is SessionState.SignedIn) scope.launch { updates.check() }
     }
 }
+
+/** 메뉴 [menu] 안의 서버 정의 화면 [route]([params]) — SDUI navigate 명령과 같은 값. */
+data class ScreenLink(val menu: String, val route: String, val params: Map<String, String>)

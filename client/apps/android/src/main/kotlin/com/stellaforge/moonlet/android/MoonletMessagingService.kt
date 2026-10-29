@@ -14,6 +14,11 @@ class MoonletMessagingService : FirebaseMessagingService() {
     private val app get() = application as MoonletApplication
 
     override fun onMessageReceived(message: RemoteMessage) {
+        // tf 의견 요청은 메시지가 아니다(받은편지함·ack 없음). 앱을 보고 있어도 소리·진동으로 알린다(#55).
+        if (message.data["type"] == "tf_ask") {
+            app.notifier.showTfAsk(message.data)
+            return
+        }
         // 이 콜백은 백그라운드 스레드에서 불리고, 반환하면 프로세스가 곧 정리될 수 있어 끝까지 기다린다.
         val fresh = runBlocking { app.core.messages.receivePush(message.data) }
         Log.i("Moonlet", "FCM 수신 id=${message.data["id"]} ${if (fresh == null) "(중복 → 무시)" else "(새 메시지)"}")
