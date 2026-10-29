@@ -19,8 +19,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.minutes
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RemoteControlAgentTest {
@@ -74,7 +74,7 @@ class RemoteControlAgentTest {
     @Test
     fun enabledRunsCommandsAndReportsState() = runTest {
         val agent = agent()
-        agent.enable(8.hours)
+        agent.enable()
         agent.onFrame(rc("1", "click", """{"x":10,"y":20,"button":"right","count":2}"""))
         agent.onFrame(rc("2", "type", """{"text":"안녕하세요 ABC"}"""))
         agent.onFrame(rc("3", "key", """{"combo":"ctrl+l"}"""))
@@ -87,14 +87,15 @@ class RemoteControlAgentTest {
         val state = states().last()
         assertEquals("STELLA-PC", state["host"]!!.jsonPrimitive.contentOrNull)
         assertEquals("1568", state["screen"]!!.jsonObject["w"]!!.jsonPrimitive.contentOrNull)
-        assertEquals("1970-01-01T08:00:00Z", state["until"]!!.jsonPrimitive.contentOrNull)
+        assertTrue(state["enabled"]!!.jsonPrimitive.boolean)
+        assertNull(state["until"]) // 기한을 보내지 않는다 — 서버는 없으면 "끌 때까지"로 본다
         assertEquals("shot", agent.status.value.lastOp) // '조종 중' 표시창에 나오는 마지막 명령
     }
 
     @Test
     fun badArgsAndUnknownKeyAreErrorsNotCrashes() = runTest {
         val agent = agent()
-        agent.enable(null)
+        agent.enable()
         agent.onFrame(rc("1", "key", """{"combo":"hyper+x"}"""))
         agent.onFrame(rc("2", "click", """{"x":"a"}"""))
         agent.onFrame(rc("3", "powershell", "{}"))
@@ -119,39 +120,42 @@ class RemoteControlAgentTest {
     }
 
     @Test
-    fun expiresByItselfAndSendsState() = runTest {
+    fun staysOnUntilTurnedOff() = runTest {
         val agent = agent()
-        agent.enable(1.hours)
+        agent.enable()
         runCurrent()
-        advanceTimeBy(59.minutes)
+        advanceTimeBy(30.days) // 기한이 없다(사람 결정 UP-67)
         runCurrent()
         assertTrue(agent.status.value.enabled)
-        advanceTimeBy(2.minutes)
-        runCurrent()
-        assertFalse(agent.status.value.enabled)
-        assertFalse(states().last()["enabled"]!!.jsonPrimitive.boolean)
-        assertFalse(settings.getBoolean("moonlet.rc.enabled", true))
-    }
-
-    @Test
-    fun rcOffTurnsOffAndForeverHasNoUntil() = runTest {
-        val agent = agent()
-        agent.enable(null)
-        runCurrent()
-        assertNull(agent.status.value.untilMillis)
-        assertEquals("null", states().last()["until"].toString())
+        assertTrue(states().all { it["enabled"]!!.jsonPrimitive.boolean })
         agent.onFrame(Json.parseToJsonElement("""{"type":"rc_off","reason":"owner"}""").jsonObject)
         agent.onFrame(rc("1", "shot"))
         runCurrent()
         assertFalse(agent.status.value.enabled)
+        assertFalse(states().last()["enabled"]!!.jsonPrimitive.boolean)
+        assertFalse(settings.getBoolean("moonlet.rc.enabled", true))
         assertEquals("disabled", results().single()["error"]!!.jsonObject["code"]!!.jsonPrimitive.contentOrNull)
     }
 
     @Test
-    fun enabledStateSurvivesRestartUntilDeadline() = runTest {
-        agent().enable(1.hours)
-        val restarted = agent()
-        assertTrue(restarted.status.value.enabled)
-        assertEquals(3_600_000L, restarted.status.value.untilMillis)
+    fun enabledStateSurvivesRestart() = runTest {
+        agent().enable()
+        advanceTimeBy(30.days)
+        assertTrue(agent().status.value.enabled)
+    }
+
+    @Test
+    fun legacyDeadlineFromOldVersion() = runTest {
+        // 1.0.9가 기한을 두고 켠 뒤 앱이 꺼진 채 기한이 지났으면 꺼진 채 시작한다.
+        advanceTimeBy(2.hours)
+        settings.putBoolean("moonlet.rc.enabled", true)
+        settings.putLong("moonlet.rc.until", 1.hours.inWholeMilliseconds)
+        assertFalse(agent().status.value.enabled)
+        assertFalse(settings.getBoolean("moonlet.rc.enabled", true))
+        // 기한이 아직 남았으면 켜진 채로, 이제부터는 끌 때까지.
+        settings.putBoolean("moonlet.rc.enabled", true)
+        settings.putLong("moonlet.rc.until", 3.hours.inWholeMilliseconds)
+        assertTrue(agent().status.value.enabled)
+        assertFalse(settings.hasKey("moonlet.rc.until"))
     }
 }

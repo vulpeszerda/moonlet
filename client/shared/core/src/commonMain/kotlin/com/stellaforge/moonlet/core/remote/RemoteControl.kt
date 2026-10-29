@@ -6,17 +6,13 @@ import com.russhwolf.settings.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -29,15 +25,11 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.time.Clock
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.ExperimentalTime
-import kotlin.time.Instant
 
 /*
  * 원격 조종(설계 AR-16): 맥미니의 AI가 서버(/ws)를 거쳐 이 기기의 화면을 찍고 마우스·키보드를 움직인다.
- * 허용은 이 기기에서만 켠다(서버·AI는 끄기만). 실제 캡처·입력은 플랫폼의 [RemoteControlHost](지금은 Windows 데스크톱만).
+ * 허용은 이 기기에서만 켜고 끌 때까지 유지된다(기한 없음, 사람 결정 UP-67). 서버·AI는 끄기만. 실제 캡처·입력은 플랫폼의 [RemoteControlHost](지금은 Windows 데스크톱만).
  * 좌표는 늘 기본 shot 이미지(긴 변 [RemoteCoordinates.MAX_SIDE]px)의 픽셀 — 화면 배율은 호스트가 맞춘다.
  */
 
@@ -111,17 +103,16 @@ object RemoteKeys {
     }
 }
 
-/** 허용 상태. [untilMillis]가 null이면 끌 때까지. 마지막 명령은 '조종 중' 표시에 쓴다. */
+/** 허용 상태. 마지막 명령은 '조종 중' 표시에 쓴다. */
 data class RemoteStatus(
     val enabled: Boolean = false,
-    val untilMillis: Long? = null,
     val lastOp: String? = null,
     val lastAtMillis: Long? = null,
 )
 
 /**
  * 서버의 rc 명령을 받아 [host]로 하나씩 실행하고 결과를 [send]로 돌려준다. 허용 상태는 이 기기 [settings]에만 둔다.
- * 기한이 지나면 스스로 끄고 rc_state를 보낸다. 명령은 웹소켓 받기 루프와 다른 코루틴에서 돌아 캡처 중에도 pong을 받는다.
+ * 앱을 다시 켜도 허용은 남는다. 명령은 웹소켓 받기 루프와 다른 코루틴에서 돌아 캡처 중에도 pong을 받는다.
  */
 class RemoteControlAgent(
     private val host: RemoteControlHost,
@@ -138,30 +129,20 @@ class RemoteControlAgent(
 
     fun start() {
         scope.launch { for (command in commands) run(command) }
-        // 기한이 되면 끈다(앱을 다시 켜도 저장된 기한까지만).
-        scope.launch {
-            status.collectLatest { s ->
-                val until = s.untilMillis ?: return@collectLatest
-                if (!s.enabled) return@collectLatest
-                delay(max(0L, until - now()).milliseconds)
-                disable()
-            }
-        }
     }
 
-    /** 이 기기에서만 부른다. [duration]이 null이면 끌 때까지. */
-    fun enable(duration: Duration? = DEFAULT_DURATION) {
-        val until = duration?.let { now() + it.inWholeMilliseconds }
+    /** 이 기기에서만 부른다. 끌 때까지 유지된다. */
+    fun enable() {
         settings.putBoolean(KEY_ENABLED, true)
-        settings.putLong(KEY_UNTIL, until ?: FOREVER)
-        _status.update { it.copy(enabled = true, untilMillis = until) }
+        settings.remove(KEY_UNTIL)
+        _status.update { it.copy(enabled = true) }
         publishState()
     }
 
     fun disable() {
         settings.putBoolean(KEY_ENABLED, false)
         settings.remove(KEY_UNTIL)
-        _status.update { it.copy(enabled = false, untilMillis = null) }
+        _status.update { it.copy(enabled = false) }
         publishState()
     }
 
@@ -176,18 +157,12 @@ class RemoteControlAgent(
         }
     }
 
-    private fun isEnabled(): Boolean {
-        val s = _status.value
-        if (s.enabled && s.untilMillis != null && s.untilMillis <= now()) disable()
-        return _status.value.enabled
-    }
-
     private suspend fun run(frame: JsonObject) {
         val id = frame["id"]?.jsonPrimitive?.contentOrNull ?: return
         val op = frame["op"]?.jsonPrimitive?.contentOrNull.orEmpty()
         val args = runCatching { frame["args"]?.jsonObject }.getOrNull() ?: JsonObject(emptyMap())
         val result = try {
-            if (!isEnabled()) throw RemoteError("disabled", "이 기기에서 원격 조종 허용이 꺼져 있습니다")
+            if (!_status.value.enabled) throw RemoteError("disabled", "이 기기에서 원격 조종 허용이 꺼져 있습니다")
             _status.update { it.copy(lastOp = op, lastAtMillis = now()) }
             buildJsonObject {
                 put("type", "rc_result")
@@ -253,7 +228,6 @@ class RemoteControlAgent(
         val frame = buildJsonObject {
             put("type", "rc_state")
             put("enabled", s.enabled)
-            put("until", s.untilMillis?.let { JsonPrimitive(Instant.fromEpochMilliseconds(it).toString()) } ?: JsonNull)
             put("host", host.hostName)
             if (screen != null) {
                 putJsonObject("screen") {
@@ -272,18 +246,23 @@ class RemoteControlAgent(
 
     private fun load(): RemoteStatus {
         if (!settings.getBoolean(KEY_ENABLED, false)) return RemoteStatus()
-        val until = settings.getLong(KEY_UNTIL, FOREVER).takeIf { it != FOREVER }
-        if (until != null && until <= now()) return RemoteStatus()
-        return RemoteStatus(enabled = true, untilMillis = until)
+        // 1.0.9에서 기한을 두고 켠 뒤 앱이 꺼진 채 기한이 지났으면 꺼진 것으로 본다(앱이 떠 있었다면 그때 꺼졌다).
+        val legacyUntil = settings.getLong(KEY_UNTIL, FOREVER)
+        settings.remove(KEY_UNTIL)
+        if (legacyUntil != FOREVER && legacyUntil <= now()) {
+            settings.putBoolean(KEY_ENABLED, false)
+            return RemoteStatus()
+        }
+        return RemoteStatus(enabled = true)
     }
 
     private fun JsonObject.int(key: String): Int =
         this[key]?.jsonPrimitive?.intOrNull ?: throw RemoteError("bad_args", "${key}는 정수여야 합니다")
 
     companion object {
-        val DEFAULT_DURATION = 8.hours
         private val EMPTY = JsonObject(emptyMap())
         private const val KEY_ENABLED = "moonlet.rc.enabled"
+        /** 1.0.9가 저장하던 기한. 이제는 지난 기한을 읽고 지우기만 한다. */
         private const val KEY_UNTIL = "moonlet.rc.until"
         private const val FOREVER = -1L
     }
