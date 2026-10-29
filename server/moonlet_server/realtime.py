@@ -13,10 +13,13 @@ log = logging.getLogger(__name__)
 
 
 class Connection:
-    def __init__(self, websocket: WebSocket, device_id: str, user_id: int):
+    def __init__(self, websocket: WebSocket, device_id: str, user_id: int, platform: str = ""):
         self.websocket = websocket
         self.device_id = device_id
         self.user_id = user_id
+        self.platform = platform
+        # 원격 조종(rc.py): 기기가 마지막으로 보낸 rc_state. 연결이 끊기면 함께 사라진다.
+        self.rc_state: dict[str, Any] | None = None
         self._send_lock = asyncio.Lock()
 
     async def send(self, payload: dict[str, Any]) -> None:
@@ -32,6 +35,12 @@ class ConnectionHub:
 
     def is_connected(self, device_id: str) -> bool:
         return device_id in self._connections
+
+    def get(self, device_id: str) -> Connection | None:
+        return self._connections.get(device_id)
+
+    def connections(self) -> list[Connection]:
+        return list(self._connections.values())
 
     async def register(self, connection: Connection) -> None:
         previous = self._connections.get(connection.device_id)

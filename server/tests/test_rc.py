@@ -1,0 +1,261 @@
+"""원격 조종(rc.py · rc_local.py): 가짜 Windows 기기(웹소켓) ↔ 로컬 창구 ↔ 기록."""
+
+import base64
+import os
+import socket
+import stat
+import urllib.error
+import urllib.request
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from moonlet_server.config import Settings
+from moonlet_server.main import create_app
+from moonlet_server.rc_local import create_rc_local_app
+
+from test_api import OWNER, FakeGoogle, login
+
+TOKEN = "test-rc-token-0123456789abcdef"
+DEVICE = "desktop-0001"
+
+
+def _settings(tmp_path, **extra) -> Settings:
+    return Settings(
+        _env_file=None,
+        owner_email=OWNER,
+        jwt_secret="test-secret-0123456789abcdef0123456789",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}",
+        tf_nodes_file=str(tmp_path / "no-nodes.toml"),
+        tf_watch=False,
+        rc_timeout_seconds=0.5,
+        rc_shot_timeout_seconds=0.5,
+        **extra,
+    )
+
+
+@pytest.fixture
+def client(tmp_path):
+    with TestClient(create_app(_settings(tmp_path), FakeGoogle())) as c:
+        yield c
+
+
+def call(client, method, path, json=None, token=TOKEN):
+    """로컬 창구를 서버와 같은 이벤트 루프에서 부른다(실제로도 같은 프로세스·루프). 결과는 concurrent Future."""
+    local = create_rc_local_app(client.app, TOKEN)
+
+    async def go():
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=local), base_url="http://rc") as c:
+            return await c.request(method, path, json=json, headers=headers)
+
+    return client.portal.start_task_soon(go)
+
+
+def do(client, op, device="-", **body):
+    return call(client, "POST", f"/rc/devices/{device}/do", {"op": op, **body})
+
+
+def connect(client, headers, device_id=DEVICE, platform="desktop"):
+    token = headers["Authorization"].removeprefix("Bearer ")
+    ws = client.websocket_connect("/ws")
+    conn = ws.__enter__()
+    conn.send_json({"type": "auth", "token": token, "device_id": device_id, "platform": platform})
+    assert conn.receive_json() == {"type": "ready"}
+    return ws, conn
+
+
+def state(conn, enabled=True, until=None, host="STELLA-PC"):
+    conn.send_json({"type": "rc_state", "enabled": enabled, "until": until, "host": host,
+                    "screen": {"w": 1568, "h": 882, "logical_w": 2560, "logical_h": 1440, "scale": 1.5}, "rc_version": 1})
+    # rc_state에는 답이 없다. ping으로 서버가 앞 프레임을 처리했는지 맞춘다.
+    conn.send_json({"type": "ping"})
+    assert conn.receive_json() == {"type": "pong"}
+
+
+def logs(client):
+    return call(client, "GET", "/rc/log?n=50").result(5).json()
+
+
+def test_round_trip(client):
+    owner = login(client, OWNER)
+    ws, conn = connect(client, owner)
+    try:
+        state(conn)
+        [device] = call(client, "GET", "/rc/devices").result(5).json()
+        assert device["id"] == DEVICE and device["host"] == "STELLA-PC" and device["controllable"] and device["online"]
+
+        pending = do(client, "click", "stella-pc", args={"x": 100, "y": 50, "button": "right"}, actor="claude")
+        frame = conn.receive_json()
+        assert frame["type"] == "rc" and frame["op"] == "click" and frame["timeout_ms"] == 500
+        assert frame["args"] == {"x": 100, "y": 50, "button": "right", "count": 1}
+        conn.send_json({"type": "rc_result", "id": frame["id"], "ok": True, "data": {}})
+        r = pending.result(5)
+        assert r.status_code == 200 and r.json() == {"ok": True, "data": {}}
+
+        png = base64.b64encode(b"\x89PNG" + b"0" * 3000).decode()
+        pending = do(client, "shot", args={"region": {"x": 0, "y": 0, "w": 100, "h": 100}})
+        frame = conn.receive_json()
+        assert frame["args"] == {"region": {"x": 0, "y": 0, "w": 100, "h": 100}}
+        conn.send_json({"type": "rc_result", "id": frame["id"], "ok": True, "data": {"format": "png", "image_b64": png, "w": 100, "h": 100}})
+        assert pending.result(5).json()["data"]["image_b64"] == png
+    finally:
+        ws.__exit__(None, None, None)
+
+    shot, click = logs(client)[:2]
+    assert (shot["op"], shot["ok"], click["op"], click["actor"], click["host"]) == ("shot", True, "click", "claude", "STELLA-PC")
+    assert shot["bytes"] > 3000 and "image_b64" not in str(shot)
+
+
+def test_bad_op_and_args_are_rejected_before_sending(client):
+    ws, conn = connect(client, login(client, OWNER))
+    try:
+        state(conn)
+        assert do(client, "powershell", args={"cmd": "dir"}).result(5).status_code == 400
+        assert do(client, "click", args={"x": "1", "y": 2}).result(5).status_code == 400
+        assert do(client, "type", args={"text": "가" * 2001}).result(5).status_code == 400
+        conn.send_json({"type": "ping"})
+        assert conn.receive_json() == {"type": "pong"}  # 기기에는 아무것도 가지 않았다
+    finally:
+        ws.__exit__(None, None, None)
+
+
+def test_offline_disabled_not_owner(client):
+    owner = login(client, OWNER)
+    assert do(client, "shot").result(5).json()["error"] == "no_device"
+
+    ws, conn = connect(client, owner)
+    try:
+        assert do(client, "shot", DEVICE).result(5).json()["error"] == "unsupported"  # 옛 앱: rc_state 없음
+        state(conn, enabled=False)
+        r = do(client, "shot", DEVICE).result(5)
+        assert (r.status_code, r.json()["error"]) == (409, "disabled")
+        state(conn, enabled=True, until="2020-01-01T00:00:00Z")  # 기한 지남
+        assert do(client, "shot", DEVICE).result(5).json()["error"] == "disabled"
+    finally:
+        ws.__exit__(None, None, None)
+    # 연결이 끊긴 집주인 기기는 목록에 남고(이름도) 바로 실패한다 — 줄 세우지 않는다.
+    [device] = call(client, "GET", "/rc/devices").result(5).json()
+    assert (device["online"], device["reason"], device["host"]) == (False, "offline", "STELLA-PC")
+    r = do(client, "click", DEVICE, args={"x": 1, "y": 1}).result(5)
+    assert (r.status_code, r.json()["error"]) == (409, "offline")
+
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "crew"}, headers=owner)
+    ws, conn = connect(client, login(client, "kid@example.com"), device_id="desktop-kid1")
+    try:
+        state(conn, enabled=True)  # 가족 계정 PC는 켜도 무시된다
+        assert do(client, "shot", "desktop-kid1").result(5).json()["error"] == "not_owner"
+    finally:
+        ws.__exit__(None, None, None)
+
+
+def test_timeout_disconnect_and_late_result(client):
+    owner = login(client, OWNER)
+    ws, conn = connect(client, owner)
+    try:
+        state(conn)
+        pending = do(client, "click", args={"x": 1, "y": 1})
+        late = conn.receive_json()  # 받기만 하고 답하지 않음
+        r = pending.result(5)
+        assert (r.status_code, r.json()["error"]) == (504, "timeout")
+        assert "shot" in r.json()["detail"]
+        conn.send_json({"type": "rc_result", "id": late["id"], "ok": True, "data": {}})  # 늦은 결과는 버린다
+
+        pending = do(client, "key", args={"combo": "Ctrl+L"})
+        frame = conn.receive_json()
+        assert frame["args"] == {"combo": "ctrl+l"}
+        conn.send_json({"type": "rc_result", "id": frame["id"], "ok": False, "error": {"code": "disabled", "message": "꺼짐"}})
+        assert pending.result(5).json()["error"] == "disabled"
+    finally:
+        ws.__exit__(None, None, None)
+
+    ws, conn = connect(client, owner)
+    state(conn)
+    pending = do(client, "click", args={"x": 1, "y": 1})
+    conn.receive_json()
+    ws.__exit__(None, None, None)  # 명령 도중 끊김
+    r = pending.result(5)
+    assert (r.status_code, r.json()["error"]) == (502, "disconnected")
+
+
+def test_too_large_result(client):
+    ws, conn = connect(client, login(client, OWNER))
+    try:
+        state(conn)
+        pending = do(client, "shot")
+        frame = conn.receive_json()
+        conn.send_json({"type": "rc_result", "id": frame["id"], "ok": True, "data": {"image_b64": "A" * (4 * 1024 * 1024 + 10)}})
+        assert pending.result(5).json()["error"] == "too_large"
+    finally:
+        ws.__exit__(None, None, None)
+
+
+def test_token_required_and_public_app_has_no_rc(client):
+    assert call(client, "GET", "/rc/devices", token=None).result(5).status_code == 401
+    assert call(client, "GET", "/rc/devices", token="wrong-token-0123456789").result(5).status_code == 401
+    owner = login(client, OWNER)
+    for path in ("/rc/devices", "/rc/log"):
+        assert client.get(path, headers=owner).status_code == 404
+    assert client.post("/rc/devices/-/do", json={"op": "shot"}, headers=owner).status_code == 404
+
+
+def test_log_masks_secret(client):
+    ws, conn = connect(client, login(client, OWNER))
+    try:
+        state(conn)
+        for body in ({"args": {"text": "hunter2-비밀"}, "secret": True}, {"args": {"text": "가" * 300}}):
+            pending = do(client, "type", **body)
+            frame = conn.receive_json()
+            conn.send_json({"type": "rc_result", "id": frame["id"], "ok": True, "data": {"chars": 1}})
+            assert pending.result(5).status_code == 200
+    finally:
+        ws.__exit__(None, None, None)
+    long, secret = logs(client)[:2]
+    assert secret["args"] == {"text": "(비밀 10자)"} and "hunter2" not in str(logs(client))
+    assert long["args"]["text"] == "가" * 200 + "…"
+
+
+def test_rc_off_from_owner_screen(client):
+    owner = login(client, OWNER)
+    ws, conn = connect(client, owner)
+    try:
+        state(conn)
+        screen = client.post("/api/ui/screen", json={"route": "admin.remote", "params": {}}, headers=owner).json()
+        assert "STELLA-PC" in str(screen) and "조종 가능" in str(screen)
+        r = client.post("/api/ui/action", json={"route": "admin.remote", "params": {}, "action": "off"}, headers=owner)
+        assert r.status_code == 200
+        assert conn.receive_json() == {"type": "rc_off", "reason": "owner"}
+        # 기기가 rc_state를 다시 보내기 전에 온 명령도 막힌다.
+        assert do(client, "shot").result(5).json()["error"] in ("no_device", "disabled")
+    finally:
+        ws.__exit__(None, None, None)
+    assert logs(client)[1]["op"] == "off"
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_local_port_is_loopback_only_and_off_by_default(tmp_path):
+    with TestClient(create_app(_settings(tmp_path), FakeGoogle())):
+        pass  # 설정이 없으면 포트를 열지 않고 토큰 파일도 만들지 않는다
+    token_file = tmp_path / "secrets" / "rc.token"
+    assert not token_file.exists()
+
+    port = _free_port()
+    with TestClient(create_app(_settings(tmp_path, rc_local_port=port, rc_token_file=str(token_file)), FakeGoogle())) as c:
+        assert stat.S_IMODE(os.stat(token_file).st_mode) == 0o600
+        token = token_file.read_text().strip()
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/rc/devices", headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(request, timeout=5) as r:
+            assert r.status == 200
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/rc/devices", timeout=5)
+        assert e.value.code == 401
+        assert c.get("/rc/devices").status_code == 404
+        assert c.app.state.settings.rc_local_port == port
+    with pytest.raises(OSError):  # 서버가 멈추면 로컬 창구도 닫힌다
+        socket.create_connection(("127.0.0.1", port), timeout=1).close()

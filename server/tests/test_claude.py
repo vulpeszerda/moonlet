@@ -120,6 +120,14 @@ def test_claude_is_owner_only_even_for_other_captains(client):
     mate = login(client, "mate@example.com")
     assert "admin.claude" not in {m["key"] for m in client.get("/api/me", headers=mate).json()["menus"]}
     assert client.get("/api/claude/status", headers=mate).status_code == 403
+    # 원격 조종 관리(admin.remote)도 같은 집주인 전용이다.
+    assert "admin.remote" in {m["key"] for m in client.get("/api/me", headers=owner).json()["menus"]}
+    assert "admin.remote" not in {p["key"] for p in client.get("/api/admin/permissions", headers=owner).json()}
+    assert client.patch("/api/admin/roles/crew", json={"permissions": ["home", "admin.remote"]}, headers=owner).status_code == 400
+    assert "admin.remote" not in {m["key"] for m in client.get("/api/me", headers=mate).json()["menus"]}
+    remote = {"route": "admin.remote", "params": {}}
+    assert client.post("/api/ui/screen", json=remote, headers=mate).status_code == 403
+    assert client.post("/api/ui/action", json={**remote, "action": "off"}, headers=mate).status_code == 403
     assert client.post("/api/claude/login", headers=mate).status_code == 403
 
 

@@ -11,6 +11,8 @@ from .config import Settings, get_settings
 from .db import Database
 from .messaging import Messenger
 from .push import FcmPushSender, NullPushSender, PushSender
+from .rc import RemoteControl
+from .rc_local import LocalRcServer, ensure_token
 from .realtime import ConnectionHub
 from .routers import admin, app_updates, auth, claude, features, me, messages, tf as tf_router, ui, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier
@@ -54,7 +56,15 @@ def create_app(
         tf_watcher = TfWatcher(settings, db, app.state.hub, push) if settings.tf_watch else None
         if tf_watcher:
             tf_watcher.start()
+        app.state.rc = RemoteControl(settings, db, app.state.hub)
+        rc_local = None
+        if settings.rc_local_port:
+            rc_local = LocalRcServer(app, settings.rc_local_port, ensure_token(settings.rc_token_file))
+            if not rc_local.start():
+                rc_local = None
         yield
+        if rc_local:
+            await rc_local.stop()
         if tf_watcher:
             await tf_watcher.close()
         app.state.claude_login.close()

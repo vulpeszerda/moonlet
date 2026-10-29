@@ -51,6 +51,13 @@ class Settings(BaseSettings):
     tf_scan_seconds: float = 15.0
     # 진행 한 줄처럼 잦은 사건은 이 시간(초) 동안 모았다가 한 번에 알린다.
     tf_flush_seconds: float = 1.5
+    # 원격 조종(rc.py) 로컬 창구 포트. 0이면 기능 꺼짐. 켜면 127.0.0.1에만 연다(공개 포트·Tunnel에는 없다).
+    rc_local_port: int = 0
+    # 로컬 창구 토큰 파일. 없으면 서버가 만든다(0600). 맥미니의 CLI(scripts/moonlet-rc)가 같은 파일을 읽는다.
+    rc_token_file: str = str(Path.home() / "srv" / "moonlet" / "secrets" / "rc-local.token")
+    # 기기가 결과를 이 시간(초) 안에 안 보내면 "결과를 모름"으로 돌려준다. 다시 보내지 않는다.
+    rc_timeout_seconds: float = 10.0
+    rc_shot_timeout_seconds: float = 20.0
 
     @property
     def vpn_dns_list(self) -> list[str]:

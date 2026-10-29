@@ -9,7 +9,7 @@ route는 "<메뉴 키>" 또는 "<메뉴 키>/<하위 화면>"이고, 권한은 �
     def add(ctx: UiContext): ...   # None이면 같은 화면을 다시 그려 돌려준다. 화면 dict나 명령 리스트를 돌려도 된다.
 """
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -40,6 +40,8 @@ class UiContext:
     client_version: int = 1
     app: Any = None
     invalidated: set[str] = field(default_factory=set)
+    # 액션이 끝난 뒤 이벤트 루프에서 할 일(웹소켓으로 보내기 등). 액션은 스레드에서 돈다.
+    after: list[Callable[[], Awaitable[Any]]] = field(default_factory=list)
 
     @property
     def feature(self) -> str:

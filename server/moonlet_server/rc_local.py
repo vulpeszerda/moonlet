@@ -1,0 +1,127 @@
+"""원격 조종 로컬 창구: 같은 프로세스 안에서 127.0.0.1:<rc_local_port>에 따로 여는 작은 앱.
+
+공개 앱(8790, Cloudflare Tunnel)에는 /rc/*가 없다. 연결 목록(ConnectionHub)이 메모리에 있어 같은 프로세스여야 한다.
+  GET  /rc/devices                → [기기…]
+  POST /rc/devices/{ref}/do       {"op","args","secret","actor"} → {"ok":true,"data":{…}}
+  GET  /rc/log?n=20               → [기록…] (최근 것부터)
+실패는 {"error": 코드, "detail": 한국어 한 줄}. 인증은 토큰 파일 값을 `Authorization: Bearer`로.
+"""
+
+import asyncio
+import contextlib
+import hmac
+import logging
+import os
+import secrets
+import socket
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from .rc import RcError
+
+log = logging.getLogger(__name__)
+
+
+def ensure_token(path: str) -> str:
+    """토큰 파일을 읽는다. 없으면 무작위 값으로 만든다(0600). 내용은 로그·응답에 쓰지 않는다."""
+    file = Path(path).expanduser()
+    if not file.exists():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_urlsafe(32) + "\n")
+        log.warning("원격 조종 로컬 토큰을 새로 만들었습니다: %s", file)
+    token = file.read_text().strip()
+    if len(token) < 16:
+        raise RuntimeError(f"원격 조종 토큰이 너무 짧습니다: {file}")
+    return token
+
+
+class DoRequest(BaseModel):
+    op: str = Field(min_length=1, max_length=16)
+    args: dict[str, Any] = {}
+    secret: bool = False
+    actor: str = Field(default="ai", max_length=64)
+
+
+def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
+    app = FastAPI(title="Moonlet 원격 조종(로컬)", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def require_token(request: Request, call_next):
+        given = request.headers.get("authorization", "")
+        if not hmac.compare_digest(given.encode(), f"Bearer {token}".encode()):
+            return JSONResponse({"error": "unauthorized", "detail": "로컬 토큰이 없거나 틀립니다"}, status_code=401)
+        return await call_next(request)
+
+    def rc():
+        return public_app.state.rc
+
+    @app.get("/rc/devices")
+    def devices() -> list[dict]:
+        return rc().devices()
+
+    @app.post("/rc/devices/{ref}/do")
+    async def do(ref: str, body: DoRequest):
+        try:
+            data = await rc().run("" if ref == "-" else ref, body.op, body.args, secret=body.secret, actor=body.actor)
+        except RcError as e:
+            return JSONResponse({"error": e.code, "detail": e.detail}, status_code=e.status)
+        return {"ok": True, "data": data}
+
+    @app.get("/rc/log")
+    def recent(n: int = 20) -> list[dict]:
+        return rc().recent(n)
+
+    return app
+
+
+class _EmbeddedServer(uvicorn.Server):
+    """바깥 uvicorn 안에서 도는 두 번째 서버. 시그널 처리기를 건드리지 않아야 launchd 재시작(SIGTERM)을 바깥 서버가 받는다."""
+
+    @contextlib.contextmanager
+    def capture_signals(self):
+        yield
+
+    def install_signal_handlers(self) -> None:  # 옛 uvicorn 이름
+        pass
+
+
+class LocalRcServer:
+    def __init__(self, public_app: FastAPI, port: int, token: str):
+        self.port = port
+        config = uvicorn.Config(
+            create_rc_local_app(public_app, token), host="127.0.0.1", port=port, lifespan="off", log_config=None, access_log=False
+        )
+        self._server = _EmbeddedServer(config)
+        self._task: asyncio.Task | None = None
+
+    def start(self) -> bool:
+        """127.0.0.1에만 묶는다. 포트를 못 열면 기능만 꺼지고 본 서버는 그대로 뜬다."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", self.port))
+        except OSError as e:
+            sock.close()
+            log.error("원격 조종 로컬 포트 %s를 못 열었습니다(기능 꺼짐): %s", self.port, e)
+            return False
+        sock.set_inheritable(True)
+        self._task = asyncio.get_running_loop().create_task(self._server.serve(sockets=[sock]))
+        log.info("원격 조종 로컬 창구: http://127.0.0.1:%s/rc", self.port)
+        return True
+
+    async def stop(self) -> None:
+        if self._task is None:
+            return
+        self._server.should_exit = True
+        try:
+            await asyncio.wait_for(self._task, 5)
+        except Exception as e:
+            log.info("원격 조종 로컬 창구 종료: %s", e)
+            self._server.force_exit = True
