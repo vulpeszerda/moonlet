@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""moonlet-rc — 맥미니에서 Windows PC의 Moonlet 데스크톱 앱을 조종하는 명령줄 도구(원격 조종, 설계 AR-16).
+
+Moonlet 서버의 로컬 창구(127.0.0.1:8792, server/moonlet_server/rc_local.py)를 부른다. 파이썬 표준 라이브러리만 쓴다.
+좌표는 늘 기본 `shot`(전체 화면) 이미지의 픽셀 좌표다.
+
+  moonlet-rc devices
+  moonlet-rc shot [--region x,y,w,h] [--cursor] [-o 경로]
+  moonlet-rc click X Y [--right|--middle] [--double]
+  moonlet-rc move X Y
+  moonlet-rc scroll X Y DY          (+아래 −위, 칸 수)
+  moonlet-rc type "글자"            (한글 포함, 클립보드 붙여넣기)
+  moonlet-rc type --stdin [--secret]
+  moonlet-rc key ctrl+l
+  moonlet-rc log [-n 20]
+
+설정(환경 변수): MOONLET_RC_URL(기본 http://127.0.0.1:8792), MOONLET_RC_TOKEN_FILE(기본 ~/srv/moonlet/secrets/rc-local.token).
+"""
+
+import argparse
+import base64
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+DEFAULT_URL = "http://127.0.0.1:8792"
+DEFAULT_TOKEN_FILE = "~/srv/moonlet/secrets/rc-local.token"
+ERRORS = {
+    "offline": "기기가 꺼져 있음",
+    "disabled": "기기에서 허용이 꺼져 있음 — 그 PC의 Moonlet 창 메뉴 '원격 조종'에서 사람이 켜야 함",
+    "not_owner": "집주인 계정으로 로그인한 기기가 아님",
+    "unsupported": "기기의 Moonlet 앱이 원격 조종을 지원하지 않음(업데이트 필요)",
+    "no_device": "조종할 수 있는 기기가 없음 — devices로 상태를 보세요",
+    "ambiguous": "기기가 여럿 — -d로 고르세요",
+    "timeout": "결과를 모름 — 같은 명령을 다시 보내지 말고 shot으로 화면을 다시 확인",
+    "disconnected": "결과를 모름(도중에 연결 끊김) — shot으로 화면을 다시 확인",
+    "unauthorized": "로컬 토큰이 없거나 틀림",
+    "too_large": "결과가 너무 큼 — --region으로 일부만 찍기",
+}
+
+
+class RcFailed(Exception):
+    pass
+
+
+def _token() -> str:
+    path = Path(os.environ.get("MOONLET_RC_TOKEN_FILE") or DEFAULT_TOKEN_FILE).expanduser()
+    try:
+        return path.read_text().strip()
+    except OSError:
+        raise RcFailed(f"토큰 파일을 못 읽음: {path} — 서버에서 원격 조종이 켜져 있지 않을 수 있음") from None
+
+
+def _request(method: str, path: str, body: dict | None = None, timeout: float = 40) -> object:
+    url = (os.environ.get("MOONLET_RC_URL") or DEFAULT_URL).rstrip("/") + path
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(url, data=data, method=method, headers={
+        "Authorization": f"Bearer {_token()}", "Content-Type": "application/json",
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        try:
+            payload = json.loads(e.read())
+        except ValueError:
+            payload = {}
+        code = payload.get("error") or str(e.code)
+        detail = ERRORS.get(code) or payload.get("detail") or str(e)
+        raise RcFailed(f"{detail} ({code})") from None
+    except urllib.error.URLError as e:
+        raise RcFailed(f"Moonlet 서버 로컬 창구에 연결 못 함({url}): {e.reason} — 서버에서 원격 조종이 꺼져 있을 수 있음") from None
+
+
+def _do(args: argparse.Namespace, op: str, op_args: dict, secret: bool = False) -> dict:
+    device = urllib.parse.quote(args.device or "-", safe="")
+    result = _request("POST", f"/rc/devices/{device}/do", {"op": op, "args": op_args, "secret": secret, "actor": args.actor})
+    return result.get("data") or {}
+
+
+def cmd_devices(args: argparse.Namespace) -> None:
+    devices = _request("GET", "/rc/devices")
+    if not devices:
+        print("기기 없음 — Moonlet 데스크톱 앱이 집주인 계정으로 로그인한 PC가 없음")
+        return
+    for d in devices:
+        screen = d.get("screen") or {}
+        size = f"{screen.get('w')}x{screen.get('h')}" if screen else "-"
+        if d["controllable"]:
+            state = f"조종 가능(허용 {'~' + d['until'] if d.get('until') else '끌 때까지'})"
+        else:
+            state = ERRORS.get(d["reason"], d["reason"])
+        print(f"{d['id']}\t{d.get('host') or '-'}\t{'온라인' if d['online'] else '오프라인'}\t{state}\t조종 좌표 {size}")
+
+
+def cmd_shot(args: argparse.Namespace) -> None:
+    op_args: dict = {}
+    if args.region:
+        try:
+            x, y, w, h = (int(v) for v in args.region.split(","))
+        except ValueError:
+            raise RcFailed("--region은 x,y,w,h(정수 4개)") from None
+        op_args["region"] = {"x": x, "y": y, "w": w, "h": h}
+    if args.cursor:
+        op_args["cursor"] = True
+    data = _do(args, "shot", op_args)
+    ext = "jpg" if data.get("format") == "jpeg" else "png"
+    out = Path(args.output) if args.output else Path("/tmp/moonlet-rc") / f"{time.strftime('%Y%m%d-%H%M%S')}-{int(time.time() * 1000) % 1000:03d}.{ext}"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    raw = base64.b64decode(data["image_b64"])
+    out.write_bytes(raw)
+    print(f"{out}  ({data.get('w')}x{data.get('h')}, {len(raw) // 1024}KB, {ext})")
+    region = data.get("region") or op_args.get("region")
+    if region and data.get("w") and data.get("h"):
+        sx, sy = region["w"] / data["w"], region["h"] / data["h"]
+        print(f"보기 전용(일부 확대): 이 그림의 (u,v) → 조종 좌표 ({region['x']} + u*{sx:.4g}, {region['y']} + v*{sy:.4g})")
+    else:
+        print("이 그림의 픽셀 좌표가 그대로 조종 좌표다")
+
+
+def cmd_click(args: argparse.Namespace) -> None:
+    button = "right" if args.right else "middle" if args.middle else "left"
+    _do(args, "click", {"x": args.x, "y": args.y, "button": button, "count": 2 if args.double else 1})
+    print("ok")
+
+
+def cmd_move(args: argparse.Namespace) -> None:
+    _do(args, "move", {"x": args.x, "y": args.y})
+    print("ok")
+
+
+def cmd_scroll(args: argparse.Namespace) -> None:
+    _do(args, "scroll", {"x": args.x, "y": args.y, "dy": args.dy})
+    print("ok")
+
+
+def cmd_type(args: argparse.Namespace) -> None:
+    if args.secret and not args.stdin:
+        raise RcFailed("--secret은 --stdin과 함께만 쓴다(인자는 셸 기록·ps에 남는다)")
+    if args.stdin:
+        text = sys.stdin.read().rstrip("\n")
+    elif args.text is not None:
+        text = args.text
+    else:
+        raise RcFailed("글자를 주거나 --stdin")
+    data = _do(args, "type", {"text": text}, secret=args.secret)
+    print(f"ok ({data.get('chars', len(text))}자)")
+
+
+def cmd_key(args: argparse.Namespace) -> None:
+    _do(args, "key", {"combo": args.combo})
+    print("ok")
+
+
+def cmd_log(args: argparse.Namespace) -> None:
+    for e in reversed(_request("GET", f"/rc/log?n={args.n}")):
+        result = "ok" if e.get("ok") else f"실패({e.get('error')})"
+        print(f"{e.get('at')}\t{e.get('host') or e.get('device_id', '')[:8]}\t{e.get('actor')}\t{e.get('op')}\t"
+              f"{json.dumps(e.get('args') or {}, ensure_ascii=False)}\t{result}\t{e.get('ms')}ms")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="moonlet-rc", description="Windows PC의 Moonlet 데스크톱 앱 원격 조종(좌표 = 기본 shot 이미지의 픽셀)")
+    parser.add_argument("-d", "--device", help="기기 id·호스트 이름·id 앞 4자 이상(빼면 조종 가능한 기기가 하나일 때 그것)")
+    parser.add_argument("--actor", default=os.environ.get("MOONLET_RC_ACTOR", "claude"), help="기록에 남길 이름")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("devices", help="기기 목록·온라인·허용").set_defaults(fn=cmd_devices)
+
+    p = sub.add_parser("shot", help="화면을 찍어 파일로 저장하고 경로를 출력")
+    p.add_argument("--region", help="x,y,w,h(조종 좌표) — 일부만 크게 찍기(보기 전용)")
+    p.add_argument("--cursor", action="store_true", help="마우스 위치를 그림에 표시")
+    p.add_argument("-o", "--output", help="저장 경로(기본 /tmp/moonlet-rc/<시각>.png)")
+    p.set_defaults(fn=cmd_shot)
+
+    p = sub.add_parser("click", help="클릭")
+    p.add_argument("x", type=int)
+    p.add_argument("y", type=int)
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--right", action="store_true")
+    group.add_argument("--middle", action="store_true")
+    p.add_argument("--double", action="store_true")
+    p.set_defaults(fn=cmd_click)
+
+    p = sub.add_parser("move", help="마우스 이동")
+    p.add_argument("x", type=int)
+    p.add_argument("y", type=int)
+    p.set_defaults(fn=cmd_move)
+
+    p = sub.add_parser("scroll", help="스크롤(DY: +아래 −위, 칸 수)")
+    p.add_argument("x", type=int)
+    p.add_argument("y", type=int)
+    p.add_argument("dy", type=int)
+    p.set_defaults(fn=cmd_scroll)
+
+    p = sub.add_parser("type", help="글자 입력(한글 포함, 최대 2000자)")
+    p.add_argument("text", nargs="?")
+    p.add_argument("--stdin", action="store_true", help="표준 입력에서 읽기")
+    p.add_argument("--secret", action="store_true", help="비밀 값 — 서버 기록에 글자 수만 남김(--stdin과 함께)")
+    p.set_defaults(fn=cmd_type)
+
+    p = sub.add_parser("key", help="키·단축키(예: enter, ctrl+l, win+r, alt+f4)")
+    p.add_argument("combo")
+    p.set_defaults(fn=cmd_key)
+
+    p = sub.add_parser("log", help="최근 조종 기록")
+    p.add_argument("-n", type=int, default=20)
+    p.set_defaults(fn=cmd_log)
+
+    args = parser.parse_args(argv)
+    try:
+        args.fn(args)
+    except RcFailed as e:
+        print(f"moonlet-rc: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,114 @@
+"""CLI scripts/moonlet-rc를 가짜 로컬 창구(HTTP)에 대고 돌린다."""
+
+import base64
+import json
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+CLI = Path(__file__).resolve().parents[2] / "scripts" / "moonlet-rc"
+TOKEN = "cli-test-token-0123456789"
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 100
+
+
+class FakeLocal(BaseHTTPRequestHandler):
+    calls: list[dict] = []
+    reply: tuple[int, object] = (200, {"ok": True, "data": {}})
+
+    def _send(self, status: int, body: object) -> None:
+        raw = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+            return self._send(401, {"error": "unauthorized"})
+        if self.path == "/rc/devices":
+            return self._send(200, [{"id": "desktop-0001", "host": "STELLA-PC", "online": True, "controllable": True,
+                                     "reason": None, "until": None, "screen": {"w": 1568, "h": 882}}])
+        return self._send(200, [{"at": "2026-10-29T13:00:00+00:00", "host": "STELLA-PC", "actor": "claude", "op": "type",
+                                 "args": {"text": "(비밀 6자)"}, "ok": True, "ms": 40}])
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        FakeLocal.calls.append({"path": self.path, **body})
+        self._send(*FakeLocal.reply)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def local(tmp_path):
+    FakeLocal.calls = []
+    FakeLocal.reply = (200, {"ok": True, "data": {}})
+    server = HTTPServer(("127.0.0.1", 0), FakeLocal)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    token_file = tmp_path / "rc.token"
+    token_file.write_text(TOKEN + "\n")
+    env = {"MOONLET_RC_URL": f"http://127.0.0.1:{server.server_port}", "MOONLET_RC_TOKEN_FILE": str(token_file), "PATH": "/usr/bin:/bin"}
+    yield env
+    server.shutdown()
+
+
+def run(env, *args, stdin=None):
+    return subprocess.run([sys.executable, str(CLI), *args], env=env, input=stdin, capture_output=True, text=True, timeout=20)
+
+
+def test_help():
+    r = run({}, "--help")
+    assert r.returncode == 0 and "shot" in r.stdout and "click" in r.stdout
+
+
+def test_devices_and_log(local):
+    r = run(local, "devices")
+    assert r.returncode == 0 and "STELLA-PC" in r.stdout and "조종 가능" in r.stdout and "1568x882" in r.stdout
+    assert "(비밀 6자)" in run(local, "log").stdout
+
+
+def test_click_key_scroll_send_ops(local):
+    assert run(local, "-d", "STELLA-PC", "click", "10", "20", "--right", "--double").returncode == 0
+    assert run(local, "key", "ctrl+l").returncode == 0
+    assert run(local, "scroll", "5", "6", "-3").returncode == 0
+    click, key, scroll = FakeLocal.calls
+    assert click == {"path": "/rc/devices/STELLA-PC/do", "op": "click", "args": {"x": 10, "y": 20, "button": "right", "count": 2},
+                     "secret": False, "actor": "claude"}
+    assert key["path"] == "/rc/devices/-/do" and key["args"] == {"combo": "ctrl+l"}
+    assert scroll["args"] == {"x": 5, "y": 6, "dy": -3}
+
+
+def test_shot_saves_png_and_region_hint(local, tmp_path):
+    FakeLocal.reply = (200, {"ok": True, "data": {"format": "png", "image_b64": base64.b64encode(PNG).decode(), "w": 800, "h": 400,
+                                                  "region": {"x": 100, "y": 50, "w": 400, "h": 200}}})
+    out = tmp_path / "shot.png"
+    r = run(local, "shot", "--region", "100,50,400,200", "-o", str(out))
+    assert r.returncode == 0, r.stderr
+    assert out.read_bytes() == PNG and str(out) in r.stdout
+    assert "(100 + u*0.5, 50 + v*0.5)" in r.stdout
+    assert FakeLocal.calls[0]["args"] == {"region": {"x": 100, "y": 50, "w": 400, "h": 200}}
+
+
+def test_secret_type_reads_stdin_only(local):
+    r = run(local, "type", "--stdin", "--secret", stdin="hunter2\n")
+    assert r.returncode == 0
+    assert FakeLocal.calls[-1]["args"] == {"text": "hunter2"} and FakeLocal.calls[-1]["secret"] is True
+    assert run(local, "type", "--secret", "hunter2").returncode == 1  # 인자로는 비밀을 받지 않는다
+    assert run(local, "type", "안녕하세요 ABC").returncode == 0
+    assert FakeLocal.calls[-1]["args"] == {"text": "안녕하세요 ABC"} and FakeLocal.calls[-1]["secret"] is False
+
+
+def test_errors_are_one_korean_line_and_nonzero(local, tmp_path):
+    FakeLocal.reply = (504, {"error": "timeout", "detail": "결과를 모름"})
+    r = run(local, "click", "1", "1")
+    assert r.returncode == 1 and "shot으로 화면을 다시 확인" in r.stderr
+    FakeLocal.reply = (409, {"error": "disabled", "detail": "꺼짐"})
+    assert "허용이 꺼져 있음" in run(local, "shot").stderr
+    assert "토큰 파일을 못 읽음" in run({**local, "MOONLET_RC_TOKEN_FILE": str(tmp_path / "none")}, "devices").stderr
+    assert "연결 못 함" in run({**local, "MOONLET_RC_URL": "http://127.0.0.1:1"}, "devices").stderr
