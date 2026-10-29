@@ -48,7 +48,7 @@ class MoonletApplication : Application() {
     val isInForeground: Boolean
         get() = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
-    private val notifier by lazy { MessageNotifier(this) }
+    val notifier by lazy { MessageNotifier(this) }
 
     val vpnTunnel by lazy { WireGuardVpnTunnel(this) }
 

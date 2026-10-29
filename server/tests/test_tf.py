@@ -1,8 +1,10 @@
+import asyncio
 import base64
 import json
 import os
 import time
 
+from moonlet_server.tf import TfWatcher, load_nodes
 from moonlet_server.ui.nodes import COMMAND_TYPES, NODE_TYPES
 
 from test_api import OWNER, login
@@ -513,3 +515,55 @@ def test_report_new_choices_need_comment(env):
     r = action(client, owner, "tf/ticket", "answer", params=params, form={"choice": "후속 지시", "note": "테스트도 더해 줘"})
     assert r.status_code == 200, r.text
     assert "- UP-7 | 후속 지시 | 테스트도 더해 줘" in calls(bin_dir)[-1]["stdin"]
+
+
+# ---- 의견 요청 알림(#55) ----
+
+
+class _FakePush:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, token, data):
+        self.sent.append((token, data))
+        return "sent"
+
+
+def _set_board_inbox(bin_dir, inbox):
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["board"]["inbox"] = inbox
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+
+
+def test_new_ask_is_pushed_once_to_android_and_reports_are_not(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    for device_id, platform in [("android-0001", "android"), ("ios-00000001", "ios")]:
+        body = {"device_id": device_id, "platform": platform, "push_token": f"tok-{platform}"}
+        assert client.put("/api/devices", json=body, headers=owner).status_code == 204
+    app = client.app
+    root = next(n for n in load_nodes(app.state.settings) if n.id == "tftf:/")
+    push = _FakePush()
+
+    def run(watcher):
+        asyncio.run(watcher.notify_asks(root))
+
+    watcher = TfWatcher(app.state.settings, app.state.db, app.state.hub, push)
+    run(watcher)  # 처음 보는 노드: 쌓여 있던 요청(UP-10)은 기록만 하고 울리지 않는다
+    assert push.sent == []
+
+    new_ask = dict(BOARD["inbox"][2], id="UP-11", title="새 결정")
+    new_report = dict(BOARD["inbox"][0], id="UP-12")
+    _set_board_inbox(bin_dir, [*BOARD["inbox"], new_ask, new_report])
+    run(watcher)
+    assert [(t, d["ticket"]) for t, d in push.sent] == [("tok-android", "UP-11")]  # 안드로이드만, 보고(UP-12)는 빼고
+    payload = push.sent[0][1]
+    assert "id" not in payload and payload["type"] == "tf_ask" and payload["body"] == "새 결정"
+    assert (payload["menu"], payload["route"]) == ("tf", "tf/ticket")
+    assert json.loads(payload["params"]) == {"node": "tftf:/", "t": "UP-11"}
+    assert all(isinstance(v, str) for v in payload.values())
+
+    # 같은 사건이 다시 와도(재연결), 서버를 다시 띄워도(새 watcher) 두 번 보내지 않는다.
+    run(watcher)
+    run(TfWatcher(app.state.settings, app.state.db, app.state.hub, push))
+    assert len(push.sent) == 1

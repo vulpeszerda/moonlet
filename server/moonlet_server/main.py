@@ -51,7 +51,7 @@ def create_app(
             settings.claude_bin, settings.claude_config_dir, settings.claude_login_ttl_seconds
         )
         app.state.tf = TfCli(settings)
-        tf_watcher = TfWatcher(settings, db, app.state.hub) if settings.tf_watch else None
+        tf_watcher = TfWatcher(settings, db, app.state.hub, push) if settings.tf_watch else None
         if tf_watcher:
             tf_watcher.start()
         yield
