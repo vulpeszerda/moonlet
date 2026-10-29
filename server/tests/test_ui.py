@@ -121,30 +121,81 @@ def test_action_broadcasts_invalidation_over_websocket(client):
         assert ws.receive_json() == {"type": "ui", "topics": ["checklist"]}
 
 
-def test_home_shows_checklist_summary_and_shortcuts(client):
+V3 = {"X-Moonlet-UI": "3"}
+
+
+def _v3(client, headers, route):
+    return client.post("/api/ui/screen", json={"route": route, "params": {}}, headers=headers | V3).json()
+
+
+def _invite(client, owner, email, role="crew"):
+    client.post("/api/admin/members", json={"email": email, "role_key": role}, headers=owner)
+    return login(client, email)
+
+
+def test_owner_home_is_menu_list(client):
     owner = login(client, OWNER)
     texts = [n.get("text") for n in walk(screen(client, owner, "home").json()["body"])]
-    assert "아직 항목이 없어요" in texts and not any(t and t.endswith("개 남음") for t in texts)
+    assert "오늘 할 일이 아직 없어요" in texts
 
     action(client, owner, "checklist", "add", form={"text": "휴지"})
-    data = screen(client, owner, "home").json()
+    data = _v3(client, owner, "home")
     nodes = list(walk(data["body"]))
-    texts = [n.get("text") for n in nodes]
-    assert "1개 남음" in texts and "휴지" in texts
-    assert next(n for n in nodes if n.get("text") == "휴지")["max_lines"] == 2
-    assert {"type": "open_menu", "key": "vpn"} in list(walk(data["body"]))
+    assert "오늘 할 일 1개 남음 · 0/1 끝냄" in [n.get("text") for n in nodes]
+    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["메뉴", "가족"]
+    menu = {n["headline"]: n for n in nodes if n.get("type") == "list_item"}
+    assert {"체크리스트", "메시지", "VPN", "관리"} <= set(menu)
+    # 체크리스트 줄 끝에 남은 개수 숫자 배지, 관리 줄은 하위 화면으로
+    assert {"type": "count", "value": 1, "tone": "accent"} in list(walk(menu["체크리스트"]["trailing"]))
+    assert menu["관리"]["action"] == {"type": "navigate", "route": "home/admin", "params": {}}
     assert set(data["topics"]) == {"home", "checklist"}
 
 
-def test_home_entries_are_cards_with_chevrons(client):
-    data = screen(client, login(client, OWNER), "home").json()
-    cards = [n for n in data["body"] if n.get("type") == "card"]
-    rows = [n for c in cards for n in c["children"] if n.get("type") == "list_item"]
-    # 메시지 줄과 바로가기 줄은 모두 카드 안에 있고, 줄마다 › 화살표가 있다.
-    assert not [n for n in data["body"] if n.get("type") == "list_item"]
-    assert rows and all(n["trailing"]["name"] == "chevron_right" for n in rows)
-    shortcuts = next(c for c in cards if c.get("spacing") == 0)
-    assert len(shortcuts["children"]) > 1 and shortcuts["padding"] == 0
+def test_family_home_is_cards_with_todos_and_recent_messages(client):
+    owner = login(client, OWNER)
+    family = _invite(client, owner, "kid@example.com")
+    for name in ("우유", "계란"):
+        action(client, owner, "checklist", "add", form={"text": name})
+    kid_id = next(u["id"] for u in client.get("/api/admin/members", headers=owner).json() if u["email"] == "kid@example.com")
+    client.post("/api/messages", json={"to_user_id": kid_id, "title": "저녁", "body": "몇 시?"}, headers=owner)
+
+    nodes = list(walk(_v3(client, family, "home")["body"]))
+    assert not [n for n in nodes if n.get("type") == "section" and n["title"] == "메뉴"]
+    todos = [n for n in nodes if n.get("type") == "checkbox"]
+    assert [t["label"] for t in todos] == ["우유", "계란"]
+    assert todos[0]["action"]["name"] == "toggle_todo"
+    # 최근 메시지: 제목 앞의 "이름: "은 빼고 보낸 사람은 위 줄과 아바타로
+    [msg] = [n for n in nodes if n.get("type") == "list_item"]
+    assert msg["headline"] == "저녁" and msg["overline"] == "Tester" and msg["leading"]["type"] == "avatar"
+    # 가족 줄: 활성 구성원 아바타, 초대 권한이 없으니 초대 버튼 없음
+    assert len([n for n in nodes if n.get("type") == "avatar" and n["size"] == "l"]) == 2
+    assert not [n for n in nodes if n.get("label") == "초대"]
+
+
+def test_home_toggle_todo_marks_done(client):
+    owner = login(client, OWNER)
+    action(client, owner, "checklist", "add", form={"text": "휴지"})
+    family = _invite(client, owner, "kid@example.com")
+    item = next(n for n in walk(_v3(client, family, "home")["body"]) if n.get("type") == "checkbox")
+    r = action(client, family, "home", "toggle_todo", args=item["action"]["args"])
+    assert r.json()["effects"] == [{"type": "toast", "message": "완료했어요"}]
+    assert headlines(screen(client, owner, "checklist", filter="done").json()) == ["휴지"]
+
+
+def test_home_admin_lists_only_granted_admin_menus(client):
+    owner = login(client, OWNER)
+    keys = [n["action"]["key"] for n in walk(_v3(client, owner, "home/admin")["body"]) if n.get("type") == "list_item"]
+    assert keys == ["admin.members", "tf", "admin.roles", "admin.claude"]  # 집주인은 tf도 받는다
+    family = _invite(client, owner, "kid@example.com")
+    assert not [n for n in walk(_v3(client, family, "home/admin")["body"]) if n.get("type") == "list_item"]
+
+
+def test_home_renderer2_gets_lowered_nodes(client):
+    owner = login(client, OWNER)
+    old = client.post("/api/ui/screen", json={"route": "home", "params": {}}, headers=owner | {"X-Moonlet-UI": "2"}).json()
+    kinds = {n.get("type") for n in walk(old["body"])}
+    assert not kinds & {"section", "count", "avatar", "status", "empty_state"}
+    assert not [n for n in walk(old["body"]) if isinstance(n.get("padding"), str) or isinstance(n.get("spacing"), str)]
 
 
 def test_unknown_icon_is_rejected_at_build_time():

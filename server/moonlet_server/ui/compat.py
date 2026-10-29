@@ -1,0 +1,137 @@
+"""렌더러 3 화면을 렌더러 2 이하 앱이 그릴 수 있게 낮춘다.
+
+화면(ui/screens/)은 새 노드·토큰 이름만 쓰고, 버전 분기는 여기 한 곳에서 한다(routers/ui.py가 응답 직전에 부른다).
+렌더러 2 앱이 모두 사라진 것이 확인되면 이 파일을 지운다.
+"""
+
+from typing import Any
+
+from .icons import ICON_PATHS
+from .nodes import ICON_SIZE, RADIUS, SPACE
+
+RENDERER = 3
+
+# 새 색 이름 → 렌더러 2가 아는 Material 이름 또는 지금 쓰던 hex(지금 앱은 다크 묶음 하나뿐이다).
+COLORS_V2 = {
+    "accent": "primary", "accent_fill": "primary", "on_accent": "on_primary",
+    "accent_soft": "primary_container", "on_accent_soft": "on_primary_container",
+    "bg": "background", "bg_grouped": "surface_container_low", "surface_raised": "surface_container_high",
+    "nav": "surface_container", "on_nav": "on_surface", "track": "surface_container_highest",
+    "text": "on_surface", "text_muted": "on_surface_variant", "text_faint": "outline",
+    "line": "outline_variant", "line_strong": "outline",
+    "success": "#4CC38A", "warning": "#F0A050", "warning_bg": "#5C3410", "danger": "error", "info": "primary",
+    "status_live": "#4CC38A", "status_live_bg": "#1D4A36", "status_live_text": "on_surface",
+    "status_human": "tertiary", "status_human_bg": "#4A3B12", "status_human_text": "on_surface",
+    "status_human_fill": "tertiary", "on_status_human": "on_tertiary",
+    "status_blocked": "error", "status_blocked_bg": "error_container", "status_blocked_text": "on_error_container",
+    "status_idle": "outline", "status_idle_bg": "surface_container_highest", "status_idle_text": "on_surface_variant",
+    "status_done": "secondary", "status_done_bg": "secondary_container", "status_done_text": "on_secondary_container",
+    "avatar_1": "#B5482F", "avatar_2": "#2F6DA8", "avatar_3": "#7550B8", "avatar_4": "#1F7A70",
+}
+COLOR_KEYS = ("color", "bg", "border")
+AVATAR_SIZE = {"s": 24, "m": 32, "l": 40}
+COUNT_BG = {"accent": "primary", "human": "tertiary"}
+
+
+def downgrade(screen: dict[str, Any], client_version: int) -> dict[str, Any]:
+    """화면 하나. fab은 본문 맨 위의 같은 버튼이 된다."""
+    if client_version >= RENDERER:
+        return screen
+    out = dict(screen)
+    body = list(out.get("body") or [])
+    if fab := out.pop("fab", None):
+        body.insert(0, fab)
+    out["body"] = [_node(n) for n in body]
+    out["actions"] = [_node(n) for n in out.get("actions") or []]
+    return out
+
+
+def downgrade_effects(effects: list[dict[str, Any]], client_version: int) -> list[dict[str, Any]]:
+    """액션 결과. render 안의 화면만 낮춘다(toast action 등 모르는 속성은 구버전이 무시한다)."""
+    if client_version >= RENDERER:
+        return effects
+    return [{**e, "screen": downgrade(e["screen"], client_version)} if e.get("type") == "render" else e for e in effects]
+
+
+def _space(value: Any) -> Any:
+    if isinstance(value, list):
+        return [SPACE.get(v, v) if isinstance(v, str) else v for v in value]
+    return SPACE.get(value, value) if isinstance(value, str) else value
+
+
+def _node(node: Any) -> Any:
+    if isinstance(node, list):
+        return [_node(n) for n in node]
+    if not isinstance(node, dict):
+        return node
+    kind = node.get("type")
+    if kind in _REPLACE:
+        node = _REPLACE[kind](node)
+        kind = node.get("type")
+    out = {}
+    for key, value in node.items():
+        if key in COLOR_KEYS and isinstance(value, str):
+            value = COLORS_V2.get(value, value)
+        elif key in ("padding", "spacing"):
+            value = _space(value)
+        elif key == "radius" and isinstance(value, str):
+            value = RADIUS.get(value, value)
+        elif key == "size" and isinstance(value, str):
+            value = ICON_SIZE.get(value, value) if kind == "icon" else SPACE.get(value, value) if kind == "spacer" else value
+        elif isinstance(value, (dict, list)):
+            value = _node(value)
+        out[key] = value
+    if kind == "card" and out.get("variant") == "tinted":
+        out.pop("variant")
+        out.setdefault("color", "primary_container")
+    return out
+
+
+def _common(node: dict[str, Any]) -> dict[str, Any]:
+    """새 노드에서 공통 속성만 옮긴다."""
+    return {k: v for k, v in node.items() if k in ("padding", "width", "height", "weight", "click", "bg", "radius", "border")}
+
+
+def _status(node: dict[str, Any]) -> dict[str, Any]:
+    tone, label, style = node.get("tone", "idle"), node.get("label", ""), node.get("style", "pill")
+    if style == "pill":
+        return {"type": "badge", "text": label, "color": f"status_{tone}_bg", **_common(node)}
+    dot = {"type": "icon", "name": "dot", "path": ICON_PATHS["dot"], "size": 10, "color": f"status_{tone}"}
+    if style == "dot":
+        return {**dot, **_common(node)}
+    return {"type": "row", "children": [dot, {"type": "text", "text": label, "style": "label_medium"}],
+            "spacing": 6, "align": "center", **_common(node)}
+
+
+def _count(node: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "badge", "text": str(node.get("value", "")), "color": COUNT_BG.get(node.get("tone"), "primary"), **_common(node)}
+
+
+def _avatar(node: dict[str, Any]) -> dict[str, Any]:
+    size = AVATAR_SIZE.get(node.get("size"), 32)
+    name = (node.get("name") or "?").strip() or "?"
+    return {
+        "type": "box", "align": "center", "width": size, "height": size, "radius": 999,
+        "bg": f"avatar_{int(node.get('seed') or 0) % 4 + 1}",
+        "children": [{"type": "text", "text": name[0].upper(), "style": "label_large" if size >= 32 else "label_small", "color": "#FFFFFF"}],
+        **{k: v for k, v in _common(node).items() if k not in ("width", "height", "radius", "bg")},
+    }
+
+
+def _section(node: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "text", "text": node.get("title", ""), "style": "label_large", "color": "text_muted",
+            "padding": [8, 4, 0, 4], **_common(node)}
+
+
+def _empty_state(node: dict[str, Any]) -> dict[str, Any]:
+    error = node.get("variant") == "error"
+    children = [
+        {"type": "icon", "path": node.get("icon"), "size": 40, "color": "danger" if error else "accent"},
+        {"type": "text", "text": node.get("text", ""), "style": "body_medium", "color": "text_muted", "align": "center"},
+        node.get("button"),
+    ]
+    return {"type": "column", "children": [c for c in children if c], "align": "center", "spacing": 8,
+            "width": "fill", "padding": 32, **_common(node)}
+
+
+_REPLACE = {"status": _status, "count": _count, "avatar": _avatar, "section": _section, "empty_state": _empty_state}

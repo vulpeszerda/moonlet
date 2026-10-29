@@ -323,6 +323,20 @@ def _chevron():
     return icon("chevron_right", size=20, color="outline")
 
 
+def human_turns(ctx: UiContext) -> int | None:
+    """볼 수 있는 루트 tf의 사람 차례(보고 아닌 inbox) 수. 홈 숫자 배지용 — 하나라도 못 읽으면 None(홈이 tf 때문에 실패하지 않게)."""
+    total = 0
+    for node in _visible_nodes(ctx):
+        if not node.is_root or not node.alive:
+            continue
+        try:
+            inbox = _cli(ctx).board(node)["inbox"]
+        except Exception:  # 시간 초과·형식 오류까지 — 알약만 빼고 홈은 그린다
+            return None
+        total += sum(1 for t in inbox if not tf.is_report(t))
+    return total
+
+
 # ---- 루트 목록 ----
 
 

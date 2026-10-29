@@ -15,7 +15,7 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from .db import Database
-from .models import Delivery, DeliveryStatus, Device, Message, utcnow
+from .models import Delivery, DeliveryStatus, Device, Message, User, utcnow
 from .push import PushResult, PushSender
 from .realtime import ConnectionHub
 
@@ -24,9 +24,10 @@ log = logging.getLogger(__name__)
 PENDING_REPLAY_WINDOW = timedelta(days=7)
 
 
-def message_payload(message: Message) -> dict[str, str]:
-    """웹소켓·FCM 공통 페이로드. FCM data는 문자열만 허용하므로 값은 모두 문자열이다."""
-    return {
+def message_payload(message: Message, sender: User | None = None) -> dict[str, str]:
+    """웹소켓·FCM 공통 페이로드. FCM data는 문자열만 허용하므로 값은 모두 문자열이다.
+    보낸 사람(sender_id·sender_name)은 사람이 보낸 메시지에만 있다. 세션 밖에서 부를 땐 sender를 넘긴다."""
+    payload = {
         "id": message.id,
         "kind": message.kind,
         "title": message.title,
@@ -34,6 +35,12 @@ def message_payload(message: Message) -> dict[str, str]:
         # SQLite에서 읽으면 tzinfo가 빠지므로 항상 UTC로 간주해 Z를 붙인다.
         "created_at": message.created_at.replace(tzinfo=None).isoformat(timespec="seconds") + "Z",
     }
+    if message.sender_id is not None:
+        sender = sender or message.sender
+        payload["sender_id"] = str(message.sender_id)
+        if sender is not None:
+            payload["sender_name"] = sender.display_name or sender.email
+    return payload
 
 
 class Messenger:
@@ -76,7 +83,7 @@ class Messenger:
             for device_id in device_ids:
                 session.add(Delivery(message_id=message.id, device_id=device_id))
             session.commit()
-        payload = message_payload(message)
+            payload = message_payload(message)
         for device_id in device_ids:
             self._spawn(self._deliver(device_id, payload))
         return message

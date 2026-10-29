@@ -18,8 +18,11 @@ from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 UI = {"X-Moonlet-UI": "2"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
+FAMILY = "family@example.com"  # crew(가족) 계정 — 탭에 없는 메뉴가 없어 홈이 카드 모양이 된다
 SNAPSHOTS = [
     ("home", "home", {}),
+    ("home.family", "home", {}),  # 이름이 .family로 끝나면 가족 계정으로 그린다
+    ("home-admin", "home/admin", {}),
     ("checklist", "checklist", {}),
     ("checklist-item", "checklist/item", {"id": ITEM}),
     ("tf", "tf", {}),
@@ -86,8 +89,30 @@ SHOW_FULL = {
 }
 
 
-def _post(client, headers, route, params):
-    return client.post("/api/ui/screen", json={"route": route, "params": params}, headers=headers | UI)
+def _post(client, headers, route, params, ui=UI):
+    return client.post("/api/ui/screen", json={"route": route, "params": params}, headers=headers | ui)
+
+
+def render_snapshots(env, ui=UI):
+    """시험 데이터를 채우고 SNAPSHOTS의 화면을 차례로 그린다 → (이름, 응답) 목록. test_ui_design_tokens.py도 쓴다."""
+    client, bin_dir = env
+    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL}, ensure_ascii=False))
+    owner = login(client, OWNER)
+    client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
+    family = login(client, FAMILY)
+    for text in CHECKLIST:
+        action(client, owner, "checklist", "add", form={"text": text})
+    family_id = next(u["id"] for u in client.get("/api/admin/members", headers=owner).json() if u["email"] == FAMILY)
+    for title in ("저녁 몇 시에 와?", "우유 사 왔어요"):
+        client.post("/api/messages", json={"to_user_id": family_id, "title": title, "body": "내용"}, headers=owner)
+    page = _post(client, owner, "checklist", {}).json()
+    item = next(n["action"]["params"]["id"] for n in walk(page) if n.get("type") == "list_item")
+
+    out = []
+    for name, route, params in SNAPSHOTS:
+        params = {k: item if v == ITEM else v for k, v in params.items()}
+        out.append((name, _post(client, family if name.endswith(".family") else owner, route, params, ui)))
+    return out
 
 
 def test_every_screen_has_a_snapshot():
@@ -96,20 +121,10 @@ def test_every_screen_has_a_snapshot():
 
 
 def test_snapshot_screens_render(env):
-    client, bin_dir = env
-    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL}, ensure_ascii=False))
-    owner = login(client, OWNER)
-    for text in CHECKLIST:
-        action(client, owner, "checklist", "add", form={"text": text})
-    page = _post(client, owner, "checklist", {}).json()
-    item = next(n["action"]["params"]["id"] for n in walk(page) if n.get("type") == "list_item")
-
     out = os.environ.get("MOONLET_UI_SNAPSHOT_DIR")
     if out:
         (Path(out) / "json").mkdir(parents=True, exist_ok=True)
-    for name, route, params in SNAPSHOTS:
-        params = {k: item if v == ITEM else v for k, v in params.items()}
-        r = _post(client, owner, route, params)
+    for name, r in render_snapshots(env):
         assert r.status_code == 200, (name, r.text)
         if out:
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))

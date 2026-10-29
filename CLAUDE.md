@@ -46,7 +46,9 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   `POST /api/ui/action {route, params, action, args, form}` → `{effects:[명령]}`. route = `<메뉴 키>[/하위]`, 권한은 메뉴 키로 검사.
   화면을 안 만든 메뉴는 자리표시 화면. 앱은 렌더러 버전을 `X-Moonlet-UI` 헤더로 보낸다(`ctx.client_version`).
 - 노드: column·row(wrap)·box·card·text·icon·image·button·icon_button·text_field·switch·checkbox·chips·list_item·divider·spacer·
-  progress·badge. 공통 속성 padding/width/height/weight/aspect/bg/radius/border/click, 색은 테마 토큰 또는 `#hex`.
+  progress·badge·image_picker(렌더러 2)·status·count·avatar·section·empty_state(렌더러 3). 공통 속성 padding/width/height/weight/aspect/bg/radius/border/click.
+  색·간격·모서리·아이콘 크기는 토큰 이름(`docs/design-system.md`)으로 쓴다. 렌더러는 숫자·#hex도 읽지만 Moonlet 화면은 쓰지 않는다.
+  렌더러 3을 모르는 앱에는 `ui/compat.py`가 응답 직전에 새 노드·이름을 옛 노드·값으로 낮춘다(화면마다 버전 분기를 두지 않는다).
   명령: call(서버 액션, confirm 가능)·navigate·back·reload·toast·open_url·open_menu·render(액션 결과 전용).
 - 액션 반환: `None` → 같은 화면을 다시 그려 render(폼 초기화), 화면 dict → render, 리스트 → 명령 그대로.
   `ctx.invalidate(topic…)` → 웹소켓 `{"type":"ui","topics"}` 브로드캐스트 → 그 topic을 보고 있는 기기가 다시 불러온다
@@ -55,8 +57,14 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   id/value가 폼 상태이고 call 때 form으로 올라간다. 실시간 갱신으로 다시 그릴 때 사용자가 쓰던 text_field 값은 유지.
   **모르는 노드 타입은 `fallback` 노드를 그리거나 건너뛰고, 모르는 명령·속성은 무시**한다 — 서버가 새 기능을 먼저 써도 구버전
   앱이 깨지지 않는다. 렌더러에 노드/명령을 추가할 땐 `UI_RENDERER_VERSION`을 올리고 서버 `NODE_TYPES`에도 추가한다.
-- 화면 예: `home`(인사·체크리스트 요약·바로가기), `checklist`(가족 공용 체크리스트, 실시간 동기화, 하위 `checklist/item`).
+- 화면 예: `home`('오늘' 카드 → 탭에 없는 메뉴가 있으면 메뉴 목록, 없으면 오늘 할 일·최근 메시지 카드 → 가족 줄, 하위 `home/admin`), `checklist`(가족 공용 체크리스트, 실시간 동기화, 하위 `checklist/item`).
   `tests/test_ui.py`가 등록된 모든 화면이 아는 노드 타입만 쓰는지 검사한다.
+
+## 디자인 시스템
+
+- 화면은 `docs/design-system.md` 목록의 컴포넌트를 재사용·확장한다. 화면 코드에 색 값(#hex)·크기 숫자(dp)를 직접 쓰지 않는다.
+- 새 컴포넌트는 먼저 디자인 시스템에 추가한다: 목록(`docs/design-system.md`) → 토큰(`theme/`) → 컴포넌트(`components/`) → SDUI 노드(`UiNode.kt`·`nodes.py`·`compat.py`).
+- SDUI 노드는 컴포넌트와 1:1이고, 속성은 토큰 이름·변형만 받는다. `server/tests/test_ui_design_tokens.py`가 지킨다.
 
 ## 통신 채널 (웹소켓 + FCM)
 
@@ -162,7 +170,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 ```bash
 # 서버
-cd server && uv run pytest                      # 67개 통과 상태 유지
+cd server && uv run pytest                      # 96개 통과 상태 유지
 uv run python -m moonlet_server.vpn_cli add tokyo-1 --name 도쿄 --country JP   # VPN 노드 등록(토큰 1회 표시) · list/disable/remove/rotate-token
 git -C ~/srv/moonlet/app pull --ff-only          # 운영 반영 1) 배포 클론을 origin/main으로(아래 "운영 환경")
 launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 2) 재시작(운영은 launchd 상시 실행)
