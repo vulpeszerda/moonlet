@@ -44,9 +44,11 @@ kotlin {
             // 응답의 Cache-Control(no-store 등)을 지켜 디스크 캐시에 쓴다(미디어 스튜디오 비공개 기록, 설계 AR-19 3.4)
             implementation(libs.coil.network.cache.control)
         }
-        // image_picker 노드의 시스템 사진 선택기
+        // image_picker 노드의 시스템 사진 선택기, video 노드의 앱 안 재생기(Media3, 설계 AR-20 — Android만)
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
+            implementation(libs.media3.exoplayer)
+            implementation(libs.media3.ui)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
