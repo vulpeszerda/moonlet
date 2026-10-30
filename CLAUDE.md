@@ -160,7 +160,11 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   기기·버전은 헤더 `X-Moonlet-Client: <platform>/<versionCode>/<deviceId>`. 같은 기기 1분 1000개 넘으면 버린다.
 - **개인정보**: 사람 ID(숫자)·기기·경로 틀·route·동작 이름·상태·ms·예외 클래스 이름만. 실제 경로·쿼리·SDUI params·입력한 글·
   메시지·예외 메시지·IP는 남기지 않는다. 글자 칸은 `[A-Za-z0-9._/:{}-]` 64자까지만 받는다. `/privacy` 문구에 적혀 있다.
-- 시험: `tests/test_usage.py`(버퍼는 `app.state.usage.flush()`로 바로 비운다).
+- 요약·정리(`usage_rollup.py`): `UsageRollup`이 lifespan에서 돌며 기동 5분 뒤부터 한 시간마다 빠진 날의 `daily/<날>.md·json`을
+  만들고(하루 = 한국 시간), `latest.md`(최근 7일 + 그 앞 7일 대비, 60줄 안, "눈여겨볼 것" 최대 5줄)를 다시 쓰고, 30일 지난 원본을 지운다.
+  위치는 `releases_dir`의 부모 아래 `usage/`(운영 `~/srv/moonlet/data/usage/`, 설정 추가 없음). moonlet tf 모듈은 `latest.md`만 읽는다.
+  손으로: `uv run python -m moonlet_server.usage_cli summary [--date 2026-10-30]`.
+- 시험: `tests/test_usage.py`(버퍼는 `app.state.usage.flush()`로 바로 비운다) · `tests/test_usage_rollup.py`(`run_once(day)`를 직접 부른다).
 
 ## 인앱 업데이트 (Android)
 
