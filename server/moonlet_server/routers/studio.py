@@ -2,7 +2,7 @@
 
 앱의 이미지 노드는 로그인 헤더를 못 실어서, 화면이 그 사람 앞으로 서명한 짧은 링크(tools.file_link)를 준다.
 URL에는 경로가 없다(세트 번호·장 id만). 받을 때 서명·만료와 함께 계정·메뉴 권한·소유·공유·숨김을 다시 확인하고,
-경로는 도구 CLI `file`로 받아 그 도구의 data_root 안인지 본다.
+경로는 도구 CLI `file`로 받아 그 도구의 data_roots 안인지 본다. 영상(2단계, AR-20)도 같은 길이다.
 """
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -14,6 +14,7 @@ from ..deps import SessionDep
 from ..models import StudioSet, User, UserStatus
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
+MEDIA_TYPES = {".png": "image/png", ".mp4": "video/mp4"}  # 그 밖(썸네일·미리보기 .jpg)은 image/jpeg
 
 
 @router.get("/file")
@@ -40,7 +41,8 @@ async def file(u: int, s: int, i: str, v: str, exp: int, sig: str, request: Requ
     private = row.track != "sfw"
     return FileResponse(
         path,
-        media_type="image/png" if path.suffix.lower() == ".png" else "image/jpeg",
+        # 영상 원본(mp4)은 Range로 나눠 받는다 — FileResponse가 Accept-Ranges·206을 이미 한다
+        media_type=MEDIA_TYPES.get(path.suffix.lower(), "image/jpeg"),
         content_disposition_type="inline",
         filename=f"{i}{path.suffix.lower()}",
         headers={
