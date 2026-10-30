@@ -6,7 +6,7 @@ import time
 
 from moonlet_server import tf
 from moonlet_server.tf import TfWatcher, load_nodes
-from moonlet_server.ui.nodes import COMMAND_TYPES, NODE_TYPES
+from moonlet_server.ui.nodes import COMMAND_TYPES, NODE_TYPES, SPACE
 
 from test_api import OWNER, login
 from test_ui import action, rendered, screen, walk
@@ -51,6 +51,16 @@ def test_owner_sees_all_screens(env):
     root = json.dumps(screen(client, owner, "tf").json(), ensure_ascii=False)
     assert "의견 필요" in root and "보고" in root and "테스트 실행 중" in root
     assert root.index('"text": "1"') < root.index('"text": "의견 필요"') < root.index('"text": "2"') < root.index('"text": "보고"')
+
+
+def test_stat_tile_fits_label_on_phone(env):
+    # 폰 목록 카드의 타일(66dp)에서 가로 여백이 md면 '의견 필요'가 '의견 필 / 요'로 끊긴다(issue #84)
+    client, _ = env
+    owner = login(client, OWNER)
+    data = screen(client, owner, "tf").json()
+    tiles = [n for n in walk(data["body"]) if n.get("type") == "column"
+             and any(c.get("text") == "의견 필요" for c in n.get("children", []))]
+    assert tiles and all(t["padding"] == [SPACE["sm"]] * 2 for t in tiles)
 
 
 def test_menu_only_with_granted_instance(env):
