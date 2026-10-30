@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import subprocess
+import threading
 import time
 import tomllib
 from dataclasses import dataclass
@@ -44,6 +45,7 @@ MODULE_ADDR = re.compile(r"^/?[A-Za-z0-9_-]{1,32}$")
 RUN_ID = re.compile(r"^R-\d+$")
 ATTACH_REF = re.compile(r"^sha256:[0-9a-f]{64}$")
 LINK_HOURS = 2  # 첨부 링크 유효 시간(시 단위로 끊어 같은 화면이면 같은 주소 — 이미지 캐시가 맞게)
+SEND_DEDUPE_SECONDS = 10  # 같은 사람의 같은 지시가 이 안에 또 오면 tf에 다시 보내지 않는다(moonlet tf DV-151)
 
 
 class TfError(Exception):
@@ -185,6 +187,9 @@ def _sign(secret: str, user_id: int, node_id: str, ref: str, exp: int) -> str:
 class TfCli:
     def __init__(self, settings):
         self.settings = settings
+        # 보내기를 두 번 누르면 요청이 겹쳐 와 Leader 티켓이 둘 생겼다(DV-151). 지시 내용으로 묶어 한 번만 보낸다.
+        self._send_lock = threading.Lock()
+        self._recent_sends: dict[str, tuple[float, dict]] = {}
 
     def run(self, node: Node, *args: str, stdin: str | None = None, parse: bool = True) -> Any:
         """그 노드의 taskforce를 부른다. 위치 인자는 호출하는 쪽이 `--` 뒤에 둬서 '-'로 시작하는 글이 옵션으로 읽히지 않게 한다."""
@@ -239,12 +244,25 @@ class TfCli:
         return self.human(node, "apply", "-", user=user, stdin="\n".join(lines) + "\n")
 
     def send(self, node: Node, user: User, text: str, priority: str, refs: list[str], attach: list[Path] = ()) -> dict:
-        """attach: 붙일 파일 경로(tf가 읽어 내용 해시로 저장한다 — tf #143)."""
+        """attach: 붙일 파일 경로(tf가 읽어 내용 해시로 저장한다 — tf #143).
+        같은 지시가 [SEND_DEDUPE_SECONDS] 안에 또 오면(겹쳐 온 것도 앞 것이 끝나길 기다려) 처음 결과를 그대로 돌려준다."""
         args = [f"--priority={priority}"] if priority else []
         if refs:
             args.append("--refs=" + ",".join(_ticket(r) for r in refs))
+        # 사진은 매번 다른 임시 경로에 쓰이니 경로가 아니라 내용으로 묶는다
+        key = hashlib.sha256("\0".join([node.id, user.email, text, *args]).encode())
+        for p in attach:
+            key.update(hashlib.sha256(Path(p).read_bytes()).digest())
         args += [f"--attach={p}" for p in attach]
-        return self.human(node, "send", *args, "--", text, user=user)
+        with self._send_lock:
+            now = time.monotonic()
+            self._recent_sends = {k: v for k, v in self._recent_sends.items() if now - v[0] < SEND_DEDUPE_SECONDS}
+            if (hit := self._recent_sends.get(key.hexdigest())) is not None:
+                log.info("같은 지시가 겹쳐 와 tf에 다시 보내지 않음 user=%s node=%s → %s", user.email, node.id, hit[1].get("id"))
+                return hit[1]
+            result = self.human(node, "send", *args, "--", text, user=user)
+            self._recent_sends[key.hexdigest()] = (time.monotonic(), result)
+            return result
 
     def attachment(self, node: Node, ref: str) -> dict:
         """첨부의 name·size·mime·path(읽기 전용 원본) — tf #143."""
