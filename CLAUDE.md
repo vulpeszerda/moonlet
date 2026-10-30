@@ -149,6 +149,19 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - SDUI 액션은 스레드풀에서 돈다(`routers/ui.py`) — tf 명령처럼 오래 걸리는 처리가 웹소켓 루프를 막지 않게.
 - 테스트는 가짜 taskforce(`tests/test_tf.py`)로. 다른 테스트 fixture는 실제 노드 목록·watch를 쓰지 않게 막아 둔다.
 
+## 이용 기록 (설계 AR-17)
+
+- 어느 화면·기능을 언제 썼는지, 어디서 오류가 났는지를 **우리 서버의 `usage_events` 표에만** 남긴다(바깥 분석 서비스 없음).
+  이벤트 6개: 서버가 남기는 `request`(모든 HTTP 요청) · `screen`·`action`(SDUI) + 앱이 보내는 `app_start`·`screen_time`·`client_error`.
+- 서버(`usage.py`): `UsageMiddleware`가 요청이 끝난 뒤 경로 **틀**(`scope["route"].path`)·메서드·상태·ms를 남긴다. 라우트가 없으면
+  `(없는 주소)`. `/health`·`/agent/`·`/download/`·`/api/usage/events`는 빼고, `routers/ui.py`가 `request.state.usage`를 정한 요청은
+  `screen`·`action` 한 줄로 바뀐다(새 SDUI 화면에 기록 코드를 더할 필요 없음). `UsageRecorder`가 버퍼(최대 5000)에 모아 10초마다 한 번에 쓴다.
+- 앱 → `POST /api/usage/events`(로그인 필요, 100개까지, 204). 앱 이벤트 3개만 받고 모르는 이름·형식이 틀린 이벤트는 조용히 버린다.
+  기기·버전은 헤더 `X-Moonlet-Client: <platform>/<versionCode>/<deviceId>`. 같은 기기 1분 1000개 넘으면 버린다.
+- **개인정보**: 사람 ID(숫자)·기기·경로 틀·route·동작 이름·상태·ms·예외 클래스 이름만. 실제 경로·쿼리·SDUI params·입력한 글·
+  메시지·예외 메시지·IP는 남기지 않는다. 글자 칸은 `[A-Za-z0-9._/:{}-]` 64자까지만 받는다. `/privacy` 문구에 적혀 있다.
+- 시험: `tests/test_usage.py`(버퍼는 `app.state.usage.flush()`로 바로 비운다).
+
 ## 인앱 업데이트 (Android)
 
 - `scripts/release-android.sh <versionName> "노트"` → versionCode+1, 전용 키 서명 릴리스 빌드, `release_cli`로 서버 게시

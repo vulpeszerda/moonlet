@@ -3,7 +3,7 @@ from enum import StrEnum
 
 from typing import Any
 
-from sqlalchemy import JSON, ForeignKey, String
+from sqlalchemy import JSON, ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -158,3 +158,26 @@ class Record(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     created_by: Mapped[User | None] = relationship(lazy="joined")
+
+
+class UsageEvent(Base):
+    """이용 기록 한 줄(usage.py, 설계 AR-17). 30일 뒤 지운다. 사람 ID·경로 틀·이름만 두고 입력한 글·메시지는 남기지 않는다.
+
+    날마다 수천 줄이 쌓이고 날짜로 지우고 세므로 범용 Record 표와 섞지 않는다. 사람을 지워도 30일 동안 남게 FK는 걸지 않는다.
+    """
+
+    __tablename__ = "usage_events"
+    __table_args__ = (Index("ix_usage_events_name_at", "name", "at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(index=True)  # UTC(시간대 없이 저장)
+    source: Mapped[str] = mapped_column(String(8))  # server | app
+    name: Mapped[str] = mapped_column(String(24))  # request·screen·action·app_start·screen_time·client_error
+    user_id: Mapped[int | None]
+    device_id: Mapped[str | None] = mapped_column(String(64))
+    platform: Mapped[str | None] = mapped_column(String(16))
+    app_version: Mapped[int | None]
+    target: Mapped[str | None] = mapped_column(String(128))  # 경로 틀 · SDUI route · 메뉴 키
+    detail: Mapped[str | None] = mapped_column(String(64))  # 메서드 · 동작 이름 · 오류 종류/클래스
+    status: Mapped[int | None]
+    ms: Mapped[int | None]

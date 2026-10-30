@@ -86,13 +86,16 @@ def _render(ctx: UiContext) -> dict[str, Any]:
 
 @router.post("/screen")
 def get_screen(body: ScreenRequest, user: CurrentUser, session: SessionDep, request: Request, version: UiVersion = 1) -> dict:
+    # 이용 기록 미들웨어가 이 요청을 `request` 대신 화면 열기로 남긴다(params 값은 남기지 않는다).
+    request.state.usage = ("screen", body.route, None)
     return downgrade(_render(_context(body, user, session, request, version)), version)
 
 
 @router.post("/action")
 async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep, request: Request, version: UiVersion = 1) -> dict:
     """웹소켓 알림을 보내야 해서 async다. 핸들러는 외부 명령(tf)을 부르기도 하므로 스레드에서 돌린다."""
-    ctx = _context(body, user, session, request, version)
+    request.state.usage = ("action", body.route, body.action)
+    ctx =_context(body, user, session, request, version)
     fn = ACTIONS.get((body.route, body.action))
     if fn is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "없는 동작입니다")

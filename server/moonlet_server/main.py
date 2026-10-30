@@ -14,9 +14,10 @@ from .push import FcmPushSender, NullPushSender, PushSender
 from .rc import RemoteControl
 from .rc_local import LocalRcServer, ensure_token
 from .realtime import ConnectionHub
-from .routers import admin, app_updates, auth, claude, features, me, messages, tf as tf_router, ui, vpn, ws
+from .routers import admin, app_updates, auth, claude, features, me, messages, tf as tf_router, ui, usage, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier
 from .tf import TfCli, TfWatcher
+from .usage import UsageMiddleware, UsageRecorder
 
 log = logging.getLogger(__name__)
 # uvicorn은 자기 로거만 설정하므로 앱 로거(전달 경로 등)도 보이게 한다.
@@ -47,6 +48,8 @@ def create_app(
             seed(session, settings.owner_email)
         push = push_sender or _make_push_sender(settings)
         app.state.db = db
+        app.state.usage = UsageRecorder(db)
+        app.state.usage.start()
         app.state.hub = ConnectionHub()
         app.state.messenger = Messenger(db, app.state.hub, push, settings.ws_ack_timeout_seconds)
         app.state.claude_login = ClaudeLoginManager(
@@ -71,19 +74,22 @@ def create_app(
         await app.state.messenger.drain()
         if isinstance(push, FcmPushSender):
             await push.aclose()
+        app.state.usage.stop()
         db.engine.dispose()
 
     app = FastAPI(title="Moonlet", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.google_verifier = google_verifier or GoogleIdTokenVerifier(settings.google_client_id_list)
 
+    # 이용 기록은 CORS 안쪽에 둬서 브라우저 사전 요청(OPTIONS)은 남기지 않는다.
+    app.add_middleware(UsageMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, tf_router, ws):
+    for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, tf_router, usage, ws):
         app.include_router(module.router)
     app.include_router(app_updates.public_router)
 
@@ -98,6 +104,8 @@ def create_app(
             "Moonlet 개인정보처리방침",
             "Moonlet은 초대받은 가족 구성원만 쓰는 개인용 앱입니다. 로그인에 쓰는 Google 계정의 이메일·이름·프로필 사진과 "
             "앱 안에서 주고받는 메시지만 집주인의 서버에 저장하며, 제3자에게 제공하지 않습니다. "
+            "앱을 더 낫게 고치기 위해 앱 사용 기록(어느 화면·기능을 언제 썼는지, 오류)을 집주인의 서버에 30일 동안 보관하며, "
+            "바깥 서비스로 보내지 않습니다. "
             "삭제를 원하면 집주인에게 요청하세요.",
         )
 
