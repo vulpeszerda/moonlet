@@ -176,7 +176,7 @@ private class WindowsUpdater(private val launcherExe: File, versionCode: Int) : 
     override val extension = ".msi"
 
     override fun launchInstaller(installer: File): String? {
-        val script = writeScript("install.cmd", WINDOWS_SCRIPT)
+        val script = writeScript("install.cmd", WINDOWS_INSTALL_SCRIPT)
         // start로 띄워 앱(JVM)이 끝나도 스크립트가 계속 돌게 한다. 첫 인자는 창 제목.
         ProcessBuilder("cmd.exe", "/c", "start", "Moonlet 업데이트", "/min", script.path, pid, installer.path, launcherExe.path)
             .redirectErrorStream(true)
@@ -184,23 +184,23 @@ private class WindowsUpdater(private val launcherExe: File, versionCode: Int) : 
             .start()
         return null
     }
-
-    companion object {
-        // %1=기다릴 PID, %2=MSI, %3=다시 열 Moonlet.exe. 대기는 ping으로(창 없는 실행에서도 동작).
-        private val WINDOWS_SCRIPT = """
-            @echo off
-            set n=0
-            :wait
-            tasklist /FI "PID eq %1" 2>nul | find "%1" >nul
-            if errorlevel 1 goto install
-            set /a n+=1
-            if %n% geq 120 goto install
-            ping -n 2 127.0.0.1 >nul
-            goto wait
-            :install
-            msiexec /i "%~2" /passive /norestart /l*v "%~dp0msiexec.log"
-            del "%~2"
-            start "" "%~3"
-        """.trimIndent().replace("\n", "\r\n") + "\r\n"
-    }
 }
+
+// %1=기다릴 PID, %2=MSI, %3=다시 열 Moonlet.exe. 대기는 ping으로(창 없는 실행에서도 동작).
+// start로 연 .cmd는 `cmd /K`로 돌아 끝나도 창이 남는다(업데이트마다 창이 쌓이고 install.log를 열어 둠). 그래서 끝에 exit로 닫는다.
+internal val WINDOWS_INSTALL_SCRIPT = """
+    @echo off
+    set n=0
+    :wait
+    tasklist /FI "PID eq %1" 2>nul | find "%1" >nul
+    if errorlevel 1 goto install
+    set /a n+=1
+    if %n% geq 120 goto install
+    ping -n 2 127.0.0.1 >nul
+    goto wait
+    :install
+    msiexec /i "%~2" /passive /norestart /l*v "%~dp0msiexec.log"
+    del "%~2"
+    start "" "%~3"
+    exit
+""".trimIndent().replace("\n", "\r\n") + "\r\n"
