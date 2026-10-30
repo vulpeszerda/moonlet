@@ -1040,7 +1040,7 @@ def send_screen(ctx: UiContext) -> dict:
         "새 지시",
         text(f"{node.instance}의 Leader에게 보내요", style="body_small", color="on_surface_variant"),
         text_field("text", label="지시", multiline=True),
-        text("우선순위", style="label_medium", color="on_surface_variant"),
+        text("우선순위 · P0 가장 급함 → P3 여유", style="label_medium", color="on_surface_variant"),
         chips("priority", list(PRIORITIES), "P2"),
         text_field("refs", label="참고 티켓(선택)", placeholder="UP-3, DV-12"),
         image_picker("images", max=MAX_IMAGES, fallback=text("이 기기에서는 아직 사진을 붙일 수 없어요(Android·데스크톱 앱 최신 버전에서 돼요)",

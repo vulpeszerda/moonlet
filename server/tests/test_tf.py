@@ -397,6 +397,15 @@ def test_send_screen_has_image_picker_with_fallback(env):
     assert picker["id"] == "images" and picker["value"] == [] and picker["fallback"]["type"] == "text"
 
 
+def test_send_screen_explains_priority_direction(env):
+    # P0~P3만으로는 어느 쪽이 급한지 모르니 머리 글에 방향을 적는다(#85).
+    client, _ = env
+    owner = login(client, OWNER)
+    page = screen(client, owner, "tf/send", node="tftf:/").json()
+    texts = [n.get("text") for n in walk(page["body"]) if n.get("type") == "text"]
+    assert "우선순위 · P0 가장 급함 → P3 여유" in texts
+
+
 def _with_attachments(bin_dir, tmp):
     img, html = tmp / "img", tmp / "page"
     img.write_bytes(PNG)
