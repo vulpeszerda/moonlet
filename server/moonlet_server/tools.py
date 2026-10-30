@@ -45,6 +45,8 @@ CAPS_SECONDS = 60.0
 LINK_STEP = {"sfw": 3600, "nsfw": 300}  # sfw 2시간(시 단위), nsfw 10분(5분 단위)
 JOB_STATUS = {"job.queued": "queued", "job.started": "running", "job.progress": "running",
               "job.done": "done", "job.failed": "failed", "job.canceled": "canceled"}
+# 3단계(AR-23): 쇼츠 프로젝트·캐릭터도 세트다. 장 수·표지는 `images[]`로 세지 않고 도구 값(count·cover)을 쓴다.
+TOOL_COUNTED = ("shorts", "character")
 
 
 def track_of(feature: str) -> str:
@@ -167,6 +169,10 @@ class ToolCli:
     def submit(self, tool: Tool, request: dict, dry_run: bool = False) -> dict:
         return self.run(tool.cli, "submit", *(["--dry-run"] if dry_run else []), stdin=request)
 
+    def shorts_update(self, tool: Tool, request: dict) -> dict:
+        """쇼츠 씬 고치기(계약 3단계 2.2). 번역·guard 때문에 느려 제한을 60초로 둔다. 걸리면 아무것도 저장되지 않는다."""
+        return self.run(tool.cli, "shorts-update", stdin=request, timeout=60)
+
     def active_jobs(self, tool: Tool) -> list[dict]:
         return self.run(tool.cli, "jobs", "--status=active").get("jobs", [])
 
@@ -276,11 +282,13 @@ def adopt(session: Session, tool: str, summary: dict) -> StudioSet | None:
         session.add(row)
     if summary.get("kind"):  # 사건으로 먼저 들인 세트도 `set`을 읽으면 영상(video)으로 맞춰진다
         row.kind = str(summary["kind"])[:16]
+    if row.kind == "character":  # 캐릭터는 누가 만들었든 집주인 비공개(계약 3단계 3.2) — 가족 쪽으로 새지 않게
+        row.track, row.owner_id, row.shared, row.shared_at = "nsfw", owner_id(session), False, None
     row.title = str(summary.get("title") or key)[:200]
     row.recipe = str(summary["recipe"])[:64] if summary.get("recipe") else None
     row.model = str(summary["model"])[:64] if summary.get("model") else None
     if "count" in summary or "images" in summary:
-        count, cover = _count_cover(summary)
+        count, cover = _count_cover(summary, row.kind)
         row.count, row.cover = count, cover
     row.updated_at = utcnow()
     return row
@@ -304,8 +312,8 @@ def _when(value) -> datetime:
     return when.astimezone(UTC) if when.tzinfo else when.replace(tzinfo=UTC)
 
 
-def _count_cover(summary: dict) -> tuple[int, str | None]:
-    if "images" in summary:  # `set`의 전체 모양
+def _count_cover(summary: dict, kind: str | None = None) -> tuple[int, str | None]:
+    if "images" in summary and not (kind in TOOL_COUNTED and "count" in summary):  # `set`의 전체 모양
         ok = [i for i in summary["images"] if i.get("state") == "ok"]
         cover = next((i["image"] for i in ok if not i.get("hidden")), None)
         return len(ok), cover
@@ -549,6 +557,10 @@ NOTICE_WORDS = {
     "image": {"done": "이미지가 준비됐어요", "failed": "이미지를 만들지 못했어요", "unit": "장"},
     "video": {"done": "영상이 준비됐어요", "failed": "영상을 만들지 못했어요", "unit": "개"},
 }
+# 쇼츠는 오래 걸리는 단계만 알린다(설계 AR-23 2.1). 씬 나누기·내레이션은 1분 안이라 화면만 바뀐다.
+SHORTS_DONE = {"keyframes": "키프레임 {n}장이 준비됐어요", "clips": "클립 {n}개가 준비됐어요", "edit": "쇼츠가 완성됐어요"}
+# 알림을 누르면 열 화면(메뉴 뒤 경로)
+NOTICE_ROUTE = {"shorts": "shorts/project", "character": "character"}
 
 
 def notice_payload(row: StudioSet, job: str, event: dict, info: dict) -> dict[str, str] | None:
@@ -558,24 +570,33 @@ def notice_payload(row: StudioSet, job: str, event: dict, info: dict) -> dict[st
     """
     menu = MENU_OF_TRACK.get(row.track, "studio.private")
     failed = event.get("type") == "job.failed"
-    words = NOTICE_WORDS["video" if row.kind == "video" else "image"]
+    if row.kind == "shorts" and str(event.get("step") or info.get("step") or info.get("mode") or "") not in SHORTS_DONE:
+        return None
     if row.track != "sfw":
         if failed:
             return None
         title, body = "비공개 작업 완료", ""
+    elif row.kind == "shorts":
+        step = str(event.get("step") or info.get("step") or info.get("mode"))
+        progress = event.get("progress") or info.get("progress") or {}
+        error = event.get("error") or info.get("error") or {}
+        title, body = (("쇼츠 작업이 멈췄어요", str(error.get("error") if isinstance(error, dict) else "") or "다시 시도해 주세요")
+                       if failed else (SHORTS_DONE[step].format(n=int(progress.get("done") or 0)), ""))
     elif failed:
+        words = NOTICE_WORDS["video" if row.kind == "video" else "image"]
         error = event.get("error") or info.get("error") or {}
         title, body = words["failed"], str(error.get("error") if isinstance(error, dict) else "") or "다시 시도해 주세요"
     else:
+        words = NOTICE_WORDS["video" if row.kind == "video" else "image"]
         progress = event.get("progress") or info.get("progress") or {}
         title, body = words["done"], f"{int(progress.get('done') or 0)}{words['unit']}"
     return {
         "type": "notice",
         "title": title,
         "body": body,
-        # 알림을 누르면 열 화면: 그 메뉴의 세트 화면
+        # 알림을 누르면 열 화면: 그 메뉴의 세트 화면(쇼츠는 프로젝트, 캐릭터는 캐릭터 화면)
         "menu": menu,
-        "route": f"{menu}/set",
+        "route": f"{menu}/{NOTICE_ROUTE.get(row.kind, 'set')}",
         "params": json.dumps({"s": row.id}),
         "tag": f"studio:{job}",
     }

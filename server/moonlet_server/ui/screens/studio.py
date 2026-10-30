@@ -28,6 +28,8 @@ PAGE = 20
 TILE = 104  # 격자 칸 폭(dp) — 360dp 폰에서 한 줄 3칸
 N_CHOICES = [("1", "1장"), ("2", "2장"), ("4", "4장"), ("8", "8장")]
 KINDS = [("", "전체"), ("image", "이미지"), ("video", "영상")]  # 기록의 종류 칩
+# 이 화면들이 그릴 줄 아는 세트 종류. 그 밖(쇼츠·캐릭터 등)은 기록·홈에서 빼고 세트·장 화면으로 열지 않는다(AR-23 PR-A)
+SET_KINDS = ("image", "video")
 KST = timezone(timedelta(hours=9))
 POD_TONE = {"ready": "live", "starting": "human", "stopping": "human", "off": "idle", "error": "blocked"}
 POD_LABEL = {"ready": "켜짐", "starting": "켜는 중", "stopping": "끄는 중", "off": "꺼짐", "error": "오류"}
@@ -96,10 +98,12 @@ def _int_param(ctx: UiContext, key: str) -> int:
         raise UiError("잘못된 요청입니다") from None
 
 
-def _row(ctx: UiContext) -> StudioSet:
-    """params s의 세트. 이 메뉴의 트랙이 아니거나 볼 수 없으면 없는 것과 같다(비공개 기록이 가족 메뉴로 열리지 않게)."""
+def _row(ctx: UiContext, kinds: tuple[str, ...] = SET_KINDS) -> StudioSet:
+    """params s의 세트. 이 메뉴의 트랙이 아니거나 볼 수 없거나, 이 화면이 그리는 종류가 아니면 없는 것과 같다
+    (비공개 기록이 가족 메뉴로, 쇼츠·캐릭터가 이미지 화면으로 열리지 않게)."""
     found = ctx.session.get(StudioSet, _int_param(ctx, "s"))
-    if found is None or found.track != _track(ctx) or found.status == "deleted" or not tools.can_view_set(ctx.user, found):
+    if (found is None or found.track != _track(ctx) or found.status == "deleted" or (found.kind or "image") not in kinds
+            or not tools.can_view_set(ctx.user, found)):
         raise UiError("볼 수 없는 기록이에요")
     return found
 
@@ -308,8 +312,8 @@ def _pod_card(ctx: UiContext, tool: tools.Tool, many: bool) -> dict:
     )
 
 
-def _visible(ctx: UiContext):
-    q = select(StudioSet).where(StudioSet.track == _track(ctx), StudioSet.status != "deleted")
+def _visible(ctx: UiContext, kinds: tuple[str, ...] = SET_KINDS):
+    q = select(StudioSet).where(StudioSet.track == _track(ctx), StudioSet.status != "deleted", StudioSet.kind.in_(kinds))
     if _track(ctx) == "sfw" and not ctx.user.is_owner:
         q = q.where(or_(StudioSet.owner_id == ctx.user.id, StudioSet.shared.is_(True)))
     return q
@@ -555,7 +559,7 @@ def _video_models(ctx: UiContext) -> list[tuple[tools.Tool, dict]]:
 def _source(ctx: UiContext, s, i) -> tuple[StudioSet, tools.Tool, dict]:
     """원본 장: 이 메뉴 트랙의 이미지 세트이고, 지금 볼 수 있고, 그 장이 ok이고 숨김이 아니어야 한다(집주인도)."""
     found = ctx.session.get(StudioSet, _safe_int(s, 0))
-    if (found is None or found.track != _track(ctx) or found.status == "deleted" or found.kind == "video"
+    if (found is None or found.track != _track(ctx) or found.status == "deleted" or (found.kind or "image") != "image"
             or not tools.can_view_set(ctx.user, found)):
         raise UiError("영상으로 만들 수 없는 장이에요")
     tool = _tool_of(ctx, found)

@@ -66,6 +66,84 @@ VIDEO_CAPS = dict(
 )
 
 
+# 3단계 shorts-factory(계약 추가분 AR-23): kinds에 shorts·character, 쇼츠 재료(shorts)·캐릭터 한도.
+# 캐릭터 하나는 tracks가 있고(mina), 하나는 옛 모양 그대로(bella — tracks가 없으면 nsfw로 본다).
+# (설계 5절은 이 값을 SHORTS_CAPS라 불렀지만, 그 이름은 1단계 실제 모양이 이미 쓰고 있어 STAGE3_CAPS로 둔다)
+STAGE3_CAPS = dict(
+    VIDEO_CAPS, version="0.4.0", kinds=["image", "video", "shorts", "character"],
+    characters=[{"name": "mina", "title": "미나", "lora": True, "lora_state": "ready", "tracks": ["nsfw"]},
+                {"name": "bella", "lora": False}],
+    shorts={
+        "tracks": ["sfw", "nsfw"], "seconds": [15, 30, 60], "default_seconds": 30, "scenes_max": 15,
+        "scene_seconds_max": 5, "script_chars": 2000,
+        "styles": [
+            {"name": "illust", "title": "일러스트", "note": "선명한 디지털 그림", "audience": "family", "tracks": ["sfw", "nsfw"]},
+            {"name": "photo", "title": "실사", "note": "사진처럼", "audience": "family", "tracks": ["sfw"]},
+            {"name": "lustify", "title": "실사(비공개)", "note": "캐릭터 고정 가능", "audience": "owner", "tracks": ["nsfw"]},
+        ],
+        "default_style": {"sfw": "illust", "nsfw": "lustify"},
+        "voices": [{"name": "Yuna", "title": "유나"}],
+        "rates": [{"name": "slow", "title": "느리게"}, {"name": "normal", "title": "보통"}, {"name": "fast", "title": "빠르게"}],
+        "default_rate": "normal", "seconds_per_keyframe": 10, "seconds_per_clip": 70,
+    },
+    character_limits={"refs_min": 1, "refs_max": 20, "train_refs_min": 8},
+)
+
+SHORTS_STEPS_KEYFRAMES = {  # 씬·내레이션까지 끝났고 키프레임 차례
+    "scenes": {"state": "done"}, "narration": {"state": "done"}, "keyframes": {"state": "todo", "scenes": [1, 2, 3]},
+    "clips": {"state": "blocked"}, "edit": {"state": "blocked"},
+}
+SHORTS_STEPS_DONE = {k: {"state": "done"} for k in ("scenes", "narration", "keyframes", "clips", "edit")}
+
+
+def make_shorts_set(key, scenes=3, steps=None, final=False, **kw):
+    """쇼츠 프로젝트(계약 3단계 2.3): 씬마다 키프레임(k<id>)과 클립(c<id>), 끝났으면 draft·final 영상까지."""
+    steps = steps or (SHORTS_STEPS_DONE if final else SHORTS_STEPS_KEYFRAMES)
+    has_kf = steps["keyframes"]["state"] == "done"
+    has_clip = steps["clips"]["state"] == "done"
+    images = []
+    for s in range(1, scenes + 1):
+        if has_kf:
+            images.append({"image": f"k{s}", "role": "keyframe", "scene": s, "width": 768, "height": 1344,
+                           "state": "ok", "hidden": None})
+        if has_clip:
+            images.append({"image": f"c{s}", "role": "clip", "scene": s, "width": 480, "height": 832, "seconds": 4.2,
+                           "state": "ok", "hidden": None})
+    if steps["narration"]["state"] == "done":
+        images.append({"image": "draft", "role": "draft", "scene": None, "width": 1080, "height": 1920, "seconds": 12.6,
+                       "state": "ok", "hidden": None})
+    if final:
+        images.append({"image": "final", "role": "final", "scene": None, "width": 1080, "height": 1920, "seconds": 12.6,
+                       "state": "ok", "hidden": None})
+    data = {
+        "set": key, "track": None, "kind": "shorts", "title": key, "created_at": "2026-10-31T10:15:00+09:00",
+        "requested_by": None, "legacy": False, "model": "illust", "style": "illust", "seconds": 15, "rate": "normal",
+        "cast": [], "script": "비 오는 밤, 골목 끝 작은 카페에 노란 우비를 입은 코기가 들어온다.", "jobs": [],
+        "count": scenes, "cover": "final" if final else ("k1" if has_kf else None), "steps": steps, "total_seconds": 12.6,
+        "scenes": [{"id": s, "index": s, "kind": "ai", "narration": f"{s}번째 장면 내레이션", "caption": "",
+                    "picture": f"{s}번째 장면 그림", "keyframe_prompt": f"scene {s} keyframe", "motion": "",
+                    "prompt": f"scene {s} motion", "camera": "slow push in", "duration": 4.2,
+                    "keyframe": f"k{s}" if has_kf else None, "clip": f"c{s}" if has_clip else None,
+                    "stale": [], "warnings": [], "characters": []} for s in range(1, scenes + 1)],
+        "images": images,
+    }
+    return data | kw
+
+
+def make_character_set(name, refs=3, **kw):
+    """캐릭터(계약 3단계 3.2): 참고 이미지 r1… · count·cover를 세트에 싣는다. 트랙은 늘 nsfw."""
+    return {
+        "set": f"char.{name}", "track": "nsfw", "kind": "character", "title": name,
+        "created_at": "2026-10-31T09:30:00+09:00", "requested_by": None, "legacy": False, "model": None,
+        "count": refs, "cover": "r1" if refs else None,
+        "character": {"name": name, "description": "adult woman", "trigger": f"{name} woman",
+                      "lora_state": "none", "lora_at": None},
+        "jobs": [], "scenes": [],
+        "images": [{"image": f"r{n}", "role": "ref", "width": 832, "height": 1216, "state": "ok", "hidden": None}
+                   for n in range(1, refs + 1)],
+    } | kw
+
+
 def make_set(key, images=2, scenes=1, **kw):
     return {
         "set": key, "track": None, "kind": "image", "title": key, "created_at": "2026-10-20T16:25:06+09:00",

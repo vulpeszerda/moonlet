@@ -13,7 +13,9 @@ from fastapi.testclient import TestClient
 from moonlet_server.config import Settings
 from moonlet_server.main import create_app
 
-from studio_fixtures import SHORTS_CAPS, VIDEO_CAPS, FakeTool, make_set, make_video_set
+from studio_fixtures import (
+    SHORTS_CAPS, STAGE3_CAPS, VIDEO_CAPS, FakeTool, make_character_set, make_set, make_shorts_set, make_video_set,
+)
 from test_api import OWNER, FakeGoogle, login
 from test_ui import action, screen, walk
 
@@ -446,6 +448,50 @@ def test_video_set_actions(video_env):
     assert action(client, heads["kid"], "studio/set", "scene_more", params={"s": v}, args={"scene": 1}).status_code == 400
     assert action(client, heads["kid"], "studio/set", "copy", params={"s": v}).status_code == 400
     assert not image_gen.calls("submit")
+
+
+# ---- 3단계(설계 AR-23 PR-A): 화면이 모르는 종류는 이미지로 섞지 않는다 ----
+
+
+def test_unknown_kinds_stay_out_of_history(tmp_path):
+    shorts = FakeTool(tmp_path, "shorts-factory", STAGE3_CAPS)
+    settings = Settings(
+        _env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}", tf_nodes_file=str(tmp_path / "no-nodes.toml"), tf_watch=False,
+        studio_tools=str(shorts.cli), studio_watch=False,
+    )
+    with TestClient(create_app(settings, FakeGoogle())) as client:
+        heads, ids = _people(client)
+        image_set = make_set("20261030-owner-image")  # 앱 밖 → 비공개
+        outside_shorts = make_shorts_set("ai-consciousness", final=True)  # 앱 밖 쇼츠 → 비공개
+        family_shorts = make_shorts_set("20261031-101500-kid", track="sfw", requested_by=f"moonlet:{ids['kid']}")
+        char = make_character_set("mina")
+        shorts.state["sets"] = [image_set, outside_shorts, family_shorts, char]
+        shorts.save()
+        with client.app.state.db.open() as session:
+            tools.reconcile(session, "shorts-factory", shorts.state["sets"])
+            rows = {r.set_key: str(r.id) for r in session.scalars(select(StudioSet))}
+
+        def listed(who, route):
+            return {n["action"]["params"]["s"] for n in _nodes(screen(client, heads[who], route))
+                    if n.get("type") == "list_item" and n.get("action", {}).get("route", "").endswith("/set")}
+
+        assert listed("owner", "studio.private/history") == {rows["20261030-owner-image"]}
+        assert listed("kid", "studio/history") == set()
+        private_home = _json(screen(client, heads["owner"], "studio.private"))
+        assert "ai-consciousness" not in private_home and "char.mina" not in private_home
+        assert "이미지 3장" not in _json(screen(client, heads["owner"], "studio.private/history"))
+        # 세트·장 화면으로 열면 "볼 수 없는 기록"(엉뚱한 [이 seed로 변형] 단추가 뜨지 않게)
+        for who, menu, key, image_ in (("owner", "studio.private", "ai-consciousness", "k1"),
+                                       ("owner", "studio.private", "char.mina", "r1"),
+                                       ("kid", "studio", "20261031-101500-kid", "draft")):
+            for route, params in (("set", {"s": rows[key]}), ("item", {"s": rows[key], "i": image_})):
+                r = screen(client, heads[who], f"{menu}/{route}", **params)
+                assert r.status_code == 400 and "볼 수 없는 기록" in r.text
+        # 영상 원본으로도 못 쓴다
+        r = action(client, heads["owner"], "studio.private/video", "preview",
+                   params={"s": rows["char.mina"], "i": "r1"}, form=VFORM)
+        assert r.status_code == 400
 
 
 def test_history_kind_chips(video_env):
