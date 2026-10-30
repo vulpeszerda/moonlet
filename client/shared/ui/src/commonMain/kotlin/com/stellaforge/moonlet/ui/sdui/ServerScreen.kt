@@ -40,6 +40,7 @@ import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
+import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.components.FloatingAction
 import com.stellaforge.moonlet.ui.components.showUndo
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
@@ -127,7 +128,12 @@ internal sealed interface UiEvent {
 internal class PendingConfirm(val message: String, val commands: List<JsonObject>)
 
 /** 메뉴 하나의 서버 정의 화면 스택. 명령(call·navigate·back …)을 순서대로 실행한다. */
-internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootRoute: String) : ViewModel() {
+internal class ServerScreenViewModel(
+    private val repo: ServerUiRepository,
+    rootRoute: String,
+    /** 요청 실패를 이용 기록에 남긴다(route, 오류). */
+    private val onError: (String, ApiException) -> Unit = { _, _ -> },
+) : ViewModel() {
     val stack = mutableStateListOf(UiEntry(rootRoute, emptyMap(), repo.skeleton(rootRoute)))
     val current: UiEntry get() = stack.last()
 
@@ -268,6 +274,7 @@ internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootR
         val result = try {
             repo.action(entry.route, entry.params, name, command.obj("args") ?: JsonObject(emptyMap()), entry.form.toMap())
         } catch (e: ApiException) {
+            onError(entry.route, e)
             _events.send(UiEvent.Toast(e.message))
             return false
         } finally {
@@ -291,6 +298,7 @@ internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootR
             entry.show(repo.screen(entry.route, entry.params), keepEdits)
             null
         } catch (e: ApiException) {
+            onError(entry.route, e)
             e.message
         } finally {
             if (!quiet) loading = false
@@ -304,12 +312,13 @@ internal class ServerScreenViewModel(private val repo: ServerUiRepository, rootR
  */
 @Composable
 internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) -> Unit) {
-    val vm = viewModel(key = "sdui:${menu.key}") { ServerScreenViewModel(core.ui, menu.key) }
+    val vm = viewModel(key = "sdui:${menu.key}") { ServerScreenViewModel(core.ui, menu.key, core.usage::apiError) }
     val entry = vm.current
     val screen = entry.screen
     val snackbar = remember { SnackbarHostState() }
     val uriHandler = LocalUriHandler.current
     val scope = remember(entry) {
+        val unknown = mutableSetOf<String>()
         RenderScope(
             baseUrl = core.apiBaseUrl,
             form = entry.form,
@@ -318,8 +327,12 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                 entry.form[id] = value
                 entry.dirty += id
             },
+            // 이 앱이 모르는 새 노드를 fallback으로 그렸으면 화면마다 타입별로 한 번 남긴다(옛 앱이 남았는지 보려고).
+            onUnknown = { type -> if (unknown.add(type)) core.usage.track("client_error", target = entry.route, detail = "render:$type") },
         )
     }
+    // 머문 시간은 맨 위 화면의 route로 잰다(새 SDUI 화면을 만들어도 따로 할 일이 없다).
+    TrackScreen(core.usage, entry.route)
 
     LaunchedEffect(vm) {
         vm.events.collect { event ->

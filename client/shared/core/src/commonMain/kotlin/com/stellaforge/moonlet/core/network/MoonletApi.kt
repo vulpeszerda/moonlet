@@ -27,6 +27,8 @@ import com.stellaforge.moonlet.core.ui.UiActionRequest
 import com.stellaforge.moonlet.core.ui.UiActionResult
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.core.ui.UiScreenRequest
+import com.stellaforge.moonlet.core.usage.UsageBatch
+import com.stellaforge.moonlet.core.usage.UsageEvent
 import com.stellaforge.moonlet.core.vpn.VpnPeerRequest
 import com.stellaforge.moonlet.core.vpn.VpnProfile
 import io.ktor.client.HttpClient
@@ -50,6 +52,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
 private const val UI_VERSION_HEADER = "X-Moonlet-UI"
+private const val CLIENT_HEADER = "X-Moonlet-Client"
 
 internal val MoonletJson = Json {
     ignoreUnknownKeys = true
@@ -61,11 +64,15 @@ class ApiException(val status: Int, override val message: String) : Exception(me
     val isUnauthorized: Boolean get() = status == 401
 }
 
-/** Moonlet 서버 REST API. 인증 토큰은 [tokenProvider]에서 매 요청마다 읽는다. */
+/**
+ * Moonlet 서버 REST API. 인증 토큰은 [tokenProvider]에서 매 요청마다 읽는다.
+ * [clientInfo]("<platform>/<versionCode>/<deviceId>")는 모든 요청에 실어, 서버 이용 기록이 기기·버전별로 오류를 가리게 한다.
+ */
 class MoonletApi(
     baseUrl: String,
     private val tokenProvider: () -> String?,
     httpClient: HttpClient = HttpClient(),
+    private val clientInfo: String? = null,
 ) {
     /** 토큰을 보낸 요청이 401을 받으면 호출된다(세션 만료·계정 비활성화). */
     var onUnauthorized: () -> Unit = {}
@@ -160,6 +167,10 @@ class MoonletApi(
 
     suspend fun cancelClaudeLogin(): Unit = call(HttpMethod.Delete, "api/claude/login")
 
+    // ---- 이용 기록 ----
+    internal suspend fun usageEvents(events: List<UsageEvent>): Unit =
+        call(HttpMethod.Post, "api/usage/events") { setBody(UsageBatch(events)) }
+
     private suspend inline fun <reified T> call(
         method: HttpMethod,
         path: String,
@@ -171,6 +182,7 @@ class MoonletApi(
             client.request(path) {
                 this.method = method
                 token?.let { bearerAuth(it) }
+                clientInfo?.let { header(CLIENT_HEADER, it) }
                 block()
             }
         } catch (e: Exception) {

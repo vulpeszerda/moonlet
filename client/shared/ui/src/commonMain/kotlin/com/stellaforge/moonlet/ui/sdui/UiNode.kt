@@ -42,6 +42,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +86,8 @@ internal class RenderScope(
     val form: SnapshotStateMap<String, JsonElement>,
     val onCommands: (List<JsonObject>) -> Unit,
     val onEdit: (id: String, value: JsonElement) -> Unit,
+    /** 모르는 노드 타입을 만났을 때(이용 기록용). */
+    val onUnknown: (type: String) -> Unit = {},
 )
 
 /**
@@ -157,7 +160,11 @@ internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = M
             error = node.str("variant") == "error",
             button = node.obj("button")?.let { { UiNode(it, scope) } },
         )
-        else -> node.obj("fallback")?.let { UiNode(it, scope, modifier) }
+        else -> {
+            val type = node.type
+            if (type.isNotEmpty()) LaunchedEffect(type) { scope.onUnknown(type) }
+            node.obj("fallback")?.let { UiNode(it, scope, modifier) }
+        }
     }
 }
 

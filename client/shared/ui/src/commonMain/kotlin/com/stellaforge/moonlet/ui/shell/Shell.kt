@@ -56,6 +56,7 @@ import com.stellaforge.moonlet.ui.admin.RolesScreen
 import com.stellaforge.moonlet.ui.claude.ClaudeScreen
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.components.Avatar
 import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.me.MeScreen
@@ -74,6 +75,9 @@ private val WideLayoutBreakpoint = 840.dp
 
 /** '나'는 서버 메뉴가 아니라 앱 화면이다(모양·글자 크기·로그아웃). */
 internal const val ME = "me"
+
+/** 서버 정의 화면이 아니라 앱이 직접 그리는 메뉴(아래 Destination). 이용 기록의 머문 시간을 메뉴 키로 잰다. */
+private val NATIVE_MENUS = setOf(Menu.ADMIN_MEMBERS, Menu.ADMIN_ROLES, Menu.ADMIN_CLAUDE, Menu.MESSAGES, Menu.VPN)
 
 /** 하단 막대 칸. 아이콘은 서버가 준 경로 데이터(iconPath)로 그리고, 앱이 정한 칸('전체')만 icon을 쓴다. */
 internal data class Tab(val key: String, val label: String, val iconPath: String?, val icon: ImageVector? = null)
@@ -228,6 +232,8 @@ private fun PhoneShell(
  */
 @Composable
 private fun Destination(core: MoonletCore, me: Me, key: String, menu: Menu?, onOpenMenu: (String) -> Unit, onSignOut: () -> Unit) {
+    // 네이티브 화면만 메뉴 키로 잰다. 서버 정의 화면은 ServerScreen이 route로 재므로 겹치지 않게 뺀다.
+    if (key == ME || menu?.key in NATIVE_MENUS) TrackScreen(core.usage, key)
     when {
         key == ME -> MeScreen(core, me, onSignOut)
         menu == null -> Text("사용할 수 있는 메뉴가 없습니다. 관리자에게 권한을 요청하세요.", Modifier.padding(Space.XL))
