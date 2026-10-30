@@ -19,6 +19,10 @@ class MoonletMessagingService : FirebaseMessagingService() {
             app.notifier.showTfAsk(message.data)
             return
         }
+        if (message.data["type"] == "tf_ask_clear") {
+            app.notifier.clearTfAsk(message.data)
+            return
+        }
         // 이 콜백은 백그라운드 스레드에서 불리고, 반환하면 프로세스가 곧 정리될 수 있어 끝까지 기다린다.
         val fresh = runBlocking { app.core.messages.receivePush(message.data) }
         Log.i("Moonlet", "FCM 수신 id=${message.data["id"]} ${if (fresh == null) "(중복 → 무시)" else "(새 메시지)"}")

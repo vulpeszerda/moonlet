@@ -69,6 +69,12 @@ class MessageNotifier(private val context: Context) {
         notify("tf:$ticket", notification)
     }
 
+    /** 서버가 보낸 type=tf_ask_clear: 답했거나 취소된 의견 요청의 알림을 지운다(없으면 아무 일 없음). */
+    fun clearTfAsk(data: Map<String, String>) {
+        val ticket = data["ticket"] ?: return
+        NotificationManagerCompat.from(context).cancel("tf:$ticket", 0)
+    }
+
     private fun notify(tag: String, notification: Notification) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
