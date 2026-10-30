@@ -63,6 +63,16 @@ def test_stat_tile_fits_label_on_phone(env):
     assert tiles and all(t["padding"] == [SPACE["sm"]] * 2 for t in tiles)
 
 
+def test_module_row_wraps_long_pill(env):
+    # 큰 글자(1.3배)에서 '처리 중 · 대기 · 막힘' 알약이 이름 옆 칸을 넘치면 다음 줄로 내려간다(issue #86)
+    client, _ = env
+    owner = login(client, OWNER)
+    body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
+    rows = [n for n in walk(body) if n.get("type") == "row"
+            and any(c.get("text") == "구축" for c in n.get("children", []))]
+    assert rows and all(r.get("wrap") for r in rows)
+
+
 def test_menu_only_with_granted_instance(env):
     client, _ = env
     owner = login(client, OWNER)
