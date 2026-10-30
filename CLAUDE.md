@@ -154,6 +154,19 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - SDUI 액션은 스레드풀에서 돈다(`routers/ui.py`) — tf 명령처럼 오래 걸리는 처리가 웹소켓 루프를 막지 않게.
 - 테스트는 가짜 taskforce(`tests/test_tf.py`)로. 다른 테스트 fixture는 실제 노드 목록·watch를 쓰지 않게 막아 둔다.
 
+## 미디어 스튜디오 (설계 AR-18·AR-19, 집주인 승인 UP-100)
+
+- AI 이미지(2단계부터 영상·쇼츠)를 이 맥의 생성 도구 CLI(`image-gen`, `shorts-factory`)로 만든다. **도구를 import하지 않는다** —
+  계약 `moonlet-media/1`(`docs/media-tool-contract.md`)대로 `tools.py`가 subprocess로 부른다. 도구 위치는 `studio_tools` 기본값.
+  `capabilities`가 실패하거나 계약 버전이 다르면 그 도구는 쓰지 않는다(1분 캐시).
+- 트랙은 메뉴 키가 정한다(`tools.track_of`): `studio` → `sfw`(가족), `studio.private` → `nsfw`(집주인만). 앱이 보낸 트랙 값은 받지 않는다.
+- 누가 볼 수 있나는 Moonlet DB `studio_sets`(소유자·공유·트랙)가 정한다. 그림의 사실(프롬프트·seed·숨김·삭제)은 도구가 정본.
+  앱 밖(Claude 세션)·옛 기록은 `StudioWatcher`의 맞추기가 **집주인 소유·nsfw·'앱 밖'**으로 들인다(UP-87, 서버 켤 때와 `reset` 때).
+- 실시간: 도구마다 `watch`(seq는 `Record` `studio_watch`) → 주제 `studio`·`studio.private`·`studio:set:<번호>`·`studio:pod:<도구>`.
+  주제·링크에 세트 폴더 이름(프롬프트 조각)을 쓰지 않는다. 비공개 갱신은 집주인 기기에만.
+- 파일: `GET /api/studio/file`(서명 링크, sfw 2시간·nsfw 10분, URL에 경로 없음, 받을 때 권한·숨김 다시 확인, nsfw는 `no-store`).
+- 시험은 가짜 도구(`tests/fake_media_tool.py`, `tests/test_tools.py`). `tests/conftest.py`가 다른 시험이 진짜 도구를 부르지 않게 막는다.
+
 ## 이용 기록 (설계 AR-17)
 
 - 어느 화면·기능을 언제 썼는지, 어디서 오류가 났는지를 **우리 서버의 `usage_events` 표에만** 남긴다(바깥 분석 서비스 없음).

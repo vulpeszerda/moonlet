@@ -3,7 +3,7 @@ from enum import StrEnum
 
 from typing import Any
 
-from sqlalchemy import JSON, ForeignKey, Index, String
+from sqlalchemy import JSON, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -158,6 +158,44 @@ class Record(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     created_by: Mapped[User | None] = relationship(lazy="joined")
+
+
+class StudioSet(Base):
+    """미디어 스튜디오 기록(세트) 하나의 소유·공유 상태(tools.py, 설계 AR-19 3.2).
+
+    그림의 사실(프롬프트·seed·파일·숨김)은 도구 CLI가 정본이고, 여기에는 누가 볼 수 있나와 목록에 쓸 요약만 둔다.
+    세트는 계속 쌓이고 소유자·트랙·레시피·모델로 걸러 읽으므로 범용 Record 표와 섞지 않는다.
+    """
+
+    __tablename__ = "studio_sets"
+    __table_args__ = (UniqueConstraint("tool", "set_key"), Index("ix_studio_sets_track_created", "track", "created_at"))
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tool: Mapped[str] = mapped_column(String(32))  # capabilities.tool
+    set_key: Mapped[str] = mapped_column(String(128))  # 도구의 결과 폴더 이름 — 화면 주제·링크에는 쓰지 않는다
+    track: Mapped[str] = mapped_column(String(8))  # sfw | nsfw (메뉴 키가 정함)
+    kind: Mapped[str] = mapped_column(String(16), default="image")
+    # 없으면(사람을 지움) 집주인만 본다
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    shared: Mapped[bool] = mapped_column(default=False)
+    shared_at: Mapped[datetime | None]
+    title: Mapped[str] = mapped_column(String(200), default="")
+    recipe: Mapped[str | None] = mapped_column(String(64))
+    model: Mapped[str | None] = mapped_column(String(64))
+    count: Mapped[int] = mapped_column(default=0)  # 지우지 않은 장 수
+    cover: Mapped[str | None] = mapped_column(String(64))  # 숨기지 않은 첫 장
+    status: Mapped[str] = mapped_column(String(16), default="ready")  # ready | queued | running | done | failed | canceled | deleted
+    source: Mapped[str] = mapped_column(String(8), default="app")  # app | outside(Claude 세션·옛 기록)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class StudioFavorite(Base):
+    __tablename__ = "studio_favorites"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    set_id: Mapped[int] = mapped_column(ForeignKey("studio_sets.id", ondelete="CASCADE"), primary_key=True)
+    image: Mapped[str] = mapped_column(String(64), primary_key=True)
 
 
 class UsageEvent(Base):
