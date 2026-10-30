@@ -546,6 +546,8 @@ def node_screen(ctx: UiContext) -> dict:
                  style="body_medium", color="on_surface_variant"),
             spacing="sm", align="center", padding=["none", "xs"],
         ),
+        # 막힘이 한도 때문인지 여기서도 보이게 TF 목록과 같은 줄을 둔다(issue #129). 같은 계정이라 루트 tf에만
+        not readonly and ctx.user.is_owner and _claude_line([board]),
         # 가장 자주 하는 일이라 스크롤 없이 보이게 상태 줄 바로 아래에 둔다(issue #43)
         not readonly and button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send", width="fill"),
         _stats(None if readonly else inbox, doing, blocked),
