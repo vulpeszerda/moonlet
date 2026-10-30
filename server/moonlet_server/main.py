@@ -18,6 +18,7 @@ from .routers import admin, app_updates, auth, claude, features, me, messages, t
 from .security import GoogleIdTokenVerifier, GoogleVerifier
 from .tf import TfCli, TfWatcher
 from .usage import UsageMiddleware, UsageRecorder
+from .usage_rollup import UsageRollup
 
 log = logging.getLogger(__name__)
 # uvicorn은 자기 로거만 설정하므로 앱 로거(전달 경로 등)도 보이게 한다.
@@ -50,6 +51,8 @@ def create_app(
         app.state.db = db
         app.state.usage = UsageRecorder(db)
         app.state.usage.start()
+        usage_rollup = UsageRollup(settings, db)
+        usage_rollup.start()
         app.state.hub = ConnectionHub()
         app.state.messenger = Messenger(db, app.state.hub, push, settings.ws_ack_timeout_seconds)
         app.state.claude_login = ClaudeLoginManager(
@@ -74,6 +77,7 @@ def create_app(
         await app.state.messenger.drain()
         if isinstance(push, FcmPushSender):
             await push.aclose()
+        await usage_rollup.close()
         app.state.usage.stop()
         db.engine.dispose()
 
