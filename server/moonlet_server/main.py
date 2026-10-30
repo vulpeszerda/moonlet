@@ -14,9 +14,10 @@ from .push import FcmPushSender, NullPushSender, PushSender
 from .rc import RemoteControl
 from .rc_local import LocalRcServer, ensure_token
 from .realtime import ConnectionHub
-from .routers import admin, app_updates, auth, claude, features, me, messages, tf as tf_router, ui, usage, vpn, ws
+from .routers import admin, app_updates, auth, claude, features, me, messages, studio, tf as tf_router, ui, usage, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier
 from .tf import TfCli, TfWatcher
+from .tools import StudioWatcher, ToolCli
 from .usage import UsageMiddleware, UsageRecorder
 from .usage_rollup import UsageRollup
 
@@ -62,6 +63,10 @@ def create_app(
         tf_watcher = TfWatcher(settings, db, app.state.hub, push) if settings.tf_watch else None
         if tf_watcher:
             tf_watcher.start()
+        app.state.studio = ToolCli(settings)
+        studio_watcher = StudioWatcher(settings, db, app.state.hub) if settings.studio_watch else None
+        if studio_watcher:
+            studio_watcher.start()
         app.state.rc = RemoteControl(settings, db, app.state.hub)
         rc_local = None
         if settings.rc_local_port:
@@ -73,6 +78,8 @@ def create_app(
             await rc_local.stop()
         if tf_watcher:
             await tf_watcher.close()
+        if studio_watcher:
+            await studio_watcher.close()
         app.state.claude_login.close()
         await app.state.messenger.drain()
         if isinstance(push, FcmPushSender):
@@ -93,7 +100,7 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, tf_router, usage, ws):
+    for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, tf_router, studio, usage, ws):
         app.include_router(module.router)
     app.include_router(app_updates.public_router)
 
