@@ -1,6 +1,6 @@
-"""'전체' 화면(메뉴 3안, AR-13). 내 이름 줄 → 오늘 한 줄 → 묶음별 모든 메뉴 → 가족 줄.
+"""홈 화면(메뉴 3안 AR-13의 '전체' 화면). 내 이름 줄 → 오늘 한 줄 → 묶음별 모든 메뉴 → 가족 줄.
 
-폰에서는 하단 막대 맨 끝 '전체' 칸이 이 화면을 연다. 메뉴는 권한 있는 것을 모두 싣는다(막대에 있는 것도).
+폰에서는 하단 막대 맨 끝 홈 칸이 이 화면을 연다. 제목은 메뉴 이름('홈')과 같게 둔다. 메뉴는 권한 있는 것을 모두 싣는다(막대에 있는 것도).
 새 메뉴는 catalog에 넣으면 여기에 바로 나온다.
 """
 
@@ -128,7 +128,7 @@ def home(ctx: UiContext) -> dict:
     granted = granted_keys(ctx.user)
     items = _checklist_items(ctx)
     return screen(
-        "전체",
+        "홈",
         _me_row(ctx),
         _today(datetime.now(KST), items),
         *_menus(ctx, granted, items),

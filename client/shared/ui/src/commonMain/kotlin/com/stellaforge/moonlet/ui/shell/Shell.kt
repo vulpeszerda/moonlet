@@ -78,29 +78,29 @@ internal const val ME = "me"
 private val NATIVE_MENUS = setOf(Menu.ADMIN_MEMBERS, Menu.ADMIN_ROLES, Menu.ADMIN_CLAUDE, Menu.MESSAGES, Menu.VPN)
 
 /**
- * 하단 막대 칸. 아이콘은 서버가 준 경로 데이터(iconPath)로 그리고, 앱이 정한 칸('전체')만 icon을 쓴다.
+ * 하단 막대 칸. 아이콘은 서버가 준 경로 데이터(iconPath)로 그리고, 앱이 정한 칸(홈 권한이 없을 때의 '전체')만 icon을 쓴다.
  * badge = 숫자 뱃지(0이면 숨김).
  */
 internal data class Tab(val key: String, val label: String, val iconPath: String?, val icon: ImageVector? = null, val badge: Int = 0)
 
 /**
- * 폰 하단 막대: pin 순 메뉴 + 맨 끝 늘 '전체'. '전체'는 서버 '전체' 화면(home)을 연다.
- * home 권한이 없으면 '전체'가 '나'를 연다(로그아웃은 늘 닿아야 한다).
- * 뱃지는 서버가 메뉴 키로 준 수([badges])를 그대로 쓰고, '전체'에는 막대에 없는 메뉴의 수를 더해 단다.
+ * 폰 하단 막대: pin 순 메뉴 + 맨 끝 늘 홈. 홈 칸의 이름·아이콘은 서버 메뉴(home)를 그대로 쓴다(넓은 화면 사이드바와 같은 '홈').
+ * home 권한이 없으면 끝 칸이 '전체'라는 이름으로 '나'를 연다(로그아웃은 늘 닿아야 한다).
+ * 뱃지는 서버가 메뉴 키로 준 수([badges])를 그대로 쓰고, 끝 칸에는 막대에 없는 메뉴의 수를 더해 단다.
  */
 internal fun phoneTabs(me: Me, badges: Map<String, Int> = emptyMap()): List<Tab> {
-    val allKey = if (me.menus.any { it.key == Menu.HOME }) Menu.HOME else ME
+    val home = me.menus.firstOrNull { it.key == Menu.HOME }
     val pinned = me.menus.pinned()
     val rest = me.menus.filter { it !in pinned }.sumOf { badges[it.key] ?: 0 }
-    return pinned.map { Tab(it.key, it.title, it.iconPath, badge = badges[it.key] ?: 0) } +
-        Tab(allKey, "전체", null, MoonletIcons.Menu, badge = rest)
+    val last = if (home != null) Tab(home.key, home.title, home.iconPath, badge = rest) else Tab(ME, "전체", null, MoonletIcons.Menu, badge = rest)
+    return pinned.map { Tab(it.key, it.title, it.iconPath, badge = badges[it.key] ?: 0) } + last
 }
 
-/** 막대에 없는 메뉴(VPN·관리·나 등)는 '전체' 칸이 선택된 채 그 위에 쌓인 화면으로 본다. */
+/** 막대에 없는 메뉴(VPN·관리·나 등)는 끝 칸(홈)이 선택된 채 그 위에 쌓인 화면으로 본다. */
 internal fun activeTab(tabs: List<Tab>, selectedKey: String): String =
     if (tabs.any { it.key == selectedKey }) selectedKey else tabs.last().key
 
-/** 앱을 열면 처음 보는 화면: 첫 막대 메뉴, 없으면 '전체'(home), 그것도 없으면 첫 메뉴. */
+/** 앱을 열면 처음 보는 화면: 첫 막대 메뉴, 없으면 홈, 그것도 없으면 첫 메뉴. */
 internal fun startKey(me: Me): String? =
     me.menus.pinned().firstOrNull()?.key ?: me.menus.firstOrNull { it.key == Menu.HOME }?.key ?: me.menus.firstOrNull()?.key
 
@@ -132,8 +132,8 @@ internal fun PhoneBar(tabs: List<Tab>, activeTab: String, onSelect: (String) -> 
 
 /**
  * 로그인 후 화면 틀('섞은 A', 메뉴 3안 AR-13). 서버가 내려준 메뉴(=권한)만 보여 준다.
- * - 폰(< 840dp): 하단 막대 = 서버가 pin으로 정한 메뉴(최대 4개) + 맨 끝 늘 '전체'. 막대에 없는 메뉴(VPN·관리·나)는
- *   '전체' 화면에서 열고, '전체' 칸이 선택된 채 쌓인다. 위 막대의 뒤로 가기나 '전체'를 다시 누르면 '전체'로 돌아온다.
+ * - 폰(< 840dp): 하단 막대 = 서버가 pin으로 정한 메뉴(최대 4개) + 맨 끝 늘 홈. 막대에 없는 메뉴(VPN·관리·나)는
+ *   홈 화면에서 열고, 홈 칸이 선택된 채 쌓인다. 위 막대의 뒤로 가기나 홈을 다시 누르면 홈으로 돌아온다.
  * - 넓은 화면: 고정 사이드바(nav 색)에 메뉴 목록, '관리' 묶음, 맨 아래 내 이름 + '나'.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -196,7 +196,7 @@ private fun PhoneShell(
     val inTab = activeTab == selectedKey
     val topBar = remember { TopBarState() }
     val backToAll: (() -> Unit)? = if (!inTab) ({ onSelect(allKey) }) else null
-    // 화면 스택의 뒤로 가기가 먼저고, 스택 맨 아래에서 한 번 더 누르면 '전체'로.
+    // 화면 스택의 뒤로 가기가 먼저고, 스택 맨 아래에서 한 번 더 누르면 홈으로.
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
         isBackEnabled = backToAll != null && topBar.onBack == null,

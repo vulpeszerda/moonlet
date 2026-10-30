@@ -8,7 +8,7 @@ import com.stellaforge.moonlet.core.model.UserStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** 폰 하단 막대(메뉴 3안): pin 순 메뉴 + 맨 끝 '전체', 처음 화면 = 첫 막대 메뉴. */
+/** 폰 하단 막대(메뉴 3안): pin 순 메뉴 + 맨 끝 홈('홈' 권한이 없으면 '전체'=나), 처음 화면 = 첫 막대 메뉴. */
 class PhoneTabsTest {
     private fun me(vararg menus: Menu) = Me(
         user = Member(1, "a@example.com", "엄마", role = RoleRef("crew", "Crew"), status = UserStatus.ACTIVE, isOwner = false, createdAt = ""),
@@ -29,8 +29,10 @@ class PhoneTabsTest {
     fun ownerBarIsPinnedMenusThenAll() {
         val owner = me(home, chat, todo, vpn, tf)
         val tabs = phoneTabs(owner)
-        assertEquals(listOf("대화", "할 일", "TF", "전체"), tabs.map { it.label })
+        // 끝 칸은 서버 메뉴 '홈'의 이름·아이콘을 그대로 쓴다(넓은 화면 사이드바와 같은 이름)
+        assertEquals(listOf("대화", "할 일", "TF", "홈"), tabs.map { it.label })
         assertEquals(Menu.HOME, tabs.last().key)
+        assertEquals(home.iconPath, tabs.last().iconPath)
         assertEquals(Menu.MESSAGES, startKey(owner))
         // 막대에 없는 메뉴·'나'는 '전체' 칸이 선택된 채 연다
         assertEquals(Menu.HOME, activeTab(tabs, Menu.VPN))
@@ -40,19 +42,20 @@ class PhoneTabsTest {
 
     @Test
     fun familyBarHasTwoMenusAndAll() {
-        assertEquals(listOf("대화", "할 일", "전체"), phoneTabs(me(home, chat, todo)).map { it.label })
+        assertEquals(listOf("대화", "할 일", "홈"), phoneTabs(me(home, chat, todo)).map { it.label })
     }
 
     @Test
     fun withoutPinsStartsOnAllAndWithoutHomeAllOpensMe() {
         assertEquals(Menu.HOME, startKey(me(home, vpn)))
         assertEquals(listOf(ME), phoneTabs(me(vpn)).map { it.key })
+        assertEquals(listOf("전체"), phoneTabs(me(vpn)).map { it.label })
     }
 
     @Test
     fun atMostFourPinnedMenus() {
         val many = (1..6).map { menu("m$it", "메뉴$it", it, pin = 7 - it) }
-        assertEquals(listOf("메뉴6", "메뉴5", "메뉴4", "메뉴3", "전체"), phoneTabs(me(home, *many.toTypedArray())).map { it.label })
+        assertEquals(listOf("메뉴6", "메뉴5", "메뉴4", "메뉴3", "홈"),phoneTabs(me(home, *many.toTypedArray())).map { it.label })
     }
 
     @Test
@@ -65,6 +68,6 @@ class PhoneTabsTest {
     @Test
     fun oldServerWithoutPinsKeepsJustAll() {
         val old = me(Menu(Menu.HOME, "홈", "main", 0), Menu(Menu.MESSAGES, "메시지", "main", 5))
-        assertEquals(listOf("전체"), phoneTabs(old).map { it.label })
+        assertEquals(listOf("홈"), phoneTabs(old).map { it.label })
     }
 }
