@@ -424,13 +424,17 @@ def _module_row(node: tf.Node, m: dict, names: dict[str, str]):
         detail = f"{current['progress']} · {_ago(current['progress_at'])}"
     else:
         detail = _module_desc(m)
-    counts = " · ".join(f"{label} {len(m[k])}" for k, label in (("doing", "처리 중"), ("todo", "대기"), ("blocked", "막힘")) if m[k])
+    # 개수마다 알약을 따로 그려 '막힘'은 처리 중인 모듈에서도 빨강으로 보인다(#30 상태 색 규칙, issue #118)
+    if m.get("paused"):
+        pills = [_pill(state, tone)]
+    else:
+        pills = [_pill(f"{label} {len(m[k])}", STATUS_TONES[k]) for k, label in (("doing", "처리 중"), ("todo", "대기"), ("blocked", "막힘")) if m[k]]
     return _row_item(
         _dot(tone),
         column(
             row(
                 text(names[m["address"]], style="title_small", font_weight="semibold", color=None if busy else "on_surface_variant"),
-                busy and _pill(counts or state, tone),
+                *pills,
                 spacing="sm", align="center", wrap=True,
             ),
             detail and text(detail, style="body_small", color="on_surface_variant", max_lines=1),
