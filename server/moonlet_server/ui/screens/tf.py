@@ -18,7 +18,7 @@ from sqlalchemy import select
 from ... import tf
 from ...models import User, UserStatus
 from ..nodes import (
-    back, badge, button, call, card, checkbox, chips, column, divider, empty_state, icon, icon_button, image, image_picker, list_item,
+    back, badge, button, call, card, checkbox, chips, column, copy, divider, empty_state, icon, icon_button, image, image_picker, list_item,
     navigate, open_url, reload, row, screen, spacer, status, text, text_field, toast,
 )
 from ..nodes import count as nodes_count  # _section의 인자 이름 count와 겹치지 않게
@@ -61,6 +61,7 @@ IMAGE_EXTS = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "i
 MAX_IMAGES = 4
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 ATTACH_RENDERER = 2  # 상대 주소 이미지·링크를 여는 앱 렌더러 버전
+COPY_RENDERER = 5  # copy 명령을 아는 앱 렌더러 버전
 
 
 # ---- 공통 ----
@@ -383,6 +384,12 @@ def _chevron():
     return icon("chevron_right", size="m", color="text_faint")
 
 
+def _copy_id(ctx: UiContext, tid: str):
+    """티켓 번호 복사 버튼(moonlet #145) — 지시에 티켓 번호를 직접 치지 않게. copy를 모르는 옛 앱에는 그리지 않는다."""
+    return ctx.client_version >= COPY_RENDERER and icon_button(
+        "content_copy", copy(tid, f"{tid} 복사했어요"), description="번호 복사", color="text_faint")
+
+
 def human_turns(ctx: UiContext) -> int | None:
     """볼 수 있는 루트 tf의 사람 차례(보고 아닌 inbox) 수. 홈 숫자 배지용 — 하나라도 못 읽으면 None(홈이 tf 때문에 실패하지 않게)."""
     total = 0
@@ -469,7 +476,7 @@ def tf_home(ctx: UiContext) -> dict:
                 body.append(_stats(node, board))
                 # 결정 답하기·새 지시는 카드에서 바로 시작한다(issue #127). 줄은 2개까지, 전체 수는 위 숫자가 알려 준다
                 asks = [t for t in board["inbox"] if not _is_report(t)]
-                body.append(_group(*[_inbox_row(node, t, False, names) for t in asks[:2]]))
+                body.append(_group(*[_inbox_row(ctx, node, t, False, names) for t in asks[:2]]))
                 for t in doing[:1 if asks else 2]:
                     body.append(row(
                         _dot("live"),
@@ -517,7 +524,7 @@ def tf_home(ctx: UiContext) -> dict:
 # ---- 인스턴스(노드) ----
 
 
-def _inbox_row(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
+def _inbox_row(ctx: UiContext, node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
     headline = _title_of(t)
     sender = _who(names, t["from"]) + (" · 감사 직통" if t.get("to") == "@up:AU" else "")
     return _row_item(
@@ -530,6 +537,7 @@ def _inbox_row(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
             text(headline, style="body_medium", max_lines=2),
             spacing="xs", weight=1,
         ),
+        _copy_id(ctx, t["id"]),
         # 보고는 바로 확인, 의견이 필요한 것은 내용을 봐야 하니 열어서 답한다
         not readonly and _is_report(t) and button("확인", call("ack", t=t["id"]), variant="tonal")
         or _chevron(),
@@ -537,7 +545,7 @@ def _inbox_row(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
     )
 
 
-def _mine_row(node: tf.Node, t: dict, step: dict | None):
+def _mine_row(ctx: UiContext, node: tf.Node, t: dict, step: dict | None):
     """내 지시 한 줄 — 제목과 지금 단계(issue #139, step = _step 결과). 끝난 지시는 회색으로 상태만."""
     if step:
         pill = (_pill("멈춤", "blocked") if step["stalled"] else _pill("내 답 기다림", "human") if step["human"]
@@ -553,6 +561,7 @@ def _mine_row(node: tf.Node, t: dict, step: dict | None):
             step and step["stalled"] and text(step["stalled"], style="body_small", color="status_blocked_text", max_lines=2),
             spacing="xs", weight=1,
         ),
+        _copy_id(ctx, t["id"]),
         _chevron(),
         click=navigate("tf/ticket", node=node.id, t=t["id"]),
     )
@@ -627,18 +636,18 @@ def node_screen(ctx: UiContext) -> dict:
         _stats(node, board),
         # 순서는 사람 기준(issue #139): 내가 답할 것 → 내가 읽을 것 → 내가 시킨 일 → 모듈 안
         not readonly and asks and _section("의견이 필요해요", len(asks), alert=True),
-        not readonly and asks and _group(*[_inbox_row(node, t, readonly, names) for t in asks]),
+        not readonly and asks and _group(*[_inbox_row(ctx, node, t, readonly, names) for t in asks]),
         not readonly and reports and _section(
             "보고", len(reports),
             trailing=button("모두 확인", call("ack_all", confirm=f"보고 {len(reports)}건을 모두 '확인'으로 닫을까요?"),
                             variant="tonal", icon="done_all"),
         ),
-        not readonly and reports and _group(*[_inbox_row(node, t, readonly, names) for t in reports]),
+        not readonly and reports and _group(*[_inbox_row(ctx, node, t, readonly, names) for t in reports]),
         not readonly and not inbox and _section("내 처리 필요"),
         not readonly and not inbox and _group(_row_item(icon("check_circle", size="m", color="primary"),
                                                         text("처리할 일이 없어요", style="body_medium", color="on_surface_variant"))),
         mine and _section("내 지시 진행", len(mine_open)),
-        mine and _group(*[_mine_row(node, t, steps.get(t["id"])) for t in mine]),
+        mine and _group(*[_mine_row(ctx, node, t, steps.get(t["id"])) for t in mine]),
         _section("모듈", len(modules)),
         _group(*[_module_row(node, m, names) for m in ordered]),
         children and _section("하위 tf"),
@@ -728,7 +737,7 @@ def module_screen(ctx: UiContext) -> dict:
         else:
             pause_footer = button("이 모듈 멈추기", call("pausing", on="1"), variant="text")
 
-    rows = [_ticket_row(node, t, names) for t in tickets]
+    rows = [_ticket_row(ctx, node, t, names) for t in tickets]
     return screen(
         f"{node.instance} › {names[m['address']]}",
         column(
@@ -748,7 +757,7 @@ def module_screen(ctx: UiContext) -> dict:
     )
 
 
-def _ticket_row(node: tf.Node, t: dict, names: dict[str, str]):
+def _ticket_row(ctx: UiContext, node: tf.Node, t: dict, names: dict[str, str]):
     if t.get("progress") and t["status"] == "doing":
         sub, sub_color = f"{t['progress']} · {_ago(t['progress_at'])}", "primary"
     elif t.get("blocked_by"):
@@ -776,6 +785,7 @@ def _ticket_row(node: tf.Node, t: dict, names: dict[str, str]):
             ),
             spacing="xs", weight=1,
         ),
+        _copy_id(ctx, t["id"]),
         click=navigate("tf/ticket", node=node.id, t=t["id"]),
     )
 
@@ -1148,6 +1158,7 @@ def ticket_screen(ctx: UiContext) -> dict:
             cancellable and button("지시 취소", call("cancel", confirm="이 지시를 취소할까요?"), variant="text"),
             spacing="xs", wrap=True,
         ),
+        actions=[b for b in (_copy_id(ctx, tid),) if b],
         topics=[f"tf:{node.id}:{tid}"],
     )
 

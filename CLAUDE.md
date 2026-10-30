@@ -51,7 +51,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   progress·badge·image_picker(렌더러 2)·status·count·avatar·section·empty_state(렌더러 3). 공통 속성 padding/width/height/weight/aspect/bg/radius/border/click.
   색·간격·모서리·아이콘 크기는 토큰 이름(`docs/design-system.md`)으로 쓴다. 렌더러는 숫자·#hex도 읽지만 Moonlet 화면은 쓰지 않는다.
   렌더러 3을 모르는 앱에는 `ui/compat.py`가 응답 직전에 새 노드·이름을 옛 노드·값으로 낮춘다(화면마다 버전 분기를 두지 않는다).
-  명령: call(서버 액션, confirm 가능)·navigate·back·reload·toast·open_url·open_menu·render(액션 결과 전용).
+  명령: call(서버 액션, confirm 가능)·navigate·back·reload·toast·open_url·open_menu·copy(렌더러 5, 글을 클립보드에)·render(액션 결과 전용).
 - 액션 반환: `None` → 같은 화면을 다시 그려 render(폼 초기화), 화면 dict → render, 리스트 → 명령 그대로.
   `ctx.invalidate(topic…)` → 웹소켓 `{"type":"ui","topics"}` 브로드캐스트 → 그 topic을 보고 있는 기기가 다시 불러온다
   (화면 기본 topic = 메뉴 키). 웹소켓 재연결 시 앱이 열린 화면을 전부 다시 불러온다(놓친 알림 보정).
