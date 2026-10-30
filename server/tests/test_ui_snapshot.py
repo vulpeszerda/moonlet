@@ -90,8 +90,14 @@ SHOW_FULL = {
     "body": "## 배경\n가족이 체크리스트가 바뀐 걸 늦게 알아요.\n\n## 선택지\n- A: 바뀐 항목만 알림\n- B: 알림 설정 화면까지",
     "data": {"options": [{"id": "A", "label": "작게", "effect": "이번 주 안", "recommended": True},
                          {"id": "B", "label": "크게", "effect": "2주"}]},
-    "thread": [{"seq": 1, "at": 0, "author": "/Leader", "type": "note", "text": "UX 점검에서 나온 제안이에요."},
-               {"seq": 2, "at": 0, "author": "@engine", "type": "error", "text": "실행 실패"}],
+    "from_addr": "@outer", "status": "doing",
+    # 블로커는 진행 스레드에 걸린 시각으로 끼고(UX-19는 엔진 기록 자리에, DV-9는 기록이 없어 맨 끝), 취소·로그는 맨 아래
+    "blockers": [{"blocker_id": "UX-19", "resolved_at": 1793326011.5, "outcome": "done"},
+                 {"blocker_id": "DV-9", "resolved_at": None, "outcome": None}],
+    "thread": [{"seq": 1, "at": 1793325600.0, "author": "/Leader", "type": "note", "text": "UX 점검에서 나온 제안이에요."},
+               {"seq": 2, "at": 1793325623.2, "author": "@engine", "type": "system",
+                "text": "블로커 UX-19가 걸려 내려놓음(doing → todo) — 그 티켓이 끝나면 다시 와요"},
+               {"seq": 3, "at": 1793326100.0, "author": "@engine", "type": "error", "text": "실행 실패"}],
 }
 
 

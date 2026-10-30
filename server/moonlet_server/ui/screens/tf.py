@@ -807,6 +807,35 @@ def _blocker_row(ctx: UiContext, node: tf.Node, b: dict, names: dict[str, str]):
     )
 
 
+def _blocked_at(b: dict, thread: list[dict]) -> tuple[float, int | None]:
+    """블로커가 걸린 때: 엔진이 남긴 "블로커 X가 걸려…" 스레드 기록(그 기록의 seq도). 없으면 풀린 때, 그것도 없으면 맨 끝."""
+    bid = str(b.get("blocker_id") or "")
+    for e in thread:
+        text_ = str(e.get("text", ""))
+        if e.get("author") == "@engine" and "블로커" in text_ and re.search(rf"(?<![\w-]){re.escape(bid)}(?!\d)", text_):
+            at = e.get("at")
+            return (float(at) if isinstance(at, (int, float)) else 0.0), e.get("seq")
+    return (float(b["resolved_at"]) if b.get("resolved_at") else float("inf")), None
+
+
+def _blocker_entry(b: dict, at: float, card):
+    """진행 스레드에 끼우는 블로커 항목 — 걸린 시각에, 카드(_blocker_row)를 누르면 그 티켓이 위에 쌓여 열린다."""
+    waiting = not b.get("resolved_at")
+    return row(
+        column(_dot("blocked" if waiting else "done"), padding=["xs", "none", "none", "none"]),
+        column(
+            row(
+                text("기다리는 티켓" if waiting else "기다린 티켓", style="label_medium", font_weight="semibold"),
+                at != float("inf") and text(_clock(at), style="label_small", color="on_surface_variant"),
+                spacing="sm", align="center",
+            ),
+            _group(card),
+            spacing="xs", weight=1,
+        ),
+        spacing="md", width="fill", padding=["xs", "xs"],
+    )
+
+
 def _size(n) -> str:
     if not isinstance(n, int):
         return ""
@@ -873,7 +902,6 @@ def ticket_screen(ctx: UiContext) -> dict:
     # tf는 블로커를 {blocker_id, resolved_at, outcome}로 준다 — 풀린 것(resolved_at 있음)과 아직 기다리는 것을 나눈다.
     blockers = [b if isinstance(b, dict) else {"blocker_id": str(b)} for b in t.get("blockers") or []]
     waiting = [b for b in blockers if not b.get("resolved_at")]
-    resolved = [b for b in blockers if b.get("resolved_at")]
     # 끝난 티켓은 run_id가 비므로 진행 스레드에 남은 실행 번호로 로그를 연다.
     runs = list(dict.fromkeys([t["run_id"]] if t.get("run_id") else []) | dict.fromkeys(
         m for e in t.get("thread") or [] for m in RUN_REF.findall(str(e.get("text", "")))
@@ -896,6 +924,16 @@ def ticket_screen(ctx: UiContext) -> dict:
         sections = [column(*_value_nodes(raw_body, full), spacing="xs", padding=["md", "md"], width="fill")] if raw_body.strip() else []
         sections += _body_nodes({k: v for k, v in data.items() if k in DATA_KEYS}, full)
     thread = t.get("thread") or []
+    # 블로커는 걸린 시각에 스레드 항목으로 끼운다(엔진의 "블로커 X가 걸려…" 기록은 이 항목이 대신한다).
+    cards = [_blocker_row(ctx, node, b, names) for b in blockers]
+    placed = [(b, card, *_blocked_at(b, thread)) for b, card in zip(blockers, cards)]
+    replaced = {seq for *_, seq in placed if seq is not None}
+    timeline = sorted(
+        [(e["at"] if isinstance(e.get("at"), (int, float)) else 0.0, _thread_entry(e, names))
+         for e in thread if e.get("seq") is None or e.get("seq") not in replaced]
+        + [(at, _blocker_entry(b, at, card)) for b, card, at, _ in placed],
+        key=lambda x: x[0],
+    )
     # 옛 tf(#143 전)는 name·mime이 비어 있어 해시 앞부분과 열기 링크만 보인다(받기는 attachment 명령이 있는 tf만)
     files = [a for a in t.get("attachments") or [] if isinstance(a, dict) and a.get("hash")]
 
@@ -935,7 +973,7 @@ def ticket_screen(ctx: UiContext) -> dict:
             spacing="md", align="center", bg="accent_soft", radius="lg", padding=["md", "lg"], width="fill",
         ),
         waiting and _section("기다리는 티켓", len(waiting), alert=True),
-        waiting and _group(*[_blocker_row(ctx, node, b, names) for b in waiting]),
+        waiting and _group(*[card for b, card in zip(blockers, cards) if not b.get("resolved_at")]),
         _group(*sections),
         files and _section("첨부", len(files)),
         files and _group(*_attachment_nodes(ctx, node, files)),
@@ -946,20 +984,19 @@ def ticket_screen(ctx: UiContext) -> dict:
         ),
         collapsible and button("전체 펼치기", call("expand"), variant="text"),
         answer_card,
-        (cancellable or runs) and row(
-            cancellable and button("지시 취소", call("cancel", confirm="이 지시를 취소할까요?"), variant="danger", icon="close"),
-            *[button(f"로그 {r}", navigate("tf/log", node=node.id, run=r), variant="text", icon="description") for r in runs],
-            spacing="xs", wrap=True,
-        ),
-        resolved and _section("풀린 블로커", len(resolved)),
-        resolved and _group(*[_blocker_row(ctx, node, b, names) for b in resolved]),
-        _section("진행 스레드", len(thread)),
-        column(*[_thread_entry(e, names) for e in thread], spacing="xs", width="fill") if thread
+        _section("진행 스레드", len(timeline)),
+        column(*[n for _, n in timeline], spacing="xs", width="fill") if timeline
         else text("아직 기록이 없어요", style="body_small", color="on_surface_variant", padding=["none", "xs"]),
         not readonly and row(
             text_field("text", placeholder="스레드에 글 달기", multiline=True, weight=1),
             icon_button("send", call("note"), description="글 달기"),
             spacing="xs", align="center", width="fill",
+        ),
+        # 드물게 쓰는 동작이라 맨 아래 작은 글자 버튼으로(LEADER-191)
+        (cancellable or runs) and row(
+            *[button(f"로그 {r}", navigate("tf/log", node=node.id, run=r), variant="text") for r in runs],
+            cancellable and button("지시 취소", call("cancel", confirm="이 지시를 취소할까요?"), variant="text"),
+            spacing="xs", wrap=True,
         ),
         topics=[f"tf:{node.id}:{tid}"],
     )
