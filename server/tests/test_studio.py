@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from moonlet_server.config import Settings
 from moonlet_server.main import create_app
 
-from studio_fixtures import FakeTool, make_set
+from studio_fixtures import SHORTS_CAPS, FakeTool, make_set
 from test_api import OWNER, FakeGoogle, login
 from test_ui import action, screen, walk
 
@@ -154,6 +154,34 @@ def test_visibility_matrix(studio):
     # 화면에 실린 그림 링크는 그 사람 앞으로 서명돼 있고 경로가 없다
     links = [n["url"] for n in walk(kid_view["body"]) if n.get("type") == "image"]
     assert links and all(u.startswith("/api/studio/file?") and f"u={ids['kid']}" in u and "20261030" not in u for u in links)
+
+
+def test_nsfw_only_tool_stays_out_of_family_menu(tmp_path):
+    # 실제 두 도구의 모양(UP-88 확인 때): shorts-factory는 nsfw만 내놓고 명세에 없는 필드가 더 있다
+    image_gen, shorts = FakeTool(tmp_path), FakeTool(tmp_path, "shorts-factory", SHORTS_CAPS)
+    settings = Settings(
+        _env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}", tf_nodes_file=str(tmp_path / "no-nodes.toml"), tf_watch=False,
+        studio_tools=f"{image_gen.cli},{shorts.cli}", studio_watch=False,
+    )
+    with TestClient(create_app(settings, FakeGoogle())) as client:
+        heads, _ = _people(client)
+        for page in ("studio", "studio/image"):
+            family = _json(screen(client, heads["kid"], page))
+            private = _json(screen(client, heads["owner"], f"{page}.private" if page == "studio" else "studio.private/image"))
+            assert "shorts-factory" not in family and "Lustify" not in family
+            assert ("shorts-factory" in private) if page == "studio" else ("Lustify 실사" in private)
+        # 앱을 고쳐 보내도 가족 메뉴에서는 shorts-factory를 쓸 수 없다
+        assert action(client, heads["kid"], "studio", "pod_up", args={"tool": "shorts-factory"}).status_code == 400
+        r = action(client, heads["kid"], "studio/image", "preview", form={**FORM, "model": "shorts-factory:lustify"})
+        assert r.status_code == 400 and not shorts.calls("submit")
+        # 도구가 트랙을 거절하면(종료 코드 2, track_not_allowed) 그 문장을 보여 준다
+        image_gen.state["fail"] = {"cmd": "submit", "error": "이 레시피는 비공개 트랙에서만 써요", "code": "track_not_allowed",
+                                   "exit": 2}
+        image_gen.state["translate"] = TRANSLATED
+        image_gen.save()
+        r = action(client, heads["kid"], "studio/image", "preview", form=FORM)
+        assert r.status_code == 400 and "비공개 트랙에서만" in r.text
 
 
 def test_crew_cannot_open_private_menu(studio):

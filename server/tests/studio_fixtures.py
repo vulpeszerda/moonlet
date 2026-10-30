@@ -37,6 +37,21 @@ CAPS = {
     "translate": True, "hide_check": True,
 }
 
+# 실제 shorts-factory 0.2.0의 모양(2026-10-30 운영 맥 `shorts capabilities --json`): nsfw 전용, 레시피 없음,
+# 명세에 없는 필드(worker·characters)가 더 있다. 캐릭터 이름은 지어낸 것.
+SHORTS_CAPS = {
+    "contract": "moonlet-media/1", "tool": "shorts-factory", "version": "0.2.0", "tracks": ["nsfw"], "kinds": ["image"],
+    "data_root": "",
+    "models": [{"name": "lustify", "title": "Lustify 실사", "note": "nsfw 실사 SDXL", "steps": 30, "cfg": 4.5,
+                "seconds_per_image": 8, "size_multiple": 8, "tracks": ["nsfw"]}],
+    "sizes": [{"name": "portrait", "title": "세로", "width": 832, "height": 1216},
+              {"name": "square", "title": "정사각", "width": 1024, "height": 1024}],
+    "limits": {"per_scene": 8, "per_request": 32, "scenes": 8, "prompt_chars": 1000},
+    "advanced": {"steps": [1, 60], "cfg": [0.0, 15.0], "seed": [1, 2147483647]},
+    "recipes": [], "translate": True, "hide_check": False, "worker": True,
+    "characters": [{"name": "alice", "lora": True}, {"name": "bella", "lora": False}],
+}
+
 
 def make_set(key, images=2, scenes=1, **kw):
     return {
@@ -53,7 +68,7 @@ def make_set(key, images=2, scenes=1, **kw):
 class FakeTool:
     """tmp에 깐 가짜 도구 하나. state를 고친 뒤 save()하면 다음 명령부터 반영된다."""
 
-    def __init__(self, root: Path, name="image-gen"):
+    def __init__(self, root: Path, name="image-gen", caps=CAPS):
         self.dir = root / f"bin-{name}"
         self.dir.mkdir()
         self.cli = self.dir / name
@@ -62,7 +77,7 @@ class FakeTool:
         self.cli.chmod(self.cli.stat().st_mode | stat.S_IEXEC)
         self.data_root = root / f"data-{name}"
         self.data_root.mkdir()
-        self.state = {"capabilities": dict(CAPS, tool=name, data_root=str(self.data_root)), "sets": [], "events": [],
+        self.state = {"capabilities": dict(caps, tool=name,data_root=str(self.data_root)), "sets": [], "events": [],
                       "pod": {"state": "ready", "gpu": "RTX 4090", "cost_per_hour": 0.69, "currency": "USD",
                               "session_cost": 0.12, "boot_seconds": 240, "idle_off_minutes": 30, "idle_minutes": 4,
                               "busy": False},
