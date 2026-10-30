@@ -72,8 +72,20 @@ class Tool:
     def data_root(self) -> Path:
         return Path(self.caps.get("data_root") or "/nonexistent").expanduser()
 
+    @property
+    def data_roots(self) -> list[Path]:
+        """파일을 둘 수 있는 폴더 전부(계약 2단계 — 영상은 트랙마다 다른 폴더). 없으면 data_root 하나."""
+        roots = [Path(str(p)).expanduser() for p in self.caps.get("data_roots") or [] if p]
+        return roots or [self.data_root]
+
     def accepts(self, track: str) -> bool:
         return track in self.caps.get("tracks", [])
+
+    def video_models(self, track: str) -> list[dict]:
+        """그 트랙의 영상 모델. 이미지 `models[]`와 따로 둔다 — 이미지 폼에 영상 모델이 끼지 않게(계약 2단계 1절)."""
+        if not self.accepts(track) or "video" not in self.caps.get("kinds", []):
+            return []
+        return [m for m in self.caps.get("video_models") or [] if track in m.get("tracks", []) and m.get("name")]
 
 
 def _error(stderr: str, code: int) -> ToolError:
@@ -174,14 +186,15 @@ class ToolCli:
         return self.run(tool.cli, "pod", action)
 
     def file(self, tool: Tool, set_key: str, image: str, variant: str) -> Path:
-        """그 장의 파일 경로. 실제 경로가 도구 data_root 밖이면 거절한다(계약 2.6)."""
+        """그 장의 파일 경로. 실제 경로가 도구 data_roots 어디에도 들지 않으면 거절한다(계약 2.6)."""
         if image != "sheet" and (not IMAGE_ID.match(image or "") or image.startswith("-")):
             raise ToolError("잘못된 장이에요", "bad_request", 2)
         if variant not in VARIANTS:
             raise ToolError("잘못된 요청이에요", "bad_request", 2)
         info = self.run(tool.cli, "file", f"--variant={variant}", _set_id(set_key), image)
         real = Path(str(info.get("path") or "")).resolve()
-        if not str(info.get("path") or "") or not real.is_file() or not real.is_relative_to(tool.data_root.resolve()):
+        if (not str(info.get("path") or "") or not real.is_file()
+                or not any(real.is_relative_to(root.resolve()) for root in tool.data_roots)):
             raise ToolError("파일이 없어요", "file_missing", 4)
         return real
 
@@ -261,6 +274,8 @@ def adopt(session: Session, tool: str, summary: dict) -> StudioSet | None:
                         kind=str(summary.get("kind") or "image")[:16], status="ready",
                         created_at=_when(summary.get("created_at")))
         session.add(row)
+    if summary.get("kind"):  # 사건으로 먼저 들인 세트도 `set`을 읽으면 영상(video)으로 맞춰진다
+        row.kind = str(summary["kind"])[:16]
     row.title = str(summary.get("title") or key)[:200]
     row.recipe = str(summary["recipe"])[:64] if summary.get("recipe") else None
     row.model = str(summary["model"])[:64] if summary.get("model") else None
@@ -441,7 +456,8 @@ class StudioWatcher:
                 row = session.scalars(select(StudioSet).where(StudioSet.tool == tool.name, StudioSet.set_key == set_key)).first()
                 if row is None and kind == "set.created" and not str(event.get("requested_by") or "").startswith("moonlet:"):
                     # 앱 밖에서 생긴 세트 — 바로 들인다. 앱에서 낸 세트는 제출한 쪽이 넣는다(먼저 오면 다음 맞추기·변경에서).
-                    row = adopt(session, tool.name, {"set": set_key, "track": None, "requested_by": None, "title": set_key})
+                    row = adopt(session, tool.name, {"set": set_key, "track": None, "requested_by": None, "title": set_key,
+                                                     "kind": event.get("kind") or "image"})
                 if row is not None:
                     if kind in JOB_STATUS:
                         row.status = JOB_STATUS[kind]
@@ -529,6 +545,12 @@ class StudioWatcher:
             log.info("미디어 작업 완료 알림 %s %s → %s", tool_name, job, result)
 
 
+NOTICE_WORDS = {
+    "image": {"done": "이미지가 준비됐어요", "failed": "이미지를 만들지 못했어요", "unit": "장"},
+    "video": {"done": "영상이 준비됐어요", "failed": "영상을 만들지 못했어요", "unit": "개"},
+}
+
+
 def notice_payload(row: StudioSet, job: str, event: dict, info: dict) -> dict[str, str] | None:
     """범용 알림 푸시(type=notice, FCM data — 값은 모두 문자열). `id`가 없어 옛 앱은 무시한다.
 
@@ -536,16 +558,17 @@ def notice_payload(row: StudioSet, job: str, event: dict, info: dict) -> dict[st
     """
     menu = MENU_OF_TRACK.get(row.track, "studio.private")
     failed = event.get("type") == "job.failed"
+    words = NOTICE_WORDS["video" if row.kind == "video" else "image"]
     if row.track != "sfw":
         if failed:
             return None
         title, body = "비공개 작업 완료", ""
     elif failed:
         error = event.get("error") or info.get("error") or {}
-        title, body = "이미지를 만들지 못했어요", str(error.get("error") if isinstance(error, dict) else "") or "다시 시도해 주세요"
+        title, body = words["failed"], str(error.get("error") if isinstance(error, dict) else "") or "다시 시도해 주세요"
     else:
         progress = event.get("progress") or info.get("progress") or {}
-        title, body = "이미지가 준비됐어요", f"{int(progress.get('done') or 0)}장"
+        title, body = words["done"], f"{int(progress.get('done') or 0)}{words['unit']}"
     return {
         "type": "notice",
         "title": title,

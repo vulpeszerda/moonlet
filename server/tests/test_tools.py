@@ -13,8 +13,9 @@ from moonlet_server.config import Settings
 from moonlet_server.main import create_app
 from moonlet_server.models import RolePermission, StudioSet, User
 
-from studio_fixtures import FakeTool
+from studio_fixtures import VIDEO_CAPS, FakeTool, make_video_set
 from test_api import OWNER, FakeGoogle, login
+from test_ui import screen
 
 def make_set(key, images=2, **kw):
     return {
@@ -383,6 +384,160 @@ def test_private_push_has_no_content(studio):
               "error": {"error": "guard에 걸렸어요", "code": "guard_blocked"}}
     _finish(client, tool, push, [failed], {"job": "j_own002", "requested_by": me, "status": "failed"})
     assert len(push.sent) == 1
+
+
+# ---- 2단계 영상(설계 AR-20 PR-A): 계약 추가분을 읽고 mp4를 내준다 ----
+
+
+@pytest.fixture
+def video_studio(tmp_path):
+    """1단계 image-gen + 2단계 shorts-factory(video_models·data_roots)."""
+    image_gen, shorts = Tool(tmp_path), Tool(tmp_path, "shorts-factory", VIDEO_CAPS)
+    settings = Settings(
+        _env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}", tf_nodes_file=str(tmp_path / "no-nodes.toml"), tf_watch=False,
+        studio_tools=f"{image_gen.cli},{shorts.cli}", studio_watch=False,
+    )
+    with TestClient(create_app(settings, FakeGoogle())) as c:
+        yield c, image_gen, shorts
+
+
+def _video_rows(client, shorts):
+    owner_h = login(client, OWNER)
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "crew"}, headers=owner_h)
+    login(client, "kid@example.com")
+    with db(client) as session:
+        users = {"owner" if u.is_owner else "kid": u for u in session.scalars(select(User))}
+    kid = users["kid"]
+    sfw = make_video_set("20261030-213010-kid-video", track="sfw", requested_by=f"moonlet:{kid.id}")
+    private = make_video_set("20261030-220000-owner-video", track="nsfw", requested_by=f"moonlet:{users['owner'].id}")
+    shorts.state["sets"] = [sfw, private]
+    shorts.save()
+    with db(client) as session:
+        tools.reconcile(session, "shorts-factory", [sfw, private])
+        rows = {r.set_key: r for r in session.scalars(select(StudioSet).where(StudioSet.tool == "shorts-factory"))}
+    return users, rows["20261030-213010-kid-video"], rows["20261030-220000-owner-video"]
+
+
+def test_video_file_is_mp4_and_ranged(video_studio):
+    client, _, shorts = video_studio
+    users, sfw, private = _video_rows(client, shorts)
+    assert (sfw.kind, sfw.track, sfw.count, sfw.cover) == ("video", "sfw", 2, "v1_s1")
+    r = client.get(link(client, users["kid"], sfw, "v1_s1", "original"))
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "video/mp4" and r.content[4:8] == b"ftyp"
+    assert r.headers["accept-ranges"] == "bytes" and r.headers["cache-control"] == "private, max-age=3600"
+    # 앱·브라우저 재생기는 앞부분·건너뛴 부분만 Range로 받는다
+    r = client.get(link(client, users["kid"], sfw, "v1_s1", "original"), headers={"Range": "bytes=0-9"})
+    assert r.status_code == 206 and len(r.content) == 10 and r.headers["content-type"] == "video/mp4"
+    # 포스터(thumb·preview)는 지금처럼 JPEG
+    assert client.get(link(client, users["kid"], sfw, "v1_s1", "preview")).headers["content-type"] == "image/jpeg"
+    # 비공개 영상은 집주인만, 디스크에 남기지 않는다
+    assert client.get(link(client, users["kid"], private, "v1_s1", "original")).status_code == 404
+    r = client.get(link(client, users["owner"], private, "v1_s1", "original"), headers={"Range": "bytes=0-9"})
+    assert r.status_code == 206 and r.headers["cache-control"] == "private, no-store"
+
+
+def test_file_path_must_be_in_data_roots(video_studio, tmp_path):
+    client, _, shorts = video_studio
+    users, sfw, _ = _video_rows(client, shorts)
+    url = link(client, users["owner"], sfw, "v1_s1", "original")
+    assert client.get(url).status_code == 200  # 영상 폴더(data_root 밖, data_roots 안)
+    video_file = next(shorts.video_root.rglob("v1_s1.mp4"))
+    # data_roots 어디에도 들지 않는 경로는 거절
+    outside = tmp_path / "elsewhere.mp4"
+    outside.write_bytes(b"x")
+    shorts.state["file_path"] = str(outside)
+    shorts.save()
+    assert client.get(url).status_code == 404
+    # 도구가 data_roots를 안 밝히면(1단계 CLI) data_root만 본다 — 영상 폴더 파일도 거절(안전한 쪽으로 실패)
+    shorts.state["file_path"] = str(video_file)
+    shorts.state["capabilities"].pop("data_roots")
+    shorts.save()
+    client.app.state.studio._caps.clear()
+    assert client.get(url).status_code == 404
+
+
+def test_video_models_not_in_image_models(video_studio):
+    client, _, shorts = video_studio
+    owner = login(client, OWNER)
+    cli = client.app.state.studio
+    found = cli.tool("shorts-factory")
+    assert [m["name"] for m in found.video_models("sfw")] == ["wan22-i2v"]
+    assert [m["name"] for m in found.video_models("nsfw")] == ["wan22-i2v"]
+    assert cli.tool("image-gen").video_models("sfw") == []  # 영상 모델을 안 내놓은 도구
+    # 이미지 폼은 `models[]`만 본다: 가족 이미지 폼에 영상 모델·shorts-factory가 끼지 않는다
+    family = json.dumps(screen(client, owner, "studio/image").json(), ensure_ascii=False)
+    assert "Wan" not in family and "shorts-factory" not in family
+    private = json.dumps(screen(client, owner, "studio.private/image").json(), ensure_ascii=False)
+    assert "Wan" not in private and "Lustify 실사" in private
+    # kinds에 video가 없으면 video_models가 있어도 쓰지 않는다
+    shorts.state["capabilities"]["kinds"] = ["image"]
+    shorts.save()
+    cli._caps.clear()
+    assert cli.tool("shorts-factory").video_models("sfw") == []
+
+
+def test_video_push_wording(video_studio):
+    client, _, shorts = video_studio
+    users, sfw, private = _video_rows(client, shorts)
+    kid, owner = users["kid"], users["owner"]
+    kid_h, owner_h = login(client, "kid@example.com"), login(client, OWNER)
+    client.put("/api/devices", json={"device_id": "android-0001", "platform": "android", "push_token": "kid"}, headers=kid_h)
+    client.put("/api/devices", json={"device_id": "android-0002", "platform": "android", "push_token": "own"}, headers=owner_h)
+    push = FakePush()
+
+    def finish(events, show):
+        with db(client) as session:
+            start = tools.saved_seq(session, "shorts-factory") or 0
+            tools.save_seq(session, "shorts-factory", start)
+        shorts.state["events"] = [dict(e, seq=start + n + 1) for n, e in enumerate(events)]
+        shorts.state["show"] = show
+        shorts.save()
+        w = tools.StudioWatcher(client.app.state.settings, client.app.state.db, client.app.state.hub, push)
+        w.reconciled.add("shorts-factory")
+        asyncio.run(w._watch(client.app.state.studio.tool("shorts-factory")))
+        asyncio.run(w.flush())
+
+    done = {"type": "job.done", "job": "j_vid001", "set": sfw.set_key, "track": "sfw", "kind": "video",
+            "progress": {"done": 2, "total": 2}}
+    finish([done], {"job": "j_vid001", "requested_by": f"moonlet:{kid.id}", "status": "done"})
+    assert [(t, d["title"], d["body"]) for t, d in push.sent] == [("kid", "영상이 준비됐어요", "2개")]
+    failed = {"type": "job.failed", "job": "j_vid002", "set": sfw.set_key, "track": "sfw", "kind": "video",
+              "error": {"error": "Pod 연결이 끊겼어요", "code": "pod_lost"}}
+    finish([failed], {"job": "j_vid002", "requested_by": f"moonlet:{kid.id}", "status": "failed"})
+    assert (push.sent[-1][1]["title"], push.sent[-1][1]["body"]) == ("영상을 만들지 못했어요", "Pod 연결이 끊겼어요")
+    # 비공개 영상: "비공개 작업 완료"만(본문·세트 이름·개수 없음), 실패는 푸시 없음
+    pdone = {"type": "job.done", "job": "j_vid003", "set": private.set_key, "track": "nsfw", "kind": "video",
+             "progress": {"done": 2, "total": 2}}
+    finish([pdone], {"job": "j_vid003", "requested_by": f"moonlet:{owner.id}", "status": "done"})
+    payload = push.sent[-1][1]
+    assert (push.sent[-1][0], payload["title"], payload["body"]) == ("own", "비공개 작업 완료", "")
+    assert "영상" not in json.dumps(payload, ensure_ascii=False) and "owner-video" not in json.dumps(payload)
+    pfail = dict(pdone, type="job.failed", job="j_vid004", error={"error": "guard", "code": "guard_blocked"})
+    finish([pfail], {"job": "j_vid004", "requested_by": f"moonlet:{owner.id}", "status": "failed"})
+    assert len(push.sent) == 3
+
+
+def test_reconcile_adopts_outside_video_as_owner_private(video_studio):
+    client, _, shorts = video_studio
+    login(client, OWNER)
+    shorts.state["sets"] = [make_video_set("20261030-claude-video", clips=3)]  # requested_by 없음(Claude 세션)
+    shorts.save()
+    asyncio.run(watcher(client).reconcile(client.app.state.studio.tool("shorts-factory")))
+    # 사건으로 먼저 들인 앱 밖 영상 세트도 kind를 받는다
+    shorts.state["events"] = [{"seq": 1, "type": "set.created", "set": "20261030-event-video", "track": None,
+                               "kind": "video", "requested_by": None}]
+    shorts.save()
+    with db(client) as session:
+        tools.save_seq(session, "shorts-factory", 0)
+    run_watch(client, watcher(client), shorts)
+    with db(client) as session:
+        owner = session.scalars(select(User).where(User.email == OWNER)).one()
+        rows = {r.set_key: r for r in session.scalars(select(StudioSet))}
+    row = rows["20261030-claude-video"]
+    assert (row.owner_id, row.track, row.source, row.kind, row.count) == (owner.id, "nsfw", "outside", "video", 3)
+    assert (rows["20261030-event-video"].kind, rows["20261030-event-video"].track) == ("video", "nsfw")
 
 
 def test_track_comes_from_menu_key():

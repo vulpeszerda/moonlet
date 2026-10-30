@@ -52,6 +52,19 @@ SHORTS_CAPS = {
     "characters": [{"name": "alice", "lora": True}, {"name": "bella", "lora": False}],
 }
 
+# 2단계 shorts-factory(계약 추가분 AR-20): 두 트랙의 영상 모델을 `video_models`로 따로 내놓고, 영상은 다른 폴더에 둔다.
+# 이미지 모델은 1단계 그대로 nsfw만. data_roots는 FakeTool이 tmp 경로로 채운다.
+VIDEO_CAPS = dict(
+    SHORTS_CAPS, version="0.3.0", tracks=["sfw", "nsfw"], kinds=["image", "video"], data_roots=[],
+    video_models=[{"name": "wan22-i2v", "title": "Wan 2.2 영상", "note": "고른 장을 첫 장면으로 짧게 움직여요(소리 없음)",
+                   "input": "image", "tracks": ["sfw", "nsfw"], "fps": 16, "seconds": [2, 3, 5], "default_seconds": 5,
+                   "sizes": [{"name": "portrait", "width": 480, "height": 832},
+                             {"name": "landscape", "width": 832, "height": 480},
+                             {"name": "square", "width": 640, "height": 640}],
+                   "seconds_per_clip": 70, "audio": False}],
+    video_limits={"per_request": 4, "prompt_chars": 500},
+)
+
 
 def make_set(key, images=2, scenes=1, **kw):
     return {
@@ -63,6 +76,15 @@ def make_set(key, images=2, scenes=1, **kw):
                     "state": "ok", "hidden": None} for s in range(1, scenes + 1) for n in range(1, images + 1)],
         **kw,
     }
+
+
+def make_video_set(key, clips=2, **kw):
+    """영상 세트(계약 추가분 2.4): 영상 하나 = images[] 한 칸, 처음 고른 원본 장은 source."""
+    return make_set(key, kind="video", model="wan22-i2v", size=[480, 832], fps=16, seconds=5,
+                    source={"tool": "image-gen", "set": "20261030-kid", "image": "p1_s101"},
+                    scenes=1, **kw) | {
+        "images": [{"image": f"v1_s{n}", "scene": 1, "seed": n, "width": 480, "height": 832, "seconds": 5.06,
+                    "frames": 81, "state": "ok", "hidden": None} for n in range(1, clips + 1)]}
 
 
 class FakeTool:
@@ -77,7 +99,12 @@ class FakeTool:
         self.cli.chmod(self.cli.stat().st_mode | stat.S_IEXEC)
         self.data_root = root / f"data-{name}"
         self.data_root.mkdir()
-        self.state = {"capabilities": dict(caps, tool=name,data_root=str(self.data_root)), "sets": [], "events": [],
+        caps = dict(caps, tool=name, data_root=str(self.data_root))
+        if "data_roots" in caps:  # 영상 폴더는 data_root 밖에 따로
+            self.video_root = root / f"videos-{name}"
+            self.video_root.mkdir()
+            caps["data_roots"] = [str(self.data_root), str(self.video_root)]
+        self.state = {"capabilities": caps, "sets": [], "events": [],
                       "pod": {"state": "ready", "gpu": "RTX 4090", "cost_per_hour": 0.69, "currency": "USD",
                               "session_cost": 0.12, "boot_seconds": 240, "idle_off_minutes": 30, "idle_minutes": 4,
                               "busy": False},

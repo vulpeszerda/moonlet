@@ -18,7 +18,7 @@ Moonlet은 모든 명령 끝에 `--json`을 붙이고, 옵션 값은 `--이름=�
 | 도구 | tracks | kinds (1단계) | kinds (2·3단계) |
 |---|---|---|---|
 | `image-gen` | `sfw`, `nsfw`(비공개 기록만) | `image` | — |
-| `shorts-factory` | `sfw`, `nsfw` | `image`(nsfw만) | `video`, `shorts`, `character` |
+| `shorts-factory` | `sfw`, `nsfw` | `image`(nsfw만) | `video`(두 트랙, 2단계 — 4절), `shorts`, `character` |
 
 - **트랙(track)** 은 "어느 메뉴의 기록인가"다. Moonlet이 메뉴 키로 정해 넘긴다(사람이 정한 대로 둘뿐).
   - `sfw`: 가족 메뉴 `미디어 스튜디오`에서 만든 것.
@@ -209,10 +209,10 @@ Moonlet이 1분마다, 그리고 폼을 그릴 때(캐시) 부른다. 빨라야 
 {"path": "/Users/stella/Pictures/image-gen/<set>/.thumbs/p1_s230159353.jpg", "mime": "image/jpeg", "size": 31254}
 ```
 
-- `thumb`: 긴 변 384px JPEG(품질 80). `preview`: 긴 변 1280px JPEG. `original`: 원본 png(2단계부터 mp4도).
+- `thumb`: 긴 변 384px JPEG(품질 80). `preview`: 긴 변 1280px JPEG. `original`: 원본 png(영상 세트는 mp4 — 4.5절).
 - 썸네일은 worker가 장을 만들 때 함께 만든다. 없으면 `file`이 그 자리에서 만들고 돌려준다(옛 기록 14건).
 - 저장 위치: 세트 폴더 안 `.thumbs/`·`.preview/`. 원본 옆이라 세트를 지우면 같이 지워진다.
-- 반드시 `data_root` 아래 경로만 돌려준다. Moonlet은 실제 경로(realpath)가 `data_root` 밖이면 거절한다.
+- 반드시 `data_roots`(없으면 `data_root`) 아래 경로만 돌려준다. Moonlet은 실제 경로(realpath)가 그 어디에도 들지 않으면 거절한다.
 - 파일이 없으면 종료 코드 4(`file_missing`).
 
 ### 2.7 `delete --json <set> [<image>]`
@@ -269,3 +269,174 @@ Moonlet이 1분마다, 그리고 폼을 그릴 때(캐시) 부른다. 빨라야 
 4. 레시피에 `audience`.
 5. 썸네일·미리보기 JPEG, 노출 판별, 사건 로그.
 6. 가짜 백엔드(`--backend dummy`)로 위 흐름이 GPU 없이 돌게 — Moonlet 통합 확인에 쓴다.
+
+## 4. 2단계 추가분 — 이미지 → 영상(i2v)
+
+고른 장(이미지 한 장)을 첫 프레임으로 두고 움직임을 붙여 5초 안팎의 영상을 만든다(i2v, image-to-video). 설계 AR-20, 집주인 승인 UP-111.
+계약 버전은 그대로 `moonlet-media/1`이다. 필드와 kind를 더할 뿐이라, 1단계 Moonlet·1단계 CLI와 서로 그대로 돈다(4.8절).
+예시 값은 shorts-factory의 Wan 2.2 i2v 워크플로(480×832·16fps, 한 번에 약 5초 = 81프레임)를 따랐다.
+
+### 4.1 어느 도구가 영상을 맡나
+
+| 도구 | tracks | kinds | 영상 모델 |
+|---|---|---|---|
+| `image-gen` | `sfw`, `nsfw` | `image` | 없음 — 바꿀 것 없음 |
+| `shorts-factory` | `sfw`, `nsfw` (← `sfw` 추가) | `image`, `video` (← `video` 추가) | `wan22-i2v` (두 트랙) |
+
+- **영상은 두 트랙 모두 shorts-factory가 맡는다.** shorts-factory가 `sfw` 트랙을 받는 것은 **영상만**이다.
+  sfw 이미지 모델은 내놓지 않는다(`models[].tracks`는 지금처럼 `["nsfw"]`). 그래서 가족 메뉴 이미지 폼에 shorts-factory가 나오지 않는다.
+- 원본 장은 다른 도구(image-gen)의 기록일 수 있다. Moonlet이 원본 파일 경로를 확인해 넘기고(4.3), 영상 도구는 그 파일을 자기 세트 폴더에 복사한다.
+- Moonlet은 도구 이름으로 고르지 않는다. "그 트랙의 영상 모델(`video_models`)을 내놓은 도구"로 보낸다.
+
+### 4.2 `capabilities` 추가분
+
+```json
+{
+  "contract": "moonlet-media/1",
+  "tool": "shorts-factory",
+  "tracks": ["sfw", "nsfw"],
+  "kinds": ["image", "video"],
+  "data_root": "/Users/stella/Movies/shorts-factory/nsfw/_images",
+  "data_roots": [
+    "/Users/stella/Movies/shorts-factory/nsfw/_images",
+    "/Users/stella/Movies/shorts-factory/sfw/_videos",
+    "/Users/stella/Movies/shorts-factory/nsfw/_videos"
+  ],
+  "models": ["…1단계 그대로(이미지 모델만)…"],
+  "video_models": [
+    {"name": "wan22-i2v", "title": "Wan 2.2 영상", "note": "고른 장을 첫 장면으로 짧게 움직여요(소리 없음)",
+     "input": "image", "tracks": ["sfw", "nsfw"], "fps": 16, "seconds": [2, 3, 5], "default_seconds": 5,
+     "sizes": [{"name": "portrait", "width": 480, "height": 832},
+               {"name": "landscape", "width": 832, "height": 480},
+               {"name": "square", "width": 640, "height": 640}],
+     "seconds_per_clip": 70, "audio": false}
+  ],
+  "video_limits": {"per_request": 4, "prompt_chars": 500}
+}
+```
+
+| 필드 | 뜻 |
+|---|---|
+| `kinds`에 `video` | 영상 생성을 받는다. 없으면 Moonlet은 `video_models`가 있어도 쓰지 않는다 |
+| `video_models[]` | 영상 모델. 이미지 `models[]`와 **따로** 둔다 — `models[]`에 넣으면 1단계 Moonlet의 이미지 폼에 영상 모델이 뜬다 |
+| `video_models[].input` | `image`(i2v)만. 글로만 만드는 t2v는 이번에 없다(생기면 값만 더한다) |
+| `fps` | 그 모델이 내는 초당 프레임. Moonlet은 보여 주기만 한다 |
+| `seconds` · `default_seconds` | 고를 수 있는 길이(초). 프레임 수(Wan은 4n+1)는 CLI가 맞춘다 |
+| `sizes` | 나올 수 있는 크기. **원본 장의 가로세로 비율에 가장 가까운 것을 CLI가 고른다**. Moonlet은 크기 칸을 두지 않는다 |
+| `seconds_per_clip` | 예상 시간 계산용(4090 기준 약 70초) |
+| `data_roots` | 이 도구가 파일을 둘 수 있는 폴더 전부. 없으면 `[data_root]`로 본다. `data_root`(사건 로그 자리)는 그대로 둔다 |
+| `video_limits` | 요청당 영상 후보 수 최대 4개, 움직임 설명 500자 |
+
+### 4.3 `submit` — `kind: "video"`
+
+```json
+// stdin
+{
+  "track": "sfw",
+  "kind": "video",
+  "requested_by": "moonlet:7",
+  "mode": "i2v",                 // i2v(새 세트) | more(같은 세트에 후보 더) | redo(같은 원본·설명으로 새 세트)
+  "set": null,                    // more만: 쌓을 영상 세트
+  "source": {                     // i2v만. more·redo는 세트에 복사해 둔 원본을 쓴다(null)
+    "tool": "image-gen",
+    "set": "20261030-210405-비-오는-밤-코기",
+    "image": "p1_s230159353",
+    "path": "/Users/stella/Pictures/image-gen/20261030-210405-비-오는-밤-코기/p1_s230159353.png"
+  },
+  "title": "비 오는 밤 코기 — 영상",
+  "model": "wan22-i2v",
+  "seconds": 5,
+  "scenes": [{"prompt": "the corgi shakes off the rain, camera slowly pushes in", "n": 2}],
+  "negative": "",
+  "seed": null
+}
+// stdout
+{"job": "j_9q2w7e", "set": "20261030-213010-비-오는-밤-코기-영상", "position": 0,
+ "estimate": {"images": 2, "seconds": 140, "pod_boot_seconds": 300, "pod_state": "off"}}
+```
+
+- `scenes`는 늘 **하나**다(움직임 설명 하나 × 후보 `n`개). 이미지와 같은 모양이라 guard·진행률·`set` 읽기를 그대로 쓴다.
+- `source.path`: Moonlet이 원본 도구의 `file --variant=original`로 받아 그 도구의 `data_roots` 안인지 확인한 경로다. stdin으로만 오고 명령줄·사건에는 실리지 않는다.
+  - CLI는 이 파일을 새 세트 폴더에 `source.<확장자>`로 **복사**한다. 원본 세트가 나중에 지워져도 영상 세트는 혼자 선다(`more`·`redo`가 이 복사본을 쓴다).
+  - CLI는 이 파일이 실제로 있고 png/jpeg인지 본다. 아니면 종료 코드 4(`file_missing`).
+- `seconds`가 모델 `seconds`에 없으면 종료 코드 2. `n` 합이 `video_limits.per_request`를 넘으면 종료 코드 6(`limit`).
+- `estimate.images`는 **나올 결과 개수**(여기서는 영상 수)다. 이름은 1단계와 맞춰 그대로 둔다.
+- `estimate.pod_boot_seconds`: Pod에 영상 모델(Wan)이 아직 없으면 그것을 받는 시간까지 넣는다.
+- `mode`가 `scene_more`·`variant`·`resize`이고 `kind: "video"`면 종료 코드 2.
+- guard: 움직임 설명도 트랙별 guard를 거친다(`translate`도 그대로 쓴다). 걸리면 종료 코드 3.
+- 트랙 `sfw` 영상의 산출물은 `sfw/_videos/` 아래, `nsfw`는 `nsfw/_videos/` 아래에만 쓴다.
+
+### 4.4 `jobs` · `show` · `cancel` · `sets` · `set`
+
+- 작업에 `kind: "video"`가 실린다. `progress`: `{"done": 끝난 영상 수, "total": 영상 수, "percent": 0~100}`.
+  `percent`(선택)는 지금 만드는 영상 안의 진행이다 — 영상 하나가 1분 넘게 걸려 `done`만으로는 멈춘 것처럼 보이기 때문이다.
+- 영상 세트:
+
+```json
+{
+  "set": "20261030-213010-비-오는-밤-코기-영상", "track": "sfw", "kind": "video",
+  "title": "비 오는 밤 코기 — 영상", "created_at": "2026-10-30T21:30:10+09:00",
+  "model": "wan22-i2v", "size": [480, 832], "fps": 16, "seconds": 5, "negative": "",
+  "requested_by": "moonlet:7", "legacy": false,
+  "source": {"tool": "image-gen", "set": "20261030-210405-비-오는-밤-코기", "image": "p1_s230159353"},
+  "jobs": ["j_9q2w7e"],
+  "scenes": [{"index": 1, "prompt": "the corgi shakes off the rain, camera slowly pushes in"}],
+  "images": [
+    {"image": "v1_s88123", "scene": 1, "seed": 88123, "width": 480, "height": 832,
+     "seconds": 5.06, "frames": 81, "state": "ok", "hidden": null, "created_at": "…"}
+  ]
+}
+```
+
+- 영상 하나하나도 `images[]`의 한 칸이다(이름을 그대로 둔다 — Moonlet의 장 수·표지·숨김·삭제 처리를 그대로 쓴다). id 형식도 장 id와 같다.
+- `source`: 처음 고른 원본 장(경로 없이 도구·세트·장 id만). 원본 세트를 Moonlet이 모르면 무시한다.
+- `sets` 요약은 1단계처럼 `images` 대신 `count`·`cover`, 그리고 `kind`.
+
+### 4.5 `file` — 영상의 세 가지 파일
+
+| `--variant` | 영상 세트에서 주는 것 | 저장 위치(세트 폴더 안) |
+|---|---|---|
+| `thumb` | 포스터 프레임 JPEG, 긴 변 384px | `.thumbs/<id>.jpg` |
+| `preview` | 포스터 프레임 JPEG, 긴 변 1280px(영상 크기보다 키우지 않음) | `.preview/<id>.jpg` |
+| `original` | 영상 mp4 | `<id>.mp4` |
+
+- **포스터 프레임**: 재생 전에 보여 줄 한 장. 첫 프레임은 원본 장과 같아서 **1초 지점(영상이 1초보다 짧으면 가운데)** 프레임을 쓴다.
+- mp4 형식: H.264(`yuv420p`), 소리 없음, **`-movflags +faststart`**(재생에 필요한 목차를 파일 앞에 둔다 — 앞부분만 받고 바로 재생하고, 건너뛰기는 Range 요청으로 그 부분만 받는다).
+- 응답의 `mime`은 `video/mp4`. Moonlet 파일 링크는 확장자 `.mp4`를 `video/mp4`로 내준다. `sheet`는 영상 세트에 없다(종료 코드 4).
+- 경로는 반드시 `data_roots` 안. 썸네일·포스터는 worker가 영상을 만들 때 함께 만든다.
+
+### 4.6 숨김(노출 판별) — 영상에도
+
+- CLI는 영상마다 프레임 몇 장(예: 0.5초 간격)에 노출 판별을 돌려, 하나라도 걸리면 그 영상의 `hidden`을 적고 `image.hidden` 사건을 낸다.
+- **sfw 트랙은 반드시** 돌린다. 원본 장이 안전해도 움직이면서 노출이 생길 수 있다. nsfw는 지금처럼 CLI가 정한다.
+
+### 4.7 `watch` 사건 — `kind` 필드만 더한다
+
+```json
+{"seq": 1601, "type": "job.queued",   "job": "j_9q2w7e", "set": "…", "track": "sfw", "kind": "video", "requested_by": "moonlet:7", "position": 0}
+{"seq": 1602, "type": "job.progress", "job": "j_9q2w7e", "set": "…", "track": "sfw", "kind": "video", "progress": {"done": 0, "total": 2, "percent": 40}}
+{"seq": 1603, "type": "image.added",  "job": "j_9q2w7e", "set": "…", "track": "sfw", "kind": "video", "image": "v1_s88123", "scene": 1}
+{"seq": 1605, "type": "job.done",     "job": "j_9q2w7e", "set": "…", "track": "sfw", "kind": "video", "progress": {"done": 2, "total": 2}}
+{"seq": 1606, "type": "set.created",  "set": "…", "track": "sfw", "kind": "video", "requested_by": "moonlet:7"}
+```
+
+- 새 사건 type은 없다. `job.*`·`image.*`·`set.*`에 `kind`(`image`|`video`, 없으면 image)를 더한다.
+- `job.progress`는 `percent`가 바뀔 때 **10% 단위로만** 낸다(1분짜리 영상에 사건이 수백 줄 쌓이지 않게).
+- 프롬프트·경로를 넣지 않는 규칙은 그대로다. `translate`·`pod`도 바뀌지 않는다
+  (영상 작업이 들어오면 worker가 Pod에 Wan이 있는지 보고 없으면 받는다 — 그 시간은 `estimate.pod_boot_seconds`에).
+
+### 4.8 호환 점검
+
+| 짝 | 결과 |
+|---|---|
+| 1단계 Moonlet + 2단계 CLI | 영상 모델은 `video_models`라 이미지 폼에 안 뜬다. 앱 밖 영상 세트는 비공개 기록에 "이미지 N장"으로 보이고 파일은 `data_root` 밖이라 "파일이 없어요"(새지 않음) |
+| 2단계 Moonlet + 1단계 CLI | `video_models`가 없으니 "영상 생성"은 "준비 중", [영상으로 만들기] 단추는 안 보인다 |
+| 2단계 Moonlet + 2단계 CLI | 영상 생성이 열린다 |
+
+### 4.9 CLI 쪽 준비물 요약
+
+1. shorts-factory `tracks`에 `sfw`, `kinds`에 `video`. sfw 이미지 모델은 내놓지 않는다.
+2. `video_models`·`video_limits`·`data_roots`를 `capabilities`에.
+3. `submit kind=video`(mode `i2v`·`more`·`redo`): 원본 복사 → Wan i2v → mp4(H.264, faststart) → 포스터 JPEG 둘 → 노출 판별.
+4. `set`·`sets`·`jobs`·`show`·사건에 `kind`, 영상 칸의 `seconds`·`frames`, 세트의 `source`·`fps`·`seconds`.
+5. 가짜 백엔드(`--backend dummy`)가 작은 mp4(예: 단색 1초)와 포스터를 만들어 GPU 없이 위 흐름이 돈다.
