@@ -222,6 +222,40 @@ def test_claude_line_owner_only(env):
     assert claude_texts(client, kid) == []
 
 
+def test_claude_line_on_node_screen(env):
+    # issue #129: 알림·뒤로 가기로 tf/node에 바로 와도 막힘이 한도 때문인지 보인다 — 엔진 상태 줄 바로 아래, 새 지시 위
+    client, bin_dir = env
+    owner = login(client, OWNER)
+
+    def node_claude(headers, node="tftf:/"):
+        body = screen(client, headers, "tf/node", node=node).json()["body"]
+        return [(i, t) for i, line in enumerate(body) for t in texts({"body": [line]}) if t.startswith("Claude")], body
+
+    assert node_claude(owner)[0] == []  # claude_quota 칸이 없으면 줄 없음
+    now = time.time()
+    write_quota(bin_dir, {"windows": [
+        {"type": "five_hour", "status": "rejected", "utilization": None, "resets_at": now + 3600, "at": now - 180},
+    ], "limited_until": now + 3600})
+    (found, body) = node_claude(owner)
+    [(at, line)] = found
+    assert line.startswith("Claude 사용 한도 — ") and line.endswith("에 다시 시작")
+    assert at == 1 and any(n.get("label") == "새 지시 보내기" for n in walk(body[2]))
+    assert "· 3분 전 기준" in texts({"body": [body[1]]})
+    # 평소에는 사용률 — TF 목록 줄과 같은 글
+    write_quota(bin_dir, {"windows": [
+        {"type": "five_hour", "status": "allowed", "utilization": 0.62, "resets_at": now + 3600, "at": now},
+    ], "limited_until": None})
+    [(_, line)] = node_claude(owner)[0]
+    assert line.startswith("Claude 사용량 62% · ") and [line] == claude_texts(client, owner)
+    # 보기 전용 하위 tf·집주인 아닌 사람에게는 없다
+    assert node_claude(owner, "tftf:/DV")[0] == []
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")
+    action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"}, form={f"{kid_id}:tftf": True})
+    assert node_claude(kid)[0] == []
+
+
 def test_answer_and_bulk_ack_go_through_apply_with_via(env):
     client, bin_dir = env
     owner = login(client, OWNER)
