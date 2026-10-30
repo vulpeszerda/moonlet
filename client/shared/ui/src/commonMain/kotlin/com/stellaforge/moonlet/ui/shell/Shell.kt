@@ -9,15 +9,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -26,8 +23,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -55,6 +50,7 @@ import com.stellaforge.moonlet.ui.admin.MembersScreen
 import com.stellaforge.moonlet.ui.admin.RolesScreen
 import com.stellaforge.moonlet.ui.claude.ClaudeScreen
 import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.components.Avatar
@@ -193,25 +189,8 @@ private fun PhoneShell(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    val title = topBar.title ?: selected?.title?.takeIf { !inTab }
-                    if (title != null) Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    else Text("Moonlet", color = c.accent, fontWeight = FontWeight.Bold)
-                },
-                navigationIcon = {
-                    (topBar.onBack ?: backToAll)?.let { back ->
-                        IconButton(onClick = back) { Icon(MoonletIcons.Back, contentDescription = "뒤로") }
-                    }
-                },
-                actions = {
-                    topBar.onRefresh?.let { refresh ->
-                        if (topBar.loading) CircularProgressIndicator(Modifier.padding(8.dp).size(20.dp), strokeWidth = 2.dp)
-                        IconButton(onClick = refresh) { Icon(MoonletIcons.Refresh, contentDescription = "새로고침") }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = c.bg, titleContentColor = c.text),
-            )
+            // 화면이 제목을 올리지 않는 경우('나' 등)에는 메뉴 이름을 쓴다.
+            MoonletTopBar(topBar, fallbackTitle = selected?.title ?: "나".takeIf { selectedKey == ME }, fallbackBack = backToAll)
         },
         bottomBar = { PhoneBar(tabs, activeTab, onSelect) },
         snackbarHost = { SnackbarHost(snackbar) },

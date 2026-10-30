@@ -1,0 +1,58 @@
+package com.stellaforge.moonlet.ui.common
+
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.unit.Density
+import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+/** 화면 위 고정 영역은 상단 바 하나뿐이다: 탭 첫 화면도 제목·새로고침·동작을 상단 바에 올린다. */
+class ScreenScaffoldTest {
+    @Test
+    fun tabScreenPutsTitleAndActionsInTopBar() {
+        val topBar = TopBarState()
+        render(topBar) {
+            ScreenScaffold("전체", loading = true, error = null, onRefresh = {}, actions = { Text("동작") }) {}
+        }.use {
+            assertEquals("전체", topBar.title)
+            assertNull(topBar.onBack)
+            assertNotNull(topBar.onRefresh)
+            assertNotNull(topBar.actions)
+            assertEquals(true, topBar.loading)
+        }
+        // 화면을 떠나면 상단 바가 원래대로 돌아간다.
+        assertNull(topBar.title)
+        assertNull(topBar.actions)
+    }
+
+    @Test
+    fun subScreenPutsBackInTopBar() {
+        val topBar = TopBarState()
+        render(topBar) {
+            ScreenScaffold("할 일 추가", loading = false, error = null, onRefresh = {}, onBack = {}) {}
+        }.use {
+            assertEquals("할 일 추가", topBar.title)
+            assertNotNull(topBar.onBack)
+            assertNull(topBar.actions)
+        }
+    }
+
+    /** 그린 장면을 돌려준다. 닫으면(use 끝) 화면을 떠난 것과 같다. */
+    private fun render(topBar: TopBarState, content: @Composable () -> Unit): AutoCloseable {
+        val scene = ImageComposeScene(360, 640, Density(1f)) {
+            MoonletTheme(ThemeMode.LIGHT, 1f) {
+                CompositionLocalProvider(LocalTopBar provides topBar) { content() }
+            }
+        }
+        // 상단 바 상태는 첫 프레임의 효과(DisposableEffect·SideEffect)로 채워진다.
+        scene.render(0)
+        scene.render(16_000_000L)
+        return AutoCloseable { scene.close() }
+    }
+}
