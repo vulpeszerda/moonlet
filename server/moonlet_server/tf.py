@@ -421,7 +421,10 @@ class TfWatcher:
                  if r.data.get("node") == node.id),
                 None,
             )
-            fresh = [] if record is None else [i for i in asks if i["id"] not in record.data.get("tickets", [])]
+            before = set() if record is None else set(record.data.get("tickets", []))
+            fresh = [] if record is None else [i for i in asks if i["id"] not in before]
+            # inbox에서 빠진 요청(답함·취소·drop·대체) — 기기에 남은 알림을 지우게 한다.
+            gone = sorted(before - {i["id"] for i in asks})
             # 지금 inbox에 남은 것만 기억한다(답한 티켓은 다시 오지 않는다).
             data = {"node": node.id, "tickets": sorted(i["id"] for i in asks)}
             if record is None:
@@ -429,7 +432,7 @@ class TfWatcher:
             else:
                 record.data = data
             session.commit()
-            if not fresh:
+            if not fresh and not gone:
                 return
             user_ids = users_for_instance(session, node.instance)
             tokens = list(session.scalars(
@@ -441,6 +444,16 @@ class TfWatcher:
             for token in tokens:
                 result = await self.push.send(token, ask_payload(node, item))
                 log.info("tf 의견 요청 알림 %s %s → %s", node.id, item["id"], result)
+        for ticket in gone:
+            for token in tokens:
+                result = await self.push.send(token, clear_payload(ticket))
+                log.info("tf 의견 요청 알림 지우기 %s %s → %s", node.id, ticket, result)
+
+
+def clear_payload(ticket: str) -> dict[str, str]:
+    """더는 답을 기다리지 않는 의견 요청의 알림을 지우라는 조용한 푸시. 새 알림은 띄우지 않는다.
+    `id`가 없어 옛 앱은 무시한다."""
+    return {"type": "tf_ask_clear", "ticket": ticket}
 
 
 def ask_payload(node: Node, item: dict) -> dict[str, str]:

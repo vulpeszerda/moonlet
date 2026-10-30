@@ -598,6 +598,16 @@ def test_new_ask_is_pushed_once_to_android_and_reports_are_not(env):
     run(TfWatcher(app.state.settings, app.state.db, app.state.hub, push))
     assert len(push.sent) == 1
 
+    # 답했거나 취소된 요청(UP-11, 그리고 기능을 켜기 전부터 있던 UP-10)은 inbox에서 빠지면 알림을 지우라고 보낸다.
+    asks_before = [t["id"] for t in BOARD["inbox"] if not tf.is_report(t)]
+    _set_board_inbox(bin_dir, [t for t in BOARD["inbox"] if tf.is_report(t)])
+    run(TfWatcher(app.state.settings, app.state.db, app.state.hub, push))  # 서버를 다시 띄운 뒤에도 기억한다
+    cleared = push.sent[1:]
+    assert sorted(d["ticket"] for _, d in cleared) == sorted([*asks_before, "UP-11"])
+    assert all(t == "tok-android" and d == {"type": "tf_ask_clear", "ticket": d["ticket"]} for t, d in cleared)
+    run(watcher)  # 한 번만 보낸다
+    assert len(push.sent) == 1 + len(cleared)
+
 
 def test_badges_count_human_turns(env):
     client, _ = env
