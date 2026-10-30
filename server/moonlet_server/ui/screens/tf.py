@@ -415,16 +415,18 @@ def _claude_line(boards: list[dict]):
         return None
     quota = max(quotas, key=lambda q: max((w.get("at") or 0 for w in q.get("windows") or []), default=0))
     windows = [w for w in quota.get("windows") or [] if isinstance(w, dict)]
-    # 한도 걸린 창 → 사용률이 가장 높은 창 → 5시간 창 순
-    window = (next((w for w in windows if w.get("status") == "rejected"), None)
-              or max((w for w in windows if w.get("utilization") is not None), key=lambda w: w["utilization"], default=None)
-              or next((w for w in windows if w.get("type") == "five_hour"), None)
-              or (windows[0] if windows else {}))
     now = time.time()
+    # tf는 CLI가 알려 준 창만 덮어써서, 초기화 시각이 지난 창은 그 전 값(예: rejected)이 남는다 — 고르지 않는다(Moonlet #143)
+    live = [w for w in windows if not (isinstance(w.get("resets_at"), (int, float)) and w["resets_at"] <= now)]
+    # 한도 걸린 창 → 사용률이 가장 높은 창 → 5시간 창 순. 살아 있는 창이 없으면 지난 창(→ 초기화됨)
+    window = (next((w for w in live if w.get("status") == "rejected"), None)
+              or max((w for w in live if w.get("utilization") is not None), key=lambda w: w["utilization"], default=None)
+              or next((w for w in live if w.get("type") == "five_hour"), None)
+              or (live or windows or [{}])[0])
     resets = window.get("resets_at")
     until = quota.get("limited_until")
     until = until if isinstance(until, (int, float)) and until > now else None
-    if until or window.get("status") == "rejected":
+    if until or (window.get("status") == "rejected" and window in live):
         again = until or resets
         label, tone = "Claude 사용 한도" + (f" — {_hm(again)}에 다시 시작" if again else ""), "blocked"  # UX-20과 같은 문구
     elif isinstance(resets, (int, float)) and resets <= now:
@@ -432,7 +434,7 @@ def _claude_line(boards: list[dict]):
     elif not windows:
         return None
     else:
-        name = "Claude 주간 사용량" if "week" in str(window.get("type")) else "Claude 사용량"
+        name = "Claude 주간 사용량" if any(k in str(window.get("type")) for k in ("week", "seven_day")) else "Claude 사용량"  # 실제 값은 seven_day
         used = window.get("utilization")
         pct = None if used is None else round(used * 100 if used <= 1 else used)  # 0~1 비율로 온다(설계), 백분율이 와도 그대로
         warn = window.get("status") == "allowed_warning" or (pct is not None and pct >= 80)

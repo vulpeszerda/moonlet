@@ -206,6 +206,25 @@ def test_claude_line_usage_and_limit(env):
     assert claude_texts(client, owner) == [f"Claude 사용량 곧 한도 · {want}에 초기화"]
 
 
+def test_claude_line_ignores_reset_windows(env):
+    # 초기화 시각이 지난 rejected 창은 낡은 값 — 한도로 그리지 않는다(Moonlet #143, 2026-10-30 운영 board 값)
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    now = time.time()
+    weekly = now + 245011
+    write_quota(bin_dir, {"windows": [
+        {"type": "five_hour", "status": "rejected", "utilization": None, "resets_at": now - 4589, "at": now - 14875},
+        {"type": "seven_day", "status": "allowed_warning", "utilization": 0.89, "resets_at": weekly, "at": now - 12},
+    ], "limited_until": None})
+    (line,) = claude_texts(client, owner)
+    assert line.startswith("Claude 주간 사용량 89% · ") and line.endswith("에 초기화")
+    # 남은 창이 모두 지났으면 초기화됨
+    write_quota(bin_dir, {"windows": [
+        {"type": "five_hour", "status": "rejected", "utilization": None, "resets_at": now - 60, "at": now - 3600},
+    ], "limited_until": None})
+    assert claude_texts(client, owner) == ["Claude 사용량 초기화됨"]
+
+
 def test_claude_line_owner_only(env):
     client, bin_dir = env
     owner = login(client, OWNER)
