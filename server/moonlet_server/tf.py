@@ -295,9 +295,10 @@ def item_choices(item: dict) -> list[str]:
 
 
 def is_report(item: dict) -> bool:
-    """확인만 하면 되는 보고 — 고를 답이 "확인" 하나뿐(#54). 종류(kind)가 아니라 답으로 나눠, 선택지가 있는 보고는 의견 필요로 간다.
+    """확인만 하면 되는 보고 — 종류가 report이거나 고를 답이 "확인" 하나뿐(#54).
+    tf는 보고마다 "확인 / 다시 해 줘 / 후속 지시"를 붙여 주므로(tf #131) 선택지가 있어도 report는 보고다(#137).
     노드 화면의 "보고" 구역·"모두 확인"(ack_all)과 의견 요청 알림(#55)이 같은 기준을 쓴다."""
-    return item_choices(item) == ["확인"]
+    return item.get("kind") == "report" or item_choices(item) == ["확인"]
 
 
 def _ticket(tid: str) -> str:

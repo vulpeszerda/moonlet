@@ -784,8 +784,9 @@ def test_decision_without_choices_falls_back_to_old_list(env):
     assert _chip_labels(page) == ["채택", "수정 채택", "기각", "보류"]
 
 
-def test_inbox_splits_asks_and_reports_by_choices(env):
-    # 고를 답이 "확인" 하나뿐인 것만 보고(#54). 선택지가 있는 보고는 의견 필요로, 모두 확인에서도 빠진다.
+def test_inbox_splits_asks_and_reports_by_kind(env):
+    # report는 tf가 붙인 선택지("확인 / 다시 해 줘 / 후속 지시", tf #131)가 있어도 보고다(#137).
+    # 옛 tf의 choices=["확인"] 보고(UP-7)와 지금 tf의 선택지 붙은 보고(UP-8)가 함께 보고 구역·모두 확인에 든다.
     client, bin_dir = env
     owner = login(client, OWNER)
     _set_inbox(bin_dir, "UP-8", choices=["확인", "다시 해 줘", "후속 지시"])
@@ -793,13 +794,21 @@ def test_inbox_splits_asks_and_reports_by_choices(env):
     t = texts(page)
     asks = t.index("의견이 필요해요")
     reports = t.index("보고", asks)
-    assert asks < t.index("보고2") < t.index("결정") < reports < t.index("보고", reports + 1)  # 구역 머리 뒤에 UP-7
-    assert "내 처리 필요" not in t and "모두 확인" in _buttons(page)
+    assert asks < t.index("결정") < reports < t.index("보고", reports + 1) < t.index("보고2")
+    assert "모두 확인" in _buttons(page)
 
     r = action(client, owner, "tf/node", "ack_all", params={"node": "tftf:/"})
     assert r.status_code == 200, r.text
     stdin = calls(bin_dir)[-1]["stdin"]
-    assert "- UP-7 | 확인 | " in stdin and "UP-8" not in stdin and "UP-10" not in stdin
+    assert "- UP-7 | 확인 | " in stdin and "- UP-8 | 확인 | " in stdin and "UP-10" not in stdin
+
+
+def test_non_report_with_only_ack_is_report(env):
+    # 종류가 report가 아니어도 고를 답이 "확인" 하나뿐이면 보고(#54), 결정은 의견 필요.
+    assert tf.is_report({"kind": "notice", "choices": ["확인"]})
+    assert not tf.is_report({"kind": "decision", "choices": ["채택", "기각"]})
+    assert not tf.is_report({"kind": "decision"})
+    assert tf.is_report({"kind": "report", "choices": ["확인", "다시 해 줘", "후속 지시"]})
 
 
 def test_single_report_has_ack_all_and_empty_inbox_says_nothing_to_do(env):
