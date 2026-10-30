@@ -45,8 +45,8 @@ def test_every_registered_screen_uses_only_known_types(client):
     )
     params = {"checklist/item": {"id": item_id}}
     for route in SCREENS:
-        if route.startswith("tf/"):
-            continue  # tf 하위 화면은 노드가 있어야 해서 test_tf.py가 따로 검사한다
+        if route.startswith("tf/") or route.endswith(("/set", "/item")):
+            continue  # tf 하위 화면·스튜디오 세트·장은 노드·기록이 있어야 해서 test_tf.py·test_studio.py가 따로 검사한다
         r = screen(client, owner, route, **params.get(route, {}))
         assert r.status_code == 200, (route, r.text)
         data = r.json()
@@ -193,8 +193,9 @@ def test_owner_home_is_today_and_family_and_all_is_every_menu(client):
     assert data["title"] == "전체"
     nodes = list(walk(data["body"]))
     assert [n["title"] for n in nodes if n.get("type") == "section"] == ["메뉴", "관리"]
-    # 맨 위 내 이름 줄 → 앱 '나' 화면, 그다음 묶음별 모든 메뉴(막대에 있는 알림·할 일·TF도)
-    assert _menu_keys(nodes) == ["me", "messages", "checklist", "vpn", "admin.members", "tf", "admin.roles", "admin.claude", "admin.remote"]
+    # 맨 위 내 이름 줄 → 앱 '나' 화면, 그다음 묶음별 모든 메뉴(막대에서 빠진 알림·할 일도 여기서 연다 — UP-101)
+    assert _menu_keys(nodes) == ["me", "messages", "checklist", "vpn", "studio", "studio.private",
+                                 "admin.members", "tf", "admin.roles", "admin.claude", "admin.remote"]
     menu = {n["headline"]: n for n in nodes if n.get("type") == "list_item"}
     assert menu["할 일"]["leading"]["name"] == "task_alt"
     assert {"type": "count", "value": 1, "tone": "accent"} in list(walk(menu["할 일"]["trailing"]))
@@ -216,7 +217,7 @@ def test_family_home_and_all_list_own_menus_and_family(client):
     # '전체': 자기 권한의 메뉴가 다 보인다
     nodes = list(walk(_v3(client, family, "home/all")["body"]))
     assert [n["title"] for n in nodes if n.get("type") == "section"] == ["메뉴"]
-    assert _menu_keys(nodes) == ["me", "messages", "checklist"]
+    assert _menu_keys(nodes) == ["me", "messages", "checklist", "studio"]  # 비공개 메뉴는 없다
 
 
 def test_badges_count_unfinished_checklist_per_user(client):
@@ -233,8 +234,17 @@ def test_badges_count_unfinished_checklist_per_user(client):
 def test_me_menus_carry_icon_and_pin(client):
     owner = login(client, OWNER)
     menus = {m["key"]: m for m in client.get("/api/me", headers=owner).json()["menus"]}
-    assert {k: m["pin"] for k, m in menus.items() if m["pin"]} == {"messages": 1, "checklist": 2, "tf": 3}
-    assert menus["vpn"]["pin"] is None
+    # 폰 하단 막대 = [홈 · TF · 미디어 · 전체] — 집주인 결정 UP-101("할일 지우고 넣어 … 하단 순서는 홈/tf/미디어/전체").
+    # 홈·전체 칸은 앱이 늘 붙이고, 가운데는 pin 순서다. 알림·할 일은 막대에서 빠지고 홈·'전체' 화면에서 연다.
+    assert {k: m["pin"] for k, m in menus.items() if m["pin"]} == {"tf": 1, "studio": 2}
+    assert menus["vpn"]["pin"] is None and menus["studio.private"]["pin"] is None
+    assert (menus["studio"]["title"], menus["studio"]["icon"]) == ("미디어 스튜디오", "image")
+    # 가족(crew): 받은 tf가 없으면 [홈 · 미디어 · 전체]. studio 권한이 없는 visitor는 미디어 칸도 없다.
+    family = _invite(client, owner, "kid@example.com")
+    assert [m["key"] for m in client.get("/api/me", headers=family).json()["menus"] if m["pin"]] == ["studio"]
+    client.post("/api/admin/members", json={"email": "guest@example.com", "role_key": "visitor"}, headers=owner)
+    guest = login(client, "guest@example.com")
+    assert [m["key"] for m in client.get("/api/me", headers=guest).json()["menus"] if m["pin"]] == []
     # '대화' → 앱 안 알림센터 '알림'(UP-90). 키는 그대로.
     assert menus["messages"]["title"] == "알림"
     assert menus["messages"]["icon"] == "notifications" and menus["messages"]["icon_path"] == icon("notifications")["path"]

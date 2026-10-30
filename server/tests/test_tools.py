@@ -2,11 +2,7 @@
 
 import asyncio
 import json
-import shutil
-import stat
-import sys
 import time
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,14 +13,8 @@ from moonlet_server.config import Settings
 from moonlet_server.main import create_app
 from moonlet_server.models import RolePermission, StudioSet, User
 
+from studio_fixtures import FakeTool
 from test_api import OWNER, FakeGoogle, login
-
-CAPS = {
-    "contract": "moonlet-media/1", "tool": "image-gen", "version": "0.4.0", "tracks": ["sfw", "nsfw"], "kinds": ["image"],
-    "data_root": "", "models": [{"name": "photo", "title": "실사", "tracks": ["sfw", "nsfw"]}],
-    "sizes": [{"name": "portrait", "width": 832, "height": 1216}], "recipes": [], "translate": True, "hide_check": True,
-}
-
 
 def make_set(key, images=2, **kw):
     return {
@@ -42,27 +32,9 @@ OLD_SETS = [make_set(f"202610{d:02d}-162506-lingerie-editorial-{d}") for d in ra
 ]
 
 
-class Tool:
-    """tmp에 깐 가짜 도구 하나."""
-
-    def __init__(self, root: Path, name="image-gen"):
-        self.dir = root / f"bin-{name}"
-        self.dir.mkdir()
-        self.cli = self.dir / name
-        shutil.copy(Path(__file__).with_name("fake_media_tool.py"), self.cli)
-        self.cli.write_text(f"#!{sys.executable}\n" + self.cli.read_text())
-        self.cli.chmod(self.cli.stat().st_mode | stat.S_IEXEC)
-        self.data_root = root / f"data-{name}"
-        self.data_root.mkdir()
-        self.state = {"capabilities": dict(CAPS, tool=name, data_root=str(self.data_root)), "sets": [], "events": []}
-        self.save()
-
-    def save(self):
-        (self.dir / "state.json").write_text(json.dumps(self.state, ensure_ascii=False))
-
-    def calls(self):
-        path = self.dir / "calls.jsonl"
-        return [json.loads(l)["args"] for l in path.read_text().splitlines()] if path.exists() else []
+class Tool(FakeTool):
+    def calls(self, cmd=None):  # 이 파일의 시험은 받은 인자 목록만 본다
+        return [c["args"] for c in super().calls(cmd)]
 
 
 @pytest.fixture
@@ -245,8 +217,7 @@ def _rows(client, tool):
     login(client, "kid@example.com")
     login(client, "mom@example.com")
     with db(client) as session:
-        # PR-2 전이라 crew 기본값에 studio가 없다 — 시험에서만 crew 역할에 붙인다
-        session.add(RolePermission(role_key="crew", permission_key="studio"))
+        assert session.get(RolePermission, ("crew", "studio")) is not None  # crew 기본값(UP-85)
         users = {u.email: u for u in session.scalars(select(User))}
         kid, mom, owner = users["kid@example.com"], users["mom@example.com"], users[OWNER]
         mine = make_set("20261030-kid", track="sfw", requested_by=f"moonlet:{kid.id}")

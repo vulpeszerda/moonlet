@@ -17,18 +17,23 @@ class Feature:
     pin: int | None = None  # 폰 하단 막대 순서(작은 것부터, 권한 있는 것 최대 4개). None이면 '전체' 화면에서만 연다.
 
 
+# 폰 하단 막대는 [홈 · TF · 미디어 · 전체](집주인 결정 UP-101). '할 일'·'알림'은 막대에서 빠지고 홈·'전체' 화면에서 연다.
 FEATURES: tuple[Feature, ...] = (
     Feature("home", "홈", "main", 0, "home"),  # 폰에서는 하단 막대 맨 왼쪽 칸이 이 이름·아이콘으로 연다
     # 앱 안 알림센터(UP-90). 키는 역할 데이터가 기대므로 옛 이름 messages 그대로 둔다.
-    Feature("messages", "알림", "main", 5, "notifications", pin=1),
-    Feature("checklist", "할 일", "main", 6, "task_alt", pin=2),
+    Feature("messages", "알림", "main", 5, "notifications"),
+    Feature("checklist", "할 일", "main", 6, "task_alt"),
     Feature("vpn", "VPN", "main", 8, "open_in_new"),
+    # AI 이미지(2단계부터 영상·쇼츠) 만들기 — 가족용 sfw 기록(tools.py, 설계 AR-19). 화면 ui/screens/studio.py.
+    Feature("studio", "미디어 스튜디오", "main", 9, "image", pin=2),
     Feature("admin.members", "구성원", "admin", 100, "person"),
     Feature("admin.roles", "역할", "admin", 110, "star"),
 )
 
 # 집주인 계정에만 붙는 메뉴. 역할 권한이 아니므로 Captain으로 올리거나 Roles에서 켜도 다른 사람에게는 생기지 않는다.
 OWNER_FEATURES: tuple[Feature, ...] = (
+    # 미디어 스튜디오의 비공개(nsfw) 기록 — 집주인만. 같은 화면 함수를 studio와 함께 쓰고 트랙만 다르다.
+    Feature("studio.private", "미디어 스튜디오 (비공개)", "main", 10, "image"),
     Feature("admin.claude", "Claude", "admin", 120, "info"),
     # 맥미니의 AI가 Windows PC를 조종하는 것(rc.py)의 상태·기록·[모두 끊기]. 서버 정의 화면(ui/screens/remote.py).
     Feature("admin.remote", "원격 조종", "admin", 125, "computer"),
@@ -36,7 +41,7 @@ OWNER_FEATURES: tuple[Feature, ...] = (
 OWNER_FEATURES_BY_KEY = {f.key: f for f in OWNER_FEATURES}
 
 # tf 인스턴스 보기·처리. 역할이 아니라 사람마다 집주인이 인스턴스를 골라 준다(tf.py) — 받은 인스턴스가 있을 때만 메뉴가 생긴다.
-TF_FEATURE = Feature("tf", "TF", "admin", 105, "account_tree", pin=3)
+TF_FEATURE = Feature("tf", "TF", "admin", 105, "account_tree", pin=1)
 
 ALL_FEATURES: tuple[Feature, ...] = tuple(sorted(FEATURES + OWNER_FEATURES + (TF_FEATURE,), key=lambda f: f.order))
 
@@ -58,6 +63,11 @@ class SystemRole:
 # Captain은 항상 전체 권한을 가지며 편집할 수 없다. 나머지는 초기값일 뿐 앱에서 바꿀 수 있다.
 SYSTEM_ROLES: tuple[SystemRole, ...] = (
     SystemRole(CAPTAIN, "Captain", FEATURE_KEYS),
-    SystemRole(CREW, "Crew", frozenset({"home", "messages", "checklist"})),
+    SystemRole(CREW, "Crew", frozenset({"home", "messages", "checklist", "studio"})),
     SystemRole(VISITOR, "Visitor", frozenset({"home"})),
 )
+
+# 이미 있는 역할에도 한 번만 붙일 기본 권한(역할, 권한). 서버가 켤 때 bootstrap.seed가 붙이고 붙였다고 남긴다 —
+# 집주인이 나중에 '역할' 화면에서 끄면 다시 켜지 않는다(집주인 답 UP-85).
+# 일반 장치로 키우지 않았다(설계 AR-19 3.1): crew·visitor 기본값에 새 키를 더하는 PR이 한 번 더 생기면 그때 다시 판정한다.
+DEFAULT_ADDITIONS: tuple[tuple[str, str], ...] = ((CREW, "studio"),)

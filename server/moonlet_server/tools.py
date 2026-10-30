@@ -148,6 +148,31 @@ class ToolCli:
     def set(self, tool: Tool, set_key: str) -> dict:
         return self.run(tool.cli, "set", _set_id(set_key))
 
+    # 만들기·바꾸기(계약 2.2~2.8). 요청 본문은 stdin JSON으로 — 프롬프트가 명령줄 인자로 새지 않게.
+    def translate(self, tool: Tool, track: str, texts: list[str]) -> list[dict]:
+        return self.run(tool.cli, "translate", stdin={"track": track, "texts": texts}, timeout=60).get("items", [])
+
+    def submit(self, tool: Tool, request: dict, dry_run: bool = False) -> dict:
+        return self.run(tool.cli, "submit", *(["--dry-run"] if dry_run else []), stdin=request)
+
+    def active_jobs(self, tool: Tool) -> list[dict]:
+        return self.run(tool.cli, "jobs", "--status=active").get("jobs", [])
+
+    def cancel(self, tool: Tool, job: str) -> dict:
+        if not JOB_ID.match(job or ""):
+            raise ToolError("잘못된 작업이에요", "bad_request", 2)
+        return self.run(tool.cli, "cancel", job)
+
+    def delete(self, tool: Tool, set_key: str, image: str | None = None) -> dict:
+        if image is not None and (not IMAGE_ID.match(image) or image.startswith("-")):
+            raise ToolError("잘못된 장이에요", "bad_request", 2)
+        return self.run(tool.cli, "delete", _set_id(set_key), *([image] if image else []))
+
+    def pod(self, tool: Tool, action: str) -> dict:
+        if action not in ("status", "up", "down"):
+            raise ToolError("잘못된 요청이에요", "bad_request", 2)
+        return self.run(tool.cli, "pod", action)
+
     def file(self, tool: Tool, set_key: str, image: str, variant: str) -> Path:
         """그 장의 파일 경로. 실제 경로가 도구 data_root 밖이면 거절한다(계약 2.6)."""
         if image != "sheet" and (not IMAGE_ID.match(image or "") or image.startswith("-")):

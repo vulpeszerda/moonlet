@@ -1,8 +1,10 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .catalog import CAPTAIN, FEATURE_KEYS, SYSTEM_ROLES
-from .models import Role, RolePermission, User, UserStatus
+from .catalog import CAPTAIN, DEFAULT_ADDITIONS, FEATURE_KEYS, SYSTEM_ROLES
+from .models import Record, Role, RolePermission, User, UserStatus
+
+ADDED_COLLECTION = "role_default_added"  # DEFAULT_ADDITIONS 중 이미 붙인 것
 
 
 def seed(session: Session, owner_email: str) -> None:
@@ -24,6 +26,17 @@ def seed(session: Session, owner_email: str) -> None:
     # 카탈로그에서 사라진 권한은 정리한다.
     for role in session.scalars(select(Role)):
         role.permissions = [p for p in role.permissions if p.permission_key in FEATURE_KEYS]
+
+    # 기존 역할에 새 기본 권한을 한 번만 붙인다(끈 것은 다시 켜지 않는다 — 붙였다는 표시를 보고 건너뜀).
+    added = {(r.data.get("role"), r.data.get("permission"))
+             for r in session.scalars(select(Record).where(Record.collection == ADDED_COLLECTION))}
+    for role_key, permission in DEFAULT_ADDITIONS:
+        role = session.get(Role, role_key)
+        if role is None or (role_key, permission) in added:
+            continue
+        if permission not in role.permission_keys:
+            role.permissions.append(RolePermission(permission_key=permission))
+        session.add(Record(collection=ADDED_COLLECTION, data={"role": role_key, "permission": permission}))
 
     email = owner_email.strip().lower()
     if email:
