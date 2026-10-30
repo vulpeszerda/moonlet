@@ -302,10 +302,10 @@ def _empty(message: str, icon_name: str = "info"):
     return empty_state(icon_name, message)
 
 
-def _section(title: str, count: int | None = None, trailing=None, alert: bool = False):
+def _section(title: str, count: int | None = None, trailing=None, alert: bool = False, tone: str = "idle"):
     return row(
         text(title, style="title_medium", font_weight="semibold"),
-        count is not None and (nodes_count(count, tone="human") if alert and count else _pill(str(count))),
+        count is not None and (nodes_count(count, tone="human") if alert and count else _pill(str(count), tone)),
         spacer("none", weight=1),
         trailing,
         spacing="sm", align="center", width="fill", padding=["lg", "xs", "none", "xs"],
@@ -469,6 +469,23 @@ def _inbox_row(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
     )
 
 
+def _blocked_row(node: tf.Node, t: dict, names: dict[str, str]):
+    return _row_item(
+        column(
+            row(
+                _pill("막힘", "blocked"),
+                text(f"{t['id']} · {_who(names, t['to'])} · {_ago(t.get('updated_at') or t.get('created_at'))}",
+                     style="label_small", color="on_surface_variant", max_lines=1),
+                spacing="sm", align="center",
+            ),
+            text(md.plain(t["progress"]) if t.get("progress") else _title_of(t), style="body_medium", max_lines=2),
+            spacing="xs", weight=1,
+        ),
+        _chevron(),
+        click=navigate("tf/ticket", node=node.id, t=t["id"]),
+    )
+
+
 def _module_row(node: tf.Node, m: dict, names: dict[str, str]):
     state, tone = _module_state(m)
     busy = state != "쉼"
@@ -508,7 +525,9 @@ def node_screen(ctx: UiContext) -> dict:
     names = _remember(node, board)
     modules = board["modules"]
     doing = sum(len(m["doing"]) for m in modules)
-    blocked = sum(len(m["blocked"]) for m in modules)
+    # 막힌 일은 모듈 화면에 들어가야 보여서, 결정 바로 아래로 꺼낸다(issue #128). 읽기만 하는 정보라 보기 전용 tf에서도 보인다.
+    blocked_tickets = [t for m in modules for t in m["blocked"]]
+    blocked = len(blocked_tickets)
     inbox = board["inbox"]
     # 답을 골라야 하는 것과 확인만 하면 되는 보고를 나눠 보인다(#54)
     asks = [t for t in inbox if not _is_report(t)]
@@ -532,6 +551,8 @@ def node_screen(ctx: UiContext) -> dict:
         _stats(None if readonly else inbox, doing, blocked),
         not readonly and asks and _section("의견이 필요해요", len(asks), alert=True),
         not readonly and asks and _group(*[_inbox_row(node, t, readonly, names) for t in asks]),
+        blocked_tickets and _section("막혔어요", blocked, tone="blocked"),
+        blocked_tickets and _group(*[_blocked_row(node, t, names) for t in blocked_tickets]),
         not readonly and reports and _section(
             "보고", len(reports),
             trailing=button("모두 확인", call("ack_all", confirm=f"보고 {len(reports)}건을 모두 '확인'으로 닫을까요?"),
