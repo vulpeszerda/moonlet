@@ -60,18 +60,34 @@ def _recent_count(ctx: UiContext) -> int:
     )
 
 
-def _menu_row(ctx: UiContext, feature, items) -> dict:
+def _checklist_items(ctx: UiContext):
+    return checklist.store.records(ctx.session, checklist.COLLECTION) if ctx.can("checklist") else None
+
+
+def menu_counts(ctx: UiContext, granted: set[str], items=None) -> dict[str, int]:
+    """메뉴 키 → 사람이 아직 할 것의 수(0은 뺀다). '전체' 화면 알약과 폰 하단 막대 뱃지(GET /api/ui/badges)가 함께 쓴다.
+
+    할 일 = 끝내지 않은 항목, tf = 사람 차례. 셀 기준(읽음 표시 등)이 없는 메뉴는 넣지 않는다.
+    """
+    out = {}
+    if "checklist" in granted and (items := items if items is not None else _checklist_items(ctx)) is not None:
+        out["checklist"] = sum(1 for r in items if not r.data.get("done"))
+    if "tf" in granted:
+        out["tf"] = tf_screen.human_turns(ctx) or 0
+    return {k: n for k, n in out.items() if n}
+
+
+def _menu_row(ctx: UiContext, feature, counts: dict[str, int]) -> dict:
     supporting, badge = None, None
-    if feature.key == "checklist" and items is not None:
-        left = sum(1 for r in items if not r.data.get("done"))
-        badge = left and count(left)
-    elif feature.key == "messages":
+    n = counts.get(feature.key)
+    if feature.key == "messages":
         n = _recent_count(ctx)
         supporting = f"최근 하루 {n}개" if n else "최근 하루 동안 없어요"
-    elif feature.key == "tf":
-        turns = tf_screen.human_turns(ctx)
-        supporting = "사람 차례" if turns else None
-        badge = turns and count(turns, tone="human")
+        n = None
+    elif feature.key == "tf" and n:
+        supporting = "사람 차례"
+    if n:
+        badge = count(n, tone="human" if feature.key == "tf" else "accent")
     return list_item(
         feature.title,
         supporting=supporting,
@@ -82,11 +98,12 @@ def _menu_row(ctx: UiContext, feature, items) -> dict:
 
 
 def _menus(ctx: UiContext, granted: set[str], items) -> list:
+    counts = menu_counts(ctx, granted, items)
     out = []
     for group, title in GROUPS:
         features = [f for f in ALL_FEATURES if f.group == group and f.key in granted and f.key != "home"]
         if features:
-            out += [section(title), card(*[_menu_row(ctx, f, items) for f in features], padding="none", spacing="none")]
+            out += [section(title), card(*[_menu_row(ctx, f, counts) for f in features], padding="none", spacing="none")]
     return out
 
 
@@ -109,7 +126,7 @@ def _family_row(ctx: UiContext, granted: set[str]) -> list:
 @ui_screen("home")
 def home(ctx: UiContext) -> dict:
     granted = granted_keys(ctx.user)
-    items = checklist.store.records(ctx.session, checklist.COLLECTION) if ctx.can("checklist") else None
+    items = _checklist_items(ctx)
     return screen(
         "전체",
         _me_row(ctx),

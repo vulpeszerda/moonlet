@@ -111,6 +111,15 @@ class MoonletCore(private val platform: PlatformServices) {
     /** 바깥(알림 등)에서 열어 달라는 서버 정의 화면. 화면 틀이 그 메뉴로 옮겨 화면을 쌓은 뒤 비운다. */
     val openRequests = MutableStateFlow<ScreenLink?>(null)
 
+    /** 폰 하단 막대 숫자 뱃지(메뉴 키 → 수). 로그인·앞으로 올 때·화면을 옮길 때 새로 받는다(실시간 푸시는 없다). */
+    val badges = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    fun refreshBadges() {
+        if (session.state.value !is SessionState.SignedIn) return
+        // 옛 서버(엔드포인트 없음)나 네트워크 오류면 직전 값을 둔다 — 뱃지 때문에 화면이 깨지지 않게.
+        scope.launch { runCatching { api.menuBadges() }.onSuccess { badges.value = it.badges } }
+    }
+
     init {
         remote?.start()
         usage.start()
@@ -161,11 +170,13 @@ class MoonletCore(private val platform: PlatformServices) {
         scope.launch { runCatching { messages.registerDevice(platform.pushTokens?.currentToken()) } }
         scope.launch { runCatching { messages.refreshInbox() } }
         scope.launch { updates.check() }
+        refreshBadges()
         usage.track("app_start", detail = "cold")
         scope.launch { usage.flush() }
     }
 
     private fun onSignedOut() {
+        badges.value = emptyMap()
         realtime.stop()
         messages.clear()
         vpn.clear()
@@ -182,6 +193,7 @@ class MoonletCore(private val platform: PlatformServices) {
         realtime.reconnectNow()
         if (session.state.value is SessionState.SignedIn) {
             scope.launch { updates.check() }
+            refreshBadges()
             usage.track("app_start", detail = "resume")
             scope.launch { usage.flush() }
         }

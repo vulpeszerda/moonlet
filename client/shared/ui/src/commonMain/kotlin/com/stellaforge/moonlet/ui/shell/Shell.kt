@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +56,7 @@ import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.components.Avatar
 import com.stellaforge.moonlet.ui.components.AvatarSize
+import com.stellaforge.moonlet.ui.components.CountBadge
 import com.stellaforge.moonlet.ui.me.MeScreen
 import com.stellaforge.moonlet.ui.messages.MessagesScreen
 import com.stellaforge.moonlet.ui.sdui.ServerScreen
@@ -75,16 +77,23 @@ internal const val ME = "me"
 /** 서버 정의 화면이 아니라 앱이 직접 그리는 메뉴(아래 Destination). 이용 기록의 머문 시간을 메뉴 키로 잰다. */
 private val NATIVE_MENUS = setOf(Menu.ADMIN_MEMBERS, Menu.ADMIN_ROLES, Menu.ADMIN_CLAUDE, Menu.MESSAGES, Menu.VPN)
 
-/** 하단 막대 칸. 아이콘은 서버가 준 경로 데이터(iconPath)로 그리고, 앱이 정한 칸('전체')만 icon을 쓴다. */
-internal data class Tab(val key: String, val label: String, val iconPath: String?, val icon: ImageVector? = null)
+/**
+ * 하단 막대 칸. 아이콘은 서버가 준 경로 데이터(iconPath)로 그리고, 앱이 정한 칸('전체')만 icon을 쓴다.
+ * badge = 숫자 뱃지(0이면 숨김).
+ */
+internal data class Tab(val key: String, val label: String, val iconPath: String?, val icon: ImageVector? = null, val badge: Int = 0)
 
 /**
  * 폰 하단 막대: pin 순 메뉴 + 맨 끝 늘 '전체'. '전체'는 서버 '전체' 화면(home)을 연다.
  * home 권한이 없으면 '전체'가 '나'를 연다(로그아웃은 늘 닿아야 한다).
+ * 뱃지는 서버가 메뉴 키로 준 수([badges])를 그대로 쓰고, '전체'에는 막대에 없는 메뉴의 수를 더해 단다.
  */
-internal fun phoneTabs(me: Me): List<Tab> {
+internal fun phoneTabs(me: Me, badges: Map<String, Int> = emptyMap()): List<Tab> {
     val allKey = if (me.menus.any { it.key == Menu.HOME }) Menu.HOME else ME
-    return me.menus.pinned().map { Tab(it.key, it.title, it.iconPath) } + Tab(allKey, "전체", null, MoonletIcons.Menu)
+    val pinned = me.menus.pinned()
+    val rest = me.menus.filter { it !in pinned }.sumOf { badges[it.key] ?: 0 }
+    return pinned.map { Tab(it.key, it.title, it.iconPath, badge = badges[it.key] ?: 0) } +
+        Tab(allKey, "전체", null, MoonletIcons.Menu, badge = rest)
 }
 
 /** 막대에 없는 메뉴(VPN·관리·나 등)는 '전체' 칸이 선택된 채 그 위에 쌓인 화면으로 본다. */
@@ -103,7 +112,11 @@ internal fun PhoneBar(tabs: List<Tab>, activeTab: String, onSelect: (String) -> 
             NavigationBarItem(
                 selected = tab.key == activeTab,
                 onClick = { onSelect(tab.key) },
-                icon = { Icon(tab.icon ?: rememberPathIcon(tab.iconPath) ?: MoonletIcons.Home, contentDescription = null) },
+                icon = {
+                    BadgedBox(badge = { if (tab.badge > 0) CountBadge(tab.badge) }) {
+                        Icon(tab.icon ?: rememberPathIcon(tab.iconPath) ?: MoonletIcons.Home, contentDescription = null)
+                    }
+                },
                 label = { Text(tab.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
                 colors = NavigationBarItemDefaults.colors(
                     indicatorColor = c.accentSoft,
@@ -174,7 +187,10 @@ private fun PhoneShell(
     onSignOut: () -> Unit,
 ) {
     val c = MoonletTheme.colors
-    val tabs = phoneTabs(me)
+    val badges by core.badges.collectAsState()
+    // 화면을 옮길 때마다 새로 받는다(할 일을 끝내고 다른 칸으로 가면 줄어든 수가 보이게).
+    LaunchedEffect(selectedKey) { core.refreshBadges() }
+    val tabs = phoneTabs(me, badges)
     val allKey = tabs.last().key
     val activeTab = activeTab(tabs, selectedKey)
     val inTab = activeTab == selectedKey

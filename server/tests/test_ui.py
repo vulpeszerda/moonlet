@@ -207,6 +207,17 @@ def test_family_home_lists_own_menus_and_family(client):
     assert not [n for n in nodes if n.get("label") == "초대"]
 
 
+def test_badges_count_unfinished_checklist_per_user(client):
+    owner = login(client, OWNER)
+    family = _invite(client, owner, "kid@example.com")
+    assert client.get("/api/ui/badges", headers=owner).json() == {"badges": {}}  # 0이면 키가 없다
+    for name in ("우유", "계란"):
+        action(client, owner, "checklist", "add", form={"text": name})
+    assert client.get("/api/ui/badges", headers=owner).json() == {"badges": {"checklist": 2}}
+    assert client.get("/api/ui/badges", headers=family).json() == {"badges": {"checklist": 2}}
+    assert client.get("/api/ui/badges").status_code == 401
+
+
 def test_me_menus_carry_icon_and_pin(client):
     owner = login(client, OWNER)
     menus = {m["key"]: m for m in client.get("/api/me", headers=owner).json()["menus"]}

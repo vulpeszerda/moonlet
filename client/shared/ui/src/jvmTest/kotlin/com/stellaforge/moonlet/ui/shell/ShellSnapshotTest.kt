@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Menu
+import com.stellaforge.moonlet.core.model.MenuBadges
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalTopBar
@@ -49,13 +50,15 @@ import kotlin.test.Test
 class ShellSnapshotTest {
     private val json = Json { ignoreUnknownKeys = true }
 
-    private class Shot(val name: String, val me: Me, val selected: String, val screen: UiScreen?, val title: String? = null, val scrollToEnd: Boolean = false)
+    private class Shot(val name: String, val who: Who, val selected: String, val screen: UiScreen?, val title: String? = null, val scrollToEnd: Boolean = false)
+
+    private class Who(val me: Me, val badges: Map<String, Int>)
 
     @Test
     fun drawPhoneBar() {
         val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let(::File) ?: return
-        val owner = me(dir, "owner") ?: return
-        val family = me(dir, "family") ?: return
+        val owner = who(dir, "owner") ?: return
+        val family = who(dir, "family") ?: return
         val out = File(dir, "png").apply { mkdirs() }
         val shots = listOf(
             Shot("todo", owner, Menu.CHECKLIST, screen(dir, "checklist")),
@@ -72,7 +75,11 @@ class ShellSnapshotTest {
         File(out, "shell-all.png").writeBytes(png(sideBySide(listOf("all", "all-end", "family-todo", "family-all").map(images::getValue))))
     }
 
-    private fun me(dir: File, who: String): Me? = File(dir, "me/$who.json").takeIf { it.exists() }?.let { json.decodeFromString<Me>(it.readText()) }
+    private fun who(dir: File, who: String): Who? {
+        val me = File(dir, "me/$who.json").takeIf { it.exists() }?.let { json.decodeFromString<Me>(it.readText()) } ?: return null
+        val badges = File(dir, "me/$who.badges.json").takeIf { it.exists() }?.let { json.decodeFromString<MenuBadges>(it.readText()).badges }
+        return Who(me, badges.orEmpty())
+    }
 
     private fun screen(dir: File, name: String): UiScreen = json.decodeFromString(File(dir, "json/$name.json").readText())
 
@@ -92,7 +99,7 @@ class ShellSnapshotTest {
     @Composable
     private fun Phone(shot: Shot) {
         val c = MoonletTheme.colors
-        val tabs = phoneTabs(shot.me)
+        val tabs = phoneTabs(shot.who.me, shot.who.badges)
         val active = activeTab(tabs, shot.selected)
         val stacked = active != shot.selected
         val topBar = remember { TopBarState() }
