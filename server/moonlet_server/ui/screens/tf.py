@@ -262,10 +262,11 @@ def _kind_pill(kind: str):
 
 def _stat(value: int, label: str, tone: str):
     """숫자 타일. 0이면 차분하게, 아니면 tone 바탕으로."""
+    # 폰 목록 카드에서 타일이 66dp라 가로 여백을 sm으로 둬야 '의견 필요'가 한 줄에 들어간다(issue #84)
     return column(
         text(str(value), style="headline_small", font_weight="semibold", color=f"status_{tone}_text" if value else "text"),
         text(label, style="label_small", color=f"status_{tone}_text" if value else "text_muted"),
-        spacing="none", bg=f"status_{tone}_bg" if value else "track", radius="lg", padding=["sm", "md"], weight=1,
+        spacing="none", bg=f"status_{tone}_bg" if value else "track", radius="lg", padding=["sm", "sm"], weight=1,
     )
 
 
