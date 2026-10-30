@@ -180,7 +180,7 @@ def test_owner_home_is_all_menus(client):
 
     action(client, owner, "checklist", "add", form={"text": "휴지"})
     data = _v3(client, owner, "home")
-    assert data["title"] == "전체"
+    assert data["title"] == "홈"
     nodes = list(walk(data["body"]))
     assert "오늘 할 일 1개 남음 · 0/1 끝냄" in [n.get("text") for n in nodes]
     assert [n["title"] for n in nodes if n.get("type") == "section"] == ["메뉴", "관리", "가족"]
