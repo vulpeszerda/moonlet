@@ -440,3 +440,369 @@ Moonlet이 1분마다, 그리고 폼을 그릴 때(캐시) 부른다. 빨라야 
 3. `submit kind=video`(mode `i2v`·`more`·`redo`): 원본 복사 → Wan i2v → mp4(H.264, faststart) → 포스터 JPEG 둘 → 노출 판별.
 4. `set`·`sets`·`jobs`·`show`·사건에 `kind`, 영상 칸의 `seconds`·`frames`, 세트의 `source`·`fps`·`seconds`.
 5. 가짜 백엔드(`--backend dummy`)가 작은 mp4(예: 단색 1초)와 포스터를 만들어 GPU 없이 위 흐름이 돈다.
+
+## 5. 3단계 추가분 — 쇼츠 제작 프로젝트와 캐릭터 (설계 AR-23)
+
+CLI(`shorts-factory`·`media-kit`) 쪽이 구현할 명세다. 위 1단계(1~3절)와 2단계 추가분(4절)에 **더하는 것만** 적었다.
+계약 버전은 그대로 `moonlet-media/1`이다. kind·필드·명령 하나(`shorts-update`)를 더할 뿐이라, 2단계 Moonlet과 3단계 CLI도 서로 돈다(5.6절).
+
+- **쇼츠**: 대본 → 씬 → 내레이션 → 키프레임 → 클립 → 편집을 거쳐 세로 영상 한 편(`final.mp4`)을 만드는 제작 프로젝트. 지금 `shorts new/plan/tts/keyframe/gen/edit`이 하는 일이다(`docs/runbook.md`).
+- **캐릭터**: 여러 장면에서 같은 얼굴을 쓰려고 등록해 둔 참고 이미지 묶음. 참고 이미지(FaceID)로 바로 쓰고, LoRA(얼굴을 고정하는 추가 학습 파일)를 학습하면 더 잘 고정된다. 지금 `characters.py`·`scripts/train_lora.sh`.
+
+### 5.0 핵심 결정 — 쇼츠·캐릭터도 "세트"로 낸다
+
+| 무엇 | 세트 `kind` | 세트 이름(`set`) | 폴더 |
+|---|---|---|---|
+| 쇼츠 프로젝트 | `shorts` | 프로젝트 폴더 이름 그대로 (앱에서 만든 것은 `20261031-101500-<제목>`) | `<DATA>/<track>/<set>/` — **지금 `shorts new`와 같은 자리** |
+| 캐릭터 | `character` | `char.<캐릭터 이름>` (예 `char.mina`) | `<DATA>/nsfw/_characters/<이름>/` — 지금 자리 그대로 |
+
+- 1·2단계 명령(`sets`·`set`·`file`·`delete`·`watch`·`submit`·`jobs`·`show`·`cancel`)을 그대로 쓴다. 새 명령은 씬 고치기 `shorts-update` 하나뿐이다.
+- 쇼츠의 키프레임·클립·초안·완성 영상, 캐릭터의 참고 이미지는 모두 그 세트의 `images[]` 한 칸이다. 그래서 Moonlet의 서명 링크·숨김·지우기·기록 맞추기를 그대로 쓴다.
+- 앱에서 만든 프로젝트도 지금 `shorts` 명령이 아는 폴더에 둔다. 집주인이 Claude 세션에서 `shorts keyframe <set> --only 3`처럼 이어서 고쳐도 같은 프로젝트다.
+- 한 도구 안에서 세트 이름이 겹치면 안 된다. 쇼츠 프로젝트 이름은 `_`로 시작하지 않고(트랙 폴더의 `_images`·`_videos`·`_characters`와 겹치지 않게), `char.`로 시작하는 이름은 캐릭터만 쓴다.
+
+### 5.1 `capabilities` 추가분
+
+```json
+{
+  "contract": "moonlet-media/1",
+  "tool": "shorts-factory",
+  "tracks": ["sfw", "nsfw"],
+  "kinds": ["image", "video", "shorts", "character"],
+  "data_roots": [
+    "/Users/stella/Movies/shorts-factory/nsfw/_images",
+    "/Users/stella/Movies/shorts-factory/sfw/_videos",
+    "/Users/stella/Movies/shorts-factory/nsfw/_videos",
+    "/Users/stella/Movies/shorts-factory/sfw",
+    "/Users/stella/Movies/shorts-factory/nsfw"
+  ],
+  "characters": [
+    {"name": "mina", "title": "미나", "lora": true, "lora_state": "ready", "tracks": ["nsfw"]}
+  ],
+  "shorts": {
+    "tracks": ["sfw", "nsfw"],
+    "seconds": [15, 30, 60],
+    "default_seconds": 30,
+    "scenes_max": 15,
+    "scene_seconds_max": 5,
+    "script_chars": 2000,
+    "styles": [
+      {"name": "illust", "title": "일러스트", "note": "선명한 디지털 그림", "audience": "family", "tracks": ["sfw", "nsfw"]},
+      {"name": "photo", "title": "실사", "note": "사진처럼", "audience": "family", "tracks": ["sfw"]},
+      {"name": "lustify", "title": "실사(비공개)", "note": "캐릭터 고정 가능", "audience": "owner", "tracks": ["nsfw"]}
+    ],
+    "default_style": {"sfw": "illust", "nsfw": "lustify"},
+    "voices": [{"name": "Yuna", "title": "유나"}],
+    "rates": [{"name": "slow", "title": "느리게"}, {"name": "normal", "title": "보통"}, {"name": "fast", "title": "빠르게"}],
+    "default_rate": "normal",
+    "seconds_per_keyframe": 10,
+    "seconds_per_clip": 70
+  },
+  "character_limits": {"refs_min": 1, "refs_max": 20, "train_refs_min": 8}
+}
+```
+
+| 필드 | 뜻 |
+|---|---|
+| `kinds`에 `shorts` | 아래 쇼츠 명세를 구현했다. 없으면 Moonlet은 "쇼츠 제작"을 "준비 중"으로 둔다 |
+| `kinds`에 `character` | 캐릭터 세트(만들기·학습·지우기)를 구현했다. 없으면 "캐릭터"는 "준비 중" |
+| `data_roots`에 `<DATA>/sfw`·`<DATA>/nsfw` | 쇼츠 프로젝트 폴더가 트랙 폴더 바로 아래 있어서다. 캐릭터 폴더(`nsfw/_characters`)도 여기 든다 |
+| `characters[].tracks` | 그 캐릭터를 쓸 수 있는 트랙. **없으면 `["nsfw"]`로 본다.** Moonlet은 `nsfw`가 든 캐릭터만, 비공개 메뉴에서만 보여 준다. 지금 낸 `{name, lora}`는 그대로 두고 `title`·`lora_state`·`tracks`만 더한다 |
+| `characters[].lora_state` | `none`(참고 이미지만) · `training` · `ready` · `failed`. `lora`(bool)는 `ready`와 같다 — 옛 값이라 남긴다 |
+| `shorts.styles[].audience` | 레시피와 같은 규칙: `family`면 가족 메뉴에도, `owner`면 비공개 메뉴에만. **없으면 `owner`** |
+| `shorts.styles[].tracks` | 그 화풍이 키프레임을 그릴 수 있는 트랙. nsfw 모델을 쓰는 화풍은 `["nsfw"]`만 |
+| `seconds_per_keyframe` · `seconds_per_clip` | 예상 시간 계산용(4090 기준 키프레임 약 10초, 클립 약 70초) |
+| `character_limits` | 참고 이미지 수. LoRA 학습은 8장 이상(적으면 얼굴이 잘 안 묶인다) |
+
+### 5.2 쇼츠
+
+#### 5.2.1 단계와 `submit` 모드
+
+쇼츠의 오래 걸리는 일은 모두 `submit --json [--dry-run] -`(kind `shorts`)로 대기열에 넣는다. 한 단계 = 한 작업(job)이다.
+
+| `mode` | 단계 | 하는 일 | Pod | 걸리는 시간(예) |
+|---|---|---|---|---|
+| `new` | 대본 → 씬 | 새 프로젝트를 만들고 대본을 씬으로 나눈다(`plan` — 로컬 `claude -p`) | 안 씀 | 1분 안 |
+| `plan` | 대본 → 씬(다시) | 고친 대본으로 씬을 **새로** 나눈다. 지금 씬·키프레임·클립을 버린다(`.trash`) | 안 씀 | 1분 안 |
+| `narration` | 내레이션 | 씬마다 내레이션 음성(TTS)을 만들고 씬 길이를 맞춘 뒤, 들어 볼 **초안 영상**(`draft`)을 만든다 | 안 씀 | 1분 안 |
+| `keyframes` | 키프레임 | 씬마다 첫 장면 그림 1장 | 씀 | 씬당 약 10초 |
+| `clips` | 클립 | 씬마다 키프레임을 움직여 클립 1개(Wan i2v, 2단계와 같은 모델) | 씀 | 씬당 약 70초 |
+| `edit` | 편집 | 클립 + 내레이션 + 자막 → `final.mp4`(1080×1920, 30fps) | 안 씀 | 1분 안 |
+
+```json
+// stdin — 새 프로젝트
+{
+  "track": "sfw",
+  "kind": "shorts",
+  "requested_by": "moonlet:7",
+  "mode": "new",
+  "set": null,
+  "title": "비 오는 밤 골목 카페",
+  "script": "비 오는 밤, 골목 끝 작은 카페에 노란 우비를 입은 코기가 들어온다. …",
+  "seconds": 30,
+  "style": "illust",
+  "cast": []
+}
+// stdin — 단계 실행
+{"track": "sfw", "kind": "shorts", "requested_by": "moonlet:7", "mode": "keyframes", "set": "20261031-101500-비-오는-밤-골목-카페", "only": null}
+{"track": "sfw", "kind": "shorts", "requested_by": "moonlet:7", "mode": "clips", "set": "…", "only": [3]}
+{"track": "sfw", "kind": "shorts", "requested_by": "moonlet:7", "mode": "narration", "set": "…", "rate": "normal"}
+// stdout
+{"job": "j_4k2m9q", "set": "20261031-101500-비-오는-밤-골목-카페", "position": 0,
+ "estimate": {"images": 6, "seconds": 60, "pod_boot_seconds": 300, "pod_state": "off"}}
+```
+
+- `script`: 한국어 그대로. 대본이 짧은 주제 한 줄이어도 된다(그러면 `plan`이 대본을 지어 씬마다 `narration`에 넣는다). `script_chars`를 넘으면 종료 코드 6.
+- `seconds`: 목표 길이. `plan`은 씬을 `scene_seconds_max`(5초) 이하로, `scenes_max` 이하로 나눈다.
+- 앱에서 만든 프로젝트의 씬은 모두 `kind: "ai"`다(카드 장면은 만들지 않는다).
+- `style`: `shorts.styles`의 이름. 그 트랙에서 쓸 수 없으면 종료 코드 2. 프로젝트에 적어 두고 키프레임 단계가 쓴다.
+- `cast`: 출연 캐릭터 이름들. **트랙이 `nsfw`일 때만** 받는다. `sfw`에서 비어 있지 않으면 종료 코드 2(`track_not_allowed`). 1단계 이미지 요청의 `character`도 같은 규칙이다(지금 `tool.py` `extend_plan`은 트랙과 상관없이 nsfw 캐릭터를 찾는다 — 고칠 것).
+- `only`: 그 단계를 이 씬들만(씬 `id` 목록). `null`이면 "아직 없거나 낡은(stale) 씬 전부". 이미 있는 것을 다시 만들면 앞 파일은 `.trash`로 옮긴다.
+- `rate`: `narration`만. `shorts.rates`의 이름(목소리는 지금 `Yuna` 하나).
+- `estimate.images`: 그 단계가 만들 결과 수(키프레임 장 수·클립 수). `new`·`plan`·`narration`·`edit`는 1.
+- 단계 순서는 CLI가 지킨다. 앞 단계가 안 됐으면 종료 코드 5(`not_ready`)와 이유 한 문장:
+  - `keyframes`: 씬이 있어야 한다.
+  - `clips`: 그 씬의 키프레임이 있고 낡지 않아야 한다.
+  - `edit`: 모든 씬에 낡지 않은 클립이 있어야 한다. **sfw에서는 숨긴(노출 판별에 걸린) 키프레임·클립이 하나라도 있으면 거절**(`hidden_parts`) — 가족에게 보일 완성 영상에 숨긴 장면이 들어가지 않게.
+  - 내레이션은 필수가 아니다. 모든 씬의 `narration`이 비어 있으면 소리 없는 쇼츠가 된다.
+- 한 프로젝트에 대기·실행 중인 작업이 있으면 다른 단계 `submit`·`shorts-update`는 종료 코드 5(`busy`). 같은 폴더를 두 작업이 동시에 고치지 않게.
+- guard(금칙어 검사): `script`·씬의 `narration`·`caption`·그림·움직임 설명 모두 트랙별 규칙. 걸리면 종료 코드 3과 `detail.scenes`(씬 id).
+- 트랙 `sfw` 프로젝트는 `<DATA>/sfw/` 아래, `nsfw`는 `<DATA>/nsfw/` 아래에만 쓴다. sfw 프로젝트는 nsfw 모델·캐릭터를 쓰지 않는다.
+
+#### 5.2.2 `shorts-update --json -` — 씬 고치기 (새 명령)
+
+사람이 씬 내용을 고칠 때 부른다. 대기열을 거치지 않고 바로 저장한다(번역 때문에 30초 안, Moonlet 제한 60초).
+
+```json
+// stdin
+{
+  "track": "sfw",
+  "set": "20261031-101500-비-오는-밤-골목-카페",
+  "requested_by": "moonlet:7",
+  "title": "비 오는 밤 골목 카페",
+  "scenes": [
+    {"id": 2, "narration": "코기는 창가 자리에 앉는다.", "caption": "창가 자리",
+     "picture": "창가 자리에 앉은 노란 우비 코기, 창밖에 비", "motion": "빗방울이 창을 타고 흐르고 카메라가 천천히 다가간다"},
+    {"id": 4, "delete": true},
+    {"id": null, "after": 5, "narration": "…", "picture": "…", "motion": "…"}
+  ]
+}
+// stdout — `set`과 같은 모양 + checks
+{
+  "set": "…", "kind": "shorts", "…": "…(5.2.3 모양 전부)",
+  "checks": [
+    {"id": 2, "field": "picture", "english": "a corgi in a yellow raincoat sitting by the window, rain outside", "translated": true, "guard": {"ok": true}},
+    {"id": 2, "field": "motion", "english": "raindrops run down the window, camera slowly pushes in", "translated": true, "guard": {"ok": true}}
+  ]
+}
+```
+
+- 준 칸만 바꾼다. `picture`(그림 설명)·`motion`(움직임 설명)은 한국어로 써도 된다 — CLI가 `translate`와 같은 방법으로 영어로 옮겨 `keyframe_prompt`·`prompt`에 넣고, 원문은 `picture`·`motion`에 남긴다.
+- guard에 하나라도 걸리면 **아무것도 저장하지 않고** 종료 코드 3(`detail.scenes`에 씬 id). 다 저장하거나 하나도 안 하거나다.
+- 새 씬은 `id: null`과 `after`(그 씬 뒤, 0이면 맨 앞). CLI가 새 `id`를 준다. `id`는 다시 쓰지 않는다(파일 이름에 쓰여서).
+- 씬 순서 바꾸기는 이번에 없다.
+- 고치면 뒤 단계가 낡는다(`stale`) — CLI가 표시한다:
+
+| 바꾼 칸 | 낡는 것 |
+|---|---|
+| `narration` | 그 씬의 내레이션·초안·완성 영상 |
+| `caption` | 완성 영상 |
+| `picture` | 그 씬의 키프레임·클립·완성 영상 |
+| `motion` | 그 씬의 클립·완성 영상 |
+| 씬 추가·삭제 | 내레이션(길이)·초안·완성 영상 |
+
+- `legacy: true`인 프로젝트(5.2.4)는 고치지 않는다(종료 코드 5, `legacy`).
+
+#### 5.2.3 `set --json <set>` — 쇼츠 프로젝트
+
+```json
+{
+  "set": "20261031-101500-비-오는-밤-골목-카페",
+  "track": "sfw",
+  "kind": "shorts",
+  "title": "비 오는 밤 골목 카페",
+  "created_at": "2026-10-31T10:15:00+09:00",
+  "requested_by": "moonlet:7",
+  "legacy": false,
+  "model": "illust",
+  "style": "illust",
+  "seconds": 30,
+  "rate": "normal",
+  "cast": [],
+  "script": "비 오는 밤, 골목 끝 작은 카페에 …",
+  "jobs": ["j_4k2m9q"],
+  "count": 6,
+  "cover": "final",
+  "steps": {
+    "scenes":    {"state": "done"},
+    "narration": {"state": "stale", "scenes": [2]},
+    "keyframes": {"state": "done"},
+    "clips":     {"state": "todo", "scenes": [1, 2, 3, 5, 6, 7]},
+    "edit":      {"state": "todo"}
+  },
+  "total_seconds": 29.4,
+  "scenes": [
+    {"id": 1, "index": 1, "kind": "ai",
+     "narration": "비 오는 밤, 골목 끝 작은 카페.", "caption": "",
+     "picture": "비 오는 밤 골목 끝 작은 카페", "keyframe_prompt": "a tiny cafe at the end of an alley on a rainy night",
+     "motion": "", "prompt": "rain falls, warm light flickers in the window", "camera": "slow push in",
+     "duration": 4.2, "keyframe": "k1", "clip": null, "stale": [], "warnings": [], "characters": []}
+  ],
+  "images": [
+    {"image": "k1", "role": "keyframe", "scene": 1, "width": 768, "height": 1344, "state": "ok", "hidden": null, "created_at": "…"},
+    {"image": "c1", "role": "clip", "scene": 1, "width": 480, "height": 832, "seconds": 5.06, "state": "ok", "hidden": null, "created_at": "…"},
+    {"image": "draft", "role": "draft", "scene": null, "width": 1080, "height": 1920, "seconds": 29.4, "state": "ok", "hidden": null, "created_at": "…"},
+    {"image": "final", "role": "final", "scene": null, "width": 1080, "height": 1920, "seconds": 29.4, "state": "ok", "hidden": null, "created_at": "…"}
+  ]
+}
+```
+
+- `steps.*.state`: `todo`(안 함) · `running` · `done` · `stale`(앞을 고쳐 다시 해야 함) · `blocked`(앞 단계가 안 됨). `scenes`는 그 상태인 씬 id(씬별 단계만).
+- `scenes[]`는 **재생 순서**. `index`는 화면 표시용 순번, `id`는 바뀌지 않는 번호.
+- `scenes[].keyframe`·`clip`: 그 씬의 지금 파일 id(`images[]`에 있음). 없으면 null.
+- `scenes[].warnings`: 사람에게 보일 한국어 한 문장들. 예: "내레이션이 5초보다 길어 그림이 멈춰 보일 수 있어요 — 씬을 나눠 주세요".
+- `images[].role`: `keyframe`·`clip`·`draft`(내레이션 단계의 들어 보기용)·`final`. id는 `k<씬 id>`·`c<씬 id>`·`draft`·`final` — 1단계 장 id 형식(`^[0-9A-Za-z_-]{1,64}$`) 안이다.
+- `count` = 씬 수, `cover` = `final`이 있으면 `final`, 없으면 숨기지 않은 첫 키프레임. **쇼츠·캐릭터 세트는 `count`·`cover`를 `set`에도 꼭 싣는다**(Moonlet은 이 kind에서 `images[]`로 세지 않는다).
+- `model`: 화풍 이름(기록 목록 표시용).
+- 내레이션 음성 파일은 `images[]`에 싣지 않는다 — 앱에 소리 노드가 없어 초안 영상으로 듣는다.
+- `sets` 요약은 1단계처럼 `scenes`·`images`·`script`를 빼고 `count`·`cover`·`steps`를 준다.
+
+#### 5.2.4 앱 밖에서 만든 프로젝트(옛 프로젝트 포함)
+
+- `sets`에 함께 낸다(`kind: "shorts"`). `requested_by`가 없으니 Moonlet은 1단계 규칙대로 **집주인·비공개로** 들인다.
+- 앱 필드(`style`·`picture` 등)가 없거나 카드 장면(`kind: "card"`)이 있는 프로젝트는 `legacy: true`. Moonlet은 보기만 한다(완성 영상·씬 목록). 카드 장면의 그림은 `images[]`에 없다(카드는 편집 때 그린다).
+- `final.mp4`만 있고 `keyframes/`·`clips/`가 일부 없어도 된다 — 있는 것만 `images[]`에.
+
+#### 5.2.5 `file` — 쇼츠
+
+| `role` | `thumb`·`preview` | `original` |
+|---|---|---|
+| `keyframe` | JPEG(긴 변 384 / 1280) | png |
+| `clip`·`draft`·`final` | 1초 지점 포스터 JPEG(2단계와 같다) | mp4(H.264 `yuv420p`, `-movflags +faststart`). `draft`·`final`은 AAC 소리 포함 |
+
+- 저장 위치: 프로젝트 폴더 안 `.thumbs/`·`.preview/`. 원본은 지금 자리(`keyframes/scene_01.png`, `clips/scene_01.mp4`, `build/draft.mp4`, `final.mp4`).
+
+#### 5.2.6 숨김(노출 판별)
+
+- **sfw 프로젝트는 반드시** 키프레임·클립(프레임 몇 장)·완성 영상에 노출 판별을 돌리고, 걸리면 그 칸의 `hidden`과 `image.hidden` 사건을 낸다(4.6과 같다).
+- 숨긴 키프레임이 있는 씬은 `steps.clips`에서 `blocked`. 사람은 그림 설명을 고쳐 키프레임을 다시 만든다.
+
+#### 5.2.7 `delete` — 쇼츠
+
+- `delete <set>`: 프로젝트 통째로 `.trash`. `delete <set> <image>`는 쇼츠에서는 받지 않는다(종료 코드 2) — 씬 지우기는 `shorts-update`의 `delete`.
+
+### 5.3 캐릭터
+
+#### 5.3.1 `submit` — `kind: "character"`
+
+| `mode` | 하는 일 | 대기열 | Pod |
+|---|---|---|---|
+| `new` | 참고 이미지를 복사해 캐릭터를 등록한다. 바로 쓸 수 있다(FaceID) | **안 거침** — 바로 끝나고 `job: null` | 안 씀 |
+| `train` | LoRA 학습(`train_lora.sh`가 하는 일) | 거침 | 씀 |
+
+```json
+// new
+{
+  "track": "nsfw",
+  "kind": "character",
+  "requested_by": "moonlet:1",
+  "mode": "new",
+  "name": "mina",
+  "title": "미나",
+  "description": "20대 후반 여성, 긴 생머리 검은 머리, 갈색 눈",
+  "refs": [
+    {"tool": "shorts-factory", "set": "20261031-090000-미나-정면", "image": "p1_s1234",
+     "path": "/Users/stella/Movies/shorts-factory/nsfw/_images/20261031-090000-미나-정면/p1_s1234.png"}
+  ]
+}
+// stdout
+{"job": null, "set": "char.mina", "position": null, "estimate": null}
+
+// train
+{"track": "nsfw", "kind": "character", "requested_by": "moonlet:1", "mode": "train", "set": "char.mina"}
+// stdout
+{"job": "j_7t3r1x", "set": "char.mina", "position": 0,
+ "estimate": {"images": 1, "seconds": 900, "pod_boot_seconds": 300, "pod_state": "off"}}
+```
+
+- **트랙은 `nsfw`만.** `sfw`면 종료 코드 2(`track_not_allowed`).
+- `name`: `^[a-z0-9][a-z0-9_-]{1,31}$`(LoRA 파일 이름 `char_<name>`에 쓰여 영문 소문자). 이미 있으면 종료 코드 5(`exists`). `title`은 화면 표시용(한국어 가능).
+- `description`: 한국어 가능 — CLI가 영어로 옮겨 `character.json`의 `description`에 넣는다. guard를 거친다(걸리면 종료 코드 3).
+- `refs[].path`: 2단계 `source.path`와 같다. Moonlet이 원본 도구 `file --variant=original`로 받아 그 도구 `data_roots` 안인지 확인한 경로다. CLI는 png/jpeg인지 보고 `ref_01.png` …로 **복사**한다. `refs_min`~`refs_max`를 벗어나면 종료 코드 6.
+- `train`: 참고 이미지가 `train_refs_min`(8)장 미만이면 종료 코드 6. 캡션은 CLI가 정한다(지금 스크립트처럼 트리거 단어 중심). 학습 중이면 `lora_state: training`, 끝나면 `ready`. 다시 학습하면 앞 LoRA를 `.trash`로.
+- 캐릭터를 쓰는 작업이 대기·실행 중이면 `train`·`delete`는 종료 코드 5(`busy`).
+
+#### 5.3.2 `set --json char.<name>` — 캐릭터
+
+```json
+{
+  "set": "char.mina",
+  "track": "nsfw",
+  "kind": "character",
+  "title": "미나",
+  "created_at": "2026-10-31T09:30:00+09:00",
+  "requested_by": "moonlet:1",
+  "legacy": false,
+  "model": null,
+  "count": 12,
+  "cover": "r1",
+  "character": {
+    "name": "mina",
+    "description": "adult woman in her late 20s, long straight black hair, brown eyes",
+    "trigger": "mina woman",
+    "lora_state": "ready",
+    "lora_at": "2026-10-31T10:02:00+09:00"
+  },
+  "jobs": ["j_7t3r1x"],
+  "scenes": [],
+  "images": [
+    {"image": "r1", "role": "ref", "width": 832, "height": 1216, "state": "ok", "hidden": null, "created_at": "…",
+     "from": {"tool": "shorts-factory", "set": "20261031-090000-미나-정면", "image": "p1_s1234"}}
+  ]
+}
+```
+
+- 참고 이미지 id는 `r<번호>`. `file`은 1단계 장과 같다(thumb·preview JPEG, original png).
+- `track`은 늘 `nsfw`. 지금 `sfw/_characters`에 캐릭터가 있어도 **`sets`에 내지 않는다**(가족 메뉴 캐릭터는 이번 범위 밖).
+- Claude 세션의 `shorts char add`로 만든 캐릭터도 `sets`에 낸다(`requested_by` 없음, `from` 없음). `lora.safetensors`가 있으면 `lora_state: ready`.
+- `delete char.<name>`: 캐릭터 폴더를 `.trash`로(30일). Pod의 `char_<name>.safetensors`도 지운다(Pod이 꺼져 있으면 다음 기동 때 올리지 않으면 된다). `delete char.<name> <r id>`는 받지 않는다(종료 코드 2).
+- Moonlet은 캐릭터 세트를 누가 만들었든(`requested_by`·`track`이 무엇이든) **집주인·비공개(nsfw)로** 들인다.
+
+### 5.4 `jobs`·`show`·`watch` 사건 추가분
+
+- 작업·사건에 `kind`(`shorts`·`character`)와 **`step`**(= 그 작업의 `mode`)을 더한다. `show`에도 `step`을 싣는다(Moonlet은 알림 문구를 `step`으로 고른다).
+
+```json
+{"seq": 2101, "type": "job.queued",   "job": "j_4k2m9q", "set": "…", "track": "sfw", "kind": "shorts", "step": "keyframes", "requested_by": "moonlet:7", "position": 0}
+{"seq": 2102, "type": "job.progress", "job": "j_4k2m9q", "set": "…", "track": "sfw", "kind": "shorts", "step": "keyframes", "progress": {"done": 2, "total": 6}}
+{"seq": 2103, "type": "image.added",  "job": "j_4k2m9q", "set": "…", "track": "sfw", "kind": "shorts", "image": "k3", "scene": 3, "role": "keyframe"}
+{"seq": 2104, "type": "image.hidden", "set": "…", "track": "sfw", "kind": "shorts", "image": "k3", "hidden": {"label": "exposed", "score": 0.83}}
+{"seq": 2105, "type": "job.done",     "job": "j_4k2m9q", "set": "…", "track": "sfw", "kind": "shorts", "step": "keyframes", "progress": {"done": 6, "total": 6}}
+{"seq": 2106, "type": "set.changed",  "set": "…", "track": "sfw", "kind": "shorts"}
+{"seq": 2201, "type": "job.progress", "job": "j_7t3r1x", "set": "char.mina", "track": "nsfw", "kind": "character", "step": "train", "progress": {"done": 0, "total": 1, "percent": 40}}
+{"seq": 2202, "type": "set.created",  "set": "char.mina", "track": "nsfw", "kind": "character", "requested_by": "moonlet:1"}
+```
+
+- 새 사건 type은 없다.
+- `shorts-update`로 고치면 `set.changed`를 낸다.
+- `clips`·`train`은 2단계처럼 `percent`(10% 단위)를 싣는다.
+- 프롬프트·대본·내레이션·캐릭터 묘사·경로는 사건에 넣지 않는다(1단계 규칙). 캐릭터 이름은 세트 이름(`char.mina`)이라 들어간다 — 사건은 맥 안과 Moonlet 서버 안에서만 돈다.
+
+### 5.5 CLI 쪽 준비물 요약
+
+1. `kinds`에 `shorts`·`character`, `capabilities.shorts`·`character_limits`, `characters[]`에 `title`·`lora_state`·`tracks`, `data_roots`에 트랙 폴더.
+2. `submit kind=shorts`(mode `new`·`plan`·`narration`·`keyframes`·`clips`·`edit`) — 지금 `plan`·`tts`·`keyframe`·`gen`·`edit` 함수를 worker 작업으로 감싼다. 단계 순서·`busy`·sfw `hidden_parts` 검사.
+3. 새 명령 `shorts-update --json -`(번역·guard·낡음 표시, 전부 아니면 전무).
+4. `sets`·`set`에 쇼츠 프로젝트(5.2.3 모양, `steps`·`count`·`cover`)와 캐릭터(5.3.2 모양, nsfw만).
+5. `submit kind=character`(mode `new` 바로 끝, `train` 대기열), `delete char.<name>`.
+6. 1단계 이미지 요청·쇼츠 `cast`의 캐릭터는 **nsfw 트랙에서만**(지금 `extend_plan` 고치기).
+7. sfw 프로젝트의 노출 판별(키프레임·클립·완성), 사건 `kind`·`step`.
+8. 가짜 백엔드(`--backend dummy`)로 쇼츠 6단계와 캐릭터 `new`·`train`이 GPU 없이 돈다(작은 png·mp4, 학습은 빈 파일).
+
+### 5.6 호환 점검
+
+| 짝 | 결과 |
+|---|---|
+| 2단계 Moonlet + 3단계 CLI | 앱 밖에서 만든 쇼츠·캐릭터 세트가 비공개 기록에 "이미지 N장"처럼 보이고, 열면 어색하게 그려진다(가족 메뉴로 새는 일은 없다 — 앱 밖 세트는 비공개로 들어간다) → **Moonlet 3단계 PR-A를 먼저 머지하면 생기지 않는다**(화면이 모르는 kind는 기록에서 빼고 열지 않는다) |
+| 3단계 Moonlet + 2단계 CLI | `kinds`에 `shorts`·`character`가 없으니 홈의 "쇼츠 제작"·"캐릭터"는 "준비 중" 그대로 |
+| 3단계 Moonlet + 3단계 CLI | 쇼츠 제작(두 메뉴)과 캐릭터(비공개 메뉴)가 열린다 |

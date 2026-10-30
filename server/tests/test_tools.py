@@ -13,7 +13,7 @@ from moonlet_server.config import Settings
 from moonlet_server.main import create_app
 from moonlet_server.models import RolePermission, StudioSet, User
 
-from studio_fixtures import VIDEO_CAPS, FakeTool, make_video_set
+from studio_fixtures import STAGE3_CAPS, VIDEO_CAPS, FakeTool, make_character_set, make_shorts_set, make_video_set
 from test_api import OWNER, FakeGoogle, login
 from test_ui import screen
 
@@ -538,6 +538,193 @@ def test_reconcile_adopts_outside_video_as_owner_private(video_studio):
     row = rows["20261030-claude-video"]
     assert (row.owner_id, row.track, row.source, row.kind, row.count) == (owner.id, "nsfw", "outside", "video", 3)
     assert (rows["20261030-event-video"].kind, rows["20261030-event-video"].track) == ("video", "nsfw")
+
+
+# ---- 3단계 쇼츠·캐릭터(설계 AR-23 PR-A): 세트로 들이고, 장 수·표지는 도구 값, 알림은 단계별 ----
+
+
+@pytest.fixture
+def stage3(tmp_path):
+    """3단계 shorts-factory(kinds에 shorts·character) 하나."""
+    shorts = Tool(tmp_path, "shorts-factory", STAGE3_CAPS)
+    settings = Settings(
+        _env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}", tf_nodes_file=str(tmp_path / "no-nodes.toml"), tf_watch=False,
+        studio_tools=str(shorts.cli), studio_watch=False,
+    )
+    with TestClient(create_app(settings, FakeGoogle())) as c:
+        owner_h = login(c, OWNER)
+        c.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "crew"}, headers=owner_h)
+        c.post("/api/admin/members", json={"email": "mom@example.com", "role_key": "crew"}, headers=owner_h)
+        login(c, "kid@example.com")
+        login(c, "mom@example.com")
+        with db(c) as session:
+            users = {"owner" if u.is_owner else u.email.split("@")[0]: u for u in session.scalars(select(User))}
+        yield c, shorts, users
+
+
+def test_character_set_always_adopted_private(stage3):
+    client, shorts, users = stage3
+    kid, owner = users["kid"], users["owner"]
+    # 가족 이름·sfw로 와도(잘못된 CLI·앱 밖 세션) 캐릭터는 집주인·nsfw로 들인다
+    wrong = make_character_set("mina", track="sfw", requested_by=f"moonlet:{kid.id}")
+    outside = make_character_set("bella")
+    shorts.state["sets"] = [wrong, outside]
+    shorts.save()
+    asyncio.run(watcher(client).reconcile(client.app.state.studio.tool("shorts-factory")))
+    with db(client) as session:
+        rows = {r.set_key: r for r in session.scalars(select(StudioSet))}
+    for key in ("char.mina", "char.bella"):
+        assert (rows[key].kind, rows[key].track, rows[key].owner_id, rows[key].shared) == ("character", "nsfw", owner.id, False)
+    # 사건으로 먼저 들어와도(kind 없이 image로 들였다가 `set`으로 character가 됨) 결국 집주인·nsfw
+    with db(client) as session:
+        session.add(StudioSet(tool="shorts-factory", set_key="char.cara", track="sfw", owner_id=kid.id, kind="image",
+                              shared=True))
+        session.commit()
+        tools.adopt(session, "shorts-factory", make_character_set("cara", track="sfw", requested_by=f"moonlet:{kid.id}"))
+        session.commit()
+        row = session.scalars(select(StudioSet).where(StudioSet.set_key == "char.cara")).one()
+        assert (row.kind, row.track, row.owner_id, row.shared) == ("character", "nsfw", owner.id, False)
+
+
+def test_shorts_count_cover_from_tool(stage3):
+    client, shorts, users = stage3
+    kid = users["kid"]
+    done = make_shorts_set("20261031-101500-done", scenes=4, final=True, track="sfw", requested_by=f"moonlet:{kid.id}")
+    early = make_shorts_set("20261031-111500-early", scenes=3, track="sfw", requested_by=f"moonlet:{kid.id}")
+    char = make_character_set("mina", refs=12)
+    shorts.state["sets"] = [done, early, char]
+    shorts.save()
+    with db(client) as session:
+        # `sets` 요약과 `set` 전체 모양 둘 다: images[]로 세지 않고(키프레임+클립+초안+완성 = 10칸) 도구 값을 쓴다
+        for summary in (client.app.state.studio.sets(client.app.state.studio.tool("shorts-factory")), [done, early, char]):
+            tools.reconcile(session, "shorts-factory", summary)
+            rows = {r.set_key: r for r in session.scalars(select(StudioSet))}
+            assert (rows[done["set"]].count, rows[done["set"]].cover) == (4, "final")
+            assert (rows[early["set"]].count, rows[early["set"]].cover) == (3, None)  # 키프레임 전: 표지 없음
+            assert (rows["char.mina"].count, rows["char.mina"].cover) == (12, "r1")
+    assert (rows[done["set"]].kind, rows[done["set"]].track, rows[done["set"]].owner_id) == ("shorts", "sfw", kid.id)
+    # 1·2단계 세트는 지금처럼 images[]로 센다
+    with db(client) as session:
+        row = tools.adopt(session, "shorts-factory", make_video_set("20261030-v", clips=3) | {"count": 99})
+        assert row.count == 3
+
+
+def test_shorts_push_wording_by_step(stage3):
+    client, shorts, users = stage3
+    kid, owner = users["kid"], users["owner"]
+    sfw = make_shorts_set("20261031-101500-kid", track="sfw", requested_by=f"moonlet:{kid.id}")
+    private = make_shorts_set("20261031-120000-own", track="nsfw", requested_by=f"moonlet:{owner.id}")
+    char = make_character_set("mina", requested_by=f"moonlet:{owner.id}")
+    shorts.state["sets"] = [sfw, private, char]
+    shorts.save()
+    with db(client) as session:
+        tools.reconcile(session, "shorts-factory", shorts.state["sets"])
+        rows = {r.set_key: r.id for r in session.scalars(select(StudioSet))}
+    kid_h, owner_h = login(client, "kid@example.com"), login(client, OWNER)
+    client.put("/api/devices", json={"device_id": "android-0001", "platform": "android", "push_token": "kid"}, headers=kid_h)
+    client.put("/api/devices", json={"device_id": "android-0002", "platform": "android", "push_token": "own"}, headers=owner_h)
+    push = FakePush()
+    n = iter(range(1, 100))
+
+    def finish(set_key, step, who, failed=False, done=3, kind="shorts"):
+        job = f"j_step{next(n):03d}"
+        with db(client) as session:
+            start = tools.saved_seq(session, "shorts-factory") or 0
+            tools.save_seq(session, "shorts-factory", start)
+        event = {"seq": start + 1, "type": "job.failed" if failed else "job.done", "job": job, "set": set_key,
+                 "track": "nsfw" if who == owner else "sfw", "kind": kind, "step": step,
+                 "progress": {"done": done, "total": done}}
+        if failed:
+            event["error"] = {"error": "Pod 연결이 끊겼어요", "code": "pod_lost"}
+        shorts.state["events"] = [event]
+        shorts.state["show"] = {"job": job, "requested_by": f"moonlet:{who.id}", "status": "done", "step": step}
+        shorts.save()
+        w = tools.StudioWatcher(client.app.state.settings, client.app.state.db, client.app.state.hub, push)
+        w.reconciled.add("shorts-factory")
+        run_watch(client, w, shorts)
+        asyncio.run(w.flush())
+        return push.sent[-1] if push.sent else None
+
+    # 1분 안 단계(씬 나누기·내레이션)는 푸시 없음
+    for step in ("new", "plan", "narration"):
+        finish(sfw["set"], step, kid)
+    assert push.sent == []
+    # 오래 걸리는 단계: 문구와 여는 화면(쇼츠 프로젝트)
+    token, payload = finish(sfw["set"], "keyframes", kid, done=6)
+    assert (token, payload["title"], payload["body"]) == ("kid", "키프레임 6장이 준비됐어요", "")
+    assert (payload["route"], json.loads(payload["params"])) == ("studio/shorts/project", {"s": rows[sfw["set"]]})
+    assert finish(sfw["set"], "clips", kid, done=6)[1]["title"] == "클립 6개가 준비됐어요"
+    assert finish(sfw["set"], "edit", kid, done=1)[1]["title"] == "쇼츠가 완성됐어요"
+    payload = finish(sfw["set"], "clips", kid, failed=True)[1]
+    assert (payload["title"], payload["body"]) == ("쇼츠 작업이 멈췄어요", "Pod 연결이 끊겼어요")
+    assert len(push.sent) == 4
+    # 비공개 쇼츠: 키프레임이 끝나도 "비공개 작업 완료"만, 짧은 단계는 없음
+    finish(private["set"], "narration", owner)
+    assert len(push.sent) == 4
+    token, payload = finish(private["set"], "keyframes", owner, done=6)
+    assert (token, payload["title"], payload["body"], payload["route"]) == ("own", "비공개 작업 완료", "", "studio.private/shorts/project")
+    assert "키프레임" not in json.dumps(payload, ensure_ascii=False) and "20261031" not in json.dumps(payload)
+    # 캐릭터 LoRA 학습 완료도 "비공개 작업 완료", 누르면 캐릭터 화면
+    token, payload = finish("char.mina", "train", owner, done=1, kind="character")
+    assert (payload["title"], payload["body"], payload["route"]) == ("비공개 작업 완료", "", "studio.private/character")
+    assert "mina" not in json.dumps(payload) and json.loads(payload["params"]) == {"s": rows["char.mina"]}
+
+
+def test_shorts_files_are_signed_like_images(stage3):
+    client, shorts, users = stage3
+    kid, mom, owner = users["kid"], users["mom"], users["owner"]
+    project = make_shorts_set("20261031-101500-kid", final=True, track="sfw", requested_by=f"moonlet:{kid.id}")
+    hidden = next(i for i in project["images"] if i["image"] == "c2")
+    hidden["hidden"] = {"label": "exposed", "score": 0.83}
+    shorts.state["sets"] = [project]
+    shorts.save()
+    with db(client) as session:
+        tools.reconcile(session, "shorts-factory", [project])
+        row = session.scalars(select(StudioSet)).one()
+        row.shared = True
+        session.commit()
+    # 완성 영상: mp4, Range 206, 그 사람 앞으로 서명(경로·폴더 이름 없음)
+    url = link(client, kid, row, "final", "original")
+    assert "20261031" not in url
+    r = client.get(url, headers={"Range": "bytes=0-9"})
+    assert r.status_code == 206 and r.headers["content-type"] == "video/mp4" and r.headers["cache-control"] == "private, max-age=3600"
+    # 키프레임은 이미지(원본 png, 썸네일 jpeg)
+    assert client.get(link(client, mom, row, "k1", "original")).headers["content-type"] == "image/png"
+    assert client.get(link(client, mom, row, "k1", "thumb")).headers["content-type"] == "image/jpeg"
+    # 숨긴 클립은 공유돼도 가족에게 404, 집주인만
+    assert client.get(link(client, mom, row, "c2", "original")).status_code == 404
+    assert client.get(link(client, kid, row, "c2", "original")).status_code == 404
+    assert client.get(link(client, owner, row, "c2", "original")).status_code == 200
+    # 비공개 쇼츠는 집주인만, no-store
+    private = make_shorts_set("20261031-120000-own", final=True)
+    shorts.state["sets"].append(private)
+    shorts.save()
+    with db(client) as session:
+        tools.reconcile(session, "shorts-factory", [private])
+        prow = session.scalars(select(StudioSet).where(StudioSet.set_key == private["set"])).one()
+    assert client.get(link(client, kid, prow, "final", "original")).status_code == 404
+    assert client.get(link(client, owner, prow, "final", "original")).headers["cache-control"] == "private, no-store"
+
+
+def test_shorts_update_goes_by_stdin_with_long_timeout(stage3, monkeypatch):
+    client, shorts, users = stage3
+    project = make_shorts_set("20261031-101500-kid", track="sfw")
+    shorts.state["sets"] = [project]
+    shorts.save()
+    cli = client.app.state.studio
+    seen = {}
+    real_run = cli.run
+
+    def spy(*args, **kw):
+        seen.update(kw)
+        return real_run(*args, **kw)
+
+    monkeypatch.setattr(cli, "run", spy)
+    out = cli.shorts_update(cli.tool("shorts-factory"), {"track": "sfw", "set": project["set"], "scenes": [{"id": 2, "caption": "창가"}]})
+    assert out["set"] == project["set"] and seen["timeout"] == 60
+    [call] = shorts.calls("shorts-update")
+    assert call == ["shorts-update", "--json", "-"]  # 고칠 글은 명령줄이 아니라 stdin으로
 
 
 def test_track_comes_from_menu_key():
