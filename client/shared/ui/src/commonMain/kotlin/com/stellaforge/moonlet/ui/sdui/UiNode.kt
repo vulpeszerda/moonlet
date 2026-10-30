@@ -123,6 +123,7 @@ internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = M
         "switch", "checkbox" -> UiToggle(node, scope, modifier)
         "chips" -> UiChips(node, scope, modifier)
         "image_picker" -> UiImagePicker(node, scope, modifier)
+        "video" -> UiVideo(node, scope, modifier) // 렌더러 4
         "list_item" -> UiListItem(node, scope, modifier)
         "divider" -> HorizontalDivider(modifier.common(node, scope.onCommands), color = uiColor(node.str("color")) ?: MaterialTheme.colorScheme.outlineVariant)
         "spacer" -> Spacer(modifier.size((node.space("size") ?: 8f).dp))

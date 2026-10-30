@@ -16,8 +16,10 @@ import kotlinx.serialization.json.JsonObject
  * 3: 디자인 시스템(docs/design-system.md) — 새 색 이름(Theme.kt MoonletColors)·간격·모서리·아이콘 크기 이름,
  *    노드 status·count·avatar·section·empty_state, 화면 fab, toast action, checkbox shape circle,
  *    chips style segmented, list_item size large, card variant tinted, danger 버튼은 테두리.
+ * 4: video 노드(미디어 스튜디오 영상, 설계 AR-20). Android는 앱 안에서 재생, 다른 기기는 fallback(포스터 → 브라우저).
+ *    서버 compat.RENDERER는 3 그대로다 — video는 fallback을 실어 와 렌더러 3 앱도 그린다.
  */
-const val UI_RENDERER_VERSION = 3
+const val UI_RENDERER_VERSION = 4
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

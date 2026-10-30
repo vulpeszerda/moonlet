@@ -81,6 +81,20 @@ class UiEntryTest {
     }
 
     @Test
+    fun videoUrlsResolveAgainstServer() {
+        val node = buildJsonObject {
+            put("type", JsonPrimitive("video"))
+            put("url", JsonPrimitive("/api/studio/file?s=7&i=v1_s1&v=original"))
+            put("poster", JsonPrimitive("/api/studio/file?s=7&i=v1_s1&v=preview"))
+        }
+        assertEquals(
+            "https://m.example/api/studio/file?s=7&i=v1_s1&v=original" to "https://m.example/api/studio/file?s=7&i=v1_s1&v=preview",
+            videoUrls(node, "https://m.example/"),
+        )
+        assertEquals(null, videoUrls(buildJsonObject { put("type", JsonPrimitive("video")) }, "https://m.example"))
+    }
+
+    @Test
     fun navigateResetsEdits() {
         val entry = UiEntry("r", emptyMap())
         entry.show(screen("a" to "1"), keepEdits = false)

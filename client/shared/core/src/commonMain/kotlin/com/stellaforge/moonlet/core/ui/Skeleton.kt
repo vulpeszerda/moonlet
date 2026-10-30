@@ -33,7 +33,7 @@ private fun block(node: JsonObject): String? = when (node.kind) {
     "button", "icon_button" -> "b"
     "text_field", "image_picker" -> "f"
     "chips", "status", "badge" -> "h"
-    "image" -> "i"
+    "image", "video" -> "i"
     "empty_state" -> "e"
     else -> "t"
 }
