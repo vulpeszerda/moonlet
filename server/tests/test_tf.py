@@ -409,7 +409,7 @@ def test_mine_stalled_only_when_nobody_moves(env):
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
     rows = {tid: (pill, t) for tid, pill, t in _mine_rows(_mine_group(body)[1])}
-    assert rows["LEADER-1"][0] == "멈춤" and any("2시간 넘게 아무도 움직이지 않아요" in s for s in rows["LEADER-1"][1])
+    assert rows["LEADER-1"][0] == "멈춤" and any("2시간 넘게 그대로예요 · 마지막 움직임 3시간 전" in s for s in rows["LEADER-1"][1])
     assert rows["LEADER-2"][0] == "진행 중" and "화면 점검 처리 중 · 캡처하는 중 · 1분 전" in rows["LEADER-2"][1]
     assert rows["LEADER-3"][0] == "멈춤" and any(s.startswith("감사 모듈이 멈춤 — 점검 기간") for s in rows["LEADER-3"][1])
     assert rows["LEADER-4"][0] == "내 답 기다림" and "내 답을 기다려요 · 알림을 켤까요?" in rows["LEADER-4"][1]

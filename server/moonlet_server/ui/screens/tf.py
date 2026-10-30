@@ -342,7 +342,7 @@ def _step(board: dict, t: dict) -> dict:
     if paused:
         stalled = f"{_who(names, paused[1]['address'])} 모듈이 멈춤 — {paused[1]['paused'].get('reason') or '이유 없음'}"
     elif time.time() - last > STALL_SECONDS:
-        stalled = f"2시간 넘게 아무도 움직이지 않아요 · 마지막 움직임 {_ago(last)}"
+        stalled = f"2시간 넘게 그대로예요 · 마지막 움직임 {_ago(last)}"
     else:
         stalled = None
     return {"text": line, "stalled": stalled, "human": False}
@@ -549,7 +549,7 @@ def _mine_row(node: tf.Node, t: dict, board: dict):
                 spacing="sm", align="center"),
             text(_title_of(t), style="body_medium", max_lines=2, color=None if step else "on_surface_variant"),
             step and text(step["text"], style="body_small", color="on_surface_variant", max_lines=2),
-            step and step["stalled"] and text(step["stalled"], style="body_small", color="status_blocked_text", max_lines=1),
+            step and step["stalled"] and text(step["stalled"], style="body_small", color="status_blocked_text", max_lines=2),
             spacing="xs", weight=1,
         ),
         _chevron(),
