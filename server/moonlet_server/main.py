@@ -64,7 +64,7 @@ def create_app(
         if tf_watcher:
             tf_watcher.start()
         app.state.studio = ToolCli(settings)
-        studio_watcher = StudioWatcher(settings, db, app.state.hub) if settings.studio_watch else None
+        studio_watcher = StudioWatcher(settings, db, app.state.hub, push) if settings.studio_watch else None
         if studio_watcher:
             studio_watcher.start()
         app.state.rc = RemoteControl(settings, db, app.state.hub)
