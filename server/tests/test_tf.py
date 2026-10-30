@@ -273,6 +273,44 @@ def test_send_button_is_at_top_of_node_screen(env):
     assert not any(n.get("label") == "새 지시 보내기" for n in walk(sub))
 
 
+def _section_titles(body):
+    return [line["children"][0]["text"] for line in body
+            if line.get("type") == "row" and line.get("children") and line["children"][0].get("style") == "title_medium"]
+
+
+def test_blocked_group_sits_under_decisions(env):
+    # issue #128: 막힌 일을 모듈 화면에 들어가지 않고 첫 화면에서 찾아 연다
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
+    assert "막혔어요" not in _section_titles(body)  # 막힌 게 없으면 묶음도 없다
+
+    data = json.loads((bin_dir / "data.json").read_text())
+    dv, au = data["board"]["modules"]
+    base = dv["doing"][0]
+    dv["blocked"] = [dict(base, id="DV-50", status="todo", progress="UP-12 답을 기다림", blocked_by=["UP-12"])]
+    au["blocked"] = [dict(base, id="AU-3", to="/AU", status="todo", title="감사 보고 정리", progress=None, blocked_by=["DV-50"])]
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
+    titles = _section_titles(body)
+    assert titles.index("의견이 필요해요") + 1 == titles.index("막혔어요") < titles.index("보고") < titles.index("모듈")
+    head = next(i for i, line in enumerate(body) if line.get("type") == "row" and line.get("children")
+                and line["children"][0].get("text") == "막혔어요")
+    pill = body[head]["children"][1]  # 시험 클라이언트는 옛 렌더러라 status 알약이 badge로 내려온다(ui/compat.py)
+    assert pill["text"] == "2" and pill["color"] in ("status_blocked_bg", "error_container")  # 개수 알약은 빨강
+    group = body[head + 1]
+    rows = [n for n in walk(group) if n.get("type") == "row" and n.get("click")]
+    assert [r["click"]["params"]["t"] for r in rows] == ["DV-50", "AU-3"]
+    assert all(r["click"]["route"] == "tf/ticket" for r in rows)
+    t = texts({"body": [group]})
+    assert "UP-12 답을 기다림" in t  # 진행 한 줄이 있으면 그것
+    assert "감사 보고 정리" in t  # 없으면 제목
+    assert any(s.startswith("AU-3 · ") for s in t)
+    # 보기 전용 하위 tf에서도 보인다(읽기만 하는 정보)
+    sub = screen(client, owner, "tf/node", node="tftf:/DV").json()["body"]
+    assert "막혔어요" in _section_titles(sub)
+
+
 def test_module_order_is_fixed_regardless_of_state(env):
     client, bin_dir = env
     owner = login(client, OWNER)
