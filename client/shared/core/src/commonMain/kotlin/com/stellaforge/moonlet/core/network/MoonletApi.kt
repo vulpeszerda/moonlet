@@ -17,6 +17,7 @@ import com.stellaforge.moonlet.core.model.LoginResponse
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Member
 import com.stellaforge.moonlet.core.model.MemberUpdateRequest
+import com.stellaforge.moonlet.core.model.MenuBadges
 import com.stellaforge.moonlet.core.model.Permission
 import com.stellaforge.moonlet.core.model.Role
 import com.stellaforge.moonlet.core.model.RoleCreateRequest
@@ -109,6 +110,8 @@ class MoonletApi(
             header(UI_VERSION_HEADER, UI_RENDERER_VERSION)
             setBody(request)
         }
+
+    suspend fun menuBadges(): MenuBadges = call(HttpMethod.Get, "api/ui/badges")
 
     // ---- 관리자: 구성원 ----
     suspend fun members(): List<Member> = call(HttpMethod.Get, "api/admin/members")

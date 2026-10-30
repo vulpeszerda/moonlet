@@ -4,6 +4,7 @@ import json
 import os
 import time
 
+from moonlet_server import tf
 from moonlet_server.tf import TfWatcher, load_nodes
 from moonlet_server.ui.nodes import COMMAND_TYPES, NODE_TYPES
 
@@ -567,3 +568,12 @@ def test_new_ask_is_pushed_once_to_android_and_reports_are_not(env):
     run(watcher)
     run(TfWatcher(app.state.settings, app.state.db, app.state.hub, push))
     assert len(push.sent) == 1
+
+
+def test_badges_count_human_turns(env):
+    client, _ = env
+    owner = login(client, OWNER)
+    # 막대 뱃지 = '전체' 화면 TF 줄 알약(볼 수 있는 루트 tf마다 보고가 아닌 inbox를 더한 수)
+    roots = len([n for n in load_nodes(client.app.state.settings) if n.is_root and n.alive])
+    asks = roots * sum(1 for t in BOARD["inbox"] if not tf.is_report(t))
+    assert asks and client.get("/api/ui/badges", headers=owner).json()["badges"]["tf"] == asks

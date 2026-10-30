@@ -56,6 +56,13 @@ class PhoneTabsTest {
     }
 
     @Test
+    fun badgesFollowServerKeysAndAllSumsMenusOffTheBar() {
+        val tabs = phoneTabs(me(home, chat, todo, vpn, tf), mapOf(Menu.CHECKLIST to 3, "tf" to 120, Menu.VPN to 2))
+        assertEquals(listOf(0, 3, 120, 2), tabs.map { it.badge })  // 대화 · 할 일 · TF · 전체(=VPN)
+        assertEquals(listOf(0, 0, 0, 0), phoneTabs(me(home, chat, todo, vpn, tf)).map { it.badge })
+    }
+
+    @Test
     fun oldServerWithoutPinsKeepsJustAll() {
         val old = me(Menu(Menu.HOME, "홈", "main", 0), Menu(Menu.MESSAGES, "메시지", "main", 5))
         assertEquals(listOf("전체"), phoneTabs(old).map { it.label })
