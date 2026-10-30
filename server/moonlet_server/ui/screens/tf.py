@@ -270,15 +270,82 @@ def _stat(value: int, label: str, tone: str):
     )
 
 
-def _stats(inbox: list[dict] | None, doing: int, blocked: int):
-    reports = None if inbox is None else sum(map(_is_report, inbox))
+def _stats(node: tf.Node, board: dict):
+    """숫자 타일. 루트 tf는 사람 기준(의견 필요·보고·진행 중인 내 지시·멈춘 내 지시, issue #139),
+    보기 전용 하위 tf는 사람 지시가 없어 모듈 기준(처리 중·막힘)."""
+    modules = board["modules"]
+    if not node.is_root:
+        return row(
+            _stat(sum(len(m["doing"]) for m in modules), "처리 중", "live"),
+            _stat(sum(len(m["blocked"]) for m in modules), "막힘", "blocked"),
+            spacing="sm", width="fill",
+        )
+    inbox = board["inbox"]
+    reports = sum(map(_is_report, inbox))
+    steps = [_step(board, t) for t in board.get("mine", []) if t["status"] in OPEN]
     return row(
-        inbox is not None and _stat(len(inbox) - reports, "의견 필요", "human"),
-        inbox is not None and _stat(reports, "보고", "done"),
-        _stat(doing, "처리 중", "live"),
-        _stat(blocked, "막힘", "blocked"),
+        _stat(len(inbox) - reports, "의견 필요", "human"),
+        _stat(reports, "보고", "done"),
+        _stat(len(steps), "진행 중", "live"),
+        _stat(sum(1 for s in steps if s["stalled"]), "멈춤", "blocked"),
         spacing="sm", width="fill",
     )
+
+
+# ---- 내 지시 진행(issue #139) ----
+# 사람이 알고 싶은 것은 "내가 시킨 일이 지금 어디까지 왔나, 정말 멈춘 게 있나"다. 블로커가 걸린 것 자체는 정상 기다림이라
+# 지시마다 블로커 사슬(blocked_by)을 따라가 지금 일하는 티켓을 한 줄로 보이고, 아무도 안 움직일 때만 '멈춤'으로 친다.
+STALL_SECONDS = 2 * 3600  # 지시와 그 블로커 사슬의 어느 티켓도 이만큼 상태·progress가 안 바뀌면 멈춤
+MINE_CLOSED = 5  # 끝난 내 지시는 최근 이만큼만 회색으로
+
+
+def _chain(board: dict, t: dict) -> list[tuple[dict, dict | None]]:
+    """지시와, blocked_by를 따라가 닿는 열린 티켓들 — (티켓, 맡은 모듈). 사람(@up) 티켓은 모듈 None.
+    tf board는 열린 티켓을 모두 모듈 열이나 inbox에 주므로 board만으로 따라간다(tf show를 더 부르지 않는다)."""
+    index = {x["id"]: (x, m) for m in board["modules"] for k in OPEN + ("blocked",) for x in m[k]}
+    index.update({x["id"]: (x, None) for x in board["inbox"]})
+    out, seen, todo = [], set(), [t["id"]]
+    while todo:
+        tid = todo.pop(0)
+        if tid in seen:
+            continue
+        seen.add(tid)
+        x, m = index.get(tid, (t, None) if tid == t["id"] else (None, None))
+        if x is None:
+            continue  # 끝난 블로커 — tf가 곧 풀어 준다
+        out.append((x, m))
+        todo += x.get("blocked_by") or []
+    return out
+
+
+def _step(board: dict, t: dict) -> dict:
+    """열린 내 지시의 지금 단계: {"text": 한 줄, "stalled": 멈춤 이유 또는 None, "human": 내 답을 기다리는지}."""
+    names = {m["address"]: _module_name(m, board.get("leader", "")) for m in board["modules"]}
+    chain = _chain(board, t)
+    ids = {x["id"] for x, _ in chain}
+    # 잎 = 아직 열린 블로커가 없는 티켓(지금 누군가의 차례)
+    leaves = [(x, m) for x, m in chain if not set(x.get("blocked_by") or []) & ids] or chain[-1:]
+    mine_turn = next((x for x, _ in leaves if x["to"] in HUMAN_ADDRS), None)
+    if mine_turn:
+        return {"text": f"내 답을 기다려요 · {_title_of(mine_turn)}", "stalled": None, "human": True}
+    doing = sorted((p for p in leaves if p[0]["status"] == "doing"),
+                   key=lambda p: p[0].get("progress_at") or p[0].get("updated_at") or 0, reverse=True)
+    x, m = (doing or leaves)[0]
+    who = _who(names, x["to"])
+    if x["status"] == "doing":
+        when = _ago(x.get("progress_at") or x.get("updated_at"))
+        line = f"{who} 처리 중 · {md.plain(x['progress']) if x.get('progress') else _title_of(x)}" + (f" · {when}" if when else "")
+    else:
+        line = f"{who} 차례를 기다려요 · {_title_of(x)}"
+    paused = next(((p, mm) for p, mm in chain if mm and mm.get("paused")), None)
+    last = max((v for p, _ in chain for v in (p.get("updated_at"), p.get("progress_at"), p.get("created_at")) if v), default=0)
+    if paused:
+        stalled = f"{_who(names, paused[1]['address'])} 모듈이 멈춤 — {paused[1]['paused'].get('reason') or '이유 없음'}"
+    elif time.time() - last > STALL_SECONDS:
+        stalled = f"2시간 넘게 그대로예요 · 마지막 움직임 {_ago(last)}"
+    else:
+        stalled = None
+    return {"text": line, "stalled": stalled, "human": False}
 
 
 def _group(*rows):
@@ -397,8 +464,7 @@ def tf_home(ctx: UiContext) -> dict:
                 boards.append(board)
                 names = _remember(node, board)
                 doing = [t for m in board["modules"] for t in m["doing"]]
-                blocked = sum(len(m["blocked"]) for m in board["modules"])
-                body.append(_stats(board["inbox"], len(doing), blocked))
+                body.append(_stats(node, board))
                 # 결정 답하기·새 지시는 카드에서 바로 시작한다(issue #127). 줄은 2개까지, 전체 수는 위 숫자가 알려 준다
                 asks = [t for t in board["inbox"] if not _is_report(t)]
                 body.append(_group(*[_inbox_row(node, t, False, names) for t in asks[:2]]))
@@ -469,16 +535,21 @@ def _inbox_row(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
     )
 
 
-def _blocked_row(node: tf.Node, t: dict, names: dict[str, str]):
+def _mine_row(node: tf.Node, t: dict, board: dict):
+    """내 지시 한 줄 — 제목과 지금 단계(issue #139). 끝난 지시는 회색으로 상태만."""
+    if t["status"] in OPEN:
+        step = _step(board, t)
+        pill = (_pill("멈춤", "blocked") if step["stalled"] else _pill("내 답 기다림", "human") if step["human"]
+                else _pill("진행 중", "live"))
+    else:
+        step, pill = None, _status_pill(t["status"])
     return _row_item(
         column(
-            row(
-                _pill("막힘", "blocked"),
-                text(f"{t['id']} · {_who(names, t['to'])} · {_ago(t.get('updated_at') or t.get('created_at'))}",
-                     style="label_small", color="on_surface_variant", max_lines=1),
-                spacing="sm", align="center",
-            ),
-            text(md.plain(t["progress"]) if t.get("progress") else _title_of(t), style="body_medium", max_lines=2),
+            row(pill, text(f"{t['id']} · {_ago(t['created_at'])}", style="label_small", color="on_surface_variant", max_lines=1),
+                spacing="sm", align="center"),
+            text(_title_of(t), style="body_medium", max_lines=2, color=None if step else "on_surface_variant"),
+            step and text(step["text"], style="body_small", color="on_surface_variant", max_lines=2),
+            step and step["stalled"] and text(step["stalled"], style="body_small", color="status_blocked_text", max_lines=2),
             spacing="xs", weight=1,
         ),
         _chevron(),
@@ -524,10 +595,6 @@ def node_screen(ctx: UiContext) -> dict:
     board = _tf(_cli(ctx).board, node)
     names = _remember(node, board)
     modules = board["modules"]
-    doing = sum(len(m["doing"]) for m in modules)
-    # 막힌 일은 모듈 화면에 들어가야 보여서, 결정 바로 아래로 꺼낸다(issue #128). 읽기만 하는 정보라 보기 전용 tf에서도 보인다.
-    blocked_tickets = [t for m in modules for t in m["blocked"]]
-    blocked = len(blocked_tickets)
     inbox = board["inbox"]
     # 답을 골라야 하는 것과 확인만 하면 되는 보고를 나눠 보인다(#54)
     asks = [t for t in inbox if not _is_report(t)]
@@ -536,7 +603,10 @@ def node_screen(ctx: UiContext) -> dict:
     ordered = sorted(modules, key=lambda m: m["address"] != board.get("leader"))
 
     children = [n for n in tf.load_nodes(ctx.app.state.settings) if n.parent == node.id]
-    mine = [] if readonly else board.get("mine", [])[:5]
+    # 내 지시: 열린 것은 모두, 끝난 것은 최근 몇 개만(issue #139)
+    mine = [] if readonly else board.get("mine", [])
+    mine_open = [t for t in mine if t["status"] in OPEN]
+    mine = mine_open + [t for t in mine if t["status"] not in OPEN][:MINE_CLOSED]
 
     return screen(
         node.instance if node.is_root else f"{node.instance} {node.layer}",
@@ -546,15 +616,14 @@ def node_screen(ctx: UiContext) -> dict:
                  style="body_medium", color="on_surface_variant"),
             spacing="sm", align="center", padding=["none", "xs"],
         ),
-        # 막힘이 한도 때문인지 여기서도 보이게 TF 목록과 같은 줄을 둔다(issue #129). 같은 계정이라 루트 tf에만
+        # 멈춤이 한도 때문인지 여기서도 보이게 TF 목록과 같은 줄을 둔다(issue #129). 같은 계정이라 루트 tf에만
         not readonly and ctx.user.is_owner and _claude_line([board]),
         # 가장 자주 하는 일이라 스크롤 없이 보이게 상태 줄 바로 아래에 둔다(issue #43)
         not readonly and button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send", width="fill"),
-        _stats(None if readonly else inbox, doing, blocked),
+        _stats(node, board),
+        # 순서는 사람 기준(issue #139): 내가 답할 것 → 내가 읽을 것 → 내가 시킨 일 → 모듈 안
         not readonly and asks and _section("의견이 필요해요", len(asks), alert=True),
         not readonly and asks and _group(*[_inbox_row(node, t, readonly, names) for t in asks]),
-        blocked_tickets and _section("막혔어요", blocked, tone="blocked"),
-        blocked_tickets and _group(*[_blocked_row(node, t, names) for t in blocked_tickets]),
         not readonly and reports and _section(
             "보고", len(reports),
             trailing=button("모두 확인", call("ack_all", confirm=f"보고 {len(reports)}건을 모두 '확인'으로 닫을까요?"),
@@ -564,6 +633,8 @@ def node_screen(ctx: UiContext) -> dict:
         not readonly and not inbox and _section("내 처리 필요"),
         not readonly and not inbox and _group(_row_item(icon("check_circle", size="m", color="primary"),
                                                         text("처리할 일이 없어요", style="body_medium", color="on_surface_variant"))),
+        mine and _section("내 지시 진행", len(mine_open)),
+        mine and _group(*[_mine_row(node, t, board) for t in mine]),
         _section("모듈", len(modules)),
         _group(*[_module_row(node, m, names) for m in ordered]),
         children and _section("하위 tf"),
@@ -572,13 +643,6 @@ def node_screen(ctx: UiContext) -> dict:
                       column(text(c.layer, style="title_small"), text(f"{'실행 중' if c.alive else '꺼짐'} · 보기 전용", style="body_small", color="on_surface_variant"), spacing="none", weight=1),
                       _chevron(), click=navigate("tf/node", node=c.id))
             for c in children
-        ]),
-        mine and _section("내가 보낸 지시"),
-        mine and _group(*[
-            _row_item(column(row(_status_pill(t["status"]), text(f"{t['id']} · {_ago(t['created_at'])}", style="label_small", color="on_surface_variant"), spacing="sm", align="center"),
-                             text(_title_of(t), style="body_medium", max_lines=2), spacing="xs", weight=1),
-                      _chevron(), click=navigate("tf/ticket", node=node.id, t=t["id"]))
-            for t in mine
         ]),
         topics=[f"tf:{node.id}"],
     )

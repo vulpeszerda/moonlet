@@ -6,6 +6,7 @@ MOONLET_UI_SNAPSHOT_DIR이 있으면 <dir>/json/<이름>.json에 응답을 그�
 
 import json
 import os
+import time
 from pathlib import Path
 
 from moonlet_server.ui.nodes import (
@@ -121,6 +122,17 @@ BOARD_FULL = {
         _inbox("UP-11", "report", "Android 0.1.7 배포를 마쳤어요", ["확인"]),
         _inbox("UP-12", "decision", "알림 권한을 처음 켤 때 안내를 띄울까요?", ["채택", "기각", "보류"]),
         _inbox("UP-13", "report", "서버 반영을 마쳤어요(체크리스트 정렬)", ["확인"]),
+    ],
+    # 내 지시 진행(issue #139): 블로커가 일하는 중 · 내 답 기다림 · 3시간째 그대로 · 끝남
+    "mine": [
+        {**_ticket("LEADER-131", "/Leader", "체크리스트 정렬을 고쳐 줘", status="todo", blocked_by=["DV-78"]),
+         "from": "@outer", "created_at": time.time() - 900, "updated_at": time.time() - 300},
+        {**_ticket("LEADER-130", "/Leader", "알림 권한 안내를 넣어 줘", status="todo", blocked_by=["DV-70"]),
+         "from": "@outer", "created_at": time.time() - 3600, "updated_at": time.time() - 1800},
+        {**_ticket("LEADER-128", "/Leader", "사진 올리기가 느려", status="todo"),
+         "from": "@outer", "created_at": time.time() - 4 * 3600, "updated_at": time.time() - 3 * 3600},
+        {**_ticket("LEADER-125", "/Leader", "Android 앱 배포해 줘", status="done"),
+         "from": "@outer", "created_at": time.time() - 86400, "updated_at": time.time() - 80000},
     ],
 }
 SHOW_FULL = {
