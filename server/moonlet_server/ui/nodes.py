@@ -13,6 +13,7 @@
 
 렌더러 3: 노드 status·count·avatar·section·empty_state, 화면 fab, toast action, checkbox shape="circle",
 chips style="segmented", list_item size="large", card variant="tinted", 토큰 이름(색·간격·모서리·아이콘 크기).
+렌더러 4: 노드 video(fallback이 있어 compat.py로 낮추지 않는다 — 서버 compat.RENDERER는 3 그대로).
 """
 
 from typing import Any
@@ -29,6 +30,7 @@ NODE_TYPES = frozenset(
         "text_field", "switch", "checkbox", "chips", "list_item", "divider", "spacer", "progress", "badge",
         "image_picker",  # 렌더러 2
         "status", "count", "avatar", "section", "empty_state",  # 렌더러 3
+        "video",  # 렌더러 4 — 모르는 앱·재생기 없는 기기는 fallback(포스터 + 브라우저 재생)
     }
 )
 COMMAND_TYPES = frozenset({"call", "navigate", "back", "reload", "toast", "open_url", "open_menu", "render"})
@@ -134,6 +136,19 @@ def icon_path(name: str) -> str:
 def image(url: str, shape: str | None = None, scale: str | None = None, aspect: float | None = None, description: str | None = None, **mod: Any) -> Node:
     """네트워크 이미지. shape: circle|rounded, scale: crop|fit, aspect: 가로/세로 비율."""
     return _node("image", url=url, shape=shape, scale=scale, aspect=aspect, description=description, **mod)
+
+
+def video(url: str, poster: str, aspect: float | None = None, description: str | None = None, **mod: Any) -> Node:
+    """짧은 영상(렌더러 4). 포스터를 눌러야 재생하고(자동 재생 없음), 반복·소리 없음이 기본이다.
+    "/"로 시작하는 주소는 서버 주소 기준. 재생기가 없는 기기(데스크톱·iOS·웹)와 렌더러 3 이하 앱은
+    fallback — 포스터 + 재생 표시, 누르면 브라우저로 원본을 연다(집주인 답 UP-111 A)."""
+    fallback = box(
+        image(poster, scale="fit", aspect=aspect, description=description, width="fill", radius=mod.get("radius")),
+        icon("play_arrow", size="xl", color="on_accent"),
+        align="center", width="fill", click=open_url(url),
+    )
+    return _node("video", url=url, poster=poster, aspect=aspect, loop=True, muted=True, description=description,
+                 fallback=fallback, **mod)
 
 
 def badge(value: str, color: str | None = None, **mod: Any) -> Node:

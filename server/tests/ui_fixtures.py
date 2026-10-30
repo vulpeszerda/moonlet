@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from moonlet_server.config import Settings
 from moonlet_server.main import create_app
 
-from studio_fixtures import FakeTool
+from studio_fixtures import VIDEO_CAPS, FakeTool
 from test_api import OWNER, FakeGoogle
 
 # 실제 taskforce처럼 동작하는 가짜 cli: 받은 인자·stdin을 calls.jsonl에 남기고, 명령마다 정해 둔 JSON을 낸다.
@@ -116,11 +116,13 @@ def env(tmp_path):
         )
     )
     studio_tool = FakeTool(tmp_path)  # 미디어 스튜디오 화면용 가짜 image-gen(studio_fixtures.py)
+    video_tool = FakeTool(tmp_path, "shorts-factory", VIDEO_CAPS)  # 2단계 영상 도구(AR-20)
     settings = Settings(
         _env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
         database_url=f"sqlite:///{tmp_path / 'test.db'}", tf_nodes_file=str(nodes), tf_watch=False,
-        studio_tools=str(studio_tool.cli), studio_watch=False,
+        studio_tools=f"{studio_tool.cli},{video_tool.cli}", studio_watch=False,
     )
     with TestClient(create_app(settings, FakeGoogle())) as c:
         c.studio_tool = studio_tool
+        c.video_tool = video_tool
         yield c, bin_dir

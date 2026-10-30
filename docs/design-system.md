@@ -50,6 +50,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 배치 | 세로·가로(줄바꿈)·겹침·띄우기 | 모든 곳 | `column` · `row` · `box` · `spacer` | (Compose 그대로) |
 | 글·아이콘·이미지 | — | 모든 곳 | `text` · `icon` · `image` | (Compose 그대로) |
 | 글 배지·사진 고르기 | — | tf | `badge` · `image_picker` | `StatusIndicator`(pill) · `ImagePicker` |
+| 영상 | 누르면 재생(반복·소리 없음) · 대체 표시(포스터 + 브라우저 재생) | 미디어 스튜디오 | `video` | `VideoPlayer`(Android) · 다른 기기는 `fallback` |
 | 앱 바 | 기본·하위 | 모든 화면 | (화면 `title`) | `shell/` |
 | 채널 목록 | 폰 홈·데스크톱 사이드바 | 홈·Shell | `list_item` | `ListRow` |
 | 하단 탭 바 | — | Shell | — | `shell/` |
