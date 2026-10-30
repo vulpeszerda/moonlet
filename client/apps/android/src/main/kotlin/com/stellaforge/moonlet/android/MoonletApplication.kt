@@ -56,6 +56,12 @@ class MoonletApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 앱이 꺼지는 오류는 이용 기록에 남긴 뒤(다음 실행 때 보냄) 원래 처리기로 넘긴다.
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching { core.usage.recordCrash(error) }
+            previous?.uncaughtException(thread, error)
+        }
         notifier.ensureChannel()
         VpnForegroundService.ensureChannel(this)
         // 시스템 설정의 '항상 켜기 VPN'으로 서비스가 깨워지면 마지막 위치로 다시 붙는다.

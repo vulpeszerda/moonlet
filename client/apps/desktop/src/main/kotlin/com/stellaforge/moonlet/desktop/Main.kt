@@ -30,6 +30,12 @@ fun main() {
             remoteControl = if (isWindows()) runCatching { RobotRemoteHost() }.getOrNull() else null,
         ),
     )
+    // 처리 안 된 오류는 이용 기록에 남긴 뒤(다음 실행 때 보냄) 원래 처리기로 넘긴다.
+    val previous = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+        core.usage.recordCrash(error)
+        previous?.uncaughtException(thread, error) ?: error.printStackTrace()
+    }
     val remote = core.remote
     application {
         val remoteStatus = remote?.status?.collectAsState()

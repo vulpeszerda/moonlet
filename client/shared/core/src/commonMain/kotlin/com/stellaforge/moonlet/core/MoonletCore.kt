@@ -25,6 +25,7 @@ import com.stellaforge.moonlet.core.remote.RemoteControlHost
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.update.AppInstaller
 import com.stellaforge.moonlet.core.update.UpdateManager
+import com.stellaforge.moonlet.core.usage.UsageTracker
 import com.stellaforge.moonlet.core.vpn.VpnManager
 import com.stellaforge.moonlet.core.vpn.VpnTunnel
 import kotlinx.coroutines.CoroutineScope
@@ -67,14 +68,20 @@ class MoonletCore(private val platform: PlatformServices) {
     /** 서버 주소. SDUI가 주는 "/api/…" 같은 상대 주소를 열 때 쓴다. */
     val apiBaseUrl: String get() = platform.apiBaseUrl
 
-    val api = MoonletApi(platform.apiBaseUrl, tokenProvider = platform.sessionStore::readToken)
+    val device = DeviceIdentity(platform.platform)
+    val api = MoonletApi(
+        platform.apiBaseUrl,
+        tokenProvider = platform.sessionStore::readToken,
+        clientInfo = "${platform.platform.wire}/${platform.appInstaller?.currentVersionCode ?: ""}/${device.deviceId}",
+    )
     val session = SessionManager(api, platform.sessionStore, platform.googleSignIn, scope)
+    /** 이용 기록(앱 시작·머문 시간·앱 오류). 우리 서버로만 보낸다 — 설계 AR-17. */
+    val usage = UsageTracker(api::usageEvents, scope, canSend = { session.state.value is SessionState.SignedIn })
     val admin = AdminRepository(api)
     /** 서버 정의 화면(SDUI). */
     val ui = ServerUiRepository(api)
     val claude = ClaudeAuthRepository(api)
 
-    val device = DeviceIdentity(platform.platform)
     val messages = MessageCenter(api, MessageDeduplicator(platform.dedupStore), device)
     val realtime = RealtimeClient(
         baseUrl = platform.apiBaseUrl,
@@ -106,6 +113,7 @@ class MoonletCore(private val platform: PlatformServices) {
 
     init {
         remote?.start()
+        usage.start()
         session.beforeSignOut = {
             vpn.disconnect()
             messages.unregisterDevice()
@@ -153,6 +161,8 @@ class MoonletCore(private val platform: PlatformServices) {
         scope.launch { runCatching { messages.registerDevice(platform.pushTokens?.currentToken()) } }
         scope.launch { runCatching { messages.refreshInbox() } }
         scope.launch { updates.check() }
+        usage.track("app_start", detail = "cold")
+        scope.launch { usage.flush() }
     }
 
     private fun onSignedOut() {
@@ -170,7 +180,11 @@ class MoonletCore(private val platform: PlatformServices) {
     /** 앱이 포그라운드로 돌아왔을 때. 끊겨 있던 웹소켓을 바로 다시 붙이고 업데이트를 확인한다. */
     fun onForeground() {
         realtime.reconnectNow()
-        if (session.state.value is SessionState.SignedIn) scope.launch { updates.check() }
+        if (session.state.value is SessionState.SignedIn) {
+            scope.launch { updates.check() }
+            usage.track("app_start", detail = "resume")
+            scope.launch { usage.flush() }
+        }
     }
 }
 
