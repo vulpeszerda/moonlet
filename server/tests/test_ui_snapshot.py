@@ -17,7 +17,7 @@ from moonlet_server import tools
 from moonlet_server.models import StudioSet
 from moonlet_server.ui.registry import SCREENS
 
-from studio_fixtures import make_set, make_video_set
+from studio_fixtures import make_set, make_shorts_set, make_video_set
 from test_api import OWNER, login
 from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
@@ -63,6 +63,16 @@ SNAPSHOTS = [
     ("studio-private-item", "studio.private/item", {"s": "{pset}", "i": "p1_s101"}),
     ("studio-private-video", "studio.private/video", {"s": "{pset}", "i": "p1_s101"}),
     ("studio-private-video-confirm", "studio.private/video/confirm", {}),
+    # 3단계 쇼츠(설계 AR-23): 목록·대본·프로젝트(키프레임 단계 / 완성)·씬
+    ("studio-shorts.family", "studio/shorts", {}),
+    ("studio-shorts-script.family", "studio/shorts/script", {}),
+    ("studio-shorts-project.family", "studio/shorts/project", {"s": "{short}"}),
+    ("studio-shorts-done.family", "studio/shorts/project", {"s": "{shortdone}"}),
+    ("studio-shorts-scene.family", "studio/shorts/scene", {"s": "{short}", "scene": "2"}),
+    ("studio-private-shorts", "studio.private/shorts", {}),
+    ("studio-private-shorts-script", "studio.private/shorts/script", {}),
+    ("studio-private-shorts-project", "studio.private/shorts/project", {"s": "{pshort}"}),
+    ("studio-private-shorts-scene", "studio.private/shorts/scene", {"s": "{pshort}", "scene": "1"}),
 ]
 
 CHECKLIST = [
@@ -211,7 +221,29 @@ def fill_studio(client, owner, family, family_id) -> dict[str, str]:
     for headers, menu, s in ((family, "studio", rows[mine["set"]].id), (owner, "studio.private", rows[private["set"]].id)):
         r = action(client, headers, f"{menu}/video", "preview", params={"s": str(s), "i": "p1_s101"}, form=vform)
         assert r.status_code == 200, r.text
-    return {"{set}": str(rows[mine["set"]].id), "{pset}": str(rows[private["set"]].id), "{vset}": vset_id}
+
+    # 쇼츠(AR-23): 가족이 만든 프로젝트 둘(키프레임 단계 — 씬 2 내레이션이 길어 경고, 완성), 집주인 비공개 하나
+    at_clips = {"scenes": {"state": "done"}, "narration": {"state": "done"}, "keyframes": {"state": "done"},
+                "clips": {"state": "todo", "scenes": [1, 2, 3, 4]}, "edit": {"state": "blocked"}}
+    short = make_shorts_set("20261031-101500-비-오는-밤-골목-카페", scenes=4, steps=at_clips, track="sfw",
+                            requested_by=f"moonlet:{family_id}", title="비 오는 밤 골목 카페")
+    lines = ["비 오는 밤, 골목 끝 작은 카페.", "노란 우비를 입은 코기가 문을 밀고 들어온다. 종이 딸랑 울리고 따뜻한 불빛이 쏟아진다.",
+             "코기는 창가 자리에 앉는다.", "창밖으로 빗방울이 흐른다."]
+    for sc, line in zip(short["scenes"], lines):
+        sc["narration"] = line
+    short["scenes"][1]["warnings"] = ["내레이션이 5초보다 길어 그림이 멈춰 보일 수 있어요 — 씬을 나눠 주세요"]
+    short["scenes"][1]["stale"] = ["keyframe", "clip"]
+    done = make_shorts_set("20261030-180000-코기의-하루", scenes=3, final=True, track="sfw",
+                           requested_by=f"moonlet:{family_id}", title="코기의 하루")
+    pshort = make_shorts_set("20261031-120000-night", scenes=3, track="nsfw", requested_by="moonlet:1", style="lustify",
+                             title="night")
+    vtool.state["sets"] += [short, done, pshort]
+    vtool.save()
+    with client.app.state.db.open() as session:
+        tools.reconcile(session, "shorts-factory", [short, done, pshort])
+        ids = {r.set_key: str(r.id) for r in session.scalars(select(StudioSet).where(StudioSet.kind == "shorts"))}
+    return {"{set}": str(rows[mine["set"]].id), "{pset}": str(rows[private["set"]].id), "{vset}": vset_id,
+            "{short}": ids[short["set"]], "{shortdone}": ids[done["set"]], "{pshort}": ids[pshort["set"]]}
 
 
 def test_every_screen_has_a_snapshot():

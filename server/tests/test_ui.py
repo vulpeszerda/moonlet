@@ -45,8 +45,8 @@ def test_every_registered_screen_uses_only_known_types(client):
     )
     params = {"checklist/item": {"id": item_id}}
     for route in SCREENS:
-        if route.startswith("tf/") or route.endswith(("/set", "/item")):
-            continue  # tf 하위 화면·스튜디오 세트·장은 노드·기록이 있어야 해서 test_tf.py·test_studio.py가 따로 검사한다
+        if route.startswith("tf/") or route.endswith(("/set", "/item", "/shorts/project", "/shorts/scene")):
+            continue  # tf 하위 화면·스튜디오 세트·장·쇼츠 프로젝트·씬은 노드·기록이 있어야 해서 test_tf.py·test_studio.py·스냅샷이 따로 검사한다
         r = screen(client, owner, route, **params.get(route, {}))
         assert r.status_code == 200, (route, r.text)
         data = r.json()

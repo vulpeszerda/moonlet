@@ -1,5 +1,5 @@
 """미디어 스튜디오 — AI 이미지 만들기(설계 AR-18·AR-19, 집주인 승인 UP-100)와 장 → 영상(i2v, 설계 AR-20, 승인 UP-111).
-쇼츠·캐릭터는 홈의 "준비 중" 줄만.
+쇼츠 제작 화면은 studio_shorts.py(설계 AR-23). 캐릭터는 홈의 "준비 중" 줄만.
 
 두 메뉴가 같은 화면 함수를 쓴다: `studio`(가족, sfw) · `studio.private`(집주인, nsfw). 트랙·도구·권한은 ctx.feature로만 정한다 —
 폼·args에 트랙 칸은 없고, 와도 쓰지 않는다(tools.track_of).
@@ -27,12 +27,17 @@ DRAFT = "studio_draft"  # 사람 × 메뉴 × 종류(image·video) 하나: 입�
 PAGE = 20
 TILE = 104  # 격자 칸 폭(dp) — 360dp 폰에서 한 줄 3칸
 N_CHOICES = [("1", "1장"), ("2", "2장"), ("4", "4장"), ("8", "8장")]
-KINDS = [("", "전체"), ("image", "이미지"), ("video", "영상")]  # 기록의 종류 칩
-# 이 화면들이 그릴 줄 아는 세트 종류. 그 밖(쇼츠·캐릭터 등)은 기록·홈에서 빼고 세트·장 화면으로 열지 않는다(AR-23 PR-A)
+KINDS = [("", "전체"), ("image", "이미지"), ("video", "영상"), ("shorts", "쇼츠")]  # 기록의 종류 칩
+# 세트·장 화면이 그릴 줄 아는 세트 종류. 그 밖은 세트·장 화면으로 열지 않는다(AR-23 PR-A)
 SET_KINDS = ("image", "video")
+# 기록·홈에 나오는 종류. 쇼츠는 쇼츠 프로젝트 화면으로 연다(studio_shorts.py). 캐릭터 등 그 밖은 빼 둔다
+LIST_KINDS = (*SET_KINDS, "shorts")
 KST = timezone(timedelta(hours=9))
 POD_TONE = {"ready": "live", "starting": "human", "stopping": "human", "off": "idle", "error": "blocked"}
 POD_LABEL = {"ready": "켜짐", "starting": "켜는 중", "stopping": "끄는 중", "off": "꺼짐", "error": "오류"}
+# 쇼츠 작업 단계(submit mode = 사건 step, 계약 5.2.1) → 사람이 읽는 이름
+SHORTS_STEPS = {"new": "씬 나누기", "plan": "씬 다시 나누기", "narration": "내레이션 입히기", "keyframes": "키프레임 만들기",
+                "clips": "클립 만들기", "edit": "완성하기"}
 
 
 def _title(ctx: UiContext) -> str:
@@ -60,12 +65,24 @@ def _video_tools(ctx: UiContext) -> list[tools.Tool]:
     return [t for t in _cli(ctx).tools() if t.video_models(_track(ctx))]
 
 
+def _shorts_tools(ctx: UiContext) -> list[tools.Tool]:
+    """쇼츠를 맡는 도구: kinds에 shorts가 있고 이 트랙의 쇼츠를 받는 것(계약 5.1). 없으면 "쇼츠 제작"은 "준비 중"."""
+    track = _track(ctx)
+    return [t for t in _cli(ctx).tools() if t.accepts(track) and "shorts" in t.caps.get("kinds", [])
+            and track in (t.caps.get("shorts") or {}).get("tracks", [])]
+
+
 def _home_tools(ctx: UiContext) -> list[tools.Tool]:
-    """홈의 Pod 카드·진행 중 작업을 볼 도구: 이미지 도구 + 영상 도구(이름이 같으면 하나)."""
+    """홈의 Pod 카드·진행 중 작업을 볼 도구: 이미지 도구 + 영상·쇼츠 도구(이름이 같으면 하나)."""
     found = {t.name: t for t in _tools(ctx)}
-    for t in _video_tools(ctx):
+    for t in [*_video_tools(ctx), *_shorts_tools(ctx)]:
         found.setdefault(t.name, t)
     return list(found.values())
+
+
+def _open(menu: str, row_: StudioSet) -> dict:
+    """기록 줄을 누르면 열 화면: 쇼츠는 프로젝트, 그 밖은 세트."""
+    return navigate(f"{menu}/shorts/project" if row_.kind == "shorts" else f"{menu}/set", s=row_.id)
 
 
 def _not_ready(ctx: UiContext) -> dict:
@@ -312,7 +329,7 @@ def _pod_card(ctx: UiContext, tool: tools.Tool, many: bool) -> dict:
     )
 
 
-def _visible(ctx: UiContext, kinds: tuple[str, ...] = SET_KINDS):
+def _visible(ctx: UiContext, kinds: tuple[str, ...] = LIST_KINDS):
     q = select(StudioSet).where(StudioSet.track == _track(ctx), StudioSet.status != "deleted", StudioSet.kind.in_(kinds))
     if _track(ctx) == "sfw" and not ctx.user.is_owner:
         q = q.where(or_(StudioSet.owner_id == ctx.user.id, StudioSet.shared.is_(True)))
@@ -344,6 +361,9 @@ def _job_line(job: dict | None) -> tuple[str, float | None]:
     done, total = int(p.get("done") or 0), int(p.get("total") or 0)
     if job.get("status") == "queued":
         return f"차례 기다리는 중 · 앞에 {job.get('position') or 0}개", None
+    if job.get("kind") == "shorts":  # 쇼츠는 단계 이름과 함께(계약 5.4 step)
+        return (f"{SHORTS_STEPS.get(str(job.get('step')), '작업')} 중" + (f" · {total}개 중 {done}개" if total > 1 else ""),
+                done / total if total else None)
     if job.get("kind") == "video":  # 영상 하나가 1분 넘게 걸려 그 안의 진행(percent)도 더한다(계약 4.4)
         percent = int(p.get("percent") or 0)
         return (f"만드는 중 · 영상 {total}개 중 {done}개" + (f" · {percent}%" if percent else ""),
@@ -356,6 +376,7 @@ def studio_home(ctx: UiContext) -> dict:
     if not tools_:
         return _not_ready(ctx)
     videos = bool(_video_tools(ctx))
+    shorts = bool(_shorts_tools(ctx))
     menu = ctx.feature
     running = list(ctx.session.scalars(_visible(ctx).where(StudioSet.status.in_(("queued", "running")))
                                        .order_by(StudioSet.updated_at.desc()).limit(5)))
@@ -367,7 +388,7 @@ def studio_home(ctx: UiContext) -> dict:
         line, value = _job_line(jobs.get((r.tool, r.set_key)))
         rows_.append(column(
             list_item(r.title, supporting=line, leading=_thumb(ctx, r, 40),
-                      trailing=icon("chevron_right", size="m", color="text_faint"), action=navigate(f"{menu}/set", s=r.id)),
+                      trailing=icon("chevron_right", size="m", color="text_faint"), action=_open(menu, r)),
             progress(value, variant="linear", width="fill"),
             spacing="xs",
         ))
@@ -383,7 +404,9 @@ def studio_home(ctx: UiContext) -> dict:
             list_item("영상 생성", supporting="고른 장을 5초 안팎으로 움직여요", leading=icon("play_arrow", color="accent"),
                       trailing=icon("chevron_right", size="m", color="text_faint"), action=navigate(f"{menu}/video"))
             if videos else list_item("영상 생성", **soon),
-            list_item("쇼츠 제작", **soon),
+            list_item("쇼츠 제작", supporting="대본부터 완성 영상까지 단계별로 고쳐 가며", leading=icon("description", color="accent"),
+                      trailing=icon("chevron_right", size="m", color="text_faint"), action=navigate(f"{menu}/shorts"))
+            if shorts else list_item("쇼츠 제작", **soon),
             menu == "studio.private" and list_item("캐릭터", **soon),
             list_item("기록", supporting="만든 세트 모아 보기", leading=icon("history", color="accent"),
                       trailing=icon("chevron_right", size="m", color="text_faint"), action=navigate(f"{menu}/history")),
@@ -391,7 +414,7 @@ def studio_home(ctx: UiContext) -> dict:
         ),
         recent and section("최근 기록"),
         recent and row(*(column(_thumb(ctx, r, TILE), text(r.title, style="label_small", max_lines=1, width=TILE),
-                                spacing="xs", click=navigate(f"{menu}/set", s=r.id)) for r in recent), spacing="sm"),
+                                spacing="xs", click=_open(menu, r)) for r in recent), spacing="sm"),
         topics=[menu, *(f"studio:pod:{t.name}" for t in tools_)],
     )
 
@@ -761,10 +784,11 @@ def history(ctx: UiContext) -> dict:
     for r in page:
         flags = [f for f, on in (("공유됨", r.shared and family), ("진행 중", r.status in ("queued", "running")),
                                  ("앱 밖", r.source == "outside")) if on]
-        bits = [f"영상 {r.count}개" if r.kind == "video" else f"이미지 {r.count}장", r.model, _day(r.created_at), *flags]
+        size = {"video": f"영상 {r.count}개", "shorts": f"쇼츠 · 씬 {r.count}개"}.get(r.kind, f"이미지 {r.count}장")
+        bits = [size, r.model, _day(r.created_at), *flags]
         items.append(list_item(r.title, supporting=" · ".join(b for b in bits if b), leading=_thumb(ctx, r, 56),
                                trailing=icon("chevron_right", size="m", color="text_faint"),
-                               action=navigate(f"{menu}/set", s=r.id)))
+                               action=_open(menu, r)))
     return screen(
         "기록",
         family and chips("scope", scopes, scope, action=call("filter"), style="segmented"),
@@ -1004,8 +1028,8 @@ def set_copy(ctx: UiContext) -> list:
     return [navigate(f"{ctx.feature}/image")]
 
 
-def set_share(ctx: UiContext) -> None:
-    found = _row(ctx)
+def set_share(ctx: UiContext, kinds: tuple[str, ...] = SET_KINDS) -> None:
+    found = _row(ctx, kinds)
     if found.track != "sfw" or not _can_edit(ctx, found):
         raise UiError("만든 사람만 공유를 바꿀 수 있어요")
     found.shared = bool(ctx.form.get("shared"))
@@ -1014,8 +1038,8 @@ def set_share(ctx: UiContext) -> None:
     ctx.invalidate(ctx.feature, f"studio:set:{found.id}")
 
 
-def set_cancel(ctx: UiContext) -> list:
-    found = _row(ctx)
+def set_cancel(ctx: UiContext, kinds: tuple[str, ...] = SET_KINDS) -> list:
+    found = _row(ctx, kinds)
     if not _can_edit(ctx, found):
         raise UiError("만든 사람만 멈출 수 있어요")
     tool = _tool_of(ctx, found)
@@ -1027,8 +1051,8 @@ def set_cancel(ctx: UiContext) -> list:
     return [toast("멈췄어요"), {"type": "reload"}]
 
 
-def set_delete(ctx: UiContext) -> list:
-    found = _row(ctx)
+def set_delete(ctx: UiContext, kinds: tuple[str, ...] = SET_KINDS) -> list:
+    found = _row(ctx, kinds)
     if not _can_edit(ctx, found):
         raise UiError("만든 사람만 지울 수 있어요")
     _run(_cli(ctx).delete, _tool_of(ctx, found), found.set_key)

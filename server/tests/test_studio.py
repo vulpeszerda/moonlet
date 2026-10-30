@@ -479,8 +479,14 @@ def test_unknown_kinds_stay_out_of_history(tmp_path):
         assert listed("owner", "studio.private/history") == {rows["20261030-owner-image"]}
         assert listed("kid", "studio/history") == set()
         private_home = _json(screen(client, heads["owner"], "studio.private"))
-        assert "ai-consciousness" not in private_home and "char.mina" not in private_home
+        assert "char.mina" not in private_home
         assert "이미지 3장" not in _json(screen(client, heads["owner"], "studio.private/history"))
+        # 쇼츠(PR-B부터)는 기록에 "쇼츠"로 나오고 쇼츠 프로젝트 화면으로 연다. 캐릭터는 기록에 없다.
+        shown = {n["action"]["params"]["s"]: n for n in _nodes(screen(client, heads["owner"], "studio.private/history"))
+                 if n.get("type") == "list_item"}
+        assert set(shown) == {rows["20261030-owner-image"], rows["ai-consciousness"]}
+        assert shown[rows["ai-consciousness"]]["action"]["route"] == "studio.private/shorts/project"
+        assert shown[rows["ai-consciousness"]]["supporting"].startswith("쇼츠 · 씬 3개")
         # 세트·장 화면으로 열면 "볼 수 없는 기록"(엉뚱한 [이 seed로 변형] 단추가 뜨지 않게)
         for who, menu, key, image_ in (("owner", "studio.private", "ai-consciousness", "k1"),
                                        ("owner", "studio.private", "char.mina", "r1"),
@@ -492,6 +498,240 @@ def test_unknown_kinds_stay_out_of_history(tmp_path):
         r = action(client, heads["owner"], "studio.private/video", "preview",
                    params={"s": rows["char.mina"], "i": "r1"}, form=VFORM)
         assert r.status_code == 400
+
+
+# ---- 3단계 쇼츠 화면(설계 AR-23 PR-B) ----
+
+
+@pytest.fixture
+def shorts_env(tmp_path):
+    """1단계 image-gen + 3단계 shorts-factory. 가족 kid의 쇼츠(키프레임 차례), 집주인 비공개 쇼츠, 앱 밖 옛 쇼츠."""
+    image_gen, shorts = FakeTool(tmp_path), FakeTool(tmp_path, "shorts-factory", STAGE3_CAPS)
+    settings = Settings(
+        _env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}", tf_nodes_file=str(tmp_path / "no-nodes.toml"), tf_watch=False,
+        studio_tools=f"{image_gen.cli},{shorts.cli}", studio_watch=False,
+    )
+    with TestClient(create_app(settings, FakeGoogle())) as client:
+        heads, ids = _people(client)
+        kid = make_shorts_set("20261031-101500-kid", track="sfw", requested_by=f"moonlet:{ids['kid']}", title="비 오는 밤 코기")
+        own = make_shorts_set("20261031-120000-own", track="nsfw", requested_by=f"moonlet:{ids['owner']}", style="lustify")
+        old = make_shorts_set("ai-consciousness", final=True, legacy=True)
+        shorts.state["sets"] = [kid, own, old]
+        shorts.state["submit"] = {"job": "j_short01", "set": kid["set"], "position": 0,
+                                  "estimate": {"images": 1, "seconds": 40, "pod_boot_seconds": 300, "pod_state": "off"}}
+        shorts.save()
+        with client.app.state.db.open() as session:
+            tools.reconcile(session, "shorts-factory", shorts.state["sets"])
+            rows = {r.set_key: str(r.id) for r in session.scalars(select(StudioSet))}
+        yield client, shorts, heads, ids, rows
+
+
+SCRIPT = {"title": "비 오는 밤 골목 카페", "script": "비 오는 밤, 골목 끝 작은 카페에 코기가 들어온다.", "seconds": "30",
+          "style": "illust"}
+
+
+def test_shorts_entry_only_when_tool_ready(shorts_env):
+    client, shorts, heads, ids, rows = shorts_env
+    home = _nodes(screen(client, heads["kid"], "studio"))
+    entry = next(n for n in home if n.get("type") == "list_item" and n["headline"] == "쇼츠 제작")
+    assert entry["action"]["route"] == "studio/shorts"
+    listed = _nodes(screen(client, heads["kid"], "studio/shorts"))
+    assert [n["action"]["params"]["s"] for n in listed if n.get("type") == "list_item"] == [rows["20261031-101500-kid"]]
+    assert any(n.get("label") == "새 쇼츠" for n in listed)
+    private = _json(screen(client, heads["owner"], "studio.private"))
+    assert private.count("준비 중") == 1  # 캐릭터만 아직(PR-C)
+    # 도구가 kinds에 shorts를 안 내면 "준비 중" 그대로, 목록·대본 화면은 도구 준비 중
+    shorts.state["capabilities"]["kinds"] = ["image", "video"]
+    shorts.save()
+    client.app.state.studio._caps.clear()
+    entry = next(n for n in _nodes(screen(client, heads["kid"], "studio"))
+                 if n.get("type") == "list_item" and n["headline"] == "쇼츠 제작")
+    assert entry["supporting"] == "준비 중" and "action" not in entry
+    assert "도구 준비 중" in _json(screen(client, heads["kid"], "studio/shorts"))
+    assert "도구 준비 중" in _json(screen(client, heads["kid"], "studio/shorts/script"))
+
+
+def test_shorts_new_request_shape(shorts_env):
+    client, shorts, heads, ids, rows = shorts_env
+    form = _nodes(screen(client, heads["kid"], "studio/shorts/script"))
+    style_chips = next(n for n in form if n.get("type") == "chips" and n["id"] == "style")
+    assert [o["value"] for o in style_chips["options"]] == ["illust", "photo"]  # 가족 메뉴: audience=family 화풍만
+    assert not any(n.get("type") == "chips" and n["id"] == "cast" for n in form)  # 가족 폼에는 캐릭터 칩이 없다
+    shorts.state["submit"] = {"job": "j_short02", "set": "20261031-130000-new", "position": 0, "estimate": None}
+    shorts.save()
+    # 폼에 트랙·캐릭터·owner 화풍을 넣어 보내도: 트랙은 메뉴, 캐릭터는 버린다
+    r = action(client, heads["kid"], "studio/shorts/script", "submit", form={**SCRIPT, "track": "nsfw", "cast": ["mina"]})
+    assert r.status_code == 200, r.text
+    req = shorts.stdin("submit")[-1]
+    assert (req["kind"], req["mode"], req["track"], req["set"], req["seconds"], req["style"], req["cast"]) == (
+        "shorts", "new", "sfw", None, 30, "illust", [])
+    assert req["requested_by"] == f"moonlet:{ids['kid']}" and req["script"] == SCRIPT["script"]
+    nav = next(e for e in r.json()["effects"] if e["type"] == "navigate")
+    assert nav["route"] == "studio/shorts/project"
+    with client.app.state.db.open() as session:
+        made = session.get(StudioSet, int(nav["params"]["s"]))
+        assert (made.kind, made.track, made.owner_id, made.title) == ("shorts", "sfw", ids["kid"], SCRIPT["title"])
+    # owner 화풍은 가족 메뉴에서 거절(도구로 안 감)
+    before = len(shorts.calls("submit"))
+    r = action(client, heads["kid"], "studio/shorts/script", "submit", form={**SCRIPT, "style": "lustify"})
+    assert r.status_code == 400 and len(shorts.calls("submit")) == before
+    assert "lustify" not in _json(screen(client, heads["kid"], "studio/shorts/script"))
+    # 비공개 메뉴: owner 화풍과 nsfw 캐릭터(tracks 없는 bella도 nsfw로 본다), 모르는 이름은 버린다
+    private = _nodes(screen(client, heads["owner"], "studio.private/shorts/script"))
+    cast = next(n for n in private if n.get("type") == "chips" and n["id"] == "cast")
+    assert [o["value"] for o in cast["options"]] == ["mina", "bella"]
+    r = action(client, heads["owner"], "studio.private/shorts/script", "submit",
+               form={**SCRIPT, "style": "lustify", "cast": ["mina", "zed"]})
+    assert r.status_code == 200, r.text
+    req = shorts.stdin("submit")[-1]
+    assert (req["track"], req["style"], req["cast"]) == ("nsfw", "lustify", ["mina"])
+    # 대본은 명령줄에 실리지 않는다
+    assert all("골목" not in " ".join(c["args"]) for c in shorts.calls())
+
+
+def test_shorts_next_step_card(shorts_env):
+    client, shorts, heads, ids, rows = shorts_env
+    s = rows["20261031-101500-kid"]
+    project = shorts.state["sets"][0]
+
+    def card_buttons():
+        return [n for n in _nodes(screen(client, heads["kid"], "studio/shorts/project", s=s))
+                if n.get("type") == "button" and n.get("label") in ("내레이션 입히기", "키프레임 만들기", "클립 만들기", "완성하기")]
+
+    cases = [
+        ({"scenes": "done", "narration": "todo", "keyframes": "blocked", "clips": "blocked", "edit": "blocked"}, "내레이션 입히기"),
+        ({"scenes": "done", "narration": "done", "keyframes": "todo", "clips": "blocked", "edit": "blocked"}, "키프레임 만들기"),
+        ({"scenes": "done", "narration": "done", "keyframes": "done", "clips": "todo", "edit": "todo"}, "클립 만들기"),
+        ({"scenes": "done", "narration": "stale", "keyframes": "done", "clips": "done", "edit": "todo"}, "내레이션 입히기"),
+        ({"scenes": "done", "narration": "done", "keyframes": "done", "clips": "done", "edit": "stale"}, "완성하기"),
+    ]
+    for states, label in cases:
+        project["steps"] = {k: {"state": v} for k, v in states.items()}
+        shorts.save()
+        [b] = card_buttons()
+        assert b["label"] == label and b.get("enabled") is not False, (states, b)
+    # Pod을 쓰는 단계는 예상 시간·GPU 켜기를 확인창으로
+    project["steps"]["clips"] = {"state": "todo", "scenes": [1, 2, 3]}
+    project["steps"]["edit"] = {"state": "blocked"}
+    shorts.state["pod"]["state"] = "off"
+    shorts.save()
+    [b] = card_buttons()
+    assert b["label"] == "클립 만들기" and "클립 3개 · 약 4분 + GPU 켜기 약 4분" in b["action"]["confirm"]
+    r = action(client, heads["kid"], "studio/shorts/project", "step", params={"s": s}, args={"step": "clips"})
+    assert r.status_code == 200, r.text
+    req = shorts.stdin("submit")[-1]
+    assert (req["kind"], req["mode"], req["set"], req["only"], req["track"]) == ("shorts", "clips", project["set"], None, "sfw")
+    # 작업이 돌고 있으면 단추가 꺼진다
+    shorts.state["jobs"] = {"jobs": [{"job": "j_short01", "set": project["set"], "kind": "shorts", "step": "clips",
+                                      "status": "running", "progress": {"done": 1, "total": 3}}]}
+    shorts.save()
+    [b] = card_buttons()
+    assert b["enabled"] is False
+    nodes = _nodes(screen(client, heads["kid"], "studio/shorts/project", s=s))
+    assert any(n.get("text") == "클립 만들기 중 · 3개 중 1개" for n in nodes)
+    assert next(n for n in nodes if n.get("label") == "씬 더하기")["enabled"] is False
+    # 다 끝났으면 단추 없이 "완성됐어요"
+    shorts.state["jobs"] = {"jobs": []}
+    project["steps"] = {k: {"state": "done"} for k in states}
+    shorts.save()
+    assert card_buttons() == [] and "완성됐어요" in _json(screen(client, heads["kid"], "studio/shorts/project", s=s))
+    # 알 수 없는 단계는 거절
+    assert action(client, heads["kid"], "studio/shorts/project", "step", params={"s": s}, args={"step": "new"}).status_code == 400
+
+
+def test_shorts_scene_save_and_guard(shorts_env):
+    client, shorts, heads, ids, rows = shorts_env
+    s = rows["20261031-101500-kid"]
+    project = shorts.state["sets"][0]
+    params = {"s": s, "scene": "2"}
+    page = _nodes(screen(client, heads["kid"], "studio/shorts/scene", **params))
+    assert {n["id"] for n in page if n.get("type") == "text_field"} == {"narration", "caption", "picture", "motion"}
+    assert any("영어로 옮긴 것: scene 2 keyframe" == n.get("text") for n in page)
+    # 바꾼 칸만 보낸다(내레이션은 그대로)
+    form = {"narration": "2번째 장면 내레이션", "caption": "창가 자리", "picture": "창가에 앉은 코기", "motion": ""}
+    r = action(client, heads["kid"], "studio/shorts/scene", "save", params=params, form=form)
+    assert r.status_code == 200, r.text
+    req = shorts.stdin("shorts-update")[-1]
+    assert (req["track"], req["set"], req["requested_by"]) == ("sfw", project["set"], f"moonlet:{ids['kid']}")
+    assert req["scenes"] == [{"id": 2, "caption": "창가 자리", "picture": "창가에 앉은 코기"}]
+    assert all("코기" not in " ".join(c["args"]) for c in shorts.calls())
+    # guard에 걸리면(종료 코드 3) 오류 문장과 그 씬 — 저장 안 됨(도구가 전부 아니면 전무)
+    shorts.state["fail"] = {"cmd": "shorts-update", "error": "가족 메뉴에서 쓸 수 없는 말이 있어요", "code": "guard_blocked",
+                            "exit": 3}
+    shorts.save()
+    r = action(client, heads["kid"], "studio/shorts/scene", "save", params=params, form={**form, "caption": "다른 자막"})
+    assert r.status_code == 400 and "쓸 수 없는 말" in r.text and "씬 2" in r.text
+    shorts.state.pop("fail")
+    shorts.save()
+    # 바뀐 것이 없으면 도구를 부르지 않는다
+    n = len(shorts.calls("shorts-update"))
+    r = action(client, heads["kid"], "studio/shorts/scene", "save", params=params,
+               form={k: project["scenes"][1][k] for k in ("narration", "caption", "picture", "motion")})
+    assert r.status_code == 200 and len(shorts.calls("shorts-update")) == n
+    # 이 씬만 키프레임 다시 · 씬 지우기 · 씬 더하기
+    r = action(client, heads["kid"], "studio/shorts/scene", "again", params=params, args={"step": "keyframes"})
+    assert r.status_code == 200 and (shorts.stdin("submit")[-1]["mode"], shorts.stdin("submit")[-1]["only"]) == ("keyframes", [2])
+    r = action(client, heads["kid"], "studio/shorts/scene", "remove", params=params)
+    assert r.status_code == 200 and shorts.stdin("shorts-update")[-1]["scenes"] == [{"id": 2, "delete": True}]
+    shorts.state["shorts-update"] = dict(project, scenes=project["scenes"] + [dict(project["scenes"][0], id=9, index=4)])
+    shorts.save()
+    r = action(client, heads["kid"], "studio/shorts/project", "add_scene", params={"s": s})
+    assert r.status_code == 200, r.text
+    assert shorts.stdin("shorts-update")[-1]["scenes"] == [{"id": None, "after": 3}]
+    nav = next(e for e in r.json()["effects"] if e["type"] == "navigate")
+    assert (nav["route"], nav["params"]["scene"]) == ("studio/shorts/scene", "9")  # 화면 params는 문자열
+
+
+def test_shorts_visibility_and_edit_rights(shorts_env):
+    client, shorts, heads, ids, rows = shorts_env
+    s, own = rows["20261031-101500-kid"], rows["20261031-120000-own"]
+    # 가족 A(kid)의 쇼츠를 B(mom)는 못 본다 → 공유하면 보기만
+    assert screen(client, heads["mom"], "studio/shorts/project", s=s).status_code == 400
+    assert action(client, heads["kid"], "studio/shorts/project", "share", params={"s": s}, form={"shared": True}).status_code == 200
+    page = _nodes(screen(client, heads["mom"], "studio/shorts/project", s=s))
+    labels = {n.get("label") for n in page}
+    assert {"키프레임 만들기", "씬 더하기", "대본 고치기", "쇼츠 지우기"}.isdisjoint(labels)
+    assert "만든 사람이 다음 단계를 진행해요" in _json(screen(client, heads["mom"], "studio/shorts/project", s=s))
+    scene = _nodes(screen(client, heads["mom"], "studio/shorts/scene", s=s, scene="1"))
+    assert not any(n.get("type") == "text_field" for n in scene) and "저장" not in {n.get("label") for n in scene}
+    for route, name, args in (("studio/shorts/project", "step", {"step": "keyframes"}), ("studio/shorts/project", "delete", {}),
+                              ("studio/shorts/project", "add_scene", {})):
+        assert action(client, heads["mom"], route, name, params={"s": s}, args=args).status_code == 400
+    assert action(client, heads["mom"], "studio/shorts/scene", "save", params={"s": s, "scene": "1"},
+                  form={"caption": "x"}).status_code == 400
+    assert screen(client, heads["mom"], "studio/shorts/script", s=s).status_code == 400
+    # 가족 공유 목록에 나온다
+    r = action(client, heads["mom"], "studio/shorts", "filter", form={"scope": "shared"})
+    [screen_] = [e["screen"] for e in r.json()["effects"] if e["type"] == "render"]
+    assert {n["action"]["params"]["s"] for n in walk(screen_["body"]) if n.get("type") == "list_item"} == {s}
+    # 집주인은 가족 쇼츠를 다 보고 고칠 수 있다
+    assert "키프레임 만들기" in {n.get("label") for n in _nodes(screen(client, heads["owner"], "studio/shorts/project", s=s))}
+    # 비공개 쇼츠는 가족 메뉴로 안 열리고, 가족 쇼츠는 비공개 메뉴로 안 열린다
+    for route in ("studio/shorts/project", "studio/shorts/scene"):
+        r = screen(client, heads["owner"], route, s=own, scene="1")
+        assert r.status_code == 400 and "볼 수 없는 기록" in r.text
+    assert screen(client, heads["owner"], "studio.private/shorts/project", s=s).status_code == 400
+    assert screen(client, heads["owner"], "studio.private/shorts/project", s=own).status_code == 200
+    # 쇼츠는 이미지 세트 화면으로도 안 열린다
+    assert screen(client, heads["kid"], "studio/set", s=s).status_code == 400
+
+
+def test_shorts_legacy_is_view_only(shorts_env):
+    client, shorts, heads, ids, rows = shorts_env
+    old = rows["ai-consciousness"]
+    assert screen(client, heads["kid"], "studio/shorts/project", s=old).status_code == 400  # 앱 밖은 비공개
+    page = _nodes(screen(client, heads["owner"], "studio.private/shorts/project", s=old))
+    [movie] = [n for n in page if n.get("type") == "video"]
+    assert "i=final" in movie["url"] and movie["muted"] is False  # 완성 영상(내레이션 소리 있음)
+    labels = {n.get("label") for n in page if n.get("type") == "button"}
+    assert labels == set()  # 단계·고치기·지우기 단추 없음
+    assert not any(n.get("type") == "status" for n in page)  # 단계 막대도 없다
+    items = [n for n in page if n.get("type") == "list_item"]
+    assert len(items) == 3 and all("action" not in n for n in items)
+    assert action(client, heads["owner"], "studio.private/shorts/project", "step", params={"s": old},
+                  args={"step": "edit"}).status_code == 400
+    assert screen(client, heads["owner"], "studio.private/shorts/script", s=old).status_code == 400
 
 
 def test_history_kind_chips(video_env):
