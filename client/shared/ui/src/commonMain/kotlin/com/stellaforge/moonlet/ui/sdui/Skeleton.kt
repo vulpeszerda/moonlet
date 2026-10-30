@@ -63,19 +63,28 @@ private fun SkeletonBlock(block: String) {
         "h" -> Row(horizontalArrangement = Arrangement.spacedBy(Space.SM)) { repeat(3) { Blob(Modifier.size(64.dp, 32.dp), CircleShape) } }
         "i" -> Blob(Modifier.fillMaxWidth().height(160.dp), rounded)
         "e" -> Blob(Modifier.fillMaxWidth().height(120.dp), rounded)
-        else -> if (block.startsWith("c")) {
-            val rows = block.drop(1).toIntOrNull() ?: 1
-            Box(
-                Modifier.fillMaxWidth().height((24 + 24 * rows).dp)
+        else -> when {
+            block.startsWith("c") -> Column(
+                Modifier.fillMaxWidth()
                     .background(MoonletTheme.colors.surfaceRaised, RoundedCornerShape(Radius.LG))
                     // 밝은 테마에서는 카드 색이 바탕과 같아 테두리로 자리를 보인다.
-                    .border(1.dp, track, RoundedCornerShape(Radius.LG)),
-            )
-        } else {
-            Bar(Modifier.fillMaxWidth(0.7f), 16.dp)
+                    .border(1.dp, track, RoundedCornerShape(Radius.LG))
+                    .padding(Space.LG),
+                verticalArrangement = Arrangement.spacedBy(Space.MD),
+            ) {
+                // 카드 안 줄 수만큼 길이가 다른 줄을 그어 카드마다 생김새가 보이게 한다.
+                repeat(block.count(1)) { i -> Bar(Modifier.fillMaxWidth(if (i == 0) 0.5f else 0.85f - 0.1f * (i % 3)), if (i == 0) 18.dp else 14.dp) }
+            }
+            block.startsWith("g") -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                repeat(block.count(2)) { Blob(Modifier.weight(1f).height(56.dp), rounded) }
+            }
+            else -> Bar(Modifier.fillMaxWidth(0.7f), 16.dp)
         }
     }
 }
+
+/** "c3"·"g4"의 숫자. */
+private fun String.count(min: Int): Int = (drop(1).toIntOrNull() ?: min).coerceAtLeast(min)
 
 @Composable
 private fun Bar(modifier: Modifier, height: Dp) = Blob(modifier.height(height), CircleShape)
