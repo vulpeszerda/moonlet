@@ -25,6 +25,7 @@ import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.sdui.RenderScope
 import com.stellaforge.moonlet.ui.sdui.ServerScreenContent
@@ -97,11 +98,7 @@ class ShellSnapshotTest {
         val topBar = remember { TopBarState() }
         Surface(Modifier.fillMaxSize(), color = c.bg) {
             Column {
-                Row(Modifier.fillMaxWidth().height(TOP_BAR.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (stacked) Icon(MoonletIcons.Back, contentDescription = null, modifier = Modifier.padding(end = 16.dp))
-                    val title = topBar.title ?: shot.title
-                    Text(title ?: "Moonlet", color = if (title == null) c.accent else c.text, style = MaterialTheme.typography.titleLarge)
-                }
+                MoonletTopBar(topBar, fallbackTitle = shot.title, fallbackBack = if (stacked) ({}) else null)
                 Box(Modifier.weight(1f)) {
                     val screen = shot.screen
                     if (screen == null) {

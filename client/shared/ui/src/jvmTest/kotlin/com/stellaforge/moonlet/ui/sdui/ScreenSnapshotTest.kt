@@ -24,6 +24,7 @@ import com.stellaforge.moonlet.core.settings.TextScale
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -101,20 +102,7 @@ class ScreenSnapshotTest {
         val sub = "/" in route
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column {
-                Surface(Modifier.fillMaxWidth().height(TOP_BAR.dp), color = MaterialTheme.colorScheme.surface) {
-                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (sub) MoonletIcons.Back else MoonletIcons.Menu, contentDescription = null)
-                        val title = topBar.title
-                        Text(
-                            title ?: "Moonlet",
-                            color = if (title == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 16.dp),
-                        )
-                    }
-                }
+                MoonletTopBar(topBar)
                 CompositionLocalProvider(LocalTopBar provides topBar) {
                     ServerScreenContent(
                         screen = screen,
