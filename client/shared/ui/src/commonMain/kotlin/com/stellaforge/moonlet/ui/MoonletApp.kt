@@ -11,7 +11,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.setSingletonImageLoaderFactory
+import coil3.network.CacheStrategy
+import coil3.network.cachecontrol.CacheControlCacheStrategy
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.auth.SessionState
@@ -25,9 +29,7 @@ fun MoonletApp(core: MoonletCore) {
     // 세션 복원은 MoonletCore가 생성 시점에 스스로 시작한다(화면 없이 푸시로 깨어난 경우도 포함).
     val state by core.session.state.collectAsState()
     // 서버 정의 화면의 이미지 로더. 네트워크 가져오기는 플랫폼마다 자동 등록에 기대지 않고 명시한다.
-    setSingletonImageLoaderFactory { context ->
-        ImageLoader.Builder(context).components { add(KtorNetworkFetcherFactory()) }.build()
-    }
+    setSingletonImageLoaderFactory { context -> imageLoader(context) }
     // 모양·글자 크기는 '나' 화면에서 고르면 바로 바뀐다(기기마다 저장).
     val mode by core.appearance.mode.collectAsState()
     val textScale by core.appearance.textScale.collectAsState()
@@ -46,3 +48,13 @@ fun MoonletApp(core: MoonletCore) {
         }
     }
 }
+
+internal fun imageLoader(context: PlatformContext): ImageLoader =
+    ImageLoader.Builder(context).components { add(KtorNetworkFetcherFactory(cacheStrategy = imageCacheStrategy)) }.build()
+
+/**
+ * 응답의 Cache-Control을 지킨다. Coil 3 기본값은 이 머리를 무시하고 모두 디스크에 쓰는데, 미디어 스튜디오 비공개 기록은
+ * 서버가 `no-store`로 보내 기기 디스크에 남지 않아야 한다(설계 AR-19 3.4). 시험: ImageCacheTest.
+ */
+@OptIn(ExperimentalCoilApi::class)
+internal val imageCacheStrategy: () -> CacheStrategy = { CacheControlCacheStrategy() }

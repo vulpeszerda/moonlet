@@ -41,6 +41,8 @@ kotlin {
             // 서버 정의 화면의 image 노드(네트워크 이미지). HTTP 엔진은 core가 플랫폼별로 넣어 둔 Ktor 엔진을 쓴다.
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor3)
+            // 응답의 Cache-Control(no-store 등)을 지켜 디스크 캐시에 쓴다(미디어 스튜디오 비공개 기록, 설계 AR-19 3.4)
+            implementation(libs.coil.network.cache.control)
         }
         // image_picker 노드의 시스템 사진 선택기
         androidMain.dependencies {
