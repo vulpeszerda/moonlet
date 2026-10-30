@@ -333,10 +333,58 @@ def human_turns(ctx: UiContext) -> int | None:
 # ---- 루트 목록 ----
 
 
+def _hm(ts: float) -> str:
+    """오늘이면 HH:MM, 내일이면 '내일 HH:MM', 그 밖은 MM/DD HH:MM(KST)."""
+    when = datetime.fromtimestamp(ts, KST)
+    days = (when.date() - datetime.now(KST).date()).days
+    return when.strftime("%H:%M") if days == 0 else when.strftime("내일 %H:%M") if days == 1 else when.strftime("%m/%d %H:%M")
+
+
+def _claude_line(boards: list[dict]):
+    """Claude 계정 사용량 한 줄(AR-22). tf board의 claude_quota 칸(tf issue #186)을 쓰고, 칸이 없으면 그리지 않는다.
+    같은 맥의 인스턴스는 같은 계정이라 기록 시각(at)이 가장 최근인 것 하나만 쓴다."""
+    quotas = [b["claude_quota"] for b in boards if isinstance(b.get("claude_quota"), dict)]
+    if not quotas:
+        return None
+    quota = max(quotas, key=lambda q: max((w.get("at") or 0 for w in q.get("windows") or []), default=0))
+    windows = [w for w in quota.get("windows") or [] if isinstance(w, dict)]
+    # 한도 걸린 창 → 사용률이 가장 높은 창 → 5시간 창 순
+    window = (next((w for w in windows if w.get("status") == "rejected"), None)
+              or max((w for w in windows if w.get("utilization") is not None), key=lambda w: w["utilization"], default=None)
+              or next((w for w in windows if w.get("type") == "five_hour"), None)
+              or (windows[0] if windows else {}))
+    now = time.time()
+    resets = window.get("resets_at")
+    until = quota.get("limited_until")
+    until = until if isinstance(until, (int, float)) and until > now else None
+    if until or window.get("status") == "rejected":
+        again = until or resets
+        label, tone = "Claude 사용 한도" + (f" — {_hm(again)}에 다시 시작" if again else ""), "blocked"  # UX-20과 같은 문구
+    elif isinstance(resets, (int, float)) and resets <= now:
+        label, tone = "Claude 사용량 초기화됨", "idle"
+    elif not windows:
+        return None
+    else:
+        name = "Claude 주간 사용량" if "week" in str(window.get("type")) else "Claude 사용량"
+        used = window.get("utilization")
+        pct = None if used is None else round(used * 100 if used <= 1 else used)  # 0~1 비율로 온다(설계), 백분율이 와도 그대로
+        warn = window.get("status") == "allowed_warning" or (pct is not None and pct >= 80)
+        head = f"{name} {pct}%" if pct is not None else f"{name} {'곧 한도' if warn else '여유'}"
+        label, tone = head + (f" · {_hm(resets)}에 초기화" if isinstance(resets, (int, float)) else ""), "human" if warn else "idle"
+    at = window.get("at")
+    return row(
+        _dot(tone),
+        text(label, style="body_medium", color=f"status_{tone}_text" if tone != "idle" else "on_surface_variant"),
+        at and text(f"· {_ago(at)} 기준", style="label_small", color="text_faint"),
+        spacing="sm", align="center", wrap=True, padding=["none", "xs"],
+    )
+
+
 @ui_screen("tf")
 def tf_home(ctx: UiContext) -> dict:
     roots = sorted((n for n in _visible_nodes(ctx) if n.is_root), key=lambda n: (not n.alive, n.id))
     cards = []
+    boards = []
     for node in roots:
         alive = node.alive
         body = []
@@ -346,6 +394,7 @@ def tf_home(ctx: UiContext) -> dict:
             except tf.TfError as e:
                 body.append(text(f"불러오지 못했어요: {e}", style="body_small", color="error"))
             else:
+                boards.append(board)
                 names = _remember(node, board)
                 doing = [t for m in board["modules"] for t in m["doing"]]
                 blocked = sum(len(m["blocked"]) for m in board["modules"])
@@ -384,6 +433,8 @@ def tf_home(ctx: UiContext) -> dict:
     return screen(
         "TF",
         text("이 맥에서 도는 tf", style="body_medium", color="on_surface_variant", padding=["none", "xs"]),
+        # Claude 계정은 집주인 것이라 집주인에게만(접근을 받은 가족은 tf 카드만 본다)
+        ctx.user.is_owner and _claude_line(boards),
         *cards,
         not cards and _empty("이 맥에서 도는 tf가 없어요" if ctx.user.is_owner else "받은 tf가 없어요"),
         actions=[icon_button("person", navigate("tf/access"), description="접근 관리")] if ctx.user.is_owner else None,
