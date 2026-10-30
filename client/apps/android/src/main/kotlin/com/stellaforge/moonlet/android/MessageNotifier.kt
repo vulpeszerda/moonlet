@@ -23,6 +23,8 @@ class MessageNotifier(private val context: Context) {
         manager.createNotificationChannel(
             NotificationChannel(TF_ASK_CHANNEL_ID, "tf 의견 요청", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) },
         )
+        // 서버가 보내는 범용 알림(type=notice) — 미디어 스튜디오 작업 완료 등.
+        manager.createNotificationChannel(NotificationChannel(NOTICE_CHANNEL_ID, "작업 알림", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     fun show(message: InboxMessage) {
@@ -69,6 +71,31 @@ class MessageNotifier(private val context: Context) {
         notify("tf:$ticket", notification)
     }
 
+    /**
+     * 서버가 보낸 범용 알림(type=notice: title·body·menu·route·params·tag). 누르면 그 화면을 연다.
+     * 같은 tag면 한 알림으로 합친다. 비공개 작업은 서버가 본문 없이 "비공개 작업 완료"만 보낸다.
+     */
+    fun showNotice(data: Map<String, String>) {
+        val title = data["title"] ?: return
+        val tag = "notice:" + (data["tag"] ?: title)
+        val intent = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_MENU, data["menu"])
+            .putExtra(MainActivity.EXTRA_ROUTE, data["route"])
+            .putExtra(MainActivity.EXTRA_PARAMS, data["params"])
+        val open = PendingIntent.getActivity(
+            context, tag.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val body = data["body"].orEmpty()
+        val builder = NotificationCompat.Builder(context, NOTICE_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(title)
+            .setAutoCancel(true)
+            .setContentIntent(open)
+        if (body.isNotEmpty()) builder.setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        notify(tag, builder.build())
+    }
+
     /** 서버가 보낸 type=tf_ask_clear: 답했거나 취소된 의견 요청의 알림을 지운다(없으면 아무 일 없음). */
     fun clearTfAsk(data: Map<String, String>) {
         val ticket = data["ticket"] ?: return
@@ -87,5 +114,6 @@ class MessageNotifier(private val context: Context) {
     private companion object {
         const val CHANNEL_ID = "messages"
         const val TF_ASK_CHANNEL_ID = "tf_ask"
+        const val NOTICE_CHANNEL_ID = "notice"
     }
 }
