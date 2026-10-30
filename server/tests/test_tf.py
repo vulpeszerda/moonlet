@@ -74,6 +74,29 @@ def test_module_row_wraps_long_pill(env):
     assert rows and all(r.get("wrap") for r in rows)
 
 
+def module_pills(body, name):
+    rows = [n for n in walk(body) if n.get("type") == "row" and any(c.get("text") == name for c in n.get("children", []))]
+    return [(c["label"], c["tone"]) for r in rows for c in r["children"] if c.get("type") == "status"]
+
+
+def test_module_row_pill_per_count(env):
+    # 개수마다 알약을 따로 — 처리 중인 모듈의 '막힘'도 빨강으로 보인다(issue #118, 상태 색 규칙 #30)
+    from test_ui_snapshot import BOARD_FULL, _post
+
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    body = _post(client, owner, "tf/node", {"node": "tftf:/"}).json()["body"]
+    assert module_pills(body, "구축") == [("처리 중 1", "live")]
+    assert module_pills(body, "감사") == [("멈춤", "blocked")]
+
+    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW}, ensure_ascii=False))
+    body = _post(client, owner, "tf/node", {"node": "tftf:/"}).json()["body"]
+    assert module_pills(body, "구축") == [("처리 중 2", "live"), ("막힘 1", "blocked")]
+    assert module_pills(body, "설계") == [("대기 1", "idle")]
+    assert module_pills(body, "감사") == [("멈춤", "blocked")]
+    assert module_pills(body, "issue 감시") == []
+
+
 def test_menu_only_with_granted_instance(env):
     client, _ = env
     owner = login(client, OWNER)
