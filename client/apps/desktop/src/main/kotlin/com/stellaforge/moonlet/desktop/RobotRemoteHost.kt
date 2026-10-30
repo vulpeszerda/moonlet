@@ -6,6 +6,7 @@ import com.stellaforge.moonlet.core.remote.RemoteError
 import com.stellaforge.moonlet.core.remote.RemoteInfo
 import com.stellaforge.moonlet.core.remote.RemoteRegion
 import com.stellaforge.moonlet.core.remote.RemoteScreen
+import com.stellaforge.moonlet.core.remote.RemoteShellResult
 import com.stellaforge.moonlet.core.remote.RemoteShot
 import com.stellaforge.moonlet.core.remote.RemoteWindow
 import kotlinx.coroutines.Dispatchers
@@ -275,6 +276,11 @@ class RobotRemoteHost : RemoteControlHost {
             runCatching { if (saved != null) clipboard.setContents(saved, null) else clipboard.setContents(StringSelection(""), null) }
         }
         return text ?: throw RemoteError("empty", "복사된 글자가 없습니다 — 먼저 글자를 선택하세요(그림·파일은 안 됨)")
+    }
+
+    override suspend fun powershell(command: String, timeoutMs: Long, maxChars: Int): RemoteShellResult = withContext(Dispatchers.IO) {
+        runCatching { ShellRunner.run(ShellRunner.powershellArgs(command), timeoutMs, maxChars) }
+            .getOrElse { throw RemoteError("failed", "PowerShell을 실행하지 못했습니다: ${it.message}") }
     }
 
     private fun keyCode(name: String): Int = when (name) {

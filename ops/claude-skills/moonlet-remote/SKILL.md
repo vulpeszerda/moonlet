@@ -1,6 +1,6 @@
 ---
 name: moonlet-remote
-description: Moonlet 데스크톱 앱이 깔린 Windows PC의 화면을 보고 마우스·키보드로 조종할 때 쓴다(moonlet-rc CLI). Windows PC를 직접 만져야 하는 일에만 쓰고, 맥미니 자체 작업에는 쓰지 않는다.
+description: Moonlet 데스크톱 앱이 깔린 Windows PC의 화면을 보고 마우스·키보드로 조종하거나 PowerShell 명령을 돌릴 때 쓴다(moonlet-rc CLI). Windows PC를 직접 만져야 하는 일에만 쓰고, 맥미니 자체 작업에는 쓰지 않는다.
 ---
 
 # Moonlet 원격 조종 (Windows PC)
@@ -60,10 +60,22 @@ moonlet-rc shot             # 저장한 PNG 경로를 출력한다
 - `moonlet-rc copy`: 지금 선택한 글자를 Ctrl+C로 복사해 출력한다. 화면 글자를 그림으로 읽는 것보다 정확하다.
   예: `click X Y --triple` 또는 `key ctrl+a` → `copy`. PC의 원래 클립보드는 되돌리고, 사람이 전에 복사한 것은 읽지 않는다.
 
+## PowerShell
+- `moonlet-rc ps "명령"`: PC에서 PowerShell 5.1로 돌리고 표준 출력·오류를 그대로 보여 준다. 종료 코드가 0이 아니면 CLI도 1로 끝난다.
+  여러 줄은 `moonlet-rc ps --stdin < 파일` 또는 `printf '%s' "$스크립트" | moonlet-rc ps --stdin`.
+- 제한 시간 기본 60초(`--timeout N`, 최대 600). 넘으면 PC가 그 명령과 자식 프로세스를 끝내고 그때까지의 출력을 준다.
+  출력은 각각 앞 10만 자까지만 온다 — 긴 결과는 `| Select-Object -First 50`, `| Out-String -Width 200`처럼 줄여서 받는다.
+- 화면을 찍어 글자를 읽는 것보다 정확하고 빠르다. 상태 확인(`Get-Process`, `Get-ChildItem`, `Get-Service`, 디스크·네트워크 정보)은 이것을 먼저 쓴다.
+- **PC 상태를 바꾸는 명령(설치·삭제·설정 변경·재시작·종료·서비스 멈춤)은 그 일을 맡긴 티켓의 범위 안에서만** 쓴다. 범위 밖이면 하지 말고 보고한다.
+- 창 없이 도는 명령이라 사람이 보지 못한다. 실행한 명령 원문과 종료 코드는 서버 기록(`moonlet-rc log`, 집주인 화면)에 남는다.
+- 관리자 권한은 없다(UAC 창이 뜨는 명령은 안 된다). 입력을 기다리는 명령(`Read-Host`, 확인 질문)은 바로 실패한다 — `-Confirm:$false`·`-Force`를 쓰거나 그 일은 하지 않는다.
+- 비밀 값을 명령에 넣지 않는다(기록에 그대로 남는다).
+- 옛 앱(rc v2 이하)은 이 명령을 모른다("업데이트해야 함").
+
 ## 꼭 지킬 것
 - **시간 초과("결과를 모름")면 같은 명령을 다시 보내지 않는다.** 먼저 `shot`으로 실제로 눌렸는지 본다(두 번 눌리는 사고 방지).
 - 화면 위쪽 가운데의 '조종 중' 표시창과 그 **[끊기] 버튼은 누르지 않는다**(사람이 끊는 버튼이다).
-- **명령 프롬프트·PowerShell·터미널을 열어 명령을 치지 않는다**(사람 결정 UP-68 — 셸 실행은 넣지 않기로 했다). 실행 창(`win+r`)에는 프로그램 이름만 친다.
+- 명령을 돌릴 때는 `moonlet-rc ps`를 쓴다(사람 결정 UP-94). 명령 프롬프트·PowerShell·터미널 창을 열어 키 입력으로 명령을 치지 않는다 — 기록에 명령이 제대로 남지 않는다.
 - **비밀번호는 되도록 치지 말고 사람에게 넘긴다.** 꼭 쳐야 하면 `printf '%s' "$값" | moonlet-rc type --stdin --secret`
   (서버 기록에 글자 수만 남는다. Windows 클립보드 기록(Win+V)을 켜 둔 PC에는 남을 수 있다).
 - 파일을 저장·삭제하거나 PC 밖으로 보내는 일(메일·업로드)은 사람이 시킨 것만 한다.
@@ -77,6 +89,7 @@ moonlet-rc shot             # 저장한 PNG 경로를 출력한다
 | 기기에서 허용이 꺼져 있음 | 멈추고 사람에게 알린다 |
 | 기기가 꺼져 있음 | PC가 꺼졌거나 Moonlet 창이 닫힘 — 사람에게 알린다 |
 | 결과를 모름 — shot으로 다시 확인 | `shot`부터 |
-| 기기의 Moonlet 앱이 이 명령을 모름 | PC의 Moonlet이 옛 버전 — 1차 명령(shot·click·type·key·scroll·move)만 쓴다 |
+| 기기의 Moonlet 앱이 이 명령을 모름 | PC의 Moonlet이 옛 버전 — `devices`의 rc 버전을 보고 그 버전이 아는 명령만 쓴다(v1: shot·click·type·key·scroll·move, v2: +drag·info·windows·focus·copy, v3: +ps) |
+| N초 안에 끝나지 않아 PC에서 끝냄 | 같은 명령을 바로 다시 보내지 않는다. 출력을 보고 `--timeout`을 늘리거나 명령을 나눈다 |
 | 복사된 글자가 없음 | 글자를 먼저 선택했는지 `shot`으로 본다 |
 | 로컬 창구에 연결 못 함 / 토큰 파일을 못 읽음 | 맥미니 Moonlet 서버에서 원격 조종이 꺼져 있음 — 사람에게 알린다 |

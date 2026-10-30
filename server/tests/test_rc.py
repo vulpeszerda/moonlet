@@ -118,7 +118,7 @@ def test_bad_op_and_args_are_rejected_before_sending(client):
     ws, conn = connect(client, login(client, OWNER))
     try:
         state(conn)
-        assert do(client, "powershell", args={"cmd": "dir"}).result(5).status_code == 400
+        assert do(client, "format", args={"drive": "c"}).result(5).status_code == 400
         assert do(client, "click", args={"x": "1", "y": 2}).result(5).status_code == 400
         assert do(client, "type", args={"text": "가" * 2001}).result(5).status_code == 400
         conn.send_json({"type": "ping"})
@@ -251,7 +251,7 @@ def test_batch_runs_steps_in_order_and_stops_on_failure(client):
         assert conn.receive_json() == {"type": "pong"}  # 실패 뒤 단계(enter)는 보내지 않았다
 
         # 틀린 단계가 하나라도 있으면 아무것도 보내지 않는다.
-        for bad in ([*steps, {"op": "shot"}], [{"op": "wait", "args": {"ms": 20_000}}], [], [{"op": "powershell"}]):
+        for bad in ([*steps, {"op": "shot"}], [{"op": "wait", "args": {"ms": 20_000}}], [], [{"op": "format"}]):
             assert do(client, "batch", args={"steps": bad}).result(5).status_code == 400
         conn.send_json({"type": "ping"})
         assert conn.receive_json() == {"type": "pong"}
@@ -271,6 +271,43 @@ def test_batch_masks_secret_text(client):
     finally:
         ws.__exit__(None, None, None)
     assert "hunter2" not in str(logs(client))
+
+
+def test_powershell_needs_app_that_knows_it_and_is_logged(client):
+    ws, conn = connect(client, login(client, OWNER))
+    try:
+        # 2차 앱(1.0.16~)은 powershell을 모른다 — 보내지 않고 "앱 업데이트 필요".
+        state(conn, ops=V2_OPS)
+        r = do(client, "powershell", args={"command": "Get-Date"}).result(5)
+        assert (r.status_code, r.json()["error"]) == (409, "needs_update")
+        conn.send_json({"type": "ping"})
+        assert conn.receive_json() == {"type": "pong"}
+
+        state(conn, ops=[*V2_OPS, "powershell"])
+        pending = do(client, "powershell", args={"command": "$PSVersionTable.PSVersion"})
+        frame = answer(conn, {"exit_code": 0, "stdout": "5.1.19041.4648\r\n" + "x" * 1000, "stderr": "", "timed_out": False})
+        assert frame["args"] == {"command": "$PSVersionTable.PSVersion", "timeout_s": 60}
+        assert frame["timeout_ms"] == 60_500  # 명령 제한 시간 + 결과를 보낼 여유(rc_timeout_seconds)
+        assert pending.result(5).json()["data"]["stdout"].startswith("5.1.")
+
+        pending = do(client, "powershell", args={"command": "Get-Item nope", "timeout_s": 5})
+        frame = answer(conn, {"exit_code": 1, "stdout": "", "stderr": "Get-Item : 경로를 찾을 수 없습니다", "timed_out": False})
+        assert frame["args"]["timeout_s"] == 5
+        assert pending.result(5).json()["data"]["exit_code"] == 1
+
+        for args in ({}, {"command": "  "}, {"command": "a" * 8001}, {"command": "dir", "timeout_s": 0},
+                     {"command": "dir", "timeout_s": 601}, {"command": 1}):
+            assert do(client, "powershell", args=args).result(5).status_code == 400
+        conn.send_json({"type": "ping"})
+        assert conn.receive_json() == {"type": "pong"}
+    finally:
+        ws.__exit__(None, None, None)
+    failed, ok, refused = [e for e in logs(client) if e["op"] == "powershell" and e["error"] != "bad_args"]
+    # 기록: 명령 원문과 종료 코드, 출력은 앞부분만.
+    assert (failed["args"]["command"], failed["exit_code"], failed["stderr"]) == ("Get-Item nope", 1, "Get-Item : 경로를 찾을 수 없습니다")
+    assert ok["args"]["command"] == "$PSVersionTable.PSVersion" and ok["exit_code"] == 0
+    assert len(ok["stdout"]) == 301 and ok["stdout"].endswith("…")
+    assert (refused["ok"], refused["error"]) == (False, "needs_update")
 
 
 def test_too_large_result(client):

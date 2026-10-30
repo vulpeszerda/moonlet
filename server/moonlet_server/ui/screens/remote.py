@@ -12,6 +12,7 @@ KST = timezone(timedelta(hours=9))
 LOG_ROWS = 50
 OP_LABELS = {"shot": "화면 보기", "move": "마우스 이동", "click": "클릭", "drag": "끌기", "scroll": "스크롤", "type": "글자 입력",
              "key": "키", "info": "상태 보기", "windows": "창 목록", "focus": "창 앞으로", "copy": "복사해 읽기",
+             "powershell": "PowerShell",
              "batch": "여러 명령", "off": "모두 끊기"}
 STATES = {
     None: ("조종 가능", "live"),
@@ -65,6 +66,11 @@ def _log_row(entry: dict) -> dict:
         what += f" “{args.get('text', '')}”"
     elif op == "key":
         what += f" {args.get('combo', '')}"
+    elif op == "powershell":
+        command = str(args.get("command", ""))
+        what += f" “{command[:80]}{'…' if len(command) > 80 else ''}”"
+        if entry.get("exit_code") is not None:
+            what += f" → {entry['exit_code']}"
     where = entry.get("host") or str(entry.get("device_id", ""))[:8]
     result = "성공" if entry.get("ok") else f"실패({entry.get('error')})"
     return list_item(

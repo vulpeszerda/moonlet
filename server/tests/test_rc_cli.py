@@ -132,6 +132,28 @@ def test_focus_by_title_and_info_judgement(local):
     assert "사람 입력 없음" in out and "보안 화면" in out
 
 
+def test_ps_prints_output_and_exits_with_result(local):
+    FakeLocal.reply = (200, {"ok": True, "data": {"exit_code": 0, "stdout": "5.1.19041\n", "stderr": "", "timed_out": False}})
+    r = run(local, "ps", "$PSVersionTable.PSVersion")
+    assert (r.returncode, r.stdout) == (0, "5.1.19041\n")
+    assert FakeLocal.calls[0]["op"] == "powershell"
+    assert FakeLocal.calls[0]["args"] == {"command": "$PSVersionTable.PSVersion", "timeout_s": 60}
+
+    FakeLocal.reply = (200, {"ok": True, "data": {"exit_code": 1, "stdout": "", "stderr": "Get-Item : 경로 없음\n", "timed_out": False}})
+    r = run(local, "ps", "--stdin", "--timeout", "5", stdin="Get-Item nope\nGet-Date\n")
+    assert r.returncode == 1 and "경로 없음" in r.stderr and "종료 코드 1" in r.stderr
+    assert FakeLocal.calls[1]["args"] == {"command": "Get-Item nope\nGet-Date\n", "timeout_s": 5}
+
+    FakeLocal.reply = (200, {"ok": True, "data": {"exit_code": None, "stdout": "반쯤", "stderr": "", "timed_out": True}})
+    r = run(local, "ps", "Start-Sleep 999", "--timeout", "1")
+    assert r.returncode == 1 and r.stdout == "반쯤" and "1초 안에 끝나지 않아" in r.stderr
+
+    FakeLocal.reply = (409, {"error": "needs_update", "detail": "모름"})
+    r = run(local, "ps", "Get-Date")
+    assert r.returncode == 1 and "업데이트해야 함" in r.stderr
+    assert run(local, "ps").returncode == 1  # 명령도 --stdin도 없음
+
+
 def test_shot_saves_png_and_region_hint(local, tmp_path):
     FakeLocal.reply = (200, {"ok": True, "data": {"format": "png", "image_b64": base64.b64encode(PNG).decode(), "w": 800, "h": 400,
                                                   "region": {"x": 100, "y": 50, "w": 400, "h": 200}}})

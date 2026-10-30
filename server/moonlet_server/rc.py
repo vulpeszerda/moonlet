@@ -7,6 +7,8 @@
                {"type":"rc_off","reason"}  (기기가 허용 스위치를 끈다)
 명령은 줄 세우지 않고(기기가 꺼져 있으면 바로 실패), 결과가 안 오면 다시 보내지 않고 "모름"으로 돌려준다.
 batch(여러 명령 + wait)는 서버가 풀어 하나씩 보낸다 — 기기는 batch를 모른다. 단계마다 기록한다.
+powershell(사람 결정 UP-94 — UP-68을 뒤집음)은 기기가 명령 문자열을 PowerShell로 돌려 종료 코드·출력을 돌려준다.
+  기록에는 명령 원문·종료 코드와 출력 앞부분만 남긴다. 명령마다 휴대폰 승인은 없다 — 허용 스위치·'조종 중' 띠·기록이 지킨다.
 조종 API는 rc_local.py의 로컬 포트에만 있다. 모든 명령은 Record `rc_log`에 남긴다(비밀 입력은 가림).
 """
 
@@ -36,13 +38,17 @@ RESULT_MAX_BYTES = 4 * 1024 * 1024
 
 V1_OPS = ("shot", "move", "click", "scroll", "type", "key")
 # 기기로 가는 명령. drag부터는 rc_version 2 앱만 안다.
-DEVICE_OPS = (*V1_OPS, "drag", "info", "windows", "focus", "copy")
+DEVICE_OPS = (*V1_OPS, "drag", "info", "windows", "focus", "copy", "powershell")
 OPS = (*DEVICE_OPS, "batch")
 BUTTONS = ("left", "right", "middle")
 MODS = ("ctrl", "shift", "alt", "win")
 BATCH_MAX = 50
 WAIT_MAX_MS = 10_000
 BATCH_WAIT_MAX_MS = 30_000
+PS_COMMAND_MAX = 8000
+PS_TIMEOUT_DEFAULT = 60
+PS_TIMEOUT_MAX = 600
+PS_LOG_CHARS = 300
 
 
 class RcError(Exception):
@@ -135,6 +141,12 @@ def validate(op: str, args: dict[str, Any]) -> dict[str, Any]:
             return {}
         case "focus":
             return {"id": need_int("id", 1, 2**63 - 1)}
+        case "powershell":
+            command = args.get("command")
+            if not isinstance(command, str) or not command.strip() or len(command) > PS_COMMAND_MAX:
+                raise RcError(400, "bad_args", f"command는 1~{PS_COMMAND_MAX}자입니다")
+            timeout_s = need_int("timeout_s", 1, PS_TIMEOUT_MAX) if "timeout_s" in args else PS_TIMEOUT_DEFAULT
+            return {"command": command, "timeout_s": timeout_s}
     raise RcError(400, "bad_op", f"모르는 명령입니다: {op} (가능: {', '.join(OPS)})")
 
 
@@ -320,6 +332,13 @@ class RemoteControl:
             }
             if op == "shot" and data:
                 entry["bytes"] = len(data.get("image_b64") or "") * 3 // 4
+            if op == "powershell" and data:
+                entry["exit_code"] = data.get("exit_code")
+                if data.get("timed_out"):
+                    entry["timed_out"] = True
+                for key in ("stdout", "stderr"):
+                    if text := str(data.get(key) or ""):
+                        entry[key] = text[:PS_LOG_CHARS] + ("…" if len(text) > PS_LOG_CHARS else "")
             # 서버 로그 파일에는 args를 쓰지 않는다(입력한 글자가 남지 않게).
             log.info("원격 조종 %s device=%s ok=%s %sms", op, device_id, entry["ok"], ms)
             self._record(entry)
@@ -347,6 +366,9 @@ class RemoteControl:
 
     async def _send(self, device_id: str, op: str, args: dict[str, Any]) -> dict[str, Any]:
         timeout = self.settings.rc_shot_timeout_seconds if op == "shot" else self.settings.rc_timeout_seconds
+        if op == "powershell":
+            # 기기가 제한 시간에 명령을 끝내고 결과를 보낼 여유를 더한다.
+            timeout += args["timeout_s"]
         lock = self._locks.setdefault(device_id, asyncio.Lock())
         try:
             # 한 기기에 한 번에 한 명령. 앞 명령을 기다리는 시간도 타임아웃에 든다.
