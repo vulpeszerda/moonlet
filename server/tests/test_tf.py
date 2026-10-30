@@ -119,6 +119,70 @@ def test_menu_only_with_granted_instance(env):
     assert action(client, kid, "tf/access", "grant", args={"user": kid_id, "instance": "other"}).status_code == 400
 
 
+def claude_texts(client, headers):
+    return [t for t in texts(screen(client, headers, "tf").json()) if t.startswith("Claude")]
+
+
+def write_quota(bin_dir, quota):
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["board"]["claude_quota"] = quota
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+
+
+def test_claude_line_hidden_without_quota(env):
+    # 옛 tf(board에 claude_quota 칸 없음)에서는 줄을 그리지 않는다 — tf issue #186 전에 머지해도 안전(AR-22)
+    client, _ = env
+    owner = login(client, OWNER)
+    assert "claude_quota" not in BOARD
+    assert claude_texts(client, owner) == []
+
+
+def test_claude_line_usage_and_limit(env):
+    from datetime import datetime, timedelta, timezone
+
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    now = time.time()
+    resets = now + 2 * 3600
+    write_quota(bin_dir, {"windows": [
+        {"type": "five_hour", "status": "allowed", "utilization": 0.62, "resets_at": resets, "at": now - 180},
+        {"type": "seven_day", "status": "allowed", "utilization": 0.3, "resets_at": now + 5 * 86400, "at": now - 180},
+    ], "limited_until": None})
+    hm = datetime.fromtimestamp(resets, timezone(timedelta(hours=9)))
+    want = hm.strftime("%H:%M") if hm.date() == datetime.now(timezone(timedelta(hours=9))).date() else hm.strftime("내일 %H:%M")
+    assert claude_texts(client, owner) == [f"Claude 사용량 62% · {want}에 초기화"]
+    raw = json.dumps(screen(client, owner, "tf").json(), ensure_ascii=False)
+    assert "3분 전 기준" in raw
+    # 한도 중이면 사용률 대신 다시 시작 시각(UX-20과 같은 문구)
+    until = now + 3600
+    write_quota(bin_dir, {"windows": [
+        {"type": "five_hour", "status": "rejected", "utilization": None, "resets_at": until, "at": now - 60},
+    ], "limited_until": until})
+    (line,) = claude_texts(client, owner)
+    assert line.startswith("Claude 사용 한도 — ") and line.endswith("에 다시 시작")
+    # 사용률이 안 오면 상태만
+    write_quota(bin_dir, {"windows": [
+        {"type": "five_hour", "status": "allowed_warning", "utilization": None, "resets_at": resets, "at": now},
+    ], "limited_until": None})
+    assert claude_texts(client, owner) == [f"Claude 사용량 곧 한도 · {want}에 초기화"]
+
+
+def test_claude_line_owner_only(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    now = time.time()
+    write_quota(bin_dir, {"windows": [
+        {"type": "five_hour", "status": "allowed", "utilization": 0.5, "resets_at": now + 3600, "at": now},
+    ], "limited_until": None})
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")
+    action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"}, form={f"{kid_id}:tftf": True})
+    assert len(claude_texts(client, owner)) == 1
+    assert screen(client, kid, "tf").status_code == 200
+    assert claude_texts(client, kid) == []
+
+
 def test_answer_and_bulk_ack_go_through_apply_with_via(env):
     client, bin_dir = env
     owner = login(client, OWNER)
