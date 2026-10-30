@@ -140,6 +140,9 @@ internal class ServerScreenViewModel(
     /** 여는 중인 하위 화면. 그동안 또 누른 navigate는 무시한다(두 번 눌러 두 화면이 쌓이지 않게). */
     private var opening: UiEntry? = null
 
+    /** 응답을 기다리는 서버 액션(화면·이름·인자). 그동안 같은 버튼을 또 누르면 무시한다(두 번 눌러 tf 지시가 둘 생겼다 — moonlet tf DV-151). */
+    private val calling = mutableSetOf<Triple<UiEntry, String, JsonObject>>()
+
     var loading by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
@@ -270,15 +273,19 @@ internal class ServerScreenViewModel(
     private suspend fun call(command: JsonObject): Boolean {
         val name = command.str("name") ?: return true
         val entry = current
+        val args = command.obj("args") ?: JsonObject(emptyMap())
+        val key = Triple(entry, name, args)
+        if (!calling.add(key)) return false
         loading = true
         val result = try {
-            repo.action(entry.route, entry.params, name, command.obj("args") ?: JsonObject(emptyMap()), entry.form.toMap())
+            repo.action(entry.route, entry.params, name, args, entry.form.toMap())
         } catch (e: ApiException) {
             onError(entry.route, e)
             _events.send(UiEvent.Toast(e.message))
             return false
         } finally {
-            loading = false
+            calling.remove(key)
+            loading = calling.isNotEmpty()
         }
         // 호출하는 동안 다른 화면으로 옮겨 갔으면 render 결과를 엉뚱한 화면에 덮어쓰지 않는다.
         if (entry !== current) return true

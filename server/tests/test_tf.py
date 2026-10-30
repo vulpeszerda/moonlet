@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from moonlet_server import tf
 from moonlet_server.tf import TfWatcher, load_nodes
@@ -447,6 +448,47 @@ def test_send_rejects_non_images(env):
                form={"text": "지시", "images": [{"mime": "image/png", "data": "!!!"}]})
     assert r.status_code == 400
     assert not [c for c in calls(bin_dir) if "send" in c["args"]]
+
+
+def test_same_send_twice_makes_one_ticket(env, monkeypatch):
+    # 보내기를 두 번 눌러 같은 지시가 겹쳐 오면 Leader 티켓이 둘 생겼다(moonlet tf DV-151 — LEADER-181/182 등)
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    form = {"text": "중복 티켓이 자꾸 생기는데 근본적으로 고쳐", "priority": "P1", "refs": "LEADER-181"}
+    sends = lambda: [c for c in calls(bin_dir) if "send" in c["args"]]  # noqa: E731
+
+    # 동시에 두 번(앱에서 빠르게 두 번 누름)
+    with ThreadPoolExecutor(2) as pool:
+        rs = list(pool.map(lambda _: action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form=form), range(2)))
+    assert [r.status_code for r in rs] == [200, 200]
+    assert all("LEADER-9로 보냈어요" in json.dumps(r.json(), ensure_ascii=False) for r in rs)  # 둘 다 같은 티켓을 본다
+    assert len(sends()) == 1
+    # 조금 뒤에 다시 와도(앞 요청이 끝난 뒤 다시 누름) 보내지 않는다
+    assert action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form=form).status_code == 200
+    assert len(sends()) == 1
+
+    # 내용·우선순위·참고·사진 중 하나라도 다르면 다른 지시다
+    for other in ({**form, "text": "버튼 위치가 이상해"}, {**form, "priority": "P2"}, {**form, "refs": ""},
+                  {**form, "images": [{"mime": "image/png", "data": base64.b64encode(PNG).decode()}]}):
+        assert action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form=other).status_code == 200
+    assert len(sends()) == 5
+
+    # 시간이 지나면 같은 글도 새 지시로 보낸다
+    real = time.monotonic
+    monkeypatch.setattr(tf.time, "monotonic", lambda: real() + tf.SEND_DEDUPE_SECONDS + 1)
+    action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form=form)
+    assert len(sends()) == 6
+
+
+def test_failed_send_is_not_remembered(env):
+    # tf가 실패하면 기억하지 않아 다시 누르면 다시 보낸다
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    (bin_dir / "fail").write_text("x")
+    assert action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "다시 보내기"}).status_code == 400
+    (bin_dir / "fail").unlink()
+    assert action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "다시 보내기"}).status_code == 200
+    assert len([c for c in calls(bin_dir) if "send" in c["args"]]) == 2
 
 
 def test_send_screen_has_image_picker_with_fallback(env):
