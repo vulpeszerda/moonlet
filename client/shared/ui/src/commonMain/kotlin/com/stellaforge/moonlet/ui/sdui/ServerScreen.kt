@@ -26,7 +26,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -123,6 +125,9 @@ internal sealed interface UiEvent {
     data class Toast(val message: String, val action: JsonObject? = null) : UiEvent
     data class OpenUrl(val url: String) : UiEvent
     data class OpenMenu(val key: String) : UiEvent
+
+    /** 글을 클립보드에 넣고 [message]를 띄운다(렌더러 5, moonlet #145). */
+    data class Copy(val text: String, val message: String?) : UiEvent
 }
 
 internal class PendingConfirm(val message: String, val commands: List<JsonObject>)
@@ -223,6 +228,7 @@ internal class ServerScreenViewModel(
                 "toast" -> command.str("message")?.let { _events.send(UiEvent.Toast(it, command.obj("action"))) }
                 "open_url" -> command.str("url")?.let { _events.send(UiEvent.OpenUrl(it)) }
                 "open_menu" -> command.str("key")?.let { _events.send(UiEvent.OpenMenu(it)) }
+                "copy" -> command.str("text")?.let { _events.send(UiEvent.Copy(it, command.str("message"))) }
                 // 모르는 명령은 건너뛴다(새 명령을 서버가 먼저 써도 구버전 앱이 멈추지 않게).
             }
         }
@@ -324,6 +330,9 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     val screen = entry.screen
     val snackbar = remember { SnackbarHostState() }
     val uriHandler = LocalUriHandler.current
+    // 새 LocalClipboard는 ClipEntry를 플랫폼마다 따로 만들어야 해서, 글 한 줄 복사는 공용 코드 하나로 되는 옛 API로 둔다.
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
     val scope = remember(entry) {
         val unknown = mutableSetOf<String>()
         RenderScope(
@@ -352,6 +361,10 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                 }
                 is UiEvent.OpenUrl -> runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, event.url)) }
                 is UiEvent.OpenMenu -> onOpenMenu(event.key)
+                is UiEvent.Copy -> {
+                    clipboard.setText(AnnotatedString(event.text))
+                    event.message?.let { launch { snackbar.showSnackbar(it, withDismissAction = true) } }
+                }
             }
         }
     }

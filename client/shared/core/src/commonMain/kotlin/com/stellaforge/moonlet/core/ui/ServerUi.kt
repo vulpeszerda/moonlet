@@ -18,8 +18,9 @@ import kotlinx.serialization.json.JsonObject
  *    chips style segmented, list_item size large, card variant tinted, danger 버튼은 테두리.
  * 4: video 노드(미디어 스튜디오 영상, 설계 AR-20). Android는 앱 안에서 재생, 다른 기기는 fallback(포스터 → 브라우저).
  *    서버 compat.RENDERER는 3 그대로다 — video는 fallback을 실어 와 렌더러 3 앱도 그린다.
+ * 5: copy 명령(글을 클립보드에 넣고 안내, moonlet #145). 서버는 4 이하 앱에 복사 버튼을 그리지 않는다.
  */
-const val UI_RENDERER_VERSION = 4
+const val UI_RENDERER_VERSION = 5
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

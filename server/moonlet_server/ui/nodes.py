@@ -9,11 +9,12 @@
 값은 토큰 이름으로 쓴다(docs/design-system.md): 색 COLORS, 간격 SPACE, 모서리 RADIUS, 아이콘 크기 ICON_SIZE.
 렌더러는 숫자·"#RRGGBB"도 읽지만 Moonlet 화면은 쓰지 않는다(tests/test_ui_design_tokens.py가 막는다).
 렌더러 3을 모르는 앱에는 ui/compat.py가 새 노드·이름을 옛 노드·값으로 낮춰 보낸다.
-명령: 노드의 click/action, 액션 결과의 effects에 같은 형태로 쓴다(call · navigate · back · reload · toast · open_url · open_menu · render).
+명령: 노드의 click/action, 액션 결과의 effects에 같은 형태로 쓴다(call · navigate · back · reload · toast · open_url · open_menu · copy · render).
 
 렌더러 3: 노드 status·count·avatar·section·empty_state, 화면 fab, toast action, checkbox shape="circle",
 chips style="segmented", list_item size="large", card variant="tinted", 토큰 이름(색·간격·모서리·아이콘 크기).
 렌더러 4: 노드 video(fallback이 있어 compat.py로 낮추지 않는다 — 서버 compat.RENDERER는 3 그대로).
+렌더러 5: 명령 copy. 모르는 앱은 명령을 건너뛰므로, 화면은 ctx.client_version으로 복사 버튼을 숨긴다.
 """
 
 from typing import Any
@@ -33,7 +34,7 @@ NODE_TYPES = frozenset(
         "video",  # 렌더러 4 — 모르는 앱·재생기 없는 기기는 fallback(포스터 + 브라우저 재생)
     }
 )
-COMMAND_TYPES = frozenset({"call", "navigate", "back", "reload", "toast", "open_url", "open_menu", "render"})
+COMMAND_TYPES = frozenset({"call", "navigate", "back", "reload", "toast", "open_url", "open_menu", "copy", "render"})
 
 # ---- 토큰 이름(값은 앱 theme/에 있다. 렌더러 2용 숫자는 compat.py) ----
 SPACE = {"none": 0, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32}
@@ -286,6 +287,11 @@ def toast(message: str, action: dict[str, Any] | None = None) -> Command:
 
 def open_url(url: str) -> Command:
     return {"type": "open_url", "url": url}
+
+
+def copy(text: str, message: str = "복사했어요") -> Command:
+    """(렌더러 5) 글을 클립보드에 넣고 message를 짧게 띄운다."""
+    return {"type": "copy", "text": text, "message": message}
 
 
 def open_menu(key: str) -> Command:
