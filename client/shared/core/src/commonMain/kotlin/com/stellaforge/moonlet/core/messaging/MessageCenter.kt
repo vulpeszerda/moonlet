@@ -68,12 +68,6 @@ class MessageCenter(
         _inbox.value = api.messages()
     }
 
-    suspend fun recipients(): List<Recipient> = api.recipients()
-
-    suspend fun send(toUserId: Int, title: String, body: String) {
-        api.sendMessage(SendMessageRequest(toUserId, title.trim(), body.trim()))
-    }
-
     internal suspend fun registerDevice(pushToken: String?) {
         api.registerDevice(DeviceRegisterRequest(device.deviceId, device.platform.wire, pushToken))
     }

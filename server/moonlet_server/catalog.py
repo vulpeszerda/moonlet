@@ -19,7 +19,8 @@ class Feature:
 
 FEATURES: tuple[Feature, ...] = (
     Feature("home", "홈", "main", 0, "home"),  # 폰에서는 하단 막대 맨 왼쪽 칸이 이 이름·아이콘으로 연다
-    Feature("messages", "대화", "main", 5, "chat", pin=1),
+    # 앱 안 알림센터(UP-90). 키는 역할 데이터가 기대므로 옛 이름 messages 그대로 둔다.
+    Feature("messages", "알림", "main", 5, "notifications", pin=1),
     Feature("checklist", "할 일", "main", 6, "task_alt", pin=2),
     Feature("vpn", "VPN", "main", 8, "open_in_new"),
     Feature("admin.members", "구성원", "admin", 100, "person"),

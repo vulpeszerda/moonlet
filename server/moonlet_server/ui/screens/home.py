@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from sqlalchemy import func, select
 
 from ...catalog import ALL_FEATURES
+from ...messaging import IS_NOTICE
 from ...models import Message, User, UserStatus
 from ...views import granted_keys
 from ..nodes import avatar, button, card, column, count, icon, list_item, open_menu, row, screen, section, text
@@ -57,7 +58,9 @@ def _today(now: datetime, items) -> dict:
 def _recent_count(ctx: UiContext) -> int:
     since = datetime.now(UTC) - timedelta(days=1)
     return ctx.session.scalar(
-        select(func.count()).select_from(Message).where(Message.user_id == ctx.user.id, Message.created_at >= since)
+        select(func.count())
+        .select_from(Message)
+        .where(Message.user_id == ctx.user.id, Message.created_at >= since, IS_NOTICE)
     )
 
 

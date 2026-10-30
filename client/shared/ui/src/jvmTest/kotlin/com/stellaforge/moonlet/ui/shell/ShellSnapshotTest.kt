@@ -20,6 +20,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.messaging.InboxMessage
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.model.MenuBadges
@@ -28,6 +29,8 @@ import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.messages.MessagesContent
+import com.stellaforge.moonlet.ui.messages.noticeTarget
 import com.stellaforge.moonlet.ui.sdui.RenderScope
 import com.stellaforge.moonlet.ui.sdui.ServerScreenContent
 import com.stellaforge.moonlet.ui.sdui.UiEntry
@@ -50,7 +53,15 @@ import kotlin.test.Test
 class ShellSnapshotTest {
     private val json = Json { ignoreUnknownKeys = true }
 
-    private class Shot(val name: String, val who: Who, val selected: String, val screen: UiScreen?, val title: String? = null, val scrollToEnd: Boolean = false)
+    private class Shot(
+        val name: String,
+        val who: Who,
+        val selected: String,
+        val screen: UiScreen?,
+        val title: String? = null,
+        val scrollToEnd: Boolean = false,
+        val native: (@Composable () -> Unit)? = null,
+    )
 
     private class Who(val me: Me, val badges: Map<String, Int>)
 
@@ -70,11 +81,23 @@ class ShellSnapshotTest {
             Shot("family-home", family, Menu.HOME, screen(dir, "home.family")),
             Shot("family-todo", family, Menu.CHECKLIST, screen(dir, "checklist")),
             Shot("family-all", family, ALL, screen(dir, "all.family")),
+            // 앱 안 알림센터 '알림'(UP-90, 앱 전용 화면). 막대 이름·아이콘은 서버 메뉴 값. tf 알림은 tf를 볼 수 있는 사람에게만 남는다.
+            Shot("notices", owner, Menu.MESSAGES, null, title = "알림", native = { Notices(owner, NOTICES) }),
+            Shot("family-notices", family, Menu.MESSAGES, null, title = "알림", native = { Notices(family, NOTICES.filter { it.kind != "tf" }) }),
         )
         val images = shots.associate { it.name to draw(it) }
         images.forEach { (name, image) -> File(out, "shell-$name.phone.png").writeBytes(png(image)) }
         File(out, "shell-route.png").writeBytes(png(sideBySide(listOf("home", "todo", "all", "vpn", "tf").map(images::getValue))))
         File(out, "shell-all.png").writeBytes(png(sideBySide(listOf("all", "all-end", "family-home", "family-all").map(images::getValue))))
+        File(out, "shell-notices.png").writeBytes(png(sideBySide(listOf("notices", "family-notices").map(images::getValue))))
+    }
+
+    @Composable
+    private fun Notices(who: Who, inbox: List<InboxMessage>) {
+        val menus = who.me.menus.map { it.key }.toSet()
+        Box(Modifier.padding(horizontal = 20.dp, vertical = Space.LG)) {
+            MessagesContent(inbox) { m -> noticeTarget(m, menus)?.let { {} } }
+        }
     }
 
     private fun who(dir: File, who: String): Who? {
@@ -110,7 +133,9 @@ class ShellSnapshotTest {
                 MoonletTopBar(topBar, fallbackTitle = shot.title, fallbackBack = if (stacked) ({}) else null)
                 Box(Modifier.weight(1f)) {
                     val screen = shot.screen
-                    if (screen == null) {
+                    if (shot.native != null) {
+                        shot.native.invoke()
+                    } else if (screen == null) {
                         Text("(VPN 화면 — 기기 VPN이 있어야 그려져 이 그림에서는 비워 둠)", color = c.textMuted, modifier = Modifier.padding(Space.XL))
                     } else {
                         val entry = remember { UiEntry(screen.route, screen.params).also { it.show(screen, keepEdits = false) } }
@@ -149,6 +174,13 @@ class ShellSnapshotTest {
     private fun png(image: Image): ByteArray = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
 
     private companion object {
+        // 실제 서버가 남기는 모양(tf.py ask_payload · app_updates.announce). 사람이 보낸 옛 메시지는 화면에서 빠진다.
+        val NOTICES = listOf(
+            InboxMessage("n4", "tf", "의견이 필요해요 · moonlet", "'대화'를 알림센터로 바꿀까요?", "2026-10-30T02:12:00Z"),
+            InboxMessage("n3", "app_update", "Moonlet 업데이트", "Android 0.1.18이 나왔어요", "2026-10-30T01:40:00Z"),
+            InboxMessage("n2", "app_update", "Moonlet 업데이트", "Android 0.1.17이 나왔어요", "2026-10-29T01:00:00Z"),
+            InboxMessage("m1", "message", "엄마: 장보기", "우유랑 계란 사 왔어요", "2026-10-28T08:05:00Z", senderId = 1, senderName = "엄마"),
+        )
         const val WIDTH = 360
         const val HEIGHT = 780
         const val TOP_BAR = 64

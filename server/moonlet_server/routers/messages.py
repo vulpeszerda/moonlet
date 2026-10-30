@@ -5,8 +5,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from ..deps import CurrentUser, MessengerDep, SessionDep, require_permission
-from ..messaging import message_payload
-from ..models import Device, Message, User, UserStatus
+from ..messaging import IS_NOTICE, message_payload
+from ..models import Device, Message, User
 
 router = APIRouter(prefix="/api", tags=["messages"])
 
@@ -52,7 +52,7 @@ def unregister_device(device_id: str, user: CurrentUser, session: SessionDep) ->
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-# ---- 메시지 ----
+# ---- 알림(앱 안 알림센터, UP-90 — 사람끼리 보내기는 없앴다) ----
 
 
 class MessageOut(BaseModel):
@@ -61,15 +61,9 @@ class MessageOut(BaseModel):
     title: str
     body: str
     created_at: str
-    # 사람이 보낸 메시지만 있다(시스템 메시지는 None). 앱은 아바타 색에 id를, 행 머리에 이름을 쓴다.
+    # 사람이 보낸 옛 메시지에만 있었다. 목록에서 거르므로 지금은 늘 None(옛 앱이 읽는 형식이라 둔다).
     sender_id: int | None = None
     sender_name: str | None = None
-
-
-class SendRequest(BaseModel):
-    to_user_id: int
-    title: str = Field(min_length=1, max_length=200)
-    body: str = Field(min_length=1, max_length=4000)
 
 
 class AckRequest(BaseModel):
@@ -77,33 +71,16 @@ class AckRequest(BaseModel):
     message_ids: list[str] = Field(max_length=500)
 
 
-class Recipient(BaseModel):
-    id: int
-    label: str
-
-
 @router.get("/messages")
 def list_messages(user: MessagesUser, session: SessionDep, limit: int = 50) -> list[MessageOut]:
+    """알림 목록(앱 소식·tf 알림). 사람끼리 보낸 옛 메시지는 지우지 않고 여기서만 거른다(UP-90)."""
     messages = session.scalars(
-        select(Message).where(Message.user_id == user.id).order_by(Message.created_at.desc()).limit(min(limit, 200))
+        select(Message)
+        .where(Message.user_id == user.id, IS_NOTICE)
+        .order_by(Message.created_at.desc())
+        .limit(min(limit, 200))
     )
     return [MessageOut(**message_payload(m)) for m in messages]
-
-
-@router.get("/messages/recipients")
-def list_recipients(_: MessagesUser, session: SessionDep) -> list[Recipient]:
-    users = session.scalars(select(User).where(User.status != UserStatus.DISABLED).order_by(User.created_at))
-    return [Recipient(id=u.id, label=u.display_name or u.email) for u in users]
-
-
-@router.post("/messages", status_code=status.HTTP_202_ACCEPTED)
-async def send_message(body: SendRequest, user: MessagesUser, session: SessionDep, messenger: MessengerDep) -> MessageOut:
-    target = session.get(User, body.to_user_id)
-    if target is None or target.status == UserStatus.DISABLED:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "받는 사람을 찾을 수 없습니다")
-    title = f"{user.display_name or user.email}: {body.title}"
-    message = messenger.send(target.id, title=title, body=body.body, sender_id=user.id)
-    return MessageOut(**message_payload(message, sender=user))
 
 
 @router.post("/messages/ack", status_code=status.HTTP_204_NO_CONTENT)

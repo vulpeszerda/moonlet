@@ -21,7 +21,7 @@ from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 UI = {"X-Moonlet-UI": "3"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
-FAMILY = "family@example.com"  # crew(가족) 계정 — '전체' 화면에 메뉴가 대화·할 일 둘뿐이다
+FAMILY = "family@example.com"  # crew(가족) 계정 — '전체' 화면에 메뉴가 알림·할 일 둘뿐이다
 SNAPSHOTS = [
     ("home", "home", {}),
     ("home.family", "home", {}),  # 이름이 .family로 끝나면 가족 계정으로 그린다
@@ -115,8 +115,11 @@ def render_snapshots(env, ui=UI):
     for text in CHECKLIST:
         action(client, owner, "checklist", "add", form={"text": text})
     family_id = next(u["id"] for u in client.get("/api/admin/members", headers=owner).json() if u["email"] == FAMILY)
-    for title in ("저녁 몇 시에 와?", "우유 사 왔어요"):
-        client.post("/api/messages", json={"to_user_id": family_id, "title": title, "body": "내용"}, headers=owner)
+    async def notify(title):  # 앱 안 알림(앱 소식 — 사람끼리 보내기는 없다, UP-90)
+        client.app.state.messenger.send(family_id, title=title, body="내용", kind="app_update")
+
+    for title in ("Moonlet 업데이트", "새 버전이 있어요"):
+        client.portal.call(notify, title)
     page = _post(client, owner, "checklist", {}).json()
     item = next(n["action"]["params"]["id"] for n in walk(page) if n.get("type") == "list_item")
 

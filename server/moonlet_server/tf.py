@@ -29,6 +29,7 @@ from urllib.parse import urlencode
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .messaging import record_notice
 from .models import Device, Record, User
 from .push import PushSender
 
@@ -36,6 +37,7 @@ log = logging.getLogger(__name__)
 
 ACCESS_COLLECTION = "tf_access"
 NOTIFIED_COLLECTION = "tf_notified"  # 노드마다 의견 요청 알림을 보낸 티켓(#55)
+NOTICE_KIND = "tf"  # 앱 안 알림 목록(messages 표)에 남기는 의견 요청의 kind
 DEFAULT_NODES_FILE = Path.home() / ".config" / "taskforce" / "nodes.toml"
 TICKET_ID = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 MODULE_ADDR = re.compile(r"^/?[A-Za-z0-9_-]{1,32}$")
@@ -402,7 +404,8 @@ class TfWatcher:
             await self.notify_asks(node)
 
     async def notify_asks(self, node: Node) -> None:
-        """inbox의 의견 요청 중 아직 알리지 않은 것을 그 인스턴스를 볼 수 있는 사람의 안드로이드 기기로 보낸다.
+        """inbox의 의견 요청 중 아직 알리지 않은 것을 그 인스턴스를 볼 수 있는 사람의 안드로이드 기기로 보내고,
+        그 사람들의 앱 안 알림 목록에도 남긴다(모든 기기에서 보인다).
 
         보낸 티켓은 DB에 남겨 watch 재연결·서버 재시작 뒤에도 다시 보내지 않는다. 노드를 처음 볼 때는 지금 inbox를
         기록만 한다(이 기능을 켠 날 쌓여 있던 요청이 한꺼번에 울리지 않게).
@@ -431,10 +434,14 @@ class TfWatcher:
                 session.add(Record(collection=NOTIFIED_COLLECTION, data=data))
             else:
                 record.data = data
+            user_ids = users_for_instance(session, node.instance)
+            # 앱 안 알림 목록에도 남긴다(kind=tf, UP-90). 푸시는 아래에서 지금처럼 따로 보낸다.
+            for item in fresh:
+                payload = ask_payload(node, item)
+                record_notice(session, user_ids, NOTICE_KIND, payload["title"], payload["body"])
             session.commit()
             if not fresh and not gone:
                 return
-            user_ids = users_for_instance(session, node.instance)
             tokens = list(session.scalars(
                 select(Device.push_token).where(
                     Device.user_id.in_(user_ids), Device.platform == "android", Device.push_token.is_not(None)

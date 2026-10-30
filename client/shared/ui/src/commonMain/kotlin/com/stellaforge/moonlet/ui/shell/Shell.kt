@@ -248,7 +248,7 @@ private fun Destination(core: MoonletCore, me: Me, key: String, menu: Menu?, onO
         menu.key == Menu.ADMIN_MEMBERS -> MembersScreen(core, me)
         menu.key == Menu.ADMIN_ROLES -> RolesScreen(core)
         menu.key == Menu.ADMIN_CLAUDE -> ClaudeScreen(core)
-        menu.key == Menu.MESSAGES -> MessagesScreen(core, me)
+        menu.key == Menu.MESSAGES -> MessagesScreen(core, me, onOpenMenu)
         menu.key == Menu.VPN -> VpnScreen(core)
         // 메뉴 키마다 화면 스택을 따로 둔다(key가 바뀌면 다른 ViewModel).
         else -> ServerScreen(core, menu, onOpenMenu)

@@ -61,9 +61,6 @@ internal object FlexibleIntSerializer : KSerializer<Int?> {
     }
 }
 
-@Serializable
-data class Recipient(val id: Int, val label: String)
-
 enum class DeliveryChannel { WebSocket, Push }
 
 /** 서버의 Device.platform 값과 같다. */
@@ -85,11 +82,4 @@ internal data class DeviceRegisterRequest(
 internal data class AckRequest(
     @SerialName("device_id") val deviceId: String,
     @SerialName("message_ids") val messageIds: List<String>,
-)
-
-@Serializable
-internal data class SendMessageRequest(
-    @SerialName("to_user_id") val toUserId: Int,
-    val title: String,
-    val body: String,
 )

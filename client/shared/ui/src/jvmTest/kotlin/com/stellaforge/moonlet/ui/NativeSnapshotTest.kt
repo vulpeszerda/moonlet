@@ -10,7 +10,6 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import com.stellaforge.moonlet.core.messaging.InboxMessage
-import com.stellaforge.moonlet.core.messaging.Recipient
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Member
 import com.stellaforge.moonlet.core.model.RoleRef
@@ -36,10 +35,11 @@ class NativeSnapshotTest {
         permissions = emptyList(),
         menus = emptyList(),
     )
+    // 알림센터(UP-90): tf 의견 요청 · 앱 소식. 사람이 보낸 옛 메시지(m1)는 화면에서 빠진다.
     private val inbox = listOf(
-        InboxMessage("m4", "message", "아빠: 퇴근", "지금 출발해요. 30분 뒤 도착!", "2026-10-29T09:12:00Z", senderId = 2, senderName = "아빠"),
-        InboxMessage("m3", "message", "하늘: 숙제", "수학 숙제 다 했어요", "2026-10-29T06:40:00Z", senderId = 3, senderName = "하늘"),
-        InboxMessage("m2", "app_update", "Moonlet 업데이트", "새 버전 0.1.8이 있어요", "2026-10-28T01:00:00Z"),
+        InboxMessage("n4", "tf", "의견이 필요해요 · moonlet", "'대화'를 알림센터로 바꿀까요?", "2026-10-29T09:12:00Z"),
+        InboxMessage("n3", "app_update", "Moonlet 업데이트", "새 버전 0.1.18이 있어요", "2026-10-29T06:40:00Z"),
+        InboxMessage("n2", "app_update", "Moonlet 업데이트", "새 버전 0.1.17이 있어요", "2026-10-28T01:00:00Z"),
         InboxMessage("m1", "message", "엄마: 장보기", "우유랑 계란 사 왔어요", "2026-10-27T08:05:00Z", senderId = 1, senderName = "엄마"),
     )
 
@@ -54,7 +54,7 @@ class NativeSnapshotTest {
             "native-messages" to {
                 // 앱에서는 ScreenScaffold가 주는 여백 안에 그려진다.
                 Box(Modifier.padding(horizontal = 20.dp, vertical = Space.LG)) {
-                    MessagesContent(inbox, listOf(Recipient(2, "아빠"), Recipient(3, "하늘")), null) { _, _, _ -> }
+                    MessagesContent(inbox) { m -> if (m.kind == "tf") ({}) else null }
                 }
             },
         )

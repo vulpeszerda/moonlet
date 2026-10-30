@@ -23,6 +23,16 @@ log = logging.getLogger(__name__)
 
 PENDING_REPLAY_WINDOW = timedelta(days=7)
 
+# 사람끼리 보낸 메시지의 kind. 보내기는 없앴고(UP-90), 남은 기록은 지우지 않고 알림 목록·수에서만 거른다.
+PERSON_KIND = "message"
+IS_NOTICE = Message.kind != PERSON_KIND
+
+
+def record_notice(session, user_ids, kind: str, title: str, body: str) -> None:
+    """기기로 보내지 않고 알림 목록에만 남긴다(푸시는 부르는 쪽이 따로 보낼 때). commit은 부르는 쪽이 한다."""
+    for user_id in user_ids:
+        session.add(Message(id=str(uuid.uuid4()), user_id=user_id, kind=kind, title=title[:200], body=body[:4000]))
+
 
 def message_payload(message: Message, sender: User | None = None) -> dict[str, str]:
     """웹소켓·FCM 공통 페이로드. FCM data는 문자열만 허용하므로 값은 모두 문자열이다.
