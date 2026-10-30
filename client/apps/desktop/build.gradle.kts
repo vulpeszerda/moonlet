@@ -13,6 +13,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.swing)
     // 원격 조종의 창 목록·창 앞으로·유휴 시간·소리 키(Windows user32). AWT Robot에 없는 것만 쓴다.
     implementation(libs.jna.platform)
+    testImplementation(kotlin("test"))
 }
 
 // Desktop OAuth 클라이언트 ID/secret은 git에 넣지 않고 client/local.properties에서 읽는다.

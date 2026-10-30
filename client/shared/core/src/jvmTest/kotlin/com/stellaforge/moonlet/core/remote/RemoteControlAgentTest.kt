@@ -50,6 +50,11 @@ class RemoteControlAgentTest {
         override suspend fun focus(id: Long): Boolean { calls += "focus $id"; return true }
         var clipboard = ""
         override suspend fun copy(): String { calls += "copy"; return clipboard }
+        var shell = RemoteShellResult(0, "", "", timedOut = false, truncated = false)
+        override suspend fun powershell(command: String, timeoutMs: Long, maxChars: Int): RemoteShellResult {
+            calls += "powershell $command $timeoutMs $maxChars"
+            return shell
+        }
     }
 
     private val sent = mutableListOf<JsonObject>()
@@ -99,7 +104,8 @@ class RemoteControlAgentTest {
         assertTrue(state["enabled"]!!.jsonPrimitive.boolean)
         assertNull(state["until"]) // 기한을 보내지 않는다 — 서버는 없으면 "끌 때까지"로 본다
         // 서버는 ops에 없는 명령을 "앱 업데이트 필요"로 막는다 — 새 명령을 넣으면 여기에도 들어가야 한다.
-        assertEquals("2", state["rc_version"]!!.jsonPrimitive.contentOrNull)
+        assertEquals("3", state["rc_version"]!!.jsonPrimitive.contentOrNull)
+        assertTrue("powershell" in RemoteControlAgent.OPS)
         assertEquals(RemoteControlAgent.OPS, state["ops"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals("shot", agent.status.value.lastOp) // '조종 중' 표시창에 나오는 마지막 명령
     }
@@ -110,7 +116,7 @@ class RemoteControlAgentTest {
         agent.enable()
         agent.onFrame(rc("1", "key", """{"combo":"hyper+x"}"""))
         agent.onFrame(rc("2", "click", """{"x":"a"}"""))
-        agent.onFrame(rc("3", "powershell", "{}"))
+        agent.onFrame(rc("3", "format", "{}"))
         agent.onFrame(rc("4", "move", """{"x":1,"y":1}"""))
         runCurrent()
         assertEquals(listOf("bad_args", "bad_args", "bad_op"), results().take(3).map { it["error"]!!.jsonObject["code"]!!.jsonPrimitive.contentOrNull })
@@ -170,6 +176,32 @@ class RemoteControlAgentTest {
         assertEquals("true", copy["truncated"]!!.jsonPrimitive.content)
         assertEquals("bad_args", results()[1]["error"]!!.jsonObject["code"]!!.jsonPrimitive.contentOrNull)
         assertEquals(listOf("copy", "key volumeup 0"), host.calls)
+    }
+
+    @Test
+    fun powershellReturnsExitCodeAndOutput() = runTest {
+        val agent = agent()
+        agent.enable()
+        host.shell = RemoteShellResult(1, "", "Get-Item : 경로 없음", timedOut = false, truncated = false)
+        agent.onFrame(rc("1", "powershell", """{"command":"Get-Item nope","timeout_s":5}"""))
+        runCurrent()
+        host.shell = RemoteShellResult(null, "반쯤", "", timedOut = true, truncated = true)
+        agent.onFrame(rc("2", "powershell", """{"command":"Start-Sleep 999"}"""))
+        agent.onFrame(rc("3", "powershell", """{"command":"  "}"""))
+        runCurrent()
+        assertEquals(
+            listOf("powershell Get-Item nope 5000 ${RemoteControlAgent.PS_OUTPUT_MAX}", "powershell Start-Sleep 999 60000 ${RemoteControlAgent.PS_OUTPUT_MAX}"),
+            host.calls,
+        )
+        val failed = results()[0]["data"]!!.jsonObject
+        assertEquals("1", failed["exit_code"]!!.jsonPrimitive.content)
+        assertEquals("Get-Item : 경로 없음", failed["stderr"]!!.jsonPrimitive.content)
+        assertEquals("false", failed["timed_out"]!!.jsonPrimitive.content)
+        val timedOut = results()[1]["data"]!!.jsonObject
+        assertNull(timedOut["exit_code"]!!.jsonPrimitive.contentOrNull)
+        assertEquals("true", timedOut["timed_out"]!!.jsonPrimitive.content)
+        assertEquals("true", timedOut["truncated"]!!.jsonPrimitive.content)
+        assertEquals("bad_args", results()[2]["error"]!!.jsonObject["code"]!!.jsonPrimitive.contentOrNull)
     }
 
     @Test

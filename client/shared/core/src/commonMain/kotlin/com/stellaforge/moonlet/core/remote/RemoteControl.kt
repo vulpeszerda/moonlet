@@ -67,6 +67,15 @@ data class RemoteInfo(
     val secureDesktop: Boolean?,
 )
 
+/** PowerShell 실행 결과. [exitCode]는 시간 초과로 끝냈으면 null. 출력은 앞 [RemoteControlAgent.PS_OUTPUT_MAX]자까지만. */
+data class RemoteShellResult(
+    val exitCode: Int?,
+    val stdout: String,
+    val stderr: String,
+    val timedOut: Boolean,
+    val truncated: Boolean,
+)
+
 /** 플랫폼이 구현하는 캡처·입력. 모든 좌표는 조종 좌표다. */
 interface RemoteControlHost {
     val hostName: String
@@ -90,6 +99,11 @@ interface RemoteControlHost {
     suspend fun focus(id: Long): Boolean
     /** Ctrl+C로 지금 선택한 것을 복사해 글자를 돌려준다. 원래 클립보드는 되돌린다 — 사람이 전에 복사한 것은 읽지 않는다. */
     suspend fun copy(): String
+    /**
+     * [command]를 PowerShell로 돌린다(사람 결정 UP-94). [timeoutMs]가 지나면 끝내고(자식 프로세스까지) timedOut.
+     * 표준 출력·오류는 각각 앞 [maxChars]자까지만 돌려준다.
+     */
+    suspend fun powershell(command: String, timeoutMs: Long, maxChars: Int): RemoteShellResult
 }
 
 /** 조종 좌표(캡처 이미지 픽셀) ↔ 화면 논리 좌표. 배율 100~200%에서 같은 식 하나로 맞는다. */
@@ -299,6 +313,19 @@ class RemoteControlAgent(
                 if (text.length > COPY_MAX) put("truncated", true)
             }
         }
+        "powershell" -> {
+            val command = args["command"]?.jsonPrimitive?.contentOrNull
+            if (command.isNullOrBlank()) throw RemoteError("bad_args", "command가 필요합니다")
+            val timeoutS = (args["timeout_s"]?.jsonPrimitive?.intOrNull ?: PS_TIMEOUT_DEFAULT_S).coerceIn(1, PS_TIMEOUT_MAX_S)
+            val r = host.powershell(command, timeoutS * 1000L, PS_OUTPUT_MAX)
+            buildJsonObject {
+                put("exit_code", r.exitCode)
+                put("stdout", r.stdout)
+                put("stderr", r.stderr)
+                put("timed_out", r.timedOut)
+                if (r.truncated) put("truncated", true)
+            }
+        }
         else -> throw RemoteError("bad_op", "모르는 명령: $op")
     }.also { if (op in INPUT_OPS) lastInputAt = now() }
 
@@ -335,7 +362,7 @@ class RemoteControlAgent(
                 }
                 put("monitors", screen.monitors)
             }
-            put("rc_version", 2)
+            put("rc_version", 3)
             putJsonArray("ops") { OPS.forEach { add(it) } }
         }
         scope.launch { send(frame.toString()) }
@@ -358,10 +385,14 @@ class RemoteControlAgent(
 
     companion object {
         /** 이 앱이 아는 명령. rc_state로 서버에 알린다 — 서버는 모르는 명령을 보내지 않고 "앱 업데이트 필요"로 돌려준다. */
-        val OPS = listOf("shot", "move", "click", "drag", "scroll", "type", "key", "info", "windows", "focus", "copy")
+        val OPS = listOf("shot", "move", "click", "drag", "scroll", "type", "key", "info", "windows", "focus", "copy", "powershell")
         private val INPUT_OPS = setOf("move", "click", "drag", "scroll", "type", "key", "focus", "copy")
         private val MODS = setOf("ctrl", "shift", "alt", "win")
         const val COPY_MAX = 20_000
+        /** powershell 표준 출력·오류 각각의 상한(글자). 서버 결과 한도 4MB 아래. */
+        const val PS_OUTPUT_MAX = 100_000
+        private const val PS_TIMEOUT_DEFAULT_S = 60
+        private const val PS_TIMEOUT_MAX_S = 600
         private val EMPTY = JsonObject(emptyMap())
         private const val KEY_ENABLED = "moonlet.rc.enabled"
         /** 1.0.9가 저장하던 기한. 이제는 지난 기한을 읽고 지우기만 한다. */

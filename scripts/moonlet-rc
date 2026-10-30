@@ -18,6 +18,8 @@ Moonlet 서버의 로컬 창구(127.0.0.1:8792, server/moonlet_server/rc_local.p
   moonlet-rc focus 창id|"제목 일부"  (창을 앞으로)
   moonlet-rc copy                   (Ctrl+C 한 글자를 출력, PC 클립보드는 되돌림)
   moonlet-rc batch "key win+r" "wait 400" "type notepad" "key enter" [--shot]
+  moonlet-rc ps "Get-Date" [--timeout 60]   (PowerShell 실행 — 표준 출력·오류를 그대로, 종료 코드로 끝남)
+  moonlet-rc ps --stdin [--timeout 60]      (여러 줄 명령을 표준 입력으로)
   moonlet-rc log [-n 20]
 
 설정(환경 변수): MOONLET_RC_URL(기본 http://127.0.0.1:8792), MOONLET_RC_TOKEN_FILE(기본 ~/srv/moonlet/secrets/rc-local.token).
@@ -68,6 +70,8 @@ def _token() -> str:
 
 
 def _request(method: str, path: str, body: dict | None = None, timeout: float = 40) -> object:
+    if body and body.get("op") == "powershell":
+        timeout += body["args"].get("timeout_s", 60)
     url = (os.environ.get("MOONLET_RC_URL") or DEFAULT_URL).rstrip("/") + path
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(url, data=data, method=method, headers={
@@ -251,6 +255,23 @@ def cmd_copy(args: argparse.Namespace) -> None:
         print(f"(앞 {len(data.get('text', ''))}자만 — 전체 {data.get('chars')}자)", file=sys.stderr)
 
 
+def cmd_ps(args: argparse.Namespace) -> int:
+    if args.stdin == (args.command is not None):
+        raise RcFailed("명령을 주거나 --stdin 중 하나")
+    command = sys.stdin.read() if args.stdin else args.command
+    data = _do(args, "powershell", {"command": command, "timeout_s": args.timeout})
+    sys.stdout.write(data.get("stdout", ""))
+    sys.stderr.write(data.get("stderr", ""))
+    if data.get("truncated"):
+        print("(출력이 길어 앞부분만 받음)", file=sys.stderr)
+    if data.get("timed_out"):
+        raise RcFailed(f"{args.timeout}초 안에 끝나지 않아 PC에서 끝냄 — 출력은 그때까지의 것")
+    code = data.get("exit_code")
+    if code:
+        print(f"(종료 코드 {code})", file=sys.stderr)
+    return 0 if code == 0 else 1
+
+
 def cmd_batch(args: argparse.Namespace) -> None:
     steps = []
     for i, line in enumerate(args.steps, 1):
@@ -361,6 +382,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--shot", action="store_true", help="모두 끝나면 shot")
     p.set_defaults(fn=cmd_batch)
 
+    p = sub.add_parser("ps", help="PowerShell 명령 실행(출력·종료 코드를 받음). PC를 바꾸는 명령은 맡은 일 범위 안에서만")
+    p.add_argument("command", nargs="?")
+    p.add_argument("--stdin", action="store_true", help="표준 입력에서 명령 읽기(여러 줄)")
+    p.add_argument("--timeout", type=int, default=60, help="제한 시간 초(1~600, 넘으면 PC에서 끝냄)")
+    p.set_defaults(fn=cmd_ps)
+
     p = sub.add_parser("log", help="최근 조종 기록")
     p.add_argument("-n", type=int, default=20)
     p.set_defaults(fn=cmd_log)
@@ -373,11 +400,10 @@ PARSER = build_parser()
 def main(argv: list[str] | None = None) -> int:
     args = PARSER.parse_args(argv)
     try:
-        args.fn(args)
+        return args.fn(args) or 0
     except RcFailed as e:
         print(f"moonlet-rc: {e}", file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == "__main__":
