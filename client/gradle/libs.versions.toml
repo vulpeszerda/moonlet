@@ -19,6 +19,7 @@ androidx-fragment = "1.9.1"
 wireguard-tunnel = "1.0.20260102"
 coil = "3.6.3"
 navigationevent = "1.1.0"
+jna = "5.17.0"
 
 android-compileSdk = "37"
 android-targetSdk = "36"
@@ -35,6 +36,7 @@ lifecycle-viewmodel-compose = { module = "org.jetbrains.androidx.lifecycle:lifec
 
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
+jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }

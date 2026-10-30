@@ -1,10 +1,12 @@
 """원격 조종: 맥미니의 AI(CLI moonlet-rc)가 Windows PC의 Moonlet 데스크톱 앱을 웹소켓으로 조종한다.
 
-  기기 → 서버: {"type":"rc_state","enabled","until","host","screen":{w,h,…},"rc_version"}  (ready 뒤, 바뀔 때마다)
+  기기 → 서버: {"type":"rc_state","enabled","until","host","screen":{w,h,…},"rc_version","ops":[…]}  (ready 뒤, 바뀔 때마다)
+               ops는 rc_version 2부터 — 기기가 아는 명령. 없으면 1차 명령(V1_OPS)만 안다.
                {"type":"rc_result","id","ok","data"|"error":{"code","message"}}
   서버 → 기기: {"type":"rc","id","op","args","timeout_ms"}
                {"type":"rc_off","reason"}  (기기가 허용 스위치를 끈다)
 명령은 줄 세우지 않고(기기가 꺼져 있으면 바로 실패), 결과가 안 오면 다시 보내지 않고 "모름"으로 돌려준다.
+batch(여러 명령 + wait)는 서버가 풀어 하나씩 보낸다 — 기기는 batch를 모른다. 단계마다 기록한다.
 조종 API는 rc_local.py의 로컬 포트에만 있다. 모든 명령은 Record `rc_log`에 남긴다(비밀 입력은 가림).
 """
 
@@ -32,8 +34,15 @@ TYPE_LOG_CHARS = 200
 # 스크린샷 프레임 한도. 기기는 PNG가 1.5MB를 넘으면 JPEG로 바꿔 보낸다(uvicorn 웹소켓 기본 한도 16MB 아래).
 RESULT_MAX_BYTES = 4 * 1024 * 1024
 
-OPS = ("shot", "move", "click", "scroll", "type", "key")
+V1_OPS = ("shot", "move", "click", "scroll", "type", "key")
+# 기기로 가는 명령. drag부터는 rc_version 2 앱만 안다.
+DEVICE_OPS = (*V1_OPS, "drag", "info", "windows", "focus", "copy")
+OPS = (*DEVICE_OPS, "batch")
 BUTTONS = ("left", "right", "middle")
+MODS = ("ctrl", "shift", "alt", "win")
+BATCH_MAX = 50
+WAIT_MAX_MS = 10_000
+BATCH_WAIT_MAX_MS = 30_000
 
 
 class RcError(Exception):
@@ -90,11 +99,25 @@ def validate(op: str, args: dict[str, Any]) -> dict[str, Any]:
         case "click":
             button = args.get("button", "left")
             count = args.get("count", 1)
-            if button not in BUTTONS or count not in (1, 2):
-                raise RcError(400, "bad_args", "button은 left|right|middle, count는 1|2입니다")
-            return {"x": need_int("x"), "y": need_int("y"), "button": button, "count": count}
+            if button not in BUTTONS or isinstance(count, bool) or count not in (1, 2, 3):
+                raise RcError(400, "bad_args", "button은 left|right|middle, count는 1|2|3입니다")
+            out = {"x": need_int("x"), "y": need_int("y"), "button": button, "count": count}
+            mods = args.get("mods") or []
+            if not isinstance(mods, list) or any(m not in MODS for m in mods) or len(set(mods)) != len(mods):
+                raise RcError(400, "bad_args", f"mods는 {'|'.join(MODS)} 목록입니다")
+            if mods:
+                out["mods"] = mods
+            return out
+        case "drag":
+            button = args.get("button", "left")
+            if button not in BUTTONS:
+                raise RcError(400, "bad_args", "button은 left|right|middle입니다")
+            return {"x": need_int("x"), "y": need_int("y"), "x2": need_int("x2"), "y2": need_int("y2"), "button": button}
         case "scroll":
-            return {"x": need_int("x"), "y": need_int("y"), "dy": need_int("dy", -100, 100)}
+            out = {"x": need_int("x"), "y": need_int("y"), "dy": need_int("dy", -100, 100) if "dy" in args or "dx" not in args else 0}
+            if args.get("dx"):
+                out["dx"] = need_int("dx", -100, 100)
+            return out
         case "type":
             value = args.get("text")
             if not isinstance(value, str) or not value or len(value) > TYPE_MAX:
@@ -104,8 +127,46 @@ def validate(op: str, args: dict[str, Any]) -> dict[str, Any]:
             combo = args.get("combo")
             if not isinstance(combo, str) or not combo.strip() or len(combo) > 64:
                 raise RcError(400, "bad_args", "combo가 필요합니다(예: ctrl+l)")
-            return {"combo": combo.strip().lower()}
+            out = {"combo": combo.strip().lower()}
+            if args.get("hold_ms"):
+                out["hold_ms"] = need_int("hold_ms", 0, 5000)
+            return out
+        case "info" | "windows" | "copy":
+            return {}
+        case "focus":
+            return {"id": need_int("id", 1, 2**63 - 1)}
     raise RcError(400, "bad_op", f"모르는 명령입니다: {op} (가능: {', '.join(OPS)})")
+
+
+def validate_batch(args: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """batch의 steps를 모두 미리 확인한다. 하나라도 틀리면 아무것도 보내지 않는다. shot·batch는 넣을 수 없다."""
+    steps = args.get("steps")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= BATCH_MAX:
+        raise RcError(400, "bad_args", f"steps는 1~{BATCH_MAX}개 목록입니다")
+    out: list[tuple[str, dict[str, Any]]] = []
+    waited = 0
+    for i, step in enumerate(steps, 1):
+        if not isinstance(step, dict) or not isinstance(step.get("op"), str):
+            raise RcError(400, "bad_args", f"{i}번째 단계는 {{op, args}}입니다")
+        op, step_args = step["op"], step.get("args") or {}
+        if not isinstance(step_args, dict):
+            raise RcError(400, "bad_args", f"{i}번째 단계의 args는 객체입니다")
+        if op == "wait":
+            ms = step_args.get("ms")
+            if isinstance(ms, bool) or not isinstance(ms, int) or not 0 <= ms <= WAIT_MAX_MS:
+                raise RcError(400, "bad_args", f"{i}번째 wait의 ms는 0~{WAIT_MAX_MS}입니다")
+            waited += ms
+            out.append((op, {"ms": ms}))
+            continue
+        if op in ("shot", "batch"):
+            raise RcError(400, "bad_args", f"batch에는 {op}를 넣을 수 없습니다 — 끝난 뒤 따로 shot")
+        try:
+            out.append((op, validate(op, step_args)))
+        except RcError as e:
+            raise RcError(400, e.code, f"{i}번째 단계: {e.detail}") from None
+    if waited > BATCH_WAIT_MAX_MS:
+        raise RcError(400, "bad_args", f"wait 합계는 {BATCH_WAIT_MAX_MS}ms 이하입니다")
+    return out
 
 
 def need_int_in(region: dict[str, Any], key: str) -> int:
@@ -139,7 +200,7 @@ class RemoteControl:
     # ---- 웹소켓 쪽(routers/ws.py) ----
 
     def on_state(self, connection: Connection, frame: dict[str, Any]) -> None:
-        state = {k: frame.get(k) for k in ("enabled", "until", "host", "screen", "monitors", "rc_version")}
+        state = {k: frame.get(k) for k in ("enabled", "until", "host", "screen", "monitors", "rc_version", "ops")}
         state["enabled"] = frame.get("enabled") is True
         connection.rc_state = state
         self._last_state[connection.device_id] = state
@@ -183,6 +244,8 @@ class RemoteControl:
                     "enabled": state_enabled(state),
                     "until": (state or {}).get("until"),
                     "screen": known.get("screen"),
+                    "monitors": known.get("monitors"),
+                    "rc_version": known.get("rc_version"),
                     "controllable": reason is None,
                     "reason": reason,
                     "last_seen": row.last_seen_at.replace(tzinfo=UTC).isoformat() if row else None,
@@ -227,6 +290,8 @@ class RemoteControl:
 
     async def run(self, ref: str, op: str, args: dict[str, Any], secret: bool = False, actor: str = "ai") -> dict[str, Any]:
         """명령 하나를 보내고 결과 data를 돌려준다. 실패하면 RcError. 결과와 상관없이 기록한다."""
+        if op == "batch":
+            return await self._batch(ref, args, secret, actor)
         started = time.monotonic()
         device_id, host, error, data = ref, "", "error", None
         try:
@@ -259,6 +324,27 @@ class RemoteControl:
             log.info("원격 조종 %s device=%s ok=%s %sms", op, device_id, entry["ok"], ms)
             self._record(entry)
 
+    async def _batch(self, ref: str, args: dict[str, Any], secret: bool, actor: str) -> dict[str, Any]:
+        """steps를 차례로 run한다(단계마다 기록). 실패하면 거기서 멈추고 그때까지의 결과를 돌려준다 — 뒤 단계는 보내지 않는다."""
+        try:
+            steps = validate_batch(args)
+        except RcError as e:
+            self._record({"at": datetime.now(UTC).isoformat(timespec="seconds"), "actor": actor[:64], "device_id": ref, "host": "",
+                          "op": "batch", "args": {"steps": len(args.get("steps") or [])}, "ok": False, "error": e.code, "ms": 0})
+            raise
+        results: list[dict[str, Any]] = []
+        for op, step_args in steps:
+            if op == "wait":
+                await asyncio.sleep(step_args["ms"] / 1000)
+                results.append({"op": op, "ok": True})
+                continue
+            try:
+                results.append({"op": op, "ok": True, "data": await self.run(ref, op, step_args, secret, actor)})
+            except RcError as e:
+                results.append({"op": op, "ok": False, "error": e.code, "detail": e.detail})
+                break
+        return {"steps": results, "done": sum(r["ok"] for r in results), "total": len(steps)}
+
     async def _send(self, device_id: str, op: str, args: dict[str, Any]) -> dict[str, Any]:
         timeout = self.settings.rc_shot_timeout_seconds if op == "shot" else self.settings.rc_timeout_seconds
         lock = self._locks.setdefault(device_id, asyncio.Lock())
@@ -279,6 +365,8 @@ class RemoteControl:
                 reason = "unsupported"
             if reason is not None:
                 raise RcError(409, reason, _REASONS[reason])
+            if op not in (connection.rc_state.get("ops") or V1_OPS):
+                raise RcError(409, "needs_update", f"기기의 Moonlet 앱이 '{op}'를 모릅니다 — 앱 업데이트 필요")
             request_id = str(uuid.uuid4())
             key = (device_id, request_id)
             future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()

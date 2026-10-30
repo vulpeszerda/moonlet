@@ -10,7 +10,9 @@ from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
 LOG_ROWS = 50
-OP_LABELS = {"shot": "화면 보기", "move": "마우스 이동", "click": "클릭", "scroll": "스크롤", "type": "글자 입력", "key": "키", "off": "모두 끊기"}
+OP_LABELS = {"shot": "화면 보기", "move": "마우스 이동", "click": "클릭", "drag": "끌기", "scroll": "스크롤", "type": "글자 입력",
+             "key": "키", "info": "상태 보기", "windows": "창 목록", "focus": "창 앞으로", "copy": "복사해 읽기",
+             "batch": "여러 명령", "off": "모두 끊기"}
 STATES = {
     None: ("조종 가능", "live"),
     "disabled": ("허용 꺼짐", "idle"),
@@ -55,7 +57,9 @@ def _log_row(entry: dict) -> dict:
     op = entry.get("op", "")
     args = entry.get("args") or {}
     what = OP_LABELS.get(op, op)
-    if op in ("move", "click", "scroll") and "x" in args:
+    if op == "drag" and "x2" in args:
+        what += f" ({args.get('x')}, {args.get('y')}) → ({args.get('x2')}, {args.get('y2')})"
+    elif op in ("move", "click", "scroll") and "x" in args:
         what += f" ({args.get('x')}, {args.get('y')})"
     elif op == "type":
         what += f" “{args.get('text', '')}”"

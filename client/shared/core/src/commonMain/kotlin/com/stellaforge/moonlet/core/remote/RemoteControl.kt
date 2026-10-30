@@ -17,9 +17,13 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import kotlin.math.floor
 import kotlin.math.max
@@ -43,18 +47,49 @@ class RemoteShot(val format: String, val imageBase64: String, val w: Int, val h:
 /** 명령 실패. [code]는 서버·CLI가 그대로 보여 준다(bad_args·failed 등). */
 class RemoteError(val code: String, message: String) : Exception(message)
 
+/** 화면의 창 하나. [id]는 OS 창 핸들, [rect]는 조종 좌표(최소화면 null — 주 모니터 밖이면 범위를 벗어난 값). */
+data class RemoteWindow(
+    val id: Long,
+    val title: String,
+    val exe: String?,
+    val minimized: Boolean,
+    val rect: RemoteRegion?,
+    val foreground: Boolean,
+)
+
+/** 지금 상태. 못 구한 값은 null(예: OS 기능을 못 부름). [idleMs]는 사람·조종 가리지 않고 마지막 입력 뒤 시간. */
+data class RemoteInfo(
+    val cursorX: Int?,
+    val cursorY: Int?,
+    val idleMs: Long?,
+    val foreground: RemoteWindow?,
+    /** 잠금 화면·UAC 확인 창처럼 앱이 못 만지는 보안 화면이 떠 있나. */
+    val secureDesktop: Boolean?,
+)
+
 /** 플랫폼이 구현하는 캡처·입력. 모든 좌표는 조종 좌표다. */
 interface RemoteControlHost {
     val hostName: String
     fun screen(): RemoteScreen
     suspend fun shot(region: RemoteRegion?, cursor: Boolean): RemoteShot
     suspend fun move(x: Int, y: Int)
-    suspend fun click(x: Int, y: Int, button: String, count: Int)
-    suspend fun scroll(x: Int, y: Int, dy: Int)
+    /** [mods](ctrl·shift·alt·win)를 누른 채 [count]번(1~3) 누른다. */
+    suspend fun click(x: Int, y: Int, button: String, count: Int, mods: List<String>)
+    /** (x, y)에서 누르고 (x2, y2)까지 끌어 놓는다. */
+    suspend fun drag(x: Int, y: Int, x2: Int, y2: Int, button: String)
+    /** [dy] 세로(+아래), [dx] 가로(+오른쪽) 칸 수. */
+    suspend fun scroll(x: Int, y: Int, dy: Int, dx: Int)
     /** 글자를 넣고 넣은 글자 수를 돌려준다. */
     suspend fun type(text: String): Int
-    /** [RemoteKeys.parse]가 고른 키 이름들을 순서대로 누르고 거꾸로 뗀다. */
-    suspend fun key(keys: List<String>)
+    /** [RemoteKeys.parse]가 고른 키 이름들을 순서대로 누르고 [holdMs] 동안 있다가 거꾸로 뗀다. */
+    suspend fun key(keys: List<String>, holdMs: Int)
+    suspend fun info(): RemoteInfo
+    /** 보이는 최상위 창들(맨 앞 것부터). */
+    suspend fun windows(): List<RemoteWindow>
+    /** 창을 앞으로(최소화면 되살림). 앞으로 왔으면 true. */
+    suspend fun focus(id: Long): Boolean
+    /** Ctrl+C로 지금 선택한 것을 복사해 글자를 돌려준다. 원래 클립보드는 되돌린다 — 사람이 전에 복사한 것은 읽지 않는다. */
+    suspend fun copy(): String
 }
 
 /** 조종 좌표(캡처 이미지 픽셀) ↔ 화면 논리 좌표. 배율 100~200%에서 같은 식 하나로 맞는다. */
@@ -84,15 +119,25 @@ object RemoteCoordinates {
 
 /** key 명령의 조합 문자열("ctrl+shift+t", "win+r", "enter")을 키 이름 목록으로. 모르는 이름이면 [RemoteError]. */
 object RemoteKeys {
+    /** 문장 부호 키(미국 배열 자리 이름). '+'는 조합 구분자라 이름으로 쓴다. */
+    val PUNCTUATION = listOf("minus", "equals", "comma", "period", "slash", "semicolon", "quote",
+        "bracketleft", "bracketright", "backslash", "backquote")
+    /** 소리·재생 키 — AWT Robot에 없어 플랫폼이 OS 기능으로 누른다. */
+    val MEDIA = listOf("volumeup", "volumedown", "volumemute", "playpause", "nexttrack", "prevtrack")
     val NAMES: Set<String> = buildSet {
         addAll(listOf("ctrl", "alt", "shift", "win", "enter", "esc", "tab", "backspace", "delete", "home", "end",
             "pageup", "pagedown", "up", "down", "left", "right", "space", "hangul"))
-        for (i in 1..12) add("f$i")
+        addAll(listOf("insert", "printscreen", "capslock", "numlock", "scrolllock", "pause", "menu", "hanja"))
+        addAll(PUNCTUATION)
+        addAll(MEDIA)
+        for (i in 1..24) add("f$i")
         for (c in 'a'..'z') add(c.toString())
         for (c in '0'..'9') add(c.toString())
     }
     private val ALIASES = mapOf("control" to "ctrl", "escape" to "esc", "return" to "enter", "del" to "delete",
-        "windows" to "win", "cmd" to "win", "pgup" to "pageup", "pgdn" to "pagedown")
+        "windows" to "win", "cmd" to "win", "pgup" to "pageup", "pgdn" to "pagedown", "ins" to "insert", "prtsc" to "printscreen",
+        "-" to "minus", "=" to "equals", "," to "comma", "." to "period", "/" to "slash", ";" to "semicolon", "'" to "quote",
+        "[" to "bracketleft", "]" to "bracketright", "\\" to "backslash", "`" to "backquote")
 
     fun parse(combo: String): List<String> {
         val keys = combo.lowercase().split('+').map { it.trim() }.map { ALIASES[it] ?: it }
@@ -126,6 +171,7 @@ class RemoteControlAgent(
 
     private val commands = Channel<JsonObject>(Channel.UNLIMITED)
     private var sentScreen: RemoteScreen? = null
+    private var lastInputAt: Long? = null
 
     fun start() {
         scope.launch { for (command in commands) run(command) }
@@ -206,19 +252,69 @@ class RemoteControlAgent(
         }
         "move" -> { host.move(args.int("x"), args.int("y")); EMPTY }
         "click" -> {
-            val button = args["button"]?.jsonPrimitive?.contentOrNull ?: "left"
-            if (button !in setOf("left", "right", "middle")) throw RemoteError("bad_args", "button: $button")
-            host.click(args.int("x"), args.int("y"), button, args["count"]?.jsonPrimitive?.intOrNull ?: 1)
+            val mods = runCatching { args["mods"]?.jsonArray?.map { it.jsonPrimitive.content } }.getOrNull().orEmpty()
+            if (mods.any { it !in MODS }) throw RemoteError("bad_args", "mods: $mods")
+            host.click(args.int("x"), args.int("y"), args.button(), (args["count"]?.jsonPrimitive?.intOrNull ?: 1).coerceIn(1, 3), mods)
             EMPTY
         }
-        "scroll" -> { host.scroll(args.int("x"), args.int("y"), args.int("dy")); EMPTY }
+        "drag" -> { host.drag(args.int("x"), args.int("y"), args.int("x2"), args.int("y2"), args.button()); EMPTY }
+        "scroll" -> {
+            host.scroll(args.int("x"), args.int("y"), args["dy"]?.jsonPrimitive?.intOrNull ?: 0, args["dx"]?.jsonPrimitive?.intOrNull ?: 0)
+            EMPTY
+        }
         "type" -> {
             val text = args["text"]?.jsonPrimitive?.contentOrNull
             if (text.isNullOrEmpty()) throw RemoteError("bad_args", "text가 필요합니다")
             buildJsonObject { put("chars", host.type(text)) }
         }
-        "key" -> { host.key(RemoteKeys.parse(args["combo"]?.jsonPrimitive?.contentOrNull.orEmpty())); EMPTY }
+        "key" -> {
+            val keys = RemoteKeys.parse(args["combo"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            host.key(keys, (args["hold_ms"]?.jsonPrimitive?.intOrNull ?: 0).coerceIn(0, 5000))
+            EMPTY
+        }
+        "info" -> {
+            val info = host.info()
+            buildJsonObject {
+                if (info.cursorX != null && info.cursorY != null) putJsonObject("cursor") { put("x", info.cursorX); put("y", info.cursorY) }
+                info.idleMs?.let { put("idle_ms", it) }
+                // 마지막 조종 입력 뒤 시간. idle_ms가 이보다 눈에 띄게 짧으면 그 사이에 사람이 만졌다.
+                lastInputAt?.let { put("since_rc_input_ms", now() - it) }
+                info.secureDesktop?.let { put("secure_desktop", it) }
+                info.foreground?.let { put("foreground", it.toJson()) }
+            }
+        }
+        "windows" -> {
+            val windows = host.windows()
+            buildJsonObject { putJsonArray("windows") { windows.forEach { add(it.toJson()) } } }
+        }
+        "focus" -> {
+            val id = args["id"]?.jsonPrimitive?.longOrNull ?: throw RemoteError("bad_args", "id는 정수여야 합니다")
+            buildJsonObject { put("foreground", host.focus(id)) }
+        }
+        "copy" -> {
+            val text = host.copy()
+            buildJsonObject {
+                put("text", text.take(COPY_MAX))
+                put("chars", text.length)
+                if (text.length > COPY_MAX) put("truncated", true)
+            }
+        }
         else -> throw RemoteError("bad_op", "모르는 명령: $op")
+    }.also { if (op in INPUT_OPS) lastInputAt = now() }
+
+    private fun RemoteWindow.toJson() = buildJsonObject {
+        put("id", id)
+        put("title", title)
+        exe?.let { put("exe", it) }
+        put("minimized", minimized)
+        put("foreground", foreground)
+        rect?.let { putJsonObject("rect") { put("x", it.x); put("y", it.y); put("w", it.w); put("h", it.h) } }
+    }
+
+    private fun JsonObject.button(): String {
+        val button = this["button"]?.jsonPrimitive?.contentOrNull ?: "left"
+        if (button !in setOf("left", "right", "middle")) throw RemoteError("bad_args", "button: $button")
+        return button
     }
 
     private fun publishState() {
@@ -239,7 +335,8 @@ class RemoteControlAgent(
                 }
                 put("monitors", screen.monitors)
             }
-            put("rc_version", 1)
+            put("rc_version", 2)
+            putJsonArray("ops") { OPS.forEach { add(it) } }
         }
         scope.launch { send(frame.toString()) }
     }
@@ -260,6 +357,11 @@ class RemoteControlAgent(
         this[key]?.jsonPrimitive?.intOrNull ?: throw RemoteError("bad_args", "${key}는 정수여야 합니다")
 
     companion object {
+        /** 이 앱이 아는 명령. rc_state로 서버에 알린다 — 서버는 모르는 명령을 보내지 않고 "앱 업데이트 필요"로 돌려준다. */
+        val OPS = listOf("shot", "move", "click", "drag", "scroll", "type", "key", "info", "windows", "focus", "copy")
+        private val INPUT_OPS = setOf("move", "click", "drag", "scroll", "type", "key", "focus", "copy")
+        private val MODS = setOf("ctrl", "shift", "alt", "win")
+        const val COPY_MAX = 20_000
         private val EMPTY = JsonObject(emptyMap())
         private const val KEY_ENABLED = "moonlet.rc.enabled"
         /** 1.0.9가 저장하던 기한. 이제는 지난 기한을 읽고 지우기만 한다. */
