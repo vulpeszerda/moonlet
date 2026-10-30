@@ -431,7 +431,7 @@ def _module_row(node: tf.Node, m: dict, names: dict[str, str]):
             row(
                 text(names[m["address"]], style="title_small", font_weight="semibold", color=None if busy else "on_surface_variant"),
                 busy and _pill(counts or state, tone),
-                spacing="sm", align="center",
+                spacing="sm", align="center", wrap=True,
             ),
             detail and text(detail, style="body_small", color="on_surface_variant", max_lines=1),
             spacing="none", weight=1,
