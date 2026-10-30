@@ -1,5 +1,5 @@
 """미디어 스튜디오 — AI 이미지 만들기(설계 AR-18·AR-19, 집주인 승인 UP-100)와 장 → 영상(i2v, 설계 AR-20, 승인 UP-111).
-쇼츠 제작 화면은 studio_shorts.py(설계 AR-23). 캐릭터는 홈의 "준비 중" 줄만.
+쇼츠 제작 화면은 studio_shorts.py, 캐릭터 화면은 studio_characters.py(비공개 메뉴만) — 설계 AR-23.
 
 두 메뉴가 같은 화면 함수를 쓴다: `studio`(가족, sfw) · `studio.private`(집주인, nsfw). 트랙·도구·권한은 ctx.feature로만 정한다 —
 폼·args에 트랙 칸은 없고, 와도 쓰지 않는다(tools.track_of).
@@ -70,6 +70,21 @@ def _shorts_tools(ctx: UiContext) -> list[tools.Tool]:
     track = _track(ctx)
     return [t for t in _cli(ctx).tools() if t.accepts(track) and "shorts" in t.caps.get("kinds", [])
             and track in (t.caps.get("shorts") or {}).get("tracks", [])]
+
+
+def _character_tools(ctx: UiContext) -> list[tools.Tool]:
+    """캐릭터를 맡는 도구: 비공개 메뉴에서만, kinds에 character가 있는 것(계약 5.3). 가족 메뉴는 늘 빈 목록."""
+    if _track(ctx) != "nsfw":
+        return []
+    return [t for t in _cli(ctx).tools() if t.accepts("nsfw") and "character" in t.caps.get("kinds", [])]
+
+
+def _characters(ctx: UiContext, tool: tools.Tool) -> list[tuple[str, str]]:
+    """이미지 요청에 고를 수 있는 캐릭터: 비공개 메뉴에서만, nsfw를 쓸 수 있는 것(tracks가 없으면 nsfw, 계약 5.1)."""
+    if _track(ctx) != "nsfw":
+        return []
+    return [(c["name"], c.get("title") or c["name"]) for c in tool.caps.get("characters") or []
+            if c.get("name") and "nsfw" in (c.get("tracks") or ["nsfw"])]
 
 
 def _home_tools(ctx: UiContext) -> list[tools.Tool]:
@@ -201,7 +216,7 @@ def _clear_draft(ctx: UiContext, kind: str = "image") -> None:
         ctx.session.commit()
 
 
-FORM_KEYS = ("recipe", "variant", "model", "scenes", "n", "size", "advanced", "negative", "seed", "steps", "cfg")
+FORM_KEYS = ("recipe", "variant", "model", "scenes", "n", "size", "advanced", "negative", "seed", "steps", "cfg", "character")
 
 
 def _form_into(ctx: UiContext, draft: dict) -> dict:
@@ -259,7 +274,10 @@ def _request(ctx: UiContext, draft: dict, prompts: list[str]) -> tuple[tools.Too
         raise UiError("크기를 다시 골라 주세요")
     adv = caps.get("advanced", {})
     advanced = bool(draft.get("advanced"))
-    return tool, {
+    # 캐릭터는 비공개 메뉴에서만, 그 도구가 내놓은 nsfw 캐릭터만 싣는다(가족 메뉴는 보내도 버린다, 설계 AR-23 3절)
+    character = str(draft.get("character") or "")
+    extra = {"character": character} if character and character in dict(_characters(ctx, tool)) else {}
+    return tool, extra | {
         "track": _track(ctx),
         "kind": "image",
         "requested_by": f"moonlet:{ctx.user.id}",
@@ -407,7 +425,10 @@ def studio_home(ctx: UiContext) -> dict:
             list_item("쇼츠 제작", supporting="대본부터 완성 영상까지 단계별로 고쳐 가며", leading=icon("description", color="accent"),
                       trailing=icon("chevron_right", size="m", color="text_faint"), action=navigate(f"{menu}/shorts"))
             if shorts else list_item("쇼츠 제작", **soon),
-            menu == "studio.private" and list_item("캐릭터", **soon),
+            menu == "studio.private" and (
+                list_item("캐릭터", supporting="같은 얼굴을 여러 장면에 쓰려고 모아 둔 참고 이미지", leading=icon("person", color="accent"),
+                          trailing=icon("chevron_right", size="m", color="text_faint"), action=navigate(f"{menu}/characters"))
+                if _character_tools(ctx) else list_item("캐릭터", **soon)),
             list_item("기록", supporting="만든 세트 모아 보기", leading=icon("history", color="accent"),
                       trailing=icon("chevron_right", size="m", color="text_faint"), action=navigate(f"{menu}/history")),
             padding="none", spacing="none",
@@ -447,6 +468,7 @@ def image_form(ctx: UiContext) -> dict:
     size = str(draft.get("size") or (sizes[0][0] if sizes else ""))
     advanced = bool(draft.get("advanced"))
     mode = draft.get("mode")
+    characters = _characters(ctx, tool)
     return screen(
         "이미지 생성",
         mode in ("variant", "resize") and card(
@@ -464,6 +486,9 @@ def image_form(ctx: UiContext) -> dict:
         section("모델"),
         chips("model", [(_key(t, m["name"]), (m.get("title") or m["name"]) + (f" · {t.name}" if many else ""))
                         for t, m in models], model_key, action=call("change")),
+        characters and section("캐릭터"),
+        characters and chips("character", [("", "없음")] + characters,
+                             str(draft.get("character") or "") if draft.get("character") in dict(characters) else ""),
         text_field("scenes", label="장면", value=str(draft.get("scenes") or ""), multiline=True,
                    placeholder="한 줄에 장면 하나. 한국어로 적어도 돼요"),
         section("장면당 장수"),
@@ -1101,6 +1126,8 @@ def item_screen(ctx: UiContext) -> dict:
         # 숨긴 장(노출 판별)은 집주인이라도 영상 원본이 될 수 없다
         *([button("영상으로 만들기", navigate(f"{ctx.feature}/video", s=found.id, i=im["image"]), variant="tonal",
                   icon="play_arrow")] if not im.get("hidden") and _video_tools(ctx) else []),
+        # 비공개 메뉴만: 캐릭터 재료로 담는다(숨긴 장도 — 비공개라 판별과 상관없음, 설계 AR-23 2.2)
+        *([button("캐릭터 재료에 담기", call("basket"), variant="tonal", icon="person")] if _character_tools(ctx) else []),
     ]
     return screen(
         f"{pos + 1} / {len(images)}",

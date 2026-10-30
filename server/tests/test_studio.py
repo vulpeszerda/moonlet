@@ -540,7 +540,7 @@ def test_shorts_entry_only_when_tool_ready(shorts_env):
     assert [n["action"]["params"]["s"] for n in listed if n.get("type") == "list_item"] == [rows["20261031-101500-kid"]]
     assert any(n.get("label") == "새 쇼츠" for n in listed)
     private = _json(screen(client, heads["owner"], "studio.private"))
-    assert private.count("준비 중") == 1  # 캐릭터만 아직(PR-C)
+    assert private.count("준비 중") == 0  # 영상·쇼츠·캐릭터 모두 열림
     # 도구가 kinds에 shorts를 안 내면 "준비 중" 그대로, 목록·대본 화면은 도구 준비 중
     shorts.state["capabilities"]["kinds"] = ["image", "video"]
     shorts.save()
@@ -732,6 +732,169 @@ def test_shorts_legacy_is_view_only(shorts_env):
     assert action(client, heads["owner"], "studio.private/shorts/project", "step", params={"s": old},
                   args={"step": "edit"}).status_code == 400
     assert screen(client, heads["owner"], "studio.private/shorts/script", s=old).status_code == 400
+
+
+# ---- 3단계 캐릭터 화면(설계 AR-23 PR-C): 비공개 메뉴에만 ----
+
+
+@pytest.fixture
+def char_env(tmp_path):
+    """image-gen(집주인 비공개 이미지 세트 장 12개 + 가족 세트) + 3단계 shorts-factory(캐릭터 7장·8장짜리)."""
+    image_gen, shorts = FakeTool(tmp_path), FakeTool(tmp_path, "shorts-factory", STAGE3_CAPS)
+    settings = Settings(
+        _env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}", tf_nodes_file=str(tmp_path / "no-nodes.toml"), tf_watch=False,
+        studio_tools=f"{image_gen.cli},{shorts.cli}", studio_watch=False,
+    )
+    with TestClient(create_app(settings, FakeGoogle())) as client:
+        heads, ids = _people(client)
+        rows = _sets(client, image_gen, ids)  # kid 세트(sfw) · 20261020-outside(집주인 비공개)
+        faces = make_set("20261031-090000-face", images=12)
+        faces["images"][1]["hidden"] = {"label": "exposed"}  # 숨긴 장도 담을 수 있다
+        image_gen.state["sets"].append(faces)
+        image_gen.save()
+        shorts.state["sets"] = [make_character_set("seven", refs=7), make_character_set("eight", refs=8)]
+        shorts.state["submit"] = {"job": None, "set": "char.mina", "position": None, "estimate": None}
+        shorts.save()
+        with client.app.state.db.open() as session:
+            tools.reconcile(session, "image-gen", [faces])
+            tools.reconcile(session, "shorts-factory", shorts.state["sets"])
+            rows = {r.set_key: str(r.id) for r in session.scalars(select(StudioSet))}
+        yield client, image_gen, shorts, heads, ids, rows
+
+
+def test_character_routes_only_in_private_menu(char_env):
+    client, image_gen, shorts, heads, ids, rows = char_env
+    from moonlet_server.ui.registry import SCREENS
+    for route in ("characters", "character", "character/new"):
+        assert f"studio/{route}" not in SCREENS and f"studio.private/{route}" in SCREENS
+        assert screen(client, heads["owner"], f"studio/{route}").status_code == 404
+    # 가족 메뉴: 홈에 캐릭터 줄 없음 · 이미지 폼에 캐릭터 칩 없음 · 장 상세에 [캐릭터 재료에 담기] 없음
+    assert "캐릭터" not in _json(screen(client, heads["kid"], "studio"))
+    assert not any(n.get("id") == "character" for n in _nodes(screen(client, heads["owner"], "studio/image")))
+    family_item = _nodes(screen(client, heads["owner"], "studio/item", s=rows["20261030-kid"], i="p1_s101"))
+    assert "캐릭터 재료에 담기" not in {n.get("label") for n in family_item}
+    assert action(client, heads["owner"], "studio/item", "basket",
+                  params={"s": rows["20261030-kid"], "i": "p1_s101"}).status_code == 404
+    # 비공개 메뉴에는 있다
+    home = _nodes(screen(client, heads["owner"], "studio.private"))
+    assert next(n for n in home if n.get("headline") == "캐릭터")["action"]["route"] == "studio.private/characters"
+    private_item = _nodes(screen(client, heads["owner"], "studio.private/item", s=rows["20261031-090000-face"], i="p1_s101"))
+    assert "캐릭터 재료에 담기" in {n.get("label") for n in private_item}
+    listed = _nodes(screen(client, heads["owner"], "studio.private/characters"))
+    assert {n["headline"] for n in listed if n.get("type") == "list_item"} == {"seven", "eight"}
+    # 가족은 비공개 메뉴 자체를 못 연다
+    assert screen(client, heads["kid"], "studio.private/characters").status_code == 403
+    # 캐릭터 도구가 없으면 "준비 중"
+    shorts.state["capabilities"]["kinds"] = ["image", "video", "shorts"]
+    shorts.save()
+    client.app.state.studio._caps.clear()
+    home = _nodes(screen(client, heads["owner"], "studio.private"))
+    assert next(n for n in home if n.get("headline") == "캐릭터")["supporting"] == "준비 중"
+    assert "캐릭터 재료에 담기" not in {n.get("label") for n in _nodes(screen(
+        client, heads["owner"], "studio.private/item", s=rows["20261031-090000-face"], i="p1_s101"))}
+
+
+def test_character_new_from_basket(char_env):
+    client, image_gen, shorts, heads, ids, rows = char_env
+    face = rows["20261031-090000-face"]
+    assert "기록 열기" in _json(screen(client, heads["owner"], "studio.private/character/new"))  # 빈 바구니
+    for i in ("p1_s101", "p1_s102", "p1_s103", "p1_s103"):  # 숨긴 p1_s102도, 같은 장은 한 번만
+        r = action(client, heads["owner"], "studio.private/item", "basket", params={"s": face, "i": i})
+        assert r.status_code == 200, r.text
+    assert "이미 담았어요 (3장)" in r.text
+    page = _nodes(screen(client, heads["owner"], "studio.private/character/new"))
+    assert sum(1 for n in page if n.get("label") == "빼기") == 3
+    # 이름이 형식에 안 맞으면 거절(도구로 안 감)
+    form = {"name": "Mina!", "title": "미나", "description": "긴 생머리"}
+    assert action(client, heads["owner"], "studio.private/character/new", "submit", form=form).status_code == 400
+    assert not shorts.calls("submit")
+    r = action(client, heads["owner"], "studio.private/character/new", "submit", form={**form, "name": "mina", "path": "/etc/x"})
+    assert r.status_code == 200, r.text
+    [req] = shorts.stdin("submit")
+    assert (req["kind"], req["mode"], req["track"], req["name"], req["title"]) == ("character", "new", "nsfw", "mina", "미나")
+    assert req["requested_by"] == f"moonlet:{ids['owner']}"
+    assert [(x["tool"], x["set"], x["image"]) for x in req["refs"]] == [
+        ("image-gen", "20261031-090000-face", i) for i in ("p1_s101", "p1_s102", "p1_s103")]
+    assert all(x["path"].startswith(str(image_gen.data_root)) and x["path"].endswith(".png") for x in req["refs"])
+    assert all("data-image-gen" not in " ".join(c["args"]) for c in shorts.calls())  # 경로는 stdin으로만
+    nav = next(e for e in r.json()["effects"] if e["type"] == "navigate")
+    assert nav["route"] == "studio.private/character"
+    with client.app.state.db.open() as session:
+        made = session.get(StudioSet, int(nav["params"]["s"]))
+        assert (made.kind, made.track, made.status, made.set_key) == ("character", "nsfw", "ready", "char.mina")
+    assert "기록 열기" in _json(screen(client, heads["owner"], "studio.private/character/new"))  # 바구니를 비웠다
+    # 20장까지만: 20장을 담고 21장째는 거절
+    for n in range(1, 13):
+        action(client, heads["owner"], "studio.private/item", "basket", params={"s": face, "i": f"p1_s{100 + n}"})
+    with client.app.state.db.open() as session:
+        more = make_set("20261031-091000-face2", images=10)
+        image_gen.state["sets"].append(more)
+        image_gen.save()
+        tools.reconcile(session, "image-gen", [more])
+        face2 = str(session.scalars(select(StudioSet).where(StudioSet.set_key == more["set"])).one().id)
+    for n in range(1, 9):
+        assert action(client, heads["owner"], "studio.private/item", "basket",
+                      params={"s": face2, "i": f"p1_s{100 + n}"}).status_code == 200
+    r = action(client, heads["owner"], "studio.private/item", "basket", params={"s": face2, "i": "p1_s109"})
+    assert r.status_code == 400 and "20장까지" in r.text
+    # [빼기]
+    r = action(client, heads["owner"], "studio.private/character/new", "drop", args={"s": int(face), "i": "p1_s101"})
+    assert r.status_code == 200
+    assert sum(1 for n in _nodes(screen(client, heads["owner"], "studio.private/character/new")) if n.get("label") == "빼기") == 19
+
+
+def test_character_train_needs_enough_refs(char_env):
+    client, image_gen, shorts, heads, ids, rows = char_env
+    seven, eight = rows["char.seven"], rows["char.eight"]
+
+    def train_button(s):
+        return next(n for n in _nodes(screen(client, heads["owner"], "studio.private/character", s=s))
+                    if n.get("label") in ("LoRA 학습", "LoRA 다시 학습"))
+
+    assert train_button(seven)["enabled"] is False
+    assert action(client, heads["owner"], "studio.private/character", "train", params={"s": seven}).status_code == 400
+    assert not shorts.calls("submit")
+    button_ = train_button(eight)
+    assert button_["enabled"] is True and "LoRA 학습" in button_["action"]["confirm"]
+    shorts.state["submit"] = {"job": "j_train01", "set": "char.eight", "position": 0, "estimate": None}
+    shorts.save()
+    r = action(client, heads["owner"], "studio.private/character", "train", params={"s": eight})
+    assert r.status_code == 200, r.text
+    [req] = shorts.stdin("submit")
+    assert (req["kind"], req["mode"], req["track"], req["set"]) == ("character", "train", "nsfw", "char.eight")
+    # 학습 중이면 단추가 꺼진다
+    shorts.state["jobs"] = {"jobs": [{"job": "j_train01", "set": "char.eight", "kind": "character", "step": "train",
+                                      "status": "running", "progress": {"done": 0, "total": 1}}]}
+    shorts.save()
+    assert train_button(eight)["enabled"] is False
+    # 캐릭터는 이미지 세트·장 화면으로 열리지 않는다
+    assert screen(client, heads["owner"], "studio.private/set", s=eight).status_code == 400
+
+
+def test_image_form_character_chip_private_only(char_env):
+    client, image_gen, shorts, heads, ids, rows = char_env
+    image_gen.state["translate"] = shorts.state["translate"] = TRANSLATED
+    image_gen.save()
+    shorts.save()
+    # [이 캐릭터로 이미지 만들기] → 비공개 이미지 폼이 캐릭터를 낸 도구의 모델과 그 캐릭터로 채워진다
+    r = action(client, heads["owner"], "studio.private/character", "use", params={"s": rows["char.eight"]})
+    assert next(e for e in r.json()["effects"] if e["type"] == "navigate")["route"] == "studio.private/image"
+    form = _nodes(screen(client, heads["owner"], "studio.private/image"))
+    chip = next(n for n in form if n.get("type") == "chips" and n["id"] == "character")
+    assert [o["value"] for o in chip["options"]] == ["", "mina", "bella"] and chip["value"] == ""  # eight는 도구 목록에 없다
+    private = {"model": "shorts-factory:lustify", "scenes": "a woman in a cafe", "n": "1", "size": "portrait", "character": "mina"}
+    assert action(client, heads["owner"], "studio.private/image", "preview", form=private).status_code == 200
+    assert action(client, heads["owner"], "studio.private/image/confirm", "submit").status_code == 200
+    assert shorts.stdin("submit")[-1]["character"] == "mina"
+    # 모르는 캐릭터 이름은 싣지 않는다
+    assert action(client, heads["owner"], "studio.private/image", "preview", form={**private, "character": "zed"}).status_code == 200
+    assert "character" not in shorts.stdin("submit")[-1]
+    # 가족 폼: 칩도 값도 없다(보내도 버린다)
+    assert not any(n.get("id") == "character" for n in _nodes(screen(client, heads["kid"], "studio/image")))
+    r = action(client, heads["kid"], "studio/image", "preview", form={**FORM, "character": "mina"})
+    assert r.status_code == 200, r.text
+    assert "character" not in image_gen.stdin("submit")[-1]
 
 
 def test_history_kind_chips(video_env):
