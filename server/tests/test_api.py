@@ -86,7 +86,7 @@ def test_dummy_menus_are_gone(client):
     assert not {m["key"] for m in client.get("/api/me", headers=owner).json()["menus"]} & dummies
     roles = client.get("/api/admin/roles", headers=owner).json()
     crew = next(r for r in roles if r["key"] == "crew")
-    assert set(crew["permissions"]) == {"home", "messages", "checklist"}
+    assert set(crew["permissions"]) == {"home", "messages", "checklist", "studio"}
 
 
 def test_stale_permissions_in_db_are_hidden_and_cleaned(client):
@@ -110,7 +110,37 @@ def test_stale_permissions_in_db_are_hidden_and_cleaned(client):
     with db.open() as session:
         seed(session, OWNER)
     with db.open() as session:
-        assert session.get(Role, "crew").permission_keys == {"home", "messages", "checklist"}
+        assert session.get(Role, "crew").permission_keys == {"home", "messages", "checklist", "studio"}
+
+
+def test_default_additions_once(client):
+    """crew 기본값에 새로 넣은 studio를 이미 있는 crew 역할에도 한 번만 붙인다(UP-85). 집주인이 끄면 다시 켜지 않는다."""
+    from moonlet_server.bootstrap import ADDED_COLLECTION
+    from moonlet_server.models import Record
+    from sqlalchemy import select
+
+    db = client.app.state.db
+    with db.open() as session:
+        # PR-2 전 운영 DB와 같게: crew에 studio가 없고, 붙였다는 표시도 없다
+        session.delete(session.get(RolePermission, ("crew", "studio")))
+        for r in session.scalars(select(Record).where(Record.collection == ADDED_COLLECTION)):
+            session.delete(r)
+        session.commit()
+    for _ in range(2):  # 서버를 두 번 켜도 하나
+        with db.open() as session:
+            seed(session, OWNER)
+    with db.open() as session:
+        assert session.get(Role, "crew").permission_keys == {"home", "messages", "checklist", "studio"}
+        assert session.get(Role, "visitor").permission_keys == {"home"}
+        assert len(list(session.scalars(select(Record).where(Record.collection == ADDED_COLLECTION)))) == 1
+
+    owner = login(client, OWNER)
+    r = client.patch("/api/admin/roles/crew", json={"permissions": ["home", "messages", "checklist"]}, headers=owner)
+    assert r.status_code == 200, r.text
+    with db.open() as session:
+        seed(session, OWNER)
+    with db.open() as session:
+        assert "studio" not in session.get(Role, "crew").permission_keys
 
 
 def test_owner_cannot_be_changed(client):

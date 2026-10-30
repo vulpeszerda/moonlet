@@ -11,8 +11,13 @@ from pathlib import Path
 from moonlet_server.ui.nodes import (
     avatar, button, card, checkbox, chips, count, empty_state, list_item, navigate, row, screen, section, status, text,
 )
+from sqlalchemy import select
+
+from moonlet_server import tools
+from moonlet_server.models import StudioSet
 from moonlet_server.ui.registry import SCREENS
 
+from studio_fixtures import make_set
 from test_api import OWNER, login
 from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
@@ -38,6 +43,19 @@ SNAPSHOTS = [
     ("tf-send", "tf/send", {"node": "tftf:/"}),
     ("tf-access", "tf/access", {}),
     ("admin-remote", "admin.remote", {}),
+    # 미디어 스튜디오(설계 AR-19): 가족 메뉴는 가족 계정으로, 비공개 메뉴는 집주인으로
+    ("studio.family", "studio", {}),
+    ("studio-image.family", "studio/image", {}),
+    ("studio-confirm.family", "studio/image/confirm", {}),
+    ("studio-history.family", "studio/history", {}),
+    ("studio-set.family", "studio/set", {"s": "{set}"}),
+    ("studio-item.family", "studio/item", {"s": "{set}", "i": "p1_s101"}),
+    ("studio-private", "studio.private", {}),
+    ("studio-private-image", "studio.private/image", {}),
+    ("studio-private-confirm", "studio.private/image/confirm", {}),
+    ("studio-private-history", "studio.private/history", {}),
+    ("studio-private-set", "studio.private/set", {"s": "{pset}"}),
+    ("studio-private-item", "studio.private/item", {"s": "{pset}", "i": "p1_s101"}),
 ]
 
 CHECKLIST = [
@@ -122,12 +140,45 @@ def render_snapshots(env, ui=UI):
         client.portal.call(notify, title)
     page = _post(client, owner, "checklist", {}).json()
     item = next(n["action"]["params"]["id"] for n in walk(page) if n.get("type") == "list_item")
+    studio_ids = fill_studio(client, owner, family, family_id)
 
     out = []
     for name, route, params in SNAPSHOTS:
-        params = {k: item if v == ITEM else v for k, v in params.items()}
+        params = {k: item if v == ITEM else studio_ids.get(v, v) for k, v in params.items()}
         out.append((name, _post(client, family if name.endswith(".family") else owner, route, params, ui)))
     return out
+
+
+def fill_studio(client, owner, family, family_id) -> dict[str, str]:
+    """가족이 만든 세트(장면 2개 × 4장, 숨긴 장·지운 장 하나씩, 만드는 중)와 앱 밖 비공개 세트, 입력 중인 폼(확인 화면)."""
+    tool = client.studio_tool
+    mine = make_set("20261030-210405-비-오는-밤-코기", images=4, scenes=2, track="sfw", requested_by=f"moonlet:{family_id}",
+                    title="비 오는 밤 코기", model="photo", recipe="portrait")
+    mine["scenes"] = [{"index": 1, "prompt": "a corgi in a yellow raincoat on a rainy night, city lights, photo"},
+                      {"index": 2, "prompt": "a corgi jumping in a puddle, splash, golden hour"}]
+    mine["images"][2]["hidden"] = {"by": "nudenet", "label": "exposed", "score": 0.91}
+    mine["images"][5]["state"] = "missing"
+    private = make_set("20261020-162506-lingerie-editorial", images=3, title="lingerie-editorial")
+    old = [make_set(f"202610{d:02d}-120000-editorial-{d}", images=2, title=f"editorial-{d}") for d in range(11, 15)]
+    tool.state["sets"] = [mine, private, *old]
+    tool.state["jobs"] = {"jobs": [{"job": "j_kid0001", "set": mine["set"], "track": "sfw", "kind": "image", "status": "running",
+                                    "position": 0, "progress": {"done": 5, "total": 8}, "requested_by": f"moonlet:{family_id}"}]}
+    tool.state["translate"] = {"items": [
+        {"source": "비 오는 밤 노란 우비를 입은 웰시코기", "english": "a corgi in a yellow raincoat on a rainy night",
+         "translated": True, "guard": {"ok": True}},
+        {"source": "a corgi on a beach", "english": "a corgi on a beach", "translated": False, "guard": {"ok": True}},
+    ]}
+    tool.save()
+    with client.app.state.db.open() as session:
+        tools.reconcile(session, "image-gen", tool.state["sets"])
+        rows = {r.set_key: r for r in session.scalars(select(StudioSet))}
+        rows[mine["set"]].status = "running"
+        session.commit()
+    form = {"model": "image-gen:photo", "scenes": "비 오는 밤 노란 우비를 입은 웰시코기\na corgi on a beach", "n": "4", "size": "portrait"}
+    for headers, menu in ((family, "studio"), (owner, "studio.private")):
+        r = action(client, headers, f"{menu}/image", "preview", form=form)
+        assert r.status_code == 200, r.text
+    return {"{set}": str(rows[mine["set"]].id), "{pset}": str(rows[private["set"]].id)}
 
 
 def test_every_screen_has_a_snapshot():
