@@ -17,7 +17,7 @@ from moonlet_server import tools
 from moonlet_server.models import StudioSet
 from moonlet_server.ui.registry import SCREENS
 
-from studio_fixtures import make_set
+from studio_fixtures import make_set, make_video_set
 from test_api import OWNER, login
 from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
@@ -50,12 +50,19 @@ SNAPSHOTS = [
     ("studio-history.family", "studio/history", {}),
     ("studio-set.family", "studio/set", {"s": "{set}"}),
     ("studio-item.family", "studio/item", {"s": "{set}", "i": "p1_s101"}),
+    # 2단계 영상(설계 AR-20): 장 → 영상 폼·확인, 영상 세트·영상 상세(video 노드)
+    ("studio-video.family", "studio/video", {"s": "{set}", "i": "p1_s101"}),
+    ("studio-video-confirm.family", "studio/video/confirm", {}),
+    ("studio-vset.family", "studio/set", {"s": "{vset}"}),
+    ("studio-vitem.family", "studio/item", {"s": "{vset}", "i": "v1_s1"}),
     ("studio-private", "studio.private", {}),
     ("studio-private-image", "studio.private/image", {}),
     ("studio-private-confirm", "studio.private/image/confirm", {}),
     ("studio-private-history", "studio.private/history", {}),
     ("studio-private-set", "studio.private/set", {"s": "{pset}"}),
     ("studio-private-item", "studio.private/item", {"s": "{pset}", "i": "p1_s101"}),
+    ("studio-private-video", "studio.private/video", {"s": "{pset}", "i": "p1_s101"}),
+    ("studio-private-video-confirm", "studio.private/video/confirm", {}),
 ]
 
 CHECKLIST = [
@@ -178,7 +185,33 @@ def fill_studio(client, owner, family, family_id) -> dict[str, str]:
     for headers, menu in ((family, "studio"), (owner, "studio.private")):
         r = action(client, headers, f"{menu}/image", "preview", form=form)
         assert r.status_code == 200, r.text
-    return {"{set}": str(rows[mine["set"]].id), "{pset}": str(rows[private["set"]].id)}
+
+    # 영상: 가족이 위 세트 첫 장으로 만든 영상 세트(2개, 하나는 만드는 중) + 입력 중인 영상 폼(확인 화면)
+    vtool = client.video_tool
+    clips = make_video_set("20261030-213010-비-오는-밤-코기-영상", clips=2, track="sfw", requested_by=f"moonlet:{family_id}",
+                           title="비 오는 밤 코기 — 영상", source={"tool": "image-gen", "set": mine["set"], "image": "p1_s101"})
+    clips["scenes"] = [{"index": 1, "prompt": "the corgi shakes off the rain, camera slowly pushes in"}]
+    vtool.state["sets"] = [clips]
+    vtool.state["jobs"] = {"jobs": [{"job": "j_vid0001", "set": clips["set"], "track": "sfw", "kind": "video", "status": "running",
+                                     "position": 0, "progress": {"done": 1, "total": 2, "percent": 40},
+                                     "requested_by": f"moonlet:{family_id}"}]}
+    vtool.state["translate"] = {"items": [
+        {"source": "코기가 몸을 털고, 카메라가 천천히 다가가요", "english": "the corgi shakes off the rain, camera slowly pushes in",
+         "translated": True, "guard": {"ok": True}}]}
+    vtool.state["submit"] = {"job": None, "set": None, "position": 0,
+                             "estimate": {"images": 2, "seconds": 140, "pod_boot_seconds": 300, "pod_state": "off"}}
+    vtool.save()
+    with client.app.state.db.open() as session:
+        tools.reconcile(session, "shorts-factory", vtool.state["sets"])
+        vset = session.scalars(select(StudioSet).where(StudioSet.set_key == clips["set"])).one()
+        vset.status = "running"
+        session.commit()
+        vset_id = str(vset.id)
+    vform = {"prompt": "코기가 몸을 털고, 카메라가 천천히 다가가요", "seconds": "5", "n": "2"}
+    for headers, menu, s in ((family, "studio", rows[mine["set"]].id), (owner, "studio.private", rows[private["set"]].id)):
+        r = action(client, headers, f"{menu}/video", "preview", params={"s": str(s), "i": "p1_s101"}, form=vform)
+        assert r.status_code == 200, r.text
+    return {"{set}": str(rows[mine["set"]].id), "{pset}": str(rows[private["set"]].id), "{vset}": vset_id}
 
 
 def test_every_screen_has_a_snapshot():

@@ -1,8 +1,10 @@
-"""미디어 스튜디오 — AI 이미지 만들기(설계 AR-18·AR-19, 집주인 승인 UP-100). 2단계 영상·쇼츠·캐릭터는 홈의 "준비 중" 줄만.
+"""미디어 스튜디오 — AI 이미지 만들기(설계 AR-18·AR-19, 집주인 승인 UP-100)와 장 → 영상(i2v, 설계 AR-20, 승인 UP-111).
+쇼츠·캐릭터는 홈의 "준비 중" 줄만.
 
 두 메뉴가 같은 화면 함수를 쓴다: `studio`(가족, sfw) · `studio.private`(집주인, nsfw). 트랙·도구·권한은 ctx.feature로만 정한다 —
 폼·args에 트랙 칸은 없고, 와도 쓰지 않는다(tools.track_of).
   홈 → 이미지 생성(image) → 확인(image/confirm) → 세트(set) → 장 상세(item) · 기록(history)
+  장 상세 [영상으로 만들기] → 영상 생성(video) → 확인(video/confirm) → 영상 세트(set) → 영상 상세(item, video 노드)
 생성은 도구 CLI의 worker가 한다. 화면은 요청을 넣고, 진행은 도구 watch 사건(tools.StudioWatcher)으로 다시 그린다.
 그림은 서명한 짧은 링크(tools.file_link)로만 싣는다. 세트 폴더 이름(프롬프트 조각)은 주제·링크에 쓰지 않는다.
 """
@@ -16,15 +18,16 @@ from ...catalog import FEATURES_BY_KEY, OWNER_FEATURES_BY_KEY
 from ...models import Record, StudioFavorite, StudioSet, utcnow
 from ..nodes import (
     back, box, button, call, card, chips, column, empty_state, icon, icon_button, image, list_item, navigate, open_url,
-    progress, row, screen, section, status, switch, text, text_field, toast,
+    progress, row, screen, section, status, switch, text, text_field, toast, video,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 MENUS = ("studio", "studio.private")
-DRAFT = "studio_draft"  # 사람 × 메뉴 하나: 입력 중인 폼과 확인 화면 값. 제출하면 지운다.
+DRAFT = "studio_draft"  # 사람 × 메뉴 × 종류(image·video) 하나: 입력 중인 폼과 확인 화면 값. 제출하면 지운다.
 PAGE = 20
 TILE = 104  # 격자 칸 폭(dp) — 360dp 폰에서 한 줄 3칸
 N_CHOICES = [("1", "1장"), ("2", "2장"), ("4", "4장"), ("8", "8장")]
+KINDS = [("", "전체"), ("image", "이미지"), ("video", "영상")]  # 기록의 종류 칩
 KST = timezone(timedelta(hours=9))
 POD_TONE = {"ready": "live", "starting": "human", "stopping": "human", "off": "idle", "error": "blocked"}
 POD_LABEL = {"ready": "켜짐", "starting": "켜는 중", "stopping": "끄는 중", "off": "꺼짐", "error": "오류"}
@@ -48,6 +51,19 @@ def _tools(ctx: UiContext) -> list[tools.Tool]:
     return [t for t in _cli(ctx).tools()
             if t.accepts(track) and "image" in t.caps.get("kinds", [])
             and any(track in m.get("tracks", []) for m in t.caps.get("models", []))]
+
+
+def _video_tools(ctx: UiContext) -> list[tools.Tool]:
+    """영상을 맡는 도구: 이 트랙의 영상 모델(`video_models`)을 내놓은 것(계약 4절). 없으면 영상 메뉴는 "준비 중"."""
+    return [t for t in _cli(ctx).tools() if t.video_models(_track(ctx))]
+
+
+def _home_tools(ctx: UiContext) -> list[tools.Tool]:
+    """홈의 Pod 카드·진행 중 작업을 볼 도구: 이미지 도구 + 영상 도구(이름이 같으면 하나)."""
+    found = {t.name: t for t in _tools(ctx)}
+    for t in _video_tools(ctx):
+        found.setdefault(t.name, t)
+    return list(found.values())
 
 
 def _not_ready(ctx: UiContext) -> dict:
@@ -136,19 +152,21 @@ def _sizes(tool: tools.Tool) -> list[tuple[str, str]]:
 # ---- 입력 임시 저장 ----
 
 
-def _draft_record(ctx: UiContext) -> Record | None:
+def _draft_record(ctx: UiContext, kind: str) -> Record | None:
+    """사람 × 메뉴 × 종류 하나(영상 폼을 열어도 쓰던 이미지 폼이 지워지지 않게). kind가 없는 옛 줄은 image."""
     return next((r for r in ctx.session.scalars(select(Record).where(Record.collection == DRAFT))
-                 if r.data.get("user") == ctx.user.id and r.data.get("menu") == ctx.feature), None)
+                 if r.data.get("user") == ctx.user.id and r.data.get("menu") == ctx.feature
+                 and r.data.get("kind", "image") == kind), None)
 
 
-def _draft(ctx: UiContext) -> dict:
-    found = _draft_record(ctx)
+def _draft(ctx: UiContext, kind: str = "image") -> dict:
+    found = _draft_record(ctx, kind)
     return dict(found.data.get("draft") or {}) if found else {}
 
 
-def _save_draft(ctx: UiContext, draft: dict) -> None:
-    found = _draft_record(ctx)
-    data = {"user": ctx.user.id, "menu": ctx.feature, "draft": draft}
+def _save_draft(ctx: UiContext, draft: dict, kind: str = "image") -> None:
+    found = _draft_record(ctx, kind)
+    data = {"user": ctx.user.id, "menu": ctx.feature, "kind": kind, "draft": draft}
     if found is None:
         ctx.session.add(Record(collection=DRAFT, data=data, created_by_id=ctx.user.id))
     else:
@@ -156,8 +174,8 @@ def _save_draft(ctx: UiContext, draft: dict) -> None:
     ctx.session.commit()
 
 
-def _clear_draft(ctx: UiContext) -> None:
-    if (found := _draft_record(ctx)) is not None:
+def _clear_draft(ctx: UiContext, kind: str = "image") -> None:
+    if (found := _draft_record(ctx, kind)) is not None:
         ctx.session.delete(found)
         ctx.session.commit()
 
@@ -254,6 +272,7 @@ def _submit(ctx: UiContext, tool: tools.Tool, request: dict) -> StudioSet:
     found = ctx.session.scalars(select(StudioSet).where(StudioSet.tool == tool.name, StudioSet.set_key == key)).first()
     if found is None:
         found = StudioSet(tool=tool.name, set_key=key, track=request["track"], owner_id=ctx.user.id, source="app",
+                          kind=request.get("kind") or "image",
                           title=(request.get("title") or request["scenes"][0]["prompt"])[:200],
                           recipe=request.get("recipe"), model=request.get("model"))
         ctx.session.add(found)
@@ -305,7 +324,7 @@ def _thumb(ctx: UiContext, row_: StudioSet, size: int = 72) -> dict:
 
 def _progress_of(ctx: UiContext, tool_names: set[str]) -> dict[tuple[str, str], dict]:
     out = {}
-    for tool in _tools(ctx):
+    for tool in _home_tools(ctx):
         if tool.name in tool_names:
             try:
                 out |= {(tool.name, str(j.get("set"))): j for j in _cli(ctx).active_jobs(tool)}
@@ -321,13 +340,18 @@ def _job_line(job: dict | None) -> tuple[str, float | None]:
     done, total = int(p.get("done") or 0), int(p.get("total") or 0)
     if job.get("status") == "queued":
         return f"차례 기다리는 중 · 앞에 {job.get('position') or 0}개", None
+    if job.get("kind") == "video":  # 영상 하나가 1분 넘게 걸려 그 안의 진행(percent)도 더한다(계약 4.4)
+        percent = int(p.get("percent") or 0)
+        return (f"만드는 중 · 영상 {total}개 중 {done}개" + (f" · {percent}%" if percent else ""),
+                (done + percent / 100) / total if total else None)
     return f"만드는 중 · {total}장 중 {done}장", (done / total if total else None)
 
 
 def studio_home(ctx: UiContext) -> dict:
-    tools_ = _tools(ctx)
+    tools_ = _home_tools(ctx)
     if not tools_:
         return _not_ready(ctx)
+    videos = bool(_video_tools(ctx))
     menu = ctx.feature
     running = list(ctx.session.scalars(_visible(ctx).where(StudioSet.status.in_(("queued", "running")))
                                        .order_by(StudioSet.updated_at.desc()).limit(5)))
@@ -352,7 +376,9 @@ def studio_home(ctx: UiContext) -> dict:
         card(
             list_item("이미지 생성", supporting="장면을 적으면 AI가 그려요", leading=icon("image", color="accent"),
                       trailing=icon("chevron_right", size="m", color="text_faint"), action=navigate(f"{menu}/image")),
-            list_item("영상 생성", **soon),
+            list_item("영상 생성", supporting="고른 장을 5초 안팎으로 움직여요", leading=icon("play_arrow", color="accent"),
+                      trailing=icon("chevron_right", size="m", color="text_faint"), action=navigate(f"{menu}/video"))
+            if videos else list_item("영상 생성", **soon),
             list_item("쇼츠 제작", **soon),
             menu == "studio.private" and list_item("캐릭터", **soon),
             list_item("기록", supporting="만든 세트 모아 보기", leading=icon("history", color="accent"),
@@ -367,7 +393,7 @@ def studio_home(ctx: UiContext) -> dict:
 
 
 def pod_action(ctx: UiContext, action: str) -> list:
-    tool = next((t for t in _tools(ctx) if t.name == ctx.arg("tool")), None)
+    tool = next((t for t in _home_tools(ctx) if t.name == ctx.arg("tool")), None)
     if tool is None:
         raise UiError("도구 준비 중이에요")
     _run(_cli(ctx).pod, tool, action)
@@ -515,6 +541,193 @@ def confirm_submit(ctx: UiContext) -> list:
     return [toast("만들기 시작했어요"), navigate(f"{ctx.feature}/set", s=found.id)]
 
 
+# ---- 영상 생성(i2v, 설계 AR-20 2.1 · 계약 4절) ----
+
+CLIP_CHOICES = [("1", "1개"), ("2", "2개"), ("4", "4개")]
+VIDEO_FORM_KEYS = ("model", "prompt", "seconds", "n", "advanced", "negative", "seed")
+
+
+def _video_models(ctx: UiContext) -> list[tuple[tools.Tool, dict]]:
+    track = _track(ctx)
+    return [(t, m) for t in _video_tools(ctx) for m in t.video_models(track)]
+
+
+def _source(ctx: UiContext, s, i) -> tuple[StudioSet, tools.Tool, dict]:
+    """원본 장: 이 메뉴 트랙의 이미지 세트이고, 지금 볼 수 있고, 그 장이 ok이고 숨김이 아니어야 한다(집주인도)."""
+    found = ctx.session.get(StudioSet, _safe_int(s, 0))
+    if (found is None or found.track != _track(ctx) or found.status == "deleted" or found.kind == "video"
+            or not tools.can_view_set(ctx.user, found)):
+        raise UiError("영상으로 만들 수 없는 장이에요")
+    tool = _tool_of(ctx, found)
+    im = next((x for x in _detail(ctx, found, tool).get("images") or [] if x.get("image") == i), None)
+    if im is None or im.get("state") != "ok" or im.get("hidden"):
+        raise UiError("영상으로 만들 수 없는 장이에요")
+    return found, tool, im
+
+
+def _video_model(ctx: UiContext, draft: dict) -> tuple[tools.Tool, dict]:
+    models = _video_models(ctx)
+    if not models:
+        raise UiError("영상 도구 준비 중이에요")
+    if not draft.get("model"):  # 모델이 하나면 폼에 칸이 없다
+        return models[0]
+    tool, model = _find(models, str(draft["model"]))
+    if tool is None:
+        raise UiError("모델을 다시 골라 주세요")
+    return tool, model
+
+
+def _video_request(ctx: UiContext, draft: dict, prompt: str) -> tuple[tools.Tool, dict]:
+    """폼 값 → (영상 도구, submit 요청). 원본 경로는 서버가 원본 도구 `file`로 받아 data_roots 안인지 본 것만 싣는다."""
+    tool, model = _video_model(ctx, draft)
+    limits = tool.caps.get("video_limits", {})
+    if not prompt:
+        raise UiError("움직임을 적어 주세요")
+    if len(prompt) > int(limits.get("prompt_chars", 500)):
+        raise UiError("움직임 설명이 너무 길어요")
+    n = _number(draft.get("n") or "1", int, "후보 수", (1, int(limits.get("per_request", 4))))
+    seconds = _number(draft.get("seconds") or model.get("default_seconds") or 5, int, "길이")
+    if seconds not in model.get("seconds", [seconds]):
+        raise UiError("길이를 다시 골라 주세요")
+    src = draft.get("source") or {}
+    found, src_tool, im = _source(ctx, src.get("s"), src.get("i"))
+    path = _run(_cli(ctx).file, src_tool, found.set_key, im["image"], "original")
+    advanced = bool(draft.get("advanced"))
+    return tool, {
+        "track": _track(ctx),
+        "kind": "video",
+        "requested_by": f"moonlet:{ctx.user.id}",
+        "mode": "i2v",
+        "set": None,
+        "source": {"tool": src_tool.name, "set": found.set_key, "image": im["image"], "path": str(path)},
+        "title": f"{found.title} — 영상"[:200],
+        "model": model["name"],
+        "seconds": seconds,
+        "scenes": [{"prompt": prompt, "n": n}],
+        "negative": str(draft.get("negative") or "") if advanced else "",
+        "seed": _number(draft.get("seed"), int, "seed", tool.caps.get("advanced", {}).get("seed")) if advanced else None,
+    }
+
+
+def video_form(ctx: UiContext) -> dict:
+    """장 상세의 [영상으로 만들기]가 원본(s·i)을 params로 넘긴다. 그냥 열면 입력 중이던 원본을 쓴다."""
+    models = _video_models(ctx)
+    if not models:
+        return _not_ready(ctx)
+    draft = _draft(ctx, "video")
+    empty = screen("영상 생성", empty_state("image", "기록에서 장을 열고 [영상으로 만들기]를 눌러 주세요",
+                                            button=button("기록 열기", navigate(f"{ctx.feature}/history"))))
+    if ctx.params.get("s"):
+        found, _, im = _source(ctx, ctx.params["s"], ctx.params.get("i", ""))
+    elif draft.get("source"):
+        try:
+            found, _, im = _source(ctx, draft["source"].get("s"), draft["source"].get("i"))
+        except UiError:  # 입력 중이던 원본이 그새 지워지거나 숨겨졌다
+            return empty
+    else:
+        return empty
+    tool, model = _find(models, str(draft.get("model") or ""))
+    if tool is None:
+        tool, model = models[0]
+    seconds = [(str(s), f"{s}초") for s in model.get("seconds") or [5]]
+    per_request = int(tool.caps.get("video_limits", {}).get("per_request", 4))
+    advanced = bool(draft.get("advanced"))
+    return screen(
+        "영상 생성",
+        card(image(_link(ctx, found, im["image"], "preview"), width="fill", scale="fit", radius="md", aspect=_aspect(im),
+                   description=found.title),
+             text(f"첫 장면: {found.title}", style="body_small", color="text_muted", max_lines=1),
+             spacing="sm"),
+        len(models) > 1 and section("모델"),
+        len(models) > 1 and chips("model", [(_key(t, m["name"]), m.get("title") or m["name"]) for t, m in models],
+                                  _key(tool, model["name"]), action=call("change")),
+        text_field("prompt", label="움직임", value=str(draft.get("prompt") or ""), multiline=True,
+                   placeholder="예: 코기가 몸을 털고, 카메라가 천천히 다가가요. 한국어로 적어도 돼요"),
+        section("길이"),
+        chips("seconds", seconds, str(draft.get("seconds") or model.get("default_seconds") or seconds[-1][0]), style="segmented"),
+        section("후보 수"),
+        chips("n", [c for c in CLIP_CHOICES if int(c[0]) <= per_request], str(draft.get("n") or "1"), style="segmented"),
+        text(f"영상 하나에 약 {int(model.get('seconds_per_clip') or 70)}초 · 소리 없음", style="body_small", color="text_muted"),
+        switch("advanced", advanced, label="고급 설정", action=call("change")),
+        advanced and text_field("negative", label="빼고 싶은 것(네거티브)", value=str(draft.get("negative") or ""), multiline=True),
+        advanced and text_field("seed", label="seed", value=str(draft.get("seed") or ""), keyboard="number"),
+        button("다음", call("preview"), icon="chevron_right", width="fill"),
+    )
+
+
+def _video_form_into(ctx: UiContext, draft: dict) -> dict:
+    """폼 값만 받는다 — 경로·트랙 같은 다른 칸은 와도 버린다. 원본은 화면 params(s·i)로만."""
+    for k in VIDEO_FORM_KEYS:
+        if k in ctx.form:
+            draft[k] = ctx.form[k] if k == "advanced" else ctx.text(k)
+    if ctx.params.get("s"):
+        draft["source"] = {"s": ctx.params["s"], "i": ctx.params.get("i", "")}
+    return draft
+
+
+def video_change(ctx: UiContext) -> None:
+    _save_draft(ctx, _video_form_into(ctx, _draft(ctx, "video")), "video")
+
+
+def video_preview(ctx: UiContext) -> list:
+    """움직임 설명을 영어로 옮기고(translate — guard 포함), 검사·예상(submit --dry-run)을 받아 확인 화면으로."""
+    draft = _video_form_into(ctx, _draft(ctx, "video"))
+    draft.pop("preview", None)
+    src = draft.get("source") or {}
+    _source(ctx, src.get("s"), src.get("i"))  # 쓸 수 없는 원본은 남기지 않는다(폼이 그 원본으로 계속 열리지 않게)
+    _save_draft(ctx, draft, "video")
+    prompt = str(draft.get("prompt") or "").strip()
+    if not prompt:
+        raise UiError("움직임을 적어 주세요")
+    tool, _ = _video_model(ctx, draft)
+    items = _run(_cli(ctx).translate, tool, _track(ctx), [prompt])
+    if len(items) != 1:
+        raise UiError("영어로 옮기지 못했어요. 영어로 적어 주세요")
+    _, request = _video_request(ctx, draft, str(items[0].get("english") or ""))
+    estimate = _run(_cli(ctx).submit, tool, request, dry_run=True).get("estimate") or {}
+    draft["preview"] = {"items": items, "estimate": estimate}
+    _save_draft(ctx, draft, "video")
+    return [navigate(f"{ctx.feature}/video/confirm")]
+
+
+def video_confirm_screen(ctx: UiContext) -> dict:
+    draft = _draft(ctx, "video")
+    preview = draft.get("preview")
+    if not preview or not preview.get("items"):
+        return screen("확인", empty_state("info", "먼저 움직임을 적어 주세요", button=button("영상 생성으로", back())))
+    item = preview["items"][0]
+    guard = item.get("guard") or {"ok": True}
+    est = preview.get("estimate") or {}
+    minutes = max(1, round(int(est.get("seconds") or 0) / 60))
+    pod = ""
+    if est.get("pod_state") not in (None, "ready") and est.get("pod_boot_seconds"):
+        pod = f", GPU 켜는 {max(1, round(int(est['pod_boot_seconds']) / 60))}분 포함"
+    count_ = est.get("images") or draft.get("n") or 1
+    return screen(
+        "확인",
+        text("영어로 옮긴 움직임이에요. 고칠 곳이 있으면 고친 뒤 만드세요.", style="body_small", color="text_muted"),
+        text_field("en:0", label="움직임", value=str(item.get("english") or ""), multiline=True),
+        item.get("translated") and text(f"원문: {item.get('source', '')}", style="body_small", color="text_muted"),
+        not guard.get("ok") and text(f"걸린 곳: {guard.get('reason') or '금칙어 검사'}", style="body_small", color="danger"),
+        card(text("예상", style="label_large", color="accent"),
+             text(f"영상 {count_}개 · {draft.get('seconds') or 5}초 · 약 {minutes}분{pod}", color="on_accent_soft"),
+             variant="tinted"),
+        row(button("고치기", back(), variant="outlined", weight=1), button("만들기", call("submit"), icon="send", weight=1),
+            spacing="sm", width="fill"),
+    )
+
+
+def video_confirm_submit(ctx: UiContext) -> list:
+    draft = _draft(ctx, "video")
+    items = (draft.get("preview") or {}).get("items")
+    if not items:
+        raise UiError("먼저 움직임을 적어 주세요")
+    tool, request = _video_request(ctx, draft, ctx.text("en:0") or str(items[0].get("english") or ""))
+    found = _submit(ctx, tool, request)
+    _clear_draft(ctx, "video")
+    return [toast("영상을 만들기 시작했어요"), navigate(f"{ctx.feature}/set", s=found.id)]
+
+
 # ---- 기록 ----
 
 
@@ -533,23 +746,25 @@ def history(ctx: UiContext) -> dict:
     recipes = sorted({r.recipe for r in pool if r.recipe})
     models = sorted({r.model for r in pool if r.model})
     recipe, model = ctx.params.get("recipe", ""), ctx.params.get("model", "")
+    kind = ctx.params.get("kind", "") if ctx.params.get("kind") in dict(KINDS) else ""
     fav = ctx.params.get("fav") == "1"
     favorites = set(ctx.session.scalars(select(StudioFavorite.set_id).where(StudioFavorite.user_id == ctx.user.id)))
     shown = [r for r in pool if (not recipe or r.recipe == recipe) and (not model or r.model == model)
-             and (not fav or r.id in favorites)]
+             and (not kind or (r.kind or "image") == kind) and (not fav or r.id in favorites)]
     pages = max(1, _safe_int(ctx.params.get("pages"), 1))
     page = shown[: pages * PAGE]
     items = []
     for r in page:
         flags = [f for f, on in (("공유됨", r.shared and family), ("진행 중", r.status in ("queued", "running")),
                                  ("앱 밖", r.source == "outside")) if on]
-        bits = [f"이미지 {r.count}장", r.model, _day(r.created_at), *flags]
+        bits = [f"영상 {r.count}개" if r.kind == "video" else f"이미지 {r.count}장", r.model, _day(r.created_at), *flags]
         items.append(list_item(r.title, supporting=" · ".join(b for b in bits if b), leading=_thumb(ctx, r, 56),
                                trailing=icon("chevron_right", size="m", color="text_faint"),
                                action=navigate(f"{menu}/set", s=r.id)))
     return screen(
         "기록",
         family and chips("scope", scopes, scope, action=call("filter"), style="segmented"),
+        chips("kind", KINDS, kind, action=call("filter"), style="segmented"),
         recipes and chips("recipe", [("", "모든 레시피")] + [(x, x) for x in recipes], recipe, action=call("filter")),
         models and chips("model", [("", "모든 모델")] + [(x, x) for x in models], model, action=call("filter")),
         switch("fav", fav, label="즐겨찾기한 것만", action=call("filter")),
@@ -567,7 +782,7 @@ def _safe_int(value, default: int) -> int:
 
 
 def history_filter(ctx: UiContext) -> None:
-    for k in ("scope", "recipe", "model"):
+    for k in ("scope", "kind", "recipe", "model"):
         if k in ctx.form:
             ctx.params[k] = ctx.text(k)
     if "fav" in ctx.form:
@@ -594,7 +809,66 @@ def _tile(ctx: UiContext, row_: StudioSet, im: dict) -> dict:
         return _gray("삭제됨")
     if im.get("hidden"):
         return _gray("자동으로 숨김" + (" · 보기" if ctx.user.is_owner else ""), click=open_ if ctx.user.is_owner else None)
-    return image(_link(ctx, row_, im["image"], "thumb"), width=TILE, height=TILE, scale="crop", radius="sm", click=open_)
+    thumb = image(_link(ctx, row_, im["image"], "thumb"), width=TILE, height=TILE, scale="crop", radius="sm",
+                  click=None if row_.kind == "video" else open_)
+    if row_.kind == "video":  # 영상은 포스터 위에 ▶
+        return box(thumb, icon("play_arrow", size="l", color="on_accent"), align="center", click=open_)
+    return thumb
+
+
+def _job_card(ctx: UiContext, job: dict | None, edit: bool) -> dict | None:
+    if not job:
+        return None
+    line, value = _job_line(job)
+    return card(row(text(line, style="body_medium", weight=1),
+                    edit and button("취소", call("cancel", confirm="만들기를 멈출까요? 이미 나온 장은 남아요"), variant="text"),
+                    align="center", width="fill"),
+                progress(value, variant="linear", width="fill"), spacing="sm")
+
+
+def _source_item(ctx: UiContext, detail: dict) -> dict | None:
+    """영상 세트의 '원본 장' 줄. 원본 세트를 이 메뉴에서 지금 볼 수 있을 때만(지웠거나 남의 비공유 세트면 없음)."""
+    src = detail.get("source") or {}
+    origin = ctx.session.scalars(select(StudioSet).where(
+        StudioSet.tool == str(src.get("tool") or ""), StudioSet.set_key == str(src.get("set") or ""))).first()
+    if (origin is None or origin.track != _track(ctx) or origin.status == "deleted"
+            or not tools.can_view_set(ctx.user, origin) or not tools.IMAGE_ID.match(str(src.get("image") or ""))):
+        return None
+    return list_item(origin.title, supporting="이 장에서 시작했어요",
+                     leading=image(_link(ctx, origin, src["image"], "thumb"), width=40, height=40, scale="crop", radius="sm"),
+                     trailing=icon("chevron_right", size="m", color="text_faint"),
+                     action=navigate(f"{ctx.feature}/item", s=origin.id, i=src["image"]))
+
+
+def _video_set_screen(ctx: UiContext, found: StudioSet, detail: dict, job: dict | None) -> dict:
+    """영상 세트: 포스터 격자 · [이어서 더 뽑기](more) · [전부 다시](redo) · 원본 장. 장면별 더 뽑기·설정 복사는 없다."""
+    edit = _can_edit(ctx, found)
+    prompt = next((s.get("prompt") for s in detail.get("scenes") or [] if s.get("prompt")), "")
+    size = detail.get("size") or [None, None]
+    settings = [f"모델 {detail.get('model') or '-'}", detail.get("seconds") and f"{detail['seconds']}초",
+                size[0] and f"{size[0]}×{size[1]}", detail.get("fps") and f"{detail['fps']}fps"]
+    source = _source_item(ctx, detail)
+    return screen(
+        found.title,
+        _job_card(ctx, job, edit),
+        card(text(" · ".join(s for s in settings if s), style="body_small"),
+             text(f"{_day(found.created_at)} · 영상 {found.count}개" + (" · 앱 밖에서 만듦" if found.source == "outside" else ""),
+                  style="body_small", color="text_muted"),
+             spacing="xs"),
+        found.track == "sfw" and edit and switch("shared", found.shared, label="가족에게 공유", action=call("share")),
+        not detail.get("legacy") and row(
+            edit and button("이어서 더 뽑기", call("more"), variant="tonal"),
+            button("전부 다시", call("redo"), variant="outlined"),
+            spacing="sm", wrap=True,
+        ),
+        section("움직임"),
+        prompt and text(prompt, style="body_small", color="text_muted", max_lines=3),
+        row(*(_tile(ctx, found, im) for im in detail.get("images") or []), spacing="sm", wrap=True),
+        source and section("원본 장"),
+        source and card(source, padding="none"),
+        edit and button("세트 지우기", call("delete", confirm="이 세트를 지울까요? 30일 안에는 되살릴 수 있어요"), variant="danger", icon="delete"),
+        topics=[ctx.feature, f"studio:set:{found.id}"],
+    )
 
 
 def set_screen(ctx: UiContext) -> dict:
@@ -603,6 +877,8 @@ def set_screen(ctx: UiContext) -> dict:
     detail = _detail(ctx, found, tool)
     edit = _can_edit(ctx, found)
     job = next((j for j in _run(_cli(ctx).active_jobs, tool) if j.get("set") == found.set_key), None)
+    if found.kind == "video":
+        return _video_set_screen(ctx, found, detail, job)
     images = detail.get("images") or []
     scenes = detail.get("scenes") or []
     if not scenes and images:  # 옛 기록(legacy)은 장면 없이 장만
@@ -622,13 +898,9 @@ def set_screen(ctx: UiContext) -> dict:
                 "이 장면만 더", call("scene_more", scene=scene["index"]), variant="text", icon="add"),
             spacing="sm",
         ))
-    line, value = _job_line(job)
     return screen(
         found.title,
-        job and card(row(text(line, style="body_medium", weight=1),
-                         edit and button("취소", call("cancel", confirm="만들기를 멈출까요? 이미 나온 장은 남아요"), variant="text"),
-                         align="center", width="fill"),
-                     progress(value, variant="linear", width="fill"), spacing="sm"),
+        _job_card(ctx, job, edit),
         card(text(" · ".join(s for s in settings if s), style="body_small"),
              text(f"{_day(found.created_at)} · 이미지 {found.count}장" + (" · 앱 밖에서 만듦" if found.source == "outside" else ""),
                   style="body_small", color="text_muted"),
@@ -669,12 +941,36 @@ def _redo_request(ctx: UiContext, found: StudioSet, detail: dict, mode: str, sce
     }
 
 
+def _video_redo_request(ctx: UiContext, tool: tools.Tool, found: StudioSet, detail: dict, mode: str) -> dict:
+    """영상 세트의 more·redo: 설명·길이·모델 그대로. 원본은 도구가 세트에 복사해 둔 것을 쓴다(source 없음, 계약 4.3)."""
+    if not tool.video_models(_track(ctx)):
+        raise UiError("영상 도구 준비 중이에요")
+    prompt = next((s.get("prompt") for s in detail.get("scenes") or [] if s.get("prompt")), "")
+    if not prompt:
+        raise UiError("움직임 설명이 없는 기록이에요")
+    limit = int(tool.caps.get("video_limits", {}).get("per_request", 4))
+    clips = sum(1 for im in detail.get("images") or [] if im.get("state") == "ok")
+    return {
+        "track": _track(ctx), "kind": "video", "requested_by": f"moonlet:{ctx.user.id}", "mode": mode,
+        "set": found.set_key if mode == "more" else None, "source": None, "title": found.title,
+        "model": detail.get("model"), "seconds": detail.get("seconds"),
+        "scenes": [{"prompt": prompt, "n": max(1, min(limit, clips))}],
+        "negative": detail.get("negative") or "", "seed": None,
+    }
+
+
 def _set_submit(ctx: UiContext, mode: str) -> list:
     found = _row(ctx)
     if mode in ("more", "scene_more") and not _can_edit(ctx, found):
         raise UiError("만든 사람만 이 세트에 더 뽑을 수 있어요")
     tool = _tool_of(ctx, found)
     detail = _detail(ctx, found, tool)
+    if found.kind == "video":
+        if mode not in ("more", "redo"):
+            raise UiError("영상 세트에는 쓸 수 없어요")
+        out = _submit(ctx, tool, _video_redo_request(ctx, tool, found, detail, mode))
+        return ([toast("더 뽑기 시작했어요"), {"type": "reload"}] if out.id == found.id
+                else [toast("새 세트로 만들기 시작했어요"), navigate(f"{ctx.feature}/set", s=out.id)])
     scene = _safe_int(ctx.arg("scene"), 0) or None if mode == "scene_more" else None
     if mode == "scene_more" and scene is None:
         raise UiError("잘못된 요청입니다")
@@ -687,6 +983,8 @@ def _set_submit(ctx: UiContext, mode: str) -> list:
 def set_copy(ctx: UiContext) -> list:
     """설정을 폼에 채워 이미지 생성 화면으로(새 세트)."""
     found = _row(ctx)
+    if found.kind == "video":
+        raise UiError("영상 세트에는 쓸 수 없어요")
     tool = _tool_of(ctx, found)
     detail = _detail(ctx, found, tool)
     size = detail.get("size") or [None, None]
@@ -763,13 +1061,27 @@ def item_screen(ctx: UiContext) -> dict:
     fav = ctx.session.get(StudioFavorite, (ctx.user.id, found.id, im["image"])) is not None
     edit = _can_edit(ctx, found)
     nav = lambda x: navigate(f"{ctx.feature}/item", s=found.id, i=x["image"])  # noqa: E731
+    is_video = found.kind == "video"
+    if is_video:  # 앱 렌더러 4(Android)는 앱 안에서 재생, 그 밖은 fallback(포스터 → 브라우저)
+        media = video(_link(ctx, found, im["image"], "original"), _link(ctx, found, im["image"], "preview"),
+                      aspect=_aspect(im), description=f"{found.title} ({pos + 1}/{len(images)})", width="fill", radius="md")
+    else:
+        media = image(_link(ctx, found, im["image"], "preview"), width="fill", scale="fit", radius="md", aspect=_aspect(im))
+    remake = [] if is_video else [
+        *([] if detail.get("legacy") else [button("이 seed로 변형", call("variant"), variant="tonal"),
+                                           button("크기 바꿔 다시", call("resize"), variant="tonal")]),
+        # 숨긴 장(노출 판별)은 집주인이라도 영상 원본이 될 수 없다
+        *([button("영상으로 만들기", navigate(f"{ctx.feature}/video", s=found.id, i=im["image"]), variant="tonal",
+                  icon="play_arrow")] if not im.get("hidden") and _video_tools(ctx) else []),
+    ]
     return screen(
         f"{pos + 1} / {len(images)}",
         im.get("hidden") and text("자동으로 숨긴 장이에요(집주인에게만 보여요)", style="body_small", color="danger"),
-        image(_link(ctx, found, im["image"], "preview"), width="fill", scale="fit", radius="md", aspect=_aspect(im)),
+        media,
         prompt and text(prompt, style="body_small"),
         text(" · ".join(x for x in (im.get("seed") is not None and f"seed {im['seed']}",
-                                    im.get("width") and f"{im['width']}×{im['height']}") if x),
+                                    im.get("width") and f"{im['width']}×{im['height']}",
+                                    im.get("seconds") and f"{float(im['seconds']):.1f}초") if x),
              style="body_small", color="text_muted"),
         row(
             button("이전", nav(images[pos - 1]), variant="text", enabled=pos > 0),
@@ -778,9 +1090,9 @@ def item_screen(ctx: UiContext) -> dict:
                    variant="text", enabled=pos + 1 < len(images)),
             spacing="sm", wrap=True,
         ),
-        not detail.get("legacy") and row(button("이 seed로 변형", call("variant"), variant="tonal"),
-                                         button("크기 바꿔 다시", call("resize"), variant="tonal"), spacing="sm", wrap=True),
-        edit and button("이 장 지우기", call("delete", confirm="이 장을 지울까요?"), variant="danger", icon="delete"),
+        remake and row(*remake, spacing="sm", wrap=True),
+        edit and button("이 영상 지우기" if is_video else "이 장 지우기",
+                        call("delete", confirm="이 영상을 지울까요?" if is_video else "이 장을 지울까요?"), variant="danger", icon="delete"),
         actions=[icon_button("favorite" if fav else "star", call("favorite"), description="즐겨찾기",
                              color="accent" if fav else "text_faint")],
         topics=[ctx.feature, f"studio:set:{found.id}"],
@@ -819,6 +1131,8 @@ def item_delete(ctx: UiContext) -> list:
 def item_redo(ctx: UiContext, mode: str) -> list:
     """[이 seed로 변형]·[크기 바꿔 다시]: 고른 장의 seed를 고정해 폼에 채우고 이미지 생성 화면으로."""
     found = _row(ctx)
+    if found.kind == "video":
+        raise UiError("영상에는 쓸 수 없어요")
     tool = _tool_of(ctx, found)
     detail = _detail(ctx, found, tool)
     _, im = _image_of(ctx, detail)
@@ -845,6 +1159,11 @@ for _menu in MENUS:
     ui_action(f"{_menu}/image", "preview")(form_preview)
     ui_screen(f"{_menu}/image/confirm")(confirm_screen)
     ui_action(f"{_menu}/image/confirm", "submit")(confirm_submit)
+    ui_screen(f"{_menu}/video")(video_form)
+    ui_action(f"{_menu}/video", "change")(video_change)
+    ui_action(f"{_menu}/video", "preview")(video_preview)
+    ui_screen(f"{_menu}/video/confirm")(video_confirm_screen)
+    ui_action(f"{_menu}/video/confirm", "submit")(video_confirm_submit)
     ui_screen(f"{_menu}/history")(history)
     ui_action(f"{_menu}/history", "filter")(history_filter)
     ui_action(f"{_menu}/history", "more")(history_more)

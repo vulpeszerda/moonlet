@@ -10,6 +10,8 @@ from .icons import ICON_PATHS
 from .nodes import ICON_SIZE, RADIUS, SPACE
 
 RENDERER = 3
+# 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
+# 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 
 # 새 색 이름 → 렌더러 2가 아는 Material 이름 또는 지금 쓰던 hex(지금 앱은 다크 묶음 하나뿐이다).
 COLORS_V2 = {

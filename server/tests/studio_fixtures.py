@@ -80,9 +80,8 @@ def make_set(key, images=2, scenes=1, **kw):
 
 def make_video_set(key, clips=2, **kw):
     """영상 세트(계약 추가분 2.4): 영상 하나 = images[] 한 칸, 처음 고른 원본 장은 source."""
-    return make_set(key, kind="video", model="wan22-i2v", size=[480, 832], fps=16, seconds=5,
-                    source={"tool": "image-gen", "set": "20261030-kid", "image": "p1_s101"},
-                    scenes=1, **kw) | {
+    kw.setdefault("source", {"tool": "image-gen", "set": "20261030-kid", "image": "p1_s101"})
+    return make_set(key, kind="video", model="wan22-i2v", size=[480, 832], fps=16, seconds=5, scenes=1, **kw) | {
         "images": [{"image": f"v1_s{n}", "scene": 1, "seed": n, "width": 480, "height": 832, "seconds": 5.06,
                     "frames": 81, "state": "ok", "hidden": None} for n in range(1, clips + 1)]}
 
