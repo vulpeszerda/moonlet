@@ -17,7 +17,7 @@ from moonlet_server import tools
 from moonlet_server.models import StudioSet
 from moonlet_server.ui.registry import SCREENS
 
-from studio_fixtures import make_set, make_shorts_set, make_video_set
+from studio_fixtures import make_character_set, make_set, make_shorts_set, make_video_set
 from test_api import OWNER, login
 from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
@@ -73,6 +73,10 @@ SNAPSHOTS = [
     ("studio-private-shorts-script", "studio.private/shorts/script", {}),
     ("studio-private-shorts-project", "studio.private/shorts/project", {"s": "{pshort}"}),
     ("studio-private-shorts-scene", "studio.private/shorts/scene", {"s": "{pshort}", "scene": "1"}),
+    # 3단계 캐릭터(AR-23): 비공개 메뉴에만 — 목록·캐릭터 하나·새 캐릭터(재료 3장 담음)
+    ("studio-private-characters", "studio.private/characters", {}),
+    ("studio-private-character", "studio.private/character", {"s": "{char}"}),
+    ("studio-private-character-new", "studio.private/character/new", {}),
 ]
 
 CHECKLIST = [
@@ -237,13 +241,22 @@ def fill_studio(client, owner, family, family_id) -> dict[str, str]:
                            requested_by=f"moonlet:{family_id}", title="코기의 하루")
     pshort = make_shorts_set("20261031-120000-night", scenes=3, track="nsfw", requested_by="moonlet:1", style="lustify",
                              title="night")
-    vtool.state["sets"] += [short, done, pshort]
+    # 캐릭터(AR-23): LoRA 있는 12장짜리 하나, 참고 이미지만 있는 5장짜리 하나 + 비공개 장 3장을 바구니에 담음
+    mina = make_character_set("mina", refs=12, title="미나")
+    mina["character"] |= {"description": "adult woman in her late 20s, long straight black hair, brown eyes",
+                          "lora_state": "ready", "trigger": "mina woman"}
+    bella = make_character_set("bella", refs=5)
+    vtool.state["sets"] += [short, done, pshort, mina, bella]
     vtool.save()
     with client.app.state.db.open() as session:
-        tools.reconcile(session, "shorts-factory", [short, done, pshort])
-        ids = {r.set_key: str(r.id) for r in session.scalars(select(StudioSet).where(StudioSet.kind == "shorts"))}
+        tools.reconcile(session, "shorts-factory", [short, done, pshort, mina, bella])
+        ids = {r.set_key: str(r.id) for r in session.scalars(select(StudioSet).where(StudioSet.kind.in_(("shorts", "character"))))}
+    for i in ("p1_s101", "p1_s102", "p1_s103"):
+        r = action(client, owner, "studio.private/item", "basket", params={"s": str(rows[private["set"]].id), "i": i})
+        assert r.status_code == 200, r.text
     return {"{set}": str(rows[mine["set"]].id), "{pset}": str(rows[private["set"]].id), "{vset}": vset_id,
-            "{short}": ids[short["set"]], "{shortdone}": ids[done["set"]], "{pshort}": ids[pshort["set"]]}
+            "{short}": ids[short["set"]], "{shortdone}": ids[done["set"]], "{pshort}": ids[pshort["set"]],
+            "{char}": ids["char.mina"]}
 
 
 def test_every_screen_has_a_snapshot():
