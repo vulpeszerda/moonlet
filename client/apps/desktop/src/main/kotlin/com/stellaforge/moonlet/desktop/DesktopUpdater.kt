@@ -167,10 +167,12 @@ private class MacUpdater(private val appBundle: File, versionCode: Int) : Script
 /**
  * Windows: 사용자 단위(perUser) MSI라 관리자 권한 없이 같은 upgradeUuid로 업그레이드된다.
  * 실행 중인 파일은 잠겨 있으므로 앱이 끝나길 기다렸다가 msiexec로 설치하고 다시 연다.
+ * 받은 파일·스크립트·로그는 설치 폴더(`%LOCALAPPDATA%\Moonlet`) 밖에 둔다. 업그레이드 때 MSI가 옛 설치 폴더를 비우는데,
+ * 그 안에 스크립트가 열어 둔 install.log가 있으면 오류 1306으로 설치 전체가 되돌려진다(1.0.14~1.0.16 업데이트 실패).
  */
 private class WindowsUpdater(private val launcherExe: File, versionCode: Int) : ScriptedUpdater(versionCode) {
     override val platformKey = "windows"
-    override val cacheDir = File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "Moonlet/updates")
+    override val cacheDir = File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "MoonletUpdates")
     override val extension = ".msi"
 
     override fun launchInstaller(installer: File): String? {
