@@ -61,18 +61,20 @@ class ShellSnapshotTest {
         val family = who(dir, "family") ?: return
         val out = File(dir, "png").apply { mkdirs() }
         val shots = listOf(
+            Shot("home", owner, Menu.HOME, screen(dir, "home")),
             Shot("todo", owner, Menu.CHECKLIST, screen(dir, "checklist")),
-            Shot("all", owner, Menu.HOME, screen(dir, "home")),
-            Shot("all-end", owner, Menu.HOME, screen(dir, "home"), scrollToEnd = true),
+            Shot("all", owner, ALL, screen(dir, "all")),
+            Shot("all-end", owner, ALL, screen(dir, "all"), scrollToEnd = true),
             Shot("vpn", owner, Menu.VPN, null, title = "VPN"),
             Shot("tf", owner, "tf", screen(dir, "tf")),
+            Shot("family-home", family, Menu.HOME, screen(dir, "home.family")),
             Shot("family-todo", family, Menu.CHECKLIST, screen(dir, "checklist")),
-            Shot("family-all", family, Menu.HOME, screen(dir, "home.family")),
+            Shot("family-all", family, ALL, screen(dir, "all.family")),
         )
         val images = shots.associate { it.name to draw(it) }
         images.forEach { (name, image) -> File(out, "shell-$name.phone.png").writeBytes(png(image)) }
-        File(out, "shell-route.png").writeBytes(png(sideBySide(listOf("todo", "all", "vpn", "tf").map(images::getValue))))
-        File(out, "shell-all.png").writeBytes(png(sideBySide(listOf("all", "all-end", "family-todo", "family-all").map(images::getValue))))
+        File(out, "shell-route.png").writeBytes(png(sideBySide(listOf("home", "todo", "all", "vpn", "tf").map(images::getValue))))
+        File(out, "shell-all.png").writeBytes(png(sideBySide(listOf("all", "all-end", "family-home", "family-all").map(images::getValue))))
     }
 
     private fun who(dir: File, who: String): Who? {

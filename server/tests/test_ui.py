@@ -69,6 +69,7 @@ def test_permission_and_unknown_routes(client):
     client.post("/api/admin/members", json={"email": "guest@example.com", "role_key": "visitor"}, headers=owner)
     guest = login(client, "guest@example.com")
     assert screen(client, guest, "home").status_code == 200
+    assert screen(client, guest, "home/all").status_code == 200  # '전체'는 home 권한으로 연다
     assert screen(client, guest, "checklist").status_code == 403
     assert action(client, guest, "checklist", "add", form={"text": "x"}).status_code == 403
     assert screen(client, owner, "nope").status_code == 404
@@ -173,7 +174,7 @@ def _menu_keys(nodes):
     return [n["action"]["key"] for n in nodes if n.get("type") == "list_item" and n.get("action", {}).get("type") == "open_menu"]
 
 
-def test_owner_home_is_all_menus(client):
+def test_owner_home_is_today_and_family_and_all_is_every_menu(client):
     owner = login(client, OWNER)
     texts = [n.get("text") for n in walk(screen(client, owner, "home").json()["body"])]
     assert "오늘 할 일이 아직 없어요" in texts
@@ -183,7 +184,15 @@ def test_owner_home_is_all_menus(client):
     assert data["title"] == "홈"
     nodes = list(walk(data["body"]))
     assert "오늘 할 일 1개 남음 · 0/1 끝냄" in [n.get("text") for n in nodes]
-    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["메뉴", "관리", "가족"]
+    # 홈에는 메뉴 목록을 두지 않는다(폰 막대 끝 '전체'가 연다)
+    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["가족"]
+    assert _menu_keys(nodes) == ["me"]
+    assert set(data["topics"]) == {"home", "checklist"}
+
+    data = _v3(client, owner, "home/all")
+    assert data["title"] == "전체"
+    nodes = list(walk(data["body"]))
+    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["메뉴", "관리"]
     # 맨 위 내 이름 줄 → 앱 '나' 화면, 그다음 묶음별 모든 메뉴(막대에 있는 대화·할 일·TF도)
     assert _menu_keys(nodes) == ["me", "messages", "checklist", "vpn", "admin.members", "tf", "admin.roles", "admin.claude", "admin.remote"]
     menu = {n["headline"]: n for n in nodes if n.get("type") == "list_item"}
@@ -192,19 +201,22 @@ def test_owner_home_is_all_menus(client):
     assert set(data["topics"]) == {"home", "checklist"}
 
 
-def test_family_home_lists_own_menus_and_family(client):
+def test_family_home_and_all_list_own_menus_and_family(client):
     owner = login(client, OWNER)
     family = _invite(client, owner, "kid@example.com")
     for name in ("우유", "계란"):
         action(client, owner, "checklist", "add", form={"text": name})
 
     nodes = list(walk(_v3(client, family, "home")["body"]))
-    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["메뉴", "가족"]
-    assert _menu_keys(nodes) == ["me", "messages", "checklist"]
+    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["가족"]
     assert "오늘 할 일 2개 남음 · 0/2 끝냄" in [n.get("text") for n in nodes]
     # 가족 줄: 활성 구성원 아바타, 초대 권한이 없으니 초대 버튼 없음
     assert len([n for n in nodes if n.get("type") == "avatar" and n["size"] == "l"]) == 2
     assert not [n for n in nodes if n.get("label") == "초대"]
+    # '전체': 자기 권한의 메뉴가 다 보인다
+    nodes = list(walk(_v3(client, family, "home/all")["body"]))
+    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["메뉴"]
+    assert _menu_keys(nodes) == ["me", "messages", "checklist"]
 
 
 def test_badges_count_unfinished_checklist_per_user(client):

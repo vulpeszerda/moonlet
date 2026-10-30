@@ -18,7 +18,7 @@ class Feature:
 
 
 FEATURES: tuple[Feature, ...] = (
-    Feature("home", "홈", "main", 0, "home"),  # 폰에서는 하단 막대 끝 칸이 이 이름·아이콘으로 연다
+    Feature("home", "홈", "main", 0, "home"),  # 폰에서는 하단 막대 맨 왼쪽 칸이 이 이름·아이콘으로 연다
     Feature("messages", "대화", "main", 5, "chat", pin=1),
     Feature("checklist", "할 일", "main", 6, "task_alt", pin=2),
     Feature("vpn", "VPN", "main", 8, "open_in_new"),
