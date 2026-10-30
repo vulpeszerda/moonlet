@@ -642,11 +642,15 @@ def test_new_ask_is_pushed_once_to_android_and_reports_are_not(env):
     assert (payload["menu"], payload["route"]) == ("tf", "tf/ticket")
     assert json.loads(payload["params"]) == {"node": "tftf:/", "t": "UP-11"}
     assert all(isinstance(v, str) for v in payload.values())
+    # 앱 안 알림 목록에도 kind=tf로 한 번 남는다(UP-90). 쌓여 있던 UP-10·보고 UP-12는 남지 않는다.
+    notices = client.get("/api/messages", headers=owner).json()
+    assert [(m["kind"], m["title"], m["body"]) for m in notices] == [("tf", payload["title"], "새 결정")]
 
     # 같은 사건이 다시 와도(재연결), 서버를 다시 띄워도(새 watcher) 두 번 보내지 않는다.
     run(watcher)
     run(TfWatcher(app.state.settings, app.state.db, app.state.hub, push))
     assert len(push.sent) == 1
+    assert len(client.get("/api/messages", headers=owner).json()) == 1
 
     # 답했거나 취소된 요청(UP-11, 그리고 기능을 켜기 전부터 있던 UP-10)은 inbox에서 빠지면 알림을 지우라고 보낸다.
     asks_before = [t["id"] for t in BOARD["inbox"] if not tf.is_report(t)]

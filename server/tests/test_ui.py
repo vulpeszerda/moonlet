@@ -193,7 +193,7 @@ def test_owner_home_is_today_and_family_and_all_is_every_menu(client):
     assert data["title"] == "전체"
     nodes = list(walk(data["body"]))
     assert [n["title"] for n in nodes if n.get("type") == "section"] == ["메뉴", "관리"]
-    # 맨 위 내 이름 줄 → 앱 '나' 화면, 그다음 묶음별 모든 메뉴(막대에 있는 대화·할 일·TF도)
+    # 맨 위 내 이름 줄 → 앱 '나' 화면, 그다음 묶음별 모든 메뉴(막대에 있는 알림·할 일·TF도)
     assert _menu_keys(nodes) == ["me", "messages", "checklist", "vpn", "admin.members", "tf", "admin.roles", "admin.claude", "admin.remote"]
     menu = {n["headline"]: n for n in nodes if n.get("type") == "list_item"}
     assert menu["할 일"]["leading"]["name"] == "task_alt"
@@ -235,7 +235,9 @@ def test_me_menus_carry_icon_and_pin(client):
     menus = {m["key"]: m for m in client.get("/api/me", headers=owner).json()["menus"]}
     assert {k: m["pin"] for k, m in menus.items() if m["pin"]} == {"messages": 1, "checklist": 2, "tf": 3}
     assert menus["vpn"]["pin"] is None
-    assert menus["messages"]["icon"] == "chat" and menus["messages"]["icon_path"] == icon("chat")["path"]
+    # '대화' → 앱 안 알림센터 '알림'(UP-90). 키는 그대로.
+    assert menus["messages"]["title"] == "알림"
+    assert menus["messages"]["icon"] == "notifications" and menus["messages"]["icon_path"] == icon("notifications")["path"]
 
 
 def test_catalog_icons_exist_and_pins_are_unique():

@@ -74,10 +74,13 @@ def register(client, auth, push_token=None, device_id=DEVICE):
     assert r.status_code == 204, r.text
 
 
-def send(client, auth, body="hello"):
-    r = client.post("/api/messages", json={"to_user_id": auth["user_id"], "title": "t", "body": body}, headers=auth["headers"])
-    assert r.status_code == 202, r.text
-    return r.json()["id"]
+def send(client, auth, body="hello", kind="app_update"):
+    """서버 쪽 알림 보내기(앱 배포 알림 등과 같은 길). 사람이 보내는 API는 없다(UP-90)."""
+
+    async def go():
+        return client.app.state.messenger.send(auth["user_id"], title="t", body=body, kind=kind).id
+
+    return client.portal.call(go)
 
 
 def open_ws(client, auth, device_id=DEVICE):
@@ -122,17 +125,23 @@ def test_missing_ack_falls_back_to_fcm(client, auth, push):
         ws.__exit__(None, None, None)
 
 
-def test_message_carries_sender_in_api_and_push(client, auth, push):
-    register(client, auth, push_token="tok-1")
-    message_id = send(client, auth)
-    [listed] = [m for m in client.get("/api/messages", headers=auth["headers"]).json() if m["id"] == message_id]
-    me = client.get("/api/me", headers=auth["headers"]).json()["user"]
-    name = me["display_name"] or me["email"]
-    assert listed["sender_id"] == auth["user_id"] and listed["sender_name"] == name
-    assert wait_until(lambda: len(push.sent) == 1)
-    data = push.sent[0][1]
-    # FCM data는 문자열만 된다
-    assert data["sender_id"] == str(auth["user_id"]) and data["sender_name"] == name
+def test_people_cannot_send_and_old_person_messages_are_hidden(client, auth):
+    # 사람끼리 보내기와 받는 사람 목록은 없앴다(UP-90).
+    body = {"to_user_id": auth["user_id"], "title": "t", "body": "b"}
+    assert client.post("/api/messages", json=body, headers=auth["headers"]).status_code in (404, 405)
+    assert client.get("/api/messages/recipients", headers=auth["headers"]).status_code == 404
+    # 예전에 사람이 보낸 메시지는 지우지 않고 알림 목록·홈 '알림' 줄의 수에서만 뺀다.
+    old = send(client, auth, body="옛 대화", kind="message")
+    notice = send(client, auth, body="새 버전", kind="app_update")
+    tf_notice = send(client, auth, body="의견", kind="tf")
+    listed = client.get("/api/messages", headers=auth["headers"]).json()
+    assert [m["id"] for m in listed] == [tf_notice, notice]
+    with client.app.state.db.open() as session:
+        from moonlet_server.models import Message
+
+        assert session.get(Message, old) is not None
+    r = client.post("/api/ui/screen", json={"route": "home/all", "params": {}}, headers=auth["headers"])
+    assert "최근 하루 2개" in r.text
 
 
 def test_offline_device_gets_fcm_immediately(client, auth, push):

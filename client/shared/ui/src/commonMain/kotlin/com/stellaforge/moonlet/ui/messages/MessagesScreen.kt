@@ -1,156 +1,121 @@
 package com.stellaforge.moonlet.ui.messages
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.messaging.InboxMessage
 import com.stellaforge.moonlet.core.messaging.MessageCenter
-import com.stellaforge.moonlet.core.messaging.Recipient
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
-import com.stellaforge.moonlet.ui.components.ButtonVariant
+import com.stellaforge.moonlet.ui.components.Avatar
+import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.components.DateDivider
 import com.stellaforge.moonlet.ui.components.EmptyState
-import com.stellaforge.moonlet.ui.components.MessageRow
-import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
-import com.stellaforge.moonlet.ui.theme.Radius
 import com.stellaforge.moonlet.ui.theme.Space
-import com.stellaforge.moonlet.ui.theme.TouchTarget
 
 internal class MessagesViewModel(private val center: MessageCenter) : ScreenViewModel() {
-    var recipients by mutableStateOf<List<Recipient>>(emptyList())
-        private set
-    var lastSent by mutableStateOf<String?>(null)
-        private set
-
-    init {
-        load()
-    }
-
-    fun load() = launch {
-        recipients = center.recipients()
-        center.refreshInbox()
-    }
-
-    fun send(to: Recipient, title: String, body: String) = launch {
-        center.send(to.id, title, body)
-        lastSent = "${to.label}에게 보냈어요"
-    }
+    fun load() = launch { center.refreshInbox() }
 }
+
+/** 사람끼리 보낸 옛 메시지의 kind. 보내기는 없앴고(UP-90) 서버도 목록에서 거르지만, 재연결 때 다시 온 것까지 여기서 한 번 더 거른다. */
+private const val PERSON_KIND = "message"
+
+/** 알림 종류 → 누르면 열 메뉴. 없는 종류(앱 소식 등)는 갈 곳이 없어 누를 수 없다. */
+private val OPEN_MENU = mapOf("tf" to "tf")
+
+/** 목록에 보일 알림(사람끼리 보낸 옛 메시지는 뺀다). */
+internal fun notices(inbox: List<InboxMessage>): List<InboxMessage> = inbox.filter { it.kind != PERSON_KIND }
+
+/** 이 알림을 누르면 열 메뉴 키. 그 메뉴 권한이 없거나 갈 곳이 없는 종류면 null. */
+internal fun noticeTarget(m: InboxMessage, menus: Set<String>): String? = OPEN_MENU[m.kind]?.takeIf { it in menus }
 
 /**
- * 메시지(모양만 바꿈 — 사람 결정 UP-58). 받은 메시지를 행으로, 오래된 것이 위·새 것이 아래, 날짜 구분선.
- * 아래에 고정된 한 줄 입력줄을 누르면 보내기 칸(받는 사람·제목·내용)이 펼쳐진다.
+ * 앱 안 알림센터 '알림'(UP-90 — 옛 '대화'). 앱 소식·tf 의견 요청을 새 것부터 보여 준다. 보내기는 없다.
+ * 메뉴 키는 역할 데이터가 기대므로 옛 이름(messages) 그대로다.
  */
 @Composable
-internal fun MessagesScreen(core: MoonletCore, me: Me) {
+internal fun MessagesScreen(core: MoonletCore, me: Me, onOpenMenu: (String) -> Unit) {
     val vm = viewModel { MessagesViewModel(core.messages) }
     val inbox by core.messages.inbox.collectAsState()
+    // 화면을 열 때마다 새로 받는다(tf 알림은 푸시만 가고 목록에는 서버에만 남는다).
+    LaunchedEffect(Unit) { vm.load() }
+    val menus = me.menus.map { it.key }.toSet()
 
-    ScreenScaffold("메시지", vm.loading, vm.error, onRefresh = vm::load) {
-        MessagesContent(inbox, vm.recipients.filter { it.id != me.user.id }, vm.lastSent, onSend = vm::send)
+    ScreenScaffold("알림", vm.loading, vm.error, onRefresh = vm::load) {
+        MessagesContent(inbox) { m -> noticeTarget(m, menus)?.let { key -> { onOpenMenu(key) } } }
     }
 }
 
-/** 화면 본문(스냅샷 시험도 이것을 그린다). */
+/** 화면 본문(스냅샷 시험도 이것을 그린다). [openOf]는 알림마다 누르면 할 일(없으면 누를 수 없다). */
 @Composable
-internal fun MessagesContent(inbox: List<InboxMessage>, recipients: List<Recipient>, lastSent: String?, onSend: (Recipient, String, String) -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (inbox.isEmpty()) EmptyState("아직 받은 메시지가 없어요", icon = MoonletIcons.Chat)
-            else MessageList(inbox)
-        }
-        Composer(recipients, lastSent, onSend)
+internal fun MessagesContent(inbox: List<InboxMessage>, openOf: (InboxMessage) -> (() -> Unit)?) {
+    val notices = notices(inbox)
+    if (notices.isEmpty()) {
+        EmptyState("아직 알림이 없어요", icon = MoonletIcons.Bell)
+        return
     }
-}
-
-/** 받은편지함은 새 것이 앞이다. reverseLayout으로 새 것이 아래에 오고, 날짜가 바뀌는 곳(위쪽)에 구분선을 넣는다. */
-@Composable
-private fun MessageList(inbox: List<InboxMessage>) {
     val today = MessageTime.today()
-    LazyColumn(Modifier.fillMaxSize(), reverseLayout = true) {
-        inbox.forEachIndexed { i, m ->
-            item(key = m.id) {
-                MessageRow(m.senderName, m.senderId, MessageTime.clock(m.createdAt), m.subject, m.body)
-            }
+    // 새 것이 위. 날짜가 바뀌는 곳마다 구분선.
+    LazyColumn(Modifier.fillMaxSize()) {
+        notices.forEachIndexed { i, m ->
             val day = MessageTime.day(m.createdAt)
-            val olderDay = inbox.getOrNull(i + 1)?.let { MessageTime.day(it.createdAt) }
-            if (day != null && day != olderDay) item(key = "day-$day-${m.id}") { DateDivider(MessageTime.dayLabel(day, today)) }
+            val newerDay = notices.getOrNull(i - 1)?.let { MessageTime.day(it.createdAt) }
+            if (day != null && (i == 0 || day != newerDay)) item(key = "day-$day-${m.id}") { DateDivider(MessageTime.dayLabel(day, today)) }
+            item(key = m.id) { NoticeRow(m, openOf(m)) }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Composer(recipients: List<Recipient>, lastSent: String?, onSend: (Recipient, String, String) -> Unit) {
+private fun NoticeRow(m: InboxMessage, onClick: (() -> Unit)?) {
     val c = MoonletTheme.colors
-    var open by rememberSaveable { mutableStateOf(false) }
-    var to by rememberSaveable { mutableStateOf<Int?>(null) }
-    var title by rememberSaveable { mutableStateOf("") }
-    var body by rememberSaveable { mutableStateOf("") }
-    val ready = to != null && title.isNotBlank() && body.isNotBlank()
-    val send = {
-        recipients.firstOrNull { it.id == to }?.let { onSend(it, title, body) }
-        title = ""
-        body = ""
-        open = false
+    val icon = when (m.kind) {
+        "app_update" -> MoonletIcons.Refresh
+        "tf" -> MoonletIcons.Tree
+        else -> MoonletIcons.Bell
     }
-
-    Column(Modifier.fillMaxWidth().padding(top = Space.SM), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
-        lastSent?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.success) }
-        if (open) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
-                recipients.forEach { r -> FilterChip(selected = to == r.id, onClick = { to = r.id }, label = { Text(r.label) }) }
+    Row(
+        Modifier.fillMaxWidth()
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .padding(vertical = Space.SM),
+        horizontalArrangement = Arrangement.spacedBy(Space.MD),
+    ) {
+        Avatar(m.title, 0, AvatarSize.M, icon = icon)
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                Text(
+                    m.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Text(MessageTime.clock(m.createdAt), style = MaterialTheme.typography.labelSmall, color = c.textMuted)
             }
-            OutlinedTextField(title, { title = it }, label = { Text("제목") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(body, { body = it }, label = { Text("내용") }, modifier = Modifier.fillMaxWidth())
-            // 보내기 버튼은 늘 같은 자리, 다 채우기 전에는 흐리게(배치 규칙)
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), modifier = Modifier.align(Alignment.End)) {
-                MoonletButton("접기", onClick = { open = false }, variant = ButtonVariant.TEXT)
-                MoonletButton("보내기", onClick = send, icon = MoonletIcons.Send, enabled = ready)
-            }
-        } else {
-            // 한 줄 입력줄(48dp). 누르면 보내기 칸이 펼쳐진다.
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = TouchTarget)
-                    .background(c.track, RoundedCornerShape(Radius.LG))
-                    .clickable { open = true }
-                    .padding(start = Space.LG),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("메시지 보내기…", style = MaterialTheme.typography.bodyMedium, color = c.textMuted, modifier = Modifier.weight(1f))
-                IconButton(onClick = { open = true }) { Icon(MoonletIcons.Send, contentDescription = "보내기 칸 열기", tint = c.accent) }
-            }
+            Text(m.body, style = MaterialTheme.typography.bodyMedium, color = c.text)
+            if (onClick != null) Text("눌러서 열기", style = MaterialTheme.typography.labelSmall, color = c.accent)
         }
     }
 }
