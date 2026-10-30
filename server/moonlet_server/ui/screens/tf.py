@@ -535,10 +535,9 @@ def _inbox_row(node: tf.Node, t: dict, readonly: bool, names: dict[str, str]):
     )
 
 
-def _mine_row(node: tf.Node, t: dict, board: dict):
-    """내 지시 한 줄 — 제목과 지금 단계(issue #139). 끝난 지시는 회색으로 상태만."""
-    if t["status"] in OPEN:
-        step = _step(board, t)
+def _mine_row(node: tf.Node, t: dict, step: dict | None):
+    """내 지시 한 줄 — 제목과 지금 단계(issue #139, step = _step 결과). 끝난 지시는 회색으로 상태만."""
+    if step:
         pill = (_pill("멈춤", "blocked") if step["stalled"] else _pill("내 답 기다림", "human") if step["human"]
                 else _pill("진행 중", "live"))
     else:
@@ -605,7 +604,10 @@ def node_screen(ctx: UiContext) -> dict:
     children = [n for n in tf.load_nodes(ctx.app.state.settings) if n.parent == node.id]
     # 내 지시: 열린 것은 모두, 끝난 것은 최근 몇 개만(issue #139)
     mine = [] if readonly else board.get("mine", [])
-    mine_open = [t for t in mine if t["status"] in OPEN]
+    steps = {t["id"]: _step(board, t) for t in mine if t["status"] in OPEN}
+    # 숫자 타일 '멈춤 N'의 지시를 바로 찾게 멈춤 → 내 답 기다림 → 진행 중(issue #141). 같은 묶음은 tf 순서(안정 정렬)
+    mine_open = sorted((t for t in mine if t["status"] in OPEN),
+                       key=lambda t: 0 if steps[t["id"]]["stalled"] else 1 if steps[t["id"]]["human"] else 2)
     mine = mine_open + [t for t in mine if t["status"] not in OPEN][:MINE_CLOSED]
 
     return screen(
@@ -634,7 +636,7 @@ def node_screen(ctx: UiContext) -> dict:
         not readonly and not inbox and _group(_row_item(icon("check_circle", size="m", color="primary"),
                                                         text("처리할 일이 없어요", style="body_medium", color="on_surface_variant"))),
         mine and _section("내 지시 진행", len(mine_open)),
-        mine and _group(*[_mine_row(node, t, board) for t in mine]),
+        mine and _group(*[_mine_row(node, t, steps.get(t["id"])) for t in mine]),
         _section("모듈", len(modules)),
         _group(*[_module_row(node, m, names) for m in ordered]),
         children and _section("하위 tf"),
