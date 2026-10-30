@@ -25,6 +25,8 @@ FAMILY = "family@example.com"  # crew(가족) 계정 — '전체' 화면에 메�
 SNAPSHOTS = [
     ("home", "home", {}),
     ("home.family", "home", {}),  # 이름이 .family로 끝나면 가족 계정으로 그린다
+    ("all", "home/all", {}),
+    ("all.family", "home/all", {}),
     ("checklist", "checklist", {}),
     ("checklist-item", "checklist/item", {"id": ITEM}),
     ("checklist-add", "checklist/add", {}),

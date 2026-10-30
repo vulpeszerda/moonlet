@@ -1,7 +1,8 @@
-"""홈 화면(메뉴 3안 AR-13의 '전체' 화면). 내 이름 줄 → 오늘 한 줄 → 묶음별 모든 메뉴 → 가족 줄.
+"""홈 화면과 '전체' 화면(메뉴 3안 AR-13·UP-63).
 
-폰에서는 하단 막대 맨 끝 홈 칸이 이 화면을 연다. 제목은 메뉴 이름('홈')과 같게 둔다. 메뉴는 권한 있는 것을 모두 싣는다(막대에 있는 것도).
-새 메뉴는 catalog에 넣으면 여기에 바로 나온다.
+- 홈(home): 내 이름 줄 → 오늘 한 줄 → 가족 줄. 폰에서는 하단 막대 맨 왼쪽 칸이고, 앱을 열면 처음 보인다.
+- 전체(home/all): 내 이름 줄 → 묶음별 모든 메뉴. 폰 하단 막대 맨 끝 '전체' 칸이 연다. 권한은 home으로 검사한다.
+  메뉴는 권한 있는 것을 모두 싣는다(막대에 있는 것도). 새 메뉴는 catalog에 넣으면 여기에 바로 나온다.
 """
 
 from datetime import UTC, datetime, timedelta, timezone
@@ -126,12 +127,21 @@ def _family_row(ctx: UiContext, granted: set[str]) -> list:
 @ui_screen("home")
 def home(ctx: UiContext) -> dict:
     granted = granted_keys(ctx.user)
-    items = _checklist_items(ctx)
     return screen(
         "홈",
         _me_row(ctx),
-        _today(datetime.now(KST), items),
-        *_menus(ctx, granted, items),
+        _today(datetime.now(KST), _checklist_items(ctx)),
         *_family_row(ctx, granted),
+        topics=["home", "checklist"],
+    )
+
+
+@ui_screen("home/all")
+def all_menus(ctx: UiContext) -> dict:
+    granted = granted_keys(ctx.user)
+    return screen(
+        "전체",
+        _me_row(ctx),
+        *_menus(ctx, granted, _checklist_items(ctx)),
         topics=["home", "checklist"],
     )
