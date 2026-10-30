@@ -22,7 +22,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.settings.TextScale
 import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import com.stellaforge.moonlet.core.ui.UiScreen
+import com.stellaforge.moonlet.core.ui.skeletonOf
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
@@ -49,6 +51,7 @@ import kotlin.test.assertTrue
  *   <dir>/png/<이름>.dark.phone.png — 같은 화면, 다크
  *   <dir>/png/<이름>.x130.phone.png — 라이트, 글자 1.3배('나' 화면의 '아주 크게')
  *   <dir>/png/<이름>.full.png       — 360dp 폭, 내용 끝까지(라이트)
+ *   <dir>/png/<이름>.skeleton.phone.png — 이 화면을 받기 전에 보이는 뼈대(라이트)
  */
 class ScreenSnapshotTest {
     private val json = Json { ignoreUnknownKeys = true }
@@ -67,10 +70,10 @@ class ScreenSnapshotTest {
             File(out, "$name.dark.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, ThemeMode.DARK)))
             File(out, "$name.x130.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, textScale = TextScale.XLARGE.factor)))
             File(out, "$name.full.png").writeBytes(png(cropToContent(draw(screen, FULL_HEIGHT))))
+            // 서버 응답 전 뼈대(AR-15): 이 화면을 한 번 받은 뒤 저장되는 모양 그대로.
+            File(out, "$name.skeleton.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, skeleton = skeletonOf(screen))))
         }
-        // 서버 응답 전 뼈대(AR-15): 저장된 모양 하나를 밝은·어두운 테마로.
-        File(out, "_skeleton.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, skeleton = SKELETON_SAMPLE)))
-        File(out, "_skeleton.dark.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, ThemeMode.DARK, skeleton = SKELETON_SAMPLE)))
+        File(out, "_skeleton.dark.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, ThemeMode.DARK, skeleton = DEFAULT_SKELETON)))
     }
 
     private fun draw(
@@ -153,6 +156,5 @@ class ScreenSnapshotTest {
         const val DENSITY = 2
         const val MARGIN = 24
         const val FRAME_NANOS = 16_000_000L
-        val SKELETON_SAMPLE = listOf("s", "l", "l", "l", "c2", "s", "L", "L", "b")
     }
 }
