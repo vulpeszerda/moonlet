@@ -399,7 +399,10 @@ def tf_home(ctx: UiContext) -> dict:
                 doing = [t for m in board["modules"] for t in m["doing"]]
                 blocked = sum(len(m["blocked"]) for m in board["modules"])
                 body.append(_stats(board["inbox"], len(doing), blocked))
-                for t in doing[:2]:
+                # 결정 답하기·새 지시는 카드에서 바로 시작한다(issue #127). 줄은 2개까지, 전체 수는 위 숫자가 알려 준다
+                asks = [t for t in board["inbox"] if not _is_report(t)]
+                body.append(_group(*[_inbox_row(node, t, False, names) for t in asks[:2]]))
+                for t in doing[:1 if asks else 2]:
                     body.append(row(
                         _dot("live"),
                         text(_who(names, t["to"]), style="label_medium", font_weight="semibold"),
@@ -416,6 +419,7 @@ def tf_home(ctx: UiContext) -> dict:
                                  style="body_small", color="on_surface_variant", max_lines=1, weight=1),
                             spacing="sm", align="center", width="fill",
                         ))
+                body.append(button("새 지시 보내기", navigate("tf/send", node=node.id), variant="tonal", icon="send", width="fill"))
         else:
             body.append(text(f"마지막 신호 {_ago(node.alive_at)}", style="body_small", color="on_surface_variant"))
         cards.append(card(

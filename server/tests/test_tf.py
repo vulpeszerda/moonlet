@@ -64,6 +64,45 @@ def test_stat_tile_fits_label_on_phone(env):
     assert tiles and all(t["padding"] == [SPACE["sm"]] * 2 for t in tiles)
 
 
+def card_rows(data):
+    """목록 카드의 결정 줄(누르면 tf/ticket) 티켓 ID, 처리 중 줄 수, 새 지시 버튼."""
+    (card,) = [n for n in walk(data["body"]) if n.get("type") == "card"
+               and n["click"]["params"].get("node") == "tftf:/"]
+    asks = [n["click"]["params"]["t"] for n in walk(card["children"])
+            if (n.get("click") or {}).get("route") == "tf/ticket"]
+    # 처리 중 줄: 카드 바로 아래 줄 중 처리 중 점으로 시작하고 카드 머리(이름, title_large)가 아닌 것
+    live = [n for n in card["children"][1:] if n.get("type") == "row"
+            and n["children"][0].get("type") == "status" and n["children"][0].get("tone") == "live"]
+    send = [n for n in walk(card["children"]) if n.get("type") == "button" and n.get("label") == "새 지시 보내기"]
+    return asks, len(live), send, card
+
+
+def test_root_card_opens_decisions_and_send(env):
+    # 목록 카드에서 결정 답하기·새 지시를 바로 시작한다(issue #127): 결정 줄 최대 2, 결정이 있으면 처리 중 1줄
+    from test_ui_snapshot import BOARD_FULL, _inbox, _post
+
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    asks, live, send, card = card_rows(_post(client, owner, "tf", {}).json())
+    assert asks == ["UP-10"] and live == 1  # 결정 1(보고 2건은 빠짐), 처리 중 1
+    assert send and send[0]["variant"] == "tonal" and send[0]["action"] == {"type": "navigate", "route": "tf/send", "params": {"node": "tftf:/"}}
+    assert card["click"]["route"] == "tf/node"
+
+    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW}, ensure_ascii=False))
+    asks, live, send, _ = card_rows(_post(client, owner, "tf", {}).json())
+    assert asks == ["UP-10", "UP-12"] and live == 1 and send  # 처리 중 4건이어도 결정이 있으니 1줄
+
+    board = {**BOARD_FULL, "inbox": BOARD_FULL["inbox"] + [_inbox("UP-14", "decision", "셋째 결정", ["채택", "기각"])]}
+    (bin_dir / "data.json").write_text(json.dumps({"board": board, "show": SHOW}, ensure_ascii=False))
+    asks, live, _, _ = card_rows(_post(client, owner, "tf", {}).json())
+    assert asks == ["UP-10", "UP-12"] and live == 1  # 3건이어도 2줄까지
+
+    board = {**BOARD_FULL, "inbox": [t for t in BOARD_FULL["inbox"] if t["kind"] == "report"]}
+    (bin_dir / "data.json").write_text(json.dumps({"board": board, "show": SHOW}, ensure_ascii=False))
+    asks, live, send, _ = card_rows(_post(client, owner, "tf", {}).json())
+    assert asks == [] and live == 2 and send  # 결정이 없으면 처리 중 2줄
+
+
 def test_module_row_wraps_long_pill(env):
     # 큰 글자(1.3배)에서 '처리 중 · 대기 · 막힘' 알약이 이름 옆 칸을 넘치면 다음 줄로 내려간다(issue #86)
     client, _ = env
