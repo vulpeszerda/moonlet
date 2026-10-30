@@ -325,6 +325,95 @@ def test_file_link_rules(studio, tmp_path):
     assert r.status_code == 206 and len(r.content) == 10
 
 
+# ---- 완료 푸시(설계 3.5, PR-3) ----
+
+
+class FakePush:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, token, data):
+        self.sent.append((token, data))
+        return "sent"
+
+
+def _finish(client, tool, push, events, show):
+    """사건을 watch로 흘리고 flush까지(서버가 1.5초마다 하는 일)."""
+    with db(client) as session:
+        start = tools.saved_seq(session, "image-gen") or 0
+        tools.save_seq(session, "image-gen", start)
+    tool.state["events"] = [dict(e, seq=start + n + 1) for n, e in enumerate(events)]
+    tool.state["show"] = show
+    tool.save()
+    w = tools.StudioWatcher(client.app.state.settings, client.app.state.db, client.app.state.hub, push)
+    w.reconciled.add("image-gen")
+    run_watch(client, w, tool)
+    asyncio.run(w.flush())
+
+
+def test_done_push_goes_to_requester_android_once(studio):
+    client, tool = studio
+    users, kid_set, private = _rows(client, tool)
+    kid, owner = users["kid"], users["owner"]
+    kid_h = login(client, "kid@example.com")
+    for device_id, platform in [("android-0001", "android"), ("ios-00000001", "ios")]:
+        body = {"device_id": device_id, "platform": platform, "push_token": f"kid-{platform}"}
+        assert client.put("/api/devices", json=body, headers=kid_h).status_code == 204
+    owner_h = login(client, OWNER)
+    assert client.put("/api/devices", json={"device_id": "android-0002", "platform": "android", "push_token": "own"},
+                      headers=owner_h).status_code == 204
+    push = FakePush()
+    done = {"type": "job.done", "job": "j_kid001", "set": "20261030-kid", "track": "sfw", "progress": {"done": 16, "total": 16}}
+    _finish(client, tool, push, [done], {"job": "j_kid001", "requested_by": f"moonlet:{kid.id}", "status": "done"})
+    assert [t for t, _ in push.sent] == ["kid-android"]  # 낸 사람의 안드로이드에만
+    payload = push.sent[0][1]
+    assert "id" not in payload and payload["type"] == "notice"  # 옛 앱은 id 없는 푸시를 버린다
+    assert (payload["title"], payload["body"]) == ("이미지가 준비됐어요", "16장")
+    assert (payload["menu"], payload["route"], json.loads(payload["params"])) == ("studio", "studio/set", {"s": kid_set.id})
+    assert all(isinstance(v, str) for v in payload.values())
+
+    # 같은 사건을 다시 받아도(재연결·재시작 뒤 이어 받기) 두 번 보내지 않는다
+    with db(client) as session:
+        tools.save_seq(session, "image-gen", 0)
+    _finish(client, tool, push, [done], {"job": "j_kid001", "requested_by": f"moonlet:{kid.id}", "status": "done"})
+    assert len(push.sent) == 1
+
+    # 실패는 오류 문장과 함께
+    failed = {"type": "job.failed", "job": "j_kid002", "set": "20261030-kid", "track": "sfw",
+              "error": {"error": "Pod 연결이 끊겼어요", "code": "pod_lost"}}
+    _finish(client, tool, push, [failed], {"job": "j_kid002", "requested_by": f"moonlet:{kid.id}", "status": "failed"})
+    assert (push.sent[-1][1]["title"], push.sent[-1][1]["body"]) == ("이미지를 만들지 못했어요", "Pod 연결이 끊겼어요")
+
+    # Claude 세션 작업(requested_by 없음)은 알리지 않는다
+    outside = {"type": "job.done", "job": "j_claude1", "set": "20261030-owner", "track": "nsfw", "progress": {"done": 4}}
+    _finish(client, tool, push, [outside], {"job": "j_claude1", "requested_by": None, "status": "done"})
+    assert len(push.sent) == 2
+    assert owner
+
+
+def test_private_push_has_no_content(studio):
+    client, tool = studio
+    users, _, private = _rows(client, tool)
+    owner_h = login(client, OWNER)
+    assert client.put("/api/devices", json={"device_id": "android-0002", "platform": "android", "push_token": "own"},
+                      headers=owner_h).status_code == 204
+    push = FakePush()
+    me = f"moonlet:{users['owner'].id}"
+    done = {"type": "job.done", "job": "j_own001", "set": "20261030-owner", "track": "nsfw", "progress": {"done": 4, "total": 4}}
+    _finish(client, tool, push, [done], {"job": "j_own001", "requested_by": me, "status": "done"})
+    assert len(push.sent) == 1
+    payload = push.sent[0][1]
+    assert (payload["title"], payload["body"]) == ("비공개 작업 완료", "")
+    assert (payload["menu"], payload["route"]) == ("studio.private", "studio.private/set")
+    text = json.dumps(payload, ensure_ascii=False)
+    assert "20261030" not in text and "lingerie" not in text and "4장" not in text and "corgi" not in text
+    # 비공개 작업의 실패는 푸시하지 않는다(앱 화면에만)
+    failed = {"type": "job.failed", "job": "j_own002", "set": "20261030-owner", "track": "nsfw",
+              "error": {"error": "guard에 걸렸어요", "code": "guard_blocked"}}
+    _finish(client, tool, push, [failed], {"job": "j_own002", "requested_by": me, "status": "failed"})
+    assert len(push.sent) == 1
+
+
 def test_track_comes_from_menu_key():
     assert tools.track_of("studio") == "sfw"
     assert tools.track_of("studio.private") == "nsfw"

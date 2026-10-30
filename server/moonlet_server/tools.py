@@ -25,7 +25,8 @@ from urllib.parse import urlencode
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import Record, StudioSet, User, utcnow
+from .models import Device, Record, StudioSet, User, utcnow
+from .push import PushSender
 
 log = logging.getLogger(__name__)
 
@@ -34,8 +35,10 @@ CONTRACT = "moonlet-media/1"
 TRACKS = {"studio": "sfw", "studio.private": "nsfw"}
 MENU_OF_TRACK = {v: k for k, v in TRACKS.items()}
 WATCH_COLLECTION = "studio_watch"  # 도구마다 마지막으로 받은 사건 seq
+NOTIFIED_COLLECTION = "studio_notified"  # 완료 알림을 보낸 작업
 SET_ID = re.compile(r"^[0-9A-Za-z가-힣._-]{1,128}$")
 IMAGE_ID = re.compile(r"^[0-9A-Za-z_-]{1,64}$")
+JOB_ID = re.compile(r"^j_[0-9A-Za-z]{6,32}$")
 VARIANTS = ("thumb", "preview", "original")
 CAPS_SECONDS = 60.0
 # 서명 링크 유효 시간. 끊는 단위로 맞춰 같은 화면이면 같은 주소가 나온다(이미지 캐시가 맞게).
@@ -309,11 +312,13 @@ class StudioWatcher:
     사건에는 프롬프트·경로가 없다(계약 2.9) — 주제 이름에도 세트 폴더 이름 대신 Moonlet 세트 번호를 쓴다.
     """
 
-    def __init__(self, settings, db, hub):
+    def __init__(self, settings, db, hub, push: PushSender | None = None):
         self.settings = settings
         self.db = db
         self.hub = hub
+        self.push = push
         self.cli = ToolCli(settings)
+        self.finished: list[tuple[str, dict]] = []  # (도구, job.done·job.failed 사건) — flush 때 알린다
         self.tasks: dict[str, asyncio.Task] = {}
         self.reconciled: set[str] = set()
         self.latest: dict[str, int] = {}  # 도구 → hello가 알려 준 지금 seq
@@ -421,6 +426,8 @@ class StudioWatcher:
                     self.pending.setdefault(row.track, set()).update({menu, f"studio:set:{row.id}"})
                     if kind in ("set.created", "set.changed", "image.added", "image.hidden", "job.done"):
                         self.changed.setdefault(tool.name, set()).add(set_key)
+                    if kind in ("job.done", "job.failed") and JOB_ID.match(str(event.get("job") or "")):
+                        self.finished.append((tool.name, event))
         if isinstance(event.get("seq"), int) and event["seq"] > 0:
             with self.db.open() as session:
                 save_seq(session, tool.name, event["seq"])
@@ -452,3 +459,75 @@ class StudioWatcher:
                 # 비공개 기록의 갱신은 집주인 기기에만 보낸다. sfw 주제 이름에는 내용이 없어 모두에게 보낸다.
                 user_ids = None if track == "sfw" else set(session.scalars(select(User.id).where(User.is_owner.is_(True))))
             await self.hub.broadcast({"type": "ui", "topics": sorted(topics)}, user_ids=user_ids)
+        finished, self.finished = self.finished, []
+        for name, event in finished:
+            await self.notify_done(name, event)
+
+    async def notify_done(self, tool_name: str, event: dict) -> None:
+        """앱에서 낸 작업이 끝나면 낸 사람의 안드로이드 기기에만 알린다(설계 3.5). Claude 세션 작업은 알리지 않는다.
+
+        낸 사람은 사건이 아니라 도구의 작업 기록(`show`)에서 읽는다 — 남의 세트에 [이어서 더 뽑기]를 한 사람도 맞게.
+        알린 작업은 DB에 남겨 watch 재연결·재시작 뒤 같은 사건을 다시 받아도 두 번 보내지 않는다.
+        """
+        if self.push is None:
+            return
+        job = str(event["job"])
+        tool = next((t for t in await asyncio.to_thread(self.cli.tools) if t.name == tool_name), None)
+        if tool is None:
+            return
+        try:
+            info = await asyncio.to_thread(self.cli.run, tool.cli, "show", job)
+        except ToolError as e:
+            log.info("미디어 작업 확인 실패 %s %s: %s", tool_name, job, e.message)
+            return
+        by = str(info.get("requested_by") or "")
+        if not (by.startswith("moonlet:") and by[8:].isdigit()):
+            return
+        with self.db.open() as session:
+            if any(r.data.get("job") == job and r.data.get("tool") == tool_name
+                   for r in session.scalars(select(Record).where(Record.collection == NOTIFIED_COLLECTION))):
+                return
+            row = session.scalars(select(StudioSet).where(
+                StudioSet.tool == tool_name, StudioSet.set_key == str(event.get("set") or ""))).first()
+            user = session.get(User, int(by[8:]))
+            if row is None or user is None:
+                return
+            payload = notice_payload(row, job, event, info)
+            session.add(Record(collection=NOTIFIED_COLLECTION, data={"tool": tool_name, "job": job}))
+            session.commit()
+            if payload is None:  # 비공개 작업의 실패는 화면에만
+                return
+            tokens = list(session.scalars(select(Device.push_token).where(
+                Device.user_id == user.id, Device.platform == "android", Device.push_token.is_not(None))))
+        for token in tokens:
+            result = await self.push.send(token, payload)
+            log.info("미디어 작업 완료 알림 %s %s → %s", tool_name, job, result)
+
+
+def notice_payload(row: StudioSet, job: str, event: dict, info: dict) -> dict[str, str] | None:
+    """범용 알림 푸시(type=notice, FCM data — 값은 모두 문자열). `id`가 없어 옛 앱은 무시한다.
+
+    비공개(nsfw)는 "비공개 작업 완료"만 — 본문·썸네일·프롬프트·세트 이름을 넣지 않는다. 실패는 푸시하지 않는다(None).
+    """
+    menu = MENU_OF_TRACK.get(row.track, "studio.private")
+    failed = event.get("type") == "job.failed"
+    if row.track != "sfw":
+        if failed:
+            return None
+        title, body = "비공개 작업 완료", ""
+    elif failed:
+        error = event.get("error") or info.get("error") or {}
+        title, body = "이미지를 만들지 못했어요", str(error.get("error") if isinstance(error, dict) else "") or "다시 시도해 주세요"
+    else:
+        progress = event.get("progress") or info.get("progress") or {}
+        title, body = "이미지가 준비됐어요", f"{int(progress.get('done') or 0)}장"
+    return {
+        "type": "notice",
+        "title": title,
+        "body": body,
+        # 알림을 누르면 열 화면: 그 메뉴의 세트 화면
+        "menu": menu,
+        "route": f"{menu}/set",
+        "params": json.dumps({"s": row.id}),
+        "tag": f"studio:{job}",
+    }
