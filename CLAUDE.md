@@ -127,6 +127,9 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   `Authorization: Bearer`로. 시그널 처리기를 건드리지 않는 `uvicorn.Server` 하위 클래스라 launchd 재시작은 바깥 서버가 받는다.
 - 조종 가능 = 연결 중 · 집주인 계정 기기 · `desktop` · 기기의 마지막 `rc_state`가 허용이고 기한 안. 아니면 바로 409(줄 세우지 않음).
   한 기기에 한 명령씩(잠금), 결과가 안 오면 504/502 "결과를 모름"(다시 보내지 않음). 허용은 **기기에서만** 켠다 — 서버·AI는 끄기만(`rc_off`).
+- 명령: `shot` `move` `click` `scroll` `type` `key`(rc_version 1) + `drag` `info` `windows` `focus` `copy`(2, 앱이 `rc_state.ops`로 알림 —
+  모르는 앱에는 보내지 않고 409 `needs_update`). `batch`는 서버가 풀어 단계마다 보내고 기록한다(기기는 모름, 실패하면 거기서 멈춤).
+  창 목록·앞으로·유휴 시간·보안 화면·소리 키는 데스크톱 `WindowsNative`(JNA user32). 셸 실행·파일 주고받기는 넣지 않는다(UP-68).
 - 모든 명령은 `Record` `rc_log`(최근 5000건)에 남는다. `type` 글자는 앞 200자, `secret`이면 글자 수만. 서버 로그 파일에는 args를 안 쓴다.
 - 관리 화면 `admin.remote`(SDUI, `ui/screens/remote.py`): `catalog.OWNER_FEATURES`라 집주인에게만 — 기기·허용 상태, 최근 기록 50건, [모두 끊기].
 - AI 쪽 창구는 CLI `scripts/moonlet-rc`와 스킬 `ops/claude-skills/moonlet-remote`. 시험: `tests/test_rc.py`(로컬 앱을 같은 이벤트 루프에서 부른다).

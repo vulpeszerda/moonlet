@@ -11,6 +11,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.Properties
@@ -34,13 +35,21 @@ class RemoteControlAgentTest {
             return RemoteShot("png", "AAAA", 1568, 882, region)
         }
         override suspend fun move(x: Int, y: Int) { calls += "move $x $y" }
-        override suspend fun click(x: Int, y: Int, button: String, count: Int) {
-            calls += "click $x $y $button $count"
+        override suspend fun click(x: Int, y: Int, button: String, count: Int, mods: List<String>) {
+            calls += "click $x $y $button $count" + mods.joinToString("") { " $it" }
             gate?.await()
         }
-        override suspend fun scroll(x: Int, y: Int, dy: Int) { calls += "scroll $dy" }
+        override suspend fun drag(x: Int, y: Int, x2: Int, y2: Int, button: String) { calls += "drag $x $y $x2 $y2 $button" }
+        override suspend fun scroll(x: Int, y: Int, dy: Int, dx: Int) { calls += "scroll $dy $dx" }
         override suspend fun type(text: String): Int { calls += "type $text"; return text.length }
-        override suspend fun key(keys: List<String>) { calls += "key ${keys.joinToString("+")}" }
+        override suspend fun key(keys: List<String>, holdMs: Int) { calls += "key ${keys.joinToString("+")} $holdMs" }
+        var idle = 0L
+        override suspend fun info() = RemoteInfo(10, 20, idle, window, false)
+        val window = RemoteWindow(4_000_000_000, "제목 없음 - 메모장", "Notepad.exe", false, RemoteRegion(1, 2, 300, 200), true)
+        override suspend fun windows() = listOf(window)
+        override suspend fun focus(id: Long): Boolean { calls += "focus $id"; return true }
+        var clipboard = ""
+        override suspend fun copy(): String { calls += "copy"; return clipboard }
     }
 
     private val sent = mutableListOf<JsonObject>()
@@ -80,7 +89,7 @@ class RemoteControlAgentTest {
         agent.onFrame(rc("3", "key", """{"combo":"ctrl+l"}"""))
         agent.onFrame(rc("4", "shot", "{}"))
         runCurrent()
-        assertEquals(listOf("click 10 20 right 2", "type 안녕하세요 ABC", "key ctrl+l", "shot"), host.calls)
+        assertEquals(listOf("click 10 20 right 2", "type 안녕하세요 ABC", "key ctrl+l 0", "shot"), host.calls)
         assertEquals(listOf("1", "2", "3", "4"), results().map { it["id"]!!.jsonPrimitive.contentOrNull })
         assertTrue(results().all { it["ok"]!!.jsonPrimitive.boolean })
         assertEquals("9", results()[1]["data"]!!.jsonObject["chars"]!!.jsonPrimitive.contentOrNull)
@@ -89,6 +98,9 @@ class RemoteControlAgentTest {
         assertEquals("1568", state["screen"]!!.jsonObject["w"]!!.jsonPrimitive.contentOrNull)
         assertTrue(state["enabled"]!!.jsonPrimitive.boolean)
         assertNull(state["until"]) // 기한을 보내지 않는다 — 서버는 없으면 "끌 때까지"로 본다
+        // 서버는 ops에 없는 명령을 "앱 업데이트 필요"로 막는다 — 새 명령을 넣으면 여기에도 들어가야 한다.
+        assertEquals("2", state["rc_version"]!!.jsonPrimitive.contentOrNull)
+        assertEquals(RemoteControlAgent.OPS, state["ops"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals("shot", agent.status.value.lastOp) // '조종 중' 표시창에 나오는 마지막 명령
     }
 
@@ -103,6 +115,61 @@ class RemoteControlAgentTest {
         runCurrent()
         assertEquals(listOf("bad_args", "bad_args", "bad_op"), results().take(3).map { it["error"]!!.jsonObject["code"]!!.jsonPrimitive.contentOrNull })
         assertEquals(listOf("move 1 1"), host.calls)
+    }
+
+    @Test
+    fun secondRoundOps() = runTest {
+        val agent = agent()
+        agent.enable()
+        agent.onFrame(rc("1", "drag", """{"x":1,"y":2,"x2":300,"y2":400}"""))
+        agent.onFrame(rc("2", "click", """{"x":5,"y":6,"count":3,"mods":["ctrl","shift"]}"""))
+        agent.onFrame(rc("3", "scroll", """{"x":5,"y":6,"dy":0,"dx":-3}"""))
+        agent.onFrame(rc("4", "key", """{"combo":"shift+.","hold_ms":800}"""))
+        agent.onFrame(rc("5", "focus", """{"id":4000000000}"""))
+        agent.onFrame(rc("6", "windows"))
+        runCurrent()
+        assertEquals(
+            listOf("drag 1 2 300 400 left", "click 5 6 left 3 ctrl shift", "scroll 0 -3", "key shift+period 800", "focus 4000000000"),
+            host.calls,
+        )
+        assertTrue(results().all { it["ok"]!!.jsonPrimitive.boolean })
+        val window = results().last()["data"]!!.jsonObject["windows"]!!.jsonArray.single().jsonObject
+        assertEquals("제목 없음 - 메모장", window["title"]!!.jsonPrimitive.content)
+        assertEquals("4000000000", window["id"]!!.jsonPrimitive.content) // 창 핸들은 Int를 넘을 수 있다
+        assertEquals("300", window["rect"]!!.jsonObject["w"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun infoTellsWhetherSomeoneTouchedSinceLastControlInput() = runTest {
+        val agent = agent()
+        agent.enable()
+        agent.onFrame(rc("1", "click", """{"x":1,"y":1}"""))
+        runCurrent()
+        advanceTimeBy(60_000)
+        host.idle = 5_000 // 조종은 60초 전인데 마지막 입력은 5초 전 → 그 사이 사람이 만졌다
+        agent.onFrame(rc("2", "info"))
+        runCurrent()
+        val data = results().last()["data"]!!.jsonObject
+        assertEquals("5000", data["idle_ms"]!!.jsonPrimitive.content)
+        assertEquals(60_000L, data["since_rc_input_ms"]!!.jsonPrimitive.content.toLong())
+        assertEquals("10", data["cursor"]!!.jsonObject["x"]!!.jsonPrimitive.content)
+        assertEquals("Notepad.exe", data["foreground"]!!.jsonObject["exe"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun copyIsCappedAndBadModsRejected() = runTest {
+        val agent = agent()
+        agent.enable()
+        host.clipboard = "가".repeat(RemoteControlAgent.COPY_MAX + 5)
+        agent.onFrame(rc("1", "copy"))
+        agent.onFrame(rc("2", "click", """{"x":1,"y":1,"mods":["hyper"]}"""))
+        agent.onFrame(rc("3", "key", """{"combo":"volumeup"}"""))
+        runCurrent()
+        val copy = results()[0]["data"]!!.jsonObject
+        assertEquals(RemoteControlAgent.COPY_MAX, copy["text"]!!.jsonPrimitive.content.length)
+        assertEquals("true", copy["truncated"]!!.jsonPrimitive.content)
+        assertEquals("bad_args", results()[1]["error"]!!.jsonObject["code"]!!.jsonPrimitive.contentOrNull)
+        assertEquals(listOf("copy", "key volumeup 0"), host.calls)
     }
 
     @Test

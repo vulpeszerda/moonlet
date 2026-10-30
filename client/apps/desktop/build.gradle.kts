@@ -11,6 +11,8 @@ dependencies {
     implementation(projects.shared.ui)
     implementation(compose.desktop.currentOs)
     implementation(libs.kotlinx.coroutines.swing)
+    // 원격 조종의 창 목록·창 앞으로·유휴 시간·소리 키(Windows user32). AWT Robot에 없는 것만 쓴다.
+    implementation(libs.jna.platform)
 }
 
 // Desktop OAuth 클라이언트 ID/secret은 git에 넣지 않고 client/local.properties에서 읽는다.
@@ -38,7 +40,8 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi)
             packageName = "Moonlet"
             packageVersion = appVersionName
-            modules("jdk.httpserver", "java.net.http")
+            // jdk.unsupported: JNA(원격 조종 창 기능)가 쓸 수 있다 — 없어도 앱은 뜨고 그 기능만 "unsupported"가 된다.
+            modules("jdk.httpserver", "java.net.http", "jdk.unsupported")
             macOS { bundleID = "com.stellaforge.moonlet.desktop" }
             windows {
                 // 사용자 단위 설치라 관리자 권한 없이 설치·자체 업데이트된다. upgradeUuid는 바꾸면 업그레이드가 끊기니 고정.

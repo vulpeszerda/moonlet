@@ -66,9 +66,15 @@ def connect(client, headers, device_id=DEVICE, platform="desktop"):
     return ws, conn
 
 
-def state(conn, enabled=True, until=None, host="STELLA-PC"):
-    conn.send_json({"type": "rc_state", "enabled": enabled, "until": until, "host": host,
-                    "screen": {"w": 1568, "h": 882, "logical_w": 2560, "logical_h": 1440, "scale": 1.5}, "rc_version": 1})
+V2_OPS = ["shot", "move", "click", "drag", "scroll", "type", "key", "info", "windows", "focus", "copy"]
+
+
+def state(conn, enabled=True, until=None, host="STELLA-PC", ops=None):
+    frame = {"type": "rc_state", "enabled": enabled, "until": until, "host": host,
+             "screen": {"w": 1568, "h": 882, "logical_w": 2560, "logical_h": 1440, "scale": 1.5}, "rc_version": 2 if ops else 1}
+    if ops:
+        frame["ops"] = ops
+    conn.send_json(frame)
     # rc_state에는 답이 없다. ping으로 서버가 앞 프레임을 처리했는지 맞춘다.
     conn.send_json({"type": "ping"})
     assert conn.receive_json() == {"type": "pong"}
@@ -177,6 +183,94 @@ def test_timeout_disconnect_and_late_result(client):
     ws.__exit__(None, None, None)  # 명령 도중 끊김
     r = pending.result(5)
     assert (r.status_code, r.json()["error"]) == (502, "disconnected")
+
+
+def answer(conn, data=None, ok=True, error=None):
+    """기기 흉내: 명령 하나를 받아 답하고 그 프레임을 돌려준다."""
+    frame = conn.receive_json()
+    reply = {"type": "rc_result", "id": frame["id"], "ok": ok}
+    reply.update({"data": data or {}} if ok else {"error": error})
+    conn.send_json(reply)
+    return frame
+
+
+def test_new_ops_need_updated_app(client):
+    ws, conn = connect(client, login(client, OWNER))
+    try:
+        state(conn)  # rc_version 1 앱(ops 없음)
+        r = do(client, "drag", args={"x": 1, "y": 1, "x2": 50, "y2": 50}).result(5)
+        assert (r.status_code, r.json()["error"]) == (409, "needs_update")
+        r = do(client, "info").result(5)
+        assert r.json()["error"] == "needs_update"
+        conn.send_json({"type": "ping"})
+        assert conn.receive_json() == {"type": "pong"}  # 기기에는 아무것도 가지 않았다
+
+        state(conn, ops=V2_OPS)
+        [device] = call(client, "GET", "/rc/devices").result(5).json()
+        assert device["rc_version"] == 2
+        cases = [
+            ("drag", {"x": 1, "y": 2, "x2": 300, "y2": 400}, {"x": 1, "y": 2, "x2": 300, "y2": 400, "button": "left"}),
+            ("click", {"x": 5, "y": 6, "count": 3, "mods": ["ctrl", "shift"]},
+             {"x": 5, "y": 6, "button": "left", "count": 3, "mods": ["ctrl", "shift"]}),
+            ("scroll", {"x": 5, "y": 6, "dx": -3}, {"x": 5, "y": 6, "dy": 0, "dx": -3}),
+            ("key", {"combo": "Shift", "hold_ms": 800}, {"combo": "shift", "hold_ms": 800}),
+            ("focus", {"id": 4_000_000_000}, {"id": 4_000_000_000}),
+            ("windows", {}, {}),
+        ]
+        for op, args, sent in cases:
+            pending = do(client, op, args=args)
+            frame = answer(conn, {"windows": []} if op == "windows" else {})
+            assert (frame["op"], frame["args"]) == (op, sent)
+            assert pending.result(5).status_code == 200
+        for op, args in [("click", {"x": 1, "y": 1, "mods": ["hyper"]}), ("click", {"x": 1, "y": 1, "count": 4}),
+                         ("key", {"combo": "a", "hold_ms": 9000}), ("focus", {"id": 0})]:
+            assert do(client, op, args=args).result(5).status_code == 400
+    finally:
+        ws.__exit__(None, None, None)
+
+
+def test_batch_runs_steps_in_order_and_stops_on_failure(client):
+    ws, conn = connect(client, login(client, OWNER))
+    try:
+        state(conn, ops=V2_OPS)
+        steps = [{"op": "key", "args": {"combo": "win+r"}}, {"op": "wait", "args": {"ms": 10}},
+                 {"op": "type", "args": {"text": "notepad"}}, {"op": "key", "args": {"combo": "enter"}}]
+        pending = do(client, "batch", args={"steps": steps})
+        assert [answer(conn)["op"] for _ in range(3)] == ["key", "type", "key"]
+        result = pending.result(5).json()["data"]
+        assert (result["done"], result["total"]) == (4, 4)
+        assert [s["op"] for s in result["steps"]] == ["key", "wait", "type", "key"]
+
+        pending = do(client, "batch", args={"steps": steps})
+        answer(conn)
+        answer(conn, ok=False, error={"code": "failed", "message": "붙여넣기 실패"})
+        result = pending.result(5).json()["data"]
+        assert (result["done"], result["total"]) == (2, 4)  # key·wait만 됐다
+        assert result["steps"][-1] == {"op": "type", "ok": False, "error": "failed", "detail": "붙여넣기 실패"}
+        conn.send_json({"type": "ping"})
+        assert conn.receive_json() == {"type": "pong"}  # 실패 뒤 단계(enter)는 보내지 않았다
+
+        # 틀린 단계가 하나라도 있으면 아무것도 보내지 않는다.
+        for bad in ([*steps, {"op": "shot"}], [{"op": "wait", "args": {"ms": 20_000}}], [], [{"op": "powershell"}]):
+            assert do(client, "batch", args={"steps": bad}).result(5).status_code == 400
+        conn.send_json({"type": "ping"})
+        assert conn.receive_json() == {"type": "pong"}
+    finally:
+        ws.__exit__(None, None, None)
+    ops = [e["op"] for e in logs(client)]
+    assert ops.count("key") == 3 and ops.count("type") == 2 and "wait" not in ops  # 단계마다 기록, wait는 기록 안 함
+
+
+def test_batch_masks_secret_text(client):
+    ws, conn = connect(client, login(client, OWNER))
+    try:
+        state(conn, ops=V2_OPS)
+        pending = do(client, "batch", args={"steps": [{"op": "type", "args": {"text": "hunter2"}}]}, secret=True)
+        answer(conn, {"chars": 7})
+        assert pending.result(5).status_code == 200
+    finally:
+        ws.__exit__(None, None, None)
+    assert "hunter2" not in str(logs(client))
 
 
 def test_too_large_result(client):

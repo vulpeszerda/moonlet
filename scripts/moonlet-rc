@@ -5,13 +5,19 @@ Moonlet 서버의 로컬 창구(127.0.0.1:8792, server/moonlet_server/rc_local.p
 좌표는 늘 기본 `shot`(전체 화면) 이미지의 픽셀 좌표다.
 
   moonlet-rc devices
+  moonlet-rc info                   (커서·맨 앞 창·마지막 입력 뒤 시간 — 사람이 쓰는 중인지)
   moonlet-rc shot [--region x,y,w,h] [--cursor] [-o 경로]
-  moonlet-rc click X Y [--right|--middle] [--double]
+  moonlet-rc click X Y [--right|--middle] [--double|--triple] [--mods ctrl,shift]
+  moonlet-rc drag X Y X2 Y2 [--right|--middle]
   moonlet-rc move X Y
-  moonlet-rc scroll X Y DY          (+아래 −위, 칸 수)
+  moonlet-rc scroll X Y DY [--dx N] (+아래 −위 / +오른쪽 −왼쪽, 칸 수)
   moonlet-rc type "글자"            (한글 포함, 클립보드 붙여넣기)
   moonlet-rc type --stdin [--secret]
-  moonlet-rc key ctrl+l
+  moonlet-rc key ctrl+l [--hold MS]
+  moonlet-rc windows                (창 목록)
+  moonlet-rc focus 창id|"제목 일부"  (창을 앞으로)
+  moonlet-rc copy                   (Ctrl+C 한 글자를 출력, PC 클립보드는 되돌림)
+  moonlet-rc batch "key win+r" "wait 400" "type notepad" "key enter" [--shot]
   moonlet-rc log [-n 20]
 
 설정(환경 변수): MOONLET_RC_URL(기본 http://127.0.0.1:8792), MOONLET_RC_TOKEN_FILE(기본 ~/srv/moonlet/secrets/rc-local.token).
@@ -21,6 +27,7 @@ import argparse
 import base64
 import json
 import os
+import shlex
 import sys
 import time
 import urllib.error
@@ -41,7 +48,11 @@ ERRORS = {
     "disconnected": "결과를 모름(도중에 연결 끊김) — shot으로 화면을 다시 확인",
     "unauthorized": "로컬 토큰이 없거나 틀림",
     "too_large": "결과가 너무 큼 — --region으로 일부만 찍기",
+    "needs_update": "기기의 Moonlet 앱이 이 명령을 모름 — PC의 Moonlet을 업데이트해야 함",
+    "empty": "복사된 글자가 없음 — 먼저 글자를 선택",
 }
+# 사람이 마지막 조종 입력보다 이만큼 뒤에 입력했으면 "사람이 만짐"으로 본다(조종 입력이 늦게 기록되는 차이를 둔다).
+HUMAN_MARGIN_MS = 1500
 
 
 class RcFailed(Exception):
@@ -95,7 +106,9 @@ def cmd_devices(args: argparse.Namespace) -> None:
             state = f"조종 가능(허용 {'~' + d['until'] if d.get('until') else '끌 때까지'})"
         else:
             state = ERRORS.get(d["reason"], d["reason"])
-        print(f"{d['id']}\t{d.get('host') or '-'}\t{'온라인' if d['online'] else '오프라인'}\t{state}\t조종 좌표 {size}")
+        extra = f"\t모니터 {d['monitors']}대(주 모니터만 조종)" if (d.get("monitors") or 1) > 1 else ""
+        version = f"\trc v{d['rc_version']}" if d.get("rc_version") else ""
+        print(f"{d['id']}\t{d.get('host') or '-'}\t{'온라인' if d['online'] else '오프라인'}\t{state}\t조종 좌표 {size}{version}{extra}")
 
 
 def cmd_shot(args: argparse.Namespace) -> None:
@@ -123,38 +136,149 @@ def cmd_shot(args: argparse.Namespace) -> None:
         print("이 그림의 픽셀 좌표가 그대로 조종 좌표다")
 
 
-def cmd_click(args: argparse.Namespace) -> None:
-    button = "right" if args.right else "middle" if args.middle else "left"
-    _do(args, "click", {"x": args.x, "y": args.y, "button": button, "count": 2 if args.double else 1})
-    print("ok")
+# ---- 입력 명령: 명령줄 → (op, args). 하나씩 보낼 때와 batch 단계가 같은 것을 쓴다 ----
+
+def _button(args: argparse.Namespace) -> str:
+    return "right" if args.right else "middle" if args.middle else "left"
 
 
-def cmd_move(args: argparse.Namespace) -> None:
-    _do(args, "move", {"x": args.x, "y": args.y})
-    print("ok")
+def args_click(args: argparse.Namespace) -> dict:
+    out = {"x": args.x, "y": args.y, "button": _button(args), "count": 3 if args.triple else 2 if args.double else 1}
+    if args.mods:
+        out["mods"] = [m.strip().lower() for m in args.mods.split(",") if m.strip()]
+    return out
 
 
-def cmd_scroll(args: argparse.Namespace) -> None:
-    _do(args, "scroll", {"x": args.x, "y": args.y, "dy": args.dy})
-    print("ok")
+def args_drag(args: argparse.Namespace) -> dict:
+    return {"x": args.x, "y": args.y, "x2": args.x2, "y2": args.y2, "button": _button(args)}
 
 
-def cmd_type(args: argparse.Namespace) -> None:
+def args_move(args: argparse.Namespace) -> dict:
+    return {"x": args.x, "y": args.y}
+
+
+def args_scroll(args: argparse.Namespace) -> dict:
+    out = {"x": args.x, "y": args.y, "dy": args.dy}
+    if args.dx:
+        out["dx"] = args.dx
+    return out
+
+
+def args_type(args: argparse.Namespace) -> dict:
     if args.secret and not args.stdin:
         raise RcFailed("--secret은 --stdin과 함께만 쓴다(인자는 셸 기록·ps에 남는다)")
     if args.stdin:
-        text = sys.stdin.read().rstrip("\n")
-    elif args.text is not None:
-        text = args.text
+        return {"text": sys.stdin.read().rstrip("\n")}
+    if args.text is not None:
+        return {"text": args.text}
+    raise RcFailed("글자를 주거나 --stdin")
+
+
+def args_key(args: argparse.Namespace) -> dict:
+    out = {"combo": args.combo}
+    if args.hold:
+        out["hold_ms"] = args.hold
+    return out
+
+
+def args_focus(args: argparse.Namespace) -> dict:
+    if args.window.isdigit():
+        return {"id": int(args.window)}
+    # 제목·프로그램 이름 일부로 찾는다. 여럿이면 고르지 않고 목록을 보여 준다.
+    needle = args.window.lower()
+    found = [w for w in _do(args, "windows", {}).get("windows", [])
+             if needle in w.get("title", "").lower() or needle in (w.get("exe") or "").lower()]
+    if len(found) != 1:
+        listing = "\n".join(_window_line(w) for w in found)
+        raise RcFailed(f"'{args.window}'에 맞는 창이 {len(found)}개 — 창 id로 고르세요" + (f"\n{listing}" if listing else ""))
+    return {"id": found[0]["id"]}
+
+
+BUILDERS = {"click": args_click, "drag": args_drag, "move": args_move, "scroll": args_scroll, "type": args_type,
+            "key": args_key, "focus": args_focus}
+
+
+def _simple(op: str):
+    def run(args: argparse.Namespace) -> None:
+        op_args = BUILDERS[op](args)
+        data = _do(args, op, op_args, secret=getattr(args, "secret", False))
+        if op == "type":
+            print(f"ok ({data.get('chars', len(op_args['text']))}자)")
+        elif op == "focus":
+            print("ok" if data.get("foreground") else "창은 찾았지만 앞으로 오지 않음 — shot으로 확인")
+        else:
+            print("ok")
+    return run
+
+
+def _window_line(w: dict) -> str:
+    r = w.get("rect")
+    where = f"{r['x']},{r['y']} {r['w']}x{r['h']}" if r else "최소화"
+    mark = "*" if w.get("foreground") else " "
+    return f"{mark} {w['id']}\t{w.get('exe') or '-'}\t{where}\t{w.get('title', '')}"
+
+
+def cmd_windows(args: argparse.Namespace) -> None:
+    windows = _do(args, "windows", {}).get("windows", [])
+    print("* = 맨 앞 창 · 위치는 조종 좌표(x,y 너비x높이)")
+    for w in windows:
+        print(_window_line(w))
+
+
+def cmd_info(args: argparse.Namespace) -> None:
+    data = _do(args, "info", {})
+    cursor = data.get("cursor")
+    print(f"커서: {cursor['x']},{cursor['y']}" if cursor else "커서: 모름")
+    if data.get("secure_desktop"):
+        print("보안 화면: 잠금 화면 또는 UAC(관리자 확인) 창이 떠 있음 — 조종할 수 없다, 사람에게 알린다")
+    if fg := data.get("foreground"):
+        print(f"맨 앞 창: {fg.get('title')} ({fg.get('exe') or '-'}, id {fg['id']})")
+    idle, since = data.get("idle_ms"), data.get("since_rc_input_ms")
+    if idle is None:
+        print("마지막 입력: 모름")
+        return
+    print(f"마지막 입력(사람·조종): {idle / 1000:.0f}초 전" + (f" · 마지막 조종 입력: {since / 1000:.0f}초 전" if since is not None else ""))
+    if since is None or idle + HUMAN_MARGIN_MS < since:
+        print(f"판단: 사람이 {idle / 1000:.0f}초 전에 입력함" + (" — 쓰는 중일 수 있으니 기다렸다 다시 본다" if idle < 120_000 else ""))
     else:
-        raise RcFailed("글자를 주거나 --stdin")
-    data = _do(args, "type", {"text": text}, secret=args.secret)
-    print(f"ok ({data.get('chars', len(text))}자)")
+        print("판단: 마지막 조종 뒤 사람 입력 없음")
 
 
-def cmd_key(args: argparse.Namespace) -> None:
-    _do(args, "key", {"combo": args.combo})
-    print("ok")
+def cmd_copy(args: argparse.Namespace) -> None:
+    data = _do(args, "copy", {})
+    print(data.get("text", ""))
+    if data.get("truncated"):
+        print(f"(앞 {len(data.get('text', ''))}자만 — 전체 {data.get('chars')}자)", file=sys.stderr)
+
+
+def cmd_batch(args: argparse.Namespace) -> None:
+    steps = []
+    for i, line in enumerate(args.steps, 1):
+        tokens = shlex.split(line)
+        if not tokens:
+            raise RcFailed(f"{i}번째 단계가 비었음")
+        if tokens[0] == "wait":
+            if len(tokens) != 2 or not tokens[1].isdigit():
+                raise RcFailed(f"{i}번째 단계: wait MS(정수)")
+            steps.append({"op": "wait", "args": {"ms": int(tokens[1])}})
+            continue
+        if tokens[0] not in BUILDERS or tokens[0] == "focus":
+            raise RcFailed(f"{i}번째 단계: batch에는 {', '.join(sorted(set(BUILDERS) - {'focus'}))}, wait만 넣는다")
+        try:
+            step = PARSER.parse_args(tokens)
+        except SystemExit:
+            raise RcFailed(f"{i}번째 단계를 못 읽음: {line}") from None
+        if step.command == "type" and step.stdin:
+            raise RcFailed("batch의 type은 --stdin을 못 쓴다")
+        steps.append({"op": step.command, "args": BUILDERS[step.command](step)})
+    data = _do(args, "batch", {"steps": steps})
+    for i, s in enumerate(data.get("steps", []), 1):
+        print(f"{i}. {s['op']}\t" + ("ok" if s.get("ok") else f"실패 — {ERRORS.get(s.get('error'), s.get('detail'))} ({s.get('error')})"))
+    done, total = data.get("done", 0), data.get("total", len(steps))
+    if done < total:
+        raise RcFailed(f"{done}/{total}단계에서 멈춤 — 뒤 단계는 보내지 않았다. shot으로 화면을 확인")
+    if args.shot:
+        cmd_shot(argparse.Namespace(**{**vars(args), "region": None, "cursor": False, "output": None}))
 
 
 def cmd_log(args: argparse.Namespace) -> None:
@@ -164,13 +288,20 @@ def cmd_log(args: argparse.Namespace) -> None:
               f"{json.dumps(e.get('args') or {}, ensure_ascii=False)}\t{result}\t{e.get('ms')}ms")
 
 
-def main(argv: list[str] | None = None) -> int:
+def _buttons(p: argparse.ArgumentParser) -> None:
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--right", action="store_true")
+    group.add_argument("--middle", action="store_true")
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="moonlet-rc", description="Windows PC의 Moonlet 데스크톱 앱 원격 조종(좌표 = 기본 shot 이미지의 픽셀)")
     parser.add_argument("-d", "--device", help="기기 id·호스트 이름·id 앞 4자 이상(빼면 조종 가능한 기기가 하나일 때 그것)")
     parser.add_argument("--actor", default=os.environ.get("MOONLET_RC_ACTOR", "claude"), help="기록에 남길 이름")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("devices", help="기기 목록·온라인·허용").set_defaults(fn=cmd_devices)
+    sub.add_parser("info", help="커서·맨 앞 창·마지막 입력 뒤 시간(사람이 쓰는 중인지)").set_defaults(fn=cmd_info)
 
     p = sub.add_parser("shot", help="화면을 찍어 파일로 저장하고 경로를 출력")
     p.add_argument("--region", help="x,y,w,h(조종 좌표) — 일부만 크게 찍기(보기 전용)")
@@ -181,38 +312,66 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("click", help="클릭")
     p.add_argument("x", type=int)
     p.add_argument("y", type=int)
-    group = p.add_mutually_exclusive_group()
-    group.add_argument("--right", action="store_true")
-    group.add_argument("--middle", action="store_true")
-    p.add_argument("--double", action="store_true")
-    p.set_defaults(fn=cmd_click)
+    _buttons(p)
+    count = p.add_mutually_exclusive_group()
+    count.add_argument("--double", action="store_true")
+    count.add_argument("--triple", action="store_true", help="세 번(문단·줄 전체 선택)")
+    p.add_argument("--mods", help="누른 채 클릭할 키(ctrl,shift,alt,win 중 쉼표로)")
+    p.set_defaults(fn=_simple("click"))
+
+    p = sub.add_parser("drag", help="(X,Y)에서 눌러 (X2,Y2)까지 끌어 놓기")
+    for name in ("x", "y", "x2", "y2"):
+        p.add_argument(name, type=int)
+    _buttons(p)
+    p.set_defaults(fn=_simple("drag"))
 
     p = sub.add_parser("move", help="마우스 이동")
     p.add_argument("x", type=int)
     p.add_argument("y", type=int)
-    p.set_defaults(fn=cmd_move)
+    p.set_defaults(fn=_simple("move"))
 
     p = sub.add_parser("scroll", help="스크롤(DY: +아래 −위, 칸 수)")
     p.add_argument("x", type=int)
     p.add_argument("y", type=int)
     p.add_argument("dy", type=int)
-    p.set_defaults(fn=cmd_scroll)
+    p.add_argument("--dx", type=int, default=0, help="가로(+오른쪽 −왼쪽, Shift+휠)")
+    p.set_defaults(fn=_simple("scroll"))
 
     p = sub.add_parser("type", help="글자 입력(한글 포함, 최대 2000자)")
     p.add_argument("text", nargs="?")
     p.add_argument("--stdin", action="store_true", help="표준 입력에서 읽기")
     p.add_argument("--secret", action="store_true", help="비밀 값 — 서버 기록에 글자 수만 남김(--stdin과 함께)")
-    p.set_defaults(fn=cmd_type)
+    p.set_defaults(fn=_simple("type"))
 
-    p = sub.add_parser("key", help="키·단축키(예: enter, ctrl+l, win+r, alt+f4)")
+    p = sub.add_parser("key", help="키·단축키(예: enter, ctrl+l, win+r, alt+f4, volumeup)")
     p.add_argument("combo")
-    p.set_defaults(fn=cmd_key)
+    p.add_argument("--hold", type=int, default=0, help="누르고 있을 ms(최대 5000)")
+    p.set_defaults(fn=_simple("key"))
+
+    sub.add_parser("windows", help="창 목록(id·프로그램·위치·제목)").set_defaults(fn=cmd_windows)
+
+    p = sub.add_parser("focus", help="창을 앞으로(창 id 또는 제목·프로그램 이름 일부)")
+    p.add_argument("window")
+    p.set_defaults(fn=_simple("focus"))
+
+    sub.add_parser("copy", help="Ctrl+C로 선택한 글자를 복사해 출력(PC 클립보드는 되돌림)").set_defaults(fn=cmd_copy)
+
+    p = sub.add_parser("batch", help='여러 입력을 한 번에: "key win+r" "wait 400" "type notepad" (shot은 --shot으로 끝에)')
+    p.add_argument("steps", nargs="+", help="click·drag·move·scroll·type·key 명령줄 또는 'wait MS'")
+    p.add_argument("--shot", action="store_true", help="모두 끝나면 shot")
+    p.set_defaults(fn=cmd_batch)
 
     p = sub.add_parser("log", help="최근 조종 기록")
     p.add_argument("-n", type=int, default=20)
     p.set_defaults(fn=cmd_log)
+    return parser
 
-    args = parser.parse_args(argv)
+
+PARSER = build_parser()
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = PARSER.parse_args(argv)
     try:
         args.fn(args)
     except RcFailed as e:

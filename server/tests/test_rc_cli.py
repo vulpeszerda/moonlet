@@ -84,6 +84,54 @@ def test_click_key_scroll_send_ops(local):
     assert scroll["args"] == {"x": 5, "y": 6, "dy": -3}
 
 
+def test_new_input_options(local):
+    assert run(local, "click", "1", "2", "--triple", "--mods", "ctrl,Shift").returncode == 0
+    assert run(local, "drag", "1", "2", "300", "400").returncode == 0
+    assert run(local, "scroll", "5", "6", "0", "--dx", "4").returncode == 0
+    assert run(local, "key", "shift", "--hold", "800").returncode == 0
+    assert run(local, "focus", "4000000000").returncode == 0
+    click, drag, scroll, key, focus = (c["args"] for c in FakeLocal.calls)
+    assert click == {"x": 1, "y": 2, "button": "left", "count": 3, "mods": ["ctrl", "shift"]}
+    assert drag == {"x": 1, "y": 2, "x2": 300, "y2": 400, "button": "left"}
+    assert scroll == {"x": 5, "y": 6, "dy": 0, "dx": 4}
+    assert key == {"combo": "shift", "hold_ms": 800}
+    assert focus == {"id": 4000000000}
+
+
+def test_batch_parses_steps_and_reports_stop(local):
+    FakeLocal.reply = (200, {"ok": True, "data": {"steps": [{"op": "key", "ok": True}, {"op": "wait", "ok": True},
+                                                            {"op": "type", "ok": True}], "done": 3, "total": 3}})
+    r = run(local, "batch", "key win+r", "wait 400", "type '메모장 notepad'")
+    assert r.returncode == 0, r.stderr
+    assert FakeLocal.calls[0]["op"] == "batch"
+    assert FakeLocal.calls[0]["args"]["steps"] == [{"op": "key", "args": {"combo": "win+r"}}, {"op": "wait", "args": {"ms": 400}},
+                                                    {"op": "type", "args": {"text": "메모장 notepad"}}]
+    FakeLocal.reply = (200, {"ok": True, "data": {"steps": [{"op": "key", "ok": False, "error": "timeout", "detail": "모름"}],
+                                                  "done": 0, "total": 2}})
+    r = run(local, "batch", "key win+r", "key enter")
+    assert r.returncode == 1 and "0/2단계에서 멈춤" in r.stderr and "shot으로 화면을 다시 확인" in r.stdout
+    calls = len(FakeLocal.calls)
+    for bad in (["shot"], ["wait x"], ["powershell dir"], ["focus 1"]):
+        assert run(local, "batch", *bad).returncode == 1
+    assert len(FakeLocal.calls) == calls  # 틀린 단계는 보내지 않는다
+
+
+def test_focus_by_title_and_info_judgement(local):
+    windows = [{"id": 11, "title": "제목 없음 - 메모장", "exe": "Notepad.exe", "minimized": False, "foreground": False,
+                "rect": {"x": 1, "y": 2, "w": 3, "h": 4}},
+               {"id": 22, "title": "Discord", "exe": "Discord.exe", "minimized": True, "foreground": True}]
+    FakeLocal.reply = (200, {"ok": True, "data": {"windows": windows, "foreground": True}})
+    assert run(local, "focus", "메모장").returncode == 0
+    assert [c["op"] for c in FakeLocal.calls] == ["windows", "focus"] and FakeLocal.calls[1]["args"] == {"id": 11}
+    r = run(local, "windows")
+    assert "* 22\tDiscord.exe\t최소화" in r.stdout and "11\tNotepad.exe\t1,2 3x4" in r.stdout
+    FakeLocal.reply = (200, {"ok": True, "data": {"idle_ms": 3000, "since_rc_input_ms": 60000, "cursor": {"x": 1, "y": 2}}})
+    assert "사람이 3초 전에 입력함" in run(local, "info").stdout
+    FakeLocal.reply = (200, {"ok": True, "data": {"idle_ms": 60500, "since_rc_input_ms": 60000, "secure_desktop": True}})
+    out = run(local, "info").stdout
+    assert "사람 입력 없음" in out and "보안 화면" in out
+
+
 def test_shot_saves_png_and_region_hint(local, tmp_path):
     FakeLocal.reply = (200, {"ok": True, "data": {"format": "png", "image_b64": base64.b64encode(PNG).decode(), "w": 800, "h": 400,
                                                   "region": {"x": 100, "y": 50, "w": 400, "h": 200}}})
