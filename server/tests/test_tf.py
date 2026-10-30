@@ -262,9 +262,59 @@ def test_blockers_split_and_link(env):
     page = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()
     raw = json.dumps(page, ensure_ascii=False)
     assert "blocker_id" not in json.dumps(texts(page), ensure_ascii=False)
-    assert "기다리는 티켓" in raw and "풀린 블로커" in raw
+    # 위에는 아직 기다리는 것만, 풀린 블로커 묶음은 없다(스레드에 들어감)
+    assert "기다리는 티켓" in raw and "풀린 블로커" not in raw
     targets = [n["params"]["t"] for n in walk(page["body"]) if n.get("type") == "navigate" and "t" in n.get("params", {})]
     assert "DV-9" in targets and "AU-2" in targets
+
+
+def _thread_part(body):
+    """진행 스레드 제목 뒤 노드들(글 달기·맨 아래 버튼 줄 포함)."""
+    i = next(i for i, n in enumerate(body) if any(x.get("text") == "진행 스레드" for x in walk(n)))
+    return body[i + 1:]
+
+
+def _ticket_targets(nodes):
+    return [n["params"]["t"] for n in walk(nodes) if n.get("type") == "navigate" and n.get("route") == "tf/ticket"]
+
+
+def test_blockers_sit_in_thread_at_blocked_time(env):
+    """실제 tf 모양 두 가지: 엔진이 '블로커 X가 걸려…' 기록을 남긴 블로커는 그 자리에, 기록이 없는 블로커는 풀린 때(없으면 맨 끝)에."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _set_show(bin_dir, blockers=[
+        {"blocker_id": "UX-19", "resolved_at": 1793326011.5, "outcome": "done"},  # DV-131에서 본 그대로
+        {"blocker_id": "AU-2", "resolved_at": 1793325700.0, "outcome": "done"},  # 엔진 기록 없음 → 풀린 때
+        {"blocker_id": "DV-9", "resolved_at": None, "outcome": None},  # 엔진 기록 없음·안 풀림 → 맨 끝
+    ], thread=[
+        {"seq": 1, "at": 1793325615.7, "author": "@engine", "type": "system", "text": "/DV가 꺼냄(todo → doing) — 실행 R-001067 시작"},
+        {"seq": 2, "at": 1793325623.2, "author": "@engine", "type": "system",
+         "text": "블로커 UX-19가 걸려 내려놓음(doing → todo) — 그 티켓이 끝나면 다시 와요"},
+        {"seq": 3, "at": 1793325626.0, "author": "/DV", "type": "note", "text": "UX-19가 끝나면 캡처한다."},
+        {"seq": 4, "at": 1793326200.0, "author": "/DV", "type": "note", "text": "다시 시작"},
+    ])
+    body = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()["body"]
+    part = _thread_part(body)
+    entries = part[0]["children"]
+    # 꺼냄 → UX-19(엔진 기록 대신) → 노트 → AU-2(풀린 때) → 다시 시작 → DV-9(맨 끝)
+    order = [(_ticket_targets(e) or [None])[0] or texts({"body": [e]})[-1] for e in entries]
+    assert order == ["구축이 꺼냄(대기 → 처리 중) — 실행 R-001067 시작", "UX-19", "UX-19가 끝나면 캡처한다.", "AU-2", "다시 시작", "DV-9"]
+    assert not any("블로커 UX-19가 걸려" in t for t in texts({"body": part}))  # 같은 일을 두 번 안 보인다
+    # 누르면 같은 화면(tf/ticket)을 그 티켓으로 쌓아 연다 — 앱은 navigate마다 쌓고 뒤로가기로 하나씩 뺀다
+    assert _ticket_targets(entries) == ["UX-19", "AU-2", "DV-9"]
+
+
+def test_rare_actions_are_small_buttons_at_bottom(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _set_show(bin_dir, from_addr="@outer", status="doing")
+    body = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()["body"]
+    last = body[-1]
+    buttons = [n for n in walk(last) if n.get("type") == "button"]
+    assert [b["label"] for b in buttons] == ["로그 R-12", "지시 취소"]
+    assert all(b.get("variant") == "text" and not b.get("icon") for b in buttons)
+    # 진행 스레드·글 달기보다 아래
+    assert any(n.get("id") == "text" for n in walk(body[-2]))
 
 
 def test_blocked_ticket_row_links_blockers(env):
