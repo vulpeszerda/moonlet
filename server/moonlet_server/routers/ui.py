@@ -6,6 +6,7 @@
 앱은 렌더러 버전을 X-Moonlet-UI 헤더로 보낸다(그보다 새 노드·토큰은 ui/compat.py가 낮춘다). 액션이 ctx.invalidate()한 주제는 웹소켓 {"type":"ui","topics"}로 알린다.
 """
 
+import logging
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
@@ -20,6 +21,8 @@ from ..ui.nodes import render, screen, text
 from ..ui.registry import ACTIONS, SCREENS, UiContext, UiError
 from ..ui.screens import home as home_screen
 from ..views import granted_keys
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/ui", tags=["ui"])
 
@@ -82,6 +85,8 @@ def _render(ctx: UiContext) -> dict[str, Any]:
     try:
         return _finish(ctx, fn(ctx))
     except UiError as e:
+        # 거절 이유를 로그에 남긴다(#149). 입력 값·사용자는 남기지 않는다.
+        log.info("ui 화면 거절 route=%s: %s", ctx.route, e)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 
 
@@ -116,6 +121,7 @@ async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep
         result = await run_in_threadpool(fn, ctx)
     except UiError as e:
         session.rollback()
+        log.info("ui 동작 거절 route=%s action=%s: %s", body.route, body.action, e)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 
     # None이면 같은 화면을 다시 그리고(폼 초기화), 화면 dict면 그걸로 바꾸고, 리스트면 명령 그대로.
