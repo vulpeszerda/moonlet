@@ -79,6 +79,19 @@ def test_permission_and_unknown_routes(client):
     assert action(client, owner, "checklist", "nope").status_code == 404
 
 
+def test_rejection_reason_is_logged_without_input_or_user(client, caplog):
+    """거절(400) 이유를 서버 로그에 한 줄 남긴다(#149). 폼 값·이메일은 남기지 않는다."""
+    owner = login(client, OWNER)
+    caplog.set_level("INFO", logger="moonlet_server.routers.ui")
+    assert action(client, owner, "checklist", "add", form={"text": " \t "}).status_code == 400
+    assert screen(client, owner, "checklist/item", id="999999").status_code == 400
+    lines = [r.getMessage() for r in caplog.records if r.name == "moonlet_server.routers.ui"]
+    assert len(lines) == 2, lines
+    assert lines[0] == "ui 동작 거절 route=checklist action=add: 내용을 입력하세요"
+    assert lines[1].startswith("ui 화면 거절 route=checklist/item: ")
+    assert not any(OWNER in line or "\t" in line for line in lines)
+
+
 def test_checklist_flow(client):
     owner = login(client, OWNER)
     r = action(client, owner, "checklist", "add", form={"text": "  "})
