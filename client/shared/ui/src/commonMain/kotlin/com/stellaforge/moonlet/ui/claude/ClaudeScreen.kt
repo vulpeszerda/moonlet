@@ -30,6 +30,7 @@ import com.stellaforge.moonlet.core.claude.ClaudeAuthStatus
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.moonletButtonColors
+import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
 
@@ -75,7 +76,7 @@ internal fun ClaudeScreen(core: MoonletCore) {
     val pending = status?.pending
 
     ScreenScaffold("Claude", vm.loading, vm.error, onRefresh = vm::load) {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(ScreenContentPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (status != null) StatusCard(status)
             vm.notice?.let { Text(it, color = MoonletTheme.colors.success, style = MaterialTheme.typography.bodyMedium) }
             if (pending == null) {

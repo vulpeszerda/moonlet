@@ -34,6 +34,7 @@ import com.stellaforge.moonlet.core.model.Permission
 import com.stellaforge.moonlet.core.model.Role
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
@@ -89,7 +90,7 @@ internal fun RolesScreen(core: MoonletCore) {
         onRefresh = vm::load,
         actions = { IconButton(onClick = { creating = true }) { Icon(MoonletIcons.Add, contentDescription = "역할 추가") } },
     ) {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = ScreenContentPadding) {
             items(vm.roles, key = { it.key }) { role ->
                 RoleCard(role, vm.permissions, onToggle = { vm.toggle(role, it) }, onDelete = { vm.delete(role) })
             }

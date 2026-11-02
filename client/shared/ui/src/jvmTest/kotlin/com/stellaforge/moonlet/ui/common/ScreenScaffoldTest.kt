@@ -1,11 +1,15 @@
 package com.stellaforge.moonlet.ui.common
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Density
 import com.stellaforge.moonlet.core.settings.ThemeMode
@@ -73,6 +77,20 @@ class ScreenScaffoldTest {
         }
         assertEquals(height(null), height {})
         assertEquals(64, height {})
+    }
+
+    @Test
+    fun contentReachesTopBarAndBottomBar() {
+        // 본문(스크롤 영역)은 상단 바 바로 아래부터 하단 막대 바로 위까지 닿는다.
+        // 바깥에 위아래 여백을 두면 스크롤 안 되는 빈 띠가 생긴다(moonlet #172). 여백은 스크롤 안쪽(ScreenContentPadding)에.
+        var bounds: Rect? = null
+        render(TopBarState()) {
+            ScreenScaffold("UP-156", loading = false, error = null, onRefresh = {}, onBack = {}) {
+                Box(Modifier.fillMaxSize().onGloballyPositioned { bounds = it.boundsInRoot() })
+            }
+        }.use {
+            assertEquals(Rect(20f, 0f, 340f, 640f), bounds)
+        }
     }
 
     /** 그린 장면을 돌려준다. 닫으면(use 끝) 화면을 떠난 것과 같다. */

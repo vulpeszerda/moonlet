@@ -41,6 +41,7 @@ import com.stellaforge.moonlet.core.model.UserStatus
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
@@ -97,7 +98,7 @@ internal fun MembersScreen(core: MoonletCore, me: Me) {
         onRefresh = vm::load,
         actions = { IconButton(onClick = { inviting = true }) { Icon(MoonletIcons.Add, contentDescription = "초대") } },
     ) {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = ScreenContentPadding) {
             items(vm.members, key = { it.id }) { member ->
                 val editable = !member.isOwner && member.id != me.user.id
                 MemberRow(member, onClick = if (editable) ({ editing = member }) else null)
