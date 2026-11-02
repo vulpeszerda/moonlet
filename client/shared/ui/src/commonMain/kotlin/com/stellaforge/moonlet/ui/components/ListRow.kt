@@ -12,6 +12,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.keepWords
 
 /**
  * 리스트 행·채널 목록(디자인 시스템 '리스트 행', SDUI `list_item`).
@@ -34,10 +35,10 @@ fun ListRow(
     var m = if (onClick != null) modifier.clickable(onClick = onClick) else modifier
     if (large) m = m.heightIn(min = 68.dp)
     ListItem(
-        headlineContent = { Text(headline, color = headlineColor, textDecoration = headlineDecoration) },
+        headlineContent = { Text(headline.keepWords(), color = headlineColor, textDecoration = headlineDecoration) },
         modifier = m,
-        overlineContent = overline?.let { { Text(it, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-        supportingContent = supporting?.let { { Text(it, color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
+        overlineContent = overline?.let { { Text(it.keepWords(), color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+        supportingContent = supporting?.let { { Text(it.keepWords(), color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
         leadingContent = leading,
         trailingContent = trailing,
         colors = ListItemDefaults.colors(containerColor = Color.Transparent, headlineColor = c.text, leadingIconColor = c.accent, trailingIconColor = c.textMuted),

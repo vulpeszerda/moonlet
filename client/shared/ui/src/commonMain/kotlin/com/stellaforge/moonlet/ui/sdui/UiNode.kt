@@ -75,6 +75,7 @@ import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.IconSize
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import com.stellaforge.moonlet.ui.theme.keepWords
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -229,7 +230,7 @@ private fun UiCard(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 @Composable
 private fun UiText(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     Text(
-        node.str("text").orEmpty(),
+        node.str("text").orEmpty().keepWords(),
         modifier.common(node, scope.onCommands),
         color = uiColor(node.str("color")) ?: Color.Unspecified,
         style = uiTextStyle(node.str("style")),
@@ -313,7 +314,7 @@ private fun UiToggle(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     if (!isSwitch && node.str("shape") == "circle") {
         Row(modifier.common(node, scope.onCommands), verticalAlignment = Alignment.CenterVertically) {
             RoundCheck(checked, onChange)
-            label?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+            label?.let { Text(it.keepWords(), style = MaterialTheme.typography.bodyLarge) }
         }
         return
     }
@@ -327,11 +328,11 @@ private fun UiToggle(node: JsonObject, scope: RenderScope, modifier: Modifier) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isSwitch) {
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(label.keepWords(), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Switch(checked, onChange)
         } else {
             Checkbox(checked, onChange)
-            Text(label, style = MaterialTheme.typography.bodyLarge)
+            Text(label.keepWords(), style = MaterialTheme.typography.bodyLarge)
         }
     }
 }
