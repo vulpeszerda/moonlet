@@ -16,6 +16,7 @@ chips style="segmented", list_item size="large", card variant="tinted", 토큰 �
 렌더러 4: 노드 video(fallback이 있어 compat.py로 낮추지 않는다 — 서버 compat.RENDERER는 3 그대로).
 렌더러 5: 명령 copy. 모르는 앱은 명령을 건너뛰므로, 화면은 ctx.client_version으로 복사 버튼을 숨긴다.
 렌더러 6: 화면 title_click(제목을 누르면 할 명령). 모르는 앱은 이 칸을 무시한다.
+렌더러 7: 공통 속성 long_click(길게 누르면 할 명령). 모르는 앱은 이 칸을 무시하고 click만 한다.
 """
 
 from typing import Any
