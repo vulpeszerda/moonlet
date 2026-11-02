@@ -86,6 +86,21 @@ class Message(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
 
     sender: Mapped[User | None] = relationship(foreign_keys=[sender_id])
+    link: Mapped["MessageLink | None"] = relationship(lazy="joined")
+
+
+class MessageLink(Base):
+    """알림을 누르면 열 화면(메뉴 [menu] 안의 서버 정의 화면 [route]·[params] — 푸시의 menu·route·params와 같다).
+
+    messages 표에 열을 더하면 운영 DB를 고쳐야 하므로 새 표에 둔다(issue #158, UP-76). 없으면 그 메뉴 첫 화면.
+    """
+
+    __tablename__ = "message_links"
+
+    message_id: Mapped[str] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True)
+    menu: Mapped[str] = mapped_column(String(64))
+    route: Mapped[str] = mapped_column(String(128))
+    params: Mapped[str] = mapped_column(String(1000))  # JSON 문자열(푸시 params와 같은 모양)
 
 
 class DeliveryStatus(StrEnum):

@@ -64,6 +64,10 @@ class MessageOut(BaseModel):
     # 사람이 보낸 옛 메시지에만 있었다. 목록에서 거르므로 지금은 늘 None(옛 앱이 읽는 형식이라 둔다).
     sender_id: int | None = None
     sender_name: str | None = None
+    # 누르면 열 화면(tf 알림, issue #158). params는 푸시와 같은 JSON 문자열. 없으면 응답에서 뺀다.
+    menu: str | None = None
+    route: str | None = None
+    params: str | None = None
 
 
 class AckRequest(BaseModel):
@@ -71,7 +75,7 @@ class AckRequest(BaseModel):
     message_ids: list[str] = Field(max_length=500)
 
 
-@router.get("/messages")
+@router.get("/messages", response_model_exclude_none=True)
 def list_messages(user: MessagesUser, session: SessionDep, limit: int = 50) -> list[MessageOut]:
     """알림 목록(앱 소식·tf 알림). 사람끼리 보낸 옛 메시지는 지우지 않고 여기서만 거른다(UP-90)."""
     messages = session.scalars(

@@ -15,7 +15,7 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from .db import Database
-from .models import Delivery, DeliveryStatus, Device, Message, User, utcnow
+from .models import Delivery, DeliveryStatus, Device, Message, MessageLink, User, utcnow
 from .push import PushResult, PushSender
 from .realtime import ConnectionHub
 
@@ -28,10 +28,14 @@ PERSON_KIND = "message"
 IS_NOTICE = Message.kind != PERSON_KIND
 
 
-def record_notice(session, user_ids, kind: str, title: str, body: str) -> None:
-    """기기로 보내지 않고 알림 목록에만 남긴다(푸시는 부르는 쪽이 따로 보낼 때). commit은 부르는 쪽이 한다."""
+def record_notice(session, user_ids, kind: str, title: str, body: str, link: dict[str, str] | None = None) -> None:
+    """기기로 보내지 않고 알림 목록에만 남긴다(푸시는 부르는 쪽이 따로 보낼 때). commit은 부르는 쪽이 한다.
+    link(menu·route·params)를 주면 목록에서 누를 때 그 화면을 연다(issue #158)."""
     for user_id in user_ids:
-        session.add(Message(id=str(uuid.uuid4()), user_id=user_id, kind=kind, title=title[:200], body=body[:4000]))
+        message = Message(id=str(uuid.uuid4()), user_id=user_id, kind=kind, title=title[:200], body=body[:4000])
+        if link is not None:
+            message.link = MessageLink(menu=link["menu"], route=link["route"], params=link["params"])
+        session.add(message)
 
 
 def message_payload(message: Message, sender: User | None = None) -> dict[str, str]:
@@ -45,6 +49,8 @@ def message_payload(message: Message, sender: User | None = None) -> dict[str, s
         # SQLite에서 읽으면 tzinfo가 빠지므로 항상 UTC로 간주해 Z를 붙인다.
         "created_at": message.created_at.replace(tzinfo=None).isoformat(timespec="seconds") + "Z",
     }
+    if message.link is not None:
+        payload.update(menu=message.link.menu, route=message.link.route, params=message.link.params)
     if message.sender_id is not None:
         sender = sender or message.sender
         payload["sender_id"] = str(message.sender_id)
