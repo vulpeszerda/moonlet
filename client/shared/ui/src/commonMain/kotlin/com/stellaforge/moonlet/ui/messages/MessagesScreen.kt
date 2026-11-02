@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.stellaforge.moonlet.core.MoonletCore
+import com.stellaforge.moonlet.core.ScreenLink
 import com.stellaforge.moonlet.core.messaging.InboxMessage
 import com.stellaforge.moonlet.core.messaging.MessageCenter
 import com.stellaforge.moonlet.core.model.Me
@@ -46,8 +47,14 @@ private val OPEN_MENU = mapOf("tf" to "tf")
 /** 목록에 보일 알림(사람끼리 보낸 옛 메시지는 뺀다). */
 internal fun notices(inbox: List<InboxMessage>): List<InboxMessage> = inbox.filter { it.kind != PERSON_KIND }
 
-/** 이 알림을 누르면 열 메뉴 키. 그 메뉴 권한이 없거나 갈 곳이 없는 종류면 null. */
-internal fun noticeTarget(m: InboxMessage, menus: Set<String>): String? = OPEN_MENU[m.kind]?.takeIf { it in menus }
+/** 알림을 누르면 갈 곳: 메뉴 [menu]의 화면 [link](푸시와 같은 열 화면). [link]가 없으면(옛 알림) 그 메뉴 첫 화면. */
+internal data class NoticeTarget(val menu: String, val link: ScreenLink?)
+
+/** 이 알림을 누르면 갈 곳. 그 메뉴 권한이 없거나 갈 곳이 없는 종류면 null. */
+internal fun noticeTarget(m: InboxMessage, menus: Set<String>): NoticeTarget? {
+    val menu = OPEN_MENU[m.kind]?.takeIf { it in menus } ?: return null
+    return NoticeTarget(menu, m.link?.takeIf { it.menu == menu })
+}
 
 /**
  * 앱 안 알림센터 '알림'(UP-90 — 옛 '대화'). 앱 소식·tf 의견 요청을 새 것부터 보여 준다. 보내기는 없다.
@@ -62,7 +69,12 @@ internal fun MessagesScreen(core: MoonletCore, me: Me, onOpenMenu: (String) -> U
     val menus = me.menus.map { it.key }.toSet()
 
     ScreenScaffold("알림", vm.loading, vm.error, onRefresh = vm::load) {
-        MessagesContent(inbox) { m -> noticeTarget(m, menus)?.let { key -> { onOpenMenu(key) } } }
+        MessagesContent(inbox) { m ->
+            noticeTarget(m, menus)?.let { target ->
+                // 열 화면이 있으면 푸시를 눌렀을 때와 같은 길(openRequests)로 그 화면을 연다(issue #158).
+                { target.link?.let { core.openRequests.value = it } ?: onOpenMenu(target.menu) }
+            }
+        }
     }
 }
 

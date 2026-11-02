@@ -1,5 +1,6 @@
 package com.stellaforge.moonlet.core.messaging
 
+import com.stellaforge.moonlet.core.ScreenLink
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlin.test.Test
@@ -23,6 +24,17 @@ class InboxMessageTest {
         val m = json.decodeFromString<InboxMessage>("{$base,\"sender_id\":null}")
         assertNull(m.senderId)
         assertEquals("엄마: 저녁", m.subject)
+    }
+
+    @Test
+    fun linkIsReadFromServerNoticeAndMissingForOldOnes() {
+        // 서버 알림 목록 응답 모양(issue #158): tf 알림에 푸시와 같은 menu·route·params(JSON 문자열)가 붙는다.
+        val tf = json.decodeFromString<InboxMessage>(
+            """{"id":"n1","kind":"tf","title":"의견이 필요해요 · moonlet","body":"b","created_at":"2026-11-02T00:00:00Z",""" +
+                """"menu":"tf","route":"tf/ticket","params":"{\"node\": \"moonlet:/\", \"t\": \"UP-153\"}"}""",
+        )
+        assertEquals(ScreenLink("tf", "tf/ticket", mapOf("node" to "moonlet:/", "t" to "UP-153")), tf.link)
+        assertNull(json.decodeFromString<InboxMessage>("{$base}").link) // 옛 서버·옛 알림
     }
 
     @Test

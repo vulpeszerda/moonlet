@@ -136,6 +136,8 @@ def test_people_cannot_send_and_old_person_messages_are_hidden(client, auth):
     tf_notice = send(client, auth, body="의견", kind="tf")
     listed = client.get("/api/messages", headers=auth["headers"]).json()
     assert [m["id"] for m in listed] == [tf_notice, notice]
+    # 열 화면이 없는 알림(이 변경 전 tf 알림·앱 소식)은 menu·route·params를 응답에서 뺀다(issue #158).
+    assert all(k not in m for m in listed for k in ("menu", "route", "params"))
     with client.app.state.db.open() as session:
         from moonlet_server.models import Message
 

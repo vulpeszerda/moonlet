@@ -1042,6 +1042,8 @@ def test_new_ask_is_pushed_once_to_android_and_reports_are_not(env):
     # 앱 안 알림 목록에도 kind=tf로 한 번 남는다(UP-90). 쌓여 있던 UP-10·보고 UP-12는 남지 않는다.
     notices = client.get("/api/messages", headers=owner).json()
     assert [(m["kind"], m["title"], m["body"]) for m in notices] == [("tf", payload["title"], "새 결정")]
+    # 목록에서 눌러도 푸시와 같은 티켓 화면을 연다(issue #158).
+    assert {k: notices[0][k] for k in ("menu", "route", "params")} == {k: payload[k] for k in ("menu", "route", "params")}
 
     # 같은 사건이 다시 와도(재연결), 서버를 다시 띄워도(새 watcher) 두 번 보내지 않는다.
     run(watcher)

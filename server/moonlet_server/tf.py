@@ -459,7 +459,9 @@ class TfWatcher:
             # 앱 안 알림 목록에도 남긴다(kind=tf, UP-90). 푸시는 아래에서 지금처럼 따로 보낸다.
             for item in fresh:
                 payload = ask_payload(node, item)
-                record_notice(session, user_ids, NOTICE_KIND, payload["title"], payload["body"])
+                # 목록에서 눌러도 푸시처럼 그 티켓 화면을 연다(issue #158).
+                link = {k: payload[k] for k in ("menu", "route", "params")}
+                record_notice(session, user_ids, NOTICE_KIND, payload["title"], payload["body"], link)
             session.commit()
             if not fresh and not gone:
                 return

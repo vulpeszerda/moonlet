@@ -176,6 +176,11 @@ class ShellSnapshotTest {
     private companion object {
         // 실제 서버가 남기는 모양(tf.py ask_payload · app_updates.announce). 사람이 보낸 옛 메시지는 화면에서 빠진다.
         val NOTICES = listOf(
+            // 열 화면이 붙은 tf 알림(issue #158 뒤)과 붙지 않은 옛 tf 알림. 목록 모양은 같다.
+            InboxMessage(
+                "n5", "tf", "의견이 필요해요 · moonlet", "알림을 누르면 그 티켓을 바로 열까요?", "2026-10-30T03:20:00Z",
+                menu = "tf", route = "tf/ticket", params = """{"node": "moonlet:/", "t": "UP-153"}""",
+            ),
             InboxMessage("n4", "tf", "의견이 필요해요 · moonlet", "'대화'를 알림센터로 바꿀까요?", "2026-10-30T02:12:00Z"),
             InboxMessage("n3", "app_update", "Moonlet 업데이트", "Android 0.1.18이 나왔어요", "2026-10-30T01:40:00Z"),
             InboxMessage("n2", "app_update", "Moonlet 업데이트", "Android 0.1.17이 나왔어요", "2026-10-29T01:00:00Z"),
