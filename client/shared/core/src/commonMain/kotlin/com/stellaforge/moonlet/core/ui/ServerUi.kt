@@ -21,8 +21,9 @@ import kotlinx.serialization.json.JsonObject
  *    서버 compat.RENDERER는 3 그대로다 — video는 fallback을 실어 와 렌더러 3 앱도 그린다.
  * 5: copy 명령(글을 클립보드에 넣고 안내, moonlet #145). 서버는 4 이하 앱에 복사 버튼을 그리지 않는다.
  * 6: 화면 title_click(제목을 누르면 할 명령, moonlet #163). 옛 앱은 모르는 칸을 무시한다.
+ * 7: 노드 long_click(길게 누르면 할 명령, moonlet #166). 옛 앱은 모르는 칸을 무시하고 click만 한다.
  */
-const val UI_RENDERER_VERSION = 6
+const val UI_RENDERER_VERSION = 7
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

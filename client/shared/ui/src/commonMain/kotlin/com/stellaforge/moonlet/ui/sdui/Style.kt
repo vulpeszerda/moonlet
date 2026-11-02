@@ -3,6 +3,7 @@ package com.stellaforge.moonlet.ui.sdui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
@@ -277,7 +278,13 @@ internal fun Modifier.common(
     uiColor(node.str("border"))?.let { m = m.border(1.dp, it, shape) }
 
     val click = node.commands("click")
-    if (includeClick && click.isNotEmpty()) m = m.clickable { onCommands(click) }
+    val longClick = node.commands("long_click")  // 렌더러 7: 길게 누르면 할 명령(moonlet #166)
+    if (includeClick && longClick.isNotEmpty()) {
+        m = m.combinedClickable(
+            onLongClick = { onCommands(longClick) },
+            onClick = { if (click.isNotEmpty()) onCommands(click) },
+        )
+    } else if (includeClick && click.isNotEmpty()) m = m.clickable { onCommands(click) }
 
     if (includePadding) node.paddingValues()?.let { m = m.padding(it) }
     return m
