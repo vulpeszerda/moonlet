@@ -24,7 +24,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "3"}
+UI = {"X-Moonlet-UI": "5"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 FAMILY = "family@example.com"  # crew(가족) 계정 — '전체' 화면에 메뉴가 알림·할 일 둘뿐이다
@@ -277,6 +277,12 @@ def fill_studio(client, owner, family, family_id) -> dict[str, str]:
 def test_every_screen_has_a_snapshot():
     # 새 화면을 만들면 여기에 시험 데이터도 같이 넣는다.
     assert set(SCREENS) - {route for _, route, _ in SNAPSHOTS} == set()
+
+
+def test_snapshot_uses_app_renderer_version():
+    # 스냅샷이 옛 렌더러로 그려지면 지금 앱에만 나오는 것을 디자인 점검이 못 본다(moonlet #156)
+    kt = Path(__file__).parents[2] / "client/shared/core/src/commonMain/kotlin/com/stellaforge/moonlet/core/ui/ServerUi.kt"
+    assert f"const val UI_RENDERER_VERSION = {UI['X-Moonlet-UI']}\n" in kt.read_text()
 
 
 def test_snapshot_screens_render(env):

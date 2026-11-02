@@ -1069,25 +1069,35 @@ def test_badges_count_human_turns(env):
     assert asks and client.get("/api/ui/badges", headers=owner).json()["badges"]["tf"] == asks
 
 
-def test_copy_ticket_id_buttons_only_for_apps_that_know_copy(env):
-    # 지시에 티켓 번호를 직접 치지 않게 목록 줄·상세에 번호 복사 버튼(moonlet #145). copy를 모르는 옛 앱(렌더러 4 이하)에는 그리지 않는다.
-    client, _ = env
+def test_copy_ticket_id_by_tapping_title(env):
+    # 지시에 티켓 번호를 직접 치지 않게 번호 복사(moonlet #145). 줄마다 붙던 복사 버튼은 빼고 티켓 화면 제목을 누르면 복사(moonlet #156).
+    # copy를 모르는 옛 앱(렌더러 4 이하)에는 click을 넣지 않는다.
+    client, bin_dir = env
     owner = login(client, OWNER)
     pages = [("tf/node", {"node": "tftf:/"}), ("tf/module", {"node": "tftf:/", "addr": "/DV"}), ("tf/ticket", {"node": "tftf:/", "t": "UP-10"})]
 
-    def copies(route, params, ui):
+    def get(route, params, ui):
         r = client.post("/api/ui/screen", json={"route": route, "params": params}, headers=owner | {"X-Moonlet-UI": ui})
         assert r.status_code == 200, r.text
         data = r.json()
         assert_known_types(data)
+        return data
+
+    def copies(data):
         return [n for n in walk(data["body"] + data["actions"]) if n.get("type") == "copy"]
 
     for route, params in pages:
-        assert copies(route, params, "4") == [], route
-    node = [c["text"] for c in copies(*pages[0], "5")]
-    assert set(node) >= {t["id"] for t in BOARD["inbox"]}  # 의견 필요·보고 줄마다
-    module = [c["text"] for c in copies(*pages[1], "5")]
-    dv = next(m for m in BOARD["modules"] if m["address"] == "/DV")
-    assert module and set(module) == {t["id"] for t in dv["doing"] + dv["todo"]}
-    (detail,) = copies(*pages[2], "5")
-    assert detail == {"type": "copy", "text": "UP-10", "message": "UP-10 복사했어요"}
+        assert copies(get(route, params, "4")) == [], route
+        data = get(route, params, "5")
+        assert not [n for n in walk(data["body"] + data["actions"]) if n.get("icon") == "content_copy"], route
+    assert copies(get(*pages[0], "5")) == [] and copies(get(*pages[1], "5")) == []  # 목록 줄에는 없다
+    detail = get(*pages[2], "5")
+    assert detail["actions"] == []  # 위 막대는 비었다
+    (node,) = [n for n in walk(detail["body"]) if n.get("click", {}).get("type") == "copy"]
+    assert node["type"] == "text" and node["style"] == "title_large"
+    assert node["click"] == {"type": "copy", "text": "UP-10", "message": "UP-10 복사했어요"}
+
+    # 제목이 없는 옛 티켓은 그 아래 '보낸 이 → 받는 이' 줄을 누르면 복사
+    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD, "show": {**SHOW, "kind": "", "body": {}}}, ensure_ascii=False))
+    (node,) = [n for n in walk(get(*pages[2], "5")["body"]) if n.get("click", {}).get("type") == "copy"]
+    assert "→" in node["text"] and node["click"]["text"] == "UP-10"
