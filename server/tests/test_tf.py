@@ -119,7 +119,7 @@ def module_pills(body, name):
 
 
 def test_module_row_pill_per_count(env):
-    # 개수마다 알약을 따로 — 처리 중인 모듈의 '막힘'도 빨강으로 보인다(issue #118, 상태 색 규칙 #30)
+    # 개수마다 알약을 따로(issue #118). 블로커가 남은 티켓은 정상 기다림이라 회색 '하위 일 기다림'(LEADER-383)
     from test_ui_snapshot import BOARD_FULL, _post
 
     client, bin_dir = env
@@ -130,7 +130,7 @@ def test_module_row_pill_per_count(env):
 
     (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW}, ensure_ascii=False))
     body = _post(client, owner, "tf/node", {"node": "tftf:/"}).json()["body"]
-    assert module_pills(body, "구축") == [("처리 중 2", "live"), ("막힘 1", "blocked")]
+    assert module_pills(body, "구축") == [("처리 중 2", "live"), ("하위 일 기다림 1", "idle")]
     assert module_pills(body, "설계") == [("대기 1", "idle")]
     assert module_pills(body, "감사") == [("멈춤", "blocked")]
     assert module_pills(body, "issue 감시") == []
@@ -389,13 +389,13 @@ def test_node_sections_in_human_order(env):
     _, group = _mine_group(body)
     rows = _mine_rows(group)
     assert [r[0] for r in rows] == ["LEADER-251", "LEADER-240"]  # 열린 것 먼저, 끝난 것은 뒤에
-    assert rows[0][1] == "진행 중"  # 블로커가 일하는 중이면 정상
+    assert rows[0][1] == "처리 중"  # 블로커(지금 차례)가 일하는 중이면 처리 중(LEADER-383)
     assert "구축·운영 처리 중 · 개발 자리 확인하고 코드 읽는 중 · 3분 전" in rows[0][2]  # 블로커 사슬의 지금 단계
     assert rows[1][1] == "완료"
-    assert _tiles(body) == [("의견 필요", "1"), ("보고", "2"), ("진행 중", "1"), ("멈춤", "0")]
-    # 보기 전용 하위 tf는 사람 지시가 없어 모듈 기준 숫자
+    assert _tiles(body) == [("의견 필요", "1"), ("보고", "2"), ("내 지시", "1"), ("멈춤", "0")]
+    # 보기 전용 하위 tf는 사람 지시가 없어 모듈 기준 숫자(하위 일 기다림은 정상이라 세지 않고 멈춘 모듈만, LEADER-383)
     sub = screen(client, owner, "tf/node", node="tftf:/DV").json()["body"]
-    assert [name for name, _ in _tiles(sub)] == ["처리 중", "막힘"] and "내 지시 진행" not in _section_titles(sub)
+    assert [name for name, _ in _tiles(sub)] == ["처리 중", "멈춤"] and "내 지시 진행" not in _section_titles(sub)
     # 의견·보고가 없으면 '내 처리 필요'가 보고 자리에
     data["board"]["inbox"] = []
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
@@ -428,22 +428,57 @@ def test_mine_stalled_only_when_nobody_moves(env):
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
     ordered = _mine_rows(_mine_group(body)[1])
-    # issue #141: 멈춤 → 내 답 기다림 → 진행 중, 같은 묶음은 tf 순서(1·3·5)
+    # issue #141: 멈춤 → 내 답 기다림 → 나머지(처리 중·대기), 같은 묶음은 tf 순서(1·3·5)
     assert [tid for tid, _, _ in ordered] == ["LEADER-1", "LEADER-3", "LEADER-5", "LEADER-4", "LEADER-2"]
     rows = {tid: (pill, t) for tid, pill, t in ordered}
     assert rows["LEADER-1"][0] == "멈춤" and any("2시간 넘게 그대로예요 · 마지막 움직임 3시간 전" in s for s in rows["LEADER-1"][1])
-    assert rows["LEADER-2"][0] == "진행 중" and "화면 점검 처리 중 · 캡처하는 중 · 1분 전" in rows["LEADER-2"][1]
+    assert rows["LEADER-2"][0] == "처리 중" and "화면 점검 처리 중 · 캡처하는 중 · 1분 전" in rows["LEADER-2"][1]
     assert rows["LEADER-3"][0] == "멈춤" and any(s.startswith("감사 모듈이 멈춤 — 점검 기간") for s in rows["LEADER-3"][1])
     assert rows["LEADER-4"][0] == "내 답 기다림" and "내 답을 기다려요 · 알림을 켤까요?" in rows["LEADER-4"][1]
     assert rows["LEADER-5"][0] == "멈춤"  # 블로커 없는 지시는 자기 자신으로 본다
-    assert ("멈춤", "3") in _tiles(body) and ("진행 중", "5") in _tiles(body)
+    assert ("멈춤", "3") in _tiles(body) and ("내 지시", "5") in _tiles(body)
     # TF 목록 카드도 같은 숫자
     root = screen(client, owner, "tf").json()["body"]
-    assert _tiles(root)[:4] == [("의견 필요", "1"), ("보고", "0"), ("진행 중", "5"), ("멈춤", "3")]
+    assert _tiles(root)[:4] == [("의견 필요", "1"), ("보고", "0"), ("내 지시", "5"), ("멈춤", "3")]
+
+
+def test_mine_pill_is_who_is_working(env):
+    # LEADER-383: 알약은 "지금 누가 손대고 있나" 하나로 — 차례만 기다리면 회색 대기, 누가 처리 중이면 초록 처리 중.
+    # 사람이 본 경우(LEADER-382가 처리 중인 DV-236을 기다림)는 목록 '처리 중', 상세는 빨강 '막힘'이 아닌 '하위 일 기다림'
+    from test_ui_snapshot import _post
+
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["board"] = _mine_board(
+        [_mod("/Leader", "리더", blocked=[_tk("LEADER-382", "/Leader", "todo", blocked_by=["DV-236"]),
+                                          _tk("LEADER-390", "/Leader", "todo", blocked_by=["DV-240"])]),
+         _mod("/DV", "구축", doing=[_tk("DV-236", "/DV", progress="여백 고치는 중")], todo=[_tk("DV-240", "/DV", "todo")])],
+        [_tk("LEADER-382", "/Leader", "todo", blocked_by=["DV-236"]), _tk("LEADER-390", "/Leader", "todo", blocked_by=["DV-240"])],
+    )
+    data["show"] = {**data["show"], "id": "LEADER-382", "from_addr": "@outer", "to_addr": "/Leader", "kind": "ops", "priority": "P2",
+                    "body": "본문", "blockers": [{"blocker_id": "DV-236", "resolved_at": None, "outcome": None}]}
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    body = _post(client, owner, "tf/node", {"node": "tftf:/"}).json()["body"]
+    pills = {tid: pill for tid, pill, _ in _mine_rows(_mine_group(body)[1])}
+    assert pills == {"LEADER-382": "처리 중", "LEADER-390": "대기"}
+    tones = {n["label"]: n["tone"] for n in walk(_mine_group(body)[1]) if n.get("type") == "status"}
+    assert tones == {"처리 중": "live", "대기": "idle"}
+    assert not any(n.get("label") == "진행 중" for n in walk(body))
+
+    def head_pills():
+        page = _post(client, owner, "tf/ticket", {"node": "tftf:/", "t": "LEADER-382"}).json()
+        return [(n["label"], n["tone"]) for n in walk(page["body"][0]) if n.get("type") == "status"]
+
+    assert ("하위 일 기다림", "idle") in head_pills() and not any(label == "막힘" for label, _ in head_pills())
+    # 블로커 쪽 모듈이 멈추면 그때만 빨강 막힘
+    data["board"]["modules"][1]["paused"] = {"by": "@up", "reason": "점검"}
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    assert ("막힘", "blocked") in head_pills()
 
 
 def test_mine_snapshot_puts_stalled_first(env):
-    # issue #141: 스냅샷 데이터(tf 순서 = 진행 중 · 내 답 기다림 · 멈춤 · 끝남)에서 멈춘 LEADER-128이 맨 위로
+    # issue #141: 스냅샷 데이터(tf 순서 = 처리 중 · 내 답 기다림 · 멈춤 · 끝남)에서 멈춘 LEADER-128이 맨 위로
     from tests.test_ui_snapshot import BOARD_FULL
     client, bin_dir = env
     owner = login(client, OWNER)
@@ -453,7 +488,7 @@ def test_mine_snapshot_puts_stalled_first(env):
     body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
     rows = _mine_rows(_mine_group(body)[1])
     assert [(tid, pill) for tid, pill, _ in rows] == [
-        ("LEADER-128", "멈춤"), ("LEADER-130", "내 답 기다림"), ("LEADER-131", "진행 중"), ("LEADER-125", "완료")]
+        ("LEADER-128", "멈춤"), ("LEADER-130", "내 답 기다림"), ("LEADER-131", "처리 중"), ("LEADER-125", "완료")]
 
 
 def test_module_order_is_fixed_regardless_of_state(env):
