@@ -44,6 +44,7 @@ TICKET_ID = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 MODULE_ADDR = re.compile(r"^/?[A-Za-z0-9_-]{1,32}$")
 RUN_ID = re.compile(r"^R-\d+$")
 ATTACH_REF = re.compile(r"^sha256:[0-9a-f]{64}$")
+HUMAN_ADDRS = ("@up", "@up:AU")  # 사람 앞 티켓 주소(감사 직통 포함)
 LINK_HOURS = 2  # 첨부 링크 유효 시간(시 단위로 끊어 같은 화면이면 같은 주소 — 이미지 캐시가 맞게)
 SEND_DEDUPE_SECONDS = 10  # 같은 사람의 같은 지시가 이 안에 또 오면 tf에 다시 보내지 않는다(moonlet tf DV-151)
 
@@ -224,8 +225,9 @@ class TfCli:
         return self.human(node, "show", "--", _ticket(tid))
 
     def tickets(self, node: Node, to: str, status: str, limit: int, before: str | None = None) -> dict:
-        """티켓 목록 한 페이지(tf #87). {"tickets": [...], "next": 커서|None}. 옛 tf에는 이 명령이 없어 TfError."""
-        if not MODULE_ADDR.match(to) or status not in ("open", "closed"):
+        """티켓 목록 한 페이지(tf #87). {"tickets": [...], "next": 커서|None}. 옛 tf에는 이 명령이 없어 TfError.
+        to는 모듈 주소나 사람 주소(@up·@up:AU — 지난 보고, moonlet #152)."""
+        if not (MODULE_ADDR.match(to) or to in HUMAN_ADDRS) or status not in ("open", "closed"):
             raise TfError("잘못된 요청이에요")
         args = [f"--to={to}", f"--status={status}", f"--limit={limit}"] + ([f"--before={before}"] if before else [])
         return self.human(node, "tickets", *args)

@@ -47,6 +47,15 @@ if pos[0] == "human":
         rows = [{{"id": f"DV-{{100 - i}}", "from": "/EW", "to": "/DV", "kind": "engine-fix", "priority": "P2", "status": "done",
                  "title": f"끝난 일 {{i}}", "progress": None, "progress_at": None, "blocked_by": [], "result": "완료",
                  "created_at": 0, "updated_at": 0}} for i in range(45)]
+        # 사람 앞(@up) 끝난 티켓: 확인한 보고 25건(최신순) + 감사 직통(@up:AU) 1건(issue #152)
+        if opt.get("to") == "@up":
+            rows = [{{"id": f"UP-{{200 - i}}", "from": "/Leader", "to": "@up", "kind": "report", "priority": "P2", "status": "done",
+                     "title": f"지난 보고 {{i}}", "progress": None, "progress_at": None, "blocked_by": [], "result": "확인",
+                     "created_at": 0, "updated_at": 1000 - i}} for i in range(25)]
+        elif opt.get("to") == "@up:AU":
+            rows = [{{"id": "UP-150", "from": "/AU", "to": "@up:AU", "kind": "report", "priority": "P2", "status": "done",
+                     "title": "감사 직통 보고", "progress": None, "progress_at": None, "blocked_by": [], "result": "확인",
+                     "created_at": 0, "updated_at": 997.5}}]
         page = rows[start:start + limit]
         out = {{"tickets": page, "next": str(start + limit) if start + limit < len(rows) else None}}
     elif cmd == "send":

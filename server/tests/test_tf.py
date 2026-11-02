@@ -942,6 +942,43 @@ def _buttons(page):
     return [n["label"] for n in walk(page["body"]) if n.get("type") == "button"]
 
 
+def test_past_reports_merge_human_addrs_newest_first(env):
+    # 확인한 보고는 tf에서 끝남이 될 뿐이라 사람 주소(@up·@up:AU)의 끝난 티켓을 최신순으로 보여 준다(moonlet #152)
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    node = screen(client, owner, "tf/node", node="tftf:/").json()
+    entry = next(n for n in walk(node["body"]) if (n.get("click") or {}).get("route") == "tf/past")
+    assert entry["click"]["params"] == {"node": "tftf:/"}
+
+    page = screen(client, owner, "tf/past", node="tftf:/").json()
+    assert_known_types(page)
+    asked = [c["args"] for c in calls(bin_dir) if "tickets" in c["args"]]
+    assert {a for args in asked for a in args if a.startswith("--to=")} == {"--to=@up", "--to=@up:AU"}
+    heads = [t for t in texts(page) if t.startswith("지난 보고") or t == "감사 직통 보고"]
+    assert heads[:5] == ["지난 보고 0", "지난 보고 1", "지난 보고 2", "감사 직통 보고", "지난 보고 3"]
+    assert len(heads) == 20 and "더 보기" in _buttons(page)
+    # 누르면 지금 보고와 같은 상세(tf/ticket)
+    targets = [n["click"]["params"]["t"] for n in walk(page["body"]) if (n.get("click") or {}).get("route") == "tf/ticket"]
+    assert targets[:4] == ["UP-200", "UP-199", "UP-198", "UP-150"]
+
+    r = action(client, owner, "tf/past", "more", params={"node": "tftf:/"})
+    second = rendered(r.json()["effects"])
+    heads = [t for t in texts(second) if t.startswith("지난 보고") or t == "감사 직통 보고"]
+    assert len(heads) == 26 and "더 보기" not in _buttons(second)
+
+
+def test_past_reports_on_old_tf_and_readonly(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    (bin_dir / "old_tf").write_text("")
+    page = screen(client, owner, "tf/past", node="tftf:/").json()
+    assert "이 tf 버전에서는 볼 수 없어요" in json.dumps(page, ensure_ascii=False)
+    # 하위 tf에는 사람 inbox가 없어 진입 줄도 화면도 없다
+    sub = screen(client, owner, "tf/node", node="tftf:/DV").json()
+    assert not any((n.get("click") or {}).get("route") == "tf/past" for n in walk(sub["body"]))
+    assert screen(client, owner, "tf/past", node="tftf:/DV").status_code != 200
+
+
 def test_report_new_choices_need_comment(env):
     client, bin_dir = env
     owner = login(client, OWNER)

@@ -1,7 +1,7 @@
 """tf 모니터링 — 이 맥에서 도는 tf 인스턴스의 모듈 상태·티켓을 보고, 루트 tf의 사람 inbox를 처리한다.
 
 화면: tf(루트 목록) → tf/node(인스턴스: inbox·모듈·하위 tf) → tf/module(모듈 티켓) → tf/ticket(내용·답하기·진행 스레드)
-      tf/send(새 지시) · tf/log(실행 로그) · tf/access(누구에게 어떤 tf를 줄지, 집주인 전용)
+      tf/past(확인·답한 지난 보고·결정) · tf/send(새 지시) · tf/log(실행 로그) · tf/access(누구에게 어떤 tf를 줄지, 집주인 전용)
 데이터는 전부 그 인스턴스의 taskforce 명령줄(tf.py)에서 온다. 하위 노드는 보기만 한다.
 """
 
@@ -26,7 +26,7 @@ from .. import markdown as md
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
-HUMAN_ADDRS = ("@up", "@up:AU")
+HUMAN_ADDRS = tf.HUMAN_ADDRS
 OPEN = ("todo", "doing")
 KIND_LABELS = {
     "decision": "결정", "report": "보고", "question": "질문", "directive": "지시", "incident": "사고",
@@ -646,6 +646,10 @@ def node_screen(ctx: UiContext) -> dict:
         not readonly and not inbox and _section("내 처리 필요"),
         not readonly and not inbox and _group(_row_item(icon("check_circle", size="m", color="primary"),
                                                         text("처리할 일이 없어요", style="body_medium", color="on_surface_variant"))),
+        # 확인·답하면 위 목록에서 빠지니 다시 볼 길을 바로 아래에 둔다(moonlet #152)
+        not readonly and _group(_row_item(icon("history", size="m", color="outline"),
+                                          text("지난 보고·결정", style="body_medium", weight=1), _chevron(),
+                                          click=navigate("tf/past", node=node.id))),
         mine and _section("내 지시 진행", len(mine_open)),
         mine and _group(*[_mine_row(ctx, node, t, steps.get(t["id"])) for t in mine]),
         _section("모듈", len(modules)),
@@ -705,9 +709,7 @@ def module_screen(ctx: UiContext) -> dict:
     tickets = {"open": m["doing"] + m["todo"], "blocked": m["blocked"], "closed": m["closed"]}[current]
     more = False
     if current == "closed":
-        raw = ctx.params.get("pages", "1")
-        pages = min(int(raw), 50) if raw.isdigit() and int(raw) > 0 else 1
-        paged = _closed_tickets(ctx, node, m["address"], CLOSED_PAGE * pages)
+        paged = _closed_tickets(ctx, node, m["address"], CLOSED_PAGE * _pages(ctx))
         if paged is not None:
             tickets, more = paged
     state, tone = _module_state(m)
@@ -803,6 +805,11 @@ def module_more(ctx: UiContext) -> None:
     ctx.params["pages"] = str(min(int(pages) + 1 if pages.isdigit() else 2, 50))
 
 
+def _pages(ctx: UiContext) -> int:
+    raw = ctx.params.get("pages", "1")
+    return min(int(raw), 50) if raw.isdigit() and int(raw) > 0 else 1
+
+
 def _closed_tickets(ctx: UiContext, node: tf.Node, addr: str, want: int) -> tuple[list[dict], bool] | None:
     """끝난 티켓 최신순 want건과 더 있는지. 화면을 다시 그릴 때마다 처음부터 받는다(실시간 갱신에도 목록이 어긋나지 않게).
     tickets 명령이 없는 옛 tf면 None — board의 최근 5건만 보여 준다."""
@@ -844,6 +851,34 @@ def resume(ctx: UiContext) -> list:
     _tf(_cli(ctx).pause, node, ctx.user, ctx.params.get("addr", ""), "", resume=True)
     ctx.invalidate("tf", f"tf:{node.id}")
     return [toast("다시 켰어요"), reload()]
+
+
+# ---- 지난 보고·결정(moonlet #152) ----
+# 사람이 확인·답한 티켓은 tf에서 지워지지 않고 끝남(done 등)이 될 뿐이라, 사람 주소의 끝난 티켓을 최신순으로 보여 준다.
+
+
+@ui_screen("tf/past")
+def past_screen(ctx: UiContext) -> dict:
+    node = _writable(ctx)
+    names = _names(ctx, node)
+    want = CLOSED_PAGE * _pages(ctx)
+    found = [p for p in (_closed_tickets(ctx, node, addr, want) for addr in HUMAN_ADDRS) if p is not None]
+    merged = sorted((t for tickets, _ in found for t in tickets), key=lambda t: (t["updated_at"] or 0, t["id"]), reverse=True)
+    more = any(m for _, m in found) or len(merged) > want
+    rows = [_ticket_row(ctx, node, t, names) for t in merged[:want]]
+    return screen(
+        "지난 보고·결정",
+        text("확인하거나 답한 것, 최근 것부터", style="body_medium", color="on_surface_variant", padding=["none", "xs"]),
+        _group(*rows),
+        more and button("더 보기", call("more"), variant="outlined", width="fill"),
+        not rows and _empty("이 tf 버전에서는 볼 수 없어요" if not found else "아직 확인한 보고가 없어요", "history"),
+        topics=[f"tf:{node.id}"],
+    )
+
+
+@ui_action("tf/past", "more")
+def past_more(ctx: UiContext) -> None:
+    module_more(ctx)
 
 
 # ---- 티켓 ----
