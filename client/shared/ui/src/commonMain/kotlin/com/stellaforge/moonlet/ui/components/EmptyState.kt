@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextAlign
 import com.stellaforge.moonlet.ui.theme.IconSize
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import com.stellaforge.moonlet.ui.theme.keepWords
 
 /** 빈 화면·오류(디자인 시스템 '빈 화면', SDUI `empty_state`). [error]면 아이콘이 위험 색. */
 @Composable
@@ -26,7 +27,7 @@ fun EmptyState(text: String, modifier: Modifier = Modifier, icon: ImageVector? =
         verticalArrangement = Arrangement.spacedBy(Space.SM),
     ) {
         if (icon != null) Icon(icon, contentDescription = null, tint = if (error) MoonletTheme.colors.danger else MoonletTheme.colors.accent, modifier = Modifier.size(IconSize.XL))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MoonletTheme.colors.textMuted, textAlign = TextAlign.Center)
+        Text(text.keepWords(), style = MaterialTheme.typography.bodyMedium, color = MoonletTheme.colors.textMuted, textAlign = TextAlign.Center)
         button?.invoke()
     }
 }

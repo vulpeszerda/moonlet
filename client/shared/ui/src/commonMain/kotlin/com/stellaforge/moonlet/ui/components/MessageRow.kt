@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import com.stellaforge.moonlet.ui.theme.keepWords
 
 /**
  * 메시지 행(디자인 시스템 '메시지 행', 네이티브 전용). 아바타 · 이름 · 시간 / 제목 / 본문.
@@ -31,8 +32,8 @@ fun MessageRow(senderName: String?, senderId: Int?, time: String, subject: Strin
                 Text(senderName ?: "Moonlet", style = MaterialTheme.typography.titleSmall, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(time, style = MaterialTheme.typography.labelSmall, color = c.textMuted)
             }
-            if (subject.isNotBlank()) Text(subject, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = c.text)
-            Text(body, style = MaterialTheme.typography.bodyMedium, color = c.text)
+            if (subject.isNotBlank()) Text(subject.keepWords(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = c.text)
+            Text(body.keepWords(), style = MaterialTheme.typography.bodyMedium, color = c.text)
         }
     }
 }
