@@ -366,6 +366,14 @@ def _row_item(*children, click=None):
     return row(*children, spacing="md", align="center", width="fill", padding=["md", "md"], click=click)
 
 
+def _id_text(ctx: UiContext, tid: str):
+    """목록 줄의 티켓 번호 — 누르면 줄을 열지 않고 번호 복사(moonlet #159). copy를 모르는 옛 앱에는 회색 글자."""
+    if ctx.client_version < COPY_RENDERER:
+        return text(tid, style="label_small", color="on_surface_variant")
+    return text(tid, style="label_small", color="accent", font_weight="semibold",
+                padding=["sm", "sm"], radius="sm", click=copy(tid, f"{tid} 복사했어요"))
+
+
 def _empty(message: str, icon_name: str = "info"):
     return empty_state(icon_name, message)
 
@@ -525,7 +533,8 @@ def _inbox_row(ctx: UiContext, node: tf.Node, t: dict, readonly: bool, names: di
         column(
             row(
                 _kind_pill(t["kind"]),
-                text(f"{t['id']} · {sender} · {_ago(t['created_at'])}", style="label_small", color="on_surface_variant", max_lines=1),
+                _id_text(ctx, t["id"]),
+                text(f"· {sender} · {_ago(t['created_at'])}", style="label_small", color="on_surface_variant", max_lines=1),
                 spacing="sm", align="center",
             ),
             text(headline, style="body_medium", max_lines=2),
@@ -547,7 +556,8 @@ def _mine_row(ctx: UiContext, node: tf.Node, t: dict, step: dict | None):
         step, pill = None, _status_pill(t["status"])
     return _row_item(
         column(
-            row(pill, text(f"{t['id']} · {_ago(t['created_at'])}", style="label_small", color="on_surface_variant", max_lines=1),
+            row(pill, _id_text(ctx, t["id"]),
+                text(f"· {_ago(t['created_at'])}", style="label_small", color="on_surface_variant", max_lines=1),
                 spacing="sm", align="center"),
             text(_title_of(t), style="body_medium", max_lines=2, color=None if step else "on_surface_variant"),
             step and text(step["text"], style="body_small", color="on_surface_variant", max_lines=2),
@@ -765,7 +775,8 @@ def _ticket_row(ctx: UiContext, node: tf.Node, t: dict, names: dict[str, str]):
         column(
             row(
                 _status_pill(t["status"] if not t.get("blocked_by") else "blocked"),
-                text(f"{t['id']} · {_kind(t['kind'])}" + (f" · {t['priority']}" if t["priority"] in ("P0", "P1") else ""),
+                _id_text(ctx, t["id"]),
+                text(f"· {_kind(t['kind'])}" +(f" · {t['priority']}" if t["priority"] in ("P0", "P1") else ""),
                      style="label_small", color="on_surface_variant", max_lines=1, weight=1),
                 text(_ago(when), style="label_small", color="on_surface_variant"),
                 spacing="sm", align="center", width="fill",
