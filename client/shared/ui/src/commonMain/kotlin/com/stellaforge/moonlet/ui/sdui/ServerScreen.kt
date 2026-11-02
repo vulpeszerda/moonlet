@@ -363,7 +363,8 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                 is UiEvent.OpenMenu -> onOpenMenu(event.key)
                 is UiEvent.Copy -> {
                     clipboard.setText(AnnotatedString(event.text))
-                    event.message?.let { launch { snackbar.showSnackbar(it, withDismissAction = true) } }
+                    // Android 13+는 시스템이 복사 표시를 띄우니 Moonlet 스낵바는 뺀다(UP-155).
+                    copyNotice(event.message)?.let { launch { snackbar.showSnackbar(it, withDismissAction = true) } }
                 }
             }
         }
