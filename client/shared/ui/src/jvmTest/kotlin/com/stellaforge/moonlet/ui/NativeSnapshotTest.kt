@@ -20,7 +20,6 @@ import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.ui.me.MeContent
 import com.stellaforge.moonlet.ui.messages.MessagesContent
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
-import com.stellaforge.moonlet.ui.theme.Space
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 import kotlin.test.Test
@@ -52,8 +51,8 @@ class NativeSnapshotTest {
                 MeContent(me, ThemeMode.SYSTEM, TextScale.NORMAL, ConnectionState.Connected, 58, {}, {}, {})
             },
             "native-messages" to {
-                // 앱에서는 ScreenScaffold가 주는 여백 안에 그려진다.
-                Box(Modifier.padding(horizontal = 20.dp, vertical = Space.LG)) {
+                // 앱에서는 ScreenScaffold가 주는 좌우 여백 안에 그려진다(위아래 여백은 목록 안쪽, #172).
+                Box(Modifier.padding(horizontal = 20.dp)) {
                     MessagesContent(inbox) { m -> if (m.kind == "tf") ({}) else null }
                 }
             },

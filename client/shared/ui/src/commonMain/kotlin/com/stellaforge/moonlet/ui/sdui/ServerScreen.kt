@@ -41,6 +41,7 @@ import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.ui.UiScreen
+import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.components.FloatingAction
@@ -437,8 +438,8 @@ internal fun ServerScreenContent(
                     Modifier.fillMaxSize(),
                     state = listState,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    // 떠 있는 버튼이 있으면 목록 끝이 가리지 않게 더 띄운다.
-                    contentPadding = PaddingValues(bottom = if (fab != null) 88.dp else 72.dp),
+                    // 위 여백은 스크롤 안쪽에 둔다(#172). 떠 있는 버튼이 있으면 목록 끝이 가리지 않게 더 띄운다.
+                    contentPadding = PaddingValues(top = ScreenContentPadding.calculateTopPadding(), bottom = if (fab != null) 88.dp else 72.dp),
                 ) {
                     items(screen.body) { node -> UiNode(node, scope) }
                 }
@@ -452,7 +453,7 @@ internal fun ServerScreenContent(
                 }
             }
         } else if (error == null) {
-            SkeletonBody(skeleton)
+            Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(skeleton) }
         }
     }
 }

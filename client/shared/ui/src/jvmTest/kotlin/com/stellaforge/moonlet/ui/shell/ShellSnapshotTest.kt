@@ -60,6 +60,8 @@ class ShellSnapshotTest {
         val screen: UiScreen?,
         val title: String? = null,
         val scrollToEnd: Boolean = false,
+        // 목록을 이만큼(px) 내린 채 그린다. 내용이 상단 바 바로 아래까지 닿는지 보려고(#172).
+        val scrollPx: Int = 0,
         val native: (@Composable () -> Unit)? = null,
     )
 
@@ -78,6 +80,8 @@ class ShellSnapshotTest {
             Shot("all-end", owner, ALL, screen(dir, "all"), scrollToEnd = true),
             Shot("vpn", owner, Menu.VPN, null, title = "VPN"),
             Shot("tf", owner, "tf", screen(dir, "tf")),
+            // 티켓 상세를 조금 내린 상태: 내용이 상단 바 바로 아래·하단 막대 바로 위까지 닿아야 한다(#172 — 스크롤 밖 빈 띠).
+            Shot("tf-ticket", owner, "tf", screen(dir, "tf-ticket"), scrollPx = 330 * DENSITY),
             Shot("family-home", family, Menu.HOME, screen(dir, "home.family")),
             Shot("family-todo", family, Menu.CHECKLIST, screen(dir, "checklist")),
             Shot("family-all", family, ALL, screen(dir, "all.family")),
@@ -87,7 +91,7 @@ class ShellSnapshotTest {
         )
         val images = shots.associate { it.name to draw(it) }
         images.forEach { (name, image) -> File(out, "shell-$name.phone.png").writeBytes(png(image)) }
-        File(out, "shell-route.png").writeBytes(png(sideBySide(listOf("home", "todo", "all", "vpn", "tf").map(images::getValue))))
+        File(out, "shell-route.png").writeBytes(png(sideBySide(listOf("home", "todo", "all", "vpn", "tf", "tf-ticket").map(images::getValue))))
         File(out, "shell-all.png").writeBytes(png(sideBySide(listOf("all", "all-end", "family-home", "family-all").map(images::getValue))))
         File(out, "shell-notices.png").writeBytes(png(sideBySide(listOf("notices", "family-notices").map(images::getValue))))
     }
@@ -95,7 +99,7 @@ class ShellSnapshotTest {
     @Composable
     private fun Notices(who: Who, inbox: List<InboxMessage>) {
         val menus = who.me.menus.map { it.key }.toSet()
-        Box(Modifier.padding(horizontal = 20.dp, vertical = Space.LG)) {
+        Box(Modifier.padding(horizontal = 20.dp)) {
             MessagesContent(inbox) { m -> noticeTarget(m, menus)?.let { {} } }
         }
     }
@@ -145,7 +149,7 @@ class ShellSnapshotTest {
                                 screen = screen,
                                 title = screen.title,
                                 scope = scope,
-                                listState = remember { LazyListState(if (shot.scrollToEnd) 999 else 0) },
+                                listState = remember { LazyListState(if (shot.scrollToEnd) 999 else 0, shot.scrollPx) },
                                 loading = false,
                                 error = null,
                                 onRefresh = {},

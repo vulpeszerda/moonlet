@@ -51,6 +51,7 @@ import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.StatusStyle
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
 import kotlinx.coroutines.delay
@@ -98,6 +99,7 @@ internal fun VpnScreen(core: MoonletCore) {
         ScreenScaffold("VPN", loading = false, error = null, onRefresh = {}) {
             Text(
                 "이 기기에서는 아직 VPN을 쓸 수 없어요. 지금은 Android 앱에서만 지원해요.",
+                Modifier.padding(ScreenContentPadding),
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -113,7 +115,7 @@ internal fun VpnScreen(core: MoonletCore) {
     val selected = nodes.firstOrNull { it.id == selectedId } ?: nodes.firstOrNull { it.online }
 
     ScreenScaffold("VPN", vm.loading, vm.error ?: (status as? VpnStatus.Failed)?.message, onRefresh = vm::load) {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = ScreenContentPadding) {
             item {
                 Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     OrbitButton(status, onClick = vm::toggle)

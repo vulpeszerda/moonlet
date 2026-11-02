@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -151,8 +152,10 @@ fun ScreenScaffold(
         // 컴포지션 중에 다른 상태를 바로 쓰지 않도록 SideEffect로 넘긴다.
         SideEffect { topBar.loading = loading }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (topBar == null) Row(verticalAlignment = Alignment.CenterVertically) {
+    // 위·아래 여백은 바깥에 두지 않는다. 바깥에 두면 상단 바 아래·하단 막대 위에 스크롤 안 되는 빈 띠가 생긴다(#172).
+    // 본문은 스크롤 안쪽에 [ScreenContentPadding]을 준다.
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (topBar == null) Row(Modifier.padding(top = ScreenEdge), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) {
                 // 아이콘을 본문 왼쪽 선에 맞춘다(IconButton 안쪽 여백만큼 당김).
                 IconButton(onClick = onBack, modifier = Modifier.offset(x = (-12).dp)) {
@@ -164,10 +167,15 @@ fun ScreenScaffold(
             IconButton(onClick = onRefresh) { Icon(MoonletIcons.Refresh, contentDescription = "새로고침") }
             actions?.invoke()
         }
-        error?.let { Text(it, color = MoonletTheme.colors.danger) }
+        error?.let { Text(it, Modifier.padding(top = if (topBar == null) 0.dp else ScreenEdge), color = MoonletTheme.colors.danger) }
         Box(Modifier.fillMaxWidth().weight(1f)) { content() }
     }
 }
+
+private val ScreenEdge = 16.dp
+
+/** [ScreenScaffold] 본문의 위·아래 여백. 스크롤 목록의 contentPadding(또는 스크롤 안쪽 padding)으로 준다. */
+val ScreenContentPadding = PaddingValues(vertical = ScreenEdge)
 
 /** 제목 누르기. 크기·여백은 그대로 두고 누르는 동작만 더한다(상단 바 높이가 바뀌지 않게). */
 private fun Modifier.titleClick(onClick: (() -> Unit)?): Modifier = if (onClick != null) clickable(onClick = onClick) else this

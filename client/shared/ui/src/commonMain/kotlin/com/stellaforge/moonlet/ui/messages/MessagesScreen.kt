@@ -24,6 +24,7 @@ import com.stellaforge.moonlet.core.ScreenLink
 import com.stellaforge.moonlet.core.messaging.InboxMessage
 import com.stellaforge.moonlet.core.messaging.MessageCenter
 import com.stellaforge.moonlet.core.model.Me
+import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
 import com.stellaforge.moonlet.ui.components.Avatar
@@ -88,7 +89,7 @@ internal fun MessagesContent(inbox: List<InboxMessage>, openOf: (InboxMessage) -
     }
     val today = MessageTime.today()
     // 새 것이 위. 날짜가 바뀌는 곳마다 구분선.
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = ScreenContentPadding) {
         notices.forEachIndexed { i, m ->
             val day = MessageTime.day(m.createdAt)
             val newerDay = notices.getOrNull(i - 1)?.let { MessageTime.day(it.createdAt) }
