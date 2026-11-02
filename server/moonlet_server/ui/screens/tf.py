@@ -33,7 +33,9 @@ KIND_LABELS = {
     "engine-fix": "엔진 수정", "improve": "개선", "signal": "신호", "watch": "감시", "audit": "정기 감사", "learn": "정기 학습",
     "feedback": "피드백", "ops": "운영",
 }
-STATUS_LABELS = {"todo": "대기", "doing": "처리 중", "done": "완료", "dropped": "포기", "cancelled": "취소", "blocked": "막힘"}
+# blocked = 블로커(하위 일)가 남은 todo. 하위 일이 처리되는 정상 기다림이라 "막힘"이 아니다(LEADER-383).
+# 빨강 "막힘"은 블로커 사슬이 정말 멈췄을 때(_step의 stalled)만 티켓 상세에 쓴다.
+STATUS_LABELS = {"todo": "대기", "doing": "처리 중", "done": "완료", "dropped": "포기", "cancelled": "취소", "blocked": "하위 일 기다림"}
 # tf #131에서 코멘트가 있어야 받는 선택. tf도 거절하지만 화면에서 먼저 막는다.
 NEEDS_COMMENT = ("다른 방향", "다시 해 줘", "후속 지시")
 # 티켓 본문(JSON)의 흔한 키를 사람이 읽는 순서·이름으로. 나머지 키는 뒤에 키 이름 그대로.
@@ -46,7 +48,7 @@ BODY_LABELS = {
     "module": "모듈", "reason": "이유", "problem": "문제", "action": "할 일", "approval": "승인", "type": "종류",
     "check": "확인한 것", "result": "결과",
 }
-MODULE_FILTERS = (("open", "진행·대기"), ("blocked", "막힘"), ("closed", "끝남"))
+MODULE_FILTERS = (("open", "처리 중·대기"), ("blocked", STATUS_LABELS["blocked"]), ("closed", "끝남"))
 CLOSED_PAGE = 20  # 끝남 탭 [더 보기] 한 번에 더 받는 수
 PRIORITIES = (("P0", "P0"), ("P1", "P1"), ("P2", "P2"), ("P3", "P3"))
 LONG_TEXT = 8  # 접어 둘 때 보여 줄 줄 수(한 줄짜리 글)
@@ -229,15 +231,16 @@ def _module_state(m: dict) -> tuple[str, str]:
     if m.get("doing"):
         return "처리 중", "live"
     if m.get("blocked"):
-        return "막힘", "blocked"
+        return STATUS_LABELS["blocked"], "idle"
     if m.get("todo"):
         return "대기", "idle"
     return "쉼", "idle"
 
 
-# 상태 색 규칙(#30): 초록 live = 처리 중, 노랑 human = 사람 차례, 빨강 blocked = 막힘·멈춤, 회색 idle = 대기·쉼, 청록 done = 끝남.
+# 상태 색 규칙(#30): 초록 live = 처리 중, 노랑 human = 사람 차례, 빨강 blocked = 정말 멈춤(모듈 멈춤·2시간 무변화),
+# 회색 idle = 대기·하위 일 기다림·쉼, 청록 done = 끝남. 알약은 "지금 누가 손대고 있나" 하나로 고른다(LEADER-383).
 # 색 값은 앱 테마(라이트·다크)에 있고, 여기서는 tone 이름만 쓴다(docs/design-system.md '상태 표시').
-STATUS_TONES = {"doing": "live", "todo": "idle", "blocked": "blocked", "done": "done", "dropped": "idle", "cancelled": "idle"}
+STATUS_TONES = {"doing": "live", "todo": "idle", "blocked": "idle", "done": "done", "dropped": "idle", "cancelled": "idle"}
 
 
 def _dot(tone: str):
@@ -274,13 +277,13 @@ def _stat(value: int, label: str, tone: str):
 
 
 def _stats(node: tf.Node, board: dict):
-    """숫자 타일. 루트 tf는 사람 기준(의견 필요·보고·진행 중인 내 지시·멈춘 내 지시, issue #139),
-    보기 전용 하위 tf는 사람 지시가 없어 모듈 기준(처리 중·막힘)."""
+    """숫자 타일. 루트 tf는 사람 기준(의견 필요·보고·열린 내 지시·멈춘 내 지시, issue #139),
+    보기 전용 하위 tf는 사람 지시가 없어 모듈 기준(처리 중·멈춘 모듈 — 하위 일 기다림은 정상이라 세지 않는다, LEADER-383)."""
     modules = board["modules"]
     if not node.is_root:
         return row(
             _stat(sum(len(m["doing"]) for m in modules), "처리 중", "live"),
-            _stat(sum(len(m["blocked"]) for m in modules), "막힘", "blocked"),
+            _stat(sum(1 for m in modules if m.get("paused")), "멈춤", "blocked"),
             spacing="sm", width="fill",
         )
     inbox = board["inbox"]
@@ -289,7 +292,7 @@ def _stats(node: tf.Node, board: dict):
     return row(
         _stat(len(inbox) - reports, "의견 필요", "human"),
         _stat(reports, "보고", "done"),
-        _stat(len(steps), "진행 중", "live"),
+        _stat(len(steps), "내 지시", "idle"),  # 열린 내 지시 수 — 처리 중·대기를 다 센다(LEADER-383)
         _stat(sum(1 for s in steps if s["stalled"]), "멈춤", "blocked"),
         spacing="sm", width="fill",
     )
@@ -322,7 +325,8 @@ def _chain(board: dict, t: dict) -> list[tuple[dict, dict | None]]:
 
 
 def _step(board: dict, t: dict) -> dict:
-    """열린 내 지시의 지금 단계: {"text": 한 줄, "stalled": 멈춤 이유 또는 None, "human": 내 답을 기다리는지}."""
+    """열린 내 지시의 지금 단계: {"text": 한 줄, "stalled": 멈춤 이유 또는 None, "human": 내 답을 기다리는지,
+    "working": 지금 차례인 티켓을 누가 처리 중(doing)인지}."""
     names = {m["address"]: _module_name(m, board.get("leader", "")) for m in board["modules"]}
     chain = _chain(board, t)
     ids = {x["id"] for x, _ in chain}
@@ -330,7 +334,7 @@ def _step(board: dict, t: dict) -> dict:
     leaves = [(x, m) for x, m in chain if not set(x.get("blocked_by") or []) & ids] or chain[-1:]
     mine_turn = next((x for x, _ in leaves if x["to"] in HUMAN_ADDRS), None)
     if mine_turn:
-        return {"text": f"내 답을 기다려요 · {_title_of(mine_turn)}", "stalled": None, "human": True}
+        return {"text": f"내 답을 기다려요 · {_title_of(mine_turn)}", "stalled": None, "human": True, "working": False}
     doing = sorted((p for p in leaves if p[0]["status"] == "doing"),
                    key=lambda p: p[0].get("progress_at") or p[0].get("updated_at") or 0, reverse=True)
     x, m = (doing or leaves)[0]
@@ -348,7 +352,7 @@ def _step(board: dict, t: dict) -> dict:
         stalled = f"2시간 넘게 그대로예요 · 마지막 움직임 {_ago(last)}"
     else:
         stalled = None
-    return {"text": line, "stalled": stalled, "human": False}
+    return {"text": line, "stalled": stalled, "human": False, "working": x["status"] == "doing"}
 
 
 def _group(*rows):
@@ -548,10 +552,11 @@ def _inbox_row(ctx: UiContext, node: tf.Node, t: dict, readonly: bool, names: di
 
 
 def _mine_row(ctx: UiContext, node: tf.Node, t: dict, step: dict | None):
-    """내 지시 한 줄 — 제목과 지금 단계(issue #139, step = _step 결과). 끝난 지시는 회색으로 상태만."""
+    """내 지시 한 줄 — 제목과 지금 단계(issue #139, step = _step 결과). 끝난 지시는 회색으로 상태만.
+    알약은 지금 차례인 티켓 기준: 멈춤 · 내 답 기다림 · 처리 중(누가 손대는 중) · 대기(차례만 기다림)(LEADER-383)."""
     if step:
         pill = (_pill("멈춤", "blocked") if step["stalled"] else _pill("내 답 기다림", "human") if step["human"]
-                else _pill("진행 중", "live"))
+                else _status_pill("doing" if step["working"] else "todo"))
     else:
         step, pill = None, _status_pill(t["status"])
     return _row_item(
@@ -579,11 +584,11 @@ def _module_row(node: tf.Node, m: dict, names: dict[str, str]):
         detail = f"{current['progress']} · {_ago(current['progress_at'])}"
     else:
         detail = _module_desc(m)
-    # 개수마다 알약을 따로 그려 '막힘'은 처리 중인 모듈에서도 빨강으로 보인다(#30 상태 색 규칙, issue #118)
+    # 개수마다 알약을 따로 그려 처리 중인 모듈에서도 대기·하위 일 기다림 수가 보인다(issue #118). 색은 STATUS_TONES(LEADER-383)
     if m.get("paused"):
         pills = [_pill(state, tone)]
     else:
-        pills = [_pill(f"{label} {len(m[k])}", STATUS_TONES[k]) for k, label in (("doing", "처리 중"), ("todo", "대기"), ("blocked", "막힘")) if m[k]]
+        pills = [_pill(f"{_status(k)} {len(m[k])}", STATUS_TONES[k]) for k in ("doing", "todo", "blocked") if m[k]]
     return _row_item(
         _dot(tone),
         column(
@@ -706,7 +711,7 @@ def module_screen(ctx: UiContext) -> dict:
     m = _find_module(board, ctx.params.get("addr", ""))
     current = ctx.params.get("filter", "")
     if current not in dict(MODULE_FILTERS):
-        # 들어가자마자 빈 화면이 아니게: 진행·대기 → 막힘 → 최근 끝남 중 처음으로 비지 않은 것
+        # 들어가자마자 빈 화면이 아니게: 처리 중·대기 → 하위 일 기다림 → 최근 끝남 중 처음으로 비지 않은 것
         current = "open" if m["doing"] or m["todo"] else "blocked" if m["blocked"] else "closed" if m["closed"] else "open"
     tickets = {"open": m["doing"] + m["todo"], "blocked": m["blocked"], "closed": m["closed"]}[current]
     more = False
@@ -746,8 +751,8 @@ def module_screen(ctx: UiContext) -> dict:
         f"{node.instance} › {names[m['address']]}",
         column(
             row(_dot(tone), text(state, style="title_medium", font_weight="semibold"),
-                *[_pill(f"{label} {len(m[k])}") for k, label in (("doing", "처리 중"), ("todo", "대기"), ("blocked", "막힘")) if m[k] and not (label == state and len(m[k]) == 1)],  # "처리 중"에 "처리 중 1"을 또 달지 않게
-                spacing="sm", align="center"),
+                *[_pill(f"{_status(k)} {len(m[k])}") for k in ("doing", "todo", "blocked") if m[k] and not (_status(k) == state and len(m[k]) == 1)],  # "처리 중"에 "처리 중 1"을 또 달지 않게
+                spacing="sm", align="center", wrap=True),  # 큰 글자에서 '하위 일 기다림 N'이 잘리지 않게(issue #86과 같이)
             _module_desc(m) and text(_module_desc(m), style="body_small", color="on_surface_variant"),
             pause_area,
             spacing="sm", bg="surface_container", radius="lg", padding="lg", width="fill",
@@ -783,8 +788,8 @@ def _ticket_row(ctx: UiContext, node: tf.Node, t: dict, names: dict[str, str]):
             text(_title_of(t), style="body_medium", font_weight="medium", max_lines=2),
             sub and text(sub, style="body_small", color=sub_color, max_lines=2),
             t.get("blocked_by") and row(
-                text("기다리는 티켓", style="label_small", color="error"),
-                *[_pill(b, "blocked") | {"click": navigate("tf/ticket", node=node.id, t=b)} for b in t["blocked_by"]],
+                text("기다리는 티켓", style="label_small", color="on_surface_variant"),
+                *[_pill(b) | {"click": navigate("tf/ticket", node=node.id, t=b)} for b in t["blocked_by"]],
                 spacing="xs", align="center", wrap=True,
             ),
             spacing="xs", weight=1,
@@ -1019,7 +1024,7 @@ def _blocker_entry(b: dict, at: float, card):
     """진행 스레드에 끼우는 블로커 항목 — 걸린 시각에, 카드(_blocker_row)를 누르면 그 티켓이 위에 쌓여 열린다."""
     waiting = not b.get("resolved_at")
     return row(
-        column(_dot("blocked" if waiting else "done"), padding=["xs", "none", "none", "none"]),
+        column(_dot("idle" if waiting else "done"), padding=["xs", "none", "none", "none"]),
         column(
             row(
                 text("기다리는 티켓" if waiting else "기다린 티켓", style="label_medium", font_weight="semibold"),
@@ -1062,6 +1067,18 @@ def _attachment_nodes(ctx: UiContext, node: tf.Node, attachments: list[dict]) ->
     if old_app and out:
         out.append(text("앱을 업데이트하면 첨부를 볼 수 있어요", style="body_small", color="on_surface_variant", padding=["none", "md", "sm", "md"]))
     return out
+
+
+def _ticket_state_pill(ctx: UiContext, node: tf.Node, t: dict, waiting: list):
+    """티켓 상세의 상태 알약. 블로커가 남은 todo는 회색 '하위 일 기다림', 블로커 사슬이 정말 멈췄을 때
+    (블로커 쪽 모듈 멈춤·STALL_SECONDS 무변화 — 내 지시 줄의 '멈춤'과 같은 _step 기준)만 빨강 '막힘'(LEADER-383)."""
+    if not (waiting and t["status"] == "todo"):
+        return _status_pill(t["status"])
+    board = _tf(_cli(ctx).board, node)
+    entry = next((x for m in board["modules"] for k in OPEN + ("blocked",) for x in m[k] if x["id"] == t["id"]), None)
+    if entry and _step(board, entry)["stalled"]:
+        return _pill("막힘", "blocked")
+    return _status_pill("blocked")
 
 
 def _ticket_title(t: dict) -> str:
@@ -1158,7 +1175,7 @@ def ticket_screen(ctx: UiContext) -> dict:
     return screen(
         tid,
         column(
-            row(_kind_pill(t["kind"]), _status_pill("blocked" if waiting and t["status"] == "todo" else t["status"]),
+            row(_kind_pill(t["kind"]), _ticket_state_pill(ctx, node, t, waiting),
                 _priority_pill(t["priority"]), spacing="xs", wrap=True),
             title and text(title, style="title_large" if len(title) <= 60 else "title_medium", font_weight="semibold",
                            max_lines=None if full else 3, click=copy_id),
