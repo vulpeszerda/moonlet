@@ -1092,7 +1092,29 @@ def test_copy_ticket_id_by_tapping_title(env):
         assert copies(get(route, params, "4")) == [], route
         data = get(route, params, "5")
         assert not [n for n in walk(data["body"] + data["actions"]) if n.get("icon") == "content_copy"], route
-    assert copies(get(*pages[0], "5")) == [] and copies(get(*pages[1], "5")) == []  # 목록 줄에는 없다
+
+    # 목록 줄(받은 일·내 지시·모듈 티켓)은 번호 글자를 누르면 번호 복사, 줄의 나머지는 그 티켓을 연다(moonlet #159)
+    def id_copies(data):
+        found = []
+        for r in walk(data["body"]):
+            click = r.get("click") or {}
+            if click.get("type") == "navigate" and click.get("route") == "tf/ticket" and r.get("type") == "row":
+                for n in walk(r["children"]):
+                    if (n.get("click") or {}).get("type") == "copy":
+                        assert n["type"] == "text" and n["color"] == "accent" and n["text"] == click["params"]["t"]
+                        assert n["click"] == {"type": "copy", "text": n["text"], "message": f"{n['text']} 복사했어요"}
+                        found.append(n["text"])
+        return found
+
+    assert "UP-10" in id_copies(get(*pages[0], "5"))  # 받은 일 줄
+    module_ids = id_copies(get(*pages[1], "5"))  # 모듈 티켓 줄
+    assert module_ids and all(i.startswith("DV-") for i in module_ids), module_ids
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["board"] = _mine_board([_mod("/Leader", "리더")], [_tk("LEADER-251", "/Leader", "todo", title="내 지시")], data["board"]["inbox"])
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    assert "LEADER-251" in id_copies(get(*pages[0], "5"))  # 내 지시 줄
+    assert copies(get(*pages[0], "4")) == []
+    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD, "show": SHOW}, ensure_ascii=False))
     detail = get(*pages[2], "5")
     assert detail["actions"] == []  # 위 막대는 비었다
     (node,) = [n for n in walk(detail["body"]) if n.get("click", {}).get("type") == "copy"]
