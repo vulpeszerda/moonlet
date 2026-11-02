@@ -1,9 +1,12 @@
 package com.stellaforge.moonlet.ui.common
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Density
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -41,6 +44,35 @@ class ScreenScaffoldTest {
             assertNotNull(topBar.onBack)
             assertNull(topBar.actions)
         }
+    }
+
+    @Test
+    fun titleClickGoesToTopBarWithoutChangingItsHeight() {
+        // tf 티켓 화면: 상단 바 제목(번호)을 누르면 번호 복사(moonlet #163)
+        val topBar = TopBarState()
+        var clicks = 0
+        render(topBar) {
+            ScreenScaffold("UP-10", loading = false, error = null, onRefresh = {}, onBack = {}, onTitleClick = { clicks++ }) {}
+        }.use {
+            assertEquals("UP-10", topBar.title)
+            topBar.onTitleClick!!.invoke()
+            assertEquals(1, clicks)
+        }
+        assertNull(topBar.onTitleClick)
+
+        // 누를 수 있는 제목도 상단 바 높이는 같다(64dp)
+        fun height(onTitleClick: (() -> Unit)?): Int {
+            val state = TopBarState().apply { title = "UP-10"; onBack = {}; onRefresh = {}; this.onTitleClick = onTitleClick }
+            var h = 0
+            val scene = ImageComposeScene(360, 640, Density(1f)) {
+                MoonletTheme(ThemeMode.LIGHT, 1f) { Box(Modifier.onSizeChanged { h = it.height }) { MoonletTopBar(state) } }
+            }
+            scene.render(0)
+            scene.close()
+            return h
+        }
+        assertEquals(height(null), height {})
+        assertEquals(64, height {})
     }
 
     /** 그린 장면을 돌려준다. 닫으면(use 끝) 화면을 떠난 것과 같다. */

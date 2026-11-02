@@ -15,6 +15,7 @@
 chips style="segmented", list_item size="large", card variant="tinted", 토큰 이름(색·간격·모서리·아이콘 크기).
 렌더러 4: 노드 video(fallback이 있어 compat.py로 낮추지 않는다 — 서버 compat.RENDERER는 3 그대로).
 렌더러 5: 명령 copy. 모르는 앱은 명령을 건너뛰므로, 화면은 ctx.client_version으로 복사 버튼을 숨긴다.
+렌더러 6: 화면 title_click(제목을 누르면 할 명령). 모르는 앱은 이 칸을 무시한다.
 """
 
 from typing import Any
@@ -56,14 +57,17 @@ def _children(children: tuple[Node | None, ...]) -> list[Node]:
 
 
 def screen(
-    title: str, *body: Node | None, actions: list[Node] | None = None, topics: list[str] | None = None, fab: Node | None = None, **props: Any
+    title: str, *body: Node | None, actions: list[Node] | None = None, topics: list[str] | None = None, fab: Node | None = None,
+    title_click: Command | None = None, **props: Any
 ) -> dict[str, Any]:
     """화면 하나. body의 각 노드는 스크롤 목록의 한 줄이 된다(긴 목록도 가볍게 그리도록).
     actions: 제목 오른쪽에 둘 노드(주로 icon_button). topics: 이 주제가 갱신되면 앱이 다시 불러온다(기본: 메뉴 키).
-    fab: 화면 오른쪽 아래에 떠 있는 button 노드(렌더러 3)."""
+    fab: 화면 오른쪽 아래에 떠 있는 button 노드(렌더러 3). title_click: 제목(폰은 상단 바)을 누르면 할 명령(렌더러 6)."""
     out = {"title": title, "body": _children(body), "actions": actions, "topics": topics, **props}
     if fab:
         out["fab"] = fab
+    if title_click:
+        out["title_click"] = title_click
     return out
 
 

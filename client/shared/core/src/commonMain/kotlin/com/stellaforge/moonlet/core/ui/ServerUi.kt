@@ -5,6 +5,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -19,8 +20,9 @@ import kotlinx.serialization.json.JsonObject
  * 4: video 노드(미디어 스튜디오 영상, 설계 AR-20). Android는 앱 안에서 재생, 다른 기기는 fallback(포스터 → 브라우저).
  *    서버 compat.RENDERER는 3 그대로다 — video는 fallback을 실어 와 렌더러 3 앱도 그린다.
  * 5: copy 명령(글을 클립보드에 넣고 안내, moonlet #145). 서버는 4 이하 앱에 복사 버튼을 그리지 않는다.
+ * 6: 화면 title_click(제목을 누르면 할 명령, moonlet #163). 옛 앱은 모르는 칸을 무시한다.
  */
-const val UI_RENDERER_VERSION = 5
+const val UI_RENDERER_VERSION = 6
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
@@ -36,6 +38,8 @@ data class UiScreen(
     val topics: List<String> = emptyList(),
     /** 화면 오른쪽 아래에 떠 있는 button 노드(렌더러 3). */
     val fab: JsonObject? = null,
+    /** 제목(폰은 상단 바)을 누르면 할 명령 — 하나 또는 목록(렌더러 6). */
+    @SerialName("title_click") val titleClick: JsonElement? = null,
 )
 
 @Serializable
