@@ -1125,3 +1125,24 @@ def test_copy_ticket_id_by_tapping_title(env):
     (bin_dir / "data.json").write_text(json.dumps({"board": BOARD, "show": {**SHOW, "kind": "", "body": {}}}, ensure_ascii=False))
     (node,) = [n for n in walk(get(*pages[2], "5")["body"]) if n.get("click", {}).get("type") == "copy"]
     assert "→" in node["text"] and node["click"]["text"] == "UP-10"
+
+
+def test_copy_ticket_id_by_tapping_top_bar_title(env):
+    # 상단 바 제목(번호)을 눌러도 번호 복사(moonlet #163). title_click을 모르는 옛 앱(렌더러 5 이하)에는 보내지 않는다.
+    client, _ = env
+    owner = login(client, OWNER)
+
+    def get(ui):
+        r = client.post("/api/ui/screen", json={"route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-10"}},
+                        headers=owner | {"X-Moonlet-UI": ui})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    for ui in ("4", "5"):
+        assert "title_click" not in get(ui), ui
+    data = get("6")
+    assert data["title"] == "UP-10"
+    assert data["title_click"] == {"type": "copy", "text": "UP-10", "message": "UP-10 복사했어요"}
+    assert data["actions"] == []  # 상단 바에 복사 아이콘을 다시 두지 않는다(#156)
+    # 본문 제목 누르기(#156)도 그대로
+    assert [n for n in walk(data["body"]) if n.get("click", {}).get("type") == "copy"]

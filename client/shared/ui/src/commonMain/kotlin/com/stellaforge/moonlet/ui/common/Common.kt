@@ -1,5 +1,6 @@
 package com.stellaforge.moonlet.ui.common
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,6 +77,8 @@ class TopBarState {
     var onRefresh by mutableStateOf<(() -> Unit)?>(null)
     var loading by mutableStateOf(false)
     var actions by mutableStateOf<(@Composable () -> Unit)?>(null)
+    /** 제목을 누르면 할 일(예: tf 티켓 번호 복사, moonlet #163). 없으면 제목은 누를 수 없다. */
+    var onTitleClick by mutableStateOf<(() -> Unit)?>(null)
 }
 
 val LocalTopBar = staticCompositionLocalOf<TopBarState?> { null }
@@ -88,7 +91,7 @@ fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBac
     TopAppBar(
         title = {
             val title = state.title ?: fallbackTitle
-            if (title != null) Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (title != null) Text(title, Modifier.titleClick(state.onTitleClick), maxLines = 1, overflow = TextOverflow.Ellipsis)
             else Text("Moonlet", color = c.accent, fontWeight = FontWeight.Bold)
         },
         navigationIcon = {
@@ -109,7 +112,7 @@ fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBac
 
 /**
  * 화면 틀. 제목·새로고침·[actions](화면 고유 버튼)는 폰에서는 상단 바에 올리고 본문 위에 따로 줄을 두지 않는다.
- * 상단 바가 없는 넓은 화면에서만 본문 머리에 한 줄로 그린다.
+ * 상단 바가 없는 넓은 화면에서만 본문 머리에 한 줄로 그린다. [onTitleClick]이 있으면 그 제목을 누를 수 있다.
  */
 @Composable
 fun ScreenScaffold(
@@ -119,6 +122,7 @@ fun ScreenScaffold(
     onRefresh: () -> Unit,
     onBack: (() -> Unit)? = null,
     actions: (@Composable () -> Unit)? = null,
+    onTitleClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val topBar = LocalTopBar.current
@@ -126,17 +130,21 @@ fun ScreenScaffold(
         // 상단 바에 제목·뒤로 가기·새로고침·동작을 올린다(화면을 떠나면 원래대로).
         // 동작은 매번 새 람다라, 상단 바에는 늘 최신 것을 부르는 고정 람다를 둔다.
         val currentActions by rememberUpdatedState(actions)
+        val currentTitleClick by rememberUpdatedState(onTitleClick)
         val hasActions = actions != null
-        DisposableEffect(topBar, onBack, title, onRefresh, hasActions) {
+        val hasTitleClick = onTitleClick != null
+        DisposableEffect(topBar, onBack, title, onRefresh, hasActions, hasTitleClick) {
             topBar.onBack = onBack
             topBar.title = title
             topBar.onRefresh = onRefresh
             topBar.actions = if (hasActions) ({ currentActions?.invoke() }) else null
+            topBar.onTitleClick = if (hasTitleClick) ({ currentTitleClick?.invoke() }) else null
             onDispose {
                 topBar.onBack = null
                 topBar.title = null
                 topBar.onRefresh = null
                 topBar.actions = null
+                topBar.onTitleClick = null
                 topBar.loading = false
             }
         }
@@ -151,7 +159,7 @@ fun ScreenScaffold(
                     Icon(MoonletIcons.Back, contentDescription = "뒤로")
                 }
             }
-            Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            Box(Modifier.weight(1f)) { Text(title, Modifier.titleClick(onTitleClick), style = MaterialTheme.typography.headlineSmall) }
             if (loading) CircularProgressIndicator(Modifier.padding(8.dp).padding(end = 4.dp), strokeWidth = 2.dp)
             IconButton(onClick = onRefresh) { Icon(MoonletIcons.Refresh, contentDescription = "새로고침") }
             actions?.invoke()
@@ -160,3 +168,6 @@ fun ScreenScaffold(
         Box(Modifier.fillMaxWidth().weight(1f)) { content() }
     }
 }
+
+/** 제목 누르기. 크기·여백은 그대로 두고 누르는 동작만 더한다(상단 바 높이가 바뀌지 않게). */
+private fun Modifier.titleClick(onClick: (() -> Unit)?): Modifier = if (onClick != null) clickable(onClick = onClick) else this

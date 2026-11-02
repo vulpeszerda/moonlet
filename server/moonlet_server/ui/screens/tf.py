@@ -62,6 +62,7 @@ MAX_IMAGES = 4
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 ATTACH_RENDERER = 2  # 상대 주소 이미지·링크를 여는 앱 렌더러 버전
 COPY_RENDERER = 5  # copy 명령을 아는 앱 렌더러 버전
+TITLE_CLICK_RENDERER = 6  # 화면 title_click(상단 바 제목 누르기)을 아는 앱 렌더러 버전
 
 
 # ---- 공통 ----
@@ -1199,6 +1200,8 @@ def ticket_screen(ctx: UiContext) -> dict:
             spacing="xs", wrap=True,
         ),
         topics=[f"tf:{node.id}:{tid}"],
+        # 상단 바 제목(번호)을 눌러도 번호 복사(moonlet #163). 모르는 옛 앱은 이 칸을 무시한다
+        title_click=copy_id if ctx.client_version >= TITLE_CLICK_RENDERER else None,
     )
 
 

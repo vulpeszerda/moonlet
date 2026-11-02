@@ -427,6 +427,7 @@ internal fun ServerScreenContent(
         onRefresh = onRefresh,
         onBack = onBack,
         actions = screen?.actions?.takeIf { it.isNotEmpty() }?.let { nodes -> { nodes.forEach { UiNode(it, scope) } } },
+        onTitleClick = screen?.titleCommands()?.takeIf { it.isNotEmpty() }?.let { commands -> { scope.onCommands(commands) } },
     ) {
         if (screen != null) {
             val fab = screen.fab
@@ -453,4 +454,11 @@ internal fun ServerScreenContent(
             SkeletonBody(skeleton)
         }
     }
+}
+
+/** 제목을 누르면 할 명령(렌더러 6 title_click). 노드의 click처럼 하나 또는 목록. */
+internal fun UiScreen.titleCommands(): List<JsonObject> = when (val value = titleClick) {
+    is JsonObject -> listOf(value)
+    is JsonArray -> value.filterIsInstance<JsonObject>()
+    else -> emptyList()
 }
