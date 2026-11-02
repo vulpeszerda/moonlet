@@ -384,12 +384,6 @@ def _chevron():
     return icon("chevron_right", size="m", color="text_faint")
 
 
-def _copy_id(ctx: UiContext, tid: str):
-    """티켓 번호 복사 버튼(moonlet #145) — 지시에 티켓 번호를 직접 치지 않게. copy를 모르는 옛 앱에는 그리지 않는다."""
-    return ctx.client_version >= COPY_RENDERER and icon_button(
-        "content_copy", copy(tid, f"{tid} 복사했어요"), description="번호 복사", color="text_faint")
-
-
 def human_turns(ctx: UiContext) -> int | None:
     """볼 수 있는 루트 tf의 사람 차례(보고 아닌 inbox) 수. 홈 숫자 배지용 — 하나라도 못 읽으면 None(홈이 tf 때문에 실패하지 않게)."""
     total = 0
@@ -537,7 +531,6 @@ def _inbox_row(ctx: UiContext, node: tf.Node, t: dict, readonly: bool, names: di
             text(headline, style="body_medium", max_lines=2),
             spacing="xs", weight=1,
         ),
-        _copy_id(ctx, t["id"]),
         # 보고는 바로 확인, 의견이 필요한 것은 내용을 봐야 하니 열어서 답한다
         not readonly and _is_report(t) and button("확인", call("ack", t=t["id"]), variant="tonal")
         or _chevron(),
@@ -561,7 +554,6 @@ def _mine_row(ctx: UiContext, node: tf.Node, t: dict, step: dict | None):
             step and step["stalled"] and text(step["stalled"], style="body_small", color="status_blocked_text", max_lines=2),
             spacing="xs", weight=1,
         ),
-        _copy_id(ctx, t["id"]),
         _chevron(),
         click=navigate("tf/ticket", node=node.id, t=t["id"]),
     )
@@ -787,7 +779,6 @@ def _ticket_row(ctx: UiContext, node: tf.Node, t: dict, names: dict[str, str]):
             ),
             spacing="xs", weight=1,
         ),
-        _copy_id(ctx, t["id"]),
         click=navigate("tf/ticket", node=node.id, t=t["id"]),
     )
 
@@ -1151,14 +1142,17 @@ def ticket_screen(ctx: UiContext) -> dict:
             spacing="sm", bg="surface_container_high", radius="lg", padding="lg", width="fill",
         )
 
+    # 제목을 누르면 번호 복사(moonlet #156 — 줄마다 붙던 복사 버튼 대신). 제목 없는 옛 티켓은 보낸 이 줄에. copy를 모르는 옛 앱에는 click 없음
+    copy_id = copy(tid, f"{tid} 복사했어요") if ctx.client_version >= COPY_RENDERER else None
     return screen(
         tid,
         column(
             row(_kind_pill(t["kind"]), _status_pill("blocked" if waiting and t["status"] == "todo" else t["status"]),
                 _priority_pill(t["priority"]), spacing="xs", wrap=True),
             title and text(title, style="title_large" if len(title) <= 60 else "title_medium", font_weight="semibold",
-                           max_lines=None if full else 3),
-            text(f"{_who(names, t['from_addr'])} → {_who(names, t['to_addr'])} · {_ago(t['created_at'])}", style="body_small", color="on_surface_variant"),
+                           max_lines=None if full else 3, click=copy_id),
+            text(f"{_who(names, t['from_addr'])} → {_who(names, t['to_addr'])} · {_ago(t['created_at'])}", style="body_small", color="on_surface_variant",
+                 click=None if title else copy_id),
             spacing="sm", padding=["none", "xs"],
         ),
         t.get("progress") and is_open and row(
@@ -1193,7 +1187,6 @@ def ticket_screen(ctx: UiContext) -> dict:
             cancellable and button("지시 취소", call("cancel", confirm="이 지시를 취소할까요?"), variant="text"),
             spacing="xs", wrap=True,
         ),
-        actions=[b for b in (_copy_id(ctx, tid),) if b],
         topics=[f"tf:{node.id}:{tid}"],
     )
 
