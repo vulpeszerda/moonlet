@@ -25,6 +25,8 @@ import com.stellaforge.moonlet.core.realtime.ConnectionState
 import com.stellaforge.moonlet.core.settings.TextScale
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.ui.admin.MembersContent
+import com.stellaforge.moonlet.ui.common.ScreenContentPadding
+import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.me.MeContent
 import com.stellaforge.moonlet.ui.messages.MessagesContent
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -84,21 +86,24 @@ class NativeSnapshotTest {
             "native-member-dialog" to {
                 MemberDialog(me.user, roles, {}, {}, {}, {})
             },
-            // 전체메뉴 > Claude의 남은 사용량(LEADER-402): 여유·주의·한도 세 색. 글·톤은 서버(claude_quota)가 준다
+            // 전체메뉴 > Claude의 남은 사용량(LEADER-402): 여유·주의·한도 세 색. 글·톤은 서버(claude_quota)가 준다.
+            // 앱처럼 회색 바탕(bg_grouped) 위 흰 카드로 그린다(#204).
             "native-claude-quota" to {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    QuotaCard(ClaudeQuota(listOf(
-                        ClaudeQuotaLine("five_hour", "5시간 세션 34% 남음 · 15:20에 초기화", "human", 34),
-                        ClaudeQuotaLine("seven_day", "이번 주 70% 남음 · 11/07 09:00에 초기화", "live", 70),
-                    )))
-                    QuotaCard(ClaudeQuota(listOf(
-                        ClaudeQuotaLine("five_hour", "5시간 세션 한도 — 15:20에 다시 시작", "blocked", 0),
-                        ClaudeQuotaLine("seven_day", "이번 주 12% 남음 · 11/07 09:00에 초기화", "blocked", 12),
-                    )))
-                    QuotaCard(ClaudeQuota(listOf(
-                        ClaudeQuotaLine("five_hour", "5시간 세션 초기화됨", "idle"),
-                        ClaudeQuotaLine("seven_day", "이번 주 여유 · 11/07 09:00에 초기화", "live"),
-                    )))
+                ScreenScaffold("Claude", loading = false, error = null, onRefresh = {}, background = MoonletTheme.colors.bgGrouped) {
+                    Column(Modifier.padding(ScreenContentPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        QuotaCard(ClaudeQuota(listOf(
+                            ClaudeQuotaLine("five_hour", "5시간 세션 34% 남음 · 15:20에 초기화", "human", 34),
+                            ClaudeQuotaLine("seven_day", "이번 주 70% 남음 · 11/07 09:00에 초기화", "live", 70),
+                        )))
+                        QuotaCard(ClaudeQuota(listOf(
+                            ClaudeQuotaLine("five_hour", "5시간 세션 한도 — 15:20에 다시 시작", "blocked", 0),
+                            ClaudeQuotaLine("seven_day", "이번 주 12% 남음 · 11/07 09:00에 초기화", "blocked", 12),
+                        )))
+                        QuotaCard(ClaudeQuota(listOf(
+                            ClaudeQuotaLine("five_hour", "5시간 세션 초기화됨", "idle"),
+                            ClaudeQuotaLine("seven_day", "이번 주 여유 · 11/07 09:00에 초기화", "live"),
+                        )))
+                    }
                 }
             },
         )

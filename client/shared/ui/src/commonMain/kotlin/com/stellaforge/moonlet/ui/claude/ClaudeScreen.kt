@@ -9,7 +9,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -29,6 +28,7 @@ import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.claude.ClaudeAuthRepository
 import com.stellaforge.moonlet.core.claude.ClaudeAuthStatus
 import com.stellaforge.moonlet.core.claude.ClaudeQuota
+import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.StatusStyle
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -79,7 +79,8 @@ internal fun ClaudeScreen(core: MoonletCore) {
     val status = vm.status
     val pending = status?.pending
 
-    ScreenScaffold("Claude", vm.loading, vm.error, onRefresh = vm::load) {
+    // 회색 바탕 + 흰 카드(moonlet #181 안 D, #204) — 상태색 글자가 흰 카드 위에서 대비 4.5:1을 넘는다.
+    ScreenScaffold("Claude", vm.loading, vm.error, onRefresh = vm::load, background = MoonletTheme.colors.bgGrouped) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(ScreenContentPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (status != null) StatusCard(status)
             status?.quota?.let { QuotaCard(it) }
@@ -113,7 +114,7 @@ internal fun ClaudeScreen(core: MoonletCore) {
 
 @Composable
 private fun StatusCard(status: ClaudeAuthStatus) {
-    Card(Modifier.fillMaxWidth()) {
+    MoonletCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("맥의 Claude Code", style = MaterialTheme.typography.titleSmall)
@@ -134,7 +135,7 @@ private fun StatusCard(status: ClaudeAuthStatus) {
 @Composable
 internal fun QuotaCard(quota: ClaudeQuota) {
     if (quota.lines.isEmpty()) return
-    Card(Modifier.fillMaxWidth()) {
+    MoonletCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("남은 사용량", style = MaterialTheme.typography.titleSmall)
             quota.lines.forEach { line ->
@@ -155,7 +156,7 @@ internal fun QuotaCard(quota: ClaudeQuota) {
 @Composable
 private fun CodeCard(url: String, busy: Boolean, onOpen: () -> Unit, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
     var code by rememberSaveable { mutableStateOf("") }
-    Card(Modifier.fillMaxWidth()) {
+    MoonletCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("로그인 대기 중", style = MaterialTheme.typography.titleSmall)
             Text(
