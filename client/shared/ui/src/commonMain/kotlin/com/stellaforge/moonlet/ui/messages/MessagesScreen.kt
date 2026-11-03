@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +29,7 @@ import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
+import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.components.Avatar
 import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.components.DateDivider
@@ -69,8 +72,9 @@ internal fun MessagesScreen(core: MoonletCore, me: Me, onOpenMenu: (String) -> U
     LaunchedEffect(Unit) { vm.load() }
     val menus = me.menus.map { it.key }.toSet()
 
-    ScreenScaffold("알림", vm.loading, vm.error, onRefresh = vm::load) {
-        MessagesContent(inbox) { m ->
+    val list = rememberLazyListState()
+    ScreenScaffold("알림", vm.loading, vm.error, onRefresh = vm::load, scrolled = list.scrolledState()) {
+        MessagesContent(inbox, list) { m ->
             noticeTarget(m, menus)?.let { target ->
                 // 열 화면이 있으면 푸시를 눌렀을 때와 같은 길(openRequests)로 그 화면을 연다(issue #158).
                 { target.link?.let { core.openRequests.value = it } ?: onOpenMenu(target.menu) }
@@ -81,7 +85,11 @@ internal fun MessagesScreen(core: MoonletCore, me: Me, onOpenMenu: (String) -> U
 
 /** 화면 본문(스냅샷 시험도 이것을 그린다). [openOf]는 알림마다 누르면 할 일(없으면 누를 수 없다). */
 @Composable
-internal fun MessagesContent(inbox: List<InboxMessage>, openOf: (InboxMessage) -> (() -> Unit)?) {
+internal fun MessagesContent(
+    inbox: List<InboxMessage>,
+    listState: LazyListState = rememberLazyListState(),
+    openOf: (InboxMessage) -> (() -> Unit)?,
+) {
     val notices = notices(inbox)
     if (notices.isEmpty()) {
         EmptyState("아직 알림이 없어요", icon = MoonletIcons.Bell)
@@ -89,7 +97,7 @@ internal fun MessagesContent(inbox: List<InboxMessage>, openOf: (InboxMessage) -
     }
     val today = MessageTime.today()
     // 새 것이 위. 날짜가 바뀌는 곳마다 구분선.
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = ScreenContentPadding) {
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = ScreenContentPadding) {
         notices.forEachIndexed { i, m ->
             val day = MessageTime.day(m.createdAt)
             val newerDay = notices.getOrNull(i - 1)?.let { MessageTime.day(it.createdAt) }

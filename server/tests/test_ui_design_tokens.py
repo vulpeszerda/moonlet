@@ -48,6 +48,14 @@ def test_screens_use_only_token_names(env):
         assert not bad, f"{name}: {HINT} — {bad[:5]}"
 
 
+def test_card_screens_use_grouped_background(env):
+    # 카드·묶음을 쓰는 화면만 회색 바탕 + 흰 카드(moonlet #181). 목록만 있는 화면은 흰 바탕(bg) 그대로
+    grouped = {"home", "home.family", "all", "all.family", "tf", "tf-node", "tf-module", "tf-ticket", "tf-past", "tf-access"}
+    bgs = {name: r.json().get("bg") for name, r in render_snapshots(env, V3)}
+    assert {name for name, bg in bgs.items() if bg == "bg_grouped"} == grouped
+    assert {bg for name, bg in bgs.items() if name not in grouped} == {None}
+
+
 def test_every_node_type_is_in_design_system_doc():
     doc = DOC.read_text()
     table = [line for line in doc.splitlines() if line.startswith("|")]

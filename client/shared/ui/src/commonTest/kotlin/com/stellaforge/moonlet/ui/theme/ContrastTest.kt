@@ -8,7 +8,11 @@ import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** 색 토큰의 대비(WCAG 2.x). 글자 짝은 4.5:1, 그림 짝(상태 점)은 3:1 이상이어야 한다 — 라이트·다크 모두. */
+/**
+ * 색 토큰의 대비(WCAG 2.x). 글자 짝은 4.5:1, 그림 짝(상태 점)은 3:1 이상이어야 한다 — 라이트·다크 모두.
+ * 카드/바탕(1.07~1.10)·떠 있는 탭 바/바탕(다크 1.24)은 3:1보다 낮아 검사하지 않는다 — 층을 색이 아니라
+ * 띄움(그림자·떨어진 모양)과 카드 모양으로 나누기로 집주인이 정했다(moonlet #181, UP-166).
+ */
 class ContrastTest {
     private val themes = mapOf("라이트" to LightMoonletColors, "다크" to DarkMoonletColors)
 
@@ -18,6 +22,10 @@ class ContrastTest {
         "text/surface_raised" to (text to surfaceRaised),
         "text_muted/bg" to (textMuted to bg),
         "text_muted/surface" to (textMuted to surface),
+        // 떠 있는 탭 바(surface_raised)의 안 고른 탭 아이콘·이름, 카드 화면 묶음 바탕(bg_grouped) 위 앱 바 제목·섹션 머리(#181)
+        "text_muted/surface_raised" to (textMuted to surfaceRaised),
+        "text/bg_grouped" to (text to bgGrouped),
+        "text_muted/bg_grouped" to (textMuted to bgGrouped),
         "accent/bg" to (accent to bg),
         "accent/surface" to (accent to surface),
         "on_accent/accent_fill" to (onAccent to accentFill),
@@ -47,12 +55,12 @@ class ContrastTest {
         "status_blocked/surface" to (statusBlocked to surface),
         "status_done/surface" to (statusDone to surface),
         "text_muted/surface(빈 둥근 체크 테두리)" to (textMuted to surface),
-        // 고른 칩(text 면)이 놓이는 카드·안 고른 칩과 구별되는지(moonlet #180). 답하기 카드 = surface_container_high.
-        "text/surface_container_high(고른 칩/답하기 카드)" to (text to materialScheme().surfaceContainerHigh),
+        // 고른 칩(text 면)이 놓이는 카드·안 고른 칩과 구별되는지(moonlet #180). 답하기 카드 = surface(#181).
+        "text/surface(고른 칩/답하기 카드)" to (text to surface),
         "text/status_human_bg(고른 칩/결정 카드)" to (text to statusHumanBg),
         "text/track(고른 칩/안 고른 칩)" to (text to track),
-        // 하단 탭(moonlet #180): 고른 칸 = text, 안 고른 칸 = text_muted, 바 = surface
-        "text/surface(고른 탭)" to (text to surface),
+        // 하단 탭(moonlet #180): 고른 칸 = text, 안 고른 칸 = text_muted, 바 = 떠 있는 알약 surface_raised(#181)
+        "text/surface_raised(고른 탭)" to (text to surfaceRaised),
     )
 
     @Test

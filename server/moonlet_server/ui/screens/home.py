@@ -136,6 +136,7 @@ def home(ctx: UiContext) -> dict:
         _today(datetime.now(KST), _checklist_items(ctx)),
         *_family_row(ctx, granted),
         topics=["home", "checklist"],
+        bg="bg_grouped",
     )
 
 
@@ -147,4 +148,5 @@ def all_menus(ctx: UiContext) -> dict:
         _me_row(ctx),
         *_menus(ctx, granted, _checklist_items(ctx)),
         topics=["home", "checklist"],
+        bg="bg_grouped",
     )

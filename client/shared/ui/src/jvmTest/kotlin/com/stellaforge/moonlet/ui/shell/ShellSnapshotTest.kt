@@ -1,7 +1,6 @@
 package com.stellaforge.moonlet.ui.shell
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -63,6 +61,7 @@ class ShellSnapshotTest {
         // 목록을 이만큼(px) 내린 채 그린다. 내용이 상단 바 바로 아래까지 닿는지 보려고(#172).
         val scrollPx: Int = 0,
         val native: (@Composable () -> Unit)? = null,
+        val dark: Boolean = false,
     )
 
     private class Who(val me: Me, val badges: Map<String, Int>)
@@ -88,12 +87,21 @@ class ShellSnapshotTest {
             // 앱 안 알림센터 '알림'(UP-90, 앱 전용 화면). 막대 이름·아이콘은 서버 메뉴 값. tf 알림은 tf를 볼 수 있는 사람에게만 남는다.
             Shot("notices", owner, Menu.MESSAGES, null, title = "알림", native = { Notices(owner, NOTICES) }),
             Shot("family-notices", family, Menu.MESSAGES, null, title = "알림", native = { Notices(family, NOTICES.filter { it.kind != "tf" }) }),
+            // 회색 바탕 + 흰 카드 + 떠 있는 탭 바(안 D, #181): 다크, 목록 끝(마지막 줄·떠 있는 버튼이 탭 바 위), 스크롤된 앱 바
+            Shot("home-dark", owner, Menu.HOME, screen(dir, "home"), dark = true),
+            Shot("tf-dark", owner, "tf", screen(dir, "tf"), dark = true),
+            Shot("todo-end", owner, Menu.CHECKLIST, screen(dir, "checklist"), scrollToEnd = true),
+            Shot("tf-scrolled", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY),
+            Shot("tf-ticket-end", owner, "tf", screen(dir, "tf-ticket"), scrollToEnd = true),
         )
         val images = shots.associate { it.name to draw(it) }
         images.forEach { (name, image) -> File(out, "shell-$name.phone.png").writeBytes(png(image)) }
         File(out, "shell-route.png").writeBytes(png(sideBySide(listOf("home", "todo", "all", "vpn", "tf", "tf-ticket").map(images::getValue))))
         File(out, "shell-all.png").writeBytes(png(sideBySide(listOf("all", "all-end", "family-home", "family-all").map(images::getValue))))
         File(out, "shell-notices.png").writeBytes(png(sideBySide(listOf("notices", "family-notices").map(images::getValue))))
+        File(out, "shell-layers.png").writeBytes(
+            png(sideBySide(listOf("home", "home-dark", "tf", "tf-dark", "tf-scrolled", "todo-end", "tf-ticket-end").map(images::getValue))),
+        )
     }
 
     @Composable
@@ -114,17 +122,18 @@ class ShellSnapshotTest {
 
     private fun draw(shot: Shot): Image {
         val scene = ImageComposeScene(WIDTH * DENSITY, HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
-            MoonletTheme(ThemeMode.LIGHT, 1f) { Phone(shot) }
+            MoonletTheme(if (shot.dark) ThemeMode.DARK else ThemeMode.LIGHT, 1f) { Phone(shot) }
         }
         try {
-            scene.render(0)
-            return scene.render(FRAME_NANOS)
+            // 상단 바 색은 화면이 바탕(bg_grouped)·스크롤을 올린 뒤 바뀌며 움직인다(#181) — 프레임을 이어 그려 다 바뀐 뒤를 본다.
+            for (frame in 0 until SETTLE_FRAMES) scene.render(frame * FRAME_NANOS)
+            return scene.render(SETTLE_FRAMES * FRAME_NANOS)
         } finally {
             scene.close()
         }
     }
 
-    /** 앱 PhoneShell과 같은 배치: 상단 바 · 화면 · 하단 막대(PhoneBar). */
+    /** 앱 PhoneShell과 같은 틀(PhoneFrame): 상단 바 · 화면(떠 있는 탭 바 뒤까지) · 떠 있는 탭 바(PhoneBar). */
     @Composable
     private fun Phone(shot: Shot) {
         val c = MoonletTheme.colors
@@ -132,33 +141,30 @@ class ShellSnapshotTest {
         val active = activeTab(tabs, shot.selected)
         val stacked = active != shot.selected
         val topBar = remember { TopBarState() }
-        Surface(Modifier.fillMaxSize(), color = c.bg) {
-            Column {
-                MoonletTopBar(topBar, fallbackTitle = shot.title, fallbackBack = if (stacked) ({}) else null)
-                Box(Modifier.weight(1f)) {
-                    val screen = shot.screen
-                    if (shot.native != null) {
-                        shot.native.invoke()
-                    } else if (screen == null) {
-                        Text("(VPN 화면 — 기기 VPN이 있어야 그려져 이 그림에서는 비워 둠)", color = c.textMuted, modifier = Modifier.padding(Space.XL))
-                    } else {
-                        val entry = remember { UiEntry(screen.route, screen.params).also { it.show(screen, keepEdits = false) } }
-                        val scope = remember { RenderScope(baseUrl = "", form = entry.form, onCommands = {}, onEdit = { _, _ -> }) }
-                        CompositionLocalProvider(LocalTopBar provides topBar) {
-                            ServerScreenContent(
-                                screen = screen,
-                                title = screen.title,
-                                scope = scope,
-                                listState = remember { LazyListState(if (shot.scrollToEnd) 999 else 0, shot.scrollPx) },
-                                loading = false,
-                                error = null,
-                                onRefresh = {},
-                                onBack = null,
-                            )
-                        }
-                    }
+        PhoneFrame(
+            topBar = { MoonletTopBar(topBar, fallbackTitle = shot.title, fallbackBack = if (stacked) ({}) else null) },
+            bottomBar = { PhoneBar(tabs, active) {} },
+        ) {
+            val screen = shot.screen
+            if (shot.native != null) {
+                shot.native.invoke()
+            } else if (screen == null) {
+                Text("(VPN 화면 — 기기 VPN이 있어야 그려져 이 그림에서는 비워 둠)", color = c.textMuted, modifier = Modifier.padding(Space.XL))
+            } else {
+                val entry = remember { UiEntry(screen.route, screen.params).also { it.show(screen, keepEdits = false) } }
+                val scope = remember { RenderScope(baseUrl = "", form = entry.form, onCommands = {}, onEdit = { _, _ -> }) }
+                CompositionLocalProvider(LocalTopBar provides topBar) {
+                    ServerScreenContent(
+                        screen = screen,
+                        title = screen.title,
+                        scope = scope,
+                        listState = remember { LazyListState(if (shot.scrollToEnd) 999 else 0, shot.scrollPx) },
+                        loading = false,
+                        error = null,
+                        onRefresh = {},
+                        onBack = null,
+                    )
                 }
-                PhoneBar(tabs, active) {}
             }
         }
     }
@@ -195,5 +201,6 @@ class ShellSnapshotTest {
         const val TOP_BAR = 64
         const val DENSITY = 2
         const val FRAME_NANOS = 16_000_000L
+        const val SETTLE_FRAMES = 60
     }
 }

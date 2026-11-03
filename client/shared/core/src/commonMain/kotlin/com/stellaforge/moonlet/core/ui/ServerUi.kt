@@ -41,6 +41,8 @@ data class UiScreen(
     val fab: JsonObject? = null,
     /** 제목(폰은 상단 바)을 누르면 할 명령 — 하나 또는 목록(렌더러 6). */
     @SerialName("title_click") val titleClick: JsonElement? = null,
+    /** 화면 바탕 색 이름(예: 카드 화면의 `bg_grouped`, moonlet #181). 없으면 `bg`. */
+    val bg: String? = null,
 )
 
 @Serializable

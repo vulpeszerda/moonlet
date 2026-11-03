@@ -1,28 +1,37 @@
 package com.stellaforge.moonlet.ui.shell
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,8 +45,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +60,7 @@ import com.stellaforge.moonlet.core.model.pinned
 import com.stellaforge.moonlet.ui.admin.MembersScreen
 import com.stellaforge.moonlet.ui.admin.RolesScreen
 import com.stellaforge.moonlet.ui.claude.ClaudeScreen
+import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
@@ -62,6 +72,7 @@ import com.stellaforge.moonlet.ui.me.MeScreen
 import com.stellaforge.moonlet.ui.messages.MessagesScreen
 import com.stellaforge.moonlet.ui.sdui.ServerScreen
 import com.stellaforge.moonlet.ui.sdui.rememberPathIcon
+import com.stellaforge.moonlet.ui.theme.IconSize
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Radius
@@ -125,41 +136,82 @@ internal fun selectedMenu(me: Me, key: String): Menu? =
     if (key == ALL) me.menus.firstOrNull { it.key == Menu.HOME }?.let { Menu(ALL, "전체", it.group, it.order) }
     else me.menus.firstOrNull { it.key == key }
 
+/** 떠 있는 탭 바(안 D, moonlet #181 · UP-166): 높이, 화면 좌우·아래와 떨어진 거리. */
+internal val PhoneBarHeight = 64.dp
+private val PhoneBarSide = 16.dp
+private val PhoneBarBottom = 12.dp
+
 /**
- * 고른 칸 = 채운 아이콘 + 굵은 글자(`text`), 안 고른 칸 = 윤곽 아이콘 + 보통 글자(`text_muted`). 알약(indicator)은 없다 —
- * 파랑은 주 버튼·링크 몫이다(moonlet #180, UP-165). 칸 구성은 UP-63 그대로.
+ * 폰 하단 탭 바. 화면 끝에 붙지 않고 좌우 16·아래 12dp 떨어져 떠 있는 알약(안 D, moonlet #181 · UP-166).
+ * 라이트는 surface_raised 면 + 그림자, 다크는 그림자가 안 보여 surface_raised + 1dp line 테두리로 띄운다.
+ * 칸 모양은 #180(UP-165) 그대로: 고른 칸 = 채운 아이콘 + 굵은 글자(`text`), 안 고른 칸 = 윤곽 아이콘 + 보통 글자(`text_muted`),
+ * 칸 알약(indicator)은 없다 — 파랑은 주 버튼·링크 몫이다. 칸 구성은 UP-63 그대로.
  */
 @Composable
 internal fun PhoneBar(tabs: List<Tab>, activeTab: String, onSelect: (String) -> Unit) {
     val c = MoonletTheme.colors
-    NavigationBar(containerColor = c.surface, contentColor = c.text) {
-        tabs.forEach { tab ->
-            val selected = tab.key == activeTab
-            NavigationBarItem(
-                selected = selected,
-                onClick = { onSelect(tab.key) },
-                icon = {
-                    BadgedBox(badge = { if (tab.badge > 0) CountBadge(tab.badge) }) {
-                        val path = if (selected) tab.iconPath else tab.iconPathOutlined ?: tab.iconPath
-                        Icon(tab.icon ?: rememberPathIcon(path) ?: MoonletIcons.Home, contentDescription = null)
-                    }
-                },
-                label = {
-                    Text(
-                        tab.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                    )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    indicatorColor = Color.Transparent,
-                    selectedIconColor = c.text,
-                    selectedTextColor = c.text,
-                    unselectedIconColor = c.textMuted,
-                    unselectedTextColor = c.textMuted,
-                ),
-            )
+    Box(
+        Modifier.fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(start = PhoneBarSide, end = PhoneBarSide, bottom = PhoneBarBottom),
+    ) {
+        Surface(
+            Modifier.fillMaxWidth().height(PhoneBarHeight),
+            shape = RoundedCornerShape(percent = 50),
+            color = c.surfaceRaised,
+            contentColor = c.text,
+            shadowElevation = if (c.isDark) 0.dp else 6.dp,
+            border = if (c.isDark) BorderStroke(1.dp, c.line) else null,
+        ) {
+            // 칸 사이·양끝 여백 없이 나눠 이름이 덜 잘리게(알약이 화면보다 32dp 좁다)
+            Row(Modifier.fillMaxSize().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+                tabs.forEach { tab -> PhoneTab(tab, tab.key == activeTab) { onSelect(tab.key) } }
+            }
+        }
+    }
+}
+
+/** 탭 한 칸: 아이콘(고르면 채운 모양, 아니면 윤곽) + 이름. */
+@Composable
+private fun RowScope.PhoneTab(tab: Tab, selected: Boolean, onClick: () -> Unit) {
+    val c = MoonletTheme.colors
+    val color = if (selected) c.text else c.textMuted
+    Column(
+        Modifier.weight(1f).fillMaxHeight().selectable(selected, onClick = onClick, role = Role.Tab),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        BadgedBox(badge = { if (tab.badge > 0) CountBadge(tab.badge) }) {
+            val path = if (selected) tab.iconPath else tab.iconPathOutlined ?: tab.iconPath
+            Icon(tab.icon ?: rememberPathIcon(path) ?: MoonletIcons.Home, contentDescription = null, tint = color, modifier = Modifier.size(IconSize.L))
+        }
+        Text(
+            tab.label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = Space.XS),
+        )
+    }
+}
+
+/**
+ * 폰 화면 틀: 상단 바 · 본문 · 떠 있는 탭 바. 본문은 탭 바 뒤(화면 끝)까지 이어지고,
+ * 탭 바가 가리는 높이는 [LocalBottomBarInset]으로 넘겨 목록 끝·떠 있는 버튼을 그 위로 올린다(moonlet #181).
+ * 앱(PhoneShell)과 화면 그림(ShellSnapshotTest)이 같이 쓴다.
+ */
+@Composable
+internal fun PhoneFrame(
+    topBar: @Composable () -> Unit,
+    bottomBar: @Composable () -> Unit,
+    snackbarHost: @Composable () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    Scaffold(topBar = topBar, bottomBar = bottomBar, snackbarHost = snackbarHost, containerColor = MoonletTheme.colors.bg) { padding ->
+        CompositionLocalProvider(LocalBottomBarInset provides padding.calculateBottomPadding()) {
+            Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) { content() }
         }
     }
 }
@@ -220,7 +272,6 @@ private fun PhoneShell(
     onSelect: (String) -> Unit,
     onSignOut: () -> Unit,
 ) {
-    val c = MoonletTheme.colors
     val badges by core.badges.collectAsState()
     // 화면을 옮길 때마다 새로 받는다(할 일을 끝내고 다른 칸으로 가면 줄어든 수가 보이게).
     LaunchedEffect(selectedKey) { core.refreshBadges() }
@@ -237,16 +288,15 @@ private fun PhoneShell(
         onBackCompleted = { onSelect(allKey) },
     )
 
-    Scaffold(
+    PhoneFrame(
         topBar = {
             // 화면이 제목을 올리지 않는 경우('나' 등)에는 메뉴 이름을 쓴다.
             MoonletTopBar(topBar, fallbackTitle = selected?.title ?: "나".takeIf { selectedKey == ME }, fallbackBack = backToAll)
         },
         bottomBar = { PhoneBar(tabs, activeTab, onSelect) },
         snackbarHost = { SnackbarHost(snackbar) },
-        containerColor = c.bg,
-    ) { padding ->
-        Column(Modifier.padding(padding)) {
+    ) {
+        Column {
             UpdateBanner(core.updates)
             CompositionLocalProvider(LocalTopBar provides topBar) {
                 Destination(core, me, selectedKey, selected, onOpenMenu = onSelect, onSignOut = onSignOut)

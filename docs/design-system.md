@@ -51,9 +51,9 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 글·아이콘·이미지 | — | 모든 곳 | `text` · `icon` · `image` | (Compose 그대로) |
 | 글 배지·사진 고르기 | — | tf | `badge` · `image_picker` | `StatusIndicator`(pill) · `ImagePicker` |
 | 영상 | 누르면 재생(반복·소리 없음) · 대체 표시(포스터 + 브라우저 재생) | 미디어 스튜디오 | `video` | `VideoPlayer`(Android) · 다른 기기는 `fallback` |
-| 앱 바 | 기본·하위 | 모든 화면 | (화면 `title`) | `shell/` |
+| 앱 바 | 기본·하위 · 맨 위/스크롤 뒤 | 모든 화면 | (화면 `title`) | `common/Common.kt` `MoonletTopBar` |
 | 채널 목록 | 폰 홈·데스크톱 사이드바 | 홈·Shell | `list_item` | `ListRow` |
-| 하단 탭 바 | 고른 칸 = 채운 아이콘 + 굵은 글자(`text`) · 안 고른 칸 = 윤곽 아이콘 + 보통 글자(`text_muted`), 알약 없음 | Shell(폰) | (메뉴 `icon_path` · `icon_path_outlined`) | `shell/` |
+| 하단 탭 바 | 떠 있는 알약 바 · 고른 칸 = 채운 아이콘 + 굵은 글자(`text`) · 안 고른 칸 = 윤곽 아이콘 + 보통 글자(`text_muted`), 칸 알약 없음 | Shell(폰) | (메뉴 `icon_path` · `icon_path_outlined`) | `shell/` `PhoneBar` |
 | 업데이트 배너 | — | Shell | — | `update/` |
 | 섹션 머리 | — | 홈·tf·나 | `section` | `SectionHeader` |
 | 리스트 행 | 기본·large | 체크리스트·tf·홈 | `list_item` | `ListRow` |
@@ -75,6 +75,16 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 체크·스위치 | 네모·circle | 체크리스트·홈 | `checkbox` · `switch` | `RoundCheck` |
 | 확인 대화상자 | — | 위험 동작 | 명령 `call.confirm` | (Material 그대로) |
 | 토스트 | 기본·실행 취소 | 액션 결과 | 명령 `toast` | `UndoSnackbar` |
+
+### 층 나누기(바탕 · 카드 · 바) — moonlet #181, 집주인 결정 UP-166
+선 대신 바탕/카드 명암과 '띄움'으로 층을 나눈다.
+
+- **바탕**: 카드·묶음(`surface` 면)을 쓰는 화면(홈·전체·tf)은 화면 `bg: "bg_grouped"`(회색 바탕). 목록만 있는 화면(체크리스트·알림 등)은 `bg`(흰 바탕) 그대로다.
+- **카드**(`card` filled): 테두리·그림자 없는 `surface` 면, 모서리 20dp. 흰 바탕 화면(라이트)에서는 카드 면과 바탕이 같아 예전처럼 1dp `line` 테두리 + 옅은 그림자를 둔다.
+- **앱 바**: 맨 위에서는 화면 바탕과 같은 색, 제목 굵게. 본문이 스크롤되면 92% `surface` 면 + 아래 1dp `line`(높이는 그대로).
+- **하단 탭 바(폰)**: 화면 끝에서 좌우 16·아래 12dp 떨어져 떠 있는 알약(높이 64dp). 라이트는 `surface_raised` + 그림자, 다크는 `surface_raised` + 1dp `line` 테두리.
+  본문은 탭 바 뒤까지 이어지고, 스크롤 목록 끝·떠 있는 버튼은 탭 바 높이(64 + 12dp + 시스템 내비)만큼 위로 올린다(`LocalBottomBarInset`).
+- 카드/바탕(1.07~1.10)·탭 바/바탕(다크 1.24)의 색 대비는 3:1보다 낮다. 층을 색이 아니라 띄움과 모양으로 나누는 방식이라서다(`ContrastTest`에서 뺌).
 
 ### 배치 규칙
 - 위험 동작(`danger`)은 채운 버튼으로 쓰지 않고(테두리 버튼), 화면 맨 위에 두지 않는다.
