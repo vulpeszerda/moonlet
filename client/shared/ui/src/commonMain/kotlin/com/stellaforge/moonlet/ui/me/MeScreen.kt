@@ -21,6 +21,7 @@ import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.realtime.ConnectionState
 import com.stellaforge.moonlet.core.settings.TextScale
 import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.components.Avatar
 import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.components.ButtonVariant
@@ -69,7 +70,9 @@ internal fun MeContent(
 ) {
     val c = MoonletTheme.colors
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.XL, vertical = Space.LG),
+        // 아래 여백에 떠 있는 탭 바 높이를 더해 로그아웃 버튼이 가리지 않게(#181)
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(start = Space.XL, end = Space.XL, top = Space.LG, bottom = Space.LG + LocalBottomBarInset.current),
         verticalArrangement = Arrangement.spacedBy(Space.SM),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

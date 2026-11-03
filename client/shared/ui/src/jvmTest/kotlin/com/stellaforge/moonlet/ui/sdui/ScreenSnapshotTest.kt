@@ -88,8 +88,9 @@ class ScreenSnapshotTest {
         }
         try {
             // 상단 바 제목은 첫 프레임의 효과(DisposableEffect)로 채워지니 한 번 더 그린다.
-            scene.render(0)
-            return scene.render(FRAME_NANOS)
+            // 상단 바 색은 화면 바탕(bg_grouped)을 받은 뒤 바뀌며 움직인다(#181) — 프레임을 이어 그려 다 바뀐 뒤를 본다.
+            for (frame in 0 until 60) scene.render(frame * FRAME_NANOS)
+            return scene.render(60 * FRAME_NANOS)
         } finally {
             scene.close()
         }

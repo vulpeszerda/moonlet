@@ -28,6 +28,8 @@ from ..registry import UiContext, UiError, ui_action, ui_screen
 KST = timezone(timedelta(hours=9))
 HUMAN_ADDRS = tf.HUMAN_ADDRS
 OPEN = ("todo", "doing")
+# 묶음(_group·카드)을 쓰는 tf 화면의 바탕: 회색 바탕 + 흰 묶음(moonlet #181). 기록·보내기 화면은 흰 바탕 그대로
+GROUPED = "bg_grouped"
 KIND_LABELS = {
     "decision": "결정", "report": "보고", "question": "질문", "directive": "지시", "incident": "사고",
     "engine-fix": "엔진 수정", "improve": "개선", "signal": "신호", "watch": "감시", "audit": "정기 감사", "learn": "정기 학습",
@@ -531,6 +533,7 @@ def tf_home(ctx: UiContext) -> dict:
         not cards and _empty("이 맥에서 도는 tf가 없어요" if ctx.user.is_owner else "받은 tf가 없어요"),
         actions=[icon_button("person", navigate("tf/access"), description="접근 관리")] if ctx.user.is_owner else None,
         topics=["tf"],
+        bg=GROUPED,
     )
 
 
@@ -676,6 +679,7 @@ def node_screen(ctx: UiContext) -> dict:
             for c in children
         ]),
         topics=[f"tf:{node.id}"],
+        bg=GROUPED,
     )
 
 
@@ -770,6 +774,7 @@ def module_screen(ctx: UiContext) -> dict:
         not rows and _empty("티켓이 없어요"),
         pause_footer,
         topics=[f"tf:{node.id}"],
+        bg=GROUPED,
     )
 
 
@@ -887,6 +892,7 @@ def past_screen(ctx: UiContext) -> dict:
         more and button("더 보기", call("more"), variant="outlined", width="fill"),
         not rows and _empty("이 tf 버전에서는 볼 수 없어요" if not found else "아직 확인한 보고가 없어요", "history"),
         topics=[f"tf:{node.id}"],
+        bg=GROUPED,
     )
 
 
@@ -1167,14 +1173,14 @@ def ticket_screen(ctx: UiContext) -> dict:
             chips("choice", [(c, c) for c in choices], ""),
             text_field("note", placeholder=hint, multiline=True),
             button("답 보내기", call("answer"), icon="send", width="fill"),
-            spacing="sm", bg="status_human_bg" if t["kind"] == "decision" else "surface_container_high", radius="lg", padding="lg", width="fill",
+            spacing="sm", bg="status_human_bg" if t["kind"] == "decision" else "surface", radius="lg", padding="lg", width="fill",
         )
     else:
         # 고를 게 "확인" 하나뿐인 보고(옛 tf)는 칩 없이 버튼으로
         answer_card = answerable and column(
             text_field("note", placeholder="코멘트(선택) — 달면 리더에게 피드백으로 가요", multiline=True),
             button("확인", call("answer", choice="확인"), icon="check", width="fill"),
-            spacing="sm", bg="surface_container_high", radius="lg", padding="lg", width="fill",
+            spacing="sm", bg="surface", radius="lg", padding="lg", width="fill",
         )
 
     # 제목을 누르면 번호 복사(moonlet #156 — 줄마다 붙던 복사 버튼 대신). 제목 없는 옛 티켓은 보낸 이 줄에. copy를 모르는 옛 앱에는 click 없음
@@ -1204,7 +1210,8 @@ def ticket_screen(ctx: UiContext) -> dict:
         t.get("result") and column(
             text("결과", style="label_medium", color="primary", font_weight="semibold"),
             *_value_nodes(t["result"], full),
-            spacing="xs", bg="surface_container_low", radius="lg", padding=["md", "md"], width="fill",
+            # 묶음 바탕(bg_grouped) 위에서 사라지지 않게 카드 면(#181)
+            spacing="xs", bg="surface", radius="lg", padding=["md", "md"], width="fill",
         ),
         collapsible and button("전체 펼치기", call("expand"), variant="text"),
         answer_card,
@@ -1225,6 +1232,7 @@ def ticket_screen(ctx: UiContext) -> dict:
         topics=[f"tf:{node.id}:{tid}"],
         # 상단 바 제목(번호)을 눌러도 번호 복사(moonlet #163). 모르는 옛 앱은 이 칸을 무시한다
         title_click=copy_id if ctx.client_version >= TITLE_CLICK_RENDERER else None,
+        bg=GROUPED,
     )
 
 
@@ -1395,6 +1403,7 @@ def access_screen(ctx: UiContext) -> dict:
         not instances and _empty("이 맥에 등록된 tf가 없어요"),
         instances and not cards and _empty("초대된 사람이 없어요", "person"),
         topics=["tf:access"],
+        bg=GROUPED,
     )
 
 

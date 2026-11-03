@@ -41,12 +41,15 @@ import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.ui.UiScreen
+import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
+import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.components.FloatingAction
 import com.stellaforge.moonlet.ui.components.showUndo
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import kotlinx.coroutines.async
@@ -396,7 +399,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
             onRefresh = vm::reload,
             onBack = if (vm.stack.size > 1) vm::back else null,
         )
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth())
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBottomBarInset.current).padding(16.dp).fillMaxWidth())
     }
 
     vm.confirm?.let { pending ->
@@ -430,16 +433,23 @@ internal fun ServerScreenContent(
         onBack = onBack,
         actions = screen?.actions?.takeIf { it.isNotEmpty() }?.let { nodes -> { nodes.forEach { UiNode(it, scope) } } },
         onTitleClick = screen?.titleCommands()?.takeIf { it.isNotEmpty() }?.let { commands -> { scope.onCommands(commands) } },
+        background = screen?.bg?.let { MoonletTheme.colors.token(it) },
+        scrolled = screen != null && listState.scrolledState(),
     ) {
         if (screen != null) {
             val fab = screen.fab
+            // 폰은 본문이 떠 있는 탭 바 뒤까지 이어진다. 목록 끝·떠 있는 버튼은 탭 바 위로 올린다(#181).
+            val barInset = LocalBottomBarInset.current
             Box(Modifier.fillMaxSize()) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     state = listState,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     // 위 여백은 스크롤 안쪽에 둔다(#172). 떠 있는 버튼이 있으면 목록 끝이 가리지 않게 더 띄운다.
-                    contentPadding = PaddingValues(top = ScreenContentPadding.calculateTopPadding(), bottom = if (fab != null) 88.dp else 72.dp),
+                    contentPadding = PaddingValues(
+                        top = ScreenContentPadding.calculateTopPadding(),
+                        bottom = barInset + if (fab != null) 88.dp else 72.dp,
+                    ),
                 ) {
                     items(screen.body) { node -> UiNode(node, scope) }
                 }
@@ -448,7 +458,7 @@ internal fun ServerScreenContent(
                         label = node.str("label").orEmpty(),
                         onClick = { scope.onCommands(node.commands("action")) },
                         icon = rememberPathIcon(node.str("icon")),
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = Space.LG),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = Space.LG + barInset),
                     )
                 }
             }

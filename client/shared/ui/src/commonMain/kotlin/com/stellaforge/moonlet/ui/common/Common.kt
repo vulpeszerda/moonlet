@@ -1,5 +1,7 @@
 package com.stellaforge.moonlet.ui.common
 
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -21,15 +24,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.ui.components.LocalScreenBackground
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlinx.coroutines.launch
@@ -80,19 +90,37 @@ class TopBarState {
     var actions by mutableStateOf<(@Composable () -> Unit)?>(null)
     /** 제목을 누르면 할 일(예: tf 티켓 번호 복사, moonlet #163). 없으면 제목은 누를 수 없다. */
     var onTitleClick by mutableStateOf<(() -> Unit)?>(null)
+    /** 화면 바탕(예: 카드 화면의 bg_grouped). 맨 위에서는 상단 바가 이 색이라 본문과 한 면으로 보인다. null이면 bg. */
+    var background by mutableStateOf<Color?>(null)
+    /** 본문이 맨 위에서 내려갔는지. 내려가면 상단 바가 면 + 아래 선으로 본문과 나뉜다(moonlet #181). */
+    var scrolled by mutableStateOf(false)
 }
 
 val LocalTopBar = staticCompositionLocalOf<TopBarState?> { null }
 
-/** 폰 상단 바. 화면이 올린 제목·동작을 그리고, 아무 화면도 올리지 않았으면 [fallbackTitle](없으면 Moonlet)을 띄운다. */
+/**
+ * 폰 하단 탭 바(떠 있는 알약)가 본문 아래쪽을 가리는 높이. 본문은 탭 바 뒤까지 이어지고,
+ * 스크롤 목록은 끝에 이만큼 빈 칸을 둬 마지막 줄·떠 있는 버튼이 가리지 않게 한다(moonlet #181). 넓은 화면은 0.
+ */
+val LocalBottomBarInset = staticCompositionLocalOf { 0.dp }
+
+/**
+ * 폰 상단 바. 화면이 올린 제목·동작을 그리고, 아무 화면도 올리지 않았으면 [fallbackTitle](없으면 Moonlet)을 띄운다.
+ * 맨 위에서는 화면 바탕과 같은 색, 본문이 스크롤되면 92% 면 + 아래 1dp 선(moonlet #181). 선은 그려 넣기만 해 높이는 그대로다.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBack: (() -> Unit)? = null) {
     val c = MoonletTheme.colors
+    val line = c.line
     TopAppBar(
+        modifier = if (state.scrolled) Modifier.drawWithContent {
+            drawContent()
+            drawRect(line, topLeft = Offset(0f, size.height - 1.dp.toPx()), size = Size(size.width, 1.dp.toPx()))
+        } else Modifier,
         title = {
             val title = state.title ?: fallbackTitle
-            if (title != null) Text(title, Modifier.titleClick(state.onTitleClick), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (title != null) Text(title, Modifier.titleClick(state.onTitleClick), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             else Text("Moonlet", color = c.accent, fontWeight = FontWeight.Bold)
         },
         navigationIcon = {
@@ -107,13 +135,18 @@ fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBac
             }
             state.actions?.invoke()
         },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = c.bg, titleContentColor = c.text),
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = if (state.scrolled) c.surface.copy(alpha = 0.92f) else state.background ?: c.bg,
+            titleContentColor = c.text,
+        ),
     )
 }
 
 /**
  * 화면 틀. 제목·새로고침·[actions](화면 고유 버튼)는 폰에서는 상단 바에 올리고 본문 위에 따로 줄을 두지 않는다.
  * 상단 바가 없는 넓은 화면에서만 본문 머리에 한 줄로 그린다. [onTitleClick]이 있으면 그 제목을 누를 수 있다.
+ * [background]는 화면 바탕(카드 화면은 bg_grouped, 없으면 바깥 바탕 bg). [scrolled]는 본문이 맨 위에서 내려갔는지 —
+ * 폰 상단 바가 이 둘로 색·선을 정한다(moonlet #181).
  */
 @Composable
 fun ScreenScaffold(
@@ -124,6 +157,8 @@ fun ScreenScaffold(
     onBack: (() -> Unit)? = null,
     actions: (@Composable () -> Unit)? = null,
     onTitleClick: (() -> Unit)? = null,
+    background: Color? = null,
+    scrolled: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val topBar = LocalTopBar.current
@@ -147,14 +182,21 @@ fun ScreenScaffold(
                 topBar.actions = null
                 topBar.onTitleClick = null
                 topBar.loading = false
+                topBar.background = null
+                topBar.scrolled = false
             }
         }
         // 컴포지션 중에 다른 상태를 바로 쓰지 않도록 SideEffect로 넘긴다.
-        SideEffect { topBar.loading = loading }
+        SideEffect {
+            topBar.loading = loading
+            topBar.background = background
+            topBar.scrolled = scrolled
+        }
     }
     // 위·아래 여백은 바깥에 두지 않는다. 바깥에 두면 상단 바 아래·하단 막대 위에 스크롤 안 되는 빈 띠가 생긴다(#172).
     // 본문은 스크롤 안쪽에 [ScreenContentPadding]을 준다.
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val bg = if (background != null) Modifier.background(background) else Modifier
+    Column(Modifier.fillMaxSize().then(bg).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (topBar == null) Row(Modifier.padding(top = ScreenEdge), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) {
                 // 아이콘을 본문 왼쪽 선에 맞춘다(IconButton 안쪽 여백만큼 당김).
@@ -168,14 +210,32 @@ fun ScreenScaffold(
             actions?.invoke()
         }
         error?.let { Text(it, Modifier.padding(top = if (topBar == null) 0.dp else ScreenEdge), color = MoonletTheme.colors.danger) }
-        Box(Modifier.fillMaxWidth().weight(1f)) { content() }
+        Box(Modifier.fillMaxWidth().weight(1f)) { CompositionLocalProvider(LocalScreenBackground provides background, content = content) }
     }
 }
 
 private val ScreenEdge = 16.dp
 
-/** [ScreenScaffold] 본문의 위·아래 여백. 스크롤 목록의 contentPadding(또는 스크롤 안쪽 padding)으로 준다. */
-val ScreenContentPadding = PaddingValues(vertical = ScreenEdge)
+/**
+ * [ScreenScaffold] 본문의 위·아래 여백. 스크롤 목록의 contentPadding(또는 스크롤 안쪽 padding)으로 준다.
+ * 폰에서는 아래에 떠 있는 탭 바 높이([LocalBottomBarInset])를 더해 마지막 줄이 탭 바에 가리지 않는다.
+ */
+val ScreenContentPadding: PaddingValues
+    @Composable get() = PaddingValues(top = ScreenEdge, bottom = ScreenEdge + LocalBottomBarInset.current)
+
+/** 목록이 맨 위에서 내려갔는지(상단 바 선 표시용). 스크롤할 때마다가 아니라 참·거짓이 바뀔 때만 다시 그린다. */
+@Composable
+fun LazyListState.scrolledState(): Boolean {
+    val scrolled by remember(this) { derivedStateOf { firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0 } }
+    return scrolled
+}
+
+/** [ScrollState] 판(세로 스크롤 Column). */
+@Composable
+fun ScrollState.scrolledState(): Boolean {
+    val scrolled by remember(this) { derivedStateOf { value > 0 } }
+    return scrolled
+}
 
 /** 제목 누르기. 크기·여백은 그대로 두고 누르는 동작만 더한다(상단 바 높이가 바뀌지 않게). */
 private fun Modifier.titleClick(onClick: (() -> Unit)?): Modifier = if (onClick != null) clickable(onClick = onClick) else this

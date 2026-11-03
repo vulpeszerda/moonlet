@@ -63,7 +63,9 @@ def screen(
 ) -> dict[str, Any]:
     """화면 하나. body의 각 노드는 스크롤 목록의 한 줄이 된다(긴 목록도 가볍게 그리도록).
     actions: 제목 오른쪽에 둘 노드(주로 icon_button). topics: 이 주제가 갱신되면 앱이 다시 불러온다(기본: 메뉴 키).
-    fab: 화면 오른쪽 아래에 떠 있는 button 노드(렌더러 3). title_click: 제목(폰은 상단 바)을 누르면 할 명령(렌더러 6)."""
+    fab: 화면 오른쪽 아래에 떠 있는 button 노드(렌더러 3). title_click: 제목(폰은 상단 바)을 누르면 할 명령(렌더러 6).
+    bg: 화면 바탕 색 이름. 카드·묶음(surface)을 쓰는 화면은 "bg_grouped"(회색 바탕 + 흰 카드, moonlet #181). 없으면 bg.
+    모르는 앱은 이 칸을 무시하고 bg로 그린다."""
     out = {"title": title, "body": _children(body), "actions": actions, "topics": topics, **props}
     if fab:
         out["fab"] = fab
