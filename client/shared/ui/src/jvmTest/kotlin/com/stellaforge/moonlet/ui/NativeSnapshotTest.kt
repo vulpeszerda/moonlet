@@ -11,9 +11,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
+import com.stellaforge.moonlet.core.claude.ClaudeAuthStatus
+import com.stellaforge.moonlet.core.claude.ClaudePendingLogin
 import com.stellaforge.moonlet.core.claude.ClaudeQuota
 import com.stellaforge.moonlet.core.claude.ClaudeQuotaLine
 import com.stellaforge.moonlet.core.messaging.InboxMessage
+import com.stellaforge.moonlet.ui.claude.ClaudeContent
 import com.stellaforge.moonlet.ui.claude.QuotaCard
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Member
@@ -104,6 +107,33 @@ class NativeSnapshotTest {
                             ClaudeQuotaLine("seven_day", "이번 주 여유 · 11/07 09:00에 초기화", "live"),
                         )))
                     }
+                }
+            },
+            // Claude 로그아웃 상태: 상태 카드(오류 글) + 로그인 안내(#207 — 한글은 띄어쓰기에서만 줄바꿈).
+            "native-claude-login" to {
+                ScreenScaffold("Claude", loading = false, error = null, onRefresh = {}, background = MoonletTheme.colors.bgGrouped) {
+                    ClaudeContent(
+                        status = ClaudeAuthStatus(loggedIn = false, error = "상태를 읽지 못했습니다 (exit 1)"),
+                        notice = null, busy = false, onStart = {}, onOpen = {}, onSubmit = {}, onCancel = {},
+                    )
+                }
+            },
+            // Claude 로그인 대기 상태: 단계 설명·승인 URL·코드 입력(#207).
+            "native-claude-pending" to {
+                ScreenScaffold("Claude", loading = false, error = null, onRefresh = {}, background = MoonletTheme.colors.bgGrouped) {
+                    ClaudeContent(
+                        status = ClaudeAuthStatus(
+                            loggedIn = true,
+                            email = "dad@example.com",
+                            subscription = "max",
+                            pending = ClaudePendingLogin(
+                                "https://claude.ai/oauth/authorize?code=true&client_id=example&response_type=code&scope=user%3Ainference&state=abc123",
+                                "2026-11-03T06:00:00Z",
+                                "2026-11-03T06:10:00Z",
+                            ),
+                        ),
+                        notice = null, busy = false, onStart = {}, onOpen = {}, onSubmit = {}, onCancel = {},
+                    )
                 }
             },
         )
