@@ -807,7 +807,7 @@ def module_screen(ctx: UiContext) -> dict:
                 spacing="sm", align="center", wrap=True),  # 큰 글자에서 '하위 일 기다림 N'이 잘리지 않게(issue #86과 같이)
             _module_desc(m) and text(_module_desc(m), style="body_small", color="on_surface_variant"),
             pause_area,
-            spacing="sm", bg="surface_container", radius="lg", padding="lg", width="fill",
+            spacing="sm", bg="surface", radius="lg", padding="lg", width="fill",
         ),
         chips("filter", [(k, f"{label} {counts[k]}" if k in counts else label) for k, label in MODULE_FILTERS], current, action=call("filter")),
         _group(*rows),
