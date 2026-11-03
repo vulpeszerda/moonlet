@@ -241,6 +241,16 @@ def test_home_shows_soon_rows_and_pod(studio):
     assert r.status_code == 400 and "끌 수 없어요" in r.text
 
 
+def test_home_puts_make_menu_before_gpu_cards(studio):
+    # 만들기 메뉴가 첫 화면에 오고 GPU 끄기·켜기 버튼은 그 아래에 둔다(#176)
+    client, _ = studio
+    heads, _ = _people(client)
+    for head, menu in ((heads["kid"], "studio"), (heads["owner"], "studio.private")):
+        text = _json(screen(client, head, menu))
+        order = [text.index(s) for s in ('"이미지 생성"', '"기록"', '"GPU"', "시간당 $0.69")]
+        assert order == sorted(order), menu
+
+
 def test_set_actions_more_redo_and_owner_only_edit(studio):
     client, tool = studio
     heads, ids = _people(client)

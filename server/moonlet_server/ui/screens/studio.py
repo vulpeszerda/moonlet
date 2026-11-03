@@ -412,7 +412,6 @@ def studio_home(ctx: UiContext) -> dict:
         ))
     return screen(
         _title(ctx),
-        *(_pod_card(ctx, t, len(tools_) > 1) for t in tools_),
         rows_ and section("진행 중"),
         rows_ and card(*rows_, spacing="sm"),
         section("만들기"),
@@ -433,6 +432,9 @@ def studio_home(ctx: UiContext) -> dict:
                       trailing=icon("chevron_right", size="m", color="text_faint"), action=navigate(f"{menu}/history")),
             padding="none", spacing="none",
         ),
+        # GPU 카드는 만들기 아래에 둔다 — 만들기 메뉴를 첫 화면에, 끄기·켜기 버튼은 맨 위에서 빼려고(#176).
+        section("GPU"),
+        *(_pod_card(ctx, t, len(tools_) > 1) for t in tools_),
         recent and section("최근 기록"),
         recent and row(*(column(_thumb(ctx, r, TILE), text(r.title, style="label_small", max_lines=1, width=TILE),
                                 spacing="xs", click=_open(menu, r)) for r in recent), spacing="sm"),
