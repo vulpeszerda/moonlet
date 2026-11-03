@@ -41,6 +41,7 @@ SNAPSHOTS = [
     ("tf-module", "tf/module", {"node": "tftf:/", "addr": "/DV"}),
     ("tf-ticket", "tf/ticket", {"node": "tftf:/", "t": "UP-10"}),
     ("tf-past", "tf/past", {"node": "tftf:/"}),
+    ("tf-flows", "tf/flows", {"node": "tftf:/"}),
     ("tf-log", "tf/log", {"node": "tftf:/", "run": "R-12"}),
     ("tf-send", "tf/send", {"node": "tftf:/"}),
     ("tf-access", "tf/access", {}),
