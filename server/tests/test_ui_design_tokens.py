@@ -56,6 +56,15 @@ def test_card_screens_use_grouped_background(env):
     assert {bg for name, bg in bgs.items() if name not in grouped} == {None}
 
 
+def test_cards_on_grouped_background_stay_visible(env):
+    # 라이트 테마에서 surface_container = bg_grouped(#F6F8FA)라 그 위 카드가 사라진다(moonlet #189). 카드 면은 surface
+    for name, r in render_snapshots(env, V3):
+        if r.json().get("bg") != "bg_grouped":
+            continue
+        same = [n.get("type") for n in walk(r.json().get("body")) if n.get("bg") in ("bg_grouped", "surface_container")]
+        assert not same, f"{name}: 바탕과 같은 색 카드 {same}"
+
+
 def test_every_node_type_is_in_design_system_doc():
     doc = DOC.read_text()
     table = [line for line in doc.splitlines() if line.startswith("|")]
