@@ -352,15 +352,22 @@ def _step_from(board: dict, members: list[tuple[dict, dict | None]]) -> dict:
                    key=lambda p: p[0].get("progress_at") or p[0].get("updated_at") or 0, reverse=True)
     x, m = (doing or leaves)[0]
     who = _who(names, x["to"])
+    # 차례인 티켓이 모두 알림(fyi) todo면 tf가 일부러 다음 실행까지 미루는 중 — 깨울 시각까지는 멈춤이 아니다(issue #192, tf #268)
+    fyi_only = all(p.get("fyi") and p["status"] == "todo" for p, _ in leaves)
+    wake = max((p.get("fyi_wake_at") or 0 for p, _ in leaves), default=0) if fyi_only else 0
     if x["status"] == "doing":
         when = _ago(x.get("progress_at") or x.get("updated_at"))
         line = f"{who} 처리 중 · {md.plain(x['progress']) if x.get('progress') else _title_of(x)}" + (f" · {when}" if when else "")
+    elif fyi_only:
+        line = f"{who} 알림 대기 · 다음 실행에 함께" + (f" · 늦어도 {_hm(wake)}" if wake else "")
     else:
         line = f"{who} 차례를 기다려요 · {_title_of(x)}"
     paused = next(((p, mm) for p, mm in members if mm and mm.get("paused")), None)
     last = max((v for p, _ in members for v in (p.get("updated_at"), p.get("progress_at"), p.get("created_at")) if v), default=0)
     if paused:
         stalled = f"{_who(names, paused[1]['address'])} 모듈이 멈춤 — {paused[1]['paused'].get('reason') or '이유 없음'}"
+    elif fyi_only and time.time() - max(last, wake) <= STALL_SECONDS:
+        stalled = None
     elif time.time() - last > STALL_SECONDS:
         stalled = f"2시간 넘게 그대로예요 · 마지막 움직임 {_ago(last)}"
     else:
