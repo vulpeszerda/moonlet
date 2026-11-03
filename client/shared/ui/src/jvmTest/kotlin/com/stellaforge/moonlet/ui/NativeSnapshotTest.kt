@@ -104,7 +104,8 @@ class NativeSnapshotTest {
                         )))
                         QuotaCard(ClaudeQuota(listOf(
                             ClaudeQuotaLine("five_hour", "5시간 세션 초기화됨", "idle"),
-                            ClaudeQuotaLine("seven_day", "이번 주 여유 · 11/07 09:00에 초기화", "live"),
+                            // %가 안 오면 "여유" 대신 숫자가 빠졌다고 쓴다(LEADER-409)
+                            ClaudeQuotaLine("seven_day", "이번 주 %를 아직 못 받음 · 11/07 09:00에 초기화", "idle"),
                         )))
                     }
                 }

@@ -42,10 +42,10 @@ def _line(key: str, name: str, w: dict, until: float | None, now: float) -> dict
         return _limited(key, name, until or resets)
     tail = f" · {hm(resets)}에 초기화" if resets is not None else ""
     used = _num(w.get("utilization"))
-    if used is None:  # 사용률이 안 오면 상태만
+    if used is None:  # 사용률이 안 오면 숫자가 빠졌다는 게 드러나게 — "여유"처럼 %를 감추는 글은 쓰지 않는다(LEADER-409)
         warn = w.get("status") == "allowed_warning"
-        return {"window": key, "name": name, "remaining": None, "resets_at": resets, "tone": "human" if warn else "live",
-                "label": f"{name} {'곧 한도' if warn else '여유'}{tail}"}
+        return {"window": key, "name": name, "remaining": None, "resets_at": resets, "tone": "human" if warn else "idle",
+                "label": f"{name} {'곧 한도 · ' if warn else ''}%를 아직 못 받음{tail}"}
     pct = round(used * 100 if used <= 1 else used)  # 0~1 비율로 온다(설계), 백분율이 와도 그대로
     remaining = max(0, min(100, 100 - pct))
     return {"window": key, "name": name, "remaining": remaining, "resets_at": resets, "tone": tone_for(remaining),
