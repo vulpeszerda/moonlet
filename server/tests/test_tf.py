@@ -355,7 +355,7 @@ def _flow_group(body):
 
 
 def _flow_rows(group):
-    """흐름 줄마다 (시작 티켓 id, 알약 글, 글들)."""
+    """흐름 줄마다 (보일 티켓 id, 알약 글, 글들) — 시작 티켓이 끝났으면 제목을 대신한 티켓(DV-256)."""
     out = []
     for r in [n for n in walk(group) if n.get("type") == "row" and (n.get("click") or {}).get("route") == "tf/ticket"]:
         pills = [n.get("text") or n.get("label") for n in walk(r) if n.get("type") in ("status", "badge")]
@@ -510,6 +510,27 @@ def test_flow_tile_counts_every_open_trace_root(env):
     assert ("흐름", "3") in _tiles(body) and "내 지시" not in [name for name, _ in _tiles(body)]
     # 보기 전용 하위 tf 타일은 그대로
     assert [name for name, _ in _tiles(screen(client, owner, "tf/node", node="tftf:/DV").json()["body"])] == ["처리 중", "멈춤"]
+
+
+def test_flow_row_id_title_link_agree_when_root_closed(env):
+    # LEADER-398(집주인 신고): 타이머가 시작한 흐름은 시작 티켓(EW-1768)이 '정기 일정 watch' 같은 빈 껍데기로 먼저 끝나,
+    # 번호·링크는 EW-1768인데 제목은 대신한 DV-257 것이라 눌러도 엉뚱한 티켓으로 갔다(DV-256). 셋이 같은 티켓을 가리켜야 한다.
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["board"] = _mine_board(
+        [_mod("/EngineWatcher", "엔진 점검", closed=[_tk("EW-1768", "/EngineWatcher", "done", title="정기 일정 watch")]),
+         _mod("/DV", "구축", doing=[_tk("DV-257", "/DV", progress="고치는 중", trace="/:EW-1768",
+                                       title="엔진 메인 루프가 매 바퀴 스스로 깨워 CPU를 계속 씀")])],
+        [],
+    )
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
+    rows = {tid: (pill, t) for tid, pill, t in _flow_rows(_flow_group(body)[1])}
+    assert set(rows) == {"DV-257"}  # 번호가 이미 DV-257이면 제목·링크도 DV-257일 수밖에 없다
+    assert "엔진 메인 루프가 매 바퀴 스스로 깨워 CPU를 계속 씀" in rows["DV-257"][1]
+    clicks = {n["click"]["params"]["t"] for n in walk(body) if (n.get("click") or {}).get("route") == "tf/ticket"}
+    assert clicks == {"DV-257"}  # 눌러도 EW-1768(끝난 빈 껍데기)이 아니라 지금 일하는 DV-257로 간다
 
 
 def test_mine_pill_is_who_is_working(env):
@@ -1093,7 +1114,8 @@ def test_flows_past_shows_closed_flows_newest_first(env):
     assert_known_types(page)
     # DV-60은 아직 열린 LEADER-200 흐름과 한 흐름이라 빠진다(일부만 끝난 흐름은 '진행 중인 흐름' 쪽)
     targets = [n["click"]["params"]["t"] for n in walk(page["body"]) if (n.get("click") or {}).get("route") == "tf/ticket"]
-    assert targets == ["LEADER-100", "LEADER-90"]  # 최신(1분 전) 먼저
+    # LEADER-90(시작 티켓)은 안 보여 DV-50으로 제목을 대신하니, 번호·링크도 DV-50으로 함께 바뀐다(DV-256)
+    assert targets == ["LEADER-100", "DV-50"]  # 최신(1분 전) 먼저
     heads = [t for t in texts(page) if t in ("첫 배포", "고친 것")]
     assert heads == ["첫 배포", "고친 것"]
 
