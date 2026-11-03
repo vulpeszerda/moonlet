@@ -194,11 +194,13 @@ private fun InviteDialog(roles: List<Role>, onDismiss: () -> Unit, onInvite: (St
             TextButton(onClick = { onInvite(email, role!!) }, enabled = email.contains('@') && role != null) { Text("초대") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+        // 기본 바탕(surfaceContainerHigh = 라이트 track)은 안 고른 칩 면과 같아 칩이 안 보인다(moonlet #190)
+        containerColor = MoonletTheme.colors.surface,
     )
 }
 
 @Composable
-private fun MemberDialog(
+internal fun MemberDialog(
     member: Member,
     roles: List<Role>,
     onDismiss: () -> Unit,
@@ -227,5 +229,6 @@ private fun MemberDialog(
                 Text(if (confirmRemove) "정말 삭제" else "삭제", color = MaterialTheme.colorScheme.error)
             }
         },
+        containerColor = MoonletTheme.colors.surface,
     )
 }

@@ -41,8 +41,8 @@ echo "==> 3/3 index.html"
         echo "<figure><div class=\"row\"><a href=\"png/$name.full.png\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"></a>"
         echo "<img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\"><img src=\"png/$name.x130.phone.png\" alt=\"$name 1.3배\"></div><figcaption>$name</figcaption></figure>"
     done
-    # 네이티브 화면('나'·메시지 — NativeSnapshotTest)
-    for name in native-me native-messages; do
+    # 네이티브 화면('나'·메시지·구성원 편집 대화상자 — NativeSnapshotTest)
+    for name in native-me native-messages native-member-dialog; do
         echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\">"
         echo "<img src=\"png/$name.x130.phone.png\" alt=\"$name 1.3배\"></div><figcaption>$name(네이티브)</figcaption></figure>"
     done
