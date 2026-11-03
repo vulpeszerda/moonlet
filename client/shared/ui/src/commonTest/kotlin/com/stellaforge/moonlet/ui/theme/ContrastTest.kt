@@ -43,6 +43,10 @@ class ContrastTest {
         "status_idle_text/bg" to (statusIdleText to statusIdleBg),
         "status_done_text/bg" to (statusDoneText to statusDoneBg),
         "text/status_idle_bg" to (text to statusIdleBg),
+        // Claude '남은 사용량' 줄: 흰 카드(surface) 위 상태색 글자(moonlet #204)
+        "status_live_text/surface" to (statusLiveText to surface),
+        "status_human_text/surface" to (statusHumanText to surface),
+        "status_blocked_text/surface" to (statusBlockedText to surface),
         // 칩(moonlet #180): 고른 칩 글자 = bg on text, 안 고른 칩 글자 = text on track
         "bg/text(고른 칩 글자)" to (bg to text),
         "text/track(안 고른 칩 글자)" to (text to track),
