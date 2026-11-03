@@ -1,6 +1,5 @@
 package com.stellaforge.moonlet.ui.admin
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,9 +9,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +36,7 @@ import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Member
 import com.stellaforge.moonlet.core.model.Role
 import com.stellaforge.moonlet.core.model.UserStatus
+import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.MoonletChip
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.TextPill
@@ -44,6 +44,7 @@ import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
+import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 
 internal class MembersViewModel(
@@ -91,20 +92,15 @@ internal fun MembersScreen(core: MoonletCore, me: Me) {
     var inviting by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Member?>(null) }
 
-    ScreenScaffold(
-        title = "구성원",
+    MembersContent(
+        members = vm.members,
+        meId = me.user.id,
         loading = vm.loading,
         error = vm.error,
         onRefresh = vm::load,
-        actions = { IconButton(onClick = { inviting = true }) { Icon(MoonletIcons.Add, contentDescription = "초대") } },
-    ) {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = ScreenContentPadding) {
-            items(vm.members, key = { it.id }) { member ->
-                val editable = !member.isOwner && member.id != me.user.id
-                MemberRow(member, onClick = if (editable) ({ editing = member }) else null)
-            }
-        }
-    }
+        onInvite = { inviting = true },
+        onEdit = { editing = it },
+    )
 
     if (inviting) {
         InviteDialog(vm.roles, onDismiss = { inviting = false }, onInvite = { email, role ->
@@ -133,9 +129,40 @@ internal fun MembersScreen(core: MoonletCore, me: Me) {
     }
 }
 
+/** 구성원 목록 화면(상태 없음 — 스냅샷에서도 그린다). 집주인·나는 편집할 수 없다. */
 @Composable
-private fun MemberRow(member: Member, onClick: (() -> Unit)?) {
-    Card(Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it }) {
+internal fun MembersContent(
+    members: List<Member>,
+    meId: Int,
+    loading: Boolean,
+    error: String?,
+    onRefresh: () -> Unit,
+    onInvite: () -> Unit,
+    onEdit: (Member) -> Unit,
+) {
+    val list = rememberLazyListState()
+    ScreenScaffold(
+        title = "구성원",
+        loading = loading,
+        error = error,
+        onRefresh = onRefresh,
+        actions = { IconButton(onClick = onInvite) { Icon(MoonletIcons.Add, contentDescription = "초대") } },
+        // 회색 바탕 + 흰 카드(#181 안 D, UP-166) — 다른 화면과 같은 층 나누기.
+        background = MoonletTheme.colors.bgGrouped,
+        scrolled = list.scrolledState(),
+    ) {
+        LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = ScreenContentPadding) {
+            items(members, key = { it.id }) { member ->
+                val editable = !member.isOwner && member.id != meId
+                MemberRow(member, onClick = if (editable) ({ onEdit(member) }) else null)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MemberRow(member: Member, onClick: (() -> Unit)?) {
+    MoonletCard(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(member.label, style = MaterialTheme.typography.titleSmall)

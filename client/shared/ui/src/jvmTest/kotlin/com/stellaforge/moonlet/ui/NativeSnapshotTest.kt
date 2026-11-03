@@ -19,6 +19,7 @@ import com.stellaforge.moonlet.core.model.UserStatus
 import com.stellaforge.moonlet.core.realtime.ConnectionState
 import com.stellaforge.moonlet.core.settings.TextScale
 import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.admin.MembersContent
 import com.stellaforge.moonlet.ui.me.MeContent
 import com.stellaforge.moonlet.ui.messages.MessagesContent
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -49,6 +50,13 @@ class NativeSnapshotTest {
         InboxMessage("m1", "message", "엄마: 장보기", "우유랑 계란 사 왔어요", "2026-10-27T08:05:00Z", senderId = 1, senderName = "엄마"),
     )
 
+    private val members = listOf(
+        Member(2, "dad@example.com", "아빠", role = RoleRef("captain", "Captain"), status = UserStatus.ACTIVE, isOwner = true, createdAt = ""),
+        me.user,
+        Member(3, "kid@example.com", "첫째", role = RoleRef("crew", "Crew"), status = UserStatus.INVITED, isOwner = false, createdAt = ""),
+        Member(4, "guest@example.com", role = RoleRef("guest", "Guest"), status = UserStatus.DISABLED, isOwner = false, createdAt = ""),
+    )
+
     @Test
     fun drawNativeScreens() {
         val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let(::File) ?: return
@@ -56,6 +64,10 @@ class NativeSnapshotTest {
         val screens: Map<String, @Composable () -> Unit> = mapOf(
             "native-me" to {
                 MeContent(me, ThemeMode.SYSTEM, TextScale.NORMAL, ConnectionState.Connected, 58, {}, {}, {})
+            },
+            // 구성원(#191): 집주인·나(편집 불가)·초대됨·비활성 줄.
+            "native-members" to {
+                MembersContent(members, meId = me.user.id, loading = false, error = null, onRefresh = {}, onInvite = {}, onEdit = {})
             },
             "native-messages" to {
                 // 앱에서는 ScreenScaffold가 주는 좌우 여백 안에 그려진다(위아래 여백은 목록 안쪽, #172).
