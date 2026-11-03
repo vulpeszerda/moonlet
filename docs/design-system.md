@@ -53,7 +53,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 영상 | 누르면 재생(반복·소리 없음) · 대체 표시(포스터 + 브라우저 재생) | 미디어 스튜디오 | `video` | `VideoPlayer`(Android) · 다른 기기는 `fallback` |
 | 앱 바 | 기본·하위 | 모든 화면 | (화면 `title`) | `shell/` |
 | 채널 목록 | 폰 홈·데스크톱 사이드바 | 홈·Shell | `list_item` | `ListRow` |
-| 하단 탭 바 | — | Shell | — | `shell/` |
+| 하단 탭 바 | 고른 칸 = 채운 아이콘 + 굵은 글자(`text`) · 안 고른 칸 = 윤곽 아이콘 + 보통 글자(`text_muted`), 알약 없음 | Shell(폰) | (메뉴 `icon_path` · `icon_path_outlined`) | `shell/` |
 | 업데이트 배너 | — | Shell | — | `update/` |
 | 섹션 머리 | — | 홈·tf·나 | `section` | `SectionHeader` |
 | 리스트 행 | 기본·large | 체크리스트·tf·홈 | `list_item` | `ListRow` |
@@ -70,7 +70,8 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 떠 있는 버튼 | — | 체크리스트 | 화면 `fab` | `FloatingAction` |
 | 아이콘 버튼 | — | 모든 곳 | `icon_button` | (Material 그대로) |
 | 텍스트 입력 | — | 체크리스트·메시지 | `text_field` | (Material 그대로) |
-| 분할 버튼 / 칩 | segmented·chips | 체크리스트·나 | `chips` | `Segmented` |
+| 분할 버튼 | segmented | 나·미디어 스튜디오 | `chips` style="segmented" | `Segmented` |
+| 칩 | 테두리 없는 알약(36dp) · 고른 칩 = `text` 면 + `bg` 글자 + ✓ · 안 고른 칩 = `track` 면 + `text` 글자 | tf 답하기·체크리스트·미디어 스튜디오·구성원·역할 | `chips` | `MoonletChip` |
 | 체크·스위치 | 네모·circle | 체크리스트·홈 | `checkbox` · `switch` | `RoundCheck` |
 | 확인 대화상자 | — | 위험 동작 | 명령 `call.confirm` | (Material 그대로) |
 | 토스트 | 기본·실행 취소 | 액션 결과 | 명령 `toast` | `UndoSnackbar` |
@@ -78,6 +79,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 ### 배치 규칙
 - 위험 동작(`danger`)은 채운 버튼으로 쓰지 않고(테두리 버튼), 화면 맨 위에 두지 않는다.
 - 조건부 버튼은 늘 같은 자리에 나온다. 조건이 안 맞으면 흐리게(`enabled: false`) 두고, 권한이 없을 때만 숨긴다.
+- 고른 상태(칩·하단 탭)는 파랑이 아니라 먹색 반전·채운 아이콘으로 보인다. 파랑(`accent`)은 주 버튼과 링크에만 쓴다(UP-165).
 
 ## 새 컴포넌트 추가 순서
 1. 이 문서의 컴포넌트 표에 행을 더한다.

@@ -25,7 +25,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,6 +70,7 @@ import com.stellaforge.moonlet.ui.components.CardVariant
 import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletCard
+import com.stellaforge.moonlet.ui.components.MoonletChip
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.IconSize
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -365,7 +365,7 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
         node.objects("options").forEach { option ->
             val value = option.str("value") ?: return@forEach
             val isSelected = value in selected
-            FilterChip(
+            MoonletChip(
                 selected = isSelected,
                 onClick = {
                     val next: JsonElement = if (multi) {
@@ -376,7 +376,7 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
                     scope.onEdit(id, next)
                     scope.onCommands(node.commands("action"))
                 },
-                label = { Text(option.str("label") ?: value) },
+                label = option.str("label") ?: value,
             )
         }
     }

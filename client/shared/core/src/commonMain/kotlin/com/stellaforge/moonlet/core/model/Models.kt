@@ -18,6 +18,8 @@ data class Menu(
     /** 아이콘 이름과 경로 데이터(서버 ui/icons.py). 경로째 오므로 새 아이콘도 앱 배포 없이 그린다. */
     val icon: String? = null,
     @SerialName("icon_path") val iconPath: String? = null,
+    /** 하단 막대의 안 고른 칸에 그리는 윤곽 모양(moonlet #180). 없으면 [iconPath]를 쓴다. */
+    @SerialName("icon_path_outlined") val iconPathOutlined: String? = null,
     /** 폰 하단 막대 순서. 없으면 막대에 두지 않고 '전체' 화면에서 연다. */
     val pin: Int? = null,
 ) {

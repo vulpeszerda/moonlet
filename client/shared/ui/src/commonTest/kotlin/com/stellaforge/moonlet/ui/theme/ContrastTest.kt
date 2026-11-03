@@ -35,6 +35,9 @@ class ContrastTest {
         "status_idle_text/bg" to (statusIdleText to statusIdleBg),
         "status_done_text/bg" to (statusDoneText to statusDoneBg),
         "text/status_idle_bg" to (text to statusIdleBg),
+        // 칩(moonlet #180): 고른 칩 글자 = bg on text, 안 고른 칩 글자 = text on track
+        "bg/text(고른 칩 글자)" to (bg to text),
+        "text/track(안 고른 칩 글자)" to (text to track),
     ) + avatars.mapIndexed { i, c -> "on_accent/avatar_${i + 1}" to (onAccent to c) }
 
     // 쉼(idle) 점은 늘 글과 함께 쓰는 흐린 표시라 3:1 대상에서 뺀다.
@@ -44,6 +47,12 @@ class ContrastTest {
         "status_blocked/surface" to (statusBlocked to surface),
         "status_done/surface" to (statusDone to surface),
         "text_muted/surface(빈 둥근 체크 테두리)" to (textMuted to surface),
+        // 고른 칩(text 면)이 놓이는 카드·안 고른 칩과 구별되는지(moonlet #180). 답하기 카드 = surface_container_high.
+        "text/surface_container_high(고른 칩/답하기 카드)" to (text to materialScheme().surfaceContainerHigh),
+        "text/status_human_bg(고른 칩/결정 카드)" to (text to statusHumanBg),
+        "text/track(고른 칩/안 고른 칩)" to (text to track),
+        // 하단 탭(moonlet #180): 고른 칸 = text, 안 고른 칸 = text_muted, 바 = surface
+        "text/surface(고른 탭)" to (text to surface),
     )
 
     @Test

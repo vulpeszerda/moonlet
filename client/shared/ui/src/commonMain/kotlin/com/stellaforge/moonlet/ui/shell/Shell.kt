@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,10 +85,17 @@ internal const val ALL = "home/all"
 private const val MAX_TABS = 5
 
 /**
- * 하단 막대 칸. 아이콘은 서버가 준 경로 데이터(iconPath)로 그리고, 앱이 정한 칸('전체')만 icon을 쓴다.
- * badge = 숫자 뱃지(0이면 숨김).
+ * 하단 막대 칸. 아이콘은 서버가 준 경로 데이터로 그린다 — 고른 칸은 채운 모양(iconPath), 안 고른 칸은 윤곽 모양
+ * (iconPathOutlined, 없으면 iconPath). 앱이 정한 칸('전체')만 icon을 쓴다. badge = 숫자 뱃지(0이면 숨김).
  */
-internal data class Tab(val key: String, val label: String, val iconPath: String?, val icon: ImageVector? = null, val badge: Int = 0)
+internal data class Tab(
+    val key: String,
+    val label: String,
+    val iconPath: String?,
+    val icon: ImageVector? = null,
+    val badge: Int = 0,
+    val iconPathOutlined: String? = null,
+)
 
 /**
  * 폰 하단 막대(메뉴 3안 UP-63): 맨 왼쪽 홈 + pin 순 메뉴 + 맨 끝 늘 '전체'(모든 메뉴 목록).
@@ -99,8 +107,8 @@ internal fun phoneTabs(me: Me, badges: Map<String, Int> = emptyMap()): List<Tab>
     val pinned = me.menus.pinned().take(MAX_TABS - 2)
     val onBar = pinned.map { it.key }.toSet() + Menu.HOME
     val rest = me.menus.filter { it.key !in onBar }.sumOf { badges[it.key] ?: 0 }
-    return listOfNotNull(home?.let { Tab(it.key, it.title, it.iconPath, badge = badges[it.key] ?: 0) }) +
-        pinned.map { Tab(it.key, it.title, it.iconPath, badge = badges[it.key] ?: 0) } +
+    fun tab(m: Menu) = Tab(m.key, m.title, m.iconPath, badge = badges[m.key] ?: 0, iconPathOutlined = m.iconPathOutlined)
+    return listOfNotNull(home?.let(::tab)) + pinned.map(::tab) +
         Tab(if (home != null) ALL else ME, "전체", null, MoonletIcons.Menu, badge = rest)
 }
 
@@ -117,23 +125,36 @@ internal fun selectedMenu(me: Me, key: String): Menu? =
     if (key == ALL) me.menus.firstOrNull { it.key == Menu.HOME }?.let { Menu(ALL, "전체", it.group, it.order) }
     else me.menus.firstOrNull { it.key == key }
 
+/**
+ * 고른 칸 = 채운 아이콘 + 굵은 글자(`text`), 안 고른 칸 = 윤곽 아이콘 + 보통 글자(`text_muted`). 알약(indicator)은 없다 —
+ * 파랑은 주 버튼·링크 몫이다(moonlet #180, UP-165). 칸 구성은 UP-63 그대로.
+ */
 @Composable
 internal fun PhoneBar(tabs: List<Tab>, activeTab: String, onSelect: (String) -> Unit) {
     val c = MoonletTheme.colors
     NavigationBar(containerColor = c.surface, contentColor = c.text) {
         tabs.forEach { tab ->
+            val selected = tab.key == activeTab
             NavigationBarItem(
-                selected = tab.key == activeTab,
+                selected = selected,
                 onClick = { onSelect(tab.key) },
                 icon = {
                     BadgedBox(badge = { if (tab.badge > 0) CountBadge(tab.badge) }) {
-                        Icon(tab.icon ?: rememberPathIcon(tab.iconPath) ?: MoonletIcons.Home, contentDescription = null)
+                        val path = if (selected) tab.iconPath else tab.iconPathOutlined ?: tab.iconPath
+                        Icon(tab.icon ?: rememberPathIcon(path) ?: MoonletIcons.Home, contentDescription = null)
                     }
                 },
-                label = { Text(tab.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                label = {
+                    Text(
+                        tab.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                    )
+                },
                 colors = NavigationBarItemDefaults.colors(
-                    indicatorColor = c.accentSoft,
-                    selectedIconColor = c.onAccentSoft,
+                    indicatorColor = Color.Transparent,
+                    selectedIconColor = c.text,
                     selectedTextColor = c.text,
                     unselectedIconColor = c.textMuted,
                     unselectedTextColor = c.textMuted,

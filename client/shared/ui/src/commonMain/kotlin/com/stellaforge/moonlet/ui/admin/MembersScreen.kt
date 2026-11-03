@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +37,7 @@ import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Member
 import com.stellaforge.moonlet.core.model.Role
 import com.stellaforge.moonlet.core.model.UserStatus
+import com.stellaforge.moonlet.ui.components.MoonletChip
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -164,7 +164,7 @@ private fun StatusBadge(status: UserStatus) = when (status) {
 private fun RolePicker(roles: List<Role>, selected: String?, onSelect: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         roles.forEach { role ->
-            FilterChip(selected = role.key == selected, onClick = { onSelect(role.key) }, label = { Text(role.name) })
+            MoonletChip(selected = role.key == selected, onClick = { onSelect(role.key) }, label = role.name)
         }
     }
 }

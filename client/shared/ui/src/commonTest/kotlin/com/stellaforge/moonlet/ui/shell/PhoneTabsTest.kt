@@ -83,4 +83,12 @@ class PhoneTabsTest {
         val old = me(Menu(Menu.HOME, "홈", "main", 0), Menu(Menu.MESSAGES, "메시지", "main", 5))
         assertEquals(listOf("홈", "전체"), phoneTabs(old).map { it.label })
     }
+
+    @Test
+    fun tabsCarryOutlinedIconForUnselectedState() {
+        // 안 고른 칸은 윤곽 모양(moonlet #180). 서버가 안 주면(옛 서버) null — 막대는 채운 모양을 그대로 쓴다.
+        val withOutline = Menu(Menu.HOME, "홈", "main", 0, iconPath = "M1,1z", iconPathOutlined = "M2,2z")
+        assertEquals(listOf("M2,2z", null), phoneTabs(me(withOutline)).map { it.iconPathOutlined })
+        assertEquals(null, phoneTabs(me(home)).first().iconPathOutlined)
+    }
 }
