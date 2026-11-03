@@ -10,7 +10,6 @@ struct MoonletIOSApp: App {
         WindowGroup {
             ComposeView()
                 .ignoresSafeArea()
-                .preferredColorScheme(.dark)
                 // Google 로그인 후 앱으로 돌아오는 리다이렉트 URL 처리
                 .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
         }

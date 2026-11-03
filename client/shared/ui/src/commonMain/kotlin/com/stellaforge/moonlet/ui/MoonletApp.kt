@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -23,9 +24,13 @@ import com.stellaforge.moonlet.ui.login.LoginScreen
 import com.stellaforge.moonlet.ui.shell.Shell
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 
-/** 모든 플랫폼이 공유하는 앱 진입 컴포저블. [core]는 플랫폼 앱이 한 번만 만들어 넘긴다. */
+/**
+ * 모든 플랫폼이 공유하는 앱 진입 컴포저블. [core]는 플랫폼 앱이 한 번만 만들어 넘긴다.
+ * [onDarkThemeChanged]는 실제로 적용된 라이트/다크 상태가 바뀔 때마다 불린다(기기 설정이 아니라
+ * '나' 화면에서 고른 테마 포함). 플랫폼 앱이 상태 표시줄 등 OS 바깥 틀의 아이콘 색을 맞출 때 쓴다.
+ */
 @Composable
-fun MoonletApp(core: MoonletCore) {
+fun MoonletApp(core: MoonletCore, onDarkThemeChanged: (Boolean) -> Unit = {}) {
     // 세션 복원은 MoonletCore가 생성 시점에 스스로 시작한다(화면 없이 푸시로 깨어난 경우도 포함).
     val state by core.session.state.collectAsState()
     // 서버 정의 화면의 이미지 로더. 네트워크 가져오기는 플랫폼마다 자동 등록에 기대지 않고 명시한다.
@@ -34,6 +39,8 @@ fun MoonletApp(core: MoonletCore) {
     val mode by core.appearance.mode.collectAsState()
     val textScale by core.appearance.textScale.collectAsState()
     MoonletTheme(mode, textScale.factor) {
+        val isDark = MoonletTheme.colors.isDark
+        SideEffect { onDarkThemeChanged(isDark) }
         // 배경은 시스템 바 뒤까지 칠하고, 내용은 상태바·노치·키보드를 피한다.
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.safeDrawingPadding()) {
