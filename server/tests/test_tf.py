@@ -358,6 +358,32 @@ def test_claude_status_api_has_same_quota_lines(env):
     assert quota["at"] and quota["lines"][0]["resets_at"]
 
 
+def test_claude_quota_from_account_usage(env, monkeypatch):
+    # 계정 토큰 조회(UP-177)가 되면 board에 %가 없어도(운영 2026-11-04 값) 두 화면 모두 % 줄
+    from moonlet_server import claude_quota
+    from moonlet_server.claude_login import ClaudeStatus
+
+    client, bin_dir = env
+    owner = login(client, OWNER)
+
+    async def fake_status():
+        return ClaudeStatus(logged_in=True, email=OWNER, auth_method="claude.ai", subscription="max", error=None)
+
+    client.app.state.claude_login.status = fake_status
+    now = time.time()
+    resets, weekly = now + 7200, now + 5 * 86400
+    write_quota(bin_dir, {"windows": [
+        {"type": "five_hour", "status": "allowed", "utilization": None, "resets_at": resets, "at": now},
+        {"type": "seven_day", "status": "allowed_warning", "utilization": None, "resets_at": weekly, "at": now},
+    ], "limited_until": None})
+    monkeypatch.setattr(claude_quota, "oauth_usage", lambda: {
+        "five_hour": {"utilization": 0.62, "resets_at": resets, "at": now},
+        "seven_day": {"utilization": 0.9, "resets_at": weekly, "at": now}})
+    want = [f"5시간 세션 38% 남음 · {kst_hm(resets)}에 초기화", f"이번 주 10% 남음 · {kst_hm(weekly)}에 초기화"]
+    assert claude_texts(client, owner) == want
+    assert [l["label"] for l in client.get("/api/claude/status", headers=owner).json()["quota"]["lines"]] == want
+
+
 def test_answer_and_bulk_ack_go_through_apply_with_via(env):
     client, bin_dir = env
     owner = login(client, OWNER)

@@ -500,8 +500,8 @@ _hm = claude_quota.hm
 
 def _claude_line(boards: list[dict]):
     """Claude 계정 남은 사용량 — 5시간 세션·이번 주 두 줄(AR-22, LEADER-402). 계산은 claude_quota(전체메뉴 > Claude 화면과 같음).
-    tf board에 claude_quota 칸이 없으면 그리지 않는다."""
-    quota = claude_quota.quota_lines(boards)
+    %는 계정 토큰 조회(UP-177)에서, 그게 안 되면 board 값만으로. 둘 다 없으면 그리지 않는다."""
+    quota = claude_quota.quota_lines(boards, usage=claude_quota.oauth_usage())
     if not quota:
         return None
     return column(
