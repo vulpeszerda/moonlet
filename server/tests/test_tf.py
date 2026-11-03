@@ -233,11 +233,15 @@ def test_claude_line_usage_and_limit(env):
     ], "limited_until": weekly})
     assert claude_texts(client, owner) == [f"5시간 세션 60% 남음 · {kst_hm(resets)}에 초기화",
                                            f"이번 주 한도 — {kst_hm(weekly)}에 다시 시작"]
-    # 사용률이 안 오면 상태만
+    # 사용률이 안 오면 "여유" 대신 %가 빠졌다고 쓴다(LEADER-409). 2026-11-04 운영 tf 공용 파일 값: 두 창 모두 utilization null
     write_quota(bin_dir, {"windows": [
-        {"type": "five_hour", "status": "allowed_warning", "utilization": None, "resets_at": resets, "at": now},
+        {"type": "five_hour", "status": "allowed", "utilization": None, "resets_at": resets, "at": now},
+        {"type": "seven_day", "status": "allowed_warning", "utilization": None, "resets_at": weekly, "at": now},
     ], "limited_until": None})
-    assert claude_block(body_now(client, owner))[1] == [(f"5시간 세션 곧 한도 · {kst_hm(resets)}에 초기화", "human")]
+    lines = claude_block(body_now(client, owner))[1]
+    assert lines == [(f"5시간 세션 %를 아직 못 받음 · {kst_hm(resets)}에 초기화", "idle"),
+                     (f"이번 주 곧 한도 · %를 아직 못 받음 · {kst_hm(weekly)}에 초기화", "human")]
+    assert not any("여유" in text for text, _ in lines)
 
 
 def test_claude_quota_tone_thresholds():
