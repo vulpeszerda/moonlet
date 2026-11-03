@@ -12,7 +12,9 @@ import androidx.compose.ui.unit.Density
 import com.stellaforge.moonlet.core.messaging.InboxMessage
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Member
+import com.stellaforge.moonlet.core.model.Role
 import com.stellaforge.moonlet.core.model.RoleRef
+import com.stellaforge.moonlet.ui.admin.MemberDialog
 import com.stellaforge.moonlet.core.model.UserStatus
 import com.stellaforge.moonlet.core.realtime.ConnectionState
 import com.stellaforge.moonlet.core.settings.TextScale
@@ -33,6 +35,11 @@ class NativeSnapshotTest {
         user = Member(1, "mom@example.com", "엄마", role = RoleRef("crew", "Crew"), status = UserStatus.ACTIVE, isOwner = false, createdAt = ""),
         permissions = emptyList(),
         menus = emptyList(),
+    )
+    private val roles = listOf(
+        Role("captain", "선장", isSystem = true, editable = false, permissions = emptyList(), memberCount = 1),
+        Role("crew", "선원", isSystem = true, editable = true, permissions = emptyList(), memberCount = 3),
+        Role("guest", "손님", isSystem = false, editable = true, permissions = emptyList(), memberCount = 0),
     )
     // 알림센터(UP-90): tf 의견 요청 · 앱 소식. 사람이 보낸 옛 메시지(m1)는 화면에서 빠진다.
     private val inbox = listOf(
@@ -56,6 +63,10 @@ class NativeSnapshotTest {
                     MessagesContent(inbox) { m -> if (m.kind == "tf") ({}) else null }
                 }
             },
+            // 구성원 편집 대화상자: 안 고른 역할 칩이 대화상자 바탕과 구별되는지(moonlet #190)
+            "native-member-dialog" to {
+                MemberDialog(me.user, roles, {}, {}, {}, {})
+            },
         )
         for ((name, content) in screens) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 1f, content))
@@ -72,7 +83,9 @@ class NativeSnapshotTest {
         }
         try {
             scene.render(0)
-            return scene.render(16_000_000L).encodeToData(EncodedImageFormat.PNG)!!.bytes
+            scene.render(16_000_000L)
+            // 대화상자는 뜨는 애니메이션(흐림 → 또렷)이 끝난 뒤를 그린다.
+            return scene.render(1_000_000_000L).encodeToData(EncodedImageFormat.PNG)!!.bytes
         } finally {
             scene.close()
         }

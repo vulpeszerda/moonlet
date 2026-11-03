@@ -69,6 +69,15 @@ class ContrastTest {
     @Test
     fun graphicPairsReachThree() = check(3.0) { graphicPairs() }
 
+    // 테두리 없는 안 고른 칩(track 면)이 놓이는 바탕과 같은 색이면 칩으로 안 보인다(moonlet #190 — 대화상자 바탕이
+    // track이라 1.00:1). 앱 전체 칩 모습(흰 카드 위 회색 알약, 라이트 1.16)은 집주인이 골랐으니 3:1이 아니라 "다른 색"만 본다.
+    private fun MoonletColors.distinctPairs(): Map<String, Pair<Color, Color>> = mapOf(
+        "track/surface(안 고른 칩/카드·대화상자)" to (track to surface),
+    )
+
+    @Test
+    fun unselectedChipStandsOutFromItsBackground() = check(1.1) { distinctPairs() }
+
     @Test
     fun everyTokenNameResolvesInBothThemes() {
         themes.forEach { (theme, colors) ->
