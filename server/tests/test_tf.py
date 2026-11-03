@@ -445,6 +445,48 @@ def test_mine_stalled_only_when_nobody_moves(env):
     assert _tiles(root)[:4] == [("의견 필요", "1"), ("보고", "0"), ("흐름", "5"), ("멈춤", "3")]
 
 
+def test_fyi_only_flow_is_waiting_not_stalled(env):
+    # issue #192: 차례인 티켓이 알림(fyi) todo뿐이면 tf가 다음 실행까지 일부러 미루는 중 — 회색 '대기'와 "알림 대기".
+    # 깨울 시각(fyi_wake_at)도 지나 2시간 넘게 그대로이거나, 모듈이 멈췄거나, 보통 todo면 그대로 '멈춤'. fyi 키가 없는 옛 노드도 그대로
+    from moonlet_server.ui.screens.tf import _hm
+
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    data = json.loads((bin_dir / "data.json").read_text())
+    hours, soon, past = 3 * 3600, time.time() + 3 * 3600, time.time() - 3 * 3600
+
+    def fyi(tk, wake):
+        return tk | {"fyi": True, "fyi_wake_at": wake}
+
+    data["board"] = _mine_board(
+        [_mod("/Leader", "리더", blocked=[
+            _tk("LEADER-394", "/Leader", "todo", ago=hours, blocked_by=["AU-28"]),
+            _tk("LEADER-382", "/Leader", "todo", ago=hours, blocked_by=["LN-150"]),
+            _tk("LEADER-392", "/Leader", "todo", ago=hours, blocked_by=["DV-9"]),
+            _tk("LEADER-393", "/Leader", "todo", ago=hours, blocked_by=["UX-7"]),
+        ]),
+         # 13:15 화면의 사례: AU-135·AU-28은 아직 깨울 시각 전, LN-150은 깨울 시각도 3시간 지남
+         _mod("/AU", "감사", todo=[fyi(_tk("AU-135", "/AU", "todo", ago=hours), soon),
+                                   fyi(_tk("AU-28", "/AU", "todo", ago=hours, trace="/:LEADER-394"), soon)]),
+         _mod("/LN", "학습", todo=[fyi(_tk("LN-150", "/LN", "todo", ago=hours, trace="/:LEADER-382"), past)]),
+         _mod("/DV", "구축", todo=[_tk("DV-9", "/DV", "todo", ago=hours, trace="/:LEADER-392")]),  # 보통 todo(fyi 키 없음)
+         _mod("/UX", "화면 점검", paused={"by": "@up", "reason": "점검 기간"},
+              todo=[fyi(_tk("UX-7", "/UX", "todo", ago=hours, trace="/:LEADER-393"), soon)])],
+        [],
+    )
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
+    rows = {tid: (pill, t) for tid, pill, t in _flow_rows(_flow_group(body)[1])}
+    for tid in ("AU-135", "LEADER-394"):
+        assert rows[tid][0] == "대기", tid
+        assert f"감사 알림 대기 · 다음 실행에 함께 · 늦어도 {_hm(soon)}" in rows[tid][1]
+        assert not any("2시간 넘게" in s for s in rows[tid][1])
+    assert rows["LEADER-382"][0] == "멈춤" and any("2시간 넘게 그대로예요" in s for s in rows["LEADER-382"][1])
+    assert rows["LEADER-392"][0] == "멈춤" and "구축 차례를 기다려요 · DV-9 제목" in rows["LEADER-392"][1]
+    assert rows["LEADER-393"][0] == "멈춤" and any(s.startswith("화면 점검 모듈이 멈춤") for s in rows["LEADER-393"][1])
+    assert ("멈춤", "3") in _tiles(body)
+
+
 def test_flow_tile_counts_every_open_trace_root(env):
     # issue #178(UP-161): '흐름' 타일 = 열린 티켓(모듈 열 todo·doing·blocked + 받은 일)의 서로 다른 trace 뿌리 수.
     # 사람이 보낸 지시뿐 아니라 moonlet tf가 스스로 시작한 일(IssueWatcher의 issue 고치기, 정기 점검)도 센다. 끝난 티켓은 안 센다.
