@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +31,7 @@ import com.stellaforge.moonlet.core.auth.SessionManager
 import com.stellaforge.moonlet.core.data.AdminRepository
 import com.stellaforge.moonlet.core.model.Permission
 import com.stellaforge.moonlet.core.model.Role
+import com.stellaforge.moonlet.ui.components.MoonletChip
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
@@ -126,11 +126,11 @@ private fun RoleCard(role: Role, permissions: List<Permission>, onToggle: (Strin
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 permissions.forEach { p ->
-                    FilterChip(
+                    MoonletChip(
                         selected = p.key in role.permissions,
                         onClick = { onToggle(p.key) },
                         enabled = role.editable,
-                        label = { Text(p.title) },
+                        label = p.title,
                     )
                 }
             }

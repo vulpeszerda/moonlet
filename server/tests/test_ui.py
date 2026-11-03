@@ -261,6 +261,9 @@ def test_me_menus_carry_icon_and_pin(client):
     # '대화' → 앱 안 알림센터 '알림'(UP-90). 키는 그대로.
     assert menus["messages"]["title"] == "알림"
     assert menus["messages"]["icon"] == "notifications" and menus["messages"]["icon_path"] == icon("notifications")["path"]
+    # 막대 칸은 윤곽 모양을 함께 준다(moonlet #180). 막대에 안 오르는 메뉴는 없음 — 앱이 채운 모양을 쓴다.
+    assert menus["home"]["icon_path_outlined"] and menus["home"]["icon_path_outlined"] != menus["home"]["icon_path"]
+    assert menus["messages"]["icon_path_outlined"] is None
 
 
 def test_catalog_icons_exist_and_pins_are_unique():
@@ -269,6 +272,11 @@ def test_catalog_icons_exist_and_pins_are_unique():
 
     assert all(f.icon in ICON_PATHS for f in ALL_FEATURES)
     pins = [f.pin for f in ALL_FEATURES if f.pin is not None]
+    # 하단 막대에 오르는 칸(홈 + pin 메뉴)은 안 고른 때 그릴 윤곽 모양도 있다(moonlet #180).
+    from moonlet_server.ui.icons import OUTLINED_ICON_PATHS
+
+    on_bar = [f.icon for f in ALL_FEATURES if f.pin is not None or f.key == "home"]
+    assert all(OUTLINED_ICON_PATHS.get(i) not in (None, ICON_PATHS[i]) for i in on_bar)
     assert len(pins) == len(set(pins)) <= 4
 
 
