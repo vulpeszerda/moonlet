@@ -24,17 +24,21 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // 앱이 항상 어두운 우주 테마라 시스템 바 아이콘도 항상 밝게 둔다.
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-        )
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val app = application as MoonletApplication
         app.currentActivity = WeakReference(this)
         app.vpnTunnel.consentLauncher = { vpnConsent.launch(it) }
         if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        setContent { MoonletApp(app.core) }
+        setContent {
+            // 상태 표시줄·내비게이션 바 아이콘 색은 기기 설정이 아니라 앱이 실제로 쓰는 테마(라이트/다크)를 따른다.
+            MoonletApp(app.core) { isDark ->
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+                    navigationBarStyle = if (isDark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+                )
+            }
+        }
         if (savedInstanceState == null) openLink(intent)
     }
 
