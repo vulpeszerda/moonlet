@@ -158,8 +158,35 @@ def test_menu_only_with_granted_instance(env):
     assert action(client, kid, "tf/access", "grant", args={"user": kid_id, "instance": "other"}).status_code == 400
 
 
+def claude_block(body):
+    """Claude 남은 사용량 묶음: (머리 글, [(줄 글, 톤)]). 없으면 None."""
+    for n in walk(body):
+        kids = n.get("children") or []
+        if n.get("type") == "column" and kids and str(kids[0].get("text", "")).startswith("Claude 남은 사용량"):
+            return kids[0]["text"], [(r["children"][1]["text"], r["children"][0]["tone"]) for r in kids[1:]]
+    return None
+
+
+def body_now(client, headers, route="tf", **params):
+    """지금 앱 렌더러로 그린 화면 body(옛 렌더러는 status 점을 아이콘으로 바꿔 톤이 안 보인다)."""
+    from test_ui_snapshot import _post
+
+    return _post(client, headers, route, params).json()["body"]
+
+
 def claude_texts(client, headers):
-    return [t for t in texts(screen(client, headers, "tf").json()) if t.startswith("Claude")]
+    """줄 글만(머리 글 빼고)."""
+    block = claude_block(body_now(client, headers))
+    return [label for label, _ in block[1]] if block else []
+
+
+def kst_hm(ts):
+    from datetime import datetime, timedelta, timezone
+
+    kst = timezone(timedelta(hours=9))
+    hm = datetime.fromtimestamp(ts, kst)
+    days = (hm.date() - datetime.now(kst).date()).days
+    return hm.strftime("%H:%M") if days == 0 else hm.strftime("내일 %H:%M") if days == 1 else hm.strftime("%m/%d %H:%M")
 
 
 def write_quota(bin_dir, quota):
@@ -177,33 +204,58 @@ def test_claude_line_hidden_without_quota(env):
 
 
 def test_claude_line_usage_and_limit(env):
-    from datetime import datetime, timedelta, timezone
-
+    # 5시간 세션·이번 주를 따로, 사용률이 아니라 남은 %로, 초기화 시각과 함께(LEADER-402)
     client, bin_dir = env
     owner = login(client, OWNER)
     now = time.time()
-    resets = now + 2 * 3600
+    resets, weekly = now + 2 * 3600, now + 5 * 86400
     write_quota(bin_dir, {"windows": [
         {"type": "five_hour", "status": "allowed", "utilization": 0.62, "resets_at": resets, "at": now - 180},
-        {"type": "seven_day", "status": "allowed", "utilization": 0.3, "resets_at": now + 5 * 86400, "at": now - 180},
+        {"type": "seven_day", "status": "allowed", "utilization": 0.3, "resets_at": weekly, "at": now - 180},
     ], "limited_until": None})
-    hm = datetime.fromtimestamp(resets, timezone(timedelta(hours=9)))
-    want = hm.strftime("%H:%M") if hm.date() == datetime.now(timezone(timedelta(hours=9))).date() else hm.strftime("내일 %H:%M")
-    assert claude_texts(client, owner) == [f"Claude 사용량 62% · {want}에 초기화"]
-    raw = json.dumps(screen(client, owner, "tf").json(), ensure_ascii=False)
-    assert "3분 전 기준" in raw
-    # 한도 중이면 사용률 대신 다시 시작 시각(UX-20과 같은 문구)
+    head, lines = claude_block(body_now(client, owner))
+    assert head == "Claude 남은 사용량 · 3분 전 기준"
+    assert lines == [(f"5시간 세션 38% 남음 · {kst_hm(resets)}에 초기화", "human"),
+                     (f"이번 주 70% 남음 · {kst_hm(weekly)}에 초기화", "live")]
+    # 한도 중이면 남은 % 대신 다시 시작 시각(UX-20과 같은 문구). 주간 창은 그대로 보인다
     until = now + 3600
     write_quota(bin_dir, {"windows": [
         {"type": "five_hour", "status": "rejected", "utilization": None, "resets_at": until, "at": now - 60},
+        {"type": "seven_day", "status": "allowed", "utilization": 0.85, "resets_at": weekly, "at": now - 60},
     ], "limited_until": until})
-    (line,) = claude_texts(client, owner)
-    assert line.startswith("Claude 사용 한도 — ") and line.endswith("에 다시 시작")
+    _, lines = claude_block(body_now(client, owner))
+    assert lines == [(f"5시간 세션 한도 — {kst_hm(until)}에 다시 시작", "blocked"),
+                     (f"이번 주 15% 남음 · {kst_hm(weekly)}에 초기화", "blocked")]
+    # 계정 한도인데 rejected 창이 없으면 초기화 시각이 같은 창을 한도로
+    write_quota(bin_dir, {"windows": [
+        {"type": "five_hour", "status": "allowed", "utilization": 0.4, "resets_at": resets, "at": now},
+        {"type": "seven_day", "status": "allowed_warning", "utilization": 0.99, "resets_at": weekly, "at": now},
+    ], "limited_until": weekly})
+    assert claude_texts(client, owner) == [f"5시간 세션 60% 남음 · {kst_hm(resets)}에 초기화",
+                                           f"이번 주 한도 — {kst_hm(weekly)}에 다시 시작"]
     # 사용률이 안 오면 상태만
     write_quota(bin_dir, {"windows": [
         {"type": "five_hour", "status": "allowed_warning", "utilization": None, "resets_at": resets, "at": now},
     ], "limited_until": None})
-    assert claude_texts(client, owner) == [f"Claude 사용량 곧 한도 · {want}에 초기화"]
+    assert claude_block(body_now(client, owner))[1] == [(f"5시간 세션 곧 한도 · {kst_hm(resets)}에 초기화", "human")]
+
+
+def test_claude_quota_tone_thresholds():
+    # 남은 % 50 이상 여유(live) · 20~50 주의(human) · 20 미만 한도 색(blocked)
+    from moonlet_server.claude_quota import quota_lines
+
+    now = time.time()
+
+    def tone(used):
+        q = quota_lines([{"claude_quota": {"windows": [
+            {"type": "five_hour", "status": "allowed", "utilization": used, "resets_at": now + 60, "at": now}]}}], now)
+        (line,) = q["lines"]
+        return line["remaining"], line["tone"]
+
+    assert [tone(u) for u in (0.0, 0.5, 0.51, 0.8, 0.81, 1.0)] == [
+        (100, "live"), (50, "live"), (49, "human"), (20, "human"), (19, "blocked"), (0, "blocked")]
+    assert tone(62) == (38, "human")  # 백분율로 와도 같다
+    assert quota_lines([{"claude_quota": {"windows": [], "limited_until": None}}]) is None  # 값 없음 → 줄 없음
 
 
 def test_claude_line_ignores_reset_windows(env):
@@ -216,13 +268,13 @@ def test_claude_line_ignores_reset_windows(env):
         {"type": "five_hour", "status": "rejected", "utilization": None, "resets_at": now - 4589, "at": now - 14875},
         {"type": "seven_day", "status": "allowed_warning", "utilization": 0.89, "resets_at": weekly, "at": now - 12},
     ], "limited_until": None})
-    (line,) = claude_texts(client, owner)
-    assert line.startswith("Claude 주간 사용량 89% · ") and line.endswith("에 초기화")
+    assert claude_block(body_now(client, owner))[1] == [
+        ("5시간 세션 초기화됨", "idle"), (f"이번 주 11% 남음 · {kst_hm(weekly)}에 초기화", "blocked")]
     # 남은 창이 모두 지났으면 초기화됨
     write_quota(bin_dir, {"windows": [
         {"type": "five_hour", "status": "rejected", "utilization": None, "resets_at": now - 60, "at": now - 3600},
     ], "limited_until": None})
-    assert claude_texts(client, owner) == ["Claude 사용량 초기화됨"]
+    assert claude_texts(client, owner) == ["5시간 세션 초기화됨"]
 
 
 def test_claude_line_owner_only(env):
@@ -247,8 +299,9 @@ def test_claude_line_on_node_screen(env):
     owner = login(client, OWNER)
 
     def node_claude(headers, node="tftf:/"):
-        body = screen(client, headers, "tf/node", node=node).json()["body"]
-        return [(i, t) for i, line in enumerate(body) for t in texts({"body": [line]}) if t.startswith("Claude")], body
+        body = body_now(client, headers, "tf/node", node=node)
+        found =[(i, claude_block([line])) for i, line in enumerate(body) if claude_block([line])]
+        return found, body
 
     assert node_claude(owner)[0] == []  # claude_quota 칸이 없으면 줄 없음
     now = time.time()
@@ -256,16 +309,16 @@ def test_claude_line_on_node_screen(env):
         {"type": "five_hour", "status": "rejected", "utilization": None, "resets_at": now + 3600, "at": now - 180},
     ], "limited_until": now + 3600})
     (found, body) = node_claude(owner)
-    [(at, line)] = found
-    assert line.startswith("Claude 사용 한도 — ") and line.endswith("에 다시 시작")
+    [(at, (head, lines))] = found
+    assert lines == [(f"5시간 세션 한도 — {kst_hm(now + 3600)}에 다시 시작", "blocked")]
     assert at == 1 and any(n.get("label") == "새 지시 보내기" for n in walk(body[2]))
-    assert "· 3분 전 기준" in texts({"body": [body[1]]})
-    # 평소에는 사용률 — TF 목록 줄과 같은 글
+    assert head == "Claude 남은 사용량 · 3분 전 기준"
+    # 평소에는 남은 % — TF 목록 줄과 같은 글
     write_quota(bin_dir, {"windows": [
         {"type": "five_hour", "status": "allowed", "utilization": 0.62, "resets_at": now + 3600, "at": now},
     ], "limited_until": None})
-    [(_, line)] = node_claude(owner)[0]
-    assert line.startswith("Claude 사용량 62% · ") and [line] == claude_texts(client, owner)
+    [(_, (_, lines))] = node_claude(owner)[0]
+    assert [label for label, _ in lines] == claude_texts(client, owner) == [f"5시간 세션 38% 남음 · {kst_hm(now + 3600)}에 초기화"]
     # 보기 전용 하위 tf·집주인 아닌 사람에게는 없다
     assert node_claude(owner, "tftf:/DV")[0] == []
     client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
@@ -273,6 +326,32 @@ def test_claude_line_on_node_screen(env):
     kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")
     action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"}, form={f"{kid_id}:tftf": True})
     assert node_claude(kid)[0] == []
+
+
+def test_claude_status_api_has_same_quota_lines(env):
+    # 전체메뉴 > Claude 화면도 tf 홈과 같은 계산(claude_quota)을 /api/claude/status로 받는다(LEADER-402)
+    from moonlet_server.claude_login import ClaudeStatus
+
+    client, bin_dir = env
+    owner = login(client, OWNER)
+
+    async def fake_status():  # 맥의 진짜 claude를 부르지 않게
+        return ClaudeStatus(logged_in=True, email=OWNER, auth_method="claude.ai", subscription="max", error=None)
+
+    client.app.state.claude_login.status = fake_status
+    assert client.get("/api/claude/status", headers=owner).json()["quota"] is None  # 옛 tf: 칸 없음
+    now = time.time()
+    write_quota(bin_dir, {"windows": [
+        {"type": "five_hour", "status": "allowed", "utilization": 0.9, "resets_at": now + 3600, "at": now - 60},
+        {"type": "seven_day", "status": "allowed", "utilization": 0.2, "resets_at": now + 86400 * 3, "at": now - 60},
+    ], "limited_until": None})
+    quota = client.get("/api/claude/status", headers=owner).json()["quota"]
+    assert [(l["window"], l["label"], l["tone"], l["remaining"]) for l in quota["lines"]] == [
+        ("five_hour", f"5시간 세션 10% 남음 · {kst_hm(now + 3600)}에 초기화", "blocked", 10),
+        ("seven_day", f"이번 주 80% 남음 · {kst_hm(now + 86400 * 3)}에 초기화", "live", 80),
+    ]
+    assert [l for l, _ in claude_block(body_now(client, owner))[1]] == [l["label"] for l in quota["lines"]]
+    assert quota["at"] and quota["lines"][0]["resets_at"]
 
 
 def test_answer_and_bulk_ack_go_through_apply_with_via(env):

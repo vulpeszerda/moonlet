@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
@@ -27,7 +28,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.claude.ClaudeAuthRepository
 import com.stellaforge.moonlet.core.claude.ClaudeAuthStatus
+import com.stellaforge.moonlet.core.claude.ClaudeQuota
 import com.stellaforge.moonlet.ui.components.StatusIndicator
+import com.stellaforge.moonlet.ui.components.StatusStyle
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.moonletButtonColors
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
@@ -56,7 +59,8 @@ internal class ClaudeViewModel(private val claude: ClaudeAuthRepository) : Scree
 
     fun submit(code: String) = launch {
         val result = claude.submitCode(code)
-        status = result.status
+        // 로그인 응답에는 사용량이 없어 보던 값을 둔다
+        status = result.status.copy(quota = result.status.quota ?: status?.quota)
         if (result.ok) notice = "로그인했어요. ${result.message}" else error = result.message
     }
 
@@ -78,6 +82,7 @@ internal fun ClaudeScreen(core: MoonletCore) {
     ScreenScaffold("Claude", vm.loading, vm.error, onRefresh = vm::load) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(ScreenContentPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (status != null) StatusCard(status)
+            status?.quota?.let { QuotaCard(it) }
             vm.notice?.let { Text(it, color = MoonletTheme.colors.success, style = MaterialTheme.typography.bodyMedium) }
             if (pending == null) {
                 Button(onClick = { vm.start(uriHandler::openUri) }, enabled = !vm.loading, colors = moonletButtonColors()) {
@@ -121,6 +126,28 @@ private fun StatusCard(status: ClaudeAuthStatus) {
             status.email?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             status.subscription?.let { Text("플랜: $it", style = MaterialTheme.typography.bodySmall) }
             status.error?.let { Text(it, color = MoonletTheme.colors.danger, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+/** 남은 사용량 두 줄(5시간 세션·이번 주, LEADER-402). 글·톤은 서버가 tf 홈과 같은 계산으로 준다. */
+@Composable
+internal fun QuotaCard(quota: ClaudeQuota) {
+    if (quota.lines.isEmpty()) return
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("남은 사용량", style = MaterialTheme.typography.titleSmall)
+            quota.lines.forEach { line ->
+                val colors = MoonletTheme.colors.status(line.tone)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StatusIndicator("", line.tone, StatusStyle.DOT)
+                    Text(
+                        line.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (line.tone == "idle" || colors == null) MaterialTheme.colorScheme.onSurfaceVariant else colors.text,
+                    )
+                }
+            }
         }
     }
 }

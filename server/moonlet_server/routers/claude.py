@@ -1,9 +1,11 @@
+import asyncio
 from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
+from .. import claude_quota
 from ..claude_login import ClaudeLoginError, ClaudeLoginManager, ClaudeStatus, PendingLogin
 from ..deps import OwnerUser
 
@@ -23,6 +25,19 @@ class PendingOut(BaseModel):
     expires_at: datetime
 
 
+class QuotaLineOut(BaseModel):
+    window: str  # five_hour · seven_day
+    label: str  # 그대로 보여 줄 글(예: "5시간 세션 38% 남음 · 15:20에 초기화")
+    tone: str  # status 톤: live(여유)·human(주의)·blocked(한도)·idle(초기화됨)
+    remaining: int | None
+    resets_at: datetime | None
+
+
+class QuotaOut(BaseModel):
+    lines: list[QuotaLineOut]
+    at: datetime | None  # tf가 값을 받은 시각
+
+
 class StatusOut(BaseModel):
     logged_in: bool
     email: str | None
@@ -30,6 +45,8 @@ class StatusOut(BaseModel):
     subscription: str | None
     error: str | None
     pending: PendingOut | None
+    # 남은 사용량 — tf 홈과 같은 계산(claude_quota). tf가 값을 안 주면 없음
+    quota: QuotaOut | None = None
 
 
 class CodeRequest(BaseModel):
@@ -63,9 +80,22 @@ def _status_out(s: ClaudeStatus, manager: ClaudeLoginManager) -> StatusOut:
     )
 
 
+def _quota_out(q: dict | None) -> QuotaOut | None:
+    if not q:
+        return None
+    ts = lambda v: datetime.fromtimestamp(v, UTC) if v else None  # noqa: E731
+    return QuotaOut(
+        lines=[QuotaLineOut(window=l["window"], label=l["label"], tone=l["tone"], remaining=l["remaining"],
+                            resets_at=ts(l["resets_at"])) for l in q["lines"]],
+        at=ts(q["at"]),
+    )
+
+
 @router.get("/status")
-async def claude_status(_: OwnerUser, manager: Manager) -> StatusOut:
-    return _status_out(await manager.status(), manager)
+async def claude_status(request: Request, _: OwnerUser, manager: Manager) -> StatusOut:
+    state = request.app.state
+    quota = await asyncio.to_thread(claude_quota.read_quota, state.settings, state.tf)
+    return _status_out(await manager.status(), manager).model_copy(update={"quota": _quota_out(quota)})
 
 
 @router.post("/login")
