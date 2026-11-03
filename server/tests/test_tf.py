@@ -43,7 +43,7 @@ def test_owner_sees_all_screens(env):
         ("tf", {}), ("tf/node", {"node": "tftf:/"}), ("tf/node", {"node": "tftf:/DV"}),
         ("tf/module", {"node": "tftf:/", "addr": "/DV"}), ("tf/module", {"node": "tftf:/", "addr": "/AU"}),
         ("tf/ticket", {"node": "tftf:/", "t": "UP-10"}), ("tf/log", {"node": "tftf:/", "run": "R-12"}),
-        ("tf/send", {"node": "tftf:/"}), ("tf/access", {}),
+        ("tf/send", {"node": "tftf:/"}), ("tf/access", {}), ("tf/past", {"node": "tftf:/"}), ("tf/flows", {"node": "tftf:/"}),
     ]
     for route, params in routes:
         r = screen(client, owner, route, **params)
@@ -348,14 +348,14 @@ def _mod(addr, summary, paused=False, **cols):
     return {"address": addr, "summary": summary, "paused": paused, **{k: cols.get(k, []) for k in ("todo", "doing", "blocked", "closed")}}
 
 
-def _mine_group(body):
+def _flow_group(body):
     head = next(i for i, line in enumerate(body) if line.get("type") == "row" and line.get("children")
-                and line["children"][0].get("text") == "내 지시 진행")
+                and line["children"][0].get("text") == "진행 중인 흐름")
     return body[head], body[head + 1]
 
 
-def _mine_rows(group):
-    """내 지시 줄마다 (티켓, 알약 글, 글들)."""
+def _flow_rows(group):
+    """흐름 줄마다 (시작 티켓 id, 알약 글, 글들)."""
     out = []
     for r in [n for n in walk(group) if n.get("type") == "row" and (n.get("click") or {}).get("route") == "tf/ticket"]:
         pills = [n.get("text") or n.get("label") for n in walk(r) if n.get("type") in ("status", "badge")]
@@ -370,7 +370,7 @@ def _tiles(body):
 
 
 def test_node_sections_in_human_order(env):
-    # issue #139: 의견 필요 → 보고 → 내 지시 진행 → 모듈. '막혔어요'는 없다(블로커가 일하는 중이면 정상 기다림)
+    # issue #139·#178(DV-252): 의견 필요 → 보고 → 진행 중인 흐름 → 모듈. '막혔어요'는 없다(블로커가 일하는 중이면 정상 기다림)
     client, bin_dir = env
     owner = login(client, OWNER)
     data = json.loads((bin_dir / "data.json").read_text())
@@ -379,31 +379,30 @@ def test_node_sections_in_human_order(env):
         [_mod("/Leader", "리더", blocked=[_tk("LEADER-251", "/Leader", "todo", "원인 확인 — /DV에 맡기고 기다림", blocked_by=["DV-175"])]),
          _mod("/DV", "구축·운영 — 구축", doing=[_tk("DV-175", "/DV", progress="개발 자리 확인하고 코드 읽는 중", ago=180,
                                                trace="/:LEADER-251")])],
-        [_tk("LEADER-251", "/Leader", "todo", blocked_by=["DV-175"], title="보고가 의견 필요에 떠"),
-         dict(_tk("LEADER-240", "/Leader", "done", title="끝난 지시"))],
+        [],
         data["board"]["inbox"],
     )
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
     titles = _section_titles(body)
     assert "막혔어요" not in titles and "내가 보낸 지시" not in titles
-    assert titles.index("의견이 필요해요") < titles.index("보고") < titles.index("내 지시 진행") < titles.index("모듈")
-    _, group = _mine_group(body)
-    rows = _mine_rows(group)
-    assert [r[0] for r in rows] == ["LEADER-251", "LEADER-240"]  # 열린 것 먼저, 끝난 것은 뒤에
-    assert rows[0][1] == "처리 중"  # 블로커(지금 차례)가 일하는 중이면 처리 중(LEADER-383)
-    assert "구축·운영 처리 중 · 개발 자리 확인하고 코드 읽는 중 · 3분 전" in rows[0][2]  # 블로커 사슬의 지금 단계
-    assert rows[1][1] == "완료"
-    # 흐름 = LEADER-251(DV-175와 한 흐름) + trace 없는 받은 일 셋(issue #178)
+    assert titles.index("의견이 필요해요") < titles.index("보고") < titles.index("진행 중인 흐름") < titles.index("모듈")
+    _, group = _flow_group(body)
+    rows = {r[0]: r for r in _flow_rows(group)}
+    # 흐름 4개: LEADER-251(DV-175와 한 흐름) + trace 없는 받은 일 셋(UP-7·UP-8·UP-10, issue #178)
+    assert set(rows) == {"LEADER-251", "UP-7", "UP-8", "UP-10"}
+    assert rows["LEADER-251"][1] == "처리 중"  # 블로커(지금 차례)가 일하는 중이면 처리 중(LEADER-383)
+    assert "구축·운영 처리 중 · 개발 자리 확인하고 코드 읽는 중 · 3분 전" in rows["LEADER-251"][2]  # 블로커 사슬의 지금 단계
+    assert rows["UP-7"][1] == "내 답 기다림" and "내 답을 기다려요 · 보고" in rows["UP-7"][2]  # inbox 티켓도 한 흐름(DV-252)
     assert _tiles(body) == [("의견 필요", "1"), ("보고", "2"), ("흐름", "4"), ("멈춤", "0")]
     # 보기 전용 하위 tf는 사람 지시가 없어 모듈 기준 숫자(하위 일 기다림은 정상이라 세지 않고 멈춘 모듈만, LEADER-383)
     sub = screen(client, owner, "tf/node", node="tftf:/DV").json()["body"]
-    assert [name for name, _ in _tiles(sub)] == ["처리 중", "멈춤"] and "내 지시 진행" not in _section_titles(sub)
+    assert [name for name, _ in _tiles(sub)] == ["처리 중", "멈춤"] and "진행 중인 흐름" not in _section_titles(sub)
     # 의견·보고가 없으면 '내 처리 필요'가 보고 자리에
     data["board"]["inbox"] = []
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     titles = _section_titles(screen(client, owner, "tf/node", node="tftf:/").json()["body"])
-    assert titles.index("내 처리 필요") + 1 == titles.index("내 지시 진행")
+    assert titles.index("내 처리 필요") + 1 == titles.index("진행 중인 흐름")
 
 
 def test_mine_stalled_only_when_nobody_moves(env):
@@ -431,9 +430,9 @@ def test_mine_stalled_only_when_nobody_moves(env):
     data["board"]["inbox"][0].update(kind="decision", choices=["채택", "기각"])
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
-    ordered = _mine_rows(_mine_group(body)[1])
-    # issue #141: 멈춤 → 내 답 기다림 → 나머지(처리 중·대기), 같은 묶음은 tf 순서(1·3·5)
-    assert [tid for tid, _, _ in ordered] == ["LEADER-1", "LEADER-3", "LEADER-5", "LEADER-4", "LEADER-2"]
+    ordered = _flow_rows(_flow_group(body)[1])
+    # issue #141·DV-252: 멈춤 → 내 답 기다림 → 나머지(처리 중·대기), 같은 묶음은 board가 주는 순서(모듈의 todo·doing·blocked)
+    assert [tid for tid, _, _ in ordered] == ["LEADER-5", "LEADER-1", "LEADER-3", "LEADER-4", "LEADER-2"]
     rows = {tid: (pill, t) for tid, pill, t in ordered}
     assert rows["LEADER-1"][0] == "멈춤" and any("2시간 넘게 그대로예요 · 마지막 움직임 3시간 전" in s for s in rows["LEADER-1"][1])
     assert rows["LEADER-2"][0] == "처리 중" and "화면 점검 처리 중 · 캡처하는 중 · 1분 전" in rows["LEADER-2"][1]
@@ -482,16 +481,17 @@ def test_mine_pill_is_who_is_working(env):
     data["board"] = _mine_board(
         [_mod("/Leader", "리더", blocked=[_tk("LEADER-382", "/Leader", "todo", blocked_by=["DV-236"]),
                                           _tk("LEADER-390", "/Leader", "todo", blocked_by=["DV-240"])]),
-         _mod("/DV", "구축", doing=[_tk("DV-236", "/DV", progress="여백 고치는 중")], todo=[_tk("DV-240", "/DV", "todo")])],
-        [_tk("LEADER-382", "/Leader", "todo", blocked_by=["DV-236"]), _tk("LEADER-390", "/Leader", "todo", blocked_by=["DV-240"])],
+         _mod("/DV", "구축", doing=[_tk("DV-236", "/DV", progress="여백 고치는 중", trace="/:LEADER-382")],
+              todo=[_tk("DV-240", "/DV", "todo", trace="/:LEADER-390")])],
+        [],
     )
     data["show"] = {**data["show"], "id": "LEADER-382", "from_addr": "@outer", "to_addr": "/Leader", "kind": "ops", "priority": "P2",
                     "body": "본문", "blockers": [{"blocker_id": "DV-236", "resolved_at": None, "outcome": None}]}
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     body = _post(client, owner, "tf/node", {"node": "tftf:/"}).json()["body"]
-    pills = {tid: pill for tid, pill, _ in _mine_rows(_mine_group(body)[1])}
+    pills = {tid: pill for tid, pill, _ in _flow_rows(_flow_group(body)[1])}
     assert pills == {"LEADER-382": "처리 중", "LEADER-390": "대기"}
-    tones = {n["label"]: n["tone"] for n in walk(_mine_group(body)[1]) if n.get("type") == "status"}
+    tones = {n["label"]: n["tone"] for n in walk(_flow_group(body)[1]) if n.get("type") == "status"}
     assert tones == {"처리 중": "live", "대기": "idle"}
     assert not any(n.get("label") == "진행 중" for n in walk(body))
 
@@ -504,20 +504,6 @@ def test_mine_pill_is_who_is_working(env):
     data["board"]["modules"][1]["paused"] = {"by": "@up", "reason": "점검"}
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     assert ("막힘", "blocked") in head_pills()
-
-
-def test_mine_snapshot_puts_stalled_first(env):
-    # issue #141: 스냅샷 데이터(tf 순서 = 처리 중 · 내 답 기다림 · 멈춤 · 끝남)에서 멈춘 LEADER-128이 맨 위로
-    from tests.test_ui_snapshot import BOARD_FULL
-    client, bin_dir = env
-    owner = login(client, OWNER)
-    data = json.loads((bin_dir / "data.json").read_text())
-    data["board"] = BOARD_FULL
-    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
-    body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
-    rows = _mine_rows(_mine_group(body)[1])
-    assert [(tid, pill) for tid, pill, _ in rows] == [
-        ("LEADER-128", "멈춤"), ("LEADER-130", "내 답 기다림"), ("LEADER-131", "처리 중"), ("LEADER-125", "완료")]
 
 
 def test_module_order_is_fixed_regardless_of_state(env):
@@ -1043,6 +1029,38 @@ def test_past_reports_on_old_tf_and_readonly(env):
     assert screen(client, owner, "tf/past", node="tftf:/DV").status_code != 200
 
 
+def test_flows_past_shows_closed_flows_newest_first(env):
+    # 끝난 흐름은 '진행 중인 흐름'에서 빠지니 '지난 흐름' 화면에서 최신순으로 본다(moonlet #178, DV-252)
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["board"] = _mine_board(
+        [_mod("/Leader", "리더", blocked=[_tk("LEADER-200", "/Leader", "todo", blocked_by=["DV-60"])],
+              closed=[_tk("LEADER-100", "/Leader", "done", title="첫 배포", ago=60)]),
+         _mod("/DV", "구축",
+              closed=[_tk("DV-50", "/DV", "done", title="고친 것", trace="/:LEADER-90", ago=600),
+                      _tk("DV-60", "/DV", "done", trace="/:LEADER-200", ago=30)])],
+        [],
+    )
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    node = screen(client, owner, "tf/node", node="tftf:/").json()
+    entry = next(n for n in walk(node["body"]) if (n.get("click") or {}).get("route") == "tf/flows")
+    assert entry["click"]["params"] == {"node": "tftf:/"}
+
+    page = screen(client, owner, "tf/flows", node="tftf:/").json()
+    assert_known_types(page)
+    # DV-60은 아직 열린 LEADER-200 흐름과 한 흐름이라 빠진다(일부만 끝난 흐름은 '진행 중인 흐름' 쪽)
+    targets = [n["click"]["params"]["t"] for n in walk(page["body"]) if (n.get("click") or {}).get("route") == "tf/ticket"]
+    assert targets == ["LEADER-100", "LEADER-90"]  # 최신(1분 전) 먼저
+    heads = [t for t in texts(page) if t in ("첫 배포", "고친 것")]
+    assert heads == ["첫 배포", "고친 것"]
+
+    # 하위 tf에는 흐름 진입 줄도 화면도 없다
+    sub = screen(client, owner, "tf/node", node="tftf:/DV").json()
+    assert not any((n.get("click") or {}).get("route") == "tf/flows" for n in walk(sub["body"]))
+    assert screen(client, owner, "tf/flows", node="tftf:/DV").status_code != 200
+
+
 def test_report_new_choices_need_comment(env):
     client, bin_dir = env
     owner = login(client, OWNER)
@@ -1177,9 +1195,10 @@ def test_copy_ticket_id_by_tapping_title(env):
     module_ids = id_copies(get(*pages[1], "7"))  # 모듈 티켓 줄
     assert module_ids and all(i.startswith("DV-") for i in module_ids), module_ids
     data = json.loads((bin_dir / "data.json").read_text())
-    data["board"] = _mine_board([_mod("/Leader", "리더")], [_tk("LEADER-251", "/Leader", "todo", title="내 지시")], data["board"]["inbox"])
+    data["board"] = _mine_board(
+        [_mod("/Leader", "리더", todo=[_tk("LEADER-251", "/Leader", "todo", title="흐름")])], [], data["board"]["inbox"])
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
-    assert "LEADER-251" in id_copies(get(*pages[0], "7"))  # 내 지시 줄
+    assert "LEADER-251" in id_copies(get(*pages[0], "7"))  # 흐름 줄
     assert copies(get(*pages[0], "4")) == []
     (bin_dir / "data.json").write_text(json.dumps({"board": BOARD, "show": SHOW}, ensure_ascii=False))
     detail = get(*pages[2], "5")

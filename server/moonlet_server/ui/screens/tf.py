@@ -1,7 +1,7 @@
 """tf 모니터링 — 이 맥에서 도는 tf 인스턴스의 모듈 상태·티켓을 보고, 루트 tf의 사람 inbox를 처리한다.
 
-화면: tf(루트 목록) → tf/node(인스턴스: inbox·모듈·하위 tf) → tf/module(모듈 티켓) → tf/ticket(내용·답하기·진행 스레드)
-      tf/past(확인·답한 지난 보고·결정) · tf/send(새 지시) · tf/log(실행 로그) · tf/access(누구에게 어떤 tf를 줄지, 집주인 전용)
+화면: tf(루트 목록) → tf/node(인스턴스: inbox·모듈·진행 중인 흐름·하위 tf) → tf/module(모듈 티켓) → tf/ticket(내용·답하기·진행 스레드)
+      tf/past(확인·답한 지난 보고·결정) · tf/flows(끝난 흐름) · tf/send(새 지시) · tf/log(실행 로그) · tf/access(누구에게 어떤 tf를 줄지, 집주인 전용)
 데이터는 전부 그 인스턴스의 taskforce 명령줄(tf.py)에서 온다. 하위 노드는 보기만 한다.
 """
 
@@ -278,11 +278,15 @@ def _stat(value: int, label: str, tone: str):
     )
 
 
-def _flows(board: dict) -> int:
-    """tf 전체에서 지금 열린 흐름 수(issue #178, UP-161). 흐름 = trace 뿌리가 같은 티켓 묶음.
-    trace는 뿌리 티켓에서 그대로 이어받는 값(예: `/:LEADER-392`)이라 같은 값끼리 한 흐름이다. trace가 없으면 티켓 하나가 한 흐름."""
-    rows = [x for m in board["modules"] for k in OPEN + ("blocked",) for x in m[k]] + board["inbox"]
-    return len({x.get("trace") or x["id"] for x in rows})
+def _open_flows(board: dict) -> dict[str, list[tuple[dict, dict | None]]]:
+    """tf 전체에서 지금 열린 흐름(issue #178·DV-252, UP-161). 흐름 = trace 뿌리가 같은 티켓 묶음.
+    trace는 뿌리 티켓에서 그대로 이어받는 값(예: `/:LEADER-392`)이라 같은 값끼리 한 흐름이다. trace가 없으면 티켓 하나가 한 흐름.
+    값은 (티켓, 맡은 모듈) 목록 — 모듈 열의 열린 티켓(todo·doing·blocked)과 받은 일(inbox, 모듈은 None)."""
+    rows = [(x, m) for m in board["modules"] for k in OPEN + ("blocked",) for x in m[k]] + [(x, None) for x in board["inbox"]]
+    groups: dict[str, list[tuple[dict, dict | None]]] = {}
+    for x, m in rows:
+        groups.setdefault(x.get("trace") or x["id"], []).append((x, m))
+    return groups
 
 
 def _stats(node: tf.Node, board: dict):
@@ -297,21 +301,22 @@ def _stats(node: tf.Node, board: dict):
         )
     inbox = board["inbox"]
     reports = sum(map(_is_report, inbox))
-    steps = [_step(board, t) for t in board.get("mine", []) if t["status"] in OPEN]
+    flows = _open_flows(board)
+    flow_steps = [_step_from(board, members) for members in flows.values()]
     return row(
         _stat(len(inbox) - reports, "의견 필요", "human"),
         _stat(reports, "보고", "done"),
-        _stat(_flows(board), "흐름", "idle"),  # moonlet tf가 스스로 시작한 일까지 열린 흐름 수(issue #178, UP-161)
-        _stat(sum(1 for s in steps if s["stalled"]), "멈춤", "blocked"),
+        _stat(len(flows), "흐름", "idle"),  # moonlet tf가 스스로 시작한 일까지 열린 흐름 수(issue #178, UP-161)
+        _stat(sum(1 for s in flow_steps if s["stalled"]), "멈춤", "blocked"),
         spacing="sm", width="fill",
     )
 
 
-# ---- 내 지시 진행(issue #139) ----
-# 사람이 알고 싶은 것은 "내가 시킨 일이 지금 어디까지 왔나, 정말 멈춘 게 있나"다. 블로커가 걸린 것 자체는 정상 기다림이라
-# 지시마다 블로커 사슬(blocked_by)을 따라가 지금 일하는 티켓을 한 줄로 보이고, 아무도 안 움직일 때만 '멈춤'으로 친다.
-STALL_SECONDS = 2 * 3600  # 지시와 그 블로커 사슬의 어느 티켓도 이만큼 상태·progress가 안 바뀌면 멈춤
-MINE_CLOSED = 5  # 끝난 내 지시는 최근 이만큼만 회색으로
+# ---- 진행 중인 흐름(issue #139·#178, DV-252) ----
+# 사람이 알고 싶은 것은 "지금 무슨 흐름이 돌고 있나, 정말 멈춘 게 있나"다(내가 시킨 것뿐 아니라 moonlet tf가 스스로
+# 시작한 것까지, UP-161). 블로커가 걸린 것 자체는 정상 기다림이라 흐름마다 지금 일하는 티켓을 한 줄로 보이고,
+# 아무도 안 움직일 때만 '멈춤'으로 친다.
+STALL_SECONDS = 2 * 3600  # 흐름의 어느 티켓도 이만큼 상태·progress가 안 바뀌면 멈춤
 
 
 def _chain(board: dict, t: dict) -> list[tuple[dict, dict | None]]:
@@ -333,14 +338,13 @@ def _chain(board: dict, t: dict) -> list[tuple[dict, dict | None]]:
     return out
 
 
-def _step(board: dict, t: dict) -> dict:
-    """열린 내 지시의 지금 단계: {"text": 한 줄, "stalled": 멈춤 이유 또는 None, "human": 내 답을 기다리는지,
-    "working": 지금 차례인 티켓을 누가 처리 중(doing)인지}."""
+def _step_from(board: dict, members: list[tuple[dict, dict | None]]) -> dict:
+    """어느 티켓 묶음(지시의 블로커 사슬, 또는 흐름 전체)의 지금 단계: {"text": 한 줄, "stalled": 멈춤 이유 또는 None,
+    "human": 내 답을 기다리는지, "working": 지금 차례인 티켓을 누가 처리 중(doing)인지}."""
     names = {m["address"]: _module_name(m, board.get("leader", "")) for m in board["modules"]}
-    chain = _chain(board, t)
-    ids = {x["id"] for x, _ in chain}
+    ids = {x["id"] for x, _ in members}
     # 잎 = 아직 열린 블로커가 없는 티켓(지금 누군가의 차례)
-    leaves = [(x, m) for x, m in chain if not set(x.get("blocked_by") or []) & ids] or chain[-1:]
+    leaves = [(x, m) for x, m in members if not set(x.get("blocked_by") or []) & ids] or members[-1:]
     mine_turn = next((x for x, _ in leaves if x["to"] in HUMAN_ADDRS), None)
     if mine_turn:
         return {"text": f"내 답을 기다려요 · {_title_of(mine_turn)}", "stalled": None, "human": True, "working": False}
@@ -353,8 +357,8 @@ def _step(board: dict, t: dict) -> dict:
         line = f"{who} 처리 중 · {md.plain(x['progress']) if x.get('progress') else _title_of(x)}" + (f" · {when}" if when else "")
     else:
         line = f"{who} 차례를 기다려요 · {_title_of(x)}"
-    paused = next(((p, mm) for p, mm in chain if mm and mm.get("paused")), None)
-    last = max((v for p, _ in chain for v in (p.get("updated_at"), p.get("progress_at"), p.get("created_at")) if v), default=0)
+    paused = next(((p, mm) for p, mm in members if mm and mm.get("paused")), None)
+    last = max((v for p, _ in members for v in (p.get("updated_at"), p.get("progress_at"), p.get("created_at")) if v), default=0)
     if paused:
         stalled = f"{_who(names, paused[1]['address'])} 모듈이 멈춤 — {paused[1]['paused'].get('reason') or '이유 없음'}"
     elif time.time() - last > STALL_SECONDS:
@@ -362,6 +366,67 @@ def _step(board: dict, t: dict) -> dict:
     else:
         stalled = None
     return {"text": line, "stalled": stalled, "human": False, "working": x["status"] == "doing"}
+
+
+def _step(board: dict, t: dict) -> dict:
+    """열린 티켓 t 하나의 지금 단계 — t와 그 블로커 사슬(blocked_by)만 본다(티켓 상세의 '막힘' 표시용)."""
+    return _step_from(board, _chain(board, t))
+
+
+def _flow_title(key: str, members: list[tuple[dict, dict | None]]) -> tuple[str, str]:
+    """흐름의 시작 티켓 id와 보일 제목. 시작 티켓이 지금 열려 있으면 그 제목, 아니면 이 흐름에서 가장 먼저 생긴
+    열린 티켓의 제목으로 대신한다(show를 더 부르지 않는다, DV-245)."""
+    root_id = key.rsplit(":", 1)[-1]
+    local = next((x for x, _ in members if x["id"] == root_id), None)
+    if local:
+        return root_id, _title_of(local)
+    earliest = min(members, key=lambda p: p[0].get("created_at") or 0)[0]
+    return root_id, _title_of(earliest)
+
+
+def _flow_row(ctx: UiContext, node: tf.Node, key: str, members: list[tuple[dict, dict | None]], step: dict):
+    """흐름 한 줄 — 시작 티켓 제목과 지금 단계(issue #178·DV-252). 누르면 시작 티켓 상세로(UP-161)."""
+    root_id, title = _flow_title(key, members)
+    pill = (_pill("멈춤", "blocked") if step["stalled"] else _pill("내 답 기다림", "human") if step["human"]
+            else _status_pill("doing" if step["working"] else "todo"))
+    started = min(x.get("created_at") or 0 for x, _ in members)
+    return _row_item(
+        column(
+            row(pill, text(f"{root_id} · {_ago(started)}", style="label_small", color="on_surface_variant", max_lines=1),
+                spacing="sm", align="center"),
+            text(title, style="body_medium", max_lines=2),
+            text(step["text"], style="body_small", color="on_surface_variant", max_lines=2),
+            step["stalled"] and text(step["stalled"], style="body_small", color="status_blocked_text", max_lines=2),
+            spacing="xs", weight=1,
+        ),
+        _chevron(),
+        click=navigate("tf/ticket", node=node.id, t=root_id),
+        long_click=_long_copy(ctx, root_id),
+    )
+
+
+def _flow_rows(ctx: UiContext, node: tf.Node, board: dict, flows: dict[str, list[tuple[dict, dict | None]]]):
+    """흐름 목록 — 멈춤 → 내 답 기다림 → 나머지(처리 중·대기) 순, 같은 묶음은 tf 순서(안정 정렬, issue #141과 같은 기준)."""
+    steps = {key: _step_from(board, members) for key, members in flows.items()}
+    ordered = sorted(flows.items(), key=lambda kv: 0 if steps[kv[0]]["stalled"] else 1 if steps[kv[0]]["human"] else 2)
+    return [_flow_row(ctx, node, key, members, steps[key]) for key, members in ordered]
+
+
+def _closed_flow_row(ctx: UiContext, node: tf.Node, key: str, members: list[tuple[dict, dict | None]]):
+    """끝난 흐름 한 줄(moonlet #178, DV-252) — 마지막으로 끝난 티켓의 상태·시각과 시작 티켓 제목."""
+    root_id, title = _flow_title(key, members)
+    last = max((x for x, _ in members), key=lambda x: x.get("updated_at") or 0)
+    return _row_item(
+        column(
+            row(_status_pill(last["status"]), text(f"{root_id} · {_ago(last.get('updated_at'))}",
+                style="label_small", color="on_surface_variant", max_lines=1), spacing="sm", align="center"),
+            text(title, style="body_medium", max_lines=2),
+            spacing="xs", weight=1,
+        ),
+        _chevron(),
+        click=navigate("tf/ticket", node=node.id, t=root_id),
+        long_click=_long_copy(ctx, root_id),
+    )
 
 
 def _group(*rows):
@@ -561,29 +626,6 @@ def _inbox_row(ctx: UiContext, node: tf.Node, t: dict, readonly: bool, names: di
     )
 
 
-def _mine_row(ctx: UiContext, node: tf.Node, t: dict, step: dict | None):
-    """내 지시 한 줄 — 제목과 지금 단계(issue #139, step = _step 결과). 끝난 지시는 회색으로 상태만.
-    알약은 지금 차례인 티켓 기준: 멈춤 · 내 답 기다림 · 처리 중(누가 손대는 중) · 대기(차례만 기다림)(LEADER-383)."""
-    if step:
-        pill = (_pill("멈춤", "blocked") if step["stalled"] else _pill("내 답 기다림", "human") if step["human"]
-                else _status_pill("doing" if step["working"] else "todo"))
-    else:
-        step, pill = None, _status_pill(t["status"])
-    return _row_item(
-        column(
-            row(pill, text(f"{t['id']} · {_ago(t['created_at'])}", style="label_small", color="on_surface_variant", max_lines=1),
-                spacing="sm", align="center"),
-            text(_title_of(t), style="body_medium", max_lines=2, color=None if step else "on_surface_variant"),
-            step and text(step["text"], style="body_small", color="on_surface_variant", max_lines=2),
-            step and step["stalled"] and text(step["stalled"], style="body_small", color="status_blocked_text", max_lines=2),
-            spacing="xs", weight=1,
-        ),
-        _chevron(),
-        click=navigate("tf/ticket", node=node.id, t=t["id"]),
-        long_click=_long_copy(ctx, t["id"]),
-    )
-
-
 def _module_row(node: tf.Node, m: dict, names: dict[str, str]):
     state, tone = _module_state(m)
     busy = state != "쉼"
@@ -630,13 +672,8 @@ def node_screen(ctx: UiContext) -> dict:
     ordered = sorted(modules, key=lambda m: m["address"] != board.get("leader"))
 
     children = [n for n in tf.load_nodes(ctx.app.state.settings) if n.parent == node.id]
-    # 내 지시: 열린 것은 모두, 끝난 것은 최근 몇 개만(issue #139)
-    mine = [] if readonly else board.get("mine", [])
-    steps = {t["id"]: _step(board, t) for t in mine if t["status"] in OPEN}
-    # 숫자 타일 '멈춤 N'의 지시를 바로 찾게 멈춤 → 내 답 기다림 → 진행 중(issue #141). 같은 묶음은 tf 순서(안정 정렬)
-    mine_open = sorted((t for t in mine if t["status"] in OPEN),
-                       key=lambda t: 0 if steps[t["id"]]["stalled"] else 1 if steps[t["id"]]["human"] else 2)
-    mine = mine_open + [t for t in mine if t["status"] not in OPEN][:MINE_CLOSED]
+    # 지금 열린 흐름: 내가 시킨 것뿐 아니라 moonlet tf가 스스로 시작한 것까지(issue #178·#139, DV-252, UP-161)
+    flows = {} if readonly else _open_flows(board)
 
     return screen(
         node.instance if node.is_root else f"{node.instance} {node.layer}",
@@ -667,8 +704,12 @@ def node_screen(ctx: UiContext) -> dict:
         not readonly and _group(_row_item(icon("history", size="m", color="outline"),
                                           text("지난 보고·결정", style="body_medium", weight=1), _chevron(),
                                           click=navigate("tf/past", node=node.id))),
-        mine and _section("내 지시 진행", len(mine_open)),
-        mine and _group(*[_mine_row(ctx, node, t, steps.get(t["id"])) for t in mine]),
+        flows and _section("진행 중인 흐름", len(flows)),
+        flows and _group(*_flow_rows(ctx, node, board, flows)),
+        # 끝난 흐름은 목록에서 빠지니 다시 볼 길을 바로 아래에 둔다(moonlet #178, DV-252)
+        not readonly and _group(_row_item(icon("history", size="m", color="outline"),
+                                          text("지난 흐름", style="body_medium", weight=1), _chevron(),
+                                          click=navigate("tf/flows", node=node.id))),
         _section("모듈", len(modules)),
         _group(*[_module_row(node, m, names) for m in ordered]),
         children and _section("하위 tf"),
@@ -899,6 +940,33 @@ def past_screen(ctx: UiContext) -> dict:
 @ui_action("tf/past", "more")
 def past_more(ctx: UiContext) -> None:
     module_more(ctx)
+
+
+# ---- 지난 흐름(moonlet #178, DV-252, UP-161) ----
+# "진행 중인 흐름"에서 끝나면 빠지는 흐름을 최신순으로 보여 준다. board가 모듈마다 이미 들고 있는 최근 끝난 티켓만
+# 보므로(tf/past처럼 더 받아 오지 않는다) 호출이 늘지 않고, "최근 것부터 N개면 충분하다"는 요청에도 맞다.
+
+
+@ui_screen("tf/flows")
+def flows_past_screen(ctx: UiContext) -> dict:
+    node = _writable(ctx)
+    board = _tf(_cli(ctx).board, node)
+    open_keys = set(_open_flows(board))
+    groups: dict[str, list[tuple[dict, dict | None]]] = {}
+    for m in board["modules"]:
+        for x in m["closed"]:
+            key = x.get("trace") or x["id"]
+            if key not in open_keys:  # 일부만 끝난 흐름은 아직 '진행 중인 흐름' 쪽(DV-252)
+                groups.setdefault(key, []).append((x, m))
+    ordered = sorted(groups.items(), key=lambda kv: max(x.get("updated_at") or 0 for x, _ in kv[1]), reverse=True)
+    rows = [_closed_flow_row(ctx, node, key, members) for key, members in ordered[:CLOSED_PAGE]]
+    return screen(
+        "지난 흐름",
+        text("끝난 흐름, 최근 것부터", style="body_medium", color="on_surface_variant", padding=["none", "xs"]),
+        _group(*rows),
+        not rows and _empty("끝난 흐름이 없어요", "history"),
+        topics=[f"tf:{node.id}"],
+    )
 
 
 # ---- 티켓 ----
