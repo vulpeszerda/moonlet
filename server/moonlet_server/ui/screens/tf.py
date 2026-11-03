@@ -381,25 +381,26 @@ def _step(board: dict, t: dict) -> dict:
 
 
 def _flow_title(key: str, members: list[tuple[dict, dict | None]]) -> tuple[str, str]:
-    """흐름의 시작 티켓 id와 보일 제목. 시작 티켓이 지금 열려 있으면 그 제목, 아니면 이 흐름에서 가장 먼저 생긴
-    열린 티켓의 제목으로 대신한다(show를 더 부르지 않는다, DV-245)."""
+    """흐름에서 보일 티켓 id와 제목 — 반드시 같은 티켓을 가리킨다(DV-256).
+    시작 티켓이 지금 열려 있으면 그 티켓. 아니면(시작 티켓이 타이머처럼 빈 껍데기로 끝남, DV-245) 이 흐름에서
+    가장 먼저 생긴 열린 티켓으로 id·제목을 함께 대신한다(show를 더 부르지 않는다) — 번호·제목·링크가 어긋나면 안 된다."""
     root_id = key.rsplit(":", 1)[-1]
     local = next((x for x, _ in members if x["id"] == root_id), None)
     if local:
         return root_id, _title_of(local)
     earliest = min(members, key=lambda p: p[0].get("created_at") or 0)[0]
-    return root_id, _title_of(earliest)
+    return earliest["id"], _title_of(earliest)
 
 
 def _flow_row(ctx: UiContext, node: tf.Node, key: str, members: list[tuple[dict, dict | None]], step: dict):
-    """흐름 한 줄 — 시작 티켓 제목과 지금 단계(issue #178·DV-252). 누르면 시작 티켓 상세로(UP-161)."""
-    root_id, title = _flow_title(key, members)
+    """흐름 한 줄 — 보일 티켓 제목과 지금 단계(issue #178·DV-252). 누르면 그 티켓 상세로(UP-161, DV-256)."""
+    shown_id, title = _flow_title(key, members)
     pill = (_pill("멈춤", "blocked") if step["stalled"] else _pill("내 답 기다림", "human") if step["human"]
             else _status_pill("doing" if step["working"] else "todo"))
     started = min(x.get("created_at") or 0 for x, _ in members)
     return _row_item(
         column(
-            row(pill, text(f"{root_id} · {_ago(started)}", style="label_small", color="on_surface_variant", max_lines=1),
+            row(pill, text(f"{shown_id} · {_ago(started)}", style="label_small", color="on_surface_variant", max_lines=1),
                 spacing="sm", align="center"),
             text(title, style="body_medium", max_lines=2),
             text(step["text"], style="body_small", color="on_surface_variant", max_lines=2),
@@ -407,8 +408,8 @@ def _flow_row(ctx: UiContext, node: tf.Node, key: str, members: list[tuple[dict,
             spacing="xs", weight=1,
         ),
         _chevron(),
-        click=navigate("tf/ticket", node=node.id, t=root_id),
-        long_click=_long_copy(ctx, root_id),
+        click=navigate("tf/ticket", node=node.id, t=shown_id),
+        long_click=_long_copy(ctx, shown_id),
     )
 
 
@@ -420,19 +421,19 @@ def _flow_rows(ctx: UiContext, node: tf.Node, board: dict, flows: dict[str, list
 
 
 def _closed_flow_row(ctx: UiContext, node: tf.Node, key: str, members: list[tuple[dict, dict | None]]):
-    """끝난 흐름 한 줄(moonlet #178, DV-252) — 마지막으로 끝난 티켓의 상태·시각과 시작 티켓 제목."""
-    root_id, title = _flow_title(key, members)
+    """끝난 흐름 한 줄(moonlet #178, DV-252) — 마지막으로 끝난 티켓의 상태·시각과 보일 티켓 제목(DV-256)."""
+    shown_id, title = _flow_title(key, members)
     last = max((x for x, _ in members), key=lambda x: x.get("updated_at") or 0)
     return _row_item(
         column(
-            row(_status_pill(last["status"]), text(f"{root_id} · {_ago(last.get('updated_at'))}",
+            row(_status_pill(last["status"]), text(f"{shown_id} · {_ago(last.get('updated_at'))}",
                 style="label_small", color="on_surface_variant", max_lines=1), spacing="sm", align="center"),
             text(title, style="body_medium", max_lines=2),
             spacing="xs", weight=1,
         ),
         _chevron(),
-        click=navigate("tf/ticket", node=node.id, t=root_id),
-        long_click=_long_copy(ctx, root_id),
+        click=navigate("tf/ticket", node=node.id, t=shown_id),
+        long_click=_long_copy(ctx, shown_id),
     )
 
 
