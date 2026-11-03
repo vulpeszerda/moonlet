@@ -32,6 +32,7 @@ import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.StatusStyle
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.keepWords
 import com.stellaforge.moonlet.ui.theme.moonletButtonColors
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
@@ -76,39 +77,60 @@ internal class ClaudeViewModel(private val claude: ClaudeAuthRepository) : Scree
 internal fun ClaudeScreen(core: MoonletCore) {
     val vm = viewModel { ClaudeViewModel(core.claude) }
     val uriHandler = LocalUriHandler.current
-    val status = vm.status
-    val pending = status?.pending
 
     // 회색 바탕 + 흰 카드(moonlet #181 안 D, #204) — 상태색 글자가 흰 카드 위에서 대비 4.5:1을 넘는다.
     ScreenScaffold("Claude", vm.loading, vm.error, onRefresh = vm::load, background = MoonletTheme.colors.bgGrouped) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(ScreenContentPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (status != null) StatusCard(status)
-            status?.quota?.let { QuotaCard(it) }
-            vm.notice?.let { Text(it, color = MoonletTheme.colors.success, style = MaterialTheme.typography.bodyMedium) }
-            if (pending == null) {
-                Button(onClick = { vm.start(uriHandler::openUri) }, enabled = !vm.loading, colors = moonletButtonColors()) {
-                    Text(if (status?.loggedIn == true) "다시 로그인" else "Claude 로그인 시작")
-                }
-                Text(
-                    "맥에서 로그인을 준비하고 승인 페이지를 열어요. 승인한 뒤 화면에 나온 코드를 여기에 붙이면 끝나요.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                CodeCard(
-                    url = pending.url,
-                    busy = vm.loading,
-                    onOpen = { runCatching { uriHandler.openUri(pending.url) } },
-                    onSubmit = vm::submit,
-                    onCancel = vm::cancel,
-                )
+        ClaudeContent(
+            status = vm.status,
+            notice = vm.notice,
+            busy = vm.loading,
+            onStart = { vm.start(uriHandler::openUri) },
+            onOpen = { url -> runCatching { uriHandler.openUri(url) } },
+            onSubmit = vm::submit,
+            onCancel = vm::cancel,
+        )
+    }
+}
+
+/** Claude 화면 본문. 한국어 글은 띄어쓰기 자리에서만 줄바꿈한다(keepWords, LEADER-310 · moonlet #151·#207). */
+@Composable
+internal fun ClaudeContent(
+    status: ClaudeAuthStatus?,
+    notice: String?,
+    busy: Boolean,
+    onStart: () -> Unit,
+    onOpen: (String) -> Unit,
+    onSubmit: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val pending = status?.pending
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(ScreenContentPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (status != null) StatusCard(status)
+        status?.quota?.let { QuotaCard(it) }
+        notice?.let { Text(it.keepWords(), color = MoonletTheme.colors.success, style = MaterialTheme.typography.bodyMedium) }
+        if (pending == null) {
+            Button(onClick = onStart, enabled = !busy, colors = moonletButtonColors()) {
+                Text((if (status?.loggedIn == true) "다시 로그인" else "Claude 로그인 시작").keepWords())
             }
             Text(
-                "이미 떠 있던 Claude 세션이 계속 로그인 오류를 내면 그 세션만 다시 시작해 주세요.",
+                "맥에서 로그인을 준비하고 승인 페이지를 열어요. 승인한 뒤 화면에 나온 코드를 여기에 붙이면 끝나요.".keepWords(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        } else {
+            CodeCard(
+                url = pending.url,
+                busy = busy,
+                onOpen = { onOpen(pending.url) },
+                onSubmit = onSubmit,
+                onCancel = onCancel,
+            )
         }
+        Text(
+            "이미 떠 있던 Claude 세션이 계속 로그인 오류를 내면 그 세션만 다시 시작해 주세요.".keepWords(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -117,7 +139,7 @@ private fun StatusCard(status: ClaudeAuthStatus) {
     MoonletCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("맥의 Claude Code", style = MaterialTheme.typography.titleSmall)
+                Text("맥의 Claude Code".keepWords(), style = MaterialTheme.typography.titleSmall)
                 if (status.loggedIn) {
                     StatusIndicator("로그인됨", "live")
                 } else {
@@ -125,8 +147,8 @@ private fun StatusCard(status: ClaudeAuthStatus) {
                 }
             }
             status.email?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            status.subscription?.let { Text("플랜: $it", style = MaterialTheme.typography.bodySmall) }
-            status.error?.let { Text(it, color = MoonletTheme.colors.danger, style = MaterialTheme.typography.bodySmall) }
+            status.subscription?.let { Text("플랜: $it".keepWords(), style = MaterialTheme.typography.bodySmall) }
+            status.error?.let { Text(it.keepWords(), color = MoonletTheme.colors.danger, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
@@ -137,13 +159,13 @@ internal fun QuotaCard(quota: ClaudeQuota) {
     if (quota.lines.isEmpty()) return
     MoonletCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("남은 사용량", style = MaterialTheme.typography.titleSmall)
+            Text("남은 사용량".keepWords(), style = MaterialTheme.typography.titleSmall)
             quota.lines.forEach { line ->
                 val colors = MoonletTheme.colors.status(line.tone)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     StatusIndicator("", line.tone, StatusStyle.DOT)
                     Text(
-                        line.label,
+                        line.label.keepWords(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (line.tone == "idle" || colors == null) MaterialTheme.colorScheme.onSurfaceVariant else colors.text,
                     )
@@ -158,14 +180,16 @@ private fun CodeCard(url: String, busy: Boolean, onOpen: () -> Unit, onSubmit: (
     var code by rememberSaveable { mutableStateOf("") }
     MoonletCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("로그인 대기 중", style = MaterialTheme.typography.titleSmall)
+            Text("로그인 대기 중".keepWords(), style = MaterialTheme.typography.titleSmall)
             Text(
-                "1. 승인 페이지에서 Claude 계정으로 로그인하고 허용을 눌러요.\n" +
-                    "2. 화면에 나온 코드를 복사해요.\n" +
-                    "3. 아래에 붙이고 보내요. 10분이 지나면 다시 시작해야 해요.",
+                (
+                    "1. 승인 페이지에서 Claude 계정으로 로그인하고 허용을 눌러요.\n" +
+                        "2. 화면에 나온 코드를 복사해요.\n" +
+                        "3. 아래에 붙이고 보내요. 10분이 지나면 다시 시작해야 해요."
+                    ).keepWords(),
                 style = MaterialTheme.typography.bodySmall,
             )
-            OutlinedButton(onClick = onOpen) { Text("승인 페이지 열기") }
+            OutlinedButton(onClick = onOpen) { Text("승인 페이지 열기".keepWords()) }
             SelectionContainer {
                 Text(url, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
             }
@@ -178,8 +202,8 @@ private fun CodeCard(url: String, busy: Boolean, onOpen: () -> Unit, onSubmit: (
                     },
                     enabled = code.isNotBlank() && !busy,
                     colors = moonletButtonColors(),
-                ) { Text("코드 보내기") }
-                TextButton(onClick = onCancel, enabled = !busy) { Text("취소") }
+                ) { Text("코드 보내기".keepWords()) }
+                TextButton(onClick = onCancel, enabled = !busy) { Text("취소".keepWords()) }
             }
         }
     }
