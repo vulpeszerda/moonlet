@@ -15,7 +15,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from ... import tf
+from ... import claude_quota, tf
 from ...models import User, UserStatus
 from ..nodes import (
     back, badge, button, call, card, checkbox, chips, column, copy, divider, empty_state, icon, icon_button, image, image_picker, list_item,
@@ -495,52 +495,25 @@ def human_turns(ctx: UiContext) -> int | None:
 # ---- 루트 목록 ----
 
 
-def _hm(ts: float) -> str:
-    """오늘이면 HH:MM, 내일이면 '내일 HH:MM', 그 밖은 MM/DD HH:MM(KST)."""
-    when = datetime.fromtimestamp(ts, KST)
-    days = (when.date() - datetime.now(KST).date()).days
-    return when.strftime("%H:%M") if days == 0 else when.strftime("내일 %H:%M") if days == 1 else when.strftime("%m/%d %H:%M")
+_hm = claude_quota.hm
 
 
 def _claude_line(boards: list[dict]):
-    """Claude 계정 사용량 한 줄(AR-22). tf board의 claude_quota 칸(tf issue #186)을 쓰고, 칸이 없으면 그리지 않는다.
-    같은 맥의 인스턴스는 같은 계정이라 기록 시각(at)이 가장 최근인 것 하나만 쓴다."""
-    quotas = [b["claude_quota"] for b in boards if isinstance(b.get("claude_quota"), dict)]
-    if not quotas:
+    """Claude 계정 남은 사용량 — 5시간 세션·이번 주 두 줄(AR-22, LEADER-402). 계산은 claude_quota(전체메뉴 > Claude 화면과 같음).
+    tf board에 claude_quota 칸이 없으면 그리지 않는다."""
+    quota = claude_quota.quota_lines(boards)
+    if not quota:
         return None
-    quota = max(quotas, key=lambda q: max((w.get("at") or 0 for w in q.get("windows") or []), default=0))
-    windows = [w for w in quota.get("windows") or [] if isinstance(w, dict)]
-    now = time.time()
-    # tf는 CLI가 알려 준 창만 덮어써서, 초기화 시각이 지난 창은 그 전 값(예: rejected)이 남는다 — 고르지 않는다(Moonlet #143)
-    live = [w for w in windows if not (isinstance(w.get("resets_at"), (int, float)) and w["resets_at"] <= now)]
-    # 한도 걸린 창 → 사용률이 가장 높은 창 → 5시간 창 순. 살아 있는 창이 없으면 지난 창(→ 초기화됨)
-    window = (next((w for w in live if w.get("status") == "rejected"), None)
-              or max((w for w in live if w.get("utilization") is not None), key=lambda w: w["utilization"], default=None)
-              or next((w for w in live if w.get("type") == "five_hour"), None)
-              or (live or windows or [{}])[0])
-    resets = window.get("resets_at")
-    until = quota.get("limited_until")
-    until = until if isinstance(until, (int, float)) and until > now else None
-    if until or (window.get("status") == "rejected" and window in live):
-        again = until or resets
-        label, tone = "Claude 사용 한도" + (f" — {_hm(again)}에 다시 시작" if again else ""), "blocked"  # UX-20과 같은 문구
-    elif isinstance(resets, (int, float)) and resets <= now:
-        label, tone = "Claude 사용량 초기화됨", "idle"
-    elif not windows:
-        return None
-    else:
-        name = "Claude 주간 사용량" if any(k in str(window.get("type")) for k in ("week", "seven_day")) else "Claude 사용량"  # 실제 값은 seven_day
-        used = window.get("utilization")
-        pct = None if used is None else round(used * 100 if used <= 1 else used)  # 0~1 비율로 온다(설계), 백분율이 와도 그대로
-        warn = window.get("status") == "allowed_warning" or (pct is not None and pct >= 80)
-        head = f"{name} {pct}%" if pct is not None else f"{name} {'곧 한도' if warn else '여유'}"
-        label, tone = head + (f" · {_hm(resets)}에 초기화" if isinstance(resets, (int, float)) else ""), "human" if warn else "idle"
-    at = window.get("at")
-    return row(
-        _dot(tone),
-        text(label, style="body_medium", color=f"status_{tone}_text" if tone != "idle" else "on_surface_variant"),
-        at and text(f"· {_ago(at)} 기준", style="label_small", color="text_faint"),
-        spacing="sm", align="center", wrap=True, padding=["none", "xs"],
+    return column(
+        text("Claude 남은 사용량" + (f" · {_ago(quota['at'])} 기준" if quota["at"] else ""), style="label_small", color="text_faint"),
+        *[row(
+            _dot(l["tone"]),
+            # 글자가 커도 점 옆 칸 안에서 줄바꿈한다(wrap이면 글이 점 아래로 내려감 — 1.3배 스냅샷)
+            text(l["label"], style="body_medium", color=f"status_{l['tone']}_text" if l["tone"] != "idle" else "on_surface_variant",
+                 weight=1),
+            spacing="sm", align="center", width="fill",
+        ) for l in quota["lines"]],
+        spacing="xs", padding=["none", "xs"],
     )
 
 

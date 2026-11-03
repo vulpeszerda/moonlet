@@ -1,6 +1,8 @@
 package com.stellaforge.moonlet.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
@@ -9,7 +11,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
+import com.stellaforge.moonlet.core.claude.ClaudeQuota
+import com.stellaforge.moonlet.core.claude.ClaudeQuotaLine
 import com.stellaforge.moonlet.core.messaging.InboxMessage
+import com.stellaforge.moonlet.ui.claude.QuotaCard
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Member
 import com.stellaforge.moonlet.core.model.Role
@@ -78,6 +83,23 @@ class NativeSnapshotTest {
             // 구성원 편집 대화상자: 안 고른 역할 칩이 대화상자 바탕과 구별되는지(moonlet #190)
             "native-member-dialog" to {
                 MemberDialog(me.user, roles, {}, {}, {}, {})
+            },
+            // 전체메뉴 > Claude의 남은 사용량(LEADER-402): 여유·주의·한도 세 색. 글·톤은 서버(claude_quota)가 준다
+            "native-claude-quota" to {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    QuotaCard(ClaudeQuota(listOf(
+                        ClaudeQuotaLine("five_hour", "5시간 세션 34% 남음 · 15:20에 초기화", "human", 34),
+                        ClaudeQuotaLine("seven_day", "이번 주 70% 남음 · 11/07 09:00에 초기화", "live", 70),
+                    )))
+                    QuotaCard(ClaudeQuota(listOf(
+                        ClaudeQuotaLine("five_hour", "5시간 세션 한도 — 15:20에 다시 시작", "blocked", 0),
+                        ClaudeQuotaLine("seven_day", "이번 주 12% 남음 · 11/07 09:00에 초기화", "blocked", 12),
+                    )))
+                    QuotaCard(ClaudeQuota(listOf(
+                        ClaudeQuotaLine("five_hour", "5시간 세션 초기화됨", "idle"),
+                        ClaudeQuotaLine("seven_day", "이번 주 여유 · 11/07 09:00에 초기화", "live"),
+                    )))
+                }
             },
         )
         for ((name, content) in screens) {
