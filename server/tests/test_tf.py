@@ -331,12 +331,13 @@ def _section_titles(body):
             if line.get("type") == "row" and line.get("children") and line["children"][0].get("style") == "title_medium"]
 
 
-def _tk(tid, to, status="doing", progress=None, ago=60, blocked_by=(), title=None):
-    """board 티켓 한 줄 — ago초 전에 마지막으로 움직였다."""
+def _tk(tid, to, status="doing", progress=None, ago=60, blocked_by=(), title=None, trace=None):
+    """board 티켓 한 줄 — ago초 전에 마지막으로 움직였다. trace는 흐름 뿌리(없으면 자기 자신, tf #265)."""
     at = time.time() - ago
     return {"id": tid, "from": "@outer" if tid.startswith("LEADER") else "/Leader", "to": to, "kind": "ops", "priority": "P2",
-            "status": status, "title": title or f"{tid} 제목", "progress": progress, "progress_at": at if progress else None,
-            "blocked_by": list(blocked_by), "result": None, "created_at": at - 600, "updated_at": at}
+            "status": status, "title": title or f"{tid} 제목", "trace": trace or f"/:{tid}", "progress": progress,
+            "progress_at": at if progress else None, "blocked_by": list(blocked_by), "result": None,
+            "created_at": at - 600, "updated_at": at}
 
 
 def _mine_board(modules, mine, inbox=()):
@@ -376,7 +377,8 @@ def test_node_sections_in_human_order(env):
     # 사람이 본 화면(LEADER-251이 /DV의 DV-175를 기다림) 그대로
     data["board"] = _mine_board(
         [_mod("/Leader", "리더", blocked=[_tk("LEADER-251", "/Leader", "todo", "원인 확인 — /DV에 맡기고 기다림", blocked_by=["DV-175"])]),
-         _mod("/DV", "구축·운영 — 구축", doing=[_tk("DV-175", "/DV", progress="개발 자리 확인하고 코드 읽는 중", ago=180)])],
+         _mod("/DV", "구축·운영 — 구축", doing=[_tk("DV-175", "/DV", progress="개발 자리 확인하고 코드 읽는 중", ago=180,
+                                               trace="/:LEADER-251")])],
         [_tk("LEADER-251", "/Leader", "todo", blocked_by=["DV-175"], title="보고가 의견 필요에 떠"),
          dict(_tk("LEADER-240", "/Leader", "done", title="끝난 지시"))],
         data["board"]["inbox"],
@@ -392,7 +394,8 @@ def test_node_sections_in_human_order(env):
     assert rows[0][1] == "처리 중"  # 블로커(지금 차례)가 일하는 중이면 처리 중(LEADER-383)
     assert "구축·운영 처리 중 · 개발 자리 확인하고 코드 읽는 중 · 3분 전" in rows[0][2]  # 블로커 사슬의 지금 단계
     assert rows[1][1] == "완료"
-    assert _tiles(body) == [("의견 필요", "1"), ("보고", "2"), ("내 지시", "1"), ("멈춤", "0")]
+    # 흐름 = LEADER-251(DV-175와 한 흐름) + trace 없는 받은 일 셋(issue #178)
+    assert _tiles(body) == [("의견 필요", "1"), ("보고", "2"), ("흐름", "4"), ("멈춤", "0")]
     # 보기 전용 하위 tf는 사람 지시가 없어 모듈 기준 숫자(하위 일 기다림은 정상이라 세지 않고 멈춘 모듈만, LEADER-383)
     sub = screen(client, owner, "tf/node", node="tftf:/DV").json()["body"]
     assert [name for name, _ in _tiles(sub)] == ["처리 중", "멈춤"] and "내 지시 진행" not in _section_titles(sub)
@@ -417,12 +420,13 @@ def test_mine_stalled_only_when_nobody_moves(env):
             _tk("LEADER-4", "/Leader", "todo", ago=hours, blocked_by=["UP-12"]),
         ], doing=[_tk("LEADER-5", "/Leader", progress="지시를 나누는 중", ago=hours)]),
          # DV-1은 3시간째 그대로, DV-2는 블로커 UX-2가 방금 움직임(사슬을 따라감)
-         _mod("/DV", "구축", doing=[_tk("DV-1", "/DV", progress="테스트 중", ago=hours)],
-              blocked=[_tk("DV-2", "/DV", "todo", ago=hours, blocked_by=["UX-2"])]),
-         _mod("/UX", "화면 점검", doing=[_tk("UX-2", "/UX", progress="캡처하는 중", ago=60)]),
-         _mod("/AU", "감사", paused={"by": "@up", "reason": "점검 기간"}, todo=[_tk("AU-3", "/AU", "todo", ago=60)])],
+         _mod("/DV", "구축", doing=[_tk("DV-1", "/DV", progress="테스트 중", ago=hours, trace="/:LEADER-1")],
+              blocked=[_tk("DV-2", "/DV", "todo", ago=hours, blocked_by=["UX-2"], trace="/:LEADER-2")]),
+         _mod("/UX", "화면 점검", doing=[_tk("UX-2", "/UX", progress="캡처하는 중", ago=60, trace="/:LEADER-2")]),
+         _mod("/AU", "감사", paused={"by": "@up", "reason": "점검 기간"},
+              todo=[_tk("AU-3", "/AU", "todo", ago=60, trace="/:LEADER-3")])],
         [_tk(f"LEADER-{i}", "/Leader", "doing" if i == 5 else "todo", ago=hours) for i in range(1, 6)],
-        [_tk("UP-12", "@up", "todo", ago=hours, title="알림을 켤까요?")],
+        [_tk("UP-12", "@up", "todo", ago=hours, title="알림을 켤까요?", trace="/:LEADER-4")],
     )
     data["board"]["inbox"][0].update(kind="decision", choices=["채택", "기각"])
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
@@ -436,10 +440,35 @@ def test_mine_stalled_only_when_nobody_moves(env):
     assert rows["LEADER-3"][0] == "멈춤" and any(s.startswith("감사 모듈이 멈춤 — 점검 기간") for s in rows["LEADER-3"][1])
     assert rows["LEADER-4"][0] == "내 답 기다림" and "내 답을 기다려요 · 알림을 켤까요?" in rows["LEADER-4"][1]
     assert rows["LEADER-5"][0] == "멈춤"  # 블로커 없는 지시는 자기 자신으로 본다
-    assert ("멈춤", "3") in _tiles(body) and ("내 지시", "5") in _tiles(body)
+    assert ("멈춤", "3") in _tiles(body) and ("흐름", "5") in _tiles(body)  # 블로커·사람 답은 지시와 한 흐름
     # TF 목록 카드도 같은 숫자
     root = screen(client, owner, "tf").json()["body"]
-    assert _tiles(root)[:4] == [("의견 필요", "1"), ("보고", "0"), ("내 지시", "5"), ("멈춤", "3")]
+    assert _tiles(root)[:4] == [("의견 필요", "1"), ("보고", "0"), ("흐름", "5"), ("멈춤", "3")]
+
+
+def test_flow_tile_counts_every_open_trace_root(env):
+    # issue #178(UP-161): '흐름' 타일 = 열린 티켓(모듈 열 todo·doing·blocked + 받은 일)의 서로 다른 trace 뿌리 수.
+    # 사람이 보낸 지시뿐 아니라 moonlet tf가 스스로 시작한 일(IssueWatcher의 issue 고치기, 정기 점검)도 센다. 끝난 티켓은 안 센다.
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["board"] = _mine_board(
+        [_mod("/Leader", "리더", blocked=[_tk("LEADER-392", "/Leader", "todo", blocked_by=["DV-245"])],
+              closed=[_tk("LEADER-380", "/Leader", "done")]),
+         _mod("/DV", "구축", doing=[_tk("DV-247", "/DV", progress="고치는 중", trace="/:IWATCH-1558")],
+              todo=[_tk("DV-245", "/DV", "todo", trace="/:LEADER-392")]),
+         _mod("/IssueWatcher", "issue 감시", closed=[_tk("IWATCH-1558", "/IssueWatcher", "done")]),
+         _mod("/UX", "화면 점검", todo=[_tk("UX-90", "/UX", "todo")])],
+        [_tk("LEADER-392", "/Leader", "todo", blocked_by=["DV-245"])],
+        [_tk("UP-30", "@up", "todo", title="이대로 할까요?", trace="/:LEADER-392"),
+         _tk("UP-31", "@up", "todo", title="점검 보고", trace="/:UX-90")],
+    )
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
+    # LEADER-392(지시·DV-245·UP-30) · IWATCH-1558(DV-247) · UX-90(UX-90·UP-31) = 3. 열린 내 지시는 1개뿐이다
+    assert ("흐름", "3") in _tiles(body) and "내 지시" not in [name for name, _ in _tiles(body)]
+    # 보기 전용 하위 tf 타일은 그대로
+    assert [name for name, _ in _tiles(screen(client, owner, "tf/node", node="tftf:/DV").json()["body"])] == ["처리 중", "멈춤"]
 
 
 def test_mine_pill_is_who_is_working(env):

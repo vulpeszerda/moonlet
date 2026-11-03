@@ -276,8 +276,15 @@ def _stat(value: int, label: str, tone: str):
     )
 
 
+def _flows(board: dict) -> int:
+    """tf 전체에서 지금 열린 흐름 수(issue #178, UP-161). 흐름 = trace 뿌리가 같은 티켓 묶음.
+    trace는 뿌리 티켓에서 그대로 이어받는 값(예: `/:LEADER-392`)이라 같은 값끼리 한 흐름이다. trace가 없으면 티켓 하나가 한 흐름."""
+    rows = [x for m in board["modules"] for k in OPEN + ("blocked",) for x in m[k]] + board["inbox"]
+    return len({x.get("trace") or x["id"] for x in rows})
+
+
 def _stats(node: tf.Node, board: dict):
-    """숫자 타일. 루트 tf는 사람 기준(의견 필요·보고·열린 내 지시·멈춘 내 지시, issue #139),
+    """숫자 타일. 루트 tf는 사람 기준(의견 필요·보고·열린 흐름·멈춘 내 지시, issue #139·#178),
     보기 전용 하위 tf는 사람 지시가 없어 모듈 기준(처리 중·멈춘 모듈 — 하위 일 기다림은 정상이라 세지 않는다, LEADER-383)."""
     modules = board["modules"]
     if not node.is_root:
@@ -292,7 +299,7 @@ def _stats(node: tf.Node, board: dict):
     return row(
         _stat(len(inbox) - reports, "의견 필요", "human"),
         _stat(reports, "보고", "done"),
-        _stat(len(steps), "내 지시", "idle"),  # 열린 내 지시 수 — 처리 중·대기를 다 센다(LEADER-383)
+        _stat(_flows(board), "흐름", "idle"),  # moonlet tf가 스스로 시작한 일까지 열린 흐름 수(issue #178, UP-161)
         _stat(sum(1 for s in steps if s["stalled"]), "멈춤", "blocked"),
         spacing="sm", width="fill",
     )
