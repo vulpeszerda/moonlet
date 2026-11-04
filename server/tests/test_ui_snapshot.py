@@ -124,7 +124,8 @@ BOARD_FULL = {
         _module("/UX", "화면 점검", doing=[_ticket("UX-9", "/UX", "tf 화면 배치 점검", progress="화면 10개 중 4개 봄")]),
     ],
     "inbox": [
-        _inbox("UP-10", "decision", "알림 화면을 새로 만들까요?", ["A: 작게 (추천)", "B: 크게", "기각", "보류"], "P1"),
+        _inbox("UP-10", "decision", "알림 화면을 새로 만들까요?",
+               ["A: 작게 (추천)", "B: 크게", "C: 지금대로", "기각", "보류", "다른 방향"], "P1"),
         _inbox("UP-11", "report", "Android 0.1.7 배포를 마쳤어요", ["확인"]),
         _inbox("UP-12", "decision", "알림 권한을 처음 켤 때 안내를 띄울까요?", ["채택", "기각", "보류"]),
         _inbox("UP-13", "report", "서버 반영을 마쳤어요(체크리스트 정렬)", ["확인"]),
@@ -149,9 +150,16 @@ BOARD_FULL = {
 SHOW_FULL = {
     **SHOW,
     "title": "알림 화면을 새로 만들까요?",
-    "body": "## 배경\n가족이 체크리스트가 바뀐 걸 늦게 알아요.\n\n## 선택지\n- A: 바뀐 항목만 알림\n- B: 알림 설정 화면까지",
-    "data": {"options": [{"id": "A", "label": "작게", "effect": "이번 주 안", "recommended": True},
-                         {"id": "B", "label": "크게", "effect": "2주"}]},
+    # 실제 집주인 결정 모양(moonlet #220): 본문 8블록 넘게 + data.options 3개 + 첨부 3개
+    "body": ("체크리스트가 바뀐 걸 알리는 화면을 새로 만들지 정해 주세요.\n\n## 배경\n가족이 체크리스트가 바뀐 걸 늦게 알아요.\n\n"
+             "## 지금\n- 바뀌어도 알림이 없어요\n- 앱을 열어야 알아요\n\n## 선택지\n"
+             "| 선택지 | 무엇이 달라지나 |\n|---|---|\n| A | 바뀐 항목만 알림 |\n| B | 알림 설정 화면까지 |\n| C | 그대로 |\n\n"
+             "## 추천\nA — 가장 작게 지금 문제를 풀어요.\n\n## 영향\n- 서버만 바뀌어요\n\n## 확인\n- 이용 기록 10-28~11-03"),
+    "data": {"options": [{"id": "A", "label": "작게", "effect": "바뀐 항목만 알림 · 이번 주 안", "recommended": True},
+                         {"id": "B", "label": "크게", "effect": "알림 설정 화면까지 · 2주"},
+                         {"id": "C", "label": "지금대로", "effect": "바뀌는 것 없음"}]},
+    "attachments": [{"hash": "sha256:" + c * 64, "name": n, "size": 4096, "mime": "text/html"}
+                    for c, n in (("c", "UX-65-tf-ticket-1.html"), ("d", "UX-65-tf-ticket-2.html"), ("e", "근거-표.html"))],
     "from_addr": "@outer", "status": "doing",
     # 블로커는 진행 스레드에 걸린 시각으로 끼고(UX-19는 엔진 기록 자리에, DV-9는 기록이 없어 맨 끝), 취소·로그는 맨 아래
     "blockers": [{"blocker_id": "UX-19", "resolved_at": 1793326011.5, "outcome": "done"},

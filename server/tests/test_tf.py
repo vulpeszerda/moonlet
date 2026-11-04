@@ -954,8 +954,19 @@ def _set_inbox(bin_dir, tid, **fields):
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
 
 
-def _chip_labels(page):
-    return [o["label"] for n in walk(page["body"]) if n.get("type") == "chips" and n.get("id") == "choice" for o in n["options"]]
+def _answer_click(n):
+    c = n.get("click")
+    c = c[0] if isinstance(c, list) and c else c
+    return c if isinstance(c, dict) and c.get("type") == "call" and c.get("name") == "answer" else None
+
+
+def _choice_rows(page):
+    """답하기 칸의 선택지 줄(moonlet #220) — 누르면 바로 그 답을 보내는 줄들의 choice 값."""
+    return [_answer_click(n)["args"]["choice"] for n in walk(page["body"]) if n.get("type") == "column" and _answer_click(n)]
+
+
+def _row_of(page, choice):
+    return next(n for n in walk(page["body"]) if n.get("type") == "column" and (_answer_click(n) or {}).get("args", {}).get("choice") == choice)
 
 
 def test_decision_with_options_uses_tf_choices(env):
@@ -965,11 +976,29 @@ def test_decision_with_options_uses_tf_choices(env):
     _set_show(bin_dir, title="결정", body="둘 중 하나", data={"options": options})
     _set_inbox(bin_dir, "UP-10", choices=["A: 작게 (추천)", "B: 크게", "기각", "보류", "다른 방향"])
     page = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()
-    assert _chip_labels(page) == ["A: 작게 (추천)", "B: 크게", "기각", "보류", "다른 방향"]
-    t = texts(page)
-    assert any("A: 작게 (추천)" in x and "이번 주 안" in x for x in t) and any("B: 크게" in x for x in t)
+    # 선택지마다 한 줄, 칩·"답 보내기" 없음(moonlet #220)
+    assert _choice_rows(page) == ["A: 작게 (추천)", "B: 크게", "기각", "보류", "다른 방향"]
+    assert not [n for n in walk(page["body"]) if n.get("type") == "chips" and n.get("id") == "choice"]
+    assert "답 보내기" not in json.dumps(page, ensure_ascii=False)
+    # 추천 줄: 라벨 + "· 추천" + 효과 한 줄, 테두리 강조
+    a = _row_of(page, "A: 작게 (추천)")
+    assert texts({"body": [a]}) == ["A: 작게", "· 추천", "이번 주 안"] and a.get("border")
+    b = _row_of(page, "B: 크게")
+    assert texts({"body": [b]}) == ["B: 크게"] and not b.get("border")
+    assert texts({"body": [_row_of(page, "기각")]}) == ["기각"]  # data.options에 없는 답은 라벨만
+    # 답하기 칸이 있으면 본문 아래 "선택지" 카드는 그리지 않는다(중복)
+    assert "선택지" not in texts(page) and not any("• A: 작게" in x for x in texts(page))
 
     params = {"node": "tftf:/", "t": "UP-10"}
+    r = action(client, owner, "tf/ticket", "answer", params=params, args=_answer_click(a)["args"])
+    assert r.status_code == 200, r.text
+    assert "- UP-10 | A: 작게 (추천) | " in calls(bin_dir)[-1]["stdin"]
+
+    # 답하기 칸이 없는 끝난 티켓은 "선택지" 카드를 지금처럼 그린다
+    _set_show(bin_dir, title="결정", body="둘 중 하나", data={"options": options}, status="done")
+    done = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()
+    assert not _choice_rows(done) and "선택지" in texts(done)
+    assert any("A: 작게 (추천)" in x and "이번 주 안" in x for x in texts(done))
     r = action(client, owner, "tf/ticket", "answer", params=params, form={"choice": "다른 방향"})
     assert r.status_code == 400 and "코멘트" in r.json()["detail"]
     r = action(client, owner, "tf/ticket", "answer", params=params, form={"choice": "B: 크게"})
@@ -1157,7 +1186,7 @@ def test_decision_without_choices_falls_back_to_old_list(env):
     owner = login(client, OWNER)
     _set_inbox(bin_dir, "UP-10", choices=None)
     page = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()
-    assert _chip_labels(page) == ["채택", "수정 채택", "기각", "보류"]
+    assert _choice_rows(page) == ["채택", "수정 채택", "기각", "보류"]
 
 
 def test_inbox_splits_asks_and_reports_by_kind(env):
@@ -1283,7 +1312,7 @@ def test_report_new_choices_need_comment(env):
     _set_show(bin_dir, id="UP-7", kind="report", title="보고", body="머지했어요", data={})
     _set_inbox(bin_dir, "UP-7", choices=["확인", "다시 해 줘", "후속 지시"])
     page = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-7").json()
-    assert _chip_labels(page) == ["확인", "다시 해 줘", "후속 지시"]
+    assert _choice_rows(page) == ["확인", "다시 해 줘", "후속 지시"]
     params = {"node": "tftf:/", "t": "UP-7"}
     r = action(client, owner, "tf/ticket", "answer", params=params, form={"choice": "다시 해 줘"})
     assert r.status_code == 400 and "코멘트" in r.json()["detail"]

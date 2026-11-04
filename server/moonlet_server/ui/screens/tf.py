@@ -1163,6 +1163,26 @@ def _choices(ctx: UiContext, node: tf.Node, t: dict) -> list[str]:
 _item_choices = tf.item_choices
 _is_report = tf.is_report
 
+RECOMMENDED = " (추천)"
+
+
+def _choice_row(choice: str, options) -> dict:
+    """답하기 칸의 선택지 한 줄(moonlet #220): 라벨 굵게 + data.options의 효과 한 줄, 누르면 바로 그 답.
+    tf choices("A: 작게 (추천)")를 data.options 항목과 id·label로 맞춘다. 맞는 항목이 없으면(기각·보류 등) 라벨만."""
+    label = choice[:-len(RECOMMENDED)] if choice.endswith(RECOMMENDED) else choice
+    opt = next((o for o in options if isinstance(o, dict) and label in (
+        str(o.get("id") or ""), str(o.get("label") or o.get("choice") or ""), f"{o.get('id')}: {o.get('label')}")), {}) if isinstance(options, list) else {}
+    recommended = choice.endswith(RECOMMENDED) or opt.get("recommended") is True
+    return column(
+        row(text(label, style="title_small", font_weight="semibold"),
+            recommended and text("· 추천", style="title_small", font_weight="semibold", color="accent"),
+            spacing="xs", wrap=True),
+        opt.get("effect") and text(md.inline(str(opt["effect"])), style="body_small", color="on_surface_variant"),
+        spacing="xs", bg="surface", radius="md", padding="md", width="fill",
+        border="accent" if recommended else None,
+        click=call("answer", choice=choice),
+    )
+
 
 @ui_screen("tf/ticket")
 def ticket_screen(ctx: UiContext) -> dict:
@@ -1187,6 +1207,10 @@ def ticket_screen(ctx: UiContext) -> dict:
     raw_body = t.get("body")
     legacy = not isinstance(raw_body, str) or _is_legacy_body(raw_body, data)
     title = _title_of(t)
+    choices = _choices(ctx, node, t) if answerable else []
+    # 선택지 줄이 있는 답하기 칸이 data.options를 대신 보여 주므로 본문에서는 뺀다(moonlet #220)
+    choice_rows = answerable and (t["kind"] == "decision" or len(choices) > 1)
+    skip = "options" if choice_rows else None
     if legacy:
         # 옛 형식: data의 항목들을 본문으로. 제목으로 쓴 첫 줄은 본문에서 빼고 나머지는 전부 보여 준다.
         body = dict(data)
@@ -1194,11 +1218,11 @@ def ticket_screen(ctx: UiContext) -> dict:
         if key and md.plain(next(x for x in body[key].strip().splitlines() if x.strip())) == title.rstrip("…"):
             rest = body[key].strip().split("\n", 1)[1].strip() if "\n" in body[key].strip() else ""
             body = {**body, key: rest} if rest else {k: v for k, v in body.items() if k != key}
-        sections = _body_nodes(body, full)
+        sections = _body_nodes(body, full, skip)
     else:
         # tf #105: 본문은 마크다운, data는 기계용이라 링크·번호처럼 사람이 볼 만한 것만 덧붙인다
         sections = [column(*_value_nodes(raw_body, full), spacing="xs", padding=["md", "md"], width="fill")] if raw_body.strip() else []
-        sections += _body_nodes({k: v for k, v in data.items() if k in DATA_KEYS}, full)
+        sections += _body_nodes({k: v for k, v in data.items() if k in DATA_KEYS}, full, skip)
     thread = t.get("thread") or []
     # 블로커는 걸린 시각에 스레드 항목으로 끼운다(엔진의 "블로커 X가 걸려…" 기록은 이 항목이 대신한다).
     cards = [_blocker_row(ctx, node, b, names) for b in blockers]
@@ -1213,15 +1237,14 @@ def ticket_screen(ctx: UiContext) -> dict:
     # 옛 tf(#143 전)는 name·mime이 비어 있어 해시 앞부분과 열기 링크만 보인다(받기는 attachment 명령이 있는 tf만)
     files = [a for a in t.get("attachments") or [] if isinstance(a, dict) and a.get("hash")]
 
-    choices = _choices(ctx, node, t) if answerable else []
     if t["kind"] == "decision" or len(choices) > 1:
         must = [c for c in choices if c in NEEDS_COMMENT]
         hint = "코멘트(선택)" + (f" — {'·'.join(must)}{_josa(must[-1], '은')} 꼭 적어 주세요" if must else "")
+        # 선택지마다 한 줄, 누르면 바로 답(moonlet #220 — 칩 고르고 "답 보내기" 두 번 누르던 것을 한 번으로)
         answer_card = answerable and column(
             text("답하기", style="title_small", font_weight="semibold"),
-            chips("choice", [(c, c) for c in choices], ""),
             text_field("note", placeholder=hint, multiline=True),
-            button("답 보내기", call("answer"), icon="send", width="fill"),
+            *[_choice_row(c, data.get("options")) for c in choices],
             spacing="sm", bg="status_human_bg" if t["kind"] == "decision" else "surface", radius="lg", padding="lg", width="fill",
         )
     else:
