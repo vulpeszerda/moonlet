@@ -1,4 +1,5 @@
 import hashlib
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +9,7 @@ from moonlet_server.main import create_app
 from moonlet_server.push import NullPushSender
 from moonlet_server.releases import ReleaseStore
 from moonlet_server.security import GoogleIdentity
+from moonlet_server.ui.screens.releases import KST
 
 OWNER = "owner@example.com"
 
@@ -148,3 +150,49 @@ def test_windows_release_public_download_and_desktop_devices_announce(env):
     assert client.post("/api/app/windows/announce", headers=owner).status_code == 202
     with client.app.state.db.open() as session:
         assert set(session.scalars(select(Delivery.device_id))) == {"win-00001"}
+
+
+def test_history_keeps_every_publish_and_older_latest(env):
+    _, store, tmp = env
+    # history.jsonl이 생기기 전 게시본: latest.json만 있다
+    store.publish("desktop", fake_apk(tmp, b"d"), version_code=38, version_name="1.0.37", notes="옛 문구")
+    (store.root / "desktop" / "history.jsonl").unlink()
+    assert [r.version_name for r in store.history("desktop")] == ["1.0.37"]
+
+    store.publish("android", fake_apk(tmp, b"a"), version_code=37, version_name="0.1.36", notes="하나")
+    store.publish("android", fake_apk(tmp, b"b"), version_code=38, version_name="0.1.37", notes="둘")
+    assert [(r.version_name, r.notes) for r in store.history("android")] == [("0.1.36", "하나"), ("0.1.37", "둘")]
+    assert store.history("windows") == []
+
+
+def test_release_notes_screen_lists_newest_first_and_joins_platforms(env):
+    from moonlet_server.release_history import PAST_RELEASES
+
+    client, store, tmp = env
+    note = "화면을 벗어나 취소된 요청이 네트워크 오류로 잘못 표시되던 문제를 고쳤어요."
+    for platform, code, name in (("android", 37, "0.1.36"), ("desktop", 38, "1.0.37"), ("windows", 38, "1.0.37")):
+        store.publish(platform, fake_apk(tmp, platform.encode()), version_code=code, version_name=name, notes=note)
+    store.publish("android", fake_apk(tmp, b"x"), version_code=39, version_name="0.1.38", notes="")  # 문구 없는 게시는 뺀다
+
+    data = client.post("/api/ui/screen", json={"route": "home/releases", "params": {}},
+                       headers=login(client, OWNER) | {"X-Moonlet-UI": "7"}).json()
+    assert data["title"] == "업데이트 기록"
+    rows = [n for n in _walk(data["body"]) if n.get("type") == "list_item"]
+    # 같은 문구로 낸 Android·데스크톱(macOS·Windows)은 한 줄(옛 기록과 같은 버전은 한 번만), 그다음은 옛 기록(최신순)
+    assert (rows[0]["headline"], rows[0]["supporting"]) == (note, "Android 0.1.36 · 데스크톱 1.0.37")
+    assert rows[1]["headline"].startswith("Claude 사용량 화면") and rows[1]["supporting"] == "데스크톱 1.0.34"
+    assert rows[-1]["supporting"] == "Android 0.1.6 · 데스크톱 1.0.5"
+    assert len(rows) == len({(at[:10], notes) for _, _, at, notes in PAST_RELEASES})
+    sections = [n["title"] for n in data["body"] if n.get("type") == "section"]
+    today = datetime.now(KST)
+    assert sections[0] == f"{today.month}월 {today.day}일" and sections[-1] == "10월 29일"
+
+
+def _walk(node):
+    if isinstance(node, list):
+        for n in node:
+            yield from _walk(n)
+    elif isinstance(node, dict):
+        yield node
+        for v in node.values():
+            yield from _walk(v)

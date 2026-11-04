@@ -2,7 +2,8 @@
 
 <releases_dir>/<platform>/
   ├── <version_code>.apk|.dmg
-  └── latest.json   ← 가장 최근 게시본의 메타데이터
+  ├── latest.json   ← 가장 최근 게시본의 메타데이터
+  └── history.jsonl ← 게시할 때마다 한 줄씩 쌓이는 기록(릴리즈 노트 화면, moonlet tf LEADER-418)
 """
 
 import hashlib
@@ -58,6 +59,15 @@ class ReleaseStore:
             return None
         return Release(**json.loads(manifest.read_text()))
 
+    def history(self, platform: str) -> list[Release]:
+        """게시한 순서대로. history.jsonl이 생기기 전 게시본은 latest.json만 있어 그것도 넣는다."""
+        path = self._dir(platform) / "history.jsonl"
+        rows = [Release(**json.loads(line)) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+        latest = self.latest(platform)
+        if latest and all(r.version_code != latest.version_code for r in rows):
+            rows.append(latest)
+        return rows
+
     def artifact(self, platform: str, version_code: int) -> Path | None:
         path = self._dir(platform) / f"{version_code}{PLATFORMS[platform][0]}"
         return path if path.exists() else None
@@ -92,4 +102,6 @@ class ReleaseStore:
         tmp = target_dir / "latest.json.tmp"
         tmp.write_text(json.dumps(asdict(release), ensure_ascii=False, indent=2))
         tmp.replace(target_dir / "latest.json")
+        with (target_dir / "history.jsonl").open("a") as f:
+            f.write(json.dumps(asdict(release), ensure_ascii=False) + "\n")
         return release

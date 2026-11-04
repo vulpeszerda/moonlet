@@ -3,6 +3,7 @@
 - 홈(home): 내 이름 줄 → 오늘 한 줄 → 가족 줄. 폰에서는 하단 막대 맨 왼쪽 칸이고, 앱을 열면 처음 보인다.
 - 전체(home/all): 내 이름 줄 → 묶음별 모든 메뉴. 폰 하단 막대 맨 끝 '전체' 칸이 연다. 권한은 home으로 검사한다.
   메뉴는 권한 있는 것을 모두 싣는다(막대에 있는 것도). 새 메뉴는 catalog에 넣으면 여기에 바로 나온다.
+  맨 아래 '앱' 묶음은 메뉴가 아니라 home 안의 화면(업데이트 기록 home/releases)으로 간다.
 """
 
 from datetime import UTC, datetime, timedelta, timezone
@@ -13,7 +14,7 @@ from ...catalog import ALL_FEATURES
 from ...messaging import IS_NOTICE
 from ...models import Message, User, UserStatus
 from ...views import granted_keys
-from ..nodes import avatar, button, card, column, count, icon, list_item, open_menu, row, screen, section, text
+from ..nodes import avatar, button, card, column, count, icon, list_item, navigate, open_menu, row, screen, section, text
 from ..registry import UiContext, ui_screen
 from . import checklist
 from . import tf as tf_screen
@@ -111,6 +112,13 @@ def _menus(ctx: UiContext, granted: set[str], items) -> list:
     return out
 
 
+def _app_rows() -> list:
+    """'전체' 맨 아래 '앱' 묶음: 업데이트 기록(LEADER-418). 메뉴(권한)가 아니라 home 안의 화면이라 누구에게나 보인다."""
+    return [section("앱"), card(list_item("업데이트 기록", supporting="지난 업데이트에서 바뀐 것",
+                                         leading=icon("history", color="accent"), trailing=_chevron(),
+                                         action=navigate("home/releases")), padding="none", spacing="none")]
+
+
 def _family_row(ctx: UiContext, granted: set[str]) -> list:
     members = list(ctx.session.scalars(select(User).where(User.status == UserStatus.ACTIVE).order_by(User.created_at)))
     return [
@@ -147,6 +155,7 @@ def all_menus(ctx: UiContext) -> dict:
         "전체",
         _me_row(ctx),
         *_menus(ctx, granted, _checklist_items(ctx)),
+        *_app_rows(),
         topics=["home", "checklist"],
         bg="bg_grouped",
     )
