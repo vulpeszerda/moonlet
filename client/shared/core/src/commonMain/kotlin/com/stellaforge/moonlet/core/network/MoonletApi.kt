@@ -46,6 +46,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -181,6 +182,9 @@ class MoonletApi(
                 clientInfo?.let { header(CLIENT_HEADER, it) }
                 block()
             }
+        } catch (e: CancellationException) {
+            // 화면을 떠나 취소된 요청은 오류가 아니다 — 감싸면 '네트워크 오류'로 기록되고 코루틴도 멈추지 않는다(#214).
+            throw e
         } catch (e: Exception) {
             throw ApiException(0, "서버에 연결할 수 없습니다 (${e.message})")
         }
