@@ -27,6 +27,11 @@ def calls(bin_dir):
     return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
 
 
+def applied(bin_dir):
+    """마지막 답하기(apply) 호출 — 답한 뒤 남은 결정을 찾느라 board를 한 번 더 읽는다(moonlet #221)."""
+    return [c for c in calls(bin_dir) if "apply" in c["args"]][-1]
+
+
 def assert_known_types(data):
     for node in walk(data["body"] + data["actions"]):
         kind = node.get("type")
@@ -390,7 +395,7 @@ def test_answer_and_bulk_ack_go_through_apply_with_via(env):
     r = action(client, owner, "tf/ticket", "answer", params={"node": "tftf:/", "t": "UP-10"},
                form={"choice": "수정 채택", "note": "범위는\n작게"})
     assert r.status_code == 200, r.text
-    call_ = calls(bin_dir)[-1]
+    call_ = applied(bin_dir)
     assert call_["args"][:4] == ["human", "--via=moonlet", f"--user={OWNER}", call_["args"][3]]
     assert "apply" in call_["args"]
     assert "- UP-10 | 수정 채택 | 범위는 작게" in call_["stdin"]
@@ -720,7 +725,34 @@ def test_report_is_confirmed_with_button_choice(env):
     r = action(client, owner, "tf/ticket", "answer", params={"node": "tftf:/", "t": "UP-7"}, args={"choice": "확인"},
                form={"note": "잘 봤어요"})
     assert r.status_code == 200, r.text
-    assert "- UP-7 | 확인 | 잘 봤어요" in calls(bin_dir)[-1]["stdin"]
+    assert "- UP-7 | 확인 | 잘 봤어요" in applied(bin_dir)["stdin"]
+
+
+def test_answer_opens_next_decision(env):
+    """답한 뒤 남은 결정(보고 제외, 방금 답한 것 제외)이 있으면 목록에 들르지 않고 첫 번째를 연다(moonlet #221)."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    params = {"node": "tftf:/", "t": "UP-10"}
+    # 남은 것이 보고뿐(UP-7·UP-8) — 지금처럼 목록으로
+    r = action(client, owner, "tf/ticket", "answer", params=params, form={"choice": "채택"})
+    assert r.status_code == 200, r.text
+    assert [e["type"] for e in r.json()["effects"]] == ["toast", "back"]
+    assert r.json()["effects"][0]["message"] == "'채택'로 답했어요"
+
+    from test_ui_snapshot import _inbox
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["board"]["inbox"] += [_inbox("UP-12", "decision", "둘째 결정", ["채택", "기각"]),
+                               _inbox("UP-14", "decision", "셋째 결정", ["채택", "기각"])]
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    r = action(client, owner, "tf/ticket", "answer", params=params, form={"choice": "기각"})
+    assert r.status_code == 200, r.text
+    toast_, back_, nav = r.json()["effects"]
+    assert (toast_["type"], back_["type"], nav["type"]) == ("toast", "back", "navigate")
+    assert toast_["message"] == "'기각'로 답했어요 · 남은 결정 2건"
+    assert nav["route"] == "tf/ticket" and nav["params"] == {"node": "tftf:/", "t": "UP-12"}
+    # 보고에 답해도 남은 결정으로 간다(UP-10이 첫째)
+    r = action(client, owner, "tf/ticket", "answer", params={"node": "tftf:/", "t": "UP-7"}, args={"choice": "확인"})
+    assert r.json()["effects"][2]["params"]["t"] == "UP-10" and "남은 결정 3건" in r.json()["effects"][0]["message"]
 
 
 def test_closed_tab_loads_more(env):
@@ -942,7 +974,7 @@ def test_decision_with_options_uses_tf_choices(env):
     assert r.status_code == 400 and "코멘트" in r.json()["detail"]
     r = action(client, owner, "tf/ticket", "answer", params=params, form={"choice": "B: 크게"})
     assert r.status_code == 200, r.text
-    assert "- UP-10 | B: 크게 | " in calls(bin_dir)[-1]["stdin"]
+    assert "- UP-10 | B: 크게 | " in applied(bin_dir)["stdin"]
 
 
 # ---- 첨부(moonlet #45, tf #143) ----
@@ -1257,7 +1289,7 @@ def test_report_new_choices_need_comment(env):
     assert r.status_code == 400 and "코멘트" in r.json()["detail"]
     r = action(client, owner, "tf/ticket", "answer", params=params, form={"choice": "후속 지시", "note": "테스트도 더해 줘"})
     assert r.status_code == 200, r.text
-    assert "- UP-7 | 후속 지시 | 테스트도 더해 줘" in calls(bin_dir)[-1]["stdin"]
+    assert "- UP-7 | 후속 지시 | 테스트도 더해 줘" in applied(bin_dir)["stdin"]
 
 
 # ---- 의견 요청 알림(#55) ----
