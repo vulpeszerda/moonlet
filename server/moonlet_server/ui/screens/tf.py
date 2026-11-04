@@ -1365,7 +1365,8 @@ def send_screen(ctx: UiContext) -> dict:
         text_field("refs", label="참고 티켓(선택)", placeholder="UP-3, DV-12"),
         image_picker("images", max=MAX_IMAGES, fallback=text("이 기기에서는 아직 사진을 붙일 수 없어요(Android·데스크톱 앱 최신 버전에서 돼요)",
                                                              style="body_small", color="on_surface_variant")),
-        row(button("보내기", call("send"), icon="send"), arrange="end", width="fill"),
+        # 보내기는 상단 바에 둔다 — 본문 끝에 두면 지시를 쓰는 동안 키보드에 가린다(issue #217).
+        actions=[icon_button("send", call("send"), description="보내기", color="accent")],
         topics=[f"tf:{node.id}:send"],
     )
 

@@ -35,11 +35,13 @@ echo "==> 3/3 index.html"
     echo '<!doctype html><meta charset="utf-8"><title>Moonlet 화면 스냅샷</title>'
     echo '<style>body{font-family:sans-serif;background:#222;color:#eee;margin:16px}'
     echo 'main{display:flex;flex-direction:column;gap:24px}figure{margin:0}.row{display:flex;gap:12px}img{width:360px;display:block;border:1px solid #555}</style>'
-    echo '<h1>Moonlet 화면 스냅샷</h1><p>화면마다 라이트 · 다크 · 글자 1.3배. 라이트 그림을 누르면 내용 끝까지 그린 그림이 열려요.</p><main>'
+    echo '<h1>Moonlet 화면 스냅샷</h1><p>화면마다 라이트 · 다크 · 글자 1.3배(입력 칸이 있으면 · 키보드 열림). 라이트 그림을 누르면 내용 끝까지 그린 그림이 열려요.</p><main>'
     for f in "$OUT"/json/*.json; do
         name="$(basename "$f" .json)"
         echo "<figure><div class=\"row\"><a href=\"png/$name.full.png\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"></a>"
-        echo "<img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\"><img src=\"png/$name.x130.phone.png\" alt=\"$name 1.3배\"></div><figcaption>$name</figcaption></figure>"
+        echo "<img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\"><img src=\"png/$name.x130.phone.png\" alt=\"$name 1.3배\">"
+        if [ -f "$OUT/png/$name.ime.phone.png" ]; then echo "<img src=\"png/$name.ime.phone.png\" alt=\"$name 키보드 열림\">"; fi
+        echo "</div><figcaption>$name</figcaption></figure>"
     done
     # 네이티브 화면('나'·메시지·구성원 편집 대화상자 — NativeSnapshotTest)
     for name in native-me native-messages native-member-dialog; do
