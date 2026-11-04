@@ -992,7 +992,7 @@ def test_decision_with_options_uses_tf_choices(env):
     params = {"node": "tftf:/", "t": "UP-10"}
     r = action(client, owner, "tf/ticket", "answer", params=params, args=_answer_click(a)["args"])
     assert r.status_code == 200, r.text
-    assert "- UP-10 | A: 작게 (추천) | " in calls(bin_dir)[-1]["stdin"]
+    assert "- UP-10 | A: 작게 (추천) | " in applied(bin_dir)["stdin"]
 
     # 답하기 칸이 없는 끝난 티켓은 "선택지" 카드를 지금처럼 그린다
     _set_show(bin_dir, title="결정", body="둘 중 하나", data={"options": options}, status="done")
