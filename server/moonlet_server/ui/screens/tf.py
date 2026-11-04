@@ -1298,9 +1298,18 @@ def answer(ctx: UiContext) -> list:
         raise UiError("답을 골라 주세요")
     if choice in NEEDS_COMMENT and not ctx.text("note"):
         raise UiError(f"'{choice}'{_josa(choice, '은')} 코멘트를 적어 주세요")
-    _answered(_tf(_cli(ctx).answer, node, ctx.user, [(ctx.params.get("t", ""), choice, ctx.text("note"))]))
-    ctx.invalidate("tf", f"tf:{node.id}", f"tf:{node.id}:{ctx.params.get('t', '')}")
-    return [toast(f"'{choice}'로 답했어요"), back()]
+    tid = ctx.params.get("t", "")
+    _answered(_tf(_cli(ctx).answer, node, ctx.user, [(tid, choice, ctx.text("note"))]))
+    ctx.invalidate("tf", f"tf:{node.id}", f"tf:{node.id}:{tid}")
+    # 남은 결정이 있으면 목록에 들르지 않고 바로 연다(moonlet #221). back() 뒤에 쌓아 뒤로 가면 목록으로 간다.
+    # 순서는 tf/node 목록과 같은 inbox 순서. 못 읽으면 답은 이미 됐으니 지금처럼 목록으로만 돌아간다
+    try:
+        left = [t["id"] for t in _cli(ctx).board(node)["inbox"] if not _is_report(t) and t.get("id") != tid]
+    except Exception:
+        left = []
+    if not left:
+        return [toast(f"'{choice}'로 답했어요"), back()]
+    return [toast(f"'{choice}'로 답했어요 · 남은 결정 {len(left)}건"), back(), navigate("tf/ticket", node=node.id, t=left[0])]
 
 
 @ui_action("tf/ticket", "cancel")
