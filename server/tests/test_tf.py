@@ -1039,6 +1039,17 @@ def test_send_screen_explains_priority_direction(env):
     assert "우선순위 · P0 가장 급함 → P3 여유" in texts
 
 
+def test_send_button_is_in_top_bar(env):
+    # 본문 끝의 보내기는 지시를 쓰는 동안 키보드에 가려서, 늘 보이는 상단 바로 옮겼다(#217).
+    client, _ = env
+    owner = login(client, OWNER)
+    page = screen(client, owner, "tf/send", node="tftf:/").json()
+    [send] = page["actions"]
+    assert send["type"] == "icon_button" and send["description"] == "보내기" and send["color"] in ("accent", "primary")  # 옛 렌더러는 primary로 옮겨 받는다(compat)
+    assert send["action"]["type"] == "call" and send["action"]["name"] == "send"
+    assert not [n for n in walk(page["body"]) if n.get("type") == "button"]
+
+
 def _with_attachments(bin_dir, tmp):
     img, html = tmp / "img", tmp / "page"
     img.write_bytes(PNG)
