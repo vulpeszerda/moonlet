@@ -130,6 +130,7 @@ def env(tmp_path):
         _env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
         database_url=f"sqlite:///{tmp_path / 'test.db'}", tf_nodes_file=str(nodes), tf_watch=False,
         studio_tools=f"{studio_tool.cli},{video_tool.cli}", studio_watch=False,
+        releases_dir=str(tmp_path / "releases"),
     )
     with TestClient(create_app(settings, FakeGoogle())) as c:
         c.studio_tool = studio_tool

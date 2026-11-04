@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from moonlet_server import tools
 from moonlet_server.models import StudioSet
+from moonlet_server.releases import ReleaseStore
 from moonlet_server.ui.registry import SCREENS
 
 from studio_fixtures import make_character_set, make_set, make_shorts_set, make_video_set
@@ -33,6 +34,7 @@ SNAPSHOTS = [
     ("home.family", "home", {}),  # 이름이 .family로 끝나면 가족 계정으로 그린다
     ("all", "home/all", {}),
     ("all.family", "home/all", {}),
+    ("releases.family", "home/releases", {}),  # 업데이트 기록(LEADER-418): 게시 서버 기록 + 옛 기록
     ("checklist", "checklist", {}),
     ("checklist-item", "checklist/item", {"id": ITEM}),
     ("checklist-add", "checklist/add", {}),
@@ -183,6 +185,12 @@ def render_snapshots(env, ui=UI):
     page = _post(client, owner, "checklist", {}).json()
     item = next(n["action"]["params"]["id"] for n in walk(page) if n.get("type") == "list_item")
     studio_ids = fill_studio(client, owner, family, family_id)
+    store = ReleaseStore(client.app.state.settings.releases_dir)
+    for platform, code, name in (("android", 37, "0.1.36"), ("desktop", 38, "1.0.37")):
+        apk = bin_dir / f"{platform}.bin"
+        apk.write_bytes(b"x")
+        store.publish(platform, apk, version_code=code, version_name=name,
+                      notes="화면을 벗어나 취소된 요청이 네트워크 오류로 잘못 표시되던 문제를 고쳤어요.")
 
     out = []
     for name, route, params in SNAPSHOTS:
