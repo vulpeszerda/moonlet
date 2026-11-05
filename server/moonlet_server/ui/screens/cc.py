@@ -33,7 +33,8 @@ STATUS = {
 TODO_MARK = {"completed": "✓", "in_progress": "▸", "pending": "○"}
 # `claude --model`·`--effort`에 넘길 값. "" = 넘기지 않음(claude 기본값)
 MODELS = [("", "기본"), ("opus", "opus"), ("sonnet", "sonnet"), ("haiku", "haiku")]
-EFFORTS = [("", "기본"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max")]
+EFFORTS = [("", "기본"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max"),
+           ("ultracode", "ultracode")]  # ultracode = xhigh + 워크플로 자동 지휘(DV-436)
 
 
 def _owner_only(ctx: UiContext) -> None:
@@ -331,6 +332,8 @@ def event_node(ev: dict, link=None, spans: bool = False, rich: bool = False) -> 
         if d.get("path"):
             return _file_row(line, d["path"], link)
         return text(line, style="label_small", color="text_muted", max_lines=2)
+    if kind == "file" and d.get("path"):  # moonlet-files 스킬로 Claude가 보낸 파일(DV-436)
+        return _file_row(f"📎 {d.get('name', '')}", d["path"], link)
     if kind == "tool_result" and not d.get("ok", True):
         return text(f"  ✕ {d.get('summary', '')}", style="label_small", color="danger", max_lines=3)
     if kind == "todos":
@@ -352,7 +355,7 @@ def event_node(ev: dict, link=None, spans: bool = False, rich: bool = False) -> 
 
 
 # 이벤트 종류 → 말한 사람. 없는 종류(notice 등)는 앞사람을 이어 간다.
-SPEAKERS = {"user": "나", "answer": "나", "text": "Claude", "tool": "Claude", "tool_result": "Claude", "todos": "Claude"}
+SPEAKERS = {"user": "나", "answer": "나", "text": "Claude", "tool": "Claude", "tool_result": "Claude", "todos": "Claude", "file": "Claude"}
 SPEAKER_SEED = {"나": 1, "Claude": 0}  # 아바타 색(avatar_<seed % 4 + 1>): 나 = 파랑, Claude = 주황
 
 

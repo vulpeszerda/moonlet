@@ -6,21 +6,28 @@
 - 첫 레포 안 쓰기 → worktree/main 질문. worktree를 고르면 Ikran처럼 그 쓰기를 거절하고 프로세스를 끝낸 뒤
   worktree를 cwd로 같은 메시지를 `--resume <이름>`으로 다시 돌린다(Ikran `core/session/gate.py`·`turn.py`).
 - 재시작으로 끊긴 세션의 다음 첫 턴 한 번만 안내를 붙이고, `--resume`이 빈손이면 새 이름으로 한 번 다시 돈다(6.3).
+- 실행 환경은 Ikran과 같다(DV-436): 워커 컨텍스트·전용 스킬·여러 MCP는 `worker` 패키지가 매 턴 모으고,
+  `ultracode`면 Workflow를 미리 허용한다. 백그라운드 워크플로가 남아 있으면 첫 result에서 stdin을 닫지 않고
+  끝날 때까지 읽는다(Ikran `core/runner.py`). 스킬이 부르는 훅 API(파일 보내기·새 세션·예약·다른 세션 읽기)도 여기 있다.
 """
 
 import asyncio
+import collections
 import contextlib
 import json
 import logging
 import os
 import re
 import shlex
+import shutil
 import signal
 import sys
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
+from . import cron, worker
 from .config import EngineConfig
 from .gate import needs_workspace_choice
 from .parser import parse_line, tool_summary
@@ -32,8 +39,10 @@ SERVER_DIR = Path(__file__).resolve().parents[2]  # server/ — 훅·MCP 자식�
 STRIPPED_ENV_PREFIXES = ("CLAUDE", "ANTHROPIC")
 RECOVER_NOTE = "(Moonlet 안내) 이전 턴이 엔진 재시작으로 끊겼다. 하던 일을 확인하고 이어서 해라."
 WORKSPACE_NOTE = "main에서는 커밋이 막힐 수 있어요"
-CHOICE_NOTE = "집주인에게 선택지를 내야 하면 mcp__moonlet__ask_choice 도구를 써라(질문 하나, 선택지 1~10개)."
-EFFORTS = ("low", "medium", "high", "xhigh", "max")  # `claude --effort`가 받는 값
+# `claude --effort`가 받는 값. ultracode = xhigh + 워크플로 자동 지휘(Ikran `types.EFFORT_LEVELS`와 같음)
+EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultracode")
+SPAWN_PER_MIN = 10  # moonlet-spawn: 1분에 새 세션 몇 개까지(엔진 전체)
+PEER_TEXT = 4000  # moonlet-sessions read: 글 하나 자르는 길이
 CHOICE_MAX, CHOICE_LEN = 10, 200
 UPLOAD_MAX = 20 * 1024 * 1024  # 올리는 파일 한 개(P3). 앱이 base64로 실어 보내므로 작게 둔다
 FILE_MAX = 50 * 1024 * 1024  # 받는 파일 한 개(설계 5.1)
@@ -60,6 +69,7 @@ class Turn:
     tool: str | None = None
     subagents: int = 0
     context_tokens: int | None = None  # 마지막 본 대화 호출의 컨텍스트 토큰. 압축되면 비운다(다음 호출 값으로 다시)
+    tasks: set = field(default_factory=set)  # 시작했고 아직 안 끝난 하위 작업·워크플로 id — 남아 있으면 result에서 끝내지 않는다
 
 
 def build_env(base: dict, extra: dict) -> dict:
@@ -88,6 +98,9 @@ class Engine:
         self.closing = False
         self.settings_file = cfg.data_dir / "hooks.json"
         self.mcp_file = cfg.data_dir / "mcp.json"
+        self._spawned: collections.deque[float] = collections.deque()
+        self._scheduler: asyncio.Task | None = None
+        self.loop: asyncio.AbstractEventLoop | None = None
 
     # ── 켜기·끄기 ──
     def start(self) -> None:
@@ -108,9 +121,13 @@ class Engine:
         self.mcp_file.write_text(json.dumps(mcp, ensure_ascii=False, indent=1))
         for sid in self.store.recover():
             self.emit(sid, None, "notice", {"text": "엔진이 다시 시작돼 이 턴이 끊겼어요. 다음 메시지를 보내면 이어서 해요."})
+        self.loop = asyncio.get_running_loop()
+        self._scheduler = self.loop.create_task(self._schedule_loop())
 
     async def shutdown(self) -> None:
         self.closing = True  # 세션 상태를 그대로 둬서 다음에 켤 때 recover()가 interrupted로 바꾼다
+        if self._scheduler is not None:
+            self._scheduler.cancel()
         for turn in list(self.turns.values()):
             turn.abandoned = True
             await self._kill(turn)
@@ -180,10 +197,10 @@ class Engine:
         return s
 
     # ── 세션 조작 ──
-    def create_session(self, repo_id: int, text: str, model: str | None, effort: str | None) -> dict:
+    def create_session(self, repo_id: int, text: str, model: str | None, effort: str | None, title: str = "") -> dict:
         if self.store.repo(repo_id) is None:
             raise EngineError("not_found", "등록한 레포가 아니에요", 404)
-        title = " ".join(text.split())[:40]
+        title = " ".join((title or text).split())[:40]
         s = self.store.add_session(repo_id, title, model, effort)
         self.send_message(s["id"], text)
         return self.summary(self.store.session(s["id"]))
@@ -241,12 +258,13 @@ class Engine:
             raise EngineError("empty", "빈 파일이에요", 400)
         if len(data) > UPLOAD_MAX:
             raise EngineError("too_big", f"파일 하나는 {UPLOAD_MAX // 1024 // 1024}MB까지 올릴 수 있어요", 413)
-        safe = re.sub(r"[^\w.\- ]+", "_", Path(name).name).strip(" .")[:80] or "file"
-        d = self.uploads_dir(sid)
-        d.mkdir(parents=True, exist_ok=True)
-        path = d / f"{sum(1 for _ in d.iterdir()) + 1}-{safe}"  # 같은 이름을 또 올려도 덮지 않게 번호를 붙인다
+        path = _numbered(self.uploads_dir(sid), name)
         path.write_bytes(data)
-        return {"file_id": path.name, "path": str(path), "name": safe}
+        return {"file_id": path.name, "path": str(path), "name": path.name.split("-", 1)[1]}
+
+    def outbox_dir(self, sid: int) -> Path:
+        """moonlet-files로 보낸 파일의 복사본(DV-436). 보낸 뒤 원본을 지워도 [받기]가 된다."""
+        return self.cfg.data_dir / "outbox" / str(sid)
 
     def _upload_path(self, sid: int, file_id: str) -> Path:
         path = self.uploads_dir(sid) / file_id
@@ -255,10 +273,10 @@ class Engine:
         return path
 
     def file_path(self, sid: int, raw: str) -> Path:
-        """세션 레포·worktree·업로드 폴더 안의 파일만, 50MB까지(설계 5.1). 상대 경로는 작업 폴더 기준. .git 안은 주지 않는다."""
+        """세션 레포·worktree·업로드·보낸 파일 폴더 안의 파일만, 50MB까지(설계 5.1). 상대 경로는 작업 폴더 기준. .git 안은 주지 않는다."""
         s = self._session(sid)
         repo = self.store.repo(s["repo_id"]) or {}
-        roots = [Path(r) for r in (repo.get("path"), s["worktree_path"]) if r] + [self.uploads_dir(sid)]
+        roots = [Path(r) for r in (repo.get("path"), s["worktree_path"]) if r] + [self.uploads_dir(sid), self.outbox_dir(sid)]
         p = Path(raw).expanduser()
         if not p.is_absolute():
             p = Path(s["worktree_path"] if s["workspace"] == "worktree" and s["worktree_path"] else repo.get("path", "/")) / p
@@ -363,21 +381,30 @@ class Engine:
                 self._live(sid, force=True)
 
     def _argv(self, s: dict, resume: bool) -> list[str]:
+        """한 턴의 claude argv. 순서·덮어쓰기는 Ikran `ClaudeRunner.build_argv`와 같다(DV-436). 매 턴 부르므로 사용자 파일이 바로 반영된다."""
         argv = [
             *shlex.split(self.cfg.claude_bin), "-p",
             "--output-format", "stream-json", "--input-format", "stream-json",
             "--verbose", "--include-partial-messages",
             "--permission-mode", "acceptEdits",
-            "--settings", str(self.settings_file),
-            "--mcp-config", str(self.mcp_file),
-            "--permission-prompt-tool", "mcp__moonlet__approve",
-            "--allowedTools", "mcp__moonlet__ask_choice",
-            "--append-system-prompt", CHOICE_NOTE,
         ]
+        allowed = ["mcp__moonlet__ask_choice"]
         if s["model"]:
             argv += ["--model", s["model"]]
         if s["effort"]:
             argv += ["--effort", s["effort"]]
+            if s["effort"] == "ultracode":
+                # 헤드리스 -p에서는 Workflow가 "실행 전 검토" 확인에 걸려 조용히 안 돈다 — Workflow만 미리 허용한다.
+                # 워크플로 안 하위 작업의 위험한 도구는 여전히 PreToolUse 훅·승인 MCP를 거친다.
+                allowed.append("Workflow")
+        argv += ["--allowedTools", ",".join(allowed), "--settings", str(self.settings_file)]
+        w = self.cfg.worker
+        for d in worker.plugin_dirs(w):
+            argv += ["--plugin-dir", d]
+        for m in worker.mcp_configs(self.mcp_file, w):  # --strict-mcp-config 없음: 레포 .mcp.json도 함께 붙는다
+            argv += ["--mcp-config", m]
+        argv += ["--permission-prompt-tool", "mcp__moonlet__approve",  # 그 도구의 서버를 등록한 뒤에 지정한다
+                 "--append-system-prompt", worker.base_context(w)]
         if self.uploads_dir(s["id"]).is_dir():  # 올린 파일을 읽을 때 승인 카드가 뜨지 않게(작업 폴더 밖이라서)
             argv += ["--add-dir", str(self.uploads_dir(s["id"]))]
         argv += ["--resume", s["claude_name"]] if resume else ["--name", s["claude_name"]]
@@ -394,6 +421,7 @@ class Engine:
             "MOONLET_CC_SESSION": str(sid),
             "MOONLET_CC_TURN": str(turn.id),
             "MOONLET_CC_PROTECTED": os.pathsep.join(str(p) for p in self.cfg.protected_dirs),
+            "MOONLET_CC_TOOL": str(worker.TOOL),  # 스킬이 부르는 CLI
         })
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -404,11 +432,13 @@ class Engine:
             self._end(turn, {"status": "error", "error": f"claude를 띄우지 못했어요: {e}"})
             return "done"
         turn.proc = proc
+        turn.tasks.clear()
         line = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}}
+        # stdin은 열어 둔다: claude는 stdin이 닫히면 result 뒤에 끝나 백그라운드 워크플로도 같이 끊긴다.
+        # 남은 하위 작업이 없는 result가 오면 그때 닫아 끝나게 한다(Ikran 워크플로 기다리기).
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
             proc.stdin.write((json.dumps(line, ensure_ascii=False) + "\n").encode())
             await proc.stdin.drain()
-            proc.stdin.close()
         stderr = bytearray()
 
         async def read_err():
@@ -435,8 +465,12 @@ class Engine:
                         turn.context_tokens = data["tokens"]
                     elif kind == "compacted":
                         turn.context_tokens = None
+                    elif kind == "task":
+                        (turn.tasks.discard if data["done"] else turn.tasks.add)(data["id"])
                     elif kind == "turn_end":
-                        result = {**data, "context_tokens": turn.context_tokens}
+                        result = {**data, "context_tokens": turn.context_tokens}  # 워크플로가 끝나 다시 오면 그 result가 이긴다
+                        if not turn.tasks:
+                            proc.stdin.close()
                     else:
                         if kind == "turn_start":
                             self.store.update_session(sid, started=1, claude_session_id=data.get("claude_session_id"))
@@ -589,6 +623,116 @@ class Engine:
             return {"answer": None, "message": "집주인이 답하지 않았다. 답을 기다리지 말고 지금까지 한 것을 정리해 알려라."}
         return {"answer": choice}
 
+    # ── 그리핀 스킬 (moonlet_cc.py가 훅 토큰으로 부른다, DV-436) ──
+    def _live_turn(self, sid: int, turn_id: int) -> Turn:
+        turn = self.turns.get(sid)
+        if turn is None or turn.id != turn_id or turn.abandoned:
+            raise EngineError("no_turn", "지금 도는 턴에서만 쓸 수 있어요", 409)
+        return turn
+
+    def send_file(self, sid: int, turn_id: int, raw: str, name: str = "") -> dict:
+        """moonlet-files: 파일을 세션 보낸 파일 폴더에 복사하고 `file` 이벤트(앱의 📎 줄 + [받기])를 낸다."""
+        turn = self._live_turn(sid, turn_id)
+        p = Path(raw).expanduser()
+        if not p.is_absolute():
+            raise EngineError("bad_path", "절대 경로로 주세요", 400)
+        real = p.resolve()
+        if ".git" in real.parts or any(real == d.resolve() or d.resolve() in real.parents for d in self.cfg.protected_dirs):
+            raise EngineError("forbidden", "비밀 폴더나 .git 안 파일은 보낼 수 없어요", 403)
+        if not real.is_file():
+            raise EngineError("not_found", "그런 파일이 없어요", 404)
+        if real.stat().st_size > FILE_MAX:
+            raise EngineError("too_big", f"{FILE_MAX // 1024 // 1024}MB가 넘는 파일은 보낼 수 없어요", 413)
+        dest = _numbered(self.outbox_dir(sid), name or real.name)
+        shutil.copyfile(real, dest)
+        shown = dest.name.split("-", 1)[1]
+        self.emit(sid, turn.id, "file", {"name": shown, "path": str(dest)})
+        return {"ok": True, "name": shown, "path": str(dest)}
+
+    def spawn(self, sid: int, turn_id: int, prompt: str, title: str = "") -> dict:
+        """moonlet-spawn: 같은 레포·같은 model·effort로 새 세션을 열고 prompt로 돌린다. 엔진 전체 1분에 SPAWN_PER_MIN개."""
+        turn = self._live_turn(sid, turn_id)
+        if not prompt.strip():
+            raise EngineError("empty", "프롬프트가 비었어요", 400)
+        now = time.monotonic()
+        while self._spawned and now - self._spawned[0] > 60:
+            self._spawned.popleft()
+        if len(self._spawned) >= SPAWN_PER_MIN:
+            raise EngineError("rate_limited", f"새 세션은 1분에 {SPAWN_PER_MIN}개까지예요. 잠시 뒤 다시 하세요", 429)
+        self._spawned.append(now)
+        s = self._session(sid)
+        new = self.create_session(s["repo_id"], prompt, s["model"], s["effort"], title)
+        self.emit(sid, turn.id, "notice", {"text": f"새 세션 #{new['id']}을 열었어요: {new['title']}", "spawned": new["id"]})
+        return {"ok": True, "session": {"id": new["id"], "title": new["title"]}}
+
+    def schedule_op(self, sid: int, turn_id: int, op: str, body: dict) -> dict:
+        """moonlet-schedule: add·list·remove. 예약은 부른 세션의 레포에 묶이고, 그 세션의 model·effort를 이어받는다."""
+        turn = self._live_turn(sid, turn_id)
+        s = self._session(sid)
+        if op == "list":
+            return {"ok": True, "schedules": [_schedule_view(x) for x in self.store.schedules(s["repo_id"])]}
+        if op == "add":
+            name, prompt = str(body.get("name") or "").strip()[:60], str(body.get("prompt") or "").strip()
+            if not name or not prompt:
+                raise EngineError("empty", "이름과 프롬프트를 주세요", 400)
+            try:
+                expr = cron.parse(str(body.get("cron") or "")).raw
+            except cron.CronError as e:
+                raise EngineError("bad_cron", str(e), 400) from None
+            sc = _schedule_view(self.store.add_schedule(s["repo_id"], name, expr, prompt, s["model"], s["effort"], sid))
+            self.emit(sid, turn.id, "notice", {"text": f"예약 #{sc['id']} 등록: {name} · {sc['when']} · 다음 {sc['next_run'] or '없음'}"})
+            return {"ok": True, "schedule": sc}
+        if op == "remove":
+            sc = self.store.schedule(int(body.get("id") or 0))
+            if sc is None or sc["repo_id"] != s["repo_id"]:
+                raise EngineError("not_found", "이 레포에 그런 예약이 없어요", 404)
+            self.store.delete_schedule(sc["id"])
+            self.emit(sid, turn.id, "notice", {"text": f"예약 #{sc['id']} 삭제: {sc['name']}"})
+            return {"ok": True}
+        raise EngineError("bad_op", "op는 add·list·remove 중 하나예요", 400)
+
+    def peers(self, sid: int, turn_id: int, op: str, peer: int | None, limit: int) -> dict:
+        """moonlet-sessions: 세션 목록, 또는 한 세션의 최근 user·text 이벤트(읽기만)."""
+        self._live_turn(sid, turn_id)
+        if op == "list":
+            keep = ("id", "repo_name", "title", "status", "workspace", "branch", "last_line", "updated_at")
+            return {"ok": True, "sessions": [{k: self.summary(x)[k] for k in keep} for x in self.store.sessions(None, 30)]}
+        if op == "read":
+            s = self._session(int(peer or 0))
+            evs = [e for e in self.store.session_events(s["id"], None, 200) if e["kind"] in ("user", "text")]
+            msgs = [{"seq": e["seq"], "who": "집주인" if e["kind"] == "user" else "Claude", "at": e["at"],
+                     "text": (e["data"].get("text") or "")[:PEER_TEXT]} for e in evs[-max(1, min(limit, 50)):]]
+            return {"ok": True, "session": {"id": s["id"], "title": s["title"], "status": s["status"]}, "messages": msgs}
+        raise EngineError("bad_op", "op는 list·read 중 하나예요", 400)
+
+    async def _schedule_loop(self) -> None:
+        while True:
+            now = datetime.now()
+            await asyncio.sleep(60.5 - now.second - now.microsecond / 1e6)  # 매분 0.5초에
+            try:
+                self.run_due(datetime.now())
+            except Exception:  # 예약 하나가 틀려도 다음 분은 돈다
+                log.exception("예약 실행 실패")
+
+    def run_due(self, now: datetime) -> list[int]:
+        """지금 분에 맞는 예약마다 새 세션을 연다. 같은 분에 두 번 돌지 않는다. 꺼져 있던 동안 지난 분은 건너뛴다.
+        레포가 지워진 예약은 지운다. 연 세션 번호를 돌려준다."""
+        minute = now.replace(second=0, microsecond=0)
+        opened = []
+        for sc in self.store.schedules():
+            try:
+                due = cron.parse(sc["cron"]).matches(minute)
+            except cron.CronError:
+                continue
+            if not due or (sc["last_run"] or 0) >= minute.timestamp():
+                continue
+            self.store.schedule_ran(sc["id"], minute.timestamp())
+            if self.store.repo(sc["repo_id"]) is None:
+                self.store.delete_schedule(sc["id"])
+                continue
+            opened.append(self.create_session(sc["repo_id"], sc["prompt"], sc["model"], sc["effort"], f"⏰ {sc['name']}")["id"])
+        return opened
+
     async def _make_worktree(self, sid: int, turn_id: int) -> None:
         s = self._session(sid)
         repo = self.store.repo(s["repo_id"])
@@ -603,6 +747,20 @@ class Engine:
             return
         self.store.update_session(sid, workspace="worktree", worktree_path=str(dest), branch=branch)
         self.emit(sid, turn_id, "notice", {"text": f"worktree `{dest}`(브랜치 `{branch}`)에서 이어서 해요", "worktree": str(dest)})
+
+
+def _numbered(d: Path, name: str) -> Path:
+    """d 안의 새 파일 자리 `<번호>-<안전한 이름>`. 같은 이름을 또 넣어도 덮지 않는다."""
+    safe = re.sub(r"[^\w.\- ]+", "_", Path(name).name).strip(" .")[:80] or "file"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{sum(1 for _ in d.iterdir()) + 1}-{safe}"
+
+
+def _schedule_view(sc: dict) -> dict:
+    nxt = cron.parse(sc["cron"]).next_after(datetime.now())
+    return {"id": sc["id"], "name": sc["name"], "cron": sc["cron"], "when": cron.describe(sc["cron"]),
+            "prompt": sc["prompt"], "next_run": nxt.strftime("%Y-%m-%d %H:%M") if nxt else None,
+            "last_run": datetime.fromtimestamp(sc["last_run"]).strftime("%Y-%m-%d %H:%M") if sc["last_run"] else None}
 
 
 def always_rule(tool_name: str, tool_input: dict) -> dict:

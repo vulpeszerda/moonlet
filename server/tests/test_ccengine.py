@@ -591,3 +591,202 @@ def test_event_stream_hello_and_reset(eng, repo):
         lines = r.iter_lines()
         assert json.loads(next(lines))["type"] == "hello"
         assert json.loads(next(lines))["type"] == "reset"
+
+
+# ── 그리핀 실행 환경: Ikran과 같아야 하는 것(DV-436) ──
+
+def _bare_engine(cfg):
+    from moonlet_server.ccengine.runner import Engine
+    from moonlet_server.ccengine.store import Store
+    return Engine(cfg, Store(cfg.data_dir / "engine.db"), HOOK)
+
+
+def _sess(**kw):
+    return {"id": 1, "model": None, "effort": None, "claude_name": "moonlet-1", **kw}
+
+
+def _all(argv, flag):
+    return [argv[i + 1] for i, a in enumerate(argv) if a == flag]
+
+
+def test_argv_default_order_and_context(cfg, monkeypatch):
+    """사용자 폴더가 없으면 패키지 플러그인·moonlet MCP 하나·패키지 context. 순서는 Ikran build_argv와 같다."""
+    from moonlet_server.ccengine import worker
+    monkeypatch.delenv("MOONLET_CC_MCP_CONFIG", raising=False)
+    e = _bare_engine(cfg)
+    argv = e._argv(_sess(), resume=False)
+    assert _all(argv, "--plugin-dir") == [str(worker.PACKAGE_DIR)]
+    assert _all(argv, "--mcp-config") == [str(e.mcp_file)]
+    assert "--strict-mcp-config" not in argv  # 레포 .mcp.json도 함께 붙는다
+    assert _all(argv, "--allowedTools") == ["mcp__moonlet__ask_choice"] and "--effort" not in argv
+    pos = [argv.index(f) for f in ("--settings", "--plugin-dir", "--mcp-config", "--permission-prompt-tool",
+                                   "--append-system-prompt", "--name")]
+    assert pos == sorted(pos)  # 승인 도구는 그 서버를 등록한 뒤에 지정한다
+    ctx = _all(argv, "--append-system-prompt")[0]
+    assert "그리핀" in ctx and "mcp__moonlet__ask_choice" in ctx and "moonlet-files" in ctx  # CHOICE_NOTE가 옮겨 옴
+    assert (worker.PACKAGE_DIR / ".claude-plugin/plugin.json").is_file()
+    skills = sorted(p.parent.name for p in (worker.PACKAGE_DIR / "skills").glob("*/SKILL.md"))
+    assert skills == ["moonlet-files", "moonlet-schedule", "moonlet-sessions", "moonlet-spawn"]
+    assert _all(e._argv(_sess(), resume=True), "--resume") == ["moonlet-1"]
+
+
+def test_argv_user_overlay_merges_and_hot_reloads(cfg, monkeypatch):
+    """사용자 context는 패키지 뒤에, skills/는 플러그인 하나(manifest 자동), plugins/*는 manifest 있는 것만,
+    mcp/*.json 이름순 → 환경 변수 경로. 무엇도 가리지 않고 덧붙는다. 매 턴 다시 읽는다."""
+    import os
+    from moonlet_server.ccengine import worker
+    w = cfg.worker
+    (w / "skills/my-skill").mkdir(parents=True)
+    (w / "skills/my-skill/SKILL.md").write_text("---\nname: my-skill\n---\n")
+    for name, manifest in (("b-plugin", True), ("a-broken", False)):
+        (w / "plugins" / name).mkdir(parents=True)
+        if manifest:
+            (w / "plugins" / name / ".claude-plugin").mkdir()
+            (w / "plugins" / name / ".claude-plugin/plugin.json").write_text('{"name": "b"}')
+    (w / "mcp").mkdir()
+    for f in ("b.json", "a.json", "note.txt"):
+        (w / "mcp" / f).write_text('{"mcpServers": {}}')
+    (w / "context.md").write_text("사용자 규칙 하나")
+    monkeypatch.setenv("MOONLET_CC_MCP_CONFIG", os.pathsep.join(["/x/one.json", "/x/two.json"]))
+    e = _bare_engine(cfg)
+    argv = e._argv(_sess(), resume=False)
+    assert _all(argv, "--plugin-dir") == [str(worker.PACKAGE_DIR), str(w), str(w / "plugins/b-plugin")]
+    assert (w / ".claude-plugin/plugin.json").is_file()
+    assert _all(argv, "--mcp-config") == [str(e.mcp_file), str(w / "mcp/a.json"), str(w / "mcp/b.json"), "/x/one.json", "/x/two.json"]
+    ctx = _all(argv, "--append-system-prompt")[0]
+    assert ctx.startswith((worker.PACKAGE_DIR / "context.md").read_text().strip()) and ctx.endswith("\n\n사용자 규칙 하나")
+    (w / "context.md").write_text("고친 규칙")
+    assert _all(e._argv(_sess(), resume=True), "--append-system-prompt")[0].endswith("\n\n고친 규칙")  # 재시작 없이
+
+
+def test_argv_ultracode_allows_workflow(cfg):
+    e = _bare_engine(cfg)
+    argv = e._argv(_sess(effort="ultracode"), resume=False)
+    assert _all(argv, "--effort") == ["ultracode"]
+    assert _all(argv, "--allowedTools") == ["mcp__moonlet__ask_choice,Workflow"]
+    assert _all(e._argv(_sess(effort="max"), resume=False), "--allowedTools") == ["mcp__moonlet__ask_choice"]
+
+
+def test_ultracode_option_and_workflow_drain(eng, repo, tmp_path):
+    """ultracode를 고를 수 있고, 백그라운드 워크플로가 끝나 두 번째 result가 올 때까지 턴이 기다린다."""
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text 시작"})["session"]["id"]
+    eng.wait_idle(sid)
+    assert eng.http.patch(f"/v1/sessions/{sid}", json={"effort": "ultracode"}).status_code == 200
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#workflow 조사해 줘"})
+    eng.wait_idle(sid)
+    texts = [e["data"]["text"] for e in eng.events(sid) if e["kind"] == "text"]
+    assert texts[-2:] == ["워크플로를 백그라운드로 띄웠어요", "워크플로 결과: 3건"]
+    ends = [e for e in eng.events(sid) if e["kind"] == "turn_end"]
+    assert ends[-1]["data"]["result"] == "워크플로 결과: 3건" and len(ends) == 2  # 턴 하나에 끝 줄 하나
+    assert not [e for e in eng.events(sid) if e["kind"] == "task"]  # 저장하지 않는다
+
+
+def _cc(eng, sid, args: str) -> tuple[int, dict]:
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": f"#cc {args}"})
+    eng.wait_idle(sid)
+    out = [e for e in eng.events(sid) if e["kind"] == "text"][-1]["data"]["text"]
+    code, _, body = out.removeprefix("도구: ").partition(" ")
+    return int(code), json.loads(body)
+
+
+def test_skill_send_file(eng, repo, tmp_path):
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "안녕"})["session"]["id"]
+    eng.wait_idle(sid)
+    src = tmp_path / "밖/보고서.html"
+    src.parent.mkdir()
+    src.write_text("<h1>결과</h1>")
+    code, out = _cc(eng, sid, f"send-file {src}")
+    assert code == 0 and out["ok"] and out["name"] == "보고서.html"
+    src.unlink()  # 복사본을 보내므로 원본을 지워도 받을 수 있다
+    ev = [e for e in eng.events(sid) if e["kind"] == "file"][-1]["data"]
+    assert ev == {"name": "보고서.html", "path": out["path"]}
+    assert eng.http.get(f"/v1/sessions/{sid}/file", params={"path": out["path"]}).content == "<h1>결과</h1>".encode()
+    code, out = _cc(eng, sid, f"send-file {repo['path']}/.git/config")
+    assert code == 1 and out["error"] == "forbidden"
+    code, out = _cc(eng, sid, "send-file 없는파일.txt")
+    assert code == 1 and out["error"] == "not_found"
+    # 서버 토큰으로는 스킬 API를 못 부른다(세션 밖에서 흉내 못 냄)
+    assert eng.http.post("/v1/hook/file", json={"session": sid, "turn": 1, "path": "/etc/hosts"}).status_code == 403
+
+
+def test_skill_spawn_and_read_sessions(eng, repo, tmp_path):
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text 시작", "model": "sonnet", "effort": "high"})["session"]["id"]
+    eng.wait_idle(sid)
+    code, out = _cc(eng, sid, "spawn --title 곁가지 --prompt '#text 곁가지 일'")
+    assert code == 0 and out["session"]["title"] == "곁가지"
+    new = out["session"]["id"]
+    eng.wait_idle(new)
+    s = eng.session(new)["session"]
+    assert (s["repo_id"], s["model"], s["effort"]) == (repo["id"], "sonnet", "high")  # 같은 레포·옵션을 이어받는다
+    assert any(e["kind"] == "notice" and e["data"].get("spawned") == new for e in eng.events(sid))
+    code, out = _cc(eng, sid, "sessions list")
+    assert code == 0 and {x["id"] for x in out["sessions"]} >= {sid, new}
+    code, out = _cc(eng, sid, f"sessions read {new} --limit 5")
+    assert [m["who"] for m in out["messages"]] == ["집주인", "Claude"] and out["messages"][1]["text"] == "받은 글: #text 곁가지 일"
+    eng.engine._spawned.extend([time.monotonic()] * 10)
+    code, out = _cc(eng, sid, "spawn --prompt 또")
+    assert code == 1 and out["error"] == "rate_limited"
+
+
+def _on_loop(eng, fn, *args):
+    import asyncio
+
+    async def call():
+        return fn(*args)
+    return asyncio.run_coroutine_threadsafe(call(), eng.engine.loop).result(10)
+
+
+def test_skill_schedule_add_run_remove(eng, repo, tmp_path):
+    from datetime import datetime
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text 시작", "effort": "ultracode"})["session"]["id"]
+    eng.wait_idle(sid)
+    code, out = _cc(eng, sid, "schedule add --cron '0 9 * * 1' --name 아침 --prompt '#text 아침 보고'")
+    assert code == 0 and out["schedule"]["when"] == "매주 월요일 09:00" and out["schedule"]["next_run"].endswith("09:00")
+    sc = out["schedule"]["id"]
+    assert _cc(eng, sid, "schedule add --cron '0 9 * *' --name x --prompt y")[1]["error"] == "bad_cron"
+    assert [x["id"] for x in _cc(eng, sid, "schedule list")[1]["schedules"]] == [sc]
+    monday9 = datetime(2026, 11, 9, 9, 0, 30)
+    assert _on_loop(eng, eng.engine.run_due, datetime(2026, 11, 9, 9, 1)) == []  # 맞지 않는 분
+    opened = _on_loop(eng, eng.engine.run_due, monday9)
+    assert len(opened) == 1 and _on_loop(eng, eng.engine.run_due, monday9) == []  # 같은 분에 두 번 안 돈다
+    eng.wait_idle(opened[0])
+    s = eng.session(opened[0])["session"]
+    assert s["title"] == "⏰ 아침" and s["effort"] == "ultracode" and s["last_line"] == "받은 글: #text 아침 보고"
+    assert _cc(eng, sid, f"schedule remove {sc}")[1]["ok"]
+    assert _cc(eng, sid, "schedule list")[1]["schedules"] == []
+    assert _cc(eng, sid, f"schedule remove {sc}")[1]["error"] == "not_found"
+
+
+def test_cron_rules_match_ikran():
+    from datetime import datetime
+
+    from moonlet_server.ccengine import cron
+    assert cron.parse("*/15 * * * *").next_after(datetime(2026, 11, 6, 10, 7)) == datetime(2026, 11, 6, 10, 15)
+    assert cron.parse("0 9 * * 7").next_after(datetime(2026, 11, 6, 10, 0)) == datetime(2026, 11, 8, 9, 0)  # 7 = 일요일
+    both = cron.parse("0 0 1 * 1")  # 일·요일이 둘 다 정해지면 둘 중 하나
+    assert both.matches(datetime(2026, 11, 1)) and both.matches(datetime(2026, 11, 2)) and not both.matches(datetime(2026, 11, 3))
+    assert cron.parse("0 0 30 2 *").next_after(datetime(2026, 1, 1)) is None
+    assert cron.parse("10-20/5 * * * *").fields[0] == {10, 15, 20}
+    for bad in ("* * * *", "60 * * * *", "*/0 * * * *", "a * * * *"):
+        with pytest.raises(cron.CronError):
+            cron.parse(bad)
+    assert [cron.describe(x) for x in ("*/30 * * * *", "5 * * * *", "0 9 * * *", "0 0 1 * *")] == \
+        ["30분마다", "매시 05분", "매일 09:00", "매월 1일 00:00"]
+
+
+def test_parser_task_lines():
+    lines = [({"subtype": "task_started"}, False), ({"subtype": "task_progress"}, False),
+             ({"subtype": "task_updated", "patch": {"status": "running"}}, False),
+             ({"subtype": "task_updated", "patch": {"status": "completed"}}, True), ({"subtype": "task_notification"}, True)]
+    for extra, done in lines:
+        assert parser.parse_line(json.dumps({"type": "system", "task_id": "t1", **extra})) == [("task", {"id": "t1", "done": done})]
+    assert parser.parse_line(json.dumps({"type": "system", "subtype": "task_started"})) == []  # id 없으면 버린다
+
+
+def test_ui_file_event_and_ultracode_chip():
+    from moonlet_server.ui.screens import cc as screen
+    assert ("ultracode", "ultracode") in screen.EFFORTS
+    node = screen.event_node({"kind": "file", "data": {"name": "보고서.html", "path": "/o/1-보고서.html"}}, link=lambda p: {"open": p})
+    dumped = json.dumps(node, ensure_ascii=False)
+    assert "📎 보고서.html" in dumped and "받기" in dumped
+    assert screen.SPEAKERS["file"] == "Claude"

@@ -80,6 +80,20 @@ class ChoiceIn(BaseModel):
     options: Any = None
 
 
+class SkillIn(BaseModel):
+    """그리핀 스킬(moonlet_cc.py) 요청. 어느 세션·턴에서 불렀는지는 claude가 물려준 env로 안다(DV-436)."""
+    session: int
+    turn: int
+    op: str = Field(default="", max_length=20)
+    path: str = Field(default="", max_length=4000)
+    name: str = Field(default="", max_length=200)
+    prompt: str = Field(default="", max_length=20000)
+    title: str = Field(default="", max_length=200)
+    cron: str = Field(default="", max_length=100)
+    id: int | None = None
+    limit: int = 20
+
+
 class HookIn(BaseModel):
     session: int
     turn: int
@@ -285,5 +299,22 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.post("/v1/hook/choice")
     async def hook_choice(request: Request, body: ChoiceIn):
         return await eng(request).choice(body.session, body.turn, body.question, body.options)
+
+    # ── 그리핀 스킬 (훅 토큰, DV-436) ──
+    @app.post("/v1/hook/file")
+    async def hook_file(request: Request, body: SkillIn):
+        return eng(request).send_file(body.session, body.turn, body.path, body.name)
+
+    @app.post("/v1/hook/spawn")
+    async def hook_spawn(request: Request, body: SkillIn):
+        return eng(request).spawn(body.session, body.turn, body.prompt, body.title)
+
+    @app.post("/v1/hook/schedule")
+    async def hook_schedule(request: Request, body: SkillIn):
+        return eng(request).schedule_op(body.session, body.turn, body.op, body.model_dump())
+
+    @app.post("/v1/hook/sessions")
+    async def hook_sessions(request: Request, body: SkillIn):
+        return eng(request).peers(body.session, body.turn, body.op, body.id, body.limit)
 
     return app

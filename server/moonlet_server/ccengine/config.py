@@ -22,6 +22,8 @@ class EngineConfig:
     forbidden_roots: list[Path] = field(default_factory=lambda: [HOME / "srv"])
     # 세션 안 도구가 건드리면 훅이 거절하는 경로(사고 방지 그물, 설계 5절).
     protected_dirs: list[Path] = field(default_factory=lambda: [HOME / "srv/moonlet/secrets"])
+    # 그리핀 사용자 덮어쓰기(context.md·skills/·plugins/·mcp/, DV-436). 없으면 <data_dir>/worker.
+    worker_dir: Path | None = None
     claude_bin: str = "claude"
     max_running: int = 3
     turn_timeout: float = 2 * 60 * 60
@@ -36,7 +38,13 @@ class EngineConfig:
         c.token_file = _path("MOONLET_CC_TOKEN_FILE", c.token_file)
         c.worktrees_dir = _path("MOONLET_CC_WORKTREES", c.worktrees_dir)
         c.repo_root = _path("MOONLET_CC_REPO_ROOT", c.repo_root)
+        if os.environ.get("MOONLET_CC_WORKER_DIR"):
+            c.worker_dir = _path("MOONLET_CC_WORKER_DIR", c.data_dir / "worker")
         c.claude_bin = os.environ.get("MOONLET_CC_CLAUDE_BIN") or c.claude_bin
         c.ask_timeout = float(os.environ.get("MOONLET_CC_ASK_TIMEOUT") or c.ask_timeout)
         c.turn_timeout = float(os.environ.get("MOONLET_CC_TURN_TIMEOUT") or c.turn_timeout)
         return c
+
+    @property
+    def worker(self) -> Path:
+        return self.worker_dir or self.data_dir / "worker"
