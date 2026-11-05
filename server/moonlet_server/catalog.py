@@ -38,7 +38,8 @@ OWNER_FEATURES: tuple[Feature, ...] = (
     # 맥미니의 AI가 Windows PC를 조종하는 것(rc.py)의 상태·기록·[모두 끊기]. 서버 정의 화면(ui/screens/remote.py).
     Feature("admin.remote", "원격 조종", "admin", 125, "computer"),
     # 이 맥의 Claude Code 세션을 앱에서 연다(설계 AR-30). 화면 ui/screens/cc.py, 엔진은 따로 도는 ccengine(cc.py가 부른다).
-    Feature("admin.cc", "Claude Code", "admin", 126, "terminal"),
+    # 메뉴 이름은 집주인 결정 UP-189("그리핀"). 키 admin.cc와 코드 이름은 그대로.
+    Feature("admin.cc", "그리핀", "admin", 126, "terminal"),
 )
 OWNER_FEATURES_BY_KEY = {f.key: f for f in OWNER_FEATURES}
 

@@ -36,7 +36,7 @@ def _texts(page) -> list[str]:
 def test_owner_only(client):
     owner = login(client, OWNER)
     menus = {m["key"]: m for m in client.get("/api/me", headers=owner).json()["menus"]}
-    assert menus["admin.cc"]["title"] == "Claude Code" and menus["admin.cc"]["icon"] == "terminal"
+    assert menus["admin.cc"]["title"] == "그리핀" and menus["admin.cc"]["icon"] == "terminal"
     assert menus["admin.cc"].get("pin") is None  # 폰 하단 막대는 집주인 결정 UP-101 그대로
     # 역할 권한이 아니라 Roles에서도, captain으로 올려도 못 준다
     assert "admin.cc" not in {p["key"] for p in client.get("/api/admin/permissions", headers=owner).json()}
