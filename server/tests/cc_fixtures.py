@@ -108,14 +108,22 @@ class FakeEngine:
         if sid == 2:
             return [_ev(1, "user", {"text": "README 첫 줄 읽어 줘"}, 2), _ev(2, "text", {"text": "README 첫 줄은 ‘# Moonlet — 작업 가이드’예요"}, 2),
                     _ev(3, "turn_end", {"status": "ok", "cost_usd": 0.04, "duration_ms": 8200, "num_turns": 2}, 2),
-                    _ev(4, "user", {"text": "README 맨 끝에 한 줄 더해 줘"}, 2), _ev(5, "tool", {"name": "Edit", "summary": "README.md"}, 2)]
+                    # 올린 파일·Claude가 고친 파일에는 [받기](P3)
+                    _ev(4, "user", {"text": "README 맨 끝에 이 메모를 한 줄 더해 줘", "files": [
+                        {"name": "메모.txt", "path": "/Users/stella/srv/moonlet/data/cc/uploads/2/1-메모.txt"}]}, 2),
+                    _ev(5, "tool", {"name": "Edit", "summary": "/Users/stella/workspace/moonlet/README.md",
+                                    "path": "/Users/stella/workspace/moonlet/README.md"}, 2)]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         return EVENTS[-limit:]
 
-    def send(self, sid, text):
-        self._go("send", sid, text)
+    def send(self, sid, text, files=None):
+        self._go("send", sid, text, files or [])
         return {"queued": False}
+
+    def upload(self, sid, name, mime, data):
+        self._go("upload", sid, name, mime)
+        return {"file_id": f"1-{name}", "path": f"/Users/stella/srv/moonlet/data/cc/uploads/{sid}/1-{name}", "name": name}
 
     def stop(self, sid):
         self._go("stop", sid)

@@ -1,15 +1,19 @@
 """Claude Code 세션 화면(admin.cc, 설계 AR-30 P0-b): 집주인 전용 · 엔진이 꺼져도 안 깨짐 · 진짜 엔진(가짜 claude)과 끝에서 끝까지."""
 
+import base64
 import subprocess
 import sys
 import time
+from urllib.parse import parse_qsl
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
-from moonlet_server.cc import TOPIC, CcWatcher, session_topic
+from moonlet_server.cc import TOPIC, CcWatcher, check_link, file_link, notice_payload, session_topic
 from moonlet_server.config import Settings
 from moonlet_server.main import create_app
+from moonlet_server.models import User
 
 from cc_fixtures import FakeEngine
 from test_api import OWNER, FakeGoogle, client, login  # noqa: F401  (client fixture 재사용)
@@ -99,8 +103,13 @@ def test_screens_with_engine_data(client):
     notice = next(n for n in walk(s3) if n.get("type") == "text" and n["text"].startswith("worktree "))
     assert notice["text"] == "worktree ~/srv/moonlet/worktrees/moonlet/3(브랜치 moonlet/3)에서 이어서 해요"
     assert (notice["style"], notice["color"]) == ("label_small", "text_muted")
+    attach = s3["composer"].pop("attach")  # 렌더러 9: 입력창의 파일 붙이기(P3)
+    assert (attach["type"], attach["id"], attach["accept"], attach["max"], attach["value"]) == ("image_picker", "files", "any", 4, [])
     assert s3["composer"] == {"id": "msg", "send": {"type": "call", "name": "send", "args": {}}, "placeholder": "메시지를 적어요",
                               "hint": "지금 턴이 끝나면 이어서 보내요"}
+    r8 = client.post("/api/ui/screen", json={"route": "admin.cc/session", "params": {"s": "3"}},
+                     headers=owner | {"X-Moonlet-UI": "8"}).json()
+    assert r8["composer"] == s3["composer"]  # 렌더러 8은 첨부 칸만 빠지고 입력창은 그대로(compat)
     assert s3["stick_bottom"] is True and "fab" not in s3  # composer와 fab은 같은 아래 자리
     assert not any(n.get("type") == "text_field" for n in walk(s3))
 
@@ -117,7 +126,7 @@ def test_screens_with_engine_data(client):
     assert order == sorted(order)
 
     s1 = _screen(client, owner, "admin.cc/session", {"s": "1"}).json()  # 끝난 세션: 입력창은 막히고, 옛 앱에는 입력 카드 없이 안내만
-    assert s1["composer"]["disabled"] is True and s1["composer"]["hint"] == "끝난 세션이에요"
+    assert s1["composer"]["disabled"] is True and s1["composer"]["hint"] == "끝난 세션이에요" and "attach" not in s1["composer"]
     assert not any(n.get("type") == "button" and n["action"].get("name") in ("stop", "close") for n in walk(s1))
     old1 = client.post("/api/ui/screen", json={"route": "admin.cc/session", "params": {"s": "1"}},
                        headers=owner | {"X-Moonlet-UI": "7"}).json()
@@ -218,6 +227,75 @@ def test_watcher_handles_hello_reset_and_events():
     assert w.last == 5
 
 
+def test_file_rows_and_send_with_attachments(client):
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    s2 = _screen(client, owner, "admin.cc/session", {"s": "2"}).json()
+    gets = {n["action"]["url"] for n in walk(s2) if n.get("type") == "button" and n["label"] == "받기"}
+    assert len(gets) == 2 and all(u.startswith("/api/cc/file?") for u in gets)  # 올린 메모 · 고친 README
+    assert "📎 메모.txt" in _texts(s2)
+    data = base64.b64encode("안녕".encode()).decode()
+    r = action(client, owner, "admin.cc/session", "send", params={"s": "2"},
+               form={"msg": "", "files": [{"name": "a.txt", "mime": "text/plain", "data": data}]})
+    assert r.status_code == 200
+    assert ("upload", 2, "a.txt", "text/plain") in fake.calls and ("send", 2, "", ["1-a.txt"]) in fake.calls
+    assert action(client, owner, "admin.cc/session", "send", params={"s": "2"}, form={"msg": ""}).status_code == 400
+    five = [{"name": "x", "data": data}] * 5
+    r = action(client, owner, "admin.cc/session", "send", params={"s": "2"}, form={"msg": "x", "files": five})
+    assert r.status_code == 400 and "4개" in r.json()["detail"]
+
+
+def test_file_link_expiry_and_signature():
+    secret = "s" * 40
+    url = file_link(secret, 1, 3, "/r/out.txt", now=1000.0)
+    q = dict(parse_qsl(url.split("?", 1)[1]))
+    args = (secret, 1, 3, "/r/out.txt", int(q["exp"]), q["sig"])
+    assert check_link(*args, now=1000.0)
+    assert int(q["exp"]) - 1000 <= 600  # 10분 안
+    assert not check_link(*args, now=int(q["exp"]) + 1)  # 만료
+    assert not check_link(secret, 1, 3, "/etc/passwd", int(q["exp"]), q["sig"], now=1000.0)  # 경로를 바꾸면 서명이 안 맞음
+    assert not check_link(secret, 2, 3, "/r/out.txt", int(q["exp"]), q["sig"], now=1000.0)  # 다른 사람
+
+
+def test_notice_push_turn_end_and_ask_to_owner_android_only(client):
+    """턴 끝·질문 → 집주인 안드로이드에만 type=notice(누르면 그 세션 화면). 다른 이벤트·다른 사람에게는 안 감."""
+    owner = login(client, OWNER)
+    client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
+    family = login(client, FAMILY)
+    for who, device_id, platform in [(owner, "android-0001", "android"), (owner, "desktop-0001", "desktop"),
+                                     (family, "android-0002", "android")]:
+        body = {"device_id": device_id, "platform": platform, "push_token": f"tok-{device_id}"}
+        assert client.put("/api/devices", json=body, headers=who).status_code == 204
+    push, hub = _FakePush(), _Hub()
+    w = CcWatcher(client.app.state.settings, client.app.state.db, hub, push)
+    w.handle({"type": "event", "seq": 1, "session": 7, "kind": "text", "data": {"text": "중간 글"}})
+    w.handle({"type": "event", "seq": 2, "session": 7, "kind": "turn_end",
+              "data": {"status": "ok", "result": "\n고쳤어요. 시험 통과\n둘째 줄"}})
+    w.handle({"type": "event", "seq": 3, "session": 8, "kind": "ask",
+              "data": {"ask": 4, "kind": "permission", "tool": "Write", "summary": "/r/.claude/x"}})
+    client.portal.call(w.flush)
+    assert [t for t, _ in push.sent] == ["tok-android-0001", "tok-android-0001"]
+    done, ask = (d for _, d in push.sent)
+    assert done == {"type": "notice", "title": "그리핀: 턴이 끝났어요", "body": "고쳤어요. 시험 통과", "menu": "admin.cc",
+                    "route": "admin.cc/session", "params": '{"s": 7}', "tag": "cc:7"}
+    assert ask["title"] == "그리핀: 도구를 써도 될지 물어요" and ask["body"] == "Write /r/.claude/x" and ask["tag"] == "cc:8"
+    push.sent.clear()
+    w.handle({"type": "event", "seq": 4, "session": 7, "kind": "state", "data": {"status": "idle"}})
+    client.portal.call(w.flush)
+    assert push.sent == []
+    assert notice_payload({"kind": "turn_end", "session": 1, "data": {"status": "error", "error": "boom"}})["title"] == "그리핀: 턴이 실패했어요"
+    assert notice_payload({"kind": "ask", "session": 1, "data": {"kind": "choice", "question": "사과? 배?"}})["body"] == "사과? 배?"
+
+
+class _FakePush:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, token, data):
+        self.sent.append((token, data))
+        return "sent"
+
+
 class _Hub:
     def __init__(self):
         self.sent: list[tuple[list[str], set | None]] = []
@@ -259,6 +337,32 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             assert action(c, owner, "admin.cc/session", "send", params={"s": str(sid)}, form={"msg": "이어서"}).status_code == 200
             eng.wait_idle(sid)
             assert "받은 글: 이어서" in _texts(_screen(c, owner, "admin.cc/session", {"s": str(sid)}).json())
+
+            # P3: 파일을 붙여 보냄 → 엔진이 업로드 폴더에 두고 턴에 경로를 알림 → Claude가 쓴 파일을 서명 링크로 받음
+            data = base64.b64encode(b"hello file").decode()
+            r = action(c, owner, "admin.cc/session", "send", params={"s": str(sid)},
+                       form={"msg": "#attach 대문자로", "files": [{"name": "메모 1.txt", "mime": "text/plain", "data": data}]})
+            assert r.status_code == 200, r.text
+            eng.wait_idle(sid)
+            assert (repo / "out.txt").read_text() == "HELLO FILE"
+            page = _screen(c, owner, "admin.cc/session", {"s": str(sid)}).json()
+            assert "📎 메모 1.txt" in _texts(page) and "올린 파일 1개를 읽고 out.txt를 만들었어요" in _texts(page)
+            urls = [n["action"]["url"] for n in walk(page) if n.get("type") == "button" and n["label"] == "받기"]
+            assert len(urls) == 2
+            got = c.get(urls[-1])  # Claude가 쓴 out.txt — 로그인 헤더 없이 서명만으로
+            assert got.status_code == 200 and got.content == b"HELLO FILE"
+            assert got.headers["cache-control"] == "private, no-store" and got.headers["content-type"].startswith("text/plain")
+            assert c.get(urls[0]).content == b"hello file"  # 올린 파일
+            assert c.get(urls[-1].replace("sig=", "sig=0")).status_code == 403
+            q = dict(parse_qsl(urls[-1].split("?", 1)[1]))
+            secret = c.app.state.settings.jwt_secret
+            outside = file_link(secret, 1, sid, str(tmp_path / "token"))  # 서명이 맞아도 세션 폴더 밖은 엔진이 거절
+            assert c.get(outside).status_code == 403
+            c.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
+            login(c, FAMILY)
+            with c.app.state.db.open() as db:
+                family_id = db.scalars(select(User.id).where(User.email == FAMILY)).one()
+            assert c.get(file_link(secret, family_id, sid, q["p"])).status_code == 403  # 집주인만
 
             owner_ids = {1}
             eng.wait(lambda: any(session_topic(sid) in t for t, _ in hub.sent), what="세션 주제 갱신")

@@ -15,7 +15,7 @@ from .push import FcmPushSender, NullPushSender, PushSender
 from .rc import RemoteControl
 from .rc_local import LocalRcServer, ensure_token
 from .realtime import ConnectionHub
-from .routers import admin, app_updates, auth, claude, features, me, messages, studio, tf as tf_router, ui, usage, vpn, ws
+from .routers import admin, app_updates, auth, cc as cc_router, claude, features, me, messages, studio, tf as tf_router, ui, usage, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier
 from .tf import TfCli, TfWatcher
 from .tools import StudioWatcher, ToolCli
@@ -69,7 +69,7 @@ def create_app(
         if studio_watcher:
             studio_watcher.start()
         app.state.cc = EngineClient(settings)
-        cc_watcher = CcWatcher(settings, db, app.state.hub) if settings.cc_watch else None
+        cc_watcher = CcWatcher(settings, db, app.state.hub, push) if settings.cc_watch else None
         if cc_watcher:
             cc_watcher.start()
         app.state.rc = RemoteControl(settings, db, app.state.hub)
@@ -107,7 +107,7 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, tf_router, studio, usage, ws):
+    for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, tf_router, studio, cc_router, usage, ws):
         app.include_router(module.router)
     app.include_router(app_updates.public_router)
 

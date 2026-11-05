@@ -24,8 +24,10 @@ import kotlinx.serialization.json.JsonObject
  * 7: 노드 long_click(길게 누르면 할 명령, moonlet #166). 옛 앱은 모르는 칸을 무시하고 click만 한다.
  * 8: 화면 composer(맨 아래 고정 입력창)·stick_bottom(새 내용이 오면 맨 아래로 따라감, 설계 AR-30 11.2).
  *    서버는 7 이하 앱에 composer를 본문 맨 위 카드로 낮춰 보낸다(ui/compat.py).
+ * 9: image_picker accept="any"(사진뿐 아니라 일반 파일) · composer attach(입력창 왼쪽 파일 붙이기, 설계 AR-30 P3).
+ *    서버는 8 이하 앱에 composer의 attach를 빼고 보낸다(ui/compat.py).
  */
-const val UI_RENDERER_VERSION = 8
+const val UI_RENDERER_VERSION = 9
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

@@ -6,6 +6,8 @@
 """
 
 import asyncio
+import base64
+import binascii
 import contextlib
 import hmac
 import json
@@ -16,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import VERSION
@@ -52,7 +54,14 @@ class SessionIn(BaseModel):
 
 
 class MessageIn(BaseModel):
-    text: str = Field(min_length=1, max_length=20000)
+    text: str = Field(default="", max_length=20000)  # 파일만 보낼 때는 비어도 된다
+    files: list[str] = Field(default_factory=list, max_length=8)
+
+
+class UploadIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    mime: str = Field(default="", max_length=200)
+    data: str  # base64
 
 
 class AnswerIn(BaseModel):
@@ -198,7 +207,21 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
 
     @app.post("/v1/sessions/{sid}/messages")
     async def message(request: Request, sid: int, body: MessageIn):
-        return {"queued": eng(request).send_message(sid, body.text)}
+        return {"queued": eng(request).send_message(sid, body.text, body.files)}
+
+    # ── 파일 (P3) ──
+    @app.post("/v1/sessions/{sid}/files")
+    def upload(request: Request, sid: int, body: UploadIn):
+        try:
+            data = base64.b64decode(body.data, validate=True)
+        except (binascii.Error, ValueError):
+            raise EngineError("bad_data", "파일 내용을 읽지 못했어요", 400) from None
+        return eng(request).upload(sid, body.name, data)
+
+    @app.get("/v1/sessions/{sid}/file")
+    def read_file(request: Request, sid: int, path: str):
+        real = eng(request).file_path(sid, path)
+        return FileResponse(real, filename=real.name, media_type="application/octet-stream")
 
     @app.post("/v1/sessions/{sid}/stop")
     async def stop(request: Request, sid: int):

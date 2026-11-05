@@ -35,6 +35,9 @@ WORKSPACE_NOTE = "main에서는 커밋이 막힐 수 있어요"
 CHOICE_NOTE = "집주인에게 선택지를 내야 하면 mcp__moonlet__ask_choice 도구를 써라(질문 하나, 선택지 1~10개)."
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # `claude --effort`가 받는 값
 CHOICE_MAX, CHOICE_LEN = 10, 200
+UPLOAD_MAX = 20 * 1024 * 1024  # 올리는 파일 한 개(P3). 앱이 base64로 실어 보내므로 작게 둔다
+FILE_MAX = 50 * 1024 * 1024  # 받는 파일 한 개(설계 5.1)
+UPLOAD_NOTE = "(Moonlet 안내) 집주인이 Moonlet 앱에서 파일을 올렸다. 아래 절대 경로에서 읽어라:"
 _STDOUT_LIMIT = 10 * 1024 * 1024
 
 
@@ -184,13 +187,23 @@ class Engine:
         self.send_message(s["id"], text)
         return self.summary(self.store.session(s["id"]))
 
-    def send_message(self, sid: int, text: str) -> bool:
+    def send_message(self, sid: int, text: str, files: list[str] | None = None) -> bool:
+        """files: upload()가 돌려준 file_id. 턴에는 글 뒤에 그 절대 경로를 붙여 알린다(P3)."""
         s = self._session(sid)
         if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
+        paths = [self._upload_path(sid, f) for f in files or []]
+        if not text.strip() and not paths:
+            raise EngineError("empty", "메시지를 적어 주세요", 400)
+        prompt = text
+        if paths:
+            prompt = "\n\n".join(x for x in (text, "\n".join([UPLOAD_NOTE, *(f"- {p}" for p in paths)])) if x)
         busy = sid in self.tasks and not self.tasks[sid].done()
-        self.pending.setdefault(sid, []).append(text)
-        self.emit(sid, None, "user", {"text": text, "queued": busy})
+        self.pending.setdefault(sid, []).append(prompt)
+        data = {"text": text, "queued": busy}
+        if paths:
+            data["files"] = [{"name": p.name.split("-", 1)[-1], "path": str(p)} for p in paths]
+        self.emit(sid, None, "user", data)
         if not busy:
             self.tasks[sid] = asyncio.get_running_loop().create_task(self._consume(sid))
         return busy
@@ -214,6 +227,48 @@ class Engine:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await asyncio.wait_for(asyncio.shield(task), 10)
         self._state(sid, "closed")
+
+    # ── 파일 (P3) ──
+    def uploads_dir(self, sid: int) -> Path:
+        return self.cfg.data_dir / "uploads" / str(sid)
+
+    def upload(self, sid: int, name: str, data: bytes) -> dict:
+        """집주인이 올린 파일을 세션 업로드 폴더에 둔다. 턴에는 send_message(files=)로 경로를 알린다."""
+        if self._session(sid)["status"] == "closed":
+            raise EngineError("closed", "끝난 세션이에요", 409)
+        if not data:
+            raise EngineError("empty", "빈 파일이에요", 400)
+        if len(data) > UPLOAD_MAX:
+            raise EngineError("too_big", f"파일 하나는 {UPLOAD_MAX // 1024 // 1024}MB까지 올릴 수 있어요", 413)
+        safe = re.sub(r"[^\w.\- ]+", "_", Path(name).name).strip(" .")[:80] or "file"
+        d = self.uploads_dir(sid)
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / f"{sum(1 for _ in d.iterdir()) + 1}-{safe}"  # 같은 이름을 또 올려도 덮지 않게 번호를 붙인다
+        path.write_bytes(data)
+        return {"file_id": path.name, "path": str(path), "name": safe}
+
+    def _upload_path(self, sid: int, file_id: str) -> Path:
+        path = self.uploads_dir(sid) / file_id
+        if "/" in file_id or file_id.startswith(".") or not path.is_file():
+            raise EngineError("bad_file", "올린 파일을 찾지 못했어요", 400)
+        return path
+
+    def file_path(self, sid: int, raw: str) -> Path:
+        """세션 레포·worktree·업로드 폴더 안의 파일만, 50MB까지(설계 5.1). 상대 경로는 작업 폴더 기준. .git 안은 주지 않는다."""
+        s = self._session(sid)
+        repo = self.store.repo(s["repo_id"]) or {}
+        roots = [Path(r) for r in (repo.get("path"), s["worktree_path"]) if r] + [self.uploads_dir(sid)]
+        p = Path(raw).expanduser()
+        if not p.is_absolute():
+            p = Path(s["worktree_path"] if s["workspace"] == "worktree" and s["worktree_path"] else repo.get("path", "/")) / p
+        real = p.resolve()
+        if not any(real == r.resolve() or r.resolve() in real.parents for r in roots) or ".git" in real.parts:
+            raise EngineError("forbidden", "이 세션의 레포·worktree·올린 파일만 받을 수 있어요", 403)
+        if not real.is_file():
+            raise EngineError("not_found", "그런 파일이 없어요", 404)
+        if real.stat().st_size > FILE_MAX:
+            raise EngineError("too_big", f"{FILE_MAX // 1024 // 1024}MB가 넘는 파일은 받을 수 없어요", 413)
+        return real
 
     def set_options(self, sid: int, fields: dict) -> dict:
         """model·effort 바꾸기(P2). 빈 글은 기본값(옵션 안 붙임). 지금 도는 턴은 그대로, 다음 턴부터."""
@@ -322,6 +377,8 @@ class Engine:
             argv += ["--model", s["model"]]
         if s["effort"]:
             argv += ["--effort", s["effort"]]
+        if self.uploads_dir(s["id"]).is_dir():  # 올린 파일을 읽을 때 승인 카드가 뜨지 않게(작업 폴더 밖이라서)
+            argv += ["--add-dir", str(self.uploads_dir(s["id"]))]
         argv += ["--resume", s["claude_name"]] if resume else ["--name", s["claude_name"]]
         return argv
 

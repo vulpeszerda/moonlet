@@ -82,10 +82,13 @@ def screen(
     return out
 
 
-def composer(id: str, send: Command, placeholder: str | None = None, disabled: bool = False, hint: str | None = None) -> dict[str, Any]:
+def composer(id: str, send: Command, placeholder: str | None = None, disabled: bool = False, hint: str | None = None,
+             attach: Node | None = None) -> dict[str, Any]:
     """화면 맨 아래 고정 입력창(렌더러 8). 여러 줄 글 + 보내기 버튼. 데스크톱·웹은 Enter로도 보내고 Shift+Enter는 줄바꿈.
-    글은 form[id]로 send 명령과 함께 간다. disabled면 입력을 막는다. hint: 입력창 위 작은 안내 한 줄."""
-    out = {"id": id, "send": send, "placeholder": placeholder, "disabled": disabled or None, "hint": hint}
+    글은 form[id]로 send 명령과 함께 간다. disabled면 입력을 막는다. hint: 입력창 위 작은 안내 한 줄.
+    attach(렌더러 9): image_picker 노드 — 입력창 왼쪽 [붙이기] 버튼, 고른 파일은 form[attach.id]로 함께 간다.
+    렌더러 8 이하에는 compat이 뺀다."""
+    out = {"id": id, "send": send, "placeholder": placeholder, "disabled": disabled or None, "hint": hint, "attach": attach}
     return {k: v for k, v in out.items() if v is not None}
 
 
@@ -272,10 +275,12 @@ def chips(
     return _node("chips", id=id, options=[{"value": v, "label": l} for v, l in options], value=value, multi=multi, action=action, style=style, **mod)
 
 
-def image_picker(id: str, label: str = "사진 붙이기", max: int = 4, fallback: Node | None = None, **mod: Any) -> Node:
+def image_picker(id: str, label: str = "사진 붙이기", max: int = 4, fallback: Node | None = None, accept: str | None = None,
+                 **mod: Any) -> Node:
     """사진 고르기(렌더러 2). 고른 사진은 form[id] = [{"name", "mime", "data"(base64)}]로 올라온다.
-    고를 수 없는 기기(iOS·웹은 아직)와 구버전 앱은 fallback을 그린다."""
-    return _node("image_picker", id=id, label=label, max=max, value=[], fallback=fallback, **mod)
+    고를 수 없는 기기(iOS·웹은 아직)와 구버전 앱은 fallback을 그린다.
+    accept="any"(렌더러 9): 사진뿐 아니라 일반 파일. 모르는 앱은 사진만 고른다."""
+    return _node("image_picker", id=id, label=label, max=max, value=[], fallback=fallback, accept=accept, **mod)
 
 
 # ---- 명령 ----

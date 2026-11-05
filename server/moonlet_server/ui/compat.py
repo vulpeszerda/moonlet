@@ -1,4 +1,5 @@
-"""렌더러 3 화면을 렌더러 2 이하 앱이, composer(렌더러 8) 화면을 렌더러 7 이하 앱이 그릴 수 있게 낮춘다.
+"""렌더러 3 화면을 렌더러 2 이하 앱이, composer(렌더러 8) 화면을 렌더러 7 이하 앱이,
+composer 첨부 칸(렌더러 9)을 렌더러 8 이하 앱이 그릴 수 있게 낮춘다.
 
 화면(ui/screens/)은 새 노드·토큰 이름만 쓰고, 버전 분기는 여기 한 곳에서 한다(routers/ui.py가 응답 직전에 부른다).
 렌더러 2 앱이 모두 사라진 것이 확인되면 이 파일을 지운다.
@@ -11,6 +12,7 @@ from .nodes import ICON_SIZE, RADIUS, SPACE, button, card, row, text, text_field
 
 RENDERER = 3
 COMPOSER_RENDERER = 8  # 화면 composer·stick_bottom을 아는 앱(설계 AR-30 11.3). 7 이하에는 composer를 본문 맨 위 카드로.
+ATTACH_RENDERER = 9  # composer.attach·image_picker accept="any"를 아는 앱(설계 AR-30 11.2). 8 이하에는 첨부 칸을 뺀다.
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 
@@ -37,7 +39,10 @@ COUNT_BG = {"accent": "primary", "human": "tertiary"}
 
 
 def downgrade(screen: dict[str, Any], client_version: int) -> dict[str, Any]:
-    """화면 하나. 렌더러 7 이하에는 composer가 본문 맨 위 카드가 되고, 2 이하에는 fab이 본문 맨 위의 같은 버튼이 된다."""
+    """화면 하나. 렌더러 8 이하에는 composer의 첨부 칸(attach)을 빼고, 7 이하에는 composer가 본문 맨 위 카드가 되고,
+    2 이하에는 fab이 본문 맨 위의 같은 버튼이 된다."""
+    if client_version < ATTACH_RENDERER and (screen.get("composer") or {}).get("attach"):
+        screen = {**screen, "composer": {k: v for k, v in screen["composer"].items() if k != "attach"}}
     if client_version < COMPOSER_RENDERER and "composer" in screen:
         screen = _lower_composer(screen)
     if client_version >= RENDERER:
@@ -53,7 +58,7 @@ def downgrade(screen: dict[str, Any], client_version: int) -> dict[str, Any]:
 
 def downgrade_effects(effects: list[dict[str, Any]], client_version: int) -> list[dict[str, Any]]:
     """액션 결과. render 안의 화면만 낮춘다(toast action 등 모르는 속성은 구버전이 무시한다)."""
-    if client_version >= COMPOSER_RENDERER:
+    if client_version >= ATTACH_RENDERER:
         return effects
     return [{**e, "screen": downgrade(e["screen"], client_version)} if e.get("type") == "render" else e for e in effects]
 

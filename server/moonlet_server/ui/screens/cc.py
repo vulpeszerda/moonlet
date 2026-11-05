@@ -4,22 +4,24 @@
   admin.cc/repos      세션을 열 레포 등록·지우기(검사는 엔진이 한다: git 맨 위 폴더 · 홈 아래 · ~/srv 밖)
   admin.cc/new        레포 고르기 + 첫 메시지 → 세션 화면으로
   admin.cc/session    지난 대화(옛것 위, 30개씩) → 지금 턴(본문·작업 목록·상태 줄) → 답을 기다리는 질문 → 맨 아래 고정 입력창
+                      입력창에 파일 붙이기(렌더러 9) · 올린 파일·Claude가 쓴 파일에 [받기](서명 링크 /api/cc/file, P3)
 렌더러 8 앱은 화면 칸 composer로 맨 아래 고정 입력창을 그린다(키보드·탭 바 위, 설계 11.2). 7 이하 앱에는 compat.py가 입력창을
 본문 맨 위 카드로 낮추고, 이 화면이 순서를 새것이 위로 바꾼다(키보드가 가리지 않게, 설계 11.1).
 엔진 호출은 cc.EngineClient(app.state.cc). 실시간 갱신은 cc.CcWatcher가 주제 `admin.cc`·`admin.cc:s:<id>`로 보낸다.
 """
 
 from ... import claude_quota
-from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, session_topic
+from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic
 from ..compat import COMPOSER_RENDERER
 from ..markdown import blocks, inline
 from ..nodes import (
-    back, button, call, card, chips, column, composer, empty_state, icon_button, list_item, navigate, reload, row, screen,
-    section, status, text, text_field, toast,
+    back, button, call, card, chips, column, composer, empty_state, icon_button, image_picker, list_item, navigate, open_url,
+    reload, row, screen, section, status, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 PAGE = 30
+FILES, MAX_FILES, MAX_FILE_BYTES = "files", 4, 20 * 1024 * 1024  # composer 첨부(P3). 크기는 엔진 UPLOAD_MAX와 같게
 MENU_TITLE = "그리핀"  # 메뉴 이름(집주인 결정 UP-189). 안내 문구의 "Claude Code"는 도구 이름이라 그대로 둔다.
 STATUS = {
     "running": ("실행 중", "live"),
@@ -277,15 +279,26 @@ def live_card(live: dict | None, stoppable: bool = False) -> dict | None:
     )
 
 
-def event_node(ev: dict) -> dict | None:
-    """저장된 이벤트 하나 → 노드(그리지 않는 것은 None). 순수 함수."""
+def _file_row(label: str, path: str, link) -> dict:
+    """파일 한 줄 + [받기](서명 링크를 브라우저로, P3). link가 없으면(시험) 글만."""
+    return row(text(label, style="label_small", color="text_muted", max_lines=2, weight=1),
+               link and button("받기", link(path), variant="text"), spacing="sm", align="center")
+
+
+def event_node(ev: dict, link=None) -> dict | None:
+    """저장된 이벤트 하나 → 노드(그리지 않는 것은 None). 순수 함수.
+    link(path) → 그 파일을 받는 명령. 올린 파일과 Claude가 만들거나 고친 파일(Write·Edit 등)에 [받기]를 붙인다."""
     kind, d = ev.get("kind"), ev.get("data") or {}
     if kind == "user":
-        return card(text(d.get("text", ""), style="body_medium"), variant="tinted")
+        files = [_file_row(f"📎 {f.get('name', '')}", f["path"], link) for f in d.get("files") or [] if f.get("path")]
+        return card(d.get("text") and text(d["text"], style="body_medium"), *files, variant="tinted")
     if kind == "text":
         return column(*blocks(d.get("text", "")), spacing="xs")
     if kind == "tool":
-        return text(f"▸ {d.get('name', '')} {d.get('summary', '')}".rstrip(), style="label_small", color="text_muted", max_lines=2)
+        line = f"▸ {d.get('name', '')} {d.get('summary', '')}".rstrip()
+        if d.get("path"):
+            return _file_row(line, d["path"], link)
+        return text(line, style="label_small", color="text_muted", max_lines=2)
     if kind == "tool_result" and not d.get("ok", True):
         return text(f"  ✕ {d.get('summary', '')}", style="label_small", color="danger", max_lines=3)
     if kind == "todos":
@@ -358,7 +371,9 @@ def session_screen(ctx: UiContext) -> dict:
     # 중지·끝내기는 앱 바가 아니라 쓰는 자리 옆 글자 버튼(issue #234 — 위험 동작은 화면 맨 위에 두지 않는다).
     # 중지는 지금 턴 카드 상태 줄 끝, 그 카드가 없으면(대기 중 등) 머리 줄 끝.
     stoppable = s["status"] in ("running", "queued")
-    history = [n for n in (event_node(e) for e in events) if n]
+    secret = ctx.app.state.settings.jwt_secret
+    link = lambda path: open_url(file_link(secret, ctx.user.id, sid, path))  # noqa: E731
+    history = [n for n in (event_node(e, link) for e in events) if n]
     more = len(events) >= PAGE * pages and button("이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1), variant="text")
     head = row(status(label, tone),
                text(" · ".join(x for x in (s.get("repo_name"), where) if x), style="label_small", color="text_muted",
@@ -381,19 +396,39 @@ def session_screen(ctx: UiContext) -> dict:
         composer=composer(
             "msg", call("send"), placeholder="메시지를 적어요", disabled=closed,
             hint="끝난 세션이에요" if closed else "지금 턴이 끝나면 이어서 보내요" if s["status"] in ("running", "queued") else None,
+            attach=None if closed else image_picker(FILES, label="파일 붙이기", max=MAX_FILES, accept="any"),
         ),
         stick_bottom=True,
     )
 
 
+def _attachments(value) -> list[dict]:
+    """composer 첨부 값 [{"name","mime","data"(base64)}] 검사. 크기는 base64 길이로 어림한다(정확한 검사는 엔진)."""
+    if not value:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_FILES:
+        raise UiError(f"파일은 {MAX_FILES}개까지 붙일 수 있어요")
+    out = []
+    for item in value:
+        if not isinstance(item, dict) or not item.get("data"):
+            raise UiError("파일을 읽지 못했어요")
+        if len(str(item["data"])) * 3 // 4 > MAX_FILE_BYTES:
+            raise UiError(f"파일 하나는 {MAX_FILE_BYTES // 1024 // 1024}MB까지예요")
+        out.append({"name": str(item.get("name") or "file")[:200], "mime": str(item.get("mime") or "")[:200],
+                    "data": str(item["data"])})
+    return out
+
+
 @ui_action("admin.cc/session", "send")
 def send(ctx: UiContext):
     _owner_only(ctx)
-    msg = ctx.text("msg")
-    if not msg:
+    msg, sid = ctx.text("msg"), _sid(ctx)
+    files = _attachments(ctx.form.get(FILES))
+    if not msg and not files:
         raise UiError("메시지를 적어 주세요")
-    _call(_engine(ctx).send, _sid(ctx), msg)
-    return None  # 같은 화면을 다시 그려 입력 칸을 비운다
+    ids = [_call(_engine(ctx).upload, sid, f["name"], f["mime"], f["data"])["file_id"] for f in files]
+    _call(_engine(ctx).send, sid, msg, ids)
+    return None  # 같은 화면을 다시 그려 입력 칸·첨부를 비운다
 
 
 @ui_action("admin.cc/session", "stop")
