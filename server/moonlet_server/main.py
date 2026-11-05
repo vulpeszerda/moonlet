@@ -61,14 +61,15 @@ def create_app(
             settings.claude_bin, settings.claude_config_dir, settings.claude_login_ttl_seconds
         )
         app.state.tf = TfCli(settings)
-        tf_watcher = TfWatcher(settings, db, app.state.hub, push) if settings.tf_watch else None
+        app.state.cc = EngineClient(settings)
+        # 그리핀이 보낸 지시의 보고·결정은 그 대화로 돌려보낸다(AR-32) — 그래서 tf watch가 엔진 손님을 쥔다
+        tf_watcher = TfWatcher(settings, db, app.state.hub, push, cc=app.state.cc) if settings.tf_watch else None
         if tf_watcher:
             tf_watcher.start()
         app.state.studio = ToolCli(settings)
         studio_watcher = StudioWatcher(settings, db, app.state.hub, push) if settings.studio_watch else None
         if studio_watcher:
             studio_watcher.start()
-        app.state.cc = EngineClient(settings)
         cc_watcher = CcWatcher(settings, db, app.state.hub, push) if settings.cc_watch else None
         if cc_watcher:
             cc_watcher.start()

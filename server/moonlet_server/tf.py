@@ -30,6 +30,7 @@ from urllib.parse import urlencode
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .cc import EngineError, EngineOff
 from .messaging import record_notice
 from .models import Device, Record, User
 from .push import PushSender
@@ -332,18 +333,23 @@ class TfWatcher:
 
     진행 한 줄(ticket.progress)은 자주 오므로 주제를 잠깐 모았다가 한 번에 보낸다. 끊기면 마지막 seq부터 이어 받는다.
     루트 노드에 티켓 사건이 오면 inbox를 읽어, 새로 온 의견 요청을 안드로이드 기기에 푸시로 알린다(#55).
+    그리핀(cc)이 있으면 그리핀이 보낸 지시(trace 뿌리)의 사람 앞 티켓·뿌리 끝남을 그 대화로 넘기고, 그 티켓의 의견 요청 푸시는
+    보내지 않는다 — 그리핀 쪽 푸시 하나만 간다(AR-32 4.2).
     """
 
-    def __init__(self, settings, db, hub, push: PushSender | None = None):
+    def __init__(self, settings, db, hub, push: PushSender | None = None, cc=None):
         self.settings = settings
         self.db = db
         self.hub = hub
         self.push = push
+        self.cc = cc  # cc.EngineClient(그리핀 세션 엔진). None이면 그리핀 연결을 하지 않는다
         self.cli = TfCli(settings)
         self.tasks: dict[str, asyncio.Task] = {}
         self.seq: dict[str, int] = {}
         self.pending: dict[str, set[str]] = {}  # 인스턴스 → 주제
         self.inbox_changed: dict[str, Node] = {}  # 노드 → inbox를 다시 볼 루트 노드
+        self.griffin_new: dict[str, tuple[str, str]] = {}  # 새 사람 앞 티켓 → (trace 뿌리, 종류)
+        self.griffin_done: set[str] = set()  # 끝난 티켓(연결된 뿌리면 '지시가 끝남')
         self._main: asyncio.Task | None = None
 
     def start(self) -> None:
@@ -413,6 +419,17 @@ class TfWatcher:
             topics.add("tf")
         if node.is_root and str(event.get("type", "")).startswith("ticket."):
             self.inbox_changed[node.id] = node
+        if self.cc is not None and node.id == self.settings.cc_tf_node:
+            self._collect_griffin(event)
+
+    def _collect_griffin(self, event: dict) -> None:
+        """그리핀으로 돌려보낼 후보(AR-32 4.2-1): 사람 앞 새 티켓, 끝난 티켓(집주인이 직접 끝낸 것은 빼고 — 4.3)."""
+        tid, typ = str(event.get("ticket") or ""), event.get("type")
+        if typ == "ticket.created" and event.get("to") in HUMAN_ADDRS and (root := trace_root(event.get("trace"))):
+            self.griffin_new[tid] = (root, str(event.get("kind") or ""))
+        elif typ == "ticket.transition" and event.get("to") in CLOSED_STATUSES \
+                and not str(event.get("by") or "").startswith(("@up", "@outer")):
+            self.griffin_done.add(tid)
 
     async def _flush(self) -> None:
         pending, self.pending = self.pending, {}
@@ -422,22 +439,64 @@ class TfWatcher:
             await self.hub.broadcast({"type": "ui", "topics": sorted(topics)}, user_ids=user_ids)
         changed, self.inbox_changed = self.inbox_changed, {}
         for node in changed.values():
-            await self.notify_asks(node)
+            board, linked = await self.notify_griffin(node)
+            await self.notify_asks(node, board, skip=linked)
 
-    async def notify_asks(self, node: Node) -> None:
+    async def notify_griffin(self, node: Node) -> tuple[dict | None, set[str]]:
+        """모은 후보 중 그리핀 연결 표에 뿌리가 있는 것을 그 대화로 넘긴다. → (읽은 board, 그리핀이 맡은 티켓).
+        같은 뿌리가 여러 세션에 이어져 있으면 가장 최근의 열린 세션(없으면 가장 최근 세션 — 엔진이 '알림만'으로 둔다, 4.4)."""
+        new, self.griffin_new = self.griffin_new, {}
+        done, self.griffin_done = self.griffin_done, set()
+        if self.cc is None or node.id != self.settings.cc_tf_node or not (new or done):
+            return None, set()
+        try:
+            links = await asyncio.to_thread(self.cc.tf_links)
+        except (EngineOff, EngineError) as e:
+            log.info("그리핀 연결을 읽지 못해 tf 알림으로 둡니다: %s", e)
+            return None, set()
+        roots = pick_sessions(links)
+        board = None
+        by_sid: dict[int, list[dict]] = {}
+        if any(root in roots for root, _ in new.values()):
+            try:
+                board = await asyncio.to_thread(self.cli.board, node)
+            except TfError as e:
+                log.warning("tf board를 읽지 못했습니다 %s: %s", node.id, e)
+            inbox = {i.get("id"): i for i in (board or {}).get("inbox", [])}
+            for tid, (root, kind) in new.items():
+                if root in roots:
+                    by_sid.setdefault(roots[root]["session_id"], []).append(griffin_item(tid, kind, inbox.get(tid)))
+        for tid in sorted(done):
+            if tid in roots:
+                by_sid.setdefault(roots[tid]["session_id"], []).append(
+                    {"ticket": tid, "kind": "done", "title": str(roots[tid].get("title") or "")[:300]})
+        linked: set[str] = set()
+        for sid, items in by_sid.items():
+            try:
+                await asyncio.to_thread(self.cc.tf_notify, sid, items)
+            except (EngineOff, EngineError) as e:
+                log.warning("그리핀 세션 %s에 tf 소식을 넘기지 못해 tf 알림으로 둡니다: %s", sid, e)
+                continue
+            linked.update(i["ticket"] for i in items)
+            log.info("그리핀 세션 %s ← tf %s", sid, ", ".join(i["ticket"] for i in items))
+        return board, linked
+
+    async def notify_asks(self, node: Node, board: dict | None = None, skip: set[str] = frozenset()) -> None:
         """inbox의 의견 요청 중 아직 알리지 않은 것을 그 인스턴스를 볼 수 있는 사람의 안드로이드 기기로 보내고,
         그 사람들의 앱 안 알림 목록에도 남긴다(모든 기기에서 보인다).
 
         보낸 티켓은 DB에 남겨 watch 재연결·서버 재시작 뒤에도 다시 보내지 않는다. 노드를 처음 볼 때는 지금 inbox를
         기록만 한다(이 기능을 켠 날 쌓여 있던 요청이 한꺼번에 울리지 않게).
+        board: 방금 읽은 것이 있으면 다시 읽지 않는다. skip: 그리핀 대화로 넘긴 티켓 — 목록에는 남기고 푸시만 뺀다(AR-32 4.2-4).
         """
         if self.push is None:
             return
-        try:
-            board = await asyncio.to_thread(self.cli.board, node)
-        except TfError as e:
-            log.warning("tf 의견 요청 확인 실패 %s: %s", node.id, e)
-            return
+        if board is None:
+            try:
+                board = await asyncio.to_thread(self.cli.board, node)
+            except TfError as e:
+                log.warning("tf 의견 요청 확인 실패 %s: %s", node.id, e)
+                return
         asks = [i for i in board.get("inbox", []) if i.get("id") and not is_report(i)]
         with self.db.open() as session:
             record = next(
@@ -471,6 +530,9 @@ class TfWatcher:
                 )
             ))
         for item in fresh:
+            if item["id"] in skip:
+                log.info("tf 의견 요청 %s %s는 그리핀 대화로 알림", node.id, item["id"])
+                continue
             for token in tokens:
                 result = await self.push.send(token, ask_payload(node, item))
                 log.info("tf 의견 요청 알림 %s %s → %s", node.id, item["id"], result)
@@ -478,6 +540,42 @@ class TfWatcher:
             for token in tokens:
                 result = await self.push.send(token, clear_payload(ticket))
                 log.info("tf 의견 요청 알림 지우기 %s %s → %s", node.id, ticket, result)
+
+
+CLOSED_STATUSES = ("done", "dropped", "cancelled")
+
+
+def trace_root(trace) -> str | None:
+    """tf trace(`<층>:<뿌리 티켓>`, 예 `/:LEADER-479`)의 뿌리 티켓."""
+    root = str(trace or "").rsplit(":", 1)[-1]
+    return root if TICKET_ID.match(root) else None
+
+
+def pick_sessions(links: list[dict]) -> dict[str, dict]:
+    """연결 표 → 뿌리마다 소식을 받을 연결 하나: 열린 세션 중 가장 최근, 없으면 가장 최근(AR-32 4.4)."""
+    out: dict[str, dict] = {}
+    for link in links:
+        key = (link.get("session_status") != "closed", link.get("session_updated_at") or 0, link.get("id") or 0)
+        cur = out.get(link["root"])
+        if cur is None or key > (cur.get("session_status") != "closed", cur.get("session_updated_at") or 0, cur.get("id") or 0):
+            out[link["root"]] = link
+    return out
+
+
+def body_text(item: dict) -> str:
+    b = item.get("body")
+    if isinstance(b, dict):
+        return "\n".join(f"{k}: {v}" for k, v in b.items() if v)
+    return str(b or "")
+
+
+def griffin_item(tid: str, kind: str, item: dict | None) -> dict:
+    """그리핀 엔진에 넘길 소식 한 건(엔진 TfItem). inbox에 없으면(이미 답함 등) 사건의 종류·번호만."""
+    if item is None:
+        return {"ticket": tid, "kind": "report" if kind == "report" else "decision", "title": tid}
+    report = is_report(item)
+    return {"ticket": tid, "kind": "report" if report else "decision", "title": str(item.get("title") or tid)[:300],
+            "choices": [] if report else item_choices(item)[:10], "question": body_text(item)[:2000]}
 
 
 def clear_payload(ticket: str) -> dict[str, str]:

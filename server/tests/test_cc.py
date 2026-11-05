@@ -1,6 +1,7 @@
 """Claude Code 세션 화면(admin.cc, 설계 AR-30 P0-b): 집주인 전용 · 엔진이 꺼져도 안 깨짐 · 진짜 엔진(가짜 claude)과 끝에서 끝까지."""
 
 import base64
+import json
 import subprocess
 import sys
 import time
@@ -390,6 +391,96 @@ def test_tf_send_card_and_tf_lines():
     assert "한도" in event_node({"kind": "tf_unwoken", "data": {"items": [], "text": "자동 요약 한도를 넘어 알림만 남겼어요"}})["text"]
     push = notice_payload({"kind": "ask", "session": 4, "data": {"kind": "tf_send", "title": "화면 고치기"}})
     assert push["title"] == "그리핀: tf에 보낼 지시를 확인해 달라고 해요" and push["body"] == "화면 고치기"
+
+
+def test_tf_push_only_when_claude_is_not_woken():
+    """푸시 합치기(AR-32 4.3): 깨우는 소식(pending)은 푸시하지 않는다 — 깨운 턴 끝 푸시가 요약을 싣는다.
+    끝난 대화(closed)·한도(tf_unwoken)일 때만 그리핀 푸시 하나. 누르면 그 대화(D2), 같은 세션 tag로 덮는다."""
+    items = [{"ticket": "UP-5", "kind": "decision", "title": "배포할까요"}, {"ticket": "UP-6", "kind": "report", "title": "머지함"}]
+    assert notice_payload({"kind": "tf_notice", "session": 8, "data": {"items": items, "wake": "pending"}}) is None
+    assert notice_payload({"kind": "tf_wake", "session": 8, "data": {"items": items}}) is None
+    closed = notice_payload({"kind": "tf_notice", "session": 8, "data": {"items": items, "wake": "closed"}})
+    assert closed["title"] == "그리핀: tf 결정 요청 외 1건"
+    assert closed["body"].startswith("UP-5 배포할까요 · UP-6 머지함 — 끝난 대화예요")
+    assert (closed["route"], json.loads(closed["params"]), closed["tag"]) == ("admin.cc/session", {"s": 8}, "cc:8")
+    limit = notice_payload({"kind": "tf_unwoken", "session": 8,
+                            "data": {"items": items[1:], "reason": "limit", "text": "자동 요약 한도를 넘어 알림만 남겼어요"}})
+    assert limit["title"] == "그리핀: tf 보고" and "한도" in limit["body"]
+
+
+def _tf_ctx(tmp_path, board, version):
+    """tf_states가 쓰는 것만 있는 화면 문맥: 노드 목록 파일 + board를 돌려주는 tf 손님."""
+    from types import SimpleNamespace
+    nodes = tmp_path / "nodes.toml"
+    nodes.write_text(f'[[nodes]]\nid = "moonlet:/"\npath = "{tmp_path}"\ncli = "x"\nstate = "running"\n')
+    calls = []
+
+    class Tf:
+        def board(self, node):
+            calls.append(node.id)
+            if board is None:
+                from moonlet_server.tf import TfError
+                raise TfError("꺼짐")
+            return board
+    state = SimpleNamespace(settings=Settings(_env_file=None, tf_nodes_file=str(nodes)), tf=Tf())
+    return SimpleNamespace(app=SimpleNamespace(state=state), client_version=version), calls
+
+
+def test_tf_ticket_card_status_owner_and_open(tmp_path):
+    """티켓 카드(AR-32 4.2): 번호 · 상태 알약 · 지금 담당 · 제목. 상태·담당은 board 한 번(5초 기억)으로 채우고, board에 없으면 '끝남'.
+    누르면 렌더러 12는 tf 메뉴의 그 티켓까지, 11 이하는 tf 메뉴 첫 화면만(open_menu route를 모름)."""
+    from moonlet_server.ui.screens import cc as ui
+    board = {"leader": "/Leader", "inbox": [], "modules": [
+        {"address": "/Leader", "summary": "리더", "todo": [], "doing": [], "closed": [],
+         "blocked": [{"id": "LEADER-301", "status": "todo", "blocked_by": ["DV-9"]}]},
+        {"address": "/DV", "summary": "구축", "todo": [], "doing": [{"id": "DV-9", "status": "doing"}], "blocked": [],
+         "closed": [{"id": "LEADER-302", "status": "dropped"}]},
+    ]}
+    events = [{"kind": "tf_ticket", "data": {"ticket": t, "title": f"{t} 제목", "node": "moonlet:/"}}
+              for t in ("LEADER-301", "LEADER-302", "LEADER-299")]
+    ui._TF_BOARDS.clear()
+    ctx, calls = _tf_ctx(tmp_path, board, 12)
+    info = ui.tf_states(ctx, events)
+    ui.tf_states(ctx, events)
+    assert calls == ["moonlet:/"]  # 5초 안에 다시 그려도 tf는 한 번
+
+    def card_of(ev, info):
+        item = ui.event_node(ev, tf=info)["children"][0]
+        return item["overline"], item.get("supporting"), item["trailing"]["label"], item["action"]
+    over, sup, pill, go = card_of(events[0], info)
+    # 지시는 리더에 있지만 일은 하위 일(DV-9)을 하는 구축이 한다
+    assert (over, sup, pill) == ("tf에 맡김 · LEADER-301", "지금 구축", "하위 일 기다림")
+    assert go == {"type": "open_menu", "key": "tf", "route": "tf/ticket", "params": {"node": "moonlet:/", "t": "LEADER-301"}}
+    assert card_of(events[1], info)[1:3] == (None, "포기")  # 끝난 티켓은 담당 없이
+    assert card_of(events[2], info)[2] == "끝남"  # board에 없다 = 끝난 지 오래
+    ui._TF_BOARDS.clear()
+    old, _ = _tf_ctx(tmp_path, board, 11)
+    assert card_of(events[0], ui.tf_states(old, events))[3] == {"type": "open_menu", "key": "tf"}
+    # tf를 못 읽으면 상태 없이 카드만(대화 화면은 그대로 열린다)
+    ui._TF_BOARDS.clear()
+    off, _ = _tf_ctx(tmp_path, None, 12)
+    item = ui.event_node(events[0], tf=ui.tf_states(off, events))["children"][0]
+    assert item.get("trailing") is None and item["headline"] == "LEADER-301 제목"
+    ui._TF_BOARDS.clear()
+
+
+def test_tf_unwoken_limit_line_has_summarize_button(client):
+    """한도를 넘어 못 깨운 알림 줄에는 [요약해 줘] — 누르면 보통 메시지 한 통(AR-32 4.3). 끝난 대화 줄에는 없다."""
+    from moonlet_server.ui.screens.cc import event_node
+    tf_info = {"v": 12, "tickets": {}, "read": set()}
+    limit = {"kind": "tf_unwoken", "data": {"items": [{"ticket": "UP-5", "kind": "report"}, {"ticket": "UP-6", "kind": "report"}],
+                                           "reason": "limit", "text": "자동 요약 한도를 넘어 알림만 남겼어요"}}
+    node = event_node(limit, tf=tf_info)
+    btn = next(n for n in walk(node) if n.get("type") == "button")
+    assert btn["label"] == "요약해 줘" and btn["action"]["args"] == {"tickets": "UP-5·UP-6"}
+    closed = {"kind": "tf_unwoken", "data": {"items": [{"ticket": "UP-5"}], "reason": "closed", "text": "끝난 대화예요"}}
+    assert not [n for n in walk(event_node(closed, tf=tf_info)) if n.get("type") == "button"]
+    fake = client.app.state.cc = FakeEngine()
+    owner = login(client, OWNER)
+    r = action(client, owner, "admin.cc/session", "tf_summarize", params={"s": "8"}, args={"tickets": "UP-5·UP-6·rm -rf"})
+    assert r.status_code == 200, r.text
+    sent = next(c for c in fake.calls if c[0] == "send")
+    assert sent[1] == 8 and "tf 소식(UP-5, UP-6)" in sent[2] and "rm" not in sent[2]
 
 
 def test_turn_end_line_shows_context_left_not_cost():
