@@ -29,7 +29,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
@@ -47,6 +49,7 @@ import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalSnackbar
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
@@ -344,7 +347,9 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     val vm = viewModel(key = "sdui:${menu.key}") { ServerScreenViewModel(core.ui, menu.key, core.usage::apiError) }
     val entry = vm.current
     val screen = entry.screen
-    val snackbar = remember { SnackbarHostState() }
+    // 스낵바는 화면 틀이 한 곳에 둔다 — 탭 바를 따라 움직이고 입력창을 가리지 않는다(DV-444). 틀이 없을 때만 여기 둔다.
+    val frameSnackbar = LocalSnackbar.current
+    val snackbar = frameSnackbar?.host ?: remember { SnackbarHostState() }
     val uriHandler = LocalUriHandler.current
     // 새 LocalClipboard는 ClipEntry를 플랫폼마다 따로 만들어야 해서, 글 한 줄 복사는 공용 코드 하나로 되는 옛 API로 둔다.
     @Suppress("DEPRECATION")
@@ -416,7 +421,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
             onRefresh = vm::reload,
             onBack = if (vm.stack.size > 1) vm::back else null,
         )
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBottomBarInset.current).padding(16.dp).fillMaxWidth())
+        if (frameSnackbar == null) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth())
     }
 
     vm.confirm?.let { pending ->
@@ -501,7 +506,18 @@ internal fun ServerScreenContent(
                 }
                 // 맨 아래 입력창(렌더러 8): 키보드가 올라오면 키보드 위, 아니면 떠 있는 탭 바 위(#181).
                 // 아래에 가려진 대화가 있으면 앱 바와 짝으로 면 + 선(#242).
-                composer?.let { ScreenComposer(it, scope, Modifier.padding(bottom = composerBottom(barInset)), moreBelow = listState.moreBelowState()) }
+                // 입력창이 화면 아래에서 차지하는 높이를 화면 틀에 알려 스낵바가 그 위에 뜨게 한다(DV-444).
+                val spot = LocalSnackbar.current
+                val density = LocalDensity.current
+                if (spot != null && composer != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
+                composer?.let {
+                    ScreenComposer(
+                        it, scope,
+                        Modifier.onSizeChanged { size -> spot?.composerHeight = with(density) { size.height.toDp() } }
+                            .padding(bottom = composerBottom(barInset)),
+                        moreBelow = listState.moreBelowState(),
+                    )
+                }
             }
         } else if (error == null) {
             Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(skeleton) }
