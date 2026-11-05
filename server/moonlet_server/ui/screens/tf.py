@@ -340,7 +340,7 @@ def _chain(board: dict, t: dict) -> list[tuple[dict, dict | None]]:
 
 def _step_from(board: dict, members: list[tuple[dict, dict | None]]) -> dict:
     """어느 티켓 묶음(지시의 블로커 사슬, 또는 흐름 전체)의 지금 단계: {"text": 한 줄, "stalled": 멈춤 이유 또는 None,
-    "human": 내 답을 기다리는지, "working": 지금 차례인 티켓을 누가 처리 중(doing)인지}."""
+    "human": 내 답을 기다리는지, "working": 지금 차례인 티켓을 누가 처리 중(doing)인지, "wake": 알림 대기의 깨울 시각(없으면 0)}."""
     names = {m["address"]: _module_name(m, board.get("leader", "")) for m in board["modules"]}
     ids = {x["id"] for x, _ in members}
     # 잎 = 아직 열린 블로커가 없는 티켓(지금 누군가의 차례)
@@ -373,7 +373,7 @@ def _step_from(board: dict, members: list[tuple[dict, dict | None]]) -> dict:
         stalled = f"2시간 넘게 그대로예요 · 마지막 움직임 {_ago(last)}"
     else:
         stalled = None
-    return {"text": line, "stalled": stalled, "human": False, "working": x["status"] == "doing"}
+    return {"text": line, "stalled": stalled, "human": False, "working": x["status"] == "doing", "wake": wake}
 
 
 def _step(board: dict, t: dict) -> dict:
@@ -414,10 +414,22 @@ def _flow_row(ctx: UiContext, node: tf.Node, key: str, members: list[tuple[dict,
     )
 
 
+def _flow_order(step: dict) -> tuple[int, float]:
+    """흐름 정렬 순서 — 멈춤 → 내 답 기다림 → 처리 중 → 대기(예정 시각 빠른 순, 없으면 맨 뒤에 tf 순서, DV-371)."""
+    if step["stalled"]:
+        return (0, 0)
+    if step["human"]:
+        return (1, 0)
+    if step["working"]:
+        return (2, 0)
+    wake = step.get("wake") or 0
+    return (3, wake) if wake else (4, 0)
+
+
 def _flow_rows(ctx: UiContext, node: tf.Node, board: dict, flows: dict[str, list[tuple[dict, dict | None]]]):
-    """흐름 목록 — 멈춤 → 내 답 기다림 → 나머지(처리 중·대기) 순, 같은 묶음은 tf 순서(안정 정렬, issue #141과 같은 기준)."""
+    """흐름 목록 — 멈춤 → 내 답 기다림 → 처리 중 → 대기 순, 같은 묶음은 tf 순서(안정 정렬, issue #141과 같은 기준)."""
     steps = {key: _step_from(board, members) for key, members in flows.items()}
-    ordered = sorted(flows.items(), key=lambda kv: 0 if steps[kv[0]]["stalled"] else 1 if steps[kv[0]]["human"] else 2)
+    ordered = sorted(flows.items(), key=lambda kv: _flow_order(steps[kv[0]]))
     return [_flow_row(ctx, node, key, members, steps[key]) for key, members in ordered]
 
 
