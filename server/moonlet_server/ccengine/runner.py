@@ -36,6 +36,7 @@ from .config import EngineConfig
 from .gate import needs_workspace_choice
 from .parser import parse_line, tool_summary
 from .store import Store
+from .tflink import TICKET, TfDesk
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ UPLOAD_MAX = 20 * 1024 * 1024  # 올리는 파일 한 개(P3). 앱이 base64로 
 FILE_MAX = 50 * 1024 * 1024  # 받는 파일 한 개(설계 5.1)
 UPLOAD_NOTE = "(Moonlet 안내) 집주인이 Moonlet 앱에서 파일을 올렸다. 아래 절대 경로에서 읽어라:"
 _STDOUT_LIMIT = 10 * 1024 * 1024
+TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer"))
 
 
 class EngineError(Exception):
@@ -106,6 +108,8 @@ class Engine:
         self.closing = False
         self.settings_file = cfg.data_dir / "hooks.json"
         self.mcp_file = cfg.data_dir / "mcp.json"
+        self.tf_mcp_file = cfg.data_dir / "tf_mcp.json"  # moonlet_tf 서버(AR-32, LEADER-484) — 승인 서버와 따로
+        self.tf = TfDesk(self)
         self._spawned: collections.deque[float] = collections.deque()
         self._scheduler: asyncio.Task | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -127,15 +131,22 @@ class Engine:
         }}}
         self.settings_file.write_text(json.dumps(settings, ensure_ascii=False, indent=1))
         self.mcp_file.write_text(json.dumps(mcp, ensure_ascii=False, indent=1))
+        tf_mcp = {"mcpServers": {"moonlet_tf": {
+            "command": sys.executable, "args": ["-m", "moonlet_server.ccengine.tf_mcp"],
+            "env": {"PYTHONPATH": str(SERVER_DIR)},
+        }}}
+        self.tf_mcp_file.write_text(json.dumps(tf_mcp, ensure_ascii=False, indent=1))
         for sid in self.store.recover():
             self.emit(sid, None, "notice", {"text": "엔진이 다시 시작돼 이 턴이 끊겼어요. 다음 메시지를 보내면 이어서 해요."})
         self.loop = asyncio.get_running_loop()
         self._scheduler = self.loop.create_task(self._schedule_loop())
+        self.tf.rebatch()
 
     async def shutdown(self) -> None:
         self.closing = True  # 세션 상태를 그대로 둬서 다음에 켤 때 recover()가 interrupted로 바꾼다
         if self._scheduler is not None:
             self._scheduler.cancel()
+        self.tf.shutdown()
         for turn in list(self.turns.values()):
             turn.abandoned = True
             await self._kill(turn)
@@ -205,11 +216,17 @@ class Engine:
         return s
 
     # ── 세션 조작 ──
-    def create_session(self, repo_id: int, text: str, model: str | None, effort: str | None, title: str = "") -> dict:
+    def create_session(self, repo_id: int, text: str, model: str | None, effort: str | None, title: str = "",
+                       tf_root: str | None = None) -> dict:
+        """tf_root: tf 티켓에서 '이어 얘기하기'로 열 때 그 지시를 이 세션에 잇는다(AR-32 4.6, origin='continue')."""
         if self.store.repo(repo_id) is None:
             raise EngineError("not_found", "등록한 레포가 아니에요", 404)
+        if tf_root and not TICKET.match(tf_root):
+            raise EngineError("bad_ticket", "tf 티켓 번호가 아니에요", 400)
         title = " ".join((title or text).split())[:40]
         s = self.store.add_session(repo_id, title, model, effort)
+        if tf_root:
+            self.store.add_tf_link(s["id"], self.cfg.tf_node, tf_root, title, "continue")
         self.send_message(s["id"], text)
         return self.summary(self.store.session(s["id"]))
 
@@ -225,11 +242,16 @@ class Engine:
         if paths:
             prompt = "\n\n".join(x for x in (text, "\n".join([UPLOAD_NOTE, *(f"- {p}" for p in paths)])) if x)
         busy = sid in self.tasks and not self.tasks[sid].done()
-        self.pending.setdefault(sid, []).append(prompt)
         data = {"text": text, "queued": busy}
         if paths:
             data["files"] = [{"name": p.name.split("-", 1)[-1], "path": str(p)} for p in paths]
         self.emit(sid, None, "user", data)
+        return self.enqueue(sid, prompt)
+
+    def enqueue(self, sid: int, prompt: str) -> bool:
+        """턴 대기열에 넣는다(말풍선 없이 — tf 깨우기도 이 길). 도는 턴이 있으면 끝난 뒤 이어 붙여 한 턴으로(7.4)."""
+        busy = sid in self.tasks and not self.tasks[sid].done()
+        self.pending.setdefault(sid, []).append(prompt)
         if not busy:
             self.tasks[sid] = asyncio.get_running_loop().create_task(self._consume(sid))
         return busy
@@ -469,7 +491,7 @@ class Engine:
             "--verbose", "--include-partial-messages",
             "--permission-mode", "acceptEdits",
         ]
-        allowed = ["mcp__moonlet__ask_choice"]
+        allowed = ["mcp__moonlet__ask_choice", *TF_TOOLS]  # tf 보내기·답은 자체 확인 카드가 있다(AR-32)
         if s["model"]:
             argv += ["--model", s["model"]]
         if s["effort"]:
@@ -482,7 +504,9 @@ class Engine:
         w = self.cfg.worker
         for d in worker.plugin_dirs(w):
             argv += ["--plugin-dir", d]
-        for m in worker.mcp_configs(self.mcp_file, w):  # --strict-mcp-config 없음: 레포 .mcp.json도 함께 붙는다
+        configs = worker.mcp_configs(self.mcp_file, w)
+        configs.insert(1, str(self.tf_mcp_file))  # 엔진 것 둘(승인·tf)이 늘 앞
+        for m in configs:  # --strict-mcp-config 없음: 레포 .mcp.json도 함께 붙는다
             argv += ["--mcp-config", m]
         argv += ["--permission-prompt-tool", "mcp__moonlet__approve",  # 그 도구의 서버를 등록한 뒤에 지정한다
                  "--append-system-prompt", worker.base_context(w)]

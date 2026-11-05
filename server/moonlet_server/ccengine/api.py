@@ -51,6 +51,27 @@ class SessionIn(BaseModel):
     text: str = Field(min_length=1, max_length=20000)
     model: str | None = Field(default=None, max_length=60)
     effort: str | None = Field(default=None, max_length=20)
+    tf_root: str | None = Field(default=None, max_length=40)  # tf 티켓에서 이어 얘기하기(AR-32 4.6)
+
+
+class TfItem(BaseModel):
+    ticket: str = Field(max_length=40)
+    kind: str = Field(default="report", max_length=20)  # report · decision · done(뿌리 지시가 끝남)
+    title: str = Field(default="", max_length=300)
+    choices: list[str] = Field(default_factory=list, max_length=10)
+    question: str = Field(default="", max_length=2000)
+
+
+class TfNotifyIn(BaseModel):
+    """서버 tf watch가 연결된 지시의 소식을 넘긴다(AR-32 4.2)."""
+    items: list[TfItem] = Field(min_length=1, max_length=20)
+
+
+class TfHookIn(BaseModel):
+    session: int
+    turn: int
+    op: str = Field(max_length=20)
+    args: dict = {}
 
 
 class MessageIn(BaseModel):
@@ -205,7 +226,7 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
 
     @app.post("/v1/sessions")
     async def create_session(request: Request, body: SessionIn):
-        return {"session": eng(request).create_session(body.repo_id, body.text, body.model, body.effort)}
+        return {"session": eng(request).create_session(body.repo_id, body.text, body.model, body.effort, tf_root=body.tf_root)}
 
     @app.get("/v1/sessions/{sid}")
     def session(request: Request, sid: int):
@@ -257,6 +278,15 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.post("/v1/sessions/{sid}/reopen")
     def reopen(request: Request, sid: int):
         return {"session": eng(request).reopen(sid)}
+
+    # ── tf 창구 (AR-32) ──
+    @app.get("/v1/tf/links")
+    def tf_links(request: Request, session: int | None = None):
+        return eng(request).store.tf_links(session)
+
+    @app.post("/v1/sessions/{sid}/tf")
+    def tf_notify(request: Request, sid: int, body: TfNotifyIn):
+        return eng(request).tf.notify(sid, [i.model_dump() for i in body.items])
 
     @app.post("/v1/asks/{ask_id}")
     def answer(request: Request, ask_id: int, body: AnswerIn):
@@ -310,6 +340,10 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.post("/v1/hook/choice")
     async def hook_choice(request: Request, body: ChoiceIn):
         return await eng(request).choice(body.session, body.turn, body.question, body.options)
+
+    @app.post("/v1/hook/tf")
+    async def hook_tf(request: Request, body: TfHookIn):
+        return await eng(request).tf.tool(body.session, body.turn, body.op, body.args)
 
     # ── 그리핀 스킬 (훅 토큰, DV-436) ──
     @app.post("/v1/hook/file")

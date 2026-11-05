@@ -278,6 +278,22 @@ def test_event_node_strips_markdown_marks_only_from_engine_prose():
     assert event_node({"kind": "tool", "data": {"name": "Bash", "summary": "echo `date`"}})["text"] == "▸ Bash echo `date`"
 
 
+def test_tf_send_card_and_tf_lines():
+    """tf 창구(AR-32): 보내기 확인 카드에 제목·앞 3줄·파일, [보내기]/[고쳐 쓰기]. 새 이벤트는 한 줄로(카드는 다음 단계)."""
+    from moonlet_server.cc import notice_payload
+    from moonlet_server.ui.screens.cc import ask_card, event_node
+    c = ask_card({"id": 3, "kind": "tf_send", "payload": {"title": "화면 고치기", "preview": "배경\n할 일", "files": ["a.png"],
+                                                          "choices": ["보내기", "고쳐 쓰기"], "free": True}})
+    shown = [n.get("text") for n in walk(c)] + [n.get("label") for n in walk(c)]
+    assert {"tf에 이 지시를 보낼까요?", "화면 고치기", "배경\n할 일", "📎 a.png", "보내기", "고쳐 쓰기"} <= set(shown)
+    assert event_node({"kind": "tf_ticket", "data": {"ticket": "LEADER-7", "title": "화면 고치기"}})["text"] == "📮 tf에 맡겼어요: LEADER-7 화면 고치기"
+    line = event_node({"kind": "tf_notice", "data": {"items": [{"ticket": "UP-1", "kind": "decision"}], "wake": "closed"}})["text"]
+    assert "UP-1 결정 요청" in line and "알림만" in line
+    assert "한도" in event_node({"kind": "tf_unwoken", "data": {"items": [], "text": "자동 요약 한도를 넘어 알림만 남겼어요"}})["text"]
+    push = notice_payload({"kind": "ask", "session": 4, "data": {"kind": "tf_send", "title": "화면 고치기"}})
+    assert push["title"] == "그리핀: tf에 보낼 지시를 확인해 달라고 해요" and push["body"] == "화면 고치기"
+
+
 def test_turn_end_line_shows_context_left_not_cost():
     """턴 끝 줄: 금액은 빼고 컨텍스트 남은 %(DV-429). 20% 이하는 주황. 값이 없으면(옛 턴) 짐작하지 않고 시간만."""
     from moonlet_server.ui.screens.cc import event_node

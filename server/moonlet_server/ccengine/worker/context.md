@@ -13,6 +13,9 @@
 - 집주인에게 고를 것을 내야 하면 `mcp__moonlet__ask_choice` 도구를 쓰세요(질문 하나, 선택지 1~10개, 글은 200자까지).
   집주인은 선택지 대신 직접 쓴 글로 답할 수도 있습니다.
 
+## tf에 일 맡기기
+- tf에 일을 맡기거나 보고를 볼 때는 `mcp__moonlet_tf__*` 도구를 쓰세요(`griffin-tf` 스킬). 셸로 `taskforce`를 부르지 마세요.
+
 ## Git 작업 (worktree / main)
 - 레포에 처음 쓰려 하면 앱이 집주인에게 **worktree**(전용 작업 폴더·브랜치 `moonlet/<세션 번호>`)와 **main**(레포 그대로) 중 고르게 합니다.
   레포가 strict policy(`git config --get ikran.policy` = `strict`)면 묻지 않고 worktree입니다.
