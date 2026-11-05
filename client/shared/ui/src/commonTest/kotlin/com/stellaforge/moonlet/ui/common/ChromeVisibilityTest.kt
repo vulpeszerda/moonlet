@@ -7,8 +7,11 @@ import kotlin.test.assertEquals
 
 /** [ChromeVisibility]: 스크롤에 따라 상단 바·탭 바를 숨기고 보이는 정도(moonlet #224, Gmail처럼). */
 class ChromeVisibilityTest {
+    /** 목록이 [deltaY]만큼 실제로 움직인 스크롤 한 번(pre → 목록이 다 씀 → post). */
     private fun scroll(chrome: ChromeVisibility, deltaY: Float) {
-        chrome.connection.onPreScroll(Offset(0f, deltaY), NestedScrollSource.Drag)
+        val delta = Offset(0f, deltaY)
+        chrome.connection.onPreScroll(delta, NestedScrollSource.Drag)
+        chrome.connection.onPostScroll(consumed = delta, available = Offset.Zero, NestedScrollSource.Drag)
     }
 
     @Test
@@ -32,10 +35,21 @@ class ChromeVisibilityTest {
     }
 
     @Test
+    fun staysVisibleWhenListCannotMove() {
+        // moonlet #240: 끌었지만 목록이 못 움직였으면(짧은 화면) 숨지 않는다.
+        val chrome = ChromeVisibility(maxHidePx = 100f)
+        val drag = Offset(0f, -40f)
+        chrome.connection.onPreScroll(drag, NestedScrollSource.Drag)
+        chrome.connection.onPostScroll(consumed = Offset.Zero, available = drag, NestedScrollSource.Drag)
+        assertEquals(0f, chrome.hidden)
+    }
+
+    @Test
     fun doesNotConsumeScroll() {
         val chrome = ChromeVisibility(maxHidePx = 100f)
-        val consumed = chrome.connection.onPreScroll(Offset(0f, -40f), NestedScrollSource.Drag)
-        assertEquals(Offset.Zero, consumed)
+        val delta = Offset(0f, -40f)
+        assertEquals(Offset.Zero, chrome.connection.onPreScroll(delta, NestedScrollSource.Drag))
+        assertEquals(Offset.Zero, chrome.connection.onPostScroll(delta, Offset.Zero, NestedScrollSource.Drag))
     }
 
     @Test

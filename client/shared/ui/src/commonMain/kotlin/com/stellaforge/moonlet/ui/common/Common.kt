@@ -110,9 +110,11 @@ val LocalBottomBarInset = staticCompositionLocalOf { 0.dp }
 
 /**
  * 폰 상단 바·하단 탭 바를 스크롤에 따라 숨기고 보이는 정도(moonlet #224, Gmail처럼). `hidden` 0=완전히 보임~1=완전히 숨음.
- * [connection]을 본문에 [androidx.compose.ui.input.nestedscroll.nestedScroll]로 걸면, 스크롤이 전진하는 방향(핸들이 위로,
- * `available.y` 음수)으로 끈 만큼 [maxHidePx]까지 서서히 숨고, 반대 방향(핸들이 아래로, 양수)은 조금만 와도 바로 0으로
- * 돌아온다 — 스크롤을 소비하지 않아(Offset.Zero) 본문 스크롤은 그대로다. 화면을 옮기거나 뒤로 가면 [show]로 되돌린다.
+ * [connection]을 본문에 [androidx.compose.ui.input.nestedscroll.nestedScroll]로 걸면, 목록이 전진하는 방향(핸들이 위로,
+ * `consumed.y` 음수)으로 실제로 움직인 만큼 [maxHidePx]까지 서서히 숨고, 반대 방향(핸들이 아래로, `available.y` 양수)은
+ * 조금만 와도 바로 0으로 돌아온다 — 스크롤을 소비하지 않아(Offset.Zero) 본문 스크롤은 그대로다. 화면을 옮기거나 뒤로 가면
+ * [show]로 되돌린다. 숨김은 목록이 쓴 양(onPostScroll)으로 센다: 터치 드래그는 목록이 더 못 움직여도 pre-scroll을 보내므로,
+ * 끈 양으로 세면 스크롤할 것이 없는 짧은 화면도 숨는다(moonlet #240).
  */
 class ChromeVisibility(private val maxHidePx: Float) {
     var hidden by mutableStateOf(0f)
@@ -120,7 +122,12 @@ class ChromeVisibility(private val maxHidePx: Float) {
 
     val connection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            hidden = if (available.y > 0f) 0f else (hidden - available.y / maxHidePx).coerceIn(0f, 1f)
+            if (available.y > 0f) hidden = 0f
+            return Offset.Zero
+        }
+
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            if (consumed.y < 0f) hidden = (hidden - consumed.y / maxHidePx).coerceIn(0f, 1f)
             return Offset.Zero
         }
     }
