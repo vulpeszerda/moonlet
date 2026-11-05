@@ -121,6 +121,55 @@ def test_screens_with_engine_data(client):
     assert r.json()["effects"] == [{"type": "navigate", "route": "admin.cc/session", "params": {"s": "9"}}]
 
 
+def test_p2_permission_choice_options_and_quota(client, monkeypatch):
+    """설계 AR-30 P2: [허용]/[거부]/[항상] 카드 · 선택지 카드(직접 쓰기) · model·effort chips · 목록 머리 사용량 한 줄."""
+    from moonlet_server import claude_quota
+
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    s4 = _screen(client, owner, "admin.cc/session", {"s": "4"}).json()
+    texts = " ".join(_texts(s4))
+    assert "이 도구를 써도 될까요?" in texts and ".claude/settings.json" in texts and "10분 안에 답이 없으면 거부" in texts
+    answers = [(n["label"], n["action"]["args"]) for n in walk(s4) if n.get("type") == "button" and n["action"].get("name") == "answer"]
+    assert answers == [("허용", {"ask": 5, "choice": "allow"}), ("거부", {"ask": 5, "choice": "deny"}), ("항상", {"ask": 5, "choice": "always"}),
+                       ("7일 넘은 것", {"ask": 6, "choice": "7일 넘은 것"}), ("30일 넘은 것", {"ask": 6, "choice": "30일 넘은 것"}),
+                       ("지우지 않기", {"ask": 6, "choice": "지우지 않기"}), ("보내기", {"ask": 6, "free": 1})]
+    assert "로그를 어디까지 지울까요?" in texts
+    assert action(client, owner, "admin.cc/session", "answer", params={"s": "4"}, args={"ask": 5, "choice": "always"}).status_code == 200
+    assert action(client, owner, "admin.cc/session", "answer", params={"s": "4"}, args={"ask": 6, "free": 1},
+                  form={"ask_6": "14일 넘은 것"}).status_code == 200
+    assert action(client, owner, "admin.cc/session", "answer", params={"s": "4"}, args={"ask": 6, "free": 1}).status_code == 400
+    assert ("answer", 5, "always") in fake.calls and ("answer", 6, "14일 넘은 것") in fake.calls
+
+    # model·effort: 세션 머리 한 줄 → [바꾸기] → admin.cc/options의 chips(고르면 바로 PATCH, 다음 턴부터)
+    assert "모델 기본 · effort 기본" in texts
+    to_opts = next(n["action"] for n in walk(s4) if n.get("type") == "button" and n.get("label") == "바꾸기")
+    assert to_opts == {"type": "navigate", "route": "admin.cc/options", "params": {"s": "4"}}
+    opts = _screen(client, owner, "admin.cc/options", {"s": "4"}).json()
+    chips_ = {n["id"]: n for n in walk(opts) if n.get("type") == "chips"}
+    assert chips_["model"]["value"] == "" and [o["value"] for o in chips_["model"]["options"]] == ["", "opus", "sonnet", "haiku"]
+    assert [o["value"] for o in chips_["effort"]["options"]] == ["", "low", "medium", "high", "xhigh", "max"]
+    assert chips_["effort"]["action"] == {"type": "call", "name": "options", "args": {}}
+    r = action(client, owner, "admin.cc/options", "options", params={"s": "4"}, form={"model": "sonnet", "effort": "high"})
+    assert r.status_code == 200 and ("set_options", 4, {"model": "sonnet", "effort": "high"}) in fake.calls
+    r = action(client, owner, "admin.cc/options", "options", params={"s": "4"}, form={"model": "", "effort": "turbo"})
+    assert r.status_code == 400 and "effort는" in r.json()["detail"]
+    s1 = _screen(client, owner, "admin.cc/session", {"s": "1"}).json()  # 끝난 세션에는 바꾸기 줄이 없다
+    assert not any(n.get("label") == "바꾸기" for n in walk(s1))
+
+    # 사용량 한 줄: 계정 조회 값이 있으면 목록 머리에, 없으면(conftest 기본) 그리지 않는다
+    assert "사용량" not in str(_screen(client, owner, "admin.cc").json())
+    now = time.time()
+    monkeypatch.setattr(claude_quota, "oauth_usage", lambda: {
+        "five_hour": {"utilization": 0.3, "resets_at": now + 3600, "at": now},
+        "seven_day": {"utilization": 0.85, "resets_at": now + 86400 * 3, "at": now},
+    })
+    page = _screen(client, owner, "admin.cc").json()
+    head = page["body"][0]
+    assert head["type"] == "row" and head["children"][0]["label"] == "사용량" and head["children"][0]["tone"] == "blocked"
+    assert "5시간 세션 70% 남음" in head["children"][1]["text"] and "이번 주 15% 남음" in head["children"][1]["text"]
+
+
 def test_server_does_not_import_engine():
     # 엔진 코드가 바뀌었나를 ccengine/ 폴더 하나로 판단하려면 서버가 ccengine을 불러오지 않아야 한다(설계 4.1)
     code = "import sys, moonlet_server.main; print(sorted(m for m in sys.modules if 'ccengine' in m))"

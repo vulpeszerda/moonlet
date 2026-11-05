@@ -149,12 +149,16 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   훅 토큰(켤 때마다 새로, 자식 env로만 — 세션 안의 Claude가 자기 질문에 답하지 못하게).
 - 도구 승인은 Ikran auto 모드와 같다: PreToolUse 훅(`ccengine/hook.py`)이 다 허용하고, 첫 레포 안 쓰기만 worktree/main을 묻는다
   (worktree는 `~/srv/moonlet/worktrees/<레포>/<id>`, 브랜치 `moonlet/<id>`, 고르면 그 쓰기를 거절하고 worktree를 cwd로 같은 메시지를
-  다시 돌린다. 10분 무응답이면 main). `~/srv/moonlet/secrets`를 건드리는 입력은 거절. 승인 MCP(`permission_mcp.py`)는 P2 전까지 늘 거부.
+  다시 돌린다. 10분 무응답이면 main). `~/srv/moonlet/secrets`를 건드리는 입력은 거절.
+  Claude Code가 스스로 사람에게 묻는 도구(`.claude/**` 같은 보호 경로)는 승인 MCP(`permission_mcp.py`의 `approve` → 엔진 `/v1/hook/permission`)가
+  앱에 [허용]/[거부]/[항상] 카드를 띄운다. 10분 무응답·엔진에 못 닿음이면 거부(fail-closed). [항상]은 그 세션 안에서만 같은 도구 + 같은 경로
+  (`always_rules`). 같은 MCP 서버의 `ask_choice`는 선택지 카드(버튼 + 직접 쓰기) — 스펙이 틀리면(선택지 0개·10개 초과·200자 초과) 묻지 않고
+  도구 오류로 돌려준다. model·effort는 `PATCH /v1/sessions/{id}`로 다음 턴부터(화면 `admin.cc/options`).
   엔진이 재시작되면 돌던 세션은 `interrupted` — 자동으로 다시 돌리지 않고, 다음 메시지의 첫 턴 한 번만 안내를 붙인다.
 - 서버(`cc.py`): `EngineClient`(화면·액션용 HTTP) + `CcWatcher`(엔진 `GET /v1/events` NDJSON → 주제 `admin.cc`·`admin.cc:s:<id>`를
   1초씩 모아 집주인 기기에만). 서버는 아무것도 저장하지 않는다. 엔진이 없거나 토큰 파일이 없으면 화면은 "세션 엔진이 꺼져 있어요".
   엔진 주소·토큰 경로는 코드 기본값(`cc_engine_url`·`cc_token_file`) — `server.env`를 쓰지 않는다.
-- 화면(`ui/screens/cc.py`, 전부 SDUI): 목록 · 레포 관리 · 새 세션 · 세션(채팅 순서: 지난 대화 옛것 위 → 지금 턴 → 질문 카드 →
+- 화면(`ui/screens/cc.py`, 전부 SDUI): 목록(머리에 Claude 사용량 한 줄 — `claude_quota` 계정 조회 값만) · 레포 관리 · 새 세션 · model·effort · 세션(채팅 순서: 지난 대화 옛것 위 → 지금 턴 → 질문 카드 →
   맨 아래 고정 입력창). 입력창은 화면 칸 `composer`·`stick_bottom`(렌더러 8, 키보드·떠 있는 탭 바 위, 데스크톱·웹은 Enter 보내기 /
   Shift+Enter 줄바꿈). 렌더러 7 이하 앱에는 `compat.py`가 composer를 본문 맨 위 카드로 낮추고 순서는 새것이 위.
 - 시험: `tests/test_ccengine.py`(엔진을 빈 포트에 진짜 uvicorn으로 띄우고 가짜 claude `tests/fake_claude_cc.py`로) ·

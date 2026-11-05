@@ -56,6 +56,8 @@ SNAPSHOTS = [
     ("admin-cc-new", "admin.cc/new", {}),
     ("admin-cc-session", "admin.cc/session", {"s": "3"}),
     ("admin-cc-ask", "admin.cc/session", {"s": "2"}),
+    ("admin-cc-permission", "admin.cc/session", {"s": "4"}),
+    ("admin-cc-options", "admin.cc/options", {"s": "3"}),
     # 미디어 스튜디오(설계 AR-19): 가족 메뉴는 가족 계정으로, 비공개 메뉴는 집주인으로
     ("studio.family", "studio", {}),
     ("studio-image.family", "studio/image", {}),

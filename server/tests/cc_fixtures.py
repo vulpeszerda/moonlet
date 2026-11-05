@@ -49,6 +49,13 @@ LIVE = {"text": "시험을 다시 돌리는 중이에요. 실패한 둘은 정�
 ASK = {"id": 2, "session_id": 2, "turn_id": 5, "kind": "workspace", "status": "open", "answer": None, "created_at": NOW,
        "answered_at": None, "payload": {"tool": "Edit", "summary": "/Users/stella/workspace/moonlet/README.md",
                                         "choices": ["worktree", "main"], "note": "main에서는 커밋이 막힐 수 있어요"}}
+# 보호 경로 승인(설계 7.3)·선택지(7.5) — 세션 4(끊김 상태 그림을 겸한다)에 둘 다 걸어 둔다
+ASK_PERMISSION = {**ASK, "id": 5, "session_id": 4, "kind": "permission",
+                  "payload": {"tool": "Write", "summary": "/Users/stella/workspace/image-gen/.claude/settings.json",
+                              "choices": ["allow", "deny", "always"]}}
+ASK_CHOICE = {**ASK, "id": 6, "session_id": 4, "kind": "choice",
+              "payload": {"question": "로그를 어디까지 지울까요?", "choices": ["7일 넘은 것", "30일 넘은 것", "지우지 않기"], "free": True}}
+ASKS = {2: [ASK], 4: [ASK_PERMISSION, ASK_CHOICE]}
 
 
 class FakeEngine:
@@ -93,7 +100,7 @@ class FakeEngine:
         s = next((s for s in SESSIONS if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
-        return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": [ASK] if sid == 2 else []}
+        return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": ASKS.get(sid, [])}
 
     def events(self, sid, limit=30):
         self._go("events", sid, limit)
@@ -116,3 +123,9 @@ class FakeEngine:
     def answer(self, ask_id, choice):
         self._go("answer", ask_id, choice)
         return {}
+
+    def set_options(self, sid, fields):
+        self._go("set_options", sid, fields)
+        if fields.get("effort") not in (None, "", "low", "medium", "high", "xhigh", "max"):
+            raise EngineError("bad_effort", "effort는 low·medium·high·xhigh·max 중 하나예요", 400)
+        return next(s for s in SESSIONS if s["id"] == sid)

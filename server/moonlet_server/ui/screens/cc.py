@@ -9,6 +9,7 @@
 엔진 호출은 cc.EngineClient(app.state.cc). 실시간 갱신은 cc.CcWatcher가 주제 `admin.cc`·`admin.cc:s:<id>`로 보낸다.
 """
 
+from ... import claude_quota
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, session_topic
 from ..compat import COMPOSER_RENDERER
 from ..markdown import blocks
@@ -28,6 +29,9 @@ STATUS = {
     "closed": ("끝남", "done"),
 }
 TODO_MARK = {"completed": "✓", "in_progress": "▸", "pending": "○"}
+# `claude --model`·`--effort`에 넘길 값. "" = 넘기지 않음(claude 기본값)
+MODELS = [("", "기본"), ("opus", "opus"), ("sonnet", "sonnet"), ("haiku", "haiku")]
+EFFORTS = [("", "기본"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max")]
 
 
 def _owner_only(ctx: UiContext) -> None:
@@ -79,6 +83,19 @@ def session_row(s: dict) -> dict:
     )
 
 
+def quota_line(quota: dict | None) -> dict | None:
+    """목록 머리의 Claude 사용량 한 줄(설계 12절 — Ikran·tf 모듈과 같은 한도를 나눠 쓴다). 계산은 claude_quota.
+    이 화면은 세션 이벤트마다 다시 그려져서, tf board를 읽지 않고 60초 기억되는 계정 조회 값만 쓴다. 없으면 그리지 않는다."""
+    if not quota:
+        return None
+    worst = min(quota["lines"], key=lambda l: l["remaining"] if l["remaining"] is not None else 101)
+    return row(
+        status("사용량", worst["tone"], style="dot_text"),
+        text(" · ".join(l["label"] for l in quota["lines"]), style="label_small", color="text_muted", weight=1),
+        spacing="sm", align="center",
+    )
+
+
 @ui_screen("admin.cc")
 def sessions(ctx: UiContext) -> dict:
     _owner_only(ctx)
@@ -91,7 +108,9 @@ def sessions(ctx: UiContext) -> dict:
         raise UiError(e.detail) from None
     return screen(
         MENU_TITLE,
-        text("이 맥에서 Claude Code 세션을 열어 일을 시켜요. 도구는 자동으로 허용되고, 첫 파일 쓰기 때 worktree·main을 물어요.",
+        quota_line(claude_quota.quota_lines([], usage=claude_quota.oauth_usage())),
+        text("이 맥에서 Claude Code 세션을 열어 일을 시켜요. 도구는 자동으로 허용되고, 첫 파일 쓰기 때 worktree·main을, "
+             "보호된 경로를 고칠 때는 허용 여부를 물어요.",
              style="body_small", color="text_muted"),
         section("열린 세션"),
         open_ and card(*[session_row(s) for s in open_], padding="none", spacing="none"),
@@ -195,6 +214,30 @@ def start(ctx: UiContext):
 
 def ask_card(ask: dict) -> dict:
     p = ask.get("payload") or {}
+    aid = ask["id"]
+    if ask.get("kind") == "permission":  # 보호 경로 등 Claude Code가 사람에게 물은 도구(설계 7.3)
+        return card(
+            text("이 도구를 써도 될까요?", style="title_small"),
+            text(f"{p.get('tool', '')} {p.get('summary') or ''}".rstrip(), style="body_small", color="text_muted", max_lines=4),
+            text("항상: 이 세션이 끝날 때까지 같은 도구·같은 경로는 묻지 않아요. 10분 안에 답이 없으면 거부해요.",
+                 style="body_small", color="text_muted"),
+            row(
+                button("허용", call("answer", ask=aid, choice="allow")),
+                button("거부", call("answer", ask=aid, choice="deny"), variant="outlined"),
+                button("항상", call("answer", ask=aid, choice="always"), variant="outlined"),
+                spacing="sm", wrap=True,
+            ),
+            variant="tinted",
+        )
+    if ask.get("kind") == "choice":  # Claude가 낸 선택지(설계 7.5) — 고르거나 직접 써서 답한다
+        return card(
+            text(p.get("question") or "골라 주세요", style="title_small"),
+            row(*[button(c, call("answer", ask=aid, choice=c), variant="outlined") for c in p.get("choices") or []],
+                spacing="sm", wrap=True),
+            row(text_field(f"ask_{aid}", placeholder="직접 쓰기", weight=1),
+                button("보내기", call("answer", ask=aid, free=1), variant="text"), spacing="sm", align="center"),
+            variant="tinted",
+        )
     if ask.get("kind") == "workspace":
         return card(
             text("첫 파일 쓰기예요. 어디서 작업할까요?", style="title_small"),
@@ -255,6 +298,38 @@ def event_node(ev: dict) -> dict | None:
     return None
 
 
+def options_row(s: dict) -> dict:
+    """세션 머리의 한 줄: 지금 model·effort + [바꾸기](admin.cc/options). chips를 여기 두면 대화가 네 줄 밀려서 따로 뺐다."""
+    label = f"모델 {s.get('model') or '기본'} · effort {s.get('effort') or '기본'}"
+    return row(text(label, style="label_small", color="text_muted", weight=1),
+               button("바꾸기", navigate("admin.cc/options", s=s["id"]), variant="text"), spacing="sm", align="center")
+
+
+@ui_screen("admin.cc/options")
+def options_screen(ctx: UiContext) -> dict:
+    """model·effort 고르기(P2). 고르면 바로 엔진에 PATCH — 지금 도는 턴은 그대로, 다음 턴부터. 빈 값 = claude 기본값."""
+    _owner_only(ctx)
+    sid = _sid(ctx)
+    try:
+        s = _engine(ctx).session(sid)["session"]
+    except EngineOff:
+        return engine_off("모델·effort", [session_topic(sid)])
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    models = list(MODELS)
+    if s.get("model") and s["model"] not in dict(models):
+        models.append((s["model"], s["model"]))
+    return screen(
+        "모델·effort",
+        text("고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요.", style="body_small", color="text_muted"),
+        section("모델"),
+        chips("model", models, s.get("model") or "", action=call("options")),
+        section("effort(생각 깊이)"),
+        chips("effort", EFFORTS, s.get("effort") or "", action=call("options")),
+        topics=[session_topic(sid)],
+    )
+
+
 @ui_screen("admin.cc/session")
 def session_screen(ctx: UiContext) -> dict:
     _owner_only(ctx)
@@ -284,6 +359,7 @@ def session_screen(ctx: UiContext) -> dict:
     more = len(events) >= PAGE * pages and button("이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1), variant="text")
     head = row(status(label, tone), text(" · ".join(x for x in (s.get("repo_name"), where) if x), style="label_small", color="text_muted"),
                spacing="sm", align="center")
+    head = column(head, not closed and options_row(s), spacing="xs")
     ask_cards, title = [ask_card(a) for a in asks], history and section("대화")
     # 렌더러 8은 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
     # 7 이하는 입력 카드(compat가 맨 위에 넣음) → 질문 → 지금 턴 → 지난 대화(새것이 위).
@@ -338,5 +414,16 @@ def answer(ctx: UiContext):
         ask_id = int(ctx.arg("ask"))
     except (TypeError, ValueError):
         raise UiError("잘못된 요청입니다") from None
-    _call(_engine(ctx).answer, ask_id, str(ctx.arg("choice") or ""))
+    choice = ctx.text(f"ask_{ask_id}") if ctx.arg("free") else str(ctx.arg("choice") or "")
+    if not choice:
+        raise UiError("답을 적어 주세요")
+    _call(_engine(ctx).answer, ask_id, choice)
     return None
+
+
+@ui_action("admin.cc/options", "options")
+def set_options(ctx: UiContext):
+    _owner_only(ctx)
+    _call(_engine(ctx).set_options, _sid(ctx), {"model": ctx.text("model"), "effort": ctx.text("effort")})
+    ctx.invalidate(session_topic(_sid(ctx)))
+    return [toast("다음 턴부터 바뀌어요"), reload()]

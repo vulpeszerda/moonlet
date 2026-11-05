@@ -32,6 +32,9 @@ SERVER_DIR = Path(__file__).resolve().parents[2]  # server/ — 훅·MCP 자식�
 STRIPPED_ENV_PREFIXES = ("CLAUDE", "ANTHROPIC")
 RECOVER_NOTE = "(Moonlet 안내) 이전 턴이 엔진 재시작으로 끊겼다. 하던 일을 확인하고 이어서 해라."
 WORKSPACE_NOTE = "main에서는 커밋이 막힐 수 있어요"
+CHOICE_NOTE = "집주인에게 선택지를 내야 하면 mcp__moonlet__ask_choice 도구를 써라(질문 하나, 선택지 1~10개)."
+EFFORTS = ("low", "medium", "high", "xhigh", "max")  # `claude --effort`가 받는 값
+CHOICE_MAX, CHOICE_LEN = 10, 200
 _STDOUT_LIMIT = 10 * 1024 * 1024
 
 
@@ -212,6 +215,21 @@ class Engine:
                 await asyncio.wait_for(asyncio.shield(task), 10)
         self._state(sid, "closed")
 
+    def set_options(self, sid: int, fields: dict) -> dict:
+        """model·effort 바꾸기(P2). 빈 글은 기본값(옵션 안 붙임). 지금 도는 턴은 그대로, 다음 턴부터."""
+        s = self._session(sid)
+        if s["status"] == "closed":
+            raise EngineError("closed", "끝난 세션이에요", 409)
+        if fields.get("effort") and fields["effort"] not in EFFORTS:
+            raise EngineError("bad_effort", f"effort는 {'·'.join(EFFORTS)} 중 하나예요", 400)
+        changed = {k: (v or None) for k, v in fields.items() if (v or None) != s[k]}
+        if changed:
+            self.store.update_session(sid, **changed)
+            s = self.store.session(sid)
+            label = " · ".join(f"{k} {s[k] or '기본'}" for k in ("model", "effort"))
+            self.emit(sid, None, "notice", {"text": f"다음 턴부터 {label}(으)로 해요", "options": changed})
+        return self.summary(s)
+
     def answer(self, ask_id: int, choice: str) -> dict:
         ask = self.store.ask(ask_id)
         if ask is None:
@@ -219,7 +237,7 @@ class Engine:
         if ask["status"] != "open":
             raise EngineError("closed", "이미 답했거나 시간이 지난 질문이에요", 409)
         allowed = ask["payload"].get("choices") or []
-        if allowed and choice not in allowed:
+        if allowed and choice not in allowed and not ask["payload"].get("free"):
             raise EngineError("bad_choice", "고를 수 없는 답이에요", 400)
         self.store.close_ask(ask_id, "answered", choice)
         self.emit(ask["session_id"], ask["turn_id"], "answer", {"ask": ask_id, "choice": choice})
@@ -297,6 +315,8 @@ class Engine:
             "--settings", str(self.settings_file),
             "--mcp-config", str(self.mcp_file),
             "--permission-prompt-tool", "mcp__moonlet__approve",
+            "--allowedTools", "mcp__moonlet__ask_choice",
+            "--append-system-prompt", CHOICE_NOTE,
         ]
         if s["model"]:
             argv += ["--model", s["model"]]
@@ -442,15 +462,13 @@ class Engine:
             asyncio.get_running_loop().create_task(self._kill(turn))
             return "deny", "이 세션은 worktree로 옮겨 같은 요청을 다시 시작한다. 지금 이 쓰기는 하지 마라."
 
-    async def _ask_workspace(self, turn: Turn, tool_name: str, tool_input: dict) -> str:
+    async def _ask(self, turn: Turn, kind: str, payload: dict, timeout_note: str) -> str | None:
+        """질문 카드를 띄우고 답을 기다린다. 시간이 지나거나 중지되면 None."""
         sid = turn.session_id
-        ask = self.store.add_ask(sid, turn.id, "workspace", {
-            "tool": tool_name, "summary": tool_summary(tool_name, tool_input),
-            "choices": ["worktree", "main"], "note": WORKSPACE_NOTE,
-        })
+        ask = self.store.add_ask(sid, turn.id, kind, payload)
         fut = asyncio.get_running_loop().create_future()
         self.waiters[ask["id"]] = fut
-        self.emit(sid, turn.id, "ask", {"ask": ask["id"], "kind": "workspace", **ask["payload"]})
+        self.emit(sid, turn.id, "ask", {"ask": ask["id"], "kind": kind, **ask["payload"]})
         try:
             choice = await asyncio.wait_for(fut, self.cfg.ask_timeout)
         except TimeoutError:
@@ -459,8 +477,55 @@ class Engine:
             self.waiters.pop(ask["id"], None)
         if choice is None and not turn.abandoned:
             self.store.close_ask(ask["id"], "expired", None)
-            self.emit(sid, turn.id, "notice", {"text": "답이 없어 main에서 이어서 해요"})
+            self.emit(sid, turn.id, "notice", {"text": timeout_note})
+        return choice
+
+    async def _ask_workspace(self, turn: Turn, tool_name: str, tool_input: dict) -> str:
+        choice = await self._ask(turn, "workspace", {
+            "tool": tool_name, "summary": tool_summary(tool_name, tool_input),
+            "choices": ["worktree", "main"], "note": WORKSPACE_NOTE,
+        }, "답이 없어 main에서 이어서 해요")
         return choice or "main"  # 답이 없으면 통과(fail-open, 집주인 결정 3)
+
+    # ── 보호 경로 승인·선택지 (승인 MCP가 부른다, 설계 7.3·7.5) ──
+    def _askable(self, sid: int, turn_id: int) -> Turn | None:
+        turn = self.turns.get(sid)
+        return None if turn is None or turn.id != turn_id or turn.abandoned or turn.promote else turn
+
+    async def permission(self, sid: int, turn_id: int, tool_name: str, tool_input: dict) -> dict:
+        """[허용]/[거부]/[항상]. 물을 수 없거나 10분 안에 답이 없으면 거부(fail-closed, 집주인 결정 3)."""
+        turn = self._askable(sid, turn_id)
+        if turn is None:
+            return {"behavior": "deny", "message": "지금 Moonlet 앱에 물을 수 없어 거부했다."}
+        rule = always_rule(tool_name, tool_input)
+        if rule in json.loads(self.store.session(sid)["always_rules"] or "[]"):
+            return {"behavior": "allow"}
+        choice = await self._ask(turn, "permission", {
+            "tool": tool_name, "summary": tool_summary(tool_name, tool_input), "choices": ["allow", "deny", "always"],
+        }, "답이 없어 거부했어요")
+        if choice == "always":
+            rules = json.loads(self.store.session(sid)["always_rules"] or "[]")
+            if rule not in rules:
+                self.store.update_session(sid, always_rules=json.dumps([*rules, rule], ensure_ascii=False))
+        if choice in ("allow", "always"):
+            return {"behavior": "allow"}
+        why = "집주인이 거부했다." if choice == "deny" else "Moonlet 앱에서 답이 없어 거부했다."
+        return {"behavior": "deny", "message": f"{why} 이 도구 없이 할 방법을 찾거나, 왜 필요한지 집주인에게 글로 설명하라."}
+
+    async def choice(self, sid: int, turn_id: int, question, options) -> dict:
+        """선택지 카드. 스펙이 틀리면 EngineError(400) — MCP가 그 글을 도구 오류로 Claude에게 돌려준다."""
+        err = choice_spec_error(question, options)
+        if err:
+            raise EngineError("bad_spec", err, 400)
+        turn = self._askable(sid, turn_id)
+        if turn is None:
+            return {"answer": None, "message": "지금 Moonlet 앱에 물을 수 없다."}
+        choice = await self._ask(turn, "choice", {
+            "question": question.strip(), "choices": [o.strip() for o in options], "free": True,
+        }, "답이 없어 선택지 질문을 닫았어요")
+        if choice is None:
+            return {"answer": None, "message": "집주인이 답하지 않았다. 답을 기다리지 말고 지금까지 한 것을 정리해 알려라."}
+        return {"answer": choice}
 
     async def _make_worktree(self, sid: int, turn_id: int) -> None:
         s = self._session(sid)
@@ -476,6 +541,36 @@ class Engine:
             return
         self.store.update_session(sid, workspace="worktree", worktree_path=str(dest), branch=branch)
         self.emit(sid, turn_id, "notice", {"text": f"worktree `{dest}`(브랜치 `{branch}`)에서 이어서 해요", "worktree": str(dest)})
+
+
+def always_rule(tool_name: str, tool_input: dict) -> dict:
+    """[항상]이 허용하는 범위: 같은 도구 + 같은 경로(MCP 도구는 도구 이름만, 경로가 없는 도구는 명령·주소까지)."""
+    if tool_name.startswith("mcp__"):
+        return {"tool": tool_name}
+    for key in ("file_path", "notebook_path", "path", "command", "url"):
+        if isinstance(tool_input.get(key), str) and tool_input[key]:
+            return {"tool": tool_name, key: tool_input[key]}
+    return {"tool": tool_name}
+
+
+def choice_spec_error(question, options) -> str | None:
+    """선택지 스펙 검사(설계 7.5): 선택지 1~10개, 질문·선택지 글은 200자까지. 맞으면 None."""
+    if not isinstance(question, str) or not question.strip():
+        return "question(질문 글)이 비어 있다"
+    if len(question) > CHOICE_LEN:
+        return f"question이 {CHOICE_LEN}자를 넘는다({len(question)}자)"
+    if not isinstance(options, list) or not options:
+        return "options(선택지)가 없다 — 1개 이상 줘라"
+    if len(options) > CHOICE_MAX:
+        return f"선택지가 {CHOICE_MAX}개를 넘는다({len(options)}개)"
+    for i, o in enumerate(options, 1):
+        if not isinstance(o, str) or not o.strip():
+            return f"{i}번째 선택지가 빈 글이다"
+        if len(o) > CHOICE_LEN:
+            return f"{i}번째 선택지가 {CHOICE_LEN}자를 넘는다({len(o)}자)"
+    if len({o.strip() for o in options}) != len(options):
+        return "같은 선택지가 두 번 있다"
+    return None
 
 
 async def _git(cwd: str, *args: str) -> tuple[int, str]:
