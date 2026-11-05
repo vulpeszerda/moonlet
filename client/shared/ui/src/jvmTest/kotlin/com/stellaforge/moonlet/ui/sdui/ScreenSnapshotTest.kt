@@ -158,8 +158,8 @@ class ScreenSnapshotTest {
         const val PHONE_HEIGHT = 780
         const val FULL_HEIGHT = 6000
 
-        /** 키보드(약 300dp)와 그 위에 남는 하단 탭 바(64+12dp)를 뺀 폰 높이. */
-        const val IME_HEIGHT = PHONE_HEIGHT - 300 - 76
+        /** 키보드(약 300dp)를 뺀 폰 높이. 키보드가 올라와 있는 동안 탭 바는 치워진다(DV-404). */
+        const val IME_HEIGHT = PHONE_HEIGHT - 300
         const val TOP_BAR = 64
         const val DENSITY = 2
         const val MARGIN = 24

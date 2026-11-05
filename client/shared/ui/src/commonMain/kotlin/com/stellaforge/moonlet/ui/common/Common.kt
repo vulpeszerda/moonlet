@@ -89,6 +89,8 @@ abstract class ScreenViewModel : ViewModel() {
  */
 class TopBarState {
     var title by mutableStateOf<String?>(null)
+    /** 제목 아래 작은 한 줄(렌더러 10 화면 subtitle, 예: 그리핀 세션 상태). 없으면 제목 한 줄. */
+    var subtitle by mutableStateOf<String?>(null)
     var onBack by mutableStateOf<(() -> Unit)?>(null)
     var onRefresh by mutableStateOf<(() -> Unit)?>(null)
     var loading by mutableStateOf(false)
@@ -126,10 +128,14 @@ class ChromeVisibility(private val maxHidePx: Float, private val minRevealPx: Fl
     var hidden by mutableStateOf(0f)
         private set
 
+    /** 참이면 스크롤해도 숨기지 않는다 — 대화 화면(맨 아래 입력창)은 머리(제목·뒤로)가 늘 보여야 한다(DV-404). */
+    var pinned by mutableStateOf(false)
+
     private var backwardAccumPx = 0f
 
     val connection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            if (pinned) return Offset.Zero
             when {
                 available.y > 0f -> {
                     backwardAccumPx += available.y
@@ -144,7 +150,7 @@ class ChromeVisibility(private val maxHidePx: Float, private val minRevealPx: Fl
         }
 
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if (consumed.y < 0f) hidden = (hidden - consumed.y / maxHidePx).coerceIn(0f, 1f)
+            if (consumed.y < 0f && !pinned) hidden = (hidden - consumed.y / maxHidePx).coerceIn(0f, 1f)
             return Offset.Zero
         }
     }
@@ -182,7 +188,12 @@ fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBac
         modifier = if (state.scrolled) Modifier.coveringEdge(c.line, lineAtTop = false) else Modifier,
         title = {
             val title = state.title ?: fallbackTitle
-            if (title != null) Text(title, Modifier.titleClick(state.onTitleClick), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val subtitle = state.subtitle
+            if (title != null && subtitle != null) Column(Modifier.titleClick(state.onTitleClick)) {
+                Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                Text(subtitle, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+            }
+            else if (title != null) Text(title, Modifier.titleClick(state.onTitleClick), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             else Text("Moonlet", color = c.accent, fontWeight = FontWeight.Bold)
         },
         navigationIcon = {
@@ -221,6 +232,7 @@ fun ScreenScaffold(
     onTitleClick: (() -> Unit)? = null,
     background: Color? = null,
     scrolled: Boolean = false,
+    subtitle: String? = null,
     content: @Composable () -> Unit,
 ) {
     val topBar = LocalTopBar.current
@@ -240,6 +252,7 @@ fun ScreenScaffold(
             onDispose {
                 topBar.onBack = null
                 topBar.title = null
+                topBar.subtitle = null
                 topBar.onRefresh = null
                 topBar.actions = null
                 topBar.onTitleClick = null
@@ -251,6 +264,7 @@ fun ScreenScaffold(
         // 컴포지션 중에 다른 상태를 바로 쓰지 않도록 SideEffect로 넘긴다.
         SideEffect {
             topBar.loading = loading
+            topBar.subtitle = subtitle
             topBar.background = background
             topBar.scrolled = scrolled
         }
@@ -266,7 +280,10 @@ fun ScreenScaffold(
                     Icon(MoonletIcons.Back, contentDescription = "뒤로")
                 }
             }
-            Box(Modifier.weight(1f)) { Text(title, Modifier.titleClick(onTitleClick), style = MaterialTheme.typography.headlineSmall) }
+            Column(Modifier.weight(1f)) {
+                Text(title, Modifier.titleClick(onTitleClick), style = MaterialTheme.typography.headlineSmall)
+                subtitle?.let { Text(it, color = MoonletTheme.colors.textMuted, style = MaterialTheme.typography.labelSmall) }
+            }
             if (loading) CircularProgressIndicator(Modifier.padding(8.dp).padding(end = 4.dp), strokeWidth = 2.dp)
             IconButton(onClick = onRefresh) { Icon(MoonletIcons.Refresh, contentDescription = "새로고침") }
             actions?.invoke()

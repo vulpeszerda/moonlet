@@ -1,17 +1,25 @@
 package com.stellaforge.moonlet.ui.sdui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -20,7 +28,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.ScreenSide
@@ -49,14 +56,15 @@ internal expect val enterSends: Boolean
 internal fun isSendKey(event: KeyEvent): Boolean = event.key == Key.Enter && !event.isShiftPressed
 
 /**
- * 입력창 아래 여백: 키보드가 올라와 있으면 키보드 높이, 아니면 떠 있는 탭 바 높이([barInset], 스크롤로 숨으면 그만큼 줄어듦).
- * 폰 본문은 화면 끝까지 이어지므로(#181) 둘 다 화면 아래 끝에서 잰 높이다. 키보드는 탭 바를 덮으므로 둘 중 큰 쪽만 띄운다.
+ * 입력창 아래 여백 = 떠 있는 탭 바 높이([barInset], 스크롤로 숨으면 그만큼 줄어듦).
+ * 키보드 높이는 더하지 않는다: 앱 뿌리(MoonletApp의 safeDrawingPadding)가 이미 본문을 키보드 위에서 끝내고,
+ * 키보드가 올라와 있는 동안은 화면 틀이 탭 바를 치운다(PhoneFrame). 예전에는 여기서 키보드 높이를 한 번 더 띄워
+ * 입력창과 키보드 사이에 키보드만 한 빈칸이 생겼다(DV-404).
  */
 @Composable
 internal fun composerBottom(barInset: Dp): Dp {
-    val ime = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
     val hidden = LocalChromeVisibility.current?.hidden ?: 0f
-    return maxOf(ime, barInset * (1f - hidden))
+    return barInset * (1f - hidden)
 }
 
 /**
@@ -109,32 +117,56 @@ internal fun ScreenComposer(
             Text(it, style = MaterialTheme.typography.labelSmall, color = MoonletTheme.colors.textMuted, modifier = Modifier.padding(bottom = Space.XS))
         }
         attach?.let { PickedTiles(it, scope) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (pick != null && enabled) {
-                val room = attached.size < (attach.int("max") ?: 4)
-                IconButton(onClick = pick, enabled = room, modifier = Modifier.testTag("composer-attach")) {
-                    Icon(MoonletIcons.AttachFile, contentDescription = attach.str("label") ?: "파일 붙이기",
-                        tint = if (room) MoonletTheme.colors.textMuted else MoonletTheme.colors.textFaint)
+        // 둥근 알약 한 바 안에 [+] · 입력 칸 · [보내기](DV-404, 탭 바 알약과 같은 면·테두리). 여러 줄이 되면 위로 자란다.
+        Surface(
+            Modifier.fillMaxWidth().heightIn(min = ComposerHeight),
+            shape = RoundedCornerShape(ComposerHeight / 2),
+            color = c.surfaceRaised,
+            contentColor = c.text,
+            border = if (c.isDark) BorderStroke(1.dp, c.line) else BorderStroke(1.dp, c.lineStrong),
+        ) {
+            Row(Modifier.padding(horizontal = Space.XS), verticalAlignment = Alignment.Bottom) {
+                if (pick != null && enabled) {
+                    val room = attached.size < (attach.int("max") ?: 4)
+                    IconButton(onClick = pick, enabled = room, modifier = Modifier.testTag("composer-attach")) {
+                        Icon(MoonletIcons.Add, contentDescription = attach.str("label") ?: "파일 붙이기",
+                            tint = if (room) c.textMuted else c.textFaint)
+                    }
+                } else {
+                    Spacer(Modifier.width(Space.MD))
                 }
-            }
-            OutlinedTextField(
-                value = value,
-                onValueChange = { scope.onEdit(id, JsonPrimitive(it)) },
-                modifier = Modifier.weight(1f).testTag("composer")
-                    .onPreviewKeyEvent {
-                        // Shift 없는 Enter는 줄바꿈으로 넘기지 않고(눌림·뗌 모두 먹음) 눌릴 때 한 번 보낸다.
-                        if (!enterToSend || !isSendKey(it)) return@onPreviewKeyEvent false
-                        if (it.type == KeyEventType.KeyDown) send()
-                        true
+                val textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (enabled) c.text else c.textFaint)
+                BasicTextField(
+                    value = value,
+                    onValueChange = { scope.onEdit(id, JsonPrimitive(it)) },
+                    modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(vertical = Space.MD).testTag("composer")
+                        .onPreviewKeyEvent {
+                            // Shift 없는 Enter는 줄바꿈으로 넘기지 않고(눌림·뗌 모두 먹음) 눌릴 때 한 번 보낸다.
+                            if (!enterToSend || !isSendKey(it)) return@onPreviewKeyEvent false
+                            if (it.type == KeyEventType.KeyDown) send()
+                            true
+                        },
+                    enabled = enabled,
+                    textStyle = textStyle,
+                    cursorBrush = SolidColor(c.accent),
+                    minLines = 1,
+                    maxLines = 6,
+                    decorationBox = { field ->
+                        Box {
+                            if (value.isEmpty()) composer.str("placeholder")?.let {
+                                Text(it, style = textStyle, color = c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            field()
+                        }
                     },
-                enabled = enabled,
-                placeholder = composer.str("placeholder")?.let { { Text(it) } },
-                minLines = 1,
-                maxLines = 6,
-            )
-            IconButton(onClick = send, enabled = canSend, modifier = Modifier.testTag("composer-send")) {
-                Icon(MoonletIcons.Send, contentDescription = "보내기", tint = if (canSend) MoonletTheme.colors.accent else MoonletTheme.colors.textFaint)
+                )
+                IconButton(onClick = send, enabled = canSend, modifier = Modifier.testTag("composer-send")) {
+                    Icon(MoonletIcons.Send, contentDescription = "보내기", tint = if (canSend) c.accent else c.textFaint)
+                }
             }
         }
     }
 }
+
+/** 알약 입력 바 한 줄 높이 — 아이콘 버튼(48dp)과 같다. */
+private val ComposerHeight = 48.dp

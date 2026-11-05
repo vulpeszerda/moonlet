@@ -85,15 +85,22 @@ def test_screens_with_engine_data(client):
     # issue #234: 중지·끝내기는 앱 바가 아니라 글자 버튼 — 중지는 지금 턴 상태 줄 끝, 끝내기는 머리 줄 끝(확인창 그대로)
     assert not s3.get("actions")
     stop, close = {"type": "call", "name": "stop", "args": {}}, "close"
-    head = s3["body"][0]["children"][0]
-    assert [n.get("label") for n in head["children"] if n["type"] == "button"] == ["끝내기"]
+    # 렌더러 10(DV-404): 상태·레포는 상단 바 부제, 머리 줄은 모델 한 줄 + [바꾸기] + 중지·끝내기
+    assert s3["subtitle"] == "실행 중 · moonlet · worktree moonlet/3"
+    head = s3["body"][0]
+    assert [n.get("label") for n in head["children"] if n["type"] == "button"] == ["바꾸기", "끝내기"]
     assert head["children"][-1]["action"]["name"] == close and head["children"][-1]["action"]["confirm"]
     live_row = next(n for n in walk(s3) if n.get("type") == "card" and "도구 Bash · 1분 12초 · 하위 작업 1" in _texts(n))["children"][-1]
     assert live_row["children"][-1]["label"] == "중지" and live_row["children"][-1]["action"] == stop
     assert [n["label"] for n in walk(s3) if n.get("type") == "button" and n["action"].get("name") == "stop"] == ["중지"]
     s5 = _screen(client, owner, "admin.cc/session", {"s": "5"}).json()  # 대기 중이고 지금 턴 카드가 없으면 머리 줄 끝에
-    head5 = s5["body"][0]["children"][0]
-    assert [n["label"] for n in head5["children"] if n["type"] == "button"] == ["중지", "끝내기"]
+    assert [n["label"] for n in s5["body"][0]["children"] if n["type"] == "button"] == ["바꾸기", "중지", "끝내기"]
+    # 렌더러 9 이하는 머리 줄 그대로(상태 표시 + 레포 · 중지·끝내기, 그 아래 모델 줄)이고 부제를 모른다
+    r9 = client.post("/api/ui/screen", json={"route": "admin.cc/session", "params": {"s": "5"}},
+                     headers=owner | {"X-Moonlet-UI": "9"}).json()
+    head9 = r9["body"][0]["children"][0]
+    assert head9["children"][0]["type"] == "status" and "subtitle" not in r9
+    assert [n["label"] for n in head9["children"] if n["type"] == "button"] == ["중지", "끝내기"]
     texts = _texts(s3)
     # 렌더러 8: 지난 대화(옛것 위) → 지금 턴(본문·작업 목록·상태 줄) → 맨 아래 고정 입력창(composer, 본문 밖)
     order = [texts.index(t) for t in ("체크리스트 정렬이 이상해, 고쳐 줘", "  ✕ Exit code 1: 시험 2개 실패",
@@ -198,6 +205,34 @@ def test_p2_permission_choice_options_and_quota(client, monkeypatch):
     head = page["body"][0]
     assert head["type"] == "row" and head["children"][0]["label"] == "사용량" and head["children"][0]["tone"] == "blocked"
     assert "5시간 세션 70% 남음" in head["children"][1]["text"] and "이번 주 15% 남음" in head["children"][1]["text"]
+
+
+def test_conversation_marks_speakers_links_and_code():
+    """DV-404: 말한 사람이 바뀌는 자리마다 이름 줄, 글 안 링크는 색(links), 코드 블록은 고정폭."""
+    from moonlet_server.ui.screens.cc import conversation
+
+    reply = "고쳤어요. [PR](https://github.com/vulpeszerda/moonlet/pull/9) 보세요.\n\n```\nuv run pytest\n```\n\n- 참고 https://example.com/a."
+    nodes = conversation([
+        {"kind": "user", "data": {"text": "고쳐 줘"}},
+        {"kind": "notice", "data": {"text": "worktree에서 해요"}},
+        {"kind": "tool", "data": {"name": "Bash", "summary": "ls"}},
+        {"kind": "text", "data": {"text": reply}},
+        {"kind": "turn_end", "data": {"status": "ok"}},
+        {"kind": "user", "data": {"text": "고마워"}},
+    ], spans=True)
+    names = [n["children"][1]["text"] for n in nodes if n["type"] == "row" and n["children"][0]["type"] == "avatar"]
+    assert names == ["나", "Claude", "나"]  # notice·turn_end는 앞사람을 잇는다
+    texts = [n for n in walk({"body": nodes}) if n.get("type") == "text"]
+    para = next(n for n in texts if n["text"].startswith("고쳤어요"))
+    assert para["text"] == "고쳤어요. PR 보세요." and para["links"] == [{"text": "PR", "url": "https://github.com/vulpeszerda/moonlet/pull/9"}]
+    item = next(n for n in texts if n["text"].startswith("참고"))
+    assert item["links"] == [{"text": "https://example.com/a", "url": "https://example.com/a"}]
+    code = next(n for n in texts if n["text"] == "uv run pytest")
+    assert code["font"] == "mono"
+    assert not any(n.get("type") == "button" for n in walk({"body": nodes}))  # 링크 버튼 줄 대신 글 안 링크
+    # 렌더러 9 이하(spans 없음)는 링크 버튼 줄 그대로
+    old = conversation([{"kind": "text", "data": {"text": reply}}])
+    assert [n["label"] for n in walk({"body": old}) if n.get("type") == "button"] == ["PR", "example.com/a"]
 
 
 def test_event_node_strips_markdown_marks_only_from_engine_prose():

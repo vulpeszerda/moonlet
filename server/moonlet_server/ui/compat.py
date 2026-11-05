@@ -13,6 +13,7 @@ from .nodes import ICON_SIZE, RADIUS, SPACE, button, card, row, text, text_field
 RENDERER = 3
 COMPOSER_RENDERER = 8  # 화면 composer·stick_bottom을 아는 앱(설계 AR-30 11.3). 7 이하에는 composer를 본문 맨 위 카드로.
 ATTACH_RENDERER = 9  # composer.attach·image_picker accept="any"를 아는 앱(설계 AR-30 11.2). 8 이하에는 첨부 칸을 뺀다.
+CHAT_RENDERER = 10  # 화면 subtitle·text font/links를 아는 앱(DV-404). 낮출 것은 없고, 그리핀 세션 화면이 머리 줄 모양만 고른다.
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 

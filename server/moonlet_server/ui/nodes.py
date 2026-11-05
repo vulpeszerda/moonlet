@@ -19,6 +19,7 @@ chips style="segmented", list_item size="large", card variant="tinted", 토큰 �
 렌더러 7: 공통 속성 long_click(길게 누르면 할 명령). 모르는 앱은 이 칸을 무시하고 click만 한다.
 렌더러 8: 화면 composer(맨 아래 고정 입력창)·stick_bottom(맨 아래 따라가기, 설계 AR-30 11.2). 7 이하 앱에는 compat.py가
 composer를 본문 맨 위 카드로 낮춘다.
+렌더러 10: 화면 subtitle(상단 바 제목 아래 한 줄) · text font="mono"·links(글 안 링크 색). 모르는 앱은 무시한다(DV-404).
 """
 
 from typing import Any
@@ -69,7 +70,8 @@ def screen(
     bg: 화면 바탕 색 이름. 카드·묶음(surface)을 쓰는 화면은 "bg_grouped"(회색 바탕 + 흰 카드, moonlet #181). 없으면 bg.
     모르는 앱은 이 칸을 무시하고 bg로 그린다.
     composer: 화면 맨 아래에 고정된 입력창(composer(), 렌더러 8). 이 칸을 쓰는 화면은 fab을 쓰지 않는다(같은 아래 자리).
-    stick_bottom: 새 내용이 오면 맨 아래로 따라간다(사용자가 위로 올려 보고 있을 때는 그대로, 렌더러 8)."""
+    stick_bottom: 새 내용이 오면 맨 아래로 따라간다(사용자가 위로 올려 보고 있을 때는 그대로, 렌더러 8).
+    subtitle: 상단 바 제목 아래 작은 한 줄(렌더러 10, props로 넘긴다). 모르는 앱은 무시한다."""
     out = {"title": title, "body": _children(body), "actions": actions, "topics": topics, **props}
     if fab:
         out["fab"] = fab
@@ -140,11 +142,16 @@ def text(
     align: str | None = None,
     max_lines: int | None = None,
     decoration: str | None = None,
+    font: str | None = None,
+    links: list[dict[str, str]] | None = None,
     **mod: Any,
 ) -> Node:
     """style: display|headline|title|body|label[_large|_medium|_small] (예 "title_medium").
-    font_weight: normal|medium|semibold|bold, align: start|center|end, decoration: line_through|underline."""
-    return _node("text", text=value, style=style, color=color, font_weight=font_weight, align=align, max_lines=max_lines, decoration=decoration, **mod)
+    font_weight: normal|medium|semibold|bold, align: start|center|end, decoration: line_through|underline.
+    font: "mono"(고정폭, 렌더러 10). links: [{"text","url"}] — 글 안의 그 글자를 링크 색으로 칠하고 누르면 연다(렌더러 10).
+    모르는 앱은 두 칸을 무시하고 보통 글로 그린다."""
+    return _node("text", text=value, style=style, color=color, font_weight=font_weight, align=align, max_lines=max_lines,
+                 decoration=decoration, font=font, links=links or None, **mod)
 
 
 def icon(name: str, size: float | None = None, color: str | None = None, **mod: Any) -> Node:

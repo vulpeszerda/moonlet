@@ -12,10 +12,10 @@
 
 from ... import claude_quota
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic
-from ..compat import COMPOSER_RENDERER
+from ..compat import CHAT_RENDERER, COMPOSER_RENDERER
 from ..markdown import blocks, inline
 from ..nodes import (
-    back, button, call, card, chips, column, composer, empty_state, icon_button, image_picker, list_item, navigate, open_url,
+    avatar, back, button, call, card, chips, column, composer, empty_state, icon_button, image_picker, list_item, navigate, open_url,
     reload, row, screen, section, status, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -267,12 +267,13 @@ STOP = button("중지", call("stop"), variant="text")
 CLOSE = button("끝내기", call("close", confirm="이 세션을 끝낼까요? 대화와 worktree는 남아요."), variant="text")
 
 
-def live_card(live: dict | None, stoppable: bool = False) -> dict | None:
-    """지금 턴의 고정 프레임: 본문 → 작업 목록 → 상태 줄(끝에 [중지] — 입력창 바로 위라 쓸 때 바로 찾는다, issue #234)."""
+def live_card(live: dict | None, stoppable: bool = False, spans: bool = False) -> dict | None:
+    """지금 턴의 고정 프레임: 본문 → 작업 목록 → 상태 줄(끝에 [중지] — 입력창 바로 위라 쓸 때 바로 찾는다, issue #234).
+    spans: 링크를 글 안에서 색으로(렌더러 10)."""
     if not live:
         return None
     return card(
-        live.get("text") and column(*blocks(live["text"]), spacing="xs"),
+        live.get("text") and column(*blocks(live["text"], link_spans=spans), spacing="xs"),
         *todo_nodes(live.get("todos") or []),
         row(status("실행 중", "live", style="dot_text"),
             text(live.get("status") or "", style="label_small", color="text_muted", weight=1),
@@ -286,15 +287,16 @@ def _file_row(label: str, path: str, link) -> dict:
                link and button("받기", link(path), variant="text"), spacing="sm", align="center")
 
 
-def event_node(ev: dict, link=None) -> dict | None:
+def event_node(ev: dict, link=None, spans: bool = False) -> dict | None:
     """저장된 이벤트 하나 → 노드(그리지 않는 것은 None). 순수 함수.
-    link(path) → 그 파일을 받는 명령. 올린 파일과 Claude가 만들거나 고친 파일(Write·Edit 등)에 [받기]를 붙인다."""
+    link(path) → 그 파일을 받는 명령. 올린 파일과 Claude가 만들거나 고친 파일(Write·Edit 등)에 [받기]를 붙인다.
+    spans: 링크를 글 안에서 색으로(렌더러 10)."""
     kind, d = ev.get("kind"), ev.get("data") or {}
     if kind == "user":
         files = [_file_row(f"📎 {f.get('name', '')}", f["path"], link) for f in d.get("files") or [] if f.get("path")]
         return card(d.get("text") and text(d["text"], style="body_medium"), *files, variant="tinted")
     if kind == "text":
-        return column(*blocks(d.get("text", "")), spacing="xs")
+        return column(*blocks(d.get("text", ""), link_spans=spans), spacing="xs")
     if kind == "tool":
         line = f"▸ {d.get('name', '')} {d.get('summary', '')}".rstrip()
         if d.get("path"):
@@ -315,6 +317,32 @@ def event_node(ev: dict, link=None) -> dict | None:
     if kind == "answer":
         return text(f"답: {d.get('choice', '')}", style="label_small", color="text_muted")
     return None
+
+
+# 이벤트 종류 → 말한 사람. 없는 종류(notice 등)는 앞사람을 이어 간다.
+SPEAKERS = {"user": "나", "answer": "나", "text": "Claude", "tool": "Claude", "tool_result": "Claude", "todos": "Claude"}
+SPEAKER_SEED = {"나": 1, "Claude": 0}  # 아바타 색(avatar_<seed % 4 + 1>): 나 = 파랑, Claude = 주황
+
+
+def speaker_line(who: str) -> dict:
+    """메시지 묶음 머리: 아바타 + 이름(DV-404 — 누가 말했는지·메시지 경계를 보인다)."""
+    return row(avatar(who, SPEAKER_SEED[who], size="s"), text(who, style="label_large", font_weight="semibold"),
+               spacing="sm", align="center", padding=["sm", "none", "none", "none"])
+
+
+def conversation(events: list[dict], link=None, spans: bool = False) -> list[dict]:
+    """지난 대화(옛것 위) → 노드. 말한 사람이 바뀌는 자리마다 이름 줄을 넣는다. 순수 함수."""
+    out, who = [], None
+    for ev in events:
+        node = event_node(ev, link, spans)
+        if not node:
+            continue
+        speaker = SPEAKERS.get(ev.get("kind"), who)
+        if speaker and speaker != who:
+            out.append(speaker_line(speaker))
+        who = speaker
+        out.append(node)
+    return out
 
 
 def options_row(s: dict) -> dict:
@@ -374,26 +402,40 @@ def session_screen(ctx: UiContext) -> dict:
     stoppable = s["status"] in ("running", "queued")
     secret = ctx.app.state.settings.jwt_secret
     link = lambda path: open_url(file_link(secret, ctx.user.id, sid, path))  # noqa: E731
-    history = [n for n in (event_node(e, link) for e in events) if n]
     more = len(events) >= PAGE * pages and button("이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1), variant="text")
-    head = row(status(label, tone),
-               text(" · ".join(x for x in (s.get("repo_name"), where) if x), style="label_small", color="text_muted",
-                    max_lines=1, weight=1),
-               stoppable and not live and STOP, not closed and CLOSE, spacing="sm", align="center")
-    head = column(head, not closed and options_row(s), spacing="xs")
-    ask_cards, title = [ask_card(a) for a in asks], history and section("대화")
-    # 렌더러 8은 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
+    place = " · ".join(x for x in (s.get("repo_name"), where) if x)
+    ask_cards = [ask_card(a) for a in asks]
+    extra = {}
+    # 렌더러 10은 상태·레포를 상단 바 부제로 올리고(DV-404), 대화는 말한 사람 이름 줄로 나눈다.
+    # 8~9는 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
     # 7 이하는 입력 카드(compat가 맨 위에 넣음) → 질문 → 지금 턴 → 지난 대화(새것이 위).
-    # 화면 함수의 버전 분기는 이 순서 고르기 하나뿐이다(설계 AR-30 11.2·11.3).
-    if ctx.client_version >= COMPOSER_RENDERER:
-        body = [head, more, title, *history, live_card(live, stoppable), *ask_cards]
+    if ctx.client_version >= CHAT_RENDERER:
+        history = conversation(events, link, spans=True)
+        extra["subtitle"] = " · ".join(x for x in (label, place) if x)
+        head = not closed and row(
+            text(f"모델 {s.get('model') or '기본'} · effort {s.get('effort') or '기본'}", style="label_small",
+                 color="text_muted", max_lines=1, weight=1),
+            button("바꾸기", navigate("admin.cc/options", s=sid), variant="text"),
+            stoppable and not live and STOP, CLOSE, spacing="xs", align="center")
+        last = next((SPEAKERS[e.get("kind")] for e in reversed(events) if e.get("kind") in SPEAKERS), None)
+        now = live and [last != "Claude" and speaker_line("Claude"), live_card(live, stoppable, spans=True)]
+        body = [head, more, *history, *(now or []), *ask_cards]
     else:
-        body = [head, *ask_cards, live_card(live, stoppable), title, *reversed(history), more]
+        history = [n for n in (event_node(e, link) for e in events) if n]
+        head = row(status(label, tone), text(place, style="label_small", color="text_muted", max_lines=1, weight=1),
+                   stoppable and not live and STOP, not closed and CLOSE, spacing="sm", align="center")
+        head = column(head, not closed and options_row(s), spacing="xs")
+        title = history and section("대화")
+        if ctx.client_version >= COMPOSER_RENDERER:
+            body = [head, more, title, *history, live_card(live, stoppable), *ask_cards]
+        else:
+            body = [head, *ask_cards, live_card(live, stoppable), title, *reversed(history), more]
     return screen(
         s.get("title") or f"세션 {sid}",
         *body,
         not history and not live and empty_state("chat", "아직 대화가 없어요"),
         topics=topics,
+        **extra,
         composer=composer(
             "msg", call("send"), placeholder="메시지를 적어요", disabled=closed,
             # 질문이 열린 동안 여기 글은 답이 아니라 다음 턴으로 줄 선다 — 답 자리를 알려 준다(issue #248).

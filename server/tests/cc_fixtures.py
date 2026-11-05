@@ -115,6 +115,11 @@ class FakeEngine:
                                     "path": "/Users/stella/workspace/moonlet/README.md"}, 2)]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
+        if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)
+            return [_ev(1, "user", {"text": "시험 어떻게 돌려?"}, 1),
+                    _ev(2, "text", {"text": "서버 시험은 이렇게 돌려요.\n\n```\ncd server && uv run pytest\n```\n\n"
+                                            "자세한 건 [CLAUDE.md](https://github.com/vulpeszerda/moonlet/blob/main/CLAUDE.md)에 있어요."}, 1),
+                    _ev(3, "turn_end", {"status": "ok", "cost_usd": 0.02, "duration_ms": 5100, "num_turns": 1}, 1)]
         return EVENTS[-limit:]
 
     def send(self, sid, text, files=None):

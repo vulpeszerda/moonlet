@@ -89,14 +89,40 @@ def _cells(line: str) -> list[str]:
     return [inline(c.strip()) for c in line.strip().strip("|").split("|")]
 
 
-def blocks(value: str) -> list[Node]:
+_ANY_LINK = re.compile(_MD_LINK.pattern + "|" + _BARE_URL.pattern)
+
+
+def inline_links(value: str) -> list[dict[str, str]]:
+    """글 안 링크 → text 노드 links 칸(렌더러 10). text는 inline()을 거친 뒤 화면에 남는 글자 — [글](주소)는 그 글,
+    맨 주소는 주소 그대로. 나오는 차례대로(앱이 앞에서부터 찾는다)."""
+    out = []
+    for m in _ANY_LINK.finditer(value):
+        if m.group(2):
+            label, url = m.group(1).strip() or m.group(2), m.group(2)
+        else:
+            url = m.group(0).rstrip(".,;:!?")
+            while url.endswith(")") and url.count(")") > url.count("("):
+                url = url[:-1]
+            label = url
+        if label:
+            out.append({"text": inline(label), "url": url})
+    return out
+
+
+def blocks(value: str, link_spans: bool = False) -> list[Node]:
+    """마크다운 → 노드 목록. link_spans(렌더러 10 앱만): 링크를 블록 아래 버튼 대신 글 안에서 색으로 칠하고 누르게 한다.
+    고정폭 글꼴(코드 블록 font="mono")은 모르는 앱이 무시하므로 늘 싣는다."""
     lines = value.replace("\r\n", "\n").split("\n")
     out: list[Node] = []
     para: list[str] = []
 
-    def emit(node: Node, source: str = "", indent: float = 0):
+    def emit(node: Node, source: str = "", indent: float = 0, target: Node | None = None):
         out.append(node)
-        if buttons := link_buttons(source, indent):
+        target = target if target is not None else node if node.get("type") == "text" else None
+        if link_spans and target is not None:
+            if found := inline_links(source):
+                target["links"] = found
+        elif buttons := link_buttons(source, indent):
             out.append(buttons)
 
     item: dict | None = None  # 열려 있는 목록 항목 {"level","marker","lines"}
@@ -110,11 +136,12 @@ def blocks(value: str) -> list[Node]:
     def flush_item():
         nonlocal item
         if item:
+            body = text(inline("\n".join(item["lines"])), style="body_medium", weight=1)
             emit(row(
                 text(item["marker"], style="body_medium", color="primary", width=18 if item["marker"] == "•" else 24),
-                text(inline("\n".join(item["lines"])), style="body_medium", weight=1),
+                body,
                 spacing="xs", width="fill", padding=_indent(16 * item["level"]),
-            ), "\n".join(item["lines"]), 16 * item["level"] + 16)
+            ), "\n".join(item["lines"]), 16 * item["level"] + 16, body)
             item = None
 
     i = 0
@@ -129,7 +156,7 @@ def blocks(value: str) -> list[Node]:
             while i < len(lines) and not lines[i].strip().startswith("```"):
                 code.append(lines[i])
                 i += 1
-            out.append(column(text("\n".join(code), style="body_small"), bg="surface_container_highest", radius="sm", padding="sm", width="fill"))
+            out.append(column(text("\n".join(code), style="body_small", font="mono"), bg="surface_container_highest", radius="sm", padding="sm", width="fill"))
             i += 1
             continue
 
@@ -174,8 +201,8 @@ def blocks(value: str) -> list[Node]:
             while i < len(lines) and lines[i].strip().startswith(">"):
                 quote.append(lines[i].strip()[1:].lstrip())
                 i += 1
-            emit(column(text(inline("\n".join(quote)), style="body_medium", color="on_surface_variant"),
-                        bg="surface_container_high", radius="sm", padding=["sm", "md"], width="fill"), "\n".join(quote))
+            body = text(inline("\n".join(quote)), style="body_medium", color="on_surface_variant")
+            emit(column(body, bg="surface_container_high", radius="sm", padding=["sm", "md"], width="fill"), "\n".join(quote), target=body)
             continue
         elif item is not None and line[:1] in (" ", "\t"):
             indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
