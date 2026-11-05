@@ -71,6 +71,21 @@ def test_no_links_no_buttons():
     assert md.link_buttons("링크 없는 글") is None
 
 
+def test_app_screen_links():
+    """moonlet://<route>?<params> = 앱 안 화면 링크(DV-437, 그리핀 대화 링크). 맨 주소·[글](주소) 모두 링크가 되고,
+    옛 앱용 링크 버튼은 open_url이 아니라 navigate — 링크 여는 법을 모르는 앱에서도 그 화면이 열린다."""
+    value = "참고: moonlet://admin.cc/session?s=12 · [그 대화](moonlet://admin.cc/session?s=3)"
+    assert md.links(value) == [("그 대화", "moonlet://admin.cc/session?s=3"), ("그리핀 대화 #12", "moonlet://admin.cc/session?s=12")]
+    buttons = md.link_buttons(value)["children"]
+    assert buttons[1]["action"] == {"type": "navigate", "route": "admin.cc/session", "params": {"s": "12"}}
+    assert md.link_command("https://x.y/z") == {"type": "open_url", "url": "https://x.y/z"}
+    assert [p for p in md.runs(value) if p.get("url")] == [
+        {"text": "moonlet://admin.cc/session?s=12", "url": "moonlet://admin.cc/session?s=12"},
+        {"text": "그 대화", "url": "moonlet://admin.cc/session?s=3"}]
+    assert md.inline_links("붙여 넣음 moonlet://admin.cc/session?s=7") == [
+        {"text": "moonlet://admin.cc/session?s=7", "url": "moonlet://admin.cc/session?s=7"}]
+
+
 def test_runs_mark_bold_italic_code_links():
     """DV-411: 렌더러 11은 기호를 걷지 않고 꾸밈 조각으로 싣는다. 이어 붙인 글은 inline()과 같다."""
     # 실제 Claude 답 첫 줄(집주인 기기 화면에서 굵게가 안 나온 줄)

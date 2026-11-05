@@ -82,25 +82,26 @@ def test_screens_with_engine_data(client):
 
     s3 = _screen(client, owner, "admin.cc/session", {"s": "3"}).json()
     assert s3["topics"] == [session_topic(3)]
-    # issue #234: 중지·끝내기는 앱 바가 아니라 글자 버튼 — 중지는 지금 턴 상태 줄 끝, 끝내기는 머리 줄 끝(확인창 그대로)
-    assert not s3.get("actions")
-    stop, close = {"type": "call", "name": "stop", "args": {}}, "close"
-    # 렌더러 10(DV-404): 상태·레포는 상단 바 부제, 머리 줄은 모델 한 줄 + [바꾸기] + 중지·끝내기
+    # issue #234: 중지는 앱 바가 아니라 글자 버튼(지금 턴 상태 줄 끝). DV-437: 보관·링크는 앱 바 [⋮] 하나 → 세션 메뉴
+    assert s3["actions"] == [{"type": "icon_button", "path": s3["actions"][0]["path"], "description": "세션 메뉴",
+                              "action": {"type": "navigate", "route": "admin.cc/menu", "params": {"s": "3", "from": "session"}}}]
+    stop = {"type": "call", "name": "stop", "args": {}}
+    # 렌더러 10(DV-404): 상태·레포는 상단 바 부제, 머리 줄은 모델 한 줄 + [바꾸기] (+ 중지)
     assert s3["subtitle"] == "실행 중 · moonlet · worktree moonlet/3"
     head = s3["body"][0]
-    assert [n.get("label") for n in head["children"] if n["type"] == "button"] == ["바꾸기", "끝내기"]
-    assert head["children"][-1]["action"]["name"] == close and head["children"][-1]["action"]["confirm"]
+    assert [n.get("label") for n in head["children"] if n["type"] == "button"] == ["바꾸기"]
     live_row = next(n for n in walk(s3) if n.get("type") == "card" and "도구 Bash · 1분 12초 · 하위 작업 1" in _texts(n))["children"][-1]
     assert live_row["children"][-1]["label"] == "중지" and live_row["children"][-1]["action"] == stop
     assert [n["label"] for n in walk(s3) if n.get("type") == "button" and n["action"].get("name") == "stop"] == ["중지"]
     s5 = _screen(client, owner, "admin.cc/session", {"s": "5"}).json()  # 대기 중이고 지금 턴 카드가 없으면 머리 줄 끝에
-    assert [n["label"] for n in s5["body"][0]["children"] if n["type"] == "button"] == ["바꾸기", "중지", "끝내기"]
-    # 렌더러 9 이하는 머리 줄 그대로(상태 표시 + 레포 · 중지·끝내기, 그 아래 모델 줄)이고 부제를 모른다
+    assert [n["label"] for n in s5["body"][0]["children"] if n["type"] == "button"] == ["바꾸기", "중지"]
+    # 렌더러 9 이하는 머리 줄 그대로(상태 표시 + 레포 · 중지, 그 아래 모델 줄)이고 부제를 모른다. [⋮]는 같다
     r9 = client.post("/api/ui/screen", json={"route": "admin.cc/session", "params": {"s": "5"}},
                      headers=owner | {"X-Moonlet-UI": "9"}).json()
     head9 = r9["body"][0]["children"][0]
     assert head9["children"][0]["type"] == "status" and "subtitle" not in r9
-    assert [n["label"] for n in head9["children"] if n["type"] == "button"] == ["중지", "끝내기"]
+    assert [n["label"] for n in head9["children"] if n["type"] == "button"] == ["중지"]
+    assert r9["actions"][0]["action"]["route"] == "admin.cc/menu"
     texts = _texts(s3)
     # 렌더러 8: 지난 대화(옛것 위) → 지금 턴(본문·작업 목록·상태 줄) → 맨 아래 고정 입력창(composer, 본문 밖)
     order = [texts.index(t) for t in ("체크리스트 정렬이 이상해, 고쳐 줘", "  ✕ Exit code 1: 시험 2개 실패",
@@ -132,12 +133,16 @@ def test_screens_with_engine_data(client):
                                      "  ✕ Exit code 1: 시험 2개 실패", "체크리스트 정렬이 이상해, 고쳐 줘")]
     assert order == sorted(order)
 
-    s1 = _screen(client, owner, "admin.cc/session", {"s": "1"}).json()  # 끝난 세션: 입력창은 막히고, 옛 앱에는 입력 카드 없이 안내만
-    assert s1["composer"]["disabled"] is True and s1["composer"]["hint"] == "끝난 세션이에요" and "attach" not in s1["composer"]
-    assert not any(n.get("type") == "button" and n["action"].get("name") in ("stop", "close") for n in walk(s1))
+    # 보관한 세션(DV-437): 입력창은 막히고 머리에 [다시 시작], 옛 앱에는 입력 카드 없이 안내만
+    s1 = _screen(client, owner, "admin.cc/session", {"s": "1"}).json()
+    hint = "보관한 세션이에요 · 위 [다시 시작]으로 이어 가요"
+    assert s1["composer"]["disabled"] is True and s1["composer"]["hint"] == hint and "attach" not in s1["composer"]
+    assert not any(n.get("type") == "button" and n["action"].get("name") == "stop" for n in walk(s1))
+    assert [n["label"] for n in walk(s1) if n.get("type") == "button" and n["action"].get("name") == "reopen"] == ["다시 시작"]
     old1 = client.post("/api/ui/screen", json={"route": "admin.cc/session", "params": {"s": "1"}},
                        headers=owner | {"X-Moonlet-UI": "7"}).json()
-    assert old1["body"][0]["text"] == "끝난 세션이에요" and not any(n.get("type") == "text_field" for n in walk(old1))
+    assert old1["body"][0]["text"] == hint and not any(n.get("type") == "text_field" for n in walk(old1))
+    assert any(n.get("type") == "button" and n["action"].get("name") == "reopen" for n in walk(old1))
 
     s2 = _screen(client, owner, "admin.cc/session", {"s": "2"}).json()
     assert s2["body"][-1].get("variant") == "tinted"  # 답을 기다리는 질문은 맨 아래(입력창 바로 위)
@@ -457,8 +462,34 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
 
             listing = _screen(c, owner, "admin.cc").json()
             assert [n["headline"] for n in walk(listing) if n.get("type") == "list_item"] == ["#tool 읽어 줘"]
-            r = action(c, owner, "admin.cc/session", "close", params={"s": str(sid)})
-            assert r.json()["effects"][-1] == {"type": "back"}
-            assert "끝남" in str(_screen(c, owner, "admin.cc").json())
+            # 보관(DV-437): 목록 [⋮] → 메뉴 [보관하기](worktree 없음 = 확인 한 번) → 목록의 접힌 보관함 → 다시 시작
+            row_ = next(n for n in walk(listing) if n.get("type") == "list_item")
+            assert row_["trailing"]["children"][-1]["action"] == {"type": "navigate", "route": "admin.cc/menu", "params": {"s": str(sid)}}
+            menu = _screen(c, owner, "admin.cc/menu", {"s": str(sid)}).json()
+            items = {n["headline"]: n["action"] for n in walk(menu) if n.get("type") == "list_item"}
+            assert items["대화 링크 복사"] == {"type": "copy", "text": f"moonlet://admin.cc/session?s={sid}", "message": "대화 링크를 복사했어요"}
+            assert items["보관하기"]["name"] == "archive" and items["보관하기"]["confirm"]
+            r = action(c, owner, "admin.cc/menu", "archive", params={"s": str(sid)}, args=items["보관하기"]["args"])
+            effects = r.json()["effects"]
+            assert effects[0] == {"type": "back"} and effects[1]["message"] == "보관했어요"
+            assert effects[1]["action"] == {"label": "되돌리기", "command": {"type": "call", "name": "reopen", "args": {"s": sid}}}
+            listing = _screen(c, owner, "admin.cc").json()
+            assert "#tool 읽어 줘" not in [n["headline"] for n in walk(listing) if n.get("type") == "list_item" and n["headline"] != "보관함"]
+            box = next(n for n in walk(listing) if n.get("type") == "list_item" and n["headline"] == "보관함")
+            assert box["action"] == {"type": "navigate", "route": "admin.cc/archive", "params": {}} and "1개" in box["supporting"]
+            archived = _screen(c, owner, "admin.cc/archive").json()
+            assert [n["headline"] for n in walk(archived) if n.get("type") == "list_item"] == ["#tool 읽어 줘"]
+            page = _screen(c, owner, "admin.cc/session", {"s": str(sid)}).json()  # 보관해도 대화는 그대로 보인다
+            assert "README를 읽었어요" in _texts(page) and "받은 글: 이어서" in _texts(page) and page["composer"]["disabled"]
+            # 알림의 [되돌리기]는 목록에서 부른다
+            assert action(c, owner, "admin.cc", "reopen", args={"s": sid}).json()["effects"] == [{"type": "toast", "message": "보관을 되돌렸어요"}]
+            assert eng.session(sid)["session"]["status"] == "idle"
+            assert action(c, owner, "admin.cc/session", "archive", params={"s": str(sid)}).status_code == 200
+            assert action(c, owner, "admin.cc/session", "reopen", params={"s": str(sid)}).status_code == 200
+            assert action(c, owner, "admin.cc/session", "send", params={"s": str(sid)}, form={"msg": "다시 왔어"}).status_code == 200
+            eng.wait_idle(sid)
+            reply = _texts(_screen(c, owner, "admin.cc/session", {"s": str(sid)}).json())
+            at = next(i for i, t in enumerate(reply) if t.startswith("받은 글: (Moonlet 안내) 집주인이 보관했던 이 대화를 다시 열었다"))
+            assert reply[at + 1] == "다시 왔어"  # 안내 문단 뒤에 보낸 글(답 본문은 문단마다 따로 그린다)
     finally:
         eng.stop()

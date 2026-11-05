@@ -40,6 +40,7 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.stellaforge.moonlet.core.MoonletCore
+import com.stellaforge.moonlet.core.ScreenLink
 import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
@@ -377,7 +378,9 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                     if (label == null || commands.isEmpty()) snackbar.showSnackbar(event.message, withDismissAction = true)
                     else if (snackbar.showUndo(event.message, label)) vm.run(commands)
                 }
-                is UiEvent.OpenUrl -> runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, event.url)) }
+                // 앱 안 화면 링크(moonlet://, 그리핀 대화 링크 — DV-437)는 알림을 눌렀을 때와 같은 길로 그 메뉴·화면을 연다.
+                is UiEvent.OpenUrl -> ScreenLink.parse(event.url)?.let { core.openRequests.value = it }
+                    ?: runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, event.url)) }
                 is UiEvent.OpenMenu -> onOpenMenu(event.key)
                 is UiEvent.Copy -> {
                     clipboard.setText(AnnotatedString(event.text))

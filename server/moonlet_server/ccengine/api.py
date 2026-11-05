@@ -73,6 +73,10 @@ class OptionsIn(BaseModel):
     effort: str | None = Field(default=None, max_length=20)
 
 
+class CloseIn(BaseModel):
+    worktree: str = Field(default="keep", pattern="^(keep|remove)$")  # 보관 때 worktree를 남길지 지울지(DV-437)
+
+
 class ChoiceIn(BaseModel):
     session: int
     turn: int
@@ -243,9 +247,16 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         return {"ok": True}
 
     @app.post("/v1/sessions/{sid}/close")
-    async def close(request: Request, sid: int):
-        await eng(request).close(sid)
-        return {"ok": True}
+    async def close(request: Request, sid: int, body: CloseIn | None = None):
+        return {"ok": True, **await eng(request).close(sid, remove_worktree=bool(body and body.worktree == "remove"))}
+
+    @app.get("/v1/sessions/{sid}/worktree")
+    def worktree(request: Request, sid: int):
+        return eng(request).worktree_info(sid)
+
+    @app.post("/v1/sessions/{sid}/reopen")
+    def reopen(request: Request, sid: int):
+        return {"session": eng(request).reopen(sid)}
 
     @app.post("/v1/asks/{ask_id}")
     def answer(request: Request, ask_id: int, body: AnswerIn):

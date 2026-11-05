@@ -22,7 +22,7 @@ from moonlet_server.ccengine.api import create_engine_app
 from moonlet_server.ccengine.config import EngineConfig
 from moonlet_server.ccengine.gate import bash_writes, needs_workspace_choice, touches_protected
 from moonlet_server.ccengine.permission_mcp import handle
-from moonlet_server.ccengine.runner import RECOVER_NOTE, always_rule, build_env, choice_spec_error
+from moonlet_server.ccengine.runner import HISTORY_NOTE, RECOVER_NOTE, always_rule, build_env, choice_spec_error
 
 FAKE = Path(__file__).with_name("fake_claude_cc.py")
 TOKEN = "test-cc-server-token-0123456789"
@@ -436,6 +436,75 @@ def test_gate_worktree(eng, repo, tmp_path):
     calls = fake_calls(tmp_path)
     assert calls[-1]["cwd"] == str(wt) and "--resume" in calls[-1]["argv"]
     assert [e for e in eng.events(sid) if e["kind"] == "turn_end"][-1]["data"]["status"] == "ok"
+
+
+def _git(path, *args) -> str:
+    return subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def test_archive_worktree_and_reopen(eng, repo, tmp_path):
+    """보관(DV-437): 커밋 안 한 변경이 있으면 worktree를 안 지우고, 깨끗하면 지우되 브랜치는 남긴다.
+    다시 열면 레포 폴더에서 --resume하고, 첫 쓰기 때 worktree를 고르면 남긴 브랜치로 다시 만든다."""
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#write"})["session"]["id"]
+    eng.post(f"/v1/asks/{_wait_ask(eng, sid)['id']}", {"choice": "worktree"})
+    eng.wait_idle(sid)
+    wt = Path(eng.session(sid)["session"]["worktree_path"])
+    info = eng.get(f"/v1/sessions/{sid}/worktree")
+    assert info == {"path": str(wt), "branch": f"moonlet/{sid}", "changes": ["?? note.txt"], "changes_count": 1, "ahead": 0}
+
+    # 변경이 있으면 지우기를 골라도 남기고 보관만 한다
+    assert eng.post(f"/v1/sessions/{sid}/close", {"worktree": "remove"}) == {"ok": True, "worktree_removed": False}
+    s = eng.session(sid)["session"]
+    assert s["status"] == "closed" and s["worktree_path"] == str(wt) and wt.is_dir()
+    assert any(e["kind"] == "notice" and "커밋하지 않은 변경 1개" in e["data"]["text"] for e in eng.events(sid))
+    assert eng.http.post(f"/v1/sessions/{sid}/messages", json={"text": "x"}).status_code == 409  # 보관 중엔 못 보낸다
+
+    # 커밋해서 깨끗해지면 지운다 — 브랜치와 커밋은 남는다
+    _git(wt, "add", ".")
+    _git(wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "메모 더하기")
+    assert eng.get(f"/v1/sessions/{sid}/worktree")["ahead"] == 1
+    eng.post(f"/v1/sessions/{sid}/reopen")
+    assert eng.post(f"/v1/sessions/{sid}/close", {"worktree": "remove"})["worktree_removed"] is True
+    s = eng.session(sid)["session"]
+    assert not wt.exists() and s["worktree_path"] is None and s["workspace"] == "none" and s["branch"] == f"moonlet/{sid}"
+    assert _git(repo["path"], "log", "-1", "--format=%s", f"moonlet/{sid}") == "메모 더하기"
+    assert eng.get(f"/v1/sessions/{sid}/worktree")["path"] is None
+    assert eng.http.post(f"/v1/sessions/{sid}/reopen").status_code == 200
+    assert eng.http.post(f"/v1/sessions/{sid}/reopen").status_code == 409  # 이미 열림
+
+    # 다시 시작: 레포 폴더에서 같은 세션을 --resume(첫 턴에 안내), 첫 쓰기에 worktree → 남긴 브랜치로 다시
+    n = len(fake_calls(tmp_path))
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#write 다시"})
+    first = eng.wait(lambda: fake_calls(tmp_path)[n:], what="다시 연 첫 실행")[0]
+    assert first["cwd"] == repo["path"] and first["argv"][first["argv"].index("--resume") + 1] == f"moonlet-{sid}"
+    assert first["prompt"].startswith(f"(Moonlet 안내) 집주인이 보관했던 이 대화를 다시 열었다. 작업 폴더: {repo['path']}")
+    eng.post(f"/v1/asks/{_wait_ask(eng, sid)['id']}", {"choice": "worktree"})
+    eng.wait_idle(sid)
+    s = eng.session(sid)["session"]
+    assert s["worktree_path"] == str(wt) and _git(wt, "rev-parse", "--abbrev-ref", "HEAD") == f"moonlet/{sid}"
+    assert _git(wt, "log", "-1", "--format=%s") == "메모 더하기"
+    assert fake_calls(tmp_path)[-1]["cwd"] == str(wt)
+    notices = [e["data"]["text"] for e in eng.events(sid) if e["kind"] == "notice"]
+    assert any("worktree를 지운 세션이라 레포 폴더에서 이어 가요" in t for t in notices)
+    assert eng.session(sid)["session"]["status"] == "idle"
+
+
+def test_reopen_empty_resume_carries_history(eng, repo, tmp_path, monkeypatch):
+    """다시 연 세션의 --resume이 빈손이면 지난 대화를 맥락으로 붙여 새 대화로 이어 간다(DV-437)."""
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#tool README 읽어 줘"})["session"]["id"]
+    eng.wait_idle(sid)
+    eng.post(f"/v1/sessions/{sid}/close")
+    eng.post(f"/v1/sessions/{sid}/reopen")
+    monkeypatch.setenv("MOONLET_FAKE_CC_EMPTY_RESUME", "1")
+    n = len(fake_calls(tmp_path))
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "그다음 할 일"})
+    eng.wait_idle(sid)
+    calls = fake_calls(tmp_path)[n:]
+    assert len(calls) == 2 and "--resume" in calls[0]["argv"] and "--name" in calls[1]["argv"]
+    prompt = calls[1]["prompt"]
+    assert prompt.startswith(HISTORY_NOTE) and "[집주인] #tool README 읽어 줘" in prompt
+    assert prompt.index("</지난 대화>") < prompt.index("그다음 할 일") and prompt.count("그다음 할 일") == 1
+    assert any("지난 대화를 맥락으로 붙였어요" in e["data"].get("text", "") for e in eng.events(sid) if e["kind"] == "notice")
 
 
 def test_gate_main(eng, repo):
