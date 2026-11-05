@@ -2,10 +2,16 @@ package com.stellaforge.moonlet.ui.common
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
-/** [ChromeVisibility]: 스크롤에 따라 상단 바·탭 바를 숨기고 보이는 정도(moonlet #224, Gmail처럼). */
+/**
+ * [ChromeVisibility]: 스크롤에 따라 상단 바·탭 바를 숨기고 보이는 정도(moonlet #224·DV-414, Gmail의 상단 바처럼 —
+ * 문턱 없이 양방향 비례). 손을 뗐을 때 가까운 쪹으로 붙는 것(onPreFling)은 실제 포인터 이벤트로
+ * [com.stellaforge.moonlet.ui.shell.PhoneFrameChromeTest]가 확인한다(suspend 호출이라 여기서는 안 본다).
+ */
 class ChromeVisibilityTest {
     /** 목록이 [deltaY]만큼 실제로 움직인 스크롤 한 번(pre → 목록이 다 씀 → post). */
     private fun scroll(chrome: ChromeVisibility, deltaY: Float) {
@@ -16,7 +22,7 @@ class ChromeVisibilityTest {
 
     @Test
     fun hidesGraduallyWhileScrollingForward() {
-        val chrome = ChromeVisibility(maxHidePx = 100f, minRevealPx = 10f)
+        val chrome = ChromeVisibility(maxHidePx = 100f)
         scroll(chrome, -40f)
         assertEquals(0.4f, chrome.hidden)
         scroll(chrome, -40f)
@@ -26,44 +32,49 @@ class ChromeVisibilityTest {
     }
 
     @Test
-    fun showsOnceBackwardScrollCrossesThreshold() {
-        val chrome = ChromeVisibility(maxHidePx = 100f, minRevealPx = 10f)
+    fun showsGraduallyWhileScrollingBackward() {
+        // DV-414: 반대 방향도 전진과 같은 비율로, 문턱 없이 바로 그만큼 보인다.
+        val chrome = ChromeVisibility(maxHidePx = 100f)
         scroll(chrome, -60f)
         assertEquals(0.6f, chrome.hidden)
-        scroll(chrome, 12f) // 문턱(10f)을 넘는 반대 방향은 바로 다시 보인다
-        assertEquals(0f, chrome.hidden)
+        scroll(chrome, 25f)
+        assertNear(0.35f, chrome.hidden)
+        scroll(chrome, 35f) // 0을 넘어도 밑으로 내려가지 않는다
+        assertNear(0f, chrome.hidden)
     }
 
     @Test
-    fun ignoresTinyBackwardNoiseDuringForwardDrag() {
-        // moonlet #241: 전진 드래그 중 손떨림으로 섞이는 1~2px 역방향 샘플에는 반응하지 않는다.
-        val chrome = ChromeVisibility(maxHidePx = 100f, minRevealPx = 10f)
+    fun tinyBackwardNoiseOnlyNudgesHiddenProportionally() {
+        // moonlet #241·DV-414: 전진 드래그 중 손떨림으로 섞이는 1~2px 역방향 샘플은 그 px만큼만 아주 조금 보정된다
+        // (예전처럼 문턱을 넘어 한 번에 완전히 보임으로 튀지 않는다).
+        val chrome = ChromeVisibility(maxHidePx = 100f)
         scroll(chrome, -40f)
         assertEquals(0.4f, chrome.hidden)
-        scroll(chrome, 2f) // 문턱보다 작은 역방향 노이즈
-        assertEquals(0.4f, chrome.hidden, "문턱(10f)보다 작은 역방향은 무시해야 한다")
-        scroll(chrome, -10f) // 다시 전진하면 쌓인 역방향 양도 버려진다
-        assertEquals(0.5f, chrome.hidden)
+        scroll(chrome, 2f) // 노이즈 2px
+        assertNear(0.38f, chrome.hidden, "2px만큼만 작게 보정돼야 한다, 완전히 보임으로 튀면 안 된다")
+        scroll(chrome, -10f) // 다시 전진하면 그 보정도 바로 덮인다
+        assertNear(0.48f, chrome.hidden)
     }
 
+    private fun assertNear(expected: Float, actual: Float, message: String? = null) =
+        assertTrue(abs(expected - actual) < 0.001f, "${message ?: ""} (기대 $expected, 실제 $actual)")
+
     @Test
-    fun showsOnceSlowBackwardScrollAccumulatesPastThreshold() {
-        // 느린 반대 방향 스크롤도(프레임마다 작은 양이라도) 계속 쌓이면 결국 다시 보인다.
-        val chrome = ChromeVisibility(maxHidePx = 100f, minRevealPx = 10f)
+    fun revealsWhilePullingAtTopEvenThoughListCannotMoveBack() {
+        // 목록이 맨 위에 닿아 더 못 올라가도(post-scroll의 consumed가 0) 당기는 양(pre-scroll의 available)으로 보인다.
+        val chrome = ChromeVisibility(maxHidePx = 100f)
         scroll(chrome, -60f)
         assertEquals(0.6f, chrome.hidden)
-        scroll(chrome, 3f)
-        assertEquals(0.6f, chrome.hidden, "아직 문턱 미달")
-        scroll(chrome, 3f)
-        assertEquals(0.6f, chrome.hidden, "아직 문턱 미달(누적 6f)")
-        scroll(chrome, 5f) // 누적 11f로 문턱(10f)을 넘는다
-        assertEquals(0f, chrome.hidden)
+        val pull = Offset(0f, 30f)
+        chrome.connection.onPreScroll(pull, NestedScrollSource.Drag)
+        chrome.connection.onPostScroll(consumed = Offset.Zero, available = pull, NestedScrollSource.Drag)
+        assertNear(0.3f, chrome.hidden)
     }
 
     @Test
     fun staysVisibleWhenListCannotMove() {
         // moonlet #240: 끌었지만 목록이 못 움직였으면(짧은 화면) 숨지 않는다.
-        val chrome = ChromeVisibility(maxHidePx = 100f, minRevealPx = 10f)
+        val chrome = ChromeVisibility(maxHidePx = 100f)
         val drag = Offset(0f, -40f)
         chrome.connection.onPreScroll(drag, NestedScrollSource.Drag)
         chrome.connection.onPostScroll(consumed = Offset.Zero, available = drag, NestedScrollSource.Drag)
@@ -72,7 +83,7 @@ class ChromeVisibilityTest {
 
     @Test
     fun doesNotConsumeScroll() {
-        val chrome = ChromeVisibility(maxHidePx = 100f, minRevealPx = 10f)
+        val chrome = ChromeVisibility(maxHidePx = 100f)
         val delta = Offset(0f, -40f)
         assertEquals(Offset.Zero, chrome.connection.onPreScroll(delta, NestedScrollSource.Drag))
         assertEquals(Offset.Zero, chrome.connection.onPostScroll(delta, Offset.Zero, NestedScrollSource.Drag))
@@ -80,9 +91,21 @@ class ChromeVisibilityTest {
 
     @Test
     fun showResetsToVisible() {
-        val chrome = ChromeVisibility(maxHidePx = 100f, minRevealPx = 10f)
+        val chrome = ChromeVisibility(maxHidePx = 100f)
         scroll(chrome, -80f)
         chrome.show()
+        assertEquals(0f, chrome.hidden)
+    }
+
+    @Test
+    fun pinnedIgnoresScrollInBothDirections() {
+        // DV-404·DV-411: 대화 화면(입력창이 떠 있음)은 스크롤해도 상단 바를 숨기지 않는다.
+        val chrome = ChromeVisibility(maxHidePx = 100f)
+        chrome.pinned = true
+        scroll(chrome, -80f)
+        assertEquals(0f, chrome.hidden)
+        val pull = Offset(0f, 30f)
+        chrome.connection.onPreScroll(pull, NestedScrollSource.Drag)
         assertEquals(0f, chrome.hidden)
     }
 }

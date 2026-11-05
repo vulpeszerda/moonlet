@@ -227,7 +227,7 @@ class ComposerTest {
             val form = mutableStateMapOf<String, JsonElement>("msg" to JsonPrimitive("안녕"))
             val scope = RenderScope(baseUrl = "", form = form, onCommands = { c -> c.forEach { sent += it["name"]!!.jsonPrimitive.content } },
                                     onEdit = { id, v -> form[id] = v })
-            val chrome = ChromeVisibility(200f, 6f)
+            val chrome = ChromeVisibility(200f)
             val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) {
                 MoonletTheme(ThemeMode.LIGHT) {
                     PhoneFrame(topBar = {}, bottomBar = { Box(Modifier.fillMaxWidth().height(BAR.dp).clickable { tabTapped = true }) },

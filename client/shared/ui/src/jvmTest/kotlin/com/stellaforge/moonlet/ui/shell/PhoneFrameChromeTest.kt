@@ -23,10 +23,9 @@ import kotlin.test.assertTrue
 
 /**
  * [PhoneFrame]이 실제 스크롤 포인터 이벤트(마우스/트랙패드 휠, 손가락 터치)로 상단 바·탭 바를 숨기고 보이는지
- * (moonlet #224, Gmail처럼). 이 하네스의 휠 이벤트는 역방향(위로)일 때 이미 맨 위면 디스패치 자체를 안 해(스크롤할 게
- * 없으니) 반대로 돌려 바로 보이는 규칙은 재현할 수 없다 — 그 규칙(문턱을 넘는 반대 방향이면 바로 0으로, moonlet #241)은
- * 같은 [ChromeVisibility.connection]을 직접 부르는 [ChromeVisibilityTest.showsOnceBackwardScrollCrossesThreshold]가
- * 확인한다. 여기서는 전진 스크롤이 실제 nestedScroll 경로를 타고 올라와 숨기는 것, 스크롤할 게 없으면 안 숨는 것,
+ * (moonlet #224·DV-414, Gmail처럼). 비례 숨김·보임 자체(문턱 없음)는 같은 [ChromeVisibility.connection]을 직접
+ * 부르는 [ChromeVisibilityTest]가 확인한다. 여기서는 전진 스크롤이 실제 nestedScroll 경로를 타고 올라와 숨기는 것,
+ * 스크롤할 게 없으면 안 숨는 것, 손가락을 떼면 절반쯘 걸친 채로 두지 않고 가까운 쪽으로 붙는 것(DV-414의 snap),
  * 그리고 실제 터치 드래그·포인터 이벤트로 "손을 떼지 않음"·"손떨림이 섞인 전진 드래그"를 재현해 확인한다.
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -35,7 +34,7 @@ class PhoneFrameChromeTest {
 
     @Test
     fun hidesWhileScrollingForward() {
-        val chrome = ChromeVisibility(maxHidePx = 24f, minRevealPx = 6f)
+        val chrome = ChromeVisibility(maxHidePx = 24f)
         val scene = ImageComposeScene(360, 640, Density(1f)) {
             MoonletTheme {
                 PhoneFrame(
@@ -62,7 +61,7 @@ class PhoneFrameChromeTest {
     @Test
     fun staysVisibleWhenContentDoesNotScroll() {
         // 스크롤할 것이 없는 짧은 화면은 휠을 돌려도 그대로 보인다.
-        val chrome = ChromeVisibility(maxHidePx = 24f, minRevealPx = 6f)
+        val chrome = ChromeVisibility(maxHidePx = 24f)
         val scene = ImageComposeScene(360, 640, Density(1f)) {
             MoonletTheme {
                 PhoneFrame(
@@ -85,7 +84,7 @@ class PhoneFrameChromeTest {
 
     @Test
     fun touchDragHidesOnLongList() {
-        val chrome = ChromeVisibility(maxHidePx = 24f, minRevealPx = 6f)
+        val chrome = ChromeVisibility(maxHidePx = 24f)
         val scene = phoneFrameWithList(chrome, items = 40)
         try {
             scene.render(0)
@@ -99,7 +98,7 @@ class PhoneFrameChromeTest {
     @Test
     fun staysHiddenWhileHoldingStillAfterHiding() {
         // moonlet #241: 숨은 뒤 손가락을 떼지 않고 같은 자리에 가만히 있으면 그대로 숨어 있어야 한다.
-        val chrome = ChromeVisibility(maxHidePx = 24f, minRevealPx = 6f)
+        val chrome = ChromeVisibility(maxHidePx = 24f)
         val scene = phoneFrameWithList(chrome, items = 40)
         try {
             scene.render(0)
@@ -121,7 +120,7 @@ class PhoneFrameChromeTest {
     @Test
     fun staysHiddenDespiteJitterDuringForwardDrag() {
         // moonlet #241: 전진 드래그 중 손떨림으로 1~2px 역방향 샘플이 섞여도 숨김 상태가 흔들리지 않는다.
-        val chrome = ChromeVisibility(maxHidePx = 24f, minRevealPx = 6f)
+        val chrome = ChromeVisibility(maxHidePx = 24f, noiseFloorPx = 3f)
         val scene = phoneFrameWithList(chrome, items = 40)
         try {
             scene.render(0)
@@ -138,7 +137,7 @@ class PhoneFrameChromeTest {
                 y += dy
                 scene.sendPointerEvent(PointerEventType.Move, Offset(180f, y), type = PointerType.Touch, timeMillis = t)
                 scene.render(t * 1_000_000L)
-                // 손떨림(dy>0, minRevealPx=6f 미달)에 반응해 되돌아가면 안 된다 — 전체 구간에서 계속 늘거나 그대로다.
+                // 손떨림(dy>0, noiseFloorPx=3f 미달)에 반응해 되돌아가면 안 된다 — 전체 구간에서 계속 늘거나 그대로다.
                 assertTrue(
                     chrome.hidden >= prevHidden,
                     "손떨림 노이즈(dy=$dy)에 반응해 ${prevHidden}에서 ${chrome.hidden}로 되돌아갔다",
@@ -155,12 +154,41 @@ class PhoneFrameChromeTest {
     fun touchDragKeepsVisibleOnShortList() {
         // moonlet #240: 터치 드래그는 목록이 더 못 움직여도 부모에 pre-scroll을 보낸다. 내용이 첫 화면에 다 들어가는
         // 짧은 목록(홈처럼)은 손가락으로 위로 쓸어도 상단 바·탭 바가 그대로 보여야 한다(#224에서 정한 동작).
-        val chrome = ChromeVisibility(maxHidePx = 24f, minRevealPx = 6f)
+        val chrome = ChromeVisibility(maxHidePx = 24f)
         val scene = phoneFrameWithList(chrome, items = 3)
         try {
             scene.render(0)
             drag(scene, distance = 200f)
             assertEquals(0f, chrome.hidden)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun releasingMidwayWithoutFlingSnapsToHiddenEdge() {
+        // DV-414(Gmail의 snap): 손을 뗐을 때 절반을 훌쩍 넘게 숨어 있었으면 플링이 없으면 완전히 숨음으로 붙는다,
+        // 걸친 채로 두지 않는다. maxHidePx를 넉넉히 100으로 둬 터치 슬롭(처음 움직임 일부를 드래그로 안 치는 몫)이
+        // 비율을 흔들지 않게 한다.
+        val chrome = ChromeVisibility(maxHidePx = 100f, settleVelocityPx = 500f)
+        val scene = phoneFrameWithList(chrome, items = 40)
+        try {
+            scene.render(0)
+            drag(scene, distance = 90f)
+            assertEquals(1f, chrome.hidden, "절반을 훌쩍 넘게 숨었으니 완전히 숨음으로 붙어야 한다")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun releasingMidwayWithoutFlingSnapsToVisibleEdge() {
+        val chrome = ChromeVisibility(maxHidePx = 100f, settleVelocityPx = 500f)
+        val scene = phoneFrameWithList(chrome, items = 40)
+        try {
+            scene.render(0)
+            drag(scene, distance = 20f)
+            assertEquals(0f, chrome.hidden, "절반에 훌쩍 못 미쳤으니 완전히 보임으로 붙어야 한다")
         } finally {
             scene.close()
         }
