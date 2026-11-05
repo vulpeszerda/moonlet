@@ -97,10 +97,10 @@ class ShellSnapshotTest {
             Shot("todo-end", owner, Menu.CHECKLIST, screen(dir, "checklist"), scrollToEnd = true),
             Shot("tf-scrolled", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY),
             Shot("tf-ticket-end", owner, "tf", screen(dir, "tf-ticket"), scrollToEnd = true),
-            // Claude Code 세션(렌더러 8, 설계 AR-30 11.2): 맨 아래 고정 입력창이 떠 있는 탭 바 위에 온다('전체'에서 연 화면)
-            Shot("cc-session", owner, ALL, screen(dir, "admin-cc-session")),
+            // Claude Code 세션(렌더러 8, 설계 AR-30 11.2): 맨 아래 고정 입력창이 떠 있는 탭 바 위에 온다('그리핀' 탭에서 연 화면, LEADER-455)
+            Shot("cc-session", owner, "admin.cc", screen(dir, "admin-cc-session")),
             // 지난 대화를 위로 올려 읽는 중: 입력창이 앱 바와 짝으로 면 + 위 선(#242)
-            Shot("cc-session-up", owner, ALL, screen(dir, "admin-cc-session"), scrollUp = true),
+            Shot("cc-session-up", owner, "admin.cc", screen(dir, "admin-cc-session"), scrollUp = true),
         )
         val images = shots.associate { it.name to draw(it) }
         images.forEach { (name, image) -> File(out, "shell-$name.phone.png").writeBytes(png(image)) }

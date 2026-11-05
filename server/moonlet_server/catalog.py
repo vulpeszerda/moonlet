@@ -14,10 +14,10 @@ class Feature:
     group: str  # "main" | "admin"
     order: int
     icon: str  # ui/icons.py의 이름. 폰 하단 막대와 '전체' 화면에 그린다.
-    pin: int | None = None  # 폰 하단 막대 순서(작은 것부터, 권한 있는 것 최대 4개). None이면 '전체' 화면에서만 연다.
+    pin: int | None = None  # 폰 하단 막대 순서(작은 것부터, 권한 있는 것 최대 3개 — 앱 막대가 홈·전체 포함 5칸). None이면 '전체' 화면에서만 연다.
 
 
-# 폰 하단 막대는 [홈 · TF · 미디어 · 전체](집주인 결정 UP-101). '할 일'·'알림'은 막대에서 빠지고 홈·'전체' 화면에서 연다.
+# 폰 하단 막대는 [홈 · TF · 미디어 · 그리핀 · 전체](집주인 결정 UP-101에 그리핀을 더함 — 집주인 지시 LEADER-455). '할 일'·'알림'은 막대에서 빠지고 홈·'전체' 화면에서 연다.
 FEATURES: tuple[Feature, ...] = (
     Feature("home", "홈", "main", 0, "home"),  # 폰에서는 하단 막대 맨 왼쪽 칸이 이 이름·아이콘으로 연다
     # 앱 안 알림센터(UP-90). 키는 역할 데이터가 기대므로 옛 이름 messages 그대로 둔다.
@@ -39,7 +39,7 @@ OWNER_FEATURES: tuple[Feature, ...] = (
     Feature("admin.remote", "원격 조종", "admin", 125, "computer"),
     # 이 맥의 Claude Code 세션을 앱에서 연다(설계 AR-30). 화면 ui/screens/cc.py, 엔진은 따로 도는 ccengine(cc.py가 부른다).
     # 메뉴 이름은 집주인 결정 UP-189("그리핀"). 키 admin.cc와 코드 이름은 그대로.
-    Feature("admin.cc", "그리핀", "admin", 126, "terminal"),
+    Feature("admin.cc", "그리핀", "admin", 126, "terminal", pin=3),
 )
 OWNER_FEATURES_BY_KEY = {f.key: f for f in OWNER_FEATURES}
 
