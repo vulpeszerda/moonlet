@@ -16,11 +16,12 @@ from pathlib import Path
 from sqlalchemy import select
 
 from ... import claude_quota, tf
+from ...cc import EngineError, EngineOff
 from ...models import User, UserStatus
-from ..compat import ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER
+from ..compat import ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER, LINK_RENDERER
 from ..nodes import (
     back, badge, button, call, card, checkbox, chips, column, composer, copy, divider, empty_state, icon, icon_button, image,
-    image_picker, list_item, navigate, open_url, reload, row, screen, spacer, status, text, text_field, toast,
+    image_picker, list_item, navigate, open_menu, open_url, reload, row, screen, spacer, status, text, text_field, toast,
 )
 from ..nodes import count as nodes_count  # _section의 인자 이름 count와 겹치지 않게
 from .. import markdown as md
@@ -1238,6 +1239,23 @@ def _choice_row(choice: str, options) -> dict:
     )
 
 
+def _griffin_button(ctx: UiContext, node: tf.Node, t: dict):
+    """'이 지시를 낸 대화'(AR-32 4.5): 이 티켓의 trace 뿌리가 그리핀 대화에 이어져 있으면 그 대화를 여는 버튼.
+    집주인만(그리핀은 집주인 전용) · 렌더러 12 앱만(다른 메뉴의 화면까지 여는 open_menu route) · 엔진이 꺼져 있으면 없음."""
+    if not ctx.user.is_owner or ctx.client_version < LINK_RENDERER or node.id != ctx.app.state.settings.cc_tf_node:
+        return None
+    roots = {tf.trace_root(t.get("trace")), t.get("id")} - {None}
+    try:
+        links = [x for x in ctx.app.state.cc.tf_links() if x.get("root") in roots]
+    except (EngineOff, EngineError):
+        return None
+    if not links:
+        return None
+    link = max(tf.pick_sessions(links).values(), key=lambda x: (x.get("session_status") != "closed", x.get("session_updated_at") or 0))
+    label = "이어 얘기한 대화" if link.get("origin") == "continue" else "이 지시를 낸 대화"
+    return button(label, open_menu("admin.cc", "admin.cc/session", s=link["session_id"]), variant="text", icon="chat")
+
+
 @ui_screen("tf/ticket")
 def ticket_screen(ctx: UiContext) -> dict:
     node = _node(ctx)
@@ -1317,7 +1335,9 @@ def ticket_screen(ctx: UiContext) -> dict:
     copy_id = copy(tid, f"{tid} 복사했어요") if ctx.client_version >= COPY_RENDERER else None
     wait = _ticket_wait(ctx, node, t, waiting) if is_open and t["to_addr"] not in HUMAN_ADDRS else {"pill": _status_pill(t["status"]), "text": None}
     # 드물게 쓰는 동작이라 작은 글자 버튼으로(LEADER-191). 대화창 모양에서는 스레드와 입력 바 사이가 아니라 티켓 정보 끝에
-    rare = (cancellable or runs) and row(
+    griffin = _griffin_button(ctx, node, t)
+    rare = (cancellable or runs or griffin) and row(
+        griffin,
         *[button(f"로그 {r}", navigate("tf/log", node=node.id, run=r), variant="text") for r in runs],
         cancellable and button("지시 취소", call("cancel", confirm="이 지시를 취소할까요?"), variant="text"),
         spacing="xs", wrap=True,

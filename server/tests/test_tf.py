@@ -1664,6 +1664,108 @@ def test_griffin_off_falls_back_to_tf_push(env):
     assert watcher.griffin_new == {}
 
 
+def _v(client, headers, route, version, **params):
+    return client.post("/api/ui/screen", json={"route": route, "params": params},
+                       headers=headers | {"X-Moonlet-UI": str(version)}).json()
+
+
+def _act(client, headers, route, name, version=12, params=None, args=None, form=None):
+    body = {"route": route, "params": params or {}, "action": name, "args": args or {}, "form": form or {}}
+    return client.post("/api/ui/action", json=body, headers=headers | {"X-Moonlet-UI": str(version)})
+
+
+def _griffin(env):
+    from cc_fixtures import FakeEngine
+    from moonlet_server.ui.screens import cc as ui
+    client, bin_dir = env
+    client.app.state.cc = FakeEngine()
+    client.app.state.settings.cc_tf_node = "tftf:/"
+    for cache in (ui._TF_BOARDS, ui._TF_PREFIXES, ui._TF_ANSWERS):
+        cache.clear()
+    return client, bin_dir, login(client, OWNER), ui
+
+
+def test_decision_card_answers_tf_directly(env):
+    """결정 카드(AR-32 4.5): tf가 준 선택지 버튼 + 코멘트 칸. 누르면 서버가 바로 `human apply`(집주인 이름) — Claude 턴을 거치지 않는다.
+    코멘트가 필요한 답은 코멘트 없이 막고, inbox에서 빠지면(여기서든 tf 메뉴에서든 답함) 카드가 "답함" 줄로 바뀐다."""
+    client, bin_dir, owner, ui = _griffin(env)
+    page = _v(client, owner, "admin.cc/session", 12, s="8")
+    labels = [n.get("label") for n in walk(page["body"]) if n.get("type") == "button"]
+    assert {"A: 작게 (추천)", "B: 크게", "기각", "보류", "다른 방향", "tf에서 보기"} <= set(labels)
+    assert "다른 방향은 코멘트를 적어야 해요" in texts(page)
+    btn = next(n for n in walk(page["body"]) if n.get("type") == "button" and n.get("label") == "B: 크게")
+    assert btn["action"]["args"] == {"node": "tftf:/", "ticket": "UP-10", "choice": "B: 크게"}
+
+    r = _act(client, owner, "admin.cc/session", "tf_answer", params={"s": "8"}, args={**btn["action"]["args"], "choice": "다른 방향"})
+    assert r.status_code == 400 and "코멘트" in r.json()["detail"]
+    r = _act(client, owner, "admin.cc/session", "tf_answer", params={"s": "8"}, args=btn["action"]["args"],
+             form={"tfnote_UP-10": "알림 많아 보여"})
+    assert r.status_code == 200, r.text
+    call_ = applied(bin_dir)
+    assert "- UP-10 | B: 크게 | 알림 많아 보여" in call_["stdin"] and f"--user={OWNER}" in call_["args"]
+    # 하위 노드·모르는 노드에는 답하지 않는다
+    for node in ("tftf:/DV", "nope:/"):
+        assert _act(client, owner, "admin.cc/session", "tf_answer", params={"s": "8"},
+                    args={**btn["action"]["args"], "node": node}).status_code == 400
+
+    _set_board_inbox(bin_dir, BOARD["inbox"][:2])  # UP-10이 inbox에서 빠짐 = 답함
+    ui._TF_BOARDS.clear()
+    page = _v(client, owner, "admin.cc/session", 12, s="8")
+    assert not [n for n in walk(page["body"]) if n.get("type") == "button" and n.get("label") == "B: 크게"]
+    assert any(t.startswith("답함") for t in texts(page))
+
+
+def test_ticket_numbers_link_to_tf_only_on_renderer_12(env):
+    """Claude 글 안 번호 자동 링크(4.5): 이 tf의 접두어(board에 보이는 번호 + UP)에 맞는 것만. `UTF-8` 같은 글자, 코드 안 번호는 그대로.
+    링크는 앱 안 주소 `moonlet://tf/ticket?…` — 렌더러 12 앱만 받으므로 11 이하에는 넣지 않는다."""
+    from moonlet_server.ui.screens.cc import link_tickets, ticket_pattern
+    from moonlet_server.ui.markdown import blocks
+    pattern = ticket_pattern(BOARD)
+    node = {"type": "column", "children": blocks("DV-45가 끝났고 UP-7도 왔어요. UTF-8·AB-3·`DV-46`은 아님", rich=True)}
+    link_tickets(node, {"pattern": pattern, "node": "moonlet:/"})
+    runs = next(n for n in walk(node) if n.get("type") == "text")["runs"]
+    linked = [(r["text"], r["url"]) for r in runs if r.get("url")]
+    assert linked == [("DV-45", "moonlet://tf/ticket?node=moonlet:/&t=DV-45"), ("UP-7", "moonlet://tf/ticket?node=moonlet:/&t=UP-7")]
+    assert any(r.get("code") and r["text"] == "DV-46" and not r.get("url") for r in runs)
+    assert "".join(r["text"] for r in runs) == "DV-45가 끝났고 UP-7도 왔어요. UTF-8·AB-3·DV-46은 아님"
+
+    client, bin_dir, owner, ui = _griffin(env)
+    from cc_fixtures import TF_EVENTS, _ev
+    TF_EVENTS.append(_ev(9, "text", {"text": "UP-10 결정을 기다려요"}, 8))
+    try:
+        for version, want in ((12, ["moonlet://tf/ticket?node=tftf:/&t=UP-10"]), (11, [])):
+            page = _v(client, owner, "admin.cc/session", version, s="8")
+            urls = [r["url"] for n in walk(page["body"]) for r in n.get("runs") or [] if (r.get("url") or "").startswith("moonlet://tf")]
+            assert urls == want, version
+    finally:
+        TF_EVENTS.pop()
+
+
+def test_ticket_screen_opens_the_griffin_chat_that_sent_it(env):
+    """tf 티켓 화면의 '이 지시를 낸 대화'(4.5): trace 뿌리(없으면 티켓 자신)가 연결 표에 있으면 그 그리핀 대화를 연다.
+    집주인 · 렌더러 12 앱 · 그리핀 노드만. 엔진이 꺼져 있으면 버튼 없이 화면은 그대로."""
+    client, bin_dir, owner, ui = _griffin(env)
+
+    def chat_buttons(version=12):
+        page = _v(client, owner, "tf/ticket", version, node="tftf:/", t="UP-10")
+        return [n["action"] for n in walk(page["body"]) if n.get("type") == "button" and n.get("label") == "이 지시를 낸 대화"]
+    assert chat_buttons() == [{"type": "open_menu", "key": "admin.cc", "route": "admin.cc/session", "params": {"s": "8"}}]
+    assert chat_buttons(11) == []
+    client.app.state.cc.off = True
+    assert chat_buttons() == []
+
+
+def test_delegate_button_sends_fixed_message(env):
+    """'tf에 맡기기'(4.5): 입력창 줄의 글자 버튼 하나 — 정해진 메시지를 보낸다. 지시는 Claude가 send 도구로, 확인 카드를 거쳐 간다."""
+    client, bin_dir, owner, ui = _griffin(env)
+    page = _v(client, owner, "admin.cc/session", 12, s="3")
+    tools = page["composer"]["tools"]
+    assert [t.get("label") for t in tools][1] == "tf에 맡기기"
+    assert _act(client, owner, "admin.cc/session", "tf_delegate", params={"s": "3"}).status_code == 200
+    sent = [c for c in client.app.state.cc.calls if c[0] == "send"][-1]
+    assert sent[1] == 3 and "mcp__moonlet_tf__send" in sent[2]
+
+
 def test_trace_root_and_pick_sessions():
     assert tf.trace_root("/:LEADER-479") == "LEADER-479"
     assert tf.trace_root("/DV:DV-3") == "DV-3"
