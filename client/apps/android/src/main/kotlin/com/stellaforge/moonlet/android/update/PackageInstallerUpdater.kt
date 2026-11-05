@@ -32,14 +32,26 @@ class PackageInstallerUpdater(private val app: Application) : AppInstaller {
         release: AppRelease,
         download: UpdateDownload,
         onProgress: (Float) -> Unit,
-    ): InstallResult = withContext(Dispatchers.IO) {
+    ): InstallResult {
         if (!app.packageManager.canRequestPackageInstalls()) {
             app.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-            return@withContext InstallResult.NeedsPermission
+            return InstallResult.NeedsPermission
         }
+        // 받기·검증·설치 시작은 포그라운드 서비스가 맡는다. 앱을 내려도 끊기지 않는다(LEADER-446).
+        return UpdateDownloadService.run(
+            app,
+            UpdateDownloadService.Task(release, onProgress) { progress -> downloadAndInstallNow(release, download, progress) },
+        )
+    }
+
+    private suspend fun downloadAndInstallNow(
+        release: AppRelease,
+        download: UpdateDownload,
+        onProgress: (Float) -> Unit,
+    ): InstallResult = withContext(Dispatchers.IO) {
         val apk = try {
             downloadVerified(release, download, onProgress)
         } catch (e: Exception) {
