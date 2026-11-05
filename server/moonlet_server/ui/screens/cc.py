@@ -302,6 +302,18 @@ def user_bubble(body: str | None, files: list[dict]) -> dict:
     )
 
 
+LOW_CONTEXT = 20  # 이 %(남은 양) 이하면 턴 끝 줄을 눈에 띄게
+
+
+def context_left(d: dict) -> int | None:
+    """턴 끝 데이터 → 컨텍스트 남은 %(0~100). 마지막 호출의 토큰(엔진이 붙임) ÷ Claude Code가 준 창 크기.
+    둘 중 하나라도 없으면(엔진이 붙이기 전의 옛 턴 등) None — 짐작한 창 크기로 채우지 않는다."""
+    used, size = d.get("context_tokens"), d.get("context_window")
+    if not isinstance(used, int) or not isinstance(size, int) or size <= 0:
+        return None
+    return max(0, min(100, 100 + (-used * 100 // size)))  # 쓴 양은 올림 — 남은 양을 부풀리지 않는다
+
+
 def event_node(ev: dict, link=None, spans: bool = False, rich: bool = False) -> dict | None:
     """저장된 이벤트 하나 → 노드(그리지 않는 것은 None). 순수 함수.
     link(path) → 그 파일을 받는 명령. 올린 파일과 Claude가 만들거나 고친 파일(Write·Edit 등)에 [받기]를 붙인다.
@@ -326,9 +338,12 @@ def event_node(ev: dict, link=None, spans: bool = False, rich: bool = False) -> 
     if kind == "turn_end":
         if d.get("status") == "error":
             return text(inline(f"턴 실패: {d.get('error') or d.get('result') or ''}"), style="label_small", color="danger")
+        left = context_left(d)
         bits = [f"{(d.get('duration_ms') or 0) / 1000:.0f}초" if d.get("duration_ms") else "",
-                f"${d['cost_usd']:.2f}" if isinstance(d.get("cost_usd"), (int, float)) else ""]
-        return text(" · ".join(["턴 끝", *[b for b in bits if b]]), style="label_small", color="text_muted")
+                f"컨텍스트 {left}% 남음" if left is not None else ""]
+        # 금액은 빼고 컨텍스트 남은 양(DV-429, 사람 지시). 20% 이하면 곧 자동 압축되니 주황으로.
+        return text(" · ".join(["턴 끝", *[b for b in bits if b]]), style="label_small",
+                    color="warning" if left is not None and left <= LOW_CONTEXT else "text_muted")
     if kind == "notice":  # 엔진 안내는 `경로`처럼 마크다운이라 기호를 걷어 낸다(#235). 도구 요약은 명령 원문이라 그대로 둔다.
         return text(inline(d.get("text", "")), style="label_small", color="text_muted")
     if kind == "answer":

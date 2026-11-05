@@ -92,7 +92,8 @@ cd server && uv run pytest
 MD_EVENTS = [
     _ev(1, "user", {"text": "지금 세션 잘동작하나? 너가 말하는게 너무 눈에 안들어오는데 왜지"}, 6),
     _ev(2, "text", {"text": MD_ANSWER}, 6),
-    _ev(3, "turn_end", {"status": "ok", "cost_usd": 0.62, "duration_ms": 22000, "num_turns": 1}, 6),
+    _ev(3, "turn_end", {"status": "ok", "cost_usd": 0.62, "duration_ms": 22000, "num_turns": 1,
+                        "context_tokens": 74000, "context_window": 200000}, 6),  # 컨텍스트 63% 남음
 ]
 
 
@@ -144,7 +145,8 @@ class FakeEngine:
         self._go("events", sid, limit)
         if sid == 2:
             return [_ev(1, "user", {"text": "README 첫 줄 읽어 줘"}, 2), _ev(2, "text", {"text": "README 첫 줄은 ‘# Moonlet — 작업 가이드’예요"}, 2),
-                    _ev(3, "turn_end", {"status": "ok", "cost_usd": 0.04, "duration_ms": 8200, "num_turns": 2}, 2),
+                    _ev(3, "turn_end", {"status": "ok", "cost_usd": 0.04, "duration_ms": 8200, "num_turns": 2,
+                                        "context_tokens": 166000, "context_window": 200000}, 2),  # 17% — 주황
                     # 올린 파일·Claude가 고친 파일에는 [받기](P3)
                     _ev(4, "user", {"text": "README 맨 끝에 이 메모를 한 줄 더해 줘", "files": [
                         {"name": "메모.txt", "path": "/Users/stella/srv/moonlet/data/cc/uploads/2/1-메모.txt"}]}, 2),
@@ -158,6 +160,7 @@ class FakeEngine:
             return [_ev(1, "user", {"text": "시험 어떻게 돌려?"}, 1),
                     _ev(2, "text", {"text": "서버 시험은 이렇게 돌려요.\n\n```\ncd server && uv run pytest\n```\n\n"
                                             "자세한 건 [CLAUDE.md](https://github.com/vulpeszerda/moonlet/blob/main/CLAUDE.md)에 있어요."}, 1),
+                    # 컨텍스트 값이 붙기 전의 옛 턴(DV-429 전): 시간만
                     _ev(3, "turn_end", {"status": "ok", "cost_usd": 0.02, "duration_ms": 5100, "num_turns": 1}, 1)]
         return EVENTS[-limit:]
 

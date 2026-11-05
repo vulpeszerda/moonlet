@@ -59,6 +59,7 @@ class Turn:
     todos: list = field(default_factory=list)
     tool: str | None = None
     subagents: int = 0
+    context_tokens: int | None = None  # 마지막 본 대화 호출의 컨텍스트 토큰. 압축되면 비운다(다음 호출 값으로 다시)
 
 
 def build_env(base: dict, extra: dict) -> dict:
@@ -430,8 +431,12 @@ class Engine:
                     elif kind == "subagent":
                         turn.subagents += 1
                         self._live(sid)
+                    elif kind == "context":
+                        turn.context_tokens = data["tokens"]
+                    elif kind == "compacted":
+                        turn.context_tokens = None
                     elif kind == "turn_end":
-                        result = data
+                        result = {**data, "context_tokens": turn.context_tokens}
                     else:
                         if kind == "turn_start":
                             self.store.update_session(sid, started=1, claude_session_id=data.get("claude_session_id"))
