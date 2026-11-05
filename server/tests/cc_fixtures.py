@@ -72,10 +72,28 @@ TF_EVENTS = [
     _ev(2, "text", {"text": "지시 초안을 썼어요. 확인 카드에서 [보내기]를 눌러 주세요."}, 8),
     _ev(3, "tf_ticket", {"ticket": "LEADER-301", "title": "그리핀 로그 화면 정리", "node": "tftf:/"}, 8),
     _ev(4, "tf_notice", {"items": [{"ticket": "UP-120", "kind": "report", "title": "PR 머지"}], "wake": "pending"}, 8),
-    _ev(5, "tf_ask", {"ticket": "UP-121", "title": "앱 배포할까요", "kind": "decision", "choices": ["채택", "기각"]}, 8),
+    # 결정 카드(AR-32 4.5): 스냅샷 board의 inbox에 있는 UP-10 — 아직 답을 기다린다
+    _ev(5, "tf_ask", {"ticket": "UP-10", "title": "알림 화면을 새로 만들까요?", "kind": "decision", "node": "tftf:/",
+                      "choices": ["A: 작게 (추천)", "B: 크게", "기각", "보류", "다른 방향"],
+                      "question": "알림 화면이 길어져 찾기 어렵다는 말이 있었어요. 작게 다듬을지 새로 만들지 골라 주세요."}, 8),
     _ev(6, "tf_unwoken", {"items": [{"ticket": "UP-122", "kind": "report", "title": "서버 반영"}], "reason": "limit",
                           "text": "자동 요약 한도를 넘어 알림만 남겼어요"}, 8),
 ]
+# 결정 카드 장면(AR-32 2단계): 답한 결정(UP-9, 스냅샷 show가 결과를 준다) · 답을 기다리는 결정(UP-10, board inbox)
+TF_ASK_SESSION = _s(13, "알림 화면 손보기", "idle", "", 200)
+TF_ASK_EVENTS = [
+    _ev(1, "tf_notice", {"items": [{"ticket": "UP-9", "kind": "decision", "title": "알림 묶기 방식"}], "wake": "pending"}, 13),
+    _ev(2, "tf_ask", {"ticket": "UP-9", "title": "알림 묶기 방식", "kind": "decision", "node": "tftf:/",
+                      "choices": ["채택", "기각"], "question": "같은 종류 알림을 하나로 묶을까요?"}, 13),
+    _ev(3, "text", {"text": "UP-9는 '채택'으로 답하셨어요. 이어서 UP-10 결정이 왔어요 — 아래 카드에서 골라 주세요."}, 13),
+    _ev(4, "turn_end", {"status": "ok", "duration_ms": 7000}, 13),
+    _ev(5, "tf_ask", {"ticket": "UP-10", "title": "알림 화면을 새로 만들까요?", "kind": "decision", "node": "tftf:/",
+                      "choices": ["A: 작게 (추천)", "B: 크게", "기각", "보류", "다른 방향"],
+                      "question": "알림 화면이 길어져 찾기 어렵다는 말이 있었어요. 작게 다듬을지 새로 만들지 골라 주세요."}, 13),
+]
+# 연결 표(엔진 cc_tf_links): 세션 8이 UP-10의 뿌리를 냈다(시험용 — SHOW의 trace가 없어 티켓 번호 자신이 뿌리)
+TF_LINKS = [{"id": 1, "session_id": 8, "node": "tftf:/", "root": "UP-10", "title": "알림 화면", "origin": "send",
+             "session_status": "running", "session_updated_at": NOW}]
 # 티켓 카드만 보이는 짧은 대화(AR-32 스크린샷): 보낸 지시 둘(하나는 진행 중, 하나는 board에 없어 '끝남') · 알림 줄.
 TF_CARD_SESSION = _s(11, "오늘 보고 정리 맡기기", "idle", "", 120)
 TF_CARD_EVENTS = [
@@ -230,8 +248,8 @@ class FakeEngine:
 
     def session(self, sid):
         self._go("session", sid)
-        s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION]
-                  if s["id"] == sid), None)
+        s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
+                              TF_ASK_SESSION] if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
         return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": ASKS.get(sid, [])}
@@ -260,6 +278,8 @@ class FakeEngine:
             return CHAT_EVENTS[-limit:]
         if sid == 11:
             return TF_CARD_EVENTS[-limit:]
+        if sid == 13:
+            return TF_ASK_EVENTS[-limit:]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)
@@ -301,6 +321,10 @@ class FakeEngine:
     def answer(self, ask_id, choice):
         self._go("answer", ask_id, choice)
         return {}
+
+    def tf_links(self, sid=None):
+        self._go("tf_links", sid)
+        return [x for x in TF_LINKS if sid is None or x["session_id"] == sid]
 
     def set_options(self, sid, fields):
         self._go("set_options", sid, fields)

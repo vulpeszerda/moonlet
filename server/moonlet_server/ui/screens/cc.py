@@ -26,6 +26,7 @@ base64로 실어 보내므로 4개까지(요청 크기). 엔진 호출은 cc.Eng
 """
 
 import math
+import re
 import time
 from datetime import datetime
 
@@ -920,9 +921,11 @@ def event_node(ev: dict, link=None, spans: bool = False, rich: bool = False, tf:
         return text(f"답: {d.get('choice', '')}", style="label_small", color="text_muted")
     if kind == "tf_ticket" and tf is not None:  # tf에 맡긴 지시 → 티켓 카드(AR-32 4.2)
         return tf_ticket_card(d, tf)
+    if kind == "tf_ask" and tf is not None:  # 결정 카드(AR-32 4.5) — 같은 티켓 카드가 또 오면 마지막 것만
+        return tf_ask_card(d, tf) if tf["last_ask"].get(d.get("ticket")) == ev.get("seq") else None
     if kind in ("tf_notice", "tf_unwoken"):
         return tf_notice_line(kind, d, tf is not None and kind == "tf_unwoken" and d.get("reason") == "limit")
-    if kind in TF_LINES:  # 카드를 그릴 정보가 없을 때(시험·옛 화면)와 결정 카드(다음 단계)는 한 줄로
+    if kind in TF_LINES:  # 카드를 그릴 정보가 없을 때(시험·옛 화면)는 한 줄로
         return text(inline(tf_line(kind, d)), style="label_small", color="text_muted", max_lines=3)
     return None
 
@@ -931,7 +934,12 @@ TF_KIND = {"report": "보고", "decision": "결정 요청", "done": "끝남"}
 TF_LINES = ("tf_ticket", "tf_notice", "tf_unwoken", "tf_ask")
 TF_TTL = 5.0  # 대화 화면이 board를 다시 읽는 간격(초) — 실시간 갱신이 잦아도 tf를 한 번만 부른다
 _TF_BOARDS: dict[str, tuple[float, dict | None]] = {}  # 노드 → (읽은 시각, board 또는 못 읽음)
+PREFIX_TTL = 300.0  # 티켓 번호 접두어(모듈 구성)는 잘 안 바뀐다
+_TF_PREFIXES: dict[str, tuple[float, re.Pattern | None]] = {}  # 노드 → (읽은 시각, 번호 정규식)
+_TF_ANSWERS: dict[str, str] = {}  # 답한 결정 → "답함" 줄(끝난 티켓은 바뀌지 않으니 한 번만 show)
 SUMMARIZE = "tf 소식({tickets})을 mcp__moonlet_tf__show로 읽고 3줄 안으로 요약해 줘. 짚을 점도 말해 줘."
+DELEGATE = ("지금까지 얘기한 것을 tf 지시로 맡기려 한다. 첫 줄 요약·배경·약어 풀기 형식으로 초안을 쓰고 "
+            "mcp__moonlet_tf__send로 보내라(보내기 전 확인 카드가 뜬다).")
 
 
 def tf_line(kind: str, d: dict) -> str:
@@ -970,17 +978,47 @@ def tf_board(ctx: UiContext, node_id: str) -> dict | None:
     return board
 
 
-def tf_states(ctx: UiContext, events: list[dict]) -> dict:
-    """대화의 티켓 카드를 채울 것: {"v": 렌더러, "tickets": {티켓: (상태, 담당 이름)}, "read": 읽은 노드}.
-    노드마다 board 한 번. board에 없는 티켓은 끝난 지 오래된 것이다("끝남").
-    하위 일을 기다리는 지시의 담당은 그 하위 일을 하는 모듈이다(지시는 리더에 있지만 일은 블로커가 한다)."""
+def tf_node(ctx: UiContext, node_id: str):
+    return next((n for n in tfcore.load_nodes(ctx.app.state.settings) if n.id == node_id), None)
+
+
+def ticket_pattern(board: dict) -> re.Pattern | None:
+    """그 tf의 티켓 번호 꼴(`LEADER-123`). 접두어는 board에 보이는 티켓 번호에서 모은다 + 사람 앞 UP.
+    `UTF-8`·`ISO-8601` 같은 글자는 접두어가 아니라 잡히지 않는다."""
+    ids = [x.get("id") or "" for m in board.get("modules") or [] for k in ("todo", "doing", "blocked", "closed")
+           for x in m.get(k) or []] + [i.get("id") or "" for i in board.get("inbox") or []]
+    prefixes = {i.rsplit("-", 1)[0] for i in ids if tfcore.TICKET_ID.match(i)} | {"UP"}
+    # 경계는 영문·숫자로만 본다 — "DV-45가"처럼 조사가 바로 붙는다
+    return re.compile(r"(?<![A-Za-z0-9_-])(?:" + "|".join(sorted(map(re.escape, prefixes), key=len, reverse=True))
+                      + r")-\d+(?![A-Za-z0-9_-])")
+
+
+def tf_prefix(ctx: UiContext, node_id: str) -> re.Pattern | None:
+    hit = _TF_PREFIXES.get(node_id)
+    if hit and time.time() - hit[0] < PREFIX_TTL:
+        return hit[1]
+    board = tf_board(ctx, node_id)
+    pattern = ticket_pattern(board) if board is not None else None
+    _TF_PREFIXES[node_id] = (time.time(), pattern)
+    return pattern
+
+
+def tf_states(ctx: UiContext, events: list[dict], links: bool = True) -> dict:
+    """대화의 tf 카드를 채울 것. 노드마다 board 한 번(5초 기억).
+      tickets: {티켓: (상태, 담당 이름)} — board에 없는 티켓은 끝난 지 오래된 것("끝남"). 하위 일을 기다리는 지시의 담당은
+               그 하위 일을 하는 모듈이다(지시는 리더에 있지만 일은 블로커가 한다).
+      inbox: 읽은 노드마다 답을 기다리는 티켓 · answered: 답한 결정의 "답함" 줄 · last_ask: 티켓마다 마지막 결정 카드 이벤트
+      pattern·node: 글 안 티켓 번호를 링크로 만들 정규식과 노드(렌더러 12 이상, links일 때만 — 4.5)."""
     states: dict[str, tuple[str, str]] = {}
     read: set[str] = set()
-    for node_id in {(e.get("data") or {}).get("node") for e in events if e.get("kind") == "tf_ticket"} - {None, ""}:
+    inbox: set[str] = set()
+    tf_events = [e for e in events if e.get("kind") in ("tf_ticket", "tf_ask")]
+    for node_id in {(e.get("data") or {}).get("node") for e in tf_events} - {None, ""}:
         board = tf_board(ctx, node_id)
         if board is None:
             continue
         read.add(node_id)
+        inbox.update(i.get("id") for i in board.get("inbox") or [])
         waits: dict[str, list[str]] = {}
         for m in board.get("modules") or []:
             name = tf_ui._module_name(m, board.get("leader", ""))
@@ -993,7 +1031,101 @@ def tf_states(ctx: UiContext, events: list[dict]) -> dict:
             busy = [states[b][1] for b in blockers if states.get(b, ("closed",))[0] in ("todo", "doing", "blocked")]
             if busy:
                 states[tid] = ("blocked", busy[0])
-    return {"v": ctx.client_version, "tickets": states, "read": read}
+    last_ask = {(e.get("data") or {}).get("ticket"): e.get("seq") for e in tf_events if e.get("kind") == "tf_ask"}
+    answered = {}
+    for e in tf_events:
+        d = e.get("data") or {}
+        tid = d.get("ticket")
+        if e.get("kind") == "tf_ask" and d.get("node") in read and tid not in inbox:
+            answered[tid] = tf_answered(ctx, d["node"], tid)
+    node_id = ctx.app.state.settings.cc_tf_node
+    pattern = tf_prefix(ctx, node_id) if links and ctx.client_version >= LINK_RENDERER else None
+    return {"v": ctx.client_version, "tickets": states, "read": read, "inbox": inbox, "answered": answered,
+            "last_ask": last_ask, "pattern": pattern, "node": node_id}
+
+
+def tf_answered(ctx: UiContext, node_id: str, tid: str) -> str:
+    """답한(또는 inbox에서 빠진) 결정의 한 줄: tf show의 결과 첫 줄. 끝난 것은 바뀌지 않아 한 번만 읽는다."""
+    if tid in _TF_ANSWERS:
+        return _TF_ANSWERS[tid]
+    node = tf_node(ctx, node_id)
+    try:
+        t = ctx.app.state.tf.show(node, tid) if node is not None else None
+    except tfcore.TfError:
+        t = None
+    if t is None:
+        return "답함"  # 못 읽으면 기억하지 않고 다음에 다시
+    first = next((ln.strip() for ln in str(t.get("result") or "").splitlines() if ln.strip()), "")
+    line = f"답함: {first[:120]}" if first else f"답함 · {tf_ui.STATUS_LABELS.get(t.get('status'), t.get('status') or '')}"
+    if t.get("status") in tfcore.CLOSED_STATUSES:
+        _TF_ANSWERS[tid] = line
+    return line
+
+
+def tf_ask_card(d: dict, tf_info: dict) -> dict:
+    """결정 카드(AR-32 4.5): 번호 · 제목 · 질문 · tf가 준 선택지 버튼 + 코멘트 칸. 버튼은 서버가 바로 tf에 답한다
+    (Claude 턴을 거치지 않고 시간 제한도 없다). inbox에서 빠졌으면(여기든 tf 메뉴든 이미 답함) "답함: …" 줄."""
+    tid, node_id = str(d.get("ticket") or ""), str(d.get("node") or "")
+    word = TF_KIND.get(d.get("kind"), "결정 요청")
+    answered = tf_info["answered"].get(tid)
+    choices = [str(c) for c in d.get("choices") or []] or ["확인"]
+    open_ticket = tf_info["v"] >= LINK_RENDERER and button(
+        "tf에서 보기", open_menu("tf", "tf/ticket", node=node_id, t=tid), variant="text")
+    if answered:
+        return card(
+            text(f"{word} · {tid}", style="label_small", color="text_muted"),
+            text(d.get("title") or tid, style="title_small", max_lines=2),
+            row(icon("check_circle", size="s", color="text_muted"),
+                text(answered, style="body_small", color="text_muted", max_lines=2, weight=1), open_ticket,
+                spacing="sm", align="center"),
+        )
+    needs = [c for c in choices if c in tf_ui.NEEDS_COMMENT]
+    return card(
+        row(text(f"{word} · {tid}", style="label_small", color="text_muted", weight=1), open_ticket,
+            spacing="sm", align="center"),
+        text(d.get("title") or tid, style="title_small", max_lines=2),
+        d.get("question") and text(inline(d["question"]), style="body_small", color="text_muted", max_lines=8),
+        row(*[button(c, call("tf_answer", node=node_id, ticket=tid, choice=c), variant="filled" if i == 0 else "outlined")
+              for i, c in enumerate(choices)], spacing="sm", wrap=True),
+        text_field(f"tfnote_{tid}", placeholder="코멘트(선택)", multiline=True),
+        needs and text(f"{'·'.join(needs)}{tf_ui._josa(needs[-1], '은')} 코멘트를 적어야 해요", style="label_small",
+                       color="text_muted"),
+        variant="tinted",
+    )
+
+
+def link_tickets(node, tf_info: dict | None):
+    """Claude 글 안의 tf 티켓 번호를 tf 티켓 화면 링크로(렌더러 12, 4.5). 코드·이미 링크인 조각은 건드리지 않는다."""
+    pattern = tf_info and tf_info.get("pattern")
+    if not pattern:
+        return node
+    url = lambda tid: f"moonlet://tf/ticket?node={tf_info['node']}&t={tid}"  # noqa: E731 — 앱은 값을 디코딩하지 않는다
+    for n in walk_nodes(node):
+        if n.get("type") != "text" or not pattern.search(n.get("text") or ""):
+            continue
+        out = []
+        for part in n.get("runs") or [{"text": n["text"]}]:
+            if part.get("code") or part.get("url"):
+                out.append(part)
+                continue
+            at = 0
+            for m in pattern.finditer(part["text"]):
+                out.append({**part, "text": part["text"][at:m.start()]})
+                out.append({**part, "text": m.group(0), "url": url(m.group(0))})
+                at = m.end()
+            out.append({**part, "text": part["text"][at:]})
+        n["runs"] = [p for p in out if p["text"]]
+    return node
+
+
+def walk_nodes(node):
+    if isinstance(node, dict):
+        yield node
+        for v in node.values():
+            yield from walk_nodes(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from walk_nodes(v)
 
 
 def tf_ticket_card(d: dict, tf_info: dict) -> dict:
@@ -1146,7 +1278,7 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
         elif kind == "text":
             if d.get("model") and not answer:  # OpenRouter: 답마다 맨 위에 그 답을 한 모델 이름(AR-33 4.8)
                 out.append(text(short_model(d["model"]), style="label_medium", color="text_muted"))
-            out.append(_answer(d.get("text", ""), True, True))
+            out.append(link_tickets(_answer(d.get("text", ""), True, True), tf))
             if d.get("text", "").strip():
                 answer.append(d["text"].strip())
         elif kind == "turn_end" and d.get("status") == "error":
@@ -1368,7 +1500,7 @@ def session_screen(ctx: UiContext) -> dict:
     ask_cards = [ask_card(a, v) for a in asks]
     extra = {}
     v12 = v >= SHEET_RENDERER
-    tf_info = tf_states(ctx, events)
+    tf_info = tf_states(ctx, events, links=not chat_s)  # OpenRouter 채팅은 tf와 잇지 않는다(AR-34 4.8)
     # 12는 Claude 앱 모양(시각 구분선·말풍선·접힌 도구 줄·움직이는 점, 모델은 입력창 칩).
     # 10~11은 상태·레포를 상단 바 부제로 올리고(DV-404), 대화는 말한 사람 이름 줄로 나눈다.
     # 8~9는 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
@@ -1411,8 +1543,10 @@ def session_screen(ctx: UiContext) -> dict:
             attach=None if closed else attach_picker(v),
             # OpenRouter 모델은 수백 개라 바텀시트 대신 찾기가 있는 고르기 화면으로
             tools=None if closed else [button(s.get("model_name") or short_model(s.get("model")),
-                                              navigate("admin.cc/models", b=backend_of(s), s=sid), variant="tonal")
-                                       if chat_s else button(model_chip_label(s), model_sheet(s), variant="tonal")],
+                                              navigate("admin.cc/models", b=backend_of(s), s=sid), variant="tonal")] if chat_s
+            else [button(model_chip_label(s), model_sheet(s), variant="tonal"),
+                  # 지금까지 얘기를 tf 지시로(AR-32 4.5) — 보내기 전 확인은 tf_send 카드가 한다
+                  button("tf에 맡기기", call("tf_delegate"), variant="text")],
             menu=plus_menu(s), stop=stoppable and call("stop") or None,
         )
     else:
@@ -1445,6 +1579,31 @@ def send(ctx: UiContext):
         raise UiError("메시지를 적어 주세요")
     _call(_engine(ctx).send, sid, msg, files)
     return None  # 같은 화면을 다시 그려 입력 칸·첨부를 비운다
+
+
+@ui_action("admin.cc/session", "tf_delegate")
+def tf_delegate(ctx: UiContext):
+    """[tf에 맡기기]: 정해진 메시지 한 통 — Claude가 초안을 쓰고 send 도구를 부르면 확인 카드가 뜬다(새 장치가 아니라 버튼 하나)."""
+    _owner_only(ctx)
+    _call(_engine(ctx).send, _sid(ctx), DELEGATE)
+    return None
+
+
+@ui_action("admin.cc/session", "tf_answer")
+def tf_answer(ctx: UiContext):
+    """결정 카드 버튼 → tf에 바로 답한다(`human apply`, 집주인 이름 — tf 메뉴의 답하기와 같은 길). Claude 턴을 거치지 않는다."""
+    _owner_only(ctx)
+    tid, choice, node_id = str(ctx.arg("ticket") or ""), str(ctx.arg("choice") or ""), str(ctx.arg("node") or "")
+    node = next((n for n in tf_ui._visible_nodes(ctx) if n.id == node_id), None)
+    if node is None or not node.is_root or not tfcore.TICKET_ID.match(tid) or not choice:
+        raise UiError("잘못된 요청입니다")
+    note = ctx.text(f"tfnote_{tid}")
+    if choice in tf_ui.NEEDS_COMMENT and not note:
+        raise UiError(f"'{choice}'{tf_ui._josa(choice, '은')} 코멘트를 적어 주세요")
+    tf_ui._answered(tf_ui._tf(ctx.app.state.tf.answer, node, ctx.user, [(tid, choice, note)]))
+    _TF_BOARDS.pop(node.id, None)  # 다시 그릴 때 "답함"으로
+    ctx.invalidate("tf", f"tf:{node.id}", f"tf:{node.id}:{tid}")
+    return [toast(f"'{choice}'로 답했어요"), reload()]
 
 
 @ui_action("admin.cc/session", "tf_summarize")

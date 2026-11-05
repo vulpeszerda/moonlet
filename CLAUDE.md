@@ -164,6 +164,9 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   서버 쪽(`tf.py` TfWatcher, 설정 `cc_tf_node`): 그 노드의 `@up`·`@up:AU` 새 티켓은 trace 뿌리로, 끝난 티켓은 자기 번호로 연결 표를 찾아
   넘긴다(같은 뿌리면 가장 최근의 열린 세션). 넘긴 결정은 tf 의견 요청 푸시를 보내지 않고(앱 안 알림 목록엔 남김), `CcWatcher`가
   깨우지 못한 때(`tf_notice` closed·`tf_unwoken`)만 그리핀 푸시를 보낸다. 대화의 `tf_ticket`은 티켓 카드(board 한 번, 5초 기억).
+  `tf_ask`는 결정 카드: 버튼이 액션 `tf_answer` → `TfCli.answer`(Claude 턴을 거치지 않음), inbox에서 빠지면 "답함: <show 결과 첫 줄>".
+  렌더러 12 앱에는 Claude 글 안 티켓 번호(board에 보이는 접두어 + UP)를 `moonlet://tf/ticket?node=…&t=…` 링크로, tf 티켓 화면에
+  '이 지시를 낸 대화'(연결 표), 입력창 줄에 [tf에 맡기기](정해진 메시지 한 통).
 - 서버(`cc.py`): `EngineClient`(화면·액션용 HTTP) + `CcWatcher`(엔진 `GET /v1/events` NDJSON → 주제 `admin.cc`·`admin.cc:s:<id>`를
   1초씩 모아 집주인 기기에만). 서버는 아무것도 저장하지 않는다. 엔진이 없거나 토큰 파일이 없으면 화면은 "세션 엔진이 꺼져 있어요".
   엔진 주소·토큰 경로는 코드 기본값(`cc_engine_url`·`cc_token_file`) — `server.env`를 쓰지 않는다.

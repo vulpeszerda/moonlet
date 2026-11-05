@@ -65,6 +65,7 @@ SNAPSHOTS = [
     ("admin-cc-markdown", "admin.cc/session", {"s": "6"}),  # 긴 마크다운 답(DV-411)
     ("admin-cc-tf", "admin.cc/session", {"s": "8"}),  # tf 보내기 확인 카드·tf 소식 줄(AR-32)
     ("admin-cc-tf-cards", "admin.cc/session", {"s": "11"}),  # 티켓 카드: 진행 중·끝남(AR-32 1단계)
+    ("admin-cc-tf-decision", "admin.cc/session", {"s": "13"}),  # 결정 카드: 답함·답 기다림, 번호 링크(AR-32 2단계)
     ("admin-cc-options", "admin.cc/options", {"s": "3"}),
     # 보관(DV-437): 보관함 · 항목 메뉴(열린 / 보관한) · worktree 보관(변경 있음 = 지우기 막힘 / 깨끗함) · 링크가 든 대화
     ("admin-cc-archive", "admin.cc/archive", {}),
@@ -224,6 +225,10 @@ SHOW_CHAT = {
 }
 
 
+# 그리핀 대화에서 답한 결정(AR-32 결정 카드의 "답함" 줄)
+SHOW_ANSWERED = {**SHOW_FULL, "id": "UP-9", "title": "알림 묶기 방식", "status": "done", "result": "채택 — 같은 종류는 묶어 주세요"}
+
+
 def _post(client, headers, route, params, ui=UI):
     return client.post("/api/ui/screen", json={"route": route, "params": params}, headers=headers | ui)
 
@@ -232,7 +237,8 @@ def render_snapshots(env, ui=UI):
     """시험 데이터를 채우고 SNAPSHOTS의 화면을 차례로 그린다 → (이름, 응답) 목록. test_ui_design_tokens.py도 쓴다."""
     client, bin_dir = env
     client.app.state.cc = FakeEngine()
-    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL, "shows": {"LEADER-470": SHOW_CHAT}},
+    client.app.state.settings.cc_tf_node = "tftf:/"  # 그리핀이 잇는 tf = 시험 tf(번호 링크·'이 지시를 낸 대화', AR-32)
+    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL, "shows": {"LEADER-470": SHOW_CHAT, "UP-9": SHOW_ANSWERED}},
                                                   ensure_ascii=False))
     owner = login(client, OWNER)
     client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
