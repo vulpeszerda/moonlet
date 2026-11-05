@@ -84,6 +84,10 @@ def test_screens_with_engine_data(client):
     order = [texts.index(t) for t in ("체크리스트 정렬이 이상해, 고쳐 줘", "  ✕ Exit code 1: 시험 2개 실패",
                                      "시험을 다시 돌리는 중이에요. 실패한 둘은 정렬 기준", "▸ 고치기", "도구 Bash · 1분 12초 · 하위 작업 1")]
     assert order == sorted(order)
+    # 엔진 안내의 ` 기호는 걷어 내고 같은 글자 모양으로(#235)
+    notice = next(n for n in walk(s3) if n.get("type") == "text" and n["text"].startswith("worktree "))
+    assert notice["text"] == "worktree ~/srv/moonlet/worktrees/moonlet/3(브랜치 moonlet/3)에서 이어서 해요"
+    assert (notice["style"], notice["color"]) == ("label_small", "text_muted")
     assert s3["composer"] == {"id": "msg", "send": {"type": "call", "name": "send", "args": {}}, "placeholder": "메시지를 적어요",
                               "hint": "지금 턴이 끝나면 이어서 보내요"}
     assert s3["stick_bottom"] is True and "fab" not in s3  # composer와 fab은 같은 아래 자리
@@ -168,6 +172,17 @@ def test_p2_permission_choice_options_and_quota(client, monkeypatch):
     head = page["body"][0]
     assert head["type"] == "row" and head["children"][0]["label"] == "사용량" and head["children"][0]["tone"] == "blocked"
     assert "5시간 세션 70% 남음" in head["children"][1]["text"] and "이번 주 15% 남음" in head["children"][1]["text"]
+
+
+def test_event_node_strips_markdown_marks_only_from_engine_prose():
+    from moonlet_server.ui.screens.cc import event_node
+    # 엔진 안내·턴 실패 글은 마크다운이라 기호를 걷어 낸다(#235)
+    ev = event_node({"kind": "notice", "data": {"text": "다음 턴부터 **opus**(으)로 해요"}})
+    assert ev["text"] == "다음 턴부터 opus(으)로 해요"
+    ev = event_node({"kind": "turn_end", "data": {"status": "error", "error": "`git push`가 거절됐어요"}})
+    assert ev["text"] == "턴 실패: git push가 거절됐어요" and ev["color"] == "danger"
+    # 도구 요약은 명령 원문이라 그대로 둔다(셸의 ` 는 글자 그대로 의미가 있다)
+    assert event_node({"kind": "tool", "data": {"name": "Bash", "summary": "echo `date`"}})["text"] == "▸ Bash echo `date`"
 
 
 def test_server_does_not_import_engine():
