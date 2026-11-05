@@ -10,6 +10,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.ui.common.ChromeVisibility
@@ -79,6 +80,69 @@ class PhoneFrameChromeTest {
         } finally {
             scene.close()
         }
+    }
+
+    @Test
+    fun touchDragHidesOnLongList() {
+        val chrome = ChromeVisibility(maxHidePx = 24f)
+        val scene = phoneFrameWithList(chrome, items = 40)
+        try {
+            scene.render(0)
+            drag(scene, distance = 200f)
+            assertEquals(1f, chrome.hidden, "긴 목록을 손가락으로 위로 쓸면 숨어야 한다")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun touchDragKeepsVisibleOnShortList() {
+        // moonlet #240: 터치 드래그는 목록이 더 못 움직여도 부모에 pre-scroll을 보낸다. 내용이 첫 화면에 다 들어가는
+        // 짧은 목록(홈처럼)은 손가락으로 위로 쓸어도 상단 바·탭 바가 그대로 보여야 한다(#224에서 정한 동작).
+        val chrome = ChromeVisibility(maxHidePx = 24f)
+        val scene = phoneFrameWithList(chrome, items = 3)
+        try {
+            scene.render(0)
+            drag(scene, distance = 200f)
+            assertEquals(0f, chrome.hidden)
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun phoneFrameWithList(chrome: ChromeVisibility, items: Int) = ImageComposeScene(360, 640, Density(1f)) {
+        MoonletTheme {
+            PhoneFrame(
+                topBar = { MoonletTopBar(TopBarState()) },
+                bottomBar = { PhoneBar(tabs, "home") {} },
+                chrome = chrome,
+            ) {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(items) { Box(Modifier.fillMaxWidth().height(48.dp)) }
+                }
+            }
+        }
+    }
+
+    /** 손가락을 (180, 400)에 대고 [distance]만큼 위로 천천히 끈 뒤 뗀다. */
+    private fun drag(scene: ImageComposeScene, distance: Float) {
+        val start = Offset(180f, 400f)
+        var t = 0L
+        scene.sendPointerEvent(PointerEventType.Press, start, type = PointerType.Touch, timeMillis = t)
+        scene.render(t * 1_000_000L)
+        val steps = 20
+        for (i in 1..steps) {
+            t += 16
+            scene.sendPointerEvent(
+                PointerEventType.Move, start - Offset(0f, distance * i / steps), type = PointerType.Touch, timeMillis = t,
+            )
+            scene.render(t * 1_000_000L)
+        }
+        // 손을 떼기 전에 잠깐 멈춰 플링이 생기지 않게 한다(끈 양만 본다).
+        t += 500
+        scene.sendPointerEvent(PointerEventType.Move, start - Offset(0f, distance), type = PointerType.Touch, timeMillis = t)
+        scene.sendPointerEvent(PointerEventType.Release, start - Offset(0f, distance), type = PointerType.Touch, timeMillis = t)
+        scene.render(t * 1_000_000L)
     }
 
     private fun scroll(scene: ImageComposeScene, delta: Offset, at: Offset = Offset(180f, 320f)) {
