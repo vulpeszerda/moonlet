@@ -674,6 +674,9 @@ def _sess(**kw):
     return {"id": 1, "model": None, "effort": None, "claude_name": "moonlet-1", **kw}
 
 
+TOOLS = "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer"
+
+
 def _all(argv, flag):
     return [argv[i + 1] for i, a in enumerate(argv) if a == flag]
 
@@ -685,9 +688,9 @@ def test_argv_default_order_and_context(cfg, monkeypatch):
     e = _bare_engine(cfg)
     argv = e._argv(_sess(), resume=False)
     assert _all(argv, "--plugin-dir") == [str(worker.PACKAGE_DIR)]
-    assert _all(argv, "--mcp-config") == [str(e.mcp_file)]
+    assert _all(argv, "--mcp-config") == [str(e.mcp_file), str(e.tf_mcp_file)]  # 승인 서버와 tf 창구는 따로(LEADER-484)
     assert "--strict-mcp-config" not in argv  # 레포 .mcp.json도 함께 붙는다
-    assert _all(argv, "--allowedTools") == ["mcp__moonlet__ask_choice"] and "--effort" not in argv
+    assert _all(argv, "--allowedTools") == [TOOLS] and "--effort" not in argv
     pos = [argv.index(f) for f in ("--settings", "--plugin-dir", "--mcp-config", "--permission-prompt-tool",
                                    "--append-system-prompt", "--name")]
     assert pos == sorted(pos)  # 승인 도구는 그 서버를 등록한 뒤에 지정한다
@@ -695,7 +698,8 @@ def test_argv_default_order_and_context(cfg, monkeypatch):
     assert "그리핀" in ctx and "mcp__moonlet__ask_choice" in ctx and "moonlet-files" in ctx  # CHOICE_NOTE가 옮겨 옴
     assert (worker.PACKAGE_DIR / ".claude-plugin/plugin.json").is_file()
     skills = sorted(p.parent.name for p in (worker.PACKAGE_DIR / "skills").glob("*/SKILL.md"))
-    assert skills == ["moonlet-files", "moonlet-schedule", "moonlet-sessions", "moonlet-spawn"]
+    assert skills == ["griffin-tf", "moonlet-files", "moonlet-schedule", "moonlet-sessions", "moonlet-spawn"]
+    assert "mcp__moonlet_tf__" in ctx and "taskforce" in ctx  # 셸 대신 tf 도구(AR-32)
     assert _all(e._argv(_sess(), resume=True), "--resume") == ["moonlet-1"]
 
 
@@ -721,7 +725,7 @@ def test_argv_user_overlay_merges_and_hot_reloads(cfg, monkeypatch):
     argv = e._argv(_sess(), resume=False)
     assert _all(argv, "--plugin-dir") == [str(worker.PACKAGE_DIR), str(w), str(w / "plugins/b-plugin")]
     assert (w / ".claude-plugin/plugin.json").is_file()
-    assert _all(argv, "--mcp-config") == [str(e.mcp_file), str(w / "mcp/a.json"), str(w / "mcp/b.json"), "/x/one.json", "/x/two.json"]
+    assert _all(argv, "--mcp-config") == [str(e.mcp_file), str(e.tf_mcp_file), str(w / "mcp/a.json"), str(w / "mcp/b.json"), "/x/one.json", "/x/two.json"]
     ctx = _all(argv, "--append-system-prompt")[0]
     assert ctx.startswith((worker.PACKAGE_DIR / "context.md").read_text().strip()) and ctx.endswith("\n\n사용자 규칙 하나")
     (w / "context.md").write_text("고친 규칙")
@@ -732,8 +736,8 @@ def test_argv_ultracode_allows_workflow(cfg):
     e = _bare_engine(cfg)
     argv = e._argv(_sess(effort="ultracode"), resume=False)
     assert _all(argv, "--effort") == ["ultracode"]
-    assert _all(argv, "--allowedTools") == ["mcp__moonlet__ask_choice,Workflow"]
-    assert _all(e._argv(_sess(effort="max"), resume=False), "--allowedTools") == ["mcp__moonlet__ask_choice"]
+    assert _all(argv, "--allowedTools") == [TOOLS + ",Workflow"]
+    assert _all(e._argv(_sess(effort="max"), resume=False), "--allowedTools") == [TOOLS]
 
 
 def test_ultracode_option_and_workflow_drain(eng, repo, tmp_path):

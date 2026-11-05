@@ -82,6 +82,19 @@ _MIGRATIONS = [
         created_at REAL NOT NULL
     );
     """,
+    # 3: 그리핀 세션 ↔ tf 지시(뿌리 티켓) 연결(AR-32 4.1). 새 빈 표만 만든다.
+    """
+    CREATE TABLE cc_tf_links (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id INTEGER NOT NULL,
+        node TEXT NOT NULL,
+        root TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        origin TEXT NOT NULL DEFAULT 'send',
+        created_at REAL NOT NULL
+    );
+    CREATE INDEX cc_tf_links_root ON cc_tf_links(node, root);
+    """,
 ]
 
 SESSION_STATUSES = ("idle", "running", "queued", "interrupted", "closed")
@@ -258,6 +271,31 @@ class Store:
 
     def delete_schedule(self, schedule_id: int) -> None:
         self._q("DELETE FROM cc_schedules WHERE id=?", (schedule_id,))
+
+    # ── tf 연결 (AR-32) ──
+    def add_tf_link(self, sid: int, node: str, root: str, title: str, origin: str) -> dict:
+        cur = self._q("INSERT INTO cc_tf_links(session_id, node, root, title, origin, created_at) VALUES (?,?,?,?,?,?)",
+                      (sid, node, root, title, origin, time.time()))
+        return _row(self._q("SELECT * FROM cc_tf_links WHERE id=?", (cur.lastrowid,)).fetchone())
+
+    def tf_links(self, sid: int | None = None) -> list[dict]:
+        """연결마다 세션 상태를 붙인다 — 같은 뿌리가 여러 세션에 있으면 서버가 가장 최근의 열린 세션을 고른다(4.4)."""
+        sql = ("SELECT l.*, s.status AS session_status, s.updated_at AS session_updated_at FROM cc_tf_links l "
+               "JOIN cc_sessions s ON s.id = l.session_id")
+        if sid is None:
+            return [dict(r) for r in self._q(sql + " ORDER BY l.id").fetchall()]
+        return [dict(r) for r in self._q(sql + " WHERE l.session_id=? ORDER BY l.id", (sid,)).fetchall()]
+
+    def count_events(self, kind: str, since: float, sid: int | None = None) -> int:
+        if sid is None:
+            return self._q("SELECT COUNT(*) FROM cc_events WHERE kind=? AND at>=?", (kind, since)).fetchone()[0]
+        return self._q("SELECT COUNT(*) FROM cc_events WHERE kind=? AND at>=? AND session_id=?", (kind, since, sid)).fetchone()[0]
+
+    def events_of(self, sid: int, kinds: tuple[str, ...], after_seq: int = 0) -> list[dict]:
+        marks = ",".join("?" * len(kinds))
+        rows = self._q(f"SELECT * FROM cc_events WHERE session_id=? AND seq>? AND kind IN ({marks}) ORDER BY seq",
+                       (sid, after_seq, *kinds)).fetchall()
+        return [self._event(r) for r in rows]
 
     # ── 재시작 복구 (설계 6.3) ──
     def recover(self) -> list[int]:
