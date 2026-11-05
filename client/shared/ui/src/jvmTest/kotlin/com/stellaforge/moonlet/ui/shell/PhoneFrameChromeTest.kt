@@ -1,10 +1,13 @@
 package com.stellaforge.moonlet.ui.shell
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -160,6 +163,63 @@ class PhoneFrameChromeTest {
             scene.render(0)
             drag(scene, distance = 200f)
             assertEquals(0f, chrome.hidden)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun touchDragHidesFullyOnListJustLongerThanScreen() {
+        // DV-428: 첫 화면보다 바 높이 절반도 안 되게 긴 목록. 예전에는 목록이 먼저 끝나 바가 조금만 숨었다가
+        // 손을 떼면 도로 나왔다(미디어 기록 등). 이제는 스크롤되는 화면이면 길이와 상관없이 다 숨는다.
+        val chrome = ChromeVisibility(maxHidePx = 100f, settleVelocityPx = 500f)
+        // 360×640, 상단 바 64 → 본문 576. 48×12 = 576 + 위 여백 없음 → 목록 끝이 본문보다 20 길게.
+        val scene = ImageComposeScene(360, 640, Density(1f)) {
+            MoonletTheme {
+                PhoneFrame(
+                    topBar = { MoonletTopBar(TopBarState()) },
+                    bottomBar = { PhoneBar(tabs, "home") {} },
+                    chrome = chrome,
+                    keyboardUp = false,
+                ) {
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        items(12) { Box(Modifier.fillMaxWidth().height(48.dp)) }
+                        item { Box(Modifier.fillMaxWidth().height(20.dp)) }
+                    }
+                }
+            }
+        }
+        try {
+            scene.render(0)
+            drag(scene, distance = 200f)
+            assertEquals(1f, chrome.hidden, "조금이라도 스크롤되는 화면이면 다 숨어야 한다")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun touchDragHidesFullyOnVerticalScrollJustLongerThanScreen() {
+        // DV-428: 목록(LazyColumn)이 아닌 verticalScroll 화면('나'·Claude 같은 네이티브 화면)도 같은 틀에서 같은 동작이다.
+        val chrome = ChromeVisibility(maxHidePx = 100f, settleVelocityPx = 500f)
+        val scene = ImageComposeScene(360, 640, Density(1f)) {
+            MoonletTheme {
+                PhoneFrame(
+                    topBar = { MoonletTopBar(TopBarState()) },
+                    bottomBar = { PhoneBar(tabs, "home") {} },
+                    chrome = chrome,
+                    keyboardUp = false,
+                ) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        Box(Modifier.fillMaxWidth().height(596.dp))
+                    }
+                }
+            }
+        }
+        try {
+            scene.render(0)
+            drag(scene, distance = 200f)
+            assertEquals(1f, chrome.hidden, "조금이라도 스크롤되는 화면이면 다 숨어야 한다")
         } finally {
             scene.close()
         }

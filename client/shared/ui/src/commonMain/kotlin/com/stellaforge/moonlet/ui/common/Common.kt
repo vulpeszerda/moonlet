@@ -128,6 +128,9 @@ val LocalBottomBarInset = staticCompositionLocalOf { 0.dp }
  * pre-scroll로 세면 스크롤할 것이 없는 짧은 화면도 숨는다(moonlet #240) — 그래서 전진은 실제로 움직인 양만 본다.
  * 반대로, 목록이 맨 위에 닿아 더 못 올라가도(onPostScroll의 consumed가 0) 손으로 당기는 양은 pre-scroll로 그대로
  * 들어오므로, 반대 방향은 그 양을 봐야 맨 위에서 당겨도 다시 보인다.
+ * 단, 본문이 한 번이라도 실제로 스크롤된 화면이면 목록 끝에 닿아 남은 전진 양(onPostScroll의 available)도 숨기는 데
+ * 쓴다 — 첫 화면보다 조금만 긴 화면은 바가 다 숨기 전에 목록이 끝나, 반쯤 숨었다가 손을 떼면 도로 나왔다(DV-428,
+ * Gmail은 스크롤되는 화면이면 길이와 상관없이 다 숨는다). 이 판단은 화면 틀 한 곳에서 하므로 모든 스크롤 화면이 같다.
  *
  * 전진 드래그 중 손떨림으로 섞이는 1~2px짜리 역방향 샘플(moonlet #241)은 크기가 아니라 방향으로 거른다:
  * 역방향 샘플이 이어진 합이 [noiseFloorPx]를 넘기 전까지는 반응하지 않고, 넘은 뒤로는 샘플이 아무리 작아도 그만큼
@@ -157,6 +160,9 @@ class ChromeVisibility(
     /** 지금 이어지고 있는 역방향(핸들이 아래로) 샘플의 합. 전진 샘플이나 손을 떼면 0이 된다(moonlet #266). */
     private var backwardRun = 0f
 
+    /** 이 화면의 본문이 한 번이라도 실제로 스크롤됐다 — 스크롤할 것이 없는 짧은 화면과 가른다(#240). [show]로 버린다. */
+    private var scrollable = false
+
     val connection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
             if (available.y < 0f) {
@@ -169,7 +175,10 @@ class ChromeVisibility(
         }
 
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if (!pinned && consumed.y < 0f) hidden = (hidden - consumed.y / maxHidePx).coerceIn(0f, 1f)
+            if (consumed.y != 0f) scrollable = true
+            // 목록이 끝에 닿아 남은 전진 양(available)도, 이 화면이 스크롤되는 화면이면 마저 숨기는 데 쓴다(DV-428).
+            val forward = consumed.y + if (scrollable) available.y.coerceAtMost(0f) else 0f
+            if (!pinned && forward < 0f) hidden = (hidden - forward / maxHidePx).coerceIn(0f, 1f)
             return Offset.Zero
         }
 
@@ -185,6 +194,7 @@ class ChromeVisibility(
 
     fun show() {
         hidden = 0f
+        scrollable = false
     }
 }
 

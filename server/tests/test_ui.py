@@ -251,10 +251,11 @@ def test_badges_count_unfinished_checklist_per_user(client):
 def test_me_menus_carry_icon_and_pin(client):
     owner = login(client, OWNER)
     menus = {m["key"]: m for m in client.get("/api/me", headers=owner).json()["menus"]}
-    # 폰 하단 막대 = [홈 · TF · 미디어 · 그리핀 · 전체] — 집주인 결정 UP-101("할일 지우고 넣어 … 하단 순서는 홈/tf/미디어/전체")에
-    # 그 뒤 생긴 그리핀(UP-189)을 집주인 지시로 더함(LEADER-455 "그리핀 왜 탭에 안뜨냐").
+    # 폰 하단 막대 = [홈 · 그리핀 · TF · 미디어 · 전체] — 집주인 결정 UP-101("할일 지우고 넣어 … 하단 순서는 홈/tf/미디어/전체")에
+    # 그 뒤 생긴 그리핀(UP-189)을 집주인 지시로 더하고(LEADER-455 "그리핀 왜 탭에 안뜨냐"),
+    # 순서를 집주인 지시로 바꿈(LEADER-463 "하단 탭 순서는 홈/그리핀/tf/미디어/전체메뉴 순이야").
     # 홈·전체 칸은 앱이 늘 붙이고, 가운데는 pin 순서다. 알림·할 일은 막대에서 빠지고 홈·'전체' 화면에서 연다.
-    assert {k: m["pin"] for k, m in menus.items() if m["pin"]} == {"tf": 1, "studio": 2, "admin.cc": 3}
+    assert {k: m["pin"] for k, m in menus.items() if m["pin"]} == {"admin.cc": 1, "tf": 2, "studio": 3}
     assert menus["vpn"]["pin"] is None and menus["studio.private"]["pin"] is None
     assert (menus["studio"]["title"], menus["studio"]["icon"]) == ("미디어 스튜디오", "image")
     # 가족(crew): 받은 tf가 없으면 [홈 · 미디어 · 전체] — 그리핀은 집주인 전용이라 오르지 않는다. studio 권한이 없는 visitor는 미디어 칸도 없다.

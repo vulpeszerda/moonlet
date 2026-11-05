@@ -31,6 +31,40 @@ class ChromeVisibilityTest {
         assertEquals(1f, chrome.hidden)
     }
 
+    /** 목록이 끝에 닿아 [deltaY] 중 [consumedY]만 쓰고 나머지는 남긴 스크롤 한 번. */
+    private fun scrollPastEnd(chrome: ChromeVisibility, deltaY: Float, consumedY: Float) {
+        chrome.connection.onPreScroll(Offset(0f, deltaY), NestedScrollSource.Drag)
+        chrome.connection.onPostScroll(Offset(0f, consumedY), Offset(0f, deltaY - consumedY), NestedScrollSource.Drag)
+    }
+
+    @Test
+    fun keepsHidingPastListEndOnScrollableScreen() {
+        // DV-428: 첫 화면보다 조금만 긴 화면 — 목록이 30만 움직이고 끝에 닿아도, 남은 전진 양으로 마저 숨는다(Gmail처럼).
+        val chrome = ChromeVisibility(maxHidePx = 100f)
+        scrollPastEnd(chrome, -40f, consumedY = -30f)
+        assertEquals(0.4f, chrome.hidden, "움직인 30 + 끝에서 남은 10")
+        scrollPastEnd(chrome, -80f, consumedY = 0f)
+        assertEquals(1f, chrome.hidden, "끝에 닿은 뒤에도 계속 밀면 다 숨는다")
+    }
+
+    @Test
+    fun shortScreenStaysVisibleEvenWithLeftover() {
+        // #224·#240(집주인 결정): 스크롤할 것이 없는 짧은 화면은 밀어도 남은 양만 오므로 그대로 보인다.
+        val chrome = ChromeVisibility(maxHidePx = 100f)
+        repeat(5) { scrollPastEnd(chrome, -40f, consumedY = 0f) }
+        assertEquals(0f, chrome.hidden)
+    }
+
+    @Test
+    fun showForgetsThatScreenWasScrollable() {
+        // 다른 화면으로 옮기면(show) 새 화면이 짧을 수 있으니, 앞 화면이 스크롤됐던 것을 잊는다.
+        val chrome = ChromeVisibility(maxHidePx = 100f)
+        scroll(chrome, -10f)
+        chrome.show()
+        repeat(5) { scrollPastEnd(chrome, -40f, consumedY = 0f) }
+        assertEquals(0f, chrome.hidden)
+    }
+
     @Test
     fun showsGraduallyWhileScrollingBackward() {
         // DV-414: 반대 방향도 전진과 같은 비율로, 문턱 없이 바로 그만큼 보인다.
