@@ -19,6 +19,7 @@ from moonlet_server.models import StudioSet
 from moonlet_server.releases import ReleaseStore
 from moonlet_server.ui.registry import SCREENS
 
+from cc_fixtures import FakeEngine
 from studio_fixtures import make_character_set, make_set, make_shorts_set, make_video_set
 from test_api import OWNER, login
 from test_ui import action, walk
@@ -48,6 +49,12 @@ SNAPSHOTS = [
     ("tf-send", "tf/send", {"node": "tftf:/"}),
     ("tf-access", "tf/access", {}),
     ("admin-remote", "admin.remote", {}),
+    # Claude Code 세션(설계 AR-30): 가짜 엔진(cc_fixtures) — 목록·레포·새 세션·실행 중 세션·질문을 기다리는 세션
+    ("admin-cc", "admin.cc", {}),
+    ("admin-cc-repos", "admin.cc/repos", {}),
+    ("admin-cc-new", "admin.cc/new", {}),
+    ("admin-cc-session", "admin.cc/session", {"s": "3"}),
+    ("admin-cc-ask", "admin.cc/session", {"s": "2"}),
     # 미디어 스튜디오(설계 AR-19): 가족 메뉴는 가족 계정으로, 비공개 메뉴는 집주인으로
     ("studio.family", "studio", {}),
     ("studio-image.family", "studio/image", {}),
@@ -178,6 +185,7 @@ def _post(client, headers, route, params, ui=UI):
 def render_snapshots(env, ui=UI):
     """시험 데이터를 채우고 SNAPSHOTS의 화면을 차례로 그린다 → (이름, 응답) 목록. test_ui_design_tokens.py도 쓴다."""
     client, bin_dir = env
+    client.app.state.cc = FakeEngine()
     (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL}, ensure_ascii=False))
     owner = login(client, OWNER)
     client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)

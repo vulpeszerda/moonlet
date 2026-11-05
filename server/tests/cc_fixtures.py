@@ -1,0 +1,118 @@
+"""Claude Code 세션 화면(admin.cc) 시험 데이터: EngineClient 자리에 끼우는 가짜 엔진.
+
+test_cc.py(동작)와 test_ui_snapshot.py(화면 그림)가 같이 쓴다. 실제 엔진 응답 꼴(ccengine/api.py)을 따른다.
+"""
+
+import time
+
+from moonlet_server.cc import EngineError, EngineOff
+
+NOW = time.time()
+REPOS = [
+    {"id": 1, "name": "moonlet", "path": "/Users/stella/workspace/moonlet", "created_at": NOW - 86400},
+    {"id": 2, "name": "image-gen", "path": "/Users/stella/workspace/image-gen", "created_at": NOW - 3600},
+]
+
+
+def _s(sid, title, status, last, ago, repo=1, workspace="none", branch=None):
+    return {"id": sid, "repo_id": repo, "repo_name": REPOS[repo - 1]["name"], "repo_path": REPOS[repo - 1]["path"],
+            "title": title, "status": status, "workspace": workspace, "worktree_path": None, "branch": branch,
+            "model": None, "effort": None, "last_line": last, "pending": 0, "created_at": NOW - ago - 600, "updated_at": NOW - ago}
+
+
+SESSIONS = [
+    _s(3, "체크리스트 정렬이 이상해, 고쳐 줘", "running", "정렬 함수를 찾았어요", 20, workspace="worktree", branch="moonlet/3"),
+    _s(2, "README 첫 줄 읽어 줘", "idle", "README 첫 줄은 ‘# Moonlet — 작업 가이드’예요", 1800),
+    _s(4, "이미지 생성 로그 정리", "interrupted", "", 7200, repo=2),
+    _s(1, "서버 시험 돌려 줘", "closed", "250개 모두 통과했어요", 86400 * 2),
+]
+
+
+def _ev(seq, kind, data, sid=3):
+    return {"seq": seq, "session": sid, "turn": 1, "kind": kind, "at": NOW - 100 + seq, "data": data}
+
+
+EVENTS = [
+    _ev(1, "user", {"text": "체크리스트 정렬이 이상해, 고쳐 줘", "queued": False}),
+    _ev(2, "state", {"status": "running"}),
+    _ev(3, "turn_start", {"model": "claude-opus-5-5", "claude_session_id": "u"}),
+    _ev(4, "tool", {"id": "t1", "name": "Grep", "summary": "def sort_items"}),
+    _ev(5, "tool_result", {"id": "t1", "ok": True, "summary": "server/moonlet_server/ui/screens/checklist.py:42"}),
+    _ev(6, "text", {"text": "정렬 함수를 찾았어요. **끝낸 항목**이 위로 올라가는 게 문제예요.\n\n- `checklist.py` 42줄\n- 시험은 `test_ui.py`"}),
+    _ev(7, "answer", {"ask": 1, "choice": "worktree"}),
+    _ev(8, "notice", {"text": "worktree `~/srv/moonlet/worktrees/moonlet/3`(브랜치 `moonlet/3`)에서 이어서 해요"}),
+    _ev(9, "tool_result", {"id": "t2", "ok": False, "summary": "Exit code 1: 시험 2개 실패"}),
+]
+LIVE = {"text": "시험을 다시 돌리는 중이에요. 실패한 둘은 정렬 기준", "status": "도구 Bash · 1분 12초 · 하위 작업 1",
+        "todos": [{"text": "정렬 함수 찾기", "status": "completed"}, {"text": "고치기", "status": "in_progress"},
+                  {"text": "시험 돌리기", "status": "pending"}]}
+ASK = {"id": 2, "session_id": 2, "turn_id": 5, "kind": "workspace", "status": "open", "answer": None, "created_at": NOW,
+       "answered_at": None, "payload": {"tool": "Edit", "summary": "/Users/stella/workspace/moonlet/README.md",
+                                        "choices": ["worktree", "main"], "note": "main에서는 커밋이 막힐 수 있어요"}}
+
+
+class FakeEngine:
+    """EngineClient와 같은 이름의 메서드. off=True면 모든 호출이 EngineOff."""
+
+    def __init__(self, off: bool = False):
+        self.off = off
+        self.calls: list[tuple] = []
+        self.repos_ = list(REPOS)
+
+    def _go(self, name, *args):
+        self.calls.append((name, *args))
+        if self.off:
+            raise EngineOff("꺼짐")
+
+    def repos(self):
+        self._go("repos")
+        return self.repos_
+
+    def add_repo(self, path, name):
+        self._go("add_repo", path, name)
+        if path.startswith("/Users/stella/srv"):
+            raise EngineError("forbidden", "/Users/stella/srv 아래 폴더는 등록할 수 없어요(배포 클론 보호)", 400)
+        repo = {"id": len(self.repos_) + 1, "name": name or path.rstrip("/").split("/")[-1], "path": path, "created_at": NOW}
+        self.repos_.append(repo)
+        return repo
+
+    def delete_repo(self, repo_id):
+        self._go("delete_repo", repo_id)
+
+    def sessions(self, status=None, limit=50):
+        self._go("sessions", status)
+        rows = [s for s in SESSIONS if status is None or (s["status"] == "closed") == (status == "closed")]
+        return rows[:limit]
+
+    def create_session(self, repo_id, text):
+        self._go("create_session", repo_id, text)
+        return {**SESSIONS[0], "id": 9, "title": text[:40]}
+
+    def session(self, sid):
+        self._go("session", sid)
+        s = next((s for s in SESSIONS if s["id"] == sid), None)
+        if s is None:
+            raise EngineError("not_found", "그런 세션이 없어요", 404)
+        return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": [ASK] if sid == 2 else []}
+
+    def events(self, sid, limit=30):
+        self._go("events", sid, limit)
+        if sid == 2:
+            return [_ev(1, "user", {"text": "README 첫 줄 읽어 줘"}, 2), _ev(2, "text", {"text": "README 첫 줄은 ‘# Moonlet — 작업 가이드’예요"}, 2),
+                    _ev(3, "turn_end", {"status": "ok", "cost_usd": 0.04, "duration_ms": 8200, "num_turns": 2}, 2),
+                    _ev(4, "user", {"text": "README 맨 끝에 한 줄 더해 줘"}, 2), _ev(5, "tool", {"name": "Edit", "summary": "README.md"}, 2)]
+        return EVENTS[-limit:]
+
+    def send(self, sid, text):
+        self._go("send", sid, text)
+        return {"queued": False}
+
+    def stop(self, sid):
+        self._go("stop", sid)
+
+    def close(self, sid):
+        self._go("close", sid)
+
+    def answer(self, ask_id, choice):
+        self._go("answer", ask_id, choice)
+        return {}

@@ -1,0 +1,335 @@
+"""Claude Code 세션(집주인 전용, admin.cc — 설계 AR-30). 전부 SDUI.
+
+  admin.cc            세션 목록 · [새 세션] · [레포 관리] · 엔진이 꺼져 있으면 "세션 엔진이 꺼져 있어요"
+  admin.cc/repos      세션을 열 레포 등록·지우기(검사는 엔진이 한다: git 맨 위 폴더 · 홈 아래 · ~/srv 밖)
+  admin.cc/new        레포 고르기 + 첫 메시지 → 세션 화면으로
+  admin.cc/session    입력 칸(맨 위) → 답을 기다리는 질문 → 지금 턴(본문·작업 목록·상태 줄) → 지난 대화(새것이 위, 30개씩)
+입력 칸을 위에 두는 것은 키보드가 가리지 않게 하려는 것(설계 11.1). 하단 고정 입력창은 렌더러 8(P1)에서.
+엔진 호출은 cc.EngineClient(app.state.cc). 실시간 갱신은 cc.CcWatcher가 주제 `admin.cc`·`admin.cc:s:<id>`로 보낸다.
+"""
+
+from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, session_topic
+from ..markdown import blocks
+from ..nodes import (
+    back, button, call, card, chips, column, empty_state, icon_button, list_item, navigate, reload, row, screen, section,
+    status, text, text_field, toast,
+)
+from ..registry import UiContext, UiError, ui_action, ui_screen
+
+PAGE = 30
+STATUS = {
+    "running": ("실행 중", "live"),
+    "queued": ("기다리는 중", "idle"),
+    "idle": ("내 차례", "human"),
+    "interrupted": ("끊김", "blocked"),
+    "closed": ("끝남", "done"),
+}
+TODO_MARK = {"completed": "✓", "in_progress": "▸", "pending": "○"}
+
+
+def _owner_only(ctx: UiContext) -> None:
+    if not ctx.user.is_owner:
+        raise UiError("집주인만 쓸 수 있습니다")
+
+
+def _engine(ctx: UiContext):
+    return ctx.app.state.cc
+
+
+def _call(fn, *args):
+    """액션 안에서 엔진을 부른다. 꺼져 있거나 거절하면 사용자에게 보일 UiError로."""
+    try:
+        return fn(*args)
+    except EngineOff:
+        raise UiError("세션 엔진이 꺼져 있어요") from None
+    except EngineError as e:
+        raise UiError(e.detail) from None
+
+
+def engine_off(title: str, topics: list[str]) -> dict:
+    return screen(
+        title,
+        empty_state("terminal", "세션 엔진이 꺼져 있어요", variant="error"),
+        text("이 맥에서 Claude Code를 띄우는 세션 엔진이 아직 설치되지 않았거나 멈춰 있어요. "
+             "엔진이 다시 뜨면 이 화면이 저절로 이어져요.", style="body_small", color="text_muted"),
+        topics=topics,
+    )
+
+
+def _sid(ctx: UiContext) -> int:
+    try:
+        return int(ctx.params.get("s", ""))
+    except ValueError:
+        raise UiError("잘못된 요청입니다") from None
+
+
+# ── 목록 ──
+
+def session_row(s: dict) -> dict:
+    label, tone = STATUS.get(s["status"], (s["status"], "idle"))
+    detail = [s.get("repo_name") or "", s.get("last_line") or "", elapsed_label(s.get("updated_at"))]
+    return list_item(
+        s.get("title") or f"세션 {s['id']}",
+        supporting=" · ".join(d for d in detail if d) or None,
+        trailing=status(label, tone),
+        action=navigate("admin.cc/session", s=s["id"]),
+    )
+
+
+@ui_screen("admin.cc")
+def sessions(ctx: UiContext) -> dict:
+    _owner_only(ctx)
+    try:
+        open_ = _engine(ctx).sessions("open", 50)
+        closed = _engine(ctx).sessions("closed", 10)
+    except EngineOff:
+        return engine_off("Claude Code", [TOPIC])
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    return screen(
+        "Claude Code",
+        text("이 맥에서 Claude Code 세션을 열어 일을 시켜요. 도구는 자동으로 허용되고, 첫 파일 쓰기 때 worktree·main을 물어요.",
+             style="body_small", color="text_muted"),
+        section("열린 세션"),
+        open_ and card(*[session_row(s) for s in open_], padding="none", spacing="none"),
+        not open_ and empty_state("terminal", "열린 세션이 없어요"),
+        closed and section("끝난 세션"),
+        closed and card(*[session_row(s) for s in closed], padding="none", spacing="none"),
+        actions=[icon_button("description", navigate("admin.cc/repos"), description="레포 관리")],
+        fab=button("새 세션", navigate("admin.cc/new"), icon="add"),
+        topics=[TOPIC],
+    )
+
+
+# ── 레포 ──
+
+@ui_screen("admin.cc/repos")
+def repos(ctx: UiContext) -> dict:
+    _owner_only(ctx)
+    try:
+        items = _engine(ctx).repos()
+    except EngineOff:
+        return engine_off("레포 관리", [TOPIC])
+    return screen(
+        "레포 관리",
+        text("세션을 열 git 레포의 맨 위 폴더를 등록해요. 홈 폴더 아래만 되고, ~/srv 아래(운영 배포 클론)는 안 돼요.",
+             style="body_small", color="text_muted"),
+        items and card(*[
+            list_item(r["name"], supporting=r["path"],
+                      trailing=icon_button("delete", call("delete", id=r["id"], confirm=f"‘{r['name']}’ 레포를 목록에서 뺄까요? 폴더는 그대로예요."),
+                                           description="빼기"))
+            for r in items
+        ], padding="none", spacing="none"),
+        not items and empty_state("description", "등록한 레포가 없어요"),
+        section("레포 추가"),
+        card(
+            text_field("path", label="폴더 경로", placeholder="/Users/stella/workspace/moonlet"),
+            text_field("name", label="이름(비우면 폴더 이름)"),
+            button("추가", call("add"), icon="add"),
+        ),
+        topics=[TOPIC],
+    )
+
+
+@ui_action("admin.cc/repos", "add")
+def add_repo(ctx: UiContext):
+    _owner_only(ctx)
+    path = ctx.text("path")
+    if not path:
+        raise UiError("폴더 경로를 적어 주세요")
+    repo = _call(_engine(ctx).add_repo, path, ctx.text("name"))
+    ctx.invalidate(TOPIC)
+    return [toast(f"‘{repo['name']}’를 등록했어요"), reload()]
+
+
+@ui_action("admin.cc/repos", "delete")
+def delete_repo(ctx: UiContext):
+    _owner_only(ctx)
+    _call(_engine(ctx).delete_repo, ctx.int_arg("id"))
+    ctx.invalidate(TOPIC)
+    return None
+
+
+# ── 새 세션 ──
+
+@ui_screen("admin.cc/new")
+def new_session(ctx: UiContext) -> dict:
+    _owner_only(ctx)
+    try:
+        items = _engine(ctx).repos()
+    except EngineOff:
+        return engine_off("새 세션", [TOPIC])
+    if not items:
+        return screen("새 세션", empty_state("description", "먼저 세션을 열 레포를 등록해 주세요",
+                                            button=button("레포 관리", navigate("admin.cc/repos"))), topics=[TOPIC])
+    return screen(
+        "새 세션",
+        section("레포"),
+        chips("repo", [(str(r["id"]), r["name"]) for r in items], str(items[0]["id"])),
+        section("첫 메시지"),
+        text_field("text", placeholder="무엇을 할까요?", multiline=True),
+        button("시작", call("start"), icon="play_arrow"),
+        topics=[TOPIC],
+    )
+
+
+@ui_action("admin.cc/new", "start")
+def start(ctx: UiContext):
+    _owner_only(ctx)
+    msg = ctx.text("text")
+    if not msg:
+        raise UiError("첫 메시지를 적어 주세요")
+    try:
+        repo_id = int(ctx.text("repo"))
+    except ValueError:
+        raise UiError("레포를 골라 주세요") from None
+    s = _call(_engine(ctx).create_session, repo_id, msg)
+    ctx.invalidate(TOPIC)
+    return [navigate("admin.cc/session", s=s["id"])]
+
+
+# ── 세션 ──
+
+def ask_card(ask: dict) -> dict:
+    p = ask.get("payload") or {}
+    if ask.get("kind") == "workspace":
+        return card(
+            text("첫 파일 쓰기예요. 어디서 작업할까요?", style="title_small"),
+            p.get("summary") and text(f"{p.get('tool', '')} {p['summary']}", style="body_small", color="text_muted"),
+            text(f"worktree: 따로 브랜치에서 · main: 지금 폴더에서({p.get('note') or ''})", style="body_small", color="text_muted"),
+            row(
+                button("worktree에서", call("answer", ask=ask["id"], choice="worktree")),
+                button("main에서", call("answer", ask=ask["id"], choice="main"), variant="outlined"),
+                spacing="sm", wrap=True,
+            ),
+            variant="tinted",
+        )
+    return card(text(f"답을 기다리는 질문({ask.get('kind')})", style="title_small"),
+                row(*[button(c, call("answer", ask=ask["id"], choice=c), variant="outlined") for c in p.get("choices") or []],
+                    spacing="sm", wrap=True), variant="tinted")
+
+
+def todo_nodes(items: list[dict]) -> list[dict]:
+    return [text(f"{TODO_MARK.get(i.get('status'), '○')} {i.get('text', '')}", style="body_small",
+                 color="text_muted" if i.get("status") == "completed" else None) for i in items]
+
+
+def live_card(live: dict | None) -> dict | None:
+    """지금 턴의 고정 프레임: 본문 → 작업 목록 → 상태 줄."""
+    if not live:
+        return None
+    return card(
+        live.get("text") and column(*blocks(live["text"]), spacing="xs"),
+        *todo_nodes(live.get("todos") or []),
+        row(status("실행 중", "live", style="dot_text"), text(live.get("status") or "", style="label_small", color="text_muted"),
+            spacing="sm", align="center"),
+    )
+
+
+def event_node(ev: dict) -> dict | None:
+    """저장된 이벤트 하나 → 노드(그리지 않는 것은 None). 순수 함수."""
+    kind, d = ev.get("kind"), ev.get("data") or {}
+    if kind == "user":
+        return card(text(d.get("text", ""), style="body_medium"), variant="tinted")
+    if kind == "text":
+        return column(*blocks(d.get("text", "")), spacing="xs")
+    if kind == "tool":
+        return text(f"▸ {d.get('name', '')} {d.get('summary', '')}".rstrip(), style="label_small", color="text_muted", max_lines=2)
+    if kind == "tool_result" and not d.get("ok", True):
+        return text(f"  ✕ {d.get('summary', '')}", style="label_small", color="danger", max_lines=3)
+    if kind == "todos":
+        return column(*todo_nodes(d.get("items") or []), spacing="none")
+    if kind == "turn_end":
+        if d.get("status") == "error":
+            return text(f"턴 실패: {d.get('error') or d.get('result') or ''}", style="label_small", color="danger")
+        bits = [f"{(d.get('duration_ms') or 0) / 1000:.0f}초" if d.get("duration_ms") else "",
+                f"${d['cost_usd']:.2f}" if isinstance(d.get("cost_usd"), (int, float)) else ""]
+        return text(" · ".join(["턴 끝", *[b for b in bits if b]]), style="label_small", color="text_muted")
+    if kind == "notice":
+        return text(d.get("text", ""), style="label_small", color="text_muted")
+    if kind == "answer":
+        return text(f"답: {d.get('choice', '')}", style="label_small", color="text_muted")
+    return None
+
+
+@ui_screen("admin.cc/session")
+def session_screen(ctx: UiContext) -> dict:
+    _owner_only(ctx)
+    sid = _sid(ctx)
+    topics = [session_topic(sid)]
+    try:
+        pages = max(1, min(int(ctx.params.get("pages", "1")), 20))
+    except ValueError:
+        pages = 1
+    try:
+        info = _engine(ctx).session(sid)
+        events = _engine(ctx).events(sid, PAGE * pages)
+    except EngineOff:
+        return engine_off("세션", topics)
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    s, live, asks = info["session"], info.get("live"), info.get("asks") or []
+    label, tone = STATUS.get(s["status"], (s["status"], "idle"))
+    closed = s["status"] == "closed"
+    where = {"worktree": f"worktree {s.get('branch') or ''}", "main": "main"}.get(s.get("workspace"), "")
+    actions = []
+    if s["status"] in ("running", "queued"):
+        actions.append(icon_button("block", call("stop"), description="중지"))
+    if not closed:
+        actions.append(icon_button("close", call("close", confirm="이 세션을 끝낼까요? 대화와 worktree는 남아요."), description="세션 끝내기"))
+    history = [n for n in (event_node(e) for e in reversed(events)) if n]
+    return screen(
+        s.get("title") or f"세션 {sid}",
+        row(status(label, tone), text(" · ".join(x for x in (s.get("repo_name"), where) if x), style="label_small", color="text_muted"),
+            spacing="sm", align="center"),
+        not closed and card(
+            text_field("msg", placeholder="메시지를 적어요", multiline=True),
+            row(button("보내기", call("send"), icon="send"),
+                s["status"] in ("running", "queued") and text("지금 턴이 끝나면 이어서 보내요", style="label_small", color="text_muted"),
+                spacing="sm", align="center"),
+        ),
+        *[ask_card(a) for a in asks],
+        live_card(live),
+        history and section("대화"),
+        *history,
+        len(events) >= PAGE * pages and button("이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1), variant="text"),
+        not history and not live and empty_state("chat", "아직 대화가 없어요"),
+        actions=actions,
+        topics=topics,
+    )
+
+
+@ui_action("admin.cc/session", "send")
+def send(ctx: UiContext):
+    _owner_only(ctx)
+    msg = ctx.text("msg")
+    if not msg:
+        raise UiError("메시지를 적어 주세요")
+    _call(_engine(ctx).send, _sid(ctx), msg)
+    return None  # 같은 화면을 다시 그려 입력 칸을 비운다
+
+
+@ui_action("admin.cc/session", "stop")
+def stop(ctx: UiContext):
+    _owner_only(ctx)
+    _call(_engine(ctx).stop, _sid(ctx))
+    return [toast("중지했어요"), reload()]
+
+
+@ui_action("admin.cc/session", "close")
+def close(ctx: UiContext):
+    _owner_only(ctx)
+    _call(_engine(ctx).close, _sid(ctx))
+    ctx.invalidate(TOPIC)
+    return [toast("세션을 끝냈어요"), back()]
+
+
+@ui_action("admin.cc/session", "answer")
+def answer(ctx: UiContext):
+    _owner_only(ctx)
+    try:
+        ask_id = int(ctx.arg("ask"))
+    except (TypeError, ValueError):
+        raise UiError("잘못된 요청입니다") from None
+    _call(_engine(ctx).answer, ask_id, str(ctx.arg("choice") or ""))
+    return None

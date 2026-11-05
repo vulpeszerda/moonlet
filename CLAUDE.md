@@ -134,6 +134,30 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - 관리 화면 `admin.remote`(SDUI, `ui/screens/remote.py`): `catalog.OWNER_FEATURES`라 집주인에게만 — 기기·허용 상태, 최근 기록 50건, [모두 끊기].
 - AI 쪽 창구는 CLI `scripts/moonlet-rc`와 스킬 `ops/claude-skills/moonlet-remote`. 시험: `tests/test_rc.py`(로컬 앱을 같은 이벤트 루프에서 부른다).
 
+## Claude Code 세션 (`admin.cc`, 설계 AR-30)
+
+- 집주인이 앱에서 이 맥의 Claude Code 세션을 연다(Ikran을 거치지 않음, 사람 지시 LEADER-441). 메뉴 키 `admin.cc`("Claude Code")는
+  `catalog.OWNER_FEATURES` — 집주인에게만, 관리 묶음, `pin` 없음.
+- **세션 엔진은 운영 서버와 다른 프로세스**다: `server/moonlet_server/ccengine/`(launchd `com.stellaforge.moonlet.ccengine`,
+  `server/run-ccengine.sh`, 127.0.0.1:8793). 서버가 하루 여러 번 재시작돼도 실행 중인 턴이 끊기지 않게 하려는 것.
+  엔진은 Moonlet 서버 모듈을 import하지 않고, 서버도 `ccengine`을 import하지 않는다(`test_cc.py`가 지킴) — 엔진 재시작이 필요한지는
+  `ccengine/`·`run-ccengine.sh`·`pyproject.toml`·`uv.lock`이 바뀌었나로만 판단한다.
+- 엔진: 한 턴 = `claude -p --output-format stream-json …` 자식 하나(`--name moonlet-<id>` → 다음부터 `--resume moonlet-<id>`).
+  자식 env에서 `CLAUDE_*`·`ANTHROPIC_*`를 지운다. 세션당 한 턴, 도는 중 메시지는 모아 다음 턴 하나로. 동시 3턴. 자기 DB
+  `~/srv/moonlet/data/cc/engine.db`(운영 DB와 따로). 토큰 두 개: 서버 토큰(`~/srv/moonlet/secrets/cc-engine.token`, 엔진이 만든다) ·
+  훅 토큰(켤 때마다 새로, 자식 env로만 — 세션 안의 Claude가 자기 질문에 답하지 못하게).
+- 도구 승인은 Ikran auto 모드와 같다: PreToolUse 훅(`ccengine/hook.py`)이 다 허용하고, 첫 레포 안 쓰기만 worktree/main을 묻는다
+  (worktree는 `~/srv/moonlet/worktrees/<레포>/<id>`, 브랜치 `moonlet/<id>`, 고르면 그 쓰기를 거절하고 worktree를 cwd로 같은 메시지를
+  다시 돌린다. 10분 무응답이면 main). `~/srv/moonlet/secrets`를 건드리는 입력은 거절. 승인 MCP(`permission_mcp.py`)는 P2 전까지 늘 거부.
+  엔진이 재시작되면 돌던 세션은 `interrupted` — 자동으로 다시 돌리지 않고, 다음 메시지의 첫 턴 한 번만 안내를 붙인다.
+- 서버(`cc.py`): `EngineClient`(화면·액션용 HTTP) + `CcWatcher`(엔진 `GET /v1/events` NDJSON → 주제 `admin.cc`·`admin.cc:s:<id>`를
+  1초씩 모아 집주인 기기에만). 서버는 아무것도 저장하지 않는다. 엔진이 없거나 토큰 파일이 없으면 화면은 "세션 엔진이 꺼져 있어요".
+  엔진 주소·토큰 경로는 코드 기본값(`cc_engine_url`·`cc_token_file`) — `server.env`를 쓰지 않는다.
+- 화면(`ui/screens/cc.py`, 전부 SDUI): 목록 · 레포 관리 · 새 세션 · 세션(입력 칸이 맨 위 → 질문 카드 → 지금 턴 → 지난 대화 새것이 위).
+  하단 고정 입력창은 렌더러 8(P1)에서.
+- 시험: `tests/test_ccengine.py`(엔진을 빈 포트에 진짜 uvicorn으로 띄우고 가짜 claude `tests/fake_claude_cc.py`로) ·
+  `tests/test_cc.py`(집주인 전용 · 엔진 꺼짐 · 진짜 엔진과 끝에서 끝까지). conftest가 운영 엔진(8793)에 닿지 않게 막는다.
+
 ## tf 모니터링 (`tf`)
 
 - 이 맥에서 도는 tf(taskforce, `vulpeszerda/taskforce-engine`) 인스턴스의 모듈 상태·티켓을 보고, 루트 tf의 사람 inbox(`@up`)를

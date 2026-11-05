@@ -10,6 +10,15 @@ def _no_real_media_tools(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_cc_engine(monkeypatch, tmp_path):
+    # 이 맥에는 운영 세션 엔진(127.0.0.1:8793, 진짜 토큰 파일)이 뜬다. 서버 시험이 거기에 닿지 않게
+    # 없는 토큰 파일·닫힌 포트를 가리키고 이벤트 이어 받기를 끈다. 엔진 시험은 test_ccengine.py·test_cc.py가 따로 띄운다.
+    monkeypatch.setenv("MOONLET_CC_ENGINE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("MOONLET_CC_TOKEN_FILE", str(tmp_path / "no-cc-engine.token"))
+    monkeypatch.setenv("MOONLET_CC_WATCH", "false")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_claude_usage(monkeypatch):
     # 이 맥에는 진짜 Claude 로그인이 있다. 시험이 키체인을 읽거나 Anthropic을 부르지 않게 조회를 끈다(UP-177).
     # 조회 자체는 test_claude_quota.py가 가짜 토큰·응답으로 시험한다.
