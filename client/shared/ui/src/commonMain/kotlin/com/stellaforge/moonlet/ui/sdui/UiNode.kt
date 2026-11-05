@@ -46,7 +46,18 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.isSpecified
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -245,12 +256,16 @@ private fun UiText(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest  // 코드 블록(markdown.py bg) 바탕과 같은 색
     val open: (String) -> Unit = { url -> scope.onCommands(listOf(openUrlCommand(url))) }
     val runs = node.objects("runs")
+    val style = uiTextStyle(node.str("style")).let { if (node.str("font") == "mono") it.copy(fontFamily = FontFamily.Monospace) else it }
+    val text = if (runs.isNotEmpty()) richText(runs, accent, open)
+               else linkedText(node.str("text").orEmpty(), node.objects("links"), accent, open)
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     Text(
-        if (runs.isNotEmpty()) richText(runs, accent, codeBg, open)
-        else linkedText(node.str("text").orEmpty(), node.objects("links"), accent, open),
-        modifier.common(node, scope.onCommands),
+        text,
+        modifier.common(node, scope.onCommands).drawBehind { layout?.let { drawCodeBoxes(text, it, style.fontSize, codeBg) } },
+        onTextLayout = { layout = it },
         color = uiColor(node.str("color")) ?: Color.Unspecified,
-        style = uiTextStyle(node.str("style")).let { if (node.str("font") == "mono") it.copy(fontFamily = FontFamily.Monospace) else it },
+        style = style,
         fontWeight = fontWeight(node.str("font_weight")),
         textAlign = textAlign(node.str("align")) ?: TextAlign.Unspecified,
         textDecoration = textDecoration(node.str("decoration")),
@@ -457,45 +472,86 @@ internal fun linkedText(text: String, links: List<JsonObject>, linkColor: Color,
         append(text.substring(at).keepWords())
     }
 
-private val THIN_SPACE = Char(0x2009)
+private val NARROW_NO_BREAK_SPACE = Char(0x202F)
 private val NO_BREAK_SPACE = Char(0x00A0)
 private val WORD_JOINER = Char(0x2060)
+private val ZERO_WIDTH_SPACE = Char(0x200B)
 private val HANGUL = Char(0xAC00)..Char(0xD7A3)
 
+/** 인라인 코드 글자 크기(본문 대비). 고정폭은 같은 크기에서 더 크고 넓어 보여 본문보다 한 단계 작게(DV-430, Discord와 비슷하게). */
+private const val CODE_SCALE = 0.85f
+
+/** richText가 인라인 코드 자리(양옆 여백 포함)에 다는 표시 — UiText가 이 자리에 둥근 바탕을 그린다. */
+internal const val CODE_TAG = "code"
+
 /** 인라인 코드 글 → 한 덩어리(띄어쓰기는 줄바꿈 없는 띄어쓰기, 글자 사이 WORD JOINER). 한글끼리는 넣지 않는다 — 고정폭 글꼴에
- *  없는 한글을 대신 그리는 글꼴에서 WORD JOINER가 바탕에 틈을 낸다(한글끼리는 원래 줄바꿈 자리라 짧은 코드에선 드물다). */
+ *  없는 한글을 대신 그리는 글꼴에서 WORD JOINER가 바탕에 틈을 낸다(한글끼리는 원래 줄바꿈 자리라 짧은 코드에선 드물다).
+ *  경로 안의 `/` 뒤만 줄바꿈 자리로 연다(DV-430 — `turn.py:1`/`71`처럼 글자 중간에서 갈리지 않게). 맨 앞 `/`(`/mcp`)는 묶는다. */
 private fun codeChunk(raw: String): String = buildString {
     raw.forEachIndexed { i, c ->
-        if (i > 0 && !(raw[i - 1] in HANGUL && c in HANGUL)) append(WORD_JOINER)
+        if (i > 0 && !(raw[i - 1] in HANGUL && c in HANGUL)) append(if (i > 1 && raw[i - 1] == '/') ZERO_WIDTH_SPACE else WORD_JOINER)
         append(if (c == ' ') NO_BREAK_SPACE else c)
     }
 }
 
 /**
  * text 노드 runs(렌더러 11 `[{text, bold?, italic?, code?, url?}]`, 서버 markdown.runs) → 꾸민 글(DV-411).
- * 굵게 = SemiBold, 기울임 = Italic, 인라인 코드 = 고정폭 + [codeBg] 바탕(글자 크기는 0.92배 — 고정폭이 같은 크기에서 더 커 보여서),
+ * 굵게 = SemiBold, 기울임 = Italic, 인라인 코드 = 고정폭([CODE_SCALE]배) + [CODE_TAG] 표시(바탕은 [drawCodeBoxes]가 둥글게 그린다),
  * 링크 = [linkColor] + 누르면 [onOpen]. 보통 조각은 한글 줄바꿈 묶기([keepWords])를 한다.
  * 인라인 코드는 한 덩어리로 줄바꿈한다(`/mcp`가 `/`에서 갈리지 않게) — 글자 사이 WORD JOINER, 띄어쓰기는 줄바꿈 없는 띄어쓰기.
- * 한 줄보다 길면 그리는 쪽이 글자 단위로 끊는다. 바탕이 글자에 딱 붙어 그려지므로 양옆에 얇은 띄어쓰기를 붙여 상자처럼 보이게 한다.
+ * 양옆 여백은 본문 글꼴의 좁은 줄바꿈 없는 띄어쓰기 — 고정폭 글꼴은 얇은 띄어쓰기도 한 칸 너비로 그려 여백이 커진다(DV-430).
  */
-internal fun richText(runs: List<JsonObject>, linkColor: Color, codeBg: Color, onOpen: (String) -> Unit): AnnotatedString =
+internal fun richText(runs: List<JsonObject>, linkColor: Color, onOpen: (String) -> Unit): AnnotatedString =
     buildAnnotatedString {
         for (run in runs) {
             val raw = run.str("text") ?: continue
             val code = run.bool("code") == true
-            val text = if (code) "$THIN_SPACE${codeChunk(raw)}$THIN_SPACE" else raw.keepWords()
             val style = SpanStyle(
                 fontWeight = if (run.bool("bold") == true) FontWeight.SemiBold else null,
                 fontStyle = if (run.bool("italic") == true) FontStyle.Italic else null,
-                fontFamily = if (code) FontFamily.Monospace else null,
-                fontSize = if (code) 0.92.em else TextUnit.Unspecified,
-                background = if (code) codeBg else Color.Unspecified,
+                fontSize = if (code) CODE_SCALE.em else TextUnit.Unspecified,
             )
             val url = run.str("url")
+            val body: AnnotatedString.Builder.() -> Unit = {
+                if (code) {
+                    pushStringAnnotation(CODE_TAG, raw)
+                    append(NARROW_NO_BREAK_SPACE)
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(codeChunk(raw)) }
+                    append(NARROW_NO_BREAK_SPACE)
+                    pop()
+                } else {
+                    append(raw.keepWords())
+                }
+            }
             if (url != null) {
-                withLink(LinkAnnotation.Clickable(url, TextLinkStyles(style.merge(SpanStyle(color = linkColor)))) { onOpen(url) }) { append(text) }
+                withLink(LinkAnnotation.Clickable(url, TextLinkStyles(style.merge(SpanStyle(color = linkColor)))) { onOpen(url) }) { withStyle(style) { body() } }
             } else {
-                withStyle(style) { append(text) }
+                withStyle(style) { body() }
             }
         }
     }
+
+/**
+ * [CODE_TAG] 자리마다 둥근 바탕을 그린다(DV-430). 줄마다 따로 — 줄바꿈되면 줄 끝·줄 머리에서 각각 둥글게 끝난다.
+ * 높이는 줄 높이가 아니라 코드 글자 높이(기준선 위 [CODE_SCALE]em·아래 0.3em)라 줄 사이가 붙지 않는다.
+ */
+internal fun DrawScope.drawCodeBoxes(text: AnnotatedString, layout: TextLayoutResult, bodySize: TextUnit, color: Color) {
+    val ranges = text.getStringAnnotations(CODE_TAG, 0, text.length)
+    if (ranges.isEmpty()) return
+    val radius = CornerRadius(4.dp.toPx())
+    for (r in ranges) {
+        if (r.start >= layout.layoutInput.text.length) continue
+        val end = minOf(r.end, layout.layoutInput.text.length)
+        for (line in layout.getLineForOffset(r.start)..layout.getLineForOffset(end - 1)) {
+            val a = maxOf(r.start, layout.getLineStart(line))
+            val b = minOf(end, layout.getLineEnd(line, visibleEnd = true))
+            if (b <= a) continue
+            val left = layout.getHorizontalPosition(a, usePrimaryDirection = true)
+            val right = layout.getBoundingBox(b - 1).right
+            val baseline = layout.getLineBaseline(line)
+            val em = if (bodySize.isSpecified) bodySize.toPx() * CODE_SCALE
+                     else (layout.getLineBottom(line) - layout.getLineTop(line)) * 0.6f
+            drawRoundRect(color, Offset(left, baseline - em), Size(right - left, em * 1.3f), radius)
+        }
+    }
+}
