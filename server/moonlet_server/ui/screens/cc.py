@@ -9,7 +9,10 @@
   admin.cc/archive    보관함 — 보관한 세션(DV-437, r가 있으면 그 레포만). 목록에서는 접힌 한 줄로 들어온다
   admin.cc/menu       세션 항목 메뉴(렌더러 11 이하 — 12는 같은 내용을 바텀시트로): 대화 링크 복사 · 보관하기 / 다시 시작
   admin.cc/close      worktree가 있는 세션 보관: 남기기 / 지우기(커밋 안 한 변경이 있으면 지우기를 막는다)
-  admin.cc/options    model·effort(렌더러 11 이하 — 12는 입력창 모델 칩의 바텀시트)
+  admin.cc/options    model·effort(렌더러 11 이하 — 12는 입력창 모델 칩의 바텀시트). OpenRouter 세션은 모델·시스템 프롬프트
+  admin.cc/models     OpenRouter 모델 고르기(b, s=세션 또는 새 세션, m=지금 고른 것, q=찾기) — 기본 · 최근 쓴 5개 · 찾은 것
+backend(AR-34 — 한 턴을 누가 도나)는 엔진 `GET /v1/backends`의 표에 있는 것만 보인다. 레포를 고르는 backend(claude 등)는
+레포 안에서, 모델을 고르는 backend(openrouter)는 레포 목록 맨 위 한 줄(admin.cc/repo?b=…)에서 연다. tf 연결은 claude 세션만.
 보관(닫기) = 턴 멈춤 + 상태 closed. 대화 기록은 엔진에 그대로 남고, [다시 시작]하면 같은 Claude Code 세션을 --resume한다.
 대화 링크는 `moonlet://admin.cc/session?s=<id>` — 앱이 그 화면을 연다(글 안 링크·다른 앱에서 연 링크 모두).
 
@@ -22,6 +25,7 @@ base64로 실어 보내므로 4개까지(요청 크기). 엔진 호출은 cc.Eng
 주제 `admin.cc`·`admin.cc:s:<id>`로 보낸다.
 """
 
+import math
 from datetime import datetime
 
 from ... import claude_quota
@@ -128,6 +132,56 @@ def state_of(s: dict) -> tuple[str, str]:
     return STATUS.get(s["status"], (s["status"], "idle"))
 
 
+# ── backend(AR-34) ──
+
+CLAUDE_BACKEND = {"name": "claude", "label": "Claude Code", "pick": "repo", "agent": True, "note": "", "options": ["model", "effort"]}
+
+
+def _backends(ctx: UiContext) -> list[dict]:
+    """엔진의 backend 표. 표를 모르는 옛 엔진이면 Claude Code 하나(EngineOff는 부른 화면이 처리)."""
+    try:
+        return _engine(ctx).backends()
+    except EngineError:
+        return [CLAUDE_BACKEND]
+
+
+def backend_of(s: dict) -> str:
+    return s.get("backend") or "claude"
+
+
+def is_chat(s: dict) -> bool:
+    """레포 없이 모델과 대화하는 세션(openrouter) — 도구·worktree·tf가 없다."""
+    return backend_of(s) == "openrouter"
+
+
+def short_model(model: str | None) -> str:
+    """`deepseek/deepseek-chat` → `deepseek-chat`(답마다 붙이는 이름)."""
+    return (model or "").split("/", 1)[-1]
+
+
+def money(usd: float | None) -> str | None:
+    """$ 금액을 유효 숫자 두 자리로: 0.012 → $0.012, 0.0008 → $0.0008, 1.5 → $1.50."""
+    if usd is None:
+        return None
+    if usd <= 0:
+        return "$0"
+    digits = min(6, max(2, 1 - math.floor(math.log10(usd))))
+    out = f"{usd:.{digits}f}"
+    return "$" + (out.rstrip("0").rstrip(".") if digits > 2 else out)
+
+
+def token_count(n: int | None) -> str | None:
+    if not n:
+        return None
+    return f"{n:,}" if n < 1000 else f"{n / 1000:.1f}천" if n < 10000 else f"{n / 10000:.1f}만"
+
+
+def chat_usage(s: dict) -> str:
+    """OpenRouter 세션 머리 줄: '이 세션 $0.012 · 3.4천 토큰'(턴이 없으면 비용 $0)."""
+    tokens = token_count(s.get("tokens"))
+    return " · ".join(x for x in (f"이 세션 {money(s.get('cost_usd') or 0)}", tokens and f"{tokens} 토큰") if x)
+
+
 # ── 1단계: 레포 목록 ──
 
 def quota_line(quota: dict | None) -> dict | None:
@@ -161,6 +215,21 @@ def repo_row(r: dict, open_: list[dict], closed: int) -> dict:
     )
 
 
+def chat_row(b: dict, open_: list[dict]) -> dict:
+    """레포 없는 backend(openrouter) 한 줄 — 레포처럼 열린 세션 수 · 마지막 활동(AR-33 4.8)."""
+    mine = [s for s in open_ if backend_of(s) == b["name"]]
+    last = max((s.get("updated_at") or 0 for s in mine), default=0)
+    running = sum(1 for s in mine if s["status"] in ("running", "queued"))
+    detail = [f"열린 대화 {len(mine)}개" if mine else "열린 대화 없음", elapsed_label(last or None)]
+    return list_item(
+        b["label"], supporting=" · ".join(d for d in detail if d),
+        leading=icon("chat", color="accent" if mine else "text_muted"),
+        trailing=row(running and status(f"실행 {running}", "live", style="dot_text"),
+                     icon("chevron_right", color="text_muted"), spacing="sm", align="center"),
+        action=navigate("admin.cc/repo", b=b["name"]), size="large",
+    )
+
+
 @ui_screen("admin.cc")
 def repos_home(ctx: UiContext) -> dict:
     _owner_only(ctx)
@@ -168,6 +237,7 @@ def repos_home(ctx: UiContext) -> dict:
         items = _engine(ctx).repos()
         open_ = _engine(ctx).sessions("open", ARCHIVE_LIMIT)
         closed = _engine(ctx).sessions("closed", ARCHIVE_LIMIT)
+        chats = [b for b in _backends(ctx) if b["pick"] != "repo"]
     except EngineOff:
         return engine_off(MENU_TITLE, [TOPIC])
     except EngineError as e:
@@ -179,6 +249,7 @@ def repos_home(ctx: UiContext) -> dict:
     return screen(
         MENU_TITLE,
         quota_line(claude_quota.quota_lines([], usage=claude_quota.oauth_usage())),
+        chats and card(*[chat_row(b, open_) for b in chats], padding="none", spacing="none"),
         section("레포"),
         items and card(*[repo_row(r, by_repo[r["id"]], closed_by[r["id"]]) for r in items], padding="none", spacing="none"),
         not items and empty_state("folder", "세션을 열 레포를 먼저 등록해 주세요",
@@ -228,8 +299,11 @@ def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
     """세션 한 줄: 제목 · 상태, 아래 줄에 모델 · 컨텍스트 남은 양 · worktree · 마지막 활동. 오른쪽 [⋮]."""
     label, tone = state_of(s)
     left = context_left(s)
-    detail = [s.get("model") or "기본 모델", left is not None and f"컨텍스트 {left}%",
-              s.get("worktree_path") and "worktree", elapsed_label(s.get("updated_at"))]
+    if is_chat(s):  # OpenRouter: 모델 짧은 이름 · 이 세션 비용
+        detail = [s.get("model_name") or short_model(s.get("model")), money(s.get("cost_usd") or 0), elapsed_label(s.get("updated_at"))]
+    else:
+        detail = [backend_of(s) != "claude" and backend_of(s), s.get("model") or "기본 모델", left is not None and f"컨텍스트 {left}%",
+                  s.get("worktree_path") and "worktree", elapsed_label(s.get("updated_at"))]
     return list_item(
         s.get("title") or f"세션 {s['id']}",
         supporting=" · ".join(d for d in detail if d),
@@ -239,17 +313,50 @@ def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
     )
 
 
-def archive_row(n: int, repo_id: int | None = None) -> dict:
+def archive_row(n: int, repo_id: int | None = None, backend: str | None = None) -> dict:
     """목록 맨 아래 접힌 보관함 한 줄 — 누르면 보관함 화면."""
-    params = {"r": repo_id} if repo_id else {}
+    params = {"r": repo_id} if repo_id else {"b": backend} if backend else {}
     return card(list_item("보관함", supporting=f"보관한 세션 {n}개 · 열어서 대화를 보거나 다시 시작해요",
                           leading=icon("archive", color="text_muted"), trailing=icon("chevron_right", color="text_muted"),
                           action=navigate("admin.cc/archive", **params)), padding="none", spacing="none")
 
 
+def in_list(s: dict, rid: int | None, b: str | None) -> bool:
+    """목록·보관함 거르기: r(레포) 또는 b(레포 없는 backend). 둘 다 없으면 모두."""
+    if b:
+        return backend_of(s) == b
+    return rid is None or s["repo_id"] == rid
+
+
+def chat_sessions(ctx: UiContext, b: str) -> dict:
+    """레포 없는 backend(openrouter)의 세션 목록 — 레포의 세션 목록과 같은 모양(AR-33 4.8)."""
+    try:
+        meta = next((x for x in _backends(ctx) if x["name"] == b), None)
+        open_ = [s for s in _engine(ctx).sessions("open", ARCHIVE_LIMIT) if backend_of(s) == b]
+        closed = [s for s in _engine(ctx).sessions("closed", ARCHIVE_LIMIT) if backend_of(s) == b]
+    except EngineOff:
+        return engine_off(MENU_TITLE, [TOPIC])
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    if meta is None:
+        return screen("대화", empty_state("chat", "세션 엔진에 없는 종류예요"), topics=[TOPIC])
+    return screen(
+        meta["label"],
+        button("새 대화", navigate("admin.cc/new", b=b), icon="add", width="fill"),
+        meta.get("note") and text(meta["note"], style="body_small", color="text_muted"),
+        section("열린 대화"),
+        open_ and card(*[session_row(s, ctx.client_version) for s in open_], padding="none", spacing="none"),
+        not open_ and empty_state("chat", "열린 대화가 없어요"),
+        closed and archive_row(len(closed), backend=b),
+        topics=[TOPIC],
+    )
+
+
 @ui_screen("admin.cc/repo")
 def repo_sessions(ctx: UiContext) -> dict:
     _owner_only(ctx)
+    if b := ctx.params.get("b"):
+        return chat_sessions(ctx, b)
     rid = _rid(ctx)
     try:
         repo = next((r for r in _engine(ctx).repos() if r["id"] == rid), None)
@@ -276,9 +383,9 @@ def repo_sessions(ctx: UiContext) -> dict:
 @ui_screen("admin.cc/archive")
 def archive(ctx: UiContext) -> dict:
     _owner_only(ctx)
-    rid = _rid(ctx)
+    rid, b = _rid(ctx), ctx.params.get("b")
     try:
-        closed = [s for s in _engine(ctx).sessions("closed", ARCHIVE_LIMIT) if rid is None or s["repo_id"] == rid]
+        closed = [s for s in _engine(ctx).sessions("closed", ARCHIVE_LIMIT) if in_list(s, rid, b)]
     except EngineOff:
         return engine_off("보관함", [TOPIC])
     except EngineError as e:
@@ -506,13 +613,47 @@ def upload(ctx: UiContext):
 
 # ── 새 세션 ──
 
-def greeting(title: str, note: str | None = None) -> dict:
+def greeting(title: str, note: str | None = None, mark: str = "terminal") -> dict:
     """빈 대화 가운데 인사말 + 큰 여백(LEADER-470 — Claude 앱의 빈 세션)."""
     return column(
-        icon("terminal", size="xl", color="accent"),
+        icon(mark, size="xl", color="accent"),
         text(title, style="headline_small", align="center"),
         note and text(note, style="body_medium", color="text_muted", align="center"),
         align="center", spacing="md", width="fill", padding=["xxl", "lg", "xxl", "lg"],
+    )
+
+
+def model_line(name: str, model_id: str, action) -> dict:
+    """새 대화·옵션의 모델 한 줄: 이름 · id + [바꾸기](모델 고르기 화면)."""
+    return card(list_item(name, overline="모델", supporting=model_id, leading=icon("chat", color="text_muted"),
+                          trailing=text("바꾸기", style="label_large", color="accent"), action=action),
+                padding="none", spacing="none")
+
+
+def new_chat(ctx: UiContext, b: dict) -> dict:
+    """레포 없이 모델을 고르는 새 대화(openrouter, AR-33 4.8). m = 모델 고르기 화면에서 고른 id(없으면 엔진 기본)."""
+    try:
+        default = _engine(ctx).models("", 1)["default"]
+    except EngineOff:
+        return engine_off("새 대화", [TOPIC])
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    m = ctx.params.get("m") or default["id"]
+    name = default["name"] if m == default["id"] else short_model(m)
+    v = ctx.client_version
+    start_ = call("start", b=b["name"], m=m)
+    head = [model_line(name, m, navigate("admin.cc/models", b=b["name"], m=m)),
+            text(b.get("note") or "", style="body_small", color="text_muted")]
+    if v < COMPOSER_RENDERER:
+        return screen(f"새 {b['label']}", *head, section("첫 메시지"), text_field("text", placeholder="무엇을 물어볼까요?", multiline=True),
+                      button("시작", start_, icon="play_arrow"), topics=[TOPIC])
+    return screen(
+        f"새 {b['label']}",
+        *head,
+        greeting("무엇을 물어볼까요?", "첫 메시지를 보내면 대화가 열려요. 사진은 이미지를 보는 모델만 받아요.", "chat"),
+        composer=composer("text", start_, placeholder="무엇을 물어볼까요?", attach=attach_picker(v),
+                          style="card" if v >= SHEET_RENDERER else None),
+        topics=[TOPIC],
     )
 
 
@@ -521,8 +662,12 @@ def new_session(ctx: UiContext) -> dict:
     _owner_only(ctx)
     try:
         items = _engine(ctx).repos()
+        backends = _backends(ctx)
     except EngineOff:
         return engine_off("새 세션", [TOPIC])
+    chosen = next((b for b in backends if b["name"] == ctx.params.get("b") and b["pick"] != "repo"), None)
+    if chosen:
+        return new_chat(ctx, chosen)
     if not items:
         return screen("새 세션", empty_state("description", "먼저 세션을 열 레포를 등록해 주세요",
                                             button=button("레포 관리", navigate("admin.cc/repos"))), topics=[TOPIC])
@@ -531,6 +676,12 @@ def new_session(ctx: UiContext) -> dict:
     # 레포 목록에서 들어오면(r) 레포는 정해져 있다. 옛 링크(r 없음)는 레포를 고른다.
     pick = None if repo else column(section("레포"), chips("repo", [(str(r["id"]), r["name"]) for r in items], str(items[0]["id"])),
                                     spacing="xs")
+    # 레포에서 도는 backend가 둘 이상이면(grok·bash가 표에 들어오면) 고르는 칩 + 설명(AR-34 4.9). 지금은 Claude Code 하나라 안 보인다.
+    in_repo = [b for b in backends if b["pick"] == "repo"]
+    if len(in_repo) > 1:
+        pick = column(pick, chips("backend", [(b["name"], b["label"]) for b in in_repo], in_repo[0]["name"]),
+                      *[text(f"{b['label']}: {b['note']}", style="body_small", color="text_muted") for b in in_repo if b.get("note")],
+                      spacing="xs")
     if v < COMPOSER_RENDERER:  # 입력창 칸을 모르는 앱: 예전 그대로 글 칸 + [시작]
         return screen("새 세션", pick, section("첫 메시지"), text_field("text", placeholder="무엇을 할까요?", multiline=True),
                       button("시작", call("start", **({"r": repo["id"]} if repo else {})), icon="play_arrow"), topics=[TOPIC])
@@ -549,14 +700,19 @@ def new_session(ctx: UiContext) -> dict:
 def start(ctx: UiContext):
     _owner_only(ctx)
     msg = ctx.text("text")
-    try:
-        repo_id = int(ctx.arg("r") or ctx.text("repo"))
-    except (TypeError, ValueError):
-        raise UiError("레포를 골라 주세요") from None
+    backend = str(ctx.arg("b") or ctx.text("backend") or "claude")
+    extra = {} if backend == "claude" else {"backend": backend}
+    if ctx.arg("m"):  # 레포 없는 backend(openrouter): 레포 대신 모델
+        repo_id, extra["model"] = 0, str(ctx.arg("m"))
+    else:
+        try:
+            repo_id = int(ctx.arg("r") or ctx.text("repo"))
+        except (TypeError, ValueError):
+            raise UiError("레포를 골라 주세요") from None
     files = _file_ids(ctx)
     if not msg and not files:
         raise UiError("첫 메시지를 적거나 파일을 붙여 주세요")
-    s = _call(_engine(ctx).create_session, repo_id, msg, files)
+    s = _call(_engine(ctx).create_session, repo_id, msg, files, **extra)
     ctx.invalidate(TOPIC)
     return [back(), navigate("admin.cc/session", s=s["id"])]  # 새 세션 화면은 빼고 대화로 — 뒤로 가면 세션 목록
 
@@ -747,6 +903,10 @@ def event_node(ev: dict, link=None, spans: bool = False, rich: bool = False) -> 
         left = context_left(d)
         bits = [f"{(d.get('duration_ms') or 0) / 1000:.0f}초" if d.get("duration_ms") else "",
                 f"컨텍스트 {left}% 남음" if left is not None else ""]
+        if isinstance(d.get("usage"), dict):  # OpenRouter 턴(AR-33): 입력·출력 토큰과 그 턴 비용
+            u = d["usage"]
+            bits += [f"입력 {u.get('prompt_tokens') or 0:,} · 출력 {u.get('completion_tokens') or 0:,} 토큰",
+                     money(d.get("cost_usd")) or ""]
         # 금액은 빼고 컨텍스트 남은 양(DV-429, 사람 지시). 20% 이하면 곧 자동 압축되니 주황으로.
         return text(" · ".join(["턴 끝", *[b for b in bits if b]]), style="label_small",
                     color="warning" if left is not None and left <= LOW_CONTEXT else "text_muted")
@@ -780,9 +940,17 @@ SPEAKER_SEED = {"나": 1, "Claude": 0}  # 아바타 색(avatar_<seed % 4 + 1>): 
 
 
 def speaker_line(who: str) -> dict:
-    """메시지 묶음 머리: 아바타 + 이름(DV-404 — 누가 말했는지·메시지 경계를 보인다)."""
-    return row(avatar(who, SPEAKER_SEED[who], size="s"), text(who, style="label_large", font_weight="semibold"),
+    """메시지 묶음 머리: 아바타 + 이름(DV-404 — 누가 말했는지·메시지 경계를 보인다).
+    OpenRouter 답은 모델 짧은 이름이 말한 사람이고, 아바타 색은 이름에서 정한다(AR-33 4.8)."""
+    seed = SPEAKER_SEED.get(who, sum(map(ord, who)))
+    return row(avatar(who, seed, size="s"), text(who, style="label_large", font_weight="semibold"),
                spacing="sm", align="center", padding=["sm", "none", "none", "none"])
+
+
+def speaker_of(ev: dict, prev: str | None) -> str | None:
+    """이벤트를 말한 사람. OpenRouter 답(text의 data.model)은 모델 짧은 이름 — 모델을 바꾸면 그다음 답부터 이름이 바뀐다."""
+    model = (ev.get("data") or {}).get("model") if ev.get("kind") == "text" else None
+    return short_model(model) if model else SPEAKERS.get(ev.get("kind"), prev)
 
 
 def conversation(events: list[dict], link=None, spans: bool = False, rich: bool = False) -> list[dict]:
@@ -793,7 +961,7 @@ def conversation(events: list[dict], link=None, spans: bool = False, rich: bool 
         node = event_node(ev, link, spans, rich)
         if not node:
             continue
-        speaker = SPEAKERS.get(ev.get("kind"), who)
+        speaker = speaker_of(ev, who)
         if speaker and speaker != who and not (rich and speaker == "나"):
             out.append(speaker_line(speaker))
         who = speaker
@@ -895,6 +1063,8 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None) -> l
             files = [_attachment(f, link, url) for f in d.get("files") or [] if f.get("path")]
             out.append(user_bubble(d.get("text"), files, dark=True))
         elif kind == "text":
+            if d.get("model") and not answer:  # OpenRouter: 답마다 맨 위에 그 답을 한 모델 이름(AR-33 4.8)
+                out.append(text(short_model(d["model"]), style="label_medium", color="text_muted"))
             out.append(_answer(d.get("text", ""), True, True))
             if d.get("text", "").strip():
                 answer.append(d["text"].strip())
@@ -942,7 +1112,19 @@ def model_sheet(s: dict) -> dict:
 
 
 def plus_menu(s: dict) -> list[dict]:
-    """입력창 [+] 바텀시트의 아래 목록(사진·파일 타일은 앱이 그린다): 작업 위치 · 모델 · 대화 링크 · 보관."""
+    """입력창 [+] 바텀시트의 아래 목록(사진·파일 타일은 앱이 그린다): 작업 위치 · 모델 · 대화 링크 · 보관.
+    OpenRouter는 작업 위치 대신 모델·시스템 프롬프트·비용."""
+    if is_chat(s):
+        return [
+            card(list_item("모델", supporting=s.get("model_name") or short_model(s.get("model")), leading=icon("chat", color="text_muted"),
+                           trailing=icon("chevron_right", color="text_muted"), action=navigate("admin.cc/models", b=backend_of(s), s=s["id"])),
+                 list_item("시스템 프롬프트", supporting=(s.get("system_prompt") or "기본").split("\n", 1)[0][:60],
+                           leading=icon("edit", color="text_muted"), trailing=icon("chevron_right", color="text_muted"),
+                           action=navigate("admin.cc/options", s=s["id"])),
+                 list_item("비용", supporting=chat_usage(s), leading=icon("computer", color="text_muted")),
+                 padding="none", spacing="none"),
+            *session_menu_items(s),
+        ]
     where = {"worktree": f"worktree · {s.get('branch') or ''}", "main": "main(레포 폴더)"}.get(s.get("workspace"), "첫 파일 쓰기 때 물어요")
     return [
         card(list_item("작업 위치", supporting=where, leading=icon("account_tree", color="text_muted")),
@@ -953,9 +1135,16 @@ def plus_menu(s: dict) -> list[dict]:
     ]
 
 
+def options_label(s: dict) -> str:
+    """세션 머리 줄 글. OpenRouter: '모델 deepseek-chat · 이 세션 $0.012 · 3.4천 토큰'(effort 없음)."""
+    if is_chat(s):
+        return f"모델 {s.get('model_name') or short_model(s.get('model'))} · {chat_usage(s)}"
+    return f"모델 {s.get('model') or '기본'} · effort {s.get('effort') or '기본'}"
+
+
 def options_row(s: dict) -> dict:
     """세션 머리의 한 줄: 지금 model·effort + [바꾸기](admin.cc/options). chips를 여기 두면 대화가 네 줄 밀려서 따로 뺐다."""
-    label = f"모델 {s.get('model') or '기본'} · effort {s.get('effort') or '기본'}"
+    label = options_label(s)
     return row(text(label, style="label_small", color="text_muted", weight=1),
                button("바꾸기", navigate("admin.cc/options", s=s["id"]), variant="text"), spacing="sm", align="center")
 
@@ -971,6 +1160,18 @@ def options_screen(ctx: UiContext) -> dict:
         return engine_off("모델·effort", [session_topic(sid)])
     except EngineError as e:
         raise UiError(e.detail) from None
+    if is_chat(s):  # OpenRouter: 모델(→ 고르기 화면)과 시스템 프롬프트(AR-33 4.8)
+        return screen(
+            "모델·시스템 프롬프트",
+            model_line(s.get("model_name") or short_model(s.get("model")), s.get("model") or "기본 모델",
+                       navigate("admin.cc/models", b=backend_of(s), s=sid)),
+            section("시스템 프롬프트"),
+            text_field("system_prompt", value=s.get("system_prompt") or "", multiline=True,
+                       placeholder="비우면 기본(한국어로, 마크다운으로 답하기)"),
+            button("저장", call("prompt"), icon="check"),
+            text(f"고르면 다음 턴부터 바뀌어요. {chat_usage(s)}", style="body_small", color="text_muted"),
+            topics=[session_topic(sid)],
+        )
     models = list(MODELS)
     if s.get("model") and s["model"] not in dict(models):
         models.append((s["model"], s["model"]))
@@ -983,6 +1184,72 @@ def options_screen(ctx: UiContext) -> dict:
         chips("effort", EFFORTS, s.get("effort") or "", action=call("options")),
         topics=[session_topic(sid)],
     )
+
+
+MODEL_LIMIT = 30
+
+
+def model_item(m: dict, current: str) -> dict:
+    """모델 한 줄: 이름, 아래 id · 컨텍스트 · 이미지 가능. 지금 것에 체크."""
+    ctx_len = m.get("context_length")
+    detail = [m["id"], ctx_len and f"{ctx_len // 1000}K", m.get("vision") and "이미지"]
+    return list_item(m["name"], supporting=" · ".join(d for d in detail if d),
+                     trailing=m["id"] == current and icon("check", color="accent"), action=call("pick", model=m["id"]))
+
+
+@ui_screen("admin.cc/models")
+def models_screen(ctx: UiContext) -> dict:
+    """OpenRouter 모델 고르기(AR-33 4.8): 찾기 칸 + [찾기](누를 때만 묻는다) → 기본 · 최근 쓴 5개 · 찾은 것 30개.
+    s가 있으면 그 세션의 모델을 바꾸고(PATCH), 없으면 새 대화 화면에 고른 것을 넣는다."""
+    _owner_only(ctx)
+    q = ctx.params.get("q", "")
+    try:
+        sid = int(ctx.params["s"]) if ctx.params.get("s") else None
+        data = _engine(ctx).models(q, MODEL_LIMIT)
+        current = (_summary(ctx, sid).get("model") if sid else ctx.params.get("m")) or data["default"]["id"]
+    except EngineOff:
+        return engine_off("모델 고르기", [TOPIC])
+    except (EngineError, ValueError):
+        raise UiError("모델 목록을 받지 못했어요") from None
+    found = data.get("models") or []
+    return screen(
+        "모델 고르기",
+        row(text_field("q", value=q, placeholder="이름이나 id로 찾기(예: gpt, claude, llama)", weight=1),
+            button("찾기", call("search"), variant="tonal", icon="search"), spacing="sm", align="center"),
+        section("기본"),
+        card(model_item(data["default"], current), padding="none", spacing="none"),
+        data.get("recent") and section("최근 쓴 모델"),
+        data.get("recent") and card(*[model_item(m, current) for m in data["recent"]], padding="none", spacing="none"),
+        section(f"‘{q}’ 찾은 모델" if q else "모든 모델"),
+        found and card(*[model_item(m, current) for m in found], padding="none", spacing="none"),
+        not found and empty_state("search", "찾은 모델이 없어요" if data.get("catalog") else "모델 목록을 아직 받지 못했어요"),
+        len(found) >= MODEL_LIMIT and text(f"앞 {MODEL_LIMIT}개만 보여요 · 더 좁혀 찾아 주세요", style="label_small", color="text_muted"),
+        text("‘이미지’가 붙은 모델만 사진을 봐요. 고르면 다음 턴부터 바뀌어요.", style="body_small", color="text_muted"),
+        topics=[TOPIC],
+    )
+
+
+@ui_action("admin.cc/models", "search")
+def search_models(ctx: UiContext):
+    """같은 화면을 찾는 말(q)만 바꿔 다시 연다."""
+    _owner_only(ctx)
+    params = {k: v for k, v in ctx.params.items() if k != "q"}
+    return [back(), navigate("admin.cc/models", **params, q=ctx.text("q"))]
+
+
+@ui_action("admin.cc/models", "pick")
+def pick_model(ctx: UiContext):
+    _owner_only(ctx)
+    model = str(ctx.arg("model") or "")
+    if not model:
+        raise UiError("모델을 골라 주세요")
+    if ctx.params.get("s"):
+        sid = _sid(ctx)
+        _call(_engine(ctx).set_options, sid, {"model": model})
+        ctx.invalidate(session_topic(sid))
+        return [back(), toast(f"다음 턴부터 {short_model(model)}(으)로 해요")]
+    # 새 대화: 모델 고르기 → 새 대화 화면을 빼고, 고른 모델로 새 대화 화면을 다시 연다
+    return [back(), back(), navigate("admin.cc/new", b=ctx.params.get("b") or "openrouter", m=model)]
 
 
 @ui_screen("admin.cc/session")
@@ -1013,6 +1280,9 @@ def session_screen(ctx: UiContext) -> dict:
     url = lambda path: file_link(secret, ctx.user.id, sid, path)  # noqa: E731
     more = len(events) >= PAGE * pages and button("이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1), variant="text")
     place = " · ".join(x for x in (s.get("repo_name"), where) if x)
+    chat_s = is_chat(s)
+    if chat_s:  # OpenRouter: 레포 자리에 모델 · 이 세션 비용·토큰(AR-33 4.8)
+        place = f"{s.get('model_name') or short_model(s.get('model'))} · {chat_usage(s)}"
     v = ctx.client_version
     ask_cards = [ask_card(a, v) for a in asks]
     extra = {}
@@ -1023,19 +1293,20 @@ def session_screen(ctx: UiContext) -> dict:
     # 7 이하는 입력 카드(compat가 맨 위에 넣음) → 질문 → 지금 턴 → 지난 대화(새것이 위).
     if v12:
         history = chat(events, link, url)
-        extra["subtitle"] = " · ".join(x for x in (label, place) if x)
+        # OpenRouter 모델 이름은 입력창 칩에 있으니 부제는 비용까지 잘리지 않게 상태 · 세션 비용만
+        extra["subtitle"] = " · ".join(x for x in (label, chat_usage(s) if chat_s else place) if x)
         body = [closed and archived_card(), more, *history, *live_now(live), *ask_cards]
     elif v >= CHAT_RENDERER:
         rich = v >= RICH_RENDERER
         history = conversation(events, link, spans=True, rich=rich)
         extra["subtitle"] = " · ".join(x for x in (label, place) if x)
         head = archived_card() if closed else row(
-            text(f"모델 {s.get('model') or '기본'} · effort {s.get('effort') or '기본'}", style="label_small",
-                 color="text_muted", max_lines=1, weight=1),
+            text(options_label(s), style="label_small", color="text_muted", max_lines=1, weight=1),
             button("바꾸기", navigate("admin.cc/options", s=sid), variant="text"),
             stoppable and not live and STOP, spacing="xs", align="center")
-        last = next((SPEAKERS[e.get("kind")] for e in reversed(events) if e.get("kind") in SPEAKERS), None)
-        now = live and [last != "Claude" and speaker_line("Claude"), live_card(live, stoppable, spans=True, rich=rich)]
+        last = next((speaker_of(e, None) for e in reversed(events) if e.get("kind") in SPEAKERS), None)
+        bot = (s.get("model_name") or short_model(s.get("model"))) if chat_s else "Claude"
+        now = live and [last != bot and speaker_line(bot), live_card(live, stoppable, spans=True, rich=rich)]
         body = [head, more, *history, *(now or []), *ask_cards]
     else:
         history = [n for n in (event_node(e, link) for e in events) if n]
@@ -1056,7 +1327,10 @@ def session_screen(ctx: UiContext) -> dict:
             # 실행 중에 쓴 글은 턴이 끝나면 이어서 간다 — 안내 글이 그것을 말한다(Claude 앱 "메시지를 대기열에 추가…")
             placeholder="메시지를 대기열에 추가…" if stoppable else "메시지를 적어요",
             attach=None if closed else attach_picker(v),
-            tools=None if closed else [button(model_chip_label(s), model_sheet(s), variant="tonal")],
+            # OpenRouter 모델은 수백 개라 바텀시트 대신 찾기가 있는 고르기 화면으로
+            tools=None if closed else [button(s.get("model_name") or short_model(s.get("model")),
+                                              navigate("admin.cc/models", b=backend_of(s), s=sid), variant="tonal")
+                                       if chat_s else button(model_chip_label(s), model_sheet(s), variant="tonal")],
             menu=plus_menu(s), stop=stoppable and call("stop") or None,
         )
     else:
@@ -1124,3 +1398,13 @@ def set_options(ctx: UiContext):
     _call(_engine(ctx).set_options, sid, fields)
     ctx.invalidate(session_topic(sid))
     return [toast("다음 턴부터 바뀌어요"), reload()]
+
+
+@ui_action("admin.cc/options", "prompt")
+def set_prompt(ctx: UiContext):
+    """OpenRouter 세션 시스템 프롬프트. 비우면 엔진 기본값."""
+    _owner_only(ctx)
+    sid = _sid(ctx)
+    _call(_engine(ctx).set_options, sid, {"system_prompt": ctx.text("system_prompt")})
+    ctx.invalidate(session_topic(sid))
+    return [toast("다음 턴부터 이 지시로 해요"), reload()]
