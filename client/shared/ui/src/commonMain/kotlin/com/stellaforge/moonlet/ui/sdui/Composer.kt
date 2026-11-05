@@ -23,6 +23,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
+import com.stellaforge.moonlet.ui.common.ScreenSide
+import com.stellaforge.moonlet.ui.common.covering
+import com.stellaforge.moonlet.ui.common.coveringEdge
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -79,15 +82,24 @@ private const val END_OFFSET = 1_000_000
 /**
  * 화면 맨 아래 고정 입력창(렌더러 8 화면 칸 `composer = {id, placeholder, send, disabled, hint}`).
  * 글은 다른 입력 칸처럼 form[id]에 두고 send 명령과 함께 간다. 빈 글은 보내지 않는다.
+ * [moreBelow](목록 아래에 가려진 대화가 있음)이면 앱 바와 짝으로 칸 전체(아래 여백 포함)에 92% 면 + 위 1dp 선(moonlet #242).
  */
 @Composable
-internal fun ScreenComposer(composer: JsonObject, scope: RenderScope, modifier: Modifier = Modifier, enterToSend: Boolean = enterSends) {
+internal fun ScreenComposer(
+    composer: JsonObject,
+    scope: RenderScope,
+    modifier: Modifier = Modifier,
+    enterToSend: Boolean = enterSends,
+    moreBelow: Boolean = false,
+) {
     val id = composer.str("id") ?: return
     val enabled = composer.bool("disabled") != true
     val value = scope.form[id]?.text.orEmpty()
     val canSend = enabled && value.isNotBlank()
     val send = { if (canSend) scope.onCommands(composer.commands("send")) }
-    Column(modifier.fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
+    val c = MoonletTheme.colors
+    val layer = if (moreBelow) Modifier.coveringEdge(c.line, lineAtTop = true, fill = c.covering, bleed = ScreenSide) else Modifier
+    Column(layer.then(modifier).fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
         composer.str("hint")?.let {
             Text(it, style = MaterialTheme.typography.labelSmall, color = MoonletTheme.colors.textMuted, modifier = Modifier.padding(bottom = Space.XS))
         }

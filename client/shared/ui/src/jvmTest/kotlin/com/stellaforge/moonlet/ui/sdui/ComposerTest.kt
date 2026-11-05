@@ -1,6 +1,17 @@
 package com.stellaforge.moonlet.ui.sdui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
+import com.stellaforge.moonlet.ui.common.covering
+import com.stellaforge.moonlet.ui.theme.LightMoonletColors
+import com.stellaforge.moonlet.core.settings.ThemeMode
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Image
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -61,13 +72,15 @@ class ComposerTest {
         val scope = RenderScope(baseUrl = "", form = form, onCommands = { c -> c.forEach { sent += it["name"]!!.jsonPrimitive.content } },
                                 onEdit = { id, v -> form[id] = v })
         val scene = ImageComposeScene(WIDTH, heightDp, Density(1f)) {
-            MoonletTheme {
+            MoonletTheme(ThemeMode.LIGHT) {
                 CompositionLocalProvider(LocalBottomBarInset provides BAR.dp) {
-                    val s = screen()
-                    if (enterToSend) {
-                        ServerScreenContent(s, s.title, scope, listState, loading = false, error = null, onRefresh = {}, onBack = {})
-                    } else {
-                        ScreenComposer(s.composer!!, scope, enterToSend = false)
+                    Box(Modifier.fillMaxSize().background(MoonletTheme.colors.bg)) {
+                        val s = screen()
+                        if (enterToSend) {
+                            ServerScreenContent(s, s.title, scope, listState, loading = false, error = null, onRefresh = {}, onBack = {})
+                        } else {
+                            ScreenComposer(s.composer!!, scope, enterToSend = false)
+                        }
                     }
                 }
             }
@@ -180,6 +193,40 @@ class ComposerTest {
             frames(scene)
             assertFalse(list.canScrollForward, "다시 따라간다")
         }
+    }
+
+    @Test
+    fun scrolledUpShowsLayerLikeAppBar() {
+        // 앱 바와 짝(#242): 아래에 가려진 대화가 있을 때만 입력창 칸 전체에 92% surface 면 + 위 1dp line, 좌우 화면 끝까지
+        val c = LightMoonletColors
+        val layer = c.covering.compositeOver(c.bg).toArgb()
+        val list = LazyListState()
+        run({ session(lines = 40) }, listState = list) {
+            val atBottom = shot()
+            assertEquals(c.bg.toArgb(), atBottom.pixel(2, HEIGHT - 10), "맨 아래를 따라가면 바탕 그대로")
+            assertEquals(-1, atBottom.lineRow(), "맨 아래를 따라가면 선 없음")
+
+            runBlocking { list.scrollToItem(0) } // 사용자가 위로 올려 둠
+            frames(scene)
+            val up = shot()
+            assertEquals(layer, up.pixel(2, HEIGHT - 10), "아래 여백(탭 바 자리)까지 면")
+            assertEquals(layer, up.pixel(WIDTH - 2, (rowY - 30).toInt()), "오른쪽 화면 끝까지 면")
+            val line = up.lineRow()
+            assertTrue(line in (HEIGHT - BAR - 90)..(rowY.toInt() - 28), "입력창 위쪽 끝에 선: $line")
+            assertEquals(layer, up.pixel(2, line + 1), "선 아래는 면")
+            assertEquals(c.bg.toArgb(), up.pixel(2, line - 1), "선 위는 목록(바탕)")
+        }
+    }
+
+    private fun Run.shot(): Image = scene.render(30 * 16_000_000L)
+
+    private fun Image.pixel(x: Int, y: Int): Int = Bitmap.makeFromImage(this).getColor(x, y)
+
+    /** 왼쪽 끝(본문 좌우 여백 안, 목록 글이 없는 곳)에서 line 색인 줄. 없으면 -1. */
+    private fun Image.lineRow(): Int {
+        val bitmap = Bitmap.makeFromImage(this)
+        val line = LightMoonletColors.line.toArgb()
+        return (0 until height).firstOrNull { bitmap.getColor(2, it) == line } ?: -1
     }
 
     private companion object {

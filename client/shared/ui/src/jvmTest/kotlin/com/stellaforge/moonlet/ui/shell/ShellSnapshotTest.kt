@@ -35,6 +35,7 @@ import com.stellaforge.moonlet.ui.sdui.UiEntry
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -50,6 +51,7 @@ import kotlin.test.Test
  */
 class ShellSnapshotTest {
     private val json = Json { ignoreUnknownKeys = true }
+    private val lists = mutableMapOf<String, LazyListState>()
 
     private class Shot(
         val name: String,
@@ -62,6 +64,8 @@ class ShellSnapshotTest {
         val scrollPx: Int = 0,
         val native: (@Composable () -> Unit)? = null,
         val dark: Boolean = false,
+        // 그린 뒤 목록을 맨 위로 올린다(stick_bottom 화면은 열면 맨 아래로 따라가므로 그 뒤에 올려야 한다, #242).
+        val scrollUp: Boolean = false,
     )
 
     private class Who(val me: Me, val badges: Map<String, Int>)
@@ -95,6 +99,8 @@ class ShellSnapshotTest {
             Shot("tf-ticket-end", owner, "tf", screen(dir, "tf-ticket"), scrollToEnd = true),
             // Claude Code 세션(렌더러 8, 설계 AR-30 11.2): 맨 아래 고정 입력창이 떠 있는 탭 바 위에 온다('전체'에서 연 화면)
             Shot("cc-session", owner, ALL, screen(dir, "admin-cc-session")),
+            // 지난 대화를 위로 올려 읽는 중: 입력창이 앱 바와 짝으로 면 + 위 선(#242)
+            Shot("cc-session-up", owner, ALL, screen(dir, "admin-cc-session"), scrollUp = true),
         )
         val images = shots.associate { it.name to draw(it) }
         images.forEach { (name, image) -> File(out, "shell-$name.phone.png").writeBytes(png(image)) }
@@ -102,7 +108,7 @@ class ShellSnapshotTest {
         File(out, "shell-all.png").writeBytes(png(sideBySide(listOf("all", "all-end", "family-home", "family-all").map(images::getValue))))
         File(out, "shell-notices.png").writeBytes(png(sideBySide(listOf("notices", "family-notices").map(images::getValue))))
         File(out, "shell-layers.png").writeBytes(
-            png(sideBySide(listOf("home", "home-dark", "tf", "tf-dark", "tf-scrolled", "todo-end", "tf-ticket-end", "cc-session").map(images::getValue))),
+            png(sideBySide(listOf("home", "home-dark", "tf", "tf-dark", "tf-scrolled", "todo-end", "tf-ticket-end", "cc-session", "cc-session-up").map(images::getValue))),
         )
     }
 
@@ -129,7 +135,10 @@ class ShellSnapshotTest {
         try {
             // 상단 바 색은 화면이 바탕(bg_grouped)·스크롤을 올린 뒤 바뀌며 움직인다(#181) — 프레임을 이어 그려 다 바뀐 뒤를 본다.
             for (frame in 0 until SETTLE_FRAMES) scene.render(frame * FRAME_NANOS)
-            return scene.render(SETTLE_FRAMES * FRAME_NANOS)
+            if (!shot.scrollUp) return scene.render(SETTLE_FRAMES * FRAME_NANOS)
+            runBlocking { lists.getValue(shot.name).scrollToItem(0) }
+            for (frame in SETTLE_FRAMES until 2 * SETTLE_FRAMES) scene.render(frame * FRAME_NANOS)
+            return scene.render(2 * SETTLE_FRAMES * FRAME_NANOS)
         } finally {
             scene.close()
         }
@@ -160,7 +169,7 @@ class ShellSnapshotTest {
                         screen = screen,
                         title = screen.title,
                         scope = scope,
-                        listState = remember { LazyListState(if (shot.scrollToEnd) 999 else 0, shot.scrollPx) },
+                        listState = remember { LazyListState(if (shot.scrollToEnd) 999 else 0, shot.scrollPx).also { lists[shot.name] = it } },
                         loading = false,
                         error = null,
                         onRefresh = {},
