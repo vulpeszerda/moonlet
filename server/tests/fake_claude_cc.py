@@ -3,7 +3,7 @@
 
 실제 CLI처럼 stdin의 stream-json 한 줄을 읽고 stream-json 줄을 내보낸다. 부를 때마다 argv·env·cwd를
 `MOONLET_FAKE_CC_LOG`(JSON 줄)에 남긴다. 시나리오는 메시지 글의 낱말로 고른다:
-  #text #tool #write #slow #subagent #unknown #protected #choice #badchoice #error
+  #text #tool #write #slow #subagent #unknown #protected #choice #badchoice #error #compact
 `--resume`으로 불렸고 `MOONLET_FAKE_CC_EMPTY_RESUME`가 있으면 빈 대화에 붙은 것처럼 빈 result만 낸다.
 """
 
@@ -153,6 +153,20 @@ def main() -> int:
         emit(tool_result("a1", f"wrote {target}"))
         emit(text(f"올린 파일 {len(src)}개를 읽고 out.txt를 만들었어요"))
         emit(result("attach done"))
+        return 0
+    if "#compact" in prompt:  # 턴 중 자동 압축: 앞 호출 150k → 압축 → 뒤 호출 30k. 하위 작업 usage는 세지 않는다(DV-429)
+        def step(t, inp, cache_read, parent=None):
+            m = text(t, parent)
+            m["message"]["usage"] = {"input_tokens": inp, "cache_read_input_tokens": cache_read,
+                                     "cache_creation_input_tokens": 1000, "output_tokens": 500}
+            return m
+        emit(step("길게 읽는 중", 2000, 147000))
+        emit({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "auto", "pre_tokens": 150000}})
+        emit(step("압축 뒤 이어서", 3000, 26000))
+        emit(step("하위 작업 안쪽", 0, 190000, parent="t9"))
+        res = result("compact done")
+        res["modelUsage"] = {"claude-haiku-4-5": {"contextWindow": 200000}, "claude-opus-5-5": {"contextWindow": 200000}}
+        emit(res)
         return 0
     if "#secret" in prompt:
         hook = run_hook(argv, "Bash", {"command": "cat ~/srv/moonlet/secrets/cc-engine.token"})

@@ -273,6 +273,23 @@ def test_event_node_strips_markdown_marks_only_from_engine_prose():
     assert event_node({"kind": "tool", "data": {"name": "Bash", "summary": "echo `date`"}})["text"] == "▸ Bash echo `date`"
 
 
+def test_turn_end_line_shows_context_left_not_cost():
+    """턴 끝 줄: 금액은 빼고 컨텍스트 남은 %(DV-429). 20% 이하는 주황. 값이 없으면(옛 턴) 짐작하지 않고 시간만."""
+    from moonlet_server.ui.screens.cc import event_node
+
+    def line(**d):
+        return event_node({"kind": "turn_end", "data": {"status": "ok", "cost_usd": 0.62, "duration_ms": 22000, **d}})
+    ev = line(context_tokens=74000, context_window=200000)
+    assert ev["text"] == "턴 끝 · 22초 · 컨텍스트 63% 남음" and ev["color"] == "text_muted" and "$" not in ev["text"]
+    assert line(context_tokens=160000, context_window=200000)["color"] == "warning"  # 딱 20%
+    assert line(context_tokens=158000, context_window=200000)["color"] == "text_muted"  # 21%
+    assert line(context_tokens=159000, context_window=200000)["text"].endswith("20% 남음")  # 79.5% 씀 → 올려 80%
+    assert line(context_tokens=250000, context_window=200000)["text"].endswith("컨텍스트 0% 남음")
+    assert line(context_tokens=10, context_window=1000000)["text"].endswith("컨텍스트 99% 남음")
+    assert line()["text"] == "턴 끝 · 22초"
+    assert line(context_tokens=74000, context_window=None)["text"] == "턴 끝 · 22초"
+
+
 def test_server_does_not_import_engine():
     # 엔진 코드가 바뀌었나를 ccengine/ 폴더 하나로 판단하려면 서버가 ccengine을 불러오지 않아야 한다(설계 4.1)
     code = "import sys, moonlet_server.main; print(sorted(m for m in sys.modules if 'ccengine' in m))"

@@ -2,6 +2,7 @@
 
 모르는 줄·모르는 필드는 버린다. `parent_tool_use_id`가 있는 메시지(서브에이전트 안쪽)는 본문에서 빼고 "하위 작업"으로만 센다.
 돌려주는 것: `(kind, data)` 목록. kind 중 `delta`(글자 조각)·`subagent`는 저장하지 않고 고정 프레임만 바꾼다.
+`context`(호출 한 번의 컨텍스트 토큰)·`compacted`(압축됨)도 저장하지 않고, 턴 끝 줄의 `context_tokens`로만 남긴다.
 """
 
 import json
@@ -49,6 +50,8 @@ def parse_line(raw: str) -> list[tuple[str, dict]]:
 
     if t == "system" and msg.get("subtype") == "init":
         return [("turn_start", {"model": msg.get("model"), "claude_session_id": msg.get("session_id")})]
+    if t == "system" and msg.get("subtype") == "compact_boundary":
+        return [("compacted", {})]
 
     if t == "stream_event":
         if sub:
@@ -84,6 +87,9 @@ def parse_line(raw: str) -> list[tuple[str, dict]]:
                     if name in FILE_TOOLS and isinstance(path, str) and path:
                         data["path"] = path
                     out.append(("tool", data))
+        used = context_tokens((msg.get("message") or {}).get("usage"))
+        if used:
+            out.append(("context", {"tokens": used}))
         return out
 
     if t == "user":
@@ -104,6 +110,25 @@ def parse_line(raw: str) -> list[tuple[str, dict]]:
             "cost_usd": msg.get("total_cost_usd"),
             "duration_ms": msg.get("duration_ms"),
             "num_turns": msg.get("num_turns"),
+            "context_window": context_window(msg.get("modelUsage")),
             "result": _short(msg.get("result") or "", 2000),
         })]
     return []
+
+
+def context_tokens(usage: Any) -> int:
+    """API 호출 한 번의 usage → 그때 컨텍스트에 올라 있던 토큰 수(input + cache_read + cache_creation).
+    output은 그 호출이 새로 만든 것이라 뺀다. result의 usage는 턴 안 모든 호출의 합이라 쓰지 않는다(Ikran issue #76)."""
+    if not isinstance(usage, dict):
+        return 0
+    return sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+
+
+def context_window(model_usage: Any) -> int | None:
+    """result의 `modelUsage: {"<모델>": {"contextWindow": 200000, …}}` → 창 크기. Claude Code가 준 값만 쓰고 짐작하지 않는다.
+    모델이 여럿이면(하위 작업이 다른 모델) 가장 큰 것(Ikran과 같음)."""
+    if not isinstance(model_usage, dict):
+        return None
+    sizes = [int(v["contextWindow"]) for v in model_usage.values()
+             if isinstance(v, dict) and isinstance(v.get("contextWindow"), (int, float)) and v["contextWindow"] > 0]
+    return max(sizes) if sizes else None

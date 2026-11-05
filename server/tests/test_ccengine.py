@@ -158,6 +158,20 @@ def test_parser_maps_known_lines_and_drops_unknown():
     assert parser.parse_line(json.dumps(delta)) == [("delta", {"text": "조각"})]
     res = parser.parse_line('{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.5,"duration_ms":3,"num_turns":2}')
     assert res[0][1]["status"] == "ok" and res[0][1]["cost_usd"] == 0.5
+    assert res[0][1]["context_window"] is None  # modelUsage가 없으면 창 크기를 짐작하지 않는다
+
+
+def test_parser_context_usage():
+    """컨텍스트 = 호출 한 번의 input + cache_read + cache_creation(output 뺌). 창 크기는 result.modelUsage에서(DV-429)."""
+    usage = {"input_tokens": 5, "cache_read_input_tokens": 55000, "cache_creation_input_tokens": 4995, "output_tokens": 10}
+    step = {"type": "assistant", "message": {"content": [{"type": "text", "text": "끝"}], "usage": usage}}
+    assert parser.parse_line(json.dumps(step)) == [("text", {"text": "끝"}), ("context", {"tokens": 60000})]
+    step["parent_tool_use_id"] = "t1"  # 하위 작업 호출은 본 대화 컨텍스트가 아니다
+    assert parser.parse_line(json.dumps(step)) == []
+    assert parser.parse_line('{"type":"system","subtype":"compact_boundary"}') == [("compacted", {})]
+    res = {"type": "result", "subtype": "success", "modelUsage": {"claude-opus-5-5": {"contextWindow": 1000000, "costUSD": 1},
+                                                                  "claude-haiku-4-5": {"contextWindow": 200000}}}
+    assert parser.parse_line(json.dumps(res))[0][1]["context_window"] == 1000000
 
 
 def test_gate_classifier():
@@ -275,6 +289,19 @@ def test_turn_resume_and_env(eng, repo, tmp_path):
         assert call["argv"][call["argv"].index("--permission-mode") + 1] == "acceptEdits"
         assert call["argv"][call["argv"].index("--model") + 1] == "sonnet"
         assert "mcp__moonlet__approve" in call["argv"]
+
+
+def test_turn_end_context_after_compact(eng, repo):
+    """턴 중 압축되면 턴 끝 줄의 컨텍스트는 압축 뒤 마지막 호출 값(30k)이다. 압축 전 150k·하위 작업 190k는 안 쓴다(DV-429)."""
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#compact 길게"})["session"]["id"]
+    eng.wait_idle(sid)
+    end = [e for e in eng.events(sid) if e["kind"] == "turn_end"][-1]["data"]
+    assert end["context_tokens"] == 30000 and end["context_window"] == 200000
+    assert not [e for e in eng.events(sid) if e["kind"] in ("context", "compacted")]  # 저장하지 않는다
+    # 앞 턴 값이 남지 않는다: 다음 턴(usage 없음)은 값 없이
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#text 다음"})
+    eng.wait_idle(sid)
+    assert [e for e in eng.events(sid) if e["kind"] == "turn_end"][-1]["data"]["context_tokens"] is None
 
 
 def test_upload_send_and_read_file(eng, repo, tmp_path):
