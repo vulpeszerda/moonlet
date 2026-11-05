@@ -37,7 +37,7 @@ if pos[0] == "human":
         lines = [l for l in stdin.splitlines() if l.startswith("- ")]
         out = [{{"id": l[2:].split(" | ")[0], "choice": l.split(" | ")[1], "result": "처리"}} for l in lines]
     elif cmd == "show":
-        out = data["show"]
+        out = data.get("shows", {{}}).get(pos[-1], data["show"])
     elif cmd == "tickets":
         if os.path.exists(os.path.join(here, "old_tf")):
             print("usage: taskforce human ... invalid choice: 'tickets'", file=sys.stderr); sys.exit(2)
