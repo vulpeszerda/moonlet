@@ -52,6 +52,7 @@ import kotlin.test.assertTrue
  *   <dir>/png/<이름>.x130.phone.png — 라이트, 글자 1.3배('나' 화면의 '아주 크게')
  *   <dir>/png/<이름>.full.png       — 360dp 폭, 내용 끝까지(라이트)
  *   <dir>/png/<이름>.ime.phone.png  — 입력 칸이 있는 화면만, 키보드가 열렸을 때 보이는 위쪽(라이트)
+ *   <dir>/png/<이름>.dark.tall.png  — 대화 화면(composer)만, 360×1300dp 다크(긴 답 전체)
  *   <dir>/png/<이름>.skeleton.phone.png — 이 화면을 받기 전에 보이는 뼈대(라이트)
  */
 class ScreenSnapshotTest {
@@ -74,6 +75,8 @@ class ScreenSnapshotTest {
             // 입력 칸이 있는 화면은 키보드가 열렸을 때 보이는 만큼도 그린다(#217 — 본문 끝 버튼이 키보드에 가렸다).
             // 맨 아래 입력창(composer, 렌더러 8)은 키보드 바로 위 = 줄인 화면의 맨 아래에 와야 한다.
             if (screen.composer != null || "\"text_field\"" in file.readText()) File(out, "$name.ime.phone.png").writeBytes(png(draw(screen, IME_HEIGHT)))
+            // 대화 화면(composer)은 입력창이 맨 아래에 붙어 full.png가 내용으로 잘리지 않으므로, 긴 답 전체를 보게 키 큰 다크 그림을 더한다(DV-411).
+            if (screen.composer != null) File(out, "$name.dark.tall.png").writeBytes(png(draw(screen, TALL_HEIGHT, ThemeMode.DARK)))
             // 서버 응답 전 뼈대(AR-15): 이 화면을 한 번 받은 뒤 저장되는 모양 그대로.
             File(out, "$name.skeleton.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, skeleton = skeletonOf(screen))))
         }
@@ -157,6 +160,7 @@ class ScreenSnapshotTest {
         const val WIDTH = 360
         const val PHONE_HEIGHT = 780
         const val FULL_HEIGHT = 6000
+        const val TALL_HEIGHT = 1300
 
         /** 키보드(약 300dp)를 뺀 폰 높이. 키보드가 올라와 있는 동안 탭 바는 치워진다(DV-404). */
         const val IME_HEIGHT = PHONE_HEIGHT - 300

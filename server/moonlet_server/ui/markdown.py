@@ -1,11 +1,14 @@
 """마크다운 → SDUI 노드. 앱에 마크다운 렌더러가 없어서 서버에서 블록 단위로 풀어 그린다.
 
 다루는 것: 제목(#), 문단, 글머리·번호 목록(들여쓰기 단계·이어지는 줄), 인용(>), 코드 블록(```), 표(|…|), 구분선(---).
-글자 안 꾸밈(**굵게**, `코드`, [링크](url))은 text 노드가 한 가지 스타일만 지원하므로 기호만 걷어 낸다.
+글자 안 꾸밈(**굵게**, `코드`, [링크](url))은 렌더러 11 앱에는 text runs로 싣고(rich, DV-411),
+그보다 옛 앱에는 text 노드가 한 가지 스타일만 지원하므로 기호만 걷어 낸다.
 글 안의 링크는 일부만 누르게 할 수 없어서, 그 블록 바로 아래에 링크 버튼을 붙인다.
 """
 
 import re
+
+from typing import Any
 
 from urllib.parse import urlparse
 
@@ -86,7 +89,7 @@ def looks_like_markdown(value: str) -> bool:
 
 
 def _cells(line: str) -> list[str]:
-    return [inline(c.strip()) for c in line.strip().strip("|").split("|")]
+    return [c.strip() for c in line.strip().strip("|").split("|")]  # 꾸밈 기호는 그리는 쪽(para_text)이 처리
 
 
 _ANY_LINK = re.compile(_MD_LINK.pattern + "|" + _BARE_URL.pattern)
@@ -109,14 +112,105 @@ def inline_links(value: str) -> list[dict[str, str]]:
     return out
 
 
-def blocks(value: str, link_spans: bool = False) -> list[Node]:
+# 글자 꾸밈(렌더러 11 text runs). 코드가 먼저다 — 코드 안의 `**`·`_`를 꾸밈으로 읽지 않게.
+_INLINE = re.compile(
+    r"`(?P<code>[^`\n]+)`"
+    r"|!?\[(?P<label>[^\]]*)\]\((?P<href>https?://[^)\s]+)\)"
+    r"|(\*\*|__)(?P<bold>.+?)\4"
+    r"|(?<![\w*])\*(?!\s)(?P<em>.+?)(?<!\s)\*(?![\w*])"
+    r"|(?<![\w_])_(?!\s)(?P<em2>.+?)(?<!\s)_(?![\w_])"
+    r"|(?P<url>" + _BARE_URL.pattern + ")"
+)
+
+
+def runs(value: str, style: dict | None = None) -> list[dict]:
+    """한 블록 글 → 꾸밈 조각 [{"text", "bold"?, "italic"?, "code"?, "url"?}](렌더러 11). 이어 붙이면 화면에 남는 글.
+    굵게 안의 기울임·코드처럼 겹친 꾸밈은 바깥 꾸밈을 이어받는다. 맨 주소 끝 문장부호는 주소에서 뺀다."""
+    style = style or {}
+    out: list[dict] = []
+
+    def add(part: dict):
+        if not part["text"]:
+            return
+        if out and {**out[-1], "text": ""} == {**part, "text": ""}:
+            out[-1]["text"] += part["text"]
+        else:
+            out.append(part)
+
+    at = 0
+    for m in _INLINE.finditer(value):
+        add({"text": value[at:m.start()], **style})
+        at = m.end()
+        if m.group("code") is not None:
+            inner = [{"text": m.group("code"), **style, "code": True}]
+        elif m.group("href"):
+            inner = runs(m.group("label").strip() or m.group("href"), {**style, "url": m.group("href")})
+        elif m.group("bold") is not None:
+            inner = runs(m.group("bold"), {**style, "bold": True})
+        elif (em := m.group("em") or m.group("em2")) is not None:
+            inner = runs(em, {**style, "italic": True})
+        else:
+            url = m.group("url").rstrip(".,;:!?")
+            while url.endswith(")") and url.count(")") > url.count("("):
+                url = url[:-1]
+            inner = [{"text": url, **style, "url": url}]
+            at = m.start() + len(url)
+        for part in inner:
+            add(part)
+    add({"text": value[at:], **style})
+    return out
+
+
+def rich_text(source: str, **props: Any) -> Node:
+    """꾸밈 조각을 실은 text 노드(렌더러 11). text 칸은 조각을 이어 붙인 글 — 꾸밈이 없으면 runs를 싣지 않는다."""
+    parts = runs(source)
+    return text("".join(p["text"] for p in parts), runs=parts if any(len(p) > 1 for p in parts) else None, **props)
+
+
+# 렌더러 11 블록 위 간격(rich): 문단 사이는 md, 제목 위는 넓게(xl), 제목 바로 아래와 목록 항목 사이는 좁게(xs).
+# 블록마다 위 간격을 padding으로 주고 바깥 세로 배치는 spacing="none" — 한 가지 spacing으로는 이 차이를 못 낸다.
+_GAP_AFTER_HEADING = "xs"
+_GAP_HEADING = "xl"
+_GAP_LIST = "xs"
+_GAP = "md"
+
+
+def blocks(value: str, link_spans: bool = False, rich: bool = False) -> list[Node]:
     """마크다운 → 노드 목록. link_spans(렌더러 10 앱만): 링크를 블록 아래 버튼 대신 글 안에서 색으로 칠하고 누르게 한다.
+    rich(렌더러 11 앱만, DV-411): 글자 꾸밈(굵게·기울임·인라인 코드·링크)을 runs로 싣고, 블록 위 간격을 padding에 넣는다
+    — 돌려받은 노드는 spacing="none" 세로 배치에 쌓는다. 글은 body_large(답을 읽는 화면이라 한 단계 크게).
     고정폭 글꼴(코드 블록 font="mono")은 모르는 앱이 무시하므로 늘 싣는다."""
     lines = value.replace("\r\n", "\n").split("\n")
     out: list[Node] = []
     para: list[str] = []
+    body_style = "body_large" if rich else "body_medium"
+    prev: str | None = None  # rich: 바로 앞 블록 종류(heading·item·그 밖)
 
-    def emit(node: Node, source: str = "", indent: float = 0, target: Node | None = None):
+    def gap(kind: str) -> str:
+        if prev is None:
+            return "none"
+        if prev == "heading":
+            return _GAP_AFTER_HEADING
+        if kind == "heading":
+            return _GAP_HEADING
+        if kind == "item" and prev == "item":
+            return _GAP_LIST
+        return _GAP
+
+    def para_text(source: str, **props: Any) -> Node:
+        return rich_text(source, **props) if rich else text(inline(source), **props)
+
+    def emit(node: Node, source: str = "", indent: float = 0, target: Node | None = None, kind: str = "block"):
+        nonlocal prev
+        if rich:
+            if node.get("bg") or node.get("border") or node.get("type") == "divider":
+                node = column(node, width="fill", padding=[gap(kind), "none", "none", "none"])  # 면 있는 블록은 바깥에서 띄운다
+            else:
+                pad = node.get("padding") or ["none", "none", "none", "none"]
+                node["padding"] = [gap(kind), *pad[1:]]
+            prev = kind
+            out.append(node)
+            return  # 링크는 runs의 url로 글 안에서 누른다
         out.append(node)
         target = target if target is not None else node if node.get("type") == "text" else None
         if link_spans and target is not None:
@@ -130,18 +224,18 @@ def blocks(value: str, link_spans: bool = False) -> list[Node]:
     def flush_para():
         nonlocal para
         if para:
-            emit(text(inline("\n".join(para)), style="body_medium"), "\n".join(para))
+            emit(para_text("\n".join(para), style=body_style), "\n".join(para))
             para = []
 
     def flush_item():
         nonlocal item
         if item:
-            body = text(inline("\n".join(item["lines"])), style="body_medium", weight=1)
+            body = para_text("\n".join(item["lines"]), style=body_style, weight=1)
             emit(row(
-                text(item["marker"], style="body_medium", color="primary", width=18 if item["marker"] == "•" else 24),
+                text(item["marker"], style=body_style, color="primary", width=18 if item["marker"] == "•" else 24),
                 body,
                 spacing="xs", width="fill", padding=_indent(16 * item["level"]),
-            ), "\n".join(item["lines"]), 16 * item["level"] + 16, body)
+            ), "\n".join(item["lines"]), 16 * item["level"] + 16, body, kind="item")
             item = None
 
     i = 0
@@ -156,7 +250,12 @@ def blocks(value: str, link_spans: bool = False) -> list[Node]:
             while i < len(lines) and not lines[i].strip().startswith("```"):
                 code.append(lines[i])
                 i += 1
-            out.append(column(text("\n".join(code), style="body_small", font="mono"), bg="surface_container_highest", radius="sm", padding="sm", width="fill"))
+            block = column(text("\n".join(code), style="body_small", font="mono"), bg="surface_container_highest", radius="sm",
+                           padding="md" if rich else "sm", width="fill")
+            if rich:
+                emit(block)
+            else:
+                out.append(block)
             i += 1
             continue
 
@@ -168,10 +267,10 @@ def blocks(value: str, link_spans: bool = False) -> list[Node]:
             while i < len(lines) and lines[i].strip().startswith("|"):
                 rows.append(_cells(lines[i]))
                 i += 1
-            table = [row(*[text(c, style="label_medium", font_weight="semibold", weight=1) for c in header],
+            table = [row(*[para_text(c, style="label_medium", font_weight="semibold", weight=1) for c in header],
                          spacing="sm", width="fill", padding=["sm", "sm"], bg="surface_container_high")]
             for r in rows:
-                table.append(row(*[text(c, style="body_small", weight=1) for c in (r + [""] * len(header))[:len(header)]],
+                table.append(row(*[para_text(c, style="body_small", weight=1) for c in (r + [""] * len(header))[:len(header)]],
                                  spacing="sm", width="fill", padding=["sm", "sm"]))
             emit(column(*table, spacing="none", radius="sm", border="line", width="fill"),
                  "\n".join(" ".join(r) for r in [header, *rows]))
@@ -181,12 +280,19 @@ def blocks(value: str, link_spans: bool = False) -> list[Node]:
             flush_para(); flush_item()
         elif _RULE.match(line):
             flush_para(); flush_item()
-            out.append(divider())
+            if rich:
+                emit(divider())
+            else:
+                out.append(divider())
         elif m := _HEADING.match(stripped):
             flush_para(); flush_item()
             level = len(m.group(1))
-            emit(text(inline(m.group(2)), style="title_medium" if level <= 2 else "title_small", font_weight="semibold",
-                      padding=["xs", "none", "none", "none"]), m.group(2))
+            if rich:  # 본문이 body_large(16)라 제목은 그보다 크게: # headline_small(24), ## title_large(22), ### 아래 title_medium(16, 굵게)
+                emit(para_text(m.group(2), style=("headline_small", "title_large", "title_medium")[min(level, 3) - 1],
+                               font_weight="bold" if level == 1 else "semibold"), kind="heading")
+            else:
+                emit(text(inline(m.group(2)), style="title_medium" if level <= 2 else "title_small", font_weight="semibold",
+                          padding=["xs", "none", "none", "none"]), m.group(2))
         elif m := _BULLET.match(line):
             flush_para(); flush_item()
             lead = len(m.group(1).expandtabs(4))
@@ -201,7 +307,7 @@ def blocks(value: str, link_spans: bool = False) -> list[Node]:
             while i < len(lines) and lines[i].strip().startswith(">"):
                 quote.append(lines[i].strip()[1:].lstrip())
                 i += 1
-            body = text(inline("\n".join(quote)), style="body_medium", color="on_surface_variant")
+            body = para_text("\n".join(quote), style=body_style, color="on_surface_variant")
             emit(column(body, bg="surface_container_high", radius="sm", padding=["sm", "md"], width="fill"), "\n".join(quote), target=body)
             continue
         elif item is not None and line[:1] in (" ", "\t"):
@@ -212,7 +318,7 @@ def blocks(value: str, link_spans: bool = False) -> list[Node]:
                 # 하위 항목보다 덜 들여쓴 줄 = 바깥 항목에 딸린 문장. 그 항목 글자 줄에 맞춰 따로 그린다.
                 flush_item()
                 pad = 16 * max(indent // 2 - 1, 0) + 28
-                emit(text(inline(stripped), style="body_medium", padding=_indent(pad)), stripped, pad)
+                emit(para_text(stripped, style=body_style, padding=_indent(pad)), stripped, pad, kind="item")
         else:
             flush_item()
             para.append(stripped)

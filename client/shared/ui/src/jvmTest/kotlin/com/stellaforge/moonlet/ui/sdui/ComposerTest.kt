@@ -1,7 +1,13 @@
 package com.stellaforge.moonlet.ui.sdui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import com.stellaforge.moonlet.ui.common.ChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -207,6 +213,66 @@ class ComposerTest {
                 scene.close()
             }
         }
+    }
+
+    /**
+     * DV-411: 대화 화면(composer)이 떠 있으면 키보드가 없어도 탭 바를 치우고 입력창이 맨 아래에 붙는다.
+     * 입력창이 없는 화면은 탭 바 그대로(그 자리를 눌러도 화면 명령이 아니라 탭 바).
+     */
+    @Test
+    fun chatScreenHidesTabBarOthersKeepIt() {
+        for (chat in listOf(true, false)) {
+            val sent = mutableListOf<String>()
+            var tabTapped = false
+            val form = mutableStateMapOf<String, JsonElement>("msg" to JsonPrimitive("안녕"))
+            val scope = RenderScope(baseUrl = "", form = form, onCommands = { c -> c.forEach { sent += it["name"]!!.jsonPrimitive.content } },
+                                    onEdit = { id, v -> form[id] = v })
+            val chrome = ChromeVisibility(200f, 6f)
+            val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) {
+                MoonletTheme(ThemeMode.LIGHT) {
+                    PhoneFrame(topBar = {}, bottomBar = { Box(Modifier.fillMaxWidth().height(BAR.dp).clickable { tabTapped = true }) },
+                               chrome = chrome, keyboardUp = false) {
+                        CompositionLocalProvider(LocalChromeVisibility provides chrome) {
+                            val s = if (chat) session(lines = 40) else session(lines = 40).copy(composer = null)
+                            ServerScreenContent(s, s.title, scope, LazyListState(), loading = false, error = null, onRefresh = {}, onBack = {})
+                        }
+                    }
+                }
+            }
+            try {
+                frames(scene)
+                Run(scene, sent, form).tap(WIDTH - 44f, (HEIGHT - 8 - 24).toFloat())
+                if (chat) {
+                    assertEquals(listOf("send"), sent, "대화 화면은 맨 아래가 입력창")
+                    assertFalse(tabTapped, "대화 화면에는 탭 바가 없다")
+                } else {
+                    assertTrue(tabTapped, "다른 화면은 탭 바 그대로")
+                }
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun richRunsBoldItalicCodeLink() {
+        // 렌더러 11 text runs(DV-411): 서버 markdown.runs가 나눈 조각마다 굵게·기울임·코드(고정폭+바탕)·링크
+        val runs = json.decodeFromString<List<JsonObject>>(
+            """[{"text":"1. 빽빽해요","bold":true},{"text":" 그리고 "},{"text":"/mcp","code":true},
+                {"text":" 와 "},{"text":"기울임","italic":true},{"text":" "},{"text":"CLAUDE.md","url":"https://x/a"}]""",
+        )
+        val c = LightMoonletColors
+        val t = richText(runs, c.accent, c.track) {}
+        val plain = t.text.replace("⁠", "")
+        assertEquals("1. 빽빽해요 그리고  /mcp  와 기울임 CLAUDE.md", plain)
+        // 한글은 글자 사이에 묶기 문자가 끼므로(keepWords) 첫 글자 자리로 찾는다
+        fun styleAt(s: String) = t.text.indexOf(s.first()).let { at -> t.spanStyles.filter { it.start <= at && at < it.end }.map { it.item } }
+        assertTrue(styleAt("빽빽").any { it.fontWeight == FontWeight.SemiBold }, "굵게")
+        assertTrue(styleAt("/mcp").any { it.fontFamily == FontFamily.Monospace && it.background == c.track }, "코드 = 고정폭 + 바탕")
+        assertTrue(styleAt("기울임").any { it.fontStyle == FontStyle.Italic }, "기울임")
+        assertTrue(styleAt("그리고").none { it.fontWeight != null || it.fontFamily != null }, "보통 글은 꾸밈 없음")
+        val link = t.getLinkAnnotations(0, t.length).single()
+        assertEquals("CLAUDE.md", t.text.substring(link.start, link.end))
     }
 
     @Test

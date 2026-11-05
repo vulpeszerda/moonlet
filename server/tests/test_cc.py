@@ -235,6 +235,33 @@ def test_conversation_marks_speakers_links_and_code():
     assert [n["label"] for n in walk({"body": old}) if n.get("type") == "button"] == ["PR", "example.com/a"]
 
 
+def test_rich_conversation_bubbles_me_and_marks_claude(client):
+    """DV-411: 렌더러 11은 내 메시지를 오른쪽 말풍선으로(이름 줄 없음), Claude 답은 이름 줄 + 꾸민 본문(runs)."""
+    from moonlet_server.ui.screens.cc import conversation
+
+    nodes = conversation([
+        {"kind": "user", "data": {"text": "왜 눈에 안 들어오지"}},
+        {"kind": "text", "data": {"text": "**1. 제 글 자체가 빽빽해요**\n`/mcp` 같은 용어"}},
+        {"kind": "user", "data": {"text": "고쳐 줘"}},
+    ], spans=True, rich=True)
+    names = [n["children"][1]["text"] for n in nodes if n["type"] == "row" and n["children"][0]["type"] == "avatar"]
+    assert names == ["Claude"]
+    bubbles = [n for n in nodes if n["type"] == "row" and n.get("arrange") == "end"]
+    assert len(bubbles) == 2 and bubbles[0]["children"][0]["bg"] == "accent_soft"
+    para = next(n for n in walk({"body": nodes}) if n.get("type") == "text" and n["text"].startswith("1."))
+    assert para["runs"][0] == {"text": "1. 제 글 자체가 빽빽해요", "bold": True}
+    assert {"text": "/mcp", "code": True} in para["runs"]
+
+    # 실제 화면: 렌더러 11 앱은 runs를 받고, 10 앱은 지금처럼 기호를 걷은 글을 받는다
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    new, old = (client.post("/api/ui/screen", json={"route": "admin.cc/session", "params": {"s": "6"}},
+                            headers=owner | {"X-Moonlet-UI": v}).json() for v in ("11", "10"))
+    assert any(n.get("runs") for n in walk(new["body"]))
+    assert not any(n.get("runs") for n in walk(old["body"]))
+    assert "**" not in str(old["body"])  # 10 앱은 기호를 걷은 글 그대로
+
+
 def test_event_node_strips_markdown_marks_only_from_engine_prose():
     from moonlet_server.ui.screens.cc import event_node
     # 엔진 안내·턴 실패 글은 마크다운이라 기호를 걷어 낸다(#235)

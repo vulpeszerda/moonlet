@@ -54,8 +54,13 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -237,8 +242,12 @@ private fun UiCard(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 @Composable
 private fun UiText(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val accent = MoonletTheme.colors.accent
+    val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest  // 코드 블록(markdown.py bg) 바탕과 같은 색
+    val open: (String) -> Unit = { url -> scope.onCommands(listOf(openUrlCommand(url))) }
+    val runs = node.objects("runs")
     Text(
-        linkedText(node.str("text").orEmpty(), node.objects("links"), accent) { url -> scope.onCommands(listOf(openUrlCommand(url))) },
+        if (runs.isNotEmpty()) richText(runs, accent, codeBg, open)
+        else linkedText(node.str("text").orEmpty(), node.objects("links"), accent, open),
         modifier.common(node, scope.onCommands),
         color = uiColor(node.str("color")) ?: Color.Unspecified,
         style = uiTextStyle(node.str("style")).let { if (node.str("font") == "mono") it.copy(fontFamily = FontFamily.Monospace) else it },
@@ -446,4 +455,47 @@ internal fun linkedText(text: String, links: List<JsonObject>, linkColor: Color,
             at = start + label.length
         }
         append(text.substring(at).keepWords())
+    }
+
+private val THIN_SPACE = Char(0x2009)
+private val NO_BREAK_SPACE = Char(0x00A0)
+private val WORD_JOINER = Char(0x2060)
+private val HANGUL = Char(0xAC00)..Char(0xD7A3)
+
+/** 인라인 코드 글 → 한 덩어리(띄어쓰기는 줄바꿈 없는 띄어쓰기, 글자 사이 WORD JOINER). 한글끼리는 넣지 않는다 — 고정폭 글꼴에
+ *  없는 한글을 대신 그리는 글꼴에서 WORD JOINER가 바탕에 틈을 낸다(한글끼리는 원래 줄바꿈 자리라 짧은 코드에선 드물다). */
+private fun codeChunk(raw: String): String = buildString {
+    raw.forEachIndexed { i, c ->
+        if (i > 0 && !(raw[i - 1] in HANGUL && c in HANGUL)) append(WORD_JOINER)
+        append(if (c == ' ') NO_BREAK_SPACE else c)
+    }
+}
+
+/**
+ * text 노드 runs(렌더러 11 `[{text, bold?, italic?, code?, url?}]`, 서버 markdown.runs) → 꾸민 글(DV-411).
+ * 굵게 = SemiBold, 기울임 = Italic, 인라인 코드 = 고정폭 + [codeBg] 바탕(글자 크기는 0.92배 — 고정폭이 같은 크기에서 더 커 보여서),
+ * 링크 = [linkColor] + 누르면 [onOpen]. 보통 조각은 한글 줄바꿈 묶기([keepWords])를 한다.
+ * 인라인 코드는 한 덩어리로 줄바꿈한다(`/mcp`가 `/`에서 갈리지 않게) — 글자 사이 WORD JOINER, 띄어쓰기는 줄바꿈 없는 띄어쓰기.
+ * 한 줄보다 길면 그리는 쪽이 글자 단위로 끊는다. 바탕이 글자에 딱 붙어 그려지므로 양옆에 얇은 띄어쓰기를 붙여 상자처럼 보이게 한다.
+ */
+internal fun richText(runs: List<JsonObject>, linkColor: Color, codeBg: Color, onOpen: (String) -> Unit): AnnotatedString =
+    buildAnnotatedString {
+        for (run in runs) {
+            val raw = run.str("text") ?: continue
+            val code = run.bool("code") == true
+            val text = if (code) "$THIN_SPACE${codeChunk(raw)}$THIN_SPACE" else raw.keepWords()
+            val style = SpanStyle(
+                fontWeight = if (run.bool("bold") == true) FontWeight.SemiBold else null,
+                fontStyle = if (run.bool("italic") == true) FontStyle.Italic else null,
+                fontFamily = if (code) FontFamily.Monospace else null,
+                fontSize = if (code) 0.92.em else TextUnit.Unspecified,
+                background = if (code) codeBg else Color.Unspecified,
+            )
+            val url = run.str("url")
+            if (url != null) {
+                withLink(LinkAnnotation.Clickable(url, TextLinkStyles(style.merge(SpanStyle(color = linkColor)))) { onOpen(url) }) { append(text) }
+            } else {
+                withStyle(style) { append(text) }
+            }
+        }
     }

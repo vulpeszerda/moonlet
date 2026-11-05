@@ -227,7 +227,9 @@ internal fun PhoneFrame(
         bottomBar = {
             // 키보드가 올라와 있으면 탭 바를 치운다 — 앱 뿌리가 본문을 키보드 위에서 끝내므로, 두면 키보드 바로 위에 탭 바가
             // 끼어 입력창을 밀어 올린다(DV-404). 키보드가 내려가면 다시 보인다.
-            if (!keyboardUp) Box(Modifier.graphicsLayer { translationY = size.height * (chrome?.hidden ?: 0f) }) { bottomBar() }
+            // 대화 화면(맨 아래 입력창, chrome.pinned)도 치운다 — 입력창과 탭 바가 겹쳐 대화 칸이 좁아진다(DV-411).
+            // 그 화면을 떠나면(뒤로·다른 탭) pinned가 풀려 다시 보인다. 뒤로 가기는 상단 바·시스템 뒤로로 한다.
+            if (!keyboardUp && chrome?.pinned != true) Box(Modifier.graphicsLayer { translationY = size.height * (chrome?.hidden ?: 0f) }) { bottomBar() }
         },
         snackbarHost = snackbarHost,
         containerColor = MoonletTheme.colors.bg,

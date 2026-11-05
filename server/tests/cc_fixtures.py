@@ -58,6 +58,43 @@ ASK_CHOICE = {**ASK, "id": 6, "session_id": 4, "kind": "choice",
               "payload": {"question": "로그를 어디까지 지울까요?", "choices": ["7일 넘은 것", "30일 넘은 것", "지우지 않기"], "free": True}}
 ASKS = {2: [ASK], 4: [ASK_PERMISSION, ASK_CHOICE]}
 
+# 긴 마크다운 답(DV-411): 실제 Claude 답처럼 굵게·기울임·인라인 코드·제목·목록·표·코드 블록·링크를 한 답에 다 담는다.
+# 목록(SESSIONS)에는 넣지 않고 세션 화면에서만 연다 — 목록 그림을 바꾸지 않게.
+MD_SESSION = _s(6, "지금 세션 잘동작하나", "idle", "", 600)
+MD_ANSWER = """원인은 두 가지가 섞여 있는 것 같아요.
+
+## 왜 눈에 안 들어오나
+
+**1. 제 글 자체가 빽빽해요**
+항목마다 굵은 제목에 긴 문장이 붙어 있고, `/mcp`나 `IME inset` 같은 기술 용어도 많이 섞여 있어요. *결론을 먼저 한 줄로* 쓰고 항목은 짧게 줄일게요.
+
+**2. 앱이 글을 꾸며 주지 못해요**
+`/mcp`, `runpod` 같은 코드 표기가 그냥 일반 글자로 나왔어요. 마크다운이 서식 없이 평문처럼 보인다는 뜻이에요.
+
+### 고칠 것
+
+1. 굵게·기울임·`인라인 코드`를 그린다
+2. 문단 사이를 띄운다
+   - 제목 위는 더 넓게
+   - 목록 항목 사이는 좁게
+3. 내 말과 Claude 말을 나눈다
+
+| 요소 | 지금 | 고친 뒤 |
+|---|---|---|
+| **굵게** | 본문과 같음 | 굵게 |
+| `코드` | 일반 글자 | 회색 상자 + 고정폭 |
+
+```
+cd server && uv run pytest
+```
+
+자세한 건 [CLAUDE.md](https://github.com/vulpeszerda/moonlet/blob/main/CLAUDE.md)를 보세요."""
+MD_EVENTS = [
+    _ev(1, "user", {"text": "지금 세션 잘동작하나? 너가 말하는게 너무 눈에 안들어오는데 왜지"}, 6),
+    _ev(2, "text", {"text": MD_ANSWER}, 6),
+    _ev(3, "turn_end", {"status": "ok", "cost_usd": 0.62, "duration_ms": 22000, "num_turns": 1}, 6),
+]
+
 
 class FakeEngine:
     """EngineClient와 같은 이름의 메서드. off=True면 모든 호출이 EngineOff."""
@@ -98,7 +135,7 @@ class FakeEngine:
 
     def session(self, sid):
         self._go("session", sid)
-        s = next((s for s in SESSIONS if s["id"] == sid), None)
+        s = next((s for s in [*SESSIONS, MD_SESSION] if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
         return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": ASKS.get(sid, [])}
@@ -113,6 +150,8 @@ class FakeEngine:
                         {"name": "메모.txt", "path": "/Users/stella/srv/moonlet/data/cc/uploads/2/1-메모.txt"}]}, 2),
                     _ev(5, "tool", {"name": "Edit", "summary": "/Users/stella/workspace/moonlet/README.md",
                                     "path": "/Users/stella/workspace/moonlet/README.md"}, 2)]
+        if sid == 6:
+            return MD_EVENTS[-limit:]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)

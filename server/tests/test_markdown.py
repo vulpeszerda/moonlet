@@ -69,3 +69,47 @@ def test_links_become_buttons_under_their_block():
 
 def test_no_links_no_buttons():
     assert md.link_buttons("링크 없는 글") is None
+
+
+def test_runs_mark_bold_italic_code_links():
+    """DV-411: 렌더러 11은 기호를 걷지 않고 꾸밈 조각으로 싣는다. 이어 붙인 글은 inline()과 같다."""
+    # 실제 Claude 답 첫 줄(집주인 기기 화면에서 굵게가 안 나온 줄)
+    assert md.runs("**1. 제 글 자체가 빽빽해요**") == [{"text": "1. 제 글 자체가 빽빽해요", "bold": True}]
+    line = "`/mcp`나 `IME inset` 같은 *기울임*, **굵게 `코드` 안** 그리고 _밑줄 기울임_"
+    assert md.runs(line) == [
+        {"text": "/mcp", "code": True}, {"text": "나 "}, {"text": "IME inset", "code": True}, {"text": " 같은 "},
+        {"text": "기울임", "italic": True}, {"text": ", "}, {"text": "굵게 ", "bold": True},
+        {"text": "코드", "bold": True, "code": True}, {"text": " 안", "bold": True}, {"text": " 그리고 "},
+        {"text": "밑줄 기울임", "italic": True},
+    ]
+    head = line.split(" 그리고")[0]  # inline()은 _기울임_을 모른다
+    assert "".join(r["text"] for r in md.runs(head)) == md.inline(head)
+    # 링크: [글](주소)는 그 글, 맨 주소는 주소 그대로 — 끝 문장부호·닫는 괄호는 주소에서 뺀다
+    assert md.runs("[CLAUDE.md](https://x.com/a)를 보고 (https://ex.com/p). 끝") == [
+        {"text": "CLAUDE.md", "url": "https://x.com/a"}, {"text": "를 보고 ("},
+        {"text": "https://ex.com/p", "url": "https://ex.com/p"}, {"text": "). 끝"},
+    ]
+    # 꾸밈 아닌 *·_·코드 안 기호는 그대로
+    assert md.runs("snake_case_name 과 2*3*4") == [{"text": "snake_case_name 과 2*3*4"}]
+    assert md.runs("`a **b** c`") == [{"text": "a **b** c", "code": True}]
+
+
+def test_rich_blocks_carry_runs_and_spacing():
+    """DV-411: rich는 text에 runs, 블록 간격은 padding 위(제목 위 넓게·제목 아래와 목록 사이 좁게·문단 사이 중간)."""
+    out = md.blocks(SAMPLE, rich=True)
+    texts = [n for n in walk(out) if n.get("type") == "text"]
+    para = next(n for n in texts if n["text"] == "지금 tftf는 멈춘다.")
+    assert para["runs"] == [{"text": "지금 tftf는 "}, {"text": "멈춘다", "bold": True}, {"text": "."}]
+    assert para["style"] == "body_large"
+    assert next(n for n in texts if n["text"] == "배경")["style"] == "title_large"  # 본문(body_large)보다 크게
+    plain = next(n for n in texts if n["text"] == "할 일:")
+    assert "runs" not in plain  # 꾸밈이 없으면 싣지 않는다
+    assert not any("links" in n for n in texts)  # 링크는 runs url
+    tops = [n["padding"][0] for n in out]
+    # 배경(제목) · 문단 · 할 일 · 1. · LN · AU · 딸린 문장 · 2. · 인용 · 표 · 코드 · 구분선 · 끝.
+    assert tops == ["none", "xs", "md", "md", "xs", "xs", "xs", "xs", "md", "md", "md", "md", "md"]
+    # 면 있는 블록(인용·표·코드)은 바깥 column이 띄운다 — 면 안쪽 여백은 그대로
+    code = out[10]["children"][0]
+    assert code["bg"] == "surface_container_highest" and code["padding"] == "md"
+    assert md.blocks("# 큰 제목\n본문", rich=True)[0]["style"] == "headline_small"
+    assert md.blocks("문단\n\n## 소제목", rich=True)[1]["padding"][0] == "xl"
