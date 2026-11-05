@@ -1,0 +1,38 @@
+"""backend 시임(AR-34 4.1): 한 턴을 누가 도나.
+
+엔진 공용 부분(대기열·Turn 기록·상태·이벤트·푸시)은 엔진이 하고, backend는 "한 턴 돌리기·멈추기·끝낼 때 치우기"만 맡는다.
+backend 더하기 = 이 폴더에 파일 하나 + 아래 `BACKENDS`에 한 줄. 화면은 `GET /v1/backends`로 고르기 칸을 그린다.
+"""
+
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from ..runner import Engine, Turn
+
+
+class Backend(Protocol):
+    name: str  # "claude" | "openrouter" | …
+    label: str  # 화면 이름
+    pick: str  # 새 세션에서 고르는 것: "repo" | "model"
+    agent: bool  # 파일을 고치는 코딩 에이전트인가 — 참이면 동시 실행 자리(sem)를 함께 쓴다
+    note: str  # 새 세션 화면의 설명 줄
+    options: tuple[str, ...]  # PATCH로 바꿀 수 있는 칸
+    joiner: str  # 도는 중 쌓인 메시지를 이을 때
+
+    def message(self, text: str, paths: list[Path]) -> str: ...
+    async def run_turn(self, engine: "Engine", sid: int, prompt: str, files: list[Path]) -> None: ...
+    async def interrupt(self, engine: "Engine", turn: "Turn") -> None: ...
+    async def teardown(self, engine: "Engine", sid: int) -> None: ...
+
+
+def _registry() -> dict[str, Backend]:
+    from .claude import ClaudeBackend
+    return {b.name: b for b in (ClaudeBackend(),)}
+
+
+BACKENDS: dict[str, Backend] = _registry()
+
+
+def view(b: Backend) -> dict:
+    return {"name": b.name, "label": b.label, "pick": b.pick, "agent": b.agent, "note": b.note, "options": list(b.options)}
