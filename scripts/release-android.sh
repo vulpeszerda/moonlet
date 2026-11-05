@@ -37,7 +37,7 @@ APK="$ROOT/client/apps/android/build/outputs/apk/release/android-release.apk"
 
 echo "▶ 서버에 게시"
 (cd "$ROOT/server" && uv run python -m moonlet_server.release_cli android "$APK" \
-    --version-code "$NEXT_CODE" --version-name "$VERSION_NAME" --notes "$NOTES" "${EXTRA_ARGS[@]}")
+    --version-code "$NEXT_CODE" --version-name "$VERSION_NAME" --notes "$NOTES" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"})
 
 # 게시에 성공했을 때만 버전 파일을 올린다.
 sed -i '' -e "s/^versionCode=.*/versionCode=$NEXT_CODE/" -e "s/^versionName=.*/versionName=$VERSION_NAME/" "$PROPS"
