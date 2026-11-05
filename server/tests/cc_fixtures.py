@@ -24,6 +24,7 @@ SESSIONS = [
     _s(3, "체크리스트 정렬이 이상해, 고쳐 줘", "running", "정렬 함수를 찾았어요", 20, workspace="worktree", branch="moonlet/3"),
     _s(2, "README 첫 줄 읽어 줘", "idle", "README 첫 줄은 ‘# Moonlet — 작업 가이드’예요", 1800),
     _s(4, "이미지 생성 로그 정리", "interrupted", "", 7200, repo=2),
+    _s(5, "이미지 썸네일 크기 맞춰 줘", "queued", "", 3600 * 3, repo=2),  # 대기 중: 지금 턴 카드가 없다(issue #234)
     _s(1, "서버 시험 돌려 줘", "closed", "250개 모두 통과했어요", 86400 * 2),
 ]
 
@@ -108,6 +109,8 @@ class FakeEngine:
             return [_ev(1, "user", {"text": "README 첫 줄 읽어 줘"}, 2), _ev(2, "text", {"text": "README 첫 줄은 ‘# Moonlet — 작업 가이드’예요"}, 2),
                     _ev(3, "turn_end", {"status": "ok", "cost_usd": 0.04, "duration_ms": 8200, "num_turns": 2}, 2),
                     _ev(4, "user", {"text": "README 맨 끝에 한 줄 더해 줘"}, 2), _ev(5, "tool", {"name": "Edit", "summary": "README.md"}, 2)]
+        if sid == 5:
+            return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         return EVENTS[-limit:]
 
     def send(self, sid, text):
