@@ -44,6 +44,17 @@ class PhoneTabsTest {
     }
 
     @Test
+    fun ownerBarIsHomeGriffinTfMediaAll() {
+        // 집주인 결정(2026-11-06, LEADER-463): 하단 탭은 [홈 · 그리핀 · TF · 미디어 · 전체].
+        // 서버 catalog.py의 pin(그리핀=1·TF=2·미디어=3)과 메뉴 order(미디어 9 · TF 105 · 그리핀 126)를 그대로 쓴다 — order가 아니라 pin 순이다.
+        val studio = menu("studio", "미디어 스튜디오", 9, pin = 3)
+        val tfMenu = menu("tf", "TF", 105, pin = 2, group = "admin")
+        val griffin = menu("admin.cc", "그리핀", 126, pin = 1, group = "admin")
+        val tabs = phoneTabs(me(home, studio, vpn, tfMenu, griffin))
+        assertEquals(listOf(Menu.HOME, "admin.cc", "tf", "studio", ALL), tabs.map { it.key })
+    }
+
+    @Test
     fun familyBarHasHomeTwoMenusAndAll() {
         assertEquals(listOf("홈", "대화", "할 일", "전체"), phoneTabs(me(home, chat, todo)).map { it.label })
     }

@@ -198,7 +198,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   `capabilities`가 실패하거나 계약 버전이 다르면 그 도구는 쓰지 않는다(1분 캐시).
 - 화면(`ui/screens/studio.py`)은 두 메뉴가 같은 함수를 쓴다: 홈 → `image`(폼, 입력은 `Record` `studio_draft`) → `image/confirm`
   (translate·dry-run) → `set` → `item` · `history`. 영상·쇼츠·캐릭터는 홈의 "준비 중" 줄만(2·3단계 route는 등록하지 않음).
-  폰 하단 막대는 [홈 · TF · 미디어 스튜디오 · 전체](UP-101, `catalog` pin). crew 역할엔 `DEFAULT_ADDITIONS`로 한 번만 붙인다(UP-85).
+  폰 하단 막대는 [홈 · 그리핀 · TF · 미디어 스튜디오 · 전체](UP-101·LEADER-455·LEADER-463, `catalog` pin). crew 역할엔 `DEFAULT_ADDITIONS`로 한 번만 붙인다(UP-85).
 - 트랙은 메뉴 키가 정한다(`tools.track_of`): `studio` → `sfw`(가족), `studio.private` → `nsfw`(집주인만). 앱이 보낸 트랙 값은 받지 않는다.
 - 누가 볼 수 있나는 Moonlet DB `studio_sets`(소유자·공유·트랙)가 정한다. 그림의 사실(프롬프트·seed·숨김·삭제)은 도구가 정본.
   앱 밖(Claude 세션)·옛 기록은 `StudioWatcher`의 맞추기가 **집주인 소유·nsfw·'앱 밖'**으로 들인다(UP-87, 서버 켤 때와 `reset` 때).

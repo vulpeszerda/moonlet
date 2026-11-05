@@ -17,7 +17,7 @@ class Feature:
     pin: int | None = None  # 폰 하단 막대 순서(작은 것부터, 권한 있는 것 최대 3개 — 앱 막대가 홈·전체 포함 5칸). None이면 '전체' 화면에서만 연다.
 
 
-# 폰 하단 막대는 [홈 · TF · 미디어 · 그리핀 · 전체](집주인 결정 UP-101에 그리핀을 더함 — 집주인 지시 LEADER-455). '할 일'·'알림'은 막대에서 빠지고 홈·'전체' 화면에서 연다.
+# 폰 하단 막대는 [홈 · 그리핀 · TF · 미디어 · 전체](집주인 결정 UP-101에 그리핀을 더하고(LEADER-455) 순서를 바꿈 — 집주인 지시 LEADER-463). '할 일'·'알림'은 막대에서 빠지고 홈·'전체' 화면에서 연다.
 FEATURES: tuple[Feature, ...] = (
     Feature("home", "홈", "main", 0, "home"),  # 폰에서는 하단 막대 맨 왼쪽 칸이 이 이름·아이콘으로 연다
     # 앱 안 알림센터(UP-90). 키는 역할 데이터가 기대므로 옛 이름 messages 그대로 둔다.
@@ -25,7 +25,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature("checklist", "할 일", "main", 6, "task_alt"),
     Feature("vpn", "VPN", "main", 8, "open_in_new"),
     # AI 이미지(2단계부터 영상·쇼츠) 만들기 — 가족용 sfw 기록(tools.py, 설계 AR-19). 화면 ui/screens/studio.py.
-    Feature("studio", "미디어 스튜디오", "main", 9, "image", pin=2),
+    Feature("studio", "미디어 스튜디오", "main", 9, "image", pin=3),
     Feature("admin.members", "구성원", "admin", 100, "person"),
     Feature("admin.roles", "역할", "admin", 110, "star"),
 )
@@ -39,12 +39,12 @@ OWNER_FEATURES: tuple[Feature, ...] = (
     Feature("admin.remote", "원격 조종", "admin", 125, "computer"),
     # 이 맥의 Claude Code 세션을 앱에서 연다(설계 AR-30). 화면 ui/screens/cc.py, 엔진은 따로 도는 ccengine(cc.py가 부른다).
     # 메뉴 이름은 집주인 결정 UP-189("그리핀"). 키 admin.cc와 코드 이름은 그대로.
-    Feature("admin.cc", "그리핀", "admin", 126, "terminal", pin=3),
+    Feature("admin.cc", "그리핀", "admin", 126, "terminal", pin=1),
 )
 OWNER_FEATURES_BY_KEY = {f.key: f for f in OWNER_FEATURES}
 
 # tf 인스턴스 보기·처리. 역할이 아니라 사람마다 집주인이 인스턴스를 골라 준다(tf.py) — 받은 인스턴스가 있을 때만 메뉴가 생긴다.
-TF_FEATURE = Feature("tf", "TF", "admin", 105, "account_tree", pin=1)
+TF_FEATURE = Feature("tf", "TF", "admin", 105, "account_tree", pin=2)
 
 ALL_FEATURES: tuple[Feature, ...] = tuple(sorted(FEATURES + OWNER_FEATURES + (TF_FEATURE,), key=lambda f: f.order))
 
