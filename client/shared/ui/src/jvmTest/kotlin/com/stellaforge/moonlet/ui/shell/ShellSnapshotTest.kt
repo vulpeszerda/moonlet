@@ -93,6 +93,8 @@ class ShellSnapshotTest {
             Shot("todo-end", owner, Menu.CHECKLIST, screen(dir, "checklist"), scrollToEnd = true),
             Shot("tf-scrolled", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY),
             Shot("tf-ticket-end", owner, "tf", screen(dir, "tf-ticket"), scrollToEnd = true),
+            // Claude Code 세션(렌더러 8, 설계 AR-30 11.2): 맨 아래 고정 입력창이 떠 있는 탭 바 위에 온다('전체'에서 연 화면)
+            Shot("cc-session", owner, ALL, screen(dir, "admin-cc-session")),
         )
         val images = shots.associate { it.name to draw(it) }
         images.forEach { (name, image) -> File(out, "shell-$name.phone.png").writeBytes(png(image)) }
@@ -100,7 +102,7 @@ class ShellSnapshotTest {
         File(out, "shell-all.png").writeBytes(png(sideBySide(listOf("all", "all-end", "family-home", "family-all").map(images::getValue))))
         File(out, "shell-notices.png").writeBytes(png(sideBySide(listOf("notices", "family-notices").map(images::getValue))))
         File(out, "shell-layers.png").writeBytes(
-            png(sideBySide(listOf("home", "home-dark", "tf", "tf-dark", "tf-scrolled", "todo-end", "tf-ticket-end").map(images::getValue))),
+            png(sideBySide(listOf("home", "home-dark", "tf", "tf-dark", "tf-scrolled", "todo-end", "tf-ticket-end", "cc-session").map(images::getValue))),
         )
     }
 

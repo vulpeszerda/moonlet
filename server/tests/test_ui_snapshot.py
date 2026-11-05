@@ -17,6 +17,7 @@ from sqlalchemy import select
 from moonlet_server import tools
 from moonlet_server.models import StudioSet
 from moonlet_server.releases import ReleaseStore
+from moonlet_server.ui.compat import downgrade
 from moonlet_server.ui.registry import SCREENS
 
 from cc_fixtures import FakeEngine
@@ -26,7 +27,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "7"}
+UI = {"X-Moonlet-UI": "8"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 FAMILY = "family@example.com"  # crew(가족) 계정 — '전체' 화면에 메뉴가 알림·할 일 둘뿐이다
@@ -321,6 +322,9 @@ def test_snapshot_screens_render(env):
         (Path(out) / "json").mkdir(parents=True, exist_ok=True)
     for name, r in render_snapshots(env):
         assert r.status_code == 200, (name, r.text)
+        # composer(렌더러 8)를 쓰지 않는 화면은 렌더러 7 앱에도 그대로 간다 — compat 낮추기가 다른 화면을 바꾸지 않는다(설계 12절)
+        if "composer" not in r.json():
+            assert downgrade(r.json(), 7) == r.json(), name
         if out:
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
     if out:

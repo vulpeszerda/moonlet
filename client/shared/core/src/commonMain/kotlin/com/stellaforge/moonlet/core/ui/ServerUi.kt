@@ -22,8 +22,10 @@ import kotlinx.serialization.json.JsonObject
  * 5: copy 명령(글을 클립보드에 넣고 안내, moonlet #145). 서버는 4 이하 앱에 복사 버튼을 그리지 않는다.
  * 6: 화면 title_click(제목을 누르면 할 명령, moonlet #163). 옛 앱은 모르는 칸을 무시한다.
  * 7: 노드 long_click(길게 누르면 할 명령, moonlet #166). 옛 앱은 모르는 칸을 무시하고 click만 한다.
+ * 8: 화면 composer(맨 아래 고정 입력창)·stick_bottom(새 내용이 오면 맨 아래로 따라감, 설계 AR-30 11.2).
+ *    서버는 7 이하 앱에 composer를 본문 맨 위 카드로 낮춰 보낸다(ui/compat.py).
  */
-const val UI_RENDERER_VERSION = 7
+const val UI_RENDERER_VERSION = 8
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
@@ -43,6 +45,10 @@ data class UiScreen(
     @SerialName("title_click") val titleClick: JsonElement? = null,
     /** 화면 바탕 색 이름(예: 카드 화면의 `bg_grouped`, moonlet #181). 없으면 `bg`. */
     val bg: String? = null,
+    /** 화면 맨 아래 고정 입력창 `{id, placeholder, send, disabled, hint}`(렌더러 8). 있으면 fab은 쓰지 않는다. */
+    val composer: JsonObject? = null,
+    /** 새 내용이 오면 맨 아래로 따라간다 — 사용자가 위로 올려 보고 있을 때는 그대로(렌더러 8). */
+    @SerialName("stick_bottom") val stickBottom: Boolean = false,
 )
 
 @Serializable

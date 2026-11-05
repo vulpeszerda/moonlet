@@ -72,7 +72,8 @@ class ScreenSnapshotTest {
             File(out, "$name.x130.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, textScale = TextScale.XLARGE.factor)))
             File(out, "$name.full.png").writeBytes(png(cropToContent(draw(screen, FULL_HEIGHT))))
             // 입력 칸이 있는 화면은 키보드가 열렸을 때 보이는 만큼도 그린다(#217 — 본문 끝 버튼이 키보드에 가렸다).
-            if ("\"text_field\"" in file.readText()) File(out, "$name.ime.phone.png").writeBytes(png(draw(screen, IME_HEIGHT)))
+            // 맨 아래 입력창(composer, 렌더러 8)은 키보드 바로 위 = 줄인 화면의 맨 아래에 와야 한다.
+            if (screen.composer != null || "\"text_field\"" in file.readText()) File(out, "$name.ime.phone.png").writeBytes(png(draw(screen, IME_HEIGHT)))
             // 서버 응답 전 뼈대(AR-15): 이 화면을 한 번 받은 뒤 저장되는 모양 그대로.
             File(out, "$name.skeleton.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, skeleton = skeletonOf(screen))))
         }

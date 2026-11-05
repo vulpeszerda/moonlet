@@ -80,13 +80,35 @@ def test_screens_with_engine_data(client):
     assert s3["topics"] == [session_topic(3)]
     assert [a["description"] for a in s3["actions"]] == ["중지", "세션 끝내기"]
     texts = _texts(s3)
-    # 맨 위 입력 칸 → 지금 턴(본문·작업 목록·상태 줄) → 지난 대화(새것이 위)
-    order = [texts.index(t) for t in ("시험을 다시 돌리는 중이에요. 실패한 둘은 정렬 기준", "▸ 고치기", "도구 Bash · 1분 12초 · 하위 작업 1",
+    # 렌더러 8: 지난 대화(옛것 위) → 지금 턴(본문·작업 목록·상태 줄) → 맨 아래 고정 입력창(composer, 본문 밖)
+    order = [texts.index(t) for t in ("체크리스트 정렬이 이상해, 고쳐 줘", "  ✕ Exit code 1: 시험 2개 실패",
+                                     "시험을 다시 돌리는 중이에요. 실패한 둘은 정렬 기준", "▸ 고치기", "도구 Bash · 1분 12초 · 하위 작업 1")]
+    assert order == sorted(order)
+    assert s3["composer"] == {"id": "msg", "send": {"type": "call", "name": "send", "args": {}}, "placeholder": "메시지를 적어요",
+                              "hint": "지금 턴이 끝나면 이어서 보내요"}
+    assert s3["stick_bottom"] is True and "fab" not in s3  # composer와 fab은 같은 아래 자리
+    assert not any(n.get("type") == "text_field" for n in walk(s3))
+
+    # 렌더러 7 이하(설계 11.3): composer는 본문 맨 위 카드로 낮추고, 순서는 질문·지금 턴 → 지난 대화(새것이 위)
+    old = client.post("/api/ui/screen", json={"route": "admin.cc/session", "params": {"s": "3"}},
+                      headers=owner | {"X-Moonlet-UI": "7"}).json()
+    assert "composer" not in old and "stick_bottom" not in old
+    top = old["body"][0]
+    assert top["type"] == "card" and next(n for n in walk(top) if n.get("type") == "text_field")["id"] == "msg"
+    assert next(n for n in walk(top) if n.get("type") == "button")["action"] == s3["composer"]["send"]
+    texts = _texts(old)
+    order = [texts.index(t) for t in ("지금 턴이 끝나면 이어서 보내요", "시험을 다시 돌리는 중이에요. 실패한 둘은 정렬 기준",
                                      "  ✕ Exit code 1: 시험 2개 실패", "체크리스트 정렬이 이상해, 고쳐 줘")]
     assert order == sorted(order)
-    assert next(n for n in walk(s3) if n.get("type") == "text_field")["id"] == "msg"
+
+    s1 = _screen(client, owner, "admin.cc/session", {"s": "1"}).json()  # 끝난 세션: 입력창은 막히고, 옛 앱에는 입력 카드 없이 안내만
+    assert s1["composer"]["disabled"] is True and s1["composer"]["hint"] == "끝난 세션이에요"
+    old1 = client.post("/api/ui/screen", json={"route": "admin.cc/session", "params": {"s": "1"}},
+                       headers=owner | {"X-Moonlet-UI": "7"}).json()
+    assert old1["body"][0]["text"] == "끝난 세션이에요" and not any(n.get("type") == "text_field" for n in walk(old1))
 
     s2 = _screen(client, owner, "admin.cc/session", {"s": "2"}).json()
+    assert s2["body"][-1].get("variant") == "tinted"  # 답을 기다리는 질문은 맨 아래(입력창 바로 위)
     answers = [n["action"]["args"] for n in walk(s2) if n.get("type") == "button" and n["action"].get("name") == "answer"]
     assert answers == [{"ask": 2, "choice": "worktree"}, {"ask": 2, "choice": "main"}]
     assert "main에서는 커밋이 막힐 수 있어요" in " ".join(_texts(s2))

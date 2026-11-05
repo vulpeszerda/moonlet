@@ -3,16 +3,18 @@
   admin.cc            세션 목록 · [새 세션] · [레포 관리] · 엔진이 꺼져 있으면 "세션 엔진이 꺼져 있어요"
   admin.cc/repos      세션을 열 레포 등록·지우기(검사는 엔진이 한다: git 맨 위 폴더 · 홈 아래 · ~/srv 밖)
   admin.cc/new        레포 고르기 + 첫 메시지 → 세션 화면으로
-  admin.cc/session    입력 칸(맨 위) → 답을 기다리는 질문 → 지금 턴(본문·작업 목록·상태 줄) → 지난 대화(새것이 위, 30개씩)
-입력 칸을 위에 두는 것은 키보드가 가리지 않게 하려는 것(설계 11.1). 하단 고정 입력창은 렌더러 8(P1)에서.
+  admin.cc/session    지난 대화(옛것 위, 30개씩) → 지금 턴(본문·작업 목록·상태 줄) → 답을 기다리는 질문 → 맨 아래 고정 입력창
+렌더러 8 앱은 화면 칸 composer로 맨 아래 고정 입력창을 그린다(키보드·탭 바 위, 설계 11.2). 7 이하 앱에는 compat.py가 입력창을
+본문 맨 위 카드로 낮추고, 이 화면이 순서를 새것이 위로 바꾼다(키보드가 가리지 않게, 설계 11.1).
 엔진 호출은 cc.EngineClient(app.state.cc). 실시간 갱신은 cc.CcWatcher가 주제 `admin.cc`·`admin.cc:s:<id>`로 보낸다.
 """
 
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, session_topic
+from ..compat import COMPOSER_RENDERER
 from ..markdown import blocks
 from ..nodes import (
-    back, button, call, card, chips, column, empty_state, icon_button, list_item, navigate, reload, row, screen, section,
-    status, text, text_field, toast,
+    back, button, call, card, chips, column, composer, empty_state, icon_button, list_item, navigate, reload, row, screen,
+    section, status, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
@@ -277,25 +279,29 @@ def session_screen(ctx: UiContext) -> dict:
         actions.append(icon_button("block", call("stop"), description="중지"))
     if not closed:
         actions.append(icon_button("close", call("close", confirm="이 세션을 끝낼까요? 대화와 worktree는 남아요."), description="세션 끝내기"))
-    history = [n for n in (event_node(e) for e in reversed(events)) if n]
+    history = [n for n in (event_node(e) for e in events) if n]
+    more = len(events) >= PAGE * pages and button("이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1), variant="text")
+    head = row(status(label, tone), text(" · ".join(x for x in (s.get("repo_name"), where) if x), style="label_small", color="text_muted"),
+               spacing="sm", align="center")
+    ask_cards, title = [ask_card(a) for a in asks], history and section("대화")
+    # 렌더러 8은 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
+    # 7 이하는 입력 카드(compat가 맨 위에 넣음) → 질문 → 지금 턴 → 지난 대화(새것이 위).
+    # 화면 함수의 버전 분기는 이 순서 고르기 하나뿐이다(설계 AR-30 11.2·11.3).
+    if ctx.client_version >= COMPOSER_RENDERER:
+        body = [head, more, title, *history, live_card(live), *ask_cards]
+    else:
+        body = [head, *ask_cards, live_card(live), title, *reversed(history), more]
     return screen(
         s.get("title") or f"세션 {sid}",
-        row(status(label, tone), text(" · ".join(x for x in (s.get("repo_name"), where) if x), style="label_small", color="text_muted"),
-            spacing="sm", align="center"),
-        not closed and card(
-            text_field("msg", placeholder="메시지를 적어요", multiline=True),
-            row(button("보내기", call("send"), icon="send"),
-                s["status"] in ("running", "queued") and text("지금 턴이 끝나면 이어서 보내요", style="label_small", color="text_muted"),
-                spacing="sm", align="center"),
-        ),
-        *[ask_card(a) for a in asks],
-        live_card(live),
-        history and section("대화"),
-        *history,
-        len(events) >= PAGE * pages and button("이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1), variant="text"),
+        *body,
         not history and not live and empty_state("chat", "아직 대화가 없어요"),
         actions=actions,
         topics=topics,
+        composer=composer(
+            "msg", call("send"), placeholder="메시지를 적어요", disabled=closed,
+            hint="끝난 세션이에요" if closed else "지금 턴이 끝나면 이어서 보내요" if s["status"] in ("running", "queued") else None,
+        ),
+        stick_bottom=True,
     )
 
 
