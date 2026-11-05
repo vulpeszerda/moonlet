@@ -1,0 +1,100 @@
+"""첫 쓰기 게이트·보호 경로 판단(설계 7.2, Ikran `core/gate.py`와 같은 뜻으로 새로 씀). 순수 함수만.
+
+- 세션의 첫 "레포 안 쓰기"면 worktree/main을 묻는다(GATE). 한 번 정하면 다시 묻지 않는다.
+- 쓰기 도구(Edit·Write·MultiEdit·NotebookEdit)는 경로로, Bash는 읽기 명령이 아니면 쓰기로 본다(애매하면 묻는 쪽).
+- 보호 경로(`~/srv/moonlet/secrets`)를 건드리는 도구 입력은 거절한다(분명한 경우만 막는 그물).
+"""
+
+import os
+import shlex
+
+WRITE_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
+_READ_CMDS = frozenset({
+    "ls", "cat", "pwd", "echo", "grep", "rg", "find", "head", "tail", "wc", "which", "file", "stat", "tree",
+    "date", "whoami", "ps", "df", "du", "true", "test", "sort", "uniq", "diff", "less", "more",
+})
+_GIT_READ = frozenset({"status", "log", "diff", "show", "branch", "blame", "describe", "ls-files", "rev-parse", "remote", "config"})
+_SEPARATORS = frozenset({"&&", "||", ";", "|", "&"})
+
+
+def is_within(path: str, root: str) -> bool:
+    root_n, path_n = os.path.normpath(root), os.path.normpath(path)
+    return path_n == root_n or path_n.startswith(root_n + os.sep)
+
+
+def bash_writes(command: str) -> bool:
+    """읽기만 하는 명령이면 False. 나머지(쓰기·모르는 명령·파싱 불가·리다이렉트·치환)는 True."""
+    cmd = command.strip()
+    if not cmd:
+        return False
+    if any(m in cmd for m in ("$(", "`", "<(", ">(")):
+        return True
+    for line in cmd.split("\n"):
+        if not line.strip():
+            continue
+        try:
+            lex = shlex.shlex(line, posix=True, punctuation_chars=";()<>&|")
+            lex.whitespace_split = True
+            tokens = list(lex)
+        except ValueError:
+            return True
+        if any(">" in t for t in tokens):
+            return True
+        segment: list[str] = []
+        for tok in [*tokens, ";"]:
+            if tok not in _SEPARATORS:
+                segment.append(tok)
+                continue
+            words = [w for w in segment if w != "<"]
+            segment = []
+            if not words:
+                continue
+            head = os.path.basename(words[0])
+            if head == "git":
+                if (words[1] if len(words) > 1 else "") not in _GIT_READ:
+                    return True
+            elif head == "sed":
+                if any(w.startswith("-i") or w == "--in-place" for w in words[1:]):
+                    return True
+            elif head not in _READ_CMDS:
+                return True
+    return False
+
+
+def needs_workspace_choice(tool_name: str, tool_input: dict, repo_path: str, workspace: str) -> bool:
+    """이 도구 호출이 아직 정하지 않은 세션의 첫 레포 안 쓰기인가."""
+    if workspace != "none":
+        return False
+    if tool_name in WRITE_TOOLS:
+        path = tool_input.get("file_path") or tool_input.get("notebook_path")
+        if not isinstance(path, str) or not path:
+            return True
+        resolved = path if os.path.isabs(path) else os.path.join(repo_path, path)
+        return is_within(os.path.realpath(resolved), os.path.realpath(repo_path))
+    if tool_name == "Bash":
+        return bash_writes(str(tool_input.get("command", "")))
+    return False
+
+
+def touches_protected(tool_input: dict, protected: list[str]) -> str | None:
+    """도구 입력 글 어디든 보호 경로가 보이면 그 경로를 돌려준다."""
+    blob = " ".join(_strings(tool_input))
+    home = os.path.expanduser("~")
+    for p in protected:
+        p = os.path.normpath(os.path.expanduser(p))
+        forms = {p}
+        if is_within(p, home):
+            forms.add(os.path.relpath(p, home))  # ~/…, $HOME/…, 홈에서 상대 경로 모두 이 꼬리를 품는다
+        if any(f in blob for f in forms):
+            return p
+    return None
+
+
+def _strings(v) -> list[str]:
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, dict):
+        return [s for x in v.values() for s in _strings(x)]
+    if isinstance(v, list):
+        return [s for x in v for s in _strings(x)]
+    return []

@@ -1,0 +1,62 @@
+"""PreToolUse 훅(설계 7.1). `claude`가 도구를 쓰기 직전마다 띄운다: `python -m moonlet_server.ccengine.hook`.
+
+- 보호 경로(`~/srv/moonlet/secrets`)를 건드리는 입력은 여기서 바로 거절한다(엔진이 꺼져 있어도).
+- 레포 안 쓰기일 수 있는 도구만 엔진 `/v1/hook/pretooluse`에 물어 worktree/main 게이트를 탄다(훅 토큰).
+- 나머지는 허용한다 — Ikran auto 모드와 같다(집주인 결정 3). 엔진에 못 닿으면 통과(fail-open).
+표준 라이브러리만 쓴다(도구를 쓸 때마다 새로 뜨는 프로세스라 가볍게).
+"""
+
+import json
+import os
+import sys
+import urllib.request
+
+from .gate import WRITE_TOOLS, bash_writes, touches_protected
+
+PROTECTED = [os.path.expanduser("~/srv/moonlet/secrets")]
+
+
+def _emit(decision: str, reason: str = "") -> None:
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason,
+    }}, ensure_ascii=False))
+
+
+def decide(payload: dict, env: dict) -> tuple[str, str]:
+    tool_name = str(payload.get("tool_name") or "")
+    tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+    protected = [p for p in (env.get("MOONLET_CC_PROTECTED") or "").split(os.pathsep) if p] or PROTECTED
+    hit = touches_protected(tool_input, protected)
+    if hit:
+        return "deny", f"Moonlet 세션에서는 {hit} 를 건드릴 수 없다(비밀 파일 보호)."
+    url = env.get("MOONLET_CC_URL")
+    gated = tool_name in WRITE_TOOLS or (tool_name == "Bash" and bash_writes(str(tool_input.get("command", ""))))
+    if not url or not gated:
+        return "allow", "auto-approve"
+    body = json.dumps({
+        "session": int(env.get("MOONLET_CC_SESSION") or 0), "turn": int(env.get("MOONLET_CC_TURN") or 0),
+        "tool_name": tool_name, "tool_input": tool_input,
+    }).encode()
+    req = urllib.request.Request(
+        url.rstrip("/") + "/v1/hook/pretooluse", data=body,
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {env.get('MOONLET_CC_HOOK_TOKEN', '')}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=650) as r:
+            resp = json.load(r)
+        return str(resp.get("decision") or "allow"), str(resp.get("reason") or "")
+    except Exception as e:  # 엔진이 꺼졌거나 답이 없으면 쓰기를 막지 않는다(acceptEdits 기본 동작)
+        return "allow", f"engine unreachable: {type(e).__name__}"
+
+
+def main() -> None:
+    try:
+        payload = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        _emit("deny", "unparseable hook input")
+        return
+    _emit(*decide(payload if isinstance(payload, dict) else {}, dict(os.environ)))
+
+
+if __name__ == "__main__":
+    main()

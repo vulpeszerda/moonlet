@@ -1,0 +1,233 @@
+"""엔진 전용 DB(`<data>/engine.db`, SQLite). Moonlet 운영 DB와 따로다.
+
+표 바꾸기는 `PRAGMA user_version`으로 한 단계씩 올린다(엔진 전용이라 Alembic 없이). 지우지 않는다.
+"""
+
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+_MIGRATIONS = [
+    """
+    CREATE TABLE cc_repos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL UNIQUE,
+        created_at REAL NOT NULL
+    );
+    CREATE TABLE cc_sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        repo_id INTEGER NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        claude_name TEXT NOT NULL DEFAULT '',
+        claude_session_id TEXT,
+        started INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'idle',
+        workspace TEXT NOT NULL DEFAULT 'none',
+        worktree_path TEXT,
+        branch TEXT,
+        model TEXT,
+        effort TEXT,
+        always_rules TEXT NOT NULL DEFAULT '[]',
+        recover_pending INTEGER NOT NULL DEFAULT 0,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    );
+    CREATE TABLE cc_turns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id INTEGER NOT NULL,
+        started_at REAL NOT NULL,
+        ended_at REAL,
+        status TEXT NOT NULL DEFAULT 'running',
+        cost_usd REAL,
+        duration_ms INTEGER,
+        abandoned INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE cc_events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id INTEGER NOT NULL,
+        turn_id INTEGER,
+        at REAL NOT NULL,
+        kind TEXT NOT NULL,
+        data TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX cc_events_session ON cc_events(session_id, seq);
+    CREATE TABLE cc_asks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id INTEGER NOT NULL,
+        turn_id INTEGER,
+        kind TEXT NOT NULL,
+        payload TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'open',
+        answer TEXT,
+        created_at REAL NOT NULL,
+        answered_at REAL
+    );
+    """,
+]
+
+SESSION_STATUSES = ("idle", "running", "queued", "interrupted", "closed")
+
+
+def _row(r: sqlite3.Row | None) -> dict | None:
+    return dict(r) if r is not None else None
+
+
+class Store:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._lock = threading.Lock()
+        self._migrate()
+
+    def _migrate(self) -> None:
+        version = self._db.execute("PRAGMA user_version").fetchone()[0]
+        for i, sql in enumerate(_MIGRATIONS[version:], start=version + 1):
+            with self._lock:
+                self._db.executescript(f"BEGIN; {sql} PRAGMA user_version = {i}; COMMIT;")
+
+    def close(self) -> None:
+        self._db.close()
+
+    def _q(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
+        with self._lock:
+            return self._db.execute(sql, args)
+
+    # ── 레포 ──
+    def repos(self) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT * FROM cc_repos ORDER BY name, id").fetchall()]
+
+    def repo(self, repo_id: int) -> dict | None:
+        return _row(self._q("SELECT * FROM cc_repos WHERE id=?", (repo_id,)).fetchone())
+
+    def repo_by_path(self, path: str) -> dict | None:
+        return _row(self._q("SELECT * FROM cc_repos WHERE path=?", (path,)).fetchone())
+
+    def add_repo(self, name: str, path: str) -> dict:
+        cur = self._q("INSERT INTO cc_repos(name, path, created_at) VALUES (?,?,?)", (name, path, time.time()))
+        return self.repo(cur.lastrowid)
+
+    def delete_repo(self, repo_id: int) -> None:
+        self._q("DELETE FROM cc_repos WHERE id=?", (repo_id,))
+
+    def open_sessions_of_repo(self, repo_id: int) -> int:
+        return self._q("SELECT COUNT(*) FROM cc_sessions WHERE repo_id=? AND status!='closed'", (repo_id,)).fetchone()[0]
+
+    # ── 세션 ──
+    def add_session(self, repo_id: int, title: str, model: str | None, effort: str | None) -> dict:
+        now = time.time()
+        cur = self._q(
+            "INSERT INTO cc_sessions(repo_id, title, model, effort, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+            (repo_id, title, model, effort, now, now),
+        )
+        sid = cur.lastrowid
+        self.update_session(sid, claude_name=f"moonlet-{sid}")
+        return self.session(sid)
+
+    def session(self, sid: int) -> dict | None:
+        return _row(self._q("SELECT * FROM cc_sessions WHERE id=?", (sid,)).fetchone())
+
+    def sessions(self, status: str | None, limit: int) -> list[dict]:
+        if status == "open":
+            where, args = "WHERE status!='closed'", ()
+        elif status == "closed":
+            where, args = "WHERE status='closed'", ()
+        else:
+            where, args = "", ()
+        rows = self._q(f"SELECT * FROM cc_sessions {where} ORDER BY updated_at DESC, id DESC LIMIT ?", (*args, limit))
+        return [dict(r) for r in rows.fetchall()]
+
+    def update_session(self, sid: int, **fields: Any) -> None:
+        if not fields:
+            return
+        fields["updated_at"] = time.time()
+        cols = ", ".join(f"{k}=?" for k in fields)
+        self._q(f"UPDATE cc_sessions SET {cols} WHERE id=?", (*fields.values(), sid))
+
+    def count_status(self, status: str) -> int:
+        return self._q("SELECT COUNT(*) FROM cc_sessions WHERE status=?", (status,)).fetchone()[0]
+
+    # ── 턴 ──
+    def add_turn(self, sid: int) -> int:
+        return self._q("INSERT INTO cc_turns(session_id, started_at) VALUES (?,?)", (sid, time.time())).lastrowid
+
+    def end_turn(self, turn_id: int, status: str, cost_usd: float | None = None, duration_ms: int | None = None,
+                 abandoned: bool = False) -> None:
+        self._q(
+            "UPDATE cc_turns SET ended_at=?, status=?, cost_usd=?, duration_ms=?, abandoned=? WHERE id=?",
+            (time.time(), status, cost_usd, duration_ms, int(abandoned), turn_id),
+        )
+
+    # ── 이벤트 ──
+    def add_event(self, sid: int, turn_id: int | None, kind: str, data: dict) -> dict:
+        at = time.time()
+        cur = self._q(
+            "INSERT INTO cc_events(session_id, turn_id, at, kind, data) VALUES (?,?,?,?,?)",
+            (sid, turn_id, at, kind, json.dumps(data, ensure_ascii=False)),
+        )
+        return {"seq": cur.lastrowid, "session": sid, "turn": turn_id, "kind": kind, "at": at, "data": data}
+
+    @staticmethod
+    def _event(r: sqlite3.Row) -> dict:
+        return {"seq": r["seq"], "session": r["session_id"], "turn": r["turn_id"], "kind": r["kind"], "at": r["at"],
+                "data": json.loads(r["data"])}
+
+    def events_after(self, seq: int, limit: int = 1000) -> list[dict]:
+        rows = self._q("SELECT * FROM cc_events WHERE seq>? ORDER BY seq LIMIT ?", (seq, limit)).fetchall()
+        return [self._event(r) for r in rows]
+
+    def session_events(self, sid: int, before: int | None, limit: int) -> list[dict]:
+        """`before`(없으면 끝)보다 앞선 이벤트 `limit`개를 오래된 것부터."""
+        rows = self._q(
+            "SELECT * FROM cc_events WHERE session_id=? AND seq<? ORDER BY seq DESC LIMIT ?",
+            (sid, before if before is not None else 2**62, limit),
+        ).fetchall()
+        return [self._event(r) for r in reversed(rows)]
+
+    def last_event(self, sid: int, kind: str) -> dict | None:
+        r = self._q("SELECT * FROM cc_events WHERE session_id=? AND kind=? ORDER BY seq DESC LIMIT 1", (sid, kind)).fetchone()
+        return self._event(r) if r else None
+
+    def seq_bounds(self) -> tuple[int, int]:
+        lo, hi = self._q("SELECT MIN(seq), MAX(seq) FROM cc_events").fetchone()
+        return (lo or 0, hi or 0)
+
+    # ── 질문 ──
+    def add_ask(self, sid: int, turn_id: int | None, kind: str, payload: dict) -> dict:
+        cur = self._q(
+            "INSERT INTO cc_asks(session_id, turn_id, kind, payload, created_at) VALUES (?,?,?,?,?)",
+            (sid, turn_id, kind, json.dumps(payload, ensure_ascii=False), time.time()),
+        )
+        return self.ask(cur.lastrowid)
+
+    def ask(self, ask_id: int) -> dict | None:
+        r = self._q("SELECT * FROM cc_asks WHERE id=?", (ask_id,)).fetchone()
+        if r is None:
+            return None
+        d = dict(r)
+        d["payload"] = json.loads(d["payload"])
+        return d
+
+    def open_asks(self, sid: int) -> list[dict]:
+        rows = self._q("SELECT id FROM cc_asks WHERE session_id=? AND status='open' ORDER BY id", (sid,)).fetchall()
+        return [self.ask(r["id"]) for r in rows]
+
+    def close_ask(self, ask_id: int, status: str, answer: str | None) -> None:
+        self._q("UPDATE cc_asks SET status=?, answer=?, answered_at=? WHERE id=? AND status='open'",
+                (status, answer, time.time(), ask_id))
+
+    # ── 재시작 복구 (설계 6.3) ──
+    def recover(self) -> list[int]:
+        """켤 때: 돌던 세션 → interrupted(+ 다음 첫 턴에 안내), 열린 질문 → expired. 끊긴 세션 번호를 돌려준다."""
+        rows = self._q("SELECT id FROM cc_sessions WHERE status IN ('running','queued')").fetchall()
+        ids = [r["id"] for r in rows]
+        for sid in ids:
+            self.update_session(sid, status="interrupted", recover_pending=1)
+        self._q("UPDATE cc_turns SET status='interrupted', ended_at=? WHERE ended_at IS NULL", (time.time(),))
+        self._q("UPDATE cc_asks SET status='expired', answered_at=? WHERE status='open'", (time.time(),))
+        return ids

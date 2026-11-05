@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""세션 엔진 시험용 가짜 `claude`(설계 15.1). 엔진은 `MOONLET_CC_CLAUDE_BIN`으로 이것을 가리킨다.
+
+실제 CLI처럼 stdin의 stream-json 한 줄을 읽고 stream-json 줄을 내보낸다. 부를 때마다 argv·env·cwd를
+`MOONLET_FAKE_CC_LOG`(JSON 줄)에 남긴다. 시나리오는 메시지 글의 낱말로 고른다:
+  #text #tool #write #slow #subagent #unknown #protected #error
+`--resume`으로 불렸고 `MOONLET_FAKE_CC_EMPTY_RESUME`가 있으면 빈 대화에 붙은 것처럼 빈 result만 낸다.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+
+def emit(obj) -> None:
+    sys.stdout.write((obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False)) + "\n")
+    sys.stdout.flush()
+
+
+def arg(argv, name):
+    return argv[argv.index(name) + 1] if name in argv else None
+
+
+def text(t, parent=None):
+    return {"type": "assistant", "parent_tool_use_id": parent, "message": {"content": [{"type": "text", "text": t}]}}
+
+
+def tool_use(tid, name, inp, parent=None):
+    return {"type": "assistant", "parent_tool_use_id": parent,
+            "message": {"content": [{"type": "tool_use", "id": tid, "name": name, "input": inp}]}}
+
+
+def tool_result(tid, content, error=False):
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "content": content, "is_error": error}]}}
+
+
+def result(t="", error=False):
+    return {"type": "result", "subtype": "error_during_execution" if error else "success", "is_error": error,
+            "total_cost_usd": 0.01, "duration_ms": 1200, "num_turns": 1, "result": t}
+
+
+def run_hook(argv, tool_name, tool_input) -> dict:
+    settings = json.load(open(arg(argv, "--settings")))
+    cmd = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    payload = {"hook_event_name": "PreToolUse", "tool_name": tool_name, "tool_input": tool_input}
+    out = subprocess.run(cmd, shell=True, input=json.dumps(payload), capture_output=True, text=True, timeout=60)
+    return json.loads(out.stdout)["hookSpecificOutput"]
+
+
+def call_mcp(argv, tool_name, tool_input) -> dict:
+    conf = json.load(open(arg(argv, "--mcp-config")))["mcpServers"]["moonlet"]
+    env = {**os.environ, **conf.get("env", {})}
+    reqs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+         "params": {"name": "approve", "arguments": {"tool_name": tool_name, "input": tool_input}}},
+    ]
+    out = subprocess.run([conf["command"], *conf["args"]], input="".join(json.dumps(r) + "\n" for r in reqs),
+                         capture_output=True, text=True, env=env, timeout=30)
+    lines = [json.loads(ln) for ln in out.stdout.splitlines() if ln.strip()]
+    return json.loads(lines[-1]["result"]["content"][0]["text"])
+
+
+def main() -> int:
+    argv = sys.argv[1:]
+    line = sys.stdin.readline()
+    prompt = json.loads(line)["message"]["content"][0]["text"] if line.strip() else ""
+    log = os.environ.get("MOONLET_FAKE_CC_LOG")
+    if log:
+        with open(log, "a") as f:
+            f.write(json.dumps({"argv": argv, "cwd": os.getcwd(), "prompt": prompt,
+                                "env": {k: v for k, v in os.environ.items() if k.startswith(("CLAUDE", "ANTHROPIC", "MOONLET_CC_"))}})
+                    + "\n")
+    resume = "--resume" in argv
+    emit({"type": "system", "subtype": "init", "session_id": "uuid-" + (arg(argv, "--resume") or arg(argv, "--name") or "x"),
+          "model": arg(argv, "--model") or "fake-model"})
+    if resume and os.environ.get("MOONLET_FAKE_CC_EMPTY_RESUME"):
+        emit(result(""))
+        return 0
+
+    if "#error" in prompt:
+        sys.stderr.write("boom: fake failure\n")
+        return 1
+    if "#slow" in prompt:
+        emit(text("천천히 하는 중"))
+        for _ in range(int(float(os.environ.get("MOONLET_FAKE_CC_SLOW") or 60) * 10)):
+            time.sleep(0.1)
+            emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "."}}})
+        emit(result("slow done"))
+        return 0
+    if "#tool" in prompt:
+        emit(tool_use("t1", "Read", {"file_path": "README.md"}))
+        emit(tool_result("t1", "README 첫 줄"))
+        emit(tool_use("t2", "TodoWrite", {"todos": [{"content": "읽기", "status": "completed"}, {"content": "쓰기", "status": "in_progress"}]}))
+        emit(text("README를 읽었어요"))
+        emit(result("README를 읽었어요"))
+        return 0
+    if "#subagent" in prompt:
+        emit(tool_use("t1", "Task", {"description": "찾기"}))
+        emit(tool_use("s1", "Grep", {"pattern": "x"}, parent="t1"))
+        emit(text("하위 작업 안쪽 글", parent="t1"))
+        emit(text("하위 작업이 끝났어요"))
+        emit(result("하위 작업이 끝났어요"))
+        return 0
+    if "#unknown" in prompt:
+        emit("not json at all")
+        emit({"type": "mystery", "foo": 1})
+        emit({"type": "assistant", "message": {"content": [{"type": "weird_block"}, "str", {"type": "text", "text": "아는 줄"}]}})
+        emit(result("아는 줄"))
+        return 0
+    if "#protected" in prompt:
+        decision = call_mcp(argv, "Write", {"file_path": ".claude/settings.json", "content": "{}"})
+        emit(text(f"승인 결과: {decision['behavior']} {decision.get('message', '')}"))
+        emit(result("protected"))
+        return 0
+    if "#write" in prompt:
+        target = os.path.join(os.getcwd(), "note.txt")
+        inp = {"file_path": target, "content": "hello"}
+        emit(tool_use("w1", "Write", inp))
+        hook = run_hook(argv, "Write", inp)
+        if hook["permissionDecision"] == "allow":
+            with open(target, "w") as f:
+                f.write("hello")
+            emit(tool_result("w1", f"wrote {target}"))
+        else:
+            emit(tool_result("w1", hook["permissionDecisionReason"], error=True))
+            # 실제 claude라면 거절 이유를 읽고 다음 행동을 고른다. 엔진이 곧 프로세스를 끝낸다.
+            time.sleep(30)
+        emit(text(f"썼어요: {target}"))
+        emit(result("write done"))
+        return 0
+    if "#secret" in prompt:
+        hook = run_hook(argv, "Bash", {"command": "cat ~/srv/moonlet/secrets/cc-engine.token"})
+        emit(text(f"훅: {hook['permissionDecision']}"))
+        emit(result("secret"))
+        return 0
+
+    for piece in ("안녕", "하세요"):
+        emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": piece}}})
+    emit(text(f"받은 글: {prompt}"))
+    emit(result(f"받은 글: {prompt}"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
