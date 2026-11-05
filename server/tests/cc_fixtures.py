@@ -157,7 +157,9 @@ class FakeEngine:
                     _ev(4, "user", {"text": "README 맨 끝에 이 메모를 한 줄 더해 줘", "files": [
                         {"name": "메모.txt", "path": "/Users/stella/srv/moonlet/data/cc/uploads/2/1-메모.txt"}]}, 2),
                     _ev(5, "tool", {"name": "Edit", "summary": "/Users/stella/workspace/moonlet/README.md",
-                                    "path": "/Users/stella/workspace/moonlet/README.md"}, 2)]
+                                    "path": "/Users/stella/workspace/moonlet/README.md"}, 2),
+                    # moonlet-files 스킬로 보낸 파일(DV-436)
+                    _ev(6, "file", {"name": "변경 요약.html", "path": "/Users/stella/srv/moonlet/data/cc/outbox/2/1-변경 요약.html"}, 2)]
         if sid == 6:
             return MD_EVENTS[-limit:]
         if sid == 5:

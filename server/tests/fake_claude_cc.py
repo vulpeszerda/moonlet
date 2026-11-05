@@ -3,12 +3,14 @@
 
 실제 CLI처럼 stdin의 stream-json 한 줄을 읽고 stream-json 줄을 내보낸다. 부를 때마다 argv·env·cwd를
 `MOONLET_FAKE_CC_LOG`(JSON 줄)에 남긴다. 시나리오는 메시지 글의 낱말로 고른다:
-  #text #tool #write #slow #subagent #unknown #protected #choice #badchoice #error #compact
+  #text #tool #write #slow #subagent #unknown #protected #choice #badchoice #error #compact #workflow #cc
 `--resume`으로 불렸고 `MOONLET_FAKE_CC_EMPTY_RESUME`가 있으면 빈 대화에 붙은 것처럼 빈 result만 낸다.
 """
 
 import json
 import os
+import select
+import shlex
 import subprocess
 import sys
 import time
@@ -167,6 +169,25 @@ def main() -> int:
         res = result("compact done")
         res["modelUsage"] = {"claude-haiku-4-5": {"contextWindow": 200000}, "claude-opus-5-5": {"contextWindow": 200000}}
         emit(res)
+        return 0
+    if "#workflow" in prompt:  # ultracode 백그라운드 워크플로(DV-436). 실제 claude처럼 stdin이 닫혀 있으면 첫 result 뒤에 끝난다
+        emit({"type": "system", "subtype": "task_started", "task_id": "wf1", "description": "워크플로"})
+        emit(text("워크플로를 백그라운드로 띄웠어요"))
+        emit(result("launched in background"))
+        ready, _, _ = select.select([sys.stdin], [], [], 0.5)
+        if ready and sys.stdin.readline() == "":
+            return 0  # 엔진이 stdin을 닫았다 → 워크플로도 끊김
+        emit({"type": "system", "subtype": "task_progress", "task_id": "wf1", "description": "워크플로"})
+        emit({"type": "system", "subtype": "task_updated", "task_id": "wf1", "patch": {"status": "completed"}})
+        emit(text("워크플로 결과: 3건"))
+        emit(result("워크플로 결과: 3건"))
+        sys.stdin.readline()  # 실제 claude처럼 stdin이 닫힐 때까지 기다린다
+        return 0
+    if "#cc " in prompt:  # 그리핀 스킬 CLI를 실제 세션 env로 부른다: "#cc <인자들>"(DV-436)
+        args = shlex.split(prompt.split("#cc ", 1)[1].splitlines()[0])
+        out = subprocess.run([sys.executable, os.environ["MOONLET_CC_TOOL"], *args], capture_output=True, text=True, timeout=60)
+        emit(text(f"도구: {out.returncode} {out.stdout.strip()}"))
+        emit(result("cc"))
         return 0
     if "#secret" in prompt:
         hook = run_hook(argv, "Bash", {"command": "cat ~/srv/moonlet/secrets/cc-engine.token"})

@@ -1,0 +1,6 @@
+{
+  "name": "moonlet",
+  "version": "0.1.0",
+  "description": "그리핀(Moonlet 앱 안의 Claude Code 세션) 전용 스킬: 파일 보내기·새 세션·예약·다른 세션 읽기. --plugin-dir로 세션마다 넣는다.",
+  "author": { "name": "Moonlet" }
+}

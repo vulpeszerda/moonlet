@@ -185,7 +185,7 @@ def test_p2_permission_choice_options_and_quota(client, monkeypatch):
     opts = _screen(client, owner, "admin.cc/options", {"s": "4"}).json()
     chips_ = {n["id"]: n for n in walk(opts) if n.get("type") == "chips"}
     assert chips_["model"]["value"] == "" and [o["value"] for o in chips_["model"]["options"]] == ["", "opus", "sonnet", "haiku"]
-    assert [o["value"] for o in chips_["effort"]["options"]] == ["", "low", "medium", "high", "xhigh", "max"]
+    assert [o["value"] for o in chips_["effort"]["options"]] == ["", "low", "medium", "high", "xhigh", "max", "ultracode"]
     assert chips_["effort"]["action"] == {"type": "call", "name": "options", "args": {}}
     r = action(client, owner, "admin.cc/options", "options", params={"s": "4"}, form={"model": "sonnet", "effort": "high"})
     assert r.status_code == 200 and ("set_options", 4, {"model": "sonnet", "effort": "high"}) in fake.calls
@@ -316,7 +316,7 @@ def test_file_rows_and_send_with_attachments(client):
     fake = client.app.state.cc = FakeEngine()
     s2 = _screen(client, owner, "admin.cc/session", {"s": "2"}).json()
     gets = {n["action"]["url"] for n in walk(s2) if n.get("type") == "button" and n["label"] == "받기"}
-    assert len(gets) == 2 and all(u.startswith("/api/cc/file?") for u in gets)  # 올린 메모 · 고친 README
+    assert len(gets) == 3 and all(u.startswith("/api/cc/file?") for u in gets)  # 올린 메모 · 고친 README · 보낸 파일(DV-436)
     assert "📎 메모.txt" in _texts(s2)
     data = base64.b64encode("안녕".encode()).decode()
     r = action(client, owner, "admin.cc/session", "send", params={"s": "2"},

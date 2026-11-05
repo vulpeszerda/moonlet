@@ -3,6 +3,7 @@
 모르는 줄·모르는 필드는 버린다. `parent_tool_use_id`가 있는 메시지(서브에이전트 안쪽)는 본문에서 빼고 "하위 작업"으로만 센다.
 돌려주는 것: `(kind, data)` 목록. kind 중 `delta`(글자 조각)·`subagent`는 저장하지 않고 고정 프레임만 바꾼다.
 `context`(호출 한 번의 컨텍스트 토큰)·`compacted`(압축됨)도 저장하지 않고, 턴 끝 줄의 `context_tokens`로만 남긴다.
+`task`(하위 작업·워크플로의 시작·끝)도 저장하지 않는다 — 엔진이 백그라운드 워크플로가 끝날 때까지 턴을 붙잡는 데만 쓴다.
 """
 
 import json
@@ -52,6 +53,8 @@ def parse_line(raw: str) -> list[tuple[str, dict]]:
         return [("turn_start", {"model": msg.get("model"), "claude_session_id": msg.get("session_id")})]
     if t == "system" and msg.get("subtype") == "compact_boundary":
         return [("compacted", {})]
+    if t == "system" and str(msg.get("subtype") or "").startswith("task_") and msg.get("task_id"):
+        return [("task", {"id": str(msg["task_id"]), "done": task_done(msg)})]
 
     if t == "stream_event":
         if sub:
@@ -114,6 +117,18 @@ def parse_line(raw: str) -> list[tuple[str, dict]]:
             "result": _short(msg.get("result") or "", 2000),
         })]
     return []
+
+
+TASK_END = frozenset({"completed", "failed", "cancelled", "canceled", "error", "timed_out"})
+
+
+def task_done(msg: dict) -> bool:
+    """하위 작업·워크플로 한 줄(`task_*`)이 그 작업의 끝인가(Ikran `_parse_task`와 같음).
+    `task_notification`은 끝, `task_updated`는 끝 상태일 때만, `task_started`·`task_progress`는 아직."""
+    sub = msg.get("subtype")
+    if sub == "task_notification":
+        return True
+    return sub == "task_updated" and (msg.get("patch") or {}).get("status") in TASK_END
 
 
 def context_tokens(usage: Any) -> int:

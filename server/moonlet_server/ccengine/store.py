@@ -67,6 +67,21 @@ _MIGRATIONS = [
         answered_at REAL
     );
     """,
+    # 2: 예약(moonlet-schedule, DV-436). 새 빈 표만 만든다.
+    """
+    CREATE TABLE cc_schedules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        repo_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        cron TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        model TEXT,
+        effort TEXT,
+        created_by INTEGER,
+        last_run REAL,
+        created_at REAL NOT NULL
+    );
+    """,
 ]
 
 SESSION_STATUSES = ("idle", "running", "queued", "interrupted", "closed")
@@ -220,6 +235,29 @@ class Store:
     def close_ask(self, ask_id: int, status: str, answer: str | None) -> None:
         self._q("UPDATE cc_asks SET status=?, answer=?, answered_at=? WHERE id=? AND status='open'",
                 (status, answer, time.time(), ask_id))
+
+    # ── 예약 (DV-436) ──
+    def add_schedule(self, repo_id: int, name: str, cron: str, prompt: str, model: str | None, effort: str | None,
+                     created_by: int) -> dict:
+        cur = self._q(
+            "INSERT INTO cc_schedules(repo_id, name, cron, prompt, model, effort, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (repo_id, name, cron, prompt, model, effort, created_by, time.time()),
+        )
+        return self.schedule(cur.lastrowid)
+
+    def schedule(self, schedule_id: int) -> dict | None:
+        return _row(self._q("SELECT * FROM cc_schedules WHERE id=?", (schedule_id,)).fetchone())
+
+    def schedules(self, repo_id: int | None = None) -> list[dict]:
+        if repo_id is None:
+            return [dict(r) for r in self._q("SELECT * FROM cc_schedules ORDER BY id").fetchall()]
+        return [dict(r) for r in self._q("SELECT * FROM cc_schedules WHERE repo_id=? ORDER BY id", (repo_id,)).fetchall()]
+
+    def schedule_ran(self, schedule_id: int, at: float) -> None:
+        self._q("UPDATE cc_schedules SET last_run=? WHERE id=?", (at, schedule_id))
+
+    def delete_schedule(self, schedule_id: int) -> None:
+        self._q("DELETE FROM cc_schedules WHERE id=?", (schedule_id,))
 
     # ── 재시작 복구 (설계 6.3) ──
     def recover(self) -> list[int]:
