@@ -135,9 +135,9 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - 관리 화면 `admin.remote`(SDUI, `ui/screens/remote.py`): `catalog.OWNER_FEATURES`라 집주인에게만 — 기기·허용 상태, 최근 기록 50건, [모두 끊기].
 - AI 쪽 창구는 CLI `scripts/moonlet-rc`와 스킬 `ops/claude-skills/moonlet-remote`. 시험: `tests/test_rc.py`(로컬 앱을 같은 이벤트 루프에서 부른다).
 
-## Claude Code 세션 (`admin.cc`, 설계 AR-30)
+## 그리핀 — Claude Code 세션 (`admin.cc`, 설계 AR-30)
 
-- 집주인이 앱에서 이 맥의 Claude Code 세션을 연다(Ikran을 거치지 않음, 사람 지시 LEADER-441). 메뉴 키 `admin.cc`("Claude Code")는
+- 집주인이 앱에서 이 맥의 Claude Code 세션을 연다(Ikran을 거치지 않음, 사람 지시 LEADER-441). 메뉴 키 `admin.cc`("그리핀", 집주인 결정 UP-189)는
   `catalog.OWNER_FEATURES` — 집주인에게만, 관리 묶음, `pin` 없음.
 - **세션 엔진은 운영 서버와 다른 프로세스**다: `server/moonlet_server/ccengine/`(launchd `com.stellaforge.moonlet.ccengine`,
   `server/run-ccengine.sh`, 127.0.0.1:8793). 서버가 하루 여러 번 재시작돼도 실행 중인 턴이 끊기지 않게 하려는 것.

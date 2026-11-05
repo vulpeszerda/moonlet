@@ -19,6 +19,7 @@ from ..nodes import (
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 PAGE = 30
+MENU_TITLE = "그리핀"  # 메뉴 이름(집주인 결정 UP-189). 안내 문구의 "Claude Code"는 도구 이름이라 그대로 둔다.
 STATUS = {
     "running": ("실행 중", "live"),
     "queued": ("기다리는 중", "idle"),
@@ -85,11 +86,11 @@ def sessions(ctx: UiContext) -> dict:
         open_ = _engine(ctx).sessions("open", 50)
         closed = _engine(ctx).sessions("closed", 10)
     except EngineOff:
-        return engine_off("Claude Code", [TOPIC])
+        return engine_off(MENU_TITLE, [TOPIC])
     except EngineError as e:
         raise UiError(e.detail) from None
     return screen(
-        "Claude Code",
+        MENU_TITLE,
         text("이 맥에서 Claude Code 세션을 열어 일을 시켜요. 도구는 자동으로 허용되고, 첫 파일 쓰기 때 worktree·main을 물어요.",
              style="body_small", color="text_muted"),
         section("열린 세션"),
