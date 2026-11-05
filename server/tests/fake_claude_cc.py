@@ -143,6 +143,17 @@ def main() -> int:
         emit(text(f"썼어요: {target}"))
         emit(result("write done"))
         return 0
+    if "#attach" in prompt:  # 올린 파일(프롬프트 끝 "- <절대 경로>")을 읽어 대문자로 out.txt에 쓴다(P3)
+        src = [ln[2:] for ln in prompt.splitlines() if ln.startswith("- /")]
+        body = "".join(open(p).read() for p in src).upper()
+        target = os.path.join(os.getcwd(), "out.txt")
+        emit(tool_use("a1", "Write", {"file_path": target, "content": body}))
+        with open(target, "w") as f:
+            f.write(body)
+        emit(tool_result("a1", f"wrote {target}"))
+        emit(text(f"올린 파일 {len(src)}개를 읽고 out.txt를 만들었어요"))
+        emit(result("attach done"))
+        return 0
     if "#secret" in prompt:
         hook = run_hook(argv, "Bash", {"command": "cat ~/srv/moonlet/secrets/cc-engine.token"})
         emit(text(f"훅: {hook['permissionDecision']}"))

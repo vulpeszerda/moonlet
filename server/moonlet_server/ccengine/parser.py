@@ -9,6 +9,7 @@ from typing import Any
 
 SUMMARY_TOOL = 120
 SUMMARY_RESULT = 300
+FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")  # 파일을 만들거나 고치는 도구 — 화면이 [받기]를 붙인다(P3)
 
 
 def _short(s: Any, n: int) -> str:
@@ -78,7 +79,11 @@ def parse_line(raw: str) -> list[tuple[str, dict]]:
                     ]
                     out.append(("todos", {"items": items}))
                 else:
-                    out.append(("tool", {"id": c.get("id"), "name": name, "summary": tool_summary(name, inp)}))
+                    data = {"id": c.get("id"), "name": name, "summary": tool_summary(name, inp)}
+                    path = inp.get("file_path") or inp.get("notebook_path")
+                    if name in FILE_TOOLS and isinstance(path, str) and path:
+                        data["path"] = path
+                    out.append(("tool", data))
         return out
 
     if t == "user":

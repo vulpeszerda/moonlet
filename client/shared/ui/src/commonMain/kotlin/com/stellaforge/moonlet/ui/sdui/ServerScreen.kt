@@ -99,6 +99,8 @@ internal class UiEntry(val route: String, params: Map<String, String>, val skele
             (next.body + next.actions).forEach { collectInputs(it, this) }
             // 맨 아래 입력창(렌더러 8)도 글 입력 칸이다 — 보낸 뒤 다시 그리면 비고, 실시간 갱신에는 쓰던 글이 남는다.
             next.composer?.let { c -> c.str("id")?.let { put(it, "text_field" to (c["value"] ?: JsonPrimitive(""))) } }
+            // 입력창의 첨부 칸(렌더러 9 attach, image_picker)도 — 보낸 뒤 비고, 실시간 갱신에는 고른 파일이 남는다.
+            next.composer?.get("attach")?.let { collectInputs(it, this) }
         }
         val kept = if (keepEdits) {
             inputs.keys.filter { id -> id in dirty && form.containsKey(id) && inputs[id]?.first in KEPT_TYPES }.associateWith { form.getValue(it) }

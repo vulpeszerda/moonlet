@@ -5,19 +5,24 @@
 서버는 엔진의 손님일 뿐 아무것도 저장하지 않는다(이벤트 seq도 메모리에만).
   EngineClient — 화면·액션이 쓰는 동기 HTTP 손님(SDUI는 스레드에서 돈다). 엔진이 없거나 토큰 파일이 없으면 EngineOff.
   CcWatcher    — `GET /v1/events` NDJSON을 이어 받아 화면 주제(`admin.cc`, `admin.cc:s:<id>`)를 1초씩 모아 집주인 기기에 갱신.
+                 턴 끝·질문은 집주인에게 type=notice 푸시(P3).
+  file_link    — 세션 파일을 받는 서명 링크(`/api/cc/file`, routers/cc.py, P3).
 """
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 from sqlalchemy import select
 
-from .models import User
+from .models import Device, User
 
 log = logging.getLogger(__name__)
 TOPIC = "admin.cc"
@@ -37,7 +42,7 @@ class EngineError(Exception):
         self.code, self.detail, self.status = code, detail, status
 
 
-def _token(path: str) -> str | None:
+def engine_token(path: str) -> str | None:
     try:
         token = Path(path).expanduser().read_text().strip()
     except OSError:
@@ -52,7 +57,7 @@ class EngineClient:
         self.timeout = timeout
 
     def _req(self, method: str, path: str, body: dict | None = None, params: dict | None = None) -> Any:
-        token = _token(self.token_file)  # 매번 읽는다 — 엔진을 나중에 설치해도 서버 재시작 없이 붙게
+        token = engine_token(self.token_file)  # 매번 읽는다 — 엔진을 나중에 설치해도 서버 재시작 없이 붙게
         if token is None:
             raise EngineOff("토큰 파일 없음")
         try:
@@ -92,8 +97,12 @@ class EngineClient:
     def events(self, sid: int, limit: int = 30) -> list[dict]:
         return self._req("GET", f"/v1/sessions/{sid}/events", params={"limit": limit})
 
-    def send(self, sid: int, text: str) -> dict:
-        return self._req("POST", f"/v1/sessions/{sid}/messages", {"text": text})
+    def send(self, sid: int, text: str, files: list[str] | None = None) -> dict:
+        return self._req("POST", f"/v1/sessions/{sid}/messages", {"text": text, "files": files or []})
+
+    def upload(self, sid: int, name: str, mime: str, data: str) -> dict:
+        """data: base64 그대로(image_picker 값). → {file_id, path, name}"""
+        return self._req("POST", f"/v1/sessions/{sid}/files", {"name": name, "mime": mime, "data": data})
 
     def stop(self, sid: int) -> None:
         self._req("POST", f"/v1/sessions/{sid}/stop")
@@ -109,18 +118,68 @@ class EngineClient:
         return self._req("PATCH", f"/v1/sessions/{sid}", fields)["session"]
 
 
+# ---- 서명 파일 링크(P3) ----
+# 앱은 open_url로 브라우저를 열어 받으므로 로그인 헤더가 없다. 화면이 집주인 앞으로 서명한 짧은 링크를 준다(routers/cc.py).
+# tools.file_link와 같은 방식이고, 5분 단위로 올려 10분 안에 끝난다(같은 화면을 다시 그려도 링크가 자주 안 바뀌게).
+LINK_STEP = 300
+
+
+def file_link(secret: str, user_id: int, sid: int, path: str, now: float | None = None) -> str:
+    exp = (int(now or time.time()) // LINK_STEP + 2) * LINK_STEP
+    query = urlencode({"u": user_id, "s": sid, "p": path, "exp": exp, "sig": _sign(secret, user_id, sid, path, exp)})
+    return f"/api/cc/file?{query}"
+
+
+def check_link(secret: str, user_id: int, sid: int, path: str, exp: int, sig: str, now: float | None = None) -> bool:
+    now = now or time.time()
+    if not now < exp <= now + 2 * LINK_STEP:
+        return False
+    return hmac.compare_digest(sig, _sign(secret, user_id, sid, path, exp))
+
+
+def _sign(secret: str, user_id: int, sid: int, path: str, exp: int) -> str:
+    msg = f"cc-file\n{user_id}\n{sid}\n{path}\n{exp}".encode()
+    return hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
+
+
+# ---- 턴 끝·입력 대기 푸시(P3, 설계 14절) ----
+ASK_WORDS = {"permission": "도구를 써도 될지 물어요", "choice": "골라 달라고 해요", "workspace": "어디서 작업할지 물어요"}
+
+
+def notice_payload(ev: dict) -> dict[str, str] | None:
+    """엔진 이벤트 → 집주인에게 보낼 type=notice 푸시(FCM data, 값은 모두 문자열). 턴 끝·질문만, 그 밖은 None.
+    누르면 그 세션 화면이 열린다. 같은 세션 알림은 tag로 서로 덮는다."""
+    kind, d, sid = ev.get("kind"), ev.get("data") or {}, ev.get("session")
+    if kind == "turn_end":
+        failed = d.get("status") == "error"
+        title = "그리핀: 턴이 실패했어요" if failed else "그리핀: 턴이 끝났어요"
+        body = str((d.get("error") if failed else None) or d.get("result") or "")
+    elif kind == "ask":
+        title = f"그리핀: {ASK_WORDS.get(d.get('kind'), '답을 기다려요')}"
+        body = str(d.get("question") or " ".join(x for x in (d.get("tool"), d.get("summary")) if x) or "")
+    else:
+        return None
+    body = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
+    return {
+        "type": "notice", "title": title, "body": body[:120],
+        "menu": TOPIC, "route": f"{TOPIC}/session", "params": json.dumps({"s": sid}), "tag": f"cc:{sid}",
+    }
+
+
 class CcWatcher:
     """엔진 이벤트를 이어 받아 화면 갱신을 보낸다. 엔진이 꺼져 있으면 조용히 기다렸다 다시 붙는다.
 
     처음 붙을 때와 엔진이 `reset`을 줄 때는 `admin.cc` 주제 전체를 한 번 갱신한다(놓친 것은 화면이 엔진에서 다시 읽는다).
+    턴 끝·질문 이벤트는 집주인 안드로이드 기기에 푸시한다(push가 있을 때, 세션마다 마지막 것 하나).
     """
 
-    def __init__(self, settings, db, hub, retry_seconds: float = 5.0, flush_seconds: float = 1.0):
-        self.settings, self.db, self.hub = settings, db, hub
+    def __init__(self, settings, db, hub, push=None, retry_seconds: float = 5.0, flush_seconds: float = 1.0):
+        self.settings, self.db, self.hub, self.push = settings, db, hub, push
         self.retry_seconds, self.flush_seconds = retry_seconds, flush_seconds
         self.last: int | None = None
         self.hello = 0
         self.pending: set[str] = set()
+        self.notices: dict[int, dict[str, str]] = {}
         self._tasks: list[asyncio.Task] = []
 
     def start(self) -> None:
@@ -133,7 +192,7 @@ class CcWatcher:
 
     async def _loop(self) -> None:
         while True:
-            token = _token(self.settings.cc_token_file)
+            token = engine_token(self.settings.cc_token_file)
             if token is not None:
                 try:
                     await self._stream(token)
@@ -171,6 +230,8 @@ class CcWatcher:
         elif kind == "event":
             self.last = max(self.last or 0, int(msg.get("seq") or 0))
             self.pending.update({TOPIC, session_topic(msg.get("session"))})
+            if self.push is not None and (payload := notice_payload(msg)):
+                self.notices[msg.get("session")] = payload
         elif kind == "live":
             self.pending.add(session_topic(msg.get("session")))
 
@@ -189,9 +250,16 @@ class CcWatcher:
                 topics.update(session_topic(s["id"]) for s in sessions)
             except (EngineOff, EngineError):
                 pass
+        notices, self.notices = list(self.notices.values()), {}
         with self.db.open() as session:
             owners = set(session.scalars(select(User.id).where(User.is_owner.is_(True))))
+            tokens = list(session.scalars(select(Device.push_token).where(
+                Device.user_id.in_(owners), Device.platform == "android", Device.push_token.is_not(None)))) if notices else []
         await self.hub.broadcast({"type": "ui", "topics": sorted(topics)}, user_ids=owners)
+        for payload in notices:
+            for token in tokens:
+                result = await self.push.send(token, payload)
+                log.info("그리핀 알림 %s → %s", payload["tag"], result)
 
 
 def elapsed_label(at: float | None, now: float | None = None) -> str:

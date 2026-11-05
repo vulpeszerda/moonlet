@@ -50,10 +50,11 @@ class ComposerTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     // 서버 cc.py 세션 화면이 내려 주는 모양(본문만 줄임)
-    private fun session(disabled: Boolean = false, lines: Int = 3) = json.decodeFromString<UiScreen>(
+    private fun session(disabled: Boolean = false, lines: Int = 3, attach: Boolean = false) = json.decodeFromString<UiScreen>(
         """{"route":"admin.cc/session","params":{"s":"3"},"title":"세션","stick_bottom":true,
            "body":[${(1..lines).joinToString(",") { """{"type":"text","text":"줄 $it"}""" }}],
            "composer":{"id":"msg","send":{"type":"call","name":"send","args":{}},"placeholder":"메시지를 적어요"
+                       ${if (attach) ""","attach":{"type":"image_picker","id":"files","label":"파일 붙이기","max":4,"value":[],"accept":"any"}""" else ""}
                        ${if (disabled) ""","disabled":true,"hint":"끝난 세션이에요"""" else ""}}}""",
     )
 
@@ -215,6 +216,21 @@ class ComposerTest {
             assertTrue(line in (HEIGHT - BAR - 90)..(rowY.toInt() - 28), "입력창 위쪽 끝에 선: $line")
             assertEquals(layer, up.pixel(2, line + 1), "선 아래는 면")
             assertEquals(c.bg.toArgb(), up.pixel(2, line - 1), "선 위는 목록(바탕)")
+        }
+    }
+
+    @Test
+    fun attachedFileAloneCanBeSent() {
+        // 렌더러 9 attach(설계 AR-30 P3): 글 없이 파일만 붙여도 보낼 수 있다. 고른 파일 줄은 입력창 위에 생기고
+        // 입력창 줄은 아래 고정 자리 그대로다. 붙이기 버튼은 운영체제 파일 창을 여므로 누르지 않는다 — 고른 값은 form에 넣는다.
+        val file = json.decodeFromString<JsonElement>("""[{"name":"메모.txt","mime":"text/plain","data":"aGVsbG8="}]""")
+        run({ session(attach = true) }) {
+            tap(WIDTH - 44f, rowY)
+            assertTrue(sent.isEmpty(), "글도 파일도 없으면 보내지 않는다")
+            form["files"] = file
+            frames(scene)
+            tap(WIDTH - 44f, rowY)
+            assertEquals(listOf("send"), sent)
         }
     }
 

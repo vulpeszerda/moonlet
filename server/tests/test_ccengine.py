@@ -4,6 +4,7 @@
 이 맥에서 도는 운영 엔진(8793, 진짜 토큰 파일)에는 닿지 않는다.
 """
 
+import base64
 import json
 import socket
 import subprocess
@@ -144,7 +145,9 @@ def test_parser_maps_known_lines_and_drops_unknown():
         {"type": "weird"}, {"type": "text", "text": "안녕"}]}}
     out = parser.parse_line(json.dumps(todo))
     assert out[0] == ("todos", {"items": [{"text": "읽기", "status": "completed"}]})
-    assert out[1][0] == "tool" and len(out[1][1]["summary"]) == parser.SUMMARY_TOOL
+    assert out[1][0] == "tool" and len(out[1][1]["summary"]) == parser.SUMMARY_TOOL and "path" not in out[1][1]
+    write = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "w", "name": "Write", "input": {"file_path": "/r/a.md"}}]}}
+    assert parser.parse_line(json.dumps(write))[0][1]["path"] == "/r/a.md"  # 파일 도구는 [받기]용 전체 경로(P3)
     assert out[2] == ("text", {"text": "안녕"})
     # 서브에이전트 안쪽 글은 본문에서 빠지고 하위 작업으로만 센다
     sub = {"type": "assistant", "parent_tool_use_id": "t1", "message": {"content": [{"type": "text", "text": "안쪽"}]}}
@@ -272,6 +275,40 @@ def test_turn_resume_and_env(eng, repo, tmp_path):
         assert call["argv"][call["argv"].index("--permission-mode") + 1] == "acceptEdits"
         assert call["argv"][call["argv"].index("--model") + 1] == "sonnet"
         assert "mcp__moonlet__approve" in call["argv"]
+
+
+def test_upload_send_and_read_file(eng, repo, tmp_path):
+    """P3: 올린 파일은 세션 업로드 폴더에 두고 턴에 절대 경로를 알린다 · Claude가 쓴 파일은 /file로 받는다."""
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "안녕"})["session"]["id"]
+    eng.wait_idle(sid)
+    up = eng.post(f"/v1/sessions/{sid}/files", {"name": "../메모 1.txt", "mime": "text/plain",
+                                                "data": base64.b64encode(b"hello").decode()})
+    uploads = eng.cfg.data_dir / "uploads" / str(sid)
+    assert up["file_id"] == "1-메모 1.txt" and up["path"] == str(uploads / "1-메모 1.txt")  # 경로 조각은 버린다
+    assert eng.post(f"/v1/sessions/{sid}/files", {"name": "메모 1.txt", "data": "aGk="})["file_id"] == "2-메모 1.txt"  # 덮지 않음
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#attach", "files": [up["file_id"]]})
+    eng.wait_idle(sid)
+    call = fake_calls(tmp_path)[-1]
+    assert call["argv"][call["argv"].index("--add-dir") + 1] == str(uploads)  # 올린 폴더를 읽을 때 승인 카드가 안 뜨게
+    assert f"- {up['path']}" in call["prompt"]
+    ev = eng.events(sid)
+    user = [e for e in ev if e["kind"] == "user"][-1]["data"]
+    assert user["text"] == "#attach" and user["files"] == [{"name": "메모 1.txt", "path": up["path"]}]
+    write = next(e for e in ev if e["kind"] == "tool" and e["data"]["name"] == "Write")["data"]
+    assert write["path"] == str(Path(repo["path"]) / "out.txt")
+
+    def get_file(path):
+        return eng.http.get(f"/v1/sessions/{sid}/file", params={"path": path})
+
+    assert get_file(write["path"]).content == b"HELLO"
+    assert get_file("out.txt").content == b"HELLO"  # 상대 경로는 작업 폴더 기준
+    assert get_file(up["path"]).content == b"hello"
+    for bad, code in [(str(tmp_path / "token"), 403), ("../../token", 403), (".git/config", 403), ("nope.txt", 404)]:
+        r = get_file(bad)
+        assert r.status_code == code, (bad, r.text)
+    assert eng.http.post(f"/v1/sessions/{sid}/files", json={"name": "x", "data": "!!"}).status_code == 400
+    assert eng.http.post(f"/v1/sessions/{sid}/messages", json={"text": " "}).json()["error"] == "empty"
+    assert eng.http.post(f"/v1/sessions/{sid}/messages", json={"text": "x", "files": ["../token"]}).json()["error"] == "bad_file"
 
 
 def test_unknown_lines_and_subagents(eng, repo):
