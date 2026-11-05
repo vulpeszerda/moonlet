@@ -42,6 +42,7 @@ import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
@@ -353,6 +354,9 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     }
     // 머문 시간은 맨 위 화면의 route로 잰다(새 SDUI 화면을 만들어도 따로 할 일이 없다).
     TrackScreen(core.usage, entry.route)
+    // 하위 화면으로 옮기거나 뒤로 가도(route가 바뀌면) 상단 바·탭 바가 숨은 채로 남지 않는다(moonlet #224).
+    val chrome = LocalChromeVisibility.current
+    LaunchedEffect(entry.route) { chrome?.show() }
 
     LaunchedEffect(vm) {
         vm.events.collect { event ->

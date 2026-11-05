@@ -45,7 +45,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,10 +62,13 @@ import com.stellaforge.moonlet.core.model.pinned
 import com.stellaforge.moonlet.ui.admin.MembersScreen
 import com.stellaforge.moonlet.ui.admin.RolesScreen
 import com.stellaforge.moonlet.ui.claude.ClaudeScreen
+import com.stellaforge.moonlet.ui.common.ChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.common.rememberChromeVisibility
 import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.components.Avatar
 import com.stellaforge.moonlet.ui.components.AvatarSize
@@ -200,6 +205,8 @@ private fun RowScope.PhoneTab(tab: Tab, selected: Boolean, onClick: () -> Unit) 
 /**
  * 폰 화면 틀: 상단 바 · 본문 · 떠 있는 탭 바. 본문은 탭 바 뒤(화면 끝)까지 이어지고,
  * 탭 바가 가리는 높이는 [LocalBottomBarInset]으로 넘겨 목록 끝·떠 있는 버튼을 그 위로 올린다(moonlet #181).
+ * [chrome]이 있으면(폰) 본문 스크롤에 따라 상단 바·탭 바를 숨기고 보인다(moonlet #224, Gmail처럼) — 상단 바는 위로
+ * 밀려나며 본문이 그 자리를 메우고(칸이 넓어짐), 탭 바는 이미 떠 있는 오버레이라 아래로 밀려날 뿐 본문은 그대로 이어진다.
  * 앱(PhoneShell)과 화면 그림(ShellSnapshotTest)이 같이 쓴다.
  */
 @Composable
@@ -207,11 +214,25 @@ internal fun PhoneFrame(
     topBar: @Composable () -> Unit,
     bottomBar: @Composable () -> Unit,
     snackbarHost: @Composable () -> Unit = {},
+    chrome: ChromeVisibility? = null,
     content: @Composable () -> Unit,
 ) {
-    Scaffold(topBar = topBar, bottomBar = bottomBar, snackbarHost = snackbarHost, containerColor = MoonletTheme.colors.bg) { padding ->
+    Scaffold(
+        topBar = {
+            Box(Modifier.graphicsLayer { translationY = -size.height * (chrome?.hidden ?: 0f) }) { topBar() }
+        },
+        bottomBar = {
+            Box(Modifier.graphicsLayer { translationY = size.height * (chrome?.hidden ?: 0f) }) { bottomBar() }
+        },
+        snackbarHost = snackbarHost,
+        containerColor = MoonletTheme.colors.bg,
+    ) { padding ->
         CompositionLocalProvider(LocalBottomBarInset provides padding.calculateBottomPadding()) {
-            Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) { content() }
+            val topInset = padding.calculateTopPadding() * (1f - (chrome?.hidden ?: 0f))
+            Box(
+                Modifier.fillMaxSize().padding(top = topInset)
+                    .let { if (chrome != null) it.nestedScroll(chrome.connection) else it },
+            ) { content() }
         }
     }
 }
@@ -275,6 +296,9 @@ private fun PhoneShell(
     val badges by core.badges.collectAsState()
     // 화면을 옮길 때마다 새로 받는다(할 일을 끝내고 다른 칸으로 가면 줄어든 수가 보이게).
     LaunchedEffect(selectedKey) { core.refreshBadges() }
+    // 탭을 바꾸면 숨어 있던 상단 바·탭 바가 숨은 채로 남지 않게 새 화면은 늘 보이는 채로 시작한다(moonlet #224).
+    val chrome = rememberChromeVisibility(PhoneBarHeight)
+    LaunchedEffect(selectedKey) { chrome.show() }
     val tabs = phoneTabs(me, badges)
     val allKey = tabs.last().key
     val activeTab = activeTab(tabs, selectedKey)
@@ -295,10 +319,11 @@ private fun PhoneShell(
         },
         bottomBar = { PhoneBar(tabs, activeTab, onSelect) },
         snackbarHost = { SnackbarHost(snackbar) },
+        chrome = chrome,
     ) {
         Column {
             UpdateBanner(core.updates)
-            CompositionLocalProvider(LocalTopBar provides topBar) {
+            CompositionLocalProvider(LocalTopBar provides topBar, LocalChromeVisibility provides chrome) {
                 Destination(core, me, selectedKey, selected, onOpenMenu = onSelect, onSignOut = onSignOut)
             }
         }

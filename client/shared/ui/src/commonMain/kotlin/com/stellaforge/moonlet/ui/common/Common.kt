@@ -40,8 +40,12 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -103,6 +107,38 @@ val LocalTopBar = staticCompositionLocalOf<TopBarState?> { null }
  * 스크롤 목록은 끝에 이만큼 빈 칸을 둬 마지막 줄·떠 있는 버튼이 가리지 않게 한다(moonlet #181). 넓은 화면은 0.
  */
 val LocalBottomBarInset = staticCompositionLocalOf { 0.dp }
+
+/**
+ * 폰 상단 바·하단 탭 바를 스크롤에 따라 숨기고 보이는 정도(moonlet #224, Gmail처럼). `hidden` 0=완전히 보임~1=완전히 숨음.
+ * [connection]을 본문에 [androidx.compose.ui.input.nestedscroll.nestedScroll]로 걸면, 스크롤이 전진하는 방향(핸들이 위로,
+ * `available.y` 음수)으로 끈 만큼 [maxHidePx]까지 서서히 숨고, 반대 방향(핸들이 아래로, 양수)은 조금만 와도 바로 0으로
+ * 돌아온다 — 스크롤을 소비하지 않아(Offset.Zero) 본문 스크롤은 그대로다. 화면을 옮기거나 뒤로 가면 [show]로 되돌린다.
+ */
+class ChromeVisibility(private val maxHidePx: Float) {
+    var hidden by mutableStateOf(0f)
+        private set
+
+    val connection = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            hidden = if (available.y > 0f) 0f else (hidden - available.y / maxHidePx).coerceIn(0f, 1f)
+            return Offset.Zero
+        }
+    }
+
+    fun show() {
+        hidden = 0f
+    }
+}
+
+/** 화면이 새로 보이거나 뒤로 갈 때 [ChromeVisibility.show]를 부를 수 있게 공통 화면 틀이 내려주는 것. 없으면(넓은 화면) null. */
+val LocalChromeVisibility = staticCompositionLocalOf<ChromeVisibility?> { null }
+
+/** [ChromeVisibility]를 기기 밀도에 맞는 숨김 거리로 하나 만든다. [hideDistance]만큼 쓸어 넘기면 다 숨는다. */
+@Composable
+fun rememberChromeVisibility(hideDistance: Dp): ChromeVisibility {
+    val density = LocalDensity.current
+    return remember { ChromeVisibility(with(density) { hideDistance.toPx() }) }
+}
 
 /**
  * 폰 상단 바. 화면이 올린 제목·동작을 그리고, 아무 화면도 올리지 않았으면 [fallbackTitle](없으면 Moonlet)을 띄운다.
