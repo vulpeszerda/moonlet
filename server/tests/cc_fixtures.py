@@ -181,6 +181,19 @@ BACKENDS = [
      "options": ["model", "effort"]},
     {"name": "openrouter", "label": "OpenRouter 채팅", "pick": "model", "agent": False,
      "note": "여러 회사의 AI 모델과 대화해요 · 파일 작업·tf 지시는 못 해요", "options": ["model", "system_prompt"]},
+    {"name": "bash", "label": "bash", "pick": "repo", "agent": False,
+     "note": "맥의 셸에서 명령을 바로 실행해요 · ssh로 들어간 것과 같아요(막는 폴더 없음) · 레포 폴더에서 시작해요", "options": []},
+]
+# bash 세션(AR-34 PR-3): 한 메시지 = 명령 하나. 출력은 코드 블록 text 이벤트, turn_end에 종료 코드·notify(backends/bash.py 꼴)
+BASH_SESSION = {**_s(15, "git status", "idle", "", 120), "backend": "bash", "context_tokens": None, "context_window": None}
+BASH_EVENTS = [
+    _ev(1, "user", {"text": "git status --short && git log --oneline -3"}, 15),
+    _ev(2, "text", {"text": "```\n M server/moonlet_server/cc.py\n?? server/tests/test_cc_bash.py\n2950d8d 그리핀 입력창: 칩 사이 8dp\n"
+                            "5afea36 Android 0.1.46 · 데스크톱 1.0.43 게시 (#294)\n8ab3a28 Android 0.1.45 게시 반영 (#293)\n```"}, 15),
+    _ev(3, "turn_end", {"status": "ok", "result": "…", "exit_code": 0, "notify": False, "duration_ms": 180}, 15),
+    _ev(4, "user", {"text": "cd server && uv run pytest -q tests/test_nope.py"}, 15),
+    _ev(5, "text", {"text": "```\nERROR: file or directory not found: tests/test_nope.py\n\nno tests ran in 0.01s\n```"}, 15),
+    _ev(6, "turn_end", {"status": "error", "error": "명령이 코드 4로 끝났어요", "exit_code": 4, "notify": False, "duration_ms": 900}, 15),
 ]
 CATALOG = [
     {"id": "anthropic/claude-sonnet-5", "name": "Anthropic: Claude Sonnet 5", "context_length": 200000, "vision": True},
@@ -254,7 +267,7 @@ class FakeEngine:
     def session(self, sid):
         self._go("session", sid)
         s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
-                              TF_ASK_SESSION, EFFORT_XHIGH] if s["id"] == sid), None)
+                              TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION] if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
         return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": ASKS.get(sid, [])}
@@ -285,6 +298,8 @@ class FakeEngine:
             return TF_CARD_EVENTS[-limit:]
         if sid == 13:
             return TF_ASK_EVENTS[-limit:]
+        if sid == 15:
+            return BASH_EVENTS[-limit:]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)

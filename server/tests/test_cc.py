@@ -570,7 +570,8 @@ def test_upload_one_file_at_a_time_and_start_with_files_only(client):
     assert action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": ""}).status_code == 400
     # 새 세션 화면: 레포가 정해진 입력창(카드 + 파일 붙이기), 빈 세션 인사말
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()
-    assert new["subtitle"] == "moonlet" and not any(n.get("type") == "chips" for n in walk(new))
+    # 레포에서 도는 backend 칩: Claude Code · bash(AR-34 PR-3). 레포는 정해져 있어 레포 칩은 없다
+    assert new["subtitle"] == "moonlet" and [[o["value"] for o in n["options"]] for n in walk(new) if n.get("type") == "chips"] == [["claude", "bash"]]
     c = new["composer"]
     assert c["style"] == "card" and c["send"] == {"type": "call", "name": "start", "args": {"r": 1}}
     assert (c["attach"]["max"], c["attach"]["upload"], c["attach"]["accept"]) == (20, "upload", "any")
@@ -666,11 +667,26 @@ def test_repo_backend_chips_only_when_table_has_more(client):
     fake = client.app.state.cc = FakeEngine(backends=[*BACKENDS, grok])
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}).json()
     chips_ = next(n for n in walk(new) if n.get("type") == "chips")
-    assert [o["value"] for o in chips_["options"]] == ["claude", "grok"] and "grok: 자동 승인 · worktree에서만" in _texts(new)
+    assert [o["value"] for o in chips_["options"]] == ["claude", "bash", "grok"] and "grok: 자동 승인 · worktree에서만" in _texts(new)
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "x", "backend": "grok"})
     assert ("create_session", 1, "x", [], {"backend": "grok"}) in fake.calls
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "y", "backend": "claude"})
     assert ("create_session", 1, "y", []) in fake.calls  # claude는 지금처럼 backend를 싣지 않는다
+
+
+def test_bash_session_screen_has_no_claude_only_controls(client):
+    """bash 세션(AR-34 PR-3): 모델 칩·[tf에 맡기기]·첨부·tf 칩이 없고 안내는 '명령을 입력하세요'. 옛 화면의 [tf에 맡기기]도 명령으로 들어가지 않는다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    s = _screen(client, owner, "admin.cc/session", {"s": "15"}, "12").json()
+    c = s["composer"]
+    assert c.get("tools") is None and c.get("attach") is None and c["placeholder"] == "명령을 입력하세요"
+    assert "tf에 맡기기" not in _texts(s) and "```" not in " ".join(_texts(s))  # 출력은 코드 블록으로 그린다
+    assert not [x for x in fake.calls if x[0] == "tf_links"]
+    r = action(client, owner, "admin.cc/session", "tf_delegate", params={"s": "15"})
+    assert r.status_code == 400 and not [x for x in fake.calls if x[0] == "send"]
+    old = _screen(client, owner, "admin.cc/session", {"s": "15"}, "10").json()  # 렌더러 10~11 머리 줄: [바꾸기] 없음
+    assert "바꾸기" not in _texts(old) and "bash" in _texts(old)
 
 
 def test_file_link_expiry_and_signature():
@@ -713,6 +729,9 @@ def test_notice_push_turn_end_and_ask_to_owner_android_only(client):
     assert push.sent == []
     assert notice_payload({"kind": "turn_end", "session": 1, "data": {"status": "error", "error": "boom"}})["title"] == "그리핀: 턴이 실패했어요"
     assert notice_payload({"kind": "ask", "session": 1, "data": {"kind": "choice", "question": "사과? 배?"}})["body"] == "사과? 배?"
+    # bash의 짧은 명령(30초 안)은 푸시하지 않는다 — 오래 걸린 명령만(AR-34 4.5)
+    assert notice_payload({"kind": "turn_end", "session": 1, "data": {"status": "ok", "result": "x", "notify": False}}) is None
+    assert notice_payload({"kind": "turn_end", "session": 1, "data": {"status": "ok", "result": "x", "notify": True}})["body"] == "x"
 
 
 class _FakePush:

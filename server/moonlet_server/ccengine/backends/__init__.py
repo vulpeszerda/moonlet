@@ -26,12 +26,14 @@ class Backend(Protocol):
     async def run_turn(self, engine: "Engine", sid: int, prompt: str, files: list[Path]) -> None: ...
     async def interrupt(self, engine: "Engine", turn: "Turn") -> None: ...
     async def teardown(self, engine: "Engine", sid: int) -> None: ...
+    # 있으면 엔진이 켤 때 한 번 부른다: async def boot(self, engine) -> None (bash: 끝난 세션의 셸 치우기)
 
 
 def _registry() -> dict[str, Backend]:
+    from .bash import BashBackend
     from .claude import ClaudeBackend
     from .openrouter import OpenRouterBackend
-    return {b.name: b for b in (ClaudeBackend(), OpenRouterBackend())}
+    return {b.name: b for b in (ClaudeBackend(), OpenRouterBackend(), BashBackend())}
 
 
 BACKENDS: dict[str, Backend] = _registry()

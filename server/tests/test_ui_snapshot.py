@@ -83,6 +83,8 @@ SNAPSHOTS = [
     ("admin-cc-chat-models-q", "admin.cc/models", {"b": "openrouter", "s": "10", "q": "gemini"}),
     ("admin-cc-chat", "admin.cc/session", {"s": "10"}),
     ("admin-cc-chat-options", "admin.cc/options", {"s": "10"}),
+    # bash 세션(AR-34 PR-3): 명령 · 코드 블록 출력 · 실패한 명령. 모델 칩·[tf에 맡기기]·첨부 없음
+    ("admin-cc-bash", "admin.cc/session", {"s": "15"}),
     # 미디어 스튜디오(설계 AR-19): 가족 메뉴는 가족 계정으로, 비공개 메뉴는 집주인으로
     ("studio.family", "studio", {}),
     ("studio-image.family", "studio/image", {}),

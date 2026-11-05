@@ -184,6 +184,8 @@ def notice_payload(ev: dict) -> dict[str, str] | None:
     누르면 그 세션 화면이 열린다. 같은 세션 알림은 tag로 서로 덮는다."""
     kind, d, sid = ev.get("kind"), ev.get("data") or {}, ev.get("session")
     if kind == "turn_end":
+        if d.get("notify") is False:  # bash의 짧은 명령(30초 안) — 명령마다 알림이 가지 않게(AR-34 4.5)
+            return None
         failed = d.get("status") == "error"
         title = "그리핀: 턴이 실패했어요" if failed else "그리핀: 턴이 끝났어요"
         body = str((d.get("error") if failed else None) or d.get("result") or "")
