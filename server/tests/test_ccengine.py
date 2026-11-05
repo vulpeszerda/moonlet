@@ -263,6 +263,47 @@ def test_repo_rules(eng, tmp_path):
     assert eng.http.delete(f"/v1/repos/{added['id']}").status_code == 204
 
 
+def test_backends_seam(eng, repo, tmp_path):
+    """AR-34 PR-1: backend 표 · 없는 backend는 400 · 표에 줄이 없는 옛 세션은 claude로 돈다."""
+    names = [b["name"] for b in eng.get("/v1/backends")]
+    assert names[0] == "claude"
+    claude = eng.get("/v1/backends")[0]
+    assert claude["pick"] == "repo" and claude["agent"] is True and claude["label"] == "Claude Code"
+    r = eng.http.post("/v1/sessions", json={"repo_id": repo["id"], "text": "hi", "backend": "nope"})
+    assert r.status_code == 400 and r.json()["error"] == "bad_backend"
+
+    s = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text 새 세션"})["session"]
+    assert s["backend"] == "claude"
+    eng.wait_idle(s["id"])
+    old = eng.engine.store.add_session(repo["id"], "옛 세션", None, None)
+    eng.engine.store._q("DELETE FROM cc_session_backends WHERE session_id=?", (old["id"],))  # 표가 생기기 전 세션
+    assert eng.session(old["id"])["session"]["backend"] == "claude"
+    eng.post(f"/v1/sessions/{old['id']}/messages", {"text": "#text 이어서"})
+    eng.wait_idle(old["id"])
+    assert [e for e in eng.events(old["id"]) if e["kind"] == "turn_end"][-1]["data"]["status"] == "ok"
+    assert {x["id"] for x in eng.get("/v1/sessions", params={"backend": "claude"})} >= {s["id"], old["id"]}
+    assert eng.get("/v1/sessions", params={"backend": "openrouter"}) == []
+
+
+def test_store_migrates_existing_db_with_new_empty_table(tmp_path):
+    """운영 DB(user_version 2)에 새 빈 표만 더한다 — 기존 세션 줄은 그대로이고 claude로 읽힌다(UP-76)."""
+    import sqlite3
+
+    from moonlet_server.ccengine import store as store_mod
+    db = tmp_path / "engine.db"
+    conn = sqlite3.connect(db)
+    for i, sql in enumerate(store_mod._MIGRATIONS[:2], start=1):
+        conn.executescript(f"BEGIN; {sql} PRAGMA user_version = {i}; COMMIT;")
+    conn.execute("INSERT INTO cc_sessions(repo_id, title, created_at, updated_at) VALUES (1, '옛', 0, 0)")
+    conn.commit()
+    conn.close()
+    st = store_mod.Store(db)
+    assert st._q("PRAGMA user_version").fetchone()[0] == len(store_mod._MIGRATIONS)
+    assert st.session(1)["backend"] == "claude" and st.session(1)["title"] == "옛"
+    assert st._q("SELECT COUNT(*) FROM cc_session_backends").fetchone()[0] == 0
+    st.close()
+
+
 # ── 턴 ──
 
 def test_turn_resume_and_env(eng, repo, tmp_path):
