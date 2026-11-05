@@ -71,6 +71,7 @@ class Turn:
     subagents: int = 0
     context_tokens: int | None = None  # 마지막 본 대화 호출의 컨텍스트 토큰. 압축되면 비운다(다음 호출 값으로 다시)
     tasks: set = field(default_factory=set)  # 시작했고 아직 안 끝난 하위 작업·워크플로 id — 남아 있으면 result에서 끝내지 않는다
+    stream_task: asyncio.Task | None = None  # HTTP 스트림으로 도는 backend(openrouter)의 받기 — 중지가 이것을 닫는다
 
 
 def build_env(base: dict, extra: dict) -> dict:
@@ -191,6 +192,7 @@ class Engine:
             "backend": s["backend"],
             "pending": len(self.pending.get(s["id"], [])),
             "created_at": s["created_at"], "updated_at": s["updated_at"],
+            **BACKENDS[s["backend"]].summary(self, s),
         }
 
     def _session(self, sid: int) -> dict:
@@ -213,8 +215,10 @@ class Engine:
                 raise EngineError("not_found", "등록한 레포가 아니에요", 404)
         else:
             repo_id = 0  # 레포 없는 세션(AUTOINCREMENT라 0인 레포는 없다)
-        if effort and "effort" not in b.options:
-            raise EngineError("bad_option", f"{b.label} 세션은 effort를 받지 않아요", 400)
+        for k, v in (("effort", effort), ("system_prompt", system_prompt)):
+            if v and k not in b.options:
+                raise EngineError("bad_option", f"{b.label} 세션은 {k}를 받지 않아요", 400)
+        model = b.check(self, {"model": model, "effort": effort})["model"]
         title = " ".join((title or text).split())[:40]
         s = self.store.add_session(repo_id, title, model, effort, b.name, system_prompt or None)
         self.send_message(s["id"], text)
@@ -316,12 +320,18 @@ class Engine:
                 raise EngineError("bad_option", f"{b.label} 세션은 {k}를 받지 않아요", 400)
         if fields.get("effort") and fields["effort"] not in EFFORTS:
             raise EngineError("bad_effort", f"effort는 {'·'.join(EFFORTS)} 중 하나예요", 400)
+        fields = b.check(self, fields)
         changed = {k: (v or None) for k, v in fields.items() if (v or None) != s[k]}
         if changed:
-            self.store.update_session(sid, **changed)
+            cols = {k: v for k, v in changed.items() if k != "system_prompt"}
+            self.store.update_session(sid, **cols)
+            if "system_prompt" in changed:  # 세션 backend 표에 있다
+                self.store.set_system_prompt(sid, changed["system_prompt"])
             s = self.store.session(sid)
-            label = " · ".join(f"{k} {s[k] or '기본'}" for k in ("model", "effort"))
-            self.emit(sid, None, "notice", {"text": f"다음 턴부터 {label}(으)로 해요", "options": changed})
+            parts = [f"{k} {s[k] or '기본'}" for k in ("model", "effort") if k in b.options]
+            if "system_prompt" in changed:
+                parts.append("시스템 프롬프트 " + ("바꿈" if changed["system_prompt"] else "기본"))
+            self.emit(sid, None, "notice", {"text": f"다음 턴부터 {' · '.join(parts)}(으)로 해요", "options": changed})
         return self.summary(s)
 
     def answer(self, ask_id: int, choice: str) -> dict:

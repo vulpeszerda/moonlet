@@ -21,6 +21,8 @@ class Backend(Protocol):
     joiner: str  # 도는 중 쌓인 메시지를 이을 때
 
     def message(self, text: str, paths: list[Path]) -> str: ...
+    def check(self, engine: "Engine", fields: dict) -> dict: ...  # 새 세션·PATCH 값 검사(틀리면 EngineError). 고친 값을 돌려준다
+    def summary(self, engine: "Engine", s: dict) -> dict: ...  # 세션 요약에 더할 칸
     async def run_turn(self, engine: "Engine", sid: int, prompt: str, files: list[Path]) -> None: ...
     async def interrupt(self, engine: "Engine", turn: "Turn") -> None: ...
     async def teardown(self, engine: "Engine", sid: int) -> None: ...
@@ -28,7 +30,8 @@ class Backend(Protocol):
 
 def _registry() -> dict[str, Backend]:
     from .claude import ClaudeBackend
-    return {b.name: b for b in (ClaudeBackend(),)}
+    from .openrouter import OpenRouterBackend
+    return {b.name: b for b in (ClaudeBackend(), OpenRouterBackend())}
 
 
 BACKENDS: dict[str, Backend] = _registry()

@@ -73,8 +73,9 @@ class AnswerIn(BaseModel):
 
 
 class OptionsIn(BaseModel):
-    model: str | None = Field(default=None, max_length=60)
+    model: str | None = Field(default=None, max_length=100)
     effort: str | None = Field(default=None, max_length=20)
+    system_prompt: str | None = Field(default=None, max_length=20000)  # openrouter만
 
 
 class ChoiceIn(BaseModel):
@@ -201,6 +202,12 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.get("/v1/backends")
     def backends(request: Request):
         return [backends_view(b) for b in BACKENDS.values()]
+
+    @app.get("/v1/openrouter/models")
+    async def openrouter_models(request: Request, q: str = "", limit: int = 30):
+        b = BACKENDS["openrouter"]
+        await b.catalog(eng(request))
+        return b.search(eng(request), q, max(1, min(limit, 100)))
 
     @app.get("/v1/sessions")
     def sessions(request: Request, status: str | None = None, limit: int = 50, backend: str | None = None):
