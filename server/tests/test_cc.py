@@ -84,7 +84,8 @@ def test_screens_with_engine_data(client):
     fake = client.app.state.cc = FakeEngine()
     # DV-432: 1단계 레포 목록 → 2단계 레포의 세션 목록
     page = _screen(client, owner, "admin.cc").json()
-    repos = [n for n in walk(page) if n.get("type") == "list_item"][1:]  # 맨 위는 OpenRouter 채팅 줄(DV-443)
+    # 맨 위는 받은편지함(질문 대기 세션, AR-32)과 OpenRouter 채팅 줄(DV-443) — 레포 줄만 본다
+    repos = [n for n in walk(page) if n.get("type") == "list_item" and "r" in (n.get("action") or {}).get("params", {})]
     assert [r["headline"] for r in repos] == ["moonlet", "image-gen"] and page["topics"] == [TOPIC] and "fab" not in page
     assert repos[0]["action"] == {"type": "navigate", "route": "admin.cc/repo", "params": {"r": "1"}}
     assert repos[0]["supporting"].startswith("열린 세션 2개 · 보관 1개 · ")

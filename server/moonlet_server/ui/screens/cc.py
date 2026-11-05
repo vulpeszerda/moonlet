@@ -234,6 +234,39 @@ def chat_row(b: dict, open_: list[dict]) -> dict:
     )
 
 
+INBOX_TTL = 30.0  # 레포 목록은 세션 이벤트마다 다시 그려진다 — tf board는 30초에 한 번만(tf 갱신은 주제 tf로 온다)
+INBOX_ROWS = 8
+
+
+def inbox_rows(ctx: UiContext, open_: list[dict]) -> list[dict]:
+    """합친 받은편지함(AR-32 4.6) "답을 기다려요": 열린 그리핀 질문 + tf 사람 앞 결정(보고 빼고) 한 목록.
+    그리핀 질문은 그 대화로, 그리핀에서 낸 지시의 결정은 그 대화로(결정 카드가 거기 있다 — D2), 그 밖의 결정은 tf 티켓으로."""
+    rows = [list_item(s.get("title") or f"세션 {s['id']}", overline="그리핀 질문", supporting=s.get("repo_name") or None,
+                      leading=icon("chat", color="accent"), trailing=status(f"질문 {s['asks']}", "human"),
+                      action=navigate("admin.cc/session", s=s["id"]))
+            for s in sorted(open_, key=lambda s: -(s.get("updated_at") or 0)) if s.get("asks")]
+    node_id = ctx.app.state.settings.cc_tf_node
+    board = tf_board(ctx, node_id, INBOX_TTL)
+    asks = [i for i in (board or {}).get("inbox") or [] if not tfcore.is_report(i)]
+    if asks:
+        try:
+            roots = tfcore.pick_sessions(_engine(ctx).tf_links())
+        except (EngineOff, EngineError):
+            roots = {}
+        for i in asks:
+            link = roots.get(tfcore.trace_root(i.get("trace")) or "") or roots.get(i["id"])
+            if link:
+                go = navigate("admin.cc/session", s=link["session_id"])
+            elif ctx.client_version >= LINK_RENDERER:
+                go = open_menu("tf", "tf/ticket", node=node_id, t=i["id"])
+            else:
+                go = open_menu("tf")
+            rows.append(list_item(i.get("title") or i["id"], overline=f"tf 결정 · {i['id']}" + (" · 그리핀에서 낸 지시" if link else ""),
+                                  leading=icon("task_alt", color="accent"), trailing=icon("chevron_right", color="text_muted"),
+                                  action=go))
+    return rows
+
+
 @ui_screen("admin.cc")
 def repos_home(ctx: UiContext) -> dict:
     _owner_only(ctx)
@@ -250,9 +283,13 @@ def repos_home(ctx: UiContext) -> dict:
     closed_by = {r["id"]: sum(1 for s in closed if s["repo_id"] == r["id"]) for r in items}
     # 최근에 일한 레포가 위 — 열린 세션의 마지막 활동, 없으면 등록 순서대로 아래
     items = sorted(items, key=lambda r: -max((s.get("updated_at") or 0 for s in by_repo[r["id"]]), default=0))
+    waiting = inbox_rows(ctx, open_)
     return screen(
         MENU_TITLE,
         quota_line(claude_quota.quota_lines([], usage=claude_quota.oauth_usage())),
+        waiting and section(f"답을 기다려요 · {len(waiting)}"),
+        waiting and card(*waiting[:INBOX_ROWS], padding="none", spacing="none"),
+        len(waiting) > INBOX_ROWS and button(f"tf에서 모두 보기({len(waiting)})", open_menu("tf"), variant="text"),
         chats and card(*[chat_row(b, open_) for b in chats], padding="none", spacing="none"),
         section("레포"),
         items and card(*[repo_row(r, by_repo[r["id"]], closed_by[r["id"]]) for r in items], padding="none", spacing="none"),
@@ -962,10 +999,10 @@ def tf_notice_line(kind: str, d: dict, summarize: bool) -> dict:
     return row(line, button("요약해 줘", call("tf_summarize", tickets=tickets), variant="text"), spacing="sm", align="center")
 
 
-def tf_board(ctx: UiContext, node_id: str) -> dict | None:
-    """그 노드의 board(TF_TTL 동안 기억). 못 읽으면 None — 카드는 상태 없이 그린다."""
+def tf_board(ctx: UiContext, node_id: str, ttl: float = TF_TTL) -> dict | None:
+    """그 노드의 board(ttl 동안 기억). 못 읽으면 None — 카드는 상태 없이 그린다."""
     hit = _TF_BOARDS.get(node_id)
-    if hit and time.time() - hit[0] < TF_TTL:
+    if hit and time.time() - hit[0] < ttl:
         return hit[1]
     board = None
     node = next((n for n in tfcore.load_nodes(ctx.app.state.settings) if n.id == node_id), None)
@@ -1019,6 +1056,7 @@ def tf_states(ctx: UiContext, events: list[dict], links: bool = True) -> dict:
             continue
         read.add(node_id)
         inbox.update(i.get("id") for i in board.get("inbox") or [])
+        states.update({i["id"]: ("human", "") for i in board.get("inbox") or [] if i.get("id")})  # 사람 차례
         waits: dict[str, list[str]] = {}
         for m in board.get("modules") or []:
             name = tf_ui._module_name(m, board.get("leader", ""))
@@ -1094,6 +1132,65 @@ def tf_ask_card(d: dict, tf_info: dict) -> dict:
     )
 
 
+def tf_session_links(ctx: UiContext, sid: int) -> dict | None:
+    """이 세션에 이어진 tf 지시(AR-32 4.6 세션 칩): {links, open: 아직 진행 중인 지시, waiting: 사람 차례 티켓(보고·결정)}.
+    연결 표 + board 한 번. 연결이 없거나 엔진을 못 읽으면 None(칩 없음). board를 못 읽으면 open·waiting은 None."""
+    try:
+        links = _engine(ctx).tf_links(sid)
+    except (EngineOff, EngineError):
+        return None
+    if not links:
+        return None
+    node_id = ctx.app.state.settings.cc_tf_node
+    board = tf_board(ctx, node_id)
+    if board is None:
+        return {"links": links, "open": None, "waiting": None, "node": node_id}
+    alive = {x["id"] for m in board.get("modules") or [] for k in ("todo", "doing", "blocked") for x in m.get(k) or []}
+    roots = {x["root"] for x in links}
+    waiting = [i for i in board.get("inbox") or [] if tfcore.trace_root(i.get("trace")) in roots or i.get("id") in roots]
+    return {"links": links, "open": [x for x in links if x["root"] in alive], "waiting": waiting, "node": node_id}
+
+
+def session_chip(summary: dict | None, sid: int) -> dict | None:
+    """세션 화면 위쪽 칩 "tf 진행 중 N · 보고 N" — 누르면 이 대화의 tf 지시 목록."""
+    if not summary:
+        return None
+    if summary["open"] is None:
+        label = f"tf 지시 {len(summary['links'])}"
+    else:
+        label = f"tf 진행 중 {len(summary['open'])} · 보고 {len(summary['waiting'])}"
+    return row(button(label, navigate("admin.cc/session/tickets", s=sid), variant="tonal", icon="send"), spacing="none")
+
+
+@ui_screen("admin.cc/session/tickets")
+def session_tickets(ctx: UiContext) -> dict:
+    """이 대화의 tf 지시(세션 칩을 누르면): 사람 차례인 티켓 → 맡긴 지시(티켓 카드). 누르면 tf 메뉴의 그 티켓."""
+    _owner_only(ctx)
+    sid = _sid(ctx)
+    summary = tf_session_links(ctx, sid)
+    if summary is None:
+        return screen("이 대화의 tf 지시", empty_state("send", "이 대화에서 tf에 맡긴 지시가 없어요"), topics=[session_topic(sid)])
+    node_id = summary["node"]
+    v12 = ctx.client_version >= LINK_RENDERER
+
+    def go(tid):
+        return open_menu("tf", "tf/ticket", node=node_id, t=tid) if v12 else open_menu("tf")
+    waiting = [list_item(i.get("title") or i["id"], overline=f"{TF_KIND.get('report' if tfcore.is_report(i) else 'decision')} · {i['id']}",
+                         leading=icon("task_alt", color="accent"), trailing=icon("chevron_right", color="text_muted"),
+                         action=go(i["id"])) for i in summary["waiting"] or []]
+    events = [{"kind": "tf_ticket", "data": {"ticket": x["root"], "title": x.get("title") or x["root"], "node": node_id}}
+              for x in reversed(summary["links"])]
+    info = tf_states(ctx, events, links=False)
+    return screen(
+        "이 대화의 tf 지시",
+        waiting and section("답을 기다려요"),
+        *waiting,
+        section("맡긴 지시"),
+        *[tf_ticket_card(e["data"], info) for e in events],
+        topics=[session_topic(sid), "tf"],
+    )
+
+
 def link_tickets(node, tf_info: dict | None):
     """Claude 글 안의 tf 티켓 번호를 tf 티켓 화면 링크로(렌더러 12, 4.5). 코드·이미 링크인 조각은 건드리지 않는다."""
     pattern = tf_info and tf_info.get("pattern")
@@ -1136,8 +1233,9 @@ def tf_ticket_card(d: dict, tf_info: dict) -> dict:
         state = ("gone", "")
     pill = None
     if state:
-        label = "끝남" if state[0] == "gone" else tf_ui.STATUS_LABELS.get(state[0], state[0])
-        pill = status(label, "done" if state[0] == "gone" else tf_ui.STATUS_TONES.get(state[0], "idle"))
+        label, tone = {"gone": ("끝남", "done"), "human": ("내 차례", "human")}.get(
+            state[0], (tf_ui.STATUS_LABELS.get(state[0], state[0]), tf_ui.STATUS_TONES.get(state[0], "idle")))
+        pill = status(label, tone)
     go = open_menu("tf", "tf/ticket", node=node_id, t=tid) if tf_info["v"] >= LINK_RENDERER else open_menu("tf")
     owner = state and state[0] in ("todo", "doing", "blocked") and state[1]
     return card(
@@ -1501,6 +1599,7 @@ def session_screen(ctx: UiContext) -> dict:
     extra = {}
     v12 = v >= SHEET_RENDERER
     tf_info = tf_states(ctx, events, links=not chat_s)  # OpenRouter 채팅은 tf와 잇지 않는다(AR-34 4.8)
+    chip = None if chat_s else session_chip(tf_session_links(ctx, sid), sid)
     # 12는 Claude 앱 모양(시각 구분선·말풍선·접힌 도구 줄·움직이는 점, 모델은 입력창 칩).
     # 10~11은 상태·레포를 상단 바 부제로 올리고(DV-404), 대화는 말한 사람 이름 줄로 나눈다.
     # 8~9는 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
@@ -1509,7 +1608,7 @@ def session_screen(ctx: UiContext) -> dict:
         history = chat(events, link, url, tf=tf_info)
         # OpenRouter 모델 이름은 입력창 칩에 있으니 부제는 비용까지 잘리지 않게 상태 · 세션 비용만
         extra["subtitle"] = " · ".join(x for x in (label, chat_usage(s) if chat_s else place) if x)
-        body = [closed and archived_card(), more, *history, *live_now(live), *ask_cards]
+        body = [closed and archived_card(), chip, more, *history, *live_now(live), *ask_cards]
     elif v >= CHAT_RENDERER:
         rich = v >= RICH_RENDERER
         history = conversation(events, link, spans=True, rich=rich, tf=tf_info)
@@ -1521,12 +1620,12 @@ def session_screen(ctx: UiContext) -> dict:
         last = next((speaker_of(e, None) for e in reversed(events) if e.get("kind") in SPEAKERS), None)
         bot = (s.get("model_name") or short_model(s.get("model"))) if chat_s else "Claude"
         now = live and [last != bot and speaker_line(bot), live_card(live, stoppable, spans=True, rich=rich)]
-        body = [head, more, *history, *(now or []), *ask_cards]
+        body = [head, chip, more, *history, *(now or []), *ask_cards]
     else:
         history = [n for n in (event_node(e, link, tf=tf_info) for e in events) if n]
         head = row(status(label, tone), text(place, style="label_small", color="text_muted", max_lines=1, weight=1),
                    stoppable and not live and STOP, spacing="sm", align="center")
-        head = column(head, archived_card() if closed else options_row(s), spacing="xs")
+        head = column(head, archived_card() if closed else options_row(s), chip, spacing="xs")
         title = history and section("대화")
         if v >= COMPOSER_RENDERER:
             body = [head, more, title, *history, live_card(live, stoppable), *ask_cards]

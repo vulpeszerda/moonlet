@@ -93,7 +93,10 @@ TF_ASK_EVENTS = [
 ]
 # 연결 표(엔진 cc_tf_links): 세션 8이 UP-10의 뿌리를 냈다(시험용 — SHOW의 trace가 없어 티켓 번호 자신이 뿌리)
 TF_LINKS = [{"id": 1, "session_id": 8, "node": "tftf:/", "root": "UP-10", "title": "알림 화면", "origin": "send",
-             "session_status": "running", "session_updated_at": NOW}]
+             "session_status": "running", "session_updated_at": NOW},
+            # 세션 11(티켓 카드 장면)이 LEADER-120을 냈다 — 세션 칩 "tf 진행 중 1"
+            {"id": 2, "session_id": 11, "node": "tftf:/", "root": "LEADER-120", "title": "하루 보고 정리", "origin": "send",
+             "session_status": "idle", "session_updated_at": NOW}]
 # 티켓 카드만 보이는 짧은 대화(AR-32 스크린샷): 보낸 지시 둘(하나는 진행 중, 하나는 board에 없어 '끝남') · 알림 줄.
 TF_CARD_SESSION = _s(11, "오늘 보고 정리 맡기기", "idle", "", 120)
 TF_CARD_EVENTS = [
