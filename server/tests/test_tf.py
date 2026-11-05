@@ -545,7 +545,7 @@ def test_mine_stalled_only_when_nobody_moves(env):
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
     ordered = _flow_rows(_flow_group(body)[1])
-    # issue #141·DV-252: 멈춤 → 내 답 기다림 → 나머지(처리 중·대기), 같은 묶음은 board가 주는 순서(모듈의 todo·doing·blocked)
+    # issue #141·DV-252·DV-371: 멈춤 → 내 답 기다림 → 처리 중 → 대기, 같은 묶음은 board가 주는 순서(모듈의 todo·doing·blocked)
     assert [tid for tid, _, _ in ordered] == ["LEADER-5", "LEADER-1", "LEADER-3", "LEADER-4", "LEADER-2"]
     rows = {tid: (pill, t) for tid, pill, t in ordered}
     assert rows["LEADER-1"][0] == "멈춤" and any("2시간 넘게 그대로예요 · 마지막 움직임 3시간 전" in s for s in rows["LEADER-1"][1])
@@ -625,6 +625,37 @@ def test_ticket_detail_shows_wait_reason_for_standalone_todo(env):
     assert f"구축에게 급하지 않은 알림으로 왔어요 · claude가 뜨는 다음 차례에 함께 · 늦어도 {_hm(soon)}" in wait_texts("DV-366")
     # 블로커·알림도 아닌 보통 todo — 제 차례를 기다리는 중이라는 것만이라도 보인다
     assert "구축 차례를 기다려요 · DV-367 제목" in wait_texts("DV-367")
+
+
+def test_waiting_flows_sorted_by_wake_time_after_working(env):
+    # DV-371(집주인 요청): 멈춤·내 답 기다림이 없을 때도 처리 중이 대기보다 앞서고, 대기끼리는 예정 시각(fyi_wake_at)이
+    # 빠른 순서로, 예정 시각이 없는 대기는 그 뒤에서 tf가 준 순서(board의 todo·doing·blocked 순) 그대로다.
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    data = json.loads((bin_dir / "data.json").read_text())
+    soon, later = time.time() + 1000, time.time() + 5000
+
+    def fyi(tk, wake):
+        return tk | {"fyi": True, "fyi_wake_at": wake}
+
+    data["board"] = _mine_board(
+        [_mod("/Leader", "리더", blocked=[
+            _tk("LEADER-1", "/Leader", "todo", blocked_by=["DV-1"]),
+            _tk("LEADER-2", "/Leader", "todo", blocked_by=["AU-2"]),
+            _tk("LEADER-3", "/Leader", "todo", blocked_by=["AU-3"]),
+            _tk("LEADER-4", "/Leader", "todo", blocked_by=["DV-4"]),
+        ]),
+         _mod("/DV", "구축", doing=[_tk("DV-1", "/DV", progress="고치는 중", trace="/:LEADER-1")],
+              todo=[_tk("DV-4", "/DV", "todo", trace="/:LEADER-4")]),
+         _mod("/AU", "감사", todo=[fyi(_tk("AU-2", "/AU", "todo", trace="/:LEADER-2"), later),
+                                   fyi(_tk("AU-3", "/AU", "todo", trace="/:LEADER-3"), soon)])],
+        [],
+    )
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
+    ordered = _flow_rows(_flow_group(body)[1])
+    # 처리 중(LEADER-1) → 대기·예정 시각 빠른 순(LEADER-3 soon, LEADER-2 later) → 대기·예정 시각 없음(LEADER-4, tf 순서 그대로)
+    assert [tid for tid, _, _ in ordered] == ["LEADER-1", "LEADER-3", "LEADER-2", "LEADER-4"]
 
 
 def test_flow_tile_counts_every_open_trace_root(env):
