@@ -128,7 +128,10 @@ class ChromeVisibility(private val maxHidePx: Float, private val minRevealPx: Fl
     var hidden by mutableStateOf(0f)
         private set
 
-    /** 참이면 스크롤해도 숨기지 않는다 — 대화 화면(맨 아래 입력창)은 머리(제목·뒤로)가 늘 보여야 한다(DV-404). */
+    /**
+     * 대화 화면(맨 아래 입력창)이 떠 있다. 참이면 스크롤해도 상단 바를 숨기지 않고(머리 — 제목·뒤로가 늘 보여야 한다, DV-404),
+     * 폰 하단 탭 바는 치운다(입력창이 화면 맨 아래를 쓴다, DV-411).
+     */
     var pinned by mutableStateOf(false)
 
     private var backwardAccumPx = 0f

@@ -12,7 +12,7 @@
 
 from ... import claude_quota
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic
-from ..compat import CHAT_RENDERER, COMPOSER_RENDERER
+from ..compat import CHAT_RENDERER, COMPOSER_RENDERER, RICH_RENDERER
 from ..markdown import blocks, inline
 from ..nodes import (
     avatar, back, button, call, card, chips, column, composer, empty_state, icon_button, image_picker, list_item, navigate, open_url,
@@ -267,13 +267,18 @@ STOP = button("중지", call("stop"), variant="text")
 CLOSE = button("끝내기", call("close", confirm="이 세션을 끝낼까요? 대화와 worktree는 남아요."), variant="text")
 
 
-def live_card(live: dict | None, stoppable: bool = False, spans: bool = False) -> dict | None:
+def _answer(value: str, spans: bool = False, rich: bool = False) -> dict:
+    """Claude 답 본문. rich(렌더러 11): 글자 꾸밈·블록 간격을 서버가 정한다(간격은 블록 padding, 바깥은 spacing none)."""
+    return column(*blocks(value, link_spans=spans, rich=rich), spacing="none" if rich else "xs", width="fill")
+
+
+def live_card(live: dict | None, stoppable: bool = False, spans: bool = False, rich: bool = False) -> dict | None:
     """지금 턴의 고정 프레임: 본문 → 작업 목록 → 상태 줄(끝에 [중지] — 입력창 바로 위라 쓸 때 바로 찾는다, issue #234).
-    spans: 링크를 글 안에서 색으로(렌더러 10)."""
+    spans: 링크를 글 안에서 색으로(렌더러 10). rich: 글자 꾸밈(렌더러 11)."""
     if not live:
         return None
     return card(
-        live.get("text") and column(*blocks(live["text"], link_spans=spans), spacing="xs"),
+        live.get("text") and _answer(live["text"], spans, rich),
         *todo_nodes(live.get("todos") or []),
         row(status("실행 중", "live", style="dot_text"),
             text(live.get("status") or "", style="label_small", color="text_muted", weight=1),
@@ -287,16 +292,28 @@ def _file_row(label: str, path: str, link) -> dict:
                link and button("받기", link(path), variant="text"), spacing="sm", align="center")
 
 
-def event_node(ev: dict, link=None, spans: bool = False) -> dict | None:
+def user_bubble(body: str | None, files: list[dict]) -> dict:
+    """내 메시지(렌더러 11, DV-411): 오른쪽 말풍선. Claude 답은 바탕 없는 본문이라 바탕·자리로 말한 사람이 갈린다.
+    왼쪽을 xxl 비워 긴 글도 화면 끝까지 차지 않게 한다(짧은 글은 오른쪽 끝에 붙는다)."""
+    return row(
+        column(body and text(body, style="body_large", color="on_accent_soft"), *files,
+               bg="accent_soft", radius="lg", padding=["sm", "md"], spacing="xs"),
+        arrange="end", width="fill", padding=["none", "none", "none", "xxl"],
+    )
+
+
+def event_node(ev: dict, link=None, spans: bool = False, rich: bool = False) -> dict | None:
     """저장된 이벤트 하나 → 노드(그리지 않는 것은 None). 순수 함수.
     link(path) → 그 파일을 받는 명령. 올린 파일과 Claude가 만들거나 고친 파일(Write·Edit 등)에 [받기]를 붙인다.
-    spans: 링크를 글 안에서 색으로(렌더러 10)."""
+    spans: 링크를 글 안에서 색으로(렌더러 10). rich: 글자 꾸밈·내 메시지 말풍선(렌더러 11)."""
     kind, d = ev.get("kind"), ev.get("data") or {}
     if kind == "user":
         files = [_file_row(f"📎 {f.get('name', '')}", f["path"], link) for f in d.get("files") or [] if f.get("path")]
+        if rich:
+            return user_bubble(d.get("text"), files)
         return card(d.get("text") and text(d["text"], style="body_medium"), *files, variant="tinted")
     if kind == "text":
-        return column(*blocks(d.get("text", ""), link_spans=spans), spacing="xs")
+        return _answer(d.get("text", ""), spans, rich)
     if kind == "tool":
         line = f"▸ {d.get('name', '')} {d.get('summary', '')}".rstrip()
         if d.get("path"):
@@ -330,15 +347,16 @@ def speaker_line(who: str) -> dict:
                spacing="sm", align="center", padding=["sm", "none", "none", "none"])
 
 
-def conversation(events: list[dict], link=None, spans: bool = False) -> list[dict]:
-    """지난 대화(옛것 위) → 노드. 말한 사람이 바뀌는 자리마다 이름 줄을 넣는다. 순수 함수."""
+def conversation(events: list[dict], link=None, spans: bool = False, rich: bool = False) -> list[dict]:
+    """지난 대화(옛것 위) → 노드. 말한 사람이 바뀌는 자리마다 이름 줄을 넣는다. 순수 함수.
+    rich(렌더러 11): 내 메시지는 말풍선이 말한 사람을 보이므로 "나" 이름 줄은 넣지 않는다."""
     out, who = [], None
     for ev in events:
-        node = event_node(ev, link, spans)
+        node = event_node(ev, link, spans, rich)
         if not node:
             continue
         speaker = SPEAKERS.get(ev.get("kind"), who)
-        if speaker and speaker != who:
+        if speaker and speaker != who and not (rich and speaker == "나"):
             out.append(speaker_line(speaker))
         who = speaker
         out.append(node)
@@ -410,7 +428,8 @@ def session_screen(ctx: UiContext) -> dict:
     # 8~9는 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
     # 7 이하는 입력 카드(compat가 맨 위에 넣음) → 질문 → 지금 턴 → 지난 대화(새것이 위).
     if ctx.client_version >= CHAT_RENDERER:
-        history = conversation(events, link, spans=True)
+        rich = ctx.client_version >= RICH_RENDERER
+        history = conversation(events, link, spans=True, rich=rich)
         extra["subtitle"] = " · ".join(x for x in (label, place) if x)
         head = not closed and row(
             text(f"모델 {s.get('model') or '기본'} · effort {s.get('effort') or '기본'}", style="label_small",
@@ -418,7 +437,7 @@ def session_screen(ctx: UiContext) -> dict:
             button("바꾸기", navigate("admin.cc/options", s=sid), variant="text"),
             stoppable and not live and STOP, CLOSE, spacing="xs", align="center")
         last = next((SPEAKERS[e.get("kind")] for e in reversed(events) if e.get("kind") in SPEAKERS), None)
-        now = live and [last != "Claude" and speaker_line("Claude"), live_card(live, stoppable, spans=True)]
+        now = live and [last != "Claude" and speaker_line("Claude"), live_card(live, stoppable, spans=True, rich=rich)]
         body = [head, more, *history, *(now or []), *ask_cards]
     else:
         history = [n for n in (event_node(e, link) for e in events) if n]

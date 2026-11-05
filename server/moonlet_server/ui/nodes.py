@@ -20,6 +20,7 @@ chips style="segmented", list_item size="large", card variant="tinted", 토큰 �
 렌더러 8: 화면 composer(맨 아래 고정 입력창)·stick_bottom(맨 아래 따라가기, 설계 AR-30 11.2). 7 이하 앱에는 compat.py가
 composer를 본문 맨 위 카드로 낮춘다.
 렌더러 10: 화면 subtitle(상단 바 제목 아래 한 줄) · text font="mono"·links(글 안 링크 색). 모르는 앱은 무시한다(DV-404).
+렌더러 11: text runs(글자 꾸밈 조각 — 굵게·기울임·인라인 코드·링크). 모르는 앱은 무시하고 text 칸을 보통 글로 그린다(DV-411).
 """
 
 from typing import Any
@@ -149,7 +150,9 @@ def text(
     """style: display|headline|title|body|label[_large|_medium|_small] (예 "title_medium").
     font_weight: normal|medium|semibold|bold, align: start|center|end, decoration: line_through|underline.
     font: "mono"(고정폭, 렌더러 10). links: [{"text","url"}] — 글 안의 그 글자를 링크 색으로 칠하고 누르면 연다(렌더러 10).
-    모르는 앱은 두 칸을 무시하고 보통 글로 그린다."""
+    runs(렌더러 11, 키워드로 넘긴다): [{"text", "bold"?, "italic"?, "code"?, "url"?}] — 이어 붙이면 text와 같은 글.
+    조각마다 굵게·기울임·인라인 코드(고정폭 + 바탕)·링크로 그린다. 있으면 links보다 먼저다(markdown.runs가 만든다).
+    모르는 앱은 이 칸들을 무시하고 보통 글로 그린다."""
     return _node("text", text=value, style=style, color=color, font_weight=font_weight, align=align, max_lines=max_lines,
                  decoration=decoration, font=font, links=links or None, **mod)
 
