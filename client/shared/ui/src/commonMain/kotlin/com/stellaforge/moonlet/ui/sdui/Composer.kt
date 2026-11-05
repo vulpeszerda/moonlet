@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
@@ -22,7 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +48,9 @@ import androidx.compose.ui.platform.testTag
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -67,20 +72,84 @@ internal fun composerBottom(barInset: Dp): Dp {
     return barInset * (1f - hidden)
 }
 
+/** stick_bottom 화면의 따라가기 상태. [follow]가 꺼지면(위로 올려 읽는 중) "맨 아래로" 버튼을 보인다. */
+@Stable
+internal class StickBottom(private val state: LazyListState) {
+    var follow by mutableStateOf(true)
+
+    /** 맨 아래로 내리고 다시 따라간다("맨 아래로" 버튼). */
+    suspend fun jump() {
+        follow = true
+        state.scrollToEnd()
+    }
+}
+
 /**
- * 화면 칸 stick_bottom(렌더러 8): 처음 열면 맨 아래를 보이고, 새 내용이 오거나 보이는 칸이 줄면(키보드) 맨 아래로 따라간다.
- * 사용자가 끌어 위로 올려 둔 채 손을 떼면 따라가지 않고, 다시 맨 아래까지 내리면 이어서 따라간다.
+ * 화면 칸 stick_bottom(렌더러 8): 처음 열면 맨 아래를 보이고, 새 내용이 오거나 줄 높이가 늦게 바뀌거나 보이는 칸이 줄면(키보드)
+ * 맨 아래로 따라간다. 사용자가 위로 올리면 따라가지 않고, 다시 맨 아래까지 내리면 이어서 따라간다.
+ *
+ * 판단은 스크롤 위치(첫 줄 번호·어긋남)가 움직였는지로 한다. 목록은 첫 줄을 붙잡고 있어서 내용이 늘거나 칸이 줄면 위치는 그대로
+ * "아래가 남음"만 생기고, 사용자가 올리면 위치가 움직인다. 예전에는 "스크롤이 멈춤" 신호의 첫 값으로 판단했는데, 폰에서는 그 첫 값이
+ * 긴 대화를 맨 위에 처음 배치한 뒤에 와서 "맨 아래 아님 = 사용자가 올림"으로 읽혀 따라가기가 꺼졌다 — 그래서 들어가면 맨 위였다(DV-431).
  */
 @Composable
-internal fun StickToBottom(state: LazyListState, body: List<JsonObject>) {
-    var follow by remember(state) { mutableStateOf(true) }
-    // 스크롤이 멈출 때만 판단한다(내용이 막 늘어난 순간은 "맨 아래 아님"으로 보이므로 그때 판단하면 따라가기가 풀린다).
-    LaunchedEffect(state) {
-        snapshotFlow { state.isScrollInProgress }.collect { scrolling -> if (!scrolling) follow = !state.canScrollForward }
+internal fun rememberStickBottom(state: LazyListState): StickBottom {
+    val stick = remember(state) { StickBottom(state) }
+    LaunchedEffect(stick) {
+        var seen: Pair<Int, Int>? = null // 마지막으로 본 위치. 처음 값은 "움직임"이 아니다
+        snapshotFlow { state.spot() }
+            .collect { (index, offset, behind, scrolling) ->
+                val moved = seen != null && seen != index to offset
+                seen = index to offset
+                when {
+                    !behind -> stick.follow = true
+                    moved -> stick.follow = false
+                    // 손가락이 닿아 있는 등 다른 스크롤이 도는 중이면 끼어들지 않는다(그 스크롤이 끝나면 다시 판단).
+                    stick.follow && !scrolling -> try {
+                        state.scrollToEnd()
+                        seen = state.spot().let { it.index to it.offset } // 내가 옮긴 것은 "움직임"이 아니다
+                    } catch (e: CancellationException) {
+                        currentCoroutineContext().ensureActive() // 사용자 스크롤이 끼어들어 끊긴 것이면 계속 지켜본다
+                    }
+                }
+            }
     }
-    val viewport by remember(state) { derivedStateOf { state.layoutInfo.viewportSize.height } }
-    LaunchedEffect(state, body, viewport) {
-        if (follow && body.isNotEmpty()) state.scrollToItem(body.lastIndex, END_OFFSET)
+    return stick
+}
+
+/** 따라가기가 보는 값: 위치(첫 줄 번호·어긋남) · 아래가 남았나 · 스크롤이 도는 중인가. */
+private data class Spot(val index: Int, val offset: Int, val behind: Boolean, val scrolling: Boolean)
+
+/**
+ * 위치는 마지막 배치 결과(layoutInfo)에서 읽는다 — canScrollForward와 같은 때 바뀐다.
+ * firstVisibleItemIndex는 scrollToItem을 부르는 즉시 바뀌어, 새 배치 전의 "아래 남음"과 짝이 어긋난다.
+ */
+private fun LazyListState.spot(): Spot {
+    val first = layoutInfo.visibleItemsInfo.firstOrNull()
+    return Spot(first?.index ?: 0, first?.offset ?: 0, canScrollForward, isScrollInProgress)
+}
+
+private suspend fun LazyListState.scrollToEnd() {
+    val last = layoutInfo.totalItemsCount - 1
+    if (last >= 0) scrollToItem(last, END_OFFSET)
+}
+
+/** "맨 아래로" 버튼 — 위로 올려 읽는 동안 목록 아래 가운데에 뜬다(DV-431). */
+@Composable
+internal fun JumpToBottom(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = MoonletTheme.colors
+    Surface(
+        onClick = onClick,
+        modifier = modifier.size(40.dp).testTag("jump-to-bottom"),
+        shape = CircleShape,
+        color = c.surfaceRaised,
+        contentColor = c.text,
+        border = if (c.isDark) BorderStroke(1.dp, c.line) else BorderStroke(1.dp, c.lineStrong),
+        shadowElevation = 2.dp,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(MoonletIcons.ArrowDown, contentDescription = "맨 아래로", modifier = Modifier.size(20.dp))
+        }
     }
 }
 

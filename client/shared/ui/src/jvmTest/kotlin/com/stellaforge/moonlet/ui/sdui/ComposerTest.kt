@@ -76,6 +76,7 @@ class ComposerTest {
         enterToSend: Boolean = true,
         listState: LazyListState = LazyListState(),
         heightDp: Int = HEIGHT,
+        viewport: () -> Int = { heightDp },
         block: Run.() -> Unit,
     ) {
         val sent = mutableListOf<String>()
@@ -85,7 +86,7 @@ class ComposerTest {
         val scene = ImageComposeScene(WIDTH, heightDp, Density(1f)) {
             MoonletTheme(ThemeMode.LIGHT) {
                 CompositionLocalProvider(LocalBottomBarInset provides BAR.dp) {
-                    Box(Modifier.fillMaxSize().background(MoonletTheme.colors.bg)) {
+                    Box(Modifier.fillMaxWidth().height(viewport().dp).background(MoonletTheme.colors.bg)) {
                         val s = screen()
                         if (enterToSend) {
                             ServerScreenContent(s, s.title, scope, listState, loading = false, error = null, onRefresh = {}, onBack = {})
@@ -294,6 +295,62 @@ class ComposerTest {
             runBlocking { list.scrollToItem(49, 1_000_000) } // 다시 맨 아래까지 내림
             frames(scene)
             lines = 55
+            frames(scene)
+            assertFalse(list.canScrollForward, "다시 따라간다")
+        }
+    }
+
+    @Test
+    fun opensAtBottomEvenWhenListWasLaidOutFirst() {
+        // DV-431 원인: 폰은 긴 대화를 맨 위에 먼저 배치한 뒤에야 따라가기 판단이 처음 돈다. 예전 판단은 그 첫 값을
+        // "맨 아래 아님 = 사용자가 올림"으로 읽어 따라가기를 꺼서, 들어가면 맨 위였다. 같은 순서를 만든다:
+        // 따라가기 없는 화면으로 긴 목록을 맨 위에 먼저 그리고, 그다음 stick_bottom을 켠다.
+        var stick by mutableStateOf(false)
+        val list = LazyListState()
+        run({ session(lines = 60).copy(stickBottom = stick) }, listState = list) {
+            assertEquals(0, list.firstVisibleItemIndex, "먼저 맨 위에 배치됨")
+            stick = true
+            frames(scene)
+            assertFalse(list.canScrollForward, "따라가기가 늦게 시작해도 맨 아래에서 시작")
+        }
+    }
+
+    @Test
+    fun keyboardKeepsLastLineVisible() {
+        // 보이는 칸이 줄면(키보드가 올라옴) 마지막 줄이 가려지지 않게 맨 아래로 다시 맞춘다.
+        var height by mutableStateOf(HEIGHT)
+        val list = LazyListState()
+        run({ session(lines = 40) }, listState = list, viewport = { height }) {
+            assertFalse(list.canScrollForward)
+            height = HEIGHT - 280
+            frames(scene)
+            assertFalse(list.canScrollForward, "키보드가 올라와도 마지막 줄이 보인다")
+        }
+    }
+
+    @Test
+    fun scrolledUpByUserShowsJumpButton() {
+        // 사람이 휠로 위로 올려 읽는 동안: 새 답이 와도 끌어내리지 않고 "맨 아래로" 버튼, 누르면 맨 아래로 가서 다시 따라간다.
+        var lines by mutableStateOf(40)
+        val list = LazyListState()
+        val jumpAt = Offset(WIDTH / 2f, (HEIGHT - BAR - 64 - 8 - 20).toFloat()) // 목록 칸 아래 가운데(입력창 64dp 위)
+        run({ session(lines = lines) }, listState = list) {
+            val atBottom = shot()
+            assertFalse(list.canScrollForward)
+            val mid = Offset(WIDTH / 2f, 200f)
+            scene.sendPointerEvent(PointerEventType.Move, mid)
+            repeat(5) { scene.sendPointerEvent(PointerEventType.Scroll, mid, scrollDelta = Offset(0f, -10f)); frames(scene) }
+            assertTrue(list.canScrollForward, "위로 올라감")
+            val before = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+            lines = 45
+            frames(scene)
+            assertEquals(before, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset, "읽는 중에는 끌어내리지 않는다")
+            val up = shot()
+            assertTrue(up.pixel(jumpAt.x.toInt(), jumpAt.y.toInt()) != atBottom.pixel(jumpAt.x.toInt(), jumpAt.y.toInt()), "맨 아래로 버튼이 보인다")
+
+            tap(jumpAt.x, jumpAt.y)
+            assertFalse(list.canScrollForward, "버튼을 누르면 맨 아래")
+            lines = 50
             frames(scene)
             assertFalse(list.canScrollForward, "다시 따라간다")
         }
