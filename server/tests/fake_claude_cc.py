@@ -3,7 +3,7 @@
 
 실제 CLI처럼 stdin의 stream-json 한 줄을 읽고 stream-json 줄을 내보낸다. 부를 때마다 argv·env·cwd를
 `MOONLET_FAKE_CC_LOG`(JSON 줄)에 남긴다. 시나리오는 메시지 글의 낱말로 고른다:
-  #text #tool #write #slow #subagent #unknown #protected #error
+  #text #tool #write #slow #subagent #unknown #protected #choice #badchoice #error
 `--resume`으로 불렸고 `MOONLET_FAKE_CC_EMPTY_RESUME`가 있으면 빈 대화에 붙은 것처럼 빈 result만 낸다.
 """
 
@@ -49,19 +49,24 @@ def run_hook(argv, tool_name, tool_input) -> dict:
     return json.loads(out.stdout)["hookSpecificOutput"]
 
 
-def call_mcp(argv, tool_name, tool_input) -> dict:
+def call_mcp_tool(argv, name, arguments) -> dict:
+    """`--mcp-config`의 moonlet 서버를 실제 claude처럼 띄워(env 물려줌) 도구 하나를 부르고 result를 돌려준다."""
     conf = json.load(open(arg(argv, "--mcp-config")))["mcpServers"]["moonlet"]
     env = {**os.environ, **conf.get("env", {})}
     reqs = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-         "params": {"name": "approve", "arguments": {"tool_name": tool_name, "input": tool_input}}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}},
     ]
     out = subprocess.run([conf["command"], *conf["args"]], input="".join(json.dumps(r) + "\n" for r in reqs),
-                         capture_output=True, text=True, env=env, timeout=30)
+                         capture_output=True, text=True, env=env, timeout=60)
     lines = [json.loads(ln) for ln in out.stdout.splitlines() if ln.strip()]
-    return json.loads(lines[-1]["result"]["content"][0]["text"])
+    return lines[-1]["result"]
+
+
+def call_mcp(argv, tool_name, tool_input) -> dict:
+    res = call_mcp_tool(argv, "approve", {"tool_name": tool_name, "input": tool_input})
+    return json.loads(res["content"][0]["text"])
 
 
 def main() -> int:
@@ -115,6 +120,12 @@ def main() -> int:
         decision = call_mcp(argv, "Write", {"file_path": ".claude/settings.json", "content": "{}"})
         emit(text(f"승인 결과: {decision['behavior']} {decision.get('message', '')}"))
         emit(result("protected"))
+        return 0
+    if "#badchoice" in prompt or "#choice" in prompt:
+        options = [str(i) for i in range(11)] if "#badchoice" in prompt else ["사과", "배"]
+        res = call_mcp_tool(argv, "ask_choice", {"question": "무엇을 고를까요?", "options": options})
+        emit(text(f"선택 결과: {'오류 ' if res.get('isError') else ''}{res['content'][0]['text']}"))
+        emit(result("choice"))
         return 0
     if "#write" in prompt:
         target = os.path.join(os.getcwd(), "note.txt")

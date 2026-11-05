@@ -13,6 +13,7 @@ import os
 import secrets
 import subprocess
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -55,7 +56,19 @@ class MessageIn(BaseModel):
 
 
 class AnswerIn(BaseModel):
-    choice: str = Field(min_length=1, max_length=200)
+    choice: str = Field(min_length=1, max_length=2000)  # 선택지 질문은 직접 쓴 글로도 답한다
+
+
+class OptionsIn(BaseModel):
+    model: str | None = Field(default=None, max_length=60)
+    effort: str | None = Field(default=None, max_length=20)
+
+
+class ChoiceIn(BaseModel):
+    session: int
+    turn: int
+    question: Any = None  # 검사는 엔진이 해서 틀린 이유를 Claude에게 돌려준다(설계 7.5)
+    options: Any = None
 
 
 class HookIn(BaseModel):
@@ -179,6 +192,10 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         e._session(sid)
         return e.store.session_events(sid, before, max(1, min(limit, 200)))
 
+    @app.patch("/v1/sessions/{sid}")
+    def set_options(request: Request, sid: int, body: OptionsIn):
+        return {"session": eng(request).set_options(sid, body.model_dump(exclude_unset=True))}
+
     @app.post("/v1/sessions/{sid}/messages")
     async def message(request: Request, sid: int, body: MessageIn):
         return {"queued": eng(request).send_message(sid, body.text)}
@@ -237,5 +254,13 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     async def hook_pretooluse(request: Request, body: HookIn):
         decision, reason = await eng(request).gate(body.session, body.turn, body.tool_name, body.tool_input)
         return {"decision": decision, "reason": reason}
+
+    @app.post("/v1/hook/permission")
+    async def hook_permission(request: Request, body: HookIn):
+        return await eng(request).permission(body.session, body.turn, body.tool_name, body.tool_input)
+
+    @app.post("/v1/hook/choice")
+    async def hook_choice(request: Request, body: ChoiceIn):
+        return await eng(request).choice(body.session, body.turn, body.question, body.options)
 
     return app

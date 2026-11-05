@@ -21,7 +21,7 @@ from moonlet_server.ccengine.api import create_engine_app
 from moonlet_server.ccengine.config import EngineConfig
 from moonlet_server.ccengine.gate import bash_writes, needs_workspace_choice, touches_protected
 from moonlet_server.ccengine.permission_mcp import handle
-from moonlet_server.ccengine.runner import RECOVER_NOTE, build_env
+from moonlet_server.ccengine.runner import RECOVER_NOTE, always_rule, build_env, choice_spec_error
 
 FAKE = Path(__file__).with_name("fake_claude_cc.py")
 TOKEN = "test-cc-server-token-0123456789"
@@ -182,14 +182,34 @@ def test_env_strips_claude_and_anthropic():
     assert env == {"PATH": "/bin", "MOONLET_CC_URL": "u"}
 
 
-def test_permission_denied_until_p2():
-    assert handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
-    init = handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+def test_permission_mcp_fails_closed_without_engine():
+    assert handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, {}) is None
+    init = handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}, {})
     assert init["result"]["protocolVersion"] == "2025-06-18"
-    assert handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"][0]["name"] == "approve"
-    call = handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                   "params": {"name": "approve", "arguments": {"tool_name": "Write", "input": {}}}})
-    assert json.loads(call["result"]["content"][0]["text"])["behavior"] == "deny"
+    tools = handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, {})["result"]["tools"]
+    assert [t["name"] for t in tools] == ["approve", "ask_choice"]
+    # 엔진 주소가 없거나 닿지 않으면 거부(fail-closed, 설계 7.3)
+    for env in ({}, {"MOONLET_CC_URL": "http://127.0.0.1:9", "MOONLET_CC_HOOK_TOKEN": "x"}):
+        call = handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                       "params": {"name": "approve", "arguments": {"tool_name": "Write", "input": {}}}}, env)
+        assert json.loads(call["result"]["content"][0]["text"])["behavior"] == "deny"
+        choice = handle({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                         "params": {"name": "ask_choice", "arguments": {"question": "q", "options": ["a"]}}}, env)
+        assert choice["result"]["isError"] is True
+
+
+def test_choice_spec_and_always_rule():
+    assert choice_spec_error("고를까요?", ["a", "b"]) is None
+    assert "1개 이상" in choice_spec_error("q", [])
+    assert "10개" in choice_spec_error("q", [str(i) for i in range(11)])
+    assert "200자" in choice_spec_error("q", ["x" * 201])
+    assert "200자" in choice_spec_error("x" * 201, ["a"])
+    assert "빈 글" in choice_spec_error("q", ["a", " "])
+    assert "비어" in choice_spec_error(None, ["a"])
+    assert "두 번" in choice_spec_error("q", ["a", "a"])
+    assert always_rule("Write", {"file_path": "/r/.claude/x", "content": "1"}) == {"tool": "Write", "file_path": "/r/.claude/x"}
+    assert always_rule("mcp__gh__create", {"title": "t"}) == {"tool": "mcp__gh__create"}
+    assert always_rule("Bash", {"command": "ls"}) == {"tool": "Bash", "command": "ls"}
 
 
 # ── API ──
@@ -389,11 +409,99 @@ def test_gate_timeout_open(cfg, tmp_path):
         eng.stop()
 
 
-def test_protected_and_secret(eng, repo):
-    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#protected"})["session"]["id"]
+def _last_text(eng, sid) -> str:
+    return [e for e in eng.events(sid) if e["kind"] == "text"][-1]["data"]["text"]
+
+
+def _answer_permission(eng, sid, choice):
+    ask = _wait_ask(eng, sid)
+    assert ask["kind"] == "permission" and ask["payload"]["choices"] == ["allow", "deny", "always"]
+    assert ask["payload"]["tool"] == "Write" and ".claude/settings.json" in ask["payload"]["summary"]
+    eng.post(f"/v1/asks/{ask['id']}", {"choice": choice})
     eng.wait_idle(sid)
-    assert "deny" in [e for e in eng.events(sid) if e["kind"] == "text"][-1]["data"]["text"]
-    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#secret"})
+    return _last_text(eng, sid)
+
+
+def test_permission_ask_allow(eng, repo):
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#protected"})["session"]["id"]
+    assert _answer_permission(eng, sid, "allow") == "승인 결과: allow "
+    assert eng.session(sid)["session"]["status"] == "idle"
+
+
+def test_permission_ask_deny(eng, repo):
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#protected"})["session"]["id"]
+    out = _answer_permission(eng, sid, "deny")
+    assert out.startswith("승인 결과: deny") and "집주인이 거부했다" in out
+
+
+def test_permission_ask_always(eng, repo):
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#protected"})["session"]["id"]
+    assert _answer_permission(eng, sid, "always") == "승인 결과: allow "
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#protected 또"})  # 같은 도구·같은 경로는 다시 묻지 않는다
+    eng.wait_idle(sid)
+    assert _last_text(eng, sid) == "승인 결과: allow "
+    assert len([e for e in eng.events(sid) if e["kind"] == "ask"]) == 1
+    # 다른 세션에는 넘어가지 않는다
+    other = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#protected"})["session"]["id"]
+    assert _answer_permission(eng, other, "deny").startswith("승인 결과: deny")
+
+
+def test_permission_ask_timeout_denies(cfg, tmp_path):
+    cfg.ask_timeout = 0.5
+    eng = EngineRunner(cfg)
+    try:
+        rid = eng.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/demo"))})["id"]
+        sid = eng.post("/v1/sessions", {"repo_id": rid, "text": "#protected"})["session"]["id"]
+        eng.wait_idle(sid)
+        assert _last_text(eng, sid).startswith("승인 결과: deny")  # 10분 무응답 → 거부(fail-closed)
+        assert any(e["kind"] == "notice" and "답이 없어 거부" in e["data"]["text"] for e in eng.events(sid))
+        assert not eng.session(sid)["asks"]
+    finally:
+        eng.stop()
+
+
+def test_choice_answer_and_free_text(eng, repo):
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#choice"})["session"]["id"]
+    ask = _wait_ask(eng, sid)
+    assert ask["kind"] == "choice" and ask["payload"]["choices"] == ["사과", "배"]
+    assert ask["payload"]["question"] == "무엇을 고를까요?"
+    eng.post(f"/v1/asks/{ask['id']}", {"choice": "배"})
+    eng.wait_idle(sid)
+    assert _last_text(eng, sid) == "선택 결과: 배"
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#choice 다시"})
+    eng.post(f"/v1/asks/{_wait_ask(eng, sid)['id']}", {"choice": "둘 다 싫어요, 귤로"})  # 직접 쓰기
+    eng.wait_idle(sid)
+    assert _last_text(eng, sid) == "선택 결과: 둘 다 싫어요, 귤로"
+
+
+def test_choice_spec_error(eng, repo):
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#badchoice"})["session"]["id"]
+    eng.wait_idle(sid)
+    out = _last_text(eng, sid)
+    assert out.startswith("선택 결과: 오류 선택지 스펙 오류:") and "10개" in out  # 묻지 않고 워커에 돌려준다
+    assert not [e for e in eng.events(sid) if e["kind"] == "ask"]
+
+
+def test_set_options_next_turn(eng, repo, tmp_path):
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text 하나"})["session"]["id"]
+    eng.wait_idle(sid)
+    assert "--model" not in fake_calls(tmp_path)[-1]["argv"]
+    r = eng.http.patch(f"/v1/sessions/{sid}", json={"model": "sonnet", "effort": "high"})
+    assert r.status_code == 200 and r.json()["session"]["model"] == "sonnet"
+    assert eng.http.patch(f"/v1/sessions/{sid}", json={"effort": "turbo"}).status_code == 400
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#text 둘"})
+    eng.wait_idle(sid)
+    argv = fake_calls(tmp_path)[-1]["argv"]
+    assert argv[argv.index("--model") + 1] == "sonnet" and argv[argv.index("--effort") + 1] == "high"
+    assert any(e["kind"] == "notice" and "다음 턴부터" in e["data"]["text"] for e in eng.events(sid))
+    eng.http.patch(f"/v1/sessions/{sid}", json={"model": "", "effort": ""})  # 빈 글 = 기본값
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#text 셋"})
+    eng.wait_idle(sid)
+    assert "--model" not in fake_calls(tmp_path)[-1]["argv"] and "--effort" not in fake_calls(tmp_path)[-1]["argv"]
+
+
+def test_secret_path_denied_by_hook(eng, repo):
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#secret"})["session"]["id"]
     eng.wait_idle(sid)
     assert [e for e in eng.events(sid) if e["kind"] == "text"][-1]["data"]["text"] == "훅: deny"
 

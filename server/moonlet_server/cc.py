@@ -104,6 +104,10 @@ class EngineClient:
     def answer(self, ask_id: int, choice: str) -> dict:
         return self._req("POST", f"/v1/asks/{ask_id}", {"choice": choice})
 
+    def set_options(self, sid: int, fields: dict) -> dict:
+        """model·effort — 다음 턴부터. 빈 글은 claude 기본값."""
+        return self._req("PATCH", f"/v1/sessions/{sid}", fields)["session"]
+
 
 class CcWatcher:
     """엔진 이벤트를 이어 받아 화면 갱신을 보낸다. 엔진이 꺼져 있으면 조용히 기다렸다 다시 붙는다.
