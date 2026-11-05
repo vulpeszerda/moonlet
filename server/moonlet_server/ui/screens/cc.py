@@ -12,7 +12,7 @@
 from ... import claude_quota
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, session_topic
 from ..compat import COMPOSER_RENDERER
-from ..markdown import blocks
+from ..markdown import blocks, inline
 from ..nodes import (
     back, button, call, card, chips, column, composer, empty_state, icon_button, list_item, navigate, reload, row, screen,
     section, status, text, text_field, toast,
@@ -287,12 +287,12 @@ def event_node(ev: dict) -> dict | None:
         return column(*todo_nodes(d.get("items") or []), spacing="none")
     if kind == "turn_end":
         if d.get("status") == "error":
-            return text(f"턴 실패: {d.get('error') or d.get('result') or ''}", style="label_small", color="danger")
+            return text(inline(f"턴 실패: {d.get('error') or d.get('result') or ''}"), style="label_small", color="danger")
         bits = [f"{(d.get('duration_ms') or 0) / 1000:.0f}초" if d.get("duration_ms") else "",
                 f"${d['cost_usd']:.2f}" if isinstance(d.get("cost_usd"), (int, float)) else ""]
         return text(" · ".join(["턴 끝", *[b for b in bits if b]]), style="label_small", color="text_muted")
-    if kind == "notice":
-        return text(d.get("text", ""), style="label_small", color="text_muted")
+    if kind == "notice":  # 엔진 안내는 `경로`처럼 마크다운이라 기호를 걷어 낸다(#235). 도구 요약은 명령 원문이라 그대로 둔다.
+        return text(inline(d.get("text", "")), style="label_small", color="text_muted")
     if kind == "answer":
         return text(f"답: {d.get('choice', '')}", style="label_small", color="text_muted")
     return None
