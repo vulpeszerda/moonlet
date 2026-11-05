@@ -260,15 +260,20 @@ def todo_nodes(items: list[dict]) -> list[dict]:
                  color="text_muted" if i.get("status") == "completed" else None) for i in items]
 
 
-def live_card(live: dict | None) -> dict | None:
-    """지금 턴의 고정 프레임: 본문 → 작업 목록 → 상태 줄."""
+STOP = button("중지", call("stop"), variant="text")
+CLOSE = button("끝내기", call("close", confirm="이 세션을 끝낼까요? 대화와 worktree는 남아요."), variant="text")
+
+
+def live_card(live: dict | None, stoppable: bool = False) -> dict | None:
+    """지금 턴의 고정 프레임: 본문 → 작업 목록 → 상태 줄(끝에 [중지] — 입력창 바로 위라 쓸 때 바로 찾는다, issue #234)."""
     if not live:
         return None
     return card(
         live.get("text") and column(*blocks(live["text"]), spacing="xs"),
         *todo_nodes(live.get("todos") or []),
-        row(status("실행 중", "live", style="dot_text"), text(live.get("status") or "", style="label_small", color="text_muted"),
-            spacing="sm", align="center"),
+        row(status("실행 중", "live", style="dot_text"),
+            text(live.get("status") or "", style="label_small", color="text_muted", weight=1),
+            stoppable and STOP, spacing="sm", align="center"),
     )
 
 
@@ -350,29 +355,28 @@ def session_screen(ctx: UiContext) -> dict:
     label, tone = STATUS.get(s["status"], (s["status"], "idle"))
     closed = s["status"] == "closed"
     where = {"worktree": f"worktree {s.get('branch') or ''}", "main": "main"}.get(s.get("workspace"), "")
-    actions = []
-    if s["status"] in ("running", "queued"):
-        actions.append(icon_button("block", call("stop"), description="중지"))
-    if not closed:
-        actions.append(icon_button("close", call("close", confirm="이 세션을 끝낼까요? 대화와 worktree는 남아요."), description="세션 끝내기"))
+    # 중지·끝내기는 앱 바가 아니라 쓰는 자리 옆 글자 버튼(issue #234 — 위험 동작은 화면 맨 위에 두지 않는다).
+    # 중지는 지금 턴 카드 상태 줄 끝, 그 카드가 없으면(대기 중 등) 머리 줄 끝.
+    stoppable = s["status"] in ("running", "queued")
     history = [n for n in (event_node(e) for e in events) if n]
     more = len(events) >= PAGE * pages and button("이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1), variant="text")
-    head = row(status(label, tone), text(" · ".join(x for x in (s.get("repo_name"), where) if x), style="label_small", color="text_muted"),
-               spacing="sm", align="center")
+    head = row(status(label, tone),
+               text(" · ".join(x for x in (s.get("repo_name"), where) if x), style="label_small", color="text_muted",
+                    max_lines=1, weight=1),
+               stoppable and not live and STOP, not closed and CLOSE, spacing="sm", align="center")
     head = column(head, not closed and options_row(s), spacing="xs")
     ask_cards, title = [ask_card(a) for a in asks], history and section("대화")
     # 렌더러 8은 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
     # 7 이하는 입력 카드(compat가 맨 위에 넣음) → 질문 → 지금 턴 → 지난 대화(새것이 위).
     # 화면 함수의 버전 분기는 이 순서 고르기 하나뿐이다(설계 AR-30 11.2·11.3).
     if ctx.client_version >= COMPOSER_RENDERER:
-        body = [head, more, title, *history, live_card(live), *ask_cards]
+        body = [head, more, title, *history, live_card(live, stoppable), *ask_cards]
     else:
-        body = [head, *ask_cards, live_card(live), title, *reversed(history), more]
+        body = [head, *ask_cards, live_card(live, stoppable), title, *reversed(history), more]
     return screen(
         s.get("title") or f"세션 {sid}",
         *body,
         not history and not live and empty_state("chat", "아직 대화가 없어요"),
-        actions=actions,
         topics=topics,
         composer=composer(
             "msg", call("send"), placeholder="메시지를 적어요", disabled=closed,

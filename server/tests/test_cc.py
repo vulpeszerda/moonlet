@@ -78,7 +78,18 @@ def test_screens_with_engine_data(client):
 
     s3 = _screen(client, owner, "admin.cc/session", {"s": "3"}).json()
     assert s3["topics"] == [session_topic(3)]
-    assert [a["description"] for a in s3["actions"]] == ["중지", "세션 끝내기"]
+    # issue #234: 중지·끝내기는 앱 바가 아니라 글자 버튼 — 중지는 지금 턴 상태 줄 끝, 끝내기는 머리 줄 끝(확인창 그대로)
+    assert not s3.get("actions")
+    stop, close = {"type": "call", "name": "stop", "args": {}}, "close"
+    head = s3["body"][0]["children"][0]
+    assert [n.get("label") for n in head["children"] if n["type"] == "button"] == ["끝내기"]
+    assert head["children"][-1]["action"]["name"] == close and head["children"][-1]["action"]["confirm"]
+    live_row = next(n for n in walk(s3) if n.get("type") == "card" and "도구 Bash · 1분 12초 · 하위 작업 1" in _texts(n))["children"][-1]
+    assert live_row["children"][-1]["label"] == "중지" and live_row["children"][-1]["action"] == stop
+    assert [n["label"] for n in walk(s3) if n.get("type") == "button" and n["action"].get("name") == "stop"] == ["중지"]
+    s5 = _screen(client, owner, "admin.cc/session", {"s": "5"}).json()  # 대기 중이고 지금 턴 카드가 없으면 머리 줄 끝에
+    head5 = s5["body"][0]["children"][0]
+    assert [n["label"] for n in head5["children"] if n["type"] == "button"] == ["중지", "끝내기"]
     texts = _texts(s3)
     # 렌더러 8: 지난 대화(옛것 위) → 지금 턴(본문·작업 목록·상태 줄) → 맨 아래 고정 입력창(composer, 본문 밖)
     order = [texts.index(t) for t in ("체크리스트 정렬이 이상해, 고쳐 줘", "  ✕ Exit code 1: 시험 2개 실패",
@@ -107,6 +118,7 @@ def test_screens_with_engine_data(client):
 
     s1 = _screen(client, owner, "admin.cc/session", {"s": "1"}).json()  # 끝난 세션: 입력창은 막히고, 옛 앱에는 입력 카드 없이 안내만
     assert s1["composer"]["disabled"] is True and s1["composer"]["hint"] == "끝난 세션이에요"
+    assert not any(n.get("type") == "button" and n["action"].get("name") in ("stop", "close") for n in walk(s1))
     old1 = client.post("/api/ui/screen", json={"route": "admin.cc/session", "params": {"s": "1"}},
                        headers=owner | {"X-Moonlet-UI": "7"}).json()
     assert old1["body"][0]["text"] == "끝난 세션이에요" and not any(n.get("type") == "text_field" for n in walk(old1))
