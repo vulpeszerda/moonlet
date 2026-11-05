@@ -28,6 +28,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import cron, worker
+from .backends import BACKENDS, Backend
 from .config import EngineConfig
 from .gate import needs_workspace_choice
 from .parser import parse_line, tool_summary
@@ -88,6 +89,7 @@ class Engine:
         self.cfg, self.store, self.hook_token = cfg, store, hook_token
         self.sem = asyncio.Semaphore(cfg.max_running)
         self.pending: dict[int, list[str]] = {}
+        self.pending_files: dict[int, list[Path]] = {}  # 쌓인 메시지에 붙은 올린 파일(글이 아닌 첨부를 보는 backend용)
         self.tasks: dict[int, asyncio.Task] = {}
         self.turns: dict[int, Turn] = {}
         self.waiters: dict[int, asyncio.Future] = {}
@@ -186,6 +188,7 @@ class Engine:
             "id": s["id"], "repo_id": s["repo_id"], "repo_name": repo.get("name", ""), "repo_path": repo.get("path", ""),
             "title": s["title"], "status": s["status"], "workspace": s["workspace"], "worktree_path": s["worktree_path"],
             "branch": s["branch"], "model": s["model"], "effort": s["effort"], "last_line": line,
+            "backend": s["backend"],
             "pending": len(self.pending.get(s["id"], [])),
             "created_at": s["created_at"], "updated_at": s["updated_at"],
         }
@@ -196,28 +199,39 @@ class Engine:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
         return s
 
+    def backend(self, sid: int) -> Backend:
+        return BACKENDS[self._session(sid)["backend"]]
+
     # ── 세션 조작 ──
-    def create_session(self, repo_id: int, text: str, model: str | None, effort: str | None, title: str = "") -> dict:
-        if self.store.repo(repo_id) is None:
-            raise EngineError("not_found", "등록한 레포가 아니에요", 404)
+    def create_session(self, repo_id: int, text: str, model: str | None, effort: str | None, title: str = "",
+                       backend: str = "claude", system_prompt: str | None = None) -> dict:
+        b = BACKENDS.get(backend)
+        if b is None:
+            raise EngineError("bad_backend", f"backend는 {'·'.join(BACKENDS)} 중 하나예요", 400)
+        if b.pick == "repo":
+            if self.store.repo(repo_id) is None:
+                raise EngineError("not_found", "등록한 레포가 아니에요", 404)
+        else:
+            repo_id = 0  # 레포 없는 세션(AUTOINCREMENT라 0인 레포는 없다)
+        if effort and "effort" not in b.options:
+            raise EngineError("bad_option", f"{b.label} 세션은 effort를 받지 않아요", 400)
         title = " ".join((title or text).split())[:40]
-        s = self.store.add_session(repo_id, title, model, effort)
+        s = self.store.add_session(repo_id, title, model, effort, b.name, system_prompt or None)
         self.send_message(s["id"], text)
         return self.summary(self.store.session(s["id"]))
 
     def send_message(self, sid: int, text: str, files: list[str] | None = None) -> bool:
-        """files: upload()가 돌려준 file_id. 턴에는 글 뒤에 그 절대 경로를 붙여 알린다(P3)."""
+        """files: upload()가 돌려준 file_id. claude 턴에는 글 뒤에 그 절대 경로를 붙여 알린다(P3)."""
         s = self._session(sid)
         if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
         paths = [self._upload_path(sid, f) for f in files or []]
         if not text.strip() and not paths:
             raise EngineError("empty", "메시지를 적어 주세요", 400)
-        prompt = text
-        if paths:
-            prompt = "\n\n".join(x for x in (text, "\n".join([UPLOAD_NOTE, *(f"- {p}" for p in paths)])) if x)
+        prompt = BACKENDS[s["backend"]].message(text, paths)
         busy = sid in self.tasks and not self.tasks[sid].done()
         self.pending.setdefault(sid, []).append(prompt)
+        self.pending_files.setdefault(sid, []).extend(paths)
         data = {"text": text, "queued": busy}
         if paths:
             data["files"] = [{"name": p.name.split("-", 1)[-1], "path": str(p)} for p in paths]
@@ -227,15 +241,16 @@ class Engine:
         return busy
 
     async def stop(self, sid: int) -> None:
-        self._session(sid)
+        b = self.backend(sid)
         dropped = len(self.pending.pop(sid, []))
+        self.pending_files.pop(sid, None)
         if dropped:
             self.emit(sid, None, "notice", {"text": f"보내지 않은 메시지 {dropped}개를 취소했어요", "cancelled": dropped})
         turn = self.turns.get(sid)
         if turn is not None:
             turn.abandoned = True  # 먼저 표시하고 죽인다
             self._expire_asks(sid)
-            await self._kill(turn)
+            await b.interrupt(self, turn)
             self.emit(sid, turn.id, "notice", {"text": "중지했어요"})
 
     async def close(self, sid: int) -> None:
@@ -245,6 +260,7 @@ class Engine:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await asyncio.wait_for(asyncio.shield(task), 10)
         self._state(sid, "closed")
+        await self.backend(sid).teardown(self, sid)
 
     # ── 파일 (P3) ──
     def uploads_dir(self, sid: int) -> Path:
@@ -294,6 +310,10 @@ class Engine:
         s = self._session(sid)
         if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
+        b = BACKENDS[s["backend"]]
+        for k in fields:
+            if k not in b.options:
+                raise EngineError("bad_option", f"{b.label} 세션은 {k}를 받지 않아요", 400)
         if fields.get("effort") and fields["effort"] not in EFFORTS:
             raise EngineError("bad_effort", f"effort는 {'·'.join(EFFORTS)} 중 하나예요", 400)
         changed = {k: (v or None) for k, v in fields.items() if (v or None) != s[k]}
@@ -330,14 +350,17 @@ class Engine:
     # ── 턴 돌리기 ──
     async def _consume(self, sid: int) -> None:
         try:
+            b = self.backend(sid)
             while self.pending.get(sid):
                 if sid not in self.turns:
                     self._state(sid, "queued")
-                async with self.sem:
+                # 동시 실행 자리는 맥에서 도는 코딩 에이전트만 쓴다(AR-34 4.1)
+                async with self.sem if b.agent else contextlib.nullcontext():
                     msgs = self.pending.pop(sid, [])
+                    files = self.pending_files.pop(sid, [])
                     if not msgs:
                         break
-                    await self._turn(sid, "\n\n".join(msgs))
+                    await b.run_turn(self, sid, b.joiner.join(msgs), files)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # 한 세션의 실패가 엔진을 멈추지 않게

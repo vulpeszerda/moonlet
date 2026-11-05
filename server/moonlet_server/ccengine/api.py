@@ -22,6 +22,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, Field
 
 from . import VERSION
+from .backends import BACKENDS
+from .backends import view as backends_view
 from .config import EngineConfig
 from .runner import Engine, EngineError
 from .store import Store
@@ -47,10 +49,12 @@ class RepoIn(BaseModel):
 
 
 class SessionIn(BaseModel):
-    repo_id: int
+    repo_id: int = 0  # backend가 레포를 고르는 것(pick == "repo")일 때만
     text: str = Field(min_length=1, max_length=20000)
-    model: str | None = Field(default=None, max_length=60)
+    model: str | None = Field(default=None, max_length=100)
     effort: str | None = Field(default=None, max_length=20)
+    backend: str = Field(default="claude", max_length=20)
+    system_prompt: str | None = Field(default=None, max_length=20000)
 
 
 class MessageIn(BaseModel):
@@ -194,14 +198,19 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         return Response(status_code=204)
 
     # ── 세션 ──
+    @app.get("/v1/backends")
+    def backends(request: Request):
+        return [backends_view(b) for b in BACKENDS.values()]
+
     @app.get("/v1/sessions")
-    def sessions(request: Request, status: str | None = None, limit: int = 50):
+    def sessions(request: Request, status: str | None = None, limit: int = 50, backend: str | None = None):
         e = eng(request)
-        return [e.summary(s) for s in e.store.sessions(status, max(1, min(limit, 200)))]
+        return [e.summary(s) for s in e.store.sessions(status, max(1, min(limit, 200)), backend)]
 
     @app.post("/v1/sessions")
     async def create_session(request: Request, body: SessionIn):
-        return {"session": eng(request).create_session(body.repo_id, body.text, body.model, body.effort)}
+        return {"session": eng(request).create_session(body.repo_id, body.text, body.model, body.effort,
+                                                       backend=body.backend, system_prompt=body.system_prompt)}
 
     @app.get("/v1/sessions/{sid}")
     def session(request: Request, sid: int):

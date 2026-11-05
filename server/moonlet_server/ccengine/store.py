@@ -82,7 +82,20 @@ _MIGRATIONS = [
         created_at REAL NOT NULL
     );
     """,
+    # 3: 세션의 backend·시스템 프롬프트(AR-34 4.7). 새 빈 표만 — 줄이 없는 세션은 claude.
+    """
+    CREATE TABLE cc_session_backends (
+        session_id INTEGER PRIMARY KEY,
+        backend TEXT NOT NULL,
+        system_prompt TEXT,
+        created_at REAL
+    );
+    """,
 ]
+
+# 세션 줄에 backend·system_prompt를 붙여 읽는다(줄이 없으면 claude).
+_SESSION_SELECT = ("SELECT s.*, COALESCE(b.backend, 'claude') AS backend, b.system_prompt AS system_prompt "
+                   "FROM cc_sessions s LEFT JOIN cc_session_backends b ON b.session_id = s.id")
 
 SESSION_STATUSES = ("idle", "running", "queued", "interrupted", "closed")
 
@@ -134,27 +147,33 @@ class Store:
         return self._q("SELECT COUNT(*) FROM cc_sessions WHERE repo_id=? AND status!='closed'", (repo_id,)).fetchone()[0]
 
     # ── 세션 ──
-    def add_session(self, repo_id: int, title: str, model: str | None, effort: str | None) -> dict:
+    def add_session(self, repo_id: int, title: str, model: str | None, effort: str | None,
+                    backend: str = "claude", system_prompt: str | None = None) -> dict:
         now = time.time()
         cur = self._q(
             "INSERT INTO cc_sessions(repo_id, title, model, effort, created_at, updated_at) VALUES (?,?,?,?,?,?)",
             (repo_id, title, model, effort, now, now),
         )
         sid = cur.lastrowid
+        self._q("INSERT INTO cc_session_backends(session_id, backend, system_prompt, created_at) VALUES (?,?,?,?)",
+                (sid, backend, system_prompt, now))
         self.update_session(sid, claude_name=f"moonlet-{sid}")
         return self.session(sid)
 
     def session(self, sid: int) -> dict | None:
-        return _row(self._q("SELECT * FROM cc_sessions WHERE id=?", (sid,)).fetchone())
+        return _row(self._q(f"{_SESSION_SELECT} WHERE s.id=?", (sid,)).fetchone())
 
-    def sessions(self, status: str | None, limit: int) -> list[dict]:
+    def sessions(self, status: str | None, limit: int, backend: str | None = None) -> list[dict]:
+        conds, args = [], []
         if status == "open":
-            where, args = "WHERE status!='closed'", ()
+            conds.append("s.status!='closed'")
         elif status == "closed":
-            where, args = "WHERE status='closed'", ()
-        else:
-            where, args = "", ()
-        rows = self._q(f"SELECT * FROM cc_sessions {where} ORDER BY updated_at DESC, id DESC LIMIT ?", (*args, limit))
+            conds.append("s.status='closed'")
+        if backend:
+            conds.append("COALESCE(b.backend, 'claude')=?")
+            args.append(backend)
+        where = f"WHERE {' AND '.join(conds)}" if conds else ""
+        rows = self._q(f"{_SESSION_SELECT} {where} ORDER BY s.updated_at DESC, s.id DESC LIMIT ?", (*args, limit))
         return [dict(r) for r in rows.fetchall()]
 
     def update_session(self, sid: int, **fields: Any) -> None:
