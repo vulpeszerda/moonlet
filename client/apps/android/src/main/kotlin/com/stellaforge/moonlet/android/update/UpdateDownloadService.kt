@@ -39,7 +39,7 @@ class UpdateDownloadService : Service() {
         val job = pending.getAndSet(null)
         // startForegroundService 뒤에는 몇 초 안에 반드시 startForeground를 불러야 한다.
         if (!enterForeground(notification(job?.release, 0))) {
-            job?.result?.complete(InstallResult.Failed("백그라운드 다운로드를 시작하지 못했어요"))
+            job?.result?.complete(null)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -128,7 +128,8 @@ class UpdateDownloadService : Service() {
         val onProgress: (Float) -> Unit,
         val work: suspend (onProgress: (Float) -> Unit) -> InstallResult,
     ) {
-        val result = CompletableDeferred<InstallResult>()
+        /** null이면 서비스를 띄우지 못했다(일은 시작 안 함). */
+        val result = CompletableDeferred<InstallResult?>()
     }
 
     companion object {
@@ -138,14 +139,18 @@ class UpdateDownloadService : Service() {
 
         private val pending = AtomicReference<Task?>(null)
 
-        /** 서비스를 띄워 [job]을 맡기고 결과를 기다린다. 앱을 내려도 서비스가 끝까지 돌린다. */
-        suspend fun run(context: Context, job: Task): InstallResult {
+        /**
+         * 서비스를 띄워 [job]을 맡기고 결과를 기다린다. 앱을 내려도 서비스가 끝까지 돌린다.
+         * 서비스를 띄우지 못하면 null — 부른 쪽이 직접 받는다(이 경로가 망가지면 다음 업데이트도 못 받으므로).
+         */
+        suspend fun run(context: Context, job: Task): InstallResult? {
             pending.set(job)
             try {
                 context.startForegroundService(Intent(context, UpdateDownloadService::class.java))
             } catch (e: Exception) {
+                Log.w(TAG, "업데이트 다운로드 서비스를 띄우지 못함", e)
                 pending.compareAndSet(job, null)
-                return InstallResult.Failed(e.message ?: "백그라운드 다운로드를 시작하지 못했어요")
+                return null
             }
             return job.result.await()
         }

@@ -41,10 +41,11 @@ class PackageInstallerUpdater(private val app: Application) : AppInstaller {
             return InstallResult.NeedsPermission
         }
         // 받기·검증·설치 시작은 포그라운드 서비스가 맡는다. 앱을 내려도 끊기지 않는다(LEADER-446).
+        // 서비스를 못 띄우면 예전처럼 여기서 받는다(앱을 내리면 끊기지만 업데이트 길은 남는다).
         return UpdateDownloadService.run(
             app,
             UpdateDownloadService.Task(release, onProgress) { progress -> downloadAndInstallNow(release, download, progress) },
-        )
+        ) ?: downloadAndInstallNow(release, download, onProgress)
     }
 
     private suspend fun downloadAndInstallNow(
