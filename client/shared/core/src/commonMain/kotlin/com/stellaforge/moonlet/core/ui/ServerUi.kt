@@ -27,7 +27,7 @@ import kotlinx.serialization.json.JsonObject
  * 9: image_picker accept="any"(사진뿐 아니라 일반 파일) · composer attach(입력창 왼쪽 파일 붙이기, 설계 AR-30 P3).
  *    서버는 8 이하 앱에 composer의 attach를 빼고 보낸다(ui/compat.py).
  * 10: 화면 subtitle(상단 바 제목 아래 한 줄) · text font="mono"(고정폭) · text links(글 안 링크를 색으로, 누르면 연다).
- *     composer가 있는 화면은 상단 바를 숨기지 않는다(DV-404). 옛 앱은 모르는 칸을 무시한다.
+ *     (composer 화면의 상단 바 고정(DV-404)은 DV-439에서 없앴다 — 다른 화면처럼 스크롤로 숨는다.) 옛 앱은 모르는 칸을 무시한다.
  * 11: text runs(글자 꾸밈 조각 — 굵게·기울임·인라인 코드·링크). composer가 있는 화면은 폰 하단 탭 바를 숨긴다(DV-411).
  *     서버는 10 이하 앱에 지금처럼 기호를 걷은 글을 보낸다.
  */

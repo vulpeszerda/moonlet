@@ -130,7 +130,9 @@ val LocalBottomBarInset = staticCompositionLocalOf { 0.dp }
  * 들어오므로, 반대 방향은 그 양을 봐야 맨 위에서 당겨도 다시 보인다.
  * 단, 본문이 한 번이라도 실제로 스크롤된 화면이면 목록 끝에 닿아 남은 전진 양(onPostScroll의 available)도 숨기는 데
  * 쓴다 — 첫 화면보다 조금만 긴 화면은 바가 다 숨기 전에 목록이 끝나, 반쯤 숨었다가 손을 떼면 도로 나왔다(DV-428,
- * Gmail은 스크롤되는 화면이면 길이와 상관없이 다 숨는다). 이 판단은 화면 틀 한 곳에서 하므로 모든 스크롤 화면이 같다.
+ * Gmail은 스크롤되는 화면이면 길이와 상관없이 다 숨는다). 이 판단은 화면 틀 한 곳에서 하므로 모든 스크롤 화면이 같다 —
+ * 그리핀 대화 화면(맨 아래 입력창)도 예외가 아니다(DV-439). nestedScroll은 화면 좌표(손가락 방향)로 값을 넘기므로,
+ * 최신이 아래인 역방향 목록(reverseLayout)이어도 "내용을 위로 밀면 숨고 아래로 끌면 나온다"가 똑같다.
  *
  * 전진 드래그 중 손떨림으로 섞이는 1~2px짜리 역방향 샘플(moonlet #241)은 크기가 아니라 방향으로 거른다:
  * 역방향 샘플이 이어진 합이 [noiseFloorPx]를 넘기 전까지는 반응하지 않고, 넘은 뒤로는 샘플이 아무리 작아도 그만큼
@@ -152,10 +154,10 @@ class ChromeVisibility(
         private set
 
     /**
-     * 대화 화면(맨 아래 입력창)이 떠 있다. 참이면 스크롤해도 상단 바를 숨기지 않고(머리 — 제목·뒤로가 늘 보여야 한다, DV-404),
-     * 폰 하단 탭 바는 치운다(입력창이 화면 맨 아래를 쓴다, DV-411).
+     * 대화 화면(맨 아래 입력창)이 떠 있다. 참이면 폰 하단 탭 바를 치운다(입력창이 화면 맨 아래를 쓴다, DV-411).
+     * 상단 바는 다른 화면과 같은 규칙으로 스크롤에 따라 숨고 나온다(DV-439 — 집주인이 대화 화면의 고정 예외를 원하지 않음).
      */
-    var pinned by mutableStateOf(false)
+    var chatScreen by mutableStateOf(false)
 
     /** 지금 이어지고 있는 역방향(핸들이 아래로) 샘플의 합. 전진 샘플이나 손을 떼면 0이 된다(moonlet #266). */
     private var backwardRun = 0f
@@ -167,7 +169,7 @@ class ChromeVisibility(
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
             if (available.y < 0f) {
                 backwardRun = 0f
-            } else if (!pinned && available.y > 0f) {
+            } else if (available.y > 0f) {
                 backwardRun += available.y
                 if (backwardRun > noiseFloorPx) hidden = (hidden - available.y / maxHidePx).coerceIn(0f, 1f)
             }
@@ -178,13 +180,13 @@ class ChromeVisibility(
             if (consumed.y != 0f) scrollable = true
             // 목록이 끝에 닿아 남은 전진 양(available)도, 이 화면이 스크롤되는 화면이면 마저 숨기는 데 쓴다(DV-428).
             val forward = consumed.y + if (scrollable) available.y.coerceAtMost(0f) else 0f
-            if (!pinned && forward < 0f) hidden = (hidden - forward / maxHidePx).coerceIn(0f, 1f)
+            if (forward < 0f) hidden = (hidden - forward / maxHidePx).coerceIn(0f, 1f)
             return Offset.Zero
         }
 
         override suspend fun onPreFling(available: Velocity): Velocity {
             backwardRun = 0f
-            if (!pinned && hidden > 0f && hidden < 1f && abs(available.y) < settleVelocityPx) {
+            if (hidden > 0f && hidden < 1f && abs(available.y) < settleVelocityPx) {
                 val target = if (hidden > 0.5f) 1f else 0f
                 animate(hidden, target, animationSpec = tween(ChromeSettleMillis)) { value, _ -> hidden = value }
             }

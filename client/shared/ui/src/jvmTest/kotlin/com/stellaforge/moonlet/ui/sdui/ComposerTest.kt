@@ -8,6 +8,9 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import com.stellaforge.moonlet.ui.common.ChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.MoonletTopBar
+import com.stellaforge.moonlet.ui.common.TopBarState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +38,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.ui.UiScreen
@@ -255,6 +259,79 @@ class ComposerTest {
             }
         }
     }
+
+    /**
+     * DV-439: 대화 화면도 상단 바가 다른 화면과 같은 규칙으로 숨고 나온다(DV-428의 고정 예외를 없앰).
+     * 들어가면 맨 아래부터라(stick_bottom, DV-431) 먼저 손가락을 내려 지난 대화를 본 뒤, 위로 밀면 숨고 아래로 끌면 나온다.
+     * 숨든 나오든 입력창은 맨 아래(키보드가 있으면 키보드 바로 위) 같은 자리에서 눌린다.
+     */
+    @Test
+    fun chatScreenTopBarHidesAndShowsWithFingerKeepingComposerAtBottom() {
+        for (keyboardUp in listOf(false, true)) {
+            val h = if (keyboardUp) HEIGHT - 300 else HEIGHT
+            val sent = mutableListOf<String>()
+            val form = mutableStateMapOf<String, JsonElement>("msg" to JsonPrimitive("안녕"))
+            val scope = RenderScope(baseUrl = "", form = form, onCommands = { c -> c.forEach { sent += it["name"]!!.jsonPrimitive.content } },
+                                    onEdit = { id, v -> form[id] = v })
+            val chrome = ChromeVisibility(maxHidePx = 64f)
+            val list = LazyListState()
+            val topBar = TopBarState()
+            val scene = ImageComposeScene(WIDTH, h, Density(1f)) {
+                MoonletTheme(ThemeMode.LIGHT) {
+                    PhoneFrame(topBar = { MoonletTopBar(topBar) }, bottomBar = { Box(Modifier.fillMaxWidth().height(BAR.dp)) },
+                               chrome = chrome, keyboardUp = keyboardUp) {
+                        // 실제 앱(PhoneShell)처럼 상단 바는 화면 틀 한 곳 — 화면이 제목만 올린다.
+                        CompositionLocalProvider(LocalChromeVisibility provides chrome, LocalTopBar provides topBar) {
+                            val s = session(lines = 40)
+                            ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onRefresh = {}, onBack = {})
+                        }
+                    }
+                }
+            }
+            try {
+                frames(scene)
+                val run = Run(scene, sent, form)
+                val composerY = (h - 8 - 24).toFloat()
+                // 끄는 자리는 대화 칸 안(상단 바 64dp 아래 ~ 입력창 위) — 키보드가 있으면 보이는 칸이 340dp뿐이다.
+                drag(scene, from = 100f, dy = 150f)
+                assertEquals(0f, chrome.hidden, "지난 대화를 보려고 아래로 끌면 상단 바는 보인 채")
+                assertTrue(list.canScrollForward, "아래로 끌었으니 맨 아래에서 올라와 있다")
+                drag(scene, from = 250f, dy = -150f)
+                assertEquals(1f, chrome.hidden, "내용을 위로 밀면 상단 바가 숨는다(키보드=$keyboardUp)")
+                run.tap(WIDTH - 44f, composerY)
+                assertEquals(listOf("send"), sent, "숨은 채로도 입력창은 맨 아래 그 자리")
+                drag(scene, from = 100f, dy = 150f)
+                assertEquals(0f, chrome.hidden, "아래로 끌면 다시 나온다")
+                run.tap(WIDTH - 44f, composerY)
+                assertEquals(listOf("send", "send"), sent, "나온 뒤에도 입력창은 맨 아래 그 자리")
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    /**
+     * 손가락을 (80, [from])에 대고 [dy]만큼(음수 = 위로) 천천히 끈 뒤, 플링이 없게 멈췄다가 뗀다.
+     * 가운데가 아닌 왼쪽을 끈다 — 위로 올려 읽는 동안 목록 아래 가운데에 "맨 아래로" 버튼이 뜬다(DV-431).
+     */
+    private fun drag(scene: ImageComposeScene, from: Float, dy: Float) {
+        val start = Offset(80f, from)
+        var t = dragClock
+        scene.sendPointerEvent(PointerEventType.Press, start, type = PointerType.Touch, timeMillis = t)
+        scene.render(t * 1_000_000L)
+        for (i in 1..20) {
+            t += 16
+            scene.sendPointerEvent(PointerEventType.Move, start + Offset(0f, dy * i / 20), type = PointerType.Touch, timeMillis = t)
+            scene.render(t * 1_000_000L)
+        }
+        t += 500
+        scene.sendPointerEvent(PointerEventType.Move, start + Offset(0f, dy), type = PointerType.Touch, timeMillis = t)
+        scene.sendPointerEvent(PointerEventType.Release, start + Offset(0f, dy), type = PointerType.Touch, timeMillis = t)
+        repeat(20) { t += 16; scene.render(t * 1_000_000L) }
+        dragClock = t + 1000
+    }
+
+    private var dragClock = 10_000L
 
     @Test
     fun richRunsBoldItalicCodeLink() {
