@@ -3,7 +3,7 @@
 
 실제 CLI처럼 stdin의 stream-json 한 줄을 읽고 stream-json 줄을 내보낸다. 부를 때마다 argv·env·cwd를
 `MOONLET_FAKE_CC_LOG`(JSON 줄)에 남긴다. 시나리오는 메시지 글의 낱말로 고른다:
-  #text #tool #write #slow #subagent #unknown #protected #choice #badchoice #error #compact #workflow #cc
+  #text #tool #write #slow #subagent #unknown #protected #choice #badchoice #error #compact #workflow #cc #tf
 `--resume`으로 불렸고 `MOONLET_FAKE_CC_EMPTY_RESUME`가 있으면 빈 대화에 붙은 것처럼 빈 result만 낸다.
 """
 
@@ -52,8 +52,14 @@ def run_hook(argv, tool_name, tool_input) -> dict:
 
 
 def call_mcp_tool(argv, name, arguments) -> dict:
-    """`--mcp-config`의 moonlet 서버를 실제 claude처럼 띄워(env 물려줌) 도구 하나를 부르고 result를 돌려준다."""
-    conf = json.load(open(arg(argv, "--mcp-config")))["mcpServers"]["moonlet"]
+    """`--mcp-config`들에서 그 서버(`moonlet` 또는 `moonlet_tf:<도구>`)를 실제 claude처럼 띄워(env 물려줌) 도구 하나를 부르고 result를 돌려준다."""
+    server, _, tool = name.rpartition(":")
+    server = server or "moonlet"
+    confs = {}
+    for i, a in enumerate(argv):
+        if a == "--mcp-config":
+            confs.update(json.load(open(argv[i + 1])).get("mcpServers", {}))
+    conf, name = confs[server], tool
     env = {**os.environ, **conf.get("env", {})}
     reqs = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
@@ -188,6 +194,12 @@ def main() -> int:
         out = subprocess.run([sys.executable, os.environ["MOONLET_CC_TOOL"], *args], capture_output=True, text=True, timeout=60)
         emit(text(f"도구: {out.returncode} {out.stdout.strip()}"))
         emit(result("cc"))
+        return 0
+    if "#tf " in prompt:  # tf 창구 도구를 부른다: "#tf <도구> <JSON 인자>"(AR-32)
+        tool, _, raw = prompt.split("#tf ", 1)[1].splitlines()[0].partition(" ")
+        res = call_mcp_tool(argv, f"moonlet_tf:{tool}", json.loads(raw or "{}"))
+        emit(text(f"tf: {'오류 ' if res.get('isError') else ''}{res['content'][0]['text']}"))
+        emit(result("tf"))
         return 0
     if "#secret" in prompt:
         hook = run_hook(argv, "Bash", {"command": "cat ~/srv/moonlet/secrets/cc-engine.token"})

@@ -24,3 +24,4 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = ["live: 바깥 서비스를 진짜로 부르는 확인(`pytest -m live`일 때만 돈다)"]

@@ -60,7 +60,20 @@ ASK_PERMISSION = {**ASK, "id": 5, "session_id": 4, "kind": "permission",
                               "choices": ["allow", "deny", "always"]}}
 ASK_CHOICE = {**ASK, "id": 6, "session_id": 4, "kind": "choice",
               "payload": {"question": "로그를 어디까지 지울까요?", "choices": ["7일 넘은 것", "30일 넘은 것", "지우지 않기"], "free": True}}
-ASKS = {2: [ASK], 4: [ASK_PERMISSION, ASK_CHOICE]}
+# tf 창구(AR-32): Claude가 tf에 보내려는 지시의 확인 카드 — 세션 8(목록에는 넣지 않는다)
+ASK_TF_SEND = {**ASK, "id": 8, "session_id": 8, "kind": "tf_send",
+               "payload": {"title": "그리핀 대화 화면의 첨부 상한을 20개로 올려 달라",
+                           "preview": "지금 그리핀은 한 번에 파일 5개까지만 붙일 수 있다.\n집주인이 사진 여러 장을 한 번에 보내려다 막혔다.\n상한을 20개로 올리고 하나씩 올리는 방식으로 바꿔 달라.",
+                           "files": ["화면.png"], "priority": "P2", "choices": ["보내기", "고쳐 쓰기"], "free": True}}
+ASKS = {2: [ASK], 4: [ASK_PERMISSION, ASK_CHOICE], 8: [ASK_TF_SEND]}
+TF_SESSION = _s(8, "tf에 첨부 상한 맡기기", "running", "", 60)
+TF_EVENTS = [
+    _ev(1, "user", {"text": "첨부 상한 올리는 거 tf에 맡겨 줘"}, 8),
+    _ev(2, "text", {"text": "지시 초안을 썼어요. 확인 카드에서 [보내기]를 눌러 주세요."}, 8),
+    _ev(3, "tf_ticket", {"ticket": "LEADER-301", "title": "그리핀 로그 화면 정리", "node": "moonlet:/"}, 8),
+    _ev(4, "tf_notice", {"items": [{"ticket": "UP-120", "kind": "report", "title": "PR 머지"}], "wake": "pending"}, 8),
+    _ev(5, "tf_ask", {"ticket": "UP-121", "title": "앱 배포할까요", "kind": "decision", "choices": ["채택", "기각"]}, 8),
+]
 
 # 긴 마크다운 답(DV-411): 실제 Claude 답처럼 굵게·기울임·인라인 코드·제목·목록·표·코드 블록·링크를 한 답에 다 담는다.
 # 목록(SESSIONS)에는 넣지 않고 세션 화면에서만 연다 — 목록 그림을 바꾸지 않게.
@@ -159,7 +172,7 @@ class FakeEngine:
 
     def session(self, sid):
         self._go("session", sid)
-        s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, MODEL_AFTER] if s["id"] == sid), None)
+        s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER] if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
         return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": ASKS.get(sid, [])}
@@ -182,6 +195,8 @@ class FakeEngine:
         if sid == 7:  # 붙여 넣은 대화 링크(DV-437): 내 말풍선 안에서 누른다
             return [_ev(1, "user", {"text": "체크리스트 정렬 고친 대화 참고해: moonlet://admin.cc/session?s=3"}, 7),
                     _ev(2, "text", {"text": "그 대화([그리핀 대화 #3](moonlet://admin.cc/session?s=3))에서 고친 정렬 기준을 홈 화면에도 맞췄어요."}, 7)]
+        if sid == 8:
+            return TF_EVENTS[-limit:]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)

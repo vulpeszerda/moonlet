@@ -22,6 +22,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, Field
 
 from . import VERSION
+from .backends import BACKENDS
+from .backends import view as backends_view
 from .config import EngineConfig
 from .runner import Engine, EngineError
 from .store import Store
@@ -49,11 +51,34 @@ class RepoIn(BaseModel):
 
 
 class SessionIn(BaseModel):
-    repo_id: int
+    repo_id: int = 0  # backend가 레포를 고르는 것(pick == "repo")일 때만
     text: str = Field(default="", max_length=20000)  # 맡긴 파일만으로 시작할 때는 비어도 된다(DV-432)
     files: list[str] = Field(default_factory=list, max_length=MAX_FILES)
-    model: str | None = Field(default=None, max_length=60)
+    model: str | None = Field(default=None, max_length=100)
     effort: str | None = Field(default=None, max_length=20)
+    tf_root: str | None = Field(default=None, max_length=40)  # tf 티켓에서 이어 얘기하기(AR-32 4.6)
+    backend: str = Field(default="claude", max_length=20)
+    system_prompt: str | None = Field(default=None, max_length=20000)
+
+
+class TfItem(BaseModel):
+    ticket: str = Field(max_length=40)
+    kind: str = Field(default="report", max_length=20)  # report · decision · done(뿌리 지시가 끝남)
+    title: str = Field(default="", max_length=300)
+    choices: list[str] = Field(default_factory=list, max_length=10)
+    question: str = Field(default="", max_length=2000)
+
+
+class TfNotifyIn(BaseModel):
+    """서버 tf watch가 연결된 지시의 소식을 넘긴다(AR-32 4.2)."""
+    items: list[TfItem] = Field(min_length=1, max_length=20)
+
+
+class TfHookIn(BaseModel):
+    session: int
+    turn: int
+    op: str = Field(max_length=20)
+    args: dict = {}
 
 
 class MessageIn(BaseModel):
@@ -72,8 +97,9 @@ class AnswerIn(BaseModel):
 
 
 class OptionsIn(BaseModel):
-    model: str | None = Field(default=None, max_length=60)
+    model: str | None = Field(default=None, max_length=100)
     effort: str | None = Field(default=None, max_length=20)
+    system_prompt: str | None = Field(default=None, max_length=20000)  # openrouter만
 
 
 class CloseIn(BaseModel):
@@ -208,14 +234,26 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         return Response(status_code=204)
 
     # ── 세션 ──
+    @app.get("/v1/backends")
+    def backends(request: Request):
+        return [backends_view(b) for b in BACKENDS.values()]
+
+    @app.get("/v1/openrouter/models")
+    async def openrouter_models(request: Request, q: str = "", limit: int = 30):
+        b = BACKENDS["openrouter"]
+        await b.catalog(eng(request))
+        return b.search(eng(request), q, max(1, min(limit, 100)))
+
     @app.get("/v1/sessions")
-    def sessions(request: Request, status: str | None = None, limit: int = 50):
+    def sessions(request: Request, status: str | None = None, limit: int = 50, backend: str | None = None):
         e = eng(request)
-        return [e.summary(s) for s in e.store.sessions(status, max(1, min(limit, 200)))]
+        return [e.summary(s) for s in e.store.sessions(status, max(1, min(limit, 200)), backend)]
 
     @app.post("/v1/sessions")
     async def create_session(request: Request, body: SessionIn):
-        return {"session": eng(request).create_session(body.repo_id, body.text, body.model, body.effort, files=body.files)}
+        return {"session": eng(request).create_session(body.repo_id, body.text, body.model, body.effort, files=body.files,
+                                                       tf_root=body.tf_root, backend=body.backend,
+                                                       system_prompt=body.system_prompt)}
 
     @app.get("/v1/sessions/{sid}")
     def session(request: Request, sid: int):
@@ -269,6 +307,15 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     def reopen(request: Request, sid: int):
         return {"session": eng(request).reopen(sid)}
 
+    # ── tf 창구 (AR-32) ──
+    @app.get("/v1/tf/links")
+    def tf_links(request: Request, session: int | None = None):
+        return eng(request).store.tf_links(session)
+
+    @app.post("/v1/sessions/{sid}/tf")
+    def tf_notify(request: Request, sid: int, body: TfNotifyIn):
+        return eng(request).tf.notify(sid, [i.model_dump() for i in body.items])
+
     @app.post("/v1/asks/{ask_id}")
     def answer(request: Request, ask_id: int, body: AnswerIn):
         return eng(request).answer(ask_id, body.choice)
@@ -321,6 +368,10 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.post("/v1/hook/choice")
     async def hook_choice(request: Request, body: ChoiceIn):
         return await eng(request).choice(body.session, body.turn, body.question, body.options)
+
+    @app.post("/v1/hook/tf")
+    async def hook_tf(request: Request, body: TfHookIn):
+        return await eng(request).tf.tool(body.session, body.turn, body.op, body.args)
 
     # ── 그리핀 스킬 (훅 토큰, DV-436) ──
     @app.post("/v1/hook/file")

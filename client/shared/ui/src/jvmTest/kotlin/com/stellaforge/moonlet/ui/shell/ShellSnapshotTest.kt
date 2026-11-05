@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import com.stellaforge.moonlet.ui.common.SnackbarSpot
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -72,6 +75,10 @@ class ShellSnapshotTest {
         val scrollUp: Boolean = false,
         // 상단 바·탭 바를 이만큼 숨긴 채 그린다(0=다 보임~1=다 숨음, #266). null이면 숨김 없는 틀.
         val hidden: Float? = null,
+        // 이 글로 스낵바를 띄운 채 그린다(DV-444 — 스낵바가 탭 바를 따라 움직이는지, 입력창을 가리지 않는지).
+        val snack: String? = null,
+        // 넓은 화면 틀(사이드바, 하단 탭 바 없음)로 그린다.
+        val wide: Boolean = false,
     )
 
     private class Who(val me: Me, val badges: Map<String, Int>)
@@ -115,6 +122,15 @@ class ShellSnapshotTest {
             Shot("cc-hidden-0", owner, "admin.cc", screen(dir, "admin-cc-session"), hidden = 0f),
             Shot("cc-hidden-50", owner, "admin.cc", screen(dir, "admin-cc-session"), hidden = 0.5f),
             Shot("cc-hidden-100", owner, "admin.cc", screen(dir, "admin-cc-session"), hidden = 1f),
+            // 스낵바는 탭 바 바로 위에 뜨고, 탭 바가 숨는 만큼 같이 내려온다(DV-444). 대화 화면은 입력창 위.
+            Shot("tf-snack-0", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 0f, snack = SNACK),
+            Shot("tf-snack-50", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 0.5f, snack = SNACK),
+            Shot("tf-snack-100", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 1f, snack = SNACK),
+            Shot("cc-snack-0", owner, "admin.cc", screen(dir, "admin-cc-session"), hidden = 0f, snack = SNACK),
+            Shot("cc-snack-100", owner, "admin.cc", screen(dir, "admin-cc-session"), hidden = 1f, snack = SNACK),
+            // 넓은 화면(사이드바): 탭 바가 없어 화면 아래, 대화 화면은 입력창 위.
+            Shot("wide-tf-snack", owner, "tf", screen(dir, "tf"), snack = SNACK, wide = true),
+            Shot("wide-cc-snack", owner, "admin.cc", screen(dir, "admin-cc-session"), snack = SNACK, wide = true),
         )
         val images = shots.associate { it.name to draw(it) }
         images.forEach { (name, image) -> File(out, "shell-$name.phone.png").writeBytes(png(image)) }
@@ -123,6 +139,10 @@ class ShellSnapshotTest {
         File(out, "shell-notices.png").writeBytes(png(sideBySide(listOf("notices", "family-notices").map(images::getValue))))
         File(out, "shell-hidden.png").writeBytes(png(sideBySide(listOf("tf-hidden-0", "tf-hidden-50", "tf-hidden-100").map(images::getValue))))
         File(out, "shell-cc-hidden.png").writeBytes(png(sideBySide(listOf("cc-hidden-0", "cc-hidden-50", "cc-hidden-100").map(images::getValue))))
+        File(out, "shell-snack.png").writeBytes(
+            png(sideBySide(listOf("tf-snack-0", "tf-snack-50", "tf-snack-100", "cc-snack-0", "cc-snack-100").map(images::getValue))),
+        )
+        File(out, "shell-wide-snack.png").writeBytes(png(sideBySide(listOf("wide-tf-snack", "wide-cc-snack").map(images::getValue))))
         File(out, "shell-layers.png").writeBytes(
             png(sideBySide(listOf("home", "home-dark", "tf", "tf-dark", "tf-scrolled", "todo-end", "tf-ticket-end", "cc-session", "cc-session-up").map(images::getValue))),
         )
@@ -145,8 +165,10 @@ class ShellSnapshotTest {
     private fun screen(dir: File, name: String): UiScreen = json.decodeFromString(File(dir, "json/$name.json").readText())
 
     private fun draw(shot: Shot): Image {
-        val scene = ImageComposeScene(WIDTH * DENSITY, HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
-            MoonletTheme(if (shot.dark) ThemeMode.DARK else ThemeMode.LIGHT, 1f) { Phone(shot) }
+        val width = if (shot.wide) WIDE_WIDTH else WIDTH
+        val height = if (shot.wide) WIDE_HEIGHT else HEIGHT
+        val scene = ImageComposeScene(width * DENSITY, height * DENSITY, Density(DENSITY.toFloat())) {
+            MoonletTheme(if (shot.dark) ThemeMode.DARK else ThemeMode.LIGHT, 1f) { if (shot.wide) Wide(shot) else Phone(shot) }
         }
         try {
             // 상단 바 색은 화면이 바탕(bg_grouped)·스크롤을 올린 뒤 바뀌며 움직인다(#181) — 프레임을 이어 그려 다 바뀐 뒤를 본다.
@@ -169,9 +191,12 @@ class ShellSnapshotTest {
         val stacked = active != shot.selected
         val topBar = remember { TopBarState() }
         val chrome = remember { shot.hidden?.let(::chromeHidden) }
+        val snackbar = remember { SnackbarSpot() }
+        ShowSnack(shot, snackbar)
         PhoneFrame(
             topBar = { MoonletTopBar(topBar, fallbackTitle = shot.title, fallbackBack = if (stacked) ({}) else null) },
             bottomBar = { PhoneBar(tabs, active) {} },
+            snackbar = snackbar,
             chrome = chrome,
         ) {
             val screen = shot.screen
@@ -197,6 +222,33 @@ class ShellSnapshotTest {
                 }
             }
         }
+    }
+
+    /** 앱 넓은 화면과 같은 틀(WideFrame): 고정 사이드바 · 화면. 탭 바가 없어 스낵바는 화면 아래(대화 화면은 입력창 위). */
+    @Composable
+    private fun Wide(shot: Shot) {
+        val snackbar = remember { SnackbarSpot() }
+        ShowSnack(shot, snackbar)
+        WideFrame(sidebar = { Sidebar(shot.who.me, shot.selected) {} }, snackbar = snackbar) {
+            val screen = shot.screen!!
+            val entry = remember { UiEntry(screen.route, screen.params).also { it.show(screen, keepEdits = false) } }
+            val scope = remember { RenderScope(baseUrl = "", form = entry.form, onCommands = {}, onEdit = { _, _ -> }) }
+            ServerScreenContent(
+                screen = screen,
+                title = screen.title,
+                scope = scope,
+                listState = remember { LazyListState() },
+                loading = false,
+                error = null,
+                onRefresh = {},
+                onBack = null,
+            )
+        }
+    }
+
+    @Composable
+    private fun ShowSnack(shot: Shot, snackbar: SnackbarSpot) {
+        shot.snack?.let { LaunchedEffect(it) { snackbar.host.showSnackbar(it, withDismissAction = true, duration = SnackbarDuration.Indefinite) } }
     }
 
     /** [hidden]만큼 숨은 [ChromeVisibility] — 목록이 그 비율만큼 전진 스크롤한 것으로 만든다. */
@@ -231,8 +283,11 @@ class ShellSnapshotTest {
             InboxMessage("n2", "app_update", "Moonlet 업데이트", "Android 0.1.17이 나왔어요", "2026-10-29T01:00:00Z"),
             InboxMessage("m1", "message", "엄마: 장보기", "우유랑 계란 사 왔어요", "2026-10-28T08:05:00Z", senderId = 1, senderName = "엄마"),
         )
+        const val SNACK = "할 일을 끝냈어요"
         const val WIDTH = 360
         const val HEIGHT = 780
+        const val WIDE_WIDTH = 1024
+        const val WIDE_HEIGHT = 700
         const val TOP_BAR = 64
         const val DENSITY = 2
         const val FRAME_NANOS = 16_000_000L

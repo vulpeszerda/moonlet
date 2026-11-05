@@ -1,0 +1,270 @@
+"""그리핀 ↔ tf 창구(설계 AR-32 7절 PR-2 시험): 가짜 tf CLI + 가짜 claude로 엔진을 끝에서 끝까지.
+
+가짜 claude가 실제 claude처럼 `moonlet_tf` MCP 서버를 띄워 도구를 부른다(`#tf <도구> <JSON>`).
+가짜 tf CLI는 받은 인자를 calls.jsonl에 남기고 정해 둔 JSON을 낸다. 운영 tf·운영 엔진에는 닿지 않는다.
+"""
+
+import json
+import stat
+import sys
+import time
+
+import pytest
+
+from moonlet_server.ccengine import hook
+from moonlet_server.ccengine.gate import tf_shell_send
+from moonlet_server.ccengine.tflink import wake_prompt
+
+from moonlet_server.ccengine.config import EngineConfig
+
+from test_ccengine import FAKE, EngineRunner, _on_loop, _wait_ask, fake_calls, git_repo, eng, repo  # noqa: F401
+
+FAKE_TF = r'''#!{python}
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+args = sys.argv[1:]
+with open(os.path.join(here, "calls.jsonl"), "a") as f:
+    f.write(json.dumps({{"args": args, "cwd": os.getcwd()}}, ensure_ascii=False) + "\n")
+pos = [a for a in args if not a.startswith("--")]
+cmd = pos[2]
+if cmd == "send":
+    for a in args:
+        if a.startswith("--attach="):
+            p = a.split("=", 1)[1]
+            open(os.path.join(here, "sent-" + os.path.basename(p)), "wb").write(open(p, "rb").read())
+    out = {{"id": "LEADER-77"}}
+elif cmd == "board":
+    out = {{"inbox": [{{"id": "UP-5", "kind": "decision", "title": "배포할까요", "from": "/Leader",
+                       "choices": ["채택", "기각"], "body": {{"question": "지금 배포할까요?"}}}}]}}
+elif cmd == "show":
+    out = {{"id": pos[-1], "title": "보고 제목", "kind": "report", "status": "todo", "from_addr": "/Leader", "to_addr": "@up",
+           "body": {{"summary": "다 했어요"}}, "result": None, "trace": "/:LEADER-77",
+           "attachments": [{{"hash": "sha256:" + "a" * 64, "name": "그림.html"}}], "thread": []}}
+elif cmd == "attachment":
+    out = {{"path": "/tmp/tf-attach/그림.html"}}
+else:
+    out = {{}}
+print(json.dumps(out, ensure_ascii=False))
+'''
+
+
+@pytest.fixture
+def cfg(tmp_path, monkeypatch):
+    monkeypatch.setenv("MOONLET_FAKE_CC_LOG", str(tmp_path / "fake.log"))
+    base_cfg = EngineConfig(
+        data_dir=tmp_path / "data/cc", token_file=tmp_path / "token", worktrees_dir=tmp_path / "worktrees",
+        repo_root=tmp_path, forbidden_roots=[tmp_path / "srv"], claude_bin=f"{sys.executable} {FAKE}",
+        ask_timeout=10, ping_seconds=0.5,
+    )
+    d = tmp_path / "tfbin"
+    d.mkdir()
+    cli = d / "taskforce"
+    cli.write_text(FAKE_TF.format(python=sys.executable))
+    cli.chmod(cli.stat().st_mode | stat.S_IEXEC)
+    inst = tmp_path / "moonlet-tf"
+    inst.mkdir()
+    nodes = tmp_path / "nodes.toml"
+    nodes.write_text(f'[[nodes]]\nid = "moonlet:/"\npath = "{inst}"\nparent = ""\ncli = "{cli}"\n\n'
+                     f'[[nodes]]\nid = "tftf:/"\npath = "/nowhere"\nparent = ""\ncli = "/nowhere/taskforce"\n')
+    base_cfg.tf_nodes_file = nodes
+    base_cfg.wake_batch, base_cfg.wake_gap = 0.3, 0.3
+    return base_cfg
+
+
+def tf_calls(tmp_path) -> list[list[str]]:
+    f = tmp_path / "tfbin/calls.jsonl"
+    return [json.loads(ln)["args"] for ln in f.read_text().splitlines()] if f.exists() else []
+
+
+def _tf(eng, sid, tool, args=None, answer=None):
+    """세션에 `#tf` 턴을 보낸다. answer가 있으면 확인 카드에 그 답을 한다. Claude가 받은 도구 결과를 돌려준다."""
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": f"#tf {tool} {json.dumps(args or {}, ensure_ascii=False)}"})
+    if answer is not None:
+        ask = _wait_ask(eng, sid)
+        assert ask["kind"] == "tf_send"
+        eng.post(f"/v1/asks/{ask['id']}", {"choice": answer})
+    eng.wait_idle(sid)
+    out = [e for e in eng.events(sid) if e["kind"] == "text"][-1]["data"]["text"].removeprefix("tf: ")
+    err = out.startswith("오류 ")
+    return err, json.loads(out.removeprefix("오류 "))
+
+
+def _session(eng, repo, text="#text 시작"):
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": text})["session"]["id"]
+    eng.wait_idle(sid)
+    return sid
+
+
+def test_send_needs_card_then_links(eng, repo, tmp_path):
+    sid = _session(eng, repo)
+    up = eng.post(f"/v1/sessions/{sid}/files", {"name": "화면.png", "data": "aGVsbG8="})
+    args = {"title": "그리핀 화면을 고쳐 달라", "body": "배경 한 줄.\n둘째 줄.\n셋째 줄.\n넷째 줄.", "files": [up["file_id"]],
+            "priority": "P2"}
+
+    err, out = _tf(eng, sid, "send", args, answer="고쳐 쓰기")  # 카드에서 [고쳐 쓰기] → 보내지 않는다
+    assert not err and out["sent"] is False and "고쳐" in out["message"]
+    assert not [c for c in tf_calls(tmp_path) if "send" in c]
+    ask = [e for e in eng.events(sid) if e["kind"] == "ask"][-1]["data"]
+    assert ask["title"] == "그리핀 화면을 고쳐 달라" and ask["preview"] == "배경 한 줄.\n둘째 줄.\n셋째 줄." and ask["files"]
+
+    err, out = _tf(eng, sid, "send", args, answer="보내기")
+    assert not err and out == {**out, "ok": True, "sent": True, "ticket": "LEADER-77"}
+    (call,) = [c for c in tf_calls(tmp_path) if "send" in c]
+    assert call[:2] == ["human", f"--via=그리핀 세션 {sid}"] and call[2].endswith("moonlet-tf")  # 루트 노드, --user 없음
+    assert "--priority=P2" in call and call[-1] == "그리핀 화면을 고쳐 달라\n\n" + args["body"]
+    attach = [a.split("=", 1)[1] for a in call if a.startswith("--attach=")]
+    assert len(attach) == 1 and attach[0].startswith("/") and attach[0].endswith("화면.png")  # file_id → 절대 경로
+    assert (tmp_path / "tfbin" / ("sent-" + attach[0].rsplit("/", 1)[1])).read_bytes() == b"hello"
+    ev = [e for e in eng.events(sid) if e["kind"] == "tf_ticket"]
+    assert [e["data"] for e in ev] == [{"ticket": "LEADER-77", "title": "그리핀 화면을 고쳐 달라", "node": "moonlet:/"}]
+    (link,) = eng.get("/v1/tf/links")
+    assert (link["session_id"], link["root"], link["origin"], link["node"], link["session_status"]) == (sid, "LEADER-77", "send", "moonlet:/", "idle")
+
+
+def test_send_rejects_bad_input_without_card(eng, repo, tmp_path):
+    sid = _session(eng, repo)
+    err, out = _tf(eng, sid, "send", {"title": "제목", "body": "본문", "files": ["../../etc/passwd"]})
+    assert err and "붙일 파일" in out["error"]
+    err, out = _tf(eng, sid, "send", {"title": "", "body": "본문"})
+    assert err and "title" in out["error"]
+    assert not [e for e in eng.events(sid) if e["kind"] == "ask"] and not tf_calls(tmp_path)
+
+
+def test_show_inbox_and_answer_card_only(eng, repo, tmp_path):
+    sid = _session(eng, repo)
+    err, out = _tf(eng, sid, "show", {"ticket": "UP-9"})
+    assert not err and out["ticket"]["body"] == "summary: 다 했어요" and out["ticket"]["trace"] == "/:LEADER-77"
+    assert out["ticket"]["attachments"] == [{"name": "그림.html", "path": "/tmp/tf-attach/그림.html"}]
+    err, out = _tf(eng, sid, "inbox")
+    assert not err and [i["id"] for i in out["inbox"]] == ["UP-5"] and out["inbox"][0]["choices"] == ["채택", "기각"]
+    err, out = _tf(eng, sid, "answer", {"ticket": "UP-5"})
+    assert not err and "집주인" in out["message"]
+    (card,) = [e["data"] for e in eng.events(sid) if e["kind"] == "tf_ask"]
+    assert card["ticket"] == "UP-5" and card["choices"] == ["채택", "기각"] and "지금 배포할까요" in card["question"]
+    assert not [c for c in tf_calls(tmp_path) if "apply" in c or "answer" in c]  # Claude는 답하지 못한다
+    err, out = _tf(eng, sid, "answer", {"ticket": "UP-6"})
+    assert err and "기다리는 티켓이 아니다" in out["error"]
+    # 서버 토큰으로는 tf 창구를 못 부른다(세션 밖에서 흉내 못 냄)
+    assert eng.http.post("/v1/hook/tf", json={"session": sid, "turn": 1, "op": "inbox"}).status_code == 403
+
+
+def _wakes(eng, sid):
+    return [e for e in eng.events(sid) if e["kind"] == "tf_wake"]
+
+
+def test_notify_batches_into_one_wake_turn(eng, repo, tmp_path):
+    sid = _session(eng, repo)
+    turns = len(fake_calls(tmp_path))
+    eng.post(f"/v1/sessions/{sid}/tf", {"items": [{"ticket": "UP-1", "kind": "report", "title": "첫 보고"}]})
+    r = eng.post(f"/v1/sessions/{sid}/tf", {"items": [{"ticket": "UP-2", "kind": "decision", "title": "결정",
+                                                        "choices": ["채택", "기각"], "question": "할까요?"}]})
+    assert r == {"ok": True, "wake": "pending"}
+    assert [e["data"]["ticket"] for e in eng.events(sid) if e["kind"] == "tf_ask"] == ["UP-2"]  # 결정 카드는 바로
+    eng.wait(lambda: _wakes(eng, sid), what="깨우기")
+    eng.wait_idle(sid)
+    (w,) = _wakes(eng, sid)
+    assert [i["ticket"] for i in w["data"]["items"]] == ["UP-1", "UP-2"]  # 2분(시험 0.3초) 모아 한 턴
+    calls = fake_calls(tmp_path)
+    assert len(calls) == turns + 1 and calls[-1]["prompt"] == wake_prompt(w["data"]["items"])
+    assert "mcp__moonlet_tf__show" in calls[-1]["prompt"]
+    assert [e for e in eng.events(sid) if e["kind"] == "user"][-1]["data"]["text"] == "#text 시작"  # 말풍선을 만들지 않는다
+
+
+def test_wake_gap_and_caps(cfg, tmp_path):
+    cfg.wake_gap, cfg.wake_per_session, cfg.wake_total = 1.5, 2, 3
+    eng = EngineRunner(cfg)
+    try:
+        rid = eng.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/demo"))})["id"]
+        a = eng.post("/v1/sessions", {"repo_id": rid, "text": "#text a"})["session"]["id"]
+        b = eng.post("/v1/sessions", {"repo_id": rid, "text": "#text b"})["session"]["id"]
+        eng.wait_idle(a), eng.wait_idle(b)
+        item = lambda t: {"items": [{"ticket": t, "kind": "report", "title": t}]}  # noqa: E731
+        eng.post(f"/v1/sessions/{a}/tf", item("UP-1"))
+        eng.wait(lambda: _wakes(eng, a), what="첫 깨우기")
+        first = _wakes(eng, a)[0]["at"]
+        eng.wait_idle(a)
+        eng.post(f"/v1/sessions/{a}/tf", item("UP-2"))
+        eng.wait(lambda: len(_wakes(eng, a)) == 2, what="둘째 깨우기")
+        assert _wakes(eng, a)[1]["at"] - first >= 1.4  # 직전 깨우기 뒤 10분(시험 1.5초) 간격
+        eng.wait_idle(a)
+        eng.post(f"/v1/sessions/{a}/tf", item("UP-3"))  # 세션당 상한(시험 2)
+        un = eng.wait(lambda: [e for e in eng.events(a) if e["kind"] == "tf_unwoken"], what="못 깨움")
+        assert un[0]["data"]["reason"] == "limit" and "한도" in un[0]["data"]["text"] and len(_wakes(eng, a)) == 2
+        eng.post(f"/v1/sessions/{b}/tf", item("UP-4"))
+        eng.wait(lambda: _wakes(eng, b), what="b 깨우기")
+        eng.wait_idle(b)
+        eng.post(f"/v1/sessions/{b}/tf", item("UP-5"))  # 전체 상한(시험 3) — b는 1번뿐이어도
+        eng.wait(lambda: [e for e in eng.events(b) if e["kind"] == "tf_unwoken"], timeout=10, what="전체 상한")
+    finally:
+        eng.stop()
+
+
+def test_closed_session_only_notices(eng, repo, tmp_path):
+    sid = _session(eng, repo)
+    eng.post(f"/v1/sessions/{sid}/close")
+    turns = len(fake_calls(tmp_path))
+    r = eng.post(f"/v1/sessions/{sid}/tf", {"items": [{"ticket": "UP-1", "kind": "decision", "title": "결정"}]})
+    assert r["wake"] == "closed"
+    time.sleep(0.8)
+    assert not _wakes(eng, sid) and len(fake_calls(tmp_path)) == turns
+    assert [e["data"]["wake"] for e in eng.events(sid) if e["kind"] == "tf_notice"] == ["closed"]
+    assert [e["kind"] for e in eng.events(sid)].count("tf_ask") == 1  # 결정 카드는 남는다
+
+
+def test_busy_session_queues_wake(eng, repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("MOONLET_FAKE_CC_SLOW", "1.2")
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#slow"})["session"]["id"]
+    eng.wait(lambda: eng.session(sid)["session"]["status"] == "running", what="running")
+    eng.post(f"/v1/sessions/{sid}/tf", {"items": [{"ticket": "UP-1", "kind": "report", "title": "보고"}]})
+    eng.wait(lambda: _wakes(eng, sid), what="깨우기")
+    assert eng.session(sid)["session"]["pending"] == 1  # 도는 턴 뒤 대기열
+    eng.wait_idle(sid, timeout=30)
+    calls = fake_calls(tmp_path)
+    assert calls[-2]["prompt"] == "#slow" and calls[-1]["prompt"].startswith("(Moonlet 안내) 이 대화에서 tf에 맡긴 일")
+
+
+def test_one_wake_turn_at_a_time(eng, repo):
+    desk = eng.engine.tf
+    a, b = _session(eng, repo), _session(eng, repo)
+    desk.waking = {a}
+    eng.engine.tasks[a] = _on_loop(eng, lambda: eng.engine.loop.create_task(__import__("asyncio").sleep(5)))
+    assert desk._other_waking(b) and not desk._other_waking(a)
+    eng.engine.tasks.pop(a).cancel()
+    assert not desk._other_waking(b)  # 그 턴이 끝나면 다음 세션 차례
+
+
+def test_restart_rebatches_pending_notices(cfg, tmp_path):
+    cfg.wake_batch = 60  # 첫 엔진에서는 깨우기 전에 끈다
+    eng = EngineRunner(cfg)
+    try:
+        rid = eng.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/demo"))})["id"]
+        sid = eng.post("/v1/sessions", {"repo_id": rid, "text": "#text a"})["session"]["id"]
+        eng.wait_idle(sid)
+        eng.post(f"/v1/sessions/{sid}/tf", {"items": [{"ticket": "UP-1", "kind": "report", "title": "보고"}]})
+    finally:
+        eng.stop()
+    cfg.wake_batch = 0.3
+    eng = EngineRunner(cfg)
+    try:
+        w = eng.wait(lambda: _wakes(eng, sid), what="재시작 뒤 깨우기")
+        assert [i["ticket"] for i in w[0]["data"]["items"]] == ["UP-1"]
+    finally:
+        eng.stop()
+
+
+def test_continue_links_tf_root(eng, repo):
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text tf 티켓 LEADER-12를 이어 얘기한다", "tf_root": "LEADER-12"})["session"]["id"]
+    (link,) = eng.get("/v1/tf/links", params={"session": sid})
+    assert (link["root"], link["origin"]) == ("LEADER-12", "continue")
+    assert eng.http.post("/v1/sessions", json={"repo_id": repo["id"], "text": "x", "tf_root": "rm -rf"}).status_code == 400
+
+
+def test_gate_blocks_shell_tf_send():
+    for cmd in ("taskforce human . send --title x -- y", "/Users/x/.venv/bin/taskforce human --via=a /p apply -",
+                "cd ~/workspace/moonlet && bin/taskforce human . answer UP-1"):
+        assert tf_shell_send(cmd)
+        decision, reason = hook.decide({"tool_name": "Bash", "tool_input": {"command": cmd}}, {})
+        assert decision == "deny" and "mcp__moonlet_tf__send" in reason
+    for cmd in ("taskforce human . board", "taskforce human . show UP-1", "ls taskforce"):
+        assert not tf_shell_send(cmd)  # 읽기는 막지 않는다
+        assert hook.decide({"tool_name": "Bash", "tool_input": {"command": cmd}}, {})[0] == "allow"
