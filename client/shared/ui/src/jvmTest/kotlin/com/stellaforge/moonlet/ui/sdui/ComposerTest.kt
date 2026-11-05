@@ -3,6 +3,9 @@ package com.stellaforge.moonlet.ui.sdui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import com.stellaforge.moonlet.ui.shell.PhoneFrame
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
@@ -43,7 +46,8 @@ import kotlin.test.assertTrue
 
 /**
  * 화면 맨 아래 고정 입력창(렌더러 8 composer, 설계 AR-30 11.2 · LEADER-441).
- * 폰 360×640dp, 떠 있는 탭 바 76dp(#181). 입력창 줄(높이 약 56dp)의 가운데는 아래에서 76 + 8 + 28dp.
+ * 폰 360×640dp, 떠 있는 탭 바 76dp(#181). 입력창은 48dp 알약(DV-404)이라 가운데가 아래에서 76 + 8 + 24dp —
+ * 누르는 자리(76 + 8 + 28dp)는 그 안에 든다.
  */
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class ComposerTest {
@@ -172,6 +176,39 @@ class ComposerTest {
         }
     }
 
+    /**
+     * DV-404: 실제 화면 틀(PhoneFrame)에 넣고 키보드가 올라온 상태. 앱 뿌리가 이미 본문을 키보드 위에서 끝내므로(보이는 높이 [h]),
+     * 입력창은 그 맨 아래 = 키보드 바로 위에 붙고, 탭 바는 치워진다. 예전에는 키보드 높이를 한 번 더 띄워 입력창이 화면 가운데에 떴다.
+     */
+    @Test
+    fun keyboardUpComposerSitsRightAboveKeyboardInPhoneFrame() {
+        val h = HEIGHT - 300
+        for (keyboardUp in listOf(true, false)) {
+            val sent = mutableListOf<String>()
+            val form = mutableStateMapOf<String, JsonElement>("msg" to JsonPrimitive("안녕"))
+            val scope = RenderScope(baseUrl = "", form = form, onCommands = { c -> c.forEach { sent += it["name"]!!.jsonPrimitive.content } },
+                                    onEdit = { id, v -> form[id] = v })
+            val scene = ImageComposeScene(WIDTH, h, Density(1f)) {
+                MoonletTheme(ThemeMode.LIGHT) {
+                    PhoneFrame(topBar = {}, bottomBar = { Box(Modifier.fillMaxWidth().height(BAR.dp)) }, keyboardUp = keyboardUp) {
+                        val s = session(lines = 40)
+                        ServerScreenContent(s, s.title, scope, LazyListState(), loading = false, error = null, onRefresh = {}, onBack = {})
+                    }
+                }
+            }
+            try {
+                frames(scene)
+                val run = Run(scene, sent, form)
+                // 알약(48dp)의 가운데 = 아래 끝에서 8 + 24dp
+                run.tap(WIDTH - 44f, (h - 8 - 24).toFloat())
+                if (keyboardUp) assertEquals(listOf("send"), sent, "키보드 바로 위에 입력창")
+                else assertTrue(sent.isEmpty(), "키보드가 없으면 그 자리는 탭 바")
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     @Test
     fun followsBottomUnlessScrolledUp() {
         var lines by mutableStateOf(40)
@@ -232,6 +269,18 @@ class ComposerTest {
             tap(WIDTH - 44f, rowY)
             assertEquals(listOf("send"), sent)
         }
+    }
+
+    @Test
+    fun inlineLinksAreColoredAndKeepText() {
+        // 렌더러 10 text links(DV-404): 링크 글자만 색칠된 링크로, 나머지 글은 그대로(한글 줄바꿈 묶기만 더해짐)
+        val links = listOf(JsonObject(mapOf("text" to JsonPrimitive("PR"), "url" to JsonPrimitive("https://example.com/pr"))))
+        val text = linkedText("고쳤어요. PR 보세요.", links, LightMoonletColors.accent) {}
+        assertEquals("고쳤어요. PR 보세요.", text.text.replace("⁠", ""))
+        val link = text.getLinkAnnotations(0, text.length).single()
+        assertEquals("PR", text.text.substring(link.start, link.end))
+        // 글에 없는 링크는 건너뛴다
+        assertEquals(0, linkedText("링크 없음", links, LightMoonletColors.accent) {}.getLinkAnnotations(0, 5).size)
     }
 
     private fun Run.shot(): Image = scene.render(30 * 16_000_000L)

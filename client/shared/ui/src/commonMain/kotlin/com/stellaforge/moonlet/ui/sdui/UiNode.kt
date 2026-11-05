@@ -48,7 +48,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -229,11 +236,12 @@ private fun UiCard(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 
 @Composable
 private fun UiText(node: JsonObject, scope: RenderScope, modifier: Modifier) {
+    val accent = MoonletTheme.colors.accent
     Text(
-        node.str("text").orEmpty().keepWords(),
+        linkedText(node.str("text").orEmpty(), node.objects("links"), accent) { url -> scope.onCommands(listOf(openUrlCommand(url))) },
         modifier.common(node, scope.onCommands),
         color = uiColor(node.str("color")) ?: Color.Unspecified,
-        style = uiTextStyle(node.str("style")),
+        style = uiTextStyle(node.str("style")).let { if (node.str("font") == "mono") it.copy(fontFamily = FontFamily.Monospace) else it },
         fontWeight = fontWeight(node.str("font_weight")),
         textAlign = textAlign(node.str("align")) ?: TextAlign.Unspecified,
         textDecoration = textDecoration(node.str("decoration")),
@@ -414,3 +422,28 @@ private fun UiProgress(node: JsonObject, scope: RenderScope, modifier: Modifier)
         else LinearProgressIndicator(m, color = color)
     }
 }
+
+/** open_url 명령 하나(서버 nodes.open_url과 같은 모양). */
+internal fun openUrlCommand(url: String): JsonObject =
+    JsonObject(mapOf("type" to JsonPrimitive("open_url"), "url" to JsonPrimitive(url)))
+
+/**
+ * text 노드 글 + links(렌더러 10 `[{text, url}]`) → 링크 자리만 [linkColor]로 칠하고 누르면 [onOpen]하는 글.
+ * 링크 글은 앞에서부터 차례로 찾고(같은 글이 여럿이면 처음 것), 못 찾은 링크는 건너뛴다.
+ * 한글 줄바꿈 묶기([keepWords])는 조각마다 따로 한다 — 묶기 문자가 끼면 서버가 준 글과 위치가 어긋나므로.
+ */
+internal fun linkedText(text: String, links: List<JsonObject>, linkColor: Color, onOpen: (String) -> Unit): AnnotatedString =
+    buildAnnotatedString {
+        var at = 0
+        for (link in links) {
+            val label = link.str("text")?.takeIf { it.isNotEmpty() } ?: continue
+            val url = link.str("url") ?: continue
+            val start = text.indexOf(label, at).takeIf { it >= 0 } ?: continue
+            append(text.substring(at, start).keepWords())
+            withLink(LinkAnnotation.Clickable(url, TextLinkStyles(SpanStyle(color = linkColor))) { onOpen(url) }) {
+                append(label.keepWords())
+            }
+            at = start + label.length
+        }
+        append(text.substring(at).keepWords())
+    }

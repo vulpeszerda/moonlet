@@ -18,6 +18,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -447,10 +448,19 @@ internal fun ServerScreenContent(
         onTitleClick = screen?.titleCommands()?.takeIf { it.isNotEmpty() }?.let { commands -> { scope.onCommands(commands) } },
         background = screen?.bg?.let { MoonletTheme.colors.token(it) },
         scrolled = screen != null && listState.scrolledState(),
+        subtitle = screen?.subtitle,
     ) {
         if (screen != null) {
             val fab = screen.fab
             val composer = screen.composer
+            // 대화 화면(맨 아래 입력창)은 스크롤해도 머리(뒤로·제목)를 숨기지 않는다(DV-404).
+            LocalChromeVisibility.current?.let { chrome ->
+                DisposableEffect(chrome, composer != null) {
+                    chrome.pinned = composer != null
+                    if (composer != null) chrome.show()
+                    onDispose { chrome.pinned = false }
+                }
+            }
             // 폰은 본문이 떠 있는 탭 바 뒤까지 이어진다. 목록 끝·떠 있는 버튼은 탭 바 위로 올린다(#181).
             val barInset = LocalBottomBarInset.current
             if (screen.stickBottom) StickToBottom(listState, screen.body)

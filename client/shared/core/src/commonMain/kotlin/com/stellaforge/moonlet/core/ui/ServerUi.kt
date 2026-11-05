@@ -26,8 +26,10 @@ import kotlinx.serialization.json.JsonObject
  *    서버는 7 이하 앱에 composer를 본문 맨 위 카드로 낮춰 보낸다(ui/compat.py).
  * 9: image_picker accept="any"(사진뿐 아니라 일반 파일) · composer attach(입력창 왼쪽 파일 붙이기, 설계 AR-30 P3).
  *    서버는 8 이하 앱에 composer의 attach를 빼고 보낸다(ui/compat.py).
+ * 10: 화면 subtitle(상단 바 제목 아래 한 줄) · text font="mono"(고정폭) · text links(글 안 링크를 색으로, 누르면 연다).
+ *     composer가 있는 화면은 상단 바를 숨기지 않는다(DV-404). 옛 앱은 모르는 칸을 무시한다.
  */
-const val UI_RENDERER_VERSION = 9
+const val UI_RENDERER_VERSION = 10
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
@@ -38,6 +40,8 @@ data class UiScreen(
     val route: String,
     val params: Map<String, String> = emptyMap(),
     val title: String = "",
+    /** 상단 바 제목 아래 작은 한 줄(렌더러 10). */
+    val subtitle: String? = null,
     val body: List<JsonObject> = emptyList(),
     val actions: List<JsonObject> = emptyList(),
     val topics: List<String> = emptyList(),

@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -215,6 +217,7 @@ internal fun PhoneFrame(
     bottomBar: @Composable () -> Unit,
     snackbarHost: @Composable () -> Unit = {},
     chrome: ChromeVisibility? = null,
+    keyboardUp: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0,
     content: @Composable () -> Unit,
 ) {
     Scaffold(
@@ -222,7 +225,9 @@ internal fun PhoneFrame(
             Box(Modifier.graphicsLayer { translationY = -size.height * (chrome?.hidden ?: 0f) }) { topBar() }
         },
         bottomBar = {
-            Box(Modifier.graphicsLayer { translationY = size.height * (chrome?.hidden ?: 0f) }) { bottomBar() }
+            // 키보드가 올라와 있으면 탭 바를 치운다 — 앱 뿌리가 본문을 키보드 위에서 끝내므로, 두면 키보드 바로 위에 탭 바가
+            // 끼어 입력창을 밀어 올린다(DV-404). 키보드가 내려가면 다시 보인다.
+            if (!keyboardUp) Box(Modifier.graphicsLayer { translationY = size.height * (chrome?.hidden ?: 0f) }) { bottomBar() }
         },
         snackbarHost = snackbarHost,
         containerColor = MoonletTheme.colors.bg,

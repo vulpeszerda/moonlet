@@ -27,7 +27,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "9"}
+UI = {"X-Moonlet-UI": "10"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 FAMILY = "family@example.com"  # crew(가족) 계정 — '전체' 화면에 메뉴가 알림·할 일 둘뿐이다
@@ -58,6 +58,7 @@ SNAPSHOTS = [
     ("admin-cc-ask", "admin.cc/session", {"s": "2"}),
     ("admin-cc-permission", "admin.cc/session", {"s": "4"}),
     ("admin-cc-queued", "admin.cc/session", {"s": "5"}),
+    ("admin-cc-closed", "admin.cc/session", {"s": "1"}),
     ("admin-cc-options", "admin.cc/options", {"s": "3"}),
     # 미디어 스튜디오(설계 AR-19): 가족 메뉴는 가족 계정으로, 비공개 메뉴는 집주인으로
     ("studio.family", "studio", {}),
