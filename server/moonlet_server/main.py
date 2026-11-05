@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 
 from .bootstrap import seed
+from .cc import CcWatcher, EngineClient
 from .claude_login import ClaudeLoginManager
 from .config import Settings, get_settings
 from .db import Database
@@ -67,6 +68,10 @@ def create_app(
         studio_watcher = StudioWatcher(settings, db, app.state.hub, push) if settings.studio_watch else None
         if studio_watcher:
             studio_watcher.start()
+        app.state.cc = EngineClient(settings)
+        cc_watcher = CcWatcher(settings, db, app.state.hub) if settings.cc_watch else None
+        if cc_watcher:
+            cc_watcher.start()
         app.state.rc = RemoteControl(settings, db, app.state.hub)
         rc_local = None
         if settings.rc_local_port:
@@ -80,6 +85,8 @@ def create_app(
             await tf_watcher.close()
         if studio_watcher:
             await studio_watcher.close()
+        if cc_watcher:
+            await cc_watcher.close()
         app.state.claude_login.close()
         await app.state.messenger.drain()
         if isinstance(push, FcmPushSender):

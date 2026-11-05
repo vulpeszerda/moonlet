@@ -1,0 +1,203 @@
+"""Claude Code 세션 엔진의 서버 쪽 창구(설계 AR-30).
+
+엔진(`ccengine`, 따로 도는 launchd, 127.0.0.1:8793)을 HTTP로만 부른다 — **`ccengine`을 import하지 않는다**
+(엔진 코드가 바뀌어도 서버만 다시 뜨고, 서버 재시작이 실행 중인 턴을 끊지 않게).
+서버는 엔진의 손님일 뿐 아무것도 저장하지 않는다(이벤트 seq도 메모리에만).
+  EngineClient — 화면·액션이 쓰는 동기 HTTP 손님(SDUI는 스레드에서 돈다). 엔진이 없거나 토큰 파일이 없으면 EngineOff.
+  CcWatcher    — `GET /v1/events` NDJSON을 이어 받아 화면 주제(`admin.cc`, `admin.cc:s:<id>`)를 1초씩 모아 집주인 기기에 갱신.
+"""
+
+import asyncio
+import json
+import logging
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+from sqlalchemy import select
+
+from .models import User
+
+log = logging.getLogger(__name__)
+TOPIC = "admin.cc"
+
+
+def session_topic(sid: int | str) -> str:
+    return f"{TOPIC}:s:{sid}"
+
+
+class EngineOff(Exception):
+    """엔진이 꺼져 있거나(연결 안 됨) 아직 설치 전(토큰 파일 없음)."""
+
+
+class EngineError(Exception):
+    def __init__(self, code: str, detail: str, status: int):
+        super().__init__(detail)
+        self.code, self.detail, self.status = code, detail, status
+
+
+def _token(path: str) -> str | None:
+    try:
+        token = Path(path).expanduser().read_text().strip()
+    except OSError:
+        return None
+    return token or None
+
+
+class EngineClient:
+    def __init__(self, settings, timeout: float = 10.0):
+        self.url = settings.cc_engine_url.rstrip("/")
+        self.token_file = settings.cc_token_file
+        self.timeout = timeout
+
+    def _req(self, method: str, path: str, body: dict | None = None, params: dict | None = None) -> Any:
+        token = _token(self.token_file)  # 매번 읽는다 — 엔진을 나중에 설치해도 서버 재시작 없이 붙게
+        if token is None:
+            raise EngineOff("토큰 파일 없음")
+        try:
+            r = httpx.request(method, self.url + path, json=body, params=params, timeout=self.timeout,
+                              headers={"Authorization": f"Bearer {token}"})
+        except httpx.HTTPError as e:
+            raise EngineOff(str(e)) from None
+        if r.status_code >= 400:
+            try:
+                data = r.json()
+            except ValueError:
+                data = {}
+            raise EngineError(str(data.get("error") or "error"), str(data.get("detail") or f"엔진 오류 {r.status_code}"), r.status_code)
+        return r.json() if r.content else None
+
+    def health(self) -> dict:
+        return self._req("GET", "/v1/health")
+
+    def repos(self) -> list[dict]:
+        return self._req("GET", "/v1/repos")
+
+    def add_repo(self, path: str, name: str) -> dict:
+        return self._req("POST", "/v1/repos", {"path": path, "name": name})
+
+    def delete_repo(self, repo_id: int) -> None:
+        self._req("DELETE", f"/v1/repos/{repo_id}")
+
+    def sessions(self, status: str | None = None, limit: int = 50) -> list[dict]:
+        return self._req("GET", "/v1/sessions", params={k: v for k, v in {"status": status, "limit": limit}.items() if v})
+
+    def create_session(self, repo_id: int, text: str) -> dict:
+        return self._req("POST", "/v1/sessions", {"repo_id": repo_id, "text": text})["session"]
+
+    def session(self, sid: int) -> dict:
+        return self._req("GET", f"/v1/sessions/{sid}")
+
+    def events(self, sid: int, limit: int = 30) -> list[dict]:
+        return self._req("GET", f"/v1/sessions/{sid}/events", params={"limit": limit})
+
+    def send(self, sid: int, text: str) -> dict:
+        return self._req("POST", f"/v1/sessions/{sid}/messages", {"text": text})
+
+    def stop(self, sid: int) -> None:
+        self._req("POST", f"/v1/sessions/{sid}/stop")
+
+    def close(self, sid: int) -> None:
+        self._req("POST", f"/v1/sessions/{sid}/close")
+
+    def answer(self, ask_id: int, choice: str) -> dict:
+        return self._req("POST", f"/v1/asks/{ask_id}", {"choice": choice})
+
+
+class CcWatcher:
+    """엔진 이벤트를 이어 받아 화면 갱신을 보낸다. 엔진이 꺼져 있으면 조용히 기다렸다 다시 붙는다.
+
+    처음 붙을 때와 엔진이 `reset`을 줄 때는 `admin.cc` 주제 전체를 한 번 갱신한다(놓친 것은 화면이 엔진에서 다시 읽는다).
+    """
+
+    def __init__(self, settings, db, hub, retry_seconds: float = 5.0, flush_seconds: float = 1.0):
+        self.settings, self.db, self.hub = settings, db, hub
+        self.retry_seconds, self.flush_seconds = retry_seconds, flush_seconds
+        self.last: int | None = None
+        self.hello = 0
+        self.pending: set[str] = set()
+        self._tasks: list[asyncio.Task] = []
+
+    def start(self) -> None:
+        self._tasks = [asyncio.create_task(self._loop()), asyncio.create_task(self._flusher())]
+
+    async def close(self) -> None:
+        for t in self._tasks:
+            t.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+
+    async def _loop(self) -> None:
+        while True:
+            token = _token(self.settings.cc_token_file)
+            if token is not None:
+                try:
+                    await self._stream(token)
+                except (httpx.HTTPError, OSError) as e:
+                    log.debug("세션 엔진 이벤트 끊김: %s", e)
+            await asyncio.sleep(self.retry_seconds)
+
+    async def _stream(self, token: str) -> None:
+        since = self.last if self.last is not None else 2**53  # 처음엔 일부러 reset을 받아 전체를 한 번 갱신
+        url = self.settings.cc_engine_url.rstrip("/") + "/v1/events"
+        timeout = httpx.Timeout(10.0, read=60.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream("GET", url, params={"since": since}, headers={"Authorization": f"Bearer {token}"}) as r:
+                if r.status_code != 200:
+                    log.warning("세션 엔진 이벤트 거절: %s", r.status_code)
+                    return
+                async for line in r.aiter_lines():
+                    try:
+                        msg = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(msg, dict):
+                        self.handle(msg)
+
+    def handle(self, msg: dict) -> None:
+        kind = msg.get("type")
+        if kind == "hello":
+            self.hello = int(msg.get("seq") or 0)
+            if self.last is not None and self.last > self.hello:  # 엔진 DB가 바뀜
+                self.last = self.hello
+        elif kind == "reset":
+            self.last = self.hello
+            self.pending.add(TOPIC)
+            self.pending.add(f"{TOPIC}:*")
+        elif kind == "event":
+            self.last = max(self.last or 0, int(msg.get("seq") or 0))
+            self.pending.update({TOPIC, session_topic(msg.get("session"))})
+        elif kind == "live":
+            self.pending.add(session_topic(msg.get("session")))
+
+    async def _flusher(self) -> None:
+        while True:
+            await asyncio.sleep(self.flush_seconds)
+            if self.pending:
+                await self.flush()
+
+    async def flush(self) -> None:
+        topics, self.pending = self.pending, set()
+        if f"{TOPIC}:*" in topics:  # 전체 갱신: 열린 세션 화면 모두
+            topics.discard(f"{TOPIC}:*")
+            try:
+                sessions = await asyncio.to_thread(EngineClient(self.settings).sessions, None, 200)
+                topics.update(session_topic(s["id"]) for s in sessions)
+            except (EngineOff, EngineError):
+                pass
+        with self.db.open() as session:
+            owners = set(session.scalars(select(User.id).where(User.is_owner.is_(True))))
+        await self.hub.broadcast({"type": "ui", "topics": sorted(topics)}, user_ids=owners)
+
+
+def elapsed_label(at: float | None, now: float | None = None) -> str:
+    if not at:
+        return ""
+    sec = max(0, int((now or time.time()) - at))
+    if sec < 60:
+        return "방금"
+    if sec < 3600:
+        return f"{sec // 60}분 전"
+    if sec < 86400:
+        return f"{sec // 3600}시간 전"
+    return f"{sec // 86400}일 전"

@@ -64,6 +64,11 @@ class Settings(BaseSettings):
     # 기기가 결과를 이 시간(초) 안에 안 보내면 "결과를 모름"으로 돌려준다. 다시 보내지 않는다.
     rc_timeout_seconds: float = 10.0
     rc_shot_timeout_seconds: float = 20.0
+    # Claude Code 세션 엔진(ccengine, 따로 도는 launchd). 서버는 손님일 뿐 아무것도 저장하지 않는다(cc.py).
+    # 토큰 파일은 엔진이 만든다 — 없으면 화면이 "세션 엔진이 꺼져 있어요".
+    cc_engine_url: str = "http://127.0.0.1:8793"
+    cc_token_file: str = str(Path.home() / "srv" / "moonlet" / "secrets" / "cc-engine.token")
+    cc_watch: bool = True
 
     @property
     def vpn_dns_list(self) -> list[str]:
