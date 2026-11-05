@@ -62,6 +62,13 @@ SNAPSHOTS = [
     ("admin-cc-closed", "admin.cc/session", {"s": "1"}),
     ("admin-cc-markdown", "admin.cc/session", {"s": "6"}),  # 긴 마크다운 답(DV-411)
     ("admin-cc-options", "admin.cc/options", {"s": "3"}),
+    # 보관(DV-437): 보관함 · 항목 메뉴(열린 / 보관한) · worktree 보관(변경 있음 = 지우기 막힘 / 깨끗함) · 링크가 든 대화
+    ("admin-cc-archive", "admin.cc/archive", {}),
+    ("admin-cc-menu", "admin.cc/menu", {"s": "2"}),
+    ("admin-cc-menu-closed", "admin.cc/menu", {"s": "1"}),
+    ("admin-cc-close-dirty", "admin.cc/close", {"s": "3"}),
+    ("admin-cc-close-clean", "admin.cc/close", {"s": "7"}),
+    ("admin-cc-link", "admin.cc/session", {"s": "7"}),
     # 미디어 스튜디오(설계 AR-19): 가족 메뉴는 가족 계정으로, 비공개 메뉴는 집주인으로
     ("studio.family", "studio", {}),
     ("studio-image.family", "studio/image", {}),

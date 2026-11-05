@@ -16,7 +16,8 @@ REPOS = [
 
 def _s(sid, title, status, last, ago, repo=1, workspace="none", branch=None):
     return {"id": sid, "repo_id": repo, "repo_name": REPOS[repo - 1]["name"], "repo_path": REPOS[repo - 1]["path"],
-            "title": title, "status": status, "workspace": workspace, "worktree_path": None, "branch": branch,
+            "title": title, "status": status, "workspace": workspace,
+            "worktree_path": f"/Users/stella/srv/moonlet/worktrees/moonlet/{sid}" if workspace == "worktree" else None, "branch": branch,
             "model": None, "effort": None, "last_line": last, "pending": 0, "created_at": NOW - ago - 600, "updated_at": NOW - ago}
 
 
@@ -95,6 +96,13 @@ cd server && uv run pytest
 ```
 
 자세한 건 [CLAUDE.md](https://github.com/vulpeszerda/moonlet/blob/main/CLAUDE.md)를 보세요."""
+# 보관(DV-437): 세션 3의 worktree에는 커밋 안 한 변경이 있고(지우기 막힘), 세션 7은 깨끗한 worktree(지우기 됨).
+# 세션 7도 목록(SESSIONS)에는 넣지 않는다 — 목록 그림을 바꾸지 않게.
+WT_SESSION = _s(7, "홈 화면 오늘 한 줄 다듬기", "idle", "다 고쳤어요. 시험도 통과했어요", 900, workspace="worktree", branch="moonlet/7")
+WORKTREES = {
+    3: {"changes": [" M server/moonlet_server/ui/screens/checklist.py", "?? server/tests/test_sort.py"], "ahead": 0},
+    7: {"changes": [], "ahead": 2},
+}
 MD_EVENTS = [
     _ev(1, "user", {"text": "지금 세션 잘동작하나? 너가 말하는게 너무 눈에 안들어오는데 왜지"}, 6),
     _ev(2, "text", {"text": MD_ANSWER}, 6),
@@ -142,7 +150,7 @@ class FakeEngine:
 
     def session(self, sid):
         self._go("session", sid)
-        s = next((s for s in [*SESSIONS, MD_SESSION] if s["id"] == sid), None)
+        s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION] if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
         return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": ASKS.get(sid, [])}
@@ -162,6 +170,9 @@ class FakeEngine:
                     _ev(6, "file", {"name": "변경 요약.html", "path": "/Users/stella/srv/moonlet/data/cc/outbox/2/1-변경 요약.html"}, 2)]
         if sid == 6:
             return MD_EVENTS[-limit:]
+        if sid == 7:  # 붙여 넣은 대화 링크(DV-437): 내 말풍선 안에서 누른다
+            return [_ev(1, "user", {"text": "체크리스트 정렬 고친 대화 참고해: moonlet://admin.cc/session?s=3"}, 7),
+                    _ev(2, "text", {"text": "그 대화([그리핀 대화 #3](moonlet://admin.cc/session?s=3))에서 고친 정렬 기준을 홈 화면에도 맞췄어요."}, 7)]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)
@@ -183,8 +194,22 @@ class FakeEngine:
     def stop(self, sid):
         self._go("stop", sid)
 
-    def close(self, sid):
-        self._go("close", sid)
+    def close(self, sid, worktree="keep"):
+        self._go("close", sid, worktree)
+        return {"worktree_removed": worktree == "remove" and not WORKTREES.get(sid, {}).get("changes")}
+
+    def worktree(self, sid):
+        self._go("worktree", sid)
+        s = self.session(sid)["session"]
+        wt = WORKTREES.get(sid) if s["worktree_path"] else None
+        if wt is None:
+            return {"path": None, "branch": s["branch"], "changes": [], "changes_count": 0, "ahead": 0}
+        return {"path": s["worktree_path"], "branch": s["branch"], "changes": wt["changes"],
+                "changes_count": len(wt["changes"]), "ahead": wt["ahead"]}
+
+    def reopen(self, sid):
+        self._go("reopen", sid)
+        return {**self.session(sid)["session"], "status": "idle"}
 
     def answer(self, ask_id, choice):
         self._go("answer", ask_id, choice)

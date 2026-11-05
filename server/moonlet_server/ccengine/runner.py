@@ -9,6 +9,9 @@
 - 실행 환경은 Ikran과 같다(DV-436): 워커 컨텍스트·전용 스킬·여러 MCP는 `worker` 패키지가 매 턴 모으고,
   `ultracode`면 Workflow를 미리 허용한다. 백그라운드 워크플로가 남아 있으면 첫 result에서 stdin을 닫지 않고
   끝날 때까지 읽는다(Ikran `core/runner.py`). 스킬이 부르는 훅 API(파일 보내기·새 세션·예약·다른 세션 읽기)도 여기 있다.
+- 닫기 = 보관(DV-437): 턴을 멈추고 `closed`로 둔다. 대화 기록은 그대로. 고르면 worktree를 지우되(브랜치는 남김)
+  커밋 안 한 변경이 있으면 지우지 않는다. 다시 열면 다음 첫 턴에 안내를 붙여 `--resume`하고, 빈손이면(worktree를 지워
+  작업 폴더가 바뀐 경우 등) 지난 대화를 맥락으로 붙여 새 대화로 이어 간다.
 """
 
 import asyncio
@@ -21,6 +24,7 @@ import re
 import shlex
 import shutil
 import signal
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -38,6 +42,10 @@ log = logging.getLogger(__name__)
 SERVER_DIR = Path(__file__).resolve().parents[2]  # server/ — 훅·MCP 자식이 moonlet_server를 찾는 곳
 STRIPPED_ENV_PREFIXES = ("CLAUDE", "ANTHROPIC")
 RECOVER_NOTE = "(Moonlet 안내) 이전 턴이 엔진 재시작으로 끊겼다. 하던 일을 확인하고 이어서 해라."
+REOPENED = 2  # cc_sessions.recover_pending 값: 1 = 엔진 재시작으로 끊김, 2 = 보관함에서 다시 엶(DV-437)
+REOPEN_NOTE = "(Moonlet 안내) 집주인이 보관했던 이 대화를 다시 열었다. 작업 폴더: {cwd}"
+HISTORY_NOTE = "(Moonlet 안내) 이전 대화에 다시 붙지 못해 새 대화로 이어 간다. 아래는 지난 대화(집주인·Claude 글만, 오래된 것부터)다."
+HISTORY_MAX = 12000  # 맥락으로 붙이는 지난 대화 글자 수(끝에서부터)
 WORKSPACE_NOTE = "main에서는 커밋이 막힐 수 있어요"
 # `claude --effort`가 받는 값. ultracode = xhigh + 워크플로 자동 지휘(Ikran `types.EFFORT_LEVELS`와 같음)
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultracode")
@@ -238,13 +246,79 @@ class Engine:
             await self._kill(turn)
             self.emit(sid, turn.id, "notice", {"text": "중지했어요"})
 
-    async def close(self, sid: int) -> None:
+    async def close(self, sid: int, remove_worktree: bool = False) -> dict:
+        """보관(DV-437): 턴을 멈추고 closed로. remove_worktree면 worktree를 지운다 — 커밋 안 한 변경이 있으면 남긴다."""
         await self.stop(sid)
         task = self.tasks.get(sid)
         if task is not None and not task.done():
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await asyncio.wait_for(asyncio.shield(task), 10)
+        removed = remove_worktree and await self._remove_worktree(sid)
         self._state(sid, "closed")
+        return {"worktree_removed": bool(removed)}
+
+    def worktree_info(self, sid: int) -> dict:
+        """보관 전 확인: worktree 경로·브랜치 · 커밋 안 한 변경(`git status --porcelain` 줄, changes_count None = 확인 못 함)
+        · 레포 HEAD에 없는 커밋 수(ahead). worktree가 없으면 path None."""
+        s = self._session(sid)
+        path = s["worktree_path"]
+        info = {"path": None, "branch": s["branch"], "changes": [], "changes_count": 0, "ahead": 0}
+        if not path or not Path(path).is_dir():
+            return info
+        code, out = _git_sync(path, "status", "--porcelain")
+        changes = out.splitlines() if code == 0 else []
+        repo = self.store.repo(s["repo_id"]) or {}
+        code_b, base = _git_sync(repo.get("path") or path, "rev-parse", "HEAD")
+        code_a, ahead = _git_sync(path, "rev-list", "--count", f"{base}..HEAD") if code_b == 0 else (1, "")
+        return {**info, "path": path, "changes": changes[:20], "changes_count": len(changes) if code == 0 else None,
+                "ahead": int(ahead) if code_a == 0 and ahead.isdigit() else None}
+
+    async def _remove_worktree(self, sid: int) -> bool:
+        info = await asyncio.to_thread(self.worktree_info, sid)
+        if not info["path"]:
+            return False
+        if info["changes_count"] != 0:
+            why = (f"커밋하지 않은 변경 {info['changes_count']}개가 있어" if info["changes_count"]
+                   else "변경이 있는지 확인하지 못해")
+            self.emit(sid, None, "notice", {"text": f"{why} worktree `{info['path']}`는 남겼어요"})
+            return False
+        repo = self.store.repo(self._session(sid)["repo_id"]) or {}
+        code, err = await _git(repo.get("path") or info["path"], "worktree", "remove", info["path"])
+        if code:
+            self.emit(sid, None, "notice", {"text": f"worktree를 지우지 못해 남겼어요: {err[:200]}"})
+            return False
+        self.store.update_session(sid, workspace="none", worktree_path=None)  # branch 칸은 남긴다 — 다시 열면 그 브랜치로
+        self.emit(sid, None, "notice", {"text": f"worktree를 지웠어요. 브랜치 `{info['branch']}`와 커밋은 남아 있어요"})
+        return True
+
+    def reopen(self, sid: int) -> dict:
+        """보관함에서 다시 열기(DV-437). 다음 첫 턴에 안내를 붙여 --resume, 빈손이면 지난 대화를 맥락으로 새 대화."""
+        s = self._session(sid)
+        if s["status"] != "closed":
+            raise EngineError("not_closed", "보관한 세션이 아니에요", 409)
+        if s["worktree_path"] and not Path(s["worktree_path"]).is_dir():  # 바깥에서 지워졌으면 레포 폴더로
+            self.store.update_session(sid, workspace="none", worktree_path=None)
+            s = self.store.session(sid)
+        self.store.update_session(sid, recover_pending=REOPENED)
+        if s["worktree_path"]:
+            where = f"worktree `{s['worktree_path']}`에서 이어 가요"
+        elif s["workspace"] == "none" and s["branch"]:
+            where = (f"worktree를 지운 세션이라 레포 폴더에서 이어 가요. 첫 파일 쓰기 때 worktree·main을 다시 묻고, "
+                     f"worktree를 고르면 남겨 둔 브랜치 `{s['branch']}`로 다시 만들어요")
+        else:
+            where = "레포 폴더에서 이어 가요"
+        self.emit(sid, None, "notice", {"text": f"보관함에서 다시 열었어요. {where}", "reopened": True})
+        self._state(sid, "idle")
+        return self.summary(self.store.session(sid))
+
+    def _history(self, sid: int) -> str:
+        """마지막으로 다시 연 자리 앞의 지난 대화(집주인·Claude 글) — 새 대화에 맥락으로 붙인다."""
+        evs = self.store.session_events(sid, None, 400)
+        cut = max((i for i, e in enumerate(evs) if e["kind"] == "notice" and e["data"].get("reopened")), default=len(evs))
+        lines = [f"[{'집주인' if e['kind'] == 'user' else 'Claude'}] {e['data']['text'].strip()}"
+                 for e in evs[:cut] if e["kind"] in ("user", "text") and (e["data"].get("text") or "").strip()]
+        body = "\n\n".join(lines)[-HISTORY_MAX:]
+        return f"{HISTORY_NOTE}\n<지난 대화>\n{body}\n</지난 대화>" if body else ""
 
     # ── 파일 (P3) ──
     def uploads_dir(self, sid: int) -> Path:
@@ -351,14 +425,17 @@ class Engine:
 
     async def _turn(self, sid: int, prompt: str) -> None:
         s = self._session(sid)
-        recover = bool(s["recover_pending"])
-        if recover:
+        recover = s["recover_pending"]
+        if recover == REOPENED:
+            repo = self.store.repo(s["repo_id"]) or {}
+            prompt = f"{REOPEN_NOTE.format(cwd=s['worktree_path'] or repo.get('path', ''))}\n\n{prompt}"
+        elif recover:
             prompt = f"{RECOVER_NOTE}\n\n{prompt}"
         turn = Turn(self.store.add_turn(sid), sid)
         self.turns[sid] = turn
         self._state(sid, "running", turn.id)
         resume = bool(s["started"])
-        may_retry = recover
+        may_retry = bool(recover)
         try:
             while True:
                 outcome = await self._drive(turn, prompt, resume, may_retry)
@@ -369,7 +446,11 @@ class Engine:
                     continue
                 if outcome == "retry_fresh":
                     self.store.update_session(sid, claude_name=f"moonlet-{sid}-{turn.id}", started=0, claude_session_id=None)
-                    self.emit(sid, turn.id, "notice", {"text": "이전 대화에 다시 붙지 못해 새 대화로 이어서 해요"})
+                    history = self._history(sid) if recover == REOPENED else ""
+                    if history:
+                        prompt = f"{history}\n\n{prompt}"
+                    self.emit(sid, turn.id, "notice", {"text": "이전 대화에 다시 붙지 못해 새 대화로 이어서 해요"
+                                                       + (" — 지난 대화를 맥락으로 붙였어요" if history else "")})
                     resume, may_retry = False, False
                     continue
                 break
@@ -740,7 +821,10 @@ class Engine:
         dest = self.cfg.worktrees_dir / name / str(sid)
         branch = f"moonlet/{sid}"
         dest.parent.mkdir(parents=True, exist_ok=True)
-        code, err = await _git(repo["path"], "worktree", "add", "-b", branch, str(dest), "HEAD")
+        if (await _git(repo["path"], "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"))[0] == 0:
+            code, err = await _git(repo["path"], "worktree", "add", str(dest), branch)  # 보관 때 남긴 브랜치로 다시(DV-437)
+        else:
+            code, err = await _git(repo["path"], "worktree", "add", "-b", branch, str(dest), "HEAD")
         if code:
             self.store.update_session(sid, workspace="main")
             self.emit(sid, turn_id, "notice", {"text": f"worktree를 만들지 못해 main에서 이어서 해요: {err[:200]}"})
@@ -799,6 +883,15 @@ async def _git(cwd: str, *args: str) -> tuple[int, str]:
     )
     out, err = await proc.communicate()
     return proc.returncode or 0, (err or out).decode("utf-8", "replace").strip()
+
+
+def _git_sync(cwd: str, *args: str) -> tuple[int, str]:
+    """(종료 코드, 출력 앞뒤 공백 뺀 것). git을 못 띄우면 (1, "")."""
+    try:
+        r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+    return r.returncode, r.stdout.strip()
 
 
 async def _git_out(cwd: str, *args: str) -> str:

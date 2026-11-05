@@ -107,8 +107,16 @@ class EngineClient:
     def stop(self, sid: int) -> None:
         self._req("POST", f"/v1/sessions/{sid}/stop")
 
-    def close(self, sid: int) -> None:
-        self._req("POST", f"/v1/sessions/{sid}/close")
+    def close(self, sid: int, worktree: str = "keep") -> dict:
+        """보관(DV-437). worktree: keep | remove(커밋 안 한 변경이 있으면 엔진이 남긴다). → {worktree_removed}"""
+        return self._req("POST", f"/v1/sessions/{sid}/close", {"worktree": worktree})
+
+    def worktree(self, sid: int) -> dict:
+        """{path(None = 없음), branch, changes, changes_count(None = 확인 못 함), ahead}"""
+        return self._req("GET", f"/v1/sessions/{sid}/worktree")
+
+    def reopen(self, sid: int) -> dict:
+        return self._req("POST", f"/v1/sessions/{sid}/reopen")["session"]
 
     def answer(self, ask_id: int, choice: str) -> dict:
         return self._req("POST", f"/v1/asks/{ask_id}", {"choice": choice})

@@ -201,4 +201,24 @@ class MoonletCore(private val platform: PlatformServices) {
 }
 
 /** 메뉴 [menu] 안의 서버 정의 화면 [route]([params]) — SDUI navigate 명령과 같은 값. */
-data class ScreenLink(val menu: String, val route: String, val params: Map<String, String>)
+data class ScreenLink(val menu: String, val route: String, val params: Map<String, String>) {
+    companion object {
+        const val SCHEME = "moonlet://"
+
+        /**
+         * 앱 안 화면 링크 `moonlet://<route>?<k>=<v>&…`(예: 그리핀 대화 링크 `moonlet://admin.cc/session?s=12`, DV-437).
+         * 메뉴 = route의 첫 마디. 이 꼴이 아니면 null — 보통 주소는 브라우저로 연다.
+         */
+        fun parse(url: String): ScreenLink? {
+            if (!url.startsWith(SCHEME)) return null
+            val rest = url.removePrefix(SCHEME).substringBefore('#')
+            val route = rest.substringBefore('?').trimEnd('/')
+            val menu = route.substringBefore('/')
+            if (menu.isEmpty()) return null
+            // 값은 번호 같은 맨 글자만 싣는다(퍼센트 인코딩은 풀지 않는다)
+            val params = rest.substringAfter('?', "").split('&').filter { it.isNotEmpty() }
+                .associate { it.substringBefore('=') to it.substringAfter('=', "") }
+            return ScreenLink(menu, route, params)
+        }
+    }
+}
