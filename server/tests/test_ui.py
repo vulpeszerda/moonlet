@@ -251,12 +251,13 @@ def test_badges_count_unfinished_checklist_per_user(client):
 def test_me_menus_carry_icon_and_pin(client):
     owner = login(client, OWNER)
     menus = {m["key"]: m for m in client.get("/api/me", headers=owner).json()["menus"]}
-    # 폰 하단 막대 = [홈 · TF · 미디어 · 전체] — 집주인 결정 UP-101("할일 지우고 넣어 … 하단 순서는 홈/tf/미디어/전체").
+    # 폰 하단 막대 = [홈 · TF · 미디어 · 그리핀 · 전체] — 집주인 결정 UP-101("할일 지우고 넣어 … 하단 순서는 홈/tf/미디어/전체")에
+    # 그 뒤 생긴 그리핀(UP-189)을 집주인 지시로 더함(LEADER-455 "그리핀 왜 탭에 안뜨냐").
     # 홈·전체 칸은 앱이 늘 붙이고, 가운데는 pin 순서다. 알림·할 일은 막대에서 빠지고 홈·'전체' 화면에서 연다.
-    assert {k: m["pin"] for k, m in menus.items() if m["pin"]} == {"tf": 1, "studio": 2}
+    assert {k: m["pin"] for k, m in menus.items() if m["pin"]} == {"tf": 1, "studio": 2, "admin.cc": 3}
     assert menus["vpn"]["pin"] is None and menus["studio.private"]["pin"] is None
     assert (menus["studio"]["title"], menus["studio"]["icon"]) == ("미디어 스튜디오", "image")
-    # 가족(crew): 받은 tf가 없으면 [홈 · 미디어 · 전체]. studio 권한이 없는 visitor는 미디어 칸도 없다.
+    # 가족(crew): 받은 tf가 없으면 [홈 · 미디어 · 전체] — 그리핀은 집주인 전용이라 오르지 않는다. studio 권한이 없는 visitor는 미디어 칸도 없다.
     family = _invite(client, owner, "kid@example.com")
     assert [m["key"] for m in client.get("/api/me", headers=family).json()["menus"] if m["pin"]] == ["studio"]
     client.post("/api/admin/members", json={"email": "guest@example.com", "role_key": "visitor"}, headers=owner)
@@ -281,7 +282,8 @@ def test_catalog_icons_exist_and_pins_are_unique():
 
     on_bar = [f.icon for f in ALL_FEATURES if f.pin is not None or f.key == "home"]
     assert all(OUTLINED_ICON_PATHS.get(i) not in (None, ICON_PATHS[i]) for i in on_bar)
-    assert len(pins) == len(set(pins)) <= 4
+    # 앱 막대는 홈·전체 포함 5칸(Shell.kt MAX_TABS)이라 가운데 pin 메뉴는 3개까지만 다 보인다.
+    assert len(pins) == len(set(pins)) <= 3
 
 
 def test_home_renderer2_gets_lowered_nodes(client):

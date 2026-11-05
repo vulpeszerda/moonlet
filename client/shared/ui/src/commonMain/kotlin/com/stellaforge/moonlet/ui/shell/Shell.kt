@@ -192,13 +192,16 @@ private fun RowScope.PhoneTab(tab: Tab, selected: Boolean, onClick: () -> Unit) 
             val path = if (selected) tab.iconPath else tab.iconPathOutlined ?: tab.iconPath
             Icon(tab.icon ?: rememberPathIcon(path) ?: MoonletIcons.Home, contentDescription = null, tint = color, modifier = Modifier.size(IconSize.L))
         }
+        // 5칸이면 칸이 좁아 "미디어 스튜디오"가 "미디어 스…"로 잘린다 — 넘치면 첫 단어만 보인다(LEADER-455).
+        var short by remember(tab.label) { mutableStateOf(false) }
         Text(
-            tab.label,
+            if (short) tab.label.substringBefore(' ') else tab.label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = color,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!short && it.hasVisualOverflow && ' ' in tab.label) short = true },
             modifier = Modifier.padding(top = Space.XS),
         )
     }
@@ -246,7 +249,7 @@ internal fun PhoneFrame(
 
 /**
  * 로그인 후 화면 틀('섞은 A', 메뉴 3안 AR-13). 서버가 내려준 메뉴(=권한)만 보여 준다.
- * - 폰(< 840dp): 하단 막대 = 맨 왼쪽 홈 + 서버가 pin으로 정한 메뉴(최대 3개) + 맨 끝 늘 '전체'. 막대에 없는 메뉴(VPN·관리·나)는
+ * - 폰(< 840dp): 하단 막대 = 맨 왼쪽 홈 + 서버가 pin으로 정한 메뉴(최대 3개, 집주인은 TF·미디어·그리핀) + 맨 끝 늘 '전체'. 막대에 없는 메뉴(VPN·관리·나)는
  *   '전체' 화면에서 열고, '전체' 칸이 선택된 채 쌓인다. 위 막대의 뒤로 가기나 '전체'를 다시 누르면 '전체'로 돌아온다.
  * - 넓은 화면: 고정 사이드바(nav 색)에 메뉴 목록, '관리' 묶음, 맨 아래 내 이름 + '나'.
  */
