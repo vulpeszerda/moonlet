@@ -46,7 +46,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.stellaforge.moonlet.core.network.ApiException
@@ -112,19 +114,34 @@ val LocalTopBar = staticCompositionLocalOf<TopBarState?> { null }
 val LocalBottomBarInset = staticCompositionLocalOf { 0.dp }
 
 /**
- * 폰 상단 바·하단 탭 바를 스크롤에 따라 숨기고 보이는 정도(moonlet #224, Gmail처럼). `hidden` 0=완전히 보임~1=완전히 숨음.
- * [connection]을 본문에 [androidx.compose.ui.input.nestedscroll.nestedScroll]로 걸면, 목록이 전진하는 방향(핸들이 위로,
- * `consumed.y` 음수)으로 실제로 움직인 만큼 [maxHidePx]까지 서서히 숨고, 반대 방향(핸들이 아래로, `available.y` 양수)으로
- * 끈 양이 쌓여 [minRevealPx]를 넘으면 바로 0으로 돌아온다 — 스크롤을 소비하지 않아(Offset.Zero) 본문 스크롤은 그대로다.
- * 화면을 옮기거나 뒤로 가면 [show]로 되돌린다. 숨김은 목록이 쓴 양(onPostScroll)으로 센다: 터치 드래그는 목록이 더 못
- * 움직여도 pre-scroll을 보내므로, 끈 양으로 세면 스크롤할 것이 없는 짧은 화면도 숨는다(moonlet #240).
+ * 폰 상단 바·하단 탭 바를 스크롤에 따라 숨기고 보이는 정도(moonlet #224·DV-414, Gmail의 enterAlways 상단 바처럼).
+ * `hidden` 0=완전히 보임~1=완전히 숨음. [connection]을 본문에
+ * [androidx.compose.ui.input.nestedscroll.nestedScroll]로 걸면, 양방향 모두 같은 식 하나로 문턱 없이 비례해
+ * 움직인다 — 전진(핸들이 위로, `consumed.y` 음수)은 목록이 실제로 움직인 만큼(onPostScroll), 반대(핸들이 아래로,
+ * `available.y` 양수)는 목록이 쓰기 전에 끈 만큼(onPreScroll) [maxHidePx]를 기준으로 비례해 바뀐다 — 스크롤을
+ * 소비하지 않아(Offset.Zero) 본문 스크롤은 그대로다. 화면을 옮기거나 뒤로 가면 [show]로 되돌린다.
  *
- * 반대 방향을 1px 샘플 하나라도 오면 바로 0으로 돌리면, 전진 드래그 중에도 손떨림으로 섞이는 1~2px짜리 역방향
- * 샘플에 반응해 손을 떼지 않았는데 다시 나타난다(moonlet #241). [minRevealPx]는 그 노이즈를 걸러내는 문턱이고,
- * 역방향이 전진으로 끊기면 쌓인 양을 버린다 — 그래서 진짜 반대로 끄는 중에는 (느리더라도) 결국 쌓여 바로 보이고,
- * 전진 중 끼어든 노이즈는 다음 전진 샘플에 버려져 숨김 상태가 그대로 있다.
+ * 전진은 목록이 쓴 양(onPostScroll의 consumed)으로, 반대는 목록이 쓰기 전 양(onPreScroll의 available)으로 보는
+ * 것은 비대칭이 아니라 각 방향에 맞는 신호다: 터치 드래그는 목록이 더 못 움직여도 pre-scroll을 보내므로, 전진을
+ * pre-scroll로 세면 스크롤할 것이 없는 짧은 화면도 숨는다(moonlet #240) — 그래서 전진은 실제로 움직인 양만 본다.
+ * 반대로, 목록이 맨 위에 닿아 더 못 올라가도(onPostScroll의 consumed가 0) 손으로 당기는 양은 pre-scroll로 그대로
+ * 들어오므로, 반대 방향은 그 양을 봐야 맨 위에서 당겨도 다시 보인다.
+ *
+ * 두 방향 모두 "비례"라는 같은 규칙을 쓰기 때문에, 전진 드래그 중 손떨림으로 섞이는 1~2px짜리 역방향 샘플
+ * (moonlet #241)은 [noiseFloorPx]보다 작으면 아예 반응하지 않고, 그보다 크면 그 px만큼만 비례해 보정된다 —
+ * 예전에는 반대 방향 샘플이 쌓여 문턱을 넘는 순간 완전히 보임으로 한 번에 튀었는데, 그 문턱 자체가 노이즈를
+ * "숨김 ↔ 완전히 보임"으로 눈에 띄게 만든 원인이었다(집주인이 "손 안 뗐는데 다시 나온다"고 지적한 것, DV-390).
+ * [noiseFloorPx]는 쌓지 않고 샘플 하나하나를 거르기만 하는 아주 작은 값이라, 걸러지지 않는 한 비례로 간다.
+ *
+ * 손을 떼거나 플링이 거의 멈출 것 같으면([onPreFling]의 속도가 [settleVelocityPx]보다 작으면), 절반쯤 걸친 채로
+ * 두지 않고 더 가까운 쪽(다 보임/다 숨음)에 바로 붙는다(Gmail 상단 바의 snap). 플링 속도가 있으면 계속 스크롤될
+ * 테니 그대로 두고 이어지는 onPreScroll·onPostScroll에 맡긴다.
  */
-class ChromeVisibility(private val maxHidePx: Float, private val minRevealPx: Float) {
+class ChromeVisibility(
+    private val maxHidePx: Float,
+    private val noiseFloorPx: Float = 0f,
+    private val settleVelocityPx: Float = 0f,
+) {
     var hidden by mutableStateOf(0f)
         private set
 
@@ -134,48 +151,51 @@ class ChromeVisibility(private val maxHidePx: Float, private val minRevealPx: Fl
      */
     var pinned by mutableStateOf(false)
 
-    private var backwardAccumPx = 0f
-
     val connection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (pinned) return Offset.Zero
-            when {
-                available.y > 0f -> {
-                    backwardAccumPx += available.y
-                    if (backwardAccumPx >= minRevealPx) {
-                        hidden = 0f
-                        backwardAccumPx = 0f
-                    }
-                }
-                available.y < 0f -> backwardAccumPx = 0f
-            }
+            if (!pinned && available.y > noiseFloorPx) hidden = (hidden - available.y / maxHidePx).coerceIn(0f, 1f)
             return Offset.Zero
         }
 
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if (consumed.y < 0f && !pinned) hidden = (hidden - consumed.y / maxHidePx).coerceIn(0f, 1f)
+            if (!pinned && consumed.y < 0f) hidden = (hidden - consumed.y / maxHidePx).coerceIn(0f, 1f)
             return Offset.Zero
+        }
+
+        override suspend fun onPreFling(available: Velocity): Velocity {
+            if (!pinned && hidden > 0f && hidden < 1f && abs(available.y) < settleVelocityPx) {
+                hidden = if (hidden > 0.5f) 1f else 0f
+            }
+            return Velocity.Zero
         }
     }
 
     fun show() {
         hidden = 0f
-        backwardAccumPx = 0f
     }
 }
 
 /** 화면이 새로 보이거나 뒤로 갈 때 [ChromeVisibility.show]를 부를 수 있게 공통 화면 틀이 내려주는 것. 없으면(넓은 화면) null. */
 val LocalChromeVisibility = staticCompositionLocalOf<ChromeVisibility?> { null }
 
-/** 전진 드래그 중 손떨림으로 섞이는 역방향 샘플(moonlet #241)보다는 크게, 의도한 되돌리기보다는 작게 잡은 문턱. */
-private val ChromeMinRevealDistance = 6.dp
+/** 전진 드래그 중 손떨림으로 섞이는 역방향 샘플(moonlet #241)을 거르는 아주 작은 문턱 — 쌓지 않고 샘플 하나씩만 본다. */
+private val ChromeNoiseFloor = 3.dp
+
+/** 손을 뗀 뒤 이보다 느린 플링(거의 멈춤)이면 다 보임/다 숨음 중 가까운 쪽으로 붙는다(Gmail 상단 바의 snap). */
+private val ChromeSettleVelocity = 80.dp
 
 /** [ChromeVisibility]를 기기 밀도에 맞는 숨김 거리로 하나 만든다. [hideDistance]만큼 쓸어 넘기면 다 숨는다. */
 @Composable
 fun rememberChromeVisibility(hideDistance: Dp): ChromeVisibility {
     val density = LocalDensity.current
     return remember {
-        with(density) { ChromeVisibility(maxHidePx = hideDistance.toPx(), minRevealPx = ChromeMinRevealDistance.toPx()) }
+        with(density) {
+            ChromeVisibility(
+                maxHidePx = hideDistance.toPx(),
+                noiseFloorPx = ChromeNoiseFloor.toPx(),
+                settleVelocityPx = ChromeSettleVelocity.toPx(),
+            )
+        }
     }
 }
 
