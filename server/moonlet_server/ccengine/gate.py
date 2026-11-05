@@ -6,6 +6,7 @@
 """
 
 import os
+import re
 import shlex
 
 WRITE_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
@@ -59,6 +60,16 @@ def bash_writes(command: str) -> bool:
             elif head not in _READ_CMDS:
                 return True
     return False
+
+
+_TF_SHELL = re.compile(r"\btaskforce\b.*\bhuman\b.*\b(send|apply|answer)\b", re.S)
+TF_SHELL_REASON = ("tf에 지시하거나 답할 때는 셸로 taskforce를 부르지 말고 mcp__moonlet_tf__send 도구를 써라"
+                   "(보고·결정이 이 대화로 돌아온다). 결정 답은 mcp__moonlet_tf__answer로 카드를 띄워 집주인이 고른다.")
+
+
+def tf_shell_send(command: str) -> bool:
+    """옛 길(셸로 `taskforce human … send|apply|answer`)인가 — 엔진 tf 창구로 돌려보내는 그물(AR-32)."""
+    return bool(_TF_SHELL.search(command or ""))
 
 
 def needs_workspace_choice(tool_name: str, tool_input: dict, repo_path: str, workspace: str) -> bool:

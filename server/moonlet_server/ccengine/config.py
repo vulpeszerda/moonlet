@@ -29,6 +29,23 @@ class EngineConfig:
     turn_timeout: float = 2 * 60 * 60
     ask_timeout: float = 10 * 60
     ping_seconds: float = 15.0
+    # tf 창구(AR-32): 그리핀에서 지시를 보낼 moonlet tf 노드. 노드 목록은 tf 엔진이 쓰는 nodes.toml에서 찾는다.
+    tf_nodes_file: Path = HOME / ".config/taskforce/nodes.toml"
+    tf_node: str = "moonlet:/"
+    tf_timeout: float = 60.0
+    # 보고·결정이 오면 Claude를 깨우는 규칙(AR-32 4.3, Leader 결정 D3). 바꾸려면 PR로 고친다.
+    wake_batch: float = 2 * 60  # 첫 소식 뒤 모으는 시간
+    wake_gap: float = 10 * 60  # 직전 깨우기 뒤 이만큼은 모은다
+    wake_per_session: int = 6  # 세션당 하루
+    wake_total: int = 20  # 엔진 전체 하루
+    # OpenRouter 채팅(AR-33 4.6). 키는 매 호출 이 파일에서 읽는다(UP-192: 이크란 키 파일로의 symlink).
+    openrouter_key_file: Path = HOME / "srv/moonlet/secrets/openrouter.key"
+    openrouter_url: str = "https://openrouter.ai/api/v1"
+    openrouter_default_model: str = "deepseek/deepseek-chat"
+    openrouter_system_prompt: str = (
+        "너는 Moonlet 앱 안에서 집주인과 대화하는 도우미다. 한국어로 답하고, 마크다운으로 간결하게 쓴다."
+    )
+    openrouter_context_tokens: int = 60000
 
     @classmethod
     def from_env(cls) -> "EngineConfig":
@@ -43,6 +60,9 @@ class EngineConfig:
         c.claude_bin = os.environ.get("MOONLET_CC_CLAUDE_BIN") or c.claude_bin
         c.ask_timeout = float(os.environ.get("MOONLET_CC_ASK_TIMEOUT") or c.ask_timeout)
         c.turn_timeout = float(os.environ.get("MOONLET_CC_TURN_TIMEOUT") or c.turn_timeout)
+        c.tf_nodes_file = _path("MOONLET_CC_TF_NODES", c.tf_nodes_file)
+        c.tf_node = os.environ.get("MOONLET_CC_TF_NODE") or c.tf_node
+        c.openrouter_key_file = _path("MOONLET_CC_OPENROUTER_KEY_FILE", c.openrouter_key_file)
         return c
 
     @property

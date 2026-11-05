@@ -156,7 +156,8 @@ def _sign(secret: str, user_id: int, sid: int, path: str, exp: int) -> str:
 
 
 # ---- 턴 끝·입력 대기 푸시(P3, 설계 14절) ----
-ASK_WORDS = {"permission": "도구를 써도 될지 물어요", "choice": "골라 달라고 해요", "workspace": "어디서 작업할지 물어요"}
+ASK_WORDS = {"permission": "도구를 써도 될지 물어요", "choice": "골라 달라고 해요", "workspace": "어디서 작업할지 물어요",
+             "tf_send": "tf에 보낼 지시를 확인해 달라고 해요"}
 
 
 def notice_payload(ev: dict) -> dict[str, str] | None:
@@ -169,7 +170,7 @@ def notice_payload(ev: dict) -> dict[str, str] | None:
         body = str((d.get("error") if failed else None) or d.get("result") or "")
     elif kind == "ask":
         title = f"그리핀: {ASK_WORDS.get(d.get('kind'), '답을 기다려요')}"
-        body = str(d.get("question") or " ".join(x for x in (d.get("tool"), d.get("summary")) if x) or "")
+        body = str(d.get("question") or d.get("title") or " ".join(x for x in (d.get("tool"), d.get("summary")) if x) or "")
     else:
         return None
     body = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
