@@ -51,6 +51,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.ui.components.LocalScreenBackground
+import com.stellaforge.moonlet.ui.theme.MoonletColors
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlinx.coroutines.launch
@@ -155,12 +156,8 @@ fun rememberChromeVisibility(hideDistance: Dp): ChromeVisibility {
 @Composable
 fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBack: (() -> Unit)? = null) {
     val c = MoonletTheme.colors
-    val line = c.line
     TopAppBar(
-        modifier = if (state.scrolled) Modifier.drawWithContent {
-            drawContent()
-            drawRect(line, topLeft = Offset(0f, size.height - 1.dp.toPx()), size = Size(size.width, 1.dp.toPx()))
-        } else Modifier,
+        modifier = if (state.scrolled) Modifier.coveringEdge(c.line, lineAtTop = false) else Modifier,
         title = {
             val title = state.title ?: fallbackTitle
             if (title != null) Text(title, Modifier.titleClick(state.onTitleClick), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -179,7 +176,7 @@ fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBac
             state.actions?.invoke()
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = if (state.scrolled) c.surface.copy(alpha = 0.92f) else state.background ?: c.bg,
+            containerColor = if (state.scrolled) c.covering else state.background ?: c.bg,
             titleContentColor = c.text,
         ),
     )
@@ -239,7 +236,7 @@ fun ScreenScaffold(
     // 위·아래 여백은 바깥에 두지 않는다. 바깥에 두면 상단 바 아래·하단 막대 위에 스크롤 안 되는 빈 띠가 생긴다(#172).
     // 본문은 스크롤 안쪽에 [ScreenContentPadding]을 준다.
     val bg = if (background != null) Modifier.background(background) else Modifier
-    Column(Modifier.fillMaxSize().then(bg).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().then(bg).padding(horizontal = ScreenSide), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (topBar == null) Row(Modifier.padding(top = ScreenEdge), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) {
                 // 아이콘을 본문 왼쪽 선에 맞춘다(IconButton 안쪽 여백만큼 당김).
@@ -259,6 +256,9 @@ fun ScreenScaffold(
 
 private val ScreenEdge = 16.dp
 
+/** [ScreenScaffold] 본문의 좌우 여백. */
+val ScreenSide = 20.dp
+
 /**
  * [ScreenScaffold] 본문의 위·아래 여백. 스크롤 목록의 contentPadding(또는 스크롤 안쪽 padding)으로 준다.
  * 폰에서는 아래에 떠 있는 탭 바 높이([LocalBottomBarInset])를 더해 마지막 줄이 탭 바에 가리지 않는다.
@@ -271,6 +271,30 @@ val ScreenContentPadding: PaddingValues
 fun LazyListState.scrolledState(): Boolean {
     val scrolled by remember(this) { derivedStateOf { firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0 } }
     return scrolled
+}
+
+/** 목록 아래에 가려진 내용이 더 있는지(맨 아래 입력창 면·선 표시용, moonlet #242). 참·거짓이 바뀔 때만 다시 그린다. */
+@Composable
+fun LazyListState.moreBelowState(): Boolean {
+    val more by remember(this) { derivedStateOf { canScrollForward } }
+    return more
+}
+
+/** 고정 층(상단 바·맨 아래 입력창)이 본문을 가리고 있을 때의 면: 92% surface(moonlet #181·#242). */
+val MoonletColors.covering: Color get() = surface.copy(alpha = 0.92f)
+
+/**
+ * 고정 층이 본문을 가리고 있을 때 본문 쪽 끝에 긋는 1dp [line] — 상단 바는 아래([lineAtTop] 거짓), 맨 아래 입력창은 위.
+ * [fill]이 있으면 층 전체를 그 면으로 깐다. [bleed]만큼 좌우로 넘쳐 그린다(본문 좌우 여백 안에 놓인 층이 화면 끝까지 닿게).
+ * 그려 넣기만 해 높이는 그대로다.
+ */
+fun Modifier.coveringEdge(line: Color, lineAtTop: Boolean, fill: Color? = null, bleed: Dp = 0.dp): Modifier = drawWithContent {
+    val x = -bleed.toPx()
+    val w = size.width + 2 * bleed.toPx()
+    val h = 1.dp.toPx()
+    if (fill != null) drawRect(fill, topLeft = Offset(x, 0f), size = Size(w, size.height))
+    drawContent()
+    drawRect(line, topLeft = Offset(x, if (lineAtTop) 0f else size.height - h), size = Size(w, h))
 }
 
 /** [ScrollState] 판(세로 스크롤 Column). */

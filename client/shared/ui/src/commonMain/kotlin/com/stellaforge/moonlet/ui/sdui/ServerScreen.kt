@@ -47,6 +47,7 @@ import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
+import com.stellaforge.moonlet.ui.common.moreBelowState
 import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.components.FloatingAction
 import com.stellaforge.moonlet.ui.components.showUndo
@@ -476,7 +477,8 @@ internal fun ServerScreenContent(
                     }
                 }
                 // 맨 아래 입력창(렌더러 8): 키보드가 올라오면 키보드 위, 아니면 떠 있는 탭 바 위(#181).
-                composer?.let { ScreenComposer(it, scope, Modifier.padding(bottom = composerBottom(barInset))) }
+                // 아래에 가려진 대화가 있으면 앱 바와 짝으로 면 + 선(#242).
+                composer?.let { ScreenComposer(it, scope, Modifier.padding(bottom = composerBottom(barInset)), moreBelow = listState.moreBelowState()) }
             }
         } else if (error == null) {
             Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(skeleton) }
