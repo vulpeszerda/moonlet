@@ -593,12 +593,38 @@ def test_fyi_only_flow_is_waiting_not_stalled(env):
     rows = {tid: (pill, t) for tid, pill, t in _flow_rows(_flow_group(body)[1])}
     for tid in ("AU-135", "LEADER-394"):
         assert rows[tid][0] == "대기", tid
-        assert f"감사 알림 대기 · 다음 실행에 함께 · 늦어도 {_hm(soon)}" in rows[tid][1]
+        # DV-368: 사전 확인([gates])만으로 끝나는 실행은 claude를 안 띄워 알림을 못 챙긴다 — "claude가 뜨는" 차례라고 밝힌다
+        assert f"감사에게 급하지 않은 알림으로 왔어요 · claude가 뜨는 다음 차례에 함께 · 늦어도 {_hm(soon)}" in rows[tid][1]
         assert not any("2시간 넘게" in s for s in rows[tid][1])
     assert rows["LEADER-382"][0] == "멈춤" and any("2시간 넘게 그대로예요" in s for s in rows["LEADER-382"][1])
     assert rows["LEADER-392"][0] == "멈춤" and "구축 차례를 기다려요 · DV-9 제목" in rows["LEADER-392"][1]
     assert rows["LEADER-393"][0] == "멈춤" and any(s.startswith("화면 점검 모듈이 멈춤") for s in rows["LEADER-393"][1])
     assert ("멈춤", "3") in _tiles(body)
+
+
+def test_ticket_detail_shows_wait_reason_for_standalone_todo(env):
+    # DV-368(집주인 신고): 흐름 줄에는 '왜 대기인지'가 보여도 상세에는 '대기' 알약뿐이었다 — 같은 글을 상세에도 보인다.
+    from moonlet_server.ui.screens.tf import _hm
+
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    soon = time.time() + 3600
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["board"] = _mine_board(
+        [_mod("/DV", "구축", todo=[dict(_tk("DV-366", "/DV", "todo"), fyi=True, fyi_wake_at=soon),
+                                   _tk("DV-367", "/DV", "todo")])],
+        [],
+    )
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+
+    def wait_texts(tid):
+        _set_show(bin_dir, id=tid, from_addr="/Leader", to_addr="/DV", kind="ops", status="todo", body="본문", blockers=[])
+        return texts(screen(client, owner, "tf/ticket", node="tftf:/", t=tid).json())
+
+    # 알림(fyi)으로 와 쌓인 것 — 급하지 않은 알림이라는 것과, claude가 뜨는 다음 차례라는 것까지 보인다
+    assert f"구축에게 급하지 않은 알림으로 왔어요 · claude가 뜨는 다음 차례에 함께 · 늦어도 {_hm(soon)}" in wait_texts("DV-366")
+    # 블로커·알림도 아닌 보통 todo — 제 차례를 기다리는 중이라는 것만이라도 보인다
+    assert "구축 차례를 기다려요 · DV-367 제목" in wait_texts("DV-367")
 
 
 def test_flow_tile_counts_every_open_trace_root(env):
@@ -672,15 +698,20 @@ def test_mine_pill_is_who_is_working(env):
     assert tones == {"처리 중": "live", "대기": "idle"}
     assert not any(n.get("label") == "진행 중" for n in walk(body))
 
+    def head_page():
+        return _post(client, owner, "tf/ticket", {"node": "tftf:/", "t": "LEADER-382"}).json()
+
     def head_pills():
-        page = _post(client, owner, "tf/ticket", {"node": "tftf:/", "t": "LEADER-382"}).json()
-        return [(n["label"], n["tone"]) for n in walk(page["body"][0]) if n.get("type") == "status"]
+        return [(n["label"], n["tone"]) for n in walk(head_page()["body"][0]) if n.get("type") == "status"]
 
     assert ("하위 일 기다림", "idle") in head_pills() and not any(label == "막힘" for label, _ in head_pills())
-    # 블로커 쪽 모듈이 멈추면 그때만 빨강 막힘
+    # DV-368: 알약뿐 아니라 왜 기다리는지도 상세에 보인다 — 흐름 줄과 같은 글
+    assert "구축 처리 중 · 여백 고치는 중 · 1분 전" in texts(head_page())
+    # 블로커 쪽 모듈이 멈추면 그때만 빨강 막힘, 이유 줄도 "모듈이 멈춤"으로 바뀐다
     data["board"]["modules"][1]["paused"] = {"by": "@up", "reason": "점검"}
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     assert ("막힘", "blocked") in head_pills()
+    assert "구축 모듈이 멈춤 — 점검" in texts(head_page())
 
 
 def test_module_order_is_fixed_regardless_of_state(env):
