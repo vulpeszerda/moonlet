@@ -359,7 +359,8 @@ def _step_from(board: dict, members: list[tuple[dict, dict | None]]) -> dict:
         when = _ago(x.get("progress_at") or x.get("updated_at"))
         line = f"{who} 처리 중 · {md.plain(x['progress']) if x.get('progress') else _title_of(x)}" + (f" · {when}" if when else "")
     elif fyi_only:
-        line = f"{who} 알림 대기 · 다음 실행에 함께" + (f" · 늦어도 {_hm(wake)}" if wake else "")
+        # 사전 확인([gates])만으로 끝나는 실행은 claude를 안 띄워 알림을 못 챙긴다 — claude가 뜨는 실행만 센다(tf #274, DV-368)
+        line = f"{who}에게 급하지 않은 알림으로 왔어요 · claude가 뜨는 다음 차례에 함께" + (f" · 늦어도 {_hm(wake)}" if wake else "")
     else:
         line = f"{who} 차례를 기다려요 · {_title_of(x)}"
     paused = next(((p, mm) for p, mm in members if mm and mm.get("paused")), None)
@@ -1131,16 +1132,19 @@ def _attachment_nodes(ctx: UiContext, node: tf.Node, attachments: list[dict]) ->
     return out
 
 
-def _ticket_state_pill(ctx: UiContext, node: tf.Node, t: dict, waiting: list):
-    """티켓 상세의 상태 알약. 블로커가 남은 todo는 회색 '하위 일 기다림', 블로커 사슬이 정말 멈췄을 때
-    (블로커 쪽 모듈 멈춤·STALL_SECONDS 무변화 — 내 지시 줄의 '멈춤'과 같은 _step 기준)만 빨강 '막힘'(LEADER-383)."""
-    if not (waiting and t["status"] == "todo"):
-        return _status_pill(t["status"])
+def _ticket_wait(ctx: UiContext, node: tf.Node, t: dict, waiting: list) -> dict:
+    """티켓 상세의 상태 알약과, 아직 todo면 왜 기다리는지 한 줄(issue #192, DV-368) — 흐름 줄(_step_from)과
+    같은 기준이라 서로 어긋나지 않는다. 블로커가 남은 todo는 회색 '하위 일 기다림', 사슬이 정말 멈췄을 때
+    (블로커 쪽 모듈 멈춤·STALL_SECONDS 무변화)만 빨강 '막힘'(LEADER-383). '처리 중'은 진행 카드가 이미 있어 이유
+    줄은 빼고 알약만 돌려준다. {"pill": 알약 노드, "text": 이유 한 줄 또는 None}"""
+    if t["status"] != "todo":
+        return {"pill": _status_pill(t["status"]), "text": None}
     board = _tf(_cli(ctx).board, node)
     entry = next((x for m in board["modules"] for k in OPEN + ("blocked",) for x in m[k] if x["id"] == t["id"]), None)
-    if entry and _step(board, entry)["stalled"]:
-        return _pill("막힘", "blocked")
-    return _status_pill("blocked")
+    step = _step(board, entry) if entry else None
+    stalled = bool(step and step["stalled"])
+    pill = _pill("막힘", "blocked") if stalled else _status_pill("blocked" if waiting else "todo")
+    return {"pill": pill, "text": step and (step["stalled"] or step["text"])}
 
 
 def _ticket_title(t: dict) -> str:
@@ -1257,10 +1261,11 @@ def ticket_screen(ctx: UiContext) -> dict:
 
     # 제목을 누르면 번호 복사(moonlet #156 — 줄마다 붙던 복사 버튼 대신). 제목 없는 옛 티켓은 보낸 이 줄에. copy를 모르는 옛 앱에는 click 없음
     copy_id = copy(tid, f"{tid} 복사했어요") if ctx.client_version >= COPY_RENDERER else None
+    wait = _ticket_wait(ctx, node, t, waiting) if is_open and t["to_addr"] not in HUMAN_ADDRS else {"pill": _status_pill(t["status"]), "text": None}
     return screen(
         tid,
         column(
-            row(_kind_pill(t["kind"]), _ticket_state_pill(ctx, node, t, waiting),
+            row(_kind_pill(t["kind"]), wait["pill"],
                 _priority_pill(t["priority"]), spacing="xs", wrap=True),
             title and text(title, style="title_large" if len(title) <= 60 else "title_medium", font_weight="semibold",
                            max_lines=None if full else 3, click=copy_id),
@@ -1273,6 +1278,12 @@ def ticket_screen(ctx: UiContext) -> dict:
             column(text(t["progress"], style="body_medium", font_weight="medium"),
                    text(f"지금 하는 일 · {_ago(t.get('progress_at'))}", style="label_small", color="on_surface_variant"), spacing="none", weight=1),
             spacing="md", align="center", bg="accent_soft", radius="lg", padding=["md", "lg"], width="fill",
+        ),
+        # 대기 이유(issue #192, DV-368) — 전에는 상세에 '대기'·'막힘' 알약뿐이라 왜 기다리는지 전혀 안 보였다
+        wait["text"] and row(
+            _dot("idle"),
+            text(wait["text"], style="body_small", color="on_surface_variant", weight=1),
+            spacing="md", align="center", bg="surface", radius="lg", padding=["md", "lg"], width="fill",
         ),
         waiting and _section("기다리는 티켓", len(waiting), alert=True),
         waiting and _group(*[card for b, card in zip(blockers, cards) if not b.get("resolved_at")]),
