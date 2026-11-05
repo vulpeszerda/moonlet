@@ -31,8 +31,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -65,11 +63,15 @@ import com.stellaforge.moonlet.ui.admin.MembersScreen
 import com.stellaforge.moonlet.ui.admin.RolesScreen
 import com.stellaforge.moonlet.ui.claude.ClaudeScreen
 import com.stellaforge.moonlet.ui.common.ChromeVisibility
+import com.stellaforge.moonlet.ui.common.FrameSnackbar
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalSnackbar
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
+import com.stellaforge.moonlet.ui.common.SnackbarSpot
 import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.common.snackbarBottom
 import com.stellaforge.moonlet.ui.common.rememberChromeVisibility
 import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.components.Avatar
@@ -212,13 +214,14 @@ private fun RowScope.PhoneTab(tab: Tab, selected: Boolean, onClick: () -> Unit) 
  * 탭 바가 가리는 높이는 [LocalBottomBarInset]으로 넘겨 목록 끝·떠 있는 버튼을 그 위로 올린다(moonlet #181).
  * [chrome]이 있으면(폰) 본문 스크롤에 따라 상단 바·탭 바를 숨기고 보인다(moonlet #224, Gmail처럼) — 상단 바는 위로
  * 밀려나며 본문이 그 자리를 메우고(칸이 넓어짐), 탭 바는 이미 떠 있는 오버레이라 아래로 밀려날 뿐 본문은 그대로 이어진다.
+ * 스낵바([snackbar])도 이 틀이 한 곳에 둔다: 탭 바 바로 위에 뜨고 탭 바가 숨는 만큼 같이 내려오며, 대화 화면은 입력창 위(DV-444).
  * 앱(PhoneShell)과 화면 그림(ShellSnapshotTest)이 같이 쓴다.
  */
 @Composable
 internal fun PhoneFrame(
     topBar: @Composable () -> Unit,
     bottomBar: @Composable () -> Unit,
-    snackbarHost: @Composable () -> Unit = {},
+    snackbar: SnackbarSpot = remember { SnackbarSpot() },
     chrome: ChromeVisibility? = null,
     keyboardUp: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0,
     content: @Composable () -> Unit,
@@ -234,15 +237,20 @@ internal fun PhoneFrame(
             // 그 화면을 떠나면(뒤로·다른 탭) chatScreen이 풀려 다시 보인다. 뒤로 가기는 상단 바·시스템 뒤로로 한다.
             if (!keyboardUp && chrome?.chatScreen != true) Box(Modifier.graphicsLayer { translationY = size.height * (chrome?.hidden ?: 0f) }) { bottomBar() }
         },
-        snackbarHost = snackbarHost,
         containerColor = MoonletTheme.colors.bg,
     ) { padding ->
-        CompositionLocalProvider(LocalBottomBarInset provides padding.calculateBottomPadding()) {
-            val topInset = padding.calculateTopPadding() * (1f - (chrome?.hidden ?: 0f))
+        val barInset = padding.calculateBottomPadding()
+        CompositionLocalProvider(LocalBottomBarInset provides barInset, LocalSnackbar provides snackbar) {
+            val hidden = chrome?.hidden ?: 0f
+            val topInset = padding.calculateTopPadding() * (1f - hidden)
             Box(
                 Modifier.fillMaxSize().padding(top = topInset)
                     .let { if (chrome != null) it.nestedScroll(chrome.connection) else it },
-            ) { content() }
+            ) {
+                content()
+                // Scaffold의 스낵바 자리는 탭 바가 숨어도(graphicsLayer로 밀 뿐이라) 그대로라, 본문 위에 직접 둔다.
+                FrameSnackbar(snackbar, snackbarBottom(barInset, hidden, snackbar.composerHeight), Modifier.align(Alignment.BottomCenter))
+            }
         }
     }
 }
@@ -269,25 +277,38 @@ internal fun Shell(core: MoonletCore, me: Me) {
     val signOut: () -> Unit = { scope.launch { core.session.signOut() } }
 
     // 앱을 보고 있는 동안 새 메시지가 오면 화면 아래에 잠깐 띄운다(중복은 MessageCenter가 이미 걸렀다).
-    val snackbar = remember { SnackbarHostState() }
+    // 화면(서버 정의 화면의 알림·되돌리기)도 같은 스낵바를 쓴다 — 자리는 화면 틀이 정한다(DV-444).
+    val snackbar = remember { SnackbarSpot() }
     LaunchedEffect(core) {
-        core.messages.incoming.collect { snackbar.showSnackbar("${it.title}  ${it.body}", withDismissAction = true) }
+        core.messages.incoming.collect { snackbar.host.showSnackbar("${it.title}  ${it.body}", withDismissAction = true) }
     }
     val open: (String) -> Unit = { selectedKey = it }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (maxWidth >= WideLayoutBreakpoint) {
-            Row(Modifier.fillMaxSize()) {
-                Sidebar(me, selectedKey, onSelect = open)
-                Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
-                    Column(Modifier.padding(padding)) {
-                        UpdateBanner(core.updates)
-                        Destination(core, me, selectedKey, selected, onOpenMenu = open, onSignOut = signOut)
-                    }
-                }
+            WideFrame(sidebar = { Sidebar(me, selectedKey, onSelect = open) }, snackbar = snackbar) {
+                UpdateBanner(core.updates)
+                Destination(core, me, selectedKey, selected, onOpenMenu = open, onSignOut = signOut)
             }
         } else {
             PhoneShell(core, me, selectedKey, selected, snackbar, onSelect = open, onSignOut = signOut)
+        }
+    }
+}
+
+/**
+ * 넓은 화면 틀: 고정 사이드바 · 본문. 탭 바가 없어 스낵바는 본문 아래에 뜨고, 대화 화면이면 입력창 위에 뜬다(DV-444).
+ * 앱(Shell)과 화면 그림(ShellSnapshotTest)이 같이 쓴다.
+ */
+@Composable
+internal fun WideFrame(sidebar: @Composable () -> Unit, snackbar: SnackbarSpot, content: @Composable () -> Unit) {
+    Row(Modifier.fillMaxSize()) {
+        sidebar()
+        Scaffold { padding ->
+            Box(Modifier.padding(padding)) {
+                CompositionLocalProvider(LocalSnackbar provides snackbar) { Column { content() } }
+                FrameSnackbar(snackbar, snackbarBottom(0.dp, 0f, snackbar.composerHeight), Modifier.align(Alignment.BottomCenter))
+            }
         }
     }
 }
@@ -299,7 +320,7 @@ private fun PhoneShell(
     me: Me,
     selectedKey: String,
     selected: Menu?,
-    snackbar: SnackbarHostState,
+    snackbar: SnackbarSpot,
     onSelect: (String) -> Unit,
     onSignOut: () -> Unit,
 ) {
@@ -328,7 +349,7 @@ private fun PhoneShell(
             MoonletTopBar(topBar, fallbackTitle = selected?.title ?: "나".takeIf { selectedKey == ME }, fallbackBack = backToAll)
         },
         bottomBar = { PhoneBar(tabs, activeTab, onSelect) },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbar = snackbar,
         chrome = chrome,
     ) {
         Column {
@@ -363,7 +384,7 @@ private fun Destination(core: MoonletCore, me: Me, key: String, menu: Menu?, onO
 
 /** 넓은 화면의 고정 사이드바. 숫자 알약은 두지 않는다(서버가 계산하는 값이라 — 폰 홈에서 본다). */
 @Composable
-private fun Sidebar(me: Me, selectedKey: String, onSelect: (String) -> Unit) {
+internal fun Sidebar(me: Me, selectedKey: String, onSelect: (String) -> Unit) {
     val c = MoonletTheme.colors
     Column(Modifier.width(260.dp).fillMaxHeight().background(c.nav).padding(Space.MD)) {
         Text(

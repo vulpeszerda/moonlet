@@ -11,7 +11,7 @@ import os
 import sys
 import urllib.request
 
-from .gate import WRITE_TOOLS, bash_writes, touches_protected
+from .gate import TF_SHELL_REASON, WRITE_TOOLS, bash_writes, tf_shell_send, touches_protected
 
 PROTECTED = [os.path.expanduser("~/srv/moonlet/secrets")]
 
@@ -29,6 +29,8 @@ def decide(payload: dict, env: dict) -> tuple[str, str]:
     hit = touches_protected(tool_input, protected)
     if hit:
         return "deny", f"Moonlet 세션에서는 {hit} 를 건드릴 수 없다(비밀 파일 보호)."
+    if tool_name == "Bash" and tf_shell_send(str(tool_input.get("command", ""))):
+        return "deny", TF_SHELL_REASON
     url = env.get("MOONLET_CC_URL")
     gated = tool_name in WRITE_TOOLS or (tool_name == "Bash" and bash_writes(str(tool_input.get("command", ""))))
     if not url or not gated:

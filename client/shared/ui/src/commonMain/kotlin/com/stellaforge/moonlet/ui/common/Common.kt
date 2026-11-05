@@ -15,12 +15,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -29,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
@@ -199,6 +203,32 @@ class ChromeVisibility(
         scrollable = false
     }
 }
+
+/**
+ * 화면 틀이 한 곳에 두는 스낵바(DV-444). 화면들은 [LocalSnackbar]의 [host]로 띄우기만 하고, 자리는 틀이 정한다 —
+ * 폰은 탭 바 바로 위에서 탭 바가 숨는 만큼 같이 내려오고, 맨 아래 입력창이 있으면 그 위에 뜬다([snackbarBottom]).
+ */
+@Stable
+class SnackbarSpot {
+    val host = SnackbarHostState()
+
+    /** 맨 아래 입력창(대화 화면)이 화면 아래에서 차지하는 높이. 입력창이 없으면 0. */
+    var composerHeight by mutableStateOf(0.dp)
+}
+
+val LocalSnackbar = staticCompositionLocalOf<SnackbarSpot?> { null }
+
+/** 스낵바 아래 여백: 보이는 만큼의 탭 바([barInset] × (1 − [hidden]))와 입력창 높이 중 큰 쪽 — 둘 다 가리지 않는다. */
+fun snackbarBottom(barInset: Dp, hidden: Float, composerHeight: Dp): Dp = maxOf(barInset * (1f - hidden), composerHeight)
+
+/** 화면 틀의 스낵바. [bottom] 위에 화면 너비로 뜬다(폰·넓은 화면이 같이 쓴다). 넓은 화면은 [SnackbarMaxWidth]로 가운데. */
+@Composable
+fun FrameSnackbar(spot: SnackbarSpot, bottom: Dp, modifier: Modifier = Modifier) {
+    SnackbarHost(spot.host, modifier.padding(bottom = bottom).padding(16.dp).widthIn(max = SnackbarMaxWidth).fillMaxWidth())
+}
+
+/** 넓은 화면에서 스낵바가 본문 끝까지 늘어나지 않게 하는 폭(Material 스낵바 최대 폭 600dp + 안쪽 여백). */
+val SnackbarMaxWidth = 624.dp
 
 /** 화면이 새로 보이거나 뒤로 갈 때 [ChromeVisibility.show]를 부를 수 있게 공통 화면 틀이 내려주는 것. 없으면(넓은 화면) null. */
 val LocalChromeVisibility = staticCompositionLocalOf<ChromeVisibility?> { null }

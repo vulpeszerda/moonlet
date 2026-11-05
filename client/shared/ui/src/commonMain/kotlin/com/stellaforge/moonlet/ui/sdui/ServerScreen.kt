@@ -29,7 +29,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
@@ -47,6 +49,7 @@ import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalSnackbar
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
@@ -140,10 +143,20 @@ internal sealed interface UiEvent {
     /** [action]: {"label", "command"} — 있으면 실행 취소 같은 버튼이 붙은 토스트(렌더러 3). */
     data class Toast(val message: String, val action: JsonObject? = null) : UiEvent
     data class OpenUrl(val url: String) : UiEvent
-    data class OpenMenu(val key: String) : UiEvent
+    data class OpenMenu(val key: String, val route: String? = null, val params: Map<String, String> = emptyMap()) : UiEvent {
+        /** route가 있으면 알림·moonlet:// 링크와 같은 길(openRequests)로 열 화면, 없으면 null(메뉴 첫 화면). */
+        val link: ScreenLink? get() = route?.let { ScreenLink(key, it, params) }
+    }
 
     /** 글을 클립보드에 넣고 [message]를 띄운다(렌더러 5, moonlet #145). */
     data class Copy(val text: String, val message: String?) : UiEvent
+}
+
+/** open_menu 명령 → 이벤트. 렌더러 12: route·params가 있으면 그 메뉴의 그 화면까지(그리핀 ↔ tf 티켓, AR-32). */
+internal fun openMenuEvent(command: JsonObject): UiEvent.OpenMenu? {
+    val key = command.str("key") ?: return null
+    val params = command.obj("params")?.mapNotNull { (k, v) -> v.text?.let { k to it } }?.toMap().orEmpty()
+    return UiEvent.OpenMenu(key, command.str("route"), params)
 }
 
 internal class PendingConfirm(val message: String, val commands: List<JsonObject>)
@@ -264,7 +277,7 @@ internal class ServerScreenViewModel(
                     ?.let { current.show(it, keepEdits = false) }
                 "toast" -> command.str("message")?.let { _events.send(UiEvent.Toast(it, command.obj("action"))) }
                 "open_url" -> command.str("url")?.let { _events.send(UiEvent.OpenUrl(it)) }
-                "open_menu" -> command.str("key")?.let { _events.send(UiEvent.OpenMenu(it)) }
+                "open_menu" -> openMenuEvent(command)?.let { _events.send(it) }
                 "copy" -> command.str("text")?.let { _events.send(UiEvent.Copy(it, command.str("message"))) }
                 "sheet" -> sheet = current to command
                 // 모르는 명령은 건너뛴다(새 명령을 서버가 먼저 써도 구버전 앱이 멈추지 않게).
@@ -366,7 +379,9 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     val vm = viewModel(key = "sdui:${menu.key}") { ServerScreenViewModel(core.ui, menu.key, core.usage::apiError) }
     val entry = vm.current
     val screen = entry.screen
-    val snackbar = remember { SnackbarHostState() }
+    // 스낵바는 화면 틀이 한 곳에 둔다 — 탭 바를 따라 움직이고 입력창을 가리지 않는다(DV-444). 틀이 없을 때만 여기 둔다.
+    val frameSnackbar = LocalSnackbar.current
+    val snackbar = frameSnackbar?.host ?: remember { SnackbarHostState() }
     val uriHandler = LocalUriHandler.current
     // 새 LocalClipboard는 ClipEntry를 플랫폼마다 따로 만들어야 해서, 글 한 줄 복사는 공용 코드 하나로 되는 옛 API로 둔다.
     @Suppress("DEPRECATION")
@@ -404,7 +419,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                 // 앱 안 화면 링크(moonlet://, 그리핀 대화 링크 — DV-437)는 알림을 눌렀을 때와 같은 길로 그 메뉴·화면을 연다.
                 is UiEvent.OpenUrl -> ScreenLink.parse(event.url)?.let { core.openRequests.value = it }
                     ?: runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, event.url)) }
-                is UiEvent.OpenMenu -> onOpenMenu(event.key)
+                is UiEvent.OpenMenu -> event.link?.let { core.openRequests.value = it } ?: onOpenMenu(event.key)
                 is UiEvent.Copy -> {
                     clipboard.setText(AnnotatedString(event.text))
                     // Android 13+는 시스템이 복사 표시를 띄우니 Moonlet 스낵바는 뺀다(UP-155).
@@ -439,7 +454,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
             onRefresh = vm::reload,
             onBack = if (vm.stack.size > 1) vm::back else null,
         )
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBottomBarInset.current).padding(16.dp).fillMaxWidth())
+        if (frameSnackbar == null) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth())
     }
 
     // 바텀시트는 연 화면 위에서만(뒤로 가거나 다른 화면을 열면 닫힌다)
@@ -529,7 +544,18 @@ internal fun ServerScreenContent(
                 }
                 // 맨 아래 입력창(렌더러 8): 키보드가 올라오면 키보드 위, 아니면 떠 있는 탭 바 위(#181).
                 // 아래에 가려진 대화가 있으면 앱 바와 짝으로 면 + 선(#242).
-                composer?.let { ScreenComposer(it, scope, Modifier.padding(bottom = composerBottom(barInset)), moreBelow = listState.moreBelowState()) }
+                // 입력창이 화면 아래에서 차지하는 높이를 화면 틀에 알려 스낵바가 그 위에 뜨게 한다(DV-444).
+                val spot = LocalSnackbar.current
+                val density = LocalDensity.current
+                if (spot != null && composer != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
+                composer?.let {
+                    ScreenComposer(
+                        it, scope,
+                        Modifier.onSizeChanged { size -> spot?.composerHeight = with(density) { size.height.toDp() } }
+                            .padding(bottom = composerBottom(barInset)),
+                        moreBelow = listState.moreBelowState(),
+                    )
+                }
             }
         } else if (error == null) {
             Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(skeleton) }

@@ -63,6 +63,7 @@ SNAPSHOTS = [
     ("admin-cc-queued", "admin.cc/session", {"s": "5"}),
     ("admin-cc-closed", "admin.cc/session", {"s": "1"}),
     ("admin-cc-markdown", "admin.cc/session", {"s": "6"}),  # 긴 마크다운 답(DV-411)
+    ("admin-cc-tf", "admin.cc/session", {"s": "8"}),  # tf 보내기 확인 카드·tf 소식 줄(AR-32)
     ("admin-cc-options", "admin.cc/options", {"s": "3"}),
     # 보관(DV-437): 보관함 · 항목 메뉴(열린 / 보관한) · worktree 보관(변경 있음 = 지우기 막힘 / 깨끗함) · 링크가 든 대화
     ("admin-cc-archive", "admin.cc/archive", {}),

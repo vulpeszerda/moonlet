@@ -601,6 +601,19 @@ def ask_card(ask: dict, version: int = 0) -> dict:
                 button("보내기", call("answer", ask=aid, free=1), variant="text"), spacing="sm", align="center"),
             variant="tinted",
         )
+    if ask.get("kind") == "tf_send":  # Claude가 tf에 보내려는 지시(AR-32) — 집주인이 [보내기]를 골라야만 간다
+        files = p.get("files") or []
+        return card(
+            text("tf에 이 지시를 보낼까요?", style="title_small"),
+            text(p.get("title") or "", style="body_medium", font_weight="semibold", max_lines=2),
+            p.get("preview") and text(p["preview"], style="body_small", color="text_muted", max_lines=3),
+            text(f"📎 {' · '.join(files)}", style="body_small", color="text_muted", max_lines=2) if files else None,
+            row(button("보내기", call("answer", ask=aid, choice="보내기")),
+                button("고쳐 쓰기", call("answer", ask=aid, choice="고쳐 쓰기"), variant="outlined"), spacing="sm", wrap=True),
+            row(text_field(f"ask_{aid}", placeholder="고칠 점 쓰기", weight=1),
+                button("전하기", call("answer", ask=aid, free=1), variant="text"), spacing="sm", align="center"),
+            variant="tinted",
+        )
     if ask.get("kind") == "workspace":
         return card(
             text("첫 파일 쓰기예요. 어디서 작업할까요?", style="title_small"),
@@ -741,7 +754,24 @@ def event_node(ev: dict, link=None, spans: bool = False, rich: bool = False) -> 
         return text(inline(d.get("text", "")), style="label_small", color="text_muted")
     if kind == "answer":
         return text(f"답: {d.get('choice', '')}", style="label_small", color="text_muted")
+    if kind in TF_LINES:  # tf 창구(AR-32). 티켓·결정 카드는 다음 단계에서 — 지금은 한 줄로
+        return text(inline(tf_line(kind, d)), style="label_small", color="text_muted", max_lines=3)
     return None
+
+
+TF_KIND = {"report": "보고", "decision": "결정 요청", "done": "끝남"}
+TF_LINES = ("tf_ticket", "tf_notice", "tf_unwoken", "tf_ask")
+
+
+def tf_line(kind: str, d: dict) -> str:
+    if kind == "tf_ticket":
+        return f"📮 tf에 맡겼어요: {d.get('ticket', '')} {d.get('title', '')}"
+    if kind == "tf_ask":
+        return f"🗳 결정 요청 {d.get('ticket', '')} {d.get('title', '')} — tf 메뉴에서 답해 주세요"
+    items = " · ".join(f"{i.get('ticket', '')} {TF_KIND.get(i.get('kind'), '소식')}" for i in d.get("items") or [])
+    if kind == "tf_unwoken" or d.get("wake") == "closed":
+        return f"🔔 tf 소식: {items} — {d.get('text') or '끝난 대화예요 — 알림만 남겼어요'}"
+    return f"🔔 tf 소식: {items} — 곧 Claude가 요약해요"
 
 
 # 이벤트 종류 → 말한 사람. 없는 종류(notice 등)는 앞사람을 이어 간다.
