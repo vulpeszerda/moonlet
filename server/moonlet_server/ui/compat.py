@@ -1,4 +1,4 @@
-"""렌더러 3 화면을 렌더러 2 이하 앱이 그릴 수 있게 낮춘다.
+"""렌더러 3 화면을 렌더러 2 이하 앱이, composer(렌더러 8) 화면을 렌더러 7 이하 앱이 그릴 수 있게 낮춘다.
 
 화면(ui/screens/)은 새 노드·토큰 이름만 쓰고, 버전 분기는 여기 한 곳에서 한다(routers/ui.py가 응답 직전에 부른다).
 렌더러 2 앱이 모두 사라진 것이 확인되면 이 파일을 지운다.
@@ -7,9 +7,10 @@
 from typing import Any
 
 from .icons import ICON_PATHS
-from .nodes import ICON_SIZE, RADIUS, SPACE
+from .nodes import ICON_SIZE, RADIUS, SPACE, button, card, row, text, text_field
 
 RENDERER = 3
+COMPOSER_RENDERER = 8  # 화면 composer·stick_bottom을 아는 앱(설계 AR-30 11.3). 7 이하에는 composer를 본문 맨 위 카드로.
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 
@@ -36,7 +37,9 @@ COUNT_BG = {"accent": "primary", "human": "tertiary"}
 
 
 def downgrade(screen: dict[str, Any], client_version: int) -> dict[str, Any]:
-    """화면 하나. fab은 본문 맨 위의 같은 버튼이 된다."""
+    """화면 하나. 렌더러 7 이하에는 composer가 본문 맨 위 카드가 되고, 2 이하에는 fab이 본문 맨 위의 같은 버튼이 된다."""
+    if client_version < COMPOSER_RENDERER and "composer" in screen:
+        screen = _lower_composer(screen)
     if client_version >= RENDERER:
         return screen
     out = dict(screen)
@@ -50,9 +53,23 @@ def downgrade(screen: dict[str, Any], client_version: int) -> dict[str, Any]:
 
 def downgrade_effects(effects: list[dict[str, Any]], client_version: int) -> list[dict[str, Any]]:
     """액션 결과. render 안의 화면만 낮춘다(toast action 등 모르는 속성은 구버전이 무시한다)."""
-    if client_version >= RENDERER:
+    if client_version >= COMPOSER_RENDERER:
         return effects
     return [{**e, "screen": downgrade(e["screen"], client_version)} if e.get("type") == "render" else e for e in effects]
+
+
+def _lower_composer(screen: dict[str, Any]) -> dict[str, Any]:
+    """맨 아래 고정 입력창 → 본문 맨 위의 같은 기능 카드(여러 줄 글 + 보내기). 막힌 입력창은 카드 없이 안내만."""
+    out = {k: v for k, v in screen.items() if k not in ("composer", "stick_bottom")}
+    c = screen["composer"]
+    hint = c.get("hint") and text(c["hint"], style="label_small", color="text_muted")
+    if c.get("disabled"):
+        top = hint
+    else:
+        top = card(text_field(c["id"], placeholder=c.get("placeholder"), multiline=True),
+                   row(button("보내기", c["send"], icon="send"), hint, spacing="sm", align="center"))
+    out["body"] = [top, *(screen.get("body") or [])] if top else list(screen.get("body") or [])
+    return out
 
 
 def _space(value: Any) -> Any:

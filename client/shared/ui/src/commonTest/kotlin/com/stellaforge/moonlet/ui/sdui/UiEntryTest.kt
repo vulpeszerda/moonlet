@@ -124,6 +124,31 @@ class UiEntryTest {
     }
 
     @Test
+    fun composerTextIsAFormInput() {
+        // 렌더러 8 composer(설계 AR-30 11.2): 서버 cc.py 세션 화면이 내려 주는 모양 그대로
+        val page = json.decodeFromString<UiScreen>(
+            """{"route":"admin.cc/session","params":{"s":"3"},"title":"세션","body":[],"stick_bottom":true,
+               "composer":{"id":"msg","send":{"type":"call","name":"send","args":{}},"placeholder":"메시지를 적어요",
+                           "hint":"지금 턴이 끝나면 이어서 보내요"}}""",
+        )
+        assertEquals(true, page.stickBottom)
+        assertEquals("send", page.composer?.commands("send")?.single()?.str("name"))
+        val entry = UiEntry("admin.cc/session", mapOf("s" to "3"))
+        entry.show(page, keepEdits = false)
+        assertEquals(JsonPrimitive(""), entry.form["msg"])
+
+        // 실시간 갱신(답이 흘러 들어옴)에도 쓰던 글은 남는다
+        entry.form["msg"] = JsonPrimitive("이어서 해 줘")
+        entry.dirty += "msg"
+        entry.show(page.copy(title = "세션 2"), keepEdits = true)
+        assertEquals(JsonPrimitive("이어서 해 줘"), entry.form["msg"])
+
+        // 보내기 뒤 서버가 같은 화면을 다시 그리면(render) 입력창이 빈다
+        entry.show(page.copy(title = "세션 3"), keepEdits = false)
+        assertEquals(JsonPrimitive(""), entry.form["msg"])
+    }
+
+    @Test
     fun unknownScreenKeysAreIgnored() {
         // 렌더러 2 앱처럼 모르는 키(앞으로 생길 것)가 와도 화면을 읽는다.
         val screen = json.decodeFromString<UiScreen>("""{"route":"r","title":"t","body":[],"footer":{"type":"text"},"future":1}""")

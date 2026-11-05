@@ -1,0 +1,115 @@
+package com.stellaforge.moonlet.ui.sdui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.testTag
+import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Space
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** 이 기기에서 Enter가 보내기인지(데스크톱·웹). 폰은 Enter가 줄바꿈이고 보내기 버튼으로 보낸다(설계 AR-30 11.2). */
+internal expect val enterSends: Boolean
+
+/** Shift 없는 Enter — [enterSends] 기기에서 보내기. Shift+Enter는 그대로 줄바꿈. */
+internal fun isSendKey(event: KeyEvent): Boolean = event.key == Key.Enter && !event.isShiftPressed
+
+/**
+ * 입력창 아래 여백: 키보드가 올라와 있으면 키보드 높이, 아니면 떠 있는 탭 바 높이([barInset], 스크롤로 숨으면 그만큼 줄어듦).
+ * 폰 본문은 화면 끝까지 이어지므로(#181) 둘 다 화면 아래 끝에서 잰 높이다. 키보드는 탭 바를 덮으므로 둘 중 큰 쪽만 띄운다.
+ */
+@Composable
+internal fun composerBottom(barInset: Dp): Dp {
+    val ime = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+    val hidden = LocalChromeVisibility.current?.hidden ?: 0f
+    return maxOf(ime, barInset * (1f - hidden))
+}
+
+/**
+ * 화면 칸 stick_bottom(렌더러 8): 처음 열면 맨 아래를 보이고, 새 내용이 오거나 보이는 칸이 줄면(키보드) 맨 아래로 따라간다.
+ * 사용자가 끌어 위로 올려 둔 채 손을 떼면 따라가지 않고, 다시 맨 아래까지 내리면 이어서 따라간다.
+ */
+@Composable
+internal fun StickToBottom(state: LazyListState, body: List<JsonObject>) {
+    var follow by remember(state) { mutableStateOf(true) }
+    // 스크롤이 멈출 때만 판단한다(내용이 막 늘어난 순간은 "맨 아래 아님"으로 보이므로 그때 판단하면 따라가기가 풀린다).
+    LaunchedEffect(state) {
+        snapshotFlow { state.isScrollInProgress }.collect { scrolling -> if (!scrolling) follow = !state.canScrollForward }
+    }
+    val viewport by remember(state) { derivedStateOf { state.layoutInfo.viewportSize.height } }
+    LaunchedEffect(state, body, viewport) {
+        if (follow && body.isNotEmpty()) state.scrollToItem(body.lastIndex, END_OFFSET)
+    }
+}
+
+/** 마지막 줄의 끝까지 — 목록은 내용 끝을 넘겨 스크롤하지 않으므로 큰 값을 주면 맨 아래에서 멈춘다. */
+private const val END_OFFSET = 1_000_000
+
+/**
+ * 화면 맨 아래 고정 입력창(렌더러 8 화면 칸 `composer = {id, placeholder, send, disabled, hint}`).
+ * 글은 다른 입력 칸처럼 form[id]에 두고 send 명령과 함께 간다. 빈 글은 보내지 않는다.
+ */
+@Composable
+internal fun ScreenComposer(composer: JsonObject, scope: RenderScope, modifier: Modifier = Modifier, enterToSend: Boolean = enterSends) {
+    val id = composer.str("id") ?: return
+    val enabled = composer.bool("disabled") != true
+    val value = scope.form[id]?.text.orEmpty()
+    val canSend = enabled && value.isNotBlank()
+    val send = { if (canSend) scope.onCommands(composer.commands("send")) }
+    Column(modifier.fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
+        composer.str("hint")?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = MoonletTheme.colors.textMuted, modifier = Modifier.padding(bottom = Space.XS))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { scope.onEdit(id, JsonPrimitive(it)) },
+                modifier = Modifier.weight(1f).testTag("composer")
+                    .onPreviewKeyEvent {
+                        // Shift 없는 Enter는 줄바꿈으로 넘기지 않고(눌림·뗌 모두 먹음) 눌릴 때 한 번 보낸다.
+                        if (!enterToSend || !isSendKey(it)) return@onPreviewKeyEvent false
+                        if (it.type == KeyEventType.KeyDown) send()
+                        true
+                    },
+                enabled = enabled,
+                placeholder = composer.str("placeholder")?.let { { Text(it) } },
+                minLines = 1,
+                maxLines = 6,
+            )
+            IconButton(onClick = send, enabled = canSend, modifier = Modifier.testTag("composer-send")) {
+                Icon(MoonletIcons.Send, contentDescription = "보내기", tint = if (canSend) MoonletTheme.colors.accent else MoonletTheme.colors.textFaint)
+            }
+        }
+    }
+}

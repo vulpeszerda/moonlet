@@ -2,6 +2,7 @@ package com.stellaforge.moonlet.ui.sdui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -93,7 +94,11 @@ internal class UiEntry(val route: String, params: Map<String, String>, val skele
 
     /** 서버가 준 값으로 폼을 채운다. [keepEdits]면 사용자가 고치던 글 입력 칸은 그대로 둔다. */
     fun show(next: UiScreen, keepEdits: Boolean) {
-        val inputs = buildMap { (next.body + next.actions).forEach { collectInputs(it, this) } }
+        val inputs = buildMap {
+            (next.body + next.actions).forEach { collectInputs(it, this) }
+            // 맨 아래 입력창(렌더러 8)도 글 입력 칸이다 — 보낸 뒤 다시 그리면 비고, 실시간 갱신에는 쓰던 글이 남는다.
+            next.composer?.let { c -> c.str("id")?.let { put(it, "text_field" to (c["value"] ?: JsonPrimitive(""))) } }
+        }
         val kept = if (keepEdits) {
             inputs.keys.filter { id -> id in dirty && form.containsKey(id) && inputs[id]?.first in KEPT_TYPES }.associateWith { form.getValue(it) }
         } else {
@@ -442,29 +447,36 @@ internal fun ServerScreenContent(
     ) {
         if (screen != null) {
             val fab = screen.fab
+            val composer = screen.composer
             // 폰은 본문이 떠 있는 탭 바 뒤까지 이어진다. 목록 끝·떠 있는 버튼은 탭 바 위로 올린다(#181).
             val barInset = LocalBottomBarInset.current
-            Box(Modifier.fillMaxSize()) {
-                LazyColumn(
-                    Modifier.fillMaxSize(),
-                    state = listState,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    // 위 여백은 스크롤 안쪽에 둔다(#172). 떠 있는 버튼이 있으면 목록 끝이 가리지 않게 더 띄운다.
-                    contentPadding = PaddingValues(
-                        top = ScreenContentPadding.calculateTopPadding(),
-                        bottom = barInset + if (fab != null) 88.dp else 72.dp,
-                    ),
-                ) {
-                    items(screen.body) { node -> UiNode(node, scope) }
+            if (screen.stickBottom) StickToBottom(listState, screen.body)
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        // 위 여백은 스크롤 안쪽에 둔다(#172). 떠 있는 버튼이 있으면 목록 끝이 가리지 않게 더 띄운다.
+                        // 맨 아래 입력창이 있으면 목록은 입력창 위에서 끝나고, 탭 바 몫은 입력창이 띄운다.
+                        contentPadding = PaddingValues(
+                            top = ScreenContentPadding.calculateTopPadding(),
+                            bottom = if (composer != null) 12.dp else barInset + if (fab != null) 88.dp else 72.dp,
+                        ),
+                    ) {
+                        items(screen.body) { node -> UiNode(node, scope) }
+                    }
+                    fab?.let { node ->
+                        FloatingAction(
+                            label = node.str("label").orEmpty(),
+                            onClick = { scope.onCommands(node.commands("action")) },
+                            icon = rememberPathIcon(node.str("icon")),
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = Space.LG + barInset),
+                        )
+                    }
                 }
-                fab?.let { node ->
-                    FloatingAction(
-                        label = node.str("label").orEmpty(),
-                        onClick = { scope.onCommands(node.commands("action")) },
-                        icon = rememberPathIcon(node.str("icon")),
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = Space.LG + barInset),
-                    )
-                }
+                // 맨 아래 입력창(렌더러 8): 키보드가 올라오면 키보드 위, 아니면 떠 있는 탭 바 위(#181).
+                composer?.let { ScreenComposer(it, scope, Modifier.padding(bottom = composerBottom(barInset))) }
             }
         } else if (error == null) {
             Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(skeleton) }

@@ -17,6 +17,8 @@ chips style="segmented", list_item size="large", card variant="tinted", 토큰 �
 렌더러 5: 명령 copy. 모르는 앱은 명령을 건너뛰므로, 화면은 ctx.client_version으로 복사 버튼을 숨긴다.
 렌더러 6: 화면 title_click(제목을 누르면 할 명령). 모르는 앱은 이 칸을 무시한다.
 렌더러 7: 공통 속성 long_click(길게 누르면 할 명령). 모르는 앱은 이 칸을 무시하고 click만 한다.
+렌더러 8: 화면 composer(맨 아래 고정 입력창)·stick_bottom(맨 아래 따라가기, 설계 AR-30 11.2). 7 이하 앱에는 compat.py가
+composer를 본문 맨 위 카드로 낮춘다.
 """
 
 from typing import Any
@@ -59,19 +61,32 @@ def _children(children: tuple[Node | None, ...]) -> list[Node]:
 
 def screen(
     title: str, *body: Node | None, actions: list[Node] | None = None, topics: list[str] | None = None, fab: Node | None = None,
-    title_click: Command | None = None, **props: Any
+    title_click: Command | None = None, composer: dict[str, Any] | None = None, stick_bottom: bool | None = None, **props: Any
 ) -> dict[str, Any]:
     """화면 하나. body의 각 노드는 스크롤 목록의 한 줄이 된다(긴 목록도 가볍게 그리도록).
     actions: 제목 오른쪽에 둘 노드(주로 icon_button). topics: 이 주제가 갱신되면 앱이 다시 불러온다(기본: 메뉴 키).
     fab: 화면 오른쪽 아래에 떠 있는 button 노드(렌더러 3). title_click: 제목(폰은 상단 바)을 누르면 할 명령(렌더러 6).
     bg: 화면 바탕 색 이름. 카드·묶음(surface)을 쓰는 화면은 "bg_grouped"(회색 바탕 + 흰 카드, moonlet #181). 없으면 bg.
-    모르는 앱은 이 칸을 무시하고 bg로 그린다."""
+    모르는 앱은 이 칸을 무시하고 bg로 그린다.
+    composer: 화면 맨 아래에 고정된 입력창(composer(), 렌더러 8). 이 칸을 쓰는 화면은 fab을 쓰지 않는다(같은 아래 자리).
+    stick_bottom: 새 내용이 오면 맨 아래로 따라간다(사용자가 위로 올려 보고 있을 때는 그대로, 렌더러 8)."""
     out = {"title": title, "body": _children(body), "actions": actions, "topics": topics, **props}
     if fab:
         out["fab"] = fab
     if title_click:
         out["title_click"] = title_click
+    if composer:
+        out["composer"] = composer
+    if stick_bottom:
+        out["stick_bottom"] = True
     return out
+
+
+def composer(id: str, send: Command, placeholder: str | None = None, disabled: bool = False, hint: str | None = None) -> dict[str, Any]:
+    """화면 맨 아래 고정 입력창(렌더러 8). 여러 줄 글 + 보내기 버튼. 데스크톱·웹은 Enter로도 보내고 Shift+Enter는 줄바꿈.
+    글은 form[id]로 send 명령과 함께 간다. disabled면 입력을 막는다. hint: 입력창 위 작은 안내 한 줄."""
+    out = {"id": id, "send": send, "placeholder": placeholder, "disabled": disabled or None, "hint": hint}
+    return {k: v for k, v in out.items() if v is not None}
 
 
 # ---- 레이아웃 ----

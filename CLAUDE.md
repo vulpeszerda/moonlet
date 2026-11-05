@@ -51,6 +51,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   progress·badge·image_picker(렌더러 2)·status·count·avatar·section·empty_state(렌더러 3). 공통 속성 padding/width/height/weight/aspect/bg/radius/border/click.
   색·간격·모서리·아이콘 크기는 토큰 이름(`docs/design-system.md`)으로 쓴다. 렌더러는 숫자·#hex도 읽지만 Moonlet 화면은 쓰지 않는다.
   렌더러 3을 모르는 앱에는 `ui/compat.py`가 응답 직전에 새 노드·이름을 옛 노드·값으로 낮춘다(화면마다 버전 분기를 두지 않는다).
+  화면 칸 `composer`(맨 아래 고정 입력창)·`stick_bottom`(렌더러 8)도 7 이하 앱에는 compat이 본문 맨 위 카드로 낮춘다.
   명령: call(서버 액션, confirm 가능)·navigate·back·reload·toast·open_url·open_menu·copy(렌더러 5, 글을 클립보드에)·render(액션 결과 전용).
 - 액션 반환: `None` → 같은 화면을 다시 그려 render(폼 초기화), 화면 dict → render, 리스트 → 명령 그대로.
   `ctx.invalidate(topic…)` → 웹소켓 `{"type":"ui","topics"}` 브로드캐스트 → 그 topic을 보고 있는 기기가 다시 불러온다
@@ -153,8 +154,9 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - 서버(`cc.py`): `EngineClient`(화면·액션용 HTTP) + `CcWatcher`(엔진 `GET /v1/events` NDJSON → 주제 `admin.cc`·`admin.cc:s:<id>`를
   1초씩 모아 집주인 기기에만). 서버는 아무것도 저장하지 않는다. 엔진이 없거나 토큰 파일이 없으면 화면은 "세션 엔진이 꺼져 있어요".
   엔진 주소·토큰 경로는 코드 기본값(`cc_engine_url`·`cc_token_file`) — `server.env`를 쓰지 않는다.
-- 화면(`ui/screens/cc.py`, 전부 SDUI): 목록 · 레포 관리 · 새 세션 · 세션(입력 칸이 맨 위 → 질문 카드 → 지금 턴 → 지난 대화 새것이 위).
-  하단 고정 입력창은 렌더러 8(P1)에서.
+- 화면(`ui/screens/cc.py`, 전부 SDUI): 목록 · 레포 관리 · 새 세션 · 세션(채팅 순서: 지난 대화 옛것 위 → 지금 턴 → 질문 카드 →
+  맨 아래 고정 입력창). 입력창은 화면 칸 `composer`·`stick_bottom`(렌더러 8, 키보드·떠 있는 탭 바 위, 데스크톱·웹은 Enter 보내기 /
+  Shift+Enter 줄바꿈). 렌더러 7 이하 앱에는 `compat.py`가 composer를 본문 맨 위 카드로 낮추고 순서는 새것이 위.
 - 시험: `tests/test_ccengine.py`(엔진을 빈 포트에 진짜 uvicorn으로 띄우고 가짜 claude `tests/fake_claude_cc.py`로) ·
   `tests/test_cc.py`(집주인 전용 · 엔진 꺼짐 · 진짜 엔진과 끝에서 끝까지). conftest가 운영 엔진(8793)에 닿지 않게 막는다.
 
