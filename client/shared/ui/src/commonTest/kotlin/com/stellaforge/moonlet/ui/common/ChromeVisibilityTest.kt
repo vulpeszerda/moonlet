@@ -56,6 +56,34 @@ class ChromeVisibilityTest {
         assertNear(0.48f, chrome.hidden)
     }
 
+    @Test
+    fun slowBackwardDragStillReveals() {
+        // moonlet #266: 손가락 샘플은 프레임마다 오므로 천천히 올리면 샘플 하나가 1px이다. 바닥(3px)을 샘플마다 걸면
+        // 하나도 반영되지 않았다 — 이어진 역방향 합이 바닥을 넘은 뒤로는 1px도 비례해 보여야 하고, 한 번에 튀지 않는다.
+        val chrome = ChromeVisibility(maxHidePx = 100f, noiseFloorPx = 3f)
+        scroll(chrome, -100f)
+        assertEquals(1f, chrome.hidden)
+        var prev = chrome.hidden
+        repeat(30) {
+            scroll(chrome, 1f)
+            assertTrue(prev - chrome.hidden <= 0.01f + 0.0001f, "1px 샘플 하나에 ${prev}에서 ${chrome.hidden}로 튀었다")
+            prev = chrome.hidden
+        }
+        assertNear(0.73f, chrome.hidden, "바닥 3px을 넘은 뒤 27px만큼 비례해 보여야 한다")
+    }
+
+    @Test
+    fun jitterBelowFloorDoesNotNudge() {
+        // moonlet #241·#266: 전진 사이에 섞이는 1~2px 역방향은 합이 바닥(3px)을 못 넘고 전진이 오면 버려진다.
+        val chrome = ChromeVisibility(maxHidePx = 100f, noiseFloorPx = 3f)
+        scroll(chrome, -40f)
+        scroll(chrome, 2f)
+        assertEquals(0.4f, chrome.hidden)
+        scroll(chrome, -10f)
+        scroll(chrome, 2f) // 앞선 2px은 전진에 버려졌으니 다시 2px — 여전히 바닥 아래
+        assertNear(0.5f, chrome.hidden)
+    }
+
     private fun assertNear(expected: Float, actual: Float, message: String? = null) =
         assertTrue(abs(expected - actual) < 0.001f, "${message ?: ""} (기대 $expected, 실제 $actual)")
 

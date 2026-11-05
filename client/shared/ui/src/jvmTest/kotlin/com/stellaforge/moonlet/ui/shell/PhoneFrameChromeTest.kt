@@ -209,7 +209,7 @@ class PhoneFrameChromeTest {
     }
 
     /** 손가락을 (180, 400)에 대고 [distance]만큼 위로 천천히 끈 뒤 뗀다. */
-    private fun drag(scene: ImageComposeScene, distance: Float, release: Boolean = true) {
+    private fun drag(scene: ImageComposeScene, distance: Float, release: Boolean = true, settleFrames: Int = 20) {
         val start = Offset(180f, 400f)
         var t = 0L
         scene.sendPointerEvent(PointerEventType.Press, start, type = PointerType.Touch, timeMillis = t)
@@ -228,6 +228,56 @@ class PhoneFrameChromeTest {
         scene.sendPointerEvent(PointerEventType.Move, start - Offset(0f, distance), type = PointerType.Touch, timeMillis = t)
         scene.sendPointerEvent(PointerEventType.Release, start - Offset(0f, distance), type = PointerType.Touch, timeMillis = t)
         scene.render(t * 1_000_000L)
+        // 가까운 쪽으로 붙는 짧은 움직임(#266)이 끝날 때까지 프레임을 더 그린다.
+        repeat(settleFrames) {
+            t += 16
+            scene.render(t * 1_000_000L)
+        }
+    }
+
+    @Test
+    fun slowTouchDragDownRevealsHiddenBars() {
+        // moonlet #266: 숨은 뒤 손가락을 1px씩(프레임마다) 천천히 내려도 바가 그만큼 다시 나와야 한다.
+        // 예전에는 샘플마다 바닥(3px)을 걸어 이렇게 느린 되돌리기는 하나도 반영되지 않았다.
+        val chrome = ChromeVisibility(maxHidePx = 24f, noiseFloorPx = 3f)
+        val scene = phoneFrameWithList(chrome, items = 40)
+        try {
+            scene.render(0)
+            drag(scene, distance = 200f)
+            assertEquals(1f, chrome.hidden, "먼저 다 숨긴다")
+            var t = 10_000L
+            var y = 300f
+            scene.sendPointerEvent(PointerEventType.Press, Offset(180f, y), type = PointerType.Touch, timeMillis = t)
+            scene.render(t * 1_000_000L)
+            repeat(60) {
+                t += 16
+                y += 1f
+                scene.sendPointerEvent(PointerEventType.Move, Offset(180f, y), type = PointerType.Touch, timeMillis = t)
+                scene.render(t * 1_000_000L)
+            }
+            assertTrue(chrome.hidden < 1f, "천천히 내렸어도 바가 나오기 시작해야 한다(실제=${chrome.hidden})")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun snapAnimatesInsteadOfJumping() {
+        // moonlet #266: 손을 떼고 가까운 쪽으로 붙을 때 한 프레임에 0/1로 바뀌지 않고 짧게 움직여 붙는다
+        // (바로 바꾸면 바와 본문 위 여백이 함께 최대 바 높이 절반만큼 튄다).
+        val chrome = ChromeVisibility(maxHidePx = 100f, settleVelocityPx = 500f)
+        val scene = phoneFrameWithList(chrome, items = 40)
+        try {
+            scene.render(0)
+            drag(scene, distance = 90f, settleFrames = 0)
+            val t = 20 * 16L + 500 + 16 * 3 // drag()가 손을 뗀 시각(820ms)에서 세 프레임 뒤
+            scene.render(t * 1_000_000L)
+            assertTrue(chrome.hidden > 0.5f && chrome.hidden < 1f, "붙는 중간 프레임은 0과 1 사이여야 한다(실제=${chrome.hidden})")
+            scene.render((t + 300) * 1_000_000L)
+            assertEquals(1f, chrome.hidden, "다 움직인 뒤에는 완전히 숨음에 붙는다")
+        } finally {
+            scene.close()
+        }
     }
 
     private fun scroll(scene: ImageComposeScene, delta: Offset, at: Offset = Offset(180f, 320f)) {
