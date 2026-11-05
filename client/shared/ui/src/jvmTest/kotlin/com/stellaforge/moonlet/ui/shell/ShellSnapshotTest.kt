@@ -16,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.messaging.InboxMessage
@@ -24,6 +26,7 @@ import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.model.MenuBadges
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.core.ui.UiScreen
+import com.stellaforge.moonlet.ui.common.ChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
@@ -66,6 +69,8 @@ class ShellSnapshotTest {
         val dark: Boolean = false,
         // 그린 뒤 목록을 맨 위로 올린다(stick_bottom 화면은 열면 맨 아래로 따라가므로 그 뒤에 올려야 한다, #242).
         val scrollUp: Boolean = false,
+        // 상단 바·탭 바를 이만큼 숨긴 채 그린다(0=다 보임~1=다 숨음, #266). null이면 숨김 없는 틀.
+        val hidden: Float? = null,
     )
 
     private class Who(val me: Me, val badges: Map<String, Int>)
@@ -101,12 +106,17 @@ class ShellSnapshotTest {
             Shot("cc-session", owner, "admin.cc", screen(dir, "admin-cc-session")),
             // 지난 대화를 위로 올려 읽는 중: 입력창이 앱 바와 짝으로 면 + 위 선(#242)
             Shot("cc-session-up", owner, "admin.cc", screen(dir, "admin-cc-session"), scrollUp = true),
+            // 스크롤로 상단 바·탭 바가 숨는 정도 0·0.5·1(#224·#266): 본문 위 여백이 바와 함께 줄어드는지
+            Shot("tf-hidden-0", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 0f),
+            Shot("tf-hidden-50", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 0.5f),
+            Shot("tf-hidden-100", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 1f),
         )
         val images = shots.associate { it.name to draw(it) }
         images.forEach { (name, image) -> File(out, "shell-$name.phone.png").writeBytes(png(image)) }
         File(out, "shell-route.png").writeBytes(png(sideBySide(listOf("home", "todo", "all", "vpn", "tf", "tf-ticket").map(images::getValue))))
         File(out, "shell-all.png").writeBytes(png(sideBySide(listOf("all", "all-end", "family-home", "family-all").map(images::getValue))))
         File(out, "shell-notices.png").writeBytes(png(sideBySide(listOf("notices", "family-notices").map(images::getValue))))
+        File(out, "shell-hidden.png").writeBytes(png(sideBySide(listOf("tf-hidden-0", "tf-hidden-50", "tf-hidden-100").map(images::getValue))))
         File(out, "shell-layers.png").writeBytes(
             png(sideBySide(listOf("home", "home-dark", "tf", "tf-dark", "tf-scrolled", "todo-end", "tf-ticket-end", "cc-session", "cc-session-up").map(images::getValue))),
         )
@@ -152,9 +162,11 @@ class ShellSnapshotTest {
         val active = activeTab(tabs, shot.selected)
         val stacked = active != shot.selected
         val topBar = remember { TopBarState() }
+        val chrome = remember { shot.hidden?.let(::chromeHidden) }
         PhoneFrame(
             topBar = { MoonletTopBar(topBar, fallbackTitle = shot.title, fallbackBack = if (stacked) ({}) else null) },
             bottomBar = { PhoneBar(tabs, active) {} },
+            chrome = chrome,
         ) {
             val screen = shot.screen
             if (shot.native != null) {
@@ -178,6 +190,11 @@ class ShellSnapshotTest {
                 }
             }
         }
+    }
+
+    /** [hidden]만큼 숨은 [ChromeVisibility] — 목록이 그 비율만큼 전진 스크롤한 것으로 만든다. */
+    private fun chromeHidden(hidden: Float) = ChromeVisibility(maxHidePx = 1f).also {
+        if (hidden > 0f) it.connection.onPostScroll(Offset(0f, -hidden), Offset.Zero, NestedScrollSource.Drag)
     }
 
     private fun sideBySide(images: List<Image>): Image {

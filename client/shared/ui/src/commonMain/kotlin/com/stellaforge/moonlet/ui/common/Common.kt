@@ -1,5 +1,7 @@
 package com.stellaforge.moonlet.ui.common
 
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -127,15 +129,16 @@ val LocalBottomBarInset = staticCompositionLocalOf { 0.dp }
  * 반대로, 목록이 맨 위에 닿아 더 못 올라가도(onPostScroll의 consumed가 0) 손으로 당기는 양은 pre-scroll로 그대로
  * 들어오므로, 반대 방향은 그 양을 봐야 맨 위에서 당겨도 다시 보인다.
  *
- * 두 방향 모두 "비례"라는 같은 규칙을 쓰기 때문에, 전진 드래그 중 손떨림으로 섞이는 1~2px짜리 역방향 샘플
- * (moonlet #241)은 [noiseFloorPx]보다 작으면 아예 반응하지 않고, 그보다 크면 그 px만큼만 비례해 보정된다 —
- * 예전에는 반대 방향 샘플이 쌓여 문턱을 넘는 순간 완전히 보임으로 한 번에 튀었는데, 그 문턱 자체가 노이즈를
- * "숨김 ↔ 완전히 보임"으로 눈에 띄게 만든 원인이었다(집주인이 "손 안 뗐는데 다시 나온다"고 지적한 것, DV-390).
- * [noiseFloorPx]는 쌓지 않고 샘플 하나하나를 거르기만 하는 아주 작은 값이라, 걸러지지 않는 한 비례로 간다.
+ * 전진 드래그 중 손떨림으로 섞이는 1~2px짜리 역방향 샘플(moonlet #241)은 크기가 아니라 방향으로 거른다:
+ * 역방향 샘플이 이어진 합이 [noiseFloorPx]를 넘기 전까지는 반응하지 않고, 넘은 뒤로는 샘플이 아무리 작아도 그만큼
+ * 비례해 보인다. 전진 샘플이 오면 합을 버린다(moonlet #266 — 예전처럼 샘플 하나하나에 바닥을 걸면, 손가락 샘플은
+ * 프레임마다 오므로 초당 약 180dp(60Hz)보다 천천히 올릴 때 모든 샘플이 바닥 아래라 바가 영영 안 나왔다).
+ * 합이 바닥을 넘는 순간에도 그 샘플만큼만 움직여, 문턱을 넘어 완전히 보임으로 한 번에 튀지 않는다(DV-390·DV-414).
  *
  * 손을 떼거나 플링이 거의 멈출 것 같으면([onPreFling]의 속도가 [settleVelocityPx]보다 작으면), 절반쯤 걸친 채로
- * 두지 않고 더 가까운 쪽(다 보임/다 숨음)에 바로 붙는다(Gmail 상단 바의 snap). 플링 속도가 있으면 계속 스크롤될
- * 테니 그대로 두고 이어지는 onPreScroll·onPostScroll에 맡긴다.
+ * 두지 않고 더 가까운 쪽(다 보임/다 숨음)에 짧게 움직여 붙는다(Gmail 상단 바의 snap — 한 프레임에 바로 바꾸면
+ * 바와 본문 위 여백이 함께 튄다, moonlet #266). 플링 속도가 있으면 계속 스크롤될 테니 그대로 두고 이어지는
+ * onPreScroll·onPostScroll에 맡긴다.
  */
 class ChromeVisibility(
     private val maxHidePx: Float,
@@ -151,9 +154,17 @@ class ChromeVisibility(
      */
     var pinned by mutableStateOf(false)
 
+    /** 지금 이어지고 있는 역방향(핸들이 아래로) 샘플의 합. 전진 샘플이나 손을 떼면 0이 된다(moonlet #266). */
+    private var backwardRun = 0f
+
     val connection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (!pinned && available.y > noiseFloorPx) hidden = (hidden - available.y / maxHidePx).coerceIn(0f, 1f)
+            if (available.y < 0f) {
+                backwardRun = 0f
+            } else if (!pinned && available.y > 0f) {
+                backwardRun += available.y
+                if (backwardRun > noiseFloorPx) hidden = (hidden - available.y / maxHidePx).coerceIn(0f, 1f)
+            }
             return Offset.Zero
         }
 
@@ -163,8 +174,10 @@ class ChromeVisibility(
         }
 
         override suspend fun onPreFling(available: Velocity): Velocity {
+            backwardRun = 0f
             if (!pinned && hidden > 0f && hidden < 1f && abs(available.y) < settleVelocityPx) {
-                hidden = if (hidden > 0.5f) 1f else 0f
+                val target = if (hidden > 0.5f) 1f else 0f
+                animate(hidden, target, animationSpec = tween(ChromeSettleMillis)) { value, _ -> hidden = value }
             }
             return Velocity.Zero
         }
@@ -178,8 +191,11 @@ class ChromeVisibility(
 /** 화면이 새로 보이거나 뒤로 갈 때 [ChromeVisibility.show]를 부를 수 있게 공통 화면 틀이 내려주는 것. 없으면(넓은 화면) null. */
 val LocalChromeVisibility = staticCompositionLocalOf<ChromeVisibility?> { null }
 
-/** 전진 드래그 중 손떨림으로 섞이는 역방향 샘플(moonlet #241)을 거르는 아주 작은 문턱 — 쌓지 않고 샘플 하나씩만 본다. */
+/** 전진 드래그 중 손떨림으로 섞이는 역방향 샘플(moonlet #241)을 거르는 아주 작은 문턱 — 이어진 역방향 합에 건다(#266). */
 private val ChromeNoiseFloor = 3.dp
+
+/** 손을 뗀 뒤 가까운 쪽으로 붙는 데 걸리는 시간(ms). 짧게 움직여 붙어 바·본문이 한 프레임에 튀지 않는다(#266). */
+private const val ChromeSettleMillis = 150
 
 /** 손을 뗀 뒤 이보다 느린 플링(거의 멈춤)이면 다 보임/다 숨음 중 가까운 쪽으로 붙는다(Gmail 상단 바의 snap). */
 private val ChromeSettleVelocity = 80.dp
