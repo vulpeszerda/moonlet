@@ -83,7 +83,7 @@ def test_screens_with_engine_data(client):
     fake = client.app.state.cc = FakeEngine()
     # DV-432: 1단계 레포 목록 → 2단계 레포의 세션 목록
     page = _screen(client, owner, "admin.cc").json()
-    repos = [n for n in walk(page) if n.get("type") == "list_item"]
+    repos = [n for n in walk(page) if n.get("type") == "list_item"][1:]  # 맨 위는 OpenRouter 채팅 줄(DV-443)
     assert [r["headline"] for r in repos] == ["moonlet", "image-gen"] and page["topics"] == [TOPIC] and "fab" not in page
     assert repos[0]["action"] == {"type": "navigate", "route": "admin.cc/repo", "params": {"r": "1"}}
     assert repos[0]["supporting"].startswith("열린 세션 2개 · 보관 1개 · ")
@@ -489,6 +489,98 @@ def test_upload_one_file_at_a_time_and_start_with_files_only(client):
     assert any(n.get("type") == "text_field" for n in walk(old)) and "composer" not in old
 
 
+def test_openrouter_chat_screens(client):
+    """DV-443(AR-33 4.8·AR-34 4.9): backend 표에 있는 것만 보이고, OpenRouter는 레포 없이 모델을 골라 대화한다.
+    답마다 모델 이름 · 턴 끝 입력/출력 토큰·$ · 머리 줄 세션 비용 · 옵션에서 모델·시스템 프롬프트."""
+    from moonlet_server.cc import EngineError
+    from moonlet_server.ui.screens.cc import money
+
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    # 1단계: 레포 목록 맨 위 한 줄 → 대화 목록(그 backend 세션만)
+    home = _screen(client, owner, "admin.cc").json()
+    chat_row = next(n for n in walk(home) if n.get("type") == "list_item" and n["headline"] == "OpenRouter 채팅")
+    assert chat_row["action"] == {"type": "navigate", "route": "admin.cc/repo", "params": {"b": "openrouter"}}
+    assert chat_row["supporting"].startswith("열린 대화 1개")
+    chats = _screen(client, owner, "admin.cc/repo", {"b": "openrouter"}).json()
+    rows = [n for n in walk(chats) if n.get("type") == "list_item" and (n.get("action") or {}).get("route") == "admin.cc/session"]
+    assert [r["headline"] for r in rows] == ["제주 2박 3일 일정 짜 줘"]
+    assert rows[0]["supporting"].startswith("gpt-4o-mini · $0.012")
+    assert "제주 2박 3일 일정 짜 줘" not in str(_screen(client, owner, "admin.cc/repo", {"r": "1"}).json())
+    # backend 표를 모르는 옛 엔진이면 줄이 없다(표에 있는 것만)
+    client.app.state.cc = FakeEngine(backends=EngineError("not_found", "없음", 404))
+    assert "OpenRouter 채팅" not in str(_screen(client, owner, "admin.cc").json())
+    client.app.state.cc = fake
+
+    # 새 대화: 레포 대신 모델 줄(기본) → 시작하면 repo 0 · backend · model
+    new = _screen(client, owner, "admin.cc/new", {"b": "openrouter"}).json()
+    line = next(n for n in walk(new) if n.get("type") == "list_item" and n.get("overline") == "모델")
+    assert (line["headline"], line["supporting"]) == ("DeepSeek: DeepSeek V3", "deepseek/deepseek-chat")
+    assert line["action"]["route"] == "admin.cc/models"
+    assert new["composer"]["send"]["args"] == {"b": "openrouter", "m": "deepseek/deepseek-chat"}
+    assert not any(n.get("type") == "chips" for n in walk(new))
+    r = action(client, owner, "admin.cc/new", "start", params={"b": "openrouter"}, args={"b": "openrouter", "m": "openai/gpt-4o-mini"},
+               form={"text": "안녕"})
+    assert r.status_code == 200
+    assert ("create_session", 0, "안녕", [], {"backend": "openrouter", "model": "openai/gpt-4o-mini"}) in fake.calls
+
+    # 모델 고르기: 기본 · 최근 쓴 · 모든 모델(이미지 표시) — [찾기]는 q만 바꿔 다시 연다
+    page = _screen(client, owner, "admin.cc/models", {"b": "openrouter", "m": "deepseek/deepseek-chat"}).json()
+    items = [n for n in walk(page) if n.get("type") == "list_item"]
+    assert items[0]["headline"] == "DeepSeek: DeepSeek V3" and items[0]["trailing"]  # 지금 것 체크
+    assert [i["headline"] for i in items[1:3]] == ["OpenAI: GPT-4o-mini", "DeepSeek: DeepSeek V3"]
+    assert len(items) == 3 + 6 and "openai/gpt-4o-mini · 128K · 이미지" in [i["supporting"] for i in items]
+    eff = action(client, owner, "admin.cc/models", "search", params={"b": "openrouter", "m": "x/y"}, form={"q": "gemini"}).json()["effects"]
+    assert eff == [{"type": "back"}, {"type": "navigate", "route": "admin.cc/models", "params": {"b": "openrouter", "m": "x/y", "q": "gemini"}}]
+    found = _screen(client, owner, "admin.cc/models", {"b": "openrouter", "q": "gemini"}).json()
+    assert "‘gemini’ 찾은 모델" in str(found) and "Google: Gemini 2.5 Flash" in str(found) and "Qwen" not in str(found)
+    # 새 대화에서 고르면 고른 모델로 새 대화 화면을 다시 연다 · 세션에서 고르면 PATCH
+    eff = action(client, owner, "admin.cc/models", "pick", params={"b": "openrouter"}, args={"model": "qwen/qwen3-32b"}).json()["effects"]
+    assert eff == [{"type": "back"}, {"type": "back"},
+                   {"type": "navigate", "route": "admin.cc/new", "params": {"b": "openrouter", "m": "qwen/qwen3-32b"}}]
+    eff = action(client, owner, "admin.cc/models", "pick", params={"b": "openrouter", "s": "10"}, args={"model": "qwen/qwen3-32b"}).json()["effects"]
+    assert ("set_options", 10, {"model": "qwen/qwen3-32b"}) in fake.calls and eff[0] == {"type": "back"}
+
+    # 대화(렌더러 12): 답마다 모델 이름 · 턴 끝 토큰·$ · 부제에 세션 비용 · 모델 칩은 고르기 화면 · [+]에 작업 위치 없음
+    chat = _screen(client, owner, "admin.cc/session", {"s": "10"}).json()
+    texts = _texts(chat)
+    assert texts.index("deepseek-chat") < texts.index("gpt-4o-mini")
+    assert "턴 끝 · 4초 · 입력 1,200 · 출력 340 토큰 · $0.0008" in texts
+    assert "턴 끝 · 3초 · 입력 1,610 · 출력 250 토큰 · $0.011" in texts  # 유효 숫자 둘
+    assert chat["subtitle"] == "내 차례 · 이 세션 $0.012 · 3.4천 토큰"
+    chip = chat["composer"]["tools"][0]
+    assert chip["label"] == "gpt-4o-mini" and chip["action"]["route"] == "admin.cc/models"
+    menu = str(chat["composer"]["menu"])
+    assert "작업 위치" not in menu and "시스템 프롬프트" in menu and "이 세션 $0.012" in menu
+    # 렌더러 11(지금 배포본): 말한 사람 줄이 모델 이름, 머리 줄에 모델 · 세션 비용 + [바꾸기]
+    old = _screen11(client, owner, "admin.cc/session", {"s": "10"}).json()
+    names = [n["text"] for n in walk(old) if n.get("type") == "text" and n.get("style") == "label_large"]
+    assert names == ["deepseek-chat", "gpt-4o-mini"]
+    assert "모델 gpt-4o-mini · 이 세션 $0.012 · 3.4천 토큰" in _texts(old)
+    # 옵션: 모델 줄 + 시스템 프롬프트(비우면 기본)
+    opt = _screen11(client, owner, "admin.cc/options", {"s": "10"}).json()
+    assert any(n.get("type") == "text_field" and n["id"] == "system_prompt" for n in walk(opt))
+    r = action(client, owner, "admin.cc/options", "prompt", params={"s": "10"}, form={"system_prompt": "짧게 답해"})
+    assert r.status_code == 200 and ("set_options", 10, {"system_prompt": "짧게 답해"}) in fake.calls
+    assert (money(0.012), money(0.0008), money(2.347e-05), money(1.5), money(0)) == ("$0.012", "$0.0008", "$0.000023", "$1.50", "$0")
+
+
+def test_repo_backend_chips_only_when_table_has_more(client):
+    """레포에서 도는 backend가 표에 둘 이상일 때만 새 세션에 칩(AR-34 4.9 — grok·bash가 들어오면). 레포 화면에는 openrouter를 빼고."""
+    from cc_fixtures import BACKENDS
+
+    owner = login(client, OWNER)
+    grok = {"name": "grok", "label": "grok", "pick": "repo", "agent": True, "note": "자동 승인 · worktree에서만", "options": ["model"]}
+    fake = client.app.state.cc = FakeEngine(backends=[*BACKENDS, grok])
+    new = _screen(client, owner, "admin.cc/new", {"r": "1"}).json()
+    chips_ = next(n for n in walk(new) if n.get("type") == "chips")
+    assert [o["value"] for o in chips_["options"]] == ["claude", "grok"] and "grok: 자동 승인 · worktree에서만" in _texts(new)
+    action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "x", "backend": "grok"})
+    assert ("create_session", 1, "x", [], {"backend": "grok"}) in fake.calls
+    action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "y", "backend": "claude"})
+    assert ("create_session", 1, "y", []) in fake.calls  # claude는 지금처럼 backend를 싣지 않는다
+
+
 def test_file_link_expiry_and_signature():
     secret = "s" * 40
     url = file_link(secret, 1, 3, "/r/out.txt", now=1000.0)
@@ -632,8 +724,9 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             assert watcher.last and watcher.last > 0
             c.portal.call(watcher.close)
 
-            home = _screen(c, owner, "admin.cc").json()  # 1단계: 레포 하나, 열린 세션 둘
-            assert [(n["headline"], n["supporting"][:8]) for n in walk(home) if n.get("type") == "list_item"] == [("demo", "열린 세션 2개")]
+            home = _screen(c, owner, "admin.cc").json()  # 1단계: 레포 하나, 열린 세션 둘 + 엔진 backend 표의 OpenRouter 줄(DV-443)
+            assert [(n["headline"], n["supporting"][:8]) for n in walk(home) if n.get("type") == "list_item"] == [
+                ("OpenRouter 채팅", "열린 대화 없음"), ("demo", "열린 세션 2개")]
             listing = _screen11(c, owner, "admin.cc/repo", {"r": "1"}).json()
             assert [n["headline"] for n in walk(listing) if n.get("type") == "list_item"] == ["견적서.txt", "#tool 읽어 줘"]
             # 보관(DV-437): 목록 [⋮] → 메뉴 [보관하기](worktree 없음 = 확인 한 번) → 목록의 접힌 보관함 → 다시 시작

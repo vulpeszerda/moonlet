@@ -72,6 +72,13 @@ SNAPSHOTS = [
     ("admin-cc-close-dirty", "admin.cc/close", {"s": "3"}),
     ("admin-cc-close-clean", "admin.cc/close", {"s": "7"}),
     ("admin-cc-link", "admin.cc/session", {"s": "7"}),
+    # OpenRouter 채팅(AR-33·34, DV-443): 대화 목록 · 새 대화 · 모델 고르기 · 대화(답마다 모델 이름·턴 비용) · 옵션
+    ("admin-cc-chats", "admin.cc/repo", {"b": "openrouter"}),
+    ("admin-cc-chat-new", "admin.cc/new", {"b": "openrouter"}),
+    ("admin-cc-chat-models", "admin.cc/models", {"b": "openrouter", "m": "deepseek/deepseek-chat"}),
+    ("admin-cc-chat-models-q", "admin.cc/models", {"b": "openrouter", "s": "10", "q": "gemini"}),
+    ("admin-cc-chat", "admin.cc/session", {"s": "10"}),
+    ("admin-cc-chat-options", "admin.cc/options", {"s": "10"}),
     # 미디어 스튜디오(설계 AR-19): 가족 메뉴는 가족 계정으로, 비공개 메뉴는 집주인으로
     ("studio.family", "studio", {}),
     ("studio-image.family", "studio/image", {}),

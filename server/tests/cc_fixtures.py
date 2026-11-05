@@ -121,6 +121,38 @@ WORKTREES = {
     3: {"changes": [" M server/moonlet_server/ui/screens/checklist.py", "?? server/tests/test_sort.py"], "ahead": 0},
     7: {"changes": [], "ahead": 2},
 }
+# OpenRouter 채팅(AR-33·34): 레포 없음(repo_id 0) · 모델 · 세션 비용. 중간에 모델을 바꿔 답마다 이름이 다르다.
+# 엔진 요약 꼴(backends/openrouter.py summary) · turn_end usage는 실제 응답 모양(PR #285 본문)을 따른다.
+CHAT_SESSION = {**_s(10, "제주 2박 3일 일정 짜 줘", "idle", "", 300), "repo_id": 0, "repo_name": "", "repo_path": "",
+                "backend": "openrouter", "model": "openai/gpt-4o-mini", "model_name": "gpt-4o-mini", "system_prompt": None,
+                "cost_usd": 0.0123, "tokens": 3400, "context_tokens": None, "context_window": None}
+CHAT_EVENTS = [
+    _ev(1, "user", {"text": "제주 2박 3일 일정 짜 줘. 아이 둘이랑 가"}, 10),
+    _ev(2, "text", {"text": "아이와 함께라면 이동을 줄이는 게 좋아요.\n\n1. **첫날** — 공항 근처 바다\n2. **둘째 날** — 동쪽 오름·수목원\n3. **셋째 날** — 시장 들렀다 공항",
+                    "model": "deepseek/deepseek-chat"}, 10),
+    _ev(3, "turn_end", {"status": "ok", "result": "…", "model": "deepseek/deepseek-chat", "duration_ms": 4200, "cost_usd": 0.0008,
+                        "usage": {"prompt_tokens": 1200, "completion_tokens": 340, "total_tokens": 1540, "cost": 0.0008}}, 10),
+    _ev(4, "notice", {"text": "다음 턴부터 model openai/gpt-4o-mini(으)로 해요"}, 10),
+    _ev(5, "user", {"text": "이 사진 속 해변이 어디야?", "files": [
+        {"name": "해변.jpg", "path": "/Users/stella/srv/moonlet/data/cc/uploads/10/1-해변.jpg"}]}, 10),
+    _ev(6, "text", {"text": "검은 모래와 현무암이 보여서 **삼양 해수욕장** 같아요.", "model": "openai/gpt-4o-mini"}, 10),
+    _ev(7, "turn_end", {"status": "ok", "result": "…", "model": "openai/gpt-4o-mini", "duration_ms": 2900, "cost_usd": 0.0115,
+                        "usage": {"prompt_tokens": 1610, "completion_tokens": 250, "total_tokens": 1860, "cost": 0.0115}}, 10),
+]
+BACKENDS = [
+    {"name": "claude", "label": "Claude Code", "pick": "repo", "agent": True, "note": "레포에서 코드를 읽고 고쳐요",
+     "options": ["model", "effort"]},
+    {"name": "openrouter", "label": "OpenRouter 채팅", "pick": "model", "agent": False,
+     "note": "여러 회사의 AI 모델과 대화해요 · 파일 작업·tf 지시는 못 해요", "options": ["model", "system_prompt"]},
+]
+CATALOG = [
+    {"id": "anthropic/claude-sonnet-5", "name": "Anthropic: Claude Sonnet 5", "context_length": 200000, "vision": True},
+    {"id": "deepseek/deepseek-chat", "name": "DeepSeek: DeepSeek V3", "context_length": 163840, "vision": False},
+    {"id": "google/gemini-2.5-flash", "name": "Google: Gemini 2.5 Flash", "context_length": 1048576, "vision": True},
+    {"id": "meta-llama/llama-4-maverick", "name": "Meta: Llama 4 Maverick", "context_length": 1048576, "vision": True},
+    {"id": "openai/gpt-4o-mini", "name": "OpenAI: GPT-4o-mini", "context_length": 128000, "vision": True},
+    {"id": "qwen/qwen3-32b", "name": "Qwen: Qwen3 32B", "context_length": 40960, "vision": False},
+]
 MD_EVENTS = [
     _ev(1, "user", {"text": "지금 세션 잘동작하나? 너가 말하는게 너무 눈에 안들어오는데 왜지"}, 6),
     _ev(2, "text", {"text": MD_ANSWER}, 6),
@@ -132,10 +164,11 @@ MD_EVENTS = [
 class FakeEngine:
     """EngineClient와 같은 이름의 메서드. off=True면 모든 호출이 EngineOff."""
 
-    def __init__(self, off: bool = False):
+    def __init__(self, off: bool = False, backends=None):
         self.off = off
         self.calls: list[tuple] = []
         self.repos_ = list(REPOS)
+        self.backends_ = BACKENDS if backends is None else backends
 
     def _go(self, name, *args):
         self.calls.append((name, *args))
@@ -159,11 +192,22 @@ class FakeEngine:
 
     def sessions(self, status=None, limit=50):
         self._go("sessions", status)
-        rows = [s for s in SESSIONS if status is None or (s["status"] == "closed") == (status == "closed")]
+        rows = [s for s in [*SESSIONS, CHAT_SESSION] if status is None or (s["status"] == "closed") == (status == "closed")]
         return rows[:limit]
 
-    def create_session(self, repo_id, text, files=None):
-        self._go("create_session", repo_id, text, files or [])
+    def backends(self):
+        self._go("backends")
+        if isinstance(self.backends_, Exception):  # 표를 모르는 옛 엔진
+            raise self.backends_
+        return self.backends_
+
+    def models(self, q="", limit=30):
+        self._go("models", q, limit)
+        hits = [m for m in CATALOG if not q or q.lower() in m["id"].lower() or q.lower() in m["name"].lower()]
+        return {"default": CATALOG[1], "recent": [CATALOG[4], CATALOG[1]], "models": hits[:limit], "catalog": len(CATALOG)}
+
+    def create_session(self, repo_id, text, files=None, **extra):
+        self._go("create_session", repo_id, text, files or [], *([extra] if extra else []))
         return {**SESSIONS[0], "id": 9, "title": text[:40]}
 
     def stage(self, name, mime, data):
@@ -172,7 +216,7 @@ class FakeEngine:
 
     def session(self, sid):
         self._go("session", sid)
-        s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER] if s["id"] == sid), None)
+        s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION] if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
         return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": ASKS.get(sid, [])}
@@ -197,6 +241,8 @@ class FakeEngine:
                     _ev(2, "text", {"text": "그 대화([그리핀 대화 #3](moonlet://admin.cc/session?s=3))에서 고친 정렬 기준을 홈 화면에도 맞췄어요."}, 7)]
         if sid == 8:
             return TF_EVENTS[-limit:]
+        if sid == 10:
+            return CHAT_EVENTS[-limit:]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)
@@ -243,4 +289,4 @@ class FakeEngine:
         self._go("set_options", sid, fields)
         if fields.get("effort") not in (None, "", "low", "medium", "high", "xhigh", "max"):
             raise EngineError("bad_effort", "effort는 low·medium·high·xhigh·max 중 하나예요", 400)
-        return next(s for s in SESSIONS if s["id"] == sid)
+        return next(s for s in [*SESSIONS, CHAT_SESSION] if s["id"] == sid)

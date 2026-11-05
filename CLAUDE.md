@@ -170,6 +170,10 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   그 밖에 레포 관리 · 새 세션(`r`, 세션과 같은 입력창) · 보관함 · 세션 보관(worktree 남기기/지우기). 입력창은 화면 칸 `composer`·
   `stick_bottom`(렌더러 8, 키보드·떠 있는 탭 바 위, 데스크톱·웹은 Enter 보내기 / Shift+Enter 줄바꿈). 렌더러 7 이하 앱에는 `compat.py`가
   composer를 본문 맨 위 카드로 낮추고 순서는 새것이 위.
+- backend(AR-34 — 한 턴을 누가 도나: claude·openrouter, 엔진 `backends/`)는 엔진 `GET /v1/backends` 표에 있는 것만 화면에 보인다.
+  레포 없는 openrouter는 레포 목록 맨 위 한 줄 → `admin.cc/repo?b=openrouter` 대화 목록 → `admin.cc/new?b=` 새 대화(모델 줄) →
+  `admin.cc/models`(기본·최근 5개·찾기, 세션이면 PATCH). 답마다 모델 이름, 턴 끝 입력·출력 토큰·$, 부제·옵션에 세션 비용,
+  옵션(`admin.cc/options`)에서 모델·시스템 프롬프트. 레포에서 도는 backend가 둘 이상이면 새 세션에 칩. tf 연결은 claude 세션만.
 - 렌더러 12 대화 모양은 Claude Android 앱을 따른다(LEADER-470·472): 두 줄 카드 입력창(`composer style="card"` — [+] 바텀시트에 사진·파일
   타일과 `menu`(작업 위치·모델·대화 링크·보관), 모델·노력 칩 `tools` → 모델 바텀시트(명령 `sheet`), 실행 중 빈 입력이면 오른쪽이 `stop`) ·
   내 말은 오른쪽 어두운 말풍선(이름 줄 없음) · 이어진 도구 실행은 접힌 한 줄(`disclosure`) · 30분 넘게 벌어진 내 말 앞 시각 구분선 ·

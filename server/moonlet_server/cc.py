@@ -88,9 +88,18 @@ class EngineClient:
     def sessions(self, status: str | None = None, limit: int = 50) -> list[dict]:
         return self._req("GET", "/v1/sessions", params={k: v for k, v in {"status": status, "limit": limit}.items() if v})
 
-    def create_session(self, repo_id: int, text: str, files: list[str] | None = None) -> dict:
-        """files: stage()가 돌려준 맡긴 파일 id. 글 없이 파일만으로도 시작한다(DV-432)."""
-        return self._req("POST", "/v1/sessions", {"repo_id": repo_id, "text": text, "files": files or []})["session"]
+    def backends(self) -> list[dict]:
+        """한 턴을 누가 도나(AR-34): [{name, label, pick("repo"|"model"), agent, note, options}]."""
+        return self._req("GET", "/v1/backends")
+
+    def models(self, q: str = "", limit: int = 30) -> dict:
+        """OpenRouter 모델 카탈로그 검색(AR-33 4.3): {default, recent(5), models, catalog(받은 수)}."""
+        return self._req("GET", "/v1/openrouter/models", params={"q": q, "limit": limit})
+
+    def create_session(self, repo_id: int, text: str, files: list[str] | None = None, **extra) -> dict:
+        """files: stage()가 돌려준 맡긴 파일 id. 글 없이 파일만으로도 시작한다(DV-432).
+        extra: backend·model(AR-34) — openrouter는 repo_id 0."""
+        return self._req("POST", "/v1/sessions", {"repo_id": repo_id, "text": text, "files": files or [], **extra})["session"]
 
     def session(self, sid: int) -> dict:
         return self._req("GET", f"/v1/sessions/{sid}")
