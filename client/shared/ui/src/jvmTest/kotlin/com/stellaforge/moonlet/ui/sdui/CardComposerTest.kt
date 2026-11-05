@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -13,12 +15,14 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -39,26 +43,28 @@ class CardComposerTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     // 서버 cc.py 세션 화면(렌더러 12)이 내려 주는 입력창 모양
-    private fun session(stop: Boolean) = json.decodeFromString<UiScreen>(
+    private fun session(stop: Boolean, tools: String = MODEL_CHIP) = json.decodeFromString<UiScreen>(
         """{"route":"admin.cc/session","params":{"s":"3"},"title":"세션","stick_bottom":true,
            "body":[{"type":"text","text":"줄 1"}],
            "composer":{"id":"msg","style":"card","send":{"type":"call","name":"send","args":{}},
                        "placeholder":"메시지를 대기열에 추가…",
                        "attach":{"type":"image_picker","id":"files","label":"파일 붙이기","max":20,"value":[],"accept":"any","upload":"upload"},
-                       "tools":[{"type":"button","label":"opus · 중간","variant":"tonal","action":{"type":"sheet","title":"모델 선택","body":[]}}],
+                       "tools":[$tools],
                        "menu":[{"type":"text","text":"작업 위치"}]
                        ${if (stop) ""","stop":{"type":"call","name":"stop","args":{}}""" else ""}}}""",
     )
 
     private class Run(val scene: ImageComposeScene, val sent: MutableList<String>, val form: MutableMap<String, JsonElement>)
 
-    private fun run(screen: UiScreen, form: Map<String, JsonElement> = emptyMap(), block: Run.() -> Unit) {
+    private fun run(screen: UiScreen, form: Map<String, JsonElement> = emptyMap(), textScale: Float = 1f,
+                    measure: @Composable () -> Unit = {}, block: Run.() -> Unit) {
         val sent = mutableListOf<String>()
         val state = mutableStateMapOf<String, JsonElement>().apply { putAll(form) }
         val scope = RenderScope(baseUrl = "", form = state, onCommands = { c -> c.forEach { sent += (it["name"] ?: it["type"])!!.jsonPrimitive.content } },
                                 onEdit = { id, v -> state[id] = v })
         val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) {
-            MoonletTheme(ThemeMode.DARK) {
+            MoonletTheme(ThemeMode.DARK, textScale) {
+                measure()
                 CompositionLocalProvider(LocalBottomBarInset provides BAR.dp) {
                     Box(Modifier.fillMaxWidth().height(HEIGHT.dp).background(MoonletTheme.colors.bg)) {
                         ServerScreenContent(screen, screen.title, scope, LazyListState(), loading = false, error = null, onRefresh = {}, onBack = {})
@@ -131,6 +137,27 @@ class CardComposerTest {
     }
 
     @Test
+    fun tfChipStaysWholeAndModelChipShrinksFirst() {
+        // moonlet #295: 글자 1.3배 + 노력 매우 높음이면 칩 줄(약 216dp)이 모자라다. 모델 칩이 먼저 말줄임되고
+        // [tf에 맡기기]는 글 폭 그대로 칩 줄 오른쪽 끝(보내기 바로 왼쪽)에 붙는다. 두 칩 사이는 8dp.
+        var tfWidth = 0
+        val tools = """$MODEL_XHIGH,{"type":"button","label":"tf에 맡기기","variant":"text","action":{"type":"call","name":"tf_delegate","args":{}}}"""
+        run(session(stop = false, tools), mapOf("msg" to JsonPrimitive("")), textScale = 1.3f, measure = {
+            val label = rememberTextMeasurer().measure("tf에 맡기기", MaterialTheme.typography.labelLarge, maxLines = 1)
+            tfWidth = label.size.width + 2 * Space.LG.value.toInt() // ToolChip 좌우 안쪽 여백
+        }) {
+            val rowEnd = (WIDTH - 20 - 1 - 8 - 40).toFloat() // 보내기 왼쪽 끝
+            val tfStart = rowEnd - tfWidth
+            tap(tfStart + 4, buttonY)
+            assertEquals(listOf("tf_delegate"), sent) // 글 폭 그대로(잘렸으면 이 자리가 모델 칩이다)
+            tap(tfStart - 4, buttonY)
+            assertEquals(listOf("tf_delegate"), sent) // 칩 사이 8dp는 비어 있다
+            tap(tfStart - 8 - 4, buttonY)
+            assertEquals(listOf("tf_delegate", "sheet"), sent) // 그 왼쪽은 줄어든 모델 칩
+        }
+    }
+
+    @Test
     fun disclosureOpensOnTap() {
         val node = json.decodeFromString<JsonObject>(
             """{"type":"disclosure","title":"명령어 2개 실행됨","children":[{"type":"text","text":"▸ Bash ps aux"}],"fallback":{"type":"column"}}""",
@@ -159,5 +186,7 @@ class CardComposerTest {
         const val WIDTH = 360
         const val HEIGHT = 640
         const val BAR = 76
+        const val MODEL_CHIP = """{"type":"button","label":"opus · 중간","variant":"tonal","action":{"type":"sheet","title":"모델 선택","body":[]}}"""
+        const val MODEL_XHIGH = """{"type":"button","label":"opus · 매우 높음","variant":"tonal","action":{"type":"sheet","title":"모델 선택","body":[]}}"""
     }
 }

@@ -1,6 +1,7 @@
 package com.stellaforge.moonlet.ui.sdui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -314,11 +315,13 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
                         RoundButton(MoonletIcons.Add, "더하기", onClick = { plusOpen = true }, bg = soft, tint = c.text, tag = "composer-plus")
                         Spacer(Modifier.width(Space.SM))
                     }
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        // tools의 button은 회색 알약 칩으로(모델 칩 "opus · 중간"), 그 밖의 노드는 그대로
-                        composer.objects("tools").forEach { node ->
-                            if (node.type == "button") ToolChip(node.str("label").orEmpty(), soft) { scope.onCommands(node.commands("action")) }
-                            else UiNode(node, scope)
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
+                        // tools의 button은 회색 알약 칩으로(모델 칩 "opus · 중간"), 그 밖의 노드는 그대로.
+                        // 줄이 모자라면 첫 칩(모델 = 설정 보기)이 먼저 말줄임되고 뒤 칩([tf에 맡기기] = 동작)은 다 보인다(moonlet #295)
+                        composer.objects("tools").forEachIndexed { i, node ->
+                            val shrink = if (i == 0) Modifier.weight(1f, fill = false) else Modifier
+                            if (node.type == "button") ToolChip(node.str("label").orEmpty(), soft, shrink) { scope.onCommands(node.commands("action")) }
+                            else UiNode(node, scope, shrink)
                         }
                     }
                     if (empty && stop.isNotEmpty()) {
@@ -340,11 +343,11 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
     }
 }
 
-/** 아랫줄 회색 알약 칩(40dp) — 모델·노력. 누르면 그 칩의 명령(모델 바텀시트). */
+/** 아랫줄 회색 알약 칩(40dp) — 모델·노력, [tf에 맡기기]. 누르면 그 칩의 명령(모델 바텀시트 등). 폭이 모자라면 글이 말줄임. */
 @Composable
-private fun ToolChip(label: String, bg: Color, onClick: () -> Unit) {
+private fun ToolChip(label: String, bg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = CircleShape, color = bg, contentColor = MoonletTheme.colors.text,
-        modifier = Modifier.heightIn(min = 40.dp).testTag("composer-tool")) {
+        modifier = modifier.heightIn(min = 40.dp).testTag("composer-tool")) {
         Box(Modifier.padding(horizontal = Space.LG), contentAlignment = Alignment.Center) {
             Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

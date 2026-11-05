@@ -58,6 +58,7 @@ SNAPSHOTS = [
     ("admin-cc-new", "admin.cc/new", {"r": "1"}),
     ("admin-cc-session", "admin.cc/session", {"s": "3"}),
     ("admin-cc-model-after", "admin.cc/session", {"s": "12"}),  # 입력창 칩으로 모델을 바꾼 뒤(DV-432)
+    ("admin-cc-effort-xhigh", "admin.cc/session", {"s": "14"}),  # 긴 모델 칩 + [tf에 맡기기](moonlet #295)
     ("admin-cc-ask", "admin.cc/session", {"s": "2"}),
     ("admin-cc-permission", "admin.cc/session", {"s": "4"}),
     ("admin-cc-queued", "admin.cc/session", {"s": "5"}),

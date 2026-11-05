@@ -152,6 +152,8 @@ WT_SESSION = _s(7, "홈 화면 오늘 한 줄 다듬기", "idle", "다 고쳤어
 # 입력창 모델 칩으로 바꾼 뒤(DV-432, LEADER-466 보고 장면): 세션 3과 같은 대화에서 모델만 sonnet·노력 높음.
 # 번호 12: 8은 tf 세션(AR-32), 9는 새 세션이 받는 번호, 10은 OpenRouter 채팅, 11은 tf 티켓 카드다.
 MODEL_AFTER = {**SESSIONS[0], "id": 12, "model": "sonnet", "effort": "high"}
+# 긴 모델 칩(moonlet #295): 노력 매우 높음 — 칩 줄이 모자라면 모델 칩이 먼저 줄고 [tf에 맡기기]는 다 보인다
+EFFORT_XHIGH = {**SESSIONS[0], "id": 14, "model": "opus", "effort": "xhigh"}
 WORKTREES = {
     3: {"changes": [" M server/moonlet_server/ui/screens/checklist.py", "?? server/tests/test_sort.py"], "ahead": 0},
     7: {"changes": [], "ahead": 2},
@@ -252,7 +254,7 @@ class FakeEngine:
     def session(self, sid):
         self._go("session", sid)
         s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
-                              TF_ASK_SESSION] if s["id"] == sid), None)
+                              TF_ASK_SESSION, EFFORT_XHIGH] if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
         return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": ASKS.get(sid, [])}
