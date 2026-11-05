@@ -153,8 +153,10 @@ internal fun ScreenComposer(
                     maxLines = 6,
                     decorationBox = { field ->
                         Box {
+                            // 안내 글은 글자라 text_muted(4.5:1). 막힌 입력만 text_faint로 흐리게 둔다(moonlet #257).
                             if (value.isEmpty()) composer.str("placeholder")?.let {
-                                Text(it, style = textStyle, color = c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(it, style = textStyle, color = if (enabled) c.textMuted else c.textFaint,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             field()
                         }
