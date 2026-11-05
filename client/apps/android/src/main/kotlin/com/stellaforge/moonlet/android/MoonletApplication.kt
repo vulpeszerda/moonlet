@@ -12,6 +12,7 @@ import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.PlatformServices
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
+import com.stellaforge.moonlet.android.update.InstallResultReceiver
 import com.stellaforge.moonlet.android.update.PackageInstallerUpdater
 import com.stellaforge.moonlet.android.vpn.VpnForegroundService
 import com.stellaforge.moonlet.android.vpn.WireGuardVpnTunnel
@@ -78,7 +79,10 @@ class MoonletApplication : Application() {
         }
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStart(owner: LifecycleOwner) = core.onForeground()
+            override fun onStart(owner: LifecycleOwner) {
+                core.onForeground()
+                InstallResultReceiver.showPendingConfirm(this@MoonletApplication)
+            }
         })
     }
 
