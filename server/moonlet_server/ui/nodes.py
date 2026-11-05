@@ -331,9 +331,13 @@ def copy(text: str, message: str = "복사했어요") -> Command:
     return {"type": "copy", "text": text, "message": message}
 
 
-def open_menu(key: str) -> Command:
-    """사이드 메뉴의 다른 메뉴로 전환한다."""
-    return {"type": "open_menu", "key": key}
+def open_menu(key: str, route: str | None = None, **params) -> Command:
+    """사이드 메뉴의 다른 메뉴로 전환한다. route가 있으면 그 메뉴의 그 화면까지 연다(렌더러 12, AR-32 —
+    옛 앱은 route를 무시하고 메뉴 첫 화면). 값이 None인 params는 뺀다."""
+    if route is None:
+        return {"type": "open_menu", "key": key}
+    return {"type": "open_menu", "key": key, "route": route,
+            "params": {k: str(v) for k, v in params.items() if v is not None}}
 
 
 def render(screen: dict[str, Any]) -> Command:
