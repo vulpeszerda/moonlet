@@ -262,6 +262,7 @@ def todo_nodes(items: list[dict]) -> list[dict]:
                  color="text_muted" if i.get("status") == "completed" else None) for i in items]
 
 
+ASK_HINT = "질문의 답은 위 카드에서 보내요 · 여기 글은 턴이 끝난 뒤 가요"
 STOP = button("중지", call("stop"), variant="text")
 CLOSE = button("끝내기", call("close", confirm="이 세션을 끝낼까요? 대화와 worktree는 남아요."), variant="text")
 
@@ -395,7 +396,9 @@ def session_screen(ctx: UiContext) -> dict:
         topics=topics,
         composer=composer(
             "msg", call("send"), placeholder="메시지를 적어요", disabled=closed,
-            hint="끝난 세션이에요" if closed else "지금 턴이 끝나면 이어서 보내요" if s["status"] in ("running", "queued") else None,
+            # 질문이 열린 동안 여기 글은 답이 아니라 다음 턴으로 줄 선다 — 답 자리를 알려 준다(issue #248).
+            hint="끝난 세션이에요" if closed else ASK_HINT if asks
+            else "지금 턴이 끝나면 이어서 보내요" if s["status"] in ("running", "queued") else None,
             attach=None if closed else image_picker(FILES, label="파일 붙이기", max=MAX_FILES, accept="any"),
         ),
         stick_bottom=True,

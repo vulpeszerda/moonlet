@@ -134,6 +134,10 @@ def test_screens_with_engine_data(client):
 
     s2 = _screen(client, owner, "admin.cc/session", {"s": "2"}).json()
     assert s2["body"][-1].get("variant") == "tinted"  # 답을 기다리는 질문은 맨 아래(입력창 바로 위)
+    assert s2["composer"]["hint"] == "질문의 답은 위 카드에서 보내요 · 여기 글은 턴이 끝난 뒤 가요"  # 답 자리 안내(#248)
+    old2 = client.post("/api/ui/screen", json={"route": "admin.cc/session", "params": {"s": "2"}},
+                       headers=owner | {"X-Moonlet-UI": "7"}).json()
+    assert "질문의 답은 위 카드에서 보내요 · 여기 글은 턴이 끝난 뒤 가요" in _texts(old2)  # 7 이하 입력 카드도 같은 안내
     answers = [n["action"]["args"] for n in walk(s2) if n.get("type") == "button" and n["action"].get("name") == "answer"]
     assert answers == [{"ask": 2, "choice": "worktree"}, {"ask": 2, "choice": "main"}]
     assert "main에서는 커밋이 막힐 수 있어요" in " ".join(_texts(s2))
@@ -155,6 +159,7 @@ def test_p2_permission_choice_options_and_quota(client, monkeypatch):
     s4 = _screen(client, owner, "admin.cc/session", {"s": "4"}).json()
     texts = " ".join(_texts(s4))
     assert "이 도구를 써도 될까요?" in texts and ".claude/settings.json" in texts and "10분 안에 답이 없으면 거부" in texts
+    assert s4["composer"]["hint"] == "질문의 답은 위 카드에서 보내요 · 여기 글은 턴이 끝난 뒤 가요"  # 실행 중이어도 질문이 있으면(#248)
     answers = [(n["label"], n["action"]["args"]) for n in walk(s4) if n.get("type") == "button" and n["action"].get("name") == "answer"]
     assert answers == [("허용", {"ask": 5, "choice": "allow"}), ("거부", {"ask": 5, "choice": "deny"}), ("항상", {"ask": 5, "choice": "always"}),
                        ("7일 넘은 것", {"ask": 6, "choice": "7일 넘은 것"}), ("30일 넘은 것", {"ask": 6, "choice": "30일 넘은 것"}),
