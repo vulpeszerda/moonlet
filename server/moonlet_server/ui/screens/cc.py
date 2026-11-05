@@ -1,34 +1,45 @@
 """Claude Code 세션(집주인 전용, admin.cc — 설계 AR-30). 전부 SDUI.
 
-  admin.cc            세션 목록 · [새 세션] · [레포 관리] · 엔진이 꺼져 있으면 "세션 엔진이 꺼져 있어요"
-  admin.cc/repos      세션을 열 레포 등록·지우기(검사는 엔진이 한다: git 맨 위 폴더 · 홈 아래 · ~/srv 밖)
-  admin.cc/new        레포 고르기 + 첫 메시지 → 세션 화면으로
-  admin.cc/session    지난 대화(옛것 위, 30개씩) → 지금 턴(본문·작업 목록·상태 줄) → 답을 기다리는 질문 → 맨 아래 고정 입력창
-                      입력창에 파일 붙이기(렌더러 9) · 올린 파일·Claude가 쓴 파일에 [받기](서명 링크 /api/cc/file, P3)
-                      상단 바: [대화 링크 복사] · [보관] (보관한 세션은 [다시 시작])
-  admin.cc/archive    보관함 — 보관한 세션(DV-437). 목록에서는 접힌 한 줄로 들어온다
-  admin.cc/menu       세션 항목 메뉴: 대화 링크 복사 · 보관하기 / 다시 시작
+그리핀은 3단계다(DV-432, 사람 지시 "레포 리스트 → 그 안에서 세션 리스트"):
+  admin.cc            1단계 레포 목록 — 머리에 Claude 사용량 한 줄, 레포마다 열린 세션 수·실행 중·질문 대기·마지막 활동
+  admin.cc/repo       2단계 한 레포의 세션 목록(r=레포) — 맨 위 [새 세션], 항목마다 상태·모델·컨텍스트·worktree, 맨 아래 접힌 보관함
+  admin.cc/session    3단계 대화 — 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 고정 입력창
+  admin.cc/repos      레포 등록·지우기(검사는 엔진이 한다: git 맨 위 폴더 · 홈 아래 · ~/srv 밖)
+  admin.cc/new        새 세션(r=레포) — 세션 화면과 같은 입력창(파일 붙이기 포함, 파일만으로도 시작)
+  admin.cc/archive    보관함 — 보관한 세션(DV-437, r가 있으면 그 레포만). 목록에서는 접힌 한 줄로 들어온다
+  admin.cc/menu       세션 항목 메뉴(렌더러 11 이하 — 12는 같은 내용을 바텀시트로): 대화 링크 복사 · 보관하기 / 다시 시작
   admin.cc/close      worktree가 있는 세션 보관: 남기기 / 지우기(커밋 안 한 변경이 있으면 지우기를 막는다)
+  admin.cc/options    model·effort(렌더러 11 이하 — 12는 입력창 모델 칩의 바텀시트)
 보관(닫기) = 턴 멈춤 + 상태 closed. 대화 기록은 엔진에 그대로 남고, [다시 시작]하면 같은 Claude Code 세션을 --resume한다.
 대화 링크는 `moonlet://admin.cc/session?s=<id>` — 앱이 그 화면을 연다(글 안 링크·다른 앱에서 연 링크 모두).
+
+렌더러 12(SHEET_RENDERER) 대화 화면은 Claude 앱 모양을 따른다(LEADER-470·472): 두 줄 카드 입력창(윗줄 글, 아랫줄 [+]·모델 칩·
+보내기/중지), [+]와 모델 칩은 바텀시트, 도구 실행은 접힌 한 줄, 턴 사이 시각 구분선, 내 말은 오른쪽 어두운 말풍선, 답 아래 복사.
 렌더러 8 앱은 화면 칸 composer로 맨 아래 고정 입력창을 그린다(키보드·탭 바 위, 설계 11.2). 7 이하 앱에는 compat.py가 입력창을
 본문 맨 위 카드로 낮추고, 이 화면이 순서를 새것이 위로 바꾼다(키보드가 가리지 않게, 설계 11.1).
-엔진 호출은 cc.EngineClient(app.state.cc). 실시간 갱신은 cc.CcWatcher가 주제 `admin.cc`·`admin.cc:s:<id>`로 보낸다.
+첨부: 렌더러 12 앱은 파일을 고르는 즉시 하나씩 액션 upload로 엔진에 맡기고(20개까지) 보낼 때 id만 싣는다. 11 이하 앱은 한 요청에
+base64로 실어 보내므로 4개까지(요청 크기). 엔진 호출은 cc.EngineClient(app.state.cc). 실시간 갱신은 cc.CcWatcher가
+주제 `admin.cc`·`admin.cc:s:<id>`로 보낸다.
 """
+
+from datetime import datetime
 
 from ... import claude_quota
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic
-from ..compat import CHAT_RENDERER, COMPOSER_RENDERER, RICH_RENDERER
+from ..compat import CHAT_RENDERER, COMPOSER_RENDERER, RICH_RENDERER, SHEET_RENDERER
 from ..markdown import blocks, inline, inline_links
 from ..nodes import (
-    avatar, back, button, call, card, chips, column, composer, copy, empty_state, icon, icon_button, image_picker, list_item,
-    navigate, open_url,
-    reload, row, screen, section, status, text, text_field, toast,
+    avatar, back, button, call, card, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_button, image,
+    image_picker, list_item, navigate, open_url,
+    reload, row, screen, section, sheet, status, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 PAGE = 30
-FILES, MAX_FILES, MAX_FILE_BYTES = "files", 4, 20 * 1024 * 1024  # composer 첨부(P3). 크기는 엔진 UPLOAD_MAX와 같게
+FILES = "files"
+MAX_FILES = 20  # 렌더러 12: 한 파일씩 맡기므로 요청 크기와 상관없다(LEADER-470 "최소 20개")
+LEGACY_MAX_FILES = 4  # 렌더러 9~11: 한 요청에 base64로 다 싣는다 — Cloudflare 요청 한도(100MB) 안
+MAX_FILE_BYTES = 20 * 1024 * 1024  # 크기는 엔진 UPLOAD_MAX와 같게
 MENU_TITLE = "그리핀"  # 메뉴 이름(집주인 결정 UP-189). 안내 문구의 "Claude Code"는 도구 이름이라 그대로 둔다.
 STATUS = {
     "running": ("실행 중", "live"),
@@ -37,12 +48,16 @@ STATUS = {
     "interrupted": ("끊김", "blocked"),
     "closed": ("보관됨", "done"),
 }
+ASKING = ("질문 대기", "human")  # 답을 기다리는 질문이 있으면 상태보다 먼저 보인다
 ARCHIVE_LIMIT = 200
 TODO_MARK = {"completed": "✓", "in_progress": "▸", "pending": "○"}
 # `claude --model`·`--effort`에 넘길 값. "" = 넘기지 않음(claude 기본값)
 MODELS = [("", "기본"), ("opus", "opus"), ("sonnet", "sonnet"), ("haiku", "haiku")]
+MODEL_NOTES = {"": "Claude Code 기본값", "opus": "복잡한 작업과 일상 업무", "sonnet": "간단한 작업에 효율적", "haiku": "가장 빠른 답"}
 EFFORTS = [("", "기본"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max"),
            ("ultracode", "ultracode")]  # ultracode = xhigh + 워크플로 자동 지휘(DV-436)
+EFFORT_LABELS = {"": "기본", "low": "낮음", "medium": "중간", "high": "높음", "xhigh": "매우 높음", "max": "최대",
+                 "ultracode": "ultracode"}
 
 
 def _owner_only(ctx: UiContext) -> None:
@@ -54,10 +69,10 @@ def _engine(ctx: UiContext):
     return ctx.app.state.cc
 
 
-def _call(fn, *args):
+def _call(fn, *args, **kw):
     """액션 안에서 엔진을 부른다. 꺼져 있거나 거절하면 사용자에게 보일 UiError로."""
     try:
-        return fn(*args)
+        return fn(*args, **kw)
     except EngineOff:
         raise UiError("세션 엔진이 꺼져 있어요") from None
     except EngineError as e:
@@ -82,6 +97,13 @@ def _sid(ctx: UiContext) -> int:
         raise UiError("잘못된 요청입니다") from None
 
 
+def _rid(ctx: UiContext) -> int | None:
+    try:
+        return int(ctx.params.get("r", ""))
+    except (TypeError, ValueError):
+        return None
+
+
 def session_link(sid: int) -> str:
     """대화 링크(DV-437). 앱이 글 안 링크·다른 앱에서 받은 링크를 이 화면으로 연다(ScreenLink.parse)."""
     return f"moonlet://admin.cc/session?s={sid}"
@@ -91,33 +113,22 @@ def copy_link(sid: int) -> dict:
     return copy(session_link(sid), "대화 링크를 복사했어요")
 
 
-def archive_command(s: dict) -> dict:
-    """[보관]: worktree가 있으면 남길지 지울지 묻는 화면으로, 없으면 가벼운 확인 한 번."""
+def archive_command(s: dict, from_list: bool = False) -> dict:
+    """[보관]: worktree가 있으면 남길지 지울지 묻는 화면으로, 없으면 가벼운 확인 한 번.
+    from_list: 목록의 바텀시트에서 열었다 — 보관 화면을 닫으면 목록으로 한 번만 돌아간다."""
     if s.get("worktree_path"):
-        return navigate("admin.cc/close", s=s["id"])
+        return navigate("admin.cc/close", s=s["id"], **({"from": "list"} if from_list else {}))
     return call("archive", s=s["id"], confirm="이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요.")
 
 
-# ── 목록 ──
-
-def session_row(s: dict) -> dict:
-    label, tone = STATUS.get(s["status"], (s["status"], "idle"))
-    detail = [s.get("repo_name") or "", s.get("last_line") or "", elapsed_label(s.get("updated_at"))]
-    return list_item(
-        s.get("title") or f"세션 {s['id']}",
-        supporting=" · ".join(d for d in detail if d) or None,
-        trailing=row(status(label, tone), icon_button("more_vert", navigate("admin.cc/menu", s=s["id"]), description="세션 메뉴"),
-                     spacing="none", align="center"),
-        action=navigate("admin.cc/session", s=s["id"]),
-    )
+def state_of(s: dict) -> tuple[str, str]:
+    """목록·부제에 보일 상태(라벨, tone). 열린 질문이 있으면 '질문 대기'가 먼저다."""
+    if s.get("asks") and s["status"] != "closed":
+        return ASKING
+    return STATUS.get(s["status"], (s["status"], "idle"))
 
 
-def archive_row(n: int) -> dict:
-    """목록 맨 아래 접힌 보관함 한 줄 — 누르면 보관함 화면."""
-    return card(list_item("보관함", supporting=f"보관한 세션 {n}개 · 열어서 대화를 보거나 다시 시작해요",
-                          leading=icon("archive", color="text_muted"), trailing=icon("chevron_right", color="text_muted"),
-                          action=navigate("admin.cc/archive")), padding="none", spacing="none")
-
+# ── 1단계: 레포 목록 ──
 
 def quota_line(quota: dict | None) -> dict | None:
     """목록 머리의 Claude 사용량 한 줄(설계 12절 — Ikran·tf 모듈과 같은 한도를 나눠 쓴다). 계산은 claude_quota.
@@ -132,28 +143,132 @@ def quota_line(quota: dict | None) -> dict | None:
     )
 
 
+def repo_row(r: dict, open_: list[dict], closed: int) -> dict:
+    """레포 한 줄: 이름 · 열린 세션 수 · 마지막 활동, 오른쪽에 실행 중·질문 대기 표시."""
+    last = max((s.get("updated_at") or 0 for s in open_), default=0)
+    running = sum(1 for s in open_ if s["status"] in ("running", "queued"))
+    asking = sum(1 for s in open_ if s.get("asks"))
+    detail = [f"열린 세션 {len(open_)}개" if open_ else "열린 세션 없음", closed and f"보관 {closed}개", elapsed_label(last or None)]
+    return list_item(
+        r["name"],
+        supporting=" · ".join(d for d in detail if d),
+        leading=icon("folder", color="accent" if open_ else "text_muted"),
+        trailing=row(running and status(f"실행 {running}", "live", style="dot_text"),
+                     asking and status(f"질문 {asking}", "human"),
+                     icon("chevron_right", color="text_muted"), spacing="sm", align="center"),
+        action=navigate("admin.cc/repo", r=r["id"]),
+        size="large",
+    )
+
+
 @ui_screen("admin.cc")
-def sessions(ctx: UiContext) -> dict:
+def repos_home(ctx: UiContext) -> dict:
     _owner_only(ctx)
     try:
-        open_ = _engine(ctx).sessions("open", 50)
+        items = _engine(ctx).repos()
+        open_ = _engine(ctx).sessions("open", ARCHIVE_LIMIT)
         closed = _engine(ctx).sessions("closed", ARCHIVE_LIMIT)
     except EngineOff:
         return engine_off(MENU_TITLE, [TOPIC])
     except EngineError as e:
         raise UiError(e.detail) from None
+    by_repo = {r["id"]: [s for s in open_ if s["repo_id"] == r["id"]] for r in items}
+    closed_by = {r["id"]: sum(1 for s in closed if s["repo_id"] == r["id"]) for r in items}
+    # 최근에 일한 레포가 위 — 열린 세션의 마지막 활동, 없으면 등록 순서대로 아래
+    items = sorted(items, key=lambda r: -max((s.get("updated_at") or 0 for s in by_repo[r["id"]]), default=0))
     return screen(
         MENU_TITLE,
         quota_line(claude_quota.quota_lines([], usage=claude_quota.oauth_usage())),
-        text("이 맥에서 Claude Code 세션을 열어 일을 시켜요. 도구는 자동으로 허용되고, 첫 파일 쓰기 때 worktree·main을, "
-             "보호된 경로를 고칠 때는 허용 여부를 물어요.",
+        section("레포"),
+        items and card(*[repo_row(r, by_repo[r["id"]], closed_by[r["id"]]) for r in items], padding="none", spacing="none"),
+        not items and empty_state("folder", "세션을 열 레포를 먼저 등록해 주세요",
+                                  button=button("레포 추가", navigate("admin.cc/repos"), icon="add")),
+        text("레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 첫 파일 쓰기 때 worktree·main을 물어요.",
              style="body_small", color="text_muted"),
+        actions=[icon_button("add", navigate("admin.cc/repos"), description="레포 추가·관리")],
+        topics=[TOPIC],
+    )
+
+
+# ── 2단계: 한 레포의 세션 목록 ──
+
+def context_left(d: dict) -> int | None:
+    """턴 끝 데이터(또는 엔진 세션 요약) → 컨텍스트 남은 %(0~100). 마지막 호출의 토큰(엔진이 붙임) ÷ Claude Code가 준 창 크기.
+    둘 중 하나라도 없으면(엔진이 붙이기 전의 옛 턴 등) None — 짐작한 창 크기로 채우지 않는다."""
+    used, size = d.get("context_tokens"), d.get("context_window")
+    if not isinstance(used, int) or not isinstance(size, int) or size <= 0:
+        return None
+    return max(0, min(100, 100 + (-used * 100 // size)))  # 쓴 양은 올림 — 남은 양을 부풀리지 않는다
+
+
+def menu_command(s: dict, version: int, from_session: bool = False) -> dict:
+    """세션 메뉴: 렌더러 12는 바텀시트(같은 화면에서), 그 아래는 메뉴 화면(admin.cc/menu)."""
+    if version < SHEET_RENDERER:
+        extra = {"from": "session"} if from_session else {}
+        return navigate("admin.cc/menu", s=s["id"], **extra)
+    return sheet(s.get("title") or f"세션 {s['id']}", *session_menu_items(s, sid_arg=not from_session))
+
+
+def session_menu_items(s: dict, sid_arg: bool = False) -> list[dict]:
+    """대화 링크 복사 · 보관하기 / 다시 시작. sid_arg: 목록 화면에서 부르면 액션 인자로 세션을 넘긴다."""
+    closed = s["status"] == "closed"
+    sid = {"s": s["id"]} if sid_arg else {}
+    return [card(
+        list_item("대화 링크 복사", supporting="다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
+                  leading=icon("link", color="text_muted"), action=copy_link(s["id"])),
+        list_item("다시 시작", supporting="보관함에서 꺼내 이 대화를 이어 가요", leading=icon("unarchive", color="text_muted"),
+                  action=call("reopen", **sid)) if closed else
+        list_item("보관하기", supporting="턴을 멈추고 보관함으로 옮겨요. 대화는 남아요", leading=icon("archive", color="text_muted"),
+                  action=archive_command(s, from_list=sid_arg)),
+        padding="none", spacing="none",
+    )]
+
+
+def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
+    """세션 한 줄: 제목 · 상태, 아래 줄에 모델 · 컨텍스트 남은 양 · worktree · 마지막 활동. 오른쪽 [⋮]."""
+    label, tone = state_of(s)
+    left = context_left(s)
+    detail = [s.get("model") or "기본 모델", left is not None and f"컨텍스트 {left}%",
+              s.get("worktree_path") and "worktree", elapsed_label(s.get("updated_at"))]
+    return list_item(
+        s.get("title") or f"세션 {s['id']}",
+        supporting=" · ".join(d for d in detail if d),
+        trailing=row(status(label, tone), icon_button("more_vert", menu_command(s, version), description="세션 메뉴"),
+                     spacing="none", align="center"),
+        action=navigate("admin.cc/session", s=s["id"]),
+    )
+
+
+def archive_row(n: int, repo_id: int | None = None) -> dict:
+    """목록 맨 아래 접힌 보관함 한 줄 — 누르면 보관함 화면."""
+    params = {"r": repo_id} if repo_id else {}
+    return card(list_item("보관함", supporting=f"보관한 세션 {n}개 · 열어서 대화를 보거나 다시 시작해요",
+                          leading=icon("archive", color="text_muted"), trailing=icon("chevron_right", color="text_muted"),
+                          action=navigate("admin.cc/archive", **params)), padding="none", spacing="none")
+
+
+@ui_screen("admin.cc/repo")
+def repo_sessions(ctx: UiContext) -> dict:
+    _owner_only(ctx)
+    rid = _rid(ctx)
+    try:
+        repo = next((r for r in _engine(ctx).repos() if r["id"] == rid), None)
+        open_ = [s for s in _engine(ctx).sessions("open", ARCHIVE_LIMIT) if s["repo_id"] == rid]
+        closed = [s for s in _engine(ctx).sessions("closed", ARCHIVE_LIMIT) if s["repo_id"] == rid]
+    except EngineOff:
+        return engine_off(MENU_TITLE, [TOPIC])
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    if repo is None:
+        return screen("레포", empty_state("folder", "목록에서 뺀 레포예요"), topics=[TOPIC])
+    return screen(
+        repo["name"],
+        button("새 세션", navigate("admin.cc/new", r=rid), icon="add", width="fill"),
         section("열린 세션"),
-        open_ and card(*[session_row(s) for s in open_], padding="none", spacing="none"),
+        open_ and card(*[session_row(s, ctx.client_version) for s in open_], padding="none", spacing="none"),
         not open_ and empty_state("terminal", "열린 세션이 없어요"),
-        closed and archive_row(len(closed)),
-        actions=[icon_button("description", navigate("admin.cc/repos"), description="레포 관리")],
-        fab=button("새 세션", navigate("admin.cc/new"), icon="add"),
+        closed and archive_row(len(closed), rid),
+        subtitle=repo["path"],
         topics=[TOPIC],
     )
 
@@ -161,8 +276,9 @@ def sessions(ctx: UiContext) -> dict:
 @ui_screen("admin.cc/archive")
 def archive(ctx: UiContext) -> dict:
     _owner_only(ctx)
+    rid = _rid(ctx)
     try:
-        closed = _engine(ctx).sessions("closed", ARCHIVE_LIMIT)
+        closed = [s for s in _engine(ctx).sessions("closed", ARCHIVE_LIMIT) if rid is None or s["repo_id"] == rid]
     except EngineOff:
         return engine_off("보관함", [TOPIC])
     except EngineError as e:
@@ -171,7 +287,7 @@ def archive(ctx: UiContext) -> dict:
         "보관함",
         text("보관한 세션의 대화는 그대로 남아 있어요. 열어서 보거나 [다시 시작]으로 이어 가요.",
              style="body_small", color="text_muted"),
-        closed and card(*[session_row(s) for s in closed], padding="none", spacing="none"),
+        closed and card(*[session_row(s, ctx.client_version) for s in closed], padding="none", spacing="none"),
         not closed and empty_state("archive", "보관한 세션이 없어요"),
         topics=[TOPIC],
     )
@@ -186,26 +302,13 @@ def _summary(ctx: UiContext, sid: int) -> dict:
 
 @ui_screen("admin.cc/menu")
 def session_menu(ctx: UiContext) -> dict:
-    """세션 항목 메뉴(목록의 ⋮): 대화 링크 복사 · 보관하기 / 다시 시작."""
+    """세션 항목 메뉴(렌더러 11 이하 목록의 ⋮): 대화 링크 복사 · 보관하기 / 다시 시작."""
     _owner_only(ctx)
     try:
         s = _summary(ctx, _sid(ctx))
     except EngineOff:
         return engine_off("세션 메뉴", [TOPIC])
-    closed = s["status"] == "closed"
-    items = [
-        list_item("대화 링크 복사", supporting="다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
-                  leading=icon("link", color="text_muted"), action=copy_link(s["id"])),
-        list_item("다시 시작", supporting="보관함에서 꺼내 이 대화를 이어 가요", leading=icon("unarchive", color="text_muted"),
-                  action=call("reopen")) if closed else
-        list_item("보관하기", supporting="턴을 멈추고 보관함으로 옮겨요. 대화는 남아요", leading=icon("archive", color="text_muted"),
-                  action=archive_command(s)),
-    ]
-    return screen(
-        s.get("title") or f"세션 {s['id']}",
-        card(*items, padding="none", spacing="none"),
-        topics=[TOPIC, session_topic(s["id"])],
-    )
+    return screen(s.get("title") or f"세션 {s['id']}", *session_menu_items(s), topics=[TOPIC, session_topic(s["id"])])
 
 
 @ui_screen("admin.cc/close")
@@ -263,6 +366,12 @@ def _archive(ctx: UiContext, worktree: str = "keep") -> dict:
     return toast(f"보관했어요{note}", action={"label": "되돌리기", "command": call("reopen", s=sid)})
 
 
+@ui_action("admin.cc/repo", "archive")  # 렌더러 12 목록의 [⋮] 바텀시트 — 목록에 그대로 남는다
+def archive_in_list(ctx: UiContext):
+    _owner_only(ctx)
+    return [_archive(ctx)]
+
+
 @ui_action("admin.cc/session", "archive")
 @ui_action("admin.cc/menu", "archive")
 def archive_quick(ctx: UiContext):
@@ -275,10 +384,14 @@ def archive_quick(ctx: UiContext):
 def archive_choose(ctx: UiContext):
     _owner_only(ctx)
     worktree = "remove" if ctx.arg("worktree") == "remove" else "keep"
+    if ctx.params.get("from") == "list":  # 목록 바텀시트에서 왔다 → 목록으로
+        return [back(), _archive(ctx, worktree)]
     return [back(), back(), _archive(ctx, worktree)]  # 보관 화면 → 세션(또는 메뉴) → 목록
 
 
 @ui_action("admin.cc", "reopen")  # 보관 알림의 [되돌리기] — 목록에서 부른다
+@ui_action("admin.cc/repo", "reopen")
+@ui_action("admin.cc/archive", "reopen")
 @ui_action("admin.cc/session", "reopen")
 @ui_action("admin.cc/menu", "reopen")
 def reopen(ctx: UiContext):
@@ -289,7 +402,7 @@ def reopen(ctx: UiContext):
     ctx.invalidate(TOPIC, session_topic(sid))
     if ctx.route == "admin.cc/session":
         return None
-    if ctx.route == "admin.cc":
+    if ctx.route in ("admin.cc", "admin.cc/repo"):
         return [toast("보관을 되돌렸어요")]
     if ctx.params.get("from") == "session":  # 대화 화면의 [⋮]에서 — 그 화면으로 돌아간다
         return [back(), toast("다시 열었어요")]
@@ -345,7 +458,63 @@ def delete_repo(ctx: UiContext):
     return None
 
 
+# ── 첨부(세션·새 세션 공통) ──
+
+def attach_picker(version: int) -> dict:
+    """입력창 [+]의 파일 붙이기. 렌더러 12는 고르는 즉시 한 파일씩 액션 upload로 맡긴다(20개), 그 아래는 base64를 한 번에(4개)."""
+    if version >= SHEET_RENDERER:
+        return image_picker(FILES, label="파일 붙이기", max=MAX_FILES, accept="any", upload="upload")
+    return image_picker(FILES, label="파일 붙이기", max=LEGACY_MAX_FILES, accept="any")
+
+
+def _file_ids(ctx: UiContext) -> list[str]:
+    """composer 첨부 값 → 엔진에 맡긴 파일 id. 렌더러 12는 [{"name","mime","file_id"}](이미 맡김),
+    11 이하는 [{"name","mime","data"(base64)}] — 여기서 하나씩 맡긴다. 크기는 base64 길이로 어림한다(정확한 검사는 엔진)."""
+    value = ctx.form.get(FILES)
+    if not value:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_FILES:
+        raise UiError(f"파일은 {MAX_FILES}개까지 붙일 수 있어요")
+    ids = []
+    for item in value:
+        if isinstance(item, dict) and isinstance(item.get("file_id"), str) and item["file_id"]:
+            ids.append(item["file_id"])
+            continue
+        ids.append(_stage(ctx, item)["file_id"])
+    return ids
+
+
+def _stage(ctx: UiContext, item) -> dict:
+    if not isinstance(item, dict) or not item.get("data"):
+        raise UiError("파일을 읽지 못했어요")
+    if len(str(item["data"])) * 3 // 4 > MAX_FILE_BYTES:
+        raise UiError(f"파일 하나는 {MAX_FILE_BYTES // 1024 // 1024}MB까지예요")
+    return _call(_engine(ctx).stage, str(item.get("name") or "file")[:200], str(item.get("mime") or "")[:200], str(item["data"]))
+
+
+@ui_action("admin.cc/session", "upload")
+@ui_action("admin.cc/new", "upload")
+def upload(ctx: UiContext):
+    """렌더러 12 입력창이 고른 파일을 하나씩 맡긴다: form[files] = [그 파일 하나]. → 명령 attached(앱이 그 파일 자리에 id를 둔다)."""
+    _owner_only(ctx)
+    value = ctx.form.get(FILES)
+    if not isinstance(value, list) or len(value) != 1:
+        raise UiError("파일을 읽지 못했어요")
+    got = _stage(ctx, value[0])
+    return [{"type": "attached", "id": FILES, "file_id": got["file_id"], "name": got["name"]}]
+
+
 # ── 새 세션 ──
+
+def greeting(title: str, note: str | None = None) -> dict:
+    """빈 대화 가운데 인사말 + 큰 여백(LEADER-470 — Claude 앱의 빈 세션)."""
+    return column(
+        icon("terminal", size="xl", color="accent"),
+        text(title, style="headline_small", align="center"),
+        note and text(note, style="body_medium", color="text_muted", align="center"),
+        align="center", spacing="md", width="fill", padding=["xxl", "lg", "xxl", "lg"],
+    )
+
 
 @ui_screen("admin.cc/new")
 def new_session(ctx: UiContext) -> dict:
@@ -357,13 +526,21 @@ def new_session(ctx: UiContext) -> dict:
     if not items:
         return screen("새 세션", empty_state("description", "먼저 세션을 열 레포를 등록해 주세요",
                                             button=button("레포 관리", navigate("admin.cc/repos"))), topics=[TOPIC])
+    repo = next((r for r in items if r["id"] == _rid(ctx)), None)
+    v = ctx.client_version
+    # 레포 목록에서 들어오면(r) 레포는 정해져 있다. 옛 링크(r 없음)는 레포를 고른다.
+    pick = None if repo else column(section("레포"), chips("repo", [(str(r["id"]), r["name"]) for r in items], str(items[0]["id"])),
+                                    spacing="xs")
+    if v < COMPOSER_RENDERER:  # 입력창 칸을 모르는 앱: 예전 그대로 글 칸 + [시작]
+        return screen("새 세션", pick, section("첫 메시지"), text_field("text", placeholder="무엇을 할까요?", multiline=True),
+                      button("시작", call("start", **({"r": repo["id"]} if repo else {})), icon="play_arrow"), topics=[TOPIC])
     return screen(
         "새 세션",
-        section("레포"),
-        chips("repo", [(str(r["id"]), r["name"]) for r in items], str(items[0]["id"])),
-        section("첫 메시지"),
-        text_field("text", placeholder="무엇을 할까요?", multiline=True),
-        button("시작", call("start"), icon="play_arrow"),
+        pick,
+        greeting("무엇을 할까요?", "첫 메시지를 보내면 세션이 열려요. 파일만 붙여 보내도 돼요."),
+        composer=composer("text", call("start", **({"r": repo["id"]} if repo else {})), placeholder="무엇을 할까요?",
+                          attach=attach_picker(v), style="card" if v >= SHEET_RENDERER else None),
+        subtitle=repo and repo["name"],
         topics=[TOPIC],
     )
 
@@ -372,23 +549,36 @@ def new_session(ctx: UiContext) -> dict:
 def start(ctx: UiContext):
     _owner_only(ctx)
     msg = ctx.text("text")
-    if not msg:
-        raise UiError("첫 메시지를 적어 주세요")
     try:
-        repo_id = int(ctx.text("repo"))
-    except ValueError:
+        repo_id = int(ctx.arg("r") or ctx.text("repo"))
+    except (TypeError, ValueError):
         raise UiError("레포를 골라 주세요") from None
-    s = _call(_engine(ctx).create_session, repo_id, msg)
+    files = _file_ids(ctx)
+    if not msg and not files:
+        raise UiError("첫 메시지를 적거나 파일을 붙여 주세요")
+    s = _call(_engine(ctx).create_session, repo_id, msg, files)
     ctx.invalidate(TOPIC)
-    return [navigate("admin.cc/session", s=s["id"])]
+    return [back(), navigate("admin.cc/session", s=s["id"])]  # 새 세션 화면은 빼고 대화로 — 뒤로 가면 세션 목록
 
 
 # ── 세션 ──
 
-def ask_card(ask: dict) -> dict:
+def ask_card(ask: dict, version: int = 0) -> dict:
     p = ask.get("payload") or {}
     aid = ask["id"]
     if ask.get("kind") == "permission":  # 보호 경로 등 Claude Code가 사람에게 물은 도구(설계 7.3)
+        if version >= SHEET_RENDERER:  # Claude 앱 권한 카드(LEADER-472): 제목 · 고정폭 명령 · 세로로 꽉 찬 버튼
+            return card(
+                text(f"{p.get('tool') or '도구'} 작업을 허용할까요?", style="title_small"),
+                p.get("summary") and text(p["summary"], style="body_small", font="mono", max_lines=12,
+                                          bg="track", radius="md", padding="md", width="fill"),
+                button("한 번 허용", call("answer", ask=aid, choice="allow"), width="fill"),
+                button("이 세션 동안 항상 허용", call("answer", ask=aid, choice="always"), variant="outlined", width="fill"),
+                button("거부", call("answer", ask=aid, choice="deny"), variant="outlined", width="fill"),
+                text("항상: 이 세션 안에서 같은 도구·같은 경로는 다시 묻지 않아요. 10분 안에 답이 없으면 거부해요.",
+                     style="label_small", color="text_muted"),
+                spacing="sm",
+            )
         return card(
             text("이 도구를 써도 될까요?", style="title_small"),
             text(f"{p.get('tool', '')} {p.get('summary') or ''}".rstrip(), style="body_small", color="text_muted", max_lines=4),
@@ -409,19 +599,6 @@ def ask_card(ask: dict) -> dict:
                 spacing="sm", wrap=True),
             row(text_field(f"ask_{aid}", placeholder="직접 쓰기", weight=1),
                 button("보내기", call("answer", ask=aid, free=1), variant="text"), spacing="sm", align="center"),
-            variant="tinted",
-        )
-    if ask.get("kind") == "tf_send":  # Claude가 tf에 보내려는 지시(AR-32) — 집주인이 [보내기]를 골라야만 간다
-        files = p.get("files") or []
-        return card(
-            text("tf에 이 지시를 보낼까요?", style="title_small"),
-            text(p.get("title") or "", style="body_medium", font_weight="semibold", max_lines=2),
-            p.get("preview") and text(p["preview"], style="body_small", color="text_muted", max_lines=3),
-            text(f"📎 {' · '.join(files)}", style="body_small", color="text_muted", max_lines=2) if files else None,
-            row(button("보내기", call("answer", ask=aid, choice="보내기")),
-                button("고쳐 쓰기", call("answer", ask=aid, choice="고쳐 쓰기"), variant="outlined"), spacing="sm", wrap=True),
-            row(text_field(f"ask_{aid}", placeholder="고칠 점 쓰기", weight=1),
-                button("전하기", call("answer", ask=aid, free=1), variant="text"), spacing="sm", align="center"),
             variant="tinted",
         )
     if ask.get("kind") == "workspace":
@@ -461,12 +638,6 @@ def archived_card() -> dict:
     )
 
 
-def session_actions(s: dict) -> list[dict]:
-    """상단 바 [⋮] 하나 → 세션 메뉴(대화 링크 복사 · 보관하기 / 다시 시작). 동작마다 아이콘을 두지 않는다 —
-    제목 자리를 지키고, 위험해 보이는 아이콘이 맨 위에 맨몸으로 있지 않게(issue #234). from=session: 메뉴에서 한 일 뒤 이 화면으로 돌아온다."""
-    return [icon_button("more_vert", navigate("admin.cc/menu", s=s["id"], **{"from": "session"}), description="세션 메뉴")]
-
-
 def _answer(value: str, spans: bool = False, rich: bool = False) -> dict:
     """Claude 답 본문. rich(렌더러 11): 글자 꾸밈·블록 간격을 서버가 정한다(간격은 블록 padding, 바깥은 spacing none)."""
     return column(*blocks(value, link_spans=spans, rich=rich), spacing="none" if rich else "xs", width="fill")
@@ -486,33 +657,52 @@ def live_card(live: dict | None, stoppable: bool = False, spans: bool = False, r
     )
 
 
+def live_now(live: dict | None) -> list[dict]:
+    """렌더러 12 지금 턴: 바탕 없는 본문 → 작업 목록 → 움직이는 점 + 짧은 상태 글(Claude 앱 'Noodling…'). 중지는 입력창 오른쪽."""
+    if not live:
+        return []
+    return [n for n in (
+        live.get("text") and _answer(live["text"], True, True),
+        *todo_nodes(live.get("todos") or []),
+        status(live.get("status") or "생각하는 중…", "live", style="working"),
+    ) if n]
+
+
 def _file_row(label: str, path: str, link) -> dict:
     """파일 한 줄 + [받기](서명 링크를 브라우저로, P3). link가 없으면(시험) 글만."""
     return row(text(label, style="label_small", color="text_muted", max_lines=2, weight=1),
                link and button("받기", link(path), variant="text"), spacing="sm", align="center")
 
 
-def user_bubble(body: str | None, files: list[dict]) -> dict:
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+def _attachment(f: dict, link, url) -> dict:
+    """렌더러 12 말풍선 안 첨부: 사진은 작은 그림(누르면 크게), 그 밖은 파일 칩(이름·형식, 누르면 받기)."""
+    name, path = f.get("name", ""), f["path"]
+    if url and name.lower().endswith(IMAGE_EXT):
+        return image(url(path), shape="rounded", scale="crop", aspect=1.0, width=120, description=name, click=link(path))
+    kind = name.rsplit(".", 1)[-1].upper() if "." in name else "파일"
+    return row(icon("description", color="text_muted"),
+               column(text(name, style="label_medium", max_lines=1), text(kind, style="label_small", color="text_muted"),
+                      spacing="none", weight=1),
+               spacing="sm", align="center", bg="track", radius="md", padding=["xs", "sm"],
+               click=link and link(path))
+
+
+def user_bubble(body: str | None, files: list[dict], dark: bool = False) -> dict:
     """내 메시지(렌더러 11, DV-411): 오른쪽 말풍선. Claude 답은 바탕 없는 본문이라 바탕·자리로 말한 사람이 갈린다.
-    왼쪽을 xxl 비워 긴 글도 화면 끝까지 차지 않게 한다(짧은 글은 오른쪽 끝에 붙는다)."""
+    왼쪽을 xxl 비워 긴 글도 화면 끝까지 차지 않게 한다(짧은 글은 오른쪽 끝에 붙는다).
+    dark(렌더러 12): Claude 앱처럼 어두운 면 + 본문 글자색(LEADER-472)."""
     return row(
         # 붙여 넣은 링크(대화 링크 등)는 글 안에서 누른다(DV-437)
-        column(body and text(body, style="body_large", color="on_accent_soft", links=inline_links(body) or None), *files,
-               bg="accent_soft", radius="lg", padding=["sm", "md"], spacing="xs"),
+        column(body and text(body, style="body_large", color="text" if dark else "on_accent_soft", links=inline_links(body) or None),
+               *files, bg="surface_raised" if dark else "accent_soft", radius="lg", padding=["sm", "md"], spacing="xs"),
         arrange="end", width="fill", padding=["none", "none", "none", "xxl"],
     )
 
 
 LOW_CONTEXT = 20  # 이 %(남은 양) 이하면 턴 끝 줄을 눈에 띄게
-
-
-def context_left(d: dict) -> int | None:
-    """턴 끝 데이터 → 컨텍스트 남은 %(0~100). 마지막 호출의 토큰(엔진이 붙임) ÷ Claude Code가 준 창 크기.
-    둘 중 하나라도 없으면(엔진이 붙이기 전의 옛 턴 등) None — 짐작한 창 크기로 채우지 않는다."""
-    used, size = d.get("context_tokens"), d.get("context_window")
-    if not isinstance(used, int) or not isinstance(size, int) or size <= 0:
-        return None
-    return max(0, min(100, 100 + (-used * 100 // size)))  # 쓴 양은 올림 — 남은 양을 부풀리지 않는다
 
 
 def event_node(ev: dict, link=None, spans: bool = False, rich: bool = False) -> dict | None:
@@ -551,24 +741,7 @@ def event_node(ev: dict, link=None, spans: bool = False, rich: bool = False) -> 
         return text(inline(d.get("text", "")), style="label_small", color="text_muted")
     if kind == "answer":
         return text(f"답: {d.get('choice', '')}", style="label_small", color="text_muted")
-    if kind in TF_LINES:  # tf 창구(AR-32). 티켓·결정 카드는 다음 단계에서 — 지금은 한 줄로
-        return text(inline(tf_line(kind, d)), style="label_small", color="text_muted", max_lines=3)
     return None
-
-
-TF_KIND = {"report": "보고", "decision": "결정 요청", "done": "끝남"}
-TF_LINES = ("tf_ticket", "tf_notice", "tf_unwoken", "tf_ask")
-
-
-def tf_line(kind: str, d: dict) -> str:
-    if kind == "tf_ticket":
-        return f"📮 tf에 맡겼어요: {d.get('ticket', '')} {d.get('title', '')}"
-    if kind == "tf_ask":
-        return f"🗳 결정 요청 {d.get('ticket', '')} {d.get('title', '')} — tf 메뉴에서 답해 주세요"
-    items = " · ".join(f"{i.get('ticket', '')} {TF_KIND.get(i.get('kind'), '소식')}" for i in d.get("items") or [])
-    if kind == "tf_unwoken" or d.get("wake") == "closed":
-        return f"🔔 tf 소식: {items} — {d.get('text') or '끝난 대화예요 — 알림만 남겼어요'}"
-    return f"🔔 tf 소식: {items} — 곧 Claude가 요약해요"
 
 
 # 이벤트 종류 → 말한 사람. 없는 종류(notice 등)는 앞사람을 이어 간다.
@@ -596,6 +769,158 @@ def conversation(events: list[dict], link=None, spans: bool = False, rich: bool 
         who = speaker
         out.append(node)
     return out
+
+
+# ── 렌더러 12 대화(Claude 앱 모양, LEADER-470·472) ──
+
+TOOL_KINDS = {"Bash": "명령어", "Read": "파일 읽기", "Edit": "파일 수정", "MultiEdit": "파일 수정", "Write": "파일 쓰기",
+              "Grep": "검색", "Glob": "검색", "WebSearch": "웹 검색", "WebFetch": "웹 읽기", "Task": "하위 작업", "Agent": "하위 작업"}
+GAP_SECONDS = 30 * 60  # 내 말 사이가 이만큼 벌어지면(또는 날이 바뀌면) 시각 구분선
+
+
+def time_label(at: float, now: float | None = None) -> str:
+    """구분선 시각: 오늘이면 '오전 1:22', 다른 날이면 '8월 24일 오후 10:03'(Claude 앱과 같은 꼴)."""
+    t = datetime.fromtimestamp(at)
+    clock = f"{'오전' if t.hour < 12 else '오후'} {t.hour % 12 or 12}:{t.minute:02d}"
+    today = datetime.fromtimestamp(now) if now else datetime.now()
+    if t.date() == today.date():
+        return clock
+    return f"{t.month}월 {t.day}일 {clock}"
+
+
+def time_divider(at: float, now: float | None = None) -> dict:
+    return row(divider(weight=1), text(time_label(at, now), style="label_small", color="text_faint"),
+               divider(weight=1), spacing="md", align="center", padding=["md", "none"])
+
+
+def tools_title(tools: list[dict], failed: int) -> str:
+    """접힌 도구 줄 제목: 하나면 '실행됨 <요약>', 여럿이면 '명령어 3개 · 파일 읽기 2개 실행됨'."""
+    if not tools:  # 앞 화면에서 넘어온 결과만 남은 묶음
+        return "실행 결과" + (f" · 실패 {failed}" if failed else "")
+    if len(tools) == 1:
+        d = tools[0]
+        head = f"{TOOL_KINDS.get(d.get('name', ''), d.get('name', ''))} {d.get('summary', '')}".strip()
+        title = f"실행됨 {head}"
+    else:
+        counts: dict[str, int] = {}
+        for d in tools:
+            k = TOOL_KINDS.get(d.get("name", ""), "도구")
+            counts[k] = counts.get(k, 0) + 1
+        title = " · ".join(f"{k} {n}개" for k, n in counts.items()) + " 실행됨"
+    return title + (f" · 실패 {failed}" if failed else "")
+
+
+def tool_group(evs: list[dict], link) -> dict:
+    """이어진 도구 실행을 한 줄로 접는다(누르면 펼침). 펼치면 도구마다 한 줄 + 실패 줄 + 쓴 파일의 [받기]."""
+    tools = [e.get("data") or {} for e in evs if e.get("kind") == "tool"]
+    failed = sum(1 for e in evs if e.get("kind") == "tool_result" and not (e.get("data") or {}).get("ok", True))
+    lines = [n for n in (event_node(e, link) for e in evs) if n]
+    return disclosure(tools_title(tools, failed), *lines)
+
+
+def error_line(message: str) -> dict:
+    """오류: 경고 아이콘 + 강조색 한 줄(Claude 앱)."""
+    return row(icon("warning", size="s", color="danger"), text(inline(message), style="body_medium", color="danger", weight=1),
+               spacing="sm", align="center")
+
+
+def answer_tools(answer: str) -> dict:
+    """턴 끝 답 아래 작은 동작 — 복사(Claude 앱처럼 작은 회색 아이콘)."""
+    return row(icon("content_copy", size="m", color="text_muted", description="답 복사", padding="xs",
+                    click=copy(answer, "답을 복사했어요")),
+               spacing="none")
+
+
+def chat(events: list[dict], link=None, url=None, now: float | None = None) -> list[dict]:
+    """렌더러 12 지난 대화(옛것 위) → 노드. 순수 함수.
+    이름 줄 없이 자리·바탕으로 말한 사람을 가른다(내 말 = 오른쪽 어두운 말풍선, Claude = 바탕 없는 본문).
+    도구 실행은 이어진 것끼리 접힌 한 줄, 내 말 앞에는 시각 구분선(30분 넘게 벌어졌거나 날이 바뀌면), Claude 답 묶음 끝에 [복사]."""
+    out: list[dict] = []
+    pending: list[dict] = []  # 접기 전 이어진 도구 이벤트
+    answer: list[str] = []  # 지금 Claude 답 묶음의 글(복사할 것)
+    last_at = None
+
+    def flush_tools():
+        if pending:
+            out.append(tool_group(pending, link))
+            pending.clear()
+
+    def flush_answer(show: bool = True):
+        """[복사]는 끝난 턴의 답에만 — 아직 도는 턴은 답이 다 오지 않았다."""
+        if answer and show:
+            out.append(answer_tools("\n\n".join(answer)))
+        answer.clear()
+
+    for ev in events:
+        kind, d, at = ev.get("kind"), ev.get("data") or {}, ev.get("at")
+        if kind in ("tool", "tool_result"):
+            pending.append(ev)
+            continue
+        flush_tools()
+        if kind == "user":
+            flush_answer(show=False)  # 끝난 턴은 turn_end에서 이미 붙였다
+            if at and (last_at is None or at - last_at > GAP_SECONDS
+                       or datetime.fromtimestamp(at).date() != datetime.fromtimestamp(last_at).date()):
+                out.append(time_divider(at, now))
+            files = [_attachment(f, link, url) for f in d.get("files") or [] if f.get("path")]
+            out.append(user_bubble(d.get("text"), files, dark=True))
+        elif kind == "text":
+            out.append(_answer(d.get("text", ""), True, True))
+            if d.get("text", "").strip():
+                answer.append(d["text"].strip())
+        elif kind == "turn_end" and d.get("status") == "error":
+            flush_answer()
+            out.append(error_line(d.get("error") or d.get("result") or "턴이 실패했어요"))
+        else:
+            if kind == "turn_end":
+                flush_answer()
+            if node := event_node(ev, link):
+                out.append(node)
+        if at:
+            last_at = at
+    flush_tools()
+    flush_answer(show=False)
+    return out
+
+
+def model_chip_label(s: dict) -> str:
+    """입력창 모델 칩 글(Claude 앱 "Opus 5.5 중간"): 모델 · 노력. 노력이 기본이면 모델만."""
+    model = s.get("model") or "기본 모델"
+    return f"{model} · {EFFORT_LABELS.get(s['effort'], s['effort'])}" if s.get("effort") else model
+
+
+def model_sheet(s: dict) -> dict:
+    """입력창 모델 칩 → 바텀시트(LEADER-470 #3): 모델마다 이름 + 한 줄 설명, 지금 모델에 체크, 아래 노력 행."""
+    models = list(MODELS)
+    if s.get("model") and s["model"] not in dict(models):
+        models.append((s["model"], s["model"]))
+    now = s.get("model") or ""
+    effort = s.get("effort") or ""
+    efforts = sheet("노력(생각 깊이)", card(*[
+        list_item(label if v else "기본", supporting=EFFORT_LABELS.get(v) if v else "Claude Code 기본값",
+                  trailing=v == effort and icon("check", color="accent"), action=call("options", effort=v))
+        for v, label in EFFORTS], padding="none", spacing="none"))
+    return sheet(
+        "모델 선택",
+        card(*[list_item(label, supporting=MODEL_NOTES.get(v), trailing=v == now and icon("check", color="accent"),
+                         action=call("options", model=v)) for v, label in models], padding="none", spacing="none"),
+        card(list_item("노력", trailing=row(text(EFFORT_LABELS.get(effort, effort), style="body_medium", color="text_muted"),
+                                            icon("chevron_right", color="text_muted"), spacing="xs", align="center"),
+                       action=efforts), padding="none", spacing="none"),
+        text("고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요.", style="label_small", color="text_muted"),
+    )
+
+
+def plus_menu(s: dict) -> list[dict]:
+    """입력창 [+] 바텀시트의 아래 목록(사진·파일 타일은 앱이 그린다): 작업 위치 · 모델 · 대화 링크 · 보관."""
+    where = {"worktree": f"worktree · {s.get('branch') or ''}", "main": "main(레포 폴더)"}.get(s.get("workspace"), "첫 파일 쓰기 때 물어요")
+    return [
+        card(list_item("작업 위치", supporting=where, leading=icon("account_tree", color="text_muted")),
+             list_item("모델·노력", supporting=model_chip_label(s), leading=icon("computer", color="text_muted"),
+                       trailing=icon("chevron_right", color="text_muted"), action=model_sheet(s)),
+             padding="none", spacing="none"),
+        *session_menu_items(s),
+    ]
 
 
 def options_row(s: dict) -> dict:
@@ -647,23 +972,31 @@ def session_screen(ctx: UiContext) -> dict:
     except EngineError as e:
         raise UiError(e.detail) from None
     s, live, asks = info["session"], info.get("live"), info.get("asks") or []
-    label, tone = STATUS.get(s["status"], (s["status"], "idle"))
+    label, tone = state_of({**s, "asks": len(asks)})
     closed = s["status"] == "closed"
     where = {"worktree": f"worktree {s.get('branch') or ''}", "main": "main"}.get(s.get("workspace"), "")
-    # 중지·끝내기는 앱 바가 아니라 쓰는 자리 옆 글자 버튼(issue #234 — 위험 동작은 화면 맨 위에 두지 않는다).
-    # 중지는 지금 턴 카드 상태 줄 끝, 그 카드가 없으면(대기 중 등) 머리 줄 끝.
+    # 중지·끝내기는 앱 바가 아니라 쓰는 자리 옆(issue #234 — 위험 동작은 화면 맨 위에 두지 않는다).
+    # 렌더러 12는 입력창 오른쪽 버튼이 실행 중엔 중지(Claude 앱). 그 아래는 지금 턴 카드 상태 줄 끝, 그 카드가 없으면 머리 줄 끝.
     stoppable = s["status"] in ("running", "queued")
     secret = ctx.app.state.settings.jwt_secret
     link = lambda path: open_url(file_link(secret, ctx.user.id, sid, path))  # noqa: E731
+    url = lambda path: file_link(secret, ctx.user.id, sid, path)  # noqa: E731
     more = len(events) >= PAGE * pages and button("이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1), variant="text")
     place = " · ".join(x for x in (s.get("repo_name"), where) if x)
-    ask_cards = [ask_card(a) for a in asks]
+    v = ctx.client_version
+    ask_cards = [ask_card(a, v) for a in asks]
     extra = {}
-    # 렌더러 10은 상태·레포를 상단 바 부제로 올리고(DV-404), 대화는 말한 사람 이름 줄로 나눈다.
+    v12 = v >= SHEET_RENDERER
+    # 12는 Claude 앱 모양(시각 구분선·말풍선·접힌 도구 줄·움직이는 점, 모델은 입력창 칩).
+    # 10~11은 상태·레포를 상단 바 부제로 올리고(DV-404), 대화는 말한 사람 이름 줄로 나눈다.
     # 8~9는 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
     # 7 이하는 입력 카드(compat가 맨 위에 넣음) → 질문 → 지금 턴 → 지난 대화(새것이 위).
-    if ctx.client_version >= CHAT_RENDERER:
-        rich = ctx.client_version >= RICH_RENDERER
+    if v12:
+        history = chat(events, link, url)
+        extra["subtitle"] = " · ".join(x for x in (label, place) if x)
+        body = [closed and archived_card(), more, *history, *live_now(live), *ask_cards]
+    elif v >= CHAT_RENDERER:
+        rich = v >= RICH_RENDERER
         history = conversation(events, link, spans=True, rich=rich)
         extra["subtitle"] = " · ".join(x for x in (label, place) if x)
         head = archived_card() if closed else row(
@@ -680,54 +1013,51 @@ def session_screen(ctx: UiContext) -> dict:
                    stoppable and not live and STOP, spacing="sm", align="center")
         head = column(head, archived_card() if closed else options_row(s), spacing="xs")
         title = history and section("대화")
-        if ctx.client_version >= COMPOSER_RENDERER:
+        if v >= COMPOSER_RENDERER:
             body = [head, more, title, *history, live_card(live, stoppable), *ask_cards]
         else:
             body = [head, *ask_cards, live_card(live, stoppable), title, *reversed(history), more]
-    return screen(
-        s.get("title") or f"세션 {sid}",
-        *body,
-        not history and not live and empty_state("chat", "아직 대화가 없어요"),
-        actions=session_actions(s),
-        topics=topics,
-        **extra,
-        composer=composer(
+    empty = not history and not live
+    if v12:
+        empty_node = empty and greeting("무엇을 할까요?", place or None)
+        hint = ARCHIVED_HINT if closed else ASK_HINT if asks else None
+        box = composer(
+            "msg", call("send"), disabled=closed, hint=hint, style="card",
+            # 실행 중에 쓴 글은 턴이 끝나면 이어서 간다 — 안내 글이 그것을 말한다(Claude 앱 "메시지를 대기열에 추가…")
+            placeholder="메시지를 대기열에 추가…" if stoppable else "메시지를 적어요",
+            attach=None if closed else attach_picker(v),
+            tools=None if closed else [button(model_chip_label(s), model_sheet(s), variant="tonal")],
+            menu=plus_menu(s), stop=stoppable and call("stop") or None,
+        )
+    else:
+        empty_node = empty and empty_state("chat", "아직 대화가 없어요")
+        box = composer(
             "msg", call("send"), placeholder="메시지를 적어요", disabled=closed,
             # 질문이 열린 동안 여기 글은 답이 아니라 다음 턴으로 줄 선다 — 답 자리를 알려 준다(issue #248).
             hint=ARCHIVED_HINT if closed else ASK_HINT if asks
-            else "지금 턴이 끝나면 이어서 보내요" if s["status"] in ("running", "queued") else None,
-            attach=None if closed else image_picker(FILES, label="파일 붙이기", max=MAX_FILES, accept="any"),
-        ),
+            else "지금 턴이 끝나면 이어서 보내요" if stoppable else None,
+            attach=None if closed else attach_picker(v),
+        )
+    return screen(
+        s.get("title") or f"세션 {sid}",
+        *body,
+        empty_node,
+        actions=[icon_button("more_vert", menu_command(s, v, from_session=True), description="세션 메뉴")],
+        topics=topics,
+        **extra,
+        composer=box,
         stick_bottom=True,
     )
-
-
-def _attachments(value) -> list[dict]:
-    """composer 첨부 값 [{"name","mime","data"(base64)}] 검사. 크기는 base64 길이로 어림한다(정확한 검사는 엔진)."""
-    if not value:
-        return []
-    if not isinstance(value, list) or len(value) > MAX_FILES:
-        raise UiError(f"파일은 {MAX_FILES}개까지 붙일 수 있어요")
-    out = []
-    for item in value:
-        if not isinstance(item, dict) or not item.get("data"):
-            raise UiError("파일을 읽지 못했어요")
-        if len(str(item["data"])) * 3 // 4 > MAX_FILE_BYTES:
-            raise UiError(f"파일 하나는 {MAX_FILE_BYTES // 1024 // 1024}MB까지예요")
-        out.append({"name": str(item.get("name") or "file")[:200], "mime": str(item.get("mime") or "")[:200],
-                    "data": str(item["data"])})
-    return out
 
 
 @ui_action("admin.cc/session", "send")
 def send(ctx: UiContext):
     _owner_only(ctx)
     msg, sid = ctx.text("msg"), _sid(ctx)
-    files = _attachments(ctx.form.get(FILES))
+    files = _file_ids(ctx)
     if not msg and not files:
         raise UiError("메시지를 적어 주세요")
-    ids = [_call(_engine(ctx).upload, sid, f["name"], f["mime"], f["data"])["file_id"] for f in files]
-    _call(_engine(ctx).send, sid, msg, ids)
+    _call(_engine(ctx).send, sid, msg, files)
     return None  # 같은 화면을 다시 그려 입력 칸·첨부를 비운다
 
 
@@ -753,8 +1083,14 @@ def answer(ctx: UiContext):
 
 
 @ui_action("admin.cc/options", "options")
+@ui_action("admin.cc/session", "options")  # 렌더러 12 모델 바텀시트 — 고른 값은 args로 온다
 def set_options(ctx: UiContext):
     _owner_only(ctx)
-    _call(_engine(ctx).set_options, _sid(ctx), {"model": ctx.text("model"), "effort": ctx.text("effort")})
-    ctx.invalidate(session_topic(_sid(ctx)))
+    sid = _sid(ctx)
+    if ctx.route == "admin.cc/session":
+        fields = {k: str(ctx.arg(k)) for k in ("model", "effort") if ctx.arg(k) is not None}
+    else:
+        fields = {"model": ctx.text("model"), "effort": ctx.text("effort")}
+    _call(_engine(ctx).set_options, sid, fields)
+    ctx.invalidate(session_topic(sid))
     return [toast("다음 턴부터 바뀌어요"), reload()]

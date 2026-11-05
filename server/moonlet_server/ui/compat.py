@@ -15,7 +15,9 @@ COMPOSER_RENDERER = 8  # 화면 composer·stick_bottom을 아는 앱(설계 AR-3
 ATTACH_RENDERER = 9  # composer.attach·image_picker accept="any"를 아는 앱(설계 AR-30 11.2). 8 이하에는 첨부 칸을 뺀다.
 CHAT_RENDERER = 10  # 화면 subtitle·text font/links를 아는 앱(DV-404). 낮출 것은 없고, 그리핀 세션 화면이 머리 줄 모양만 고른다.
 RICH_RENDERER = 11  # text runs(글자 꾸밈)를 아는 앱(DV-411). 낮출 것은 없고, 그리핀 세션 화면이 꾸민 답·말풍선을 고른다.
-LINK_RENDERER = 12  # open_menu route·params와 moonlet:// 앱 안 링크를 아는 앱(AR-32). 낮출 것은 없고, 화면이 링크를 넣을지 고른다.
+# 명령 sheet(바텀시트)·composer style="card"·tools·menu·stop·attach.upload(한 파일씩 맡기기)·노드 disclosure·status style="working"을
+# 아는 앱(DV-432). 낮출 것은 없다: 그리핀 화면이 이 값 미만 앱에는 이 칸들을 쓰지 않는다(모르는 칸·명령은 앱이 무시한다).
+SHEET_RENDERER = 12
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 

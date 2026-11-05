@@ -156,19 +156,25 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   (`always_rules`). 같은 MCP 서버의 `ask_choice`는 선택지 카드(버튼 + 직접 쓰기) — 스펙이 틀리면(선택지 0개·10개 초과·200자 초과) 묻지 않고
   도구 오류로 돌려준다. model·effort는 `PATCH /v1/sessions/{id}`로 다음 턴부터(화면 `admin.cc/options`).
   엔진이 재시작되면 돌던 세션은 `interrupted` — 자동으로 다시 돌리지 않고, 다음 메시지의 첫 턴 한 번만 안내를 붙인다.
-- tf 창구(AR-32, `ccengine/tflink.py`): 따로 둔 MCP 서버 `moonlet_tf`(`tf_mcp.py`)의 send·show·inbox·answer → 엔진 `/v1/hook/tf`가
-  `nodes.toml`의 `moonlet:/` 노드 CLI를 `human --via="그리핀 세션 N"`으로 부른다. send는 확인 카드(`tf_send` 질문)에서 [보내기]를 골라야만,
-  answer는 결정 카드(`tf_ask` 이벤트)만 띄우고 답하지 않는다. 보낸 지시 ID(= tf trace 뿌리)는 새 표 `cc_tf_links`에 남는다(`GET /v1/tf/links`).
-  서버 tf watch가 `POST /v1/sessions/{id}/tf`로 소식을 넘기면 `tf_notice` 줄 + 깨우기(2분 모으기·직전 깨우기 뒤 10분·세션당 하루 6·전체 20·
-  한 번에 하나, 끝난 세션은 알림만, 넘으면 `tf_unwoken`). 셸로 `taskforce human … send|apply|answer`는 훅이 거절한다.
 - 서버(`cc.py`): `EngineClient`(화면·액션용 HTTP) + `CcWatcher`(엔진 `GET /v1/events` NDJSON → 주제 `admin.cc`·`admin.cc:s:<id>`를
   1초씩 모아 집주인 기기에만). 서버는 아무것도 저장하지 않는다. 엔진이 없거나 토큰 파일이 없으면 화면은 "세션 엔진이 꺼져 있어요".
   엔진 주소·토큰 경로는 코드 기본값(`cc_engine_url`·`cc_token_file`) — `server.env`를 쓰지 않는다.
-- 화면(`ui/screens/cc.py`, 전부 SDUI): 목록(머리에 Claude 사용량 한 줄 — `claude_quota` 계정 조회 값만) · 레포 관리 · 새 세션 · model·effort · 세션(채팅 순서: 지난 대화 옛것 위 → 지금 턴 → 질문 카드 →
-  맨 아래 고정 입력창). 입력창은 화면 칸 `composer`·`stick_bottom`(렌더러 8, 키보드·떠 있는 탭 바 위, 데스크톱·웹은 Enter 보내기 /
-  Shift+Enter 줄바꿈). 렌더러 7 이하 앱에는 `compat.py`가 composer를 본문 맨 위 카드로 낮추고 순서는 새것이 위.
-- 파일(P3): 입력창 `composer.attach`(렌더러 9, `image_picker accept="any"`)로 붙인 파일은 서버가 엔진 `POST /v1/sessions/{id}/files`로
-  올린다(한 개 20MB, 4개까지) → 엔진이 `data/cc/uploads/<id>/`에 두고 턴 글 끝에 절대 경로를 알린다(그 폴더는 `--add-dir`). 올린 파일과
+- 화면(`ui/screens/cc.py`, 전부 SDUI)은 3단계(DV-432): `admin.cc` 레포 목록(머리에 Claude 사용량 한 줄 — `claude_quota` 계정 조회 값만,
+  레포마다 열린 세션 수·실행 중·질문 대기·마지막 활동) → `admin.cc/repo?r=` 그 레포의 세션 목록(맨 위 [새 세션], 상태·모델·컨텍스트 %·
+  worktree, 맨 아래 접힌 보관함) → `admin.cc/session` 대화(채팅 순서: 지난 대화 옛것 위 → 지금 턴 → 질문 카드 → 맨 아래 고정 입력창).
+  그 밖에 레포 관리 · 새 세션(`r`, 세션과 같은 입력창) · 보관함 · 세션 보관(worktree 남기기/지우기). 입력창은 화면 칸 `composer`·
+  `stick_bottom`(렌더러 8, 키보드·떠 있는 탭 바 위, 데스크톱·웹은 Enter 보내기 / Shift+Enter 줄바꿈). 렌더러 7 이하 앱에는 `compat.py`가
+  composer를 본문 맨 위 카드로 낮추고 순서는 새것이 위.
+- 렌더러 12 대화 모양은 Claude Android 앱을 따른다(LEADER-470·472): 두 줄 카드 입력창(`composer style="card"` — [+] 바텀시트에 사진·파일
+  타일과 `menu`(작업 위치·모델·대화 링크·보관), 모델·노력 칩 `tools` → 모델 바텀시트(명령 `sheet`), 실행 중 빈 입력이면 오른쪽이 `stop`) ·
+  내 말은 오른쪽 어두운 말풍선(이름 줄 없음) · 이어진 도구 실행은 접힌 한 줄(`disclosure`) · 30분 넘게 벌어진 내 말 앞 시각 구분선 ·
+  끝난 턴 답 아래 복사 · 움직이는 점(`status style="working"`) · 세로 버튼 권한 카드. 세션 메뉴([⋮])도 바텀시트. 11 이하 앱은 예전 모양
+  (메뉴·model 화면 `admin.cc/menu`·`admin.cc/options`)을 그대로 받는다.
+- 파일(P3, DV-432): 렌더러 12 입력창(`image_picker upload="upload"`)은 고르는 즉시 한 파일씩 액션 `upload`로 보내고, 서버는 엔진
+  `POST /v1/uploads`(세션 없이 맡기기, `uploads/_staged/st_…`, 하루 지나면 지움)로 넘겨 결과 명령 `attached`로 id를 돌려준다. 보낼 때는 id만
+  실린다 → 한 메시지 20개(한 개 20MB). 11 이하 앱은 한 요청에 base64로 다 싣으므로 4개까지(Cloudflare 요청 한도) — 서버가 하나씩 맡긴다.
+  메시지·새 세션의 맡긴 id는 엔진이 그 세션의 `data/cc/uploads/<id>/`로 옮기고 턴 글 끝에 절대 경로를 알린다(그 폴더는 `--add-dir`).
+  새 세션은 글 없이 파일만으로도 시작한다(제목은 파일 이름). 올린 파일과
   Claude가 쓴 파일(Write·Edit 등, 이벤트 `tool.path`)에는 [받기] — 10분짜리 서명 링크 `/api/cc/file`(`routers/cc.py`, 집주인만,
   `no-store`)이 엔진 `GET /v1/sessions/{id}/file`(세션 레포·worktree·업로드 폴더 안만, `.git` 제외, 50MB까지)을 흘려 보낸다.
   렌더러 8 이하 앱에는 compat이 attach를 뺀다.

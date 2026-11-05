@@ -30,8 +30,9 @@ import kotlinx.serialization.json.JsonObject
  *     (composer 화면의 상단 바 고정(DV-404)은 DV-439에서 없앴다 — 다른 화면처럼 스크롤로 숨는다.) 옛 앱은 모르는 칸을 무시한다.
  * 11: text runs(글자 꾸밈 조각 — 굵게·기울임·인라인 코드·링크). composer가 있는 화면은 폰 하단 탭 바를 숨긴다(DV-411).
  *     서버는 10 이하 앱에 지금처럼 기호를 걷은 글을 보낸다.
- * 12: open_menu에 route·params(다른 메뉴의 그 화면까지 연다 — 그리핀 ↔ tf 티켓, 설계 AR-32). 옛 앱은 route를 무시하고
- *     메뉴 첫 화면을 연다. 앱 안 링크 `moonlet://<route>?…`(DV-437)도 이 버전부터 서버가 믿고 보낸다.
+ * 12: 명령 sheet(바텀시트) · 노드 disclosure(접힌 한 줄) · status style="working"(움직이는 점) · composer style="card"(두 줄 카드:
+ *     [+] 바텀시트 = 사진·파일 타일 + menu, tools 칩, stop) · image_picker upload(고르는 즉시 한 파일씩 액션으로 맡기고 결과 명령
+ *     attached로 id를 받는다). 그리핀(DV-432). 서버는 11 이하 앱에 이것들을 쓰지 않는다.
  */
 const val UI_RENDERER_VERSION = 12
 

@@ -22,11 +22,11 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, Field
 
 from . import VERSION
-from .backends import BACKENDS
-from .backends import view as backends_view
 from .config import EngineConfig
 from .runner import Engine, EngineError
 from .store import Store
+
+MAX_FILES = 20  # 한 메시지에 붙이는 파일(DV-432 — 앱이 하나씩 맡기고 id만 보낸다)
 
 
 def ensure_token(path: Path) -> str:
@@ -49,38 +49,16 @@ class RepoIn(BaseModel):
 
 
 class SessionIn(BaseModel):
-    repo_id: int = 0  # backend가 레포를 고르는 것(pick == "repo")일 때만
-    text: str = Field(min_length=1, max_length=20000)
-    model: str | None = Field(default=None, max_length=100)
+    repo_id: int
+    text: str = Field(default="", max_length=20000)  # 맡긴 파일만으로 시작할 때는 비어도 된다(DV-432)
+    files: list[str] = Field(default_factory=list, max_length=MAX_FILES)
+    model: str | None = Field(default=None, max_length=60)
     effort: str | None = Field(default=None, max_length=20)
-    tf_root: str | None = Field(default=None, max_length=40)  # tf 티켓에서 이어 얘기하기(AR-32 4.6)
-    backend: str = Field(default="claude", max_length=20)
-    system_prompt: str | None = Field(default=None, max_length=20000)
-
-
-class TfItem(BaseModel):
-    ticket: str = Field(max_length=40)
-    kind: str = Field(default="report", max_length=20)  # report · decision · done(뿌리 지시가 끝남)
-    title: str = Field(default="", max_length=300)
-    choices: list[str] = Field(default_factory=list, max_length=10)
-    question: str = Field(default="", max_length=2000)
-
-
-class TfNotifyIn(BaseModel):
-    """서버 tf watch가 연결된 지시의 소식을 넘긴다(AR-32 4.2)."""
-    items: list[TfItem] = Field(min_length=1, max_length=20)
-
-
-class TfHookIn(BaseModel):
-    session: int
-    turn: int
-    op: str = Field(max_length=20)
-    args: dict = {}
 
 
 class MessageIn(BaseModel):
     text: str = Field(default="", max_length=20000)  # 파일만 보낼 때는 비어도 된다
-    files: list[str] = Field(default_factory=list, max_length=8)
+    files: list[str] = Field(default_factory=list, max_length=MAX_FILES)
 
 
 class UploadIn(BaseModel):
@@ -94,9 +72,8 @@ class AnswerIn(BaseModel):
 
 
 class OptionsIn(BaseModel):
-    model: str | None = Field(default=None, max_length=100)
+    model: str | None = Field(default=None, max_length=60)
     effort: str | None = Field(default=None, max_length=20)
-    system_prompt: str | None = Field(default=None, max_length=20000)  # openrouter만
 
 
 class CloseIn(BaseModel):
@@ -129,6 +106,13 @@ class HookIn(BaseModel):
     turn: int
     tool_name: str
     tool_input: dict = {}
+
+
+def _b64(data: str) -> bytes:
+    try:
+        return base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        raise EngineError("bad_data", "파일 내용을 읽지 못했어요", 400) from None
 
 
 def _err(code: str, detail: str, status: int) -> JSONResponse:
@@ -224,25 +208,14 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         return Response(status_code=204)
 
     # ── 세션 ──
-    @app.get("/v1/backends")
-    def backends(request: Request):
-        return [backends_view(b) for b in BACKENDS.values()]
-
-    @app.get("/v1/openrouter/models")
-    async def openrouter_models(request: Request, q: str = "", limit: int = 30):
-        b = BACKENDS["openrouter"]
-        await b.catalog(eng(request))
-        return b.search(eng(request), q, max(1, min(limit, 100)))
-
     @app.get("/v1/sessions")
-    def sessions(request: Request, status: str | None = None, limit: int = 50, backend: str | None = None):
+    def sessions(request: Request, status: str | None = None, limit: int = 50):
         e = eng(request)
-        return [e.summary(s) for s in e.store.sessions(status, max(1, min(limit, 200)), backend)]
+        return [e.summary(s) for s in e.store.sessions(status, max(1, min(limit, 200)))]
 
     @app.post("/v1/sessions")
     async def create_session(request: Request, body: SessionIn):
-        return {"session": eng(request).create_session(body.repo_id, body.text, body.model, body.effort, tf_root=body.tf_root,
-                                                       backend=body.backend, system_prompt=body.system_prompt)}
+        return {"session": eng(request).create_session(body.repo_id, body.text, body.model, body.effort, files=body.files)}
 
     @app.get("/v1/sessions/{sid}")
     def session(request: Request, sid: int):
@@ -267,11 +240,12 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     # ── 파일 (P3) ──
     @app.post("/v1/sessions/{sid}/files")
     def upload(request: Request, sid: int, body: UploadIn):
-        try:
-            data = base64.b64decode(body.data, validate=True)
-        except (binascii.Error, ValueError):
-            raise EngineError("bad_data", "파일 내용을 읽지 못했어요", 400) from None
-        return eng(request).upload(sid, body.name, data)
+        return eng(request).upload(sid, body.name, _b64(body.data))
+
+    @app.post("/v1/uploads")
+    def stage(request: Request, body: UploadIn):
+        """세션 없이 한 파일 맡기기(DV-432) → {file_id, name}. 메시지·새 세션의 files로 넘기면 그 세션 폴더로 옮긴다."""
+        return eng(request).stage(body.name, _b64(body.data))
 
     @app.get("/v1/sessions/{sid}/file")
     def read_file(request: Request, sid: int, path: str):
@@ -294,15 +268,6 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.post("/v1/sessions/{sid}/reopen")
     def reopen(request: Request, sid: int):
         return {"session": eng(request).reopen(sid)}
-
-    # ── tf 창구 (AR-32) ──
-    @app.get("/v1/tf/links")
-    def tf_links(request: Request, session: int | None = None):
-        return eng(request).store.tf_links(session)
-
-    @app.post("/v1/sessions/{sid}/tf")
-    def tf_notify(request: Request, sid: int, body: TfNotifyIn):
-        return eng(request).tf.notify(sid, [i.model_dump() for i in body.items])
 
     @app.post("/v1/asks/{ask_id}")
     def answer(request: Request, ask_id: int, body: AnswerIn):
@@ -356,10 +321,6 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.post("/v1/hook/choice")
     async def hook_choice(request: Request, body: ChoiceIn):
         return await eng(request).choice(body.session, body.turn, body.question, body.options)
-
-    @app.post("/v1/hook/tf")
-    async def hook_tf(request: Request, body: TfHookIn):
-        return await eng(request).tf.tool(body.session, body.turn, body.op, body.args)
 
     # ── 그리핀 스킬 (훅 토큰, DV-436) ──
     @app.post("/v1/hook/file")
