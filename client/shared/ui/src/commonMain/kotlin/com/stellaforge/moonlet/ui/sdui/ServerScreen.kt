@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -463,7 +464,8 @@ internal fun ServerScreenContent(
             }
             // 폰은 본문이 떠 있는 탭 바 뒤까지 이어진다. 목록 끝·떠 있는 버튼은 탭 바 위로 올린다(#181).
             val barInset = LocalBottomBarInset.current
-            if (screen.stickBottom) StickToBottom(listState, screen.body)
+            val stick = if (screen.stickBottom) rememberStickBottom(listState) else null
+            val jumpScope = rememberCoroutineScope()
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     LazyColumn(
@@ -478,6 +480,13 @@ internal fun ServerScreenContent(
                         ),
                     ) {
                         items(screen.body) { node -> UiNode(node, scope) }
+                    }
+                    // 위로 올려 읽는 동안만 "맨 아래로"(DV-431). 따라가는 동안은 새 답이 와도 알아서 내려간다.
+                    if (stick != null && !stick.follow && listState.canScrollForward) {
+                        JumpToBottom(
+                            onClick = { jumpScope.launch { stick.jump() } },
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Space.SM),
+                        )
                     }
                     fab?.let { node ->
                         FloatingAction(
