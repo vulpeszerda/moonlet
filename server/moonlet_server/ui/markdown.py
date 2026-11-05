@@ -167,11 +167,12 @@ def rich_text(source: str, **props: Any) -> Node:
     return text("".join(p["text"] for p in parts), runs=parts if any(len(p) > 1 for p in parts) else None, **props)
 
 
-# 렌더러 11 블록 위 간격(rich): 문단 사이는 md, 제목 위는 넓게(xl), 제목 바로 아래와 목록 항목 사이는 좁게(xs).
-# 블록마다 위 간격을 padding으로 주고 바깥 세로 배치는 spacing="none" — 한 가지 spacing으로는 이 차이를 못 낸다.
+# 렌더러 11 블록 위 간격(rich): 문단 사이는 md, 제목 위는 넓게(xl), 제목 바로 아래는 좁게(xs), 목록 항목 사이는 sm
+# (xs는 여러 줄 항목끼리 붙어 보였다 — DV-430). 블록마다 위 간격을 padding으로 주고 바깥 세로 배치는 spacing="none"
+# — 한 가지 spacing으로는 이 차이를 못 낸다.
 _GAP_AFTER_HEADING = "xs"
 _GAP_HEADING = "xl"
-_GAP_LIST = "xs"
+_GAP_LIST = "sm"
 _GAP = "md"
 
 
@@ -231,8 +232,13 @@ def blocks(value: str, link_spans: bool = False, rich: bool = False) -> list[Nod
         nonlocal item
         if item:
             body = para_text("\n".join(item["lines"]), style=body_style, weight=1)
+            # rich(DV-430): 표시는 본문과 같은 글자 크기·위 맞춤이라 첫 줄 기준선에 맞는다. 점은 굵게(작아 보이지 않게),
+            # 색은 본문보다 옅은 on_surface_variant(Discord처럼 — 파란 점이 글보다 눈에 띄던 것을 줄임).
+            marker = (text(item["marker"], style=body_style, color="on_surface_variant", font_weight="bold",
+                           width=20 if item["marker"] == "•" else 24) if rich else
+                      text(item["marker"], style=body_style, color="primary", width=18 if item["marker"] == "•" else 24))
             emit(row(
-                text(item["marker"], style=body_style, color="primary", width=18 if item["marker"] == "•" else 24),
+                marker,
                 body,
                 spacing="xs", width="fill", padding=_indent(16 * item["level"]),
             ), "\n".join(item["lines"]), 16 * item["level"] + 16, body, kind="item")
@@ -250,12 +256,13 @@ def blocks(value: str, link_spans: bool = False, rich: bool = False) -> list[Nod
             while i < len(lines) and not lines[i].strip().startswith("```"):
                 code.append(lines[i])
                 i += 1
-            block = column(text("\n".join(code), style="body_small", font="mono"), bg="surface_container_highest", radius="sm",
-                           padding="md" if rich else "sm", width="fill")
-            if rich:
+            if rich:  # 인라인 코드(본문의 0.85배 ≈ 14)와 같은 크기, 얇은 테두리(Discord처럼 — DV-430)
+                block = column(text("\n".join(code), style="body_medium", font="mono"), bg="surface_container_highest",
+                               radius="sm", border="line", padding="md", width="fill")
                 emit(block)
             else:
-                out.append(block)
+                out.append(column(text("\n".join(code), style="body_small", font="mono"), bg="surface_container_highest",
+                                  radius="sm", padding="sm", width="fill"))
             i += 1
             continue
 

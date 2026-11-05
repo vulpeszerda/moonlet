@@ -107,9 +107,12 @@ def test_rich_blocks_carry_runs_and_spacing():
     assert not any("links" in n for n in texts)  # 링크는 runs url
     tops = [n["padding"][0] for n in out]
     # 배경(제목) · 문단 · 할 일 · 1. · LN · AU · 딸린 문장 · 2. · 인용 · 표 · 코드 · 구분선 · 끝.
-    assert tops == ["none", "xs", "md", "md", "xs", "xs", "xs", "xs", "md", "md", "md", "md", "md"]
+    assert tops == ["none", "xs", "md", "md", "sm", "sm", "sm", "sm", "md", "md", "md", "md", "md"]  # 목록 사이 sm(DV-430)
     # 면 있는 블록(인용·표·코드)은 바깥 column이 띄운다 — 면 안쪽 여백은 그대로
     code = out[10]["children"][0]
-    assert code["bg"] == "surface_container_highest" and code["padding"] == "md"
+    assert code["bg"] == "surface_container_highest" and code["padding"] == "md" and code["border"] == "line"
+    assert code["children"][0]["style"] == "body_medium"  # 인라인 코드와 비슷한 크기(DV-430)
+    marker = out[3]["children"][0]  # "1." 표시: 본문보다 옅은 색(DV-430)
+    assert marker["color"] == "on_surface_variant" and marker["style"] == "body_large"
     assert md.blocks("# 큰 제목\n본문", rich=True)[0]["style"] == "headline_small"
     assert md.blocks("문단\n\n## 소제목", rich=True)[1]["padding"][0] == "xl"

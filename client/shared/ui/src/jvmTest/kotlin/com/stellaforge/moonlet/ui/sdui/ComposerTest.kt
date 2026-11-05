@@ -15,6 +15,7 @@ import com.stellaforge.moonlet.ui.shell.PhoneFrame
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.toArgb
 import com.stellaforge.moonlet.ui.common.covering
 import com.stellaforge.moonlet.ui.theme.LightMoonletColors
@@ -263,17 +264,33 @@ class ComposerTest {
                 {"text":" 와 "},{"text":"기울임","italic":true},{"text":" "},{"text":"CLAUDE.md","url":"https://x/a"}]""",
         )
         val c = LightMoonletColors
-        val t = richText(runs, c.accent, c.track) {}
+        val t = richText(runs, c.accent) {}
         val plain = t.text.replace("⁠", "")
-        assertEquals("1. 빽빽해요 그리고  /mcp  와 기울임 CLAUDE.md", plain)
+        val pad = Char(0x202F)  // 코드 양옆 좁은 여백(DV-430)
+        assertEquals("1. 빽빽해요 그리고 $pad/mcp$pad 와 기울임 CLAUDE.md", plain)
         // 한글은 글자 사이에 묶기 문자가 끼므로(keepWords) 첫 글자 자리로 찾는다
         fun styleAt(s: String) = t.text.indexOf(s.first()).let { at -> t.spanStyles.filter { it.start <= at && at < it.end }.map { it.item } }
         assertTrue(styleAt("빽빽").any { it.fontWeight == FontWeight.SemiBold }, "굵게")
-        assertTrue(styleAt("/mcp").any { it.fontFamily == FontFamily.Monospace && it.background == c.track }, "코드 = 고정폭 + 바탕")
+        assertTrue(styleAt("/mcp").any { it.fontFamily == FontFamily.Monospace }, "코드 = 고정폭")
+        assertTrue(styleAt("/mcp").none { it.background.isSpecified }, "바탕은 글자 칸이 아니라 drawCodeBoxes가 둥글게 그린다(DV-430)")
+        val box = t.getStringAnnotations(CODE_TAG, 0, t.length).single()
+        val boxText = t.text.substring(box.start, box.end)
+        assertEquals("$pad/mcp$pad", boxText.filter { it != Char(0x2060) }, "바탕 자리 = 코드 + 양옆 좁은 여백")
+        assertTrue(Char(0x200B) !in boxText, "맨 앞 /는 줄바꿈 자리가 아니다(/mcp가 갈리지 않게)")
         assertTrue(styleAt("기울임").any { it.fontStyle == FontStyle.Italic }, "기울임")
         assertTrue(styleAt("그리고").none { it.fontWeight != null || it.fontFamily != null }, "보통 글은 꾸밈 없음")
         val link = t.getLinkAnnotations(0, t.length).single()
         assertEquals("CLAUDE.md", t.text.substring(link.start, link.end))
+    }
+
+    @Test
+    fun longCodePathBreaksOnlyAfterSlash() {
+        // DV-430: 긴 경로 코드는 `/` 뒤에서만 줄바꿈 자리가 열린다(`turn.py:1`/`71`처럼 글자 중간에서 갈리지 않게)
+        val runs = json.decodeFromString<List<JsonObject>>("""[{"text":"src/ikran/core/session/turn.py:171","code":true}]""")
+        val t = richText(runs, LightMoonletColors.accent) {}.text
+        val breaks = t.withIndex().filter { it.value == Char(0x200B) }.map { t[it.index - 1] }
+        assertEquals(List(4) { '/' }, breaks, "줄바꿈 자리는 / 네 곳 뒤뿐")
+        assertEquals("src/ikran/core/session/turn.py:171", t.filter { it.code < 0x2000 }, "글자는 그대로")
     }
 
     @Test

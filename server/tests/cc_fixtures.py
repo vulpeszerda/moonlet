@@ -63,6 +63,12 @@ ASKS = {2: [ASK], 4: [ASK_PERMISSION, ASK_CHOICE]}
 MD_SESSION = _s(6, "지금 세션 잘동작하나", "idle", "", 600)
 MD_ANSWER = """원인은 두 가지가 섞여 있는 것 같아요.
 
+이크란 코드(`~/workspace/ikran`)를 보니 계산이 이미 다 돼 있었어요.
+
+- **창 크기**: Claude Code가 주는 `modelUsage.<model>.contextWindow` 값을 써요(`src/ikran/core/parser.py:251`).
+- **사용량**: input, cache_read, cache_creation 토큰을 합쳐요. 턴 도중에도 계속 갱신해요(`src/ikran/core/session/turn.py:171`).
+- **경고**: 83.5% 이상 차면 autocompact 경고를 띄워요(`src/ikran/core/types.py:72`).
+
 ## 왜 눈에 안 들어오나
 
 **1. 제 글 자체가 빽빽해요**
