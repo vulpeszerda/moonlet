@@ -15,6 +15,12 @@ class ClaudeBackend:
             return text
         return "\n\n".join(x for x in (text, "\n".join([UPLOAD_NOTE, *(f"- {p}" for p in paths)])) if x)
 
+    def check(self, engine, fields: dict) -> dict:
+        return fields
+
+    def summary(self, engine, s: dict) -> dict:
+        return {}
+
     async def run_turn(self, engine, sid: int, prompt: str, files: list[Path]) -> None:
         await engine._turn(sid, prompt)
 

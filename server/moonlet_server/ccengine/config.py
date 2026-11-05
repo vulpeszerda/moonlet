@@ -38,6 +38,14 @@ class EngineConfig:
     wake_gap: float = 10 * 60  # 직전 깨우기 뒤 이만큼은 모은다
     wake_per_session: int = 6  # 세션당 하루
     wake_total: int = 20  # 엔진 전체 하루
+    # OpenRouter 채팅(AR-33 4.6). 키는 매 호출 이 파일에서 읽는다(UP-192: 이크란 키 파일로의 symlink).
+    openrouter_key_file: Path = HOME / "srv/moonlet/secrets/openrouter.key"
+    openrouter_url: str = "https://openrouter.ai/api/v1"
+    openrouter_default_model: str = "deepseek/deepseek-chat"
+    openrouter_system_prompt: str = (
+        "너는 Moonlet 앱 안에서 집주인과 대화하는 도우미다. 한국어로 답하고, 마크다운으로 간결하게 쓴다."
+    )
+    openrouter_context_tokens: int = 60000
 
     @classmethod
     def from_env(cls) -> "EngineConfig":
@@ -54,6 +62,7 @@ class EngineConfig:
         c.turn_timeout = float(os.environ.get("MOONLET_CC_TURN_TIMEOUT") or c.turn_timeout)
         c.tf_nodes_file = _path("MOONLET_CC_TF_NODES", c.tf_nodes_file)
         c.tf_node = os.environ.get("MOONLET_CC_TF_NODE") or c.tf_node
+        c.openrouter_key_file = _path("MOONLET_CC_OPENROUTER_KEY_FILE", c.openrouter_key_file)
         return c
 
     @property

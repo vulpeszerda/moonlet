@@ -189,6 +189,24 @@ class Store:
         rows = self._q(f"{_SESSION_SELECT} {where} ORDER BY s.updated_at DESC, s.id DESC LIMIT ?", (*args, limit))
         return [dict(r) for r in rows.fetchall()]
 
+    def set_system_prompt(self, sid: int, text: str | None) -> None:
+        self._q("UPDATE cc_session_backends SET system_prompt=? WHERE session_id=?", (text, sid))
+        self.update_session(sid, updated_at=time.time())
+
+    def recent_models(self, backend: str, n: int) -> list[str]:
+        """그 backend 세션에서 쓴 모델, 최근 것부터 중복 없이 n개(따로 저장하지 않고 읽을 때 모은다)."""
+        rows = self._q("SELECT s.model FROM cc_sessions s JOIN cc_session_backends b ON b.session_id = s.id "
+                       "WHERE b.backend=? AND s.model IS NOT NULL AND s.model != '' ORDER BY s.updated_at DESC, s.id DESC",
+                       (backend,)).fetchall()
+        return list(dict.fromkeys(r["model"] for r in rows))[:n]
+
+    def session_usage(self, sid: int) -> tuple[float, int]:
+        """세션 비용 합(cc_turns.cost_usd)과 토큰 합(turn_end usage.total_tokens)."""
+        cost = self._q("SELECT COALESCE(SUM(cost_usd), 0) FROM cc_turns WHERE session_id=?", (sid,)).fetchone()[0]
+        tokens = self._q("SELECT COALESCE(SUM(json_extract(data, '$.usage.total_tokens')), 0) FROM cc_events "
+                         "WHERE session_id=? AND kind='turn_end'", (sid,)).fetchone()[0]
+        return round(float(cost), 6), int(tokens)
+
     def update_session(self, sid: int, **fields: Any) -> None:
         if not fields:
             return
