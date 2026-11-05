@@ -1766,6 +1766,61 @@ def test_delegate_button_sends_fixed_message(env):
     assert sent[1] == 3 and "mcp__moonlet_tf__send" in sent[2]
 
 
+def test_inbox_merges_griffin_questions_and_tf_decisions(env):
+    """합친 받은편지함(4.6): 그리핀 맨 위 화면 "답을 기다려요" = 열린 그리핀 질문 + tf 결정(보고는 빼고).
+    그리핀에서 낸 지시의 결정은 그 대화로, 그 밖의 결정은 tf 티켓 화면으로 연다."""
+    client, bin_dir, owner, ui = _griffin(env)
+    other = dict(BOARD["inbox"][2], id="UP-20", title="다른 결정")
+    _set_board_inbox(bin_dir, [*BOARD["inbox"], other])
+    page = _v(client, owner, "admin.cc", 12)
+    from cc_fixtures import SESSIONS
+    asking = sorted((s for s in SESSIONS if s.get("asks") and s["status"] != "closed"), key=lambda s: -s["updated_at"])
+    assert f"답을 기다려요 · {len(asking) + 2}" in [n.get("title") for n in walk(page["body"]) if n.get("type") == "section"]
+    rows = [(n["overline"], n["action"]) for n in walk(page["body"]) if n.get("type") == "list_item" and n.get("overline")]
+    assert [o for o, _ in rows] == ["그리핀 질문"] * len(asking) + ["tf 결정 · UP-10 · 그리핀에서 낸 지시", "tf 결정 · UP-20"]
+    assert [a["params"]["s"] for _, a in rows[:len(asking)]] == [str(s["id"]) for s in asking]
+    assert rows[-2][1] == {"type": "navigate", "route": "admin.cc/session", "params": {"s": "8"}}  # 결정 카드가 있는 대화(D2)
+    assert rows[-1][1] == {"type": "open_menu", "key": "tf", "route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-20"}}
+
+
+def test_session_chip_and_its_ticket_list(env):
+    """세션 칩(4.6): 세션 화면 위쪽 "tf 진행 중 N · 보고 N"(연결 표 + board 한 번). 누르면 그 대화의 tf 지시 목록.
+    연결이 없는 대화에는 칩이 없다."""
+    client, bin_dir, owner, ui = _griffin(env)
+    page = _v(client, owner, "admin.cc/session", 12, s="8")
+    chip = next(n for n in walk(page["body"]) if n.get("type") == "button" and n["label"].startswith("tf 진행 중"))
+    assert chip["label"] == "tf 진행 중 0 · 보고 1"  # UP-10은 사람 차례
+    assert chip["action"] == {"type": "navigate", "route": "admin.cc/session/tickets", "params": {"s": "8"}}
+    assert not [n for n in walk(_v(client, owner, "admin.cc/session", 12, s="3")["body"])
+                if n.get("type") == "button" and n.get("label", "").startswith("tf ")]
+    tickets = _v(client, owner, "admin.cc/session/tickets", 12, s="8")
+    items = [n for n in walk(tickets["body"]) if n.get("type") == "list_item"]
+    assert [n["headline"] for n in items] == ["결정", "알림 화면"]  # 답을 기다리는 UP-10(제목 '결정') · 맡긴 지시 카드
+    assert items[1]["trailing"]["label"] == "내 차례"  # inbox에 있는 티켓은 끝난 게 아니라 사람 차례
+
+
+def test_continue_ticket_in_a_new_griffin_chat(env):
+    """[그리핀에서 이어 얘기하기](4.6): tf 폴더를 레포로(없으면 등록) 새 대화를 열고 trace 뿌리를 잇는다(tf_root → origin='continue').
+    집주인 · 렌더러 12 · 그리핀 노드에서만 버튼이 보인다."""
+    client, bin_dir, owner, ui = _griffin(env)
+
+    def talk(version=12, node="tftf:/"):
+        page = _v(client, owner, "tf/ticket", version, node=node, t="UP-10")
+        return [n for n in walk(page["body"]) if n.get("type") == "button" and n.get("label") == "그리핀에서 이어 얘기하기"]
+    assert len(talk()) == 1 and talk(11) == []
+    r = _act(client, owner, "tf/ticket", "griffin_continue", params={"node": "tftf:/", "t": "UP-10"})
+    assert r.status_code == 200, r.text
+    assert r.json()["effects"] == [{"type": "open_menu", "key": "admin.cc", "route": "admin.cc/session", "params": {"s": "9"}}]
+    calls_ = client.app.state.cc.calls
+    added = next(c for c in calls_ if c[0] == "add_repo")
+    assert added[1] == load_nodes(client.app.state.settings)[0].path and added[2] == "tftf tf"
+    made = next(c for c in calls_ if c[0] == "create_session")
+    assert made[4] == {"tf_root": "UP-10"} and made[2].startswith("UP-10 이어 얘기하기") and "mcp__moonlet_tf__show" in made[2]
+    # 그리핀이 잇지 않는 tf에서는 막는다
+    client.app.state.settings.cc_tf_node = "moonlet:/"
+    assert _act(client, owner, "tf/ticket", "griffin_continue", params={"node": "tftf:/", "t": "UP-10"}).status_code == 400
+
+
 def test_trace_root_and_pick_sessions():
     assert tf.trace_root("/:LEADER-479") == "LEADER-479"
     assert tf.trace_root("/DV:DV-3") == "DV-3"

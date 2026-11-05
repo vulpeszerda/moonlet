@@ -44,7 +44,7 @@ def test_every_registered_screen_uses_only_known_types(client):
         n["action"]["params"]["id"] for n in walk(screen(client, owner, "checklist").json()) if n.get("type") == "list_item"
     )
     params = {"checklist/item": {"id": item_id}, "admin.cc/session": {"s": "1"}, "admin.cc/options": {"s": "1"},
-              "admin.cc/menu": {"s": "1"}, "admin.cc/close": {"s": "1"}}
+              "admin.cc/menu": {"s": "1"}, "admin.cc/close": {"s": "1"}, "admin.cc/session/tickets": {"s": "1"}}
     for route in SCREENS:
         if route.startswith("tf/") or route.endswith(("/set", "/item", "/shorts/project", "/shorts/scene", "/character")):
             continue  # tf 하위 화면·스튜디오 세트·장·쇼츠 프로젝트·씬은 노드·기록이 있어야 해서 test_tf.py·test_studio.py·스냅샷이 따로 검사한다

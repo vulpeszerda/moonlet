@@ -66,6 +66,7 @@ SNAPSHOTS = [
     ("admin-cc-tf", "admin.cc/session", {"s": "8"}),  # tf 보내기 확인 카드·tf 소식 줄(AR-32)
     ("admin-cc-tf-cards", "admin.cc/session", {"s": "11"}),  # 티켓 카드: 진행 중·끝남(AR-32 1단계)
     ("admin-cc-tf-decision", "admin.cc/session", {"s": "13"}),  # 결정 카드: 답함·답 기다림, 번호 링크(AR-32 2단계)
+    ("admin-cc-tf-tickets", "admin.cc/session/tickets", {"s": "8"}),  # 세션 칩을 누르면: 이 대화의 tf 지시(AR-32 3단계)
     ("admin-cc-options", "admin.cc/options", {"s": "3"}),
     # 보관(DV-437): 보관함 · 항목 메뉴(열린 / 보관한) · worktree 보관(변경 있음 = 지우기 막힘 / 깨끗함) · 링크가 든 대화
     ("admin-cc-archive", "admin.cc/archive", {}),

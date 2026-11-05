@@ -1336,8 +1336,12 @@ def ticket_screen(ctx: UiContext) -> dict:
     wait = _ticket_wait(ctx, node, t, waiting) if is_open and t["to_addr"] not in HUMAN_ADDRS else {"pill": _status_pill(t["status"]), "text": None}
     # 드물게 쓰는 동작이라 작은 글자 버튼으로(LEADER-191). 대화창 모양에서는 스레드와 입력 바 사이가 아니라 티켓 정보 끝에
     griffin = _griffin_button(ctx, node, t)
-    rare = (cancellable or runs or griffin) and row(
-        griffin,
+    # 그리핀에서 이어 얘기하기(AR-32 4.6): 이 지시를 moonlet tf 폴더의 새 그리핀 대화로 잇는다(집주인 · 렌더러 12 · 그리핀 노드)
+    talk = (ctx.user.is_owner and not readonly and ctx.client_version >= LINK_RENDERER
+            and node.id == ctx.app.state.settings.cc_tf_node
+            and button("그리핀에서 이어 얘기하기", call("griffin_continue"), variant="text", icon="chat"))
+    rare = (cancellable or runs or griffin or talk) and row(
+        griffin, talk,
         *[button(f"로그 {r}", navigate("tf/log", node=node.id, run=r), variant="text") for r in runs],
         cancellable and button("지시 취소", call("cancel", confirm="이 지시를 취소할까요?"), variant="text"),
         spacing="xs", wrap=True,
@@ -1434,6 +1438,32 @@ def answer(ctx: UiContext) -> list:
     if not left:
         return [toast(f"'{choice}'로 답했어요"), back()]
     return [toast(f"'{choice}'로 답했어요 · 남은 결정 {len(left)}건"), back(), navigate("tf/ticket", node=node.id, t=left[0])]
+
+
+CONTINUE = "{tid} 이어 얘기하기: {title}\n\ntf 티켓 {tid}를 이어 얘기한다. mcp__moonlet_tf__show로 {tid}를 읽고 지금 상태를 3줄로 알려 줘."
+
+
+@ui_action("tf/ticket", "griffin_continue")
+def griffin_continue(ctx: UiContext) -> list:
+    """[그리핀에서 이어 얘기하기](AR-32 4.6): moonlet tf 폴더를 레포로(없으면 등록 — 엔진이 같은 검사를 한다) 새 그리핀 대화를 열고,
+    이 티켓의 trace 뿌리를 그 대화에 잇는다(origin='continue') — 이후 보고·결정이 이 대화로 온다. 끝난 대화를 다시 여는 대신 이것을 쓴다(D1)."""
+    node = _writable(ctx)
+    if not ctx.user.is_owner or node.id != ctx.app.state.settings.cc_tf_node:
+        raise UiError("그리핀은 집주인만, 그리핀이 잇는 tf에서만 쓸 수 있어요")
+    tid = ctx.params.get("t", "")
+    t = _tf(_cli(ctx).show, node, tid)
+    eng = ctx.app.state.cc
+    try:
+        repo = next((r for r in eng.repos() if Path(r["path"]).resolve() == Path(node.path).resolve()), None)
+        if repo is None:
+            repo = eng.add_repo(node.path, f"{node.instance} tf")
+        s = eng.create_session(repo["id"], CONTINUE.format(tid=tid, title=_title_of(t)),
+                               tf_root=tf.trace_root(t.get("trace")) or tid)
+    except EngineOff:
+        raise UiError("세션 엔진이 꺼져 있어요") from None
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    return [open_menu("admin.cc", "admin.cc/session", s=s["id"])]
 
 
 @ui_action("tf/ticket", "cancel")
