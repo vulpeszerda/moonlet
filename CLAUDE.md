@@ -231,6 +231,11 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - `scripts/release-android.sh <versionName> "노트"` → versionCode+1, 전용 키 서명 릴리스 빌드, `release_cli`로 서버 게시
   (`~/srv/moonlet/data/releases/android/<code>.apk` + `latest.json`), Captain 토큰으로 `/api/app/android/announce` 호출(전 기기 알림).
   게시 성공 시 `client/apps/android/version.properties`가 올라가니 **커밋할 것**.
+- 서버 게시 뒤 **같은 APK를 Firebase App Distribution에도 자동 업로드**한다. 서버는 맥미니에서 Cloudflare 터널을 거쳐
+  나가 느리지만(2026-11-05 측정: 초당 약 127KB, 30MB APK에 4분쯤) Firebase는 구글 서버라 빠르다.
+  `~/srv/moonlet/secrets/firebase-service-account.json`(서버가 FCM 푸시에도 쓰는 서비스 계정) 필요 — 없으면 경고만 내고 건너뛴다.
+  테스터는 지금 `teksu.lee@gmail.com` 한 명 고정. 끄려면 `--no-firebase`. 이 단계가 실패해도 서버 게시·`version.properties`
+  갱신은 그대로 되고, 다시 올리는 명령을 출력한다.
 - 앱: `UpdateManager`(core) → `PackageInstallerUpdater`(android): 다운로드(로그인 토큰) → SHA-256 검증 → PackageInstaller 세션.
   `REQUEST_INSTALL_PACKAGES` + `UPDATE_PACKAGES_WITHOUT_USER_ACTION` 선언 필수(후자 빠지면 매번 확인 창).
   Moonlet이 한 번 설치한 뒤로는 Android 확인 창 없이 설치되지만 Play Protect "검사 권장" 창은 새 APK마다 뜰 수 있다.
