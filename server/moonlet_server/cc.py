@@ -139,6 +139,15 @@ class EngineClient:
         """model·effort — 다음 턴부터. 빈 글은 claude 기본값."""
         return self._req("PATCH", f"/v1/sessions/{sid}", fields)["session"]
 
+    # tf 창구(AR-32)
+    def tf_links(self, sid: int | None = None) -> list[dict]:
+        """세션 ↔ tf 뿌리 티켓 연결. 행마다 session_status·session_updated_at가 붙는다."""
+        return self._req("GET", "/v1/tf/links", params={"session": sid} if sid is not None else None)
+
+    def tf_notify(self, sid: int, items: list[dict]) -> dict:
+        """연결된 지시의 소식(items: ticket·kind·title·choices·question)을 넘긴다 → {wake: pending|closed|none}."""
+        return self._req("POST", f"/v1/sessions/{sid}/tf", {"items": items})
+
 
 # ---- 서명 파일 링크(P3) ----
 # 앱은 open_url로 브라우저를 열어 받으므로 로그인 헤더가 없다. 화면이 집주인 앞으로 서명한 짧은 링크를 준다(routers/cc.py).
@@ -167,6 +176,7 @@ def _sign(secret: str, user_id: int, sid: int, path: str, exp: int) -> str:
 # ---- 턴 끝·입력 대기 푸시(P3, 설계 14절) ----
 ASK_WORDS = {"permission": "도구를 써도 될지 물어요", "choice": "골라 달라고 해요", "workspace": "어디서 작업할지 물어요",
              "tf_send": "tf에 보낼 지시를 확인해 달라고 해요"}
+TF_WORDS = {"report": "보고", "decision": "결정 요청", "done": "지시가 끝났어요"}
 
 
 def notice_payload(ev: dict) -> dict[str, str] | None:
@@ -180,6 +190,12 @@ def notice_payload(ev: dict) -> dict[str, str] | None:
     elif kind == "ask":
         title = f"그리핀: {ASK_WORDS.get(d.get('kind'), '답을 기다려요')}"
         body = str(d.get("question") or d.get("title") or " ".join(x for x in (d.get("tool"), d.get("summary")) if x) or "")
+    elif kind == "tf_unwoken" or (kind == "tf_notice" and d.get("wake") == "closed"):
+        # tf 소식인데 Claude를 깨우지 않은 때만(끝난 대화·한도). 깨웠으면 그 턴 끝 푸시가 요약을 싣는다(AR-32 4.3).
+        items = d.get("items") or []
+        title = f"그리핀: tf {TF_WORDS.get(items[0].get('kind'), '소식')}" + (f" 외 {len(items) - 1}건" if len(items) > 1 else "")
+        body = " · ".join(f"{i.get('ticket', '')} {i.get('title', '')}".strip() for i in items)
+        body = f"{body} — {d.get('text') or '끝난 대화예요 — 알림만 남겼어요'}"
     else:
         return None
     body = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")

@@ -161,6 +161,9 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   answer는 결정 카드(`tf_ask` 이벤트)만 띄우고 답하지 않는다. 보낸 지시 ID(= tf trace 뿌리)는 새 표 `cc_tf_links`에 남는다(`GET /v1/tf/links`).
   서버 tf watch가 `POST /v1/sessions/{id}/tf`로 소식을 넘기면 `tf_notice` 줄 + 깨우기(2분 모으기·직전 깨우기 뒤 10분·세션당 하루 6·전체 20·
   한 번에 하나, 끝난 세션은 알림만, 넘으면 `tf_unwoken`). 셸로 `taskforce human … send|apply|answer`는 훅이 거절한다.
+  서버 쪽(`tf.py` TfWatcher, 설정 `cc_tf_node`): 그 노드의 `@up`·`@up:AU` 새 티켓은 trace 뿌리로, 끝난 티켓은 자기 번호로 연결 표를 찾아
+  넘긴다(같은 뿌리면 가장 최근의 열린 세션). 넘긴 결정은 tf 의견 요청 푸시를 보내지 않고(앱 안 알림 목록엔 남김), `CcWatcher`가
+  깨우지 못한 때(`tf_notice` closed·`tf_unwoken`)만 그리핀 푸시를 보낸다. 대화의 `tf_ticket`은 티켓 카드(board 한 번, 5초 기억).
 - 서버(`cc.py`): `EngineClient`(화면·액션용 HTTP) + `CcWatcher`(엔진 `GET /v1/events` NDJSON → 주제 `admin.cc`·`admin.cc:s:<id>`를
   1초씩 모아 집주인 기기에만). 서버는 아무것도 저장하지 않는다. 엔진이 없거나 토큰 파일이 없으면 화면은 "세션 엔진이 꺼져 있어요".
   엔진 주소·토큰 경로는 코드 기본값(`cc_engine_url`·`cc_token_file`) — `server.env`를 쓰지 않는다.

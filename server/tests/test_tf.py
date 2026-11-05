@@ -1566,6 +1566,113 @@ def test_new_ask_is_pushed_once_to_android_and_reports_are_not(env):
     assert len(push.sent) == 1 + len(cleared)
 
 
+class _FakeCc:
+    """그리핀 엔진 손님 자리(tf_links·tf_notify만). off면 엔진이 꺼진 것."""
+
+    def __init__(self, links, off=False):
+        self.links, self.off, self.notified = links, off, []
+
+    def tf_links(self, sid=None):
+        from moonlet_server.cc import EngineOff
+        if self.off:
+            raise EngineOff("꺼짐")
+        return self.links
+
+    def tf_notify(self, sid, items):
+        self.notified.append((sid, items))
+        return {"ok": True, "wake": "pending"}
+
+
+def _link(lid, sid, root, status="idle", updated=0.0):
+    return {"id": lid, "session_id": sid, "node": "tftf:/", "root": root, "title": f"{root} 지시", "origin": "send",
+            "session_status": status, "session_updated_at": updated}
+
+
+def _griffin_events():
+    return [
+        # 그리핀이 보낸 LEADER-9에서 나온 사람 앞 결정·보고 → 대화로
+        {"type": "ticket.created", "ticket": "UP-11", "from": "/Leader", "to": "@up", "kind": "decision", "trace": "/:LEADER-9"},
+        {"type": "ticket.created", "ticket": "UP-13", "from": "/Leader", "to": "@up", "kind": "report", "trace": "/:LEADER-9"},
+        # 같은 trace의 모듈끼리 티켓 · 연결 안 된 지시의 결정 → 대화로 가지 않는다
+        {"type": "ticket.created", "ticket": "DV-50", "from": "/Leader", "to": "/DV", "kind": "build", "trace": "/:LEADER-9"},
+        {"type": "ticket.created", "ticket": "UP-12", "from": "/Leader", "to": "@up", "kind": "decision", "trace": "/:LEADER-99"},
+        # 연결된 뿌리가 끝남 → '지시가 끝남' · 집주인이 직접 취소한 것은 깨우지 않는다(4.3)
+        {"type": "ticket.transition", "ticket": "LEADER-20", "from": "doing", "to": "done", "by": "/Leader"},
+        {"type": "ticket.transition", "ticket": "LEADER-21", "from": "todo", "to": "cancelled", "by": "@up"},
+        {"type": "ticket.transition", "ticket": "LEADER-9", "from": "todo", "to": "doing", "by": "/Leader"},
+    ]
+
+
+def test_griffin_gets_linked_tickets_and_one_push(env):
+    """그리핀이 보낸 지시(AR-32 4.2): trace 뿌리가 연결 표에 있는 사람 앞 티켓만 그 대화로 넘긴다.
+    같은 뿌리가 여러 세션에 있으면 가장 최근의 열린 세션. 넘긴 결정은 tf 푸시를 보내지 않는다(그리핀 푸시 하나, D2) —
+    앱 안 알림 목록에는 그대로 남는다. 연결 안 된 결정은 지금처럼 tf 푸시."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    body = {"device_id": "android-0001", "platform": "android", "push_token": "tok"}
+    assert client.put("/api/devices", json=body, headers=owner).status_code == 204
+    app = client.app
+    app.state.settings.cc_tf_node = "tftf:/"
+    root = next(n for n in load_nodes(app.state.settings) if n.id == "tftf:/")
+    links = [_link(1, 5, "LEADER-9", "closed", 30.0), _link(2, 7, "LEADER-9", "idle", 10.0), _link(3, 6, "LEADER-9", "idle", 5.0),
+             _link(4, 8, "LEADER-20")]
+    cc, push = _FakeCc(links), _FakePush()
+    watcher = TfWatcher(app.state.settings, app.state.db, app.state.hub, push, cc=cc)
+    asyncio.run(watcher.notify_asks(root))  # 처음 보는 노드 기록(쌓인 것은 울리지 않음)
+    new = [dict(BOARD["inbox"][2], id="UP-11", title="배포할까요"), dict(BOARD["inbox"][2], id="UP-12", title="다른 결정"),
+           dict(BOARD["inbox"][0], id="UP-13", title="PR 머지")]
+    _set_board_inbox(bin_dir, [*BOARD["inbox"], *new])
+    for ev in _griffin_events():
+        watcher._collect(root, ev)
+    asyncio.run(watcher._flush())
+
+    assert cc.notified == [
+        (7, [{"ticket": "UP-11", "kind": "decision", "title": "배포할까요", "choices": ["채택", "수정 채택", "기각", "보류"],
+              "question": "question: 진행할까요?"},
+             {"ticket": "UP-13", "kind": "report", "title": "PR 머지", "choices": [], "question": "summary: 재시작 확인"}]),
+        (8, [{"ticket": "LEADER-20", "kind": "done", "title": "LEADER-20 지시"}]),
+    ]
+    assert [d["ticket"] for _, d in push.sent] == ["UP-12"]  # 대화로 간 UP-11은 tf 푸시 없음
+    notices = client.get("/api/messages", headers=owner).json()
+    assert sorted(m["body"] for m in notices) == ["다른 결정", "배포할까요"]  # 목록 기록은 그대로
+
+    # 사건이 다시 와도(같은 묶음은 이미 비움) 두 번 넘기지 않는다
+    asyncio.run(watcher._flush())
+    assert len(cc.notified) == 2
+
+
+def test_griffin_off_falls_back_to_tf_push(env):
+    """엔진이 꺼져 연결을 못 읽으면 지금처럼 tf 푸시가 간다 — 소식을 잃지 않는다. 그리핀 노드가 아닌 tf는 보지 않는다."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    body = {"device_id": "android-0001", "platform": "android", "push_token": "tok"}
+    assert client.put("/api/devices", json=body, headers=owner).status_code == 204
+    app = client.app
+    app.state.settings.cc_tf_node = "tftf:/"
+    root = next(n for n in load_nodes(app.state.settings) if n.id == "tftf:/")
+    cc, push = _FakeCc([_link(2, 7, "LEADER-9")], off=True), _FakePush()
+    watcher = TfWatcher(app.state.settings, app.state.db, app.state.hub, push, cc=cc)
+    asyncio.run(watcher.notify_asks(root))
+    _set_board_inbox(bin_dir, [*BOARD["inbox"], dict(BOARD["inbox"][2], id="UP-11", title="배포할까요")])
+    watcher._collect(root, _griffin_events()[0])
+    asyncio.run(watcher._flush())
+    assert cc.notified == [] and [d["ticket"] for _, d in push.sent] == ["UP-11"]
+
+    other = next(n for n in load_nodes(app.state.settings) if n.id == "other:/")
+    cc.off = False
+    watcher._collect(other, _griffin_events()[0])
+    assert watcher.griffin_new == {}
+
+
+def test_trace_root_and_pick_sessions():
+    assert tf.trace_root("/:LEADER-479") == "LEADER-479"
+    assert tf.trace_root("/DV:DV-3") == "DV-3"
+    assert tf.trace_root(None) is None and tf.trace_root("/:x") is None
+    picked = tf.pick_sessions([_link(1, 5, "A-1", "closed", 30.0), _link(2, 7, "A-1", "idle", 10.0), _link(3, 9, "B-1", "closed")])
+    assert picked["A-1"]["session_id"] == 7  # 열린 세션이 끝난 세션보다 먼저
+    assert picked["B-1"]["session_id"] == 9  # 끝난 세션뿐이면 그곳(엔진이 '알림만'으로 둔다)
+
+
 def test_badges_count_human_turns(env):
     client, _ = env
     owner = login(client, OWNER)

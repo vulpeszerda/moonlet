@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     cc_engine_url: str = "http://127.0.0.1:8793"
     cc_token_file: str = str(Path.home() / "srv" / "moonlet" / "secrets" / "cc-engine.token")
     cc_watch: bool = True
+    # 그리핀이 tf 지시를 보내는 노드(엔진 MOONLET_CC_TF_NODE와 같게, AR-32). 이 노드의 사람 앞 티켓을 연결된 대화로 돌려보낸다.
+    cc_tf_node: str = "moonlet:/"
 
     @property
     def vpn_dns_list(self) -> list[str]:

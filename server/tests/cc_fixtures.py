@@ -70,9 +70,22 @@ TF_SESSION = _s(8, "tf에 첨부 상한 맡기기", "running", "", 60)
 TF_EVENTS = [
     _ev(1, "user", {"text": "첨부 상한 올리는 거 tf에 맡겨 줘"}, 8),
     _ev(2, "text", {"text": "지시 초안을 썼어요. 확인 카드에서 [보내기]를 눌러 주세요."}, 8),
-    _ev(3, "tf_ticket", {"ticket": "LEADER-301", "title": "그리핀 로그 화면 정리", "node": "moonlet:/"}, 8),
+    _ev(3, "tf_ticket", {"ticket": "LEADER-301", "title": "그리핀 로그 화면 정리", "node": "tftf:/"}, 8),
     _ev(4, "tf_notice", {"items": [{"ticket": "UP-120", "kind": "report", "title": "PR 머지"}], "wake": "pending"}, 8),
     _ev(5, "tf_ask", {"ticket": "UP-121", "title": "앱 배포할까요", "kind": "decision", "choices": ["채택", "기각"]}, 8),
+    _ev(6, "tf_unwoken", {"items": [{"ticket": "UP-122", "kind": "report", "title": "서버 반영"}], "reason": "limit",
+                          "text": "자동 요약 한도를 넘어 알림만 남겼어요"}, 8),
+]
+# 티켓 카드만 보이는 짧은 대화(AR-32 스크린샷): 보낸 지시 둘(하나는 진행 중, 하나는 board에 없어 '끝남') · 알림 줄.
+TF_CARD_SESSION = _s(11, "오늘 보고 정리 맡기기", "idle", "", 120)
+TF_CARD_EVENTS = [
+    _ev(1, "user", {"text": "오늘 보고 정리하는 거 tf에 맡겨 줘"}, 11),
+    # 스냅샷 board(BOARD_FULL)에서 LEADER-120은 리더가 처리 중
+    _ev(2, "tf_ticket", {"ticket": "LEADER-120", "title": "하루 보고 정리", "node": "tftf:/"}, 11),
+    _ev(3, "text", {"text": "LEADER-120으로 맡겼어요. 보고·결정이 오면 이 대화로 알려 드릴게요."}, 11),
+    _ev(4, "turn_end", {"status": "ok", "duration_ms": 9000}, 11),
+    _ev(5, "tf_ticket", {"ticket": "LEADER-99", "title": "지난주 맡긴 알림 문구 정리", "node": "tftf:/"}, 11),
+    _ev(6, "tf_notice", {"items": [{"ticket": "UP-120", "kind": "report", "title": "PR 머지"}], "wake": "pending"}, 11),
 ]
 
 # 긴 마크다운 답(DV-411): 실제 Claude 답처럼 굵게·기울임·인라인 코드·제목·목록·표·코드 블록·링크를 한 답에 다 담는다.
@@ -116,7 +129,8 @@ cd server && uv run pytest
 # 세션 7도 목록(SESSIONS)에는 넣지 않는다 — 목록 그림을 바꾸지 않게.
 WT_SESSION = _s(7, "홈 화면 오늘 한 줄 다듬기", "idle", "다 고쳤어요. 시험도 통과했어요", 900, workspace="worktree", branch="moonlet/7")
 # 입력창 모델 칩으로 바꾼 뒤(DV-432, LEADER-466 보고 장면): 세션 3과 같은 대화에서 모델만 sonnet·노력 높음.
-MODEL_AFTER = {**SESSIONS[0], "id": 8, "model": "sonnet", "effort": "high"}
+# 번호 12: 8은 tf 세션(AR-32), 9는 새 세션이 받는 번호, 10은 OpenRouter 채팅, 11은 tf 티켓 카드다.
+MODEL_AFTER = {**SESSIONS[0], "id": 12, "model": "sonnet", "effort": "high"}
 WORKTREES = {
     3: {"changes": [" M server/moonlet_server/ui/screens/checklist.py", "?? server/tests/test_sort.py"], "ahead": 0},
     7: {"changes": [], "ahead": 2},
@@ -216,7 +230,8 @@ class FakeEngine:
 
     def session(self, sid):
         self._go("session", sid)
-        s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION] if s["id"] == sid), None)
+        s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION]
+                  if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
         return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": ASKS.get(sid, [])}
@@ -243,6 +258,8 @@ class FakeEngine:
             return TF_EVENTS[-limit:]
         if sid == 10:
             return CHAT_EVENTS[-limit:]
+        if sid == 11:
+            return TF_CARD_EVENTS[-limit:]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)
