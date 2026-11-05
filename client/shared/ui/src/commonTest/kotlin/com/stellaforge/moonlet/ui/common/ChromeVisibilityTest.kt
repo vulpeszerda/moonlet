@@ -160,14 +160,14 @@ class ChromeVisibilityTest {
     }
 
     @Test
-    fun pinnedIgnoresScrollInBothDirections() {
-        // DV-404·DV-411: 대화 화면(입력창이 떠 있음)은 스크롤해도 상단 바를 숨기지 않는다.
+    fun chatScreenHidesAndShowsLikeOtherScreens() {
+        // DV-439: 대화 화면(입력창이 떠 있음, 탭 바만 치움)도 상단 바는 같은 규칙으로 숨고 나온다 — 고정 예외 없음.
         val chrome = ChromeVisibility(maxHidePx = 100f)
-        chrome.pinned = true
+        chrome.chatScreen = true
         scroll(chrome, -80f)
-        assertEquals(0f, chrome.hidden)
+        assertEquals(0.8f, chrome.hidden, 0.0001f)
         val pull = Offset(0f, 30f)
         chrome.connection.onPreScroll(pull, NestedScrollSource.Drag)
-        assertEquals(0f, chrome.hidden)
+        assertEquals(0.5f, chrome.hidden, 0.0001f)
     }
 }

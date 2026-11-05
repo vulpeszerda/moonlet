@@ -454,12 +454,11 @@ internal fun ServerScreenContent(
         if (screen != null) {
             val fab = screen.fab
             val composer = screen.composer
-            // 대화 화면(맨 아래 입력창)은 스크롤해도 머리(뒤로·제목)를 숨기지 않는다(DV-404).
+            // 대화 화면(맨 아래 입력창)은 폰 탭 바를 치운다(DV-411). 상단 바는 다른 화면과 같이 스크롤로 숨고 나온다(DV-439).
             LocalChromeVisibility.current?.let { chrome ->
                 DisposableEffect(chrome, composer != null) {
-                    chrome.pinned = composer != null
-                    if (composer != null) chrome.show()
-                    onDispose { chrome.pinned = false }
+                    chrome.chatScreen = composer != null
+                    onDispose { chrome.chatScreen = false }
                 }
             }
             // 폰은 본문이 떠 있는 탭 바 뒤까지 이어진다. 목록 끝·떠 있는 버튼은 탭 바 위로 올린다(#181).

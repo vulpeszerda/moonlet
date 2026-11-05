@@ -27,6 +27,7 @@ import com.stellaforge.moonlet.core.model.MenuBadges
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.ChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
@@ -110,6 +111,10 @@ class ShellSnapshotTest {
             Shot("tf-hidden-0", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 0f),
             Shot("tf-hidden-50", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 0.5f),
             Shot("tf-hidden-100", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 1f),
+            // 그리핀 대화도 같은 규칙으로 상단 바가 숨는다(DV-439). 탭 바는 대화 화면에서 치우고 입력창이 맨 아래(DV-411).
+            Shot("cc-hidden-0", owner, "admin.cc", screen(dir, "admin-cc-session"), hidden = 0f),
+            Shot("cc-hidden-50", owner, "admin.cc", screen(dir, "admin-cc-session"), hidden = 0.5f),
+            Shot("cc-hidden-100", owner, "admin.cc", screen(dir, "admin-cc-session"), hidden = 1f),
         )
         val images = shots.associate { it.name to draw(it) }
         images.forEach { (name, image) -> File(out, "shell-$name.phone.png").writeBytes(png(image)) }
@@ -117,6 +122,7 @@ class ShellSnapshotTest {
         File(out, "shell-all.png").writeBytes(png(sideBySide(listOf("all", "all-end", "family-home", "family-all").map(images::getValue))))
         File(out, "shell-notices.png").writeBytes(png(sideBySide(listOf("notices", "family-notices").map(images::getValue))))
         File(out, "shell-hidden.png").writeBytes(png(sideBySide(listOf("tf-hidden-0", "tf-hidden-50", "tf-hidden-100").map(images::getValue))))
+        File(out, "shell-cc-hidden.png").writeBytes(png(sideBySide(listOf("cc-hidden-0", "cc-hidden-50", "cc-hidden-100").map(images::getValue))))
         File(out, "shell-layers.png").writeBytes(
             png(sideBySide(listOf("home", "home-dark", "tf", "tf-dark", "tf-scrolled", "todo-end", "tf-ticket-end", "cc-session", "cc-session-up").map(images::getValue))),
         )
@@ -176,7 +182,8 @@ class ShellSnapshotTest {
             } else {
                 val entry = remember { UiEntry(screen.route, screen.params).also { it.show(screen, keepEdits = false) } }
                 val scope = remember { RenderScope(baseUrl = "", form = entry.form, onCommands = {}, onEdit = { _, _ -> }) }
-                CompositionLocalProvider(LocalTopBar provides topBar) {
+                // 숨김 틀이 있으면 앱처럼 화면에도 내려 준다(대화 화면이 탭 바를 치우는 신호, DV-411).
+                CompositionLocalProvider(LocalTopBar provides topBar, LocalChromeVisibility provides chrome) {
                     ServerScreenContent(
                         screen = screen,
                         title = screen.title,

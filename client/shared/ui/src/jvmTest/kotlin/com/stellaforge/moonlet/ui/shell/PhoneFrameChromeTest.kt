@@ -254,14 +254,33 @@ class PhoneFrameChromeTest {
         }
     }
 
-    private fun phoneFrameWithList(chrome: ChromeVisibility, items: Int) = ImageComposeScene(360, 640, Density(1f)) {
+    @Test
+    fun reverseListFollowsFingerDirection() {
+        // DV-439: 최신이 아래인 역방향 목록(reverseLayout, 대화 화면 모양)도 손가락 방향 기준으로 같다 —
+        // 맨 아래(최신)에서 시작하니 먼저 아래로 끌어 지난 것을 보고, 내용을 위로 밀면 숨고, 아래로 끌면 나온다.
+        val chrome = ChromeVisibility(maxHidePx = 24f)
+        val scene = phoneFrameWithList(chrome, items = 40, reverse = true)
+        try {
+            scene.render(0)
+            drag(scene, distance = -150f)
+            assertEquals(0f, chrome.hidden, "지난 것을 보려고 아래로 끌면 보인 채")
+            drag(scene, distance = 100f)
+            assertEquals(1f, chrome.hidden, "내용을 위로 밀면 숨는다")
+            drag(scene, distance = -100f)
+            assertEquals(0f, chrome.hidden, "아래로 끌면 다시 나온다")
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun phoneFrameWithList(chrome: ChromeVisibility, items: Int, reverse: Boolean = false) = ImageComposeScene(360, 640, Density(1f)) {
         MoonletTheme {
             PhoneFrame(
                 topBar = { MoonletTopBar(TopBarState()) },
                 bottomBar = { PhoneBar(tabs, "home") {} },
                 chrome = chrome,
             ) {
-                LazyColumn(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.fillMaxSize(), reverseLayout = reverse) {
                     items(items) { Box(Modifier.fillMaxWidth().height(48.dp)) }
                 }
             }
@@ -271,7 +290,7 @@ class PhoneFrameChromeTest {
     /** 손가락을 (180, 400)에 대고 [distance]만큼 위로 천천히 끈 뒤 뗀다. */
     private fun drag(scene: ImageComposeScene, distance: Float, release: Boolean = true, settleFrames: Int = 20) {
         val start = Offset(180f, 400f)
-        var t = 0L
+        var t = dragClock
         scene.sendPointerEvent(PointerEventType.Press, start, type = PointerType.Touch, timeMillis = t)
         scene.render(t * 1_000_000L)
         val steps = 20
@@ -293,7 +312,11 @@ class PhoneFrameChromeTest {
             t += 16
             scene.render(t * 1_000_000L)
         }
+        dragClock = t + 1000
     }
+
+    /** 여러 번 끌 때 시각이 거꾸로 가지 않게 다음 드래그의 시작 시각을 이어 준다(첫 드래그는 0에서). */
+    private var dragClock = 0L
 
     @Test
     fun slowTouchDragDownRevealsHiddenBars() {
