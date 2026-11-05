@@ -943,6 +943,93 @@ def test_rare_actions_are_small_buttons_at_bottom(env):
     assert any(n.get("id") == "text" for n in walk(body[-2]))
 
 
+CHAT_UI = {"X-Moonlet-UI": "11"}
+# 실제 tf 스레드 모양(moonlet tf DV-433): 엔진 기록 · 모듈 진행·노트 · 사람 글 · 실행 실패
+REAL_THREAD = [
+    {"seq": 1, "at": 1793895674.1, "author": "@engine", "type": "system", "text": "/DV가 꺼냄(todo → doing) — 실행 R-004079 시작"},
+    {"seq": 2, "at": 1793895691.0, "author": "/DV", "type": "progress", "text": "개발 자리 대기: DV-428"},
+    {"seq": 3, "at": 1793896100.0, "author": "@outer", "via": "moonlet", "type": "note", "text": "PDF도 붙일 수 있게 해 줘"},
+    {"seq": 4, "at": 1793896145.2, "author": "/DV", "type": "note",
+     "text": "엔진 issue 올림: vulpeszerda/taskforce-engine#292\n새 티켓 첨부는 엔진이 모든 파일을 받음"},
+    {"seq": 5, "at": 1793896200.0, "author": "@engine", "type": "error", "text": "실행 실패(종료 코드 1)"},
+]
+
+
+def _chat_ticket(client, owner):
+    return client.post("/api/ui/screen", json={"route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-10"}},
+                       headers=owner | CHAT_UI).json()
+
+
+def test_ticket_thread_is_a_chat(env):
+    """LEADER-469: 렌더러 8 이상 앱은 메신저 대화창 — 맨 아래 고정 입력 바(composer)·열면 맨 아래·말풍선."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _set_show(bin_dir, kind="moonlet-fix", to_addr="/DV", from_addr="/Leader", status="doing", thread=REAL_THREAD)
+    page = _chat_ticket(client, owner)
+    assert page["composer"] == {"id": "text", "send": {"type": "call", "name": "note", "args": {}}, "placeholder": "스레드에 글 달기"}
+    assert page["stick_bottom"] is True
+    # 본문에는 옛 입력 칸이 없다
+    assert not [n for n in walk(page["body"]) if n.get("type") == "text_field"]
+    # 글 하나가 목록 한 줄 — 맨 아래 따라가기가 마지막 글에 맞춘다
+    body = page["body"]
+    i = next(i for i, n in enumerate(body) if any(x.get("text") == "진행 스레드" for x in walk(n)))
+    engine_start, progress, mine, note, error = body[i + 1:i + 6]
+    assert i + 6 == len(body)
+    # 엔진 기록: 가운데 작은 회색 한 줄(말풍선 아님)
+    assert engine_start["type"] == "text" and engine_start["align"] == "center" and engine_start["style"] == "label_small"
+    assert engine_start["text"].startswith("구축이 꺼냄")
+    # 사람 글: 오른쪽 파란 말풍선 / 모듈 글: 왼쪽 흰 말풍선, 위에 누가·언제
+    bubble = lambda n: n["children"][1]  # noqa: E731
+    assert mine["align"] == "end" and bubble(mine)["bg"] == "accent_soft"
+    assert mine["children"][0]["text"].startswith("나 · ")
+    for n in (progress, note):
+        assert n["align"] == "start" and bubble(n)["bg"] == "surface" and n["children"][0]["text"].startswith("구축 · ")
+    assert "taskforce-engine#292" in json.dumps(note, ensure_ascii=False)  # 여러 줄 글은 마크다운으로
+    assert bubble(error)["bg"] == "status_blocked_bg"
+
+
+def test_chat_ticket_puts_answer_last_and_rare_actions_above_thread(env):
+    # 답하기 칸은 그리핀의 질문처럼 입력 바 바로 위, 로그·취소 버튼은 스레드 위(스레드와 입력 바 사이에 끼지 않게)
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _set_show(bin_dir, thread=REAL_THREAD)
+    body = _chat_ticket(client, owner)["body"]
+    assert any(x.get("text") == "답하기" for x in walk(body[-1]))
+    i = next(i for i, n in enumerate(body) if any(x.get("text") == "진행 스레드" for x in walk(n)))
+    assert [b["label"] for b in walk(body[i - 1]) if b.get("type") == "button"] == ["로그 R-12", "로그 R-004079"]
+    # 하위 tf(보기만)에는 입력 바가 없다
+    page = client.post("/api/ui/screen", json={"route": "tf/ticket", "params": {"node": "tftf:/DV", "t": "UP-10"}},
+                       headers=owner | CHAT_UI).json()
+    assert "composer" not in page
+
+
+def test_old_app_keeps_inline_thread_input(env):
+    # composer를 모르는 앱(렌더러 7 이하)은 전처럼 스레드 아래 입력 칸 — compat가 입력창을 맨 위로 올리지 않게
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    page = client.post("/api/ui/screen", json={"route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-10"}},
+                       headers=owner | {"X-Moonlet-UI": "7"}).json()
+    assert "composer" not in page and "stick_bottom" not in page
+    assert any(n.get("type") == "text_field" and n.get("id") == "text" for n in walk(page["body"]))
+
+
+def test_non_image_attachment_is_a_file_chip(env, tmp_path):
+    # 이미지가 아닌 첨부는 파일 칩: 이름 · 크기 · 형식, 줄 어디를 눌러도 연다(LEADER-469)
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _with_attachments(bin_dir, tmp_path)
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["show"]["attachments"].append({"hash": "f" * 64, "name": "견적서 11월.pdf", "size": 245_760, "mime": "application/pdf"})
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    page = _chat_ticket(client, owner)
+    chips_ = [n for n in walk(page["body"]) if n.get("type") == "column" and (n.get("click") or {}).get("type") == "open_url"]
+    shown = [[x["text"] for x in walk(c) if x.get("type") == "text"] for c in chips_]
+    assert shown == [["compare.html", "2 KB · HTML"], ["견적서 11월.pdf", "240 KB · PDF"]]
+    assert "f" * 64 in chips_[1]["click"]["url"]
+    # 이미지는 칸 전체가 아니라 미리보기를 누르면 연다(그대로)
+    assert len([n for n in walk(page["body"]) if n.get("type") == "image"]) == 1
+
+
 def test_blocked_ticket_row_links_blockers(env):
     client, bin_dir = env
     owner = login(client, OWNER)
@@ -1083,25 +1170,49 @@ def test_send_with_images_passes_attach_and_cleans_up(env):
               {"name": "b.jpg", "mime": "image/jpeg", "data": base64.b64encode(b"jpeg").decode()}]
     r = action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "버튼 위치가 이상해", "images": images})
     assert r.status_code == 200, r.text
-    assert "사진 2장" in json.dumps(r.json(), ensure_ascii=False)
+    assert "첨부 2개" in json.dumps(r.json(), ensure_ascii=False)
     args = calls(bin_dir)[-1]["args"]
     attach = [a.split("=", 1)[1] for a in args if a.startswith("--attach=")]
-    assert [os.path.basename(p) for p in attach] == ["image-1.png", "image-2.jpg"]
+    assert [os.path.basename(p) for p in attach] == ["cap.png", "b.jpg"]
     assert args[-2:] == ["--", "버튼 위치가 이상해"]
-    assert (bin_dir / "sent-image-1.png").read_bytes() == PNG
+    assert (bin_dir / "sent-cap.png").read_bytes() == PNG
     assert not any(os.path.exists(p) for p in attach)  # 보낸 뒤 지운다
 
 
-def test_send_rejects_non_images(env):
+def test_send_takes_any_file_kind(env):
+    # 이미지만 받던 허용 목록을 없앴다(LEADER-469): 사진 선택기(images)와 파일 선택기(files)를 합쳐 tf에 이름 그대로 붙인다.
+    # 사진 선택기는 고를 때마다 image-1부터 이름을 붙여 겹칠 수 있다 — 겹쳐도 둘 다 간다.
     client, bin_dir = env
     owner = login(client, OWNER)
-    bad = [{"name": "x.html", "mime": "text/html", "data": base64.b64encode(b"<script>").decode()}]
-    r = action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "지시", "images": bad})
-    assert r.status_code == 400 and "사진" in r.json()["detail"]
-    r = action(client, owner, "tf/send", "send", params={"node": "tftf:/"},
-               form={"text": "지시", "images": [{"mime": "image/png", "data": "!!!"}]})
-    assert r.status_code == 400
+    pdf = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj<<>>endobj\n"
+    photos = [{"name": "image-1.jpeg", "mime": "image/jpeg", "data": base64.b64encode(b"jpeg").decode()}]
+    files = [{"name": "견적서 11월.pdf", "mime": "application/pdf", "data": base64.b64encode(pdf).decode()},
+             {"name": "../../etc/x.zip", "mime": "application/zip", "data": base64.b64encode(b"PK\x03\x04").decode()},
+             {"name": "image-1.jpeg", "mime": "image/jpeg", "data": base64.b64encode(b"other").decode()}]
+    r = action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "견적서 봐 줘", "images": photos, "files": files})
+    assert r.status_code == 200, r.text
+    attach = [a.split("=", 1)[1] for a in calls(bin_dir)[-1]["args"] if a.startswith("--attach=")]
+    assert [os.path.basename(p) for p in attach] == ["image-1.jpeg", "견적서 11월.pdf", ".._.._etc_x.zip", "image-1.jpeg"]
+    assert len(set(attach)) == 4
+    assert (bin_dir / "sent-견적서 11월.pdf").read_bytes() == pdf
+
+
+def test_send_limits_count_and_size_not_kind(env):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    send = lambda **form: action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "지시", **form})  # noqa: E731
+    one = {"name": "a.bin", "mime": "application/octet-stream", "data": base64.b64encode(b"x").decode()}
+    r = send(images=[one] * 2, files=[one] * 3)
+    assert r.status_code == 400 and "4개" in r.json()["detail"]
+    big = {**one, "data": base64.b64encode(b"x" * (10 * 1024 * 1024 + 1)).decode()}
+    r = send(files=[big])
+    assert r.status_code == 400 and "10MB" in r.json()["detail"]
+    assert send(files=[{"mime": "image/png", "data": "!!!"}]).status_code == 400
     assert not [c for c in calls(bin_dir) if "send" in c["args"]]
+    # 이름이 없거나 '.'뿐이면 file-<n>
+    assert send(files=[{**one, "name": ".."}]).status_code == 200
+    attach = [a.split("=", 1)[1] for a in calls(bin_dir)[-1]["args"] if a.startswith("--attach=")]
+    assert [os.path.basename(p) for p in attach] == ["file-1"]
 
 
 def test_same_send_twice_makes_one_ticket(env, monkeypatch):
@@ -1151,6 +1262,10 @@ def test_send_screen_has_image_picker_with_fallback(env):
     page = screen(client, owner, "tf/send", node="tftf:/").json()
     [picker] = [n for n in walk(page["body"]) if n.get("type") == "image_picker"]
     assert picker["id"] == "images" and picker["value"] == [] and picker["fallback"]["type"] == "text"
+    # 파일 선택기를 아는 앱(렌더러 9)에는 사진 옆에 [파일 붙이기](accept="any")
+    page = client.post("/api/ui/screen", json={"route": "tf/send", "params": {"node": "tftf:/"}}, headers=owner | {"X-Moonlet-UI": "11"}).json()
+    pickers = [(n["id"], n["label"], n.get("accept")) for n in walk(page["body"]) if n.get("type") == "image_picker"]
+    assert pickers == [("images", "사진 붙이기", None), ("files", "파일 붙이기", "any")]
 
 
 def test_send_screen_explains_priority_direction(env):
@@ -1191,7 +1306,7 @@ def test_ticket_shows_attachments_with_signed_links(env, tmp_path):
     _with_attachments(bin_dir, tmp_path)
     r = client.post("/api/ui/screen", json={"route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-10"}}, headers=owner | UI2)
     page = r.json()
-    assert "첨부" in texts(page) and any("compare.html" in x and "2 KB" in x for x in texts(page))
+    assert "첨부" in texts(page) and "compare.html" in texts(page) and "2 KB · HTML" in texts(page)
     [img] = [n for n in walk(page["body"]) if n.get("type") == "image"]
     links = {n["url"] for n in walk(page["body"]) if n.get("type") == "open_url"}
     assert img["url"] in links and len(links) == 2  # HTML은 미리보기 없이 열기만

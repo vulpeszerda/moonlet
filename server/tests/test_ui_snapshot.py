@@ -44,6 +44,7 @@ SNAPSHOTS = [
     ("tf-node", "tf/node", {"node": "tftf:/"}),
     ("tf-module", "tf/module", {"node": "tftf:/", "addr": "/DV"}),
     ("tf-ticket", "tf/ticket", {"node": "tftf:/", "t": "UP-10"}),
+    ("tf-ticket-chat", "tf/ticket", {"node": "tftf:/", "t": "LEADER-470"}),  # 대화창 스레드 + PDF 첨부(LEADER-469)
     ("tf-past", "tf/past", {"node": "tftf:/"}),
     ("tf-flows", "tf/flows", {"node": "tftf:/"}),
     ("tf-log", "tf/log", {"node": "tftf:/", "run": "R-12"}),
@@ -184,6 +185,27 @@ SHOW_FULL = {
 }
 
 
+# 사람이 PDF를 붙여 보낸 지시와 그 스레드(LEADER-469): 엔진 기록 · 모듈 진행·노트 · 사람 글 · 여러 줄 노트
+_NOW = time.time()
+SHOW_CHAT = {
+    "id": "LEADER-470", "from_addr": "@outer", "to_addr": "/Leader", "kind": "directive", "priority": "P2", "status": "doing",
+    "title": "11월 견적서 PDF 보고 체크리스트에 할 일로 넣어 줘",
+    "body": "11월 견적서 PDF 보고 체크리스트에 할 일로 넣어 줘", "data": {}, "result": None, "run_id": "R-4080",
+    "progress": "견적서 항목 정리 중", "progress_at": _NOW - 60, "created_at": _NOW - 1800, "blockers": [],
+    "attachments": [{"hash": "sha256:" + "9" * 64, "name": "견적서 11월.pdf", "size": 245_760, "mime": "application/pdf"},
+                    {"hash": "sha256:" + "8" * 64, "name": "현장 사진.zip", "size": 3_407_872, "mime": "application/zip"}],
+    "thread": [
+        {"seq": 1, "at": _NOW - 1790, "author": "@engine", "type": "system", "text": "/Leader가 꺼냄(todo → doing) — 실행 R-4080 시작"},
+        {"seq": 2, "at": _NOW - 1700, "author": "/Leader", "type": "progress", "text": "PDF 읽는 중"},
+        {"seq": 3, "at": _NOW - 1500, "author": "/Leader", "type": "note",
+         "text": "견적서에 항목이 12개 있어요.\n\n- 자재 7개\n- 인건비 3개\n- 기타 2개\n\n체크리스트에는 자재만 넣을까요?"},
+        {"seq": 4, "at": _NOW - 1200, "author": "@outer", "via": "moonlet", "type": "note", "text": "응 자재만 넣어 줘"},
+        {"seq": 5, "at": _NOW - 900, "author": "/Leader", "type": "note", "text": "알겠어요. 자재 7개를 할 일로 넣을게요."},
+        {"seq": 6, "at": _NOW - 60, "author": "@outer", "via": "moonlet", "type": "note", "text": "고마워"},
+    ],
+}
+
+
 def _post(client, headers, route, params, ui=UI):
     return client.post("/api/ui/screen", json={"route": route, "params": params}, headers=headers | ui)
 
@@ -192,7 +214,8 @@ def render_snapshots(env, ui=UI):
     """시험 데이터를 채우고 SNAPSHOTS의 화면을 차례로 그린다 → (이름, 응답) 목록. test_ui_design_tokens.py도 쓴다."""
     client, bin_dir = env
     client.app.state.cc = FakeEngine()
-    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL}, ensure_ascii=False))
+    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL, "shows": {"LEADER-470": SHOW_CHAT}},
+                                                  ensure_ascii=False))
     owner = login(client, OWNER)
     client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
     family = login(client, FAMILY)

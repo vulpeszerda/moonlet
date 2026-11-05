@@ -17,9 +17,10 @@ from sqlalchemy import select
 
 from ... import claude_quota, tf
 from ...models import User, UserStatus
+from ..compat import ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER
 from ..nodes import (
-    back, badge, button, call, card, checkbox, chips, column, copy, divider, empty_state, icon, icon_button, image, image_picker, list_item,
-    navigate, open_url, reload, row, screen, spacer, status, text, text_field, toast,
+    back, badge, button, call, card, checkbox, chips, column, composer, copy, divider, empty_state, icon, icon_button, image,
+    image_picker, list_item, navigate, open_url, reload, row, screen, spacer, status, text, text_field, toast,
 )
 from ..nodes import count as nodes_count  # _section의 인자 이름 count와 겹치지 않게
 from .. import markdown as md
@@ -60,10 +61,10 @@ RUN_REF = re.compile(r"\bR-\d+\b")
 SPECIAL_ADDRS = {"@up": "나", "@up:AU": "나(감사 직통)", "@outer": "나", "@engine": "엔진", "@timer": "정기 일정"}
 NAME_TTL = 300
 _NAMES: dict[str, tuple[float, dict[str, str]]] = {}  # 노드 → (저장 시각, 주소 → 이름)
-# 새 지시에 붙이는 사진(moonlet #45). 앱이 base64로 올린다.
-IMAGE_EXTS = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/heic": ".heic"}
-MAX_IMAGES = 4
-MAX_IMAGE_BYTES = 10 * 1024 * 1024
+# 새 지시에 붙이는 사진·파일(moonlet #45). 앱이 base64로 올린다. 종류는 가리지 않는다(LEADER-469 — tf가 이름으로 형식을 정한다).
+# 앱이 열 때는 서명 링크로 sandbox 헤더를 붙여 내보내므로(routers/tf.py) HTML 같은 파일도 그대로 받는다.
+MAX_FILES = 4  # 사진·파일 합쳐서
+MAX_FILE_BYTES = 10 * 1024 * 1024
 ATTACH_RENDERER = 2  # 상대 주소 이미지·링크를 여는 앱 렌더러 버전
 COPY_RENDERER = 5  # copy 명령을 아는 앱 렌더러 버전
 TITLE_CLICK_RENDERER = 6  # 화면 title_click(상단 바 제목 누르기)을 아는 앱 렌더러 버전
@@ -1063,6 +1064,28 @@ def _thread_entry(entry: dict, names: dict[str, str]):
     )
 
 
+def _thread_bubble(entry: dict, names: dict[str, str]):
+    """대화창 모양 스레드 한 글(렌더러 8 앱, LEADER-469): 사람 글은 오른쪽 파란 말풍선, 모듈 글은 왼쪽 흰 말풍선,
+    엔진 기록은 가운데 작은 회색 줄, 오류는 빨간 말풍선. 말풍선 위에 누가·언제를 작게."""
+    is_error = any(w in str(entry.get("type", "")) for w in ("error", "fail"))
+    author = str(entry.get("author", ""))
+    value = _humanize(names, str(entry.get("text", "")))
+    when = _clock(entry.get("at"))
+    if author.startswith("@engine") and not is_error:
+        return text(" · ".join(x for x in (md.inline(value), when) if x), style="label_small", color="text_muted",
+                    align="center", width="fill", padding=["xs", "xl"])
+    mine = _author_tone(author, is_error) == "human"
+    fg = "status_blocked_text" if is_error else "on_accent_soft" if mine else "text"
+    body = md.blocks(value) if "\n" in value.strip() else [text(md.inline(value), style="body_medium", color=fg), md.link_buttons(value)]
+    bubble = column(*body, spacing="xs", radius="lg", padding=["sm", "md"],
+                    bg="status_blocked_bg" if is_error else "accent_soft" if mine else "surface")
+    head = text(" · ".join(x for x in (_who(names, author), when) if x), style="label_small", color="text_muted",
+                padding=["none", "xs"])
+    # 맞은편을 xxl 비워 긴 글도 화면 끝까지 차지 않게(그리핀 말풍선과 같은 자리, DV-411)
+    return column(head, bubble, spacing="xs", width="fill", align="end" if mine else "start",
+                  padding=["xs", "none", "xs", "xxl"] if mine else ["xs", "xxl", "xs", "none"])
+
+
 def _blocker_row(ctx: UiContext, node: tf.Node, b: dict, names: dict[str, str]):
     """블로커 한 줄 — 제목·상태를 보여 주고 누르면 그 티켓으로."""
     bid = str(b.get("blocker_id") or b.get("id") or "")
@@ -1119,8 +1142,18 @@ def _size(n) -> str:
     return f"{n} B" if n < 1024 else f"{n / 1024:.0f} KB" if n < 1024 * 1024 else f"{n / 1024 / 1024:.1f} MB"
 
 
+def _file_kind(a: dict) -> str:
+    """파일 칩의 형식 한 마디: 이름의 확장자(PDF·ZIP…), 없으면 MIME 뒷부분."""
+    ext = Path(str(a.get("name") or "")).suffix.lstrip(".")
+    if ext and len(ext) <= 5:
+        return ext.upper()
+    mime = str(a.get("mime") or "")
+    return mime.split("/", 1)[1].upper() if "/" in mime and mime != "application/octet-stream" else ""
+
+
 def _attachment_nodes(ctx: UiContext, node: tf.Node, attachments: list[dict]) -> list:
-    """첨부 목록(moonlet #45): 이미지는 미리보기, 그 밖(HTML 등)은 이름과 열기. 누르면 원본을 연다."""
+    """첨부 목록(moonlet #45): 이미지는 미리보기, 그 밖(PDF·HTML·zip 등)은 파일 칩(이름·크기 — 줄 전체를 누르면 연다).
+    여는 링크는 브라우저로 간다 — 브라우저가 보일 수 있으면 보이고, 아니면 받는다."""
     old_app = ctx.client_version < ATTACH_RENDERER
     out = []
     for a in attachments:
@@ -1131,13 +1164,18 @@ def _attachment_nodes(ctx: UiContext, node: tf.Node, attachments: list[dict]) ->
         out.append(column(
             not old_app and is_image and image(url, scale="fit", description=name, width="fill", radius="md", click=open_url(url)),
             row(
-                icon("image" if is_image else "description", size="m", color="outline"),
-                text(" · ".join(x for x in (name, _size(a.get("size"))) if x), style="body_small", color="on_surface_variant",
-                     max_lines=1, weight=1),
+                icon("image" if is_image else "description", size="m", color="accent" if not is_image and not old_app else "outline"),
+                column(
+                    text(name, style="body_medium", font_weight="medium", max_lines=1),
+                    text(" · ".join(x for x in (_size(a.get("size")), _file_kind(a)) if x), style="label_small",
+                         color="on_surface_variant", max_lines=1),
+                    spacing="none", weight=1,
+                ),
                 not old_app and button("열기", open_url(url), variant="text"),
                 spacing="sm", align="center", width="fill",
             ),
             spacing="xs", padding=["sm", "md"], width="fill",
+            click=None if old_app or is_image else open_url(url),
         ))
     if old_app and out:
         out.append(text("앱을 업데이트하면 첨부를 볼 수 있어요", style="body_small", color="on_surface_variant", padding=["none", "md", "sm", "md"]))
@@ -1240,12 +1278,16 @@ def ticket_screen(ctx: UiContext) -> dict:
         sections = [column(*_value_nodes(raw_body, full), spacing="xs", padding=["md", "md"], width="fill")] if raw_body.strip() else []
         sections += _body_nodes({k: v for k, v in data.items() if k in DATA_KEYS}, full, skip)
     thread = t.get("thread") or []
+    # 렌더러 8 앱은 메신저 대화창 모양(LEADER-469): 말풍선 스레드 + 맨 아래 고정 입력 바(composer), 열면 최근 글(맨 아래)부터.
+    # 키보드가 올라오면 앱이 입력 바를 키보드 위로 올리고 마지막 글을 따라 내린다(Composer.kt StickToBottom).
+    chat = ctx.client_version >= COMPOSER_RENDERER
+    entry_node = _thread_bubble if chat else _thread_entry
     # 블로커는 걸린 시각에 스레드 항목으로 끼운다(엔진의 "블로커 X가 걸려…" 기록은 이 항목이 대신한다).
     cards = [_blocker_row(ctx, node, b, names) for b in blockers]
     placed = [(b, card, *_blocked_at(b, thread)) for b, card in zip(blockers, cards)]
     replaced = {seq for *_, seq in placed if seq is not None}
     timeline = sorted(
-        [(e["at"] if isinstance(e.get("at"), (int, float)) else 0.0, _thread_entry(e, names))
+        [(e["at"] if isinstance(e.get("at"), (int, float)) else 0.0, entry_node(e, names))
          for e in thread if e.get("seq") is None or e.get("seq") not in replaced]
         + [(at, _blocker_entry(b, at, card)) for b, card, at, _ in placed],
         key=lambda x: x[0],
@@ -1274,6 +1316,33 @@ def ticket_screen(ctx: UiContext) -> dict:
     # 제목을 누르면 번호 복사(moonlet #156 — 줄마다 붙던 복사 버튼 대신). 제목 없는 옛 티켓은 보낸 이 줄에. copy를 모르는 옛 앱에는 click 없음
     copy_id = copy(tid, f"{tid} 복사했어요") if ctx.client_version >= COPY_RENDERER else None
     wait = _ticket_wait(ctx, node, t, waiting) if is_open and t["to_addr"] not in HUMAN_ADDRS else {"pill": _status_pill(t["status"]), "text": None}
+    # 드물게 쓰는 동작이라 작은 글자 버튼으로(LEADER-191). 대화창 모양에서는 스레드와 입력 바 사이가 아니라 티켓 정보 끝에
+    rare = (cancellable or runs) and row(
+        *[button(f"로그 {r}", navigate("tf/log", node=node.id, run=r), variant="text") for r in runs],
+        cancellable and button("지시 취소", call("cancel", confirm="이 지시를 취소할까요?"), variant="text"),
+        spacing="xs", wrap=True,
+    )
+    entries = [n for _, n in timeline]
+    empty_thread = text("아직 기록이 없어요", style="body_small", color="on_surface_variant", padding=["none", "xs"])
+    if chat:
+        # 스레드가 화면의 주인공: 글 하나가 목록 한 줄(맨 아래 따라가기가 마지막 글 끝에 맞춘다), 답하기 칸은 질문처럼 맨 아래
+        thread_part = [_section("진행 스레드", len(timeline)), *(entries or [empty_thread]), answer_card]
+        tail, extra = [], {
+            "composer": None if readonly else composer("text", call("note"), placeholder="스레드에 글 달기"),
+            "stick_bottom": True,
+        }
+    else:
+        thread_part = [
+            answer_card,
+            _section("진행 스레드", len(timeline)),
+            column(*entries, spacing="xs", width="fill") if entries else empty_thread,
+            not readonly and row(
+                text_field("text", placeholder="스레드에 글 달기", multiline=True, weight=1),
+                icon_button("send", call("note"), description="글 달기"),
+                spacing="xs", align="center", width="fill",
+            ),
+        ]
+        rare, tail, extra = None, [rare], {}
     return screen(
         tid,
         column(
@@ -1309,22 +1378,11 @@ def ticket_screen(ctx: UiContext) -> dict:
             spacing="xs", bg="surface", radius="lg", padding=["md", "md"], width="fill",
         ),
         collapsible and button("전체 펼치기", call("expand"), variant="text"),
-        answer_card,
-        _section("진행 스레드", len(timeline)),
-        column(*[n for _, n in timeline], spacing="xs", width="fill") if timeline
-        else text("아직 기록이 없어요", style="body_small", color="on_surface_variant", padding=["none", "xs"]),
-        not readonly and row(
-            text_field("text", placeholder="스레드에 글 달기", multiline=True, weight=1),
-            icon_button("send", call("note"), description="글 달기"),
-            spacing="xs", align="center", width="fill",
-        ),
-        # 드물게 쓰는 동작이라 맨 아래 작은 글자 버튼으로(LEADER-191)
-        (cancellable or runs) and row(
-            *[button(f"로그 {r}", navigate("tf/log", node=node.id, run=r), variant="text") for r in runs],
-            cancellable and button("지시 취소", call("cancel", confirm="이 지시를 취소할까요?"), variant="text"),
-            spacing="xs", wrap=True,
-        ),
+        rare,
+        *thread_part,
+        *tail,
         topics=[f"tf:{node.id}:{tid}"],
+        **extra,
         # 상단 바 제목(번호)을 눌러도 번호 복사(moonlet #163). 모르는 옛 앱은 이 칸을 무시한다
         title_click=copy_id if ctx.client_version >= TITLE_CLICK_RENDERER else None,
         bg=GROUPED,
@@ -1418,8 +1476,15 @@ def send_screen(ctx: UiContext) -> dict:
         text("우선순위 · P0 가장 급함 → P3 여유", style="label_medium", color="on_surface_variant"),
         chips("priority", list(PRIORITIES), "P2"),
         text_field("refs", label="참고 티켓(선택)", placeholder="UP-3, DV-12"),
-        image_picker("images", max=MAX_IMAGES, fallback=text("이 기기에서는 아직 사진을 붙일 수 없어요(Android·데스크톱 앱 최신 버전에서 돼요)",
-                                                             style="body_small", color="on_surface_variant")),
+        # 사진은 사진 선택기로 쉽게, 그 밖의 파일(PDF·문서·영상·zip 등)은 파일 선택기로(LEADER-469).
+        # 파일 선택기(accept="any")를 모르는 옛 앱에는 사진 선택기가 하나 더 생기므로 사진만 둔다.
+        row(
+            image_picker("images", max=MAX_FILES, fallback=text("이 기기에서는 아직 사진·파일을 붙일 수 없어요(Android·데스크톱 앱 최신 버전에서 돼요)",
+                                                                style="body_small", color="on_surface_variant")),
+            ctx.client_version >= ANY_FILE_RENDERER and image_picker("files", label="파일 붙이기", max=MAX_FILES, accept="any"),
+            spacing="sm", wrap=True,
+        ),
+        text(f"사진·파일 합쳐 {MAX_FILES}개, 하나에 {MAX_FILE_BYTES // 1024 // 1024}MB까지", style="label_small", color="on_surface_variant"),
         # 보내기는 상단 바에 둔다 — 본문 끝에 두면 지시를 쓰는 동안 키보드에 가린다(issue #217).
         actions=[icon_button("send", call("send"), description="보내기", color="accent")],
         topics=[f"tf:{node.id}:send"],
@@ -1436,37 +1501,49 @@ def send(ctx: UiContext) -> list:
     if priority not in dict(PRIORITIES):
         priority = "P2"
     refs = [r.strip().upper() for r in ctx.text("refs").replace(" ", ",").split(",") if r.strip()]
-    images = _images(ctx.form.get("images"))
-    # tf가 파일을 읽어 자기 저장소에 넣으므로 보내고 나면 지운다
+    files = _files([*_picked(ctx.form.get("images")), *_picked(ctx.form.get("files"))])
+    # tf가 파일을 읽어 자기 저장소에 넣으므로 보내고 나면 지운다. 이름이 겹쳐도(사진 선택기는 고를 때마다 image-1부터) 칸을 나눠 그대로 둔다
     with tempfile.TemporaryDirectory(prefix="moonlet-tf-") as tmp:
         paths = []
-        for i, (ext, data) in enumerate(images, 1):
-            path = Path(tmp) / f"image-{i}{ext}"
+        for i, (name, data) in enumerate(files, 1):
+            path = Path(tmp) / str(i) / name
+            path.parent.mkdir()
             path.write_bytes(data)
             paths.append(path)
         r = _tf(_cli(ctx).send, node, ctx.user, value[:8000], priority, refs, paths)
     ctx.invalidate("tf", f"tf:{node.id}")
-    return [toast(f"{r.get('id', '')}로 보냈어요" + (f"(사진 {len(paths)}장)" if paths else "")), back()]
+    return [toast(f"{r.get('id', '')}로 보냈어요" + (f"(첨부 {len(paths)}개)" if paths else "")), back()]
 
 
-def _images(value) -> list[tuple[str, bytes]]:
-    """image_picker 값 [{"name","mime","data"}] → (확장자, 내용). 이미지가 아니거나 너무 크면 거절."""
+def _picked(value) -> list:
     if not value:
         return []
-    if not isinstance(value, list) or len(value) > MAX_IMAGES:
-        raise UiError(f"사진은 {MAX_IMAGES}장까지 붙일 수 있어요")
+    if not isinstance(value, list):
+        raise UiError("첨부를 읽지 못했어요")
+    return value
+
+
+def _file_name(value, i: int) -> str:
+    """앱이 준 파일 이름 → 경로 조각이 아닌 이름만(tf도 이름만 남긴다). 비거나 '.'뿐이면 file-<i>."""
+    name = re.sub(r"[\x00-\x1f/\\]", "_", str(value or "")).strip()[-120:]
+    return name if name.strip(".") else f"file-{i}"
+
+
+def _files(items: list) -> list[tuple[str, bytes]]:
+    """image_picker 값 [{"name","mime","data"}] → (이름, 내용). 종류는 가리지 않고 개수·크기만 본다."""
+    if len(items) > MAX_FILES:
+        raise UiError(f"사진·파일은 합쳐 {MAX_FILES}개까지 붙일 수 있어요")
     out = []
-    for item in value:
-        ext = IMAGE_EXTS.get(str(item.get("mime") or "") if isinstance(item, dict) else "")
-        if ext is None:
-            raise UiError("사진(PNG·JPEG·GIF·WebP·HEIC)만 붙일 수 있어요")
+    for i, item in enumerate(items, 1):
+        if not isinstance(item, dict):
+            raise UiError("첨부를 읽지 못했어요")
         try:
             data = base64.b64decode(str(item.get("data") or ""), validate=True)
         except (binascii.Error, ValueError):
-            raise UiError("사진을 읽지 못했어요") from None
-        if not data or len(data) > MAX_IMAGE_BYTES:
-            raise UiError(f"사진 한 장은 {MAX_IMAGE_BYTES // 1024 // 1024}MB까지예요")
-        out.append((ext, data))
+            raise UiError("첨부를 읽지 못했어요") from None
+        if not data or len(data) > MAX_FILE_BYTES:
+            raise UiError(f"첨부 하나는 {MAX_FILE_BYTES // 1024 // 1024}MB까지예요")
+        out.append((_file_name(item.get("name"), i), data))
     return out
 
 
