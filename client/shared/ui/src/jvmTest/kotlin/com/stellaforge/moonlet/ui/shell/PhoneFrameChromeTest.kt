@@ -22,11 +22,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * [PhoneFrame]이 실제 스크롤 포인터 이벤트(마우스/트랙패드 휠)로 상단 바·탭 바를 숨기는지(moonlet #224, Gmail처럼).
- * 이 하네스의 휠 이벤트는 역방향(위로)일 때 이미 맨 위면 디스패치 자체를 안 해(스크롤할 게 없으니) 반대로 돌려 바로
- * 보이는 규칙은 재현할 수 없다 — 그 규칙(조금만 반대로 와도 0으로)은 같은 [ChromeVisibility.connection]을 직접
- * 부르는 [ChromeVisibilityTest.showsImmediatelyOnAnyBackwardScroll]가 확인한다. 여기서는 전진 스크롤이 실제
- * nestedScroll 경로를 타고 올라와 숨기는 것과, 스크롤할 게 없으면 안 숨는 것만 확인한다.
+ * [PhoneFrame]이 실제 스크롤 포인터 이벤트(마우스/트랙패드 휠, 손가락 터치)로 상단 바·탭 바를 숨기고 보이는지
+ * (moonlet #224, Gmail처럼). 이 하네스의 휠 이벤트는 역방향(위로)일 때 이미 맨 위면 디스패치 자체를 안 해(스크롤할 게
+ * 없으니) 반대로 돌려 바로 보이는 규칙은 재현할 수 없다 — 그 규칙(문턱을 넘는 반대 방향이면 바로 0으로, moonlet #241)은
+ * 같은 [ChromeVisibility.connection]을 직접 부르는 [ChromeVisibilityTest.showsOnceBackwardScrollCrossesThreshold]가
+ * 확인한다. 여기서는 전진 스크롤이 실제 nestedScroll 경로를 타고 올라와 숨기는 것, 스크롤할 게 없으면 안 숨는 것,
+ * 그리고 실제 터치 드래그·포인터 이벤트로 "손을 떼지 않음"·"손떨림이 섞인 전진 드래그"를 재현해 확인한다.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class PhoneFrameChromeTest {
@@ -34,7 +35,7 @@ class PhoneFrameChromeTest {
 
     @Test
     fun hidesWhileScrollingForward() {
-        val chrome = ChromeVisibility(maxHidePx = 24f)
+        val chrome = ChromeVisibility(maxHidePx = 24f, minRevealPx = 6f)
         val scene = ImageComposeScene(360, 640, Density(1f)) {
             MoonletTheme {
                 PhoneFrame(
@@ -61,7 +62,7 @@ class PhoneFrameChromeTest {
     @Test
     fun staysVisibleWhenContentDoesNotScroll() {
         // 스크롤할 것이 없는 짧은 화면은 휠을 돌려도 그대로 보인다.
-        val chrome = ChromeVisibility(maxHidePx = 24f)
+        val chrome = ChromeVisibility(maxHidePx = 24f, minRevealPx = 6f)
         val scene = ImageComposeScene(360, 640, Density(1f)) {
             MoonletTheme {
                 PhoneFrame(
@@ -84,7 +85,7 @@ class PhoneFrameChromeTest {
 
     @Test
     fun touchDragHidesOnLongList() {
-        val chrome = ChromeVisibility(maxHidePx = 24f)
+        val chrome = ChromeVisibility(maxHidePx = 24f, minRevealPx = 6f)
         val scene = phoneFrameWithList(chrome, items = 40)
         try {
             scene.render(0)
@@ -96,10 +97,65 @@ class PhoneFrameChromeTest {
     }
 
     @Test
+    fun staysHiddenWhileHoldingStillAfterHiding() {
+        // moonlet #241: 숨은 뒤 손가락을 떼지 않고 같은 자리에 가만히 있으면 그대로 숨어 있어야 한다.
+        val chrome = ChromeVisibility(maxHidePx = 24f, minRevealPx = 6f)
+        val scene = phoneFrameWithList(chrome, items = 40)
+        try {
+            scene.render(0)
+            drag(scene, distance = 200f, release = false)
+            assertEquals(1f, chrome.hidden, "충분히 전진 드래그했으니 완전히 숨어야 한다")
+            val holdPos = Offset(180f, 200f)
+            var t = 3000L
+            repeat(10) {
+                t += 16
+                scene.sendPointerEvent(PointerEventType.Move, holdPos, type = PointerType.Touch, timeMillis = t)
+                scene.render(t * 1_000_000L)
+            }
+            assertEquals(1f, chrome.hidden, "손가락을 떼지 않고 가만히 있었으니 그대로 숨어 있어야 한다")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun staysHiddenDespiteJitterDuringForwardDrag() {
+        // moonlet #241: 전진 드래그 중 손떨림으로 1~2px 역방향 샘플이 섞여도 숨김 상태가 흔들리지 않는다.
+        val chrome = ChromeVisibility(maxHidePx = 24f, minRevealPx = 6f)
+        val scene = phoneFrameWithList(chrome, items = 40)
+        try {
+            scene.render(0)
+            val start = Offset(180f, 400f)
+            var t = 0L
+            scene.sendPointerEvent(PointerEventType.Press, start, type = PointerType.Touch, timeMillis = t)
+            scene.render(t * 1_000_000L)
+            var y = start.y
+            // 전진(위로)은 평균 -5px/step, 그중 일부는 손떨림으로 +1~2px 역방향이 섞인다.
+            val perStep = listOf(-5f, -5f, 2f, -5f, -5f, -5f, 1f, -5f, -5f, -5f)
+            var prevHidden = 0f
+            for (dy in perStep) {
+                t += 16
+                y += dy
+                scene.sendPointerEvent(PointerEventType.Move, Offset(180f, y), type = PointerType.Touch, timeMillis = t)
+                scene.render(t * 1_000_000L)
+                // 손떨림(dy>0, minRevealPx=6f 미달)에 반응해 되돌아가면 안 된다 — 전체 구간에서 계속 늘거나 그대로다.
+                assertTrue(
+                    chrome.hidden >= prevHidden,
+                    "손떨림 노이즈(dy=$dy)에 반응해 ${prevHidden}에서 ${chrome.hidden}로 되돌아갔다",
+                )
+                prevHidden = chrome.hidden
+            }
+            assertTrue(chrome.hidden > 0.5f, "전체로 보면 계속 전진했으니 많이 숨어 있어야 한다(실제=${chrome.hidden})")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
     fun touchDragKeepsVisibleOnShortList() {
         // moonlet #240: 터치 드래그는 목록이 더 못 움직여도 부모에 pre-scroll을 보낸다. 내용이 첫 화면에 다 들어가는
         // 짧은 목록(홈처럼)은 손가락으로 위로 쓸어도 상단 바·탭 바가 그대로 보여야 한다(#224에서 정한 동작).
-        val chrome = ChromeVisibility(maxHidePx = 24f)
+        val chrome = ChromeVisibility(maxHidePx = 24f, minRevealPx = 6f)
         val scene = phoneFrameWithList(chrome, items = 3)
         try {
             scene.render(0)
@@ -125,7 +181,7 @@ class PhoneFrameChromeTest {
     }
 
     /** 손가락을 (180, 400)에 대고 [distance]만큼 위로 천천히 끈 뒤 뗀다. */
-    private fun drag(scene: ImageComposeScene, distance: Float) {
+    private fun drag(scene: ImageComposeScene, distance: Float, release: Boolean = true) {
         val start = Offset(180f, 400f)
         var t = 0L
         scene.sendPointerEvent(PointerEventType.Press, start, type = PointerType.Touch, timeMillis = t)
@@ -138,6 +194,7 @@ class PhoneFrameChromeTest {
             )
             scene.render(t * 1_000_000L)
         }
+        if (!release) return
         // 손을 떼기 전에 잠깐 멈춰 플링이 생기지 않게 한다(끈 양만 본다).
         t += 500
         scene.sendPointerEvent(PointerEventType.Move, start - Offset(0f, distance), type = PointerType.Touch, timeMillis = t)

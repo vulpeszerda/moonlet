@@ -112,18 +112,34 @@ val LocalBottomBarInset = staticCompositionLocalOf { 0.dp }
 /**
  * 폰 상단 바·하단 탭 바를 스크롤에 따라 숨기고 보이는 정도(moonlet #224, Gmail처럼). `hidden` 0=완전히 보임~1=완전히 숨음.
  * [connection]을 본문에 [androidx.compose.ui.input.nestedscroll.nestedScroll]로 걸면, 목록이 전진하는 방향(핸들이 위로,
- * `consumed.y` 음수)으로 실제로 움직인 만큼 [maxHidePx]까지 서서히 숨고, 반대 방향(핸들이 아래로, `available.y` 양수)은
- * 조금만 와도 바로 0으로 돌아온다 — 스크롤을 소비하지 않아(Offset.Zero) 본문 스크롤은 그대로다. 화면을 옮기거나 뒤로 가면
- * [show]로 되돌린다. 숨김은 목록이 쓴 양(onPostScroll)으로 센다: 터치 드래그는 목록이 더 못 움직여도 pre-scroll을 보내므로,
- * 끈 양으로 세면 스크롤할 것이 없는 짧은 화면도 숨는다(moonlet #240).
+ * `consumed.y` 음수)으로 실제로 움직인 만큼 [maxHidePx]까지 서서히 숨고, 반대 방향(핸들이 아래로, `available.y` 양수)으로
+ * 끈 양이 쌓여 [minRevealPx]를 넘으면 바로 0으로 돌아온다 — 스크롤을 소비하지 않아(Offset.Zero) 본문 스크롤은 그대로다.
+ * 화면을 옮기거나 뒤로 가면 [show]로 되돌린다. 숨김은 목록이 쓴 양(onPostScroll)으로 센다: 터치 드래그는 목록이 더 못
+ * 움직여도 pre-scroll을 보내므로, 끈 양으로 세면 스크롤할 것이 없는 짧은 화면도 숨는다(moonlet #240).
+ *
+ * 반대 방향을 1px 샘플 하나라도 오면 바로 0으로 돌리면, 전진 드래그 중에도 손떨림으로 섞이는 1~2px짜리 역방향
+ * 샘플에 반응해 손을 떼지 않았는데 다시 나타난다(moonlet #241). [minRevealPx]는 그 노이즈를 걸러내는 문턱이고,
+ * 역방향이 전진으로 끊기면 쌓인 양을 버린다 — 그래서 진짜 반대로 끄는 중에는 (느리더라도) 결국 쌓여 바로 보이고,
+ * 전진 중 끼어든 노이즈는 다음 전진 샘플에 버려져 숨김 상태가 그대로 있다.
  */
-class ChromeVisibility(private val maxHidePx: Float) {
+class ChromeVisibility(private val maxHidePx: Float, private val minRevealPx: Float) {
     var hidden by mutableStateOf(0f)
         private set
 
+    private var backwardAccumPx = 0f
+
     val connection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (available.y > 0f) hidden = 0f
+            when {
+                available.y > 0f -> {
+                    backwardAccumPx += available.y
+                    if (backwardAccumPx >= minRevealPx) {
+                        hidden = 0f
+                        backwardAccumPx = 0f
+                    }
+                }
+                available.y < 0f -> backwardAccumPx = 0f
+            }
             return Offset.Zero
         }
 
@@ -135,17 +151,23 @@ class ChromeVisibility(private val maxHidePx: Float) {
 
     fun show() {
         hidden = 0f
+        backwardAccumPx = 0f
     }
 }
 
 /** 화면이 새로 보이거나 뒤로 갈 때 [ChromeVisibility.show]를 부를 수 있게 공통 화면 틀이 내려주는 것. 없으면(넓은 화면) null. */
 val LocalChromeVisibility = staticCompositionLocalOf<ChromeVisibility?> { null }
 
+/** 전진 드래그 중 손떨림으로 섞이는 역방향 샘플(moonlet #241)보다는 크게, 의도한 되돌리기보다는 작게 잡은 문턱. */
+private val ChromeMinRevealDistance = 6.dp
+
 /** [ChromeVisibility]를 기기 밀도에 맞는 숨김 거리로 하나 만든다. [hideDistance]만큼 쓸어 넘기면 다 숨는다. */
 @Composable
 fun rememberChromeVisibility(hideDistance: Dp): ChromeVisibility {
     val density = LocalDensity.current
-    return remember { ChromeVisibility(with(density) { hideDistance.toPx() }) }
+    return remember {
+        with(density) { ChromeVisibility(maxHidePx = hideDistance.toPx(), minRevealPx = ChromeMinRevealDistance.toPx()) }
+    }
 }
 
 /**
