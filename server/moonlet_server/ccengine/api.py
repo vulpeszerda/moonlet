@@ -1,0 +1,241 @@
+"""엔진 HTTP API(설계 5절). 127.0.0.1에만 묶는다.
+
+토큰 두 개: 서버 토큰(`/v1/*`, 훅 제외) · 훅 토큰(`/v1/hook/*`만, 엔진이 켤 때마다 새로 만들어 자식 env로만 넘긴다).
+훅 토큰을 따로 두는 까닭: 세션 안의 Claude가 자기 질문에 스스로 답하는 API를 못 부르게.
+실패는 `{"error": 코드, "detail": 한국어 한 줄}`.
+"""
+
+import asyncio
+import contextlib
+import hmac
+import json
+import os
+import secrets
+import subprocess
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
+
+from . import VERSION
+from .config import EngineConfig
+from .runner import Engine, EngineError
+from .store import Store
+
+
+def ensure_token(path: Path) -> str:
+    """토큰 파일을 읽는다. 없으면 무작위 값으로 만든다(0600). 내용은 로그·응답에 쓰지 않는다(rc_local.ensure_token과 같은 규칙)."""
+    path = path.expanduser()
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_urlsafe(32) + "\n")
+    token = path.read_text().strip()
+    if len(token) < 16:
+        raise RuntimeError(f"세션 엔진 토큰이 너무 짧습니다: {path}")
+    return token
+
+
+class RepoIn(BaseModel):
+    path: str = Field(min_length=1, max_length=1000)
+    name: str = Field(default="", max_length=60)
+
+
+class SessionIn(BaseModel):
+    repo_id: int
+    text: str = Field(min_length=1, max_length=20000)
+    model: str | None = Field(default=None, max_length=60)
+    effort: str | None = Field(default=None, max_length=20)
+
+
+class MessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+
+
+class AnswerIn(BaseModel):
+    choice: str = Field(min_length=1, max_length=200)
+
+
+class HookIn(BaseModel):
+    session: int
+    turn: int
+    tool_name: str
+    tool_input: dict = {}
+
+
+def _err(code: str, detail: str, status: int) -> JSONResponse:
+    return JSONResponse({"error": code, "detail": detail}, status_code=status)
+
+
+def validate_repo(cfg: EngineConfig, raw: str) -> Path:
+    """절대 경로 · git 최상위와 같음 · repo_root 아래 · forbidden_roots(~/srv) 밖."""
+    p = Path(raw).expanduser()
+    if not p.is_absolute():
+        raise EngineError("bad_path", "절대 경로로 적어 주세요")
+    real = p.resolve()
+    if not real.is_dir():
+        raise EngineError("bad_path", "그런 폴더가 없어요")
+    for root in cfg.forbidden_roots:
+        if real == root.resolve() or root.resolve() in real.parents:
+            raise EngineError("forbidden", f"{root} 아래 폴더는 등록할 수 없어요(배포 클론 보호)")
+    root = cfg.repo_root.resolve()
+    if real != root and root not in real.parents:
+        raise EngineError("forbidden", f"{cfg.repo_root} 아래 폴더만 등록할 수 있어요")
+    try:
+        top = subprocess.run(["git", "-C", str(real), "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        raise EngineError("bad_path", "git을 실행하지 못했어요") from None
+    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != real:
+        raise EngineError("not_repo", "git 레포의 맨 위 폴더가 아니에요")
+    return real
+
+
+def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | None = None) -> FastAPI:
+    hook_token = hook_token or secrets.token_urlsafe(32)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI):
+        store = Store(cfg.data_dir / "engine.db")
+        engine = Engine(cfg, store, hook_token)
+        engine.start()
+        app.state.engine = engine
+        try:
+            yield
+        finally:
+            await engine.shutdown()
+            store.close()
+
+    app = FastAPI(title="Moonlet 세션 엔진", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+    @app.middleware("http")
+    async def require_token(request: Request, call_next):
+        given = request.headers.get("authorization", "").encode()
+        is_hook = request.url.path.startswith("/v1/hook/")
+        if hmac.compare_digest(given, f"Bearer {server_token}".encode()):
+            if is_hook:
+                return _err("forbidden", "훅 API는 훅 토큰으로만 불러요", 403)
+            return await call_next(request)
+        if hmac.compare_digest(given, f"Bearer {hook_token}".encode()):
+            if not is_hook:
+                return _err("forbidden", "훅 토큰으로는 이 API를 못 불러요", 403)
+            return await call_next(request)
+        return _err("unauthorized", "엔진 토큰이 없거나 틀립니다", 401)
+
+    @app.exception_handler(EngineError)
+    async def engine_error(request: Request, e: EngineError):
+        return _err(e.code, e.detail, e.status)
+
+    def eng(request: Request) -> Engine:
+        return request.app.state.engine
+
+    @app.get("/v1/health")
+    def health(request: Request):
+        return {"ok": True, "version": VERSION, **eng(request).health()}
+
+    # ── 레포 ──
+    @app.get("/v1/repos")
+    def repos(request: Request):
+        return eng(request).store.repos()
+
+    @app.post("/v1/repos")
+    def add_repo(request: Request, body: RepoIn):
+        store = eng(request).store
+        path = validate_repo(cfg, body.path)
+        if store.repo_by_path(str(path)):
+            raise EngineError("exists", "이미 등록한 레포예요", 409)
+        return store.add_repo(body.name.strip() or path.name, str(path))
+
+    @app.delete("/v1/repos/{repo_id}")
+    def delete_repo(request: Request, repo_id: int):
+        store = eng(request).store
+        if store.repo(repo_id) is None:
+            raise EngineError("not_found", "그런 레포가 없어요", 404)
+        if store.open_sessions_of_repo(repo_id):
+            raise EngineError("in_use", "이 레포에 열린 세션이 있어요. 세션을 먼저 끝내 주세요", 409)
+        store.delete_repo(repo_id)
+        return Response(status_code=204)
+
+    # ── 세션 ──
+    @app.get("/v1/sessions")
+    def sessions(request: Request, status: str | None = None, limit: int = 50):
+        e = eng(request)
+        return [e.summary(s) for s in e.store.sessions(status, max(1, min(limit, 200)))]
+
+    @app.post("/v1/sessions")
+    async def create_session(request: Request, body: SessionIn):
+        return {"session": eng(request).create_session(body.repo_id, body.text, body.model, body.effort)}
+
+    @app.get("/v1/sessions/{sid}")
+    def session(request: Request, sid: int):
+        e = eng(request)
+        s = e._session(sid)
+        return {"session": e.summary(s), "live": e.live_frame(sid), "asks": e.store.open_asks(sid)}
+
+    @app.get("/v1/sessions/{sid}/events")
+    def session_events(request: Request, sid: int, before: int | None = None, limit: int = 30):
+        e = eng(request)
+        e._session(sid)
+        return e.store.session_events(sid, before, max(1, min(limit, 200)))
+
+    @app.post("/v1/sessions/{sid}/messages")
+    async def message(request: Request, sid: int, body: MessageIn):
+        return {"queued": eng(request).send_message(sid, body.text)}
+
+    @app.post("/v1/sessions/{sid}/stop")
+    async def stop(request: Request, sid: int):
+        await eng(request).stop(sid)
+        return {"ok": True}
+
+    @app.post("/v1/sessions/{sid}/close")
+    async def close(request: Request, sid: int):
+        await eng(request).close(sid)
+        return {"ok": True}
+
+    @app.post("/v1/asks/{ask_id}")
+    def answer(request: Request, ask_id: int, body: AnswerIn):
+        return eng(request).answer(ask_id, body.choice)
+
+    # ── 이벤트 스트림 (설계 5.2) ──
+    @app.get("/v1/events")
+    async def events(request: Request, since: int = 0):
+        e = eng(request)
+        q: asyncio.Queue = asyncio.Queue()
+        e.subscribers.add(q)  # 지난 것을 읽기 전에 붙어야 사이에 생긴 줄을 놓치지 않는다
+        lo, hi = e.store.seq_bounds()
+
+        async def gen():
+            try:
+                yield json.dumps({"type": "hello", "seq": hi}) + "\n"
+                last = since
+                if since > hi or (lo and since < lo - 1):
+                    yield json.dumps({"type": "reset"}) + "\n"
+                    last = hi
+                else:
+                    for ev in e.store.events_after(since, limit=5000):
+                        last = ev["seq"]
+                        yield json.dumps({"type": "event", **ev}, ensure_ascii=False) + "\n"
+                while True:
+                    try:
+                        line = await asyncio.wait_for(q.get(), cfg.ping_seconds)
+                    except TimeoutError:
+                        yield '{"type":"ping"}\n'
+                        continue
+                    if line.get("type") == "event":
+                        if line["seq"] <= last:
+                            continue
+                        last = line["seq"]
+                    yield json.dumps(line, ensure_ascii=False) + "\n"
+            finally:
+                e.subscribers.discard(q)
+
+        return StreamingResponse(gen(), media_type="application/x-ndjson")
+
+    # ── 훅 (훅 토큰) ──
+    @app.post("/v1/hook/pretooluse")
+    async def hook_pretooluse(request: Request, body: HookIn):
+        decision, reason = await eng(request).gate(body.session, body.turn, body.tool_name, body.tool_input)
+        return {"decision": decision, "reason": reason}
+
+    return app

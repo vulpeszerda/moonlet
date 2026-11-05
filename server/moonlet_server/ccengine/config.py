@@ -1,0 +1,42 @@
+"""엔진 설정. 기본값이 운영 값이고, 시험·시험용 엔진만 환경 변수로 바꾼다(server.env를 쓰지 않는다)."""
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+HOME = Path.home()
+
+
+def _path(name: str, default: Path) -> Path:
+    return Path(os.environ.get(name) or default).expanduser()
+
+
+@dataclass
+class EngineConfig:
+    port: int = 8793
+    data_dir: Path = HOME / "srv/moonlet/data/cc"
+    token_file: Path = HOME / "srv/moonlet/secrets/cc-engine.token"
+    worktrees_dir: Path = HOME / "srv/moonlet/worktrees"
+    # 등록할 수 있는 레포는 repo_root 아래, forbidden_roots 아래는 안 된다(배포 클론 ~/srv/moonlet/app은 pull만, 층 규칙 2절).
+    repo_root: Path = HOME
+    forbidden_roots: list[Path] = field(default_factory=lambda: [HOME / "srv"])
+    # 세션 안 도구가 건드리면 훅이 거절하는 경로(사고 방지 그물, 설계 5절).
+    protected_dirs: list[Path] = field(default_factory=lambda: [HOME / "srv/moonlet/secrets"])
+    claude_bin: str = "claude"
+    max_running: int = 3
+    turn_timeout: float = 2 * 60 * 60
+    ask_timeout: float = 10 * 60
+    ping_seconds: float = 15.0
+
+    @classmethod
+    def from_env(cls) -> "EngineConfig":
+        c = cls()
+        c.port = int(os.environ.get("MOONLET_CC_PORT") or c.port)
+        c.data_dir = _path("MOONLET_CC_DATA", c.data_dir)
+        c.token_file = _path("MOONLET_CC_TOKEN_FILE", c.token_file)
+        c.worktrees_dir = _path("MOONLET_CC_WORKTREES", c.worktrees_dir)
+        c.repo_root = _path("MOONLET_CC_REPO_ROOT", c.repo_root)
+        c.claude_bin = os.environ.get("MOONLET_CC_CLAUDE_BIN") or c.claude_bin
+        c.ask_timeout = float(os.environ.get("MOONLET_CC_ASK_TIMEOUT") or c.ask_timeout)
+        c.turn_timeout = float(os.environ.get("MOONLET_CC_TURN_TIMEOUT") or c.turn_timeout)
+        return c

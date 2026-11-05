@@ -1,0 +1,494 @@
+"""세션·턴 실행(설계 6·7). 한 턴 = `claude -p` 자식 프로세스 하나.
+
+- 세션당 한 턴. 도는 중 온 메시지는 쌓았다가 턴이 끝나면 빈 줄로 이어 붙여 다음 턴 하나로 보낸다(7.4).
+- 동시에 도는 턴은 최대 `max_running`(3). 넘으면 queued.
+- 중지·끝내기·엔진 종료 때 **먼저** `turn.abandoned`를 적고 프로세스 그룹을 끝낸다 — 남은 줄이 상태를 되살리지 못한다.
+- 첫 레포 안 쓰기 → worktree/main 질문. worktree를 고르면 Ikran처럼 그 쓰기를 거절하고 프로세스를 끝낸 뒤
+  worktree를 cwd로 같은 메시지를 `--resume <이름>`으로 다시 돌린다(Ikran `core/session/gate.py`·`turn.py`).
+- 재시작으로 끊긴 세션의 다음 첫 턴 한 번만 안내를 붙이고, `--resume`이 빈손이면 새 이름으로 한 번 다시 돈다(6.3).
+"""
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import re
+import shlex
+import signal
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .config import EngineConfig
+from .gate import needs_workspace_choice
+from .parser import parse_line, tool_summary
+from .store import Store
+
+log = logging.getLogger(__name__)
+
+SERVER_DIR = Path(__file__).resolve().parents[2]  # server/ — 훅·MCP 자식이 moonlet_server를 찾는 곳
+STRIPPED_ENV_PREFIXES = ("CLAUDE", "ANTHROPIC")
+RECOVER_NOTE = "(Moonlet 안내) 이전 턴이 엔진 재시작으로 끊겼다. 하던 일을 확인하고 이어서 해라."
+WORKSPACE_NOTE = "main에서는 커밋이 막힐 수 있어요"
+_STDOUT_LIMIT = 10 * 1024 * 1024
+
+
+class EngineError(Exception):
+    def __init__(self, code: str, detail: str, status: int = 400):
+        super().__init__(detail)
+        self.code, self.detail, self.status = code, detail, status
+
+
+@dataclass
+class Turn:
+    id: int
+    session_id: int
+    proc: asyncio.subprocess.Process | None = None
+    abandoned: bool = False
+    promote: bool = False
+    started: float = field(default_factory=time.time)
+    text: str = ""
+    todos: list = field(default_factory=list)
+    tool: str | None = None
+    subagents: int = 0
+
+
+def build_env(base: dict, extra: dict) -> dict:
+    env = {k: v for k, v in base.items() if not k.startswith(STRIPPED_ENV_PREFIXES)}
+    env.update(extra)
+    return env
+
+
+def _elapsed(sec: float) -> str:
+    sec = int(sec)
+    return f"{sec // 60}분 {sec % 60}초" if sec >= 60 else f"{sec}초"
+
+
+class Engine:
+    def __init__(self, cfg: EngineConfig, store: Store, hook_token: str):
+        self.cfg, self.store, self.hook_token = cfg, store, hook_token
+        self.sem = asyncio.Semaphore(cfg.max_running)
+        self.pending: dict[int, list[str]] = {}
+        self.tasks: dict[int, asyncio.Task] = {}
+        self.turns: dict[int, Turn] = {}
+        self.waiters: dict[int, asyncio.Future] = {}
+        self.gate_locks: dict[int, asyncio.Lock] = {}
+        self.subscribers: set[asyncio.Queue] = set()
+        self._live_sent: dict[int, float] = {}
+        self._live_rev = 0
+        self.closing = False
+        self.settings_file = cfg.data_dir / "hooks.json"
+        self.mcp_file = cfg.data_dir / "mcp.json"
+
+    # ── 켜기·끄기 ──
+    def start(self) -> None:
+        self.cfg.data_dir.mkdir(parents=True, exist_ok=True)
+        py = shlex.quote(sys.executable)
+        pp = shlex.quote(str(SERVER_DIR))
+        settings = {
+            "autoCompactEnabled": True,  # Ikran과 같음: 긴 세션이 압축 없이 커지지 않게
+            "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [
+                {"type": "command", "command": f"PYTHONPATH={pp} {py} -m moonlet_server.ccengine.hook", "timeout": 660},
+            ]}]},
+        }
+        mcp = {"mcpServers": {"moonlet": {
+            "command": sys.executable, "args": ["-m", "moonlet_server.ccengine.permission_mcp"],
+            "env": {"PYTHONPATH": str(SERVER_DIR)},
+        }}}
+        self.settings_file.write_text(json.dumps(settings, ensure_ascii=False, indent=1))
+        self.mcp_file.write_text(json.dumps(mcp, ensure_ascii=False, indent=1))
+        for sid in self.store.recover():
+            self.emit(sid, None, "notice", {"text": "엔진이 다시 시작돼 이 턴이 끊겼어요. 다음 메시지를 보내면 이어서 해요."})
+
+    async def shutdown(self) -> None:
+        self.closing = True  # 세션 상태를 그대로 둬서 다음에 켤 때 recover()가 interrupted로 바꾼다
+        for turn in list(self.turns.values()):
+            turn.abandoned = True
+            await self._kill(turn)
+        for fut in self.waiters.values():
+            if not fut.done():
+                fut.set_result(None)
+        tasks = list(self.tasks.values())
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    # ── 이벤트 내보내기 ──
+    def emit(self, sid: int, turn_id: int | None, kind: str, data: dict) -> dict:
+        ev = self.store.add_event(sid, turn_id, kind, data)
+        self._push({"type": "event", **ev})
+        return ev
+
+    def _push(self, line: dict) -> None:
+        for q in list(self.subscribers):
+            q.put_nowait(line)
+
+    def _live(self, sid: int, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now - self._live_sent.get(sid, 0) < 0.5:
+            return
+        self._live_sent[sid] = now
+        self._live_rev += 1
+        self._push({"type": "live", "session": sid, "rev": self._live_rev})
+
+    def _state(self, sid: int, status: str, turn_id: int | None = None) -> None:
+        self.store.update_session(sid, status=status)
+        self.emit(sid, turn_id, "state", {"status": status})
+
+    # ── 조회 ──
+    def health(self) -> dict:
+        running = len(self.turns)
+        queued = sum(1 for sid, t in self.tasks.items() if not t.done() and sid not in self.turns)
+        return {"running": running, "queued": queued}
+
+    def live_frame(self, sid: int) -> dict | None:
+        t = self.turns.get(sid)
+        if t is None:
+            return None
+        parts = [f"도구 {t.tool}" if t.tool else "생각 중", _elapsed(time.time() - t.started)]
+        if t.subagents:
+            parts.append(f"하위 작업 {t.subagents}")
+        return {"text": t.text, "todos": t.todos, "status": " · ".join(parts)}
+
+    def summary(self, s: dict) -> dict:
+        repo = self.store.repo(s["repo_id"]) or {}
+        last = self.store.last_event(s["id"], "text")
+        line = ""
+        if last:
+            line = next((ln.strip() for ln in last["data"].get("text", "").splitlines() if ln.strip()), "")[:120]
+        return {
+            "id": s["id"], "repo_id": s["repo_id"], "repo_name": repo.get("name", ""), "repo_path": repo.get("path", ""),
+            "title": s["title"], "status": s["status"], "workspace": s["workspace"], "worktree_path": s["worktree_path"],
+            "branch": s["branch"], "model": s["model"], "effort": s["effort"], "last_line": line,
+            "pending": len(self.pending.get(s["id"], [])),
+            "created_at": s["created_at"], "updated_at": s["updated_at"],
+        }
+
+    def _session(self, sid: int) -> dict:
+        s = self.store.session(sid)
+        if s is None:
+            raise EngineError("not_found", "그런 세션이 없어요", 404)
+        return s
+
+    # ── 세션 조작 ──
+    def create_session(self, repo_id: int, text: str, model: str | None, effort: str | None) -> dict:
+        if self.store.repo(repo_id) is None:
+            raise EngineError("not_found", "등록한 레포가 아니에요", 404)
+        title = " ".join(text.split())[:40]
+        s = self.store.add_session(repo_id, title, model, effort)
+        self.send_message(s["id"], text)
+        return self.summary(self.store.session(s["id"]))
+
+    def send_message(self, sid: int, text: str) -> bool:
+        s = self._session(sid)
+        if s["status"] == "closed":
+            raise EngineError("closed", "끝난 세션이에요", 409)
+        busy = sid in self.tasks and not self.tasks[sid].done()
+        self.pending.setdefault(sid, []).append(text)
+        self.emit(sid, None, "user", {"text": text, "queued": busy})
+        if not busy:
+            self.tasks[sid] = asyncio.get_running_loop().create_task(self._consume(sid))
+        return busy
+
+    async def stop(self, sid: int) -> None:
+        self._session(sid)
+        dropped = len(self.pending.pop(sid, []))
+        if dropped:
+            self.emit(sid, None, "notice", {"text": f"보내지 않은 메시지 {dropped}개를 취소했어요", "cancelled": dropped})
+        turn = self.turns.get(sid)
+        if turn is not None:
+            turn.abandoned = True  # 먼저 표시하고 죽인다
+            self._expire_asks(sid)
+            await self._kill(turn)
+            self.emit(sid, turn.id, "notice", {"text": "중지했어요"})
+
+    async def close(self, sid: int) -> None:
+        await self.stop(sid)
+        task = self.tasks.get(sid)
+        if task is not None and not task.done():
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await asyncio.wait_for(asyncio.shield(task), 10)
+        self._state(sid, "closed")
+
+    def answer(self, ask_id: int, choice: str) -> dict:
+        ask = self.store.ask(ask_id)
+        if ask is None:
+            raise EngineError("not_found", "그런 질문이 없어요", 404)
+        if ask["status"] != "open":
+            raise EngineError("closed", "이미 답했거나 시간이 지난 질문이에요", 409)
+        allowed = ask["payload"].get("choices") or []
+        if allowed and choice not in allowed:
+            raise EngineError("bad_choice", "고를 수 없는 답이에요", 400)
+        self.store.close_ask(ask_id, "answered", choice)
+        self.emit(ask["session_id"], ask["turn_id"], "answer", {"ask": ask_id, "choice": choice})
+        fut = self.waiters.get(ask_id)
+        if fut is not None and not fut.done():
+            fut.set_result(choice)
+        return self.store.ask(ask_id)
+
+    def _expire_asks(self, sid: int) -> None:
+        for ask in self.store.open_asks(sid):
+            self.store.close_ask(ask["id"], "expired", None)
+            fut = self.waiters.get(ask["id"])
+            if fut is not None and not fut.done():
+                fut.set_result(None)
+
+    # ── 턴 돌리기 ──
+    async def _consume(self, sid: int) -> None:
+        try:
+            while self.pending.get(sid):
+                if sid not in self.turns:
+                    self._state(sid, "queued")
+                async with self.sem:
+                    msgs = self.pending.pop(sid, [])
+                    if not msgs:
+                        break
+                    await self._turn(sid, "\n\n".join(msgs))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # 한 세션의 실패가 엔진을 멈추지 않게
+            log.exception("세션 %s 턴 실패", sid)
+            self.emit(sid, None, "notice", {"text": f"턴을 돌리지 못했어요: {e}"})
+        finally:
+            self.tasks.pop(sid, None)
+            s = None if self.closing else self.store.session(sid)
+            if s and s["status"] in ("running", "queued"):
+                self._state(sid, "idle")
+
+    async def _turn(self, sid: int, prompt: str) -> None:
+        s = self._session(sid)
+        recover = bool(s["recover_pending"])
+        if recover:
+            prompt = f"{RECOVER_NOTE}\n\n{prompt}"
+        turn = Turn(self.store.add_turn(sid), sid)
+        self.turns[sid] = turn
+        self._state(sid, "running", turn.id)
+        resume = bool(s["started"])
+        may_retry = recover
+        try:
+            while True:
+                outcome = await self._drive(turn, prompt, resume, may_retry)
+                if outcome == "promote":
+                    await self._make_worktree(sid, turn.id)
+                    turn.promote, turn.text, turn.tool = False, "", None
+                    resume = bool(self.store.session(sid)["started"])
+                    continue
+                if outcome == "retry_fresh":
+                    self.store.update_session(sid, claude_name=f"moonlet-{sid}-{turn.id}", started=0, claude_session_id=None)
+                    self.emit(sid, turn.id, "notice", {"text": "이전 대화에 다시 붙지 못해 새 대화로 이어서 해요"})
+                    resume, may_retry = False, False
+                    continue
+                break
+            if outcome != "abandoned":
+                self.store.update_session(sid, recover_pending=0)
+        finally:
+            self.turns.pop(sid, None)
+            if not self.closing:
+                self._live(sid, force=True)
+
+    def _argv(self, s: dict, resume: bool) -> list[str]:
+        argv = [
+            *shlex.split(self.cfg.claude_bin), "-p",
+            "--output-format", "stream-json", "--input-format", "stream-json",
+            "--verbose", "--include-partial-messages",
+            "--permission-mode", "acceptEdits",
+            "--settings", str(self.settings_file),
+            "--mcp-config", str(self.mcp_file),
+            "--permission-prompt-tool", "mcp__moonlet__approve",
+        ]
+        if s["model"]:
+            argv += ["--model", s["model"]]
+        if s["effort"]:
+            argv += ["--effort", s["effort"]]
+        argv += ["--resume", s["claude_name"]] if resume else ["--name", s["claude_name"]]
+        return argv
+
+    async def _drive(self, turn: Turn, prompt: str, resume: bool, may_retry: bool) -> str:
+        sid = turn.session_id
+        s = self._session(sid)
+        repo = self.store.repo(s["repo_id"])
+        cwd = s["worktree_path"] if s["workspace"] == "worktree" and s["worktree_path"] else repo["path"]
+        env = build_env(dict(os.environ), {
+            "MOONLET_CC_URL": f"http://127.0.0.1:{self.cfg.port}",
+            "MOONLET_CC_HOOK_TOKEN": self.hook_token,
+            "MOONLET_CC_SESSION": str(sid),
+            "MOONLET_CC_TURN": str(turn.id),
+            "MOONLET_CC_PROTECTED": os.pathsep.join(str(p) for p in self.cfg.protected_dirs),
+        })
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *self._argv(s, resume), cwd=cwd, env=env, start_new_session=True, limit=_STDOUT_LIMIT,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+        except OSError as e:
+            self._end(turn, {"status": "error", "error": f"claude를 띄우지 못했어요: {e}"})
+            return "done"
+        turn.proc = proc
+        line = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}}
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            proc.stdin.write((json.dumps(line, ensure_ascii=False) + "\n").encode())
+            await proc.stdin.drain()
+            proc.stdin.close()
+        stderr = bytearray()
+
+        async def read_err():
+            async for chunk in proc.stderr:
+                if len(stderr) < 8000:
+                    stderr.extend(chunk)
+
+        err_task = asyncio.create_task(read_err())
+        got_text, result = False, None
+
+        async def read_out():
+            nonlocal got_text, result
+            async for raw in proc.stdout:
+                if turn.abandoned or turn.promote:
+                    continue  # 버린 턴의 남은 줄은 저장하지 않는다
+                for kind, data in parse_line(raw.decode("utf-8", "replace")):
+                    if kind == "delta":
+                        turn.text += data["text"]
+                        self._live(sid)
+                    elif kind == "subagent":
+                        turn.subagents += 1
+                        self._live(sid)
+                    elif kind == "turn_end":
+                        result = data
+                    else:
+                        if kind == "turn_start":
+                            self.store.update_session(sid, started=1, claude_session_id=data.get("claude_session_id"))
+                        elif kind == "text":
+                            got_text, turn.text = True, ""
+                        elif kind == "tool":
+                            turn.tool = data["name"]
+                        elif kind == "tool_result":
+                            turn.tool = None
+                        elif kind == "todos":
+                            turn.todos = data["items"]
+                        self.emit(sid, turn.id, kind, data)
+
+        timed_out = False
+        remaining = max(1.0, self.cfg.turn_timeout - (time.time() - turn.started))
+        try:
+            await asyncio.wait_for(read_out(), remaining)
+        except TimeoutError:
+            timed_out = True
+            await self._kill(turn)
+        code = await proc.wait()
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(err_task, 2)
+        turn.proc = None
+
+        if turn.abandoned:
+            if not self.closing:
+                self.store.end_turn(turn.id, "stopped", abandoned=True)
+            return "abandoned"
+        if turn.promote:
+            return "promote"
+        if timed_out:
+            self._end(turn, {"status": "error", "error": f"턴이 {_elapsed(self.cfg.turn_timeout)}를 넘어 멈췄어요"})
+            return "done"
+        empty = not got_text and not (result and result.get("result"))
+        if resume and may_retry and empty and not (result and result.get("status") == "error"):
+            return "retry_fresh"
+        if result is None:
+            tail = stderr.decode("utf-8", "replace").strip()[-300:]
+            result = {"status": "error", "error": tail or f"claude가 코드 {code}로 끝났어요"}
+        self._end(turn, result)
+        return "done"
+
+    def _end(self, turn: Turn, result: dict) -> None:
+        self.store.end_turn(turn.id, result.get("status", "error"), result.get("cost_usd"), result.get("duration_ms"))
+        self.emit(turn.session_id, turn.id, "turn_end", result)
+
+    async def _kill(self, turn: Turn) -> None:
+        proc = turn.proc
+        if proc is None or proc.returncode is not None:
+            return
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            await asyncio.wait_for(proc.wait(), 5)
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            await proc.wait()
+
+    # ── 첫 쓰기 게이트 (훅이 부른다, 설계 7.2) ──
+    async def gate(self, sid: int, turn_id: int, tool_name: str, tool_input: dict) -> tuple[str, str]:
+        turn = self.turns.get(sid)
+        if turn is None or turn.id != turn_id:
+            return "allow", "no live turn"
+        lock = self.gate_locks.setdefault(sid, asyncio.Lock())
+        async with lock:
+            s = self.store.session(sid)
+            repo = self.store.repo(s["repo_id"]) if s else None
+            if turn.promote or turn.abandoned:
+                return "deny", "이 턴은 끝나는 중이다."
+            if repo is None or not needs_workspace_choice(tool_name, tool_input, repo["path"], s["workspace"]):
+                return "allow", "auto-approve"
+            if await _git_out(repo["path"], "config", "ikran.policy") == "strict":
+                choice = "worktree"
+            else:
+                choice = await self._ask_workspace(turn, tool_name, tool_input)
+            if turn.abandoned:
+                return "deny", "이 턴은 중지됐다."
+            if choice != "worktree":
+                self.store.update_session(sid, workspace="main")
+                self.emit(sid, turn.id, "state", {"status": "running", "workspace": "main"})
+                return "allow", "main에서 작업"
+            turn.promote = True
+            asyncio.get_running_loop().create_task(self._kill(turn))
+            return "deny", "이 세션은 worktree로 옮겨 같은 요청을 다시 시작한다. 지금 이 쓰기는 하지 마라."
+
+    async def _ask_workspace(self, turn: Turn, tool_name: str, tool_input: dict) -> str:
+        sid = turn.session_id
+        ask = self.store.add_ask(sid, turn.id, "workspace", {
+            "tool": tool_name, "summary": tool_summary(tool_name, tool_input),
+            "choices": ["worktree", "main"], "note": WORKSPACE_NOTE,
+        })
+        fut = asyncio.get_running_loop().create_future()
+        self.waiters[ask["id"]] = fut
+        self.emit(sid, turn.id, "ask", {"ask": ask["id"], "kind": "workspace", **ask["payload"]})
+        try:
+            choice = await asyncio.wait_for(fut, self.cfg.ask_timeout)
+        except TimeoutError:
+            choice = None
+        finally:
+            self.waiters.pop(ask["id"], None)
+        if choice is None and not turn.abandoned:
+            self.store.close_ask(ask["id"], "expired", None)
+            self.emit(sid, turn.id, "notice", {"text": "답이 없어 main에서 이어서 해요"})
+        return choice or "main"  # 답이 없으면 통과(fail-open, 집주인 결정 3)
+
+    async def _make_worktree(self, sid: int, turn_id: int) -> None:
+        s = self._session(sid)
+        repo = self.store.repo(s["repo_id"])
+        name = re.sub(r"[^A-Za-z0-9._-]+", "-", repo["name"]).strip("-") or f"repo{repo['id']}"
+        dest = self.cfg.worktrees_dir / name / str(sid)
+        branch = f"moonlet/{sid}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        code, err = await _git(repo["path"], "worktree", "add", "-b", branch, str(dest), "HEAD")
+        if code:
+            self.store.update_session(sid, workspace="main")
+            self.emit(sid, turn_id, "notice", {"text": f"worktree를 만들지 못해 main에서 이어서 해요: {err[:200]}"})
+            return
+        self.store.update_session(sid, workspace="worktree", worktree_path=str(dest), branch=branch)
+        self.emit(sid, turn_id, "notice", {"text": f"worktree `{dest}`(브랜치 `{branch}`)에서 이어서 해요", "worktree": str(dest)})
+
+
+async def _git(cwd: str, *args: str) -> tuple[int, str]:
+    proc = await asyncio.create_subprocess_exec(
+        "git", *args, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    out, err = await proc.communicate()
+    return proc.returncode or 0, (err or out).decode("utf-8", "replace").strip()
+
+
+async def _git_out(cwd: str, *args: str) -> str:
+    proc = await asyncio.create_subprocess_exec(
+        "git", *args, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    out, _ = await proc.communicate()
+    return out.decode("utf-8", "replace").strip() if proc.returncode == 0 else ""
