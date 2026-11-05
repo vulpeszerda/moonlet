@@ -54,14 +54,15 @@ SNAPSHOTS = [
     # Claude Code 세션(설계 AR-30): 가짜 엔진(cc_fixtures) — 목록·레포·새 세션·실행 중 세션·질문을 기다리는 세션
     ("admin-cc", "admin.cc", {}),
     ("admin-cc-repos", "admin.cc/repos", {}),
-    ("admin-cc-new", "admin.cc/new", {}),
+    ("admin-cc-repo", "admin.cc/repo", {"r": "1"}),  # 2단계 세션 목록(DV-432)
+    ("admin-cc-new", "admin.cc/new", {"r": "1"}),
     ("admin-cc-session", "admin.cc/session", {"s": "3"}),
+    ("admin-cc-model-after", "admin.cc/session", {"s": "8"}),  # 입력창 칩으로 모델을 바꾼 뒤(DV-432)
     ("admin-cc-ask", "admin.cc/session", {"s": "2"}),
     ("admin-cc-permission", "admin.cc/session", {"s": "4"}),
     ("admin-cc-queued", "admin.cc/session", {"s": "5"}),
     ("admin-cc-closed", "admin.cc/session", {"s": "1"}),
     ("admin-cc-markdown", "admin.cc/session", {"s": "6"}),  # 긴 마크다운 답(DV-411)
-    ("admin-cc-tf", "admin.cc/session", {"s": "8"}),  # tf 보내기 확인 카드·tf 소식 줄(AR-32)
     ("admin-cc-options", "admin.cc/options", {"s": "3"}),
     # 보관(DV-437): 보관함 · 항목 메뉴(열린 / 보관한) · worktree 보관(변경 있음 = 지우기 막힘 / 깨끗함) · 링크가 든 대화
     ("admin-cc-archive", "admin.cc/archive", {}),

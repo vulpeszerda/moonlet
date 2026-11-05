@@ -88,8 +88,9 @@ class EngineClient:
     def sessions(self, status: str | None = None, limit: int = 50) -> list[dict]:
         return self._req("GET", "/v1/sessions", params={k: v for k, v in {"status": status, "limit": limit}.items() if v})
 
-    def create_session(self, repo_id: int, text: str) -> dict:
-        return self._req("POST", "/v1/sessions", {"repo_id": repo_id, "text": text})["session"]
+    def create_session(self, repo_id: int, text: str, files: list[str] | None = None) -> dict:
+        """files: stage()가 돌려준 맡긴 파일 id. 글 없이 파일만으로도 시작한다(DV-432)."""
+        return self._req("POST", "/v1/sessions", {"repo_id": repo_id, "text": text, "files": files or []})["session"]
 
     def session(self, sid: int) -> dict:
         return self._req("GET", f"/v1/sessions/{sid}")
@@ -103,6 +104,10 @@ class EngineClient:
     def upload(self, sid: int, name: str, mime: str, data: str) -> dict:
         """data: base64 그대로(image_picker 값). → {file_id, path, name}"""
         return self._req("POST", f"/v1/sessions/{sid}/files", {"name": name, "mime": mime, "data": data})
+
+    def stage(self, name: str, mime: str, data: str) -> dict:
+        """세션 없이 한 파일 맡기기(DV-432). → {file_id, name}. send·create_session의 files로 넘긴다."""
+        return self._req("POST", "/v1/uploads", {"name": name, "mime": mime, "data": data})
 
     def stop(self, sid: int) -> None:
         self._req("POST", f"/v1/sessions/{sid}/stop")
@@ -151,8 +156,7 @@ def _sign(secret: str, user_id: int, sid: int, path: str, exp: int) -> str:
 
 
 # ---- 턴 끝·입력 대기 푸시(P3, 설계 14절) ----
-ASK_WORDS = {"permission": "도구를 써도 될지 물어요", "choice": "골라 달라고 해요", "workspace": "어디서 작업할지 물어요",
-             "tf_send": "tf에 보낼 지시를 확인해 달라고 해요"}
+ASK_WORDS = {"permission": "도구를 써도 될지 물어요", "choice": "골라 달라고 해요", "workspace": "어디서 작업할지 물어요"}
 
 
 def notice_payload(ev: dict) -> dict[str, str] | None:
@@ -165,7 +169,7 @@ def notice_payload(ev: dict) -> dict[str, str] | None:
         body = str((d.get("error") if failed else None) or d.get("result") or "")
     elif kind == "ask":
         title = f"그리핀: {ASK_WORDS.get(d.get('kind'), '답을 기다려요')}"
-        body = str(d.get("question") or d.get("title") or " ".join(x for x in (d.get("tool"), d.get("summary")) if x) or "")
+        body = str(d.get("question") or " ".join(x for x in (d.get("tool"), d.get("summary")) if x) or "")
     else:
         return None
     body = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")

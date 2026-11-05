@@ -112,6 +112,11 @@ internal class RenderScope(
     val onEdit: (id: String, value: JsonElement) -> Unit,
     /** 모르는 노드 타입을 만났을 때(이용 기록용). */
     val onUnknown: (type: String) -> Unit = {},
+    /**
+     * 렌더러 12 image_picker upload: 지금 화면의 액션 [action]을 form[id] = [그 파일 하나]로 부르고, 결과 명령 attached를 돌려준다.
+     * 실패하면(알림은 화면이 띄운다) null. 시험·스냅샷처럼 서버가 없으면 이 칸이 null이라 올리지 않는다.
+     */
+    val upload: (suspend (action: String, id: String, file: JsonObject) -> JsonObject?)? = null,
 )
 
 /**
@@ -155,8 +160,10 @@ internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = M
         "badge" -> Box(modifier.common(node, scope.onCommands)) {
             TextPill(node.str("text").orEmpty(), uiColor(node.str("color")) ?: MoonletTheme.colors.statusIdleBg)
         }
-        // 렌더러 3: 디자인 시스템 컴포넌트와 1:1(docs/design-system.md)
-        "status" -> StatusIndicator(
+        "disclosure" -> UiDisclosure(node, scope, modifier) // 렌더러 12
+        // 렌더러 12 style="working": 움직이는 점 + 짧은 상태 글(그리핀 작업 중 표시)
+        "status" -> if (node.str("style") == "working") WorkingStatus(node.str("label").orEmpty(), modifier.common(node, scope.onCommands))
+        else StatusIndicator(
             node.str("label").orEmpty(),
             node.str("tone") ?: "idle",
             when (node.str("style")) {

@@ -21,6 +21,9 @@ chips style="segmented", list_item size="large", card variant="tinted", 토큰 �
 composer를 본문 맨 위 카드로 낮춘다.
 렌더러 10: 화면 subtitle(상단 바 제목 아래 한 줄) · text font="mono"·links(글 안 링크 색). 모르는 앱은 무시한다(DV-404).
 렌더러 11: text runs(글자 꾸밈 조각 — 굵게·기울임·인라인 코드·링크). 모르는 앱은 무시하고 text 칸을 보통 글로 그린다(DV-411).
+렌더러 12: 명령 sheet(바텀시트) · 노드 disclosure(접힌 한 줄, 누르면 펼침) · status style="working"(움직이는 점) ·
+composer style="card"·tools·menu·stop · image_picker upload(고르는 즉시 한 파일씩 액션으로 맡김). 모르는 앱은 명령·칸을 무시하고
+노드는 fallback을 그린다 — 화면은 ctx.client_version으로 이 값 미만 앱에 쓰지 않는다(그리핀, DV-432).
 """
 
 from typing import Any
@@ -38,9 +41,11 @@ NODE_TYPES = frozenset(
         "image_picker",  # 렌더러 2
         "status", "count", "avatar", "section", "empty_state",  # 렌더러 3
         "video",  # 렌더러 4 — 모르는 앱·재생기 없는 기기는 fallback(포스터 + 브라우저 재생)
+        "disclosure",  # 렌더러 12 — 모르는 앱은 fallback(펼친 내용)
     }
 )
-COMMAND_TYPES = frozenset({"call", "navigate", "back", "reload", "toast", "open_url", "open_menu", "copy", "render"})
+# attached: 액션 결과로만 온다(렌더러 12 입력창이 한 파일을 맡긴 뒤 그 파일 자리에 id를 둔다).
+COMMAND_TYPES = frozenset({"call", "navigate", "back", "reload", "toast", "open_url", "open_menu", "copy", "render", "sheet", "attached"})
 
 # ---- 토큰 이름(값은 앱 theme/에 있다. 렌더러 2용 숫자는 compat.py) ----
 SPACE = {"none": 0, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32}
@@ -86,12 +91,16 @@ def screen(
 
 
 def composer(id: str, send: Command, placeholder: str | None = None, disabled: bool = False, hint: str | None = None,
-             attach: Node | None = None) -> dict[str, Any]:
+             attach: Node | None = None, style: str | None = None, tools: list[Node] | None = None,
+             menu: list[Node] | None = None, stop: Command | None = None) -> dict[str, Any]:
     """화면 맨 아래 고정 입력창(렌더러 8). 여러 줄 글 + 보내기 버튼. 데스크톱·웹은 Enter로도 보내고 Shift+Enter는 줄바꿈.
     글은 form[id]로 send 명령과 함께 간다. disabled면 입력을 막는다. hint: 입력창 위 작은 안내 한 줄.
     attach(렌더러 9): image_picker 노드 — 입력창 왼쪽 [붙이기] 버튼, 고른 파일은 form[attach.id]로 함께 간다.
-    렌더러 8 이하에는 compat이 뺀다."""
-    out = {"id": id, "send": send, "placeholder": placeholder, "disabled": disabled or None, "hint": hint, "attach": attach}
+    렌더러 8 이하에는 compat이 뺀다.
+    렌더러 12: style="card" — 두 줄 둥근 카드(윗줄 글, 아랫줄 [+] · tools · 보내기). tools: 아랫줄 [+] 옆 노드(모델 칩 등).
+    menu: [+] 바텀시트에서 사진·파일 타일 아래 놓을 노드. stop: 글·파일이 없을 때 보내기 자리에 그릴 중지 명령(실행 중)."""
+    out = {"id": id, "send": send, "placeholder": placeholder, "disabled": disabled or None, "hint": hint, "attach": attach,
+           "style": style, "tools": tools, "menu": menu, "stop": stop}
     return {k: v for k, v in out.items() if v is not None}
 
 
@@ -185,6 +194,12 @@ def video(url: str, poster: str, aspect: float | None = None, description: str |
     )
     return _node("video", url=url, poster=poster, aspect=aspect, loop=True, muted=True, description=description,
                  fallback=fallback, **mod)
+
+
+def disclosure(title: str, *children: Node | None, **mod: Any) -> Node:
+    """접힌 한 줄(렌더러 12): 제목 + '>' — 누르면 그 아래 children을 펼친다. 모르는 앱은 fallback(펼친 내용)을 그린다."""
+    kids = _children(children)
+    return _node("disclosure", title=title, children=kids, fallback=column(*kids, spacing="none"), **mod)
 
 
 def badge(value: str, color: str | None = None, **mod: Any) -> Node:
@@ -296,6 +311,12 @@ def image_picker(id: str, label: str = "사진 붙이기", max: int = 4, fallbac
 # ---- 명령 ----
 
 
+def sheet(title: str, *body: Node | None) -> Command:
+    """바텀시트를 연다(렌더러 12). body 노드는 지금 화면과 같은 폼·액션으로 그린다 — 안의 명령을 누르면 시트를 닫고 실행한다.
+    모르는 앱은 이 명령을 건너뛴다(화면은 그 앱에 쓰지 않는다)."""
+    return {"type": "sheet", "title": title, "body": _children(body)}
+
+
 def call(name: str, confirm: str | None = None, **args: Any) -> Command:
     """서버 액션 호출(POST /api/ui/action). confirm이 있으면 확인 창을 먼저 띄운다."""
     return _node("call", name=name, args=args, confirm=confirm)
@@ -331,13 +352,9 @@ def copy(text: str, message: str = "복사했어요") -> Command:
     return {"type": "copy", "text": text, "message": message}
 
 
-def open_menu(key: str, route: str | None = None, **params) -> Command:
-    """사이드 메뉴의 다른 메뉴로 전환한다. route가 있으면 그 메뉴의 그 화면까지 연다(렌더러 12, AR-32 —
-    옛 앱은 route를 무시하고 메뉴 첫 화면). 값이 None인 params는 뺀다."""
-    if route is None:
-        return {"type": "open_menu", "key": key}
-    return {"type": "open_menu", "key": key, "route": route,
-            "params": {k: str(v) for k, v in params.items() if v is not None}}
+def open_menu(key: str) -> Command:
+    """사이드 메뉴의 다른 메뉴로 전환한다."""
+    return {"type": "open_menu", "key": key}
 
 
 def render(screen: dict[str, Any]) -> Command:

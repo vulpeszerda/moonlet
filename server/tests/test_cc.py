@@ -29,8 +29,14 @@ def action(client, headers, route, name, params=None, args=None, form=None):
 FAMILY = "kid@example.com"
 
 
-def _screen(client, headers, route, params=None):
-    return client.post("/api/ui/screen", json={"route": route, "params": params or {}}, headers=headers | UI)
+def _screen(client, headers, route, params=None, v=None):
+    ui = {"X-Moonlet-UI": v} if v else UI
+    return client.post("/api/ui/screen", json={"route": route, "params": params or {}}, headers=headers | ui)
+
+
+def _screen11(client, headers, route, params=None):
+    """렌더러 11 앱(DV-432 전 배포본)이 받는 화면 — 바텀시트·카드 입력창 없이 예전 모양 그대로."""
+    return _screen(client, headers, route, params, "11")
 
 
 def _texts(page) -> list[str]:
@@ -75,12 +81,34 @@ def test_engine_off_screens_do_not_break(client):
 def test_screens_with_engine_data(client):
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
+    # DV-432: 1단계 레포 목록 → 2단계 레포의 세션 목록
     page = _screen(client, owner, "admin.cc").json()
-    heads = [n["headline"] for n in walk(page) if n.get("type") == "list_item"]
-    assert heads[:3] == ["체크리스트 정렬이 이상해, 고쳐 줘", "README 첫 줄 읽어 줘", "이미지 생성 로그 정리"]
-    assert page["fab"]["label"] == "새 세션" and page["topics"] == [TOPIC]
+    repos = [n for n in walk(page) if n.get("type") == "list_item"]
+    assert [r["headline"] for r in repos] == ["moonlet", "image-gen"] and page["topics"] == [TOPIC] and "fab" not in page
+    assert repos[0]["action"] == {"type": "navigate", "route": "admin.cc/repo", "params": {"r": "1"}}
+    assert repos[0]["supporting"].startswith("열린 세션 2개 · 보관 1개 · ")
+    marks = [(n["label"], n["tone"]) for n in walk(repos[0]["trailing"]) if n.get("type") == "status"]
+    assert marks == [("실행 1", "live"), ("질문 1", "human")]
+    assert [(n["label"], n["tone"]) for n in walk(repos[1]["trailing"]) if n.get("type") == "status"] == [("실행 1", "live"), ("질문 1", "human")]
+    r1 = _screen(client, owner, "admin.cc/repo", {"r": "1"}).json()
+    assert r1["title"] == "moonlet" and r1["subtitle"] == "/Users/stella/workspace/moonlet"
+    assert r1["body"][0]["label"] == "새 세션" and r1["body"][0]["action"] == {"type": "navigate", "route": "admin.cc/new", "params": {"r": "1"}}
+    rows = r1["body"][2]["children"] + r1["body"][3]["children"]  # 열린 세션 카드 + 접힌 보관함
+    assert [n["headline"] for n in rows] == ["체크리스트 정렬이 이상해, 고쳐 줘", "README 첫 줄 읽어 줘", "보관함"]
+    assert rows[0]["supporting"].startswith("opus · 컨텍스트 63% · worktree · ")
+    assert rows[1]["supporting"].startswith("기본 모델 · 컨텍스트 17% · ")
+    assert [n["label"] for n in walk(rows[1]["trailing"]) if n.get("type") == "status"] == ["질문 대기"]
+    assert rows[2]["action"] == {"type": "navigate", "route": "admin.cc/archive", "params": {"r": "1"}}
+    menu = next(n for n in walk(rows[0]["trailing"]) if n.get("type") == "icon_button")["action"]  # 렌더러 12: [⋮] = 바텀시트
+    assert menu["type"] == "sheet" and menu["title"] == "체크리스트 정렬이 이상해, 고쳐 줘"
+    acts = [n["action"] for n in walk({"body": menu["body"]}) if n.get("type") == "list_item"]
+    assert acts[1] == {"type": "navigate", "route": "admin.cc/close", "params": {"s": "3", "from": "list"}}
+    r1_11 = _screen11(client, owner, "admin.cc/repo", {"r": "1"}).json()  # 11 이하: [⋮] = 메뉴 화면
+    assert next(n for n in walk(r1_11) if n.get("type") == "icon_button")["action"]["route"] == "admin.cc/menu"
+    assert [n["headline"] for n in walk(_screen(client, owner, "admin.cc/archive", {"r": "2"}).json())
+            if n.get("type") == "list_item"] == []  # 보관한 세션 1은 moonlet 것
 
-    s3 = _screen(client, owner, "admin.cc/session", {"s": "3"}).json()
+    s3 = _screen11(client, owner, "admin.cc/session", {"s": "3"}).json()
     assert s3["topics"] == [session_topic(3)]
     # issue #234: 중지는 앱 바가 아니라 글자 버튼(지금 턴 상태 줄 끝). DV-437: 보관·링크는 앱 바 [⋮] 하나 → 세션 메뉴
     assert s3["actions"] == [{"type": "icon_button", "path": s3["actions"][0]["path"], "description": "세션 메뉴",
@@ -93,7 +121,7 @@ def test_screens_with_engine_data(client):
     live_row = next(n for n in walk(s3) if n.get("type") == "card" and "도구 Bash · 1분 12초 · 하위 작업 1" in _texts(n))["children"][-1]
     assert live_row["children"][-1]["label"] == "중지" and live_row["children"][-1]["action"] == stop
     assert [n["label"] for n in walk(s3) if n.get("type") == "button" and n["action"].get("name") == "stop"] == ["중지"]
-    s5 = _screen(client, owner, "admin.cc/session", {"s": "5"}).json()  # 대기 중이고 지금 턴 카드가 없으면 머리 줄 끝에
+    s5 = _screen11(client, owner, "admin.cc/session", {"s": "5"}).json()  # 대기 중이고 지금 턴 카드가 없으면 머리 줄 끝에
     assert [n["label"] for n in s5["body"][0]["children"] if n["type"] == "button"] == ["바꾸기", "중지"]
     # 렌더러 9 이하는 머리 줄 그대로(상태 표시 + 레포 · 중지, 그 아래 모델 줄)이고 부제를 모른다. [⋮]는 같다
     r9 = client.post("/api/ui/screen", json={"route": "admin.cc/session", "params": {"s": "5"}},
@@ -134,8 +162,8 @@ def test_screens_with_engine_data(client):
     assert order == sorted(order)
 
     # 보관한 세션(DV-437): 입력창은 막히고 머리에 [다시 시작], 옛 앱에는 입력 카드 없이 안내만
-    s1 = _screen(client, owner, "admin.cc/session", {"s": "1"}).json()
-    hint = "보관한 세션이에요 · 위 [다시 시작]으로 이어 가요"
+    s1 = _screen11(client, owner, "admin.cc/session", {"s": "1"}).json()
+    hint ="보관한 세션이에요 · 위 [다시 시작]으로 이어 가요"
     assert s1["composer"]["disabled"] is True and s1["composer"]["hint"] == hint and "attach" not in s1["composer"]
     assert not any(n.get("type") == "button" and n["action"].get("name") == "stop" for n in walk(s1))
     assert [n["label"] for n in walk(s1) if n.get("type") == "button" and n["action"].get("name") == "reopen"] == ["다시 시작"]
@@ -144,7 +172,7 @@ def test_screens_with_engine_data(client):
     assert old1["body"][0]["text"] == hint and not any(n.get("type") == "text_field" for n in walk(old1))
     assert any(n.get("type") == "button" and n["action"].get("name") == "reopen" for n in walk(old1))
 
-    s2 = _screen(client, owner, "admin.cc/session", {"s": "2"}).json()
+    s2 = _screen11(client, owner, "admin.cc/session", {"s": "2"}).json()
     assert s2["body"][-1].get("variant") == "tinted"  # 답을 기다리는 질문은 맨 아래(입력창 바로 위)
     assert s2["composer"]["hint"] == "질문의 답은 위 카드에서 보내요 · 여기 글은 턴이 끝난 뒤 가요"  # 답 자리 안내(#248)
     old2 = client.post("/api/ui/screen", json={"route": "admin.cc/session", "params": {"s": "2"}},
@@ -159,7 +187,8 @@ def test_screens_with_engine_data(client):
     r = action(client, owner, "admin.cc/repos", "add", form={"path": "/Users/stella/srv/moonlet/app"})
     assert r.status_code == 400 and "배포 클론" in r.json()["detail"]
     r = action(client, owner, "admin.cc/new", "start", form={"repo": "1", "text": "README 읽어 줘"})
-    assert r.json()["effects"] == [{"type": "navigate", "route": "admin.cc/session", "params": {"s": "9"}}]
+    assert r.json()["effects"] == [{"type": "back"}, {"type": "navigate", "route": "admin.cc/session", "params": {"s": "9"}}]
+    assert ("create_session", 1, "README 읽어 줘", []) in fake.calls
 
 
 def test_p2_permission_choice_options_and_quota(client, monkeypatch):
@@ -168,7 +197,7 @@ def test_p2_permission_choice_options_and_quota(client, monkeypatch):
 
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
-    s4 = _screen(client, owner, "admin.cc/session", {"s": "4"}).json()
+    s4 = _screen11(client, owner, "admin.cc/session", {"s": "4"}).json()
     texts = " ".join(_texts(s4))
     assert "이 도구를 써도 될까요?" in texts and ".claude/settings.json" in texts and "10분 안에 답이 없으면 거부" in texts
     assert s4["composer"]["hint"] == "질문의 답은 위 카드에서 보내요 · 여기 글은 턴이 끝난 뒤 가요"  # 실행 중이어도 질문이 있으면(#248)
@@ -196,7 +225,7 @@ def test_p2_permission_choice_options_and_quota(client, monkeypatch):
     assert r.status_code == 200 and ("set_options", 4, {"model": "sonnet", "effort": "high"}) in fake.calls
     r = action(client, owner, "admin.cc/options", "options", params={"s": "4"}, form={"model": "", "effort": "turbo"})
     assert r.status_code == 400 and "effort는" in r.json()["detail"]
-    s1 = _screen(client, owner, "admin.cc/session", {"s": "1"}).json()  # 끝난 세션에는 바꾸기 줄이 없다
+    s1 = _screen11(client, owner, "admin.cc/session", {"s": "1"}).json()  # 끝난 세션에는 바꾸기 줄이 없다
     assert not any(n.get("label") == "바꾸기" for n in walk(s1))
 
     # 사용량 한 줄: 계정 조회 값이 있으면 목록 머리에, 없으면(conftest 기본) 그리지 않는다
@@ -267,6 +296,75 @@ def test_rich_conversation_bubbles_me_and_marks_claude(client):
     assert "**" not in str(old["body"])  # 10 앱은 기호를 걷은 글 그대로
 
 
+def test_chat12_follows_claude_app(client):
+    """DV-432(LEADER-470·472): 렌더러 12 대화 = 시각 구분선 · 오른쪽 어두운 말풍선(이름 줄 없음) · 접힌 도구 줄 · 답 아래 복사 ·
+    움직이는 점 · 두 줄 카드 입력창([+] 시트 · 모델 칩 시트 · 실행 중엔 중지) · 세로 버튼 권한 카드 · 경고 아이콘 오류 줄."""
+    from moonlet_server.ui.screens.cc import chat, time_label
+
+    t0 = 1793800000.0  # 같은 날 안의 두 턴(30분 넘게 벌어짐) + 한 번 실패
+    nodes = chat([
+        {"kind": "user", "at": t0, "data": {"text": "이크란 살려 줘", "files": [{"name": "로그.txt", "path": "/u/1-로그.txt"},
+                                                                              {"name": "화면.png", "path": "/u/2-화면.png"}]}},
+        {"kind": "tool", "at": t0 + 1, "data": {"name": "Bash", "summary": "ps aux"}},
+        {"kind": "tool_result", "at": t0 + 2, "data": {"ok": True, "summary": ""}},
+        {"kind": "tool", "at": t0 + 3, "data": {"name": "Bash", "summary": "launchctl list"}},
+        {"kind": "tool", "at": t0 + 4, "data": {"name": "Read", "summary": "README.md"}},
+        {"kind": "tool_result", "at": t0 + 5, "data": {"ok": False, "summary": "Exit code 1"}},
+        {"kind": "text", "at": t0 + 6, "data": {"text": "다시 띄웠어요."}},
+        {"kind": "turn_end", "at": t0 + 7, "data": {"status": "ok", "duration_ms": 9000}},
+        {"kind": "user", "at": t0 + 600, "data": {"text": "고마워"}},  # 10분 뒤 — 구분선 없음
+        {"kind": "turn_end", "at": t0 + 601, "data": {"status": "error", "error": "Not logged in · Please run /login"}},
+        {"kind": "user", "at": t0 + 4000, "data": {"text": "다시"}},  # 한 시간 뒤 — 구분선
+    ], link=lambda p: {"type": "open_url", "url": p}, url=lambda p: p, now=t0 + 5000)
+    types = [n["type"] for n in nodes]
+    assert not any(n.get("type") == "avatar" for n in walk({"body": nodes}))  # 이름 줄 없음
+    dividers = [n for n in nodes if n["type"] == "row" and n["children"][0]["type"] == "divider"]
+    assert [d["children"][1]["text"] for d in dividers] == [time_label(t0, t0 + 5000), time_label(t0 + 4000, t0 + 5000)]
+    bubbles = [n for n in nodes if n["type"] == "row" and n.get("arrange") == "end"]
+    assert len(bubbles) == 3 and bubbles[0]["children"][0]["bg"] == "surface_raised"
+    first = bubbles[0]["children"][0]["children"]
+    assert first[1]["type"] == "row" and first[1]["click"] == {"type": "open_url", "url": "/u/1-로그.txt"}  # 파일 칩
+    assert [n["text"] for n in walk(first[1]) if n.get("type") == "text"] == ["로그.txt", "TXT"]
+    assert first[2]["type"] == "image" and first[2]["url"] == "/u/2-화면.png"  # 사진은 작은 그림
+    group = next(n for n in nodes if n["type"] == "disclosure")
+    assert group["title"] == "명령어 2개 · 파일 읽기 1개 실행됨 · 실패 1" and types.count("disclosure") == 1
+    assert group["fallback"]["children"] == group["children"]  # 모르는 앱은 펼친 내용
+    copy_rows = [n for n in nodes if n["type"] == "row" and n["children"][0].get("description") == "답 복사"]
+    assert [c["children"][0]["click"] for c in copy_rows] == [{"type": "copy", "text": "다시 띄웠어요.", "message": "답을 복사했어요"}]
+    err = next(n for n in nodes if n["type"] == "row" and n["children"][0].get("name") == "warning")
+    assert err["children"][1]["text"] == "Not logged in · Please run /login" and err["children"][1]["color"] == "danger"
+    one = chat([{"kind": "tool", "at": t0, "data": {"name": "Bash", "summary": "ls -la"}}])
+    assert one[0]["title"] == "실행됨 명령어 ls -la"
+
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    s3 = _screen(client, owner, "admin.cc/session", {"s": "3"}, "12").json()
+    c = s3["composer"]
+    assert c["style"] == "card" and c["placeholder"] == "메시지를 대기열에 추가…" and c["stop"] == {"type": "call", "name": "stop", "args": {}}
+    chip = c["tools"][0]
+    assert chip["label"] == "opus · 중간" and _screen(client, owner, "admin.cc/session", {"s": "2"}).json()["composer"]["tools"][0]["label"] == "기본 모델"
+    assert chip["action"]["type"] == "sheet" and chip["action"]["title"] == "모델 선택"
+    models = chip["action"]["body"][0]["children"] + chip["action"]["body"][1]["children"]
+    assert [m["headline"] for m in models] == ["기본", "opus", "sonnet", "haiku", "노력"]
+    assert models[1]["trailing"]["name"] == "check" and not models[2].get("trailing")  # 지금 모델에 체크
+    assert models[2]["action"] == {"type": "call", "name": "options", "args": {"model": "sonnet"}}
+    assert models[4]["action"]["type"] == "sheet"  # 노력 행 → 고르기 시트
+    plus = [n["headline"] for box in c["menu"] for n in box["children"]]
+    assert plus == ["작업 위치", "모델·노력", "대화 링크 복사", "보관하기"]
+    assert not any(n.get("label") in ("중지", "바꾸기") for n in walk(s3["body"]))  # 중지·모델은 입력창으로
+    assert next(n for n in walk(s3["body"]) if n.get("type") == "status")["style"] == "working"
+    assert s3["actions"][0]["action"]["type"] == "sheet"
+    # 바텀시트의 모델 고르기: 고른 칸만 PATCH
+    r = action(client, owner, "admin.cc/session", "options", params={"s": "3"}, args={"model": "sonnet"})
+    assert r.status_code == 200 and ("set_options", 3, {"model": "sonnet"}) in fake.calls
+    # 권한 카드: 제목 · 고정폭 명령 · 세로로 꽉 찬 버튼(한 번 허용이 주 버튼)
+    s4 = _screen(client, owner, "admin.cc/session", {"s": "4"}, "12").json()
+    perm = next(n for n in s4["body"] if n["type"] == "card" and "작업을 허용할까요?" in n["children"][0]["text"])
+    assert perm["children"][0]["text"] == "Write 작업을 허용할까요?" and perm["children"][1]["font"] == "mono"
+    btns = [(n["label"], n.get("variant"), n.get("width")) for n in perm["children"] if n["type"] == "button"]
+    assert btns == [("한 번 허용", None, "fill"), ("이 세션 동안 항상 허용", "outlined", "fill"), ("거부", "outlined", "fill")]
+
+
 def test_event_node_strips_markdown_marks_only_from_engine_prose():
     from moonlet_server.ui.screens.cc import event_node
     # 엔진 안내·턴 실패 글은 마크다운이라 기호를 걷어 낸다(#235)
@@ -276,22 +374,6 @@ def test_event_node_strips_markdown_marks_only_from_engine_prose():
     assert ev["text"] == "턴 실패: git push가 거절됐어요" and ev["color"] == "danger"
     # 도구 요약은 명령 원문이라 그대로 둔다(셸의 ` 는 글자 그대로 의미가 있다)
     assert event_node({"kind": "tool", "data": {"name": "Bash", "summary": "echo `date`"}})["text"] == "▸ Bash echo `date`"
-
-
-def test_tf_send_card_and_tf_lines():
-    """tf 창구(AR-32): 보내기 확인 카드에 제목·앞 3줄·파일, [보내기]/[고쳐 쓰기]. 새 이벤트는 한 줄로(카드는 다음 단계)."""
-    from moonlet_server.cc import notice_payload
-    from moonlet_server.ui.screens.cc import ask_card, event_node
-    c = ask_card({"id": 3, "kind": "tf_send", "payload": {"title": "화면 고치기", "preview": "배경\n할 일", "files": ["a.png"],
-                                                          "choices": ["보내기", "고쳐 쓰기"], "free": True}})
-    shown = [n.get("text") for n in walk(c)] + [n.get("label") for n in walk(c)]
-    assert {"tf에 이 지시를 보낼까요?", "화면 고치기", "배경\n할 일", "📎 a.png", "보내기", "고쳐 쓰기"} <= set(shown)
-    assert event_node({"kind": "tf_ticket", "data": {"ticket": "LEADER-7", "title": "화면 고치기"}})["text"] == "📮 tf에 맡겼어요: LEADER-7 화면 고치기"
-    line = event_node({"kind": "tf_notice", "data": {"items": [{"ticket": "UP-1", "kind": "decision"}], "wake": "closed"}})["text"]
-    assert "UP-1 결정 요청" in line and "알림만" in line
-    assert "한도" in event_node({"kind": "tf_unwoken", "data": {"items": [], "text": "자동 요약 한도를 넘어 알림만 남겼어요"}})["text"]
-    push = notice_payload({"kind": "ask", "session": 4, "data": {"kind": "tf_send", "title": "화면 고치기"}})
-    assert push["title"] == "그리핀: tf에 보낼 지시를 확인해 달라고 해요" and push["body"] == "화면 고치기"
 
 
 def test_turn_end_line_shows_context_left_not_cost():
@@ -335,19 +417,60 @@ def test_watcher_handles_hello_reset_and_events():
 def test_file_rows_and_send_with_attachments(client):
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
-    s2 = _screen(client, owner, "admin.cc/session", {"s": "2"}).json()
-    gets = {n["action"]["url"] for n in walk(s2) if n.get("type") == "button" and n["label"] == "받기"}
+    s2 = _screen11(client, owner, "admin.cc/session", {"s": "2"}).json()
+    gets ={n["action"]["url"] for n in walk(s2) if n.get("type") == "button" and n["label"] == "받기"}
     assert len(gets) == 3 and all(u.startswith("/api/cc/file?") for u in gets)  # 올린 메모 · 고친 README · 보낸 파일(DV-436)
     assert "📎 메모.txt" in _texts(s2)
     data = base64.b64encode("안녕".encode()).decode()
     r = action(client, owner, "admin.cc/session", "send", params={"s": "2"},
                form={"msg": "", "files": [{"name": "a.txt", "mime": "text/plain", "data": data}]})
-    assert r.status_code == 200
-    assert ("upload", 2, "a.txt", "text/plain") in fake.calls and ("send", 2, "", ["1-a.txt"]) in fake.calls
+    assert r.status_code == 200  # 렌더러 11 앱: base64를 한 번에 → 서버가 하나씩 엔진에 맡기고 id로 보낸다
+    staged = next(c for c in fake.calls if c[0] == "stage")
+    assert staged == ("stage", "a.txt", "text/plain") and ("send", 2, "", [f"st_{fake.calls.index(staged) + 1}-a.txt"]) in fake.calls
     assert action(client, owner, "admin.cc/session", "send", params={"s": "2"}, form={"msg": ""}).status_code == 400
-    five = [{"name": "x", "data": data}] * 5
-    r = action(client, owner, "admin.cc/session", "send", params={"s": "2"}, form={"msg": "x", "files": five})
-    assert r.status_code == 400 and "4개" in r.json()["detail"]
+    many = [{"name": "x", "data": data}] * 21
+    r = action(client, owner, "admin.cc/session", "send", params={"s": "2"}, form={"msg": "x", "files": many})
+    assert r.status_code == 400 and "20개" in r.json()["detail"]
+    # 렌더러 11 앱의 입력창은 4개까지(한 요청 크기), 12 앱은 20개 + 한 파일씩 맡기기(upload)
+    pick11 = _screen11(client, owner, "admin.cc/session", {"s": "2"}).json()["composer"]["attach"]
+    pick12 = _screen(client, owner, "admin.cc/session", {"s": "2"}, "12").json()["composer"]["attach"]
+    assert (pick11["max"], pick11.get("upload")) == (4, None) and (pick12["max"], pick12["upload"]) == (20, "upload")
+
+
+def test_upload_one_file_at_a_time_and_start_with_files_only(client):
+    """DV-432(LEADER-470·471): 렌더러 12 입력창은 고르는 즉시 한 파일씩 맡기고(upload → attached), 보낼 때 id만 싣는다.
+    새 세션도 같은 입력창이라 글 없이 파일만으로 시작한다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    data = base64.b64encode(b"%PDF-1.4 x").decode()
+    for route, params in (("admin.cc/session", {"s": "2"}), ("admin.cc/new", {"r": "1"})):
+        r = action(client, owner, route, "upload", params=params,
+                   form={"files": [{"name": "견적서.pdf", "mime": "application/pdf", "data": data}]})
+        assert r.status_code == 200
+        eff = r.json()["effects"]
+        assert eff == [{"type": "attached", "id": "files", "file_id": eff[0]["file_id"], "name": "견적서.pdf"}]
+        assert eff[0]["file_id"].startswith("st_")
+    two = [{"name": "a", "data": data}] * 2  # 한 번에 하나만
+    assert action(client, owner, "admin.cc/new", "upload", params={"r": "1"}, form={"files": two}).status_code == 400
+    big = base64.b64encode(b"x" * (20 * 1024 * 1024 + 3)).decode()
+    r = action(client, owner, "admin.cc/new", "upload", params={"r": "1"}, form={"files": [{"name": "big.bin", "data": big}]})
+    assert r.status_code == 400 and "20MB" in r.json()["detail"]
+    # 맡긴 id(20개)만으로 시작 — 글 없음
+    ids = [{"name": f"p{i}.png", "mime": "image/png", "file_id": f"st_{i}-p{i}.png"} for i in range(20)]
+    r = action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "", "files": ids})
+    assert r.status_code == 200 and ("create_session", 1, "", [f["file_id"] for f in ids]) in fake.calls
+    assert action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": ""}).status_code == 400
+    # 새 세션 화면: 레포가 정해진 입력창(카드 + 파일 붙이기), 빈 세션 인사말
+    new = _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()
+    assert new["subtitle"] == "moonlet" and not any(n.get("type") == "chips" for n in walk(new))
+    c = new["composer"]
+    assert c["style"] == "card" and c["send"] == {"type": "call", "name": "start", "args": {"r": 1}}
+    assert (c["attach"]["max"], c["attach"]["upload"], c["attach"]["accept"]) == (20, "upload", "any")
+    assert "무엇을 할까요?" in _texts(new)
+    # 옛 링크(r 없음)는 레포를 고른다. 입력창을 모르는 앱(7)은 예전 글 칸 + [시작]
+    assert any(n.get("type") == "chips" for n in walk(_screen(client, owner, "admin.cc/new", {}, "12").json()))
+    old = _screen(client, owner, "admin.cc/new", {"r": "1"}, "7").json()
+    assert any(n.get("type") == "text_field" for n in walk(old)) and "composer" not in old
 
 
 def test_file_link_expiry_and_signature():
@@ -435,7 +558,7 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             chip = next(n for n in walk(new) if n.get("type") == "chips")
             assert chip["options"] == [{"value": "1", "label": "demo"}]
             r = action(c, owner, "admin.cc/new", "start", form={"repo": "1", "text": "#tool 읽어 줘"})
-            sid = int(r.json()["effects"][0]["params"]["s"])
+            sid = int(r.json()["effects"][-1]["params"]["s"])
             eng.wait_idle(sid)
             page = _screen(c, owner, "admin.cc/session", {"s": str(sid)}).json()
             assert "README를 읽었어요" in _texts(page)
@@ -450,7 +573,10 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             assert r.status_code == 200, r.text
             eng.wait_idle(sid)
             assert (repo / "out.txt").read_text() == "HELLO FILE"
-            page = _screen(c, owner, "admin.cc/session", {"s": str(sid)}).json()
+            page12 = _screen(c, owner, "admin.cc/session", {"s": str(sid)}).json()  # 12: 말풍선 안 파일 칩(누르면 받기)
+            chip = next(n for n in walk(page12) if n.get("type") == "row" and n.get("click") and "메모 1.txt" in _texts(n))
+            assert c.get(chip["click"]["url"]).content == b"hello file"
+            page = _screen11(c, owner, "admin.cc/session", {"s": str(sid)}).json()
             assert "📎 메모 1.txt" in _texts(page) and "올린 파일 1개를 읽고 out.txt를 만들었어요" in _texts(page)
             urls = [n["action"]["url"] for n in walk(page) if n.get("type") == "button" and n["label"] == "받기"]
             assert len(urls) == 2
@@ -469,6 +595,20 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
                 family_id = db.scalars(select(User.id).where(User.email == FAMILY)).one()
             assert c.get(file_link(secret, family_id, sid, q["p"])).status_code == 403  # 집주인만
 
+            # DV-432: 새 세션 화면에서 파일 하나를 맡기고(upload) 글 없이 그 파일만으로 시작 → 새 세션 폴더로 옮겨진다
+            r = action(c, owner, "admin.cc/new", "upload", params={"r": "1"},
+                       form={"files": [{"name": "견적서.txt", "mime": "text/plain", "data": data}]})
+            fid = r.json()["effects"][0]["file_id"]
+            r = action(c, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1},
+                       form={"text": "", "files": [{"name": "견적서.txt", "mime": "text/plain", "file_id": fid}]})
+            assert r.status_code == 200, r.text
+            sid2 = int(r.json()["effects"][-1]["params"]["s"])
+            eng.wait_idle(sid2)
+            first = next(e for e in c.app.state.cc.events(sid2, 30) if e["kind"] == "user")
+            assert first["data"]["text"] == "" and first["data"]["files"][0]["name"] == "견적서.txt"
+            assert open(first["data"]["files"][0]["path"], "rb").read() == b"hello file"
+            assert c.app.state.cc.session(sid2)["session"]["title"] == "견적서.txt"
+
             owner_ids = {1}
             eng.wait(lambda: any(session_topic(sid) in t for t, _ in hub.sent), what="세션 주제 갱신")
             assert TOPIC in hub.sent[0][0]  # 처음 붙을 때 목록 전체 갱신
@@ -476,10 +616,12 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             assert watcher.last and watcher.last > 0
             c.portal.call(watcher.close)
 
-            listing = _screen(c, owner, "admin.cc").json()
-            assert [n["headline"] for n in walk(listing) if n.get("type") == "list_item"] == ["#tool 읽어 줘"]
+            home = _screen(c, owner, "admin.cc").json()  # 1단계: 레포 하나, 열린 세션 둘
+            assert [(n["headline"], n["supporting"][:8]) for n in walk(home) if n.get("type") == "list_item"] == [("demo", "열린 세션 2개")]
+            listing = _screen11(c, owner, "admin.cc/repo", {"r": "1"}).json()
+            assert [n["headline"] for n in walk(listing) if n.get("type") == "list_item"] == ["견적서.txt", "#tool 읽어 줘"]
             # 보관(DV-437): 목록 [⋮] → 메뉴 [보관하기](worktree 없음 = 확인 한 번) → 목록의 접힌 보관함 → 다시 시작
-            row_ = next(n for n in walk(listing) if n.get("type") == "list_item")
+            row_ = next(n for n in walk(listing) if n.get("type") == "list_item" and n["headline"] == "#tool 읽어 줘")
             assert row_["trailing"]["children"][-1]["action"] == {"type": "navigate", "route": "admin.cc/menu", "params": {"s": str(sid)}}
             menu = _screen(c, owner, "admin.cc/menu", {"s": str(sid)}).json()
             items = {n["headline"]: n["action"] for n in walk(menu) if n.get("type") == "list_item"}
@@ -489,11 +631,11 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             effects = r.json()["effects"]
             assert effects[0] == {"type": "back"} and effects[1]["message"] == "보관했어요"
             assert effects[1]["action"] == {"label": "되돌리기", "command": {"type": "call", "name": "reopen", "args": {"s": sid}}}
-            listing = _screen(c, owner, "admin.cc").json()
+            listing = _screen11(c, owner, "admin.cc/repo", {"r": "1"}).json()
             assert "#tool 읽어 줘" not in [n["headline"] for n in walk(listing) if n.get("type") == "list_item" and n["headline"] != "보관함"]
             box = next(n for n in walk(listing) if n.get("type") == "list_item" and n["headline"] == "보관함")
-            assert box["action"] == {"type": "navigate", "route": "admin.cc/archive", "params": {}} and "1개" in box["supporting"]
-            archived = _screen(c, owner, "admin.cc/archive").json()
+            assert box["action"] == {"type": "navigate", "route": "admin.cc/archive", "params": {"r": "1"}} and "1개" in box["supporting"]
+            archived = _screen11(c, owner, "admin.cc/archive").json()
             assert [n["headline"] for n in walk(archived) if n.get("type") == "list_item"] == ["#tool 읽어 줘"]
             page = _screen(c, owner, "admin.cc/session", {"s": str(sid)}).json()  # 보관해도 대화는 그대로 보인다
             assert "README를 읽었어요" in _texts(page) and "받은 글: 이어서" in _texts(page) and page["composer"]["disabled"]

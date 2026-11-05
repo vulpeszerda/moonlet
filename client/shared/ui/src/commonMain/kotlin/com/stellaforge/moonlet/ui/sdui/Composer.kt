@@ -19,7 +19,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
@@ -171,6 +174,7 @@ internal fun ScreenComposer(
     enterToSend: Boolean = enterSends,
     moreBelow: Boolean = false,
 ) {
+    if (composer.str("style") == "card") return CardComposer(composer, scope, modifier, enterToSend, moreBelow)
     val id = composer.str("id") ?: return
     val enabled = composer.bool("disabled") != true
     val value = scope.form[id]?.text.orEmpty()
@@ -241,3 +245,117 @@ internal fun ScreenComposer(
 
 /** 알약 입력 바 한 줄 높이 — 아이콘 버튼(48dp)과 같다. */
 private val ComposerHeight = 48.dp
+
+/**
+ * 렌더러 12 composer style="card"(그리핀, LEADER-470·472 — Claude 앱 입력창): 두 줄 둥근 카드.
+ * 윗줄 = 붙인 파일 줄 + 글, 아랫줄 = 원형 [+] · tools(모델 칩) · 오른쪽 원형 보내기. 글·파일이 없고 stop이 있으면(실행 중) 보내기 자리가 중지.
+ * [+]는 바텀시트: 사진·파일 타일(attach) + 서버가 준 menu. attach.upload가 있으면 고르는 즉시 한 파일씩 맡긴다(올리는 동안 보내기를 막는다).
+ */
+@Composable
+private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Modifier, enterToSend: Boolean, moreBelow: Boolean) {
+    val id = composer.str("id") ?: return
+    val enabled = composer.bool("disabled") != true
+    val value = scope.form[id]?.text.orEmpty()
+    val attach = composer.obj("attach")
+    val attached = attach?.let { pickedOf(it, scope) }.orEmpty()
+    val thumbs = remember { mutableStateMapOf<String, ByteArray>() }
+    val photos = attach?.let { rememberUploadPicker(it, scope, thumbs, anyFile = false) }
+    val files = attach?.let { rememberUploadPicker(it, scope, thumbs, anyFile = true) }
+    val room = attach != null && attached.size < (attach.int("max") ?: 4)
+    val menu = composer.objects("menu")
+    val stop = composer.commands("stop")
+    val busy = attached.any { it.uploading() }
+    val empty = value.isBlank() && attached.isEmpty()
+    val canSend = enabled && !empty && !busy
+    val send = { if (canSend) scope.onCommands(composer.commands("send")) }
+    var plusOpen by remember { mutableStateOf(false) }
+    val c = MoonletTheme.colors
+    val layer = if (moreBelow) Modifier.coveringEdge(c.line, lineAtTop = true, fill = c.covering, bleed = ScreenSide) else Modifier
+    Column(layer.then(modifier).fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
+        composer.str("hint")?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted, modifier = Modifier.padding(bottom = Space.XS, start = Space.XS))
+        }
+        Surface(
+            Modifier.fillMaxWidth().testTag("composer-card"),
+            shape = RoundedCornerShape(26.dp),
+            color = c.surfaceRaised,
+            contentColor = c.text,
+            border = BorderStroke(1.dp, if (c.isDark) c.line else c.lineStrong),
+        ) {
+            Column(Modifier.padding(Space.SM)) {
+                attach?.let { AttachmentStrip(it, scope, thumbs, Modifier.padding(start = Space.XS, top = Space.XS, bottom = Space.XS)) }
+                val textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (enabled) c.text else c.textFaint)
+                BasicTextField(
+                    value = value,
+                    onValueChange = { scope.onEdit(id, JsonPrimitive(it)) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.SM, vertical = Space.SM).testTag("composer")
+                        .onPreviewKeyEvent {
+                            if (!enterToSend || !isSendKey(it)) return@onPreviewKeyEvent false
+                            if (it.type == KeyEventType.KeyDown) send()
+                            true
+                        },
+                    enabled = enabled,
+                    textStyle = textStyle,
+                    cursorBrush = SolidColor(c.accent),
+                    minLines = 1,
+                    maxLines = 6,
+                    decorationBox = { field ->
+                        Box {
+                            if (value.isEmpty()) composer.str("placeholder")?.let {
+                                Text(it, style = textStyle, color = if (enabled) c.textMuted else c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            field()
+                        }
+                    },
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val soft = c.text.copy(alpha = 0.10f) // 카드 위 회색 원·알약(Claude 앱 입력창)
+                    if (enabled && (attach != null || menu.isNotEmpty())) {
+                        RoundButton(MoonletIcons.Add, "더하기", onClick = { plusOpen = true }, bg = soft, tint = c.text, tag = "composer-plus")
+                        Spacer(Modifier.width(Space.SM))
+                    }
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        // tools의 button은 회색 알약 칩으로(모델 칩 "opus · 중간"), 그 밖의 노드는 그대로
+                        composer.objects("tools").forEach { node ->
+                            if (node.type == "button") ToolChip(node.str("label").orEmpty(), soft) { scope.onCommands(node.commands("action")) }
+                            else UiNode(node, scope)
+                        }
+                    }
+                    if (empty && stop.isNotEmpty()) {
+                        RoundButton(MoonletIcons.Stop, "중지", onClick = { scope.onCommands(stop) }, bg = c.text, tint = c.bg, tag = "composer-stop")
+                    } else {
+                        RoundButton(MoonletIcons.ArrowUp, "보내기", onClick = send, enabled = canSend,
+                            bg = if (canSend) c.accent else soft, tint = if (canSend) c.onAccent else c.textFaint, tag = "composer-send")
+                    }
+                }
+            }
+        }
+    }
+    if (plusOpen) {
+        val close = { plusOpen = false }
+        val pick = { f: (() -> Unit)? -> f?.takeIf { room }?.let { { close(); it() } } }
+        BottomSheet(close) {
+            SheetFrame("세션에 추가", close) { PlusSheetContent(pick(photos), pick(files), menu, scope.closingWith(close)) }
+        }
+    }
+}
+
+/** 아랫줄 회색 알약 칩(40dp) — 모델·노력. 누르면 그 칩의 명령(모델 바텀시트). */
+@Composable
+private fun ToolChip(label: String, bg: Color, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = CircleShape, color = bg, contentColor = MoonletTheme.colors.text,
+        modifier = Modifier.heightIn(min = 40.dp).testTag("composer-tool")) {
+        Box(Modifier.padding(horizontal = Space.LG), contentAlignment = Alignment.Center) {
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** 원형 아이콘 버튼(40dp) — 입력창 [+]·보내기·중지. */
+@Composable
+private fun RoundButton(icon: ImageVector, description: String, onClick: () -> Unit, bg: Color, tint: Color, tag: String, enabled: Boolean = true) {
+    Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = bg, contentColor = tint,
+        modifier = Modifier.size(40.dp).testTag(tag)) {
+        Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = description, modifier = Modifier.size(22.dp)) }
+    }
+}

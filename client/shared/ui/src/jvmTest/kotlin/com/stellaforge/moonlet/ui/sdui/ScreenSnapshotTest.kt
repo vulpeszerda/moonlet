@@ -1,5 +1,10 @@
 package com.stellaforge.moonlet.ui.sdui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import kotlinx.serialization.json.JsonPrimitive
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -79,9 +84,66 @@ class ScreenSnapshotTest {
             if (screen.composer != null) File(out, "$name.dark.tall.png").writeBytes(png(draw(screen, TALL_HEIGHT, ThemeMode.DARK)))
             // 서버 응답 전 뼈대(AR-15): 이 화면을 한 번 받은 뒤 저장되는 모양 그대로.
             File(out, "$name.skeleton.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, skeleton = skeletonOf(screen))))
+            drawGriffin(out, name, screen, element)
         }
         File(out, "_skeleton.dark.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, ThemeMode.DARK, skeleton = DEFAULT_SKELETON)))
     }
+
+    /**
+     * 렌더러 12 그리핀 장면(DV-432) — 다크, 폰 높이:
+     *   <이름>.plus.dark.phone.png  — 카드 입력창의 [+] 바텀시트(사진·파일 타일 + menu)
+     *   <이름>.model.dark.phone.png — 입력창 모델 칩의 바텀시트
+     *   <이름>.sheet.dark.phone.png — 화면에서 처음 나오는 다른 sheet 명령(세션 메뉴 등)
+     *   <이름>.attach.dark.phone.png — 입력창에 사진 1 · 파일 1 · 올리는 중 1을 붙인 모습
+     *   <이름>.open.dark.tall.png   — 접힌 도구 줄을 모두 펼친 대화
+     */
+    private fun drawGriffin(out: File, name: String, screen: UiScreen, element: JsonElement) {
+        val composer = screen.composer
+        val card = composer?.str("style") == "card"
+        if (card) {
+            val menu = composer!!.objects("menu")
+            File(out, "$name.plus.dark.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, ThemeMode.DARK, overlay = "세션에 추가" to { scope ->
+                PlusSheetContent({}, {}, menu, scope)
+            })))
+            composer.objects("tools").firstOrNull()?.obj("action")?.takeIf { it.type == "sheet" }?.let { sheet ->
+                File(out, "$name.model.dark.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, ThemeMode.DARK, overlay = sheetOverlay(sheet))))
+            }
+            val files = JsonArray(listOf(
+                attachment("화면.png", "image/png", fileId = "st_1-화면.png", data = SAMPLE_PNG),
+                attachment("11월 견적서.pdf", "application/pdf", fileId = "st_2-11월 견적서.pdf"),
+                attachment("로그.zip", "application/zip", uploading = true),
+            ))
+            File(out, "$name.attach.dark.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, ThemeMode.DARK, form = mapOf("files" to files))))
+        }
+        val other = (screen.actions.orEmpty() + screen.body).firstNotNullOfOrNull { firstSheet(it) }
+        other?.let { File(out, "$name.sheet.dark.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, ThemeMode.DARK, overlay = sheetOverlay(it)))) }
+        if ("\"disclosure\"" in element.toString()) {
+            val opened = json.decodeFromJsonElement<UiScreen>(openDisclosures(element))
+            File(out, "$name.open.dark.tall.png").writeBytes(png(draw(opened, TALL_HEIGHT, ThemeMode.DARK)))
+        }
+    }
+
+    private fun sheetOverlay(sheet: JsonObject): Pair<String, @Composable (RenderScope) -> Unit> =
+        sheet.str("title").orEmpty() to { scope -> SheetBody(sheet, scope) }
+
+    private fun firstSheet(node: JsonElement): JsonObject? = when (node) {
+        is JsonObject -> if (node.type == "sheet") node else node.values.firstNotNullOfOrNull { firstSheet(it) }
+        is JsonArray -> node.firstNotNullOfOrNull { firstSheet(it) }
+        else -> null
+    }
+
+    private fun openDisclosures(node: JsonElement): JsonElement = when (node) {
+        is JsonObject -> JsonObject(node.mapValues { openDisclosures(it.value) } + if (node.type == "disclosure") mapOf("open" to JsonPrimitive(true)) else emptyMap())
+        is JsonArray -> JsonArray(node.map(::openDisclosures))
+        else -> node
+    }
+
+    private fun attachment(name: String, mime: String, fileId: String? = null, data: String? = null, uploading: Boolean = false) = JsonObject(buildMap {
+        put("name", JsonPrimitive(name)); put("mime", JsonPrimitive(mime)); put("key", JsonPrimitive(name))
+        fileId?.let { put("file_id", JsonPrimitive(it)) }
+        data?.let { put("data", JsonPrimitive(it)) }
+        if (uploading) put("uploading", JsonPrimitive(true))
+    })
 
     private fun draw(
         screen: UiScreen?,
@@ -89,9 +151,11 @@ class ScreenSnapshotTest {
         mode: ThemeMode = ThemeMode.LIGHT,
         textScale: Float = 1f,
         skeleton: List<String> = emptyList(),
+        overlay: Pair<String, @Composable (RenderScope) -> Unit>? = null,
+        form: Map<String, JsonElement> = emptyMap(),
     ): Image {
         val scene = ImageComposeScene(WIDTH * DENSITY, heightDp * DENSITY, Density(DENSITY.toFloat())) {
-            MoonletTheme(mode, textScale) { Phone(screen, skeleton) }
+            MoonletTheme(mode, textScale) { Phone(screen, skeleton, overlay, form) }
         }
         try {
             // 상단 바 제목은 첫 프레임의 효과(DisposableEffect)로 채워지니 한 번 더 그린다.
@@ -105,9 +169,16 @@ class ScreenSnapshotTest {
 
     /** 앱 Shell의 폰 배치: 상단 바(뒤로 가기·제목) 아래에 실제 화면과 같은 ServerScreenContent. */
     @Composable
-    private fun Phone(screen: UiScreen?, skeleton: List<String>) {
+    private fun Phone(
+        screen: UiScreen?,
+        skeleton: List<String>,
+        overlay: Pair<String, @Composable (RenderScope) -> Unit>? = null,
+        form: Map<String, JsonElement> = emptyMap(),
+    ) {
         val route = screen?.route ?: "skeleton/sample"
-        val entry = remember { UiEntry(route, screen?.params.orEmpty(), skeleton).also { e -> screen?.let { e.show(it, keepEdits = false) } } }
+        val entry = remember {
+            UiEntry(route, screen?.params.orEmpty(), skeleton).also { e -> screen?.let { e.show(it, keepEdits = false) }; e.form.putAll(form) }
+        }
         val topBar = remember { TopBarState() }
         val scope = remember { RenderScope(baseUrl = "", form = entry.form, onCommands = {}, onEdit = { _, _ -> }) }
         val sub = "/" in route
@@ -126,6 +197,14 @@ class ScreenSnapshotTest {
                         onRefresh = {},
                         onBack = if (sub) ({}) else null,
                     )
+                }
+            }
+            // 바텀시트(렌더러 12): 실제는 모달 창이라 장면에 안 잡히므로, 같은 면(SheetFrame)을 어두운 막 위 맨 아래에 그린다.
+            overlay?.let { (title, content) ->
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.BottomCenter) {
+                    Surface(shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = MoonletTheme.colors.bg) {
+                        Column(Modifier.padding(top = 22.dp)) { SheetFrame(title, {}) { content(scope) } }
+                    }
                 }
             }
         }
@@ -168,5 +247,12 @@ class ScreenSnapshotTest {
         const val DENSITY = 2
         const val MARGIN = 24
         const val FRAME_NANOS = 16_000_000L
+
+        /** 첨부 칩 장면의 사진(8×8 보라 PNG). */
+        val SAMPLE_PNG: String = run {
+            val s = SkSurface.makeRasterN32Premul(8, 8)
+            s.canvas.clear(0xFF7550B8.toInt())
+            kotlin.io.encoding.Base64.encode(s.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)!!.bytes)
+        }
     }
 }

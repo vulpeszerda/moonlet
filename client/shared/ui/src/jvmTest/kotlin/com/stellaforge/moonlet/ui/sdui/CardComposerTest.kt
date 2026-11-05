@@ -1,0 +1,163 @@
+package com.stellaforge.moonlet.ui.sdui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.core.ui.UiScreen
+import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * 렌더러 12 그리핀 카드 입력창(DV-432, LEADER-470·472 — Claude 앱 입력창): 아랫줄 오른쪽 원형 버튼이
+ * 실행 중이고 글·파일이 없으면 [중지], 글을 쓰면 [보내기], 파일이 올라가는 동안은 막힘. 접힌 도구 줄은 누르면 펼친다.
+ * 폰 360×640dp, 떠 있는 탭 바 76dp. 카드: 바깥 위아래 8 · 안쪽 8 · 글 줄 · 아랫줄 40dp 원형 버튼.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+class CardComposerTest {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    // 서버 cc.py 세션 화면(렌더러 12)이 내려 주는 입력창 모양
+    private fun session(stop: Boolean) = json.decodeFromString<UiScreen>(
+        """{"route":"admin.cc/session","params":{"s":"3"},"title":"세션","stick_bottom":true,
+           "body":[{"type":"text","text":"줄 1"}],
+           "composer":{"id":"msg","style":"card","send":{"type":"call","name":"send","args":{}},
+                       "placeholder":"메시지를 대기열에 추가…",
+                       "attach":{"type":"image_picker","id":"files","label":"파일 붙이기","max":20,"value":[],"accept":"any","upload":"upload"},
+                       "tools":[{"type":"button","label":"opus · 중간","variant":"tonal","action":{"type":"sheet","title":"모델 선택","body":[]}}],
+                       "menu":[{"type":"text","text":"작업 위치"}]
+                       ${if (stop) ""","stop":{"type":"call","name":"stop","args":{}}""" else ""}}}""",
+    )
+
+    private class Run(val scene: ImageComposeScene, val sent: MutableList<String>, val form: MutableMap<String, JsonElement>)
+
+    private fun run(screen: UiScreen, form: Map<String, JsonElement> = emptyMap(), block: Run.() -> Unit) {
+        val sent = mutableListOf<String>()
+        val state = mutableStateMapOf<String, JsonElement>().apply { putAll(form) }
+        val scope = RenderScope(baseUrl = "", form = state, onCommands = { c -> c.forEach { sent += (it["name"] ?: it["type"])!!.jsonPrimitive.content } },
+                                onEdit = { id, v -> state[id] = v })
+        val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) {
+            MoonletTheme(ThemeMode.DARK) {
+                CompositionLocalProvider(LocalBottomBarInset provides BAR.dp) {
+                    Box(Modifier.fillMaxWidth().height(HEIGHT.dp).background(MoonletTheme.colors.bg)) {
+                        ServerScreenContent(screen, screen.title, scope, LazyListState(), loading = false, error = null, onRefresh = {}, onBack = {})
+                    }
+                }
+            }
+        }
+        try {
+            frames(scene)
+            Run(scene, sent, state).block()
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun frames(scene: ImageComposeScene) {
+        for (f in 0 until 30) scene.render(f * 16_000_000L)
+    }
+
+    private fun Run.tap(x: Float, y: Float) {
+        val at = Offset(x, y)
+        scene.sendPointerEvent(PointerEventType.Move, at)
+        scene.sendPointerEvent(PointerEventType.Press, at)
+        scene.sendPointerEvent(PointerEventType.Release, at)
+        frames(scene)
+    }
+
+    // 아랫줄 원형 버튼 가운데: 아래에서 탭 바 76 + 바깥 8 + 안쪽 8 + 반지름 20, 오른쪽 끝에서 화면 여백 20 + 테두리 1 + 안쪽 8 + 20
+    private val buttonY = (HEIGHT - BAR - 8 - 8 - 20).toFloat()
+    private val rightX = (WIDTH - 20 - 1 - 8 - 20).toFloat()
+
+    @Test
+    fun runningEmptyShowsStopThenSendAfterTyping() {
+        run(session(stop = true), mapOf("msg" to JsonPrimitive(""))) {
+            tap(rightX, buttonY)
+            assertEquals(listOf("stop"), sent) // 실행 중 + 빈 입력 = 중지
+            form["msg"] = JsonPrimitive("대기열에 넣을 글")
+            frames(scene)
+            tap(rightX, buttonY)
+            assertEquals(listOf("stop", "send"), sent) // 글이 있으면 같은 자리가 보내기(턴이 끝나면 이어서 간다)
+        }
+    }
+
+    @Test
+    fun idleEmptyDoesNothingAndUploadingBlocksSend() {
+        run(session(stop = false), mapOf("msg" to JsonPrimitive(""))) {
+            tap(rightX, buttonY)
+            assertTrue(sent.isEmpty()) // 쉬는 중 + 빈 입력 = 막힌 보내기
+        }
+        val uploading = JsonArray(listOf(JsonObject(mapOf("name" to JsonPrimitive("a.pdf"), "mime" to JsonPrimitive("application/pdf"),
+            "key" to JsonPrimitive("k"), "uploading" to JsonPrimitive(true)))))
+        run(session(stop = false), mapOf("msg" to JsonPrimitive("이 파일 봐 줘"), "files" to uploading)) {
+            tap(rightX, buttonY + 0f)
+            assertTrue(sent.isEmpty()) // 올리는 중에는 보내지 않는다(id가 아직 없다)
+            form["files"] = JsonArray(listOf(JsonObject(mapOf("name" to JsonPrimitive("a.pdf"), "mime" to JsonPrimitive("application/pdf"),
+                "key" to JsonPrimitive("k"), "file_id" to JsonPrimitive("st_1-a.pdf")))))
+            frames(scene)
+            tap(rightX, buttonY)
+            assertEquals(listOf("send"), sent)
+        }
+    }
+
+    @Test
+    fun modelChipOpensItsSheet() {
+        // 모델 칩: [+](원형 40dp) 오른쪽 8dp 뒤 — 누르면 서버가 준 sheet 명령
+        run(session(stop = false), mapOf("msg" to JsonPrimitive(""))) {
+            tap((20 + 1 + 8 + 40 + 8 + 30).toFloat(), buttonY)
+            assertEquals(listOf("sheet"), sent)
+        }
+    }
+
+    @Test
+    fun disclosureOpensOnTap() {
+        val node = json.decodeFromString<JsonObject>(
+            """{"type":"disclosure","title":"명령어 2개 실행됨","children":[{"type":"text","text":"▸ Bash ps aux"}],"fallback":{"type":"column"}}""",
+        )
+        val scope = RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = {}, onEdit = { _, _ -> })
+        val scene = ImageComposeScene(WIDTH, 200, Density(1f)) {
+            MoonletTheme(ThemeMode.DARK) { Column { UiNode(node, scope) } }
+        }
+        try {
+            frames(scene)
+            val closed = scene.render(31 * 16_000_000L)
+            val at = Offset(40f, 12f)
+            scene.sendPointerEvent(PointerEventType.Move, at)
+            scene.sendPointerEvent(PointerEventType.Press, at)
+            scene.sendPointerEvent(PointerEventType.Release, at)
+            frames(scene)
+            val opened = scene.render(62 * 16_000_000L)
+            // 펼치면 아래 줄(명령)이 그려진다 — 접힌 그림과 아래쪽 픽셀이 달라진다
+            assertTrue(!closed.encodeToData()!!.bytes.contentEquals(opened.encodeToData()!!.bytes))
+        } finally {
+            scene.close()
+        }
+    }
+
+    private companion object {
+        const val WIDTH = 360
+        const val HEIGHT = 640
+        const val BAR = 76
+    }
+}

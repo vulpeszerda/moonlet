@@ -82,33 +82,7 @@ _MIGRATIONS = [
         created_at REAL NOT NULL
     );
     """,
-    # 3: 그리핀 세션 ↔ tf 지시(뿌리 티켓) 연결(AR-32 4.1). 새 빈 표만 만든다.
-    """
-    CREATE TABLE cc_tf_links (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        session_id INTEGER NOT NULL,
-        node TEXT NOT NULL,
-        root TEXT NOT NULL,
-        title TEXT NOT NULL DEFAULT '',
-        origin TEXT NOT NULL DEFAULT 'send',
-        created_at REAL NOT NULL
-    );
-    CREATE INDEX cc_tf_links_root ON cc_tf_links(node, root);
-    """,
-    # 4: 세션의 backend·시스템 프롬프트(AR-34 4.7). 새 빈 표만 — 줄이 없는 세션은 claude.
-    """
-    CREATE TABLE cc_session_backends (
-        session_id INTEGER PRIMARY KEY,
-        backend TEXT NOT NULL,
-        system_prompt TEXT,
-        created_at REAL
-    );
-    """,
 ]
-
-# 세션 줄에 backend·system_prompt를 붙여 읽는다(줄이 없으면 claude).
-_SESSION_SELECT = ("SELECT s.*, COALESCE(b.backend, 'claude') AS backend, b.system_prompt AS system_prompt "
-                   "FROM cc_sessions s LEFT JOIN cc_session_backends b ON b.session_id = s.id")
 
 SESSION_STATUSES = ("idle", "running", "queued", "interrupted", "closed")
 
@@ -160,52 +134,28 @@ class Store:
         return self._q("SELECT COUNT(*) FROM cc_sessions WHERE repo_id=? AND status!='closed'", (repo_id,)).fetchone()[0]
 
     # ── 세션 ──
-    def add_session(self, repo_id: int, title: str, model: str | None, effort: str | None,
-                    backend: str = "claude", system_prompt: str | None = None) -> dict:
+    def add_session(self, repo_id: int, title: str, model: str | None, effort: str | None) -> dict:
         now = time.time()
         cur = self._q(
             "INSERT INTO cc_sessions(repo_id, title, model, effort, created_at, updated_at) VALUES (?,?,?,?,?,?)",
             (repo_id, title, model, effort, now, now),
         )
         sid = cur.lastrowid
-        self._q("INSERT INTO cc_session_backends(session_id, backend, system_prompt, created_at) VALUES (?,?,?,?)",
-                (sid, backend, system_prompt, now))
         self.update_session(sid, claude_name=f"moonlet-{sid}")
         return self.session(sid)
 
     def session(self, sid: int) -> dict | None:
-        return _row(self._q(f"{_SESSION_SELECT} WHERE s.id=?", (sid,)).fetchone())
+        return _row(self._q("SELECT * FROM cc_sessions WHERE id=?", (sid,)).fetchone())
 
-    def sessions(self, status: str | None, limit: int, backend: str | None = None) -> list[dict]:
-        conds, args = [], []
+    def sessions(self, status: str | None, limit: int) -> list[dict]:
         if status == "open":
-            conds.append("s.status!='closed'")
+            where, args = "WHERE status!='closed'", ()
         elif status == "closed":
-            conds.append("s.status='closed'")
-        if backend:
-            conds.append("COALESCE(b.backend, 'claude')=?")
-            args.append(backend)
-        where = f"WHERE {' AND '.join(conds)}" if conds else ""
-        rows = self._q(f"{_SESSION_SELECT} {where} ORDER BY s.updated_at DESC, s.id DESC LIMIT ?", (*args, limit))
+            where, args = "WHERE status='closed'", ()
+        else:
+            where, args = "", ()
+        rows = self._q(f"SELECT * FROM cc_sessions {where} ORDER BY updated_at DESC, id DESC LIMIT ?", (*args, limit))
         return [dict(r) for r in rows.fetchall()]
-
-    def set_system_prompt(self, sid: int, text: str | None) -> None:
-        self._q("UPDATE cc_session_backends SET system_prompt=? WHERE session_id=?", (text, sid))
-        self.update_session(sid, updated_at=time.time())
-
-    def recent_models(self, backend: str, n: int) -> list[str]:
-        """그 backend 세션에서 쓴 모델, 최근 것부터 중복 없이 n개(따로 저장하지 않고 읽을 때 모은다)."""
-        rows = self._q("SELECT s.model FROM cc_sessions s JOIN cc_session_backends b ON b.session_id = s.id "
-                       "WHERE b.backend=? AND s.model IS NOT NULL AND s.model != '' ORDER BY s.updated_at DESC, s.id DESC",
-                       (backend,)).fetchall()
-        return list(dict.fromkeys(r["model"] for r in rows))[:n]
-
-    def session_usage(self, sid: int) -> tuple[float, int]:
-        """세션 비용 합(cc_turns.cost_usd)과 토큰 합(turn_end usage.total_tokens)."""
-        cost = self._q("SELECT COALESCE(SUM(cost_usd), 0) FROM cc_turns WHERE session_id=?", (sid,)).fetchone()[0]
-        tokens = self._q("SELECT COALESCE(SUM(json_extract(data, '$.usage.total_tokens')), 0) FROM cc_events "
-                         "WHERE session_id=? AND kind='turn_end'", (sid,)).fetchone()[0]
-        return round(float(cost), 6), int(tokens)
 
     def update_session(self, sid: int, **fields: Any) -> None:
         if not fields:
@@ -308,31 +258,6 @@ class Store:
 
     def delete_schedule(self, schedule_id: int) -> None:
         self._q("DELETE FROM cc_schedules WHERE id=?", (schedule_id,))
-
-    # ── tf 연결 (AR-32) ──
-    def add_tf_link(self, sid: int, node: str, root: str, title: str, origin: str) -> dict:
-        cur = self._q("INSERT INTO cc_tf_links(session_id, node, root, title, origin, created_at) VALUES (?,?,?,?,?,?)",
-                      (sid, node, root, title, origin, time.time()))
-        return _row(self._q("SELECT * FROM cc_tf_links WHERE id=?", (cur.lastrowid,)).fetchone())
-
-    def tf_links(self, sid: int | None = None) -> list[dict]:
-        """연결마다 세션 상태를 붙인다 — 같은 뿌리가 여러 세션에 있으면 서버가 가장 최근의 열린 세션을 고른다(4.4)."""
-        sql = ("SELECT l.*, s.status AS session_status, s.updated_at AS session_updated_at FROM cc_tf_links l "
-               "JOIN cc_sessions s ON s.id = l.session_id")
-        if sid is None:
-            return [dict(r) for r in self._q(sql + " ORDER BY l.id").fetchall()]
-        return [dict(r) for r in self._q(sql + " WHERE l.session_id=? ORDER BY l.id", (sid,)).fetchall()]
-
-    def count_events(self, kind: str, since: float, sid: int | None = None) -> int:
-        if sid is None:
-            return self._q("SELECT COUNT(*) FROM cc_events WHERE kind=? AND at>=?", (kind, since)).fetchone()[0]
-        return self._q("SELECT COUNT(*) FROM cc_events WHERE kind=? AND at>=? AND session_id=?", (kind, since, sid)).fetchone()[0]
-
-    def events_of(self, sid: int, kinds: tuple[str, ...], after_seq: int = 0) -> list[dict]:
-        marks = ",".join("?" * len(kinds))
-        rows = self._q(f"SELECT * FROM cc_events WHERE session_id=? AND seq>? AND kind IN ({marks}) ORDER BY seq",
-                       (sid, after_seq, *kinds)).fetchall()
-        return [self._event(r) for r in rows]
 
     # ── 재시작 복구 (설계 6.3) ──
     def recover(self) -> list[int]:

@@ -32,12 +32,10 @@ from datetime import datetime
 from pathlib import Path
 
 from . import cron, worker
-from .backends import BACKENDS, Backend
 from .config import EngineConfig
 from .gate import needs_workspace_choice
 from .parser import parse_line, tool_summary
 from .store import Store
-from .tflink import TICKET, TfDesk
 
 log = logging.getLogger(__name__)
 
@@ -54,11 +52,12 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultracode")
 SPAWN_PER_MIN = 10  # moonlet-spawn: 1분에 새 세션 몇 개까지(엔진 전체)
 PEER_TEXT = 4000  # moonlet-sessions read: 글 하나 자르는 길이
 CHOICE_MAX, CHOICE_LEN = 10, 200
-UPLOAD_MAX = 20 * 1024 * 1024  # 올리는 파일 한 개(P3). 앱이 base64로 실어 보내므로 작게 둔다
+UPLOAD_MAX = 20 * 1024 * 1024  # 올리는 파일 한 개(P3). 앱이 한 요청에 base64로 하나씩 실어 보낸다
+STAGED = "st_"  # 세션 없이 맡긴 파일 id 앞머리(DV-432 — 새 세션 화면은 세션을 만들기 전에 올린다)
+STAGED_TTL = 24 * 3600  # 쓰이지 않은 맡긴 파일을 지우는 나이
 FILE_MAX = 50 * 1024 * 1024  # 받는 파일 한 개(설계 5.1)
 UPLOAD_NOTE = "(Moonlet 안내) 집주인이 Moonlet 앱에서 파일을 올렸다. 아래 절대 경로에서 읽어라:"
 _STDOUT_LIMIT = 10 * 1024 * 1024
-TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer"))
 
 
 class EngineError(Exception):
@@ -81,7 +80,6 @@ class Turn:
     subagents: int = 0
     context_tokens: int | None = None  # 마지막 본 대화 호출의 컨텍스트 토큰. 압축되면 비운다(다음 호출 값으로 다시)
     tasks: set = field(default_factory=set)  # 시작했고 아직 안 끝난 하위 작업·워크플로 id — 남아 있으면 result에서 끝내지 않는다
-    stream_task: asyncio.Task | None = None  # HTTP 스트림으로 도는 backend(openrouter)의 받기 — 중지가 이것을 닫는다
 
 
 def build_env(base: dict, extra: dict) -> dict:
@@ -100,7 +98,6 @@ class Engine:
         self.cfg, self.store, self.hook_token = cfg, store, hook_token
         self.sem = asyncio.Semaphore(cfg.max_running)
         self.pending: dict[int, list[str]] = {}
-        self.pending_files: dict[int, list[Path]] = {}  # 쌓인 메시지에 붙은 올린 파일(글이 아닌 첨부를 보는 backend용)
         self.tasks: dict[int, asyncio.Task] = {}
         self.turns: dict[int, Turn] = {}
         self.waiters: dict[int, asyncio.Future] = {}
@@ -111,8 +108,6 @@ class Engine:
         self.closing = False
         self.settings_file = cfg.data_dir / "hooks.json"
         self.mcp_file = cfg.data_dir / "mcp.json"
-        self.tf_mcp_file = cfg.data_dir / "tf_mcp.json"  # moonlet_tf 서버(AR-32, LEADER-484) — 승인 서버와 따로
-        self.tf = TfDesk(self)
         self._spawned: collections.deque[float] = collections.deque()
         self._scheduler: asyncio.Task | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -134,22 +129,15 @@ class Engine:
         }}}
         self.settings_file.write_text(json.dumps(settings, ensure_ascii=False, indent=1))
         self.mcp_file.write_text(json.dumps(mcp, ensure_ascii=False, indent=1))
-        tf_mcp = {"mcpServers": {"moonlet_tf": {
-            "command": sys.executable, "args": ["-m", "moonlet_server.ccengine.tf_mcp"],
-            "env": {"PYTHONPATH": str(SERVER_DIR)},
-        }}}
-        self.tf_mcp_file.write_text(json.dumps(tf_mcp, ensure_ascii=False, indent=1))
         for sid in self.store.recover():
             self.emit(sid, None, "notice", {"text": "엔진이 다시 시작돼 이 턴이 끊겼어요. 다음 메시지를 보내면 이어서 해요."})
         self.loop = asyncio.get_running_loop()
         self._scheduler = self.loop.create_task(self._schedule_loop())
-        self.tf.rebatch()
 
     async def shutdown(self) -> None:
         self.closing = True  # 세션 상태를 그대로 둬서 다음에 켤 때 recover()가 interrupted로 바꾼다
         if self._scheduler is not None:
             self._scheduler.cancel()
-        self.tf.shutdown()
         for turn in list(self.turns.values()):
             turn.abandoned = True
             await self._kill(turn)
@@ -204,14 +192,16 @@ class Engine:
         line = ""
         if last:
             line = next((ln.strip() for ln in last["data"].get("text", "").splitlines() if ln.strip()), "")[:120]
+        end = (self.store.last_event(s["id"], "turn_end") or {}).get("data") or {}
         return {
             "id": s["id"], "repo_id": s["repo_id"], "repo_name": repo.get("name", ""), "repo_path": repo.get("path", ""),
             "title": s["title"], "status": s["status"], "workspace": s["workspace"], "worktree_path": s["worktree_path"],
             "branch": s["branch"], "model": s["model"], "effort": s["effort"], "last_line": line,
-            "backend": s["backend"],
             "pending": len(self.pending.get(s["id"], [])),
+            # 세션 목록에 보일 것(DV-432): 답을 기다리는 질문 수 · 마지막 턴의 컨텍스트(남은 %는 서버 화면이 계산)
+            "asks": len(self.store.open_asks(s["id"])),
+            "context_tokens": end.get("context_tokens"), "context_window": end.get("context_window"),
             "created_at": s["created_at"], "updated_at": s["updated_at"],
-            **BACKENDS[s["backend"]].summary(self, s),
         }
 
     def _session(self, sid: int) -> dict:
@@ -220,73 +210,53 @@ class Engine:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
         return s
 
-    def backend(self, sid: int) -> Backend:
-        return BACKENDS[self._session(sid)["backend"]]
-
     # ── 세션 조작 ──
     def create_session(self, repo_id: int, text: str, model: str | None, effort: str | None, title: str = "",
-                       tf_root: str | None = None, backend: str = "claude", system_prompt: str | None = None) -> dict:
-        """tf_root: tf 티켓에서 '이어 얘기하기'로 열 때 그 지시를 이 세션에 잇는다(AR-32 4.6, origin='continue').
-        backend: 한 턴을 누가 도나(AR-34). tf 연결은 claude만(AR-34 4.8)."""
-        b = BACKENDS.get(backend)
-        if b is None:
-            raise EngineError("bad_backend", f"backend는 {'·'.join(BACKENDS)} 중 하나예요", 400)
-        if b.pick == "repo":
-            if self.store.repo(repo_id) is None:
-                raise EngineError("not_found", "등록한 레포가 아니에요", 404)
-        else:
-            repo_id = 0  # 레포 없는 세션(AUTOINCREMENT라 0인 레포는 없다)
-        for k, v in (("effort", effort), ("system_prompt", system_prompt)):
-            if v and k not in b.options:
-                raise EngineError("bad_option", f"{b.label} 세션은 {k}를 받지 않아요", 400)
-        model = b.check(self, {"model": model, "effort": effort})["model"]
-        if tf_root and not TICKET.match(tf_root):
-            raise EngineError("bad_ticket", "tf 티켓 번호가 아니에요", 400)
-        if tf_root and b.name != "claude":
-            raise EngineError("bad_backend", "tf 지시는 Claude Code 세션에만 이을 수 있어요", 400)
-        title = " ".join((title or text).split())[:40]
-        s = self.store.add_session(repo_id, title, model, effort, b.name, system_prompt or None)
-        if tf_root:
-            self.store.add_tf_link(s["id"], self.cfg.tf_node, tf_root, title, "continue")
-        self.send_message(s["id"], text)
+                       files: list[str] | None = None) -> dict:
+        """files: stage()가 돌려준 맡긴 파일 id — 글 없이 파일만으로도 시작한다(DV-432)."""
+        if self.store.repo(repo_id) is None:
+            raise EngineError("not_found", "등록한 레포가 아니에요", 404)
+        if not text.strip() and not files:
+            raise EngineError("empty", "메시지를 적어 주세요", 400)
+        for f in files or []:
+            self._staged_path(f)  # 세션을 만들기 전에 파일이 있는지 본다
+        names = ", ".join(f.split("-", 1)[-1] for f in files or [])
+        title = " ".join((title or text or names).split())[:40]
+        s = self.store.add_session(repo_id, title, model, effort)
+        self.send_message(s["id"], text, files)
         return self.summary(self.store.session(s["id"]))
 
     def send_message(self, sid: int, text: str, files: list[str] | None = None) -> bool:
-        """files: upload()가 돌려준 file_id. claude 턴에는 글 뒤에 그 절대 경로를 붙여 알린다(P3)."""
+        """files: upload()가 돌려준 file_id. 턴에는 글 뒤에 그 절대 경로를 붙여 알린다(P3)."""
         s = self._session(sid)
         if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
         paths = [self._upload_path(sid, f) for f in files or []]
         if not text.strip() and not paths:
             raise EngineError("empty", "메시지를 적어 주세요", 400)
-        prompt = BACKENDS[s["backend"]].message(text, paths)
+        prompt = text
+        if paths:
+            prompt = "\n\n".join(x for x in (text, "\n".join([UPLOAD_NOTE, *(f"- {p}" for p in paths)])) if x)
         busy = sid in self.tasks and not self.tasks[sid].done()
+        self.pending.setdefault(sid, []).append(prompt)
         data = {"text": text, "queued": busy}
         if paths:
             data["files"] = [{"name": p.name.split("-", 1)[-1], "path": str(p)} for p in paths]
         self.emit(sid, None, "user", data)
-        return self.enqueue(sid, prompt, paths)
-
-    def enqueue(self, sid: int, prompt: str, paths: list[Path] | None = None) -> bool:
-        """턴 대기열에 넣는다(말풍선 없이 — tf 깨우기도 이 길). 도는 턴이 있으면 끝난 뒤 이어 붙여 한 턴으로(7.4)."""
-        busy = sid in self.tasks and not self.tasks[sid].done()
-        self.pending.setdefault(sid, []).append(prompt)
-        self.pending_files.setdefault(sid, []).extend(paths or [])
         if not busy:
             self.tasks[sid] = asyncio.get_running_loop().create_task(self._consume(sid))
         return busy
 
     async def stop(self, sid: int) -> None:
-        b = self.backend(sid)
+        self._session(sid)
         dropped = len(self.pending.pop(sid, []))
-        self.pending_files.pop(sid, None)
         if dropped:
             self.emit(sid, None, "notice", {"text": f"보내지 않은 메시지 {dropped}개를 취소했어요", "cancelled": dropped})
         turn = self.turns.get(sid)
         if turn is not None:
             turn.abandoned = True  # 먼저 표시하고 죽인다
             self._expire_asks(sid)
-            await b.interrupt(self, turn)
+            await self._kill(turn)
             self.emit(sid, turn.id, "notice", {"text": "중지했어요"})
 
     async def close(self, sid: int, remove_worktree: bool = False) -> dict:
@@ -298,7 +268,6 @@ class Engine:
                 await asyncio.wait_for(asyncio.shield(task), 10)
         removed = remove_worktree and await self._remove_worktree(sid)
         self._state(sid, "closed")
-        await self.backend(sid).teardown(self, sid)
         return {"worktree_removed": bool(removed)}
 
     def worktree_info(self, sid: int) -> dict:
@@ -372,10 +341,7 @@ class Engine:
         """집주인이 올린 파일을 세션 업로드 폴더에 둔다. 턴에는 send_message(files=)로 경로를 알린다."""
         if self._session(sid)["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
-        if not data:
-            raise EngineError("empty", "빈 파일이에요", 400)
-        if len(data) > UPLOAD_MAX:
-            raise EngineError("too_big", f"파일 하나는 {UPLOAD_MAX // 1024 // 1024}MB까지 올릴 수 있어요", 413)
+        _check_upload(data)
         path = _numbered(self.uploads_dir(sid), name)
         path.write_bytes(data)
         return {"file_id": path.name, "path": str(path), "name": path.name.split("-", 1)[1]}
@@ -384,7 +350,34 @@ class Engine:
         """moonlet-files로 보낸 파일의 복사본(DV-436). 보낸 뒤 원본을 지워도 [받기]가 된다."""
         return self.cfg.data_dir / "outbox" / str(sid)
 
+    def stage(self, name: str, data: bytes) -> dict:
+        """세션 없이 파일 하나를 맡긴다(DV-432). 앱은 파일을 고르는 즉시 하나씩 올리고, 보낼 때 id만 실어 보낸다 —
+        한 요청에 여러 파일을 base64로 싣던 때는 개수를 4개로 묶어 둬야 했다. send_message가 세션 폴더로 옮긴다."""
+        _check_upload(data)
+        d = self.cfg.data_dir / "uploads" / "_staged"
+        d.mkdir(parents=True, exist_ok=True)
+        old = time.time() - STAGED_TTL
+        for p in d.iterdir():
+            with contextlib.suppress(OSError):
+                if p.stat().st_mtime < old:
+                    p.unlink()
+        safe = _safe_name(name)
+        path = d / f"{STAGED}{os.urandom(8).hex()}-{safe}"
+        path.write_bytes(data)
+        return {"file_id": path.name, "name": safe}
+
+    def _staged_path(self, file_id: str) -> Path:
+        path = self.cfg.data_dir / "uploads" / "_staged" / file_id
+        if "/" in file_id or not file_id.startswith(STAGED) or not path.is_file():
+            raise EngineError("bad_file", "올린 파일을 찾지 못했어요. 다시 붙여 주세요", 400)
+        return path
+
     def _upload_path(self, sid: int, file_id: str) -> Path:
+        if file_id.startswith(STAGED):  # 맡긴 파일 → 이 세션 폴더로 옮긴다
+            src = self._staged_path(file_id)
+            dst = _numbered(self.uploads_dir(sid), file_id.split("-", 1)[1])
+            shutil.move(src, dst)
+            return dst
         path = self.uploads_dir(sid) / file_id
         if "/" in file_id or file_id.startswith(".") or not path.is_file():
             raise EngineError("bad_file", "올린 파일을 찾지 못했어요", 400)
@@ -412,24 +405,14 @@ class Engine:
         s = self._session(sid)
         if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
-        b = BACKENDS[s["backend"]]
-        for k in fields:
-            if k not in b.options:
-                raise EngineError("bad_option", f"{b.label} 세션은 {k}를 받지 않아요", 400)
         if fields.get("effort") and fields["effort"] not in EFFORTS:
             raise EngineError("bad_effort", f"effort는 {'·'.join(EFFORTS)} 중 하나예요", 400)
-        fields = b.check(self, fields)
         changed = {k: (v or None) for k, v in fields.items() if (v or None) != s[k]}
         if changed:
-            cols = {k: v for k, v in changed.items() if k != "system_prompt"}
-            self.store.update_session(sid, **cols)
-            if "system_prompt" in changed:  # 세션 backend 표에 있다
-                self.store.set_system_prompt(sid, changed["system_prompt"])
+            self.store.update_session(sid, **changed)
             s = self.store.session(sid)
-            parts = [f"{k} {s[k] or '기본'}" for k in ("model", "effort") if k in b.options]
-            if "system_prompt" in changed:
-                parts.append("시스템 프롬프트 " + ("바꿈" if changed["system_prompt"] else "기본"))
-            self.emit(sid, None, "notice", {"text": f"다음 턴부터 {' · '.join(parts)}(으)로 해요", "options": changed})
+            label = " · ".join(f"{k} {s[k] or '기본'}" for k in ("model", "effort"))
+            self.emit(sid, None, "notice", {"text": f"다음 턴부터 {label}(으)로 해요", "options": changed})
         return self.summary(s)
 
     def answer(self, ask_id: int, choice: str) -> dict:
@@ -458,17 +441,14 @@ class Engine:
     # ── 턴 돌리기 ──
     async def _consume(self, sid: int) -> None:
         try:
-            b = self.backend(sid)
             while self.pending.get(sid):
                 if sid not in self.turns:
                     self._state(sid, "queued")
-                # 동시 실행 자리는 맥에서 도는 코딩 에이전트만 쓴다(AR-34 4.1)
-                async with self.sem if b.agent else contextlib.nullcontext():
+                async with self.sem:
                     msgs = self.pending.pop(sid, [])
-                    files = self.pending_files.pop(sid, [])
                     if not msgs:
                         break
-                    await b.run_turn(self, sid, b.joiner.join(msgs), files)
+                    await self._turn(sid, "\n\n".join(msgs))
         except asyncio.CancelledError:
             raise
         except Exception as e:  # 한 세션의 실패가 엔진을 멈추지 않게
@@ -526,7 +506,7 @@ class Engine:
             "--verbose", "--include-partial-messages",
             "--permission-mode", "acceptEdits",
         ]
-        allowed = ["mcp__moonlet__ask_choice", *TF_TOOLS]  # tf 보내기·답은 자체 확인 카드가 있다(AR-32)
+        allowed = ["mcp__moonlet__ask_choice"]
         if s["model"]:
             argv += ["--model", s["model"]]
         if s["effort"]:
@@ -539,9 +519,7 @@ class Engine:
         w = self.cfg.worker
         for d in worker.plugin_dirs(w):
             argv += ["--plugin-dir", d]
-        configs = worker.mcp_configs(self.mcp_file, w)
-        configs.insert(1, str(self.tf_mcp_file))  # 엔진 것 둘(승인·tf)이 늘 앞
-        for m in configs:  # --strict-mcp-config 없음: 레포 .mcp.json도 함께 붙는다
+        for m in worker.mcp_configs(self.mcp_file, w):  # --strict-mcp-config 없음: 레포 .mcp.json도 함께 붙는다
             argv += ["--mcp-config", m]
         argv += ["--permission-prompt-tool", "mcp__moonlet__approve",  # 그 도구의 서버를 등록한 뒤에 지정한다
                  "--append-system-prompt", worker.base_context(w)]
@@ -892,11 +870,21 @@ class Engine:
         self.emit(sid, turn_id, "notice", {"text": f"worktree `{dest}`(브랜치 `{branch}`)에서 이어서 해요", "worktree": str(dest)})
 
 
+def _check_upload(data: bytes) -> None:
+    if not data:
+        raise EngineError("empty", "빈 파일이에요", 400)
+    if len(data) > UPLOAD_MAX:
+        raise EngineError("too_big", f"파일 하나는 {UPLOAD_MAX // 1024 // 1024}MB까지 올릴 수 있어요", 413)
+
+
+def _safe_name(name: str) -> str:
+    return re.sub(r"[^\w.\- ]+", "_", Path(name).name).strip(" .")[:80] or "file"
+
+
 def _numbered(d: Path, name: str) -> Path:
     """d 안의 새 파일 자리 `<번호>-<안전한 이름>`. 같은 이름을 또 넣어도 덮지 않는다."""
-    safe = re.sub(r"[^\w.\- ]+", "_", Path(name).name).strip(" .")[:80] or "file"
     d.mkdir(parents=True, exist_ok=True)
-    return d / f"{sum(1 for _ in d.iterdir()) + 1}-{safe}"
+    return d / f"{sum(1 for _ in d.iterdir()) + 1}-{_safe_name(name)}"
 
 
 def _schedule_view(sc: dict) -> dict:
