@@ -48,4 +48,5 @@ jobs:
           name: moonlet-msi
           path: client/apps/desktop/build/compose/binaries/main/msi/*.msi
           if-no-files-found: error
-          retention-days: 7
+          # 배포 스크립트가 받아 간 뒤 지운다. 끊긴 시도의 사본만 하루 남는다(저장 한도, DV-473).
+          retention-days: 1
