@@ -45,6 +45,7 @@ SNAPSHOTS = [
     ("tf-module", "tf/module", {"node": "tftf:/", "addr": "/DV"}),
     ("tf-ticket", "tf/ticket", {"node": "tftf:/", "t": "UP-10"}),
     ("tf-ticket-chat", "tf/ticket", {"node": "tftf:/", "t": "LEADER-470"}),  # 대화창 스레드 + PDF 첨부(LEADER-469)
+    ("tf-ticket-thread", "tf/ticket", {"node": "tftf:/", "t": "LEADER-120"}),  # 엔진 줄·기다리는 티켓·리더 글·동작 링크(LEADER-492)
     ("tf-past", "tf/past", {"node": "tftf:/"}),
     ("tf-flows", "tf/flows", {"node": "tftf:/"}),
     ("tf-log", "tf/log", {"node": "tftf:/", "run": "R-12"}),
@@ -228,6 +229,23 @@ SHOW_CHAT = {
     ],
 }
 
+# 사람이 "스레드 정렬 이상해"라고 보낸 화면(LEADER-492, LEADER-491 모양): 엔진 줄 둘 · 기다리는 티켓 · 리더 글,
+# 위에 동작 링크 넷(이 지시를 낸 대화 — TF_LINKS의 LEADER-120 · 그리핀에서 이어 얘기하기 · 로그 · 지시 취소)
+SHOW_THREAD = {
+    "id": "LEADER-120", "from_addr": "@outer", "to_addr": "/Leader", "kind": "directive", "priority": "P2", "status": "todo",
+    "title": "그리핀 대화 화면을 Claude 앱 수준으로 다듬어 줘", "body": "그리핀 대화 화면을 Claude 앱 수준으로 다듬어 줘",
+    "data": {}, "result": None, "run_id": "R-4244", "created_at": _NOW - 700, "attachments": [],
+    "blockers": [{"blocker_id": "DV-9", "resolved_at": None, "outcome": None}],
+    "thread": [
+        {"seq": 1, "at": _NOW - 690, "author": "@engine", "type": "system", "text": "사람(사람)이 그리핀 세션 21 경유로 처리: send"},
+        {"seq": 2, "at": _NOW - 680, "author": "@engine", "type": "system", "text": "/Leader가 꺼냄(todo → doing) — 실행 R-4244 시작"},
+        {"seq": 3, "at": _NOW - 620, "author": "@engine", "type": "system",
+         "text": "블로커 DV-9가 걸려 내려놓음(doing → todo) — 그 티켓이 끝나면 다시 와요"},
+        {"seq": 4, "at": _NOW - 600, "author": "/Leader", "type": "note",
+         "text": "DV-9(build)로 그대로 넘김. 결과가 곧 답이에요. 배포는 층 규칙 2절 상시 승인이라 따로 묻지 않아요."},
+    ],
+}
+
 
 # 그리핀 대화에서 답한 결정(AR-32 결정 카드의 "답함" 줄)
 SHOW_ANSWERED = {**SHOW_FULL, "id": "UP-9", "title": "알림 묶기 방식", "status": "done", "result": "채택 — 같은 종류는 묶어 주세요"}
@@ -242,7 +260,7 @@ def render_snapshots(env, ui=UI):
     client, bin_dir = env
     client.app.state.cc = FakeEngine()
     client.app.state.settings.cc_tf_node = "tftf:/"  # 그리핀이 잇는 tf = 시험 tf(번호 링크·'이 지시를 낸 대화', AR-32)
-    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL, "shows": {"LEADER-470": SHOW_CHAT, "UP-9": SHOW_ANSWERED}},
+    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL, "shows": {"LEADER-470": SHOW_CHAT, "LEADER-120": SHOW_THREAD, "UP-9": SHOW_ANSWERED}},
                                                   ensure_ascii=False))
     owner = login(client, OWNER)
     client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
