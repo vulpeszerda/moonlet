@@ -221,7 +221,7 @@ def test_resolve_model_and_key(tmp_path):
 
 def test_full_turn_usage_history_and_no_key_leak(eng, fake):
     names = [b["name"] for b in eng.get("/v1/backends")]
-    assert names == ["claude", "grok", "openrouter", "bash"]
+    assert names == ["claude", "grok", "codex", "openrouter", "bash"]
     sid = _new(eng, system_prompt="해적처럼 말해")
     eng.wait_idle(sid)
     ev = eng.events(sid)

@@ -1,0 +1,190 @@
+"""그리핀 Codex backend(DV-471): `codex exec --json` 와이어 번역 · grok과 같은 턴 흐름(항상 worktree · 뒤 그물 · 이어 하기).
+
+가짜 codex(`fake_codex.py`, 실측 줄 꼴)로 돈다. `pytest -m live tests/test_cc_codex.py`면 이 맥의 진짜 codex로 두 턴을 돌린다
+— 레포 내용 대신 빈 시험 레포만 OpenAI로 간다.
+"""
+
+import json
+import os
+import shlex
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from moonlet_server.ccengine.backends import codex as cb
+from moonlet_server.ccengine.config import EngineConfig
+
+from test_ccengine import EngineRunner, cfg, git_repo, kinds  # noqa: F401 — cfg 픽스처를 이 파일에서도 쓴다
+
+FAKE = Path(__file__).with_name("fake_codex.py")
+
+
+@pytest.fixture
+def ceng(cfg, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MOONLET_FAKE_CODEX_LOG", str(tmp_path / "codex.log"))
+    cfg.codex_bin = f"{sys.executable} {FAKE}"
+    cfg.tf_state_dir = tmp_path / "tfstate"
+    r = EngineRunner(cfg)
+    yield r
+    r.stop()
+
+
+@pytest.fixture
+def crepo(tmp_path, ceng):
+    return ceng.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/demo")), "name": "demo"})
+
+
+def calls(tmp_path) -> list[dict]:
+    f = tmp_path / "codex.log"
+    return [json.loads(ln) for ln in f.read_text().splitlines()] if f.exists() else []
+
+
+def new(ceng, crepo, text):
+    sid = ceng.post("/v1/sessions", {"repo_id": crepo["id"], "text": text, "backend": "codex"})["session"]["id"]
+    ceng.wait_idle(sid)
+    return sid
+
+
+def send(ceng, sid, text):
+    ceng.post(f"/v1/sessions/{sid}/messages", {"text": text})
+    ceng.wait_idle(sid)
+
+
+def ends(ceng, sid):
+    return [e["data"] for e in ceng.events(sid) if e["kind"] == "turn_end"]
+
+
+# ── 순수 함수 ──
+
+def test_argv_shape():
+    """새 대화: `exec --json … -- <글>` · 이어 하기: `exec resume … -- <id> <글>` · 샌드박스 끔·승인 안 물음·사용자 설정 안 읽음."""
+    a = cb.build_argv("/n /c", "-n 안녕", "규칙 \"따옴표\"\n줄", None)
+    assert a[:4] == ["/n", "/c", "exec", "--json"] and a[-2:] == ["--", "-n 안녕"] and "resume" not in a
+    assert "--ignore-user-config" in a and 'sandbox_mode="danger-full-access"' in a and 'approval_policy="never"' in a
+    di = next(x for x in a if x.startswith("developer_instructions="))
+    assert json.loads(di.split("=", 1)[1]) == "규칙 \"따옴표\"\n줄"
+    r = cb.build_argv("codex", "p", "", "t-1")
+    assert r[:3] == ["codex", "exec", "resume"] and r[-3:] == ["--", "t-1", "p"]
+    assert not any(x.startswith("developer_instructions=") for x in r)
+
+
+def test_unwrap_shell():
+    """`/bin/zsh -lc "…"` 안쪽을 꺼낸다(그물이 `tf`를 맨 앞 단어로 보게). 감싸지 않은 것·깨진 것은 그대로."""
+    assert cb.unwrap(f"/bin/zsh -lc {shlex.quote('tf send /Leader x')}") == "tf send /Leader x"
+    assert cb.unwrap("bash -c 'ls -l'") == "ls -l"
+    assert cb.unwrap("ls -l") == "ls -l"
+    assert cb.unwrap("/bin/zsh -lc 'unterminated") == "/bin/zsh -lc 'unterminated"
+
+
+def test_translate_real_wire():
+    """실측 줄(codex-cli 0.166.0) → claude 꼴: 시작·글·명령(시작/끝)·파일 바꿈(경로 → [받기])·생각 버림·턴 끝·실패."""
+    st: dict = {}
+    t = lambda m: cb.translate(m, st)  # noqa: E731
+    assert t({"type": "thread.started", "thread_id": "01a1"}) == [{"type": "system", "subtype": "init", "session_id": "01a1", "model": None}]
+    assert t({"type": "turn.started"}) == []
+    c = {"id": "item_1", "type": "command_execution", "command": "/bin/zsh -lc 'ls -l'", "aggregated_output": "", "exit_code": None}
+    (use,) = t({"type": "item.started", "item": c})
+    assert use["message"]["content"][0] == {"type": "tool_use", "id": "item_1", "name": "Bash", "input": {"command": "ls -l"}}
+    (res,) = t({"type": "item.completed", "item": {**c, "aggregated_output": "a\n", "exit_code": 1}})  # 시작 줄을 냈으면 결과만
+    assert res["message"]["content"][0] == {"type": "tool_result", "tool_use_id": "item_1", "is_error": True, "content": "a\n"}
+    fc = {"id": "item_2", "type": "file_change", "changes": [{"path": "/w/a.md", "kind": "add"}, {"path": "/w/b.md", "kind": "delete"}]}
+    out = t({"type": "item.completed", "item": {**fc, "status": "completed"}})  # 끝 줄만 와도 도구 줄을 낸다
+    assert [m["message"]["content"][0].get("name") for m in out] == ["Write", "Delete", None, None]
+    assert out[0]["message"]["content"][0]["input"] == {"file_path": "/w/a.md"}
+    assert t({"type": "item.completed", "item": {"id": "item_3", "type": "reasoning", "text": "x"}}) == []
+    t({"type": "item.completed", "item": {"id": "item_4", "type": "agent_message", "text": "끝"}})
+    assert t({"type": "turn.completed", "usage": {}})[0] == {"type": "result", "subtype": "success", "is_error": False, "result": "끝"}
+    assert t({"type": "turn.failed", "error": {"message": "limit"}})[0]["result"] == "limit"
+    mcp = t({"type": "item.started", "item": {"id": "item_5", "type": "mcp_tool_call", "server": "s", "tool": "x", "arguments": {"path": "/p"}}})
+    assert mcp[0]["message"]["content"][0]["name"] == "mcp__s__x"
+
+
+# ── 가짜 codex로 엔진 끝에서 끝까지 ──
+
+def test_first_turn_worktree_tools_then_resume(ceng, crepo, tmp_path):
+    """첫 턴 전에 worktree · 도구 줄(파일 바꿈은 [받기] 경로) · 다음 턴 `exec resume <thread>` · stdin 닫힘 · CLAUDE* 없음
+    · 안내에 워커 글·Codex 안내·스킬 목록(griffin-tf 빠짐)."""
+    sid = new(ceng, crepo, "#tools 메모 만들어 줘")
+    s = ceng.session(sid)["session"]
+    assert s["backend"] == "codex" and s["workspace"] == "worktree" and s["branch"] == f"moonlet/{sid}"
+    ev = ceng.events(sid)
+    tools = [e["data"] for e in ev if e["kind"] == "tool"]
+    assert [x["name"] for x in tools] == ["Write", "Bash", "Bash"]
+    assert tools[0]["path"].endswith("/notes.md") and tools[1]["summary"] == "ls -l notes.md"
+    assert [e["data"]["ok"] for e in ev if e["kind"] == "tool_result"] == [True, True, False]
+    assert [e["data"]["text"] for e in ev if e["kind"] == "text"][-1] == "Codex 답: #tools 메모 만들어 줘"
+    assert ends(ceng, sid)[-1]["status"] == "ok"
+    send(ceng, sid, "이어서")
+    first, second = calls(tmp_path)
+    thread = ceng.engine.store.session(sid)["claude_session_id"]
+    assert thread and first["resume"] is None and second["resume"] == thread and second["argv"][:2] == ["exec", "resume"]
+    for c in (first, second):
+        assert Path(c["cwd"]).resolve() == Path(s["worktree_path"]).resolve() and c["stdin_closed"]
+        assert not [k for k in c["env"] if k.startswith(("CLAUDE", "ANTHROPIC"))] and c["env"]["MOONLET_CC_SESSION"] == str(sid)
+        di = json.loads(next(x for x in c["argv"] if x.startswith("developer_instructions=")).split("=", 1)[1])
+        assert "Codex 세션에서 다른 점" in di and "- `moonlet-files`" in di and "- `griffin-tf`" not in di
+    assert [e["data"]["text"] for e in ceng.events(sid) if e["kind"] == "text"][-1] == "Codex 답: 이어서"
+
+
+@pytest.mark.parametrize("tag,word", [("#secret", "비밀 폴더"), ("#tfshell", "tf(taskforce)")])
+def test_backstop_cuts_turn(ceng, crepo, tag, word):
+    """뒤 그물(UP-199 A — grok과 같은 지켜보다 끊기): 명령 시작 줄에서 끊고, 뒤 글이 남지 않는다."""
+    t0 = time.time()
+    sid = new(ceng, crepo, f"{tag} 해 줘")
+    assert time.time() - t0 < 4
+    assert "새면 안 되는 글" not in json.dumps(ceng.events(sid), ensure_ascii=False)
+    end = ends(ceng, sid)[-1]
+    assert end["status"] == "error" and word in end["error"] and end["error"].startswith("Codex가 ")
+
+
+def test_lost_failed_and_crash(ceng, crepo, tmp_path):
+    """`no rollout found` → id 비우고 알림 뒤 한 번 새로 · turn.failed → 오류 턴(까닭 글) · 줄 없이 죽으면 코드."""
+    sid = new(ceng, crepo, "처음")
+    old = ceng.engine.store.session(sid)["claude_session_id"]
+    send(ceng, sid, "#lost 이어서")
+    assert "이전 Codex 대화를 찾지 못해 새로 시작해요" in [e["data"]["text"] for e in ceng.events(sid) if e["kind"] == "notice"]
+    assert ceng.engine.store.session(sid)["claude_session_id"] not in (None, old) and ends(ceng, sid)[-1]["status"] == "ok"
+    send(ceng, sid, "#fail")
+    end = ends(ceng, sid)[-1]
+    assert end["status"] == "error" and end["result"] == "usage limit reached"
+    send(ceng, sid, "#crash")
+    assert ends(ceng, sid)[-1]["error"] == "Codex가 코드 3로 끝났어요"
+
+
+def test_options_and_backend_row(ceng, crepo):
+    """model·effort·tf_root 거절 · `/v1/backends` 줄(레포에서 고름 · 동시 자리 씀 · 설명 줄에 빠진 기능)."""
+    for extra, err in (({"model": "o3"}, "bad_option"), ({"effort": "high"}, "bad_option"), ({"tf_root": "LEADER-1"}, "bad_backend")):
+        r = ceng.http.post("/v1/sessions", json={"repo_id": crepo["id"], "text": "x", "backend": "codex", **extra})
+        assert r.status_code == 400 and r.json()["error"] == err
+    b = next(x for x in ceng.get("/v1/backends") if x["name"] == "codex")
+    assert b["pick"] == "repo" and b["agent"] is True and b["options"] == [] and "선택지 카드·tf 도구가 없어요" in b["note"]
+
+
+# ── 진짜 codex(이 맥) ──
+
+@pytest.mark.live
+def test_live_codex_wire(cfg, tmp_path):  # noqa: F811
+    """진짜 codex로 두 턴(도구 한 번 + 이어 하기)."""
+    real = EngineConfig().codex_bin
+    if not all(os.path.exists(p) for p in shlex.split(real)):
+        pytest.skip("codex 없음")
+    cfg.codex_bin = real
+    eng = EngineRunner(cfg)
+    try:
+        rid = eng.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/demo")), "name": "demo"})["id"]
+        sid = eng.post("/v1/sessions", {"repo_id": rid, "backend": "codex",
+                                        "text": "README.md를 읽고 첫 줄만 그대로 답해. 다른 말은 하지 마."})["session"]["id"]
+        eng.wait_idle(sid, timeout=300)
+        eng.post(f"/v1/sessions/{sid}/messages", {"text": "방금 답을 한 번 더 똑같이 말해."})
+        eng.wait_idle(sid, timeout=300)
+        ev = eng.events(sid)
+        print("이벤트:", kinds(ev))
+        print("도구:", [e["data"] for e in ev if e["kind"] == "tool"])
+        print("글:", [e["data"]["text"] for e in ev if e["kind"] == "text"])
+        print("턴 끝:", [e["data"] for e in ev if e["kind"] == "turn_end"])
+        assert [e["data"]["status"] for e in ev if e["kind"] == "turn_end"] == ["ok", "ok"]
+        assert eng.engine.store.session(sid)["claude_session_id"]
+    finally:
+        eng.stop()

@@ -35,9 +35,10 @@ class Backend(Protocol):
 def _registry() -> dict[str, Backend]:
     from .bash import BashBackend
     from .claude import ClaudeBackend
+    from .codex import CodexBackend
     from .grok import GrokBackend
     from .openrouter import OpenRouterBackend
-    return {b.name: b for b in (ClaudeBackend(), GrokBackend(), OpenRouterBackend(), BashBackend())}
+    return {b.name: b for b in (ClaudeBackend(), GrokBackend(), CodexBackend(), OpenRouterBackend(), BashBackend())}
 
 
 BACKENDS: dict[str, Backend] = _registry()
