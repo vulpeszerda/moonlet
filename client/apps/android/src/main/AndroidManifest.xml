@@ -50,6 +50,17 @@
             </intent-filter>
         </service>
 
+        <!-- 그리핀 [+] 카메라(LEADER-549): 카메라 앱이 찍은 사진·동영상을 앱 캐시 camera 폴더에 쓰게 자리를 준다(ImagePicker.android.kt) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.camera"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/camera_paths" />
+        </provider>
+
         <receiver
             android:name=".update.InstallResultReceiver"
             android:exported="false" />

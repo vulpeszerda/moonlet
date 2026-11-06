@@ -379,6 +379,34 @@ def test_upload_send_and_read_file(eng, repo, tmp_path):
     assert eng.http.post(f"/v1/sessions/{sid}/messages", json={"text": "x", "files": ["../token"]}).json()["error"] == "bad_file"
 
 
+def test_chunked_video_upload_reaches_session(eng, repo, tmp_path, monkeypatch):
+    """LEADER-549: 큰 동영상은 앱이 조각으로 나눠 올린다 — 첫 조각은 /v1/uploads(전체 크기 size와 함께), 나머지는 append.
+    다 붙인 파일은 메시지와 함께 세션 업로드 폴더로 옮겨지고, 턴에 그 절대 경로를 알린다(이미지·파일과 같은 안내)."""
+    from moonlet_server.ccengine import runner
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "안녕"})["session"]["id"]
+    eng.wait_idle(sid)
+    parts = [b"\x00\x00\x00\x18ftypmp42" + b"a" * 100, b"b" * 100, b"c" * 7]
+    b64 = [base64.b64encode(p).decode() for p in parts]
+    first = eng.post("/v1/uploads", {"name": "동영상 1.mp4", "mime": "video/mp4", "data": b64[0], "size": sum(map(len, parts))})
+    for chunk in b64[1:]:
+        assert eng.post(f"/v1/uploads/{first['file_id']}/append", {"data": chunk}) == {"file_id": first["file_id"], "name": "동영상 1.mp4"}
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#attach", "files": [first["file_id"]]})
+    eng.wait_idle(sid)
+    moved = eng.cfg.data_dir / "uploads" / str(sid) / "1-동영상 1.mp4"
+    assert moved.read_bytes() == b"".join(parts)
+    assert f"- {moved}" in fake_calls(tmp_path)[-1]["prompt"]
+    # 한도: 전체 크기를 미리 알면 받기 전에, 이어 붙이다 넘으면 그 파일을 지우고 거절. 맡긴 적 없는 id에는 붙이지 않는다
+    monkeypatch.setattr(runner, "UPLOAD_MAX", 150)
+    r = eng.http.post("/v1/uploads", json={"name": "큰.mp4", "data": b64[1], "size": 151})
+    assert r.status_code == 413 and "MB까지" in r.json()["detail"]
+    st = eng.post("/v1/uploads", {"name": "큰.mp4", "data": b64[1]})
+    assert eng.http.post(f"/v1/uploads/{st['file_id']}/append", json={"data": b64[1]}).status_code == 413
+    assert not (eng.cfg.data_dir / "uploads" / "_staged" / st["file_id"]).exists()
+    assert eng.http.post("/v1/uploads/st_nope-x.mp4/append", json={"data": b64[2]}).json()["error"] == "bad_file"
+    monkeypatch.setattr(runner, "CHUNK_MAX", 50)  # 한 요청은 조각 한도까지
+    assert eng.http.post("/v1/uploads", json={"name": "x.mp4", "data": b64[1]}).status_code == 413
+
+
 def test_unknown_lines_and_subagents(eng, repo):
     sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#unknown"})["session"]["id"]
     eng.wait_idle(sid)

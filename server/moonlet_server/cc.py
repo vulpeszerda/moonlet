@@ -114,9 +114,14 @@ class EngineClient:
         """data: base64 그대로(image_picker 값). → {file_id, path, name}"""
         return self._req("POST", f"/v1/sessions/{sid}/files", {"name": name, "mime": mime, "data": data})
 
-    def stage(self, name: str, mime: str, data: str) -> dict:
-        """세션 없이 한 파일 맡기기(DV-432). → {file_id, name}. send·create_session의 files로 넘긴다."""
-        return self._req("POST", "/v1/uploads", {"name": name, "mime": mime, "data": data})
+    def stage(self, name: str, mime: str, data: str, size: int | None = None) -> dict:
+        """세션 없이 한 파일 맡기기(DV-432). → {file_id, name}. send·create_session의 files로 넘긴다.
+        큰 파일은 첫 조각만 싣고(size = 전체 크기) 나머지는 append로(LEADER-549)."""
+        return self._req("POST", "/v1/uploads", {"name": name, "mime": mime, "data": data, "size": size})
+
+    def append(self, file_id: str, data: str) -> dict:
+        """맡긴 파일 뒤에 다음 조각(base64)을 붙인다(LEADER-549). → {file_id, name}"""
+        return self._req("POST", f"/v1/uploads/{quote(file_id, safe='')}/append", {"data": data})
 
     def stop(self, sid: int) -> None:
         self._req("POST", f"/v1/sessions/{sid}/stop")

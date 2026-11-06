@@ -47,7 +47,8 @@ PAGE = 30
 FILES = "files"
 MAX_FILES = 20  # 렌더러 12: 한 파일씩 맡기므로 요청 크기와 상관없다(LEADER-470 "최소 20개")
 LEGACY_MAX_FILES = 4  # 렌더러 9~11: 한 요청에 base64로 다 싣는다 — Cloudflare 요청 한도(100MB) 안
-MAX_FILE_BYTES = 20 * 1024 * 1024  # 크기는 엔진 UPLOAD_MAX와 같게
+MAX_FILE_BYTES = 20 * 1024 * 1024  # 한 요청에 싣는 것(나누지 않은 파일 또는 조각 하나). 엔진 CHUNK_MAX와 같게
+CHUNK_BYTES = 8 * 1024 * 1024  # 큰 파일(동영상)을 나눠 올리는 조각 — base64로 ~11MB 요청(LEADER-549). 전체 한도는 엔진 UPLOAD_MAX(500MB)
 MENU_TITLE = "그리핀"  # 메뉴 이름(집주인 결정 UP-189). 안내 문구의 "Claude Code"는 도구 이름이라 그대로 둔다.
 STATUS = {
     "running": ("실행 중", "live"),
@@ -640,9 +641,10 @@ def delete_repo(ctx: UiContext):
 # ── 첨부(세션·새 세션 공통) ──
 
 def attach_picker(version: int) -> dict:
-    """입력창 [+]의 파일 붙이기. 렌더러 12는 고르는 즉시 한 파일씩 액션 upload로 맡긴다(20개), 그 아래는 base64를 한 번에(4개)."""
+    """입력창 [+]의 파일 붙이기. 렌더러 12는 고르는 즉시 한 파일씩 액션 upload로 맡긴다(20개), 그 아래는 base64를 한 번에(4개).
+    chunk: 이만큼씩 나눠 올려도 된다(LEADER-549 — 큰 동영상). 모르는 앱은 지금처럼 통째로 하나씩(20MB까지)."""
     if version >= SHEET_RENDERER:
-        return image_picker(FILES, label="파일 붙이기", max=MAX_FILES, accept="any", upload="upload")
+        return image_picker(FILES, label="파일 붙이기", max=MAX_FILES, accept="any", upload="upload", chunk=CHUNK_BYTES)
     return image_picker(FILES, label="파일 붙이기", max=LEGACY_MAX_FILES, accept="any")
 
 
@@ -663,23 +665,36 @@ def _file_ids(ctx: UiContext) -> list[str]:
     return ids
 
 
-def _stage(ctx: UiContext, item) -> dict:
+def _check_size(item) -> None:
+    """한 요청에 실린 것(파일 하나 또는 조각 하나)의 크기. 크기는 base64 길이로 어림한다(정확한 검사는 엔진)."""
     if not isinstance(item, dict) or not item.get("data"):
         raise UiError("파일을 읽지 못했어요")
     if len(str(item["data"])) * 3 // 4 > MAX_FILE_BYTES:
         raise UiError(f"파일 하나는 {MAX_FILE_BYTES // 1024 // 1024}MB까지예요")
-    return _call(_engine(ctx).stage, str(item.get("name") or "file")[:200], str(item.get("mime") or "")[:200], str(item["data"]))
+
+
+def _stage(ctx: UiContext, item) -> dict:
+    _check_size(item)
+    size = item.get("size") if isinstance(item.get("size"), int) else None
+    return _call(_engine(ctx).stage, str(item.get("name") or "file")[:200], str(item.get("mime") or "")[:200], str(item["data"]),
+                 size)
 
 
 @ui_action("admin.cc/session", "upload")
 @ui_action("admin.cc/new", "upload")
 def upload(ctx: UiContext):
-    """렌더러 12 입력창이 고른 파일을 하나씩 맡긴다: form[files] = [그 파일 하나]. → 명령 attached(앱이 그 파일 자리에 id를 둔다)."""
+    """렌더러 12 입력창이 고른 파일을 하나씩 맡긴다: form[files] = [그 파일 하나]. → 명령 attached(앱이 그 파일 자리에 id를 둔다).
+    나눠 올리면(attach.chunk) 첫 조각은 {name, mime, size, data}, 다음 조각부터는 {file_id(첫 조각이 받은 id), data}."""
     _owner_only(ctx)
     value = ctx.form.get(FILES)
     if not isinstance(value, list) or len(value) != 1:
         raise UiError("파일을 읽지 못했어요")
-    got = _stage(ctx, value[0])
+    item = value[0]
+    if isinstance(item, dict) and isinstance(item.get("file_id"), str) and item["file_id"]:
+        _check_size(item)
+        got = _call(_engine(ctx).append, item["file_id"], str(item["data"]))
+    else:
+        got = _stage(ctx, item)
     return [{"type": "attached", "id": FILES, "file_id": got["file_id"], "name": got["name"]}]
 
 

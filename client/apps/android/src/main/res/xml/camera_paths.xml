@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 그리핀 [+] 카메라가 찍은 사진·동영상 자리(앱 캐시의 camera 폴더만, LEADER-549) -->
+<paths>
+    <cache-path name="camera" path="camera/" />
+</paths>

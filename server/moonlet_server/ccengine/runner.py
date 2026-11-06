@@ -63,7 +63,8 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultracode")
 SPAWN_PER_MIN = 10  # moonlet-spawn: 1분에 새 세션 몇 개까지(엔진 전체)
 PEER_TEXT = 4000  # moonlet-sessions read: 글 하나 자르는 길이
 CHOICE_MAX, CHOICE_LEN = 10, 200
-UPLOAD_MAX = 20 * 1024 * 1024  # 올리는 파일 한 개(P3). 앱이 한 요청에 base64로 하나씩 실어 보낸다
+UPLOAD_MAX = 500 * 1024 * 1024  # 올리는 파일 한 개(P3·LEADER-549 휴대폰 동영상). 큰 파일은 앱이 조각으로 나눠 이어 붙인다
+CHUNK_MAX = 20 * 1024 * 1024  # 한 요청에 싣는 조각(또는 나누지 않은 파일) 하나 — 요청이 Cloudflare 한도(100MB)보다 한참 작게
 STAGED = "st_"  # 세션 없이 맡긴 파일 id 앞머리(DV-432 — 새 세션 화면은 세션을 만들기 전에 올린다)
 STAGED_TTL = 24 * 3600  # 쓰이지 않은 맡긴 파일을 지우는 나이
 FILE_MAX = 50 * 1024 * 1024  # 받는 파일 한 개(설계 5.1)
@@ -462,10 +463,13 @@ class Engine:
         """moonlet-files로 보낸 파일의 복사본(DV-436). 보낸 뒤 원본을 지워도 [받기]가 된다."""
         return self.cfg.data_dir / "outbox" / str(sid)
 
-    def stage(self, name: str, data: bytes) -> dict:
+    def stage(self, name: str, data: bytes, size: int | None = None) -> dict:
         """세션 없이 파일 하나를 맡긴다(DV-432). 앱은 파일을 고르는 즉시 하나씩 올리고, 보낼 때 id만 실어 보낸다 —
-        한 요청에 여러 파일을 base64로 싣던 때는 개수를 4개로 묶어 둬야 했다. send_message가 세션 폴더로 옮긴다."""
+        한 요청에 여러 파일을 base64로 싣던 때는 개수를 4개로 묶어 둬야 했다. send_message가 세션 폴더로 옮긴다.
+        큰 파일은 첫 조각만 여기로, 나머지는 append로 이어 붙인다. size: 앱이 아는 전체 크기 — 넘으면 받기 전에 거절한다."""
         _check_upload(data)
+        if size is not None and size > UPLOAD_MAX:
+            raise _too_big()
         d = self.cfg.data_dir / "uploads" / "_staged"
         d.mkdir(parents=True, exist_ok=True)
         old = time.time() - STAGED_TTL
@@ -477,6 +481,17 @@ class Engine:
         path = d / f"{STAGED}{os.urandom(8).hex()}-{safe}"
         path.write_bytes(data)
         return {"file_id": path.name, "name": safe}
+
+    def append(self, file_id: str, data: bytes) -> dict:
+        """맡긴 파일 뒤에 다음 조각을 붙인다(LEADER-549). 다 붙인 크기가 UPLOAD_MAX를 넘으면 그 파일을 지우고 거절한다."""
+        _check_upload(data)
+        path = self._staged_path(file_id)
+        if path.stat().st_size + len(data) > UPLOAD_MAX:
+            path.unlink(missing_ok=True)
+            raise _too_big()
+        with path.open("ab") as f:
+            f.write(data)
+        return {"file_id": file_id, "name": file_id.split("-", 1)[1]}
 
     def _staged_path(self, file_id: str) -> Path:
         path = self.cfg.data_dir / "uploads" / "_staged" / file_id
@@ -1141,10 +1156,15 @@ class Engine:
 
 
 def _check_upload(data: bytes) -> None:
+    """한 요청에 실린 것(조각 하나, 또는 나누지 않은 파일 하나)."""
     if not data:
         raise EngineError("empty", "빈 파일이에요", 400)
-    if len(data) > UPLOAD_MAX:
-        raise EngineError("too_big", f"파일 하나는 {UPLOAD_MAX // 1024 // 1024}MB까지 올릴 수 있어요", 413)
+    if len(data) > CHUNK_MAX:
+        raise EngineError("too_big", f"한 번에 {CHUNK_MAX // 1024 // 1024}MB까지 올릴 수 있어요 — 앱을 업데이트하면 더 큰 파일도 돼요", 413)
+
+
+def _too_big() -> EngineError:
+    return EngineError("too_big", f"파일 하나는 {UPLOAD_MAX // 1024 // 1024}MB까지 올릴 수 있어요", 413)
 
 
 def _safe_name(name: str) -> str:

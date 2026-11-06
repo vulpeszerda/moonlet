@@ -125,16 +125,35 @@ internal fun ServerSheet(command: JsonObject, scope: RenderScope, onDismiss: () 
     }
 }
 
+/** 입력창 [+] 시트의 타일 동작. null이면 그 타일을 숨긴다(그 기기에서 못 함 — 데스크톱은 카메라 없음). */
+internal data class PlusTiles(
+    val photo: (() -> Unit)? = null,
+    val video: (() -> Unit)? = null,
+    val gallery: (() -> Unit)? = null,
+    val files: (() -> Unit)? = null,
+) {
+    /** 누르면 시트를 먼저 닫고 연다. */
+    fun closingWith(close: () -> Unit) = PlusTiles(photo?.then(close), video?.then(close), gallery?.then(close), files?.then(close))
+
+    private fun (() -> Unit).then(close: () -> Unit): () -> Unit = { close(); this() }
+}
+
 /**
- * 입력창 [+] 시트(LEADER-470 #2): 위에 큰 타일(사진·파일) — 고르면 입력창 첨부로 —, 아래에 서버가 준 composer.menu.
- * 타일은 고를 수 있는 기기에서만(iOS·웹은 아직 없음). 카메라는 아직 없다.
+ * 입력창 [+] 시트(LEADER-470 #2): 위에 큰 타일 — 고르거나 찍으면 입력창 첨부로 —, 아래에 서버가 준 composer.menu.
+ * 타일(LEADER-549): 윗줄 사진 찍기 · 동영상 찍기(카메라가 있는 기기만, 지금은 Android), 아랫줄 사진·동영상 · 파일(iOS·웹은 아직 없음).
  */
 @Composable
-internal fun PlusSheetContent(onPhotos: (() -> Unit)?, onFiles: (() -> Unit)?, menu: List<JsonObject>, scope: RenderScope) {
-    if (onPhotos != null || onFiles != null) {
+internal fun PlusSheetContent(tiles: PlusTiles, menu: List<JsonObject>, scope: RenderScope) {
+    val all = listOfNotNull(
+        tiles.photo?.let { Triple(MoonletIcons.Camera, "사진 찍기", it) to "plus-camera" },
+        tiles.video?.let { Triple(MoonletIcons.Video, "동영상 찍기", it) to "plus-video" },
+        tiles.gallery?.let { Triple(MoonletIcons.Photo, "사진·동영상", it) to "plus-photos" },
+        tiles.files?.let { Triple(MoonletIcons.File, "파일", it) to "plus-files" },
+    )
+    // 한 줄에 둘씩 — 넷이 한 줄이면 폰 폭에서 "동영상 찍기"가 잘린다
+    all.chunked(2).forEach { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
-            onPhotos?.let { IconTile(MoonletIcons.Photo, "사진", it, Modifier.weight(1f).testTag("plus-photos")) }
-            onFiles?.let { IconTile(MoonletIcons.File, "파일", it, Modifier.weight(1f).testTag("plus-files")) }
+            row.forEach { (tile, tag) -> IconTile(tile.first, tile.second, tile.third, Modifier.weight(1f).testTag(tag)) }
         }
     }
     menu.forEach { UiNode(it, scope, Modifier.fillMaxWidth()) }

@@ -575,6 +575,17 @@ def test_upload_one_file_at_a_time_and_start_with_files_only(client):
     big = base64.b64encode(b"x" * (20 * 1024 * 1024 + 3)).decode()
     r = action(client, owner, "admin.cc/new", "upload", params={"r": "1"}, form={"files": [{"name": "big.bin", "data": big}]})
     assert r.status_code == 400 and "20MB" in r.json()["detail"]
+    # LEADER-549: 큰 동영상은 나눠 올린다 — 첫 조각(전체 크기 size와 함께) → 다음 조각은 그 id에 이어 붙이기
+    r = action(client, owner, "admin.cc/session", "upload", params={"s": "2"},
+               form={"files": [{"name": "VID_1.mp4", "mime": "video/mp4", "size": 300 * 1024 * 1024, "data": data}]})
+    vid = r.json()["effects"][0]["file_id"]
+    assert ("stage", "VID_1.mp4", "video/mp4", 300 * 1024 * 1024) in fake.calls
+    r = action(client, owner, "admin.cc/session", "upload", params={"s": "2"},
+               form={"files": [{"name": "VID_1.mp4", "mime": "video/mp4", "file_id": vid, "data": data}]})
+    assert r.json()["effects"] == [{"type": "attached", "id": "files", "file_id": vid, "name": "VID_1.mp4"}]
+    assert ("append", vid, len(data)) in fake.calls
+    r = action(client, owner, "admin.cc/session", "upload", params={"s": "2"}, form={"files": [{"file_id": vid, "data": big}]})
+    assert r.status_code == 400 and "20MB" in r.json()["detail"]  # 조각 하나도 한 요청 한도 안
     # 맡긴 id(20개)만으로 시작 — 글 없음
     ids = [{"name": f"p{i}.png", "mime": "image/png", "file_id": f"st_{i}-p{i}.png"} for i in range(20)]
     r = action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "", "files": ids})
@@ -587,7 +598,7 @@ def test_upload_one_file_at_a_time_and_start_with_files_only(client):
         ["claude", "grok", "codex", "opencode", "bash"]]
     c = new["composer"]
     assert c["style"] == "card" and c["send"] == {"type": "call", "name": "start", "args": {"r": 1}}
-    assert (c["attach"]["max"], c["attach"]["upload"], c["attach"]["accept"]) == (20, "upload", "any")
+    assert (c["attach"]["max"], c["attach"]["upload"], c["attach"]["accept"], c["attach"]["chunk"]) == (20, "upload", "any", 8 * 1024 * 1024)
     assert "무엇을 할까요?" in _texts(new)
     # 옛 링크(r 없음)는 레포를 고른다. 입력창을 모르는 앱(7)은 예전 글 칸 + [시작]
     assert any(n.get("type") == "chips" for n in walk(_screen(client, owner, "admin.cc/new", {}, "12").json()))
