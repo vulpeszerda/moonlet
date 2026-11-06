@@ -71,6 +71,9 @@ class Settings(BaseSettings):
     cc_watch: bool = True
     # 그리핀이 tf 지시를 보내는 노드(엔진 MOONLET_CC_TF_NODE와 같게, AR-32). 이 노드의 사람 앞 티켓을 연결된 대화로 돌려보낸다.
     cc_tf_node: str = "moonlet:/"
+    # '배포 상태' 화면의 배포 대기 변경(LEADER-533): 이 git 클론(운영은 배포 클론)의 origin/main을 fetch해
+    # 마지막 앱 게시 뒤 머지된 클라이언트 커밋을 보인다(release_queue.py). 비우면 목록을 보이지 않는다.
+    release_repo: str = str(SERVER_ROOT.parent)
 
     @property
     def vpn_dns_list(self) -> list[str]:

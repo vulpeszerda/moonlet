@@ -16,6 +16,7 @@ from .push import FcmPushSender, NullPushSender, PushSender
 from .rc import RemoteControl
 from .rc_local import LocalRcServer, ensure_token
 from .realtime import ConnectionHub
+from .release_queue import ReleaseQueue
 from .routers import admin, app_updates, auth, cc as cc_router, claude, features, me, messages, studio, tf as tf_router, ui, usage, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier
 from .tf import TfCli, TfWatcher
@@ -102,6 +103,7 @@ def create_app(
 
     app = FastAPI(title="Moonlet", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
+    app.state.release_queue = ReleaseQueue(settings.release_repo)
     app.state.google_verifier = google_verifier or GoogleIdTokenVerifier(settings.google_client_id_list)
 
     # 이용 기록은 CORS 안쪽에 둬서 브라우저 사전 요청(OPTIONS)은 남기지 않는다.
