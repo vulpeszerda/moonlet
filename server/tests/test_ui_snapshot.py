@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from moonlet_server import tools
 from moonlet_server.models import StudioSet
+from moonlet_server.release_queue import Change, Queue, ReleaseQueue
 from moonlet_server.releases import ReleaseStore
 from moonlet_server.ui.compat import downgrade
 from moonlet_server.ui.registry import SCREENS
@@ -30,7 +31,24 @@ from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 UI = {"X-Moonlet-UI": "13"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
-DEVICE = {"deploy.family": {"X-Moonlet-Client": "android/36/snapshot", "X-Moonlet-Release": "android"}}  # 그 화면을 연 기기
+DEVICE = {"deploy.family": {"X-Moonlet-Client": "android/36/snapshot", "X-Moonlet-Release": "android"},  # 그 화면을 연 기기
+          "deploy": {"X-Moonlet-Client": "desktop/38/snapshot", "X-Moonlet-Release": "desktop"}}
+
+
+class WaitingQueue(ReleaseQueue):
+    """배포 상태 화면의 '배포를 기다리는 변경' — 시험은 git 대신 고정 목록(실제 운영 커밋 제목 모양)."""
+
+    def __init__(self):
+        super().__init__("snapshot")
+
+    def pending(self):
+        now = time.time()
+        return Queue([
+            Change("a" * 40, "client: 그리핀 입력창 테두리를 옅게, 화면(세션) 전환에 짧은 페이드·밀기 (LEADER-532, DV-509) (#337)",
+                   now - 12 * 60, ("android", "desktop")),
+            Change("b" * 40, "client: 집 Wi-Fi에서 맥미니에 바로 붙는 주소 고르기(ServerRoute) 추가 (AR-36) (#335)",
+                   now - 95 * 60, ("android", "desktop")),
+        ])
 FAMILY = "family@example.com"  # crew(가족) 계정 — '전체' 화면에 메뉴가 알림·할 일 둘뿐이다
 SNAPSHOTS = [
     ("home", "home", {}),
@@ -39,6 +57,7 @@ SNAPSHOTS = [
     ("all.family", "home/all", {}),
     ("releases.family", "home/releases", {}),  # 업데이트 기록(LEADER-418): 게시 서버 기록 + 옛 기록
     ("deploy.family", "home/deploy", {}),  # 배포 상태(LEADER-533): 한 버전 뒤 Android 기기에서 연 모습(DEVICE)
+    ("deploy", "home/deploy", {}),  # 집주인: 배포를 기다리는 변경(WAITING) + '지금 배포'
     ("checklist", "checklist", {}),
     ("checklist-item", "checklist/item", {"id": ITEM}),
     ("checklist-add", "checklist/add", {}),
@@ -283,6 +302,7 @@ def render_snapshots(env, ui=UI):
     page = _post(client, owner, "checklist", {}).json()
     item = next(n["action"]["params"]["id"] for n in walk(page) if n.get("type") == "list_item")
     studio_ids = fill_studio(client, owner, family, family_id)
+    client.app.state.release_queue = WaitingQueue()
     store = ReleaseStore(client.app.state.settings.releases_dir)
     note = "화면을 벗어나 취소된 요청이 네트워크 오류로 잘못 표시되던 문제를 고쳤어요."
     # 0.1.35는 문구 없이 — 업데이트 기록에는 안 나오고 배포 상태의 '이 기기' 이름으로만 쓴다
