@@ -1,0 +1,22 @@
+# 집 Wi-Fi 직접 연결(LAN 프록시). https://lan.moonlet.stella-forge.com:8443 → Moonlet 서버 127.0.0.1:8790.
+# 인증서는 Let's Encrypt DNS-01(Cloudflare). 80 포트·평문 경로는 열지 않는다. 설계: AR-36.
+{
+	admin off
+	auto_https disable_redirects
+	storage file_system {
+		root /Users/stella/srv/moonlet/caddy/data
+	}
+}
+
+# bind를 두지 않는다 — 모든 인터페이스의 8443에서 받아, A 기록만 바꿔 다른 IP로 옮길 수 있게.
+lan.moonlet.stella-forge.com:8443 {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+		resolvers 1.1.1.1
+	}
+	# Moonlet 서버(8790)만 넘긴다. 다른 127.0.0.1 전용 포트는 넘기지 않는다.
+	reverse_proxy 127.0.0.1:8790 {
+		# LAN 기기가 이 헤더를 꾸며 VPN 노드 주소 판단(server/moonlet_server/routers/vpn.py)을 속이지 못하게
+		header_up -Cf-Connecting-Ip
+	}
+}
