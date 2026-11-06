@@ -41,13 +41,20 @@ if [ "$BUILD_WIN" = 1 ]; then
     fi
     TITLE="windows $VERSION_NAME ($NEXT_CODE)"
     echo "▶ $TITLE MSI 빌드 시작(GitHub Actions)"
-    (cd "$ROOT" && gh workflow run "$WORKFLOW" --ref main -f version_code="$NEXT_CODE" -f version_name="$VERSION_NAME")
-    RUN_ID=""
+    # 같은 제목의 묵은 실행(전에 끊긴 같은 버전 시도)을 잡지 않도록, 방금 트리거한 실행만 추적한다.
+    # gh는 트리거한 실행의 URL을 출력하므로 거기서 run id를 바로 뽑고,
+    # URL이 없으면(옛 gh) 트리거 시각 이후에 만들어진 같은 제목의 workflow_dispatch 실행만 찾는다.
+    STARTED_AT="$(date -u -v-10S +%Y-%m-%dT%H:%M:%SZ)"  # 이 맥과 GitHub 시계 차이 여유 10초
+    TRIGGER_OUT="$(cd "$ROOT" && gh workflow run "$WORKFLOW" --ref main -f version_code="$NEXT_CODE" -f version_name="$VERSION_NAME" 2>&1)" \
+        || { echo "$TRIGGER_OUT" >&2; echo "✘ 워크플로 트리거 실패" >&2; exit 1; }
+    echo "$TRIGGER_OUT"
+    RUN_ID="$(printf '%s\n' "$TRIGGER_OUT" | sed -nE 's#.*/actions/runs/([0-9]+).*#\1#p' | head -1)"
     for _ in $(seq 1 30); do
-        RUN_ID="$(cd "$ROOT" && gh run list --workflow "$WORKFLOW" --limit 10 --json databaseId,displayTitle \
-            --jq "[.[] | select(.displayTitle == \"$TITLE\")][0].databaseId // empty")"
         [ -n "$RUN_ID" ] && break
-        sleep 2
+        RUN_ID="$(cd "$ROOT" && gh run list --workflow "$WORKFLOW" --event workflow_dispatch --limit 10 \
+            --json databaseId,displayTitle,createdAt \
+            --jq "[.[] | select(.displayTitle == \"$TITLE\" and .createdAt >= \"$STARTED_AT\")] | sort_by(.createdAt) | last | .databaseId // empty")"
+        [ -n "$RUN_ID" ] || sleep 2
     done
     [ -n "$RUN_ID" ] || { echo "✘ 워크플로 실행을 찾지 못했습니다" >&2; exit 1; }
 fi
