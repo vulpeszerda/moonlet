@@ -276,7 +276,7 @@ internal class ServerScreenViewModel(
                     if (!navigate(route, params, quiet)) return
                 }
                 "back" -> back()
-                "reload" -> fetch(current, keepEdits = true, quiet = quiet)
+                "reload" -> fetch(current, keepEdits = true, pressed = quiet)
                 "render" -> command.obj("screen")
                     ?.let { runCatching { UiJson.decodeFromJsonElement<UiScreen>(it) }.getOrNull() }
                     ?.let { current.show(it, keepEdits = false) }
@@ -356,8 +356,9 @@ internal class ServerScreenViewModel(
         return true
     }
 
-    private suspend fun fetch(entry: UiEntry, keepEdits: Boolean, quiet: Boolean = false) {
-        val failure = load(entry, keepEdits, quiet)
+    /** [pressed]면 누른 자리가 로딩을 그리므로 위쪽 로딩만 끄고, 실패는 [quiet](배경 갱신)와 달리 알린다(LEADER-502). */
+    private suspend fun fetch(entry: UiEntry, keepEdits: Boolean, quiet: Boolean = false, pressed: Boolean = false) {
+        val failure = load(entry, keepEdits, quiet || pressed)
         // 배경 갱신 실패는 보던 화면을 둔 채 넘긴다 — 다음 갱신·새로고침이 다시 시도한다(#300). 보여줄 화면이 없을 때만 알린다.
         if (quiet && failure != null && entry.screen != null) return
         if (entry === current) error = failure
