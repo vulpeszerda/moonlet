@@ -179,10 +179,31 @@ CHAT_EVENTS = [
 BACKENDS = [
     {"name": "claude", "label": "Claude Code", "pick": "repo", "agent": True, "note": "레포에서 코드를 읽고 고쳐요",
      "options": ["model", "effort"]},
+    {"name": "grok", "label": "grok", "pick": "repo", "agent": True, "options": [],
+     "note": "xAI grok 코딩 에이전트 · 묻지 않고 바로 실행해요(자동 승인) · 항상 새 worktree에서 해요 · "
+             "비밀 폴더·tf를 건드리면 턴을 끊지만 이미 읽은 뒤일 수 있어요 · 레포 내용이 xAI로 가요"},
     {"name": "openrouter", "label": "OpenRouter 채팅", "pick": "model", "agent": False,
      "note": "여러 회사의 AI 모델과 대화해요 · 파일 작업·tf 지시는 못 해요", "options": ["model", "system_prompt"]},
     {"name": "bash", "label": "bash", "pick": "repo", "agent": False,
      "note": "맥의 셸에서 명령을 바로 실행해요 · ssh로 들어간 것과 같아요(막는 폴더 없음) · 레포 폴더에서 시작해요", "options": []},
+]
+# grok 세션(AR-34 PR-4): 처음부터 worktree · 도구 이름은 claude 이름으로 바뀌어 온다 · 뒤 그물이 끊은 턴(실제 엔진 이벤트 꼴, test_cc_grok)
+GROK_SESSION = {**_s(16, "README 고쳐 줘", "idle", "", 90, workspace="worktree", branch="moonlet/16"), "backend": "grok"}
+GROK_EVENTS = [
+    _ev(1, "user", {"text": "README 첫 줄을 더 알아보기 쉽게 고쳐 줘"}, 16),
+    _ev(2, "notice", {"text": "worktree `/Users/stella/srv/moonlet/worktrees/moonlet/16`(브랜치 `moonlet/16`)에서 이어서 해요",
+                      "worktree": "/Users/stella/srv/moonlet/worktrees/moonlet/16"}, 16),
+    _ev(3, "turn_start", {"model": "grok-code", "claude_session_id": "0b6c…"}, 16),
+    _ev(4, "tool", {"id": "g1", "name": "Read", "summary": "README.md"}, 16),
+    _ev(5, "tool_result", {"id": "g1", "ok": True, "summary": "# Moonlet"}, 16),
+    _ev(6, "tool", {"id": "g2", "name": "Edit", "summary": "/Users/stella/srv/moonlet/worktrees/moonlet/16/README.md",
+                    "path": "/Users/stella/srv/moonlet/worktrees/moonlet/16/README.md"}, 16),
+    _ev(7, "tool_result", {"id": "g2", "ok": True, "summary": "ok"}, 16),
+    _ev(8, "text", {"text": "첫 줄을 **Moonlet — 집주인과 가족의 앱**으로 바꿨어요."}, 16),
+    _ev(9, "turn_end", {"status": "ok", "result": "…", "duration_ms": 5900, "cost_usd": 0.0185}, 16),
+    _ev(10, "user", {"text": "배포 키도 확인해 줘"}, 16),
+    _ev(11, "tool", {"id": "g3", "name": "Bash", "summary": "ls ~/srv/moonlet/secrets"}, 16),
+    _ev(12, "turn_end", {"status": "error", "error": "grok이 비밀 폴더 `/Users/stella/srv/moonlet/secrets`를 건드리려 해서 이 턴을 끊었어요"}, 16),
 ]
 # bash 세션(AR-34 PR-3): 한 메시지 = 명령 하나. 출력은 코드 블록 text 이벤트, turn_end에 종료 코드·notify(backends/bash.py 꼴)
 BASH_SESSION = {**_s(15, "git status", "idle", "", 120), "backend": "bash", "context_tokens": None, "context_window": None}
@@ -267,7 +288,7 @@ class FakeEngine:
     def session(self, sid):
         self._go("session", sid)
         s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
-                              TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION] if s["id"] == sid), None)
+                              TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION] if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
         return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": ASKS.get(sid, [])}
@@ -300,6 +321,8 @@ class FakeEngine:
             return TF_ASK_EVENTS[-limit:]
         if sid == 15:
             return BASH_EVENTS[-limit:]
+        if sid == 16:
+            return GROK_EVENTS[-limit:]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)

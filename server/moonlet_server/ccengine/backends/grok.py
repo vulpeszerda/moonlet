@@ -1,0 +1,246 @@
+"""grok backend: `grok` CLI(xAI Grok Build) 한 턴을 헤드리스로 돈다(이크란 `core/grok_runner.py`·`grok_context.py`, AR-34 4.3).
+
+- 띄우기: `grok --single=<글> --output-format streaming-messages-json --always-approve [--rules R] [--resume <UUID>]`.
+  프롬프트는 argv로만(stdin 입력이 없다 — 닫는다). `=`를 붙여 `-`로 시작하는 글도 옵션으로 오인되지 않는다.
+- 이어 하기: 첫 턴은 UUID 없이. `system/init`의 session_id를 `claude_session_id` 칸에 적고 다음 턴부터 `--resume <UUID>`.
+  stderr에 `Failed to restore session`과 (`404`|`Not Found`)가 함께 있을 때만 기록이 사라진 것으로 보고 id를 비워 한 번 새로 돈다.
+- 와이어는 claude `stream-json`과 같은 모양이라 `parser.parse_line`을 그대로 쓴다. 넘기기 전 도구 이름·입력 키를 claude 이름으로 바꾼다.
+- 항상 세션 전용 worktree에서 돈다(첫 쓰기 질문을 걸 훅이 없고, grok 대화는 처음 태어난 폴더에 묶인다).
+- 샌드박스는 쓰지 않는다(UP-193 B). 대신 도구 줄을 보고 비밀 폴더·tf 상태 폴더 쓰기·셸 tf 지시면 그 턴을 끊는다(`gate.grok_cut`).
+  끊기는 도구가 이미 돈 뒤일 수 있다 — 집주인이 알고 고른 한계다.
+- 스킬 목록·워커 안내는 `--rules`로(MCP·`--plugin-dir`이 없다). 스킬이 부르는 훅 API용 env는 주되, tf 창구는 엔진이 claude만 받는다.
+"""
+
+import asyncio
+import contextlib
+import json
+import os
+import shlex
+import time
+from pathlib import Path
+
+from ..gate import grok_cut
+from ..parser import parse_line
+
+TOOL_ALIASES = {  # grok 도구 이름 → claude 이름(이크란 _TOOL_ALIASES 그대로)
+    "run_terminal_command": "Bash",
+    "read_file": "Read",
+    "search_replace": "Edit",
+    "grep": "Grep",
+    "list_dir": "Glob",
+    "web_search": "WebSearch",
+    "web_fetch": "WebFetch",
+    "spawn_subagent": "Task",
+}
+INPUT_ALIASES = {"read_file": {"target_file": "file_path"}}
+RESUME_LOST = "Failed to restore session"
+RESUME_LOST_HINTS = ("404", "Not Found")
+SKIP_SKILLS = frozenset({"griffin-tf"})  # MCP 도구가 있어야 하는 스킬
+GROK_NOTE = """## grok 세션에서 다른 점
+- 이 세션은 Claude Code가 아니라 grok으로 돈다. 위에 나온 `mcp__…` 도구(선택지·tf)는 없다.
+  집주인에게 고를 것을 낼 때는 번호 목록 글로 쓰고 답을 기다려라.
+- tf에 일을 맡기거나 답하는 일은 이 세션에서 하지 않는다. 필요하면 집주인에게 Claude Code 세션에서 하라고 알려라.
+- 이 세션은 처음부터 전용 worktree(브랜치 `moonlet/<세션 번호>`)에서 돈다. 작업 폴더를 옮기지 마라.
+- 엔진이 도구 호출을 지켜본다. 비밀 폴더 `~/srv/moonlet/secrets`를 건드리거나, tf 상태 폴더(`.taskforce`)에 쓰거나,
+  셸로 `taskforce`·`tf`를 부르면 그 턴을 바로 끊는다."""
+_STDOUT_LIMIT = 10 * 1024 * 1024
+
+
+def normalize(msg: dict) -> list[tuple[str, dict]]:
+    """assistant 줄의 tool_use 이름·입력 키를 claude 것으로 바꾼다(제자리). 바꾼 (이름, 입력) 목록 — 하위 작업 안 것도."""
+    if msg.get("type") != "assistant":
+        return []
+    uses = []
+    for c in (msg.get("message") or {}).get("content") or []:
+        if not isinstance(c, dict) or c.get("type") != "tool_use":
+            continue
+        raw = str(c.get("name") or "")
+        inp = c.get("input") if isinstance(c.get("input"), dict) else {}
+        keys = INPUT_ALIASES.get(raw)
+        if keys:
+            inp = {keys.get(k, k): v for k, v in inp.items()}
+        c["name"], c["input"] = TOOL_ALIASES.get(raw, raw), inp
+        uses.append((c["name"], inp))
+    return uses
+
+
+def build_argv(grok_bin: str, prompt: str, rules: str, resume_id: str | None, model: str | None = None) -> list[str]:
+    argv = [*shlex.split(grok_bin), f"--single={prompt}", "--output-format", "streaming-messages-json", "--always-approve"]
+    if model:
+        argv += ["--model", model]
+    if rules:
+        argv += ["--rules", rules]
+    if resume_id:
+        argv += ["--resume", resume_id]
+    return argv
+
+
+def resume_lost(stderr: str) -> bool:
+    return RESUME_LOST in stderr and any(h in stderr for h in RESUME_LOST_HINTS)
+
+
+class GrokBackend:
+    name, label, pick, agent = "grok", "grok", "repo", True
+    note = ("xAI grok 코딩 에이전트 · 묻지 않고 바로 실행해요(자동 승인) · 항상 새 worktree에서 해요 · "
+            "비밀 폴더·tf를 건드리면 턴을 끊지만 이미 읽은 뒤일 수 있어요 · 레포 내용이 xAI로 가요")
+    options = ()
+    joiner = "\n\n"
+
+    def message(self, text: str, paths: list[Path]) -> str:
+        from .claude import ClaudeBackend
+        return ClaudeBackend().message(text, paths)  # 올린 파일은 절대 경로로 알린다(grok도 파일을 읽는다)
+
+    def check(self, engine, fields: dict) -> dict:
+        from ..runner import EngineError
+        if fields.get("model"):  # 처음에는 grok CLI 기본 모델만(AR-34 4.3)
+            raise EngineError("bad_option", "grok 세션은 model을 받지 않아요", 400)
+        return fields
+
+    def summary(self, engine, s: dict) -> dict:
+        return {}
+
+    async def interrupt(self, engine, turn) -> None:
+        await engine._kill(turn)
+
+    async def teardown(self, engine, sid: int) -> None:
+        pass  # worktree는 claude처럼 남긴다
+
+    def rules(self, engine) -> str:
+        from .. import worker
+        w = engine.cfg.worker
+        return "\n\n".join(x for x in (worker.base_context(w), GROK_NOTE, worker.skill_catalog(worker.plugin_dirs(w), SKIP_SKILLS)) if x)
+
+    # ── 한 턴 ──
+    async def run_turn(self, engine, sid: int, prompt: str, files: list[Path]) -> None:
+        from ..runner import RECOVER_NOTE, REOPEN_NOTE, REOPENED, Turn
+        s = engine._session(sid)
+        turn = Turn(engine.store.add_turn(sid), sid)
+        engine.turns[sid] = turn
+        engine._state(sid, "running", turn.id)
+        try:
+            if not (s["workspace"] == "worktree" and s["worktree_path"] and Path(s["worktree_path"]).is_dir()):
+                await engine._make_worktree(sid, turn.id)
+                s = engine._session(sid)
+                if s["workspace"] != "worktree":  # main으로 물러나지 않는다 — 묻지 않고 main을 고치게 되므로
+                    engine._end(turn, {"status": "error", "error": "grok은 worktree에서만 돌아요. worktree를 만들지 못해 멈췄어요"})
+                    return
+            recover = s["recover_pending"]
+            if recover == REOPENED:
+                prompt = f"{REOPEN_NOTE.format(cwd=s['worktree_path'])}\n\n{prompt}"
+            elif recover:
+                prompt = f"{RECOVER_NOTE}\n\n{prompt}"
+            outcome = await self._drive(engine, turn, s, prompt, s["claude_session_id"])
+            if outcome == "lost":
+                engine.store.update_session(sid, claude_session_id=None, started=0)
+                engine.emit(sid, turn.id, "notice", {"text": "이전 grok 대화를 찾지 못해 새로 시작해요"})
+                outcome = await self._drive(engine, turn, engine._session(sid), prompt, None)
+            if outcome != "abandoned":
+                engine.store.update_session(sid, recover_pending=0)
+        finally:
+            engine.turns.pop(sid, None)
+            if not engine.closing:
+                engine._live(sid, force=True)
+
+    async def _drive(self, engine, turn, s: dict, prompt: str, resume_id: str | None) -> str:
+        """"done" | "abandoned" | "lost"(이어 갈 기록이 사라짐 — id가 있을 때만)."""
+        from ..runner import _elapsed, build_env
+        from .. import worker
+        sid, cfg = turn.session_id, engine.cfg
+        env = build_env(dict(os.environ), {  # 스킬(moonlet-files 등)이 엔진 훅 API에 닿는 값 — 보호 경로·tf는 엔진이 막는다
+            "MOONLET_CC_URL": f"http://127.0.0.1:{cfg.port}",
+            "MOONLET_CC_HOOK_TOKEN": engine.hook_token,
+            "MOONLET_CC_SESSION": str(sid),
+            "MOONLET_CC_TURN": str(turn.id),
+            "MOONLET_CC_TOOL": str(worker.TOOL),
+        })
+        argv = build_argv(cfg.grok_bin, prompt, self.rules(engine), resume_id)
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *argv, cwd=s["worktree_path"], env=env, start_new_session=True, limit=_STDOUT_LIMIT,
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+        except OSError as e:
+            engine._end(turn, {"status": "error", "error": f"grok을 띄우지 못했어요: {e}"})
+            return "done"
+        turn.proc = proc
+        stderr = bytearray()
+
+        async def read_err():
+            async for chunk in proc.stderr:
+                if len(stderr) < 8000:
+                    stderr.extend(chunk)
+
+        err_task = asyncio.create_task(read_err())
+        got_text, result, cut = False, None, None
+        protected = [str(p) for p in cfg.protected_dirs]
+
+        async def read_out():
+            nonlocal got_text, result, cut
+            async for raw in proc.stdout:
+                if turn.abandoned or cut:
+                    continue
+                try:
+                    msg = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                uses = normalize(msg)
+                for kind, data in parse_line(json.dumps(msg, ensure_ascii=False)):
+                    if kind == "delta":
+                        turn.text += data["text"]
+                        engine._live(sid)
+                    elif kind == "subagent":
+                        turn.subagents += 1
+                        engine._live(sid)
+                    elif kind == "turn_end":
+                        result = data
+                    elif kind not in ("context", "compacted", "task"):
+                        if kind == "turn_start":
+                            engine.store.update_session(sid, started=1, claude_session_id=data.get("claude_session_id"))
+                        elif kind == "text":
+                            got_text, turn.text = True, ""
+                        elif kind == "tool":
+                            turn.tool = data["name"]
+                        elif kind == "tool_result":
+                            turn.tool = None
+                        elif kind == "todos":
+                            turn.todos = data["items"]
+                        engine.emit(sid, turn.id, kind, data)
+                for name, inp in uses:  # 뒤 그물(UP-193 B): 하위 작업 안 도구도 본다
+                    cut = grok_cut(name, inp, protected, str(cfg.tf_state_dir))
+                    if cut:
+                        await engine._kill(turn)
+                        return
+
+        timed_out = False
+        remaining = max(1.0, cfg.turn_timeout - (time.time() - turn.started))
+        try:
+            await asyncio.wait_for(read_out(), remaining)
+        except TimeoutError:
+            timed_out = True
+            await engine._kill(turn)
+        code = await proc.wait()
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(err_task, 2)
+        turn.proc = None
+        err = stderr.decode("utf-8", "replace").strip()
+
+        if turn.abandoned:
+            if not engine.closing:
+                engine.store.end_turn(turn.id, "stopped", abandoned=True)
+            return "abandoned"
+        if cut:  # 까닭은 턴 끝 오류 줄 하나로 보인다
+            engine._end(turn, {"status": "error", "error": cut})
+            return "done"
+        if timed_out:
+            engine._end(turn, {"status": "error", "error": f"턴이 {_elapsed(cfg.turn_timeout)}를 넘어 멈췄어요"})
+            return "done"
+        if result is None and resume_id and code and resume_lost(err):
+            return "lost"
+        if result is None:
+            result = {"status": "error", "error": err[-300:] or f"grok이 코드 {code}로 끝났어요"}
+        elif result.get("status") == "ok" and not got_text and not result.get("result"):
+            engine.emit(sid, turn.id, "notice", {"text": "grok이 빈 답을 보냈어요"})
+        engine._end(turn, result)
+        return "done"

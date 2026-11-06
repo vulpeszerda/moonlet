@@ -570,8 +570,9 @@ def test_upload_one_file_at_a_time_and_start_with_files_only(client):
     assert action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": ""}).status_code == 400
     # 새 세션 화면: 레포가 정해진 입력창(카드 + 파일 붙이기), 빈 세션 인사말
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()
-    # 레포에서 도는 backend 칩: Claude Code · bash(AR-34 PR-3). 레포는 정해져 있어 레포 칩은 없다
-    assert new["subtitle"] == "moonlet" and [[o["value"] for o in n["options"]] for n in walk(new) if n.get("type") == "chips"] == [["claude", "bash"]]
+    # 레포에서 도는 backend 칩: Claude Code · grok · bash(AR-34 PR-3·4). 레포는 정해져 있어 레포 칩은 없다
+    assert new["subtitle"] == "moonlet" and [[o["value"] for o in n["options"]] for n in walk(new) if n.get("type") == "chips"] == [
+        ["claude", "grok", "bash"]]
     c = new["composer"]
     assert c["style"] == "card" and c["send"] == {"type": "call", "name": "start", "args": {"r": 1}}
     assert (c["attach"]["max"], c["attach"]["upload"], c["attach"]["accept"]) == (20, "upload", "any")
@@ -663,11 +664,15 @@ def test_repo_backend_chips_only_when_table_has_more(client):
     from cc_fixtures import BACKENDS
 
     owner = login(client, OWNER)
-    grok = {"name": "grok", "label": "grok", "pick": "repo", "agent": True, "note": "자동 승인 · worktree에서만", "options": ["model"]}
-    fake = client.app.state.cc = FakeEngine(backends=[*BACKENDS, grok])
+    alone = client.app.state.cc = FakeEngine(backends=[b for b in BACKENDS if b["name"] in ("claude", "openrouter")])
+    assert not any(n.get("type") == "chips" for n in walk(_screen(client, owner, "admin.cc/new", {"r": "1"}).json()))
+    assert alone.calls
+    fake = client.app.state.cc = FakeEngine()
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}).json()
     chips_ = next(n for n in walk(new) if n.get("type") == "chips")
-    assert [o["value"] for o in chips_["options"]] == ["claude", "bash", "grok"] and "grok: 자동 승인 · worktree에서만" in _texts(new)
+    grok_note = next(b["note"] for b in BACKENDS if b["name"] == "grok")
+    assert [o["value"] for o in chips_["options"]] == ["claude", "grok", "bash"] and f"grok: {grok_note}" in _texts(new)
+    assert "자동 승인" in grok_note and "xAI" in grok_note  # 화면에 자동 승인 알림(UP-193)
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "x", "backend": "grok"})
     assert ("create_session", 1, "x", [], {"backend": "grok"}) in fake.calls
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "y", "backend": "claude"})
@@ -687,6 +692,19 @@ def test_bash_session_screen_has_no_claude_only_controls(client):
     assert r.status_code == 400 and not [x for x in fake.calls if x[0] == "send"]
     old = _screen(client, owner, "admin.cc/session", {"s": "15"}, "10").json()  # 렌더러 10~11 머리 줄: [바꾸기] 없음
     assert "바꾸기" not in _texts(old) and "bash" in _texts(old)
+
+
+def test_grok_session_screen_says_auto_approve_and_has_no_tf(client):
+    """grok 세션(AR-34 PR-4, UP-193): 부제에 'grok · 자동 승인' · 끊은 턴의 알림이 보임 · 모델 칩·[tf에 맡기기]·tf 칩 없음 · 첨부는 됨."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    s = _screen(client, owner, "admin.cc/session", {"s": "16"}, "12").json()
+    assert "grok · 자동 승인" in s["subtitle"]
+    c = s["composer"]
+    assert c.get("tools") is None and c.get("attach") is not None
+    assert "tf에 맡기기" not in _texts(s) and any("이 턴을 끊었어요" in t for t in _texts(s))
+    assert not [x for x in fake.calls if x[0] == "tf_links"]
+    assert action(client, owner, "admin.cc/session", "tf_delegate", params={"s": "16"}).status_code == 400
 
 
 def test_file_link_expiry_and_signature():

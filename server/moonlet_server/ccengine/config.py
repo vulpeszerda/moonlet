@@ -50,6 +50,10 @@ class EngineConfig:
     # bash 세션(AR-34 4.5): 따로 띄운 tmux 서버. launchd로 뜬 엔진의 PATH에 /opt/homebrew/bin이 없을 수 있어 절대 경로.
     tmux_bin: str = "/opt/homebrew/bin/tmux"
     tmux_server: str = ""  # 비우면 tmux_socket(운영 data_dir이면 moonlet-cc)
+    # grok 세션(AR-34 4.3). 같은 까닭으로 절대 경로. 로그인은 이 맥 사용자 ~/.grok(이크란과 같이 씀).
+    grok_bin: str = str(HOME / ".local/bin/grok")
+    # grok이 쓰면 턴을 끊는 tf 인스턴스 상태 폴더(UP-193 B — tf 지시가 확인 카드 없이 나가지 않게)
+    tf_state_dir: Path = HOME / "workspace/moonlet/.taskforce"
 
     @classmethod
     def from_env(cls) -> "EngineConfig":
@@ -69,6 +73,7 @@ class EngineConfig:
         c.openrouter_key_file = _path("MOONLET_CC_OPENROUTER_KEY_FILE", c.openrouter_key_file)
         c.tmux_bin = os.environ.get("MOONLET_CC_TMUX_BIN") or c.tmux_bin
         c.tmux_server = os.environ.get("MOONLET_CC_TMUX_SERVER") or c.tmux_server
+        c.grok_bin = os.environ.get("MOONLET_CC_GROK_BIN") or c.grok_bin
         return c
 
     @property

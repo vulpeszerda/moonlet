@@ -1,0 +1,247 @@
+"""그리핀 grok backend(AR-34 PR-4): 이크란 `grok_runner`·`grok_context`와 같아야 하는 동작(AR-34 7절 grok 표)과
+Moonlet에서 새로 생긴 동작(항상 worktree · 뒤 그물 끊기 · tf 창구 막기).
+
+가짜 grok(`fake_grok.py`)으로 돈다. `pytest -m live tests/test_cc_grok.py`면 이 맥의 진짜 grok으로 두 턴을 돌려
+와이어 모양(글자 조각 stream_event를 내는지, 도구 이름)을 찍는다 — 레포 내용 대신 빈 시험 레포만 xAI로 간다.
+"""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from moonlet_server.ccengine import worker
+from moonlet_server.ccengine.backends import grok as gb
+from moonlet_server.ccengine.config import EngineConfig
+from moonlet_server.ccengine.gate import grok_cut, tf_command
+
+from test_ccengine import EngineRunner, cfg, git_repo, kinds  # noqa: F401 — cfg 픽스처를 이 파일에서도 쓴다
+
+FAKE = Path(__file__).with_name("fake_grok.py")
+HOME = os.path.expanduser("~")
+
+
+@pytest.fixture
+def geng(cfg, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MOONLET_FAKE_GROK_LOG", str(tmp_path / "grok.log"))
+    monkeypatch.setenv("MOONLET_FAKE_GROK_TF_STATE", str(tmp_path / "tfstate"))
+    cfg.grok_bin = f"{sys.executable} {FAKE}"
+    cfg.tf_state_dir = tmp_path / "tfstate"
+    r = EngineRunner(cfg)
+    yield r
+    r.stop()
+
+
+@pytest.fixture
+def grepo(tmp_path, geng):
+    return geng.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/demo")), "name": "demo"})
+
+
+def calls(tmp_path) -> list[dict]:
+    f = tmp_path / "grok.log"
+    return [json.loads(ln) for ln in f.read_text().splitlines()] if f.exists() else []
+
+
+def new(geng, grepo, text):
+    sid = geng.post("/v1/sessions", {"repo_id": grepo["id"], "text": text, "backend": "grok"})["session"]["id"]
+    geng.wait_idle(sid)
+    return sid
+
+
+def send(geng, sid, text):
+    geng.post(f"/v1/sessions/{sid}/messages", {"text": text})
+    geng.wait_idle(sid)
+
+
+def ends(geng, sid):
+    return [e["data"] for e in geng.events(sid) if e["kind"] == "turn_end"]
+
+
+# ── 순수 함수 ──
+
+def test_argv_shape():
+    """#1: `--single=` 붙인 꼴 · 출력 형식 · 자동 승인 · 모델·규칙·이어 하기는 있을 때만."""
+    assert gb.build_argv("grok", "-n 안녕", "", None) == [
+        "grok", "--single=-n 안녕", "--output-format", "streaming-messages-json", "--always-approve"]
+    argv = gb.build_argv("/x/grok", "p", "규칙", "u-1", model="grok-4")
+    assert argv[-6:] == ["--model", "grok-4", "--rules", "규칙", "--resume", "u-1"]
+
+
+def test_tool_name_normalization():
+    """#3: 이크란 표 그대로 · read_file의 target_file → file_path · 표에 없는 이름은 그대로."""
+    pairs = {"run_terminal_command": "Bash", "read_file": "Read", "search_replace": "Edit", "grep": "Grep", "list_dir": "Glob",
+             "web_search": "WebSearch", "web_fetch": "WebFetch", "spawn_subagent": "Task", "edit_notebook": "edit_notebook"}
+    for raw, want in pairs.items():
+        msg = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": raw, "input": {"target_file": "a"}}]}}
+        (name, inp), = gb.normalize(msg)
+        assert name == want and msg["message"]["content"][0]["name"] == want
+        assert inp == ({"file_path": "a"} if raw == "read_file" else {"target_file": "a"})
+    assert gb.normalize({"type": "user"}) == []
+
+
+def test_resume_lost_needs_404():
+    """#4: `Failed to restore session`과 (404 | Not Found)가 함께 있을 때만 기록이 사라진 것."""
+    assert gb.resume_lost("Error: Failed to restore session from remote: 404 Not Found")
+    assert gb.resume_lost("Failed to restore session: Not Found")
+    assert not gb.resume_lost("Failed to restore session from remote: 503")
+    assert not gb.resume_lost("404 Not Found")
+
+
+def test_skill_catalog(tmp_path):
+    """#8: SKILL.md 앞머리의 name·description · 이름순 · 같은 이름은 먼저 나온 폴더 · 뺄 스킬 · 없으면 빈 글 · 정해진 머리글."""
+    def skill(root, folder, name, desc):
+        d = root / "skills" / folder
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {desc}\n---\n본문\n")
+    a, b = tmp_path / "a", tmp_path / "b"
+    skill(a, "zeta", "zeta", "제타")
+    skill(a, "alpha", "alpha", "알파")
+    skill(a, "tf", "griffin-tf", "tf 도구")
+    skill(b, "alpha2", "alpha", "덮이면 안 됨")
+    skill(b, "beta", "beta", "베타")
+    (a / "skills" / "nofile").mkdir()
+    out = worker.skill_catalog([str(a), str(b), str(tmp_path / "없음")], frozenset({"griffin-tf"}))
+    assert out.startswith(worker.SKILL_HEAD)
+    names = [ln.split("`")[1] for ln in out.splitlines() if ln.startswith("- `")]
+    assert names == ["alpha", "zeta", "beta"] and "덮이면 안 됨" not in out and "griffin-tf" not in out
+    assert f"SKILL.md: `{(a / 'skills/alpha/SKILL.md').resolve()}`" in out
+    assert worker.skill_catalog([str(tmp_path / "없음")]) == ""
+    # 실제 그리핀 스킬: griffin-tf만 빠지고 넷이 들어간다
+    real = worker.skill_catalog(worker.plugin_dirs(tmp_path / "worker"), gb.SKIP_SKILLS)
+    assert [ln.split("`")[1] for ln in real.splitlines() if ln.startswith("- `")] == [
+        "moonlet-files", "moonlet-schedule", "moonlet-sessions", "moonlet-spawn"]
+
+
+def test_tf_command_and_grok_cut():
+    """뒤 그물(UP-193 B): 비밀 폴더는 읽기도 · 셸 tf/taskforce 지시 · tf 상태 폴더 쓰기만(읽기는 둔다)."""
+    for c in ["tf send /Leader x", "cd a && .venv/bin/tf send x", "FOO=1 taskforce human send", "env -i tf show X",
+              "uv run tf send", "echo $(tf inbox)", "bash -c 'tf send /Leader x'", "python -m taskforce send", "ls; sudo tf x"]:
+        assert tf_command(c), c
+    for c in ["ls tf", "cat tf.txt", "git status", "echo taskforce-engine", "terraform plan", "grep -r tf ."]:
+        assert not tf_command(c), c
+    prot, state = [f"{HOME}/srv/moonlet/secrets"], f"{HOME}/workspace/moonlet/.taskforce"
+    assert "비밀 폴더" in grok_cut("Read", {"file_path": f"{HOME}/srv/moonlet/secrets/a.key"}, prot, state)
+    assert "비밀 폴더" in grok_cut("Bash", {"command": "cat ~/srv/moonlet/secrets/a.key"}, prot, state)
+    assert "tf(taskforce)" in grok_cut("Bash", {"command": "tf send /Leader x"}, prot, state)
+    assert "tf 상태 폴더" in grok_cut("Edit", {"file_path": f"{state}/db.sqlite"}, prot, state)
+    assert "tf 상태 폴더" in grok_cut("Bash", {"command": f"rm -rf {state}/x"}, prot, state)
+    assert "tf 상태 폴더" in grok_cut("write_file", {"path": f"{state}/x"}, prot, state)  # 모르는 도구는 쓰기로 본다
+    assert grok_cut("Read", {"file_path": f"{state}/db.sqlite"}, prot, state) is None
+    assert grok_cut("Bash", {"command": f"ls {state}"}, prot, state) is None
+    assert grok_cut("Bash", {"command": "uv run pytest"}, prot, state) is None
+
+
+# ── 가짜 grok으로 엔진 끝에서 끝까지 ──
+
+def test_first_turn_makes_worktree_then_resumes_by_uuid(geng, grepo, tmp_path):
+    """#2·#5·#6·#9: 세션 첫 턴 전에 worktree가 생기고 cwd는 바뀌지 않음 · 첫 턴 UUID 없이 → init UUID로 다음 턴 `--resume`
+    · stdin 닫힘 · CLAUDE*·ANTHROPIC* 없음 · 규칙에 워커 안내·grok 안내·스킬 목록(griffin-tf 빠짐)."""
+    sid = new(geng, grepo, "#tools 읽어 줘")
+    s = geng.session(sid)["session"]
+    assert s["backend"] == "grok" and s["workspace"] == "worktree" and s["branch"] == f"moonlet/{sid}"
+    assert Path(s["worktree_path"]).is_dir()
+    tools = [e["data"]["name"] for e in geng.events(sid) if e["kind"] == "tool"]
+    assert tools == ["Bash", "Read", "edit_notebook"]
+    read = next(e["data"] for e in geng.events(sid) if e["kind"] == "tool" and e["data"]["name"] == "Read")
+    assert read["summary"] == "README.md"  # 바꾼 입력 키(file_path)로 요약이 나온다
+    assert ends(geng, sid)[-1]["status"] == "ok"
+    send(geng, sid, "이어서")
+    first, second = calls(tmp_path)
+    uuid = geng.engine.store.session(sid)["claude_session_id"]
+    assert first["resume"] is None and "--resume" not in first["argv"] and second["resume"] == uuid and uuid
+    for c in (first, second):
+        assert c["cwd"] == str(Path(s["worktree_path"]).resolve()) or c["cwd"] == s["worktree_path"]
+        assert c["stdin_closed"] and c["argv"][0] == f"--single={c['prompt']}"
+        assert not [k for k in c["env"] if k.startswith(("CLAUDE", "ANTHROPIC"))]
+        assert c["env"]["MOONLET_CC_SESSION"] == str(sid) and "--always-approve" in c["argv"]
+        rules = c["argv"][c["argv"].index("--rules") + 1]
+        assert "그리핀" in rules and "grok 세션에서 다른 점" in rules and "- `moonlet-files`" in rules and "- `griffin-tf`" not in rules
+    assert second["prompt"] == "이어서"
+    assert [e["data"]["text"] for e in geng.events(sid) if e["kind"] == "text"][-1] == "grok 답: 이어서"
+
+
+@pytest.mark.parametrize("tag,word", [("#secret", "비밀 폴더"), ("#tfshell", "tf(taskforce)"), ("#tfwrite", "tf 상태 폴더")])
+def test_backstop_cuts_turn(geng, grepo, tag, word):
+    """#9 뒤 그물: 도구 줄이 비밀 폴더·셸 tf·tf 상태 폴더 쓰기면 그 턴을 끊고(뒤 글이 남지 않음) 까닭을 담은 오류 턴 끝."""
+    t0 = time.time()
+    sid = new(geng, grepo, f"{tag} 해 줘")
+    assert time.time() - t0 < 4  # 가짜 grok은 5초 뒤에 글을 낸다 — 그 전에 끊겼다
+    ev = geng.events(sid)
+    assert "새면 안 되는 글" not in json.dumps(ev, ensure_ascii=False)
+    end = ends(geng, sid)[-1]
+    assert end["status"] == "error" and word in end["error"]
+    assert geng.session(sid)["session"]["status"] == "idle"
+
+
+def test_resume_lost_retries_fresh_once_but_flaky_keeps_id(geng, grepo, tmp_path):
+    """#4: 404 기록 없음 → id를 비우고 알림 뒤 한 번 새로(새 UUID) · 503 → 오류로 끝내고 id 유지 · #7 result 없이 끝나면 stderr/코드."""
+    sid = new(geng, grepo, "처음")
+    old = geng.engine.store.session(sid)["claude_session_id"]
+    send(geng, sid, "#lost 이어서")
+    texts = [e["data"]["text"] for e in geng.events(sid) if e["kind"] == "notice"]
+    assert "이전 grok 대화를 찾지 못해 새로 시작해요" in texts
+    new_id = geng.engine.store.session(sid)["claude_session_id"]
+    assert new_id and new_id != old and ends(geng, sid)[-1]["status"] == "ok"
+    assert [c["resume"] for c in calls(tmp_path)][-2:] == [old, None]
+    send(geng, sid, "#flaky 이어서")
+    end = ends(geng, sid)[-1]
+    assert end["status"] == "error" and "503" in end["error"]
+    assert geng.engine.store.session(sid)["claude_session_id"] == new_id
+    send(geng, sid, "#crash")
+    assert ends(geng, sid)[-1]["error"] == "grok이 코드 3로 끝났어요"  # claude 쪽 글과 같은 꼴
+
+
+def test_options_tf_and_stop(geng, grepo, tmp_path):
+    """#9: model·effort 거절 · tf 연결 대상 아님(tf_root·훅 tf 창구) · 중지는 프로세스를 끝내고 turn_end를 남기지 않는다 · 글자 조각은 live로."""
+    for extra in ({"model": "grok-4"}, {"effort": "high"}):
+        r = geng.http.post("/v1/sessions", json={"repo_id": grepo["id"], "text": "x", "backend": "grok", **extra})
+        assert r.status_code == 400 and r.json()["error"] == "bad_option"
+    r = geng.http.post("/v1/sessions", json={"repo_id": grepo["id"], "text": "x", "backend": "grok", "tf_root": "LEADER-1"})
+    assert r.status_code == 400 and r.json()["error"] == "bad_backend"
+    sid = geng.post("/v1/sessions", {"repo_id": grepo["id"], "text": "#slow", "backend": "grok"})["session"]["id"]
+    live = geng.wait(lambda: (geng.session(sid).get("live") or {}).get("text"), what="글자 조각")
+    assert live.startswith("천")
+    turn = geng.engine.turns[sid]
+    out = geng.http.post("/v1/hook/tf", json={"session": sid, "turn": turn.id, "op": "inbox", "args": {}},
+                         headers={"Authorization": f"Bearer {geng.engine.hook_token}"}).json()
+    assert out["ok"] is False and "Claude Code" in out["error"]
+    assert geng.http.patch(f"/v1/sessions/{sid}", json={"effort": "high"}).status_code == 400
+    geng.post(f"/v1/sessions/{sid}/stop")
+    geng.wait_idle(sid, timeout=10)
+    assert ends(geng, sid) == [] and geng.session(sid)["session"]["status"] == "idle"
+    b = next(x for x in geng.get("/v1/backends") if x["name"] == "grok")
+    assert b["pick"] == "repo" and b["agent"] is True and b["options"] == [] and "자동 승인" in b["note"]
+
+
+# ── 진짜 grok(이 맥) ──
+
+@pytest.mark.live
+def test_live_grok_wire(cfg, tmp_path):  # noqa: F811
+    """진짜 grok으로 두 턴(도구 한 번 + 이어 하기). 글자 조각(stream_event)을 내는지와 도구 이름을 찍는다."""
+    real = EngineConfig().grok_bin
+    if not Path(real).exists():
+        pytest.skip("grok 없음")
+    cfg.grok_bin = real
+    eng = EngineRunner(cfg)
+    try:
+        rid = eng.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/demo")), "name": "demo"})["id"]
+        sid = eng.post("/v1/sessions", {"repo_id": rid, "backend": "grok",
+                                        "text": "README.md를 읽고 첫 줄만 그대로 답해. 다른 말은 하지 마."})["session"]["id"]
+        saw_live = eng.wait(lambda: (eng.session(sid).get("live") or {}).get("text") or eng.session(sid)["session"]["status"] == "idle",
+                            timeout=180, what="첫 턴")
+        eng.wait_idle(sid, timeout=180)
+        eng.post(f"/v1/sessions/{sid}/messages", {"text": "방금 답을 한 번 더 똑같이 말해."})
+        eng.wait_idle(sid, timeout=180)
+        ev = eng.events(sid)
+        print("live 조각:", saw_live is not True and bool(saw_live))
+        print("이벤트:", kinds(ev))
+        print("도구:", [e["data"] for e in ev if e["kind"] == "tool"])
+        print("글:", [e["data"]["text"] for e in ev if e["kind"] == "text"])
+        print("턴 끝:", [e["data"] for e in ev if e["kind"] == "turn_end"])
+        assert [e["data"]["status"] for e in ev if e["kind"] == "turn_end"] == ["ok", "ok"]
+        assert eng.engine.store.session(sid)["claude_session_id"]
+    finally:
+        eng.stop()

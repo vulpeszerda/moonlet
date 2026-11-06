@@ -72,6 +72,66 @@ def tf_shell_send(command: str) -> bool:
     return bool(_TF_SHELL.search(command or ""))
 
 
+_TF_BINS = frozenset({"taskforce", "tf"})
+_WRAPPERS = frozenset({"env", "sudo", "exec", "nohup", "command", "time", "nice", "xargs", "uvx"})
+_SHELLS = frozenset({"bash", "sh", "zsh"})
+READ_TOOLS = frozenset({"Read", "Grep", "Glob", "WebSearch", "WebFetch", "Task"})
+
+
+def tf_command(command: str) -> bool:
+    """셸 명령이 taskforce·tf를 부르나(UP-193 B). 줄·`;|&`·`$(`로 나눈 조각마다 맨 앞 단어를 본다 —
+    `VAR=값`·env·sudo·`uv run`을 건너뛰고, 경로가 붙어도(`.venv/bin/tf`) 잡는다. `bash -c "…"`는 안쪽도 본다.
+    `python -m taskforce`도 잡는다. 파싱이 안 되면 공백으로 나눠 같은 규칙을 쓴다."""
+    cmd = command or ""
+    if re.search(r"-m\s+taskforce\b", cmd):
+        return True
+    for line in cmd.split("\n"):
+        try:
+            lex = shlex.shlex(line, posix=True, punctuation_chars=";()<>&|")
+            lex.whitespace_split = True
+            tokens = list(lex)
+        except ValueError:
+            tokens = line.split()
+        segment: list[str] = []
+        for tok in [*tokens, ";"]:
+            if tok not in _SEPARATORS and tok not in ("(", ")"):
+                segment.append(tok.lstrip("$`"))
+                continue
+            words = [w for w in segment if w]
+            segment = []
+            while words and (words[0].startswith("-") or "=" in words[0] or os.path.basename(words[0]) in _WRAPPERS
+                             or words[:2] == ["uv", "run"]):
+                words = words[2:] if words[:2] == ["uv", "run"] else words[1:]
+            if not words:
+                continue
+            head = os.path.basename(words[0])
+            if head in _TF_BINS:
+                return True
+            if head in _SHELLS and "-c" in words[1:-1] and tf_command(words[words.index("-c", 1) + 1]):
+                return True
+    return False
+
+
+def grok_cut(tool_name: str, tool_input: dict, protected: list[str], tf_state: str) -> str | None:
+    """grok 도구 호출을 뒤에서 보는 그물(UP-193 B — 샌드박스 없이 지켜보다 끊기). 끊을 까닭 글, 아니면 None.
+    - 비밀 폴더: 도구 입력 어디든 보이면(읽기도).
+    - 셸로 taskforce·tf 부르기: 확인 카드 없이 tf 지시가 나가지 않게.
+    - tf 상태 폴더 쓰기: 쓰기 도구 · 쓰는 셸 명령 · 모르는 도구(grok 고유 이름)가 그 경로를 품으면."""
+    p = touches_protected(tool_input, protected)
+    if p:
+        return f"grok이 비밀 폴더 `{p}`를 건드리려 해서 이 턴을 끊었어요"
+    cmd = tool_input.get("command") if tool_name == "Bash" else None
+    if tool_name == "Bash" and not isinstance(cmd, str):
+        cmd = " ".join(_strings(tool_input))
+    if cmd is not None and tf_command(cmd):
+        return "grok이 셸로 tf(taskforce)를 부르려 해서 이 턴을 끊었어요 — tf 지시는 Claude Code 세션에서 확인 카드를 거쳐요"
+    if touches_protected(tool_input, [tf_state]):
+        writes = bash_writes(cmd) if cmd is not None else tool_name not in READ_TOOLS
+        if writes:
+            return f"grok이 tf 상태 폴더 `{os.path.normpath(os.path.expanduser(tf_state))}`에 쓰려 해서 이 턴을 끊었어요"
+    return None
+
+
 def needs_workspace_choice(tool_name: str, tool_input: dict, repo_path: str, workspace: str) -> bool:
     """이 도구 호출이 아직 정하지 않은 세션의 첫 레포 안 쓰기인가."""
     if workspace != "none":
