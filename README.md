@@ -117,8 +117,9 @@ uv run python -m moonlet_server.vpn_cli list     # 온라인이면 앱 위치 �
 - 설치: Windows는 https://moonlet.stella-forge.com/download/windows (MSI, 관리자 권한 불필요),
   macOS는 https://moonlet.stella-forge.com/download/desktop (DMG). 서명이 없어 처음 한 번 SmartScreen "추가 정보 → 실행" /
   macOS 우클릭 → 열기가 필요하다.
-- 배포: `scripts/release-desktop.sh 1.0.3 "변경 내용"` — Windows MSI는 GitHub Actions에서, macOS DMG는 이 맥에서 빌드해
-  서버에 게시하고 데스크톱 기기에 알린다. 앱이 스스로 받아 설치하고 다시 열린다.
+- 배포: `scripts/release-desktop.sh "변경 내용"` — Windows MSI는 GitHub Actions에서, macOS DMG는 이 맥에서 빌드해
+  서버에 게시하고 데스크톱 기기에 알린다. Mac·Windows는 버전을 따로 세서 한쪽이 실패해도 다른 쪽은 나간다.
+  앱이 스스로 받아 설치하고 다시 열린다.
 
 ## 인앱 업데이트 (Android)
 

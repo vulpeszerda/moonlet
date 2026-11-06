@@ -272,11 +272,15 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 ## 데스크톱 배포 (Windows · macOS)
 
-- `scripts/release-desktop.sh <versionName> "노트" [--only mac|windows]` → `client/apps/desktop/version.properties`의 versionCode+1로
+- `scripts/release-desktop.sh "노트" [--only mac|windows]` → **Mac·Windows는 버전을 따로 센다**(LEADER-551):
+  macOS는 `client/apps/desktop/version.properties`, Windows는 `version-windows.properties`의 versionCode+1·versionName 마지막 자리+1.
   **Windows MSI는 GitHub Actions**(`.github/workflows/windows-desktop.yml`, windows-latest·Temurin 21 — MSI는 Windows에서만 빌드
   가능)에서, **macOS DMG는 이 맥**에서 빌드 → 스크립트가 Actions 실행을 기다려 MSI를 받아 → `release_cli windows|desktop`으로 서버
-  게시(`~/srv/moonlet/data/releases/{windows,desktop}/<code>.msi|.dmg`) → 데스크톱 기기에 알림 한 번. Actions는 origin/main을 빌드하므로
-  **메인 체크아웃이 origin/main과 같아야** 실행된다. versionName은 MSI/DMG 규칙상 1.x 이상. 게시 후 `version.properties`는 PR로.
+  게시(`~/srv/moonlet/data/releases/{windows,desktop}/<code>.msi|.dmg`) → 데스크톱 기기에 알림 한 번. 한쪽 빌드가 실패해도 다른 쪽은
+  게시하고 그쪽 버전 파일만 올린다(종료 4). Actions는 origin/main을 빌드하므로 **메인 체크아웃이 origin/main과 같아야** 실행된다.
+  versionName은 MSI/DMG 규칙상 1.x 이상. 게시 후 버전 파일은 PR로.
+- MSI는 Actions artifact가 아니라 **draft 릴리스 자산**(태그 `msi-<run id>`, git 태그 없음)으로 넘긴다. artifact 저장 한도는
+  작고, 지워도 GitHub가 6~12시간마다만 다시 계산해 그동안 빌드가 막혔다(DV-473·514). 스크립트가 받은 뒤 `msi-*` draft를 지운다.
 - 릴리스 플랫폼 키: `windows`(MSI), `desktop`(macOS DMG — 먼저 생겨서 이 이름). 기기 플랫폼은 둘 다 `desktop`이라 알림은
   `DEVICE_PLATFORMS`로 desktop 기기에 가고, 각 앱은 자기 OS 키로 최신본을 확인한다.
 - 첫 설치(로그인 없는 공개 최신본): **`https://moonlet.stella-forge.com/download/windows`**, macOS는 `/download/desktop`.
