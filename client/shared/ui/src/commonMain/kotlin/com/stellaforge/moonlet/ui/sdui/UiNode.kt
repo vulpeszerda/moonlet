@@ -100,6 +100,7 @@ import com.stellaforge.moonlet.ui.theme.IconSize
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.ui.theme.keepWords
+import kotlinx.coroutines.Job
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -118,6 +119,11 @@ internal class RenderScope(
      * 실패하면(알림은 화면이 띄운다) null. 시험·스냅샷처럼 서버가 없으면 이 칸이 null이라 올리지 않는다.
      */
     val upload: (suspend (action: String, id: String, file: JsonObject) -> JsonObject?)? = null,
+    /**
+     * 누른 자리가 로딩을 그리는 실행(LEADER-502, [Press]): 위쪽 로딩 없이 명령을 돌리고 그 일을 돌려준다.
+     * null이면(시험·스냅샷·시트) 누른 자리는 따닥만 막고 [onCommands]로 실행한다.
+     */
+    val press: ((List<JsonObject>) -> Job)? = null,
 )
 
 /**
@@ -129,7 +135,7 @@ internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = M
     when (node.type) {
         "column" -> UiColumn(node, scope, modifier)
         "row" -> UiRow(node, scope, modifier)
-        "box" -> Box(modifier.common(node, scope.onCommands), contentAlignment = boxAlignment(node.str("align"))) {
+        "box" -> Box(modifier.common(node, scope), contentAlignment = boxAlignment(node.str("align"))) {
             node.objects("children").forEach { UiNode(it, scope) }
         }
         "card" -> UiCard(node, scope, modifier)
@@ -138,15 +144,18 @@ internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = M
             Icon(
                 it,
                 contentDescription = node.str("description"),
-                modifier = modifier.common(node, scope.onCommands).size(node.iconSize() ?: IconSize.L),
+                modifier = modifier.common(node, scope).size(node.iconSize() ?: IconSize.L),
                 tint = uiColor(node.str("color")) ?: LocalContentColor.current,
             )
         }
         "image" -> UiImage(node, scope, modifier)
         "button" -> UiButton(node, scope, modifier)
-        "icon_button" -> IconButton(onClick = { scope.onCommands(node.commands("action")) }, modifier = modifier.common(node, scope.onCommands)) {
-            rememberPathIcon(node.str("path"))?.let {
-                Icon(it, contentDescription = node.str("description"), tint = uiColor(node.str("color")) ?: LocalContentColor.current)
+        "icon_button" -> {
+            val press = rememberPress(scope)
+            IconButton(onClick = { press.click(node.commands("action")) }, modifier = modifier.common(node, scope)) {
+                val tint = uiColor(node.str("color")) ?: LocalContentColor.current
+                if (press.busy) CircularProgressIndicator(Modifier.size(20.dp), color = tint, strokeWidth = 2.dp)
+                else rememberPathIcon(node.str("path"))?.let { Icon(it, contentDescription = node.str("description"), tint = tint) }
             }
         }
         "text_field" -> UiTextField(node, scope, modifier)
@@ -155,15 +164,15 @@ internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = M
         "image_picker" -> UiImagePicker(node, scope, modifier)
         "video" -> UiVideo(node, scope, modifier) // 렌더러 4
         "list_item" -> UiListItem(node, scope, modifier)
-        "divider" -> HorizontalDivider(modifier.common(node, scope.onCommands), color = uiColor(node.str("color")) ?: MaterialTheme.colorScheme.outlineVariant)
+        "divider" -> HorizontalDivider(modifier.common(node, scope), color = uiColor(node.str("color")) ?: MaterialTheme.colorScheme.outlineVariant)
         "spacer" -> Spacer(modifier.size((node.space("size") ?: 8f).dp))
         "progress" -> UiProgress(node, scope, modifier)
-        "badge" -> Box(modifier.common(node, scope.onCommands)) {
+        "badge" -> Box(modifier.common(node, scope)) {
             TextPill(node.str("text").orEmpty(), uiColor(node.str("color")) ?: MoonletTheme.colors.statusIdleBg)
         }
         "disclosure" -> UiDisclosure(node, scope, modifier) // 렌더러 12
         // 렌더러 12 style="working": 움직이는 점 + 짧은 상태 글(그리핀 작업 중 표시)
-        "status" -> if (node.str("style") == "working") WorkingStatus(node.str("label").orEmpty(), modifier.common(node, scope.onCommands))
+        "status" -> if (node.str("style") == "working") WorkingStatus(node.str("label").orEmpty(), modifier.common(node, scope))
         else StatusIndicator(
             node.str("label").orEmpty(),
             node.str("tone") ?: "idle",
@@ -172,9 +181,9 @@ internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = M
                 "dot_text" -> StatusStyle.DOT_TEXT
                 else -> StatusStyle.PILL
             },
-            modifier.common(node, scope.onCommands),
+            modifier.common(node, scope),
         )
-        "count" -> CountBadge(node.int("value") ?: 0, node.str("tone") ?: "accent", modifier.common(node, scope.onCommands))
+        "count" -> CountBadge(node.int("value") ?: 0, node.str("tone") ?: "accent", modifier.common(node, scope))
         "avatar" -> Avatar(
             node.str("name").orEmpty(),
             node.int("seed") ?: 0,
@@ -183,12 +192,12 @@ internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = M
                 "l" -> AvatarSize.L
                 else -> AvatarSize.M
             },
-            modifier.common(node, scope.onCommands),
+            modifier.common(node, scope),
         )
-        "section" -> SectionHeader(node.str("title").orEmpty(), modifier.common(node, scope.onCommands))
+        "section" -> SectionHeader(node.str("title").orEmpty(), modifier.common(node, scope))
         "empty_state" -> EmptyState(
             node.str("text").orEmpty(),
-            modifier.common(node, scope.onCommands),
+            modifier.common(node, scope),
             icon = rememberPathIcon(node.str("icon")),
             error = node.str("variant") == "error",
             button = node.obj("button")?.let { { UiNode(it, scope) } },
@@ -214,7 +223,7 @@ private fun RowScope.Child(child: JsonObject, scope: RenderScope) {
 @Composable
 private fun UiColumn(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     Column(
-        modifier.common(node, scope.onCommands),
+        modifier.common(node, scope),
         verticalArrangement = verticalArrangement(node.str("arrange"), node.space("spacing")),
         horizontalAlignment = horizontalAlignment(node.str("align")),
     ) {
@@ -229,14 +238,14 @@ private fun UiRow(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val arrangement = horizontalArrangement(node.str("arrange"), spacing)
     if (node.bool("wrap") == true) {
         FlowRow(
-            modifier.common(node, scope.onCommands),
+            modifier.common(node, scope),
             horizontalArrangement = arrangement,
             verticalArrangement = verticalArrangement(null, spacing),
         ) {
             node.objects("children").forEach { Child(it, scope) }
         }
     } else {
-        Row(modifier.common(node, scope.onCommands), horizontalArrangement = arrangement, verticalAlignment = verticalAlignment(node.str("align"))) {
+        Row(modifier.common(node, scope), horizontalArrangement = arrangement, verticalAlignment = verticalAlignment(node.str("align"))) {
             node.objects("children").forEach { Child(it, scope) }
         }
     }
@@ -245,10 +254,11 @@ private fun UiRow(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 @Composable
 private fun UiCard(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     // 카드의 padding은 바깥 여백이 아니라 안쪽 여백(기본 lg)이고, click은 카드 자체의 onClick으로 건다.
-    val m = modifier.common(node, scope.onCommands, fillWidthByDefault = true, includePadding = false, includeClick = false)
+    val m = modifier.common(node, scope, fillWidthByDefault = true, includePadding = false, includeClick = false)
     val click = node.commands("click")
-    val onClick: (() -> Unit)? = if (click.isEmpty()) null else ({ scope.onCommands(click) })
-    MoonletCard(m, CardVariant.of(node.str("variant")), container = uiColor(node.str("color")), onClick = onClick) {
+    val press = rememberPress(scope)
+    val onClick: (() -> Unit)? = if (click.isEmpty()) null else ({ press.click(click) })
+    MoonletCard(m.pressing(press.busy), CardVariant.of(node.str("variant")), container = uiColor(node.str("color")), onClick = onClick) {
         Column(
             Modifier.padding(node.paddingValues() ?: PaddingValues(Space.LG)),
             verticalArrangement = verticalArrangement(null, node.space("spacing") ?: Space.SM.value),
@@ -271,7 +281,7 @@ private fun UiText(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     Text(
         text,
-        modifier.common(node, scope.onCommands).drawBehind { layout?.let { drawCodeBoxes(text, it, style.fontSize, codeBg) } },
+        modifier.common(node, scope).drawBehind { layout?.let { drawCodeBoxes(text, it, style.fontSize, codeBg) } },
         onTextLayout = { layout = it },
         color = uiColor(node.str("color")) ?: Color.Unspecified,
         style = style,
@@ -290,7 +300,7 @@ private fun UiImage(node: JsonObject, scope: RenderScope, modifier: Modifier) {
         "rounded" -> RoundedCornerShape(12.dp)
         else -> null
     }
-    var m = modifier.common(node, scope.onCommands)
+    var m = modifier.common(node, scope)
     if (shape != null) m = m.clip(shape)
     AsyncImage(
         model = node.str("url")?.let { resolveUrl(scope.baseUrl, it) },
@@ -302,10 +312,12 @@ private fun UiImage(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 
 @Composable
 private fun UiButton(node: JsonObject, scope: RenderScope, modifier: Modifier) {
+    val press = rememberPress(scope)
     MoonletButton(
         label = node.str("label").orEmpty(),
-        onClick = { scope.onCommands(node.commands("action")) },
-        modifier = modifier.common(node, scope.onCommands),
+        onClick = { press.click(node.commands("action")) },
+        loading = press.busy,
+        modifier = modifier.common(node, scope),
         variant = ButtonVariant.of(node.str("variant")),
         icon = rememberPathIcon(node.str("icon")),
         enabled = node.bool("enabled") ?: true,
@@ -321,7 +333,7 @@ private fun UiTextField(node: JsonObject, scope: RenderScope, modifier: Modifier
     OutlinedTextField(
         value = scope.form[id]?.text ?: node.str("value").orEmpty(),
         onValueChange = { scope.onEdit(id, JsonPrimitive(it)) },
-        modifier = modifier.common(node, scope.onCommands, fillWidthByDefault = true),
+        modifier = modifier.common(node, scope, fillWidthByDefault = true),
         label = node.str("label")?.let { { Text(it) } },
         placeholder = node.str("placeholder")?.let { { Text(it) } },
         singleLine = !multiline,
@@ -353,19 +365,19 @@ private fun UiToggle(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val isSwitch = node.type == "switch"
     // 둥근 큰 체크(렌더러 3): 28dp 동그라미, 누르는 영역 48dp. 할 일 행의 앞자리에 쓴다.
     if (!isSwitch && node.str("shape") == "circle") {
-        Row(modifier.common(node, scope.onCommands), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier.common(node, scope), verticalAlignment = Alignment.CenterVertically) {
             RoundCheck(checked, onChange)
             label?.let { Text(it.keepWords(), style = MaterialTheme.typography.bodyLarge) }
         }
         return
     }
     if (label == null) {
-        if (isSwitch) Switch(checked, onChange, modifier.common(node, scope.onCommands))
-        else Checkbox(checked, onChange, modifier.common(node, scope.onCommands))
+        if (isSwitch) Switch(checked, onChange, modifier.common(node, scope))
+        else Checkbox(checked, onChange, modifier.common(node, scope))
         return
     }
     Row(
-        modifier.clickable { onChange(!checked) }.common(node, scope.onCommands, fillWidthByDefault = isSwitch),
+        modifier.clickable { onChange(!checked) }.common(node, scope, fillWidthByDefault = isSwitch),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isSwitch) {
@@ -398,11 +410,11 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
                 scope.onEdit(id, JsonPrimitive(value))
                 scope.onCommands(node.commands("action"))
             },
-            modifier = modifier.common(node, scope.onCommands),
+            modifier = modifier.common(node, scope),
         )
         return
     }
-    FlowRow(modifier.common(node, scope.onCommands), horizontalArrangement = horizontalArrangement(null, node.space("spacing") ?: 8f)) {
+    FlowRow(modifier.common(node, scope), horizontalArrangement = horizontalArrangement(null, node.space("spacing") ?: 8f)) {
         node.objects("options").forEach { option ->
             val value = option.str("value") ?: return@forEach
             val isSelected = value in selected
@@ -426,9 +438,10 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 @Composable
 private fun UiListItem(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val action = node.commands("action")
+    val press = rememberPress(scope)
     ListRow(
         headline = node.str("headline").orEmpty(),
-        modifier = modifier.common(node, scope.onCommands, fillWidthByDefault = true),
+        modifier = modifier.common(node, scope, fillWidthByDefault = true).pressing(press.busy),
         supporting = node.str("supporting"),
         overline = node.str("overline"),
         leading = node.obj("leading")?.let { { UiNode(it, scope) } },
@@ -436,7 +449,7 @@ private fun UiListItem(node: JsonObject, scope: RenderScope, modifier: Modifier)
         large = node.str("size") == "large",
         headlineColor = uiColor(node.str("color")) ?: Color.Unspecified,
         headlineDecoration = textDecoration(node.str("decoration")),
-        onClick = if (action.isEmpty()) null else ({ scope.onCommands(action) }),
+        onClick = if (action.isEmpty()) null else ({ press.click(action) }),
     )
 }
 
@@ -444,12 +457,12 @@ private fun UiListItem(node: JsonObject, scope: RenderScope, modifier: Modifier)
 private fun UiProgress(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val value = node.float("value")?.coerceIn(0f, 1f)
     if (node.str("variant") == "circular") {
-        val m = modifier.common(node, scope.onCommands)
+        val m = modifier.common(node, scope)
         val color = uiColor(node.str("color")) ?: ProgressIndicatorDefaults.circularColor
         if (value != null) CircularProgressIndicator(progress = { value }, modifier = m, color = color)
         else CircularProgressIndicator(m, color = color)
     } else {
-        val m = modifier.common(node, scope.onCommands, fillWidthByDefault = true)
+        val m = modifier.common(node, scope, fillWidthByDefault = true)
         val color = uiColor(node.str("color")) ?: ProgressIndicatorDefaults.linearColor
         if (value != null) LinearProgressIndicator(progress = { value }, modifier = m, color = color)
         else LinearProgressIndicator(m, color = color)

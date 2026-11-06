@@ -23,6 +23,7 @@ import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import kotlinx.coroutines.Job
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -57,11 +58,12 @@ class CardComposerTest {
     private class Run(val scene: ImageComposeScene, val sent: MutableList<String>, val form: MutableMap<String, JsonElement>)
 
     private fun run(screen: UiScreen, form: Map<String, JsonElement> = emptyMap(), textScale: Float = 1f,
-                    measure: @Composable () -> Unit = {}, block: Run.() -> Unit) {
+                    measure: @Composable () -> Unit = {}, pending: Job? = null, block: Run.() -> Unit) {
         val sent = mutableListOf<String>()
         val state = mutableStateMapOf<String, JsonElement>().apply { putAll(form) }
-        val scope = RenderScope(baseUrl = "", form = state, onCommands = { c -> c.forEach { sent += (it["name"] ?: it["type"])!!.jsonPrimitive.content } },
-                                onEdit = { id, v -> state[id] = v })
+        val record = { c: List<JsonObject> -> c.forEach { sent += (it["name"] ?: it["type"])!!.jsonPrimitive.content } }
+        val scope = RenderScope(baseUrl = "", form = state, onCommands = record, onEdit = { id, v -> state[id] = v },
+                                press = pending?.let { job -> { c -> record(c); job } })
         val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) {
             MoonletTheme(ThemeMode.DARK, textScale) {
                 measure()
@@ -97,12 +99,34 @@ class CardComposerTest {
     private val rightX = (WIDTH - 20 - 1 - 8 - 20).toFloat()
 
     @Test
+    fun sendingShowsLoadingInPlaceAndIgnoresDoubleTap() {
+        // 그리핀 보내기(LEADER-502): 보내는 동안 보내기 자리에서 로딩이 돌고, 따닥·연타는 한 번만 보낸다
+        val pending = Job()
+        run(session(stop = false), mapOf("msg" to JsonPrimitive("안녕")), pending = pending) {
+            tap(rightX, buttonY)
+            tap(rightX, buttonY)
+            Thread.sleep(PRESS_COOLDOWN.inWholeMilliseconds)
+            tap(rightX, buttonY)
+            assertEquals(listOf("send"), sent)
+            System.getenv("MOONLET_PRESS_SNAPSHOT_DIR")?.let { dir ->
+                scene.render(1_000_000_000L).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)?.let { java.io.File(dir, "press-griffin-send.png").writeBytes(it.bytes) }
+            }
+            pending.cancel()
+            frames(scene)
+            Thread.sleep(PRESS_COOLDOWN.inWholeMilliseconds)
+            tap(rightX, buttonY)
+            assertEquals(listOf("send", "send"), sent, "보내기가 끝나면 다시 보낼 수 있다")
+        }
+    }
+
+    @Test
     fun runningEmptyShowsStopThenSendAfterTyping() {
         run(session(stop = true), mapOf("msg" to JsonPrimitive(""))) {
             tap(rightX, buttonY)
             assertEquals(listOf("stop"), sent) // 실행 중 + 빈 입력 = 중지
             form["msg"] = JsonPrimitive("대기열에 넣을 글")
             frames(scene)
+            Thread.sleep(PRESS_COOLDOWN.inWholeMilliseconds)  // 막 누른 직후 같은 자리는 무시한다(따닥 막기, LEADER-502)
             tap(rightX, buttonY)
             assertEquals(listOf("stop", "send"), sent) // 글이 있으면 같은 자리가 보내기(턴이 끝나면 이어서 간다)
         }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -183,7 +184,8 @@ internal fun ScreenComposer(
     val attached = attach?.let { pickedOf(it, scope) }.orEmpty()
     val pick = attach?.let { rememberNodePicker(it, scope) }
     val canSend = enabled && (value.isNotBlank() || attached.isNotEmpty())
-    val send = { if (canSend) scope.onCommands(composer.commands("send")) }
+    val press = rememberPress(scope)
+    val send = { if (canSend) press.click(composer.commands("send")) }
     val c = MoonletTheme.colors
     val layer = if (moreBelow) Modifier.coveringEdge(c.line, lineAtTop = true, fill = c.covering, bleed = ScreenSide) else Modifier
     Column(layer.then(modifier).fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
@@ -236,8 +238,9 @@ internal fun ScreenComposer(
                         }
                     },
                 )
-                IconButton(onClick = send, enabled = canSend, modifier = Modifier.testTag("composer-send")) {
-                    Icon(MoonletIcons.Send, contentDescription = "보내기", tint = if (canSend) c.accent else c.textFaint)
+                IconButton(onClick = send, enabled = canSend || press.busy, modifier = Modifier.testTag("composer-send")) {
+                    if (press.busy) CircularProgressIndicator(Modifier.size(20.dp), color = c.accent, strokeWidth = 2.dp)
+                    else Icon(MoonletIcons.Send, contentDescription = "보내기", tint = if (canSend) c.accent else c.textFaint)
                 }
             }
         }
@@ -268,7 +271,8 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
     val busy = attached.any { it.uploading() }
     val empty = value.isBlank() && attached.isEmpty()
     val canSend = enabled && !empty && !busy
-    val send = { if (canSend) scope.onCommands(composer.commands("send")) }
+    val press = rememberPress(scope)
+    val send = { if (canSend) press.click(composer.commands("send")) }
     var plusOpen by remember { mutableStateOf(false) }
     val c = MoonletTheme.colors
     val layer = if (moreBelow) Modifier.coveringEdge(c.line, lineAtTop = true, fill = c.covering, bleed = ScreenSide) else Modifier
@@ -320,12 +324,17 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
                         // 줄이 모자라면 첫 칩(모델 = 설정 보기)이 먼저 말줄임되고 뒤 칩([tf에 맡기기] = 동작)은 다 보인다(moonlet #295)
                         composer.objects("tools").forEachIndexed { i, node ->
                             val shrink = if (i == 0) Modifier.weight(1f, fill = false) else Modifier
-                            if (node.type == "button") ToolChip(node.str("label").orEmpty(), soft, shrink) { scope.onCommands(node.commands("action")) }
-                            else UiNode(node, scope, shrink)
+                            if (node.type == "button") {
+                                val chip = rememberPress(scope)
+                                ToolChip(node.str("label").orEmpty(), soft, shrink.pressing(chip.busy)) { chip.click(node.commands("action")) }
+                            } else UiNode(node, scope, shrink)
                         }
                     }
-                    if (empty && stop.isNotEmpty()) {
-                        RoundButton(MoonletIcons.Stop, "중지", onClick = { scope.onCommands(stop) }, bg = c.text, tint = c.bg, tag = "composer-stop")
+                    // 보내기·중지는 같은 자리라 누름 상태 하나를 같이 쓴다 — 보내는 동안 그 자리에서 로딩이 돈다(LEADER-502).
+                    if (press.busy) {
+                        RoundButton(null, "보내는 중", onClick = {}, bg = soft, tint = c.accent, tag = "composer-send")
+                    } else if (empty && stop.isNotEmpty()) {
+                        RoundButton(MoonletIcons.Stop, "중지", onClick = { press.click(stop) }, bg = c.text, tint = c.bg, tag = "composer-stop")
                     } else {
                         RoundButton(MoonletIcons.ArrowUp, "보내기", onClick = send, enabled = canSend,
                             bg = if (canSend) c.accent else soft, tint = if (canSend) c.onAccent else c.textFaint, tag = "composer-send")
@@ -354,11 +363,14 @@ private fun ToolChip(label: String, bg: Color, modifier: Modifier = Modifier, on
     }
 }
 
-/** 원형 아이콘 버튼(40dp) — 입력창 [+]·보내기·중지. */
+/** 원형 아이콘 버튼(40dp) — 입력창 [+]·보내기·중지. [icon]이 없으면 그 자리에 로딩 원(보내는 중). */
 @Composable
-private fun RoundButton(icon: ImageVector, description: String, onClick: () -> Unit, bg: Color, tint: Color, tag: String, enabled: Boolean = true) {
+private fun RoundButton(icon: ImageVector?, description: String, onClick: () -> Unit, bg: Color, tint: Color, tag: String, enabled: Boolean = true) {
     Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = bg, contentColor = tint,
         modifier = Modifier.size(40.dp).testTag(tag)) {
-        Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = description, modifier = Modifier.size(22.dp)) }
+        Box(contentAlignment = Alignment.Center) {
+            if (icon != null) Icon(icon, contentDescription = description, modifier = Modifier.size(22.dp))
+            else CircularProgressIndicator(Modifier.size(20.dp), color = tint, strokeWidth = 2.dp)
+        }
     }
 }

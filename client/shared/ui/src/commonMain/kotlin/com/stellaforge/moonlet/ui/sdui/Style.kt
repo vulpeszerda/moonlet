@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -254,7 +255,7 @@ internal fun JsonObject.paddingValues(key: String = "padding"): PaddingValues? {
 @Composable
 internal fun Modifier.common(
     node: JsonObject,
-    onCommands: (List<JsonObject>) -> Unit,
+    scope: RenderScope,
     fillWidthByDefault: Boolean = false,
     includePadding: Boolean = true,
     includeClick: Boolean = true,
@@ -279,12 +280,14 @@ internal fun Modifier.common(
 
     val click = node.commands("click")
     val longClick = node.commands("long_click")  // 렌더러 7: 길게 누르면 할 명령(moonlet #166)
-    if (includeClick && longClick.isNotEmpty()) {
-        m = m.combinedClickable(
-            onLongClick = { onCommands(longClick) },
-            onClick = { if (click.isNotEmpty()) onCommands(click) },
-        )
-    } else if (includeClick && click.isNotEmpty()) m = m.clickable { onCommands(click) }
+    // 누른 자리에 로딩을 그리고 따닥 누름을 막는다(LEADER-502, [Press]).
+    if (includeClick && (click.isNotEmpty() || longClick.isNotEmpty())) m = m.composed {
+        val press = rememberPress(scope)
+        val clicked = if (longClick.isNotEmpty()) {
+            combinedClickable(onLongClick = { press.click(longClick) }, onClick = { press.click(click) })
+        } else clickable { press.click(click) }
+        clicked.pressing(press.busy)
+    }
 
     if (includePadding) node.paddingValues()?.let { m = m.padding(it) }
     return m

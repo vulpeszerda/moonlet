@@ -143,7 +143,7 @@ private fun PickTile(icon: ImageVector, label: String, onClick: () -> Unit, modi
 internal fun UiDisclosure(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val c = MoonletTheme.colors
     var open by remember { mutableStateOf(node.bool("open") == true) }
-    Column(modifier.common(node, scope.onCommands).fillMaxWidth()) {
+    Column(modifier.common(node, scope).fillMaxWidth()) {
         Row(
             Modifier.clickable { open = !open }.padding(vertical = Space.XS).testTag("disclosure"),
             verticalAlignment = Alignment.CenterVertically,
