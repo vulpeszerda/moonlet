@@ -14,7 +14,7 @@ from moonlet_server.ui.nodes import (
 )
 from sqlalchemy import select
 
-from moonlet_server import tools
+from moonlet_server import secret_store, tools
 from moonlet_server.models import StudioSet
 from moonlet_server.release_queue import Change, Queue, ReleaseQueue
 from moonlet_server.releases import ReleaseStore
@@ -73,6 +73,10 @@ SNAPSHOTS = [
     ("tf-send", "tf/send", {"node": "tftf:/"}),
     ("tf-access", "tf/access", {}),
     ("admin-remote", "admin.remote", {}),
+    # 비밀 토큰(AR-38, DV-535): 목록 · 추가 · 서버가 쓰는 값 수정(경고). 렌더러 12 앱은 추가·수정을 같은 내용의 바텀시트로 연다
+    ("admin-secrets", "admin.secrets", {}),
+    ("admin-secrets-add", "admin.secrets/edit", {}),
+    ("admin-secrets-edit", "admin.secrets/edit", {"n": "MOONLET_JWT_SECRET"}),
     # Claude Code 세션(설계 AR-30): 가짜 엔진(cc_fixtures) — 목록·레포·새 세션·실행 중 세션·질문을 기다리는 세션
     ("admin-cc", "admin.cc", {}),
     ("admin-cc-repos", "admin.cc/repos", {}),
@@ -313,6 +317,12 @@ def render_snapshots(env, ui=UI):
         store.publish(platform, apk, version_code=code, version_name=name, notes=notes)
     # 배포 상태(LEADER-551): Android는 다 나갔고, Mac은 대기, Windows는 마지막 배포가 실패
     store.set_status("windows", "failed", "1.0.38", "Windows 빌드 실패: https://github.com/vulpeszerda/moonlet/actions/runs/42230183841")
+    # 비밀 토큰 저장소(임시 폴더, conftest): 앱에서 넣은 것 · 맥에서 넣은 것 · 짧은 값 · 서버가 쓰는 값. 값은 모두 가짜
+    for name, value, desc, actor in (("OPENAI_API_KEY", "fake-openai-000000a1b2", "이미지 생성 도구", OWNER),
+                                     ("GITHUB_TOKEN", "fake-github-000000c3d4", "issue 감시 스크립트", "mac-cli"),
+                                     ("WEATHER_API_KEY", "short", "홈 날씨 카드", OWNER),
+                                     ("MOONLET_JWT_SECRET", "fake-jwt-secret-0000000000e5f6", "로그인 서명 키", "mac-cli")):
+        secret_store.put(name, value, desc, actor)
 
     out = []
     for name, route, params in SNAPSHOTS:
