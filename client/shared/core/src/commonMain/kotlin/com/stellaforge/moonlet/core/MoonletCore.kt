@@ -17,6 +17,7 @@ import com.stellaforge.moonlet.core.messaging.MessageDeduplicator
 import com.stellaforge.moonlet.core.messaging.PushTokenSource
 import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.network.MoonletApi
+import com.stellaforge.moonlet.core.network.ServerRoute
 import com.stellaforge.moonlet.core.realtime.ConnectionState
 import com.stellaforge.moonlet.core.realtime.RealtimeClient
 import com.stellaforge.moonlet.core.realtime.RealtimeCredentials
@@ -33,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
@@ -44,6 +46,8 @@ import kotlinx.coroutines.launch
 class PlatformServices(
     val platform: ClientPlatform,
     val apiBaseUrl: String,
+    /** 집 Wi-Fi에서 맥미니에 바로 붙는 주소(AR-36). 닿으면 이쪽을 쓴다. null이면 확인하지 않는다(iOS·웹). */
+    val lanApiBaseUrl: String? = null,
     /** 메시지 중복 제거 링버퍼를 디스크(웹은 localStorage)에 남기는 곳. */
     val dedupStore: DedupStore,
     val googleSignIn: GoogleSignInProvider? = null,
@@ -65,12 +69,15 @@ class MoonletCore(private val platform: PlatformServices) {
     /** 화면 수명과 무관하게 앱 프로세스 동안 도는 작업용. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    /** 서버 주소. SDUI가 주는 "/api/…" 같은 상대 주소를 열 때 쓴다. */
+    /** 공개 서버 주소. 바깥 브라우저로 열 때 쓴다 — 브라우저는 앱의 주소 고르기를 모르고, 링크가 남에게 갈 수 있다. */
     val apiBaseUrl: String get() = platform.apiBaseUrl
+
+    /** 지금 쓸 서버 주소(집 Wi-Fi면 LAN). 앱 안에서 그림·영상 같은 상대 주소를 열 때 쓴다. */
+    val route = ServerRoute(platform.apiBaseUrl, platform.lanApiBaseUrl, onProbe = ::trackProbe)
 
     val device = DeviceIdentity(platform.platform)
     val api = MoonletApi(
-        platform.apiBaseUrl,
+        route,
         tokenProvider = platform.sessionStore::readToken,
         clientInfo = "${platform.platform.wire}/${platform.appInstaller?.currentVersionCode ?: ""}/${device.deviceId}",
     )
@@ -84,7 +91,7 @@ class MoonletCore(private val platform: PlatformServices) {
 
     val messages = MessageCenter(api, MessageDeduplicator(platform.dedupStore), device)
     val realtime = RealtimeClient(
-        baseUrl = platform.apiBaseUrl,
+        baseUrl = { route.current },
         credentials = {
             platform.sessionStore.readToken()?.let { RealtimeCredentials(it, device.deviceId, platform.platform.wire) }
         },
@@ -94,15 +101,18 @@ class MoonletCore(private val platform: PlatformServices) {
         onUiInvalidate = ui::invalidate,
         onRemoteCommand = { remote?.onFrame(it) },
         onReady = { remote?.onConnected() },
+        beforeFirstConnect = route::awaitFirstProbe,
+        onConnectFailed = route::fallback,
     )
     /** 원격 조종. 허용은 이 기기에서만 켠다(데스크톱 창 메뉴). 호스트가 없는 플랫폼은 null. */
     val remote: RemoteControlAgent? = platform.remoteControl?.let { RemoteControlAgent(it, realtime::send, scope) }
     val updates = UpdateManager(
         api = api,
         installer = platform.appInstaller,
-        apiBaseUrl = platform.apiBaseUrl,
+        apiBaseUrl = { route.current },
         tokenProvider = platform.sessionStore::readToken,
         scope = scope,
+        onDownloaded = { base, ms -> usage.track(NET_ROUTE, target = routeName(base), detail = "update", ms = ms) },
     )
     val vpn = VpnManager(api, platform.vpnTunnel, device)
     /** 모양(시스템·라이트·다크)·글자 크기. '나' 화면에서 고른다. */
@@ -120,9 +130,20 @@ class MoonletCore(private val platform: PlatformServices) {
         scope.launch { runCatching { api.menuBadges() }.onSuccess { badges.value = it.badges } }
     }
 
+    /** 주소 확인 한 번 = LAN·공개 `/health` 시간 두 줄(성공 200·실패 0). 1주 뒤 중앙값을 비교한다(AR-36 9절). */
+    private fun trackProbe(result: ServerRoute.ProbeResult) {
+        usage.track(NET_ROUTE, target = "lan", detail = "probe", status = if (result.lan) 200 else 0, ms = result.lanMs)
+        usage.track(NET_ROUTE, target = "public", detail = "probe", status = if (result.publicMs != null) 200 else 0, ms = result.publicMs)
+    }
+
+    private fun routeName(base: String) = if (route.isLan(base)) "lan" else "public"
+
     init {
         remote?.start()
         usage.start()
+        route.start(scope)
+        // 주소가 바뀌면(LAN ↔ 공개) 웹소켓을 새 주소로 다시 붙인다.
+        scope.launch { route.base.drop(1).collect { realtime.switchServer() } }
         session.beforeSignOut = {
             vpn.disconnect()
             messages.unregisterDevice()
@@ -190,6 +211,7 @@ class MoonletCore(private val platform: PlatformServices) {
 
     /** 앱이 포그라운드로 돌아왔을 때. 끊겨 있던 웹소켓을 바로 다시 붙이고 업데이트를 확인한다. */
     fun onForeground() {
+        scope.launch { route.probe() }
         realtime.reconnectNow()
         if (session.state.value is SessionState.SignedIn) {
             scope.launch { updates.check() }
@@ -199,6 +221,9 @@ class MoonletCore(private val platform: PlatformServices) {
         }
     }
 }
+
+/** 주소 고르기 측정 이벤트(AR-36 9절). target = lan·public, detail = probe(확인)·update(앱 업데이트 내려받기). */
+private const val NET_ROUTE = "net_route"
 
 /** 메뉴 [menu] 안의 서버 정의 화면 [route]([params]) — SDUI navigate 명령과 같은 값. */
 data class ScreenLink(val menu: String, val route: String, val params: Map<String, String>) {
