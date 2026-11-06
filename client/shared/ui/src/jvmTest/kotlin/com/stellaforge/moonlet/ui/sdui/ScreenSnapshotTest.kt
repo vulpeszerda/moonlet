@@ -94,10 +94,10 @@ class ScreenSnapshotTest {
 
     /**
      * 렌더러 12 그리핀 장면(DV-432) — 다크, 폰 높이:
-     *   <이름>.plus.dark.phone.png  — 카드 입력창의 [+] 바텀시트(사진·파일 타일 + menu). 라이트는 <이름>.plus.phone.png
+     *   <이름>.plus.dark.phone.png  — 카드 입력창의 [+] 바텀시트(사진 찍기·동영상 찍기·사진·동영상·파일 타일 + menu). 라이트는 <이름>.plus.phone.png
      *   <이름>.model.dark.phone.png — 입력창 모델 칩의 바텀시트
      *   <이름>.sheet.dark.phone.png — 화면에서 처음 나오는 다른 sheet 명령(세션 메뉴 등). 라이트는 <이름>.sheet.phone.png
-     *   <이름>.attach.dark.phone.png — 입력창에 사진 1 · 파일 1 · 올리는 중 1을 붙인 모습
+     *   <이름>.attach.dark.phone.png — 입력창에 사진 1 · 파일 1 · 올리는 중 1 · 동영상 2(올리는 중 42% · 다 올림)를 붙인 모습
      *   <이름>.open.dark.tall.png   — 접힌 도구 줄을 모두 펼친 대화
      *   <이름>.focus.[dark.]phone.png — 떠 있는 입력창을 눌러 펼친 모습(키보드 열림 높이, LEADER-523)
      *   <이름>.desktop.[focus.][dark.]png — 같은 화면을 데스크톱 폭 900dp로(접힘·펼침)
@@ -109,7 +109,7 @@ class ScreenSnapshotTest {
             val menu = composer!!.objects("menu")
             for ((suffix, mode) in listOf("dark." to ThemeMode.DARK, "" to ThemeMode.LIGHT)) {  // 라이트도(DV-455 — 집주인 기준 그림이 라이트)
                 File(out, "$name.plus.${suffix}phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, mode, overlay = "세션에 추가" to { scope ->
-                    PlusSheetContent({}, {}, menu, scope)
+                    PlusSheetContent(PlusTiles({}, {}, {}, {}), menu, scope)
                 })))
             }
             composer.objects("tools").firstOrNull()?.obj("action")?.takeIf { it.type == "sheet" }?.let { sheet ->
@@ -117,6 +117,8 @@ class ScreenSnapshotTest {
             }
             val files = JsonArray(listOf(
                 attachment("화면.png", "image/png", fileId = "st_1-화면.png", data = SAMPLE_PNG),
+                attachment("VID_1106.mp4", "video/mp4", uploading = true, progress = 42),  // 나눠 올리는 동영상(LEADER-549)
+                attachment("VID_1105.mp4", "video/mp4", fileId = "st_3-VID_1105.mp4"),
                 attachment("11월 견적서.pdf", "application/pdf", fileId = "st_2-11월 견적서.pdf"),
                 attachment("로그.zip", "application/zip", uploading = true),
             ))
@@ -155,11 +157,12 @@ class ScreenSnapshotTest {
         else -> node
     }
 
-    private fun attachment(name: String, mime: String, fileId: String? = null, data: String? = null, uploading: Boolean = false) = JsonObject(buildMap {
+    private fun attachment(name: String, mime: String, fileId: String? = null, data: String? = null, uploading: Boolean = false, progress: Int? = null) = JsonObject(buildMap {
         put("name", JsonPrimitive(name)); put("mime", JsonPrimitive(mime)); put("key", JsonPrimitive(name))
         fileId?.let { put("file_id", JsonPrimitive(it)) }
         data?.let { put("data", JsonPrimitive(it)) }
         if (uploading) put("uploading", JsonPrimitive(true))
+        progress?.let { put("progress", JsonPrimitive(it)) }
     })
 
     private fun draw(

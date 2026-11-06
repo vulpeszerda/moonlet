@@ -90,6 +90,11 @@ class UploadIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     mime: str = Field(default="", max_length=200)
     data: str  # base64
+    size: int | None = None  # 나눠 올릴 때 앱이 아는 전체 크기(LEADER-549)
+
+
+class AppendIn(BaseModel):
+    data: str  # base64 — 맡긴 파일 뒤에 붙일 다음 조각
 
 
 class AnswerIn(BaseModel):
@@ -283,7 +288,12 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.post("/v1/uploads")
     def stage(request: Request, body: UploadIn):
         """세션 없이 한 파일 맡기기(DV-432) → {file_id, name}. 메시지·새 세션의 files로 넘기면 그 세션 폴더로 옮긴다."""
-        return eng(request).stage(body.name, _b64(body.data))
+        return eng(request).stage(body.name, _b64(body.data), body.size)
+
+    @app.post("/v1/uploads/{file_id}/append")
+    def append(request: Request, file_id: str, body: AppendIn):
+        """맡긴 파일 뒤에 다음 조각을 붙인다(LEADER-549 — 큰 동영상은 앱이 조각으로 나눠 올린다) → {file_id, name}."""
+        return eng(request).append(file_id, _b64(body.data))
 
     @app.get("/v1/sessions/{sid}/file")
     def read_file(request: Request, sid: int, path: str):

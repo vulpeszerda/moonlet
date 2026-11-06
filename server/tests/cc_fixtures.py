@@ -308,9 +308,13 @@ class FakeEngine:
         self._go("create_session", repo_id, text, files or [], *([extra] if extra else []))
         return {**SESSIONS[0], "id": 9, "title": text[:40]}
 
-    def stage(self, name, mime, data):
-        self._go("stage", name, mime)
+    def stage(self, name, mime, data, size=None):
+        self._go("stage", name, mime, *([size] if size is not None else []))
         return {"file_id": f"st_{len(self.calls)}-{name}", "name": name}
+
+    def append(self, file_id, data):
+        self._go("append", file_id, len(data))
+        return {"file_id": file_id, "name": file_id.split("-", 1)[1]}
 
     def session(self, sid):
         self._go("session", sid)

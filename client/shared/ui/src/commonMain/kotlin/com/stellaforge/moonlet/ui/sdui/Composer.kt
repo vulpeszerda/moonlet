@@ -283,9 +283,18 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
     val attach = composer.obj("attach")
     val attached = attach?.let { pickedOf(it, scope) }.orEmpty()
     val thumbs = remember { mutableStateMapOf<String, ByteArray>() }
-    val photos = attach?.let { rememberUploadPicker(it, scope, thumbs, anyFile = false) }
-    val files = attach?.let { rememberUploadPicker(it, scope, thumbs, anyFile = true) }
-    val room = attach != null && attached.size < (attach.int("max") ?: 4)
+    // [+] 시트의 타일: 사진 찍기 · 동영상 찍기(카메라가 있는 기기만) · 사진·동영상 고르기 · 파일 고르기 — 모두 같은 첨부 흐름(LEADER-549)
+    val add = attach?.let { rememberAttach(it, scope, thumbs) }
+    val max = attach?.int("max") ?: 4
+    val tiles = add?.let { a ->
+        PlusTiles(
+            photo = rememberCamera(video = false) { a(listOf(it)) },
+            video = rememberCamera(video = true) { a(listOf(it)) },
+            gallery = rememberImagePicker(max, video = true, onPicked = a),
+            files = rememberImagePicker(max, anyFile = true, onPicked = a),
+        )
+    }
+    val room = attach != null && attached.size < max
     val menu = composer.objects("menu")
     val stop = composer.commands("stop")
     val busy = attached.any { it.uploading() }
@@ -392,9 +401,9 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
     }
     if (plusOpen) {
         val close = { plusOpen = false }
-        val pick = { f: (() -> Unit)? -> f?.takeIf { room }?.let { { close(); it() } } }
+        val shown = tiles?.takeIf { room }?.closingWith(close) ?: PlusTiles()
         BottomSheet(close) {
-            SheetFrame("세션에 추가", close) { PlusSheetContent(pick(photos), pick(files), menu, scope.closingWith(close)) }
+            SheetFrame("세션에 추가", close) { PlusSheetContent(shown, menu, scope.closingWith(close)) }
         }
     }
 }

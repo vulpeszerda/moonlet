@@ -30,8 +30,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,15 +49,41 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
-/** 기기에서 고른 사진(또는 [anyFile]일 때 파일) 한 개. */
-internal class PickedImage(val name: String, val mime: String, val bytes: ByteArray)
+/** 고른 파일의 내용을 앞에서부터 조각으로 읽는다(LEADER-549 — 큰 동영상을 메모리에 통째로 올리지 않게). */
+internal interface Chunks : AutoCloseable {
+    /** 다음 조각(최대 [max]바이트). 끝이면 null. */
+    fun next(max: Int): ByteArray?
+}
+
+/**
+ * 기기에서 고른 사진(또는 [anyFile]일 때 파일, 동영상) 한 개. 내용은 [open]으로 그때 읽는다. size: 아는 전체 크기(모르면 null).
+ */
+internal class PickedImage(val name: String, val mime: String, val size: Long?, val open: () -> Chunks) {
+    constructor(name: String, mime: String, bytes: ByteArray) : this(name, mime, bytes.size.toLong(), { bytes.chunks() })
+
+    /** 통째로 읽는다 — 사진 미리보기, 나누지 않고 올릴 때. */
+    fun bytes(): ByteArray = open().use { c -> generateSequence { c.next(1 shl 20) }.fold(ByteArray(0)) { a, b -> a + b } }
+}
+
+private fun ByteArray.chunks(): Chunks = object : Chunks {
+    var at = 0
+    override fun next(max: Int): ByteArray? = if (at >= size) null else copyOfRange(at, minOf(size, at + max)).also { at += it.size }
+    override fun close() {}
+}
 
 /**
  * 사진 고르기 창을 여는 함수. 고를 수 없는 플랫폼(iOS·웹은 아직)은 null — 그러면 image_picker 노드는 fallback을 그린다.
  * max: 한 번에 고를 수 있는 개수. anyFile(렌더러 9, accept="any"): 사진뿐 아니라 아무 파일이나(모르는 형식은 octet-stream).
+ * video: 사진 고르기에서 동영상도(그리핀 입력창, LEADER-549).
  */
 @Composable
-internal expect fun rememberImagePicker(max: Int, anyFile: Boolean = false, onPicked: (List<PickedImage>) -> Unit): (() -> Unit)?
+internal expect fun rememberImagePicker(
+    max: Int, anyFile: Boolean = false, video: Boolean = false, onPicked: (List<PickedImage>) -> Unit,
+): (() -> Unit)?
+
+/** 카메라로 사진(video면 동영상)을 찍는 함수(LEADER-549). 카메라가 없는 플랫폼(데스크톱·iOS·웹)은 null — [+] 시트에서 타일을 숨긴다. */
+@Composable
+internal expect fun rememberCamera(video: Boolean, onTaken: (PickedImage) -> Unit): (() -> Unit)?
 
 /** 일반 파일 모드에서 이름으로 알 수 없는 형식. */
 internal const val OCTET_STREAM = "application/octet-stream"
@@ -63,7 +92,7 @@ internal const val OCTET_STREAM = "application/octet-stream"
 internal fun PickedImage.toJson(): JsonObject = buildJsonObject {
     put("name", JsonPrimitive(name))
     put("mime", JsonPrimitive(mime))
-    put("data", JsonPrimitive(Base64.encode(bytes)))
+    put("data", JsonPrimitive(Base64.encode(bytes())))
 }
 
 internal fun mimeOf(name: String): String? = when (name.substringAfterLast('.', "").lowercase()) {
@@ -75,8 +104,18 @@ internal fun mimeOf(name: String): String? = when (name.substringAfterLast('.', 
     else -> null
 }
 
-/** 일반 파일 모드의 형식: 사진 이름이면 그 형식, 흔한 글·문서 몇 가지, 그 밖은 octet-stream(서버·Claude는 이름으로 판단한다). */
-internal fun fileMimeOf(name: String): String = mimeOf(name) ?: when (name.substringAfterLast('.', "").lowercase()) {
+/** 동영상 이름이면 그 형식(데스크톱 사진·동영상 고르기). */
+internal fun videoMimeOf(name: String): String? = when (name.substringAfterLast('.', "").lowercase()) {
+    "mp4", "m4v" -> "video/mp4"
+    "mov" -> "video/quicktime"
+    "webm" -> "video/webm"
+    "mkv" -> "video/x-matroska"
+    "3gp" -> "video/3gpp"
+    else -> null
+}
+
+/** 일반 파일 모드의 형식: 사진·동영상 이름이면 그 형식, 흔한 글·문서 몇 가지, 그 밖은 octet-stream(서버·Claude는 이름으로 판단한다). */
+internal fun fileMimeOf(name: String): String = mimeOf(name) ?: videoMimeOf(name) ?: when (name.substringAfterLast('.', "").lowercase()) {
     "txt", "md", "log", "csv", "py", "kt", "kts", "js", "ts", "sh", "toml", "yaml", "yml" -> "text/plain"
     "json" -> "application/json"
     "pdf" -> "application/pdf"
@@ -135,45 +174,90 @@ internal fun PickedTiles(node: JsonObject, scope: RenderScope) {
 }
 
 /**
- * 렌더러 12 image_picker upload(그리핀 입력창): 고른 파일을 그 자리에서 하나씩 서버 액션 [upload]로 맡긴다.
- * 맡기는 동안 자리는 {name, mime, key, uploading}, 끝나면 {name, mime, key, file_id} — 보낼 때는 id만 간다(한 요청에 여러 파일을
+ * 렌더러 12 image_picker upload(그리핀 입력창): 고른(찍은) 파일을 그 자리에서 하나씩 서버 액션 [upload]로 맡기는 함수.
+ * 사진·동영상 고르기, 파일 고르기, 카메라(LEADER-549)가 모두 이 함수로 넘긴다.
+ * 맡기는 동안 자리는 {name, mime, key, uploading[, progress]}, 끝나면 {name, mime, key, file_id} — 보낼 때는 id만 간다(한 요청에 여러 파일을
  * 싣지 않으니 20개도 된다, LEADER-470). 실패한 자리는 뺀다(알림은 화면이 띄운다). 사진 미리보기는 [thumbs](key → 바이트)에 둔다.
- * 서버가 없으면(scope.upload == null, 시험·스냅샷) 예전처럼 base64를 폼에 둔다. anyFile: false = 사진 고르기, true = 파일 고르기.
+ * 서버가 없으면(scope.upload == null, 시험·스냅샷) 예전처럼 base64를 폼에 둔다.
  */
 @Composable
-internal fun rememberUploadPicker(node: JsonObject, scope: RenderScope, thumbs: MutableMap<String, ByteArray>, anyFile: Boolean): (() -> Unit)? {
+internal fun rememberAttach(node: JsonObject, scope: RenderScope, thumbs: MutableMap<String, ByteArray>): ((List<PickedImage>) -> Unit)? {
     val id = node.str("id") ?: return null
     val max = node.int("max") ?: 4
     val action = node.str("upload")
+    val chunk = node.int("chunk")
     val co = rememberCoroutineScope()
-    return rememberImagePicker(max, anyFile) { picked ->
+    return attach@{ picked ->
         val current = pickedOf(node, scope)
         val take = picked.take((max - current.size).coerceAtLeast(0))
         val upload = scope.upload
         if (action == null || upload == null) {
             scope.onEdit(id, JsonArray(current + take.map { it.toJson() }))
-            return@rememberImagePicker
+            return@attach
         }
         val slots = take.map { p ->
             val key = Random.nextLong().toULong().toString(36)
-            if (p.mime.startsWith("image/")) thumbs[key] = p.bytes
-            p to buildJsonObject {
+            if (p.mime.startsWith("image/")) runCatching { p.bytes() }.getOrNull()?.let { thumbs[key] = it }
+            p to key
+        }
+        scope.onEdit(id, JsonArray(current + slots.map { (p, key) ->
+            buildJsonObject {
                 put("name", JsonPrimitive(p.name)); put("mime", JsonPrimitive(p.mime))
                 put("key", JsonPrimitive(key)); put("uploading", JsonPrimitive(true))
             }
-        }
-        scope.onEdit(id, JsonArray(current + slots.map { it.second }))
+        }))
+        // 자리 하나를 바꾼다(null = 뺀다). 사람이 이미 뺀 자리는 그대로 없다.
+        fun edit(key: String, change: (JsonObject) -> JsonObject?) =
+            scope.onEdit(id, JsonArray(pickedOf(node, scope).mapNotNull { if (it.str("key") == key) change(it) else it }))
         co.launch {
-            for ((p, slot) in slots) { // 하나씩 — 큰 파일 여럿을 한꺼번에 올려 연결을 막지 않게
-                val got = upload(action, id, p.toJson())?.str("file_id")
-                val key = slot.str("key")
-                val now = pickedOf(node, scope).filter { it.str("key") != key || got != null } // 빼 버렸으면 그대로 없다
-                scope.onEdit(id, JsonArray(now.map { item ->
-                    if (item.str("key") != key) item
-                    else buildJsonObject { item.forEach { (k, v) -> if (k != "uploading") put(k, v) }; put("file_id", JsonPrimitive(got!!)) }
-                }))
+            for ((p, key) in slots) { // 하나씩 — 큰 파일 여럿을 한꺼번에 올려 연결을 막지 않게
+                val got = try {
+                    uploadFile(p, chunk, alive = { pickedOf(node, scope).any { it.str("key") == key } },
+                        progress = { pct -> edit(key) { JsonObject(it + ("progress" to JsonPrimitive(pct))) } }) { upload(action, id, it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null // 파일을 읽지 못함 — 자리를 뺀다
+                }
+                edit(key) { item -> got?.let { JsonObject(item - "uploading" - "progress" + ("file_id" to JsonPrimitive(it))) } }
             }
         }
+    }
+}
+
+/**
+ * 파일 하나를 맡기고 file_id를 돌려준다(실패하면 null). [chunk]가 있으면(LEADER-549 — 큰 동영상) 그만큼씩 읽어서
+ * 첫 조각은 {name, mime, size, data}, 다음 조각부터는 {name, mime, file_id, data}로 보낸다. 한 요청은 늘 조각 하나라
+ * 메모리에 파일을 통째로 올리지 않고, Cloudflare 요청 한도(100MB)에도 걸리지 않는다. 없으면(옛 서버) 통째로 한 번에.
+ * [alive]가 false가 되면(사람이 뺐다) 멈춘다. [progress]: 보낸 비율 0~100(크기를 알고 조각이 둘 이상일 때).
+ */
+internal suspend fun uploadFile(
+    p: PickedImage,
+    chunk: Int?,
+    alive: () -> Boolean = { true },
+    progress: (Int) -> Unit = {},
+    send: suspend (JsonObject) -> JsonObject?,
+): String? {
+    if (chunk == null || chunk <= 0) return send(withContext(Dispatchers.Default) { p.toJson() })?.str("file_id")
+    return withContext(Dispatchers.Default) { p.open() }.use { c ->
+        var fileId: String? = null
+        var sent = 0L
+        while (true) {
+            // 빈 파일도 한 번은 보낸다 — 서버가 "파일을 읽지 못했어요"를 알려 준다.
+            val part = withContext(Dispatchers.Default) { c.next(chunk) } ?: if (fileId == null) ByteArray(0) else break
+            if (!alive()) return null
+            val data = withContext(Dispatchers.Default) { Base64.encode(part) }
+            fileId = send(buildJsonObject {
+                put("name", JsonPrimitive(p.name)); put("mime", JsonPrimitive(p.mime))
+                if (fileId == null) p.size?.let { put("size", JsonPrimitive(it)) } else put("file_id", JsonPrimitive(fileId))
+                put("data", JsonPrimitive(data))
+            })?.str("file_id") ?: return null
+            sent += part.size
+            val total = p.size ?: 0
+            if (total > chunk) progress((sent * 100 / total).toInt().coerceIn(0, 100))
+            if (part.isEmpty()) break
+        }
+        fileId
     }
 }
 
@@ -209,13 +293,17 @@ internal fun AttachmentStrip(node: JsonObject, scope: RenderScope, thumbs: Map<S
                     } else {
                         Row(Modifier.height(56.dp).widthIn(max = 200.dp).background(c.text.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
                             .padding(horizontal = Space.SM), verticalAlignment = Alignment.CenterVertically) {
-                            // 올리는 중이면 파일 아이콘 자리에 도는 표시
+                            // 올리는 중이면 파일 아이콘 자리에 도는 표시. 동영상은 동영상 아이콘(LEADER-549)
+                            val video = item.str("mime")?.startsWith("video/") == true
                             if (item.uploading()) CircularProgressIndicator(Modifier.size(20.dp), color = c.accent, strokeWidth = 2.dp)
-                            else Icon(MoonletIcons.File, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(20.dp))
+                            else Icon(if (video) MoonletIcons.Video else MoonletIcons.File, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(Space.SM))
                             Column(Modifier.padding(end = Space.MD)) {
                                 Text(name, style = MaterialTheme.typography.labelMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(name.substringAfterLast('.', "").uppercase().ifEmpty { "파일" }, style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                                // 나눠 올리는 큰 파일은 형식 대신 올린 비율
+                                val kind = name.substringAfterLast('.', "").uppercase().ifEmpty { "파일" }
+                                Text(item.int("progress")?.takeIf { item.uploading() }?.let { "$kind · $it%" } ?: kind,
+                                    style = MaterialTheme.typography.labelSmall, color = c.textMuted)
                             }
                         }
                     }
