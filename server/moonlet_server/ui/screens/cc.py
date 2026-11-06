@@ -158,6 +158,19 @@ def is_chat(s: dict) -> bool:
     return backend_of(s) == "openrouter"
 
 
+def is_claude(s: dict) -> bool:
+    """모델·노력 칩·tf 연결·[tf에 맡기기]는 Claude Code 세션만(AR-34 4.8)."""
+    return backend_of(s) == "claude"
+
+
+def is_shell(s: dict) -> bool:
+    """bash 세션: 한 메시지 = 명령 하나, 파일을 받지 않는다(AR-34 4.9)."""
+    return backend_of(s) == "bash"
+
+
+SHELL_HINT = "명령을 입력하세요"
+
+
 def short_model(model: str | None) -> str:
     """`deepseek/deepseek-chat` → `deepseek-chat`(답마다 붙이는 이름)."""
     return (model or "").split("/", 1)[-1]
@@ -343,7 +356,7 @@ def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
     if is_chat(s):  # OpenRouter: 모델 짧은 이름 · 이 세션 비용
         detail = [s.get("model_name") or short_model(s.get("model")), money(s.get("cost_usd") or 0), elapsed_label(s.get("updated_at"))]
     else:
-        detail = [backend_of(s) != "claude" and backend_of(s), s.get("model") or "기본 모델", left is not None and f"컨텍스트 {left}%",
+        detail = [not is_claude(s) and backend_of(s), is_claude(s) and (s.get("model") or "기본 모델"), left is not None and f"컨텍스트 {left}%",
                   s.get("worktree_path") and "worktree", elapsed_label(s.get("updated_at"))]
     return list_item(
         s.get("title") or f"세션 {s['id']}",
@@ -1436,6 +1449,8 @@ def plus_menu(s: dict) -> list[dict]:
                  padding="none", spacing="none"),
             *session_menu_items(s),
         ]
+    if not is_claude(s):  # bash 등: 바꿀 모델·노력이 없다
+        return session_menu_items(s)
     where = {"worktree": f"worktree · {s.get('branch') or ''}", "main": "main(레포 폴더)"}.get(s.get("workspace"), "첫 파일 쓰기 때 물어요")
     return [
         card(list_item("작업 위치", supporting=where, leading=icon("account_tree", color="text_muted")),
@@ -1450,6 +1465,8 @@ def options_label(s: dict) -> str:
     """세션 머리 줄 글. OpenRouter: '모델 deepseek-chat · 이 세션 $0.012 · 3.4천 토큰'(effort 없음)."""
     if is_chat(s):
         return f"모델 {s.get('model_name') or short_model(s.get('model'))} · {chat_usage(s)}"
+    if not is_claude(s):
+        return backend_of(s)
     return f"모델 {s.get('model') or '기본'} · effort {s.get('effort') or '기본'}"
 
 
@@ -1457,7 +1474,8 @@ def options_row(s: dict) -> dict:
     """세션 머리의 한 줄: 지금 model·effort + [바꾸기](admin.cc/options). chips를 여기 두면 대화가 네 줄 밀려서 따로 뺐다."""
     label = options_label(s)
     return row(text(label, style="label_small", color="text_muted", weight=1),
-               button("바꾸기", navigate("admin.cc/options", s=s["id"]), variant="text"), spacing="sm", align="center")
+               (is_claude(s) or is_chat(s)) and button("바꾸기", navigate("admin.cc/options", s=s["id"]), variant="text"),
+               spacing="sm", align="center")
 
 
 @ui_screen("admin.cc/options")
@@ -1598,8 +1616,9 @@ def session_screen(ctx: UiContext) -> dict:
     ask_cards = [ask_card(a, v) for a in asks]
     extra = {}
     v12 = v >= SHEET_RENDERER
-    tf_info = tf_states(ctx, events, links=not chat_s)  # OpenRouter 채팅은 tf와 잇지 않는다(AR-34 4.8)
-    chip = None if chat_s else session_chip(tf_session_links(ctx, sid), sid)
+    claude_s, shell_s = is_claude(s), is_shell(s)
+    tf_info = tf_states(ctx, events, links=claude_s)  # tf와 잇는 것은 Claude Code 세션만(AR-34 4.8)
+    chip = session_chip(tf_session_links(ctx, sid), sid) if claude_s else None
     # 12는 Claude 앱 모양(시각 구분선·말풍선·접힌 도구 줄·움직이는 점, 모델은 입력창 칩).
     # 10~11은 상태·레포를 상단 바 부제로 올리고(DV-404), 대화는 말한 사람 이름 줄로 나눈다.
     # 8~9는 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
@@ -1615,10 +1634,10 @@ def session_screen(ctx: UiContext) -> dict:
         extra["subtitle"] = " · ".join(x for x in (label, place) if x)
         head = archived_card() if closed else row(
             text(options_label(s), style="label_small", color="text_muted", max_lines=1, weight=1),
-            button("바꾸기", navigate("admin.cc/options", s=sid), variant="text"),
+            (claude_s or chat_s) and button("바꾸기", navigate("admin.cc/options", s=sid), variant="text"),
             stoppable and not live and STOP, spacing="xs", align="center")
         last = next((speaker_of(e, None) for e in reversed(events) if e.get("kind") in SPEAKERS), None)
-        bot = (s.get("model_name") or short_model(s.get("model"))) if chat_s else "Claude"
+        bot = (s.get("model_name") or short_model(s.get("model"))) if chat_s else "Claude" if claude_s else backend_of(s)
         now = live and [last != bot and speaker_line(bot), live_card(live, stoppable, spans=True, rich=rich)]
         body = [head, chip, more, *history, *(now or []), *ask_cards]
     else:
@@ -1633,19 +1652,20 @@ def session_screen(ctx: UiContext) -> dict:
             body = [head, *ask_cards, live_card(live, stoppable), title, *reversed(history), more]
     empty = not history and not live
     if v12:
-        empty_node = empty and greeting("무엇을 할까요?", place or None)
+        empty_node = empty and greeting(SHELL_HINT if shell_s else "무엇을 할까요?", place or None)
         hint = ARCHIVED_HINT if closed else ASK_HINT if asks else None
         box = composer(
             "msg", call("send"), disabled=closed, hint=hint, style="card",
             # 실행 중에 쓴 글은 턴이 끝나면 이어서 간다 — 안내 글이 그것을 말한다(Claude 앱 "메시지를 대기열에 추가…")
-            placeholder="메시지를 대기열에 추가…" if stoppable else "메시지를 적어요",
-            attach=None if closed else attach_picker(v),
+            placeholder="메시지를 대기열에 추가…" if stoppable else SHELL_HINT if shell_s else "메시지를 적어요",
+            attach=None if closed or shell_s else attach_picker(v),
             # OpenRouter 모델은 수백 개라 바텀시트 대신 찾기가 있는 고르기 화면으로
             tools=None if closed else [button(s.get("model_name") or short_model(s.get("model")),
                                               navigate("admin.cc/models", b=backend_of(s), s=sid), variant="tonal")] if chat_s
             else [button(model_chip_label(s), model_sheet(s), variant="tonal"),
                   # 지금까지 얘기를 tf 지시로(AR-32 4.5) — 보내기 전 확인은 tf_send 카드가 한다
-                  button("tf에 맡기기", call("tf_delegate"), variant="text")],
+                  button("tf에 맡기기", call("tf_delegate"), variant="text")] if claude_s
+            else None,
             menu=plus_menu(s), stop=stoppable and call("stop") or None,
         )
     else:
@@ -1655,7 +1675,7 @@ def session_screen(ctx: UiContext) -> dict:
             # 질문이 열린 동안 여기 글은 답이 아니라 다음 턴으로 줄 선다 — 답 자리를 알려 준다(issue #248).
             hint=ARCHIVED_HINT if closed else ASK_HINT if asks
             else "지금 턴이 끝나면 이어서 보내요" if stoppable else None,
-            attach=None if closed else attach_picker(v),
+            attach=None if closed or shell_s else attach_picker(v),
         )
     return screen(
         s.get("title") or f"세션 {sid}",
@@ -1684,7 +1704,10 @@ def send(ctx: UiContext):
 def tf_delegate(ctx: UiContext):
     """[tf에 맡기기]: 정해진 메시지 한 통 — Claude가 초안을 쓰고 send 도구를 부르면 확인 카드가 뜬다(새 장치가 아니라 버튼 하나)."""
     _owner_only(ctx)
-    _call(_engine(ctx).send, _sid(ctx), DELEGATE)
+    sid = _sid(ctx)
+    if not is_claude(_summary(ctx, sid)):  # 옛 화면의 버튼이 bash에 명령으로 들어가지 않게(AR-34 4.8)
+        raise UiError("tf에 맡기기는 Claude Code 세션에서만 돼요")
+    _call(_engine(ctx).send, sid, DELEGATE)
     return None
 
 

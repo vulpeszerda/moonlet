@@ -145,6 +145,9 @@ class Engine:
             self.emit(sid, None, "notice", {"text": "엔진이 다시 시작돼 이 턴이 끊겼어요. 다음 메시지를 보내면 이어서 해요."})
         self.loop = asyncio.get_running_loop()
         self._scheduler = self.loop.create_task(self._schedule_loop())
+        for b in BACKENDS.values():
+            if hasattr(b, "boot"):
+                self.loop.create_task(b.boot(self))
         self.tf.rebatch()
 
     async def shutdown(self) -> None:

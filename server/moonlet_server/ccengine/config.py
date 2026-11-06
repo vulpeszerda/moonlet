@@ -1,5 +1,6 @@
 """엔진 설정. 기본값이 운영 값이고, 시험·시험용 엔진만 환경 변수로 바꾼다(server.env를 쓰지 않는다)."""
 
+import hashlib
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,6 +47,9 @@ class EngineConfig:
         "너는 Moonlet 앱 안에서 집주인과 대화하는 도우미다. 한국어로 답하고, 마크다운으로 간결하게 쓴다."
     )
     openrouter_context_tokens: int = 60000
+    # bash 세션(AR-34 4.5): 따로 띄운 tmux 서버. launchd로 뜬 엔진의 PATH에 /opt/homebrew/bin이 없을 수 있어 절대 경로.
+    tmux_bin: str = "/opt/homebrew/bin/tmux"
+    tmux_server: str = ""  # 비우면 tmux_socket(운영 data_dir이면 moonlet-cc)
 
     @classmethod
     def from_env(cls) -> "EngineConfig":
@@ -63,7 +67,18 @@ class EngineConfig:
         c.tf_nodes_file = _path("MOONLET_CC_TF_NODES", c.tf_nodes_file)
         c.tf_node = os.environ.get("MOONLET_CC_TF_NODE") or c.tf_node
         c.openrouter_key_file = _path("MOONLET_CC_OPENROUTER_KEY_FILE", c.openrouter_key_file)
+        c.tmux_bin = os.environ.get("MOONLET_CC_TMUX_BIN") or c.tmux_bin
+        c.tmux_server = os.environ.get("MOONLET_CC_TMUX_SERVER") or c.tmux_server
         return c
+
+    @property
+    def tmux_socket(self) -> str:
+        """시험 엔진(다른 data_dir)이 켤 때 셸 정리로 운영 셸을 죽이지 않게, 운영이 아니면 data_dir마다 다른 이름."""
+        if self.tmux_server:
+            return self.tmux_server
+        if self.data_dir == HOME / "srv/moonlet/data/cc":
+            return "moonlet-cc"
+        return "moonlet-cc-" + hashlib.sha1(str(self.data_dir).encode()).hexdigest()[:8]
 
     @property
     def worker(self) -> Path:
