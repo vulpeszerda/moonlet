@@ -3,7 +3,7 @@
 
 실제 CLI처럼 stdin의 stream-json 한 줄을 읽고 stream-json 줄을 내보낸다. 부를 때마다 argv·env·cwd를
 `MOONLET_FAKE_CC_LOG`(JSON 줄)에 남긴다. 시나리오는 메시지 글의 낱말로 고른다:
-  #text #tool #write #slow #subagent #unknown #protected #choice #badchoice #error #compact #workflow #cc #tf
+  #text #tool #write #slow #subagent #unknown #protected #choice #badchoice #error #compact #workflow #bg:<종류> #cc #tf
 `--resume`으로 불렸고 `MOONLET_FAKE_CC_EMPTY_RESUME`가 있으면 빈 대화에 붙은 것처럼 빈 result만 낸다.
 """
 
@@ -75,6 +75,81 @@ def call_mcp_tool(argv, name, arguments) -> dict:
 def call_mcp(argv, tool_name, tool_input) -> dict:
     res = call_mcp_tool(argv, "approve", {"tool_name": tool_name, "input": tool_input})
     return json.loads(res["content"][0]["text"])
+
+
+def stdin_lines(timeout: float):
+    """stdin 한 줄씩(버퍼 없이 fd로 — select가 남은 줄을 놓치지 않게). 줄이 없으면 None, 닫히면 ""."""
+    buf = b""
+    while True:
+        while b"\n" not in buf:
+            ready, _, _ = select.select([0], [], [], timeout)
+            if not ready:
+                yield None
+                continue
+            chunk = os.read(0, 65536)
+            if not chunk:
+                yield ""
+                return
+            buf += chunk
+        line, buf = buf.split(b"\n", 1)
+        yield line.decode()
+
+
+def background_jobs(prompt: str) -> int:
+    """답 뒤 남는 작업(AR-35). `#bg:bash`(끝나지 않는 `find /`) · `#bg:workflow` · `#bg:none`(task_type 없음)을 띄우고 답한다.
+    stdin으로 온 줄은 `<LOG>.stdin`에 남긴다. stop_task: MOONLET_FAKE_CC_STOP = ok(멈추고 killed) · ignore · error.
+    bash가 아닌 작업은 MOONLET_FAKE_CC_JOB_DONE초 뒤 끝나고 두 번째 result를 낸다."""
+    jobs = {}
+    for i, typ in enumerate(prompt.split("#bg:")[1:], 1):
+        typ = typ.split()[0] if typ.split() else "bash"
+        jid, tid = f"bg{i}", f"b{i}"
+        if typ == "bash":
+            emit(tool_use(tid, "Bash", {"command": "find / -name codex", "run_in_background": True}))
+            emit(tool_result(tid, f"Command running in background with ID: {jid}"))
+        else:
+            emit(tool_use(tid, "Workflow" if typ == "workflow" else "Task", {"description": f"{typ} 조사"}))
+        line = {"type": "system", "subtype": "task_started", "task_id": jid, "tool_use_id": tid, "description": f"{typ} 조사"}
+        if typ != "none":
+            line["task_type"] = f"local_{typ}"
+        emit(line)
+        jobs[jid] = typ
+    emit(text("찾는 중이에요"))
+    emit(result("찾는 중이에요"))
+    done_at = time.time() + float(os.environ.get("MOONLET_FAKE_CC_JOB_DONE") or 3600)
+    log = os.environ.get("MOONLET_FAKE_CC_LOG")
+    for raw in stdin_lines(0.1):
+        if time.time() >= done_at:
+            for jid in [j for j, t in jobs.items() if t != "bash"]:
+                emit({"type": "system", "subtype": "task_notification", "task_id": jid, "status": "completed"})
+                jobs.pop(jid)
+            done_at = float("inf")
+            if not jobs:
+                emit(text("작업이 끝났어요"))
+                emit(result("작업이 끝났어요"))
+        if raw is None:
+            continue
+        if raw == "":
+            return 0
+        if log:
+            with open(log + ".stdin", "a") as f:
+                f.write(raw + "\n")
+        msg = json.loads(raw)
+        req = msg.get("request") or {}
+        if msg.get("type") == "control_request" and req.get("subtype") == "stop_task":
+            mode = os.environ.get("MOONLET_FAKE_CC_STOP") or "ok"
+            if mode == "ignore":
+                continue
+            if mode == "error":
+                emit({"type": "control_response", "response": {"subtype": "error", "request_id": msg["request_id"],
+                                                                "error": "stop_task is not supported in this context"}})
+                continue
+            emit({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"]}})
+            emit({"type": "system", "subtype": "task_notification", "task_id": req["task_id"], "status": "killed"})
+            jobs.pop(req["task_id"], None)
+            if not jobs:
+                emit(text("명령을 멈췄어요"))
+                emit(result("명령을 멈췄어요"))
+    return 0
 
 
 def main() -> int:
@@ -189,6 +264,8 @@ def main() -> int:
         emit(result("워크플로 결과: 3건"))
         sys.stdin.readline()  # 실제 claude처럼 stdin이 닫힐 때까지 기다린다
         return 0
+    if "#bg:" in prompt:
+        return background_jobs(prompt)
     if "#cc " in prompt:  # 그리핀 스킬 CLI를 실제 세션 env로 부른다: "#cc <인자들>"(DV-436)
         args = shlex.split(prompt.split("#cc ", 1)[1].splitlines()[0])
         out = subprocess.run([sys.executable, os.environ["MOONLET_CC_TOOL"], *args], capture_output=True, text=True, timeout=60)

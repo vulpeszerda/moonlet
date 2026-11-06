@@ -1,5 +1,7 @@
 """claude backend: 지금 엔진의 `claude -p` 턴을 감싸기만 한다(AR-34 4.1). `_turn`·`_drive`·`_argv`는 엔진에 그대로 둔다."""
 
+import json
+import os
 from pathlib import Path
 
 
@@ -26,6 +28,20 @@ class ClaudeBackend:
 
     async def interrupt(self, engine, turn) -> None:
         await engine._kill(turn)
+
+    async def stop_job(self, engine, turn, job_id: str) -> str | None:
+        """그 작업만 멈추는 `stop_task` 제어 요청을 stdin에 쓴다(AR-35 4.3). 보낸 request_id, 못 보냈으면 None."""
+        proc = turn.proc
+        if proc is None or proc.stdin is None or proc.stdin.is_closing():
+            return None
+        rid = f"moonlet-stop-{os.urandom(4).hex()}"
+        line = {"type": "control_request", "request_id": rid, "request": {"subtype": "stop_task", "task_id": job_id}}
+        try:
+            proc.stdin.write((json.dumps(line) + "\n").encode())
+            await proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            return None
+        return rid
 
     async def teardown(self, engine, sid: int) -> None:
         pass

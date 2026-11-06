@@ -194,6 +194,23 @@ def test_resume_lost_retries_fresh_once_but_flaky_keeps_id(geng, grepo, tmp_path
     assert ends(geng, sid)[-1]["error"] == "grok이 코드 3로 끝났어요"  # claude 쪽 글과 같은 꼴
 
 
+def test_lingering_process_after_result_is_answered_then_ended(geng, grepo, monkeypatch):
+    """AR-35 4.7: result 뒤 프로세스가 안 끝나면 답 끝으로 두고, 답 뒤 bg_limit에 프로세스를 끝낸다. 턴은 ok, 답은 남는다."""
+    monkeypatch.setattr(gb, "EXIT_GRACE", 0.3)
+    geng.engine.cfg.bg_limit = 1.0
+    sid = geng.post("/v1/sessions", {"repo_id": grepo["id"], "text": "#linger 찾아 줘", "backend": "grok"})["session"]["id"]
+    s = geng.wait(lambda: (geng.session(sid)["live"] or {}).get("answered") and geng.session(sid), 15, "답 끝")
+    assert s["live"]["status"] == "답 끝 · 백그라운드 작업 1개 실행 중"
+    geng.wait_idle(sid, 20)
+    assert [e["status"] for e in ends(geng, sid)] == ["ok"] and ends(geng, sid)[0]["result"].startswith("grok 답")
+    evs = geng.events(sid)
+    assert [e["kind"] for e in evs].count("answered") == 1
+    assert any("grok 프로세스" in (e["data"].get("text") or "") and "프로세스를 끝냈어요" in e["data"]["text"]
+               for e in evs if e["kind"] == "notice")
+    send(geng, sid, "다음")  # 보통 턴(곧 끝남)은 답 끝을 내지 않는다
+    assert [e["kind"] for e in geng.events(sid)].count("answered") == 1
+
+
 def test_options_tf_and_stop(geng, grepo, tmp_path):
     """#9: model·effort 거절 · tf 연결 대상 아님(tf_root·훅 tf 창구) · 중지는 프로세스를 끝내고 turn_end를 남기지 않는다 · 글자 조각은 live로."""
     for extra in ({"model": "grok-4"}, {"effort": "high"}):

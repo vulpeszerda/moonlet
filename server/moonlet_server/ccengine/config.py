@@ -28,6 +28,10 @@ class EngineConfig:
     claude_bin: str = "claude"
     max_running: int = 3
     turn_timeout: float = 2 * 60 * 60
+    # 답 뒤 백그라운드 명령(local_bash·모르는 종류)을 기다리는 상한과, 멈추기 요청 뒤 끝 줄을 기다리는 시간(AR-35 4.5, Leader 결정).
+    # 재시작 절차(AR-30 6.2)의 15분 기다림보다 짧아야 걸린 명령이 재시작을 막지 않는다.
+    bg_limit: float = 10 * 60
+    stop_grace: float = 15.0
     ask_timeout: float = 10 * 60
     ping_seconds: float = 15.0
     # tf 창구(AR-32): 그리핀에서 지시를 보낼 moonlet tf 노드. 노드 목록은 tf 엔진이 쓰는 nodes.toml에서 찾는다.
@@ -68,7 +72,8 @@ class EngineConfig:
         c.claude_bin = os.environ.get("MOONLET_CC_CLAUDE_BIN") or c.claude_bin
         c.ask_timeout = float(os.environ.get("MOONLET_CC_ASK_TIMEOUT") or c.ask_timeout)
         c.turn_timeout = float(os.environ.get("MOONLET_CC_TURN_TIMEOUT") or c.turn_timeout)
-        c.tf_nodes_file = _path("MOONLET_CC_TF_NODES", c.tf_nodes_file)
+        c.bg_limit = float(os.environ.get("MOONLET_CC_BG_LIMIT") or c.bg_limit)
+        c.tf_nodes_file =_path("MOONLET_CC_TF_NODES", c.tf_nodes_file)
         c.tf_node = os.environ.get("MOONLET_CC_TF_NODE") or c.tf_node
         c.openrouter_key_file = _path("MOONLET_CC_OPENROUTER_KEY_FILE", c.openrouter_key_file)
         c.tmux_bin = os.environ.get("MOONLET_CC_TMUX_BIN") or c.tmux_bin

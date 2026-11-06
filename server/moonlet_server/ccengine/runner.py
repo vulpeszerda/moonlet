@@ -7,8 +7,8 @@
   worktree를 cwd로 같은 메시지를 `--resume <이름>`으로 다시 돌린다(Ikran `core/session/gate.py`·`turn.py`).
 - 재시작으로 끊긴 세션의 다음 첫 턴 한 번만 안내를 붙이고, `--resume`이 빈손이면 새 이름으로 한 번 다시 돈다(6.3).
 - 실행 환경은 Ikran과 같다(DV-436): 워커 컨텍스트·전용 스킬·여러 MCP는 `worker` 패키지가 매 턴 모으고,
-  `ultracode`면 Workflow를 미리 허용한다. 백그라운드 워크플로가 남아 있으면 첫 result에서 stdin을 닫지 않고
-  끝날 때까지 읽는다(Ikran `core/runner.py`). 스킬이 부르는 훅 API(파일 보내기·새 세션·예약·다른 세션 읽기)도 여기 있다.
+  `ultracode`면 Workflow를 미리 허용한다. 하위 작업이 남아 있으면 첫 result에서 stdin을 닫지 않고 "답 끝"으로 둔다(AR-35):
+  워크플로·서브에이전트는 끝날 때까지 읽고(Ikran `core/runner.py`), 백그라운드 명령은 답 뒤 `bg_limit`에 그 작업만 멈춘다. 스킬이 부르는 훅 API(파일 보내기·새 세션·예약·다른 세션 읽기)도 여기 있다.
 - 닫기 = 보관(DV-437): 턴을 멈추고 `closed`로 둔다. 대화 기록은 그대로. 고르면 worktree를 지우되(브랜치는 남김)
   커밋 안 한 변경이 있으면 지우지 않는다. 다시 열면 다음 첫 턴에 안내를 붙여 `--resume`하고, 빈손이면(worktree를 지워
   작업 폴더가 바뀐 경우 등) 지난 대화를 맥락으로 붙여 새 대화로 이어 간다.
@@ -82,8 +82,40 @@ class Turn:
     tool: str | None = None
     subagents: int = 0
     context_tokens: int | None = None  # 마지막 본 대화 호출의 컨텍스트 토큰. 압축되면 비운다(다음 호출 값으로 다시)
-    tasks: set = field(default_factory=set)  # 시작했고 아직 안 끝난 하위 작업·워크플로 id — 남아 있으면 result에서 끝내지 않는다
+    jobs: dict = field(default_factory=dict)  # task_id → Job: 시작했고 아직 안 끝난 하위 작업 — 남아 있으면 result에서 끝내지 않는다
+    answered_at: float | None = None  # result가 왔는데 작업이 남은 때("답 끝", AR-35 4.1). 세션 상태는 running 그대로
+    tool_labels: dict = field(default_factory=dict)  # tool_use_id → 도구 요약(작업 이름표)
+    control_errors: dict = field(default_factory=dict)  # 거절된 제어 요청 request_id → 오류 글
     stream_task: asyncio.Task | None = None  # HTTP 스트림으로 도는 backend(openrouter)의 받기 — 중지가 이것을 닫는다
+
+
+@dataclass
+class Job:
+    """답 뒤에도 남을 수 있는 하위 작업 하나(AR-35 4.2). long이면 turn_timeout까지, 아니면 답 뒤 bg_limit까지 기다린다."""
+    id: str
+    kind: str  # bash · agent · workflow · other
+    label: str
+    long: bool
+    started: float = field(default_factory=time.time)
+    stopping: bool = False  # 멈추기를 보냈다 — 기한 감시가 다시 보내지 않는다
+    why: str = ""  # 멈추는 까닭(알림 줄). 끝 줄이 오는 그 자리에서 알린다 — 턴 끝 줄보다 앞에 오게
+
+    @property
+    def what(self) -> str:
+        return f"백그라운드 {JOB_WORDS[self.kind]} `{self.label}`"
+
+
+# task_type → (종류, 끝까지 기다리나). 모르는 값은 짧은 쪽, task_type이 없으면 긴 쪽(CLI가 바뀌어도 워크플로가 잘리지 않게).
+JOB_TYPES = {"local_bash": ("bash", False), "local_agent": ("agent", True), "remote_agent": ("agent", True),
+             "local_workflow": ("workflow", True), None: ("other", True)}
+JOB_WORDS = {"bash": "명령", "agent": "서브에이전트", "workflow": "워크플로", "other": "작업"}
+BG_NOTE = "(Moonlet 안내) 지난 턴의 백그라운드 명령 `{label}`은 답 뒤 멈췄다."
+
+
+def job_of(data: dict, labels: dict) -> Job:
+    kind, long = JOB_TYPES.get(data.get("type"), ("other", False))
+    label = labels.get(data.get("tool_use_id")) or (data.get("description") or "").strip() or "백그라운드 작업"
+    return Job(data["id"], kind, label[:120], long)
 
 
 def build_env(base: dict, extra: dict) -> dict:
@@ -103,6 +135,7 @@ class Engine:
         self.sem = asyncio.Semaphore(cfg.max_running)
         self.pending: dict[int, list[str]] = {}
         self.pending_files: dict[int, list[Path]] = {}  # 쌓인 메시지에 붙은 올린 파일(글이 아닌 첨부를 보는 backend용)
+        self.bg_notes: dict[int, list[str]] = {}  # 프로세스를 끝내 멈춘 백그라운드 명령 — 다음 턴 앞에 한 번 알린다(메모리만)
         self.tasks: dict[int, asyncio.Task] = {}
         self.turns: dict[int, Turn] = {}
         self.waiters: dict[int, asyncio.Future] = {}
@@ -190,18 +223,25 @@ class Engine:
 
     # ── 조회 ──
     def health(self) -> dict:
-        running = len(self.turns)
+        running = len(self.turns)  # 답 끝 턴도 센다 — 작업이 진짜 돌고 있어 재시작하면 끊긴다
         queued = sum(1 for sid, t in self.tasks.items() if not t.done() and sid not in self.turns)
-        return {"running": running, "queued": queued}
+        background = sum(1 for t in self.turns.values() if t.answered_at is not None)
+        return {"running": running, "queued": queued, "background": background}
 
     def live_frame(self, sid: int) -> dict | None:
         t = self.turns.get(sid)
         if t is None:
             return None
-        parts = [f"도구 {t.tool}" if t.tool else "생각 중", _elapsed(time.time() - t.started)]
-        if t.subagents:
-            parts.append(f"하위 작업 {t.subagents}")
-        return {"text": t.text, "todos": t.todos, "status": " · ".join(parts)}
+        now = time.time()
+        jobs = [{"id": j.id, "kind": j.kind, "label": j.label, "elapsed": _elapsed(now - j.started)} for j in t.jobs.values()]
+        if t.answered_at is not None:
+            status = f"답 끝 · 백그라운드 작업 {len(jobs)}개 실행 중"
+        else:
+            parts = [f"도구 {t.tool}" if t.tool else "생각 중", _elapsed(now - t.started)]
+            if t.subagents:
+                parts.append(f"하위 작업 {t.subagents}")
+            status = " · ".join(parts)
+        return {"text": t.text, "todos": t.todos, "status": status, "answered": t.answered_at is not None, "jobs": jobs}
 
     def summary(self, s: dict) -> dict:
         repo = self.store.repo(s["repo_id"]) or {}
@@ -210,12 +250,14 @@ class Engine:
         if last:
             line = next((ln.strip() for ln in last["data"].get("text", "").splitlines() if ln.strip()), "")[:120]
         end = (self.store.last_event(s["id"], "turn_end") or {}).get("data") or {}
+        turn = self.turns.get(s["id"])
         return {
             "id": s["id"], "repo_id": s["repo_id"], "repo_name": repo.get("name", ""), "repo_path": repo.get("path", ""),
             "title": s["title"], "status": s["status"], "workspace": s["workspace"], "worktree_path": s["worktree_path"],
             "branch": s["branch"], "model": s["model"], "effort": s["effort"], "last_line": line,
             "backend": s["backend"],
             "pending": len(self.pending.get(s["id"], [])),
+            "answered": bool(turn and turn.answered_at is not None), "jobs": len(turn.jobs) if turn else 0,
             # 세션 목록에 보일 것(DV-432): 답을 기다리는 질문 수 · 마지막 턴의 컨텍스트(남은 %는 서버 화면이 계산)
             "asks": len(self.store.open_asks(s["id"])),
             "context_tokens": end.get("context_tokens"), "context_window": end.get("context_window"),
@@ -528,6 +570,8 @@ class Engine:
             prompt = f"{REOPEN_NOTE.format(cwd=s['worktree_path'] or repo.get('path', ''))}\n\n{prompt}"
         elif recover:
             prompt = f"{RECOVER_NOTE}\n\n{prompt}"
+        if notes := self.bg_notes.pop(sid, None):
+            prompt = "\n".join([*notes, "", prompt])
         turn = Turn(self.store.add_turn(sid), sid)
         self.turns[sid] = turn
         self._state(sid, "running", turn.id)
@@ -612,7 +656,8 @@ class Engine:
             self._end(turn, {"status": "error", "error": f"claude를 띄우지 못했어요: {e}"})
             return "done"
         turn.proc = proc
-        turn.tasks.clear()
+        turn.jobs.clear()
+        turn.answered_at = None
         line = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}}
         # stdin은 열어 둔다: claude는 stdin이 닫히면 result 뒤에 끝나 백그라운드 워크플로도 같이 끊긴다.
         # 남은 하위 작업이 없는 result가 오면 그때 닫아 끝나게 한다(Ikran 워크플로 기다리기).
@@ -646,11 +691,22 @@ class Engine:
                     elif kind == "compacted":
                         turn.context_tokens = None
                     elif kind == "task":
-                        (turn.tasks.discard if data["done"] else turn.tasks.add)(data["id"])
+                        if data["done"]:
+                            job = turn.jobs.pop(data["id"], None)
+                            if job and job.why:
+                                self.emit(sid, turn.id, "notice", {"text": f"{job.what}이 {job.why} 멈췄어요", "job": job.id})
+                        elif data["id"] not in turn.jobs:
+                            turn.jobs[data["id"]] = job_of(data, turn.tool_labels)
+                        self._live(sid, force=turn.answered_at is not None)
+                    elif kind == "control":
+                        if not data["ok"]:
+                            turn.control_errors[data["request_id"]] = data["error"] or "거절됨"
                     elif kind == "turn_end":
                         result = {**data, "context_tokens": turn.context_tokens}  # 워크플로가 끝나 다시 오면 그 result가 이긴다
-                        if not turn.tasks:
+                        if not turn.jobs:
                             proc.stdin.close()
+                        else:
+                            self._answered(turn, result)
                     else:
                         if kind == "turn_start":
                             self.store.update_session(sid, started=1, claude_session_id=data.get("claude_session_id"))
@@ -658,6 +714,8 @@ class Engine:
                             got_text, turn.text = True, ""
                         elif kind == "tool":
                             turn.tool = data["name"]
+                            if data.get("id"):
+                                turn.tool_labels[data["id"]] = data.get("summary") or data["name"]
                         elif kind == "tool_result":
                             turn.tool = None
                         elif kind == "todos":
@@ -666,11 +724,14 @@ class Engine:
 
         timed_out = False
         remaining = max(1.0, self.cfg.turn_timeout - (time.time() - turn.started))
+        watch = asyncio.create_task(self._watch_jobs(turn))
         try:
             await asyncio.wait_for(read_out(), remaining)
         except TimeoutError:
             timed_out = True
             await self._kill(turn)
+        finally:
+            watch.cancel()
         code = await proc.wait()
         with contextlib.suppress(Exception):
             await asyncio.wait_for(err_task, 2)
@@ -693,6 +754,69 @@ class Engine:
             result = {"status": "error", "error": tail or f"claude가 코드 {code}로 끝났어요"}
         self._end(turn, result)
         return "done"
+
+    # ── 답 뒤 남은 작업 (AR-35) ──
+    def _answered(self, turn: Turn, result: dict) -> None:
+        """result가 왔는데 작업이 남았다 → "답 끝". 집주인이 보는 "답이 끝났다"는 `answered` 이벤트 하나(푸시도 이것)."""
+        if turn.answered_at is not None:
+            return
+        turn.answered_at = time.time()
+        jobs = [{"id": j.id, "kind": j.kind, "label": j.label} for j in turn.jobs.values()]
+        self.emit(turn.session_id, turn.id, "answered", {"result": result.get("result") or "", "jobs": jobs})
+        self._live(turn.session_id, force=True)
+
+    async def _watch_jobs(self, turn: Turn) -> None:
+        """답 뒤 짧은 작업(백그라운드 명령·모르는 종류)이 bg_limit을 넘으면 그 작업만 멈춘다(AR-35 4.2).
+        답 앞에는 재지 않는다 — Claude가 그 명령을 기다리며 쓰는 중일 수 있다."""
+        tick = min(1.0, max(0.1, self.cfg.bg_limit / 4))
+        loop = asyncio.get_running_loop()
+        while True:
+            await asyncio.sleep(tick)
+            if turn.answered_at is None:
+                continue
+            now = time.time()
+            for j in list(turn.jobs.values()):
+                if not j.long and not j.stopping and now >= max(turn.answered_at, j.started) + self.cfg.bg_limit:
+                    j.stopping = True
+                    loop.create_task(self._stop_job(turn, j, limit=True))
+
+    def stop_job(self, sid: int, job_id: str) -> dict:
+        """작업 줄의 [멈추기](AR-35 4.3): 그 작업만 멈춘다. 없는 작업 404, 도는 턴이 없으면 409.
+        멈추기는 stop_grace까지 걸릴 수 있어 기다리지 않고 돌려준다 — 결과는 대화의 알림 줄로 나온다."""
+        self._session(sid)
+        turn = self.turns.get(sid)
+        if turn is None or turn.abandoned or turn.proc is None:
+            raise EngineError("no_turn", "지금 도는 턴이 없어요", 409)
+        job = turn.jobs.get(job_id)
+        if job is None:
+            raise EngineError("not_found", "그런 작업이 없어요. 이미 끝났을 수 있어요", 404)
+        if not job.stopping:
+            asyncio.get_running_loop().create_task(self._stop_job(turn, job, limit=False))
+        return {"ok": True, "label": job.label}
+
+    async def _stop_job(self, turn: Turn, job: Job, limit: bool) -> dict:
+        """backend에 그 작업만 멈추라고 하고 끝 줄을 stop_grace 기다린다. 안 멈추거나 거절되면,
+        답이 이미 왔고 짧은 작업만 남았을 때만 프로세스를 끝낸다(답은 저장돼 있다). 긴 작업이 함께 남았으면 두고 알린다."""
+        sid = turn.session_id
+        job.stopping = True
+        job.why = f"답 뒤 {_elapsed(self.cfg.bg_limit).replace(' 0초', '')}을 넘어" if limit else "집주인이 멈추라고 해"
+        b = self.backend(sid)
+        rid = await b.stop_job(self, turn, job.id) if hasattr(b, "stop_job") else None
+        end = time.monotonic() + self.cfg.stop_grace
+        while rid and job.id in turn.jobs and rid not in turn.control_errors and turn.proc and time.monotonic() < end:
+            await asyncio.sleep(0.1)
+        if job.id not in turn.jobs or turn.proc is None:
+            return {"ok": True, "stopped": True, "killed": False}  # 알림은 끝 줄을 읽은 자리에서
+        why, job.why = job.why, ""  # 아래에서 알리니 끝 줄이 늦게 와도 또 알리지 않는다
+        rest = list(turn.jobs.values())
+        if turn.answered_at is not None and not any(j.long for j in rest):
+            self.bg_notes.setdefault(sid, []).extend(BG_NOTE.format(label=j.label) for j in rest)
+            self.emit(sid, turn.id, "notice", {"job": job.id, "text":
+                      f"{job.what}이 {why} 멈추지 않아 프로세스를 끝냈어요. 답은 남아 있어요"})
+            await self._kill(turn)
+            return {"ok": True, "stopped": True, "killed": True}
+        self.emit(sid, turn.id, "notice", {"text": f"{job.what}만 멈추지 못했어요 — 전부 멈추려면 [중지]를 누르세요", "job": job.id})
+        return {"ok": True, "stopped": False, "killed": False}
 
     def _end(self, turn: Turn, result: dict) -> None:
         self.store.end_turn(turn.id, result.get("status", "error"), result.get("cost_usd"), result.get("duration_ms"))

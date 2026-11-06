@@ -79,6 +79,8 @@ def main() -> int:
     answer = f"grok 답: {prompt.splitlines()[-1][:40]}"
     emit(text(answer))
     emit(result(answer))
+    if "#linger" in prompt:  # 답 뒤 백그라운드 명령이 남아 프로세스가 안 끝나는 경우(AR-35 4.7)
+        time.sleep(60)
     return 0
 
 

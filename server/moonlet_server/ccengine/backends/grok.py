@@ -44,6 +44,7 @@ GROK_NOTE = """## grok 세션에서 다른 점
 - 엔진이 도구 호출을 지켜본다. 비밀 폴더 `~/srv/moonlet/secrets`를 건드리거나, tf 상태 폴더(`.taskforce`)에 쓰거나,
   셸로 `taskforce`·`tf`를 부르면 그 턴을 바로 끊는다."""
 _STDOUT_LIMIT = 10 * 1024 * 1024
+EXIT_GRACE = 5.0  # result 뒤 이만큼 안에 끝나면 보통 턴 — 답 끝 상태·푸시를 내지 않는다
 
 
 def normalize(msg: dict) -> list[tuple[str, dict]]:
@@ -141,6 +142,18 @@ class GrokBackend:
             if not engine.closing:
                 engine._live(sid, force=True)
 
+    async def _after_result(self, engine, turn, proc, result: dict) -> None:
+        """result 뒤에도 프로세스가 안 끝나면(grok은 작업 줄을 내지 않아 무엇이 남았는지 모른다) "짧은 작업만 남음"으로 보고
+        답 끝으로 둔다 — 엔진 기한 감시가 답 뒤 bg_limit에 프로세스를 끝낸다(답은 저장돼 있다, AR-35 4.7)."""
+        from ..runner import Job
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(proc.wait()), EXIT_GRACE)
+            return
+        if turn.proc is not proc or turn.abandoned:
+            return
+        turn.jobs.setdefault("grok", Job("grok", "other", "grok 프로세스", long=False))
+        engine._answered(turn, result)
+
     async def _drive(self, engine, turn, s: dict, prompt: str, resume_id: str | None) -> str:
         """"done" | "abandoned" | "lost"(이어 갈 기록이 사라짐 — id가 있을 때만)."""
         from ..runner import _elapsed, build_env
@@ -195,6 +208,7 @@ class GrokBackend:
                         engine._live(sid)
                     elif kind == "turn_end":
                         result = data
+                        asyncio.get_running_loop().create_task(self._after_result(engine, turn, proc, data))
                     elif kind not in ("context", "compacted", "task"):
                         if kind == "turn_start":
                             engine.store.update_session(sid, started=1, claude_session_id=data.get("claude_session_id"))
@@ -215,11 +229,14 @@ class GrokBackend:
 
         timed_out = False
         remaining = max(1.0, cfg.turn_timeout - (time.time() - turn.started))
+        watch = asyncio.create_task(engine._watch_jobs(turn))
         try:
             await asyncio.wait_for(read_out(), remaining)
         except TimeoutError:
             timed_out = True
             await engine._kill(turn)
+        finally:
+            watch.cancel()
         code = await proc.wait()
         with contextlib.suppress(Exception):
             await asyncio.wait_for(err_task, 2)

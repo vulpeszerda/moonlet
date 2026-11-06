@@ -295,6 +295,10 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         await eng(request).stop(sid)
         return {"ok": True}
 
+    @app.post("/v1/sessions/{sid}/jobs/{job_id}/stop")
+    async def stop_job(request: Request, sid: int, job_id: str):
+        return eng(request).stop_job(sid, job_id)
+
     @app.post("/v1/sessions/{sid}/close")
     async def close(request: Request, sid: int, body: CloseIn | None = None):
         return {"ok": True, **await eng(request).close(sid, remove_worktree=bool(body and body.worktree == "remove"))}
