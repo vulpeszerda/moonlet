@@ -13,6 +13,9 @@ on:
         description: versionName (MSI 버전, 1.x 이상)
         required: true
 
+permissions:
+  contents: write  # MSI를 임시 draft 릴리스에 올린다(아래)
+
 jobs:
   msi:
     runs-on: windows-latest
@@ -43,10 +46,15 @@ jobs:
           -Pmoonlet.versionCode=${{ inputs.version_code }}
           -Pmoonlet.versionName=${{ inputs.version_name }}
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: moonlet-msi
-          path: client/apps/desktop/build/compose/binaries/main/msi/*.msi
-          if-no-files-found: error
-          # 배포 스크립트가 받아 간 뒤 지운다. 끊긴 시도의 사본만 하루 남는다(저장 한도, DV-473).
-          retention-days: 1
+      # Actions artifact는 쓰지 않는다: 저장 한도(무료 플랜 몇백 MB)가 MSI 몇 개면 차고, 지워도 GitHub가 사용량을
+      # 6~12시간마다만 다시 계산해 그동안 업로드가 막혔다(DV-473·479·514). 릴리스 자산은 그 한도에 들지 않는다.
+      # 공개되지 않는 draft 릴리스(태그 msi-<run id>, git 태그는 안 생김)에 올리고, release-desktop.sh가 받은 뒤 지운다.
+      - name: MSI를 draft 릴리스에 올리기
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "msi-${{ github.run_id }}" client/apps/desktop/build/compose/binaries/main/msi/*.msi
+          --draft --target "${{ github.sha }}"
+          --title "windows ${{ inputs.version_name }} (${{ inputs.version_code }}) 빌드"
+          --notes "release-desktop.sh가 받아 Moonlet 서버에 게시한 뒤 지우는 임시 draft"
