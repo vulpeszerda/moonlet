@@ -80,6 +80,7 @@ class MoonletCore(private val platform: PlatformServices) {
         route,
         tokenProvider = platform.sessionStore::readToken,
         clientInfo = "${platform.platform.wire}/${platform.appInstaller?.currentVersionCode ?: ""}/${device.deviceId}",
+        releaseKey = platform.appInstaller?.platformKey,
     )
     val session = SessionManager(api, platform.sessionStore, platform.googleSignIn, scope)
     /** 이용 기록(앱 시작·머문 시간·앱 오류). 우리 서버로만 보낸다 — 설계 AR-17. */

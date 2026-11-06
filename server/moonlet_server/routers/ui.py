@@ -15,6 +15,8 @@ from pydantic import BaseModel, Field
 
 from ..catalog import FEATURES_BY_KEY, OWNER_FEATURES_BY_KEY, TF_FEATURE
 from ..deps import CurrentUser, SessionDep
+from ..releases import PLATFORMS
+from ..usage import parse_client_header
 from ..ui import screens  # noqa: F401  (화면·액션 등록)
 from ..ui.compat import downgrade, downgrade_effects
 from ..ui.nodes import render, screen, text
@@ -51,8 +53,11 @@ def _context(body: ScreenRequest, user, session, request: Request, version: int)
         raise HTTPException(status.HTTP_404_NOT_FOUND, "없는 화면입니다")
     if feature.key not in granted_keys(user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "권한이 없습니다")
+    platform, code, _ = parse_client_header(request.headers.get("X-Moonlet-Client"))
+    release = request.headers.get("X-Moonlet-Release")
     return UiContext(
-        user=user, session=session, route=body.route, params=dict(body.params), client_version=version, app=request.app
+        user=user, session=session, route=body.route, params=dict(body.params), client_version=version, app=request.app,
+        device_platform=platform, device_version_code=code, release_platform=release if release in PLATFORMS else None,
     )
 
 

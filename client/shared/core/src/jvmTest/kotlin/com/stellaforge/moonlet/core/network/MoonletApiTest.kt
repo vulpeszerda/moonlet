@@ -1,11 +1,13 @@
 package com.stellaforge.moonlet.core.network
 
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import kotlin.concurrent.thread
 import kotlin.test.Test
@@ -35,6 +37,29 @@ class MoonletApiTest {
             request.cancel()
             assertFailsWith<CancellationException> { request.await() }
             assertTrue(caught is CancellationException, "취소가 다른 예외로 바뀜: $caught")
+        }
+    }
+
+    /** 모든 요청에 기기 정보와 릴리스 플랫폼을 싣는다 — 서버 '배포 상태'가 Windows 앱을 Mac 최신과 비교하지 않게(LEADER-533). */
+    @Test
+    fun sendsClientAndReleaseHeaders() = runBlocking {
+        val seen = CompletableDeferred<Pair<String?, String?>>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                seen.complete(ex.requestHeaders.getFirst("X-Moonlet-Client") to ex.requestHeaders.getFirst("X-Moonlet-Release"))
+                val body = """{"badges":{}}""".encodeToByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val route = ServerRoute("http://127.0.0.1:${server.address.port}")
+            MoonletApi(route, tokenProvider = { null }, clientInfo = "desktop/44/dev", releaseKey = "windows").menuBadges()
+            assertEquals("desktop/44/dev" to "windows", withTimeout(5_000) { seen.await() })
+        } finally {
+            server.stop(0)
         }
     }
 
