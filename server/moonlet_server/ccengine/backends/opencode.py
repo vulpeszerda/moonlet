@@ -143,7 +143,7 @@ class OpenCodeBackend(GrokBackend):
         open_dirs = [str(engine.uploads_dir(sid)), str(engine.outbox_dir(sid)), *worker.plugin_dirs(cfg.worker)]
         config = build_config(cfg.openrouter_key_file, self._rules_file(engine), open_dirs, [str(p) for p in cfg.protected_dirs])
         return build_env(dict(os.environ), {
-            "PWD": s["worktree_path"],
+            "PWD": engine.workdir(s),
             "OPENCODE_CONFIG_CONTENT": json.dumps(config, ensure_ascii=False),
             **{f"XDG_{k.upper()}_HOME": str(home / k) for k in ("data", "config", "cache", "state")},
             # 스킬(moonlet-files 등)이 엔진 훅 API에 닿는 값 — grok과 같다. 보호 경로·tf는 엔진이 막는다
@@ -164,7 +164,7 @@ class OpenCodeBackend(GrokBackend):
         argv = build_argv(cfg.opencode_bin, prompt, model, resume_id)
         try:
             proc = await asyncio.create_subprocess_exec(
-                *argv, cwd=s["worktree_path"], env=self.env(engine, turn, s), start_new_session=True, limit=_STDOUT_LIMIT,
+                *argv, cwd=engine.workdir(s), env=self.env(engine, turn, s), start_new_session=True, limit=_STDOUT_LIMIT,
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
         except OSError as e:

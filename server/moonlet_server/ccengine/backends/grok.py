@@ -123,23 +123,25 @@ class GrokBackend:
 
     # ── 한 턴 ──
     async def run_turn(self, engine, sid: int, prompt: str, files: list[Path]) -> None:
-        from ..runner import RECOVER_NOTE, REOPEN_NOTE, REOPENED, Turn
+        from ..runner import FOLDER_NOTE, RECOVER_NOTE, REOPEN_NOTE, REOPENED, Turn
         s = engine._session(sid)
         turn = Turn(engine.store.add_turn(sid), sid)
         engine.turns[sid] = turn
         engine._state(sid, "running", turn.id)
         try:
-            if not (s["workspace"] == "worktree" and s["worktree_path"] and Path(s["worktree_path"]).is_dir()):
+            if s["workspace"] != "folder" and not (s["workspace"] == "worktree" and s["worktree_path"] and Path(s["worktree_path"]).is_dir()):
                 await engine._make_worktree(sid, turn.id)
                 s = engine._session(sid)
-                if s["workspace"] != "worktree":  # main으로 물러나지 않는다 — 묻지 않고 main을 고치게 되므로
+                if s["workspace"] not in ("worktree", "folder"):  # main으로 물러나지 않는다 — 묻지 않고 main을 고치게 되므로
                     engine._end(turn, {"status": "error", "error": f"{self.who[2]} worktree에서만 돌아요. worktree를 만들지 못해 멈췄어요"})
                     return
             recover = s["recover_pending"]
             if recover == REOPENED:
-                prompt = f"{REOPEN_NOTE.format(cwd=s['worktree_path'])}\n\n{prompt}"
+                prompt = f"{REOPEN_NOTE.format(cwd=engine.workdir(s))}\n\n{prompt}"
             elif recover:
                 prompt = f"{RECOVER_NOTE}\n\n{prompt}"
+            if s["workspace"] == "folder" and not s["claude_session_id"]:  # 새 대화 첫 턴: worktree 안내(rules)를 덮는다
+                prompt = f"{FOLDER_NOTE}\n\n{prompt}"
             outcome = await self._drive(engine, turn, s, prompt, s["claude_session_id"])
             if outcome == "lost":
                 engine.store.update_session(sid, claude_session_id=None, started=0)
@@ -179,7 +181,7 @@ class GrokBackend:
         argv = self.argv(engine, prompt, resume_id)
         try:
             proc = await asyncio.create_subprocess_exec(
-                *argv, cwd=s["worktree_path"], env=env, start_new_session=True, limit=_STDOUT_LIMIT,
+                *argv, cwd=engine.workdir(s), env=env, start_new_session=True, limit=_STDOUT_LIMIT,
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
         except OSError as e:
