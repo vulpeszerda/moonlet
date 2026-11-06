@@ -86,6 +86,7 @@ SNAPSHOTS = [
     ("admin-cc-chat-options", "admin.cc/options", {"s": "10"}),
     # bash 세션(AR-34 PR-3): 명령 · 코드 블록 출력 · 실패한 명령. 모델 칩·[tf에 맡기기]·첨부 없음
     ("admin-cc-bash", "admin.cc/session", {"s": "15"}),
+    ("admin-cc-answered", "admin.cc/session", {"s": "18"}),  # 답 끝 · 백그라운드 명령 줄 [멈추기](AR-35)
     # grok 세션(AR-34 PR-4): 머리 'grok · 자동 승인' · 도구 줄 · 뒤 그물이 끊은 턴
     ("admin-cc-grok", "admin.cc/session", {"s": "16"}),
     # OpenCode 세션(DV-470): 머리 'OpenCode · 자동 승인' · 입력창 칩 = OpenRouter 모델 · 도구 줄 · [받기]
