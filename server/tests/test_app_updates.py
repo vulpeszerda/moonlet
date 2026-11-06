@@ -188,6 +188,53 @@ def test_release_notes_screen_lists_newest_first_and_joins_platforms(env):
     assert sections[0] == f"{today.month}월 {today.day}일" and sections[-1] == "10월 29일"
 
 
+def _deploy(client, headers):
+    data = client.post("/api/ui/screen", json={"route": "home/deploy", "params": {}},
+                       headers=login(client, OWNER) | {"X-Moonlet-UI": "7"} | headers).json()
+    assert data["title"] == "배포 상태"
+    return [n for n in _walk(data["body"]) if n.get("type") == "list_item"]
+
+
+def test_deploy_status_compares_this_device_with_latest(env):
+    """배포 상태(LEADER-533): 플랫폼마다 latest.json의 버전·배포 시각·변경 내용, 이 기기와 비교해 최신/업데이트 있음."""
+    client, store, tmp = env
+    store.publish("android", fake_apk(tmp, b"a52"), version_code=52, version_name="0.1.51", notes="옛것")
+    store.publish("android", fake_apk(tmp, b"a53"), version_code=53, version_name="0.1.52", notes="그리핀 대화창을 다듬었어요.")
+    store.publish("desktop", fake_apk(tmp, b"d45"), version_code=45, version_name="1.0.44", notes="Mac 창을 다듬었어요.")
+    # 운영처럼 Windows는 Mac보다 한 버전 뒤(2026-11-06 운영 latest.json: desktop 45 · windows 44)
+    store.publish("windows", fake_apk(tmp, b"w44"), version_code=44, version_name="1.0.43", notes="알림을 고쳤어요")
+
+    rows = _deploy(client, {"X-Moonlet-Client": "android/52/dev-1"})
+    device, platforms = rows[0], rows[1:]
+    assert device["headline"] == "Android 0.1.51"
+    assert device["trailing"]["label"] == "업데이트 있음" and "0.1.52" in device["supporting"]
+    assert [p["headline"] for p in platforms] == ["Android 0.1.52", "데스크톱(Mac) 1.0.44", "데스크톱(Windows) 1.0.43"]
+    assert platforms[0]["supporting"] == "그리핀 대화창을 다듬었어요." and platforms[0]["overline"].endswith(" 배포")
+    assert platforms[0]["trailing"]["label"] == "이 기기" and "trailing" not in platforms[1]
+
+    assert _deploy(client, {"X-Moonlet-Client": "android/53/dev-1"})[0]["trailing"]["label"] == "최신"
+    # Windows 앱 1.0.43은 Windows 최신이다 — Mac 1.0.44와 비교하지 않는다
+    win = _deploy(client, {"X-Moonlet-Client": "desktop/44/dev-2", "X-Moonlet-Release": "windows"})
+    assert (win[0]["headline"], win[0]["trailing"]["label"]) == ("데스크톱(Windows) 1.0.43", "최신")
+    assert win[3]["trailing"]["label"] == "이 기기"
+    mac = _deploy(client, {"X-Moonlet-Client": "desktop/44/dev-3", "X-Moonlet-Release": "desktop"})
+    assert mac[0]["trailing"]["label"] == "업데이트 있음"
+    # X-Moonlet-Release 전 데스크톱 앱: 어느 쪽인지 몰라 둘 다 이상일 때만 최신
+    assert _deploy(client, {"X-Moonlet-Client": "desktop/44/dev-3"})[0]["trailing"]["label"] == "확인 못 함"
+    assert _deploy(client, {"X-Moonlet-Client": "desktop/45/dev-3"})[0]["trailing"]["label"] == "최신"
+    # 앱 안 업데이트가 없는 기기(웹·iOS)·헤더 없음은 비교하지 않고 플랫폼 줄만
+    for h in ({"X-Moonlet-Client": "web//dev-4"}, {}):
+        rows = _deploy(client, h)
+        assert rows[0]["headline"] == "이 기기는 앱 안 업데이트를 쓰지 않아요" and len(rows) == 4
+
+
+def test_deploy_status_without_any_release(env):
+    client, _, _ = env
+    rows = _deploy(client, {"X-Moonlet-Client": "android/3/dev-1"})
+    assert rows[0]["trailing"]["label"] == "확인 못 함"
+    assert [r["supporting"] for r in rows[1:]] == ["아직 배포된 버전이 없어요"] * 3
+
+
 def _walk(node):
     if isinstance(node, list):
         for n in node:

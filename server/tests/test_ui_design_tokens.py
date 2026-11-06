@@ -50,7 +50,7 @@ def test_screens_use_only_token_names(env):
 
 def test_card_screens_use_grouped_background(env):
     # 카드·묶음을 쓰는 화면만 회색 바탕 + 흰 카드(moonlet #181). 목록만 있는 화면은 흰 바탕(bg) 그대로
-    grouped = {"home", "home.family", "all", "all.family", "releases.family", "tf", "tf-node", "tf-module", "tf-ticket", "tf-ticket-chat", "tf-ticket-thread", "tf-past", "tf-access"}
+    grouped = {"home", "home.family", "all", "all.family", "releases.family", "deploy.family", "tf", "tf-node", "tf-module", "tf-ticket", "tf-ticket-chat", "tf-ticket-thread", "tf-past", "tf-access"}
     bgs = {name: r.json().get("bg") for name, r in render_snapshots(env, V3)}
     assert {name for name, bg in bgs.items() if bg == "bg_grouped"} == grouped
     assert {bg for name, bg in bgs.items() if name not in grouped} == {None}

@@ -54,6 +54,7 @@ import kotlinx.serialization.json.jsonObject
 
 private const val UI_VERSION_HEADER = "X-Moonlet-UI"
 private const val CLIENT_HEADER = "X-Moonlet-Client"
+private const val RELEASE_HEADER = "X-Moonlet-Release"
 /** POST지만 읽기만 하는 요청 — LAN에서 실패하면 공개 주소로 한 번 다시 보내도 된다. */
 private val READ_ONLY_POSTS = setOf("api/ui/screen")
 
@@ -70,6 +71,8 @@ class ApiException(val status: Int, override val message: String) : Exception(me
 /**
  * Moonlet 서버 REST API. 인증 토큰은 [tokenProvider]에서 매 요청마다 읽는다.
  * [clientInfo]("<platform>/<versionCode>/<deviceId>")는 모든 요청에 실어, 서버 이용 기록이 기기·버전별로 오류를 가리게 한다.
+ * [releaseKey](이 앱이 따라가는 릴리스 플랫폼 — android|desktop(macOS)|windows)도 함께 실어, 서버 '배포 상태' 화면이
+ * 데스크톱 앱을 Mac·Windows 최신과 맞게 비교한다(LEADER-533). 기기 플랫폼은 둘 다 desktop이라 clientInfo만으로는 못 가린다.
  * 주소는 요청마다 [route]에서 고른다(집 Wi-Fi면 LAN, 아니면 공개 주소 — 설계 AR-36).
  */
 class MoonletApi(
@@ -77,6 +80,7 @@ class MoonletApi(
     private val tokenProvider: () -> String?,
     httpClient: HttpClient = HttpClient(),
     private val clientInfo: String? = null,
+    private val releaseKey: String? = null,
 ) {
     constructor(baseUrl: String, tokenProvider: () -> String?, httpClient: HttpClient = HttpClient(), clientInfo: String? = null) :
         this(ServerRoute(baseUrl), tokenProvider, httpClient, clientInfo)
@@ -224,6 +228,7 @@ class MoonletApi(
         if (route.isLan(base)) timeout { connectTimeoutMillis = ServerRoute.LAN_CONNECT_TIMEOUT_MS }
         token?.let { bearerAuth(it) }
         clientInfo?.let { header(CLIENT_HEADER, it) }
+        releaseKey?.let { header(RELEASE_HEADER, it) }
         block()
     }
 

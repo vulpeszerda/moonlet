@@ -38,6 +38,11 @@ class UiContext:
     args: dict[str, Any] = field(default_factory=dict)
     # 앱 렌더러 버전(X-Moonlet-UI). 새 노드 타입을 쓸 때 구버전 앱에는 다른 화면을 줄 수 있다.
     client_version: int = 1
+    # 이 기기 앱: 기기 플랫폼(X-Moonlet-Client의 android|desktop|ios|web)·versionCode·릴리스 플랫폼(X-Moonlet-Release —
+    # 데스크톱은 기기 플랫폼이 desktop 하나라 macOS("desktop")·Windows("windows")를 이걸로 가린다). 없으면 None.
+    device_platform: str | None = None
+    device_version_code: int | None = None
+    release_platform: str | None = None
     app: Any = None
     invalidated: set[str] = field(default_factory=set)
     # 액션이 끝난 뒤 이벤트 루프에서 할 일(웹소켓으로 보내기 등). 액션은 스레드에서 돈다.

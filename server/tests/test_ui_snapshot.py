@@ -30,6 +30,7 @@ from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 UI = {"X-Moonlet-UI": "13"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
+DEVICE = {"deploy.family": {"X-Moonlet-Client": "android/36/snapshot", "X-Moonlet-Release": "android"}}  # 그 화면을 연 기기
 FAMILY = "family@example.com"  # crew(가족) 계정 — '전체' 화면에 메뉴가 알림·할 일 둘뿐이다
 SNAPSHOTS = [
     ("home", "home", {}),
@@ -37,6 +38,7 @@ SNAPSHOTS = [
     ("all", "home/all", {}),
     ("all.family", "home/all", {}),
     ("releases.family", "home/releases", {}),  # 업데이트 기록(LEADER-418): 게시 서버 기록 + 옛 기록
+    ("deploy.family", "home/deploy", {}),  # 배포 상태(LEADER-533): 한 버전 뒤 Android 기기에서 연 모습(DEVICE)
     ("checklist", "checklist", {}),
     ("checklist-item", "checklist/item", {"id": ITEM}),
     ("checklist-add", "checklist/add", {}),
@@ -282,16 +284,18 @@ def render_snapshots(env, ui=UI):
     item = next(n["action"]["params"]["id"] for n in walk(page) if n.get("type") == "list_item")
     studio_ids = fill_studio(client, owner, family, family_id)
     store = ReleaseStore(client.app.state.settings.releases_dir)
-    for platform, code, name in (("android", 37, "0.1.36"), ("desktop", 38, "1.0.37")):
+    note = "화면을 벗어나 취소된 요청이 네트워크 오류로 잘못 표시되던 문제를 고쳤어요."
+    # 0.1.35는 문구 없이 — 업데이트 기록에는 안 나오고 배포 상태의 '이 기기' 이름으로만 쓴다
+    for platform, code, name, notes in (("android", 36, "0.1.35", ""), ("android", 37, "0.1.36", note), ("desktop", 38, "1.0.37", note)):
         apk = bin_dir / f"{platform}.bin"
         apk.write_bytes(b"x")
-        store.publish(platform, apk, version_code=code, version_name=name,
-                      notes="화면을 벗어나 취소된 요청이 네트워크 오류로 잘못 표시되던 문제를 고쳤어요.")
+        store.publish(platform, apk, version_code=code, version_name=name, notes=notes)
 
     out = []
     for name, route, params in SNAPSHOTS:
         params = {k: item if v == ITEM else studio_ids.get(v, v) for k, v in params.items()}
-        out.append((name, _post(client, family if name.endswith(".family") else owner, route, params, ui)))
+        user = family if name.endswith(".family") else owner
+        out.append((name, _post(client, user | DEVICE.get(name, {}), route, params, ui)))
     return out
 
 

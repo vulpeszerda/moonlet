@@ -236,6 +236,10 @@ def test_family_home_and_all_list_own_menus_and_family(client):
     updates = next(n for n in nodes if n.get("headline") == "업데이트 기록")
     assert updates["action"] == {"type": "navigate", "route": "home/releases", "params": {}}
     assert screen(client, family, "home/releases").status_code == 200
+    # 그 위 '배포 상태'도 가족이 연다(LEADER-533). 하단 막대는 그대로다(아래 막대 시험).
+    deploy = next(n for n in nodes if n.get("headline") == "배포 상태")
+    assert deploy["action"] == {"type": "navigate", "route": "home/deploy", "params": {}}
+    assert screen(client, family, "home/deploy").status_code == 200
 
 
 def test_badges_count_unfinished_checklist_per_user(client):
