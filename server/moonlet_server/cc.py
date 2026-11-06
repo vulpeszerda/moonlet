@@ -17,7 +17,7 @@ import logging
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 from sqlalchemy import select
@@ -121,6 +121,10 @@ class EngineClient:
     def stop(self, sid: int) -> None:
         self._req("POST", f"/v1/sessions/{sid}/stop")
 
+    def stop_job(self, sid: int, job_id: str) -> dict:
+        """답 뒤 남은 백그라운드 작업 하나만 멈춘다(AR-35). 엔진은 기다리지 않고 돌려준다 → {ok, label}"""
+        return self._req("POST", f"/v1/sessions/{sid}/jobs/{quote(job_id, safe='')}/stop")
+
     def close(self, sid: int, worktree: str = "keep") -> dict:
         """보관(DV-437). worktree: keep | remove(커밋 안 한 변경이 있으면 엔진이 남긴다). → {worktree_removed}"""
         return self._req("POST", f"/v1/sessions/{sid}/close", {"worktree": worktree})
@@ -189,6 +193,9 @@ def notice_payload(ev: dict) -> dict[str, str] | None:
         failed = d.get("status") == "error"
         title = "그리핀: 턴이 실패했어요" if failed else "그리핀: 턴이 끝났어요"
         body = str((d.get("error") if failed else None) or d.get("result") or "")
+    elif kind == "answered":  # 답은 끝났고 백그라운드 작업만 남음(AR-35). 나중의 턴 끝 푸시가 같은 tag로 덮는다
+        title = f"그리핀: 답이 끝났어요 · 백그라운드 작업 {len(d.get('jobs') or [])}개"
+        body = str(d.get("result") or "")
     elif kind == "ask":
         title = f"그리핀: {ASK_WORDS.get(d.get('kind'), '답을 기다려요')}"
         body = str(d.get("question") or d.get("title") or " ".join(x for x in (d.get("tool"), d.get("summary")) if x) or "")

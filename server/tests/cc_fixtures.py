@@ -51,6 +51,17 @@ EVENTS = [
 LIVE = {"text": "시험을 다시 돌리는 중이에요. 실패한 둘은 정렬 기준", "status": "도구 Bash · 1분 12초 · 하위 작업 1",
         "todos": [{"text": "정렬 함수 찾기", "status": "completed"}, {"text": "고치기", "status": "in_progress"},
                   {"text": "시험 돌리기", "status": "pending"}]}
+# 답 끝(AR-35): 답은 나왔고 끝나지 않는 백그라운드 명령만 남은 턴. 목록(SESSIONS)에는 넣지 않는다 — 목록 그림을 바꾸지 않게.
+BG_SESSION = {**_s(18, "codex 어디 있는지 찾아 줘", "running", "찾는 중이에요", 30), "answered": True, "jobs": 1}
+BG_LIVE = {"text": "", "todos": [], "status": "답 끝 · 백그라운드 작업 1개 실행 중", "answered": True,
+           "jobs": [{"id": "b7x2", "kind": "bash", "label": "find / -name codex 2>/dev/null", "elapsed": "4분 10초"}]}
+BG_EVENTS = [
+    _ev(1, "user", {"text": "codex 어디 있는지 찾아 줘", "queued": False}, 18),
+    _ev(2, "tool", {"id": "b1", "name": "Bash", "summary": "find / -name codex 2>/dev/null"}, 18),
+    _ev(3, "tool_result", {"id": "b1", "ok": True, "summary": "Command running in background with ID: b7x2"}, 18),
+    _ev(4, "text", {"text": "디스크 전체에서 찾는 중이에요. 끝나면 알려 드릴게요."}, 18),
+    _ev(5, "answered", {"result": "디스크 전체에서 찾는 중이에요.", "jobs": [{"id": "b7x2", "kind": "bash", "label": "find / -name codex"}]}, 18),
+]
 ASK = {"id": 2, "session_id": 2, "turn_id": 5, "kind": "workspace", "status": "open", "answer": None, "created_at": NOW,
        "answered_at": None, "payload": {"tool": "Edit", "summary": "/Users/stella/workspace/moonlet/README.md",
                                         "choices": ["worktree", "main"], "note": "main에서는 커밋이 막힐 수 있어요"}}
@@ -315,10 +326,12 @@ class FakeEngine:
     def session(self, sid):
         self._go("session", sid)
         s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
-                              TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION, OPENCODE_SESSION] if s["id"] == sid), None)
+                              TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION, OPENCODE_SESSION, BG_SESSION]
+                  if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
-        return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": ASKS.get(sid, [])}
+        live = (BG_LIVE if sid == BG_SESSION["id"] else LIVE) if s["status"] == "running" else None
+        return {"session": s, "live": live, "asks": ASKS.get(sid, [])}
 
     def events(self, sid, limit=30):
         self._go("events", sid, limit)
@@ -348,6 +361,8 @@ class FakeEngine:
             return TF_ASK_EVENTS[-limit:]
         if sid == 15:
             return BASH_EVENTS[-limit:]
+        if sid == BG_SESSION["id"]:
+            return BG_EVENTS[-limit:]
         if sid == 16:
             return GROK_EVENTS[-limit:]
         if sid == 17:
@@ -372,6 +387,10 @@ class FakeEngine:
 
     def stop(self, sid):
         self._go("stop", sid)
+
+    def stop_job(self, sid, job_id):
+        self._go("stop_job", sid, job_id)
+        return {"ok": True, "label": "find / -name codex"}
 
     def close(self, sid, worktree="keep"):
         self._go("close", sid, worktree)

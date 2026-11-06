@@ -133,6 +133,8 @@ def state_of(s: dict) -> tuple[str, str]:
     """목록·부제에 보일 상태(라벨, tone). 열린 질문이 있으면 '질문 대기'가 먼저다."""
     if s.get("asks") and s["status"] != "closed":
         return ASKING
+    if s.get("answered") and s["status"] == "running":  # 답은 끝났고 백그라운드 작업만 남음 — 집주인 차례(AR-35)
+        return (f"답 끝 · 작업 {s.get('jobs') or 0}개", "human")
     return STATUS.get(s["status"], (s["status"], "idle"))
 
 
@@ -879,23 +881,42 @@ def live_card(live: dict | None, stoppable: bool = False, spans: bool = False, r
     spans: 링크를 글 안에서 색으로(렌더러 10). rich: 글자 꾸밈(렌더러 11)."""
     if not live:
         return None
+    answered = bool(live.get("answered"))
     return card(
         live.get("text") and _answer(live["text"], spans, rich),
         *todo_nodes(live.get("todos") or []),
-        row(status("실행 중", "live", style="dot_text"),
+        row(status("답 끝" if answered else "실행 중", "idle" if answered else "live", style="dot_text"),
             text(live.get("status") or "", style="label_small", color="text_muted", weight=1),
             stoppable and STOP, spacing="sm", align="center"),
+        *job_rows(live),
     )
 
 
+JOB_WORDS = {"bash": "명령", "agent": "서브에이전트", "workflow": "워크플로", "other": "작업"}
+
+
+def job_rows(live: dict) -> list[dict]:
+    """답 끝(AR-35 4.1): 남은 백그라운드 작업마다 `⚙ <명령·설명> · <종류> · 경과 [멈추기]`. 답 앞에는 그리지 않는다."""
+    if not live.get("answered"):
+        return []
+    return [row(text(f"⚙ {j.get('label', '')} · {JOB_WORDS.get(j.get('kind'), '작업')} · {j.get('elapsed', '')}",
+                     style="label_small", color="text_muted", max_lines=2, weight=1),
+                button("멈추기", call("stop_job", job=j["id"]), variant="text"), spacing="sm", align="center")
+            for j in live.get("jobs") or [] if j.get("id")]
+
+
 def live_now(live: dict | None) -> list[dict]:
-    """렌더러 12 지금 턴: 바탕 없는 본문 → 작업 목록 → 움직이는 점 + 짧은 상태 글(Claude 앱 'Noodling…'). 중지는 입력창 오른쪽."""
+    """렌더러 12 지금 턴: 바탕 없는 본문 → 작업 목록 → 움직이는 점 + 짧은 상태 글(Claude 앱 'Noodling…'). 중지는 입력창 오른쪽.
+    답 끝(AR-35)이면 움직이는 점 대신 멈춘 상태 줄 + 작업 줄."""
     if not live:
         return []
+    now = (status(live.get("status") or "답 끝", "idle", style="dot_text") if live.get("answered")
+           else status(live.get("status") or "생각하는 중…", "live", style="working"))
     return [n for n in (
         live.get("text") and _answer(live["text"], True, True),
         *todo_nodes(live.get("todos") or []),
-        status(live.get("status") or "생각하는 중…", "live", style="working"),
+        now,
+        *job_rows(live),
     ) if n]
 
 
@@ -1752,6 +1773,17 @@ def stop(ctx: UiContext):
     _owner_only(ctx)
     _call(_engine(ctx).stop, _sid(ctx))
     return [toast("중지했어요"), reload()]
+
+
+@ui_action("admin.cc/session", "stop_job")
+def stop_job(ctx: UiContext):
+    """작업 줄 [멈추기](AR-35 4.3): 그 백그라운드 작업만. 결과는 엔진이 대화에 알림 줄로 남긴다."""
+    _owner_only(ctx)
+    job = str(ctx.arg("job") or "")
+    if not job or len(job) > 100:
+        raise UiError("잘못된 요청입니다")
+    _call(_engine(ctx).stop_job, _sid(ctx), job)
+    return [toast("멈추는 중이에요"), reload()]
 
 
 @ui_action("admin.cc/session", "answer")
