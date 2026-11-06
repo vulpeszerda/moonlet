@@ -865,6 +865,7 @@ def todo_nodes(items: list[dict]) -> list[dict]:
                  color="text_muted" if i.get("status") == "completed" else None) for i in items]
 
 
+LIVE_REFRESH = 5  # 지금 턴이 도는 대화 화면을 앱이 알림 없이도 다시 받는 간격(초, 화면 refresh — DV-480)
 ASK_HINT = "질문의 답은 위 카드에서 보내요 · 여기 글은 턴이 끝난 뒤 가요"
 STOP = button("중지", call("stop"), variant="text")
 ARCHIVED_HINT = "보관한 세션이에요 · 위 [다시 시작]으로 이어 가요"
@@ -1688,6 +1689,9 @@ def session_screen(ctx: UiContext) -> dict:
         else:
             body = [head, *ask_cards, live_card(live, stoppable), title, *reversed(history), more]
     empty = not history and not live
+    if live and not live.get("answered"):
+        # 턴이 도는 동안은 갱신 알림을 하나 놓쳐도 '생각 중'에 머물지 않게 앱이 스스로 다시 받는다(DV-480)
+        extra["refresh"] = LIVE_REFRESH
     if v12:
         empty_node = empty and greeting(SHELL_HINT if shell_s else "무엇을 할까요?", place or None)
         hint = ARCHIVED_HINT if closed else ASK_HINT if asks else None

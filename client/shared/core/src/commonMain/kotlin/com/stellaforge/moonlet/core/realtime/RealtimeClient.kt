@@ -70,6 +70,9 @@ class RealtimeClient(
     @Volatile
     private var current: DefaultClientWebSocketSession? = null
 
+    /** 마지막 연결을 서버가 "같은 기기의 새 연결로 바뀜"(4000)으로 끊었다. */
+    private var replaced = false
+
     /** 지금 연결(ready 뒤)로 텍스트 프레임 하나를 보낸다. 연결이 없으면 false — 줄 세우지 않는다. */
     suspend fun send(text: String): Boolean {
         val session = current ?: return false
@@ -98,6 +101,7 @@ class RealtimeClient(
             val creds = credentials()
             if (creds != null) {
                 _state.value = ConnectionState.Connecting
+                replaced = false
                 val connected = try {
                     session(creds)
                 } catch (e: CancellationException) {
@@ -110,7 +114,9 @@ class RealtimeClient(
             }
             // 대기 중에도 reconnectNow()로 깨울 수 있다.
             wake.tryReceive()
-            withTimeoutOrNull(backoff(attempt)) { wake.receive() }
+            // 같은 기기 ID로 붙은 다른 앱에 밀려났으면 바로 되붙지 않는다 — 둘이 1초마다 서로 밀어내며
+            // 붙을 때마다 열린 화면을 모두 다시 받았다(데스크톱 앱 두 개, DV-480).
+            withTimeoutOrNull(if (replaced) REPLACED_BACKOFF else backoff(attempt)) { wake.receive() }
         }
     }
 
@@ -141,7 +147,10 @@ class RealtimeClient(
                         incoming.receiveCatching().getOrNull() ?: CLOSED
                     } ?: break
                     if (frame === CLOSED) {
-                        if (!ready && closeReason.await()?.code == AUTH_REJECTED) onAuthRejected()
+                        // 끊긴 이유는 닫기 프레임 없이 끊기면 안 올 수 있어 잠깐만 기다린다
+                        val code = runCatching { withTimeoutOrNull(1.seconds) { closeReason.await() } }.getOrNull()?.code
+                        if (!ready && code == AUTH_REJECTED) onAuthRejected()
+                        if (code == REPLACED) replaced = true
                         break
                     }
                     if (frame !is Frame.Text) continue
@@ -190,7 +199,9 @@ class RealtimeClient(
         val IDLE_TIMEOUT = 45.seconds
         val READY_TIMEOUT = 10.seconds
         val MAX_BACKOFF = 30.seconds
+        val REPLACED_BACKOFF = 60.seconds
         private const val AUTH_REJECTED: Short = 4401
+        private const val REPLACED: Short = 4000 // 서버 realtime.py register: 같은 기기 ID로 새 연결이 붙음
         private val CLOSED = Frame.Text("")
     }
 }

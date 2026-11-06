@@ -402,7 +402,7 @@ def test_coalesce(eng, repo, tmp_path, monkeypatch):
     assert eng.post(f"/v1/sessions/{sid}/messages", {"text": "하나"}) == {"queued": True}
     assert eng.post(f"/v1/sessions/{sid}/messages", {"text": "둘"}) == {"queued": True}
     live = eng.wait(lambda: eng.session(sid)["live"], what="live")
-    assert "생각 중" in live["status"]
+    assert live["status"].split(" · ")[0] in ("생각 중", "답 쓰는 중")  # 글 조각이 오기 시작하면 답 쓰는 중(DV-480)
     eng.wait_idle(sid)
     calls = fake_calls(tmp_path)
     assert [c["prompt"] for c in calls] == ["#slow", "하나\n\n둘"]
@@ -465,6 +465,8 @@ def test_gate_worktree(eng, repo, tmp_path):
     sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#write"})["session"]["id"]
     ask = _wait_ask(eng, sid)
     assert ask["kind"] == "workspace" and ask["payload"]["choices"] == ["worktree", "main"]
+    # 집주인 답을 기다리는 동안은 '생각 중'·'도구'가 아니라 확인 대기로 보인다(DV-480)
+    assert eng.session(sid)["live"]["status"].startswith("확인 기다리는 중 · ")
     assert eng.http.post(f"/v1/asks/{ask['id']}", json={"choice": "nope"}).status_code == 400
     eng.post(f"/v1/asks/{ask['id']}", {"choice": "worktree"})
     eng.wait_idle(sid)

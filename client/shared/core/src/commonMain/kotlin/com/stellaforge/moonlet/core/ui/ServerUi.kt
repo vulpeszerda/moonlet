@@ -64,6 +64,8 @@ data class UiScreen(
     val composer: JsonObject? = null,
     /** 새 내용이 오면 맨 아래로 따라간다 — 사용자가 위로 올려 보고 있을 때는 그대로(렌더러 8). */
     @SerialName("stick_bottom") val stickBottom: Boolean = false,
+    /** 초. 갱신 알림이 이만큼 없으면 이 화면을 스스로 다시 받는다 — 알림을 놓쳐도 지난 상태에 머물지 않게(그리핀 지금 턴, DV-480). */
+    val refresh: Int? = null,
 )
 
 @Serializable
@@ -82,7 +84,9 @@ internal data class UiActionRequest(
 )
 
 class ServerUiRepository(private val api: MoonletApi, private val skeletons: SkeletonCache = SkeletonCache()) {
-    private val _invalidations = MutableSharedFlow<Set<String>>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    // 받는 화면들이 메인 스레드 차례를 얻기 전에 알림이 몰려와도 버리지 않게 넉넉히 둔다.
+    // 16개일 때는 몰린 알림 사이에서 그리핀 턴 끝 알림이 밀려 사라질 수 있었다(DV-480). 받는 쪽은 모으기만 해 곧 비운다.
+    private val _invalidations = MutableSharedFlow<Set<String>>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** 서버가 갱신을 알린 주제들. [ALL_TOPICS]면 열린 화면을 모두 다시 불러온다(재연결로 알림을 놓쳤을 수 있을 때). */
     val invalidations: SharedFlow<Set<String>> = _invalidations.asSharedFlow()
@@ -97,7 +101,8 @@ class ServerUiRepository(private val api: MoonletApi, private val skeletons: Ske
     suspend fun action(route: String, params: Map<String, String>, action: String, args: JsonObject, form: Map<String, JsonElement>): UiActionResult =
         api.uiAction(UiActionRequest(route, params, action, args, form))
 
-    internal fun invalidate(topics: Set<String>) {
+    /** 앱에서는 MoonletCore(웹소켓 ui 프레임·재연결)만 부른다. 공개인 것은 화면 시험이 알림을 넣으려고(DV-480). */
+    fun invalidate(topics: Set<String>) {
         _invalidations.tryEmit(topics)
     }
 

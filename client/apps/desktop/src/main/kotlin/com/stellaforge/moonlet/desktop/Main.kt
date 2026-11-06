@@ -13,8 +13,15 @@ import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
 import com.stellaforge.moonlet.ui.MoonletApp
 import java.io.File
+import javax.swing.JOptionPane
 
 fun main() {
+    // 한 번에 하나만 켠다. 둘이 켜지면 같은 기기 ID로 웹소켓을 서로 밀어내며 1초마다 다시 붙었다(DV-480).
+    if (!SingleInstance.acquire(File(appDataDir(), "instance.lock"))) {
+        JOptionPane.showMessageDialog(null, "Moonlet이 이미 켜져 있어요. 작업 표시줄에서 Moonlet 창을 열어 주세요.", "Moonlet",
+            JOptionPane.INFORMATION_MESSAGE)
+        return
+    }
     val clientId = System.getProperty("moonlet.googleClientId").orEmpty()
     val clientSecret = System.getProperty("moonlet.googleClientSecret").orEmpty()
     val core = MoonletCore(

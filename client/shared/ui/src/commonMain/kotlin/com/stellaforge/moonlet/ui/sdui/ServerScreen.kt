@@ -210,14 +210,42 @@ internal class ServerScreenViewModel(
     private val _events = Channel<UiEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
 
+    /** 받았지만 아직 다시 불러오지 않은 갱신 주제. 받는 쪽은 모으기만 하고, 불러오기는 [refreshLoop]가 한다. */
+    private val pendingTopics = mutableSetOf<String>()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
     init {
         viewModelScope.launch { fetch(current, keepEdits = false) }
+        // 받는 자리에서 화면을 불러오며 기다리면, 그동안 온 알림이 공용 버퍼에서 밀려 사라질 수 있다 —
+        // 그리핀 턴 끝 알림을 놓쳐 '생각 중'이 남았다(DV-480). 그래서 받기는 모으기만 하고 바로 돌아온다.
         viewModelScope.launch {
             repo.invalidations.collect { topics ->
-                val entry = current
-                val topicsOnScreen = entry.screen?.topics.orEmpty()
-                // 배경 갱신은 로딩 표시 없이 지금 화면을 둔 채 바꾼다(주기적으로 번쩍이지 않게).
-                if (ServerUiRepository.ALL_TOPICS in topics || topicsOnScreen.any { it in topics }) fetch(entry, keepEdits = true, quiet = true)
+                pendingTopics += topics
+                wake.trySend(Unit)
+            }
+        }
+        viewModelScope.launch { refreshLoop() }
+    }
+
+    /**
+     * 모인 주제가 지금 화면에 걸리면 다시 불러온다. 불러오는 동안 온 알림은 다음 바퀴에 한 번으로 묶인다.
+     * 화면이 refresh(초)를 주면 그동안 알림이 없을 때도 다시 불러온다(놓친 알림의 안전망).
+     */
+    private suspend fun refreshLoop() {
+        while (true) {
+            val every = current.screen?.refresh?.takeIf { it > 0 }
+            val woke = if (every == null) {
+                wake.receive()
+                true
+            } else {
+                withTimeoutOrNull(every * 1000L) { wake.receive() } != null
+            }
+            val topics = pendingTopics.toSet().also { pendingTopics.clear() }
+            val entry = current
+            val topicsOnScreen = entry.screen?.topics.orEmpty()
+            // 배경 갱신은 로딩 표시 없이 지금 화면을 둔 채 바꾼다(주기적으로 번쩍이지 않게).
+            if (!woke || ServerUiRepository.ALL_TOPICS in topics || topicsOnScreen.any { it in topics }) {
+                fetch(entry, keepEdits = true, quiet = true)
             }
         }
     }
@@ -368,6 +396,7 @@ internal class ServerScreenViewModel(
         if (!quiet) loading = true
         return try {
             entry.show(repo.screen(entry.route, entry.params), keepEdits)
+            wake.trySend(Unit) // 새 화면의 refresh 간격으로 다시 잰다
             null
         } catch (e: ApiException) {
             onError(entry.route, e)
