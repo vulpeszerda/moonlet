@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,7 +65,9 @@ import com.stellaforge.moonlet.ui.admin.MembersScreen
 import com.stellaforge.moonlet.ui.admin.RolesScreen
 import com.stellaforge.moonlet.ui.claude.ClaudeScreen
 import com.stellaforge.moonlet.ui.common.ChromeVisibility
+import com.stellaforge.moonlet.ui.common.FrameBackground
 import com.stellaforge.moonlet.ui.common.FrameSnackbar
+import com.stellaforge.moonlet.ui.common.LocalFrameBackground
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
@@ -71,6 +75,8 @@ import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.SnackbarSpot
 import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.common.appSafeInsets
+import com.stellaforge.moonlet.ui.common.safeBottom
 import com.stellaforge.moonlet.ui.common.snackbarBottom
 import com.stellaforge.moonlet.ui.common.rememberChromeVisibility
 import com.stellaforge.moonlet.ui.common.TrackScreen
@@ -161,7 +167,7 @@ internal fun PhoneBar(tabs: List<Tab>, activeTab: String, onSelect: (String) -> 
     val c = MoonletTheme.colors
     Box(
         Modifier.fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars)
+            .windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
             .padding(start = PhoneBarSide, end = PhoneBarSide, bottom = PhoneBarBottom),
     ) {
         Surface(
@@ -238,18 +244,23 @@ internal fun PhoneFrame(
             if (!keyboardUp && chrome?.chatScreen != true) Box(Modifier.graphicsLayer { translationY = size.height * (chrome?.hidden ?: 0f) }) { bottomBar() }
         },
         containerColor = MoonletTheme.colors.bg,
+        // 탭 바가 없을 때(키보드·대화 화면) 본문 아래 여백 = 내비게이션 바·홈 인디케이터(DV-481).
+        contentWindowInsets = appSafeInsets,
     ) { padding ->
         val barInset = padding.calculateBottomPadding()
         CompositionLocalProvider(LocalBottomBarInset provides barInset, LocalSnackbar provides snackbar) {
             val hidden = chrome?.hidden ?: 0f
-            val topInset = padding.calculateTopPadding() * (1f - hidden)
+            // 상단 바가 숨어도 본문은 상태 표시줄 밑으로 들어가지 않는다 — 그 자리는 바탕만 보인다(DV-481).
+            val statusInset = appSafeInsets.only(WindowInsetsSides.Top).asPaddingValues().calculateTopPadding()
+            val topInset = maxOf(padding.calculateTopPadding() * (1f - hidden), statusInset)
             Box(
                 Modifier.fillMaxSize().padding(top = topInset)
+                    .windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Horizontal))
                     .let { if (chrome != null) it.nestedScroll(chrome.connection) else it },
             ) {
                 content()
                 // Scaffold의 스낵바 자리는 탭 바가 숨어도(graphicsLayer로 밀 뿐이라) 그대로라, 본문 위에 직접 둔다.
-                FrameSnackbar(snackbar, snackbarBottom(barInset, hidden, snackbar.composerHeight), Modifier.align(Alignment.BottomCenter))
+                FrameSnackbar(snackbar, maxOf(snackbarBottom(barInset, hidden, snackbar.composerHeight), safeBottom), Modifier.align(Alignment.BottomCenter))
             }
         }
     }
@@ -304,9 +315,14 @@ internal fun Shell(core: MoonletCore, me: Me) {
 internal fun WideFrame(sidebar: @Composable () -> Unit, snackbar: SnackbarSpot, content: @Composable () -> Unit) {
     Row(Modifier.fillMaxSize()) {
         sidebar()
-        Scaffold { padding ->
+        // 사이드바가 왼쪽 안전 영역을 맡으니 본문은 위·아래·오른쪽만 들인다(DV-481).
+        val frameBackground = remember { FrameBackground() }
+        Scaffold(
+            containerColor = frameBackground.color ?: MoonletTheme.colors.bg,
+            contentWindowInsets = appSafeInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End),
+        ) { padding ->
             Box(Modifier.padding(padding)) {
-                CompositionLocalProvider(LocalSnackbar provides snackbar) { Column { content() } }
+                CompositionLocalProvider(LocalSnackbar provides snackbar, LocalFrameBackground provides frameBackground) { Column { content() } }
                 FrameSnackbar(snackbar, snackbarBottom(0.dp, 0f, snackbar.composerHeight), Modifier.align(Alignment.BottomCenter))
             }
         }
@@ -386,7 +402,12 @@ private fun Destination(core: MoonletCore, me: Me, key: String, menu: Menu?, onO
 @Composable
 internal fun Sidebar(me: Me, selectedKey: String, onSelect: (String) -> Unit) {
     val c = MoonletTheme.colors
-    Column(Modifier.width(260.dp).fillMaxHeight().background(c.nav).padding(Space.MD)) {
+    // 사이드바 색은 상태 표시줄·신호등 줄 밑까지 칠하고, 글은 그 아래로(DV-481).
+    Column(
+        Modifier.fillMaxHeight().background(c.nav)
+            .windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
+            .width(260.dp).padding(Space.MD),
+    ) {
         Text(
             "Moonlet",
             style = MaterialTheme.typography.titleLarge,

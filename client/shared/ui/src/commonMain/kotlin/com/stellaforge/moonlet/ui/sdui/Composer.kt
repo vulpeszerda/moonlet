@@ -40,6 +40,7 @@ import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.covering
 import com.stellaforge.moonlet.ui.common.coveringEdge
+import com.stellaforge.moonlet.ui.common.safeBottom
 import com.stellaforge.moonlet.ui.components.RoundIconButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,11 +72,12 @@ internal fun isSendKey(event: KeyEvent): Boolean = event.key == Key.Enter && !ev
  * 키보드 높이는 더하지 않는다: 앱 뿌리(MoonletApp의 safeDrawingPadding)가 이미 본문을 키보드 위에서 끝내고,
  * 키보드가 올라와 있는 동안은 화면 틀이 탭 바를 치운다(PhoneFrame). 예전에는 여기서 키보드 높이를 한 번 더 띄워
  * 입력창과 키보드 사이에 키보드만 한 빈칸이 생겼다(DV-404).
+ * 탭 바가 숨어도 내비게이션 바·홈 인디케이터([safeBottom]) 밑으로는 내려가지 않는다(DV-481 edge-to-edge).
  */
 @Composable
 internal fun composerBottom(barInset: Dp): Dp {
     val hidden = LocalChromeVisibility.current?.hidden ?: 0f
-    return barInset * (1f - hidden)
+    return maxOf(barInset * (1f - hidden), safeBottom)
 }
 
 /** stick_bottom 화면의 따라가기 상태. [follow]가 꺼지면(위로 올려 읽는 중) "맨 아래로" 버튼을 보인다. */

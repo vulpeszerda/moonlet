@@ -1,6 +1,8 @@
 package com.stellaforge.moonlet.desktop
 
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
@@ -45,13 +47,29 @@ fun main() {
             state = rememberWindowState(width = 1100.dp, height = 720.dp),
         ) {
             if (remote != null) RemoteControlMenu(remote)
-            MoonletApp(core)
+            if (isMac()) {
+                // macOS: 제목 표시줄을 투명하게 해 앱 바탕이 창 위끝까지 오게 한다. 신호등 버튼과 창 끌기는 OS가 그대로 맡고,
+                // 앱은 그 줄 높이만큼 글·버튼을 내린다(DV-481). Windows는 OS 제목 표시줄을 그대로 둔다.
+                remember {
+                    window.rootPane.putClientProperty("apple.awt.fullWindowContent", true)
+                    window.rootPane.putClientProperty("apple.awt.transparentTitleBar", true)
+                    window.rootPane.putClientProperty("apple.awt.windowTitleVisible", false)
+                }
+                MoonletApp(core, extraInsets = WindowInsets(top = MacTitleBarHeight))
+            } else {
+                MoonletApp(core)
+            }
         }
         if (remote != null) RemoteControlIndicator(remote)
     }
 }
 
 private fun isWindows(): Boolean = "win" in System.getProperty("os.name").lowercase()
+
+private fun isMac(): Boolean = "mac" in System.getProperty("os.name").lowercase()
+
+/** macOS 제목 표시줄(신호등 버튼 줄) 높이. 투명하게 한 뒤 앱 글·버튼이 이 아래에서 시작한다. */
+private val MacTitleBarHeight = 28.dp
 
 private fun appDataDir(): File {
     val home = System.getProperty("user.home")

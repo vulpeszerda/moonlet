@@ -10,6 +10,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -114,10 +122,40 @@ class TopBarState {
 val LocalTopBar = staticCompositionLocalOf<TopBarState?> { null }
 
 /**
+ * 넓은 화면 틀(상단 바 없음)의 바탕. 화면(ScreenScaffold)이 자기 바탕(예: bg_grouped)을 올리면 틀이 그 색을
+ * 안전 영역(macOS 신호등 줄·태블릿 시스템 바) 밑까지 칠해, 본문 위아래에 다른 색 띠가 남지 않는다(DV-481).
+ */
+class FrameBackground {
+    var color by mutableStateOf<Color?>(null)
+}
+
+val LocalFrameBackground = staticCompositionLocalOf<FrameBackground?> { null }
+
+/**
  * 폰 하단 탭 바(떠 있는 알약)가 본문 아래쪽을 가리는 높이. 본문은 탭 바 뒤까지 이어지고,
  * 스크롤 목록은 끝에 이만큼 빈 칸을 둬 마지막 줄·떠 있는 버튼이 가리지 않게 한다(moonlet #181). 넓은 화면은 0.
  */
 val LocalBottomBarInset = staticCompositionLocalOf { 0.dp }
+
+/**
+ * OS가 WindowInsets로 알려 주지 않는, 내용이 피할 자리. macOS 데스크톱의 투명 제목 표시줄(신호등 버튼 줄)이 쓴다(DV-481).
+ * 폰은 OS가 상태 표시줄·내비게이션 바를 알려 주므로 0. 화면 그림 시험은 여기에 가짜 시스템 바를 넣는다.
+ */
+val LocalExtraInsets = staticCompositionLocalOf { WindowInsets(0, 0, 0, 0) }
+
+/**
+ * 글·버튼이 피할 자리 = OS 안전 영역(상태 표시줄·노치·내비게이션 바·홈 인디케이터·키보드) + [LocalExtraInsets].
+ * 배경은 이 자리까지 칠하고(edge-to-edge), 화면 틀(상단 바·탭 바·사이드바·본문)이 각자 이만큼 안으로 들인다(DV-481).
+ */
+val appSafeInsets: WindowInsets
+    @Composable get() = WindowInsets.safeDrawing.add(LocalExtraInsets.current)
+
+/**
+ * 화면 아래에서 글·버튼이 피할 높이(내비게이션 바·홈 인디케이터). 탭 바가 숨어도 입력창·스낵바가 그 밑으로 들어가지 않게 한다.
+ * 키보드가 올라와 있으면 0 — 앱 뿌리(MoonletApp)가 이미 본문을 키보드 위에서 끝낸다(DV-404).
+ */
+val safeBottom: Dp
+    @Composable get() = appSafeInsets.only(WindowInsetsSides.Bottom).exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding()
 
 /**
  * 폰 상단 바·하단 탭 바를 스크롤에 따라 숨기고 보이는 정도(moonlet #224·DV-414, Gmail의 enterAlways 상단 바처럼).
@@ -267,6 +305,8 @@ fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBac
     val c = MoonletTheme.colors
     TopAppBar(
         modifier = if (state.scrolled) Modifier.coveringEdge(c.line, lineAtTop = false) else Modifier,
+        // 바 색은 상태 표시줄·노치 밑까지 칠하고, 제목·버튼만 그 아래로(DV-481).
+        windowInsets = appSafeInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
         title = {
             val title = state.title ?: fallbackTitle
             val subtitle = state.subtitle
@@ -348,6 +388,11 @@ fun ScreenScaffold(
             topBar.subtitle = subtitle
             topBar.background = background
             topBar.scrolled = scrolled
+        }
+    } else LocalFrameBackground.current?.let { frame ->
+        DisposableEffect(frame, background) {
+            frame.color = background
+            onDispose { frame.color = null }
         }
     }
     // 위·아래 여백은 바깥에 두지 않는다. 바깥에 두면 상단 바 아래·하단 막대 위에 스크롤 안 되는 빈 띠가 생긴다(#172).
