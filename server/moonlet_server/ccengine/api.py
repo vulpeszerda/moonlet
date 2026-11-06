@@ -13,7 +13,6 @@ import hmac
 import json
 import os
 import secrets
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +24,7 @@ from . import VERSION
 from .backends import BACKENDS
 from .backends import view as backends_view
 from .config import EngineConfig
-from .runner import Engine, EngineError
+from .runner import Engine, EngineError, is_git_top
 from .store import Store
 
 MAX_FILES = 20  # 한 메시지에 붙이는 파일(DV-432 — 앱이 하나씩 맡기고 id만 보낸다)
@@ -151,7 +150,9 @@ def _err(code: str, detail: str, status: int) -> JSONResponse:
 
 
 def validate_repo(cfg: EngineConfig, raw: str) -> Path:
-    """절대 경로 · git 최상위와 같음 · repo_root 아래 · forbidden_roots(~/srv) 밖."""
+    """절대 경로 · 있는 폴더 · repo_root 아래 · forbidden_roots(~/srv) 밖.
+    git 레포가 아니어도 된다(LEADER-559) — 그 폴더 세션은 worktree 없이 폴더에 바로 쓴다(runner.is_git_top).
+    git 레포 안의 하위 폴더도 그런 폴더로 본다(worktree는 레포 맨 위에서만 만든다)."""
     p = Path(raw).expanduser()
     if not p.is_absolute():
         raise EngineError("bad_path", "절대 경로로 적어 주세요")
@@ -164,12 +165,6 @@ def validate_repo(cfg: EngineConfig, raw: str) -> Path:
     root = cfg.repo_root.resolve()
     if real != root and root not in real.parents:
         raise EngineError("forbidden", f"{cfg.repo_root} 아래 폴더만 등록할 수 있어요")
-    try:
-        top = subprocess.run(["git", "-C", str(real), "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
-        raise EngineError("bad_path", "git을 실행하지 못했어요") from None
-    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != real:
-        raise EngineError("not_repo", "git 레포의 맨 위 폴더가 아니에요")
     return real
 
 
@@ -218,7 +213,7 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     # ── 레포 ──
     @app.get("/v1/repos")
     def repos(request: Request):
-        return eng(request).store.repos()
+        return [{**r, "git": is_git_top(r["path"])} for r in eng(request).store.repos()]
 
     @app.post("/v1/repos")
     def add_repo(request: Request, body: RepoIn):

@@ -58,6 +58,10 @@ REOPEN_NOTE = "(Moonlet 안내) 집주인이 보관했던 이 대화를 다시 �
 HISTORY_NOTE = "(Moonlet 안내) 이전 대화에 다시 붙지 못해 새 대화로 이어 간다. 아래는 지난 대화(집주인·Claude 글만, 오래된 것부터)다."
 HISTORY_MAX = 12000  # 맥락으로 붙이는 지난 대화 글자 수(끝에서부터)
 WORKSPACE_NOTE = "main에서는 커밋이 막힐 수 있어요"
+# git 레포 맨 위가 아닌 폴더의 세션(workspace "folder", LEADER-559): worktree·main 질문·브랜치·PR 없이 폴더에 바로 쓴다
+FOLDER_NOTE = ("(Moonlet 안내) 이 세션의 작업 폴더는 git 레포의 맨 위 폴더가 아니다. worktree·브랜치·PR 없이 이 폴더의 파일을 바로 고친다 — "
+               "'Git 작업' 안내는 이 세션에 해당하지 않는다. 폴더 안에 따로 있는 git 레포(하위 폴더의 `.git`)는 고치기 전에 "
+               "집주인에게 고쳐도 되는지 묻고, 그 레포 일은 그 레포를 등록한 세션에서 하기를 권한다.")
 # `claude --effort`가 받는 값. ultracode = xhigh + 워크플로 자동 지휘(Ikran `types.EFFORT_LEVELS`와 같음)
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultracode")
 SPAWN_PER_MIN = 10  # moonlet-spawn: 1분에 새 세션 몇 개까지(엔진 전체)
@@ -324,6 +328,8 @@ class Engine:
         names = ", ".join(f.split("-", 1)[-1] for f in files or [])
         title = " ".join((title or text or names).split())[:40]
         s = self.store.add_session(repo_id, title, model, effort, b.name, system_prompt or None)
+        if b.pick == "repo" and not is_git_top(self.store.repo(repo_id)["path"]):
+            self.store.update_session(s["id"], workspace="folder")  # 묻지도 worktree를 만들지도 않는다(LEADER-559)
         if tf_root:
             self.store.add_tf_link(s["id"], self.cfg.tf_node, tf_root, title, "continue")
         self.send_message(s["id"], text, files)
@@ -667,7 +673,7 @@ class Engine:
         for m in configs:  # --strict-mcp-config 없음: 레포 .mcp.json도 함께 붙는다
             argv += ["--mcp-config", m]
         argv += ["--permission-prompt-tool", "mcp__moonlet__approve",  # 그 도구의 서버를 등록한 뒤에 지정한다
-                 "--append-system-prompt", worker.base_context(w)]
+                 "--append-system-prompt", worker.base_context(w) + (f"\n\n{FOLDER_NOTE}" if s.get("workspace") == "folder" else "")]
         if self.uploads_dir(s["id"]).is_dir():  # 올린 파일을 읽을 때 승인 카드가 뜨지 않게(작업 폴더 밖이라서)
             argv += ["--add-dir", str(self.uploads_dir(s["id"]))]
         argv += ["--resume", s["claude_name"]] if resume else ["--name", s["claude_name"]]
@@ -1136,9 +1142,18 @@ class Engine:
             opened.append(self.create_session(sc["repo_id"], sc["prompt"], sc["model"], sc["effort"], f"⏰ {sc['name']}")["id"])
         return opened
 
+    def workdir(self, s: dict) -> str:
+        """턴을 돌리는 폴더: worktree가 있으면 그것, 아니면 레포(폴더) 자체."""
+        if s["workspace"] == "worktree" and s["worktree_path"]:
+            return s["worktree_path"]
+        return (self.store.repo(s["repo_id"]) or {}).get("path", "")
+
     async def _make_worktree(self, sid: int, turn_id: int) -> None:
         s = self._session(sid)
         repo = self.store.repo(s["repo_id"])
+        if not await asyncio.to_thread(is_git_top, repo["path"]):  # git 없는 폴더는 폴더에 바로(LEADER-559)
+            self.store.update_session(sid, workspace="folder")
+            return
         name = re.sub(r"[^A-Za-z0-9._-]+", "-", repo["name"]).strip("-") or f"repo{repo['id']}"
         dest = self.cfg.worktrees_dir / name / str(sid)
         branch = f"moonlet/{sid}"
@@ -1212,6 +1227,12 @@ def choice_spec_error(question, options) -> str | None:
     if len({o.strip() for o in options}) != len(options):
         return "같은 선택지가 두 번 있다"
     return None
+
+
+def is_git_top(path: str) -> bool:
+    """git 레포의 맨 위 폴더인가 — worktree는 여기서만 만든다. 아니면(git 없음·레포 안 하위 폴더) 폴더 세션(LEADER-559)."""
+    code, top = _git_sync(path, "rev-parse", "--show-toplevel")
+    return code == 0 and bool(top) and Path(top).resolve() == Path(path).resolve()
 
 
 async def _git(cwd: str, *args: str) -> tuple[int, str]:

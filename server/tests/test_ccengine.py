@@ -247,14 +247,17 @@ def test_repo_rules(eng, tmp_path):
     r = eng.http.post("/v1/repos", json={"path": str(srv)})
     assert r.status_code == 400 and r.json()["error"] == "forbidden"
     assert eng.http.post("/v1/repos", json={"path": "relative/path"}).json()["error"] == "bad_path"
+    assert eng.http.post("/v1/repos", json={"path": str(tmp_path / "nope")}).json()["error"] == "bad_path"
+    # git이 아닌 폴더·레포 안 하위 폴더도 등록한다(LEADER-559) — 목록의 git 칸으로 구별
     plain = tmp_path / "plain"
     plain.mkdir()
-    assert eng.http.post("/v1/repos", json={"path": str(plain)}).json()["error"] == "not_repo"
+    assert eng.post("/v1/repos", {"path": str(plain)})["name"] == "plain"
     good = git_repo(tmp_path / "work/ok")
     (good / "sub").mkdir()
-    assert eng.http.post("/v1/repos", json={"path": str(good / "sub")}).json()["error"] == "not_repo"
+    assert eng.post("/v1/repos", {"path": str(good / "sub"), "name": "ok-sub"})["name"] == "ok-sub"
     added = eng.post("/v1/repos", {"path": str(good)})
     assert added["name"] == "ok"
+    assert {r["name"]: r["git"] for r in eng.get("/v1/repos")} == {"plain": False, "ok-sub": False, "ok": True}
     assert eng.http.post("/v1/repos", json={"path": str(good)}).status_code == 409
     s = eng.post("/v1/sessions", {"repo_id": added["id"], "text": "hi"})["session"]
     assert eng.http.delete(f"/v1/repos/{added['id']}").status_code == 409
@@ -587,6 +590,38 @@ def test_gate_main(eng, repo):
     eng.post(f"/v1/sessions/{sid}/messages", {"text": "#write 또"})  # 한 번 정하면 다시 묻지 않는다
     eng.wait_idle(sid)
     assert not eng.session(sid)["asks"]
+
+
+def test_folder_session_writes_in_place(eng, tmp_path):
+    """git이 아닌 폴더(LEADER-559): worktree·main을 묻지 않고 폴더에 바로 쓴다 · 브랜치·PR 안내 대신 폴더 안내 ·
+    보관 때 worktree 화면 없음(path None), 지우기를 골라도 아무것도 안 지운다."""
+    folder = tmp_path / "work/notes"
+    folder.mkdir(parents=True)
+    rid = eng.post("/v1/repos", {"path": str(folder)})["id"]
+    sid = eng.post("/v1/sessions", {"repo_id": rid, "text": "#write"})["session"]["id"]
+    eng.wait_idle(sid)
+    s = eng.session(sid)["session"]
+    assert s["workspace"] == "folder" and s["worktree_path"] is None and s["branch"] is None
+    assert not [e for e in eng.events(sid) if e["kind"] == "ask"]
+    assert (folder / "note.txt").read_text() == "hello"
+    call = fake_calls(tmp_path)[-1]
+    assert call["cwd"] == str(folder)
+    prompt = call["argv"][call["argv"].index("--append-system-prompt") + 1]
+    assert "git 레포의 맨 위 폴더가 아니다" in prompt
+    assert eng.get(f"/v1/sessions/{sid}/worktree")["path"] is None
+    assert eng.post(f"/v1/sessions/{sid}/close", {"worktree": "remove"}) == {"ok": True, "worktree_removed": False}
+    eng.post(f"/v1/sessions/{sid}/reopen")
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#write 또"})
+    eng.wait_idle(sid)
+    assert eng.session(sid)["session"]["workspace"] == "folder" and fake_calls(tmp_path)[-1]["cwd"] == str(folder)
+
+
+def test_git_session_has_no_folder_note(eng, repo, tmp_path):
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "hi"})["session"]["id"]
+    eng.wait_idle(sid)
+    call = fake_calls(tmp_path)[-1]
+    assert "git 레포의 맨 위 폴더가 아니다" not in call["argv"][call["argv"].index("--append-system-prompt") + 1]
+    assert eng.session(sid)["session"]["workspace"] == "none"
 
 
 def test_gate_strict(eng, repo):

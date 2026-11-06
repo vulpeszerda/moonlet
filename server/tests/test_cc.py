@@ -992,6 +992,36 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
         eng.stop()
 
 
+def test_folder_repo_screens_with_real_engine(cfg, tmp_path):
+    """git이 아닌 폴더(LEADER-559): 레포 관리에 'git 없음' · 세션 [+]의 작업 위치 · [보관]은 worktree 화면 없이 확인 한 번."""
+    eng = EngineRunner(cfg)
+    token_file = tmp_path / "cc.token"
+    token_file.write_text(TOKEN + "\n")
+    settings = Settings(
+        _env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}", tf_nodes_file=str(tmp_path / "no-nodes.toml"), tf_watch=False,
+        cc_engine_url=f"http://127.0.0.1:{eng.cfg.port}", cc_token_file=str(token_file), cc_watch=False,
+    )
+    try:
+        with TestClient(create_app(settings, FakeGoogle())) as c:
+            owner = login(c, OWNER)
+            folder = tmp_path / "work/notes"
+            folder.mkdir(parents=True)
+            assert action(c, owner, "admin.cc/repos", "add", form={"path": str(folder)}).status_code == 200
+            assert f"{folder} · git 없음" in [n.get("supporting") for n in walk(_screen(c, owner, "admin.cc/repos").json())]
+            r = action(c, owner, "admin.cc/new", "start", form={"repo": "1", "text": "#write"})
+            sid = int(r.json()["effects"][-1]["params"]["s"])
+            eng.wait_idle(sid)
+            assert (folder / "note.txt").read_text() == "hello"
+            page = _screen(c, owner, "admin.cc/session", {"s": str(sid)}, "12").json()
+            where = [n for box in page["composer"]["menu"] for n in box["children"]][0]
+            assert where["headline"] == "작업 위치" and where["supporting"] == "폴더에 바로(git 없음)"
+            menu = json.dumps(page, ensure_ascii=False)
+            assert "admin.cc/close" not in menu  # worktree가 없으니 남기기·지우기 화면 대신 확인 한 번
+    finally:
+        eng.stop()
+
+
 def _headlines(nodes) -> set:
     return {n["headline"] for n in walk({"body": nodes}) if n.get("type") == "list_item"}
 

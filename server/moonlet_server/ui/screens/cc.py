@@ -4,7 +4,7 @@
   admin.cc            1단계 레포 목록 — 머리에 Claude 사용량 한 줄, 레포마다 열린 세션 수·실행 중·질문 대기·마지막 활동
   admin.cc/repo       2단계 한 레포의 세션 목록(r=레포) — 맨 위 [새 세션], 항목마다 상태·모델·컨텍스트·worktree, 맨 아래 접힌 보관함
   admin.cc/session    3단계 대화 — 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 고정 입력창
-  admin.cc/repos      레포 등록·지우기(검사는 엔진이 한다: git 맨 위 폴더 · 홈 아래 · ~/srv 밖)
+  admin.cc/repos      레포 등록·지우기(검사는 엔진이 한다: 홈 아래 · ~/srv 밖, git이 아니어도 됨 — LEADER-559)
   admin.cc/new        새 세션(r=레포) — 세션 화면과 같은 입력창(파일 붙이기 포함, 파일만으로도 시작)
   admin.cc/archive    보관함 — 보관한 세션(DV-437, r가 있으면 그 레포만). 목록에서는 접힌 한 줄로 들어온다
   admin.cc/menu       세션 항목 메뉴(렌더러 11 이하 — 12는 같은 내용을 바텀시트로): 대화 링크 복사 · 보관하기 / 다시 시작
@@ -171,6 +171,7 @@ def is_opencode(s: dict) -> bool:
     return backend_of(s) == "opencode"
 
 
+FOLDER_WHERE = "폴더에 바로(git 없음)"  # workspace "folder": git 레포 맨 위가 아닌 폴더 세션(LEADER-559)
 AUTO_APPROVE = {"grok": "grok · 자동 승인", "codex": "Codex · 자동 승인", "opencode": "OpenCode · 자동 승인"}  # 세션 머리 줄(UP-193·UP-199)
 
 
@@ -600,10 +601,11 @@ def repos(ctx: UiContext) -> dict:
         return engine_off("레포 관리", [TOPIC])
     return screen(
         "레포 관리",
-        text("세션을 열 git 레포의 맨 위 폴더를 등록해요. 홈 폴더 아래만 되고, ~/srv 아래(운영 배포 클론)는 안 돼요.",
+        text("세션을 열 폴더를 등록해요. 홈 폴더 아래만 되고, ~/srv 아래(운영 배포 클론)는 안 돼요. "
+             "git 레포가 아닌 폴더는 worktree 없이 그 폴더에 바로 써요.",
              style="body_small", color="text_muted"),
         items and card(*[
-            list_item(r["name"], supporting=r["path"],
+            list_item(r["name"], supporting=r["path"] if r.get("git", True) else f"{r['path']} · git 없음",
                       trailing=icon_button("delete", call("delete", id=r["id"], confirm=f"‘{r['name']}’ 레포를 목록에서 뺄까요? 폴더는 그대로예요."),
                                            description="빼기"))
             for r in items
@@ -1482,12 +1484,13 @@ def plus_menu(s: dict) -> list[dict]:
                                action=navigate("admin.cc/options", s=s["id"]), more=True),
                      padding="none", spacing="none")]
     if is_opencode(s):  # 엔진은 보여 주기만(바꾸려면 새 세션, Leader 결정 DV-470) · 모델은 입력창 칩
-        where = f"worktree · {s.get('branch') or ''}" if s.get("workspace") == "worktree" else "첫 턴에 새 worktree를 만들어요"
+        where = {"worktree": f"worktree · {s.get('branch') or ''}", "folder": FOLDER_WHERE}.get(s.get("workspace"), "첫 턴에 새 worktree를 만들어요")
         return [card(icon_item("엔진", "computer", supporting=AUTO_APPROVE["opencode"]),
                      icon_item("작업 위치", "account_tree", supporting=where), padding="none", spacing="none")]
     if not is_claude(s):
         return []
-    where = {"worktree": f"worktree · {s.get('branch') or ''}", "main": "main(레포 폴더)"}.get(s.get("workspace"), "첫 파일 쓰기 때 물어요")
+    where = {"worktree": f"worktree · {s.get('branch') or ''}", "main": "main(레포 폴더)",
+             "folder": FOLDER_WHERE}.get(s.get("workspace"), "첫 파일 쓰기 때 물어요")
     return [card(icon_item("작업 위치", "account_tree", supporting=where), padding="none", spacing="none")]
 
 
@@ -1633,7 +1636,7 @@ def session_screen(ctx: UiContext) -> dict:
     s, live, asks = info["session"], info.get("live"), info.get("asks") or []
     label, tone = state_of({**s, "asks": len(asks)})
     closed = s["status"] == "closed"
-    where = {"worktree": f"worktree {s.get('branch') or ''}", "main": "main"}.get(s.get("workspace"), "")
+    where = {"worktree": f"worktree {s.get('branch') or ''}", "main": "main", "folder": "폴더"}.get(s.get("workspace"), "")
     # 중지·끝내기는 앱 바가 아니라 쓰는 자리 옆(issue #234 — 위험 동작은 화면 맨 위에 두지 않는다).
     # 렌더러 12는 입력창 오른쪽 버튼이 실행 중엔 중지(Claude 앱). 그 아래는 지금 턴 카드 상태 줄 끝, 그 카드가 없으면 머리 줄 끝.
     stoppable = s["status"] in ("running", "queued")

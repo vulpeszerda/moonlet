@@ -163,7 +163,22 @@ def test_first_turn_makes_worktree_then_resumes_by_uuid(geng, grepo, tmp_path):
     assert [e["data"]["text"] for e in geng.events(sid) if e["kind"] == "text"][-1] == "grok 답: 이어서"
 
 
-@pytest.mark.parametrize("tag,word", [("#secret", "비밀 폴더"), ("#tfshell", "tf(taskforce)"), ("#tfwrite", "tf 상태 폴더")])
+def test_folder_runs_in_place_without_worktree(geng, tmp_path):
+    """git이 아닌 폴더(LEADER-559): worktree 없이 그 폴더에서 돌고, 새 대화 첫 턴에만 폴더 안내를 붙인다."""
+    folder = tmp_path / "work/notes"
+    folder.mkdir(parents=True)
+    rid = geng.post("/v1/repos", {"path": str(folder)})["id"]
+    sid = new(geng, {"id": rid}, "읽어 줘")
+    s = geng.session(sid)["session"]
+    assert s["workspace"] == "folder" and s["worktree_path"] is None and ends(geng, sid)[-1]["status"] == "ok"
+    send(geng, sid, "이어서")
+    first, second = calls(tmp_path)
+    assert first["cwd"] == str(folder) and second["cwd"] == str(folder)
+    assert first["prompt"].startswith("(Moonlet 안내) 이 세션의 작업 폴더는 git 레포의 맨 위 폴더가 아니다") and second["prompt"] == "이어서"
+    assert not (tmp_path / "worktrees").exists() or not any((tmp_path / "worktrees").rglob("*"))
+
+
+@pytest.mark.parametrize("tag,word",[("#secret", "비밀 폴더"), ("#tfshell", "tf(taskforce)"), ("#tfwrite", "tf 상태 폴더")])
 def test_backstop_cuts_turn(geng, grepo, tag, word):
     """#9 뒤 그물: 도구 줄이 비밀 폴더·셸 tf·tf 상태 폴더 쓰기면 그 턴을 끊고(뒤 글이 남지 않음) 까닭을 담은 오류 턴 끝."""
     t0 = time.time()
