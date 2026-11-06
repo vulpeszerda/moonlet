@@ -240,7 +240,10 @@ class Engine:
         if t.answered_at is not None:
             status = f"답 끝 · 백그라운드 작업 {len(jobs)}개 실행 중"
         else:
-            parts = [f"도구 {t.tool}" if t.tool else "생각 중", _elapsed(now - t.started)]
+            # 집주인 확인을 기다리는 동안·답을 쓰는 동안은 '생각 중'과 갈라 보인다(DV-480: 확인 카드 대기도 '생각 중'처럼 보였다)
+            what = ("확인 기다리는 중" if self.store.open_asks(sid) else f"도구 {t.tool}" if t.tool
+                    else "답 쓰는 중" if t.text else "생각 중")
+            parts = [what, _elapsed(now - t.started)]
             if t.subagents:
                 parts.append(f"하위 작업 {t.subagents}")
             status = " · ".join(parts)

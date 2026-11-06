@@ -27,7 +27,8 @@ log = logging.getLogger(__name__)
 # uvicorn은 자기 로거만 설정하므로 앱 로거(전달 경로 등)도 보이게 한다.
 logging.getLogger("moonlet_server").setLevel(logging.INFO)
 if not logging.getLogger().handlers:
-    logging.basicConfig(format="%(levelname)s:     %(name)s %(message)s")
+    # 시각을 앞에 붙인다 — 없으면 앱 이벤트·엔진 로그와 맞춰 볼 수 없다(DV-480)
+    logging.basicConfig(format="%(asctime)s %(levelname)s:     %(name)s %(message)s")
 
 
 def _make_push_sender(settings: Settings) -> PushSender:

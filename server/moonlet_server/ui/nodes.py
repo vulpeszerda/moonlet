@@ -77,7 +77,9 @@ def screen(
     모르는 앱은 이 칸을 무시하고 bg로 그린다.
     composer: 화면 맨 아래에 고정된 입력창(composer(), 렌더러 8). 이 칸을 쓰는 화면은 fab을 쓰지 않는다(같은 아래 자리).
     stick_bottom: 새 내용이 오면 맨 아래로 따라간다(사용자가 위로 올려 보고 있을 때는 그대로, 렌더러 8).
-    subtitle: 상단 바 제목 아래 작은 한 줄(렌더러 10, props로 넘긴다). 모르는 앱은 무시한다."""
+    subtitle: 상단 바 제목 아래 작은 한 줄(렌더러 10, props로 넘긴다). 모르는 앱은 무시한다.
+    refresh: 초. 갱신 알림이 이만큼 없으면 앱이 이 화면을 스스로 다시 받는다(props로, 지금 도는 일을 보이는 화면만 — DV-480).
+    알림을 놓쳐도 지난 상태에 머물지 않게 하는 안전망이다. 모르는 앱은 무시한다."""
     out = {"title": title, "body": _children(body), "actions": actions, "topics": topics, **props}
     if fab:
         out["fab"] = fab

@@ -364,6 +364,9 @@ def test_chat12_follows_claude_app(client):
     assert c["menu"][0]["children"][0]["leading"]["bg"] == "surface_container_high"  # 원형 아이콘 면(icon_badge)
     assert not any(n.get("label") in ("중지", "바꾸기") for n in walk(s3["body"]))  # 중지·모델은 입력창으로
     assert next(n for n in walk(s3["body"]) if n.get("type") == "status")["style"] == "working"
+    # 지금 턴이 도는 화면만 알림 없이도 다시 받는다(DV-480) — 쉬는 세션·옛 렌더러 화면도 같은 칸을 쓴다
+    assert s3["refresh"] == 5 and _screen11(client, owner, "admin.cc/session", {"s": "3"}).json()["refresh"] == 5
+    assert "refresh" not in _screen(client, owner, "admin.cc/session", {"s": "2"}, "12").json()
     assert s3["actions"][0]["action"]["type"] == "sheet"
     # 바텀시트의 모델 고르기: 고른 칸만 PATCH
     r = action(client, owner, "admin.cc/session", "options", params={"s": "3"}, args={"model": "sonnet"})

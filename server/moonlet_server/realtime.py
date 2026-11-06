@@ -46,7 +46,8 @@ class ConnectionHub:
         previous = self._connections.get(connection.device_id)
         self._connections[connection.device_id] = connection
         if previous is not None:
-            # 같은 기기가 다시 붙으면 이전 연결은 버린다.
+            # 같은 기기가 다시 붙으면 이전 연결은 버린다. 같은 기기 ID로 앱 둘이 번갈아 붙으면 이 줄이 되풀이된다(DV-480).
+            log.info("같은 기기의 이전 웹소켓을 끊음(replaced) device=%s", connection.device_id)
             try:
                 await previous.websocket.close(code=4000, reason="replaced")
             except Exception:
