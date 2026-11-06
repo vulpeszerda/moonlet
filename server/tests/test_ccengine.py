@@ -936,6 +936,89 @@ def test_skill_schedule_add_run_remove(eng, repo, tmp_path):
     assert _cc(eng, sid, f"schedule remove {sc}")[1]["error"] == "not_found"
 
 
+def test_app_schedules_share_table_with_skill(eng, repo, tmp_path):
+    """DV-544: 앱 API(서버 토큰)와 스킬(훅 토큰)이 같은 예약을 본다. 일시정지는 정해진 실행만 막고, 지금 한 번은 돈다.
+    그리핀 대화에서 Claude가 만든 예약은 앱 API가 생기기 전과 똑같이 돈다(UP-64)."""
+    from datetime import datetime
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text 시작", "model": "sonnet"})["session"]["id"]
+    eng.wait_idle(sid)
+    code, out = _cc(eng, sid, "schedule add --cron '20 8 * * 1-5' --name 출근 --prompt '#text 출근 보고'")
+    by_claude = out["schedule"]["id"]
+    assert code == 0 and out["schedule"]["when"] == "평일 08:20" and out["schedule"]["paused"] is False
+    mine = eng.post("/v1/schedules", {"repo_id": repo["id"], "name": "점검", "cron": "*/15 * * * *", "prompt": "#text 점검",
+                                      "effort": "high"})
+    assert (mine["when"], mine["model"], mine["effort"], mine["runs"]) == ("15분마다", None, "high", [])
+    listed = eng.get("/v1/schedules", params={"repo_id": repo["id"]})
+    assert [x["name"] for x in listed] == ["출근", "점검"] and listed[0]["repo_name"] == "demo" and listed[0]["model"] == "sonnet"
+    assert {x["id"] for x in _cc(eng, sid, "schedule list")[1]["schedules"]} == {by_claude, mine["id"]}  # Claude도 앱 것을 본다
+    assert eng.http.post("/v1/schedules", json={"repo_id": repo["id"], "name": "x", "cron": "0 9 * *", "prompt": "y"}).json()["error"] == "bad_cron"
+    assert eng.http.post("/v1/schedules", json={"repo_id": 999, "name": "x", "cron": "0 9 * * *", "prompt": "y"}).status_code == 404
+    # 미리보기: 사람이 읽는 주기 · 다음 실행 · 30분보다 잦으면 경고
+    p = eng.get("/v1/cron/preview", params={"expr": "*/15 * * * *", "n": 3})
+    assert p["when"] == "15분마다" and len(p["next"]) == 3 and p["min_gap"] == 15 and p["frequent"] is True
+    assert eng.get("/v1/cron/preview", params={"expr": "0 9 * * *"})["frequent"] is False
+    assert eng.http.get("/v1/cron/preview", params={"expr": "61 * * * *"}).json()["error"] == "bad_cron"
+    # 고치기·일시정지: 온 칸만 바뀐다
+    got = eng.http.patch(f"/v1/schedules/{by_claude}", json={"paused": True}).json()
+    assert got["paused"] is True and got["cron"] == "20 8 * * 1-5" and got["prompt"] == "#text 출근 보고"
+    got = eng.http.patch(f"/v1/schedules/{mine['id']}", json={"cron": "0 9 * * 1,3,5", "name": "주 3회"}).json()
+    assert (got["name"], got["when"], got["effort"]) == ("주 3회", "매주 월·수·금 09:00", "high")
+    monday = datetime(2026, 11, 9, 8, 20, 30)
+    assert _on_loop(eng, eng.engine.run_due, monday) == []  # 출근은 멈춤
+    eng.http.patch(f"/v1/schedules/{by_claude}", json={"paused": False})
+    opened = _on_loop(eng, eng.engine.run_due, monday)
+    assert len(opened) == 1
+    eng.wait_idle(opened[0])
+    s = eng.session(opened[0])["session"]
+    assert (s["title"], s["model"], s["schedule_id"]) == ("⏰ 출근", "sonnet", by_claude)  # Claude가 만든 예약 그대로(모델 이어받음)
+    # 지금 한 번: 멈춰 있어도 돌고, 실행 기록에 남는다(최근 것부터)
+    eng.http.patch(f"/v1/schedules/{mine['id']}", json={"paused": True})
+    now = eng.post(f"/v1/schedules/{mine['id']}/run")["session"]
+    eng.wait_idle(now["id"])
+    assert now["schedule_id"] == mine["id"] and now["effort"] == "high" and now["title"] == "⏰ 주 3회"
+    runs = eng.get(f"/v1/schedules/{mine['id']}")["runs"]
+    assert [(r["session_id"], r["manual"]) for r in runs] == [(now["id"], 1)]
+    assert eng.get(f"/v1/schedules/{by_claude}")["runs"][0]["session_id"] == opened[0]
+    assert eng.session(sid)["session"]["schedule_id"] is None  # 사람이 연 세션
+    # 지우기: 앱에서 지운 것은 Claude의 list에서도 빠진다
+    assert eng.http.delete(f"/v1/schedules/{mine['id']}").status_code == 204
+    assert [x["id"] for x in _cc(eng, sid, "schedule list")[1]["schedules"]] == [by_claude]
+    assert eng.http.delete(f"/v1/schedules/{mine['id']}").status_code == 404
+
+
+def test_schedule_tables_are_new_and_old_sessions_link_by_title(tmp_path):
+    """표 5는 새 빈 표만 만든다(UP-76) — 전에 있던 예약·세션 줄은 그대로고, 그때 연 `⏰` 세션은 제목으로 예약을 찾는다."""
+    import sqlite3
+
+    from moonlet_server.ccengine.store import _MIGRATIONS, Store
+    path = tmp_path / "engine.db"
+    db = sqlite3.connect(path)
+    for i, sql in enumerate(_MIGRATIONS[:4], start=1):
+        db.executescript(f"BEGIN; {sql} PRAGMA user_version = {i}; COMMIT;")
+    db.execute("INSERT INTO cc_repos(name, path, created_at) VALUES ('demo', '/x', 0)")
+    db.execute("INSERT INTO cc_schedules(repo_id, name, cron, prompt, created_by, last_run, created_at) "
+               "VALUES (1, '아침', '0 9 * * *', 'p', 3, 100, 0)")
+    db.execute("INSERT INTO cc_sessions(repo_id, title, created_at, updated_at) VALUES (1, '⏰ 아침', 0, 0)")
+    db.execute("INSERT INTO cc_sessions(repo_id, title, created_at, updated_at) VALUES (1, '아침', 0, 0)")
+    db.commit()
+    before = db.execute("SELECT * FROM cc_schedules").fetchall()
+    db.close()
+    store = Store(path)
+    assert [tuple(r) for r in store._q("SELECT * FROM cc_schedules").fetchall()] == before
+    assert store.schedule(1)["paused"] == 0 and store.schedule_runs(1, 5) == []
+    assert (store.schedule_of_session(1), store.schedule_of_session(2)) == (1, None)
+    store.close()
+
+
+def test_cron_describes_app_presets():
+    from moonlet_server.ccengine import cron
+    cases = {"0 9 * * *": "매일 09:00", "20 8 * * 1-5": "평일 08:20", "0 9 * * 1": "매주 월요일 09:00",
+             "0 9 * * 1,3,5": "매주 월·수·금 09:00", "0 10 * * 6,0": "주말 10:00", "0 10 * * 0,6": "주말 10:00",
+             "30 7 * * 0": "매주 일요일 07:30", "0 0 1 * *": "매월 1일 00:00", "0 */2 * * *": "2시간마다 정각",
+             "15 */3 * * *": "3시간마다 15분", "*/15 * * * *": "15분마다", "5 * * * *": "매시 05분", "5 4 * * */2": "5 4 * * */2"}
+    assert {e: cron.describe(e) for e in cases} == cases
+
+
 def test_cron_rules_match_ikran():
     from datetime import datetime
 

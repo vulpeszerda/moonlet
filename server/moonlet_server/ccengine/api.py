@@ -24,7 +24,7 @@ from . import VERSION
 from .backends import BACKENDS
 from .backends import view as backends_view
 from .config import EngineConfig
-from .runner import Engine, EngineError, is_git_top
+from .runner import Engine, EngineError, cron_preview, is_git_top
 from .store import Store
 
 MAX_FILES = 20  # 한 메시지에 붙이는 파일(DV-432 — 앱이 하나씩 맡기고 id만 보낸다)
@@ -129,6 +129,17 @@ class SkillIn(BaseModel):
     cron: str = Field(default="", max_length=100)
     id: int | None = None
     limit: int = 20
+
+
+class ScheduleIn(BaseModel):
+    """앱 예약 화면(DV-544). PATCH는 온 칸만 바꾼다(paused = 일시정지·재개)."""
+    repo_id: int = 0
+    name: str = Field(default="", max_length=200)
+    cron: str = Field(default="", max_length=100)
+    prompt: str = Field(default="", max_length=20000)
+    model: str | None = Field(default=None, max_length=100)
+    effort: str | None = Field(default=None, max_length=20)
+    paused: bool | None = None
 
 
 class HookIn(BaseModel):
@@ -315,6 +326,40 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.post("/v1/sessions/{sid}/reopen")
     def reopen(request: Request, sid: int):
         return {"session": eng(request).reopen(sid)}
+
+    # ── 예약 (DV-544 앱 화면 — 스킬 /v1/hook/schedule과 같은 표) ──
+    @app.get("/v1/schedules")
+    def schedules(request: Request, repo_id: int | None = None):
+        e = eng(request)
+        return [e.schedule_detail(sc) for sc in e.store.schedules(repo_id)]
+
+    @app.post("/v1/schedules")
+    def add_schedule(request: Request, body: ScheduleIn):
+        return eng(request).add_schedule_app(body.repo_id, body.model_dump())
+
+    @app.get("/v1/schedules/{schedule_id}")
+    def schedule(request: Request, schedule_id: int, runs: int = 5):
+        e = eng(request)
+        return e.schedule_detail(e._schedule(schedule_id), max(1, min(runs, 50)))
+
+    @app.patch("/v1/schedules/{schedule_id}")
+    def update_schedule(request: Request, schedule_id: int, body: ScheduleIn):
+        return eng(request).update_schedule_app(schedule_id, body.model_dump(exclude_unset=True, exclude={"repo_id"}))
+
+    @app.delete("/v1/schedules/{schedule_id}")
+    def delete_schedule(request: Request, schedule_id: int):
+        e = eng(request)
+        e._schedule(schedule_id)
+        e.store.delete_schedule(schedule_id)
+        return Response(status_code=204)
+
+    @app.post("/v1/schedules/{schedule_id}/run")
+    async def run_schedule(request: Request, schedule_id: int):  # 세션을 여는 것은 엔진 이벤트 루프에서(create_session과 같게)
+        return eng(request).run_schedule_now(schedule_id)
+
+    @app.get("/v1/cron/preview")
+    def preview(request: Request, expr: str, n: int = 5):
+        return cron_preview(expr, n)
 
     # ── tf 창구 (AR-32) ──
     @app.get("/v1/tf/links")

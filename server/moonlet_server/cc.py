@@ -148,6 +148,32 @@ class EngineClient:
         """model·effort — 다음 턴부터. 빈 글은 claude 기본값."""
         return self._req("PATCH", f"/v1/sessions/{sid}", fields)["session"]
 
+    # 예약(DV-544) — 그리핀 대화의 스킬 moonlet-schedule과 같은 엔진 표
+    def schedules(self, repo_id: int | None = None) -> list[dict]:
+        """[{id, repo_id, repo_name, name, cron, when, prompt, model, effort, paused, next_at, last_run, runs:[{session_id, at, manual, session_title}]}]"""
+        return self._req("GET", "/v1/schedules", params={"repo_id": repo_id} if repo_id else None)
+
+    def schedule(self, schedule_id: int, runs: int = 10) -> dict:
+        return self._req("GET", f"/v1/schedules/{schedule_id}", params={"runs": runs})
+
+    def add_schedule(self, repo_id: int, fields: dict) -> dict:
+        return self._req("POST", "/v1/schedules", {"repo_id": repo_id, **fields})
+
+    def update_schedule(self, schedule_id: int, fields: dict) -> dict:
+        """온 칸만 바꾼다: name·cron·prompt·model·effort·paused."""
+        return self._req("PATCH", f"/v1/schedules/{schedule_id}", fields)
+
+    def delete_schedule(self, schedule_id: int) -> None:
+        self._req("DELETE", f"/v1/schedules/{schedule_id}")
+
+    def run_schedule(self, schedule_id: int) -> dict:
+        """지금 한 번 — 연 세션 요약."""
+        return self._req("POST", f"/v1/schedules/{schedule_id}/run")["session"]
+
+    def cron_preview(self, expr: str, n: int = 5) -> dict:
+        """{cron, when, next:[epoch], min_gap(분), frequent} — 틀린 cron은 EngineError bad_cron."""
+        return self._req("GET", "/v1/cron/preview", params={"expr": expr, "n": n})
+
     # tf 창구(AR-32)
     def tf_links(self, sid: int | None = None) -> list[dict]:
         """세션 ↔ tf 뿌리 티켓 연결. 행마다 session_status·session_updated_at가 붙는다."""

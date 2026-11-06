@@ -286,6 +286,7 @@ class Engine:
             "asks": len(self.store.open_asks(s["id"])),
             "context_tokens": end.get("context_tokens"), "context_window": end.get("context_window"),
             "created_at": s["created_at"], "updated_at": s["updated_at"],
+            "schedule_id": self.store.schedule_of_session(s["id"]),  # 이 세션을 연 예약(DV-544, 없으면 None)
             **BACKENDS[s["backend"]].summary(self, s),
         }
 
@@ -1133,14 +1134,68 @@ class Engine:
                 due = cron.parse(sc["cron"]).matches(minute)
             except cron.CronError:
                 continue
-            if not due or (sc["last_run"] or 0) >= minute.timestamp():
+            if not due or sc["paused"] or (sc["last_run"] or 0) >= minute.timestamp():
                 continue
             self.store.schedule_ran(sc["id"], minute.timestamp())
             if self.store.repo(sc["repo_id"]) is None:
                 self.store.delete_schedule(sc["id"])
                 continue
-            opened.append(self.create_session(sc["repo_id"], sc["prompt"], sc["model"], sc["effort"], f"⏰ {sc['name']}")["id"])
+            opened.append(self._open_scheduled(sc, manual=False))
         return opened
+
+    def _open_scheduled(self, sc: dict, manual: bool) -> int:
+        sid = self.create_session(sc["repo_id"], sc["prompt"], sc["model"], sc["effort"], f"⏰ {sc['name']}")["id"]
+        self.store.add_schedule_run(sc["id"], sid, manual)
+        return sid
+
+    # ── 앱 예약 화면(DV-544, 서버 토큰) — 스킬(schedule_op)과 같은 표를 쓴다 ──
+    def _schedule(self, schedule_id: int) -> dict:
+        sc = self.store.schedule(schedule_id)
+        if sc is None:
+            raise EngineError("not_found", "그런 예약이 없어요", 404)
+        return sc
+
+    def schedule_detail(self, sc: dict, runs: int = 5) -> dict:
+        repo = self.store.repo(sc["repo_id"]) or {}
+        return {**_schedule_view(sc), "repo_name": repo.get("name", ""), "runs": self.store.schedule_runs(sc["id"], runs)}
+
+    def schedule_fields(self, body: dict, partial: bool) -> dict:
+        """앱이 보낸 name·cron·prompt·model·effort 검사. partial이면 온 것만."""
+        out: dict = {}
+        for k in ("name", "prompt"):
+            if k in body or not partial:
+                v = str(body.get(k) or "").strip()
+                if not v:
+                    raise EngineError("empty", "이름과 프롬프트를 주세요", 400)
+                out[k] = v[:60] if k == "name" else v
+        if "cron" in body or not partial:
+            out["cron"] = _cron_raw(body.get("cron"))
+        for k in ("model", "effort"):
+            if k in body or not partial:
+                out[k] = str(body.get(k) or "").strip() or None
+        return out
+
+    def add_schedule_app(self, repo_id: int, body: dict) -> dict:
+        if self.store.repo(repo_id) is None:
+            raise EngineError("not_found", "등록한 레포가 아니에요", 404)
+        f = self.schedule_fields(body, partial=False)
+        sc = self.store.add_schedule(repo_id, f["name"], f["cron"], f["prompt"], f["model"], f["effort"], 0)
+        return self.schedule_detail(sc)
+
+    def update_schedule_app(self, schedule_id: int, body: dict) -> dict:
+        self._schedule(schedule_id)
+        if "paused" in body:
+            self.store.set_schedule_paused(schedule_id, bool(body["paused"]))
+        self.store.update_schedule(schedule_id, **self.schedule_fields(body, partial=True))
+        return self.schedule_detail(self._schedule(schedule_id))
+
+    def run_schedule_now(self, schedule_id: int) -> dict:
+        """지금 한 번: 일시정지여도 돈다(집주인이 누른 것). 정해진 시각의 실행(last_run)은 건드리지 않는다."""
+        sc = self._schedule(schedule_id)
+        if self.store.repo(sc["repo_id"]) is None:
+            raise EngineError("not_found", "예약의 레포가 목록에 없어요", 404)
+        sid = self._open_scheduled(sc, manual=True)
+        return {"session": self.summary(self.store.session(sid))}
 
     def workdir(self, s: dict) -> str:
         """턴을 돌리는 폴더: worktree가 있으면 그것, 아니면 레포(폴더) 자체."""
@@ -1192,11 +1247,29 @@ def _numbered(d: Path, name: str) -> Path:
     return d / f"{sum(1 for _ in d.iterdir()) + 1}-{_safe_name(name)}"
 
 
+def _cron_raw(expr) -> str:
+    try:
+        return cron.parse(str(expr or "")).raw
+    except cron.CronError as e:
+        raise EngineError("bad_cron", str(e), 400) from None
+
+
+def cron_preview(expr: str, n: int = 5) -> dict:
+    """앱 예약 화면의 미리보기(DV-544): 사람이 읽는 주기 · 다음 n번(epoch) · 가장 짧은 간격 · 사용량 경고."""
+    raw, now = _cron_raw(expr), datetime.now()
+    gap = cron.min_gap_minutes(raw, now)
+    return {"cron": raw, "when": cron.describe(raw), "next": [d.timestamp() for d in cron.upcoming(raw, now, max(1, min(n, 10)))],
+            "min_gap": gap, "frequent": gap is not None and gap < cron.FREQUENT_MINUTES}
+
+
 def _schedule_view(sc: dict) -> dict:
+    """스킬 list·add 응답(문자열 시각)과 앱 화면(epoch·일시정지·model·effort)이 같이 쓴다."""
     nxt = cron.parse(sc["cron"]).next_after(datetime.now())
     return {"id": sc["id"], "name": sc["name"], "cron": sc["cron"], "when": cron.describe(sc["cron"]),
             "prompt": sc["prompt"], "next_run": nxt.strftime("%Y-%m-%d %H:%M") if nxt else None,
-            "last_run": datetime.fromtimestamp(sc["last_run"]).strftime("%Y-%m-%d %H:%M") if sc["last_run"] else None}
+            "last_run": datetime.fromtimestamp(sc["last_run"]).strftime("%Y-%m-%d %H:%M") if sc["last_run"] else None,
+            "paused": bool(sc.get("paused")), "repo_id": sc["repo_id"], "model": sc["model"], "effort": sc["effort"],
+            "next_at": nxt.timestamp() if nxt else None}
 
 
 def always_rule(tool_name: str, tool_input: dict) -> dict:

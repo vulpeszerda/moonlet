@@ -4,6 +4,7 @@ test_cc.py(동작)와 test_ui_snapshot.py(화면 그림)가 같이 쓴다. 실�
 """
 
 import time
+from datetime import datetime
 
 from moonlet_server.cc import EngineError, EngineOff
 
@@ -266,14 +267,41 @@ MD_EVENTS = [
 ]
 
 
+# 예약 작업(DV-544): 매일(실행 기록 둘) · 평일(일시정지, 그리핀 대화에서 Claude가 만듦) · 15분마다(다른 레포, 아직 안 돎)
+PREVIEW_FROM = datetime(2026, 11, 7, 10, 0)  # 스냅샷 그림이 날마다 바뀌지 않게 미리보기·다음 실행은 이 시각 기준
+_NEXT = {"0 9 * * *": datetime(2026, 11, 8, 9, 0), "20 8 * * 1-5": datetime(2026, 11, 9, 8, 20),
+         "*/15 * * * *": datetime(2026, 11, 7, 10, 15)}
+
+
+def _sc(sid, repo, name, expr, when, prompt, runs=(), paused=False, model=None, effort=None):
+    return {"id": sid, "repo_id": repo, "repo_name": REPOS[repo - 1]["name"], "name": name, "cron": expr, "when": when,
+            "prompt": prompt, "paused": paused, "model": model, "effort": effort, "next_at": _NEXT[expr].timestamp(),
+            "next_run": _NEXT[expr].strftime("%Y-%m-%d %H:%M"), "last_run": None, "runs": list(runs)}
+
+
+SCHED_SESSION = {**_s(19, "⏰ 아침 커밋 요약", "idle", "어제 커밋 7개를 요약했어요", 3600, model="opus", effort="high"), "schedule_id": 1}
+SCHEDULES = [
+    _sc(1, 1, "아침 커밋 요약", "0 9 * * *", "매일 09:00",
+        "어제 main에 들어간 커밋을 모아 무엇이 바뀌었는지 가족이 읽을 수 있게 다섯 줄로 요약해 줘. 서버·앱 배포가 있었으면 버전도 적어 줘.",
+        runs=[{"id": 2, "schedule_id": 1, "session_id": 19, "manual": 0, "at": datetime(2026, 11, 7, 9, 0).timestamp(),
+               "session_title": "⏰ 아침 커밋 요약", "session_status": "idle"},
+              {"id": 1, "schedule_id": 1, "session_id": 1, "manual": 1, "at": datetime(2026, 11, 6, 21, 12).timestamp(),
+               "session_title": "서버 시험 돌려 줘", "session_status": "closed"}],
+        model="opus", effort="high"),
+    _sc(2, 1, "출근 전 서버 점검", "20 8 * * 1-5", "평일 08:20", "운영 서버 /health와 어제 오류 로그를 보고 이상이 있으면 알려 줘.", paused=True),
+    _sc(3, 2, "큐 확인", "*/15 * * * *", "15분마다", "이미지 생성 큐에 30분 넘게 멈춘 작업이 있는지 봐 줘."),
+]
+
+
 class FakeEngine:
     """EngineClient와 같은 이름의 메서드. off=True면 모든 호출이 EngineOff."""
 
-    def __init__(self, off: bool = False, backends=None):
+    def __init__(self, off: bool = False, backends=None, schedules=SCHEDULES):
         self.off = off
         self.calls: list[tuple] = []
         self.repos_ = list(REPOS)
         self.backends_ = BACKENDS if backends is None else backends
+        self.schedules_ = None if schedules is None else list(schedules)
 
     def _go(self, name, *args):
         self.calls.append((name, *args))
@@ -326,7 +354,7 @@ class FakeEngine:
     def session(self, sid):
         self._go("session", sid)
         s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
-                              TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION, OPENCODE_SESSION, BG_SESSION]
+                              TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION, OPENCODE_SESSION, BG_SESSION, SCHED_SESSION]
                   if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
@@ -416,6 +444,31 @@ class FakeEngine:
     def tf_links(self, sid=None):
         self._go("tf_links", sid)
         return [x for x in TF_LINKS if sid is None or x["session_id"] == sid]
+
+    # 예약(DV-544). 진짜 엔진과 끝에서 끝까지는 test_cc.test_schedule_screens_with_real_engine
+    def schedules(self, repo_id=None):
+        self._go("schedules", repo_id)
+        if self.schedules_ is None:  # 예약 API를 모르는 옛 엔진 — 화면은 '예약 작업' 줄을 그리지 않는다
+            raise EngineError("error", "엔진 오류 404", 404)
+        return [s for s in self.schedules_ if repo_id is None or s["repo_id"] == repo_id]
+
+    def schedule(self, schedule_id, runs=10):
+        self._go("schedule", schedule_id)
+        sc = next((s for s in self.schedules_ or [] if s["id"] == schedule_id), None)
+        if sc is None:
+            raise EngineError("not_found", "그런 예약이 없어요", 404)
+        return sc
+
+    def cron_preview(self, expr, n=5):
+        self._go("cron_preview", expr)
+        from moonlet_server.ccengine import cron  # 서버는 엔진을 import하지 않지만, 시험의 가짜 엔진은 같은 규칙을 빌린다
+        try:
+            raw = cron.parse(expr).raw
+        except cron.CronError as e:
+            raise EngineError("bad_cron", str(e), 400) from None
+        gap = cron.min_gap_minutes(raw, PREVIEW_FROM)
+        return {"cron": raw, "when": cron.describe(raw), "next": [d.timestamp() for d in cron.upcoming(raw, PREVIEW_FROM, n)],
+                "min_gap": gap, "frequent": gap is not None and gap < 30}
 
     def set_options(self, sid, fields):
         self._go("set_options", sid, fields)

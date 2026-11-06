@@ -116,6 +116,16 @@ SNAPSHOTS = [
     ("admin-cc-grok", "admin.cc/session", {"s": "16"}),
     # OpenCode 세션(DV-470): 머리 'OpenCode · 자동 승인' · 입력창 칩 = OpenRouter 모델 · 도구 줄 · [받기]
     ("admin-cc-opencode", "admin.cc/session", {"s": "17"}),
+    # 예약 작업(DV-544): 목록(레포별) · 한 레포 · 한 예약 · 일시정지한 예약 · 만들기(빈 칸) · 고치기 · 예약이 연 세션([원래 예약 보기])
+    ("admin-cc-schedules", "admin.cc/schedules", {}),
+    ("admin-cc-schedules-repo", "admin.cc/schedules", {"r": "1"}),
+    ("admin-cc-schedules-empty", "admin.cc/schedules", {"r": "99"}),  # 예약이 없는 레포 — 빈 상태 + [예약 만들기]
+    ("admin-cc-schedule", "admin.cc/schedule", {"id": "1"}),
+    ("admin-cc-schedule-paused", "admin.cc/schedule", {"id": "2"}),
+    ("admin-cc-schedule-new", "admin.cc/schedule/edit", {"r": "1"}),
+    ("admin-cc-schedule-edit", "admin.cc/schedule/edit", {"id": "1"}),
+    ("admin-cc-schedule-edit-frequent", "admin.cc/schedule/edit", {"id": "3"}),
+    ("admin-cc-scheduled-session", "admin.cc/session", {"s": "19"}),
     # 미디어 스튜디오(설계 AR-19): 가족 메뉴는 가족 계정으로, 비공개 메뉴는 집주인으로
     ("studio.family", "studio", {}),
     ("studio-image.family", "studio/image", {}),
