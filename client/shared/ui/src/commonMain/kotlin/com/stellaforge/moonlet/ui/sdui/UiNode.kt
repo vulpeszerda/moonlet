@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -132,6 +133,20 @@ internal class RenderScope(
  */
 @Composable
 internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = Modifier) {
+    // 글 고르기(DV-469): 화면 본문은 SelectionContainer 안에서 그린다. 누르는 노드·입력 노드는 고르기에서 빼
+    // 누르기·길게 누르기(번호 복사 long_click 등)가 고르기와 부딪히지 않게 한다.
+    if (node.pressable) DisableSelection { UiNodeContent(node, scope, modifier) } else UiNodeContent(node, scope, modifier)
+}
+
+/** 눌러서 무언가를 하는 노드: 누르는 명령이 있거나 그 자체가 입력·버튼이다. 이 노드 안의 글은 고르지 않는다. */
+private val JsonObject.pressable: Boolean
+    get() = type in PRESS_TYPES || commands("click").isNotEmpty() || commands("long_click").isNotEmpty() ||
+        (type == "list_item" && commands("action").isNotEmpty())
+
+private val PRESS_TYPES = setOf("button", "icon_button", "text_field", "switch", "checkbox", "chips", "image_picker", "video")
+
+@Composable
+private fun UiNodeContent(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     when (node.type) {
         "column" -> UiColumn(node, scope, modifier)
         "row" -> UiRow(node, scope, modifier)
@@ -505,6 +520,18 @@ private val NO_BREAK_SPACE = Char(0x00A0)
 private val WORD_JOINER = Char(0x2060)
 private val ZERO_WIDTH_SPACE = Char(0x200B)
 private val HANGUL = Char(0xAC00)..Char(0xD7A3)
+
+/**
+ * 화면에 그린 글 → 복사할 글(DV-469): 줄바꿈 때문에 넣은 숨은 글자([keepWords]·[codeChunk]의 묶기·끊기, 코드 양옆 여백)를 빼고
+ * 코드 안 줄바꿈 없는 띄어쓰기는 보통 띄어쓰기로 되돌린다.
+ */
+internal fun String.forCopy(): String = buildString(length) {
+    for (c in this@forCopy) when (c) {
+        WORD_JOINER, ZERO_WIDTH_SPACE, NARROW_NO_BREAK_SPACE -> {}
+        NO_BREAK_SPACE -> append(' ')
+        else -> append(c)
+    }
+}
 
 /** 인라인 코드 글자 크기(본문 대비). 고정폭은 같은 크기에서 더 크고 넓어 보여 본문보다 한 단계 작게(DV-430, Discord와 비슷하게). */
 private const val CODE_SCALE = 0.85f

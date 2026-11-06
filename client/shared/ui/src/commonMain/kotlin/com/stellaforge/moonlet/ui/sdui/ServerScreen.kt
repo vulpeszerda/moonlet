@@ -545,7 +545,7 @@ internal fun ServerScreenContent(
                             bottom = if (composer != null) 12.dp else barInset + if (fab != null) 88.dp else 72.dp,
                         ),
                     ) {
-                        items(screen.body) { node -> UiNode(node, scope) }
+                        items(screen.body) { node -> BodyItem(node, scope) }
                     }
                     // 위로 올려 읽는 동안만 "맨 아래로"(DV-431). 따라가는 동안은 새 답이 와도 알아서 내려간다.
                     if (stick != null && !stick.follow && listState.canScrollForward) {
@@ -582,6 +582,15 @@ internal fun ServerScreenContent(
             Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(skeleton) }
         }
     } }
+}
+
+/**
+ * 화면 본문 한 덩이(답 하나·티켓 본문 등). 덩이 안의 글은 데스크톱은 끌어서, 폰은 길게 눌러 골라 복사한다(DV-469).
+ * 누르는 노드는 UiNode가 고르기에서 뺀다. 덩이마다 따로 감싸 목록이 스크롤로 항목을 버려도 고르기가 꼬이지 않는다.
+ */
+@Composable
+internal fun BodyItem(node: JsonObject, scope: RenderScope) {
+    SelectableText { UiNode(node, scope) }
 }
 
 /**

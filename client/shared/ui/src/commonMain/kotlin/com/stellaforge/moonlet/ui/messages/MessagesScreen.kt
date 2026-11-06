@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import com.stellaforge.moonlet.ui.sdui.SelectableText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -102,7 +103,8 @@ internal fun MessagesContent(
             val day = MessageTime.day(m.createdAt)
             val newerDay = notices.getOrNull(i - 1)?.let { MessageTime.day(it.createdAt) }
             if (day != null && (i == 0 || day != newerDay)) item(key = "day-$day-${m.id}") { DateDivider(MessageTime.dayLabel(day, today)) }
-            item(key = m.id) { NoticeRow(m, openOf(m)) }
+            // 알림 글은 골라 복사할 수 있다(DV-469). 누르면 여는 줄도 짧게 누르기는 그대로 연다.
+            item(key = m.id) { SelectableText { NoticeRow(m, openOf(m)) } }
         }
     }
 }
