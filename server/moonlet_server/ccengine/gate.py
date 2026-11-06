@@ -115,7 +115,7 @@ def tf_command(command: str) -> bool:
 def grok_cut(tool_name: str, tool_input: dict, protected: list[str], tf_state: str, who: str = "grok이") -> str | None:
     """grok·Codex·OpenCode 도구 호출을 뒤에서 보는 그물(UP-193 B·UP-199 A — 샌드박스 없이 지켜보다 끊기). 끊을 까닭 글, 아니면 None.
     - 비밀 폴더: 도구 입력 어디든 보이면(읽기도).
-    - 셸로 taskforce·tf 부르기: 확인 카드 없이 tf 지시가 나가지 않게.
+    - 셸로 taskforce·tf 부르기: tf 지시가 그리핀 창구(연결 표·`tf_ticket` 기록)를 거치지 않고 나가지 않게.
     - tf 상태 폴더 쓰기: 쓰기 도구 · 쓰는 셸 명령 · 모르는 도구(에이전트 고유 이름)가 그 경로를 품으면."""
     p = touches_protected(tool_input, protected)
     if p:
@@ -124,7 +124,7 @@ def grok_cut(tool_name: str, tool_input: dict, protected: list[str], tf_state: s
     if tool_name == "Bash" and not isinstance(cmd, str):
         cmd = " ".join(_strings(tool_input))
     if cmd is not None and tf_command(cmd):
-        return f"{who} 셸로 tf(taskforce)를 부르려 해서 이 턴을 끊었어요 — tf 지시는 Claude Code 세션에서 확인 카드를 거쳐요"
+        return f"{who} 셸로 tf(taskforce)를 부르려 해서 이 턴을 끊었어요 — tf 지시는 Claude Code 세션의 tf 창구로 보내요"
     if touches_protected(tool_input, [tf_state]):
         writes = bash_writes(cmd) if cmd is not None else tool_name not in READ_TOOLS
         if writes:
