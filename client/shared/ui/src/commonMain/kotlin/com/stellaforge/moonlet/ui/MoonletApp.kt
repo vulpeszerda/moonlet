@@ -1,11 +1,14 @@
 package com.stellaforge.moonlet.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -20,6 +23,8 @@ import coil3.network.cachecontrol.CacheControlCacheStrategy
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.auth.SessionState
+import com.stellaforge.moonlet.ui.common.LocalExtraInsets
+import com.stellaforge.moonlet.ui.common.appSafeInsets
 import com.stellaforge.moonlet.ui.login.LoginScreen
 import com.stellaforge.moonlet.ui.shell.Shell
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -28,9 +33,10 @@ import com.stellaforge.moonlet.ui.theme.MoonletTheme
  * 모든 플랫폼이 공유하는 앱 진입 컴포저블. [core]는 플랫폼 앱이 한 번만 만들어 넘긴다.
  * [onDarkThemeChanged]는 실제로 적용된 라이트/다크 상태가 바뀔 때마다 불린다(기기 설정이 아니라
  * '나' 화면에서 고른 테마 포함). 플랫폼 앱이 상태 표시줄 등 OS 바깥 틀의 아이콘 색을 맞출 때 쓴다.
+ * [extraInsets]는 OS가 알려 주지 않는, 내용이 피할 자리(macOS 투명 제목 표시줄의 신호등 줄, DV-481).
  */
 @Composable
-fun MoonletApp(core: MoonletCore, onDarkThemeChanged: (Boolean) -> Unit = {}) {
+fun MoonletApp(core: MoonletCore, extraInsets: WindowInsets = WindowInsets(0, 0, 0, 0), onDarkThemeChanged: (Boolean) -> Unit = {}) {
     // 세션 복원은 MoonletCore가 생성 시점에 스스로 시작한다(화면 없이 푸시로 깨어난 경우도 포함).
     val state by core.session.state.collectAsState()
     // 서버 정의 화면의 이미지 로더. 네트워크 가져오기는 플랫폼마다 자동 등록에 기대지 않고 명시한다.
@@ -41,15 +47,19 @@ fun MoonletApp(core: MoonletCore, onDarkThemeChanged: (Boolean) -> Unit = {}) {
     MoonletTheme(mode, textScale.factor) {
         val isDark = MoonletTheme.colors.isDark
         SideEffect { onDarkThemeChanged(isDark) }
-        // 배경은 시스템 바 뒤까지 칠하고, 내용은 상태바·노치·키보드를 피한다.
-        Surface(Modifier.fillMaxSize()) {
-            Box(Modifier.safeDrawingPadding()) {
-                when (val s = state) {
-                    SessionState.Restoring -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+        // edge-to-edge(DV-481): 화면 틀(상단 바·탭 바·사이드바·본문)이 바탕을 시스템 바·노치 밑까지 칠하고 글·버튼만
+        // appSafeInsets만큼 들인다. 예전에는 여기서 safeDrawingPadding으로 전부 들여, 시스템 바 자리에 surface 색 띠가 남았다.
+        // 키보드만 여기서 뺀다 — 본문이 키보드 위에서 끝난다(Composer·PhoneFrame이 이것에 기댄다).
+        Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
+            CompositionLocalProvider(LocalExtraInsets provides extraInsets) {
+                Box(Modifier.imePadding()) {
+                    when (val s = state) {
+                        SessionState.Restoring -> Box(Modifier.fillMaxSize().windowInsetsPadding(appSafeInsets), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                        is SessionState.SignedOut -> Box(Modifier.windowInsetsPadding(appSafeInsets)) { LoginScreen(core, s) }
+                        is SessionState.SignedIn -> Shell(core, s.me)
                     }
-                    is SessionState.SignedOut -> LoginScreen(core, s)
-                    is SessionState.SignedIn -> Shell(core, s.me)
                 }
             }
         }
