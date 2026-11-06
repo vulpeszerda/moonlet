@@ -39,6 +39,29 @@ MAC_CODE=$(( $(prop "$MAC_PROPS" versionCode) + 1 )); MAC_NAME="$(bump_name "$(p
 WIN_CODE=$(( $(prop "$WIN_PROPS" versionCode) + 1 )); WIN_NAME="$(bump_name "$(prop "$WIN_PROPS" versionName)")"
 WORKFLOW=windows-desktop.yml
 
+# '배포 상태' 화면(LEADER-551)에 OS마다 배포 중·실패와 이유를 남긴다. 기록이 안 돼도 배포는 계속한다.
+# 게시에 성공한 OS는 release_cli가 기록을 지운다. 게시하지 못하고 끝난 OS는 끝날 때 실패로 남긴다.
+deploy_status() { # $1=릴리스 플랫폼 $2=상태 $3=버전 [$4=이유]
+    (cd "$ROOT/server" && uv run python -m moonlet_server.release_status "$1" "$2" --version-name "$3" --reason "${4:-}") \
+        >/dev/null 2>&1 || echo "⚠ 배포 상태 기록 실패(계속): $1 $2" >&2
+}
+MAC_WHY=""; WIN_WHY=""  # 그 OS를 게시하지 못한 이유(비었으면 스크립트가 중간에 멈춘 것)
+MAC_PUB=0; WIN_PUB=0
+on_exit() {
+    local code=$?
+    [ "$code" -eq 0 ] && return 0
+    if [ "$BUILD_MAC" = 1 ] && [ "$MAC_PUB" = 0 ]; then
+        deploy_status desktop failed "$MAC_NAME" "${MAC_WHY:-배포 스크립트가 중간에 멈췄어요(종료 $code)}"
+    fi
+    if [ "$BUILD_WIN" = 1 ] && [ "$WIN_PUB" = 0 ]; then
+        deploy_status windows failed "$WIN_NAME" "${WIN_WHY:-배포 스크립트가 중간에 멈췄어요(종료 $code)}"
+    fi
+    return 0
+}
+trap on_exit EXIT
+if [ "$BUILD_MAC" = 1 ]; then deploy_status desktop building "$MAC_NAME"; fi
+if [ "$BUILD_WIN" = 1 ]; then deploy_status windows building "$WIN_NAME"; fi
+
 if [ ! -x "${JAVA_HOME:-}/bin/java" ]; then
     export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 fi
@@ -67,7 +90,7 @@ if [ "$BUILD_WIN" = 1 ]; then
     # URL이 없으면(옛 gh) 트리거 시각 이후에 만들어진 같은 제목의 workflow_dispatch 실행만 찾는다.
     STARTED_AT="$(date -u -v-10S +%Y-%m-%dT%H:%M:%SZ)"  # 이 맥과 GitHub 시계 차이 여유 10초
     TRIGGER_OUT="$(gh_repo workflow run "$WORKFLOW" --ref main -f version_code="$WIN_CODE" -f version_name="$WIN_NAME" 2>&1)" \
-        || { echo "$TRIGGER_OUT" >&2; echo "✘ 워크플로 트리거 실패" >&2; exit 1; }
+        || { echo "$TRIGGER_OUT" >&2; echo "✘ 워크플로 트리거 실패" >&2; WIN_WHY="Windows 빌드(GitHub Actions)를 시작하지 못했어요"; exit 1; }
     echo "$TRIGGER_OUT"
     RUN_ID="$(printf '%s\n' "$TRIGGER_OUT" | sed -nE 's#.*/actions/runs/([0-9]+).*#\1#p' | head -1)"
     for _ in $(seq 1 30); do
@@ -77,7 +100,7 @@ if [ "$BUILD_WIN" = 1 ]; then
             --jq "[.[] | select(.displayTitle == \"$TITLE\" and .createdAt >= \"$STARTED_AT\")] | sort_by(.createdAt) | last | .databaseId // empty")"
         [ -n "$RUN_ID" ] || sleep 2
     done
-    [ -n "$RUN_ID" ] || { echo "✘ 워크플로 실행을 찾지 못했습니다" >&2; exit 1; }
+    [ -n "$RUN_ID" ] || { echo "✘ 워크플로 실행을 찾지 못했습니다" >&2; WIN_WHY="Windows 빌드 실행을 찾지 못했어요"; exit 1; }
 fi
 
 MAC_OK=0
@@ -90,7 +113,7 @@ if [ "$BUILD_MAC" = 1 ]; then
         DMG="$DIR/build/compose/binaries/main/dmg/Moonlet-$MAC_NAME.dmg"
         MAC_OK=1
     else
-        FAILS+=("macOS DMG 빌드 실패")
+        MAC_WHY="macOS DMG 빌드 실패"; FAILS+=("$MAC_WHY")
     fi
 fi
 
@@ -98,9 +121,9 @@ if [ "$BUILD_WIN" = 1 ]; then
     echo "▶ Windows MSI 빌드 대기(run $RUN_ID)"
     MSI_DIR="$(mktemp -d)"
     if ! gh_repo run watch "$RUN_ID" --exit-status --interval 30 >/dev/null; then
-        FAILS+=("Windows 빌드 실패: $(gh_repo run view "$RUN_ID" --json url --jq .url)")
+        WIN_WHY="Windows 빌드 실패: $(gh_repo run view "$RUN_ID" --json url --jq .url)"; FAILS+=("$WIN_WHY")
     elif ! gh_repo release download "msi-$RUN_ID" -p '*.msi' -D "$MSI_DIR"; then
-        FAILS+=("Windows MSI 받기 실패(draft 릴리스 msi-$RUN_ID)")
+        WIN_WHY="Windows MSI 받기 실패(draft 릴리스 msi-$RUN_ID)"; FAILS+=("$WIN_WHY")
     else
         MSI="$(ls "$MSI_DIR"/*.msi | head -1)"
         WIN_OK=1
@@ -123,6 +146,7 @@ if [ -n "$PRECHECK" ]; then
     if [ "$PRECHECK_CODE" -ne 0 ]; then
         cleanup
         echo "✘ 게시 전 확인이 멈춤(종료 $PRECHECK_CODE) — 게시하지 않음" >&2
+        MAC_WHY="게시 전 확인(배포 보류·취소)이 멈춰 게시하지 않았어요"; WIN_WHY="$MAC_WHY"
         exit 3
     fi
 fi
@@ -143,20 +167,22 @@ if [ "$WIN_OK" = 1 ]; then
     ANNOUNCE=()
     [ "$MAC_OK" = 1 ] && ANNOUNCE=(--no-announce)
     if publish windows "$MSI" "$WIN_CODE" "$WIN_NAME" ${ANNOUNCE[@]+"${ANNOUNCE[@]}"} ${EXTRA[@]+"${EXTRA[@]}"}; then
+        WIN_PUB=1
         set_version "$WIN_PROPS" "$WIN_CODE" "$WIN_NAME"
         echo "✔ Windows $WIN_NAME ($WIN_CODE) 게시"
     else
         WIN_OK=0
-        FAILS+=("Windows 서버 게시 실패")
+        WIN_WHY="Windows 서버 게시 실패"; FAILS+=("$WIN_WHY")
     fi
 fi
 if [ "$MAC_OK" = 1 ]; then
     if publish desktop "$DMG" "$MAC_CODE" "$MAC_NAME" ${EXTRA[@]+"${EXTRA[@]}"}; then
+        MAC_PUB=1
         set_version "$MAC_PROPS" "$MAC_CODE" "$MAC_NAME"
         echo "✔ macOS $MAC_NAME ($MAC_CODE) 게시"
     else
         MAC_OK=0
-        FAILS+=("macOS 서버 게시 실패")
+        MAC_WHY="macOS 서버 게시 실패"; FAILS+=("$MAC_WHY")
     fi
 fi
 cleanup

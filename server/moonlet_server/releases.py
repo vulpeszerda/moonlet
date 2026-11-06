@@ -3,7 +3,9 @@
 <releases_dir>/<platform>/
   ├── <version_code>.apk|.dmg
   ├── latest.json   ← 가장 최근 게시본의 메타데이터
-  └── history.jsonl ← 게시할 때마다 한 줄씩 쌓이는 기록(릴리즈 노트 화면, moonlet tf LEADER-418)
+  ├── history.jsonl ← 게시할 때마다 한 줄씩 쌓이는 기록(릴리즈 노트 화면, moonlet tf LEADER-418)
+  └── status.json   ← 지금 배포 중이거나 마지막 배포가 실패했을 때만(배포 스크립트가 release_status로 남김,
+                      '배포 상태' 화면 LEADER-551). 게시에 성공하면 지운다.
 """
 
 import hashlib
@@ -44,6 +46,18 @@ class Release:
         return PLATFORMS[self.platform][1]
 
 
+DEPLOY_STATES = ("building", "failed")
+
+
+@dataclass(frozen=True)
+class DeployStatus:
+    """배포 스크립트가 남긴 그 플랫폼의 지금 상태. building = 빌드·게시 중, failed = 마지막 시도가 게시 전에 실패."""
+    state: str
+    version_name: str
+    reason: str
+    at: str  # ISO 시각(UTC)
+
+
 class ReleaseStore:
     def __init__(self, root: str | Path):
         self.root = Path(root)
@@ -67,6 +81,28 @@ class ReleaseStore:
         if latest and all(r.version_code != latest.version_code for r in rows):
             rows.append(latest)
         return rows
+
+    def status(self, platform: str) -> DeployStatus | None:
+        path = self._dir(platform) / "status.json"
+        try:
+            return DeployStatus(**json.loads(path.read_text()))
+        except (OSError, ValueError, TypeError):
+            return None
+
+    def set_status(self, platform: str, state: str, version_name: str = "", reason: str = "") -> DeployStatus:
+        if state not in DEPLOY_STATES:
+            raise ValueError(f"모르는 배포 상태: {state}")
+        target_dir = self._dir(platform)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        # 초 아래까지 남긴다 — 화면이 '지금 배포' 요청 시각과 앞뒤를 비교한다
+        status = DeployStatus(state, version_name, reason, datetime.now(UTC).isoformat())
+        tmp = target_dir / "status.json.tmp"
+        tmp.write_text(json.dumps(asdict(status), ensure_ascii=False))
+        tmp.replace(target_dir / "status.json")
+        return status
+
+    def clear_status(self, platform: str) -> None:
+        (self._dir(platform) / "status.json").unlink(missing_ok=True)
 
     def artifact(self, platform: str, version_code: int) -> Path | None:
         path = self._dir(platform) / f"{version_code}{PLATFORMS[platform][0]}"
@@ -104,4 +140,5 @@ class ReleaseStore:
         tmp.replace(target_dir / "latest.json")
         with (target_dir / "history.jsonl").open("a") as f:
             f.write(json.dumps(asdict(release), ensure_ascii=False) + "\n")
+        self.clear_status(platform)
         return release
