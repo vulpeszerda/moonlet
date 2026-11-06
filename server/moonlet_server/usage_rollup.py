@@ -104,7 +104,10 @@ class Period:
             if r.source == "server" and (r.status or 0) >= 500:
                 out[f"서버 {r.status} {_server_target(r)}"] += 1
             elif r.name == "client_error":
-                where = f"{PLATFORM_LABEL.get(r.platform or '', r.platform or '?')} v{r.app_version or '?'}"
+                # 연결 끊김(network)은 기기 쪽 일이라 버전을 묶지 않는다 — 버전마다 '새 오류'로 다시 뜨지 않게(#299)
+                platform = PLATFORM_LABEL.get(r.platform or "", r.platform or "?")
+                network = (r.detail or "").startswith("network")
+                where = platform if network else f"{platform} v{r.app_version or '?'}"
                 out[f"{where} `client_error {r.detail or '-'}` {r.target or '-'}"] += 1
         return out
 

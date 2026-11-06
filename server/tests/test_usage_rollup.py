@@ -63,7 +63,7 @@ def test_daily_summary_counts_visits_errors_and_cleans_old_rows(env):
     assert "| vpn | 5 | 1 |" in text  # 네이티브 화면은 머문 시간 기록으로 센다
     assert "| checklist/add save | 2 | 50% |" in text
     assert "서버 500 POST /api/vpn/peer 2회 새" in text
-    assert "새 오류: Android v10 `client_error network:SocketTimeoutException` tf/node 1회(전날 0)" in text
+    assert "새 오류: Android `client_error network:SocketTimeoutException` tf/node 1회(전날 0)" in text
     assert "느린 API: POST /api/vpn/peer p95 3.0초" in text
     assert "열자마자 떠나는 화면: vpn — 5초 미만 100%(방문 5)" in text
     assert "쓰는 사람 1명(captain 1) · 기기 Android 2 · 옛 버전 기기 1(Android v10)" in text
@@ -79,6 +79,25 @@ def test_daily_summary_counts_visits_errors_and_cleans_old_rows(env):
     with db.open() as s:  # 31일 전 줄만 지워졌다
         assert s.scalar(select(func.count()).select_from(UsageEvent).where(UsageEvent.target == "/api/me")) == 0
         assert s.scalar(select(func.count()).select_from(UsageEvent)) == 17
+
+
+def test_network_error_on_new_version_is_not_new(env):
+    """연결 끊김은 버전이 바뀌어도 같은 오류로 센다. 코드 오류(http)는 버전별로 새로 본다(#299)."""
+    settings, db, owner = env
+    week_ago = DAY - timedelta(days=7)
+    for day, version in ((week_ago, 37), (DAY, 40)):
+        add(db, at=at(day, 14), source="app", name="client_error", target="tf", detail="network",
+            user_id=owner, device_id="d1", platform="android", app_version=version)
+        add(db, at=at(day, 15), source="app", name="client_error", target="tf", detail="http",
+            user_id=owner, device_id="d1", platform="android", app_version=version)
+
+    UsageRollup(settings, db).run_once(DAY)
+
+    latest = (usage_dir(settings) / "latest.md").read_text()
+    assert "새 오류: Android `client_error network` tf" not in latest
+    assert "새 오류: Android v40 `client_error http` tf 1회(지난주 0)" in latest
+    daily = (usage_dir(settings) / "daily" / "2026-10-30.md").read_text()
+    assert "새 오류: Android `client_error network` tf 1회(전날 0)" in daily
 
 
 def test_fills_missing_days_and_reports_unused_menus(env):
