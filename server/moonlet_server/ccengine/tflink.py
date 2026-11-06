@@ -1,7 +1,7 @@
 """그리핀 ↔ moonlet tf 창구(설계 AR-32). 엔진이 tf CLI(`taskforce human …`)를 부르고, 소식이 오면 Claude를 깨운다.
 
 - 도구 4개(`tf_mcp.py`의 mcp__moonlet_tf__send·show·inbox·answer)가 `/v1/hook/tf`로 여기를 부른다.
-  - send: 확인 카드([보내기]/[고쳐 쓰기]) → 집주인이 [보내기]를 골라야만 `human --via="그리핀 세션 N" send`. 보내면 연결 표 + `tf_ticket` 이벤트.
+  - send: 확인 카드 없이 바로 `human --via="그리핀 세션 N" send`(LEADER-547). 보내면 연결 표 + `tf_ticket` 이벤트(대화의 "tf에 맡김" 줄).
   - show·inbox: 읽기만. answer: 답을 고르지 않고 결정 카드(`tf_ask` 이벤트)만 띄운다 — 고르는 것은 집주인(서버 액션).
 - 연결: 보낸 지시의 ID가 tf trace의 뿌리다(`/:LEADER-N`). Moonlet 서버의 tf watch가 같은 뿌리의 사람 앞 티켓을 찾아
   `POST /v1/sessions/{sid}/tf`로 넘기면 `notify()`가 알림 줄(`tf_notice`)을 남기고 깨우기 규칙(4.3)을 적용한다.
@@ -23,7 +23,6 @@ log = logging.getLogger(__name__)
 
 TICKET = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 PRIORITIES = ("P0", "P1", "P2", "P3")
-SEND_CHOICES = ("보내기", "고쳐 쓰기")
 MAX_FILES = 10
 SHOW_TEXT = 4000
 REBATCH_SECONDS = 60 * 60  # 엔진이 켜질 때 이만큼 안의 못 깨운 소식을 다시 묶는다
@@ -144,17 +143,8 @@ class TfDesk:
         if any(not TICKET.match(r) for r in refs):
             raise TfCallError("refs는 LEADER-12 같은 tf 티켓 ID 목록이다")
         paths = self._files(sid, args.get("files") or [])
-        preview = "\n".join([ln for ln in body.splitlines() if ln.strip()][:3])
-        choice = await self.e._ask(turn, "tf_send", {
-            "title": title, "preview": preview, "files": [p.name for p in paths], "priority": priority,
-            "choices": list(SEND_CHOICES), "free": True,
-        }, "답이 없어 tf에 보내지 않았어요")
-        if choice is None:
-            return {"ok": False, "sent": False, "error": "집주인이 답하지 않아 보내지 않았다. 다시 보내지 말고 기다려라."}
-        if choice != "보내기":
-            note = "" if choice == "고쳐 쓰기" else f" 집주인 말: {choice}"
-            return {"ok": True, "sent": False, "message": f"집주인이 고쳐 쓰라고 했다.{note} 무엇을 고칠지 물어 고친 뒤 다시 send하라."}
-        cmd = ["send", *([f"--priority={priority}"] if priority else []), *([f"--refs={','.join(refs)}"] if refs else []),
+        # 확인 카드 없이 바로 보낸다(LEADER-547) — 잘못 보낸 것은 tf 화면의 '지시 취소'로 되돌린다
+        cmd =["send", *([f"--priority={priority}"] if priority else []), *([f"--refs={','.join(refs)}"] if refs else []),
                *[f"--attach={p}" for p in paths], "--", f"{title}\n\n{body}"]
         res = await self.run(*cmd, via=f"그리핀 세션 {sid}")
         tid = str(res.get("id") or "")

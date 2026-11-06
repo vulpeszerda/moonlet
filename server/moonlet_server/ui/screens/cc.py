@@ -1025,7 +1025,7 @@ _TF_PREFIXES: dict[str, tuple[float, re.Pattern | None]] = {}  # 노드 → (읽
 _TF_ANSWERS: dict[str, str] = {}  # 답한 결정 → "답함" 줄(끝난 티켓은 바뀌지 않으니 한 번만 show)
 SUMMARIZE = "tf 소식({tickets})을 mcp__moonlet_tf__show로 읽고 3줄 안으로 요약해 줘. 짚을 점도 말해 줘."
 DELEGATE = ("지금까지 얘기한 것을 tf 지시로 맡기려 한다. 첫 줄 요약·배경·약어 풀기 형식으로 초안을 쓰고 "
-            "mcp__moonlet_tf__send로 보내라(보내기 전 확인 카드가 뜬다).")
+            "mcp__moonlet_tf__send로 보내라(확인 없이 바로 간다).")
 
 
 def tf_line(kind: str, d: dict) -> str:
@@ -1703,7 +1703,7 @@ def session_screen(ctx: UiContext) -> dict:
                                               navigate("admin.cc/models", b=backend_of(s), s=sid), variant="tonal")]
             if chat_s or is_opencode(s)
             else [button(model_chip_label(s), model_sheet(s), variant="tonal"),
-                  # 지금까지 얘기를 tf 지시로(AR-32 4.5) — 보내기 전 확인은 tf_send 카드가 한다
+                  # 지금까지 얘기를 tf 지시로(AR-32 4.5) — 확인 없이 바로 보낸다(LEADER-547)
                   button("tf에 맡기기", call("tf_delegate"), variant="text")] if claude_s
             else None,
             menu=plus_menu(s), stop=stoppable and call("stop") or None,

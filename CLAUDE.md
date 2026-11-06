@@ -157,7 +157,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   도구 오류로 돌려준다. model·effort는 `PATCH /v1/sessions/{id}`로 다음 턴부터(화면 `admin.cc/options`).
   엔진이 재시작되면 돌던 세션은 `interrupted` — 자동으로 다시 돌리지 않고, 다음 메시지의 첫 턴 한 번만 안내를 붙인다.
 - tf 창구(AR-32, `ccengine/tflink.py`): 따로 둔 MCP 서버 `moonlet_tf`(`tf_mcp.py`)의 send·show·inbox·answer → 엔진 `/v1/hook/tf`가
-  `nodes.toml`의 `moonlet:/` 노드 CLI를 `human --via="그리핀 세션 N"`으로 부른다. send는 확인 카드(`tf_send` 질문)에서 [보내기]를 골라야만,
+  `nodes.toml`의 `moonlet:/` 노드 CLI를 `human --via="그리핀 세션 N"`으로 부른다. send는 확인 카드 없이 바로 보내고(LEADER-547, 되돌리기는 '지시 취소'),
   answer는 결정 카드(`tf_ask` 이벤트)만 띄우고 답하지 않는다. 보낸 지시 ID(= tf trace 뿌리)는 새 표 `cc_tf_links`에 남는다(`GET /v1/tf/links`).
   서버 tf watch가 `POST /v1/sessions/{id}/tf`로 소식을 넘기면 `tf_notice` 줄 + 깨우기(2분 모으기·직전 깨우기 뒤 10분·세션당 하루 6·전체 20·
   한 번에 하나, 끝난 세션은 알림만, 넘으면 `tf_unwoken`). 셸로 `taskforce human … send|apply|answer`는 훅이 거절한다.
