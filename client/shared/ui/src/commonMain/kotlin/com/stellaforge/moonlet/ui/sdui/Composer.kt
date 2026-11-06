@@ -28,8 +28,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.text.style.TextOverflow
@@ -289,7 +293,8 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
     val expanded = focused || attached.isNotEmpty()
     CollapseWhenKeyboardHides(focused)
     val c = MoonletTheme.colors
-    val soft = c.text.copy(alpha = 0.10f) // 카드 위 회색 원·알약(Claude 앱 입력창)
+    // 카드 위 회색 원·알약(Claude 앱 입력창). 라이트는 옅은 테두리에 맞춰 옅게(LEADER-532), 색은 Moonlet 회색 그대로(LEADER-505).
+    val soft = c.text.copy(alpha = if (c.isDark) 0.10f else 0.06f)
     val plus: @Composable () -> Unit = {
         if (enabled && (attach != null || menu.isNotEmpty())) {
             RoundButton(MoonletIcons.Add, "더하기", onClick = { plusOpen = true }, bg = soft, tint = c.text, tag = "composer-plus")
@@ -308,15 +313,15 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
         }
     }
     Column(modifier.fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
+        val shape = RoundedCornerShape(CardRadius)
         Surface(
             // 알약 어디를 눌러도 입력 칸으로 간다(접힌 줄의 빈 곳·카드 여백).
-            Modifier.fillMaxWidth().testTag("composer-card")
+            Modifier.fillMaxWidth().cardShadow(shape, c.isDark).testTag("composer-card")
                 .clickable(remember { MutableInteractionSource() }, indication = null, enabled = enabled) { field.requestFocus() },
-            shape = RoundedCornerShape(CardRadius),
+            shape = shape,
             color = c.surfaceRaised,
             contentColor = c.text,
-            border = BorderStroke(1.dp, if (c.isDark) c.line else c.lineStrong),
-            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, c.text.copy(alpha = if (c.isDark) CardEdgeDark else CardEdgeLight)),
         ) {
             Column(Modifier.padding(Space.SM)) {
                 composer.str("hint")?.let {
@@ -385,6 +390,21 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
 
 /** 카드 모서리 — 접힌 한 줄(안쪽 8 + 원형 버튼 40 + 8 + 테두리)이 알약이 되는 반지름. */
 private val CardRadius = 29.dp
+
+/**
+ * 카드 테두리 — 글자색의 아주 옅은 선(Claude 앱 입력창, LEADER-532). 예전 진한 회색 1px 선(line_strong)에 그림자가 겹쳐 테두리가 탁하고 이중으로 보였다.
+ * 다크는 그림자가 안 보이니 선을 조금 더 남기고, 바탕(bg)보다 밝은 카드 면(surface_raised)으로 구분한다.
+ */
+private const val CardEdgeLight = 0.06f
+private const val CardEdgeDark = 0.10f
+
+/**
+ * 카드 그림자 — 넓게 퍼지는 옅은 그림자 + 가장자리를 잡는 짧은 그림자(LEADER-532). Material 높이 그림자(shadowElevation)는 아래쪽만 진해 선과 겹쳐 보였다.
+ * 다크에서는 검은 그림자가 바탕에 묻히므로 짙게 깔아 카드 뒤 대화 글만 눌러 준다.
+ */
+private fun Modifier.cardShadow(shape: Shape, dark: Boolean): Modifier =
+    dropShadow(shape, Shadow(radius = 24.dp, color = Color.Black, offset = DpOffset(0.dp, 6.dp), alpha = if (dark) 0.45f else 0.08f))
+        .dropShadow(shape, Shadow(radius = 3.dp, color = Color.Black, offset = DpOffset(0.dp, 1.dp), alpha = if (dark) 0.30f else 0.05f))
 
 /**
  * 키보드를 내리면(Android 뒤로·내림 키) 입력 칸 포커스도 놓아 카드를 접는다.
