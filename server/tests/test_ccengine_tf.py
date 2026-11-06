@@ -17,7 +17,7 @@ from moonlet_server.ccengine.tflink import wake_prompt
 
 from moonlet_server.ccengine.config import EngineConfig
 
-from test_ccengine import FAKE, EngineRunner, _on_loop, _wait_ask, fake_calls, git_repo, eng, repo  # noqa: F401
+from test_ccengine import FAKE, EngineRunner, _on_loop, fake_calls, git_repo, eng, repo  # noqa: F401
 
 FAKE_TF = r'''#!{python}
 import json, os, sys
@@ -76,13 +76,9 @@ def tf_calls(tmp_path) -> list[list[str]]:
     return [json.loads(ln)["args"] for ln in f.read_text().splitlines()] if f.exists() else []
 
 
-def _tf(eng, sid, tool, args=None, answer=None):
-    """세션에 `#tf` 턴을 보낸다. answer가 있으면 확인 카드에 그 답을 한다. Claude가 받은 도구 결과를 돌려준다."""
+def _tf(eng, sid, tool, args=None):
+    """세션에 `#tf` 턴을 보낸다. Claude가 받은 도구 결과를 돌려준다."""
     eng.post(f"/v1/sessions/{sid}/messages", {"text": f"#tf {tool} {json.dumps(args or {}, ensure_ascii=False)}"})
-    if answer is not None:
-        ask = _wait_ask(eng, sid)
-        assert ask["kind"] == "tf_send"
-        eng.post(f"/v1/asks/{ask['id']}", {"choice": answer})
     eng.wait_idle(sid)
     out = [e for e in eng.events(sid) if e["kind"] == "text"][-1]["data"]["text"].removeprefix("tf: ")
     err = out.startswith("오류 ")
@@ -95,20 +91,16 @@ def _session(eng, repo, text="#text 시작"):
     return sid
 
 
-def test_send_needs_card_then_links(eng, repo, tmp_path):
+def test_send_goes_without_card_then_links(eng, repo, tmp_path):
+    """집주인 지시 LEADER-557: 확인 카드 없이 바로 보낸다. 보낸 기록(tf_ticket·연결 표)은 남는다."""
     sid = _session(eng, repo)
     up = eng.post(f"/v1/sessions/{sid}/files", {"name": "화면.png", "data": "aGVsbG8="})
     args = {"title": "그리핀 화면을 고쳐 달라", "body": "배경 한 줄.\n둘째 줄.\n셋째 줄.\n넷째 줄.", "files": [up["file_id"]],
             "priority": "P2"}
 
-    err, out = _tf(eng, sid, "send", args, answer="고쳐 쓰기")  # 카드에서 [고쳐 쓰기] → 보내지 않는다
-    assert not err and out["sent"] is False and "고쳐" in out["message"]
-    assert not [c for c in tf_calls(tmp_path) if "send" in c]
-    ask = [e for e in eng.events(sid) if e["kind"] == "ask"][-1]["data"]
-    assert ask["title"] == "그리핀 화면을 고쳐 달라" and ask["preview"] == "배경 한 줄.\n둘째 줄.\n셋째 줄." and ask["files"]
-
-    err, out = _tf(eng, sid, "send", args, answer="보내기")
-    assert not err and out == {**out, "ok": True, "sent": True, "ticket": "LEADER-77"}
+    err, out = _tf(eng, sid, "send", args)
+    assert not err and out == {**out, "ok": True, "sent": True, "ticket": "LEADER-77"} and "보냈는지" in out["message"]
+    assert not [e for e in eng.events(sid) if e["kind"] == "ask"]  # 카드가 뜨지 않았다
     (call,) = [c for c in tf_calls(tmp_path) if "send" in c]
     assert call[:2] == ["human", f"--via=그리핀 세션 {sid}"] and call[2].endswith("moonlet-tf")  # 루트 노드, --user 없음
     assert "--priority=P2" in call and call[-1] == "그리핀 화면을 고쳐 달라\n\n" + args["body"]

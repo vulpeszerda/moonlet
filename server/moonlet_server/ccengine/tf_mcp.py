@@ -1,6 +1,6 @@
 """tf 창구 MCP 서버 `moonlet_tf`(설계 AR-32, LEADER-484) — 도구 4개: send·show·inbox·answer.
 
-승인 서버(`permission_mcp.py`, approve·ask_choice)와 따로 둔다. 얇은 중계다: 실제 tf 호출·확인 카드는 엔진 `/v1/hook/tf`가 한다
+승인 서버(`permission_mcp.py`, approve·ask_choice)와 따로 둔다. 얇은 중계다: 실제 tf 호출·결정 카드는 엔진 `/v1/hook/tf`가 한다
 (엔진이 세션·업로드 폴더·카드를 다 안다). 엔진 주소·훅 토큰·세션·턴은 `claude`가 물려준 env(`MOONLET_CC_*`)로 안다.
 """
 
@@ -18,7 +18,7 @@ WRITING = ("지시문 쓰는 법: title은 무엇을·왜 한 문장. body는 �
 _TOOLS = [
     {
         "name": "send",
-        "description": "moonlet tf(Moonlet을 고치는 모듈 팀)에 일을 맡긴다. 집주인에게 확인 카드가 뜨고, [보내기]를 골라야만 보낸다. "
+        "description": "moonlet tf(Moonlet을 고치는 모듈 팀)에 일을 맡긴다. 확인 카드 없이 바로 보낸다 — 보낸 뒤 무엇을 보냈는지 집주인에게 짧게 알려라."
                        "보고·결정은 이 대화로 돌아온다. " + WRITING,
         "inputSchema": {
             "type": "object",

@@ -71,16 +71,11 @@ ASK_PERMISSION = {**ASK, "id": 5, "session_id": 4, "kind": "permission",
                               "choices": ["allow", "deny", "always"]}}
 ASK_CHOICE = {**ASK, "id": 6, "session_id": 4, "kind": "choice",
               "payload": {"question": "로그를 어디까지 지울까요?", "choices": ["7일 넘은 것", "30일 넘은 것", "지우지 않기"], "free": True}}
-# tf 창구(AR-32): Claude가 tf에 보내려는 지시의 확인 카드 — 세션 8(목록에는 넣지 않는다)
-ASK_TF_SEND = {**ASK, "id": 8, "session_id": 8, "kind": "tf_send",
-               "payload": {"title": "그리핀 대화 화면의 첨부 상한을 20개로 올려 달라",
-                           "preview": "지금 그리핀은 한 번에 파일 5개까지만 붙일 수 있다.\n집주인이 사진 여러 장을 한 번에 보내려다 막혔다.\n상한을 20개로 올리고 하나씩 올리는 방식으로 바꿔 달라.",
-                           "files": ["화면.png"], "priority": "P2", "choices": ["보내기", "고쳐 쓰기"], "free": True}}
-ASKS = {2: [ASK], 4: [ASK_PERMISSION, ASK_CHOICE], 8: [ASK_TF_SEND]}
+ASKS = {2: [ASK], 4: [ASK_PERMISSION, ASK_CHOICE]}
 TF_SESSION = _s(8, "tf에 첨부 상한 맡기기", "running", "", 60)
 TF_EVENTS = [
     _ev(1, "user", {"text": "첨부 상한 올리는 거 tf에 맡겨 줘"}, 8),
-    _ev(2, "text", {"text": "지시 초안을 썼어요. 확인 카드에서 [보내기]를 눌러 주세요."}, 8),
+    _ev(2, "text", {"text": "tf에 LEADER-301로 보냈어요: 그리핀 로그 화면 정리."}, 8),
     _ev(3, "tf_ticket", {"ticket": "LEADER-301", "title": "그리핀 로그 화면 정리", "node": "tftf:/"}, 8),
     _ev(4, "tf_notice", {"items": [{"ticket": "UP-120", "kind": "report", "title": "PR 머지"}], "wake": "pending"}, 8),
     # 결정 카드(AR-32 4.5): 스냅샷 board의 inbox에 있는 UP-10 — 아직 답을 기다린다
