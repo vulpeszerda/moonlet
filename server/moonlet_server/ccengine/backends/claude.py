@@ -7,7 +7,6 @@ from pathlib import Path
 
 class ClaudeBackend:
     name, label, pick, agent = "claude", "Claude Code", "repo", True
-    note = "레포에서 파일을 읽고 고치는 Claude Code 세션이에요"
     options = ("model", "effort")
     joiner = "\n\n"
 

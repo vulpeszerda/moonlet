@@ -230,7 +230,7 @@ def test_options_tf_and_stop(geng, grepo, tmp_path):
     geng.wait_idle(sid, timeout=10)
     assert ends(geng, sid) == [] and geng.session(sid)["session"]["status"] == "idle"
     b = next(x for x in geng.get("/v1/backends") if x["name"] == "grok")
-    assert b["pick"] == "repo" and b["agent"] is True and b["options"] == [] and "자동 승인" in b["note"]
+    assert b["pick"] == "repo" and b["agent"] is True and b["options"] == [] and "note" not in b
 
 
 # ── 진짜 grok(이 맥) ──

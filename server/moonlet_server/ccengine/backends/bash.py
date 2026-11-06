@@ -56,7 +56,6 @@ def region(raw: str, tok: str) -> tuple[str, bool]:
 
 class BashBackend:
     name, label, pick, agent = "bash", "bash", "repo", False
-    note = "맥의 셸에서 명령을 바로 실행해요 · ssh로 들어간 것과 같아요(막는 폴더 없음) · 레포 폴더에서 시작해요"
     options = ()
     joiner = "\n"
     poll = 0.15

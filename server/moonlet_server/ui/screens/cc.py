@@ -140,7 +140,7 @@ def state_of(s: dict) -> tuple[str, str]:
 
 # ── backend(AR-34) ──
 
-CLAUDE_BACKEND = {"name": "claude", "label": "Claude Code", "pick": "repo", "agent": True, "note": "", "options": ["model", "effort"]}
+CLAUDE_BACKEND = {"name": "claude", "label": "Claude Code", "pick": "repo", "agent": True, "options": ["model", "effort"]}
 
 
 def _backends(ctx: UiContext) -> list[dict]:
@@ -416,7 +416,6 @@ def chat_sessions(ctx: UiContext, b: str) -> dict:
     return screen(
         meta["label"],
         button("새 대화", navigate("admin.cc/new", b=b), icon="add", width="fill"),
-        meta.get("note") and text(meta["note"], style="body_small", color="text_muted"),
         section("열린 대화"),
         open_ and card(*[session_row(s, ctx.client_version) for s in open_], padding="none", spacing="none"),
         not open_ and empty_state("chat", "열린 대화가 없어요"),
@@ -715,8 +714,7 @@ def new_chat(ctx: UiContext, b: dict) -> dict:
     name = default["name"] if m == default["id"] else short_model(m)
     v = ctx.client_version
     start_ = call("start", b=b["name"], m=m)
-    head = [model_line(name, m, navigate("admin.cc/models", b=b["name"], m=m)),
-            text(b.get("note") or "", style="body_small", color="text_muted")]
+    head = [model_line(name, m, navigate("admin.cc/models", b=b["name"], m=m))]
     if v < COMPOSER_RENDERER:
         return screen(f"새 {b['label']}", *head, section("첫 메시지"), text_field("text", placeholder="무엇을 물어볼까요?", multiline=True),
                       button("시작", start_, icon="play_arrow"), topics=[TOPIC])
@@ -749,12 +747,10 @@ def new_session(ctx: UiContext) -> dict:
     # 레포 목록에서 들어오면(r) 레포는 정해져 있다. 옛 링크(r 없음)는 레포를 고른다.
     pick = None if repo else column(section("레포"), chips("repo", [(str(r["id"]), r["name"]) for r in items], str(items[0]["id"])),
                                     spacing="xs")
-    # 레포에서 도는 backend가 둘 이상이면(claude·grok·bash) 고르는 칩 + 설명(AR-34 4.9).
+    # 레포에서 도는 backend가 둘 이상이면(claude·grok·bash) 고르는 칩만(AR-34 4.9). 엔진별 설명 줄은 두지 않는다(DV-495, 집주인 지시).
     in_repo = [b for b in backends if b["pick"] == "repo"]
     if len(in_repo) > 1:
-        pick = column(pick, chips("backend", [(b["name"], b["label"]) for b in in_repo], in_repo[0]["name"]),
-                      *[text(f"{b['label']}: {b['note']}", style="body_small", color="text_muted") for b in in_repo if b.get("note")],
-                      spacing="xs")
+        pick = column(pick, chips("backend", [(b["name"], b["label"]) for b in in_repo], in_repo[0]["name"]), spacing="xs")
     if v < COMPOSER_RENDERER:  # 입력창 칸을 모르는 앱: 예전 그대로 글 칸 + [시작]
         return screen("새 세션", pick, section("첫 메시지"), text_field("text", placeholder="무엇을 할까요?", multiline=True),
                       button("시작", call("start", **({"r": repo["id"]} if repo else {})), icon="play_arrow"), topics=[TOPIC])

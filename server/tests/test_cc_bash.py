@@ -76,7 +76,7 @@ def test_region_markers_and_block():
 def test_bash_backend_listed_and_options(beng, brepo):
     """표에 bash(레포 고름 · 동시 자리 안 씀 · 바꿀 칸 없음). model·effort·파일은 받지 않는다."""
     b = next(x for x in beng.get("/v1/backends") if x["name"] == "bash")
-    assert b["pick"] == "repo" and b["agent"] is False and b["options"] == [] and b["note"]
+    assert b["pick"] == "repo" and b["agent"] is False and b["options"] == []
     for extra in ({"model": "opus"}, {"effort": "high"}):
         r = beng.http.post("/v1/sessions", json={"repo_id": brepo["id"], "text": "pwd", "backend": "bash", **extra})
         assert r.status_code == 400 and r.json()["error"] == "bad_option", r.text

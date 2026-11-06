@@ -196,8 +196,7 @@ def test_model_options_tf_and_stop(oeng, orepo, tmp_path):
     oeng.wait_idle(sid, timeout=10)
     assert len(ends(oeng, sid)) == before and oeng.session(sid)["session"]["status"] == "idle"
     b = next(x for x in oeng.get("/v1/backends") if x["name"] == "opencode")
-    assert b["pick"] == "repo" and b["agent"] is True and b["options"] == ["model"]
-    assert "자동 승인" in b["note"] and "OpenRouter" in b["note"] and "선택지 카드·tf 도구는 없어요" in b["note"]
+    assert b["pick"] == "repo" and b["agent"] is True and b["options"] == ["model"] and "note" not in b
 
 
 # ── 진짜 opencode(이 맥) ──
