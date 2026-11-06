@@ -28,6 +28,8 @@ fun main() {
         PlatformServices(
             platform = ClientPlatform.Desktop,
             apiBaseUrl = System.getenv("MOONLET_API_URL") ?: System.getProperty("moonlet.apiBaseUrl") ?: "http://localhost:8790",
+            // MOONLET_API_URL로 다른 서버를 고르면 LAN(운영 맥미니) 주소는 쓰지 않는다.
+            lanApiBaseUrl = System.getProperty("moonlet.lanApiBaseUrl")?.takeIf { it.isNotBlank() && System.getenv("MOONLET_API_URL") == null },
             dedupStore = FileDedupStore(File(appDataDir(), "dedup.ring").path),
             googleSignIn = if (clientId.isNotBlank()) LoopbackGoogleSignIn(clientId, clientSecret) else null,
             // 데스크톱은 FCM이 없다. 앱이 켜져 있는 동안 웹소켓으로 받고, 꺼져 있던 동안의 메시지는

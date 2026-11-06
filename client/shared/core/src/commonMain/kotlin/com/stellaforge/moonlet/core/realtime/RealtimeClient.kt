@@ -45,9 +45,10 @@ class RealtimeCredentials(val sessionToken: String, val deviceId: String, val pl
  * 받은 메시지는 [onMessage] 처리(중복 제거·디스크 기록)가 끝난 다음에 ack한다.
  * 서버 정의 화면 갱신 알림({"type":"ui"})은 ack 없이 [onUiInvalidate]로 넘긴다.
  * 원격 조종 프레임(rc·rc_off)은 [onRemoteCommand]로 넘기고, 결과·상태는 [send]로 보낸다(데스크톱만 쓴다).
+ * 주소는 붙을 때마다 [baseUrl]에서 읽는다. 주소가 바뀌면 [switchServer]로 지금 연결을 닫고 바로 새 주소로 붙는다(AR-36).
  */
 class RealtimeClient(
-    baseUrl: String,
+    private val baseUrl: () -> String,
     private val credentials: () -> RealtimeCredentials?,
     private val onMessage: suspend (InboxMessage) -> Unit,
     private val onAuthRejected: () -> Unit = {},
@@ -56,9 +57,12 @@ class RealtimeClient(
     private val onRemoteCommand: (JsonObject) -> Unit = {},
     /** ready를 받을 때마다(연결마다). */
     private val onReady: () -> Unit = {},
+    /** 처음 붙기 전에 한 번 기다릴 것(주소 고르기의 첫 확인). */
+    private val beforeFirstConnect: suspend () -> Unit = {},
+    /** [baseUrl]로 연결하다 오류가 났다(LAN이면 공개 주소로 내려오게). */
+    private val onConnectFailed: (String) -> Unit = {},
     httpClient: HttpClient = HttpClient(),
 ) {
-    private val url = baseUrl.trimEnd('/').replaceFirst(Regex("^http"), "ws") + "/ws"
     private val client = httpClient.config { install(WebSockets) }
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -67,6 +71,9 @@ class RealtimeClient(
 
     private var job: Job? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val switch = Channel<Unit>(Channel.CONFLATED)
+    @Volatile
+    private var switched = false
     @Volatile
     private var current: DefaultClientWebSocketSession? = null
 
@@ -95,22 +102,40 @@ class RealtimeClient(
         wake.trySend(Unit)
     }
 
+    /** 서버 주소가 바뀌었다. 붙어 있으면 닫고, 기다리는 중이면 바로 새 주소로 붙는다. */
+    fun switchServer() {
+        switched = true
+        switch.trySend(Unit)
+        wake.trySend(Unit)
+    }
+
     private suspend fun CoroutineScope.runForever() {
+        beforeFirstConnect()
         var attempt = 0
         while (isActive) {
             val creds = credentials()
             if (creds != null) {
                 _state.value = ConnectionState.Connecting
                 replaced = false
+                // 붙기 전에 온 주소 바뀜은 이미 반영됐다(이번 주소를 지금 읽는다).
+                switch.tryReceive()
+                switched = false
+                val base = baseUrl()
                 val connected = try {
-                    session(creds)
+                    session(creds, base)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
+                    onConnectFailed(base)
                     false
                 }
                 _state.value = ConnectionState.Disconnected
                 attempt = if (connected) 0 else attempt + 1
+            }
+            // 주소가 바뀌어 닫은 것이면 기다리지 않고 새 주소로 붙는다.
+            if (switched) {
+                switched = false
+                continue
             }
             // 대기 중에도 reconnectNow()로 깨울 수 있다.
             wake.tryReceive()
@@ -121,9 +146,17 @@ class RealtimeClient(
     }
 
     /** 연결 한 번의 수명. ready까지 갔으면 true. */
-    private suspend fun session(creds: RealtimeCredentials): Boolean {
+    private suspend fun session(creds: RealtimeCredentials, base: String): Boolean {
         var ready = false
-        client.webSocket(url) {
+        client.webSocket(base.trimEnd('/').replaceFirst(Regex("^http"), "ws") + "/ws") {
+            // 주소가 이 연결과 달라지면 닫는다(같은 주소로 늦게 온 알림은 넘긴다).
+            val switcher = launch {
+                while (true) {
+                    switch.receive()
+                    if (baseUrl() != base) break
+                }
+                close(CloseReason(CloseReason.Codes.NORMAL, "route"))
+            }
             send(
                 Frame.Text(
                     buildJsonObject {
@@ -174,6 +207,7 @@ class RealtimeClient(
             } finally {
                 if (current === this) current = null
                 pinger.cancel()
+                switcher.cancel()
             }
             close(CloseReason(CloseReason.Codes.NORMAL, "idle"))
         }

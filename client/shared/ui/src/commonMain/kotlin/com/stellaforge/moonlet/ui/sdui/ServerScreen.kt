@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -424,10 +425,12 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     // 새 LocalClipboard는 ClipEntry를 플랫폼마다 따로 만들어야 해서, 글 한 줄 복사는 공용 코드 하나로 되는 옛 API로 둔다.
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
-    val scope = remember(entry) {
+    // 그림·영상은 지금 고른 주소(집 Wi-Fi면 LAN)로 받는다. 주소가 바뀌면 새로 만든다(AR-36).
+    val base by core.route.base.collectAsState()
+    val scope = remember(entry, base) {
         val unknown = mutableSetOf<String>()
         RenderScope(
-            baseUrl = core.apiBaseUrl,
+            baseUrl = base,
             form = entry.form,
             onCommands = { vm.run(it) },
             press = { vm.run(it, quiet = true) },
@@ -456,6 +459,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                     else if (snackbar.showUndo(event.message, label)) vm.run(commands)
                 }
                 // 앱 안 화면 링크(moonlet://, 그리핀 대화 링크 — DV-437)는 알림을 눌렀을 때와 같은 길로 그 메뉴·화면을 연다.
+                // 바깥 브라우저는 늘 공개 주소로 연다(LAN 주소는 앱만 안다 — AR-36).
                 is UiEvent.OpenUrl -> ScreenLink.parse(event.url)?.let { core.openRequests.value = it }
                     ?: runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, event.url)) }
                 is UiEvent.OpenMenu -> event.link?.let { core.openRequests.value = it } ?: onOpenMenu(event.key)

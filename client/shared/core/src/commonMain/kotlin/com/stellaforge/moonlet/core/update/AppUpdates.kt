@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlin.time.TimeSource
 
 @Serializable
 data class AppRelease(
@@ -54,9 +55,12 @@ sealed interface UpdateState {
 class UpdateManager(
     private val api: MoonletApi,
     private val installer: AppInstaller?,
-    private val apiBaseUrl: String,
+    /** 내려받기를 시작할 때의 서버 주소(집 Wi-Fi면 LAN — AR-36). */
+    private val apiBaseUrl: () -> String,
     private val tokenProvider: () -> String?,
     private val scope: CoroutineScope,
+    /** 내려받기(와 설치 시작)가 끝났을 때 — 받은 주소와 걸린 ms. 경로별 속도 비교용(AR-36 9절). */
+    private val onDownloaded: (base: String, ms: Long) -> Unit = { _, _ -> },
 ) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.None)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -93,10 +97,13 @@ class UpdateManager(
         val token = tokenProvider() ?: return
         scope.launch {
             _state.value = UpdateState.Downloading(release, 0f)
+            val base = apiBaseUrl()
+            val mark = TimeSource.Monotonic.markNow()
             val result = installer.downloadAndInstall(
                 release,
-                UpdateDownload(apiBaseUrl.trimEnd('/') + release.downloadPath, token),
+                UpdateDownload(base.trimEnd('/') + release.downloadPath, token),
             ) { progress -> _state.value = UpdateState.Downloading(release, progress) }
+            if (result !is InstallResult.Failed) onDownloaded(base, mark.elapsedNow().inWholeMilliseconds)
             _state.value = when (result) {
                 InstallResult.Started -> UpdateState.Installing(release)
                 InstallResult.NeedsPermission -> UpdateState.NeedsPermission(release)

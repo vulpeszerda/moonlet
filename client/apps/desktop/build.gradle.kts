@@ -33,6 +33,7 @@ compose.desktop {
             "-Dmoonlet.versionCode=$appVersionCode",
             // 패키지한 앱은 다른 맥에서도 돌아야 하므로 localhost가 아니라 공개 주소를 기본으로 심는다.
             "-Dmoonlet.apiBaseUrl=${providers.gradleProperty("moonlet.apiBaseUrl.desktop").get()}",
+            "-Dmoonlet.lanApiBaseUrl=${providers.gradleProperty("moonlet.lanApiBaseUrl").getOrElse("")}",
             "-Dmoonlet.googleClientId=${localProps.getProperty("moonlet.desktopClientId", "")}",
             "-Dmoonlet.googleClientSecret=${localProps.getProperty("moonlet.desktopClientSecret", "")}",
         )

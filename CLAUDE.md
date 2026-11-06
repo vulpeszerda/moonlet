@@ -315,7 +315,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 - 에뮬레이터: AVD `moonlet_pixel`(Play 포함 이미지). 운영 서버는 개발용 로그인이 꺼져 있으므로 에뮬레이터 테스트는
   **별도 서버 인스턴스**로 한다: `MOONLET_DEV_AUTH=true MOONLET_DATABASE_URL=sqlite:////tmp/x/test.db
   MOONLET_RELEASES_DIR=/tmp/x/releases uv run uvicorn moonlet_server.main:app --port 8791` +
-  APK는 `-Pmoonlet.apiBaseUrl.android=http://10.0.2.2:8791`(필요하면 `-Pmoonlet.versionCode=N`).
+  APK는 `-Pmoonlet.apiBaseUrl.android=http://10.0.2.2:8791 -Pmoonlet.lanApiBaseUrl=`(LAN 주소를 꺼야 운영으로 새지 않음, 필요하면 `-Pmoonlet.versionCode=N`).
   **운영 서버에서 `MOONLET_DEV_AUTH`를 켜지 말 것**(공개 주소라 이메일만으로 집주인 로그인 가능해짐).
 - VPN 로컬 검증: `ops/vpn-node/Dockerfile`로 노드 컨테이너(Colima VM에 커널 WireGuard 있음, `ENDPOINT_HOST=10.0.2.2`,
   `MOONLET_URL=http://host.docker.internal:8791`). **Colima는 UDP 포트를 호스트로 넘기지 않으므로** 에뮬레이터 테스트에는

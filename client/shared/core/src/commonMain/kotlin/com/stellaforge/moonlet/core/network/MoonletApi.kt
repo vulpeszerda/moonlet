@@ -32,8 +32,9 @@ import com.stellaforge.moonlet.core.vpn.VpnPeerRequest
 import com.stellaforge.moonlet.core.vpn.VpnProfile
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.header
@@ -53,6 +54,8 @@ import kotlinx.serialization.json.jsonObject
 
 private const val UI_VERSION_HEADER = "X-Moonlet-UI"
 private const val CLIENT_HEADER = "X-Moonlet-Client"
+/** POST지만 읽기만 하는 요청 — LAN에서 실패하면 공개 주소로 한 번 다시 보내도 된다. */
+private val READ_ONLY_POSTS = setOf("api/ui/screen")
 
 internal val MoonletJson = Json {
     ignoreUnknownKeys = true
@@ -67,23 +70,24 @@ class ApiException(val status: Int, override val message: String) : Exception(me
 /**
  * Moonlet 서버 REST API. 인증 토큰은 [tokenProvider]에서 매 요청마다 읽는다.
  * [clientInfo]("<platform>/<versionCode>/<deviceId>")는 모든 요청에 실어, 서버 이용 기록이 기기·버전별로 오류를 가리게 한다.
+ * 주소는 요청마다 [route]에서 고른다(집 Wi-Fi면 LAN, 아니면 공개 주소 — 설계 AR-36).
  */
 class MoonletApi(
-    baseUrl: String,
+    private val route: ServerRoute,
     private val tokenProvider: () -> String?,
     httpClient: HttpClient = HttpClient(),
     private val clientInfo: String? = null,
 ) {
+    constructor(baseUrl: String, tokenProvider: () -> String?, httpClient: HttpClient = HttpClient(), clientInfo: String? = null) :
+        this(ServerRoute(baseUrl), tokenProvider, httpClient, clientInfo)
+
     /** 토큰을 보낸 요청이 401을 받으면 호출된다(세션 만료·계정 비활성화). */
     var onUnauthorized: () -> Unit = {}
 
     private val client = httpClient.config {
         expectSuccess = false
         install(ContentNegotiation) { json(MoonletJson) }
-        defaultRequest {
-            url(baseUrl.trimEnd('/') + "/")
-            contentType(ContentType.Application.Json)
-        }
+        install(HttpTimeout)
     }
 
     // ---- 인증 ----
@@ -176,12 +180,7 @@ class MoonletApi(
     ): T {
         val token = if (auth) tokenProvider() else null
         val response = try {
-            client.request(path) {
-                this.method = method
-                token?.let { bearerAuth(it) }
-                clientInfo?.let { header(CLIENT_HEADER, it) }
-                block()
-            }
+            send(method, path, token) { block() }
         } catch (e: CancellationException) {
             // 화면을 떠나 취소된 요청은 오류가 아니다 — 감싸면 '네트워크 오류'로 기록되고 코루틴도 멈추지 않는다(#214).
             throw e
@@ -193,6 +192,39 @@ class MoonletApi(
             throw ApiException(response.status.value, response.errorDetail())
         }
         return if (T::class == Unit::class) Unit as T else response.body()
+    }
+
+    /**
+     * LAN 주소에서 연결 오류가 나면 공개 주소로 내려온다. 읽기만 하는 요청만 공개 주소로 한 번 다시 보낸다 —
+     * 나머지는 서버가 이미 처리했을 수 있어 두 번 실행되지 않게 오류 그대로 둔다(AR-36 5-2).
+     */
+    private suspend fun send(method: HttpMethod, path: String, token: String?, block: HttpRequestBuilder.() -> Unit): HttpResponse {
+        val base = route.current
+        return try {
+            request(base, method, path, token, block)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!route.isLan(base)) throw e
+            route.fallback(base)
+            if (method != HttpMethod.Get && path !in READ_ONLY_POSTS) throw e
+            request(route.publicUrl, method, path, token, block)
+        }
+    }
+
+    private suspend fun request(
+        base: String,
+        method: HttpMethod,
+        path: String,
+        token: String?,
+        block: HttpRequestBuilder.() -> Unit,
+    ): HttpResponse = client.request(base.trimEnd('/') + "/" + path) {
+        this.method = method
+        contentType(ContentType.Application.Json)
+        if (route.isLan(base)) timeout { connectTimeoutMillis = ServerRoute.LAN_CONNECT_TIMEOUT_MS }
+        token?.let { bearerAuth(it) }
+        clientInfo?.let { header(CLIENT_HEADER, it) }
+        block()
     }
 
     private suspend fun HttpResponse.errorDetail(): String {
