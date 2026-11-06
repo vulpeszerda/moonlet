@@ -1,6 +1,5 @@
 package com.stellaforge.moonlet.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,7 +51,7 @@ fun IconTile(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Mo
 }
 
 /**
- * 원형 아이콘 버튼(기본 40dp). [floating]이면 테두리 + 그림자로 내용 위에 뜬다('맨 아래로'처럼 목록 위에 뜨는 버튼).
+ * 원형 아이콘 버튼(기본 40dp). [floating]이면 떠 있는 면의 옅은 테두리 + 그림자([floatingEdge]·[floatingShadow])로 내용 위에 뜬다('맨 아래로'처럼 목록 위에 뜨는 버튼).
  * 면·글자 색은 부르는 쪽이 테마 토큰으로 준다(기본 surface_raised · text). [icon]이 없으면 그 자리에 로딩 원(보내는 중).
  */
 @Composable
@@ -71,9 +70,9 @@ fun RoundIconButton(
     val c = MoonletTheme.colors
     Surface(
         onClick = onClick, enabled = enabled, shape = CircleShape, color = container, contentColor = content,
-        modifier = modifier.size(size),
-        border = if (floating) BorderStroke(1.dp, if (c.isDark) c.line else c.lineStrong) else null,
-        shadowElevation = if (floating) 2.dp else 0.dp,
+        modifier = modifier.size(size).then(if (floating) Modifier.floatingShadow(CircleShape, c.isDark) else Modifier),
+        // 떠 있으면 입력창 카드와 같은 옅은 선 + 부드러운 그림자(LEADER-542). 예전 진한 회색 선은 본문 글 위에서 탁해 보였다.
+        border = if (floating) floatingEdge(c) else null,
     ) {
         Box(contentAlignment = Alignment.Center) {
             if (icon != null) Icon(icon, contentDescription = description, modifier = Modifier.size(iconSize))
