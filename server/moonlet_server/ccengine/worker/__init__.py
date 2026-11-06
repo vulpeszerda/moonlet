@@ -55,6 +55,50 @@ def plugin_dirs(worker: Path) -> list[str]:
     return dirs
 
 
+def _front_matter(text: str) -> dict[str, str]:
+    """`SKILL.md` 앞머리(`---` 사이)의 한 줄짜리 `key: value`. 없으면 빈 dict."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    fields: dict[str, str] = {}
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        key, sep, value = line.partition(":")
+        if sep and key.strip():
+            fields[key.strip()] = value.strip()
+    return fields
+
+
+SKILL_HEAD = ("# 그리핀 스킬\n\n"
+              "이 세션에서는 아래 스킬을 쓸 수 있습니다. 설명에 맞는 상황이 되면 먼저 해당 `SKILL.md`를 읽고 그 지시를 따르세요. "
+              "거기 나오는 스크립트는 `SKILL.md`가 있는 디렉터리 기준 경로이므로, 그 디렉터리의 절대 경로로 실행하세요.\n\n")
+
+
+def skill_catalog(dirs: list[str], skip: frozenset[str] = frozenset()) -> str:
+    """grok처럼 `--plugin-dir`이 없는 에이전트에 줄 스킬 목록(이크란 `grok_context.skill_catalog`와 같음, AR-34 4.8).
+    `<dir>/skills/<이름>/SKILL.md`의 이름·설명·절대 경로, 폴더 안은 이름순, 같은 이름은 먼저 나온 폴더가 이긴다. 없으면 빈 글.
+    skip: 목록에서 뺄 스킬(MCP 도구가 있어야 하는 것)."""
+    seen: set[str] = set(skip)
+    rows: list[str] = []
+    for d in dirs:
+        root = Path(d) / "skills"
+        if not root.is_dir():
+            continue
+        for entry in sorted(root.iterdir(), key=lambda p: p.name):
+            md = entry / "SKILL.md"
+            try:
+                meta = _front_matter(md.read_text(encoding="utf-8"))
+            except OSError:
+                continue
+            name = meta.get("name") or entry.name
+            if name in seen:
+                continue
+            seen.add(name)
+            rows.append(f"- `{name}` — {meta.get('description', '')}\n  SKILL.md: `{md.resolve()}`")
+    return SKILL_HEAD + "\n".join(rows) if rows else ""
+
+
 def mcp_configs(base: Path, worker: Path, env: dict | None = None) -> list[str]:
     """moonlet 설정(늘 처음) → `<worker>/mcp/*.json`(이름순) → `MOONLET_CC_MCP_CONFIG`의 경로들."""
     env = os.environ if env is None else env

@@ -102,6 +102,8 @@ class TfDesk:
     # ── 도구 (훅 토큰으로 tf_mcp.py가 부른다) ──
     async def tool(self, sid: int, turn_id: int, op: str, args: dict) -> dict:
         turn = self.e._live_turn(sid, turn_id)
+        if self.e.backend(sid).name != "claude":  # 스킬용 훅 토큰을 받은 grok이 tf 창구를 부르지 못하게(AR-34 4.8)
+            return {"ok": False, "error": "tf 창구는 Claude Code 세션에서만 쓸 수 있다"}
         try:
             if op == "send":
                 return await self.send(turn, args)

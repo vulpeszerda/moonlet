@@ -735,7 +735,7 @@ def new_session(ctx: UiContext) -> dict:
     # 레포 목록에서 들어오면(r) 레포는 정해져 있다. 옛 링크(r 없음)는 레포를 고른다.
     pick = None if repo else column(section("레포"), chips("repo", [(str(r["id"]), r["name"]) for r in items], str(items[0]["id"])),
                                     spacing="xs")
-    # 레포에서 도는 backend가 둘 이상이면(grok·bash가 표에 들어오면) 고르는 칩 + 설명(AR-34 4.9). 지금은 Claude Code 하나라 안 보인다.
+    # 레포에서 도는 backend가 둘 이상이면(claude·grok·bash) 고르는 칩 + 설명(AR-34 4.9).
     in_repo = [b for b in backends if b["pick"] == "repo"]
     if len(in_repo) > 1:
         pick = column(pick, chips("backend", [(b["name"], b["label"]) for b in in_repo], in_repo[0]["name"]),
@@ -1613,7 +1613,9 @@ def session_screen(ctx: UiContext) -> dict:
     link = lambda path: open_url(file_link(secret, ctx.user.id, sid, path))  # noqa: E731
     url = lambda path: file_link(secret, ctx.user.id, sid, path)  # noqa: E731
     more = len(events) >= PAGE * pages and button("이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1), variant="text")
-    place = " · ".join(x for x in (s.get("repo_name"), where) if x)
+    # Claude Code 밖의 레포 세션은 머리에 backend 이름, grok은 묻지 않고 실행한다는 것까지(AR-34 4.9, UP-193)
+    who = None if is_claude(s) else "grok · 자동 승인" if backend_of(s) == "grok" else backend_of(s)
+    place = " · ".join(x for x in (who, s.get("repo_name"), where) if x)
     chat_s = is_chat(s)
     if chat_s:  # OpenRouter: 레포 자리에 모델 · 이 세션 비용·토큰(AR-33 4.8)
         place = f"{s.get('model_name') or short_model(s.get('model'))} · {chat_usage(s)}"
