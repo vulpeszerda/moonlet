@@ -35,8 +35,10 @@ import kotlinx.serialization.json.JsonObject
  *     같은 12에 명령 sheet(바텀시트) · 노드 disclosure(접힌 한 줄) · status style="working"(움직이는 점) · composer style="card"(두 줄 카드:
  *     [+] 바텀시트 = 사진·파일 타일 + menu, tools 칩, stop) · image_picker upload(고르는 즉시 한 파일씩 액션으로 맡기고 결과 명령
  *     attached로 id를 받는다). 그리핀(DV-432). 서버는 11 이하 앱에 이것들을 쓰지 않는다.
+ * 13: list_item swipe(왼쪽으로 끝까지 밀면 명령 실행, 마우스는 우클릭 메뉴 — 그리핀 세션 밀어 보관, DV-484).
+ *     옛 앱은 칸을 무시하고, 서버는 같은 일을 ⋮ 메뉴에도 둔다.
  */
-const val UI_RENDERER_VERSION = 12
+const val UI_RENDERER_VERSION = 13
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

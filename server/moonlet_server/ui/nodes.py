@@ -242,9 +242,18 @@ def list_item(
     leading: Node | None = None,
     trailing: Node | None = None,
     action: Command | list[Command] | None = None,
+    swipe: dict[str, Any] | None = None,
     **mod: Any,
 ) -> Node:
-    return _node("list_item", headline=headline, supporting=supporting, overline=overline, leading=leading, trailing=trailing, action=action, **mod)
+    """swipe(렌더러 13, `swipe_action`): 왼쪽으로 끝까지 밀면 실행하는 명령 — 데스크톱은 같은 것을 우클릭 메뉴로.
+    모르는 앱은 칸을 무시하므로 같은 일을 하는 다른 길(⋮ 메뉴 등)을 함께 둔다."""
+    return _node("list_item", headline=headline, supporting=supporting, overline=overline, leading=leading, trailing=trailing,
+                 action=action, swipe=swipe, **mod)
+
+
+def swipe_action(label: str, icon_name: str, action: Command | list[Command]) -> dict[str, Any]:
+    """list_item swipe: 민 자리 뒤에 보일 아이콘·글과 실행할 명령. 되돌리기는 명령 결과(toast action)가 맡는다."""
+    return {"label": label, "icon": icon(icon_name), "action": action}
 
 
 def icon_badge(name: str, **mod: Any) -> Node:

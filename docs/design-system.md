@@ -57,6 +57,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 업데이트 배너 | — | Shell | — | `update/` |
 | 섹션 머리 | — | 홈·tf·나 | `section` | `SectionHeader` |
 | 리스트 행 | 기본·large | 체크리스트·tf·홈 | `list_item` | `ListRow` |
+| 밀어서 실행 | 왼쪽으로 끝까지 밀면 실행 · 민 자리 뒤 `accent_soft` 면 + 아이콘·글 · 마우스는 우클릭 메뉴(렌더러 13) | 그리핀 세션 목록(밀어 보관) | `list_item`의 `swipe` = `nodes.swipe_action` | `sdui/Swipe.kt` |
 | 카드 | filled·elevated·outlined·tinted | 홈·tf | `card` | `MoonletCard` |
 | 메시지 행 | — | 메시지(네이티브) | — | `MessageRow` |
 | 메시지 입력줄 | 한 줄(48dp) → 펼침 | 메시지(네이티브) | — | `messages/MessagesScreen.kt` |
