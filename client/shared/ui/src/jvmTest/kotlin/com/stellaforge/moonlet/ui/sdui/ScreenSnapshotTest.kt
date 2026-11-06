@@ -33,7 +33,7 @@ import com.stellaforge.moonlet.core.ui.skeletonOf
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
-import com.stellaforge.moonlet.ui.theme.ChatPalette
+import com.stellaforge.moonlet.ui.theme.ReadingText
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlinx.serialization.json.Json
@@ -94,7 +94,7 @@ class ScreenSnapshotTest {
      * 렌더러 12 그리핀 장면(DV-432) — 다크, 폰 높이:
      *   <이름>.plus.dark.phone.png  — 카드 입력창의 [+] 바텀시트(사진·파일 타일 + menu). 라이트는 <이름>.plus.phone.png
      *   <이름>.model.dark.phone.png — 입력창 모델 칩의 바텀시트
-     *   <이름>.sheet.dark.phone.png — 화면에서 처음 나오는 다른 sheet 명령(세션 메뉴 등)
+     *   <이름>.sheet.dark.phone.png — 화면에서 처음 나오는 다른 sheet 명령(세션 메뉴 등). 라이트는 <이름>.sheet.phone.png
      *   <이름>.attach.dark.phone.png — 입력창에 사진 1 · 파일 1 · 올리는 중 1을 붙인 모습
      *   <이름>.open.dark.tall.png   — 접힌 도구 줄을 모두 펼친 대화
      */
@@ -119,7 +119,11 @@ class ScreenSnapshotTest {
             File(out, "$name.attach.dark.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, ThemeMode.DARK, form = mapOf("files" to files))))
         }
         val other = (screen.actions.orEmpty() + screen.body).firstNotNullOfOrNull { firstSheet(it) }
-        other?.let { File(out, "$name.sheet.dark.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, ThemeMode.DARK, overlay = sheetOverlay(it)))) }
+        other?.let {
+            for ((suffix, mode) in listOf("dark." to ThemeMode.DARK, "" to ThemeMode.LIGHT)) {  // ⋮ 메뉴도 라이트(LEADER-505·506)
+                File(out, "$name.sheet.${suffix}phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, mode, overlay = sheetOverlay(it))))
+            }
+        }
         if ("\"disclosure\"" in element.toString()) {
             val opened = json.decodeFromJsonElement<UiScreen>(openDisclosures(element))
             File(out, "$name.open.dark.tall.png").writeBytes(png(draw(opened, TALL_HEIGHT, ThemeMode.DARK)))
@@ -205,8 +209,8 @@ class ScreenSnapshotTest {
             // 바텀시트(렌더러 12): 실제는 모달 창이라 장면에 안 잡히므로, 같은 면(SheetFrame)을 어두운 막 위 맨 아래에 그린다.
             overlay?.let { (title, content) ->
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.BottomCenter) {
-                    ChatPalette(screen.isChat) {  // 실제처럼 그리핀 대화 위 시트는 대화 색으로(DV-455)
-                        Surface(shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = MoonletTheme.colors.bg) {
+                    ReadingText(screen.isChat) {  // 실제처럼 그리핀 대화 위 시트는 대화 글 크기로(색은 테마 그대로, LEADER-505)
+                        Surface(shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = MoonletTheme.colors.bgGrouped) {
                             Column(Modifier.padding(top = 22.dp)) { SheetFrame(title, {}) { content(scope) } }
                         }
                     }

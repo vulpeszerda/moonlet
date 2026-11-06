@@ -317,7 +317,7 @@ def blocks(value: str, link_spans: bool = False, rich: bool = False) -> list[Nod
             flush_para(); flush_item()
             level = len(m.group(1))
             if rich:  # 제목은 본문보다 크고 굵게: # headline_small(24), ## title_large(22), ### 아래 title_medium
-                # (그리핀 대화 앱은 본문 17·title_medium 19로 그린다 — ChatPalette). 굵기는 Claude 앱처럼 모두 bold(DV-455).
+                # (그리핀 대화 앱은 본문 17·title_medium 19로 그린다 — ReadingText). 굵기는 Claude 앱처럼 모두 bold(DV-455).
                 emit(para_text(m.group(2), style=("headline_small", "title_large", "title_medium")[min(level, 3) - 1],
                                font_weight="bold"), kind="heading")
             else:

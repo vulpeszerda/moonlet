@@ -50,7 +50,6 @@ import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
-import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
@@ -58,7 +57,7 @@ import com.stellaforge.moonlet.ui.common.moreBelowState
 import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.components.FloatingAction
 import com.stellaforge.moonlet.ui.components.showUndo
-import com.stellaforge.moonlet.ui.theme.ChatPalette
+import com.stellaforge.moonlet.ui.theme.ReadingText
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
@@ -469,7 +468,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
 
     // 바텀시트는 연 화면 위에서만(뒤로 가거나 다른 화면을 열면 닫힌다)
     vm.sheet?.let { (owner, command) ->
-        if (owner === entry) ChatPalette(screen.isChat) { ServerSheet(command, scope, vm::closeSheet) }
+        if (owner === entry) ReadingText(screen.isChat) { ServerSheet(command, scope, vm::closeSheet) }
         else LaunchedEffect(owner) { vm.closeSheet() }
     }
 
@@ -496,16 +495,7 @@ internal fun ServerScreenContent(
     onBack: (() -> Unit)?,
     skeleton: List<String> = DEFAULT_SKELETON,
 ) {
-    // 상단 바는 화면 틀이 그리므로 바탕색을 background로, 색 묶음을 palette로 넘겨 맞춘다.
-    val chat = screen.isChat
-    ChatPalette(chat) {
-    val palette = MoonletTheme.colors
-    LocalTopBar.current?.let { bar ->
-        DisposableEffect(bar, chat, palette) {
-            bar.palette = if (chat) palette else null
-            onDispose { bar.palette = null }
-        }
-    }
+    ReadingText(screen.isChat) {
     ScreenScaffold(
         title = title,
         loading = loading,
@@ -514,7 +504,7 @@ internal fun ServerScreenContent(
         onBack = onBack,
         actions = screen?.actions?.takeIf { it.isNotEmpty() }?.let { nodes -> { nodes.forEach { UiNode(it, scope) } } },
         onTitleClick = screen?.titleCommands()?.takeIf { it.isNotEmpty() }?.let { commands -> { scope.onCommands(commands) } },
-        background = screen?.bg?.let { MoonletTheme.colors.token(it) } ?: if (chat) MoonletTheme.colors.bg else null,
+        background = screen?.bg?.let { MoonletTheme.colors.token(it) },
         scrolled = screen != null && listState.scrolledState(),
         subtitle = screen?.subtitle,
     ) {
@@ -595,7 +585,7 @@ internal fun BodyItem(node: JsonObject, scope: RenderScope) {
 
 /**
  * 그리핀 대화 화면인가: 두 줄 카드 입력창(composer style="card", 렌더러 12)은 그리핀 대화·새 세션에만 있다.
- * 이 화면과 그 위에 뜨는 바텀시트만 Claude 앱 색·본문([ChatPalette])으로 그린다(DV-455).
+ * 이 화면과 그 위에 뜨는 바텀시트만 넉넉한 본문·밑줄 링크([ReadingText])로 그린다(DV-455). 색은 Moonlet 테마 그대로(LEADER-505).
  */
 internal val UiScreen?.isChat: Boolean get() = this?.composer?.str("style") == "card"
 

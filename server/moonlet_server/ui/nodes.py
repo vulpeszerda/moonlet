@@ -247,6 +247,19 @@ def list_item(
     return _node("list_item", headline=headline, supporting=supporting, overline=overline, leading=leading, trailing=trailing, action=action, **mod)
 
 
+def icon_badge(name: str, **mod: Any) -> Node:
+    """둥근 면 위 아이콘 — 목록 줄 앞(시트의 '대화 링크 복사' 등). 면은 surface_container_high(라이트 track · 다크 surface_raised)라
+    흰 카드·시트 위에서도 보인다. 있는 노드(row + icon)만 쓰므로 어느 렌더러에서나 그린다(LEADER-505)."""
+    return row(icon(name, color="text"), bg="surface_container_high", radius="full", padding="sm", **mod)
+
+
+def icon_item(headline: str, icon_name: str, supporting: str | None = None, action: Command | list[Command] | None = None,
+              more: bool = False, **mod: Any) -> Node:
+    """원형 아이콘 면 + 제목 + 회색 부제(+ more면 '>') 목록 줄(시트·카드 안, LEADER-505). more = 누르면 다음 단계가 열린다."""
+    return list_item(headline, supporting=supporting, leading=icon_badge(icon_name),
+                     trailing=more and icon("chevron_right", color="text_muted") or None, action=action, **mod)
+
+
 # ---- 입력 ----
 # 입력 노드의 id/value는 앱의 폼 상태가 되고, call 명령을 보낼 때 form으로 함께 올라온다.
 

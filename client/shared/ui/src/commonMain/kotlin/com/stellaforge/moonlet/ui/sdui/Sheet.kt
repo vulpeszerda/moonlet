@@ -27,7 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -40,11 +39,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.ui.components.IconTile
 import com.stellaforge.moonlet.ui.components.LocalScreenBackground
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -61,12 +60,15 @@ internal fun RenderScope.closingWith(close: () -> Unit) = RenderScope(
     baseUrl, form, onCommands = { close(); onCommands(it) }, onEdit = onEdit, onUnknown = onUnknown, upload = upload,
 )
 
-/** 바텀시트 면: 손잡이 아래 [✕] · 가운데 굵은 제목 · 내용(얇은 간격의 둥근 카드들). 실제 시트와 스냅샷이 같이 쓴다. */
+/**
+ * 바텀시트 면: 손잡이 아래 [✕] · 가운데 굵은 제목 · 내용(얇은 간격의 둥근 카드들). 실제 시트와 스냅샷이 같이 쓴다.
+ * 바탕은 bg_grouped — 시트 안은 카드 묶음이라 Moonlet 카드 화면처럼 회색 바탕 + 흰 카드로 나뉜다(moonlet #181, LEADER-505).
+ */
 @Composable
 internal fun SheetFrame(title: String, onClose: () -> Unit, content: @Composable () -> Unit) {
     val c = MoonletTheme.colors
-    CompositionLocalProvider(LocalScreenBackground provides c.bg) {
-        Column(Modifier.fillMaxWidth().background(c.bg).padding(horizontal = Space.LG).padding(bottom = Space.XL).testTag("sheet")) {
+    CompositionLocalProvider(LocalScreenBackground provides c.bgGrouped) {
+        Column(Modifier.fillMaxWidth().background(c.bgGrouped).padding(horizontal = Space.LG).padding(bottom = Space.XL).testTag("sheet")) {
             Box(Modifier.fillMaxWidth().height(48.dp)) {
                 IconButton(onClick = onClose, modifier = Modifier.align(Alignment.CenterStart).testTag("sheet-close")) {
                     Icon(MoonletIcons.Close, contentDescription = "닫기", tint = c.text)
@@ -92,7 +94,7 @@ internal fun SheetBody(command: JsonObject, scope: RenderScope) {
     }
 }
 
-/** 모달 바텀시트(위 모서리 28dp, 아주 어두운 면). 길면 안에서 스크롤한다. */
+/** 모달 바텀시트(위 모서리 28dp, 면은 [SheetFrame]과 같은 bg_grouped). 길면 안에서 스크롤한다. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BottomSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
@@ -101,7 +103,7 @@ internal fun BottomSheet(onDismiss: () -> Unit, content: @Composable () -> Unit)
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = c.bg,
+        containerColor = c.bgGrouped,
         contentColor = c.text,
     ) {
         Column(Modifier.verticalScroll(rememberScrollState())) { content() }
@@ -124,25 +126,11 @@ internal fun ServerSheet(command: JsonObject, scope: RenderScope, onDismiss: () 
 internal fun PlusSheetContent(onPhotos: (() -> Unit)?, onFiles: (() -> Unit)?, menu: List<JsonObject>, scope: RenderScope) {
     if (onPhotos != null || onFiles != null) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
-            onPhotos?.let { PickTile(MoonletIcons.Photo, "사진", it, Modifier.weight(1f).testTag("plus-photos")) }
-            onFiles?.let { PickTile(MoonletIcons.File, "파일", it, Modifier.weight(1f).testTag("plus-files")) }
+            onPhotos?.let { IconTile(MoonletIcons.Photo, "사진", it, Modifier.weight(1f).testTag("plus-photos")) }
+            onFiles?.let { IconTile(MoonletIcons.File, "파일", it, Modifier.weight(1f).testTag("plus-files")) }
         }
     }
     menu.forEach { UiNode(it, scope, Modifier.fillMaxWidth()) }
-}
-
-@Composable
-private fun PickTile(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier) {
-    val c = MoonletTheme.colors
-    Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(20.dp), color = c.surface, contentColor = c.text) {
-        Column(Modifier.padding(vertical = Space.LG), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(48.dp).background(c.text.copy(alpha = 0.10f), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
-            }
-            Spacer(Modifier.height(Space.SM))
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-        }
-    }
 }
 
 /** 접힌 한 줄(렌더러 12 disclosure): 회색 제목 + ›. 누르면 아래에 내용을 펼친다(›가 아래를 본다). */

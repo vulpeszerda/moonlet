@@ -323,7 +323,7 @@ def test_chat12_follows_claude_app(client):
     dividers = [n for n in nodes if n["type"] == "row" and n["children"][0]["type"] == "divider"]
     assert [d["children"][1]["text"] for d in dividers] == [time_label(t0, t0 + 5000), time_label(t0 + 4000, t0 + 5000)]
     bubbles = [n for n in nodes if n["type"] == "row" and n.get("arrange") == "end"]
-    assert len(bubbles) == 3 and bubbles[0]["children"][0]["bg"] == "surface_raised"
+    assert len(bubbles) == 3 and bubbles[0]["children"][0]["bg"] == "surface_container_high"
     first = bubbles[0]["children"][0]["children"]
     assert first[1]["type"] == "row" and first[1]["click"] == {"type": "open_url", "url": "/u/1-로그.txt"}  # 파일 칩
     assert [n["text"] for n in walk(first[1]) if n.get("type") == "text"] == ["로그.txt", "TXT"]
@@ -352,7 +352,8 @@ def test_chat12_follows_claude_app(client):
     assert models[2]["action"] == {"type": "call", "name": "options", "args": {"model": "sonnet"}}
     assert models[4]["action"]["type"] == "sheet"  # 노력 행 → 고르기 시트
     plus = [n["headline"] for box in c["menu"] for n in box["children"]]
-    assert plus == ["작업 위치", "모델·노력", "대화 링크 복사", "보관하기"]
+    assert plus == ["작업 위치"]  # 모델·노력은 칩, 대화 링크·보관은 ⋮(LEADER-506)
+    assert c["menu"][0]["children"][0]["leading"]["bg"] == "surface_container_high"  # 원형 아이콘 면(icon_badge)
     assert not any(n.get("label") in ("중지", "바꾸기") for n in walk(s3["body"]))  # 중지·모델은 입력창으로
     assert next(n for n in walk(s3["body"]) if n.get("type") == "status")["style"] == "working"
     assert s3["actions"][0]["action"]["type"] == "sheet"
@@ -645,7 +646,7 @@ def test_openrouter_chat_screens(client):
     chip = chat["composer"]["tools"][0]
     assert chip["label"] == "gpt-4o-mini" and chip["action"]["route"] == "admin.cc/models"
     menu = str(chat["composer"]["menu"])
-    assert "작업 위치" not in menu and "시스템 프롬프트" in menu and "이 세션 $0.012" in menu
+    assert "작업 위치" not in menu and "시스템 프롬프트" in menu and "이 세션 $0.012" not in menu  # 비용은 부제에만(LEADER-506)
     # 렌더러 11(지금 배포본): 말한 사람 줄이 모델 이름, 머리 줄에 모델 · 세션 비용 + [바꾸기]
     old = _screen11(client, owner, "admin.cc/session", {"s": "10"}).json()
     names = [n["text"] for n in walk(old) if n.get("type") == "text" and n.get("style") == "label_large"]
@@ -889,3 +890,27 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             assert reply[at + 1] == "다시 왔어"  # 안내 문단 뒤에 보낸 글(답 본문은 문단마다 따로 그린다)
     finally:
         eng.stop()
+
+
+def _headlines(nodes) -> set:
+    return {n["headline"] for n in walk({"body": nodes}) if n.get("type") == "list_item"}
+
+
+def test_session_items_live_in_one_place(client):
+    """LEADER-506: 그리핀 대화(렌더러 12)의 [+] 시트 · ⋮ 메뉴 · 모델 칩에 같은 항목이 두 자리에 나오지 않는다.
+    [+] = 이 대화에 넣는 설정, ⋮ = 세션 자체(대화 링크·보관), 모델 칩 = 모델·노력."""
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    seen = {}
+    for sid in (3, 10, 15, 16):  # Claude Code · OpenRouter · bash · grok
+        s = _screen(client, owner, "admin.cc/session", {"s": str(sid)}, "12").json()
+        plus = _headlines(s["composer"].get("menu") or [])
+        dots = _headlines(s["actions"][0]["action"]["body"])
+        assert "대화 링크 복사" in dots and not plus & dots, (sid, plus & dots)
+        if s["composer"].get("tools"):  # 모델 칩이 있으면 [+]에 모델 줄이 없다
+            assert not any("모델" in h for h in plus), (sid, plus)
+        seen[sid] = plus
+    assert seen == {3: {"작업 위치"}, 10: {"시스템 프롬프트"}, 15: set(), 16: set()}
+    # bash는 붙일 파일도 넣을 설정도 없어 [+] 목록이 빈다(앱이 [+]를 그리지 않는다)
+    bash = _screen(client, owner, "admin.cc/session", {"s": "15"}, "12").json()
+    assert not bash["composer"].get("menu") and not bash["composer"].get("attach")
