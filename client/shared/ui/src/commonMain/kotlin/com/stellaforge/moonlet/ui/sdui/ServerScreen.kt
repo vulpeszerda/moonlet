@@ -354,6 +354,8 @@ internal class ServerScreenViewModel(
 
     private suspend fun fetch(entry: UiEntry, keepEdits: Boolean, quiet: Boolean = false) {
         val failure = load(entry, keepEdits, quiet)
+        // 배경 갱신 실패는 보던 화면을 둔 채 넘긴다 — 다음 갱신·새로고침이 다시 시도한다(#300). 보여줄 화면이 없을 때만 알린다.
+        if (quiet && failure != null && entry.screen != null) return
         if (entry === current) error = failure
     }
 

@@ -56,6 +56,8 @@ kotlin {
         // 화면 스냅샷(ScreenSnapshotTest)이 ImageComposeScene으로 그린다.
         jvmTest.dependencies {
             implementation(compose.desktop.currentOs)
+            // ViewModel 시험(QuietRefreshTest)의 viewModelScope가 쓸 Main 디스패처.
+            implementation(libs.kotlinx.coroutines.swing)
         }
     }
 }
