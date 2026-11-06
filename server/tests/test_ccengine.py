@@ -239,7 +239,7 @@ def test_tokens(eng):
     assert eng.http.post("/v1/hook/pretooluse", json={"session": 1, "turn": 1, "tool_name": "Read"}).status_code == 403
     r = eng.http.post("/v1/hook/pretooluse", json={"session": 1, "turn": 1, "tool_name": "Read"}, headers=hook)
     assert r.json()["decision"] == "allow"
-    assert eng.get("/v1/health") == {"ok": True, "version": "1", "running": 0, "queued": 0}
+    assert eng.get("/v1/health") == {"ok": True, "version": "1", "running": 0, "queued": 0, "background": 0}
 
 
 def test_repo_rules(eng, tmp_path):
@@ -893,7 +893,8 @@ def test_parser_task_lines():
              ({"subtype": "task_updated", "patch": {"status": "running"}}, False),
              ({"subtype": "task_updated", "patch": {"status": "completed"}}, True), ({"subtype": "task_notification"}, True)]
     for extra, done in lines:
-        assert parser.parse_line(json.dumps({"type": "system", "task_id": "t1", **extra})) == [("task", {"id": "t1", "done": done})]
+        [(kind, data)] = parser.parse_line(json.dumps({"type": "system", "task_id": "t1", **extra}))
+        assert (kind, data["id"], data["done"]) == ("task", "t1", done)
     assert parser.parse_line(json.dumps({"type": "system", "subtype": "task_started"})) == []  # id 없으면 버린다
 
 
