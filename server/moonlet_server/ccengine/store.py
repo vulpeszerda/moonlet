@@ -104,13 +104,35 @@ _MIGRATIONS = [
         created_at REAL
     );
     """,
+    # 5: 예약 일시정지·실행 기록(DV-544 — 앱 예약 화면). 새 빈 표만 — cc_schedules는 그대로 둔다.
+    # 줄이 없는 예약은 켜져 있고, 실행 기록이 없는 세션은 예약이 연 것이 아니다(이 표 전의 `⏰` 세션은 제목으로 찾는다).
+    """
+    CREATE TABLE cc_schedule_state (
+        schedule_id INTEGER PRIMARY KEY,
+        paused INTEGER NOT NULL DEFAULT 0,
+        updated_at REAL NOT NULL
+    );
+    CREATE TABLE cc_schedule_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        schedule_id INTEGER NOT NULL,
+        session_id INTEGER NOT NULL,
+        manual INTEGER NOT NULL DEFAULT 0,
+        at REAL NOT NULL
+    );
+    CREATE INDEX cc_schedule_runs_schedule ON cc_schedule_runs(schedule_id, id);
+    CREATE INDEX cc_schedule_runs_session ON cc_schedule_runs(session_id);
+    """,
 ]
 
 # 세션 줄에 backend·system_prompt를 붙여 읽는다(줄이 없으면 claude).
 _SESSION_SELECT = ("SELECT s.*, COALESCE(b.backend, 'claude') AS backend, b.system_prompt AS system_prompt "
                    "FROM cc_sessions s LEFT JOIN cc_session_backends b ON b.session_id = s.id")
 
-SESSION_STATUSES = ("idle", "running", "queued", "interrupted", "closed")
+# 예약 줄에 일시정지(표 5)를 붙여 읽는다(줄이 없으면 켜짐).
+_SCHEDULE_SELECT = ("SELECT c.*, COALESCE(t.paused, 0) AS paused FROM cc_schedules c "
+                    "LEFT JOIN cc_schedule_state t ON t.schedule_id = c.id")
+
+SESSION_STATUSES =("idle", "running", "queued", "interrupted", "closed")
 
 
 def _row(r: sqlite3.Row | None) -> dict | None:
@@ -296,18 +318,51 @@ class Store:
         return self.schedule(cur.lastrowid)
 
     def schedule(self, schedule_id: int) -> dict | None:
-        return _row(self._q("SELECT * FROM cc_schedules WHERE id=?", (schedule_id,)).fetchone())
+        return _row(self._q(f"{_SCHEDULE_SELECT} WHERE c.id=?", (schedule_id,)).fetchone())
 
     def schedules(self, repo_id: int | None = None) -> list[dict]:
         if repo_id is None:
-            return [dict(r) for r in self._q("SELECT * FROM cc_schedules ORDER BY id").fetchall()]
-        return [dict(r) for r in self._q("SELECT * FROM cc_schedules WHERE repo_id=? ORDER BY id", (repo_id,)).fetchall()]
+            return [dict(r) for r in self._q(f"{_SCHEDULE_SELECT} ORDER BY c.id").fetchall()]
+        return [dict(r) for r in self._q(f"{_SCHEDULE_SELECT} WHERE c.repo_id=? ORDER BY c.id", (repo_id,)).fetchall()]
 
     def schedule_ran(self, schedule_id: int, at: float) -> None:
         self._q("UPDATE cc_schedules SET last_run=? WHERE id=?", (at, schedule_id))
 
+    def update_schedule(self, schedule_id: int, **fields: Any) -> None:
+        """앱에서 고치기(DV-544): name·cron·prompt·model·effort만."""
+        fields = {k: v for k, v in fields.items() if k in ("name", "cron", "prompt", "model", "effort")}
+        if fields:
+            cols = ", ".join(f"{k}=?" for k in fields)
+            self._q(f"UPDATE cc_schedules SET {cols} WHERE id=?", (*fields.values(), schedule_id))
+
+    def set_schedule_paused(self, schedule_id: int, paused: bool) -> None:
+        self._q("INSERT INTO cc_schedule_state(schedule_id, paused, updated_at) VALUES (?,?,?) "
+                "ON CONFLICT(schedule_id) DO UPDATE SET paused=excluded.paused, updated_at=excluded.updated_at",
+                (schedule_id, int(paused), time.time()))
+
+    def add_schedule_run(self, schedule_id: int, sid: int, manual: bool) -> None:
+        self._q("INSERT INTO cc_schedule_runs(schedule_id, session_id, manual, at) VALUES (?,?,?,?)",
+                (schedule_id, sid, int(manual), time.time()))
+
+    def schedule_runs(self, schedule_id: int, limit: int) -> list[dict]:
+        """최근 실행부터 — 연 세션의 제목·상태를 붙인다(세션이 지워졌으면 빠진다)."""
+        rows = self._q("SELECT r.*, s.title AS session_title, s.status AS session_status FROM cc_schedule_runs r "
+                       "JOIN cc_sessions s ON s.id = r.session_id WHERE r.schedule_id=? ORDER BY r.id DESC LIMIT ?",
+                       (schedule_id, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def schedule_of_session(self, sid: int) -> int | None:
+        """이 세션을 연 예약. 실행 기록이 없으면(표 5 전) 같은 레포·제목 `⏰ <이름>`인 예약."""
+        r = self._q("SELECT schedule_id FROM cc_schedule_runs WHERE session_id=?", (sid,)).fetchone()
+        if r:
+            return r["schedule_id"]
+        r = self._q("SELECT c.id FROM cc_sessions s JOIN cc_schedules c ON c.repo_id = s.repo_id AND s.title = '⏰ ' || c.name "
+                    "WHERE s.id=? ORDER BY c.id LIMIT 1", (sid,)).fetchone()
+        return r["id"] if r else None
+
     def delete_schedule(self, schedule_id: int) -> None:
         self._q("DELETE FROM cc_schedules WHERE id=?", (schedule_id,))
+        self._q("DELETE FROM cc_schedule_state WHERE schedule_id=?", (schedule_id,))
 
     # ── tf 연결 (AR-32) ──
     def add_tf_link(self, sid: int, node: str, root: str, title: str, origin: str) -> dict:

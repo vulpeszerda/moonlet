@@ -259,6 +259,31 @@ def chat_row(b: dict, open_: list[dict]) -> dict:
     )
 
 
+def _schedules(ctx: UiContext, rid: int | None = None) -> list[dict] | None:
+    """예약 목록(DV-544). 예약 API를 모르는 옛 엔진이면 None — 들어가는 줄을 그리지 않는다."""
+    try:
+        return _engine(ctx).schedules(rid)
+    except EngineError:
+        return None
+
+
+def schedules_row(items: list[dict] | None, rid: int | None = None) -> dict | None:
+    """목록 화면의 '예약 작업' 한 줄(DV-544): 개수 · 가장 가까운 다음 실행 → admin.cc/schedules."""
+    if items is None:
+        return None
+    on = [s for s in items if not s.get("paused") and s.get("next_at")]
+    soon = min(on, key=lambda s: s["next_at"], default=None)
+    if soon:
+        d = datetime.fromtimestamp(soon["next_at"])
+        detail = f"{len(items)}개 · 다음 {d.month}/{d.day} {d:%H:%M} {soon['name']}"
+    else:
+        detail = f"{len(items)}개 · 모두 일시정지" if items else "정해진 때마다 새 세션을 열어 프롬프트를 돌려요"
+    return card(list_item("예약 작업", supporting=detail, leading=icon("schedule", color="accent" if on else "text_muted"),
+                          trailing=icon("chevron_right", color="text_muted"),
+                          action=navigate("admin.cc/schedules", **({"r": rid} if rid else {}))),
+                padding="none", spacing="none")
+
+
 INBOX_TTL = 30.0  # 레포 목록은 세션 이벤트마다 다시 그려진다 — tf board는 30초에 한 번만(tf 갱신은 주제 tf로 온다)
 INBOX_ROWS = 8
 
@@ -300,6 +325,7 @@ def repos_home(ctx: UiContext) -> dict:
         open_ = _engine(ctx).sessions("open", ARCHIVE_LIMIT)
         closed = _engine(ctx).sessions("closed", ARCHIVE_LIMIT)
         chats = [b for b in _backends(ctx) if b["pick"] != "repo"]
+        scheduled = _schedules(ctx) if items else None
     except EngineOff:
         return engine_off(MENU_TITLE, [TOPIC])
     except EngineError as e:
@@ -316,6 +342,7 @@ def repos_home(ctx: UiContext) -> dict:
         waiting and card(*waiting[:INBOX_ROWS], padding="none", spacing="none"),
         len(waiting) > INBOX_ROWS and button(f"tf에서 모두 보기({len(waiting)})", open_menu("tf"), variant="text"),
         chats and card(*[chat_row(b, open_) for b in chats], padding="none", spacing="none"),
+        schedules_row(scheduled),
         section("레포"),
         items and card(*[repo_row(r, by_repo[r["id"]], closed_by[r["id"]]) for r in items], padding="none", spacing="none"),
         not items and empty_state("folder", "세션을 열 레포를 먼저 등록해 주세요",
@@ -368,7 +395,7 @@ def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
     if is_chat(s):  # OpenRouter: 모델 짧은 이름 · 이 세션 비용
         detail = [s.get("model_name") or short_model(s.get("model")), money(s.get("cost_usd") or 0), elapsed_label(s.get("updated_at"))]
     else:
-        detail = [not is_claude(s) and backend_of(s), is_claude(s) and (s.get("model") or "기본 모델"), left is not None and f"컨텍스트 {left}%",
+        detail = [s.get("schedule_id") and "예약 실행", not is_claude(s) and backend_of(s), is_claude(s) and (s.get("model") or "기본 모델"), left is not None and f"컨텍스트 {left}%",
                   s.get("worktree_path") and "worktree", elapsed_label(s.get("updated_at"))]
     return list_item(
         s.get("title") or f"세션 {s['id']}",
@@ -436,6 +463,7 @@ def repo_sessions(ctx: UiContext) -> dict:
         repo = next((r for r in _engine(ctx).repos() if r["id"] == rid), None)
         open_ = [s for s in _engine(ctx).sessions("open", ARCHIVE_LIMIT) if s["repo_id"] == rid]
         closed = [s for s in _engine(ctx).sessions("closed", ARCHIVE_LIMIT) if s["repo_id"] == rid]
+        scheduled = _schedules(ctx, rid) if repo else None
     except EngineOff:
         return engine_off(MENU_TITLE, [TOPIC])
     except EngineError as e:
@@ -448,6 +476,7 @@ def repo_sessions(ctx: UiContext) -> dict:
         section("열린 세션"),
         open_ and card(*[session_row(s, ctx.client_version) for s in open_], padding="none", spacing="none"),
         not open_ and empty_state("terminal", "열린 세션이 없어요"),
+        schedules_row(scheduled, rid),
         closed and archive_row(len(closed), rid),
         subtitle=repo["path"],
         topics=[TOPIC],
@@ -771,12 +800,16 @@ def new_session(ctx: UiContext) -> dict:
     if v < COMPOSER_RENDERER:  # 입력창 칸을 모르는 앱: 예전 그대로 글 칸 + [시작]
         return screen("새 세션", pick, section("첫 메시지"), text_field("text", placeholder="무엇을 할까요?", multiline=True),
                       button("시작", call("start", **({"r": repo["id"]} if repo else {})), icon="play_arrow"), topics=[TOPIC])
+    # [+] 바텀시트의 "이 프롬프트를 예약으로"(DV-544): 쓴 글을 들고 예약 만들기로 — 한 번 돌릴지 정해진 때마다 돌릴지를 같은 자리에서 고른다
+    to_schedule = [card(icon_item("이 프롬프트를 예약으로", "schedule", supporting="지금 말고 정해진 때마다 새 세션에서 돌려요",
+                                  action=call("to_schedule", **({"r": repo["id"]} if repo else {})), more=True),
+                        padding="none", spacing="none")] if v >= SHEET_RENDERER else None
     return screen(
         "새 세션",
         pick,
         greeting("무엇을 할까요?", "첫 메시지를 보내면 세션이 열려요. 파일만 붙여 보내도 돼요."),
         composer=composer("text", call("start", **({"r": repo["id"]} if repo else {})), placeholder="무엇을 할까요?",
-                          attach=attach_picker(v), style="card" if v >= SHEET_RENDERER else None),
+                          attach=attach_picker(v), style="card" if v >= SHEET_RENDERER else None, menu=to_schedule),
         subtitle=repo and repo["name"],
         topics=[TOPIC],
     )
@@ -801,6 +834,16 @@ def start(ctx: UiContext):
     s = _call(_engine(ctx).create_session, repo_id, msg, files, **extra)
     ctx.invalidate(TOPIC)
     return [back(), navigate("admin.cc/session", s=s["id"])]  # 새 세션 화면은 빼고 대화로 — 뒤로 가면 세션 목록
+
+
+@ui_action("admin.cc/new", "to_schedule")
+def to_schedule(ctx: UiContext):
+    """새 세션 [+]의 "이 프롬프트를 예약으로"(DV-544): 쓴 글을 프롬프트 칸에 채워 예약 만들기를 연다. 예약은 Claude Code 세션만 연다."""
+    _owner_only(ctx)
+    if (ctx.text("backend") or "claude") != "claude":
+        raise UiError("예약은 Claude Code 세션으로만 돌아요. 위에서 Claude Code를 골라 주세요")
+    rid = ctx.arg("r") or ctx.text("repo")
+    return [back(), navigate("admin.cc/schedule/edit", **({"r": rid} if rid else {}), p=ctx.text("text"))]
 
 
 # ── 세션 ──
@@ -1657,6 +1700,9 @@ def session_screen(ctx: UiContext) -> dict:
     claude_s, shell_s = is_claude(s), is_shell(s)
     tf_info = tf_states(ctx, events, links=claude_s)  # tf와 잇는 것은 Claude Code 세션만(AR-34 4.8)
     chip = session_chip(tf_session_links(ctx, sid), sid) if claude_s else None
+    if s.get("schedule_id"):  # 예약이 연 세션(DV-544) — 원래 예약으로 돌아가는 칩
+        back_to = button("원래 예약 보기", navigate("admin.cc/schedule", id=s["schedule_id"]), variant="tonal", icon="schedule")
+        chip = row(chip, back_to, spacing="sm", wrap=True)
     # 12는 Claude 앱 모양(시각 구분선·말풍선·접힌 도구 줄·움직이는 점, 모델은 입력창 칩).
     # 10~11은 상태·레포를 상단 바 부제로 올리고(DV-404), 대화는 말한 사람 이름 줄로 나눈다.
     # 8~9는 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.

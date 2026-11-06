@@ -195,6 +195,11 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   Claude가 쓴 파일(Write·Edit 등, 이벤트 `tool.path`)에는 [받기] — 10분짜리 서명 링크 `/api/cc/file`(`routers/cc.py`, 집주인만,
   `no-store`)이 엔진 `GET /v1/sessions/{id}/file`(세션 레포·worktree·업로드 폴더 안만, `.git` 제외, 50MB까지)을 흘려 보낸다.
   렌더러 8 이하 앱에는 compat이 attach를 뺀다.
+- 예약 작업(DV-544, `ui/screens/cc_schedule.py`): `admin.cc/schedules`(레포별 목록) → `admin.cc/schedule?id=`(다음 실행·[지금 한 번]·[일시정지]·실행 기록)
+  → `admin.cc/schedule/edit`(프리셋 칩 + 오전/오후·시·분 칩, 칩마다 액션 `preview`가 다음 실행·30분보다 잦으면 경고를 다시 그림, cron 직접 입력은 마지막 칩).
+  들어가는 곳: 그리핀 첫 화면·레포 화면의 '예약 작업' 줄, 새 세션 [+]의 '이 프롬프트를 예약으로', 예약이 연 세션 위 [원래 예약 보기].
+  엔진 `GET|POST /v1/schedules`·`GET|PATCH|DELETE /v1/schedules/{id}`·`POST …/run`·`GET /v1/cron/preview` — 스킬 `moonlet-schedule`과 같은 표
+  `cc_schedules`에 새 표 `cc_schedule_state`(일시정지)·`cc_schedule_runs`(연 세션)만 더했다. 세션 요약의 `schedule_id`가 연 예약.
 - 푸시(P3): `CcWatcher`가 턴 끝·질문 이벤트를 집주인 안드로이드에 `type=notice`로(누르면 `admin.cc/session`, tag `cc:<id>`).
 - 시험: `tests/test_ccengine.py`(엔진을 빈 포트에 진짜 uvicorn으로 띄우고 가짜 claude `tests/fake_claude_cc.py`로) ·
   `tests/test_cc.py`(집주인 전용 · 엔진 꺼짐 · 진짜 엔진과 끝에서 끝까지). conftest가 운영 엔진(8793)에 닿지 않게 막는다.

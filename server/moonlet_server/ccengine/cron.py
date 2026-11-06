@@ -86,8 +86,34 @@ def _int(s: str, tok: str) -> int:
         raise CronError(f"숫자가 아니다: {tok!r}") from None
 
 
+def upcoming(expr: str, after: datetime, n: int) -> list[datetime]:
+    """after 뒤로 맞는 시각 n개(앱의 "다음 실행" 미리보기)."""
+    c, out, cur = parse(expr), [], after
+    while len(out) < n and (cur := c.next_after(cur)) is not None:
+        out.append(cur)
+    return out
+
+
+FREQUENT_MINUTES = 30  # 이보다 잦으면 사용량 경고(스킬 moonlet-schedule과 같은 기준)
+
+
+def min_gap_minutes(expr: str, after: datetime, n: int = 48) -> int | None:
+    """앞으로 n번 사이의 가장 짧은 간격(분). 한 번 이하로만 돌면 None."""
+    runs = upcoming(expr, after, n)
+    gaps = [int((b - a).total_seconds() // 60) for a, b in zip(runs, runs[1:], strict=False)]
+    return min(gaps) if gaps else None
+
+
+def _days(dow: str) -> str | None:
+    """요일 칸 → '월·수·금'(월요일부터). 간격(/)이 든 칸은 None."""
+    if "/" in dow:
+        return None
+    days = sorted({0 if d == 7 else d for d in _field(dow, 0, 7)}, key=lambda d: (d + 6) % 7)
+    return "·".join(_DOW_KO[d] for d in days)
+
+
 def describe(expr: str) -> str:
-    """자주 쓰는 꼴만 한국어로. 나머지는 원문."""
+    """자주 쓰는 꼴만 한국어로(앱 예약 화면의 프리셋이 만드는 꼴은 다). 나머지는 원문."""
     try:
         mi, hr, dom, mon, dow = parse(expr).raw.split()
     except CronError:
@@ -96,12 +122,18 @@ def describe(expr: str) -> str:
         return f"{mi[2:]}분마다"
     if mi.isdigit() and (hr, dom, mon, dow) == ("*",) * 4:
         return f"매시 {int(mi):02d}분"
+    if mi.isdigit() and hr.startswith("*/") and (dom, mon, dow) == ("*",) * 3:
+        return f"{hr[2:]}시간마다 " + ("정각" if int(mi) == 0 else f"{int(mi)}분")
     if mi.isdigit() and hr.isdigit():
         hm = f"{int(hr):02d}:{int(mi):02d}"
         if (dom, mon, dow) == ("*",) * 3:
             return f"매일 {hm}"
-        if dom == mon == "*" and dow.isdigit():
-            return f"매주 {_DOW_KO[int(dow) % 7]}요일 {hm}"
+        if dom == mon == "*" and (days := _days(dow)):
+            if days == "월·화·수·목·금":
+                return f"평일 {hm}"
+            if days == "토·일":
+                return f"주말 {hm}"
+            return f"매주 {days}요일 {hm}" if "·" not in days else f"매주 {days} {hm}"
         if dow == mon == "*" and dom.isdigit():
             return f"매월 {int(dom)}일 {hm}"
     return expr

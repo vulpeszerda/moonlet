@@ -96,7 +96,10 @@ def test_screens_with_engine_data(client):
     r1 = _screen(client, owner, "admin.cc/repo", {"r": "1"}).json()
     assert r1["title"] == "moonlet" and r1["subtitle"] == "/Users/stella/workspace/moonlet"
     assert r1["body"][0]["label"] == "새 세션" and r1["body"][0]["action"] == {"type": "navigate", "route": "admin.cc/new", "params": {"r": "1"}}
-    rows = r1["body"][2]["children"] + r1["body"][3]["children"]  # 열린 세션 카드 + 접힌 보관함
+    sched = r1["body"][3]["children"][0]  # 예약 작업 한 줄(DV-544) — 이 레포의 예약 2개, 가까운 것은 일시정지 아닌 것
+    assert sched["headline"] == "예약 작업" and sched["action"] == {"type": "navigate", "route": "admin.cc/schedules", "params": {"r": "1"}}
+    assert sched["supporting"] == "2개 · 다음 11/8 09:00 아침 커밋 요약"
+    rows = r1["body"][2]["children"] + r1["body"][4]["children"]  # 열린 세션 카드 + 접힌 보관함
     assert [n["headline"] for n in rows] == ["체크리스트 정렬이 이상해, 고쳐 줘", "README 첫 줄 읽어 줘", "보관함"]
     assert rows[0]["supporting"].startswith("opus · 컨텍스트 63% · worktree · ")
     assert rows[1]["supporting"].startswith("기본 모델 · 컨텍스트 17% · ")
@@ -948,9 +951,9 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
 
             home = _screen(c, owner, "admin.cc").json()  # 1단계: 레포 하나, 열린 세션 둘 + 엔진 backend 표의 OpenRouter 줄(DV-443)
             assert [(n["headline"], n["supporting"][:8]) for n in walk(home) if n.get("type") == "list_item"] == [
-                ("OpenRouter 채팅", "열린 대화 없음"), ("demo", "열린 세션 2개")]
+                ("OpenRouter 채팅", "열린 대화 없음"), ("예약 작업", "정해진 때마다 "), ("demo", "열린 세션 2개")]  # 예약 없음(DV-544)
             listing = _screen11(c, owner, "admin.cc/repo", {"r": "1"}).json()
-            assert [n["headline"] for n in walk(listing) if n.get("type") == "list_item"] == ["견적서.txt", "#tool 읽어 줘"]
+            assert [n["headline"] for n in walk(listing) if n.get("type") == "list_item"] == ["견적서.txt", "#tool 읽어 줘", "예약 작업"]
             # 보관(DV-437): 목록 [⋮] → 메뉴 [보관하기](worktree 없음 = 확인 한 번) → 목록의 접힌 보관함 → 다시 시작
             row_ = next(n for n in walk(listing) if n.get("type") == "list_item" and n["headline"] == "#tool 읽어 줘")
             assert row_["trailing"]["children"][-1]["action"] == {"type": "navigate", "route": "admin.cc/menu", "params": {"s": str(sid)}}
@@ -1020,6 +1023,120 @@ def test_folder_repo_screens_with_real_engine(cfg, tmp_path):
             assert "admin.cc/close" not in menu  # worktree가 없으니 남기기·지우기 화면 대신 확인 한 번
     finally:
         eng.stop()
+
+
+def _engine_app(cfg, tmp_path):
+    eng = EngineRunner(cfg)
+    token_file = tmp_path / "cc.token"
+    token_file.write_text(TOKEN + "\n")
+    settings = Settings(
+        _env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}", tf_nodes_file=str(tmp_path / "no-nodes.toml"), tf_watch=False,
+        cc_engine_url=f"http://127.0.0.1:{eng.cfg.port}", cc_token_file=str(token_file), cc_watch=False,
+    )
+    return eng, settings
+
+
+def _chips(page, id_):
+    return next(n for n in walk(page) if n.get("type") == "chips" and n["id"] == id_)
+
+
+def test_schedule_screens_with_real_engine(cfg, tmp_path):
+    """DV-544 예약 작업 화면: 빈 상태 → [+]의 '이 프롬프트를 예약으로' → 프리셋 칩마다 다음 실행 미리보기·잦으면 경고 → 저장 →
+    목록(Claude가 대화에서 만든 것도) → 일시정지·지금 한 번 → 예약이 연 세션에서 원래 예약으로 → 고치기 → 지우기."""
+    from test_ccengine import _cc
+    eng, settings = _engine_app(cfg, tmp_path)
+    try:
+        with TestClient(create_app(settings, FakeGoogle())) as c:
+            owner = login(c, OWNER)
+            repo = git_repo(tmp_path / "work/demo")
+            assert action(c, owner, "admin.cc/repos", "add", form={"path": str(repo), "name": "demo"}).status_code == 200
+            home = _screen(c, owner, "admin.cc").json()
+            entry = next(n for n in walk(home) if n.get("type") == "list_item" and n["headline"] == "예약 작업")
+            assert entry["action"]["route"] == "admin.cc/schedules" and entry["supporting"].startswith("정해진 때마다")
+            empty = _screen(c, owner, "admin.cc/schedules").json()
+            assert "예약 작업이 없어요" in _texts(empty)
+            # 새 세션 [+] → 쓴 글을 들고 예약 만들기로
+            new = _screen(c, owner, "admin.cc/new", {"r": "1"}).json()
+            quick = [n for box in new["composer"]["menu"] for n in box["children"]][0]
+            assert quick["headline"] == "이 프롬프트를 예약으로"
+            eff = action(c, owner, "admin.cc/new", quick["action"]["name"], params={"r": "1"}, args=quick["action"]["args"],
+                         form={"text": "#text 어제 커밋 요약"}).json()["effects"]
+            assert eff[-1] == {"type": "navigate", "route": "admin.cc/schedule/edit", "params": {"r": "1", "p": "#text 어제 커밋 요약"}}
+            params = eff[-1]["params"]
+            form_page = _screen(c, owner, "admin.cc/schedule/edit", params).json()
+            assert next(n for n in walk(form_page) if n.get("id") == "prompt")["value"] == "#text 어제 커밋 요약"
+            assert _chips(form_page, "kind")["value"] == "daily" and any(t.startswith("다음 실행: ") for t in _texts(form_page))
+            assert "매일 09:00" in _texts(form_page)
+            # 칩을 누르면(preview) 그 값으로 다시 그린다: 평일 08:20 / 매주 월·금 / 15분마다(경고)
+            form = {"name": "아침 요약", "prompt": "#text 어제 커밋 요약", "kind": "weekdays", "ampm": "am", "h12": "8", "minute": "20",
+                    "model": "", "effort": "high"}
+            page = action(c, owner, "admin.cc/schedule/edit", "preview", params=params, form=form).json()["effects"][0]["screen"]
+            assert "평일 08:20" in _texts(page) and _chips(page, "effort")["value"] == "high"
+            nxt = next(t for t in _texts(page) if t.startswith("다음 실행: "))
+            assert nxt.count("08:20") == 3 and "(토)" not in nxt and "(일)" not in nxt
+            page = action(c, owner, "admin.cc/schedule/edit", "preview", params=params,
+                          form={**form, "kind": "weekly", "days": ["5", "1"]}).json()["effects"][0]["screen"]
+            assert "매주 월·금 08:20" in _texts(page) and _chips(page, "days")["multi"] is True
+            page = action(c, owner, "admin.cc/schedule/edit", "preview", params=params,
+                          form={**form, "kind": "minutes", "every_m": "15"}).json()["effects"][0]["screen"]
+            assert "15분마다" in _texts(page) and any("30분보다 잦은 예약" in t for t in _texts(page))
+            assert not any(n.get("id") == "h12" for n in walk(page))  # N분마다는 시각 칩이 없다
+            page = action(c, owner, "admin.cc/schedule/edit", "preview", params=params,
+                          form={**form, "kind": "cron", "cron": "0 9 * *"}).json()["effects"][0]["screen"]
+            assert any("5칸" in t for t in _texts(page))
+            eff = action(c, owner, "admin.cc/schedule/edit", "save", params=params, form=form).json()["effects"]
+            sc_id = int(eff[1]["params"]["id"])
+            assert eff[1]["route"] == "admin.cc/schedule" and eff[2]["message"] == "예약을 만들었어요 · 평일 08:20"
+            # 그리핀 대화에서 Claude가 만든 예약도 같은 목록에
+            sid = int(action(c, owner, "admin.cc/new", "start", form={"repo": "1", "text": "#text 시작"}).json()["effects"][-1]["params"]["s"])
+            eng.wait_idle(sid)
+            assert _cc(eng, sid, "schedule add --cron '0 */2 * * *' --name 점검 --prompt '#text 점검'")[0] == 0
+            listed = _screen(c, owner, "admin.cc/schedules").json()
+            rows = [n for n in walk(listed) if n.get("type") == "list_item"]
+            assert [(r["headline"], r["overline"].split(" · ")[0]) for r in rows] == [("아침 요약", "평일 08:20"), ("점검", "2시간마다 정각")]
+            assert rows[0]["overline"].split(" · ")[1].startswith("다음 ") and rows[0]["supporting"] == "#text 어제 커밋 요약"
+            assert "demo" in [n.get("title") for n in walk(listed) if n.get("type") == "section"]
+            # 한 예약: 일시정지 → 목록에 표시 → 재개 / 지금 한 번 → 실행 기록 · 세션의 '원래 예약 보기'
+            detail = _screen(c, owner, "admin.cc/schedule", {"id": str(sc_id)}).json()
+            assert detail["title"] == "아침 요약" and detail["subtitle"] == "demo" and "기본 모델 · 노력 높음" in json.dumps(detail, ensure_ascii=False)
+            assert action(c, owner, "admin.cc/schedule", "pause", params={"id": str(sc_id)}, args={"paused": True}).status_code == 200
+            rows = [n for n in walk(_screen(c, owner, "admin.cc/schedules", {"r": "1"}).json()) if n.get("type") == "list_item"]
+            assert rows[0]["overline"] == "평일 08:20 · 일시정지" and rows[0]["leading"]["name"] == "pause"
+            eff = action(c, owner, "admin.cc/schedule", "run", params={"id": str(sc_id)}).json()["effects"]
+            run_sid = int(eff[-1]["params"]["s"])
+            eng.wait_idle(run_sid)
+            session = _screen(c, owner, "admin.cc/session", {"s": str(run_sid)}).json()
+            back_to = next(n for n in walk(session) if n.get("type") == "button" and n["label"] == "원래 예약 보기")
+            assert back_to["action"] == {"type": "navigate", "route": "admin.cc/schedule", "params": {"id": str(sc_id)}}
+            repo_page = _screen(c, owner, "admin.cc/repo", {"r": "1"}).json()
+            assert any(n.get("supporting", "").startswith("예약 실행 · ") for n in walk(repo_page) if n.get("type") == "list_item")
+            detail = _screen(c, owner, "admin.cc/schedule", {"id": str(sc_id)}).json()
+            run_rows = [n for n in walk(detail) if n.get("type") == "list_item" and n.get("action", {}).get("route") == "admin.cc/session"]
+            assert run_rows[0]["headline"] == "⏰ 아침 요약" and run_rows[0]["supporting"].endswith("지금 한 번")
+            rows = [n for n in walk(_screen(c, owner, "admin.cc/schedules").json()) if n.get("type") == "list_item"]
+            assert rows[0]["trailing"]["action"]["params"] == {"s": str(run_sid)}  # 마지막 실행 세션으로 바로
+            # 고치기: 저장된 값이 칩에 채워져 열리고, 저장하면 바뀐다
+            edit = _screen(c, owner, "admin.cc/schedule/edit", {"id": str(sc_id)}).json()
+            assert [_chips(edit, k)["value"] for k in ("kind", "ampm", "h12", "minute")] == ["weekdays", "am", "8", "20"]
+            eff = action(c, owner, "admin.cc/schedule/edit", "save", params={"id": str(sc_id)},
+                         form={**form, "kind": "monthly", "dom": "15", "ampm": "pm", "h12": "12", "minute": "0"}).json()["effects"]
+            assert eff[-1]["message"] == "‘아침 요약’을(를) 고쳤어요 · 매월 15일 12:00"  # 오후 12시 = 정오
+            claude_made = next(r for r in eng.get("/v1/schedules") if r["name"] == "점검")
+            edit = _screen(c, owner, "admin.cc/schedule/edit", {"id": str(claude_made["id"])}).json()
+            assert (_chips(edit, "kind")["value"], _chips(edit, "every_h")["value"]) == ("hours", "2")
+            assert action(c, owner, "admin.cc/schedule", "delete", params={"id": str(sc_id)}).status_code == 200
+            assert [x["name"] for x in _cc(eng, sid, "schedule list")[1]["schedules"]] == ["점검"]
+    finally:
+        eng.stop()
+
+
+def test_cron_form_round_trip():
+    from moonlet_server.ui.screens.cc_schedule import from_cron, to_cron
+    for expr in ("0 9 * * *", "20 8 * * 1-5", "0 9 * * 1,3,5", "30 7 * * 0", "0 0 15 * *", "5 */3 * * *", "0 * * * *",
+                 "*/15 * * * *", "7 8 * * *", "0 9 1 1 *", "*/7 * * * *"):
+        assert to_cron(from_cron(expr)) == expr, expr
+    assert from_cron("0 9 1 1 *")["kind"] == "cron" and from_cron("7 8 * * *")["minute"] == "7"
 
 
 def _headlines(nodes) -> set:
