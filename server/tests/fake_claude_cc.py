@@ -144,6 +144,8 @@ def background_jobs(prompt: str) -> int:
                                                                 "error": "stop_task is not supported in this context"}})
                 continue
             emit({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"]}})
+            # 끝 줄이 둘 온다 — task_updated(끝 상태) 뒤 task_notification. 둘째가 첫째의 표시를 지우면 안 된다
+            emit({"type": "system", "subtype": "task_updated", "task_id": req["task_id"], "patch": {"status": "killed"}})
             emit({"type": "system", "subtype": "task_notification", "task_id": req["task_id"], "status": "killed"})
             jobs.pop(req["task_id"], None)
             # 진짜 claude는 멈춘 작업 뒤 새 result를 내지 않는다(DV-466 T0 실측) — stdin이 닫히길 기다린다

@@ -88,6 +88,7 @@ class Turn:
     control_errors: dict = field(default_factory=dict)  # 거절된 제어 요청 request_id → 오류 글
     last_out: float = field(default_factory=time.time)  # 마지막으로 stdout 줄을 받은 때
     stopped_last: bool = False  # 마지막으로 끝난 작업이 엔진이 멈춘 것 — 진짜 claude는 그 뒤 result를 내지 않는다
+    ended_jobs: set = field(default_factory=set)  # 끝 줄을 받은 task_id — 끝 줄이 둘(task_updated·task_notification) 와도 한 번만
     stream_task: asyncio.Task | None = None  # HTTP 스트림으로 도는 backend(openrouter)의 받기 — 중지가 이것을 닫는다
 
 
@@ -659,6 +660,7 @@ class Engine:
             return "done"
         turn.proc = proc
         turn.jobs.clear()
+        turn.ended_jobs.clear()
         turn.answered_at = None
         line = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}}
         # stdin은 열어 둔다: claude는 stdin이 닫히면 result 뒤에 끝나 백그라운드 워크플로도 같이 끊긴다.
@@ -694,7 +696,10 @@ class Engine:
                     elif kind == "compacted":
                         turn.context_tokens = None
                     elif kind == "task":
+                        if data["id"] in turn.ended_jobs:
+                            continue  # 이미 끝난 작업의 둘째 끝 줄·늦은 진행 줄 — 표시를 지우거나 작업을 되살리지 않는다
                         if data["done"]:
+                            turn.ended_jobs.add(data["id"])
                             job = turn.jobs.pop(data["id"], None)
                             turn.stopped_last = bool(job and job.stopping)
                             if job and job.why:
