@@ -1597,8 +1597,9 @@ def session_screen(ctx: UiContext) -> dict:
     link = lambda path: open_url(file_link(secret, ctx.user.id, sid, path))  # noqa: E731
     url = lambda path: file_link(secret, ctx.user.id, sid, path)  # noqa: E731
     more = len(events) >= PAGE * pages and button("이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1), variant="text")
-    # Claude Code 밖의 레포 세션은 머리에 backend 이름, grok은 묻지 않고 실행한다는 것까지(AR-34 4.9, UP-193)
-    who = None if is_claude(s) else "grok · 자동 승인" if backend_of(s) == "grok" else backend_of(s)
+    # Claude Code 밖의 레포 세션은 머리에 backend 이름, grok·Codex는 묻지 않고 실행한다는 것까지(AR-34 4.9, UP-193·UP-199)
+    who = (None if is_claude(s) else "grok · 자동 승인" if backend_of(s) == "grok"
+           else "Codex · 자동 승인" if backend_of(s) == "codex" else backend_of(s))
     place = " · ".join(x for x in (who, s.get("repo_name"), where) if x)
     chat_s = is_chat(s)
     if chat_s:  # OpenRouter: 레포 자리에 모델 · 이 세션 비용·토큰(AR-33 4.8)

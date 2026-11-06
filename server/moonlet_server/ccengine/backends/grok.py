@@ -86,6 +86,7 @@ class GrokBackend:
             "비밀 폴더·tf를 건드리면 턴을 끊지만 이미 읽은 뒤일 수 있어요 · 레포 내용이 xAI로 가요")
     options = ()
     joiner = "\n\n"
+    who = ("grok이", "grok을", "grok은")  # 알림 글의 주어(이·을·은) — Codex backend가 이 클래스를 이어 쓴다
 
     def message(self, text: str, paths: list[Path]) -> str:
         from .claude import ClaudeBackend
@@ -111,6 +112,17 @@ class GrokBackend:
         w = engine.cfg.worker
         return "\n\n".join(x for x in (worker.base_context(w), GROK_NOTE, worker.skill_catalog(worker.plugin_dirs(w), SKIP_SKILLS)) if x)
 
+    # ── CLI마다 다른 곳(Codex backend가 바꿔 쓴다) ──
+    def argv(self, engine, prompt: str, resume_id: str | None) -> list[str]:
+        return build_argv(engine.cfg.grok_bin, prompt, self.rules(engine), resume_id)
+
+    def translate(self, msg: dict, state: dict) -> list[dict]:
+        """CLI 출력 한 줄 → claude stream-json 꼴 줄들. grok은 이미 그 꼴이다."""
+        return [msg]
+
+    def lost(self, stderr: str) -> bool:
+        return resume_lost(stderr)
+
     # ── 한 턴 ──
     async def run_turn(self, engine, sid: int, prompt: str, files: list[Path]) -> None:
         from ..runner import RECOVER_NOTE, REOPEN_NOTE, REOPENED, Turn
@@ -123,7 +135,7 @@ class GrokBackend:
                 await engine._make_worktree(sid, turn.id)
                 s = engine._session(sid)
                 if s["workspace"] != "worktree":  # main으로 물러나지 않는다 — 묻지 않고 main을 고치게 되므로
-                    engine._end(turn, {"status": "error", "error": "grok은 worktree에서만 돌아요. worktree를 만들지 못해 멈췄어요"})
+                    engine._end(turn, {"status": "error", "error": f"{self.who[2]} worktree에서만 돌아요. worktree를 만들지 못해 멈췄어요"})
                     return
             recover = s["recover_pending"]
             if recover == REOPENED:
@@ -133,7 +145,7 @@ class GrokBackend:
             outcome = await self._drive(engine, turn, s, prompt, s["claude_session_id"])
             if outcome == "lost":
                 engine.store.update_session(sid, claude_session_id=None, started=0)
-                engine.emit(sid, turn.id, "notice", {"text": "이전 grok 대화를 찾지 못해 새로 시작해요"})
+                engine.emit(sid, turn.id, "notice", {"text": f"이전 {self.label} 대화를 찾지 못해 새로 시작해요"})
                 outcome = await self._drive(engine, turn, engine._session(sid), prompt, None)
             if outcome != "abandoned":
                 engine.store.update_session(sid, recover_pending=0)
@@ -151,7 +163,7 @@ class GrokBackend:
             return
         if turn.proc is not proc or turn.abandoned:
             return
-        turn.jobs.setdefault("grok", Job("grok", "other", "grok 프로세스", long=False))
+        turn.jobs.setdefault(self.name, Job(self.name, "other", f"{self.label} 프로세스", long=False))
         engine._answered(turn, result)
 
     async def _drive(self, engine, turn, s: dict, prompt: str, resume_id: str | None) -> str:
@@ -166,14 +178,14 @@ class GrokBackend:
             "MOONLET_CC_TURN": str(turn.id),
             "MOONLET_CC_TOOL": str(worker.TOOL),
         })
-        argv = build_argv(cfg.grok_bin, prompt, self.rules(engine), resume_id)
+        argv = self.argv(engine, prompt, resume_id)
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv, cwd=s["worktree_path"], env=env, start_new_session=True, limit=_STDOUT_LIMIT,
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
         except OSError as e:
-            engine._end(turn, {"status": "error", "error": f"grok을 띄우지 못했어요: {e}"})
+            engine._end(turn, {"status": "error", "error": f"{self.who[1]} 띄우지 못했어요: {e}"})
             return "done"
         turn.proc = proc
         stderr = bytearray()
@@ -186,6 +198,7 @@ class GrokBackend:
         err_task = asyncio.create_task(read_err())
         got_text, result, cut = False, None, None
         protected = [str(p) for p in cfg.protected_dirs]
+        state: dict = {}  # translate가 한 턴 동안 들고 있는 것
 
         async def read_out():
             nonlocal got_text, result, cut
@@ -198,8 +211,9 @@ class GrokBackend:
                     continue
                 if not isinstance(msg, dict):
                     continue
-                uses = normalize(msg)
-                for kind, data in parse_line(json.dumps(msg, ensure_ascii=False)):
+                msgs = self.translate(msg, state)
+                uses = [u for m in msgs for u in normalize(m)]
+                for kind, data in [kd for m in msgs for kd in parse_line(json.dumps(m, ensure_ascii=False))]:
                     if kind == "delta":
                         turn.text += data["text"]
                         engine._live(sid)
@@ -222,7 +236,7 @@ class GrokBackend:
                             turn.todos = data["items"]
                         engine.emit(sid, turn.id, kind, data)
                 for name, inp in uses:  # 뒤 그물(UP-193 B): 하위 작업 안 도구도 본다
-                    cut = grok_cut(name, inp, protected, str(cfg.tf_state_dir))
+                    cut = grok_cut(name, inp, protected, str(cfg.tf_state_dir), self.who[0])
                     if cut:
                         await engine._kill(turn)
                         return
@@ -253,11 +267,11 @@ class GrokBackend:
         if timed_out:
             engine._end(turn, {"status": "error", "error": f"턴이 {_elapsed(cfg.turn_timeout)}를 넘어 멈췄어요"})
             return "done"
-        if result is None and resume_id and code and resume_lost(err):
+        if result is None and resume_id and code and self.lost(err):
             return "lost"
         if result is None:
-            result = {"status": "error", "error": err[-300:] or f"grok이 코드 {code}로 끝났어요"}
+            result = {"status": "error", "error": err[-300:] or f"{self.who[0]} 코드 {code}로 끝났어요"}
         elif result.get("status") == "ok" and not got_text and not result.get("result"):
-            engine.emit(sid, turn.id, "notice", {"text": "grok이 빈 답을 보냈어요"})
+            engine.emit(sid, turn.id, "notice", {"text": f"{self.who[0]} 빈 답을 보냈어요"})
         engine._end(turn, result)
         return "done"

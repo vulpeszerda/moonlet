@@ -571,9 +571,9 @@ def test_upload_one_file_at_a_time_and_start_with_files_only(client):
     assert action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": ""}).status_code == 400
     # 새 세션 화면: 레포가 정해진 입력창(카드 + 파일 붙이기), 빈 세션 인사말
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()
-    # 레포에서 도는 backend 칩: Claude Code · grok · bash(AR-34 PR-3·4). 레포는 정해져 있어 레포 칩은 없다
+    # 레포에서 도는 backend 칩: Claude Code · grok · Codex · bash(AR-34 PR-3·4, DV-471). 레포는 정해져 있어 레포 칩은 없다
     assert new["subtitle"] == "moonlet" and [[o["value"] for o in n["options"]] for n in walk(new) if n.get("type") == "chips"] == [
-        ["claude", "grok", "bash"]]
+        ["claude", "grok", "codex", "bash"]]
     c = new["composer"]
     assert c["style"] == "card" and c["send"] == {"type": "call", "name": "start", "args": {"r": 1}}
     assert (c["attach"]["max"], c["attach"]["upload"], c["attach"]["accept"]) == (20, "upload", "any")
@@ -672,8 +672,11 @@ def test_repo_backend_chips_only_when_table_has_more(client):
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}).json()
     chips_ = next(n for n in walk(new) if n.get("type") == "chips")
     grok_note = next(b["note"] for b in BACKENDS if b["name"] == "grok")
-    assert [o["value"] for o in chips_["options"]] == ["claude", "grok", "bash"] and f"grok: {grok_note}" in _texts(new)
+    assert [o["value"] for o in chips_["options"]] == ["claude", "grok", "codex", "bash"] and f"grok: {grok_note}" in _texts(new)
     assert "자동 승인" in grok_note and "xAI" in grok_note  # 화면에 자동 승인 알림(UP-193)
+    codex_note = next(b["note"] for b in BACKENDS if b["name"] == "codex")
+    assert f"Codex: {codex_note}" in _texts(new)  # 빠진 기능을 설명 줄에 알린다(UP-199 A)
+    assert all(w in codex_note for w in ("자동 승인", "선택지 카드·tf 도구가 없어요", "OpenAI"))
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "x", "backend": "grok"})
     assert ("create_session", 1, "x", [], {"backend": "grok"}) in fake.calls
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "y", "backend": "claude"})
