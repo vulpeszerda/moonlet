@@ -14,20 +14,16 @@ class MoonletMessagingService : FirebaseMessagingService() {
     private val app get() = application as MoonletApplication
 
     override fun onMessageReceived(message: RemoteMessage) {
-        // tf 의견 요청은 메시지가 아니다(받은편지함·ack 없음). 앱을 보고 있어도 소리·진동으로 알린다(#55).
-        if (message.data["type"] == "tf_ask") {
-            app.notifier.showTfAsk(message.data)
-            return
+        // tf 의견 요청·범용 알림(그리핀·미디어 스튜디오 등)은 메시지가 아니다(받은편지함·ack 없음).
+        // 앱을 쓰는 중이면 시스템 알림을 띄우지 않는다 — 앱 안 알림 목록·뱃지로 보인다(LEADER-512, 메시지와 같은 규칙).
+        when (message.data["type"]) {
+            "tf_ask" -> if (!app.isInForeground) app.notifier.showTfAsk(message.data)
+            "notice" -> if (!app.isInForeground) app.notifier.showNotice(message.data)
+            // 해결된 건(답함·다른 기기에서 열어 봄)의 알림을 지우라는 조용한 푸시
+            "tf_ask_clear" -> app.notifier.clearTfAsk(message.data)
+            "notice_clear" -> app.notifier.clearNotice(message.data)
         }
-        if (message.data["type"] == "tf_ask_clear") {
-            app.notifier.clearTfAsk(message.data)
-            return
-        }
-        // 범용 알림(미디어 스튜디오 작업 완료 등)도 메시지가 아니다 — 받은편지함·ack 없이 띄우기만 한다.
-        if (message.data["type"] == "notice") {
-            app.notifier.showNotice(message.data)
-            return
-        }
+        if (message.data["type"] in NOT_MESSAGES) return
         // 이 콜백은 백그라운드 스레드에서 불리고, 반환하면 프로세스가 곧 정리될 수 있어 끝까지 기다린다.
         val fresh = runBlocking { app.core.messages.receivePush(message.data) }
         Log.i("Moonlet", "FCM 수신 id=${message.data["id"]} ${if (fresh == null) "(중복 → 무시)" else "(새 메시지)"}")
@@ -42,5 +38,9 @@ class MoonletMessagingService : FirebaseMessagingService() {
 
     override fun onUnregistered(token: String) {
         if (app.pushTokenStore.token == token) app.pushTokenStore.token = null
+    }
+
+    private companion object {
+        val NOT_MESSAGES = setOf("tf_ask", "notice", "tf_ask_clear", "notice_clear")
     }
 }

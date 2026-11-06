@@ -11,6 +11,7 @@ from .claude_login import ClaudeLoginManager
 from .config import Settings, get_settings
 from .db import Database
 from .messaging import Messenger
+from .notices import NoticeBoard
 from .push import FcmPushSender, NullPushSender, PushSender
 from .rc import RemoteControl
 from .rc_local import LocalRcServer, ensure_token
@@ -63,14 +64,16 @@ def create_app(
         app.state.tf = TfCli(settings)
         app.state.cc = EngineClient(settings)
         # 그리핀이 보낸 지시의 보고·결정은 그 대화로 돌려보낸다(AR-32) — 그래서 tf watch가 엔진 손님을 쥔다
-        tf_watcher = TfWatcher(settings, db, app.state.hub, push, cc=app.state.cc) if settings.tf_watch else None
+        # 보낸 notice 알림을 기억했다가 해결되면(화면을 엶·결정에 답함) 모든 기기에서 지운다(LEADER-512)
+        notices = app.state.notices = NoticeBoard(db, push)
+        tf_watcher = TfWatcher(settings, db, app.state.hub, push, cc=app.state.cc, notices=notices) if settings.tf_watch else None
         if tf_watcher:
             tf_watcher.start()
         app.state.studio = ToolCli(settings)
-        studio_watcher = StudioWatcher(settings, db, app.state.hub, push) if settings.studio_watch else None
+        studio_watcher = StudioWatcher(settings, db, app.state.hub, push, notices=notices) if settings.studio_watch else None
         if studio_watcher:
             studio_watcher.start()
-        cc_watcher = CcWatcher(settings, db, app.state.hub, push) if settings.cc_watch else None
+        cc_watcher = CcWatcher(settings, db, app.state.hub, push, notices=notices) if settings.cc_watch else None
         if cc_watcher:
             cc_watcher.start()
         app.state.rc = RemoteControl(settings, db, app.state.hub)

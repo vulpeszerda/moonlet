@@ -360,11 +360,12 @@ class StudioWatcher:
     사건에는 프롬프트·경로가 없다(계약 2.9) — 주제 이름에도 세트 폴더 이름 대신 Moonlet 세트 번호를 쓴다.
     """
 
-    def __init__(self, settings, db, hub, push: PushSender | None = None):
+    def __init__(self, settings, db, hub, push: PushSender | None = None, notices=None):
         self.settings = settings
         self.db = db
         self.hub = hub
         self.push = push
+        self.notices = notices  # notices.NoticeBoard — 해결된 알림 지우기
         self.cli = ToolCli(settings)
         self.finished: list[tuple[str, dict]] = []  # (도구, job.done·job.failed 사건) — flush 때 알린다
         self.tasks: dict[str, asyncio.Task] = {}
@@ -548,6 +549,8 @@ class StudioWatcher:
                 return
             tokens = list(session.scalars(select(Device.push_token).where(
                 Device.user_id == user.id, Device.platform == "android", Device.push_token.is_not(None))))
+        if self.notices is not None:
+            self.notices.record(payload, {user.id})
         for token in tokens:
             result = await self.push.send(token, payload)
             log.info("미디어 작업 완료 알림 %s %s → %s", tool_name, job, result)

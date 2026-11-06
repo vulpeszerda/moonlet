@@ -214,8 +214,9 @@ class CcWatcher:
     턴 끝·질문 이벤트는 집주인 안드로이드 기기에 푸시한다(push가 있을 때, 세션마다 마지막 것 하나).
     """
 
-    def __init__(self, settings, db, hub, push=None, retry_seconds: float = 5.0, flush_seconds: float = 1.0):
+    def __init__(self, settings, db, hub, push=None, retry_seconds: float = 5.0, flush_seconds: float = 1.0, notices=None):
         self.settings, self.db, self.hub, self.push = settings, db, hub, push
+        self.board = notices  # notices.NoticeBoard — 해결된 알림 지우기
         self.retry_seconds, self.flush_seconds = retry_seconds, flush_seconds
         self.last: int | None = None
         self.hello = 0
@@ -296,11 +297,14 @@ class CcWatcher:
             owners = set(session.scalars(select(User.id).where(User.is_owner.is_(True))))
             tokens = list(session.scalars(select(Device.push_token).where(
                 Device.user_id.in_(owners), Device.platform == "android", Device.push_token.is_not(None)))) if notices else []
-        await self.hub.broadcast({"type": "ui", "topics": sorted(topics)}, user_ids=owners)
+        # 푸시를 화면 갱신보다 먼저 보낸다: 그 세션을 보고 있던 기기가 갱신으로 화면을 다시 열면 바로 지워진다(LEADER-512).
         for payload in notices:
+            if self.board is not None:
+                self.board.record(payload, owners)
             for token in tokens:
                 result = await self.push.send(token, payload)
                 log.info("그리핀 알림 %s → %s", payload["tag"], result)
+        await self.hub.broadcast({"type": "ui", "topics": sorted(topics)}, user_ids=owners)
 
 
 def elapsed_label(at: float | None, now: float | None = None) -> str:

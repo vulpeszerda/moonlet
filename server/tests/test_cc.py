@@ -15,6 +15,7 @@ from moonlet_server.cc import TOPIC, CcWatcher, check_link, file_link, notice_pa
 from moonlet_server.config import Settings
 from moonlet_server.main import create_app
 from moonlet_server.models import User
+from moonlet_server.notices import NoticeBoard
 
 from cc_fixtures import FakeEngine
 from test_api import OWNER, FakeGoogle, client, login  # noqa: F401  (client fixture 재사용)
@@ -787,11 +788,57 @@ def test_notice_push_turn_end_and_ask_to_owner_android_only(client):
     assert notice_payload({"kind": "turn_end", "session": 1, "data": {"status": "ok", "result": "x", "notify": True}})["body"] == "x"
 
 
+def test_notice_cleared_on_all_devices_when_session_opened(client):
+    """그리핀 알림(cc:7)은 집주인이 아무 기기(여기선 데스크톱)에서 그 세션을 열면 안드로이드 기기 모두에서 지워진다
+    (notice_clear, LEADER-512). 다른 세션·두 번째 열기는 지우기를 보내지 않는다. 푸시는 화면 갱신보다 먼저 간다."""
+    owner = login(client, OWNER)
+    for device_id in ("android-0001", "android-0003"):
+        body = {"device_id": device_id, "platform": "android", "push_token": f"tok-{device_id}"}
+        assert client.put("/api/devices", json=body, headers=owner).status_code == 204
+    push, hub = _FakePush(), _Hub()
+    order = []
+    push.on_send = lambda: order.append("push")
+    hub.on_broadcast = lambda: order.append("ui")
+    board = client.app.state.notices = NoticeBoard(client.app.state.db, push)
+    client.app.state.cc = FakeEngine()
+    w = CcWatcher(client.app.state.settings, client.app.state.db, hub, push, notices=board)
+    w.handle({"type": "event", "seq": 1, "session": 7, "kind": "turn_end", "data": {"status": "ok", "result": "끝"}})
+    client.portal.call(w.flush)
+    assert order == ["push", "push", "ui"]
+    push.sent.clear()
+    assert _screen(client, owner, "admin.cc/session", {"s": "8"}).status_code == 200
+    assert push.sent == []  # 다른 세션
+    assert _screen(client, owner, "admin.cc/session", {"s": "7", "pages": "2"}).status_code == 200
+    assert sorted(push.sent) == [("tok-android-0001", {"type": "notice_clear", "tag": "cc:7"}),
+                                 ("tok-android-0003", {"type": "notice_clear", "tag": "cc:7"})]
+    push.sent.clear()
+    assert _screen(client, owner, "admin.cc/session", {"s": "7"}).status_code == 200
+    assert push.sent == []  # 이미 지움
+
+
+def test_notice_cleared_when_linked_tf_decision_answered(client):
+    """그리핀 대화로 넘긴 tf 결정 요청이 답해지면(inbox에서 빠짐) 그 대화의 알림도 지운다. 답하지 않은 티켓은 그대로."""
+    owner = login(client, OWNER)
+    body = {"device_id": "android-0001", "platform": "android", "push_token": "tok-a"}
+    assert client.put("/api/devices", json=body, headers=owner).status_code == 204
+    push = _FakePush()
+    board = NoticeBoard(client.app.state.db, push)
+    owner_id = client.app.state.db.open().scalar(select(User.id).where(User.email == OWNER))
+    board.record(notice_payload({"kind": "turn_end", "session": 5, "data": {"status": "ok", "result": "x"}}), {owner_id})
+    board.link_tickets(["UP-1"], "cc:5")
+    client.portal.call(board.resolve_tickets, ["UP-2"])
+    assert push.sent == []
+    client.portal.call(board.resolve_tickets, ["UP-1"])
+    assert push.sent == [("tok-a", {"type": "notice_clear", "tag": "cc:5"})]
+
+
 class _FakePush:
     def __init__(self):
         self.sent = []
+        self.on_send = lambda: None
 
     async def send(self, token, data):
+        self.on_send()
         self.sent.append((token, data))
         return "sent"
 
@@ -799,8 +846,10 @@ class _FakePush:
 class _Hub:
     def __init__(self):
         self.sent: list[tuple[list[str], set | None]] = []
+        self.on_broadcast = lambda: None
 
     async def broadcast(self, payload, user_ids=None):
+        self.on_broadcast()
         self.sent.append((payload["topics"], user_ids))
 
 

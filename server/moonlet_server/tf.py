@@ -337,11 +337,12 @@ class TfWatcher:
     보내지 않는다 — 그리핀 쪽 푸시 하나만 간다(AR-32 4.2).
     """
 
-    def __init__(self, settings, db, hub, push: PushSender | None = None, cc=None):
+    def __init__(self, settings, db, hub, push: PushSender | None = None, cc=None, notices=None):
         self.settings = settings
         self.db = db
         self.hub = hub
         self.push = push
+        self.notices = notices  # notices.NoticeBoard — 해결된 알림 지우기
         self.cc = cc  # cc.EngineClient(그리핀 세션 엔진). None이면 그리핀 연결을 하지 않는다
         self.cli = TfCli(settings)
         self.tasks: dict[str, asyncio.Task] = {}
@@ -478,6 +479,8 @@ class TfWatcher:
                 log.warning("그리핀 세션 %s에 tf 소식을 넘기지 못해 tf 알림으로 둡니다: %s", sid, e)
                 continue
             linked.update(i["ticket"] for i in items)
+            if self.notices is not None:  # 결정 요청이 답해지면 그 대화의 알림도 지운다(LEADER-512)
+                self.notices.link_tickets([i["ticket"] for i in items if i["kind"] == "decision"], f"cc:{sid}")
             log.info("그리핀 세션 %s ← tf %s", sid, ", ".join(i["ticket"] for i in items))
         return board, linked
 
@@ -540,6 +543,8 @@ class TfWatcher:
             for token in tokens:
                 result = await self.push.send(token, clear_payload(ticket))
                 log.info("tf 의견 요청 알림 지우기 %s %s → %s", node.id, ticket, result)
+        if self.notices is not None:
+            await self.notices.resolve_tickets(gone)
 
 
 CLOSED_STATUSES = ("done", "dropped", "cancelled")

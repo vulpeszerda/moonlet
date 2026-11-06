@@ -102,6 +102,12 @@ class MessageNotifier(private val context: Context) {
         NotificationManagerCompat.from(context).cancel("tf:$ticket", 0)
     }
 
+    /** 서버가 보낸 type=notice_clear: 해결된 건(어느 기기에서든 그 화면을 엶 등)의 범용 알림을 지운다. tag는 showNotice와 같다. */
+    fun clearNotice(data: Map<String, String>) {
+        val tag = data["tag"] ?: return
+        NotificationManagerCompat.from(context).cancel("notice:$tag", 0)
+    }
+
     private fun notify(tag: String, notification: Notification) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
