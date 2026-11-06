@@ -127,12 +127,39 @@ def test_rich_blocks_carry_runs_and_spacing():
     # 면 있는 블록(인용·표·코드)은 바깥 column이 띄운다 — 면 안쪽 여백은 그대로
     code = out[10]["children"][0]
     assert code["bg"] == "surface_container_highest" and code["padding"] == "md" and code["border"] == "line"
-    assert code["children"][0]["style"] == "body_medium"  # 인라인 코드와 비슷한 크기(DV-430)
+    assert next(n for n in walk([code]) if n.get("type") == "text")["style"] == "body_medium"  # 인라인 코드와 비슷한 크기(DV-430)
     marker = out[3]["children"][0]  # "1." 표시: 본문보다 옅은 색(DV-430)
     assert marker["color"] == "on_surface_variant" and marker["style"] == "body_large"
     assert md.blocks("# 큰 제목\n본문", rich=True)[0]["style"] == "headline_small"
     assert md.blocks("문단\n\n## 소제목", rich=True)[1]["padding"][0] == "xl"
     assert md.blocks("### 3. 조건부 확률", rich=True)[0]["font_weight"] == "bold"  # 굵기 대비(DV-455)
+
+
+def _copied(value: str) -> list[str]:
+    """rich 코드 블록 복사 버튼이 실은 글들(나온 차례)."""
+    return [n["click"]["text"] for n in walk(md.blocks(value, rich=True))
+            if n.get("type") == "icon" and (n.get("click") or {}).get("type") == "copy"]
+
+
+def test_code_block_copy_button():
+    """LEADER-561: 펜스 코드 블록 오른쪽 위에 복사 아이콘 — 누르면 블록 글 전체가 클립보드로."""
+    assert _copied(SAMPLE) == ['cron = "10 * * * *"']
+    assert _copied("```python\nimport os\n\nprint(os.getcwd())\n```") == ["import os\n\nprint(os.getcwd())"]
+    # 셸: $ 줄만 프롬프트를 떼고(출력 줄은 뺀다). $가 없는 셸 블록은 그대로
+    assert _copied("```console\n$ cd client\n$ ./gradlew build\nBUILD SUCCESSFUL\n```") == ["cd client\n./gradlew build"]
+    assert _copied("```bash\nuv run pytest\n```") == ["uv run pytest"]
+    assert _copied("```\n$ ls\n```") == ["$ ls"]  # 태그 없는 블록은 셸인지 모르니 그대로
+    # 숨김: 트리 그림·빈 블록
+    assert _copied("```\nserver/\n├── app\n└── tests\n```") == []
+    assert _copied("```\n\n```") == []
+    # 옛 앱(rich 아님)에는 붙이지 않는다
+    assert not [n for n in walk(md.blocks("```\nls\n```")) if n.get("type") == "icon"]
+
+
+def test_code_block_copy_on_real_answers():
+    """실제 그리핀 답 모양(화면 스냅샷 세션 6 답)에서: 일반·셸 블록엔 버튼, 트리 그림엔 없음."""
+    from cc_fixtures import MD_ANSWER
+    assert _copied(MD_ANSWER) == ["cd server && uv run pytest", "cd client\n./gradlew :shared:ui:jvmTest"]
 
 
 def test_rich_table_looks_like_claude_app():

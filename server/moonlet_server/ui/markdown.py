@@ -12,7 +12,7 @@ from typing import Any
 
 from urllib.parse import parse_qsl, urlparse
 
-from .nodes import SPACE, Node, button, column, divider, navigate, open_url, row, text
+from .nodes import SPACE, Node, button, column, copy, divider, icon, navigate, open_url, row, text
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _BULLET = re.compile(r"^(\s*)[-*+]\s+(.*)$")
@@ -188,6 +188,21 @@ _GAP_LIST = "md"
 _GAP = "md"
 
 
+_SHELL = frozenset({"bash", "sh", "zsh", "shell", "console", "shell-session"})
+_TREE = re.compile(r"[├└│┌┐┘┬┴┼]")  # 트리·상자 그림 — 설명용이라 붙여 넣을 일이 없다
+
+
+def code_copy_text(lang: str, code: list[str]) -> str | None:
+    """코드 블록 복사 버튼에 실을 글(LEADER-561). 복사할 만하지 않으면(빈 블록·트리 그림) None.
+    셸 블록에 `$ ` 프롬프트 줄이 있으면 그 줄들만 프롬프트를 떼고 싣는다 — 나머지는 명령의 출력이다."""
+    body = "\n".join(code).strip("\n")
+    if not body.strip() or _TREE.search(body):
+        return None
+    if lang.lower() in _SHELL and (cmds := [ln.lstrip()[2:] for ln in code if ln.lstrip().startswith("$ ")]):
+        return "\n".join(cmds)
+    return body
+
+
 def blocks(value: str, link_spans: bool = False, rich: bool = False) -> list[Node]:
     """마크다운 → 노드 목록. link_spans(렌더러 10 앱만): 링크를 블록 아래 버튼 대신 글 안에서 색으로 칠하고 누르게 한다.
     rich(렌더러 11 앱만, DV-411): 글자 꾸밈(굵게·기울임·인라인 코드·링크)을 runs로 싣고, 블록 위 간격을 padding에 넣는다
@@ -269,7 +284,13 @@ def blocks(value: str, link_spans: bool = False, rich: bool = False) -> list[Nod
                 code.append(lines[i])
                 i += 1
             if rich:  # 인라인 코드(본문의 0.85배 ≈ 14)와 같은 크기, 얇은 테두리(Discord처럼 — DV-430)
-                block = column(text("\n".join(code), style="body_medium", font="mono"), bg="surface_container_highest",
+                body = text("\n".join(code), style="body_medium", font="mono")
+                if (copied := code_copy_text(stripped[3:].strip(), code)) is not None:  # 오른쪽 위 복사(LEADER-561)
+                    body = row(column(body, weight=1),
+                               icon("content_copy", size="m", color="text_muted", description="코드 복사",
+                                    click=copy(copied, "코드를 복사했어요")),
+                               spacing="sm", align="top", width="fill")
+                block = column(body, bg="surface_container_highest",
                                radius="sm", border="line", padding="md", width="fill")
                 emit(block)
             else:

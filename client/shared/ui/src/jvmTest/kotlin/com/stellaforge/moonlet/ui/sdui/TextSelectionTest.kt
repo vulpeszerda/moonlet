@@ -125,6 +125,28 @@ class TextSelectionTest {
     }
 
     @Test
+    fun codeBlockCopyIconCopiesWholeBlock() {
+        // 그리핀 답 코드 블록(서버 markdown.blocks rich, LEADER-561): 오른쪽 위 복사 아이콘. 셸은 $ 줄만 프롬프트를 떼고 싣는다
+        val block = node(
+            """
+            {"type": "column", "bg": "surface_container_highest", "radius": "sm", "border": "line", "padding": "md", "width": "fill",
+             "children": [{"type": "row", "spacing": "sm", "align": "top", "width": "fill", "children": [
+               {"type": "column", "weight": 1, "children": [
+                 {"type": "text", "text": "${'$'} cd client\n${'$'} ./gradlew build\nBUILD SUCCESSFUL", "style": "body_medium", "font": "mono"}]},
+               {"type": "icon", "name": "content_copy", "path": "M0,0h24v24H0z", "size": "m", "color": "text_muted",
+                "description": "코드 복사", "click": {"type": "copy", "text": "cd client\n./gradlew build", "message": "코드를 복사했어요"}}]}]}
+            """,
+        )
+        Scene(block).run {
+            press(Offset(30f, 20f), holdMillis = 50)    // 코드 글자: 아무 명령도 없다(고르기만)
+            press(Offset(336f, 22f), holdMillis = 50)   // 오른쪽 위 아이콘
+            close()
+            assertEquals(listOf("copy"), ran)
+            assertEquals(listOf("cd client\n./gradlew build"), copyTexts)
+        }
+    }
+
+    @Test
     fun messageTextSelectableAndRowStillOpens() {
         // 메시지 화면(알림센터): tf 알림은 눌러서 열고, 앱 업데이트 알림은 열 곳이 없다(NativeSnapshotTest와 같은 데이터)
         val inbox = listOf(
@@ -165,10 +187,16 @@ class TextSelectionTest {
         constructor(node: JsonObject) : this({ scope -> BodyItem(node, scope) })
 
         val ran = mutableListOf<String>()
+        val copyTexts = mutableListOf<String>()  // copy 명령이 실은 글
         private val clipboard = FakeClipboard()
         private var t = 0L
         private val scope = RenderScope(baseUrl = "https://m.example", form = mutableStateMapOf(),
-                                        onCommands = { cmds -> cmds.forEach { ran += it["type"]!!.jsonPrimitive.content } },
+                                        onCommands = { cmds ->
+                                            cmds.forEach {
+                                                ran += it["type"]!!.jsonPrimitive.content
+                                                if (it.str("type") == "copy") copyTexts += it.str("text")!!
+                                            }
+                                        },
                                         onEdit = { _, _ -> }, onUnknown = {})
         private val scene = ImageComposeScene(360, 640, Density(1f)) {
             CompositionLocalProvider(LocalClipboard provides clipboard) { MoonletTheme { content(scope) } }

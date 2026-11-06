@@ -151,6 +151,18 @@ MD_ANSWER = """원인은 두 가지가 섞여 있는 것 같아요.
 cd server && uv run pytest
 ```
 
+```console
+$ cd client
+$ ./gradlew :shared:ui:jvmTest
+BUILD SUCCESSFUL in 41s
+```
+
+```
+server/
+├── moonlet_server/
+└── tests/
+```
+
 자세한 건 [CLAUDE.md](https://github.com/vulpeszerda/moonlet/blob/main/CLAUDE.md)를 보세요."""
 # 보관(DV-437): 세션 3의 worktree에는 커밋 안 한 변경이 있고(지우기 막힘), 세션 7은 깨끗한 worktree(지우기 됨).
 # 세션 7도 목록(SESSIONS)에는 넣지 않는다 — 목록 그림을 바꾸지 않게.
