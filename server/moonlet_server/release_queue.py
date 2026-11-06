@@ -4,8 +4,9 @@ moonlet tf(DV)는 클라이언트 머지를 바로 배포하지 않고 30분 조
 '배포 상태' 화면이 보이고, 집주인은 '지금 배포'로 기다리지 않고 배포를 요청한다(ui/screens/releases.py).
 
 기준은 DV의 배포 판단(dvops.py release-due)과 같다:
-  - 앱마다 마지막 게시 = `client/apps/<앱>/version.properties`를 바꾼 마지막 커밋(배포 스크립트가 올린 버전 PR).
-  - 그 뒤 `client/apps/<앱>`·`client/shared`를 바꾼 커밋(시험 코드만 바꾼 것은 뺀다).
+  - 릴리스 플랫폼(android·desktop=macOS·windows)마다 마지막 게시 = 그 버전 파일(VERSION_FILES)을 바꾼 마지막 커밋
+    (배포 스크립트가 올린 버전 PR). Mac·Windows는 같은 코드(`client/apps/desktop`)를 따로 게시한다(LEADER-551).
+  - 그 뒤 그 앱 코드·`client/shared`를 바꾼 커밋(시험 코드만 바꾼 것은 뺀다).
 운영 서버는 배포 클론(`~/srv/moonlet/app`)에서 돈다. 서버 반영은 서버 PR이 있을 때만 하므로 클론의 origin/main은
 클라이언트만 바꾼 머지를 모른다. 그래서 `git fetch origin main`(원격 추적 ref만 바꾸고 작업 트리·브랜치는 그대로)으로 맞추고,
 FETCH_SECONDS 안에는 다시 하지 않는다. fetch가 실패하면 마지막으로 아는 origin/main으로 보이고 그렇다고 알린다.
@@ -20,13 +21,19 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-APPS = {"android": "Android", "desktop": "데스크톱"}
+APPS = {"android": "Android", "desktop": "데스크톱(Mac)", "windows": "데스크톱(Windows)"}
+SOURCES = {"android": "android", "desktop": "desktop", "windows": "desktop"}  # 릴리스 플랫폼 → client/apps/<앱>
+MAC_FILE = "client/apps/desktop/version.properties"
+VERSION_FILES = {"android": "client/apps/android/version.properties", "desktop": MAC_FILE,
+                 "windows": "client/apps/desktop/version-windows.properties"}
 FETCH_SECONDS = 60
 GIT_TIMEOUT = 15
 
 
-def _paths(app: str) -> list[str]:
-    return [f"client/apps/{app}", "client/shared", ":(exclude,glob)**/src/*Test/**"]
+def _paths(platform: str) -> list[str]:
+    # 버전 파일만 바꾼 커밋(버전 PR, Windows 파일을 만든 커밋)은 앱에 실리는 변경이 아니다
+    return [f"client/apps/{SOURCES[platform]}", "client/shared", ":(exclude,glob)**/src/*Test/**",
+            ":(exclude,glob)client/apps/*/version*.properties"]
 
 
 @dataclass(frozen=True)
@@ -71,15 +78,24 @@ class ReleaseQueue:
             self._fetched_at = time.monotonic()
             return self._fetch_ok
 
+    def last_release(self, platform: str) -> str:
+        """그 플랫폼을 마지막으로 게시한 커밋(없으면 ""). Windows 버전 파일은 Mac과 나눌 때(LEADER-551) 새로 생겼다 —
+        만든 커밋 말고는 아직 바뀐 적이 없으면, 나누기 전 두 OS가 함께 쓰던 Mac 버전 파일의 그 시점 마지막 게시를 쓴다."""
+        file = VERSION_FILES[platform]
+        if platform == "windows" and not self._git("log", "-1", "--format=%H", "--diff-filter=M", "origin/main", "--", file).strip():
+            added = self._git("log", "-1", "--format=%H", "--diff-filter=A", "origin/main", "--", file).strip()
+            return self._git("log", "-1", "--format=%H", added or "origin/main", "--", MAC_FILE).strip()
+        return self._git("log", "-1", "--format=%H", "origin/main", "--", file).strip()
+
     def pending(self) -> Queue | None:
-        """None이면 볼 수 없음(저장소 없음·git 실패). 커밋은 최신순, 두 앱에 다 실리면 한 줄."""
+        """None이면 볼 수 없음(저장소 없음·git 실패). 커밋은 최신순, 여러 플랫폼에 실리면 한 줄(apps에 그 플랫폼들)."""
         if self.repo is None:
             return None
         fetched = self._fetch()
         try:
             found: dict[str, Change] = {}
             for app in APPS:
-                last = self._git("log", "-1", "--format=%H", "origin/main", "--", f"client/apps/{app}/version.properties").strip()
+                last = self.last_release(app)
                 if not last:
                     continue
                 out = self._git("log", "--format=%H%x00%ct%x00%s", f"{last}..origin/main", "--", *_paths(app))

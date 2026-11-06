@@ -55,11 +55,11 @@ def test_pending_fetches_and_counts_client_changes_since_last_release(repos):
     q = ReleaseQueue(str(deploy))
     got = q.pending()
     assert got.fetched
-    # Android: 0.1.2 게시 뒤 #4·#5, 데스크톱: 1.0.1 게시 뒤 '앞선 변경'·#4. 시험·서버만 바꾼 것은 없다
+    # Android: 0.1.2 게시 뒤 #4·#5, 데스크톱(Mac·Windows 모두 1.0.1): 1.0.1 게시 뒤 '앞선 변경'·#4. 시험·서버만 바꾼 것은 없다
     assert [(c.subject, c.apps) for c in got.changes] == [
         ("Android만 고침 (#5)", ("android",)),
-        ("공통 화면 고침 (#4)", ("android", "desktop")),
-        ("이미 배포된 것보다 앞선 변경", ("desktop",)),
+        ("공통 화면 고침 (#4)", ("android", "desktop", "windows")),
+        ("이미 배포된 것보다 앞선 변경", ("desktop", "windows")),
     ]
     # 배포 클론의 작업 트리·브랜치는 그대로(fetch만)
     assert git(deploy, "rev-parse", "HEAD") != git(deploy, "rev-parse", "origin/main")
@@ -70,6 +70,31 @@ def test_pending_fetches_and_counts_client_changes_since_last_release(repos):
     git(dev, "push", "-q", "origin", "main")
     q._fetched_at = 0
     assert [c.apps for c in q.pending().changes] == [("android",), ("android",)]
+
+
+def test_mac_and_windows_are_released_separately(repos):
+    """LEADER-551: Windows 버전 파일을 만든 뒤로는 Mac 게시가 Windows 대기를 지우지 않고, 그 반대도 같다."""
+    dev, deploy = repos
+    q = ReleaseQueue(str(deploy))
+    push = lambda: (git(dev, "push", "-q", "origin", "main"), setattr(q, "_fetched_at", 0))
+    desktop = lambda: [c.subject for c in q.pending().changes if "desktop" in c.apps]
+    windows = lambda: [c.subject for c in q.pending().changes if "windows" in c.apps]
+
+    # 나누는 커밋(Windows 파일을 만듦)은 게시가 아니다 — Windows는 나누기 전 함께 쓰던 1.0.1 게시부터 센다
+    commit(dev, "client/apps/desktop/version-windows.properties", "Mac·Windows 배포 나누기 (#8)")
+    push()
+    assert windows() == desktop() == ["공통 화면 고침 (#4)", "이미 배포된 것보다 앞선 변경"]
+
+    # Mac만 게시(Windows 빌드 실패) — Windows 대기는 남는다
+    commit(dev, "client/apps/desktop/version.properties", "데스크톱 Mac 1.0.2 게시 (#9)")
+    push()
+    assert desktop() == [] and windows() == ["공통 화면 고침 (#4)", "이미 배포된 것보다 앞선 변경"]
+
+    # 새 데스크톱 변경 뒤 Windows만 게시 — 이번엔 Mac 대기만 남는다
+    commit(dev, "client/apps/desktop/src/main/D.kt", "데스크톱 고침 (#10)")
+    commit(dev, "client/apps/desktop/version-windows.properties", "데스크톱 Windows 1.0.2 게시 (#11)")
+    push()
+    assert desktop() == ["데스크톱 고침 (#10)"] and windows() == []
 
 
 def test_pending_without_network_uses_last_known_main(repos, tmp_path):
@@ -136,7 +161,7 @@ def test_waiting_list_for_everyone_and_flush_button_only_for_owner(app_env):
         assert "배포를 기다리는 변경" in [n.get("title") for n in nodes if n.get("type") == "section"]
         items = [n for n in nodes if n.get("type") == "list_item" and "머지" in (n.get("overline") or "")]
         assert [i["headline"] for i in items] == ["Android만 고침 (#5)", "공통 화면 고침 (#4)", "이미 배포된 것보다 앞선 변경"]
-        assert items[1]["overline"].endswith("머지 · Android · 데스크톱")
+        assert items[1]["overline"].endswith("머지 · Android · 데스크톱(Mac) · 데스크톱(Windows)")
     buttons = lambda h: [n for n in _walk(_screen(client, h)["body"]) if n.get("type") == "button"]
     assert buttons(family) == []
     [btn] = buttons(owner)
