@@ -60,6 +60,8 @@ class EngineConfig:
     codex_bin: str = "/opt/homebrew/bin/node /opt/homebrew/bin/codex"
     # grok·Codex가 쓰면 턴을 끊는 tf 인스턴스 상태 폴더(UP-193 B — tf 지시가 확인 카드 없이 나가지 않게)
     tf_state_dir: Path = HOME / "workspace/moonlet/.taskforce"
+    # OpenCode 세션(UP-197, DV-470). npm 전역 설치(opencode-ai). 모델·키는 OpenRouter 채팅 것을 같이 쓴다.
+    opencode_bin: str = "/opt/homebrew/bin/opencode"
 
     @classmethod
     def from_env(cls) -> "EngineConfig":
@@ -82,6 +84,7 @@ class EngineConfig:
         c.tmux_server = os.environ.get("MOONLET_CC_TMUX_SERVER") or c.tmux_server
         c.grok_bin = os.environ.get("MOONLET_CC_GROK_BIN") or c.grok_bin
         c.codex_bin = os.environ.get("MOONLET_CC_CODEX_BIN") or c.codex_bin
+        c.opencode_bin = os.environ.get("MOONLET_CC_OPENCODE_BIN") or c.opencode_bin
         return c
 
     @property

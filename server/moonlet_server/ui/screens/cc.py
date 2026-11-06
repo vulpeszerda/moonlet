@@ -163,6 +163,14 @@ def is_claude(s: dict) -> bool:
     return backend_of(s) == "claude"
 
 
+def is_opencode(s: dict) -> bool:
+    """OpenCode 세션(UP-197): 레포에서 도는 에이전트인데 모델은 OpenRouter 것 — 모델은 OpenRouter 고르기 화면으로."""
+    return backend_of(s) == "opencode"
+
+
+AUTO_APPROVE = {"grok": "grok · 자동 승인", "codex": "Codex · 자동 승인", "opencode": "OpenCode · 자동 승인"}  # 세션 머리 줄(UP-193·UP-199)
+
+
 def is_shell(s: dict) -> bool:
     """bash 세션: 한 메시지 = 명령 하나, 파일을 받지 않는다(AR-34 4.9)."""
     return backend_of(s) == "bash"
@@ -1444,6 +1452,10 @@ def plus_menu(s: dict) -> list[dict]:
         return [card(icon_item("시스템 프롬프트", "edit", supporting=(s.get("system_prompt") or "기본").split("\n", 1)[0][:60],
                                action=navigate("admin.cc/options", s=s["id"]), more=True),
                      padding="none", spacing="none")]
+    if is_opencode(s):  # 엔진은 보여 주기만(바꾸려면 새 세션, Leader 결정 DV-470) · 모델은 입력창 칩
+        where = f"worktree · {s.get('branch') or ''}" if s.get("workspace") == "worktree" else "첫 턴에 새 worktree를 만들어요"
+        return [card(icon_item("엔진", "computer", supporting=AUTO_APPROVE["opencode"]),
+                     icon_item("작업 위치", "account_tree", supporting=where), padding="none", spacing="none")]
     if not is_claude(s):
         return []
     where = {"worktree": f"worktree · {s.get('branch') or ''}", "main": "main(레포 폴더)"}.get(s.get("workspace"), "첫 파일 쓰기 때 물어요")
@@ -1454,6 +1466,8 @@ def options_label(s: dict) -> str:
     """세션 머리 줄 글. OpenRouter: '모델 deepseek-chat · 이 세션 $0.012 · 3.4천 토큰'(effort 없음)."""
     if is_chat(s):
         return f"모델 {s.get('model_name') or short_model(s.get('model'))} · {chat_usage(s)}"
+    if is_opencode(s):
+        return f"OpenCode · 모델 {s.get('model_name') or short_model(s.get('model'))}"
     if not is_claude(s):
         return backend_of(s)
     return f"모델 {s.get('model') or '기본'} · effort {s.get('effort') or '기본'}"
@@ -1464,6 +1478,7 @@ def options_row(s: dict) -> dict:
     label = options_label(s)
     return row(text(label, style="label_small", color="text_muted", weight=1),
                (is_claude(s) or is_chat(s)) and button("바꾸기", navigate("admin.cc/options", s=s["id"]), variant="text"),
+               is_opencode(s) and button("모델 바꾸기", navigate("admin.cc/models", b=backend_of(s), s=s["id"]), variant="text"),
                spacing="sm", align="center")
 
 
@@ -1597,9 +1612,8 @@ def session_screen(ctx: UiContext) -> dict:
     link = lambda path: open_url(file_link(secret, ctx.user.id, sid, path))  # noqa: E731
     url = lambda path: file_link(secret, ctx.user.id, sid, path)  # noqa: E731
     more = len(events) >= PAGE * pages and button("이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1), variant="text")
-    # Claude Code 밖의 레포 세션은 머리에 backend 이름, grok·Codex는 묻지 않고 실행한다는 것까지(AR-34 4.9, UP-193·UP-199)
-    who = (None if is_claude(s) else "grok · 자동 승인" if backend_of(s) == "grok"
-           else "Codex · 자동 승인" if backend_of(s) == "codex" else backend_of(s))
+    # Claude Code 밖의 레포 세션은 머리에 backend 이름, grok·Codex·OpenCode는 묻지 않고 실행한다는 것까지(AR-34 4.9, UP-193·UP-199)
+    who = None if is_claude(s) else AUTO_APPROVE.get(backend_of(s), backend_of(s))
     place = " · ".join(x for x in (who, s.get("repo_name"), where) if x)
     chat_s = is_chat(s)
     if chat_s:  # OpenRouter: 레포 자리에 모델 · 이 세션 비용·토큰(AR-33 4.8)
@@ -1627,9 +1641,10 @@ def session_screen(ctx: UiContext) -> dict:
         head = archived_card() if closed else row(
             text(options_label(s), style="label_small", color="text_muted", max_lines=1, weight=1),
             (claude_s or chat_s) and button("바꾸기", navigate("admin.cc/options", s=sid), variant="text"),
+            is_opencode(s) and button("모델 바꾸기", navigate("admin.cc/models", b=backend_of(s), s=sid), variant="text"),
             stoppable and not live and STOP, spacing="xs", align="center")
         last = next((speaker_of(e, None) for e in reversed(events) if e.get("kind") in SPEAKERS), None)
-        bot = (s.get("model_name") or short_model(s.get("model"))) if chat_s else "Claude" if claude_s else backend_of(s)
+        bot = (s.get("model_name") or short_model(s.get("model"))) if chat_s else "Claude" if claude_s else "OpenCode" if is_opencode(s) else backend_of(s)
         now = live and [last != bot and speaker_line(bot), live_card(live, stoppable, spans=True, rich=rich)]
         body = [head, chip, more, *history, *(now or []), *ask_cards]
     else:
@@ -1653,7 +1668,8 @@ def session_screen(ctx: UiContext) -> dict:
             attach=None if closed or shell_s else attach_picker(v),
             # OpenRouter 모델은 수백 개라 바텀시트 대신 찾기가 있는 고르기 화면으로
             tools=None if closed else [button(s.get("model_name") or short_model(s.get("model")),
-                                              navigate("admin.cc/models", b=backend_of(s), s=sid), variant="tonal")] if chat_s
+                                              navigate("admin.cc/models", b=backend_of(s), s=sid), variant="tonal")]
+            if chat_s or is_opencode(s)
             else [button(model_chip_label(s), model_sheet(s), variant="tonal"),
                   # 지금까지 얘기를 tf 지시로(AR-32 4.5) — 보내기 전 확인은 tf_send 카드가 한다
                   button("tf에 맡기기", call("tf_delegate"), variant="text")] if claude_s

@@ -186,6 +186,10 @@ BACKENDS = [
      "note": "OpenAI Codex 코딩 에이전트 · 묻지 않고 바로 실행해요(자동 승인) · 항상 새 worktree에서 해요 · "
              "선택지 카드·tf 도구가 없어요 · 글은 메시지 단위로 와요 · "
              "비밀 폴더·tf를 건드리면 턴을 끊지만 이미 읽은 뒤일 수 있어요 · 레포 내용이 OpenAI로 가요"},
+    {"name": "opencode", "label": "OpenCode", "pick": "repo", "agent": True, "options": ["model"],
+     "note": "OpenRouter 모델(기본 deepseek-chat)로 도는 OpenCode 코딩 에이전트 · 모델은 세션 입력창 칩에서 바꿔요 · "
+             "묻지 않고 바로 실행해요(자동 승인) · 항상 새 worktree에서 해요 · 선택지 카드·tf 도구는 없어요 · "
+             "비밀 폴더는 막고 건드리려 하면 턴을 끊어요 · 레포 내용이 OpenRouter와 모델 회사로 가요"},
     {"name": "openrouter", "label": "OpenRouter 채팅", "pick": "model", "agent": False,
      "note": "여러 회사의 AI 모델과 대화해요 · 파일 작업·tf 지시는 못 해요", "options": ["model", "system_prompt"]},
     {"name": "bash", "label": "bash", "pick": "repo", "agent": False,
@@ -208,6 +212,25 @@ GROK_EVENTS = [
     _ev(10, "user", {"text": "배포 키도 확인해 줘"}, 16),
     _ev(11, "tool", {"id": "g3", "name": "Bash", "summary": "ls ~/srv/moonlet/secrets"}, 16),
     _ev(12, "turn_end", {"status": "error", "error": "grok이 비밀 폴더 `/Users/stella/srv/moonlet/secrets`를 건드리려 해서 이 턴을 끊었어요"}, 16),
+]
+# OpenCode 세션(DV-470): grok처럼 처음부터 worktree · 모델은 OpenRouter id · 도구는 claude 이름 · 비용·토큰은 요약에(실제 엔진 이벤트 꼴, test_cc_opencode)
+OPENCODE_SESSION = {**_s(17, "체크리스트 정렬 고쳐 줘", "idle", "", 80, workspace="worktree", branch="moonlet/17"), "backend": "opencode",
+                    "model": "qwen/qwen3-coder", "model_name": "qwen3-coder", "cost_usd": 0.0041, "tokens": 15520,
+                    "context_tokens": 15400, "context_window": 262144}
+OPENCODE_EVENTS = [
+    _ev(1, "user", {"text": "체크리스트를 끝난 것이 아래로 가게 고쳐 줘"}, 17),
+    _ev(2, "notice", {"text": "worktree `/Users/stella/srv/moonlet/worktrees/moonlet/17`(브랜치 `moonlet/17`)에서 이어서 해요",
+                      "worktree": "/Users/stella/srv/moonlet/worktrees/moonlet/17"}, 17),
+    _ev(3, "turn_start", {"model": "qwen/qwen3-coder", "claude_session_id": "ses_e517…"}, 17),
+    _ev(4, "tool", {"id": "c1", "name": "Grep", "summary": "sorted\\("}, 17),
+    _ev(5, "tool_result", {"id": "c1", "ok": True, "summary": "server/moonlet_server/checklist.py:42"}, 17),
+    _ev(6, "tool", {"id": "c2", "name": "Edit", "summary": "/Users/stella/srv/moonlet/worktrees/moonlet/17/server/moonlet_server/checklist.py",
+                    "path": "/Users/stella/srv/moonlet/worktrees/moonlet/17/server/moonlet_server/checklist.py"}, 17),
+    _ev(7, "tool_result", {"id": "c2", "ok": True, "summary": "Edit applied successfully."}, 17),
+    _ev(8, "text", {"text": "정렬 기준에 **끝남 여부**를 먼저 넣어 끝난 항목이 아래로 가게 했어요."}, 17),
+    _ev(9, "turn_end", {"status": "ok", "result": "…", "model": "qwen/qwen3-coder", "cost_usd": 0.0041, "duration_ms": 6200,
+                        "usage": {"prompt_tokens": 15400, "completion_tokens": 120, "total_tokens": 15520},
+                        "context_tokens": 15400, "context_window": 262144}, 17),
 ]
 # bash 세션(AR-34 PR-3): 한 메시지 = 명령 하나. 출력은 코드 블록 text 이벤트, turn_end에 종료 코드·notify(backends/bash.py 꼴)
 BASH_SESSION = {**_s(15, "git status", "idle", "", 120), "backend": "bash", "context_tokens": None, "context_window": None}
@@ -292,7 +315,7 @@ class FakeEngine:
     def session(self, sid):
         self._go("session", sid)
         s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
-                              TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION] if s["id"] == sid), None)
+                              TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION, OPENCODE_SESSION] if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
         return {"session": s, "live": LIVE if s["status"] == "running" else None, "asks": ASKS.get(sid, [])}
@@ -327,6 +350,8 @@ class FakeEngine:
             return BASH_EVENTS[-limit:]
         if sid == 16:
             return GROK_EVENTS[-limit:]
+        if sid == 17:
+            return OPENCODE_EVENTS[-limit:]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)
@@ -377,4 +402,4 @@ class FakeEngine:
         self._go("set_options", sid, fields)
         if fields.get("effort") not in (None, "", "low", "medium", "high", "xhigh", "max"):
             raise EngineError("bad_effort", "effort는 low·medium·high·xhigh·max 중 하나예요", 400)
-        return next(s for s in [*SESSIONS, CHAT_SESSION] if s["id"] == sid)
+        return next(s for s in [*SESSIONS, CHAT_SESSION, OPENCODE_SESSION] if s["id"] == sid)

@@ -571,9 +571,9 @@ def test_upload_one_file_at_a_time_and_start_with_files_only(client):
     assert action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": ""}).status_code == 400
     # 새 세션 화면: 레포가 정해진 입력창(카드 + 파일 붙이기), 빈 세션 인사말
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()
-    # 레포에서 도는 backend 칩: Claude Code · grok · Codex · bash(AR-34 PR-3·4, DV-471). 레포는 정해져 있어 레포 칩은 없다
+    # 레포에서 도는 backend 칩: Claude Code · grok · Codex · OpenCode · bash(AR-34 PR-3·4, DV-471·470). 레포는 정해져 있어 레포 칩은 없다
     assert new["subtitle"] == "moonlet" and [[o["value"] for o in n["options"]] for n in walk(new) if n.get("type") == "chips"] == [
-        ["claude", "grok", "codex", "bash"]]
+        ["claude", "grok", "codex", "opencode", "bash"]]
     c = new["composer"]
     assert c["style"] == "card" and c["send"] == {"type": "call", "name": "start", "args": {"r": 1}}
     assert (c["attach"]["max"], c["attach"]["upload"], c["attach"]["accept"]) == (20, "upload", "any")
@@ -672,7 +672,7 @@ def test_repo_backend_chips_only_when_table_has_more(client):
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}).json()
     chips_ = next(n for n in walk(new) if n.get("type") == "chips")
     grok_note = next(b["note"] for b in BACKENDS if b["name"] == "grok")
-    assert [o["value"] for o in chips_["options"]] == ["claude", "grok", "codex", "bash"] and f"grok: {grok_note}" in _texts(new)
+    assert [o["value"] for o in chips_["options"]] == ["claude", "grok", "codex", "opencode", "bash"] and f"grok: {grok_note}" in _texts(new)
     assert "자동 승인" in grok_note and "xAI" in grok_note  # 화면에 자동 승인 알림(UP-193)
     codex_note = next(b["note"] for b in BACKENDS if b["name"] == "codex")
     assert f"Codex: {codex_note}" in _texts(new)  # 빠진 기능을 설명 줄에 알린다(UP-199 A)
@@ -709,6 +709,37 @@ def test_grok_session_screen_says_auto_approve_and_has_no_tf(client):
     assert "tf에 맡기기" not in _texts(s) and any("이 턴을 끊었어요" in t for t in _texts(s))
     assert not [x for x in fake.calls if x[0] == "tf_links"]
     assert action(client, owner, "admin.cc/session", "tf_delegate", params={"s": "16"}).status_code == 400
+
+
+def test_opencode_new_chip_and_session_screen(client):
+    """OpenCode(DV-470, UP-197·UP-199 A): 새 세션 칩 + 빠진 기능을 알리는 설명 줄 · 시작하면 backend만 싣는다(모델은 엔진 기본)
+    · 세션 부제 'OpenCode · 자동 승인' · 입력창 칩은 OpenRouter 모델 → 모델 고르기 · [+] 시트는 엔진을 보여 주기만(바꾸기 없음)
+    · tf 버튼·tf 칩 없음 · 첨부는 됨 · 모델 고르기에서 고르면 그 세션 PATCH."""
+    from cc_fixtures import BACKENDS
+
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    new = _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()
+    note = next(b["note"] for b in BACKENDS if b["name"] == "opencode")
+    assert f"OpenCode: {note}" in _texts(new) and "선택지 카드·tf 도구는 없어요" in note and "자동 승인" in note
+    action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "x", "backend": "opencode"})
+    assert ("create_session", 1, "x", [], {"backend": "opencode"}) in fake.calls
+    s = _screen(client, owner, "admin.cc/session", {"s": "17"}, "12").json()
+    assert "OpenCode · 자동 승인" in s["subtitle"]
+    c = s["composer"]
+    (chip,) = c["tools"]
+    assert chip["label"] == "qwen3-coder" and chip["action"] == {"type": "navigate", "route": "admin.cc/models",
+                                                                   "params": {"b": "opencode", "s": "17"}}
+    assert c.get("attach") is not None and "tf에 맡기기" not in _texts(s)
+    # [+] 시트: 엔진은 보여 주기만(바꾸기는 새 세션 화면에서만, Leader 결정) · 작업 위치. 모델은 입력창 칩에만(LEADER-506)
+    assert [(n["headline"], n.get("supporting"), n.get("action")) for box in c["menu"] for n in box["children"]] == [
+        ("엔진", "OpenCode · 자동 승인", None), ("작업 위치", "worktree · moonlet/17", None)]
+    assert not [x for x in fake.calls if x[0] == "tf_links"]
+    action(client, owner, "admin.cc/models", "pick", params={"s": "17", "b": "opencode"}, args={"model": "deepseek/deepseek-chat"})
+    assert ("set_options", 17, {"model": "deepseek/deepseek-chat"}) in fake.calls
+    old = _screen(client, owner, "admin.cc/session", {"s": "17"}, "10").json()  # 렌더러 10~11 머리 줄
+    assert "OpenCode · 모델 qwen3-coder" in _texts(old)
+    assert any(n.get("label") == "모델 바꾸기" and n["action"]["route"] == "admin.cc/models" for n in walk(old) if n.get("type") == "button")
 
 
 def test_file_link_expiry_and_signature():
