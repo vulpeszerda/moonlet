@@ -72,15 +72,16 @@ def test_t1_answered_with_background_bash(eng, repo, monkeypatch):
 
 
 def test_t2_limit_stops_only_that_job(eng, repo, tmp_path):
-    """T2: 답 뒤 기한이 지나면 그 작업만 stop_task → 끝 줄 → 짧은 result → stdin 닫힘, 턴 ok."""
+    """T2: 답 뒤 기한이 지나면 그 작업만 stop_task → 끝 줄(새 result 없음 — 진짜 claude와 같음, T0) → stop_grace 뒤 stdin 닫힘, 턴 ok."""
     sid = _start(eng, repo, "#bg:bash 코덱스 찾아 줘")
     _answered(eng, sid)
     eng.wait_idle(sid, 15)
     assert [x["request"] for x in _stdin(tmp_path)] == [{"subtype": "stop_task", "task_id": "bg1"}]
     assert any("백그라운드 명령 `find / -name codex`이 답 뒤 1초을 넘어 멈췄어요" in n for n in _notices(eng, sid))
     ends = [e for e in eng.events(sid) if e["kind"] == "turn_end"]
-    assert len(ends) == 1 and ends[0]["data"]["status"] == "ok" and ends[0]["data"]["result"] == "명령을 멈췄어요"
+    assert len(ends) == 1 and ends[0]["data"]["status"] == "ok" and ends[0]["data"]["result"] == "찾는 중이에요"
     assert eng.get("/v1/health")["background"] == 0
+    assert not any("프로세스를 끝냈어요" in n for n in _notices(eng, sid))  # 죽이지 않고 stdin을 닫아 끝냈다
 
 
 @pytest.mark.parametrize("mode", ["ignore", "error"])
