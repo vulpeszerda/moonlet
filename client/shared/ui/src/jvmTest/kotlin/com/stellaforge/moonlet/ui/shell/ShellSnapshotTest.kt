@@ -175,13 +175,14 @@ class ShellSnapshotTest {
             shots += Shot("edge-$name-dark-100", owner, menu, screen(dir, json), scrollPx = 120 * DENSITY, hidden = 1f, dark = true, bars = true)
         }
         val cc = screen(dir, "admin-cc-session")
-        // 그리핀 대화는 지난 대화를 올려 읽는 중(scrollUp)으로 그린다 — 맨 아래면 입력창 뒤가 목록 끝 여백이라 비칠 것이 없다.
-        // 입력창 뒤·제스처 바 뒤로 대화가 비쳐야 한다(DV-494).
-        for (h in HIDDEN) shots += Shot("edge-cc-$h", owner, "admin.cc", cc, hidden = h / 100f, bars = true, scrollUp = true)
-        shots += Shot("edge-cc-dark-0", owner, "admin.cc", cc, hidden = 0f, dark = true, bars = true, scrollUp = true)
-        shots += Shot("edge-cc-dark-100", owner, "admin.cc", cc, hidden = 1f, dark = true, bars = true, scrollUp = true)
-        for (h in listOf(0, 100)) shots += Shot("edge-cc-ime-$h", owner, "admin.cc", cc, hidden = h / 100f, bars = true, keyboard = true, scrollUp = true)
-        shots += Shot("edge-cc-ime-dark-0", owner, "admin.cc", cc, hidden = 0f, dark = true, bars = true, keyboard = true, scrollUp = true)
+        // 그리핀 대화는 지난 대화를 올려 읽는 중(scrollUp, 맨 위에서 160dp 내림)으로 그린다 — 맨 아래면 입력창 뒤가 목록 끝 여백이라
+        // 비칠 것이 없고, 맨 위면 앱 바 뒤가 빈다. 앱 바·상태 표시줄 뒤와 입력창·제스처 바 뒤로 대화가 비쳐야 한다(DV-494).
+        val up = 160 * DENSITY
+        for (h in HIDDEN) shots += Shot("edge-cc-$h", owner, "admin.cc", cc, hidden = h / 100f, bars = true, scrollUp = true, scrollPx = up)
+        shots += Shot("edge-cc-dark-0", owner, "admin.cc", cc, hidden = 0f, dark = true, bars = true, scrollUp = true, scrollPx = up)
+        shots += Shot("edge-cc-dark-100", owner, "admin.cc", cc, hidden = 1f, dark = true, bars = true, scrollUp = true, scrollPx = up)
+        for (h in listOf(0, 100)) shots += Shot("edge-cc-ime-$h", owner, "admin.cc", cc, hidden = h / 100f, bars = true, keyboard = true, scrollUp = true, scrollPx = up)
+        shots += Shot("edge-cc-ime-dark-0", owner, "admin.cc", cc, hidden = 0f, dark = true, bars = true, keyboard = true, scrollUp = true, scrollPx = up)
         // 앱 전용 화면(알림): 같은 틀·같은 목록 여백(ScreenContentPadding)
         val notices: @Composable () -> Unit = { Notices(owner, NOTICES + NOTICES.map { it.copy(id = it.id + "b") }) }
         for (h in listOf(0, 100)) shots += Shot("edge-notices-$h", owner, Menu.MESSAGES, null, title = "알림", native = notices, hidden = h / 100f, bars = true)
@@ -231,7 +232,7 @@ class ShellSnapshotTest {
             // 상단 바 색은 화면이 바탕(bg_grouped)·스크롤을 올린 뒤 바뀌며 움직인다(#181) — 프레임을 이어 그려 다 바뀐 뒤를 본다.
             for (frame in 0 until SETTLE_FRAMES) scene.render(frame * FRAME_NANOS)
             if (!shot.scrollUp) return scene.render(SETTLE_FRAMES * FRAME_NANOS)
-            runBlocking { lists.getValue(shot.name).scrollToItem(0) }
+            runBlocking { lists.getValue(shot.name).scrollToItem(0, shot.scrollPx) }
             for (frame in SETTLE_FRAMES until 2 * SETTLE_FRAMES) scene.render(frame * FRAME_NANOS)
             return scene.render(2 * SETTLE_FRAMES * FRAME_NANOS)
         } finally {
