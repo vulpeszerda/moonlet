@@ -9,7 +9,7 @@
 import logging
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Header, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -91,10 +91,18 @@ def _render(ctx: UiContext) -> dict[str, Any]:
 
 
 @router.post("/screen")
-def get_screen(body: ScreenRequest, user: CurrentUser, session: SessionDep, request: Request, version: UiVersion = 1) -> dict:
+def get_screen(
+    body: ScreenRequest, user: CurrentUser, session: SessionDep, request: Request, background: BackgroundTasks,
+    version: UiVersion = 1,
+) -> dict:
     # 이용 기록 미들웨어가 이 요청을 `request` 대신 화면 열기로 남긴다(params 값은 남기지 않는다).
     request.state.usage = ("screen", body.route, None)
-    return downgrade(_render(_context(body, user, session, request, version)), version)
+    out = downgrade(_render(_context(body, user, session, request, version)), version)
+    # 이 화면을 가리키는 알림이 떠 있으면 그 사람의 모든 기기에서 지운다(LEADER-512). 응답 뒤에 보낸다.
+    notices = getattr(request.app.state, "notices", None)
+    if notices is not None and notices.matches(user.id, body.route, body.params):
+        background.add_task(notices.seen, user.id, body.route, body.params)
+    return out
 
 
 @router.get("/badges")
