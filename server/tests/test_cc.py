@@ -102,6 +102,13 @@ def test_screens_with_engine_data(client):
     assert rows[1]["supporting"].startswith("기본 모델 · 컨텍스트 17% · ")
     assert [n["label"] for n in walk(rows[1]["trailing"]) if n.get("type") == "status"] == ["질문 대기"]
     assert rows[2]["action"] == {"type": "navigate", "route": "admin.cc/archive", "params": {"r": "1"}}
+    # DV-484: 밀어 보관 — 답을 만드는 중(세션 3)인 줄은 밀 수 없고(⋮로만), 질문 대기 줄은 확인 없이 보관 + [되돌리기]
+    assert "swipe" not in rows[0]
+    swipe = rows[1]["swipe"]
+    assert swipe["label"] == "보관" and swipe["icon"]["name"] == "archive"
+    assert swipe["action"] == {"type": "call", "name": "archive", "args": {"s": int(rows[1]["action"]["params"]["s"])}}
+    eff = action(client, owner, "admin.cc/repo", "archive", params={"r": "1"}, args=swipe["action"]["args"]).json()["effects"]
+    assert eff[0]["message"] == "보관했어요" and eff[0]["action"]["command"]["name"] == "reopen"
     menu = next(n for n in walk(rows[0]["trailing"]) if n.get("type") == "icon_button")["action"]  # 렌더러 12: [⋮] = 바텀시트
     assert menu["type"] == "sheet" and menu["title"] == "체크리스트 정렬이 이상해, 고쳐 줘"
     acts = [n["action"] for n in walk({"body": menu["body"]}) if n.get("type") == "list_item"]
@@ -945,6 +952,14 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             # 보관(DV-437): 목록 [⋮] → 메뉴 [보관하기](worktree 없음 = 확인 한 번) → 목록의 접힌 보관함 → 다시 시작
             row_ = next(n for n in walk(listing) if n.get("type") == "list_item" and n["headline"] == "#tool 읽어 줘")
             assert row_["trailing"]["children"][-1]["action"] == {"type": "navigate", "route": "admin.cc/menu", "params": {"s": str(sid)}}
+            # 밀어 보관(DV-484) → 목록에서 빠짐 → 알림의 [되돌리기]로 다시 열린 목록에
+            r = action(c, owner, "admin.cc/repo", "archive", params={"r": "1"}, args=row_["swipe"]["action"]["args"])
+            undo = r.json()["effects"][0]["action"]["command"]
+            assert eng.session(sid)["session"]["status"] == "closed"
+            listing = _screen(c, owner, "admin.cc/repo", {"r": "1"}).json()
+            assert "#tool 읽어 줘" not in [n["headline"] for n in walk(listing) if n.get("type") == "list_item" and n["headline"] != "보관함"]
+            assert action(c, owner, "admin.cc/repo", undo["name"], params={"r": "1"}, args=undo["args"]).status_code == 200
+            assert eng.session(sid)["session"]["status"] == "idle"
             menu = _screen(c, owner, "admin.cc/menu", {"s": str(sid)}).json()
             items = {n["headline"]: n["action"] for n in walk(menu) if n.get("type") == "list_item"}
             assert items["대화 링크 복사"] == {"type": "copy", "text": f"moonlet://admin.cc/session?s={sid}", "message": "대화 링크를 복사했어요"}

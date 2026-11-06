@@ -455,18 +455,20 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 private fun UiListItem(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val action = node.commands("action")
     val press = rememberPress(scope)
-    ListRow(
-        headline = node.str("headline").orEmpty(),
-        modifier = modifier.common(node, scope, fillWidthByDefault = true).pressing(press.busy),
-        supporting = node.str("supporting"),
-        overline = node.str("overline"),
-        leading = node.obj("leading")?.let { { UiNode(it, scope) } },
-        trailing = node.obj("trailing")?.let { { UiNode(it, scope) } },
-        large = node.str("size") == "large",
-        headlineColor = uiColor(node.str("color")) ?: Color.Unspecified,
-        headlineDecoration = textDecoration(node.str("decoration")),
-        onClick = if (action.isEmpty()) null else ({ press.click(action) }),
-    )
+    SwipeAction(node.obj("swipe"), scope) { // 렌더러 13: 밀어서 실행 · 우클릭 메뉴(DV-484)
+        ListRow(
+            headline = node.str("headline").orEmpty(),
+            modifier = modifier.common(node, scope, fillWidthByDefault = true).pressing(press.busy),
+            supporting = node.str("supporting"),
+            overline = node.str("overline"),
+            leading = node.obj("leading")?.let { { UiNode(it, scope) } },
+            trailing = node.obj("trailing")?.let { { UiNode(it, scope) } },
+            large = node.str("size") == "large",
+            headlineColor = uiColor(node.str("color")) ?: Color.Unspecified,
+            headlineDecoration = textDecoration(node.str("decoration")),
+            onClick = if (action.isEmpty()) null else ({ press.click(action) }),
+        )
+    }
 }
 
 @Composable

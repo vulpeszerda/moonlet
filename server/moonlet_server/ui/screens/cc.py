@@ -38,7 +38,7 @@ from ..markdown import blocks, inline, inline_links
 from ..nodes import (
     avatar, back, button, call, card, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_badge, icon_button,
     icon_item, image, image_picker, list_item, navigate, open_menu, open_url,
-    reload, row, screen, section, sheet, status, text, text_field, toast,
+    reload, row, screen, section, sheet, status, swipe_action, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 from . import tf as tf_ui
@@ -374,7 +374,16 @@ def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
         trailing=row(status(label, tone), icon_button("more_vert", menu_command(s, version), description="세션 메뉴"),
                      spacing="none", align="center"),
         action=navigate("admin.cc/session", s=s["id"]),
+        swipe=swipe_archive(s),
     )
+
+
+def swipe_archive(s: dict) -> dict | None:
+    """열린 세션 목록에서 밀어 보관(DV-484): 확인 없이 바로 보관하고, 알림의 [되돌리기]로 되돌린다. worktree는 남긴다(지우기는 ⋮).
+    답을 만드는 중(running·queued)인 세션은 밀어 보관하지 않는다 — 되돌려도 멈춘 턴은 돌아오지 않으니, 확인을 거치는 ⋮ 메뉴로만."""
+    if s["status"] in ("closed", "running", "queued"):
+        return None
+    return swipe_action("보관", "archive", call("archive", s=s["id"]))
 
 
 def archive_row(n: int, repo_id: int | None = None, backend: str | None = None) -> dict:
