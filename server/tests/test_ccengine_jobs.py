@@ -1,6 +1,6 @@
 """답 뒤 남은 백그라운드 작업(AR-35): "답 끝" 상태·종류별 기한·작업 하나 멈추기. 가짜 claude의 `#bg:` 시나리오로.
 
-시험에서는 bg_limit(답 뒤 백그라운드 명령 상한)·stop_grace(멈추기 뒤 끝 줄 기다림)를 1초로 줄인다.
+시험에서는 bg_limit(답 뒤 백그라운드 명령 상한)·stop_grace(멈추기 뒤 끝 줄 기다림)·echo_grace(되울림 기다림)를 1초로 줄인다.
 """
 
 import json
@@ -22,7 +22,7 @@ def cfg(tmp_path, monkeypatch):
     return EngineConfig(
         data_dir=tmp_path / "data/cc", token_file=tmp_path / "token", worktrees_dir=tmp_path / "worktrees",
         repo_root=tmp_path, forbidden_roots=[tmp_path / "srv"], claude_bin=f"{sys.executable} {FAKE}",
-        ask_timeout=10, ping_seconds=0.5, bg_limit=1.0, stop_grace=1.0,
+        ask_timeout=10, ping_seconds=0.5, bg_limit=1.0, stop_grace=1.0, echo_grace=1.0,
     )
 
 
@@ -152,3 +152,62 @@ def test_t6_unstoppable_with_long_job_does_not_kill(eng, repo, monkeypatch):
     assert eng.session(sid)["session"]["status"] == "running"
     eng.post(f"/v1/sessions/{sid}/stop")
     eng.wait_idle(sid)
+
+
+def test_parser_echo():
+    """`--replay-user-messages`의 되울림(isReplay)만 echo — 도구 결과 user 줄은 그대로."""
+    echo = {"type": "user", "isReplay": True, "message": {"role": "user", "content": [{"type": "text", "text": "다음"}]}}
+    assert parser.parse_line(json.dumps(echo)) == [("echo", {})]
+    tool = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}}
+    assert parser.parse_line(json.dumps(tool))[0][0] == "tool_result"
+
+
+def test_argv_replays_user_messages(eng, repo, tmp_path):
+    sid = _start(eng, repo, "#text 안녕")
+    eng.wait_idle(sid)
+    assert "--replay-user-messages" in fake_calls(tmp_path)[-1]["argv"]
+    assert len([e for e in eng.events(sid) if e["kind"] == "turn_end"]) == 1  # 첫 메시지 되울림으로 바로 끝(기다림 없음)
+
+
+def test_t7_message_after_answer_goes_to_stdin(eng, repo, tmp_path, monkeypatch):
+    """T7: 답 끝에 온 메시지는 대기열 대신 stdin으로. 말풍선 queued false, 되울림+result(작업 없음)면 턴 하나로 끝."""
+    monkeypatch.setenv("MOONLET_FAKE_CC_JOB_DONE", "60")
+    sid = _start(eng, repo, "#bg:workflow 조사해 줘")
+    _answered(eng, sid)
+    assert eng.engine.busy(sid) is False  # 답 끝은 tf 깨우기를 붙잡지 않는다
+    assert eng.post(f"/v1/sessions/{sid}/messages", {"text": "그동안 이것도 봐 줘"}) == {"queued": False}
+    assert eng.engine.pending.get(sid) is None
+    eng.wait_idle(sid, 10)
+    users = [x for x in _stdin(tmp_path) if x.get("type") == "user"]
+    assert [u["message"]["content"][0]["text"] for u in users] == ["그동안 이것도 봐 줘"]
+    bubble = [e for e in eng.events(sid) if e["kind"] == "user"][-1]
+    assert bubble["data"] == {"text": "그동안 이것도 봐 줘", "queued": False}
+    ends = [e for e in eng.events(sid) if e["kind"] == "turn_end"]
+    assert len(ends) == 1 and ends[0]["data"]["result"] == "이어서 답했어요"
+    assert len(fake_calls(tmp_path)) == 1  # 새 claude를 띄우지 않았다
+
+
+def test_t8_slash_message_after_answer_is_queued(eng, repo, tmp_path, monkeypatch):
+    """T8: `/` 메시지는 되울리지 않으니 바로 넣지 않고 대기열로."""
+    monkeypatch.setenv("MOONLET_FAKE_CC_JOB_DONE", "60")
+    sid = _start(eng, repo, "#bg:workflow 조사해 줘")
+    _answered(eng, sid)
+    assert eng.post(f"/v1/sessions/{sid}/messages", {"text": "/compact"}) == {"queued": True}
+    assert eng.engine.pending[sid] == ["/compact"]
+    assert not [x for x in _stdin(tmp_path) if x.get("type") == "user"]
+    eng.post(f"/v1/sessions/{sid}/stop")
+    eng.wait_idle(sid)
+
+
+def test_t9_no_echo_gives_up_after_grace(eng, repo, tmp_path, monkeypatch):
+    """T9: 되울림 없이 result만 오면 echo_grace 뒤 stdin을 닫고 알린다."""
+    monkeypatch.setenv("MOONLET_FAKE_CC_JOB_DONE", "60")
+    monkeypatch.setenv("MOONLET_FAKE_CC_NO_ECHO", "1")
+    sid = _start(eng, repo, "#bg:workflow 조사해 줘")
+    _answered(eng, sid)
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "이것도"})
+    assert eng.engine.busy(sid) is True  # 되울림을 기다리는 동안은 바쁘다
+    eng.wait_idle(sid, 10)
+    assert any("보낸 메시지가 처리됐는지 확인하지 못했어요" in n for n in _notices(eng, sid))
+    ends = [e for e in eng.events(sid) if e["kind"] == "turn_end"]
+    assert len(ends) == 1 and ends[0]["data"]["status"] == "ok"

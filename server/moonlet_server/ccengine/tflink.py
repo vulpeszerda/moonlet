@@ -247,7 +247,8 @@ class TfDesk:
 
     def _other_waking(self, sid: int) -> bool:
         self.waking = {x for x in self.waking if x in self.e.tasks and not self.e.tasks[x].done()}
-        return any(x != sid for x in self.waking)
+        # 답 끝으로 백그라운드 작업만 남은 세션은 깨우기를 붙잡지 않는다(AR-35 4.4)
+        return any(x != sid and self.e.busy(x) for x in self.waking)
 
     def fire(self, sid: int) -> str:
         items = self.buf.pop(sid, [])
