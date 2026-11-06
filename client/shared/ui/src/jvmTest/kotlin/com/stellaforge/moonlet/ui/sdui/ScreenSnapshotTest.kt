@@ -33,6 +33,7 @@ import com.stellaforge.moonlet.core.ui.skeletonOf
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.theme.ChatPalette
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlinx.serialization.json.Json
@@ -91,7 +92,7 @@ class ScreenSnapshotTest {
 
     /**
      * 렌더러 12 그리핀 장면(DV-432) — 다크, 폰 높이:
-     *   <이름>.plus.dark.phone.png  — 카드 입력창의 [+] 바텀시트(사진·파일 타일 + menu)
+     *   <이름>.plus.dark.phone.png  — 카드 입력창의 [+] 바텀시트(사진·파일 타일 + menu). 라이트는 <이름>.plus.phone.png
      *   <이름>.model.dark.phone.png — 입력창 모델 칩의 바텀시트
      *   <이름>.sheet.dark.phone.png — 화면에서 처음 나오는 다른 sheet 명령(세션 메뉴 등)
      *   <이름>.attach.dark.phone.png — 입력창에 사진 1 · 파일 1 · 올리는 중 1을 붙인 모습
@@ -102,9 +103,11 @@ class ScreenSnapshotTest {
         val card = composer?.str("style") == "card"
         if (card) {
             val menu = composer!!.objects("menu")
-            File(out, "$name.plus.dark.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, ThemeMode.DARK, overlay = "세션에 추가" to { scope ->
-                PlusSheetContent({}, {}, menu, scope)
-            })))
+            for ((suffix, mode) in listOf("dark." to ThemeMode.DARK, "" to ThemeMode.LIGHT)) {  // 라이트도(DV-455 — 집주인 기준 그림이 라이트)
+                File(out, "$name.plus.${suffix}phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, mode, overlay = "세션에 추가" to { scope ->
+                    PlusSheetContent({}, {}, menu, scope)
+                })))
+            }
             composer.objects("tools").firstOrNull()?.obj("action")?.takeIf { it.type == "sheet" }?.let { sheet ->
                 File(out, "$name.model.dark.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, ThemeMode.DARK, overlay = sheetOverlay(sheet))))
             }
@@ -202,8 +205,10 @@ class ScreenSnapshotTest {
             // 바텀시트(렌더러 12): 실제는 모달 창이라 장면에 안 잡히므로, 같은 면(SheetFrame)을 어두운 막 위 맨 아래에 그린다.
             overlay?.let { (title, content) ->
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.BottomCenter) {
-                    Surface(shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = MoonletTheme.colors.bg) {
-                        Column(Modifier.padding(top = 22.dp)) { SheetFrame(title, {}) { content(scope) } }
+                    ChatPalette(screen.isChat) {  // 실제처럼 그리핀 대화 위 시트는 대화 색으로(DV-455)
+                        Surface(shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = MoonletTheme.colors.bg) {
+                            Column(Modifier.padding(top = 22.dp)) { SheetFrame(title, {}) { content(scope) } }
+                        }
                     }
                 }
             }

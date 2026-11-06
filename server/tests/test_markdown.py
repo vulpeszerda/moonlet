@@ -122,7 +122,8 @@ def test_rich_blocks_carry_runs_and_spacing():
     assert not any("links" in n for n in texts)  # 링크는 runs url
     tops = [n["padding"][0] for n in out]
     # 배경(제목) · 문단 · 할 일 · 1. · LN · AU · 딸린 문장 · 2. · 인용 · 표 · 코드 · 구분선 · 끝.
-    assert tops == ["none", "xs", "md", "md", "sm", "sm", "sm", "sm", "md", "md", "md", "md", "md"]  # 목록 사이 sm(DV-430)
+    # 제목 아래 sm, 목록 사이 md(DV-430 sm → DV-455 Claude 앱처럼 반 줄쯤)
+    assert tops == ["none", "sm", "md", "md", "md", "md", "md", "md", "md", "md", "md", "md", "md"]
     # 면 있는 블록(인용·표·코드)은 바깥 column이 띄운다 — 면 안쪽 여백은 그대로
     code = out[10]["children"][0]
     assert code["bg"] == "surface_container_highest" and code["padding"] == "md" and code["border"] == "line"
@@ -131,3 +132,17 @@ def test_rich_blocks_carry_runs_and_spacing():
     assert marker["color"] == "on_surface_variant" and marker["style"] == "body_large"
     assert md.blocks("# 큰 제목\n본문", rich=True)[0]["style"] == "headline_small"
     assert md.blocks("문단\n\n## 소제목", rich=True)[1]["padding"][0] == "xl"
+    assert md.blocks("### 3. 조건부 확률", rich=True)[0]["font_weight"] == "bold"  # 굵기 대비(DV-455)
+
+
+def test_rich_table_looks_like_claude_app():
+    """DV-455: rich 표는 Claude 앱처럼 — 머리 칸 바탕 없이 굵게, 칸 글 body_medium, 줄 사이 선, 바깥 테두리."""
+    table = md.blocks("| 시나리오 | 확률 |\n|---|---|\n| 국지 도발 | **약 25%** |\n| 전면전 | 약 1% |", rich=True)[0]["children"][0]
+    assert table["border"] == "line"
+    head, line1, row1, line2, row2 = table["children"]
+    assert "bg" not in head and all(c["font_weight"] == "bold" for c in head["children"])
+    assert line1["type"] == line2["type"] == "divider"
+    assert [c["text"] for c in row2["children"]] == ["전면전", "약 1%"]
+    assert row1["children"][1]["runs"] == [{"text": "약 25%", "bold": True}] and row1["children"][1]["style"] == "body_medium"
+    # 옛 앱(rich 아님) 표는 그대로
+    assert md.blocks("| a | b |\n|---|---|\n| 1 | 2 |")[0]["children"][0]["bg"] == "surface_container_high"

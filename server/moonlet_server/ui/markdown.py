@@ -179,12 +179,12 @@ def rich_text(source: str, **props: Any) -> Node:
     return text("".join(p["text"] for p in parts), runs=parts if any(len(p) > 1 for p in parts) else None, **props)
 
 
-# 렌더러 11 블록 위 간격(rich): 문단 사이는 md, 제목 위는 넓게(xl), 제목 바로 아래는 좁게(xs), 목록 항목 사이는 sm
-# (xs는 여러 줄 항목끼리 붙어 보였다 — DV-430). 블록마다 위 간격을 padding으로 주고 바깥 세로 배치는 spacing="none"
+# 렌더러 11 블록 위 간격(rich): 문단 사이는 md, 제목 위는 넓게(xl), 제목 바로 아래는 좁게(sm), 목록 항목 사이는 md
+# (xs는 여러 줄 항목끼리 붙어 보였다 — DV-430. Claude 앱은 항목 사이를 반 줄쯤 띄운다 — DV-455). 블록마다 위 간격을 padding으로 주고 바깥 세로 배치는 spacing="none"
 # — 한 가지 spacing으로는 이 차이를 못 낸다.
-_GAP_AFTER_HEADING = "xs"
+_GAP_AFTER_HEADING = "sm"
 _GAP_HEADING = "xl"
-_GAP_LIST = "sm"
+_GAP_LIST = "md"
 _GAP = "md"
 
 
@@ -286,6 +286,16 @@ def blocks(value: str, link_spans: bool = False, rich: bool = False) -> list[Nod
             while i < len(lines) and lines[i].strip().startswith("|"):
                 rows.append(_cells(lines[i]))
                 i += 1
+            if rich:  # Claude 앱처럼(DV-455): 머리 칸은 바탕 없이 굵게, 칸 글은 본문 한 단계 아래(14), 줄마다 선, 넉넉한 칸 여백
+                cells = [row(*[para_text(c, style="body_medium", font_weight="bold", weight=1) for c in header],
+                             spacing="md", width="fill", padding=["md", "md"])]
+                for r in rows:
+                    cells.append(divider(color="line"))
+                    cells.append(row(*[para_text(c, style="body_medium", weight=1) for c in (r + [""] * len(header))[:len(header)]],
+                                     spacing="md", width="fill", padding=["md", "md"]))
+                emit(column(*cells, spacing="none", radius="sm", border="line", width="fill"),
+                     "\n".join(" ".join(r) for r in [header, *rows]))
+                continue
             table = [row(*[para_text(c, style="label_medium", font_weight="semibold", weight=1) for c in header],
                          spacing="sm", width="fill", padding=["sm", "sm"], bg="surface_container_high")]
             for r in rows:
@@ -306,9 +316,10 @@ def blocks(value: str, link_spans: bool = False, rich: bool = False) -> list[Nod
         elif m := _HEADING.match(stripped):
             flush_para(); flush_item()
             level = len(m.group(1))
-            if rich:  # 본문이 body_large(16)라 제목은 그보다 크게: # headline_small(24), ## title_large(22), ### 아래 title_medium(16, 굵게)
+            if rich:  # 제목은 본문보다 크고 굵게: # headline_small(24), ## title_large(22), ### 아래 title_medium
+                # (그리핀 대화 앱은 본문 17·title_medium 19로 그린다 — ChatPalette). 굵기는 Claude 앱처럼 모두 bold(DV-455).
                 emit(para_text(m.group(2), style=("headline_small", "title_large", "title_medium")[min(level, 3) - 1],
-                               font_weight="bold" if level == 1 else "semibold"), kind="heading")
+                               font_weight="bold"), kind="heading")
             else:
                 emit(text(inline(m.group(2)), style="title_medium" if level <= 2 else "title_small", font_weight="semibold",
                           padding=["xs", "none", "none", "none"]), m.group(2))

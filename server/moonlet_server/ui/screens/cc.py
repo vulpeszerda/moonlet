@@ -334,16 +334,21 @@ def menu_command(s: dict, version: int, from_session: bool = False) -> dict:
     return sheet(s.get("title") or f"세션 {s['id']}", *session_menu_items(s, sid_arg=not from_session))
 
 
+def sheet_icon(name: str) -> dict:
+    """시트 목록 줄 앞 아이콘: 둥근 면 위에(Claude 앱 '세션에 추가' 시트처럼 — DV-455, LEADER-494)."""
+    return row(icon(name, color="text"), bg="surface_raised", radius="full", padding="sm")
+
+
 def session_menu_items(s: dict, sid_arg: bool = False) -> list[dict]:
     """대화 링크 복사 · 보관하기 / 다시 시작. sid_arg: 목록 화면에서 부르면 액션 인자로 세션을 넘긴다."""
     closed = s["status"] == "closed"
     sid = {"s": s["id"]} if sid_arg else {}
     return [card(
         list_item("대화 링크 복사", supporting="다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
-                  leading=icon("link", color="text_muted"), action=copy_link(s["id"])),
-        list_item("다시 시작", supporting="보관함에서 꺼내 이 대화를 이어 가요", leading=icon("unarchive", color="text_muted"),
+                  leading=sheet_icon("link"), action=copy_link(s["id"])),
+        list_item("다시 시작", supporting="보관함에서 꺼내 이 대화를 이어 가요", leading=sheet_icon("unarchive"),
                   action=call("reopen", **sid)) if closed else
-        list_item("보관하기", supporting="턴을 멈추고 보관함으로 옮겨요. 대화는 남아요", leading=icon("archive", color="text_muted"),
+        list_item("보관하기", supporting="턴을 멈추고 보관함으로 옮겨요. 대화는 남아요", leading=sheet_icon("archive"),
                   action=archive_command(s, from_list=sid_arg)),
         padding="none", spacing="none",
     )]
@@ -1440,12 +1445,12 @@ def plus_menu(s: dict) -> list[dict]:
     OpenRouter는 작업 위치 대신 모델·시스템 프롬프트·비용."""
     if is_chat(s):
         return [
-            card(list_item("모델", supporting=s.get("model_name") or short_model(s.get("model")), leading=icon("chat", color="text_muted"),
+            card(list_item("모델", supporting=s.get("model_name") or short_model(s.get("model")), leading=sheet_icon("chat"),
                            trailing=icon("chevron_right", color="text_muted"), action=navigate("admin.cc/models", b=backend_of(s), s=s["id"])),
                  list_item("시스템 프롬프트", supporting=(s.get("system_prompt") or "기본").split("\n", 1)[0][:60],
-                           leading=icon("edit", color="text_muted"), trailing=icon("chevron_right", color="text_muted"),
+                           leading=sheet_icon("edit"), trailing=icon("chevron_right", color="text_muted"),
                            action=navigate("admin.cc/options", s=s["id"])),
-                 list_item("비용", supporting=chat_usage(s), leading=icon("computer", color="text_muted")),
+                 list_item("비용", supporting=chat_usage(s), leading=sheet_icon("computer")),
                  padding="none", spacing="none"),
             *session_menu_items(s),
         ]
@@ -1453,8 +1458,8 @@ def plus_menu(s: dict) -> list[dict]:
         return session_menu_items(s)
     where = {"worktree": f"worktree · {s.get('branch') or ''}", "main": "main(레포 폴더)"}.get(s.get("workspace"), "첫 파일 쓰기 때 물어요")
     return [
-        card(list_item("작업 위치", supporting=where, leading=icon("account_tree", color="text_muted")),
-             list_item("모델·노력", supporting=model_chip_label(s), leading=icon("computer", color="text_muted"),
+        card(list_item("작업 위치", supporting=where, leading=sheet_icon("account_tree")),
+             list_item("모델·노력", supporting=model_chip_label(s), leading=sheet_icon("computer"),
                        trailing=icon("chevron_right", color="text_muted"), action=model_sheet(s)),
              padding="none", spacing="none"),
         *session_menu_items(s),

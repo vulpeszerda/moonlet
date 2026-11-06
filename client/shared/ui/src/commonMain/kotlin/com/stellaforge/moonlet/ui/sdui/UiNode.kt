@@ -76,6 +76,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -259,13 +260,14 @@ private fun UiCard(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 
 @Composable
 private fun UiText(node: JsonObject, scope: RenderScope, modifier: Modifier) {
-    val accent = MoonletTheme.colors.accent
+    val link = MoonletTheme.colors.link
+    val underline = MoonletTheme.colors.linkUnderline
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest  // 코드 블록(markdown.py bg) 바탕과 같은 색
     val open: (String) -> Unit = { url -> scope.onCommands(listOf(openUrlCommand(url))) }
     val runs = node.objects("runs")
     val style = uiTextStyle(node.str("style")).let { if (node.str("font") == "mono") it.copy(fontFamily = FontFamily.Monospace) else it }
-    val text = if (runs.isNotEmpty()) richText(runs, accent, open)
-               else linkedText(node.str("text").orEmpty(), node.objects("links"), accent, open)
+    val text = if (runs.isNotEmpty()) richText(runs, link, underline, open)
+               else linkedText(node.str("text").orEmpty(), node.objects("links"), link, underline, open)
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     Text(
         text,
@@ -463,7 +465,9 @@ internal fun openUrlCommand(url: String): JsonObject =
  * 링크 글은 앞에서부터 차례로 찾고(같은 글이 여럿이면 처음 것), 못 찾은 링크는 건너뛴다.
  * 한글 줄바꿈 묶기([keepWords])는 조각마다 따로 한다 — 묶기 문자가 끼면 서버가 준 글과 위치가 어긋나므로.
  */
-internal fun linkedText(text: String, links: List<JsonObject>, linkColor: Color, onOpen: (String) -> Unit): AnnotatedString =
+internal fun linkedText(
+    text: String, links: List<JsonObject>, linkColor: Color, underline: Boolean = false, onOpen: (String) -> Unit,
+): AnnotatedString =
     buildAnnotatedString {
         var at = 0
         for (link in links) {
@@ -471,13 +475,17 @@ internal fun linkedText(text: String, links: List<JsonObject>, linkColor: Color,
             val url = link.str("url") ?: continue
             val start = text.indexOf(label, at).takeIf { it >= 0 } ?: continue
             append(text.substring(at, start).keepWords())
-            withLink(LinkAnnotation.Clickable(url, TextLinkStyles(SpanStyle(color = linkColor))) { onOpen(url) }) {
+            withLink(LinkAnnotation.Clickable(url, TextLinkStyles(linkSpan(linkColor, underline))) { onOpen(url) }) {
                 append(label.keepWords())
             }
             at = start + label.length
         }
         append(text.substring(at).keepWords())
     }
+
+/** 링크 글자 꾸밈: 색, [underline]이면 밑줄(그리핀 대화 — Claude 앱처럼, DV-455). */
+private fun linkSpan(color: Color, underline: Boolean) =
+    SpanStyle(color = color, textDecoration = if (underline) TextDecoration.Underline else null)
 
 private val NARROW_NO_BREAK_SPACE = Char(0x202F)
 private val NO_BREAK_SPACE = Char(0x00A0)
@@ -508,7 +516,7 @@ private fun codeChunk(raw: String): String = buildString {
  * 인라인 코드는 한 덩어리로 줄바꿈한다(`/mcp`가 `/`에서 갈리지 않게) — 글자 사이 WORD JOINER, 띄어쓰기는 줄바꿈 없는 띄어쓰기.
  * 양옆 여백은 본문 글꼴의 좁은 줄바꿈 없는 띄어쓰기 — 고정폭 글꼴은 얇은 띄어쓰기도 한 칸 너비로 그려 여백이 커진다(DV-430).
  */
-internal fun richText(runs: List<JsonObject>, linkColor: Color, onOpen: (String) -> Unit): AnnotatedString =
+internal fun richText(runs: List<JsonObject>, linkColor: Color, underline: Boolean = false, onOpen: (String) -> Unit): AnnotatedString =
     buildAnnotatedString {
         for (run in runs) {
             val raw = run.str("text") ?: continue
@@ -531,7 +539,7 @@ internal fun richText(runs: List<JsonObject>, linkColor: Color, onOpen: (String)
                 }
             }
             if (url != null) {
-                withLink(LinkAnnotation.Clickable(url, TextLinkStyles(style.merge(SpanStyle(color = linkColor)))) { onOpen(url) }) { withStyle(style) { body() } }
+                withLink(LinkAnnotation.Clickable(url, TextLinkStyles(style.merge(linkSpan(linkColor, underline)))) { onOpen(url) }) { withStyle(style) { body() } }
             } else {
                 withStyle(style) { body() }
             }
