@@ -2,7 +2,7 @@
 
   POST /api/usage/events  {"events":[{"name","at","target","detail","status","ms"}…]}  → 204
   X-Moonlet-Client: <platform>/<versionCode>/<deviceId>
-앱 이벤트 3개만 받고, 모르는 이름·형식이 틀린 이벤트는 조용히 버린다(앱이 새 이벤트를 먼저 보내도 깨지지 않게).
+앱 이벤트 4개만 받고, 모르는 이름·형식이 틀린 이벤트는 조용히 버린다(앱이 새 이벤트를 먼저 보내도 깨지지 않게).
 """
 
 from datetime import UTC, datetime, timedelta
@@ -16,7 +16,8 @@ from ..usage import SAFE_TEXT, UsageRecorder, naive_utc, parse_client_header
 
 router = APIRouter(prefix="/api/usage", tags=["usage"])
 
-APP_EVENTS = {"app_start", "screen_time", "client_error"}
+# net_route: 주소 고르기 측정(AR-36 9절) — target = lan·public, detail = probe·update, status 200·0, ms 왕복 시간.
+APP_EVENTS = {"app_start", "screen_time", "client_error", "net_route"}
 MAX_EVENTS = 100
 # 앱이 준 시각이 이보다 오래됐거나 미래면 받은 시각으로 바꾼다(기기 시계가 틀린 경우).
 MAX_AGE = timedelta(days=7)

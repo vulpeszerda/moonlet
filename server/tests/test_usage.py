@@ -78,6 +78,23 @@ def test_app_events_are_filtered_by_name_and_shape(client):
     assert abs(got[0].at - now.replace(tzinfo=None)) < timedelta(seconds=1)
 
 
+def test_net_route_events_are_stored(client):
+    # 앱 ServerRoute 확인 한 번 = LAN·공개 두 줄, 업데이트 내려받기 한 줄(MoonletCore.trackProbe·onDownloaded)
+    owner = login(client, OWNER)
+    events = [
+        {"name": "net_route", "target": "lan", "detail": "probe", "status": 200, "ms": 12},
+        {"name": "net_route", "target": "public", "detail": "probe", "status": 0},
+        {"name": "net_route", "target": "lan", "detail": "update", "ms": 3400},
+    ]
+    assert client.post("/api/usage/events", json={"events": events}, headers=owner | CLIENT).status_code == 204
+
+    assert [(e.target, e.detail, e.status, e.ms) for e in rows(client, name="net_route")] == [
+        ("lan", "probe", 200, 12),
+        ("public", "probe", 0, None),
+        ("lan", "update", None, 3400),
+    ]
+
+
 def test_app_events_need_login_and_limit_batch_size(client):
     assert client.post("/api/usage/events", json={"events": []}).status_code == 401
     owner = login(client, OWNER)
