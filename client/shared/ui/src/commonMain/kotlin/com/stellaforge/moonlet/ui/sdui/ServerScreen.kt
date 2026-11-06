@@ -1,5 +1,14 @@
 package com.stellaforge.moonlet.ui.sdui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +27,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -51,7 +61,10 @@ import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalFrameBackground
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
+import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
@@ -427,22 +440,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     val clipboard = LocalClipboardManager.current
     // 그림·영상은 지금 고른 주소(집 Wi-Fi면 LAN)로 받는다. 주소가 바뀌면 새로 만든다(AR-36).
     val base by core.route.base.collectAsState()
-    val scope = remember(entry, base) {
-        val unknown = mutableSetOf<String>()
-        RenderScope(
-            baseUrl = base,
-            form = entry.form,
-            onCommands = { vm.run(it) },
-            press = { vm.run(it, quiet = true) },
-            onEdit = { id, value ->
-                entry.form[id] = value
-                entry.dirty += id
-            },
-            // 이 앱이 모르는 새 노드를 fallback으로 그렸으면 화면마다 타입별로 한 번 남긴다(옛 앱이 남았는지 보려고).
-            onUnknown = { type -> if (unknown.add(type)) core.usage.track("client_error", target = entry.route, detail = "render:$type") },
-            upload = { action, id, file -> vm.upload(entry, action, id, file) },
-        )
-    }
+    val scope = rememberEntryScope(vm, entry, base, core)
     // 머문 시간은 맨 위 화면의 route로 잰다(새 SDUI 화면을 만들어도 따로 할 일이 없다).
     TrackScreen(core.usage, entry.route)
     // 하위 화면으로 옮기거나 뒤로 가도(route가 바뀌면) 상단 바·탭 바가 숨은 채로 남지 않는다(moonlet #224).
@@ -485,18 +483,25 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     )
 
     Box(Modifier.fillMaxSize()) {
-        ServerScreenContent(
-            screen = screen,
-            // 뼈대 동안 하위 화면 제목은 비워 둔다(제목은 내용이라 기기에 저장하지 않는다).
-            title = screen?.title ?: if (vm.stack.size > 1) "" else menu.title,
-            skeleton = entry.skeleton,
-            scope = scope,
-            listState = entry.listState,
-            loading = vm.loading,
-            error = vm.error,
-            onRefresh = vm::reload,
-            onBack = if (vm.stack.size > 1) vm::back else null,
-        )
+        // 화면(세션 등)을 옮길 때 툭 바뀌지 않게 짧게 페이드 + 살짝 밀기(LEADER-532). 화면마다 스크롤·폼을 따로 두니 전환 중에도 이어진다.
+        AnimatedContent(entry, Modifier.fillMaxSize(), transitionSpec = { screenTransition(forward = initialState in vm.stack) }) { shown ->
+            val shownScreen = shown.screen
+            LeavingScreen(leaving = shown !== entry) {
+            ServerScreenContent(
+                screen = shownScreen,
+                // 뼈대 동안 하위 화면 제목은 비워 둔다(제목은 내용이라 기기에 저장하지 않는다).
+                title = shownScreen?.title ?: if (vm.stack.firstOrNull() !== shown) "" else menu.title,
+                skeleton = shown.skeleton,
+                scope = rememberEntryScope(vm, shown, base, core),
+                listState = shown.listState,
+                loading = vm.loading && shown === entry,
+                error = vm.error.takeIf { shown === entry },
+                onRefresh = vm::reload,
+                // 사라지는 중인 화면의 뒤로 버튼은 모양만 남기고 누름은 무시한다(두 번 눌려 두 단계 빠지지 않게).
+                onBack = if (vm.stack.firstOrNull() !== shown) ({ if (shown === vm.current) vm.back() }) else null,
+            )
+            }
+        }
         if (frameSnackbar == null) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth())
     }
 
@@ -514,6 +519,60 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
             dismissButton = { TextButton(onClick = { vm.answerConfirm(false) }) { Text("취소") } },
         )
     }
+}
+
+/** 화면 하나([entry])의 명령·입력 연결. 화면마다 따로 두어 전환 중 사라지는 화면도 제 폼을 그대로 쓴다. */
+@Composable
+private fun rememberEntryScope(vm: ServerScreenViewModel, entry: UiEntry, base: String, core: MoonletCore): RenderScope =
+    remember(entry, base) {
+        val unknown = mutableSetOf<String>()
+        RenderScope(
+            baseUrl = base,
+            form = entry.form,
+            onCommands = { vm.run(it) },
+            press = { vm.run(it, quiet = true) },
+            onEdit = { id, value ->
+                entry.form[id] = value
+                entry.dirty += id
+            },
+            // 이 앱이 모르는 새 노드를 fallback으로 그렸으면 화면마다 타입별로 한 번 남긴다(옛 앱이 남았는지 보려고).
+            onUnknown = { type -> if (unknown.add(type)) core.usage.track("client_error", target = entry.route, detail = "render:$type") },
+            upload = { action, id, file -> vm.upload(entry, action, id, file) },
+        )
+    }
+
+/** 화면 전환 시간(ms) — 들어오는 화면. 나가는 화면은 더 빨리 사라져 둘이 겹쳐 보이는 때를 줄인다(LEADER-532). */
+internal const val SCREEN_ENTER_MS = 240
+internal const val SCREEN_EXIT_MS = 160
+
+/**
+ * 화면 전환(LEADER-532): 들어오는 화면은 240ms 동안 나타나며 폭의 1/12만큼 밀려 들어오고, 나가는 화면은 160ms 동안 사라지며 1/24만큼 반대로 밀린다.
+ * [forward](새 화면을 쌓음)면 오른쪽에서, 뒤로 가면 왼쪽에서 들어온다. 크게 미는 대신 살짝만 밀어 세션을 바꿀 때 눈이 덜 흔들린다.
+ */
+internal fun screenTransition(forward: Boolean): ContentTransform {
+    val dir = if (forward) 1 else -1
+    val ease = FastOutSlowInEasing
+    return (fadeIn(tween(SCREEN_ENTER_MS, easing = ease)) + slideInHorizontally(tween(SCREEN_ENTER_MS, easing = ease)) { dir * it / 12 }) togetherWith
+        (fadeOut(tween(SCREEN_EXIT_MS, easing = ease)) + slideOutHorizontally(tween(SCREEN_EXIT_MS, easing = ease)) { -dir * it / 24 })
+}
+
+/**
+ * 전환 중 사라지는 화면([leaving])은 화면 틀(상단 바·탭 바·스낵바·창 바탕)에 손대지 않게 떼어 놓는다.
+ * 두 화면이 잠깐 함께 그려지는데, 그대로 두면 나가는 화면이 떠나며 상단 바 제목·대화 화면 표시를 지워 들어온 화면 것이 사라진다.
+ * 상단 바는 빈 자리를 주어(없으면 본문 머리에 제목 줄이 생겨 모양이 바뀐다) 모양은 그대로 두고 쓰기만 버린다.
+ */
+@Composable
+internal fun LeavingScreen(leaving: Boolean, content: @Composable () -> Unit) {
+    val idleBar = remember { TopBarState() }
+    val topBar = LocalTopBar.current
+    // 같은 자리에서 값만 바꾼다 — 감싸는 모양이 바뀌면 나가는 화면이 새로 만들어져 번쩍인다.
+    CompositionLocalProvider(
+        LocalTopBar provides if (leaving) topBar?.let { idleBar } else topBar,
+        LocalChromeVisibility provides LocalChromeVisibility.current.takeUnless { leaving },
+        LocalSnackbar provides LocalSnackbar.current.takeUnless { leaving },
+        LocalFrameBackground provides LocalFrameBackground.current.takeUnless { leaving },
+        content = content,
+    )
 }
 
 /** 화면 JSON 한 장 → 화면. 실제 화면(ServerScreen)과 화면 스냅샷(ScreenSnapshotTest)이 같이 쓴다. */
