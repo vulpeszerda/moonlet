@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -82,7 +83,13 @@ internal fun SheetFrame(title: String, onClose: () -> Unit, content: @Composable
 /** 명령 sheet의 내용: 서버 노드를 지금 화면과 같은 폼·액션으로. */
 @Composable
 internal fun SheetBody(command: JsonObject, scope: RenderScope) {
-    command.objects("body").forEach { UiNode(it, scope, Modifier.fillMaxWidth()) }
+    // 본문 글은 고를 수 있다(DV-469). 누르는 줄은 UiNode가 고르기에서 뺀다. SelectionContainer는 자식을 겹쳐 놓으므로
+    // SheetFrame과 같은 간격의 Column으로 한 번 감싼다.
+    SelectableText {
+        Column(verticalArrangement = Arrangement.spacedBy(Space.SM)) {
+            command.objects("body").forEach { UiNode(it, scope, Modifier.fillMaxWidth()) }
+        }
+    }
 }
 
 /** 모달 바텀시트(위 모서리 28dp, 아주 어두운 면). 길면 안에서 스크롤한다. */
@@ -144,15 +151,18 @@ internal fun UiDisclosure(node: JsonObject, scope: RenderScope, modifier: Modifi
     val c = MoonletTheme.colors
     var open by remember { mutableStateOf(node.bool("open") == true) }
     Column(modifier.common(node, scope).fillMaxWidth()) {
-        Row(
-            Modifier.clickable { open = !open }.padding(vertical = Space.XS).testTag("disclosure"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(node.str("title").orEmpty(), style = MaterialTheme.typography.bodyMedium, color = c.textMuted,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            Spacer(Modifier.width(Space.XS))
-            Icon(MoonletIcons.ChevronRight, contentDescription = if (open) "접기" else "펼치기", tint = c.textMuted,
-                modifier = Modifier.size(18.dp).rotate(if (open) 90f else 0f))
+        // 제목 줄은 누르는 곳이라 고르기에서 빼고, 펼친 내용(도구 출력 등)은 고를 수 있게 둔다(DV-469).
+        DisableSelection {
+            Row(
+                Modifier.clickable { open = !open }.padding(vertical = Space.XS).testTag("disclosure"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(node.str("title").orEmpty(), style = MaterialTheme.typography.bodyMedium, color = c.textMuted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(Space.XS))
+                Icon(MoonletIcons.ChevronRight, contentDescription = if (open) "접기" else "펼치기", tint = c.textMuted,
+                    modifier = Modifier.size(18.dp).rotate(if (open) 90f else 0f))
+            }
         }
         if (open) {
             Column(Modifier.padding(start = Space.SM, top = Space.XS), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
