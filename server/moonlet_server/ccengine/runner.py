@@ -86,6 +86,8 @@ class Turn:
     answered_at: float | None = None  # result가 왔는데 작업이 남은 때("답 끝", AR-35 4.1). 세션 상태는 running 그대로
     tool_labels: dict = field(default_factory=dict)  # tool_use_id → 도구 요약(작업 이름표)
     control_errors: dict = field(default_factory=dict)  # 거절된 제어 요청 request_id → 오류 글
+    last_out: float = field(default_factory=time.time)  # 마지막으로 stdout 줄을 받은 때
+    stopped_last: bool = False  # 마지막으로 끝난 작업이 엔진이 멈춘 것 — 진짜 claude는 그 뒤 result를 내지 않는다
     stream_task: asyncio.Task | None = None  # HTTP 스트림으로 도는 backend(openrouter)의 받기 — 중지가 이것을 닫는다
 
 
@@ -677,6 +679,7 @@ class Engine:
         async def read_out():
             nonlocal got_text, result
             async for raw in proc.stdout:
+                turn.last_out = time.time()
                 if turn.abandoned or turn.promote:
                     continue  # 버린 턴의 남은 줄은 저장하지 않는다
                 for kind, data in parse_line(raw.decode("utf-8", "replace")):
@@ -693,6 +696,7 @@ class Engine:
                     elif kind == "task":
                         if data["done"]:
                             job = turn.jobs.pop(data["id"], None)
+                            turn.stopped_last = bool(job and job.stopping)
                             if job and job.why:
                                 self.emit(sid, turn.id, "notice", {"text": f"{job.what}이 {job.why} 멈췄어요", "job": job.id})
                         elif data["id"] not in turn.jobs:
@@ -767,7 +771,10 @@ class Engine:
 
     async def _watch_jobs(self, turn: Turn) -> None:
         """답 뒤 짧은 작업(백그라운드 명령·모르는 종류)이 bg_limit을 넘으면 그 작업만 멈춘다(AR-35 4.2).
-        답 앞에는 재지 않는다 — Claude가 그 명령을 기다리며 쓰는 중일 수 있다."""
+        답 앞에는 재지 않는다 — Claude가 그 명령을 기다리며 쓰는 중일 수 있다.
+        답 끝인데 마지막 작업을 엔진이 멈췄고 stop_grace 동안 claude 줄도 없으면 stdin을 닫아 끝나게 한다 — 진짜 claude는
+        멈춘 작업 뒤 새 result를 내지 않는다(DV-466 T0 실측: 끝 줄은 오는데 result가 없어 턴이 남았다).
+        저절로 끝난 작업(워크플로 등)은 지금처럼 그 결과를 쓴 result를 기다린다."""
         tick = min(1.0, max(0.1, self.cfg.bg_limit / 4))
         loop = asyncio.get_running_loop()
         while True:
@@ -775,6 +782,10 @@ class Engine:
             if turn.answered_at is None:
                 continue
             now = time.time()
+            stdin = turn.proc and turn.proc.stdin
+            if (not turn.jobs and turn.stopped_last and stdin and not stdin.is_closing()
+                    and now - turn.last_out > self.cfg.stop_grace):
+                stdin.close()
             for j in list(turn.jobs.values()):
                 if not j.long and not j.stopping and now >= max(turn.answered_at, j.started) + self.cfg.bg_limit:
                     j.stopping = True

@@ -146,9 +146,7 @@ def background_jobs(prompt: str) -> int:
             emit({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"]}})
             emit({"type": "system", "subtype": "task_notification", "task_id": req["task_id"], "status": "killed"})
             jobs.pop(req["task_id"], None)
-            if not jobs:
-                emit(text("명령을 멈췄어요"))
-                emit(result("명령을 멈췄어요"))
+            # 진짜 claude는 멈춘 작업 뒤 새 result를 내지 않는다(DV-466 T0 실측) — stdin이 닫히길 기다린다
     return 0
 
 
