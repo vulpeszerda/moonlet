@@ -242,7 +242,7 @@ internal fun UiImagePicker(node: JsonObject, scope: RenderScope, modifier: Modif
         node.obj("fallback")?.let { UiNode(it, scope, modifier) }
         return
     }
-    Column(modifier.common(node, scope.onCommands)) {
+    Column(modifier.common(node, scope)) {
         PickedTiles(node, scope)
         if (pickedOf(node, scope).size < max) {
             OutlinedButton(onClick = pick) { Text(node.str("label") ?: "사진 붙이기") }

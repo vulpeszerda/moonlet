@@ -63,6 +63,7 @@ import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -177,7 +178,7 @@ internal class ServerScreenViewModel(
     private var opening: UiEntry? = null
 
     /** 응답을 기다리는 서버 액션(화면·이름·인자). 그동안 같은 버튼을 또 누르면 무시한다(두 번 눌러 tf 지시가 둘 생겼다 — moonlet tf DV-151). */
-    private val calling = mutableSetOf<Triple<UiEntry, String, JsonObject>>()
+    private val calling = mutableMapOf<Triple<UiEntry, String, JsonObject>, Boolean>()
 
     var loading by mutableStateOf(false)
         private set
@@ -222,10 +223,12 @@ internal class ServerScreenViewModel(
         }
     }
 
-    fun run(commands: List<JsonObject>) {
-        if (commands.isEmpty()) return
-        viewModelScope.launch { execute(commands) }
-    }
+    /**
+     * 명령을 차례로 실행한다. [quiet]면 위쪽 로딩을 켜지 않는다 — 누른 버튼·줄이 제자리에 로딩을 그릴 때(LEADER-502, [Press]).
+     * 돌려준 일은 누른 자리가 끝날 때까지 기다리는 데 쓴다.
+     */
+    fun run(commands: List<JsonObject>, quiet: Boolean = false): Job =
+        viewModelScope.launch { if (commands.isNotEmpty()) execute(commands, quiet) }
 
     fun reload() {
         viewModelScope.launch { fetch(current, keepEdits = true) }
@@ -255,7 +258,7 @@ internal class ServerScreenViewModel(
         if (accepted) run(pending.commands)
     }
 
-    private suspend fun execute(commands: List<JsonObject>) {
+    private suspend fun execute(commands: List<JsonObject>, quiet: Boolean = false) {
         for ((index, command) in commands.withIndex()) {
             when (command.type) {
                 "call" -> {
@@ -265,15 +268,15 @@ internal class ServerScreenViewModel(
                         confirm = PendingConfirm(message, listOf(JsonObject(command - "confirm")) + commands.drop(index + 1))
                         return
                     }
-                    if (!call(command)) return
+                    if (!call(command, quiet)) return
                 }
                 "navigate" -> {
                     val route = command.str("route") ?: continue
                     val params = command.obj("params")?.mapNotNull { (k, v) -> v.text?.let { k to it } }?.toMap().orEmpty()
-                    if (!navigate(route, params)) return
+                    if (!navigate(route, params, quiet)) return
                 }
                 "back" -> back()
-                "reload" -> fetch(current, keepEdits = true)
+                "reload" -> fetch(current, keepEdits = true, quiet = quiet)
                 "render" -> command.obj("screen")
                     ?.let { runCatching { UiJson.decodeFromJsonElement<UiScreen>(it) }.getOrNull() }
                     ?.let { current.show(it, keepEdits = false) }
@@ -291,14 +294,14 @@ internal class ServerScreenViewModel(
      * 하위 화면을 연다. [SKELETON_DELAY_MS] 안에 응답이 오면 받은 화면을 바로 쌓고(빠른 응답에 뼈대가 번쩍이지 않게, #25),
      * 늦으면 먼저 쌓아 뼈대를 그린 뒤 응답으로 채운다. 실패하면 쌓았던 화면을 빼고 알림. 이어서 다음 명령을 실행할지 돌려준다.
      */
-    private suspend fun navigate(route: String, params: Map<String, String>): Boolean {
+    private suspend fun navigate(route: String, params: Map<String, String>, quiet: Boolean = false): Boolean {
         if (opening != null) return false
         val from = current
         val entry = UiEntry(route, params, repo.skeleton(route))
         opening = entry
         try {
             return coroutineScope {
-                val loaded = async { load(entry, keepEdits = false) }
+                val loaded = async { load(entry, keepEdits = false, quiet = quiet) }
                 withTimeoutOrNull(SKELETON_DELAY_MS) { loaded.join() }
                 // 기다리는 동안 다른 화면으로 옮겨 갔으면 엉뚱한 곳에 쌓지 않는다.
                 if (current !== from) {
@@ -328,14 +331,15 @@ internal class ServerScreenViewModel(
         }
     }
 
-    /** 서버 액션을 호출하고 돌아온 명령을 실행한다. 실패하면 알림만 띄우고 false. */
-    private suspend fun call(command: JsonObject): Boolean {
+    /** 서버 액션을 호출하고 돌아온 명령을 실행한다. 실패하면 알림만 띄우고 false. [quiet]면 위쪽 로딩을 켜지 않는다. */
+    private suspend fun call(command: JsonObject, quiet: Boolean = false): Boolean {
         val name = command.str("name") ?: return true
         val entry = current
         val args = command.obj("args") ?: JsonObject(emptyMap())
         val key = Triple(entry, name, args)
-        if (!calling.add(key)) return false
-        loading = true
+        if (key in calling) return false
+        calling[key] = quiet
+        if (!quiet) loading = true
         val result = try {
             repo.action(entry.route, entry.params, name, args, entry.form.toMap())
         } catch (e: ApiException) {
@@ -344,11 +348,11 @@ internal class ServerScreenViewModel(
             return false
         } finally {
             calling.remove(key)
-            loading = calling.isNotEmpty()
+            loading = calling.values.any { !it }
         }
         // 호출하는 동안 다른 화면으로 옮겨 갔으면 render 결과를 엉뚱한 화면에 덮어쓰지 않는다.
         if (entry !== current) return true
-        execute(result.effects)
+        execute(result.effects, quiet)
         return true
     }
 
@@ -395,7 +399,8 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         RenderScope(
             baseUrl = core.apiBaseUrl,
             form = entry.form,
-            onCommands = vm::run,
+            onCommands = { vm.run(it) },
+            press = { vm.run(it, quiet = true) },
             onEdit = { id, value ->
                 entry.form[id] = value
                 entry.dirty += id

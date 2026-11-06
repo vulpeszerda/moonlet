@@ -306,6 +306,7 @@ class ComposerTest {
                 assertEquals(listOf("send"), sent, "숨은 채로도 입력창은 맨 아래 그 자리")
                 drag(scene, from = 100f, dy = 150f)
                 assertEquals(0f, chrome.hidden, "아래로 끌면 다시 나온다")
+                Thread.sleep(PRESS_COOLDOWN.inWholeMilliseconds)  // 막 누른 직후 같은 자리는 무시한다(따닥 막기, LEADER-502)
                 run.tap(WIDTH - 44f, composerY)
                 assertEquals(listOf("send", "send"), sent, "나온 뒤에도 입력창은 맨 아래 그 자리")
             } finally {

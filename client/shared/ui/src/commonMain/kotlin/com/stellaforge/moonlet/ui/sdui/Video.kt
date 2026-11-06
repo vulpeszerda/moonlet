@@ -61,7 +61,7 @@ internal fun UiVideo(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     var state by remember(url) { mutableStateOf(VideoState.POSTER) }
     val playing = state == VideoState.PLAYING
     Box(
-        modifier.common(node, scope.onCommands).let { if (playing) it else it.clickable { state = VideoState.PLAYING } },
+        modifier.common(node, scope).let { if (playing) it else it.clickable { state = VideoState.PLAYING } },
         contentAlignment = Alignment.Center,
     ) {
         if (playing) {
