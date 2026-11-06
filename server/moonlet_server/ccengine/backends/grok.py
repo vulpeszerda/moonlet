@@ -163,7 +163,7 @@ class GrokBackend:
             return
         if turn.proc is not proc or turn.abandoned:
             return
-        turn.jobs.setdefault("grok", Job("grok", "other", "grok 프로세스", long=False))
+        turn.jobs.setdefault(self.name, Job(self.name, "other", f"{self.label} 프로세스", long=False))
         engine._answered(turn, result)
 
     async def _drive(self, engine, turn, s: dict, prompt: str, resume_id: str | None) -> str:
