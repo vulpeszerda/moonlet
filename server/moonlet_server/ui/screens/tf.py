@@ -1065,26 +1065,30 @@ def _thread_entry(entry: dict, names: dict[str, str]):
     )
 
 
+def _thread_item(head: str, content, mine: bool = False):
+    """대화창 스레드 한 항목의 틀: 위에 누가·언제 한 줄, 아래 내용. 왼쪽 항목은 모두 같은 기준선(머리줄·내용 왼쪽 끝)에 선다
+    (LEADER-492 — 엔진 줄 가운데·블로커 점+들여쓰기·말풍선 왼쪽이 섞여 읽는 선이 흔들렸다). 내 글만 메신저처럼 오른쪽."""
+    # 맞은편을 xxl 비워 긴 글도 화면 끝까지 차지 않게(그리핀 말풍선과 같은 자리, DV-411)
+    return column(text(head, style="label_small", color="text_muted", padding=["none", "xs"]), content,
+                  spacing="xs", width="fill", align="end" if mine else "start",
+                  padding=["xs", "none", "xs", "xxl"] if mine else ["xs", "xxl", "xs", "none"])
+
+
 def _thread_bubble(entry: dict, names: dict[str, str]):
     """대화창 모양 스레드 한 글(렌더러 8 앱, LEADER-469): 사람 글은 오른쪽 파란 말풍선, 모듈 글은 왼쪽 흰 말풍선,
-    엔진 기록은 가운데 작은 회색 줄, 오류는 빨간 말풍선. 말풍선 위에 누가·언제를 작게."""
+    엔진 기록은 말풍선 없는 작은 회색 글, 오류는 빨간 말풍선. 위에 누가·언제를 작게(_thread_item)."""
     is_error = any(w in str(entry.get("type", "")) for w in ("error", "fail"))
     author = str(entry.get("author", ""))
     value = _humanize(names, str(entry.get("text", "")))
-    when = _clock(entry.get("at"))
+    head = " · ".join(x for x in (_who(names, author), _clock(entry.get("at"))) if x)
     if author.startswith("@engine") and not is_error:
-        return text(" · ".join(x for x in (md.inline(value), when) if x), style="label_small", color="text_muted",
-                    align="center", width="fill", padding=["xs", "xl"])
+        return _thread_item(head, text(md.inline(value), style="body_small", color="text_muted", padding=["none", "xs"]))
     mine = _author_tone(author, is_error) == "human"
     fg = "status_blocked_text" if is_error else "on_accent_soft" if mine else "text"
     body = md.blocks(value) if "\n" in value.strip() else [text(md.inline(value), style="body_medium", color=fg), md.link_buttons(value)]
     bubble = column(*body, spacing="xs", radius="lg", padding=["sm", "md"],
                     bg="status_blocked_bg" if is_error else "accent_soft" if mine else "surface")
-    head = text(" · ".join(x for x in (_who(names, author), when) if x), style="label_small", color="text_muted",
-                padding=["none", "xs"])
-    # 맞은편을 xxl 비워 긴 글도 화면 끝까지 차지 않게(그리핀 말풍선과 같은 자리, DV-411)
-    return column(head, bubble, spacing="xs", width="fill", align="end" if mine else "start",
-                  padding=["xs", "none", "xs", "xxl"] if mine else ["xs", "xxl", "xs", "none"])
+    return _thread_item(head, bubble, mine)
 
 
 def _blocker_row(ctx: UiContext, node: tf.Node, b: dict, names: dict[str, str]):
@@ -1119,14 +1123,18 @@ def _blocked_at(b: dict, thread: list[dict]) -> tuple[float, int | None]:
     return (float(b["resolved_at"]) if b.get("resolved_at") else float("inf")), None
 
 
-def _blocker_entry(b: dict, at: float, card):
-    """진행 스레드에 끼우는 블로커 항목 — 걸린 시각에, 카드(_blocker_row)를 누르면 그 티켓이 위에 쌓여 열린다."""
+def _blocker_entry(b: dict, at: float, card, chat: bool = False):
+    """진행 스레드에 끼우는 블로커 항목 — 걸린 시각에, 카드(_blocker_row)를 누르면 그 티켓이 위에 쌓여 열린다.
+    대화창 모양이면 다른 글과 같은 틀(_thread_item)로 — 점·들여쓰기 없이 같은 기준선에(LEADER-492)."""
     waiting = not b.get("resolved_at")
+    label = "기다리는 티켓" if waiting else "기다린 티켓"
+    if chat:
+        return _thread_item(" · ".join(x for x in (label, at != float("inf") and _clock(at)) if x), _group(card))
     return row(
         column(_dot("idle" if waiting else "done"), padding=["xs", "none", "none", "none"]),
         column(
             row(
-                text("기다리는 티켓" if waiting else "기다린 티켓", style="label_medium", font_weight="semibold"),
+                text(label, style="label_medium", font_weight="semibold"),
                 at != float("inf") and text(_clock(at), style="label_small", color="on_surface_variant"),
                 spacing="sm", align="center",
             ),
@@ -1307,7 +1315,7 @@ def ticket_screen(ctx: UiContext) -> dict:
     timeline = sorted(
         [(e["at"] if isinstance(e.get("at"), (int, float)) else 0.0, entry_node(e, names))
          for e in thread if e.get("seq") is None or e.get("seq") not in replaced]
-        + [(at, _blocker_entry(b, at, card)) for b, card, at, _ in placed],
+        + [(at, _blocker_entry(b, at, card, chat)) for b, card, at, _ in placed],
         key=lambda x: x[0],
     )
     # 옛 tf(#143 전)는 name·mime이 비어 있어 해시 앞부분과 열기 링크만 보인다(받기는 attachment 명령이 있는 tf만)
@@ -1340,11 +1348,13 @@ def ticket_screen(ctx: UiContext) -> dict:
     talk = (ctx.user.is_owner and not readonly and ctx.client_version >= LINK_RENDERER
             and node.id == ctx.app.state.settings.cc_tf_node
             and button("그리핀에서 이어 얘기하기", call("griffin_continue"), variant="text", icon="chat"))
-    rare = (cancellable or runs or griffin or talk) and row(
+    # 한 줄에 하나씩, 모두 아이콘을 달아 글자 시작이 한 세로선에 서게(LEADER-492 — 줄바꿈 row라 화면 폭에 따라 1·2·1개로 갈려
+    # 시작 위치가 들쭉날쭉했다)
+    rare = (cancellable or runs or griffin or talk) and column(
         griffin, talk,
-        *[button(f"로그 {r}", navigate("tf/log", node=node.id, run=r), variant="text") for r in runs],
-        cancellable and button("지시 취소", call("cancel", confirm="이 지시를 취소할까요?"), variant="text"),
-        spacing="xs", wrap=True,
+        *[button(f"로그 {r}", navigate("tf/log", node=node.id, run=r), variant="text", icon="terminal") for r in runs],
+        cancellable and button("지시 취소", call("cancel", confirm="이 지시를 취소할까요?"), variant="text", icon="close"),
+        spacing="none",
     )
     entries = [n for _, n in timeline]
     empty_thread = text("아직 기록이 없어요", style="body_small", color="on_surface_variant", padding=["none", "xs"])

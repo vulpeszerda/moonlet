@@ -938,7 +938,9 @@ def test_rare_actions_are_small_buttons_at_bottom(env):
     last = body[-1]
     buttons = [n for n in walk(last) if n.get("type") == "button"]
     assert [b["label"] for b in buttons] == ["로그 R-12", "지시 취소"]
-    assert all(b.get("variant") == "text" and not b.get("icon") for b in buttons)
+    # 한 줄에 하나씩, 모두 아이콘을 달아 글자 시작이 한 세로선에(LEADER-492)
+    assert all(b.get("variant") == "text" and b.get("icon") for b in buttons)
+    assert last["type"] == "column"
     # 진행 스레드·글 달기보다 아래
     assert any(n.get("id") == "text" for n in walk(body[-2]))
 
@@ -975,9 +977,9 @@ def test_ticket_thread_is_a_chat(env):
     i = next(i for i, n in enumerate(body) if any(x.get("text") == "진행 스레드" for x in walk(n)))
     engine_start, progress, mine, note, error = body[i + 1:i + 6]
     assert i + 6 == len(body)
-    # 엔진 기록: 가운데 작은 회색 한 줄(말풍선 아님)
-    assert engine_start["type"] == "text" and engine_start["align"] == "center" and engine_start["style"] == "label_small"
-    assert engine_start["text"].startswith("구축이 꺼냄")
+    # 엔진 기록: 말풍선 없는 작은 회색 글, 다른 글과 같은 왼쪽 기준선·머리줄(LEADER-492 — 전에는 가운데)
+    assert engine_start["align"] == "start" and engine_start["children"][0]["text"].startswith("엔진 · ")
+    assert engine_start["children"][1]["type"] == "text" and engine_start["children"][1]["text"].startswith("구축이 꺼냄")
     # 사람 글: 오른쪽 파란 말풍선 / 모듈 글: 왼쪽 흰 말풍선, 위에 누가·언제
     bubble = lambda n: n["children"][1]  # noqa: E731
     assert mine["align"] == "end" and bubble(mine)["bg"] == "accent_soft"
@@ -986,6 +988,31 @@ def test_ticket_thread_is_a_chat(env):
         assert n["align"] == "start" and bubble(n)["bg"] == "surface" and n["children"][0]["text"].startswith("구축 · ")
     assert "taskforce-engine#292" in json.dumps(note, ensure_ascii=False)  # 여러 줄 글은 마크다운으로
     assert bubble(error)["bg"] == "status_blocked_bg"
+
+
+def test_chat_thread_items_share_one_left_line_in_time_order(env):
+    """LEADER-492: 엔진 줄(가운데)·기다리는 티켓(점+들여쓰기)·리더 글(왼쪽 말풍선)이 섞여 읽는 선이 흔들렸다.
+    실제 LEADER-491 모양으로: 내 글이 아닌 항목은 모두 같은 틀 — 머리줄(누가·언제) 아래 내용, 왼쪽 여백 없음, 시간순."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _set_show(bin_dir, from_addr="@outer", status="todo", blockers=[{"blocker_id": "DV-455", "resolved_at": None, "outcome": None}], thread=[
+        {"seq": 1, "at": 1793920700.0, "author": "@engine", "type": "system", "text": "사람(사람)이 그리핀 세션 21 경유로 처리: send"},
+        {"seq": 2, "at": 1793920701.0, "author": "@engine", "type": "system", "text": "/Leader가 꺼냄(todo → doing) — 실행 R-004244 시작"},
+        # 노트가 블로커 기록보다 먼저 왔어도(seq 순서와 다르게) 시각대로 놓인다
+        {"seq": 4, "at": 1793920790.0, "author": "/Leader", "type": "note", "text": "DV-455(build)로 그대로 넘김."},
+        {"seq": 3, "at": 1793920760.0, "author": "@engine", "type": "system",
+         "text": "블로커 DV-455가 걸려 내려놓음(doing → todo) — 그 티켓이 끝나면 다시 와요"},
+    ])
+    entries = _thread_part(_chat_ticket(client, owner)["body"])[:4]  # 그 뒤는 답하기 칸
+    heads = [e["children"][0]["text"] for e in entries]
+    assert [h.split(" · ")[0] for h in heads] == ["엔진", "엔진", "기다리는 티켓", "Leader"]  # 시험 tf에는 모듈 이름표가 없다
+    times = [h.split(" · ")[1] for h in heads]
+    assert times == sorted(times)
+    for e in entries:
+        assert e["type"] == "column" and e["align"] == "start" and e["padding"][3] == "none"
+        assert e["children"][0]["style"] == "label_small"
+    assert _ticket_targets(entries[2]) == ["DV-455"]
+    assert not any(n.get("type") == "text" and n.get("align") == "center" for n in walk(entries))
 
 
 def test_chat_ticket_puts_answer_last_and_rare_actions_above_thread(env):
