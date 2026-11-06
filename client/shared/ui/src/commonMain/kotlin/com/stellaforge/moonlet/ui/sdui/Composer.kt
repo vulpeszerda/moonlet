@@ -1,6 +1,5 @@
 package com.stellaforge.moonlet.ui.sdui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -28,12 +27,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.ui.draw.dropShadow
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +55,8 @@ import com.stellaforge.moonlet.ui.common.covering
 import com.stellaforge.moonlet.ui.common.coveringEdge
 import com.stellaforge.moonlet.ui.common.safeBottom
 import com.stellaforge.moonlet.ui.components.RoundIconButton
+import com.stellaforge.moonlet.ui.components.floatingEdge
+import com.stellaforge.moonlet.ui.components.floatingShadow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -203,13 +207,15 @@ internal fun ScreenComposer(
             Text(it, style = MaterialTheme.typography.labelSmall, color = MoonletTheme.colors.textMuted, modifier = Modifier.padding(bottom = Space.XS))
         }
         attach?.let { PickedTiles(it, scope) }
-        // 둥근 알약 한 바 안에 [+] · 입력 칸 · [보내기](DV-404, 탭 바 알약과 같은 면·테두리). 여러 줄이 되면 위로 자란다.
+        // 둥근 알약 한 바 안에 [+] · 입력 칸 · [보내기](DV-404). 여러 줄이 되면 위로 자란다.
+        // 테두리·그림자는 그리핀 카드 입력창과 같은 떠 있는 면(LEADER-542) — 진한 회색 선이 이 입력창에만 남지 않게.
+        val pill = RoundedCornerShape(ComposerHeight / 2)
         Surface(
-            Modifier.fillMaxWidth().heightIn(min = ComposerHeight),
-            shape = RoundedCornerShape(ComposerHeight / 2),
+            Modifier.fillMaxWidth().heightIn(min = ComposerHeight).floatingShadow(pill, c.isDark),
+            shape = pill,
             color = c.surfaceRaised,
             contentColor = c.text,
-            border = if (c.isDark) BorderStroke(1.dp, c.line) else BorderStroke(1.dp, c.lineStrong),
+            border = floatingEdge(c),
         ) {
             Row(Modifier.padding(horizontal = Space.XS), verticalAlignment = Alignment.Bottom) {
                 if (pick != null && enabled) {
@@ -292,14 +298,15 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
     val field = remember { FocusRequester() }
     val expanded = focused || attached.isNotEmpty()
     CollapseWhenKeyboardHides(focused)
+    // 펼침 정도 0(한 줄 알약) → 1(두 줄 카드). 펼칠 때·접을 때 둘 다 이 값이 이어서 움직인다(LEADER-545).
+    val open by animateFloatAsState(if (expanded) 1f else 0f, tween(OpenMillis, easing = FastOutSlowInEasing), label = "composer-open")
     val c = MoonletTheme.colors
     // 카드 위 회색 원·알약(Claude 앱 입력창). 라이트는 옅은 테두리에 맞춰 옅게(LEADER-532), 색은 Moonlet 회색 그대로(LEADER-505).
     val soft = c.text.copy(alpha = if (c.isDark) 0.10f else 0.06f)
     val plus: @Composable () -> Unit = {
         if (enabled && (attach != null || menu.isNotEmpty())) {
             RoundButton(MoonletIcons.Add, "더하기", onClick = { plusOpen = true }, bg = soft, tint = c.text, tag = "composer-plus")
-            Spacer(Modifier.width(Space.SM))
-        } else if (!expanded) Spacer(Modifier.width(Space.SM))
+        }
     }
     // 보내기·중지는 같은 자리라 누름 상태 하나를 같이 쓴다 — 보내는 동안 그 자리에서 로딩이 돈다(LEADER-502).
     val action: @Composable () -> Unit = {
@@ -316,12 +323,12 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
         val shape = RoundedCornerShape(CardRadius)
         Surface(
             // 알약 어디를 눌러도 입력 칸으로 간다(접힌 줄의 빈 곳·카드 여백).
-            Modifier.fillMaxWidth().cardShadow(shape, c.isDark).testTag("composer-card")
+            Modifier.fillMaxWidth().floatingShadow(shape, c.isDark).testTag("composer-card")
                 .clickable(remember { MutableInteractionSource() }, indication = null, enabled = enabled) { field.requestFocus() },
             shape = shape,
             color = c.surfaceRaised,
             contentColor = c.text,
-            border = BorderStroke(1.dp, c.text.copy(alpha = if (c.isDark) CardEdgeDark else CardEdgeLight)),
+            border = floatingEdge(c),
         ) {
             Column(Modifier.padding(Space.SM)) {
                 composer.str("hint")?.let {
@@ -329,53 +336,57 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
                 }
                 if (expanded) attach?.let { AttachmentStrip(it, scope, thumbs, Modifier.padding(start = Space.XS, top = Space.XS, bottom = Space.XS)) }
                 val textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (enabled) c.text else c.textFaint)
-                // 입력 칸은 접힘·펼침 모두 이 줄의 같은 자리에 둔다 — 자리가 바뀌면 칸이 새로 생겨 포커스(키보드)를 잃는다.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!expanded) plus()
-                    BasicTextField(
-                        value = value,
-                        onValueChange = { scope.onEdit(id, JsonPrimitive(it)) },
-                        modifier = Modifier.weight(1f).padding(horizontal = if (expanded) Space.SM else Space.XS, vertical = Space.SM)
-                            .testTag("composer").focusRequester(field).onFocusChanged { focused = it.isFocused }
-                            .onPreviewKeyEvent {
-                                if (!enterToSend || !isSendKey(it)) return@onPreviewKeyEvent false
-                                if (it.type == KeyEventType.KeyDown) send()
-                                true
-                            },
-                        enabled = enabled,
-                        textStyle = textStyle,
-                        cursorBrush = SolidColor(c.accent),
-                        minLines = 1,
-                        maxLines = if (expanded) 6 else 1,
-                        decorationBox = { inner ->
-                            Box {
-                                if (value.isEmpty()) composer.str("placeholder")?.let {
-                                    Text(it, style = textStyle, color = if (enabled) c.textMuted else c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // 입력 칸·도구 줄·[+]·보내기를 한 레이아웃에 두고 펼침 정도([open])로 자리를 옮긴다(LEADER-545, [OpenLayout]).
+                // 입력 칸은 접힘·펼침 모두 같은 칸이다 — 칸이 새로 생기면 포커스(키보드)를 잃는다.
+                OpenLayout(
+                    open = open,
+                    hasPlus = enabled && (attach != null || menu.isNotEmpty()),
+                    field = {
+                        BasicTextField(
+                            value = value,
+                            onValueChange = { scope.onEdit(id, JsonPrimitive(it)) },
+                            modifier = Modifier.padding(vertical = Space.SM)
+                                .testTag("composer").focusRequester(field).onFocusChanged { focused = it.isFocused }
+                                .onPreviewKeyEvent {
+                                    if (!enterToSend || !isSendKey(it)) return@onPreviewKeyEvent false
+                                    if (it.type == KeyEventType.KeyDown) send()
+                                    true
+                                },
+                            enabled = enabled,
+                            textStyle = textStyle,
+                            cursorBrush = SolidColor(c.accent),
+                            minLines = 1,
+                            maxLines = if (expanded) 6 else 1,
+                            decorationBox = { inner ->
+                                Box {
+                                    if (value.isEmpty()) composer.str("placeholder")?.let {
+                                        Text(it, style = textStyle, color = if (enabled) c.textMuted else c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    inner()
                                 }
-                                inner()
+                            },
+                        )
+                    },
+                    // 아랫줄 도구는 펼치는 동안 흐려졌다 나타나며 살짝 올라온다. 다 접히면 그리지 않는다(접힌 줄을 누르면 입력 칸).
+                    tools = {
+                        if (open > 0f) Row(
+                            Modifier.fillMaxWidth().graphicsLayer { alpha = open; translationY = (1f - open) * ToolsRise.toPx() },
+                            horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // tools의 button은 회색 알약 칩으로(모델 칩 "opus · 중간"), 그 밖의 노드는 그대로.
+                            // 줄이 모자라면 첫 칩(모델 = 설정 보기)이 먼저 말줄임되고 뒤 칩([tf에 맡기기] = 동작)은 다 보인다(moonlet #295)
+                            composer.objects("tools").forEachIndexed { i, node ->
+                                val shrink = if (i == 0) Modifier.weight(1f, fill = false) else Modifier
+                                if (node.type == "button") {
+                                    val chip = rememberPress(scope)
+                                    ToolChip(node.str("label").orEmpty(), soft, shrink.pressing(chip.busy)) { chip.click(node.commands("action")) }
+                                } else UiNode(node, scope, shrink)
                             }
-                        },
-                    )
-                    if (!expanded) {
-                        Spacer(Modifier.width(Space.SM))
-                        action()
-                    }
-                }
-                if (expanded) Row(verticalAlignment = Alignment.CenterVertically) {
-                    plus()
-                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
-                        // tools의 button은 회색 알약 칩으로(모델 칩 "opus · 중간"), 그 밖의 노드는 그대로.
-                        // 줄이 모자라면 첫 칩(모델 = 설정 보기)이 먼저 말줄임되고 뒤 칩([tf에 맡기기] = 동작)은 다 보인다(moonlet #295)
-                        composer.objects("tools").forEachIndexed { i, node ->
-                            val shrink = if (i == 0) Modifier.weight(1f, fill = false) else Modifier
-                            if (node.type == "button") {
-                                val chip = rememberPress(scope)
-                                ToolChip(node.str("label").orEmpty(), soft, shrink.pressing(chip.busy)) { chip.click(node.commands("action")) }
-                            } else UiNode(node, scope, shrink)
                         }
-                    }
-                    action()
-                }
+                    },
+                    plus = plus,
+                    action = action,
+                )
             }
         }
     }
@@ -391,20 +402,55 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
 /** 카드 모서리 — 접힌 한 줄(안쪽 8 + 원형 버튼 40 + 8 + 테두리)이 알약이 되는 반지름. */
 private val CardRadius = 29.dp
 
-/**
- * 카드 테두리 — 글자색의 아주 옅은 선(Claude 앱 입력창, LEADER-532). 예전 진한 회색 1px 선(line_strong)에 그림자가 겹쳐 테두리가 탁하고 이중으로 보였다.
- * 다크는 그림자가 안 보이니 선을 조금 더 남기고, 바탕(bg)보다 밝은 카드 면(surface_raised)으로 구분한다.
- */
-private const val CardEdgeLight = 0.06f
-private const val CardEdgeDark = 0.10f
+/** 접힘 ↔ 펼침 전환 시간(ms) — Claude 앱처럼 짧게(LEADER-545). */
+private const val OpenMillis = 200
+
+/** 펼칠 때 아랫줄 도구가 올라오는 거리. */
+private val ToolsRise = 8.dp
+
+/** 원형 버튼([+]·보내기) 지름. */
+private val ButtonSize = 40.dp
 
 /**
- * 카드 그림자 — 넓게 퍼지는 옅은 그림자 + 가장자리를 잡는 짧은 그림자(LEADER-532). Material 높이 그림자(shadowElevation)는 아래쪽만 진해 선과 겹쳐 보였다.
- * 다크에서는 검은 그림자가 바탕에 묻히므로 짙게 깔아 카드 뒤 대화 글만 눌러 준다.
+ * 카드 안쪽 배치(LEADER-545). [open] 0 = 한 줄 알약 `[+] 입력 칸 [보내기]`, 1 = 두 줄 카드 `입력 칸 / [+] 도구 … [보내기]`.
+ * 그 사이 값은 둘을 이어 그린다 — 예전에는 두 모양을 if로 바꿔 끼워 툭 바뀌었다.
+ * - [+]·보내기는 늘 카드 아랫줄 양 끝이다. 카드가 위로 자라므로 화면에서는 제자리에 있고, 카드 안에서 위치만 이어서 옮긴다(같은 버튼, 다시 만들지 않음).
+ * - 입력 칸은 [+]·보내기 사이(접힘)에서 카드 폭 전체(펼침)로 넓어지며 위로 올라간다.
+ * - 높이는 접힌 줄 높이에서 "입력 칸 + 아랫줄"까지 이어서 바뀐다. 도구 줄은 넘치는 부분이 카드 모양에 잘린다.
  */
-private fun Modifier.cardShadow(shape: Shape, dark: Boolean): Modifier =
-    dropShadow(shape, Shadow(radius = 24.dp, color = Color.Black, offset = DpOffset(0.dp, 6.dp), alpha = if (dark) 0.45f else 0.08f))
-        .dropShadow(shape, Shadow(radius = 3.dp, color = Color.Black, offset = DpOffset(0.dp, 1.dp), alpha = if (dark) 0.30f else 0.05f))
+@Composable
+private fun OpenLayout(
+    open: Float,
+    hasPlus: Boolean,
+    field: @Composable () -> Unit,
+    tools: @Composable () -> Unit,
+    plus: @Composable () -> Unit,
+    action: @Composable () -> Unit,
+) = Layout(listOf(field, tools, plus, action)) { (fieldM, toolsM, plusM, actionM), constraints ->
+    val w = constraints.maxWidth
+    val btn = ButtonSize.roundToPx()
+    val gap = Space.SM.roundToPx()
+    val inset = Space.XS.roundToPx()
+    // 접힘: [+](있으면 40 + 8, 없으면 8) + 칸 안쪽 4 · 오른쪽은 칸 안쪽 4 + 8 + 보내기 40. 펼침: 양쪽 8.
+    val plusSlot = if (hasPlus) btn + gap else 0
+    val left = mix((if (hasPlus) plusSlot else gap) + inset, gap, open)
+    val right = mix(inset + gap + btn, gap, open)
+    val text = fieldM.first().measure(constraints.copy(minWidth = 0, maxWidth = (w - left - right).coerceAtLeast(0), minHeight = 0))
+    val row = maxOf(text.height, btn)
+    val height = mix(row, text.height + btn, open)
+    val buttonY = mix((row - btn) / 2, text.height, open)
+    val toolRow = toolsM.firstOrNull()?.measure(Constraints.fixed((w - plusSlot - btn).coerceAtLeast(0), btn))
+    val plusButton = plusM.firstOrNull()?.measure(Constraints())
+    val actionButton = actionM.first().measure(Constraints())
+    layout(w, height) {
+        text.place(left, mix((row - text.height) / 2, 0, open))
+        toolRow?.place(plusSlot, text.height)
+        plusButton?.place(0, buttonY)
+        actionButton.place(w - actionButton.width, buttonY)
+    }
+}
+
+private fun mix(from: Int, to: Int, t: Float): Int = (from + (to - from) * t).roundToInt()
 
 /**
  * 키보드를 내리면(Android 뒤로·내림 키) 입력 칸 포커스도 놓아 카드를 접는다.
