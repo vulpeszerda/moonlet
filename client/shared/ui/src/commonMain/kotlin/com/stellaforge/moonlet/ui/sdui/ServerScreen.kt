@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
@@ -551,26 +552,29 @@ internal fun ServerScreenContent(
             val barInset = LocalBottomBarInset.current
             val stick = if (screen.stickBottom) rememberStickBottom(listState) else null
             val jumpScope = rememberCoroutineScope()
-            Column(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxWidth().weight(1f)) {
+            // 맨 아래 입력창은 대화 위에 떠 있다(LEADER-523): 대화는 입력창 뒤까지 이어지고, 목록 끝·"맨 아래로"는 입력창 높이만큼 올린다.
+            var composerHeight by remember { mutableStateOf(0.dp) }
+            val focus = LocalFocusManager.current
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().then(if (composer != null) Modifier.dismissComposerOnTap(focus) else Modifier)) {
                     LazyColumn(
                         Modifier.fillMaxSize(),
                         state = listState,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         // 위 여백은 스크롤 안쪽에 둔다(#172). 떠 있는 버튼이 있으면 목록 끝이 가리지 않게 더 띄운다.
-                        // 맨 아래 입력창이 있으면 목록은 입력창 위에서 끝나고, 탭 바 몫은 입력창이 띄운다.
+                        // 맨 아래 입력창이 있으면 목록 끝은 입력창(탭 바 몫 포함) 위에서 멈춘다.
                         contentPadding = PaddingValues(
                             top = ScreenContentPadding.calculateTopPadding(),
-                            bottom = if (composer != null) 12.dp else barInset + if (fab != null) 88.dp else 72.dp,
+                            bottom = if (composer != null) composerHeight + 12.dp else barInset + if (fab != null) 88.dp else 72.dp,
                         ),
                     ) {
                         items(screen.body) { node -> BodyItem(node, scope) }
                     }
-                    // 위로 올려 읽는 동안만 "맨 아래로"(DV-431). 따라가는 동안은 새 답이 와도 알아서 내려간다.
+                    // 위로 올려 읽는 동안만 "맨 아래로"(DV-431). 따라가는 동안은 새 답이 와도 알아서 내려간다. 입력창 바로 위에 뜬다.
                     if (stick != null && !stick.follow && listState.canScrollForward) {
                         JumpToBottom(
                             onClick = { jumpScope.launch { stick.jump() } },
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Space.SM),
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + Space.SM),
                         )
                     }
                     fab?.let { node ->
@@ -591,7 +595,11 @@ internal fun ServerScreenContent(
                 composer?.let {
                     ScreenComposer(
                         it, scope,
-                        Modifier.onSizeChanged { size -> spot?.composerHeight = with(density) { size.height.toDp() } }
+                        Modifier.align(Alignment.BottomCenter)
+                            .onSizeChanged { size ->
+                                composerHeight = with(density) { size.height.toDp() }
+                                spot?.composerHeight = composerHeight
+                            }
                             .padding(bottom = composerBottom(barInset)),
                         moreBelow = listState.moreBelowState(),
                     )

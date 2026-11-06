@@ -1,6 +1,13 @@
 package com.stellaforge.moonlet.ui.sdui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +59,14 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
@@ -165,7 +180,7 @@ internal fun ScreenComposer(
     enterToSend: Boolean = enterSends,
     moreBelow: Boolean = false,
 ) {
-    if (composer.str("style") == "card") return CardComposer(composer, scope, modifier, enterToSend, moreBelow)
+    if (composer.str("style") == "card") return CardComposer(composer, scope, modifier, enterToSend)
     val id = composer.str("id") ?: return
     val enabled = composer.bool("disabled") != true
     val value = scope.form[id]?.text.orEmpty()
@@ -240,12 +255,16 @@ internal fun ScreenComposer(
 private val ComposerHeight = 48.dp
 
 /**
- * 렌더러 12 composer style="card"(그리핀, LEADER-470·472 — Claude 앱 입력창): 두 줄 둥근 카드.
- * 윗줄 = 붙인 파일 줄 + 글, 아랫줄 = 원형 [+] · tools(모델 칩) · 오른쪽 원형 보내기. 글·파일이 없고 stop이 있으면(실행 중) 보내기 자리가 중지.
+ * 렌더러 12 composer style="card"(그리핀, LEADER-470·472 — Claude 앱 입력창): 대화 위에 떠 있는 둥근 카드(그림자, LEADER-523).
+ * 입력 중이 아니면 한 줄 알약 = 원형 [+] · 글(안내 글) · 원형 보내기. 입력 칸을 누르면(포커스) 두 줄로 펼친다:
+ * 윗줄 = 붙인 파일 줄 + 글, 아랫줄 = 원형 [+] · tools(모델 칩) · 오른쪽 원형 보내기. 붙인 파일이 있으면 펼친 채로 둔다.
+ * 포커스가 빠지면(바깥 탭은 [dismissComposerOnTap], 키보드 내림) 접힌다. 쓰던 글은 접힌 줄에 그대로 보이고 그 자리에서 보낼 수 있다.
+ * 글·파일이 없고 stop이 있으면(실행 중) 보내기 자리가 중지.
  * [+]는 바텀시트: 사진·파일 타일(attach) + 서버가 준 menu. attach.upload가 있으면 고르는 즉시 한 파일씩 맡긴다(올리는 동안 보내기를 막는다).
+ * 떠 있으니 아래 가려진 대화를 덮는 면([moreBelow])은 그리지 않는다 — 대화는 카드 둘레로 비쳐 보인다.
  */
 @Composable
-private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Modifier, enterToSend: Boolean, moreBelow: Boolean) {
+private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Modifier, enterToSend: Boolean) {
     val id = composer.str("id") ?: return
     val enabled = composer.bool("disabled") != true
     val value = scope.form[id]?.text.orEmpty()
@@ -263,51 +282,80 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
     val press = rememberPress(scope)
     val send = { if (canSend) press.click(composer.commands("send")) }
     var plusOpen by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val field = remember { FocusRequester() }
+    val expanded = focused || attached.isNotEmpty()
+    CollapseWhenKeyboardHides(focused)
     val c = MoonletTheme.colors
-    val layer = if (moreBelow) Modifier.coveringEdge(c.line, lineAtTop = true, fill = c.covering, bleed = ScreenSide) else Modifier
-    Column(layer.then(modifier).fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
-        composer.str("hint")?.let {
-            Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted, modifier = Modifier.padding(bottom = Space.XS, start = Space.XS))
+    val soft = c.text.copy(alpha = 0.10f) // 카드 위 회색 원·알약(Claude 앱 입력창)
+    val plus: @Composable () -> Unit = {
+        if (enabled && (attach != null || menu.isNotEmpty())) {
+            RoundButton(MoonletIcons.Add, "더하기", onClick = { plusOpen = true }, bg = soft, tint = c.text, tag = "composer-plus")
+            Spacer(Modifier.width(Space.SM))
+        } else if (!expanded) Spacer(Modifier.width(Space.SM))
+    }
+    // 보내기·중지는 같은 자리라 누름 상태 하나를 같이 쓴다 — 보내는 동안 그 자리에서 로딩이 돈다(LEADER-502).
+    val action: @Composable () -> Unit = {
+        if (press.busy) {
+            RoundButton(null, "보내는 중", onClick = {}, bg = soft, tint = c.accent, tag = "composer-send")
+        } else if (empty && stop.isNotEmpty()) {
+            RoundButton(MoonletIcons.Stop, "중지", onClick = { press.click(stop) }, bg = c.text, tint = c.bg, tag = "composer-stop")
+        } else {
+            RoundButton(MoonletIcons.ArrowUp, "보내기", onClick = send, enabled = canSend,
+                bg = if (canSend) c.accent else soft, tint = if (canSend) c.onAccent else c.textFaint, tag = "composer-send")
         }
+    }
+    Column(modifier.fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
         Surface(
-            Modifier.fillMaxWidth().testTag("composer-card"),
-            shape = RoundedCornerShape(26.dp),
+            // 알약 어디를 눌러도 입력 칸으로 간다(접힌 줄의 빈 곳·카드 여백).
+            Modifier.fillMaxWidth().testTag("composer-card")
+                .clickable(remember { MutableInteractionSource() }, indication = null, enabled = enabled) { field.requestFocus() },
+            shape = RoundedCornerShape(CardRadius),
             color = c.surfaceRaised,
             contentColor = c.text,
             border = BorderStroke(1.dp, if (c.isDark) c.line else c.lineStrong),
+            shadowElevation = 6.dp,
         ) {
             Column(Modifier.padding(Space.SM)) {
-                attach?.let { AttachmentStrip(it, scope, thumbs, Modifier.padding(start = Space.XS, top = Space.XS, bottom = Space.XS)) }
+                composer.str("hint")?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted, modifier = Modifier.padding(start = Space.SM, top = Space.XS, end = Space.SM))
+                }
+                if (expanded) attach?.let { AttachmentStrip(it, scope, thumbs, Modifier.padding(start = Space.XS, top = Space.XS, bottom = Space.XS)) }
                 val textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (enabled) c.text else c.textFaint)
-                BasicTextField(
-                    value = value,
-                    onValueChange = { scope.onEdit(id, JsonPrimitive(it)) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.SM, vertical = Space.SM).testTag("composer")
-                        .onPreviewKeyEvent {
-                            if (!enterToSend || !isSendKey(it)) return@onPreviewKeyEvent false
-                            if (it.type == KeyEventType.KeyDown) send()
-                            true
-                        },
-                    enabled = enabled,
-                    textStyle = textStyle,
-                    cursorBrush = SolidColor(c.accent),
-                    minLines = 1,
-                    maxLines = 6,
-                    decorationBox = { field ->
-                        Box {
-                            if (value.isEmpty()) composer.str("placeholder")?.let {
-                                Text(it, style = textStyle, color = if (enabled) c.textMuted else c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            field()
-                        }
-                    },
-                )
+                // 입력 칸은 접힘·펼침 모두 이 줄의 같은 자리에 둔다 — 자리가 바뀌면 칸이 새로 생겨 포커스(키보드)를 잃는다.
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val soft = c.text.copy(alpha = 0.10f) // 카드 위 회색 원·알약(Claude 앱 입력창)
-                    if (enabled && (attach != null || menu.isNotEmpty())) {
-                        RoundButton(MoonletIcons.Add, "더하기", onClick = { plusOpen = true }, bg = soft, tint = c.text, tag = "composer-plus")
+                    if (!expanded) plus()
+                    BasicTextField(
+                        value = value,
+                        onValueChange = { scope.onEdit(id, JsonPrimitive(it)) },
+                        modifier = Modifier.weight(1f).padding(horizontal = if (expanded) Space.SM else Space.XS, vertical = Space.SM)
+                            .testTag("composer").focusRequester(field).onFocusChanged { focused = it.isFocused }
+                            .onPreviewKeyEvent {
+                                if (!enterToSend || !isSendKey(it)) return@onPreviewKeyEvent false
+                                if (it.type == KeyEventType.KeyDown) send()
+                                true
+                            },
+                        enabled = enabled,
+                        textStyle = textStyle,
+                        cursorBrush = SolidColor(c.accent),
+                        minLines = 1,
+                        maxLines = if (expanded) 6 else 1,
+                        decorationBox = { inner ->
+                            Box {
+                                if (value.isEmpty()) composer.str("placeholder")?.let {
+                                    Text(it, style = textStyle, color = if (enabled) c.textMuted else c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                    if (!expanded) {
                         Spacer(Modifier.width(Space.SM))
+                        action()
                     }
+                }
+                if (expanded) Row(verticalAlignment = Alignment.CenterVertically) {
+                    plus()
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
                         // tools의 button은 회색 알약 칩으로(모델 칩 "opus · 중간"), 그 밖의 노드는 그대로.
                         // 줄이 모자라면 첫 칩(모델 = 설정 보기)이 먼저 말줄임되고 뒤 칩([tf에 맡기기] = 동작)은 다 보인다(moonlet #295)
@@ -319,15 +367,7 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
                             } else UiNode(node, scope, shrink)
                         }
                     }
-                    // 보내기·중지는 같은 자리라 누름 상태 하나를 같이 쓴다 — 보내는 동안 그 자리에서 로딩이 돈다(LEADER-502).
-                    if (press.busy) {
-                        RoundButton(null, "보내는 중", onClick = {}, bg = soft, tint = c.accent, tag = "composer-send")
-                    } else if (empty && stop.isNotEmpty()) {
-                        RoundButton(MoonletIcons.Stop, "중지", onClick = { press.click(stop) }, bg = c.text, tint = c.bg, tag = "composer-stop")
-                    } else {
-                        RoundButton(MoonletIcons.ArrowUp, "보내기", onClick = send, enabled = canSend,
-                            bg = if (canSend) c.accent else soft, tint = if (canSend) c.onAccent else c.textFaint, tag = "composer-send")
-                    }
+                    action()
                 }
             }
         }
@@ -338,6 +378,35 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
         BottomSheet(close) {
             SheetFrame("세션에 추가", close) { PlusSheetContent(pick(photos), pick(files), menu, scope.closingWith(close)) }
         }
+    }
+}
+
+/** 카드 모서리 — 접힌 한 줄(안쪽 8 + 원형 버튼 40 + 8 + 테두리)이 알약이 되는 반지름. */
+private val CardRadius = 29.dp
+
+/**
+ * 키보드를 내리면(Android 뒤로·내림 키) 입력 칸 포커스도 놓아 카드를 접는다.
+ * Compose는 키보드가 내려가도 포커스를 그대로 두므로, 키보드가 "열려 있다가 닫힘"을 보고 놓는다. 키보드가 없는 데스크톱은 늘 닫혀 있어 아무 일도 없다.
+ */
+@Composable
+private fun CollapseWhenKeyboardHides(focused: Boolean) {
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val focus = LocalFocusManager.current
+    val was = remember { booleanArrayOf(false) }
+    LaunchedEffect(keyboard) {
+        if (was[0] && !keyboard && focused) focus.clearFocus()
+        was[0] = keyboard
+    }
+}
+
+/**
+ * 대화 목록 빈 곳을 탭하면 입력 칸 포커스를 놓는다(떠 있는 카드가 접히고 키보드가 내려감, LEADER-523).
+ * 자식이 다 처리한 뒤(Final)에 보고, 링크·버튼 누름(뗌이 소비됨)이나 스크롤(움직임이 소비됨)은 탭으로 치지 않는다.
+ */
+internal fun Modifier.dismissComposerOnTap(focus: FocusManager): Modifier = pointerInput(focus) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+        if (waitForUpOrCancellation(PointerEventPass.Final) != null) focus.clearFocus()
     }
 }
 
