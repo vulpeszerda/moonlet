@@ -113,6 +113,20 @@ class EdgeToEdgeTest {
     }
 
     @Test
+    fun hiddenTopBarLeavesScreenColorUnderStatusBar() {
+        // 라이트 카드 화면에서 상단 바가 다 숨으면 상태 표시줄 자리에 화면 바탕(bg_grouped)이 보인다.
+        // 예전에는 틀 바탕(bg, 흰색)이 보여 회색 본문 위에 24dp 흰 띠가 남았다(DV-489, 셸 그림 shell-edge-home).
+        for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+            val grouped = if (mode == ThemeMode.LIGHT) LightMoonletColors.bgGrouped else DarkMoonletColors.bgGrouped
+            val image = render(mode, chrome = hiddenChrome()) {
+                ScreenScaffold("홈", loading = false, error = null, onRefresh = {}, background = grouped) {}
+            }
+            assertEquals(grouped.toArgb(), image.pixel(300, 10), "상태 표시줄 자리($mode)")
+            assertEquals(grouped.toArgb(), image.pixel(300, 40), "본문 맨 위($mode)")
+        }
+    }
+
+    @Test
     fun chatScreenKeepsComposerAboveNavigationBar() {
         // 대화 화면은 탭 바를 치운다(DV-411). 그때 아래 여백은 내비게이션 바 높이라 입력창이 그 위에 선다.
         var inset: Dp? = null
@@ -188,7 +202,7 @@ class EdgeToEdgeTest {
     @Composable
     private fun PhoneScene() {
         val topBar = remember { TopBarState() }
-        PhoneFrame(topBar = { MoonletTopBar(topBar) }, bottomBar = { PhoneBar(tabs, "home") {} }, snackbar = remember { SnackbarSpot() }) {
+        PhoneFrame(topBar = { MoonletTopBar(topBar) }, bottomBar = { PhoneBar(tabs, "home") {} }, snackbar = remember { SnackbarSpot() }, background = topBar.background) {
             CompositionLocalProvider(LocalTopBar provides topBar) {
                 ScreenScaffold("홈", loading = false, error = null, onRefresh = {}, background = MoonletTheme.colors.bgGrouped) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = ScreenContentPadding) {
@@ -262,7 +276,7 @@ class EdgeToEdgeTest {
         return draw(360, 640, density = 1) {
             New(phoneBars) {
                 val topBar = remember { TopBarState() }
-                PhoneFrame(topBar = { MoonletTopBar(topBar) }, bottomBar = { PhoneBar(tabs, "home") {} }, chrome = chrome) {
+                PhoneFrame(topBar = { MoonletTopBar(topBar) }, bottomBar = { PhoneBar(tabs, "home") {} }, chrome = chrome, background = topBar.background) {
                     CompositionLocalProvider(LocalTopBar provides topBar) { content() }
                 }
             }

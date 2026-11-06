@@ -52,6 +52,10 @@ echo "==> 3/3 index.html"
     for name in shell-route shell-all; do
         echo "<figure><img src=\"png/$name.png\" alt=\"$name\" style=\"width:auto;max-width:100%\"><figcaption>$name(하단 막대)</figcaption></figure>"
     done
+    # 가짜 상태 표시줄·내비게이션 바를 넣은 화면 틀(ShellSnapshotTest, LEADER-521): 상단 바 숨김 0·50·100%, 그리핀은 키보드 열림까지
+    for name in shell-edge-home shell-edge-todo shell-edge-tf shell-edge-cc; do
+        echo "<figure><img src=\"png/$name.png\" alt=\"$name\" style=\"width:auto;max-width:100%\"><figcaption>$name(시스템 바 넣은 틀)</figcaption></figure>"
+    done
     echo '</main>'
 } > "$OUT/index.html"
 

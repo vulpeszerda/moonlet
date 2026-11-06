@@ -47,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -230,6 +231,9 @@ internal fun PhoneFrame(
     snackbar: SnackbarSpot = remember { SnackbarSpot() },
     chrome: ChromeVisibility? = null,
     keyboardUp: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0,
+    // 화면 바탕(TopBarState.background, 카드 화면은 bg_grouped). 상단 바가 다 숨으면 상태 표시줄 자리에 이 색이 보인다 —
+    // bg로 두면 회색 화면 위에 흰 띠가 남는다(DV-489).
+    background: Color? = null,
     content: @Composable () -> Unit,
 ) {
     Scaffold(
@@ -243,7 +247,7 @@ internal fun PhoneFrame(
             // 그 화면을 떠나면(뒤로·다른 탭) chatScreen이 풀려 다시 보인다. 뒤로 가기는 상단 바·시스템 뒤로로 한다.
             if (!keyboardUp && chrome?.chatScreen != true) Box(Modifier.graphicsLayer { translationY = size.height * (chrome?.hidden ?: 0f) }) { bottomBar() }
         },
-        containerColor = MoonletTheme.colors.bg,
+        containerColor = background ?: MoonletTheme.colors.bg,
         // 탭 바가 없을 때(키보드·대화 화면) 본문 아래 여백 = 내비게이션 바·홈 인디케이터(DV-481).
         contentWindowInsets = appSafeInsets,
     ) { padding ->
@@ -367,6 +371,7 @@ private fun PhoneShell(
         bottomBar = { PhoneBar(tabs, activeTab, onSelect) },
         snackbar = snackbar,
         chrome = chrome,
+        background = topBar.background,
     ) {
         Column {
             UpdateBanner(core.updates)

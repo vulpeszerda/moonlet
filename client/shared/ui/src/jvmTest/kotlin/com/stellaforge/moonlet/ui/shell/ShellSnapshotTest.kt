@@ -1,6 +1,11 @@
 package com.stellaforge.moonlet.ui.shell
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +28,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.stellaforge.moonlet.core.messaging.InboxMessage
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Menu
@@ -31,6 +37,7 @@ import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.ChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalExtraInsets
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
@@ -79,6 +86,10 @@ class ShellSnapshotTest {
         val snack: String? = null,
         // 넓은 화면 틀(사이드바, 하단 탭 바 없음)로 그린다.
         val wide: Boolean = false,
+        // 가짜 시스템 바(상태 표시줄 위 24dp·내비게이션 바 아래 24dp)를 넣어 그린다(LEADER-521 — JVM에는 OS 바가 없어 edge-to-edge가 안 보임).
+        val bars: Boolean = false,
+        // 키보드가 열린 채 그린다: 앱 뿌리가 본문을 키보드 위에서 끝내므로 화면 높이를 줄이고 탭 바를 치운다.
+        val keyboard: Boolean = false,
     )
 
     private class Who(val me: Me, val badges: Map<String, Int>)
@@ -131,7 +142,7 @@ class ShellSnapshotTest {
             // 넓은 화면(사이드바): 탭 바가 없어 화면 아래, 대화 화면은 입력창 위.
             Shot("wide-tf-snack", owner, "tf", screen(dir, "tf"), snack = SNACK, wide = true),
             Shot("wide-cc-snack", owner, "admin.cc", screen(dir, "admin-cc-session"), snack = SNACK, wide = true),
-        )
+        ) + edgeShots(dir, owner)
         val images = shots.associate { it.name to draw(it) }
         images.forEach { (name, image) -> File(out, "shell-$name.phone.png").writeBytes(png(image)) }
         File(out, "shell-route.png").writeBytes(png(sideBySide(listOf("home", "todo", "all", "vpn", "tf", "tf-ticket").map(images::getValue))))
@@ -143,9 +154,42 @@ class ShellSnapshotTest {
             png(sideBySide(listOf("tf-snack-0", "tf-snack-50", "tf-snack-100", "cc-snack-0", "cc-snack-100").map(images::getValue))),
         )
         File(out, "shell-wide-snack.png").writeBytes(png(sideBySide(listOf("wide-tf-snack", "wide-cc-snack").map(images::getValue))))
+        for ((name, row) in EDGE_ROWS) File(out, "shell-edge-$name.png").writeBytes(png(sideBySide(row.map { images.getValue("edge-$it") })))
         File(out, "shell-layers.png").writeBytes(
             png(sideBySide(listOf("home", "home-dark", "tf", "tf-dark", "tf-scrolled", "todo-end", "tf-ticket-end", "cc-session", "cc-session-up").map(images::getValue))),
         )
+    }
+
+    /**
+     * 가짜 시스템 바를 넣은 판(LEADER-521, 화면 틀 변경 뒤 동작 점검 UP-195): 홈·할 일·TF·그리핀 대화를 상단 바 숨김 0·50·100%로,
+     * 그리핀 대화는 키보드 열림도. 화면 틀(상단 바·탭 바·입력창)이 상태 표시줄·내비게이션 바와 어떻게 만나는지 본다.
+     */
+    private fun edgeShots(dir: File, owner: Who): List<Shot> {
+        val shots = mutableListOf<Shot>()
+        for ((name, menu, json) in listOf(Triple("home", Menu.HOME, "home"), Triple("todo", Menu.CHECKLIST, "checklist"), Triple("tf", "tf", "tf"))) {
+            for (h in HIDDEN) shots += Shot("edge-$name-$h", owner, menu, screen(dir, json), scrollPx = 120 * DENSITY, hidden = h / 100f, bars = true)
+        }
+        val cc = screen(dir, "admin-cc-session")
+        for (h in HIDDEN) shots += Shot("edge-cc-$h", owner, "admin.cc", cc, hidden = h / 100f, bars = true)
+        for (h in listOf(0, 100)) shots += Shot("edge-cc-ime-$h", owner, "admin.cc", cc, hidden = h / 100f, bars = true, keyboard = true)
+        shots += Shot("edge-tf-dark-100", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 1f, dark = true, bars = true)
+        return shots
+    }
+
+    /** 앱 뿌리(MoonletApp)처럼 bg 면 위에 가짜 시스템 바를 [LocalExtraInsets]로 넣고, 그 자리를 알게 시각·홈 인디케이터를 얹는다. */
+    @Composable
+    private fun WithBars(shot: Shot, content: @Composable () -> Unit) {
+        if (!shot.bars) return content()
+        // 키보드가 열리면 내비게이션 바는 키보드 밑에 있다 — 앱 뿌리의 imePadding이 그 높이를 먹어 본문 아래 여백이 0이 된다.
+        val bars = WindowInsets(top = STATUS.dp, bottom = if (shot.keyboard) 0.dp else NAV.dp)
+        val c = MoonletTheme.colors
+        Surface(Modifier.fillMaxSize(), color = c.bg) {
+            CompositionLocalProvider(LocalExtraInsets provides bars) { content() }
+            Box(Modifier.fillMaxSize()) {
+                Text("9:41", color = c.text, fontSize = 12.sp, modifier = Modifier.align(Alignment.TopStart).padding(start = 20.dp, top = 4.dp))
+                if (!shot.keyboard) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 9.dp).size(120.dp, 5.dp).background(c.text, CircleShape))
+            }
+        }
     }
 
     @Composable
@@ -166,9 +210,9 @@ class ShellSnapshotTest {
 
     private fun draw(shot: Shot): Image {
         val width = if (shot.wide) WIDE_WIDTH else WIDTH
-        val height = if (shot.wide) WIDE_HEIGHT else HEIGHT
+        val height = if (shot.wide) WIDE_HEIGHT else if (shot.keyboard) HEIGHT - KEYBOARD else HEIGHT
         val scene = ImageComposeScene(width * DENSITY, height * DENSITY, Density(DENSITY.toFloat())) {
-            MoonletTheme(if (shot.dark) ThemeMode.DARK else ThemeMode.LIGHT, 1f) { if (shot.wide) Wide(shot) else Phone(shot) }
+            MoonletTheme(if (shot.dark) ThemeMode.DARK else ThemeMode.LIGHT, 1f) { if (shot.wide) Wide(shot) else WithBars(shot) { Phone(shot) } }
         }
         try {
             // 상단 바 색은 화면이 바탕(bg_grouped)·스크롤을 올린 뒤 바뀌며 움직인다(#181) — 프레임을 이어 그려 다 바뀐 뒤를 본다.
@@ -198,6 +242,8 @@ class ShellSnapshotTest {
             bottomBar = { PhoneBar(tabs, active) {} },
             snackbar = snackbar,
             chrome = chrome,
+            keyboardUp = shot.keyboard,
+            background = topBar.background,
         ) {
             val screen = shot.screen
             if (shot.native != null) {
@@ -284,6 +330,17 @@ class ShellSnapshotTest {
             InboxMessage("m1", "message", "엄마: 장보기", "우유랑 계란 사 왔어요", "2026-10-28T08:05:00Z", senderId = 1, senderName = "엄마"),
         )
         const val SNACK = "할 일을 끝냈어요"
+        // 가짜 시스템 바(EdgeToEdgeTest와 같은 값)와 키보드 높이(dp)
+        const val STATUS = 24
+        const val NAV = 24
+        const val KEYBOARD = 300
+        val HIDDEN = listOf(0, 50, 100)
+        val EDGE_ROWS = listOf(
+            "home" to HIDDEN.map { "home-$it" },
+            "todo" to HIDDEN.map { "todo-$it" },
+            "tf" to HIDDEN.map { "tf-$it" } + "tf-dark-100",
+            "cc" to HIDDEN.map { "cc-$it" } + listOf("cc-ime-0", "cc-ime-100"),
+        )
         const val WIDTH = 360
         const val HEIGHT = 780
         const val WIDE_WIDTH = 1024
