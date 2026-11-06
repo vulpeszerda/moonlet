@@ -1692,13 +1692,15 @@ def session_screen(ctx: UiContext) -> dict:
     if live and not live.get("answered"):
         # 턴이 도는 동안은 갱신 알림을 하나 놓쳐도 '생각 중'에 머물지 않게 앱이 스스로 다시 받는다(DV-480)
         extra["refresh"] = LIVE_REFRESH
+    # 답 끝(백그라운드 작업만 남음)인 Claude Code 턴에 쓴 글은 줄 서지 않고 바로 간다(AR-35 4.4)
+    queues = stoppable and not (claude_s and live and live.get("answered"))
     if v12:
         empty_node = empty and greeting(SHELL_HINT if shell_s else "무엇을 할까요?", place or None)
         hint = ARCHIVED_HINT if closed else ASK_HINT if asks else None
         box = composer(
             "msg", call("send"), disabled=closed, hint=hint, style="card",
             # 실행 중에 쓴 글은 턴이 끝나면 이어서 간다 — 안내 글이 그것을 말한다(Claude 앱 "메시지를 대기열에 추가…")
-            placeholder="메시지를 대기열에 추가…" if stoppable else SHELL_HINT if shell_s else "메시지를 적어요",
+            placeholder="메시지를 대기열에 추가…" if queues else SHELL_HINT if shell_s else "메시지를 적어요",
             attach=None if closed or shell_s else attach_picker(v),
             # OpenRouter 모델은 수백 개라 바텀시트 대신 찾기가 있는 고르기 화면으로
             tools=None if closed else [button(s.get("model_name") or short_model(s.get("model")),
@@ -1716,7 +1718,7 @@ def session_screen(ctx: UiContext) -> dict:
             "msg", call("send"), placeholder="메시지를 적어요", disabled=closed,
             # 질문이 열린 동안 여기 글은 답이 아니라 다음 턴으로 줄 선다 — 답 자리를 알려 준다(issue #248).
             hint=ARCHIVED_HINT if closed else ASK_HINT if asks
-            else "지금 턴이 끝나면 이어서 보내요" if stoppable else None,
+            else "지금 턴이 끝나면 이어서 보내요" if queues else None,
             attach=None if closed or shell_s else attach_picker(v),
         )
     return screen(

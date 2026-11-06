@@ -5,6 +5,7 @@
 `context`(호출 한 번의 컨텍스트 토큰)·`compacted`(압축됨)도 저장하지 않고, 턴 끝 줄의 `context_tokens`로만 남긴다.
 `task`(하위 작업·워크플로의 시작·끝)도 저장하지 않는다 — 엔진이 답 뒤 남은 작업을 종류별로 기다리는 데만 쓴다(AR-35).
 `control`(엔진이 보낸 제어 요청의 응답 — 작업 하나 멈추기 `stop_task`)도 저장하지 않는다.
+`echo`(엔진이 stdin에 쓴 메시지의 되울림)도 저장하지 않는다 — 어느 result가 어느 메시지 몫인지 세는 데만 쓴다.
 """
 
 import json
@@ -104,6 +105,8 @@ def parse_line(raw: str) -> list[tuple[str, dict]]:
     if t == "user":
         if sub:
             return []
+        if msg.get("isReplay") is True:  # 엔진이 stdin에 쓴 메시지를 claude가 집어 듦(`--replay-user-messages`, AR-35 4.4)
+            return [("echo", {})]
         content = (msg.get("message") or {}).get("content")
         if not isinstance(content, list):
             return []

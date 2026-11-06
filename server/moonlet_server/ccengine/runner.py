@@ -1,6 +1,8 @@
 """세션·턴 실행(설계 6·7). 한 턴 = `claude -p` 자식 프로세스 하나.
 
 - 세션당 한 턴. 도는 중 온 메시지는 쌓았다가 턴이 끝나면 빈 줄로 이어 붙여 다음 턴 하나로 보낸다(7.4).
+  "답 끝"(답은 나왔고 하위 작업만 남음)에 온 메시지는 쌓지 않고 살아 있는 claude의 stdin에 바로 쓴다 —
+  `--replay-user-messages` 되울림으로 어느 result가 그 메시지의 답인지 센다(AR-35 4.4, Ikran `send_user`).
 - 동시에 도는 턴은 최대 `max_running`(3). 넘으면 queued.
 - 중지·끝내기·엔진 종료 때 **먼저** `turn.abandoned`를 적고 프로세스 그룹을 끝낸다 — 남은 줄이 상태를 되살리지 못한다.
 - 첫 레포 안 쓰기 → worktree/main 질문. worktree를 고르면 Ikran처럼 그 쓰기를 거절하고 프로세스를 끝낸 뒤
@@ -41,9 +43,16 @@ from .tflink import TICKET, TfDesk
 
 log = logging.getLogger(__name__)
 
+
+def expects_echo(prompt: str) -> bool:
+    """`--replay-user-messages`가 이 메시지를 되울리나 — `/` 명령은 되울리지 않을 수 있다(Ikran `expects_echo`)."""
+    return not prompt.lstrip().startswith("/")
+
+
 SERVER_DIR = Path(__file__).resolve().parents[2]  # server/ — 훅·MCP 자식이 moonlet_server를 찾는 곳
 STRIPPED_ENV_PREFIXES = ("CLAUDE", "ANTHROPIC")
 RECOVER_NOTE = "(Moonlet 안내) 이전 턴이 엔진 재시작으로 끊겼다. 하던 일을 확인하고 이어서 해라."
+ECHO_LOST = "보낸 메시지가 처리됐는지 확인하지 못했어요 — 안 보이면 다시 보내 주세요"
 REOPENED = 2  # cc_sessions.recover_pending 값: 1 = 엔진 재시작으로 끊김, 2 = 보관함에서 다시 엶(DV-437)
 REOPEN_NOTE = "(Moonlet 안내) 집주인이 보관했던 이 대화를 다시 열었다. 작업 폴더: {cwd}"
 HISTORY_NOTE = "(Moonlet 안내) 이전 대화에 다시 붙지 못해 새 대화로 이어 간다. 아래는 지난 대화(집주인·Claude 글만, 오래된 것부터)다."
@@ -89,6 +98,10 @@ class Turn:
     last_out: float = field(default_factory=time.time)  # 마지막으로 stdout 줄을 받은 때
     stopped_last: bool = False  # 마지막으로 끝난 작업이 엔진이 멈춘 것 — 진짜 claude는 그 뒤 result를 내지 않는다
     ended_jobs: set = field(default_factory=set)  # 끝 줄을 받은 task_id — 끝 줄이 둘(task_updated·task_notification) 와도 한 번만
+    # stdin에 쓴 메시지 중 아직 되울림이 안 온 수(AR-35 4.4, Ikran `_unechoed`). 0이 아니면 그 result는 아직 그 메시지의 답이 아니다
+    unechoed: int = 0
+    echo_wait: float | None = None  # unechoed가 남은 채 result가 온 때 — echo_grace 지나면 되울림을 포기한다
+    last_result: dict | None = None  # 마지막 result(되울림을 포기할 때 "답 끝"으로 넘길 답)
     stream_task: asyncio.Task | None = None  # HTTP 스트림으로 도는 backend(openrouter)의 받기 — 중지가 이것을 닫는다
 
 
@@ -324,7 +337,7 @@ class Engine:
         if not text.strip() and not paths:
             raise EngineError("empty", "메시지를 적어 주세요", 400)
         prompt = BACKENDS[s["backend"]].message(text, paths)
-        busy = sid in self.tasks and not self.tasks[sid].done()
+        busy = sid in self.tasks and not self.tasks[sid].done() and self._answered_turn(sid, prompt) is None
         data = {"text": text, "queued": busy}
         if paths:
             data["files"] = [{"name": p.name.split("-", 1)[-1], "path": str(p)} for p in paths]
@@ -332,7 +345,11 @@ class Engine:
         return self.enqueue(sid, prompt, paths)
 
     def enqueue(self, sid: int, prompt: str, paths: list[Path] | None = None) -> bool:
-        """턴 대기열에 넣는다(말풍선 없이 — tf 깨우기도 이 길). 도는 턴이 있으면 끝난 뒤 이어 붙여 한 턴으로(7.4)."""
+        """턴 대기열에 넣는다(말풍선 없이 — tf 깨우기도 이 길). 도는 턴이 있으면 끝난 뒤 이어 붙여 한 턴으로(7.4).
+        답 끝인 턴이면 대기열 대신 그 프로세스 stdin에 바로 쓴다(AR-35 4.4) — 그러면 False(쌓지 않음)."""
+        if (turn := self._answered_turn(sid, prompt)) is not None:
+            self._inject(turn, prompt)
+            return False
         busy = sid in self.tasks and not self.tasks[sid].done()
         self.pending.setdefault(sid, []).append(prompt)
         self.pending_files.setdefault(sid, []).extend(paths or [])
@@ -614,6 +631,7 @@ class Engine:
             *shlex.split(self.cfg.claude_bin), "-p",
             "--output-format", "stream-json", "--input-format", "stream-json",
             "--verbose", "--include-partial-messages",
+            "--replay-user-messages",  # stdin에 쓴 메시지를 집어 들 때 되울린다 — 답 끝에 바로 넣은 메시지의 답 세기(AR-35 4.4)
             "--permission-mode", "acceptEdits",
         ]
         allowed = ["mcp__moonlet__ask_choice", *TF_TOOLS]  # tf 보내기·답은 자체 확인 카드가 있다(AR-32)
@@ -665,9 +683,10 @@ class Engine:
         turn.jobs.clear()
         turn.ended_jobs.clear()
         turn.answered_at = None
+        turn.unechoed, turn.echo_wait = (1 if expects_echo(prompt) else 0), None  # 첫 메시지도 되울림을 센다(Ikran)
         line = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}}
         # stdin은 열어 둔다: claude는 stdin이 닫히면 result 뒤에 끝나 백그라운드 워크플로도 같이 끊긴다.
-        # 남은 하위 작업이 없는 result가 오면 그때 닫아 끝나게 한다(Ikran 워크플로 기다리기).
+        # 남은 하위 작업이 없고 쓴 메시지가 모두 되울린 result가 오면 그때 닫아 끝나게 한다(Ikran 워크플로 기다리기).
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
             proc.stdin.write((json.dumps(line, ensure_ascii=False) + "\n").encode())
             await proc.stdin.drain()
@@ -713,12 +732,15 @@ class Engine:
                     elif kind == "control":
                         if not data["ok"]:
                             turn.control_errors[data["request_id"]] = data["error"] or "거절됨"
+                    elif kind == "echo":
+                        turn.unechoed, turn.echo_wait = max(0, turn.unechoed - 1), None
                     elif kind == "turn_end":
                         result = {**data, "context_tokens": turn.context_tokens}  # 워크플로가 끝나 다시 오면 그 result가 이긴다
-                        if not turn.jobs:
-                            proc.stdin.close()
+                        turn.last_result = result
+                        if turn.unechoed:  # 바로 넣은 메시지가 아직 안 집혔다 — 이 result는 그 앞의 몫(4.4)
+                            turn.echo_wait = turn.echo_wait or time.time()
                         else:
-                            self._answered(turn, result)
+                            self._settle(turn, result)
                     else:
                         if kind == "turn_start":
                             self.store.update_session(sid, started=1, claude_session_id=data.get("claude_session_id"))
@@ -768,6 +790,44 @@ class Engine:
         return "done"
 
     # ── 답 뒤 남은 작업 (AR-35) ──
+    def busy(self, sid: int) -> bool:
+        """그 세션이 claude를 쥐고 일하는 중인가 — 턴이 돌고, 답 끝이 아니거나 바로 넣은 메시지의 답을 기다린다(4.4).
+        답 끝으로 백그라운드 작업만 남은 세션은 바쁘지 않다(tf 깨우기가 그 뒤에 밀리지 않게)."""
+        if not (sid in self.tasks and not self.tasks[sid].done()):
+            return False
+        turn = self.turns.get(sid)
+        return turn is None or turn.answered_at is None or turn.unechoed > 0
+
+    def _answered_turn(self, sid: int, prompt: str) -> Turn | None:
+        """이 메시지를 대기열 대신 바로 넣을 턴: claude 세션의 답 끝 턴이고 stdin이 열려 있다.
+        `/` 메시지는 되울리지 않아(Ikran `expects_echo`) 그 답을 셀 수 없으니 대기열로 보낸다."""
+        turn = self.turns.get(sid)
+        if turn is None or turn.answered_at is None or turn.abandoned or turn.promote or not expects_echo(prompt):
+            return None
+        if self.backend(sid).name != "claude":
+            return None
+        stdin = turn.proc and turn.proc.stdin
+        return turn if stdin and not stdin.is_closing() else None
+
+    def _inject(self, turn: Turn, prompt: str) -> None:
+        """살아 있는 claude에 메시지를 한 줄 더 쓴다. 턴은 다시 "생각 중"(답 끝 풀림) — 기한도 다음 답부터 다시 잰다."""
+        line = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}}
+        try:
+            turn.proc.stdin.write((json.dumps(line, ensure_ascii=False) + "\n").encode())
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        turn.unechoed += 1
+        turn.answered_at = None
+        turn.text, turn.tool = "", None
+        self._live(turn.session_id, force=True)
+
+    def _settle(self, turn: Turn, result: dict) -> None:
+        """쓴 메시지가 모두 답을 받은 result: 남은 작업이 없으면 stdin을 닫아 끝나게, 있으면 "답 끝"."""
+        if not turn.jobs:
+            turn.proc.stdin.close()
+        else:
+            self._answered(turn, result)
+
     def _answered(self, turn: Turn, result: dict) -> None:
         """result가 왔는데 작업이 남았다 → "답 끝". 집주인이 보는 "답이 끝났다"는 `answered` 이벤트 하나(푸시도 이것)."""
         if turn.answered_at is not None:
@@ -782,15 +842,20 @@ class Engine:
         답 앞에는 재지 않는다 — Claude가 그 명령을 기다리며 쓰는 중일 수 있다.
         답 끝인데 마지막 작업을 엔진이 멈췄고 stop_grace 동안 claude 줄도 없으면 stdin을 닫아 끝나게 한다 — 진짜 claude는
         멈춘 작업 뒤 새 result를 내지 않는다(DV-466 T0 실측: 끝 줄은 오는데 result가 없어 턴이 남았다).
-        저절로 끝난 작업(워크플로 등)은 지금처럼 그 결과를 쓴 result를 기다린다."""
-        tick = min(1.0, max(0.1, self.cfg.bg_limit / 4))
+        저절로 끝난 작업(워크플로 등)은 지금처럼 그 결과를 쓴 result를 기다린다.
+        바로 넣은 메시지의 되울림이 result 뒤 echo_grace까지 안 오면 그 메시지는 포기하고 마지막 result로 정리한다(4.4)."""
+        tick = min(1.0, max(0.1, min(self.cfg.bg_limit, self.cfg.echo_grace) / 4))
         loop = asyncio.get_running_loop()
         while True:
             await asyncio.sleep(tick)
-            if turn.answered_at is None:
-                continue
             now = time.time()
             stdin = turn.proc and turn.proc.stdin
+            if turn.echo_wait and now - turn.echo_wait > self.cfg.echo_grace and stdin and not stdin.is_closing():
+                turn.unechoed, turn.echo_wait = 0, None
+                self.emit(turn.session_id, turn.id, "notice", {"text": ECHO_LOST})
+                self._settle(turn, turn.last_result or {})
+            if turn.answered_at is None:
+                continue
             if (not turn.jobs and turn.stopped_last and stdin and not stdin.is_closing()
                     and now - turn.last_out > self.cfg.stop_grace):
                 stdin.close()

@@ -98,6 +98,7 @@ def stdin_lines(timeout: float):
 def background_jobs(prompt: str) -> int:
     """답 뒤 남는 작업(AR-35). `#bg:bash`(끝나지 않는 `find /`) · `#bg:workflow` · `#bg:none`(task_type 없음)을 띄우고 답한다.
     stdin으로 온 줄은 `<LOG>.stdin`에 남긴다. stop_task: MOONLET_FAKE_CC_STOP = ok(멈추고 killed) · ignore · error.
+    답 뒤 user 줄은 되울리고(MOONLET_FAKE_CC_NO_ECHO면 안 되울림) 남은 작업을 끝낸 뒤 result를 낸다.
     bash가 아닌 작업은 MOONLET_FAKE_CC_JOB_DONE초 뒤 끝나고 두 번째 result를 낸다."""
     jobs = {}
     for i, typ in enumerate(prompt.split("#bg:")[1:], 1):
@@ -135,6 +136,15 @@ def background_jobs(prompt: str) -> int:
                 f.write(raw + "\n")
         msg = json.loads(raw)
         req = msg.get("request") or {}
+        if msg.get("type") == "user":  # 답 끝에 바로 넣은 메시지(AR-35 4.4): 되울리고, 남은 작업을 끝내고 답한다
+            if not os.environ.get("MOONLET_FAKE_CC_NO_ECHO"):
+                emit({**msg, "isReplay": True})
+            for jid in [j for j, t in jobs.items() if t != "bash"]:
+                emit({"type": "system", "subtype": "task_notification", "task_id": jid, "status": "completed"})
+                jobs.pop(jid)
+            emit(text("이어서 답했어요"))
+            emit(result("이어서 답했어요"))
+            continue
         if msg.get("type") == "control_request" and req.get("subtype") == "stop_task":
             mode = os.environ.get("MOONLET_FAKE_CC_STOP") or "ok"
             if mode == "ignore":
@@ -165,6 +175,8 @@ def main() -> int:
     resume = "--resume" in argv
     emit({"type": "system", "subtype": "init", "session_id": "uuid-" + (arg(argv, "--resume") or arg(argv, "--name") or "x"),
           "model": arg(argv, "--model") or "fake-model"})
+    if "--replay-user-messages" in argv and line.strip() and not prompt.lstrip().startswith("/"):
+        emit({**json.loads(line), "isReplay": True})  # 실제 CLI처럼 집어 든 메시지를 되울린다(AR-35 4.4)
     if resume and os.environ.get("MOONLET_FAKE_CC_EMPTY_RESUME"):
         emit(result(""))
         return 0

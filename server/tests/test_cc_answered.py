@@ -51,6 +51,9 @@ def test_session_screen_and_stop_job_action(client):
     page = _screen(client, owner, "admin.cc/session", {"s": "18"}).json()
     assert page["subtitle"].startswith("답 끝 · 작업 1개")
     assert [b["action"]["args"] for b in _buttons(page, "stop_job")] == [{"job": "b7x2"}]
+    # 답 끝에 쓴 글은 줄 서지 않고 바로 간다(AR-35 4.4) — "대기열" 안내를 쓰지 않는다. 중지는 그대로
+    box = page["composer"]
+    assert box["placeholder"] == "메시지를 적어요" and box.get("stop")
     old = _screen11(client, owner, "admin.cc/session", {"s": "18"}).json()  # 렌더러 11: 지금 턴 카드에도
     assert len(_buttons(old, "stop_job")) == 1
     r = action(client, owner, "admin.cc/session", "stop_job", params={"s": "18"}, args={"job": "b7x2"})

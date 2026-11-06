@@ -32,6 +32,8 @@ class EngineConfig:
     # 재시작 절차(AR-30 6.2)의 15분 기다림보다 짧아야 걸린 명령이 재시작을 막지 않는다.
     bg_limit: float = 10 * 60
     stop_grace: float = 15.0
+    # 답 끝에 바로 넣은 메시지의 되울림을 result 뒤 기다리는 시간(AR-35 4.4, Ikran과 같음)
+    echo_grace: float = 60.0
     ask_timeout: float = 10 * 60
     ping_seconds: float = 15.0
     # tf 창구(AR-32): 그리핀에서 지시를 보낼 moonlet tf 노드. 노드 목록은 tf 엔진이 쓰는 nodes.toml에서 찾는다.
