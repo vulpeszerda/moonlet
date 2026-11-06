@@ -188,23 +188,12 @@ CHAT_EVENTS = [
                         "usage": {"prompt_tokens": 1610, "completion_tokens": 250, "total_tokens": 1860, "cost": 0.0115}}, 10),
 ]
 BACKENDS = [
-    {"name": "claude", "label": "Claude Code", "pick": "repo", "agent": True, "note": "레포에서 코드를 읽고 고쳐요",
-     "options": ["model", "effort"]},
-    {"name": "grok", "label": "grok", "pick": "repo", "agent": True, "options": [],
-     "note": "xAI grok 코딩 에이전트 · 묻지 않고 바로 실행해요(자동 승인) · 항상 새 worktree에서 해요 · "
-             "비밀 폴더·tf를 건드리면 턴을 끊지만 이미 읽은 뒤일 수 있어요 · 레포 내용이 xAI로 가요"},
-    {"name": "codex", "label": "Codex", "pick": "repo", "agent": True, "options": [],
-     "note": "OpenAI Codex 코딩 에이전트 · 묻지 않고 바로 실행해요(자동 승인) · 항상 새 worktree에서 해요 · "
-             "선택지 카드·tf 도구가 없어요 · 글은 메시지 단위로 와요 · "
-             "비밀 폴더·tf를 건드리면 턴을 끊지만 이미 읽은 뒤일 수 있어요 · 레포 내용이 OpenAI로 가요"},
-    {"name": "opencode", "label": "OpenCode", "pick": "repo", "agent": True, "options": ["model"],
-     "note": "OpenRouter 모델(기본 deepseek-chat)로 도는 OpenCode 코딩 에이전트 · 모델은 세션 입력창 칩에서 바꿔요 · "
-             "묻지 않고 바로 실행해요(자동 승인) · 항상 새 worktree에서 해요 · 선택지 카드·tf 도구는 없어요 · "
-             "비밀 폴더는 막고 건드리려 하면 턴을 끊어요 · 레포 내용이 OpenRouter와 모델 회사로 가요"},
-    {"name": "openrouter", "label": "OpenRouter 채팅", "pick": "model", "agent": False,
-     "note": "여러 회사의 AI 모델과 대화해요 · 파일 작업·tf 지시는 못 해요", "options": ["model", "system_prompt"]},
-    {"name": "bash", "label": "bash", "pick": "repo", "agent": False,
-     "note": "맥의 셸에서 명령을 바로 실행해요 · ssh로 들어간 것과 같아요(막는 폴더 없음) · 레포 폴더에서 시작해요", "options": []},
+    {"name": "claude", "label": "Claude Code", "pick": "repo", "agent": True, "options": ["model", "effort"]},
+    {"name": "grok", "label": "grok", "pick": "repo", "agent": True, "options": []},
+    {"name": "codex", "label": "Codex", "pick": "repo", "agent": True, "options": []},
+    {"name": "opencode", "label": "OpenCode", "pick": "repo", "agent": True, "options": ["model"]},
+    {"name": "openrouter", "label": "OpenRouter 채팅", "pick": "model", "agent": False, "options": ["model", "system_prompt"]},
+    {"name": "bash", "label": "bash", "pick": "repo", "agent": False, "options": []},
 ]
 # grok 세션(AR-34 PR-4): 처음부터 worktree · 도구 이름은 claude 이름으로 바뀌어 온다 · 뒤 그물이 끊은 턴(실제 엔진 이벤트 꼴, test_cc_grok)
 GROK_SESSION = {**_s(16, "README 고쳐 줘", "idle", "", 90, workspace="worktree", branch="moonlet/16"), "backend": "grok"}

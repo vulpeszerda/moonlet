@@ -100,9 +100,6 @@ def build_config(key_file: Path, rules_file: Path, open_dirs: list[str], protect
 
 class OpenCodeBackend(GrokBackend):
     name, label, pick, agent = "opencode", "OpenCode", "repo", True
-    note = ("OpenRouter 모델(기본 deepseek-chat)로 도는 OpenCode 코딩 에이전트 · 모델은 세션 입력창 칩에서 바꿔요 · "
-            "묻지 않고 바로 실행해요(자동 승인) · 항상 새 worktree에서 해요 · 선택지 카드·tf 도구는 없어요 · "
-            "비밀 폴더는 막고 건드리려 하면 턴을 끊어요 · 레포 내용이 OpenRouter와 모델 회사로 가요")
     options = ("model",)
     who = ("OpenCode가", "OpenCode를", "OpenCode는")
 

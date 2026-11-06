@@ -672,7 +672,8 @@ def test_openrouter_chat_screens(client):
 
 
 def test_repo_backend_chips_only_when_table_has_more(client):
-    """레포에서 도는 backend가 표에 둘 이상일 때만 새 세션에 칩(AR-34 4.9 — grok·bash가 들어오면). 레포 화면에는 openrouter를 빼고."""
+    """레포에서 도는 backend가 표에 둘 이상일 때만 새 세션에 칩(AR-34 4.9 — grok·bash가 들어오면). 레포 화면에는 openrouter를 빼고.
+    칩 아래 엔진별 설명 줄은 없다(DV-495, 집주인 지시) — 자동 승인은 세션 부제에 남는다(UP-193)."""
     from cc_fixtures import BACKENDS
 
     owner = login(client, OWNER)
@@ -682,12 +683,8 @@ def test_repo_backend_chips_only_when_table_has_more(client):
     fake = client.app.state.cc = FakeEngine()
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}).json()
     chips_ = next(n for n in walk(new) if n.get("type") == "chips")
-    grok_note = next(b["note"] for b in BACKENDS if b["name"] == "grok")
-    assert [o["value"] for o in chips_["options"]] == ["claude", "grok", "codex", "opencode", "bash"] and f"grok: {grok_note}" in _texts(new)
-    assert "자동 승인" in grok_note and "xAI" in grok_note  # 화면에 자동 승인 알림(UP-193)
-    codex_note = next(b["note"] for b in BACKENDS if b["name"] == "codex")
-    assert f"Codex: {codex_note}" in _texts(new)  # 빠진 기능을 설명 줄에 알린다(UP-199 A)
-    assert all(w in codex_note for w in ("자동 승인", "선택지 카드·tf 도구가 없어요", "OpenAI"))
+    assert [o["value"] for o in chips_["options"]] == ["claude", "grok", "codex", "opencode", "bash"]
+    assert not [t for t in _texts(new) if any(t.startswith(f"{b['label']}:") for b in BACKENDS)]  # 엔진별 설명 줄 없음
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "x", "backend": "grok"})
     assert ("create_session", 1, "x", [], {"backend": "grok"}) in fake.calls
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "y", "backend": "claude"})
@@ -723,16 +720,14 @@ def test_grok_session_screen_says_auto_approve_and_has_no_tf(client):
 
 
 def test_opencode_new_chip_and_session_screen(client):
-    """OpenCode(DV-470, UP-197·UP-199 A): 새 세션 칩 + 빠진 기능을 알리는 설명 줄 · 시작하면 backend만 싣는다(모델은 엔진 기본)
+    """OpenCode(DV-470, UP-197): 새 세션 칩(설명 줄 없음, DV-495) · 시작하면 backend만 싣는다(모델은 엔진 기본)
     · 세션 부제 'OpenCode · 자동 승인' · 입력창 칩은 OpenRouter 모델 → 모델 고르기 · [+] 시트는 엔진을 보여 주기만(바꾸기 없음)
     · tf 버튼·tf 칩 없음 · 첨부는 됨 · 모델 고르기에서 고르면 그 세션 PATCH."""
-    from cc_fixtures import BACKENDS
-
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()
-    note = next(b["note"] for b in BACKENDS if b["name"] == "opencode")
-    assert f"OpenCode: {note}" in _texts(new) and "선택지 카드·tf 도구는 없어요" in note and "자동 승인" in note
+    chips_ = next(n for n in walk(new) if n.get("type") == "chips")
+    assert "opencode" in [o["value"] for o in chips_["options"]] and not any(t.startswith("OpenCode:") for t in _texts(new))
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "x", "backend": "opencode"})
     assert ("create_session", 1, "x", [], {"backend": "opencode"}) in fake.calls
     s = _screen(client, owner, "admin.cc/session", {"s": "17"}, "12").json()

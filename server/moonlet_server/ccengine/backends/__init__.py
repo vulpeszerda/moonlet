@@ -16,7 +16,6 @@ class Backend(Protocol):
     label: str  # 화면 이름
     pick: str  # 새 세션에서 고르는 것: "repo" | "model"
     agent: bool  # 파일을 고치는 코딩 에이전트인가 — 참이면 동시 실행 자리(sem)를 함께 쓴다
-    note: str  # 새 세션 화면의 설명 줄
     options: tuple[str, ...]  # PATCH로 바꿀 수 있는 칸
     joiner: str  # 도는 중 쌓인 메시지를 이을 때
 
@@ -46,4 +45,4 @@ BACKENDS: dict[str, Backend] = _registry()
 
 
 def view(b: Backend) -> dict:
-    return {"name": b.name, "label": b.label, "pick": b.pick, "agent": b.agent, "note": b.note, "options": list(b.options)}
+    return {"name": b.name, "label": b.label, "pick": b.pick, "agent": b.agent,"options": list(b.options)}

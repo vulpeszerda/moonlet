@@ -82,8 +82,6 @@ def resume_lost(stderr: str) -> bool:
 
 class GrokBackend:
     name, label, pick, agent = "grok", "grok", "repo", True
-    note = ("xAI grok 코딩 에이전트 · 묻지 않고 바로 실행해요(자동 승인) · 항상 새 worktree에서 해요 · "
-            "비밀 폴더·tf를 건드리면 턴을 끊지만 이미 읽은 뒤일 수 있어요 · 레포 내용이 xAI로 가요")
     options = ()
     joiner = "\n\n"
     who = ("grok이", "grok을", "grok은")  # 알림 글의 주어(이·을·은) — Codex backend가 이 클래스를 이어 쓴다

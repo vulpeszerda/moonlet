@@ -89,7 +89,7 @@ class EngineClient:
         return self._req("GET", "/v1/sessions", params={k: v for k, v in {"status": status, "limit": limit}.items() if v})
 
     def backends(self) -> list[dict]:
-        """한 턴을 누가 도나(AR-34): [{name, label, pick("repo"|"model"), agent, note, options}]."""
+        """한 턴을 누가 도나(AR-34): [{name, label, pick("repo"|"model"), agent, options}]."""
         return self._req("GET", "/v1/backends")
 
     def models(self, q: str = "", limit: int = 30) -> dict:

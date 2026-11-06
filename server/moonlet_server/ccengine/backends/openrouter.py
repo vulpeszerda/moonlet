@@ -186,7 +186,6 @@ def short_name(model: str) -> str:
 
 class OpenRouterBackend:
     name, label, pick, agent = "openrouter", "OpenRouter 채팅", "model", False
-    note = "여러 회사의 AI 모델과 대화해요 · 파일 작업·tf 지시는 못 해요"
     options = ("model", "system_prompt")
     joiner = "\n\n"
 

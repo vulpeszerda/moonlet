@@ -159,7 +159,7 @@ def test_options_and_backend_row(ceng, crepo):
         r = ceng.http.post("/v1/sessions", json={"repo_id": crepo["id"], "text": "x", "backend": "codex", **extra})
         assert r.status_code == 400 and r.json()["error"] == err
     b = next(x for x in ceng.get("/v1/backends") if x["name"] == "codex")
-    assert b["pick"] == "repo" and b["agent"] is True and b["options"] == [] and "선택지 카드·tf 도구가 없어요" in b["note"]
+    assert b["pick"] == "repo" and b["agent"] is True and b["options"] == [] and "note" not in b
 
 
 # ── 진짜 codex(이 맥) ──

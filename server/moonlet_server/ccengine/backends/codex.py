@@ -107,9 +107,6 @@ def translate(msg: dict, state: dict) -> list[dict]:
 
 class CodexBackend(GrokBackend):
     name, label, pick, agent = "codex", "Codex", "repo", True
-    note = ("OpenAI Codex 코딩 에이전트 · 묻지 않고 바로 실행해요(자동 승인) · 항상 새 worktree에서 해요 · "
-            "선택지 카드·tf 도구가 없어요 · 글은 메시지 단위로 와요 · "
-            "비밀 폴더·tf를 건드리면 턴을 끊지만 이미 읽은 뒤일 수 있어요 · 레포 내용이 OpenAI로 가요")
     who = ("Codex가", "Codex를", "Codex는")
 
     def check(self, engine, fields: dict) -> dict:
