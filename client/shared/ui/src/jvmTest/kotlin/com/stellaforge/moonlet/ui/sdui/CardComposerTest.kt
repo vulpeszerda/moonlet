@@ -94,9 +94,14 @@ class CardComposerTest {
         frames(scene)
     }
 
-    // 아랫줄 원형 버튼 가운데: 아래에서 탭 바 76 + 바깥 8 + 안쪽 8 + 반지름 20, 오른쪽 끝에서 화면 여백 20 + 테두리 1 + 안쪽 8 + 20
+    /** 접힌 알약 가운데(입력 칸)를 눌러 펼친다 — 포커스가 들어가면 두 줄 카드(LEADER-523). */
+    private fun Run.expand() = tap(WIDTH / 2f, buttonY)
+
+    // 원형 버튼 가운데(접힌 한 줄·펼친 아랫줄 모두): 아래에서 탭 바 76 + 바깥 8 + 안쪽 8 + 반지름 20, 오른쪽 끝에서 화면 여백 20 + 테두리 1 + 안쪽 8 + 20
     private val buttonY = (HEIGHT - BAR - 8 - 8 - 20).toFloat()
     private val rightX = (WIDTH - 20 - 1 - 8 - 20).toFloat()
+    // 펼친 아랫줄 모델 칩: [+](원형 40dp) 오른쪽 8dp 뒤
+    private val chipX = (20 + 1 + 8 + 40 + 8 + 30).toFloat()
 
     @Test
     fun sendingShowsLoadingInPlaceAndIgnoresDoubleTap() {
@@ -155,8 +160,29 @@ class CardComposerTest {
     fun modelChipOpensItsSheet() {
         // 모델 칩: [+](원형 40dp) 오른쪽 8dp 뒤 — 누르면 서버가 준 sheet 명령
         run(session(stop = false), mapOf("msg" to JsonPrimitive(""))) {
-            tap((20 + 1 + 8 + 40 + 8 + 30).toFloat(), buttonY)
+            expand()
+            tap(chipX, buttonY)
             assertEquals(listOf("sheet"), sent)
+        }
+    }
+
+    @Test
+    fun foldsToOneLineUntilFocusedAndFoldsBackOnOutsideTap() {
+        // LEADER-523(Claude 앱 입력창): 포커스가 없으면 한 줄 알약이라 모델 칩이 없다 — 칩 자리를 눌러도 입력 칸으로 간다(펼침).
+        // 펼치면 칩이 보이고, 대화 빈 곳을 누르면 다시 접힌다. 쓰던 글은 접힌 줄에 남고 그 자리에서 보낼 수 있다.
+        run(session(stop = false), mapOf("msg" to JsonPrimitive(""))) {
+            tap(chipX, buttonY)
+            assertTrue(sent.isEmpty(), "접힌 줄에는 칩이 없다")
+            tap(chipX, buttonY)
+            assertEquals(listOf("sheet"), sent, "한 번 누르면 펼쳐져 칩이 나온다")
+            tap(WIDTH / 2f, 200f) // 대화 빈 곳
+            Thread.sleep(PRESS_COOLDOWN.inWholeMilliseconds)
+            tap(chipX, buttonY)
+            assertEquals(listOf("sheet"), sent, "바깥을 누르면 다시 접힌다")
+            form["msg"] = JsonPrimitive("접혀도 보내지는 글")
+            tap(WIDTH / 2f, 200f)
+            tap(rightX, buttonY)
+            assertEquals(listOf("sheet", "send"), sent, "접힌 줄의 보내기")
         }
     }
 
@@ -170,6 +196,7 @@ class CardComposerTest {
             val label = rememberTextMeasurer().measure("tf에 맡기기", MaterialTheme.typography.labelLarge, maxLines = 1)
             tfWidth = label.size.width + 2 * Space.LG.value.toInt() // ToolChip 좌우 안쪽 여백
         }) {
+            expand()
             val rowEnd = (WIDTH - 20 - 1 - 8 - 40).toFloat() // 보내기 왼쪽 끝
             val tfStart = rowEnd - tfWidth
             tap(tfStart + 4, buttonY)

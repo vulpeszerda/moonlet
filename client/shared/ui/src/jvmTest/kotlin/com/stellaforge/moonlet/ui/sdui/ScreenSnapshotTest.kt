@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.settings.TextScale
@@ -97,6 +99,8 @@ class ScreenSnapshotTest {
      *   <이름>.sheet.dark.phone.png — 화면에서 처음 나오는 다른 sheet 명령(세션 메뉴 등). 라이트는 <이름>.sheet.phone.png
      *   <이름>.attach.dark.phone.png — 입력창에 사진 1 · 파일 1 · 올리는 중 1을 붙인 모습
      *   <이름>.open.dark.tall.png   — 접힌 도구 줄을 모두 펼친 대화
+     *   <이름>.focus.[dark.]phone.png — 떠 있는 입력창을 눌러 펼친 모습(키보드 열림 높이, LEADER-523)
+     *   <이름>.desktop.[focus.][dark.]png — 같은 화면을 데스크톱 폭 900dp로(접힘·펼침)
      */
     private fun drawGriffin(out: File, name: String, screen: UiScreen, element: JsonElement) {
         val composer = screen.composer
@@ -117,6 +121,12 @@ class ScreenSnapshotTest {
                 attachment("로그.zip", "application/zip", uploading = true),
             ))
             File(out, "$name.attach.dark.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, ThemeMode.DARK, form = mapOf("files" to files))))
+            // 떠 있는 입력창의 펼친 모습(LEADER-523): 폰(키보드 열림 = 줄인 높이)과 데스크톱 폭, 라이트·다크
+            for ((suffix, mode) in listOf("dark." to ThemeMode.DARK, "" to ThemeMode.LIGHT)) {
+                File(out, "$name.focus.${suffix}phone.png").writeBytes(png(draw(screen, IME_HEIGHT, mode, focus = true)))
+                File(out, "$name.desktop.${suffix}png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, mode, widthDp = DESKTOP_WIDTH)))
+                File(out, "$name.desktop.focus.${suffix}png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, mode, focus = true, widthDp = DESKTOP_WIDTH)))
+            }
         }
         val other = (screen.actions.orEmpty() + screen.body).firstNotNullOfOrNull { firstSheet(it) }
         other?.let {
@@ -160,14 +170,24 @@ class ScreenSnapshotTest {
         skeleton: List<String> = emptyList(),
         overlay: Pair<String, @Composable (RenderScope) -> Unit>? = null,
         form: Map<String, JsonElement> = emptyMap(),
+        focus: Boolean = false,
+        widthDp: Int = WIDTH,
     ): Image {
-        val scene = ImageComposeScene(WIDTH * DENSITY, heightDp * DENSITY, Density(DENSITY.toFloat())) {
+        val scene = ImageComposeScene(widthDp * DENSITY, heightDp * DENSITY, Density(DENSITY.toFloat())) {
             MoonletTheme(mode, textScale) { Phone(screen, skeleton, overlay, form) }
         }
         try {
             // 상단 바 제목은 첫 프레임의 효과(DisposableEffect)로 채워지니 한 번 더 그린다.
             // 상단 바 색은 화면 바탕(bg_grouped)을 받은 뒤 바뀌며 움직인다(#181) — 프레임을 이어 그려 다 바뀐 뒤를 본다.
             for (frame in 0 until 60) scene.render(frame * FRAME_NANOS)
+            if (focus) {
+                // 떠 있는 카드 입력창(LEADER-523)은 누르면 펼친다 — 접힌 알약 가운데(아래 여백 8 + 알약 반 29)를 누른다.
+                val at = Offset(widthDp / 2f * DENSITY, (heightDp - 8 - 29f) * DENSITY)
+                scene.sendPointerEvent(PointerEventType.Press, at)
+                scene.sendPointerEvent(PointerEventType.Release, at)
+                for (frame in 60 until 90) scene.render(frame * FRAME_NANOS)
+                return scene.render(90 * FRAME_NANOS)
+            }
             return scene.render(60 * FRAME_NANOS)
         } finally {
             scene.close()
@@ -253,6 +273,10 @@ class ScreenSnapshotTest {
         /** 키보드(약 300dp)를 뺀 폰 높이. 키보드가 올라와 있는 동안 탭 바는 치워진다(DV-404). */
         const val IME_HEIGHT = PHONE_HEIGHT - 300
         const val TOP_BAR = 64
+
+        /** 데스크톱 창 크기 쯤(대화 본문 칸). */
+        const val DESKTOP_WIDTH = 900
+        const val DESKTOP_HEIGHT = 640
         const val DENSITY = 2
         const val MARGIN = 24
         const val FRAME_NANOS = 16_000_000L
