@@ -166,13 +166,26 @@ class ShellSnapshotTest {
      */
     private fun edgeShots(dir: File, owner: Who): List<Shot> {
         val shots = mutableListOf<Shot>()
-        for ((name, menu, json) in listOf(Triple("home", Menu.HOME, "home"), Triple("todo", Menu.CHECKLIST, "checklist"), Triple("tf", "tf", "tf"))) {
+        for ((name, menu, json) in listOf(
+            Triple("home", Menu.HOME, "home"), Triple("todo", Menu.CHECKLIST, "checklist"), Triple("tf", "tf", "tf"),
+            Triple("all", ALL, "all"), Triple("ticket", "tf", "tf-ticket"),
+        )) {
             for (h in HIDDEN) shots += Shot("edge-$name-$h", owner, menu, screen(dir, json), scrollPx = 120 * DENSITY, hidden = h / 100f, bars = true)
+            shots += Shot("edge-$name-dark-0", owner, menu, screen(dir, json), scrollPx = 120 * DENSITY, hidden = 0f, dark = true, bars = true)
+            shots += Shot("edge-$name-dark-100", owner, menu, screen(dir, json), scrollPx = 120 * DENSITY, hidden = 1f, dark = true, bars = true)
         }
         val cc = screen(dir, "admin-cc-session")
-        for (h in HIDDEN) shots += Shot("edge-cc-$h", owner, "admin.cc", cc, hidden = h / 100f, bars = true)
-        for (h in listOf(0, 100)) shots += Shot("edge-cc-ime-$h", owner, "admin.cc", cc, hidden = h / 100f, bars = true, keyboard = true)
-        shots += Shot("edge-tf-dark-100", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 1f, dark = true, bars = true)
+        // 그리핀 대화는 지난 대화를 올려 읽는 중(scrollUp)으로 그린다 — 맨 아래면 입력창 뒤가 목록 끝 여백이라 비칠 것이 없다.
+        // 입력창 뒤·제스처 바 뒤로 대화가 비쳐야 한다(DV-494).
+        for (h in HIDDEN) shots += Shot("edge-cc-$h", owner, "admin.cc", cc, hidden = h / 100f, bars = true, scrollUp = true)
+        shots += Shot("edge-cc-dark-0", owner, "admin.cc", cc, hidden = 0f, dark = true, bars = true, scrollUp = true)
+        shots += Shot("edge-cc-dark-100", owner, "admin.cc", cc, hidden = 1f, dark = true, bars = true, scrollUp = true)
+        for (h in listOf(0, 100)) shots += Shot("edge-cc-ime-$h", owner, "admin.cc", cc, hidden = h / 100f, bars = true, keyboard = true, scrollUp = true)
+        shots += Shot("edge-cc-ime-dark-0", owner, "admin.cc", cc, hidden = 0f, dark = true, bars = true, keyboard = true, scrollUp = true)
+        // 앱 전용 화면(알림): 같은 틀·같은 목록 여백(ScreenContentPadding)
+        val notices: @Composable () -> Unit = { Notices(owner, NOTICES + NOTICES.map { it.copy(id = it.id + "b") }) }
+        for (h in listOf(0, 100)) shots += Shot("edge-notices-$h", owner, Menu.MESSAGES, null, title = "알림", native = notices, hidden = h / 100f, bars = true)
+        shots += Shot("edge-notices-dark-0", owner, Menu.MESSAGES, null, title = "알림", native = notices, hidden = 0f, dark = true, bars = true)
         return shots
     }
 
@@ -335,11 +348,11 @@ class ShellSnapshotTest {
         const val NAV = 24
         const val KEYBOARD = 300
         val HIDDEN = listOf(0, 50, 100)
-        val EDGE_ROWS = listOf(
-            "home" to HIDDEN.map { "home-$it" },
-            "todo" to HIDDEN.map { "todo-$it" },
-            "tf" to HIDDEN.map { "tf-$it" } + "tf-dark-100",
-            "cc" to HIDDEN.map { "cc-$it" } + listOf("cc-ime-0", "cc-ime-100"),
+        val EDGE_ROWS = listOf("home", "todo", "tf", "all", "ticket").map { name ->
+            name to HIDDEN.map { "$name-$it" } + listOf("$name-dark-0", "$name-dark-100")
+        } + listOf(
+            "cc" to HIDDEN.map { "cc-$it" } + listOf("cc-dark-0", "cc-dark-100", "cc-ime-0", "cc-ime-100", "cc-ime-dark-0"),
+            "notices" to listOf("notices-0", "notices-100", "notices-dark-0"),
         )
         const val WIDTH = 360
         const val HEIGHT = 780

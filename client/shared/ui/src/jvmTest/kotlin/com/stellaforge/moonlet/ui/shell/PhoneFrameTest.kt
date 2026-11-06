@@ -80,10 +80,11 @@ class PhoneFrameTest {
     @Test
     fun topBarMatchesBackgroundAtTopAndShowsLineWhenScrolled() {
         val c = LightMoonletColors
-        // 맨 위: 화면 바탕(bg_grouped)과 같은 색, 선 없음
+        // 맨 위: 화면 바탕(bg_grouped)의 92% 반투명 면, 선 없음. 상단 바는 늘 반투명이라 뒤로 지나가는 내용이 비친다(DV-494).
+        // 여기서는 뒤에 틀 바탕(bg)만 있다 — 앱에서는 화면이 같은 bg_grouped를 깔아 한 면으로 보인다(screenBackgroundReachesTopBar).
         val top = render(ThemeMode.LIGHT, TopBarState().apply { title = "홈"; background = c.bgGrouped })
-        assertEquals(c.bgGrouped.toArgb(), top.pixel(300, 10))
-        assertEquals(c.bgGrouped.toArgb(), top.pixel(300, 63))
+        assertNear(c.bgGrouped.copy(alpha = 0.92f).compositeOver(c.bg).toArgb(), top.pixel(300, 10))
+        assertNear(c.bgGrouped.copy(alpha = 0.92f).compositeOver(c.bg).toArgb(), top.pixel(300, 63))
         // 스크롤 뒤: 92% surface 면 + 아래 1dp line. 높이는 그대로(64dp)라 선은 63번째 줄에 그려진다.
         val scrolled = render(ThemeMode.LIGHT, TopBarState().apply { title = "홈"; background = c.bgGrouped; scrolled = true })
         assertEquals(c.surface.copy(alpha = 0.92f).compositeOver(c.bg).toArgb(), scrolled.pixel(300, 10))
@@ -98,7 +99,7 @@ class PhoneFrameTest {
         val image = render(ThemeMode.LIGHT) {
             ScreenScaffold("홈", loading = false, error = null, onRefresh = {}, background = c.bgGrouped) {}
         }
-        assertEquals(c.bgGrouped.toArgb(), image.pixel(200, 10), "상단 바")
+        assertNear(c.bgGrouped.toArgb(), image.pixel(200, 10), "상단 바")
         assertEquals(c.bgGrouped.toArgb(), image.pixel(200, 300), "본문")
     }
 
@@ -123,4 +124,12 @@ class PhoneFrameTest {
         val bitmap = Bitmap.makeFromImage(this)
         return bitmap.getColor(x, y)
     }
+}
+
+/**
+ * 색이 채널마다 2 이내로 같다. 92% 반투명 층을 같은 색 위에 겹치면 반올림으로 1쯤 어긋나서(DV-494), 눈에 안 보이는 차이는 같다고 본다.
+ */
+internal fun assertNear(expected: Int, actual: Int, message: String? = null) {
+    val near = (0..24 step 8).all { shift -> kotlin.math.abs((expected shr shift and 0xFF) - (actual shr shift and 0xFF)) <= 2 }
+    assertTrue(near, "${message ?: "색"}: expected ${Integer.toHexString(expected)} but was ${Integer.toHexString(actual)}")
 }

@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -43,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.ui.common.appSafeInsets
 import com.stellaforge.moonlet.ui.components.IconTile
 import com.stellaforge.moonlet.ui.components.LocalScreenBackground
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
@@ -105,8 +109,11 @@ internal fun BottomSheet(onDismiss: () -> Unit, content: @Composable () -> Unit)
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = c.bgGrouped,
         contentColor = c.text,
+        // 아래(내비게이션 바·키보드)는 시트 바깥 padding이 아니라 스크롤 안쪽 여백으로 둔다 — 긴 시트의 내용이 제스처 바 뒤까지
+        // 그려지고, 맨 아래까지 내리면 마지막 줄이 그 위에 선다(DV-494). 위·좌우는 그대로 안전 영역만큼 들인다.
+        contentWindowInsets = { appSafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) },
     ) {
-        Column(Modifier.verticalScroll(rememberScrollState())) { content() }
+        Column(Modifier.verticalScroll(rememberScrollState()).windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Bottom))) { content() }
     }
 }
 

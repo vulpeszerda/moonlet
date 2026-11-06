@@ -13,6 +13,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.mutableStateMapOf
+import com.stellaforge.moonlet.core.ui.UiScreen
+import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalTopBarInset
+import com.stellaforge.moonlet.ui.sdui.RenderScope
+import com.stellaforge.moonlet.ui.sdui.ServerScreenContent
+import kotlinx.serialization.json.Json
+import kotlin.test.assertTrue
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -77,39 +86,134 @@ class EdgeToEdgeTest {
     fun topBarColorReachesUnderStatusBar() {
         // 다크: 예전에는 상태 표시줄 자리가 surface(#161B22) 띠였다. 이제 상단 바 색(bg)이 화면 맨 위까지 온다.
         val dark = render(ThemeMode.DARK) {}
-        assertEquals(DarkMoonletColors.bg.toArgb(), dark.pixel(300, 10), "상태 표시줄 자리(다크)")
+        assertNear(DarkMoonletColors.bg.toArgb(), dark.pixel(300, 10), "상태 표시줄 자리(다크)")
         // 라이트 카드 화면: 상단 바가 bg_grouped라 상태 표시줄 자리도 그 색이다.
         val light = render(ThemeMode.LIGHT) {
             ScreenScaffold("홈", loading = false, error = null, onRefresh = {}, background = LightMoonletColors.bgGrouped) {}
         }
-        assertEquals(LightMoonletColors.bgGrouped.toArgb(), light.pixel(300, 10), "상태 표시줄 자리(라이트 카드 화면)")
+        assertNear(LightMoonletColors.bgGrouped.toArgb(), light.pixel(300, 10), "상태 표시줄 자리(라이트 카드 화면)")
     }
 
     @Test
-    fun contentStaysInsideSafeArea() {
+    fun contentFillsScreenAndBarsBecomeListPadding() {
         var content: Rect? = null
-        var inset: Dp? = null
+        var top: Dp? = null
+        var bottom: Dp? = null
         val image = render(ThemeMode.DARK) {
             Box(Modifier.fillMaxSize().onGloballyPositioned { content = it.boundsInRoot() })
-            inset = LocalBottomBarInset.current
+            top = LocalTopBarInset.current
+            bottom = LocalBottomBarInset.current
         }
-        // 본문은 상태 표시줄(24) + 상단 바(64) 아래에서 시작하고, 아래로는 탭 바·내비게이션 바 뒤(화면 끝)까지 이어진다.
-        assertEquals(88f, content!!.top)
+        // 본문은 화면 맨 위(상태 표시줄 뒤)부터 아래 끝(탭 바·내비게이션 바 뒤)까지 그린다(DV-494).
+        // 예전(DV-481)에는 상태 표시줄 + 상단 바 = 88dp 아래에서 시작해 그 뒤로 비칠 내용이 없었다.
+        assertEquals(0f, content!!.top)
         assertEquals(640f, content!!.bottom)
-        // 탭 바는 내비게이션 바 위로 뜬다: 64 + 12 + 24. 내비게이션 바 자리는 바탕이 보인다(예전에는 surface 띠).
-        assertEquals(100.dp, inset)
+        // 가리는 높이는 목록 여백으로 넘긴다: 위 = 상태 표시줄 24 + 상단 바 64, 아래 = 탭 바 64 + 12 + 내비게이션 바 24.
+        assertEquals(88.dp, top)
+        assertEquals(100.dp, bottom)
         assertEquals(DarkMoonletColors.surfaceRaised.toArgb(), image.pixel(30, 570), "탭 바 면")
-        assertEquals(DarkMoonletColors.bg.toArgb(), image.pixel(180, 630), "내비게이션 바 자리")
+        assertEquals(DarkMoonletColors.bg.toArgb(), image.pixel(180, 630), "내용이 없을 때 내비게이션 바 자리는 바탕")
     }
 
     @Test
-    fun hiddenTopBarLeavesStatusBarClear() {
-        // 스크롤로 상단 바가 다 숨어도 본문은 상태 표시줄 밑으로 들어가지 않는다.
-        var content: Rect? = null
-        render(ThemeMode.LIGHT, chrome = hiddenChrome()) {
-            Box(Modifier.fillMaxSize().onGloballyPositioned { content = it.boundsInRoot() })
+    fun hiddenTopBarLeavesStatusBarAsListPadding() {
+        // 스크롤로 상단 바가 다 숨으면 목록 위 여백은 상태 표시줄만큼만 남는다(내용은 그 뒤로도 그려진다).
+        var top: Dp? = null
+        render(ThemeMode.LIGHT, chrome = hiddenChrome()) { top = LocalTopBarInset.current }
+        assertEquals(24.dp, top)
+    }
+
+    @Test
+    fun listStartsBelowTopBarAtRest() {
+        // 맨 위에서는 첫 줄이 상단 바 아래(24 + 64 + 화면 위 여백 16)에서 시작한다 — 가리지 않는다.
+        var first: Rect? = null
+        render(ThemeMode.LIGHT) {
+            ScreenScaffold("홈", loading = false, error = null, onRefresh = {}) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = ScreenContentPadding) {
+                    items(40) { i -> Box(Modifier.fillMaxWidth().height(48.dp).let { if (i == 0) it.onGloballyPositioned { c -> first = c.boundsInRoot() } else it }) }
+                }
+            }
         }
-        assertEquals(24f, content!!.top)
+        assertEquals(104f, first!!.top)
+    }
+
+    @Test
+    fun scrolledContentShowsBehindStatusBarTopBarAndNavigationBar() {
+        // 집주인 지적(LEADER-524): 바탕색만 끝까지 칠해지고 내용은 시스템 바 뒤로 안 들어갔다. 색만 보는 시험은 이것을 못 잡아서,
+        // 여기서는 실제 내용(빨간 줄)을 스크롤해 두고 상태 표시줄·상단 바·내비게이션 바 자리에 그 빨강이 보이는지 본다.
+        for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+            val image = render(mode) { RedList() }
+            assertTinted(image.pixel(300, 10), "상태 표시줄 자리($mode)")
+            assertTinted(image.pixel(200, 50), "상단 바 뒤($mode)")
+            assertTinted(image.pixel(180, 632), "내비게이션 바 자리($mode)")
+        }
+        // 상단 바가 다 숨어도 상태 표시줄 가림막 뒤로 내용이 비치고, 상단 바 자리에는 내용이 그대로 보인다.
+        val hidden = render(ThemeMode.LIGHT, chrome = hiddenChrome()) { RedList() }
+        assertTinted(hidden.pixel(300, 10), "상단 바 숨김: 상태 표시줄 자리")
+        assertEquals(RED.toArgb(), hidden.pixel(200, 50), "상단 바 숨김: 상단 바 자리")
+    }
+
+    @Test
+    fun chatListRunsBehindComposerAndNavigationBar() {
+        // 그리핀 대화(맨 아래 입력창): 대화가 입력창 위에서 끝나지 않고 입력창 뒤·내비게이션 바 뒤(화면 끝)까지 그려진다(DV-494).
+        // 키보드가 열리면 내비게이션 바는 키보드 밑이라, 대화는 키보드 위 끝까지.
+        for (keyboard in listOf(false, true)) {
+            val h = if (keyboard) 340 else 640
+            val list = LazyListState(10)
+            var composer = 0f
+            drawMode = ThemeMode.LIGHT
+            draw(360, h, density = 1) {
+                New(WindowInsets(top = STATUS, bottom = if (keyboard) 0.dp else NAV)) {
+                    val topBar = remember { TopBarState() }
+                    val chrome = remember { ChromeVisibility(maxHidePx = 1f) }
+                    val spot = remember { SnackbarSpot() }
+                    PhoneFrame(topBar = { MoonletTopBar(topBar) }, bottomBar = { PhoneBar(tabs, "home") {} }, snackbar = spot, chrome = chrome,
+                               keyboardUp = keyboard, background = topBar.background) {
+                        CompositionLocalProvider(LocalTopBar provides topBar, LocalChromeVisibility provides chrome) {
+                            val s = chatScreen()
+                            val scope = remember { RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = {}, onEdit = { _, _ -> }) }
+                            ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onRefresh = {}, onBack = null)
+                        }
+                    }
+                    composer = spot.composerHeight.value
+                }
+            }
+            val info = list.layoutInfo
+            // 목록 칸은 화면(키보드 위) 끝까지다.
+            assertEquals(h, info.viewportSize.height, "키보드=$keyboard: 목록 칸 높이")
+            // 보이는 줄 중 가장 아래 줄이 입력창이 덮은 자리(화면 아래 composer만큼)까지 내려와 있다 = 입력창 뒤에 대화가 그려진다.
+            val lowest = info.visibleItemsInfo.maxOf { it.offset + it.size } - info.viewportStartOffset
+            assertTrue(composer >= 48f, "입력창 높이를 틀에 알렸다($composer)")
+            assertTrue(lowest > h - composer, "키보드=$keyboard: 가장 아래 줄 끝 $lowest > 입력창 위 끝 ${h - composer}")
+            if (!keyboard) assertTrue(lowest > h - NAV.value, "내비게이션 바 자리까지 그려진다($lowest)")
+            // 맨 아래까지 내리면 마지막 줄은 입력창 위에 선다(가리지 않음).
+            assertEquals(composer.dp + 12.dp, info.afterContentPadding.let { with(Density(1f)) { it.toDp() } }, "키보드=$keyboard: 목록 끝 여백")
+        }
+    }
+
+    /** 서버 cc.py 세션 화면 모양(본문만 줄임) — 맨 아래 입력창이 있는 대화 화면. 따라가기(stick_bottom)는 꺼서 스크롤 위치를 고정한다. */
+    private fun chatScreen() = Json { ignoreUnknownKeys = true }.decodeFromString<UiScreen>(
+        """{"route":"admin.cc/session","params":{"s":"3"},"title":"세션","stick_bottom":false,
+           "body":[${(1..40).joinToString(",") { """{"type":"text","text":"줄 $it"}""" }}],
+           "composer":{"id":"msg","send":{"type":"call","name":"send","args":{}},"placeholder":"메시지를 적어요"}}""",
+    )
+
+    /** 빨간 줄 40개를 200dp 내려 둔 화면 — 줄 사이 틈이 없어 화면 어디에 내용이 그려졌는지 색으로 바로 보인다. */
+    @Composable
+    private fun RedList() {
+        ScreenScaffold("홈", loading = false, error = null, onRefresh = {}) {
+            LazyColumn(Modifier.fillMaxSize(), state = remember { LazyListState(0, 200) }, contentPadding = ScreenContentPadding) {
+                items(40) { Box(Modifier.fillMaxWidth().height(48.dp).background(RED)) }
+            }
+        }
+    }
+
+    /** 반투명 층 너머로라도 빨강이 섞여 보인다(빨강 채널이 초록·파랑보다 뚜렷이 큼). 바탕만 있으면 세 채널이 거의 같다. */
+    private fun assertTinted(argb: Int, where: String) {
+        val r = argb shr 16 and 0xFF
+        val g = argb shr 8 and 0xFF
+        val b = argb and 0xFF
+        assertTrue(r - g > 10 && r - b > 10, "$where: 내용(빨강)이 비쳐야 한다 — ${Integer.toHexString(argb)}")
     }
 
     @Test
@@ -121,7 +225,7 @@ class EdgeToEdgeTest {
             val image = render(mode, chrome = hiddenChrome()) {
                 ScreenScaffold("홈", loading = false, error = null, onRefresh = {}, background = grouped) {}
             }
-            assertEquals(grouped.toArgb(), image.pixel(300, 10), "상태 표시줄 자리($mode)")
+            assertNear(grouped.toArgb(), image.pixel(300, 10), "상태 표시줄 자리($mode)")
             assertEquals(grouped.toArgb(), image.pixel(300, 40), "본문 맨 위($mode)")
         }
     }
@@ -312,6 +416,7 @@ class EdgeToEdgeTest {
     private companion object {
         val STATUS = 24.dp
         val NAV = 24.dp
+        val RED = Color(0xFFFF0000)
         val MAC_TITLE = 28.dp
         const val DENSITY = 2
         const val WIDE_W = 900
