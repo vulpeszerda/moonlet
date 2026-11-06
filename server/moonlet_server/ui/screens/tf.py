@@ -349,7 +349,8 @@ def _step_from(board: dict, members: list[tuple[dict, dict | None]]) -> dict:
     leaves = [(x, m) for x, m in members if not set(x.get("blocked_by") or []) & ids] or members[-1:]
     mine_turn = next((x for x, _ in leaves if x["to"] in HUMAN_ADDRS), None)
     if mine_turn:
-        return {"text": f"내 답을 기다려요 · {_title_of(mine_turn)}", "stalled": None, "human": True, "working": False}
+        return {"text": f"내 답을 기다려요 · {_title_of(mine_turn)}", "stalled": None, "human": True, "working": False,
+                "id": mine_turn["id"]}
     doing = sorted((p for p in leaves if p[0]["status"] == "doing"),
                    key=lambda p: p[0].get("progress_at") or p[0].get("updated_at") or 0, reverse=True)
     x, m = (doing or leaves)[0]
@@ -375,7 +376,7 @@ def _step_from(board: dict, members: list[tuple[dict, dict | None]]) -> dict:
         stalled = f"2시간 넘게 그대로예요 · 마지막 움직임 {_ago(last)}"
     else:
         stalled = None
-    return {"text": line, "stalled": stalled, "human": False, "working": x["status"] == "doing", "wake": wake}
+    return {"text": line, "stalled": stalled, "human": False, "working": x["status"] == "doing", "wake": wake, "fyi": fyi_only, "id": x["id"]}
 
 
 def _step(board: dict, t: dict) -> dict:
@@ -1203,7 +1204,15 @@ def _ticket_wait(ctx: UiContext, node: tf.Node, t: dict, waiting: list) -> dict:
     step = _step(board, entry) if entry else None
     stalled = bool(step and step["stalled"])
     pill = _pill("막힘", "blocked") if stalled else _status_pill("blocked" if waiting else "todo")
-    return {"pill": pill, "text": step and (step["stalled"] or step["text"])}
+    if not step:
+        return {"pill": pill, "text": None}
+    if stalled:
+        return {"pill": pill, "text": f"막힘: {step['stalled']}"}
+    # 차례인 티켓이 바로 아래 '기다리는 티켓' 카드에 이미 있으면 같은 말을 이름표 없이 되풀이할 뿐이라 뺀다(LEADER-496).
+    # 남길 때(사슬이 더 깊어 카드에 없는 티켓이 차례, 알림 대기)는 무엇을 말하는 줄인지 앞에 붙인다
+    if step["id"] in {b.get("blocker_id") for b in waiting} and not step.get("fyi"):
+        return {"pill": pill, "text": None}
+    return {"pill": pill, "text": ("대기 이유: " if step["id"] == t["id"] else f"지금 차례: {step['id']} · ") + step["text"]}
 
 
 def _ticket_title(t: dict) -> str:

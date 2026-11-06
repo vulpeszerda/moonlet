@@ -622,9 +622,10 @@ def test_ticket_detail_shows_wait_reason_for_standalone_todo(env):
         return texts(screen(client, owner, "tf/ticket", node="tftf:/", t=tid).json())
 
     # 알림(fyi)으로 와 쌓인 것 — 급하지 않은 알림이라는 것과, claude가 뜨는 다음 차례라는 것까지 보인다
-    assert f"구축에게 급하지 않은 알림으로 왔어요 · claude가 뜨는 다음 차례에 함께 · 늦어도 {_hm(soon)}" in wait_texts("DV-366")
+    # 무엇을 말하는 줄인지 앞에 붙인다(LEADER-496)
+    assert f"대기 이유: 구축에게 급하지 않은 알림으로 왔어요 · claude가 뜨는 다음 차례에 함께 · 늦어도 {_hm(soon)}" in wait_texts("DV-366")
     # 블로커·알림도 아닌 보통 todo — 제 차례를 기다리는 중이라는 것만이라도 보인다
-    assert "구축 차례를 기다려요 · DV-367 제목" in wait_texts("DV-367")
+    assert "대기 이유: 구축 차례를 기다려요 · DV-367 제목" in wait_texts("DV-367")
 
 
 def test_waiting_flows_sorted_by_wake_time_after_working(env):
@@ -736,13 +737,19 @@ def test_mine_pill_is_who_is_working(env):
         return [(n["label"], n["tone"]) for n in walk(head_page()["body"][0]) if n.get("type") == "status"]
 
     assert ("하위 일 기다림", "idle") in head_pills() and not any(label == "막힘" for label, _ in head_pills())
-    # DV-368: 알약뿐 아니라 왜 기다리는지도 상세에 보인다 — 흐름 줄과 같은 글
-    assert "구축 처리 중 · 여백 고치는 중 · 1분 전" in texts(head_page())
-    # 블로커 쪽 모듈이 멈추면 그때만 빨강 막힘, 이유 줄도 "모듈이 멈춤"으로 바뀐다
+    # LEADER-496: 차례인 DV-236이 바로 아래 '기다리는 티켓' 카드에 있으니 같은 말을 되풀이하는 이유 줄은 없다
+    assert not any("여백 고치는 중 · 1분 전" in s for s in texts(head_page()))
+    assert "DV-236 · 리더 처리 대기" in texts(head_page())
+    # 사슬이 더 깊어 카드에 없는 티켓(DV-237)이 차례면 남기고, 무엇을 말하는 줄인지 앞에 붙인다(DV-368)
+    data["board"]["modules"][1]["doing"] = [_tk("DV-237", "/DV", progress="여백 고치는 중", trace="/:LEADER-382")]
+    data["board"]["modules"][1]["blocked"] = [_tk("DV-236", "/DV", "todo", blocked_by=["DV-237"], trace="/:LEADER-382")]
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    assert "지금 차례: DV-237 · 구축 처리 중 · 여백 고치는 중 · 1분 전" in texts(head_page())
+    # 블로커 쪽 모듈이 멈추면 그때만 빨강 막힘, 이유 줄도 "모듈이 멈춤"으로 바뀐다(카드에 있는 티켓이어도 남긴다)
     data["board"]["modules"][1]["paused"] = {"by": "@up", "reason": "점검"}
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     assert ("막힘", "blocked") in head_pills()
-    assert "구축 모듈이 멈춤 — 점검" in texts(head_page())
+    assert "막힘: 구축 모듈이 멈춤 — 점검" in texts(head_page())
 
 
 def test_module_order_is_fixed_regardless_of_state(env):
