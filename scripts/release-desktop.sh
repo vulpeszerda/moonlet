@@ -3,20 +3,23 @@
 # 게시하면 첫 설치용 공개 주소도 이 버전을 준다:
 #   https://moonlet.stella-forge.com/download/windows   https://moonlet.stella-forge.com/download/desktop (macOS)
 #
-#   scripts/release-desktop.sh <versionName> ["변경 내용"] [--only mac|windows] [--mandatory] [--no-announce]
+#   scripts/release-desktop.sh <versionName> ["변경 내용"] [--only mac|windows] [--mandatory] [--no-announce] [--precheck "<명령>"]
 #   예) scripts/release-desktop.sh 1.0.2 "Windows 지원"     (versionName은 MSI/DMG 규칙상 1.x 이상)
+#   --precheck: 빌드가 다 끝나고 게시 바로 전에 <명령>을 돌려 0이 아니면 게시하지 않고 종료 3(배포 보류·취소 확인용)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION_NAME="${1:?사용법: $0 <versionName> [\"변경 내용\"] [--only mac|windows] [--mandatory] [--no-announce]}"
+VERSION_NAME="${1:?사용법: $0 <versionName> [\"변경 내용\"] [--only mac|windows] [--mandatory] [--no-announce] [--precheck <명령>]}"
 NOTES="${2:-}"
 shift $(( $# >= 2 ? 2 : 1 ))
 
 ONLY=""
+PRECHECK=""
 EXTRA=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --only) ONLY="${2:?--only mac|windows}"; shift 2 ;;
+        --precheck) PRECHECK="${2:?--precheck <명령>}"; shift 2 ;;
         *) EXTRA+=("$1"); shift ;;
     esac
 done
@@ -92,6 +95,18 @@ publish() { # $1=릴리스 플랫폼 $2=파일, 나머지는 release_cli 옵션
     (cd "$ROOT/server" && uv run python -m moonlet_server.release_cli "$platform" "$artifact" \
         --version-code "$NEXT_CODE" --version-name "$VERSION_NAME" --notes "$NOTES" "$@")
 }
+
+# 빌드에 10분 넘게 걸리니, 그 사이에 걸린 배포 보류·취소를 두 게시(windows·desktop) 바로 전에 한 번 다시 본다.
+# 게시 뒤에는 거둘 수 없다. 멈추면 받아 온 MSI 임시 폴더만 지우고 끝낸다(GitHub 쪽 사본은 위에서 이미 지움).
+if [ -n "$PRECHECK" ]; then
+    PRECHECK_CODE=0
+    bash -c "$PRECHECK" || PRECHECK_CODE=$?
+    if [ "$PRECHECK_CODE" -ne 0 ]; then
+        [ -n "${MSI_DIR:-}" ] && rm -rf "$MSI_DIR"
+        echo "✘ 게시 전 확인이 멈춤(종료 $PRECHECK_CODE) — 게시하지 않음" >&2
+        exit 3
+    fi
+fi
 
 echo "▶ 서버에 게시"
 # 데스크톱 기기(맥·Windows 모두 기기 플랫폼 desktop)에 알림은 한 번만 보낸다. 각 앱은 자기 OS 릴리스를 확인한다.

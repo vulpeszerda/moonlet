@@ -2,23 +2,25 @@
 # Android 릴리스 배포: versionCode 올리기 → 전용 키로 서명한 릴리스 빌드 → 서버에 게시 → 모든 기기에 업데이트 알림
 # → 같은 APK를 Firebase App Distribution에도 올림(서버보다 빨리 받는 길)
 #
-#   scripts/release-android.sh <versionName> ["변경 내용"] [--mandatory] [--no-announce] [--no-firebase]
+#   scripts/release-android.sh <versionName> ["변경 내용"] [--mandatory] [--no-announce] [--no-firebase] [--precheck "<명령>"]
 #   예) scripts/release-android.sh 0.1.1 "메시지 화면 개선"
+#   --precheck: 빌드가 끝나고 게시 바로 전에 <명령>을 돌려 0이 아니면 게시하지 않고 종료 3(배포 보류·취소 확인용)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION_NAME="${1:?사용법: $0 <versionName> [\"변경 내용\"] [--mandatory] [--no-announce] [--no-firebase]}"
+VERSION_NAME="${1:?사용법: $0 <versionName> [\"변경 내용\"] [--mandatory] [--no-announce] [--no-firebase] [--precheck <명령>]}"
 NOTES="${2:-}"
 shift $(( $# >= 2 ? 2 : 1 ))
 
 NO_FIREBASE=0
+PRECHECK=""
 EXTRA_ARGS=()
-for arg in "$@"; do
-    if [ "$arg" = "--no-firebase" ]; then
-        NO_FIREBASE=1
-    else
-        EXTRA_ARGS+=("$arg")
-    fi
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --no-firebase) NO_FIREBASE=1; shift ;;
+        --precheck) PRECHECK="${2:?--precheck <명령>}"; shift 2 ;;
+        *) EXTRA_ARGS+=("$1"); shift ;;
+    esac
 done
 
 PROPS="$ROOT/client/apps/android/version.properties"
@@ -34,6 +36,16 @@ echo "▶ $VERSION_NAME (versionCode $CURRENT_CODE → $NEXT_CODE) 빌드"
 (cd "$ROOT/client" && ./gradlew :apps:android:assembleRelease -q \
     -Pmoonlet.versionCode="$NEXT_CODE" -Pmoonlet.versionName="$VERSION_NAME")
 APK="$ROOT/client/apps/android/build/outputs/apk/release/android-release.apk"
+
+# 빌드에 수 분이 걸리니, 그 사이에 걸린 배포 보류·취소를 게시 바로 전에 다시 본다. 게시 뒤에는 거둘 수 없다.
+if [ -n "$PRECHECK" ]; then
+    PRECHECK_CODE=0
+    bash -c "$PRECHECK" || PRECHECK_CODE=$?
+    if [ "$PRECHECK_CODE" -ne 0 ]; then
+        echo "✘ 게시 전 확인이 멈춤(종료 $PRECHECK_CODE) — 게시하지 않음" >&2
+        exit 3
+    fi
+fi
 
 echo "▶ 서버에 게시"
 (cd "$ROOT/server" && uv run python -m moonlet_server.release_cli android "$APK" \
