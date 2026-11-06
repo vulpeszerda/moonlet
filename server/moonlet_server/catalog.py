@@ -40,6 +40,8 @@ OWNER_FEATURES: tuple[Feature, ...] = (
     # 이 맥의 Claude Code 세션을 앱에서 연다(설계 AR-30). 화면 ui/screens/cc.py, 엔진은 따로 도는 ccengine(cc.py가 부른다).
     # 메뉴 이름은 집주인 결정 UP-189("그리핀"). 키 admin.cc와 코드 이름은 그대로.
     Feature("admin.cc", "그리핀", "admin", 126, "terminal", pin=1),
+    # 이 맥 계정 전체의 비밀 토큰 저장소(secret_store.py, 설계 AR-38·집주인 답 UP-214)를 앱에서 넣고 바꾼다. 화면 ui/screens/secrets.py.
+    Feature("admin.secrets", "비밀 토큰", "admin", 127, "key"),
 )
 OWNER_FEATURES_BY_KEY = {f.key: f for f in OWNER_FEATURES}
 

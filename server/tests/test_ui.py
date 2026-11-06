@@ -209,7 +209,7 @@ def test_owner_home_is_today_and_family_and_all_is_every_menu(client):
     assert [n["title"] for n in nodes if n.get("type") == "section"] == ["메뉴", "관리", "앱"]
     # 맨 위 내 이름 줄 → 앱 '나' 화면, 그다음 묶음별 모든 메뉴(막대에서 빠진 알림·할 일도 여기서 연다 — UP-101)
     assert _menu_keys(nodes) == ["me", "messages", "checklist", "vpn", "studio", "studio.private",
-                                 "admin.members", "tf", "admin.roles", "admin.claude", "admin.remote", "admin.cc"]
+                                 "admin.members", "tf", "admin.roles", "admin.claude", "admin.remote", "admin.cc", "admin.secrets"]
     menu = {n["headline"]: n for n in nodes if n.get("type") == "list_item"}
     assert menu["할 일"]["leading"]["name"] == "task_alt"
     assert {"type": "count", "value": 1, "tone": "accent"} in list(walk(menu["할 일"]["trailing"]))

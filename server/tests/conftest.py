@@ -19,6 +19,12 @@ def _no_real_cc_engine(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_vault(monkeypatch, tmp_path):
+    # 이 맥에는 진짜 비밀 토큰 저장소(~/.secrets/vault.json)가 있다. 시험이 읽거나 쓰지 않게 임시 폴더를 가리킨다.
+    monkeypatch.setenv("SECRETS_VAULT_FILE", str(tmp_path / "secrets" / "vault.json"))
+
+
+@pytest.fixture(autouse=True)
 def _no_real_release_repo(monkeypatch):
     # 기본값은 이 체크아웃이다. 시험이 진짜 GitHub에서 fetch하지 않게 끄고, test_release_queue.py만 임시 저장소를 준다.
     monkeypatch.setenv("MOONLET_RELEASE_REPO", "")

@@ -1,0 +1,168 @@
+"""비밀 토큰 저장소(secret_store.py) · `secret` 명령(scripts/secret) · 집주인 전용 화면 admin.secrets(설계 AR-38, DV-535)."""
+
+import json
+import logging
+import os
+import stat
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from moonlet_server import secret_store as store
+from moonlet_server.config import Settings
+from moonlet_server.main import create_app
+
+from test_api import OWNER, FakeGoogle, login
+
+CLI = Path(__file__).resolve().parents[2] / "scripts" / "secret"
+VALUE = "fake-value-do-not-leak-9z8y"  # 시험용 가짜 값 — 응답·로그·기록 어디에도 나오면 안 된다
+UI = {"X-Moonlet-UI": "13"}
+
+
+@pytest.fixture
+def client(tmp_path):
+    settings = Settings(_env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
+                        database_url=f"sqlite:///{tmp_path / 'test.db'}", tf_nodes_file=str(tmp_path / "no-nodes.toml"),
+                        tf_watch=False)
+    with TestClient(create_app(settings, FakeGoogle())) as c:
+        yield c
+
+
+def screen(client, headers, route="admin.secrets", params=None, ui=UI):
+    return client.post("/api/ui/screen", json={"route": route, "params": params or {}}, headers=headers | ui)
+
+
+def act(client, headers, action, form=None, args=None, route="admin.secrets", ui=UI):
+    return client.post("/api/ui/action", json={"route": route, "params": {}, "action": action, "form": form or {}, "args": args or {}},
+                       headers=headers | ui)
+
+
+def cli(*args, stdin="", env_file=None):
+    env = {**os.environ, "SECRETS_VAULT_FILE": str(env_file or store.vault_path())}
+    return subprocess.run([sys.executable, str(CLI), *args], input=stdin, capture_output=True, text=True, env=env)
+
+
+def test_store_permissions_mask_and_audit_without_value():
+    store.put("OPENAI_API_KEY", VALUE, "이미지", "owner@example.com")
+    path = store.vault_path()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(store.audit_path().stat().st_mode) == 0o600
+    [e] = store.entries()
+    assert e["mask"] == "••••9z8y" and VALUE not in json.dumps(e)
+    store.put("SHORT_ONE", "abc12345", None, "mac-cli")
+    assert next(e for e in store.entries() if e["name"] == "SHORT_ONE")["mask"] == "••••"
+    # 값 없이 저장하면 설명만 바뀐다
+    assert store.put("OPENAI_API_KEY", None, "바뀐 설명", "mac-cli") == "update"
+    assert store.get("OPENAI_API_KEY") == VALUE
+    store.remove("OPENAI_API_KEY", "mac-cli")
+    assert store.get("OPENAI_API_KEY") is None
+    audit = store.audit_path().read_text()
+    assert VALUE not in audit and "9z8y" not in audit
+    assert [(a["op"], a["name"]) for a in store.audit()] == [
+        ("delete", "OPENAI_API_KEY"), ("update", "OPENAI_API_KEY"), ("add", "SHORT_ONE"), ("add", "OPENAI_API_KEY")]
+
+
+def test_store_rejects_bad_names_and_empty_new_value():
+    for bad in ("lower", "1ABC", "A", "WITH-DASH", "A" * 65):
+        with pytest.raises(store.SecretError):
+            store.put(bad, VALUE, None, "x")
+    with pytest.raises(store.SecretError):
+        store.put("NEW_ONE", None, "설명만", "x")
+    assert not store.vault_path().exists() or store.entries() == []
+
+
+def test_concurrent_writes_keep_every_entry():
+    def worker(i):
+        for j in range(10):
+            store.put(f"K_{i}_{j}", f"value-{i}-{j}-xxxxxxxx", None, "t")
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(store.entries()) == 40
+    json.loads(store.vault_path().read_text())  # 깨지지 않았다
+    assert len(store.audit_path().read_text().splitlines()) == 40
+
+
+def test_cli_get_list_set_rm():
+    r = cli("set", "GITHUB_TOKEN", "--desc", "issue 감시", stdin=VALUE + "\n")
+    assert r.returncode == 0 and VALUE not in r.stdout + r.stderr
+    assert cli("get", "GITHUB_TOKEN").stdout == VALUE  # 끝 줄바꿈 없이 그대로
+    out = cli("list").stdout
+    assert "GITHUB_TOKEN\t••••9z8y" in out and VALUE not in out and "mac-cli" in out
+    assert cli("get", "NOPE").returncode == 1
+    assert cli("rm", "GITHUB_TOKEN").returncode == 0
+    assert cli("get", "GITHUB_TOKEN").returncode == 1
+    assert "delete\tGITHUB_TOKEN" in cli("log").stdout
+
+
+def test_owner_adds_edits_deletes_and_value_never_comes_back(client, caplog):
+    owner = login(client, OWNER)
+    caplog.set_level(logging.DEBUG)
+    r = act(client, owner, "save", form={"name": "OPENAI_API_KEY", "description": "이미지 생성", "value": VALUE})
+    assert r.status_code == 200, r.text
+    assert store.get("OPENAI_API_KEY") == VALUE and store.entries()[0]["updated_by"] == OWNER
+    page = screen(client, owner).json()
+    body = json.dumps(page, ensure_ascii=False)
+    assert "OPENAI_API_KEY" in body and "••••9z8y" in body and VALUE not in body
+    # 줄을 누르면 수정 바텀시트(렌더러 12+) — 값 칸은 비어 있다
+    assert '"type": "sheet"' in body and '"value": ""' in body
+    # 옛 앱(렌더러 11)은 같은 내용의 화면으로
+    old = json.dumps(screen(client, owner, ui={"X-Moonlet-UI": "11"}).json(), ensure_ascii=False)
+    assert '"type": "sheet"' not in old and "admin.secrets/edit" in old
+    edit = screen(client, owner, "admin.secrets/edit", {"n": "OPENAI_API_KEY"}).json()
+    assert VALUE not in json.dumps(edit, ensure_ascii=False)
+    # 값 칸을 비우고 저장 → 설명만 바뀜
+    r = act(client, owner, "save", form={"description": "새 설명", "value": ""}, args={"n": "OPENAI_API_KEY"})
+    assert r.status_code == 200 and store.get("OPENAI_API_KEY") == VALUE
+    assert store.entries()[0]["description"] == "새 설명"
+    assert VALUE not in json.dumps(r.json(), ensure_ascii=False)
+    r = act(client, owner, "delete", args={"n": "OPENAI_API_KEY"})
+    assert r.status_code == 200 and store.get("OPENAI_API_KEY") is None
+    assert VALUE not in caplog.text and "9z8y" not in caplog.text
+
+
+def test_bad_name_is_shown_as_error(client):
+    owner = login(client, OWNER)
+    r = act(client, owner, "save", form={"name": "bad-name", "value": VALUE})
+    assert r.status_code == 400 and "대문자" in r.json()["detail"] and VALUE not in r.text
+
+
+def test_mac_cli_change_shows_on_screen(client):
+    owner = login(client, OWNER)
+    assert cli("set", "FROM_MAC_TOKEN", stdin="mac-side-value-1234").returncode == 0
+    body = json.dumps(screen(client, owner).json(), ensure_ascii=False)
+    assert "FROM_MAC_TOKEN" in body and "••••1234" in body and "맥" in body
+
+
+def test_server_values_warn_before_change_or_delete(client):
+    owner = login(client, OWNER)
+    store.put("MOONLET_JWT_SECRET", VALUE, "로그인 서명 키", "mac-cli")
+    body = json.dumps(screen(client, owner).json(), ensure_ascii=False)
+    assert "서버가 씀" in body and "가족이 로그아웃" in body  # 줄 표시 + 지우기·저장 확인 창
+    edit = json.dumps(screen(client, owner, "admin.secrets/edit", {"n": "MOONLET_JWT_SECRET"}).json(), ensure_ascii=False)
+    assert edit.count("가족이 로그아웃") >= 3  # 경고 카드 · 저장 확인 · 지우기 확인
+
+
+def test_family_has_no_menu_and_no_api(client):
+    owner = login(client, OWNER)
+    assert "admin.secrets" in {m["key"] for m in client.get("/api/me", headers=owner).json()["menus"]}
+    # 역할 권한이 아니므로 역할에서 켤 수도 없고, Captain으로 올려도 안 생긴다.
+    assert client.patch("/api/admin/roles/crew", json={"permissions": ["home", "admin.secrets"]}, headers=owner).status_code == 400
+    store.put("OPENAI_API_KEY", VALUE, None, "mac-cli")
+    for email, role in (("family@example.com", "crew"), ("mate@example.com", "captain")):
+        client.post("/api/admin/members", json={"email": email, "role_key": role}, headers=owner)
+        other = login(client, email)
+        assert "admin.secrets" not in {m["key"] for m in client.get("/api/me", headers=other).json()["menus"]}
+        assert screen(client, other).status_code == 403
+        assert screen(client, other, "admin.secrets/edit").status_code == 403
+        assert act(client, other, "save", form={"name": "EVIL_TOKEN", "value": "x" * 20}).status_code == 403
+        assert act(client, other, "delete", args={"n": "OPENAI_API_KEY"}).status_code == 403
+    assert store.get("OPENAI_API_KEY") == VALUE and store.get("EVIL_TOKEN") is None
