@@ -17,7 +17,7 @@ backend(AR-34 — 한 턴을 누가 도나)는 엔진 `GET /v1/backends`의 표�
 대화 링크는 `moonlet://admin.cc/session?s=<id>` — 앱이 그 화면을 연다(글 안 링크·다른 앱에서 연 링크 모두).
 
 렌더러 12(SHEET_RENDERER) 대화 화면은 Claude 앱 모양을 따른다(LEADER-470·472): 두 줄 카드 입력창(윗줄 글, 아랫줄 [+]·모델 칩·
-보내기/중지), [+]와 모델 칩은 바텀시트, 도구 실행은 접힌 한 줄, 턴 사이 시각 구분선, 내 말은 오른쪽 어두운 말풍선, 답 아래 복사.
+보내기/중지), [+]와 모델 칩은 바텀시트, 도구 실행은 접힌 한 줄, 턴 사이 시각 구분선, 내 말은 오른쪽 회색 말풍선, 답 아래 복사.
 렌더러 8 앱은 화면 칸 composer로 맨 아래 고정 입력창을 그린다(키보드·탭 바 위, 설계 11.2). 7 이하 앱에는 compat.py가 입력창을
 본문 맨 위 카드로 낮추고, 이 화면이 순서를 새것이 위로 바꾼다(키보드가 가리지 않게, 설계 11.1).
 첨부: 렌더러 12 앱은 파일을 고르는 즉시 하나씩 액션 upload로 엔진에 맡기고(20개까지) 보낼 때 id만 싣는다. 11 이하 앱은 한 요청에
@@ -36,8 +36,8 @@ from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, sessi
 from ..compat import CHAT_RENDERER, COMPOSER_RENDERER, LINK_RENDERER, RICH_RENDERER, SHEET_RENDERER
 from ..markdown import blocks, inline, inline_links
 from ..nodes import (
-    avatar, back, button, call, card, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_button, image,
-    image_picker, list_item, navigate, open_menu, open_url,
+    avatar, back, button, call, card, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_badge, icon_button,
+    icon_item, image, image_picker, list_item, navigate, open_menu, open_url,
     reload, row, screen, section, sheet, status, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -334,21 +334,16 @@ def menu_command(s: dict, version: int, from_session: bool = False) -> dict:
     return sheet(s.get("title") or f"세션 {s['id']}", *session_menu_items(s, sid_arg=not from_session))
 
 
-def sheet_icon(name: str) -> dict:
-    """시트 목록 줄 앞 아이콘: 둥근 면 위에(Claude 앱 '세션에 추가' 시트처럼 — DV-455, LEADER-494)."""
-    return row(icon(name, color="text"), bg="surface_raised", radius="full", padding="sm")
-
-
 def session_menu_items(s: dict, sid_arg: bool = False) -> list[dict]:
-    """대화 링크 복사 · 보관하기 / 다시 시작. sid_arg: 목록 화면에서 부르면 액션 인자로 세션을 넘긴다."""
+    """대화 링크 복사 · 보관하기 / 다시 시작 — 세션 자체를 다루는 것은 ⋮에만(LEADER-506).
+    sid_arg: 목록 화면에서 부르면 액션 인자로 세션을 넘긴다."""
     closed = s["status"] == "closed"
     sid = {"s": s["id"]} if sid_arg else {}
     return [card(
-        list_item("대화 링크 복사", supporting="다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
-                  leading=sheet_icon("link"), action=copy_link(s["id"])),
-        list_item("다시 시작", supporting="보관함에서 꺼내 이 대화를 이어 가요", leading=sheet_icon("unarchive"),
-                  action=call("reopen", **sid)) if closed else
-        list_item("보관하기", supporting="턴을 멈추고 보관함으로 옮겨요. 대화는 남아요", leading=sheet_icon("archive"),
+        icon_item("대화 링크 복사", "link", supporting="다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
+                  action=copy_link(s["id"])),
+        icon_item("다시 시작", "unarchive", supporting="보관함에서 꺼내 이 대화를 이어 가요", action=call("reopen", **sid)) if closed else
+        icon_item("보관하기", "archive", supporting="턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
                   action=archive_command(s, from_list=sid_arg)),
         padding="none", spacing="none",
     )]
@@ -921,11 +916,12 @@ def _attachment(f: dict, link, url) -> dict:
 def user_bubble(body: str | None, files: list[dict], dark: bool = False) -> dict:
     """내 메시지(렌더러 11, DV-411): 오른쪽 말풍선. Claude 답은 바탕 없는 본문이라 바탕·자리로 말한 사람이 갈린다.
     왼쪽을 xxl 비워 긴 글도 화면 끝까지 차지 않게 한다(짧은 글은 오른쪽 끝에 붙는다).
-    dark(렌더러 12): Claude 앱처럼 어두운 면 + 본문 글자색(LEADER-472)."""
+    dark(렌더러 12): 회색 면 + 본문 글자색(LEADER-472). 면은 surface_container_high — 라이트 surface_raised는 바탕과 같은 흰색이라
+    말풍선이 안 보인다(LEADER-505, Moonlet 테마 그대로)."""
     return row(
         # 붙여 넣은 링크(대화 링크 등)는 글 안에서 누른다(DV-437)
         column(body and text(body, style="body_large", color="text" if dark else "on_accent_soft", links=inline_links(body) or None),
-               *files, bg="surface_raised" if dark else "accent_soft", radius="lg", padding=["sm", "md"], spacing="xs"),
+               *files, bg="surface_container_high" if dark else "accent_soft", radius="lg", padding=["sm", "md"], spacing="xs"),
         arrange="end", width="fill", padding=["none", "none", "none", "xxl"],
     )
 
@@ -1441,29 +1437,17 @@ def model_sheet(s: dict) -> dict:
 
 
 def plus_menu(s: dict) -> list[dict]:
-    """입력창 [+] 바텀시트의 아래 목록(사진·파일 타일은 앱이 그린다): 작업 위치 · 모델 · 대화 링크 · 보관.
-    OpenRouter는 작업 위치 대신 모델·시스템 프롬프트·비용."""
+    """입력창 [+] 바텀시트의 아래 목록(사진·파일 타일은 앱이 그린다) — 이 대화에 넣는 설정만(LEADER-506, 항목 하나는 한 자리에만):
+    Claude Code는 작업 위치, OpenRouter는 시스템 프롬프트. 대화 링크·보관은 ⋮(menu_command), 모델·노력은 입력창 모델 칩,
+    OpenRouter 비용은 상단 바 부제에 있다. bash 등은 넣을 설정이 없어 비운다(파일도 못 붙이면 [+]가 안 보인다)."""
     if is_chat(s):
-        return [
-            card(list_item("모델", supporting=s.get("model_name") or short_model(s.get("model")), leading=sheet_icon("chat"),
-                           trailing=icon("chevron_right", color="text_muted"), action=navigate("admin.cc/models", b=backend_of(s), s=s["id"])),
-                 list_item("시스템 프롬프트", supporting=(s.get("system_prompt") or "기본").split("\n", 1)[0][:60],
-                           leading=sheet_icon("edit"), trailing=icon("chevron_right", color="text_muted"),
-                           action=navigate("admin.cc/options", s=s["id"])),
-                 list_item("비용", supporting=chat_usage(s), leading=sheet_icon("computer")),
-                 padding="none", spacing="none"),
-            *session_menu_items(s),
-        ]
-    if not is_claude(s):  # bash 등: 바꿀 모델·노력이 없다
-        return session_menu_items(s)
+        return [card(icon_item("시스템 프롬프트", "edit", supporting=(s.get("system_prompt") or "기본").split("\n", 1)[0][:60],
+                               action=navigate("admin.cc/options", s=s["id"]), more=True),
+                     padding="none", spacing="none")]
+    if not is_claude(s):
+        return []
     where = {"worktree": f"worktree · {s.get('branch') or ''}", "main": "main(레포 폴더)"}.get(s.get("workspace"), "첫 파일 쓰기 때 물어요")
-    return [
-        card(list_item("작업 위치", supporting=where, leading=sheet_icon("account_tree")),
-             list_item("모델·노력", supporting=model_chip_label(s), leading=sheet_icon("computer"),
-                       trailing=icon("chevron_right", color="text_muted"), action=model_sheet(s)),
-             padding="none", spacing="none"),
-        *session_menu_items(s),
-    ]
+    return [card(icon_item("작업 위치", "account_tree", supporting=where), padding="none", spacing="none")]
 
 
 def options_label(s: dict) -> str:

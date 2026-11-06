@@ -40,6 +40,7 @@ import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.covering
 import com.stellaforge.moonlet.ui.common.coveringEdge
+import com.stellaforge.moonlet.ui.components.RoundIconButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -141,22 +142,8 @@ private suspend fun LazyListState.scrollToEnd() {
 
 /** "맨 아래로" 버튼 — 위로 올려 읽는 동안 목록 아래 가운데에 뜬다(DV-431). */
 @Composable
-internal fun JumpToBottom(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val c = MoonletTheme.colors
-    Surface(
-        onClick = onClick,
-        modifier = modifier.size(40.dp).testTag("jump-to-bottom"),
-        shape = CircleShape,
-        color = c.surfaceRaised,
-        contentColor = c.text,
-        border = if (c.isDark) BorderStroke(1.dp, c.line) else BorderStroke(1.dp, c.lineStrong),
-        shadowElevation = 2.dp,
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(MoonletIcons.ArrowDown, contentDescription = "맨 아래로", modifier = Modifier.size(20.dp))
-        }
-    }
-}
+internal fun JumpToBottom(onClick: () -> Unit, modifier: Modifier = Modifier) =
+    RoundIconButton(MoonletIcons.ArrowDown, "맨 아래로", onClick, modifier.testTag("jump-to-bottom"), floating = true, iconSize = 20.dp)
 
 /** 마지막 줄의 끝까지 — 목록은 내용 끝을 넘겨 스크롤하지 않으므로 큰 값을 주면 맨 아래에서 멈춘다. */
 private const val END_OFFSET = 1_000_000
@@ -283,7 +270,7 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
         Surface(
             Modifier.fillMaxWidth().testTag("composer-card"),
             shape = RoundedCornerShape(26.dp),
-            color = if (c.isDark) c.surfaceRaised else c.surface,  // 라이트는 미색 바탕 위 흰 면(Claude 앱 입력창, DV-455)
+            color = c.surfaceRaised,
             contentColor = c.text,
             border = BorderStroke(1.dp, if (c.isDark) c.line else c.lineStrong),
         ) {
@@ -365,12 +352,5 @@ private fun ToolChip(label: String, bg: Color, modifier: Modifier = Modifier, on
 
 /** 원형 아이콘 버튼(40dp) — 입력창 [+]·보내기·중지. [icon]이 없으면 그 자리에 로딩 원(보내는 중). */
 @Composable
-private fun RoundButton(icon: ImageVector?, description: String, onClick: () -> Unit, bg: Color, tint: Color, tag: String, enabled: Boolean = true) {
-    Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = bg, contentColor = tint,
-        modifier = Modifier.size(40.dp).testTag(tag)) {
-        Box(contentAlignment = Alignment.Center) {
-            if (icon != null) Icon(icon, contentDescription = description, modifier = Modifier.size(22.dp))
-            else CircularProgressIndicator(Modifier.size(20.dp), color = tint, strokeWidth = 2.dp)
-        }
-    }
-}
+private fun RoundButton(icon: ImageVector?, description: String, onClick: () -> Unit, bg: Color, tint: Color, tag: String, enabled: Boolean = true) =
+    RoundIconButton(icon, description, onClick, Modifier.testTag(tag), container = bg, content = tint, enabled = enabled)

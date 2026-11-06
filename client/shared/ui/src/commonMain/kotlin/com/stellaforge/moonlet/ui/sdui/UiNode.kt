@@ -98,6 +98,7 @@ import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.MoonletChip
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.IconSize
+import com.stellaforge.moonlet.ui.theme.LocalLinkUnderline
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.ui.theme.keepWords
@@ -285,8 +286,8 @@ private fun UiCard(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 
 @Composable
 private fun UiText(node: JsonObject, scope: RenderScope, modifier: Modifier) {
-    val link = MoonletTheme.colors.link
-    val underline = MoonletTheme.colors.linkUnderline
+    val link = MoonletTheme.colors.accent
+    val underline = LocalLinkUnderline.current
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest  // 코드 블록(markdown.py bg) 바탕과 같은 색
     val open: (String) -> Unit = { url -> scope.onCommands(listOf(openUrlCommand(url))) }
     val runs = node.objects("runs")
@@ -511,7 +512,7 @@ internal fun linkedText(
         append(text.substring(at).keepWords())
     }
 
-/** 링크 글자 꾸밈: 색, [underline]이면 밑줄(그리핀 대화 — Claude 앱처럼, DV-455). */
+/** 링크 글자 꾸밈: 색(accent), [underline]이면 밑줄(읽는 글 화면 [com.stellaforge.moonlet.ui.theme.ReadingText], DV-455). */
 private fun linkSpan(color: Color, underline: Boolean) =
     SpanStyle(color = color, textDecoration = if (underline) TextDecoration.Underline else null)
 

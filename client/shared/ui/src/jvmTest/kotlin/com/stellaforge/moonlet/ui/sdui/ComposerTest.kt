@@ -22,8 +22,9 @@ import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.toArgb
 import com.stellaforge.moonlet.ui.common.covering
 import com.stellaforge.moonlet.ui.theme.LightMoonletColors
-import com.stellaforge.moonlet.ui.theme.ChatDarkColors
-import com.stellaforge.moonlet.ui.theme.ChatLightColors
+import com.stellaforge.moonlet.ui.theme.LocalLinkUnderline
+import com.stellaforge.moonlet.ui.theme.ReadingText
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.style.TextDecoration
 import com.stellaforge.moonlet.core.settings.ThemeMode
@@ -506,20 +507,32 @@ class ComposerTest {
     }
 
     @Test
-    fun chatPaletteLinksAreUnderlinedOnlyInGriffin() {
-        // DV-455: 그리핀 대화(ChatPalette)만 링크가 주황 + 밑줄, 다른 화면 기본 묶음은 밑줄 없는 accent 그대로
-        assertEquals(LightMoonletColors.accent, LightMoonletColors.link)
-        assertEquals(false, LightMoonletColors.linkUnderline)
-        assertEquals(true, ChatLightColors.linkUnderline)
-        assertEquals(true, ChatDarkColors.linkUnderline)
-        // 라이트 내 말 말풍선(surface_raised)이 바탕과 달라야 보인다 — 기본 라이트는 둘 다 흰색이었다
-        assertTrue(ChatLightColors.surfaceRaised != ChatLightColors.bg)
+    fun readingTextKeepsMoonletColorsAndOnlyUnderlinesLinks() {
+        // LEADER-505: 그리핀 대화(ReadingText)는 글 크기·밑줄 링크만 바꾸고 색은 Moonlet 테마 그대로(DV-455의 Claude 색을 뺐다)
+        for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+            var outer: Pair<Any, Any>? = null
+            var inner: Triple<Any, Any, Boolean>? = null
+            var plain = true
+            val scene = ImageComposeScene(360, 200, Density(1f)) {
+                MoonletTheme(mode) {
+                    outer = MoonletTheme.colors to MaterialTheme.colorScheme
+                    plain = LocalLinkUnderline.current
+                    ReadingText(true) { inner = Triple(MoonletTheme.colors, MaterialTheme.colorScheme, LocalLinkUnderline.current) }
+                }
+            }
+            scene.render()
+            scene.close()
+            assertEquals(outer!!.first, inner!!.first, "$mode Moonlet 색")
+            assertEquals(outer!!.second, inner!!.second, "$mode Material 색")
+            assertEquals(true, inner!!.third)
+            assertEquals(false, plain)  // 다른 화면 링크는 밑줄 없음
+        }
         val runs = listOf(JsonObject(mapOf("text" to JsonPrimitive("CLAUDE.md"), "url" to JsonPrimitive("https://example.com"))))
-        val link = richText(runs, ChatLightColors.link, ChatLightColors.linkUnderline) {}.getLinkAnnotations(0, 9).single()
+        val link = richText(runs, LightMoonletColors.accent, underline = true) {}.getLinkAnnotations(0, 9).single()
         val style = (link.item as LinkAnnotation.Clickable).styles?.style
         assertEquals(TextDecoration.Underline, style?.textDecoration)
-        assertEquals(ChatLightColors.link, style?.color)
-        val plainLink = richText(runs, LightMoonletColors.link) {}.getLinkAnnotations(0, 9).single()
+        assertEquals(LightMoonletColors.accent, style?.color)
+        val plainLink = richText(runs, LightMoonletColors.accent) {}.getLinkAnnotations(0, 9).single()
         assertEquals(null, (plainLink.item as LinkAnnotation.Clickable).styles?.style?.textDecoration)
     }
 
