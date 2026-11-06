@@ -279,7 +279,7 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
         Surface(
             Modifier.fillMaxWidth().testTag("composer-card"),
             shape = RoundedCornerShape(26.dp),
-            color = c.surfaceRaised,
+            color = if (c.isDark) c.surfaceRaised else c.surface,  // 라이트는 미색 바탕 위 흰 면(Claude 앱 입력창, DV-455)
             contentColor = c.text,
             border = BorderStroke(1.dp, if (c.isDark) c.line else c.lineStrong),
         ) {

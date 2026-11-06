@@ -109,6 +109,8 @@ class TopBarState {
     var background by mutableStateOf<Color?>(null)
     /** 본문이 맨 위에서 내려갔는지. 내려가면 상단 바가 면 + 아래 선으로 본문과 나뉜다(moonlet #181). */
     var scrolled by mutableStateOf(false)
+    /** 화면이 따로 쓰는 색 묶음(그리핀 대화 [com.stellaforge.moonlet.ui.theme.ChatPalette], DV-455). null이면 앱 색. */
+    var palette by mutableStateOf<MoonletColors?>(null)
 }
 
 val LocalTopBar = staticCompositionLocalOf<TopBarState?> { null }
@@ -264,7 +266,7 @@ fun rememberChromeVisibility(hideDistance: Dp): ChromeVisibility {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBack: (() -> Unit)? = null) {
-    val c = MoonletTheme.colors
+    val c = state.palette ?: MoonletTheme.colors
     TopAppBar(
         modifier = if (state.scrolled) Modifier.coveringEdge(c.line, lineAtTop = false) else Modifier,
         title = {
@@ -290,7 +292,8 @@ fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBac
             state.actions?.invoke()
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = if (state.scrolled) c.covering else state.background ?: c.bg,
+            // 그리핀 대화(palette)는 스크롤돼도 바탕색 그대로(Claude 앱처럼 — 흰 면이 미색 위에 뜨지 않게, DV-455)
+            containerColor = if (state.scrolled) (state.palette?.bg?.copy(alpha = 0.92f) ?: c.covering) else state.background ?: c.bg,
             titleContentColor = c.text,
         ),
     )

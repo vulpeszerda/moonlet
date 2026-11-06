@@ -16,6 +16,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.sp
 import com.stellaforge.moonlet.core.settings.ThemeMode
 
 /**
@@ -36,6 +37,9 @@ data class MoonletColors(
     val statusIdle: Color, val statusIdleText: Color, val statusIdleBg: Color,
     val statusDone: Color, val statusDoneText: Color, val statusDoneBg: Color,
     val avatars: List<Color>,
+    /** 글 안 링크 색·밑줄(text runs·links). 기본은 accent·밑줄 없음 — 그리핀 대화만 다르다([ChatPalette]). */
+    val link: Color = accent,
+    val linkUnderline: Boolean = false,
 ) {
     /** 서버 화면의 색 이름 → 색. 모르는 이름이면 null(호출하는 쪽이 Material 이름을 찾는다). */
     fun token(name: String): Color? = when (name) {
@@ -142,6 +146,49 @@ val DarkMoonletColors = MoonletColors(
     statusDone = Color(0xFF9AE6F0), statusDoneText = Color(0xFF9AE6F0), statusDoneBg = Color(0xFF1F4A55),
     avatars = FamilyColors,
 )
+
+/**
+ * 그리핀 대화 화면 색(DV-455, 집주인이 Claude 앱 화면을 보이며 "이거 보고 디자인 개선해" — LEADER-491).
+ * 바탕을 Claude 앱처럼 라이트는 따뜻한 미색, 다크는 순검정·남색이 아닌 짙은 회색으로, 링크는 주황 + 밑줄.
+ * 다른 화면이 기대는 기본 묶음(Light/DarkMoonletColors)은 그대로 두고 대화 화면 안에서만 바꾼다(UP-64).
+ * surface_raised는 내 말 말풍선 면이다 — 기본 라이트에서는 바탕과 같은 흰색이라 말풍선이 보이지 않았다.
+ * surface(입력창·카드·시트 안 카드)는 라이트에서 미색 바탕 위 흰 면(Claude 앱 입력창·'세션에 추가' 시트처럼).
+ */
+val ChatLightColors = LightMoonletColors.copy(
+    bg = Color(0xFFFAF9F5), bgGrouped = Color(0xFFF5F4EE), surface = Color(0xFFFFFFFF), surfaceRaised = Color(0xFFF0EEE6),
+    track = Color(0xFFEDEBE3), text = Color(0xFF1F1E1D), textMuted = Color(0xFF5E5D59), textFaint = Color(0xFF87867F),
+    line = Color(0xFFE3E0D6), lineStrong = Color(0xFFC9C6BC),
+    link = Color(0xFFB4532F), linkUnderline = true,
+)
+
+val ChatDarkColors = DarkMoonletColors.copy(
+    bg = Color(0xFF1F1E1D), bgGrouped = Color(0xFF1F1E1D), surface = Color(0xFF262624), surfaceRaised = Color(0xFF30302E),
+    track = Color(0xFF141413), text = Color(0xFFECEBE6), textMuted = Color(0xFFA9A79F), textFaint = Color(0xFF7D7B74),
+    line = Color(0xFF3A3936), lineStrong = Color(0xFF52504B),
+    link = Color(0xFFE08A68), linkUnderline = true,
+)
+
+/**
+ * [enabled]면 [content]를 그리핀 대화 색([ChatLightColors]·[ChatDarkColors])과 넉넉한 본문(body_large 17/28sp,
+ * Claude 앱처럼 — 기본 16/24)·그보다 큰 ### 제목(title_medium 19)으로 그린다. 바깥 테마의 라이트·다크를 따른다.
+ */
+@Composable
+fun ChatPalette(enabled: Boolean, content: @Composable () -> Unit) {
+    if (!enabled) return content()
+    val colors = if (MoonletTheme.colors.isDark) ChatDarkColors else ChatLightColors
+    val type = MaterialTheme.typography
+    CompositionLocalProvider(LocalMoonletColors provides colors) {
+        MaterialTheme(
+            colorScheme = colors.materialScheme(),
+            typography = type.copy(
+                bodyLarge = type.bodyLarge.copy(fontSize = 17.sp, lineHeight = 28.sp),
+                titleMedium = type.titleMedium.copy(fontSize = 19.sp, lineHeight = 26.sp),  // ### 제목이 본문(17)보다 크게
+            ),
+            shapes = MaterialTheme.shapes,
+            content = content,
+        )
+    }
+}
 
 /** Material 이름도 같은 값에서 만든다 — 지금 서버 화면이 쓰는 이름(primary, surface_container_high …)이 그대로 산다. */
 internal fun MoonletColors.materialScheme(): ColorScheme {

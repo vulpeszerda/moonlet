@@ -22,6 +22,10 @@ import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.toArgb
 import com.stellaforge.moonlet.ui.common.covering
 import com.stellaforge.moonlet.ui.theme.LightMoonletColors
+import com.stellaforge.moonlet.ui.theme.ChatDarkColors
+import com.stellaforge.moonlet.ui.theme.ChatLightColors
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.style.TextDecoration
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Image
@@ -498,6 +502,24 @@ class ComposerTest {
         assertEquals("PR", text.text.substring(link.start, link.end))
         // 글에 없는 링크는 건너뛴다
         assertEquals(0, linkedText("링크 없음", links, LightMoonletColors.accent) {}.getLinkAnnotations(0, 5).size)
+    }
+
+    @Test
+    fun chatPaletteLinksAreUnderlinedOnlyInGriffin() {
+        // DV-455: 그리핀 대화(ChatPalette)만 링크가 주황 + 밑줄, 다른 화면 기본 묶음은 밑줄 없는 accent 그대로
+        assertEquals(LightMoonletColors.accent, LightMoonletColors.link)
+        assertEquals(false, LightMoonletColors.linkUnderline)
+        assertEquals(true, ChatLightColors.linkUnderline)
+        assertEquals(true, ChatDarkColors.linkUnderline)
+        // 라이트 내 말 말풍선(surface_raised)이 바탕과 달라야 보인다 — 기본 라이트는 둘 다 흰색이었다
+        assertTrue(ChatLightColors.surfaceRaised != ChatLightColors.bg)
+        val runs = listOf(JsonObject(mapOf("text" to JsonPrimitive("CLAUDE.md"), "url" to JsonPrimitive("https://example.com"))))
+        val link = richText(runs, ChatLightColors.link, ChatLightColors.linkUnderline) {}.getLinkAnnotations(0, 9).single()
+        val style = (link.item as LinkAnnotation.Clickable).styles?.style
+        assertEquals(TextDecoration.Underline, style?.textDecoration)
+        assertEquals(ChatLightColors.link, style?.color)
+        val plainLink = richText(runs, LightMoonletColors.link) {}.getLinkAnnotations(0, 9).single()
+        assertEquals(null, (plainLink.item as LinkAnnotation.Clickable).styles?.style?.textDecoration)
     }
 
     private fun Run.shot(): Image = scene.render(30 * 16_000_000L)
