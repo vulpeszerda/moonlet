@@ -45,9 +45,9 @@ class WaitingQueue(ReleaseQueue):
         now = time.time()
         return Queue([
             Change("a" * 40, "client: 그리핀 입력창 테두리를 옅게, 화면(세션) 전환에 짧은 페이드·밀기 (LEADER-532, DV-509) (#337)",
-                   now - 12 * 60, ("android", "desktop")),
+                   now - 12 * 60, ("desktop", "windows")),
             Change("b" * 40, "client: 집 Wi-Fi에서 맥미니에 바로 붙는 주소 고르기(ServerRoute) 추가 (AR-36) (#335)",
-                   now - 95 * 60, ("android", "desktop")),
+                   now - 95 * 60, ("windows",)),
         ])
 FAMILY = "family@example.com"  # crew(가족) 계정 — '전체' 화면에 메뉴가 알림·할 일 둘뿐이다
 SNAPSHOTS = [
@@ -306,10 +306,13 @@ def render_snapshots(env, ui=UI):
     store = ReleaseStore(client.app.state.settings.releases_dir)
     note = "화면을 벗어나 취소된 요청이 네트워크 오류로 잘못 표시되던 문제를 고쳤어요."
     # 0.1.35는 문구 없이 — 업데이트 기록에는 안 나오고 배포 상태의 '이 기기' 이름으로만 쓴다
-    for platform, code, name, notes in (("android", 36, "0.1.35", ""), ("android", 37, "0.1.36", note), ("desktop", 38, "1.0.37", note)):
+    for platform, code, name, notes in (("android", 36, "0.1.35", ""), ("android", 37, "0.1.36", note), ("desktop", 38, "1.0.37", note),
+                                        ("windows", 38, "1.0.37", note)):
         apk = bin_dir / f"{platform}.bin"
         apk.write_bytes(b"x")
         store.publish(platform, apk, version_code=code, version_name=name, notes=notes)
+    # 배포 상태(LEADER-551): Android는 다 나갔고, Mac은 대기, Windows는 마지막 배포가 실패
+    store.set_status("windows", "failed", "1.0.38", "Windows 빌드 실패: https://github.com/vulpeszerda/moonlet/actions/runs/42230183841")
 
     out = []
     for name, route, params in SNAPSHOTS:

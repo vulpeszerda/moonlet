@@ -56,8 +56,10 @@ class ReleaseQueue:
         self._lock = threading.Lock()
         self._fetched_at = 0.0
         self._fetch_ok = True
-        # 집주인이 '지금 배포'를 누른 (시각, moonlet tf 티켓) — 서버 메모리에만(재시작하면 잊는다)
-        self.requested: tuple[float, str] | None = None
+        # 플랫폼마다 집주인이 '지금 배포'를 누른 (시각, moonlet tf 티켓, 강제 업데이트) — 서버 메모리에만(재시작하면 잊는다)
+        self.requested: dict[str, tuple[float, str, bool]] = {}
+        # 집주인이 '강제 업데이트로 배포'를 켜 둔 플랫폼(기본은 꺼짐). 배포를 요청하면 다시 꺼진다.
+        self.forced: set[str] = set()
 
     def _git(self, *args: str) -> str:
         p = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, timeout=GIT_TIMEOUT)
@@ -88,7 +90,8 @@ class ReleaseQueue:
         return self._git("log", "-1", "--format=%H", "origin/main", "--", file).strip()
 
     def pending(self) -> Queue | None:
-        """None이면 볼 수 없음(저장소 없음·git 실패). 커밋은 최신순, 여러 플랫폼에 실리면 한 줄(apps에 그 플랫폼들)."""
+        """None이면 볼 수 없음(저장소 없음·git 실패). 커밋은 최신순, apps = 그 커밋이 아직 안 나간 플랫폼들
+        (이미 그 플랫폼에 게시된 커밋은 그 플랫폼 몫에 들지 않는다 — 화면은 플랫폼별로 나눠 보인다)."""
         if self.repo is None:
             return None
         fetched = self._fetch()
@@ -107,3 +110,8 @@ class ReleaseQueue:
             log.warning("배포 대기 변경을 읽지 못함: %s", e)
             return None
         return Queue(sorted(found.values(), key=lambda c: c.merged_at, reverse=True), fetched)
+
+    @staticmethod
+    def of(queue: Queue, platform: str) -> list[Change]:
+        """그 플랫폼에 아직 안 나간 변경만(최신순)."""
+        return [c for c in queue.changes if platform in c.apps]

@@ -27,6 +27,15 @@ PROPS="$ROOT/client/apps/android/version.properties"
 CURRENT_CODE="$(grep -E '^versionCode=' "$PROPS" | cut -d= -f2)"
 NEXT_CODE=$((CURRENT_CODE + 1))
 
+# '배포 상태' 화면(LEADER-551)에 배포 중·실패를 남긴다. 기록이 안 돼도 배포는 계속한다. 게시에 성공하면 release_cli가 지운다.
+deploy_status() { (cd "$ROOT/server" && uv run python -m moonlet_server.release_status android "$@" --version-name "$VERSION_NAME") >/dev/null 2>&1 \
+    || echo "⚠ 배포 상태 기록 실패(계속): $1" >&2; }
+STEP="빌드 실패"
+PUBLISHED=0
+on_exit() { local code=$?; [ "$code" -eq 0 ] || [ "$PUBLISHED" = 1 ] || deploy_status failed --reason "$STEP"; }
+trap on_exit EXIT
+deploy_status building
+
 # 셸에 남은 잘못된 JAVA_HOME(예: 옛 Android Studio 경로)이 있어도 동작하도록 실제로 쓸 수 있는지 확인한다.
 if [ ! -x "${JAVA_HOME:-}/bin/java" ]; then
     export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
@@ -43,14 +52,17 @@ if [ -n "$PRECHECK" ]; then
     bash -c "$PRECHECK" || PRECHECK_CODE=$?
     if [ "$PRECHECK_CODE" -ne 0 ]; then
         echo "✘ 게시 전 확인이 멈춤(종료 $PRECHECK_CODE) — 게시하지 않음" >&2
+        STEP="게시 전 확인(배포 보류·취소)이 멈춰 게시하지 않았어요"
         exit 3
     fi
 fi
 
 echo "▶ 서버에 게시"
+STEP="서버 게시 실패"
 (cd "$ROOT/server" && uv run python -m moonlet_server.release_cli android "$APK" \
     --version-code "$NEXT_CODE" --version-name "$VERSION_NAME" --notes "$NOTES" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"})
 
+PUBLISHED=1
 # 게시에 성공했을 때만 버전 파일을 올린다.
 sed -i '' -e "s/^versionCode=.*/versionCode=$NEXT_CODE/" -e "s/^versionName=.*/versionName=$VERSION_NAME/" "$PROPS"
 
