@@ -32,6 +32,13 @@ if [ ! -x "${JAVA_HOME:-}/bin/java" ]; then
     export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 fi
 
+delete_msi_artifacts() { # 레포에 남은 moonlet-msi 산출물을 모두 지운다
+    local id
+    for id in $(cd "$ROOT" && gh api "repos/{owner}/{repo}/actions/artifacts?name=moonlet-msi&per_page=100" --paginate --jq '.artifacts[].id'); do
+        (cd "$ROOT" && gh api -X DELETE "repos/{owner}/{repo}/actions/artifacts/$id" >/dev/null) || echo "⚠ 산출물 $id 지우기 실패(계속)" >&2
+    done
+}
+
 if [ "$BUILD_WIN" = 1 ]; then
     # Windows는 GitHub의 origin/main을 빌드하므로, 맥 빌드와 같은 코드가 되도록 이 체크아웃이 origin/main과 같아야 한다.
     git -C "$ROOT" fetch -q origin
@@ -39,6 +46,9 @@ if [ "$BUILD_WIN" = 1 ]; then
         echo "✘ 이 체크아웃(HEAD)이 origin/main과 다릅니다. main을 최신으로 맞춘 뒤 다시 실행하세요." >&2
         exit 1
     fi
+    # GitHub Actions 산출물 저장 공간은 한도가 작아(MSI 몇 개면 참), 한도가 차면 업로드 단계에서 빌드가 실패한다(DV-473).
+    # 남아 있는 MSI 산출물은 이미 게시했거나 버린 시도라 쓸 데가 없으니, 트리거 전에 지운다.
+    delete_msi_artifacts
     TITLE="windows $VERSION_NAME ($NEXT_CODE)"
     echo "▶ $TITLE MSI 빌드 시작(GitHub Actions)"
     # 같은 제목의 묵은 실행(전에 끊긴 같은 버전 시도)을 잡지 않도록, 방금 트리거한 실행만 추적한다.
@@ -73,6 +83,7 @@ if [ "$BUILD_WIN" = 1 ]; then
     MSI_DIR="$(mktemp -d)"
     (cd "$ROOT" && gh run download "$RUN_ID" -n moonlet-msi -D "$MSI_DIR")
     MSI="$(ls "$MSI_DIR"/*.msi | head -1)"
+    delete_msi_artifacts  # 받아 왔으니 GitHub 쪽 사본은 지워 저장 공간을 비운다
 fi
 
 publish() { # $1=릴리스 플랫폼 $2=파일, 나머지는 release_cli 옵션
