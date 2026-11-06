@@ -88,6 +88,8 @@ SNAPSHOTS = [
     ("admin-cc-bash", "admin.cc/session", {"s": "15"}),
     # grok 세션(AR-34 PR-4): 머리 'grok · 자동 승인' · 도구 줄 · 뒤 그물이 끊은 턴
     ("admin-cc-grok", "admin.cc/session", {"s": "16"}),
+    # OpenCode 세션(DV-470): 머리 'OpenCode · 자동 승인' · 입력창 칩 = OpenRouter 모델 · 도구 줄 · [받기]
+    ("admin-cc-opencode", "admin.cc/session", {"s": "17"}),
     # 미디어 스튜디오(설계 AR-19): 가족 메뉴는 가족 계정으로, 비공개 메뉴는 집주인으로
     ("studio.family", "studio", {}),
     ("studio-image.family", "studio/image", {}),

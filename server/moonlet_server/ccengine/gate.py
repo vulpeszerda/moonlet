@@ -113,10 +113,10 @@ def tf_command(command: str) -> bool:
 
 
 def grok_cut(tool_name: str, tool_input: dict, protected: list[str], tf_state: str, who: str = "grok이") -> str | None:
-    """grok·Codex 도구 호출을 뒤에서 보는 그물(UP-193 B·UP-199 A — 샌드박스 없이 지켜보다 끊기). 끊을 까닭 글, 아니면 None.
+    """grok·Codex·OpenCode 도구 호출을 뒤에서 보는 그물(UP-193 B·UP-199 A — 샌드박스 없이 지켜보다 끊기). 끊을 까닭 글, 아니면 None.
     - 비밀 폴더: 도구 입력 어디든 보이면(읽기도).
     - 셸로 taskforce·tf 부르기: 확인 카드 없이 tf 지시가 나가지 않게.
-    - tf 상태 폴더 쓰기: 쓰기 도구 · 쓰는 셸 명령 · 모르는 도구(CLI 고유 이름)가 그 경로를 품으면."""
+    - tf 상태 폴더 쓰기: 쓰기 도구 · 쓰는 셸 명령 · 모르는 도구(에이전트 고유 이름)가 그 경로를 품으면."""
     p = touches_protected(tool_input, protected)
     if p:
         return f"{who} 비밀 폴더 `{p}`를 건드리려 해서 이 턴을 끊었어요"

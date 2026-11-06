@@ -37,8 +37,9 @@ def _registry() -> dict[str, Backend]:
     from .claude import ClaudeBackend
     from .codex import CodexBackend
     from .grok import GrokBackend
+    from .opencode import OpenCodeBackend
     from .openrouter import OpenRouterBackend
-    return {b.name: b for b in (ClaudeBackend(), GrokBackend(), CodexBackend(), OpenRouterBackend(), BashBackend())}
+    return {b.name: b for b in (ClaudeBackend(), GrokBackend(), CodexBackend(), OpenCodeBackend(), OpenRouterBackend(), BashBackend())}
 
 
 BACKENDS: dict[str, Backend] = _registry()
