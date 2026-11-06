@@ -170,7 +170,7 @@ private const val END_OFFSET = 1_000_000
  * 글은 다른 입력 칸처럼 form[id]에 두고 send 명령과 함께 간다. 빈 글은 보내지 않는다.
  * 렌더러 9 `attach`(image_picker 노드): 입력창 왼쪽 [붙이기] 버튼과 위쪽 고른 파일 줄. 고른 파일은 form[attach.id]로
  * 함께 가고, 파일만 있어도 보낼 수 있다. 고를 수 없는 기기(iOS·웹)는 버튼을 그리지 않는다.
- * [moreBelow](목록 아래에 가려진 대화가 있음)이면 앱 바와 짝으로 칸 전체(아래 여백 포함)에 92% 면 + 위 1dp 선(moonlet #242).
+ * [moreBelow](목록 아래에 가려진 대화가 있음)이면 앱 바와 짝으로 입력 줄에 92% 면 + 위 1dp 선(moonlet #242). 아래 여백(내비게이션 바 몫)은 덮지 않는다(DV-494).
  */
 @Composable
 internal fun ScreenComposer(
@@ -191,8 +191,10 @@ internal fun ScreenComposer(
     val press = rememberPress(scope)
     val send = { if (canSend) press.click(composer.commands("send")) }
     val c = MoonletTheme.colors
+    // 면 + 선(#242)은 입력 줄에만 깐다. 바깥 아래 여백(탭 바·내비게이션 바 몫, [modifier]의 padding)은 덮지 않아
+    // 제스처 바 자리로 뒤의 대화가 보인다(DV-494).
     val layer = if (moreBelow) Modifier.coveringEdge(c.line, lineAtTop = true, fill = c.covering, bleed = ScreenSide) else Modifier
-    Column(layer.then(modifier).fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
+    Column(modifier.then(layer).fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
         composer.str("hint")?.let {
             Text(it, style = MaterialTheme.typography.labelSmall, color = MoonletTheme.colors.textMuted, modifier = Modifier.padding(bottom = Space.XS))
         }

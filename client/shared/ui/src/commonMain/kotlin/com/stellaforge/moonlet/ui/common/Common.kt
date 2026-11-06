@@ -41,6 +41,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
@@ -136,6 +137,13 @@ val LocalFrameBackground = staticCompositionLocalOf<FrameBackground?> { null }
  * 스크롤 목록은 끝에 이만큼 빈 칸을 둬 마지막 줄·떠 있는 버튼이 가리지 않게 한다(moonlet #181). 넓은 화면은 0.
  */
 val LocalBottomBarInset = staticCompositionLocalOf { 0.dp }
+
+/**
+ * 폰 상단 바(+ 상태 표시줄)가 본문 위쪽을 가리는 높이. 본문은 화면 맨 위(상태 표시줄 뒤)부터 그리고, 스크롤 목록은
+ * 위에 이만큼 빈 칸을 둬 맨 위에서는 첫 줄이 상단 바 아래에 보이게 한다 — 스크롤하면 반투명 상단 바·상태 표시줄 뒤로
+ * 내용이 비쳐 지나간다(DV-494). 상단 바가 스크롤로 숨는 동안 매 프레임 바뀌어, 읽는 곳만 다시 그리게 동적 local이다. 넓은 화면은 0.
+ */
+val LocalTopBarInset = compositionLocalOf { 0.dp }
 
 /**
  * OS가 WindowInsets로 알려 주지 않는, 내용이 피할 자리. macOS 데스크톱의 투명 제목 표시줄(신호등 버튼 줄)이 쓴다(DV-481).
@@ -329,8 +337,9 @@ fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBac
             }
             state.actions?.invoke()
         },
+        // 늘 반투명이다: 본문이 상단 바 뒤까지 그려져(DV-494), 스크롤해 올라간 내용이 바 뒤로 비친다. 맨 위에서는 뒤가 같은 바탕이라 한 면으로 보인다.
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = if (state.scrolled) c.covering else state.background ?: c.bg,
+            containerColor = if (state.scrolled) c.covering else (state.background ?: c.bg).copy(alpha = CoveringAlpha),
             titleContentColor = c.text,
         ),
     )
@@ -414,8 +423,16 @@ fun ScreenScaffold(
             IconButton(onClick = onRefresh) { Icon(MoonletIcons.Refresh, contentDescription = "새로고침") }
             actions?.invoke()
         }
-        error?.let { Text(it, Modifier.padding(top = if (topBar == null) 0.dp else ScreenEdge), color = MoonletTheme.colors.danger) }
-        Box(Modifier.fillMaxWidth().weight(1f)) { CompositionLocalProvider(LocalScreenBackground provides background, content = content) }
+        // 고정된 오류 줄은 스크롤되지 않으니 상단 바 아래에 두고, 그 아래 본문은 상단 바 몫을 다시 띄우지 않는다(DV-494).
+        val barTop = LocalTopBarInset.current
+        error?.let { Text(it, Modifier.padding(top = if (topBar == null) 0.dp else ScreenEdge + barTop), color = MoonletTheme.colors.danger) }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            CompositionLocalProvider(
+                LocalScreenBackground provides background,
+                LocalTopBarInset provides if (error != null) 0.dp else barTop,
+                content = content,
+            )
+        }
     }
 }
 
@@ -429,7 +446,7 @@ val ScreenSide = 20.dp
  * 폰에서는 아래에 떠 있는 탭 바 높이([LocalBottomBarInset])를 더해 마지막 줄이 탭 바에 가리지 않는다.
  */
 val ScreenContentPadding: PaddingValues
-    @Composable get() = PaddingValues(top = ScreenEdge, bottom = ScreenEdge + LocalBottomBarInset.current)
+    @Composable get() = PaddingValues(top = ScreenEdge + LocalTopBarInset.current, bottom = ScreenEdge + LocalBottomBarInset.current)
 
 /** 목록이 맨 위에서 내려갔는지(상단 바 선 표시용). 스크롤할 때마다가 아니라 참·거짓이 바뀔 때만 다시 그린다. */
 @Composable
@@ -446,7 +463,10 @@ fun LazyListState.moreBelowState(): Boolean {
 }
 
 /** 고정 층(상단 바·맨 아래 입력창)이 본문을 가리고 있을 때의 면: 92% surface(moonlet #181·#242). */
-val MoonletColors.covering: Color get() = surface.copy(alpha = 0.92f)
+val MoonletColors.covering: Color get() = surface.copy(alpha = CoveringAlpha)
+
+/** 본문 위에 떠 있는 층(상단 바·상태 표시줄 가림막)의 불투명도 — 뒤의 내용이 살짝 비친다. */
+const val CoveringAlpha = 0.92f
 
 /**
  * 고정 층이 본문을 가리고 있을 때 본문 쪽 끝에 긋는 1dp [line] — 상단 바는 아래([lineAtTop] 거짓), 맨 아래 입력창은 위.

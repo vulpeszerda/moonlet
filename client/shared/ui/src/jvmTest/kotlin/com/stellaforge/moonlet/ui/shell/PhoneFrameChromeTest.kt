@@ -2,9 +2,11 @@ package com.stellaforge.moonlet.ui.shell
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -17,6 +19,7 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.ui.common.ChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -173,7 +176,7 @@ class PhoneFrameChromeTest {
         // DV-428: 첫 화면보다 바 높이 절반도 안 되게 긴 목록. 예전에는 목록이 먼저 끝나 바가 조금만 숨었다가
         // 손을 떼면 도로 나왔다(미디어 기록 등). 이제는 스크롤되는 화면이면 길이와 상관없이 다 숨는다.
         val chrome = ChromeVisibility(maxHidePx = 100f, settleVelocityPx = 500f)
-        // 360×640, 상단 바 64 → 본문 576. 48×12 = 576 + 위 여백 없음 → 목록 끝이 본문보다 20 길게.
+        // 360×640, 본문은 화면 맨 위부터(DV-494)이고 상단 바 64는 목록 위 여백 → 64 + 48×12 = 640 → 목록 끝이 화면보다 20 길게.
         val scene = ImageComposeScene(360, 640, Density(1f)) {
             MoonletTheme {
                 PhoneFrame(
@@ -182,7 +185,7 @@ class PhoneFrameChromeTest {
                     chrome = chrome,
                     keyboardUp = false,
                 ) {
-                    LazyColumn(Modifier.fillMaxSize()) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = LocalTopBarInset.current)) {
                         items(12) { Box(Modifier.fillMaxWidth().height(48.dp)) }
                         item { Box(Modifier.fillMaxWidth().height(20.dp)) }
                     }
@@ -210,7 +213,7 @@ class PhoneFrameChromeTest {
                     chrome = chrome,
                     keyboardUp = false,
                 ) {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = LocalTopBarInset.current)) {
                         Box(Modifier.fillMaxWidth().height(596.dp))
                     }
                 }
