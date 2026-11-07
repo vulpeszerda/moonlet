@@ -1,4 +1,4 @@
-# 집 Wi-Fi 직접 연결(LAN 프록시). https://lan.moonlet.stella-forge.com:8443 → Moonlet 서버 127.0.0.1:8790.
+# 집 Wi-Fi 직접 연결(LAN 프록시). https://lan(-a).moonlet.stella-forge.com:8443 → Moonlet 서버 127.0.0.1:8790.
 # 인증서는 Let's Encrypt DNS-01(Cloudflare). 80 포트·평문 경로는 열지 않는다. 설계: AR-36.
 {
 	admin off
@@ -9,7 +9,8 @@
 }
 
 # bind를 두지 않는다 — 모든 인터페이스의 8443에서 받아, A 기록만 바꿔 다른 IP로 옮길 수 있게.
-lan.moonlet.stella-forge.com:8443 {
+# 이름 둘 = 맥미니가 붙은 공유기 둘(LEADER-592): lan → 192.168.0.3(유선) · lan-a → 172.30.1.58(Wi-Fi). 인증서는 이름마다 따로 받는다.
+lan.moonlet.stella-forge.com:8443, lan-a.moonlet.stella-forge.com:8443 {
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 		resolvers 1.1.1.1
