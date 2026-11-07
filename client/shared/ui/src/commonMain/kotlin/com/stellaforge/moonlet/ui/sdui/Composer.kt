@@ -105,8 +105,8 @@ internal fun composerBottom(barInset: Dp): Dp {
 
 /** stick_bottom 화면의 따라가기 상태. [follow]가 꺼지면(위로 올려 읽는 중) "맨 아래로" 버튼을 보인다. */
 @Stable
-internal class StickBottom(private val state: LazyListState) {
-    var follow by mutableStateOf(true)
+internal class StickBottom(private val state: LazyListState, follow: Boolean) {
+    var follow by mutableStateOf(follow)
 
     /** 맨 아래로 내리고 다시 따라간다("맨 아래로" 버튼). */
     suspend fun jump() {
@@ -119,21 +119,25 @@ internal class StickBottom(private val state: LazyListState) {
  * 화면 칸 stick_bottom(렌더러 8): 처음 열면 맨 아래를 보이고, 새 내용이 오거나 줄 높이가 늦게 바뀌거나 보이는 칸이 줄면(키보드)
  * 맨 아래로 따라간다. 사용자가 위로 올리면 따라가지 않고, 다시 맨 아래까지 내리면 이어서 따라간다.
  *
+ * [startTop](화면 start_top)이면 처음에는 따라가지 않고 맨 위에 둔다 — 사람이 맨 아래까지 내리거나 "맨 아래로"·글 보내기를 하면
+ * 그때부터 따라간다(LEADER-596).
+ *
  * 판단은 스크롤 위치(첫 줄 번호·어긋남)가 움직였는지로 한다. 목록은 첫 줄을 붙잡고 있어서 내용이 늘거나 칸이 줄면 위치는 그대로
  * "아래가 남음"만 생기고, 사용자가 올리면 위치가 움직인다. 예전에는 "스크롤이 멈춤" 신호의 첫 값으로 판단했는데, 폰에서는 그 첫 값이
  * 긴 대화를 맨 위에 처음 배치한 뒤에 와서 "맨 아래 아님 = 사용자가 올림"으로 읽혀 따라가기가 꺼졌다 — 그래서 들어가면 맨 위였다(DV-431).
  */
 @Composable
-internal fun rememberStickBottom(state: LazyListState): StickBottom {
-    val stick = remember(state) { StickBottom(state) }
+internal fun rememberStickBottom(state: LazyListState, startTop: Boolean = false): StickBottom {
+    val stick = remember(state) { StickBottom(state, follow = !startTop) }
     LaunchedEffect(stick) {
         var seen: Pair<Int, Int>? = null // 마지막으로 본 위치. 처음 값은 "움직임"이 아니다
         snapshotFlow { state.spot() }
-            .collect { (index, offset, behind, scrolling) ->
+            .collect { (index, offset, behind, scrolling, laidOut) ->
                 val moved = seen != null && seen != index to offset
                 seen = index to offset
                 when {
-                    !behind -> stick.follow = true
+                    // 줄을 아직 배치하기 전의 "아래 없음"은 맨 아래에 닿은 것이 아니다(start_top이 첫 프레임에 따라가기를 켜지 않게)
+                    !behind -> if (laidOut) stick.follow = true
                     moved -> stick.follow = false
                     // 손가락이 닿아 있는 등 다른 스크롤이 도는 중이면 끼어들지 않는다(그 스크롤이 끝나면 다시 판단).
                     stick.follow && !scrolling -> try {
@@ -148,8 +152,8 @@ internal fun rememberStickBottom(state: LazyListState): StickBottom {
     return stick
 }
 
-/** 따라가기가 보는 값: 위치(첫 줄 번호·어긋남) · 아래가 남았나 · 스크롤이 도는 중인가. */
-private data class Spot(val index: Int, val offset: Int, val behind: Boolean, val scrolling: Boolean)
+/** 따라가기가 보는 값: 위치(첫 줄 번호·어긋남) · 아래가 남았나 · 스크롤이 도는 중인가 · 줄을 배치했나. */
+private data class Spot(val index: Int, val offset: Int, val behind: Boolean, val scrolling: Boolean, val laidOut: Boolean)
 
 /**
  * 위치는 마지막 배치 결과(layoutInfo)에서 읽는다 — canScrollForward와 같은 때 바뀐다.
@@ -157,7 +161,7 @@ private data class Spot(val index: Int, val offset: Int, val behind: Boolean, va
  */
 private fun LazyListState.spot(): Spot {
     val first = layoutInfo.visibleItemsInfo.firstOrNull()
-    return Spot(first?.index ?: 0, first?.offset ?: 0, canScrollForward, isScrollInProgress)
+    return Spot(first?.index ?: 0, first?.offset ?: 0, canScrollForward, isScrollInProgress, first != null)
 }
 
 private suspend fun LazyListState.scrollToEnd() {
@@ -187,6 +191,7 @@ internal fun ScreenComposer(
     modifier: Modifier = Modifier,
     enterToSend: Boolean = enterSends,
     moreBelow: Boolean = false,
+    onSend: () -> Unit = {},
 ) {
     if (composer.str("style") == "card") return CardComposer(composer, scope, modifier, enterToSend)
     val id = composer.str("id") ?: return
@@ -197,7 +202,7 @@ internal fun ScreenComposer(
     val pick = attach?.let { rememberNodePicker(it, scope) }
     val canSend = enabled && (value.isNotBlank() || attached.isNotEmpty())
     val press = rememberPress(scope)
-    val send = { if (canSend) press.click(composer.commands("send")) }
+    val send = { if (canSend) { onSend(); press.click(composer.commands("send")) } }
     val c = MoonletTheme.colors
     // 면 + 선(#242)은 입력 줄에만 깐다. 바깥 아래 여백(탭 바·내비게이션 바 몫, [modifier]의 padding)은 덮지 않아
     // 제스처 바 자리로 뒤의 대화가 보인다(DV-494).

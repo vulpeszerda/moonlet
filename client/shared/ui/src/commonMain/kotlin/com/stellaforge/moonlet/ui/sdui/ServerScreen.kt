@@ -715,7 +715,7 @@ internal fun ServerScreenContent(
             }
             // 폰은 본문이 떠 있는 탭 바 뒤까지 이어진다. 목록 끝·떠 있는 버튼은 탭 바 위로 올린다(#181).
             val barInset = LocalBottomBarInset.current
-            val stick = if (screen.stickBottom) rememberStickBottom(listState) else null
+            val stick = if (screen.stickBottom) rememberStickBottom(listState, screen.startTop) else null
             val jumpScope = rememberCoroutineScope()
             // 맨 아래 입력창은 대화 위에 떠 있다(LEADER-523): 대화는 입력창 뒤까지 이어지고, 목록 끝·"맨 아래로"는 입력창 높이만큼 올린다.
             var composerHeight by remember { mutableStateOf(0.dp) }
@@ -793,7 +793,9 @@ internal fun ServerScreenContent(
                             .padding(bottom = composerBottom(barInset)),
                     ) {
                         screen.dock?.let { DockBubble(it, scope) }
-                        ScreenComposer(it, scope, moreBelow = listState.moreBelowState())
+                        // 맨 위부터 여는 화면(start_top)은 글을 보내면 맨 아래로 내려가 방금 단 글까지 따라간다(LEADER-596)
+                        ScreenComposer(it, scope, moreBelow = listState.moreBelowState(),
+                            onSend = { if (screen.startTop) stick?.let { s -> jumpScope.launch { s.jump() } } })
                     }
                 }
             }

@@ -82,7 +82,7 @@ def downgrade_effects(effects: list[dict[str, Any]], client_version: int) -> lis
 
 def _lower_composer(screen: dict[str, Any]) -> dict[str, Any]:
     """맨 아래 고정 입력창 → 본문 맨 위의 같은 기능 카드(여러 줄 글 + 보내기). 막힌 입력창은 카드 없이 안내만."""
-    out = {k: v for k, v in screen.items() if k not in ("composer", "stick_bottom")}
+    out = {k: v for k, v in screen.items() if k not in ("composer", "stick_bottom", "start_top")}
     c = screen["composer"]
     hint = c.get("hint") and text(c["hint"], style="label_small", color="text_muted")
     if c.get("disabled"):

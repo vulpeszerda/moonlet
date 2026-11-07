@@ -81,6 +81,8 @@ data class UiScreen(
     val dock: JsonObject? = null,
     /** 새 내용이 오면 맨 아래로 따라간다 — 사용자가 위로 올려 보고 있을 때는 그대로(렌더러 8). */
     @SerialName("stick_bottom") val stickBottom: Boolean = false,
+    /** stick_bottom 화면을 처음 열 때 맨 아래가 아니라 맨 위부터 보인다(tf 티켓 상세 — 제목·본문부터, LEADER-596). 모르는 앱은 무시하고 맨 아래부터. */
+    @SerialName("start_top") val startTop: Boolean = false,
     /** 초. 갱신 알림이 이만큼 없으면 이 화면을 스스로 다시 받는다 — 알림을 놓쳐도 지난 상태에 머물지 않게(그리핀 지금 턴, DV-480). */
     val refresh: Int? = null,
 )

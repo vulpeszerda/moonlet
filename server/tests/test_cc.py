@@ -187,6 +187,7 @@ def test_screens_with_engine_data(client):
                      headers=owner | {"X-Moonlet-UI": "8"}).json()
     assert r8["composer"] == s3["composer"]  # 렌더러 8은 첨부 칸만 빠지고 입력창은 그대로(compat)
     assert s3["stick_bottom"] is True and "fab" not in s3  # composer와 fab은 같은 아래 자리
+    assert "start_top" not in s3  # 그리핀 대화는 지금처럼 맨 아래부터(LEADER-596은 tf 티켓 화면만)
     assert not any(n.get("type") == "text_field" for n in walk(s3))
 
     # 렌더러 7 이하(설계 11.3): composer는 본문 맨 위 카드로 낮추고, 순서는 질문·지금 턴 → 지난 대화(새것이 위)
