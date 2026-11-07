@@ -8,10 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,6 +56,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import com.stellaforge.moonlet.ui.common.keyboardInsets
 import com.stellaforge.moonlet.ui.components.RoundIconButton
 import com.stellaforge.moonlet.ui.components.floatingEdge
 import com.stellaforge.moonlet.ui.components.floatingShadow
@@ -238,7 +237,7 @@ internal fun ScreenSearch(search: JsonObject, state: ScreenSearchState, modifier
 internal fun searchBottom(barInset: Dp): Dp {
     val bar = remember { arrayOf(barInset) }
     if (barInset > 0.dp) bar[0] = barInset
-    val ime = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+    val ime = with(LocalDensity.current) { keyboardInsets.getBottom(this).toDp() }
     return searchBottom(composerBottom(barInset), bar[0], ime)
 }
 

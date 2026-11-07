@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,7 +23,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.rememberScrollState
@@ -84,6 +82,7 @@ import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.SnackbarSpot
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.common.appSafeInsets
+import com.stellaforge.moonlet.ui.common.keyboardInsets
 import com.stellaforge.moonlet.ui.common.safeBottom
 import com.stellaforge.moonlet.ui.common.snackbarBottom
 import com.stellaforge.moonlet.ui.common.rememberChromeVisibility
@@ -250,7 +249,7 @@ internal fun PhoneFrame(
     bottomBar: @Composable () -> Unit,
     snackbar: SnackbarSpot = remember { SnackbarSpot() },
     chrome: ChromeVisibility? = null,
-    keyboardUp: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0,
+    keyboardUp: Boolean = keyboardInsets.getBottom(LocalDensity.current) > 0,
     // 화면 바탕(TopBarState.background, 카드 화면은 bg_grouped). 상단 바가 다 숨으면 상태 표시줄 자리에 이 색이 보인다 —
     // bg로 두면 회색 화면 위에 흰 띠가 남는다(DV-489).
     background: Color? = null,
@@ -258,7 +257,6 @@ internal fun PhoneFrame(
     tabHome: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val safeBottomInset = appSafeInsets.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
     // 키보드가 올라와 있으면 탭 바를 치운다 — 앱 뿌리가 본문을 키보드 위에서 끝내므로, 두면 키보드 바로 위에 탭 바가
     // 끼어 입력창을 밀어 올린다(DV-404). 키보드가 내려가면 다시 보인다.
     // 대화 화면(맨 아래 입력창, chrome.chatScreen)도 치운다 — 입력창과 탭 바가 겹쳐 대화 칸이 좁아진다(DV-411).
@@ -289,7 +287,9 @@ internal fun PhoneFrame(
         // 탭 바가 없을 때(키보드·대화 화면) 본문 아래 여백 = 내비게이션 바·홈 인디케이터(DV-481).
         contentWindowInsets = appSafeInsets,
     ) { padding ->
-        val barInset = maxOf(barHeight * barShown, safeBottomInset)
+        // 탭 바가 다 숨으면 내비게이션 바 높이만 남는다. 키보드 높이는 빼고 센다(safeBottom) — 앱 뿌리가 이미 본문을 키보드 위에서
+        // 끝내므로, appSafeInsets의 아래 몫(키보드 포함)을 그대로 쓰면 입력창·거르기 칸이 키보드 높이만큼 더 떠오른다(DV-593, LEADER-589).
+        val barInset = maxOf(barHeight * barShown, safeBottom)
         val hidden = chrome?.hidden ?: 0f
         val statusInset = appSafeInsets.only(WindowInsetsSides.Top).asPaddingValues().calculateTopPadding()
         // 본문은 화면 맨 위(상태 표시줄·상단 바 뒤)부터 그린다(DV-494). 상단 바가 가리는 높이(숨는 만큼 줄고, 다 숨어도

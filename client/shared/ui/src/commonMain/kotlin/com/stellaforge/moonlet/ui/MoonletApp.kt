@@ -3,7 +3,6 @@ package com.stellaforge.moonlet.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
@@ -25,6 +24,7 @@ import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.auth.SessionState
 import com.stellaforge.moonlet.ui.common.LocalExtraInsets
 import com.stellaforge.moonlet.ui.common.appSafeInsets
+import com.stellaforge.moonlet.ui.common.keyboardInsets
 import com.stellaforge.moonlet.ui.login.LoginScreen
 import com.stellaforge.moonlet.ui.shell.Shell
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -52,7 +52,7 @@ fun MoonletApp(core: MoonletCore, extraInsets: WindowInsets = WindowInsets(0, 0,
         // 키보드만 여기서 뺀다 — 본문이 키보드 위에서 끝난다(Composer·PhoneFrame이 이것에 기댄다).
         Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
             CompositionLocalProvider(LocalExtraInsets provides extraInsets) {
-                Box(Modifier.imePadding()) {
+                Box(Modifier.windowInsetsPadding(keyboardInsets)) {
                     when (val s = state) {
                         SessionState.Restoring -> Box(Modifier.fillMaxSize().windowInsetsPadding(appSafeInsets), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()

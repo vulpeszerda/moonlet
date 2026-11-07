@@ -5,8 +5,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +51,7 @@ import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.covering
 import com.stellaforge.moonlet.ui.common.coveringEdge
+import com.stellaforge.moonlet.ui.common.keyboardInsets
 import com.stellaforge.moonlet.ui.common.safeBottom
 import com.stellaforge.moonlet.ui.components.RoundIconButton
 import com.stellaforge.moonlet.ui.components.floatingEdge
@@ -474,7 +473,7 @@ private fun mix(from: Int, to: Int, t: Float): Int = (from + (to - from) * t).ro
  */
 @Composable
 private fun CollapseWhenKeyboardHides(focused: Boolean) {
-    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val keyboard = keyboardInsets.getBottom(LocalDensity.current) > 0
     val focus = LocalFocusManager.current
     val was = remember { booleanArrayOf(false) }
     LaunchedEffect(keyboard) {
