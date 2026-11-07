@@ -157,6 +157,20 @@ class ScreenSnapshotTest {
         File(out, "$name.search.desktop.png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, search = ScreenSearchState(true, query), widthDp = DESKTOP_WIDTH)))
         File(out, "$name.list.desktop.png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, widthDp = DESKTOP_WIDTH)))  // 거르기 전 목록(LEADER-581)
         File(out, "$name.search.none.phone.png").writeBytes(png(draw(screen, IME_HEIGHT, search = ScreenSearchState(true, "없는말"))))
+        // 렌더러 16(DV-577): 제목에 없는 말이라도 서버가 대화에서 찾은 세션(마지막 search_key)은 남고, 맞은 글 조각을 칠해 보인다
+        //   <이름>.search.content.[dark.]phone.png
+        val key = searchKeys(element).lastOrNull() ?: return
+        val hits = SearchHits(listOf("가이드"), mapOf(key to "…README 첫 줄은 ‘# Moonlet — 작업 가이드’예요. 그 아래는 설치 방법과 실행 순서가 이어져요"))
+        for ((suffix, mode) in listOf("dark." to ThemeMode.DARK, "" to ThemeMode.LIGHT)) {
+            File(out, "$name.search.content.${suffix}phone.png")
+                .writeBytes(png(draw(screen, IME_HEIGHT, mode, search = ScreenSearchState(true, "가이드", hits))))
+        }
+    }
+
+    private fun searchKeys(node: JsonElement): List<String> = when (node) {
+        is JsonObject -> listOfNotNull(node.str("search_key")) + node.values.flatMap { searchKeys(it) }
+        is JsonArray -> node.flatMap { searchKeys(it) }
+        else -> emptyList()
     }
 
     private fun firstFilter(node: JsonElement): String? = when (node) {

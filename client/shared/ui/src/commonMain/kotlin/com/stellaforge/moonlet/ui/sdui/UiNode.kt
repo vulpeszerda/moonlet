@@ -121,6 +121,8 @@ internal class RenderScope(
      * 실패하면(알림은 화면이 띄운다) null. 시험·스냅샷처럼 서버가 없으면 이 칸이 null이라 올리지 않는다.
      */
     val upload: (suspend (action: String, id: String, file: JsonObject) -> JsonObject?)? = null,
+    /** 렌더러 16 화면 search action: 액션을 args {q}로 부르고 search_hits의 hits를 돌려준다(DV-577). 서버가 없으면 null — 묻지 않는다. */
+    val search: (suspend (action: String, q: String) -> Map<String, String>?)? = null,
     /**
      * 누른 자리가 로딩을 그리는 실행(LEADER-502, [Press]): 위쪽 로딩 없이 명령을 돌리고 그 일을 돌려준다.
      * null이면(시험·스냅샷·시트) 누른 자리는 따닥만 막고 [onCommands]로 실행한다.
@@ -135,8 +137,8 @@ internal class RenderScope(
 @Composable
 internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = Modifier) {
     // 화면 search(렌더러 15): 거르는 동안 filter가 맞지 않는 노드는 그리지 않는다
-    val words = LocalFilterWords.current
-    if (words.isNotEmpty() && node.filterMatch(words) == false) return
+    val filter = LocalSearchFilter.current
+    if (filter.words.isNotEmpty() && node.filterMatch(filter) == false) return
     // 글 고르기(DV-469): 화면 본문은 SelectionContainer 안에서 그린다. 누르는 노드·입력 노드는 고르기에서 빼
     // 누르기·길게 누르기(번호 복사 long_click 등)가 고르기와 부딪히지 않게 한다.
     if (node.pressable) DisableSelection { UiNodeContent(node, scope, modifier) } else UiNodeContent(node, scope, modifier)
@@ -458,11 +460,17 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
 private fun UiListItem(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val action = node.commands("action")
     val press = rememberPress(scope)
+    // 렌더러 16: 대화 내용으로 찾은 줄은 맞은 글 조각을 낱말을 칠해 아래에 보인다(DV-577)
+    val filter = LocalSearchFilter.current
+    val accent = MoonletTheme.colors.accent
+    val excerpt = node.searchSnippet(filter)?.takeIf { filter.words.isNotEmpty() }
+        ?.let { highlightWords(it, filter.words, SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) }
     SwipeAction(node.obj("swipe"), scope) { // 렌더러 13: 밀어서 실행 · 우클릭 메뉴(DV-484)
         ListRow(
             headline = node.str("headline").orEmpty(),
             modifier = modifier.common(node, scope, fillWidthByDefault = true).pressing(press.busy),
             supporting = node.str("supporting"),
+            excerpt = excerpt,
             overline = node.str("overline"),
             leading = node.obj("leading")?.let { { UiNode(it, scope) } },
             trailing = node.obj("trailing")?.let { { UiNode(it, scope) } },

@@ -87,6 +87,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -249,6 +250,19 @@ internal class ServerScreenViewModel(
     } catch (e: ApiException) {
         onError(entry.route, e)
         _events.send(UiEvent.Toast("${file.str("name").orEmpty()}: ${e.message}"))
+        null
+    }
+
+    /**
+     * 화면 search action(렌더러 16, DV-577): 지금 화면의 액션 [action]을 args {q}로 부르고, 결과 명령 search_hits의 hits를 돌려준다.
+     * 실패하면 기록만 남기고 null — 치는 동안 알림을 띄우지 않는다(목록은 filter로 거른 그대로).
+     */
+    suspend fun search(entry: UiEntry, action: String, q: String): Map<String, String>? = try {
+        repo.action(entry.route, entry.params, action, JsonObject(mapOf("q" to JsonPrimitive(q))), emptyMap())
+            .effects.firstOrNull { it.type == "search_hits" }?.obj("hits")
+            ?.mapNotNull { (k, v) -> v.text?.let { k to it } }?.toMap()
+    } catch (e: ApiException) {
+        onError(entry.route, e)
         null
     }
 
@@ -581,6 +595,7 @@ private fun rememberEntryScope(vm: ServerScreenViewModel, entry: UiEntry, base: 
             // 이 앱이 모르는 새 노드를 fallback으로 그렸으면 화면마다 타입별로 한 번 남긴다(옛 앱이 남았는지 보려고).
             onUnknown = { type -> if (unknown.add(type)) core.usage.track("client_error", target = entry.route, detail = "render:$type") },
             upload = { action, id, file -> vm.upload(entry, action, id, file) },
+            search = { action, q -> vm.search(entry, action, q) },
         )
     }
 
@@ -649,9 +664,19 @@ internal fun ServerScreenContent(
             val composer = screen.composer
             // 화면 search(렌더러 15): 거르는 동안 [+ 새 세션] 같은 떠 있는 버튼은 치우고 아래 칸만 둔다(Claude 앱 모양)
             val searchNode = screen.search.takeIf { composer == null }
-            val words = if (searchNode != null) search.words else emptyList()
+            val filter = if (searchNode != null) search.filter else SearchFilter()
+            val words = filter.words
             val fab = screen.fab.takeIf { searchNode == null || !search.open }
-            val body = if (words.isEmpty()) screen.body else screen.body.filter { it.keepsFor(words) }
+            val body = if (words.isEmpty()) screen.body else screen.body.filter { it.keepsFor(filter) }
+            // 렌더러 16: 입력을 멈추면 서버에 대화 내용까지 찾기를 묻는다(DV-577). 더 치면 앞 물음은 버린다.
+            val find = scope.search
+            val searchAction = searchNode?.str("action")
+            if (find != null && searchAction != null) LaunchedEffect(search.open, search.query) {
+                val asked = search.words
+                if (asked.isEmpty()) return@LaunchedEffect
+                delay(SEARCH_DELAY_MS)
+                find(searchAction, search.query.trim())?.let { search.hits = SearchHits(asked, it) }
+            }
             // 대화 화면(맨 아래 입력창)은 폰 탭 바를 치운다(DV-411). 상단 바는 다른 화면과 같이 스크롤로 숨고 나온다(DV-439).
             LocalChromeVisibility.current?.let { chrome ->
                 DisposableEffect(chrome, composer != null) {
@@ -680,7 +705,7 @@ internal fun ServerScreenContent(
                         ),
                     ) {
                         if (words.isNotEmpty() && body.isEmpty()) item { EmptyState("‘${search.query.trim()}’에 맞는 것이 없어요", icon = MoonletIcons.Search) }
-                        items(body) { node -> CompositionLocalProvider(LocalFilterWords provides words) { BodyItem(node, scope) } }
+                        items(body) { node -> CompositionLocalProvider(LocalSearchFilter provides filter) { BodyItem(node, scope) } }
                     }
                     // 위로 올려 읽는 동안만 "맨 아래로"(DV-431). 따라가는 동안은 새 답이 와도 알아서 내려간다. 입력창 바로 위에 뜬다.
                     if (stick != null && !stick.follow && listState.canScrollForward) {
