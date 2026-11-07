@@ -314,6 +314,32 @@ def test_store_migrates_existing_db_with_new_empty_table(tmp_path):
     st.close()
 
 
+def test_store_search_sessions_finds_conversation(tmp_path):
+    """세션 목록 찾기(DV-577): 대화(집주인 글·답)에서 찾고, 도구 출력은 찾지 않는다. 낱말이 겉 정보와 대화에 나뉘어도 맞는다."""
+    from moonlet_server.ccengine.store import Store, snippet
+    st = Store(tmp_path / "engine.db")
+    repo = st.add_repo("moonlet", "/r")
+    a = st.add_session(repo["id"], "체크리스트 정렬", None, None)["id"]
+    b = st.add_session(repo["id"], "README 읽기", None, None)["id"]
+    c = st.add_session(repo["id"], "다른 레포", None, None)["id"]
+    st.add_event(a, None, "user", {"text": "체크리스트 순서가\n이상해, 고쳐 줘"})
+    st.add_event(a, None, "text", {"text": "정렬 기준을 created_at으로 바꿨어요. Kotlin 시험도 더했어요"})
+    st.add_event(b, None, "tool_result", {"text": "kotlin gradle 출력"})  # 도구 출력은 안 찾는다
+    st.add_event(c, None, "text", {"text": "Kotlin 이야기"})
+    assert st.search_sessions(["kotlin"], [a, b]) == {a: "…기준을 created_at으로 바꿨어요. Kotlin 시험도 더했어요"}  # c는 이 화면 밖
+    assert st.search_sessions(["순서가", "이상해"], [a, b, c]) == {a: "체크리스트 순서가 이상해, 고쳐 줘"}  # 줄바꿈은 한 칸
+    assert st.search_sessions(["readme", "kotlin"], [a, b, c]) == {}  # b의 kotlin은 도구 출력뿐
+    assert st.search_sessions(["체크리스트", "created_at"], [a, b]) == {a: "체크리스트 순서가 이상해, 고쳐 줘"}  # 조각은 대화에 있는 첫 낱말로
+    assert st.search_sessions(["readme", "gradle"], [a, b]) == {}
+    st.add_event(b, None, "user", {"text": "gradle도 봐 줘"})
+    assert st.search_sessions(["readme", "gradle"], [a, b]) == {b: "gradle도 봐 줘"}  # readme는 제목, gradle은 대화
+    assert st.search_sessions(["체크리스트"], [b]) == {}
+    assert st.search_sessions(["읽기"], [b]) == {}  # 제목에만 맞으면 앱이 filter로 거른다
+    assert st.search_sessions(["%"], [a]) == {} and st.search_sessions([], [a]) == {}
+    assert snippet("가" * 100 + "찾기" + "나" * 100, "찾기") == "…" + "가" * 24 + "찾기" + "나" * 56 + "…"
+    st.close()
+
+
 # ── 턴 ──
 
 def test_turn_resume_and_env(eng, repo, tmp_path):

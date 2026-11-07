@@ -68,6 +68,12 @@ class TfItem(BaseModel):
     question: str = Field(default="", max_length=2000)
 
 
+class SearchIn(BaseModel):
+    """세션 목록 찾기(DV-577): 낱말(띄어 쓴 것 모두)과 그 화면의 세션 번호."""
+    q: str = Field(max_length=200)
+    sessions: list[int] = Field(max_length=500)
+
+
 class TfNotifyIn(BaseModel):
     """서버 tf watch가 연결된 지시의 소식을 넘긴다(AR-32 4.2)."""
     items: list[TfItem] = Field(min_length=1, max_length=20)
@@ -263,6 +269,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     def sessions(request: Request, status: str | None = None, limit: int = 50, backend: str | None = None):
         e = eng(request)
         return [e.summary(s) for s in e.store.sessions(status, max(1, min(limit, 200)), backend)]
+
+    @app.post("/v1/search")
+    def search(request: Request, body: SearchIn):
+        words = body.q.lower().split()[:10]
+        return {"hits": {str(k): v for k, v in eng(request).store.search_sessions(words, body.sessions).items()}}
 
     @app.post("/v1/sessions")
     async def create_session(request: Request, body: SessionIn):

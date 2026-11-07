@@ -97,7 +97,7 @@ def test_screens_with_engine_data(client):
     assert r1["title"] == "moonlet" and r1["subtitle"] == "/Users/stella/workspace/moonlet"
     # DV-570: [+ 새 세션]은 떠 있는 버튼(맨 위 버튼 대신), 왼쪽 아래 거르기
     assert r1["fab"]["label"] == "새 세션" and r1["fab"]["action"] == {"type": "navigate", "route": "admin.cc/new", "params": {"r": "1"}}
-    assert r1["search"] == {"placeholder": "세션 필터링"} and not any(n.get("label") == "새 세션" for n in walk({"body": r1["body"]}))
+    assert r1["search"] == {"placeholder": "세션 필터링", "action": "search"} and not any(n.get("label") == "새 세션" for n in walk({"body": r1["body"]}))
     sched = r1["body"][2]["children"][0]  # 예약 작업 한 줄(DV-544) — 이 레포의 예약 2개, 가까운 것은 일시정지 아닌 것
     assert sched["headline"] == "예약 작업" and sched["action"] == {"type": "navigate", "route": "admin.cc/schedules", "params": {"r": "1"}}
     assert sched["supporting"] == "2개 · 다음 11/8 09:00 아침 커밋 요약"
@@ -106,12 +106,24 @@ def test_screens_with_engine_data(client):
     # 거르기 글: 제목 · 레포 · 브랜치 · 모델(DV-570)
     assert rows[0]["filter"].startswith("체크리스트 정렬이 이상해, 고쳐 줘 moonlet") and "opus" in rows[0]["filter"]
     assert "filter" not in rows[2]
+    assert [n.get("search_key") for n in rows] == ["3", "2", None]  # 대화 내용 찾기가 가리키는 이름(DV-577)
     assert [n["headline"] for n in rows] == ["체크리스트 정렬이 이상해, 고쳐 줘", "README 첫 줄 읽어 줘", "보관함"]
     # LEADER-581: 상태는 왼쪽 아이콘 4종뿐 — 모델·컨텍스트·질문 대기 같은 상태 글은 목록에 없다
     assert rows[0]["supporting"].startswith("worktree · ") and "opus" not in rows[0]["supporting"]
     assert "컨텍스트" not in str(r1) and "모델" not in rows[1]["supporting"]
     assert [(n["leading"]["name"], n["leading"]["description"]) for n in rows[:2]] == [("autorenew", "진행 중"), ("dot_small", "끝남 · 안 읽음")]
     assert not [n for n in walk(rows[1]["trailing"]) if n.get("type") == "status"]
+    # 대화 내용 찾기(DV-577): 그 화면의 세션(레포 1의 열린 세션)만 엔진에 묻고, 결과를 search_hits로 돌려준다
+    fake.calls.clear()
+    eff = action(client, owner, "admin.cc/repo", "search", params={"r": "1"}, args={"q": "가이드"}).json()["effects"]
+    assert eff == [{"type": "search_hits", "q": "가이드", "hits": {"2": "…첫 줄은 ‘# Moonlet — 작업 가이드’예요"}}]
+    assert ("search", "가이드", [3, 2]) in fake.calls
+    # 보관함 화면은 보관한 세션만
+    action(client, owner, "admin.cc/archive", "search", params={"r": "1"}, args={"q": "시험"})
+    assert ("search", "시험", [1]) in fake.calls
+    fake.calls.clear()
+    assert action(client, owner, "admin.cc/repo", "search", params={"r": "1"}, args={"q": "  "}).json()["effects"][0]["hits"] == {}
+    assert not any(c[0] == "search" for c in fake.calls)  # 빈 낱말은 엔진을 부르지 않는다
     assert rows[2]["action"] == {"type": "navigate", "route": "admin.cc/archive", "params": {"r": "1"}}
     # DV-484: 밀어 보관 — 답을 만드는 중(세션 3)인 줄은 밀 수 없고(⋮로만), 질문 대기 줄은 확인 없이 보관 + [되돌리기]
     assert "swipe" not in rows[0]

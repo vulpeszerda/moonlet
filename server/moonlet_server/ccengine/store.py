@@ -147,6 +147,16 @@ def _row(r: sqlite3.Row | None) -> dict | None:
     return dict(r) if r is not None else None
 
 
+def snippet(text: str, word: str, before: int = 24, after: int = 56) -> str:
+    """맞은 낱말 앞뒤 조금(줄바꿈은 한 칸으로). 잘린 쪽에 …(DV-577 세션 목록 찾기)."""
+    flat = " ".join(text.split())
+    i = flat.lower().find(word)
+    if i < 0:
+        return flat[:before + after]
+    start, end = max(0, i - before), min(len(flat), i + len(word) + after)
+    return ("…" if start else "") + flat[start:end].strip() + ("…" if end < len(flat) else "")
+
+
 class Store:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -294,6 +304,32 @@ class Store:
             (sid, before if before is not None else 2**62, limit),
         ).fetchall()
         return [self._event(r) for r in reversed(rows)]
+
+    def search_sessions(self, words: list[str], sids: list[int]) -> dict[int, str]:
+        """세션 목록 찾기(DV-577): `sids` 중 낱말(소문자)이 모두 제목·레포·브랜치·모델 또는 대화(집주인 글 user + 답 text)에 있는 세션 →
+        대화에서 맞은 글 한 조각. 도구 출력(tool_result 등)은 찾지 않는다 — 파일·로그 내용이라 흔한 낱말이면 거의 모든 세션이 걸린다.
+        낱말이 겉 정보에만 있으면 빠진다(앱이 노드 filter로 이미 거른다). 색인 없이 세션 번호로 좁혀 훑는다."""
+        if not words or not sids:
+            return {}
+        marks = ",".join("?" * len(sids))
+        meta = {r["id"]: " ".join(x or "" for x in (r["title"], r["branch"], r["model"], r["name"])).lower()
+                for r in self._q(f"SELECT s.id, s.title, s.branch, s.model, r.name FROM cc_sessions s "
+                                 f"LEFT JOIN cc_repos r ON r.id = s.repo_id WHERE s.id IN ({marks})", tuple(sids)).fetchall()}
+        said_of = "kind IN ('user', 'text') AND instr(lower(json_extract(data, '$.text')), ?) > 0"
+        said: dict[str, set[int]] = {w: {r[0] for r in self._q(
+            f"SELECT DISTINCT session_id FROM cc_events WHERE session_id IN ({marks}) AND {said_of}", (*sids, w)).fetchall()}
+            for w in words}
+        hits = {}
+        for sid, info in meta.items():
+            if not all(sid in said[w] or w in info for w in words):
+                continue
+            w = next((w for w in words if sid in said[w]), None)
+            if w is None:
+                continue
+            r = self._q(f"SELECT json_extract(data, '$.text') FROM cc_events WHERE session_id=? AND {said_of} "
+                        "ORDER BY seq DESC LIMIT 1", (sid, w)).fetchone()
+            hits[sid] = snippet(r[0], w)
+        return hits
 
     def last_event(self, sid: int, kind: str) -> dict | None:
         r = self._q("SELECT * FROM cc_events WHERE session_id=? AND kind=? ORDER BY seq DESC LIMIT 1", (sid, kind)).fetchone()

@@ -1,13 +1,17 @@
 package com.stellaforge.moonlet.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,16 +33,25 @@ fun ListRow(
     large: Boolean = false,
     headlineColor: Color = Color.Unspecified,
     headlineDecoration: TextDecoration? = null,
+    /** 아래 줄 밑에 한 줄 더 — 찾기로 걸린 글 조각(맞은 곳을 칠한 것, DV-577). */
+    excerpt: AnnotatedString? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val c = MoonletTheme.colors
     var m = if (onClick != null) modifier.clickable(onClick = onClick) else modifier
     if (large) m = m.heightIn(min = 68.dp)
+    val supportingText = supporting?.let { @Composable { Text(it.keepWords(), color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) } }
     ListItem(
         headlineContent = { Text(headline.keepWords(), color = headlineColor, textDecoration = headlineDecoration) },
         modifier = m,
         overlineContent = overline?.let { { Text(it.keepWords(), color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-        supportingContent = supporting?.let { { Text(it.keepWords(), color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
+        supportingContent = if (excerpt == null) supportingText else ({
+            Column {
+                supportingText?.invoke()
+                Text(excerpt, color = c.text, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp))
+            }
+        }),
         leadingContent = leading,
         trailingContent = trailing,
         colors = ListItemDefaults.colors(containerColor = Color.Transparent, headlineColor = c.text, leadingIconColor = c.accent, trailingIconColor = c.textMuted),

@@ -22,6 +22,7 @@ SHEET_RENDERER = 12
 # 렌더러 13: list_item swipe(밀어서 실행 · 우클릭 메뉴, DV-484). 낮출 것은 없다 — 옛 앱은 칸을 무시하고 같은 일은 ⋮ 메뉴에도 있다.
 # 렌더러 14: composer autofocus(열면 입력 칸에 포커스, AR-40). 낮출 것은 없다 — 옛 앱은 칸을 무시한다.
 # 렌더러 15: 화면 search + 노드 filter(앱 안에서 거르기, DV-570). 낮출 것은 없다 — 옛 앱은 칸을 무시한다(거르기 버튼만 없다).
+# 렌더러 16: search action + 노드 search_key + 명령 search_hits(대화 내용 찾기, DV-577). 낮출 것은 없다 — 15 앱은 action을 무시하고 filter로만 거른다.
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 

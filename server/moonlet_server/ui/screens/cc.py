@@ -429,10 +429,13 @@ def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
         action=navigate("admin.cc/session", s=s["id"]),
         swipe=swipe_archive(s),
         filter=session_filter(s),
+        search_key=str(s["id"]),  # 대화 내용 찾기(렌더러 16, DV-577)가 이 줄을 가리키는 이름
     )
 
 
-SEARCH = search("세션 필터링")  # 세션 목록 왼쪽 아래 거르기(렌더러 15, DV-570 — Claude 앱 Code 세션 목록)
+# 세션 목록 왼쪽 아래 거르기(렌더러 15, DV-570 — Claude 앱 Code 세션 목록).
+# 렌더러 16(DV-577): 앱이 입력을 멈추면 액션 search로 대화 내용까지 찾는다.
+SEARCH = search("세션 필터링", action="search")
 
 
 def session_filter(s: dict) -> str:
@@ -539,6 +542,24 @@ def archive(ctx: UiContext) -> dict:
         search=SEARCH,  # 보관함은 200개까지 쌓여 찾기가 가장 쓸모 있다(DV-570)
         topics=[TOPIC],
     )
+
+
+def _listed(ctx: UiContext) -> list[dict]:
+    """찾기 액션이 볼 세션 — 그 화면이 그리는 목록과 같다(레포·대화 화면은 열린 세션, 보관함은 보관한 세션)."""
+    rid, b = _rid(ctx), ctx.params.get("b")
+    status = "closed" if ctx.route == "admin.cc/archive" else "open"
+    return [s for s in _call(_engine(ctx).sessions, status, ARCHIVE_LIMIT) if in_list(s, rid, b)]
+
+
+@ui_action("admin.cc/repo", "search")
+@ui_action("admin.cc/archive", "search")
+def search_sessions(ctx: UiContext):
+    """세션 목록 찾기(DV-577): 대화 내용(집주인 글 + 답)에 낱말이 있는 세션 → 명령 search_hits {q, hits: {search_key: 맞은 글 조각}}.
+    제목·레포·브랜치·모델로 맞는 것은 앱이 filter로 이미 거른다. 앱이 입력을 멈출 때마다 부른다."""
+    _owner_only(ctx)
+    q = str(ctx.arg("q") or "")[:200]
+    ids = [s["id"] for s in _listed(ctx)] if q.strip() else []
+    return [{"type": "search_hits", "q": q, "hits": _call(_engine(ctx).search, q, ids) if ids else {}}]
 
 
 def _summary(ctx: UiContext, sid: int) -> dict:

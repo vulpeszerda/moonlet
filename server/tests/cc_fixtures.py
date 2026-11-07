@@ -363,6 +363,10 @@ class FakeEngine:
         hits = [m for m in CATALOG if not q or q.lower() in m["id"].lower() or q.lower() in m["name"].lower()]
         return {"default": CATALOG[1], "recent": [CATALOG[4], CATALOG[1]], "models": hits[:limit], "catalog": len(CATALOG)}
 
+    def search(self, q, sessions):
+        self._go("search", q, sessions)
+        return {"2": "…첫 줄은 ‘# Moonlet — 작업 가이드’예요"} if "가이드" in q and 2 in sessions else {}
+
     def create_session(self, repo_id, text, files=None, **extra):
         self._go("create_session", repo_id, text, files or [], *([extra] if extra else []))
         return {**SESSIONS[0], "id": 9, "title": text[:40]}

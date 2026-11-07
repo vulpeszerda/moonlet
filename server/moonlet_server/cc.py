@@ -88,6 +88,10 @@ class EngineClient:
     def sessions(self, status: str | None = None, limit: int = 50) -> list[dict]:
         return self._req("GET", "/v1/sessions", params={k: v for k, v in {"status": status, "limit": limit}.items() if v})
 
+    def search(self, q: str, sessions: list[int]) -> dict[str, str]:
+        """세션 목록 찾기(DV-577): sessions 중 대화에 낱말이 있는 세션 → 맞은 글 한 조각 {"<세션 번호>": 조각}."""
+        return self._req("POST", "/v1/search", {"q": q, "sessions": sessions})["hits"]
+
     def backends(self) -> list[dict]:
         """한 턴을 누가 도나(AR-34): [{name, label, pick("repo"|"model"), agent, options}]."""
         return self._req("GET", "/v1/backends")

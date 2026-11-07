@@ -46,7 +46,9 @@ NODE_TYPES = frozenset(
     }
 )
 # attached: 액션 결과로만 온다(렌더러 12 입력창이 한 파일을 맡긴 뒤 그 파일 자리에 id를 둔다).
-COMMAND_TYPES = frozenset({"call", "navigate", "back", "reload", "toast", "open_url", "open_menu", "copy", "render", "sheet", "attached"})
+# search_hits: 액션 결과로만 온다(렌더러 16 화면 search action의 찾은 결과, DV-577).
+COMMAND_TYPES = frozenset({"call", "navigate", "back", "reload", "toast", "open_url", "open_menu", "copy", "render", "sheet", "attached",
+                           "search_hits"})
 
 # ---- 토큰 이름(값은 앱 theme/에 있다. 렌더러 2용 숫자는 compat.py) ----
 SPACE = {"none": 0, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32}
@@ -98,9 +100,11 @@ def screen(
     return out
 
 
-def search(placeholder: str) -> dict[str, Any]:
-    """화면 search(렌더러 15, DV-570): 칸의 안내 글. 거를 노드에는 filter="<찾을 글>"을 단다(list_item 등 아무 노드의 칸)."""
-    return {"placeholder": placeholder}
+def search(placeholder: str, action: str | None = None) -> dict[str, Any]:
+    """화면 search(렌더러 15, DV-570): 칸의 안내 글. 거를 노드에는 filter="<찾을 글>"을 단다(list_item 등 아무 노드의 칸).
+    action(렌더러 16, DV-577): 앱이 입력을 멈추면 이 화면 액션을 args {q}로 부르고, 결과 명령 search_hits {q, hits: {search_key: 조각}}의
+    search_key를 가진 노드도 남기며 조각을 그 아래에 낱말을 칠해 보여 준다(서버만 아는 글 — 대화 내용 — 로 찾기). 옛 앱은 무시한다."""
+    return {"placeholder": placeholder, **({"action": action} if action else {})}
 
 
 def composer(id: str, send: Command, placeholder: str | None = None, disabled: bool = False, hint: str | None = None,
