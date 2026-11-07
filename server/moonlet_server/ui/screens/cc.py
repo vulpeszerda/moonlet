@@ -34,11 +34,11 @@ from datetime import datetime
 from ... import claude_quota
 from ... import tf as tfcore
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic
-from ..compat import CHAT_RENDERER, COMPOSER_RENDERER, LINK_RENDERER, RICH_RENDERER, SHEET_RENDERER
+from ..compat import CHAT_RENDERER, COMPOSER_RENDERER, LINK_RENDERER, RICH_RENDERER, SHEET_RENDERER, SPINNER_RENDERER
 from ..markdown import blocks, code_copy_text, inline, inline_links
 from ..nodes import (
     avatar, back, button, call, card, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_badge, icon_button,
-    icon_item, image, image_picker, list_item, navigate, open_menu, open_url,
+    icon_item, image, image_picker, list_item, navigate, open_menu, open_url, progress,
     reload, row, screen, search, section, sheet, status, swipe_action, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -391,8 +391,9 @@ def session_menu_items(s: dict, sid_arg: bool = False) -> list[dict]:
 
 
 # 세션 목록 상태 아이콘 4종(집주인 지시 LEADER-581): 이것 말고 다른 상태(질문 대기·내 차례·끊김·모델·컨텍스트)는 목록에 없다.
+# 진행 중은 돌아가는 스피너(LEADER-586 — 정지된 화살표는 새로고침 버튼처럼 보였다). 스피너를 모르는 16 이하 앱에는 정지 아이콘 pending.
 LIST_STATES = {
-    "running": ("autorenew", "accent", "진행 중"),
+    "running": ("pending", "accent", "진행 중"),
     "unread": ("dot_small", "accent", "끝남 · 안 읽음"),
     "done": ("check_circle", "text_muted", "끝남"),
     "error": ("warning", "error", "에러"),
@@ -409,8 +410,11 @@ def list_state(s: dict) -> str:
     return "unread" if s.get("unread") else "done"
 
 
-def state_icon(s: dict) -> dict:
-    name, color, label = LIST_STATES[list_state(s)]
+def state_icon(s: dict, version: int = SPINNER_RENDERER) -> dict:
+    state = list_state(s)
+    name, color, label = LIST_STATES[state]
+    if state == "running" and version >= SPINNER_RENDERER:
+        return progress(variant="circular", size="m", color=color, description=label)
     return icon(name, size="m", color=color, description=label)
 
 
@@ -424,7 +428,7 @@ def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
     return list_item(
         s.get("title") or f"세션 {s['id']}",
         supporting=" · ".join(d for d in detail if d),
-        leading=state_icon(s),
+        leading=state_icon(s, version),
         trailing=icon_button("more_vert", menu_command(s, version), description="세션 메뉴"),
         action=navigate("admin.cc/session", s=s["id"]),
         swipe=swipe_archive(s),

@@ -23,6 +23,9 @@ SHEET_RENDERER = 12
 # 렌더러 14: composer autofocus(열면 입력 칸에 포커스, AR-40). 낮출 것은 없다 — 옛 앱은 칸을 무시한다.
 # 렌더러 15: 화면 search + 노드 filter(앱 안에서 거르기, DV-570). 낮출 것은 없다 — 옛 앱은 칸을 무시한다(거르기 버튼만 없다).
 # 렌더러 16: search action + 노드 search_key + 명령 search_hits(대화 내용 찾기, DV-577). 낮출 것은 없다 — 15 앱은 action을 무시하고 filter로만 거른다.
+# 렌더러 17: progress circular size(아이콘 크기의 작은 스피너, LEADER-586). 낮출 것은 없다 — 옛 앱은 size를 무시해 큰 고리가 되므로
+# 화면이 이 값 미만 앱에는 정지 아이콘을 쓴다.
+SPINNER_RENDERER = 17
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 
@@ -111,7 +114,7 @@ def _node(node: Any) -> Any:
         elif key == "radius" and isinstance(value, str):
             value = RADIUS.get(value, value)
         elif key == "size" and isinstance(value, str):
-            value = ICON_SIZE.get(value, value) if kind == "icon" else SPACE.get(value, value) if kind == "spacer" else value
+            value = ICON_SIZE.get(value, value) if kind in ("icon", "progress") else SPACE.get(value, value) if kind == "spacer" else value
         elif isinstance(value, (dict, list)):
             value = _node(value)
         out[key] = value

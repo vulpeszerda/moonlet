@@ -248,9 +248,11 @@ def empty_state(icon: str, text: str, variant: str = "empty", button: Node | Non
     return _node("empty_state", icon=icon_path(icon), text=text, variant=variant, button=button, **mod)
 
 
-def progress(value: float | None = None, variant: str | None = None, color: str | None = None, **mod: Any) -> Node:
-    """value(0~1)가 없으면 계속 도는 표시. variant: linear|circular."""
-    return _node("progress", value=value, variant=variant, color=color, **mod)
+def progress(value: float | None = None, variant: str | None = None, color: str | None = None, size: str | None = None,
+             **mod: Any) -> Node:
+    """value(0~1)가 없으면 계속 도는 표시. variant: linear|circular.
+    size(렌더러 17, circular만): 아이콘 크기 토큰 — 아이콘 자리에 두는 얇은 작은 스피너. 16 이하 앱은 size를 무시해 큰 고리가 된다."""
+    return _node("progress", value=value, variant=variant, color=color, size=size, **mod)
 
 
 def list_item(
