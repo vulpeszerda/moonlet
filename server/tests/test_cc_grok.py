@@ -109,10 +109,10 @@ def test_skill_catalog(tmp_path):
     assert names == ["alpha", "zeta", "beta"] and "덮이면 안 됨" not in out and "griffin-tf" not in out
     assert f"SKILL.md: `{(a / 'skills/alpha/SKILL.md').resolve()}`" in out
     assert worker.skill_catalog([str(tmp_path / "없음")]) == ""
-    # 실제 그리핀 스킬: griffin-tf만 빠지고 넷이 들어간다
+    # 실제 그리핀 스킬: griffin-tf만 빠지고 다섯이 들어간다
     real = worker.skill_catalog(worker.plugin_dirs(tmp_path / "worker"), gb.SKIP_SKILLS)
     assert [ln.split("`")[1] for ln in real.splitlines() if ln.startswith("- `")] == [
-        "moonlet-files", "moonlet-schedule", "moonlet-sessions", "moonlet-spawn"]
+        "moonlet-files", "moonlet-rename", "moonlet-schedule", "moonlet-sessions", "moonlet-spawn"]
 
 
 def test_tf_command_and_grok_cut():

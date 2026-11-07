@@ -148,6 +148,14 @@ class EngineClient:
         """model·effort — 다음 턴부터. 빈 글은 claude 기본값."""
         return self._req("PATCH", f"/v1/sessions/{sid}", fields)["session"]
 
+    def rename(self, sid: int, title: str) -> dict:
+        """제목 바꾸기(LEADER-581) — 세션 워커 스킬 moonlet-rename과 같은 엔진 rename."""
+        return self._req("PUT", f"/v1/sessions/{sid}/title", {"title": title})["session"]
+
+    def seen(self, sid: int) -> bool:
+        """집주인이 대화를 열었다 → 안 읽음을 지운다. 안 읽음이었으면 True."""
+        return bool(self._req("POST", f"/v1/sessions/{sid}/seen").get("changed"))
+
     # 예약(DV-544) — 그리핀 대화의 스킬 moonlet-schedule과 같은 엔진 표
     def schedules(self, repo_id: int | None = None) -> list[dict]:
         """[{id, repo_id, repo_name, name, cron, when, prompt, model, effort, paused, next_at, last_run, runs:[{session_id, at, manual, session_title}]}]"""

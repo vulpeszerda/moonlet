@@ -66,6 +66,7 @@ FOLDER_NOTE = ("(Moonlet 안내) 이 세션의 작업 폴더는 git 레포의 �
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultracode")
 SPAWN_PER_MIN = 10  # moonlet-spawn: 1분에 새 세션 몇 개까지(엔진 전체)
 PEER_TEXT = 4000  # moonlet-sessions read: 글 하나 자르는 길이
+TITLE_MAX = 40  # 세션 제목(새 세션·제목 바꾸기)
 CHOICE_MAX, CHOICE_LEN = 10, 200
 UPLOAD_MAX = 500 * 1024 * 1024  # 올리는 파일 한 개(P3·LEADER-549 휴대폰 동영상). 큰 파일은 앱이 조각으로 나눠 이어 붙인다
 CHUNK_MAX = 20 * 1024 * 1024  # 한 요청에 싣는 조각(또는 나누지 않은 파일) 하나 — 요청이 Cloudflare 한도(100MB)보다 한참 작게
@@ -287,6 +288,8 @@ class Engine:
             "context_tokens": end.get("context_tokens"), "context_window": end.get("context_window"),
             "created_at": s["created_at"], "updated_at": s["updated_at"],
             "schedule_id": self.store.schedule_of_session(s["id"]),  # 이 세션을 연 예약(DV-544, 없으면 None)
+            # 목록 아이콘(LEADER-581): 끝났는데 집주인이 아직 안 봄 · 마지막 턴이 에러로 끝남
+            "unread": s.get("unread_at") is not None, "failed": end.get("status") == "error",
             **BACKENDS[s["backend"]].summary(self, s),
         }
 
@@ -327,7 +330,7 @@ class Engine:
         for f in files or []:
             self._staged_path(f)  # 세션을 만들기 전에 파일이 있는지 본다
         names = ", ".join(f.split("-", 1)[-1] for f in files or [])
-        title = " ".join((title or text or names).split())[:40]
+        title = " ".join((title or text or names).split())[:TITLE_MAX]
         s = self.store.add_session(repo_id, title, model, effort, b.name, system_prompt or None)
         if b.pick == "repo" and not is_git_top(self.store.repo(repo_id)["path"]):
             self.store.update_session(s["id"], workspace="folder")  # 묻지도 worktree를 만들지도 않는다(LEADER-559)
@@ -533,6 +536,18 @@ class Engine:
         if real.stat().st_size > FILE_MAX:
             raise EngineError("too_big", f"{FILE_MAX // 1024 // 1024}MB가 넘는 파일은 받을 수 없어요", 413)
         return real
+
+    def rename(self, sid: int, title: str, by: str) -> dict:
+        """제목 바꾸기(LEADER-581) — 앱 [⋮] '제목 바꾸기'와 세션 워커 스킬 moonlet-rename이 같이 쓴다.
+        보관한 세션도 바꿀 수 있다. 대화에 안내 한 줄을 남긴다(이벤트라 목록·대화가 다시 그려진다)."""
+        s = self._session(sid)
+        title = " ".join(str(title or "").split())[:TITLE_MAX]
+        if not title:
+            raise EngineError("empty", "제목을 적어 주세요", 400)
+        if title != s["title"]:
+            self.store.set_title(sid, title)
+            self.emit(sid, None, "notice", {"text": f"{by} 제목을 '{title}'(으)로 바꿨어요", "title": title})
+        return self.summary(self.store.session(sid))
 
     def set_options(self, sid: int, fields: dict) -> dict:
         """model·effort 바꾸기(P2). 빈 글은 기본값(옵션 안 붙임). 지금 도는 턴은 그대로, 다음 턴부터."""
@@ -926,6 +941,8 @@ class Engine:
 
     def _end(self, turn: Turn, result: dict) -> None:
         self.store.end_turn(turn.id, result.get("status", "error"), result.get("cost_usd"), result.get("duration_ms"))
+        if result.get("status") != "error":  # 에러는 목록에 에러 아이콘으로 따로 보인다(LEADER-581)
+            self.store.set_unread(turn.session_id)
         self.emit(turn.session_id, turn.id, "turn_end", result)
 
     async def _kill(self, turn: Turn) -> None:
@@ -1074,6 +1091,12 @@ class Engine:
         new = self.create_session(s["repo_id"], prompt, s["model"], s["effort"], title)
         self.emit(sid, turn.id, "notice", {"text": f"새 세션 #{new['id']}을 열었어요: {new['title']}", "spawned": new["id"]})
         return {"ok": True, "session": {"id": new["id"], "title": new["title"]}}
+
+    def rename_self(self, sid: int, turn_id: int, title: str) -> dict:
+        """moonlet-rename: 세션 워커가 자기 세션 제목만 바꾼다(지금 도는 턴에서만)."""
+        self._live_turn(sid, turn_id)
+        s = self.rename(sid, title, "Claude가")
+        return {"ok": True, "session": {"id": s["id"], "title": s["title"]}}
 
     def schedule_op(self, sid: int, turn_id: int, op: str, body: dict) -> dict:
         """moonlet-schedule: add·list·remove. 예약은 부른 세션의 레포에 묶이고, 그 세션의 model·effort를 이어받는다."""

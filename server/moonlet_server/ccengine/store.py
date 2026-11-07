@@ -122,11 +122,19 @@ _MIGRATIONS = [
     CREATE INDEX cc_schedule_runs_schedule ON cc_schedule_runs(schedule_id, id);
     CREATE INDEX cc_schedule_runs_session ON cc_schedule_runs(session_id);
     """,
+    # 6: 끝났는데 집주인이 아직 안 본 세션(LEADER-581 — 세션 목록 아이콘). 새 빈 표만 — 줄이 없으면 본 것(옛 세션도).
+    """
+    CREATE TABLE cc_session_unread (
+        session_id INTEGER PRIMARY KEY,
+        at REAL NOT NULL
+    );
+    """,
 ]
 
-# 세션 줄에 backend·system_prompt를 붙여 읽는다(줄이 없으면 claude).
-_SESSION_SELECT = ("SELECT s.*, COALESCE(b.backend, 'claude') AS backend, b.system_prompt AS system_prompt "
-                   "FROM cc_sessions s LEFT JOIN cc_session_backends b ON b.session_id = s.id")
+# 세션 줄에 backend·system_prompt·안 읽음(표 6)을 붙여 읽는다(backend 줄이 없으면 claude).
+_SESSION_SELECT = ("SELECT s.*, COALESCE(b.backend, 'claude') AS backend, b.system_prompt AS system_prompt, u.at AS unread_at "
+                   "FROM cc_sessions s LEFT JOIN cc_session_backends b ON b.session_id = s.id "
+                   "LEFT JOIN cc_session_unread u ON u.session_id = s.id")
 
 # 예약 줄에 일시정지(표 5)를 붙여 읽는다(줄이 없으면 켜짐).
 _SCHEDULE_SELECT = ("SELECT c.*, COALESCE(t.paused, 0) AS paused FROM cc_schedules c "
@@ -235,6 +243,17 @@ class Store:
         fields["updated_at"] = time.time()
         cols = ", ".join(f"{k}=?" for k in fields)
         self._q(f"UPDATE cc_sessions SET {cols} WHERE id=?", (*fields.values(), sid))
+
+    def set_title(self, sid: int, title: str) -> None:
+        """제목만 바꾼다 — updated_at을 건드리지 않아 목록 순서가 그대로다(LEADER-581)."""
+        self._q("UPDATE cc_sessions SET title=? WHERE id=?", (title, sid))
+
+    def set_unread(self, sid: int) -> None:
+        self._q("INSERT OR REPLACE INTO cc_session_unread(session_id, at) VALUES (?,?)", (sid, time.time()))
+
+    def clear_unread(self, sid: int) -> bool:
+        """집주인이 봤다. 안 읽음이었으면 True."""
+        return self._q("DELETE FROM cc_session_unread WHERE session_id=?", (sid,)).rowcount > 0
 
     def count_status(self, status: str) -> int:
         return self._q("SELECT COUNT(*) FROM cc_sessions WHERE status=?", (status,)).fetchone()[0]

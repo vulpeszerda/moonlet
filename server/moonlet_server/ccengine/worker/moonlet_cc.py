@@ -6,6 +6,7 @@
   spawn --prompt 글 [--title 제목]                      같은 레포에 새 세션을 연다(moonlet-spawn)
   schedule add --cron "0 9 * * *" --name 이름 --prompt 글 · schedule list · schedule remove <id>   (moonlet-schedule)
   sessions list · sessions read <세션 번호> [--limit N]   다른 세션 읽기(moonlet-sessions)
+  rename <제목>                                         이 세션 제목 바꾸기(moonlet-rename)
 """
 
 import argparse
@@ -60,6 +61,8 @@ def main(argv: list[str]) -> int:
     rd = ss.add_parser("read")
     rd.add_argument("id", type=int)
     rd.add_argument("--limit", type=int, default=20)
+    rn = sub.add_parser("rename")
+    rn.add_argument("title")
     args = p.parse_args(argv)
 
     if args.cmd == "send-file":
@@ -73,6 +76,8 @@ def main(argv: list[str]) -> int:
         elif args.op == "remove":
             body["id"] = args.id
         out = post("/v1/hook/schedule", body)
+    elif args.cmd == "rename":
+        out = post("/v1/hook/rename", {"title": args.title})
     else:
         out = post("/v1/hook/sessions", {"op": args.op, "id": getattr(args, "id", None), "limit": getattr(args, "limit", 20)})
     print(json.dumps(out, ensure_ascii=False, indent=2))

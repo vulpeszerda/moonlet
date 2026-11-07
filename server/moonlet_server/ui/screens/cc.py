@@ -25,6 +25,7 @@ base64로 실어 보내므로 4개까지(요청 크기). 엔진 호출은 cc.Eng
 주제 `admin.cc`·`admin.cc:s:<id>`로 보낸다.
 """
 
+import contextlib
 import math
 import re
 import time
@@ -379,6 +380,7 @@ def session_menu_items(s: dict, sid_arg: bool = False) -> list[dict]:
     closed = s["status"] == "closed"
     sid = {"s": s["id"]} if sid_arg else {}
     return [card(
+        icon_item("제목 바꾸기", "edit", supporting="목록에 보이는 이름을 고쳐요", action=navigate("admin.cc/rename", s=s["id"])),
         icon_item("대화 링크 복사", "link", supporting="다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
                   action=copy_link(s["id"])),
         icon_item("다시 시작", "unarchive", supporting="보관함에서 꺼내 이 대화를 이어 가요", action=call("reopen", **sid)) if closed else
@@ -388,20 +390,42 @@ def session_menu_items(s: dict, sid_arg: bool = False) -> list[dict]:
     )]
 
 
+# 세션 목록 상태 아이콘 4종(집주인 지시 LEADER-581): 이것 말고 다른 상태(질문 대기·내 차례·끊김·모델·컨텍스트)는 목록에 없다.
+LIST_STATES = {
+    "running": ("autorenew", "accent", "진행 중"),
+    "unread": ("dot_small", "accent", "끝남 · 안 읽음"),
+    "done": ("check_circle", "text_muted", "끝남"),
+    "error": ("warning", "error", "에러"),
+}
+
+
+def list_state(s: dict) -> str:
+    """엔진 세션 상태 → 목록 아이콘. 돌고 있으면(답 끝·질문 대기 포함) 진행 중, 끊겼거나 마지막 턴이 에러면 에러,
+    끝났는데 집주인이 대화를 아직 안 열었으면 안 읽음, 나머지(쉼·보관·아직 안 돈 세션)는 끝남."""
+    if s["status"] in ("running", "queued"):
+        return "running"
+    if s["status"] == "interrupted" or s.get("failed"):
+        return "error"
+    return "unread" if s.get("unread") else "done"
+
+
+def state_icon(s: dict) -> dict:
+    name, color, label = LIST_STATES[list_state(s)]
+    return icon(name, size="m", color=color, description=label)
+
+
 def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
-    """세션 한 줄: 제목 · 상태, 아래 줄에 모델 · 컨텍스트 남은 양 · worktree · 마지막 활동. 오른쪽 [⋮]."""
-    label, tone = state_of(s)
-    left = context_left(s)
-    if is_chat(s):  # OpenRouter: 모델 짧은 이름 · 이 세션 비용
-        detail = [s.get("model_name") or short_model(s.get("model")), money(s.get("cost_usd") or 0), elapsed_label(s.get("updated_at"))]
+    """세션 한 줄: 왼쪽 상태 아이콘 · 제목, 아래 줄에 예약·backend·worktree · 마지막 활동. 오른쪽 [⋮]."""
+    if is_chat(s):  # OpenRouter: 이 세션 비용
+        detail = [money(s.get("cost_usd") or 0), elapsed_label(s.get("updated_at"))]
     else:
-        detail = [s.get("schedule_id") and "예약 실행", not is_claude(s) and backend_of(s), is_claude(s) and (s.get("model") or "기본 모델"), left is not None and f"컨텍스트 {left}%",
+        detail = [s.get("schedule_id") and "예약 실행", not is_claude(s) and backend_of(s),
                   s.get("worktree_path") and "worktree", elapsed_label(s.get("updated_at"))]
     return list_item(
         s.get("title") or f"세션 {s['id']}",
         supporting=" · ".join(d for d in detail if d),
-        trailing=row(status(label, tone), icon_button("more_vert", menu_command(s, version), description="세션 메뉴"),
-                     spacing="none", align="center"),
+        leading=state_icon(s),
+        trailing=icon_button("more_vert", menu_command(s, version), description="세션 메뉴"),
         action=navigate("admin.cc/session", s=s["id"]),
         swipe=swipe_archive(s),
         filter=session_filter(s),
@@ -533,6 +557,34 @@ def session_menu(ctx: UiContext) -> dict:
     except EngineOff:
         return engine_off("세션 메뉴", [TOPIC])
     return screen(s.get("title") or f"세션 {s['id']}", *session_menu_items(s), topics=[TOPIC, session_topic(s["id"])])
+
+
+@ui_screen("admin.cc/rename")
+def rename_screen(ctx: UiContext) -> dict:
+    """[⋮] '제목 바꾸기'(LEADER-581). 세션 워커는 같은 엔진 rename을 스킬 moonlet-rename으로 부른다."""
+    _owner_only(ctx)
+    sid = _sid(ctx)
+    try:
+        s = _summary(ctx, sid)
+    except EngineOff:
+        return engine_off("제목 바꾸기", [session_topic(sid)])
+    save = call("rename")
+    return screen(
+        "제목 바꾸기",
+        text_field("title", label="제목", value=s.get("title") or "", submit=save),
+        button("저장", save, icon="check"),
+        text("40자까지예요. 이 세션의 Claude도 일의 내용에 맞게 제목을 고칠 수 있어요.", style="body_small", color="text_muted"),
+        topics=[session_topic(sid)],
+    )
+
+
+@ui_action("admin.cc/rename", "rename")
+def rename(ctx: UiContext):
+    _owner_only(ctx)
+    sid = _sid(ctx)
+    _call(_engine(ctx).rename, sid, ctx.text("title"))
+    ctx.invalidate(TOPIC, session_topic(sid))
+    return [back(), toast("제목을 바꿨어요")]
 
 
 @ui_screen("admin.cc/close")
@@ -1703,6 +1755,10 @@ def session_screen(ctx: UiContext) -> dict:
     except EngineError as e:
         raise UiError(e.detail) from None
     s, live, asks = info["session"], info.get("live"), info.get("asks") or []
+    # 대화를 열었다 = 집주인이 봤다 → 목록의 안 읽음 점을 지운다(LEADER-581). 바뀐 때만 목록을 다시 그린다
+    with contextlib.suppress(EngineOff, EngineError):
+        if s.get("unread") and _engine(ctx).seen(sid):
+            ctx.invalidate(TOPIC)
     label, tone = state_of({**s, "asks": len(asks)})
     closed = s["status"] == "closed"
     where = {"worktree": f"worktree {s.get('branch') or ''}", "main": "main", "folder": "폴더"}.get(s.get("workspace"), "")
