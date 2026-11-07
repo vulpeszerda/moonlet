@@ -328,6 +328,13 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
   MOONLET_RELEASES_DIR=/tmp/x/releases uv run uvicorn moonlet_server.main:app --port 8791` +
   APK는 `-Pmoonlet.apiBaseUrl.android=http://10.0.2.2:8791 -Pmoonlet.lanApiBaseUrl=`(LAN 주소를 꺼야 운영으로 새지 않음, 필요하면 `-Pmoonlet.versionCode=N`).
   **운영 서버에서 `MOONLET_DEV_AUTH`를 켜지 말 것**(공개 주소라 이메일만으로 집주인 로그인 가능해짐).
+- **실제 에뮬레이터 화면 찍기**: `scripts/android-shot.sh [--ime] [--dark] [--no-build] <출력 폴더> <이름>=<화면>[@<누를 것>,…] …`
+  (예: `scripts/android-shot.sh --ime /tmp/shot cc-chat='admin.cc/session?s=3' cc-filter='admin.cc/repo?r=1@찾기'`).
+  위 시험 서버(개발용 로그인, 그리핀은 가짜 세션 엔진 `server/tests/cc_fixtures.py` — `scripts/android-shot-server.py`)·디버그 APK·
+  창 없는 에뮬레이터(`moonlet_pixel`, `-read-only`, 포트 5584)를 스스로 띄우고, 로그인 → `moonlet://<화면>` → 누르기 → (첫 입력칸을 눌러 키보드 열기)
+  → `<출력>/<이름>.png`(1080×2400)를 찍고 다 끈다. 처음 빌드 포함 5분 안팎.
+  **레이아웃·키보드·여백(inset)을 바꾸는 PR은 이 스크립트로 바뀐 화면을 키보드를 연 채 찍어 PR에 싣는다.** JVM 그림(`scripts/ui-snapshot.sh`)은
+  키보드 높이를 흉내 낼 뿐이라 실제와 다를 수 있다(LEADER-589: 키보드 여백이 두 번 들어간 버그를 JVM 시험이 못 잡음).
 - VPN 로컬 검증: `ops/vpn-node/Dockerfile`로 노드 컨테이너(Colima VM에 커널 WireGuard 있음, `ENDPOINT_HOST=10.0.2.2`,
   `MOONLET_URL=http://host.docker.internal:8791`). **Colima는 UDP 포트를 호스트로 넘기지 않으므로** 에뮬레이터 테스트에는
   호스트 UDP 51820 ↔ TCP ↔ 컨테이너 UDP 중계가 필요했다(2026-10 검증: 핸드셰이크·NAT·7시간 상주·알림 끊기 확인).
