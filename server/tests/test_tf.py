@@ -136,7 +136,8 @@ def test_module_row_pill_per_count(env):
 
     (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW}, ensure_ascii=False))
     body = _post(client, owner, "tf/node", {"node": "tftf:/"}).json()["body"]
-    assert module_pills(body, "구축") == [("처리 중 3", "live"), ("하위 일 기다림 1", "idle")]
+    # 진행 띠 실제 모양 장면(LEADER-587)의 DV-577·DV-586(처리 중)·DV-585(기다림)이 더해졌다
+    assert module_pills(body, "구축") == [("처리 중 5", "live"), ("하위 일 기다림 2", "idle")]
     assert module_pills(body, "설계") == [("대기 1", "idle")]
     assert module_pills(body, "감사") == [("멈춤", "blocked")]
     assert module_pills(body, "issue 감시") == []
@@ -1921,9 +1922,23 @@ def test_griffin_question_from_sub_module_goes_to_the_session_that_sent_it(env):
     assert [(sid, [i["ticket"] for i in items]) for sid, items in cc.notified] == [(63, ["UP-14"])]
 
 
+def _band_rows(band: dict) -> list[tuple]:
+    """진행 띠의 행: (지시 번호, 단계, 상태 표시(점 tone 또는 알약 글), 제목 줄 수, 진행 메모 줄들, 누르면 열 티켓)."""
+    out = []
+    for n in band["children"]:
+        if n["type"] != "disclosure":
+            continue
+        mark, tid, title = n["head"]["children"]
+        memo = [x["text"] for x in n["children"] if x["type"] == "text"]
+        go = next(x for x in n["children"] if x["type"] == "button")["action"]["params"]["t"]
+        out.append((tid["text"], n["title"].rsplit(" · ", 1)[1], mark.get("label") or mark["tone"], title["max_lines"], memo, go))
+    return out
+
+
 def test_progress_band_above_composer(env):
-    """진행 띠(LEADER-582): 대화 맨 끝(입력창 바로 위)에 이 대화가 맡긴 안 끝난 지시. 하위 일에 넘겼으면 그 티켓의 진행 한 줄,
-    집주인 답을 기다리면 '내 답 기다림'. 누르면 tf 티켓 화면. 띠의 티켓마다 갱신 주제. 끝난 지시는 빠지고, 다 끝나면 칩으로 돌아간다."""
+    """진행 띠(LEADER-582 → LEADER-587): 입력창 위 고정 칸(dock, 렌더러 18)에 접힌 한 줄 "tf 진행 중 N · 답 기다림 N".
+    펼치면 지시마다 한 줄(상태 점 · 번호 · 제목 한 줄), 행을 펼치면 직접 맡은 티켓의 진행과 기다리는 것. 17 이하 앱은 대화 맨 끝.
+    띠의 티켓마다 갱신 주제. 끝난 지시는 빠지고, 다 끝나면 칩으로 돌아간다."""
     from cc_fixtures import TF_LINKS
     client, bin_dir, owner, ui = _griffin(env)
     data = json.loads((bin_dir / "data.json").read_text())
@@ -1932,17 +1947,26 @@ def test_progress_band_above_composer(env):
              {**TF_LINKS[0], "id": 31, "session_id": 8, "root": "LEADER-582", "title": "입력창 위 진행 띠"}]
     TF_LINKS.extend(links)
     try:
-        page = _v(client, owner, "admin.cc/session", 12, s="8")
-        band = page["body"][-1]
-        assert band["type"] == "card"
-        rows = [(n["overline"], n["trailing"]["label"], n["supporting"], n["action"]["params"]["t"])
-                for n in walk(band) if n.get("type") == "list_item"]
-        assert rows == [
-            ("LEADER-582", "내 답 기다림", "UP-14 머지 요청: PR #370 — 대화의 카드나 tf에서 답해 주세요", "UP-14"),
-            ("LEADER-581", "처리 중", "구축 · DV-580 — 아이콘 4종 그리는 중", "DV-580"),  # 단계는 지금 일하는 하위 티켓 기준
+        page = _v(client, owner, "admin.cc/session", 18, s="8")
+        band = page["dock"]
+        assert band["type"] == "disclosure" and not band.get("open") and band["scroll"] is True  # 기본은 접힌 한 줄
+        assert band["title"] == "tf 진행 중 2 · 답 기다림 1"
+        assert [x.get("text") or x.get("label") for x in band["head"]["children"]] == ["tf 진행 중 2", "답 기다림 1"]
+        assert band["head"]["children"][1]["tone"] == "human"  # 내 답 기다림만 눈에 띄게
+        assert not [n for n in walk(page["body"]) if n.get("type") == "disclosure" and n.get("scroll")]  # 본문에는 없다
+        assert not [n for n in walk(band) if n.get("type") == "icon"]  # 전송 아이콘 없음
+        assert _band_rows(band) == [
+            ("LEADER-582", "내 답 기다림", "내 답", 1,
+             ["구축 · DV-581 — 머지 요청 대기: PR #370",
+              "내 답 기다림: UP-14 머지 요청: PR #370 — 대화의 카드나 tf에서 답해 주세요"], "UP-14"),
+            ("LEADER-581", "처리 중", "live", 1, ["구축 · DV-580 — 아이콘 4종 그리는 중"], "DV-580"),
         ]
         assert "tf:tftf:/:DV-580" in page["topics"] and "tf:tftf:/:UP-14" in page["topics"]
         assert not [n for n in walk(page["body"]) if n.get("type") == "button" and n.get("label", "").startswith("tf 진행 중")]
+        # 옛 앱(렌더러 17 이하 — 스피너까지만 아는 앱 포함)은 dock을 모른다 → 같은 띠를 대화 맨 끝에
+        for old_v in (12, 17):
+            old = _v(client, owner, "admin.cc/session", old_v, s="8")
+            assert "dock" not in old and old["body"][-1]["title"] == "tf 진행 중 2 · 답 기다림 1", old_v
 
         # DV-580이 끝나 리더가 이어 받음(처리 중) · LEADER-582는 끝남 → 띠에서 빠짐. tf 사건이 오면 기억한 board를 다시 읽는다.
         board = {**BAND_BOARD, "inbox": BOARD["inbox"], "modules": [
@@ -1950,18 +1974,46 @@ def test_progress_band_above_composer(env):
             {**BAND_BOARD["modules"][1], "doing": [], "blocked": []}]}
         (bin_dir / "data.json").write_text(json.dumps({**data, "board": board}, ensure_ascii=False))
         tf.CHANGED_AT["tftf:/"] = time.time() + 1
-        page = _v(client, owner, "admin.cc/session", 12, s="8")
-        rows = [(n["overline"], n["trailing"]["label"], n["supporting"]) for n in walk(page["body"][-1]) if n.get("type") == "list_item"]
-        assert rows == [("LEADER-581", "처리 중", "리더 — 결과 정리 중")]
+        page = _v(client, owner, "admin.cc/session", 18, s="8")
+        assert page["dock"]["title"] == "tf 진행 중 1"
+        assert _band_rows(page["dock"]) == [("LEADER-581", "처리 중", "live", 1, ["리더 — 결과 정리 중"], "LEADER-581")]
 
         # 다 끝나면 띠가 없고 위쪽 칩(이 대화의 tf 지시 목록)만
         (bin_dir / "data.json").write_text(json.dumps({**data, "board": BOARD}, ensure_ascii=False))
         tf.CHANGED_AT["tftf:/"] = time.time() + 2
-        page = _v(client, owner, "admin.cc/session", 12, s="8")
-        assert not [n for n in walk(page["body"]) if (n.get("overline") or "").startswith("LEADER-58")]
+        page = _v(client, owner, "admin.cc/session", 18, s="8")
+        assert "dock" not in page
         assert any(n.get("type") == "button" and n.get("label", "").startswith("tf 진행 중") for n in walk(page["body"]))
     finally:
         del TF_LINKS[-2:]
+        tf.CHANGED_AT.pop("tftf:/", None)
+
+
+def test_progress_band_shows_own_ticket_and_what_it_waits_on(env):
+    """LEADER-587 지적("LEADER-585 행에 DV-577이 보인다"): 지시가 직접 맡긴 DV-585가 다른 지시(trace LEADER-578)의 DV-577을
+    기다릴 때, 행의 단계는 DV-585 기준(하위 일 기다림)이고 메모는 DV-585 진행 + "기다리는 일: DV-577 …"으로 나눠 보인다.
+    예전에는 블로커 끝(DV-577)의 진행만 보여 DV-577이 이 지시의 일처럼 읽혔다. 누르면 직접 맡은 DV-585가 열린다."""
+    from cc_fixtures import TF_LINKS
+    client, bin_dir, owner, ui = _griffin(env)
+    data = json.loads((bin_dir / "data.json").read_text())
+    board = {**BOARD, "modules": [
+        {"address": "/Leader", "summary": "창구", "paused": False, "doing": [], "todo": [], "closed": [],
+         "blocked": [_row("LEADER-585", "/Leader", "todo", ["DV-585"], "/:LEADER-581")]},
+        {"address": "/DV", "summary": "구축", "paused": False, "todo": [], "closed": [],
+         "doing": [{**_row("DV-577", "/DV", trace="/:LEADER-578", progress="PR #364 rebase 뒤 시험"), "title": "대화 검색"}],
+         "blocked": [_row("DV-585", "/DV", "todo", ["DV-577"], "/:LEADER-581", progress="PR #364 머지 대기 후 시작")]},
+    ]}
+    (bin_dir / "data.json").write_text(json.dumps({**data, "board": board}, ensure_ascii=False))
+    TF_LINKS.append({**TF_LINKS[0], "id": 32, "session_id": 8, "root": "LEADER-585", "title": "공통 목록·여백"})
+    tf.CHANGED_AT["tftf:/"] = time.time() + 1  # 앞 시험이 기억해 둔 board를 쓰지 않게
+    try:
+        page = _v(client, owner, "admin.cc/session", 18, s="8")
+        assert _band_rows(page["dock"]) == [
+            ("LEADER-585", "하위 일 기다림", "done", 1,
+             ["구축 · DV-585 — PR #364 머지 대기 후 시작", "기다리는 일: 구축 · DV-577 대화 검색 — PR #364 rebase 뒤 시험"], "DV-585"),
+        ]
+    finally:
+        del TF_LINKS[-1:]
         tf.CHANGED_AT.pop("tftf:/", None)
 
 

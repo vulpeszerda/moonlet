@@ -29,7 +29,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "17"}
+UI = {"X-Moonlet-UI": "18"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 DEVICE = {"deploy.family": {"X-Moonlet-Client": "android/36/snapshot", "X-Moonlet-Release": "android"},  # 그 화면을 연 기기
@@ -203,7 +203,12 @@ BOARD_FULL = {
                 blocked=[{**_ticket("LEADER-582", "/Leader", "입력창 위 tf 진행 띠", status="todo", blocked_by=["DV-581"]),
                           "trace": "/:LEADER-581"},
                          {**_ticket("LEADER-583", "/Leader", "세션 목록 검색 넓히기", status="todo", blocked_by=["UP-14"]),
-                          "trace": "/:LEADER-583"}]),
+                          "trace": "/:LEADER-583"},
+                         # 진행 띠 실제 모양(LEADER-587): DV-585가 다른 지시(LEADER-578)의 DV-577 머지를 기다림 · DV-586 처리 중
+                         {**_ticket("LEADER-585", "/Leader", "공통 목록·여백 체계 바로잡기", status="todo", blocked_by=["DV-585"]),
+                          "trace": "/:LEADER-583"},
+                         {**_ticket("LEADER-586", "/Leader", "세션 목록 '진행 중' 아이콘을 돌아가는 원형 스피너로 바꾸기",
+                                    status="todo", blocked_by=["DV-586"]), "trace": "/:LEADER-583"}]),
         _module("/AR", "설계", todo=[_ticket("AR-7", "/AR", "알림 화면 설계안", status="todo")]),
         _module("/AU", "감사", paused={"by": "@up", "reason": "점검 기간이라 잠시 멈춤", "at": "x"}),
         _module("/DV", "구축", doing=[
@@ -211,7 +216,13 @@ BOARD_FULL = {
             _ticket("DV-78", "/DV", "체크리스트 정렬 고치기", progress="서버 테스트 통과, PR 여는 중"),
             {**_ticket("DV-581", "/DV", "그리핀 입력창 위 진행 띠", progress="서버 테스트 통과, 화면 스냅샷 찍는 중"),
              "trace": "/:LEADER-581"},
-        ], blocked=[_ticket("DV-70", "/DV", "알림 권한 안내", status="todo", blocked_by=["UP-12"])]),
+            {**_ticket("DV-577", "/DV", "그리핀 세션 목록 찾기가 대화 내용까지", progress="PR #364 rebase 뒤 시험 다시 돌리는 중"),
+             "trace": "/:LEADER-578"},
+            {**_ticket("DV-586", "/DV", "세션 목록 스피너", progress="작업본 준비·세션 목록 상태 아이콘 찾는 중"),
+             "trace": "/:LEADER-583"},
+        ], blocked=[_ticket("DV-70", "/DV", "알림 권한 안내", status="todo", blocked_by=["UP-12"]),
+                    {**_ticket("DV-585", "/DV", "공통 목록 줄 부품·여백 토큰", status="todo", blocked_by=["DV-577"],
+                               progress="PR #364(공통 목록 부품을 고치는 중) 머지 대기 후 시작"), "trace": "/:LEADER-583"}]),
         _module("/IssueWatcher", "issue 감시"),
         _module("/UX", "화면 점검", doing=[_ticket("UX-9", "/UX", "tf 화면 배치 점검", progress="화면 10개 중 4개 봄")]),
     ],
@@ -512,6 +523,8 @@ def test_snapshot_screens_render(env):
             assert not list_cards(r.json()["body"]), (name, "목록은 nodes.list_group으로")
         if out:
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
+            if r.json().get("dock"):  # 입력창 위 진행 띠(LEADER-587): 누른 뒤 모습 — 띠를 펼치고 행 하나의 진행 메모까지
+                (Path(out) / "json" / f"{name}-open.json").write_text(json.dumps(dock_opened(r.json()), ensure_ascii=False, indent=1))
     if out:
         # 렌더러 3 견본: 새 노드·속성을 한 화면에(fab은 그림, toast action은 JSON으로만 — 시험이 따로 본다)
         sample = {**renderer3_sample(), "route": "sample", "params": {}, "actions": [], "topics": []}
@@ -524,6 +537,14 @@ def test_snapshot_screens_render(env):
             for suffix, path in (("", "/api/me"), (".badges", "/api/ui/badges")):
                 body = client.get(path, headers=headers).json()
                 (Path(out) / "me" / f"{who}{suffix}.json").write_text(json.dumps(body, ensure_ascii=False, indent=1))
+
+
+def dock_opened(page: dict) -> dict:
+    """dock 띠를 펼치고, 다른 일을 기다리는 행(없으면 첫 행)의 진행 메모도 펼친 화면 — 사람이 누른 뒤 모습."""
+    rows = [n for n in page["dock"]["children"] if n["type"] == "disclosure"]
+    pick = next((n for n in rows if "기다리는 일" in json.dumps(n, ensure_ascii=False)), rows[0])
+    kids = [{**n, "open": True} if n is pick else n for n in page["dock"]["children"]]
+    return {**page, "dock": {**page["dock"], "open": True, "children": kids}}
 
 
 def renderer3_sample() -> dict:

@@ -26,6 +26,7 @@ SHEET_RENDERER = 12
 # 렌더러 17: progress circular size(아이콘 크기의 작은 스피너, LEADER-586). 낮출 것은 없다 — 옛 앱은 size를 무시해 큰 고리가 되므로
 # 화면이 이 값 미만 앱에는 정지 아이콘을 쓴다.
 SPINNER_RENDERER = 17
+DOCK_RENDERER = 18  # 화면 dock(입력창 바로 위 고정 칸) · disclosure head·scroll(그리핀 tf 진행 띠, LEADER-587). 17 이하에는 띠를 본문 끝에.
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 
