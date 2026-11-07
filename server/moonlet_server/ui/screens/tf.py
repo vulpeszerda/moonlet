@@ -1391,6 +1391,8 @@ def ticket_screen(ctx: UiContext) -> dict:
         tail, extra = [], {
             "composer": None if readonly else composer("text", call("note"), placeholder="스레드에 글 달기"),
             "stick_bottom": True,
+            # 열면 맨 위(제목·본문)부터 — 글을 달거나 맨 아래까지 내리면 그때부터 따라간다(LEADER-596). 모르는 앱은 맨 아래부터
+            "start_top": True,
         }
     else:
         thread_part = [

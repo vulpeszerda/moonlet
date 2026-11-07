@@ -1004,6 +1004,7 @@ def test_ticket_thread_is_a_chat(env):
     page = _chat_ticket(client, owner)
     assert page["composer"] == {"id": "text", "send": {"type": "call", "name": "note", "args": {}}, "placeholder": "스레드에 글 달기"}
     assert page["stick_bottom"] is True
+    assert page["start_top"] is True  # 열면 맨 위(제목·본문)부터(LEADER-596)
     # 본문에는 옛 입력 칸이 없다
     assert not [n for n in walk(page["body"]) if n.get("type") == "text_field"]
     # 글 하나가 목록 한 줄 — 맨 아래 따라가기가 마지막 글에 맞춘다
@@ -1070,7 +1071,7 @@ def test_old_app_keeps_inline_thread_input(env):
     owner = login(client, OWNER)
     page = client.post("/api/ui/screen", json={"route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-10"}},
                        headers=owner | {"X-Moonlet-UI": "7"}).json()
-    assert "composer" not in page and "stick_bottom" not in page
+    assert "composer" not in page and "stick_bottom" not in page and "start_top" not in page
     assert any(n.get("type") == "text_field" and n.get("id") == "text" for n in walk(page["body"]))
 
 

@@ -416,6 +416,52 @@ class ComposerTest {
     }
 
     @Test
+    fun startTopOpensAtTopAndSendingJumpsToBottom() {
+        // LEADER-596: tf 티켓 상세(start_top)는 열면 맨 위(제목·본문)부터. 읽는 중 새 글이 와도 끌려 내려가지 않고 "맨 아래로"가 뜬다.
+        // 글을 보내면 맨 아래로 내려가 방금 단 글까지 따라간다.
+        var lines by mutableStateOf(40)
+        val list = LazyListState()
+        run({ session(lines = lines).copy(startTop = true) }, text = "글", listState = list) {
+            assertEquals(0 to 0, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset, "맨 위에서 시작")
+            lines = 45
+            frames(scene)
+            assertEquals(0 to 0, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset, "새 글이 와도 맨 위 그대로")
+            assertTrue(list.canScrollForward)
+            tap(WIDTH - 44f, rowY) // 보내기
+            assertEquals(listOf("send"), sent)
+            assertFalse(list.canScrollForward, "보내면 맨 아래")
+            lines = 46 // 방금 단 글이 서버에서 돌아옴
+            frames(scene)
+            assertFalse(list.canScrollForward, "방금 단 글까지 따라간다")
+        }
+    }
+
+    @Test
+    fun startTopShowsJumpButton() {
+        // 맨 위에서 열린 채로 "맨 아래로" 버튼이 떠 있고, 누르면 맨 아래로 간다.
+        val list = LazyListState()
+        val jumpAt = Offset(WIDTH / 2f, (HEIGHT - BAR - 64 - 8 - 20).toFloat())
+        run({ session(lines = 40).copy(startTop = true) }, listState = list) {
+            assertTrue(list.canScrollForward)
+            tap(jumpAt.x, jumpAt.y)
+            assertFalse(list.canScrollForward, "버튼을 누르면 맨 아래")
+        }
+    }
+
+    @Test
+    fun startTopShortThreadStillFollows() {
+        // 짧은 스레드(한 화면에 다 보임)는 이미 맨 아래에 닿아 있으니, 글이 늘면 따라간다.
+        var lines by mutableStateOf(3)
+        val list = LazyListState()
+        run({ session(lines = lines).copy(startTop = true) }, listState = list) {
+            assertFalse(list.canScrollForward)
+            lines = 40
+            frames(scene)
+            assertFalse(list.canScrollForward, "맨 아래에 닿아 있었으면 따라간다")
+        }
+    }
+
+    @Test
     fun keyboardKeepsLastLineVisible() {
         // 보이는 칸이 줄면(키보드가 올라옴) 마지막 줄이 가려지지 않게 맨 아래로 다시 맞춘다.
         var height by mutableStateOf(HEIGHT)
