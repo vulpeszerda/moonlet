@@ -13,7 +13,7 @@ import re
 from ... import tools
 from ...models import StudioSet
 from ..nodes import (
-    box, button, call, card, column, empty_state, icon, image, list_item, navigate, row, screen, section, status,
+    box, button, call, card, column, empty_state, icon, image, list_group, list_item, navigate, row, screen, section, status,
     text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -69,7 +69,7 @@ def characters_list(ctx: UiContext) -> dict:
     return screen(
         "캐릭터",
         button("새 캐릭터", navigate(f"{MENU}/character/new"), icon="add", width="fill"),
-        items and card(*items, padding="none", spacing="none"),
+        items and list_group(*items),
         not items and empty_state("person", "아직 캐릭터가 없어요"),
         topics=[MENU],
     )

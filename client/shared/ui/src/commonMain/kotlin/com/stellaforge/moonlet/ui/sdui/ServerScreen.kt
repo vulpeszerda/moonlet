@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -71,13 +72,16 @@ import com.stellaforge.moonlet.ui.common.LocalSnackbar
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
+import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.common.moreBelowState
 import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingAction
+import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.components.showUndo
+import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.ReadingText
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -693,8 +697,10 @@ internal fun ServerScreenContent(
             val focus = LocalFocusManager.current
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().then(if (composer != null) Modifier.dismissComposerOnTap(focus) else Modifier)) {
+                    // 목록은 화면 가로 끝까지 그리고, 화면 여백은 본문 한 덩이마다 준다 — 전폭 목록(list_group)만 여백 없이
+                    // 끝까지 닿는다. 넓은 화면은 본문을 왼쪽부터 CONTENT_MAX 폭까지만 쓴다(LEADER-585).
                     LazyColumn(
-                        Modifier.fillMaxSize(),
+                        Modifier.fillMaxSize().bleed(ScreenSide),
                         state = listState,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         // 위 여백은 스크롤 안쪽에 둔다(#172). 떠 있는 버튼이 있으면 목록 끝이 가리지 않게 더 띄운다.
@@ -704,8 +710,14 @@ internal fun ServerScreenContent(
                             bottom = if (composer != null) composerHeight + 12.dp else barInset + if (fab != null || searchNode != null) 88.dp else 72.dp,
                         ),
                     ) {
-                        if (words.isNotEmpty() && body.isEmpty()) item { EmptyState("‘${search.query.trim()}’에 맞는 것이 없어요", icon = MoonletIcons.Search) }
-                        items(body) { node -> CompositionLocalProvider(LocalSearchFilter provides filter) { BodyItem(node, scope) } }
+                        if (words.isNotEmpty() && body.isEmpty()) item {
+                            PageColumn { EmptyState("‘${search.query.trim()}’에 맞는 것이 없어요", icon = MoonletIcons.Search) }
+                        }
+                        items(body) { node ->
+                            PageColumn(edgeToEdge = node.isListGroup) {
+                                CompositionLocalProvider(LocalSearchFilter provides filter) { BodyItem(node, scope) }
+                            }
+                        }
                     }
                     // 위로 올려 읽는 동안만 "맨 아래로"(DV-431). 따라가는 동안은 새 답이 와도 알아서 내려간다. 입력창 바로 위에 뜬다.
                     if (stick != null && !stick.follow && listState.canScrollForward) {
@@ -770,6 +782,12 @@ internal fun ServerScreenContent(
 @Composable
 internal fun BodyItem(node: JsonObject, scope: RenderScope) {
     SelectableText { UiNode(node, scope) }
+}
+
+/** 본문 한 덩이의 자리: 넓은 화면에서도 [Inset.CONTENT_MAX]를 넘지 않고, [edgeToEdge]가 아니면 좌우에 화면 여백([Inset.PAGE]). */
+@Composable
+private fun PageColumn(edgeToEdge: Boolean = false, content: @Composable () -> Unit) {
+    Box(Modifier.widthIn(max = Inset.CONTENT_MAX).fillMaxWidth().padding(horizontal = if (edgeToEdge) 0.dp else Inset.PAGE)) { content() }
 }
 
 /**

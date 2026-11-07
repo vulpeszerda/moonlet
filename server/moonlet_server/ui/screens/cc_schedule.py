@@ -14,7 +14,7 @@ from datetime import datetime
 
 from ...cc import TOPIC, EngineError, EngineOff
 from ..nodes import (
-    back, button, call, card, chips, column, empty_state, icon, icon_button, list_item, navigate, row, screen, section, status, text,
+    back, button, call, card, chips, column, empty_state, icon, icon_button, list_group, list_item, navigate, row, screen, section, status, text,
     text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -110,7 +110,7 @@ def schedules(ctx: UiContext) -> dict:
     for repo_id, scs in sorted(groups.items(), key=lambda g: names.get(g[0], "")):
         if rid is None:
             body.append(section(names.get(repo_id) or f"레포 {repo_id}"))
-        body.append(card(*[schedule_row(sc) for sc in scs], padding="none", spacing="none"))
+        body.append(list_group(*[schedule_row(sc) for sc in scs]))
     return screen(
         "예약 작업",
         text("정해진 때마다 새 세션을 열어 프롬프트를 돌려요. 그리핀 대화에서 Claude에게 말로 만든 예약도 여기 보여요.",
@@ -152,13 +152,12 @@ def schedule_detail(ctx: UiContext) -> dict:
         paused and card(row(status("일시정지", "idle"), text("정해진 때가 와도 돌지 않아요. [재개]하면 다음 때부터 돌아요.",
                                                          style="body_small", weight=1), spacing="sm", align="center"),
                         variant="tinted"),
-        card(
+        list_group(
             list_item(sc["when"], overline="주기", supporting=None if sc["when"] == sc["cron"] else f"cron {sc['cron']}",
                       leading=icon("schedule", color="text_muted")),
             list_item(", ".join(when_label(t) for t in nxt) if nxt else ("일시정지" if paused else "없음"), overline="다음 실행",
                       leading=icon("calendar", color="text_muted")),
             list_item(model_label(sc), overline="모델 · 노력", leading=icon("chat", color="text_muted")),
-            padding="none", spacing="none",
         ),
         row(
             button("지금 한 번", call("run", confirm=f"‘{sc['name']}’을(를) 지금 새 세션에서 한 번 돌릴까요? 정해진 실행은 그대로예요."),
@@ -171,11 +170,10 @@ def schedule_detail(ctx: UiContext) -> dict:
         section("프롬프트"),
         card(text(sc["prompt"], style="body_medium")),
         section(f"실행 기록 · {len(runs)}" if runs else "실행 기록"),
-        runs and card(*[list_item(r.get("session_title") or f"세션 {r['session_id']}",
-                                  supporting=f"{when_label(r['at'])} · {'지금 한 번' if r.get('manual') else '정해진 시각'}",
-                                  trailing=icon("chevron_right", color="text_muted"),
-                                  action=navigate("admin.cc/session", s=r["session_id"])) for r in runs],
-                      padding="none", spacing="none"),
+        runs and list_group(*[list_item(r.get("session_title") or f"세션 {r['session_id']}",
+                                        supporting=f"{when_label(r['at'])} · {'지금 한 번' if r.get('manual') else '정해진 시각'}",
+                                        trailing=icon("chevron_right", color="text_muted"),
+                                        action=navigate("admin.cc/session", s=r["session_id"])) for r in runs]),
         not runs and text(_last_text(sc) + " · 그때 연 세션은 기록 전이라 링크가 없어요" if sc.get("last_run") else "아직 돈 적이 없어요",
                           style="body_small", color="text_muted"),
         button("예약 지우기", call("delete", confirm=f"‘{sc['name']}’ 예약을 지울까요? 이미 연 세션은 그대로 남아요."),

@@ -141,8 +141,16 @@ def box(*children: Node | None, align: str | None = None, **mod: Any) -> Node:
 
 
 def card(*children: Node | None, variant: str | None = None, color: str | None = None, spacing: Any = None, **mod: Any) -> Node:
-    """카드(안쪽은 세로 배치, 기본 여백 lg). variant: filled|elevated|outlined|tinted(렌더러 3, 바탕 accent_soft)."""
+    """카드(안쪽은 세로 배치, 기본 여백 lg). variant: filled|elevated|outlined|tinted(렌더러 3, 바탕 accent_soft)|list(list_group).
+    안쪽 여백이 있는 카드 안의 list_item은 제 좌우 여백을 빼고 그린다(여백이 두 번 들어가지 않게, LEADER-585)."""
     return _node("card", children=_children(children), variant=variant, color=color, spacing=spacing, **mod)
+
+
+def list_group(*rows: Node | None, **mod: Any) -> Node:
+    """전폭 목록(LEADER-584·585): list_item 줄을 카드 없이 이어 놓고 줄 사이에 얇은 선. 화면 본문에 놓이면 화면 가로 끝까지 닿는다.
+    목록만 있는 흰 바탕 화면의 표준 목록이다. 묶음 카드 화면(bg_grouped — 홈·tf 등, UP-166)과 바텀시트는 card(padding="none")를 쓴다.
+    card의 변형이라 이 변형을 모르는 옛 앱은 여백 없는 카드로 그린다(compat 할 일 없음)."""
+    return card(*rows, variant="list", padding="none", spacing="none", **mod)
 
 
 def divider(**mod: Any) -> Node:

@@ -68,6 +68,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.ui.components.LocalScreenBackground
+import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletColors
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -438,8 +439,8 @@ fun ScreenScaffold(
 
 private val ScreenEdge = 16.dp
 
-/** [ScreenScaffold] 본문의 좌우 여백. */
-val ScreenSide = 20.dp
+/** [ScreenScaffold] 본문의 좌우 여백(토큰 [Inset.PAGE] — 전폭 목록 줄의 안쪽 여백과 같다). */
+val ScreenSide = Inset.PAGE
 
 /**
  * [ScreenScaffold] 본문의 위·아래 여백. 스크롤 목록의 contentPadding(또는 스크롤 안쪽 padding)으로 준다.

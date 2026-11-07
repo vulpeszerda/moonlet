@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.coroutines.Job
@@ -101,11 +102,12 @@ class CardComposerTest {
     /** 접힌 알약 가운데(입력 칸)를 눌러 펼친다 — 포커스가 들어가면 두 줄 카드(LEADER-523). */
     private fun Run.expand() = tap(WIDTH / 2f, buttonY)
 
-    // 원형 버튼 가운데(접힌 한 줄·펼친 아랫줄 모두): 아래에서 탭 바 76 + 바깥 8 + 안쪽 8 + 반지름 20, 오른쪽 끝에서 화면 여백 20 + 테두리 1 + 안쪽 8 + 20
+    // 원형 버튼 가운데(접힌 한 줄·펼친 아랫줄 모두): 아래에서 탭 바 76 + 바깥 8 + 안쪽 8 + 반지름 20, 오른쪽 끝에서 화면 여백 + 테두리 1 + 안쪽 8 + 20
+    private val side = ScreenSide.value.toInt()
     private val buttonY = (HEIGHT - BAR - 8 - 8 - 20).toFloat()
-    private val rightX = (WIDTH - 20 - 1 - 8 - 20).toFloat()
+    private val rightX = (WIDTH - side - 1 - 8 - 20).toFloat()
     // 펼친 아랫줄 모델 칩: [+](원형 40dp) 오른쪽 8dp 뒤
-    private val chipX = (20 + 1 + 8 + 40 + 8 + 30).toFloat()
+    private val chipX = (side + 1 + 8 + 40 + 8 + 30).toFloat()
 
     @Test
     fun sendingShowsLoadingInPlaceAndIgnoresDoubleTap() {
@@ -230,7 +232,7 @@ class CardComposerTest {
             tfWidth = label.size.width + 2 * Space.LG.value.toInt() // ToolChip 좌우 안쪽 여백
         }) {
             expand()
-            val rowEnd = (WIDTH - 20 - 1 - 8 - 40).toFloat() // 보내기 왼쪽 끝
+            val rowEnd = (WIDTH - side - 1 - 8 - 40).toFloat() // 보내기 왼쪽 끝(화면 여백 · 테두리 · 안쪽 · 보내기)
             val tfStart = rowEnd - tfWidth
             tap(tfStart + 4, buttonY)
             assertEquals(listOf("tf_delegate"), sent) // 글 폭 그대로(잘렸으면 이 자리가 모델 칩이다)
