@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
@@ -182,6 +183,24 @@ internal fun openMenuEvent(command: JsonObject): UiEvent.OpenMenu? {
 
 internal class PendingConfirm(val message: String, val commands: List<JsonObject>)
 
+/**
+ * 메뉴 키 → 그 메뉴의 화면 스택. 화면 틀이 탭을 누른 순간 그 메뉴를 첫 화면으로 되돌리는 데 쓴다(LEADER-575).
+ * 다른 탭에 있는 동안에도 스택(ViewModel)은 살아 있으니, 그려지기 전에 비워 하위 화면이 잠깐 보이지 않는다.
+ */
+internal class MenuStacks {
+    private val stacks = mutableMapOf<String, ServerScreenViewModel>()
+
+    fun register(key: String, vm: ServerScreenViewModel) {
+        stacks[key] = vm
+    }
+
+    fun toRoot(key: String) {
+        stacks[key]?.toRoot()
+    }
+}
+
+internal val LocalMenuStacks = staticCompositionLocalOf<MenuStacks?> { null }
+
 /** 메뉴 하나의 서버 정의 화면 스택. 명령(call·navigate·back …)을 순서대로 실행한다. */
 internal class ServerScreenViewModel(
     private val repo: ServerUiRepository,
@@ -295,6 +314,16 @@ internal class ServerScreenViewModel(
         // 뼈대만 보이던 화면에서 나왔으면 늦게 올 응답은 버리고 다른 화면을 바로 열 수 있게 한다.
         if (left === opening) opening = null
         // 하위 화면에서 바꾼 내용이 보이도록 돌아온 화면은 새로 불러온다(보던 화면은 그대로 둔 채).
+        viewModelScope.launch { fetch(current, keepEdits = true, quiet = true) }
+    }
+
+    /** 메뉴 첫 화면만 남기고 쌓인 하위 화면을 비운다 — 사람이 탭·사이드바에서 이 메뉴를 누를 때(집주인 지시 LEADER-575). */
+    fun toRoot() {
+        if (stack.size <= 1) return
+        stack.removeRange(1, stack.size)
+        opening = null
+        sheet = null
+        confirm = null
         viewModelScope.launch { fetch(current, keepEdits = true, quiet = true) }
     }
 
@@ -433,6 +462,8 @@ internal class ServerScreenViewModel(
 @Composable
 internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) -> Unit) {
     val vm = viewModel(key = "sdui:${menu.key}") { ServerScreenViewModel(core.ui, menu.key, core.usage::apiError) }
+    val menuStacks = LocalMenuStacks.current
+    remember(vm, menuStacks) { menuStacks?.register(menu.key, vm) }
     val entry = vm.current
     val screen = entry.screen
     // 스낵바는 화면 틀이 한 곳에 둔다 — 탭 바를 따라 움직이고 입력창을 가리지 않는다(DV-444). 틀이 없을 때만 여기 둔다.

@@ -89,6 +89,8 @@ import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.components.CountBadge
 import com.stellaforge.moonlet.ui.me.MeScreen
 import com.stellaforge.moonlet.ui.messages.MessagesScreen
+import com.stellaforge.moonlet.ui.sdui.LocalMenuStacks
+import com.stellaforge.moonlet.ui.sdui.MenuStacks
 import com.stellaforge.moonlet.ui.sdui.ServerScreen
 import com.stellaforge.moonlet.ui.sdui.rememberPathIcon
 import com.stellaforge.moonlet.ui.theme.IconSize
@@ -310,15 +312,24 @@ internal fun Shell(core: MoonletCore, me: Me) {
         core.messages.incoming.collect { snackbar.host.showSnackbar("${it.title}  ${it.body}", withDismissAction = true) }
     }
     val open: (String) -> Unit = { selectedKey = it }
+    // 사람이 탭·사이드바를 누르면 그 메뉴의 첫 화면으로 간다 — 쌓였던 하위 화면은 되살리지 않는다(집주인 지시 LEADER-575).
+    // 알림·링크(openRequests)와 화면 안 버튼(open_menu)은 open을 써서 지금처럼 그 화면을 연다.
+    val menuStacks = remember { MenuStacks() }
+    val tap: (String) -> Unit = {
+        menuStacks.toRoot(it)
+        selectedKey = it
+    }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (maxWidth >= WideLayoutBreakpoint) {
-            WideFrame(sidebar = { Sidebar(me, selectedKey, onSelect = open) }, snackbar = snackbar) {
-                UpdateBanner(core.updates)
-                Destination(core, me, selectedKey, selected, onOpenMenu = open, onSignOut = signOut)
+    CompositionLocalProvider(LocalMenuStacks provides menuStacks) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            if (maxWidth >= WideLayoutBreakpoint) {
+                WideFrame(sidebar = { Sidebar(me, selectedKey, onSelect = tap) }, snackbar = snackbar) {
+                    UpdateBanner(core.updates)
+                    Destination(core, me, selectedKey, selected, onOpenMenu = open, onSignOut = signOut)
+                }
+            } else {
+                PhoneShell(core, me, selectedKey, selected, snackbar, onSelect = open, onTab = tap, onSignOut = signOut)
             }
-        } else {
-            PhoneShell(core, me, selectedKey, selected, snackbar, onSelect = open, onSignOut = signOut)
         }
     }
 }
@@ -356,6 +367,7 @@ private fun PhoneShell(
     selected: Menu?,
     snackbar: SnackbarSpot,
     onSelect: (String) -> Unit,
+    onTab: (String) -> Unit,
     onSignOut: () -> Unit,
 ) {
     val badges by core.badges.collectAsState()
@@ -382,7 +394,7 @@ private fun PhoneShell(
             // 화면이 제목을 올리지 않는 경우('나' 등)에는 메뉴 이름을 쓴다.
             MoonletTopBar(topBar, fallbackTitle = selected?.title ?: "나".takeIf { selectedKey == ME }, fallbackBack = backToAll)
         },
-        bottomBar = { PhoneBar(tabs, activeTab, onSelect) },
+        bottomBar = { PhoneBar(tabs, activeTab, onTab) },
         snackbar = snackbar,
         chrome = chrome,
         background = topBar.background,
