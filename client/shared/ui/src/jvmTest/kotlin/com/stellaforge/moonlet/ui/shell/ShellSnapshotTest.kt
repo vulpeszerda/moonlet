@@ -90,6 +90,8 @@ class ShellSnapshotTest {
         val bars: Boolean = false,
         // 키보드가 열린 채 그린다: 앱 뿌리가 본문을 키보드 위에서 끝내므로 화면 높이를 줄이고 탭 바를 치운다.
         val keyboard: Boolean = false,
+        // 탭 안의 하위 화면(티켓 상세·세션 대화)으로 그린다: 상단 바에 뒤로 가기가 있고 하단 탭 바는 숨는다(LEADER-580).
+        val sub: Boolean = false,
     )
 
     private class Who(val me: Me, val badges: Map<String, Int>)
@@ -107,8 +109,9 @@ class ShellSnapshotTest {
             Shot("all-end", owner, ALL, screen(dir, "all"), scrollToEnd = true),
             Shot("vpn", owner, Menu.VPN, null, title = "VPN"),
             Shot("tf", owner, "tf", screen(dir, "tf")),
-            // 티켓 상세를 조금 내린 상태: 내용이 상단 바 바로 아래·하단 막대 바로 위까지 닿아야 한다(#172 — 스크롤 밖 빈 띠).
-            Shot("tf-ticket", owner, "tf", screen(dir, "tf-ticket"), scrollPx = 330 * DENSITY),
+            // 티켓 상세를 조금 내린 상태: 내용이 상단 바 바로 아래·화면 아래까지 닿아야 한다(#172 — 스크롤 밖 빈 띠).
+            // 탭 안의 하위 화면이라 하단 탭 바는 숨는다(LEADER-580).
+            Shot("tf-ticket", owner, "tf", screen(dir, "tf-ticket"), scrollPx = 330 * DENSITY, sub = true),
             Shot("family-home", family, Menu.HOME, screen(dir, "home.family")),
             Shot("family-todo", family, Menu.CHECKLIST, screen(dir, "checklist")),
             Shot("family-all", family, ALL, screen(dir, "all.family")),
@@ -120,7 +123,7 @@ class ShellSnapshotTest {
             Shot("tf-dark", owner, "tf", screen(dir, "tf"), dark = true),
             Shot("todo-end", owner, Menu.CHECKLIST, screen(dir, "checklist"), scrollToEnd = true),
             Shot("tf-scrolled", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY),
-            Shot("tf-ticket-end", owner, "tf", screen(dir, "tf-ticket"), scrollToEnd = true),
+            Shot("tf-ticket-end", owner, "tf", screen(dir, "tf-ticket"), scrollToEnd = true, sub = true),
             // Claude Code 세션(렌더러 8, 설계 AR-30 11.2): 맨 아래 고정 입력창이 떠 있는 탭 바 위에 온다('그리핀' 탭에서 연 화면, LEADER-455)
             Shot("cc-session", owner, "admin.cc", screen(dir, "admin-cc-session")),
             // 지난 대화를 위로 올려 읽는 중: 입력창이 앱 바와 짝으로 면 + 위 선(#242)
@@ -170,9 +173,10 @@ class ShellSnapshotTest {
             Triple("home", Menu.HOME, "home"), Triple("todo", Menu.CHECKLIST, "checklist"), Triple("tf", "tf", "tf"),
             Triple("all", ALL, "all"), Triple("ticket", "tf", "tf-ticket"),
         )) {
-            for (h in HIDDEN) shots += Shot("edge-$name-$h", owner, menu, screen(dir, json), scrollPx = 120 * DENSITY, hidden = h / 100f, bars = true)
-            shots += Shot("edge-$name-dark-0", owner, menu, screen(dir, json), scrollPx = 120 * DENSITY, hidden = 0f, dark = true, bars = true)
-            shots += Shot("edge-$name-dark-100", owner, menu, screen(dir, json), scrollPx = 120 * DENSITY, hidden = 1f, dark = true, bars = true)
+            val sub = name == "ticket"
+            for (h in HIDDEN) shots += Shot("edge-$name-$h", owner, menu, screen(dir, json), scrollPx = 120 * DENSITY, hidden = h / 100f, bars = true, sub = sub)
+            shots += Shot("edge-$name-dark-0", owner, menu, screen(dir, json), scrollPx = 120 * DENSITY, hidden = 0f, dark = true, bars = true, sub = sub)
+            shots += Shot("edge-$name-dark-100", owner, menu, screen(dir, json), scrollPx = 120 * DENSITY, hidden = 1f, dark = true, bars = true, sub = sub)
         }
         val cc = screen(dir, "admin-cc-session")
         // 그리핀 대화는 지난 대화를 올려 읽는 중(scrollUp, 맨 위에서 160dp 내림)으로 그린다 — 맨 아래면 입력창 뒤가 목록 끝 여백이라
@@ -258,6 +262,7 @@ class ShellSnapshotTest {
             chrome = chrome,
             keyboardUp = shot.keyboard,
             background = topBar.background,
+            tabHome = tabBarShown(!stacked, topBar.onBack != null),
         ) {
             val screen = shot.screen
             if (shot.native != null) {
@@ -277,7 +282,7 @@ class ShellSnapshotTest {
                         loading = false,
                         error = null,
                         onRefresh = {},
-                        onBack = null,
+                        onBack = if (shot.sub) ({}) else null,
                     )
                 }
             }

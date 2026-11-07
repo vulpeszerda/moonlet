@@ -1,5 +1,9 @@
 package com.stellaforge.moonlet.ui.shell
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -148,6 +152,16 @@ internal fun phoneTabs(me: Me, badges: Map<String, Int> = emptyMap()): List<Tab>
 internal fun activeTab(tabs: List<Tab>, selectedKey: String): String =
     if (tabs.any { it.key == selectedKey }) selectedKey else tabs.last().key
 
+/**
+ * 하단 탭 바는 탭의 홈(첫 화면)에서만 보인다(집주인 지시 LEADER-580). 막대에 있는 메뉴([inTab])이고 화면 스택 맨 아래
+ * (상단 바에 뒤로 가기가 없음, [hasBack] 아님)일 때만이다 — 세션 대화·티켓 상세 같은 하위 화면과, '전체'에서 연
+ * 메뉴(VPN·관리·나 등)에서는 숨는다. 뒤로 가서 홈으로 돌아오면 다시 보인다.
+ */
+internal fun tabBarShown(inTab: Boolean, hasBack: Boolean): Boolean = inTab && !hasBack
+
+/** 탭 바가 숨거나 나오는 시간. 화면 전환(SCREEN_ENTER_MS)과 비슷하게 짧게. */
+private const val TabBarMillis = 200
+
 /** 앱을 열면 처음 보는 화면 = 막대 맨 왼쪽 칸: 홈, 없으면 첫 막대 메뉴, 그것도 없으면 첫 메뉴. */
 internal fun startKey(me: Me): String? =
     me.menus.firstOrNull { it.key == Menu.HOME }?.key ?: me.menus.pinned().firstOrNull()?.key ?: me.menus.firstOrNull()?.key
@@ -240,24 +254,42 @@ internal fun PhoneFrame(
     // 화면 바탕(TopBarState.background, 카드 화면은 bg_grouped). 상단 바가 다 숨으면 상태 표시줄 자리에 이 색이 보인다 —
     // bg로 두면 회색 화면 위에 흰 띠가 남는다(DV-489).
     background: Color? = null,
+    // 탭의 홈(첫 화면)인가. 아니면(하위 화면·'전체'에서 연 메뉴) 탭 바를 치운다(집주인 지시 LEADER-580, [tabBarShown]).
+    tabHome: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val safeBottomInset = appSafeInsets.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
+    // 키보드가 올라와 있으면 탭 바를 치운다 — 앱 뿌리가 본문을 키보드 위에서 끝내므로, 두면 키보드 바로 위에 탭 바가
+    // 끼어 입력창을 밀어 올린다(DV-404). 키보드가 내려가면 다시 보인다.
+    // 대화 화면(맨 아래 입력창, chrome.chatScreen)도 치운다 — 입력창과 탭 바가 겹쳐 대화 칸이 좁아진다(DV-411).
+    // 탭의 홈이 아닌 화면도 치운다(LEADER-580). 뒤로 가기는 상단 바·시스템 뒤로로 한다.
+    val chatScreen = chrome?.chatScreen == true
+    val barWanted = !keyboardUp && tabHome && !chatScreen
+    // 화면을 오갈 때는 툭 튀지 않게 짧게 아래로 밀려 들어가고 올라온다. 키보드·대화 화면은 예전처럼 그 자리에서 바로 치운다
+    // (DV-404·DV-411) — 대화 화면은 입력창이 탭 바 높이를 따라 움직이는데, 그동안 맨 아래 따라가기(stick_bottom)가
+    // 배치 도중 스크롤을 다시 걸어 멈춘다(DV-579, ComposerTest.chatScreenHidesTabBarOthersKeepIt). 대화 화면은 화면 전환 애니메이션이 가린다.
+    val barShown by animateFloatAsState(if (barWanted) 1f else 0f, if (keyboardUp || chatScreen) snap() else tween(TabBarMillis), label = "tab-bar")
+    // 탭 바 높이(내비게이션 바 포함). 본문 아래 여백은 Scaffold padding이 아니라 이 높이 × 보이는 정도로 넘긴다 —
+    // 탭 바가 밀려 내려가는 동안 여백도 같이 줄고, 다 숨으면 내비게이션 바 높이만 남는다.
+    var barHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
     Scaffold(
         topBar = {
             Box(Modifier.graphicsLayer { translationY = -size.height * (chrome?.hidden ?: 0f) }) { topBar() }
         },
         bottomBar = {
-            // 키보드가 올라와 있으면 탭 바를 치운다 — 앱 뿌리가 본문을 키보드 위에서 끝내므로, 두면 키보드 바로 위에 탭 바가
-            // 끼어 입력창을 밀어 올린다(DV-404). 키보드가 내려가면 다시 보인다.
-            // 대화 화면(맨 아래 입력창, chrome.chatScreen)도 치운다 — 입력창과 탭 바가 겹쳐 대화 칸이 좁아진다(DV-411).
-            // 그 화면을 떠나면(뒤로·다른 탭) chatScreen이 풀려 다시 보인다. 뒤로 가기는 상단 바·시스템 뒤로로 한다.
-            if (!keyboardUp && chrome?.chatScreen != true) Box(Modifier.graphicsLayer { translationY = size.height * (chrome?.hidden ?: 0f) }) { bottomBar() }
+            if (barShown > 0f) {
+                Box(
+                    Modifier.onSizeChanged { barHeight = with(density) { it.height.toDp() } }
+                        .graphicsLayer { translationY = size.height * maxOf(chrome?.hidden ?: 0f, 1f - barShown) },
+                ) { bottomBar() }
+            }
         },
         containerColor = background ?: MoonletTheme.colors.bg,
         // 탭 바가 없을 때(키보드·대화 화면) 본문 아래 여백 = 내비게이션 바·홈 인디케이터(DV-481).
         contentWindowInsets = appSafeInsets,
     ) { padding ->
-        val barInset = padding.calculateBottomPadding()
+        val barInset = maxOf(barHeight * barShown, safeBottomInset)
         val hidden = chrome?.hidden ?: 0f
         val statusInset = appSafeInsets.only(WindowInsetsSides.Top).asPaddingValues().calculateTopPadding()
         // 본문은 화면 맨 위(상태 표시줄·상단 바 뒤)부터 그린다(DV-494). 상단 바가 가리는 높이(숨는 만큼 줄고, 다 숨어도
@@ -398,6 +430,7 @@ private fun PhoneShell(
         snackbar = snackbar,
         chrome = chrome,
         background = topBar.background,
+        tabHome = tabBarShown(inTab, topBar.onBack != null),
     ) {
         // 업데이트 안내는 스크롤되지 않는 고정 줄이라 상단 바 아래에 두고, 그때 화면은 상단 바 몫을 다시 띄우지 않는다(DV-494).
         val update by core.updates.state.collectAsState()
