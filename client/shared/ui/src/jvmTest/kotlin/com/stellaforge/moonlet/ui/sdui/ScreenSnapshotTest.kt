@@ -88,6 +88,7 @@ class ScreenSnapshotTest {
             // 서버 응답 전 뼈대(AR-15): 이 화면을 한 번 받은 뒤 저장되는 모양 그대로.
             File(out, "$name.skeleton.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, skeleton = skeletonOf(screen))))
             drawGriffin(out, name, screen, element)
+            drawSearch(out, name, screen, element)
         }
         File(out, "_skeleton.dark.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, ThemeMode.DARK, skeleton = DEFAULT_SKELETON)))
     }
@@ -142,6 +143,26 @@ class ScreenSnapshotTest {
         }
     }
 
+    /**
+     * 화면 search(렌더러 15, DV-570) — 거르기 칸을 연 모습(키보드 열림 높이). 찾는 말은 첫 filter 글의 첫 낱말:
+     *   <이름>.search.[dark.]phone.png · <이름>.search.desktop.png(데스크톱 폭) · <이름>.search.none.phone.png(맞는 것 없음)
+     */
+    private fun drawSearch(out: File, name: String, screen: UiScreen, element: JsonElement) {
+        if (screen.search == null) return
+        val query = firstFilter(element)?.split(' ')?.firstOrNull().orEmpty()
+        for ((suffix, mode) in listOf("dark." to ThemeMode.DARK, "" to ThemeMode.LIGHT)) {
+            File(out, "$name.search.${suffix}phone.png").writeBytes(png(draw(screen, IME_HEIGHT, mode, search = ScreenSearchState(true, query))))
+        }
+        File(out, "$name.search.desktop.png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, search = ScreenSearchState(true, query), widthDp = DESKTOP_WIDTH)))
+        File(out, "$name.search.none.phone.png").writeBytes(png(draw(screen, IME_HEIGHT, search = ScreenSearchState(true, "없는말"))))
+    }
+
+    private fun firstFilter(node: JsonElement): String? = when (node) {
+        is JsonObject -> node.str("filter") ?: node.values.firstNotNullOfOrNull { firstFilter(it) }
+        is JsonArray -> node.firstNotNullOfOrNull { firstFilter(it) }
+        else -> null
+    }
+
     private fun sheetOverlay(sheet: JsonObject): Pair<String, @Composable (RenderScope) -> Unit> =
         sheet.str("title").orEmpty() to { scope -> SheetBody(sheet, scope) }
 
@@ -175,9 +196,10 @@ class ScreenSnapshotTest {
         form: Map<String, JsonElement> = emptyMap(),
         focus: Boolean = false,
         widthDp: Int = WIDTH,
+        search: ScreenSearchState? = null,
     ): Image {
         val scene = ImageComposeScene(widthDp * DENSITY, heightDp * DENSITY, Density(DENSITY.toFloat())) {
-            MoonletTheme(mode, textScale) { Phone(screen, skeleton, overlay, form) }
+            MoonletTheme(mode, textScale) { Phone(screen, skeleton, overlay, form, search) }
         }
         try {
             // 상단 바 제목은 첫 프레임의 효과(DisposableEffect)로 채워지니 한 번 더 그린다.
@@ -204,6 +226,7 @@ class ScreenSnapshotTest {
         skeleton: List<String>,
         overlay: Pair<String, @Composable (RenderScope) -> Unit>? = null,
         form: Map<String, JsonElement> = emptyMap(),
+        search: ScreenSearchState? = null,
     ) {
         val route = screen?.route ?: "skeleton/sample"
         val entry = remember {
@@ -226,6 +249,7 @@ class ScreenSnapshotTest {
                         error = null,
                         onRefresh = {},
                         onBack = if (sub) ({}) else null,
+                        search = search ?: entry.search,
                     )
                 }
             }

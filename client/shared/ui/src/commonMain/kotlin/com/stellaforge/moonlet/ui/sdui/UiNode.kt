@@ -134,6 +134,9 @@ internal class RenderScope(
  */
 @Composable
 internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = Modifier) {
+    // 화면 search(렌더러 15): 거르는 동안 filter가 맞지 않는 노드는 그리지 않는다
+    val words = LocalFilterWords.current
+    if (words.isNotEmpty() && node.filterMatch(words) == false) return
     // 글 고르기(DV-469): 화면 본문은 SelectionContainer 안에서 그린다. 누르는 노드·입력 노드는 고르기에서 빼
     // 누르기·길게 누르기(번호 복사 long_click 등)가 고르기와 부딪히지 않게 한다.
     if (node.pressable) DisableSelection { UiNodeContent(node, scope, modifier) } else UiNodeContent(node, scope, modifier)

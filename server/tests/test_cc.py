@@ -95,11 +95,17 @@ def test_screens_with_engine_data(client):
     assert [(n["label"], n["tone"]) for n in walk(repos[1]["trailing"]) if n.get("type") == "status"] == [("실행 1", "live"), ("질문 1", "human")]
     r1 = _screen(client, owner, "admin.cc/repo", {"r": "1"}).json()
     assert r1["title"] == "moonlet" and r1["subtitle"] == "/Users/stella/workspace/moonlet"
-    assert r1["body"][0]["label"] == "새 세션" and r1["body"][0]["action"] == {"type": "navigate", "route": "admin.cc/new", "params": {"r": "1"}}
-    sched = r1["body"][3]["children"][0]  # 예약 작업 한 줄(DV-544) — 이 레포의 예약 2개, 가까운 것은 일시정지 아닌 것
+    # DV-570: [+ 새 세션]은 떠 있는 버튼(맨 위 버튼 대신), 왼쪽 아래 거르기
+    assert r1["fab"]["label"] == "새 세션" and r1["fab"]["action"] == {"type": "navigate", "route": "admin.cc/new", "params": {"r": "1"}}
+    assert r1["search"] == {"placeholder": "세션 필터링"} and not any(n.get("label") == "새 세션" for n in walk({"body": r1["body"]}))
+    sched = r1["body"][2]["children"][0]  # 예약 작업 한 줄(DV-544) — 이 레포의 예약 2개, 가까운 것은 일시정지 아닌 것
     assert sched["headline"] == "예약 작업" and sched["action"] == {"type": "navigate", "route": "admin.cc/schedules", "params": {"r": "1"}}
     assert sched["supporting"] == "2개 · 다음 11/8 09:00 아침 커밋 요약"
-    rows = r1["body"][2]["children"] + r1["body"][4]["children"]  # 열린 세션 카드 + 접힌 보관함
+    assert "filter" not in sched  # 거르는 동안 세션이 아닌 줄은 숨는다
+    rows = r1["body"][1]["children"] + r1["body"][3]["children"]  # 열린 세션 카드 + 접힌 보관함
+    # 거르기 글: 제목 · 레포 · 브랜치 · 모델(DV-570)
+    assert rows[0]["filter"].startswith("체크리스트 정렬이 이상해, 고쳐 줘 moonlet") and "opus" in rows[0]["filter"]
+    assert "filter" not in rows[2]
     assert [n["headline"] for n in rows] == ["체크리스트 정렬이 이상해, 고쳐 줘", "README 첫 줄 읽어 줘", "보관함"]
     assert rows[0]["supporting"].startswith("opus · 컨텍스트 63% · worktree · ")
     assert rows[1]["supporting"].startswith("기본 모델 · 컨텍스트 17% · ")
@@ -632,6 +638,7 @@ def test_openrouter_chat_screens(client):
     rows = [n for n in walk(chats) if n.get("type") == "list_item" and (n.get("action") or {}).get("route") == "admin.cc/session"]
     assert [r["headline"] for r in rows] == ["제주 2박 3일 일정 짜 줘"]
     assert rows[0]["supporting"].startswith("gpt-4o-mini · $0.012")
+    assert chats["fab"]["label"] == "새 대화" and chats["search"] and "gpt-4o-mini" in rows[0]["filter"]  # DV-570
     assert "제주 2박 3일 일정 짜 줘" not in str(_screen(client, owner, "admin.cc/repo", {"r": "1"}).json())
     # backend 표를 모르는 옛 엔진이면 줄이 없다(표에 있는 것만)
     client.app.state.cc = FakeEngine(backends=EngineError("not_found", "없음", 404))
