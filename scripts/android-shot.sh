@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# 실제 Android 에뮬레이터 화면 찍기: 디버그 APK → 시험 서버 → 창 없는(headless) 에뮬레이터 → 화면 열기 → (키보드 열기) → 스크린샷.
+# JVM 그림(ui-snapshot.sh)은 키보드 높이(IME inset)를 흉내 낼 뿐이라, 레이아웃·키보드·여백을 바꾸면 이걸로도 본다(LEADER-589·591).
+#
+#   scripts/android-shot.sh [--ime] [--dark] [--no-build] <출력 폴더> <이름>=<화면>[@<누를 것>,…] …
+#     <화면>     앱 안 링크 moonlet://<화면>, 예: admin.cc/session?s=3
+#     @<누를 것> 화면을 연 뒤 차례로 누를 글자 또는 접근성 설명(예: @찾기 — 세션 목록 거르기 칸 펼치기)
+#     --ime      다 누른 뒤 화면의 첫 입력칸을 눌러 키보드를 열고 찍는다
+#     --dark     다크 모드로 찍는다
+#     --no-build 이미 만든 APK(client/apps/android/build/outputs/apk/debug/)를 그대로 쓴다
+#   → <출력>/<이름>.png (1080×2400, AVD moonlet_pixel)
+#
+# 예: scripts/android-shot.sh --ime /tmp/shot cc-chat='admin.cc/session?s=3' cc-filter='admin.cc/repo?r=1@찾기'
+#
+# 시험 서버(scripts/android-shot-server.py)는 개발용 로그인을 켜고 그리핀 화면에 가짜 세션 엔진(server/tests/cc_fixtures.py)을 쓴다.
+# 운영 서버·운영 DB·server/.env·client/local.properties를 쓰지 않는다. 에뮬레이터는 -read-only로 띄워 AVD 상태를 바꾸지 않고,
+# 사람이 띄운 에뮬레이터와 겹치지 않게 다른 포트(5584)를 쓴다. 끝나면 서버·에뮬레이터를 끈다.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+IME=0 DARK=0 BUILD=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --ime) IME=1 ;;
+        --dark) DARK=1 ;;
+        --no-build) BUILD=0 ;;
+        *) break ;;
+    esac
+    shift
+done
+OUT_ARG="${1:?사용법: $0 [--ime] [--dark] [--no-build] <출력 폴더> <이름>=<화면>[@<누를 것>,…] …}"
+shift
+[ $# -gt 0 ] || { echo "찍을 화면이 없어요(<이름>=<화면>)" >&2; exit 2; }
+mkdir -p "$OUT_ARG"
+OUT="$(cd "$OUT_ARG" && pwd)"
+
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+if [ ! -x "${JAVA_HOME:-}/bin/java" ] && [ -d /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home ]; then
+    export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+fi
+ADB="$ANDROID_HOME/platform-tools/adb"
+EMU="$ANDROID_HOME/emulator/emulator"
+AVD="${MOONLET_AVD:-moonlet_pixel}"
+EPORT=5584
+SERIAL="emulator-$EPORT"
+SPORT=8791
+OWNER="owner@moonlet.test"
+PKG=com.stellaforge.moonlet
+TMP="$(mktemp -d /tmp/android-shot.XXXXXX)"
+a() { "$ADB" -s "$SERIAL" "$@"; }
+
+cleanup() {
+    "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
+    [ -n "${EMU_PID:-}" ] && kill "$EMU_PID" 2>/dev/null || true
+    [ -n "${SRV_PID:-}" ] && kill "$SRV_PID" 2>/dev/null || true
+    wait 2>/dev/null || true
+}
+trap cleanup EXIT
+
+# 화면 요소 찾기: uiautomator 덤프에서 글자·접근성 설명이 같은(또는 class가 같은) 첫 요소의 가운데 좌표
+find_xy() {
+    a exec-out uiautomator dump /dev/tty 2>/dev/null | python3 -c '
+import re, sys, xml.etree.ElementTree as ET
+want = sys.argv[1]
+raw = sys.stdin.read()
+raw = raw[raw.find("<?xml"):raw.rfind(">") + 1]
+for n in ET.fromstring(raw).iter("node"):
+    if want in (n.get("text"), n.get("content-desc"), n.get("class")):
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+' "$1"
+}
+wait_xy() {  # 나타날 때까지 최대 $2초
+    local xy="" i
+    for ((i = 0; i < ${2:-30}; i++)); do
+        xy="$(find_xy "$1" || true)"
+        [ -n "$xy" ] && { echo "$xy"; return 0; }
+        sleep 1
+    done
+    echo "화면에서 '$1'을(를) 못 찾음" >&2
+    a exec-out screencap -p > "$OUT/_not-found.png" || true
+    return 1
+}
+tap() { local xy; xy="$(wait_xy "$1" "${2:-30}")"; a shell input tap $xy; }
+wait_ime() {  # 키보드가 떠서 다 올라올 때까지(화면이 inset을 받을 시간 2초 포함)
+    local i
+    for ((i = 0; i < 15; i++)); do
+        a shell dumpsys input_method | grep -q "mInputShown=true" && { sleep 2; return 0; }
+        sleep 1
+    done
+    return 1
+}
+
+APK="$ROOT/client/apps/android/build/outputs/apk/debug/android-debug.apk"
+if [ "$BUILD" = 1 ]; then
+    echo "==> 1/5 디버그 APK(서버 = 에뮬레이터에서 본 이 맥 10.0.2.2:$SPORT)"
+    (cd "$ROOT/client" && ./gradlew -q :apps:android:assembleDebug \
+        -Pmoonlet.apiBaseUrl.android="http://10.0.2.2:$SPORT" -Pmoonlet.lanApiBaseUrl=)
+fi
+[ -f "$APK" ] || APK="$(ls "$ROOT"/client/apps/android/build/outputs/apk/debug/*.apk | head -1)"
+
+echo "==> 2/5 시험 서버(127.0.0.1:$SPORT, 임시 폴더 $TMP)"
+(cd "$ROOT/server" && exec uv run python ../scripts/android-shot-server.py "$TMP/server" "$SPORT" "$OWNER") > "$TMP/server.log" 2>&1 &
+SRV_PID=$!
+for i in $(seq 60); do curl -sf "http://127.0.0.1:$SPORT/health" >/dev/null && break; sleep 1; done
+curl -sf "http://127.0.0.1:$SPORT/health" >/dev/null || { cat "$TMP/server.log" >&2; echo "시험 서버가 안 뜸" >&2; exit 1; }
+
+echo "==> 3/5 에뮬레이터($AVD, 창 없음, -read-only)"
+"$EMU" -avd "$AVD" -port "$EPORT" -no-window -no-audio -no-boot-anim -no-snapshot -read-only -gpu swiftshader_indirect \
+    > "$TMP/emulator.log" 2>&1 &
+EMU_PID=$!
+timeout_at=$((SECONDS + 300))
+until [ "$(a shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+    [ $SECONDS -lt $timeout_at ] && kill -0 "$EMU_PID" 2>/dev/null || { tail -20 "$TMP/emulator.log" >&2; echo "에뮬레이터 부팅 실패" >&2; exit 1; }
+    sleep 3
+done
+a shell settings put global window_animation_scale 0
+a shell settings put global transition_animation_scale 0
+a shell settings put global animator_duration_scale 0
+a shell cmd uimode night "$([ "$DARK" = 1 ] && echo yes || echo no)" >/dev/null
+
+echo "==> 4/5 설치·개발용 로그인($OWNER)"
+# AVD에 서명이 다른 배포본이 깔려 있을 수 있다 — -read-only라 지워도 AVD에는 남지 않는다
+a uninstall "$PKG" >/dev/null 2>&1 || true
+a install "$APK" >/dev/null
+a shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS  # 권한 묻기 창이 화면을 가리지 않게
+a shell am start -W -n "$PKG/$PKG.android.MainActivity" >/dev/null
+wait_xy "이메일로 로그인" 90 >/dev/null
+tap android.widget.EditText
+wait_ime
+# 키보드가 뜨는 동안 친 글자가 섞이지 않게 칸을 비우고 치고, 들어간 값을 확인한다
+a shell input keycombination 113 29  # Ctrl+A
+a shell input keyevent KEYCODE_DEL
+a shell input text "$OWNER"
+sleep 1
+got="$(a exec-out uiautomator dump /dev/tty 2>/dev/null | grep -o "text=\"[^\"]*@[^\"]*\"" | head -1)"
+[ "$got" = "text=\"$OWNER\"" ] || { echo "이메일 칸 값이 다름: $got" >&2; exit 1; }
+tap "이메일로 로그인"
+for i in $(seq 30); do [ -z "$(find_xy "이메일로 로그인" || true)" ] && break; sleep 1; done
+[ -z "$(find_xy "이메일로 로그인" || true)" ] || { a exec-out screencap -p > "$OUT/_login.png"; echo "로그인 실패(화면: $OUT/_login.png)" >&2; exit 1; }
+
+echo "==> 5/5 화면 찍기"
+for spec in "$@"; do
+    name="${spec%%=*}"
+    rest="${spec#*=}"
+    route="${rest%%@*}"
+    taps=""
+    [ "$rest" != "$route" ] && taps="${rest#*@}"
+    a shell am start -W -a android.intent.action.VIEW -d "\"moonlet://$route\"" "$PKG" >/dev/null
+    sleep 3
+    if [ -n "$taps" ]; then
+        IFS=',' read -r -a list <<< "$taps"
+        for t in "${list[@]}"; do tap "$t"; sleep 1; done
+    fi
+    if [ "$IME" = 1 ]; then
+        tap android.widget.EditText
+        wait_ime || { echo "$name: 키보드가 안 열림" >&2; exit 1; }
+    fi
+    a exec-out screencap -p > "$OUT/$name.png"
+    echo "$OUT/$name.png"
+    [ "$IME" = 1 ] && a shell input keyevent KEYCODE_BACK && sleep 1
+done
