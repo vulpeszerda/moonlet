@@ -34,7 +34,7 @@ from ... import claude_quota
 from ... import tf as tfcore
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic
 from ..compat import CHAT_RENDERER, COMPOSER_RENDERER, LINK_RENDERER, RICH_RENDERER, SHEET_RENDERER
-from ..markdown import blocks, inline, inline_links
+from ..markdown import blocks, code_copy_text, inline, inline_links
 from ..nodes import (
     avatar, back, button, call, card, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_badge, icon_button,
     icon_item, image, image_picker, list_item, navigate, open_menu, open_url,
@@ -1437,6 +1437,17 @@ def answer_tools(answer: str) -> dict:
                spacing="none")
 
 
+def only_copyable_code(answer: str) -> bool:
+    """답이 펜스 코드 블록 하나뿐이고 그 블록에 [코드 복사]가 붙으면 True — [답 복사]는 같은 것을 또 복사한다(issue #358)."""
+    lines = answer.strip().split("\n")
+    if len(lines) < 2 or not lines[0].strip().startswith("```") or not lines[-1].strip().startswith("```"):
+        return False
+    code = lines[1:-1]
+    if any(ln.strip().startswith("```") for ln in code):
+        return False
+    return code_copy_text(lines[0].strip()[3:].strip(), code) is not None
+
+
 def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: dict | None = None) -> list[dict]:
     """렌더러 12 지난 대화(옛것 위) → 노드. 순수 함수.
     이름 줄 없이 자리·바탕으로 말한 사람을 가른다(내 말 = 오른쪽 어두운 말풍선, Claude = 바탕 없는 본문).
@@ -1452,9 +1463,9 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
             pending.clear()
 
     def flush_answer(show: bool = True):
-        """[복사]는 끝난 턴의 답에만 — 아직 도는 턴은 답이 다 오지 않았다."""
-        if answer and show:
-            out.append(answer_tools("\n\n".join(answer)))
+        """[복사]는 끝난 턴의 답에만 — 아직 도는 턴은 답이 다 오지 않았다. 코드 블록 하나뿐인 답은 블록 안 [코드 복사]로 충분."""
+        if answer and show and not only_copyable_code(joined := "\n\n".join(answer)):
+            out.append(answer_tools(joined))
         answer.clear()
 
     for ev in events:

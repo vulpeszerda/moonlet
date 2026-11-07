@@ -349,6 +349,16 @@ def test_chat12_follows_claude_app(client):
     one = chat([{"kind": "tool", "at": t0, "data": {"name": "Bash", "summary": "ls -la"}}])
     assert one[0]["title"] == "실행됨 명령어 ls -la"
 
+    def copies(answer: str) -> list[str]:  # 끝난 턴 한 번의 복사 아이콘 이름들(issue #358)
+        out = chat([{"kind": "text", "at": t0, "data": {"text": answer}}, {"kind": "turn_end", "at": t0 + 1, "data": {"status": "ok"}}])
+        return [n["description"] for n in walk({"body": out}) if n.get("name") == "content_copy"]
+    assert copies("```\ntotal 8\ndrwxr-xr-x  2 me  staff\n```") == ["코드 복사"]  # 코드 블록 하나뿐 → [답 복사] 없음
+    assert copies("  ```bash\n$ ls\na.txt\n```\n") == ["코드 복사"]
+    assert copies("파일 목록이에요.\n```\na.txt\n```") == ["코드 복사", "답 복사"]  # 글+코드 → 둘 다
+    assert copies("```\na\n```\n```\nb\n```") == ["코드 복사", "코드 복사", "답 복사"]  # 블록 둘
+    assert copies("```\nsrc\n└── a.py\n```") == ["답 복사"]  # 트리 그림은 [코드 복사]가 없으니 [답 복사]를 둔다
+    assert copies("```\n\n```") == ["답 복사"]
+
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
     s3 = _screen(client, owner, "admin.cc/session", {"s": "3"}, "12").json()
