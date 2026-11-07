@@ -15,19 +15,21 @@ REPOS = [
 ]
 
 
-def _s(sid, title, status, last, ago, repo=1, workspace="none", branch=None, model=None, effort=None, used=None, asks=0):
+def _s(sid, title, status, last, ago, repo=1, workspace="none", branch=None, model=None, effort=None, used=None, asks=0,
+       unread=False, failed=False):
     return {"id": sid, "repo_id": repo, "repo_name": REPOS[repo - 1]["name"], "repo_path": REPOS[repo - 1]["path"],
             "title": title, "status": status, "workspace": workspace,
             "worktree_path": f"/Users/stella/srv/moonlet/worktrees/moonlet/{sid}" if workspace == "worktree" else None, "branch": branch,
             "model": model, "effort": effort, "last_line": last, "pending": 0, "created_at": NOW - ago - 600, "updated_at": NOW - ago,
             # 엔진 요약(DV-432): 열린 질문 수 · 마지막 턴 컨텍스트(목록의 '컨텍스트 N%')
-            "asks": asks, "context_tokens": used, "context_window": used and 200000}
+            "asks": asks, "context_tokens": used, "context_window": used and 200000,
+            "unread": unread, "failed": failed}  # 목록 아이콘(LEADER-581)
 
 
 SESSIONS = [
     _s(3, "체크리스트 정렬이 이상해, 고쳐 줘", "running", "정렬 함수를 찾았어요", 20, workspace="worktree", branch="moonlet/3",
        model="opus", effort="medium", used=74000),
-    _s(2, "README 첫 줄 읽어 줘", "idle", "README 첫 줄은 ‘# Moonlet — 작업 가이드’예요", 1800, used=166000, asks=1),
+    _s(2, "README 첫 줄 읽어 줘", "idle", "README 첫 줄은 ‘# Moonlet — 작업 가이드’예요", 1800, used=166000, asks=1, unread=True),
     _s(4, "이미지 생성 로그 정리", "interrupted", "", 7200, repo=2, asks=2),
     _s(5, "이미지 썸네일 크기 맞춰 줘", "queued", "", 3600 * 3, repo=2),  # 대기 중: 지금 턴 카드가 없다(issue #234)
     _s(1, "서버 시험 돌려 줘", "closed", "250개 모두 통과했어요", 86400 * 2),
@@ -469,6 +471,14 @@ class FakeEngine:
         gap = cron.min_gap_minutes(raw, PREVIEW_FROM)
         return {"cron": raw, "when": cron.describe(raw), "next": [d.timestamp() for d in cron.upcoming(raw, PREVIEW_FROM, n)],
                 "min_gap": gap, "frequent": gap is not None and gap < 30}
+
+    def rename(self, sid, title):
+        self._go("rename", sid, title)
+        return {**self.session(sid)["session"], "title": title}
+
+    def seen(self, sid):
+        self._go("seen", sid)
+        return True
 
     def set_options(self, sid, fields):
         self._go("set_options", sid, fields)

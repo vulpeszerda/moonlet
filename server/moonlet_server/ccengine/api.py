@@ -106,6 +106,10 @@ class OptionsIn(BaseModel):
     system_prompt: str | None = Field(default=None, max_length=20000)  # openrouter만
 
 
+class TitleIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)  # 엔진이 공백을 줄이고 40자로 자른다
+
+
 class CloseIn(BaseModel):
     worktree: str = Field(default="keep", pattern="^(keep|remove)$")  # 보관 때 worktree를 남길지 지울지(DV-437)
 
@@ -282,6 +286,17 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     def set_options(request: Request, sid: int, body: OptionsIn):
         return {"session": eng(request).set_options(sid, body.model_dump(exclude_unset=True))}
 
+    @app.put("/v1/sessions/{sid}/title")
+    def set_title(request: Request, sid: int, body: TitleIn):
+        """앱 [⋮] '제목 바꾸기'(LEADER-581). 세션 워커는 같은 rename을 /v1/hook/rename으로."""
+        return {"session": eng(request).rename(sid, body.title, "집주인이")}
+
+    @app.post("/v1/sessions/{sid}/seen")
+    def seen(request: Request, sid: int):
+        """집주인이 대화를 열었다 → 안 읽음을 지운다(LEADER-581). changed: 안 읽음이었나."""
+        eng(request)._session(sid)
+        return {"changed": eng(request).store.clear_unread(sid)}
+
     @app.post("/v1/sessions/{sid}/messages")
     async def message(request: Request, sid: int, body: MessageIn):
         return {"queued": eng(request).send_message(sid, body.text, body.files)}
@@ -435,6 +450,10 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.post("/v1/hook/spawn")
     async def hook_spawn(request: Request, body: SkillIn):
         return eng(request).spawn(body.session, body.turn, body.prompt, body.title)
+
+    @app.post("/v1/hook/rename")
+    async def hook_rename(request: Request, body: SkillIn):
+        return eng(request).rename_self(body.session, body.turn, body.title)
 
     @app.post("/v1/hook/schedule")
     async def hook_schedule(request: Request, body: SkillIn):

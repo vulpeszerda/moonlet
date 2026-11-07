@@ -146,6 +146,7 @@ class ScreenSnapshotTest {
     /**
      * 화면 search(렌더러 15, DV-570) — 거르기 칸을 연 모습(키보드 열림 높이). 찾는 말은 첫 filter 글의 첫 낱말:
      *   <이름>.search.[dark.]phone.png · <이름>.search.desktop.png(데스크톱 폭) · <이름>.search.none.phone.png(맞는 것 없음)
+     *   · <이름>.list.desktop.png(거르기 전 목록을 데스크톱 폭으로)
      */
     private fun drawSearch(out: File, name: String, screen: UiScreen, element: JsonElement) {
         if (screen.search == null) return
@@ -154,6 +155,7 @@ class ScreenSnapshotTest {
             File(out, "$name.search.${suffix}phone.png").writeBytes(png(draw(screen, IME_HEIGHT, mode, search = ScreenSearchState(true, query))))
         }
         File(out, "$name.search.desktop.png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, search = ScreenSearchState(true, query), widthDp = DESKTOP_WIDTH)))
+        File(out, "$name.list.desktop.png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, widthDp = DESKTOP_WIDTH)))  // 거르기 전 목록(LEADER-581)
         File(out, "$name.search.none.phone.png").writeBytes(png(draw(screen, IME_HEIGHT, search = ScreenSearchState(true, "없는말"))))
     }
 

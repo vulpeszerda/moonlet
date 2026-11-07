@@ -811,7 +811,7 @@ def test_argv_default_order_and_context(cfg, monkeypatch):
     assert "그리핀" in ctx and "mcp__moonlet__ask_choice" in ctx and "moonlet-files" in ctx  # CHOICE_NOTE가 옮겨 옴
     assert (worker.PACKAGE_DIR / ".claude-plugin/plugin.json").is_file()
     skills = sorted(p.parent.name for p in (worker.PACKAGE_DIR / "skills").glob("*/SKILL.md"))
-    assert skills == ["griffin-tf", "moonlet-files", "moonlet-schedule", "moonlet-sessions", "moonlet-spawn"]
+    assert skills == ["griffin-tf", "moonlet-files", "moonlet-rename", "moonlet-schedule", "moonlet-sessions", "moonlet-spawn"]
     assert "mcp__moonlet_tf__" in ctx and "taskforce" in ctx  # 셸 대신 tf 도구(AR-32)
     assert _all(e._argv(_sess(), resume=True), "--resume") == ["moonlet-1"]
 
@@ -912,6 +912,38 @@ def test_skill_spawn_and_read_sessions(eng, repo, tmp_path):
     eng.engine._spawned.extend([time.monotonic()] * 10)
     code, out = _cc(eng, sid, "spawn --prompt 또")
     assert code == 1 and out["error"] == "rate_limited"
+
+
+def test_rename_and_unread(eng, repo, tmp_path):
+    """LEADER-581: 앱(PUT title)과 세션 워커(moonlet-rename)가 같은 rename을 쓴다. 턴이 잘 끝나면 안 읽음, 열면(seen) 지워지고,
+    에러로 끝난 턴은 안 읽음이 아니라 failed. 제목만 바꾸면 목록 순서(updated_at)가 그대로다."""
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text 시작"})["session"]["id"]
+    eng.wait_idle(sid)
+    s = eng.session(sid)["session"]
+    assert s["unread"] is True and s["failed"] is False
+    assert eng.post(f"/v1/sessions/{sid}/seen") == {"changed": True}
+    assert eng.post(f"/v1/sessions/{sid}/seen") == {"changed": False}
+    assert eng.session(sid)["session"]["unread"] is False
+    before = eng.session(sid)["session"]["updated_at"]
+    r = eng.http.put(f"/v1/sessions/{sid}/title", json={"title": "  로그인   오류 고치기 "})
+    assert r.status_code == 200 and r.json()["session"]["title"] == "로그인 오류 고치기"
+    assert eng.session(sid)["session"]["updated_at"] == before
+    assert eng.events(sid)[-1]["data"]["text"] == "집주인이 제목을 '로그인 오류 고치기'(으)로 바꿨어요"
+    assert eng.http.put(f"/v1/sessions/{sid}/title", json={"title": "   "}).json()["error"] == "empty"
+    code, out = _cc(eng, sid, "rename '이슈 #42 고치기'")
+    assert code == 0 and out["session"] == {"id": sid, "title": "이슈 #42 고치기"}
+    assert any(e["data"].get("text") == "Claude가 제목을 '이슈 #42 고치기'(으)로 바꿨어요" for e in eng.events(sid))
+    # 훅 토큰은 지금 도는 턴에서만 — 끝난 턴 번호로는 못 바꾼다(서버 토큰으로는 훅 API 자체가 막힘)
+    assert eng.http.post("/v1/hook/rename", json={"session": sid, "turn": 1, "title": "x"}).status_code == 403
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#error"})
+    eng.wait_idle(sid)
+    eng.post(f"/v1/sessions/{sid}/seen")
+    s = eng.session(sid)["session"]
+    assert s["failed"] is True and s["unread"] is False
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#text 다시"})
+    eng.wait_idle(sid)
+    s = eng.session(sid)["session"]
+    assert s["failed"] is False and s["unread"] is True
 
 
 def _on_loop(eng, fn, *args):

@@ -107,9 +107,11 @@ def test_screens_with_engine_data(client):
     assert rows[0]["filter"].startswith("체크리스트 정렬이 이상해, 고쳐 줘 moonlet") and "opus" in rows[0]["filter"]
     assert "filter" not in rows[2]
     assert [n["headline"] for n in rows] == ["체크리스트 정렬이 이상해, 고쳐 줘", "README 첫 줄 읽어 줘", "보관함"]
-    assert rows[0]["supporting"].startswith("opus · 컨텍스트 63% · worktree · ")
-    assert rows[1]["supporting"].startswith("기본 모델 · 컨텍스트 17% · ")
-    assert [n["label"] for n in walk(rows[1]["trailing"]) if n.get("type") == "status"] == ["질문 대기"]
+    # LEADER-581: 상태는 왼쪽 아이콘 4종뿐 — 모델·컨텍스트·질문 대기 같은 상태 글은 목록에 없다
+    assert rows[0]["supporting"].startswith("worktree · ") and "opus" not in rows[0]["supporting"]
+    assert "컨텍스트" not in str(r1) and "모델" not in rows[1]["supporting"]
+    assert [(n["leading"]["name"], n["leading"]["description"]) for n in rows[:2]] == [("autorenew", "진행 중"), ("dot_small", "끝남 · 안 읽음")]
+    assert not [n for n in walk(rows[1]["trailing"]) if n.get("type") == "status"]
     assert rows[2]["action"] == {"type": "navigate", "route": "admin.cc/archive", "params": {"r": "1"}}
     # DV-484: 밀어 보관 — 답을 만드는 중(세션 3)인 줄은 밀 수 없고(⋮로만), 질문 대기 줄은 확인 없이 보관 + [되돌리기]
     assert "swipe" not in rows[0]
@@ -121,7 +123,8 @@ def test_screens_with_engine_data(client):
     menu = next(n for n in walk(rows[0]["trailing"]) if n.get("type") == "icon_button")["action"]  # 렌더러 12: [⋮] = 바텀시트
     assert menu["type"] == "sheet" and menu["title"] == "체크리스트 정렬이 이상해, 고쳐 줘"
     acts = [n["action"] for n in walk({"body": menu["body"]}) if n.get("type") == "list_item"]
-    assert acts[1] == {"type": "navigate", "route": "admin.cc/close", "params": {"s": "3", "from": "list"}}
+    assert acts[0] == {"type": "navigate", "route": "admin.cc/rename", "params": {"s": "3"}}  # 제목 바꾸기(LEADER-581)
+    assert acts[2] == {"type": "navigate", "route": "admin.cc/close", "params": {"s": "3", "from": "list"}}
     r1_11 = _screen11(client, owner, "admin.cc/repo", {"r": "1"}).json()  # 11 이하: [⋮] = 메뉴 화면
     assert next(n for n in walk(r1_11) if n.get("type") == "icon_button")["action"]["route"] == "admin.cc/menu"
     assert [n["headline"] for n in walk(_screen(client, owner, "admin.cc/archive", {"r": "2"}).json())
@@ -208,6 +211,29 @@ def test_screens_with_engine_data(client):
     r = action(client, owner, "admin.cc/new", "start", form={"repo": "1", "text": "README 읽어 줘"})
     assert r.json()["effects"] == [{"type": "back"}, {"type": "navigate", "route": "admin.cc/session", "params": {"s": "9"}}]
     assert ("create_session", 1, "README 읽어 줘", []) in fake.calls
+
+
+def test_list_state_icons_and_rename(client):
+    """LEADER-581: 엔진 상태 → 목록 아이콘 4종, [⋮] 제목 바꾸기, 대화를 열면 안 읽음을 지운다."""
+    from moonlet_server.ui.screens.cc import list_state
+    base = {"unread": False, "failed": False}
+    cases = [({"status": "running"}, "running"), ({"status": "queued"}, "running"),
+             ({"status": "running", "answered": True, "asks": 1}, "running"),
+             ({"status": "interrupted"}, "error"), ({"status": "idle", "failed": True, "unread": True}, "error"),
+             ({"status": "idle", "unread": True}, "unread"), ({"status": "closed", "unread": True}, "unread"),
+             ({"status": "idle", "asks": 1}, "done"), ({"status": "closed"}, "done")]
+    assert [list_state(base | s) for s, _ in cases] == [want for _, want in cases]
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    page = _screen(client, owner, "admin.cc/rename", {"s": "2"}).json()
+    field = next(n for n in walk(page) if n.get("type") == "text_field")
+    assert page["title"] == "제목 바꾸기" and field["value"] == "README 첫 줄 읽어 줘" and field["submit"]["name"] == "rename"
+    eff = action(client, owner, "admin.cc/rename", "rename", params={"s": "2"}, form={"title": "README 보기"}).json()["effects"]
+    assert eff[0]["type"] == "back" and eff[1]["message"] == "제목을 바꿨어요" and ("rename", 2, "README 보기") in fake.calls
+    # 안 읽은 세션(2)을 열면 seen, 이미 본 세션(1)은 부르지 않는다
+    _screen(client, owner, "admin.cc/session", {"s": "2"})
+    _screen(client, owner, "admin.cc/session", {"s": "1"})
+    assert [c for c in fake.calls if c[0] == "seen"] == [("seen", 2)]
 
 
 def test_p2_permission_choice_options_and_quota(client, monkeypatch):
@@ -637,7 +663,7 @@ def test_openrouter_chat_screens(client):
     chats = _screen(client, owner, "admin.cc/repo", {"b": "openrouter"}).json()
     rows = [n for n in walk(chats) if n.get("type") == "list_item" and (n.get("action") or {}).get("route") == "admin.cc/session"]
     assert [r["headline"] for r in rows] == ["제주 2박 3일 일정 짜 줘"]
-    assert rows[0]["supporting"].startswith("gpt-4o-mini · $0.012")
+    assert rows[0]["supporting"].startswith("$0.012 · ")  # 목록에 모델 이름은 없다(LEADER-581) — 대화 화면 칩에 있다
     assert chats["fab"]["label"] == "새 대화" and chats["search"] and "gpt-4o-mini" in rows[0]["filter"]  # DV-570
     assert "제주 2박 3일 일정 짜 줘" not in str(_screen(client, owner, "admin.cc/repo", {"r": "1"}).json())
     # backend 표를 모르는 옛 엔진이면 줄이 없다(표에 있는 것만)
@@ -977,7 +1003,8 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             assert [n["headline"] for n in walk(listing) if n.get("type") == "list_item"] == ["견적서.txt", "#tool 읽어 줘", "예약 작업"]
             # 보관(DV-437): 목록 [⋮] → 메뉴 [보관하기](worktree 없음 = 확인 한 번) → 목록의 접힌 보관함 → 다시 시작
             row_ = next(n for n in walk(listing) if n.get("type") == "list_item" and n["headline"] == "#tool 읽어 줘")
-            assert row_["trailing"]["children"][-1]["action"] == {"type": "navigate", "route": "admin.cc/menu", "params": {"s": str(sid)}}
+            assert row_["trailing"]["action"] == {"type": "navigate", "route": "admin.cc/menu", "params": {"s": str(sid)}}
+            assert row_["leading"]["description"] == "끝남"  # 진짜 엔진: 위에서 대화를 열어 봐서 안 읽음이 지워졌다(LEADER-581)
             # 밀어 보관(DV-484) → 목록에서 빠짐 → 알림의 [되돌리기]로 다시 열린 목록에
             r = action(c, owner, "admin.cc/repo", "archive", params={"r": "1"}, args=row_["swipe"]["action"]["args"])
             undo = r.json()["effects"][0]["action"]["command"]
