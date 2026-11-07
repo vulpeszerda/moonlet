@@ -39,7 +39,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 |---|---|---|
 | 간격 | `padding`(배열 안에도) · `spacing` · `spacer`의 `size` | `none` 0 · `xs` 4 · `sm` 8 · `md` 12 · `lg` 16 · `xl` 24 · `xxl` 32 |
 | 모서리 | `radius` | `sm` 8 · `md` 12 · `lg` 16 · `full`(동그라미) |
-| 아이콘 크기 | `icon`의 `size` | `s` 16 · `m` 20 · `l` 24 · `xl` 40 |
+| 아이콘 크기 | `icon`의 `size` · `progress` 고리의 `size`(렌더러 17) | `s` 16 · `m` 20 · `l` 24 · `xl` 40 |
 
 `width`·`height`(`fill` 또는 이미지 상자 dp)·`weight`·`aspect`·`max_lines`는 배치 값이라 숫자 그대로 쓴다.
 
@@ -64,7 +64,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 아바타 | s·m·l | 홈·메시지·나 | `avatar` | `Avatar` |
 | 상태 표시 | dot·dot_text·pill × 5 tone | tf·나(연결) | `status` | `StatusIndicator` |
 | 숫자 배지 | accent·human | 홈 | `count` | `CountBadge` |
-| 진행 표시 | 막대·고리 | 홈 | `progress` | (Material 그대로) |
+| 진행 표시 | 막대·고리 · 아이콘 크기 고리(`size`, 선 굵기 = 크기의 1/10 — 아이콘 자리에 두는 스피너, 렌더러 17) | 홈 · 그리핀 세션 목록(진행 중) | `progress` | (Material 그대로) |
 | 구분선 | 선·날짜 | 메시지 | `divider` | (Material 그대로) |
 | 빈 화면 | empty·error | 체크리스트·tf | `empty_state` | `EmptyState` |
 | 버튼 | filled·tonal·outlined·text·danger | 모든 곳 | `button` | `MoonletButton` |

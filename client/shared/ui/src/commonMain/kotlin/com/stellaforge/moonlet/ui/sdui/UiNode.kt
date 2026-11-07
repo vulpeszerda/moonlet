@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -486,10 +488,14 @@ private fun UiListItem(node: JsonObject, scope: RenderScope, modifier: Modifier)
 private fun UiProgress(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val value = node.float("value")?.coerceIn(0f, 1f)
     if (node.str("variant") == "circular") {
-        val m = modifier.common(node, scope)
+        // size(렌더러 16): 아이콘 크기 토큰 — 아이콘 자리에 두는 작은 스피너라 선도 얇게(LEADER-586)
+        val size = node.iconSize()
+        val m = modifier.common(node, scope).let { if (size != null) it.size(size) else it }
+            .let { m0 -> node.str("description")?.let { d -> m0.semantics { contentDescription = d } } ?: m0 }
         val color = uiColor(node.str("color")) ?: ProgressIndicatorDefaults.circularColor
-        if (value != null) CircularProgressIndicator(progress = { value }, modifier = m, color = color)
-        else CircularProgressIndicator(m, color = color)
+        val stroke = if (size != null) size / 10 else ProgressIndicatorDefaults.CircularStrokeWidth
+        if (value != null) CircularProgressIndicator(progress = { value }, modifier = m, color = color, strokeWidth = stroke)
+        else CircularProgressIndicator(m, color = color, strokeWidth = stroke)
     } else {
         val m = modifier.common(node, scope, fillWidthByDefault = true)
         val color = uiColor(node.str("color")) ?: ProgressIndicatorDefaults.linearColor

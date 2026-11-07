@@ -111,7 +111,11 @@ def test_screens_with_engine_data(client):
     # LEADER-581: 상태는 왼쪽 아이콘 4종뿐 — 모델·컨텍스트·질문 대기 같은 상태 글은 목록에 없다
     assert rows[0]["supporting"].startswith("worktree · ") and "opus" not in rows[0]["supporting"]
     assert "컨텍스트" not in str(r1) and "모델" not in rows[1]["supporting"]
-    assert [(n["leading"]["name"], n["leading"]["description"]) for n in rows[:2]] == [("autorenew", "진행 중"), ("dot_small", "끝남 · 안 읽음")]
+    # LEADER-586: 진행 중은 아이콘 크기의 돌아가는 스피너, 스피너를 모르는 16 이하 앱에는 정지 아이콘(원 안의 점 세 개)
+    assert rows[0]["leading"] == {"type": "progress", "variant": "circular", "size": "m", "color": "accent", "description": "진행 중"}
+    assert (rows[1]["leading"]["name"], rows[1]["leading"]["description"]) == ("dot_small", "끝남 · 안 읽음")
+    old_rows = _screen(client, owner, "admin.cc/repo", {"r": "1"}, "16").json()["body"][1]["children"]
+    assert [(n["leading"]["type"], n["leading"].get("name")) for n in old_rows] == [("icon", "pending"), ("icon", "dot_small")]
     assert not [n for n in walk(rows[1]["trailing"]) if n.get("type") == "status"]
     # 대화 내용 찾기(DV-577): 그 화면의 세션(레포 1의 열린 세션)만 엔진에 묻고, 결과를 search_hits로 돌려준다
     fake.calls.clear()

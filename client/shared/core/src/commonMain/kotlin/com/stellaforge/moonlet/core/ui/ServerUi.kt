@@ -42,8 +42,10 @@ import kotlinx.serialization.json.JsonObject
  *     옛 앱은 search·filter 칸을 무시한다(거르기 버튼만 없다).
  * 16: search action(입력을 멈추면 그 액션을 args {q}로 불러 서버만 아는 글로도 찾음) · 노드 search_key · 명령 search_hits
  *     (그리핀 세션 목록이 대화 내용까지 찾음, DV-577). 15 앱은 action을 무시하고 filter로만 거른다.
+ * 17: progress circular size(아이콘 크기 토큰 s·m·l·xl, 얇은 선 — 아이콘 자리에 두는 작은 스피너, 그리핀 세션 목록 '진행 중' LEADER-586).
+ *     옛 앱은 size를 무시해 큰 고리가 되므로, 서버는 16 이하 앱에 정지 아이콘을 보낸다.
  */
-const val UI_RENDERER_VERSION = 16
+const val UI_RENDERER_VERSION = 17
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
