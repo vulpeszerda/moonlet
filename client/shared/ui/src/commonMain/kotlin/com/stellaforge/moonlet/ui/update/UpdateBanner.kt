@@ -13,6 +13,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.update.UpdateManager
 import com.stellaforge.moonlet.core.update.UpdateState
@@ -21,11 +23,25 @@ import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import com.stellaforge.moonlet.ui.theme.keepWords
 
 /** 새 버전이 있을 때 화면 위에 뜨는 업데이트 안내. 인앱 업데이트를 지원하는 플랫폼에서만 보인다. */
 @Composable
 internal fun UpdateBanner(updates: UpdateManager) {
     val state by updates.state.collectAsState()
+    UpdateBannerContent(state, updates::startUpdate)
+}
+
+internal const val BannerTextTag = "text"
+internal const val BannerActionTag = "action"
+
+/** [onPlaced]는 시험에서 글 영역·버튼 자리를 재려고 쓴다. */
+@Composable
+internal fun UpdateBannerContent(
+    state: UpdateState,
+    onAction: () -> Unit,
+    onPlaced: ((String, LayoutCoordinates) -> Unit)? = null,
+) {
     val (title, detail, action) = when (val s = state) {
         UpdateState.None -> return
         is UpdateState.Available -> Triple(
@@ -45,12 +61,15 @@ internal fun UpdateBanner(updates: UpdateManager) {
 
     MoonletCard(Modifier.fillMaxWidth().padding(horizontal = Space.LG, vertical = Space.SM), CardVariant.TINTED) {
         Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall, color = MoonletTheme.colors.onAccentSoft)
-                    detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MoonletTheme.colors.text) }
+            // 글은 버튼을 뺀 너비 안에서만 줄바꿈하고 버튼과 띄운다(LEADER-577)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.MD)) {
+                Column(Modifier.weight(1f).onGloballyPositioned { onPlaced?.invoke(BannerTextTag, it) }) {
+                    Text(title.keepWords(), style = MaterialTheme.typography.titleSmall, color = MoonletTheme.colors.onAccentSoft)
+                    detail?.let { Text(it.keepWords(), style = MaterialTheme.typography.bodySmall, color = MoonletTheme.colors.text) }
                 }
-                action?.let { MoonletButton(it, onClick = updates::startUpdate) }
+                action?.let {
+                    MoonletButton(it, onClick = onAction, modifier = Modifier.onGloballyPositioned { c -> onPlaced?.invoke(BannerActionTag, c) })
+                }
             }
             (state as? UpdateState.Downloading)?.let {
                 LinearProgressIndicator(progress = { it.progress }, modifier = Modifier.fillMaxWidth())

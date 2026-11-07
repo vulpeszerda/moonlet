@@ -16,6 +16,9 @@ import com.stellaforge.moonlet.core.claude.ClaudePendingLogin
 import com.stellaforge.moonlet.core.claude.ClaudeQuota
 import com.stellaforge.moonlet.core.claude.ClaudeQuotaLine
 import com.stellaforge.moonlet.core.messaging.InboxMessage
+import com.stellaforge.moonlet.core.update.AppRelease
+import com.stellaforge.moonlet.core.update.UpdateState
+import com.stellaforge.moonlet.ui.update.UpdateBannerContent
 import com.stellaforge.moonlet.ui.claude.ClaudeContent
 import com.stellaforge.moonlet.ui.claude.QuotaCard
 import com.stellaforge.moonlet.core.model.Me
@@ -65,6 +68,12 @@ class NativeSnapshotTest {
         me.user,
         Member(3, "kid@example.com", "첫째", role = RoleRef("crew", "Crew"), status = UserStatus.INVITED, isOwner = false, createdAt = ""),
         Member(4, "guest@example.com", role = RoleRef("guest", "Guest"), status = UserStatus.DISABLED, isOwner = false, createdAt = ""),
+    )
+
+    // 0.1.57 배포 때 실제로 나간 변경 설명(집주인 스크린샷, LEADER-577)
+    private val bannerRelease = AppRelease(
+        versionCode = 157, versionName = "0.1.57", sha256 = "", size = 0, mandatory = false, downloadPath = "",
+        notes = "그리핀 세션 목록에서 왼쪽 아래 거르기와 새 세션 추가 버튼을 더 편하게 바꿨어요.",
     )
 
     @Test
@@ -135,6 +144,13 @@ class NativeSnapshotTest {
                         ),
                         notice = null, busy = false, onStart = {}, onOpen = {}, onSubmit = {}, onCancel = {},
                     )
+                }
+            },
+            // 새 버전 안내 배너(LEADER-577): 두 줄 설명 글이 [업데이트] 버튼과 떨어져 그 왼쪽에서만 줄바꿈되는지.
+            "native-update-banner" to {
+                Column {
+                    UpdateBannerContent(UpdateState.Available(bannerRelease), onAction = {})
+                    UpdateBannerContent(UpdateState.Failed(bannerRelease, "내려받지 못했어요. 집 Wi-Fi나 데이터 연결을 확인한 뒤 다시 눌러 주세요."), onAction = {})
                 }
             },
         )
