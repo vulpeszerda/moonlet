@@ -346,7 +346,9 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 - 집 Wi-Fi 경로(AR-36): `https://lan.moonlet.stella-forge.com:8443` → Caddy(launchd `com.stellaforge.moonlet.lanproxy`,
   설정 `ops/caddy/`, 실행 파일·인증서 `~/srv/moonlet/caddy/`) → `127.0.0.1:8790`. Cloudflare DNS의 A 기록(DNS only)이
   맥미니 Wi-Fi 사설 IP를 가리키고, 인증서는 Let's Encrypt DNS-01(토큰 `~/srv/moonlet/secrets/cloudflare-dns.token`).
-  앱(Android·데스크톱)은 이 주소의 `/health`가 1.5초 안에 ok면 이 경로를, 아니면 공개 주소를 쓴다(`ServerRoute`).
+  맥미니는 공유기 두 곳에 함께 붙어 있어 LAN 후보가 둘이다(LEADER-592): `lan.`(유선 192.168.0.3) · `lan-a.`(Wi-Fi 172.30.1.58),
+  목록은 `client/gradle.properties`의 `moonlet.lanApiBaseUrl`(쉼표). 앱(Android·데스크톱)은 후보들의 `/health`를 함께 확인해
+  1.5초 안에 먼저 ok인 쪽을, 모두 아니면 공개 주소를 쓴다(`ServerRoute`). `net_route` target은 후보의 호스트 첫 이름(`lan`·`lan-a`).
   Caddy를 끄거나 A 기록을 지워도 앱은 공개 주소로 돌아갈 뿐이다.
 - 서버 프로세스: launchd `com.stellaforge.moonlet.server`(KeepAlive, 사본 `ops/com.stellaforge.moonlet.server.plist`).
   **배포 클론** `~/srv/moonlet/app/server`에서 돈다. 이 클론은 `origin/main`만 따라가며 `pull --ff-only` 말고는 손대지 않는다

@@ -74,7 +74,7 @@ class ServerRouteTest {
     fun probeSuccessMovesToLanAndNextRequestGoesThere() = runBlocking {
         Fake().use { public -> Fake().use { lan ->
             val probes = mutableListOf<ServerRoute.ProbeResult>()
-            val route = ServerRoute(public.url, lan.url, onProbe = { probes += it })
+            val route = ServerRoute(public.url, listOf(lan.url), onProbe = { probes += it })
             assertTrue(route.probe())
             assertEquals(lan.url, route.current)
             MoonletApi(route, tokenProvider = { "t" }).menuBadges()
@@ -93,18 +93,77 @@ class ServerRouteTest {
         Fake().use { public -> Fake(slowMs = 2_500).use { slow -> Fake(health = """{"status":"starting"}""").use { notOk ->
             for (lan in listOf(deadUrl(), slow.url, notOk.url)) {
                 val probes = mutableListOf<ServerRoute.ProbeResult>()
-                val route = ServerRoute(public.url, lan, onProbe = { probes += it })
+                val route = ServerRoute(public.url, listOf(lan), onProbe = { probes += it })
                 assertFalse(route.probe(), lan)
                 assertEquals(public.url, route.current)
-                assertNull(probes.single().lanMs)
+                assertNull(probes.single().lanMs.getValue(lan))
             }
         } } }
+    }
+
+    /** 맥미니가 공유기 두 곳에 붙어 있다(LEADER-592): 휴대폰이 어느 쪽에 붙든, 닿는 후보로 옮긴다. */
+    @Test
+    fun eitherLanCandidateWinsWhenTheOtherIsUnreachable() = runBlocking {
+        Fake().use { public -> Fake().use { lan ->
+            val dead = deadUrl()
+            for (candidates in listOf(listOf(lan.url, dead), listOf(dead, lan.url))) {
+                val probes = mutableListOf<ServerRoute.ProbeResult>()
+                val route = ServerRoute(public.url, candidates, onProbe = { probes += it })
+                assertTrue(route.probe(), candidates.toString())
+                assertEquals(lan.url, route.current)
+                assertTrue(route.onLan)
+                // 어느 후보가 성공했는지 net_route에 따로 남는다
+                val result = probes.single()
+                assertEquals(lan.url, result.chosen)
+                assertTrue(result.lanMs.getValue(lan.url) != null)
+                assertNull(result.lanMs.getValue(dead))
+            }
+        } }
+    }
+
+    /** 후보는 동시에 확인한다 — 느린 후보가 앞에 있어도 기다리지 않고 빠른 쪽으로 옮기고, 전체 시간은 하나일 때보다 늘지 않는다. */
+    @Test
+    fun candidatesAreProbedConcurrentlyAndFirstOkWins() = runBlocking {
+        Fake().use { public -> Fake(slowMs = 1_000).use { slow -> Fake().use { fast ->
+            val route = ServerRoute(public.url, listOf(slow.url, fast.url))
+            val started = System.nanoTime()
+            launch { route.probe() }
+            withTimeout(800) { route.base.first { it == fast.url } }
+            assertTrue((System.nanoTime() - started) / 1_000_000 < 800)
+        } } }
+    }
+
+    /** 둘 다 안 닿으면 지금처럼 공개 주소에 남는다. 두 후보를 함께 확인하므로 하나일 때와 같은 PROBE_TIMEOUT 안에 끝난다. */
+    @Test
+    fun allLanCandidatesFailStaysPublicWithinOneTimeout() = runBlocking {
+        Fake().use { public -> Fake(slowMs = 2_500).use { slowA -> Fake(slowMs = 2_500).use { slowB ->
+            val probes = mutableListOf<ServerRoute.ProbeResult>()
+            val route = ServerRoute(public.url, listOf(slowA.url, slowB.url), onProbe = { probes += it })
+            val started = System.nanoTime()
+            assertFalse(route.probe())
+            val ms = (System.nanoTime() - started) / 1_000_000
+            assertTrue(ms < ServerRoute.PROBE_TIMEOUT.inWholeMilliseconds + 700, "probe took $ms ms")
+            assertEquals(public.url, route.current)
+            assertNull(probes.single().chosen)
+            assertEquals(listOf<Long?>(null, null), probes.single().lanMs.values.toList())
+        } } }
+    }
+
+    @Test
+    fun labelNamesEachLanCandidateByHost() {
+        val route = ServerRoute(
+            "https://moonlet.stella-forge.com",
+            listOf("https://lan.moonlet.stella-forge.com:8443", "https://lan-a.moonlet.stella-forge.com:8443"),
+        )
+        assertEquals("lan", route.label("https://lan.moonlet.stella-forge.com:8443"))
+        assertEquals("lan-a", route.label("https://lan-a.moonlet.stella-forge.com:8443"))
+        assertEquals("public", route.label("https://moonlet.stella-forge.com"))
     }
 
     @Test
     fun noLanUrlSendsNoProbe() = runBlocking {
         Fake().use { public ->
-            val route = ServerRoute(public.url, null)
+            val route = ServerRoute(public.url)
             assertFalse(route.probe())
             route.awaitFirstProbe() // 기다리지 않고 바로 돌아온다
             assertEquals(0, public.count("/health"))
@@ -115,7 +174,7 @@ class ServerRouteTest {
     @Test
     fun lanGetConnectionErrorFallsBackAndRetriesOnPublicOnce() = runBlocking {
         Fake().use { public -> Fake().use { lan ->
-            val route = ServerRoute(public.url, lan.url)
+            val route = ServerRoute(public.url, listOf(lan.url))
             assertTrue(route.probe())
             lan.close() // 집을 나섬
             val badges = MoonletApi(route, tokenProvider = { "t" }).menuBadges()
@@ -128,7 +187,7 @@ class ServerRouteTest {
     @Test
     fun lanPostConnectionErrorFallsBackWithoutResending() = runBlocking {
         Fake().use { public -> Fake().use { lan ->
-            val route = ServerRoute(public.url, lan.url)
+            val route = ServerRoute(public.url, listOf(lan.url))
             assertTrue(route.probe())
             lan.close()
             val e = assertFailsWith<ApiException> { MoonletApi(route, tokenProvider = { "t" }).usageEvents(emptyList()) }
@@ -226,7 +285,7 @@ class ServerRouteTest {
     @Test
     fun routeChangeClosesSocketAndReconnectsToNewAddress() = runBlocking {
         FakeWs().use { public -> FakeWs().use { lan ->
-            val route = ServerRoute(public.url, lan.url)
+            val route = ServerRoute(public.url, listOf(lan.url))
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val realtime = realtime(route, scope)
             try {
@@ -249,7 +308,7 @@ class ServerRouteTest {
     @Test
     fun lanSocketFailureFallsBackToPublic() = runBlocking {
         FakeWs().use { public -> FakeWs().use { lan ->
-            val route = ServerRoute(public.url, lan.url)
+            val route = ServerRoute(public.url, listOf(lan.url))
             assertTrue(route.probe())
             lan.close() // LAN이 사라짐 — 웹소켓이 붙지 못한다
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -269,7 +328,7 @@ class ServerRouteTest {
     @Test
     fun firstSocketWaitsForFirstProbe() = runBlocking {
         FakeWs().use { public -> FakeWs().use { lan ->
-            val route = ServerRoute(public.url, lan.url)
+            val route = ServerRoute(public.url, listOf(lan.url))
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val realtime = realtime(route, scope)
             try {
