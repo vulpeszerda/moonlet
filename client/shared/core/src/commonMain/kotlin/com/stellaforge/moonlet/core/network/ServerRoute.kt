@@ -12,6 +12,7 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,21 +26,22 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
 /**
- * 서버 주소 고르기(설계 AR-36 5-2). 집 Wi-Fi에서는 맥미니에 바로 붙는 [lanUrl]을, 그 밖에는 공개 주소 [publicUrl](Cloudflare)를 쓴다.
- * 기본은 공개 주소다 — 앱은 확인을 기다리지 않고 곧바로 일한다. LAN `/health`가 [PROBE_TIMEOUT] 안에 ok면 LAN으로 옮기고,
- * LAN으로 보낸 요청·웹소켓이 연결 오류로 끝나면 [fallback]으로 곧바로 공개 주소로 내려온다. [lanUrl]이 null이면 확인하지 않는다.
+ * 서버 주소 고르기(설계 AR-36 5-2). 집 Wi-Fi에서는 맥미니에 바로 붙는 [lanUrls] 중 하나를, 그 밖에는 공개 주소 [publicUrl](Cloudflare)를 쓴다.
+ * 기본은 공개 주소다 — 앱은 확인을 기다리지 않고 곧바로 일한다. LAN 후보들의 `/health`를 함께 확인해 [PROBE_TIMEOUT] 안에 먼저 ok인 쪽으로 옮기고,
+ * LAN으로 보낸 요청·웹소켓이 연결 오류로 끝나면 [fallback]으로 곧바로 공개 주소로 내려온다. [lanUrls]가 비면 확인하지 않는다.
+ * 후보가 여럿인 것은 맥미니가 집 공유기 두 곳에 함께 붙어 있어서다(LEADER-592) — 휴대폰이 어느 쪽에 붙든 하나는 닿는다.
  * 확인 요청에는 토큰을 싣지 않는다.
  */
 class ServerRoute(
     val publicUrl: String,
-    val lanUrl: String? = null,
+    val lanUrls: List<String> = emptyList(),
     httpClient: () -> HttpClient = { HttpClient() },
-    /** 확인할 때마다 LAN·공개 `/health` 시간(설계 9절 `net_route`). */
+    /** 확인할 때마다 LAN 후보별·공개 `/health` 시간(설계 9절 `net_route`). */
     private val onProbe: (ProbeResult) -> Unit = {},
 ) {
-    /** [lanMs]·[publicMs]는 성공한 쪽의 왕복 시간, 실패면 null. */
-    data class ProbeResult(val lanMs: Long?, val publicMs: Long?) {
-        val lan: Boolean get() = lanMs != null
+    /** [lanMs]는 후보 주소별, [publicMs]는 공개 주소의 성공 왕복 시간(실패면 null). [chosen]은 옮겨 간 LAN 후보. */
+    data class ProbeResult(val lanMs: Map<String, Long?>, val publicMs: Long?, val chosen: String? = null) {
+        val lan: Boolean get() = chosen != null
     }
 
     private val _base = MutableStateFlow(publicUrl)
@@ -48,7 +50,11 @@ class ServerRoute(
     val current: String get() = _base.value
     val onLan: Boolean get() = isLan(current)
 
-    fun isLan(url: String): Boolean = lanUrl != null && url == lanUrl
+    fun isLan(url: String): Boolean = url in lanUrls
+
+    /** `net_route` target: LAN 후보는 호스트 첫 이름(`lan`·`lan-a`), 그 밖은 `public`. */
+    fun label(url: String): String =
+        if (isLan(url)) url.substringAfter("://").substringBefore('.').substringBefore(':').substringBefore('/') else "public"
 
     private val client by lazy { httpClient().config { expectSuccess = false } }
     private val firstProbe = CompletableDeferred<Unit>()
@@ -56,24 +62,29 @@ class ServerRoute(
 
     /** 앱을 켤 때 웹소켓이 첫 확인 결과를 기다린다(공개 주소로 붙었다가 곧 다시 붙지 않게). 최대 [PROBE_TIMEOUT]쯤. */
     suspend fun awaitFirstProbe() {
-        if (lanUrl == null) return
+        if (lanUrls.isEmpty()) return
         withTimeoutOrNull(PROBE_TIMEOUT + 500.milliseconds) { firstProbe.await() }
     }
 
-    /** 공개 주소일 때만 LAN을 확인한다. 성공하면 LAN으로 옮기고 true. */
+    /** 공개 주소일 때만 LAN 후보들을 함께 확인한다. 하나라도 성공하면 먼저 성공한 쪽으로 옮기고 true. */
     suspend fun probe(): Boolean {
-        val lan = lanUrl
-        if (lan == null || onLan) return onLan.also { firstProbe.complete(Unit) }
+        if (lanUrls.isEmpty() || onLan) return onLan.also { firstProbe.complete(Unit) }
         if (!probing.tryLock()) return false
         try {
             return coroutineScope {
                 // 같은 순간의 공개 주소 시간도 재 둔다(비교용). LAN 결과는 이것을 기다리지 않는다.
                 val public = async { health(publicUrl, PUBLIC_TIMEOUT) }
-                val lanMs = health(lan, PROBE_TIMEOUT)
-                if (lanMs != null) _base.value = lan
+                // 후보는 동시에 확인한다 — 먼저 ok인 쪽으로 바로 옮기고, 나머지는 기록용으로 끝까지(최대 PROBE_TIMEOUT) 잰다.
+                val winner = CompletableDeferred<String?>()
+                val lans = lanUrls.map { url ->
+                    async { health(url, PROBE_TIMEOUT).also { if (it != null) winner.complete(url) } }
+                }
+                launch { lans.awaitAll(); winner.complete(null) }
+                val chosen = winner.await()
+                if (chosen != null) _base.value = chosen
                 firstProbe.complete(Unit)
-                onProbe(ProbeResult(lanMs, public.await()))
-                lanMs != null
+                onProbe(ProbeResult(lanUrls.zip(lans.awaitAll()).toMap(), public.await(), chosen))
+                chosen != null
             }
         } finally {
             probing.unlock()
@@ -87,7 +98,7 @@ class ServerRoute(
 
     /** 켜져 있는 동안 [PROBE_INTERVAL]마다 확인한다(늘 켜 두는 데스크톱이 집에 돌아온 것을 알게). */
     fun start(scope: CoroutineScope) {
-        if (lanUrl == null) return
+        if (lanUrls.isEmpty()) return
         scope.launch {
             while (isActive) {
                 probe()

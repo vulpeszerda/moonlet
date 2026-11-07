@@ -47,8 +47,8 @@ import kotlinx.coroutines.launch
 class PlatformServices(
     val platform: ClientPlatform,
     val apiBaseUrl: String,
-    /** 집 Wi-Fi에서 맥미니에 바로 붙는 주소(AR-36). 닿으면 이쪽을 쓴다. null이면 확인하지 않는다(iOS·웹). */
-    val lanApiBaseUrl: String? = null,
+    /** 집 Wi-Fi에서 맥미니에 바로 붙는 주소 후보(AR-36, 공유기마다 하나). 닿는 쪽을 쓴다. 비면 확인하지 않는다(iOS·웹). */
+    val lanApiBaseUrls: List<String> = emptyList(),
     /** 메시지 중복 제거 링버퍼를 디스크(웹은 localStorage)에 남기는 곳. */
     val dedupStore: DedupStore,
     val googleSignIn: GoogleSignInProvider? = null,
@@ -74,7 +74,7 @@ class MoonletCore(private val platform: PlatformServices) {
     val apiBaseUrl: String get() = platform.apiBaseUrl
 
     /** 지금 쓸 서버 주소(집 Wi-Fi면 LAN). 앱 안에서 그림·영상 같은 상대 주소를 열 때 쓴다. */
-    val route = ServerRoute(platform.apiBaseUrl, platform.lanApiBaseUrl, onProbe = ::trackProbe)
+    val route = ServerRoute(platform.apiBaseUrl, platform.lanApiBaseUrls, onProbe = ::trackProbe)
 
     val device = DeviceIdentity(platform.platform)
     val api = MoonletApi(
@@ -135,13 +135,15 @@ class MoonletCore(private val platform: PlatformServices) {
         scope.launch { runCatching { api.menuBadges() }.onSuccess { badges.value = it.badges } }
     }
 
-    /** 주소 확인 한 번 = LAN·공개 `/health` 시간 두 줄(성공 200·실패 0). 1주 뒤 중앙값을 비교한다(AR-36 9절). */
+    /** 주소 확인 한 번 = LAN 후보마다 한 줄(target `lan`·`lan-a`) + 공개 한 줄(성공 200·실패 0). 1주 뒤 중앙값을 비교한다(AR-36 9절). */
     private fun trackProbe(result: ServerRoute.ProbeResult) {
-        usage.track(NET_ROUTE, target = "lan", detail = "probe", status = if (result.lan) 200 else 0, ms = result.lanMs)
+        result.lanMs.forEach { (url, ms) ->
+            usage.track(NET_ROUTE, target = route.label(url), detail = "probe", status = if (ms != null) 200 else 0, ms = ms)
+        }
         usage.track(NET_ROUTE, target = "public", detail = "probe", status = if (result.publicMs != null) 200 else 0, ms = result.publicMs)
     }
 
-    private fun routeName(base: String) = if (route.isLan(base)) "lan" else "public"
+    private fun routeName(base: String) = route.label(base)
 
     init {
         remote?.start()
