@@ -22,7 +22,11 @@ class EngineConfig:
     repo_root: Path = HOME
     forbidden_roots: list[Path] = field(default_factory=lambda: [HOME / "srv"])
     # 세션 안 도구가 건드리면 훅이 거절하는 경로(사고 방지 그물, 설계 5절).
-    protected_dirs: list[Path] = field(default_factory=lambda: [HOME / "srv/moonlet/secrets"])
+    # ~/.secrets는 맥 전체 비밀 토큰 저장소(vault.json, DV-535)의 자리 — UP-219 답 B로 더함(DV-559).
+    # `secret get`은 이 그물을 거치지 않으므로 여전히 값을 꺼낼 수 있다(남은 한계, 결과에 적음).
+    protected_dirs: list[Path] = field(
+        default_factory=lambda: [HOME / "srv/moonlet/secrets", HOME / ".secrets"]
+    )
     # 그리핀 사용자 덮어쓰기(context.md·skills/·plugins/·mcp/, DV-436). 없으면 <data_dir>/worker.
     worker_dir: Path | None = None
     claude_bin: str = "claude"

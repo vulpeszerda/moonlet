@@ -194,6 +194,13 @@ def test_gate_classifier():
     assert touches_protected({"command": "cat README.md"}, prot) is None
 
 
+def test_default_protected_dirs_include_vault():
+    """UP-219 답 B(DV-559): 비밀 토큰 저장소(~/.secrets)도 그리핀 보호 경로."""
+    dirs = [str(p) for p in EngineConfig().protected_dirs]
+    assert str(Path.home() / "srv/moonlet/secrets") in dirs
+    assert str(Path.home() / ".secrets") in dirs
+
+
 def test_env_strips_claude_and_anthropic():
     env = build_env({"PATH": "/bin", "CLAUDECODE": "1", "CLAUDE_X": "1", "ANTHROPIC_API_KEY": "k"}, {"MOONLET_CC_URL": "u"})
     assert env == {"PATH": "/bin", "MOONLET_CC_URL": "u"}
