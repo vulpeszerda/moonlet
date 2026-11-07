@@ -349,7 +349,7 @@ class TfWatcher:
         self.seq: dict[str, int] = {}
         self.pending: dict[str, set[str]] = {}  # 인스턴스 → 주제
         self.inbox_changed: dict[str, Node] = {}  # 노드 → inbox를 다시 볼 루트 노드
-        self.griffin_new: dict[str, tuple[str, str]] = {}  # 새 사람 앞 티켓 → (trace 뿌리, 종류)
+        self.griffin_new: dict[str, tuple[str, str]] = {}  # 새 사람 앞 티켓 → (trace, 종류)
         self.griffin_done: set[str] = set()  # 끝난 티켓(연결된 뿌리면 '지시가 끝남')
         self._main: asyncio.Task | None = None
 
@@ -412,6 +412,7 @@ class TfWatcher:
                 await proc.wait()
 
     def _collect(self, node: Node, event: dict) -> None:
+        CHANGED_AT[node.id] = time.time()
         topics = self.pending.setdefault(node.instance, set())
         topics.add(f"tf:{node.id}")
         if event.get("ticket"):
@@ -424,10 +425,11 @@ class TfWatcher:
             self._collect_griffin(event)
 
     def _collect_griffin(self, event: dict) -> None:
-        """그리핀으로 돌려보낼 후보(AR-32 4.2-1): 사람 앞 새 티켓, 끝난 티켓(집주인이 직접 끝낸 것은 빼고 — 4.3)."""
+        """그리핀으로 돌려보낼 후보(AR-32 4.2-1): 사람 앞 새 티켓, 끝난 티켓(집주인이 직접 끝낸 것은 빼고 — 4.3).
+        사람 앞 티켓은 trace가 없어도 모은다 — 어느 지시 것인지는 flush 때 board의 블로커로 가린다(linked_root)."""
         tid, typ = str(event.get("ticket") or ""), event.get("type")
-        if typ == "ticket.created" and event.get("to") in HUMAN_ADDRS and (root := trace_root(event.get("trace"))):
-            self.griffin_new[tid] = (root, str(event.get("kind") or ""))
+        if typ == "ticket.created" and event.get("to") in HUMAN_ADDRS:
+            self.griffin_new[tid] = (str(event.get("trace") or ""), str(event.get("kind") or ""))
         elif typ == "ticket.transition" and event.get("to") in CLOSED_STATUSES \
                 and not str(event.get("by") or "").startswith(("@up", "@outer")):
             self.griffin_done.add(tid)
@@ -444,7 +446,7 @@ class TfWatcher:
             await self.notify_asks(node, board, skip=linked)
 
     async def notify_griffin(self, node: Node) -> tuple[dict | None, set[str]]:
-        """모은 후보 중 그리핀 연결 표에 뿌리가 있는 것을 그 대화로 넘긴다. → (읽은 board, 그리핀이 맡은 티켓).
+        """모은 후보 중 그리핀이 맡긴 지시(linked_root)에서 나온 것을 그 대화로 넘긴다. → (읽은 board, 그리핀이 맡은 티켓).
         같은 뿌리가 여러 세션에 이어져 있으면 가장 최근의 열린 세션(없으면 가장 최근 세션 — 엔진이 '알림만'으로 둔다, 4.4)."""
         new, self.griffin_new = self.griffin_new, {}
         done, self.griffin_done = self.griffin_done, set()
@@ -458,14 +460,14 @@ class TfWatcher:
         roots = pick_sessions(links)
         board = None
         by_sid: dict[int, list[dict]] = {}
-        if any(root in roots for root, _ in new.values()):
+        if new and roots:
             try:
                 board = await asyncio.to_thread(self.cli.board, node)
             except TfError as e:
                 log.warning("tf board를 읽지 못했습니다 %s: %s", node.id, e)
             inbox = {i.get("id"): i for i in (board or {}).get("inbox", [])}
-            for tid, (root, kind) in new.items():
-                if root in roots:
+            for tid, (trace, kind) in new.items():
+                if root := linked_root(board, tid, trace, roots):
                     by_sid.setdefault(roots[root]["session_id"], []).append(griffin_item(tid, kind, inbox.get(tid)))
         for tid in sorted(done):
             if tid in roots:
@@ -548,12 +550,45 @@ class TfWatcher:
 
 
 CLOSED_STATUSES = ("done", "dropped", "cancelled")
+OPEN_COLUMNS = ("todo", "doing", "blocked")
+# 노드마다 tf 사건을 마지막으로 받은 시각 — 화면이 기억한 board가 이보다 오래면 다시 읽는다(진행 띠가 늦지 않게, LEADER-582)
+CHANGED_AT: dict[str, float] = {}
 
 
 def trace_root(trace) -> str | None:
     """tf trace(`<층>:<뿌리 티켓>`, 예 `/:LEADER-479`)의 뿌리 티켓."""
     root = str(trace or "").rsplit(":", 1)[-1]
     return root if TICKET_ID.match(root) else None
+
+
+def open_rows(board: dict | None) -> dict[str, dict]:
+    """board의 열린 모듈 티켓: 번호 → 행(+ column: todo·doing·blocked). 행에는 progress·blocked_by·trace가 있다."""
+    return {x["id"]: {**x, "column": k} for m in (board or {}).get("modules") or [] for k in OPEN_COLUMNS
+            for x in m.get(k) or [] if x.get("id")}
+
+
+def linked_root(board: dict | None, tid: str, trace, roots) -> str | None:
+    """티켓 tid가 어느 그리핀 지시(roots — 연결 표의 뿌리)에서 나왔나. 없으면 None.
+    1) 블로커를 거꾸로 올라가 연결된 지시를 만나면 그것 — 그 지시가 이 티켓을 기다린다(하위 모듈 질문도 Leader를 거쳐 이어진다).
+    2) 아니면 trace 뿌리. refs로 앞 지시의 trace를 이은 지시(LEADER-582 → `/:LEADER-581`)는 trace 뿌리가 자기 번호가 아니라서,
+       연결된 지시의 trace 뿌리도 그 지시로 본다."""
+    rows = open_rows(board)
+    parents: dict[str, list[str]] = {}
+    for r in rows.values():
+        for b in r.get("blocked_by") or []:
+            parents.setdefault(b, []).append(r["id"])
+    seen, todo = set(), [tid]
+    while todo:
+        cur = todo.pop(0)
+        if cur in roots:
+            return cur
+        if cur not in seen:
+            seen.add(cur)
+            todo.extend(parents.get(cur, []))
+    root = trace_root(trace)
+    if root in roots:
+        return root
+    return next((r for r in roots if r in rows and trace_root(rows[r].get("trace")) == root), None) if root else None
 
 
 def pick_sessions(links: list[dict]) -> dict[str, dict]:

@@ -96,6 +96,8 @@ SNAPSHOTS = [
     ("admin-cc-tf-cards", "admin.cc/session", {"s": "11"}),  # 티켓 카드: 진행 중·끝남(AR-32 1단계)
     ("admin-cc-tf-decision", "admin.cc/session", {"s": "13"}),  # 결정 카드: 답함·답 기다림, 번호 링크(AR-32 2단계)
     ("admin-cc-tf-tickets", "admin.cc/session/tickets", {"s": "8"}),  # 세션 칩을 누르면: 이 대화의 tf 지시(AR-32 3단계)
+    ("admin-cc-tf-band", "admin.cc/session", {"s": "20"}),  # 입력창 위 진행 띠: 하위 일(DV-581) 진행 중(LEADER-582)
+    ("admin-cc-tf-band-ask", "admin.cc/session", {"s": "21"}),  # 진행 띠: 내 답 기다림(UP-14) + 대화의 결정 카드
     ("admin-cc-options", "admin.cc/options", {"s": "3"}),
     # 보관(DV-437): 보관함 · 항목 메뉴(열린 / 보관한) · worktree 보관(변경 있음 = 지우기 막힘 / 깨끗함) · 링크가 든 대화
     ("admin-cc-archive", "admin.cc/archive", {}),
@@ -195,12 +197,19 @@ def _inbox(tid, kind, title, choices, priority="P2"):
 BOARD_FULL = {
     **BOARD,
     "modules": [
-        _module("/Leader", "창구", doing=[_ticket("LEADER-120", "/Leader", "하루 보고 정리", progress="보고 3건 모으는 중")]),
+        _module("/Leader", "창구", doing=[_ticket("LEADER-120", "/Leader", "하루 보고 정리", progress="보고 3건 모으는 중")],
+                # 진행 띠(LEADER-582): 하위 일(DV-581)을 기다리는 지시 — refs로 앞 지시의 trace를 이었다 · 내 답(UP-14)을 기다리는 지시
+                blocked=[{**_ticket("LEADER-582", "/Leader", "입력창 위 tf 진행 띠", status="todo", blocked_by=["DV-581"]),
+                          "trace": "/:LEADER-581"},
+                         {**_ticket("LEADER-583", "/Leader", "세션 목록 검색 넓히기", status="todo", blocked_by=["UP-14"]),
+                          "trace": "/:LEADER-583"}]),
         _module("/AR", "설계", todo=[_ticket("AR-7", "/AR", "알림 화면 설계안", status="todo")]),
         _module("/AU", "감사", paused={"by": "@up", "reason": "점검 기간이라 잠시 멈춤", "at": "x"}),
         _module("/DV", "구축", doing=[
             _ticket("DV-77", "/DV", "화면 스냅샷 스크립트", progress="Gradle 테스트 실행 중"),
             _ticket("DV-78", "/DV", "체크리스트 정렬 고치기", progress="서버 테스트 통과, PR 여는 중"),
+            {**_ticket("DV-581", "/DV", "그리핀 입력창 위 진행 띠", progress="서버 테스트 통과, 화면 스냅샷 찍는 중"),
+             "trace": "/:LEADER-581"},
         ], blocked=[_ticket("DV-70", "/DV", "알림 권한 안내", status="todo", blocked_by=["UP-12"])]),
         _module("/IssueWatcher", "issue 감시"),
         _module("/UX", "화면 점검", doing=[_ticket("UX-9", "/UX", "tf 화면 배치 점검", progress="화면 10개 중 4개 봄")]),
@@ -211,6 +220,8 @@ BOARD_FULL = {
         _inbox("UP-11", "report", "Android 0.1.7 배포를 마쳤어요", ["확인"]),
         _inbox("UP-12", "decision", "알림 권한을 처음 켤 때 안내를 띄울까요?", ["채택", "기각", "보류"]),
         _inbox("UP-13", "report", "서버 반영을 마쳤어요(체크리스트 정렬)", ["확인"]),
+        {**_inbox("UP-14", "decision", "머지 요청: PR #371 — 검색 색인 표를 새로 만들어요", ["채택", "기각", "보류"]),
+         "trace": "/:LEADER-583"},
     ],
     # 내 지시 진행(issue #139): 블로커가 일하는 중 · 내 답 기다림 · 3시간째 그대로 · 끝남
     "mine": [
