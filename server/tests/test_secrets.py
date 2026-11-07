@@ -166,3 +166,17 @@ def test_family_has_no_menu_and_no_api(client):
         assert act(client, other, "save", form={"name": "EVIL_TOKEN", "value": "x" * 20}).status_code == 403
         assert act(client, other, "delete", args={"n": "OPENAI_API_KEY"}).status_code == 403
     assert store.get("OPENAI_API_KEY") == VALUE and store.get("EVIL_TOKEN") is None
+
+
+def test_server_reads_jwt_secret_from_vault():
+    """UP-219 답 B(DV-559): server.env 대신 vault에 둔 서버 비밀 키를 서버가 읽는다."""
+    from moonlet_server import config
+
+    store.put("MOONLET_JWT_SECRET", "vault-signing-key-0123456789abcdef", "로그인 서명 키", "mac-cli")
+    config.get_settings.cache_clear()
+    os.environ.pop("MOONLET_JWT_SECRET", None)
+    try:
+        assert config.get_settings().jwt_secret == "vault-signing-key-0123456789abcdef"
+    finally:
+        config.get_settings.cache_clear()
+        os.environ.pop("MOONLET_JWT_SECRET", None)

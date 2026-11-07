@@ -1,7 +1,10 @@
+import os
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from . import secret_store
 
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 
@@ -15,7 +18,7 @@ class Settings(BaseSettings):
 
     # 집주인(최초 Captain) 계정. 서버 시작 시 이 이메일이 Captain으로 보장된다.
     owner_email: str = ""
-    # 세션 토큰(JWT) 서명 키. 운영에서는 반드시 .env에 긴 랜덤 값으로 설정한다.
+    # 세션 토큰(JWT) 서명 키. 운영에서는 비밀 토큰 저장소(MOONLET_JWT_SECRET, "서버가 씀")에 긴 랜덤 값으로 둔다(DV-559).
     jwt_secret: str = "dev-only-insecure-secret-change-me-please"
     jwt_ttl_days: int = 30
     # Google ID 토큰의 aud로 허용할 OAuth 클라이언트 ID들(쉼표 구분: android,ios,web,desktop).
@@ -88,6 +91,14 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
 
+def _apply_vault_env() -> None:
+    """비밀 토큰 저장소(~/.secrets/vault.json, DV-535)의 MOONLET_ 값을 프로세스 환경에 채운다(이미 있는 값은 안 덮음).
+    서버 비밀 키(JWT_SECRET 등)를 server.env 대신 vault에 두는 자리(UP-219 답 B, DV-559)."""
+    for name, value in secret_store.values(secret_store.SERVER_PREFIX).items():
+        os.environ.setdefault(name, value)
+
+
 @lru_cache
 def get_settings() -> Settings:
+    _apply_vault_env()
     return Settings()
