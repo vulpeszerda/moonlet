@@ -105,6 +105,11 @@ TF_LINKS = [{"id": 1, "session_id": 8, "node": "tftf:/", "root": "UP-10", "title
              "session_status": "running", "session_updated_at": NOW},
             # 세션 11(티켓 카드 장면)이 LEADER-120을 냈다 — 세션 칩 "tf 진행 중 1"
             {"id": 2, "session_id": 11, "node": "tftf:/", "root": "LEADER-120", "title": "하루 보고 정리", "origin": "send",
+             "session_status": "idle", "session_updated_at": NOW},
+            # 진행 띠(LEADER-582) — 세션 20: 리더가 하위 일(DV-581)에 넘긴 지시 · 세션 21: 집주인 답을 기다리는 지시(UP-14)
+            {"id": 3, "session_id": 20, "node": "tftf:/", "root": "LEADER-582", "title": "입력창 위 tf 진행 띠", "origin": "send",
+             "session_status": "idle", "session_updated_at": NOW},
+            {"id": 4, "session_id": 21, "node": "tftf:/", "root": "LEADER-583", "title": "세션 목록 검색 넓히기", "origin": "send",
              "session_status": "idle", "session_updated_at": NOW}]
 # 티켓 카드만 보이는 짧은 대화(AR-32 스크린샷): 보낸 지시 둘(하나는 진행 중, 하나는 board에 없어 '끝남') · 알림 줄.
 TF_CARD_SESSION = _s(11, "오늘 보고 정리 맡기기", "idle", "", 120)
@@ -116,6 +121,23 @@ TF_CARD_EVENTS = [
     _ev(4, "turn_end", {"status": "ok", "duration_ms": 9000}, 11),
     _ev(5, "tf_ticket", {"ticket": "LEADER-99", "title": "지난주 맡긴 알림 문구 정리", "node": "tftf:/"}, 11),
     _ev(6, "tf_notice", {"items": [{"ticket": "UP-120", "kind": "report", "title": "PR 머지"}], "wake": "pending"}, 11),
+]
+# 진행 띠 장면(LEADER-582): 맡긴 지시가 아직 안 끝난 대화 둘 — 하위 일 진행 중(20) · 내 답 기다림(21, 결정 카드도 대화에)
+TF_BAND_SESSION = _s(20, "입력창 위에 tf 진행 띠 넣기", "idle", "", 90)
+TF_BAND_EVENTS = [
+    _ev(1, "user", {"text": "tf에 맡긴 일이 어떻게 되고 있는지 입력창 위에 보여 줘"}, 20),
+    _ev(2, "tf_ticket", {"ticket": "LEADER-582", "title": "입력창 위 tf 진행 띠", "node": "tftf:/"}, 20),
+    _ev(3, "text", {"text": "LEADER-582로 맡겼어요. 진행은 입력창 위 띠에서 보여요."}, 20),
+    _ev(4, "turn_end", {"status": "ok", "duration_ms": 6000}, 20),
+]
+TF_BAND_ASK_SESSION = _s(21, "세션 목록 검색 넓히기", "idle", "", 60)
+TF_BAND_ASK_EVENTS = [
+    _ev(1, "user", {"text": "세션 목록 검색이 대화 내용까지 찾게 해 줘"}, 21),
+    _ev(2, "tf_ticket", {"ticket": "LEADER-583", "title": "세션 목록 검색 넓히기", "node": "tftf:/"}, 21),
+    _ev(3, "turn_end", {"status": "ok", "duration_ms": 5000}, 21),
+    _ev(4, "tf_ask", {"ticket": "UP-14", "title": "머지 요청: PR #371 — 검색 색인 표를 새로 만들어요", "kind": "decision",
+                      "node": "tftf:/", "choices": ["채택", "기각", "보류"],
+                      "question": "대화 내용 검색에 새 표가 필요해요. 기존 표는 바꾸지 않아요. 머지할까요?"}, 21),
 ]
 
 # 긴 마크다운 답(DV-411): 실제 Claude 답처럼 굵게·기울임·인라인 코드·제목·목록·표·코드 블록·링크를 한 답에 다 담는다.
@@ -356,7 +378,8 @@ class FakeEngine:
     def session(self, sid):
         self._go("session", sid)
         s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
-                              TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION, OPENCODE_SESSION, BG_SESSION, SCHED_SESSION]
+                              TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION, OPENCODE_SESSION, BG_SESSION, SCHED_SESSION,
+                              TF_BAND_SESSION, TF_BAND_ASK_SESSION]
                   if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
@@ -389,6 +412,10 @@ class FakeEngine:
             return TF_CARD_EVENTS[-limit:]
         if sid == 13:
             return TF_ASK_EVENTS[-limit:]
+        if sid == 20:
+            return TF_BAND_EVENTS[-limit:]
+        if sid == 21:
+            return TF_BAND_ASK_EVENTS[-limit:]
         if sid == 15:
             return BASH_EVENTS[-limit:]
         if sid == BG_SESSION["id"]:
