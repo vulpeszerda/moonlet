@@ -1,11 +1,14 @@
 package com.stellaforge.moonlet.ui.sdui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -101,6 +105,9 @@ private val KEPT_TYPES = setOf("text_field", "image_picker")
 
 /** 하위 화면을 누른 뒤 이만큼 안에 응답이 오면 뼈대 없이 바로 보여 준다. */
 private const val SKELETON_DELAY_MS = 120L
+
+/** 떠 있는 버튼이 흐려지며 사라지는 동안 그림자가 잘리지 않게 둘러 두는 여백. */
+private val FAB_SHADOW = 16.dp
 
 /** SDUI가 주는 "/api/…" 같은 상대 주소를 서버 주소 기준으로 푼다. */
 internal fun resolveUrl(baseUrl: String, url: String): String =
@@ -682,21 +689,28 @@ internal fun ServerScreenContent(
                             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + Space.SM),
                         )
                     }
-                    fab?.let { node ->
-                        FloatingAction(
-                            label = node.str("label").orEmpty(),
-                            onClick = { scope.onCommands(node.commands("action")) },
-                            icon = rememberPathIcon(node.str("icon")),
-                            modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = Space.LG + barInset),
-                        )
+                    // 거르기 칸이 펼쳐지는 동안 [+ 새 세션]은 서서히 사라지고, 닫으면 서서히 돌아온다(DV-576).
+                    // 흐려지는 동안은 버튼을 한 장으로 그려 그 테두리 밖 그림자가 네모로 잘린다 — 그림자 몫(FAB_SHADOW)만큼 판을 넓혀 둔다.
+                    screen.fab?.let { node ->
+                        AnimatedVisibility(
+                            visible = fab != null,
+                            modifier = Modifier.align(Alignment.BottomEnd)
+                                .padding(bottom = if (searchNode != null) searchBottom(barInset) else Space.LG + barInset)
+                                .offset(FAB_SHADOW, FAB_SHADOW),
+                            enter = fadeIn(tween(SEARCH_ANIM_MS)) + scaleIn(tween(SEARCH_ANIM_MS), initialScale = 0.8f),
+                            exit = fadeOut(tween(SEARCH_ANIM_MS)) + scaleOut(tween(SEARCH_ANIM_MS), targetScale = 0.8f),
+                        ) {
+                            FloatingAction(
+                                label = node.str("label").orEmpty(),
+                                onClick = { scope.onCommands(node.commands("action")) },
+                                modifier = Modifier.padding(FAB_SHADOW),
+                                icon = rememberPathIcon(node.str("icon")),
+                            )
+                        }
                     }
-                    // 열린 거르기 칸은 키보드 위(키보드가 올라오면 탭 바는 숨는다 — composer와 같은 자리 계산)
+                    // 거르기는 버튼 자리에서 펼쳐지고, 키보드가 그 자리를 넘으면 키보드 바로 위를 따라간다(searchBottom, DV-576)
                     searchNode?.let {
-                        ScreenSearch(
-                            it, search,
-                            Modifier.align(Alignment.BottomStart)
-                                .padding(bottom = if (search.open) composerBottom(barInset) + Space.SM else Space.LG + barInset),
-                        )
+                        ScreenSearch(it, search, Modifier.align(Alignment.BottomStart).padding(bottom = searchBottom(barInset)))
                     }
                 }
                 // 맨 아래 입력창(렌더러 8): 키보드가 올라오면 키보드 위, 아니면 떠 있는 탭 바 위(#181).
