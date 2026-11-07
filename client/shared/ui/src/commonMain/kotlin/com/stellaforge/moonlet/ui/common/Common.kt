@@ -164,7 +164,21 @@ val appSafeInsets: WindowInsets
  * 키보드가 올라와 있으면 0 — 앱 뿌리(MoonletApp)가 이미 본문을 키보드 위에서 끝낸다(DV-404).
  */
 val safeBottom: Dp
-    @Composable get() = appSafeInsets.only(WindowInsetsSides.Bottom).exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding()
+    @Composable get() = appSafeInsets.only(WindowInsetsSides.Bottom).exclude(keyboardInsets).asPaddingValues().calculateBottomPadding()
+
+/**
+ * 키보드 높이를 시험에서 넣는 자리. null이면 OS 값(WindowInsets.ime). JVM에는 키보드가 없어, 화면 그림 시험이 Android처럼
+ * [LocalExtraInsets] 아래 몫과 이것을 함께 키보드 높이로 넣는다 — [appSafeInsets]의 아래 몫에 키보드가 들어 있는 것까지 흉내 낸다(DV-593).
+ */
+val LocalKeyboardInsets = staticCompositionLocalOf<WindowInsets?> { null }
+
+/**
+ * 키보드가 가리는 높이. [appSafeInsets](safeDrawing)의 아래 몫에도 이 높이가 들어 있다 — 앱 뿌리가 이미 본문을 키보드 위에서
+ * 끝내므로, 화면 틀·화면이 아래 여백을 셀 때는 [safeBottom]처럼 이것을 빼야 한다. 빼지 않으면 키보드 높이가 두 번 들어
+ * 입력창이 키보드 높이만큼 더 떠오른다(DV-593).
+ */
+val keyboardInsets: WindowInsets
+    @Composable get() = LocalKeyboardInsets.current ?: WindowInsets.ime
 
 /**
  * 폰 상단 바·하단 탭 바를 스크롤에 따라 숨기고 보이는 정도(moonlet #224·DV-414, Gmail의 enterAlways 상단 바처럼).
