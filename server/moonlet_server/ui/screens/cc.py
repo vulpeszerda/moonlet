@@ -36,6 +36,7 @@ from ... import tf as tfcore
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic
 from ..compat import (
     CHAT_RENDERER, COMPOSER_RENDERER, DOCK_RENDERER, LINK_RENDERER, RICH_RENDERER, SHEET_RENDERER, SPINNER_RENDERER,
+    STACK_RENDERER,
 )
 from ..markdown import blocks, code_copy_text, inline, inline_links
 from ..nodes import (
@@ -342,7 +343,9 @@ def repos_home(ctx: UiContext) -> dict:
         quota_line(claude_quota.quota_lines([], usage=claude_quota.oauth_usage())),
         waiting and section(f"답을 기다려요 · {len(waiting)}"),
         waiting and list_group(*waiting[:INBOX_ROWS]),
-        len(waiting) > INBOX_ROWS and button(f"tf에서 모두 보기({len(waiting)})", open_menu("tf"), variant="text"),
+        # 렌더러 20 앱은 route가 있는 open_menu를 그리핀 스택에 쌓는다 — 뒤로 가면 이 목록으로(LEADER-594). 19 이하는 tf 탭으로.
+        len(waiting) > INBOX_ROWS and button(f"tf에서 모두 보기({len(waiting)})",
+                                             open_menu("tf", "tf") if ctx.client_version >= STACK_RENDERER else open_menu("tf"), variant="text"),
         (chats or scheduled is not None) and list_group(*[chat_row(b, open_) for b in chats], schedules_row(scheduled)),
         section("레포"),
         items and list_group(*[repo_row(r, by_repo[r["id"]], closed_by[r["id"]]) for r in items]),

@@ -196,7 +196,7 @@ internal sealed interface UiEvent {
     data class Toast(val message: String, val action: JsonObject? = null) : UiEvent
     data class OpenUrl(val url: String) : UiEvent
     data class OpenMenu(val key: String, val route: String? = null, val params: Map<String, String> = emptyMap()) : UiEvent {
-        /** route가 있으면 알림·moonlet:// 링크와 같은 길(openRequests)로 열 화면, 없으면 null(메뉴 첫 화면). */
+        /** route가 있으면 지금 스택에 쌓을 화면(LEADER-594), 없으면 null(메뉴 첫 화면 — 탭을 옮긴다). */
         val link: ScreenLink? get() = route?.let { ScreenLink(key, it, params) }
     }
 
@@ -399,8 +399,16 @@ internal class ServerScreenViewModel(
                     ?.let { runCatching { UiJson.decodeFromJsonElement<UiScreen>(it) }.getOrNull() }
                     ?.let { current.show(it, keepEdits = false) }
                 "toast" -> command.str("message")?.let { _events.send(UiEvent.Toast(it, command.obj("action"))) }
-                "open_url" -> command.str("url")?.let { _events.send(UiEvent.OpenUrl(it)) }
-                "open_menu" -> openMenuEvent(command)?.let { _events.send(it) }
+                // 화면 안 링크는 다른 메뉴의 화면이어도 지금 탭 스택에 쌓는다 — 뒤로 가면 이 화면으로 돌아온다(집주인 지시 LEADER-594).
+                // route 없는 open_menu(메뉴 첫 화면 — 홈·'전체'의 메뉴 줄)만 탭을 옮긴다. 알림은 화면 틀이 그 메뉴 탭에서 연다(openRequests).
+                "open_url" -> command.str("url")?.let { url ->
+                    val link = ScreenLink.parse(url)
+                    if (link == null) _events.send(UiEvent.OpenUrl(url)) else if (!navigate(link.route, link.params, quiet)) return
+                }
+                "open_menu" -> openMenuEvent(command)?.let { event ->
+                    val link = event.link
+                    if (link == null) _events.send(event) else if (!navigate(link.route, link.params, quiet)) return
+                }
                 "copy" -> command.str("text")?.let { _events.send(UiEvent.Copy(it, command.str("message"))) }
                 "sheet" -> sheet = current to command
                 // 모르는 명령은 건너뛴다(새 명령을 서버가 먼저 써도 구버전 앱이 멈추지 않게).
@@ -534,11 +542,10 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                     if (label == null || commands.isEmpty()) snackbar.showSnackbar(event.message, withDismissAction = true)
                     else if (snackbar.showUndo(event.message, label)) vm.run(commands)
                 }
-                // 앱 안 화면 링크(moonlet://, 그리핀 대화 링크 — DV-437)는 알림을 눌렀을 때와 같은 길로 그 메뉴·화면을 연다.
+                // 앱 안 화면 링크(moonlet://)·route가 있는 open_menu는 지금 스택에 쌓아 여기 오지 않는다(execute, LEADER-594).
                 // 바깥 브라우저는 늘 공개 주소로 연다(LAN 주소는 앱만 안다 — AR-36).
-                is UiEvent.OpenUrl -> ScreenLink.parse(event.url)?.let { core.openRequests.value = it }
-                    ?: runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, event.url)) }
-                is UiEvent.OpenMenu -> event.link?.let { core.openRequests.value = it } ?: onOpenMenu(event.key)
+                is UiEvent.OpenUrl -> runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, event.url)) }
+                is UiEvent.OpenMenu -> onOpenMenu(event.key)
                 is UiEvent.Copy -> {
                     clipboard.setText(AnnotatedString(event.text))
                     // Android 13+는 시스템이 복사 표시를 띄우니 Moonlet 스낵바는 뺀다(UP-155).

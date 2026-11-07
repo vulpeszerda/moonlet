@@ -5,6 +5,7 @@
 #   scripts/android-shot.sh [--ime] [--dark] [--no-build] <출력 폴더> <이름>=<화면>[@<누를 것>,…] …
 #     <화면>     앱 안 링크 moonlet://<화면>, 예: admin.cc/session?s=3
 #     @<누를 것> 화면을 연 뒤 차례로 누를 글자 또는 접근성 설명(예: @찾기 — 세션 목록 거르기 칸 펼치기)
+#                !back = 시스템 뒤로 · !shot:<꼬리> = 그 자리에서 <이름>-<꼬리>.png로 찍기(이동 확인, LEADER-594)
 #     --ime      다 누른 뒤 화면의 첫 입력칸을 눌러 키보드를 열고 찍는다
 #     --dark     다크 모드로 찍는다
 #     --no-build 이미 만든 APK(client/apps/android/build/outputs/apk/debug/)를 그대로 쓴다
@@ -151,7 +152,13 @@ for spec in "$@"; do
     sleep 3
     if [ -n "$taps" ]; then
         IFS=',' read -r -a list <<< "$taps"
-        for t in "${list[@]}"; do tap "$t"; sleep 1; done
+        for t in "${list[@]}"; do
+            case "$t" in
+                '!back') a shell input keyevent KEYCODE_BACK; sleep 2 ;;
+                '!shot:'*) a exec-out screencap -p > "$OUT/$name-${t#!shot:}.png"; echo "$OUT/$name-${t#!shot:}.png" ;;
+                *) tap "$t"; sleep 2 ;;
+            esac
+        done
     fi
     if [ "$IME" = 1 ]; then
         tap android.widget.EditText
@@ -159,5 +166,5 @@ for spec in "$@"; do
     fi
     a exec-out screencap -p > "$OUT/$name.png"
     echo "$OUT/$name.png"
-    [ "$IME" = 1 ] && a shell input keyevent KEYCODE_BACK && sleep 1
+    if [ "$IME" = 1 ]; then a shell input keyevent KEYCODE_BACK; sleep 1; fi  # &&로 쓰면 --ime 없을 때 마지막 줄이 1로 끝난다
 done
