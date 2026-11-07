@@ -89,7 +89,7 @@ class ScreenScaffoldTest {
                 Box(Modifier.fillMaxSize().onGloballyPositioned { bounds = it.boundsInRoot() })
             }
         }.use {
-            assertEquals(Rect(20f, 0f, 340f, 640f), bounds)
+            assertEquals(Rect(ScreenSide.value, 0f, 360f - ScreenSide.value, 640f), bounds)
         }
     }
 

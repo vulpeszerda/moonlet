@@ -98,11 +98,13 @@ def test_screens_with_engine_data(client):
     # DV-570: [+ 새 세션]은 떠 있는 버튼(맨 위 버튼 대신), 왼쪽 아래 거르기
     assert r1["fab"]["label"] == "새 세션" and r1["fab"]["action"] == {"type": "navigate", "route": "admin.cc/new", "params": {"r": "1"}}
     assert r1["search"] == {"placeholder": "세션 필터링", "action": "search"} and not any(n.get("label") == "새 세션" for n in walk({"body": r1["body"]}))
+    # LEADER-584·585: 열린 세션과 '예약 작업'·'보관함'은 카드 없는 전폭 목록(list_group) 두 묶음
+    assert [(n["type"], n.get("variant"), n.get("padding")) for n in r1["body"][1:3]] == [("card", "list", "none")] * 2
     sched = r1["body"][2]["children"][0]  # 예약 작업 한 줄(DV-544) — 이 레포의 예약 2개, 가까운 것은 일시정지 아닌 것
     assert sched["headline"] == "예약 작업" and sched["action"] == {"type": "navigate", "route": "admin.cc/schedules", "params": {"r": "1"}}
     assert sched["supporting"] == "2개 · 다음 11/8 09:00 아침 커밋 요약"
     assert "filter" not in sched  # 거르는 동안 세션이 아닌 줄은 숨는다
-    rows = r1["body"][1]["children"] + r1["body"][3]["children"]  # 열린 세션 카드 + 접힌 보관함
+    rows = r1["body"][1]["children"] + r1["body"][2]["children"][1:]  # 열린 세션 + 접힌 보관함
     # 거르기 글: 제목 · 레포 · 브랜치 · 모델(DV-570)
     assert rows[0]["filter"].startswith("체크리스트 정렬이 이상해, 고쳐 줘 moonlet") and "opus" in rows[0]["filter"]
     assert "filter" not in rows[2]

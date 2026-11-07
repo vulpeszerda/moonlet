@@ -17,7 +17,7 @@ from ... import tools
 from ...catalog import FEATURES_BY_KEY, OWNER_FEATURES_BY_KEY
 from ...models import Record, StudioFavorite, StudioSet, utcnow
 from ..nodes import (
-    back, box, button, call, card, chips, column, empty_state, icon, icon_button, image, list_item, navigate, open_url,
+    back, box, button, call, card, chips, column, empty_state, icon, icon_button, image, list_group, list_item, navigate, open_url,
     progress, row, screen, section, status, switch, text, text_field, toast, video,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -415,7 +415,7 @@ def studio_home(ctx: UiContext) -> dict:
         rows_ and section("진행 중"),
         rows_ and card(*rows_, spacing="sm"),
         section("만들기"),
-        card(
+        list_group(
             list_item("이미지 생성", supporting="장면을 적으면 AI가 그려요", leading=icon("image", color="accent"),
                       trailing=icon("chevron_right", size="m", color="text_faint"), action=navigate(f"{menu}/image")),
             list_item("영상 생성", supporting="고른 장을 5초 안팎으로 움직여요", leading=icon("play_arrow", color="accent"),
@@ -430,7 +430,6 @@ def studio_home(ctx: UiContext) -> dict:
                 if _character_tools(ctx) else list_item("캐릭터", **soon)),
             list_item("기록", supporting="만든 세트 모아 보기", leading=icon("history", color="accent"),
                       trailing=icon("chevron_right", size="m", color="text_faint"), action=navigate(f"{menu}/history")),
-            padding="none", spacing="none",
         ),
         # GPU 카드는 만들기 아래에 둔다 — 만들기 메뉴를 첫 화면에, 끄기·켜기 버튼은 맨 위에서 빼려고(#176).
         section("GPU"),
@@ -823,7 +822,7 @@ def history(ctx: UiContext) -> dict:
         recipes and chips("recipe", [("", "모든 레시피")] + [(x, x) for x in recipes], recipe, action=call("filter")),
         models and chips("model", [("", "모든 모델")] + [(x, x) for x in models], model, action=call("filter")),
         switch("fav", fav, label="즐겨찾기한 것만", action=call("filter")),
-        items and card(*items, padding="none", spacing="none"),
+        items and list_group(*items),
         not items and empty_state("image", "아직 기록이 없어요"),
         len(shown) > len(page) and button("더 보기", call("more"), variant="outlined", width="fill"),
     )

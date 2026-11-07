@@ -44,6 +44,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
@@ -81,6 +82,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.stellaforge.moonlet.ui.components.Avatar
@@ -94,12 +96,15 @@ import com.stellaforge.moonlet.ui.components.Segmented
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.StatusStyle
 import com.stellaforge.moonlet.ui.components.CardVariant
+import com.stellaforge.moonlet.ui.components.ListGroup
 import com.stellaforge.moonlet.ui.components.ListRow
+import com.stellaforge.moonlet.ui.components.LocalListRowSide
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.MoonletChip
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.IconSize
+import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.LocalLinkUnderline
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
@@ -274,19 +279,32 @@ private fun UiRow(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     }
 }
 
+/** 전폭 목록(서버 `nodes.list_group`): 카드 노드의 변형이라 이 변형을 모르는 옛 앱은 여백 없는 카드로 그린다(LEADER-585). */
+internal val JsonObject.isListGroup: Boolean get() = str("type") == "card" && str("variant") == "list"
+
 @Composable
 private fun UiCard(node: JsonObject, scope: RenderScope, modifier: Modifier) {
+    if (node.isListGroup) {
+        val rows = node.objects("children").map { child -> @Composable { UiNode(child, scope) } }
+        ListGroup(rows, modifier.common(node, scope, fillWidthByDefault = true, includePadding = false, includeClick = false))
+        return
+    }
     // 카드의 padding은 바깥 여백이 아니라 안쪽 여백(기본 lg)이고, click은 카드 자체의 onClick으로 건다.
     val m = modifier.common(node, scope, fillWidthByDefault = true, includePadding = false, includeClick = false)
     val click = node.commands("click")
     val press = rememberPress(scope)
     val onClick: (() -> Unit)? = if (click.isEmpty()) null else ({ press.click(click) })
+    val padding = node.paddingValues() ?: PaddingValues(Space.LG)
+    // 카드에 안쪽 여백이 있으면 그 안 목록 줄은 제 좌우 여백을 빼 여백이 두 번 들어가지 않게 한다(LEADER-585).
+    val padded = padding.calculateLeftPadding(LayoutDirection.Ltr) > 0.dp
     MoonletCard(m.pressing(press.busy), CardVariant.of(node.str("variant")), container = uiColor(node.str("color")), onClick = onClick) {
         Column(
-            Modifier.padding(node.paddingValues() ?: PaddingValues(Space.LG)),
+            Modifier.padding(padding),
             verticalArrangement = verticalArrangement(null, node.space("spacing") ?: Space.SM.value),
         ) {
-            node.objects("children").forEach { Child(it, scope) }
+            CompositionLocalProvider(LocalListRowSide provides if (padded) 0.dp else Inset.PAGE) {
+                node.objects("children").forEach { Child(it, scope) }
+            }
         }
     }
 }
@@ -476,6 +494,7 @@ private fun UiListItem(node: JsonObject, scope: RenderScope, modifier: Modifier)
             overline = node.str("overline"),
             leading = node.obj("leading")?.let { { UiNode(it, scope) } },
             trailing = node.obj("trailing")?.let { { UiNode(it, scope) } },
+            trailingTouch = node.obj("trailing")?.str("type") == "icon_button",
             large = node.str("size") == "large",
             headlineColor = uiColor(node.str("color")) ?: Color.Unspecified,
             headlineDecoration = textDecoration(node.str("decoration")),

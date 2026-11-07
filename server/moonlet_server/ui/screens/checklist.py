@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta, timezone
 
 from ..nodes import (
-    back, button, call, card, checkbox, chips, empty_state, icon, list_item, navigate, reload, row, screen, spacer, text,
+    back, button, call, card, checkbox, chips, empty_state, icon, list_group, list_item, navigate, reload, row, screen, spacer, text,
     text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -62,7 +62,7 @@ def checklist(ctx: UiContext) -> dict:
             align="center",
             width="fill",
         ),
-        rows and card(*rows, padding="none", spacing="none"),
+        rows and list_group(*rows),
         not rows and empty_state("check_circle", "남은 항목이 없어요" if current == "open" else "항목이 없어요"),
         # 조건부 버튼은 늘 같은 자리에, 지울 게 없으면 흐리게(design-system.md 배치 규칙)
         button(

@@ -43,6 +43,22 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 
 `width`·`height`(`fill` 또는 이미지 상자 dp)·`weight`·`aspect`·`max_lines`는 배치 값이라 숫자 그대로 쓴다.
 
+### 화면 여백 · 목록 (LEADER-584·585)
+휴대폰에서 글이 쓸 폭을 최대로 하려고, 여백은 앱 `Tokens.kt` `Inset` 한 곳에서 정하고 화면마다 덧대지 않는다.
+
+| 값 | dp | 뜻 |
+|---|---|---|
+| `Inset.PAGE` | 16 | 화면 좌우 여백 = 전폭 목록 줄의 좌우 안쪽 여백(목록 글과 섹션 제목이 한 선) |
+| `Inset.LEADING_GAP` | 12 | 줄 앞 아이콘 칸(최소 24dp, 아이콘은 가운데)과 제목 사이 |
+| `Inset.TRAILING_GAP` | 8 | 제목과 뒤 아이콘·버튼 사이. 뒤가 아이콘 버튼(48dp)이면 줄 끝 여백은 4dp — 아이콘이 '>'와 같은 선 |
+| `Inset.CONTENT_MAX` | 840 | 넓은 화면(데스크톱)의 본문 최대 폭. 왼쪽부터 채우고 남는 폭은 오른쪽 |
+
+- **목록은 `list_group`**: 목록만 있는 흰 바탕 화면은 `list_item` 줄을 `nodes.list_group(...)`으로 묶는다. 카드 테두리·그림자·모서리 없이 화면 끝까지 닿는다.
+  카드(`card(padding="none")`)에 목록을 넣는 것은 묶음 바탕 화면(`bg_grouped` — 홈·전체·tf·배포·토큰, UP-166)과 바텀시트뿐이다.
+- **여백은 한 번만**: 안쪽 여백이 있는 카드(`padding` 기본 `lg` 등) 안의 `list_item`은 제 좌우 여백을 빼고 그린다(앱이 한다).
+- **긴 제목**: 목록 줄 제목은 두 줄까지, 넘치면 말줄임(…). 전문은 줄을 눌러 들어간 화면에서 보인다.
+- 시험: `ListRowWidthTest`가 360dp 폭 세션 줄의 제목 폭(248dp)·[⋮] 48dp·예시 제목 한 줄을 지킨다.
+
 ## 컴포넌트
 
 | 이름 | 변형 | 쓰는 곳 | SDUI 노드 | 컴포넌트 |
@@ -56,7 +72,8 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 하단 탭 바 | 떠 있는 알약 바 · 고른 칸 = 채운 아이콘 + 굵은 글자(`text`) · 안 고른 칸 = 윤곽 아이콘 + 보통 글자(`text_muted`), 칸 알약 없음 | Shell(폰) | (메뉴 `icon_path` · `icon_path_outlined`) | `shell/` `PhoneBar` |
 | 업데이트 배너 | — | Shell | — | `update/` |
 | 섹션 머리 | — | 홈·tf·나 | `section` | `SectionHeader` |
-| 리스트 행 | 기본·large | 체크리스트·tf·홈 | `list_item` | `ListRow` |
+| 리스트 행 | 기본·large · 앞 아이콘(선택)·제목·부제·뒤 아이콘/버튼(선택) · 제목 두 줄 + 말줄임 | 체크리스트·tf·홈 | `list_item` | `ListRow` |
+| 전폭 목록 | 카드 없이 화면 가로 끝까지 · 줄 사이 얇은 `line` 선 | 그리핀 목록·체크리스트·원격·스튜디오·예약 | `card` variant=`list` = `nodes.list_group` | `ListGroup` |
 | 밀어서 실행 | 왼쪽으로 끝까지 밀면 실행 · 민 자리 뒤 `accent_soft` 면 + 아이콘·글 · 마우스는 우클릭 메뉴(렌더러 13) | 그리핀 세션 목록(밀어 보관) | `list_item`의 `swipe` = `nodes.swipe_action` | `sdui/Swipe.kt` |
 | 카드 | filled·elevated·outlined·tinted | 홈·tf | `card` | `MoonletCard` |
 | 메시지 행 | — | 메시지(네이티브) | — | `MessageRow` |

@@ -5,7 +5,7 @@
 
 from datetime import UTC, datetime, timedelta, timezone
 
-from ..nodes import button, call, card, empty_state, list_item, reload, screen, section, status, text, toast
+from ..nodes import button, call, card, empty_state, list_group, list_item, reload, screen, section, status, text, toast
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
@@ -97,7 +97,7 @@ def remote(ctx: UiContext) -> dict:
         not ctx.app.state.settings.rc_local_port
         and card(text("맥미니 쪽 창구가 꺼져 있어요 — 지금은 PC에서 허용해도 조종되지 않아요.", style="body_small")),
         section("기기"),
-        devices and card(*[_device_row(d) for d in devices], padding="none", spacing="none"),
+        devices and list_group(*[_device_row(d) for d in devices]),
         not devices and empty_state("computer", "Moonlet 데스크톱 앱이 깔린 기기가 없어요"),
         button(
             "모두 끊기",
@@ -107,7 +107,7 @@ def remote(ctx: UiContext) -> dict:
             enabled=any_enabled,
         ),
         section(f"최근 기록 {len(entries)}건"),
-        entries and card(*[_log_row(e) for e in entries], padding="none", spacing="none"),
+        entries and list_group(*[_log_row(e) for e in entries]),
         not entries and empty_state("history", "아직 기록이 없어요"),
     )
 

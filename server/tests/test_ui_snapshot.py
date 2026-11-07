@@ -10,7 +10,8 @@ import time
 from pathlib import Path
 
 from moonlet_server.ui.nodes import (
-    avatar, button, card, checkbox, chips, count, empty_state, list_item, navigate, row, screen, section, status, text,
+    avatar, button, card, checkbox, chips, column, count, empty_state, list_group, list_item, navigate, row, screen, section, sheet,
+    status, text,
 )
 from sqlalchemy import select
 
@@ -474,6 +475,29 @@ def test_snapshot_uses_app_renderer_version():
     assert f"const val UI_RENDERER_VERSION = {UI['X-Moonlet-UI']}\n" in kt.read_text()
 
 
+def list_cards(value) -> list[dict]:
+    """화면 본문에서 list_item 두 줄 이상을 여백 없이 담은 카드(= 카드에 넣은 목록). 명령(바텀시트 등) 안은 보지 않는다."""
+    found = []
+    if isinstance(value, list):
+        for v in value:
+            found += list_cards(v)
+    elif isinstance(value, dict) and "type" in value:
+        kids = value.get("children") or []
+        if (value["type"] == "card" and value.get("variant") != "list" and value.get("padding") == "none"
+                and sum(1 for k in kids if k.get("type") == "list_item") >= 2):
+            found.append(value)
+        for key in ("children", "leading", "trailing"):
+            found += list_cards(value.get(key))
+    return found
+
+
+def test_list_cards_finds_only_card_lists():
+    rows = [list_item("하나"), list_item("둘")]
+    assert list_cards([column(card(*rows, padding="none", spacing="none"))])
+    assert not list_cards([list_group(*rows), card(*rows), card(rows[0], padding="none")])
+    assert not list_cards([button("메뉴", sheet("메뉴", card(*rows, padding="none")))])  # 바텀시트 안 카드는 그대로
+
+
 def test_snapshot_screens_render(env):
     out = os.environ.get("MOONLET_UI_SNAPSHOT_DIR")
     if out:
@@ -483,6 +507,9 @@ def test_snapshot_screens_render(env):
         # composer(렌더러 8)를 쓰지 않는 화면은 렌더러 7 앱에도 그대로 간다 — compat 낮추기가 다른 화면을 바꾸지 않는다(설계 12절)
         if "composer" not in r.json():
             assert downgrade(r.json(), 7) == r.json(), name
+        # 목록만 있는 흰 바탕 화면의 목록은 카드가 아니라 전폭 목록 list_group(LEADER-585). 카드 목록은 묶음 바탕(UP-166)·바텀시트만.
+        if r.json().get("bg") != "bg_grouped":
+            assert not list_cards(r.json()["body"]), (name, "목록은 nodes.list_group으로")
         if out:
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
     if out:

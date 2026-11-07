@@ -69,6 +69,8 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - 화면은 `docs/design-system.md` 목록의 컴포넌트를 재사용·확장한다. 화면 코드에 색 값(#hex)·크기 숫자(dp)를 직접 쓰지 않는다.
 - 새 컴포넌트는 먼저 디자인 시스템에 추가한다: 목록(`docs/design-system.md`) → 토큰(`theme/`) → 컴포넌트(`components/`) → SDUI 노드(`UiNode.kt`·`nodes.py`·`compat.py`).
 - SDUI 노드는 컴포넌트와 1:1이고, 속성은 토큰 이름·변형만 받는다. `server/tests/test_ui_design_tokens.py`가 지킨다.
+- 목록은 `nodes.list_group`(카드 없는 전폭 목록)으로 만들고, 여백은 앱 `Inset` 토큰 한 곳에서 온다 — 화면마다 여백을 덧대지 않는다.
+  카드에 목록을 담는 것은 묶음 바탕(`bg_grouped`, UP-166) 화면과 바텀시트뿐(`docs/design-system.md` "화면 여백 · 목록", LEADER-585).
 - 화면 위 고정 영역은 top app bar 하나뿐이다. 화면 제목과 기능 버튼(새로고침 등)은 top app bar에 넣고, 그 아래에 고정된 제목·버튼 줄을 따로 두지 않는다.
   화면은 `ScreenScaffold`(title·onRefresh·actions)로 만들면 폰에서는 `MoonletTopBar`로 올라간다(넓은 화면은 상단 바가 없어 본문 머리 한 줄). SDUI 화면의 `title`·`actions`도 같은 길이다.
 

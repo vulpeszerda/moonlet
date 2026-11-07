@@ -10,7 +10,7 @@
 from ... import tools
 from ...models import StudioSet
 from ..nodes import (
-    back, box, button, call, card, chips, column, empty_state, icon, image, list_item, navigate, row, screen, section, status,
+    back, box, button, call, card, chips, column, empty_state, icon, image, list_group, list_item, navigate, row, screen, section, status,
     switch, text, text_field, toast, video,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -151,7 +151,7 @@ def shorts_list(ctx: UiContext) -> dict:
         "쇼츠 제작",
         family and chips("scope", scopes, scope, action=call("filter"), style="segmented"),
         button("새 쇼츠", navigate(f"{menu}/shorts/script"), icon="add", width="fill"),
-        items and card(*items, padding="none", spacing="none"),
+        items and list_group(*items),
         not items and empty_state("description", "아직 쇼츠가 없어요"),
         topics=[menu],
     )
@@ -349,7 +349,7 @@ def project_screen(ctx: UiContext) -> dict:
         not legacy and _next_card(ctx, tool, found, steps, scenes, owner, busy),
         text(" · ".join(str(i) for i in info if i), style="body_small", color="text_muted"),
         section(f"씬 {len(scenes)}개"),
-        scenes and card(*(_scene_item(ctx, found, sc, images, legacy) for sc in scenes), padding="none", spacing="none"),
+        scenes and list_group(*(_scene_item(ctx, found, sc, images, legacy) for sc in scenes)),
         not scenes and empty_state("description", "아직 씬이 없어요"),
         owner and row(
             button("대본 고치기", navigate(f"{ctx.feature}/shorts/script", s=found.id), variant="outlined", enabled=not busy),

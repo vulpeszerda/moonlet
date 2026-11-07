@@ -38,7 +38,7 @@ from ..compat import CHAT_RENDERER, COMPOSER_RENDERER, LINK_RENDERER, RICH_RENDE
 from ..markdown import blocks, code_copy_text, inline, inline_links
 from ..nodes import (
     avatar, back, button, call, card, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_badge, icon_button,
-    icon_item, image, image_picker, list_item, navigate, open_menu, open_url, progress,
+    icon_item, image, image_picker, list_group, list_item, navigate, open_menu, open_url, progress,
     reload, row, screen, search, section, sheet, status, swipe_action, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -279,10 +279,9 @@ def schedules_row(items: list[dict] | None, rid: int | None = None) -> dict | No
         detail = f"{len(items)}개 · 다음 {d.month}/{d.day} {d:%H:%M} {soon['name']}"
     else:
         detail = f"{len(items)}개 · 모두 일시정지" if items else "정해진 때마다 새 세션을 열어 프롬프트를 돌려요"
-    return card(list_item("예약 작업", supporting=detail, leading=icon("schedule", color="accent" if on else "text_muted"),
-                          trailing=icon("chevron_right", color="text_muted"),
-                          action=navigate("admin.cc/schedules", **({"r": rid} if rid else {}))),
-                padding="none", spacing="none")
+    return list_item("예약 작업", supporting=detail, leading=icon("schedule", color="accent" if on else "text_muted"),
+                     trailing=icon("chevron_right", color="text_muted"),
+                     action=navigate("admin.cc/schedules", **({"r": rid} if rid else {})))
 
 
 INBOX_TTL = 30.0  # 레포 목록은 세션 이벤트마다 다시 그려진다 — tf board는 30초에 한 번만(tf 갱신은 주제 tf로 온다)
@@ -340,12 +339,11 @@ def repos_home(ctx: UiContext) -> dict:
         MENU_TITLE,
         quota_line(claude_quota.quota_lines([], usage=claude_quota.oauth_usage())),
         waiting and section(f"답을 기다려요 · {len(waiting)}"),
-        waiting and card(*waiting[:INBOX_ROWS], padding="none", spacing="none"),
+        waiting and list_group(*waiting[:INBOX_ROWS]),
         len(waiting) > INBOX_ROWS and button(f"tf에서 모두 보기({len(waiting)})", open_menu("tf"), variant="text"),
-        chats and card(*[chat_row(b, open_) for b in chats], padding="none", spacing="none"),
-        schedules_row(scheduled),
+        (chats or scheduled is not None) and list_group(*[chat_row(b, open_) for b in chats], schedules_row(scheduled)),
         section("레포"),
-        items and card(*[repo_row(r, by_repo[r["id"]], closed_by[r["id"]]) for r in items], padding="none", spacing="none"),
+        items and list_group(*[repo_row(r, by_repo[r["id"]], closed_by[r["id"]]) for r in items]),
         not items and empty_state("folder", "세션을 열 레포를 먼저 등록해 주세요",
                                   button=button("레포 추가", navigate("admin.cc/repos"), icon="add")),
         text("레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 첫 파일 쓰기 때 worktree·main을 물어요.",
@@ -371,23 +369,22 @@ def menu_command(s: dict, version: int, from_session: bool = False) -> dict:
     if version < SHEET_RENDERER:
         extra = {"from": "session"} if from_session else {}
         return navigate("admin.cc/menu", s=s["id"], **extra)
-    return sheet(s.get("title") or f"세션 {s['id']}", *session_menu_items(s, sid_arg=not from_session))
+    return sheet(s.get("title") or f"세션 {s['id']}", card(*session_menu_items(s, sid_arg=not from_session), padding="none", spacing="none"))
 
 
 def session_menu_items(s: dict, sid_arg: bool = False) -> list[dict]:
-    """대화 링크 복사 · 보관하기 / 다시 시작 — 세션 자체를 다루는 것은 ⋮에만(LEADER-506).
+    """대화 링크 복사 · 보관하기 / 다시 시작 — 세션 자체를 다루는 것은 ⋮에만(LEADER-506). 바텀시트는 카드에, 메뉴 화면은 전폭 목록에 담는다.
     sid_arg: 목록 화면에서 부르면 액션 인자로 세션을 넘긴다."""
     closed = s["status"] == "closed"
     sid = {"s": s["id"]} if sid_arg else {}
-    return [card(
+    return [
         icon_item("제목 바꾸기", "edit", supporting="목록에 보이는 이름을 고쳐요", action=navigate("admin.cc/rename", s=s["id"])),
         icon_item("대화 링크 복사", "link", supporting="다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
                   action=copy_link(s["id"])),
         icon_item("다시 시작", "unarchive", supporting="보관함에서 꺼내 이 대화를 이어 가요", action=call("reopen", **sid)) if closed else
         icon_item("보관하기", "archive", supporting="턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
                   action=archive_command(s, from_list=sid_arg)),
-        padding="none", spacing="none",
-    )]
+    ]
 
 
 # 세션 목록 상태 아이콘 4종(집주인 지시 LEADER-581): 이것 말고 다른 상태(질문 대기·내 차례·끊김·모델·컨텍스트)는 목록에 없다.
@@ -459,9 +456,9 @@ def swipe_archive(s: dict) -> dict | None:
 def archive_row(n: int, repo_id: int | None = None, backend: str | None = None) -> dict:
     """목록 맨 아래 접힌 보관함 한 줄 — 누르면 보관함 화면."""
     params = {"r": repo_id} if repo_id else {"b": backend} if backend else {}
-    return card(list_item("보관함", supporting=f"보관한 세션 {n}개 · 열어서 대화를 보거나 다시 시작해요",
-                          leading=icon("archive", color="text_muted"), trailing=icon("chevron_right", color="text_muted"),
-                          action=navigate("admin.cc/archive", **params)), padding="none", spacing="none")
+    return list_item("보관함", supporting=f"보관한 세션 {n}개 · 열어서 대화를 보거나 다시 시작해요",
+                     leading=icon("archive", color="text_muted"), trailing=icon("chevron_right", color="text_muted"),
+                     action=navigate("admin.cc/archive", **params))
 
 
 def in_list(s: dict, rid: int | None, b: str | None) -> bool:
@@ -486,9 +483,9 @@ def chat_sessions(ctx: UiContext, b: str) -> dict:
     return screen(
         meta["label"],
         section("열린 대화"),
-        open_ and card(*[session_row(s, ctx.client_version) for s in open_], padding="none", spacing="none"),
+        open_ and list_group(*[session_row(s, ctx.client_version) for s in open_]),
         not open_ and empty_state("chat", "열린 대화가 없어요"),
-        closed and archive_row(len(closed), backend=b),
+        closed and list_group(archive_row(len(closed), backend=b)),
         fab=button("새 대화", navigate("admin.cc/new", b=b), icon="add"),  # 떠 있는 [+ 새 대화](DV-570)
         search=SEARCH,
         topics=[TOPIC],
@@ -515,10 +512,9 @@ def repo_sessions(ctx: UiContext) -> dict:
     return screen(
         repo["name"],
         section("열린 세션"),
-        open_ and card(*[session_row(s, ctx.client_version) for s in open_], padding="none", spacing="none"),
+        open_ and list_group(*[session_row(s, ctx.client_version) for s in open_]),
         not open_ and empty_state("terminal", "열린 세션이 없어요"),
-        schedules_row(scheduled, rid),
-        closed and archive_row(len(closed), rid),
+        (scheduled is not None or closed) and list_group(schedules_row(scheduled, rid), closed and archive_row(len(closed), rid)),
         # 떠 있는 [+ 새 세션](DV-570): 맨 위 버튼 대신 — 목록을 내려도 보이고, 같은 일을 하는 버튼을 두 곳에 두지 않는다
         fab=button("새 세션", navigate("admin.cc/new", r=rid), icon="add"),
         search=SEARCH,
@@ -541,7 +537,7 @@ def archive(ctx: UiContext) -> dict:
         "보관함",
         text("보관한 세션의 대화는 그대로 남아 있어요. 열어서 보거나 [다시 시작]으로 이어 가요.",
              style="body_small", color="text_muted"),
-        closed and card(*[session_row(s, ctx.client_version) for s in closed], padding="none", spacing="none"),
+        closed and list_group(*[session_row(s, ctx.client_version) for s in closed]),
         not closed and empty_state("archive", "보관한 세션이 없어요"),
         search=SEARCH,  # 보관함은 200개까지 쌓여 찾기가 가장 쓸모 있다(DV-570)
         topics=[TOPIC],
@@ -581,7 +577,7 @@ def session_menu(ctx: UiContext) -> dict:
         s = _summary(ctx, _sid(ctx))
     except EngineOff:
         return engine_off("세션 메뉴", [TOPIC])
-    return screen(s.get("title") or f"세션 {s['id']}", *session_menu_items(s), topics=[TOPIC, session_topic(s["id"])])
+    return screen(s.get("title") or f"세션 {s['id']}", list_group(*session_menu_items(s)), topics=[TOPIC, session_topic(s["id"])])
 
 
 @ui_screen("admin.cc/rename")
@@ -724,12 +720,12 @@ def repos(ctx: UiContext) -> dict:
         text("세션을 열 폴더를 등록해요. 홈 폴더 아래만 되고, ~/srv 아래(운영 배포 클론)는 안 돼요. "
              "git 레포가 아닌 폴더는 worktree 없이 그 폴더에 바로 써요.",
              style="body_small", color="text_muted"),
-        items and card(*[
+        items and list_group(*[
             list_item(r["name"], supporting=r["path"] if r.get("git", True) else f"{r['path']} · git 없음",
                       trailing=icon_button("delete", call("delete", id=r["id"], confirm=f"‘{r['name']}’ 레포를 목록에서 뺄까요? 폴더는 그대로예요."),
                                            description="빼기"))
             for r in items
-        ], padding="none", spacing="none"),
+        ]),
         not items and empty_state("description", "등록한 레포가 없어요"),
         section("레포 추가"),
         card(
@@ -1804,11 +1800,11 @@ def models_screen(ctx: UiContext) -> dict:
         row(text_field("q", value=q, placeholder="이름이나 id로 찾기(예: gpt, claude, llama)", weight=1),
             button("찾기", call("search"), variant="tonal", icon="search"), spacing="sm", align="center"),
         section("기본"),
-        card(model_item(data["default"], current), padding="none", spacing="none"),
+        list_group(model_item(data["default"], current)),
         data.get("recent") and section("최근 쓴 모델"),
-        data.get("recent") and card(*[model_item(m, current) for m in data["recent"]], padding="none", spacing="none"),
+        data.get("recent") and list_group(*[model_item(m, current) for m in data["recent"]]),
         section(f"‘{q}’ 찾은 모델" if q else "모든 모델"),
-        found and card(*[model_item(m, current) for m in found], padding="none", spacing="none"),
+        found and list_group(*[model_item(m, current) for m in found]),
         not found and empty_state("search", "찾은 모델이 없어요" if data.get("catalog") else "모델 목록을 아직 받지 못했어요"),
         len(found) >= MODEL_LIMIT and text(f"앞 {MODEL_LIMIT}개만 보여요 · 더 좁혀 찾아 주세요", style="label_small", color="text_muted"),
         text("‘이미지’가 붙은 모델만 사진을 봐요. 고르면 다음 턴부터 바뀌어요.", style="body_small", color="text_muted"),
