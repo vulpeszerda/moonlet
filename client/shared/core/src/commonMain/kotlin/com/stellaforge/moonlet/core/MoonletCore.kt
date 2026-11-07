@@ -23,6 +23,7 @@ import com.stellaforge.moonlet.core.realtime.RealtimeClient
 import com.stellaforge.moonlet.core.realtime.RealtimeCredentials
 import com.stellaforge.moonlet.core.remote.RemoteControlAgent
 import com.stellaforge.moonlet.core.remote.RemoteControlHost
+import com.stellaforge.moonlet.core.ui.FoldStore
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.update.AppInstaller
 import com.stellaforge.moonlet.core.update.UpdateManager
@@ -118,6 +119,9 @@ class MoonletCore(private val platform: PlatformServices) {
     val vpn = VpnManager(api, platform.vpnTunnel, device)
     /** 모양(시스템·라이트·다크)·글자 크기. '나' 화면에서 고른다. */
     val appearance = AppearanceStore()
+
+    /** 서버 정의 화면에서 사람이 접고 펼친 상태(그리핀 tf 진행 띠, LEADER-590). */
+    val folds = FoldStore()
 
     /** 바깥(알림 등)에서 열어 달라는 서버 정의 화면. 화면 틀이 그 메뉴로 옮겨 화면을 쌓은 뒤 비운다. */
     val openRequests = MutableStateFlow<ScreenLink?>(null)

@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -47,6 +48,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.ui.FoldStore
 import com.stellaforge.moonlet.ui.common.appSafeInsets
 import com.stellaforge.moonlet.ui.components.IconTile
 import com.stellaforge.moonlet.ui.components.LocalScreenBackground
@@ -164,18 +166,21 @@ internal fun PlusSheetContent(tiles: PlusTiles, menu: List<JsonObject>, scope: R
  * 접힌 한 줄(렌더러 12 disclosure): 회색 제목 + ›. 누르면 아래에 내용을 펼친다(›가 아래를 본다).
  * 렌더러 18: head가 있으면 제목 글 대신 그 노드를 줄 폭 가득(› 앞까지) 그린다 — 점·번호·제목 한 줄(그리핀 tf 진행 띠, LEADER-587).
  * scroll이면 펼친 내용이 받은 높이를 넘을 때 내용만 스크롤하고 머리 줄은 그대로 둔다(화면 dock의 높이 한도 안에서).
+ * 렌더러 19: remember 이름이 있으면 사람이 접고 펼친 상태를 기기에 기억해, 화면을 다시 열어도 그대로 둔다(LEADER-590).
  */
 @Composable
 internal fun UiDisclosure(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val c = MoonletTheme.colors
-    var open by remember { mutableStateOf(node.bool("open") == true) }
+    val folds = LocalFoldStore.current
+    val name = node.str("remember")
+    var open by remember(name) { mutableStateOf(name?.let { folds?.get(it) } ?: (node.bool("open") == true)) }
     val head = node.obj("head")
     Column(modifier.common(node, scope).fillMaxWidth()) {
         // 제목 줄은 누르는 곳이라 고르기에서 빼고, 펼친 내용(도구 출력 등)은 고를 수 있게 둔다(DV-469).
         DisableSelection {
             Row(
                 Modifier.then(if (head != null) Modifier.fillMaxWidth().heightIn(min = DisclosureHeadHeight) else Modifier)
-                    .clickable { open = !open }.padding(vertical = Space.XS).testTag("disclosure"),
+                    .clickable { open = !open; if (name != null) folds?.put(name, open) }.padding(vertical = Space.XS).testTag("disclosure"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (head != null) {
@@ -199,6 +204,9 @@ internal fun UiDisclosure(node: JsonObject, scope: RenderScope, modifier: Modifi
         }
     }
 }
+
+/** disclosure remember(렌더러 19)를 기억할 곳. 화면 틀이 [com.stellaforge.moonlet.core.MoonletCore.folds]를 준다 — 없으면(시험 등) 기억하지 않는다. */
+val LocalFoldStore = staticCompositionLocalOf<FoldStore?> { null }
 
 /** head가 있는 disclosure 머리 줄의 최소 높이 — 손가락으로 누르기 좋은 크기(그리핀 tf 진행 띠의 접힌 한 줄·행). */
 private val DisclosureHeadHeight = 40.dp

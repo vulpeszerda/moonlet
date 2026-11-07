@@ -15,6 +15,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -75,7 +77,6 @@ import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenSide
-import com.stellaforge.moonlet.ui.common.coveringEdge
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.common.moreBelowState
@@ -83,11 +84,14 @@ import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingAction
 import com.stellaforge.moonlet.ui.components.bleed
+import com.stellaforge.moonlet.ui.components.floatingEdge
+import com.stellaforge.moonlet.ui.components.floatingShadow
 import com.stellaforge.moonlet.ui.components.showUndo
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.ReadingText
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Radius
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import kotlinx.coroutines.Job
@@ -770,27 +774,19 @@ internal fun ServerScreenContent(
                 val spot = LocalSnackbar.current
                 val density = LocalDensity.current
                 if (spot != null && composer != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
-                // dock(렌더러 18, 그리핀 tf 진행 띠 — LEADER-587)은 입력창 바로 위에 고정한다. 대화와 함께 스크롤되지 않고,
-                // 대화 끝·"맨 아래로"는 dock까지 합친 높이 위에서 멈춘다. 뒤로 지나가는 대화가 비치지 않게 화면 바탕을 깐다.
+                // dock(렌더러 18, 그리핀 tf 진행 띠 — LEADER-587·590)은 입력창 바로 위에 떠 있는 둥근 버블이다. 대화는 버블 뒤로
+                // 그대로 흐르고(목록 높이는 줄지 않음), 대화 끝·"맨 아래로"는 버블까지 합친 높이 위에서 멈춰 마지막 메시지를 가리지 않는다.
                 composer?.let {
-                    val c = MoonletTheme.colors
                     Column(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                             .onSizeChanged { size ->
                                 composerHeight = with(density) { size.height.toDp() }
                                 spot?.composerHeight = composerHeight
                             }
-                            .padding(bottom = composerBottom(barInset))
-                            // 띠와 입력창 사이 틈으로도 대화가 비치지 않게 둘을 한 면으로 덮는다(아래 제스처 바 자리는 덮지 않음, DV-494)
-                            .then(if (screen.dock != null) Modifier.coveringEdge(c.line, lineAtTop = true,
-                                fill = screen.bg?.let { c.token(it) } ?: c.bg, bleed = ScreenSide) else Modifier),
+                            .padding(bottom = composerBottom(barInset)),
                     ) {
-                        screen.dock?.let { dock ->
-                            Column(Modifier.fillMaxWidth().dockHeightLimit().testTag("screen-dock")) {
-                                UiNode(dock, scope, Modifier.fillMaxWidth())
-                            }
-                        }
-                        ScreenComposer(it, scope, moreBelow = listState.moreBelowState() && screen.dock == null)
+                        screen.dock?.let { DockBubble(it, scope) }
+                        ScreenComposer(it, scope, moreBelow = listState.moreBelowState())
                     }
                 }
             }
@@ -798,6 +794,25 @@ internal fun ServerScreenContent(
             Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(skeleton) }
         }
     } }
+}
+
+/**
+ * 입력창 위에 떠 있는 dock 버블(그리핀 tf 진행 띠, LEADER-590): 입력창 카드와 같은 면·테두리·그림자로 대화와 나눈다.
+ * 높이는 [dockHeightLimit]까지, 넘으면 펼친 내용(disclosure scroll)이 버블 안에서 스크롤한다.
+ */
+@Composable
+private fun DockBubble(dock: JsonObject, scope: RenderScope) {
+    val c = MoonletTheme.colors
+    val shape = RoundedCornerShape(Radius.LG)
+    Surface(
+        Modifier.fillMaxWidth().padding(top = Space.SM).dockHeightLimit().floatingShadow(shape, c.isDark).testTag("screen-dock"),
+        shape = shape,
+        color = c.surfaceRaised,
+        contentColor = c.text,
+        border = floatingEdge(c),
+    ) {
+        Column(Modifier.padding(horizontal = Space.MD, vertical = Space.XS)) { UiNode(dock, scope, Modifier.fillMaxWidth()) }
+    }
 }
 
 /**

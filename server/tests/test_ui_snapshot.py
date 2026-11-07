@@ -29,7 +29,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "18"}
+UI = {"X-Moonlet-UI": "19"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 DEVICE = {"deploy.family": {"X-Moonlet-Client": "android/36/snapshot", "X-Moonlet-Release": "android"},  # 그 화면을 연 기기
@@ -523,7 +523,7 @@ def test_snapshot_screens_render(env):
             assert not list_cards(r.json()["body"]), (name, "목록은 nodes.list_group으로")
         if out:
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
-            if r.json().get("dock"):  # 입력창 위 진행 띠(LEADER-587): 누른 뒤 모습 — 띠를 펼치고 행 하나의 진행 메모까지
+            if r.json().get("dock", {}).get("type") == "disclosure":  # 접힌 진행 띠(LEADER-590): 누른 뒤 모습
                 (Path(out) / "json" / f"{name}-open.json").write_text(json.dumps(dock_opened(r.json()), ensure_ascii=False, indent=1))
     if out:
         # 렌더러 3 견본: 새 노드·속성을 한 화면에(fab은 그림, toast action은 JSON으로만 — 시험이 따로 본다)
@@ -540,11 +540,8 @@ def test_snapshot_screens_render(env):
 
 
 def dock_opened(page: dict) -> dict:
-    """dock 띠를 펼치고, 다른 일을 기다리는 행(없으면 첫 행)의 진행 메모도 펼친 화면 — 사람이 누른 뒤 모습."""
-    rows = [n for n in page["dock"]["children"] if n["type"] == "disclosure"]
-    pick = next((n for n in rows if "기다리는 일" in json.dumps(n, ensure_ascii=False)), rows[0])
-    kids = [{**n, "open": True} if n is pick else n for n in page["dock"]["children"]]
-    return {**page, "dock": {**page["dock"], "open": True, "children": kids}}
+    """접힌 dock 띠를 펼친 화면 — 사람이 누른 뒤 모습(LEADER-590: 한 번 펼치면 모든 행이 진행 한 줄까지)."""
+    return {**page, "dock": {**page["dock"], "open": True}}
 
 
 def renderer3_sample() -> dict:

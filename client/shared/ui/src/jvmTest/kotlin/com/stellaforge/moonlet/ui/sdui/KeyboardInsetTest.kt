@@ -63,8 +63,11 @@ class KeyboardInsetTest {
     private val chat = json.decodeFromString<UiScreen>(
         """{"route":"admin.cc/session","params":{"s":"3"},"title":"세션","stick_bottom":true,
            "body":[${(1..30).joinToString(",") { """{"type":"text","text":"$it. 용량을 비우셨는데도 배포가 안 나간 건, 실패 직후에 걸어 둔 고정 대기 타이머 때문이에요."}""" }}],
-           "dock":{"type":"disclosure","title":"tf 진행 중 2","head":{"type":"text","text":"tf 진행 중 2","style":"label_medium","color":"text_muted"},
-                   "children":[{"type":"text","text":"LEADER-589 키보드 여백"}]},
+           "dock":{"type":"column","spacing":"xs","children":[${listOf("LEADER-589" to "키보드 여백 고치기", "LEADER-590" to "진행 띠를 버블로").joinToString(",") { (id, title) ->
+               """{"type":"column","spacing":"none","width":"fill","padding":["xs","none"],"click":{"type":"open_menu","key":"tf"},"children":[
+                   {"type":"row","align":"center","spacing":"sm","children":[{"type":"status","label":"","tone":"live","style":"dot"},
+                     {"type":"text","text":"$id","style":"label_small","color":"text_muted"},{"type":"text","text":"$title","style":"body_medium","max_lines":1,"weight":1}]},
+                   {"type":"text","text":"구축 · DV-59x — 처리 중","style":"body_small","color":"text_muted","max_lines":1}]}""" }}]},
            "composer":{"id":"msg","send":{"type":"call","name":"send","args":{}},"placeholder":"메시지를 적어요"}}""",
     )
 
