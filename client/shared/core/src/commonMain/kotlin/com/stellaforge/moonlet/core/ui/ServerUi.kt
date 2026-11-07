@@ -48,8 +48,10 @@ import kotlinx.serialization.json.JsonObject
  *     (펼친 내용이 받은 높이를 넘으면 그 안에서 스크롤). 그리핀 tf 진행 띠(LEADER-587). 서버는 17 이하 앱에 띠를 본문 끝에 넣는다.
  * 19: disclosure remember(사람이 접고 펼친 상태를 기기에 기억) · dock을 입력창 위에 떠 있는 버블로 그림(대화가 뒤로 흐름, LEADER-590).
  *     18 앱은 remember를 무시하고 dock을 고정 칸으로 그린다 — 서버가 낮출 것은 없다.
+ * 20: 화면 안 링크(route가 있는 open_menu · moonlet:// 링크)를 다른 메뉴의 화면이어도 지금 탭 스택에 쌓는다(뒤로 가면 돌아옴, LEADER-594).
+ *     그래서 서버는 이 버전부터 메뉴 첫 화면도 route로 보내 쌓게 한다(그리핀 'tf에서 모두 보기'). 19 앱은 지금처럼 그 메뉴 탭으로 옮긴다.
  */
-const val UI_RENDERER_VERSION = 19
+const val UI_RENDERER_VERSION = 20
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

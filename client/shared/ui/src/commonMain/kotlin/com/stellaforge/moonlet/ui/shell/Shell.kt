@@ -346,7 +346,8 @@ internal fun Shell(core: MoonletCore, me: Me) {
     }
     val open: (String) -> Unit = { selectedKey = it }
     // 사람이 탭·사이드바를 누르면 그 메뉴의 첫 화면으로 간다 — 쌓였던 하위 화면은 되살리지 않는다(집주인 지시 LEADER-575).
-    // 알림·링크(openRequests)와 화면 안 버튼(open_menu)은 open을 써서 지금처럼 그 화면을 연다.
+    // 알림(openRequests)과 메뉴 줄(route 없는 open_menu)은 open을 써서 그 메뉴로 옮긴다.
+    // 화면 안 링크(route가 있는 open_menu·moonlet://)는 여기 오지 않고 지금 탭 스택에 쌓인다(LEADER-594, docs/design-system.md "화면 이동 규칙").
     val menuStacks = remember { MenuStacks() }
     val tap: (String) -> Unit = {
         menuStacks.toRoot(it)

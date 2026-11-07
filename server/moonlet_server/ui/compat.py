@@ -27,6 +27,9 @@ SHEET_RENDERER = 12
 # 화면이 이 값 미만 앱에는 정지 아이콘을 쓴다.
 SPINNER_RENDERER = 17
 DOCK_RENDERER = 18  # 화면 dock(입력창 바로 위 고정 칸) · disclosure head·scroll(그리핀 tf 진행 띠, LEADER-587). 17 이하에는 띠를 본문 끝에.
+# 렌더러 20: 화면 안 링크(route가 있는 open_menu · moonlet://)를 지금 탭 스택에 쌓는다(뒤로 가면 돌아옴, LEADER-594).
+# 낮출 것은 없다 — 이 값 이상 앱에만 메뉴 첫 화면도 route로 보내 쌓게 한다(19 이하는 그 메뉴 탭으로 옮긴다).
+STACK_RENDERER = 20
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 

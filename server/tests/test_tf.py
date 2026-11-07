@@ -1854,6 +1854,20 @@ def test_inbox_merges_griffin_questions_and_tf_decisions(env):
     assert rows[-1][1] == {"type": "open_menu", "key": "tf", "route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-20"}}
 
 
+def test_see_all_in_griffin_stacks_tf_home_on_new_apps(env):
+    """그리핀 '답을 기다려요'가 넘치면 'tf에서 모두 보기': 렌더러 20 앱은 route가 있는 open_menu라 그리핀 스택에 쌓이고
+    (뒤로 가면 그리핀, 집주인 지시 LEADER-594), 19 이하 앱은 지금처럼 tf 탭으로 옮긴다."""
+    client, bin_dir, owner, ui = _griffin(env)
+    many = [dict(BOARD["inbox"][2], id=f"UP-{30 + i}", title=f"결정 {i}") for i in range(9)]
+    _set_board_inbox(bin_dir, [*BOARD["inbox"], *many])
+
+    def see_all(version):
+        page = _v(client, owner, "admin.cc", version)
+        return [n["action"] for n in walk(page["body"]) if n.get("type") == "button" and n.get("label", "").startswith("tf에서 모두 보기")]
+    assert see_all(20) == [{"type": "open_menu", "key": "tf", "route": "tf", "params": {}}]
+    assert see_all(19) == [{"type": "open_menu", "key": "tf"}]
+
+
 def test_session_chip_and_its_ticket_list(env):
     """세션 칩(4.6): 세션 화면 위쪽 "tf 진행 중 N · 보고 N"(연결 표 + board 한 번). 누르면 그 대화의 tf 지시 목록.
     연결이 없는 대화에는 칩이 없다."""
