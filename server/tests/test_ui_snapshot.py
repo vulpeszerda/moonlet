@@ -67,6 +67,8 @@ SNAPSHOTS = [
     ("tf-ticket", "tf/ticket", {"node": "tftf:/", "t": "UP-10"}),
     ("tf-ticket-chat", "tf/ticket", {"node": "tftf:/", "t": "LEADER-470"}),  # 대화창 스레드 + PDF 첨부(LEADER-469)
     ("tf-ticket-thread", "tf/ticket", {"node": "tftf:/", "t": "LEADER-120"}),  # 엔진 줄·기다리는 티켓·리더 글·동작 링크(LEADER-492)
+    ("tf-ticket-waiting", "tf/ticket", {"node": "tftf:/", "t": "LEADER-578"}),  # progress 없음 → 자동 '지금 하는 일'(LEADER-583)
+    ("tf-ticket-waiting-progress", "tf/ticket", {"node": "tftf:/", "t": "LEADER-580"}),  # progress 있음 → 그 글(LEADER-583)
     ("tf-past", "tf/past", {"node": "tftf:/"}),
     ("tf-flows", "tf/flows", {"node": "tftf:/"}),
     ("tf-log", "tf/log", {"node": "tftf:/", "run": "R-12"}),
@@ -289,6 +291,21 @@ SHOW_THREAD = {
 }
 
 
+# 하위 티켓을 기다리는 지시(LEADER-583): LEADER-578은 progress 없이 note만 남겨 '지금 하는 일' 카드가 자동 문구로,
+# LEADER-580은 리더가 progress를 남겨 그 글로. 첫 화면에 카드가 보이게 스레드는 짧게
+SHOW_WAITING = {
+    "id": "LEADER-578", "from_addr": "/AU", "to_addr": "/Leader", "kind": "directive", "priority": "P2", "status": "todo",
+    "title": "검색 버튼을 눌러 검색창이 펼쳐지고 키보드가 올라올 때 애니메이션 넣기",
+    "body": "검색 버튼을 눌러 검색창이 펼쳐지고 키보드가 올라올 때 애니메이션 넣기",
+    "data": {}, "result": None, "run_id": None, "progress": None, "progress_at": None, "created_at": _NOW - 900, "attachments": [],
+    "blockers": [{"blocker_id": "DV-9", "resolved_at": None, "outcome": None}],
+    "thread": [{"seq": 1, "at": _NOW - 600, "author": "/Leader", "type": "note", "text": "DV-9로 넘겼어요. 결과가 오면 알려 드릴게요."}],
+}
+SHOW_WAITING_PROGRESS = {**SHOW_WAITING, "id": "LEADER-580", "title": "그리핀 세션 목록 검색이 대화 내용까지 찾게 하기",
+                         "body": "그리핀 세션 목록 검색이 대화 내용까지 찾게 하기",
+                         "progress": "DV-9 결과 기다리는 중", "progress_at": _NOW - 300}
+
+
 # 그리핀 대화에서 답한 결정(AR-32 결정 카드의 "답함" 줄)
 SHOW_ANSWERED = {**SHOW_FULL, "id": "UP-9", "title": "알림 묶기 방식", "status": "done", "result": "채택 — 같은 종류는 묶어 주세요"}
 
@@ -302,7 +319,9 @@ def render_snapshots(env, ui=UI):
     client, bin_dir = env
     client.app.state.cc = FakeEngine()
     client.app.state.settings.cc_tf_node = "tftf:/"  # 그리핀이 잇는 tf = 시험 tf(번호 링크·'이 지시를 낸 대화', AR-32)
-    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL, "shows": {"LEADER-470": SHOW_CHAT, "LEADER-120": SHOW_THREAD, "UP-9": SHOW_ANSWERED}},
+    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL, "shows": {
+        "LEADER-470": SHOW_CHAT, "LEADER-120": SHOW_THREAD, "UP-9": SHOW_ANSWERED,
+        "LEADER-578": SHOW_WAITING, "LEADER-580": SHOW_WAITING_PROGRESS}},
                                                   ensure_ascii=False))
     owner = login(client, OWNER)
     client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)

@@ -902,6 +902,31 @@ def test_blockers_split_and_link(env):
     assert "DV-9" in targets and "AU-2" in targets
 
 
+def test_now_card_falls_back_to_waiting_blockers(env):
+    """LEADER-583: progress가 비어도 아직 기다리는 하위 티켓이 있으면 '지금 하는 일' 카드가 자동 문구로 나온다.
+    모듈이 남긴 progress가 있으면 그것이 먼저, 풀린 블로커는 자동 문구에 없다, 끝난 티켓에는 카드가 없다."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    waiting = [{"blocker_id": "AU-2", "resolved_at": 1793183809.4, "outcome": "done"},
+               {"blocker_id": "DV-576", "resolved_at": None, "outcome": None},
+               {"blocker_id": "DV-577", "resolved_at": None, "outcome": None}]
+    # LEADER-578 모양: progress 없음 + 기다리는 하위 티켓 둘
+    _set_show(bin_dir, status="todo", progress=None, progress_at=None, blockers=waiting)
+    got = texts(screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json())
+    assert "지금 하는 일 · 자동" in got
+    assert "DV-576 처리 기다리는 중" in got and "DV-577 처리 기다리는 중" in got
+    assert "AU-2 처리 기다리는 중" not in got
+    # LEADER-580 모양: 모듈이 progress를 남김 → 그 글이 카드에, 자동 문구는 없다
+    _set_show(bin_dir, status="todo", progress="DV-576 결과 기다리는 중", progress_at=1793183809.4)
+    got = texts(screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json())
+    assert "DV-576 결과 기다리는 중" in got and "지금 하는 일 · 자동" not in got
+    assert any(x.startswith("지금 하는 일 · ") for x in got)
+    # 끝난 티켓은 카드 없음
+    _set_show(bin_dir, status="done", progress=None, progress_at=None)
+    got = texts(screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json())
+    assert not any(x.startswith("지금 하는 일") for x in got)
+
+
 def _thread_part(body):
     """진행 스레드 제목 뒤 노드들(글 달기·맨 아래 버튼 줄 포함)."""
     i = next(i for i, n in enumerate(body) if any(x.get("text") == "진행 스레드" for x in walk(n)))
