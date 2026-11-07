@@ -46,11 +46,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -73,6 +75,7 @@ import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenSide
+import com.stellaforge.moonlet.ui.common.coveringEdge
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.common.moreBelowState
@@ -113,6 +116,17 @@ private const val SKELETON_DELAY_MS = 120L
 
 /** 떠 있는 버튼이 흐려지며 사라지는 동안 그림자가 잘리지 않게 둘러 두는 여백. */
 private val FAB_SHADOW = 16.dp
+
+/** dock 높이 한도: 화면(본문 자리) 높이의 30% + 머리 줄 하나. 넘으면 dock 안에서 스크롤한다(LEADER-587). */
+private const val DOCK_SHARE = 0.3f
+private val DOCK_HEAD = 48.dp
+
+/** 받은 높이(본문 자리 전체)의 [DOCK_SHARE] + [DOCK_HEAD]까지만 쓴다. BoxWithConstraints는 목록 스크롤 상태를 흔들어 쓰지 않는다. */
+private fun Modifier.dockHeightLimit(): Modifier = layout { measurable, constraints ->
+    val cap = if (constraints.hasBoundedHeight) (constraints.maxHeight * DOCK_SHARE + DOCK_HEAD.roundToPx()).toInt() else constraints.maxHeight
+    val placeable = measurable.measure(constraints.copy(maxHeight = minOf(cap, constraints.maxHeight)))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
 
 /** SDUI가 주는 "/api/…" 같은 상대 주소를 서버 주소 기준으로 푼다. */
 internal fun resolveUrl(baseUrl: String, url: String): String =
@@ -756,17 +770,28 @@ internal fun ServerScreenContent(
                 val spot = LocalSnackbar.current
                 val density = LocalDensity.current
                 if (spot != null && composer != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
+                // dock(렌더러 18, 그리핀 tf 진행 띠 — LEADER-587)은 입력창 바로 위에 고정한다. 대화와 함께 스크롤되지 않고,
+                // 대화 끝·"맨 아래로"는 dock까지 합친 높이 위에서 멈춘다. 뒤로 지나가는 대화가 비치지 않게 화면 바탕을 깐다.
                 composer?.let {
-                    ScreenComposer(
-                        it, scope,
-                        Modifier.align(Alignment.BottomCenter)
+                    val c = MoonletTheme.colors
+                    Column(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                             .onSizeChanged { size ->
                                 composerHeight = with(density) { size.height.toDp() }
                                 spot?.composerHeight = composerHeight
                             }
-                            .padding(bottom = composerBottom(barInset)),
-                        moreBelow = listState.moreBelowState(),
-                    )
+                            .padding(bottom = composerBottom(barInset))
+                            // 띠와 입력창 사이 틈으로도 대화가 비치지 않게 둘을 한 면으로 덮는다(아래 제스처 바 자리는 덮지 않음, DV-494)
+                            .then(if (screen.dock != null) Modifier.coveringEdge(c.line, lineAtTop = true,
+                                fill = screen.bg?.let { c.token(it) } ?: c.bg, bleed = ScreenSide) else Modifier),
+                    ) {
+                        screen.dock?.let { dock ->
+                            Column(Modifier.fillMaxWidth().dockHeightLimit().testTag("screen-dock")) {
+                                UiNode(dock, scope, Modifier.fillMaxWidth())
+                            }
+                        }
+                        ScreenComposer(it, scope, moreBelow = listState.moreBelowState() && screen.dock == null)
+                    }
                 }
             }
         } else if (error == null) {

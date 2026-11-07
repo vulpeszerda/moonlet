@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -159,32 +160,48 @@ internal fun PlusSheetContent(tiles: PlusTiles, menu: List<JsonObject>, scope: R
     menu.forEach { UiNode(it, scope, Modifier.fillMaxWidth()) }
 }
 
-/** 접힌 한 줄(렌더러 12 disclosure): 회색 제목 + ›. 누르면 아래에 내용을 펼친다(›가 아래를 본다). */
+/**
+ * 접힌 한 줄(렌더러 12 disclosure): 회색 제목 + ›. 누르면 아래에 내용을 펼친다(›가 아래를 본다).
+ * 렌더러 18: head가 있으면 제목 글 대신 그 노드를 줄 폭 가득(› 앞까지) 그린다 — 점·번호·제목 한 줄(그리핀 tf 진행 띠, LEADER-587).
+ * scroll이면 펼친 내용이 받은 높이를 넘을 때 내용만 스크롤하고 머리 줄은 그대로 둔다(화면 dock의 높이 한도 안에서).
+ */
 @Composable
 internal fun UiDisclosure(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val c = MoonletTheme.colors
     var open by remember { mutableStateOf(node.bool("open") == true) }
+    val head = node.obj("head")
     Column(modifier.common(node, scope).fillMaxWidth()) {
         // 제목 줄은 누르는 곳이라 고르기에서 빼고, 펼친 내용(도구 출력 등)은 고를 수 있게 둔다(DV-469).
         DisableSelection {
             Row(
-                Modifier.clickable { open = !open }.padding(vertical = Space.XS).testTag("disclosure"),
+                Modifier.then(if (head != null) Modifier.fillMaxWidth().heightIn(min = DisclosureHeadHeight) else Modifier)
+                    .clickable { open = !open }.padding(vertical = Space.XS).testTag("disclosure"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(node.str("title").orEmpty(), style = MaterialTheme.typography.bodyMedium, color = c.textMuted,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (head != null) {
+                    Box(Modifier.weight(1f)) { UiNode(head, scope) }
+                } else {
+                    Text(node.str("title").orEmpty(), style = MaterialTheme.typography.bodyMedium, color = c.textMuted,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                }
                 Spacer(Modifier.width(Space.XS))
                 Icon(MoonletIcons.ChevronRight, contentDescription = if (open) "접기" else "펼치기", tint = c.textMuted,
                     modifier = Modifier.size(18.dp).rotate(if (open) 90f else 0f))
             }
         }
         if (open) {
-            Column(Modifier.padding(start = Space.SM, top = Space.XS), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+            val scroll = if (node.bool("scroll") == true) Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()) else Modifier
+            // head를 쓰는 줄(띠의 행)은 들여 쓰지 않는다 — 폭을 다 쓴다(LEADER-587)
+            Column(scroll.padding(start = if (head != null) 0.dp else Space.SM, top = Space.XS),
+                verticalArrangement = Arrangement.spacedBy(Space.XS)) {
                 node.objects("children").forEach { UiNode(it, scope) }
             }
         }
     }
 }
+
+/** head가 있는 disclosure 머리 줄의 최소 높이 — 손가락으로 누르기 좋은 크기(그리핀 tf 진행 띠의 접힌 한 줄·행). */
+private val DisclosureHeadHeight = 40.dp
 
 /** 작업 중 표시: 강조색 점 셋이 차례로 밝아지고 + 짧은 상태 글(Claude 앱 "Noodling…"). */
 @Composable

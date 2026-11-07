@@ -72,7 +72,7 @@ def _children(children: tuple[Node | None, ...]) -> list[Node]:
 def screen(
     title: str, *body: Node | None, actions: list[Node] | None = None, topics: list[str] | None = None, fab: Node | None = None,
     title_click: Command | None = None, composer: dict[str, Any] | None = None, stick_bottom: bool | None = None,
-    search: dict[str, Any] | None = None, **props: Any
+    search: dict[str, Any] | None = None, dock: Node | None = None, **props: Any
 ) -> dict[str, Any]:
     """화면 하나. body의 각 노드는 스크롤 목록의 한 줄이 된다(긴 목록도 가볍게 그리도록).
     actions: 제목 오른쪽에 둘 노드(주로 icon_button). topics: 이 주제가 갱신되면 앱이 다시 불러온다(기본: 메뉴 키).
@@ -85,7 +85,9 @@ def screen(
     refresh: 초. 갱신 알림이 이만큼 없으면 앱이 이 화면을 스스로 다시 받는다(props로, 지금 도는 일을 보이는 화면만 — DV-480).
     알림을 놓쳐도 지난 상태에 머물지 않게 하는 안전망이다. 모르는 앱은 무시한다.
     search: 왼쪽 아래 돋보기 → 거르기 칸(search(), 렌더러 15). 앱이 노드의 filter 글(list_item(filter=…))로 그 자리에서 거른다.
-    composer 화면에서는 쓰지 않는다(같은 아래 자리). 모르는 앱은 칸을 무시한다(거르기 버튼만 없다)."""
+    composer 화면에서는 쓰지 않는다(같은 아래 자리). 모르는 앱은 칸을 무시한다(거르기 버튼만 없다).
+    dock: composer 바로 위에 고정해 그릴 노드 하나(렌더러 18, 그리핀 tf 진행 띠 — LEADER-587). 대화와 함께 스크롤되지 않고,
+    대화 끝·"맨 아래로"는 dock까지 합친 높이 위에서 멈춘다. 높이는 화면의 30% + 머리 줄까지. 17 이하 앱은 칸을 무시하니 화면이 본문에 넣는다."""
     out = {"title": title, "body": _children(body), "actions": actions, "topics": topics, **props}
     if fab:
         out["fab"] = fab
@@ -97,6 +99,8 @@ def screen(
         out["stick_bottom"] = True
     if search:
         out["search"] = search
+    if dock:
+        out["dock"] = dock
     return out
 
 
@@ -222,10 +226,12 @@ def video(url: str, poster: str, aspect: float | None = None, description: str |
                  fallback=fallback, **mod)
 
 
-def disclosure(title: str, *children: Node | None, **mod: Any) -> Node:
-    """접힌 한 줄(렌더러 12): 제목 + '>' — 누르면 그 아래 children을 펼친다. 모르는 앱은 fallback(펼친 내용)을 그린다."""
+def disclosure(title: str, *children: Node | None, head: Node | None = None, scroll: bool | None = None, **mod: Any) -> Node:
+    """접힌 한 줄(렌더러 12): 제목 + '>' — 누르면 그 아래 children을 펼친다. 모르는 앱은 fallback(펼친 내용)을 그린다.
+    head(렌더러 18): 회색 제목 글 대신 그릴 노드(점·번호·제목 한 줄 등). 17 이하 앱은 title을 그린다.
+    scroll(렌더러 18): 펼친 내용이 받은 높이를 넘으면 그 안에서 스크롤한다(제목 줄은 그대로) — 화면 dock처럼 높이가 정해진 자리에서."""
     kids = _children(children)
-    return _node("disclosure", title=title, children=kids, fallback=column(*kids, spacing="none"), **mod)
+    return _node("disclosure", title=title, children=kids, fallback=column(*kids, spacing="none"), head=head, scroll=scroll, **mod)
 
 
 def badge(value: str, color: str | None = None, **mod: Any) -> Node:

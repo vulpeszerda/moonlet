@@ -113,6 +113,13 @@ TF_LINKS = [{"id": 1, "session_id": 8, "node": "tftf:/", "root": "UP-10", "title
             {"id": 3, "session_id": 20, "node": "tftf:/", "root": "LEADER-582", "title": "입력창 위 tf 진행 띠", "origin": "send",
              "session_status": "idle", "session_updated_at": NOW},
             {"id": 4, "session_id": 21, "node": "tftf:/", "root": "LEADER-583", "title": "세션 목록 검색 넓히기", "origin": "send",
+             "session_status": "idle", "session_updated_at": NOW},
+            # 진행 띠 실제 모양(LEADER-587, 집주인 스크린샷): 같은 대화가 낸 지시 셋 — 처리 중 · 다른 지시의 일을 기다림 · 내 답 기다림
+            {"id": 5, "session_id": 21, "node": "tftf:/", "root": "LEADER-585",
+             "title": "LEADER-584 범위 확대: 화면 하나 땜질 말고 공통 목록·여백 체계를 바로잡기", "origin": "send",
+             "session_status": "idle", "session_updated_at": NOW},
+            {"id": 6, "session_id": 21, "node": "tftf:/", "root": "LEADER-586",
+             "title": "세션 목록 '진행 중' 아이콘을 새로고침 화살표에서 돌아가는 원형 스피너로 바꾸기", "origin": "send",
              "session_status": "idle", "session_updated_at": NOW}]
 # 티켓 카드만 보이는 짧은 대화(AR-32 스크린샷): 보낸 지시 둘(하나는 진행 중, 하나는 board에 없어 '끝남') · 알림 줄.
 TF_CARD_SESSION = _s(11, "오늘 보고 정리 맡기기", "idle", "", 120)
