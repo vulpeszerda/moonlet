@@ -1215,6 +1215,24 @@ def _ticket_wait(ctx: UiContext, node: tf.Node, t: dict, waiting: list) -> dict:
     return {"pill": pill, "text": ("대기 이유: " if step["id"] == t["id"] else f"지금 차례: {step['id']} · ") + step["text"]}
 
 
+def _now_card(t: dict, waiting: list):
+    """'지금 하는 일' 카드 — 모듈이 남긴 progress가 먼저. 없고 아직 안 끝난 블로커가 있으면 그 티켓을 기다린다는
+    자동 문구를 흐린 글씨와 '자동' 표시로(LEADER-583: progress 없이 하위 티켓만 기다리면 카드가 사라졌다). 둘 다 없으면 None."""
+    if t.get("progress"):
+        lines, label, color = [t["progress"]], f"지금 하는 일 · {_ago(t.get('progress_at'))}", None
+    elif waiting:
+        lines = [f"{b.get('blocker_id')} 처리 기다리는 중" for b in waiting]
+        label, color = "지금 하는 일 · 자동", "on_surface_variant"
+    else:
+        return None
+    return row(
+        _dot("live" if color is None else "idle"),
+        column(*[text(x, style="body_medium", font_weight="medium", color=color) for x in lines],
+               text(label, style="label_small", color="on_surface_variant"), spacing="none", weight=1),
+        spacing="md", align="center", bg="accent_soft", radius="lg", padding=["md", "lg"], width="fill",
+    )
+
+
 def _ticket_title(t: dict) -> str:
     return _title_of(t)
 
@@ -1397,12 +1415,7 @@ def ticket_screen(ctx: UiContext) -> dict:
                  click=None if title else copy_id),
             spacing="sm", padding=["none", "xs"],
         ),
-        t.get("progress") and is_open and row(
-            _dot("live"),
-            column(text(t["progress"], style="body_medium", font_weight="medium"),
-                   text(f"지금 하는 일 · {_ago(t.get('progress_at'))}", style="label_small", color="on_surface_variant"), spacing="none", weight=1),
-            spacing="md", align="center", bg="accent_soft", radius="lg", padding=["md", "lg"], width="fill",
-        ),
+        is_open and _now_card(t, waiting),
         # 대기 이유(issue #192, DV-368) — 전에는 상세에 '대기'·'막힘' 알약뿐이라 왜 기다리는지 전혀 안 보였다
         wait["text"] and row(
             _dot("idle"),
