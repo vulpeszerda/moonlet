@@ -769,7 +769,7 @@ def new_chat(ctx: UiContext, b: dict) -> dict:
         *head,
         greeting("무엇을 물어볼까요?", "첫 메시지를 보내면 대화가 열려요. 사진은 이미지를 보는 모델만 받아요.", "chat"),
         composer=composer("text", start_, placeholder="무엇을 물어볼까요?", attach=attach_picker(v),
-                          style="card" if v >= SHEET_RENDERER else None),
+                          style="card" if v >= SHEET_RENDERER else None, autofocus=True),
         topics=[TOPIC],
     )
 
@@ -809,7 +809,8 @@ def new_session(ctx: UiContext) -> dict:
         pick,
         greeting("무엇을 할까요?", "첫 메시지를 보내면 세션이 열려요. 파일만 붙여 보내도 돼요."),
         composer=composer("text", call("start", **({"r": repo["id"]} if repo else {})), placeholder="무엇을 할까요?",
-                          attach=attach_picker(v), style="card" if v >= SHEET_RENDERER else None, menu=to_schedule),
+                          attach=attach_picker(v), style="card" if v >= SHEET_RENDERER else None, menu=to_schedule,
+                          autofocus=True),  # 첫 지시를 쓰러 오는 화면이라 바로 키보드를(AR-40)
         subtitle=repo and repo["name"],
         topics=[TOPIC],
     )

@@ -69,6 +69,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -305,6 +306,12 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
     var plusOpen by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val field = remember { FocusRequester() }
+    // autofocus(렌더러 14, AR-40): 첫 글을 쓰러 오는 화면은 처음 그릴 때 한 번만 포커스·키보드. 같은 화면을 다시 받아도 다시 하지 않는다
+    val keyboard = LocalSoftwareKeyboardController.current
+    if (enabled && composer.bool("autofocus") == true) LaunchedEffect(Unit) {
+        field.requestFocus()
+        keyboard?.show() // 첫 그림 직후 포커스만으로 키보드가 안 뜨는 기기가 있어 함께 부른다
+    }
     val expanded = focused || attached.isNotEmpty()
     CollapseWhenKeyboardHides(focused)
     // 펼침 정도 0(한 줄 알약) → 1(두 줄 카드). 펼칠 때·접을 때 둘 다 이 값이 이어서 움직인다(LEADER-545).

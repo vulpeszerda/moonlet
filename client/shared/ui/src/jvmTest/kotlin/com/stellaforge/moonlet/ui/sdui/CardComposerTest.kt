@@ -12,8 +12,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
@@ -39,16 +43,16 @@ import kotlin.test.assertTrue
  * 실행 중이고 글·파일이 없으면 [중지], 글을 쓰면 [보내기], 파일이 올라가는 동안은 막힘. 접힌 도구 줄은 누르면 펼친다.
  * 폰 360×640dp, 떠 있는 탭 바 76dp. 카드: 바깥 위아래 8 · 안쪽 8 · 글 줄 · 아랫줄 40dp 원형 버튼.
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class CardComposerTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     // 서버 cc.py 세션 화면(렌더러 12)이 내려 주는 입력창 모양
-    private fun session(stop: Boolean, tools: String = MODEL_CHIP) = json.decodeFromString<UiScreen>(
+    private fun session(stop: Boolean, tools: String = MODEL_CHIP, extra: String = "") = json.decodeFromString<UiScreen>(
         """{"route":"admin.cc/session","params":{"s":"3"},"title":"세션","stick_bottom":true,
            "body":[{"type":"text","text":"줄 1"}],
            "composer":{"id":"msg","style":"card","send":{"type":"call","name":"send","args":{}},
-                       "placeholder":"메시지를 대기열에 추가…",
+                       "placeholder":"메시지를 대기열에 추가…"$extra,
                        "attach":{"type":"image_picker","id":"files","label":"파일 붙이기","max":20,"value":[],"accept":"any","upload":"upload"},
                        "tools":[$tools],
                        "menu":[{"type":"text","text":"작업 위치"}]
@@ -183,6 +187,35 @@ class CardComposerTest {
             tap(WIDTH / 2f, 200f)
             tap(rightX, buttonY)
             assertEquals(listOf("sheet", "send"), sent, "접힌 줄의 보내기")
+        }
+    }
+
+    /** Shift+Enter 한 번 — 입력 칸에 포커스가 있으면 글에 줄바꿈이 붙는다(누르지 않고 포커스가 들어갔는지 보는 길). */
+    private fun Run.typeNewLine() {
+        for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {
+            scene.sendKeyEvent(KeyEvent(Key.Enter, type, codePoint = '\n'.code, isShiftPressed = true))
+        }
+        frames(scene)
+    }
+
+    @Test
+    fun autofocusFocusesOnceOnOpenButNotWhenDisabled() {
+        // AR-40(UP-217): 그리핀 새 세션 화면은 열자마자 입력 칸에 포커스 — 누르지 않아도 두 줄 카드로 펼쳐져 칩이 있고, 바로 쓸 수 있다
+        run(session(stop = false, extra = ""","autofocus":true"""), mapOf("msg" to JsonPrimitive(""))) {
+            typeNewLine()
+            assertEquals("\n", form["msg"]!!.jsonPrimitive.content, "열자마자 입력 칸에 글이 들어간다")
+            tap(chipX, buttonY)
+            assertEquals(listOf("sheet"), sent, "포커스로 이미 펼쳐져 첫 누름에 칩이 눌린다")
+        }
+        // 칸이 없으면(세션 화면 등) 지금처럼 누르기 전에는 포커스가 없다
+        run(session(stop = false), mapOf("msg" to JsonPrimitive(""))) {
+            typeNewLine()
+            assertEquals("", form["msg"]!!.jsonPrimitive.content)
+        }
+        // 막힌 입력창은 autofocus여도 포커스하지 않는다
+        run(session(stop = false, extra = ""","autofocus":true,"disabled":true"""), mapOf("msg" to JsonPrimitive(""))) {
+            typeNewLine()
+            assertEquals("", form["msg"]!!.jsonPrimitive.content)
         }
     }
 

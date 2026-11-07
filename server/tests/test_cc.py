@@ -596,6 +596,9 @@ def test_upload_one_file_at_a_time_and_start_with_files_only(client):
     assert c["style"] == "card" and c["send"] == {"type": "call", "name": "start", "args": {"r": 1}}
     assert (c["attach"]["max"], c["attach"]["upload"], c["attach"]["accept"], c["attach"]["chunk"]) == (20, "upload", "any", 8 * 1024 * 1024)
     assert "무엇을 할까요?" in _texts(new)
+    # 열면 바로 입력 칸에 포커스(렌더러 14, AR-40). 세션 화면 입력창은 읽으러 오는 일이 많아 켜지 않는다
+    assert c["autofocus"] is True
+    assert "autofocus" not in _screen(client, owner, "admin.cc/session", {"s": "2"}).json()["composer"]
     # 옛 링크(r 없음)는 레포를 고른다. 입력창을 모르는 앱(7)은 예전 글 칸 + [시작]
     assert any(n.get("type") == "chips" for n in walk(_screen(client, owner, "admin.cc/new", {}, "12").json()))
     old = _screen(client, owner, "admin.cc/new", {"r": "1"}, "7").json()
@@ -631,6 +634,7 @@ def test_openrouter_chat_screens(client):
     assert (line["headline"], line["supporting"]) == ("DeepSeek: DeepSeek V3", "deepseek/deepseek-chat")
     assert line["action"]["route"] == "admin.cc/models"
     assert new["composer"]["send"]["args"] == {"b": "openrouter", "m": "deepseek/deepseek-chat"}
+    assert new["composer"]["autofocus"] is True  # 새 대화도 첫 메시지를 쓰는 화면(AR-40)
     assert not any(n.get("type") == "chips" for n in walk(new))
     r = action(client, owner, "admin.cc/new", "start", params={"b": "openrouter"}, args={"b": "openrouter", "m": "openai/gpt-4o-mini"},
                form={"text": "안녕"})
