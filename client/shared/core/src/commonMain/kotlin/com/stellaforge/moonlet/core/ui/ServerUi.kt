@@ -46,8 +46,10 @@ import kotlinx.serialization.json.JsonObject
  *     옛 앱은 size를 무시해 큰 고리가 되므로, 서버는 16 이하 앱에 정지 아이콘을 보낸다.
  * 18: 화면 dock(composer 바로 위 고정 칸 — 대화와 함께 스크롤되지 않음) · disclosure head(제목 글 대신 그릴 노드)·scroll
  *     (펼친 내용이 받은 높이를 넘으면 그 안에서 스크롤). 그리핀 tf 진행 띠(LEADER-587). 서버는 17 이하 앱에 띠를 본문 끝에 넣는다.
+ * 19: disclosure remember(사람이 접고 펼친 상태를 기기에 기억) · dock을 입력창 위에 떠 있는 버블로 그림(대화가 뒤로 흐름, LEADER-590).
+ *     18 앱은 remember를 무시하고 dock을 고정 칸으로 그린다 — 서버가 낮출 것은 없다.
  */
-const val UI_RENDERER_VERSION = 18
+const val UI_RENDERER_VERSION = 19
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
@@ -73,7 +75,7 @@ data class UiScreen(
     val bg: String? = null,
     /** 화면 맨 아래 고정 입력창 `{id, placeholder, send, disabled, hint}`(렌더러 8). 있으면 fab은 쓰지 않는다. */
     val composer: JsonObject? = null,
-    /** composer 바로 위에 고정해 그릴 노드 하나(렌더러 18, 그리핀 tf 진행 띠). 높이는 화면의 30% + 머리 줄까지. */
+    /** composer 바로 위에 떠 있는 버블로 그릴 노드 하나(렌더러 18·19, 그리핀 tf 진행 띠). 높이는 화면의 30% + 머리 줄까지. */
     val dock: JsonObject? = null,
     /** 새 내용이 오면 맨 아래로 따라간다 — 사용자가 위로 올려 보고 있을 때는 그대로(렌더러 8). */
     @SerialName("stick_bottom") val stickBottom: Boolean = false,

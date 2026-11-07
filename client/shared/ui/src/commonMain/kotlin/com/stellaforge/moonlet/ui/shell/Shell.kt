@@ -92,6 +92,7 @@ import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.components.CountBadge
 import com.stellaforge.moonlet.ui.me.MeScreen
 import com.stellaforge.moonlet.ui.messages.MessagesScreen
+import com.stellaforge.moonlet.ui.sdui.LocalFoldStore
 import com.stellaforge.moonlet.ui.sdui.LocalMenuStacks
 import com.stellaforge.moonlet.ui.sdui.MenuStacks
 import com.stellaforge.moonlet.ui.sdui.ServerScreen
@@ -462,7 +463,7 @@ private fun Destination(core: MoonletCore, me: Me, key: String, menu: Menu?, onO
         menu.key == Menu.MESSAGES -> MessagesScreen(core, me, onOpenMenu)
         menu.key == Menu.VPN -> VpnScreen(core)
         // 메뉴 키마다 화면 스택을 따로 둔다(key가 바뀌면 다른 ViewModel).
-        else -> ServerScreen(core, menu, onOpenMenu)
+        else -> CompositionLocalProvider(LocalFoldStore provides core.folds) { ServerScreen(core, menu, onOpenMenu) }
     }
 }
 

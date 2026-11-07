@@ -1384,26 +1384,31 @@ def band_own(e: dict) -> dict:
     return e["chain"][1] if len(e["chain"]) > 1 else e["chain"][0]
 
 
-def band_memo(e: dict, names: dict[str, str]) -> list[str]:
-    """행을 펼치면 보이는 진행 메모: 직접 맡은 티켓과 그 진행 한 줄, 그리고 무엇을 기다리는지.
-    예: `구축 · DV-585 — PR #364 머지 대기` / `기다리는 일: 구축 · DV-577 대화 검색 — …`(남의 일을 내 진행으로 읽지 않게, LEADER-587)."""
+def band_line(e: dict, names: dict[str, str]) -> str:
+    """행의 진행 한 줄: 내 답을 기다리면 그 결정, 아니면 직접 맡은 티켓과 그 진행(예: `구축 · DV-585 — PR #364 머지 대기`).
+    직접 맡은 티켓에 진행 글이 없고 다른 일을 기다리면 `기다리는 일: 구축 · DV-577 대화 검색 — …`(남의 일을 내 진행으로 읽지 않게, LEADER-587)."""
     root, own, ask = e["root"], band_own(e), e["ask"]
-    who = tf_ui._who(names, own.get("to") or "")
-    head = f"{who} · {own['id']}" if own is not root else who
-    lines = [" — ".join(x for x in (head, own.get("progress")) if x)]
     if ask:
-        lines.append(f"내 답 기다림: {ask['id']} {ask.get('title') or ''} — 대화의 카드나 tf에서 답해 주세요")
-    elif len(e["chain"]) > 2:
+        return f"내 답 기다림: {ask['id']} {ask.get('title') or ''}".strip()
+    if not own.get("progress") and len(e["chain"]) > 2:
         end = e["chain"][-1]
         what = f"{tf_ui._who(names, end.get('to') or '')} · {end['id']} {end.get('title') or ''}".strip()
-        lines.append(" — ".join(x for x in (f"기다리는 일: {what}", end.get("progress")) if x))
-    return lines
+        return " — ".join(x for x in (f"기다리는 일: {what}", end.get("progress")) if x)
+    who = tf_ui._who(names, own.get("to") or "")
+    head = f"{who} · {own['id']}" if own is not root else who
+    return " — ".join(x for x in (head, own.get("progress")) if x)
+
+
+# 진행 띠 접는 기준(LEADER-590): 지시가 이만큼 이하면 접지 않고 행을 바로 보인다. 넘으면 요약 한 줄로 접는다.
+BAND_FOLD_OVER = 2
 
 
 def tf_band(summary: dict | None, board: dict | None, sid: int, v: int) -> dict | None:
-    """입력창 바로 위 진행 띠(LEADER-582 → LEADER-587 다시 설계): 기본은 접힌 한 줄 "tf 진행 중 N · 답 기다림 N".
-    누르면 지시마다 한 줄(상태 점 · 지시 번호 · 제목 한 줄 말줄임)을 펼치고, 행을 누르면 진행 메모와 [tf에서 보기].
-    렌더러 18 앱은 화면 dock(입력창 위 고정 칸)에, 17 이하는 본문 끝에 넣는다(cc.session). 끝난 지시는 board에서 빠져 띠에서도 사라진다."""
+    """입력창 바로 위 진행 띠(LEADER-582 → 587 → 590): 행은 지시마다 [상태 점(내 답 기다림은 노란 알약) · 번호 · 제목 한 줄]
+    + 진행 한 줄. 누르면 그 tf 티켓(내 답 기다림이면 그 결정)을 바로 연다. 행 안에 접힌 메모는 없다(두 단계 접힘 금지).
+    지시가 [BAND_FOLD_OVER]개 이하면 행을 그대로, 넘으면 "tf 진행 중 N · 내 답 N" 한 줄로 접고 펼치면 모든 행을 보인다.
+    접음·펼침은 앱이 기기에 기억한다(disclosure remember, 렌더러 19 — 18 앱은 화면을 열 때마다 접힌 채).
+    렌더러 18 앱은 화면 dock(입력창 위에 떠 있는 버블)에, 17 이하는 본문 끝에 넣는다(cc.session). 끝난 지시는 board에서 빠져 띠에서도 사라진다."""
     entries = (summary or {}).get("band") or []
     if not entries:
         return None
@@ -1412,27 +1417,26 @@ def tf_band(summary: dict | None, board: dict | None, sid: int, v: int) -> dict 
     asks = sum(1 for e in entries if e["ask"])
     rows = []
     for e in sorted(entries, key=lambda e: not e["ask"]):  # 내 답을 기다리는 행이 위 — 목록이 길어 스크롤돼도 먼저 보이게
-        label, tone = band_stage(e)
+        _, tone = band_stage(e)
         root, ask = e["root"], e["ask"]
         target = ask["id"] if ask else band_own(e)["id"]
         go = open_menu("tf", "tf/ticket", node=node_id, t=target) if v >= LINK_RENDERER else open_menu("tf")
-        # 전송 아이콘·카드 없이 점(또는 내 답 기다림 알약) 하나 · 번호 · 제목 한 줄
         mark = status("내 답", "human") if ask else status("", tone, style="dot")
-        head = row(mark, text(root["id"], style="label_small", color="text_muted"),
-                   text(e["title"], style="body_medium", max_lines=1, weight=1), spacing="sm", align="center")
-        rows.append(disclosure(
-            f"{root['id']} {e['title']} · {label}",
-            *[text(x, style="body_small", color="text_muted", max_lines=3) for x in band_memo(e, names)],
-            button("tf에서 보기", go, variant="text"),
-            head=head,
+        rows.append(column(
+            row(mark, text(root["id"], style="label_small", color="text_muted"),
+                text(e["title"], style="body_medium", max_lines=1, weight=1), spacing="sm", align="center"),
+            text(band_line(e, names), style="body_small", color="text_muted", max_lines=1),
+            spacing="none", width="fill", padding=["xs", "none"], click=go,
         ))
+    if len(entries) <= BAND_FOLD_OVER:
+        return column(*rows, spacing="xs")
     summary_head = row(text(f"tf 진행 중 {len(entries)}", style="label_medium", color="text_muted"),
-                       asks and status(f"답 기다림 {asks}", "human"), spacing="sm", align="center")
+                       asks and status(f"내 답 {asks}", "human"), spacing="sm", align="center")
     return disclosure(
-        " · ".join(x for x in (f"tf 진행 중 {len(entries)}", asks and f"답 기다림 {asks}") if x),
+        " · ".join(x for x in (f"tf 진행 중 {len(entries)}", asks and f"내 답 {asks}") if x),
         *rows,
         button("이 대화의 tf 지시 모두 보기", navigate("admin.cc/session/tickets", s=sid), variant="text"),
-        head=summary_head, scroll=True,
+        head=summary_head, scroll=True, remember="cc.tf_band",
     )
 
 
@@ -1917,7 +1921,7 @@ def session_screen(ctx: UiContext) -> dict:
     tf_info = tf_states(ctx, events, links=claude_s)  # tf와 잇는 것은 Claude Code 세션만(AR-34 4.8)
     tf_sum = tf_session_links(ctx, sid) if claude_s else None
     chip = session_chip(tf_sum, sid)
-    # 진행 띠는 입력창 바로 위 고정 칸(dock, 렌더러 18 — LEADER-587). 17 이하는 대화 맨 끝, 칩을 쓰는 옛 앱(렌더러 7 이하)은 칩 자리에.
+    # 진행 띠는 입력창 바로 위에 떠 있는 버블(dock, 렌더러 18 — LEADER-587·590). 17 이하는 대화 맨 끝, 칩을 쓰는 옛 앱(렌더러 7 이하)은 칩 자리에.
     band = tf_band(tf_sum, tf_board(ctx, tf_sum["node"]) if tf_sum else None, sid, v)
     if v >= DOCK_RENDERER:
         extra["dock"], band = band, None

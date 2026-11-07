@@ -226,12 +226,16 @@ def video(url: str, poster: str, aspect: float | None = None, description: str |
                  fallback=fallback, **mod)
 
 
-def disclosure(title: str, *children: Node | None, head: Node | None = None, scroll: bool | None = None, **mod: Any) -> Node:
+def disclosure(
+    title: str, *children: Node | None, head: Node | None = None, scroll: bool | None = None, remember: str | None = None, **mod: Any
+) -> Node:
     """접힌 한 줄(렌더러 12): 제목 + '>' — 누르면 그 아래 children을 펼친다. 모르는 앱은 fallback(펼친 내용)을 그린다.
     head(렌더러 18): 회색 제목 글 대신 그릴 노드(점·번호·제목 한 줄 등). 17 이하 앱은 title을 그린다.
-    scroll(렌더러 18): 펼친 내용이 받은 높이를 넘으면 그 안에서 스크롤한다(제목 줄은 그대로) — 화면 dock처럼 높이가 정해진 자리에서."""
+    scroll(렌더러 18): 펼친 내용이 받은 높이를 넘으면 그 안에서 스크롤한다(제목 줄은 그대로) — 화면 dock처럼 높이가 정해진 자리에서.
+    remember(렌더러 19): 이 이름으로 사람이 접고 펼친 상태를 기기에 기억한다(화면을 다시 열어도 그대로). 18 이하 앱은 무시한다."""
     kids = _children(children)
-    return _node("disclosure", title=title, children=kids, fallback=column(*kids, spacing="none"), head=head, scroll=scroll, **mod)
+    return _node("disclosure", title=title, children=kids, fallback=column(*kids, spacing="none"), head=head, scroll=scroll,
+                 remember=remember, **mod)
 
 
 def badge(value: str, color: str | None = None, **mod: Any) -> Node:
