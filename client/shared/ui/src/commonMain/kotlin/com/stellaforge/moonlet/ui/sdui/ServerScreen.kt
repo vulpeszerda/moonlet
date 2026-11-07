@@ -70,6 +70,7 @@ import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.common.moreBelowState
 import com.stellaforge.moonlet.ui.common.scrolledState
+import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingAction
 import com.stellaforge.moonlet.ui.components.showUndo
 import com.stellaforge.moonlet.ui.theme.ReadingText
@@ -112,6 +113,9 @@ internal class UiEntry(val route: String, params: Map<String, String>, val skele
 
     /** 화면마다 스크롤 위치를 따로 둔다(하위 화면에 들어갔다 돌아와도 보던 곳에 있게). */
     val listState = LazyListState()
+
+    /** 화면 search(렌더러 15)의 거르기 — 세션에 들어갔다 돌아와도 거른 목록 그대로. */
+    val search = ScreenSearchState()
 
     /** 사용자가 고친 입력 칸. 실시간 갱신으로 다시 그려도 쓰던 글을 날리지 않으려고 기억한다. */
     val dirty = mutableSetOf<String>()
@@ -494,6 +498,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                 skeleton = shown.skeleton,
                 scope = rememberEntryScope(vm, shown, base, core),
                 listState = shown.listState,
+                search = shown.search,
                 loading = vm.loading && shown === entry,
                 error = vm.error.takeIf { shown === entry },
                 onRefresh = vm::reload,
@@ -587,6 +592,7 @@ internal fun ServerScreenContent(
     onRefresh: () -> Unit,
     onBack: (() -> Unit)?,
     skeleton: List<String> = DEFAULT_SKELETON,
+    search: ScreenSearchState = remember { ScreenSearchState() },
 ) {
     ReadingText(screen.isChat) {
     ScreenScaffold(
@@ -602,8 +608,12 @@ internal fun ServerScreenContent(
         subtitle = screen?.subtitle,
     ) {
         if (screen != null) {
-            val fab = screen.fab
             val composer = screen.composer
+            // 화면 search(렌더러 15): 거르는 동안 [+ 새 세션] 같은 떠 있는 버튼은 치우고 아래 칸만 둔다(Claude 앱 모양)
+            val searchNode = screen.search.takeIf { composer == null }
+            val words = if (searchNode != null) search.words else emptyList()
+            val fab = screen.fab.takeIf { searchNode == null || !search.open }
+            val body = if (words.isEmpty()) screen.body else screen.body.filter { it.keepsFor(words) }
             // 대화 화면(맨 아래 입력창)은 폰 탭 바를 치운다(DV-411). 상단 바는 다른 화면과 같이 스크롤로 숨고 나온다(DV-439).
             LocalChromeVisibility.current?.let { chrome ->
                 DisposableEffect(chrome, composer != null) {
@@ -628,10 +638,11 @@ internal fun ServerScreenContent(
                         // 맨 아래 입력창이 있으면 목록 끝은 입력창(탭 바 몫 포함) 위에서 멈춘다.
                         contentPadding = PaddingValues(
                             top = ScreenContentPadding.calculateTopPadding(),
-                            bottom = if (composer != null) composerHeight + 12.dp else barInset + if (fab != null) 88.dp else 72.dp,
+                            bottom = if (composer != null) composerHeight + 12.dp else barInset + if (fab != null || searchNode != null) 88.dp else 72.dp,
                         ),
                     ) {
-                        items(screen.body) { node -> BodyItem(node, scope) }
+                        if (words.isNotEmpty() && body.isEmpty()) item { EmptyState("‘${search.query.trim()}’에 맞는 것이 없어요", icon = MoonletIcons.Search) }
+                        items(body) { node -> CompositionLocalProvider(LocalFilterWords provides words) { BodyItem(node, scope) } }
                     }
                     // 위로 올려 읽는 동안만 "맨 아래로"(DV-431). 따라가는 동안은 새 답이 와도 알아서 내려간다. 입력창 바로 위에 뜬다.
                     if (stick != null && !stick.follow && listState.canScrollForward) {
@@ -646,6 +657,14 @@ internal fun ServerScreenContent(
                             onClick = { scope.onCommands(node.commands("action")) },
                             icon = rememberPathIcon(node.str("icon")),
                             modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = Space.LG + barInset),
+                        )
+                    }
+                    // 열린 거르기 칸은 키보드 위(키보드가 올라오면 탭 바는 숨는다 — composer와 같은 자리 계산)
+                    searchNode?.let {
+                        ScreenSearch(
+                            it, search,
+                            Modifier.align(Alignment.BottomStart)
+                                .padding(bottom = if (search.open) composerBottom(barInset) + Space.SM else Space.LG + barInset),
                         )
                     }
                 }

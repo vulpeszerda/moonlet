@@ -38,8 +38,10 @@ import kotlinx.serialization.json.JsonObject
  * 13: list_item swipe(왼쪽으로 끝까지 밀면 명령 실행, 마우스는 우클릭 메뉴 — 그리핀 세션 밀어 보관, DV-484).
  *     옛 앱은 칸을 무시하고, 서버는 같은 일을 ⋮ 메뉴에도 둔다.
  * 14: composer autofocus(화면을 열면 입력 칸에 한 번 포커스·키보드 — 그리핀 새 세션, AR-40). 옛 앱은 칸을 무시한다.
+ * 15: 화면 search(왼쪽 아래 돋보기 → 거르기 칸, 노드 filter 글로 앱 안에서 거름 — 그리핀 세션 목록, DV-570).
+ *     옛 앱은 search·filter 칸을 무시한다(거르기 버튼만 없다).
  */
-const val UI_RENDERER_VERSION = 14
+const val UI_RENDERER_VERSION = 15
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
@@ -57,6 +59,8 @@ data class UiScreen(
     val topics: List<String> = emptyList(),
     /** 화면 오른쪽 아래에 떠 있는 button 노드(렌더러 3). */
     val fab: JsonObject? = null,
+    /** 화면 왼쪽 아래 거르기 `{placeholder}`(렌더러 15). 노드의 `filter` 글로 앱 안에서 거른다. */
+    val search: JsonObject? = null,
     /** 제목(폰은 상단 바)을 누르면 할 명령 — 하나 또는 목록(렌더러 6). */
     @SerialName("title_click") val titleClick: JsonElement? = null,
     /** 화면 바탕 색 이름(예: 카드 화면의 `bg_grouped`, moonlet #181). 없으면 `bg`. */

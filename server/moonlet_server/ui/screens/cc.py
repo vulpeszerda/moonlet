@@ -2,7 +2,7 @@
 
 그리핀은 3단계다(DV-432, 사람 지시 "레포 리스트 → 그 안에서 세션 리스트"):
   admin.cc            1단계 레포 목록 — 머리에 Claude 사용량 한 줄, 레포마다 열린 세션 수·실행 중·질문 대기·마지막 활동
-  admin.cc/repo       2단계 한 레포의 세션 목록(r=레포) — 맨 위 [새 세션], 항목마다 상태·모델·컨텍스트·worktree, 맨 아래 접힌 보관함
+  admin.cc/repo       2단계 한 레포의 세션 목록(r=레포) — 떠 있는 [+ 새 세션]·왼쪽 아래 거르기(DV-570), 항목마다 상태·모델·컨텍스트·worktree, 맨 아래 접힌 보관함
   admin.cc/session    3단계 대화 — 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 고정 입력창
   admin.cc/repos      레포 등록·지우기(검사는 엔진이 한다: 홈 아래 · ~/srv 밖, git이 아니어도 됨 — LEADER-559)
   admin.cc/new        새 세션(r=레포) — 세션 화면과 같은 입력창(파일 붙이기 포함, 파일만으로도 시작)
@@ -38,7 +38,7 @@ from ..markdown import blocks, code_copy_text, inline, inline_links
 from ..nodes import (
     avatar, back, button, call, card, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_badge, icon_button,
     icon_item, image, image_picker, list_item, navigate, open_menu, open_url,
-    reload, row, screen, section, sheet, status, swipe_action, text, text_field, toast,
+    reload, row, screen, search, section, sheet, status, swipe_action, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 from . import tf as tf_ui
@@ -404,7 +404,17 @@ def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
                      spacing="none", align="center"),
         action=navigate("admin.cc/session", s=s["id"]),
         swipe=swipe_archive(s),
+        filter=session_filter(s),
     )
+
+
+SEARCH = search("세션 필터링")  # 세션 목록 왼쪽 아래 거르기(렌더러 15, DV-570 — Claude 앱 Code 세션 목록)
+
+
+def session_filter(s: dict) -> str:
+    """거르기 칸이 찾는 글(DV-570): 세션 제목 · 레포 이름 · 브랜치 · 모델."""
+    return " ".join(x for x in (s.get("title") or f"세션 {s['id']}", s.get("repo_name"), s.get("branch"),
+                                s.get("model_name") or s.get("model")) if x)
 
 
 def swipe_archive(s: dict) -> dict | None:
@@ -444,11 +454,12 @@ def chat_sessions(ctx: UiContext, b: str) -> dict:
         return screen("대화", empty_state("chat", "세션 엔진에 없는 종류예요"), topics=[TOPIC])
     return screen(
         meta["label"],
-        button("새 대화", navigate("admin.cc/new", b=b), icon="add", width="fill"),
         section("열린 대화"),
         open_ and card(*[session_row(s, ctx.client_version) for s in open_], padding="none", spacing="none"),
         not open_ and empty_state("chat", "열린 대화가 없어요"),
         closed and archive_row(len(closed), backend=b),
+        fab=button("새 대화", navigate("admin.cc/new", b=b), icon="add"),  # 떠 있는 [+ 새 대화](DV-570)
+        search=SEARCH,
         topics=[TOPIC],
     )
 
@@ -472,12 +483,14 @@ def repo_sessions(ctx: UiContext) -> dict:
         return screen("레포", empty_state("folder", "목록에서 뺀 레포예요"), topics=[TOPIC])
     return screen(
         repo["name"],
-        button("새 세션", navigate("admin.cc/new", r=rid), icon="add", width="fill"),
         section("열린 세션"),
         open_ and card(*[session_row(s, ctx.client_version) for s in open_], padding="none", spacing="none"),
         not open_ and empty_state("terminal", "열린 세션이 없어요"),
         schedules_row(scheduled, rid),
         closed and archive_row(len(closed), rid),
+        # 떠 있는 [+ 새 세션](DV-570): 맨 위 버튼 대신 — 목록을 내려도 보이고, 같은 일을 하는 버튼을 두 곳에 두지 않는다
+        fab=button("새 세션", navigate("admin.cc/new", r=rid), icon="add"),
+        search=SEARCH,
         subtitle=repo["path"],
         topics=[TOPIC],
     )
@@ -499,6 +512,7 @@ def archive(ctx: UiContext) -> dict:
              style="body_small", color="text_muted"),
         closed and card(*[session_row(s, ctx.client_version) for s in closed], padding="none", spacing="none"),
         not closed and empty_state("archive", "보관한 세션이 없어요"),
+        search=SEARCH,  # 보관함은 200개까지 쌓여 찾기가 가장 쓸모 있다(DV-570)
         topics=[TOPIC],
     )
 

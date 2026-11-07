@@ -69,7 +69,8 @@ def _children(children: tuple[Node | None, ...]) -> list[Node]:
 
 def screen(
     title: str, *body: Node | None, actions: list[Node] | None = None, topics: list[str] | None = None, fab: Node | None = None,
-    title_click: Command | None = None, composer: dict[str, Any] | None = None, stick_bottom: bool | None = None, **props: Any
+    title_click: Command | None = None, composer: dict[str, Any] | None = None, stick_bottom: bool | None = None,
+    search: dict[str, Any] | None = None, **props: Any
 ) -> dict[str, Any]:
     """화면 하나. body의 각 노드는 스크롤 목록의 한 줄이 된다(긴 목록도 가볍게 그리도록).
     actions: 제목 오른쪽에 둘 노드(주로 icon_button). topics: 이 주제가 갱신되면 앱이 다시 불러온다(기본: 메뉴 키).
@@ -80,7 +81,9 @@ def screen(
     stick_bottom: 새 내용이 오면 맨 아래로 따라간다(사용자가 위로 올려 보고 있을 때는 그대로, 렌더러 8).
     subtitle: 상단 바 제목 아래 작은 한 줄(렌더러 10, props로 넘긴다). 모르는 앱은 무시한다.
     refresh: 초. 갱신 알림이 이만큼 없으면 앱이 이 화면을 스스로 다시 받는다(props로, 지금 도는 일을 보이는 화면만 — DV-480).
-    알림을 놓쳐도 지난 상태에 머물지 않게 하는 안전망이다. 모르는 앱은 무시한다."""
+    알림을 놓쳐도 지난 상태에 머물지 않게 하는 안전망이다. 모르는 앱은 무시한다.
+    search: 왼쪽 아래 돋보기 → 거르기 칸(search(), 렌더러 15). 앱이 노드의 filter 글(list_item(filter=…))로 그 자리에서 거른다.
+    composer 화면에서는 쓰지 않는다(같은 아래 자리). 모르는 앱은 칸을 무시한다(거르기 버튼만 없다)."""
     out = {"title": title, "body": _children(body), "actions": actions, "topics": topics, **props}
     if fab:
         out["fab"] = fab
@@ -90,7 +93,14 @@ def screen(
         out["composer"] = composer
     if stick_bottom:
         out["stick_bottom"] = True
+    if search:
+        out["search"] = search
     return out
+
+
+def search(placeholder: str) -> dict[str, Any]:
+    """화면 search(렌더러 15, DV-570): 칸의 안내 글. 거를 노드에는 filter="<찾을 글>"을 단다(list_item 등 아무 노드의 칸)."""
+    return {"placeholder": placeholder}
 
 
 def composer(id: str, send: Command, placeholder: str | None = None, disabled: bool = False, hint: str | None = None,
