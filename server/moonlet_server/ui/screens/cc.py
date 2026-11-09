@@ -33,7 +33,7 @@ from datetime import datetime
 
 from ... import claude_quota
 from ... import tf as tfcore
-from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic
+from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic, shown_events
 from ..compat import (
     CHAT_RENDERER, COMPOSER_RENDERER, DELTA_RENDERER, DOCK_RENDERER, LINK_RENDERER, MARK_RENDERER, RICH_RENDERER, SHEET_RENDERER,
     SPINNER_RENDERER, STACK_RENDERER,
@@ -1854,10 +1854,11 @@ def error_line(message: str) -> dict:
                spacing="sm", align="center")
 
 
-def answer_tools(answer: str) -> dict:
-    """턴 끝 답 아래 작은 동작 — 복사(Claude 앱처럼 작은 회색 아이콘)."""
-    return row(icon("content_copy", size="m", color="text_muted", description="답 복사", padding="xs",
-                    click=copy(answer, "답을 복사했어요")),
+def answer_tools(answer: str, regen: dict | None = None, copyable: bool = True) -> dict:
+    """턴 끝 답 아래 작은 동작 — 복사(Claude 앱처럼 작은 회색 아이콘), 마지막 답이면 그 옆에 [다시 받기](LEADER-641)."""
+    return row(copyable and icon("content_copy", size="m", color="text_muted", description="답 복사", padding="xs",
+                                 click=copy(answer, "답을 복사했어요")),
+               regen and icon("refresh", size="m", color="text_muted", description="다시 받기", padding="xs", click=regen),
                spacing="none")
 
 
@@ -1877,14 +1878,17 @@ def keyed(node, key: str):
     return {**node, "key": key} if node else node
 
 
-def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: dict | None = None) -> list[dict]:
+def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: dict | None = None,
+         regen: dict | None = None) -> list[dict]:
     """렌더러 12 지난 대화(옛것 위) → 노드. 순수 함수.
     이름 줄 없이 자리·바탕으로 말한 사람을 가른다(내 말 = 오른쪽 어두운 말풍선, Claude = 바탕 없는 본문).
     도구 실행은 이어진 것끼리 접힌 한 줄, 내 말 앞에는 시각 구분선(30분 넘게 벌어졌거나 날이 바뀌면), Claude 답 묶음 끝에 [복사].
+    regen: [다시 받기] 액션 — 대화의 마지막 답(그 뒤에 내 말이 없는 끝난 턴)에만 [복사] 옆에 붙인다(LEADER-641).
     노드마다 key는 엔진 이벤트 번호에서(ev:<seq> · tools:<첫 seq> · time:<seq> · copy:<seq> · model:<seq>, AR-41) — 같은 이벤트는 늘 같은 key."""
     out: list[dict] = []
     pending: list[dict] = []  # 접기 전 이어진 도구 이벤트
     answer: list[str] = []  # 지금 Claude 답 묶음의 글(복사할 것)
+    last: list = []  # 마지막 끝난 답: [out 안 자리, 글, seq, [복사]가 붙었나] — 그 뒤 내 말이 오면 비운다
     last_at = None
 
     def flush_tools():
@@ -1894,8 +1898,11 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
 
     def flush_answer(seq=None, show: bool = True):
         """[복사]는 끝난 턴의 답에만 — 아직 도는 턴은 답이 다 오지 않았다. 코드 블록 하나뿐인 답은 블록 안 [코드 복사]로 충분."""
-        if answer and show and not only_copyable_code(joined := "\n\n".join(answer)):
-            out.append(keyed(answer_tools(joined), f"copy:{seq}"))
+        if answer and show:
+            copyable = not only_copyable_code(joined := "\n\n".join(answer))
+            last[:] = [len(out), joined, seq, copyable]
+            if copyable:
+                out.append(keyed(answer_tools(joined), f"copy:{seq}"))
         answer.clear()
 
     for ev in events:
@@ -1906,6 +1913,7 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
         flush_tools()
         if kind == "user":
             flush_answer(show=False)  # 끝난 턴은 turn_end에서 이미 붙였다
+            last.clear()
             if at and (last_at is None or at - last_at > GAP_SECONDS
                        or datetime.fromtimestamp(at).date() != datetime.fromtimestamp(last_at).date()):
                 out.append(keyed(time_divider(at, now), f"time:{seq}"))
@@ -1929,6 +1937,10 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
             last_at = at
     flush_tools()
     flush_answer(show=False)
+    if regen and last:
+        at, joined, seq, copyable = last
+        node = keyed(answer_tools(joined, regen, copyable), f"copy:{seq}")
+        out[at:at + copyable] = [node]  # [복사] 줄을 [복사][다시 받기]로(코드 블록 하나뿐인 답은 [다시 받기]만 끼운다)
     return out
 
 
@@ -2289,6 +2301,7 @@ def session_screen(ctx: UiContext) -> dict:
     url = lambda path: file_link(secret, ctx.user.id, sid, path)  # noqa: E731
     more = len(events) >= PAGE * pages and pages < MAX_PAGES and older(
         ctx, {"pages": pages + 1}, "이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1))
+    events = shown_events(events)  # [다시 받기]로 바뀐 옛 답은 빼고 그린다(LEADER-641)
     # Claude Code 밖의 레포 세션은 머리에 backend 이름, grok·Codex·OpenCode는 묻지 않고 실행한다는 것까지(AR-34 4.9, UP-193·UP-199)
     who = None if is_claude(s) else AUTO_APPROVE.get(backend_of(s), backend_of(s))
     place = " · ".join(x for x in (who, s.get("repo_name"), where) if x)
@@ -2318,7 +2331,10 @@ def session_screen(ctx: UiContext) -> dict:
     # 8~9는 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
     # 7 이하는 입력 카드(compat가 맨 위에 넣음) → 질문 → 지금 턴 → 지난 대화(새것이 위).
     if v12:
-        history = chat(events, link, url, tf=tf_info)
+        # [다시 받기]는 Claude Code 세션의 끝난 마지막 답에만 — 도는 중·줄 선 중·끊긴 동안·보관함에서는 숨긴다(LEADER-641).
+        # 되는지(답이 있나, 갈라 낼 자리가 기록돼 있나)는 엔진이 센다
+        can_regen = claude_s and s.get("regen") and not closed and not offline and not stoppable and not live
+        history = chat(events, link, url, tf=tf_info, regen=can_regen and call("regen") or None)
         # OpenRouter 모델 이름은 입력창 칩에 있으니 부제는 비용까지 잘리지 않게 상태 · 세션 비용만
         extra["subtitle"] = " · ".join(x for x in (label, chat_usage(s) if chat_s else place) if x)
         # 대화 밖 줄도 자리 이름 key(AR-41) — 지금 턴 줄은 순서 번호, 질문 카드는 질문 id
@@ -2452,6 +2468,14 @@ def stop(ctx: UiContext):
     _owner_only(ctx)
     _call(_engine(ctx).stop, _sid(ctx))
     return [toast("중지했어요"), reload()]
+
+
+@ui_action("admin.cc/session", "regen")
+def regenerate(ctx: UiContext):
+    """마지막 답 [다시 받기](LEADER-641): 같은 질문을 그 앞 답에서 갈라 낸 대화로 다시 보낸다. 옛 답은 새 답으로 바뀌어 보인다."""
+    _owner_only(ctx)
+    _call(_engine(ctx).regenerate, _sid(ctx))
+    return None  # 같은 화면을 다시 그린다 — 옛 답이 빠지고 '생각 중'
 
 
 @ui_action("admin.cc/session", "stop_job")

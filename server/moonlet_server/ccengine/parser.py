@@ -81,7 +81,9 @@ def parse_line(raw: str) -> list[tuple[str, dict]]:
             if not isinstance(c, dict):
                 continue
             if c.get("type") == "text" and c.get("text"):
-                out.append(("text", {"text": c["text"]}))
+                # uuid·session: 이 답 줄의 대화 기록 번호와 그 대화 — [다시 받기]가 그 답 뒤에서 갈라 낸다(`--resume-session-at`, LEADER-641)
+                mark = {"uuid": msg["uuid"], "session": msg.get("session_id")} if msg.get("uuid") else {}
+                out.append(("text", {"text": c["text"], **mark}))
             elif c.get("type") == "tool_use":
                 name = str(c.get("name") or "")
                 inp = c.get("input") if isinstance(c.get("input"), dict) else {}

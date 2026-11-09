@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import cron, worker
+from . import cron, regen, worker
 from .backends import BACKENDS, Backend
 from .config import EngineConfig
 from .gate import needs_workspace_choice
@@ -117,6 +117,7 @@ class Turn:
     echo_wait: float | None = None  # unechoed가 남은 채 result가 온 때 — echo_grace 지나면 되울림을 포기한다
     last_result: dict | None = None  # 마지막 result(되울림을 포기할 때 "답 끝"으로 넘길 답)
     stream_task: asyncio.Task | None = None  # HTTP 스트림으로 도는 backend(openrouter)의 받기 — 중지가 이것을 닫는다
+    fork: tuple[str, str] | None = None  # [다시 받기]로 갈라 낼 (claude 대화 ID, 답 uuid) — 첫 실행에만(LEADER-641)
 
 
 @dataclass
@@ -166,6 +167,7 @@ class Engine:
         self.pending: dict[int, list[str]] = {}
         self.pending_files: dict[int, list[Path]] = {}  # 쌓인 메시지에 붙은 올린 파일(글이 아닌 첨부를 보는 backend용)
         self.bg_notes: dict[int, list[str]] = {}  # 프로세스를 끝내 멈춘 백그라운드 명령 — 다음 턴 앞에 한 번 알린다(메모리만)
+        self.forks: dict[int, tuple[str, str]] = {}  # [다시 받기]: 다음 턴이 갈라 낼 (claude 대화 ID, 답 uuid)(LEADER-641, 메모리만)
         self.tasks: dict[int, asyncio.Task] = {}
         self.turns: dict[int, Turn] = {}
         self.waiters: dict[int, asyncio.Future] = {}
@@ -367,6 +369,43 @@ class Engine:
         self.emit(sid, None, "user", data)
         return self.enqueue(sid, prompt, paths)
 
+    def _regen_plan(self, sid: int) -> dict:
+        """[다시 받기]를 할 수 없으면 그 이유로 EngineError, 되면 regen.plan."""
+        s = self._session(sid)
+        if s["status"] == "closed":
+            raise EngineError("closed", "끝난 세션이에요", 409)
+        if s["backend"] != "claude":
+            raise EngineError("bad_backend", "다시 받기는 Claude Code 세션만 돼요", 400)
+        if (sid in self.tasks and not self.tasks[sid].done()) or self.pending.get(sid):
+            raise EngineError("busy", "답을 만드는 중이라 끝난 뒤에 다시 받을 수 있어요", 409)
+        p = regen.plan(self.store.events_of(sid, ("user", "text", "regen")))
+        if p is None:
+            raise EngineError("no_regen", "다시 받을 답이 없어요", 409)
+        return p
+
+    def can_regenerate(self, sid: int) -> bool:
+        try:
+            self._regen_plan(sid)
+            return True
+        except EngineError:
+            return False
+
+    def regenerate(self, sid: int) -> dict:
+        """[다시 받기](LEADER-641, regen.py): 마지막 질문을 그 앞 답에서 갈라 낸 대화로 다시 보낸다. 첫 턴이면 새 대화로.
+        옛 답은 지우지 않고 `regen` 표지로 가린다. 도는 중·줄 선 메시지가 있으면 409."""
+        s = self._session(sid)
+        p = self._regen_plan(sid)
+        if p["at"]:
+            self.forks[sid] = (p["session"], p["at"])
+        else:  # 첫 턴: 같은 질문을 새 대화로(앞 대화는 그대로 남는다)
+            self.store.update_session(sid, claude_name=f"moonlet-{sid}-r{p['after']}", started=0, claude_session_id=None)
+        self.emit(sid, None, "regen", {"after": p["after"], "fork": p["at"]})
+        b = BACKENDS[s["backend"]]
+        msgs = [(m.get("text") or "", [Path(f["path"]) for f in m.get("files") or [] if f.get("path")]) for m in p["messages"]]
+        paths = [x for _, ps in msgs for x in ps if x.is_file()]
+        self.enqueue(sid, b.joiner.join(b.message(t, [x for x in ps if x.is_file()]) for t, ps in msgs), paths)
+        return {"ok": True, "fork": bool(p["at"])}
+
     def enqueue(self, sid: int, prompt: str, paths: list[Path] | None = None) -> bool:
         """턴 대기열에 넣는다(말풍선 없이 — tf 깨우기도 이 길). 도는 턴이 있으면 끝난 뒤 이어 붙여 한 턴으로(7.4).
         답 끝인 턴이면 대기열 대신 그 프로세스 stdin에 바로 쓴다(AR-35 4.4) — 그러면 False(쌓지 않음)."""
@@ -463,7 +502,7 @@ class Engine:
 
     def _history(self, sid: int) -> str:
         """마지막으로 다시 연 자리 앞의 지난 대화(집주인·Claude 글) — 새 대화에 맥락으로 붙인다."""
-        evs = self.store.session_events(sid, None, 400)
+        evs = regen.shown(self.store.session_events(sid, None, 400))  # [다시 받기]로 바뀐 옛 답은 빼고
         cut = max((i for i, e in enumerate(evs) if e["kind"] == "notice" and e["data"].get("reopened")), default=len(evs))
         lines = [f"[{'집주인' if e['kind'] == 'user' else 'Claude'}] {e['data']['text'].strip()}"
                  for e in evs[:cut] if e["kind"] in ("user", "text") and (e["data"].get("text") or "").strip()]
@@ -651,9 +690,11 @@ class Engine:
         self._state(sid, "running", turn.id)
         resume = bool(s["started"])
         may_retry = bool(recover)
+        turn.fork = self.forks.pop(sid, None)
         try:
             while True:
                 outcome = await self._drive(turn, prompt, resume, may_retry)
+                turn.fork = None  # 갈라 내기는 첫 실행 한 번 — 그 뒤(worktree로 옮겨 다시 돌기 등)는 갈라 낸 새 대화를 잇는다
                 if outcome == "promote":
                     await self._make_worktree(sid, turn.id)
                     turn.promote, turn.text, turn.tool = False, "", None
@@ -676,7 +717,7 @@ class Engine:
             if not self.closing:
                 self._live(sid, force=True)
 
-    def _argv(self, s: dict, resume: bool) -> list[str]:
+    def _argv(self, s: dict, resume: bool, fork: tuple[str, str] | None = None) -> list[str]:
         """한 턴의 claude argv. 순서·덮어쓰기는 Ikran `ClaudeRunner.build_argv`와 같다(DV-436). 매 턴 부르므로 사용자 파일이 바로 반영된다."""
         argv = [
             *shlex.split(self.cfg.claude_bin), "-p",
@@ -706,7 +747,10 @@ class Engine:
                  "--append-system-prompt", worker.base_context(w) + (f"\n\n{FOLDER_NOTE}" if s.get("workspace") == "folder" else "")]
         if self.uploads_dir(s["id"]).is_dir():  # 올린 파일을 읽을 때 승인 카드가 뜨지 않게(작업 폴더 밖이라서)
             argv += ["--add-dir", str(self.uploads_dir(s["id"]))]
-        argv += ["--resume", s["claude_name"]] if resume else ["--name", s["claude_name"]]
+        if fork:  # [다시 받기]: 그 답까지만 이어 새 대화로 갈라 낸다(LEADER-641). 새 ID는 turn_start에서 이 세션에 잇는다
+            argv += ["--resume", fork[0], "--resume-session-at", fork[1], "--fork-session"]
+        else:
+            argv += ["--resume", s["claude_name"]] if resume else ["--name", s["claude_name"]]
         return argv
 
     async def _drive(self, turn: Turn, prompt: str, resume: bool, may_retry: bool) -> str:
@@ -724,7 +768,7 @@ class Engine:
         })
         try:
             proc = await asyncio.create_subprocess_exec(
-                *self._argv(s, resume), cwd=cwd, env=env, start_new_session=True, limit=_STDOUT_LIMIT,
+                *self._argv(s, resume, turn.fork), cwd=cwd, env=env, start_new_session=True, limit=_STDOUT_LIMIT,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
         except OSError as e:
@@ -794,7 +838,10 @@ class Engine:
                             self._settle(turn, result)
                     else:
                         if kind == "turn_start":
-                            self.store.update_session(sid, started=1, claude_session_id=data.get("claude_session_id"))
+                            fields = {"started": 1, "claude_session_id": data.get("claude_session_id")}
+                            if turn.fork and data.get("claude_session_id"):
+                                fields["claude_name"] = data["claude_session_id"]  # 갈라 낸 새 대화 — 다음 턴부터 `--resume <새 ID>`
+                            self.store.update_session(sid, **fields)
                         elif kind == "text":
                             got_text, turn.text = True, ""
                         elif kind == "tool":

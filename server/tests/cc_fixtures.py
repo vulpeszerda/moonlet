@@ -462,7 +462,8 @@ class FakeEngine:
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
         live = (BG_LIVE if sid == BG_SESSION["id"] else LIVE) if s["status"] == "running" else None
-        return {"session": s, "live": live, "asks": ASKS.get(sid, [])}
+        # regen: 엔진이 센 [다시 받기] 가능 여부(LEADER-641) — 가짜는 쉬는 세션이면 된다고 본다
+        return {"session": {**s, "regen": s["status"] == "idle"}, "live": live, "asks": ASKS.get(sid, [])}
 
     def events(self, sid, limit=30):
         self._go("events", sid, limit)
@@ -526,6 +527,10 @@ class FakeEngine:
 
     def stop(self, sid):
         self._go("stop", sid)
+
+    def regenerate(self, sid):
+        self._go("regenerate", sid)
+        return {"ok": True, "fork": True}
 
     def stop_job(self, sid, job_id):
         self._go("stop_job", sid, job_id)

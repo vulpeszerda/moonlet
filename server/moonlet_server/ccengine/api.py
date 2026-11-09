@@ -324,7 +324,8 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     def session(request: Request, sid: int):
         e = eng(request)
         s = e._session(sid)
-        return {"session": e.summary(s), "live": e.live_frame(sid), "asks": e.store.open_asks(sid)}
+        # regen: 마지막 답에 [다시 받기]를 붙일 수 있나(LEADER-641) — 대화 하나를 열 때만 센다(목록에는 없음)
+        return {"session": {**e.summary(s), "regen": e.can_regenerate(sid)}, "live": e.live_frame(sid), "asks": e.store.open_asks(sid)}
 
     @app.get("/v1/sessions/{sid}/events")
     def session_events(request: Request, sid: int, before: int | None = None, limit: int = 30):
@@ -375,6 +376,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     async def stop(request: Request, sid: int):
         await eng(request).stop(sid)
         return {"ok": True}
+
+    @app.post("/v1/sessions/{sid}/regenerate")
+    async def regenerate(request: Request, sid: int):
+        """마지막 답 [다시 받기](LEADER-641) → {ok, fork}. fork = 앞 답에서 갈라 냄, 아니면 첫 턴이라 새 대화."""
+        return eng(request).regenerate(sid)
 
     @app.post("/v1/sessions/{sid}/jobs/{job_id}/stop")
     async def stop_job(request: Request, sid: int, job_id: str):
