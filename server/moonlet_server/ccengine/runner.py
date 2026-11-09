@@ -74,7 +74,7 @@ STAGED_TTL = 24 * 3600  # 쓰이지 않은 맡긴 파일을 지우는 나이
 FILE_MAX = 50 * 1024 * 1024  # 받는 파일 한 개(설계 5.1)
 UPLOAD_NOTE = "(Moonlet 안내) 집주인이 Moonlet 앱에서 파일을 올렸다. 아래 절대 경로에서 읽어라:"
 _STDOUT_LIMIT = 10 * 1024 * 1024
-TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer"))
+TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer", "cancel"))
 # 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
 MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
 

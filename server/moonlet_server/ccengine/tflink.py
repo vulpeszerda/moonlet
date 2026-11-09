@@ -1,6 +1,6 @@
 """그리핀 ↔ moonlet tf 창구(설계 AR-32). 엔진이 tf CLI(`taskforce human …`)를 부르고, 소식이 오면 Claude를 깨운다.
 
-- 도구 4개(`tf_mcp.py`의 mcp__moonlet_tf__send·show·inbox·answer)가 `/v1/hook/tf`로 여기를 부른다.
+- 도구 5개(`tf_mcp.py`의 mcp__moonlet_tf__send·show·inbox·answer·cancel)가 `/v1/hook/tf`로 여기를 부른다.
   - send: 인자 검사 뒤 확인 카드 없이 바로 `human --via="그리핀 세션 N" send`(집주인 지시 LEADER-557). 보내면 연결 표 + `tf_ticket` 이벤트.
   - show·inbox: 읽기만. answer: 답을 고르지 않고 결정 카드(`tf_ask` 이벤트)만 띄운다 — 고르는 것은 집주인(서버 액션).
 - 연결: 보낸 지시의 ID가 tf trace의 뿌리다(`/:LEADER-N`). Moonlet 서버의 tf watch가 같은 뿌리의 사람 앞 티켓을 찾아
@@ -106,6 +106,8 @@ class TfDesk:
         try:
             if op == "send":
                 return await self.send(turn, args)
+            if op == "cancel":
+                return await self.cancel(turn, str(args.get("ticket") or ""), str(args.get("reason") or ""))
             if op == "show":
                 return await self.show(str(args.get("ticket") or ""))
             if op == "inbox":
@@ -114,7 +116,7 @@ class TfDesk:
                 return await self.answer_card(turn, str(args.get("ticket") or ""))
         except TfCallError as e:
             return {"ok": False, "error": str(e)}
-        return {"ok": False, "error": "op는 send·show·inbox·answer 중 하나다"}
+        return {"ok": False, "error": "op는 send·show·inbox·answer·cancel 중 하나다"}
 
     def _files(self, sid: int, files) -> list[Path]:
         """업로드 file_id 또는 세션 레포·worktree 안 경로 → 절대 경로(엔진의 기존 검사 그대로)."""
@@ -154,6 +156,17 @@ class TfDesk:
         return {"ok": True, "sent": True, "ticket": tid,
                 "message": f"{tid}로 보냈다. 무엇을 보냈는지 집주인에게 한두 줄로 알려라. "
                            "보고·결정이 오면 이 대화로 알려 준다 — 기다리며 확인하지 마라."}
+
+    async def cancel(self, turn, tid: str, reason: str) -> dict:
+        if not TICKET.fullmatch(tid):
+            raise TfCallError("ticket은 LEADER-12 같은 tf 티켓 ID다")
+        res = await self.run("cancel", "--", tid, reason, via=f"그리핀 세션 {turn.session_id}")
+        status = res.get("status")
+        if status not in ("cancelled", "doing"):
+            raise TfCallError(f"tf 취소 결과를 확인하지 못했다: {status}")
+        requested = status == "doing"
+        return {"ok": True, "ticket": tid, "status": status, "cancel_requested": requested,
+                "message": "실행 중이라 취소 요청을 기록했다. 아직 취소 완료는 아니다." if requested else "티켓을 취소했다."}
 
     async def show(self, tid: str) -> dict:
         if not TICKET.match(tid):

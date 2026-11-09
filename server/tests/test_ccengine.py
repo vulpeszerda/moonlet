@@ -934,7 +934,7 @@ def _sess(**kw):
     return {"id": 1, "model": None, "effort": None, "claude_name": "moonlet-1", **kw}
 
 
-TOOLS = "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer"
+TOOLS = "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel"
 
 
 def _all(argv, flag):

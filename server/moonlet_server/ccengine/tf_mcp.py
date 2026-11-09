@@ -1,4 +1,4 @@
-"""tf 창구 MCP 서버 `moonlet_tf`(설계 AR-32, LEADER-484) — 도구 4개: send·show·inbox·answer.
+"""tf 창구 MCP 서버 `moonlet_tf`(설계 AR-32, LEADER-484) — 도구 5개: send·show·inbox·answer·cancel.
 
 승인 서버(`permission_mcp.py`, approve·ask_choice)와 따로 둔다. 얇은 중계다: 실제 tf 호출·결정 카드는 엔진 `/v1/hook/tf`가 한다
 (엔진이 세션·업로드 폴더·카드를 다 안다). 엔진 주소·훅 토큰·세션·턴은 `claude`가 물려준 env(`MOONLET_CC_*`)로 안다.
@@ -47,6 +47,15 @@ _TOOLS = [
         "name": "answer",
         "description": "tf 결정 요청의 답 카드를 이 대화에 띄운다. 답을 고르지 않는다 — 고르는 것은 집주인이다.",
         "inputSchema": {"type": "object", "properties": {"ticket": {"type": "string"}}, "required": ["ticket"]},
+    },
+    {
+        "name": "cancel",
+        "description": "집주인이 요청한 tf 지시를 취소한다. 대기 중이면 즉시 취소하고, 실행 중이면 취소 요청을 기록한다. 취소 지시 티켓을 새로 만들지 않는다.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"ticket": {"type": "string"}, "reason": {"type": "string"}},
+            "required": ["ticket"],
+        },
     },
 ]
 OPS = {t["name"] for t in _TOOLS}
