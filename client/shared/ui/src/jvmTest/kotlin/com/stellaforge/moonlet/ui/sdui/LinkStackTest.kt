@@ -67,9 +67,13 @@ class LinkStackTest {
             assertEquals(listOf("admin.cc", "admin.cc/session", "tf/ticket"), routes())
             assert("\"LEADER-594\"" in asked.last { "tf/ticket" in it }) // 그 티켓을 서버에 물었다
 
-            // 뒤로(시스템 뒤로·← 둘 다 vm.back) → 그 그리핀 대화, 쓰던 글 그대로
+            // 뒤로(시스템 뒤로·← 둘 다 vm.back) → 그 그리핀 대화, 쓰던 글 그대로.
+            // 돌아온 화면은 다시 불러오니(back의 fetch), 그 응답을 반영한 뒤에 본다 — 응답 전에 보면 지워져도 통과한다(DV-619).
+            val askedBeforeBack = asked.size
             withContext(Dispatchers.Main) { vm.back() }
             assertEquals(listOf("admin.cc", "admin.cc/session"), routes())
+            until { asked.size > askedBeforeBack }
+            delay(200) // 응답을 화면에 반영(show)할 틈
             withContext(Dispatchers.Main) {
                 assertEquals(chat, vm.current)
                 assertEquals("쓰던 글", (vm.current.form["msg"] as kotlinx.serialization.json.JsonPrimitive).content)
