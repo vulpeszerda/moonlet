@@ -55,8 +55,10 @@ import kotlinx.serialization.json.JsonObject
  *     20 이하 앱은 have를 보내지 않아 전체를 받고, load_more는 fallback(이전 보기 버튼)을 그린다.
  * 22: list_item leading_style="mark"(앞 칸을 좁은 표시 칸으로 — 작은 점·스피너를 제목 첫 줄 가운데에, leading이 없어도 칸을 비움.
  *     그리핀 세션 목록 상태 표시, LEADER-629). 21 이하 앱은 칸을 무시하므로 서버가 지금의 원 틀 아이콘을 보낸다.
+ * 23: 화면 pin(방금 보낸 내 말 줄의 key — 보낸 뒤 그 줄을 맨 위에 붙이고 답을 아래로 채움, 따라가지 않음. 그리핀, LEADER-643).
+ *     옛 앱은 칸을 무시하고 지금처럼 맨 아래를 따라간다 — 서버가 낮출 것은 없다.
  */
-const val UI_RENDERER_VERSION = 22
+const val UI_RENDERER_VERSION = 23
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
@@ -88,6 +90,8 @@ data class UiScreen(
     @SerialName("stick_bottom") val stickBottom: Boolean = false,
     /** stick_bottom 화면을 처음 열 때 맨 아래가 아니라 맨 위부터 보인다(tf 티켓 상세 — 제목·본문부터, LEADER-596). 모르는 앱은 무시하고 맨 아래부터. */
     @SerialName("start_top") val startTop: Boolean = false,
+    /** 방금 보낸 내 말 줄의 key(렌더러 23, 그리핀 — LEADER-643). 글을 보낸 뒤 이 값이 바뀌면 그 줄을 맨 위에 붙이고 답을 그 아래로 채운다. */
+    val pin: String? = null,
     /** 초. 갱신 알림이 이만큼 없으면 이 화면을 스스로 다시 받는다 — 알림을 놓쳐도 지난 상태에 머물지 않게(그리핀 지금 턴, DV-480). */
     val refresh: Int? = null,
 )

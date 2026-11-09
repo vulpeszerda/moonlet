@@ -77,6 +77,21 @@ def _get(client, owner, have=None, v=V21, params=None):
     return client.post("/api/ui/screen", json=body, headers=owner | v)
 
 
+def test_session_screen_pin_is_last_user_bubble(client):
+    """렌더러 23(LEADER-643): pin = 마지막 내 말 줄의 key — 앱이 보낸 뒤 그 줄을 맨 위에 붙인다. 보낸 글이 바로 그 key가 된다."""
+    owner = _owner(client)
+    page = _get(client, owner).json()
+    assert page["pin"] == "ev:4"  # FakeEngine 세션 2의 마지막 user 이벤트
+    # 엔진은 보낸 글을 바로 user 이벤트로 적는다(runner.send_message) — 다음 화면의 pin이 그 줄이 된다
+    eng = client.app.state.cc
+    old = eng.events
+    eng.events = lambda sid, limit=30: [*old(sid, limit), _ev(99, "user", {"text": "하나 더"}, 2)]
+    after = _get(client, owner).json()
+    assert after["pin"] != page["pin"]
+    pinned = next(n for n in after["body"] if n.get("key") == after["pin"])
+    assert "하나 더" in [n.get("text") for n in delta._walk([pinned])]
+
+
 def test_session_screen_keys_unique_and_same_round_trip(client, caplog):
     owner = _owner(client)
     first = _get(client, owner).json()

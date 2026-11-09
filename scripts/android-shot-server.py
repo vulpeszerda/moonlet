@@ -19,7 +19,9 @@ os.environ["MOONLET_CC_TOKEN_FILE"] = str(work / "no-cc-engine.token")
 SERVER = Path(__file__).resolve().parent.parent / "server"
 sys.path[:0] = [str(SERVER), str(SERVER / "tests")]
 
+import asyncio  # noqa: E402
 import json  # noqa: E402
+import time  # noqa: E402
 
 import uvicorn  # noqa: E402
 from cc_fixtures import TF_LINKS, FakeEngine  # noqa: E402
@@ -27,10 +29,42 @@ from test_tf import BAND_BOARD  # noqa: E402
 from ui_fixtures import FAKE_CLI, SHOW  # noqa: E402
 
 from moonlet_server import claude_quota, main  # noqa: E402
+from moonlet_server.cc import session_topic  # noqa: E402
 from moonlet_server.config import Settings  # noqa: E402
 
 claude_quota.oauth_usage = lambda: None  # 이 맥의 진짜 Claude 로그인(키체인)을 읽지 않게
-main.EngineClient = lambda settings: FakeEngine()
+
+# 보낸 뒤 답이 흘러 들어오는 모습(LEADER-643 — 내 말이 맨 위에 붙고 답이 아래로 채워짐)을 찍게, 보낸 글은 대화에 남기고
+# 그 턴의 답은 몇 초에 걸쳐 한 문단씩 늘어난다(진짜 엔진처럼 보낸 글은 바로 user 이벤트, 답은 지금 턴 live.text).
+ANSWER = [f"{i}번째 문단이에요. 답이 이 아래로 차례로 채워지고, 화면은 방금 보낸 내 말을 맨 위에 둔 채 따라 내려가지 않아요." for i in range(1, 13)]
+STEP = 2.0  # 초마다 한 문단
+
+
+class ShotEngine(FakeEngine):
+    sent: dict = {}  # 세션 → (보낸 글, 보낸 시각)
+
+    def send(self, sid, text, files=None):
+        super().send(sid, text, files)
+        self.sent[sid] = (text, time.time())
+        return {"queued": False}
+
+    def events(self, sid, limit=30):
+        evs = super().events(sid, limit)
+        if sid in self.sent:
+            text, at = self.sent[sid]
+            evs = [*evs, {"seq": 10_000, "session": sid, "turn": 10_000, "kind": "user", "at": at, "data": {"text": text}}]
+        return evs
+
+    def session(self, sid):
+        out = super().session(sid)
+        if sid in self.sent:
+            n = min(len(ANSWER), int((time.time() - self.sent[sid][1]) / STEP))
+            out = {**out, "session": {**out["session"], "status": "running"},
+                   "live": {"text": "\n\n".join(ANSWER[:n]), "status": "생각하는 중…", "todos": []}}
+        return out
+
+
+main.EngineClient = lambda settings: ShotEngine()
 # tf 노드는 서버 시험의 가짜 CLI(ui_fixtures.FAKE_CLI) 하나뿐 — 진짜 moonlet tf에 닿지 않는다.
 # 세션 8 대화에 tf 진행 버블(LEADER-590)이 뜨게 시험(test_progress_band_above_composer)과 같은 board·연결을 쓴다.
 tfbin = work / "tfbin"
@@ -51,4 +85,23 @@ settings = Settings(
     tf_nodes_file=str(nodes), tf_watch=False, studio_tools="", studio_watch=False, cc_watch=False, release_repo="",
     cc_tf_node="tftf:/",
 )
-uvicorn.run(main.create_app(settings), host="127.0.0.1", port=port, log_level="warning")
+app = main.create_app(settings)
+
+
+async def ticker():
+    """진짜 엔진 감시(CcWatcher)처럼 답이 늘 때마다 그 세션 화면을 다시 받으라고 웹소켓으로 알린다(cc_watch는 꺼 둠)."""
+    while True:
+        await asyncio.sleep(STEP)
+        hub = getattr(app.state, "hub", None)
+        if hub and ShotEngine.sent:
+            await hub.broadcast({"type": "ui", "topics": [session_topic(s) for s in ShotEngine.sent]})
+
+
+async def serve():
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    tick = asyncio.create_task(ticker())
+    await server.serve()
+    tick.cancel()
+
+
+asyncio.run(serve())
