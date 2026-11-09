@@ -28,7 +28,7 @@ echo "==> 1/3 서버: 화면 JSON"
 (cd "$ROOT/server" && uv run pytest -q tests/test_ui_snapshot.py)
 
 echo "==> 2/3 앱 렌더러: PNG"
-(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*KeyboardInsetTest' --rerun)
+(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*ListMarkTest' --tests '*KeyboardInsetTest' --rerun)
 
 echo "==> 3/3 index.html"
 {

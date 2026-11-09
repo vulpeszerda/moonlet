@@ -503,6 +503,7 @@ private fun UiListItem(node: JsonObject, scope: RenderScope, modifier: Modifier)
             large = node.str("size") == "large",
             headlineColor = uiColor(node.str("color")) ?: Color.Unspecified,
             headlineDecoration = textDecoration(node.str("decoration")),
+            mark = node.str("leading_style") == "mark", // 렌더러 22: 좁은 표시 칸(LEADER-629)
             onClick = if (action.isEmpty()) null else ({ press.click(action) }),
         )
     }
@@ -517,7 +518,8 @@ private fun UiProgress(node: JsonObject, scope: RenderScope, modifier: Modifier)
         val m = modifier.common(node, scope).let { if (size != null) it.size(size) else it }
             .let { m0 -> node.str("description")?.let { d -> m0.semantics { contentDescription = d } } ?: m0 }
         val color = uiColor(node.str("color")) ?: ProgressIndicatorDefaults.circularColor
-        val stroke = if (size != null) size / 10 else ProgressIndicatorDefaults.CircularStrokeWidth
+        // 10dp 표시 칸 스피너(LEADER-629)는 1dp 선이면 흐려 1.5dp는 둔다
+        val stroke = if (size != null) (size / 10).coerceAtLeast(1.5.dp) else ProgressIndicatorDefaults.CircularStrokeWidth
         if (value != null) CircularProgressIndicator(progress = { value }, modifier = m, color = color, strokeWidth = stroke)
         // 아이콘 자리 스피너는 옅은 바탕 링을 깐다(LEADER-601): 짧은 원호만 돌면 아이콘이 잘린 것처럼 보이고, 옆 줄 아이콘과 같은 원 틀이 안 보였다
         else if (size != null) CircularProgressIndicator(m, color = color, strokeWidth = stroke, trackColor = color.copy(alpha = 0.22f))

@@ -35,8 +35,8 @@ from ... import claude_quota
 from ... import tf as tfcore
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic
 from ..compat import (
-    CHAT_RENDERER, COMPOSER_RENDERER, DELTA_RENDERER, DOCK_RENDERER, LINK_RENDERER, RICH_RENDERER, SHEET_RENDERER, SPINNER_RENDERER,
-    STACK_RENDERER,
+    CHAT_RENDERER, COMPOSER_RENDERER, DELTA_RENDERER, DOCK_RENDERER, LINK_RENDERER, MARK_RENDERER, RICH_RENDERER, SHEET_RENDERER,
+    SPINNER_RENDERER, STACK_RENDERER,
 )
 from ..markdown import blocks, code_copy_text, inline, inline_links
 from ..nodes import (
@@ -422,6 +422,28 @@ def list_state(s: dict) -> str:
     return "unread" if s.get("unread") else "done"
 
 
+# 렌더러 22(집주인 지시 LEADER-629): 넓은 아이콘 칸 대신 좁은 표시 칸의 작은 표시 — 메일 앱의 안 읽음 점처럼.
+# 지름 10dp 틀, 무게는 그대로 새 답(꽉 찬 점) > 진행 중(같은 지름 스피너) > 끝남(표시 없음). 에러는 같은 틀의 작은 경고 삼각형.
+# icons.py "dot"·"warning"은 24 틀 안에서 지름 20·폭 22라 12dp로 그리면 10~11dp가 된다.
+LIST_MARKS = {
+    "unread": ("dot", "accent"),
+    "error": ("warning", "error"),
+}
+MARK_SIZE = 12
+SPINNER_MARK = 10
+
+
+def state_mark(s: dict) -> dict | None:
+    state = list_state(s)
+    label = LIST_STATES[state][2]
+    if state == "running":
+        return progress(variant="circular", size=SPINNER_MARK, color="accent", description=label)
+    if state in LIST_MARKS:
+        name, color = LIST_MARKS[state]
+        return icon(name, size=MARK_SIZE, color=color, description=label)
+    return None
+
+
 def state_icon(s: dict, version: int = SPINNER_RENDERER) -> dict:
     state = list_state(s)
     name, color, label = LIST_STATES[state]
@@ -431,16 +453,18 @@ def state_icon(s: dict, version: int = SPINNER_RENDERER) -> dict:
 
 
 def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
-    """세션 한 줄: 왼쪽 상태 아이콘 · 제목, 아래 줄에 예약·backend·worktree · 마지막 활동. 오른쪽 [⋮]."""
+    """세션 한 줄: 왼쪽 상태 표시 · 제목, 아래 줄에 예약·backend·worktree · 마지막 활동. 오른쪽 [⋮]."""
     if is_chat(s):  # OpenRouter: 이 세션 비용
         detail = [money(s.get("cost_usd") or 0), elapsed_label(s.get("updated_at"))]
     else:
         detail = [s.get("schedule_id") and "예약 실행", not is_claude(s) and backend_of(s),
                   s.get("worktree_path") and "worktree", elapsed_label(s.get("updated_at"))]
+    marks = version >= MARK_RENDERER
     return list_item(
         s.get("title") or f"세션 {s['id']}",
         supporting=" · ".join(d for d in detail if d),
-        leading=state_icon(s, version),
+        leading=state_mark(s) if marks else state_icon(s, version),
+        leading_style="mark" if marks else None,
         trailing=icon_button("more_vert", menu_command(s, version), description="세션 메뉴"),
         action=navigate("admin.cc/session", s=s["id"]),
         swipe=swipe_archive(s),
@@ -526,7 +550,6 @@ def chat_sessions(ctx: UiContext, b: str) -> dict:
         return screen("대화", empty_state("chat", "세션 엔진에 없는 종류예요"), topics=[TOPIC])
     return screen(
         meta["label"],
-        section("열린 대화"),
         open_ and list_group(*[session_row(s, ctx.client_version) for s in open_], key="open"),
         list_more(ctx, open_),
         not open_ and empty_state("chat", "열린 대화가 없어요"),
@@ -554,8 +577,7 @@ def repo_sessions(ctx: UiContext) -> dict:
     if repo is None:
         return screen("레포", empty_state("folder", "목록에서 뺀 레포예요"), topics=[TOPIC])
     return screen(
-        repo["name"],
-        section("열린 세션"),
+        repo["name"],  # 섹션 머리 '열린 세션'은 뺐다 — 예약 작업·보관함이 상단 바로 가 섹션이 하나뿐(집주인 지시 LEADER-629)
         open_ and list_group(*[session_row(s, ctx.client_version) for s in open_], key="open"),
         list_more(ctx, open_),
         not open_ and empty_state("terminal", "열린 세션이 없어요"),
