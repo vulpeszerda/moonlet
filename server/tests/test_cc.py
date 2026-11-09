@@ -515,11 +515,18 @@ def test_tf_ticket_card_status_owner_and_open(tmp_path):
     assert calls == ["moonlet:/"]  # 5초 안에 다시 그려도 tf는 한 번
 
     def card_of(ev, info):
-        item = ui.event_node(ev, tf=info)["children"][0]
-        return item["overline"], item.get("supporting"), item["trailing"]["label"], item["action"]
+        block = ui.event_node(ev, tf=info)
+        over, _title, meta = (block["children"] + [None])[:3]
+        dot, owner = (meta["children"] + [None])[:2] if meta else (None, None)
+        return over["text"], owner and owner["text"], dot and dot["label"], block["click"]
     over, sup, pill, go = card_of(events[0], info)
     # 지시는 리더에 있지만 일은 하위 일(DV-9)을 하는 구축이 한다
-    assert (over, sup, pill) == ("tf에 맡김 · LEADER-301", "지금 구축", "하위 일 기다림")
+    assert (over, sup, pill) == ("tf에 맡김 · LEADER-301", "· 지금 구축", "하위 일 기다림")
+    # LEADER-598: 아이콘 없음 · 상태는 아랫줄 점 + 글(제목 폭을 먹지 않게) · 카드가 아닌 얇은 테두리 블록
+    block = ui.event_node(events[0], tf=info)
+    assert block["type"] == "column" and block["border"] == "line" and block["radius"] == "md"
+    assert not [n for n in walk(block) if n.get("type") == "icon"]
+    assert block["children"][2]["children"][0]["style"] == "dot_text"
     assert go == {"type": "open_menu", "key": "tf", "route": "tf/ticket", "params": {"node": "moonlet:/", "t": "LEADER-301"}}
     assert card_of(events[1], info)[1:3] == (None, "포기")  # 끝난 티켓은 담당 없이
     assert card_of(events[2], info)[2] == "끝남"  # board에 없다 = 끝난 지 오래
@@ -529,8 +536,8 @@ def test_tf_ticket_card_status_owner_and_open(tmp_path):
     # tf를 못 읽으면 상태 없이 카드만(대화 화면은 그대로 열린다)
     ui._TF_BOARDS.clear()
     off, _ = _tf_ctx(tmp_path, None, 12)
-    item = ui.event_node(events[0], tf=ui.tf_states(off, events))["children"][0]
-    assert item.get("trailing") is None and item["headline"] == "LEADER-301 제목"
+    block = ui.event_node(events[0], tf=ui.tf_states(off, events))
+    assert len(block["children"]) == 2 and block["children"][1]["text"] == "LEADER-301 제목"
     ui._TF_BOARDS.clear()
 
 

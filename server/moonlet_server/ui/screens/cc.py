@@ -1300,10 +1300,10 @@ def tf_ask_card(d: dict, tf_info: dict) -> dict:
     choices = [str(c) for c in d.get("choices") or []] or ["확인"]
     open_ticket = tf_info["v"] >= LINK_RENDERER and button(
         "tf에서 보기", open_menu("tf", "tf/ticket", node=node_id, t=tid), variant="text")
-    if answered:
-        return card(
+    if answered:  # 끝난 결정은 티켓 카드와 같은 가벼운 블록(LEADER-598). 답을 기다리는 카드는 눈에 띄게 tinted 그대로.
+        return tf_block(
             text(f"{word} · {tid}", style="label_small", color="text_muted"),
-            text(d.get("title") or tid, style="title_small", max_lines=2),
+            text(d.get("title") or tid, style="body_medium", font_weight="medium", max_lines=2),
             row(icon("check_circle", size="s", color="text_muted"),
                 text(answered, style="body_small", color="text_muted", max_lines=2, weight=1), open_ticket,
                 spacing="sm", align="center"),
@@ -1529,23 +1529,34 @@ def walk_nodes(node):
             yield from walk_nodes(v)
 
 
+def tf_block(*children, **mod) -> dict:
+    """대화 흐름 안의 tf 블록(티켓 카드·답한 결정, LEADER-598): 얇은 테두리 + 모서리 md + 좁은 여백.
+    card는 흰 대화 바탕 위에서 테두리 + 그림자 + 모서리 20dp라 무겁다. 첨부 칩(_attachment)과 같은 무게로 맞춘다.
+    면을 칠하지 않는 것은 회색 면이 내 말풍선(surface_container_high)과 헷갈리지 않게다."""
+    return column(*children, spacing="xs", border="line", radius="md", padding=["sm", "md"], width="fill", **mod)
+
+
 def tf_ticket_card(d: dict, tf_info: dict) -> dict:
-    """티켓 카드: 번호 · 상태 알약 · 지금 담당 · 제목. 누르면 tf 메뉴의 그 티켓(렌더러 12 — 옛 앱은 tf 메뉴 첫 화면)."""
+    """티켓 카드(LEADER-598): 윗줄 `tf에 맡김 · 번호` → 제목(두 줄까지, 폭 전부) → `● 상태 · 지금 담당`.
+    아이콘은 뺐다 — 윗줄 글이 같은 말을 하고 폭만 먹는다(입력창 위 진행 띠도 같은 이유로 뺌, DV-587).
+    상태는 오른쪽 알약이 아니라 아랫줄 점 + 글이라 제목 폭을 먹지 않는다. 누르면 tf 메뉴의 그 티켓(렌더러 12 — 옛 앱은 tf 메뉴 첫 화면)."""
     tid, node_id = str(d.get("ticket") or ""), str(d.get("node") or "")
     state = tf_info["tickets"].get(tid)
     if state is None and node_id in tf_info["read"]:
         state = ("gone", "")
-    pill = None
+    dot = None
     if state:
         label, tone = {"gone": ("끝남", "done"), "human": ("내 차례", "human")}.get(
             state[0], (tf_ui.STATUS_LABELS.get(state[0], state[0]), tf_ui.STATUS_TONES.get(state[0], "idle")))
-        pill = status(label, tone)
+        dot = status(label, tone, style="dot_text")
     go = open_menu("tf", "tf/ticket", node=node_id, t=tid) if tf_info["v"] >= LINK_RENDERER else open_menu("tf")
     owner = state and state[0] in ("todo", "doing", "blocked") and state[1]
-    return card(
-        list_item(d.get("title") or tid, overline=f"tf에 맡김 · {tid}", supporting=owner and f"지금 {owner}" or None,
-                  leading=icon("send", color="accent"), trailing=pill, action=go),
-        padding="none", spacing="none",
+    return tf_block(
+        text(f"tf에 맡김 · {tid}", style="label_small", color="text_muted"),
+        text(d.get("title") or tid, style="body_medium", font_weight="medium", max_lines=2),
+        dot and row(dot, owner and text(f"· 지금 {owner}", style="label_small", color="text_muted", max_lines=1, weight=1),
+                    spacing="xs", align="center"),
+        click=go,
     )
 
 

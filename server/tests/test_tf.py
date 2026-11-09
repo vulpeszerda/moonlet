@@ -1881,8 +1881,9 @@ def test_session_chip_and_its_ticket_list(env):
                 if n.get("type") == "button" and n.get("label", "").startswith("tf ")]
     tickets = _v(client, owner, "admin.cc/session/tickets", 12, s="8")
     items = [n for n in walk(tickets["body"]) if n.get("type") == "list_item"]
-    assert [n["headline"] for n in items] == ["결정", "알림 화면"]  # 답을 기다리는 UP-10(제목 '결정') · 맡긴 지시 카드
-    assert items[1]["trailing"]["label"] == "내 차례"  # inbox에 있는 티켓은 끝난 게 아니라 사람 차례
+    assert [n["headline"] for n in items] == ["결정"]  # 답을 기다리는 UP-10(제목 '결정')
+    texts = [n.get("text") or n.get("label") for n in walk(tickets["body"]) if n.get("type") in ("text", "status")]
+    assert texts[-3:] == ["tf에 맡김 · UP-10", "알림 화면", "내 차례"]  # 맡긴 지시 카드 — inbox에 있는 티켓은 끝난 게 아니라 사람 차례
 
 
 def _row(tid, to, status="doing", blocked_by=(), trace=None, progress=None):
