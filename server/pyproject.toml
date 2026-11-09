@@ -19,9 +19,12 @@ dependencies = [
 dev = [
     "httpx>=0.28.1",
     "pytest>=9.1.1",
+    "pytest-xdist>=3.6",
 ]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+# 나란히 돌리고(-n auto) live는 기본으로 뺀다. live만 돌리려면 `pytest -m live`(뒤의 -m이 이긴다).
+addopts = "-n auto -m 'not live'"
 markers = ["live: 바깥 서비스를 진짜로 부르는 확인(`pytest -m live`일 때만 돈다)"]
