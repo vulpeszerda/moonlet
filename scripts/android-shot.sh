@@ -97,7 +97,7 @@ APK="$ROOT/client/apps/android/build/outputs/apk/debug/android-debug.apk"
 if [ "$BUILD" = 1 ]; then
     echo "==> 1/5 디버그 APK(서버 = 에뮬레이터에서 본 이 맥 10.0.2.2:$SPORT)"
     (cd "$ROOT/client" && ./gradlew -q :apps:android:assembleDebug \
-        -Pmoonlet.apiBaseUrl.android="http://10.0.2.2:$SPORT" -Pmoonlet.lanApiBaseUrl=)
+        -Pmoonlet.apiBaseUrl.android="http://10.0.2.2:$SPORT" -Pmoonlet.lanApiBaseUrl= -Pmoonlet.tailnetApiBaseUrl=)
 fi
 [ -f "$APK" ] || APK="$(ls "$ROOT"/client/apps/android/build/outputs/apk/debug/*.apk | head -1)"
 

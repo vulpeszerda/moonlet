@@ -149,14 +149,73 @@ class ServerRouteTest {
         } } }
     }
 
+    /** 순서는 LAN → Tailscale → 공개(LEADER-613): 둘 다 닿으면 Tailscale이 먼저 답해도 LAN을 쓴다. */
+    @Test
+    fun lanBeatsTailnetEvenWhenTailnetAnswersFirst() = runBlocking {
+        Fake().use { public -> Fake(slowMs = 400).use { lan -> Fake().use { ts ->
+            val probes = mutableListOf<ServerRoute.ProbeResult>()
+            val route = ServerRoute(public.url, listOf(lan.url), listOf(ts.url), onProbe = { probes += it })
+            assertTrue(route.probe())
+            assertEquals(lan.url, route.current)
+            assertEquals(lan.url, probes.single().chosen)
+            assertTrue(probes.single().lanMs.getValue(ts.url) != null) // Tailscale 시간도 기록에 남는다
+        } } }
+    }
+
+    /** 집 밖(LAN 안 닿음) + Tailscale 켜짐: Tailscale 주소로 옮기고, 그쪽 요청이 끊기면 공개 주소로 내려온다. */
+    @Test
+    fun tailnetIsUsedWhenNoLanCandidateAnswersAndFallsBackOnError() = runBlocking {
+        Fake().use { public -> Fake().use { ts ->
+            val probes = mutableListOf<ServerRoute.ProbeResult>()
+            val dead = deadUrl()
+            val route = ServerRoute(public.url, listOf(dead), listOf(ts.url), onProbe = { probes += it })
+            assertTrue(route.probe())
+            assertEquals(ts.url, route.current)
+            assertTrue(route.onLan)
+            assertEquals(ts.url, probes.single().chosen)
+            assertNull(probes.single().lanMs.getValue(dead))
+            MoonletApi(route, tokenProvider = { "t" }).menuBadges()
+            assertEquals(1, ts.count("/api/ui/badges"))
+            ts.close() // Tailscale을 끔
+            MoonletApi(route, tokenProvider = { "t" }).menuBadges()
+            assertEquals(public.url, route.current)
+            assertEquals(1, public.count("/api/ui/badges"))
+        } }
+    }
+
+    /**
+     * 집 밖 + Tailscale 꺼짐(또는 DNS 기록 없음): 공개 주소에 남는다. Tailscale 후보는 LAN 후보와 함께 확인하므로
+     * 확인(그리고 앱을 켤 때 웹소켓이 기다리는 시간)은 LAN 후보만 있을 때와 같은 PROBE_TIMEOUT 안에 끝난다 — 지연이 더 붙지 않는다.
+     */
+    @Test
+    fun tailnetOffStaysPublicWithinOneTimeout() = runBlocking {
+        Fake().use { public -> Fake(slowMs = 2_500).use { lan -> Fake(slowMs = 2_500).use { ts ->
+            for (tailnet in listOf(ts.url, deadUrl(), "https://ts.invalid:8443")) {
+                val probes = mutableListOf<ServerRoute.ProbeResult>()
+                val route = ServerRoute(public.url, listOf(lan.url), listOf(tailnet), onProbe = { probes += it })
+                val started = System.nanoTime()
+                launch { route.probe() }
+                route.awaitFirstProbe()
+                val ms = (System.nanoTime() - started) / 1_000_000
+                assertTrue(ms < ServerRoute.PROBE_TIMEOUT.inWholeMilliseconds + 700, "$tailnet: probe took $ms ms")
+                withTimeout(15_000) { while (probes.isEmpty()) delay(20) }
+                assertEquals(public.url, route.current, tailnet)
+                assertNull(probes.single().chosen)
+                assertNull(probes.single().lanMs.getValue(tailnet))
+            }
+        } } }
+    }
+
     @Test
     fun labelNamesEachLanCandidateByHost() {
         val route = ServerRoute(
             "https://moonlet.stella-forge.com",
             listOf("https://lan.moonlet.stella-forge.com:8443", "https://lan-a.moonlet.stella-forge.com:8443"),
+            listOf("https://ts.moonlet.stella-forge.com:8443"),
         )
         assertEquals("lan", route.label("https://lan.moonlet.stella-forge.com:8443"))
         assertEquals("lan-a", route.label("https://lan-a.moonlet.stella-forge.com:8443"))
+        assertEquals("ts", route.label("https://ts.moonlet.stella-forge.com:8443"))
         assertEquals("public", route.label("https://moonlet.stella-forge.com"))
     }
 

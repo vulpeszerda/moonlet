@@ -11,6 +11,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -30,16 +31,19 @@ import kotlinx.serialization.json.jsonObject
  * 기본은 공개 주소다 — 앱은 확인을 기다리지 않고 곧바로 일한다. LAN 후보들의 `/health`를 함께 확인해 [PROBE_TIMEOUT] 안에 먼저 ok인 쪽으로 옮기고,
  * LAN으로 보낸 요청·웹소켓이 연결 오류로 끝나면 [fallback]으로 곧바로 공개 주소로 내려온다. [lanUrls]가 비면 확인하지 않는다.
  * 후보가 여럿인 것은 맥미니가 집 공유기 두 곳에 함께 붙어 있어서다(LEADER-592) — 휴대폰이 어느 쪽에 붙든 하나는 닿는다.
+ * [tailnetUrls]는 집 밖에서 Tailscale이 켜져 있을 때 맥미니에 바로 붙는 주소다(LEADER-613). 순서는 LAN → Tailscale → 공개 —
+ * LAN 후보와 함께 확인하되 LAN 후보가 모두 실패했을 때만 쓴다. 함께 확인하므로 확인 시간은 [PROBE_TIMEOUT]을 넘지 않는다.
  * 확인 요청에는 토큰을 싣지 않는다.
  */
 class ServerRoute(
     val publicUrl: String,
     val lanUrls: List<String> = emptyList(),
+    val tailnetUrls: List<String> = emptyList(),
     httpClient: () -> HttpClient = { HttpClient() },
-    /** 확인할 때마다 LAN 후보별·공개 `/health` 시간(설계 9절 `net_route`). */
+    /** 확인할 때마다 직접 후보(LAN·Tailscale)별·공개 `/health` 시간(설계 9절 `net_route`). */
     private val onProbe: (ProbeResult) -> Unit = {},
 ) {
-    /** [lanMs]는 후보 주소별, [publicMs]는 공개 주소의 성공 왕복 시간(실패면 null). [chosen]은 옮겨 간 LAN 후보. */
+    /** [lanMs]는 직접 후보(LAN·Tailscale) 주소별, [publicMs]는 공개 주소의 성공 왕복 시간(실패면 null). [chosen]은 옮겨 간 후보. */
     data class ProbeResult(val lanMs: Map<String, Long?>, val publicMs: Long?, val chosen: String? = null) {
         val lan: Boolean get() = chosen != null
     }
@@ -50,9 +54,12 @@ class ServerRoute(
     val current: String get() = _base.value
     val onLan: Boolean get() = isLan(current)
 
-    fun isLan(url: String): Boolean = url in lanUrls
+    private val directUrls = lanUrls + tailnetUrls
 
-    /** `net_route` target: LAN 후보는 호스트 첫 이름(`lan`·`lan-a`), 그 밖은 `public`. */
+    /** 맥미니에 바로 붙는 주소(LAN·Tailscale)인가. 이런 주소는 연결 제한을 짧게 두고, 연결 오류면 공개 주소로 내려온다. */
+    fun isLan(url: String): Boolean = url in directUrls
+
+    /** `net_route` target: 직접 후보는 호스트 첫 이름(`lan`·`lan-a`·`ts`), 그 밖은 `public`. */
     fun label(url: String): String =
         if (isLan(url)) url.substringAfter("://").substringBefore('.').substringBefore(':').substringBefore('/') else "public"
 
@@ -62,28 +69,26 @@ class ServerRoute(
 
     /** 앱을 켤 때 웹소켓이 첫 확인 결과를 기다린다(공개 주소로 붙었다가 곧 다시 붙지 않게). 최대 [PROBE_TIMEOUT]쯤. */
     suspend fun awaitFirstProbe() {
-        if (lanUrls.isEmpty()) return
+        if (directUrls.isEmpty()) return
         withTimeoutOrNull(PROBE_TIMEOUT + 500.milliseconds) { firstProbe.await() }
     }
 
-    /** 공개 주소일 때만 LAN 후보들을 함께 확인한다. 하나라도 성공하면 먼저 성공한 쪽으로 옮기고 true. */
+    /** 공개 주소일 때만 직접 후보들을 함께 확인한다. 먼저 성공한 LAN 후보로, LAN이 모두 실패하면 먼저 성공한 Tailscale 후보로 옮기고 true. */
     suspend fun probe(): Boolean {
-        if (lanUrls.isEmpty() || onLan) return onLan.also { firstProbe.complete(Unit) }
+        if (directUrls.isEmpty() || onLan) return onLan.also { firstProbe.complete(Unit) }
         if (!probing.tryLock()) return false
         try {
             return coroutineScope {
                 // 같은 순간의 공개 주소 시간도 재 둔다(비교용). LAN 결과는 이것을 기다리지 않는다.
                 val public = async { health(publicUrl, PUBLIC_TIMEOUT) }
-                // 후보는 동시에 확인한다 — 먼저 ok인 쪽으로 바로 옮기고, 나머지는 기록용으로 끝까지(최대 PROBE_TIMEOUT) 잰다.
-                val winner = CompletableDeferred<String?>()
-                val lans = lanUrls.map { url ->
-                    async { health(url, PROBE_TIMEOUT).also { if (it != null) winner.complete(url) } }
-                }
-                launch { lans.awaitAll(); winner.complete(null) }
-                val chosen = winner.await()
+                // 후보는 모두 동시에 확인한다 — 무리마다 먼저 ok인 쪽을 고르고, 나머지는 기록용으로 끝까지(최대 PROBE_TIMEOUT) 잰다.
+                val lan = firstOk(lanUrls)
+                val tailnet = firstOk(tailnetUrls)
+                val chosen = lan.winner.await() ?: tailnet.winner.await()
                 if (chosen != null) _base.value = chosen
                 firstProbe.complete(Unit)
-                onProbe(ProbeResult(lanUrls.zip(lans.awaitAll()).toMap(), public.await(), chosen))
+                val times = lan.times.awaitAll() + tailnet.times.awaitAll()
+                onProbe(ProbeResult(directUrls.zip(times).toMap(), public.await(), chosen))
                 chosen != null
             }
         } finally {
@@ -91,14 +96,24 @@ class ServerRoute(
         }
     }
 
-    /** [failed] 주소로 보낸 요청·연결이 연결 오류로 끝났다. 그것이 LAN이면 공개 주소로 내려온다. */
+    private class Probing(val winner: CompletableDeferred<String?>, val times: List<Deferred<Long?>>)
+
+    /** [urls]를 함께 확인한다. winner는 먼저 ok인 주소, 모두 실패하면(또는 비면) null. */
+    private fun CoroutineScope.firstOk(urls: List<String>): Probing {
+        val winner = CompletableDeferred<String?>()
+        val times = urls.map { url -> async { health(url, PROBE_TIMEOUT).also { if (it != null) winner.complete(url) } } }
+        launch { times.awaitAll(); winner.complete(null) }
+        return Probing(winner, times)
+    }
+
+    /** [failed] 주소로 보낸 요청·연결이 연결 오류로 끝났다. 그것이 직접 주소(LAN·Tailscale)면 공개 주소로 내려온다. */
     fun fallback(failed: String) {
         if (isLan(failed)) _base.compareAndSet(failed, publicUrl)
     }
 
     /** 켜져 있는 동안 [PROBE_INTERVAL]마다 확인한다(늘 켜 두는 데스크톱이 집에 돌아온 것을 알게). */
     fun start(scope: CoroutineScope) {
-        if (lanUrls.isEmpty()) return
+        if (directUrls.isEmpty()) return
         scope.launch {
             while (isActive) {
                 probe()

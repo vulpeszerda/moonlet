@@ -28,8 +28,10 @@ fun main() {
         PlatformServices(
             platform = ClientPlatform.Desktop,
             apiBaseUrl = System.getenv("MOONLET_API_URL") ?: System.getProperty("moonlet.apiBaseUrl") ?: "http://localhost:8790",
-            // MOONLET_API_URL로 다른 서버를 고르면 LAN(운영 맥미니) 주소는 쓰지 않는다.
+            // MOONLET_API_URL로 다른 서버를 고르면 LAN·Tailscale(운영 맥미니) 주소는 쓰지 않는다.
             lanApiBaseUrls = System.getProperty("moonlet.lanApiBaseUrl").orEmpty().split(',').map { it.trim() }
+                .filter { it.isNotEmpty() && System.getenv("MOONLET_API_URL") == null },
+            tailnetApiBaseUrls = System.getProperty("moonlet.tailnetApiBaseUrl").orEmpty().split(',').map { it.trim() }
                 .filter { it.isNotEmpty() && System.getenv("MOONLET_API_URL") == null },
             dedupStore = FileDedupStore(File(appDataDir(), "dedup.ring").path),
             googleSignIn = if (clientId.isNotBlank()) LoopbackGoogleSignIn(clientId, clientSecret) else null,

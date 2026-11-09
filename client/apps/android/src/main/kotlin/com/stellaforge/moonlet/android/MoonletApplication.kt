@@ -35,6 +35,7 @@ class MoonletApplication : Application() {
                 platform = ClientPlatform.Android,
                 apiBaseUrl = BuildConfig.API_BASE_URL,
                 lanApiBaseUrls = BuildConfig.LAN_API_BASE_URL.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                tailnetApiBaseUrls = BuildConfig.TAILNET_API_BASE_URL.split(',').map { it.trim() }.filter { it.isNotEmpty() },
                 dedupStore = FileDedupStore(File(filesDir, "messaging/dedup.ring").path),
                 googleSignIn = BuildConfig.GOOGLE_SERVER_CLIENT_ID.takeIf { it.isNotBlank() }?.let { clientId ->
                     CredentialManagerGoogleSignIn(clientId) { currentActivity.get() }

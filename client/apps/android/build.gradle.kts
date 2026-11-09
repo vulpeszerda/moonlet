@@ -23,6 +23,7 @@ android {
         fun prop(name: String) = providers.gradleProperty(name).getOrElse("")
         buildConfigField("String", "API_BASE_URL", "\"${prop("moonlet.apiBaseUrl.android")}\"")
         buildConfigField("String", "LAN_API_BASE_URL", "\"${prop("moonlet.lanApiBaseUrl")}\"")
+        buildConfigField("String", "TAILNET_API_BASE_URL", "\"${prop("moonlet.tailnetApiBaseUrl")}\"")
         buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"${prop("moonlet.googleServerClientId")}\"")
     }
 
