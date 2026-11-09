@@ -2004,6 +2004,13 @@ def test_progress_band_above_composer(env):
         ]
         assert "tf:tftf:/:DV-580" in page["topics"] and "tf:tftf:/:UP-14" in page["topics"]
         assert not [n for n in walk(page["body"]) if n.get("type") == "button" and n.get("label", "").startswith("tf 진행 중")]
+        # 세션 엔진이 재시작되는 사이에도 띠는 마지막 것 그대로(LEADER-636 — 연결 표는 엔진에 있다)
+        client.app.state.cc.off = True
+        try:
+            dock = _v(client, owner, "admin.cc/session", 18, s="8")["dock"]  # 안내 줄 · 구분선 · 띠
+            assert _band_rows(dock["children"][-1]) == _band_rows(band) and "다시 연결하는 중" in json.dumps(dock["children"][0], ensure_ascii=False)
+        finally:
+            client.app.state.cc.off = False
         # 옛 앱(렌더러 17 이하 — 스피너까지만 아는 앱 포함)은 dock을 모른다 → 같은 띠를 대화 맨 끝에
         for old_v in (12, 17):
             old = _v(client, owner, "admin.cc/session", old_v, s="8")

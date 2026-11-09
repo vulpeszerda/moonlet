@@ -16,6 +16,7 @@ from moonlet_server.config import Settings
 from moonlet_server.main import create_app
 from moonlet_server.models import User
 from moonlet_server.notices import NoticeBoard
+from moonlet_server.ui.screens.cc import RECONNECTING
 
 from cc_fixtures import FakeEngine
 from test_api import OWNER, FakeGoogle, client, login  # noqa: F401  (client fixture 재사용)
@@ -78,6 +79,39 @@ def test_engine_off_screens_do_not_break(client):
     with open(token, "w") as f:
         f.write("x" * 32)
     assert "세션 엔진이 꺼져 있어요" in _texts(_screen(client, owner, "admin.cc").json())
+
+
+def test_engine_restart_keeps_conversation(client):
+    # LEADER-636: 앱 서버는 살아 있고 세션 엔진만 재시작되는 사이에 화면을 다시 받아도 대화가 '꺼져 있어요'로 바뀌지 않는다
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    keys = lambda page: [n.get("key") for n in page["body"]]  # noqa: E731
+    for v in ("21", "12", "11"):
+        before = _screen(client, owner, "admin.cc/session", {"s": "3"}, v).json()  # 도는 턴이 있는 세션
+        fake.off = True
+        during = _screen(client, owner, "admin.cc/session", {"s": "3"}, v).json()
+        fake.off = False
+        after = _screen(client, owner, "admin.cc/session", {"s": "3"}, v).json()
+        texts = _texts(during)
+        assert "세션 엔진이 꺼져 있어요" not in texts and RECONNECTING in texts, v
+        assert during["title"] == before["title"] and during["refresh"] == 3
+        # 지난 대화·지금 턴 글은 같은 줄·같은 key(앱이 스크롤 자리를 지킨다), 입력창도 같은 칸(쓰던 글이 남는다)
+        assert [k for k in keys(during) if k] == [k for k in keys(before) if k and not k.startswith("ask:")]
+        assert during["composer"]["id"] == before["composer"]["id"] == "msg"
+        # 지금 턴은 '실행 중'(움직이는 점·[중지]) 대신 멈춘 '연결 복구 중' — 턴이 끊겼는지는 엔진에 닿아야 안다
+        marks = [n for n in walk(during) if n.get("type") == "status"]
+        assert not [n for n in marks if n.get("style") == "working" or n.get("label") == "실행 중"]
+        assert [n for n in marks if "연결 복구 중" in n["label"]] and not during["composer"].get("stop")
+        if v == "21":  # 안내는 입력창 위 버블 — 대화를 밀지 않는다
+            assert RECONNECTING in _texts({"body": [during["dock"]]}) and RECONNECTING not in _texts({"body": during["body"]})
+        # 다시 닿으면 엔진 값 그대로 — 연결 줄이 사라지고 대화가 겹치지 않는다
+        assert after == before and RECONNECTING not in _texts(after)
+    assert _screen(client, owner, "admin.cc/session", {"s": "3"}, "12").json()["subtitle"].startswith("실행 중")
+    fake.off = True
+    assert _screen(client, owner, "admin.cc/session", {"s": "3"}, "12").json()["subtitle"].startswith("다시 연결 중")
+    # 한 번도 그리지 않은 대화는 기억이 없으니 '꺼져 있어요' — 그래도 앱이 스스로 다시 받아 엔진이 뜨면 이어진다
+    off = _screen(client, owner, "admin.cc/session", {"s": "2"}, "12").json()
+    assert "세션 엔진이 꺼져 있어요" in _texts(off) and off["refresh"] == 3
 
 
 def test_screens_with_engine_data(client):
@@ -1059,6 +1093,62 @@ class _Hub:
     async def broadcast(self, payload, user_ids=None):
         self.on_broadcast()
         self.sent.append((payload["topics"], user_ids))
+
+
+def test_engine_only_restart_with_real_engine(cfg, tmp_path):
+    """LEADER-636 재현: 앱 서버는 그대로, 진짜 세션 엔진만 턴이 도는 중에 멈췄다 같은 포트로 다시 뜬다.
+    멈춘 동안: 대화가 '꺼져 있어요'로 바뀌지 않고 '다시 연결 중'. 다시 뜬 뒤: 서버가 놓친 이벤트를 받아 화면을 갱신하고,
+    턴은 '끊김'(엔진 안내 줄)으로 — 연결 복구 중과 구분된다. 대화 줄은 겹치지 않는다."""
+    first = EngineRunner(cfg)
+    port = first.cfg.port
+    token_file = tmp_path / "cc.token"
+    token_file.write_text(TOKEN + "\n")
+    settings = Settings(
+        _env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}", tf_nodes_file=str(tmp_path / "no-nodes.toml"), tf_watch=False,
+        cc_engine_url=f"http://127.0.0.1:{port}", cc_token_file=str(token_file), cc_watch=False,
+    )
+    second = None
+    try:
+        with TestClient(create_app(settings, FakeGoogle())) as c:
+            owner = login(c, OWNER)
+            hub = _Hub()
+            watcher = CcWatcher(settings, c.app.state.db, hub, retry_seconds=0.2, flush_seconds=0.2)
+
+            async def start():
+                watcher.start()
+
+            c.portal.call(start)
+            repo = git_repo(tmp_path / "work/demo")
+            assert action(c, owner, "admin.cc/repos", "add", form={"path": str(repo), "name": "demo"}).status_code == 200
+            r = action(c, owner, "admin.cc/new", "start", form={"repo": "1", "text": "#slow 오래 걸리는 일"})
+            sid = int(r.json()["effects"][-1]["params"]["s"])
+            first.wait(lambda: any(e["kind"] == "text" for e in first.events(sid)), what="턴 시작")
+            page = lambda: _screen(c, owner, "admin.cc/session", {"s": str(sid)}, "21").json()  # noqa: E731
+            before = page()
+            assert before["subtitle"].startswith("실행 중") and "천천히 하는 중" in _texts(before)
+
+            first.stop()  # 엔진만 멈춤(launchctl kickstart -k 사이) — 앱 서버 c는 그대로
+            during = page()
+            texts = _texts(during)
+            assert "세션 엔진이 꺼져 있어요" not in texts and "천천히 하는 중" in texts
+            assert during["subtitle"].startswith("다시 연결 중") and during["refresh"] == 3 and RECONNECTING in texts
+
+            hub.sent.clear()
+            second = EngineRunner(cfg, port=port)  # 같은 DB·같은 포트로 다시 뜸 → recover()가 돌던 턴을 끊김으로
+            topic = session_topic(sid)
+            second.wait(lambda: any(topic in topics for topics, _ in hub.sent), what="엔진이 다시 뜬 뒤 화면 갱신 알림")
+            after = page()
+            texts = _texts(after)
+            assert after["subtitle"].startswith("끊김")
+            assert any("엔진이 다시 시작돼 이 턴이 끊겼어요" in t for t in texts)
+            assert RECONNECTING not in texts
+            assert texts.count("#slow 오래 걸리는 일") == 1 and texts.count("천천히 하는 중") == 1  # 놓친 것만 더해지고 겹치지 않는다
+            keys = [n.get("key") for n in after["body"] if n.get("key")]
+            assert len(keys) == len(set(keys))
+            c.portal.call(watcher.close)
+    finally:
+        (second or first).stop()
 
 
 def test_end_to_end_with_real_engine(cfg, tmp_path):

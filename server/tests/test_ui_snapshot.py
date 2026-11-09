@@ -32,6 +32,7 @@ from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 UI = {"X-Moonlet-UI": "22"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
+ENGINE_OFF = {"admin-cc-reconnecting"}  # 세션 엔진만 꺼진 채 그리는 장면
 DEVICE = {"deploy.family": {"X-Moonlet-Client": "android/36/snapshot", "X-Moonlet-Release": "android"},  # 그 화면을 연 기기
           "deploy": {"X-Moonlet-Client": "desktop/38/snapshot", "X-Moonlet-Release": "desktop"}}
 
@@ -90,6 +91,7 @@ SNAPSHOTS = [
     ("admin-cc-new-continue", "admin.cc/new", {"r": "1", "tf": "LEADER-618", "title": "LEADER-618 이어 얘기하기: 자동 요약 턴 없애기",
                                                "p": "moonlet://tf/ticket?node=moonlet:/&t=LEADER-618"}),
     ("admin-cc-session", "admin.cc/session", {"s": "3"}),
+    ("admin-cc-reconnecting", "admin.cc/session", {"s": "3"}),  # 바로 위 대화를 그린 뒤 엔진만 꺼짐(LEADER-636, ENGINE_OFF)
     ("admin-cc-model-after", "admin.cc/session", {"s": "12"}),  # 입력창 칩으로 모델을 바꾼 뒤(DV-432)
     ("admin-cc-effort-xhigh", "admin.cc/session", {"s": "14"}),  # 긴 모델 칩(moonlet #295)
     ("admin-cc-ask", "admin.cc/session", {"s": "2"}),
@@ -388,7 +390,9 @@ def render_snapshots(env, ui=UI):
     for name, route, params in SNAPSHOTS:
         params = {k: item if v == ITEM else studio_ids.get(v, v) for k, v in params.items()}
         user = family if name.endswith(".family") else owner
+        client.app.state.cc.off = name in ENGINE_OFF
         out.append((name, _post(client, user | DEVICE.get(name, {}), route, params, ui)))
+    client.app.state.cc.off = False
     return out
 
 

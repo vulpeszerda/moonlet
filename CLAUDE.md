@@ -174,6 +174,8 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   "답을 기다려요"(열린 그리핀 질문 + tf 결정, board 30초 기억), 세션 화면 위 칩 "tf 진행 중 N · 보고 N" → `admin.cc/session/tickets`.
 - 서버(`cc.py`): `EngineClient`(화면·액션용 HTTP) + `CcWatcher`(엔진 `GET /v1/events` NDJSON → 주제 `admin.cc`·`admin.cc:s:<id>`를
   1초씩 모아 집주인 기기에만). 서버는 아무것도 저장하지 않는다. 엔진이 없거나 토큰 파일이 없으면 화면은 "세션 엔진이 꺼져 있어요".
+  엔진만 재시작되는 사이(LEADER-636)에는 대화 화면이 서버 메모리에 둔 마지막 대화(세션 20개까지)를 같은 key로 다시 그리고 입력창 위에
+  "다시 연결하는 중"을 띄운다(지금 턴은 회색 '연결 복구 중', 3초마다 다시 받음). 엔진이 뜨면 돌던 턴은 빨강 '끊김'과 엔진 안내 줄로 갈린다.
   엔진 주소·토큰 경로는 코드 기본값(`cc_engine_url`·`cc_token_file`) — `server.env`를 쓰지 않는다.
 - 화면(`ui/screens/cc.py`, 전부 SDUI)은 3단계(DV-432): `admin.cc` 레포 목록(머리에 Claude 사용량 한 줄 — `claude_quota` 계정 조회 값만,
   레포마다 열린 세션 수·실행 중·질문 대기·마지막 활동) → `admin.cc/repo?r=` 그 레포의 세션 목록(맨 위 [새 세션], 상태·모델·컨텍스트 %·
