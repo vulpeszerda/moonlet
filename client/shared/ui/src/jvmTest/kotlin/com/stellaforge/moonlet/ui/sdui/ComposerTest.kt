@@ -17,10 +17,8 @@ import androidx.compose.foundation.layout.height
 import com.stellaforge.moonlet.ui.shell.PhoneFrame
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.toArgb
-import com.stellaforge.moonlet.ui.common.covering
 import com.stellaforge.moonlet.ui.theme.LightMoonletColors
 import com.stellaforge.moonlet.ui.theme.LocalLinkUnderline
 import com.stellaforge.moonlet.ui.theme.ReadingText
@@ -503,25 +501,25 @@ class ComposerTest {
     }
 
     @Test
-    fun scrolledUpShowsLayerLikeAppBar() {
-        // 앱 바와 짝(#242): 아래에 가려진 대화가 있을 때만 입력창 칸 전체에 92% surface 면 + 위 1dp line, 좌우 화면 끝까지
+    fun composerFloatsWithoutLayerOrLine() {
+        // LEADER-597: 입력창은 대화 위에 떠 있는 알약뿐이다 — 아래에 가려진 대화가 있어도 줄 전체 면·위 구분선(예전 #242)을 그리지 않는다.
+        // 면이 입력 줄에만 깔리고 아래 여백(내비게이션 바 자리)은 비어, 띠도 떠 있는 것도 아닌 모양이었다.
+        // 대신 뒤에 바탕색으로 짙어지는 그라데이션을 깔아 아래 여백으로 본문 글자가 비치지 않는다.
         val c = LightMoonletColors
-        val layer = c.covering.compositeOver(c.bg).toArgb()
         val list = LazyListState()
         run({ session(lines = 40) }, listState = list) {
-            val atBottom = shot()
-            assertEquals(c.bg.toArgb(), atBottom.pixel(2, HEIGHT - 10), "맨 아래를 따라가면 바탕 그대로")
-            assertEquals(-1, atBottom.lineRow(), "맨 아래를 따라가면 선 없음")
-
-            runBlocking { list.scrollToItem(0) } // 사용자가 위로 올려 둠
+            runBlocking { list.scrollToItem(0) } // 사용자가 위로 올려 둠 — 예전에는 이때 면·선이 생겼다
             frames(scene)
+            assertTrue(list.canScrollForward, "아래에 가려진 대화가 있다")
             val up = shot()
-            assertEquals(layer, up.pixel(2, HEIGHT - 10), "아래 여백(탭 바 자리)까지 면")
-            assertEquals(layer, up.pixel(WIDTH - 2, (rowY - 30).toInt()), "오른쪽 화면 끝까지 면")
-            val line = up.lineRow()
-            assertTrue(line in (HEIGHT - BAR - 90)..(rowY.toInt() - 28), "입력창 위쪽 끝에 선: $line")
-            assertEquals(layer, up.pixel(2, line + 1), "선 아래는 면")
-            assertEquals(c.bg.toArgb(), up.pixel(2, line - 1), "선 위는 목록(바탕)")
+            assertEquals(-1, up.lineRow(), "구분선 없음")
+            assertEquals(c.bg.toArgb(), up.pixel(2, (rowY - 30).toInt()), "알약 바깥 화면 끝은 면 없이 뒤(바탕)")
+            // 본문 "줄 N" 글자가 지나가는 왼쪽 칸: 알약 아래 여백(탭 바·내비게이션 바 자리)에 어두운 글자 점이 없다(알약 그림자의 옅은 회색은 괜찮다)
+            val bitmap = Bitmap.makeFromImage(up)
+            for (y in HEIGHT - BAR until HEIGHT) for (x in 16 until 120 step 2) {
+                val red = (bitmap.getColor(x, y) shr 16) and 0xFF
+                assertTrue(red > 0xE8, "아래 여백에 본문이 비치지 않는다 ($x,$y): ${Integer.toHexString(bitmap.getColor(x, y))}")
+            }
         }
     }
 

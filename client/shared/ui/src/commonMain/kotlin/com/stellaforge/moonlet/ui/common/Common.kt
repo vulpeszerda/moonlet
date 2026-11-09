@@ -470,14 +470,7 @@ fun LazyListState.scrolledState(): Boolean {
     return scrolled
 }
 
-/** 목록 아래에 가려진 내용이 더 있는지(맨 아래 입력창 면·선 표시용, moonlet #242). 참·거짓이 바뀔 때만 다시 그린다. */
-@Composable
-fun LazyListState.moreBelowState(): Boolean {
-    val more by remember(this) { derivedStateOf { canScrollForward } }
-    return more
-}
-
-/** 고정 층(상단 바·맨 아래 입력창)이 본문을 가리고 있을 때의 면: 92% surface(moonlet #181·#242). */
+/** 고정 층(상단 바)이 본문을 가리고 있을 때의 면: 92% surface(moonlet #181). */
 val MoonletColors.covering: Color get() = surface.copy(alpha = CoveringAlpha)
 
 /** 본문 위에 떠 있는 층(상단 바·상태 표시줄 가림막)의 불투명도 — 뒤의 내용이 살짝 비친다. */
