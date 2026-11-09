@@ -1,15 +1,20 @@
 package com.stellaforge.moonlet.ui.sdui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Density
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
@@ -117,6 +122,35 @@ class ScreenSearchTest {
         // "readme"로 거르면 맨 윗줄이 README 세션(s=2)이다 — 머리글·첫 세션·보관함은 그리지 않는다
         val ran = run(ScreenSearchState(open = true, query = "readme")) { tap(it, Offset(100f, 120f)) }
         assertEquals(listOf("navigate:admin.cc/session:2"), ran)
+    }
+
+    @Test
+    fun filteredListGroupDrawsNoDividersForHiddenRows() {
+        // DV-656: 전폭 목록(list_group)은 줄 앞에 구분선을 긋는다. 숨은 줄 몫의 선이 쌓이면 회색 띠가 됐다 —
+        // 앞에 3줄·뒤에 20줄이 걸러진 목록은 맞은 두 줄만 있는 목록과 높이가 같아야 한다
+        fun item(i: Int, name: String) = """{"type": "list_item", "headline": "$name $i", "filter": "$name $i"}"""
+        fun group(items: List<String>) = json.decodeFromString<JsonObject>(
+            """{"type": "card", "variant": "list", "children": [${items.joinToString(",")}]}""",
+        )
+        val mixed = group((1..3).map { item(it, "세션") } + (1..2).map { item(it, "디바이스") } + (4..23).map { item(it, "세션") })
+        val only = group((1..2).map { item(it, "디바이스") })
+        assertEquals(height(only, SearchFilter()), height(mixed, SearchFilter(filterWords("디바이"))))
+    }
+
+    private fun height(node: JsonObject,filter: SearchFilter): Int {
+        var h = -1
+        val scope = RenderScope(baseUrl = "", form = mutableStateMapOf(), onEdit = { _, _ -> }, onCommands = {})
+        val scene = ImageComposeScene(W.toInt(), 4000, Density(1f)) {
+            MoonletTheme {
+                CompositionLocalProvider(LocalSearchFilter provides filter) {
+                    Box(Modifier.onSizeChanged { h = it.height }) {
+                        UiNode(node, scope)
+                    }
+                }
+            }
+        }
+        try { frames(scene, 0, 100) } finally { scene.close() }
+        return h
     }
 
     @Test

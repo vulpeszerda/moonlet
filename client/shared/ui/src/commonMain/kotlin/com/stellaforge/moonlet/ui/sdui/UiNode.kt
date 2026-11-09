@@ -149,7 +149,7 @@ internal class RenderScope(
 internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = Modifier) {
     // 화면 search(렌더러 15): 거르는 동안 filter가 맞지 않는 노드는 그리지 않는다
     val filter = LocalSearchFilter.current
-    if (filter.words.isNotEmpty() && node.filterMatch(filter) == false) return
+    if (node.hiddenBy(filter)) return
     // 글 고르기(DV-469): 화면 본문은 SelectionContainer 안에서 그린다. 누르는 노드·입력 노드는 고르기에서 빼
     // 누르기·길게 누르기(번호 복사 long_click 등)가 고르기와 부딪히지 않게 한다.
     if (node.pressable) DisableSelection { UiNodeContent(node, scope, modifier) } else UiNodeContent(node, scope, modifier)
@@ -290,7 +290,9 @@ internal val JsonObject.isListGroup: Boolean get() = str("type") == "card" && st
 @Composable
 private fun UiCard(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     if (node.isListGroup) {
-        val rows = node.objects("children").map { child -> @Composable { UiNode(child, scope) } }
+        // 숨은 줄은 먼저 빼고 넘긴다 — 줄 앞 구분선은 ListGroup이 긋기 때문에, 숨은 줄 몫의 선이 쌓여 회색 띠가 되지 않게(DV-656)
+        val filter = LocalSearchFilter.current
+        val rows = node.objects("children").filterNot { it.hiddenBy(filter) }.map { child -> @Composable { UiNode(child, scope) } }
         ListGroup(rows, modifier.common(node, scope, fillWidthByDefault = true, includePadding = false, includeClick = false))
         return
     }

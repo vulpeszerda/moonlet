@@ -127,6 +127,9 @@ internal fun JsonObject.filterMatch(filter: SearchFilter): Boolean? {
     return filter.words.all { it in text } || searchSnippet(filter) != null
 }
 
+/** 거르는 동안 이 노드를 숨기는가: 낱말이 있고 `filter`가 맞지 않는다. */
+internal fun JsonObject.hiddenBy(filter: SearchFilter): Boolean = filter.words.isNotEmpty() && filterMatch(filter) == false
+
 /** 서버가 대화 내용으로 찾은 이 노드의 글 조각(렌더러 16). 없으면 null. */
 internal fun JsonObject.searchSnippet(filter: SearchFilter): String? =
     (this["search_key"] as? JsonPrimitive)?.content?.let { filter.hits[it] }
