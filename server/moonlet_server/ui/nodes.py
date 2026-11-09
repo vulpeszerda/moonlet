@@ -115,15 +115,17 @@ def search(placeholder: str, action: str | None = None) -> dict[str, Any]:
 
 def composer(id: str, send: Command, placeholder: str | None = None, disabled: bool = False, hint: str | None = None,
              attach: Node | None = None, style: str | None = None, tools: list[Node] | None = None,
-             menu: list[Node] | None = None, stop: Command | None = None, autofocus: bool = False) -> dict[str, Any]:
+             menu: list[Node] | None = None, stop: Command | None = None, autofocus: bool = False,
+             value: str | None = None) -> dict[str, Any]:
     """화면 맨 아래 고정 입력창(렌더러 8). 여러 줄 글 + 보내기 버튼. 데스크톱·웹은 Enter로도 보내고 Shift+Enter는 줄바꿈.
     글은 form[id]로 send 명령과 함께 간다. disabled면 입력을 막는다. hint: 입력창 위 작은 안내 한 줄.
     attach(렌더러 9): image_picker 노드 — 입력창 왼쪽 [붙이기] 버튼, 고른 파일은 form[attach.id]로 함께 간다.
     렌더러 8 이하에는 compat이 뺀다.
     렌더러 12: style="card" — 두 줄 둥근 카드(윗줄 글, 아랫줄 [+] · tools · 보내기). tools: 아랫줄 [+] 옆 노드(모델 칩 등).
     menu: [+] 바텀시트에서 사진·파일 타일 아래 놓을 노드. stop: 글·파일이 없을 때 보내기 자리에 그릴 중지 명령(실행 중).
-    렌더러 14: autofocus — 화면을 열면 입력 칸에 바로 포커스(키보드)를 준다. 첫 글을 쓰러 오는 화면만 켠다(AR-40)."""
-    out = {"id": id, "send": send, "placeholder": placeholder, "disabled": disabled or None, "hint": hint, "attach": attach,
+    렌더러 14: autofocus — 화면을 열면 입력 칸에 바로 포커스(키보드)를 준다. 첫 글을 쓰러 오는 화면만 켠다(AR-40).
+    value: 입력창에 미리 채워 둘 글(렌더러 8부터 앱이 form[id]의 처음 값으로 쓴다)."""
+    out = {"id": id, "send": send, "value": value or None, "placeholder": placeholder, "disabled": disabled or None, "hint": hint, "attach": attach,
            "style": style, "tools": tools, "menu": menu, "stop": stop, "autofocus": autofocus or None}
     return {k: v for k, v in out.items() if v is not None}
 

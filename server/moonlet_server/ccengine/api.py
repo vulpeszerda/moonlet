@@ -56,6 +56,7 @@ class SessionIn(BaseModel):
     model: str | None = Field(default=None, max_length=100)
     effort: str | None = Field(default=None, max_length=20)
     tf_root: str | None = Field(default=None, max_length=40)  # tf 티켓에서 이어 얘기하기(AR-32 4.6)
+    title: str = Field(default="", max_length=200)  # 비면 첫 메시지로(이어 얘기하기는 첫 메시지가 링크뿐이라 따로 준다, LEADER-618)
     backend: str = Field(default="claude", max_length=20)
     system_prompt: str | None = Field(default=None, max_length=20000)
     worktree: bool = False  # 새 대화 화면 브랜치 칩의 [새 worktree에서 시작](DV-608) — 에이전트 세션(LEADER-623)
@@ -315,7 +316,7 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
 
     @app.post("/v1/sessions")
     async def create_session(request: Request, body: SessionIn):
-        return {"session": eng(request).create_session(body.repo_id, body.text, body.model, body.effort, files=body.files,
+        return {"session": eng(request).create_session(body.repo_id, body.text, body.model, body.effort, body.title, files=body.files,
                                                        tf_root=body.tf_root, backend=body.backend,
                                                        system_prompt=body.system_prompt, worktree=body.worktree)}
 
