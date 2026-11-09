@@ -70,6 +70,9 @@ class EngineConfig:
     tf_state_dir: Path = HOME / "workspace/moonlet/.taskforce"
     # OpenCode 세션(UP-197, DV-470). npm 전역 설치(opencode-ai). 모델·키는 OpenRouter 채팅 것을 같이 쓴다.
     opencode_bin: str = "/opt/homebrew/bin/opencode"
+    # Kimi Code 세션(DV-654). npm 전역 설치(@moonshot-ai/kimi-code) — Codex처럼 node도 절대 경로로. 로그인·모델 별칭은 ~/.kimi-code.
+    kimi_bin: str = "/opt/homebrew/bin/node /opt/homebrew/bin/kimi"
+    kimi_config: Path = HOME / ".kimi-code/config.toml"  # 모델 칩이 읽는 모델 별칭([models.*]) — 키는 읽지 않는다
 
     @classmethod
     def from_env(cls) -> "EngineConfig":
@@ -94,6 +97,8 @@ class EngineConfig:
         c.codex_bin = os.environ.get("MOONLET_CC_CODEX_BIN") or c.codex_bin
         c.codex_models = _path("MOONLET_CC_CODEX_MODELS", c.codex_models)
         c.opencode_bin = os.environ.get("MOONLET_CC_OPENCODE_BIN") or c.opencode_bin
+        c.kimi_bin = os.environ.get("MOONLET_CC_KIMI_BIN") or c.kimi_bin
+        c.kimi_config = _path("MOONLET_CC_KIMI_CONFIG", c.kimi_config)
         return c
 
     @property
