@@ -10,9 +10,13 @@
 #   scripts/release-desktop.sh ["변경 내용"] [--only mac|windows] [--mandatory] [--no-announce] [--precheck "<명령>"]
 #   --precheck: 빌드가 다 끝나고 게시 바로 전에 <명령>을 돌려 0이 아니면 아무것도 게시하지 않고 종료 3(배포 보류·취소 확인용)
 # 종료: 0 고른 OS 모두 게시 · 1 아무것도 게시 못 함 · 3 게시 전 확인이 멈춤 · 4 한쪽만 게시(나머지는 실패, 출력에 이유)
+#       5 다른 데스크톱 배포가 도는 중(잠금) · 6 이미 같은 번호가 게시됨(버전 파일이 뒤처짐)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# 플랫폼별 배포 잠금(LEADER-617): Mac·Windows는 이 스크립트 하나가 함께 내므로 잠금 하나(desktop)를 같이 쓴다.
+. "$ROOT/scripts/release-lock.sh"
+release_lock desktop "$0" "$@"
 NOTES=""
 if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then NOTES="$1"; shift; fi
 
@@ -38,6 +42,10 @@ bump_name() { echo "${1%.*}.$(( ${1##*.} + 1 ))"; }
 MAC_CODE=$(( $(prop "$MAC_PROPS" versionCode) + 1 )); MAC_NAME="$(bump_name "$(prop "$MAC_PROPS" versionName)")"
 WIN_CODE=$(( $(prop "$WIN_PROPS" versionCode) + 1 )); WIN_NAME="$(bump_name "$(prop "$WIN_PROPS" versionName)")"
 WORKFLOW=windows-desktop.yml
+# 잠금을 잡은 뒤 다시 본다: 기다리는 사이 다른 배포가 이 번호를 먼저 냈으면 빌드하지 않는다(종료 6)
+version_check() { (cd "$ROOT/server" && uv run python -m moonlet_server.release_status "$1" check --version-code "$2"); }
+if [ "$BUILD_MAC" = 1 ]; then version_check desktop "$MAC_CODE"; fi
+if [ "$BUILD_WIN" = 1 ]; then version_check windows "$WIN_CODE"; fi
 
 # '배포 상태' 화면(LEADER-551)에 OS마다 배포 중·실패와 이유를 남긴다. 기록이 안 돼도 배포는 계속한다.
 # 게시에 성공한 OS는 release_cli가 기록을 지운다. 게시하지 못하고 끝난 OS는 끝날 때 실패로 남긴다.

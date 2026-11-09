@@ -1,7 +1,7 @@
 """배포 대기 변경(LEADER-533): 마지막 앱 게시 뒤 main에 머지됐지만 아직 기기에 나가지 않은 클라이언트 커밋.
 
 moonlet tf(DV)는 클라이언트 머지를 바로 배포하지 않고 30분 조용할 때 묶어 배포한다(DV-261). 그 사이 쌓인 것을
-'배포 상태' 화면이 보이고, 집주인은 '지금 배포'로 기다리지 않고 배포를 요청한다(ui/screens/releases.py).
+'배포 상태' 화면이 보이고, 집주인은 '지금 배포'로 기다리지 않고 바로 배포한다(ui/screens/releases.py).
 
 기준은 DV의 배포 판단(dvops.py release-due)과 같다:
   - 릴리스 플랫폼(android·desktop=macOS·windows)마다 마지막 게시 = 그 버전 파일(VERSION_FILES)을 바꾼 마지막 커밋
@@ -56,8 +56,8 @@ class ReleaseQueue:
         self._lock = threading.Lock()
         self._fetched_at = 0.0
         self._fetch_ok = True
-        # 플랫폼마다 집주인이 '지금 배포'를 누른 (시각, moonlet tf 티켓, 강제 업데이트) — 서버 메모리에만(재시작하면 잊는다)
-        self.requested: dict[str, tuple[float, str, bool]] = {}
+        # 플랫폼마다 집주인이 '지금 배포'를 누른 (시각, 강제 업데이트) — 서버 메모리에만(재시작하면 잊는다)
+        self.requested: dict[str, tuple[float, bool]] = {}
         # 집주인이 '강제 업데이트로 배포'를 켜 둔 플랫폼(기본은 꺼짐). 배포를 요청하면 다시 꺼진다.
         self.forced: set[str] = set()
 

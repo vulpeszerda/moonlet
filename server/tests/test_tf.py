@@ -1886,6 +1886,33 @@ def test_session_chip_and_its_ticket_list(env):
     assert texts[-3:] == ["tf에 맡김 · UP-10", "알림 화면", "내 차례"]  # 맡긴 지시 카드 — inbox에 있는 티켓은 끝난 게 아니라 사람 차례
 
 
+def test_continued_ticket_is_not_shown_as_sent(env, monkeypatch):
+    """[그리핀에서 이어 얘기하기]로 이어 받은 티켓(origin='continue')은 이 대화가 보낸 지시처럼 보이지 않는다(집주인 지시 LEADER-617 —
+    이어 받은 LEADER-616이 '맡긴 지시'·'그리핀에서 낸 지시'로 보였다). 티켓 카드 · 대화의 tf 지시 목록 · 받은편지함 · 진행 띠 · 칩 · tf 티켓 화면 버튼."""
+    from cc_fixtures import TF_LINKS
+    client, bin_dir, owner, ui = _griffin(env)
+    monkeypatch.setitem(TF_LINKS[0], "origin", "continue")  # 세션 8이 UP-10을 이어 받음
+    tickets = _v(client, owner, "admin.cc/session/tickets", 12, s="8")
+    sections = [n["title"] for n in walk(tickets["body"]) if n.get("type") == "section"]
+    assert "이어 받은 티켓" in sections and "맡긴 지시" not in sections
+    assert "이어 받음 · UP-10" in texts(tickets) and "tf에 맡김 · UP-10" not in texts(tickets)
+    overlines = [n["overline"] for n in walk(_v(client, owner, "admin.cc", 12)["body"]) if n.get("type") == "list_item" and n.get("overline")]
+    assert "tf 결정 · UP-10 · 그리핀에서 이어 받은 티켓" in overlines
+    ticket = _v(client, owner, "tf/ticket", 12, node="tftf:/", t="UP-10")
+    assert [n["label"] for n in walk(ticket["body"]) if n.get("type") == "button" and "대화" in n.get("label", "")][:1] == ["이어 얘기한 대화"]
+
+    from moonlet_server.ui.screens.cc import band_entries, session_chip, tf_band
+    board = {"inbox": [], "modules": [{"address": "/Leader", "doing": [_row("UP-10", "/Leader"), _row("LEADER-1", "/Leader")]}]}
+    links = [{**TF_LINKS[0], "root": "UP-10"}, {**TF_LINKS[0], "id": 9, "root": "LEADER-1", "origin": "send"}]
+    entries = band_entries(links, board, {})
+    assert {e["root"]["id"]: e["continued"] for e in entries} == {"UP-10": True, "LEADER-1": False}
+    band = tf_band({"node": "tftf:/", "band": entries, "links": links}, board, 8, 18)
+    ids = [n["text"] for n in walk(band) if n.get("type") == "text" and n.get("style") == "label_small"]
+    assert ids == ["LEADER-1", "이어 받음 · UP-10"]
+    chip = session_chip({"links": links, "open": None, "waiting": None, "band": []}, 8)
+    assert chip["children"][0]["label"] == "tf 지시 1 · 이어 받음 1"
+
+
 def _row(tid, to, status="doing", blocked_by=(), trace=None, progress=None):
     return {"id": tid, "from": "/Leader", "to": to, "kind": "moonlet-fix", "priority": "P2", "status": status, "title": f"{tid} 제목",
             "trace": trace or f"/:{tid}", "progress": progress, "progress_at": 0, "blocked_by": list(blocked_by), "result": None,

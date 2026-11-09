@@ -1286,7 +1286,10 @@ def _griffin_button(ctx: UiContext, node: tf.Node, t: dict):
         return None
     if not links:
         return None
-    link = max(tf.pick_sessions(links).values(), key=lambda x: (x.get("session_status") != "closed", x.get("session_updated_at") or 0))
+    # 이 티켓 자신의 연결이 trace 뿌리의 연결보다 먼저다 — 이어 받은 LEADER-616 대화에서 낸 LEADER-617은 뿌리가 616이라,
+    # 뿌리 연결(이어 받음)을 고르면 '이어 얘기한 대화'로 잘못 보였다(LEADER-617).
+    link = max(tf.pick_sessions(links).values(), key=lambda x: (x.get("root") == t.get("id"), x.get("session_status") != "closed",
+                                                                x.get("session_updated_at") or 0))
     label = "이어 얘기한 대화" if link.get("origin") == "continue" else "이 지시를 낸 대화"
     return button(label, open_menu("admin.cc", "admin.cc/session", s=link["session_id"]), variant="text", icon="chat")
 
