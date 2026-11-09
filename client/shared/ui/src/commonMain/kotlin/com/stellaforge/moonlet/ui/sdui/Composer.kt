@@ -30,7 +30,13 @@ import androidx.compose.material3.Text
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
@@ -394,8 +400,9 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
                             // 셋 이상이면(모델 · 브랜치 · 동작, DV-608) 마지막 칩은 그대로 두고, 앞 칩들은 제 폭으로 옆으로 밀어 본다 — 말줄임으로는 다 사라진다.
                             val tools = composer.objects("tools")
                             if (tools.size >= 3) {
+                                val scroll = rememberScrollState()
                                 Row(
-                                    Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+                                    Modifier.weight(1f, fill = false).fadeEnd(scroll.canScrollForward).horizontalScroll(scroll),
                                     horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically,
                                 ) { tools.dropLast(1).forEach { ToolNode(it, scope, soft) } }
                                 ToolNode(tools.last(), scope, soft)
@@ -495,6 +502,18 @@ internal fun Modifier.dismissComposerOnTap(focus: FocusManager): Modifier = poin
         if (waitForUpOrCancellation(PointerEventPass.Final) != null) focus.clearFocus()
     }
 }
+
+/** 옆으로 밀어 볼 것이 남았으면 오른쪽 끝을 흐리게 — 잘린 칩이 깨진 것이 아니라 더 있다는 표시(DV-608). */
+private fun Modifier.fadeEnd(on: Boolean): Modifier = if (!on) this else
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        val w = ToolsFade.toPx().coerceAtMost(size.width)
+        drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - w, endX = size.width),
+            topLeft = Offset(size.width - w, 0f), size = Size(w, size.height), blendMode = BlendMode.DstIn)
+    }
+
+/** 흐리게 하는 끝 폭. */
+private val ToolsFade = 32.dp
 
 /** 아랫줄 도구 하나: button은 [ToolChip], 그 밖의 노드는 그대로. */
 @Composable

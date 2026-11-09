@@ -340,7 +340,8 @@ class Engine:
             self.store.update_session(s["id"], workspace="folder")  # 묻지도 worktree를 만들지도 않는다(LEADER-559)
         if worktree:  # 첫 턴 전에 `moonlet/<세션 번호>` worktree를 만든다(DV-608). 못 만들면 세션을 지우지 않고 레포 폴더에서
             try:
-                self._add_worktree(s["id"], self.store.repo(repo_id))
+                dest, branch = self._add_worktree(s["id"], self.store.repo(repo_id))
+                self.emit(s["id"], None, "notice", {"text": f"worktree `{dest}`(브랜치 `{branch}`)에서 시작해요", "worktree": str(dest)})
             except EngineError as e:
                 self.emit(s["id"], None, "notice", {"text": f"{e.detail} — 레포 폴더에서 시작해요"})
         if tf_root:

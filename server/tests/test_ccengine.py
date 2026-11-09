@@ -567,7 +567,7 @@ def test_archive_worktree_and_reopen(eng, repo, tmp_path):
     sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#write", "worktree": True})["session"]["id"]
     eng.wait_idle(sid)
     wt = Path(eng.session(sid)["session"]["worktree_path"])
-    moved = f"worktree `{wt}`(브랜치 `moonlet/{sid}`)로 옮겨 이어서 해요"  # 집주인이 고른 옮김만 '옮겨'(#385)
+    moved = f"worktree `{wt}`(브랜치 `moonlet/{sid}`)에서 시작해요"  # 새 대화에서 고른 worktree(DV-608) — '옮겨'가 아니다(#385)
     assert [e["data"]["text"] for e in eng.events(sid) if e["kind"] == "notice" and "worktree" in e["data"]] == [moved]
     info = eng.get(f"/v1/sessions/{sid}/worktree")
     assert info == {"path": str(wt), "branch": f"moonlet/{sid}", "changes": ["?? note.txt"], "changes_count": 1, "ahead": 0}
