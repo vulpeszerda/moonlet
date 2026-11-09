@@ -35,6 +35,8 @@ if cmd == "send":
             p = a.split("=", 1)[1]
             open(os.path.join(here, "sent-" + os.path.basename(p)), "wb").write(open(p, "rb").read())
     out = {{"id": "LEADER-77"}}
+elif cmd == "cancel":
+    out = {{"id": pos[3], "status": "doing" if pos[3] == "LEADER-78" else "cancelled"}}
 elif cmd == "board":
     out = {{"inbox": [{{"id": "UP-5", "kind": "decision", "title": "배포할까요", "from": "/Leader",
                        "choices": ["채택", "기각"], "body": {{"question": "지금 배포할까요?"}}}}]}}
@@ -337,3 +339,19 @@ def test_live_agent_sends_to_tf_and_asks_choice(cfg, tmp_path, backend):
                               capture_output=True, text=True).stdout == ""
     finally:
         eng.stop()
+
+
+@pytest.mark.parametrize("tid,status,requested", [("LEADER-77", "cancelled", False), ("LEADER-78", "doing", True)])
+def test_cancel_uses_cli_without_sending_ticket(eng, repo, tmp_path, tid, status, requested):
+    sid = _session(eng, repo)
+    err, out = _tf(eng, sid, "cancel", {"ticket": tid, "reason": "집주인 지시 철회"})
+    assert not err and out["status"] == status and out["cancel_requested"] is requested
+    assert tf_calls(tmp_path) == [["human", f"--via=그리핀 세션 {sid}",
+                                  str(tmp_path / "moonlet-tf"), "cancel", "--", tid, "집주인 지시 철회"]]
+    assert not [e for e in eng.events(sid) if e["kind"] in ("ask", "tf_ticket")]
+
+
+def test_cancel_rejects_invalid_ticket(eng, repo, tmp_path):
+    sid = _session(eng, repo)
+    err, out = _tf(eng, sid, "cancel", {"ticket": "LEADER-77\n"})
+    assert err and "ticket" in out["error"] and not tf_calls(tmp_path)

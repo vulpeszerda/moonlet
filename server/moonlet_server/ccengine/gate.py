@@ -126,7 +126,7 @@ def grok_cut(tool_name: str, tool_input: dict, protected: list[str], tf_state: s
     if tool_name == "Bash" and not isinstance(cmd, str):
         cmd = " ".join(_strings(tool_input))
     if cmd is not None and tf_command(cmd):
-        return f"{who} 셸로 tf(taskforce)를 부르려 해서 이 턴을 끊었어요 — tf 일은 tf 창구 도구(moonlet_tf send·show·inbox·answer)로 해요"
+        return f"{who} 셸로 tf(taskforce)를 부르려 해서 이 턴을 끊었어요 — tf 일은 tf 창구 도구(moonlet_tf send·show·inbox·answer·cancel)로 해요"
     if touches_protected(tool_input, [tf_state], tool_name):
         writes = bash_writes(cmd) if cmd is not None else not (tool_name in READ_TOOLS or tool_name.startswith(ENGINE_MCP))
         if writes:
