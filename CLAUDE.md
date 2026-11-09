@@ -327,7 +327,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 - 에뮬레이터: AVD `moonlet_pixel`(Play 포함 이미지). 운영 서버는 개발용 로그인이 꺼져 있으므로 에뮬레이터 테스트는
   **별도 서버 인스턴스**로 한다: `MOONLET_DEV_AUTH=true MOONLET_DATABASE_URL=sqlite:////tmp/x/test.db
   MOONLET_RELEASES_DIR=/tmp/x/releases uv run uvicorn moonlet_server.main:app --port 8791` +
-  APK는 `-Pmoonlet.apiBaseUrl.android=http://10.0.2.2:8791 -Pmoonlet.lanApiBaseUrl=`(LAN 주소를 꺼야 운영으로 새지 않음, 필요하면 `-Pmoonlet.versionCode=N`).
+  APK는 `-Pmoonlet.apiBaseUrl.android=http://10.0.2.2:8791 -Pmoonlet.lanApiBaseUrl= -Pmoonlet.tailnetApiBaseUrl=`(LAN·Tailscale 주소를 꺼야 운영으로 새지 않음, 필요하면 `-Pmoonlet.versionCode=N`).
   **운영 서버에서 `MOONLET_DEV_AUTH`를 켜지 말 것**(공개 주소라 이메일만으로 집주인 로그인 가능해짐).
 - **실제 에뮬레이터 화면 찍기**: `scripts/android-shot.sh [--ime] [--dark] [--no-build] <출력 폴더> <이름>=<화면>[@<누를 것>,…] …`
   (예: `scripts/android-shot.sh --ime /tmp/shot cc-chat='admin.cc/session?s=3' cc-filter='admin.cc/repo?r=1@찾기'`).
@@ -351,6 +351,10 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
   목록은 `client/gradle.properties`의 `moonlet.lanApiBaseUrl`(쉼표). 앱(Android·데스크톱)은 후보들의 `/health`를 함께 확인해
   1.5초 안에 먼저 ok인 쪽을, 모두 아니면 공개 주소를 쓴다(`ServerRoute`). `net_route` target은 후보의 호스트 첫 이름(`lan`·`lan-a`).
   Caddy를 끄거나 A 기록을 지워도 앱은 공개 주소로 돌아갈 뿐이다.
+- Tailscale 경로(LEADER-613): `https://ts.moonlet.stella-forge.com:8443` → 같은 Caddy. A 기록(DNS only)이 맥미니 tailnet IP
+  `100.97.142.127`을 가리킨다. 목록은 `client/gradle.properties`의 `moonlet.tailnetApiBaseUrl`. 앱은 LAN 후보와 함께 확인하되
+  LAN이 모두 안 닿을 때만 쓴다(순서 LAN → Tailscale → 공개, net_route target `ts`). 휴대폰 Tailscale이 꺼져 있으면 공개 주소에 남는다.
+  서브넷 라우팅(`192.168.0.0/24` 광고)은 쓰지 않는다 — 바깥 Wi-Fi도 `192.168.0.x`가 흔해 경로가 충돌한다.
 - 서버 프로세스: launchd `com.stellaforge.moonlet.server`(KeepAlive, 사본 `ops/com.stellaforge.moonlet.server.plist`).
   **배포 클론** `~/srv/moonlet/app/server`에서 돈다. 이 클론은 `origin/main`만 따라가며 `pull --ff-only` 말고는 손대지 않는다
   (브랜치 전환·커밋·직접 수정 금지). 개발 체크아웃은 운영과 분리돼 있다.
