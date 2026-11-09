@@ -151,7 +151,17 @@ def test_tf_command_and_grok_cut():
     assert grok_cut("Bash", {"command": "uv run pytest"}, prot, state) is None
     # 엔진 MCP 도구는 글에 tf 상태 폴더 경로가 있어도 쓰기로 보지 않는다(일은 엔진이 한다) — 비밀 폴더는 그대로 끊는다(DV-618)
     assert grok_cut("mcp__moonlet_tf__send", {"title": "t", "body": f"{state} 폴더 얘기"}, prot, state) is None
-    assert "비밀 폴더" in grok_cut("mcp__moonlet_tf__send", {"body": f"{HOME}/srv/moonlet/secrets/a"}, prot, state)
+    # 글 내용 칸(tf 본문·Edit 글·Grep 패턴)에 비밀 폴더가 적힌 것은 접근이 아니다 — 경로 칸에 쓰면 끊는다(DV-633)
+    assert grok_cut("mcp__moonlet_tf__send", {"body": f"{HOME}/srv/moonlet/secrets/a"}, prot, state) is None
+    assert grok_cut("Edit", {"file_path": "docs/STATUS.md", "old_string": "a", "new_string": "~/.secrets 는 쓰지 않는다"},
+                    [*prot, f"{HOME}/.secrets"], state) is None
+    assert grok_cut("Grep", {"pattern": r"\.secrets", "path": "server/moonlet_server/ccengine"}, [f"{HOME}/.secrets"], state) is None
+    assert "비밀 폴더" in grok_cut("read_file", {"path": f"{HOME}/.secrets/vault.json"}, [f"{HOME}/.secrets"], state)
+    # 세션 87 turn 276 — tf 상태 폴더 안 파일 직접 Edit는 그대로 끊는다
+    assert "tf 상태 폴더" in grok_cut("Edit", {"file_path": "~/workspace/moonlet/.taskforce/rules.md",
+                                              "old_string": "a", "new_string": "b"}, prot, state)
+    assert grok_cut("Edit", {"file_path": "docs/a.md", "old_string": "a", "new_string": f"{state}/rules.md 를 고친다"},
+                    prot, state) is None
 
 
 # ── 가짜 grok으로 엔진 끝에서 끝까지 ──

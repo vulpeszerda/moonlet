@@ -194,6 +194,58 @@ def test_gate_classifier():
     assert touches_protected({"command": "cat README.md"}, prot) is None
 
 
+def test_touches_protected_only_path_use():
+    """DV-633: 보호 경로를 경로로 쓸 때만 잡는다 — 글 속 단어(문서·Grep 패턴·커밋 메시지·tf 본문)는 두고 실제 접근은 막는다."""
+    home = str(Path.home())
+    prot = [str(p) for p in EngineConfig().protected_dirs]
+    vault = f"{home}/.secrets"
+    # 실제 문장 — moonlet tf 층 규칙 2절(세션 87 turn 274가 이 줄을 고치다 끊김)
+    rule = "- 비밀 값(`.secrets/`, `server/.env`, `client/local.properties`, 토큰·키)은 티켓·로그·노트·커밋 어디에도 쓰지 않는다."
+    for name, inp in [
+        ("Edit", {"file_path": f"{home}/repo/docs/STATUS.md", "old_string": rule, "new_string": rule + " 바뀜"}),
+        ("Edit", {"file_path": "docs/a.md", "old_string": "x", "new_string": f"비밀은 {vault} 와 ~/srv/moonlet/secrets 에 둔다"}),
+        ("MultiEdit", {"file_path": "a.md", "edits": [{"old_string": ".secrets", "new_string": "~/.secrets/vault.json"}]}),
+        ("Write", {"file_path": "notes.md", "content": f"cat {vault}/vault.json 은 하지 않는다"}),
+        ("Grep", {"pattern": r"\.secrets|srv/moonlet/secrets", "path": f"{home}/repo/server/moonlet_server/ccengine"}),
+        ("Grep", {"pattern": f"{home}/.secrets"}),
+        ("Bash", {"command": "git commit -m 'docs: .secrets 폴더 설명 고침'"}),
+        ("Bash", {"command": "grep -rn .secrets docs/ && rg -e .secrets server/"}),
+        ("Bash", {"command": "cat docs/secrets.md && ls server/.secrets_test"}),
+        ("mcp__moonlet_tf__send", {"title": "보호 경로 얘기", "body": f"{vault}와 .secrets 단어가 글에 있다"}),
+    ]:
+        assert touches_protected(inp, prot, name) is None, (name, inp)
+    for name, inp in [
+        ("Read", {"file_path": f"{vault}/vault.json"}),
+        ("Bash", {"command": f"cat {vault}/vault.json"}),
+        ("Bash", {"command": "cat ~/.secrets/vault.json"}),
+        ("Bash", {"command": 'cat "$HOME/.secrets/vault.json"'}),
+        ("Bash", {"command": "ls ${HOME}/.secrets"}),
+        ("Bash", {"command": "cd ~ && cat .secrets/vault.json"}),
+        ("Bash", {"command": "ls -la ./.secrets"}),
+        ("Bash", {"command": "python3 -c \"print(open('" + vault + "/vault.json').read())\""}),
+        ("Bash", {"command": "cp x.json --target-directory=srv/moonlet/secrets"}),
+        ("Bash", {"command": "grep -r token ~/.secrets"}),
+        ("Grep", {"pattern": "token", "path": "~/.secrets"}),
+        ("Glob", {"pattern": "~/.secrets/**"}),
+        ("read_file", {"path": ".secrets/vault.json"}),  # grok 고유 도구 이름
+    ]:
+        assert touches_protected(inp, prot, name), (name, inp)
+
+
+def test_hook_decide_protected():
+    """훅(PreToolUse)도 같은 판정 — 글 속 단어는 통과, 실제 접근은 거절(DV-633)."""
+    import os
+
+    from moonlet_server.ccengine.hook import decide
+    env = {"MOONLET_CC_PROTECTED": os.pathsep.join(str(p) for p in EngineConfig().protected_dirs)}
+    ok = decide({"tool_name": "Grep", "tool_input": {"pattern": r"\.secrets", "path": "server"}}, env)
+    assert ok[0] == "allow"
+    ok = decide({"tool_name": "Bash", "tool_input": {"command": "git log --grep .secrets -n 3"}}, env)
+    assert ok[0] == "allow"
+    no = decide({"tool_name": "Bash", "tool_input": {"command": "cat ~/.secrets/vault.json"}}, env)
+    assert no[0] == "deny" and "비밀 파일 보호" in no[1]
+
+
 def test_default_protected_dirs_include_vault():
     """UP-219 답 B(DV-559): 비밀 토큰 저장소(~/.secrets)도 그리핀 보호 경로."""
     dirs = [str(p) for p in EngineConfig().protected_dirs]
