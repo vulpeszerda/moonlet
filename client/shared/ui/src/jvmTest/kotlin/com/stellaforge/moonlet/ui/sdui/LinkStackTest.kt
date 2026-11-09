@@ -31,7 +31,9 @@ class LinkStackTest {
             createContext("/api/ui/screen") { ex ->
                 val request = ex.requestBody.readBytes().decodeToString().also { asked += it }
                 val route = listOf("admin.cc/session", "tf/ticket").firstOrNull { "\"$it\"" in request } ?: "admin.cc"
-                val bytes = """{"route":"$route","title":"$route","body":[{"type":"text","text":"안녕"}]}""".encodeToByteArray()
+                // 그리핀 대화는 입력 칸 msg가 있다 — 뒤로 와서 다시 불러와도 쓰던 글이 남는지 본다.
+                val input = if (route == "admin.cc/session") """,{"type":"text_field","id":"msg","value":""}""" else ""
+                val bytes = """{"route":"$route","title":"$route","body":[{"type":"text","text":"안녕"}$input]}""".encodeToByteArray()
                 ex.responseHeaders.add("Content-Type", "application/json")
                 ex.sendResponseHeaders(200, bytes.size.toLong())
                 ex.responseBody.use { it.write(bytes) }
@@ -49,7 +51,13 @@ class LinkStackTest {
             until { vm.current.screen != null }
             withContext(Dispatchers.Main) { vm.open("admin.cc/session", mapOf("s" to "63")) }
             until { vm.stack.size == 2 && vm.current.screen != null }
-            val chat = withContext(Dispatchers.Main) { vm.current.also { it.form["msg"] = kotlinx.serialization.json.JsonPrimitive("쓰던 글") } }
+            // 사람이 친 글(입력하면 dirty에 든다) — 뒤로 오면 화면을 다시 불러오지만 이 글은 남는다.
+            val chat = withContext(Dispatchers.Main) {
+                vm.current.also {
+                    it.form["msg"] = kotlinx.serialization.json.JsonPrimitive("쓰던 글")
+                    it.dirty += "msg"
+                }
+            }
 
             // 입력창 위 tf 버블 행 = 서버 open_menu("tf", "tf/ticket", node=…, t=…)
             withContext(Dispatchers.Main) {
