@@ -48,9 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.unit.Dp
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
-import com.stellaforge.moonlet.ui.common.ScreenSide
-import com.stellaforge.moonlet.ui.common.covering
-import com.stellaforge.moonlet.ui.common.coveringEdge
 import com.stellaforge.moonlet.ui.common.keyboardInsets
 import com.stellaforge.moonlet.ui.common.safeBottom
 import com.stellaforge.moonlet.ui.components.RoundIconButton
@@ -182,7 +179,8 @@ private const val END_OFFSET = 1_000_000
  * 글은 다른 입력 칸처럼 form[id]에 두고 send 명령과 함께 간다. 빈 글은 보내지 않는다.
  * 렌더러 9 `attach`(image_picker 노드): 입력창 왼쪽 [붙이기] 버튼과 위쪽 고른 파일 줄. 고른 파일은 form[attach.id]로
  * 함께 가고, 파일만 있어도 보낼 수 있다. 고를 수 없는 기기(iOS·웹)는 버튼을 그리지 않는다.
- * [moreBelow](목록 아래에 가려진 대화가 있음)이면 앱 바와 짝으로 입력 줄에 92% 면 + 위 1dp 선(moonlet #242). 아래 여백(내비게이션 바 몫)은 덮지 않는다(DV-494).
+ * 그리핀 카드 입력창처럼 대화 위에 떠 있는 알약만 그린다 — 줄 전체를 덮는 면·위 구분선(예전 moonlet #242)은 없다.
+ * 면이 입력 줄에만 깔리고 내비게이션 바 자리는 비어 띠도 떠 있는 것도 아닌 모양이었다(LEADER-597). 대신 화면 틀이 입력창 칸 뒤에 바탕색으로 짙어지는 그라데이션을 깐다(ServerScreen).
  */
 @Composable
 internal fun ScreenComposer(
@@ -190,7 +188,6 @@ internal fun ScreenComposer(
     scope: RenderScope,
     modifier: Modifier = Modifier,
     enterToSend: Boolean = enterSends,
-    moreBelow: Boolean = false,
     onSend: () -> Unit = {},
 ) {
     if (composer.str("style") == "card") return CardComposer(composer, scope, modifier, enterToSend)
@@ -204,10 +201,7 @@ internal fun ScreenComposer(
     val press = rememberPress(scope)
     val send = { if (canSend) { onSend(); press.click(composer.commands("send")) } }
     val c = MoonletTheme.colors
-    // 면 + 선(#242)은 입력 줄에만 깐다. 바깥 아래 여백(탭 바·내비게이션 바 몫, [modifier]의 padding)은 덮지 않아
-    // 제스처 바 자리로 뒤의 대화가 보인다(DV-494).
-    val layer = if (moreBelow) Modifier.coveringEdge(c.line, lineAtTop = true, fill = c.covering, bleed = ScreenSide) else Modifier
-    Column(modifier.then(layer).fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
+    Column(modifier.fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
         composer.str("hint")?.let {
             Text(it, style = MaterialTheme.typography.labelSmall, color = MoonletTheme.colors.textMuted, modifier = Modifier.padding(bottom = Space.XS))
         }
@@ -278,7 +272,7 @@ private val ComposerHeight = 48.dp
  * 포커스가 빠지면(바깥 탭은 [dismissComposerOnTap], 키보드 내림) 접힌다. 쓰던 글은 접힌 줄에 그대로 보이고 그 자리에서 보낼 수 있다.
  * 글·파일이 없고 stop이 있으면(실행 중) 보내기 자리가 중지.
  * [+]는 바텀시트: 사진·파일 타일(attach) + 서버가 준 menu. attach.upload가 있으면 고르는 즉시 한 파일씩 맡긴다(올리는 동안 보내기를 막는다).
- * 떠 있으니 아래 가려진 대화를 덮는 면([moreBelow])은 그리지 않는다 — 대화는 카드 둘레로 비쳐 보인다.
+ * 떠 있으니 아래 가려진 대화를 덮는 면은 그리지 않는다 — 대화는 카드 둘레로 비쳐 보인다.
  */
 @Composable
 private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Modifier, enterToSend: Boolean) {

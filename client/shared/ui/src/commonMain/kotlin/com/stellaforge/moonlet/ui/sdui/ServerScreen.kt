@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.PaddingValues
@@ -48,6 +49,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -79,7 +81,6 @@ import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
-import com.stellaforge.moonlet.ui.common.moreBelowState
 import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingAction
@@ -120,6 +121,9 @@ private const val SKELETON_DELAY_MS = 120L
 
 /** 떠 있는 버튼이 흐려지며 사라지는 동안 그림자가 잘리지 않게 둘러 두는 여백. */
 private val FAB_SHADOW = 16.dp
+
+/** 입력창 뒤 그라데이션이 화면 바탕색에 다 닿는 자리(입력창 칸 위에서부터의 비율) — 알약 윗부분부터 아래는 바탕색(LEADER-597). */
+private const val ComposerFadeStop = 0.4f
 
 /** dock 높이 한도: 화면(본문 자리) 높이의 30% + 머리 줄 하나. 넘으면 dock 안에서 스크롤한다(LEADER-587). */
 private const val DOCK_SHARE = 0.3f
@@ -776,13 +780,19 @@ internal fun ServerScreenContent(
                     }
                 }
                 // 맨 아래 입력창(렌더러 8): 키보드가 올라오면 키보드 위, 아니면 떠 있는 탭 바 위(#181).
-                // 아래에 가려진 대화가 있으면 앱 바와 짝으로 면 + 선(#242).
+                // 면·구분선 없이 대화 위에 떠 있다(LEADER-597).
                 // 입력창이 화면 아래에서 차지하는 높이를 화면 틀에 알려 스낵바가 그 위에 뜨게 한다(DV-444).
                 val spot = LocalSnackbar.current
                 val density = LocalDensity.current
                 if (spot != null && composer != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
                 // dock(렌더러 18, 그리핀 tf 진행 띠 — LEADER-587·590)은 입력창 바로 위에 떠 있는 둥근 버블이다. 대화는 버블 뒤로
                 // 그대로 흐르고(목록 높이는 줄지 않음), 대화 끝·"맨 아래로"는 버블까지 합친 높이 위에서 멈춰 마지막 메시지를 가리지 않는다.
+                // 보통 입력창(알약)은 뒤에 화면 바탕색으로 짙어지는 그라데이션을 깐다: 선 없이 떠 있으면서, 내비게이션 바 자리로
+                // 본문 글자가 비치지 않는다(LEADER-597). 그리핀 카드는 탭 바가 그 자리를 덮으니 그대로 둔다.
+                val fade = if (screen.isChat) Modifier else {
+                    val bg = screen.bg?.let { MoonletTheme.colors.token(it) } ?: MoonletTheme.colors.bg
+                    Modifier.background(Brush.verticalGradient(0f to bg.copy(alpha = 0f), ComposerFadeStop to bg))
+                }
                 composer?.let {
                     Column(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -790,11 +800,12 @@ internal fun ServerScreenContent(
                                 composerHeight = with(density) { size.height.toDp() }
                                 spot?.composerHeight = composerHeight
                             }
+                            .then(fade)
                             .padding(bottom = composerBottom(barInset)),
                     ) {
                         screen.dock?.let { DockBubble(it, scope) }
                         // 맨 위부터 여는 화면(start_top)은 글을 보내면 맨 아래로 내려가 방금 단 글까지 따라간다(LEADER-596)
-                        ScreenComposer(it, scope, moreBelow = listState.moreBelowState(),
+                        ScreenComposer(it, scope,
                             onSend = { if (screen.startTop) stick?.let { s -> jumpScope.launch { s.jump() } } })
                     }
                 }
