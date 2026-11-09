@@ -13,9 +13,13 @@
   스킬은 `.kimi-code/skills/`에 symlink(둘 다 kimi가 스스로 찾는 자리, 커밋에서 감춤). 프로젝트 MCP는 폴더 신뢰가 있어야 읽혀서
   env `KIMI_CODE_TRUST_WORKSPACE=1`로 띄운다(grok `--trust`와 같은 수준). MCP 자식은 kimi env를 물려받아 훅 API 값이 그대로 닿는다.
 - 워커 안내를 넣을 칸이 없다(`--agent-file`은 기본 프롬프트를 통째로 바꾼다) — 새 대화 첫 턴의 글 앞에 붙인다. 그래서 context.md를 고치면 새 대화부터 바뀐다.
+- 컨텍스트·토큰(DV-661, 집주인 지시 LEADER-654): 와이어에는 없고 kimi가 대화마다 쓰는 기록 `~/.kimi-code/sessions/*/<세션 id>/agents/main/wire.jsonl`에 있다.
+  턴이 끝나면(resume_hint) 그 파일의 마지막 `turn.prompt` 뒤 줄에서 `token_counting.turn_recorded`(지금 컨텍스트)·`usage.record`(호출마다 사용량)를 읽고,
+  창 크기는 쓴 모델의 `max_context_size`(config.toml). 파일이 없거나 꼴이 다르면 표시만 빠진다. 구독 요금이라 비용(돈) 칸은 없다.
 """
 
 import json
+import re
 import shlex
 import tomllib
 from pathlib import Path
@@ -54,6 +58,50 @@ def load_models(path: Path) -> list[dict]:
     out = [{"id": alias, "name": m.get("display_name") or m.get("model") or alias, "note": "기본 모델" if alias == default else "",
             "efforts": [], "default_effort": None} for alias, m in models.items() if isinstance(m, dict)]
     return sorted(out, key=lambda m: m["id"] != default)
+
+
+def wire_usage(config: Path, session_id: str | None) -> dict:
+    """끝난 턴의 컨텍스트·토큰 → turn_end에 덧붙일 칸(`context_tokens`·`context_window`·`usage` — OpenCode 턴과 같은 꼴). 못 읽으면 {}."""
+    if not isinstance(session_id, str) or not re.fullmatch(r"[\w.-]+", session_id):
+        return {}
+    try:
+        wire = next((config.parent / "sessions").glob(f"*/{session_id}/agents/main/wire.jsonl"), None)
+        lines = wire.read_text(errors="replace").splitlines() if wire else []
+    except OSError:
+        return {}
+    turn: list[dict] = []
+    for ln in lines:
+        try:
+            rec = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            if rec.get("type") == "turn.prompt":
+                turn = []
+            else:
+                turn.append(rec)
+    context, model = None, None
+    usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    for rec in turn:
+        t = rec.get("type")
+        if t in ("token_counting.measured", "token_counting.turn_recorded") and isinstance(rec.get("tokens"), int):
+            context = rec["tokens"]
+        elif t == "usage.record" and isinstance(rec.get("usage"), dict):
+            u = rec["usage"]
+            sent = sum(int(u.get(k) or 0) for k in ("inputOther", "inputCacheRead", "inputCacheCreation"))
+            usage["prompt_tokens"] += sent
+            usage["completion_tokens"] += int(u.get("output") or 0)
+            usage["total_tokens"] += sent + int(u.get("output") or 0)
+            model = rec.get("model") or model
+    if context is None:
+        return {}
+    try:
+        models = tomllib.loads(config.read_text()).get("models")
+    except (OSError, ValueError):
+        models = None
+    m = models.get(model) if isinstance(models, dict) and isinstance(models.get(model), dict) else {}
+    size = m.get("max_context_size")
+    return {"context_tokens": context, "context_window": size if isinstance(size, int) and size > 0 else None, "usage": usage}
 
 
 def build_argv(kimi_bin: str, prompt: str, resume_id: str | None, model: str | None = None) -> list[str]:
@@ -97,6 +145,7 @@ def translate(msg: dict, state: dict) -> list[dict]:
         return [{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": msg.get("tool_call_id"),
                                                           "is_error": not ok, "content": text}]}}]
     if role == "meta" and t == "session.resume_hint":  # 턴이 잘 끝난 뒤에만 온다
+        state["session"] = msg.get("session_id")
         return [{"type": "system", "subtype": "init", "session_id": msg.get("session_id"), "model": None},
                 {"type": "result", "subtype": "success", "is_error": False, "result": state.get("last", "")}]
     if t == "error":  # 세션이 다른 곳에서 쓰이는 중 등
@@ -140,6 +189,9 @@ class KimiBackend(GrokBackend):
 
     def translate(self, msg: dict, state: dict) -> list[dict]:
         return translate(msg, state)
+
+    def end_info(self, engine, state: dict) -> dict:
+        return wire_usage(engine.cfg.kimi_config, state.get("session"))
 
     def lost(self, stderr: str) -> bool:
         return "Session \"" in stderr and LOST in stderr and "different directory" not in stderr

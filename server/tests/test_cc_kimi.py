@@ -43,6 +43,7 @@ max_context_size = 131072
 @pytest.fixture
 def keng(cfg, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setenv("MOONLET_FAKE_KIMI_LOG", str(tmp_path / "kimi.log"))
+    monkeypatch.setenv("MOONLET_FAKE_KIMI_HOME", str(tmp_path))  # 대화 기록 자리 = kimi_config 옆 sessions/
     cfg.kimi_bin = f"{sys.executable} {FAKE}"
     cfg.tf_state_dir = tmp_path / "tfstate"
     cfg.kimi_config = tmp_path / "kimi-config.toml"
@@ -126,7 +127,54 @@ def test_translate_wire_to_claude_lines():
         assert kb.translate(msg, st) == []
 
 
+def test_wire_usage_reads_last_turn(tmp_path):
+    """대화 기록(DV-661): 마지막 `turn.prompt` 뒤만 · 컨텍스트 = 마지막 turn_recorded · 사용량은 호출 합 · 창은 쓴 모델의 max_context_size
+    · 파일 없음·깨진 줄·숫자 아닌 값·이상한 id → 표시 칸 없음({}) · 설정에 없는 모델이면 창만 None."""
+    (tmp_path / "config.toml").write_text(CONFIG)
+    wire = tmp_path / "sessions/wd_x/session_a1/agents/main/wire.jsonl"
+    wire.parent.mkdir(parents=True)
+    rec = lambda **r: json.dumps(r) + "\n"  # noqa: E731
+    use = lambda model, i, o, cr: rec(type="usage.record", model=model, usageScope="turn",  # noqa: E731
+                                      usage={"inputOther": i, "output": o, "inputCacheRead": cr, "inputCacheCreation": 0})
+    wire.write_text(rec(type="turn.prompt") + use("kimi-code/kimi-for-coding", 9, 9, 9) + rec(type="token_counting.turn_recorded", tokens=999)
+                    + rec(type="turn.prompt") + "깨진 줄\n" + use("kimi-code/kimi-k3-turbo", 1578, 28, 12544)
+                    + rec(type="token_counting.measured", tokens=14100) + rec(type="token_counting.turn_recorded", turnId=1, tokens=14150))
+    cfg_path = tmp_path / "config.toml"
+    assert kb.wire_usage(cfg_path, "session_a1") == {
+        "context_tokens": 14150, "context_window": 131072,
+        "usage": {"prompt_tokens": 14122, "completion_tokens": 28, "total_tokens": 14150}}
+    from moonlet_server.ui.screens.cc import context_left
+    assert context_left(kb.wire_usage(cfg_path, "session_a1")) == 89  # 14150/131072 = 10.8% 씀 → 올림 11 → 89% 남음
+    assert kb.wire_usage(cfg_path, "없는-id") == {} and kb.wire_usage(cfg_path, None) == {} and kb.wire_usage(cfg_path, "*/..") == {}
+    wire.write_text(rec(type="turn.prompt") + rec(type="token_counting.turn_recorded", tokens="많이"))
+    assert kb.wire_usage(cfg_path, "session_a1") == {}
+    wire.write_text(rec(type="turn.prompt") + use("other/model", 1, 1, 1) + rec(type="token_counting.turn_recorded", tokens=3))
+    assert kb.wire_usage(cfg_path, "session_a1")["context_window"] is None
+
+
 # ── 가짜 kimi로 엔진 끝에서 끝까지 ──
+
+def test_turn_end_carries_context_and_tokens(keng, krepo):
+    """턴 끝에 컨텍스트(이 턴의 마지막 값)·창(고른 모델)·입력/출력 토큰 · 세션 목록 요약에도 · 화면 턴 끝 줄에 '컨텍스트 N% 남음'·토큰
+    · 기록이 없거나 깨졌으면 표시만 빠지고 턴은 ok."""
+    from moonlet_server.ui.screens.cc import event_node
+    sid = new(keng, krepo, "처음")
+    send(keng, sid, "이어서")
+    first, second = ends(keng, sid)
+    assert (first["context_tokens"], first["context_window"]) == (14000, 262144) and second["context_tokens"] == 15000
+    assert second["usage"] == {"prompt_tokens": 27000, "completion_tokens": 48, "total_tokens": 27048}  # 두 번째 턴 것만
+    summary = keng.session(sid)["session"]
+    assert (summary["context_tokens"], summary["context_window"]) == (15000, 262144)
+    line = event_node({"kind": "turn_end", "data": second})["text"]
+    assert "컨텍스트 94% 남음" in line and "입력 27,000 · 출력 48 토큰" in line and "$" not in line
+    keng.http.patch(f"/v1/sessions/{sid}", json={"model": "kimi-code/kimi-k3-turbo"}).raise_for_status()
+    send(keng, sid, "모델 바꿔서")
+    assert ends(keng, sid)[-1]["context_window"] == 131072
+    send(keng, sid, "#badwire")
+    other = new(keng, krepo, "#nowire")
+    for end in (ends(keng, sid)[-1], ends(keng, other)[-1]):
+        assert end["status"] == "ok" and end.get("context_tokens") is None and "usage" not in end
+        assert "컨텍스트" not in event_node({"kind": "turn_end", "data": end})["text"]
 
 def test_first_turn_then_resume_by_session_id(keng, krepo, tmp_path):
     """레포 폴더에서(LEADER-623) · 첫 턴은 -S 없이, 워커 안내를 글 앞에 · 끝 줄의 세션 id로 다음 턴 -S(안내 없이)
@@ -251,5 +299,12 @@ def test_live_kimi_wire(cfg, tmp_path):  # noqa: F811
         print("글:", [e["data"]["text"] for e in ev if e["kind"] == "text"])
         print("턴 끝:", [e["data"] for e in ev if e["kind"] == "turn_end"])
         assert [e["data"]["status"] for e in ev if e["kind"] == "turn_end"] == ["ok", "ok"]
+        from moonlet_server.ui.screens.cc import event_node
+        first, second = [e["data"] for e in ev if e["kind"] == "turn_end"]
+        print("턴 끝 줄:", [event_node({"kind": "turn_end", "data": d})["text"] for d in (first, second)])
+        assert all(isinstance(d.get("context_tokens"), int) and isinstance(d.get("context_window"), int) for d in (first, second))
+        assert second["context_tokens"] > first["context_tokens"]  # 두 번째 턴 값을 읽었다(앞 턴 값이 아님)
+        # 도구를 쓴 첫 턴은 호출이 둘 — kimi가 끝날 때 마저 쓰는 뒤 호출 줄까지 읽었다(턴 끝 줄에서 읽으면 첫 호출만 보였다)
+        assert first["usage"]["prompt_tokens"] > first["context_tokens"]
     finally:
         eng.stop()
