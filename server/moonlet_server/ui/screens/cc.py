@@ -35,19 +35,22 @@ from ... import claude_quota
 from ... import tf as tfcore
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic
 from ..compat import (
-    CHAT_RENDERER, COMPOSER_RENDERER, DOCK_RENDERER, LINK_RENDERER, RICH_RENDERER, SHEET_RENDERER, SPINNER_RENDERER,
+    CHAT_RENDERER, COMPOSER_RENDERER, DELTA_RENDERER, DOCK_RENDERER, LINK_RENDERER, RICH_RENDERER, SHEET_RENDERER, SPINNER_RENDERER,
     STACK_RENDERER, TOOLS_RENDERER,
 )
 from ..markdown import blocks, code_copy_text, inline, inline_links
 from ..nodes import (
     avatar, back, button, call, card, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_badge, icon_button,
-    icon_item, image, image_picker, list_group, list_item, navigate, open_menu, open_url, progress,
+    icon_item, image, image_picker, list_group, list_item, load_more, navigate, open_menu, open_url, progress,
     reload, row, screen, search, section, sheet, status, swipe_action, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 from . import tf as tf_ui
 
 PAGE = 30
+MAX_PAGES = 20  # 대화는 600개 이벤트까지(갱신마다 화면을 통째로 만드므로 — AR-41 7절 캐시 보류)
+LIST_PAGE = 50  # 세션 목록(열린 세션·보관함) 한 번에 그리는 줄 — 넘으면 load_more로 이어 받는다(집주인 답 A, LEADER-611)
+LIST_MAX_PAGES = 40
 FILES = "files"
 MAX_FILES = 20  # 렌더러 12: 한 파일씩 맡기므로 요청 크기와 상관없다(LEADER-470 "최소 20개")
 LEGACY_MAX_FILES = 4  # 렌더러 9~11: 한 요청에 base64로 다 싣는다 — Cloudflare 요청 한도(100MB) 안
@@ -475,6 +478,33 @@ def list_actions(rid: int | None = None, backend: str | None = None, schedules: 
     ) if b]
 
 
+def older(ctx: UiContext, params: dict, label: str, legacy: dict) -> dict:
+    """이어 받는 줄(AR-41 4.4): 렌더러 21은 load_more — 스크롤해 보이면 같은 화면 안에서 params를 바꿔 이어 받는다(화면을 쌓지 않음,
+    집주인 지적 LEADER-612). 20 이하 앱은 지금 버튼(legacy 명령)."""
+    fallback = button(label, legacy, variant="text")
+    return load_more("more", params, label, fallback) if ctx.client_version >= DELTA_RENDERER else fallback
+
+
+def _list_pages(ctx: UiContext) -> int:
+    try:
+        return max(1, min(int(ctx.params.get("pages", "1")), LIST_MAX_PAGES))
+    except ValueError:
+        return 1
+
+
+def list_limit(ctx: UiContext) -> int:
+    """세션 목록에 그릴 줄 수. 렌더러 21은 LIST_PAGE씩 이어 받는다(200개 너머까지, 집주인 답 A). 20 이하 앱은 지금처럼 200개까지 한 번에."""
+    return LIST_PAGE * _list_pages(ctx) if ctx.client_version >= DELTA_RENDERER else ARCHIVE_LIMIT
+
+
+def list_more(ctx: UiContext, rows: list[dict]) -> dict | None:
+    """세션 목록 끝 [더 보기](렌더러 21만 — load_more). 그린 줄이 한도만큼 찼을 때만(그보다 적으면 다 그렸다)."""
+    pages = _list_pages(ctx)
+    if ctx.client_version < DELTA_RENDERER or len(rows) < list_limit(ctx) or pages >= LIST_MAX_PAGES:
+        return None
+    return load_more("more", {"pages": pages + 1}, "더 보기")
+
+
 def in_list(s: dict, rid: int | None, b: str | None) -> bool:
     """목록·보관함 거르기: r(레포) 또는 b(레포 없는 backend). 둘 다 없으면 모두."""
     if b:
@@ -486,7 +516,7 @@ def chat_sessions(ctx: UiContext, b: str) -> dict:
     """레포 없는 backend(openrouter)의 세션 목록 — 레포의 세션 목록과 같은 모양(AR-33 4.8)."""
     try:
         meta = next((x for x in _backends(ctx) if x["name"] == b), None)
-        open_ = [s for s in _engine(ctx).sessions("open", ARCHIVE_LIMIT) if backend_of(s) == b]
+        open_ = [s for s in _engine(ctx).sessions("open", list_limit(ctx), backend=b) if backend_of(s) == b]
     except EngineOff:
         return engine_off(MENU_TITLE, [TOPIC])
     except EngineError as e:
@@ -497,6 +527,7 @@ def chat_sessions(ctx: UiContext, b: str) -> dict:
         meta["label"],
         section("열린 대화"),
         open_ and list_group(*[session_row(s, ctx.client_version) for s in open_], key="open"),
+        list_more(ctx, open_),
         not open_ and empty_state("chat", "열린 대화가 없어요"),
         actions=list_actions(backend=b),
         fab=button("새 대화", navigate("admin.cc/new", b=b), icon="add"),  # 떠 있는 [+ 새 대화](DV-570)
@@ -513,7 +544,7 @@ def repo_sessions(ctx: UiContext) -> dict:
     rid = _rid(ctx)
     try:
         repo = next((r for r in _engine(ctx).repos() if r["id"] == rid), None)
-        open_ = [s for s in _engine(ctx).sessions("open", ARCHIVE_LIMIT) if s["repo_id"] == rid]
+        open_ = [s for s in _engine(ctx).sessions("open", list_limit(ctx), repo_id=rid) if s["repo_id"] == rid]
         scheduled = _schedules(ctx, rid) if repo else None
     except EngineOff:
         return engine_off(MENU_TITLE, [TOPIC])
@@ -525,6 +556,7 @@ def repo_sessions(ctx: UiContext) -> dict:
         repo["name"],
         section("열린 세션"),
         open_ and list_group(*[session_row(s, ctx.client_version) for s in open_], key="open"),
+        list_more(ctx, open_),
         not open_ and empty_state("terminal", "열린 세션이 없어요"),
         actions=list_actions(rid, schedules=scheduled is not None),
         # 떠 있는 [+ 새 세션](DV-570): 맨 위 버튼 대신 — 목록을 내려도 보이고, 같은 일을 하는 버튼을 두 곳에 두지 않는다
@@ -540,7 +572,8 @@ def archive(ctx: UiContext) -> dict:
     _owner_only(ctx)
     rid, b = _rid(ctx), ctx.params.get("b")
     try:
-        closed = [s for s in _engine(ctx).sessions("closed", ARCHIVE_LIMIT) if in_list(s, rid, b)]
+        closed = [s for s in _engine(ctx).sessions("closed", list_limit(ctx), repo_id=rid if not b else None, backend=b)
+                  if in_list(s, rid, b)]
     except EngineOff:
         return engine_off("보관함", [TOPIC])
     except EngineError as e:
@@ -550,8 +583,10 @@ def archive(ctx: UiContext) -> dict:
         text("보관한 세션의 대화는 그대로 남아 있어요. 열어서 보거나 [다시 시작]으로 이어 가요.",
              style="body_small", color="text_muted"),
         closed and list_group(*[session_row(s, ctx.client_version) for s in closed], key="archive"),
+        list_more(ctx, closed),
         not closed and empty_state("archive", "보관한 세션이 없어요"),
-        search=SEARCH,  # 보관함은 200개까지 쌓여 찾기가 가장 쓸모 있다(DV-570)
+        # 보관함은 가장 길어 찾기가 가장 쓸모 있다(DV-570). 거르기·대화 찾기는 지금 불러온 세션 안에서(집주인 답 A의 설명대로)
+        search=SEARCH,
         topics=[TOPIC],
     )
 
@@ -560,7 +595,8 @@ def _listed(ctx: UiContext) -> list[dict]:
     """찾기 액션이 볼 세션 — 그 화면이 그리는 목록과 같다(레포·대화 화면은 열린 세션, 보관함은 보관한 세션)."""
     rid, b = _rid(ctx), ctx.params.get("b")
     status = "closed" if ctx.route == "admin.cc/archive" else "open"
-    return [s for s in _call(_engine(ctx).sessions, status, ARCHIVE_LIMIT) if in_list(s, rid, b)]
+    return [s for s in _call(_engine(ctx).sessions, status, list_limit(ctx), repo_id=rid if not b else None, backend=b)
+            if in_list(s, rid, b)]
 
 
 @ui_action("admin.cc/repo", "search")
@@ -2127,7 +2163,7 @@ def session_screen(ctx: UiContext) -> dict:
     sid = _sid(ctx)
     topics = [session_topic(sid)]
     try:
-        pages = max(1, min(int(ctx.params.get("pages", "1")), 20))
+        pages = max(1, min(int(ctx.params.get("pages", "1")), MAX_PAGES))
     except ValueError:
         pages = 1
     try:
@@ -2151,7 +2187,8 @@ def session_screen(ctx: UiContext) -> dict:
     secret = ctx.app.state.settings.jwt_secret
     link = lambda path: open_url(file_link(secret, ctx.user.id, sid, path))  # noqa: E731
     url = lambda path: file_link(secret, ctx.user.id, sid, path)  # noqa: E731
-    more = len(events) >= PAGE * pages and button("이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1), variant="text")
+    more = len(events) >= PAGE * pages and pages < MAX_PAGES and older(
+        ctx, {"pages": pages + 1}, "이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1))
     # Claude Code 밖의 레포 세션은 머리에 backend 이름, grok·Codex·OpenCode는 묻지 않고 실행한다는 것까지(AR-34 4.9, UP-193·UP-199)
     who = None if is_claude(s) else AUTO_APPROVE.get(backend_of(s), backend_of(s))
     place = " · ".join(x for x in (who, s.get("repo_name"), where) if x)

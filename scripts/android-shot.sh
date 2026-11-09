@@ -6,6 +6,7 @@
 #     <화면>     앱 안 링크 moonlet://<화면>, 예: admin.cc/session?s=3
 #     @<누를 것> 화면을 연 뒤 차례로 누를 글자 또는 접근성 설명(예: @찾기 — 세션 목록 거르기 칸 펼치기)
 #                !back = 시스템 뒤로 · !shot:<꼬리> = 그 자리에서 <이름>-<꼬리>.png로 찍기(이동 확인, LEADER-594)
+#                !up = 손가락으로 아래로 한 번 밀기(위쪽 옛 내용으로 스크롤 — 대화 이어 받기 확인, AR-41)
 #     --ime      다 누른 뒤 화면의 첫 입력칸을 눌러 키보드를 열고 찍는다
 #     --dark     다크 모드로 찍는다
 #     --no-build 이미 만든 APK(client/apps/android/build/outputs/apk/debug/)를 그대로 쓴다
@@ -155,6 +156,7 @@ for spec in "$@"; do
         for t in "${list[@]}"; do
             case "$t" in
                 '!back') a shell input keyevent KEYCODE_BACK; sleep 2 ;;
+                '!up') a shell input swipe 540 800 540 2000 250; sleep 2 ;;  # 손가락을 아래로 = 위의 옛 내용으로(AR-41 이어 받기 확인)
                 '!shot:'*) a exec-out screencap -p > "$OUT/$name-${t#!shot:}.png"; echo "$OUT/$name-${t#!shot:}.png" ;;
                 *) tap "$t"; sleep 2 ;;
             esac

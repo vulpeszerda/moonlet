@@ -92,6 +92,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 칩 | 테두리 없는 알약(36dp) · 고른 칩 = `text` 면 + `bg` 글자 + ✓ · 안 고른 칩 = `track` 면 + `text` 글자 | tf 답하기·체크리스트·미디어 스튜디오·구성원·역할 | `chips` | `MoonletChip` |
 | 체크·스위치 | 네모·circle | 체크리스트·홈 | `checkbox` · `switch` | `RoundCheck` |
 | 접힌 줄 | 제목 + `>` · 누르면 펼침(렌더러 12) | 그리핀(도구 실행) | `disclosure` | `sdui/Sheet.kt` `UiDisclosure` |
+| 이어 받기 | 가운데 글 버튼 · 스크롤해 보이면 같은 화면 안에서 이어 받음, 받는 동안 작은 스피너(렌더러 21, AR-41) | 그리핀 대화 [이전 보기] · 세션 목록 [더 보기] | `load_more` | `sdui/LoadMore.kt` `UiLoadMore` |
 | 바텀시트 | 위 모서리 28dp · `bg_grouped` 바탕 + 흰 카드 · 제목 + 닫기 · 안 명령을 누르면 닫고 실행(렌더러 12) | 그리핀(모델·[+]·세션 메뉴) | 명령 `sheet` | `sdui/Sheet.kt` |
 | 카드 입력창 | 두 줄 둥근 카드(윗줄 글, 아랫줄 [+] · 칩 · 보내기/중지)(렌더러 12) | 그리핀 | 화면 `composer` style="card" | `sdui/Composer.kt` |
 | 원형 아이콘 면 · 아이콘 줄 | 둥근 `surface_container_high` 면 위 아이콘 · 줄 = 면 + 제목 + 회색 부제(+ `>`) | 그리핀 시트 | `list_item`의 `leading` = `nodes.icon_badge` · 줄 `nodes.icon_item`(있는 노드만, 모든 렌더러) | `IconBadge` |
