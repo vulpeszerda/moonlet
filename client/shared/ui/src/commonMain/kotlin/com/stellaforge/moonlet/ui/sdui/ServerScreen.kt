@@ -84,6 +84,7 @@ import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalFrameBackground
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
 import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenSide
@@ -92,6 +93,7 @@ import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingAction
+import com.stellaforge.moonlet.ui.components.ListRowTopGap
 import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.components.floatingEdge
 import com.stellaforge.moonlet.ui.components.floatingShadow
@@ -885,8 +887,12 @@ internal fun ServerScreenContent(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         // 위 여백은 스크롤 안쪽에 둔다(#172). 떠 있는 버튼이 있으면 목록 끝이 가리지 않게 더 띄운다.
                         // 맨 아래 입력창이 있으면 목록 끝은 입력창(탭 바 몫 포함) 위에서 멈춘다.
+                        // 첫 노드가 전폭 목록이면 화면 위 여백(ScreenEdge)을 빼고, 첫 줄의 빈 위 여백은 상단 바 아래쪽 빈 자리에 겹친다 —
+                        // 바 제목·부제와 첫 줄 제목 사이가 구분선과 다음 줄 제목 사이만큼이 된다(LEADER-640). 바는 맨 위에서 바탕과 같은 색이라
+                        // 겹친 자리는 원래 빈 곳이다. 바가 본문 위에 겹치지 않으면(inset 0) 줄 여백을 그대로 둔다.
                         contentPadding = PaddingValues(
-                            top = ScreenContentPadding.calculateTopPadding(),
+                            top = if (body.firstOrNull()?.isListGroup == true) (LocalTopBarInset.current - ListRowTopGap).coerceAtLeast(0.dp)
+                                  else ScreenContentPadding.calculateTopPadding(),
                             bottom = if (composer != null) composerHeight + 12.dp else barInset + if (fab != null || searchNode != null) 88.dp else 72.dp,
                         ),
                     ) {
