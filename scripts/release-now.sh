@@ -7,6 +7,7 @@
 # 2) 배포 전용 클론(${MOONLET_RELEASE_CHECKOUT:-~/srv/moonlet/release})을 origin/main으로 맞추고 비밀 파일을 symlink로 잇는다
 #    (내용은 읽지 않는다). 운영 서버가 도는 배포 클론(~/srv/moonlet/app)은 읽기만 한다 — 거기서 빌드·커밋하지 않는다.
 # 3) 잠금 안에서 다시 본다: 그 플랫폼에 아직 안 나간 변경이 없으면 아무것도 하지 않고 끝(같은 변경을 두 번 내지 않는다).
+#    배포 보류된 PR(잠금 폴더의 release-holds.json — moonlet tf가 쓴다)이 실려 있으면 내보내지 않고 화면에 이유를 남긴다.
 # 4) 그 클론의 배포 스크립트를 돌린다(잠금은 이미 쥐었으니 스크립트는 다시 잡지 않는다). 배포 중·실패는 스크립트가 status.json에 남긴다.
 # 5) 게시했으면 올라간 버전 파일을 PR로 main에 넣는다(층 규칙 2절 앱 배포 상시 승인의 마지막 단계와 같다).
 # 변경 내용(--notes)을 비우면 이번에 나가는 머지 제목으로 한 줄을 만든다.
@@ -69,6 +70,20 @@ SUBJECTS="$(git -C "$WORK" log --format=%s "$LAST..HEAD" -- "${PATHS[@]}")"
 if [ -z "$SUBJECTS" ]; then
     echo "✔ ${PLATFORM}에 아직 안 나간 변경이 없어요 — 배포하지 않음"
     exit 0
+fi
+# 배포 보류(AR-37): 사람이 고치거나 되돌리라고 한 PR이 실려 있으면 내보내지 않는다. 보류 목록은 moonlet tf가 쓰고 여기서는 읽기만.
+HOLDS="${MOONLET_RELEASE_LOCK_DIR:-$SRV/locks}/release-holds.json"
+if [ -f "$HOLDS" ]; then
+    HELD="$(printf '%s\n' "$SUBJECTS" | python3 -c '
+import json, re, sys
+holds, out = json.load(open(sys.argv[1])), {}
+for s in sys.stdin.read().splitlines():
+    m = re.search(r"\(#(\d+)\)$|^Merge pull request #(\d+)", s.strip())
+    n = m and (m.group(1) or m.group(2))
+    if n in holds:
+        out[n] = holds[n].get("reason", "")
+print("; ".join(f"PR #{n} — {r}" for n, r in out.items()))' "$HOLDS")" || fail "배포 보류 목록을 읽지 못했어요"
+    [ -z "$HELD" ] || fail "배포 보류: $HELD — 고친 PR이 머지되면 moonlet tf가 보류를 풀어요"
 fi
 if [ -z "$NOTES" ]; then
     # 머지 제목에서 PR 번호·티켓 번호 괄호를 걷어 낸 첫 줄 + 나머지 개수

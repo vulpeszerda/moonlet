@@ -1,6 +1,7 @@
 """플랫폼별 앱 배포 잠금과 '지금 배포' 스크립트(집주인 지시 LEADER-617). 진짜 lockf·bash·git으로 돌리되,
 빌드·게시는 가짜 배포 스크립트로, GitHub(gh)는 늘 실패하는 가짜로 바꾼다 — 아무것도 진짜로 내보내지 않는다."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -150,6 +151,20 @@ def test_release_now_builds_in_its_own_checkout_under_the_lock(release_env):
     _git(dev, "push", "-q", "origin", "main")
     r = run("android", "--notes", "직접 쓴 문구")
     assert r.returncode == 0 and "아직 안 나간 변경이 없어요" in r.stdout and not (home / "called").exists()
+
+
+def test_release_now_respects_release_holds(release_env, tmp_path):
+    """배포 보류(AR-37)된 PR이 실려 있으면 '지금 배포'도 내보내지 않는다(배포 스크립트를 부르지 않고 실패로 끝)."""
+    run, home, *_ = release_env
+    (tmp_path / "locks").mkdir(exist_ok=True)
+    holds = tmp_path / "locks" / "release-holds.json"
+    holds.write_text(json.dumps({"3": {"by": "DV-1", "reason": "알림 소리 다시 고치기 전 배포 금지", "at": "2026-11-10T00:00:00"}},
+                                ensure_ascii=False))
+    r = run("android")
+    assert r.returncode == 1 and "배포 보류: PR #3 — 알림 소리 다시 고치기 전 배포 금지" in r.stderr
+    assert not (home / "called").exists()
+    holds.write_text(json.dumps({"99": {"by": "DV-1", "reason": "다른 앱", "at": ""}}))  # 실리지 않은 PR의 보류는 상관없다
+    assert run("android").returncode == 0 and (home / "called").exists()
 
 
 def test_release_now_passes_mandatory_and_owner_notes(release_env):
