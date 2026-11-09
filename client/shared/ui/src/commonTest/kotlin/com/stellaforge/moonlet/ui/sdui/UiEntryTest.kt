@@ -149,6 +149,24 @@ class UiEntryTest {
     }
 
     @Test
+    fun composerValuePrefillsTheText() {
+        // tf 티켓 [그리핀에서 이어 얘기하기](LEADER-618): 서버 cc.py 새 세션 화면이 입력창에 티켓 링크만 채워 내려 준다
+        val page = json.decodeFromString<UiScreen>(
+            """{"route":"admin.cc/new","params":{"r":"3","tf":"UP-10"},"title":"새 세션","body":[],
+               "composer":{"id":"text","style":"card","send":{"type":"call","name":"start","args":{"r":3,"tf":"UP-10"}},
+                           "value":"moonlet://tf/ticket?node=tftf:/&t=UP-10","placeholder":"무엇을 할까요?","autofocus":true}}""",
+        )
+        val entry = UiEntry("admin.cc/new", mapOf("r" to "3", "tf" to "UP-10"))
+        entry.show(page, keepEdits = false)
+        assertEquals(JsonPrimitive("moonlet://tf/ticket?node=tftf:/&t=UP-10"), entry.form["text"])
+        // 집주인이 링크 뒤에 덧붙이는 중 칩을 바꿔 다시 그려도(reload) 쓰던 글이 남는다
+        entry.form["text"] = JsonPrimitive("moonlet://tf/ticket?node=tftf:/&t=UP-10 왜 멈췄어?")
+        entry.dirty += "text"
+        entry.show(page, keepEdits = true)
+        assertEquals(JsonPrimitive("moonlet://tf/ticket?node=tftf:/&t=UP-10 왜 멈췄어?"), entry.form["text"])
+    }
+
+    @Test
     fun unknownScreenKeysAreIgnored() {
         // 렌더러 2 앱처럼 모르는 키(앞으로 생길 것)가 와도 화면을 읽는다.
         val screen = json.decodeFromString<UiScreen>("""{"route":"r","title":"t","body":[],"footer":{"type":"text"},"future":1}""")

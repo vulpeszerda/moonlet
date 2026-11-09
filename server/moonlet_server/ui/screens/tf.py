@@ -1477,13 +1477,11 @@ def answer(ctx: UiContext) -> list:
     return [toast(f"'{choice}'로 답했어요 · 남은 결정 {len(left)}건"), back(), navigate("tf/ticket", node=node.id, t=left[0])]
 
 
-CONTINUE = "{tid} 이어 얘기하기: {title}\n\ntf 티켓 {tid}를 이어 얘기한다. mcp__moonlet_tf__show로 {tid}를 읽고 지금 상태를 3줄로 알려 줘."
-
-
 @ui_action("tf/ticket", "griffin_continue")
 def griffin_continue(ctx: UiContext) -> list:
-    """[그리핀에서 이어 얘기하기](AR-32 4.6): moonlet tf 폴더를 레포로(없으면 등록 — 엔진이 같은 검사를 한다) 새 그리핀 대화를 열고,
-    이 티켓의 trace 뿌리를 그 대화에 잇는다(origin='continue') — 이후 보고·결정이 이 대화로 온다. 끝난 대화를 다시 여는 대신 이것을 쓴다(D1)."""
+    """[그리핀에서 이어 얘기하기](AR-32 4.6): moonlet tf 폴더를 레포로(없으면 등록 — 엔진이 같은 검사를 한다) 새 그리핀 대화 화면을 열고,
+    입력창에 티켓 링크만 채운다 — 묻지 않은 요약 턴을 돌리지 않는다(LEADER-618, 집주인 지시). 집주인이 보내면 그때 세션이 열리며
+    이 티켓의 trace 뿌리를 잇는다(origin='continue') — 이후 보고·결정이 이 대화로 온다. 끝난 대화를 다시 여는 대신 이것을 쓴다(D1)."""
     node = _writable(ctx)
     if not ctx.user.is_owner or node.id != ctx.app.state.settings.cc_tf_node:
         raise UiError("그리핀은 집주인만, 그리핀이 잇는 tf에서만 쓸 수 있어요")
@@ -1494,13 +1492,12 @@ def griffin_continue(ctx: UiContext) -> list:
         repo = next((r for r in eng.repos() if Path(r["path"]).resolve() == Path(node.path).resolve()), None)
         if repo is None:
             repo = eng.add_repo(node.path, f"{node.instance} tf")
-        s = eng.create_session(repo["id"], CONTINUE.format(tid=tid, title=_title_of(t)),
-                               tf_root=tf.trace_root(t.get("trace")) or tid)
     except EngineOff:
         raise UiError("세션 엔진이 꺼져 있어요") from None
     except EngineError as e:
         raise UiError(e.detail) from None
-    return [open_menu("admin.cc", "admin.cc/session", s=s["id"])]
+    return [open_menu("admin.cc", "admin.cc/new", r=repo["id"], tf=tf.trace_root(t.get("trace")) or tid,
+                      title=f"{tid} 이어 얘기하기: {_title_of(t)}", p=f"moonlet://tf/ticket?node={node.id}&t={tid}")]
 
 
 @ui_action("tf/ticket", "cancel")

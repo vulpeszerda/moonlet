@@ -86,6 +86,9 @@ SNAPSHOTS = [
     ("admin-cc-repo", "admin.cc/repo", {"r": "1"}),  # 2단계 세션 목록(DV-432)
     ("admin-cc-new", "admin.cc/new", {"r": "1"}),
     ("admin-cc-new-codex", "admin.cc/new", {"r": "2", "b": "codex"}),  # 첫 메시지 전 Codex 칩 · strict 레포 브랜치 칩(DV-608)
+    # tf 티켓 [그리핀에서 이어 얘기하기]: 입력창에 티켓 링크만 채운 새 대화(LEADER-618)
+    ("admin-cc-new-continue", "admin.cc/new", {"r": "1", "tf": "LEADER-618", "title": "LEADER-618 이어 얘기하기: 자동 요약 턴 없애기",
+                                               "p": "moonlet://tf/ticket?node=moonlet:/&t=LEADER-618"}),
     ("admin-cc-session", "admin.cc/session", {"s": "3"}),
     ("admin-cc-model-after", "admin.cc/session", {"s": "12"}),  # 입력창 칩으로 모델을 바꾼 뒤(DV-432)
     ("admin-cc-effort-xhigh", "admin.cc/session", {"s": "14"}),  # 긴 모델 칩 + [tf에 맡기기](moonlet #295)

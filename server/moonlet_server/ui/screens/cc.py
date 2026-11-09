@@ -926,6 +926,10 @@ def new_session(ctx: UiContext) -> dict:
                                             button=button("레포 관리", navigate("admin.cc/repos"))), topics=[TOPIC])
     repo = next((r for r in items if r["id"] == _rid(ctx)), None)
     v = ctx.client_version
+    # tf 티켓 [그리핀에서 이어 얘기하기](LEADER-618): 입력창에 링크(p)만 채워 두고, 보낼 때 trace 뿌리(tf)와 제목을 함께 싣는다
+    cont = {k: str(ctx.params[k]) for k in ("tf", "title") if repo and ctx.params.get(k)}
+    prefill = str(ctx.params.get("p") or "")
+    start_ = call("start", **({"r": repo["id"]} if repo else {}), **cont)
     # 레포 목록에서 들어오면(r) 레포는 정해져 있다. 옛 링크(r 없음)는 레포를 고른다.
     pick = None if repo else column(section("레포"), chips("repo", [(str(r["id"]), r["name"]) for r in items], str(items[0]["id"])),
                                     spacing="xs")
@@ -937,8 +941,8 @@ def new_session(ctx: UiContext) -> dict:
         pick = column(pick, chips("backend", [(b["name"], b["label"]) for b in in_repo], d.get("b") or in_repo[0]["name"],
                                   action=call("draft") if d else None), spacing="xs")
     if v < COMPOSER_RENDERER:  # 입력창 칸을 모르는 앱: 예전 그대로 글 칸 + [시작]
-        return screen("새 세션", pick, section("첫 메시지"), text_field("text", placeholder="무엇을 할까요?", multiline=True),
-                      button("시작", call("start", **({"r": repo["id"]} if repo else {})), icon="play_arrow"), topics=[TOPIC])
+        return screen("새 세션", pick, section("첫 메시지"), text_field("text", value=prefill, placeholder="무엇을 할까요?", multiline=True),
+                      button("시작", start_, icon="play_arrow"), topics=[TOPIC])
     # [+] 바텀시트의 "이 프롬프트를 예약으로"(DV-544): 쓴 글을 들고 예약 만들기로 — 한 번 돌릴지 정해진 때마다 돌릴지를 같은 자리에서 고른다
     to_schedule = [card(icon_item("이 프롬프트를 예약으로", "schedule", supporting="지금 말고 정해진 때마다 새 세션에서 돌려요",
                                   action=call("to_schedule", **({"r": repo["id"]} if repo else {})), more=True),
@@ -946,8 +950,9 @@ def new_session(ctx: UiContext) -> dict:
     return screen(
         "새 세션",
         pick,
-        greeting("무엇을 할까요?", "첫 메시지를 보내면 세션이 열려요. 파일만 붙여 보내도 돼요."),
-        composer=composer("text", call("start", **({"r": repo["id"]} if repo else {})), placeholder="무엇을 할까요?",
+        greeting("무엇을 할까요?", f"{cont['tf']} 이야기를 이어요. 보내면 세션이 열리고, 이 일의 보고·결정이 이 대화로 와요." if cont.get("tf")
+                 else "첫 메시지를 보내면 세션이 열려요. 파일만 붙여 보내도 돼요."),
+        composer=composer("text", start_, value=prefill, placeholder="무엇을 할까요?",
                           attach=attach_picker(v), style="card" if v >= SHEET_RENDERER else None, menu=to_schedule,
                           tools=d and new_tools(ctx, repo, d, in_repo) or None,
                           autofocus=True),  # 첫 지시를 쓰러 오는 화면이라 바로 키보드를(AR-40)
@@ -1045,6 +1050,8 @@ def start(ctx: UiContext):
         extra.update({k: d[k] for k in ("model", "effort") if d[k]})
         if d["wt"]:
             extra["worktree"] = True
+    if ctx.arg("tf") and repo_id:  # [그리핀에서 이어 얘기하기]로 연 새 대화(LEADER-618) — 첫 메시지가 링크뿐이라 제목도 따로
+        extra.update(tf_root=str(ctx.arg("tf")), title=str(ctx.arg("title") or ""))
     s = _call(_engine(ctx).create_session, repo_id, msg, files, **extra)
     _DRAFTS.pop((ctx.user.id, repo_id), None)
     ctx.invalidate(TOPIC)

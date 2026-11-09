@@ -2074,8 +2074,9 @@ def test_progress_band_shows_own_ticket_and_what_it_waits_on(env):
 
 
 def test_continue_ticket_in_a_new_griffin_chat(env):
-    """[그리핀에서 이어 얘기하기](4.6): tf 폴더를 레포로(없으면 등록) 새 대화를 열고 trace 뿌리를 잇는다(tf_root → origin='continue').
-    집주인 · 렌더러 12 · 그리핀 노드에서만 버튼이 보인다."""
+    """[그리핀에서 이어 얘기하기](4.6): tf 폴더를 레포로(없으면 등록) 새 대화 화면을 열고, 입력창에 티켓 링크만 채운다 —
+    누르는 것만으로는 Claude 턴을 돌리지 않는다(LEADER-618, 집주인 지시). 집주인이 보내면 그때 세션이 열리며 trace 뿌리를 잇는다
+    (tf_root → origin='continue'). 집주인 · 렌더러 12 · 그리핀 노드에서만 버튼이 보인다."""
     client, bin_dir, owner, ui = _griffin(env)
 
     def talk(version=12, node="tftf:/"):
@@ -2084,12 +2085,30 @@ def test_continue_ticket_in_a_new_griffin_chat(env):
     assert len(talk()) == 1 and talk(11) == []
     r = _act(client, owner, "tf/ticket", "griffin_continue", params={"node": "tftf:/", "t": "UP-10"})
     assert r.status_code == 200, r.text
-    assert r.json()["effects"] == [{"type": "open_menu", "key": "admin.cc", "route": "admin.cc/session", "params": {"s": "9"}}]
     calls_ = client.app.state.cc.calls
     added = next(c for c in calls_ if c[0] == "add_repo")
     assert added[1] == load_nodes(client.app.state.settings)[0].path and added[2] == "tftf tf"
-    made = next(c for c in calls_ if c[0] == "create_session")
-    assert made[4] == {"tf_root": "UP-10"} and made[2].startswith("UP-10 이어 얘기하기") and "mcp__moonlet_tf__show" in made[2]
+    assert not any(c[0] == "create_session" for c in calls_)  # 묻지 않은 요약 턴이 없다
+    [eff] = r.json()["effects"]
+    link = "moonlet://tf/ticket?node=tftf:/&t=UP-10"
+    assert eff["type"] == "open_menu" and eff["route"] == "admin.cc/new"
+    params = eff["params"]
+    assert params["p"] == link and params["tf"] == "UP-10" and params["title"].startswith("UP-10 이어 얘기하기: ")
+    rid = int(params["r"])
+    # 새 대화 화면: 입력창에 링크만 채워져 있다(렌더러 8+ 앱이 composer.value를 처음 글로 쓴다), 옛 앱은 글 칸에
+    page = _v(client, owner, "admin.cc/new", 12, **params)
+    assert page["composer"]["value"] == link and page["composer"]["send"]["args"] == {"r": rid, "tf": "UP-10", "title": params["title"]}
+    old = _v(client, owner, "admin.cc/new", 7, **params)
+    assert [n["value"] for n in walk(old["body"]) if n.get("type") == "text_field"] == [link]
+    # 그냥 새 세션(tf 없이)은 그대로 — 빈 입력창, 보내도 tf를 잇지 않는다
+    plain = _v(client, owner, "admin.cc/new", 12, r=params["r"])
+    assert "value" not in plain["composer"] and plain["composer"]["send"]["args"] == {"r": rid}
+    # 집주인이 보내면 그때 첫 턴: 쓴 글 그대로 + trace 뿌리 · 제목
+    r = _act(client, owner, "admin.cc/new", "start", params=params, args=page["composer"]["send"]["args"], form={"text": link + " 이거 왜 멈췄어?"})
+    assert r.status_code == 200, r.text
+    made = next(c for c in client.app.state.cc.calls if c[0] == "create_session")
+    assert made[1] == rid and made[2] == link + " 이거 왜 멈췄어?"
+    assert made[4] == {"tf_root": "UP-10", "title": params["title"]}
     # 그리핀이 잇지 않는 tf에서는 막는다
     client.app.state.settings.cc_tf_node = "moonlet:/"
     assert _act(client, owner, "tf/ticket", "griffin_continue", params={"node": "tftf:/", "t": "UP-10"}).status_code == 400

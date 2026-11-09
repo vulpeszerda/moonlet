@@ -250,6 +250,12 @@ def test_continue_links_tf_root(eng, repo):
     sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text tf 티켓 LEADER-12를 이어 얘기한다", "tf_root": "LEADER-12"})["session"]["id"]
     (link,) = eng.get("/v1/tf/links", params={"session": sid})
     assert (link["root"], link["origin"]) == ("LEADER-12", "continue")
+    # 첫 메시지가 티켓 링크뿐이어도 제목은 따로 준 것으로(LEADER-618)
+    s = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text moonlet://tf/ticket?node=tftf:/&t=LEADER-13",
+                                  "tf_root": "LEADER-13", "title": "LEADER-13 이어 얘기하기: 배포"})["session"]
+    assert s["title"] == "LEADER-13 이어 얘기하기: 배포"
+    (link,) = eng.get("/v1/tf/links", params={"session": s["id"]})
+    assert (link["root"], link["title"]) == ("LEADER-13", "LEADER-13 이어 얘기하기: 배포")
     assert eng.http.post("/v1/sessions", json={"repo_id": repo["id"], "text": "x", "tf_root": "rm -rf"}).status_code == 400
 
 
