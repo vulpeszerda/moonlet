@@ -1,6 +1,6 @@
 """PreToolUse 훅(설계 7.1). `claude`가 도구를 쓰기 직전마다 띄운다: `python -m moonlet_server.ccengine.hook`.
 
-- 보호 경로(`~/srv/moonlet/secrets`)를 건드리는 입력은 여기서 바로 거절한다(엔진이 꺼져 있어도).
+- 보호 경로(`~/srv/moonlet/secrets`)를 경로로 쓰는 입력은(글 속 단어는 빼고, DV-633) 여기서 바로 거절한다(엔진이 꺼져 있어도).
 - 레포 안 쓰기일 수 있는 도구만 엔진 `/v1/hook/pretooluse`에 물어 worktree/main 게이트를 탄다(훅 토큰).
 - 나머지는 허용한다 — Ikran auto 모드와 같다(집주인 결정 3). 엔진에 못 닿으면 통과(fail-open).
 표준 라이브러리만 쓴다(도구를 쓸 때마다 새로 뜨는 프로세스라 가볍게).
@@ -26,7 +26,7 @@ def decide(payload: dict, env: dict) -> tuple[str, str]:
     tool_name = str(payload.get("tool_name") or "")
     tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
     protected = [p for p in (env.get("MOONLET_CC_PROTECTED") or "").split(os.pathsep) if p] or PROTECTED
-    hit = touches_protected(tool_input, protected)
+    hit = touches_protected(tool_input, protected, tool_name)
     if hit:
         return "deny", f"Moonlet 세션에서는 {hit} 를 건드릴 수 없다(비밀 파일 보호)."
     if tool_name == "Bash" and tf_shell_send(str(tool_input.get("command", ""))):

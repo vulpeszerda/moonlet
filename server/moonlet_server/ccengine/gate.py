@@ -2,7 +2,7 @@
 
 - 세션의 첫 "레포 안 쓰기"면 worktree/main을 묻는다(GATE). 한 번 정하면 다시 묻지 않는다.
 - 쓰기 도구(Edit·Write·MultiEdit·NotebookEdit)는 경로로, Bash는 읽기 명령이 아니면 쓰기로 본다(애매하면 묻는 쪽).
-- 보호 경로(`~/srv/moonlet/secrets`)를 건드리는 도구 입력은 거절한다(분명한 경우만 막는 그물).
+- 보호 경로(`~/srv/moonlet/secrets`)를 경로로 쓰는 도구 입력은 거절한다(분명한 경우만 막는 그물 — 글 속 단어는 두고, DV-633).
 """
 
 import os
@@ -115,11 +115,11 @@ def tf_command(command: str) -> bool:
 
 def grok_cut(tool_name: str, tool_input: dict, protected: list[str], tf_state: str, who: str = "grok이") -> str | None:
     """grok·Codex·OpenCode 도구 호출을 뒤에서 보는 그물(UP-193 B·UP-199 A — 샌드박스 없이 지켜보다 끊기). 끊을 까닭 글, 아니면 None.
-    - 비밀 폴더: 도구 입력 어디든 보이면(읽기도).
+    - 비밀 폴더: 도구 입력이 그 경로를 경로로 쓰면(읽기도, 글 내용 칸은 빼고 — DV-633).
     - 셸로 taskforce·tf 부르기: tf 지시가 그리핀 창구(연결 표·`tf_ticket` 기록)를 거치지 않고 나가지 않게.
       claude는 셸 tf 지시를 돌기 전에 거절하지만(hook) 이 그물은 돈 뒤에 끊으므로 읽기도 막는다 — 창구 MCP(`moonlet_tf`)에 같은 읽기가 있다(DV-618).
     - tf 상태 폴더 쓰기: 쓰기 도구 · 쓰는 셸 명령 · 모르는 도구(에이전트 고유 이름)가 그 경로를 품으면. 엔진 MCP 도구는 엔진이 처리하므로 뺀다."""
-    p = touches_protected(tool_input, protected)
+    p = touches_protected(tool_input, protected, tool_name)
     if p:
         return f"{who} 비밀 폴더 `{p}`를 건드리려 해서 이 턴을 끊었어요"
     cmd = tool_input.get("command") if tool_name == "Bash" else None
@@ -127,7 +127,7 @@ def grok_cut(tool_name: str, tool_input: dict, protected: list[str], tf_state: s
         cmd = " ".join(_strings(tool_input))
     if cmd is not None and tf_command(cmd):
         return f"{who} 셸로 tf(taskforce)를 부르려 해서 이 턴을 끊었어요 — tf 일은 tf 창구 도구(moonlet_tf send·show·inbox·answer)로 해요"
-    if touches_protected(tool_input, [tf_state]):
+    if touches_protected(tool_input, [tf_state], tool_name):
         writes = bash_writes(cmd) if cmd is not None else not (tool_name in READ_TOOLS or tool_name.startswith(ENGINE_MCP))
         if writes:
             return f"{who} tf 상태 폴더 `{os.path.normpath(os.path.expanduser(tf_state))}`에 쓰려 해서 이 턴을 끊었어요"
@@ -149,18 +149,87 @@ def needs_workspace_choice(tool_name: str, tool_input: dict, repo_path: str, wor
     return False
 
 
-def touches_protected(tool_input: dict, protected: list[str]) -> str | None:
-    """도구 입력 글 어디든 보호 경로가 보이면 그 경로를 돌려준다."""
-    blob = " ".join(_strings(tool_input))
+# 글 내용 칸 — 경로로 쓰이지 않으니 여기 보이는 단어는 접근이 아니다(DV-633). Glob의 pattern은 경로라 본다.
+_TEXT_KEYS = frozenset({
+    "old_string", "new_string", "content", "new_source", "body", "title", "text", "message",
+    "description", "prompt", "query", "summary", "reason", "pattern",
+})
+_GREP_CMDS = frozenset({"grep", "egrep", "fgrep", "rg", "ag"})
+_TEXT_FLAGS = frozenset({"-m", "--message", "--grep", "-S", "-G", "-e", "--regexp"})  # 다음 낱말이 글·패턴인 옵션
+
+
+def touches_protected(tool_input: dict, protected: list[str], tool_name: str = "") -> str | None:
+    """도구 입력이 보호 경로를 경로로 쓰면 그 경로를 돌려준다(DV-633 — 글 속 단어만으로는 막지 않는다).
+    - 글 내용 칸(`_TEXT_KEYS`)은 보지 않는다. 나머지 칸(file_path·path·command 등)만 본다.
+    - 절대 경로·`~/`·`$HOME/` 꼴은 그 칸 어디에 있든 잡는다(`python -c "open('…')"`도).
+    - 홈 기준 상대 경로는 셸 낱말이 그것이거나 그 아래일 때만 잡는다(`cat <상대>/x`). 빈칸 낀 글·grep 패턴은 빼고 본다."""
+    values = _path_strings(tool_input, "glob" in tool_name.lower())
+    if not values:
+        return None
+    words = [w for v in values for w in _words(v)]
     home = os.path.expanduser("~")
     for p in protected:
         p = os.path.normpath(os.path.expanduser(p))
-        forms = {p}
-        if is_within(p, home):
-            forms.add(os.path.relpath(p, home))  # ~/…, $HOME/…, 홈에서 상대 경로 모두 이 꼬리를 품는다
-        if any(f in blob for f in forms):
+        forms = [re.escape(p)]
+        rel = os.path.relpath(p, home) if is_within(p, home) and p != home else None
+        if rel:
+            forms += ["~/" + re.escape(rel), r"\$\{?HOME\}?/" + re.escape(rel)]
+        anchored = re.compile(r"(?<![\w.-])(?:" + "|".join(forms) + r")(?![\w.-])")
+        if any(anchored.search(v) for v in values):
+            return p
+        if rel and any(w == rel or w.startswith(rel + "/") for w in words):
             return p
     return None
+
+
+def _path_strings(v, glob: bool, key: str = "") -> list[str]:
+    """글 내용 칸을 뺀 문자열 값들."""
+    if key in _TEXT_KEYS and not (glob and key == "pattern"):
+        return []
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, dict):
+        return [s for k, x in v.items() for s in _path_strings(x, glob, str(k))]
+    if isinstance(v, list):
+        return [s for x in v for s in _path_strings(x, glob, key)]
+    return []
+
+
+def _words(value: str) -> list[str]:
+    """셸 낱말로 나눠 경로일 수 있는 것만(빈칸 낀 낱말·grep/rg 패턴·`-m`·`--grep` 값 빼고, `a=b`는 b, 앞 `./`는 뗌)."""
+    out: list[str] = []
+    for line in value.split("\n"):
+        try:
+            lex = shlex.shlex(line, posix=True, punctuation_chars=";()<>&|")
+            lex.whitespace_split = True
+            tokens = list(lex)
+        except ValueError:
+            tokens = line.split()
+        segment: list[str] = []
+        for tok in [*tokens, ";"]:
+            if tok not in _SEPARATORS and tok not in ("(", ")"):
+                segment.append(tok)
+                continue
+            if segment and os.path.basename(segment[0]) in _GREP_CMDS and not any(
+                    w in _TEXT_FLAGS or w in ("-f", "--file") for w in segment):
+                segment = segment[:1] + _drop_first_positional(segment[1:])
+            segment = [w for i, w in enumerate(segment)
+                       if not (i and segment[i - 1] in _TEXT_FLAGS) and w.split("=", 1)[0] not in _TEXT_FLAGS]
+            for w in segment:
+                w = w.split("=", 1)[1] if "=" in w and not w.startswith(("/", "~", ".")) else w
+                while w.startswith("./"):
+                    w = w[2:]
+                if w and not any(c.isspace() for c in w):
+                    out.append(w)
+            segment = []
+    return out
+
+
+def _drop_first_positional(words: list[str]) -> list[str]:
+    for i, w in enumerate(words):
+        if not w.startswith("-"):
+            return words[:i] + words[i + 1:]
+    return words
 
 
 def _strings(v) -> list[str]:
