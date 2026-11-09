@@ -123,10 +123,10 @@ def test_events_map_to_claude_names():
 # ── 가짜 opencode로 엔진 끝에서 끝까지 ──
 
 def test_first_turn_worktree_then_resume_by_session_id(oeng, orepo, tmp_path):
-    """세션 첫 턴 전에 worktree · PWD·cwd = worktree · 첫 턴 --session 없이 → 받은 sessionID로 다음 턴 이어 하기
+    """칩에서 고른 worktree · PWD·cwd = worktree · 첫 턴 --session 없이 → 받은 sessionID로 다음 턴 이어 하기
     · stdin 닫힘 · CLAUDE*·ANTHROPIC* 없음 · XDG는 엔진 데이터 폴더 · 규칙 파일에 워커 안내·OpenCode 안내 · 엔진 MCP·스킬
     · 도구 줄(claude 이름)·[받기] 경로·할 일 · 턴 끝 비용·토큰·컨텍스트 창(OpenRouter 목록에서)."""
-    sid = new(oeng, orepo, "#tools 읽어 줘")
+    sid = new(oeng, orepo, "#tools 읽어 줘", worktree=True)  # 칩에서 고른 worktree(LEADER-623 — 고르지 않으면 레포 폴더)
     s = oeng.session(sid)["session"]
     assert s["backend"] == "opencode" and s["workspace"] == "worktree" and s["branch"] == f"moonlet/{sid}"
     wt = s["worktree_path"]

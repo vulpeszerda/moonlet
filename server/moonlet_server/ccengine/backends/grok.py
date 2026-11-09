@@ -5,13 +5,15 @@
 - 이어 하기: 첫 턴은 UUID 없이. `system/init`의 session_id를 `claude_session_id` 칸에 적고 다음 턴부터 `--resume <UUID>`.
   stderr에 `Failed to restore session`과 (`404`|`Not Found`)가 함께 있을 때만 기록이 사라진 것으로 보고 id를 비워 한 번 새로 돈다.
 - 와이어는 claude `stream-json`과 같은 모양이라 `parser.parse_line`을 그대로 쓴다. 넘기기 전 도구 이름·입력 키를 claude 이름으로 바꾼다.
-- 항상 세션 전용 worktree에서 돈다(첫 쓰기 질문을 걸 훅이 없고, grok 대화는 처음 태어난 폴더에 묶인다).
+- 작업 폴더는 claude처럼 레포 폴더의 지금 브랜치다(LEADER-623). worktree는 집주인이 브랜치 칩에서 고를 때만 —
+  grok 대화는 처음 태어난 폴더에 묶이므로 대화가 생기기 전(새 대화)에만 고를 수 있다. 첫 쓰기 게이트를 걸 훅이 없어
+  strict 레포는 새 대화의 첫 턴 전에 worktree로 옮기고(못 만들면 멈춘다), worktree에서 태어난 세션은 폴더가 지워져도 그 브랜치로 다시 붙인다.
 - 샌드박스는 쓰지 않는다(UP-193 B). 대신 도구 줄을 보고 비밀 폴더·tf 상태 폴더 쓰기·셸 tf 지시면 그 턴을 끊는다(`gate.grok_cut`).
   끊기는 도구가 이미 돈 뒤일 수 있다 — 집주인이 알고 고른 한계다.
 - claude 세션과 같은 MCP·스킬을 준다(DV-618, 집주인 지시 LEADER-614 — "모든 agent는 접근 가능해야 한다"):
   매 턴 작업 폴더의 `.grok/config.toml`에 엔진 MCP 서버 둘(`[mcp_servers]` — 훅 API 값은 `${…}`로 env 이름만)을 쓰고,
   `.grok/skills/`에 그리핀 스킬을 symlink로 둔다. 둘 다 레포 `info/exclude`로 커밋에서 감춘다. 프로젝트 설정은 폴더 신뢰가 있어야
-  읽혀서 `--trust`로 띄운다(전용 worktree라 claude가 레포 `.mcp.json`을 읽는 것과 같은 수준).
+  읽혀서 `--trust`로 띄운다(claude가 레포 `.mcp.json`을 읽는 것과 같은 수준).
   `GROK_CONFIG`로는 못 넣는다(MCP가 허용 키에 없다). MCP 도구는 `use_tool`로 불리고, 넘기기 전 claude 이름(`mcp__서버__도구`)으로 바꾼다.
 - 워커 안내는 `--rules`로.
 """
@@ -47,7 +49,7 @@ GROK_NOTE = """## grok 세션에서 다른 점
 - 이 세션은 Claude Code가 아니라 grok으로 돈다. 위에 나온 `mcp__<서버>__<도구>` 도구(선택지·tf 창구)는 `use_tool`로 부른다 —
   tool_name은 `<서버>__<도구>`다(예: `moonlet__ask_choice`, `moonlet_tf__send`). 못 찾으면 `search_tool`로 찾아라.
 - 그리핀 스킬은 grok 스킬로 들어 있다(`.grok/skills/`, 엔진이 매 턴 둔다 — 고치거나 커밋하지 마라).
-- 이 세션은 처음부터 전용 worktree(브랜치 `moonlet/<세션 번호>`)에서 돈다. 작업 폴더를 옮기지 마라.
+- 이 대화는 처음 뜬 작업 폴더(레포 폴더의 지금 브랜치, 또는 집주인이 고른 worktree)에 묶여 있다. 작업 폴더를 옮기지 마라.
 - 엔진이 도구 호출을 지켜본다. 비밀 폴더 `~/srv/moonlet/secrets`를 건드리거나, tf 상태 폴더(`.taskforce`)에 쓰거나,
   셸로 `taskforce`·`tf`를 부르면 그 턴을 바로 끊는다. tf 일은 tf 창구 도구로 한다."""
 CONFIG_HEAD = "# Moonlet 세션 엔진이 매 턴 다시 쓴다(DV-618). 고치지 말고 커밋하지 마라.\n"
@@ -177,6 +179,24 @@ class GrokBackend:
         return resume_lost(stderr)
 
     # ── 한 턴 ──
+    async def _place(self, engine, s: dict) -> str:
+        """턴 전에 worktree를 붙여야 하나(LEADER-623). 기본은 claude처럼 레포 폴더의 지금 브랜치 — 붙이지 않는다("").
+        - "again": worktree에서 태어난 세션의 폴더가 없어짐(보관 때 지움 등) — 남긴 브랜치로 다시 붙인다(대화가 그 폴더에 묶여 있다).
+        - "strict": strict 레포의 새 대화 — 이 CLI에는 첫 쓰기 게이트가 없어, 대화가 태어나기 전에 worktree로."""
+        from ..runner import _git_out
+        if s["workspace"] == "folder":
+            return ""
+        if s["workspace"] == "worktree" and s["worktree_path"] and Path(s["worktree_path"]).is_dir():
+            return ""
+        if s["branch"]:  # branch 칸은 worktree를 만들 때만 적힌다
+            return "again"
+        if s["claude_session_id"]:  # 레포 폴더에서 태어난 대화는 그 폴더에서 계속
+            return ""
+        path = (engine.store.repo(s["repo_id"]) or {}).get("path", "")
+        if not path or not Path(path).is_dir():
+            return ""
+        return "strict" if await _git_out(path, "config", "ikran.policy") == "strict" else ""
+
     async def run_turn(self, engine, sid: int, prompt: str, files: list[Path]) -> None:
         from ..runner import FOLDER_NOTE, RECOVER_NOTE, REOPEN_NOTE, REOPENED, Turn
         s = engine._session(sid)
@@ -184,11 +204,12 @@ class GrokBackend:
         engine.turns[sid] = turn
         engine._state(sid, "running", turn.id)
         try:
-            if s["workspace"] != "folder" and not (s["workspace"] == "worktree" and s["worktree_path"] and Path(s["worktree_path"]).is_dir()):
-                await engine._make_worktree(sid, turn.id, always=self.label)
+            place = await self._place(engine, s)
+            if place:
+                await engine._make_worktree(sid, turn.id, always=self.label if place == "strict" else "")
                 s = engine._session(sid)
-                if s["workspace"] not in ("worktree", "folder"):  # main으로 물러나지 않는다 — 묻지 않고 main을 고치게 되므로
-                    engine._end(turn, {"status": "error", "error": f"{self.who[2]} worktree에서만 돌아요. worktree를 만들지 못해 멈췄어요"})
+                if place == "strict" and s["workspace"] != "worktree":  # strict 레포는 레포 폴더에 바로 쓰지 않는다
+                    engine._end(turn, {"status": "error", "error": "항상 worktree(strict) 레포인데 worktree를 만들지 못해 멈췄어요"})
                     return
             recover = s["recover_pending"]
             if recover == REOPENED:

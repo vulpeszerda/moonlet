@@ -327,7 +327,7 @@ def test_live_agent_sends_to_tf_and_asks_choice(cfg, tmp_path, backend):
         assert [c for c in tf_calls(tmp_path) if "send" in c], "tf send가 가짜 tf에 닿지 않았다"
         assert [e for e in ev if e["kind"] == "tf_ticket"]
         assert "배" in [e["data"]["text"] for e in ev if e["kind"] == "text"][-1]
-        assert subprocess.run(["git", "-C", eng.session(sid)["session"]["worktree_path"], "status", "--porcelain"],
+        assert subprocess.run(["git", "-C", eng.engine.workdir(eng.engine.store.session(sid)), "status", "--porcelain"],  # 레포 폴더(LEADER-623)
                               capture_output=True, text=True).stdout == ""
     finally:
         eng.stop()

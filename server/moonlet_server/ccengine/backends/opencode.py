@@ -1,6 +1,6 @@
 """opencode backend: OpenCode CLI(오픈소스 코딩 에이전트)를 OpenRouter 모델로 한 턴씩 헤드리스로 돈다(UP-197, DV-470).
 
-grok backend와 같은 틀이라 그것을 물려받는다(한 턴 흐름·세션 전용 worktree·이어 하기·뒤 그물). 다른 것만 여기 둔다.
+grok backend와 같은 틀이라 그것을 물려받는다(한 턴 흐름·작업 폴더 정하기·이어 하기·뒤 그물). 다른 것만 여기 둔다.
 - 띄우기: `opencode run --format json -m openrouter/<모델> [--session <ses_…>] <글>`. stdin은 닫는다.
   opencode는 cwd가 아니라 `PWD`를 작업 폴더로 본다 — env `PWD`를 worktree로 맞춘다(DV-470 실측: 안 맞추면 엔진 폴더에 쓴다).
 - 설정은 env `OPENCODE_CONFIG_CONTENT` 하나로 준다. 키는 `{file:<openrouter_key_file>}`로 경로만 가리킨다(엔진은 키를 읽지 않는다).
@@ -37,7 +37,7 @@ OPENCODE_NOTE = """## OpenCode 세션에서 다른 점
 - 이 세션은 Claude Code가 아니라 OpenCode(OpenRouter 모델)로 돈다. 위에 나온 `mcp__<서버>__<도구>` 도구(선택지·tf 창구)는
   이 세션에서 `<서버>_<도구>` 이름이다(예: `moonlet_ask_choice`, `moonlet_tf_send`).
 - 그리핀 스킬은 OpenCode 스킬로 들어 있다(`skill` 도구).
-- 이 세션은 처음부터 전용 worktree(브랜치 `moonlet/<세션 번호>`)에서 돈다. 작업 폴더를 옮기지 마라.
+- 이 대화는 처음 뜬 작업 폴더(레포 폴더의 지금 브랜치, 또는 집주인이 고른 worktree)에 묶여 있다. 작업 폴더를 옮기지 마라.
 - 레포 밖 폴더는 올린 파일·보낸 파일·스킬 폴더만 열린다. 비밀 폴더 `~/srv/moonlet/secrets`는 막혀 있고,
   건드리거나 tf 상태 폴더(`.taskforce`)에 쓰거나 셸로 `taskforce`·`tf`를 부르면 엔진이 그 턴을 바로 끊는다. tf 일은 tf 창구 도구로 한다."""
 ENGINE_SERVERS = ("moonlet_tf", "moonlet")  # 긴 이름 먼저 — `moonlet_tf_send`가 `moonlet` + `tf_send`로 읽히지 않게

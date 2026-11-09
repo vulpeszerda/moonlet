@@ -58,7 +58,7 @@ class SessionIn(BaseModel):
     tf_root: str | None = Field(default=None, max_length=40)  # tf 티켓에서 이어 얘기하기(AR-32 4.6)
     backend: str = Field(default="claude", max_length=20)
     system_prompt: str | None = Field(default=None, max_length=20000)
-    worktree: bool = False  # 새 대화 화면 브랜치 칩의 [새 worktree에서 시작](DV-608) — Claude Code만
+    worktree: bool = False  # 새 대화 화면 브랜치 칩의 [새 worktree에서 시작](DV-608) — 에이전트 세션(LEADER-623)
 
 
 class GitOpIn(BaseModel):
