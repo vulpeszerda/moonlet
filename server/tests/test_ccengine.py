@@ -295,6 +295,19 @@ def test_backends_seam(eng, repo, tmp_path):
     assert eng.get("/v1/sessions", params={"backend": "openrouter"}) == []
 
 
+def test_sessions_offset_and_repo(eng, repo):
+    """AR-41 A: 200개 너머는 offset으로 이어 받는다 · repo_id로 그 레포만(세션 목록 이어 받기)."""
+    other = eng.engine.store.add_repo("다른 레포", str(repo["path"]) + "-other")
+    mine = [eng.engine.store.add_session(repo["id"], f"세션 {i}", None, None)["id"] for i in range(5)]
+    theirs = eng.engine.store.add_session(other["id"], "남의 세션", None, None)["id"]
+    every = [x["id"] for x in eng.get("/v1/sessions", params={"limit": 200})]
+    head = [x["id"] for x in eng.get("/v1/sessions", params={"limit": 2})]
+    rest = [x["id"] for x in eng.get("/v1/sessions", params={"limit": 200, "offset": 2})]
+    assert head + rest == every and len(every) == 6
+    in_repo = [x["id"] for x in eng.get("/v1/sessions", params={"repo_id": repo["id"], "limit": 200})]
+    assert set(in_repo) == set(mine) and theirs not in in_repo
+
+
 def test_store_migrates_existing_db_with_new_empty_table(tmp_path):
     """운영 DB(user_version 2)에 새 빈 표만 더한다 — 기존 세션 줄은 그대로이고 claude로 읽힌다(UP-76)."""
     import sqlite3

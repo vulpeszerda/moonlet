@@ -342,13 +342,13 @@ def repos_home(ctx: UiContext) -> dict:
         MENU_TITLE,
         quota_line(claude_quota.quota_lines([], usage=claude_quota.oauth_usage())),
         waiting and section(f"답을 기다려요 · {len(waiting)}"),
-        waiting and list_group(*waiting[:INBOX_ROWS]),
+        waiting and list_group(*waiting[:INBOX_ROWS], key="waiting"),
         # 렌더러 20 앱은 route가 있는 open_menu를 그리핀 스택에 쌓는다 — 뒤로 가면 이 목록으로(LEADER-594). 19 이하는 tf 탭으로.
         len(waiting) > INBOX_ROWS and button(f"tf에서 모두 보기({len(waiting)})",
                                              open_menu("tf", "tf") if ctx.client_version >= STACK_RENDERER else open_menu("tf"), variant="text"),
-        (chats or scheduled is not None) and list_group(*[chat_row(b, open_) for b in chats], schedules_row(scheduled)),
+        (chats or scheduled is not None) and list_group(*[chat_row(b, open_) for b in chats], schedules_row(scheduled), key="chats"),
         section("레포"),
-        items and list_group(*[repo_row(r, by_repo[r["id"]], closed_by[r["id"]]) for r in items]),
+        items and list_group(*[keyed(repo_row(r, by_repo[r["id"]], closed_by[r["id"]]), f"r:{r['id']}") for r in items], key="repos"),
         not items and empty_state("folder", "세션을 열 레포를 먼저 등록해 주세요",
                                   button=button("레포 추가", navigate("admin.cc/repos"), icon="add")),
         text("레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 첫 파일 쓰기 때 worktree·main을 물어요.",
@@ -437,6 +437,7 @@ def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
         swipe=swipe_archive(s),
         filter=session_filter(s),
         search_key=str(s["id"]),  # 대화 내용 찾기(렌더러 16, DV-577)가 이 줄을 가리키는 이름
+        key=f"s:{s['id']}",  # 부분 갱신(AR-41): 다른 세션이 돌아도 이 줄은 same
     )
 
 
@@ -490,7 +491,7 @@ def chat_sessions(ctx: UiContext, b: str) -> dict:
     return screen(
         meta["label"],
         section("열린 대화"),
-        open_ and list_group(*[session_row(s, ctx.client_version) for s in open_]),
+        open_ and list_group(*[session_row(s, ctx.client_version) for s in open_], key="open"),
         not open_ and empty_state("chat", "열린 대화가 없어요"),
         actions=list_actions(backend=b),
         fab=button("새 대화", navigate("admin.cc/new", b=b), icon="add"),  # 떠 있는 [+ 새 대화](DV-570)
@@ -518,7 +519,7 @@ def repo_sessions(ctx: UiContext) -> dict:
     return screen(
         repo["name"],
         section("열린 세션"),
-        open_ and list_group(*[session_row(s, ctx.client_version) for s in open_]),
+        open_ and list_group(*[session_row(s, ctx.client_version) for s in open_], key="open"),
         not open_ and empty_state("terminal", "열린 세션이 없어요"),
         actions=list_actions(rid, schedules=scheduled is not None),
         # 떠 있는 [+ 새 세션](DV-570): 맨 위 버튼 대신 — 목록을 내려도 보이고, 같은 일을 하는 버튼을 두 곳에 두지 않는다
@@ -543,7 +544,7 @@ def archive(ctx: UiContext) -> dict:
         "보관함",
         text("보관한 세션의 대화는 그대로 남아 있어요. 열어서 보거나 [다시 시작]으로 이어 가요.",
              style="body_small", color="text_muted"),
-        closed and list_group(*[session_row(s, ctx.client_version) for s in closed]),
+        closed and list_group(*[session_row(s, ctx.client_version) for s in closed], key="archive"),
         not closed and empty_state("archive", "보관한 세션이 없어요"),
         search=SEARCH,  # 보관함은 200개까지 쌓여 찾기가 가장 쓸모 있다(DV-570)
         topics=[TOPIC],
@@ -1667,10 +1668,16 @@ def only_copyable_code(answer: str) -> bool:
     return code_copy_text(lines[0].strip()[3:].strip(), code) is not None
 
 
+def keyed(node, key: str):
+    """노드에 key(설계 AR-41 — 화면 안에서 겹치지 않는, 데이터에서 나온 이름)를 단다. 없는 노드(None·False·[])는 그대로."""
+    return {**node, "key": key} if node else node
+
+
 def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: dict | None = None) -> list[dict]:
     """렌더러 12 지난 대화(옛것 위) → 노드. 순수 함수.
     이름 줄 없이 자리·바탕으로 말한 사람을 가른다(내 말 = 오른쪽 어두운 말풍선, Claude = 바탕 없는 본문).
-    도구 실행은 이어진 것끼리 접힌 한 줄, 내 말 앞에는 시각 구분선(30분 넘게 벌어졌거나 날이 바뀌면), Claude 답 묶음 끝에 [복사]."""
+    도구 실행은 이어진 것끼리 접힌 한 줄, 내 말 앞에는 시각 구분선(30분 넘게 벌어졌거나 날이 바뀌면), Claude 답 묶음 끝에 [복사].
+    노드마다 key는 엔진 이벤트 번호에서(ev:<seq> · tools:<첫 seq> · time:<seq> · copy:<seq> · model:<seq>, AR-41) — 같은 이벤트는 늘 같은 key."""
     out: list[dict] = []
     pending: list[dict] = []  # 접기 전 이어진 도구 이벤트
     answer: list[str] = []  # 지금 Claude 답 묶음의 글(복사할 것)
@@ -1678,17 +1685,17 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
 
     def flush_tools():
         if pending:
-            out.append(tool_group(pending, link))
+            out.append(keyed(tool_group(pending, link), f"tools:{pending[0].get('seq')}"))
             pending.clear()
 
-    def flush_answer(show: bool = True):
+    def flush_answer(seq=None, show: bool = True):
         """[복사]는 끝난 턴의 답에만 — 아직 도는 턴은 답이 다 오지 않았다. 코드 블록 하나뿐인 답은 블록 안 [코드 복사]로 충분."""
         if answer and show and not only_copyable_code(joined := "\n\n".join(answer)):
-            out.append(answer_tools(joined))
+            out.append(keyed(answer_tools(joined), f"copy:{seq}"))
         answer.clear()
 
     for ev in events:
-        kind, d, at = ev.get("kind"), ev.get("data") or {}, ev.get("at")
+        kind, d, at, seq = ev.get("kind"), ev.get("data") or {}, ev.get("at"), ev.get("seq")
         if kind in ("tool", "tool_result"):
             pending.append(ev)
             continue
@@ -1697,23 +1704,23 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
             flush_answer(show=False)  # 끝난 턴은 turn_end에서 이미 붙였다
             if at and (last_at is None or at - last_at > GAP_SECONDS
                        or datetime.fromtimestamp(at).date() != datetime.fromtimestamp(last_at).date()):
-                out.append(time_divider(at, now))
+                out.append(keyed(time_divider(at, now), f"time:{seq}"))
             files = [_attachment(f, link, url) for f in d.get("files") or [] if f.get("path")]
-            out.append(user_bubble(d.get("text"), files, dark=True))
+            out.append(keyed(user_bubble(d.get("text"), files, dark=True), f"ev:{seq}"))
         elif kind == "text":
             if d.get("model") and not answer:  # OpenRouter: 답마다 맨 위에 그 답을 한 모델 이름(AR-33 4.8)
-                out.append(text(short_model(d["model"]), style="label_medium", color="text_muted"))
-            out.append(link_tickets(_answer(d.get("text", ""), True, True), tf))
+                out.append(keyed(text(short_model(d["model"]), style="label_medium", color="text_muted"), f"model:{seq}"))
+            out.append(keyed(link_tickets(_answer(d.get("text", ""), True, True), tf), f"ev:{seq}"))
             if d.get("text", "").strip():
                 answer.append(d["text"].strip())
         elif kind == "turn_end" and d.get("status") == "error":
-            flush_answer()
-            out.append(error_line(d.get("error") or d.get("result") or "턴이 실패했어요"))
+            flush_answer(seq)
+            out.append(keyed(error_line(d.get("error") or d.get("result") or "턴이 실패했어요"), f"ev:{seq}"))
         else:
             if kind == "turn_end":
-                flush_answer()
+                flush_answer(seq)
             if node := event_node(ev, link, tf=tf):
-                out.append(node)
+                out.append(keyed(node, f"ev:{seq}"))
         if at:
             last_at = at
     flush_tools()
@@ -1952,7 +1959,10 @@ def session_screen(ctx: UiContext) -> dict:
         history = chat(events, link, url, tf=tf_info)
         # OpenRouter 모델 이름은 입력창 칩에 있으니 부제는 비용까지 잘리지 않게 상태 · 세션 비용만
         extra["subtitle"] = " · ".join(x for x in (label, chat_usage(s) if chat_s else place) if x)
-        body = [closed and archived_card(), chip, more, *history, *live_now(live), *ask_cards, band]
+        # 대화 밖 줄도 자리 이름 key(AR-41) — 지금 턴 줄은 순서 번호, 질문 카드는 질문 id
+        body = [keyed(closed and archived_card(), "archived"), keyed(chip, "chip"), keyed(more, "more"), *history,
+                *[keyed(n, f"live:{i}") for i, n in enumerate(live_now(live))],
+                *[keyed(c, f"ask:{a['id']}") for a, c in zip(asks, ask_cards)], keyed(band, "band")]
     elif v >= CHAT_RENDERER:
         rich = v >= RICH_RENDERER
         history = conversation(events, link, spans=True, rich=rich, tf=tf_info)
@@ -1984,7 +1994,7 @@ def session_screen(ctx: UiContext) -> dict:
     # 답 끝(백그라운드 작업만 남음)인 Claude Code 턴에 쓴 글은 줄 서지 않고 바로 간다(AR-35 4.4)
     queues = stoppable and not (claude_s and live and live.get("answered"))
     if v12:
-        empty_node = empty and greeting(SHELL_HINT if shell_s else "무엇을 할까요?", place or None)
+        empty_node = keyed(empty and greeting(SHELL_HINT if shell_s else "무엇을 할까요?", place or None), "empty")
         hint = ARCHIVED_HINT if closed else ASK_HINT if asks else None
         box = composer(
             "msg", call("send"), disabled=closed, hint=hint, style="card",

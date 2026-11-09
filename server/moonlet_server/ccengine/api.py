@@ -266,9 +266,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         return b.search(eng(request), q, max(1, min(limit, 100)))
 
     @app.get("/v1/sessions")
-    def sessions(request: Request, status: str | None = None, limit: int = 50, backend: str | None = None):
+    def sessions(request: Request, status: str | None = None, limit: int = 50, backend: str | None = None, offset: int = 0,
+                 repo_id: int | None = None):
+        """최근 것부터. offset만큼 건너뛰고 limit(200까지)개 — 200개 너머는 offset으로 이어 받는다(AR-41 A). repo_id로 그 레포만."""
         e = eng(request)
-        return [e.summary(s) for s in e.store.sessions(status, max(1, min(limit, 200)), backend)]
+        return [e.summary(s) for s in e.store.sessions(status, max(1, min(limit, 200)), backend, max(0, offset), repo_id)]
 
     @app.post("/v1/search")
     def search(request: Request, body: SearchIn):

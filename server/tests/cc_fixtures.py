@@ -360,9 +360,11 @@ class FakeEngine:
     def delete_repo(self, repo_id):
         self._go("delete_repo", repo_id)
 
-    def sessions(self, status=None, limit=50):
+    def sessions(self, status=None, limit=50, repo_id=None, backend=None):
         self._go("sessions", status)
         rows = [s for s in [*SESSIONS, CHAT_SESSION] if status is None or (s["status"] == "closed") == (status == "closed")]
+        rows = [s for s in rows if (repo_id is None or s["repo_id"] == repo_id)
+                and (backend is None or (s.get("backend") or "claude") == backend)]
         return rows[:limit]
 
     def backends(self):

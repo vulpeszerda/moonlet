@@ -216,7 +216,8 @@ class Store:
     def session(self, sid: int) -> dict | None:
         return _row(self._q(f"{_SESSION_SELECT} WHERE s.id=?", (sid,)).fetchone())
 
-    def sessions(self, status: str | None, limit: int, backend: str | None = None) -> list[dict]:
+    def sessions(self, status: str | None, limit: int, backend: str | None = None, offset: int = 0,
+                 repo_id: int | None = None) -> list[dict]:
         conds, args = [], []
         if status == "open":
             conds.append("s.status!='closed'")
@@ -225,8 +226,12 @@ class Store:
         if backend:
             conds.append("COALESCE(b.backend, 'claude')=?")
             args.append(backend)
+        if repo_id is not None:
+            conds.append("s.repo_id=?")
+            args.append(repo_id)
         where = f"WHERE {' AND '.join(conds)}" if conds else ""
-        rows = self._q(f"{_SESSION_SELECT} {where} ORDER BY s.updated_at DESC, s.id DESC LIMIT ?", (*args, limit))
+        rows = self._q(f"{_SESSION_SELECT} {where} ORDER BY s.updated_at DESC, s.id DESC LIMIT ? OFFSET ?",
+                       (*args, limit, offset))
         return [dict(r) for r in rows.fetchall()]
 
     def set_system_prompt(self, sid: int, text: str | None) -> None:
