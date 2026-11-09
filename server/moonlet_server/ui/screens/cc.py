@@ -981,8 +981,12 @@ def new_tools(ctx: UiContext, repo: dict, d: dict, in_repo: list[dict]) -> list[
     """새 대화 입력창 아랫줄 칩 — 대화 화면과 같은 칩을 첫 메시지 전에(DV-608). 고른 값은 첫 메시지에 바로 실린다."""
     b = next((x for x in in_repo if x["name"] == d["b"]), {"name": d["b"]})
     choices = model_choices(b)
-    model = choices and button(model_chip_label(d, choices), model_sheet(d, choices, act="draft", note="첫 메시지부터 이 모델로 해요."),
-                               variant="tonal")
+    if d["b"] == "opencode":  # OpenRouter 모델은 수백 개라 대화 화면처럼 찾기가 있는 고르기 화면으로(DV-614) — 고른 것은 draft에
+        model = button(short_model(d["model"]) if d["model"] else "기본 모델",
+                       navigate("admin.cc/models", b="opencode", r=repo["id"], **({"m": d["model"]} if d["model"] else {})), variant="tonal")
+    else:
+        model = choices and button(model_chip_label(d, choices), model_sheet(d, choices, act="draft", note="첫 메시지부터 이 모델로 해요."),
+                                   variant="tonal")
     branch = None
     with contextlib.suppress(EngineOff, EngineError):
         g = _engine(ctx).repo_git(repo["id"])
@@ -2145,7 +2149,8 @@ def models_screen(ctx: UiContext) -> dict:
         found and list_group(*[model_item(m, current) for m in found]),
         not found and empty_state("search", "찾은 모델이 없어요" if data.get("catalog") else "모델 목록을 아직 받지 못했어요"),
         len(found) >= MODEL_LIMIT and text(f"앞 {MODEL_LIMIT}개만 보여요 · 더 좁혀 찾아 주세요", style="label_small", color="text_muted"),
-        text("‘이미지’가 붙은 모델만 사진을 봐요. 고르면 다음 턴부터 바뀌어요.", style="body_small", color="text_muted"),
+        text("‘이미지’가 붙은 모델만 사진을 봐요. " + ("고르면 첫 메시지부터 이 모델로 해요." if ctx.params.get("r") else "고르면 다음 턴부터 바뀌어요."),
+             style="body_small", color="text_muted"),
         topics=[TOPIC],
     )
 
@@ -2169,6 +2174,15 @@ def pick_model(ctx: UiContext):
         _call(_engine(ctx).set_options, sid, {"model": model})
         ctx.invalidate(session_topic(sid))
         return [back(), toast(f"다음 턴부터 {short_model(model)}(으)로 해요")]
+    if ctx.params.get("r"):  # 레포의 새 세션(OpenCode, DV-614): 첫 메시지 전에 고른 것으로 두고, 쓰던 글은 그대로 새 세션 화면으로 돌아간다
+        try:
+            rid = int(ctx.params["r"])
+        except ValueError:
+            raise UiError("레포를 골라 주세요") from None
+        d = _DRAFTS.setdefault((ctx.user.id, rid), {"b": ctx.params.get("b") or "opencode", "model": "", "effort": "", "wt": False})
+        d.update(model=model, at=time.time())
+        ctx.invalidate(TOPIC)
+        return [back(), toast(f"첫 메시지부터 {short_model(model)}(으)로 해요")]
     # 새 대화: 모델 고르기 → 새 대화 화면을 빼고, 고른 모델로 새 대화 화면을 다시 연다
     return [back(), back(), navigate("admin.cc/new", b=ctx.params.get("b") or "openrouter", m=model)]
 

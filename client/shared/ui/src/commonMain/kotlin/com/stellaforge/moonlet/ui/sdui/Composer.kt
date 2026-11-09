@@ -443,7 +443,7 @@ private val ButtonSize = 40.dp
  * - 높이는 접힌 줄 높이에서 "입력 칸 + 아랫줄"까지 이어서 바뀐다. 도구 줄은 넘치는 부분이 카드 모양에 잘린다.
  */
 @Composable
-private fun OpenLayout(
+internal fun OpenLayout(
     open: Float,
     hasPlus: Boolean,
     field: @Composable () -> Unit,
@@ -459,7 +459,9 @@ private fun OpenLayout(
     val plusSlot = if (hasPlus) btn + gap else 0
     val left = mix((if (hasPlus) plusSlot else gap) + inset, gap, open)
     val right = mix(inset + gap + btn, gap, open)
-    val text = fieldM.first().measure(constraints.copy(minWidth = 0, maxWidth = (w - left - right).coerceAtLeast(0), minHeight = 0))
+    // 입력 칸은 남은 폭을 다 쓴다 — 글 폭만큼만 재면 빈 칸은 안내 글 폭만 길게 눌러 붙여넣기가 된다(DV-614).
+    val fieldW = (w - left - right).coerceAtLeast(0)
+    val text = fieldM.first().measure(constraints.copy(minWidth = fieldW, maxWidth = fieldW, minHeight = 0))
     val row = maxOf(text.height, btn)
     val height = mix(row, text.height + btn, open)
     val buttonY = mix((row - btn) / 2, text.height, open)

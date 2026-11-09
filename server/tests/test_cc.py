@@ -850,6 +850,15 @@ def test_new_chat_chips_before_first_message(client):
     assert ("create_session", 1, "g", [], {"backend": "grok", "worktree": True}) in fake.calls
     action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "bash"})
     assert "새 worktree에서 시작" not in [i["headline"] for i in _sheet_items(new()["composer"]["tools"][0]["action"])]
+    # OpenCode는 대화 화면처럼 찾기가 있는 모델 고르기 화면 — 첫 메시지 전에 고른 모델이 첫 턴에 실린다(DV-614)
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "opencode"})
+    chip = new()["composer"]["tools"][0]
+    assert chip["label"] == "기본 모델" and chip["action"]["params"] == {"b": "opencode", "r": "1"}
+    picked = action(client, owner, "admin.cc/models", "pick", params={"b": "opencode", "r": "1"}, args={"model": "qwen/qwen3-coder"}).json()["effects"]
+    assert picked[0] == {"type": "back"} and len(picked) == 2  # 새 세션 화면으로 돌아가 쓰던 글을 그대로 둔다
+    assert new()["composer"]["tools"][0]["label"] == "qwen3-coder"
+    action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "z", "backend": "opencode"})
+    assert ("create_session", 1, "z", [], {"backend": "opencode", "model": "qwen/qwen3-coder"}) in fake.calls
     action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "grok"})
     fake.git_ = {"git": False}
     assert new()["composer"].get("tools") is None

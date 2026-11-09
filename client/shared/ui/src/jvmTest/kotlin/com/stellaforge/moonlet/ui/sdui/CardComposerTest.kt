@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Text
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateMapOf
@@ -17,6 +20,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.settings.ThemeMode
@@ -238,6 +242,33 @@ class CardComposerTest {
             assertTrue(sent.isEmpty(), "끝까지 민 뒤에도 보내기 앞 8dp는 비어 있다")
             tap(sendStart - 8 - 4, buttonY)
             assertEquals(listOf("branch"), sent)
+        }
+    }
+
+    @Test
+    fun fieldTakesWholeWidthEvenWhenEmpty() {
+        // DV-614: 입력 칸은 비어 있어도 [+]·보내기 사이(접힘)·카드 폭(펼침)을 다 차지한다 — 길게 눌러 붙여넣기는 칸 안에서만 받으니,
+        // 전에는 칸을 글 폭으로 재서 빈 칸은 안내 글 폭(왼쪽 앞부분)만 반응했다. 카드 안쪽 폭 W에서 접힘 = W - (40+8+4) - (4+8+40), 펼침 = W - 8 - 8.
+        val inner = 300
+        for ((open, want) in listOf(0f to inner - 52 - 52, 1f to inner - 16)) {
+            var width = -1
+            val scene = ImageComposeScene(inner, 200, Density(1f)) {
+                OpenLayout(
+                    open = open, hasPlus = true,
+                    field = {
+                        BasicTextField("", {}, Modifier.onSizeChanged { width = it.width }, decorationBox = { inner ->
+                            Box { Text("메시지를 대기열에 추가…"); inner() }
+                        })
+                    },
+                    tools = {}, plus = { Box(Modifier.size(40.dp)) }, action = { Box(Modifier.size(40.dp)) },
+                )
+            }
+            try {
+                frames(scene)
+                assertEquals(want, width, "open=$open")
+            } finally {
+                scene.close()
+            }
         }
     }
 
