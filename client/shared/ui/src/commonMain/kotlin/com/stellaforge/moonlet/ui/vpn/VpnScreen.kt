@@ -64,10 +64,6 @@ internal class VpnViewModel(private val vpn: VpnManager) : ScreenViewModel() {
     var notice by mutableStateOf<String?>(null)
         private set
 
-    init {
-        if (vpn.supported) load()
-    }
-
     fun load() = launch { vpn.refresh() }
 
     fun toggle() = launch {
@@ -96,7 +92,7 @@ internal class VpnViewModel(private val vpn: VpnManager) : ScreenViewModel() {
 internal fun VpnScreen(core: MoonletCore) {
     val vpn = core.vpn
     if (!vpn.supported) {
-        ScreenScaffold("VPN", loading = false, error = null, onRefresh = {}) {
+        ScreenScaffold("VPN", loading = false, error = null) {
             Text(
                 "이 기기에서는 아직 VPN을 쓸 수 없어요. 지금은 Android 앱에서만 지원해요.",
                 Modifier.padding(ScreenContentPadding),
@@ -107,6 +103,8 @@ internal fun VpnScreen(core: MoonletCore) {
     }
 
     val vm = viewModel { VpnViewModel(vpn) }
+    // 열 때마다 위치 목록을 새로 받는다(연결 상태는 늘 실시간) — 새로고침 버튼이 없다(LEADER-600).
+    LaunchedEffect(vm) { vm.load() }
     val status by vpn.status.collectAsState()
     val profile by vpn.profile.collectAsState()
     val selectedId by vpn.selectedNodeId.collectAsState()
@@ -114,7 +112,7 @@ internal fun VpnScreen(core: MoonletCore) {
     val nodes = profile?.nodes.orEmpty()
     val selected = nodes.firstOrNull { it.id == selectedId } ?: nodes.firstOrNull { it.online }
 
-    ScreenScaffold("VPN", vm.loading, vm.error ?: (status as? VpnStatus.Failed)?.message, onRefresh = vm::load) {
+    ScreenScaffold("VPN", vm.loading, vm.error ?: (status as? VpnStatus.Failed)?.message) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = ScreenContentPadding) {
             item {
                 Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {

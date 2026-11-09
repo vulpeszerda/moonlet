@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,10 +49,6 @@ internal class RolesViewModel(
     var permissions by mutableStateOf<List<Permission>>(emptyList())
         private set
 
-    init {
-        load()
-    }
-
     fun load() = launch {
         permissions = repo.permissions()
         roles = repo.roles()
@@ -81,13 +78,14 @@ internal class RolesViewModel(
 @Composable
 internal fun RolesScreen(core: MoonletCore) {
     val vm = viewModel { RolesViewModel(core.admin, core.session) }
+    // 열 때마다 새로 받는다 — 새로고침 버튼이 없다(LEADER-600).
+    LaunchedEffect(vm) { vm.load() }
     var creating by remember { mutableStateOf(false) }
 
     ScreenScaffold(
         title = "역할과 권한",
         loading = vm.loading,
         error = vm.error,
-        onRefresh = vm::load,
         actions = { IconButton(onClick = { creating = true }) { Icon(MoonletIcons.Add, contentDescription = "역할 추가") } },
     ) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = ScreenContentPadding) {

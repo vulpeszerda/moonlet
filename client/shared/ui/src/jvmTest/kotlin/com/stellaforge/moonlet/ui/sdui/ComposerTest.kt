@@ -97,7 +97,7 @@ class ComposerTest {
                     Box(Modifier.fillMaxWidth().height(viewport().dp).background(MoonletTheme.colors.bg)) {
                         val s = screen()
                         if (enterToSend) {
-                            ServerScreenContent(s, s.title, scope, listState, loading = false, error = null, onRefresh = {}, onBack = {})
+                            ServerScreenContent(s, s.title, scope, listState, loading = false, error = null, onBack = {})
                         } else {
                             ScreenComposer(s.composer!!, scope, enterToSend = false)
                         }
@@ -207,7 +207,7 @@ class ComposerTest {
                 MoonletTheme(ThemeMode.LIGHT) {
                     PhoneFrame(topBar = {}, bottomBar = { Box(Modifier.fillMaxWidth().height(BAR.dp)) }, keyboardUp = keyboardUp) {
                         val s = session(lines = 40)
-                        ServerScreenContent(s, s.title, scope, LazyListState(), loading = false, error = null, onRefresh = {}, onBack = {})
+                        ServerScreenContent(s, s.title, scope, LazyListState(), loading = false, error = null, onBack = {})
                     }
                 }
             }
@@ -243,7 +243,7 @@ class ComposerTest {
                                chrome = chrome, keyboardUp = false) {
                         CompositionLocalProvider(LocalChromeVisibility provides chrome) {
                             val s = if (chat) session(lines = 40) else session(lines = 40).copy(composer = null)
-                            ServerScreenContent(s, s.title, scope, LazyListState(), loading = false, error = null, onRefresh = {}, onBack = {})
+                            ServerScreenContent(s, s.title, scope, LazyListState(), loading = false, error = null, onBack = {})
                         }
                     }
                 }
@@ -286,7 +286,7 @@ class ComposerTest {
                         // 실제 앱(PhoneShell)처럼 상단 바는 화면 틀 한 곳 — 화면이 제목만 올린다.
                         CompositionLocalProvider(LocalChromeVisibility provides chrome, LocalTopBar provides topBar) {
                             val s = session(lines = 40)
-                            ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onRefresh = {}, onBack = {})
+                            ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onBack = {})
                         }
                     }
                 }

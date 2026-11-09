@@ -96,7 +96,7 @@ class KeyboardInsetTest {
                         Box(Modifier.windowInsetsPadding(keyboardInsets)) {
                             PhoneFrame(topBar = { MoonletTopBar(topBar) }, bottomBar = { Box(Modifier.fillMaxWidth().height(BAR.dp)) }, chrome = chrome) {
                                 CompositionLocalProvider(LocalChromeVisibility provides chrome, LocalTopBar provides topBar) {
-                                    ServerScreenContent(screen, screen.title, scope, LazyListState(), loading = false, error = null, onRefresh = {}, onBack = {})
+                                    ServerScreenContent(screen, screen.title, scope, LazyListState(), loading = false, error = null, onBack = {})
                                 }
                             }
                         }

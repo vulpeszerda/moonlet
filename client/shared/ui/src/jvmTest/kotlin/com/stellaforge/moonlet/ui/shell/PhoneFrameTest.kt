@@ -65,7 +65,7 @@ class PhoneFrameTest {
         // 목록을 끝까지 내려도 마지막 줄이 탭 바(y 564부터)에 가리지 않는다.
         var last: Rect? = null
         render(ThemeMode.LIGHT) {
-            ScreenScaffold("할 일", loading = false, error = null, onRefresh = {}) {
+            ScreenScaffold("할 일", loading = false, error = null) {
                 LazyColumn(Modifier.fillMaxSize(), state = remember { LazyListState(99) }, contentPadding = ScreenContentPadding) {
                     items(40) { i ->
                         val mark = if (i == 39) Modifier.onGloballyPositioned { last = it.boundsInRoot() } else Modifier
@@ -97,7 +97,7 @@ class PhoneFrameTest {
         // 화면(ScreenScaffold)이 올린 바탕이 상단 바까지 가서, 맨 위에서는 바와 본문이 한 면이다.
         val c = LightMoonletColors
         val image = render(ThemeMode.LIGHT) {
-            ScreenScaffold("홈", loading = false, error = null, onRefresh = {}, background = c.bgGrouped) {}
+            ScreenScaffold("홈", loading = false, error = null, background = c.bgGrouped) {}
         }
         assertNear(c.bgGrouped.toArgb(), image.pixel(200, 10), "상단 바")
         assertEquals(c.bgGrouped.toArgb(), image.pixel(200, 300), "본문")

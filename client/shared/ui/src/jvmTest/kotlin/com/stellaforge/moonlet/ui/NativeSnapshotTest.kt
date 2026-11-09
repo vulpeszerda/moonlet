@@ -86,7 +86,7 @@ class NativeSnapshotTest {
             },
             // 구성원(#191): 집주인·나(편집 불가)·초대됨·비활성 줄.
             "native-members" to {
-                MembersContent(members, meId = me.user.id, loading = false, error = null, onRefresh = {}, onInvite = {}, onEdit = {})
+                MembersContent(members, meId = me.user.id, loading = false, error = null, onInvite = {}, onEdit = {})
             },
             "native-messages" to {
                 // 앱에서는 ScreenScaffold가 주는 좌우 여백 안에 그려진다(위아래 여백은 목록 안쪽, #172).
@@ -101,7 +101,7 @@ class NativeSnapshotTest {
             // 전체메뉴 > Claude의 남은 사용량(LEADER-402): 여유·주의·한도 세 색. 글·톤은 서버(claude_quota)가 준다.
             // 앱처럼 회색 바탕(bg_grouped) 위 흰 카드로 그린다(#204).
             "native-claude-quota" to {
-                ScreenScaffold("Claude", loading = false, error = null, onRefresh = {}, background = MoonletTheme.colors.bgGrouped) {
+                ScreenScaffold("Claude", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
                     Column(Modifier.padding(ScreenContentPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         QuotaCard(ClaudeQuota(listOf(
                             ClaudeQuotaLine("five_hour", "5시간 세션 34% 남음 · 15:20에 초기화", "human", 34),
@@ -121,7 +121,7 @@ class NativeSnapshotTest {
             },
             // Claude 로그아웃 상태: 상태 카드(오류 글) + 로그인 안내(#207 — 한글은 띄어쓰기에서만 줄바꿈).
             "native-claude-login" to {
-                ScreenScaffold("Claude", loading = false, error = null, onRefresh = {}, background = MoonletTheme.colors.bgGrouped) {
+                ScreenScaffold("Claude", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
                     ClaudeContent(
                         status = ClaudeAuthStatus(loggedIn = false, error = "상태를 읽지 못했습니다 (exit 1)"),
                         notice = null, busy = false, onStart = {}, onOpen = {}, onSubmit = {}, onCancel = {},
@@ -130,7 +130,7 @@ class NativeSnapshotTest {
             },
             // Claude 로그인 대기 상태: 단계 설명·승인 URL·코드 입력(#207).
             "native-claude-pending" to {
-                ScreenScaffold("Claude", loading = false, error = null, onRefresh = {}, background = MoonletTheme.colors.bgGrouped) {
+                ScreenScaffold("Claude", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
                     ClaudeContent(
                         status = ClaudeAuthStatus(
                             loggedIn = true,

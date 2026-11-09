@@ -20,6 +20,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,10 +57,6 @@ internal class MembersViewModel(
     var roles by mutableStateOf<List<Role>>(emptyList())
         private set
 
-    init {
-        load()
-    }
-
     fun load() = launch {
         members = repo.members()
         roles = repo.roles()
@@ -89,6 +86,8 @@ internal class MembersViewModel(
 @Composable
 internal fun MembersScreen(core: MoonletCore, me: Me) {
     val vm = viewModel { MembersViewModel(core.admin, core.session) }
+    // 열 때마다 새로 받는다 — 새로고침 버튼이 없다(LEADER-600).
+    LaunchedEffect(vm) { vm.load() }
     var inviting by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Member?>(null) }
 
@@ -97,7 +96,6 @@ internal fun MembersScreen(core: MoonletCore, me: Me) {
         meId = me.user.id,
         loading = vm.loading,
         error = vm.error,
-        onRefresh = vm::load,
         onInvite = { inviting = true },
         onEdit = { editing = it },
     )
@@ -136,7 +134,6 @@ internal fun MembersContent(
     meId: Int,
     loading: Boolean,
     error: String?,
-    onRefresh: () -> Unit,
     onInvite: () -> Unit,
     onEdit: (Member) -> Unit,
 ) {
@@ -145,7 +142,6 @@ internal fun MembersContent(
         title = "구성원",
         loading = loading,
         error = error,
-        onRefresh = onRefresh,
         actions = { IconButton(onClick = onInvite) { Icon(MoonletIcons.Add, contentDescription = "초대") } },
         // 회색 바탕 + 흰 카드(#181 안 D, UP-166) — 다른 화면과 같은 층 나누기.
         background = MoonletTheme.colors.bgGrouped,

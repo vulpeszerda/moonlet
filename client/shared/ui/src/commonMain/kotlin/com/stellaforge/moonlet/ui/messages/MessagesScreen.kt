@@ -74,7 +74,7 @@ internal fun MessagesScreen(core: MoonletCore, me: Me, onOpenMenu: (String) -> U
     val menus = me.menus.map { it.key }.toSet()
 
     val list = rememberLazyListState()
-    ScreenScaffold("알림", vm.loading, vm.error, onRefresh = vm::load, scrolled = list.scrolledState()) {
+    ScreenScaffold("알림", vm.loading, vm.error, scrolled = list.scrolledState()) {
         MessagesContent(inbox, list) { m ->
             noticeTarget(m, menus)?.let { target ->
                 // 열 화면이 있으면 푸시를 눌렀을 때와 같은 길(openRequests)로 그 화면을 연다(issue #158).

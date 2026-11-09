@@ -89,7 +89,7 @@ class EdgeToEdgeTest {
         assertNear(DarkMoonletColors.bg.toArgb(), dark.pixel(300, 10), "상태 표시줄 자리(다크)")
         // 라이트 카드 화면: 상단 바가 bg_grouped라 상태 표시줄 자리도 그 색이다.
         val light = render(ThemeMode.LIGHT) {
-            ScreenScaffold("홈", loading = false, error = null, onRefresh = {}, background = LightMoonletColors.bgGrouped) {}
+            ScreenScaffold("홈", loading = false, error = null, background = LightMoonletColors.bgGrouped) {}
         }
         assertNear(LightMoonletColors.bgGrouped.toArgb(), light.pixel(300, 10), "상태 표시줄 자리(라이트 카드 화면)")
     }
@@ -128,7 +128,7 @@ class EdgeToEdgeTest {
         // 맨 위에서는 첫 줄이 상단 바 아래(24 + 64 + 화면 위 여백 16)에서 시작한다 — 가리지 않는다.
         var first: Rect? = null
         render(ThemeMode.LIGHT) {
-            ScreenScaffold("홈", loading = false, error = null, onRefresh = {}) {
+            ScreenScaffold("홈", loading = false, error = null) {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = ScreenContentPadding) {
                     items(40) { i -> Box(Modifier.fillMaxWidth().height(48.dp).let { if (i == 0) it.onGloballyPositioned { c -> first = c.boundsInRoot() } else it }) }
                 }
@@ -172,7 +172,7 @@ class EdgeToEdgeTest {
                         CompositionLocalProvider(LocalTopBar provides topBar, LocalChromeVisibility provides chrome) {
                             val s = chatScreen()
                             val scope = remember { RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = {}, onEdit = { _, _ -> }) }
-                            ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onRefresh = {}, onBack = null)
+                            ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onBack = null)
                         }
                     }
                     composer = spot.composerHeight.value
@@ -201,7 +201,7 @@ class EdgeToEdgeTest {
     /** 빨간 줄 40개를 200dp 내려 둔 화면 — 줄 사이 틈이 없어 화면 어디에 내용이 그려졌는지 색으로 바로 보인다. */
     @Composable
     private fun RedList() {
-        ScreenScaffold("홈", loading = false, error = null, onRefresh = {}) {
+        ScreenScaffold("홈", loading = false, error = null) {
             LazyColumn(Modifier.fillMaxSize(), state = remember { LazyListState(0, 200) }, contentPadding = ScreenContentPadding) {
                 items(40) { Box(Modifier.fillMaxWidth().height(48.dp).background(RED)) }
             }
@@ -223,7 +223,7 @@ class EdgeToEdgeTest {
         for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
             val grouped = if (mode == ThemeMode.LIGHT) LightMoonletColors.bgGrouped else DarkMoonletColors.bgGrouped
             val image = render(mode, chrome = hiddenChrome()) {
-                ScreenScaffold("홈", loading = false, error = null, onRefresh = {}, background = grouped) {}
+                ScreenScaffold("홈", loading = false, error = null, background = grouped) {}
             }
             assertNear(grouped.toArgb(), image.pixel(300, 10), "상태 표시줄 자리($mode)")
             assertEquals(grouped.toArgb(), image.pixel(300, 40), "본문 맨 위($mode)")
@@ -308,7 +308,7 @@ class EdgeToEdgeTest {
         val topBar = remember { TopBarState() }
         PhoneFrame(topBar = { MoonletTopBar(topBar) }, bottomBar = { PhoneBar(tabs, "home") {} }, snackbar = remember { SnackbarSpot() }, background = topBar.background) {
             CompositionLocalProvider(LocalTopBar provides topBar) {
-                ScreenScaffold("홈", loading = false, error = null, onRefresh = {}, background = MoonletTheme.colors.bgGrouped) {
+                ScreenScaffold("홈", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = ScreenContentPadding) {
                         items(12) { i -> Card("할 일 ${i + 1}") }
                     }
@@ -320,7 +320,7 @@ class EdgeToEdgeTest {
     @Composable
     private fun WideScene() {
         WideFrame(sidebar = { Sidebar(me, "home") {} }, snackbar = remember { SnackbarSpot() }) {
-            ScreenScaffold("홈", loading = false, error = null, onRefresh = {}, background = MoonletTheme.colors.bgGrouped) {
+            ScreenScaffold("홈", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = ScreenContentPadding) {
                     items(8) { i -> Card("할 일 ${i + 1}") }
                 }
