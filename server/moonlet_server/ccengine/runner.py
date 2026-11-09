@@ -5,7 +5,7 @@
   `--replay-user-messages` 되울림으로 어느 result가 그 메시지의 답인지 센다(AR-35 4.4, Ikran `send_user`).
 - 동시에 도는 턴은 최대 `max_running`(3). 넘으면 queued.
 - 중지·끝내기·엔진 종료 때 **먼저** `turn.abandoned`를 적고 프로세스 그룹을 끝낸다 — 남은 줄이 상태를 되살리지 못한다.
-- 첫 레포 안 쓰기 → worktree/main 질문. worktree를 고르면 Ikran처럼 그 쓰기를 거절하고 프로세스를 끝낸 뒤
+- 첫 레포 안 쓰기: 묻지 않는다(LEADER-604). strict 레포만 Ikran처럼 그 쓰기를 거절하고 프로세스를 끝낸 뒤
   worktree를 cwd로 같은 메시지를 `--resume <이름>`으로 다시 돌린다(Ikran `core/session/gate.py`·`turn.py`).
 - 재시작으로 끊긴 세션의 다음 첫 턴 한 번만 안내를 붙이고, `--resume`이 빈손이면 새 이름으로 한 번 다시 돈다(6.3).
 - 실행 환경은 Ikran과 같다(DV-436): 워커 컨텍스트·전용 스킬·여러 MCP는 `worker` 패키지가 매 턴 모으고,
@@ -57,7 +57,7 @@ REOPENED = 2  # cc_sessions.recover_pending 값: 1 = 엔진 재시작으로 끊�
 REOPEN_NOTE = "(Moonlet 안내) 집주인이 보관했던 이 대화를 다시 열었다. 작업 폴더: {cwd}"
 HISTORY_NOTE = "(Moonlet 안내) 이전 대화에 다시 붙지 못해 새 대화로 이어 간다. 아래는 지난 대화(집주인·Claude 글만, 오래된 것부터)다."
 HISTORY_MAX = 12000  # 맥락으로 붙이는 지난 대화 글자 수(끝에서부터)
-# git 레포 맨 위가 아닌 폴더의 세션(workspace "folder", LEADER-559): worktree·main 질문·브랜치·PR 없이 폴더에 바로 쓴다
+# git 레포 맨 위가 아닌 폴더의 세션(workspace "folder", LEADER-559): worktree·브랜치·PR 없이 폴더에 바로 쓴다
 FOLDER_NOTE = ("(Moonlet 안내) 이 세션의 작업 폴더는 git 레포의 맨 위 폴더가 아니다. worktree·브랜치·PR 없이 이 폴더의 파일을 바로 고친다 — "
                "'Git 작업' 안내는 이 세션에 해당하지 않는다. 폴더 안에 따로 있는 git 레포(하위 폴더의 `.git`)는 고치기 전에 "
                "집주인에게 고쳐도 되는지 묻고, 그 레포 일은 그 레포를 등록한 세션에서 하기를 권한다.")
@@ -449,8 +449,8 @@ class Engine:
         if s["worktree_path"]:
             where = f"worktree `{s['worktree_path']}`에서 이어 가요"
         elif s["workspace"] == "none" and s["branch"]:
-            where = (f"worktree를 지운 세션이라 레포 폴더에서 이어 가요. 첫 파일 쓰기 때 worktree·main을 다시 묻고, "
-                     f"worktree를 고르면 남겨 둔 브랜치 `{s['branch']}`로 다시 만들어요")
+            where = (f"worktree를 지운 세션이라 레포 폴더에서 이어 가요. 입력창 브랜치 칩의 [새 worktree 만들기]"
+                     f"(strict 레포는 첫 파일 쓰기 때 저절로)로 남겨 둔 브랜치 `{s['branch']}`에 다시 붙여요")
         else:
             where = "레포 폴더에서 이어 가요"
         self.emit(sid, None, "notice", {"text": f"보관함에서 다시 열었어요. {where}", "reopened": True})
