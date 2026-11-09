@@ -1340,3 +1340,19 @@ def test_session_items_live_in_one_place(client):
     # bash는 붙일 파일도 넣을 설정도 없어 [+] 목록이 빈다(앱이 [+]를 그리지 않는다)
     bash = _screen(client, owner, "admin.cc/session", {"s": "15"}, "12").json()
     assert not bash["composer"].get("menu") and not bash["composer"].get("attach")
+
+
+def test_badges_count_waiting_griffin_questions(client):
+    """#403: 하단 막대 그리핀 칸·'전체' 그리핀 줄에 질문이 걸린 열린 세션 수. 엔진이 꺼지면 그 수만 빠진다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    waiting = sum(1 for s in fake.sessions("open") if s.get("asks"))
+    assert waiting == 2  # 시험 데이터: 세션 2(질문 1)·4(질문 2) — 질문 개수가 아니라 세션 수
+    assert client.get("/api/ui/badges", headers=owner).json()["badges"]["admin.cc"] == waiting
+    row = next(n for n in walk(_screen(client, owner, "home/all").json()) if n.get("type") == "list_item"
+               and (n.get("action") or {}).get("key") == "admin.cc")
+    assert row["supporting"] == "답을 기다려요"
+    assert [(n["value"], n["tone"]) for n in walk(row["trailing"]) if n.get("type") == "count"] == [(waiting, "human")]
+    client.app.state.cc = FakeEngine(off=True)
+    assert "admin.cc" not in client.get("/api/ui/badges", headers=owner).json()["badges"]
+    assert _screen(client, owner, "home/all").status_code == 200

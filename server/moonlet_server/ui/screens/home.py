@@ -16,7 +16,7 @@ from ...models import Message, User, UserStatus
 from ...views import granted_keys
 from ..nodes import avatar, button, card, column, count, icon, list_item, navigate, open_menu, row, screen, section, text
 from ..registry import UiContext, ui_screen
-from . import checklist
+from . import cc, checklist
 from . import tf as tf_screen
 
 KST = timezone(timedelta(hours=9))
@@ -72,14 +72,24 @@ def _checklist_items(ctx: UiContext):
 def menu_counts(ctx: UiContext, granted: set[str], items=None) -> dict[str, int]:
     """메뉴 키 → 사람이 아직 할 것의 수(0은 뺀다). '전체' 화면 알약과 폰 하단 막대 뱃지(GET /api/ui/badges)가 함께 쓴다.
 
-    할 일 = 끝내지 않은 항목, tf = 사람 차례. 셀 기준(읽음 표시 등)이 없는 메뉴는 넣지 않는다.
+    할 일 = 끝내지 않은 항목, tf = 사람 차례, 그리핀 = 질문이 걸린 열린 세션(#403). 셀 기준(읽음 표시 등)이 없는 메뉴는 넣지 않는다.
     """
     out = {}
     if "checklist" in granted and (items := items if items is not None else _checklist_items(ctx)) is not None:
         out["checklist"] = sum(1 for r in items if not r.data.get("done"))
     if "tf" in granted:
         out["tf"] = tf_screen.human_turns(ctx) or 0
+    if "admin.cc" in granted and ctx.user.is_owner:
+        out["admin.cc"] = _cc_asks(ctx) or 0
     return {k: n for k, n in out.items() if n}
+
+
+def _cc_asks(ctx: UiContext) -> int | None:
+    """그리핀 목록 '답을 기다려요'의 그리핀 질문 수. tf 결정은 TF 뱃지가 세므로 뺀다. 엔진을 못 읽으면 None(뱃지만 뺀다)."""
+    try:
+        return sum(1 for s in cc._engine(ctx).sessions("open", cc.ARCHIVE_LIMIT) if s.get("asks"))
+    except Exception:  # 꺼짐·거절·시간 초과까지 — 알약만 빼고 홈은 그린다
+        return None
 
 
 def _menu_row(ctx: UiContext, feature, counts: dict[str, int]) -> dict:
@@ -91,8 +101,10 @@ def _menu_row(ctx: UiContext, feature, counts: dict[str, int]) -> dict:
         n = None
     elif feature.key == "tf" and n:
         supporting = "사람 차례"
+    elif feature.key == "admin.cc" and n:
+        supporting = "답을 기다려요"
     if n:
-        badge = count(n, tone="human" if feature.key == "tf" else "accent")
+        badge = count(n, tone="human" if feature.key in ("tf", "admin.cc") else "accent")
     return list_item(
         feature.title,
         supporting=supporting,
