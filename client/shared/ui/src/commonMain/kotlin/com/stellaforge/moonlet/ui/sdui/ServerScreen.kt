@@ -155,6 +155,9 @@ internal class UiEntry(val route: String, params: Map<String, String>, val skele
     /** 사용자가 고친 입력 칸. 실시간 갱신으로 다시 그려도 쓰던 글을 날리지 않으려고 기억한다. */
     val dirty = mutableSetOf<String>()
 
+    /** 이어 받는 중인 load_more 노드의 key(렌더러 21). 그동안 그 줄은 스피너, 다른 load_more는 부르지 않는다. */
+    var more by mutableStateOf<String?>(null)
+
     /** 서버가 준 값으로 폼을 채운다. [keepEdits]면 사용자가 고치던 글 입력 칸은 그대로 둔다. */
     fun show(next: UiScreen, keepEdits: Boolean) {
         val inputs = buildMap {
@@ -494,6 +497,26 @@ internal class ServerScreenViewModel(
         return true
     }
 
+    /**
+     * load_more(렌더러 21, AR-41): 노드의 params를 화면 params에 덮어 같은 화면을 have와 함께 조용히 다시 받는다 — 화면을 새로 쌓지 않는다
+     * (집주인 지적 LEADER-612: [이전 보기]가 같은 화면을 스택에 덮어 쌓았다). 한 번에 하나. 실패하면 params를 되돌린다(다음에 다시 부른다).
+     */
+    fun loadMore(entry: UiEntry, node: JsonObject) {
+        val key = node.str("key") ?: return
+        if (entry.more != null) return
+        val add = node.obj("params")?.mapNotNull { (k, v) -> v.text?.let { k to it } }?.toMap().orEmpty()
+        val before = entry.params
+        entry.more = key
+        entry.params = before + add
+        viewModelScope.launch {
+            try {
+                if (load(entry, keepEdits = true, quiet = true) != null) entry.params = before
+            } finally {
+                entry.more = null
+            }
+        }
+    }
+
     /** [pressed]면 누른 자리가 로딩을 그리므로 위쪽 로딩만 끄고, 실패는 [quiet](배경 갱신)와 달리 알린다(LEADER-502). */
     private suspend fun fetch(entry: UiEntry, keepEdits: Boolean, quiet: Boolean = false, pressed: Boolean = false) {
         val failure = load(entry, keepEdits, quiet || pressed)
@@ -506,7 +529,8 @@ internal class ServerScreenViewModel(
     private suspend fun load(entry: UiEntry, keepEdits: Boolean, quiet: Boolean = false): String? {
         if (!quiet) loading = true
         return try {
-            entry.show(repo.screen(entry.route, entry.params), keepEdits)
+            // 지금 보이는 화면을 have로 — 바뀐 노드만 받는다(렌더러 21, AR-41)
+            entry.show(repo.screen(entry.route, entry.params, entry.screen), keepEdits)
             wake.trySend(Unit) // 새 화면의 refresh 간격으로 다시 잰다
             null
         } catch (e: ApiException) {
@@ -637,6 +661,8 @@ private fun rememberEntryScope(vm: ServerScreenViewModel, entry: UiEntry, base: 
             onUnknown = { type -> if (unknown.add(type)) core.usage.track("client_error", target = entry.route, detail = "render:$type") },
             upload = { action, id, file -> vm.upload(entry, action, id, file) },
             search = { action, q -> vm.search(entry, action, q) },
+            loadMore = { node -> vm.loadMore(entry, node) },
+            moreLoading = { entry.more },
         )
     }
 
@@ -707,6 +733,8 @@ internal fun ServerScreenContent(
             val words = filter.words
             val fab = screen.fab.takeIf { searchNode == null || !search.open }
             val body = if (words.isEmpty()) screen.body else screen.body.filter { it.keepsFor(filter) }
+            val keys = remember(body) { bodyKeys(body) }
+            val loadMore = rememberLoadMore(screen, body, keys, listState, scope)
             // 렌더러 16: 입력을 멈추면 서버에 대화 내용까지 찾기를 묻는다(DV-577). 더 치면 앞 물음은 버린다.
             val find = scope.search
             val searchAction = searchNode?.str("action")
@@ -748,9 +776,11 @@ internal fun ServerScreenContent(
                         if (words.isNotEmpty() && body.isEmpty()) item {
                             PageColumn { EmptyState("‘${search.query.trim()}’에 맞는 것이 없어요", icon = MoonletIcons.Search) }
                         }
-                        items(body) { node ->
+                        // 줄은 노드 key로(렌더러 21, AR-41) — 위에 줄이 끼어도 보던 줄·줄마다의 상태가 제자리에 있다
+                        items(body.size, key = { keys[it] }) { i ->
+                            val node = body[i]
                             PageColumn(edgeToEdge = node.isListGroup) {
-                                CompositionLocalProvider(LocalSearchFilter provides filter) { BodyItem(node, scope) }
+                                CompositionLocalProvider(LocalSearchFilter provides filter, LocalLoadMore provides loadMore) { BodyItem(node, scope) }
                             }
                         }
                     }
