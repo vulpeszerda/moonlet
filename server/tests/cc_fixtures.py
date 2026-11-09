@@ -131,6 +131,9 @@ TF_CARD_EVENTS = [
     _ev(4, "turn_end", {"status": "ok", "duration_ms": 9000}, 11),
     _ev(5, "tf_ticket", {"ticket": "LEADER-99", "title": "지난주 맡긴 알림 문구 정리", "node": "tftf:/"}, 11),
     _ev(6, "tf_notice", {"items": [{"ticket": "UP-120", "kind": "report", "title": "PR 머지"}], "wake": "pending"}, 11),
+    # 집주인이 "안 이뻐"라고 한 실제 모양(LEADER-598): 긴 제목 + 하위 일 기다림(board에서 LEADER-582는 DV-581을 기다림)
+    _ev(7, "tf_ticket", {"ticket": "LEADER-582", "node": "tftf:/",
+                         "title": "tf 티켓 화면 맨 아래 입력창을 오버레이로: 구분선 없애고 시스템 바 영역까지 채우기"}, 11),
 ]
 # 진행 띠 장면(LEADER-582): 맡긴 지시가 아직 안 끝난 대화 둘 — 하위 일 진행 중(20) · 내 답 기다림(21, 결정 카드도 대화에)
 TF_BAND_SESSION = _s(20, "입력창 위에 tf 진행 띠 넣기", "idle", "", 90)
