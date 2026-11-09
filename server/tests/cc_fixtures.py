@@ -215,7 +215,7 @@ WT_SESSION = _s(7, "홈 화면 오늘 한 줄 다듬기", "idle", "다 고쳤어
 # 입력창 모델 칩으로 바꾼 뒤(DV-432, LEADER-466 보고 장면): 세션 3과 같은 대화에서 모델만 sonnet·노력 높음.
 # 번호 12: 8은 tf 세션(AR-32), 9는 새 세션이 받는 번호, 10은 OpenRouter 채팅, 11은 tf 티켓 카드다.
 MODEL_AFTER = {**SESSIONS[0], "id": 12, "model": "sonnet", "effort": "high"}
-# 긴 모델 칩(moonlet #295): 노력 매우 높음 — 칩 줄이 모자라면 모델 칩이 먼저 줄고 [tf에 맡기기]는 다 보인다
+# 긴 모델 칩(moonlet #295): 노력 매우 높음 — 칩 줄이 모자라면 칩 줄을 옆으로 밀어 본다(LEADER-625)
 EFFORT_XHIGH = {**SESSIONS[0], "id": 14, "model": "opus", "effort": "xhigh"}
 WORKTREES = {
     3: {"changes": [" M server/moonlet_server/ui/screens/checklist.py", "?? server/tests/test_sort.py"], "ahead": 0},
@@ -269,6 +269,17 @@ GROK_EVENTS = [
     _ev(10, "user", {"text": "배포 키도 확인해 줘"}, 16),
     _ev(11, "tool", {"id": "g3", "name": "Bash", "summary": "ls ~/srv/moonlet/secrets"}, 16),
     _ev(12, "turn_end", {"status": "error", "error": "grok이 비밀 폴더 `/Users/stella/srv/moonlet/secrets`를 건드리려 해서 이 턴을 끊었어요"}, 16),
+]
+# Codex 세션(LEADER-625 확인 그림): 긴 모델 칩(GPT-6.1-Sol · ultra) + 브랜치 칩 — 폰 폭에 다 안 들어가 칩 줄을 옆으로 민다
+CODEX_SESSION = {**_s(23, "로그인 오류 메시지 고쳐 줘", "idle", "", 70, workspace="worktree", branch="moonlet/23", model="gpt-6.1-sol", effort="ultra"),
+                 "backend": "codex"}
+CODEX_EVENTS = [
+    _ev(1, "user", {"text": "로그인 실패할 때 나오는 문구를 더 알기 쉽게 고쳐 줘"}, 23),
+    _ev(2, "turn_start", {"model": "gpt-6.1-sol"}, 23),
+    _ev(3, "tool", {"id": "x1", "name": "Read", "summary": "server/moonlet_server/auth.py"}, 23),
+    _ev(4, "tool_result", {"id": "x1", "ok": True, "summary": "ok"}, 23),
+    _ev(5, "text", {"text": "문구를 **비밀번호가 맞지 않아요. 다시 입력해 주세요**로 바꿨어요."}, 23),
+    _ev(6, "turn_end", {"status": "ok", "result": "…", "duration_ms": 7200, "cost_usd": 0.021}, 23),
 ]
 # OpenCode 세션(DV-470): grok처럼 처음부터 worktree · 모델은 OpenRouter id · 도구는 claude 이름 · 비용·토큰은 요약에(실제 엔진 이벤트 꼴, test_cc_opencode)
 OPENCODE_SESSION = {**_s(17, "체크리스트 정렬 고쳐 줘", "idle", "", 80, workspace="worktree", branch="moonlet/17"), "backend": "opencode",
@@ -398,7 +409,7 @@ class FakeEngine:
 
     def session_git(self, sid):
         self._go("session_git", sid)
-        s = next((x for x in [*SESSIONS, CHAT_SESSION, OPENCODE_SESSION, GROK_SESSION] if x["id"] == sid), None)
+        s = next((x for x in [*SESSIONS, CHAT_SESSION, OPENCODE_SESSION, GROK_SESSION, CODEX_SESSION] if x["id"] == sid), None)
         if s is None or s.get("backend") == "openrouter" or s.get("workspace") == "folder":
             return {"git": False}
         wt = s.get("workspace") == "worktree"
@@ -443,7 +454,7 @@ class FakeEngine:
         self._go("session", sid)
         s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
                               TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION, OPENCODE_SESSION, BG_SESSION, SCHED_SESSION,
-                              TF_BAND_SESSION, TF_BAND_ASK_SESSION, LONG_SESSION]
+                              TF_BAND_SESSION, TF_BAND_ASK_SESSION, LONG_SESSION, CODEX_SESSION]
                   if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
@@ -490,6 +501,8 @@ class FakeEngine:
             return GROK_EVENTS[-limit:]
         if sid == 17:
             return OPENCODE_EVENTS[-limit:]
+        if sid == 23:
+            return CODEX_EVENTS[-limit:]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)

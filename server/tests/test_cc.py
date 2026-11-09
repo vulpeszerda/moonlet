@@ -791,14 +791,14 @@ def test_bash_session_screen_has_no_claude_only_controls(client):
 
 def test_grok_session_screen_says_auto_approve_and_has_tf(client):
     """grok 세션(AR-34 PR-4, UP-193): 부제에 'grok · 자동 승인' · 끊은 턴의 알림이 보임 · 모델 칩 없음 · 첨부는 됨
-    · [tf에 맡기기]·tf 연결은 있다(DV-618, 집주인 지시 LEADER-614 — 모든 에이전트 세션)."""
+    · tf 연결은 있다(DV-618, 집주인 지시 LEADER-614 — 모든 에이전트 세션). [tf에 맡기기] 칩은 없다(LEADER-625)."""
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
     s = _screen(client, owner, "admin.cc/session", {"s": "16"}, "12").json()
     assert "grok · 자동 승인" in s["subtitle"]
     c = s["composer"]
-    # 고를 모델이 없어 브랜치 칩(DV-608) · [tf에 맡기기](DV-618)
-    assert [b["label"] for b in c["tools"]] == ["moonlet/16", "tf에 맡기기"] and c.get("attach") is not None
+    # 고를 모델이 없어 브랜치 칩만(DV-608)
+    assert [b["label"] for b in c["tools"]] == ["moonlet/16"] and c.get("attach") is not None
     assert any("이 턴을 끊었어요" in t for t in _texts(s))
     assert [x for x in fake.calls if x[0] == "tf_links"]
     assert action(client, owner, "admin.cc/session", "tf_delegate", params={"s": "16"}).status_code == 200
@@ -814,7 +814,7 @@ def test_new_chat_chips_before_first_message(client):
     fake = client.app.state.cc = FakeEngine()
     new = lambda: _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()  # noqa: E731
     tools = new()["composer"]["tools"]
-    assert [t["label"] for t in tools] == ["기본 모델", "main"]  # Claude Code: 모델 · 브랜치(tf에 맡기기는 대화가 생긴 뒤)
+    assert [t["label"] for t in tools] == ["기본 모델", "main"]  # Claude Code: 모델 · 브랜치
     models = _sheet_items(tools[0]["action"])
     assert [m["headline"] for m in models][:4] == ["기본", "opus", "sonnet", "haiku"]
     act = lambda **a: action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args=a, form={"backend": "claude"})  # noqa: E731
@@ -865,8 +865,8 @@ def test_branch_sheet_switch_worktree_and_strict(client):
     chip = lambda sid: next(t for t in _screen(client, owner, "admin.cc/session", {"s": sid}, "21").json()["composer"]["tools"]  # noqa: E731
                             if t["label"].startswith(("main", "moonlet/", "fix/")))
     tools = lambda v: [t["label"] for t in _screen(client, owner, "admin.cc/session", {"s": "2"}, v).json()["composer"]["tools"]]  # noqa: E731
-    assert tools("21") == ["기본 모델", "main", "tf에 맡기기"]
-    assert tools("20") == ["기본 모델", "tf에 맡기기"]  # 칩 셋을 못 그리는 옛 앱(첫 칩만 줄임)에는 브랜치 칩을 빼고
+    # 모델 · 브랜치 — [tf에 맡기기] 칩은 없앴다(LEADER-625). 칩 둘은 옛 앱(첫 칩만 줄임)에도 그대로
+    assert tools("21") == tools("20") == ["기본 모델", "main"]
     c = chip("2")  # 레포 폴더 · 내 차례
     items = {i["headline"]: i for i in _sheet_items(c["action"])}
     assert items["새 worktree 만들기"]["action"]["args"] == {"op": "worktree"}
@@ -903,7 +903,7 @@ def test_branch_sheet_switch_worktree_and_strict(client):
 def test_opencode_new_chip_and_session_screen(client):
     """OpenCode(DV-470, UP-197): 새 세션 칩(설명 줄 없음, DV-495) · 시작하면 backend만 싣는다(모델은 엔진 기본)
     · 세션 부제 'OpenCode · 자동 승인' · 입력창 칩은 OpenRouter 모델 → 모델 고르기 · [+] 시트는 엔진을 보여 주기만(바꾸기 없음)
-    · [tf에 맡기기]·tf 연결 있음(DV-618) · 첨부는 됨 · 모델 고르기에서 고르면 그 세션 PATCH."""
+    · tf 연결 있음(DV-618, [tf에 맡기기] 칩은 없음 — LEADER-625) · 첨부는 됨 · 모델 고르기에서 고르면 그 세션 PATCH."""
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()
@@ -914,12 +914,11 @@ def test_opencode_new_chip_and_session_screen(client):
     s = _screen(client, owner, "admin.cc/session", {"s": "17"}, "12").json()
     assert "OpenCode · 자동 승인" in s["subtitle"]
     c = s["composer"]
-    chip, tf_btn = c["tools"]  # 칩 셋을 못 그리는 앱(21 미만)에는 브랜치 칩을 뺀다(DV-608)
-    s21 = _screen(client, owner, "admin.cc/session", {"s": "17"}, "21").json()
-    assert [t["label"] for t in s21["composer"]["tools"]] == ["qwen3-coder", "moonlet/17", "tf에 맡기기"]
+    assert [t["label"] for t in c["tools"]] == ["qwen3-coder", "moonlet/17"]
+    chip = c["tools"][0]
     assert chip["label"] == "qwen3-coder" and chip["action"] == {"type": "navigate", "route": "admin.cc/models",
                                                                    "params": {"b": "opencode", "s": "17"}}
-    assert c.get("attach") is not None and tf_btn["label"] == "tf에 맡기기"
+    assert c.get("attach") is not None and "tf에 맡기기" not in _texts(s)
     # [+] 시트: 엔진은 보여 주기만(바꾸기는 새 세션 화면에서만, Leader 결정) · 작업 위치. 모델은 입력창 칩에만(LEADER-506)
     assert [(n["headline"], n.get("supporting"), n.get("action")) for box in c["menu"] for n in box["children"]] == [
         ("엔진", "OpenCode · 자동 승인", None), ("작업 위치", "worktree · moonlet/17", None)]

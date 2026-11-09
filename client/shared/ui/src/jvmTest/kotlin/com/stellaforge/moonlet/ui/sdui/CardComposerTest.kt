@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -19,7 +17,6 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.settings.ThemeMode
@@ -27,7 +24,6 @@ import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
-import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.coroutines.Job
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -63,7 +59,7 @@ class CardComposerTest {
     private class Run(val scene: ImageComposeScene, val sent: MutableList<String>, val form: MutableMap<String, JsonElement>)
 
     private fun run(screen: UiScreen, form: Map<String, JsonElement> = emptyMap(), textScale: Float = 1f,
-                    measure: @Composable () -> Unit = {}, pending: Job? = null, block: Run.() -> Unit) {
+                    pending: Job? = null, block: Run.() -> Unit) {
         val sent = mutableListOf<String>()
         val state = mutableStateMapOf<String, JsonElement>().apply { putAll(form) }
         val record = { c: List<JsonObject> -> c.forEach { sent += (it["name"] ?: it["type"])!!.jsonPrimitive.content } }
@@ -71,7 +67,6 @@ class CardComposerTest {
                                 press = pending?.let { job -> { c -> record(c); job } })
         val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) {
             MoonletTheme(ThemeMode.DARK, textScale) {
-                measure()
                 CompositionLocalProvider(LocalBottomBarInset provides BAR.dp) {
                     Box(Modifier.fillMaxWidth().height(HEIGHT.dp).background(MoonletTheme.colors.bg)) {
                         ServerScreenContent(screen, screen.title, scope, LazyListState(), loading = false, error = null, onBack = {})
@@ -222,56 +217,26 @@ class CardComposerTest {
     }
 
     @Test
-    fun tfChipStaysWholeAndModelChipShrinksFirst() {
-        // moonlet #295: 글자 1.3배 + 노력 매우 높음이면 칩 줄(약 216dp)이 모자라다. 모델 칩이 먼저 말줄임되고
-        // [tf에 맡기기]는 글 폭 그대로 칩 줄 오른쪽 끝(보내기 바로 왼쪽)에 붙는다. 두 칩 사이는 8dp.
-        var tfWidth = 0
-        val tools = """$MODEL_XHIGH,{"type":"button","label":"tf에 맡기기","variant":"text","action":{"type":"call","name":"tf_delegate","args":{}}}"""
-        run(session(stop = false, tools), mapOf("msg" to JsonPrimitive("")), textScale = 1.3f, measure = {
-            val label = rememberTextMeasurer().measure("tf에 맡기기", MaterialTheme.typography.labelLarge, maxLines = 1)
-            tfWidth = label.size.width + 2 * Space.LG.value.toInt() // ToolChip 좌우 안쪽 여백
-        }) {
-            expand()
-            val rowEnd = (WIDTH - side - 1 - 8 - 40).toFloat() // 보내기 왼쪽 끝(화면 여백 · 테두리 · 안쪽 · 보내기)
-            val tfStart = rowEnd - tfWidth
-            tap(tfStart + 4, buttonY)
-            assertEquals(listOf("tf_delegate"), sent) // 글 폭 그대로(잘렸으면 이 자리가 모델 칩이다)
-            tap(tfStart - 4, buttonY)
-            assertEquals(listOf("tf_delegate"), sent) // 칩 사이 8dp는 비어 있다
-            tap(tfStart - 8 - 4, buttonY)
-            assertEquals(listOf("tf_delegate", "sheet"), sent) // 그 왼쪽은 줄어든 모델 칩
-        }
-    }
-
-    @Test
-    fun threeChipsKeepModelWholeAndPinTheLast() {
-        // DV-608: 모델 · 브랜치 · [tf에 맡기기] 셋은 폰 폭에 다 안 들어간다. 모델 칩은 줄지 않고(첫 칩 자리를 누르면 모델 시트),
-        // [tf에 맡기기]는 오른쪽 끝에 그대로, 그 사이 브랜치 칩은 칩 줄을 옆으로 밀면 나온다.
-        var tfWidth = 0
-        val tools = """$MODEL_CHIP,{"type":"button","label":"fix/checklist-sort","action":{"type":"call","name":"branch","args":{}}},
-                       {"type":"button","label":"tf에 맡기기","variant":"text","action":{"type":"call","name":"tf_delegate","args":{}}}"""
-        val measure = @Composable {
-            val label = rememberTextMeasurer().measure("tf에 맡기기", MaterialTheme.typography.labelLarge, maxLines = 1)
-            tfWidth = label.size.width + 2 * Space.LG.value.toInt()
-        }
-        val tfStart = { (WIDTH - side - 1 - 8 - 40).toFloat() - tfWidth }  // 보내기 왼쪽 끝에서 [tf에 맡기기] 글 폭만큼
-        run(session(stop = false, tools), mapOf("msg" to JsonPrimitive("")), measure = measure) {
+    fun chipRowKeepsModelWholeAndStopsBeforeSend() {
+        // DV-608: 모델 · 브랜치 칩이 폰 폭(글자 1.3배 · 노력 매우 높음)에 다 안 들어가면 모델 칩은 제 폭 그대로 첫 자리,
+        // 브랜치 칩은 칩 줄을 옆으로 밀면 나온다. LEADER-625: 칩 줄은 보내기 왼쪽 8dp 앞에서 끝난다 — 끝까지 밀어도 마지막 칩이 보내기에 붙지 않는다.
+        val tools = """$MODEL_XHIGH,{"type":"button","label":"fix/checklist-sort","action":{"type":"call","name":"branch","args":{}}}"""
+        val sendStart = (WIDTH - side - 1 - 8 - 40).toFloat() // 보내기 왼쪽 끝(화면 여백 · 테두리 · 안쪽 · 보내기)
+        run(session(stop = false, tools), mapOf("msg" to JsonPrimitive("")), textScale = 1.3f) {
             expand()
             tap(chipX, buttonY)
-            assertEquals(listOf("sheet"), sent) // 모델 칩은 제 폭 그대로 첫 자리
+            assertEquals(listOf("sheet"), sent) // 모델 칩은 첫 자리
         }
-        run(session(stop = false, tools), mapOf("msg" to JsonPrimitive("")), measure = measure) {
+        run(session(stop = false, tools), mapOf("msg" to JsonPrimitive("")), textScale = 1.3f) {
             expand()
-            tap(tfStart() + 4, buttonY)
-            assertEquals(listOf("tf_delegate"), sent) // 마지막 칩은 글 폭 그대로 오른쪽 끝
-        }
-        run(session(stop = false, tools), mapOf("msg" to JsonPrimitive("")), measure = measure) {
-            expand()
-            val tfStart = tfStart()
-            // 칩 줄을 끝까지 밀면(데스크톱은 가로 휠) 입력창은 펼친 채 — 브랜치 칩이 [tf에 맡기기] 바로 왼쪽에 온다
-            scene.sendPointerEvent(PointerEventType.Scroll, Offset(chipX, buttonY), scrollDelta = Offset(50f, 0f))
+            tap(sendStart - 4, buttonY)
+            assertTrue(sent.isEmpty(), "밀기 전: 보내기 앞 8dp는 비어 있다")
+            // 칩 줄을 끝까지 밀면(데스크톱은 가로 휠) 입력창은 펼친 채 — 브랜치 칩 오른쪽 끝이 보내기 8dp 앞
+            scene.sendPointerEvent(PointerEventType.Scroll, Offset(chipX, buttonY), scrollDelta = Offset(500f, 0f))
             frames(scene)
-            tap(tfStart - 8 - 12, buttonY)
+            tap(sendStart - 4, buttonY)
+            assertTrue(sent.isEmpty(), "끝까지 민 뒤에도 보내기 앞 8dp는 비어 있다")
+            tap(sendStart - 8 - 4, buttonY)
             assertEquals(listOf("branch"), sent)
         }
     }

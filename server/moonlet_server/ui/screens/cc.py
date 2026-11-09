@@ -36,7 +36,7 @@ from ... import tf as tfcore
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic
 from ..compat import (
     CHAT_RENDERER, COMPOSER_RENDERER, DELTA_RENDERER, DOCK_RENDERER, LINK_RENDERER, RICH_RENDERER, SHEET_RENDERER, SPINNER_RENDERER,
-    STACK_RENDERER, TOOLS_RENDERER,
+    STACK_RENDERER,
 )
 from ..markdown import blocks, code_copy_text, inline, inline_links
 from ..nodes import (
@@ -1998,19 +1998,15 @@ def session_branch_chip(ctx: UiContext, s: dict) -> dict | None:
 
 
 def session_tools(ctx: UiContext, s: dict) -> list[dict] | None:
-    """대화 입력창 아랫줄 칩(에이전트마다 다르다, DV-608): 모델(·노력) · 브랜치 · [tf에 맡기기](에이전트 세션, DV-618).
-    칩이 둘이면 줄이 모자랄 때 첫 칩(모델)이 먼저 말줄임된다(moonlet #295)."""
+    """대화 입력창 아랫줄 칩(에이전트마다 다르다, DV-608): 모델(·노력) · 브랜치.
+    [tf에 맡기기] 칩은 없앴다(집주인 지시 LEADER-625) — tf에 맡기기는 대화에서 Claude가 send 도구로 한다."""
     b = next((x for x in _backends(ctx) if x["name"] == backend_of(s)), {"name": backend_of(s)})
     choices = model_choices(b)
     if is_chat(s) or is_opencode(s):  # OpenRouter 모델은 수백 개라 바텀시트 대신 찾기가 있는 고르기 화면으로
         model = button(s.get("model_name") or short_model(s.get("model")), navigate("admin.cc/models", b=backend_of(s), s=s["id"]), variant="tonal")
     else:
         model = choices and button(model_chip_label(s, choices), model_sheet(s, choices), variant="tonal")
-    # 지금까지 얘기를 tf 지시로(AR-32 4.5) — 확인 카드 없이 바로 보낸다(LEADER-557). 에이전트 세션 모두(DV-618)
-    delegate = is_agent(s) and button("tf에 맡기기", call("tf_delegate"), variant="text")
-    # 칩 셋(모델 · 브랜치 · tf)은 TOOLS_RENDERER부터 — 그 아래 앱은 첫 칩만 줄여 모델 칩이 사라진다
-    branch = (not (model and delegate) or ctx.client_version >= TOOLS_RENDERER) and session_branch_chip(ctx, s)
-    return [t for t in (model, branch, delegate) if t] or None
+    return [t for t in (model, session_branch_chip(ctx, s)) if t] or None
 
 
 @ui_action("admin.cc/session", "git")
@@ -2318,7 +2314,8 @@ def send(ctx: UiContext):
 
 @ui_action("admin.cc/session", "tf_delegate")
 def tf_delegate(ctx: UiContext):
-    """[tf에 맡기기]: 정해진 메시지 한 통 — Claude가 초안을 쓰고 send 도구로 바로 보낸다(새 장치가 아니라 버튼 하나)."""
+    """[tf에 맡기기]: 정해진 메시지 한 통 — Claude가 초안을 쓰고 send 도구로 바로 보낸다(새 장치가 아니라 버튼 하나).
+    버튼은 없앴고(LEADER-625), 이미 받아 둔 옛 화면에서 누를 때만 온다."""
     _owner_only(ctx)
     sid = _sid(ctx)
     if not is_agent(_summary(ctx, sid)):  # 옛 화면의 버튼이 bash에 명령으로 들어가지 않게(AR-34 4.8)

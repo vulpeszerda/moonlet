@@ -91,7 +91,7 @@ SNAPSHOTS = [
                                                "p": "moonlet://tf/ticket?node=moonlet:/&t=LEADER-618"}),
     ("admin-cc-session", "admin.cc/session", {"s": "3"}),
     ("admin-cc-model-after", "admin.cc/session", {"s": "12"}),  # 입력창 칩으로 모델을 바꾼 뒤(DV-432)
-    ("admin-cc-effort-xhigh", "admin.cc/session", {"s": "14"}),  # 긴 모델 칩 + [tf에 맡기기](moonlet #295)
+    ("admin-cc-effort-xhigh", "admin.cc/session", {"s": "14"}),  # 긴 모델 칩(moonlet #295)
     ("admin-cc-ask", "admin.cc/session", {"s": "2"}),
     ("admin-cc-permission", "admin.cc/session", {"s": "4"}),
     ("admin-cc-queued", "admin.cc/session", {"s": "5"}),
@@ -120,13 +120,15 @@ SNAPSHOTS = [
     ("admin-cc-chat-models-q", "admin.cc/models", {"b": "openrouter", "s": "10", "q": "gemini"}),
     ("admin-cc-chat", "admin.cc/session", {"s": "10"}),
     ("admin-cc-chat-options", "admin.cc/options", {"s": "10"}),
-    # bash 세션(AR-34 PR-3): 명령 · 코드 블록 출력 · 실패한 명령. 모델 칩·[tf에 맡기기]·첨부 없음
+    # bash 세션(AR-34 PR-3): 명령 · 코드 블록 출력 · 실패한 명령. 모델 칩·첨부 없음
     ("admin-cc-bash", "admin.cc/session", {"s": "15"}),
     ("admin-cc-answered", "admin.cc/session", {"s": "18"}),  # 답 끝 · 백그라운드 명령 줄 [멈추기](AR-35)
     # grok 세션(AR-34 PR-4): 머리 'grok · 자동 승인' · 도구 줄 · 뒤 그물이 끊은 턴
     ("admin-cc-grok", "admin.cc/session", {"s": "16"}),
     # OpenCode 세션(DV-470): 머리 'OpenCode · 자동 승인' · 입력창 칩 = OpenRouter 모델 · 도구 줄 · [받기]
     ("admin-cc-opencode", "admin.cc/session", {"s": "17"}),
+    # Codex 세션: 긴 모델 칩 + 브랜치 칩 — 칩 줄을 밀어 보는 모습(LEADER-625)
+    ("admin-cc-codex", "admin.cc/session", {"s": "23"}),
     # 예약 작업(DV-544): 목록(레포별) · 한 레포 · 한 예약 · 일시정지한 예약 · 만들기(빈 칸) · 고치기 · 예약이 연 세션([원래 예약 보기])
     ("admin-cc-schedules", "admin.cc/schedules", {}),
     ("admin-cc-schedules-repo", "admin.cc/schedules", {"r": "1"}),
