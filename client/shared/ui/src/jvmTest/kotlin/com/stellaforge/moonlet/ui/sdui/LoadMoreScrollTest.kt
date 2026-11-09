@@ -34,9 +34,11 @@ import kotlin.test.assertTrue
 class LoadMoreScrollTest {
     private val json = Json { ignoreUnknownKeys = true }
 
+    // 서버(cc.chat)처럼 페이지 첫머리에 시각 구분선 time:<첫 번호> — 옛 대화가 붙으면 사라지는 경계 줄(LEADER-628)
     private fun session(from: Int, pages: Int) = json.decodeFromString<UiScreen>(
         """{"route":"admin.cc/session","params":{"s":"3","pages":"$pages"},"title":"세션","stick_bottom":true,
            "body":[{"type":"load_more","key":"more","params":{"pages":"${pages + 1}"},"label":"이전 보기","fallback":{"type":"button","label":"이전 보기"}},
+           {"type":"text","text":"오늘 오후 3:00","key":"time:$from"},
            ${(from..60).joinToString(",") { """{"type":"text","text":"$it. 앞서 한 이야기의 한 줄이에요. 길게 이어지는 대화를 흉내 내요.","key":"ev:$it"}""" }}],
            "composer":{"id":"msg","style":"card","send":{"type":"call","name":"send","args":{}},"placeholder":"메시지를 적어요"}}""",
     )
@@ -49,10 +51,16 @@ class LoadMoreScrollTest {
 
     private fun scene(first: UiScreen, onLoad: (JsonObject, (UiScreen) -> Unit) -> Unit): Run {
         var shown by mutableStateOf(first)
+        // 앱(ServerScreenViewModel.loadMore)처럼 받는 동안 그 load_more key, 화면이 오면 null
+        var loading by mutableStateOf<String?>(null)
         val state = LazyListState()
         val scope = RenderScope(
             baseUrl = "", form = mutableStateMapOf<String, JsonElement>(), onCommands = {}, onEdit = { _, _ -> },
-            loadMore = { node -> onLoad(node) { shown = it } },
+            loadMore = { node ->
+                loading = node.str("key")
+                onLoad(node) { shown = it; loading = null }
+            },
+            moreLoading = { loading },
         )
         val scene = ImageComposeScene(WIDTH * DENSITY, HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
             MoonletTheme(ThemeMode.LIGHT, 1f) {
@@ -101,7 +109,8 @@ class LoadMoreScrollTest {
     @Test
     fun shortConversationLoadsOnTapOnly() {
         val loads = mutableListOf<JsonObject>()
-        val run = scene(session(58, 1)) { node, _ -> loads += node }
+        var swap: ((UiScreen) -> Unit)? = null
+        val run = scene(session(58, 1)) { node, show -> loads += node; swap = show }
         try {
             run.frames()
             assertEquals(0, loads.size, "한 화면에 다 보여도 저절로 부르지 않는다")
@@ -115,6 +124,19 @@ class LoadMoreScrollTest {
                 run.frames(2)
             }
             assertEquals(1, loads.size, "[이전 보기]를 누르면 부른다")
+            // 누른 뒤 위에 옛 대화가 붙는다(집주인 지적 LEADER-628): 경계 줄(time:58)은 사라져도 보던 대화 줄은 모두 그대로 보이고,
+            // 새 덩어리 맨 위([이전 보기] 바로 밑)에 남지 않는다. 한 화면에 다 들어가던 대화라 아래로 더 내릴 것이 없어 맨 아래에서 멈춘다
+            run.frames()
+            val before = run.visible()
+            assertTrue("time:58" in before && "ev:58" in before, "경계 줄과 대화 줄이 한 화면에: $before")
+            swap!!(session(28, 2))
+            run.frames(60)
+            val after = run.visible()
+            assertTrue("time:58" !in after, "경계 줄은 새 화면에 없다")
+            assertTrue(listOf("ev:58", "ev:59", "ev:60").all { it in after }, "누르기 전 보던 줄이 모두 보인다: $before → $after")
+            assertTrue("more" !in after, "새 덩어리 맨 위([이전 보기] 바로 밑)에 머물지 않는다: $after")
+            run.frames(60)
+            assertEquals(1, loads.size, "붙인 뒤 저절로 또 부르지 않는다")
         } finally {
             run.scene.close()
         }
