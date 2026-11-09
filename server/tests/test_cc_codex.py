@@ -126,6 +126,9 @@ def test_first_turn_worktree_tools_then_resume(ceng, crepo, tmp_path):
         di = json.loads(next(x for x in c["argv"] if x.startswith("developer_instructions=")).split("=", 1)[1])
         assert "Codex 세션에서 다른 점" in di and "- `moonlet-files`" in di and "- `griffin-tf`" not in di
     assert [e["data"]["text"] for e in ceng.events(sid) if e["kind"] == "text"][-1] == "Codex 답: 이어서"
+    # 처음부터 worktree라 안내는 첫 턴에 한 번, '옮겨 이어서'가 아니라 이 세션의 작업 폴더로(#385)
+    notices = [e["data"]["text"] for e in ceng.events(sid) if e["kind"] == "notice"]
+    assert notices == [f"Codex 세션은 전용 작업 폴더에서 돌아요: worktree `{s['worktree_path']}`(브랜치 `moonlet/{sid}`)"]
 
 
 @pytest.mark.parametrize("tag,word", [("#secret", "비밀 폴더"), ("#tfshell", "tf(taskforce)")])

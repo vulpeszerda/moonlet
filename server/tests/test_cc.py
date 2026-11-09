@@ -177,7 +177,7 @@ def test_screens_with_engine_data(client):
     assert order == sorted(order)
     # 엔진 안내의 ` 기호는 걷어 내고 같은 글자 모양으로(#235)
     notice = next(n for n in walk(s3) if n.get("type") == "text" and n["text"].startswith("worktree "))
-    assert notice["text"] == "worktree ~/srv/moonlet/worktrees/moonlet/3(브랜치 moonlet/3)에서 이어서 해요"
+    assert notice["text"] == "worktree ~/srv/moonlet/worktrees/moonlet/3(브랜치 moonlet/3)로 옮겨 이어서 해요"
     assert (notice["style"], notice["color"]) == ("label_small", "text_muted")
     attach = s3["composer"].pop("attach")  # 렌더러 9: 입력창의 파일 붙이기(P3)
     assert (attach["type"], attach["id"], attach["accept"], attach["max"], attach["value"]) == ("image_picker", "files", "any", 4, [])

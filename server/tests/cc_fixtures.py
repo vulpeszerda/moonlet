@@ -51,7 +51,7 @@ EVENTS = [
     _ev(5, "tool_result", {"id": "t1", "ok": True, "summary": "server/moonlet_server/ui/screens/checklist.py:42"}),
     _ev(6, "text", {"text": "정렬 함수를 찾았어요. **끝낸 항목**이 위로 올라가는 게 문제예요.\n\n- `checklist.py` 42줄\n- 시험은 `test_ui.py`"}),
     _ev(7, "answer", {"ask": 1, "choice": "worktree"}),
-    _ev(8, "notice", {"text": "worktree `~/srv/moonlet/worktrees/moonlet/3`(브랜치 `moonlet/3`)에서 이어서 해요"}),
+    _ev(8, "notice", {"text": "worktree `~/srv/moonlet/worktrees/moonlet/3`(브랜치 `moonlet/3`)로 옮겨 이어서 해요"}),
     _ev(9, "tool_result", {"id": "t2", "ok": False, "summary": "Exit code 1: 시험 2개 실패"}),
 ]
 LIVE = {"text": "시험을 다시 돌리는 중이에요. 실패한 둘은 정렬 기준", "status": "도구 Bash · 1분 12초 · 하위 작업 1",
@@ -241,7 +241,7 @@ BACKENDS = [
 GROK_SESSION = {**_s(16, "README 고쳐 줘", "idle", "", 90, workspace="worktree", branch="moonlet/16"), "backend": "grok"}
 GROK_EVENTS = [
     _ev(1, "user", {"text": "README 첫 줄을 더 알아보기 쉽게 고쳐 줘"}, 16),
-    _ev(2, "notice", {"text": "worktree `/Users/stella/srv/moonlet/worktrees/moonlet/16`(브랜치 `moonlet/16`)에서 이어서 해요",
+    _ev(2, "notice", {"text": "grok 세션은 전용 작업 폴더에서 돌아요: worktree `/Users/stella/srv/moonlet/worktrees/moonlet/16`(브랜치 `moonlet/16`)",
                       "worktree": "/Users/stella/srv/moonlet/worktrees/moonlet/16"}, 16),
     _ev(3, "turn_start", {"model": "grok-code", "claude_session_id": "0b6c…"}, 16),
     _ev(4, "tool", {"id": "g1", "name": "Read", "summary": "README.md"}, 16),
@@ -261,7 +261,7 @@ OPENCODE_SESSION = {**_s(17, "체크리스트 정렬 고쳐 줘", "idle", "", 80
                     "context_tokens": 15400, "context_window": 262144}
 OPENCODE_EVENTS = [
     _ev(1, "user", {"text": "체크리스트를 끝난 것이 아래로 가게 고쳐 줘"}, 17),
-    _ev(2, "notice", {"text": "worktree `/Users/stella/srv/moonlet/worktrees/moonlet/17`(브랜치 `moonlet/17`)에서 이어서 해요",
+    _ev(2, "notice", {"text": "OpenCode 세션은 전용 작업 폴더에서 돌아요: worktree `/Users/stella/srv/moonlet/worktrees/moonlet/17`(브랜치 `moonlet/17`)",
                       "worktree": "/Users/stella/srv/moonlet/worktrees/moonlet/17"}, 17),
     _ev(3, "turn_start", {"model": "qwen/qwen3-coder", "claude_session_id": "ses_e517…"}, 17),
     _ev(4, "tool", {"id": "c1", "name": "Grep", "summary": "sorted\\("}, 17),
