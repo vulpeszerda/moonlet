@@ -17,6 +17,9 @@ class ClaudeBackend:
         return "\n\n".join(x for x in (text, "\n".join([UPLOAD_NOTE, *(f"- {p}" for p in paths)])) if x)
 
     def check(self, engine, fields: dict) -> dict:
+        from ..runner import EFFORTS, EngineError
+        if fields.get("effort") and fields["effort"] not in EFFORTS:
+            raise EngineError("bad_effort", f"effort는 {'·'.join(EFFORTS)} 중 하나예요", 400)
         return fields
 
     def summary(self, engine, s: dict) -> dict:

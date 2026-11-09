@@ -166,7 +166,7 @@ class GrokBackend:
         hide += [f"{self.skills_dir}/{n}" for n in worker.link_skills(worker.plugin_dirs(engine.cfg.worker), cwd / self.skills_dir)]
         worker.hide_from_git(str(cwd), hide)
 
-    def argv(self, engine, prompt: str, resume_id: str | None) -> list[str]:
+    def argv(self, engine, prompt: str, resume_id: str | None, s: dict | None = None) -> list[str]:
         return build_argv(engine.cfg.grok_bin, prompt, self.rules(engine), resume_id)
 
     def translate(self, msg: dict, state: dict) -> list[dict]:
@@ -234,7 +234,7 @@ class GrokBackend:
             "MOONLET_CC_TOOL": str(worker.TOOL),
         })
         await asyncio.to_thread(self.prepare, engine, s)  # git 한 번(감추기) — 이벤트 루프를 막지 않게
-        argv = self.argv(engine, prompt, resume_id)
+        argv = self.argv(engine, prompt, resume_id, s)
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv, cwd=engine.workdir(s), env=env, start_new_session=True, limit=_STDOUT_LIMIT,

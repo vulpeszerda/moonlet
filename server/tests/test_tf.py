@@ -1832,7 +1832,7 @@ def test_delegate_button_sends_fixed_message(env):
     client, bin_dir, owner, ui = _griffin(env)
     page = _v(client, owner, "admin.cc/session", 12, s="3")
     tools = page["composer"]["tools"]
-    assert [t.get("label") for t in tools][1] == "tf에 맡기기"
+    assert [t.get("label") for t in tools][-1] == "tf에 맡기기"  # 모델 칩 · 브랜치 칩(DV-608) 뒤 맨 끝
     assert _act(client, owner, "admin.cc/session", "tf_delegate", params={"s": "3"}).status_code == 200
     sent = [c for c in client.app.state.cc.calls if c[0] == "send"][-1]
     assert sent[1] == 3 and "mcp__moonlet_tf__send" in sent[2]

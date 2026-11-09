@@ -57,7 +57,6 @@ REOPENED = 2  # cc_sessions.recover_pending 값: 1 = 엔진 재시작으로 끊�
 REOPEN_NOTE = "(Moonlet 안내) 집주인이 보관했던 이 대화를 다시 열었다. 작업 폴더: {cwd}"
 HISTORY_NOTE = "(Moonlet 안내) 이전 대화에 다시 붙지 못해 새 대화로 이어 간다. 아래는 지난 대화(집주인·Claude 글만, 오래된 것부터)다."
 HISTORY_MAX = 12000  # 맥락으로 붙이는 지난 대화 글자 수(끝에서부터)
-WORKSPACE_NOTE = "main에서는 커밋이 막힐 수 있어요"
 # git 레포 맨 위가 아닌 폴더의 세션(workspace "folder", LEADER-559): worktree·main 질문·브랜치·PR 없이 폴더에 바로 쓴다
 FOLDER_NOTE = ("(Moonlet 안내) 이 세션의 작업 폴더는 git 레포의 맨 위 폴더가 아니다. worktree·브랜치·PR 없이 이 폴더의 파일을 바로 고친다 — "
                "'Git 작업' 안내는 이 세션에 해당하지 않는다. 폴더 안에 따로 있는 git 레포(하위 폴더의 `.git`)는 고치기 전에 "
@@ -307,7 +306,7 @@ class Engine:
     # ── 세션 조작 ──
     def create_session(self, repo_id: int, text: str, model: str | None, effort: str | None, title: str = "",
                        files: list[str] | None = None, tf_root: str | None = None, backend: str = "claude",
-                       system_prompt: str | None = None) -> dict:
+                       system_prompt: str | None = None, worktree: bool = False) -> dict:
         """files: stage()가 돌려준 맡긴 파일 id — 글 없이 파일만으로도 시작한다(DV-432).
         tf_root: tf 티켓에서 '이어 얘기하기'로 열 때 그 지시를 이 세션에 잇는다(AR-32 4.6, origin='continue').
         backend: 한 턴을 누가 도나(AR-34). tf 연결은 에이전트 세션 모두(DV-618 — 전에는 claude만, AR-34 4.8)."""
@@ -329,13 +328,21 @@ class Engine:
             raise EngineError("bad_backend", "tf 지시는 에이전트 세션(Claude Code·grok·Codex·OpenCode)에만 이을 수 있어요", 400)
         if not text.strip() and not files:
             raise EngineError("empty", "메시지를 적어 주세요", 400)
+        git_top = b.pick == "repo" and is_git_top(self.store.repo(repo_id)["path"])
+        if worktree and (b.name != "claude" or not git_top):
+            raise EngineError("bad_option", "새 worktree에서 시작은 git 레포의 Claude Code 세션만 돼요", 400)
         for f in files or []:
             self._staged_path(f)  # 세션을 만들기 전에 파일이 있는지 본다
         names = ", ".join(f.split("-", 1)[-1] for f in files or [])
         title = " ".join((title or text or names).split())[:TITLE_MAX]
         s = self.store.add_session(repo_id, title, model, effort, b.name, system_prompt or None)
-        if b.pick == "repo" and not is_git_top(self.store.repo(repo_id)["path"]):
+        if b.pick == "repo" and not git_top:
             self.store.update_session(s["id"], workspace="folder")  # 묻지도 worktree를 만들지도 않는다(LEADER-559)
+        if worktree:  # 첫 턴 전에 `moonlet/<세션 번호>` worktree를 만든다(DV-608). 못 만들면 세션을 지우지 않고 레포 폴더에서
+            try:
+                self._add_worktree(s["id"], self.store.repo(repo_id))
+            except EngineError as e:
+                self.emit(s["id"], None, "notice", {"text": f"{e.detail} — 레포 폴더에서 시작해요"})
         if tf_root:
             self.store.add_tf_link(s["id"], self.cfg.tf_node, tf_root, title, "continue")
         self.send_message(s["id"], text, files)
@@ -560,9 +567,9 @@ class Engine:
         for k in fields:
             if k not in b.options:
                 raise EngineError("bad_option", f"{b.label} 세션은 {k}를 받지 않아요", 400)
-        if fields.get("effort") and fields["effort"] not in EFFORTS:
-            raise EngineError("bad_effort", f"effort는 {'·'.join(EFFORTS)} 중 하나예요", 400)
-        fields = b.check(self, fields)
+        if fields.get("effort") and "model" not in fields and "model" in b.options:
+            fields = {**fields, "model": s["model"]}  # 노력만 바꿔도 지금 모델이 받는 단계인지 본다(바뀌지 않으니 changed에 안 든다)
+        fields = b.check(self, fields)  # 노력 단계는 backend마다 다르다(claude EFFORTS · Codex 모델 목록, DV-608)
         changed = {k: (v or None) for k, v in fields.items() if (v or None) != s[k]}
         if changed:
             cols = {k: v for k, v in changed.items() if k != "system_prompt"}
@@ -973,16 +980,11 @@ class Engine:
                 return "deny", "이 턴은 끝나는 중이다."
             if repo is None or not needs_workspace_choice(tool_name, tool_input, repo["path"], s["workspace"]):
                 return "allow", "auto-approve"
-            if await _git_out(repo["path"], "config", "ikran.policy") == "strict":
-                choice = "worktree"
-            else:
-                choice = await self._ask_workspace(turn, tool_name, tool_input)
-            if turn.abandoned:
-                return "deny", "이 턴은 중지됐다."
-            if choice != "worktree":
+            # 묻지 않는다(LEADER-604): strict 레포만 worktree로 옮기고, 아니면 입력창 브랜치 칩에 보이는 그 브랜치에서 그대로
+            if await _git_out(repo["path"], "config", "ikran.policy") != "strict":
                 self.store.update_session(sid, workspace="main")
                 self.emit(sid, turn.id, "state", {"status": "running", "workspace": "main"})
-                return "allow", "main에서 작업"
+                return "allow", "레포 폴더 지금 브랜치에서 작업"
             turn.promote = True
             asyncio.get_running_loop().create_task(self._kill(turn))
             return "deny", "이 세션은 worktree로 옮겨 같은 요청을 다시 시작한다. 지금 이 쓰기는 하지 마라."
@@ -1004,13 +1006,6 @@ class Engine:
             self.store.close_ask(ask["id"], "expired", None)
             self.emit(sid, turn.id, "notice", {"text": timeout_note})
         return choice
-
-    async def _ask_workspace(self, turn: Turn, tool_name: str, tool_input: dict) -> str:
-        choice = await self._ask(turn, "workspace", {
-            "tool": tool_name, "summary": tool_summary(tool_name, tool_input),
-            "choices": ["worktree", "main"], "note": WORKSPACE_NOTE,
-        }, "답이 없어 main에서 이어서 해요")
-        return choice or "main"  # 답이 없으면 통과(fail-open, 집주인 결정 3)
 
     # ── 보호 경로 승인·선택지 (승인 MCP가 부른다, 설계 7.3·7.5) ──
     def _askable(self, sid: int, turn_id: int) -> Turn | None:
@@ -1228,6 +1223,11 @@ class Engine:
             return s["worktree_path"]
         return (self.store.repo(s["repo_id"]) or {}).get("path", "")
 
+    def _worktree_plan(self, sid: int, repo: dict) -> tuple[Path, str]:
+        """세션 worktree 자리와 브랜치: `<worktrees>/<레포 이름>/<세션 번호>` · `moonlet/<세션 번호>`."""
+        name = re.sub(r"[^A-Za-z0-9._-]+", "-", repo["name"]).strip("-") or f"repo{repo['id']}"
+        return self.cfg.worktrees_dir / name / str(sid), f"moonlet/{sid}"
+
     async def _make_worktree(self, sid: int, turn_id: int, always: str = "") -> None:
         """always: 처음부터 worktree에서만 도는 backend의 이름(grok·Codex 등). 그때 안내는 '옮겨 이어서'가 아니라
         '이 세션의 작업 폴더'로 쓴다 — 집주인이 고르지 않았는데 옮긴 것처럼 보이지 않게(#385)."""
@@ -1236,9 +1236,7 @@ class Engine:
         if not await asyncio.to_thread(is_git_top, repo["path"]):  # git 없는 폴더는 폴더에 바로(LEADER-559)
             self.store.update_session(sid, workspace="folder")
             return
-        name = re.sub(r"[^A-Za-z0-9._-]+", "-", repo["name"]).strip("-") or f"repo{repo['id']}"
-        dest = self.cfg.worktrees_dir / name / str(sid)
-        branch = f"moonlet/{sid}"
+        dest, branch = self._worktree_plan(sid, repo)
         dest.parent.mkdir(parents=True, exist_ok=True)
         again = (await _git(repo["path"], "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"))[0] == 0
         if again:
@@ -1255,9 +1253,149 @@ class Engine:
             text = f"{where}를 다시 붙여 이어서 해요"
         elif always:
             text = f"{always} 세션은 전용 작업 폴더에서 돌아요: {where}"
-        else:  # claude: 첫 쓰기 때 집주인이 worktree를 고름
+        else:  # claude: strict 레포의 첫 쓰기 때 옮김(LEADER-604)
             text = f"{where}로 옮겨 이어서 해요"
         self.emit(sid, turn_id, "notice", {"text": text, "worktree": str(dest)})
+
+    # ── 입력창 브랜치 칩(DV-608): 지금 브랜치 보기 · 새 worktree · 다른 로컬 브랜치로 전환 ──
+    def repo_git(self, repo_id: int) -> dict:
+        """새 세션 화면: 레포 폴더의 git 상태."""
+        repo = self.store.repo(repo_id)
+        if repo is None:
+            raise EngineError("not_found", "등록한 레포가 아니에요", 404)
+        return {**git_state(repo["path"]), "where": "repo", "busy": bool(self._busy_in(repo["path"]))}
+
+    def set_strict(self, repo_id: int, on: bool) -> dict:
+        """레포 [항상 worktree에서 작업](LEADER-605). 따로 저장하지 않고 레포의 `git config ikran.policy`를 바로 쓴다 —
+        셸에서 바꾼 값과 앱에서 바꾼 값이 같은 한 곳이라 맞출 일이 없다. 끄면 그 줄을 지운다(다른 값이었어도)."""
+        repo = self.store.repo(repo_id)
+        if repo is None:
+            raise EngineError("not_found", "등록한 레포가 아니에요", 404)
+        if not is_git_top(repo["path"]):
+            raise EngineError("not_git", "git 레포가 아니라 strict를 정할 수 없어요", 400)
+        if on:
+            code, err = _git_run(repo["path"], "config", "ikran.policy", "strict")
+        else:
+            code, err = _git_run(repo["path"], "config", "--unset", "ikran.policy")
+            code = 0 if code == 5 else code  # 5 = 그 줄이 없음(이미 꺼짐)
+        if code:
+            raise EngineError("git_failed", f"설정을 바꾸지 못했어요: {err[:300]}", 409)
+        return self.repo_git(repo_id)
+
+    def session_git(self, sid: int) -> dict:
+        """세션 화면: 그 세션이 도는 폴더(worktree 또는 레포)의 git 상태 + 지금 바꿀 수 있나."""
+        s = self._session(sid)
+        if BACKENDS[s["backend"]].pick != "repo":
+            return {"git": False}
+        path = self.workdir(s)
+        state = git_state(path) if path and Path(path).is_dir() else {"git": False}
+        where = "worktree" if s["workspace"] == "worktree" and s["worktree_path"] else "repo"
+        # 새 worktree는 Claude Code 세션만(다른 에이전트는 첫 턴부터 worktree에서 돈다) · 레포 맨 위 폴더에서 · 아직 worktree가 아닐 때
+        can_worktree = s["backend"] == "claude" and where == "repo" and s["workspace"] != "folder" and bool(state.get("top"))
+        return {**state, "where": where, "busy": self._git_busy(s), "can_worktree": can_worktree, "repo_id": s["repo_id"]}
+
+    def _git_busy(self, s: dict) -> bool:
+        return s["status"] in ("running", "queued") or (s["id"] in self.tasks and not self.tasks[s["id"]].done())
+
+    def _busy_in(self, path: str, but: int | None = None) -> int | None:
+        """그 폴더에서 턴이 도는 다른 세션 번호(레포 폴더 전환이 남의 턴 밑의 파일을 바꾸지 않게)."""
+        for sid in list(self.tasks):
+            s = self.store.session(sid)
+            if s and sid != but and self._git_busy(s) and os.path.realpath(self.workdir(s)) == os.path.realpath(path):
+                return sid
+        return None
+
+    def git_op(self, sid: int, op: str, branch: str = "") -> dict:
+        """세션 브랜치 칩의 [새 worktree 만들기]·[브랜치 전환]. 응답을 만드는 중이면 막는다(작업 폴더가 바뀌므로)."""
+        s = self._session(sid)
+        if s["status"] == "closed":
+            raise EngineError("closed", "보관한 세션이에요", 409)
+        if self._git_busy(s):
+            raise EngineError("busy", "응답이 끝난 뒤에 바꿀 수 있어요", 409)
+        if op == "worktree":
+            return self._manual_worktree(s)
+        if op == "switch":
+            in_wt = s["workspace"] == "worktree" and bool(s["worktree_path"])
+            old = self._switch(self.workdir(s), branch, in_wt, but=sid)
+            if in_wt:
+                self.store.update_session(sid, branch=branch)  # 보관 뒤 다시 만들 때도 이 브랜치로(DV-437)
+            self._tell(s, f"작업 브랜치를 `{old}`에서 `{branch}`(으)로 바꿨어요",
+                       f"(Moonlet 안내) 집주인이 작업 폴더의 브랜치를 `{old}`에서 `{branch}`(으)로 바꿨다. 지금 파일은 그 브랜치 것이다.")
+            return self.summary(self.store.session(sid))
+        raise EngineError("bad_op", "op는 worktree·switch 중 하나예요", 400)
+
+    def repo_switch(self, repo_id: int, branch: str) -> dict:
+        """새 세션 화면의 [브랜치 전환]: 레포 폴더 자체의 브랜치를 바꾼다."""
+        repo = self.store.repo(repo_id)
+        if repo is None:
+            raise EngineError("not_found", "등록한 레포가 아니에요", 404)
+        self._switch(repo["path"], branch, in_worktree=False)
+        return self.repo_git(repo_id)
+
+    def _switch(self, path: str, branch: str, in_worktree: bool, but: int | None = None) -> str:
+        """로컬 브랜치로 전환하고 앞 브랜치 이름을 돌려준다. 커밋하지 않은 변경이 있으면 바꾸지 않는다(옮기거나 버리지 않는다).
+        strict 레포(`ikran.policy=strict`)는 레포 폴더를 바꾸지 않고, worktree도 기본 브랜치로는 바꾸지 않는다(그 레포는 main에 바로 쓰지 않는다)."""
+        st = git_state(path)
+        if not st.get("git"):
+            raise EngineError("not_git", "git 레포가 아니에요", 400)
+        if not st.get("top"):
+            raise EngineError("not_top", "git 레포 맨 위 폴더가 아니라 브랜치를 바꾸지 않아요", 400)
+        if branch not in st["branches"]:
+            raise EngineError("bad_branch", f"로컬 브랜치가 아니에요: {branch}", 400)
+        if branch == st["branch"]:
+            raise EngineError("same_branch", f"이미 `{branch}` 브랜치예요", 400)
+        if st["strict"] and not in_worktree:
+            raise EngineError("strict", "strict 레포라 레포 폴더의 브랜치는 바꾸지 않아요. 새 worktree에서 작업해 주세요", 409)
+        if st["strict"] and branch == st["default"]:
+            raise EngineError("strict", f"strict 레포라 기본 브랜치 `{branch}`(으)로는 바로 전환하지 않아요", 409)
+        if st["changes"] is None:
+            raise EngineError("unknown_changes", "커밋하지 않은 변경이 있는지 확인하지 못해 바꾸지 않았어요", 409)
+        if st["changes"]:
+            raise EngineError("dirty", f"커밋하지 않은 변경 {st['changes']}개가 있어 브랜치를 바꾸지 않았어요. "
+                                       "커밋하거나 되돌린 뒤 바꿔 주세요", 409)
+        if (other := self._busy_in(path, but)) is not None:
+            raise EngineError("busy", f"세션 {other}이(가) 이 폴더에서 도는 중이라 바꾸지 않았어요", 409)
+        code, err = _git_run(path, "switch", branch)
+        if code:
+            raise EngineError("git_failed", f"브랜치를 바꾸지 못했어요: {err[:300]}", 409)
+        return st["branch"] or st.get("head") or "HEAD"
+
+    def _manual_worktree(self, s: dict) -> dict:
+        """[새 worktree 만들기]: 첫 쓰기 질문에서 worktree를 고른 것과 같은 자리·브랜치(`moonlet/<세션 번호>`). 다음 턴부터 그 폴더에서 돈다."""
+        sid = s["id"]
+        if s["backend"] != "claude":
+            raise EngineError("bad_backend", f"{BACKENDS[s['backend']].label} 세션은 첫 턴부터 worktree에서 돌아요", 400)
+        if s["workspace"] == "worktree" and s["worktree_path"] and Path(s["worktree_path"]).is_dir():
+            raise EngineError("exists", f"이미 worktree `{s['worktree_path']}`에서 작업 중이에요", 409)
+        repo = self.store.repo(s["repo_id"]) or {}
+        if s["workspace"] == "folder" or not is_git_top(repo.get("path", "")):
+            raise EngineError("not_top", "git 레포 맨 위 폴더가 아니라 worktree를 만들지 않아요", 400)
+        dest, branch = self._add_worktree(sid, repo)
+        left = git_state(repo["path"]).get("changes")
+        note = f" 레포 폴더의 커밋하지 않은 변경 {left}개는 옮기지 않았어요(그대로 남아 있어요)." if left else ""
+        self._tell(s, f"worktree `{dest}`(브랜치 `{branch}`)를 만들었어요. 다음 턴부터 여기서 해요.{note}",
+                   f"(Moonlet 안내) 집주인이 작업 폴더를 worktree `{dest}`(브랜치 `{branch}`)로 옮겼다. 이제부터 이 폴더에서 일해라.",
+                   worktree=str(dest))
+        return self.summary(self.store.session(sid))
+
+    def _add_worktree(self, sid: int, repo: dict) -> tuple[Path, str]:
+        """worktree를 만들고 세션에 적는다(동기 — 사람이 누른 한 번뿐이라). 실패하면 EngineError(세션은 그대로)."""
+        dest, branch = self._worktree_plan(sid, repo)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if _git_sync(repo["path"], "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")[0] == 0:
+            code, err = _git_run(repo["path"], "worktree", "add", str(dest), branch)
+        else:
+            code, err = _git_run(repo["path"], "worktree", "add", "-b", branch, str(dest), "HEAD")
+        if code:
+            raise EngineError("git_failed", f"worktree를 만들지 못했어요: {err[:300]}", 409)
+        self.store.update_session(sid, workspace="worktree", worktree_path=str(dest), branch=branch)
+        return dest, branch
+
+    def _tell(self, s: dict, notice: str, note: str, **data) -> None:
+        """대화에 알림 줄 + Claude Code 세션이면 다음 턴 앞에 한 번 알린다(작업 폴더·브랜치가 바뀐 것을 모르고 이어 가지 않게)."""
+        self.emit(s["id"], None, "notice", {"text": notice, **data})
+        if s["backend"] == "claude":
+            self.bg_notes.setdefault(s["id"], []).append(note)
 
 
 def _check_upload(data: bytes) -> None:
@@ -1341,6 +1479,37 @@ def is_git_top(path: str) -> bool:
     """git 레포의 맨 위 폴더인가 — worktree는 여기서만 만든다. 아니면(git 없음·레포 안 하위 폴더) 폴더 세션(LEADER-559)."""
     code, top = _git_sync(path, "rev-parse", "--show-toplevel")
     return code == 0 and bool(top) and Path(top).resolve() == Path(path).resolve()
+
+
+BRANCH_LIMIT = 30  # 브랜치 칩 바텀시트에 보일 로컬 브랜치(최근 커밋 순)
+
+
+def git_state(path: str) -> dict:
+    """입력창 브랜치 칩(DV-608): git이 추적하나 · 지금 브랜치(떨어진 HEAD면 None과 짧은 커밋) · 로컬 브랜치 · 커밋하지 않은 변경 수
+    (None = 확인 못 함) · strict 레포인가 · 기본 브랜치 · 레포 맨 위 폴더인가."""
+    code, top = _git_sync(path, "rev-parse", "--show-toplevel")
+    if code or not top:
+        return {"git": False}
+    code, branch = _git_sync(path, "symbolic-ref", "--short", "-q", "HEAD")
+    head = None if code == 0 else _git_sync(path, "rev-parse", "--short", "HEAD")[1] or None
+    _, refs = _git_sync(path, "for-each-ref", "--sort=-committerdate", f"--count={BRANCH_LIMIT}", "--format=%(refname:short)", "refs/heads")
+    code, status = _git_sync(path, "status", "--porcelain")
+    _, origin = _git_sync(path, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
+    branches = refs.splitlines()
+    default = origin.split("/", 1)[1] if "/" in origin else next((b for b in ("main", "master") if b in branches), None)
+    return {"git": True, "branch": branch if branch else None, "head": head, "branches": branches,
+            "changes": len(status.splitlines()) if code == 0 else None,
+            "strict": _git_sync(path, "config", "ikran.policy")[1] == "strict", "default": default,
+            "top": Path(top).resolve() == Path(path).resolve()}
+
+
+def _git_run(cwd: str, *args: str) -> tuple[int, str]:
+    """`_git`의 동기판: (종료 코드, 에러 글 또는 출력)."""
+    try:
+        r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
+    return r.returncode, (r.stderr or r.stdout).strip()
 
 
 async def _git(cwd: str, *args: str) -> tuple[int, str]:

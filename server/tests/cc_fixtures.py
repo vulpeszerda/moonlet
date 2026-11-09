@@ -235,7 +235,12 @@ CHAT_EVENTS = [
 BACKENDS = [
     {"name": "claude", "label": "Claude Code", "pick": "repo", "agent": True, "options": ["model", "effort"]},
     {"name": "grok", "label": "grok", "pick": "repo", "agent": True, "options": []},
-    {"name": "codex", "label": "Codex", "pick": "repo", "agent": True, "options": []},
+    # Codex 모델 목록(DV-608): 엔진이 `~/.codex/models_cache.json`에서 읽어 싣는 꼴(2026-11-09 실측에서 둘만)
+    {"name": "codex", "label": "Codex", "pick": "repo", "agent": True, "options": ["model", "effort"], "models": [
+        {"id": "gpt-6.1-sol", "name": "GPT-6.1-Sol", "note": "Latest workhorse model for coding and everyday work.",
+         "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"], "default_effort": "low"},
+        {"id": "gpt-6-luna", "name": "GPT-6-Luna", "note": "Fast model for simple tasks.",
+         "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"}]},
     {"name": "opencode", "label": "OpenCode", "pick": "repo", "agent": True, "options": ["model"]},
     {"name": "openrouter", "label": "OpenRouter 채팅", "pick": "model", "agent": False, "options": ["model", "system_prompt"]},
     {"name": "bash", "label": "bash", "pick": "repo", "agent": False, "options": []},
@@ -330,6 +335,10 @@ SCHEDULES = [
 ]
 
 
+GIT_STATE = {"git": True, "branch": "main", "head": None, "branches": ["main", "fix/checklist-sort", "moonlet/3"], "changes": 0,
+             "strict": False, "default": "main", "top": True}
+
+
 class FakeEngine:
     """EngineClient와 같은 이름의 메서드. off=True면 모든 호출이 EngineOff."""
 
@@ -372,6 +381,35 @@ class FakeEngine:
         if isinstance(self.backends_, Exception):  # 표를 모르는 옛 엔진
             raise self.backends_
         return self.backends_
+
+    # 입력창 브랜치 칩(DV-608). git_: 레포 폴더 상태에 덮어쓸 값(예: {"strict": True, "changes": 2})
+    git_: dict = {}
+
+    def repo_git(self, repo_id):
+        self._go("repo_git", repo_id)
+        return {**GIT_STATE, "where": "repo", "busy": False, "strict": repo_id == 2, **self.git_}  # image-gen은 strict 레포
+
+    def session_git(self, sid):
+        self._go("session_git", sid)
+        s = next((x for x in [*SESSIONS, CHAT_SESSION, OPENCODE_SESSION, GROK_SESSION] if x["id"] == sid), None)
+        if s is None or s.get("backend") == "openrouter" or s.get("workspace") == "folder":
+            return {"git": False}
+        wt = s.get("workspace") == "worktree"
+        return {**GIT_STATE, "strict": s["repo_id"] == 2, **({"branch": s["branch"]} if wt and s.get("branch") else {}), **self.git_,
+                "where": "worktree" if wt else "repo", "busy": s["status"] in ("running", "queued"),
+                "can_worktree": (s.get("backend") or "claude") == "claude" and not wt, "repo_id": s["repo_id"]}
+
+    def git_op(self, sid, op, branch=""):
+        self._go("git_op", sid, op, branch)
+        return {**next(s for s in SESSIONS if s["id"] == sid), **({"branch": f"moonlet/{sid}"} if op == "worktree" else {"branch": branch})}
+
+    def repo_switch(self, repo_id, branch):
+        self._go("repo_switch", repo_id, branch)
+        return self.repo_git(repo_id)
+
+    def set_strict(self, repo_id, on):
+        self._go("set_strict", repo_id, on)
+        return self.repo_git(repo_id)
 
     def models(self, q="", limit=30):
         self._go("models", q, limit)

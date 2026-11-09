@@ -34,6 +34,10 @@ STACK_RENDERER = 20
 # 낮출 것은 없다 — 20 이하 앱은 have를 보내지 않아 전체를 받고(routers/ui.py가 h·same을 이 값 이상에만), key·h 칸은 무시하고,
 # load_more는 fallback(지금의 [이전 보기] 버튼)을 그린다.
 DELTA_RENDERER = 21
+# 카드 composer tools 셋(마지막 칩 고정, 앞 칩들은 옆으로 밀어 봄 — DV-608 Composer.kt). 20 이하는 첫 칩만 줄여 셋이면 모델 칩이 사라지므로,
+# 그리핀 Claude Code 대화는 이 값 미만 앱에 브랜치 칩을 빼고 보낸다. 앱 렌더러를 21로 올리는 것은 부분 갱신(위) 앱 쪽이고,
+# 그 앱은 이 칩 줄 코드가 들어간 main에서 만들어지므로 같은 값을 쓴다.
+TOOLS_RENDERER = DELTA_RENDERER
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 

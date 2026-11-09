@@ -85,6 +85,7 @@ SNAPSHOTS = [
     ("admin-cc-repos", "admin.cc/repos", {}),
     ("admin-cc-repo", "admin.cc/repo", {"r": "1"}),  # 2단계 세션 목록(DV-432)
     ("admin-cc-new", "admin.cc/new", {"r": "1"}),
+    ("admin-cc-new-codex", "admin.cc/new", {"r": "2", "b": "codex"}),  # 첫 메시지 전 Codex 칩 · strict 레포 브랜치 칩(DV-608)
     ("admin-cc-session", "admin.cc/session", {"s": "3"}),
     ("admin-cc-model-after", "admin.cc/session", {"s": "12"}),  # 입력창 칩으로 모델을 바꾼 뒤(DV-432)
     ("admin-cc-effort-xhigh", "admin.cc/session", {"s": "14"}),  # 긴 모델 칩 + [tf에 맡기기](moonlet #295)

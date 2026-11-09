@@ -26,6 +26,8 @@ class Backend(Protocol):
     async def interrupt(self, engine: "Engine", turn: "Turn") -> None: ...
     async def teardown(self, engine: "Engine", sid: int) -> None: ...
     # 있으면 엔진이 켤 때 한 번 부른다: async def boot(self, engine) -> None (bash: 끝난 세션의 셸 치우기)
+    # 있으면 고를 수 있는 모델 목록: def model_list(self, engine) -> list[dict] ({id, name, note, efforts, default_effort} — Codex, DV-608).
+    #   `GET /v1/backends`의 그 줄 models로 실려 그리핀 모델 칩이 그린다. 없으면(claude) 화면이 가진 목록을 쓴다.
     # 있으면 답 뒤 남은 작업 하나만 멈춘다(AR-35 4.7): async def stop_job(self, engine, turn, job_id) -> str | None
     #   (보낸 제어 요청 id, 못 보냈으면 None). 없으면 엔진이 짧은 작업만 남았을 때 프로세스를 끝낸다.
     #   답 뒤 작업 분류·기한·화면 상태는 엔진 공용(`Turn.jobs`·`_answered`·`_watch_jobs`) — result를 받으면 `engine._answered`.
@@ -44,5 +46,8 @@ def _registry() -> dict[str, Backend]:
 BACKENDS: dict[str, Backend] = _registry()
 
 
-def view(b: Backend) -> dict:
-    return {"name": b.name, "label": b.label, "pick": b.pick, "agent": b.agent,"options": list(b.options)}
+def view(b: Backend, engine: "Engine | None" = None) -> dict:
+    out = {"name": b.name, "label": b.label, "pick": b.pick, "agent": b.agent, "options": list(b.options)}
+    if engine is not None and hasattr(b, "model_list"):
+        out["models"] = b.model_list(engine)
+    return out
