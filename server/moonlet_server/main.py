@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse
 
 from .bootstrap import seed
@@ -30,6 +31,20 @@ logging.getLogger("moonlet_server").setLevel(logging.INFO)
 if not logging.getLogger().handlers:
     # 시각을 앞에 붙인다 — 없으면 앱 이벤트·엔진 로그와 맞춰 볼 수 없다(DV-480)
     logging.basicConfig(format="%(asctime)s %(levelname)s:     %(name)s %(message)s")
+
+
+class UiGzip:
+    """SDUI 응답(/api/ui/*)만 gzip(AR-41 PR-1). Cloudflare 경로는 이미 br로 압축되지만 집 Wi-Fi 경로(Caddy, AR-36)는 압축하지 않았다.
+    다른 경로(앱 설치 파일·세션 파일 받기 등)는 이어 받기(Range)·길이가 그대로여야 해서 건드리지 않는다."""
+
+    def __init__(self, app):
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=1024)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("path", "").startswith("/api/ui/"):
+            return await self.gzip(scope, receive, send)
+        return await self.app(scope, receive, send)
 
 
 def _make_push_sender(settings: Settings) -> PushSender:
@@ -107,6 +122,7 @@ def create_app(
     app.state.google_verifier = google_verifier or GoogleIdTokenVerifier(settings.google_client_id_list)
 
     # 이용 기록은 CORS 안쪽에 둬서 브라우저 사전 요청(OPTIONS)은 남기지 않는다.
+    app.add_middleware(UiGzip)
     app.add_middleware(UsageMiddleware)
     app.add_middleware(
         CORSMiddleware,

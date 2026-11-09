@@ -26,6 +26,7 @@ from .models import Device, User
 
 log = logging.getLogger(__name__)
 TOPIC = "admin.cc"
+ENGINE_MAX = 200  # 엔진 목록 API(/v1/sessions·/v1/sessions/{id}/events)가 한 번에 주는 최대 개수
 
 
 def session_topic(sid: int | str) -> str:
@@ -85,8 +86,21 @@ class EngineClient:
     def delete_repo(self, repo_id: int) -> None:
         self._req("DELETE", f"/v1/repos/{repo_id}")
 
-    def sessions(self, status: str | None = None, limit: int = 50) -> list[dict]:
-        return self._req("GET", "/v1/sessions", params={k: v for k, v in {"status": status, "limit": limit}.items() if v})
+    def sessions(self, status: str | None = None, limit: int = 50, repo_id: int | None = None, backend: str | None = None) -> list[dict]:
+        """최근 것부터 limit개. 엔진은 한 번에 ENGINE_MAX개까지만 주므로 offset으로 나눠 받는다(AR-41 A — 200개 너머).
+        repo_id·backend로 엔진이 거른다. 이 인자를 모르는 옛 엔진은 무시하고 처음부터 주니, 겹친 id가 오면 거기서 멈춘다."""
+        out: list[dict] = []
+        seen: set[int] = set()
+        while len(out) < limit:
+            ask = min(ENGINE_MAX, limit - len(out))
+            params = {"status": status, "limit": ask, "offset": len(out), "repo_id": repo_id, "backend": backend}
+            chunk = self._req("GET", "/v1/sessions", params={k: v for k, v in params.items() if v})
+            fresh = [s for s in chunk if s["id"] not in seen]
+            seen.update(s["id"] for s in fresh)
+            out += fresh
+            if len(chunk) < ask or len(fresh) < len(chunk):
+                break
+        return out
 
     def search(self, q: str, sessions: list[int]) -> dict[str, str]:
         """세션 목록 찾기(DV-577): sessions 중 대화에 낱말이 있는 세션 → 맞은 글 한 조각 {"<세션 번호>": 조각}."""
@@ -109,7 +123,18 @@ class EngineClient:
         return self._req("GET", f"/v1/sessions/{sid}")
 
     def events(self, sid: int, limit: int = 30) -> list[dict]:
-        return self._req("GET", f"/v1/sessions/{sid}/events", params={"limit": limit})
+        """최근 이벤트 limit개(옛것부터). 엔진은 한 번에 ENGINE_MAX개까지만 주므로 before로 앞쪽을 나눠 받는다(AR-41 — 200개에서 멈추던 것)."""
+        out: list[dict] = []
+        before = None
+        while len(out) < limit:
+            ask = min(ENGINE_MAX, limit - len(out))
+            params = {"limit": ask, **({"before": before} if before is not None else {})}
+            chunk = self._req("GET", f"/v1/sessions/{sid}/events", params=params)
+            out = chunk + out
+            if len(chunk) < ask:
+                break
+            before = chunk[0]["seq"]
+        return out
 
     def send(self, sid: int, text: str, files: list[str] | None = None) -> dict:
         return self._req("POST", f"/v1/sessions/{sid}/messages", {"text": text, "files": files or []})

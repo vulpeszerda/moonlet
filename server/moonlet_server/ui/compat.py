@@ -30,6 +30,10 @@ DOCK_RENDERER = 18  # 화면 dock(입력창 바로 위 고정 칸) · disclosure
 # 렌더러 20: 화면 안 링크(route가 있는 open_menu · moonlet://)를 지금 탭 스택에 쌓는다(뒤로 가면 돌아옴, LEADER-594).
 # 낮출 것은 없다 — 이 값 이상 앱에만 메뉴 첫 화면도 route로 보내 쌓게 한다(19 이하는 그 메뉴 탭으로 옮긴다).
 STACK_RENDERER = 20
+# 렌더러 21(설계 AR-41): 노드 key로 그리기 · 요청 have / 응답 same(바뀐 노드만) · 노드 load_more(스크롤로 같은 화면 안에서 이어 받기).
+# 낮출 것은 없다 — 20 이하 앱은 have를 보내지 않아 전체를 받고(routers/ui.py가 h·same을 이 값 이상에만), key·h 칸은 무시하고,
+# load_more는 fallback(지금의 [이전 보기] 버튼)을 그린다.
+DELTA_RENDERER = 21
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 
