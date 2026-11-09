@@ -356,7 +356,7 @@ def repos_home(ctx: UiContext) -> dict:
         items and list_group(*[keyed(repo_row(r, by_repo[r["id"]], closed_by[r["id"]]), f"r:{r['id']}") for r in items], key="repos"),
         not items and empty_state("folder", "세션을 열 레포를 먼저 등록해 주세요",
                                   button=button("레포 추가", navigate("admin.cc/repos"), icon="add")),
-        text("레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 첫 파일 쓰기 때 worktree·main을 물어요.",
+        text("레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 작업 브랜치·worktree는 입력창 브랜치 칩에서 정해요.",
              style="body_small", color="text_muted"),
         actions=[icon_button("add", navigate("admin.cc/repos"), description="레포 추가·관리")],
         topics=[TOPIC],
