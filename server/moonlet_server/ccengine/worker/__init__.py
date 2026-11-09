@@ -6,6 +6,7 @@
   사용자 `<worker>/skills/`가 있으면 `<worker>` 자체가 두 번째 플러그인, `<worker>/plugins/*/`(manifest가 있는 것)는 각각 플러그인.
 - MCP(`--mcp-config` 여러 번): 엔진이 만든 moonlet 설정(늘 처음) + `<worker>/mcp/*.json` + `MOONLET_CC_MCP_CONFIG`(os.pathsep로 여럿).
   `--strict-mcp-config`는 주지 않아 레포의 `.mcp.json`도 함께 붙는다.
+grok·Codex·OpenCode 세션도 같은 컨텍스트·스킬·엔진 MCP를 받는다(DV-618) — 스킬은 각 CLI가 스스로 찾는 폴더에 symlink(`link_skills`).
 모두 덧붙이기만 한다(무엇도 무엇을 가리지 않는다). 패키지 것이 늘 앞이다. 매 턴 새로 읽어, 사용자 파일을 고치면 다음 턴부터 바뀐다.
 전역 `~/.claude`에는 아무것도 설치하지 않는다. `<worker>` 기본값은 `<data>/worker`(운영 `~/srv/moonlet/data/cc/worker`),
 `MOONLET_CC_WORKER_DIR`로 바꾼다. 배포 클론 밖이라 서버 반영이 건드리지 않는다.
@@ -14,6 +15,7 @@
 import json
 import logging
 import os
+import subprocess
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -70,33 +72,69 @@ def _front_matter(text: str) -> dict[str, str]:
     return fields
 
 
-SKILL_HEAD = ("# 그리핀 스킬\n\n"
-              "이 세션에서는 아래 스킬을 쓸 수 있습니다. 설명에 맞는 상황이 되면 먼저 해당 `SKILL.md`를 읽고 그 지시를 따르세요. "
-              "거기 나오는 스크립트는 `SKILL.md`가 있는 디렉터리 기준 경로이므로, 그 디렉터리의 절대 경로로 실행하세요.\n\n")
-
-
-def skill_catalog(dirs: list[str], skip: frozenset[str] = frozenset()) -> str:
-    """grok처럼 `--plugin-dir`이 없는 에이전트에 줄 스킬 목록(이크란 `grok_context.skill_catalog`와 같음, AR-34 4.8).
-    `<dir>/skills/<이름>/SKILL.md`의 이름·설명·절대 경로, 폴더 안은 이름순, 같은 이름은 먼저 나온 폴더가 이긴다. 없으면 빈 글.
-    skip: 목록에서 뺄 스킬(MCP 도구가 있어야 하는 것)."""
-    seen: set[str] = set(skip)
-    rows: list[str] = []
+def skills(dirs: list[str]) -> dict[str, Path]:
+    """`<dir>/skills/<폴더>/SKILL.md`가 있는 스킬 폴더(폴더 이름 → 경로). 폴더 안은 이름순, 같은 이름(앞머리 name)은 먼저 나온 폴더가 이긴다."""
+    seen: set[str] = set()
+    out: dict[str, Path] = {}
     for d in dirs:
         root = Path(d) / "skills"
         if not root.is_dir():
             continue
         for entry in sorted(root.iterdir(), key=lambda p: p.name):
-            md = entry / "SKILL.md"
             try:
-                meta = _front_matter(md.read_text(encoding="utf-8"))
+                meta = _front_matter((entry / "SKILL.md").read_text(encoding="utf-8"))
             except OSError:
                 continue
             name = meta.get("name") or entry.name
-            if name in seen:
+            if name in seen or entry.name in out:
                 continue
             seen.add(name)
-            rows.append(f"- `{name}` — {meta.get('description', '')}\n  SKILL.md: `{md.resolve()}`")
-    return SKILL_HEAD + "\n".join(rows) if rows else ""
+            out[entry.name] = entry.resolve()
+    return out
+
+
+def link_skills(dirs: list[str], root: Path) -> list[str]:
+    """grok·Codex·OpenCode처럼 `--plugin-dir`이 없는 에이전트가 스스로 찾는 스킬 폴더(`root`)에 그리핀 스킬을 symlink로 둔다(DV-618).
+    root에 같은 이름의 진짜 폴더·파일(레포 것)이 있으면 그것을 둔다. 대상이 사라진 symlink는 지운다. root 기준 상대 경로 목록(둔 것)."""
+    made: list[str] = []
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        for link in root.iterdir():
+            if link.is_symlink() and not link.exists():
+                link.unlink()
+        for name, src in skills(dirs).items():
+            link = root / name
+            if link.is_symlink():
+                if link.resolve() == src:
+                    made.append(name)
+                    continue
+                link.unlink()
+            elif link.exists():
+                continue
+            link.symlink_to(src, target_is_directory=True)
+            made.append(name)
+    except OSError as e:
+        log.warning("그리핀 스킬을 %s에 두지 못함: %s", root, e)
+    return made
+
+
+def hide_from_git(workdir: str, paths: list[str]) -> None:
+    """엔진이 작업 폴더에 둔 파일(에이전트 설정·스킬 symlink)이 커밋에 섞이지 않게 레포의 `info/exclude`에 그 경로를 더한다(DV-618).
+    worktree는 레포 하나의 exclude를 함께 쓴다. git 레포가 아니면 아무것도 안 한다. 이미 있는 줄은 다시 쓰지 않는다."""
+    try:
+        common = subprocess.run(["git", "-C", workdir, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                capture_output=True, text=True, timeout=10)
+        if common.returncode:
+            return
+        exclude = Path(common.stdout.strip()) / "info" / "exclude"
+        have = set(exclude.read_text(encoding="utf-8").splitlines()) if exclude.exists() else set()
+        add = [f"/{p}" for p in paths if f"/{p}" not in have]
+        if add:
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            with exclude.open("a", encoding="utf-8") as f:
+                f.write("".join(f"{line}\n" for line in add))
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("그리핀 설정을 git에서 감추지 못함(%s): %s", workdir, e)
 
 
 def mcp_configs(base: Path, worker: Path, env: dict | None = None) -> list[str]:

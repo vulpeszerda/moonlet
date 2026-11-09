@@ -8,12 +8,18 @@
 - 항상 세션 전용 worktree에서 돈다(첫 쓰기 질문을 걸 훅이 없고, grok 대화는 처음 태어난 폴더에 묶인다).
 - 샌드박스는 쓰지 않는다(UP-193 B). 대신 도구 줄을 보고 비밀 폴더·tf 상태 폴더 쓰기·셸 tf 지시면 그 턴을 끊는다(`gate.grok_cut`).
   끊기는 도구가 이미 돈 뒤일 수 있다 — 집주인이 알고 고른 한계다.
-- 스킬 목록·워커 안내는 `--rules`로(MCP·`--plugin-dir`이 없다). 스킬이 부르는 훅 API용 env는 주되, tf 창구는 엔진이 claude만 받는다.
+- claude 세션과 같은 MCP·스킬을 준다(DV-618, 집주인 지시 LEADER-614 — "모든 agent는 접근 가능해야 한다"):
+  매 턴 작업 폴더의 `.grok/config.toml`에 엔진 MCP 서버 둘(`[mcp_servers]` — 훅 API 값은 `${…}`로 env 이름만)을 쓰고,
+  `.grok/skills/`에 그리핀 스킬을 symlink로 둔다. 둘 다 레포 `info/exclude`로 커밋에서 감춘다. 프로젝트 설정은 폴더 신뢰가 있어야
+  읽혀서 `--trust`로 띄운다(전용 worktree라 claude가 레포 `.mcp.json`을 읽는 것과 같은 수준).
+  `GROK_CONFIG`로는 못 넣는다(MCP가 허용 키에 없다). MCP 도구는 `use_tool`로 불리고, 넘기기 전 claude 이름(`mcp__서버__도구`)으로 바꾼다.
+- 워커 안내는 `--rules`로.
 """
 
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import shlex
 import time
@@ -21,6 +27,8 @@ from pathlib import Path
 
 from ..gate import grok_cut
 from ..parser import parse_line
+
+log = logging.getLogger(__name__)
 
 TOOL_ALIASES = {  # grok 도구 이름 → claude 이름(이크란 _TOOL_ALIASES 그대로)
     "run_terminal_command": "Bash",
@@ -35,14 +43,15 @@ TOOL_ALIASES = {  # grok 도구 이름 → claude 이름(이크란 _TOOL_ALIASES
 INPUT_ALIASES = {"read_file": {"target_file": "file_path"}}
 RESUME_LOST = "Failed to restore session"
 RESUME_LOST_HINTS = ("404", "Not Found")
-SKIP_SKILLS = frozenset({"griffin-tf"})  # MCP 도구가 있어야 하는 스킬
 GROK_NOTE = """## grok 세션에서 다른 점
-- 이 세션은 Claude Code가 아니라 grok으로 돈다. 위에 나온 `mcp__…` 도구(선택지·tf)는 없다.
-  집주인에게 고를 것을 낼 때는 번호 목록 글로 쓰고 답을 기다려라.
-- tf에 일을 맡기거나 답하는 일은 이 세션에서 하지 않는다. 필요하면 집주인에게 Claude Code 세션에서 하라고 알려라.
+- 이 세션은 Claude Code가 아니라 grok으로 돈다. 위에 나온 `mcp__<서버>__<도구>` 도구(선택지·tf 창구)는 `use_tool`로 부른다 —
+  tool_name은 `<서버>__<도구>`다(예: `moonlet__ask_choice`, `moonlet_tf__send`). 못 찾으면 `search_tool`로 찾아라.
+- 그리핀 스킬은 grok 스킬로 들어 있다(`.grok/skills/`, 엔진이 매 턴 둔다 — 고치거나 커밋하지 마라).
 - 이 세션은 처음부터 전용 worktree(브랜치 `moonlet/<세션 번호>`)에서 돈다. 작업 폴더를 옮기지 마라.
 - 엔진이 도구 호출을 지켜본다. 비밀 폴더 `~/srv/moonlet/secrets`를 건드리거나, tf 상태 폴더(`.taskforce`)에 쓰거나,
-  셸로 `taskforce`·`tf`를 부르면 그 턴을 바로 끊는다."""
+  셸로 `taskforce`·`tf`를 부르면 그 턴을 바로 끊는다. tf 일은 tf 창구 도구로 한다."""
+CONFIG_HEAD = "# Moonlet 세션 엔진이 매 턴 다시 쓴다(DV-618). 고치지 말고 커밋하지 마라.\n"
+MCP_TOOL_TIMEOUT = 700  # 선택지 카드는 집주인 답을 10분(ask_timeout)까지 기다린다
 _STDOUT_LIMIT = 10 * 1024 * 1024
 EXIT_GRACE = 5.0  # result 뒤 이만큼 안에 끝나면 보통 턴 — 답 끝 상태·푸시를 내지 않는다
 
@@ -57,6 +66,9 @@ def normalize(msg: dict) -> list[tuple[str, dict]]:
             continue
         raw = str(c.get("name") or "")
         inp = c.get("input") if isinstance(c.get("input"), dict) else {}
+        if raw == "use_tool" and "__" in str(inp.get("tool_name") or ""):  # MCP 도구 `서버__도구` → claude 이름
+            raw = f"mcp__{inp['tool_name']}"
+            inp = inp.get("tool_input") if isinstance(inp.get("tool_input"), dict) else {}
         keys = INPUT_ALIASES.get(raw)
         if keys:
             inp = {keys.get(k, k): v for k, v in inp.items()}
@@ -66,7 +78,7 @@ def normalize(msg: dict) -> list[tuple[str, dict]]:
 
 
 def build_argv(grok_bin: str, prompt: str, rules: str, resume_id: str | None, model: str | None = None) -> list[str]:
-    argv = [*shlex.split(grok_bin), f"--single={prompt}", "--output-format", "streaming-messages-json", "--always-approve"]
+    argv = [*shlex.split(grok_bin), f"--single={prompt}", "--output-format", "streaming-messages-json", "--always-approve", "--trust"]
     if model:
         argv += ["--model", model]
     if rules:
@@ -78,6 +90,35 @@ def build_argv(grok_bin: str, prompt: str, rules: str, resume_id: str | None, mo
 
 def resume_lost(stderr: str) -> bool:
     return RESUME_LOST in stderr and any(h in stderr for h in RESUME_LOST_HINTS)
+
+
+def mcp_toml(servers: dict[str, dict], pass_env: tuple[str, ...]) -> str:
+    """엔진 MCP 서버 → grok `[mcp_servers.<이름>]` TOML. pass_env는 값 대신 `${이름}`으로(grok이 띄울 때 제 env에서 채운다).
+    글은 JSON 문자열로 쓴다(TOML 기본 문자열과 같은 꼴)."""
+    out = [CONFIG_HEAD]
+    for name, spec in servers.items():
+        env = {**spec.get("env", {}), **{k: "${" + k + "}" for k in pass_env}}
+        out += [f"[mcp_servers.{name}]", f"command = {json.dumps(spec['command'])}", f"args = {json.dumps(spec['args'])}",
+                f"tool_timeout_sec = {MCP_TOOL_TIMEOUT}",
+                "env = { " + ", ".join(f"{k} = {json.dumps(v)}" for k, v in env.items()) + " }", ""]
+    return "\n".join(out)
+
+
+def write_owned(path: Path, text: str) -> bool:
+    """엔진 머리말(CONFIG_HEAD)로 시작하는 파일만 엔진 것으로 보고 새 글로 맞춘다. 없으면 만든다.
+    같은 이름의 레포·사람 파일은 건드리지 않고 False(그 파일은 감추지도 않는다)."""
+    try:
+        old = path.read_text(encoding="utf-8") if path.exists() else None
+        if old is not None and not old.startswith(CONFIG_HEAD):
+            log.warning("엔진 것이 아닌 %s가 있어 그대로 둠", path)
+            return False
+        if old != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        return True
+    except OSError as e:
+        log.warning("엔진 설정을 못 씀(%s): %s", path, e)
+        return False
 
 
 class GrokBackend:
@@ -107,10 +148,24 @@ class GrokBackend:
 
     def rules(self, engine) -> str:
         from .. import worker
-        w = engine.cfg.worker
-        return "\n\n".join(x for x in (worker.base_context(w), GROK_NOTE, worker.skill_catalog(worker.plugin_dirs(w), SKIP_SKILLS)) if x)
+        return "\n\n".join(x for x in (worker.base_context(engine.cfg.worker), GROK_NOTE) if x)
 
-    # ── CLI마다 다른 곳(Codex backend가 바꿔 쓴다) ──
+    # ── CLI마다 다른 곳(Codex·OpenCode backend가 바꿔 쓴다) ──
+    skills_dir = ".grok/skills"  # 작업 폴더 안, 이 CLI가 스스로 찾는 스킬 자리
+
+    def files(self, engine) -> dict[str, str]:
+        """작업 폴더에 둘 엔진 설정 파일(상대 경로 → 글)."""
+        from ..runner import MCP_ENV, mcp_servers
+        return {".grok/config.toml": mcp_toml(mcp_servers(), MCP_ENV)}
+
+    def prepare(self, engine, s: dict) -> None:
+        """턴 전에 작업 폴더에 MCP 설정·스킬을 두고 커밋에서 감춘다(DV-618)."""
+        from .. import worker
+        cwd = Path(engine.workdir(s))
+        hide = [rel for rel, text in self.files(engine).items() if write_owned(cwd / rel, text)]
+        hide += [f"{self.skills_dir}/{n}" for n in worker.link_skills(worker.plugin_dirs(engine.cfg.worker), cwd / self.skills_dir)]
+        worker.hide_from_git(str(cwd), hide)
+
     def argv(self, engine, prompt: str, resume_id: str | None) -> list[str]:
         return build_argv(engine.cfg.grok_bin, prompt, self.rules(engine), resume_id)
 
@@ -178,6 +233,7 @@ class GrokBackend:
             "MOONLET_CC_TURN": str(turn.id),
             "MOONLET_CC_TOOL": str(worker.TOOL),
         })
+        await asyncio.to_thread(self.prepare, engine, s)  # git 한 번(감추기) — 이벤트 루프를 막지 않게
         argv = self.argv(engine, prompt, resume_id)
         try:
             proc = await asyncio.create_subprocess_exec(

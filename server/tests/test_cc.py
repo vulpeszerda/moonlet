@@ -789,23 +789,24 @@ def test_bash_session_screen_has_no_claude_only_controls(client):
     assert "바꾸기" not in _texts(old) and "bash" in _texts(old)
 
 
-def test_grok_session_screen_says_auto_approve_and_has_no_tf(client):
-    """grok 세션(AR-34 PR-4, UP-193): 부제에 'grok · 자동 승인' · 끊은 턴의 알림이 보임 · 모델 칩·[tf에 맡기기]·tf 칩 없음 · 첨부는 됨."""
+def test_grok_session_screen_says_auto_approve_and_has_tf(client):
+    """grok 세션(AR-34 PR-4, UP-193): 부제에 'grok · 자동 승인' · 끊은 턴의 알림이 보임 · 모델 칩 없음 · 첨부는 됨
+    · [tf에 맡기기]·tf 연결은 있다(DV-618, 집주인 지시 LEADER-614 — 모든 에이전트 세션)."""
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
     s = _screen(client, owner, "admin.cc/session", {"s": "16"}, "12").json()
     assert "grok · 자동 승인" in s["subtitle"]
     c = s["composer"]
-    assert c.get("tools") is None and c.get("attach") is not None
-    assert "tf에 맡기기" not in _texts(s) and any("이 턴을 끊었어요" in t for t in _texts(s))
-    assert not [x for x in fake.calls if x[0] == "tf_links"]
-    assert action(client, owner, "admin.cc/session", "tf_delegate", params={"s": "16"}).status_code == 400
+    assert [b["label"] for b in c["tools"]] == ["tf에 맡기기"] and c.get("attach") is not None
+    assert any("이 턴을 끊었어요" in t for t in _texts(s))
+    assert [x for x in fake.calls if x[0] == "tf_links"]
+    assert action(client, owner, "admin.cc/session", "tf_delegate", params={"s": "16"}).status_code == 200
 
 
 def test_opencode_new_chip_and_session_screen(client):
     """OpenCode(DV-470, UP-197): 새 세션 칩(설명 줄 없음, DV-495) · 시작하면 backend만 싣는다(모델은 엔진 기본)
     · 세션 부제 'OpenCode · 자동 승인' · 입력창 칩은 OpenRouter 모델 → 모델 고르기 · [+] 시트는 엔진을 보여 주기만(바꾸기 없음)
-    · tf 버튼·tf 칩 없음 · 첨부는 됨 · 모델 고르기에서 고르면 그 세션 PATCH."""
+    · [tf에 맡기기]·tf 연결 있음(DV-618) · 첨부는 됨 · 모델 고르기에서 고르면 그 세션 PATCH."""
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()
@@ -816,14 +817,14 @@ def test_opencode_new_chip_and_session_screen(client):
     s = _screen(client, owner, "admin.cc/session", {"s": "17"}, "12").json()
     assert "OpenCode · 자동 승인" in s["subtitle"]
     c = s["composer"]
-    (chip,) = c["tools"]
+    chip, tf_btn = c["tools"]
     assert chip["label"] == "qwen3-coder" and chip["action"] == {"type": "navigate", "route": "admin.cc/models",
                                                                    "params": {"b": "opencode", "s": "17"}}
-    assert c.get("attach") is not None and "tf에 맡기기" not in _texts(s)
+    assert c.get("attach") is not None and tf_btn["label"] == "tf에 맡기기"
     # [+] 시트: 엔진은 보여 주기만(바꾸기는 새 세션 화면에서만, Leader 결정) · 작업 위치. 모델은 입력창 칩에만(LEADER-506)
     assert [(n["headline"], n.get("supporting"), n.get("action")) for box in c["menu"] for n in box["children"]] == [
         ("엔진", "OpenCode · 자동 승인", None), ("작업 위치", "worktree · moonlet/17", None)]
-    assert not [x for x in fake.calls if x[0] == "tf_links"]
+    assert [x for x in fake.calls if x[0] == "tf_links"]
     action(client, owner, "admin.cc/models", "pick", params={"s": "17", "b": "opencode"}, args={"model": "deepseek/deepseek-chat"})
     assert ("set_options", 17, {"model": "deepseek/deepseek-chat"}) in fake.calls
     old = _screen(client, owner, "admin.cc/session", {"s": "17"}, "10").json()  # 렌더러 10~11 머리 줄

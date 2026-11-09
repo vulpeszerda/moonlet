@@ -8,34 +8,50 @@
   stderr에 `no rollout found`가 있을 때만 기록이 사라진 것으로 본다.
 - 와이어(`thread.started`·`item.*`·`turn.*`)를 claude stream-json 꼴로 바꿔 `parser.parse_line`에 넣는다.
   글은 메시지 단위로만 온다(글자 조각이 없다). 할 일 목록 도구는 exec에 없다.
-- 워커 안내·스킬 목록은 `developer_instructions`로(grok `--rules`와 같은 글). 셸 env의 TOKEN 이름 거르기는 꺼서 스킬이 훅 API에 닿게 한다.
+- 워커 안내는 `developer_instructions`로(grok `--rules`와 같은 글). 셸 env의 TOKEN 이름 거르기는 꺼서 스킬이 훅 API에 닿게 한다.
+- claude 세션과 같은 MCP·스킬(DV-618): 엔진 MCP 서버 둘은 `-c mcp_servers.<이름>.…`로(훅 API 값은 `env_vars`로 이름만 넘긴다 —
+  Codex는 MCP 자식에 env를 다 물려주지 않는다). 스킬은 작업 폴더 `.agents/skills/`에 symlink(Codex가 스스로 찾는 자리, 커밋에서 감춤).
 """
 
 import json
 import re
 import shlex
 
-from .grok import GrokBackend
+from .grok import MCP_TOOL_TIMEOUT, GrokBackend
 
 LOST = "no rollout found"
 CODEX_NOTE = """## Codex 세션에서 다른 점
-- 이 세션은 Claude Code가 아니라 OpenAI Codex로 돈다. 위에 나온 `mcp__…` 도구(선택지·tf)는 없다.
-  집주인에게 고를 것을 낼 때는 번호 목록 글로 쓰고 답을 기다려라.
-- tf에 일을 맡기거나 답하는 일은 이 세션에서 하지 않는다. 필요하면 집주인에게 Claude Code 세션에서 하라고 알려라.
+- 이 세션은 Claude Code가 아니라 OpenAI Codex로 돈다. 위에 나온 `mcp__<서버>__<도구>` 도구(선택지·tf 창구)는
+  MCP 서버 `moonlet`·`moonlet_tf`의 같은 이름 도구다.
+- 그리핀 스킬은 Codex 스킬로 들어 있다(`.agents/skills/`, 엔진이 매 턴 둔다 — 고치거나 커밋하지 마라).
 - 이 세션은 처음부터 전용 worktree(브랜치 `moonlet/<세션 번호>`)에서 돈다. 작업 폴더를 옮기지 마라.
 - 엔진이 도구 호출을 지켜본다. 비밀 폴더 `~/srv/moonlet/secrets`를 건드리거나, tf 상태 폴더(`.taskforce`)에 쓰거나,
-  셸로 `taskforce`·`tf`를 부르면 그 턴을 바로 끊는다."""
+  셸로 `taskforce`·`tf`를 부르면 그 턴을 바로 끊는다. tf 일은 tf 창구 도구로 한다."""
 _SHELL_WRAP = re.compile(r"^(/bin/)?(zsh|bash|sh) -l?c ")
 FILE_KINDS = {"add": "Write", "update": "Edit"}  # 지움(delete)은 받을 파일이 없어 [받기]가 붙지 않는 이름으로
 
 
-def build_argv(codex_bin: str, prompt: str, rules: str, resume_id: str | None) -> list[str]:
+def mcp_args(servers: dict[str, dict], pass_env: tuple[str, ...]) -> list[str]:
+    """엔진 MCP 서버 → `-c mcp_servers.<이름>.<키>=<TOML 값>` 줄들(JSON 값은 TOML 값으로도 읽힌다)."""
+    out = []
+    for name, spec in servers.items():
+        for key, value in (("command", spec["command"]), ("args", spec["args"]), ("env", None),
+                           ("env_vars", list(pass_env)), ("tool_timeout_sec", MCP_TOOL_TIMEOUT)):
+            if key == "env":
+                value = "{" + ", ".join(f"{k} = {json.dumps(v)}" for k, v in spec.get("env", {}).items()) + "}"
+            else:
+                value = json.dumps(value)
+            out += ["-c", f"mcp_servers.{name}.{key}={value}"]
+    return out
+
+
+def build_argv(codex_bin: str, prompt: str, rules: str, resume_id: str | None, mcp: list[str] | None = None) -> list[str]:
     argv = [*shlex.split(codex_bin), "exec"]
     if resume_id:
         argv.append("resume")
     argv += ["--json", "--skip-git-repo-check", "--ignore-user-config",
              "-c", 'sandbox_mode="danger-full-access"', "-c", 'approval_policy="never"',
-             "-c", "shell_environment_policy.ignore_default_excludes=true"]
+             "-c", "shell_environment_policy.ignore_default_excludes=true", *(mcp or [])]
     if rules:
         argv += ["-c", f"developer_instructions={json.dumps(rules, ensure_ascii=False)}"]  # JSON 글은 TOML 글로도 읽힌다
     argv.append("--")  # `-`로 시작하는 글도 옵션으로 오인되지 않게
@@ -115,14 +131,18 @@ class CodexBackend(GrokBackend):
             raise EngineError("bad_option", "Codex 세션은 model을 받지 않아요", 400)
         return fields
 
+    skills_dir = ".agents/skills"
+
     def rules(self, engine) -> str:
         from .. import worker
-        from .grok import SKIP_SKILLS
-        w = engine.cfg.worker
-        return "\n\n".join(x for x in (worker.base_context(w), CODEX_NOTE, worker.skill_catalog(worker.plugin_dirs(w), SKIP_SKILLS)) if x)
+        return "\n\n".join(x for x in (worker.base_context(engine.cfg.worker), CODEX_NOTE) if x)
+
+    def files(self, engine) -> dict[str, str]:
+        return {}  # MCP는 argv로
 
     def argv(self, engine, prompt: str, resume_id: str | None) -> list[str]:
-        return build_argv(engine.cfg.codex_bin, prompt, self.rules(engine), resume_id)
+        from ..runner import MCP_ENV, mcp_servers
+        return build_argv(engine.cfg.codex_bin, prompt, self.rules(engine), resume_id, mcp_args(mcp_servers(), MCP_ENV))
 
     def translate(self, msg: dict, state: dict) -> list[dict]:
         return translate(msg, state)

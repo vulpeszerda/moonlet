@@ -4,13 +4,33 @@
 실제 CLI처럼 프롬프트를 `--single=`로 받고 streaming-messages-json(claude stream-json과 같은 모양) 줄을 낸다.
 부를 때마다 argv·env·cwd·stdin이 닫혔는지를 `MOONLET_FAKE_GROK_LOG`(JSON 줄)에 남긴다. 시나리오는 프롬프트의 낱말로 고른다:
   #tools #secret #tfshell #tfwrite #lost #flaky #crash #slow
+  #mcp <서버__도구> <JSON 인자> — 진짜 grok처럼 cwd의 `.grok/config.toml`에서 그 MCP 서버를 띄워(`${이름}`은 제 env로 채움)
+                                 `use_tool`로 부르고, 결과 글을 "mcp: …"로 답한다(DV-618).
 """
 
 import json
 import os
+import re
+import subprocess
 import sys
 import time
+import tomllib
 import uuid
+
+
+def call_mcp(qualified: str, arguments: dict) -> str:
+    server, tool = qualified.split("__", 1)
+    conf = tomllib.loads(open(".grok/config.toml").read())["mcp_servers"][server]
+    env = {**os.environ, **{k: re.sub(r"\$\{(\w+)\}", lambda m: os.environ.get(m.group(1), ""), v) for k, v in conf.get("env", {}).items()}}
+    reqs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": arguments}},
+    ]
+    out = subprocess.run([conf["command"], *conf["args"]], input="".join(json.dumps(r) + "\n" for r in reqs),
+                         capture_output=True, text=True, env=env, timeout=60)
+    res = [json.loads(ln) for ln in out.stdout.splitlines() if ln.strip()][-1]["result"]
+    return ("오류 " if res.get("isError") else "") + res["content"][0]["text"]
 
 
 def emit(obj) -> None:
@@ -72,6 +92,14 @@ def main() -> int:
             emit(text("새면 안 되는 글"))
             emit(result("새면 안 되는 글"))
             return 0
+    if prompt.startswith("#mcp "):
+        _, qualified, raw = prompt.split(" ", 2)
+        emit(tool_use("m1", "use_tool", {"tool_name": qualified, "tool_input": json.loads(raw)}))
+        out = call_mcp(qualified, json.loads(raw))
+        emit(tool_result("m1", out))
+        emit(text(f"mcp: {out}"))
+        emit(result(out))
+        return 0
     if "#slow" in prompt:
         for ch in "천천히 쓰는 중.":
             emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": ch}}})
