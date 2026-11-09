@@ -322,7 +322,8 @@ def inbox_rows(ctx: UiContext, open_: list[dict]) -> list[dict]:
                 go = open_menu("tf", "tf/ticket", node=node_id, t=i["id"])
             else:
                 go = open_menu("tf")
-            rows.append(list_item(i.get("title") or i["id"], overline=f"tf 결정 · {i['id']}" + (" · 그리핀에서 낸 지시" if link else ""),
+            via = link and (" · 그리핀에서 이어 받은 티켓" if continued(link) else " · 그리핀에서 낸 지시")
+            rows.append(list_item(i.get("title") or i["id"], overline=f"tf 결정 · {i['id']}" + (via or ""),
                                   leading=icon("task_alt", color="accent"), trailing=icon("chevron_right", color="text_muted"),
                                   action=go))
     return rows
@@ -1486,8 +1487,15 @@ def band_entries(links: list[dict], board: dict, owner: dict[str, str | None]) -
                 break
             chain.append(nxt)
         ask = ask or next((i for tid, i in inbox.items() if owner.get(tid) == root and not tfcore.is_report(i)), None)
-        out.append({"root": rows[root], "title": link.get("title") or rows[root].get("title") or root, "chain": chain, "ask": ask})
+        out.append({"root": rows[root], "title": link.get("title") or rows[root].get("title") or root, "chain": chain, "ask": ask,
+                    "continued": continued(link)})
     return out
+
+
+def continued(link: dict) -> bool:
+    """[그리핀에서 이어 얘기하기]로 이 대화에 이어 받은 티켓인가(origin='continue') — 이 대화가 보낸 지시(origin='send')와
+    카드·띠·받은편지함에서 구분해 보인다(집주인 지시 LEADER-617: 이어 받은 LEADER-616이 이 대화가 보낸 것처럼 보였다)."""
+    return link.get("origin") == "continue"
 
 
 # 진행 띠 단계 색(LEADER-587): 처리 중 초록 · 하위 일 기다림 청록 · 대기 회색 · 내 답 기다림만 노란 알약(눈에 띄게)
@@ -1547,7 +1555,7 @@ def tf_band(summary: dict | None, board: dict | None, sid: int, v: int) -> dict 
         go = open_menu("tf", "tf/ticket", node=node_id, t=target) if v >= LINK_RENDERER else open_menu("tf")
         mark = status("내 답", "human") if ask else status("", tone, style="dot")
         rows.append(column(
-            row(mark, text(root["id"], style="label_small", color="text_muted"),
+            row(mark, text(f"이어 받음 · {root['id']}" if e.get("continued") else root["id"], style="label_small", color="text_muted"),
                 text(e["title"], style="body_medium", max_lines=1, weight=1), spacing="sm", align="center"),
             text(band_line(e, names), style="body_small", color="text_muted", max_lines=1),
             spacing="none", width="fill", padding=["xs", "none"], click=go,
@@ -1580,8 +1588,10 @@ def session_chip(summary: dict | None, sid: int) -> dict | None:
     """세션 화면 위쪽 칩 "tf 진행 중 N · 보고 N" — 누르면 이 대화의 tf 지시 목록. 진행 띠가 있으면 띠의 [모두 보기]가 대신한다."""
     if not summary or summary.get("band"):
         return None
+    taken = sum(1 for x in summary["links"] if continued(x))
     if summary["open"] is None:
-        label = f"tf 지시 {len(summary['links'])}"
+        sent = len(summary["links"]) - taken
+        label = " · ".join(x for x in (sent and f"tf 지시 {sent}", taken and f"이어 받음 {taken}") if x)
     else:
         label = f"tf 진행 중 {len(summary['open'])} · 보고 {len(summary['waiting'])}"
     return row(button(label, navigate("admin.cc/session/tickets", s=sid), variant="tonal", icon="send"), spacing="none")
@@ -1603,15 +1613,20 @@ def session_tickets(ctx: UiContext) -> dict:
     waiting = [list_item(i.get("title") or i["id"], overline=f"{TF_KIND.get('report' if tfcore.is_report(i) else 'decision')} · {i['id']}",
                          leading=icon("task_alt", color="accent"), trailing=icon("chevron_right", color="text_muted"),
                          action=go(i["id"])) for i in summary["waiting"] or []]
-    events = [{"kind": "tf_ticket", "data": {"ticket": x["root"], "title": x.get("title") or x["root"], "node": node_id}}
+    events = [{"kind": "tf_ticket", "data": {"ticket": x["root"], "title": x.get("title") or x["root"], "node": node_id,
+                                             "continued": continued(x)}}
               for x in reversed(summary["links"])]
     info = tf_states(ctx, events, links=False)
+    sent = [tf_ticket_card(e["data"], info) for e in events if not e["data"]["continued"]]
+    taken = [tf_ticket_card(e["data"], info) for e in events if e["data"]["continued"]]
     return screen(
         "이 대화의 tf 지시",
         waiting and section("답을 기다려요"),
         *waiting,
-        section("맡긴 지시"),
-        *[tf_ticket_card(e["data"], info) for e in events],
+        sent and section("맡긴 지시"),
+        *sent,
+        taken and section("이어 받은 티켓"),
+        *taken,
         topics=[session_topic(sid), "tf"],
     )
 
@@ -1673,7 +1688,7 @@ def tf_ticket_card(d: dict, tf_info: dict) -> dict:
     go = open_menu("tf", "tf/ticket", node=node_id, t=tid) if tf_info["v"] >= LINK_RENDERER else open_menu("tf")
     owner = state and state[0] in ("todo", "doing", "blocked") and state[1]
     return tf_block(
-        text(f"tf에 맡김 · {tid}", style="label_small", color="text_muted"),
+        text(f"{'이어 받음' if d.get('continued') else 'tf에 맡김'} · {tid}", style="label_small", color="text_muted"),
         text(d.get("title") or tid, style="body_medium", font_weight="medium", max_lines=2),
         dot and row(dot, owner and text(f"· 지금 {owner}", style="label_small", color="text_muted", max_lines=1, weight=1),
                     spacing="xs", align="center"),

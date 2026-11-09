@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     # '배포 상태' 화면의 배포 대기 변경(LEADER-533): 이 git 클론(운영은 배포 클론)의 origin/main을 fetch해
     # 마지막 앱 게시 뒤 머지된 클라이언트 커밋을 보인다(release_queue.py). 비우면 목록을 보이지 않는다.
     release_repo: str = str(SERVER_ROOT.parent)
+    # '지금 배포'·'다시 시도'가 띄우는 배포 스크립트(LEADER-617 — tf를 거치지 않는다). 비우면 버튼이 거절한다.
+    release_runner: str = str(SERVER_ROOT.parent / "scripts" / "release-now.sh")
+    # 플랫폼별 배포 잠금 파일 폴더 — 배포 스크립트(scripts/release-lock.sh)와 같은 곳. 서버는 쥐어져 있는지만 본다.
+    release_lock_dir: str = str(Path.home() / "srv" / "moonlet" / "locks")
 
     @property
     def vpn_dns_list(self) -> list[str]:

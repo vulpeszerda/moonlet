@@ -5,9 +5,13 @@
 #   scripts/release-android.sh <versionName> ["변경 내용"] [--mandatory] [--no-announce] [--no-firebase] [--precheck "<명령>"]
 #   예) scripts/release-android.sh 0.1.1 "메시지 화면 개선"
 #   --precheck: 빌드가 끝나고 게시 바로 전에 <명령>을 돌려 0이 아니면 게시하지 않고 종료 3(배포 보류·취소 확인용)
+# 종료: 0 게시 · 1 실패 · 3 게시 전 확인이 멈춤 · 5 다른 Android 배포가 도는 중(잠금) · 6 이미 같은 번호가 게시됨(버전 파일이 뒤처짐)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# 플랫폼별 배포 잠금(LEADER-617): 잠금을 쥔 채 이 스크립트를 다시 실행한다. 아래는 잠금 안에서만 돈다.
+. "$ROOT/scripts/release-lock.sh"
+release_lock android "$0" "$@"
 VERSION_NAME="${1:?사용법: $0 <versionName> [\"변경 내용\"] [--mandatory] [--no-announce] [--no-firebase] [--precheck <명령>]}"
 NOTES="${2:-}"
 shift $(( $# >= 2 ? 2 : 1 ))
@@ -26,6 +30,8 @@ done
 PROPS="$ROOT/client/apps/android/version.properties"
 CURRENT_CODE="$(grep -E '^versionCode=' "$PROPS" | cut -d= -f2)"
 NEXT_CODE=$((CURRENT_CODE + 1))
+# 잠금을 잡은 뒤 다시 본다: 기다리는 사이 다른 배포가 이 번호를 먼저 냈으면 빌드하지 않는다(versionCode가 엉키지 않게, 종료 6)
+(cd "$ROOT/server" && uv run python -m moonlet_server.release_status android check --version-code "$NEXT_CODE")
 
 # '배포 상태' 화면(LEADER-551)에 배포 중·실패를 남긴다. 기록이 안 돼도 배포는 계속한다. 게시에 성공하면 release_cli가 지운다.
 deploy_status() { (cd "$ROOT/server" && uv run python -m moonlet_server.release_status android "$@" --version-name "$VERSION_NAME") >/dev/null 2>&1 \

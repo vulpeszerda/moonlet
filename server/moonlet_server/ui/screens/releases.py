@@ -1,9 +1,10 @@
 """업데이트 기록(home/releases): 지난 앱 업데이트의 변경 내용을 최신순으로(집주인 지시 LEADER-418).
 배포 상태(home/deploy): 이 기기 버전 비교, 그리고 플랫폼(Android·Mac·Windows)마다 묶음 하나 — 마지막 게시 버전·시각,
 배포 중·실패(배포 스크립트가 남긴 status.json), 그 플랫폼에 아직 안 나간 변경, 집주인만 보는 '지금 배포'·'다시 시도'와
-'강제 업데이트로 배포' 스위치(집주인 지시 LEADER-533·551). 버튼은 그 플랫폼만 30분 묶음을 기다리지 않고 배포하라는 지시를
-moonlet tf에 보낼 뿐이다 — 배포는 moonlet tf(DV)가 늘 하던 절차·잠금으로 한다. 강제 업데이트는 집주인이 스위치를 켜고
-확인 창까지 눌렀을 때만 지시에 담긴다(그 배포에 대한 사람 승인, 층 규칙 2절).
+'강제 업데이트로 배포' 스위치(집주인 지시 LEADER-533·551). 버튼은 그 플랫폼만 30분 묶음을 기다리지 않고 맥에서 바로 배포를
+띄운다(scripts/release-now.sh — tf 티켓을 거치지 않는다, LEADER-617). 겹침은 플랫폼별 배포 잠금(release_lock.py)이 막는다 —
+moonlet tf의 묶음 배포도 같은 잠금을 쓴다. 강제 업데이트는 집주인이 스위치를 켜고 확인 창까지 눌렀을 때만 붙는다
+(그 배포에 대한 사람 승인, 층 규칙 2절).
 
 둘 다 '전체' 화면 맨 아래 '앱' 묶음에서 연다. 권한은 home으로 검사한다(누구나 보는 앱 소식).
 업데이트 기록은 날짜별 묶음 머리 + 카드 안 줄(변경 내용 · 플랫폼 버전) — '전체' 화면 메뉴 목록과 같은 모양이다.
@@ -12,11 +13,12 @@ moonlet tf에 보낼 뿐이다 — 배포는 moonlet tf(DV)가 늘 하던 절차
 
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-from ... import tf
+from ... import release_lock
 from ...release_history import PAST_RELEASES
 from ...releases import PLATFORMS, DeployStatus, ReleaseStore
-from ..nodes import button, call, card, empty_state, list_item, screen, section, status, switch, text, toast
+from ..nodes import button, call, card, empty_state, list_item, screen, section, status, switch, text, text_field, toast
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
@@ -53,7 +55,7 @@ def _rows(items: list[tuple[datetime, str, str, str]]) -> list:
 
 DEPLOY_LABELS = {"android": "Android", "desktop": "데스크톱(Mac)", "windows": "데스크톱(Windows)"}
 MAX_WAITING = 20
-FLUSH_SECONDS = 30 * 60  # 그 플랫폼 '지금 배포'를 누른 뒤 이만큼은 다시 보내지 않는다(그사이 moonlet tf가 배포를 시작한다)
+FLUSH_SECONDS = 10 * 60  # '지금 배포'를 누른 뒤 배포 기록(status.json)이 생기기 전까지 이만큼은 '시작함'으로 보고 다시 띄우지 않는다
 STALE_SECONDS = 90 * 60  # '배포 중' 기록이 이만큼 그대로면 끊긴 배포로 본다(데스크톱 빌드·게시도 보통 30분 안)
 
 
@@ -63,19 +65,6 @@ def flush_confirm(platform: str, mandatory: bool) -> str:
         return (f"{label} 앱을 강제 업데이트로 배포할까요? 기기에 강제 업데이트가 걸려요"
                 "(이 버전이 꼭 받아야 하는 업데이트로 표시돼요).")
     return f"{label} 앱을 지금 배포할까요? 기기마다 업데이트 알림이 가요(강제 업데이트는 아니에요)."
-
-
-def flush_text(platform: str, mandatory: bool, failed: DeployStatus | None, changes: list) -> str:
-    """moonlet tf에 보내는 지시. Leader가 이걸 DV ops release_app(target = 이 플랫폼, mandatory)으로 옮긴다."""
-    head = (f"[배포 상태 화면 '지금 배포'] {DEPLOY_LABELS[platform]}만 30분 묶음을 기다리지 않고 지금 배포해 주세요"
-            f"(DV ops release_app, target \"{platform}\" — 다른 플랫폼은 그대로).\n")
-    force = ("강제 업데이트(--mandatory): 예 — 집주인이 배포 상태 화면에서 '강제 업데이트로 배포'를 켜고 확인 창까지 눌렀어요"
-             "(이 배포에 대한 사람 승인, 층 규칙 2절·LEADER-551). 이미 머지·확인된 변경만.\n"
-             if mandatory else
-             "강제 업데이트(--mandatory): 아니요 — 층 규칙 2절 앱 배포 상시 승인(이미 머지·확인된 변경만).\n")
-    retry = f"다시 시도예요. 지난 배포 {failed.version_name} 실패: {failed.reason or '이유 기록 없음'}\n" if failed else ""
-    lines = "\n".join(f"- {c.sha[:7]} {c.subject}" for c in changes[:MAX_WAITING]) or "- (없음)"
-    return head + force + retry + "지금 보이는 대기 변경:\n" + lines
 
 
 def _store(ctx: UiContext) -> ReleaseStore:
@@ -131,13 +120,17 @@ def _ts(at: str) -> float:
 
 def _phase(ctx: UiContext, platform: str, store: ReleaseStore) -> tuple[str, tuple | DeployStatus | None]:
     """그 플랫폼의 지금 단계: requested(눌렀고 아직 시작 전) · building · stale(배포 중 기록이 끊김) · failed · idle.
-    요청은 FLUSH_SECONDS가 지나거나, 그 뒤 배포가 시작(status)·게시(latest)되면 끝난 것으로 본다."""
+    요청은 FLUSH_SECONDS가 지나거나, 그 뒤 배포가 시작(status)·게시(latest)되면 끝난 것으로 본다.
+    배포 잠금이 쥐어져 있으면 기록이 없어도 배포 중이다(moonlet tf 묶음 배포가 빌드 전 확인을 하는 중 등)."""
     st, latest = store.status(platform), store.latest(platform)
     req = ctx.app.state.release_queue.requested.get(platform)
     if req and time.time() - req[0] < FLUSH_SECONDS and not any(
             at and _ts(at) >= req[0] for at in (st and st.at, latest and latest.published_at)):
         return "requested", req
-    if st and st.state == "building":
+    building = st if st and st.state == "building" else None
+    if release_lock.busy(ctx.app.state.settings.release_lock_dir, platform):
+        return "building", building
+    if building:
         return ("building" if time.time() - _ts(st.at) < STALE_SECONDS else "stale"), st
     if st and st.state == "failed":
         return "failed", st
@@ -146,9 +139,11 @@ def _phase(ctx: UiContext, platform: str, store: ReleaseStore) -> tuple[str, tup
 
 def _phase_row(phase: str, info) -> dict | None:
     if phase == "requested":
-        at, ticket, forced = info
-        return list_item("배포를 요청했어요", supporting=f"{_ago(at)} · {ticket}{' · 강제 업데이트' if forced else ''} — moonlet tf가 곧 시작해요",
-                         trailing=status("요청함", "idle"))
+        at, forced = info
+        return list_item("배포를 시작했어요", supporting=f"{_ago(at)}{' · 강제 업데이트' if forced else ''} — 맥에서 준비 중이에요. 곧 '배포 중'으로 바뀌어요",
+                         trailing=status("시작함", "idle"))
+    if phase == "building" and info is None:
+        return list_item("배포 중", supporting="다른 배포가 돌고 있어요 — 끝나면 이 화면에 결과가 보여요", trailing=status("배포 중", "live"))
     if phase == "building":
         return list_item(f"{info.version_name} 배포 중", supporting=f"{_ago(_ts(info.at))} 시작 — 빌드·게시까지 보통 10~30분 걸려요",
                          trailing=status("배포 중", "live"))
@@ -186,6 +181,7 @@ def _platform(ctx: UiContext, platform: str, store: ReleaseStore, latest, mine: 
     if ctx.user.is_owner and phase in ("idle", "failed", "stale") and (changes or phase != "idle"):
         forced = platform in q.forced
         out += [switch(f"force_{platform}", forced, label="강제 업데이트(--mandatory)로 배포", action=call("force", platform=platform)),
+                text_field(f"notes_{platform}", placeholder="기기에 보일 변경 내용(비우면 머지 제목으로)"),
                 button("다시 시도" if phase != "idle" else "지금 배포",
                        call("flush", confirm=flush_confirm(platform, forced), platform=platform),
                        icon="send")]
@@ -195,7 +191,7 @@ def _platform(ctx: UiContext, platform: str, store: ReleaseStore, latest, mine: 
 @ui_screen("home/deploy")
 def deploy(ctx: UiContext) -> dict:
     """배포 상태(집주인 지시 LEADER-533·551): 이 기기 버전 비교, 그리고 플랫폼마다 마지막 게시(latest.json)·배포 중·실패(status.json)·
-    그 플랫폼에 아직 안 나간 변경, 집주인만 버튼. 화면은 읽기만 하고, 버튼은 moonlet tf에 지시를 보낼 뿐이다."""
+    그 플랫폼에 아직 안 나간 변경, 집주인만 버튼. 화면은 읽기만 하고, 버튼은 맥에서 배포 스크립트를 띄운다."""
     store = _store(ctx)
     latest = {p: store.latest(p) for p in DEPLOY_LABELS}
     mine, device = this_device(ctx, latest)
@@ -234,33 +230,33 @@ def force(ctx: UiContext):
 
 @ui_action("home/deploy", "flush")
 def flush(ctx: UiContext):
-    """집주인만: 그 플랫폼만 30분 묶음을 기다리지 않고 배포하라는 지시(강제 업데이트 여부 포함)를
-    moonlet tf(cc_tf_node — 그리핀과 같은 moonlet tf 루트)에 보낸다. 실패했으면 같은 버튼이 '다시 시도'다.
-    두 번 돌지 않게: 플랫폼마다 요청 뒤 FLUSH_SECONDS 안·배포 중에는 다시 보내지 않고, moonlet tf 쪽도 배포 잠금으로 한 번에 하나만 돈다."""
+    """집주인만: 그 플랫폼만 30분 묶음을 기다리지 않고 맥에서 바로 배포를 띄운다(scripts/release-now.sh, LEADER-617 —
+    tf 티켓을 만들지 않는다). 실패했으면 같은 버튼이 '다시 시도'다. 강제 업데이트 스위치가 켜져 있으면 --mandatory.
+    두 번 돌지 않게: 누른 뒤 FLUSH_SECONDS 안·배포 잠금이 쥐어진 동안에는 다시 띄우지 않고, 띄운 스크립트도 잠금을 잡은 뒤에야 빌드한다."""
     platform = _owner_platform(ctx)
-    store, q = _store(ctx), ctx.app.state.release_queue
-    phase, info = _phase(ctx, platform, store)
+    settings, store, q = ctx.app.state.settings, _store(ctx), ctx.app.state.release_queue
+    phase, _ = _phase(ctx, platform, store)
     if phase == "requested":
-        raise UiError(f"이미 {DEPLOY_LABELS[platform]} 배포를 요청했어요. moonlet tf가 곧 시작해요")
+        raise UiError(f"이미 {DEPLOY_LABELS[platform]} 배포를 시작했어요. 곧 '배포 중'으로 바뀌어요")
     if phase == "building":
-        raise UiError(f"{DEPLOY_LABELS[platform]}는 지금 배포 중이에요")
+        raise UiError(f"{DEPLOY_LABELS[platform]}는 지금 배포 중이에요"
+                      + (" — Mac·Windows는 한 번에 하나씩 내요" if platform != "android" else ""))
     pending = q.pending()
     changes = q.of(pending, platform) if pending else []
     if not changes and phase == "idle":
         raise UiError(f"{DEPLOY_LABELS[platform]}에 배포를 기다리는 변경이 없어요")
-    node_id = ctx.app.state.settings.cc_tf_node
-    node = next((n for n in tf.load_nodes(ctx.app.state.settings) if n.id == node_id), None)
-    if node is None:
-        raise UiError("moonlet tf를 찾지 못했어요")
+    if not settings.release_runner or not Path(settings.release_runner).is_file():
+        raise UiError("배포 스크립트를 찾지 못했어요")
     forced = platform in q.forced
+    notes = " ".join(str(ctx.form.get(f"notes_{platform}") or "").split())[:200]
     try:
-        sent = ctx.app.state.tf.send(node, ctx.user, flush_text(platform, forced, info if phase != "idle" else None, changes), "P1", [])
-    except tf.TfError as e:
-        raise UiError(str(e)) from None
-    q.requested[platform] = (time.time(), str(sent.get("id") or "요청함"), forced)
+        release_lock.start(settings.release_runner, settings.release_lock_dir, platform, forced, notes)
+    except OSError as e:
+        raise UiError(f"배포를 띄우지 못했어요: {e}") from None
+    q.requested[platform] = (time.time(), forced)
     q.forced.discard(platform)
     ctx.invalidate("home")
-    return [toast(f"{DEPLOY_LABELS[platform]} 배포를 요청했어요({q.requested[platform][1]})")]
+    return [toast(f"{DEPLOY_LABELS[platform]} 배포를 시작했어요")]
 
 
 @ui_screen("home/releases")

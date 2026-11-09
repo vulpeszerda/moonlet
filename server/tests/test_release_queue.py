@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from moonlet_server import tf
+from moonlet_server import release_lock, tf
 from moonlet_server.config import Settings
 from moonlet_server.main import create_app
 from moonlet_server.push import NullPushSender
@@ -123,20 +123,21 @@ def login(client, email):
 @pytest.fixture
 def app_env(repos, tmp_path, monkeypatch):
     _, deploy = repos
+    runner = tmp_path / "release-now.sh"
+    runner.write_text("exit 0\n")
     settings = Settings(_env_file=None, owner_email=OWNER, jwt_secret="test-secret-0123456789abcdef0123456789",
                         database_url=f"sqlite:///{tmp_path / 'test.db'}", releases_dir=str(tmp_path / "releases"),
-                        release_repo=str(deploy), tf_watch=False)
-    node = tf.Node(id=settings.cc_tf_node, path=str(tmp_path), parent="", cli="tf", pid=0, state="", alive_at=0, beat=30)
-    monkeypatch.setattr(tf, "load_nodes", lambda s: [node])
-    sent = []
+                        release_repo=str(deploy), tf_watch=False, release_runner=str(runner),
+                        release_lock_dir=str(tmp_path / "locks"))
+    sent = []  # 띄운 배포 (플랫폼, 강제 업데이트, 변경 내용) — 진짜 스크립트는 띄우지 않는다
+    monkeypatch.setattr(release_lock, "start", lambda r, d, p, m, n: sent.append((p, m, n)) or Path(d) / "x.log")
+    tf_sent = []
     with TestClient(create_app(settings, FakeGoogle(), NullPushSender())) as client:
-        def fake_send(n, user, text, priority, refs, attach=()):
-            sent.append((n.id, user.email, text, priority))
-            return {"id": f"LEADER-{900 + len(sent)}"}
-        monkeypatch.setattr(client.app.state.tf, "send", fake_send)
+        monkeypatch.setattr(client.app.state.tf, "send", lambda *a, **k: tf_sent.append(a))
         owner = login(client, OWNER)
         client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
         yield client, owner, login(client, FAMILY), sent
+        assert tf_sent == [], "'지금 배포'가 tf 티켓을 보냈다(LEADER-617)"
 
 
 def _screen(client, headers):
@@ -206,30 +207,54 @@ def test_waiting_is_split_by_platform_and_buttons_only_for_owner(app_env):
 
 
 def test_flush_is_per_platform(app_env):
+    """LEADER-617: 버튼은 tf 티켓 없이 그 플랫폼 배포 스크립트(release-now.sh)를 바로 띄운다(app_env가 tf.send를 막아 둠)."""
     client, owner, _, sent = app_env
     r = _flush(client, owner, "android")
-    assert r.status_code == 200 and r.json()["effects"][0]["message"] == "Android 배포를 요청했어요(LEADER-901)"
-    [(node, who, text, priority)] = sent
-    assert (node, who, priority) == ("moonlet:/", OWNER, "P1")
-    # 그 플랫폼만, 그 플랫폼 대기 변경만, 강제 업데이트 아님
-    assert 'release_app, target "android"' in text and "강제 업데이트(--mandatory): 아니요" in text
-    assert "Android만 고침 (#5)" in text and "앞선 변경" not in text
+    assert r.status_code == 200 and r.json()["effects"][0]["message"] == "Android 배포를 시작했어요"
+    assert sent == [("android", False, "")]  # 그 플랫폼만, 강제 업데이트 아님, 변경 내용은 비움(스크립트가 머지 제목으로)
 
-    # 같은 플랫폼은 다시 안 보내지만 다른 플랫폼은 따로 보낼 수 있다
+    # 같은 플랫폼은 다시 안 띄우지만 다른 플랫폼은 따로 띄울 수 있다. 적은 변경 내용은 한 줄로 넘긴다.
     assert _flush(client, owner, "android").status_code == 400 and len(sent) == 1
     s = _sections(client, owner)
     assert not [n for n in s["Android"] if n.get("type") == "button"]
-    assert "배포를 요청했어요" in [n.get("headline") for n in s["Android"]]
+    assert "배포를 시작했어요" in [n.get("headline") for n in s["Android"]]
     assert [n["label"] for n in s["데스크톱(Windows)"] if n.get("type") == "button"] == ["지금 배포"]
-    assert _flush(client, owner, "windows").status_code == 200 and 'target "windows"' in sent[1][2]
+    assert [n["id"] for n in s["데스크톱(Windows)"] if n.get("type") == "text_field"] == ["notes_windows"]
+    assert _action(client, owner, "flush", "windows", notes_windows=" 창 크기를\n기억해요 ").status_code == 200
+    assert sent[1] == ("windows", False, "창 크기를 기억해요")
 
-    # 배포가 시작되면(스크립트가 status를 남김) '요청함' 대신 '배포 중'
+    # 배포가 시작되면(스크립트가 status를 남김) '시작함' 대신 '배포 중'
     _store(client).set_status("android", "building", "0.1.3")
     s = _sections(client, owner)
     assert "0.1.3 배포 중" in [n.get("headline") for n in s["Android"]]
-    assert "배포를 요청했어요" not in [n.get("headline") for n in s["Android"]]
+    assert "배포를 시작했어요" not in [n.get("headline") for n in s["Android"]]
     assert _flush(client, owner, "android").status_code == 400 and len(sent) == 2
     assert _flush(client, owner, "linux").status_code == 400
+
+
+def test_flush_refuses_while_release_lock_is_held(app_env, tmp_path):
+    """다른 배포(moonlet tf 묶음 배포 등)가 그 플랫폼 잠금을 쥐고 있으면 기록이 없어도 '배포 중'이고 띄우지 않는다.
+    Mac·Windows는 잠금 하나를 같이 쓴다(한 스크립트가 함께 낸다)."""
+    client, owner, _, sent = app_env
+    lock_dir = Path(client.app.state.settings.release_lock_dir)
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    holder = subprocess.Popen(["lockf", "-k", str(lock_dir / "release-desktop.lock"), "sleep", "30"])
+    try:
+        for _ in range(50):
+            if release_lock.busy(str(lock_dir), "windows"):
+                break
+            subprocess.run(["sleep", "0.1"])
+        s = _sections(client, owner)
+        for p in ("데스크톱(Mac)", "데스크톱(Windows)"):
+            assert "배포 중" in [n.get("headline") for n in s[p]] and not [n for n in s[p] if n.get("type") == "button"]
+        assert [n["label"] for n in s["Android"] if n.get("type") == "button"] == ["지금 배포"]
+        r = _flush(client, owner, "windows")
+        assert r.status_code == 400 and "Mac·Windows는 한 번에 하나씩" in r.json()["detail"] and sent == []
+    finally:
+        holder.kill()
+        holder.wait()
+    assert not release_lock.busy(str(lock_dir), "windows")  # 쥔 프로세스가 죽으면 저절로 풀린다
+    assert _flush(client, owner, "windows").status_code == 200
 
 
 def test_mandatory_switch_changes_confirm_and_ticket(app_env):
@@ -243,14 +268,14 @@ def test_mandatory_switch_changes_confirm_and_ticket(app_env):
     assert [n["value"] for n in s["Android"] if n.get("type") == "switch"] == [False]
 
     assert _flush(client, owner, "desktop").status_code == 200
-    assert "강제 업데이트(--mandatory): 예" in sent[0][2] and "사람 승인" in sent[0][2]
+    assert sent == [("desktop", True, "")]  # 스위치를 켜고 확인 창까지 누른 배포만 --mandatory
     assert client.app.state.release_queue.forced == set()  # 한 번 쓰면 다시 꺼진다
     assert any("강제 업데이트" in (n.get("supporting") or "") for n in _sections(client, owner)["데스크톱(Mac)"])
 
     # 껐다 켜기: 끄면 보통 배포
-    _action(client, owner, "force", "windows", force_windows=True)
-    _action(client, owner, "force", "windows", force_windows=False)
-    assert _flush(client, owner, "windows").status_code == 200 and "아니요" in sent[1][2]
+    _action(client, owner, "force", "android", force_android=True)
+    _action(client, owner, "force", "android", force_android=False)
+    assert _flush(client, owner, "android").status_code == 200 and sent[1] == ("android", False, "")
 
 
 def test_failed_and_stale_show_reason_and_retry(app_env):
@@ -261,8 +286,7 @@ def test_failed_and_stale_show_reason_and_retry(app_env):
     [row] = [n for n in s["데스크톱(Windows)"] if n.get("headline") == "1.0.2 배포 실패"]
     assert row["supporting"].startswith("Windows 빌드 실패") and row["trailing"]["label"] == "실패"
     assert [n["label"] for n in _sections(client, owner)["데스크톱(Windows)"] if n.get("type") == "button"] == ["다시 시도"]
-    assert _flush(client, owner, "windows").status_code == 200
-    assert "다시 시도예요. 지난 배포 1.0.2 실패: Windows 빌드 실패" in sent[0][2]
+    assert _flush(client, owner, "windows").status_code == 200 and sent == [("windows", False, "")]
 
     # '배포 중'이 오래 그대로면 끊긴 것으로 보고 다시 시도할 수 있다
     st = store.set_status("android", "building", "0.1.3")
