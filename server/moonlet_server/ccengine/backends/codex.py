@@ -16,6 +16,7 @@
 import json
 import re
 import shlex
+from pathlib import Path
 
 from .grok import MCP_TOOL_TIMEOUT, GrokBackend
 
@@ -45,13 +46,36 @@ def mcp_args(servers: dict[str, dict], pass_env: tuple[str, ...]) -> list[str]:
     return out
 
 
-def build_argv(codex_bin: str, prompt: str, rules: str, resume_id: str | None, mcp: list[str] | None = None) -> list[str]:
+def load_models(path: Path) -> list[dict]:
+    """Codex CLI가 받아 둔 모델 목록(`~/.codex/models_cache.json`)에서 목록에 보이는 것(visibility "list")만, 받은 순서대로(DV-608).
+    한 줄: id · 이름 · 설명 · 고를 수 있는 노력 단계 · 기본 노력. 파일이 없거나 깨졌으면 빈 목록(모델 칩은 기본 모델만)."""
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    out = []
+    for m in raw.get("models") or [] if isinstance(raw, dict) else []:
+        if not isinstance(m, dict) or not m.get("slug") or m.get("visibility") != "list":
+            continue
+        efforts = [lv["effort"] for lv in m.get("supported_reasoning_levels") or [] if isinstance(lv, dict) and lv.get("effort")]
+        out.append({"id": m["slug"], "name": m.get("display_name") or m["slug"], "note": m.get("description") or "",
+                    "efforts": efforts, "default_effort": m.get("default_reasoning_level")})
+    return out
+
+
+def build_argv(codex_bin: str, prompt: str, rules: str, resume_id: str | None, mcp: list[str] | None = None,
+               model: str | None = None, effort: str | None = None) -> list[str]:
     argv = [*shlex.split(codex_bin), "exec"]
     if resume_id:
         argv.append("resume")
     argv += ["--json", "--skip-git-repo-check", "--ignore-user-config",
              "-c", 'sandbox_mode="danger-full-access"', "-c", 'approval_policy="never"',
              "-c", "shell_environment_policy.ignore_default_excludes=true", *(mcp or [])]
+    # 모델·노력은 `-c`로(exec와 exec resume 둘 다 받는다). 없으면 Codex CLI 기본값
+    if model:
+        argv += ["-c", f"model={json.dumps(model)}"]
+    if effort:
+        argv += ["-c", f"model_reasoning_effort={json.dumps(effort)}"]
     if rules:
         argv += ["-c", f"developer_instructions={json.dumps(rules, ensure_ascii=False)}"]  # JSON 글은 TOML 글로도 읽힌다
     argv.append("--")  # `-`로 시작하는 글도 옵션으로 오인되지 않게
@@ -123,12 +147,23 @@ def translate(msg: dict, state: dict) -> list[dict]:
 
 class CodexBackend(GrokBackend):
     name, label, pick, agent = "codex", "Codex", "repo", True
+    options = ("model", "effort")  # 그리핀 모델 칩(DV-608) — 고를 수 있는 것은 Codex CLI 모델 목록(model_list)
     who = ("Codex가", "Codex를", "Codex는")
 
+    def model_list(self, engine) -> list[dict]:  # OpenRouter의 async catalog와 이름을 나눈다
+        return load_models(engine.cfg.codex_models)
+
     def check(self, engine, fields: dict) -> dict:
+        """모델은 목록 안의 id만, 노력은 그 모델(모델을 안 바꾸면 목록 전체)이 받는 단계만. 목록을 못 읽으면 고르지 못한다."""
         from ..runner import EngineError
-        if fields.get("model"):  # 처음에는 Codex CLI 기본 모델만(grok과 같음)
-            raise EngineError("bad_option", "Codex 세션은 model을 받지 않아요", 400)
+        models = {m["id"]: m for m in self.model_list(engine)}
+        model, effort = fields.get("model"), fields.get("effort")
+        if model and model not in models:
+            raise EngineError("bad_model", f"Codex 모델 목록에 없는 모델이에요: {model}", 400)
+        if effort:
+            allowed = models[model]["efforts"] if model else sorted({e for m in models.values() for e in m["efforts"]})
+            if effort not in allowed:
+                raise EngineError("bad_effort", f"노력은 {'·'.join(allowed) or '기본'} 중 하나예요", 400)
         return fields
 
     skills_dir = ".agents/skills"
@@ -140,9 +175,11 @@ class CodexBackend(GrokBackend):
     def files(self, engine) -> dict[str, str]:
         return {}  # MCP는 argv로
 
-    def argv(self, engine, prompt: str, resume_id: str | None) -> list[str]:
+    def argv(self, engine, prompt: str, resume_id: str | None, s: dict | None = None) -> list[str]:
         from ..runner import MCP_ENV, mcp_servers
-        return build_argv(engine.cfg.codex_bin, prompt, self.rules(engine), resume_id, mcp_args(mcp_servers(), MCP_ENV))
+        s = s or {}
+        return build_argv(engine.cfg.codex_bin, prompt, self.rules(engine), resume_id, mcp_args(mcp_servers(), MCP_ENV),
+                          s.get("model"), s.get("effort"))
 
     def translate(self, msg: dict, state: dict) -> list[dict]:
         return translate(msg, state)

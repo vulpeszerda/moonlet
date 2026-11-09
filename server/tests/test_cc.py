@@ -797,10 +797,99 @@ def test_grok_session_screen_says_auto_approve_and_has_tf(client):
     s = _screen(client, owner, "admin.cc/session", {"s": "16"}, "12").json()
     assert "grok · 자동 승인" in s["subtitle"]
     c = s["composer"]
-    assert [b["label"] for b in c["tools"]] == ["tf에 맡기기"] and c.get("attach") is not None
+    # 고를 모델이 없어 브랜치 칩(DV-608) · [tf에 맡기기](DV-618)
+    assert [b["label"] for b in c["tools"]] == ["moonlet/16", "tf에 맡기기"] and c.get("attach") is not None
     assert any("이 턴을 끊었어요" in t for t in _texts(s))
     assert [x for x in fake.calls if x[0] == "tf_links"]
     assert action(client, owner, "admin.cc/session", "tf_delegate", params={"s": "16"}).status_code == 200
+
+
+def _sheet_items(cmd) -> list[dict]:
+    return [n for n in walk({"children": cmd["body"]}) if n.get("type") == "list_item"]
+
+
+def test_new_chat_chips_before_first_message(client):
+    """새 대화 첫 화면에도 입력창 아랫줄 칩(DV-608): 에이전트를 고르면 그 에이전트 칩으로 바뀌고, 고른 모델·노력·worktree는 첫 메시지에 실린다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    new = lambda: _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()  # noqa: E731
+    tools = new()["composer"]["tools"]
+    assert [t["label"] for t in tools] == ["기본 모델", "main"]  # Claude Code: 모델 · 브랜치(tf에 맡기기는 대화가 생긴 뒤)
+    models = _sheet_items(tools[0]["action"])
+    assert [m["headline"] for m in models][:4] == ["기본", "opus", "sonnet", "haiku"]
+    act = lambda **a: action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args=a, form={"backend": "claude"})  # noqa: E731
+    assert act(model="opus").json()["effects"] == [{"type": "reload"}]  # 쓰던 글을 지키는 다시 그리기
+    act(effort="high")
+    branch = new()["composer"]["tools"][1]
+    wt = next(i for i in _sheet_items(branch["action"]) if i["headline"] == "새 worktree에서 시작")
+    assert wt["action"]["args"] == {"wt": "1"}
+    act(wt="1")
+    assert [t["label"] for t in new()["composer"]["tools"]] == ["opus · 높음", "새 worktree"]
+    action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "x", "backend": "claude"})
+    assert ("create_session", 1, "x", [], {"model": "opus", "effort": "high", "worktree": True}) in fake.calls
+    assert [t["label"] for t in new()["composer"]["tools"]] == ["기본 모델", "main"]  # 보내면 처음으로
+    # Codex로 바꾸면 Codex CLI 모델 목록 · 모델마다 노력 단계 · worktree는 첫 턴부터라 고르지 않는다
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "codex"})
+    tools = new()["composer"]["tools"]
+    assert [m["headline"] for m in _sheet_items(tools[0]["action"])][:3] == ["기본", "GPT-6.1-Sol", "GPT-6-Luna"]
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args={"model": "gpt-6.1-sol", "effort": "ultra"}, form={"backend": "codex"})
+    tools = new()["composer"]["tools"]
+    assert tools[0]["label"] == "GPT-6.1-Sol · ultra"
+    luna = next(m for m in _sheet_items(tools[0]["action"]) if m["headline"] == "GPT-6-Luna")
+    assert luna["action"]["args"] == {"model": "gpt-6-luna", "effort": ""}  # Luna는 ultra를 받지 않아 노력을 기본으로 함께
+    assert "첫 턴에 새 worktree" in [i["headline"] for i in _sheet_items(tools[1]["action"])]
+    action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "y", "backend": "codex"})
+    assert ("create_session", 1, "y", [], {"backend": "codex", "model": "gpt-6.1-sol", "effort": "ultra"}) in fake.calls
+    # grok·bash는 고를 모델이 없어 브랜치 칩만 · git 레포가 아니면 칩 없음
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "grok"})
+    assert [t["label"] for t in new()["composer"]["tools"]] == ["main"]
+    fake.git_ = {"git": False}
+    assert new()["composer"].get("tools") is None
+    # 렌더러 11 이하 앱은 그대로(칩 없음)
+    fake.git_ = {}
+    assert _screen(client, owner, "admin.cc/new", {"r": "1"}, "11").json()["composer"].get("tools") is None
+
+
+def test_branch_sheet_switch_worktree_and_strict(client):
+    """대화 브랜치 칩(DV-608·LEADER-605): 지금 브랜치 · 새 worktree · 다른 브랜치(막힌 이유가 보임) · 항상 worktree(strict)."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    chip = lambda sid: next(t for t in _screen(client, owner, "admin.cc/session", {"s": sid}, "21").json()["composer"]["tools"]  # noqa: E731
+                            if t["label"].startswith(("main", "moonlet/", "fix/")))
+    tools = lambda v: [t["label"] for t in _screen(client, owner, "admin.cc/session", {"s": "2"}, v).json()["composer"]["tools"]]  # noqa: E731
+    assert tools("21") == ["기본 모델", "main", "tf에 맡기기"]
+    assert tools("20") == ["기본 모델", "tf에 맡기기"]  # 칩 셋을 못 그리는 옛 앱(첫 칩만 줄임)에는 브랜치 칩을 빼고
+    c = chip("2")  # 레포 폴더 · 내 차례
+    items = {i["headline"]: i for i in _sheet_items(c["action"])}
+    assert items["새 worktree 만들기"]["action"]["args"] == {"op": "worktree"}
+    assert items["fix/checklist-sort"]["action"]["args"] == {"op": "switch", "branch": "fix/checklist-sort"}
+    assert items["main"].get("action") is None  # 지금 브랜치
+    strict = items["항상 worktree에서 작업(strict)"]
+    assert strict["action"]["args"] == {"r": 1, "on": "1"} and strict["action"]["confirm"]
+    assert action(client, owner, "admin.cc/session", "git", params={"s": "2"}, args={"op": "switch", "branch": "fix/checklist-sort"}).status_code == 200
+    assert ("git_op", 2, "switch", "fix/checklist-sort") in fake.calls
+    assert action(client, owner, "admin.cc/session", "strict", params={"s": "2"}, args={"r": 1, "on": "1"}).status_code == 200
+    assert ("set_strict", 1, True) in fake.calls
+    # 커밋 안 한 변경이 있으면 전환 줄을 누를 수 없고 이유를 보인다
+    fake.git_ = {"changes": 2}
+    items = {i["headline"]: i for i in _sheet_items(chip("2")["action"])}
+    assert items["fix/checklist-sort"].get("action") is None and "커밋하지 않은 변경 2개" in items["다른 브랜치로 전환"]["supporting"]
+    # strict 레포: 칩에 표시 · 레포 폴더는 전환 막힘 · worktree 세션도 기본 브랜치로는 막힘(이유 글)
+    fake.git_ = {"strict": True}
+    assert chip("2")["label"] == "main · strict"
+    items = {i["headline"]: i for i in _sheet_items(chip("2")["action"])}
+    assert "레포 폴더의 브랜치는 바꾸지 않아요" in items["다른 브랜치로 전환"]["supporting"]
+    items = {i["headline"]: i for i in _sheet_items(next(t for t in _screen(client, owner, "admin.cc/session", {"s": "3"}, "21").json()["composer"]["tools"]
+                                                         if t["label"].startswith("moonlet/3"))["action"])}
+    # 세션 3은 응답 중 — 전부 막힘
+    assert "끝난 뒤에 바꿀 수 있어요" in items["다른 브랜치로 전환"]["supporting"]
+    fake.git_ = {"strict": True}
+    s2 = {**fake.session_git(2), "where": "worktree", "busy": False, "branch": "moonlet/3"}
+    from moonlet_server.ui.screens.cc import branch_sheet
+    items = {i["headline"]: i for i in _sheet_items(branch_sheet(s2, None, 1))}
+    assert items["main"].get("action") is None and "기본 브랜치로는 바로 전환하지 않아요" in items["main"]["supporting"]
+    assert items["fix/checklist-sort"]["action"]["args"] == {"op": "switch", "branch": "fix/checklist-sort"}
+    assert items["항상 worktree에서 작업(strict)"]["action"]["args"]["on"] == "0"
 
 
 def test_opencode_new_chip_and_session_screen(client):
@@ -817,7 +906,9 @@ def test_opencode_new_chip_and_session_screen(client):
     s = _screen(client, owner, "admin.cc/session", {"s": "17"}, "12").json()
     assert "OpenCode · 자동 승인" in s["subtitle"]
     c = s["composer"]
-    chip, tf_btn = c["tools"]
+    chip, tf_btn = c["tools"]  # 칩 셋을 못 그리는 앱(21 미만)에는 브랜치 칩을 뺀다(DV-608)
+    s21 = _screen(client, owner, "admin.cc/session", {"s": "17"}, "21").json()
+    assert [t["label"] for t in s21["composer"]["tools"]] == ["qwen3-coder", "moonlet/17", "tf에 맡기기"]
     assert chip["label"] == "qwen3-coder" and chip["action"] == {"type": "navigate", "route": "admin.cc/models",
                                                                    "params": {"b": "opencode", "s": "17"}}
     assert c.get("attach") is not None and tf_btn["label"] == "tf에 맡기기"

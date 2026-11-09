@@ -538,14 +538,9 @@ def _wait_ask(eng, sid):
     return eng.wait(lambda: eng.session(sid)["asks"], what="질문")[0]
 
 
-def test_gate_worktree(eng, repo, tmp_path):
-    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#write"})["session"]["id"]
-    ask = _wait_ask(eng, sid)
-    assert ask["kind"] == "workspace" and ask["payload"]["choices"] == ["worktree", "main"]
-    # 집주인 답을 기다리는 동안은 '생각 중'·'도구'가 아니라 확인 대기로 보인다(DV-480)
-    assert eng.session(sid)["live"]["status"].startswith("확인 기다리는 중 · ")
-    assert eng.http.post(f"/v1/asks/{ask['id']}", json={"choice": "nope"}).status_code == 400
-    eng.post(f"/v1/asks/{ask['id']}", {"choice": "worktree"})
+def test_start_in_new_worktree(eng, repo, tmp_path):
+    """새 대화 브랜치 칩의 [새 worktree에서 시작](DV-608): 첫 턴 전에 `moonlet/<세션 번호>` worktree를 만들고 첫 턴부터 거기서 돈다."""
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#write", "worktree": True})["session"]["id"]
     eng.wait_idle(sid)
     s = eng.session(sid)["session"]
     wt = Path(s["worktree_path"])
@@ -554,8 +549,12 @@ def test_gate_worktree(eng, repo, tmp_path):
     assert (wt / "note.txt").read_text() == "hello"
     assert not (Path(repo["path"]) / "note.txt").exists()
     calls = fake_calls(tmp_path)
-    assert calls[-1]["cwd"] == str(wt) and "--resume" in calls[-1]["argv"]
+    assert len(calls) == 1 and calls[0]["cwd"] == str(wt)  # 다시 시작하지 않는다
+    assert not [e for e in eng.events(sid) if e["kind"] == "ask"]
     assert [e for e in eng.events(sid) if e["kind"] == "turn_end"][-1]["data"]["status"] == "ok"
+    # Claude Code만 · git 레포만
+    r = eng.http.post("/v1/sessions", json={"repo_id": repo["id"], "text": "x", "worktree": True, "backend": "bash"})
+    assert r.status_code == 400 and r.json()["error"] == "bad_option"
 
 
 def _git(path, *args) -> str:
@@ -564,12 +563,11 @@ def _git(path, *args) -> str:
 
 def test_archive_worktree_and_reopen(eng, repo, tmp_path):
     """보관(DV-437): 커밋 안 한 변경이 있으면 worktree를 안 지우고, 깨끗하면 지우되 브랜치는 남긴다.
-    다시 열면 레포 폴더에서 --resume하고, 첫 쓰기 때 worktree를 고르면 남긴 브랜치로 다시 만든다."""
-    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#write"})["session"]["id"]
-    eng.post(f"/v1/asks/{_wait_ask(eng, sid)['id']}", {"choice": "worktree"})
+    다시 열면 레포 폴더에서 --resume하고, strict 레포면 첫 쓰기 때 남긴 브랜치로 worktree를 다시 만든다."""
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#write", "worktree": True})["session"]["id"]
     eng.wait_idle(sid)
     wt = Path(eng.session(sid)["session"]["worktree_path"])
-    moved = f"worktree `{wt}`(브랜치 `moonlet/{sid}`)로 옮겨 이어서 해요"  # 집주인이 고른 옮김만 '옮겨'(#385)
+    moved = f"worktree `{wt}`(브랜치 `moonlet/{sid}`)에서 시작해요"  # 새 대화에서 고른 worktree(DV-608) — '옮겨'가 아니다(#385)
     assert [e["data"]["text"] for e in eng.events(sid) if e["kind"] == "notice" and "worktree" in e["data"]] == [moved]
     info = eng.get(f"/v1/sessions/{sid}/worktree")
     assert info == {"path": str(wt), "branch": f"moonlet/{sid}", "changes": ["?? note.txt"], "changes_count": 1, "ahead": 0}
@@ -594,13 +592,13 @@ def test_archive_worktree_and_reopen(eng, repo, tmp_path):
     assert eng.http.post(f"/v1/sessions/{sid}/reopen").status_code == 200
     assert eng.http.post(f"/v1/sessions/{sid}/reopen").status_code == 409  # 이미 열림
 
-    # 다시 시작: 레포 폴더에서 같은 세션을 --resume(첫 턴에 안내), 첫 쓰기에 worktree → 남긴 브랜치로 다시
+    # 다시 시작: 레포 폴더에서 같은 세션을 --resume(첫 턴에 안내), strict 레포의 첫 쓰기 → 남긴 브랜치로 다시
+    _git(repo["path"], "config", "ikran.policy", "strict")
     n = len(fake_calls(tmp_path))
     eng.post(f"/v1/sessions/{sid}/messages", {"text": "#write 다시"})
     first = eng.wait(lambda: fake_calls(tmp_path)[n:], what="다시 연 첫 실행")[0]
     assert first["cwd"] == repo["path"] and first["argv"][first["argv"].index("--resume") + 1] == f"moonlet-{sid}"
     assert first["prompt"].startswith(f"(Moonlet 안내) 집주인이 보관했던 이 대화를 다시 열었다. 작업 폴더: {repo['path']}")
-    eng.post(f"/v1/asks/{_wait_ask(eng, sid)['id']}", {"choice": "worktree"})
     eng.wait_idle(sid)
     s = eng.session(sid)["session"]
     assert s["worktree_path"] == str(wt) and _git(wt, "rev-parse", "--abbrev-ref", "HEAD") == f"moonlet/{sid}"
@@ -630,15 +628,14 @@ def test_reopen_empty_resume_carries_history(eng, repo, tmp_path, monkeypatch):
     assert any("지난 대화를 맥락으로 붙였어요" in e["data"].get("text", "") for e in eng.events(sid) if e["kind"] == "notice")
 
 
-def test_gate_main(eng, repo):
+def test_gate_writes_on_current_branch_without_asking(eng, repo):
+    """첫 쓰기 때 묻지 않는다(LEADER-604): strict가 아니면 레포 폴더의 지금 브랜치에서 그대로."""
+    _git(repo["path"], "switch", "-qc", "feature/x")
     sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#write"})["session"]["id"]
-    eng.post(f"/v1/asks/{_wait_ask(eng, sid)['id']}", {"choice": "main"})
     eng.wait_idle(sid)
     assert (Path(repo["path"]) / "note.txt").read_text() == "hello"
-    assert eng.session(sid)["session"]["workspace"] == "main"
-    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#write 또"})  # 한 번 정하면 다시 묻지 않는다
-    eng.wait_idle(sid)
-    assert not eng.session(sid)["asks"]
+    assert eng.session(sid)["session"]["workspace"] == "main" and _git(repo["path"], "branch", "--show-current") == "feature/x"
+    assert not [e for e in eng.events(sid) if e["kind"] == "ask"]
 
 
 def test_folder_session_writes_in_place(eng, tmp_path):
@@ -682,19 +679,75 @@ def test_gate_strict(eng, repo):
     assert not [e for e in eng.events(sid) if e["kind"] == "ask"]
 
 
-def test_gate_timeout_open(cfg, tmp_path):
-    cfg.ask_timeout = 0.5
-    eng = EngineRunner(cfg)
-    try:
-        path = git_repo(tmp_path / "work/demo")
-        rid = eng.post("/v1/repos", {"path": str(path)})["id"]
-        sid = eng.post("/v1/sessions", {"repo_id": rid, "text": "#write"})["session"]["id"]
-        eng.wait_idle(sid)
-        assert eng.session(sid)["session"]["workspace"] == "main"
-        assert (path / "note.txt").exists()
-        assert any(e["kind"] == "notice" and "답이 없어" in e["data"]["text"] for e in eng.events(sid))
-    finally:
-        eng.stop()
+def test_branch_chip_git_state_and_switch(eng, repo):
+    """입력창 브랜치 칩(DV-608): git 상태 · 로컬 브랜치 전환 · 커밋 안 한 변경이 있으면 바꾸지 않음(옮기거나 지우지 않음)."""
+    path = Path(repo["path"])
+    _git(path, "branch", "feature/a")
+    g = eng.get(f"/v1/repos/{repo['id']}/git")
+    assert g["git"] and g["top"] and g["where"] == "repo" and g["changes"] == 0 and not g["strict"] and not g["busy"]
+    assert set(g["branches"]) == {g["branch"], "feature/a"} and g["default"] == g["branch"]
+    main = g["branch"]
+    (path / "README.md").write_text("바꿈\n")
+    r = eng.http.post(f"/v1/repos/{repo['id']}/switch", json={"branch": "feature/a"})
+    assert r.status_code == 409 and r.json()["error"] == "dirty" and "1개" in r.json()["detail"]
+    assert _git(path, "branch", "--show-current") == main and (path / "README.md").read_text() == "바꿈\n"
+    _git(path, "checkout", "--", "README.md")
+    assert eng.post(f"/v1/repos/{repo['id']}/switch", {"branch": "feature/a"})["branch"] == "feature/a"
+    for bad, err in (("feature/a", "same_branch"), ("없는것", "bad_branch")):
+        assert eng.http.post(f"/v1/repos/{repo['id']}/switch", json={"branch": bad}).json()["error"] == err
+    # 세션 화면: 대화가 끝난 뒤에만 · 바꾸면 대화에 알림 줄 + 다음 턴 앞에 Claude에게 알림
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "hi"})["session"]["id"]
+    eng.wait_idle(sid)
+    sg = eng.get(f"/v1/sessions/{sid}/git")
+    assert sg["branch"] == "feature/a" and sg["where"] == "repo" and sg["can_worktree"] and sg["repo_id"] == repo["id"]
+    eng.post(f"/v1/sessions/{sid}/git", {"op": "switch", "branch": main})
+    assert _git(path, "branch", "--show-current") == main
+    assert any(e["kind"] == "notice" and f"`{main}`(으)로 바꿨어요" in e["data"]["text"] for e in eng.events(sid))
+    assert eng.engine.bg_notes[sid] and "브랜치를 `feature/a`에서" in eng.engine.bg_notes[sid][-1]
+    assert eng.http.post(f"/v1/sessions/{sid}/git", json={"op": "nope"}).json()["error"] == "bad_op"
+
+
+def test_branch_chip_new_worktree_and_strict(eng, repo):
+    """[새 worktree 만들기] → `moonlet/<세션 번호>` · strict(LEADER-605): 저장소는 git config ikran.policy 하나 —
+    켜면 레포 폴더 전환과 기본 브랜치로의 전환을 막는다. 셸에서 바꾼 값도 그대로 보인다."""
+    path = Path(repo["path"])
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "hi"})["session"]["id"]
+    eng.wait_idle(sid)
+    main = _git(path, "branch", "--show-current")
+    s = eng.post(f"/v1/sessions/{sid}/git", {"op": "worktree"})["session"]
+    assert s["workspace"] == "worktree" and s["branch"] == f"moonlet/{sid}" and Path(s["worktree_path"]).is_dir()
+    assert eng.http.post(f"/v1/sessions/{sid}/git", json={"op": "worktree"}).json()["error"] == "exists"
+    sg = eng.get(f"/v1/sessions/{sid}/git")
+    assert sg["where"] == "worktree" and sg["branch"] == f"moonlet/{sid}" and not sg["can_worktree"]
+    # strict 켜기 → 레포의 git config에 바로
+    assert eng.http.put(f"/v1/repos/{repo['id']}/strict", json={"on": True}).json()["strict"] is True
+    assert _git(path, "config", "--get", "ikran.policy") == "strict"
+    r = eng.http.post(f"/v1/sessions/{sid}/git", json={"op": "switch", "branch": main})  # worktree도 기본 브랜치로는 안 간다
+    assert r.status_code == 409 and r.json()["error"] == "strict" and "기본 브랜치" in r.json()["detail"]
+    _git(path, "branch", "feature/b")
+    r = eng.http.post(f"/v1/repos/{repo['id']}/switch", json={"branch": "feature/b"})  # 레포 폴더는 바꾸지 않는다
+    assert r.status_code == 409 and r.json()["error"] == "strict"
+    assert eng.post(f"/v1/sessions/{sid}/git", {"op": "switch", "branch": "feature/b"})["session"]["branch"] == "feature/b"
+    # 끄기(줄을 지움 · 이미 꺼져 있어도 됨) · 셸에서 켠 값도 앱에 보인다
+    for _ in range(2):
+        assert eng.http.put(f"/v1/repos/{repo['id']}/strict", json={"on": False}).json()["strict"] is False
+    subprocess.run(["git", "-C", str(path), "config", "ikran.policy", "strict"], check=True)
+    assert eng.get(f"/v1/repos/{repo['id']}/git")["strict"] is True
+
+
+def test_branch_chip_blocked_while_running(eng, repo):
+    """응답을 만드는 중에는 작업 폴더를 바꾸지 않는다 — 그 세션도, 같은 레포 폴더의 새 대화 전환도."""
+    _git(repo["path"], "branch", "feature/c")
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#slow"})["session"]["id"]
+    eng.wait(lambda: eng.session(sid)["session"]["status"] == "running", what="실행 중")
+    assert eng.get(f"/v1/sessions/{sid}/git")["busy"] is True
+    for op in ({"op": "worktree"}, {"op": "switch", "branch": "feature/c"}):
+        r = eng.http.post(f"/v1/sessions/{sid}/git", json=op)
+        assert r.status_code == 409 and r.json()["error"] == "busy"
+    assert eng.get(f"/v1/repos/{repo['id']}/git")["busy"] is True
+    assert eng.http.post(f"/v1/repos/{repo['id']}/switch", json={"branch": "feature/c"}).json()["error"] == "busy"
+    eng.post(f"/v1/sessions/{sid}/stop")
+    eng.wait_idle(sid)
 
 
 def _last_text(eng, sid) -> str:

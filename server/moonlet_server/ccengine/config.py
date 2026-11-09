@@ -64,6 +64,8 @@ class EngineConfig:
     grok_bin: str = str(HOME / ".local/bin/grok")
     # Codex 세션(DV-471). npm 전역 설치본은 `#!/usr/bin/env node` 스크립트라 node도 절대 경로로. 로그인은 ~/.codex.
     codex_bin: str = "/opt/homebrew/bin/node /opt/homebrew/bin/codex"
+    # Codex CLI가 받아 둔 모델 목록(모델마다 고를 수 있는 노력 단계) — 그리핀 모델 칩이 읽는다(DV-608). 없으면 기본 모델만
+    codex_models: Path = HOME / ".codex/models_cache.json"
     # grok·Codex가 쓰면 턴을 끊는 tf 인스턴스 상태 폴더(UP-193 B — tf 지시가 확인 카드 없이 나가지 않게)
     tf_state_dir: Path = HOME / "workspace/moonlet/.taskforce"
     # OpenCode 세션(UP-197, DV-470). npm 전역 설치(opencode-ai). 모델·키는 OpenRouter 채팅 것을 같이 쓴다.
@@ -90,6 +92,7 @@ class EngineConfig:
         c.tmux_server = os.environ.get("MOONLET_CC_TMUX_SERVER") or c.tmux_server
         c.grok_bin = os.environ.get("MOONLET_CC_GROK_BIN") or c.grok_bin
         c.codex_bin = os.environ.get("MOONLET_CC_CODEX_BIN") or c.codex_bin
+        c.codex_models = _path("MOONLET_CC_CODEX_MODELS", c.codex_models)
         c.opencode_bin = os.environ.get("MOONLET_CC_OPENCODE_BIN") or c.opencode_bin
         return c
 

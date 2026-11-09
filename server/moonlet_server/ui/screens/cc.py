@@ -36,7 +36,7 @@ from ... import tf as tfcore
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic
 from ..compat import (
     CHAT_RENDERER, COMPOSER_RENDERER, DOCK_RENDERER, LINK_RENDERER, RICH_RENDERER, SHEET_RENDERER, SPINNER_RENDERER,
-    STACK_RENDERER,
+    STACK_RENDERER, TOOLS_RENDERER,
 )
 from ..markdown import blocks, code_copy_text, inline, inline_links
 from ..nodes import (
@@ -894,8 +894,11 @@ def new_session(ctx: UiContext) -> dict:
                                     spacing="xs")
     # 레포에서 도는 backend가 둘 이상이면(claude·grok·bash) 고르는 칩만(AR-34 4.9). 엔진별 설명 줄은 두지 않는다(DV-495, 집주인 지시).
     in_repo = [b for b in backends if b["pick"] == "repo"]
+    d = _draft(ctx, repo, in_repo) if repo and v >= SHEET_RENDERER else {}
     if len(in_repo) > 1:
-        pick = column(pick, chips("backend", [(b["name"], b["label"]) for b in in_repo], in_repo[0]["name"]), spacing="xs")
+        # 렌더러 12는 고르면 바로 아랫줄 칩이 그 에이전트 것으로 바뀐다(DV-608)
+        pick = column(pick, chips("backend", [(b["name"], b["label"]) for b in in_repo], d.get("b") or in_repo[0]["name"],
+                                  action=call("draft") if d else None), spacing="xs")
     if v < COMPOSER_RENDERER:  # 입력창 칸을 모르는 앱: 예전 그대로 글 칸 + [시작]
         return screen("새 세션", pick, section("첫 메시지"), text_field("text", placeholder="무엇을 할까요?", multiline=True),
                       button("시작", call("start", **({"r": repo["id"]} if repo else {})), icon="play_arrow"), topics=[TOPIC])
@@ -909,10 +912,81 @@ def new_session(ctx: UiContext) -> dict:
         greeting("무엇을 할까요?", "첫 메시지를 보내면 세션이 열려요. 파일만 붙여 보내도 돼요."),
         composer=composer("text", call("start", **({"r": repo["id"]} if repo else {})), placeholder="무엇을 할까요?",
                           attach=attach_picker(v), style="card" if v >= SHEET_RENDERER else None, menu=to_schedule,
+                          tools=d and new_tools(ctx, repo, d, in_repo) or None,
                           autofocus=True),  # 첫 지시를 쓰러 오는 화면이라 바로 키보드를(AR-40)
         subtitle=repo and repo["name"],
         topics=[TOPIC],
     )
+
+
+# 새 대화 화면에서 첫 메시지 전에 고른 것(DV-608): (집주인, 레포) → {b, model, effort, wt}. 보내면(start) 그 세션에 싣고 지운다.
+# 화면 params가 아니라 여기 두는 것은, 고를 때마다 reload(쓰던 글을 지키는 다시 그리기)로 칩만 바꾸기 위해서다.
+_DRAFTS: dict[tuple[int, int], dict] = {}
+DRAFT_TTL = 6 * 3600  # 고르고 보내지 않은 것은 이만큼 뒤 잊는다
+
+
+def _draft(ctx: UiContext, repo: dict, in_repo: list[dict]) -> dict:
+    """처음 열 때 에이전트는 링크의 b(레포에서 도는 것이면), 없으면 표의 첫 것."""
+    key, names = (ctx.user.id, repo["id"]), [b["name"] for b in in_repo] or ["claude"]
+    d = _DRAFTS.get(key)
+    if d is None or time.time() - d["at"] > DRAFT_TTL or d["b"] not in names:
+        b = ctx.params.get("b") if ctx.params.get("b") in names else names[0]
+        d = _DRAFTS[key] = {"b": b, "model": "", "effort": "", "wt": False, "at": time.time()}
+    return d
+
+
+def new_tools(ctx: UiContext, repo: dict, d: dict, in_repo: list[dict]) -> list[dict] | None:
+    """새 대화 입력창 아랫줄 칩 — 대화 화면과 같은 칩을 첫 메시지 전에(DV-608). 고른 값은 첫 메시지에 바로 실린다."""
+    b = next((x for x in in_repo if x["name"] == d["b"]), {"name": d["b"]})
+    choices = model_choices(b)
+    model = choices and button(model_chip_label(d, choices), model_sheet(d, choices, act="draft", note="첫 메시지부터 이 모델로 해요."),
+                               variant="tonal")
+    branch = None
+    with contextlib.suppress(EngineOff, EngineError):
+        g = _engine(ctx).repo_git(repo["id"])
+        if g.get("git"):
+            if d["b"] != "claude":
+                wt = icon_item("첫 턴에 새 worktree", "account_tree", supporting=f"{b.get('label') or d['b']} 세션은 첫 턴부터 moonlet/<세션 번호> worktree에서 돌아요")
+            elif g.get("top"):
+                wt = icon_item("새 worktree에서 시작" if not d["wt"] else "레포 폴더에서 시작", "add" if not d["wt"] else "account_tree",
+                               supporting="브랜치 moonlet/<세션 번호> · 첫 메시지 전에 만들어요" if not d["wt"] else f"지금 브랜치 {g.get('branch') or g.get('head')}에서 그대로",
+                               action=call("draft", wt="0" if d["wt"] else "1"))
+            else:
+                wt = None
+            branch = button(branch_chip_label(g, d["wt"]), branch_sheet(g, wt, repo["id"], act="switch_repo"), variant="tonal")
+    return [t for t in (model, branch) if t] or None
+
+
+@ui_action("admin.cc/new", "draft")
+def set_draft(ctx: UiContext):
+    """새 대화 칩에서 고른 것: 에이전트(chips backend) · model · effort · wt. 에이전트를 바꾸면 모델·노력·worktree는 처음으로."""
+    _owner_only(ctx)
+    rid = _rid(ctx)
+    if rid is None:
+        return [reload()]
+    backend = ctx.text("backend")
+    d = _DRAFTS.setdefault((ctx.user.id, rid), {"b": backend or "claude", "model": "", "effort": "", "wt": False, "at": time.time()})
+    if backend and backend != d["b"]:
+        d.update(b=backend, model="", effort="", wt=False)
+    for k in ("model", "effort"):
+        if ctx.arg(k) is not None:
+            d[k] = str(ctx.arg(k))
+    if ctx.arg("wt") is not None:
+        d["wt"] = str(ctx.arg("wt")) == "1"
+    d["at"] = time.time()
+    return [reload()]
+
+
+@ui_action("admin.cc/new", "switch_repo")
+def switch_repo(ctx: UiContext):
+    """새 대화 브랜치 칩의 [다른 브랜치로 전환]: 레포 폴더 자체를 그 브랜치로(커밋 안 한 변경·strict·다른 세션이 돌면 엔진이 막는다)."""
+    _owner_only(ctx)
+    rid = _rid(ctx)
+    if rid is None:
+        raise UiError("레포를 골라 주세요")
+    _call(_engine(ctx).repo_switch, rid, str(ctx.arg("branch") or ""))
+    ctx.invalidate(TOPIC)
+    return [toast(f"레포 폴더를 {ctx.arg('branch')} 브랜치로 바꿨어요"), reload()]
 
 
 @ui_action("admin.cc/new", "start")
@@ -931,7 +1005,13 @@ def start(ctx: UiContext):
     files = _file_ids(ctx)
     if not msg and not files:
         raise UiError("첫 메시지를 적거나 파일을 붙여 주세요")
+    d = _DRAFTS.get((ctx.user.id, repo_id)) if repo_id else None
+    if d and d["b"] == backend:  # 첫 메시지 전에 칩에서 고른 것(DV-608)
+        extra.update({k: d[k] for k in ("model", "effort") if d[k]})
+        if d["wt"] and backend == "claude":
+            extra["worktree"] = True
     s = _call(_engine(ctx).create_session, repo_id, msg, files, **extra)
+    _DRAFTS.pop((ctx.user.id, repo_id), None)
     ctx.invalidate(TOPIC)
     return [back(), navigate("admin.cc/session", s=s["id"])]  # 새 세션 화면은 빼고 대화로 — 뒤로 가면 세션 목록
 
@@ -1733,32 +1813,170 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
     return out
 
 
-def model_chip_label(s: dict) -> str:
+def model_choices(b: dict) -> list[dict] | None:
+    """입력창 모델 칩이 고르게 할 모델(DV-608 — 에이전트마다 다르다). 한 줄: id("" = 그 CLI 기본) · 이름 · 설명 · 노력 단계.
+    Claude Code는 이 화면의 MODELS·EFFORTS, Codex는 엔진이 실어 준 Codex CLI 모델 목록(모델마다 노력 단계가 다르다).
+    None = 이 칩이 없는 에이전트(grok·bash는 고를 것이 없고, OpenCode·OpenRouter는 찾기가 있는 고르기 화면)."""
+    if b["name"] == "claude":
+        return [{"id": v, "name": label, "note": MODEL_NOTES.get(v), "efforts": [e for e, _ in EFFORTS]} for v, label in MODELS]
+    if b["name"] == "codex" and "model" in b.get("options", ()):
+        listed = [m for m in b.get("models") or [] if m.get("id")]
+        every = list(dict.fromkeys(e for m in listed for e in m.get("efforts") or []))
+        return [{"id": "", "name": "기본", "note": "Codex CLI 기본값", "efforts": ["", *every]},
+                *[{"id": m["id"], "name": m.get("name") or m["id"], "note": m.get("note"),
+                   "efforts": ["", *(m.get("efforts") or [])]} for m in listed]]
+    return None
+
+
+def model_chip_label(s: dict, choices: list[dict] | None = None) -> str:
     """입력창 모델 칩 글(Claude 앱 "Opus 5.5 중간"): 모델 · 노력. 노력이 기본이면 모델만."""
-    model = s.get("model") or "기본 모델"
+    names = {c["id"]: c["name"] for c in choices or []}
+    model = (names.get(s["model"]) or s["model"]) if s.get("model") else "기본 모델"
     return f"{model} · {EFFORT_LABELS.get(s['effort'], s['effort'])}" if s.get("effort") else model
 
 
-def model_sheet(s: dict) -> dict:
-    """입력창 모델 칩 → 바텀시트(LEADER-470 #3): 모델마다 이름 + 한 줄 설명, 지금 모델에 체크, 아래 노력 행."""
-    models = list(MODELS)
-    if s.get("model") and s["model"] not in dict(models):
-        models.append((s["model"], s["model"]))
-    now = s.get("model") or ""
-    effort = s.get("effort") or ""
+def model_sheet(s: dict, choices: list[dict] | None = None, act: str = "options", note: str = "고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요.") -> dict:
+    """입력창 모델 칩 → 바텀시트(LEADER-470 #3): 모델마다 이름 + 한 줄 설명, 지금 모델에 체크, 아래 노력 행.
+    choices: model_choices(없으면 Claude Code 것). act: 고른 값을 받을 액션(대화 = options, 새 대화 = draft — DV-608).
+    노력 단계는 지금 모델이 받는 것만. 모델을 바꿀 때 지금 노력을 그 모델이 받지 않으면 노력을 기본으로 함께 돌린다."""
+    choices = list(choices or model_choices(CLAUDE_BACKEND))
+    now, effort = s.get("model") or "", s.get("effort") or ""
+    if now and now not in {c["id"] for c in choices}:
+        choices.append({"id": now, "name": now, "note": None, "efforts": [""]})
+    cur = next(c for c in choices if c["id"] == now)
+    fit = lambda c: {} if effort in c["efforts"] else {"effort": ""}  # noqa: E731
     efforts = sheet("노력(생각 깊이)", card(*[
-        list_item(label if v else "기본", supporting=EFFORT_LABELS.get(v) if v else "Claude Code 기본값",
-                  trailing=v == effort and icon("check", color="accent"), action=call("options", effort=v))
-        for v, label in EFFORTS], padding="none", spacing="none"))
+        list_item(v or "기본", supporting=EFFORT_LABELS.get(v, v) if v else "기본값",
+                  trailing=v == effort and icon("check", color="accent"), action=call(act, effort=v))
+        for v in cur["efforts"]], padding="none", spacing="none"))
     return sheet(
         "모델 선택",
-        card(*[list_item(label, supporting=MODEL_NOTES.get(v), trailing=v == now and icon("check", color="accent"),
-                         action=call("options", model=v)) for v, label in models], padding="none", spacing="none"),
-        card(list_item("노력", trailing=row(text(EFFORT_LABELS.get(effort, effort), style="body_medium", color="text_muted"),
-                                            icon("chevron_right", color="text_muted"), spacing="xs", align="center"),
-                       action=efforts), padding="none", spacing="none"),
-        text("고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요.", style="label_small", color="text_muted"),
+        card(*[list_item(c["name"], supporting=c.get("note"), trailing=c["id"] == now and icon("check", color="accent"),
+                         action=call(act, model=c["id"], **fit(c))) for c in choices], padding="none", spacing="none"),
+        len(cur["efforts"]) > 1 and card(list_item("노력", trailing=row(text(EFFORT_LABELS.get(effort, effort), style="body_medium", color="text_muted"),
+                                                                     icon("chevron_right", color="text_muted"), spacing="xs", align="center"),
+                                                 action=efforts), padding="none", spacing="none"),
+        text(note, style="label_small", color="text_muted"),
     )
+
+
+# ── 입력창 브랜치 칩(DV-608 · LEADER-604·605): 지금 브랜치 보기 · 새 worktree · 다른 브랜치로 전환 · 항상 worktree(strict) ──
+
+BRANCH_CHIP_MAX = 24  # 칩 글 자르기(모델 칩·[tf에 맡기기]와 한 줄에 서므로)
+
+
+def branch_chip_label(g: dict, new_worktree: bool = False) -> str:
+    """'main', 'moonlet/12 · strict', 떨어진 HEAD면 'HEAD a1b2c3d'. 새 대화에서 새 worktree를 골랐으면 그것."""
+    name = "새 worktree" if new_worktree else g.get("branch") or f"HEAD {g.get('head') or ''}".strip()
+    if len(name) > BRANCH_CHIP_MAX:
+        name = name[:BRANCH_CHIP_MAX - 1] + "…"
+    return f"{name} · strict" if g.get("strict") else name
+
+
+def switch_block(g: dict) -> str | None:
+    """브랜치를 바꿀 수 없는 이유(바꿀 수 있으면 None). 엔진도 같은 것을 다시 본다."""
+    if g.get("busy"):  # 대화(repo_id가 실림)는 그 대화가 응답 중, 새 대화는 그 레포 폴더에서 다른 세션이 도는 중
+        return "응답을 만드는 중이라 끝난 뒤에 바꿀 수 있어요" if "repo_id" in g else "이 레포 폴더에서 다른 세션이 도는 중이라 지금은 바꾸지 않아요"
+    if not g.get("top"):
+        return "git 레포 맨 위 폴더가 아니라 브랜치를 바꾸지 않아요"
+    if g.get("strict") and g.get("where") == "repo":
+        return "항상 worktree(strict) 레포라 레포 폴더의 브랜치는 바꾸지 않아요. 새 worktree에서 작업해요"
+    if g.get("changes") is None:
+        return "커밋하지 않은 변경이 있는지 확인하지 못해 바꾸지 않아요"
+    if g.get("changes"):
+        return f"커밋하지 않은 변경 {g['changes']}개가 있어 바꾸지 않아요. 커밋하거나 되돌린 뒤 바꿔 주세요(변경은 옮기거나 지우지 않아요)"
+    return None
+
+
+def branch_sheet(g: dict, worktree_item: dict | None, rid: int | None, act: str = "git") -> dict:
+    """브랜치 칩 → 바텀시트. 위: 지금 어디서(레포 폴더/worktree · 브랜치 · 커밋 안 한 변경). 아래: 새 worktree · 다른 브랜치로 · strict.
+    act: 브랜치 전환 액션(대화 = git, 새 대화 = switch_repo)."""
+    blocked = switch_block(g)
+    current = g.get("branch")
+    strict_main = lambda b: g.get("strict") and b == g.get("default")  # noqa: E731
+    branches = sheet("다른 브랜치로 전환", *[
+        blocked and text(blocked, style="body_small", color="text_muted"),
+        card(*[list_item(b, supporting="지금 브랜치" if b == current else
+                         "항상 worktree(strict) 레포라 기본 브랜치로는 바로 전환하지 않아요" if strict_main(b) else None,
+                         trailing=b == current and icon("check", color="accent"),
+                         action=None if blocked or b == current or strict_main(b) else call(act, op="switch", branch=b))
+               for b in g.get("branches") or []], padding="none", spacing="none"),
+        text("로컬 브랜치만, 최근 커밋 순이에요.", style="label_small", color="text_muted"),
+    ])
+    where = "worktree" if g.get("where") == "worktree" else "레포 폴더"
+    changes = g.get("changes")
+    now = f"{where} · {current or 'HEAD ' + (g.get('head') or '')}" + (f" · 커밋 안 한 변경 {changes}개" if changes else "")
+    strict = g.get("strict")
+    strict_item = rid is not None and list_item(
+        "항상 worktree에서 작업(strict)",
+        supporting="켜면 첫 쓰기 때 자동으로 새 worktree로 옮기고, 기본 브랜치로 바로 전환하지 않아요 · 이 레포의 git config ikran.policy",
+        trailing=text("켜짐" if strict else "꺼짐", style="label_large", color="accent" if strict else "text_muted"),
+        action=call("strict", r=rid, on="0" if strict else "1",
+                    confirm="이 레포를 항상 worktree에서 작업하게 할까요?" if not strict else "이 레포의 항상 worktree(strict)를 끌까요?"))
+    return sheet(
+        "브랜치",
+        text(now, style="body_medium"),
+        card(worktree_item, icon_item("다른 브랜치로 전환", "account_tree", supporting=blocked or "로컬 브랜치에서 골라요",
+                                      action=branches, more=True), padding="none", spacing="none"),
+        strict_item and card(strict_item, padding="none", spacing="none"),
+    )
+
+
+def session_branch_chip(ctx: UiContext, s: dict) -> dict | None:
+    """대화 입력창의 브랜치 칩. git 레포가 아니면(폴더·레포 없는 대화·확인 못 함) 없음."""
+    if is_chat(s):
+        return None
+    try:
+        g = _engine(ctx).session_git(s["id"])
+    except (EngineOff, EngineError):
+        return None
+    if not g.get("git"):
+        return None
+    wt = None
+    if g.get("can_worktree"):
+        wt = icon_item("새 worktree 만들기", "add", supporting=f"브랜치 moonlet/{s['id']} · 다음 턴부터 그 폴더에서 해요",
+                       action=None if g.get("busy") else call("git", op="worktree"))
+    elif g.get("where") == "repo" and not is_claude(s):
+        wt = icon_item("첫 턴에 새 worktree", "account_tree", supporting=f"{backend_of(s)} 세션은 첫 턴부터 moonlet/{s['id']} worktree에서 돌아요")
+    return button(branch_chip_label(g), branch_sheet(g, wt, g.get("repo_id")), variant="tonal")
+
+
+def session_tools(ctx: UiContext, s: dict) -> list[dict] | None:
+    """대화 입력창 아랫줄 칩(에이전트마다 다르다, DV-608): 모델(·노력) · 브랜치 · [tf에 맡기기](에이전트 세션, DV-618).
+    칩이 둘이면 줄이 모자랄 때 첫 칩(모델)이 먼저 말줄임된다(moonlet #295)."""
+    b = next((x for x in _backends(ctx) if x["name"] == backend_of(s)), {"name": backend_of(s)})
+    choices = model_choices(b)
+    if is_chat(s) or is_opencode(s):  # OpenRouter 모델은 수백 개라 바텀시트 대신 찾기가 있는 고르기 화면으로
+        model = button(s.get("model_name") or short_model(s.get("model")), navigate("admin.cc/models", b=backend_of(s), s=s["id"]), variant="tonal")
+    else:
+        model = choices and button(model_chip_label(s, choices), model_sheet(s, choices), variant="tonal")
+    # 지금까지 얘기를 tf 지시로(AR-32 4.5) — 확인 카드 없이 바로 보낸다(LEADER-557). 에이전트 세션 모두(DV-618)
+    delegate = is_agent(s) and button("tf에 맡기기", call("tf_delegate"), variant="text")
+    # 칩 셋(모델 · 브랜치 · tf)은 TOOLS_RENDERER부터 — 그 아래 앱은 첫 칩만 줄여 모델 칩이 사라진다
+    branch = (not (model and delegate) or ctx.client_version >= TOOLS_RENDERER) and session_branch_chip(ctx, s)
+    return [t for t in (model, branch, delegate) if t] or None
+
+
+@ui_action("admin.cc/session", "git")
+def session_git_op(ctx: UiContext):
+    """브랜치 칩의 [새 worktree 만들기]·[브랜치 전환] — 엔진이 응답 중·커밋 안 한 변경·strict를 다시 본다."""
+    _owner_only(ctx)
+    sid, op = _sid(ctx), str(ctx.arg("op") or "")
+    s = _call(_engine(ctx).git_op, sid, op, str(ctx.arg("branch") or ""))
+    ctx.invalidate(TOPIC, session_topic(sid))
+    msg = f"worktree를 만들었어요 — 다음 턴부터 {s.get('branch')}에서 해요" if op == "worktree" else f"{ctx.arg('branch')} 브랜치로 바꿨어요"
+    return [toast(msg), reload()]
+
+
+@ui_action("admin.cc/session", "strict")
+@ui_action("admin.cc/new", "strict")
+def set_strict(ctx: UiContext):
+    """[항상 worktree에서 작업(strict)] 켜고 끄기(LEADER-605) — 엔진이 레포의 git config ikran.policy에 바로 쓴다."""
+    _owner_only(ctx)
+    on = str(ctx.arg("on")) == "1"
+    _call(_engine(ctx).set_strict, ctx.int_arg("r"), on)
+    ctx.invalidate(TOPIC)
+    return [toast("항상 worktree(strict)를 켰어요" if on else "항상 worktree(strict)를 껐어요"), reload()]
 
 
 def plus_menu(s: dict) -> list[dict]:
@@ -1776,7 +1994,7 @@ def plus_menu(s: dict) -> list[dict]:
     if not is_claude(s):
         return []
     where = {"worktree": f"worktree · {s.get('branch') or ''}", "main": "main(레포 폴더)",
-             "folder": FOLDER_WHERE}.get(s.get("workspace"), "첫 파일 쓰기 때 물어요")
+             "folder": FOLDER_WHERE}.get(s.get("workspace"), "레포 폴더 지금 브랜치(strict 레포는 첫 쓰기 때 worktree로) — 입력창 브랜치 칩")
     return [card(icon_item("작업 위치", "account_tree", supporting=where), padding="none", spacing="none")]
 
 
@@ -2006,14 +2224,7 @@ def session_screen(ctx: UiContext) -> dict:
             # 실행 중에 쓴 글은 턴이 끝나면 이어서 간다 — 안내 글이 그것을 말한다(Claude 앱 "메시지를 대기열에 추가…")
             placeholder="메시지를 대기열에 추가…" if queues else SHELL_HINT if shell_s else "메시지를 적어요",
             attach=None if closed or shell_s else attach_picker(v),
-            # OpenRouter 모델은 수백 개라 바텀시트 대신 찾기가 있는 고르기 화면으로
-            tools=None if closed else [
-                *([button(s.get("model_name") or short_model(s.get("model")), navigate("admin.cc/models", b=backend_of(s), s=sid),
-                          variant="tonal")] if chat_s or is_opencode(s)
-                  else [button(model_chip_label(s), model_sheet(s), variant="tonal")] if claude_s else []),
-                # 지금까지 얘기를 tf 지시로(AR-32 4.5) — 확인 카드 없이 바로 보낸다(LEADER-557). 에이전트 세션 모두(DV-618)
-                *([button("tf에 맡기기", call("tf_delegate"), variant="text")] if agent_s else []),
-            ] or None,
+            tools=None if closed else session_tools(ctx, s),
             menu=plus_menu(s), stop=stoppable and call("stop") or None,
         )
     else:

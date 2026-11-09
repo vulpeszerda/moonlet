@@ -244,6 +244,39 @@ class CardComposerTest {
     }
 
     @Test
+    fun threeChipsKeepModelWholeAndPinTheLast() {
+        // DV-608: 모델 · 브랜치 · [tf에 맡기기] 셋은 폰 폭에 다 안 들어간다. 모델 칩은 줄지 않고(첫 칩 자리를 누르면 모델 시트),
+        // [tf에 맡기기]는 오른쪽 끝에 그대로, 그 사이 브랜치 칩은 칩 줄을 옆으로 밀면 나온다.
+        var tfWidth = 0
+        val tools = """$MODEL_CHIP,{"type":"button","label":"fix/checklist-sort","action":{"type":"call","name":"branch","args":{}}},
+                       {"type":"button","label":"tf에 맡기기","variant":"text","action":{"type":"call","name":"tf_delegate","args":{}}}"""
+        val measure = @Composable {
+            val label = rememberTextMeasurer().measure("tf에 맡기기", MaterialTheme.typography.labelLarge, maxLines = 1)
+            tfWidth = label.size.width + 2 * Space.LG.value.toInt()
+        }
+        val tfStart = { (WIDTH - side - 1 - 8 - 40).toFloat() - tfWidth }  // 보내기 왼쪽 끝에서 [tf에 맡기기] 글 폭만큼
+        run(session(stop = false, tools), mapOf("msg" to JsonPrimitive("")), measure = measure) {
+            expand()
+            tap(chipX, buttonY)
+            assertEquals(listOf("sheet"), sent) // 모델 칩은 제 폭 그대로 첫 자리
+        }
+        run(session(stop = false, tools), mapOf("msg" to JsonPrimitive("")), measure = measure) {
+            expand()
+            tap(tfStart() + 4, buttonY)
+            assertEquals(listOf("tf_delegate"), sent) // 마지막 칩은 글 폭 그대로 오른쪽 끝
+        }
+        run(session(stop = false, tools), mapOf("msg" to JsonPrimitive("")), measure = measure) {
+            expand()
+            val tfStart = tfStart()
+            // 칩 줄을 끝까지 밀면(데스크톱은 가로 휠) 입력창은 펼친 채 — 브랜치 칩이 [tf에 맡기기] 바로 왼쪽에 온다
+            scene.sendPointerEvent(PointerEventType.Scroll, Offset(chipX, buttonY), scrollDelta = Offset(50f, 0f))
+            frames(scene)
+            tap(tfStart - 8 - 12, buttonY)
+            assertEquals(listOf("branch"), sent)
+        }
+    }
+
+    @Test
     fun disclosureOpensOnTap() {
         val node = json.decodeFromString<JsonObject>(
             """{"type":"disclosure","title":"명령어 2개 실행됨","children":[{"type":"text","text":"▸ Bash ps aux"}],"fallback":{"type":"column"}}""",

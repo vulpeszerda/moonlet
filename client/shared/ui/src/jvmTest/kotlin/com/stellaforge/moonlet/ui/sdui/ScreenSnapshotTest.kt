@@ -116,6 +116,15 @@ class ScreenSnapshotTest {
             composer.objects("tools").firstOrNull()?.obj("action")?.takeIf { it.type == "sheet" }?.let { sheet ->
                 File(out, "$name.model.dark.phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, ThemeMode.DARK, overlay = sheetOverlay(sheet))))
             }
+            // 둘째 칩부터의 바텀시트(브랜치 칩, DV-608)와 그 안에서 처음 여는 시트(다른 브랜치로 전환): <이름>.tool<n>[.sub].[dark.]phone.png
+            composer.objects("tools").drop(1).forEachIndexed { i, tool ->
+                val sheet = tool.obj("action")?.takeIf { it.type == "sheet" } ?: return@forEachIndexed
+                val sub = sheet["body"]?.let { firstSheet(it) }
+                for ((suffix, mode) in listOf("dark." to ThemeMode.DARK, "" to ThemeMode.LIGHT)) {
+                    File(out, "$name.tool${i + 1}.${suffix}phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, mode, overlay = sheetOverlay(sheet))))
+                    sub?.let { File(out, "$name.tool${i + 1}.sub.${suffix}phone.png").writeBytes(png(draw(screen, PHONE_HEIGHT, mode, overlay = sheetOverlay(it)))) }
+                }
+            }
             val files = JsonArray(listOf(
                 attachment("화면.png", "image/png", fileId = "st_1-화면.png", data = SAMPLE_PNG),
                 attachment("VID_1106.mp4", "video/mp4", uploading = true, progress = 42),  // 나눠 올리는 동영상(LEADER-549)

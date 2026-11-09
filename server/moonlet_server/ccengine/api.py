@@ -58,6 +58,20 @@ class SessionIn(BaseModel):
     tf_root: str | None = Field(default=None, max_length=40)  # tf 티켓에서 이어 얘기하기(AR-32 4.6)
     backend: str = Field(default="claude", max_length=20)
     system_prompt: str | None = Field(default=None, max_length=20000)
+    worktree: bool = False  # 새 대화 화면 브랜치 칩의 [새 worktree에서 시작](DV-608) — Claude Code만
+
+
+class GitOpIn(BaseModel):
+    op: str = Field(max_length=20)  # worktree | switch
+    branch: str = Field(default="", max_length=200)
+
+
+class SwitchIn(BaseModel):
+    branch: str = Field(min_length=1, max_length=200)
+
+
+class StrictIn(BaseModel):
+    on: bool
 
 
 class TfItem(BaseModel):
@@ -254,10 +268,32 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         store.delete_repo(repo_id)
         return Response(status_code=204)
 
+    # ── 입력창 브랜치 칩(DV-608) ──
+    @app.get("/v1/repos/{repo_id}/git")
+    def repo_git(request: Request, repo_id: int):
+        return eng(request).repo_git(repo_id)
+
+    @app.post("/v1/repos/{repo_id}/switch")
+    def repo_switch(request: Request, repo_id: int, body: SwitchIn):
+        return eng(request).repo_switch(repo_id, body.branch)
+
+    @app.put("/v1/repos/{repo_id}/strict")
+    def repo_strict(request: Request, repo_id: int, body: StrictIn):
+        """항상 worktree(strict)를 켜고 끈다 — 값은 레포의 `git config ikran.policy` 하나뿐(LEADER-605)."""
+        return eng(request).set_strict(repo_id, body.on)
+
+    @app.get("/v1/sessions/{sid}/git")
+    def session_git(request: Request, sid: int):
+        return eng(request).session_git(sid)
+
+    @app.post("/v1/sessions/{sid}/git")
+    def session_git_op(request: Request, sid: int, body: GitOpIn):
+        return {"session": eng(request).git_op(sid, body.op, body.branch)}
+
     # ── 세션 ──
     @app.get("/v1/backends")
     def backends(request: Request):
-        return [backends_view(b) for b in BACKENDS.values()]
+        return [backends_view(b, eng(request)) for b in BACKENDS.values()]
 
     @app.get("/v1/openrouter/models")
     async def openrouter_models(request: Request, q: str = "", limit: int = 30):
@@ -281,7 +317,7 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     async def create_session(request: Request, body: SessionIn):
         return {"session": eng(request).create_session(body.repo_id, body.text, body.model, body.effort, files=body.files,
                                                        tf_root=body.tf_root, backend=body.backend,
-                                                       system_prompt=body.system_prompt)}
+                                                       system_prompt=body.system_prompt, worktree=body.worktree)}
 
     @app.get("/v1/sessions/{sid}")
     def session(request: Request, sid: int):

@@ -21,11 +21,27 @@ from test_ccengine import EngineRunner, cfg, git_repo, kinds  # noqa: F401 — c
 FAKE = Path(__file__).with_name("fake_codex.py")
 
 
+def _model(slug, name, default, efforts, visibility="list"):
+    return {"slug": slug, "display_name": name, "description": f"{name} 설명", "default_reasoning_level": default,
+            "supported_reasoning_levels": [{"effort": e, "description": e} for e in efforts],
+            "shell_type": "unified_exec", "visibility": visibility, "supported_in_api": True}
+
+
+# `~/.codex/models_cache.json` 꼴(2026-11-09 codex-cli 0.166.0 실측에서 줄임): 숨긴 모델 · 모델마다 다른 노력 단계
+MODELS_CACHE = {"fetched_at": "2026-11-09T10:18:41Z", "client_version": "0.166.0", "models": [
+    _model("gpt-6.1-sol", "GPT-6.1-Sol", "low", ["low", "medium", "high", "xhigh", "max", "ultra"]),
+    _model("gpt-reserve", "GPT-Reserve", "medium", ["low", "medium"], visibility="hide"),
+    _model("gpt-6-luna", "GPT-6-Luna", "medium", ["low", "medium", "high", "xhigh", "max"]),
+]}
+
+
 @pytest.fixture
 def ceng(cfg, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setenv("MOONLET_FAKE_CODEX_LOG", str(tmp_path / "codex.log"))
     cfg.codex_bin = f"{sys.executable} {FAKE}"
     cfg.tf_state_dir = tmp_path / "tfstate"
+    cfg.codex_models = tmp_path / "models_cache.json"
+    cfg.codex_models.write_text(json.dumps(MODELS_CACHE))
     r = EngineRunner(cfg)
     yield r
     r.stop()
@@ -176,16 +192,35 @@ def test_lost_failed_and_crash(ceng, crepo, tmp_path):
     assert ends(ceng, sid)[-1]["error"] == "Codex가 코드 3로 끝났어요"
 
 
-def test_options_and_backend_row(ceng, crepo):
-    """model·effort 거절 · tf 지시 잇기는 됨(DV-618) · `/v1/backends` 줄(레포에서 고름 · 동시 자리 씀 · 설명 줄에 빠진 기능)."""
-    for extra, err in (({"model": "o3"}, "bad_option"), ({"effort": "high"}, "bad_option")):
+def test_options_and_backend_row(ceng, crepo, tmp_path):
+    """모델·노력은 Codex CLI 목록 안의 것만(DV-608) · tf 지시 잇기는 됨(DV-618) · `/v1/backends` 줄에 목록(숨긴 모델 빼고, 모델마다 노력 단계)."""
+    bad = (({"model": "o3"}, "bad_model"), ({"model": "gpt-reserve"}, "bad_model"),  # 숨긴 모델
+           ({"model": "gpt-6-luna", "effort": "ultra"}, "bad_effort"), ({"effort": "ultracode"}, "bad_effort"))
+    for extra, err in bad:
         r = ceng.http.post("/v1/sessions", json={"repo_id": crepo["id"], "text": "x", "backend": "codex", **extra})
-        assert r.status_code == 400 and r.json()["error"] == err
+        assert r.status_code == 400 and r.json()["error"] == err, (extra, r.text)
     r = ceng.http.post("/v1/sessions", json={"repo_id": crepo["id"], "text": "x", "backend": "codex", "tf_root": "LEADER-1"})
     assert r.status_code == 200
     ceng.wait_idle(r.json()["session"]["id"])
     b = next(x for x in ceng.get("/v1/backends") if x["name"] == "codex")
-    assert b["pick"] == "repo" and b["agent"] is True and b["options"] == [] and "note" not in b
+    assert b["pick"] == "repo" and b["agent"] is True and b["options"] == ["model", "effort"] and "note" not in b
+    assert [(m["id"], m["efforts"][-1], m["default_effort"]) for m in b["models"]] == [
+        ("gpt-6.1-sol", "ultra", "low"), ("gpt-6-luna", "max", "medium")]
+    # 첫 메시지에 고른 모델·노력이 바로 실린다 → `-c model=… -c model_reasoning_effort=…`
+    sid = ceng.post("/v1/sessions", {"repo_id": crepo["id"], "text": "처음", "backend": "codex",
+                                     "model": "gpt-6.1-sol", "effort": "ultra"})["session"]["id"]
+    ceng.wait_idle(sid)
+    argv = calls(tmp_path)[-1]["argv"]
+    assert 'model="gpt-6.1-sol"' in argv and 'model_reasoning_effort="ultra"' in argv
+    # 노력만 바꿀 때도 지금 모델이 받는 단계인지 본다 · 모델을 바꾸면 다음 턴부터
+    assert ceng.http.patch(f"/v1/sessions/{sid}", json={"effort": "ultracode"}).status_code == 400
+    ceng.http.patch(f"/v1/sessions/{sid}", json={"model": "gpt-6-luna", "effort": "max"}).raise_for_status()
+    send(ceng, sid, "다음")
+    argv = calls(tmp_path)[-1]["argv"]
+    assert 'model="gpt-6-luna"' in argv and 'model_reasoning_effort="max"' in argv
+    # 목록 파일이 없으면 기본 모델만(고르면 거절)
+    ceng.engine.cfg.codex_models.unlink()
+    assert next(x for x in ceng.get("/v1/backends") if x["name"] == "codex")["models"] == []
 
 
 # ── 진짜 codex(이 맥) ──

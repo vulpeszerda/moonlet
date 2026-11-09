@@ -107,8 +107,26 @@ class EngineClient:
         return self._req("POST", "/v1/search", {"q": q, "sessions": sessions})["hits"]
 
     def backends(self) -> list[dict]:
-        """한 턴을 누가 도나(AR-34): [{name, label, pick("repo"|"model"), agent, options}]."""
+        """한 턴을 누가 도나(AR-34): [{name, label, pick("repo"|"model"), agent, options, (Codex) models}]."""
         return self._req("GET", "/v1/backends")
+
+    # 입력창 브랜치 칩(DV-608): git 상태 {git, branch, head, branches, changes, strict, default, top, where, busy, …}
+    def repo_git(self, repo_id: int) -> dict:
+        return self._req("GET", f"/v1/repos/{repo_id}/git")
+
+    def repo_switch(self, repo_id: int, branch: str) -> dict:
+        return self._req("POST", f"/v1/repos/{repo_id}/switch", {"branch": branch})
+
+    def set_strict(self, repo_id: int, on: bool) -> dict:
+        """항상 worktree(strict) — 레포의 `git config ikran.policy`(LEADER-605)."""
+        return self._req("PUT", f"/v1/repos/{repo_id}/strict", {"on": on})
+
+    def session_git(self, sid: int) -> dict:
+        return self._req("GET", f"/v1/sessions/{sid}/git")
+
+    def git_op(self, sid: int, op: str, branch: str = "") -> dict:
+        """op: worktree(새 worktree 만들기) | switch(로컬 브랜치로 전환)."""
+        return self._req("POST", f"/v1/sessions/{sid}/git", {"op": op, "branch": branch})["session"]
 
     def models(self, q: str = "", limit: int = 30) -> dict:
         """OpenRouter 모델 카탈로그 검색(AR-33 4.3): {default, recent(5), models, catalog(받은 수)}."""
