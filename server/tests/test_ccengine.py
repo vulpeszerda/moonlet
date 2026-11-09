@@ -556,6 +556,8 @@ def test_archive_worktree_and_reopen(eng, repo, tmp_path):
     eng.post(f"/v1/asks/{_wait_ask(eng, sid)['id']}", {"choice": "worktree"})
     eng.wait_idle(sid)
     wt = Path(eng.session(sid)["session"]["worktree_path"])
+    moved = f"worktree `{wt}`(브랜치 `moonlet/{sid}`)로 옮겨 이어서 해요"  # 집주인이 고른 옮김만 '옮겨'(#385)
+    assert [e["data"]["text"] for e in eng.events(sid) if e["kind"] == "notice" and "worktree" in e["data"]] == [moved]
     info = eng.get(f"/v1/sessions/{sid}/worktree")
     assert info == {"path": str(wt), "branch": f"moonlet/{sid}", "changes": ["?? note.txt"], "changes_count": 1, "ahead": 0}
 
@@ -593,6 +595,7 @@ def test_archive_worktree_and_reopen(eng, repo, tmp_path):
     assert fake_calls(tmp_path)[-1]["cwd"] == str(wt)
     notices = [e["data"]["text"] for e in eng.events(sid) if e["kind"] == "notice"]
     assert any("worktree를 지운 세션이라 레포 폴더에서 이어 가요" in t for t in notices)
+    assert notices[-1] == f"worktree `{wt}`(브랜치 `moonlet/{sid}`)를 다시 붙여 이어서 해요"
     assert eng.session(sid)["session"]["status"] == "idle"
 
 

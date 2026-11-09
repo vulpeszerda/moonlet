@@ -130,7 +130,7 @@ class GrokBackend:
         engine._state(sid, "running", turn.id)
         try:
             if s["workspace"] != "folder" and not (s["workspace"] == "worktree" and s["worktree_path"] and Path(s["worktree_path"]).is_dir()):
-                await engine._make_worktree(sid, turn.id)
+                await engine._make_worktree(sid, turn.id, always=self.label)
                 s = engine._session(sid)
                 if s["workspace"] not in ("worktree", "folder"):  # main으로 물러나지 않는다 — 묻지 않고 main을 고치게 되므로
                     engine._end(turn, {"status": "error", "error": f"{self.who[2]} worktree에서만 돌아요. worktree를 만들지 못해 멈췄어요"})

@@ -1226,7 +1226,9 @@ class Engine:
             return s["worktree_path"]
         return (self.store.repo(s["repo_id"]) or {}).get("path", "")
 
-    async def _make_worktree(self, sid: int, turn_id: int) -> None:
+    async def _make_worktree(self, sid: int, turn_id: int, always: str = "") -> None:
+        """always: 처음부터 worktree에서만 도는 backend의 이름(grok·Codex 등). 그때 안내는 '옮겨 이어서'가 아니라
+        '이 세션의 작업 폴더'로 쓴다 — 집주인이 고르지 않았는데 옮긴 것처럼 보이지 않게(#385)."""
         s = self._session(sid)
         repo = self.store.repo(s["repo_id"])
         if not await asyncio.to_thread(is_git_top, repo["path"]):  # git 없는 폴더는 폴더에 바로(LEADER-559)
@@ -1236,7 +1238,8 @@ class Engine:
         dest = self.cfg.worktrees_dir / name / str(sid)
         branch = f"moonlet/{sid}"
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if (await _git(repo["path"], "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"))[0] == 0:
+        again = (await _git(repo["path"], "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"))[0] == 0
+        if again:
             code, err = await _git(repo["path"], "worktree", "add", str(dest), branch)  # 보관 때 남긴 브랜치로 다시(DV-437)
         else:
             code, err = await _git(repo["path"], "worktree", "add", "-b", branch, str(dest), "HEAD")
@@ -1245,7 +1248,14 @@ class Engine:
             self.emit(sid, turn_id, "notice", {"text": f"worktree를 만들지 못해 main에서 이어서 해요: {err[:200]}"})
             return
         self.store.update_session(sid, workspace="worktree", worktree_path=str(dest), branch=branch)
-        self.emit(sid, turn_id, "notice", {"text": f"worktree `{dest}`(브랜치 `{branch}`)에서 이어서 해요", "worktree": str(dest)})
+        where = f"worktree `{dest}`(브랜치 `{branch}`)"
+        if again:  # 보관했다 다시 열었거나 폴더가 지워졌을 때 — 남은 브랜치로 다시 붙인다
+            text = f"{where}를 다시 붙여 이어서 해요"
+        elif always:
+            text = f"{always} 세션은 전용 작업 폴더에서 돌아요: {where}"
+        else:  # claude: 첫 쓰기 때 집주인이 worktree를 고름
+            text = f"{where}로 옮겨 이어서 해요"
+        self.emit(sid, turn_id, "notice", {"text": text, "worktree": str(dest)})
 
 
 def _check_upload(data: bytes) -> None:
