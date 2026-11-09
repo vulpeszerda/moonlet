@@ -50,8 +50,11 @@ import kotlinx.serialization.json.JsonObject
  *     18 앱은 remember를 무시하고 dock을 고정 칸으로 그린다 — 서버가 낮출 것은 없다.
  * 20: 화면 안 링크(route가 있는 open_menu · moonlet:// 링크)를 다른 메뉴의 화면이어도 지금 탭 스택에 쌓는다(뒤로 가면 돌아옴, LEADER-594).
  *     그래서 서버는 이 버전부터 메뉴 첫 화면도 route로 보내 쌓게 한다(그리핀 'tf에서 모두 보기'). 19 앱은 지금처럼 그 메뉴 탭으로 옮긴다.
+ * 21: 부분 갱신(설계 AR-41, Delta.kt) — 본문 줄을 노드 key로 그리고, 같은 화면을 다시 받을 때 가진 노드를 have로 보내 서버의 same을
+ *     가진 노드로 채운다(기기 뼈대는 채운 뒤에 저장). 노드 load_more(그 줄이 보이면 params를 덮어 같은 화면 안에서 이어 받기).
+ *     20 이하 앱은 have를 보내지 않아 전체를 받고, load_more는 fallback(이전 보기 버튼)을 그린다.
  */
-const val UI_RENDERER_VERSION = 20
+const val UI_RENDERER_VERSION = 21
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
@@ -91,7 +94,7 @@ data class UiScreen(
 data class UiActionResult(val effects: List<JsonObject> = emptyList())
 
 @Serializable
-internal data class UiScreenRequest(val route: String, val params: Map<String, String>)
+internal data class UiScreenRequest(val route: String, val params: Map<String, String>, val have: Map<String, String> = emptyMap())
 
 @Serializable
 internal data class UiActionRequest(
@@ -110,9 +113,18 @@ class ServerUiRepository(private val api: MoonletApi, private val skeletons: Ske
     /** 서버가 갱신을 알린 주제들. [ALL_TOPICS]면 열린 화면을 모두 다시 불러온다(재연결로 알림을 놓쳤을 수 있을 때). */
     val invalidations: SharedFlow<Set<String>> = _invalidations.asSharedFlow()
 
-    /** 받은 화면마다 모양을 저장해 두고, 다음에 그 화면을 열 때 [skeleton]으로 먼저 그린다. */
-    suspend fun screen(route: String, params: Map<String, String>): UiScreen =
-        api.uiScreen(UiScreenRequest(route, params)).also { skeletons.put(it, route) }
+    /**
+     * 받은 화면마다 모양을 저장해 두고, 다음에 그 화면을 열 때 [skeleton]으로 먼저 그린다.
+     * [have]: 지금 보이는 같은 화면(렌더러 21). 그 key 노드를 have로 보내 바뀐 노드만 받고, same을 채운 **뒤** 뼈대를 저장한다
+     * (채우기 전에 저장하면 same 줄이 글자 줄로 남는다, AR-15). 가진 것에 없는 key가 오면 have 없이 한 번 더 받는다.
+     */
+    suspend fun screen(route: String, params: Map<String, String>, have: UiScreen? = null): UiScreen {
+        val prev = have?.takeIf { it.route == route }
+        val sent = prev?.let(::haveOf).orEmpty()
+        val got = api.uiScreen(UiScreenRequest(route, params, sent))
+        val full = if (prev == null || sent.isEmpty()) got else fillSame(got, prev) ?: api.uiScreen(UiScreenRequest(route, params))
+        return full.also { skeletons.put(it, route) }
+    }
 
     /** [route]에 저장된 뼈대. 처음 여는 화면이면 기본 뼈대. */
     fun skeleton(route: String): List<String> = skeletons.get(route) ?: DEFAULT_SKELETON

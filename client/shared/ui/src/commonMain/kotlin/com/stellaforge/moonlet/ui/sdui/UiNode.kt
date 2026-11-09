@@ -135,6 +135,10 @@ internal class RenderScope(
      * null이면(시험·스냅샷·시트) 누른 자리는 따닥만 막고 [onCommands]로 실행한다.
      */
     val press: ((List<JsonObject>) -> Job)? = null,
+    /** 렌더러 21 load_more: 같은 화면 안에서 이어 받는다(ServerScreenViewModel.loadMore). null이면(시험·스냅샷·시트) fallback을 그린다. */
+    val loadMore: ((JsonObject) -> Unit)? = null,
+    /** 이어 받는 중인 load_more의 key — 그 줄은 스피너. */
+    val moreLoading: () -> String? = { null },
 )
 
 /**
@@ -199,6 +203,7 @@ private fun UiNodeContent(node: JsonObject, scope: RenderScope, modifier: Modifi
             TextPill(node.str("text").orEmpty(), uiColor(node.str("color")) ?: MoonletTheme.colors.statusIdleBg)
         }
         "disclosure" -> UiDisclosure(node, scope, modifier) // 렌더러 12
+        "load_more" -> UiLoadMore(node, scope, modifier) // 렌더러 21(AR-41) — 같은 화면 안에서 이어 받기
         // 렌더러 12 style="working": 움직이는 점 + 짧은 상태 글(그리핀 작업 중 표시)
         "status" -> if (node.str("style") == "working") WorkingStatus(node.str("label").orEmpty(), modifier.common(node, scope))
         else StatusIndicator(
