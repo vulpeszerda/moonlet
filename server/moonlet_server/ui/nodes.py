@@ -25,6 +25,7 @@ composer를 본문 맨 위 카드로 낮춘다.
 composer style="card"·tools·menu·stop · image_picker upload(고르는 즉시 한 파일씩 액션으로 맡김). 모르는 앱은 명령·칸을 무시하고
 노드는 fallback을 그린다 — 화면은 ctx.client_version으로 이 값 미만 앱에 쓰지 않는다(그리핀, DV-432).
 렌더러 14: composer autofocus(화면을 열면 입력 칸에 포커스, AR-40). 모르는 앱은 무시한다.
+렌더러 21: 노드 key(부분 갱신, ui/delta.py) · 노드 load_more(같은 화면 안에서 이어 받기). 모르는 앱은 key를 무시하고 load_more는 fallback.
 """
 
 from typing import Any
@@ -43,6 +44,7 @@ NODE_TYPES = frozenset(
         "status", "count", "avatar", "section", "empty_state",  # 렌더러 3
         "video",  # 렌더러 4 — 모르는 앱·재생기 없는 기기는 fallback(포스터 + 브라우저 재생)
         "disclosure",  # 렌더러 12 — 모르는 앱은 fallback(펼친 내용)
+        "load_more",  # 렌더러 21 — 모르는 앱은 fallback(지금의 [이전 보기]·[더 보기] 버튼)
     }
 )
 # attached: 액션 결과로만 온다(렌더러 12 입력창이 한 파일을 맡긴 뒤 그 파일 자리에 id를 둔다).
@@ -236,6 +238,13 @@ def disclosure(
     kids = _children(children)
     return _node("disclosure", title=title, children=kids, fallback=column(*kids, spacing="none"), head=head, scroll=scroll,
                  remember=remember, **mod)
+
+
+def load_more(key: str, params: dict[str, Any], label: str, fallback: Node | None = None) -> Node:
+    """긴 목록 이어 받기(렌더러 21, 설계 AR-41 4.4): 본문 줄로만 둔다. 사람이 스크롤해 이 줄이 보이면(또는 [label]을 누르면) 앱이
+    화면 params에 [params]를 덮어 같은 화면을 have와 함께 제자리에서 다시 받는다 — 화면을 쌓지 않는다(LEADER-612).
+    모르는 앱은 fallback을 그린다(지금의 버튼)."""
+    return _node("load_more", key=key, params={k: str(v) for k, v in params.items()}, label=label, fallback=fallback)
 
 
 def badge(value: str, color: str | None = None, **mod: Any) -> Node:

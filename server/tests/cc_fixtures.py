@@ -26,6 +26,13 @@ def _s(sid, title, status, last, ago, repo=1, workspace="none", branch=None, mod
             "unread": unread, "failed": failed}  # 목록 아이콘(LEADER-581)
 
 
+# 긴 대화(AR-41 PR-3 — [이전 보기] = load_more를 화면·에뮬레이터로 본다). 목록(SESSIONS)에는 넣지 않는다 — 다른 목록 시험의 수가 그대로.
+LONG_SESSION = _s(22, "긴 대화 — 이전 보기", "idle", "", 400)
+LONG_EVENTS = [{"seq": i, "session": 22, "turn": (i + 1) // 2, "kind": "user" if i % 2 else "text", "at": NOW - 7200 + i * 60,
+                "data": {"text": (f"{(i + 1) // 2}번째 질문이에요. 앞에서 한 이야기를 이어서 물어봐요." if i % 2
+                                  else f"{i // 2}번째 답이에요. 위로 올리면 더 옛 대화가 이 화면 위에 붙어요.")}}
+               for i in range(1, 71)]
+
 SESSIONS = [
     _s(3, "체크리스트 정렬이 이상해, 고쳐 줘", "running", "정렬 함수를 찾았어요", 20, workspace="worktree", branch="moonlet/3",
        model="opus", effort="medium", used=74000),
@@ -436,7 +443,7 @@ class FakeEngine:
         self._go("session", sid)
         s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
                               TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION, OPENCODE_SESSION, BG_SESSION, SCHED_SESSION,
-                              TF_BAND_SESSION, TF_BAND_ASK_SESSION]
+                              TF_BAND_SESSION, TF_BAND_ASK_SESSION, LONG_SESSION]
                   if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
@@ -445,6 +452,8 @@ class FakeEngine:
 
     def events(self, sid, limit=30):
         self._go("events", sid, limit)
+        if sid == LONG_SESSION["id"]:
+            return LONG_EVENTS[-limit:]
         if sid == 2:
             return [_ev(1, "user", {"text": "README 첫 줄 읽어 줘"}, 2), _ev(2, "text", {"text": "README 첫 줄은 ‘# Moonlet — 작업 가이드’예요"}, 2),
                     _ev(3, "turn_end", {"status": "ok", "cost_usd": 0.04, "duration_ms": 8200, "num_turns": 2,
