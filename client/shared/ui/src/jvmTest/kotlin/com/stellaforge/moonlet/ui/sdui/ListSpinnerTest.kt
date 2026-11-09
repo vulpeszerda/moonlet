@@ -43,8 +43,8 @@ class ListSpinnerTest {
         """{"route":"admin.cc/repo","params":{"r":"2"},"title":"image-gen","body":[{"type":"card","padding":"none","spacing":"none","children":[
            ${row("이미지 생성 로그 정리", """{"type":"icon","name":"warning","path":"M1,21h22L12,2 1,21z","size":"m","color":"error"}""")},
            ${row("이미지 썸네일 크기 맞춰 줘", """{"type":"progress","variant":"circular","size":"m","color":"accent","description":"진행 중"}""")},
-           ${row("사진 올리기가 느린 이유 찾아 줘", """{"type":"icon","name":"dot_small","path":"M12,12m-5,0a5,5 0 1,1 10,0a5,5 0 1,1 -10,0","size":"m","color":"accent"}""")},
-           ${row("알림 문구 다듬어 줘", """{"type":"icon","name":"check_circle","path":"M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2z","size":"m","color":"text_muted"}""")}
+           ${row("사진 올리기가 느린 이유 찾아 줘", """{"type":"icon","name":"state_new","path":"M12,0.5a11.5,11.5 0 1,1 0,23a11.5,11.5 0 1,1 0,-23zM12,2.6a9.4,9.4 0 1,0 0,18.8a9.4,9.4 0 1,0 0,-18.8zM12,6.5a5.5,5.5 0 1,1 0,11a5.5,5.5 0 1,1 0,-11z","size":"m","color":"accent"}""")},
+           ${row("알림 문구 다듬어 줘", """{"type":"icon","name":"state_idle","path":"M12,0.5a11.5,11.5 0 1,1 0,23a11.5,11.5 0 1,1 0,-23zM12,1.7a10.3,10.3 0 1,0 0,20.6a10.3,10.3 0 1,0 0,-20.6z","size":"m","color":"line_strong"}""")}
            ]}]}""",
     )
 

@@ -98,26 +98,30 @@ def test_screens_with_engine_data(client):
     # DV-570: [+ 새 세션]은 떠 있는 버튼(맨 위 버튼 대신), 왼쪽 아래 거르기
     assert r1["fab"]["label"] == "새 세션" and r1["fab"]["action"] == {"type": "navigate", "route": "admin.cc/new", "params": {"r": "1"}}
     assert r1["search"] == {"placeholder": "세션 필터링", "action": "search"} and not any(n.get("label") == "새 세션" for n in walk({"body": r1["body"]}))
-    # LEADER-584·585: 열린 세션과 '예약 작업'·'보관함'은 카드 없는 전폭 목록(list_group) 두 묶음
-    assert [(n["type"], n.get("variant"), n.get("padding")) for n in r1["body"][1:3]] == [("card", "list", "none")] * 2
-    sched = r1["body"][2]["children"][0]  # 예약 작업 한 줄(DV-544) — 이 레포의 예약 2개, 가까운 것은 일시정지 아닌 것
-    assert sched["headline"] == "예약 작업" and sched["action"] == {"type": "navigate", "route": "admin.cc/schedules", "params": {"r": "1"}}
-    assert sched["supporting"] == "2개 · 다음 11/8 09:00 아침 커밋 요약"
-    assert "filter" not in sched  # 거르는 동안 세션이 아닌 줄은 숨는다
-    rows = r1["body"][1]["children"] + r1["body"][2]["children"][1:]  # 열린 세션 + 접힌 보관함
+    # LEADER-584·585: 열린 세션은 카드 없는 전폭 목록(list_group) 하나
+    assert [(n["type"], n.get("variant"), n.get("padding")) for n in r1["body"][1:]] == [("card", "list", "none")]
+    # LEADER-599: '예약 작업'·'보관함'은 목록 맨 아래 줄이 아니라 상단 바 오른쪽 아이콘 버튼(접근성 설명 = 이름)
+    assert [(n["type"], n["description"], n["action"]) for n in r1["actions"]] == [
+        ("icon_button", "예약 작업", {"type": "navigate", "route": "admin.cc/schedules", "params": {"r": "1"}}),
+        ("icon_button", "보관함", {"type": "navigate", "route": "admin.cc/archive", "params": {"r": "1"}})]
+    rows = r1["body"][1]["children"]  # 열린 세션
     # 거르기 글: 제목 · 레포 · 브랜치 · 모델(DV-570)
     assert rows[0]["filter"].startswith("체크리스트 정렬이 이상해, 고쳐 줘 moonlet") and "opus" in rows[0]["filter"]
-    assert "filter" not in rows[2]
-    assert [n.get("search_key") for n in rows] == ["3", "2", None]  # 대화 내용 찾기가 가리키는 이름(DV-577)
-    assert [n["headline"] for n in rows] == ["체크리스트 정렬이 이상해, 고쳐 줘", "README 첫 줄 읽어 줘", "보관함"]
+    assert [n.get("search_key") for n in rows] == ["3", "2"]  # 대화 내용 찾기가 가리키는 이름(DV-577)
+    assert [n["headline"] for n in rows] == ["체크리스트 정렬이 이상해, 고쳐 줘", "README 첫 줄 읽어 줘"]
     # LEADER-581: 상태는 왼쪽 아이콘 4종뿐 — 모델·컨텍스트·질문 대기 같은 상태 글은 목록에 없다
     assert rows[0]["supporting"].startswith("worktree · ") and "opus" not in rows[0]["supporting"]
     assert "컨텍스트" not in str(r1) and "모델" not in rows[1]["supporting"]
     # LEADER-586: 진행 중은 아이콘 크기의 돌아가는 스피너, 스피너를 모르는 16 이하 앱에는 정지 아이콘(원 안의 점 세 개)
     assert rows[0]["leading"] == {"type": "progress", "variant": "circular", "size": "m", "color": "accent", "description": "진행 중"}
-    assert (rows[1]["leading"]["name"], rows[1]["leading"]["description"]) == ("dot_small", "끝남 · 안 읽음")
+    assert (rows[1]["leading"]["name"], rows[1]["leading"]["description"]) == ("state_new", "끝남 · 안 읽음")
     old_rows = _screen(client, owner, "admin.cc/repo", {"r": "1"}, "16").json()["body"][1]["children"]
-    assert [(n["leading"]["type"], n["leading"].get("name")) for n in old_rows] == [("icon", "pending"), ("icon", "dot_small")]
+    assert [(n["leading"]["type"], n["leading"].get("name")) for n in old_rows] == [("icon", "pending"), ("icon", "state_new")]
+    # LEADER-601: 끝남(idle)은 가장 조용한 가는 링 — 꽉 찬 체크 원을 쓰지 않는다. 모든 상태 아이콘은 스피너와 같은 m 크기
+    from moonlet_server.ui.screens.cc import state_icon
+    idle = state_icon({"status": "idle"})
+    assert (idle["name"], idle["color"], idle["size"]) == ("state_idle", "line_strong", "m")
+    assert {state_icon({"status": st, "unread": u})["size"] for st, u in [("running", 0), ("idle", 1), ("idle", 0), ("interrupted", 0)]} == {"m"}
     assert not [n for n in walk(rows[1]["trailing"]) if n.get("type") == "status"]
     # 대화 내용 찾기(DV-577): 그 화면의 세션(레포 1의 열린 세션)만 엔진에 묻고, 결과를 search_hits로 돌려준다
     fake.calls.clear()
@@ -130,7 +134,6 @@ def test_screens_with_engine_data(client):
     fake.calls.clear()
     assert action(client, owner, "admin.cc/repo", "search", params={"r": "1"}, args={"q": "  "}).json()["effects"][0]["hits"] == {}
     assert not any(c[0] == "search" for c in fake.calls)  # 빈 낱말은 엔진을 부르지 않는다
-    assert rows[2]["action"] == {"type": "navigate", "route": "admin.cc/archive", "params": {"r": "1"}}
     # DV-484: 밀어 보관 — 답을 만드는 중(세션 3)인 줄은 밀 수 없고(⋮로만), 질문 대기 줄은 확인 없이 보관 + [되돌리기]
     assert "swipe" not in rows[0]
     swipe = rows[1]["swipe"]
@@ -1026,8 +1029,10 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             assert [(n["headline"], n["supporting"][:8]) for n in walk(home) if n.get("type") == "list_item"] == [
                 ("OpenRouter 채팅", "열린 대화 없음"), ("예약 작업", "정해진 때마다 "), ("demo", "열린 세션 2개")]  # 예약 없음(DV-544)
             listing = _screen11(c, owner, "admin.cc/repo", {"r": "1"}).json()
-            assert [n["headline"] for n in walk(listing) if n.get("type") == "list_item"] == ["견적서.txt", "#tool 읽어 줘", "예약 작업"]
-            # 보관(DV-437): 목록 [⋮] → 메뉴 [보관하기](worktree 없음 = 확인 한 번) → 목록의 접힌 보관함 → 다시 시작
+            assert [n["headline"] for n in walk(listing) if n.get("type") == "list_item"] == ["견적서.txt", "#tool 읽어 줘"]
+            # 진짜 엔진(예약 API 있음, 예약·보관 없음)에서도 상단 바 [예약 작업]·[보관함](LEADER-599)
+            assert [n["description"] for n in listing["actions"]] == ["예약 작업", "보관함"]
+            # 보관(DV-437): 목록 [⋮] → 메뉴 [보관하기](worktree 없음 = 확인 한 번) → 상단 바 [보관함] → 다시 시작
             row_ = next(n for n in walk(listing) if n.get("type") == "list_item" and n["headline"] == "#tool 읽어 줘")
             assert row_["trailing"]["action"] == {"type": "navigate", "route": "admin.cc/menu", "params": {"s": str(sid)}}
             assert row_["leading"]["description"] == "끝남"  # 진짜 엔진: 위에서 대화를 열어 봐서 안 읽음이 지워졌다(LEADER-581)
@@ -1036,7 +1041,7 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             undo = r.json()["effects"][0]["action"]["command"]
             assert eng.session(sid)["session"]["status"] == "closed"
             listing = _screen(c, owner, "admin.cc/repo", {"r": "1"}).json()
-            assert "#tool 읽어 줘" not in [n["headline"] for n in walk(listing) if n.get("type") == "list_item" and n["headline"] != "보관함"]
+            assert "#tool 읽어 줘" not in [n["headline"] for n in walk(listing) if n.get("type") == "list_item"]
             assert action(c, owner, "admin.cc/repo", undo["name"], params={"r": "1"}, args=undo["args"]).status_code == 200
             assert eng.session(sid)["session"]["status"] == "idle"
             menu = _screen(c, owner, "admin.cc/menu", {"s": str(sid)}).json()
@@ -1048,9 +1053,9 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             assert effects[0] == {"type": "back"} and effects[1]["message"] == "보관했어요"
             assert effects[1]["action"] == {"label": "되돌리기", "command": {"type": "call", "name": "reopen", "args": {"s": sid}}}
             listing = _screen11(c, owner, "admin.cc/repo", {"r": "1"}).json()
-            assert "#tool 읽어 줘" not in [n["headline"] for n in walk(listing) if n.get("type") == "list_item" and n["headline"] != "보관함"]
-            box = next(n for n in walk(listing) if n.get("type") == "list_item" and n["headline"] == "보관함")
-            assert box["action"] == {"type": "navigate", "route": "admin.cc/archive", "params": {"r": "1"}} and "1개" in box["supporting"]
+            assert "#tool 읽어 줘" not in [n["headline"] for n in walk(listing) if n.get("type") == "list_item"]
+            box = next(n for n in listing["actions"] if n["description"] == "보관함")
+            assert box["action"] == {"type": "navigate", "route": "admin.cc/archive", "params": {"r": "1"}}
             archived = _screen11(c, owner, "admin.cc/archive").json()
             assert [n["headline"] for n in walk(archived) if n.get("type") == "list_item"] == ["#tool 읽어 줘"]
             page = _screen(c, owner, "admin.cc/session", {"s": str(sid)}).json()  # 보관해도 대화는 그대로 보인다
