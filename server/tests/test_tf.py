@@ -1827,15 +1827,15 @@ def test_ticket_screen_opens_the_griffin_chat_that_sent_it(env):
     assert chat_buttons() == []
 
 
-def test_delegate_button_sends_fixed_message(env):
-    """'tf에 맡기기'(4.5): 입력창 줄의 글자 버튼 하나 — 정해진 메시지를 보낸다. 지시는 Claude가 send 도구로, 확인 카드를 거쳐 간다."""
+def test_no_delegate_chip(env):
+    """[tf에 맡기기] 칩은 집주인 결정으로 뺐다(UP-225): 입력창 줄은 모델 칩 · 브랜치 칩(DV-608)뿐이고 옛 액션도 메시지를 보내지 않는다.
+    tf에 맡기기는 대화에서 말하면 Claude가 send 도구로 한다(tf 연결은 그대로)."""
     client, bin_dir, owner, ui = _griffin(env)
-    page = _v(client, owner, "admin.cc/session", 12, s="3")
-    tools = page["composer"]["tools"]
-    assert [t.get("label") for t in tools][-1] == "tf에 맡기기"  # 모델 칩 · 브랜치 칩(DV-608) 뒤 맨 끝
-    assert _act(client, owner, "admin.cc/session", "tf_delegate", params={"s": "3"}).status_code == 200
-    sent = [c for c in client.app.state.cc.calls if c[0] == "send"][-1]
-    assert sent[1] == 3 and "mcp__moonlet_tf__send" in sent[2]
+    for v in (12, 21):
+        tools = _v(client, owner, "admin.cc/session", v, s="3")["composer"]["tools"]
+        assert "tf에 맡기기" not in [t.get("label") for t in tools]
+    assert _act(client, owner, "admin.cc/session", "tf_delegate", params={"s": "3"}).status_code >= 400
+    assert not [c for c in client.app.state.cc.calls if c[0] == "send"]
 
 
 def test_inbox_merges_griffin_questions_and_tf_decisions(env):

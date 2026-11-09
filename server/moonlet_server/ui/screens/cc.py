@@ -36,7 +36,7 @@ from ... import tf as tfcore
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic
 from ..compat import (
     CHAT_RENDERER, COMPOSER_RENDERER, DELTA_RENDERER, DOCK_RENDERER, LINK_RENDERER, RICH_RENDERER, SHEET_RENDERER, SPINNER_RENDERER,
-    STACK_RENDERER, TOOLS_RENDERER,
+    STACK_RENDERER,
 )
 from ..markdown import blocks, code_copy_text, inline, inline_links
 from ..nodes import (
@@ -174,7 +174,7 @@ def is_claude(s: dict) -> bool:
 
 
 def is_agent(s: dict) -> bool:
-    """tf 연결·[tf에 맡기기]: 도구를 쓰는 에이전트 세션 모두(DV-618, 집주인 지시 LEADER-614 — 전에는 Claude Code만)."""
+    """tf 연결: 도구를 쓰는 에이전트 세션 모두(DV-618, 집주인 지시 LEADER-614 — 전에는 Claude Code만)."""
     return backend_of(s) == "claude" or backend_of(s) in AUTO_APPROVE
 
 
@@ -1294,10 +1294,6 @@ PREFIX_TTL = 300.0  # 티켓 번호 접두어(모듈 구성)는 잘 안 바뀐�
 _TF_PREFIXES: dict[str, tuple[float, re.Pattern | None]] = {}  # 노드 → (읽은 시각, 번호 정규식)
 _TF_ANSWERS: dict[str, str] = {}  # 답한 결정 → "답함" 줄(끝난 티켓은 바뀌지 않으니 한 번만 show)
 SUMMARIZE = "tf 소식({tickets})을 mcp__moonlet_tf__show로 읽고 3줄 안으로 요약해 줘. 짚을 점도 말해 줘."
-DELEGATE = ("지금까지 얘기한 것을 tf 지시로 맡기려 한다. 첫 줄 요약·배경·약어 풀기 형식으로 초안을 쓰고 "
-            "mcp__moonlet_tf__send로 바로 보내고, 무엇을 보냈는지 짧게 알려 줘라.")
-
-
 def tf_line(kind: str, d: dict) -> str:
     if kind == "tf_ticket":
         return f"📮 tf에 맡겼어요: {d.get('ticket', '')} {d.get('title', '')}"
@@ -1918,7 +1914,7 @@ def model_sheet(s: dict, choices: list[dict] | None = None, act: str = "options"
 
 # ── 입력창 브랜치 칩(DV-608 · LEADER-604·605): 지금 브랜치 보기 · 새 worktree · 다른 브랜치로 전환 · 항상 worktree(strict) ──
 
-BRANCH_CHIP_MAX = 24  # 칩 글 자르기(모델 칩·[tf에 맡기기]와 한 줄에 서므로)
+BRANCH_CHIP_MAX = 24  # 칩 글 자르기(모델 칩과 한 줄에 서므로)
 
 
 def branch_chip_label(g: dict, new_worktree: bool = False) -> str:
@@ -1998,7 +1994,8 @@ def session_branch_chip(ctx: UiContext, s: dict) -> dict | None:
 
 
 def session_tools(ctx: UiContext, s: dict) -> list[dict] | None:
-    """대화 입력창 아랫줄 칩(에이전트마다 다르다, DV-608): 모델(·노력) · 브랜치 · [tf에 맡기기](에이전트 세션, DV-618).
+    """대화 입력창 아랫줄 칩(에이전트마다 다르다, DV-608): 모델(·노력) · 브랜치.
+    [tf에 맡기기] 칩은 집주인 결정으로 뺐다(UP-225) — tf에 맡기려면 대화에서 말하면 Claude가 send 도구로 보낸다.
     칩이 둘이면 줄이 모자랄 때 첫 칩(모델)이 먼저 말줄임된다(moonlet #295)."""
     b = next((x for x in _backends(ctx) if x["name"] == backend_of(s)), {"name": backend_of(s)})
     choices = model_choices(b)
@@ -2006,11 +2003,7 @@ def session_tools(ctx: UiContext, s: dict) -> list[dict] | None:
         model = button(s.get("model_name") or short_model(s.get("model")), navigate("admin.cc/models", b=backend_of(s), s=s["id"]), variant="tonal")
     else:
         model = choices and button(model_chip_label(s, choices), model_sheet(s, choices), variant="tonal")
-    # 지금까지 얘기를 tf 지시로(AR-32 4.5) — 확인 카드 없이 바로 보낸다(LEADER-557). 에이전트 세션 모두(DV-618)
-    delegate = is_agent(s) and button("tf에 맡기기", call("tf_delegate"), variant="text")
-    # 칩 셋(모델 · 브랜치 · tf)은 TOOLS_RENDERER부터 — 그 아래 앱은 첫 칩만 줄여 모델 칩이 사라진다
-    branch = (not (model and delegate) or ctx.client_version >= TOOLS_RENDERER) and session_branch_chip(ctx, s)
-    return [t for t in (model, branch, delegate) if t] or None
+    return [t for t in (model, session_branch_chip(ctx, s)) if t] or None
 
 
 @ui_action("admin.cc/session", "git")
@@ -2314,17 +2307,6 @@ def send(ctx: UiContext):
         raise UiError("메시지를 적어 주세요")
     _call(_engine(ctx).send, sid, msg, files)
     return None  # 같은 화면을 다시 그려 입력 칸·첨부를 비운다
-
-
-@ui_action("admin.cc/session", "tf_delegate")
-def tf_delegate(ctx: UiContext):
-    """[tf에 맡기기]: 정해진 메시지 한 통 — Claude가 초안을 쓰고 send 도구로 바로 보낸다(새 장치가 아니라 버튼 하나)."""
-    _owner_only(ctx)
-    sid = _sid(ctx)
-    if not is_agent(_summary(ctx, sid)):  # 옛 화면의 버튼이 bash에 명령으로 들어가지 않게(AR-34 4.8)
-        raise UiError("tf에 맡기기는 에이전트 세션(Claude Code·grok·Codex·OpenCode)에서만 돼요")
-    _call(_engine(ctx).send, sid, DELEGATE)
-    return None
 
 
 @ui_action("admin.cc/session", "tf_answer")

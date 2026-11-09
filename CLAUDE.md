@@ -169,7 +169,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   깨우지 못한 때(`tf_notice` closed·`tf_unwoken`)만 그리핀 푸시를 보낸다. 대화의 `tf_ticket`은 티켓 카드(board 한 번, 5초 기억).
   `tf_ask`는 결정 카드: 버튼이 액션 `tf_answer` → `TfCli.answer`(Claude 턴을 거치지 않음), inbox에서 빠지면 "답함: <show 결과 첫 줄>".
   렌더러 12 앱에는 Claude 글 안 티켓 번호(board에 보이는 접두어 + UP)를 `moonlet://tf/ticket?node=…&t=…` 링크로, tf 티켓 화면에
-  '이 지시를 낸 대화'(연결 표), 입력창 줄에 [tf에 맡기기](정해진 메시지 한 통).
+  '이 지시를 낸 대화'(연결 표). 입력창 줄의 [tf에 맡기기] 칩은 뺐다(UP-225) — 대화에서 말하면 Claude가 send 도구로 보낸다.
   3단계: tf 티켓 화면 [그리핀에서 이어 얘기하기](액션 `griffin_continue` — tf 폴더를 레포로 등록·새 세션 `tf_root`), 그리핀 맨 위
   "답을 기다려요"(열린 그리핀 질문 + tf 결정, board 30초 기억), 세션 화면 위 칩 "tf 진행 중 N · 보고 N" → `admin.cc/session/tickets`.
 - 서버(`cc.py`): `EngineClient`(화면·액션용 HTTP) + `CcWatcher`(엔진 `GET /v1/events` NDJSON → 주제 `admin.cc`·`admin.cc:s:<id>`를
