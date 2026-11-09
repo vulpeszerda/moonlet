@@ -46,9 +46,11 @@ private fun arrived(params: Map<String, String>, screen: UiScreen) = params.all 
 /**
  * 화면의 load_more 줄(본문 줄만 본다)을 지켜본다:
  *  - 그 줄이 한 번 화면 밖에 있다가 보이면 이어 받는다 — 처음 열 때 한꺼번에 그려진 것으로는 부르지 않는다(대화는 맨 아래부터 열린다).
- *  - 받는 동안 load_more 바로 아래 보이는 줄을 앵커로 계속 적어 두고(그사이 사람이 더 올려도 마지막 자리), 새 params가 담긴 화면이 오면
- *    그 줄을 같은 자리로 되돌린다(위에 옛 대화가 붙어도 보던 줄이 튀지 않게 — 집주인 지적 LEADER-612.
- *    stick_bottom은 사람이 위로 올린 동안 따라가지 않는다).
+ *  - 받는 동안 load_more 아래 보이는 줄을 모두 앵커로 계속 적어 두고(그사이 사람이 더 올려도 마지막 자리), 새 params가 담긴 화면이 오면
+ *    그중 새 화면에 남은 첫 줄을 같은 자리로 되돌린다(위에 옛 대화가 붙어도 보던 줄이 튀지 않게 — 집주인 지적 LEADER-612).
+ *    load_more 바로 아래 줄은 페이지 경계라 옛 대화가 붙으면 key가 사라지거나 바뀐다(첫 시각 구분선 time:, 도구 묶음 tools:<첫 번호>) —
+ *    그 줄 하나만 적으면 되돌리지 못해 화면이 맨 위에 남았다(집주인 지적 LEADER-628).
+ *    한 화면에 다 들어가던 짧은 대화는 아래에 더 내릴 것이 없어 맨 아래에서 멈춘다 — 보던 줄은 모두 그대로 보인다.
  * 돌려준 함수는 [LocalLoadMore]로 load_more 노드 버튼에도 준다.
  */
 @Composable
@@ -57,7 +59,7 @@ internal fun rememberLoadMore(screen: UiScreen, body: List<JsonObject>, keys: Li
     val latest by rememberUpdatedState(screen)
     // 기다리는 응답이 담을 params(없으면 기다리지 않음)와 그동안 적은 앵커
     var pending by remember(listState) { mutableStateOf<Map<String, String>?>(null) }
-    val anchor = remember(listState) { arrayOfNulls<Anchor>(1) }
+    val anchor = remember(listState) { arrayOfNulls<List<Anchor>>(1) }
     val trigger: (JsonObject) -> Unit = remember(listState, load) {
         { node ->
             pending = latest.params + node.obj("params")?.mapNotNull { (k, v) -> v.text?.let { k to it } }?.toMap().orEmpty()
@@ -71,8 +73,9 @@ internal fun rememberLoadMore(screen: UiScreen, body: List<JsonObject>, keys: Li
             if (want == null || arrived(want, latest)) return@snapshotFlow null
             val at = latest.body.indexOfFirst { it.type == "load_more" }
             listState.layoutInfo.visibleItemsInfo
-                .firstOrNull { it.index > at && (it.key as? String)?.startsWith("#") == false }
-                ?.let { Anchor(it.key as String, it.offset) }
+                .filter { it.index > at && (it.key as? String)?.startsWith("#") == false }
+                .map { Anchor(it.key as String, it.offset) }
+                .takeIf { it.isNotEmpty() }
         }.collect { if (it != null) anchor[0] = it }
     }
     val more = body.indexOfFirst { it.type == "load_more" }.takeIf { it >= 0 }
@@ -99,10 +102,10 @@ internal fun rememberLoadMore(screen: UiScreen, body: List<JsonObject>, keys: Li
         val want = pending ?: return@LaunchedEffect
         if (!arrived(want, screen)) return@LaunchedEffect
         pending = null
-        val a = anchor[0] ?: return@LaunchedEffect
+        val seen = anchor[0] ?: return@LaunchedEffect
         anchor[0] = null
+        val a = seen.firstOrNull { it.key in keys } ?: return@LaunchedEffect
         val index = keys.indexOf(a.key)
-        if (index < 0) return@LaunchedEffect
         // 음수 어긋남 = 그 줄이 화면 위에서 그만큼 아래(Compose LazyList는 음수를 받는다)
         listState.scrollToItem(index, -a.offset)
     }
