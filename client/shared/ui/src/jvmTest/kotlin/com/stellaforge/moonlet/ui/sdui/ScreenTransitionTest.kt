@@ -65,7 +65,7 @@ class ScreenTransitionTest {
                         val scope = remember(shown) { RenderScope(baseUrl = "", form = form, onCommands = {}, onEdit = { id, v -> form[id] = v }) }
                         val content = @Composable {
                             ServerScreenContent(shown, shown.title, scope, remember(shown) { LazyListState() },
-                                loading = false, error = null, onRefresh = {}, onBack = {})
+                                loading = false, error = null, onBack = {})
                         }
                         if (separate) LeavingScreen(leaving = shown !== current, content) else content()
                     }

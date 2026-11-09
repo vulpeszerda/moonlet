@@ -102,7 +102,7 @@ abstract class ScreenViewModel : ViewModel() {
 
 /**
  * 좁은 화면(폰)의 상단 바 상태. 화면 위 고정 영역은 이 상단 바 하나뿐이다 — 화면(ScreenScaffold)이
- * 제목·뒤로 가기·새로고침·화면 고유 동작을 여기에 올리고, 그 아래에 고정된 제목·버튼 줄을 따로 두지 않는다.
+ * 제목·뒤로 가기·로딩 표시·화면 고유 동작을 여기에 올리고, 그 아래에 고정된 제목·버튼 줄을 따로 두지 않는다.
  * 넓은 화면(상단 바 없음)에서는 제공되지 않아 null이고, 그때는 화면 머리 한 줄에 같은 것을 그린다.
  */
 class TopBarState {
@@ -110,7 +110,6 @@ class TopBarState {
     /** 제목 아래 작은 한 줄(렌더러 10 화면 subtitle, 예: 그리핀 세션 상태). 없으면 제목 한 줄. */
     var subtitle by mutableStateOf<String?>(null)
     var onBack by mutableStateOf<(() -> Unit)?>(null)
-    var onRefresh by mutableStateOf<(() -> Unit)?>(null)
     var loading by mutableStateOf(false)
     var actions by mutableStateOf<(@Composable () -> Unit)?>(null)
     /** 제목을 누르면 할 일(예: tf 티켓 번호 복사, moonlet #163). 없으면 제목은 누를 수 없다. */
@@ -346,10 +345,8 @@ fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBac
             }
         },
         actions = {
-            state.onRefresh?.let { refresh ->
-                if (state.loading) CircularProgressIndicator(Modifier.padding(8.dp).size(20.dp), strokeWidth = 2.dp)
-                IconButton(onClick = refresh) { Icon(MoonletIcons.Refresh, contentDescription = "새로고침") }
-            }
+            // 새로고침 버튼은 두지 않는다 — 화면은 실시간 갱신·다시 열 때 불러오기로 새로 받는다(LEADER-600). 로딩 표시만 남긴다.
+            if (state.loading) CircularProgressIndicator(Modifier.padding(8.dp).size(20.dp), strokeWidth = 2.dp)
             state.actions?.invoke()
         },
         // 늘 반투명이다: 본문이 상단 바 뒤까지 그려져(DV-494), 스크롤해 올라간 내용이 바 뒤로 비친다. 맨 위에서는 뒤가 같은 바탕이라 한 면으로 보인다.
@@ -361,17 +358,17 @@ fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBac
 }
 
 /**
- * 화면 틀. 제목·새로고침·[actions](화면 고유 버튼)는 폰에서는 상단 바에 올리고 본문 위에 따로 줄을 두지 않는다.
+ * 화면 틀. 제목·로딩 표시·[actions](화면 고유 버튼)는 폰에서는 상단 바에 올리고 본문 위에 따로 줄을 두지 않는다.
  * 상단 바가 없는 넓은 화면에서만 본문 머리에 한 줄로 그린다. [onTitleClick]이 있으면 그 제목을 누를 수 있다.
  * [background]는 화면 바탕(카드 화면은 bg_grouped, 없으면 바깥 바탕 bg). [scrolled]는 본문이 맨 위에서 내려갔는지 —
  * 폰 상단 바가 이 둘로 색·선을 정한다(moonlet #181).
+ * 새로고침 버튼은 없다(LEADER-600): 서버 정의 화면은 실시간 갱신을 받고, 전용 화면은 열 때마다 다시 불러온다.
  */
 @Composable
 fun ScreenScaffold(
     title: String,
     loading: Boolean,
     error: String?,
-    onRefresh: () -> Unit,
     onBack: (() -> Unit)? = null,
     actions: (@Composable () -> Unit)? = null,
     onTitleClick: (() -> Unit)? = null,
@@ -382,23 +379,21 @@ fun ScreenScaffold(
 ) {
     val topBar = LocalTopBar.current
     if (topBar != null) {
-        // 상단 바에 제목·뒤로 가기·새로고침·동작을 올린다(화면을 떠나면 원래대로).
+        // 상단 바에 제목·뒤로 가기·동작을 올린다(화면을 떠나면 원래대로).
         // 동작은 매번 새 람다라, 상단 바에는 늘 최신 것을 부르는 고정 람다를 둔다.
         val currentActions by rememberUpdatedState(actions)
         val currentTitleClick by rememberUpdatedState(onTitleClick)
         val hasActions = actions != null
         val hasTitleClick = onTitleClick != null
-        DisposableEffect(topBar, onBack, title, onRefresh, hasActions, hasTitleClick) {
+        DisposableEffect(topBar, onBack, title, hasActions, hasTitleClick) {
             topBar.onBack = onBack
             topBar.title = title
-            topBar.onRefresh = onRefresh
             topBar.actions = if (hasActions) ({ currentActions?.invoke() }) else null
             topBar.onTitleClick = if (hasTitleClick) ({ currentTitleClick?.invoke() }) else null
             onDispose {
                 topBar.onBack = null
                 topBar.title = null
                 topBar.subtitle = null
-                topBar.onRefresh = null
                 topBar.actions = null
                 topBar.onTitleClick = null
                 topBar.loading = false
@@ -435,7 +430,6 @@ fun ScreenScaffold(
                 subtitle?.let { Text(it, color = MoonletTheme.colors.textMuted, style = MaterialTheme.typography.labelSmall) }
             }
             if (loading) CircularProgressIndicator(Modifier.padding(8.dp).padding(end = 4.dp), strokeWidth = 2.dp)
-            IconButton(onClick = onRefresh) { Icon(MoonletIcons.Refresh, contentDescription = "새로고침") }
             actions?.invoke()
         }
         // 고정된 오류 줄은 스크롤되지 않으니 상단 바 아래에 두고, 그 아래 본문은 상단 바 몫을 다시 띄우지 않는다(DV-494).

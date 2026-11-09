@@ -19,17 +19,16 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-/** 화면 위 고정 영역은 상단 바 하나뿐이다: 탭 첫 화면도 제목·새로고침·동작을 상단 바에 올린다. */
+/** 화면 위 고정 영역은 상단 바 하나뿐이다: 탭 첫 화면도 제목·로딩 표시·동작을 상단 바에 올린다. */
 class ScreenScaffoldTest {
     @Test
     fun tabScreenPutsTitleAndActionsInTopBar() {
         val topBar = TopBarState()
         render(topBar) {
-            ScreenScaffold("전체", loading = true, error = null, onRefresh = {}, actions = { Text("동작") }) {}
+            ScreenScaffold("전체", loading = true, error = null, actions = { Text("동작") }) {}
         }.use {
             assertEquals("전체", topBar.title)
             assertNull(topBar.onBack)
-            assertNotNull(topBar.onRefresh)
             assertNotNull(topBar.actions)
             assertEquals(true, topBar.loading)
         }
@@ -42,7 +41,7 @@ class ScreenScaffoldTest {
     fun subScreenPutsBackInTopBar() {
         val topBar = TopBarState()
         render(topBar) {
-            ScreenScaffold("할 일 추가", loading = false, error = null, onRefresh = {}, onBack = {}) {}
+            ScreenScaffold("할 일 추가", loading = false, error = null, onBack = {}) {}
         }.use {
             assertEquals("할 일 추가", topBar.title)
             assertNotNull(topBar.onBack)
@@ -56,7 +55,7 @@ class ScreenScaffoldTest {
         val topBar = TopBarState()
         var clicks = 0
         render(topBar) {
-            ScreenScaffold("UP-10", loading = false, error = null, onRefresh = {}, onBack = {}, onTitleClick = { clicks++ }) {}
+            ScreenScaffold("UP-10", loading = false, error = null, onBack = {}, onTitleClick = { clicks++ }) {}
         }.use {
             assertEquals("UP-10", topBar.title)
             topBar.onTitleClick!!.invoke()
@@ -66,7 +65,7 @@ class ScreenScaffoldTest {
 
         // 누를 수 있는 제목도 상단 바 높이는 같다(64dp)
         fun height(onTitleClick: (() -> Unit)?): Int {
-            val state = TopBarState().apply { title = "UP-10"; onBack = {}; onRefresh = {}; this.onTitleClick = onTitleClick }
+            val state = TopBarState().apply { title = "UP-10"; onBack = {}; this.onTitleClick = onTitleClick }
             var h = 0
             val scene = ImageComposeScene(360, 640, Density(1f)) {
                 MoonletTheme(ThemeMode.LIGHT, 1f) { Box(Modifier.onSizeChanged { h = it.height }) { MoonletTopBar(state) } }
@@ -85,7 +84,7 @@ class ScreenScaffoldTest {
         // 바깥에 위아래 여백을 두면 스크롤 안 되는 빈 띠가 생긴다(moonlet #172). 여백은 스크롤 안쪽(ScreenContentPadding)에.
         var bounds: Rect? = null
         render(TopBarState()) {
-            ScreenScaffold("UP-156", loading = false, error = null, onRefresh = {}, onBack = {}) {
+            ScreenScaffold("UP-156", loading = false, error = null, onBack = {}) {
                 Box(Modifier.fillMaxSize().onGloballyPositioned { bounds = it.boundsInRoot() })
             }
         }.use {

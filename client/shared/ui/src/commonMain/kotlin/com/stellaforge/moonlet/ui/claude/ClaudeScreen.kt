@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,10 +44,6 @@ internal class ClaudeViewModel(private val claude: ClaudeAuthRepository) : Scree
         private set
     var notice by mutableStateOf<String?>(null)
         private set
-
-    init {
-        load()
-    }
 
     fun load() = launch { status = claude.status() }
 
@@ -77,9 +74,11 @@ internal class ClaudeViewModel(private val claude: ClaudeAuthRepository) : Scree
 internal fun ClaudeScreen(core: MoonletCore) {
     val vm = viewModel { ClaudeViewModel(core.claude) }
     val uriHandler = LocalUriHandler.current
+    // 열 때마다 새로 받는다(인증 상태·사용량) — 새로고침 버튼이 없다(LEADER-600).
+    LaunchedEffect(vm) { vm.load() }
 
     // 회색 바탕 + 흰 카드(moonlet #181 안 D, #204) — 상태색 글자가 흰 카드 위에서 대비 4.5:1을 넘는다.
-    ScreenScaffold("Claude", vm.loading, vm.error, onRefresh = vm::load, background = MoonletTheme.colors.bgGrouped) {
+    ScreenScaffold("Claude", vm.loading, vm.error, background = MoonletTheme.colors.bgGrouped) {
         ClaudeContent(
             status = vm.status,
             notice = vm.notice,

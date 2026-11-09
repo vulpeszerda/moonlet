@@ -55,7 +55,7 @@ class TabBarHomeOnlyTest {
                 ) {
                     inset = LocalBottomBarInset.current
                     CompositionLocalProvider(LocalTopBar provides topBar) {
-                        ScreenScaffold(if (sub) "세션" else "홈", loading = false, error = null, onRefresh = {}, onBack = if (sub) ({ sub = false }) else null) {}
+                        ScreenScaffold(if (sub) "세션" else "홈", loading = false, error = null, onBack = if (sub) ({ sub = false }) else null) {}
                     }
                 }
             }

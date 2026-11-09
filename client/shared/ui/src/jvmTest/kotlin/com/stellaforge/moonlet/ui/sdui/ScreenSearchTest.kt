@@ -141,7 +141,7 @@ class ScreenSearchTest {
             })
         val scene = ImageComposeScene(W.toInt(), H.toInt(), Density(1f)) {
             MoonletTheme {
-                ServerScreenContent(screen, "moonlet", scope, LazyListState(), loading = false, error = null, onRefresh = {}, onBack = null, search = search)
+                ServerScreenContent(screen, "moonlet", scope, LazyListState(), loading = false, error = null, onBack = null, search = search)
             }
         }
         try {

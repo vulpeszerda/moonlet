@@ -62,7 +62,7 @@ class ListSpinnerTest {
             MoonletTheme(if (dark) ThemeMode.DARK else ThemeMode.LIGHT, 1f) {
                 CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
                     Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg, contentColor = MoonletTheme.colors.text) {
-                        ServerScreenContent(screen, screen.title, scope, LazyListState(), loading = false, error = null, onRefresh = {}, onBack = {})
+                        ServerScreenContent(screen, screen.title, scope, LazyListState(), loading = false, error = null, onBack = {})
                     }
                 }
             }

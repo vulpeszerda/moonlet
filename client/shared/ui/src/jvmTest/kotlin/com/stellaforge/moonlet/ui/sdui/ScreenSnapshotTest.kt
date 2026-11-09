@@ -263,7 +263,6 @@ class ScreenSnapshotTest {
                         listState = remember { LazyListState() },
                         loading = false,
                         error = null,
-                        onRefresh = {},
                         onBack = if (sub) ({}) else null,
                         search = search ?: entry.search,
                     )

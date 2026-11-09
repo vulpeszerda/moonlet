@@ -10,6 +10,7 @@ from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
 LOG_ROWS = 50
+REFRESH = 15  # 보는 동안 앱이 다시 받는 간격(초, 화면 refresh)
 OP_LABELS = {"shot": "화면 보기", "move": "마우스 이동", "click": "클릭", "drag": "끌기", "scroll": "스크롤", "type": "글자 입력",
              "key": "키", "info": "상태 보기", "windows": "창 목록", "focus": "창 앞으로", "copy": "복사해 읽기",
              "powershell": "PowerShell",
@@ -109,6 +110,8 @@ def remote(ctx: UiContext) -> dict:
         section(f"최근 기록 {len(entries)}건"),
         entries and list_group(*[_log_row(e) for e in entries]),
         not entries and empty_state("history", "아직 기록이 없어요"),
+        # 기기 상태·조종 기록은 갱신 알림 없이 바뀌어, 앱이 이 화면을 스스로 다시 받는다 — 새로고침 버튼이 없다(LEADER-600).
+        refresh=REFRESH,
     )
 
 

@@ -51,7 +51,7 @@ class JumpToBottomSnapshotTest {
                 CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
                     // 앱 뿌리처럼 bg 면 + 글자색(다크에서 본문 글이 밝게)
                     Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg, contentColor = MoonletTheme.colors.text) {
-                        ServerScreenContent(screen, screen.title, scope, LazyListState(), loading = false, error = null, onRefresh = {}, onBack = {})
+                        ServerScreenContent(screen, screen.title, scope, LazyListState(), loading = false, error = null, onBack = {})
                     }
                 }
             }

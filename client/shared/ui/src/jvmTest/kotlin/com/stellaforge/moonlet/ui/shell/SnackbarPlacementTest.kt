@@ -77,12 +77,12 @@ class SnackbarPlacementTest {
                     PhoneFrame(topBar = {}, bottomBar = { Box(Modifier.fillMaxWidth().height(BAR.dp)) }, snackbar = spot, chrome = chrome,
                                keyboardUp = keyboardUp) {
                         CompositionLocalProvider(LocalChromeVisibility provides chrome) {
-                            ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onRefresh = {}, onBack = {})
+                            ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onBack = {})
                         }
                     }
                 } else {
                     WideFrame(sidebar = { Box(Modifier.width(SIDEBAR.dp).fillMaxHeight()) }, snackbar = spot) {
-                        ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onRefresh = {}, onBack = {})
+                        ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onBack = {})
                     }
                 }
             }

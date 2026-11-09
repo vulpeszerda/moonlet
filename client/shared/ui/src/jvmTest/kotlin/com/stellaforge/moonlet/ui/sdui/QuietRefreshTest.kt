@@ -16,7 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-/** 배경 갱신(quiet)이 실패해도 보던 화면 위에 오류 글을 띄우지 않는다. 사용자가 누른 새로고침 실패는 그대로 띄운다(#300). */
+/** 배경 갱신(quiet)이 실패해도 보던 화면 위에 오류 글을 띄우지 않는다(#300). 보여줄 화면이 없을 때만 오류를 띄운다. */
 class QuietRefreshTest {
     @Test
     fun quietRefreshFailureKeepsScreenWithoutError() = runBlocking {
@@ -59,13 +59,27 @@ class QuietRefreshTest {
                 assertNull(vm.error)
             }
 
-            // 사용자가 누른 새로고침 실패는 알린다.
-            withContext(Dispatchers.Main) { vm.reload() }
+            // 메뉴를 처음 열 때는 init이 이미 받았으니 다시 받지 않고, 다시 열면 조용히 새로 받는다(LEADER-600 — 새로고침 버튼 대신).
+            withContext(Dispatchers.Main) { vm.shown() }
+            delay(300)
+            assertEquals(1, errors.get())
+            withContext(Dispatchers.Main) { vm.shown() }
             until { errors.get() == 2 }
             withContext(Dispatchers.Main) {
-                assertNotNull(vm.error)
+                assertNull(vm.error)
                 assertEquals("home", vm.current.screen?.route)
             }
+
+            // 화면을 못 받아 오류만 보이던 메뉴는 다시 열어 받으면 오류가 걷힌다.
+            val fresh = withContext(Dispatchers.Main) {
+                ServerScreenViewModel(ServerUiRepository(api), "home") { _, _ -> errors.incrementAndGet() }
+            }
+            until { errors.get() == 3 }
+            withContext(Dispatchers.Main) { assertNotNull(fresh.error) }
+            failing.set(false)
+            withContext(Dispatchers.Main) { fresh.shown(); fresh.shown() }
+            until { fresh.current.screen != null }
+            withContext(Dispatchers.Main) { assertNull(fresh.error) }
         } finally {
             server.stop(0)
         }

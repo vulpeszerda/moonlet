@@ -342,8 +342,16 @@ internal class ServerScreenViewModel(
     fun run(commands: List<JsonObject>, quiet: Boolean = false): Job =
         viewModelScope.launch { if (commands.isNotEmpty()) execute(commands, quiet) }
 
-    fun reload() {
-        viewModelScope.launch { fetch(current, keepEdits = true) }
+    /** 이 메뉴를 처음 연 뒤인지. 처음은 init이 불러온다. */
+    private var shownBefore = false
+
+    /**
+     * 메뉴 화면이 다시 보인다(다른 메뉴에 갔다 옴). 새로고침 버튼이 없으니(LEADER-600) 보던 화면을 조용히 새로 받는다 —
+     * 놓친 갱신·남아 있던 오류를 여기서 푼다. 실패하면 보던 화면을 둔다(#300).
+     */
+    fun shown() {
+        if (shownBefore) viewModelScope.launch { fetch(current, keepEdits = true, quiet = true) }
+        shownBefore = true
     }
 
     /** 바깥에서 화면 하나를 연다 — 서버가 주는 navigate 명령과 같다. */
@@ -536,6 +544,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     // 하위 화면으로 옮기거나 뒤로 가도(route가 바뀌면) 상단 바·탭 바가 숨은 채로 남지 않는다(moonlet #224).
     val chrome = LocalChromeVisibility.current
     LaunchedEffect(entry.route) { chrome?.show() }
+    LaunchedEffect(vm) { vm.shown() }
 
     LaunchedEffect(vm) {
         vm.events.collect { event ->
@@ -586,7 +595,6 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                 search = shown.search,
                 loading = vm.loading && shown === entry,
                 error = vm.error.takeIf { shown === entry },
-                onRefresh = vm::reload,
                 // 사라지는 중인 화면의 뒤로 버튼은 모양만 남기고 누름은 무시한다(두 번 눌려 두 단계 빠지지 않게).
                 onBack = if (vm.stack.firstOrNull() !== shown) ({ if (shown === vm.current) vm.back() }) else null,
             )
@@ -675,7 +683,6 @@ internal fun ServerScreenContent(
     listState: LazyListState,
     loading: Boolean,
     error: String?,
-    onRefresh: () -> Unit,
     onBack: (() -> Unit)?,
     skeleton: List<String> = DEFAULT_SKELETON,
     search: ScreenSearchState = remember { ScreenSearchState() },
@@ -685,7 +692,6 @@ internal fun ServerScreenContent(
         title = title,
         loading = loading,
         error = error,
-        onRefresh = onRefresh,
         onBack = onBack,
         actions = screen?.actions?.takeIf { it.isNotEmpty() }?.let { nodes -> { nodes.forEach { UiNode(it, scope) } } },
         onTitleClick = screen?.titleCommands()?.takeIf { it.isNotEmpty() }?.let { commands -> { scope.onCommands(commands) } },

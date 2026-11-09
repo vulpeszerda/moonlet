@@ -281,7 +281,6 @@ class ShellSnapshotTest {
                         listState = remember { LazyListState(if (shot.scrollToEnd) 999 else 0, shot.scrollPx).also { lists[shot.name] = it } },
                         loading = false,
                         error = null,
-                        onRefresh = {},
                         onBack = if (shot.sub) ({}) else null,
                     )
                 }
@@ -305,7 +304,6 @@ class ShellSnapshotTest {
                 listState = remember { LazyListState() },
                 loading = false,
                 error = null,
-                onRefresh = {},
                 onBack = null,
             )
         }

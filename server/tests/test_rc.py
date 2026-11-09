@@ -354,6 +354,8 @@ def test_rc_off_from_owner_screen(client):
         state(conn)
         screen = client.post("/api/ui/screen", json={"route": "admin.remote", "params": {}}, headers=owner).json()
         assert "STELLA-PC" in str(screen) and "조종 가능" in str(screen)
+        # 기기 상태·기록은 갱신 알림 없이 바뀌니 앱이 스스로 다시 받는다(새로고침 버튼 없음, LEADER-600).
+        assert screen["refresh"] > 0
         r = client.post("/api/ui/action", json={"route": "admin.remote", "params": {}, "action": "off"}, headers=owner)
         assert r.status_code == 200
         assert conn.receive_json() == {"type": "rc_off", "reason": "owner"}

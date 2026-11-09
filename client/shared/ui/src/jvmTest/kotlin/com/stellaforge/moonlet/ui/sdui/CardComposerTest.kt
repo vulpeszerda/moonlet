@@ -74,7 +74,7 @@ class CardComposerTest {
                 measure()
                 CompositionLocalProvider(LocalBottomBarInset provides BAR.dp) {
                     Box(Modifier.fillMaxWidth().height(HEIGHT.dp).background(MoonletTheme.colors.bg)) {
-                        ServerScreenContent(screen, screen.title, scope, LazyListState(), loading = false, error = null, onRefresh = {}, onBack = {})
+                        ServerScreenContent(screen, screen.title, scope, LazyListState(), loading = false, error = null, onBack = {})
                     }
                 }
             }
