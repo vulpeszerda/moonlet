@@ -981,9 +981,7 @@ def new_tools(ctx: UiContext, repo: dict, d: dict, in_repo: list[dict]) -> list[
     with contextlib.suppress(EngineOff, EngineError):
         g = _engine(ctx).repo_git(repo["id"])
         if g.get("git"):
-            if d["b"] != "claude":
-                wt = icon_item("첫 턴에 새 worktree", "account_tree", supporting=f"{b.get('label') or d['b']} 세션은 첫 턴부터 moonlet/<세션 번호> worktree에서 돌아요")
-            elif g.get("top"):
+            if g.get("top") and is_agent({"backend": d["b"]}):  # 에이전트 모두 같은 선택 — 기본은 레포 폴더 지금 브랜치(LEADER-623)
                 wt = icon_item("새 worktree에서 시작" if not d["wt"] else "레포 폴더에서 시작", "add" if not d["wt"] else "account_tree",
                                supporting="브랜치 moonlet/<세션 번호> · 첫 메시지 전에 만들어요" if not d["wt"] else f"지금 브랜치 {g.get('branch') or g.get('head')}에서 그대로",
                                action=call("draft", wt="0" if d["wt"] else "1"))
@@ -1044,7 +1042,7 @@ def start(ctx: UiContext):
     d = _DRAFTS.get((ctx.user.id, repo_id)) if repo_id else None
     if d and d["b"] == backend:  # 첫 메시지 전에 칩에서 고른 것(DV-608)
         extra.update({k: d[k] for k in ("model", "effort") if d[k]})
-        if d["wt"] and backend == "claude":
+        if d["wt"]:
             extra["worktree"] = True
     s = _call(_engine(ctx).create_session, repo_id, msg, files, **extra)
     _DRAFTS.pop((ctx.user.id, repo_id), None)
@@ -1972,8 +1970,8 @@ def session_branch_chip(ctx: UiContext, s: dict) -> dict | None:
     if g.get("can_worktree"):
         wt = icon_item("새 worktree 만들기", "add", supporting=f"브랜치 moonlet/{s['id']} · 다음 턴부터 그 폴더에서 해요",
                        action=None if g.get("busy") else call("git", op="worktree"))
-    elif g.get("where") == "repo" and not is_claude(s):
-        wt = icon_item("첫 턴에 새 worktree", "account_tree", supporting=f"{backend_of(s)} 세션은 첫 턴부터 moonlet/{s['id']} worktree에서 돌아요")
+    elif g.get("where") == "repo" and g.get("bound") and is_agent(s):
+        wt = icon_item("새 worktree 만들기", "account_tree", supporting="이 대화는 레포 폴더에서 시작해 그 폴더에 묶여 있어요 · 새 worktree는 새 대화에서 골라요")
     return button(branch_chip_label(g), branch_sheet(g, wt, g.get("repo_id")), variant="tonal")
 
 
@@ -2024,7 +2022,7 @@ def plus_menu(s: dict) -> list[dict]:
                                action=navigate("admin.cc/options", s=s["id"]), more=True),
                      padding="none", spacing="none")]
     if is_opencode(s):  # 엔진은 보여 주기만(바꾸려면 새 세션, Leader 결정 DV-470) · 모델은 입력창 칩
-        where = {"worktree": f"worktree · {s.get('branch') or ''}", "folder": FOLDER_WHERE}.get(s.get("workspace"), "첫 턴에 새 worktree를 만들어요")
+        where = {"worktree": f"worktree · {s.get('branch') or ''}", "folder": FOLDER_WHERE}.get(s.get("workspace"), "레포 폴더 지금 브랜치 — 입력창 브랜치 칩")
         return [card(icon_item("엔진", "computer", supporting=AUTO_APPROVE["opencode"]),
                      icon_item("작업 위치", "account_tree", supporting=where), padding="none", spacing="none")]
     if not is_claude(s):

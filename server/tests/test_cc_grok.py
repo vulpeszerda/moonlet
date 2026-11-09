@@ -1,5 +1,5 @@
 """그리핀 grok backend(AR-34 PR-4): 이크란 `grok_runner`·`grok_context`와 같아야 하는 동작(AR-34 7절 grok 표)과
-Moonlet에서 새로 생긴 동작(항상 worktree · 뒤 그물 끊기 · tf 창구 막기).
+Moonlet에서 새로 생긴 동작(레포 폴더 지금 브랜치 · strict·고른 worktree ·뒤 그물 끊기 · tf 창구 막기).
 
 가짜 grok(`fake_grok.py`)으로 돈다. `pytest -m live tests/test_cc_grok.py`면 이 맥의 진짜 grok으로 두 턴을 돌려
 와이어 모양(글자 조각 stream_event를 내는지, 도구 이름)을 찍는다 — 레포 내용 대신 빈 시험 레포만 xAI로 간다.
@@ -156,13 +156,18 @@ def test_tf_command_and_grok_cut():
 
 # ── 가짜 grok으로 엔진 끝에서 끝까지 ──
 
-def test_first_turn_makes_worktree_then_resumes_by_uuid(geng, grepo, tmp_path):
-    """#2·#5·#6·#9: 세션 첫 턴 전에 worktree가 생기고 cwd는 바뀌지 않음 · 첫 턴 UUID 없이 → init UUID로 다음 턴 `--resume`
-    · stdin 닫힘 · CLAUDE*·ANTHROPIC* 없음 · 규칙에 워커 안내·grok 안내 · worktree에 MCP 설정·스킬(커밋에 안 섞임, DV-618)."""
+def same(a, b) -> bool:
+    return Path(a).resolve() == Path(b).resolve()
+
+
+def test_first_turn_in_repo_folder_then_resumes_by_uuid(geng, grepo, tmp_path):
+    """#2·#5·#6·#9: worktree 없이 레포 폴더의 지금 브랜치에서 돌고 두 턴 모두 같은 폴더(LEADER-623) · 첫 턴 UUID 없이 → init UUID로
+    다음 턴 `--resume` · stdin 닫힘 · CLAUDE*·ANTHROPIC* 없음 · 규칙에 워커 안내·grok 안내 · 작업 폴더에 MCP 설정·스킬(커밋에 안 섞임, DV-618)."""
     sid = new(geng, grepo, "#tools 읽어 줘")
     s = geng.session(sid)["session"]
-    assert s["backend"] == "grok" and s["workspace"] == "worktree" and s["branch"] == f"moonlet/{sid}"
-    assert Path(s["worktree_path"]).is_dir()
+    assert s["backend"] == "grok" and s["workspace"] == "none" and s["worktree_path"] is None and s["branch"] is None
+    assert not [e for e in geng.events(sid) if e["kind"] == "notice"]
+    assert not (tmp_path / "worktrees").exists() or not any((tmp_path / "worktrees").rglob("*"))
     tools = [e["data"]["name"] for e in geng.events(sid) if e["kind"] == "tool"]
     assert tools == ["Bash", "Read", "edit_notebook"]
     read = next(e["data"] for e in geng.events(sid) if e["kind"] == "tool" and e["data"]["name"] == "Read")
@@ -173,7 +178,7 @@ def test_first_turn_makes_worktree_then_resumes_by_uuid(geng, grepo, tmp_path):
     uuid = geng.engine.store.session(sid)["claude_session_id"]
     assert first["resume"] is None and "--resume" not in first["argv"] and second["resume"] == uuid and uuid
     for c in (first, second):
-        assert c["cwd"] == str(Path(s["worktree_path"]).resolve()) or c["cwd"] == s["worktree_path"]
+        assert same(c["cwd"], grepo["path"])
         assert c["stdin_closed"] and c["argv"][0] == f"--single={c['prompt']}"
         assert not [k for k in c["env"] if k.startswith(("CLAUDE", "ANTHROPIC"))]
         assert c["env"]["MOONLET_CC_SESSION"] == str(sid) and "--always-approve" in c["argv"]
@@ -181,13 +186,49 @@ def test_first_turn_makes_worktree_then_resumes_by_uuid(geng, grepo, tmp_path):
         assert "그리핀" in rules and "grok 세션에서 다른 점" in rules and "use_tool" in rules and "하지 않는다" not in rules
         assert "--trust" in c["argv"]
     assert second["prompt"] == "이어서"
-    wt = Path(s["worktree_path"])
+    wt = Path(grepo["path"])
     conf = (wt / ".grok/config.toml").read_text()
     assert "[mcp_servers.moonlet_tf]" in conf and "${MOONLET_CC_HOOK_TOKEN}" in conf and geng.engine.hook_token not in conf
     assert (wt / ".grok/skills/griffin-tf/SKILL.md").is_file()
     import subprocess
     assert subprocess.run(["git", "-C", str(wt), "status", "--porcelain"], capture_output=True, text=True).stdout == ""
     assert [e["data"]["text"] for e in geng.events(sid) if e["kind"] == "text"][-1] == "grok 답: 이어서"
+    # 대화가 레포 폴더에 묶였으니 브랜치 칩은 새 worktree를 내주지 않는다
+    g = geng.get(f"/v1/sessions/{sid}/git")
+    assert g["where"] == "repo" and g["bound"] and not g["can_worktree"]
+    r = geng.http.post(f"/v1/sessions/{sid}/git", json={"op": "worktree"})
+    assert r.status_code == 409 and r.json()["error"] == "bound"
+
+
+def test_chosen_worktree_kept_and_reattached(geng, grepo, tmp_path):
+    """칩에서 [새 worktree에서 시작]을 고른 grok 세션(LEADER-623): 첫 턴부터 `moonlet/<세션 번호>`에서 돌고 다음 턴도 그 폴더 ·
+    안내 '전용 작업 폴더'는 이때만 · 보관하며 worktree를 지웠다 다시 열면 남긴 브랜치로 같은 자리에 다시 붙인다(대화가 그 폴더에 묶임)."""
+    sid = geng.post("/v1/sessions", {"repo_id": grepo["id"], "text": "읽어 줘", "backend": "grok", "worktree": True})["session"]["id"]
+    geng.wait_idle(sid)
+    s = geng.session(sid)["session"]
+    wt = s["worktree_path"]
+    assert s["workspace"] == "worktree" and s["branch"] == f"moonlet/{sid}" and Path(wt).is_dir()
+    assert [e["data"]["text"] for e in geng.events(sid) if e["kind"] == "notice"] == [
+        f"grok 세션은 전용 작업 폴더에서 돌아요: worktree `{wt}`(브랜치 `moonlet/{sid}`)"]
+    send(geng, sid, "이어서")
+    assert geng.post(f"/v1/sessions/{sid}/close", {"worktree": "remove"})["worktree_removed"] and not Path(wt).exists()
+    geng.post(f"/v1/sessions/{sid}/reopen")
+    send(geng, sid, "다시")
+    first, second, third = calls(tmp_path)
+    assert all(same(c["cwd"], wt) for c in (first, second, third)) and third["resume"] == second["resume"]
+    assert geng.session(sid)["session"]["workspace"] == "worktree"
+
+
+def test_strict_repo_starts_in_worktree(geng, grepo, tmp_path):
+    """strict 레포(ikran.policy=strict): grok에는 첫 쓰기 게이트가 없어 새 대화의 첫 턴 전에 worktree로 — 레포 폴더에 바로 쓰지 않는다."""
+    import subprocess
+    subprocess.run(["git", "-C", grepo["path"], "config", "ikran.policy", "strict"], check=True)
+    sid = new(geng, grepo, "읽어 줘")
+    s = geng.session(sid)["session"]
+    assert s["workspace"] == "worktree" and s["branch"] == f"moonlet/{sid}"
+    assert same(calls(tmp_path)[0]["cwd"], s["worktree_path"])
+    assert [e["data"]["text"] for e in geng.events(sid) if e["kind"] == "notice"] == [
+        f"항상 worktree(strict) 레포라 grok 세션은 worktree `{s['worktree_path']}`(브랜치 `moonlet/{sid}`)에서 시작해요"]
 
 
 def test_folder_runs_in_place_without_worktree(geng, tmp_path):

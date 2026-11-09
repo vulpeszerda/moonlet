@@ -837,12 +837,20 @@ def test_new_chat_chips_before_first_message(client):
     assert tools[0]["label"] == "GPT-6.1-Sol · ultra"
     luna = next(m for m in _sheet_items(tools[0]["action"]) if m["headline"] == "GPT-6-Luna")
     assert luna["action"]["args"] == {"model": "gpt-6-luna", "effort": ""}  # Luna는 ultra를 받지 않아 노력을 기본으로 함께
-    assert "첫 턴에 새 worktree" in [i["headline"] for i in _sheet_items(tools[1]["action"])]
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "y", "backend": "codex"})
     assert ("create_session", 1, "y", [], {"backend": "codex", "model": "gpt-6.1-sol", "effort": "ultra"}) in fake.calls
     # grok·bash는 고를 모델이 없어 브랜치 칩만 · git 레포가 아니면 칩 없음
     action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "grok"})
     assert [t["label"] for t in new()["composer"]["tools"]] == ["main"]
+    # grok·Codex·OpenCode도 Claude Code와 같은 [새 worktree에서 시작] 선택 — 기본은 레포 폴더 지금 브랜치(LEADER-623)
+    assert "새 worktree에서 시작" in [i["headline"] for i in _sheet_items(new()["composer"]["tools"][0]["action"])]
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args={"wt": "1"}, form={"backend": "grok"})
+    assert [t["label"] for t in new()["composer"]["tools"]] == ["새 worktree"]
+    action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "g", "backend": "grok"})
+    assert ("create_session", 1, "g", [], {"backend": "grok", "worktree": True}) in fake.calls
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "bash"})
+    assert "새 worktree에서 시작" not in [i["headline"] for i in _sheet_items(new()["composer"]["tools"][0]["action"])]
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "grok"})
     fake.git_ = {"git": False}
     assert new()["composer"].get("tools") is None
     # 렌더러 11 이하 앱은 그대로(칩 없음)

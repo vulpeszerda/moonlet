@@ -57,8 +57,8 @@ def calls(tmp_path) -> list[dict]:
     return [json.loads(ln) for ln in f.read_text().splitlines()] if f.exists() else []
 
 
-def new(ceng, crepo, text):
-    sid = ceng.post("/v1/sessions", {"repo_id": crepo["id"], "text": text, "backend": "codex"})["session"]["id"]
+def new(ceng, crepo, text, **kw):
+    sid = ceng.post("/v1/sessions", {"repo_id": crepo["id"], "text": text, "backend": "codex", **kw})["session"]["id"]
     ceng.wait_idle(sid)
     return sid
 
@@ -135,9 +135,9 @@ def test_translate_real_wire():
 # ── 가짜 codex로 엔진 끝에서 끝까지 ──
 
 def test_first_turn_worktree_tools_then_resume(ceng, crepo, tmp_path):
-    """첫 턴 전에 worktree · 도구 줄(파일 바꿈은 [받기] 경로) · 다음 턴 `exec resume <thread>` · stdin 닫힘 · CLAUDE* 없음
+    """칩에서 고른 worktree(LEADER-623 — 고르지 않으면 레포 폴더) · 도구 줄(파일 바꿈은 [받기] 경로) · 다음 턴 `exec resume <thread>` · stdin 닫힘 · CLAUDE* 없음
     · 안내에 워커 글·Codex 안내 · 엔진 MCP는 argv로 · 스킬은 `.agents/skills/`(커밋에 안 섞임, DV-618)."""
-    sid = new(ceng, crepo, "#tools 메모 만들어 줘")
+    sid = new(ceng, crepo, "#tools 메모 만들어 줘", worktree=True)
     s = ceng.session(sid)["session"]
     assert s["backend"] == "codex" and s["workspace"] == "worktree" and s["branch"] == f"moonlet/{sid}"
     ev = ceng.events(sid)
@@ -162,9 +162,19 @@ def test_first_turn_worktree_tools_then_resume(ceng, crepo, tmp_path):
     assert (wt / ".agents/skills/griffin-tf/SKILL.md").is_file() and not (wt / ".grok").exists()
     import subprocess
     assert subprocess.run(["git", "-C", str(wt), "status", "--porcelain"], capture_output=True, text=True).stdout == "?? notes.md\n"  # Codex가 만든 것만
-    # 처음부터 worktree라 안내는 첫 턴에 한 번, '옮겨 이어서'가 아니라 이 세션의 작업 폴더로(#385)
+    # 고른 worktree라 안내는 한 번, '옮겨 이어서'가 아니라 이 세션의 작업 폴더로(#385)
     notices = [e["data"]["text"] for e in ceng.events(sid) if e["kind"] == "notice"]
     assert notices == [f"Codex 세션은 전용 작업 폴더에서 돌아요: worktree `{s['worktree_path']}`(브랜치 `moonlet/{sid}`)"]
+
+
+def test_default_runs_in_repo_folder(ceng, crepo, tmp_path):
+    """고르지 않으면 Claude Code처럼 레포 폴더의 지금 브랜치에서(LEADER-623) — worktree를 만들지 않고 두 턴 모두 같은 폴더."""
+    sid = new(ceng, crepo, "읽어 줘")
+    send(ceng, sid, "이어서")
+    s = ceng.session(sid)["session"]
+    assert s["workspace"] == "none" and s["worktree_path"] is None
+    assert [Path(c["cwd"]).resolve() for c in calls(tmp_path)] == [Path(crepo["path"]).resolve()] * 2
+    assert not [e for e in ceng.events(sid) if e["kind"] == "notice"]
 
 
 @pytest.mark.parametrize("tag,word", [("#secret", "비밀 폴더"), ("#tfshell", "tf(taskforce)")])

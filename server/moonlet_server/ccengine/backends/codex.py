@@ -25,7 +25,7 @@ CODEX_NOTE = """## Codex 세션에서 다른 점
 - 이 세션은 Claude Code가 아니라 OpenAI Codex로 돈다. 위에 나온 `mcp__<서버>__<도구>` 도구(선택지·tf 창구)는
   MCP 서버 `moonlet`·`moonlet_tf`의 같은 이름 도구다.
 - 그리핀 스킬은 Codex 스킬로 들어 있다(`.agents/skills/`, 엔진이 매 턴 둔다 — 고치거나 커밋하지 마라).
-- 이 세션은 처음부터 전용 worktree(브랜치 `moonlet/<세션 번호>`)에서 돈다. 작업 폴더를 옮기지 마라.
+- 이 대화는 처음 뜬 작업 폴더(레포 폴더의 지금 브랜치, 또는 집주인이 고른 worktree)에 묶여 있다. 작업 폴더를 옮기지 마라.
 - 엔진이 도구 호출을 지켜본다. 비밀 폴더 `~/srv/moonlet/secrets`를 건드리거나, tf 상태 폴더(`.taskforce`)에 쓰거나,
   셸로 `taskforce`·`tf`를 부르면 그 턴을 바로 끊는다. tf 일은 tf 창구 도구로 한다."""
 _SHELL_WRAP = re.compile(r"^(/bin/)?(zsh|bash|sh) -l?c ")

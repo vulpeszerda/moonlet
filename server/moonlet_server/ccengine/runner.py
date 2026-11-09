@@ -329,8 +329,8 @@ class Engine:
         if not text.strip() and not files:
             raise EngineError("empty", "메시지를 적어 주세요", 400)
         git_top = b.pick == "repo" and is_git_top(self.store.repo(repo_id)["path"])
-        if worktree and (b.name != "claude" or not git_top):
-            raise EngineError("bad_option", "새 worktree에서 시작은 git 레포의 Claude Code 세션만 돼요", 400)
+        if worktree and (not b.agent or not git_top):
+            raise EngineError("bad_option", "새 worktree에서 시작은 git 레포의 에이전트 세션(Claude Code·grok·Codex·OpenCode)만 돼요", 400)
         for f in files or []:
             self._staged_path(f)  # 세션을 만들기 전에 파일이 있는지 본다
         names = ", ".join(f.split("-", 1)[-1] for f in files or [])
@@ -341,7 +341,9 @@ class Engine:
         if worktree:  # 첫 턴 전에 `moonlet/<세션 번호>` worktree를 만든다(DV-608). 못 만들면 세션을 지우지 않고 레포 폴더에서
             try:
                 dest, branch = self._add_worktree(s["id"], self.store.repo(repo_id))
-                self.emit(s["id"], None, "notice", {"text": f"worktree `{dest}`(브랜치 `{branch}`)에서 시작해요", "worktree": str(dest)})
+                where = f"worktree `{dest}`(브랜치 `{branch}`)"
+                note = f"{where}에서 시작해요" if b.name == "claude" else f"{b.label} 세션은 전용 작업 폴더에서 돌아요: {where}"
+                self.emit(s["id"], None, "notice", {"text": note, "worktree": str(dest)})
             except EngineError as e:
                 self.emit(s["id"], None, "notice", {"text": f"{e.detail} — 레포 폴더에서 시작해요"})
         if tf_root:
@@ -448,6 +450,8 @@ class Engine:
         self.store.update_session(sid, recover_pending=REOPENED)
         if s["worktree_path"]:
             where = f"worktree `{s['worktree_path']}`에서 이어 가요"
+        elif s["workspace"] == "none" and s["branch"] and self._bound(s):  # grok 등: 대화가 그 worktree에 묶여 있어 다시 만든다
+            where = f"다음 턴에 남겨 둔 브랜치 `{s['branch']}`로 worktree를 다시 만들어 이어 가요"
         elif s["workspace"] == "none" and s["branch"]:
             where = (f"worktree를 지운 세션이라 레포 폴더에서 이어 가요. 입력창 브랜치 칩의 [새 worktree 만들기]"
                      f"(strict 레포는 첫 파일 쓰기 때 저절로)로 남겨 둔 브랜치 `{s['branch']}`에 다시 붙여요")
@@ -1230,8 +1234,8 @@ class Engine:
         return self.cfg.worktrees_dir / name / str(sid), f"moonlet/{sid}"
 
     async def _make_worktree(self, sid: int, turn_id: int, always: str = "") -> None:
-        """always: 처음부터 worktree에서만 도는 backend의 이름(grok·Codex 등). 그때 안내는 '옮겨 이어서'가 아니라
-        '이 세션의 작업 폴더'로 쓴다 — 집주인이 고르지 않았는데 옮긴 것처럼 보이지 않게(#385)."""
+        """always: strict 레포라 새 대화를 worktree에서 시작하는 backend의 이름(첫 쓰기 게이트가 없는 grok·Codex·OpenCode).
+        그때 안내는 '옮겨 이어서'가 아니라 'worktree에서 시작'으로 쓰고, 못 만들면 main으로 물러나지 않는다(부른 쪽이 턴을 멈춘다)."""
         s = self._session(sid)
         repo = self.store.repo(s["repo_id"])
         if not await asyncio.to_thread(is_git_top, repo["path"]):  # git 없는 폴더는 폴더에 바로(LEADER-559)
@@ -1245,6 +1249,9 @@ class Engine:
         else:
             code, err = await _git(repo["path"], "worktree", "add", "-b", branch, str(dest), "HEAD")
         if code:
+            if always:
+                self.emit(sid, turn_id, "notice", {"text": f"worktree를 만들지 못했어요: {err[:200]}"})
+                return
             self.store.update_session(sid, workspace="main")
             self.emit(sid, turn_id, "notice", {"text": f"worktree를 만들지 못해 main에서 이어서 해요: {err[:200]}"})
             return
@@ -1253,7 +1260,7 @@ class Engine:
         if again:  # 보관했다 다시 열었거나 폴더가 지워졌을 때 — 남은 브랜치로 다시 붙인다
             text = f"{where}를 다시 붙여 이어서 해요"
         elif always:
-            text = f"{always} 세션은 전용 작업 폴더에서 돌아요: {where}"
+            text = f"항상 worktree(strict) 레포라 {always} 세션은 {where}에서 시작해요"
         else:  # claude: strict 레포의 첫 쓰기 때 옮김(LEADER-604)
             text = f"{where}로 옮겨 이어서 해요"
         self.emit(sid, turn_id, "notice", {"text": text, "worktree": str(dest)})
@@ -1291,9 +1298,16 @@ class Engine:
         path = self.workdir(s)
         state = git_state(path) if path and Path(path).is_dir() else {"git": False}
         where = "worktree" if s["workspace"] == "worktree" and s["worktree_path"] else "repo"
-        # 새 worktree는 Claude Code 세션만(다른 에이전트는 첫 턴부터 worktree에서 돈다) · 레포 맨 위 폴더에서 · 아직 worktree가 아닐 때
-        can_worktree = s["backend"] == "claude" and where == "repo" and s["workspace"] != "folder" and bool(state.get("top"))
-        return {**state, "where": where, "busy": self._git_busy(s), "can_worktree": can_worktree, "repo_id": s["repo_id"]}
+        # 새 worktree: 레포 맨 위 폴더에서 · 아직 worktree가 아닐 때 · 다른 에이전트는 대화가 생기기 전만(처음 뜬 폴더에 묶인다, LEADER-623)
+        bound = self._bound(s)
+        can_worktree = not bound and where == "repo" and s["workspace"] != "folder" and bool(state.get("top"))
+        return {**state, "where": where, "busy": self._git_busy(s), "can_worktree": can_worktree, "bound": bound, "repo_id": s["repo_id"]}
+
+    @staticmethod
+    def _bound(s: dict) -> bool:
+        """작업 폴더를 옮기면 대화를 잃는 세션: claude 아닌 에이전트(grok·Codex·OpenCode)의 이미 생긴 대화. bash 등은 worktree가 없다."""
+        b = BACKENDS[s["backend"]]
+        return b.name != "claude" and (not b.agent or bool(s["claude_session_id"]))
 
     def _git_busy(self, s: dict) -> bool:
         return s["status"] in ("running", "queued") or (s["id"] in self.tasks and not self.tasks[s["id"]].done())
@@ -1364,8 +1378,10 @@ class Engine:
     def _manual_worktree(self, s: dict) -> dict:
         """[새 worktree 만들기]: 첫 쓰기 질문에서 worktree를 고른 것과 같은 자리·브랜치(`moonlet/<세션 번호>`). 다음 턴부터 그 폴더에서 돈다."""
         sid = s["id"]
-        if s["backend"] != "claude":
-            raise EngineError("bad_backend", f"{BACKENDS[s['backend']].label} 세션은 첫 턴부터 worktree에서 돌아요", 400)
+        if not BACKENDS[s["backend"]].agent:
+            raise EngineError("bad_backend", f"{BACKENDS[s['backend']].label} 세션은 worktree를 쓰지 않아요", 400)
+        if self._bound(s):
+            raise EngineError("bound", f"{BACKENDS[s['backend']].label} 대화는 처음 뜬 폴더에 묶여 있어 옮기지 않아요. 새 worktree는 새 대화에서 골라 주세요", 409)
         if s["workspace"] == "worktree" and s["worktree_path"] and Path(s["worktree_path"]).is_dir():
             raise EngineError("exists", f"이미 worktree `{s['worktree_path']}`에서 작업 중이에요", 409)
         repo = self.store.repo(s["repo_id"]) or {}
