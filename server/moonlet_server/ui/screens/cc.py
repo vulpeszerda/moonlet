@@ -2,11 +2,11 @@
 
 그리핀은 3단계다(DV-432, 사람 지시 "레포 리스트 → 그 안에서 세션 리스트"):
   admin.cc            1단계 레포 목록 — 머리에 Claude 사용량 한 줄, 레포마다 열린 세션 수·실행 중·질문 대기·마지막 활동
-  admin.cc/repo       2단계 한 레포의 세션 목록(r=레포) — 떠 있는 [+ 새 세션]·왼쪽 아래 거르기(DV-570), 항목마다 상태·모델·컨텍스트·worktree, 맨 아래 접힌 보관함
+  admin.cc/repo       2단계 한 레포의 세션 목록(r=레포) — 떠 있는 [+ 새 세션]·왼쪽 아래 거르기(DV-570), 항목마다 상태·모델·컨텍스트·worktree, 상단 바에 [예약 작업]·[보관함](LEADER-599)
   admin.cc/session    3단계 대화 — 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 고정 입력창
   admin.cc/repos      레포 등록·지우기(검사는 엔진이 한다: 홈 아래 · ~/srv 밖, git이 아니어도 됨 — LEADER-559)
   admin.cc/new        새 세션(r=레포) — 세션 화면과 같은 입력창(파일 붙이기 포함, 파일만으로도 시작)
-  admin.cc/archive    보관함 — 보관한 세션(DV-437, r가 있으면 그 레포만). 목록에서는 접힌 한 줄로 들어온다
+  admin.cc/archive    보관함 — 보관한 세션(DV-437, r가 있으면 그 레포만). 목록 상단 바의 [보관함]으로 들어온다
   admin.cc/menu       세션 항목 메뉴(렌더러 11 이하 — 12는 같은 내용을 바텀시트로): 대화 링크 복사 · 보관하기 / 다시 시작
   admin.cc/close      worktree가 있는 세션 보관: 남기기 / 지우기(커밋 안 한 변경이 있으면 지우기를 막는다)
   admin.cc/options    model·effort(렌더러 11 이하 — 12는 입력창 모델 칩의 바텀시트). OpenRouter 세션은 모델·시스템 프롬프트
@@ -394,10 +394,11 @@ def session_menu_items(s: dict, sid_arg: bool = False) -> list[dict]:
 
 # 세션 목록 상태 아이콘 4종(집주인 지시 LEADER-581): 이것 말고 다른 상태(질문 대기·내 차례·끊김·모델·컨텍스트)는 목록에 없다.
 # 진행 중은 돌아가는 스피너(LEADER-586 — 정지된 화살표는 새로고침 버튼처럼 보였다). 스피너를 모르는 16 이하 앱에는 정지 아이콘 pending.
+# 모두 스피너와 같은 지름의 원 틀, 무게는 새 답 > 진행 중 > 끝남(LEADER-601 — 꽉 찬 체크 원이 가장 눈에 띄던 것을 뒤집음).
 LIST_STATES = {
     "running": ("pending", "accent", "진행 중"),
-    "unread": ("dot_small", "accent", "끝남 · 안 읽음"),
-    "done": ("check_circle", "text_muted", "끝남"),
+    "unread": ("state_new", "accent", "끝남 · 안 읽음"),
+    "done": ("state_idle", "line_strong", "끝남"),
     "error": ("warning", "error", "에러"),
 }
 
@@ -458,12 +459,14 @@ def swipe_archive(s: dict) -> dict | None:
     return swipe_action("보관", "archive", call("archive", s=s["id"]))
 
 
-def archive_row(n: int, repo_id: int | None = None, backend: str | None = None) -> dict:
-    """목록 맨 아래 접힌 보관함 한 줄 — 누르면 보관함 화면."""
-    params = {"r": repo_id} if repo_id else {"b": backend} if backend else {}
-    return list_item("보관함", supporting=f"보관한 세션 {n}개 · 열어서 대화를 보거나 다시 시작해요",
-                     leading=icon("archive", color="text_muted"), trailing=icon("chevron_right", color="text_muted"),
-                     action=navigate("admin.cc/archive", **params))
+def list_actions(rid: int | None = None, backend: str | None = None, schedules: bool = False) -> list[dict]:
+    """세션 목록 상단 바 오른쪽 입구(집주인 지시 LEADER-599): [예약 작업] · [보관함].
+    목록 맨 아래 줄로 두면 세션이 늘수록 묻히고 세션 줄과 헷갈렸다. 보관함은 비어도 늘 둔다(아이콘 자리가 흔들리지 않게)."""
+    params = {"r": rid} if rid else {"b": backend} if backend else {}
+    return [b for b in (
+        schedules and icon_button("schedule", navigate("admin.cc/schedules", **params), description="예약 작업"),
+        icon_button("archive", navigate("admin.cc/archive", **params), description="보관함"),
+    ) if b]
 
 
 def in_list(s: dict, rid: int | None, b: str | None) -> bool:
@@ -478,7 +481,6 @@ def chat_sessions(ctx: UiContext, b: str) -> dict:
     try:
         meta = next((x for x in _backends(ctx) if x["name"] == b), None)
         open_ = [s for s in _engine(ctx).sessions("open", ARCHIVE_LIMIT) if backend_of(s) == b]
-        closed = [s for s in _engine(ctx).sessions("closed", ARCHIVE_LIMIT) if backend_of(s) == b]
     except EngineOff:
         return engine_off(MENU_TITLE, [TOPIC])
     except EngineError as e:
@@ -490,7 +492,7 @@ def chat_sessions(ctx: UiContext, b: str) -> dict:
         section("열린 대화"),
         open_ and list_group(*[session_row(s, ctx.client_version) for s in open_]),
         not open_ and empty_state("chat", "열린 대화가 없어요"),
-        closed and list_group(archive_row(len(closed), backend=b)),
+        actions=list_actions(backend=b),
         fab=button("새 대화", navigate("admin.cc/new", b=b), icon="add"),  # 떠 있는 [+ 새 대화](DV-570)
         search=SEARCH,
         topics=[TOPIC],
@@ -506,7 +508,6 @@ def repo_sessions(ctx: UiContext) -> dict:
     try:
         repo = next((r for r in _engine(ctx).repos() if r["id"] == rid), None)
         open_ = [s for s in _engine(ctx).sessions("open", ARCHIVE_LIMIT) if s["repo_id"] == rid]
-        closed = [s for s in _engine(ctx).sessions("closed", ARCHIVE_LIMIT) if s["repo_id"] == rid]
         scheduled = _schedules(ctx, rid) if repo else None
     except EngineOff:
         return engine_off(MENU_TITLE, [TOPIC])
@@ -519,7 +520,7 @@ def repo_sessions(ctx: UiContext) -> dict:
         section("열린 세션"),
         open_ and list_group(*[session_row(s, ctx.client_version) for s in open_]),
         not open_ and empty_state("terminal", "열린 세션이 없어요"),
-        (scheduled is not None or closed) and list_group(schedules_row(scheduled, rid), closed and archive_row(len(closed), rid)),
+        actions=list_actions(rid, schedules=scheduled is not None),
         # 떠 있는 [+ 새 세션](DV-570): 맨 위 버튼 대신 — 목록을 내려도 보이고, 같은 일을 하는 버튼을 두 곳에 두지 않는다
         fab=button("새 세션", navigate("admin.cc/new", r=rid), icon="add"),
         search=SEARCH,
