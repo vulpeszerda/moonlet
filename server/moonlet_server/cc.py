@@ -173,6 +173,10 @@ class EngineClient:
     def stop(self, sid: int) -> None:
         self._req("POST", f"/v1/sessions/{sid}/stop")
 
+    def regenerate(self, sid: int) -> dict:
+        """마지막 답 [다시 받기](LEADER-641) → {ok, fork}"""
+        return self._req("POST", f"/v1/sessions/{sid}/regenerate")
+
     def stop_job(self, sid: int, job_id: str) -> dict:
         """답 뒤 남은 백그라운드 작업 하나만 멈춘다(AR-35). 엔진은 기다리지 않고 돌려준다 → {ok, label}"""
         return self._req("POST", f"/v1/sessions/{sid}/jobs/{quote(job_id, safe='')}/stop")
@@ -397,6 +401,17 @@ class CcWatcher:
                 result = await self.push.send(token, payload)
                 log.info("그리핀 알림 %s → %s", payload["tag"], result)
         await self.hub.broadcast({"type": "ui", "topics": sorted(topics)}, user_ids=owners)
+
+
+def shown_events(events: list[dict]) -> list[dict]:
+    """[다시 받기](LEADER-641)로 바뀐 옛 답과 `regen` 표지를 뺀 이벤트 — 표지의 after < seq < 표지 seq가 옛 답이다.
+    엔진의 `ccengine/regen.shown`과 같은 규칙(서버는 엔진 코드를 불러오지 않는다, 설계 4.1). 받은 이벤트는 최근 것이 이어진
+    끝 묶음이라 옛 답이 있으면 그 뒤 표지도 함께 있다."""
+    cuts = [(e["data"].get("after"), e.get("seq")) for e in events if e.get("kind") == "regen" and e.get("data")]
+    if not cuts:
+        return events
+    return [e for e in events if e.get("kind") != "regen"
+            and not any(a is not None and m is not None and a < (e.get("seq") or 0) < m for a, m in cuts)]
 
 
 def elapsed_label(at: float | None, now: float | None = None) -> str:

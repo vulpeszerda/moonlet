@@ -25,8 +25,13 @@ def arg(argv, name):
     return argv[argv.index(name) + 1] if name in argv else None
 
 
+SESSION = "x"  # 지금 대화 ID(init에서 정한다) — 답 줄에 실어 [다시 받기]가 갈라 낼 자리를 남긴다(LEADER-641)
+_UUIDS = iter(range(1, 10**6))
+
+
 def text(t, parent=None):
-    return {"type": "assistant", "parent_tool_use_id": parent, "message": {"content": [{"type": "text", "text": t}]}}
+    return {"type": "assistant", "parent_tool_use_id": parent, "uuid": f"msg-{os.getpid()}-{next(_UUIDS)}", "session_id": SESSION,
+            "message": {"content": [{"type": "text", "text": t}]}}
 
 
 def tool_use(tid, name, inp, parent=None):
@@ -172,9 +177,12 @@ def main() -> int:
             f.write(json.dumps({"argv": argv, "cwd": os.getcwd(), "prompt": prompt,
                                 "env": {k: v for k, v in os.environ.items() if k.startswith(("CLAUDE", "ANTHROPIC", "MOONLET_CC_"))}})
                     + "\n")
+    global SESSION
     resume = "--resume" in argv
-    emit({"type": "system", "subtype": "init", "session_id": "uuid-" + (arg(argv, "--resume") or arg(argv, "--name") or "x"),
-          "model": arg(argv, "--model") or "fake-model"})
+    # --fork-session은 실제 CLI처럼 새 대화 ID를 받는다
+    SESSION = ("fork-" + str(os.getpid()) if "--fork-session" in argv
+               else "uuid-" + (arg(argv, "--resume") or arg(argv, "--name") or "x"))
+    emit({"type": "system", "subtype": "init", "session_id": SESSION, "model": arg(argv, "--model") or "fake-model"})
     if "--replay-user-messages" in argv and line.strip() and not prompt.lstrip().startswith("/"):
         emit({**json.loads(line), "isReplay": True})  # 실제 CLI처럼 집어 든 메시지를 되울린다(AR-35 4.4)
     if resume and os.environ.get("MOONLET_FAKE_CC_EMPTY_RESUME"):
