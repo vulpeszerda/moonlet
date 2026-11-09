@@ -1828,11 +1828,11 @@ def test_ticket_screen_opens_the_griffin_chat_that_sent_it(env):
 
 
 def test_delegate_button_sends_fixed_message(env):
-    """'tf에 맡기기'(4.5): 입력창 줄의 글자 버튼 하나 — 정해진 메시지를 보낸다. 지시는 Claude가 send 도구로, 확인 카드를 거쳐 간다."""
+    """'tf에 맡기기'(4.5): 정해진 메시지를 보낸다. 지시는 Claude가 send 도구로 간다.
+    입력창 버튼은 없앴고(LEADER-625) 이미 받아 둔 옛 화면에서 누를 때만 온다."""
     client, bin_dir, owner, ui = _griffin(env)
     page = _v(client, owner, "admin.cc/session", 12, s="3")
-    tools = page["composer"]["tools"]
-    assert [t.get("label") for t in tools][-1] == "tf에 맡기기"  # 모델 칩 · 브랜치 칩(DV-608) 뒤 맨 끝
+    assert "tf에 맡기기" not in [t.get("label") for t in page["composer"]["tools"]]
     assert _act(client, owner, "admin.cc/session", "tf_delegate", params={"s": "3"}).status_code == 200
     sent = [c for c in client.app.state.cc.calls if c[0] == "send"][-1]
     assert sent[1] == 3 and "mcp__moonlet_tf__send" in sent[2]

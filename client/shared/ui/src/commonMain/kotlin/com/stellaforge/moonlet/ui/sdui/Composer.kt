@@ -396,17 +396,16 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
                             horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically,
                         ) {
                             // tools의 button은 회색 알약 칩으로(모델 칩 "opus · 중간"), 그 밖의 노드는 그대로.
-                            // 칩이 둘이면 줄이 모자랄 때 첫 칩(모델 = 설정 보기)이 먼저 말줄임되고 뒤 칩([tf에 맡기기] = 동작)은 다 보인다(moonlet #295).
-                            // 셋 이상이면(모델 · 브랜치 · 동작, DV-608) 마지막 칩은 그대로 두고, 앞 칩들은 제 폭으로 옆으로 밀어 본다 — 말줄임으로는 다 사라진다.
+                            // 칩 하나면 줄이 모자랄 때 말줄임. 둘 이상이면(모델 · 브랜치, DV-608) 제 폭 그대로 두고 칩 줄을 옆으로 밀어 본다
+                            // — 말줄임으로는 뒤 칩이 다 사라진다. [tf에 맡기기] 칩은 없앴다(LEADER-625, tf에 맡기기는 대화에서 도구로).
                             val tools = composer.objects("tools")
-                            if (tools.size >= 3) {
+                            if (tools.size >= 2) {
                                 val scroll = rememberScrollState()
                                 Row(
-                                    Modifier.weight(1f, fill = false).fadeEnd(scroll.canScrollForward).horizontalScroll(scroll),
+                                    Modifier.weight(1f, fill = false).fadeEnd(scroll.canScrollForward).horizontalScroll(scroll).testTag("composer-tools"),
                                     horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically,
-                                ) { tools.dropLast(1).forEach { ToolNode(it, scope, soft) } }
-                                ToolNode(tools.last(), scope, soft)
-                            } else tools.forEachIndexed { i, node -> ToolNode(node, scope, soft, if (i == 0) Modifier.weight(1f, fill = false) else Modifier) }
+                                ) { tools.forEach { ToolNode(it, scope, soft) } }
+                            } else tools.forEach { ToolNode(it, scope, soft, Modifier.weight(1f, fill = false)) }
                         }
                     },
                     plus = plus,
@@ -464,7 +463,8 @@ private fun OpenLayout(
     val row = maxOf(text.height, btn)
     val height = mix(row, text.height + btn, open)
     val buttonY = mix((row - btn) / 2, text.height, open)
-    val toolRow = toolsM.firstOrNull()?.measure(Constraints.fixed((w - plusSlot - btn).coerceAtLeast(0), btn))
+    // 칩 줄은 보내기 버튼 앞 8에서 끝난다 — 마지막 칩(밀어 본 끝도)이 보내기에 붙지 않게(LEADER-625).
+    val toolRow = toolsM.firstOrNull()?.measure(Constraints.fixed((w - plusSlot - btn - gap).coerceAtLeast(0), btn))
     val plusButton = plusM.firstOrNull()?.measure(Constraints())
     val actionButton = actionM.first().measure(Constraints())
     layout(w, height) {
@@ -524,7 +524,7 @@ private fun ToolNode(node: JsonObject, scope: RenderScope, bg: Color, modifier: 
     } else UiNode(node, scope, modifier)
 }
 
-/** 아랫줄 회색 알약 칩(40dp) — 모델·노력, 브랜치, [tf에 맡기기]. 누르면 그 칩의 명령(바텀시트 등). 폭이 모자라면 글이 말줄임. */
+/** 아랫줄 회색 알약 칩(40dp) — 모델·노력, 브랜치.누르면 그 칩의 명령(바텀시트 등). 폭이 모자라면 글이 말줄임. */
 @Composable
 private fun ToolChip(label: String, bg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = CircleShape, color = bg, contentColor = MoonletTheme.colors.text,

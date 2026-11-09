@@ -38,14 +38,14 @@ import kotlin.test.assertTrue
 class ComposerOpenAnimationTest {
     private val json = Json { ignoreUnknownKeys = true }
 
-    // 서버 cc.py 세션 화면(렌더러 12) 모양: 카드 입력창 + [+] + 모델·[tf에 맡기기] 칩
+    // 서버 cc.py 세션 화면(렌더러 12) 모양: 카드 입력창 + [+] + 모델·브랜치 칩
     private val screen = json.decodeFromString<UiScreen>(
         """{"route":"admin.cc/session","params":{"s":"3"},"title":"세션","stick_bottom":true,
            "body":[${(1..8).joinToString(",") { """{"type":"text","text":"$it. 배포 대기를 풀고 바로 다시 시도할게요."}""" }}],
            "composer":{"id":"msg","style":"card","send":{"type":"call","name":"send","args":{}},"placeholder":"메시지를 적어요",
                        "attach":{"type":"image_picker","id":"files","label":"파일 붙이기","max":20,"value":[],"accept":"any","upload":"upload"},
                        "tools":[{"type":"button","label":"opus · 중간","variant":"tonal","action":{"type":"sheet","title":"모델 선택","body":[]}},
-                                {"type":"button","label":"tf에 맡기기","variant":"text","action":{"type":"call","name":"tf_delegate","args":{}}}]}}""",
+                                {"type":"button","label":"moonlet/3","variant":"tonal","action":{"type":"sheet","title":"브랜치","body":[]}}]}}""",
     )
 
     private class Run(val scene: ImageComposeScene) {
