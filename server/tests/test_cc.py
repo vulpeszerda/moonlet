@@ -706,9 +706,9 @@ def test_upload_one_file_at_a_time_and_start_with_files_only(client):
     assert action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": ""}).status_code == 400
     # 새 세션 화면: 레포가 정해진 입력창(카드 + 파일 붙이기), 빈 세션 인사말
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()
-    # 레포에서 도는 backend 칩: Claude Code · grok · Codex · OpenCode · bash(AR-34 PR-3·4, DV-471·470). 레포는 정해져 있어 레포 칩은 없다
+    # 레포에서 도는 backend 칩: Claude Code · grok · Codex · OpenCode · Kimi Code · bash(AR-34 PR-3·4, DV-471·470·654). 레포는 정해져 있어 레포 칩은 없다
     assert new["subtitle"] == "moonlet" and [[o["value"] for o in n["options"]] for n in walk(new) if n.get("type") == "chips"] == [
-        ["claude", "grok", "codex", "opencode", "bash"]]
+        ["claude", "grok", "codex", "opencode", "kimi", "bash"]]
     c = new["composer"]
     assert c["style"] == "card" and c["send"] == {"type": "call", "name": "start", "args": {"r": 1}}
     assert (c["attach"]["max"], c["attach"]["upload"], c["attach"]["accept"], c["attach"]["chunk"]) == (20, "upload", "any", 8 * 1024 * 1024)
@@ -812,7 +812,7 @@ def test_repo_backend_chips_only_when_table_has_more(client):
     fake = client.app.state.cc = FakeEngine()
     new = _screen(client, owner, "admin.cc/new", {"r": "1"}).json()
     chips_ = next(n for n in walk(new) if n.get("type") == "chips")
-    assert [o["value"] for o in chips_["options"]] == ["claude", "grok", "codex", "opencode", "bash"]
+    assert [o["value"] for o in chips_["options"]] == ["claude", "grok", "codex", "opencode", "kimi", "bash"]
     assert not [t for t in _texts(new) if any(t.startswith(f"{b['label']}:") for b in BACKENDS)]  # 엔진별 설명 줄 없음
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "x", "backend": "grok"})
     assert ("create_session", 1, "x", [], {"backend": "grok"}) in fake.calls
@@ -885,6 +885,15 @@ def test_new_chat_chips_before_first_message(client):
     assert luna["action"]["args"] == {"model": "gpt-6-luna", "effort": ""}  # Luna는 ultra를 받지 않아 노력을 기본으로 함께
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "y", "backend": "codex"})
     assert ("create_session", 1, "y", [], {"backend": "codex", "model": "gpt-6.1-sol", "effort": "ultra"}) in fake.calls
+    # Kimi Code(DV-654): 같은 바텀시트로 kimi 설정의 모델 별칭 · 노력 행 없음 · 고른 모델이 첫 메시지에 실린다
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "kimi"})
+    tools = new()["composer"]["tools"]
+    assert tools[0]["label"] == "기본 모델" and [m["headline"] for m in _sheet_items(tools[0]["action"])] == ["기본", "Kimi for Coding"]
+    assert "노력" not in [m["headline"] for m in _sheet_items(tools[0]["action"])]
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args={"model": "kimi-code/kimi-for-coding"}, form={"backend": "kimi"})
+    assert new()["composer"]["tools"][0]["label"] == "Kimi for Coding"
+    action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "k", "backend": "kimi"})
+    assert ("create_session", 1, "k", [], {"backend": "kimi", "model": "kimi-code/kimi-for-coding"}) in fake.calls
     # grok·bash는 고를 모델이 없어 브랜치 칩만 · git 레포가 아니면 칩 없음
     action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "grok"})
     assert [t["label"] for t in new()["composer"]["tools"]] == ["main"]

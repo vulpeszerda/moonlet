@@ -312,12 +312,13 @@ def test_grok_session_sends_to_tf_and_asks_choice(grok_eng, tmp_path):
 
 
 @pytest.mark.live
-@pytest.mark.parametrize("backend", ["grok", "codex", "opencode"])
+@pytest.mark.parametrize("backend", ["grok", "codex", "opencode", "kimi"])
 def test_live_agent_sends_to_tf_and_asks_choice(cfg, tmp_path, backend):
     """진짜 CLI(이 맥)로: 세션이 엔진 MCP의 tf send를 불러 (가짜) tf에 가고, 선택지 카드를 띄워 고른 답을 받는다(DV-618).
     tf는 이 시험의 가짜 CLI라 운영 tf에 티켓이 생기지 않는다. 빈 시험 레포만 모델 회사로 간다."""
     real = EngineConfig()
     cfg.grok_bin, cfg.codex_bin, cfg.opencode_bin = real.grok_bin, real.codex_bin, real.opencode_bin
+    cfg.kimi_bin, cfg.kimi_config = real.kimi_bin, real.kimi_config
     cfg.openrouter_key_file = real.openrouter_key_file
     eng = EngineRunner(cfg)
     try:

@@ -218,7 +218,8 @@ def is_opencode(s: dict) -> bool:
 
 
 FOLDER_WHERE = "폴더에 바로(git 없음)"  # workspace "folder": git 레포 맨 위가 아닌 폴더 세션(LEADER-559)
-AUTO_APPROVE = {"grok": "grok · 자동 승인", "codex": "Codex · 자동 승인", "opencode": "OpenCode · 자동 승인"}  # 세션 머리 줄(UP-193·UP-199)
+AUTO_APPROVE = {"grok": "grok · 자동 승인", "codex": "Codex · 자동 승인", "opencode": "OpenCode · 자동 승인",
+                "kimi": "Kimi Code · 자동 승인"}  # 세션 머리 줄(UP-193·UP-199, DV-654)
 
 
 def is_shell(s: dict) -> bool:
@@ -1931,16 +1932,19 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
     return out
 
 
+CLI_MODELS = {"codex": "Codex CLI", "kimi": "Kimi Code CLI"}  # 엔진이 실어 준 CLI 모델 목록으로 칩을 그리는 에이전트
+
+
 def model_choices(b: dict) -> list[dict] | None:
     """입력창 모델 칩이 고르게 할 모델(DV-608 — 에이전트마다 다르다). 한 줄: id("" = 그 CLI 기본) · 이름 · 설명 · 노력 단계.
     Claude Code는 이 화면의 MODELS·EFFORTS, Codex는 엔진이 실어 준 Codex CLI 모델 목록(모델마다 노력 단계가 다르다).
     None = 이 칩이 없는 에이전트(grok·bash는 고를 것이 없고, OpenCode·OpenRouter는 찾기가 있는 고르기 화면)."""
     if b["name"] == "claude":
         return [{"id": v, "name": label, "note": MODEL_NOTES.get(v), "efforts": [e for e, _ in EFFORTS]} for v, label in MODELS]
-    if b["name"] == "codex" and "model" in b.get("options", ()):
+    if b["name"] in CLI_MODELS and "model" in b.get("options", ()):  # 몇 개뿐이라 바텀시트로(Kimi Code는 노력 없음, DV-654)
         listed = [m for m in b.get("models") or [] if m.get("id")]
         every = list(dict.fromkeys(e for m in listed for e in m.get("efforts") or []))
-        return [{"id": "", "name": "기본", "note": "Codex CLI 기본값", "efforts": ["", *every]},
+        return [{"id": "", "name": "기본", "note": f"{CLI_MODELS[b['name']]} 기본값", "efforts": ["", *every]},
                 *[{"id": m["id"], "name": m.get("name") or m["id"], "note": m.get("note"),
                    "efforts": ["", *(m.get("efforts") or [])]} for m in listed]]
     return None

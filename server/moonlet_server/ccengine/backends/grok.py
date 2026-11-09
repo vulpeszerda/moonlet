@@ -106,12 +106,12 @@ def mcp_toml(servers: dict[str, dict], pass_env: tuple[str, ...]) -> str:
     return "\n".join(out)
 
 
-def write_owned(path: Path, text: str) -> bool:
-    """엔진 머리말(CONFIG_HEAD)로 시작하는 파일만 엔진 것으로 보고 새 글로 맞춘다. 없으면 만든다.
+def write_owned(path: Path, text: str, head: str = CONFIG_HEAD) -> bool:
+    """엔진 머리말(head)로 시작하는 파일만 엔진 것으로 보고 새 글로 맞춘다. 없으면 만든다.
     같은 이름의 레포·사람 파일은 건드리지 않고 False(그 파일은 감추지도 않는다)."""
     try:
         old = path.read_text(encoding="utf-8") if path.exists() else None
-        if old is not None and not old.startswith(CONFIG_HEAD):
+        if old is not None and not old.startswith(head):
             log.warning("엔진 것이 아닌 %s가 있어 그대로 둠", path)
             return False
         if old != text:
@@ -154,6 +154,8 @@ class GrokBackend:
 
     # ── CLI마다 다른 곳(Codex·OpenCode backend가 바꿔 쓴다) ──
     skills_dir = ".grok/skills"  # 작업 폴더 안, 이 CLI가 스스로 찾는 스킬 자리
+    config_head = CONFIG_HEAD  # files()의 글이 시작하는 엔진 머리말(JSON 설정이면 그 꼴의 머리말 — Kimi Code)
+    extra_env: dict[str, str] = {}  # 이 CLI에만 주는 env
 
     def files(self, engine) -> dict[str, str]:
         """작업 폴더에 둘 엔진 설정 파일(상대 경로 → 글)."""
@@ -164,7 +166,7 @@ class GrokBackend:
         """턴 전에 작업 폴더에 MCP 설정·스킬을 두고 커밋에서 감춘다(DV-618)."""
         from .. import worker
         cwd = Path(engine.workdir(s))
-        hide = [rel for rel, text in self.files(engine).items() if write_owned(cwd / rel, text)]
+        hide = [rel for rel, text in self.files(engine).items() if write_owned(cwd / rel, text, self.config_head)]
         hide += [f"{self.skills_dir}/{n}" for n in worker.link_skills(worker.plugin_dirs(engine.cfg.worker), cwd / self.skills_dir)]
         worker.hide_from_git(str(cwd), hide)
 
@@ -253,6 +255,7 @@ class GrokBackend:
             "MOONLET_CC_SESSION": str(sid),
             "MOONLET_CC_TURN": str(turn.id),
             "MOONLET_CC_TOOL": str(worker.TOOL),
+            **self.extra_env,
         })
         await asyncio.to_thread(self.prepare, engine, s)  # git 한 번(감추기) — 이벤트 루프를 막지 않게
         argv = self.argv(engine, prompt, resume_id, s)

@@ -249,6 +249,9 @@ BACKENDS = [
         {"id": "gpt-6-luna", "name": "GPT-6-Luna", "note": "Fast model for simple tasks.",
          "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"}]},
     {"name": "opencode", "label": "OpenCode", "pick": "repo", "agent": True, "options": ["model"]},
+    # Kimi Code 모델 목록(DV-654): 엔진이 `~/.kimi-code/config.toml`의 별칭에서 읽어 싣는 꼴 · 노력 없음
+    {"name": "kimi", "label": "Kimi Code", "pick": "repo", "agent": True, "options": ["model"], "models": [
+        {"id": "kimi-code/kimi-for-coding", "name": "Kimi for Coding", "note": "기본 모델", "efforts": [], "default_effort": None}]},
     {"name": "openrouter", "label": "OpenRouter 채팅", "pick": "model", "agent": False, "options": ["model", "system_prompt"]},
     {"name": "bash", "label": "bash", "pick": "repo", "agent": False, "options": []},
 ]
