@@ -41,8 +41,9 @@ def act(client, headers, action, form=None, args=None, route="admin.secrets", ui
                        headers=headers | ui)
 
 
-def cli(*args, stdin="", env_file=None):
-    env = {**os.environ, "SECRETS_VAULT_FILE": str(env_file or store.vault_path())}
+def cli(*args, stdin="", env_file=None, extra_env=None):
+    env = {k: v for k, v in os.environ.items() if k != "MOONLET_CC_SESSION"}  # 그리핀 안에서 pytest를 돌려도 같은 결과
+    env |= {"SECRETS_VAULT_FILE": str(env_file or store.vault_path()), **(extra_env or {})}
     return subprocess.run([sys.executable, str(CLI), *args], input=stdin, capture_output=True, text=True, env=env)
 
 
@@ -101,6 +102,18 @@ def test_cli_get_list_set_rm():
     assert cli("rm", "GITHUB_TOKEN").returncode == 0
     assert cli("get", "GITHUB_TOKEN").returncode == 1
     assert "delete\tGITHUB_TOKEN" in cli("log").stdout
+
+
+def test_cli_get_refuses_server_values_in_griffin_session():
+    # UP-219 B: 그리핀 세션은 보호 경로 훅을 안 거치는 `secret get`으로도 서버 값을 못 꺼낸다(DV-613)
+    store.put("MOONLET_JWT_SECRET", VALUE, None, "t")
+    store.put("GITHUB_TOKEN", VALUE, None, "t")
+    griffin = {"MOONLET_CC_SESSION": "7"}
+    r = cli("get", "MOONLET_JWT_SECRET", extra_env=griffin)
+    assert r.returncode == 2 and r.stdout == "" and VALUE not in r.stderr and "그리핀" in r.stderr
+    assert cli("get", "MOONLET_NOPE", extra_env=griffin).returncode == 2  # 있든 없든 같은 답(있는지도 안 알려 줌)
+    assert cli("get", "GITHUB_TOKEN", extra_env=griffin).stdout == VALUE  # 서버 값이 아닌 토큰은 그대로
+    assert cli("get", "MOONLET_JWT_SECRET").stdout == VALUE  # 그리핀 밖(맥 터미널·서버)은 그대로
 
 
 def test_owner_adds_edits_deletes_and_value_never_comes_back(client, caplog):
