@@ -10,6 +10,8 @@ grok backend와 같은 틀이라 그것을 물려받는다(한 턴 흐름·세�
 - 와이어(실측 1.19.5): 줄마다 JSON `{type, sessionID, part}` — `step_start` · `text`(조각이 아니라 한 덩이) · `tool_use`(끝난 뒤 한 번,
   입력·출력·상태가 함께) · `step_finish`(토큰·비용) · `error`. 글자 단위 스트리밍은 없다(메시지 단위).
 - 이어 하기: 첫 줄의 sessionID를 `claude_session_id` 칸에 적고 다음 턴 `--session`. 없는 id면 종료 1 + stderr `Session not found`.
+- claude 세션과 같은 MCP·스킬(DV-618): 엔진 MCP 서버 둘은 설정 글의 `mcp`로(훅 API 값은 `{env:이름}`). 스킬은 엔진 몫 설정 폴더
+  `<data_dir>/opencode/config/opencode/skills/`에 symlink — 레포 밖이라 감출 것이 없다. MCP 도구 이름은 `서버_도구`로 와서 claude 이름으로 바꾼다.
 """
 
 import asyncio
@@ -23,7 +25,7 @@ from pathlib import Path
 
 from ..gate import grok_cut
 from ..parser import FILE_TOOLS, SUMMARY_RESULT, _short, tool_summary
-from .grok import SKIP_SKILLS, GrokBackend
+from .grok import MCP_TOOL_TIMEOUT, GrokBackend
 
 TOOL_ALIASES = {  # opencode 도구 이름 → claude 이름(도구 줄 요약·[받기]·뒤 그물이 claude 이름을 본다)
     "bash": "Bash", "read": "Read", "write": "Write", "edit": "Edit", "multiedit": "MultiEdit", "patch": "Edit",
@@ -32,12 +34,13 @@ TOOL_ALIASES = {  # opencode 도구 이름 → claude 이름(도구 줄 요약·
 }
 RESUME_LOST = "Session not found"
 OPENCODE_NOTE = """## OpenCode 세션에서 다른 점
-- 이 세션은 Claude Code가 아니라 OpenCode(OpenRouter 모델)로 돈다. 위에 나온 `mcp__…` 도구(선택지·tf)는 없다.
-  집주인에게 고를 것을 낼 때는 번호 목록 글로 쓰고 답을 기다려라.
-- tf에 일을 맡기거나 답하는 일은 이 세션에서 하지 않는다. 필요하면 집주인에게 Claude Code 세션에서 하라고 알려라.
+- 이 세션은 Claude Code가 아니라 OpenCode(OpenRouter 모델)로 돈다. 위에 나온 `mcp__<서버>__<도구>` 도구(선택지·tf 창구)는
+  이 세션에서 `<서버>_<도구>` 이름이다(예: `moonlet_ask_choice`, `moonlet_tf_send`).
+- 그리핀 스킬은 OpenCode 스킬로 들어 있다(`skill` 도구).
 - 이 세션은 처음부터 전용 worktree(브랜치 `moonlet/<세션 번호>`)에서 돈다. 작업 폴더를 옮기지 마라.
 - 레포 밖 폴더는 올린 파일·보낸 파일·스킬 폴더만 열린다. 비밀 폴더 `~/srv/moonlet/secrets`는 막혀 있고,
-  건드리거나 tf 상태 폴더(`.taskforce`)에 쓰거나 셸로 `taskforce`·`tf`를 부르면 엔진이 그 턴을 바로 끊는다."""
+  건드리거나 tf 상태 폴더(`.taskforce`)에 쓰거나 셸로 `taskforce`·`tf`를 부르면 엔진이 그 턴을 바로 끊는다. tf 일은 tf 창구 도구로 한다."""
+ENGINE_SERVERS = ("moonlet_tf", "moonlet")  # 긴 이름 먼저 — `moonlet_tf_send`가 `moonlet` + `tf_send`로 읽히지 않게
 _STDOUT_LIMIT = 10 * 1024 * 1024
 
 
@@ -50,6 +53,9 @@ def tool_call(part: dict) -> tuple[str, dict, dict]:
     state = part.get("state") if isinstance(part.get("state"), dict) else {}
     inp = state.get("input") if isinstance(state.get("input"), dict) else {}
     raw = str(part.get("tool") or "")
+    server = next((sv for sv in ENGINE_SERVERS if raw.startswith(f"{sv}_")), None)
+    if server:  # 엔진 MCP 도구 `서버_도구` → claude 이름, 입력 키는 도구 것 그대로
+        return f"mcp__{server}__{raw[len(server) + 1:]}", inp, state
     return TOOL_ALIASES.get(raw, raw), {_snake(k): v for k, v in inp.items()}, state
 
 
@@ -80,7 +86,14 @@ def build_argv(bin_: str, prompt: str, model: str, resume_id: str | None) -> lis
     return [*argv, "--", prompt]  # `-`로 시작하는 글도 옵션으로 오인되지 않게
 
 
-def build_config(key_file: Path, rules_file: Path, open_dirs: list[str], protected: list[str]) -> dict:
+def mcp_config(servers: dict[str, dict], pass_env: tuple[str, ...]) -> dict:
+    """엔진 MCP 서버 → OpenCode `mcp` 칸. timeout은 도구 목록 받기·부르기 기한(ms) — 선택지 카드가 10분을 기다린다."""
+    return {name: {"type": "local", "command": [spec["command"], *spec["args"]], "enabled": True, "timeout": MCP_TOOL_TIMEOUT * 1000,
+                   "environment": {**spec.get("env", {}), **{k: "{env:" + k + "}" for k in pass_env}}}
+            for name, spec in servers.items()}
+
+
+def build_config(key_file: Path, rules_file: Path, open_dirs: list[str], protected: list[str], mcp: dict | None = None) -> dict:
     outside = {"*": "ask", **{f"{d}/**": "allow" for d in open_dirs}}
     for p in protected:
         outside[p] = outside[f"{p}/**"] = "deny"
@@ -95,6 +108,7 @@ def build_config(key_file: Path, rules_file: Path, open_dirs: list[str], protect
             "external_directory": outside,
             "read": {"*": "allow", **{k: "deny" for p in protected for k in (p, f"{p}/**")}},
         },
+        **({"mcp": mcp} if mcp else {}),
     }
 
 
@@ -121,11 +135,18 @@ class OpenCodeBackend(GrokBackend):
 
     def rules(self, engine) -> str:
         from .. import worker
-        w = engine.cfg.worker
-        return "\n\n".join(x for x in (worker.base_context(w), OPENCODE_NOTE, worker.skill_catalog(worker.plugin_dirs(w), SKIP_SKILLS)) if x)
+        return "\n\n".join(x for x in (worker.base_context(engine.cfg.worker), OPENCODE_NOTE) if x)
 
     def home(self, engine) -> Path:
         return engine.cfg.data_dir / "opencode"
+
+    def prepare(self, engine, s: dict) -> None:
+        """스킬을 엔진 몫 OpenCode 설정 폴더(XDG_CONFIG_HOME/opencode/skills)에 둔다 — 레포 밖이라 감출 것이 없다(DV-618)."""
+        from .. import worker
+        worker.link_skills(worker.plugin_dirs(engine.cfg.worker), self.skills_root(engine))
+
+    def skills_root(self, engine) -> Path:
+        return self.home(engine) / "config" / "opencode" / "skills"
 
     def _rules_file(self, engine) -> Path:
         """워커 안내·스킬 목록을 매 턴 새로 쓴다(사용자 context.md를 고치면 다음 턴부터). 세션마다 같은 글이라 한 파일."""
@@ -138,10 +159,11 @@ class OpenCodeBackend(GrokBackend):
 
     def env(self, engine, turn, s: dict) -> dict:
         from .. import worker
-        from ..runner import build_env
+        from ..runner import MCP_ENV, build_env, mcp_servers
         cfg, sid, home = engine.cfg, turn.session_id, self.home(engine)
-        open_dirs = [str(engine.uploads_dir(sid)), str(engine.outbox_dir(sid)), *worker.plugin_dirs(cfg.worker)]
-        config = build_config(cfg.openrouter_key_file, self._rules_file(engine), open_dirs, [str(p) for p in cfg.protected_dirs])
+        open_dirs = [str(engine.uploads_dir(sid)), str(engine.outbox_dir(sid)), str(self.skills_root(engine)), *worker.plugin_dirs(cfg.worker)]
+        config = build_config(cfg.openrouter_key_file, self._rules_file(engine), open_dirs, [str(p) for p in cfg.protected_dirs],
+                              mcp_config(mcp_servers(), MCP_ENV))
         return build_env(dict(os.environ), {
             "PWD": engine.workdir(s),
             "OPENCODE_CONFIG_CONTENT": json.dumps(config, ensure_ascii=False),
@@ -161,6 +183,7 @@ class OpenCodeBackend(GrokBackend):
         model = self.model(engine, s)
         with contextlib.suppress(Exception):
             await self._catalog().catalog(engine, wait=3)  # 컨텍스트 창 크기(남은 %)용 — 못 받아도 턴은 돈다
+        await asyncio.to_thread(self.prepare, engine, s)
         argv = build_argv(cfg.opencode_bin, prompt, model, resume_id)
         try:
             proc = await asyncio.create_subprocess_exec(

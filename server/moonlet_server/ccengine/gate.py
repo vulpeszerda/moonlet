@@ -76,6 +76,7 @@ _TF_BINS = frozenset({"taskforce", "tf"})
 _WRAPPERS = frozenset({"env", "sudo", "exec", "nohup", "command", "time", "nice", "xargs", "uvx"})
 _SHELLS = frozenset({"bash", "sh", "zsh"})
 READ_TOOLS = frozenset({"Read", "Grep", "Glob", "WebSearch", "WebFetch", "Task"})
+ENGINE_MCP = ("mcp__moonlet__", "mcp__moonlet_tf__")  # 엔진 MCP 도구(claude 이름) — 일은 엔진 훅 API가 한다
 
 
 def tf_command(command: str) -> bool:
@@ -116,7 +117,8 @@ def grok_cut(tool_name: str, tool_input: dict, protected: list[str], tf_state: s
     """grok·Codex·OpenCode 도구 호출을 뒤에서 보는 그물(UP-193 B·UP-199 A — 샌드박스 없이 지켜보다 끊기). 끊을 까닭 글, 아니면 None.
     - 비밀 폴더: 도구 입력 어디든 보이면(읽기도).
     - 셸로 taskforce·tf 부르기: tf 지시가 그리핀 창구(연결 표·`tf_ticket` 기록)를 거치지 않고 나가지 않게.
-    - tf 상태 폴더 쓰기: 쓰기 도구 · 쓰는 셸 명령 · 모르는 도구(에이전트 고유 이름)가 그 경로를 품으면."""
+      claude는 셸 tf 지시를 돌기 전에 거절하지만(hook) 이 그물은 돈 뒤에 끊으므로 읽기도 막는다 — 창구 MCP(`moonlet_tf`)에 같은 읽기가 있다(DV-618).
+    - tf 상태 폴더 쓰기: 쓰기 도구 · 쓰는 셸 명령 · 모르는 도구(에이전트 고유 이름)가 그 경로를 품으면. 엔진 MCP 도구는 엔진이 처리하므로 뺀다."""
     p = touches_protected(tool_input, protected)
     if p:
         return f"{who} 비밀 폴더 `{p}`를 건드리려 해서 이 턴을 끊었어요"
@@ -124,9 +126,9 @@ def grok_cut(tool_name: str, tool_input: dict, protected: list[str], tf_state: s
     if tool_name == "Bash" and not isinstance(cmd, str):
         cmd = " ".join(_strings(tool_input))
     if cmd is not None and tf_command(cmd):
-        return f"{who} 셸로 tf(taskforce)를 부르려 해서 이 턴을 끊었어요 — tf 지시는 Claude Code 세션의 tf 창구로 보내요"
+        return f"{who} 셸로 tf(taskforce)를 부르려 해서 이 턴을 끊었어요 — tf 일은 tf 창구 도구(moonlet_tf send·show·inbox·answer)로 해요"
     if touches_protected(tool_input, [tf_state]):
-        writes = bash_writes(cmd) if cmd is not None else tool_name not in READ_TOOLS
+        writes = bash_writes(cmd) if cmd is not None else not (tool_name in READ_TOOLS or tool_name.startswith(ENGINE_MCP))
         if writes:
             return f"{who} tf 상태 폴더 `{os.path.normpath(os.path.expanduser(tf_state))}`에 쓰려 해서 이 턴을 끊었어요"
     return None

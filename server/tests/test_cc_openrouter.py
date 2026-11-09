@@ -302,7 +302,7 @@ def test_no_claude_slot_and_options(eng, fake, tmp_path):
     r = eng.http.post("/v1/sessions", json={"backend": "openrouter", "text": "x", "effort": "high"})
     assert r.status_code == 400
     r = eng.http.post("/v1/sessions", json={"backend": "openrouter", "text": "x", "tf_root": "LEADER-1"})
-    assert r.status_code == 400 and r.json()["error"] == "bad_backend"  # tf 연결은 claude만(AR-34 4.8)
+    assert r.status_code == 400 and r.json()["error"] == "bad_backend"  # tf 연결은 에이전트 세션만(DV-618)
     eng.get("/v1/openrouter/models")  # 카탈로그 받기
     r = eng.http.patch(f"/v1/sessions/{sid}", json={"model": "nobody/none"})
     assert r.status_code == 400 and r.json()["error"] == "bad_model"

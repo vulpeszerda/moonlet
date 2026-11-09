@@ -12,7 +12,7 @@
   admin.cc/options    model·effort(렌더러 11 이하 — 12는 입력창 모델 칩의 바텀시트). OpenRouter 세션은 모델·시스템 프롬프트
   admin.cc/models     OpenRouter 모델 고르기(b, s=세션 또는 새 세션, m=지금 고른 것, q=찾기) — 기본 · 최근 쓴 5개 · 찾은 것
 backend(AR-34 — 한 턴을 누가 도나)는 엔진 `GET /v1/backends`의 표에 있는 것만 보인다. 레포를 고르는 backend(claude 등)는
-레포 안에서, 모델을 고르는 backend(openrouter)는 레포 목록 맨 위 한 줄(admin.cc/repo?b=…)에서 연다. tf 연결은 claude 세션만.
+레포 안에서, 모델을 고르는 backend(openrouter)는 레포 목록 맨 위 한 줄(admin.cc/repo?b=…)에서 연다. tf 연결은 에이전트 세션 모두(DV-618).
 보관(닫기) = 턴 멈춤 + 상태 closed. 대화 기록은 엔진에 그대로 남고, [다시 시작]하면 같은 Claude Code 세션을 --resume한다.
 대화 링크는 `moonlet://admin.cc/session?s=<id>` — 앱이 그 화면을 연다(글 안 링크·다른 앱에서 연 링크 모두).
 
@@ -166,8 +166,13 @@ def is_chat(s: dict) -> bool:
 
 
 def is_claude(s: dict) -> bool:
-    """모델·노력 칩·tf 연결·[tf에 맡기기]는 Claude Code 세션만(AR-34 4.8)."""
+    """모델·노력 칩은 Claude Code 세션만(AR-34 4.8)."""
     return backend_of(s) == "claude"
+
+
+def is_agent(s: dict) -> bool:
+    """tf 연결·[tf에 맡기기]: 도구를 쓰는 에이전트 세션 모두(DV-618, 집주인 지시 LEADER-614 — 전에는 Claude Code만)."""
+    return backend_of(s) == "claude" or backend_of(s) in AUTO_APPROVE
 
 
 def is_opencode(s: dict) -> bool:
@@ -1939,9 +1944,9 @@ def session_screen(ctx: UiContext) -> dict:
     ask_cards = [ask_card(a, v) for a in asks]
     extra = {}
     v12 = v >= SHEET_RENDERER
-    claude_s, shell_s = is_claude(s), is_shell(s)
-    tf_info = tf_states(ctx, events, links=claude_s)  # tf와 잇는 것은 Claude Code 세션만(AR-34 4.8)
-    tf_sum = tf_session_links(ctx, sid) if claude_s else None
+    claude_s, shell_s, agent_s = is_claude(s), is_shell(s), is_agent(s)
+    tf_info = tf_states(ctx, events, links=agent_s)  # tf와 잇는 것은 에이전트 세션 모두(DV-618 — 전에는 Claude Code만)
+    tf_sum = tf_session_links(ctx, sid) if agent_s else None
     chip = session_chip(tf_sum, sid)
     # 진행 띠는 입력창 바로 위에 떠 있는 버블(dock, 렌더러 18 — LEADER-587·590). 17 이하는 대화 맨 끝, 칩을 쓰는 옛 앱(렌더러 7 이하)은 칩 자리에.
     band = tf_band(tf_sum, tf_board(ctx, tf_sum["node"]) if tf_sum else None, sid, v)
@@ -2002,13 +2007,13 @@ def session_screen(ctx: UiContext) -> dict:
             placeholder="메시지를 대기열에 추가…" if queues else SHELL_HINT if shell_s else "메시지를 적어요",
             attach=None if closed or shell_s else attach_picker(v),
             # OpenRouter 모델은 수백 개라 바텀시트 대신 찾기가 있는 고르기 화면으로
-            tools=None if closed else [button(s.get("model_name") or short_model(s.get("model")),
-                                              navigate("admin.cc/models", b=backend_of(s), s=sid), variant="tonal")]
-            if chat_s or is_opencode(s)
-            else [button(model_chip_label(s), model_sheet(s), variant="tonal"),
-                  # 지금까지 얘기를 tf 지시로(AR-32 4.5) — 확인 카드 없이 바로 보낸다(LEADER-557)
-                  button("tf에 맡기기", call("tf_delegate"), variant="text")] if claude_s
-            else None,
+            tools=None if closed else [
+                *([button(s.get("model_name") or short_model(s.get("model")), navigate("admin.cc/models", b=backend_of(s), s=sid),
+                          variant="tonal")] if chat_s or is_opencode(s)
+                  else [button(model_chip_label(s), model_sheet(s), variant="tonal")] if claude_s else []),
+                # 지금까지 얘기를 tf 지시로(AR-32 4.5) — 확인 카드 없이 바로 보낸다(LEADER-557). 에이전트 세션 모두(DV-618)
+                *([button("tf에 맡기기", call("tf_delegate"), variant="text")] if agent_s else []),
+            ] or None,
             menu=plus_menu(s), stop=stoppable and call("stop") or None,
         )
     else:
@@ -2048,8 +2053,8 @@ def tf_delegate(ctx: UiContext):
     """[tf에 맡기기]: 정해진 메시지 한 통 — Claude가 초안을 쓰고 send 도구로 바로 보낸다(새 장치가 아니라 버튼 하나)."""
     _owner_only(ctx)
     sid = _sid(ctx)
-    if not is_claude(_summary(ctx, sid)):  # 옛 화면의 버튼이 bash에 명령으로 들어가지 않게(AR-34 4.8)
-        raise UiError("tf에 맡기기는 Claude Code 세션에서만 돼요")
+    if not is_agent(_summary(ctx, sid)):  # 옛 화면의 버튼이 bash에 명령으로 들어가지 않게(AR-34 4.8)
+        raise UiError("tf에 맡기기는 에이전트 세션(Claude Code·grok·Codex·OpenCode)에서만 돼요")
     _call(_engine(ctx).send, sid, DELEGATE)
     return None
 

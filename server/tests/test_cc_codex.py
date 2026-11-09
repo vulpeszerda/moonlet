@@ -70,6 +70,21 @@ def test_argv_shape():
     assert not any(x.startswith("developer_instructions=") for x in r)
 
 
+def test_mcp_args_parse_as_toml():
+    """엔진 MCP 서버 둘을 `-c mcp_servers.<이름>.<키>=<값>`으로 — 값이 TOML로 읽히고, 훅 API 값은 이름(env_vars)만 넘긴다(DV-618).
+    도구 기한은 선택지 카드 대기(10분)보다 길다(실측: Codex 기본 60초면 끊긴다)."""
+    import tomllib
+    from moonlet_server.ccengine.runner import MCP_ENV, mcp_servers
+    args = cb.mcp_args(mcp_servers(), MCP_ENV)
+    assert args[::2] == ["-c"] * (len(args) // 2)
+    doc = tomllib.loads("\n".join(a for a in args[1::2]))  # 점 경로 줄들을 그대로 한 TOML로
+    srv = doc["mcp_servers"]
+    assert set(srv) == {"moonlet", "moonlet_tf"} and srv["moonlet_tf"]["args"] == ["-m", "moonlet_server.ccengine.tf_mcp"]
+    assert srv["moonlet"]["env_vars"] == list(MCP_ENV) and "PYTHONPATH" in srv["moonlet"]["env"]
+    assert srv["moonlet"]["tool_timeout_sec"] >= 650
+    assert not any("MOONLET_CC_HOOK_TOKEN=" in a or "Bearer" in a for a in args)
+
+
 def test_unwrap_shell():
     """`/bin/zsh -lc "…"` 안쪽을 꺼낸다(그물이 `tf`를 맨 앞 단어로 보게). 감싸지 않은 것·깨진 것은 그대로."""
     assert cb.unwrap(f"/bin/zsh -lc {shlex.quote('tf send /Leader x')}") == "tf send /Leader x"
@@ -105,7 +120,7 @@ def test_translate_real_wire():
 
 def test_first_turn_worktree_tools_then_resume(ceng, crepo, tmp_path):
     """첫 턴 전에 worktree · 도구 줄(파일 바꿈은 [받기] 경로) · 다음 턴 `exec resume <thread>` · stdin 닫힘 · CLAUDE* 없음
-    · 안내에 워커 글·Codex 안내·스킬 목록(griffin-tf 빠짐)."""
+    · 안내에 워커 글·Codex 안내 · 엔진 MCP는 argv로 · 스킬은 `.agents/skills/`(커밋에 안 섞임, DV-618)."""
     sid = new(ceng, crepo, "#tools 메모 만들어 줘")
     s = ceng.session(sid)["session"]
     assert s["backend"] == "codex" and s["workspace"] == "worktree" and s["branch"] == f"moonlet/{sid}"
@@ -124,8 +139,13 @@ def test_first_turn_worktree_tools_then_resume(ceng, crepo, tmp_path):
         assert Path(c["cwd"]).resolve() == Path(s["worktree_path"]).resolve() and c["stdin_closed"]
         assert not [k for k in c["env"] if k.startswith(("CLAUDE", "ANTHROPIC"))] and c["env"]["MOONLET_CC_SESSION"] == str(sid)
         di = json.loads(next(x for x in c["argv"] if x.startswith("developer_instructions=")).split("=", 1)[1])
-        assert "Codex 세션에서 다른 점" in di and "- `moonlet-files`" in di and "- `griffin-tf`" not in di
+        assert "Codex 세션에서 다른 점" in di and "하지 않는다" not in di
+        assert "mcp_servers.moonlet_tf.command=" + json.dumps(sys.executable) in c["argv"]
     assert [e["data"]["text"] for e in ceng.events(sid) if e["kind"] == "text"][-1] == "Codex 답: 이어서"
+    wt = Path(s["worktree_path"])
+    assert (wt / ".agents/skills/griffin-tf/SKILL.md").is_file() and not (wt / ".grok").exists()
+    import subprocess
+    assert subprocess.run(["git", "-C", str(wt), "status", "--porcelain"], capture_output=True, text=True).stdout == "?? notes.md\n"  # Codex가 만든 것만
     # 처음부터 worktree라 안내는 첫 턴에 한 번, '옮겨 이어서'가 아니라 이 세션의 작업 폴더로(#385)
     notices = [e["data"]["text"] for e in ceng.events(sid) if e["kind"] == "notice"]
     assert notices == [f"Codex 세션은 전용 작업 폴더에서 돌아요: worktree `{s['worktree_path']}`(브랜치 `moonlet/{sid}`)"]
@@ -157,10 +177,13 @@ def test_lost_failed_and_crash(ceng, crepo, tmp_path):
 
 
 def test_options_and_backend_row(ceng, crepo):
-    """model·effort·tf_root 거절 · `/v1/backends` 줄(레포에서 고름 · 동시 자리 씀 · 설명 줄에 빠진 기능)."""
-    for extra, err in (({"model": "o3"}, "bad_option"), ({"effort": "high"}, "bad_option"), ({"tf_root": "LEADER-1"}, "bad_backend")):
+    """model·effort 거절 · tf 지시 잇기는 됨(DV-618) · `/v1/backends` 줄(레포에서 고름 · 동시 자리 씀 · 설명 줄에 빠진 기능)."""
+    for extra, err in (({"model": "o3"}, "bad_option"), ({"effort": "high"}, "bad_option")):
         r = ceng.http.post("/v1/sessions", json={"repo_id": crepo["id"], "text": "x", "backend": "codex", **extra})
         assert r.status_code == 400 and r.json()["error"] == err
+    r = ceng.http.post("/v1/sessions", json={"repo_id": crepo["id"], "text": "x", "backend": "codex", "tf_root": "LEADER-1"})
+    assert r.status_code == 200
+    ceng.wait_idle(r.json()["session"]["id"])
     b = next(x for x in ceng.get("/v1/backends") if x["name"] == "codex")
     assert b["pick"] == "repo" and b["agent"] is True and b["options"] == [] and "note" not in b
 

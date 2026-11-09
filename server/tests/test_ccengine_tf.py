@@ -6,8 +6,10 @@
 
 import json
 import stat
+import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -17,7 +19,7 @@ from moonlet_server.ccengine.tflink import wake_prompt
 
 from moonlet_server.ccengine.config import EngineConfig
 
-from test_ccengine import FAKE, EngineRunner, _on_loop, fake_calls, git_repo, eng, repo  # noqa: F401
+from test_ccengine import FAKE, EngineRunner, _on_loop, _wait_ask, fake_calls, git_repo, eng, repo  # noqa: F401
 
 FAKE_TF = r'''#!{python}
 import json, os, sys
@@ -260,3 +262,72 @@ def test_gate_blocks_shell_tf_send():
     for cmd in ("taskforce human . board", "taskforce human . show UP-1", "ls taskforce"):
         assert not tf_shell_send(cmd)  # 읽기는 막지 않는다
         assert hook.decide({"tool_name": "Bash", "tool_input": {"command": cmd}}, {})[0] == "allow"
+
+
+# ── grok 세션도 같은 창구·선택지(DV-618, 집주인 지시 LEADER-614) ──
+
+@pytest.fixture
+def grok_eng(cfg, tmp_path, monkeypatch):
+    monkeypatch.setenv("MOONLET_FAKE_GROK_LOG", str(tmp_path / "grok.log"))
+    cfg.grok_bin = f"{sys.executable} {Path(__file__).with_name('fake_grok.py')}"
+    r = EngineRunner(cfg)
+    yield r
+    r.stop()
+
+
+def _grok_text(eng, sid) -> str:
+    return [e for e in eng.events(sid) if e["kind"] == "text"][-1]["data"]["text"]
+
+
+def test_grok_session_sends_to_tf_and_asks_choice(grok_eng, tmp_path):
+    """가짜 grok이 진짜 grok처럼 worktree `.grok/config.toml`의 MCP 서버를 띄워 `use_tool`로 부른다:
+    tf send가 창구를 지나 tf에 가고 연결이 남는다 · 선택지 카드가 떠 집주인 답이 돌아온다 · 도구 줄은 claude 이름."""
+    rid = grok_eng.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/g")), "name": "g"})["id"]
+    send = {"title": "grok에서 보냄", "body": "배경 한 줄."}
+    sid = grok_eng.post("/v1/sessions", {"repo_id": rid, "backend": "grok",
+                                         "text": f"#mcp moonlet_tf__send {json.dumps(send, ensure_ascii=False)}"})["session"]["id"]
+    grok_eng.wait_idle(sid)
+    out = json.loads(_grok_text(grok_eng, sid).removeprefix("mcp: "))
+    assert out["ok"] and out["ticket"] == "LEADER-77"
+    (call,) = [c for c in tf_calls(tmp_path) if "send" in c]
+    assert call[1] == f"--via=그리핀 세션 {sid}" and call[-1] == "grok에서 보냄\n\n배경 한 줄."
+    assert [e["data"]["name"] for e in grok_eng.events(sid) if e["kind"] == "tool"] == ["mcp__moonlet_tf__send"]
+    (link,) = grok_eng.get("/v1/tf/links")
+    assert (link["session_id"], link["root"]) == (sid, "LEADER-77")
+    choice = {"question": "무엇을 고를까요?", "options": ["사과", "배"]}
+    grok_eng.post(f"/v1/sessions/{sid}/messages", {"text": f"#mcp moonlet__ask_choice {json.dumps(choice, ensure_ascii=False)}"})
+    ask = _wait_ask(grok_eng, sid)
+    assert ask["kind"] == "choice" and ask["payload"]["choices"] == ["사과", "배"]
+    grok_eng.post(f"/v1/asks/{ask['id']}", {"choice": "배"})
+    grok_eng.wait_idle(sid)
+    assert _grok_text(grok_eng, sid) == "mcp: 배"
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("backend", ["grok", "codex", "opencode"])
+def test_live_agent_sends_to_tf_and_asks_choice(cfg, tmp_path, backend):
+    """진짜 CLI(이 맥)로: 세션이 엔진 MCP의 tf send를 불러 (가짜) tf에 가고, 선택지 카드를 띄워 고른 답을 받는다(DV-618).
+    tf는 이 시험의 가짜 CLI라 운영 tf에 티켓이 생기지 않는다. 빈 시험 레포만 모델 회사로 간다."""
+    real = EngineConfig()
+    cfg.grok_bin, cfg.codex_bin, cfg.opencode_bin = real.grok_bin, real.codex_bin, real.opencode_bin
+    cfg.openrouter_key_file = real.openrouter_key_file
+    eng = EngineRunner(cfg)
+    try:
+        rid = eng.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/demo")), "name": "demo"})["id"]
+        prompt = ("두 가지를 차례로 해라. 1) tf 창구 send 도구로 title '시험 지시', body '시험 본문 한 줄.'을 보내라. "
+                  "2) 선택지 도구(ask_choice)로 질문 '과일?', 선택지 ['사과','배']를 내고, 고른 답을 그대로 한 단어로 답해라.")
+        sid = eng.post("/v1/sessions", {"repo_id": rid, "backend": backend, "text": prompt})["session"]["id"]
+        ask = eng.wait(lambda: eng.session(sid)["asks"] or eng.session(sid)["session"]["status"] == "idle", timeout=240, what="질문")
+        print("tools:", [e["data"].get("name") for e in eng.events(sid) if e["kind"] == "tool"])
+        assert isinstance(ask, list), [e for e in eng.events(sid) if e["kind"] in ("text", "turn_end", "notice")]
+        eng.post(f"/v1/asks/{ask[0]['id']}", {"choice": "배"})
+        eng.wait_idle(sid, timeout=240)
+        ev = eng.events(sid)
+        print("텍스트:", [e["data"]["text"] for e in ev if e["kind"] == "text"][-1:])
+        assert [c for c in tf_calls(tmp_path) if "send" in c], "tf send가 가짜 tf에 닿지 않았다"
+        assert [e for e in ev if e["kind"] == "tf_ticket"]
+        assert "배" in [e["data"]["text"] for e in ev if e["kind"] == "text"][-1]
+        assert subprocess.run(["git", "-C", eng.session(sid)["session"]["worktree_path"], "status", "--porcelain"],
+                              capture_output=True, text=True).stdout == ""
+    finally:
+        eng.stop()

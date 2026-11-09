@@ -87,6 +87,13 @@ def test_argv_and_config_shape(tmp_path):
     assert p["external_directory"] == {"*": "ask", "/up/1/**": "allow", secrets: "deny", f"{secrets}/**": "deny"}
     assert list(p["external_directory"])[0] == "*"  # 뒤 규칙이 이긴다 — 넓은 것이 맨 앞
     assert p["read"] == {"*": "allow", secrets: "deny", f"{secrets}/**": "deny"}
+    assert "mcp" not in c
+    # 엔진 MCP 서버 둘(DV-618): 훅 API 값은 {env:이름}만 · 기한은 선택지 카드 대기(10분)보다 길게(ms)
+    from moonlet_server.ccengine.runner import MCP_ENV, mcp_servers
+    m = ob.build_config(Path("/k"), tmp_path / "rules.md", [], [], ob.mcp_config(mcp_servers(), MCP_ENV))["mcp"]
+    assert set(m) == {"moonlet", "moonlet_tf"} and m["moonlet_tf"]["command"][1:] == ["-m", "moonlet_server.ccengine.tf_mcp"]
+    assert m["moonlet"]["type"] == "local" and m["moonlet"]["timeout"] >= 650_000
+    assert m["moonlet"]["environment"]["MOONLET_CC_HOOK_TOKEN"] == "{env:MOONLET_CC_HOOK_TOKEN}"
 
 
 def test_events_map_to_claude_names():
@@ -108,13 +115,16 @@ def test_events_map_to_claude_names():
     assert ob.events({"type": "text", "part": {"text": "\n\n"}}) == []
     assert ob.events({"type": "text", "part": {"text": " 답 \n"}}) == [("text", {"text": "답"})]
     assert ob.events({"type": "step_start", "part": {}}) == []
+    # 엔진 MCP 도구는 `서버_도구`로 온다(opencode 실측, DV-618) → claude 이름, 입력 키는 도구 것 그대로
+    assert ob.tool_call({"tool": "moonlet_tf_send", "state": {"input": {"title": "t"}}})[:2] == ("mcp__moonlet_tf__send", {"title": "t"})
+    assert ob.tool_call({"tool": "moonlet_ask_choice", "state": {"input": {}}})[0] == "mcp__moonlet__ask_choice"
 
 
 # ── 가짜 opencode로 엔진 끝에서 끝까지 ──
 
 def test_first_turn_worktree_then_resume_by_session_id(oeng, orepo, tmp_path):
     """세션 첫 턴 전에 worktree · PWD·cwd = worktree · 첫 턴 --session 없이 → 받은 sessionID로 다음 턴 이어 하기
-    · stdin 닫힘 · CLAUDE*·ANTHROPIC* 없음 · XDG는 엔진 데이터 폴더 · 규칙 파일에 워커 안내·OpenCode 안내·스킬 목록
+    · stdin 닫힘 · CLAUDE*·ANTHROPIC* 없음 · XDG는 엔진 데이터 폴더 · 규칙 파일에 워커 안내·OpenCode 안내 · 엔진 MCP·스킬
     · 도구 줄(claude 이름)·[받기] 경로·할 일 · 턴 끝 비용·토큰·컨텍스트 창(OpenRouter 목록에서)."""
     sid = new(oeng, orepo, "#tools 읽어 줘")
     s = oeng.session(sid)["session"]
@@ -142,9 +152,14 @@ def test_first_turn_worktree_then_resume_by_session_id(oeng, orepo, tmp_path):
         assert c["env"]["MOONLET_CC_SESSION"] == str(sid) and c["env"]["XDG_DATA_HOME"] == str(data / "opencode/data")
         assert c["argv"][c["argv"].index("-m") + 1] == "openrouter/deepseek/deepseek-chat"
         rules = Path(c["config"]["instructions"][0]).read_text()
-        assert "그리핀" in rules and "OpenCode 세션에서 다른 점" in rules and "- `moonlet-files`" in rules and "- `griffin-tf`" not in rules
+        assert "그리핀" in rules and "OpenCode 세션에서 다른 점" in rules and "하지 않는다" not in rules
         assert f"{oeng.engine.uploads_dir(sid)}/**" in c["config"]["permission"]["external_directory"]
+        assert set(c["config"]["mcp"]) == {"moonlet", "moonlet_tf"}
     assert second["prompt"] == "이어서"
+    # 스킬은 엔진 몫 설정 폴더에(레포 밖) — worktree는 깨끗하다(DV-618)
+    assert (data / "opencode/config/opencode/skills/griffin-tf/SKILL.md").is_file()
+    import subprocess
+    assert subprocess.run(["git", "-C", wt, "status", "--porcelain"], capture_output=True, text=True).stdout == ""
     summary = oeng.session(sid)["session"]
     assert summary["model_name"] == "deepseek-chat" and summary["tokens"] == 300 and summary["cost_usd"] == pytest.approx(0.003)
 
@@ -177,11 +192,12 @@ def test_lost_session_retries_fresh_and_errors(oeng, orepo, tmp_path):
 
 
 def test_model_options_tf_and_stop(oeng, orepo, tmp_path):
-    """모델은 OpenRouter 목록 안에서만(오타 400) · 고르면 다음 턴 -m · effort·tf 거절 · 중지는 turn_end 없이 · /v1/backends 칸."""
+    """모델은 OpenRouter 목록 안에서만(오타 400) · 고르면 다음 턴 -m · effort 거절 · tf 지시 잇기는 됨(DV-618) · 중지는 turn_end 없이 · /v1/backends 칸."""
     r = oeng.http.post("/v1/sessions", json={"repo_id": orepo["id"], "text": "x", "backend": "opencode", "effort": "high"})
     assert r.status_code == 400 and r.json()["error"] == "bad_option"
     r = oeng.http.post("/v1/sessions", json={"repo_id": orepo["id"], "text": "x", "backend": "opencode", "tf_root": "LEADER-1"})
-    assert r.status_code == 400 and r.json()["error"] == "bad_backend"
+    assert r.status_code == 200
+    oeng.wait_idle(r.json()["session"]["id"])
     sid = new(oeng, orepo, "처음", model="qwen/qwen3-coder")
     assert calls(tmp_path)[-1]["argv"][calls(tmp_path)[-1]["argv"].index("-m") + 1] == "openrouter/qwen/qwen3-coder"
     assert oeng.http.patch(f"/v1/sessions/{sid}", json={"model": "no/such"}).status_code == 400

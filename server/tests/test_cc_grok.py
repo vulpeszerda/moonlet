@@ -65,7 +65,7 @@ def ends(geng, sid):
 def test_argv_shape():
     """#1: `--single=` 붙인 꼴 · 출력 형식 · 자동 승인 · 모델·규칙·이어 하기는 있을 때만."""
     assert gb.build_argv("grok", "-n 안녕", "", None) == [
-        "grok", "--single=-n 안녕", "--output-format", "streaming-messages-json", "--always-approve"]
+        "grok", "--single=-n 안녕", "--output-format", "streaming-messages-json", "--always-approve", "--trust"]
     argv = gb.build_argv("/x/grok", "p", "규칙", "u-1", model="grok-4")
     assert argv[-6:] == ["--model", "grok-4", "--rules", "규칙", "--resume", "u-1"]
 
@@ -80,6 +80,23 @@ def test_tool_name_normalization():
         assert name == want and msg["message"]["content"][0]["name"] == want
         assert inp == ({"file_path": "a"} if raw == "read_file" else {"target_file": "a"})
     assert gb.normalize({"type": "user"}) == []
+    # MCP 도구는 `use_tool`로 온다(진짜 grok 1.0.50 실측, DV-618) → claude 이름과 그 도구의 입력
+    msg = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "use_tool",
+                                                         "input": {"tool_name": "moonlet_tf__send", "tool_input": {"title": "t"}}}]}}
+    assert gb.normalize(msg) == [("mcp__moonlet_tf__send", {"title": "t"})]
+    msg = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "use_tool", "input": {"file": "/tmp/x.json"}}]}}
+    assert gb.normalize(msg) == [("use_tool", {"file": "/tmp/x.json"})]  # 파일로 부른 꼴은 그대로(그물은 입력 글 전체를 본다)
+
+
+def test_mcp_toml_passes_env_names_only():
+    """설정 파일에는 훅 토큰 값이 아니라 `${이름}`만 — grok이 띄울 때 제 env에서 채운다. TOML로 읽힌다."""
+    import tomllib
+    from moonlet_server.ccengine.runner import MCP_ENV, mcp_servers
+    doc = tomllib.loads(gb.mcp_toml(mcp_servers(), MCP_ENV))["mcp_servers"]
+    assert set(doc) == {"moonlet", "moonlet_tf"}
+    assert doc["moonlet_tf"]["args"] == ["-m", "moonlet_server.ccengine.tf_mcp"] and doc["moonlet"]["command"] == sys.executable
+    assert doc["moonlet"]["env"]["MOONLET_CC_HOOK_TOKEN"] == "${MOONLET_CC_HOOK_TOKEN}" and doc["moonlet"]["tool_timeout_sec"] >= 650
+    assert "PYTHONPATH" in doc["moonlet"]["env"]
 
 
 def test_resume_lost_needs_404():
@@ -90,29 +107,29 @@ def test_resume_lost_needs_404():
     assert not gb.resume_lost("404 Not Found")
 
 
-def test_skill_catalog(tmp_path):
-    """#8: SKILL.md 앞머리의 name·description · 이름순 · 같은 이름은 먼저 나온 폴더 · 뺄 스킬 · 없으면 빈 글 · 정해진 머리글."""
-    def skill(root, folder, name, desc):
+def test_link_skills(tmp_path):
+    """#8(DV-618): 스킬 폴더에 symlink · 같은 이름(앞머리 name)은 먼저 나온 폴더 · 레포의 진짜 폴더는 둔다 · 대상이 사라진 링크는 지운다."""
+    def skill(root, folder, name):
         d = root / "skills" / folder
         d.mkdir(parents=True)
-        (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {desc}\n---\n본문\n")
-    a, b = tmp_path / "a", tmp_path / "b"
-    skill(a, "zeta", "zeta", "제타")
-    skill(a, "alpha", "alpha", "알파")
-    skill(a, "tf", "griffin-tf", "tf 도구")
-    skill(b, "alpha2", "alpha", "덮이면 안 됨")
-    skill(b, "beta", "beta", "베타")
+        (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: 설명\n---\n본문\n")
+        return d
+    a, b, dest = tmp_path / "a", tmp_path / "b", tmp_path / "dest"
+    skill(a, "alpha", "alpha")
+    gone = skill(a, "gone", "gone")
+    skill(b, "alpha2", "alpha")  # 같은 name — 덮이면 안 됨
+    skill(b, "beta", "beta")
     (a / "skills" / "nofile").mkdir()
-    out = worker.skill_catalog([str(a), str(b), str(tmp_path / "없음")], frozenset({"griffin-tf"}))
-    assert out.startswith(worker.SKILL_HEAD)
-    names = [ln.split("`")[1] for ln in out.splitlines() if ln.startswith("- `")]
-    assert names == ["alpha", "zeta", "beta"] and "덮이면 안 됨" not in out and "griffin-tf" not in out
-    assert f"SKILL.md: `{(a / 'skills/alpha/SKILL.md').resolve()}`" in out
-    assert worker.skill_catalog([str(tmp_path / "없음")]) == ""
-    # 실제 그리핀 스킬: griffin-tf만 빠지고 다섯이 들어간다
-    real = worker.skill_catalog(worker.plugin_dirs(tmp_path / "worker"), gb.SKIP_SKILLS)
-    assert [ln.split("`")[1] for ln in real.splitlines() if ln.startswith("- `")] == [
-        "moonlet-files", "moonlet-rename", "moonlet-schedule", "moonlet-sessions", "moonlet-spawn"]
+    (dest / "beta").mkdir(parents=True)  # 레포에 이미 있는 같은 이름
+    assert worker.link_skills([str(a), str(b), str(tmp_path / "없음")], dest) == ["alpha", "gone"]
+    assert (dest / "alpha").resolve() == (a / "skills/alpha").resolve() and not (dest / "beta").is_symlink()
+    import shutil
+    shutil.rmtree(gone)
+    assert worker.link_skills([str(a), str(b)], dest) == ["alpha"] and not (dest / "gone").is_symlink()
+    # 실제 그리핀 스킬 여섯 — griffin-tf도 들어간다(전에는 grok에서 뺐다)
+    real = tmp_path / "real"
+    assert worker.link_skills(worker.plugin_dirs(tmp_path / "worker"), real) == [
+        "griffin-tf", "moonlet-files", "moonlet-rename", "moonlet-schedule", "moonlet-sessions", "moonlet-spawn"]
 
 
 def test_tf_command_and_grok_cut():
@@ -132,13 +149,16 @@ def test_tf_command_and_grok_cut():
     assert grok_cut("Read", {"file_path": f"{state}/db.sqlite"}, prot, state) is None
     assert grok_cut("Bash", {"command": f"ls {state}"}, prot, state) is None
     assert grok_cut("Bash", {"command": "uv run pytest"}, prot, state) is None
+    # 엔진 MCP 도구는 글에 tf 상태 폴더 경로가 있어도 쓰기로 보지 않는다(일은 엔진이 한다) — 비밀 폴더는 그대로 끊는다(DV-618)
+    assert grok_cut("mcp__moonlet_tf__send", {"title": "t", "body": f"{state} 폴더 얘기"}, prot, state) is None
+    assert "비밀 폴더" in grok_cut("mcp__moonlet_tf__send", {"body": f"{HOME}/srv/moonlet/secrets/a"}, prot, state)
 
 
 # ── 가짜 grok으로 엔진 끝에서 끝까지 ──
 
 def test_first_turn_makes_worktree_then_resumes_by_uuid(geng, grepo, tmp_path):
     """#2·#5·#6·#9: 세션 첫 턴 전에 worktree가 생기고 cwd는 바뀌지 않음 · 첫 턴 UUID 없이 → init UUID로 다음 턴 `--resume`
-    · stdin 닫힘 · CLAUDE*·ANTHROPIC* 없음 · 규칙에 워커 안내·grok 안내·스킬 목록(griffin-tf 빠짐)."""
+    · stdin 닫힘 · CLAUDE*·ANTHROPIC* 없음 · 규칙에 워커 안내·grok 안내 · worktree에 MCP 설정·스킬(커밋에 안 섞임, DV-618)."""
     sid = new(geng, grepo, "#tools 읽어 줘")
     s = geng.session(sid)["session"]
     assert s["backend"] == "grok" and s["workspace"] == "worktree" and s["branch"] == f"moonlet/{sid}"
@@ -158,8 +178,15 @@ def test_first_turn_makes_worktree_then_resumes_by_uuid(geng, grepo, tmp_path):
         assert not [k for k in c["env"] if k.startswith(("CLAUDE", "ANTHROPIC"))]
         assert c["env"]["MOONLET_CC_SESSION"] == str(sid) and "--always-approve" in c["argv"]
         rules = c["argv"][c["argv"].index("--rules") + 1]
-        assert "그리핀" in rules and "grok 세션에서 다른 점" in rules and "- `moonlet-files`" in rules and "- `griffin-tf`" not in rules
+        assert "그리핀" in rules and "grok 세션에서 다른 점" in rules and "use_tool" in rules and "하지 않는다" not in rules
+        assert "--trust" in c["argv"]
     assert second["prompt"] == "이어서"
+    wt = Path(s["worktree_path"])
+    conf = (wt / ".grok/config.toml").read_text()
+    assert "[mcp_servers.moonlet_tf]" in conf and "${MOONLET_CC_HOOK_TOKEN}" in conf and geng.engine.hook_token not in conf
+    assert (wt / ".grok/skills/griffin-tf/SKILL.md").is_file()
+    import subprocess
+    assert subprocess.run(["git", "-C", str(wt), "status", "--porcelain"], capture_output=True, text=True).stdout == ""
     assert [e["data"]["text"] for e in geng.events(sid) if e["kind"] == "text"][-1] == "grok 답: 이어서"
 
 
@@ -227,19 +254,20 @@ def test_lingering_process_after_result_is_answered_then_ended(geng, grepo, monk
 
 
 def test_options_tf_and_stop(geng, grepo, tmp_path):
-    """#9: model·effort 거절 · tf 연결 대상 아님(tf_root·훅 tf 창구) · 중지는 프로세스를 끝내고 turn_end를 남기지 않는다 · 글자 조각은 live로."""
+    """#9: model·effort 거절 · tf 연결 대상(tf_root·훅 tf 창구 — DV-618로 열림) · 중지는 프로세스를 끝내고 turn_end를 남기지 않는다 · 글자 조각은 live로."""
     for extra in ({"model": "grok-4"}, {"effort": "high"}):
         r = geng.http.post("/v1/sessions", json={"repo_id": grepo["id"], "text": "x", "backend": "grok", **extra})
         assert r.status_code == 400 and r.json()["error"] == "bad_option"
     r = geng.http.post("/v1/sessions", json={"repo_id": grepo["id"], "text": "x", "backend": "grok", "tf_root": "LEADER-1"})
-    assert r.status_code == 400 and r.json()["error"] == "bad_backend"
+    assert r.status_code == 200
+    geng.wait_idle(r.json()["session"]["id"])
     sid = geng.post("/v1/sessions", {"repo_id": grepo["id"], "text": "#slow", "backend": "grok"})["session"]["id"]
     live = geng.wait(lambda: (geng.session(sid).get("live") or {}).get("text"), what="글자 조각")
     assert live.startswith("천")
     turn = geng.engine.turns[sid]
     out = geng.http.post("/v1/hook/tf", json={"session": sid, "turn": turn.id, "op": "inbox", "args": {}},
                          headers={"Authorization": f"Bearer {geng.engine.hook_token}"}).json()
-    assert out["ok"] is False and "Claude Code" in out["error"]
+    assert "에이전트 세션" not in str(out.get("error"))  # 창구 문을 지났다(이 시험엔 tf 노드가 없어 그 다음에 실패할 수 있다)
     assert geng.http.patch(f"/v1/sessions/{sid}", json={"effort": "high"}).status_code == 400
     geng.post(f"/v1/sessions/{sid}/stop")
     geng.wait_idle(sid, timeout=10)

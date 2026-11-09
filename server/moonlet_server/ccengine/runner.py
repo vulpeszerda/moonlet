@@ -76,6 +76,15 @@ FILE_MAX = 50 * 1024 * 1024  # 받는 파일 한 개(설계 5.1)
 UPLOAD_NOTE = "(Moonlet 안내) 집주인이 Moonlet 앱에서 파일을 올렸다. 아래 절대 경로에서 읽어라:"
 _STDOUT_LIMIT = 10 * 1024 * 1024
 TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer"))
+# 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
+MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
+
+
+def mcp_servers() -> dict[str, dict]:
+    """엔진 MCP 서버 둘: 승인·선택지(`moonlet`)와 tf 창구(`moonlet_tf`). claude는 `--mcp-config` 파일로,
+    grok·Codex·OpenCode는 각자 설정 꼴로 받는다(DV-618 — 모든 에이전트 세션이 같은 도구를 쓴다)."""
+    return {name: {"command": sys.executable, "args": ["-m", f"moonlet_server.ccengine.{mod}"], "env": {"PYTHONPATH": str(SERVER_DIR)}}
+            for name, mod in (("moonlet", "permission_mcp"), ("moonlet_tf", "tf_mcp"))}
 
 
 class EngineError(Exception):
@@ -185,17 +194,10 @@ class Engine:
                 {"type": "command", "command": f"PYTHONPATH={pp} {py} -m moonlet_server.ccengine.hook", "timeout": 660},
             ]}]},
         }
-        mcp = {"mcpServers": {"moonlet": {
-            "command": sys.executable, "args": ["-m", "moonlet_server.ccengine.permission_mcp"],
-            "env": {"PYTHONPATH": str(SERVER_DIR)},
-        }}}
+        servers = mcp_servers()
         self.settings_file.write_text(json.dumps(settings, ensure_ascii=False, indent=1))
-        self.mcp_file.write_text(json.dumps(mcp, ensure_ascii=False, indent=1))
-        tf_mcp = {"mcpServers": {"moonlet_tf": {
-            "command": sys.executable, "args": ["-m", "moonlet_server.ccengine.tf_mcp"],
-            "env": {"PYTHONPATH": str(SERVER_DIR)},
-        }}}
-        self.tf_mcp_file.write_text(json.dumps(tf_mcp, ensure_ascii=False, indent=1))
+        self.mcp_file.write_text(json.dumps({"mcpServers": {"moonlet": servers["moonlet"]}}, ensure_ascii=False, indent=1))
+        self.tf_mcp_file.write_text(json.dumps({"mcpServers": {"moonlet_tf": servers["moonlet_tf"]}}, ensure_ascii=False, indent=1))
         for sid in self.store.recover():
             self.emit(sid, None, "notice", {"text": "엔진이 다시 시작돼 이 턴이 끊겼어요. 다음 메시지를 보내면 이어서 해요."})
         self.loop = asyncio.get_running_loop()
@@ -308,7 +310,7 @@ class Engine:
                        system_prompt: str | None = None) -> dict:
         """files: stage()가 돌려준 맡긴 파일 id — 글 없이 파일만으로도 시작한다(DV-432).
         tf_root: tf 티켓에서 '이어 얘기하기'로 열 때 그 지시를 이 세션에 잇는다(AR-32 4.6, origin='continue').
-        backend: 한 턴을 누가 도나(AR-34). tf 연결은 claude만(AR-34 4.8)."""
+        backend: 한 턴을 누가 도나(AR-34). tf 연결은 에이전트 세션 모두(DV-618 — 전에는 claude만, AR-34 4.8)."""
         b = BACKENDS.get(backend)
         if b is None:
             raise EngineError("bad_backend", f"backend는 {'·'.join(BACKENDS)} 중 하나예요", 400)
@@ -323,8 +325,8 @@ class Engine:
         model = b.check(self, {"model": model, "effort": effort})["model"]
         if tf_root and not TICKET.match(tf_root):
             raise EngineError("bad_ticket", "tf 티켓 번호가 아니에요", 400)
-        if tf_root and b.name != "claude":
-            raise EngineError("bad_backend", "tf 지시는 Claude Code 세션에만 이을 수 있어요", 400)
+        if tf_root and not b.agent:
+            raise EngineError("bad_backend", "tf 지시는 에이전트 세션(Claude Code·grok·Codex·OpenCode)에만 이을 수 있어요", 400)
         if not text.strip() and not files:
             raise EngineError("empty", "메시지를 적어 주세요", 400)
         for f in files or []:
