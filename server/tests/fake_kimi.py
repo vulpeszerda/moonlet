@@ -4,7 +4,9 @@
 진짜 2.5.2 `kimi -p … --output-format stream-json`처럼 줄마다 OpenAI 채팅 꼴 메시지를 낸다(`PromptJsonWriter` 코드에서 옮김):
 첫 줄 `system.version` → 도구 부르기 줄(`assistant` + tool_calls) 바로 뒤 그 결과(`tool`) → 마지막 글 → 끝나면 `session.resume_hint`.
 부를 때마다 argv·env·cwd·stdin이 닫혔는지를 `MOONLET_FAKE_KIMI_LOG`(JSON 줄)에 남긴다. 시나리오는 프롬프트 낱말로:
-  #tools #secret #tfshell #lost #crash #occupied #slow
+  #tools #secret #tfshell #lost #crash #occupied #slow #nowire #badwire
+대화 기록(DV-661): `MOONLET_FAKE_KIMI_HOME/sessions/wd_fake/<세션 id>/agents/main/wire.jsonl`에 턴마다 진짜 2.5.2 꼴 줄을 덧붙인다
+(`turn.prompt` → 호출마다 `usage.record` + `token_counting.measured` → `token_counting.turn_recorded`). 컨텍스트는 턴마다 1000씩 는다.
   #mcp <서버__도구> <JSON 인자> — 진짜 kimi처럼 cwd의 `.kimi-code/mcp.json`에서 그 MCP 서버를 띄워(env는 제 것을 물려줌) 부르고 "mcp: …"로 답한다.
 """
 
@@ -38,6 +40,32 @@ def call_mcp(qualified: str, arguments: dict) -> str:
                          capture_output=True, text=True, env={**os.environ, **conf.get("env", {})}, timeout=700)
     res = [json.loads(ln) for ln in out.stdout.splitlines() if ln.strip()][-1]["result"]
     return ("오류 " if res.get("isError") else "") + res["content"][0]["text"]
+
+
+def record_wire(sid: str, model: str | None, last: str) -> None:
+    if "#nowire" in last or not os.environ.get("MOONLET_FAKE_KIMI_HOME"):
+        return
+    d = os.path.join(os.environ["MOONLET_FAKE_KIMI_HOME"], "sessions", "wd_fake", sid, "agents", "main")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, "wire.jsonl")
+    if "#badwire" in last:
+        with open(path, "a") as f:
+            f.write('{"type":"turn.prompt"}\n깨진 줄\n{"type":"token_counting.turn_recorded","tokens":"많이"}\n')
+        return
+    turns = sum(1 for ln in open(path) if '"turn.prompt"' in ln) if os.path.exists(path) else 0
+    tokens = 14000 + 1000 * turns
+    model = model or "kimi-code/kimi-for-coding"
+    rows = [{"type": "turn.prompt", "agentId": "main"},
+            {"type": "usage.record", "agentId": "main", "model": model, "usageScope": "turn",
+             "usage": {"inputOther": 1500, "output": 20, "inputCacheRead": 12000, "inputCacheCreation": 0}},
+            {"type": "token_counting.measured", "agentId": "main", "tokens": tokens - 500},
+            {"type": "usage.record", "agentId": "main", "model": model, "usageScope": "turn",
+             "usage": {"inputOther": 400, "output": 28, "inputCacheRead": 13000, "inputCacheCreation": 100}},
+            {"type": "token_counting.measured", "agentId": "main", "tokens": tokens},
+            {"type": "turn.ended", "agentId": "main"},
+            {"type": "token_counting.turn_recorded", "agentId": "main", "turnId": turns, "tokens": tokens}]
+    with open(path, "a") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in rows))
 
 
 def main() -> int:
@@ -85,6 +113,7 @@ def main() -> int:
         emit({"role": "assistant", "content": f"mcp: {call_mcp(qualified, json.loads(raw))}"})
     else:
         emit({"role": "assistant", "content": f"kimi 답: {last[:40]}"})
+    record_wire(sid, argv[argv.index("-m") + 1] if "-m" in argv else None, last)
     emit({"role": "meta", "type": "session.resume_hint", "session_id": sid, "command": f"kimi -r {sid}",
           "content": f"To resume this session: kimi -r {sid}"})
     return 0

@@ -177,6 +177,10 @@ class GrokBackend:
         """CLI 출력 한 줄 → claude stream-json 꼴 줄들. grok은 이미 그 꼴이다."""
         return [msg]
 
+    def end_info(self, engine, state: dict) -> dict:
+        """턴 끝(turn_end)에 덧붙일 칸(컨텍스트·토큰 — 와이어 밖에서 읽는 CLI만, Kimi Code). 기본은 없음."""
+        return {}
+
     def lost(self, stderr: str) -> bool:
         return resume_lost(stderr)
 
@@ -351,7 +355,10 @@ class GrokBackend:
             return "lost"
         if result is None:
             result = {"status": "error", "error": err[-300:] or f"{self.who[0]} 코드 {code}로 끝났어요"}
-        elif result.get("status") == "ok" and not got_text and not result.get("result"):
-            engine.emit(sid, turn.id, "notice", {"text": f"{self.who[0]} 빈 답을 보냈어요"})
+        else:
+            with contextlib.suppress(Exception):  # 프로세스가 끝난 뒤에 읽는다(kimi는 기록을 끝날 때 마저 쓴다). 못 읽으면 표시만 빠진다(DV-661)
+                result = {**result, **await asyncio.to_thread(self.end_info, engine, state)}
+            if result.get("status") == "ok" and not got_text and not result.get("result"):
+                engine.emit(sid, turn.id, "notice", {"text": f"{self.who[0]} 빈 답을 보냈어요"})
         engine._end(turn, result)
         return "done"
