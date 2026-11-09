@@ -35,9 +35,11 @@ class _Server(uvicorn.Server):
 
 
 class EngineRunner:
-    def __init__(self, cfg: EngineConfig):
+    def __init__(self, cfg: EngineConfig, port: int = 0):
+        """port: 0이면 빈 포트. 엔진만 재시작하는 시험은 같은 포트로 다시 띄운다(LEADER-636)."""
         sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", port))
         cfg.port = sock.getsockname()[1]
         self.cfg = cfg
         self.server = _Server(uvicorn.Config(create_engine_app(cfg, TOKEN, HOOK), log_config=None, timeout_graceful_shutdown=2))

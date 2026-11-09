@@ -95,6 +95,10 @@ def _call(fn, *args, **kw):
         raise UiError(e.detail) from None
 
 
+RECONNECT_REFRESH = 3  # 엔진에 못 닿는 동안 앱이 화면을 다시 받는 간격(초) — 엔진이 뜨면 갱신 알림 없이도 이어지게(LEADER-636)
+SEEN_MAX = 20  # 엔진이 잠깐 꺼진 동안에도 그대로 보여 줄 대화 수(서버 메모리에만, 재시작하면 비워짐)
+
+
 def engine_off(title: str, topics: list[str]) -> dict:
     return screen(
         title,
@@ -102,7 +106,37 @@ def engine_off(title: str, topics: list[str]) -> dict:
         text("이 맥에서 Claude Code를 띄우는 세션 엔진이 아직 설치되지 않았거나 멈춰 있어요. "
              "엔진이 다시 뜨면 이 화면이 저절로 이어져요.", style="body_small", color="text_muted"),
         topics=topics,
+        refresh=RECONNECT_REFRESH,
     )
+
+
+def _remember(ctx: UiContext, sid: int, data: dict) -> None:
+    """대화 화면을 그린 엔진 값(info·events·입력창 칩 tools)을 기억한다 — 엔진이 재시작되는 몇 초 동안 화면을 비우지 않으려고(LEADER-636)."""
+    seen = getattr(ctx.app.state, "cc_seen", None)
+    if seen is None:
+        seen = ctx.app.state.cc_seen = {}
+    seen.pop(sid, None)
+    seen[sid] = data
+    while len(seen) > SEEN_MAX:
+        seen.pop(next(iter(seen)))
+
+
+def _recall(ctx: UiContext, sid: int) -> dict | None:
+    return (getattr(ctx.app.state, "cc_seen", None) or {}).get(sid)
+
+
+RECONNECTING = "세션 엔진에 다시 연결하는 중이에요. 보던 대화는 그대로 두고, 연결되면 놓친 내용을 채워요."
+OFFLINE_LIVE = "연결 복구 중 — 이 턴이 이어졌는지는 연결되면 보여요"
+
+
+def reconnecting_line() -> dict:
+    """엔진에 못 닿을 때의 안내 줄. 엔진이 다시 떠서 턴이 끊겼으면 그건 '끊김' 상태와 엔진 안내 줄이 따로 알린다."""
+    return row(icon("refresh", color="text_muted"), text(RECONNECTING, style="body_small", weight=1), spacing="sm", align="center")
+
+
+def offline_live(live: dict | None) -> dict | None:
+    """못 닿는 동안의 지금 턴: 마지막에 보인 글·작업 목록은 두고, 움직이는 점·[멈추기] 대신 멈춘 '연결 복구 중' 줄."""
+    return live and {"text": live.get("text"), "todos": live.get("todos"), "status": OFFLINE_LIVE, "offline": True}
 
 
 def _sid(ctx: UiContext) -> int:
@@ -1183,10 +1217,11 @@ def live_card(live: dict | None, stoppable: bool = False, spans: bool = False, r
     if not live:
         return None
     answered = bool(live.get("answered"))
+    label, tone = ("연결 복구 중", "idle") if live.get("offline") else ("답 끝", "idle") if answered else ("실행 중", "live")
     return card(
         live.get("text") and _answer(live["text"], spans, rich),
         *todo_nodes(live.get("todos") or []),
-        row(status("답 끝" if answered else "실행 중", "idle" if answered else "live", style="dot_text"),
+        row(status(label, tone, style="dot_text"),
             text(live.get("status") or "", style="label_small", color="text_muted", weight=1),
             stoppable and STOP, spacing="sm", align="center"),
         *job_rows(live),
@@ -1211,7 +1246,8 @@ def live_now(live: dict | None) -> list[dict]:
     답 끝(AR-35)이면 움직이는 점 대신 멈춘 상태 줄 + 작업 줄."""
     if not live:
         return []
-    now = (status(live.get("status") or "답 끝", "idle", style="dot_text") if live.get("answered")
+    now = (status(live["status"], "idle", style="dot_text") if live.get("offline")  # 회색 — 빨강은 엔진이 알린 '끊김'
+           else status(live.get("status") or "답 끝", "idle", style="dot_text") if live.get("answered")
            else status(live.get("status") or "생각하는 중…", "live", style="working"))
     return [n for n in (
         live.get("text") and _answer(live["text"], True, True),
@@ -2218,24 +2254,32 @@ def session_screen(ctx: UiContext) -> dict:
         pages = max(1, min(int(ctx.params.get("pages", "1")), MAX_PAGES))
     except ValueError:
         pages = 1
+    offline = False
     try:
         info = _engine(ctx).session(sid)
         events = _engine(ctx).events(sid, PAGE * pages)
+        _remember(ctx, sid, seen := {"info": info, "events": events})
     except EngineOff:
-        return engine_off("세션", topics)
+        # 엔진이 재시작되는 사이(앱 서버는 살아 있음)에 받은 갱신이 대화를 '꺼져 있어요'로 통째로 바꿔
+        # 화면이 사라졌다 돌아왔다(LEADER-636). 마지막에 그린 대화를 같은 모양·같은 key로 다시 그려 입력 글·스크롤을 지킨다.
+        if (seen := _recall(ctx, sid)) is None:
+            return engine_off("세션", topics)
+        info, events, offline = seen["info"], seen["events"], True
     except EngineError as e:
         raise UiError(e.detail) from None
     s, live, asks = info["session"], info.get("live"), info.get("asks") or []
+    if offline:  # 지금 턴·질문은 엔진에 닿아야 알 수 있다 — 보인 것은 두되 멈춘 표시로, 연결되면 엔진 값으로 다시 그린다
+        live, asks = offline_live(live), []
     # 대화를 열었다 = 집주인이 봤다 → 목록의 안 읽음 점을 지운다(LEADER-581). 바뀐 때만 목록을 다시 그린다
     with contextlib.suppress(EngineOff, EngineError):
-        if s.get("unread") and _engine(ctx).seen(sid):
+        if not offline and s.get("unread") and _engine(ctx).seen(sid):
             ctx.invalidate(TOPIC)
-    label, tone = state_of({**s, "asks": len(asks)})
+    label, tone = ("다시 연결 중", "idle") if offline else state_of({**s, "asks": len(asks)})
     closed = s["status"] == "closed"
     where = {"worktree": f"worktree {s.get('branch') or ''}", "main": "main", "folder": "폴더"}.get(s.get("workspace"), "")
     # 중지·끝내기는 앱 바가 아니라 쓰는 자리 옆(issue #234 — 위험 동작은 화면 맨 위에 두지 않는다).
     # 렌더러 12는 입력창 오른쪽 버튼이 실행 중엔 중지(Claude 앱). 그 아래는 지금 턴 카드 상태 줄 끝, 그 카드가 없으면 머리 줄 끝.
-    stoppable = s["status"] in ("running", "queued")
+    stoppable = not offline and s["status"] in ("running", "queued")
     secret = ctx.app.state.settings.jwt_secret
     link = lambda path: open_url(file_link(secret, ctx.user.id, sid, path))  # noqa: E731
     url = lambda path: file_link(secret, ctx.user.id, sid, path)  # noqa: E731
@@ -2253,7 +2297,9 @@ def session_screen(ctx: UiContext) -> dict:
     v12 = v >= SHEET_RENDERER
     claude_s, shell_s, agent_s = is_claude(s), is_shell(s), is_agent(s)
     tf_info = tf_states(ctx, events, links=agent_s)  # tf와 잇는 것은 에이전트 세션 모두(DV-618 — 전에는 Claude Code만)
-    tf_sum = tf_session_links(ctx, sid) if agent_s else None
+    if not offline:  # 연결 표는 엔진에 있다 — 못 닿는 동안은 마지막 것으로 칩·진행 띠를 그대로 둔다
+        seen["tf_sum"] = tf_session_links(ctx, sid) if agent_s else None
+    tf_sum = seen.get("tf_sum")
     chip = session_chip(tf_sum, sid)
     # 진행 띠는 입력창 바로 위에 떠 있는 버블(dock, 렌더러 18 — LEADER-587·590). 17 이하는 대화 맨 끝, 칩을 쓰는 옛 앱(렌더러 7 이하)은 칩 자리에.
     band = tf_band(tf_sum, tf_board(ctx, tf_sum["node"]) if tf_sum else None, sid, v)
@@ -2303,17 +2349,26 @@ def session_screen(ctx: UiContext) -> dict:
     if live and not live.get("answered"):
         # 턴이 도는 동안은 갱신 알림을 하나 놓쳐도 '생각 중'에 머물지 않게 앱이 스스로 다시 받는다(DV-480)
         extra["refresh"] = LIVE_REFRESH
+    if offline:
+        # 안내는 입력창 바로 위 버블(dock) — 대화를 밀지 않고 어디까지 스크롤했든 보인다. dock을 모르는 앱은 대화 맨 위 카드
+        if v >= DOCK_RENDERER:
+            extra["dock"] = column(reconnecting_line(), divider(), extra["dock"], spacing="xs") if extra.get("dock") else reconnecting_line()
+        else:
+            body.insert(0, card(reconnecting_line(), variant="tinted"))
+        extra["refresh"] = RECONNECT_REFRESH
     # 답 끝(백그라운드 작업만 남음)인 Claude Code 턴에 쓴 글은 줄 서지 않고 바로 간다(AR-35 4.4)
     queues = stoppable and not (claude_s and live and live.get("answered"))
     if v12:
         empty_node = keyed(empty and greeting(SHELL_HINT if shell_s else "무엇을 할까요?", place or None), "empty")
         hint = ARCHIVED_HINT if closed else ASK_HINT if asks else None
+        if not offline:
+            seen["tools"] = None if closed else session_tools(ctx, s)
         box = composer(
             "msg", call("send"), disabled=closed, hint=hint, style="card",
             # 실행 중에 쓴 글은 턴이 끝나면 이어서 간다 — 안내 글이 그것을 말한다(Claude 앱 "메시지를 대기열에 추가…")
             placeholder="메시지를 대기열에 추가…" if queues else SHELL_HINT if shell_s else "메시지를 적어요",
             attach=None if closed or shell_s else attach_picker(v),
-            tools=None if closed else session_tools(ctx, s),
+            tools=seen.get("tools"),
             menu=plus_menu(s), stop=stoppable and call("stop") or None,
         )
     else:
