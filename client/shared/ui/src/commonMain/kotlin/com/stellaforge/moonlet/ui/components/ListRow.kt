@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -17,6 +18,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +59,11 @@ fun ListRow(
     headlineDecoration: TextDecoration? = null,
     /** 아래 줄 밑에 한 줄 더 — 찾기로 걸린 글 조각(맞은 곳을 칠한 것, DV-577). */
     excerpt: AnnotatedString? = null,
+    /**
+     * 앞 칸을 좁은 표시 칸([MarkSlot])으로 — 메일 앱의 안 읽음 점처럼 작은 점·스피너를 제목 첫 줄 가운데에 둔다.
+     * [leading]이 없어도 칸을 비워 둬 줄마다 제목이 한 선에서 시작한다(그리핀 세션 목록, LEADER-629).
+     */
+    mark: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val c = MoonletTheme.colors
@@ -65,9 +72,19 @@ fun ListRow(
     val end = if (trailing != null && trailingTouch) (side - (TouchTarget - IconSize.L) / 2).coerceAtLeast(0.dp) else side
     var m = if (onClick != null) modifier.clickable(onClick = onClick) else modifier
     m = m.fillMaxWidth().heightIn(min = if (large) 68.dp else RowMinHeight)
-    Row(m.padding(start = side, end = end), verticalAlignment = Alignment.CenterVertically) {
-        // 앞 칸은 아이콘 크기(20·24dp)가 달라도 늘 24dp 이상 — 줄마다 제목이 한 선에서 시작한다.
-        leading?.let {
+    // 표시 칸: 줄 여백을 4dp 줄여 그 자리에 표시를 세운다 — 제목이 30dp에서 시작한다(아이콘 칸이면 52dp)
+    val start = if (mark) (side - MarkInset).coerceAtLeast(0.dp) else side
+    Row(m.padding(start = start, end = end), verticalAlignment = Alignment.CenterVertically) {
+        if (mark) {
+            // 제목 첫 줄 높이의 칸 가운데 — 줄 세로 가운데가 아니라 첫 줄에 맞춘다(부제가 있어도 제목 옆에 선다)
+            val line = with(LocalDensity.current) { type.bodyLarge.lineHeight.toDp() }
+            val top = RowVertical + if (overline != null) with(LocalDensity.current) { type.labelSmall.lineHeight.toDp() } else 0.dp
+            Box(
+                Modifier.align(Alignment.Top).padding(top = top, end = MarkGap).size(width = MarkSlot, height = line),
+                contentAlignment = Alignment.Center,
+            ) { leading?.let { CompositionLocalProvider(LocalContentColor provides c.accent) { it() } } }
+        } else leading?.let {
+            // 앞 칸은 아이콘 크기(20·24dp)가 달라도 늘 24dp 이상 — 줄마다 제목이 한 선에서 시작한다.
             Box(Modifier.padding(end = Inset.LEADING_GAP).widthIn(min = IconSize.L), contentAlignment = Alignment.Center) {
                 CompositionLocalProvider(LocalContentColor provides c.accent) { it() }
             }
@@ -94,3 +111,8 @@ private val RowMinHeight: Dp = 56.dp
 
 /** 글 칸 위·아래 여백 — 두 줄(제목 + 부제) 줄이 Material 두 줄 목록(72dp)과 비슷한 높이가 된다. */
 private val RowVertical: Dp = 12.dp
+
+/** 표시 칸 폭 — 10dp 점·스피너가 들어가는 자리(LEADER-629). 줄 여백에서 [MarkInset]을 빌리고 제목과 [MarkGap]을 띄운다. */
+private val MarkSlot: Dp = 12.dp
+private val MarkInset: Dp = 4.dp
+private val MarkGap: Dp = 6.dp

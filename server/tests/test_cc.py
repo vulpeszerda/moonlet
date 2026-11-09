@@ -98,13 +98,14 @@ def test_screens_with_engine_data(client):
     # DV-570: [+ 새 세션]은 떠 있는 버튼(맨 위 버튼 대신), 왼쪽 아래 거르기
     assert r1["fab"]["label"] == "새 세션" and r1["fab"]["action"] == {"type": "navigate", "route": "admin.cc/new", "params": {"r": "1"}}
     assert r1["search"] == {"placeholder": "세션 필터링", "action": "search"} and not any(n.get("label") == "새 세션" for n in walk({"body": r1["body"]}))
-    # LEADER-584·585: 열린 세션은 카드 없는 전폭 목록(list_group) 하나
-    assert [(n["type"], n.get("variant"), n.get("padding")) for n in r1["body"][1:]] == [("card", "list", "none")]
+    # LEADER-584·585: 열린 세션은 카드 없는 전폭 목록(list_group) 하나. LEADER-629: 섹션 머리 '열린 세션' 없이 바로 목록
+    assert [(n["type"], n.get("variant"), n.get("padding")) for n in r1["body"]] == [("card", "list", "none")]
+    assert "열린 세션" not in str(r1)
     # LEADER-599: '예약 작업'·'보관함'은 목록 맨 아래 줄이 아니라 상단 바 오른쪽 아이콘 버튼(접근성 설명 = 이름)
     assert [(n["type"], n["description"], n["action"]) for n in r1["actions"]] == [
         ("icon_button", "예약 작업", {"type": "navigate", "route": "admin.cc/schedules", "params": {"r": "1"}}),
         ("icon_button", "보관함", {"type": "navigate", "route": "admin.cc/archive", "params": {"r": "1"}})]
-    rows = r1["body"][1]["children"]  # 열린 세션
+    rows = r1["body"][0]["children"]  # 열린 세션
     # 거르기 글: 제목 · 레포 · 브랜치 · 모델(DV-570)
     assert rows[0]["filter"].startswith("체크리스트 정렬이 이상해, 고쳐 줘 moonlet") and "opus" in rows[0]["filter"]
     assert [n.get("search_key") for n in rows] == ["3", "2"]  # 대화 내용 찾기가 가리키는 이름(DV-577)
@@ -112,10 +113,21 @@ def test_screens_with_engine_data(client):
     # LEADER-581: 상태는 왼쪽 아이콘 4종뿐 — 모델·컨텍스트·질문 대기 같은 상태 글은 목록에 없다
     assert rows[0]["supporting"].startswith("worktree · ") and "opus" not in rows[0]["supporting"]
     assert "컨텍스트" not in str(r1) and "모델" not in rows[1]["supporting"]
-    # LEADER-586: 진행 중은 아이콘 크기의 돌아가는 스피너, 스피너를 모르는 16 이하 앱에는 정지 아이콘(원 안의 점 세 개)
-    assert rows[0]["leading"] == {"type": "progress", "variant": "circular", "size": "m", "color": "accent", "description": "진행 중"}
-    assert (rows[1]["leading"]["name"], rows[1]["leading"]["description"]) == ("state_new", "끝남 · 안 읽음")
-    old_rows = _screen(client, owner, "admin.cc/repo", {"r": "1"}, "16").json()["body"][1]["children"]
+    # LEADER-629: 렌더러 22는 좁은 표시 칸의 작은 표시 — 진행 중 = 10dp 스피너, 새 답 = 10dp 꽉 찬 점(12 틀의 dot), 끝남 = 표시 없음
+    assert all(n["leading_style"] == "mark" for n in rows)
+    assert rows[0]["leading"] == {"type": "progress", "variant": "circular", "size": 10, "color": "accent", "description": "진행 중"}
+    dot = rows[1]["leading"]
+    assert (dot["type"], dot["name"], dot["size"], dot["color"], dot["description"]) == ("icon", "dot", 12, "accent", "끝남 · 안 읽음")
+    from moonlet_server.ui.screens.cc import state_mark
+    assert state_mark({"status": "idle"}) is None
+    err = state_mark({"status": "interrupted"})
+    assert (err["name"], err["color"], err["size"]) == ("warning", "error", 12)
+    # 21 이하 앱은 표시 칸을 모르니 지금의 원 틀 아이콘(LEADER-586·601): 진행 중은 아이콘 크기 스피너, 16 이하는 정지 아이콘
+    v21 = _screen(client, owner, "admin.cc/repo", {"r": "1"}, "21").json()["body"][0]["children"]
+    assert not any("leading_style" in n for n in v21)
+    assert v21[0]["leading"] == {"type": "progress", "variant": "circular", "size": "m", "color": "accent", "description": "진행 중"}
+    assert (v21[1]["leading"]["name"], v21[1]["leading"]["description"]) == ("state_new", "끝남 · 안 읽음")
+    old_rows = _screen(client, owner, "admin.cc/repo", {"r": "1"}, "16").json()["body"][0]["children"]
     assert [(n["leading"]["type"], n["leading"].get("name")) for n in old_rows] == [("icon", "pending"), ("icon", "state_new")]
     # LEADER-601: 끝남(idle)은 가장 조용한 가는 링 — 꽉 찬 체크 원을 쓰지 않는다. 모든 상태 아이콘은 스피너와 같은 m 크기
     from moonlet_server.ui.screens.cc import state_icon

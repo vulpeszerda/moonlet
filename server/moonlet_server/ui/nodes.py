@@ -292,12 +292,15 @@ def list_item(
     trailing: Node | None = None,
     action: Command | list[Command] | None = None,
     swipe: dict[str, Any] | None = None,
+    leading_style: str | None = None,
     **mod: Any,
 ) -> Node:
     """swipe(렌더러 13, `swipe_action`): 왼쪽으로 끝까지 밀면 실행하는 명령 — 데스크톱은 같은 것을 우클릭 메뉴로.
-    모르는 앱은 칸을 무시하므로 같은 일을 하는 다른 길(⋮ 메뉴 등)을 함께 둔다."""
+    모르는 앱은 칸을 무시하므로 같은 일을 하는 다른 길(⋮ 메뉴 등)을 함께 둔다.
+    leading_style(렌더러 22) "mark": 앞 칸이 아이콘 칸 대신 좁은 표시 칸(12dp) — 작은 점·스피너를 제목 첫 줄 가운데에 두고,
+    leading이 없어도 칸을 비워 줄마다 제목이 한 선에서 시작한다(LEADER-629). 21 이하 앱은 무시하니 화면이 버전으로 고른다."""
     return _node("list_item", headline=headline, supporting=supporting, overline=overline, leading=leading, trailing=trailing,
-                 action=action, swipe=swipe, **mod)
+                 action=action, swipe=swipe, leading_style=leading_style, **mod)
 
 
 def swipe_action(label: str, icon_name: str, action: Command | list[Command]) -> dict[str, Any]:
