@@ -308,7 +308,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 ```bash
 # 서버
-cd server && uv run pytest                      # 96개 통과 상태 유지
+cd server && uv run pytest                      # 전부 통과 상태 유지(나란히 -n auto, live 뺌 · 하나만 볼 땐 -n 0 · live는 -m live)
 uv run python -m moonlet_server.vpn_cli add tokyo-1 --name 도쿄 --country JP   # VPN 노드 등록(토큰 1회 표시) · list/disable/remove/rotate-token
 git -C ~/srv/moonlet/app pull --ff-only          # 운영 반영 1) 배포 클론을 origin/main으로(아래 "운영 환경")
 launchctl kickstart -k gui/$(id -u)/com.stellaforge.moonlet.server   # 2) 재시작(운영은 launchd 상시 실행)
