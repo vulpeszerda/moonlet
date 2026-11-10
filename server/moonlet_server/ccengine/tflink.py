@@ -21,7 +21,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-TICKET = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
+TICKET = re.compile(r"^(?:[a-z0-9][a-z0-9_-]*\.)?[A-Z][A-Z0-9_]*-\d+$")  # 인스턴스 접두어 허용(tf #326, links.py와 같은 꼴)
 PRIORITIES = ("P0", "P1", "P2", "P3")
 MAX_FILES = 10
 SHOW_TEXT = 4000

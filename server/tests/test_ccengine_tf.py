@@ -144,6 +144,19 @@ def test_show_inbox_and_answer_card_only(eng, repo, tmp_path):
     assert eng.http.post("/v1/hook/tf", json={"session": sid, "turn": 1, "op": "inbox"}).status_code == 403
 
 
+def test_prefixed_ticket_ids_pass_send_and_show(eng, repo, tmp_path):
+    """tf #326: 티켓 ID에 인스턴스 접두어(`moonlet.LEADER-1`)가 붙어도 받는다."""
+    sid = _session(eng, repo)
+    err, out = _tf(eng, sid, "send", {"title": "제목", "body": "본문", "refs": ["moonlet.LEADER-1", "UP-3"]})
+    assert not err, out
+    (call,) = [c for c in tf_calls(tmp_path) if "send" in c]
+    assert "--refs=moonlet.LEADER-1,UP-3" in call
+    err, out = _tf(eng, sid, "show", {"ticket": "moonlet.UP-9"})
+    assert not err and out["ticket"]["id"] == "moonlet.UP-9"
+    err, out = _tf(eng, sid, "show", {"ticket": "Moonlet.UP-9"})
+    assert err and "ticket" in out["error"]
+
+
 def _wakes(eng, sid):
     return [e for e in eng.events(sid) if e["kind"] == "tf_wake"]
 
@@ -342,7 +355,8 @@ def test_live_agent_sends_to_tf_and_asks_choice(cfg, tmp_path, backend):
         eng.stop()
 
 
-@pytest.mark.parametrize("tid,status,requested", [("LEADER-77", "cancelled", False), ("LEADER-78", "doing", True)])
+@pytest.mark.parametrize("tid,status,requested", [("LEADER-77", "cancelled", False), ("LEADER-78", "doing", True),
+                                                  ("moonlet.LEADER-79", "cancelled", False)])  # 인스턴스 접두어(tf #326)
 def test_cancel_uses_cli_without_sending_ticket(eng, repo, tmp_path, tid, status, requested):
     sid = _session(eng, repo)
     err, out = _tf(eng, sid, "cancel", {"ticket": tid, "reason": "집주인 지시 철회"})

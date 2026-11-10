@@ -420,6 +420,18 @@ def test_positional_text_cannot_become_option(env):
     assert "--priority=P1" in args and "--refs=UP-3,DV-1" in args and args[-2:] == ["--", "-x 지시"]
 
 
+def test_prefixed_ticket_ids_are_accepted():
+    """tf #326: `<인스턴스>.<역할>-<번호>` 꼴 티켓 ID도 받는다."""
+    assert tf._ticket("moonlet.LEADER-1") == "moonlet.LEADER-1" and tf._ticket("LEADER-1") == "LEADER-1"
+    assert tf.trace_root("/:moonlet.LEADER-679") == "moonlet.LEADER-679"
+    for bad in ("../x.LEADER-1", "Moonlet.LEADER-1", "moonlet.leader-1"):
+        try:
+            tf._ticket(bad)
+        except tf.TfError:
+            continue
+        raise AssertionError(bad)
+
+
 def test_invalid_ids_and_readonly_nodes_are_rejected(env):
     client, bin_dir = env
     owner = login(client, OWNER)
