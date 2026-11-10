@@ -550,7 +550,6 @@ def _claude_line(boards: list[dict]):
 def tf_home(ctx: UiContext) -> dict:
     roots = sorted((n for n in _visible_nodes(ctx) if n.is_root), key=lambda n: (not n.alive, n.id))
     cards = []
-    boards = []
     for node in roots:
         alive = node.alive
         body = []
@@ -560,7 +559,6 @@ def tf_home(ctx: UiContext) -> dict:
             except tf.TfError as e:
                 body.append(text(f"불러오지 못했어요: {e}", style="body_small", color="error"))
             else:
-                boards.append(board)
                 names = _remember(node, board)
                 doing = [t for m in board["modules"] for t in m["doing"]]
                 body.append(_stats(node, board))
@@ -599,14 +597,11 @@ def tf_home(ctx: UiContext) -> dict:
             spacing="md", padding="lg",
             click=navigate("tf/node", node=node.id),
         ))
+    # 목록에는 tf 카드만 둔다. Claude 사용량·접근 관리는 각 tf 화면(tf/node) 안으로 옮겼다(LEADER-662, UP-228)
     return screen(
         "TF",
-        text("이 맥에서 도는 tf", style="body_medium", color="on_surface_variant", padding=["none", "xs"]),
-        # Claude 계정은 집주인 것이라 집주인에게만(접근을 받은 가족은 tf 카드만 본다)
-        ctx.user.is_owner and _claude_line(boards),
         *cards,
         not cards and _empty("이 맥에서 도는 tf가 없어요" if ctx.user.is_owner else "받은 tf가 없어요"),
-        actions=[icon_button("person", navigate("tf/access"), description="접근 관리")] if ctx.user.is_owner else None,
         topics=["tf"],
         bg=GROUPED,
     )
@@ -693,8 +688,9 @@ def node_screen(ctx: UiContext) -> dict:
                  style="body_medium", color="on_surface_variant"),
             spacing="sm", align="center", padding=["none", "xs"],
         ),
-        # 멈춤이 한도 때문인지 여기서도 보이게 TF 목록과 같은 줄을 둔다(issue #129). 같은 계정이라 루트 tf에만
-        not readonly and ctx.user.is_owner and _claude_line([board]),
+        # 멈춤이 한도 때문인지 보이게(issue #129). 맥 한 대의 모든 tf가 같은 계정이라 하위 tf에도 같은 값(LEADER-662).
+        # Claude 계정은 집주인 것이라 집주인에게만(접근을 받은 가족은 안 본다)
+        ctx.user.is_owner and _claude_line([board]),
         # 가장 자주 하는 일이라 스크롤 없이 보이게 상태 줄 바로 아래에 둔다(issue #43)
         not readonly and button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send", width="fill"),
         _stats(node, board),
@@ -729,6 +725,9 @@ def node_screen(ctx: UiContext) -> dict:
                       _chevron(), click=navigate("tf/node", node=c.id))
             for c in children
         ]),
+        # 접근은 인스턴스 단위라 하위 tf에서도 그 인스턴스의 접근 관리로 간다(LEADER-662)
+        actions=[icon_button("person", navigate("tf/access", instance=node.instance), description="접근 관리")]
+        if ctx.user.is_owner else None,
         topics=[f"tf:{node.id}"],
         bg=GROUPED,
     )
@@ -1656,6 +1655,10 @@ def _owner(ctx: UiContext) -> None:
 def access_screen(ctx: UiContext) -> dict:
     _owner(ctx)
     instances = sorted({n.instance for n in tf.load_nodes(ctx.app.state.settings)})
+    # tf 화면에서 들어오면 그 tf 체크만(LEADER-662). instance 없이 오는 옛 경로는 전부 보인다
+    only = str(ctx.params.get("instance", ""))
+    if only:
+        instances = [i for i in instances if i == only]
     users = ctx.session.scalars(
         select(User).where(User.is_owner.is_(False), User.status != UserStatus.DISABLED).order_by(User.created_at)
     ).all()
@@ -1675,7 +1678,7 @@ def access_screen(ctx: UiContext) -> dict:
             )
         )
     return screen(
-        "TF 접근 관리",
+        f"{only} 접근 관리" if only else "TF 접근 관리",
         text("고른 tf만 그 사람의 TF 메뉴에 보여요. 하위 tf도 함께 보이고, 받은 tf가 없으면 메뉴가 사라져요.",
              style="body_small", color="on_surface_variant"),
         *cards,
