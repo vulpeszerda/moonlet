@@ -30,6 +30,8 @@ composer style="card"·tools·menu·stop · image_picker upload(고르는 즉시
 (stick_bottom 따라가기는 그동안 쉼, 그리핀 LEADER-643). 모르는 앱은 무시하고 맨 아래를 따라간다.
 렌더러 25: 화면 queue(props로 — dock·composer 바로 위에 면 없이 그릴 노드, 그리핀 대기 말풍선 LEADER-656). 모르는 앱은 무시하니
 화면이 24 이하 앱에는 같은 노드를 dock에 넣는다.
+렌더러 26: 화면 max_width(props로 — dp, 본문 줄을 이 폭까지만 쓰고 넓은 칸에서는 가운데에, LEADER-701). 폼 화면은 FORM_WIDTH를 준다.
+모르는 앱은 무시하고 지금처럼 칸 폭을 다 쓴다. 목록 화면은 주지 않는다(넓은 창 전폭, DV-655).
 """
 
 from typing import Any
@@ -60,6 +62,9 @@ COMMAND_TYPES = frozenset({"call", "navigate", "back", "reload", "toast", "open_
 SPACE = {"none": 0, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32}
 RADIUS = {"sm": 8, "md": 12, "lg": 16, "full": 999}
 ICON_SIZE = {"s": 16, "m": 20, "l": 24, "xl": 40}
+# 폼 화면 본문의 최대 폭(dp, 화면 max_width — 렌더러 26). 데스크톱에서 입력 칸이 칸 끝까지 늘어나 읽기 어려웠다(LEADER-701).
+# 폰(360~430dp)보다 넓어 폰 모양은 그대로다.
+FORM_WIDTH = 720
 TONES = {
     "status": ("live", "human", "blocked", "idle", "done"),
     "count": ("accent", "human"),

@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -955,6 +956,7 @@ internal fun ServerScreenContent(
             val topPad = if (body.firstOrNull()?.isListGroup == true) LocalTopBarInset.current
                          else ScreenContentPadding.calculateTopPadding()
             val rowGap = 12.dp
+            val pageMax = screen.maxWidth?.dp
             // 보낸 뒤 서버가 새 pin을 주면 그 줄을 맨 위에 붙인다(렌더러 23, LEADER-643). 앞 메시지 끝이 상단 바 아래끝에 닿게
             // 위 여백 − 바 − 줄 간격만큼 더 올린다 — 바 아래에는 앞 메시지가 안 보이고 내 말 위는 줄 간격만(LEADER-680·686)
             val liftPx = with(LocalDensity.current) { (topPad - LocalTopBarInset.current - rowGap).coerceAtLeast(0.dp).roundToPx() }
@@ -980,12 +982,12 @@ internal fun ServerScreenContent(
                         ),
                     ) {
                         if (words.isNotEmpty() && body.isEmpty()) item {
-                            PageColumn { EmptyState("‘${search.query.trim()}’에 맞는 것이 없어요", icon = MoonletIcons.Search) }
+                            PageColumn(maxWidth = pageMax) { EmptyState("‘${search.query.trim()}’에 맞는 것이 없어요", icon = MoonletIcons.Search) }
                         }
                         // 줄은 노드 key로(렌더러 21, AR-41) — 위에 줄이 끼어도 보던 줄·줄마다의 상태가 제자리에 있다
                         items(body.size, key = { keys[it] }) { i ->
                             val node = body[i]
-                            PageColumn(edgeToEdge = node.isListGroup) {
+                            PageColumn(edgeToEdge = node.isListGroup, maxWidth = pageMax) {
                                 CompositionLocalProvider(LocalSearchFilter provides filter, LocalLoadMore provides loadMore) { BodyItem(node, scope) }
                             }
                         }
@@ -1110,10 +1112,14 @@ internal fun BodyItem(node: JsonObject, scope: RenderScope) {
  * 본문 한 덩이의 자리: 칸 폭을 다 쓰고, [edgeToEdge]가 아니면 좌우에 화면 여백([Inset.PAGE]).
  * 넓은 창도 폭을 자르지 않는다 — 전체 화면에서 오른쪽이 비어 보였다(집주인 지시 DV-655, LEADER-585의 840dp 한도를 뺌).
  * 넓은 창은 목록-상세 두 칸([PaneStrip])으로 나뉘어 한 칸이 지나치게 넓어지는 일이 적다.
+ * 화면이 [maxWidth](렌더러 26 max_width — 폼 화면)를 주면 줄을 그 폭까지만 쓰고 칸 가운데에 세운다(LEADER-701).
+ * 폰처럼 칸이 그보다 좁으면 지금과 같다.
  */
 @Composable
-private fun PageColumn(edgeToEdge: Boolean = false, content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = if (edgeToEdge) 0.dp else Inset.PAGE)) { content() }
+private fun PageColumn(edgeToEdge: Boolean = false, maxWidth: Dp? = null, content: @Composable () -> Unit) {
+    val row = Modifier.fillMaxWidth().padding(horizontal = if (edgeToEdge) 0.dp else Inset.PAGE)
+    if (maxWidth == null) Box(row) { content() }
+    else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { Box(Modifier.widthIn(max = maxWidth).then(row)) { content() } }
 }
 
 /**

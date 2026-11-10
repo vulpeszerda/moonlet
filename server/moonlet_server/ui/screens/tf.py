@@ -20,7 +20,7 @@ from ...cc import EngineError, EngineOff
 from ...models import User, UserStatus
 from ..compat import ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER, LINK_RENDERER
 from ..nodes import (
-    back, badge, button, call, card, checkbox, chips, column, composer, copy, divider, empty_state, icon, icon_button, image,
+    FORM_WIDTH, back, badge, button, call, card, checkbox, chips, column, composer, copy, divider, empty_state, icon, icon_button, image,
     image_picker, list_item, navigate, open_menu, open_url, reload, row, screen, spacer, status, text, text_field, toast,
 )
 from ..nodes import count as nodes_count  # _section의 인자 이름 count와 겹치지 않게
@@ -1585,6 +1585,7 @@ def send_screen(ctx: UiContext) -> dict:
         # 보내기는 상단 바에 둔다 — 본문 끝에 두면 지시를 쓰는 동안 키보드에 가린다(issue #217).
         actions=[icon_button("send", call("send"), description="보내기", color="accent")],
         topics=[f"tf:{node.id}:send"],
+        max_width=FORM_WIDTH,
     )
 
 

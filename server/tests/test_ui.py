@@ -346,6 +346,20 @@ def test_schedule_edit_picks_agent_and_folds_chips(client):
     assert (add[2]["backend"], add[2]["model"], add[2]["effort"], add[2]["cron"]) == ("codex", "gpt-6-luna", "max", "30 18 * * *")
 
 
+def test_form_screens_cap_width_but_lists_stay_full(client):
+    """렌더러 26 max_width(LEADER-701): 폼·예약 상세는 데스크톱에서 칸 끝까지 늘어나지 않게 폭을 준다.
+    목록은 주지 않는다 — 넓은 창에서 칸 폭을 다 쓴다(집주인 지시 LEADER-646, DV-655)."""
+    from cc_fixtures import FakeEngine
+    from moonlet_server.ui.nodes import FORM_WIDTH
+
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    for route, params in [("admin.cc/schedule/edit", {"r": "1"}), ("checklist/add", {}), ("admin.secrets/edit", {})]:
+        assert screen(client, owner, route, **params).json().get("max_width") == FORM_WIDTH, route
+    for route in ["admin.cc/schedules", "checklist", "admin.secrets"]:
+        assert "max_width" not in screen(client, owner, route).json(), route
+
+
 def test_unknown_icon_is_rejected_at_build_time():
     assert icon("add")["path"].startswith("M")
     with pytest.raises(ValueError):

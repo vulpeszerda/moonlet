@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from ... import secret_store as store
 from ..compat import SHEET_RENDERER
 from ..nodes import (
-    back, button, call, card, empty_state, icon_badge, list_item, navigate, reload, screen, section, sheet, swipe_action,
+    FORM_WIDTH, back, button, call, card, empty_state, icon_badge, list_item, navigate, reload, screen, section, sheet, swipe_action,
     text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -120,7 +120,7 @@ def edit(ctx: UiContext) -> dict:
     entry = next((e for e in store.entries() if e["name"] == name), None) if name else None
     if name and entry is None:
         raise UiError("없는 토큰이에요")
-    return screen(entry["name"] if entry else "토큰 추가", card(*_edit_body(entry)), bg="bg_grouped")
+    return screen(entry["name"] if entry else "토큰 추가", card(*_edit_body(entry)), bg="bg_grouped", max_width=FORM_WIDTH)
 
 
 def _done(ctx: UiContext, message: str) -> list:

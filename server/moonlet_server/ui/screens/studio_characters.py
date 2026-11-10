@@ -13,7 +13,7 @@ import re
 from ... import tools
 from ...models import StudioSet
 from ..nodes import (
-    box, button, call, card, column, empty_state, icon, image, list_group, list_item, navigate, row, screen, section, status,
+    FORM_WIDTH, box, button, call, card, column, empty_state, icon, image, list_group, list_item, navigate, row, screen, section, status,
     text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -117,6 +117,7 @@ def new_screen(ctx: UiContext) -> dict:
                    placeholder="예: 20대 후반, 긴 생머리 검은 머리, 갈색 눈. 한국어로 적어도 돼요"),
         button("만들기", call("submit"), icon="check", width="fill"),
         button("기록에서 더 담기", navigate(f"{MENU}/history"), variant="outlined", width="fill"),
+        max_width=FORM_WIDTH,
     )
 
 

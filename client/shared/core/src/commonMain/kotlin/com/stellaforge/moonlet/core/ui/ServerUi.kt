@@ -61,8 +61,10 @@ import kotlinx.serialization.json.JsonObject
  *     23 이하 앱은 칸을 무시해 가만히 있는 점이 되므로, 서버가 지금의 스피너를 보낸다.
  * 25: 화면 queue(입력창·dock 바로 위에 테두리 없이 그릴 노드 — 답하는 중에 보낸 대기 말풍선과 [지금 보내기], 그리핀 LEADER-656).
  *     24 이하 앱에는 서버가 같은 노드를 dock 버블에 넣는다.
+ * 26: 화면 max_width(dp — 본문 줄을 이 폭까지만 쓰고 넓은 칸에서는 가운데에. 폼 화면이 데스크톱에서 칸 끝까지 늘어나지 않게, LEADER-701).
+ *     옛 앱은 칸을 무시하고 지금처럼 칸 폭을 다 쓴다 — 서버가 낮출 것은 없다.
  */
-const val UI_RENDERER_VERSION = 25
+const val UI_RENDERER_VERSION = 26
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
@@ -100,6 +102,8 @@ data class UiScreen(
     val pin: String? = null,
     /** 초. 갱신 알림이 이만큼 없으면 이 화면을 스스로 다시 받는다 — 알림을 놓쳐도 지난 상태에 머물지 않게(그리핀 지금 턴, DV-480). */
     val refresh: Int? = null,
+    /** dp. 본문 줄이 쓸 최대 폭 — 넓은 칸에서는 가운데에 선다(렌더러 26, 폼 화면 LEADER-701). 없으면 칸 폭을 다 쓴다(DV-655). */
+    @SerialName("max_width") val maxWidth: Int? = null,
 )
 
 @Serializable
