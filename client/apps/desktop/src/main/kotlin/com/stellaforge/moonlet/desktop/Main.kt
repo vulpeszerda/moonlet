@@ -66,6 +66,7 @@ fun main() {
         previous?.uncaughtException(thread, error) ?: error.printStackTrace()
     }
     val remote = core.remote
+    if (isMac()) setDockIcon()
     application {
         val remoteStatus = remote?.status?.collectAsState()
         val windowState = rememberWindowState(width = 1100.dp, height = 720.dp)
@@ -73,6 +74,7 @@ fun main() {
             onCloseRequest = ::exitApplication,
             title = remoteStatus?.value?.let(::remoteLabel)?.let { "Moonlet — $it" } ?: "Moonlet",
             state = windowState,
+            icon = MoonletAppIcon,
         ) {
             val windowsTitleBar = remember { if (isWindows()) installWindowsTitleBar(window) else null }
             // 메뉴 막대는 OS 제목 표시줄을 못 없앨 때(JetBrains Runtime이 아님)만 둔다. 없앴으면 그 항목은 제목 줄 버튼으로 옮겼다(DV-658).

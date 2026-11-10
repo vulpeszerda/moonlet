@@ -70,6 +70,7 @@ fun RemoteControlIndicator(agent: RemoteControlAgent) {
     Window(
         onCloseRequest = {},
         title = "Moonlet 원격 조종 중",
+        icon = MoonletAppIcon,
         state = rememberWindowState(position = WindowPosition(Alignment.TopCenter), size = DpSize(440.dp, 44.dp)),
         undecorated = true,
         transparent = true,
