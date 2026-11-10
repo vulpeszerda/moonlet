@@ -129,11 +129,11 @@ def test_composer_tools_and_menus(client):
     assert [m["title"] for m in data["menu"]] == ["제목 바꾸기", "대화 링크 복사", "보관하기"]
     assert data["menu"][1]["do"] == {"copy": "moonlet://griffin/3", "message": "대화 링크를 복사했어요"}
     assert data["menu"][2]["do"]["route"] == "admin.cc/close"  # worktree가 있으면 남길지 지울지 묻는 화면(SDUI 그대로)
-    # 입력창 모델 칩·노력 글은 SDUI와 같다(LEADER-705): 칩에 "기본 · " 없음, 기본 effort는 풀린 단계로
+    # 입력창 모델 칩·노력 글은 SDUI와 같다(LEADER-705): 칩에 "기본 · " 없음, 기본 effort는 풀린 단계로(칩에도, LEADER-708)
     sdui = _screen(client, owner, "admin.cc/session", {"s": "2"}).json()["composer"]["tools"][0]
     model2 = next(t for t in view(client, owner, 2).json()["composer"]["tools"] if t["type"] == "model")
     effort_row = sdui["action"]["body"][1]["children"][0]
-    assert model2["label"] == sdui["label"] == "Opus 5.5 (1M)"
+    assert model2["label"] == sdui["label"] == "Opus 5.5 (1M) · 높음"
     assert model2["effort_shown"] == effort_row["trailing"]["children"][0]["text"] == "기본 · 높음"
     assert model2["effort_base"] == effort_row["action"]["body"][0]["children"][0]["supporting"] == "지금 high · 모델마다 정해진 기본값"
     closed = view(client, owner, 1).json()
