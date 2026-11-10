@@ -404,6 +404,19 @@ class Engine:
             self.emit(sid, None, "notice", {"text": f"{why} 보내지 않은 메시지 {len(items)}개를 취소했어요:\n{quoted}",
                                             "cancelled": len(items)})
 
+    def cancel_waiting(self, sid: int, wid: int) -> dict:
+        """대기 말풍선 [취소](LEADER-700): 그 메시지 하나를 보내지 않고 대기열에서 뺀다 — 턴이 끝나도 가지 않는다.
+        대화에 없던 글이라 알림 줄은 남기지 않고, 글을 돌려줘 앱이 입력창에 되돌린다. 이미 갔거나 없으면 404."""
+        items = self.waiting.get(sid) or []
+        w = next((w for w in items if w["id"] == wid), None)
+        if w is None:
+            raise EngineError("not_found", "이미 보냈거나 없는 메시지예요", 404)
+        items.remove(w)
+        if not items:
+            self.waiting.pop(sid, None)
+        self._live(sid, force=True)
+        return {"id": wid, "text": w["data"]["text"], "files": [f["name"] for f in w["data"].get("files") or []]}
+
     def send_now(self, sid: int) -> None:
         """[지금 보내기](LEADER-656): 기다리던 메시지를 모두 대화에 넣고 도는 claude의 stdin에 바로 쓴다.
         claude가 지금 답 사이(도구 호출 사이)나 답 직후에 집어 들고(되울림), 그 메시지의 답까지 이 턴이 잇는다(AR-35 4.4의 세기 그대로).

@@ -484,6 +484,15 @@ class FakeEngine:
     def send_now(self, sid):
         self._go("send_now", sid)
 
+    def cancel_waiting(self, sid, wid):
+        self._go("cancel_waiting", sid, wid)
+        items = (self.waiting.get(sid) or {}).get("items") or []
+        item = next((w for w in items if w["id"] == wid), None)
+        if item is None:
+            raise EngineError("not_found", "이미 보냈거나 없는 메시지예요", 404)
+        items.remove(item)
+        return item
+
     def events(self, sid, limit=30):
         self._go("events", sid, limit)
         if sid == LONG_SESSION["id"]:

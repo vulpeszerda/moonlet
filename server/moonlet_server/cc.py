@@ -177,6 +177,10 @@ class EngineClient:
         """답하는 중에 보내 기다리는 메시지를 도는 claude에 바로(LEADER-656). 못 넣으면 EngineError not_now."""
         self._req("POST", f"/v1/sessions/{sid}/waiting/now")
 
+    def cancel_waiting(self, sid: int, wid: int) -> dict:
+        """대기 메시지 하나를 보내지 않고 뺀다(LEADER-700) → {id, text, files}. 이미 갔으면 EngineError not_found."""
+        return self._req("DELETE", f"/v1/sessions/{sid}/waiting/{wid}")["item"]
+
     def regenerate(self, sid: int) -> dict:
         """마지막 답 [다시 받기](LEADER-641) → {ok, fork}"""
         return self._req("POST", f"/v1/sessions/{sid}/regenerate")
