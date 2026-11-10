@@ -150,6 +150,13 @@ internal data class PlusTiles(
  */
 @Composable
 internal fun PlusSheetContent(tiles: PlusTiles, menu: List<JsonObject>, scope: RenderScope) {
+    PlusTilesGrid(tiles)
+    menu.forEach { UiNode(it, scope, Modifier.fillMaxWidth()) }
+}
+
+/** [+] 시트 위의 큰 타일들(사진 찍기 · 동영상 찍기 · 사진·동영상 · 파일). 시트 아래 목록은 부르는 쪽이 잇는다(SDUI menu · 네이티브 그리핀). */
+@Composable
+internal fun PlusTilesGrid(tiles: PlusTiles) {
     val all = listOfNotNull(
         tiles.photo?.let { Triple(MoonletIcons.Camera, "사진 찍기", it) to "plus-camera" },
         tiles.video?.let { Triple(MoonletIcons.Video, "동영상 찍기", it) to "plus-video" },
@@ -162,7 +169,6 @@ internal fun PlusSheetContent(tiles: PlusTiles, menu: List<JsonObject>, scope: R
             row.forEach { (tile, tag) -> IconTile(tile.first, tile.second, tile.third, Modifier.weight(1f).testTag(tag)) }
         }
     }
-    menu.forEach { UiNode(it, scope, Modifier.fillMaxWidth()) }
 }
 
 /**

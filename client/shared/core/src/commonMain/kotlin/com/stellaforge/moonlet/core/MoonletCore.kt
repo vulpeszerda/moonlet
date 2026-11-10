@@ -8,6 +8,8 @@ import com.stellaforge.moonlet.core.auth.SettingsSessionStore
 import com.stellaforge.moonlet.core.settings.AppearanceStore
 import com.stellaforge.moonlet.core.claude.ClaudeAuthRepository
 import com.stellaforge.moonlet.core.data.AdminRepository
+import com.stellaforge.moonlet.core.griffin.GriffinApi
+import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.messaging.DedupStore
 import com.stellaforge.moonlet.core.messaging.DeliveryChannel
@@ -92,6 +94,8 @@ class MoonletCore(private val platform: PlatformServices) {
     val admin = AdminRepository(api)
     /** 서버 정의 화면(SDUI). */
     val ui = ServerUiRepository(api)
+    /** 그리핀 대화 데이터(네이티브 화면, LEADER-704). 갱신 알림은 [ui]의 invalidations를 같이 쓴다. */
+    val griffin: GriffinRepository = GriffinApi(api)
     val claude = ClaudeAuthRepository(api)
 
     val messages = MessageCenter(api, MessageDeduplicator(platform.dedupStore), device)

@@ -1,0 +1,283 @@
+package com.stellaforge.moonlet.core.griffin
+
+import com.stellaforge.moonlet.core.network.MoonletApi
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+
+/*
+ * 그리핀 대화 화면 데이터(네이티브 화면, 집주인 지시 LEADER-704). 서버 `cc_view.py`가 준다 — 노드가 아니라 데이터라 앱이 제 컴포넌트로 그린다.
+ * 모르는 칸은 무시하고(MoonletJson ignoreUnknownKeys), 모르는 줄 종류(ChatItem.type)는 화면이 건너뛴다 — 서버가 먼저 늘려도 앱이 깨지지 않게.
+ */
+
+/** 이 앱이 아는 데이터 판. 서버가 더 큰 판을 주면 화면이 SDUI로 돌아간다(그럴 일이 생기면 서버가 판을 올린다). */
+const val GRIFFIN_VIEW_VERSION = 1
+
+/**
+ * 누르면 할 일 — 셋 중 하나: [route]+[params](앱 안 화면 열기) · [op]+[args](동작, [confirm]이면 먼저 묻기) · [copy](클립보드, [message] 알림) · [url](바깥 주소).
+ */
+@Serializable
+data class GriffinDo(
+    val route: String? = null,
+    val params: Map<String, String> = emptyMap(),
+    val op: String? = null,
+    val args: JsonObject = JsonObject(emptyMap()),
+    val confirm: String? = null,
+    val copy: String? = null,
+    val message: String? = null,
+    val url: String? = null,
+)
+
+/** 글자 꾸밈 조각(서버 markdown.runs). */
+@Serializable
+data class TextRun(
+    val text: String = "",
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val code: Boolean = false,
+    val url: String? = null,
+)
+
+/**
+ * 마크다운 블록(서버 markdown.doc): [t] = p · h(level) · li(marker, level) · sub(indent dp) · code(text, copy) · quote · table(head, rows) · rule.
+ * [gap]은 블록 위 간격 토큰 이름(none·sm·md·xl) — 규칙은 서버가 정한다.
+ */
+@Serializable
+data class DocBlock(
+    val t: String = "p",
+    val gap: String = "none",
+    val runs: List<TextRun> = emptyList(),
+    val level: Int = 0,
+    val marker: String = "",
+    val indent: Int = 0,
+    val text: String = "",
+    val copy: String? = null,
+    val head: List<List<TextRun>> = emptyList(),
+    val rows: List<List<List<TextRun>>> = emptyList(),
+)
+
+@Serializable
+data class TextLink(val text: String = "", val url: String = "")
+
+@Serializable
+data class ChatFile(val name: String = "", val kind: String = "", val image: Boolean = false, val url: String? = null)
+
+@Serializable
+data class ToolLine(val text: String = "", val tone: String = "muted", val url: String? = null)
+
+@Serializable
+data class Todo(val text: String = "", val status: String = "pending")
+
+@Serializable
+data class StateDot(val label: String = "", val tone: String = "idle")
+
+/**
+ * 대화 줄 하나. [type]마다 쓰는 칸이 다르다:
+ * time(label) · user(text, links, files) · model(name) · answer(doc) · copy(text = 복사할 답 또는 null, regen) ·
+ * tools(title, lines) · error(text) · line(text, tone) · file(name, url) · todos(items) ·
+ * tf_ticket(head, title, state, owner, do) · tf_ask(head, ticket, node, title, question, choices, answered, needs, do) · tf_notice(text, do).
+ */
+@Serializable
+data class ChatItem(
+    val key: String,
+    val type: String,
+    val label: String = "",
+    val text: String? = null,
+    val links: List<TextLink> = emptyList(),
+    val files: List<ChatFile> = emptyList(),
+    val name: String = "",
+    val doc: List<DocBlock> = emptyList(),
+    val regen: Boolean = false,
+    val title: String = "",
+    val lines: List<ToolLine> = emptyList(),
+    val tone: String = "muted",
+    val url: String? = null,
+    val items: List<Todo> = emptyList(),
+    val head: String = "",
+    val state: StateDot? = null,
+    val owner: String? = null,
+    val ticket: String = "",
+    val node: String = "",
+    val question: String? = null,
+    val choices: List<String> = emptyList(),
+    val answered: String? = null,
+    val needs: String? = null,
+    @SerialName("do") val action: GriffinDo? = null,
+)
+
+@Serializable
+data class LiveStatus(val text: String = "", val tone: String = "live", val working: Boolean = false)
+
+@Serializable
+data class LiveJob(val id: String, val label: String = "")
+
+/** 지금 도는 턴: 답 글 · 작업 목록 · 상태 · 답 끝이면 백그라운드 작업 줄. */
+@Serializable
+data class LiveTurn(
+    val doc: List<DocBlock> = emptyList(),
+    val todos: List<Todo> = emptyList(),
+    val status: LiveStatus = LiveStatus(),
+    val jobs: List<LiveJob> = emptyList(),
+)
+
+/** 답을 기다리는 질문(kind: permission · choice · workspace · 그 밖). */
+@Serializable
+data class AskCard(
+    val id: Int,
+    val kind: String = "",
+    val tool: String = "",
+    val summary: String = "",
+    val note: String = "",
+    val question: String = "",
+    val choices: List<String> = emptyList(),
+)
+
+@Serializable
+data class WaitingItem(val id: Int, val text: String = "", val files: List<String> = emptyList())
+
+@Serializable
+data class Waiting(val items: List<WaitingItem> = emptyList(), val now: Boolean = false)
+
+@Serializable
+data class BandRow(
+    val ask: Boolean = false,
+    val tone: String = "idle",
+    val id: String = "",
+    val title: String = "",
+    val line: String = "",
+    @SerialName("do") val action: GriffinDo? = null,
+)
+
+/** 입력창 위 tf 진행 띠. [fold]면 [summary] 한 줄로 접고(펼침은 기기에 기억), 아니면 행을 바로 보인다. */
+@Serializable
+data class Band(
+    val rows: List<BandRow> = emptyList(),
+    val fold: Boolean = false,
+    val count: Int = 0,
+    val asks: Int = 0,
+    val summary: String = "",
+    val all: GriffinDo? = null,
+)
+
+@Serializable
+data class Chip(val label: String = "", val icon: String = "", @SerialName("do") val action: GriffinDo? = null)
+
+@Serializable
+data class ModelChoice(val id: String = "", val name: String = "", val note: String? = null, val efforts: List<String> = listOf(""))
+
+@Serializable
+data class BranchChoice(
+    val name: String = "",
+    val current: Boolean = false,
+    val note: String? = null,
+    @SerialName("do") val action: GriffinDo? = null,
+)
+
+@Serializable
+data class SheetItem(
+    val icon: String = "",
+    val title: String = "",
+    val note: String? = null,
+    @SerialName("do") val action: GriffinDo? = null,
+)
+
+@Serializable
+data class StrictSwitch(val on: Boolean = false, @SerialName("do") val action: GriffinDo? = null)
+
+/**
+ * 입력창 아랫줄 칩. type = model(모델·노력 바텀시트 재료 — [choices]가 없으면 [action]으로 고르기 화면) · branch(브랜치 바텀시트 재료).
+ */
+@Serializable
+data class ComposerTool(
+    val type: String,
+    val label: String = "",
+    @SerialName("do") val action: GriffinDo? = null,
+    val model: String = "",
+    val effort: String = "",
+    val choices: List<ModelChoice> = emptyList(),
+    val efforts: Map<String, String> = emptyMap(),
+    val note: String? = null,
+    val now: String = "",
+    val worktree: SheetItem? = null,
+    val blocked: String? = null,
+    val branches: List<BranchChoice> = emptyList(),
+    val strict: StrictSwitch? = null,
+)
+
+@Serializable
+data class Attach(val max: Int = 20, val chunk: Int? = null)
+
+@Serializable
+data class ComposerSpec(
+    val placeholder: String = "메시지를 적어요",
+    val hint: String? = null,
+    val disabled: Boolean = false,
+    val attach: Attach? = null,
+    val tools: List<ComposerTool>? = null,
+    val plus: List<SheetItem> = emptyList(),
+    val stop: Boolean = false,
+)
+
+@Serializable
+data class Greeting(val title: String = "", val note: String? = null)
+
+/** 대화 화면 하나. [off]면 세션 엔진이 꺼져 있고 보여 줄 마지막 대화도 없다. */
+@Serializable
+data class GriffinView(
+    val v: Int = 1,
+    val id: Int,
+    val off: Boolean = false,
+    val title: String = "",
+    val subtitle: String? = null,
+    val status: StateDot = StateDot(),
+    val closed: Boolean = false,
+    val offline: Boolean = false,
+    val reconnecting: String? = null,
+    val stoppable: Boolean = false,
+    val chips: List<Chip> = emptyList(),
+    val more: Boolean = false,
+    val pages: Int = 1,
+    val items: List<ChatItem> = emptyList(),
+    val live: LiveTurn? = null,
+    val asks: List<AskCard> = emptyList(),
+    val waiting: Waiting? = null,
+    val band: Band? = null,
+    val pin: String? = null,
+    val empty: Greeting? = null,
+    val composer: ComposerSpec = ComposerSpec(),
+    val menu: List<SheetItem> = emptyList(),
+    val refresh: Int? = null,
+    val topics: List<String> = emptyList(),
+)
+
+@Serializable
+data class Undo(val label: String = "되돌리기", @SerialName("do") val action: GriffinDo? = null)
+
+@Serializable
+data class StagedFile(@SerialName("file_id") val fileId: String, val name: String = "")
+
+/** 동작 결과: 알림([toast], [undo]면 되돌리기 버튼) · [back](목록으로) · [file](맡긴 파일) · [text](거둔 대기 글). */
+@Serializable
+data class OpResult(
+    val toast: String? = null,
+    val undo: Undo? = null,
+    val back: Boolean = false,
+    val file: StagedFile? = null,
+    val text: String? = null,
+)
+
+@Serializable
+internal data class OpRequest(val args: JsonObject)
+
+/** 그리핀 대화 데이터 창구. 실시간 갱신 주제는 SDUI와 같은 웹소켓 ui 알림([com.stellaforge.moonlet.core.ui.ServerUiRepository.invalidations])을 쓴다. */
+interface GriffinRepository {
+    suspend fun view(sid: Int, pages: Int): GriffinView
+
+    suspend fun op(sid: Int, name: String, args: JsonObject): OpResult
+}
+
+class GriffinApi(private val api: MoonletApi) : GriffinRepository {
+    override suspend fun view(sid: Int, pages: Int): GriffinView = api.griffinSession(sid, pages)
+
+    override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = api.griffinOp(sid, name, OpRequest(args))
+}

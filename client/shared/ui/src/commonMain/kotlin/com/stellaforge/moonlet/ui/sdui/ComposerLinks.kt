@@ -207,7 +207,11 @@ internal fun Modifier.linkChips(labels: LinkLabels, layout: () -> TextLayoutResu
 
 /** 칩을 누르면 원래 링크를 연다(앱 안 화면이면 그 화면, 아니면 브라우저 — 화면의 open_url과 같다). */
 internal fun Modifier.openLinkChips(labels: LinkLabels, layout: () -> TextLayoutResult?, scope: RenderScope): Modifier =
-    pointerInput(labels) {
+    openLinkChips(labels, layout) { url -> scope.onCommands(listOf(JsonObject(mapOf("type" to JsonPrimitive("open_url"), "url" to JsonPrimitive(url))))) }
+
+/** 칩을 누르면 [onOpen](원래 링크 주소). */
+internal fun Modifier.openLinkChips(labels: LinkLabels, layout: () -> TextLayoutResult?, onOpen: (String) -> Unit): Modifier =
+    pointerInput(labels, onOpen) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val up = waitForUpOrCancellation(PointerEventPass.Initial) ?: return@awaitEachGesture
@@ -216,6 +220,6 @@ internal fun Modifier.openLinkChips(labels: LinkLabels, layout: () -> TextLayout
             val hit = labels.chips.firstOrNull { (range, _) ->
                 range.last < l.layoutInput.text.length && l.getPathForRange(range.first, range.last + 1).getBounds().contains(up.position)
             } ?: return@awaitEachGesture
-            scope.onCommands(listOf(JsonObject(mapOf("type" to JsonPrimitive("open_url"), "url" to JsonPrimitive(hit.second.url)))))
+            onOpen(hit.second.url)
         }
     }

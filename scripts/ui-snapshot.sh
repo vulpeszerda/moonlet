@@ -13,7 +13,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_ARG="${1:?사용법: $0 <출력 폴더>}"
 mkdir -p "$OUT_ARG"
 OUT="$(cd "$OUT_ARG" && pwd)"
-rm -rf "$OUT/json" "$OUT/png" "$OUT/index.html"
+rm -rf "$OUT/json" "$OUT/griffin" "$OUT/png" "$OUT/index.html"
 
 # 깨끗한 클론에는 local.properties가 없으니 SDK 위치는 환경 변수로만 준다.
 if [ -z "${ANDROID_HOME:-}" ] && [ -d "$HOME/Library/Android/sdk" ]; then
@@ -28,7 +28,7 @@ echo "==> 1/3 서버: 화면 JSON"
 (cd "$ROOT/server" && uv run pytest -q tests/test_ui_snapshot.py)
 
 echo "==> 2/3 앱 렌더러: PNG"
-(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*ListMarkTest' --tests '*KeyboardInsetTest' --rerun)
+(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*ListMarkTest' --tests '*KeyboardInsetTest' --tests '*GriffinSnapshotTest' --rerun)
 
 echo "==> 3/3 index.html"
 {
@@ -41,6 +41,8 @@ echo "==> 3/3 index.html"
         echo "<figure><div class=\"row\"><a href=\"png/$name.full.png\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"></a>"
         echo "<img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\"><img src=\"png/$name.x130.phone.png\" alt=\"$name 1.3배\">"
         if [ -f "$OUT/png/$name.ime.phone.png" ]; then echo "<img src=\"png/$name.ime.phone.png\" alt=\"$name 키보드 열림\">"; fi
+        # 그리핀 대화는 같은 데이터의 네이티브 화면(GriffinSnapshotTest, LEADER-704)을 옆에
+        if [ -f "$OUT/png/$name.native.phone.png" ]; then echo "<img src=\"png/$name.native.phone.png\" alt=\"$name 네이티브\"><img src=\"png/$name.native.dark.phone.png\" alt=\"$name 네이티브 다크\">"; fi
         echo "</div><figcaption>$name</figcaption></figure>"
     done
     # 네이티브 화면('나'·메시지·구성원 편집 대화상자 — NativeSnapshotTest)

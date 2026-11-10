@@ -1,0 +1,103 @@
+package com.stellaforge.moonlet.ui.griffin
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Density
+import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.GriffinView
+import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.MoonletTopBar
+import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+
+/**
+ * 네이티브 그리핀 대화(LEADER-704) 그림. 서버 test_ui_snapshot.py가 그리핀 대화 장면마다 쓴 데이터(<dir>/griffin/<이름>.json)를
+ * 같은 이름의 SDUI 그림(ScreenSnapshotTest의 <이름>.phone.png) 옆에 둘 그림으로 그린다. MOONLET_UI_SNAPSHOT_DIR이 없으면 아무것도 안 한다.
+ *   <dir>/png/<이름>.native.phone.png · .native.dark.phone.png · .native.desktop.png(900dp 폭) · .native.dark.tall.png(긴 대화)
+ */
+class GriffinSnapshotTest {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun drawNativeScreens() {
+        val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let(::File) ?: return
+        val files = File(dir, "griffin").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }
+        assertTrue(files.isNotEmpty(), "그리핀 데이터가 없어요: $dir/griffin")
+        val out = File(dir, "png").apply { mkdirs() }
+        for (file in files) {
+            val view = json.decodeFromString(GriffinView.serializer(), file.readText())
+            val name = file.nameWithoutExtension
+            File(out, "$name.native.phone.png").writeBytes(png(draw(view, WIDTH, PHONE_HEIGHT)))
+            File(out, "$name.native.dark.phone.png").writeBytes(png(draw(view, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
+            File(out, "$name.native.desktop.png").writeBytes(png(draw(view, DESKTOP_WIDTH, DESKTOP_HEIGHT)))
+            File(out, "$name.native.dark.tall.png").writeBytes(png(draw(view, WIDTH, TALL_HEIGHT, ThemeMode.DARK)))
+        }
+    }
+
+    private fun draw(view: GriffinView, widthDp: Int, heightDp: Int, mode: ThemeMode = ThemeMode.LIGHT): Image {
+        val session = GriffinSession(FixedRepo(view), view.id, CoroutineScope(Dispatchers.Unconfined))
+        runBlocking { session.load() }
+        val scene = ImageComposeScene(widthDp * DENSITY, heightDp * DENSITY, Density(DENSITY.toFloat())) {
+            MoonletTheme(mode) { Phone(session) }
+        }
+        try {
+            for (frame in 0 until 60) scene.render(frame * FRAME_NANOS)
+            return scene.render(60 * FRAME_NANOS)
+        } finally {
+            scene.close()
+        }
+    }
+
+    /** 앱 Shell의 폰 배치: 상단 바(뒤로 가기·제목) 아래에 실제 화면과 같은 [GriffinSessionScreen]. */
+    @Composable
+    private fun Phone(session: GriffinSession) {
+        val topBar = remember { TopBarState() }
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column {
+                MoonletTopBar(topBar)
+                CompositionLocalProvider(LocalTopBar provides topBar) {
+                    GriffinSessionScreen(session, emptyFlow(), remember { LazyListState() }, "", onBack = {}, onOpen = { _, _ -> },
+                        onOpenUrl = {}, onLeave = {}, live = false)
+                }
+            }
+        }
+    }
+
+    private fun png(image: Image): ByteArray = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
+
+    private class FixedRepo(private val view: GriffinView) : GriffinRepository {
+        override suspend fun view(sid: Int, pages: Int) = view
+        override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
+    }
+
+    private companion object {
+        const val WIDTH = 360
+        const val PHONE_HEIGHT = 780
+        const val TALL_HEIGHT = 1300
+        const val DESKTOP_WIDTH = 900
+        const val DESKTOP_HEIGHT = 640
+        const val DENSITY = 2
+        const val FRAME_NANOS = 16_000_000L
+    }
+}

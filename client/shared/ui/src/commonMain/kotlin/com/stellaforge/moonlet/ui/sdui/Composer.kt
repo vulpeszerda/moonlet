@@ -56,6 +56,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.text.input.TextFieldValue
+import kotlinx.serialization.json.JsonArray
 import androidx.compose.ui.unit.Dp
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.keyboardInsets
@@ -375,48 +379,103 @@ private val ComposerHeight = 48.dp
 @Composable
 private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Modifier, enterToSend: Boolean, onSend: () -> Unit) {
     val id = composer.str("id") ?: return
-    val enabled = composer.bool("disabled") != true
-    val value = scope.form[id]?.text.orEmpty()
     val attach = composer.obj("attach")
     val attached = attach?.let { pickedOf(it, scope) }.orEmpty()
     val thumbs = remember { mutableStateMapOf<String, ByteArray>() }
     // [+] 시트의 타일: 사진 찍기 · 동영상 찍기(카메라가 있는 기기만) · 사진·동영상 고르기 · 파일 고르기 — 모두 같은 첨부 흐름(LEADER-549)
     val add = attach?.let { rememberAttach(it, scope, thumbs) }
     val max = attach?.int("max") ?: 4
-    val tiles = add?.let { a ->
-        PlusTiles(
-            photo = rememberCamera(video = false) { a(listOf(it)) },
-            video = rememberCamera(video = true) { a(listOf(it)) },
-            gallery = rememberImagePicker(max, video = true, onPicked = a),
-            files = rememberImagePicker(max, anyFile = true, onPicked = a),
-        )
-    }
-    val room = attach != null && attached.size < max
+    val tiles = add?.let { rememberPlusTiles(max, it) }
     val menu = composer.objects("menu")
     val stop = composer.commands("stop")
-    val busy = attached.any { it.uploading() }
-    val empty = value.isBlank() && attached.isEmpty()
-    val canSend = enabled && !empty && !busy
     val press = rememberPress(scope)
+    val (text, onText) = rememberComposerText(id, scope)
+    val files = attachedFiles(attached, thumbs)
+    ChatComposer(
+        text = text,
+        onText = onText,
+        placeholder = composer.str("placeholder"),
+        hint = composer.str("hint"),
+        enabled = composer.bool("disabled") != true,
+        files = files,
+        onRemoveFile = { i -> attach?.str("id")?.let { scope.onEdit(it, JsonArray(attached.filterIndexed { j, _ -> j != i })) } },
+        attach = attach != null,
+        tiles = tiles,
+        room = attach != null && attached.size < max,
+        plusMenu = if (menu.isEmpty()) null else ({ close -> menu.forEach { UiNode(it, scope.closingWith(close), Modifier.fillMaxWidth()) } }),
+        tools = composer.objects("tools").map { node -> { m: Modifier -> ToolNode(node, scope, m) } },
+        sending = press.busy,
+        onSend = { onSend(); press.click(composer.commands("send")) },
+        onStop = if (stop.isEmpty()) null else ({ press.click(stop) }),
+        onOpenLink = { url -> scope.onCommands(listOf(openUrlCommand(url))) },
+        autofocus = composer.bool("autofocus") == true,
+        enterToSend = enterToSend,
+        modifier = modifier,
+    )
+}
+
+/** [+] 시트 타일 동작 — 고르거나 찍은 파일을 모두 [add]로(LEADER-549). 카메라가 없는 기기는 그 타일이 null. */
+@Composable
+internal fun rememberPlusTiles(max: Int, add: (List<PickedImage>) -> Unit) = PlusTiles(
+    photo = rememberCamera(video = false) { add(listOf(it)) },
+    video = rememberCamera(video = true) { add(listOf(it)) },
+    gallery = rememberImagePicker(max, video = true, onPicked = add),
+    files = rememberImagePicker(max, anyFile = true, onPicked = add),
+)
+
+/**
+ * 그리핀 카드 입력창(LEADER-470·472 — Claude 앱 입력창). SDUI composer style="card"([CardComposer])와 네이티브 그리핀 대화(LEADER-704)가 같이 쓴다.
+ * 대화 위에 떠 있는 둥근 카드(그림자, LEADER-523). 입력 중이 아니면 한 줄 알약 = 원형 [+] · 글(안내 글) · 원형 보내기.
+ * 입력 칸을 누르면(포커스) 두 줄로 펼친다: 윗줄 = 붙인 파일 줄 + 글, 아랫줄 = 원형 [+] · [tools](칩) · 오른쪽 원형 보내기.
+ * 붙인 파일이 있으면 펼친 채로 둔다. 포커스가 빠지면(바깥 탭은 [dismissComposerOnTap], 키보드 내림) 접힌다.
+ * 글·파일이 없고 [onStop]이 있으면(실행 중) 보내기 자리가 중지. [+]는 바텀시트: 사진·파일 타일([tiles], [room]일 때) + [plusMenu].
+ * 올리는 중인 파일이 있으면 보내기를 막는다. 보내기 자리는 [sending]인 동안 로딩(LEADER-502).
+ */
+@Composable
+internal fun ChatComposer(
+    text: TextFieldValue,
+    onText: (TextFieldValue) -> Unit,
+    placeholder: String?,
+    hint: String?,
+    enabled: Boolean,
+    files: List<ComposerFile>,
+    onRemoveFile: (Int) -> Unit,
+    attach: Boolean,
+    tiles: PlusTiles?,
+    room: Boolean,
+    plusMenu: (@Composable (close: () -> Unit) -> Unit)?,
+    tools: List<@Composable (Modifier) -> Unit>,
+    sending: Boolean,
+    onSend: () -> Unit,
+    onStop: (() -> Unit)?,
+    onOpenLink: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    autofocus: Boolean = false,
+    enterToSend: Boolean = enterSends,
+) {
+    val value = text.text
+    val busy = files.any { it.uploading }
+    val empty = value.isBlank() && files.isEmpty()
+    val canSend = enabled && !empty && !busy
     val focusManager = LocalFocusManager.current
     val send = {
         if (canSend) {
             // 폰은 보내면 키보드를 내리고 입력창이 바닥으로 접힌다(Claude 앱, LEADER-643). Enter로 보내는 기기는 이어 쓰게 둔다
             if (!enterToSend) focusManager.clearFocus()
             onSend()
-            press.click(composer.commands("send"))
         }
     }
+    val hasPlus = enabled && (attach || plusMenu != null)
     var plusOpen by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val field = remember { FocusRequester() }
     // autofocus(렌더러 14, AR-40): 첫 글을 쓰러 오는 화면은 처음 그릴 때 한 번만 포커스·키보드. 같은 화면을 다시 받아도 다시 하지 않는다
     val keyboard = LocalSoftwareKeyboardController.current
-    if (enabled && composer.bool("autofocus") == true) LaunchedEffect(Unit) {
+    if (enabled && autofocus) LaunchedEffect(Unit) {
         field.requestFocus()
         keyboard?.show() // 첫 그림 직후 포커스만으로 키보드가 안 뜨는 기기가 있어 함께 부른다
     }
-    val expanded = focused || attached.isNotEmpty()
+    val expanded = focused || files.isNotEmpty()
     CollapseWhenKeyboardHides(focused)
     // 펼침 정도 0(한 줄 알약) → 1(두 줄 카드). 펼칠 때·접을 때 둘 다 이 값이 이어서 움직인다(LEADER-545).
     val open by animateFloatAsState(if (expanded) 1f else 0f, tween(OpenMillis, easing = FastOutSlowInEasing), label = "composer-open")
@@ -424,16 +483,16 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
     // 카드 위 회색 원·알약(Claude 앱 입력창). 라이트는 옅은 테두리에 맞춰 옅게(LEADER-532), 색은 Moonlet 회색 그대로(LEADER-505).
     val soft = c.text.copy(alpha = if (c.isDark) 0.10f else 0.06f)
     val plus: @Composable () -> Unit = {
-        if (enabled && (attach != null || menu.isNotEmpty())) {
+        if (hasPlus) {
             RoundButton(MoonletIcons.Add, "더하기", onClick = { plusOpen = true }, bg = soft, tint = c.text, tag = "composer-plus")
         }
     }
     // 보내기·중지는 같은 자리라 누름 상태 하나를 같이 쓴다 — 보내는 동안 그 자리에서 로딩이 돈다(LEADER-502).
     val action: @Composable () -> Unit = {
-        if (press.busy) {
+        if (sending) {
             RoundButton(null, "보내는 중", onClick = {}, bg = soft, tint = c.accent, tag = "composer-send")
-        } else if (empty && stop.isNotEmpty()) {
-            RoundButton(MoonletIcons.Stop, "중지", onClick = { press.click(stop) }, bg = c.text, tint = c.bg, tag = "composer-stop")
+        } else if (empty && onStop != null) {
+            RoundButton(MoonletIcons.Stop, "중지", onClick = onStop, bg = c.text, tint = c.bg, tag = "composer-stop")
         } else {
             RoundButton(MoonletIcons.ArrowUp, "보내기", onClick = send, enabled = canSend,
                 bg = if (canSend) c.accent else soft, tint = if (canSend) c.onAccent else c.textFaint, tag = "composer-send")
@@ -451,20 +510,19 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
             border = floatingEdge(c),
         ) {
             Column(Modifier.padding(Space.SM)) {
-                composer.str("hint")?.let {
+                hint?.let {
                     Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted, modifier = Modifier.padding(start = Space.SM, top = Space.XS, end = Space.SM))
                 }
-                if (expanded) attach?.let { AttachmentStrip(it, scope, thumbs, Modifier.padding(start = Space.XS, top = Space.XS, bottom = Space.XS)) }
+                if (expanded) AttachmentRow(files, onRemoveFile, Modifier.padding(start = Space.XS, top = Space.XS, bottom = Space.XS))
                 val textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (enabled) c.text else c.textFaint)
                 // 링크는 칩 라벨로 그린다(LEADER-664). 글·커서 상태는 rememberComposerText — 채운 링크 뒤에 커서
-                val (text, onText) = rememberComposerText(id, scope)
                 val labels = remember(text.text, c.onAccentSoft) { LinkLabels(composerLinks(text.text), c.onAccentSoft) }
                 var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
                 // 입력 칸·도구 줄·[+]·보내기를 한 레이아웃에 두고 펼침 정도([open])로 자리를 옮긴다(LEADER-545, [OpenLayout]).
                 // 입력 칸은 접힘·펼침 모두 같은 칸이다 — 칸이 새로 생기면 포커스(키보드)를 잃는다.
                 OpenLayout(
                     open = open,
-                    hasPlus = enabled && (attach != null || menu.isNotEmpty()),
+                    hasPlus = hasPlus,
                     field = {
                         BasicTextField(
                             value = text,
@@ -472,7 +530,7 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
                             visualTransformation = labels,
                             onTextLayout = { layout = it },
                             modifier = Modifier.padding(vertical = Space.SM)
-                                .linkChips(labels, { layout }, c.accentSoft).openLinkChips(labels, { layout }, scope)
+                                .linkChips(labels, { layout }, c.accentSoft).openLinkChips(labels, { layout }, onOpenLink)
                                 .testTag("composer").focusRequester(field).onFocusChanged { focused = it.isFocused }
                                 .onPreviewKeyEvent {
                                     if (!enterToSend || !isSendKey(it)) return@onPreviewKeyEvent false
@@ -486,7 +544,7 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
                             maxLines = if (expanded) 6 else 1,
                             decorationBox = { inner ->
                                 Box {
-                                    if (value.isEmpty()) composer.str("placeholder")?.let {
+                                    if (value.isEmpty()) placeholder?.let {
                                         Text(it, style = textStyle, color = if (enabled) c.textMuted else c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     inner()
@@ -503,14 +561,15 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
                             // tools의 button은 회색 알약 칩으로(모델 칩 "opus · 중간"), 그 밖의 노드는 그대로.
                             // 칩 하나면 줄이 모자랄 때 말줄임. 둘 이상이면(모델 · 브랜치, DV-608) 제 폭 그대로 두고 칩 줄을 옆으로 밀어 본다
                             // — 말줄임으로는 뒤 칩이 다 사라진다. [tf에 맡기기] 칩은 없앴다(LEADER-625, tf에 맡기기는 대화에서 도구로).
-                            val tools = composer.objects("tools")
-                            if (tools.size >= 2) {
-                                val scroll = rememberScrollState()
-                                Row(
-                                    Modifier.weight(1f, fill = false).fadeEnd(scroll.canScrollForward).horizontalScroll(scroll).testTag("composer-tools"),
-                                    horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically,
-                                ) { tools.forEach { ToolNode(it, scope, soft) } }
-                            } else tools.forEach { ToolNode(it, scope, soft, Modifier.weight(1f, fill = false)) }
+                            CompositionLocalProvider(LocalToolChipColor provides soft) {
+                                if (tools.size >= 2) {
+                                    val scroll = rememberScrollState()
+                                    Row(
+                                        Modifier.weight(1f, fill = false).fadeEnd(scroll.canScrollForward).horizontalScroll(scroll).testTag("composer-tools"),
+                                        horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically,
+                                    ) { tools.forEach { it(Modifier) } }
+                                } else tools.forEach { it(Modifier.weight(1f, fill = false)) }
+                            }
                         }
                     },
                     plus = plus,
@@ -523,10 +582,16 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
         val close = { plusOpen = false }
         val shown = tiles?.takeIf { room }?.closingWith(close) ?: PlusTiles()
         BottomSheet(close) {
-            SheetFrame("세션에 추가", close) { PlusSheetContent(shown, menu, scope.closingWith(close)) }
+            SheetFrame("세션에 추가", close) {
+                PlusTilesGrid(shown)
+                plusMenu?.invoke(close)
+            }
         }
     }
 }
+
+/** 입력창 아랫줄 칩의 회색 면 — 카드가 정한다(다크·라이트마다 옅기가 달라서). 칩을 그리는 쪽은 이 색을 쓴다. */
+internal val LocalToolChipColor = staticCompositionLocalOf { Color.Unspecified }
 
 /** 카드 모서리 — 접힌 한 줄(안쪽 8 + 원형 버튼 40 + 8 + 테두리)이 알약이 되는 반지름. */
 private val CardRadius = 29.dp
@@ -624,10 +689,10 @@ private val ToolsFade = 32.dp
 
 /** 아랫줄 도구 하나: button은 [ToolChip], 그 밖의 노드는 그대로. */
 @Composable
-private fun ToolNode(node: JsonObject, scope: RenderScope, bg: Color, modifier: Modifier = Modifier) {
+private fun ToolNode(node: JsonObject, scope: RenderScope, modifier: Modifier = Modifier) {
     if (node.type == "button") {
         val chip = rememberPress(scope)
-        ToolChip(node.str("label").orEmpty(), bg, modifier.pressing(chip.busy)) { chip.click(node.commands("action")) }
+        ToolChip(node.str("label").orEmpty(), modifier.pressing(chip.busy)) { chip.click(node.commands("action")) }
     } else UiNode(node, scope, modifier)
 }
 
@@ -637,8 +702,8 @@ private fun ToolNode(node: JsonObject, scope: RenderScope, bg: Color, modifier: 
  * 칩이 사라져 뗌이 칩에 닿지 않았다(시트가 안 열리고 입력창만 줄어듦, LEADER-697).
  */
 @Composable
-private fun ToolChip(label: String, bg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = bg, contentColor = MoonletTheme.colors.text,
+internal fun ToolChip(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = CircleShape, color = LocalToolChipColor.current, contentColor = MoonletTheme.colors.text,
         modifier = modifier.heightIn(min = 40.dp).focusProperties { canFocus = false }.testTag("composer-tool")) {
         Box(Modifier.padding(horizontal = Space.LG), contentAlignment = Alignment.Center) {
             Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)

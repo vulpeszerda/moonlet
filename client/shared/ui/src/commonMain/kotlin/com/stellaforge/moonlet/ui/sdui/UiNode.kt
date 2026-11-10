@@ -92,6 +92,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.stellaforge.moonlet.core.griffin.TextLink
+import com.stellaforge.moonlet.core.griffin.TextRun
 import com.stellaforge.moonlet.ui.components.Avatar
 import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.components.ButtonVariant
@@ -570,12 +572,17 @@ internal fun openUrlCommand(url: String): JsonObject =
  */
 internal fun linkedText(
     text: String, links: List<JsonObject>, linkColor: Color, underline: Boolean = false, onOpen: (String) -> Unit,
+): AnnotatedString = linkedTextOf(text, links.mapNotNull { l -> l.str("url")?.let { TextLink(l.str("text").orEmpty(), it) } }, linkColor, underline, onOpen)
+
+/** [linkedText]의 데이터 판(네이티브 그리핀 내 말 말풍선, LEADER-704). */
+internal fun linkedTextOf(
+    text: String, links: List<TextLink>, linkColor: Color, underline: Boolean = false, onOpen: (String) -> Unit,
 ): AnnotatedString =
     buildAnnotatedString {
         var at = 0
         for (link in links) {
-            val label = link.str("text")?.takeIf { it.isNotEmpty() } ?: continue
-            val url = link.str("url") ?: continue
+            val label = link.text.takeIf { it.isNotEmpty() } ?: continue
+            val url = link.url
             val start = text.indexOf(label, at).takeIf { it >= 0 } ?: continue
             append(text.substring(at, start).keepWords())
             withLink(LinkAnnotation.Clickable(url, TextLinkStyles(linkSpan(linkColor, underline))) { onOpen(url) }) {
@@ -632,16 +639,22 @@ private fun codeChunk(raw: String): String = buildString {
  * 양옆 여백은 본문 글꼴의 좁은 줄바꿈 없는 띄어쓰기 — 고정폭 글꼴은 얇은 띄어쓰기도 한 칸 너비로 그려 여백이 커진다(DV-430).
  */
 internal fun richText(runs: List<JsonObject>, linkColor: Color, underline: Boolean = false, onOpen: (String) -> Unit): AnnotatedString =
+    richRuns(runs.mapNotNull { run ->
+        run.str("text")?.let { TextRun(it, run.bool("bold") == true, run.bool("italic") == true, run.bool("code") == true, run.str("url")) }
+    }, linkColor, underline, onOpen)
+
+/** [richText]의 데이터 판 — 네이티브 그리핀 대화(LEADER-704)가 서버 markdown.doc 조각을 같은 꾸밈으로 그린다. */
+internal fun richRuns(runs: List<TextRun>, linkColor: Color, underline: Boolean = false, onOpen: (String) -> Unit): AnnotatedString =
     buildAnnotatedString {
         for (run in runs) {
-            val raw = run.str("text") ?: continue
-            val code = run.bool("code") == true
+            val raw = run.text
+            val code = run.code
             val style = SpanStyle(
-                fontWeight = if (run.bool("bold") == true) FontWeight.SemiBold else null,
-                fontStyle = if (run.bool("italic") == true) FontStyle.Italic else null,
+                fontWeight = if (run.bold) FontWeight.SemiBold else null,
+                fontStyle = if (run.italic) FontStyle.Italic else null,
                 fontSize = if (code) CODE_SCALE.em else TextUnit.Unspecified,
             )
-            val url = run.str("url")
+            val url = run.url
             val body: AnnotatedString.Builder.() -> Unit = {
                 if (code) {
                     pushStringAnnotation(CODE_TAG, raw)

@@ -272,20 +272,51 @@ internal fun JsonObject.uploading(): Boolean = bool("uploading") == true
 internal fun AttachmentStrip(node: JsonObject, scope: RenderScope, thumbs: Map<String, ByteArray>, modifier: Modifier = Modifier) {
     val id = node.str("id") ?: return
     val items = pickedOf(node, scope)
+    AttachmentRow(attachedFiles(items, thumbs), { i -> scope.onEdit(id, JsonArray(items.filterIndexed { j, _ -> j != i })) }, modifier)
+}
+
+/**
+ * 입력창에 붙인 파일 하나(SDUI image_picker 값과 네이티브 그리핀 입력창이 같이 쓴다, LEADER-704).
+ * [thumb]: 사진 미리보기 바이트. [fileId]: 맡겨서 받은 id(보낼 때 이것만 간다). [progress]: 나눠 올리는 큰 파일의 올린 비율.
+ */
+internal data class ComposerFile(
+    val key: String,
+    val name: String,
+    val mime: String,
+    val uploading: Boolean = false,
+    val progress: Int? = null,
+    val thumb: ByteArray? = null,
+    val fileId: String? = null,
+)
+
+/** image_picker 값([{name, mime, key?, uploading?, progress?, data?}]) → 붙인 파일. 사진 미리보기는 [thumbs](key → 바이트) 또는 data. */
+@Composable
+internal fun attachedFiles(items: List<JsonObject>, thumbs: Map<String, ByteArray>): List<ComposerFile> = items.mapIndexed { i, item ->
+    val bytes = remember(item) { item.str("key")?.let { thumbs[it] } ?: item.str("data")?.let { runCatching { Base64.decode(it) }.getOrNull() } }
+    ComposerFile(item.str("key") ?: "#$i", item.str("name").orEmpty(), item.str("mime").orEmpty(), item.uploading(),
+        item.int("progress"), bytes, item.str("file_id"))
+}
+
+/**
+ * 입력창 위 붙인 파일 줄(LEADER-472): 사진은 작은 그림, 그 밖은 파일 칩(이름·형식). 칩마다 [✕]로 하나씩 뺀다.
+ * 올리는 중인 자리에는 도는 표시, 줄 위에 "올리는 중 k/n".
+ */
+@Composable
+internal fun AttachmentRow(items: List<ComposerFile>, onRemove: (Int) -> Unit, modifier: Modifier = Modifier) {
     if (items.isEmpty()) return
     val c = MoonletTheme.colors
-    val remove = { i: Int -> scope.onEdit(id, JsonArray(items.filterIndexed { j, _ -> j != i })) }
+    val remove = onRemove
     Column(modifier) {
-        val busy = items.count { it.uploading() }
+        val busy = items.count { it.uploading }
         if (busy > 0) {
             Text("올리는 중 ${items.size - busy}/${items.size}", style = MaterialTheme.typography.labelSmall, color = c.textMuted,
                 modifier = Modifier.padding(bottom = Space.XS).testTag("upload-progress"))
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
             items.forEachIndexed { i, item ->
-                val name = item.str("name").orEmpty()
-                val image = item.str("mime")?.startsWith("image/") == true
-                val bytes = remember(item) { item.str("key")?.let { thumbs[it] } ?: item.str("data")?.let { runCatching { Base64.decode(it) }.getOrNull() } }
+                val name = item.name
+                val image = item.mime.startsWith("image/")
+                val bytes = item.thumb
                 Box(Modifier.testTag("attachment")) {
                     if (image && bytes != null) {
                         AsyncImage(bytes, contentDescription = name, contentScale = ContentScale.Crop,
@@ -294,20 +325,20 @@ internal fun AttachmentStrip(node: JsonObject, scope: RenderScope, thumbs: Map<S
                         Row(Modifier.height(56.dp).widthIn(max = 200.dp).background(c.text.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
                             .padding(horizontal = Space.SM), verticalAlignment = Alignment.CenterVertically) {
                             // 올리는 중이면 파일 아이콘 자리에 도는 표시. 동영상은 동영상 아이콘(LEADER-549)
-                            val video = item.str("mime")?.startsWith("video/") == true
-                            if (item.uploading()) CircularProgressIndicator(Modifier.size(20.dp), color = c.accent, strokeWidth = 2.dp)
+                            val video = item.mime.startsWith("video/")
+                            if (item.uploading) CircularProgressIndicator(Modifier.size(20.dp), color = c.accent, strokeWidth = 2.dp)
                             else Icon(if (video) MoonletIcons.Video else MoonletIcons.File, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(Space.SM))
                             Column(Modifier.padding(end = Space.MD)) {
                                 Text(name, style = MaterialTheme.typography.labelMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 // 나눠 올리는 큰 파일은 형식 대신 올린 비율
                                 val kind = name.substringAfterLast('.', "").uppercase().ifEmpty { "파일" }
-                                Text(item.int("progress")?.takeIf { item.uploading() }?.let { "$kind · $it%" } ?: kind,
+                                Text(item.progress?.takeIf { item.uploading }?.let { "$kind · $it%" } ?: kind,
                                     style = MaterialTheme.typography.labelSmall, color = c.textMuted)
                             }
                         }
                     }
-                    if (item.uploading() && image && bytes != null) {
+                    if (item.uploading && image && bytes != null) {
                         CircularProgressIndicator(Modifier.align(Alignment.Center).size(20.dp), color = c.accent, strokeWidth = 2.dp)
                     }
                     Box(Modifier.align(Alignment.TopEnd).padding(2.dp).size(20.dp).background(c.bg.copy(alpha = 0.8f), CircleShape)
