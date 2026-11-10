@@ -28,6 +28,8 @@ composer style="card"·tools·menu·stop · image_picker upload(고르는 즉시
 렌더러 21: 노드 key(부분 갱신, ui/delta.py) · 노드 load_more(같은 화면 안에서 이어 받기). 모르는 앱은 key를 무시하고 load_more는 fallback.
 렌더러 23: 화면 pin(props로 — 방금 보낸 내 말 줄의 key). 글을 보낸 뒤 이 값이 바뀌면 앱이 그 줄을 맨 위에 붙이고 답을 아래로 채운다
 (stick_bottom 따라가기는 그동안 쉼, 그리핀 LEADER-643). 모르는 앱은 무시하고 맨 아래를 따라간다.
+렌더러 25: 화면 queue(props로 — dock·composer 바로 위에 면 없이 그릴 노드, 그리핀 대기 말풍선 LEADER-656). 모르는 앱은 무시하니
+화면이 24 이하 앱에는 같은 노드를 dock에 넣는다.
 """
 
 from typing import Any

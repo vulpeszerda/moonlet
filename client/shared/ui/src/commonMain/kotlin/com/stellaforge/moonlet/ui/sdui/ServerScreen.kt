@@ -135,6 +135,9 @@ private val FAB_SHADOW = 16.dp
 /** 입력창 뒤 그라데이션이 화면 바탕색에 다 닿는 자리(입력창 칸 위에서부터의 비율) — 알약 윗부분부터 아래는 바탕색(LEADER-597). */
 private const val ComposerFadeStop = 0.4f
 
+/** 대기 말풍선 칸(렌더러 25) 위 끝에서 바탕색이 다 차는 자리 — 그 아래는 대화가 비치지 않는다. */
+private const val QueueFadeStop = 0.15f
+
 /** dock 높이 한도: 화면(본문 자리) 높이의 30% + 머리 줄 하나. 넘으면 dock 안에서 스크롤한다(LEADER-587). */
 private const val DOCK_SHARE = 0.3f
 private val DOCK_HEAD = 48.dp
@@ -967,6 +970,16 @@ internal fun ServerScreenContent(
                             .then(fade)
                             .padding(bottom = composerBottom(barInset)),
                     ) {
+                        // 답하는 중에 보낸 대기 말풍선(렌더러 25, LEADER-656)은 그 위에 — 대화 말풍선과 같은 모양으로 떠 있다.
+                        // 대화가 그 뒤로 흐르면 [×]·[지금 보내기] 글자와 겹치니 바탕색으로 가리고, 위 끝만 옅게 이어 붙인다
+                        screen.queue?.let {
+                            val bg = MoonletTheme.colors.bg
+                            UiNode(
+                                it, scope,
+                                Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to bg.copy(alpha = 0f), QueueFadeStop to bg))
+                                    .padding(top = Space.LG).testTag("screen-queue"),
+                            )
+                        }
                         screen.dock?.let { DockBubble(it, scope) }
                         // 맨 위부터 여는 화면(start_top)은 글을 보내면 맨 아래로 내려가 방금 단 글까지 따라간다(LEADER-596).
                         // pin을 주는 화면(그리핀)은 보낸 뒤 오는 새 pin 줄을 맨 위에 붙인다(LEADER-643).

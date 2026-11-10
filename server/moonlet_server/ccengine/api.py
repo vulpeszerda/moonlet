@@ -325,7 +325,9 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         e = eng(request)
         s = e._session(sid)
         # regen: 마지막 답에 [다시 받기]를 붙일 수 있나(LEADER-641) — 대화 하나를 열 때만 센다(목록에는 없음)
-        return {"session": {**e.summary(s), "regen": e.can_regenerate(sid)}, "live": e.live_frame(sid), "asks": e.store.open_asks(sid)}
+        # waiting: 답하는 중에 보낸 대기 메시지와 [지금 보내기]가 되나(LEADER-656)
+        return {"session": {**e.summary(s), "regen": e.can_regenerate(sid)}, "live": e.live_frame(sid), "asks": e.store.open_asks(sid),
+                "waiting": e.waiting_of(sid)}
 
     @app.get("/v1/sessions/{sid}/events")
     def session_events(request: Request, sid: int, before: int | None = None, limit: int = 30):
@@ -351,6 +353,18 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.post("/v1/sessions/{sid}/messages")
     async def message(request: Request, sid: int, body: MessageIn):
         return {"queued": eng(request).send_message(sid, body.text, body.files)}
+
+    @app.post("/v1/sessions/{sid}/waiting/now")
+    async def send_now(request: Request, sid: int):  # 엔진 루프에서 — 도는 claude의 stdin에 쓴다
+        """대기 메시지 [지금 보내기](LEADER-656): 도는 claude에 바로 넣는다. 못 넣으면 409 not_now(턴이 끝나면 저절로 간다)."""
+        eng(request).send_now(sid)
+        return {"ok": True}
+
+    @app.delete("/v1/sessions/{sid}/waiting/{wid}")
+    async def unqueue(request: Request, sid: int, wid: int):
+        """대기 메시지 하나 지우기(LEADER-656)."""
+        eng(request).unqueue(sid, wid)
+        return {"ok": True}
 
     # ── 파일 (P3) ──
     @app.post("/v1/sessions/{sid}/files")

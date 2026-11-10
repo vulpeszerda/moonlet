@@ -168,6 +168,10 @@ class Engine:
         self.sem = asyncio.Semaphore(cfg.max_running)
         self.pending: dict[int, list[str]] = {}
         self.pending_files: dict[int, list[Path]] = {}  # 쌓인 메시지에 붙은 올린 파일(글이 아닌 첨부를 보는 backend용)
+        # 답하는 중에 집주인이 보낸 메시지(LEADER-656): 대화에 넣지 않고 입력창 위 대기 말풍선으로 둔다.
+        # 그 턴이 끝나면(_release) 대화에 넣고 다음 턴으로, [지금 보내기](send_now)면 도는 claude에 바로. 메모리만
+        self.waiting: dict[int, list[dict]] = {}
+        self._waiting_id = 0
         self.bg_notes: dict[int, list[str]] = {}  # 프로세스를 끝내 멈춘 백그라운드 명령 — 다음 턴 앞에 한 번 알린다(메모리만)
         self.forks: dict[int, tuple[str, str]] = {}  # [다시 받기]: 다음 턴이 갈라 낼 (claude 대화 ID, 답 uuid)(LEADER-641, 메모리만)
         self.tasks: dict[int, asyncio.Task] = {}
@@ -215,6 +219,8 @@ class Engine:
         if self._scheduler is not None:
             self._scheduler.cancel()
         self.tf.shutdown()
+        for sid in list(self.waiting):
+            self._drop_waiting(sid, "엔진이 다시 시작돼")
         for turn in list(self.turns.values()):
             turn.abandoned = True
             await self._kill(turn)
@@ -286,7 +292,7 @@ class Engine:
             "title": s["title"], "status": s["status"], "workspace": s["workspace"], "worktree_path": s["worktree_path"],
             "branch": s["branch"], "model": s["model"], "effort": s["effort"], "last_line": line,
             "backend": s["backend"],
-            "pending": len(self.pending.get(s["id"], [])),
+            "pending": len(self.pending.get(s["id"], [])) + len(self.waiting.get(s["id"], [])),
             "answered": bool(turn and turn.answered_at is not None), "jobs": len(turn.jobs) if turn else 0,
             # 세션 목록에 보일 것(DV-432): 답을 기다리는 질문 수 · 마지막 턴의 컨텍스트(남은 %는 서버 화면이 계산)
             "asks": len(self.store.open_asks(s["id"])),
@@ -368,8 +374,61 @@ class Engine:
         data = {"text": text, "queued": busy}
         if paths:
             data["files"] = [{"name": p.name.split("-", 1)[-1], "path": str(p)} for p in paths]
+        if busy:  # 대화에 끼우지 않고 대기 말풍선으로(LEADER-656) — 턴이 끝나면 _release가 대화에 넣는다
+            self._waiting_id += 1
+            self.waiting.setdefault(sid, []).append({"id": self._waiting_id, "data": data, "prompt": prompt, "paths": paths})
+            self._live(sid, force=True)
+            return True
         self.emit(sid, None, "user", data)
         return self.enqueue(sid, prompt, paths)
+
+    def waiting_of(self, sid: int) -> dict:
+        """대기 말풍선(LEADER-656): items [{id, text, files(이름)}] · now = [지금 보내기]가 되나(도는 claude의 stdin에 넣을 수 있다)."""
+        items = [{"id": w["id"], "text": w["data"]["text"], "files": [f["name"] for f in w["data"].get("files") or []]}
+                 for w in self.waiting.get(sid, [])]
+        prompt = self.backend(sid).joiner.join(w["prompt"] for w in self.waiting.get(sid, []))
+        return {"items": items, "now": bool(items) and self._live_stdin(sid, prompt) is not None}
+
+    def _release(self, sid: int) -> None:
+        """기다리던 메시지를 대화에 넣고 턴 대기열로 — 앞 턴이 끝나 다음 턴을 돌리기 직전."""
+        for w in self.waiting.pop(sid, []):
+            self.emit(sid, None, "user", w["data"])
+            self.pending.setdefault(sid, []).append(w["prompt"])
+            self.pending_files.setdefault(sid, []).extend(w["paths"])
+
+    def _drop_waiting(self, sid: int, why: str) -> None:
+        """기다리던 메시지를 보내지 않고 버린다(중지·엔진 재시작). 대화에 없던 글이라 알림 줄에 글을 옮겨 둔다 — 다시 보낼 수 있게."""
+        items = self.waiting.pop(sid, [])
+        if items:
+            quoted = "\n".join(f"> {w['data']['text'] or '(파일만)'}" for w in items)
+            self.emit(sid, None, "notice", {"text": f"{why} 보내지 않은 메시지 {len(items)}개를 취소했어요:\n{quoted}",
+                                            "cancelled": len(items)})
+
+    def unqueue(self, sid: int, wid: int) -> None:
+        """대기 말풍선 하나 지우기(LEADER-656). 이미 보냈으면 404."""
+        items = self.waiting.get(sid, [])
+        keep = [w for w in items if w["id"] != wid]
+        if len(keep) == len(items):
+            raise EngineError("not_found", "이미 보낸 메시지예요", 404)
+        if keep:
+            self.waiting[sid] = keep
+        else:
+            self.waiting.pop(sid, None)
+        self._live(sid, force=True)
+
+    def send_now(self, sid: int) -> None:
+        """[지금 보내기](LEADER-656): 기다리던 메시지를 모두 대화에 넣고 도는 claude의 stdin에 바로 쓴다.
+        claude가 지금 답 사이(도구 호출 사이)나 답 직후에 집어 들고(되울림), 그 메시지의 답까지 이 턴이 잇는다(AR-35 4.4의 세기 그대로).
+        지금 답은 멈추지 않는다. stdin이 없는 backend·아직 안 뜬 턴은 409 — 그때는 턴이 끝나면 저절로 간다."""
+        items = self.waiting.get(sid)
+        if not items:
+            raise EngineError("not_found", "기다리는 메시지가 없어요", 404)
+        prompt = self.backend(sid).joiner.join(w["prompt"] for w in items)
+        turn = self._live_stdin(sid, prompt)
+        if turn is None or not self._inject(turn, prompt):
+            raise EngineError("not_now", "지금은 끼워 넣을 수 없어요. 이 답이 끝나면 바로 보내요", 409)
+        for w in self.waiting.pop(sid):
+            self.emit(sid, None, "user", w["data"])
 
     def _regen_plan(self, sid: int) -> dict:
         """[다시 받기]를 할 수 없으면 그 이유로 EngineError, 되면 regen.plan."""
@@ -379,7 +438,7 @@ class Engine:
         b = BACKENDS[s["backend"]]
         if not hasattr(b, "regen"):  # bash: 명령을 다시 돌리는 것이라 없다
             raise EngineError("bad_backend", f"{b.label} 세션은 다시 받기가 안 돼요", 400)
-        if (sid in self.tasks and not self.tasks[sid].done()) or self.pending.get(sid):
+        if (sid in self.tasks and not self.tasks[sid].done()) or self.pending.get(sid) or self.waiting.get(sid):
             raise EngineError("busy", "답을 만드는 중이라 끝난 뒤에 다시 받을 수 있어요", 409)
         p = regen.plan(self.store.events_of(sid, ("user", "text", "turn_end", "regen")), fork=getattr(b, "regen_fork", False))
         if p is None:
@@ -422,6 +481,7 @@ class Engine:
 
     async def stop(self, sid: int) -> None:
         b = self.backend(sid)
+        self._drop_waiting(sid, "중지해")
         dropped = len(self.pending.pop(sid, []))
         self.pending_files.pop(sid, None)
         if dropped:
@@ -660,11 +720,12 @@ class Engine:
     async def _consume(self, sid: int) -> None:
         try:
             b = self.backend(sid)
-            while self.pending.get(sid):
+            while self.pending.get(sid) or self.waiting.get(sid):
                 if sid not in self.turns:
                     self._state(sid, "queued")
                 # 동시 실행 자리는 맥에서 도는 코딩 에이전트만 쓴다(AR-34 4.1)
                 async with self.sem if b.agent else contextlib.nullcontext():
+                    self._release(sid)  # 앞 턴이 끝났다 — 대기 말풍선을 대화에 넣고 이번 턴에 싣는다
                     msgs = self.pending.pop(sid, [])
                     files = self.pending_files.pop(sid, [])
                     if not msgs:
@@ -905,25 +966,33 @@ class Engine:
     def _answered_turn(self, sid: int, prompt: str) -> Turn | None:
         """이 메시지를 대기열 대신 바로 넣을 턴: claude 세션의 답 끝 턴이고 stdin이 열려 있다.
         `/` 메시지는 되울리지 않아(Ikran `expects_echo`) 그 답을 셀 수 없으니 대기열로 보낸다."""
+        turn = self._live_stdin(sid, prompt)
+        return turn if turn is not None and turn.answered_at is not None else None
+
+    def _live_stdin(self, sid: int, prompt: str) -> Turn | None:
+        """이 메시지를 지금 쓸 수 있는 도는 claude 턴(stdin이 열려 있음) — 답 끝이든 답하는 중이든([지금 보내기], LEADER-656)."""
         turn = self.turns.get(sid)
-        if turn is None or turn.answered_at is None or turn.abandoned or turn.promote or not expects_echo(prompt):
+        if turn is None or turn.abandoned or turn.promote or not expects_echo(prompt):
             return None
         if self.backend(sid).name != "claude":
             return None
         stdin = turn.proc and turn.proc.stdin
         return turn if stdin and not stdin.is_closing() else None
 
-    def _inject(self, turn: Turn, prompt: str) -> None:
-        """살아 있는 claude에 메시지를 한 줄 더 쓴다. 턴은 다시 "생각 중"(답 끝 풀림) — 기한도 다음 답부터 다시 잰다."""
+    def _inject(self, turn: Turn, prompt: str) -> bool:
+        """살아 있는 claude에 메시지를 한 줄 더 쓴다. 답 끝이었으면 턴은 다시 "생각 중"(답 끝 풀림) — 기한도 다음 답부터 다시 잰다.
+        답하는 중이면 쓰던 글은 그대로 둔다. 못 썼으면 False."""
         line = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}}
         try:
             turn.proc.stdin.write((json.dumps(line, ensure_ascii=False) + "\n").encode())
         except (BrokenPipeError, ConnectionResetError):
-            return
+            return False
         turn.unechoed += 1
-        turn.answered_at = None
-        turn.text, turn.tool = "", None
+        if turn.answered_at is not None:
+            turn.answered_at = None
+            turn.text, turn.tool = "", None
         self._live(turn.session_id, force=True)
+        return True
 
     def _settle(self, turn: Turn, result: dict) -> None:
         """쓴 메시지가 모두 답을 받은 result: 남은 작업이 없으면 stdin을 닫아 끝나게, 있으면 "답 끝"."""

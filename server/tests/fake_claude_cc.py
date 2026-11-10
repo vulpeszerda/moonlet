@@ -200,6 +200,22 @@ def main() -> int:
             emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "."}}})
         emit(result("slow done"))
         return 0
+    if "#steer" in prompt:  # 답하는 중에 stdin으로 온 메시지를 그 턴 안에서 집어 든다([지금 보내기], LEADER-656)
+        emit(text("천천히 하는 중"))
+        end = time.time() + 20
+        for raw in stdin_lines(0.1):
+            if raw == "" or time.time() > end:
+                break
+            if raw is None:
+                emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "."}}})
+                continue
+            msg = json.loads(raw)
+            if msg.get("type") == "user":
+                emit({**msg, "isReplay": True})
+                emit(text(f"끼어든 말 받음: {msg['message']['content'][0]['text']}"))
+                break
+        emit(result("steer done"))
+        return 0
     if "#tool" in prompt:
         emit(tool_use("t1", "Read", {"file_path": "README.md"}))
         emit(tool_result("t1", "README 첫 줄"))

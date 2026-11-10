@@ -193,7 +193,8 @@ def test_t8_slash_message_after_answer_is_queued(eng, repo, tmp_path, monkeypatc
     sid = _start(eng, repo, "#bg:workflow 조사해 줘")
     _answered(eng, sid)
     assert eng.post(f"/v1/sessions/{sid}/messages", {"text": "/compact"}) == {"queued": True}
-    assert eng.engine.pending[sid] == ["/compact"]
+    assert [w["prompt"] for w in eng.engine.waiting[sid]] == ["/compact"]  # 대기 말풍선으로(LEADER-656)
+    assert eng.session(sid)["waiting"]["now"] is False  # `/`는 되울리지 않아 [지금 보내기]도 없다
     assert not [x for x in _stdin(tmp_path) if x.get("type") == "user"]
     eng.post(f"/v1/sessions/{sid}/stop")
     eng.wait_idle(sid)
