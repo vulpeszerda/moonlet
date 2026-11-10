@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.Constraints
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
@@ -298,10 +299,16 @@ internal fun ScreenComposer(
                     Spacer(Modifier.width(Space.MD))
                 }
                 val textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (enabled) c.text else c.textFaint)
+                val (text, onText) = rememberComposerText(id, scope)
+                val labels = remember(text.text, c.onAccentSoft) { LinkLabels(composerLinks(text.text), c.onAccentSoft) }
+                var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
                 BasicTextField(
-                    value = value,
-                    onValueChange = { scope.onEdit(id, JsonPrimitive(it)) },
-                    modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(vertical = Space.MD).testTag("composer")
+                    value = text,
+                    onValueChange = onText,
+                    visualTransformation = labels,
+                    onTextLayout = { layout = it },
+                    modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(vertical = Space.MD)
+                        .linkChips(labels, { layout }, c.accentSoft).openLinkChips(labels, { layout }, scope).testTag("composer")
                         .onPreviewKeyEvent {
                             // Shift 없는 Enter는 줄바꿈으로 넘기지 않고(눌림·뗌 모두 먹음) 눌릴 때 한 번 보낸다.
                             if (!enterToSend || !isSendKey(it)) return@onPreviewKeyEvent false
@@ -429,6 +436,10 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
                 }
                 if (expanded) attach?.let { AttachmentStrip(it, scope, thumbs, Modifier.padding(start = Space.XS, top = Space.XS, bottom = Space.XS)) }
                 val textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (enabled) c.text else c.textFaint)
+                // 링크는 칩 라벨로 그린다(LEADER-664). 글·커서 상태는 rememberComposerText — 채운 링크 뒤에 커서
+                val (text, onText) = rememberComposerText(id, scope)
+                val labels = remember(text.text, c.onAccentSoft) { LinkLabels(composerLinks(text.text), c.onAccentSoft) }
+                var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
                 // 입력 칸·도구 줄·[+]·보내기를 한 레이아웃에 두고 펼침 정도([open])로 자리를 옮긴다(LEADER-545, [OpenLayout]).
                 // 입력 칸은 접힘·펼침 모두 같은 칸이다 — 칸이 새로 생기면 포커스(키보드)를 잃는다.
                 OpenLayout(
@@ -436,9 +447,12 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
                     hasPlus = enabled && (attach != null || menu.isNotEmpty()),
                     field = {
                         BasicTextField(
-                            value = value,
-                            onValueChange = { scope.onEdit(id, JsonPrimitive(it)) },
+                            value = text,
+                            onValueChange = onText,
+                            visualTransformation = labels,
+                            onTextLayout = { layout = it },
                             modifier = Modifier.padding(vertical = Space.SM)
+                                .linkChips(labels, { layout }, c.accentSoft).openLinkChips(labels, { layout }, scope)
                                 .testTag("composer").focusRequester(field).onFocusChanged { focused = it.isFocused }
                                 .onPreviewKeyEvent {
                                     if (!enterToSend || !isSendKey(it)) return@onPreviewKeyEvent false
