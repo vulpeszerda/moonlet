@@ -157,7 +157,7 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         gap = top
         filler = state.layoutInfo.viewportSize.height // 처음엔 화면 한 장 — 그래야 그 줄을 맨 위까지 올릴 수 있다. 붙인 뒤 [fit]이 줄인다
         snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > index + 1 } // 빈 칸 줄이 목록에 들어간 뒤
-        state.scrollToItem(index, gap)
+        state.animateScrollToItem(index, gap) // Claude 앱처럼 부드럽게 올라간다(LEADER-681)
     }
 
     /**
@@ -180,13 +180,13 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         if (next != filler) filler = next
     }
 
-    /** 맨 아래로 내리고 다시 따라간다("맨 아래로" 버튼). 붙여 둔 줄도 놓는다. */
-    suspend fun jump() {
+    /** 맨 아래로 내리고 다시 따라간다. 붙여 둔 줄도 놓는다. "맨 아래로" 버튼은 [animate]로 부드럽게 내려간다(LEADER-681). */
+    suspend fun jump(animate: Boolean = false) {
         pinned = null
         filler = 0
         gap = 0
         follow = true
-        state.scrollToEnd()
+        if (animate) state.animateScrollToEnd() else state.scrollToEnd()
     }
 }
 
@@ -248,6 +248,14 @@ private fun LazyListState.spot(): Spot {
 private suspend fun LazyListState.scrollToEnd() {
     val last = layoutInfo.totalItemsCount - 1
     if (last >= 0) scrollToItem(last, END_OFFSET)
+}
+
+/** 마지막 줄까지 부드럽게 내린 뒤, 마지막 줄이 화면보다 길어 남은 끝만큼은 바로 맞춘다. */
+private suspend fun LazyListState.animateScrollToEnd() {
+    val last = layoutInfo.totalItemsCount - 1
+    if (last < 0) return
+    animateScrollToItem(last)
+    scrollToItem(last, END_OFFSET)
 }
 
 /** "맨 아래로" 버튼 — 위로 올려 읽는 동안 목록 아래 가운데에 뜬다(DV-431). */
