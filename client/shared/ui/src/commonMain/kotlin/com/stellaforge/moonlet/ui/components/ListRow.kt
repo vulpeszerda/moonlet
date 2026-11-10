@@ -112,9 +112,6 @@ private val RowMinHeight: Dp = 56.dp
 /** 글 칸 위·아래 여백 — 두 줄(제목 + 부제) 줄이 Material 두 줄 목록(72dp)과 비슷한 높이가 된다. */
 private val RowVertical: Dp = 12.dp
 
-/** 줄 맨 위 빈 여백 — 전폭 목록이 상단 바 바로 아래에서 시작할 때 이만큼을 바 아래쪽 빈 자리에 겹친다(LEADER-640). */
-internal val ListRowTopGap: Dp get() = RowVertical
-
 /** 표시 칸 폭 — 10dp 점·스피너가 들어가는 자리(LEADER-629). 줄 여백에서 [MarkInset]을 빌리고 제목과 [MarkGap]을 띄운다. */
 private val MarkSlot: Dp = 12.dp
 private val MarkInset: Dp = 4.dp

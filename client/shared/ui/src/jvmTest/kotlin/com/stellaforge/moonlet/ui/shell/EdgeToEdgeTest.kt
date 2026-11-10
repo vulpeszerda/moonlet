@@ -139,18 +139,38 @@ class EdgeToEdgeTest {
 
     @Test
     fun listGroupFirstStartsRightBelowTopBar() {
-        // 첫 노드가 전폭 목록이면 화면 위 여백 16을 빼고 첫 줄의 빈 위 여백 12를 상단 바 아래쪽 빈 자리에 겹친다(LEADER-640):
-        // 24 + 64 - 12 = 76. 첫 노드가 글이면 그대로 24 + 64 + 16 = 104.
-        for ((first, expected) in listOf("""{"type":"card","variant":"list","padding":"none","children":[$ROW,$ROW]}""" to 76.dp,
+        // 첫 노드가 전폭 목록이면 화면 위 여백 16만 뺀다(LEADER-640): 24 + 64 = 88. 줄 위 여백은 빼지 않는다 —
+        // 빼면 첫 줄 위 12dp가 상단 바 밑에 깔려 그 줄만 낮아 보였다(LEADER-699). 첫 노드가 글이면 그대로 24 + 64 + 16 = 104.
+        for ((first, expected) in listOf("""{"type":"card","variant":"list","padding":"none","children":[$ROW,$ROW]}""" to 88.dp,
                                          """{"type":"text","text":"안내"}""" to 104.dp)) {
             val list = LazyListState()
-            render(ThemeMode.LIGHT) {
-                val s = Json { ignoreUnknownKeys = true }.decodeFromString<UiScreen>("""{"route":"admin.cc/repo","title":"moonlet","body":[$first]}""")
-                val scope = remember { RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = {}, onEdit = { _, _ -> }) }
-                ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onBack = null)
-            }
+            render(ThemeMode.LIGHT) { Screen("admin.cc/repo", first, list) }
             assertEquals(expected, with(Density(1f)) { list.layoutInfo.beforeContentPadding.toDp() }, "첫 노드 $first")
         }
+    }
+
+    @Test
+    fun listGroupFirstRowIsNotUnderTopBar() {
+        // 집주인 지적(LEADER-699): 그리핀 레포 목록·세션 목록의 첫 줄(누르면 회색 면)이 상단 바 밑에 깔려 윗부분이 잘려 보였다.
+        // 서버 cc.py 두 화면 모양으로, 맨 위에서 첫 줄 면의 위끝이 상단 바 아래끝(상태 표시줄 24 + 바 64) 아래에 있는지 본다.
+        val repoList = """{"type":"card","variant":"list","padding":"none","children":[
+            {"type":"list_item","leading":{"type":"icon","name":"folder","color":"accent"},"headline":"moonlet","supporting":"열린 세션 47개 · 28분 전"},
+            {"type":"list_item","leading":{"type":"icon","name":"folder","color":"accent"},"headline":"tftf","supporting":"열린 세션 2개 · 5시간 전"}]}"""
+        val sessionList = """{"type":"card","variant":"list","padding":"none","children":[$ROW,$ROW,$ROW]}"""
+        for ((route, first) in listOf("admin.cc" to repoList, "admin.cc/repo" to sessionList)) {
+            val list = LazyListState()
+            render(ThemeMode.LIGHT) { Screen(route, first, list) }
+            val info = list.layoutInfo
+            val rowTop = info.visibleItemsInfo.first().offset - info.viewportStartOffset
+            assertTrue(rowTop >= (STATUS + 64.dp).value.toInt(), "$route: 첫 줄 위끝 $rowTop ≥ 상단 바 아래끝 88")
+        }
+    }
+
+    @Composable
+    private fun Screen(route: String, first: String, list: LazyListState) {
+        val s = Json { ignoreUnknownKeys = true }.decodeFromString<UiScreen>("""{"route":"$route","title":"moonlet","body":[$first]}""")
+        val scope = remember { RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = {}, onEdit = { _, _ -> }) }
+        ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onBack = null)
     }
 
     @Test
