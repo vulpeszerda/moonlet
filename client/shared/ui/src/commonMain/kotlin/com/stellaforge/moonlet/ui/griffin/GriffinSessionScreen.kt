@@ -97,6 +97,7 @@ import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Radius
 import com.stellaforge.moonlet.ui.theme.ReadingText
 import com.stellaforge.moonlet.ui.theme.Space
+import com.stellaforge.moonlet.ui.theme.keepWords
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -194,7 +195,7 @@ internal fun GriffinSessionScreen(
                     v == null -> if (session.error == null) Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(DEFAULT_SKELETON) }
                     v.off -> Column(Modifier.padding(ScreenContentPadding)) {
                         EmptyState("세션 엔진이 꺼져 있어요", icon = MoonletIcons.Terminal, error = true)
-                        Text("이 맥에서 Claude Code를 띄우는 세션 엔진이 아직 설치되지 않았거나 멈춰 있어요. 엔진이 다시 뜨면 이 화면이 저절로 이어져요.",
+                        Text("이 맥에서 Claude Code를 띄우는 세션 엔진이 아직 설치되지 않았거나 멈춰 있어요. 엔진이 다시 뜨면 이 화면이 저절로 이어져요.".keepWords(),
                             style = MaterialTheme.typography.bodySmall, color = MoonletTheme.colors.textMuted)
                     }
                     else -> Conversation(v, session, listState, folds, openLink, copy, perform) { s -> sheet = s }
@@ -204,7 +205,7 @@ internal fun GriffinSessionScreen(
             confirm?.let { d ->
                 AlertDialog(
                     onDismissRequest = { confirm = null },
-                    text = { Text(d.confirm.orEmpty()) },
+                    text = { Text(d.confirm.orEmpty().keepWords()) },
                     confirmButton = { TextButton(onClick = { confirm = null; session.perform(d, confirmed = true) }) { Text("확인") } },
                     dismissButton = { TextButton(onClick = { confirm = null }) { Text("취소") } },
                 )
@@ -268,7 +269,7 @@ private fun Conversation(
                 if (v.closed) item(key = ARCHIVED) { Page { ArchivedCard(session) } }
                 if (v.chips.isNotEmpty()) item(key = CHIPS) {
                     Page {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
                             v.chips.forEach { chip ->
                                 MoonletButton(chip.label, { perform(chip.action ?: return@MoonletButton) }, variant = ButtonVariant.TONAL,
                                     icon = MoonletIcons.named(chip.icon))
@@ -388,7 +389,7 @@ private fun WaitingQueue(w: Waiting, session: GriffinSession, modifier: Modifier
             Row(Modifier.fillMaxWidth().padding(start = Space.XXL), horizontalArrangement = Arrangement.End) {
                 Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(Radius.LG))
                     .padding(horizontal = Space.MD, vertical = Space.SM), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
-                    if (item.text.isNotEmpty()) Text(item.text, style = type.bodyLarge, color = MoonletTheme.colors.text, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                    if (item.text.isNotEmpty()) Text(item.text.keepWords(), style = type.bodyLarge, color = MoonletTheme.colors.text, maxLines = 6, overflow = TextOverflow.Ellipsis)
                     item.files.forEach { Text("📎 $it", style = type.labelMedium, color = MoonletTheme.colors.textMuted, maxLines = 1) }
                 }
             }
@@ -418,7 +419,7 @@ private fun Dock(v: GriffinView, folds: FoldStore?, perform: (GriffinDo) -> Unit
             v.reconnecting?.let {
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
                     Icon(MoonletIcons.Refresh, contentDescription = null, tint = c.textMuted)
-                    Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Text(it.keepWords(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 }
                 if (v.band != null) HorizontalDivider(color = c.line)
             }

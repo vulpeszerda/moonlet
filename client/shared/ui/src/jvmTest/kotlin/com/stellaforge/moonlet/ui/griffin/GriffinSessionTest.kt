@@ -103,7 +103,8 @@ class GriffinSessionTest {
         val s = session(repo)
         val flow = MutableSharedFlow<Set<String>>(extraBufferCapacity = 8)
         val job = launch(Dispatchers.Default) { s.run(flow) }
-        withTimeout(5_000) { while (repo.views < 1) yield() }
+        // 받은 데이터(주제 목록)가 화면 상태에 들고 알림을 듣기 시작한 뒤에 보낸다 — 듣는 쪽이 없으면 SharedFlow는 알림을 버린다
+        withTimeout(5_000) { while (s.view == null || flow.subscriptionCount.value < 1) yield() }
         flow.emit(setOf("admin.cc:s:99"))
         flow.emit(setOf("admin.cc:s:3"))
         withTimeout(5_000) { while (repo.views < 2) yield() }

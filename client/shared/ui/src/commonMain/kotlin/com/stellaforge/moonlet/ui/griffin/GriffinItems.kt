@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.stellaforge.moonlet.core.griffin.AskCard
@@ -204,7 +205,7 @@ internal fun Fold(
 /** 작은 회색 글 줄(턴 끝 · 안내 · 답: · 실패). */
 @Composable
 private fun SmallLine(text: String, tone: String = "muted", maxLines: Int = Int.MAX_VALUE, modifier: Modifier = Modifier) =
-    Text(text, modifier, style = MaterialTheme.typography.labelSmall, color = toneColor(tone), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+    Text(text.keepWords(), modifier, style = MaterialTheme.typography.labelSmall, color = toneColor(tone), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 
 /** 파일 한 줄 + [받기](서명 링크를 브라우저로). */
 @Composable
@@ -215,13 +216,13 @@ private fun FileLine(label: String, url: String?, open: OpenLink, tone: String =
     }
 }
 
-/** 작업 목록(✓ 끝 · ▸ 하는 중 · ○ 남음). 끝난 것은 흐리게. */
+/** 작업 목록(✓ 끝 · ▸ 하는 중 · ○ 남음). 끝난 것은 흐리게. 지난 대화는 붙여서, 지금 턴은 다른 줄과 같은 [gap]으로(SDUI와 같다). */
 @Composable
-internal fun TodoList(items: List<Todo>) {
+internal fun TodoList(items: List<Todo>, gap: Dp = 0.dp) {
     val marks = mapOf("completed" to "✓", "in_progress" to "▸", "pending" to "○")
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
         items.forEach {
-            Text("${marks[it.status] ?: "○"} ${it.text}", style = MaterialTheme.typography.bodySmall,
+            Text("${marks[it.status] ?: "○"} ${it.text}".keepWords(), style = MaterialTheme.typography.bodySmall,
                 color = if (it.status == "completed") MoonletTheme.colors.textMuted else Color.Unspecified)
         }
     }
@@ -301,7 +302,7 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
         }
         "error" -> Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
             Icon(MoonletIcons.Warning, contentDescription = null, tint = c.danger, modifier = Modifier.size(IconSize.S))
-            Text(item.text.orEmpty(), style = type.bodyMedium, color = c.danger, modifier = Modifier.weight(1f))
+            Text(item.text.orEmpty().keepWords(), style = type.bodyMedium, color = c.danger, modifier = Modifier.weight(1f))
         }
         "line" -> SmallLine(item.text.orEmpty(), item.tone)
         "file" -> FileLine("📎 ${item.name}", item.url, open)
@@ -309,7 +310,7 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
         "tf_ticket" -> DisableSelection {
             TfBlock({ session.perform(item.action) }) {
                 Text(item.head, style = type.labelSmall, color = c.textMuted)
-                Text(item.title, style = type.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(item.title.keepWords(), style = type.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 item.state?.let { st ->
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.XS), verticalAlignment = Alignment.CenterVertically) {
                         StatusIndicator(st.label, st.tone, StatusStyle.DOT_TEXT)
@@ -338,10 +339,10 @@ private fun TfAsk(item: ChatItem, session: GriffinSession) {
         DisableSelection {
             TfBlock(null) {
                 Text(item.head, style = type.labelSmall, color = c.textMuted)
-                Text(item.title, style = type.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(item.title.keepWords(), style = type.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
                     Icon(MoonletIcons.CheckCircle, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(IconSize.S))
-                    Text(answered, style = type.bodySmall, color = c.textMuted, maxLines = 2, modifier = Modifier.weight(1f))
+                    Text(answered.keepWords(), style = type.bodySmall, color = c.textMuted, maxLines = 2, modifier = Modifier.weight(1f))
                     openTicket()
                 }
             }
@@ -355,9 +356,9 @@ private fun TfAsk(item: ChatItem, session: GriffinSession) {
                 Text(item.head, style = type.labelSmall, color = c.textMuted, modifier = Modifier.weight(1f))
                 openTicket()
             }
-            Text(item.title, style = type.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            item.question?.let { Text(it, style = type.bodySmall, color = c.textMuted, maxLines = 8, overflow = TextOverflow.Ellipsis) }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+            Text(item.title.keepWords(), style = type.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            item.question?.let { Text(it.keepWords(), style = type.bodySmall, color = c.textMuted, maxLines = 8, overflow = TextOverflow.Ellipsis) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
                 item.choices.forEachIndexed { i, choice ->
                     val args = buildJsonObject {
                         put("node", JsonPrimitive(item.node)); put("ticket", JsonPrimitive(item.ticket)); put("choice", JsonPrimitive(choice))
@@ -369,8 +370,8 @@ private fun TfAsk(item: ChatItem, session: GriffinSession) {
                 }
             }
             OutlinedTextField(session.drafts[noteKey].orEmpty(), { session.drafts[noteKey] = it }, Modifier.fillMaxWidth(),
-                placeholder = { Text("코멘트(선택)") })
-            item.needs?.let { Text(it, style = type.labelSmall, color = c.textMuted) }
+                placeholder = { Text("코멘트(선택)") }, minLines = 3)
+            item.needs?.let { Text(it.keepWords(), style = type.labelSmall, color = c.textMuted) }
         }
     }
 }
@@ -380,7 +381,7 @@ private fun TfAsk(item: ChatItem, session: GriffinSession) {
 internal fun LiveRows(live: LiveTurn, session: GriffinSession, open: OpenLink, copy: (String, String) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (live.doc.isNotEmpty()) DocView(live.doc, open, copy)
-        if (live.todos.isNotEmpty()) TodoList(live.todos)
+        if (live.todos.isNotEmpty()) TodoList(live.todos, 12.dp)
         if (live.status.working) WorkingStatus(live.status.text)
         else StatusIndicator(live.status.text, live.status.tone, StatusStyle.DOT_TEXT)
         live.jobs.forEach { j ->
@@ -408,24 +409,24 @@ internal fun AskCardView(ask: AskCard, session: GriffinSession) {
     when (ask.kind) {
         "permission" -> MoonletCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
-                Text("${ask.tool.ifEmpty { "도구" }} 작업을 허용할까요?", style = type.titleSmall)
+                Text("${ask.tool.ifEmpty { "도구" }} 작업을 허용할까요?".keepWords(), style = type.titleSmall)
                 if (ask.summary.isNotEmpty()) Text(ask.summary, style = type.bodySmall.copy(fontFamily = FontFamily.Monospace), maxLines = 12,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().background(c.track, RoundedCornerShape(Radius.MD)).padding(Space.MD))
                 MoonletButton("한 번 허용", { answer("allow") }, Modifier.fillMaxWidth(), loading = loading)
                 MoonletButton("이 세션 동안 항상 허용", { answer("always") }, Modifier.fillMaxWidth(), variant = ButtonVariant.OUTLINED, enabled = !loading)
                 MoonletButton("거부", { answer("deny") }, Modifier.fillMaxWidth(), variant = ButtonVariant.OUTLINED, enabled = !loading)
-                Text("항상: 이 세션 안에서 같은 도구·같은 경로는 다시 묻지 않아요. 10분 안에 답이 없으면 거부해요.", style = type.labelSmall, color = c.textMuted)
+                Text("항상: 이 세션 안에서 같은 도구·같은 경로는 다시 묻지 않아요. 10분 안에 답이 없으면 거부해요.".keepWords(), style = type.labelSmall, color = c.textMuted)
             }
         }
         "choice" -> MoonletCard(Modifier.fillMaxWidth(), CardVariant.TINTED) {
             Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
-                Text(ask.question.ifEmpty { "골라 주세요" }, style = type.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                Text(ask.question.ifEmpty { "골라 주세요" }.keepWords(), style = type.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
                     ask.choices.forEach { MoonletButton(it, { answer(it) }, variant = ButtonVariant.OUTLINED, enabled = !loading) }
                 }
                 val key = "ask_${ask.id}"
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(session.drafts[key].orEmpty(), { session.drafts[key] = it }, Modifier.weight(1f), placeholder = { Text("직접 쓰기") })
+                    OutlinedTextField(session.drafts[key].orEmpty(), { session.drafts[key] = it }, Modifier.weight(1f), placeholder = { Text("직접 쓰기") }, singleLine = true)
                     MoonletButton("보내기", {
                         val typed = session.drafts[key].orEmpty()
                         session.op("answer", buildJsonObject { put("ask", JsonPrimitive(ask.id)); put("free", JsonPrimitive(1)); put("text", JsonPrimitive(typed)) }) {
@@ -437,10 +438,10 @@ internal fun AskCardView(ask: AskCard, session: GriffinSession) {
         }
         "workspace" -> MoonletCard(Modifier.fillMaxWidth(), CardVariant.TINTED) {
             Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
-                Text("첫 파일 쓰기예요. 어디서 작업할까요?", style = type.titleSmall)
-                if (ask.summary.isNotEmpty()) Text("${ask.tool} ${ask.summary}", style = type.bodySmall, color = c.textMuted)
-                Text("worktree: 따로 브랜치에서 · main: 지금 폴더에서(${ask.note})", style = type.bodySmall, color = c.textMuted)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                Text("첫 파일 쓰기예요. 어디서 작업할까요?".keepWords(), style = type.titleSmall)
+                if (ask.summary.isNotEmpty()) Text("${ask.tool} ${ask.summary}".keepWords(), style = type.bodySmall, color = c.textMuted)
+                Text("worktree: 따로 브랜치에서 · main: 지금 폴더에서(${ask.note})".keepWords(), style = type.bodySmall, color = c.textMuted)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
                     MoonletButton("worktree에서", { answer("worktree") }, loading = loading)
                     MoonletButton("main에서", { answer("main") }, variant = ButtonVariant.OUTLINED, enabled = !loading)
                 }
@@ -449,7 +450,7 @@ internal fun AskCardView(ask: AskCard, session: GriffinSession) {
         else -> MoonletCard(Modifier.fillMaxWidth(), CardVariant.TINTED) {
             Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
                 Text("답을 기다리는 질문(${ask.kind})", style = type.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
                     ask.choices.forEach { MoonletButton(it, { answer(it) }, variant = ButtonVariant.OUTLINED, enabled = !loading) }
                 }
             }
@@ -463,7 +464,7 @@ internal fun ArchivedCard(session: GriffinSession) {
     MoonletCard(Modifier.fillMaxWidth(), CardVariant.TINTED) {
         Row(Modifier.padding(Space.LG), horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
             Icon(MoonletIcons.Archive, contentDescription = null, tint = MoonletTheme.colors.textMuted)
-            Text("보관한 세션이에요. 대화는 그대로 남아 있어요.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text("보관한 세션이에요. 대화는 그대로 남아 있어요.".keepWords(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             MoonletButton("다시 시작", { session.op("reopen") }, variant = ButtonVariant.TONAL, icon = MoonletIcons.Unarchive,
                 loading = session.busy[session.busyKey("reopen")] == true)
         }

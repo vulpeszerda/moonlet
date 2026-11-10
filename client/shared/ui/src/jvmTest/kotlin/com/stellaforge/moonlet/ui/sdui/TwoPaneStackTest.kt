@@ -21,10 +21,11 @@ import kotlin.test.assertTrue
  * - A → B → C면 `A` → `A | B` → `B | C`, 뒤로 가면 `A | B`. 왼쪽 칸에서 연 화면은 오른쪽 칸을 바꾼다(쌓지 않음).
  * - 왼쪽 칸의 서버 액션은 왼쪽 칸 화면(route)으로 부른다 — 맨 위(오른쪽 칸) 화면으로 부르지 않는다.
  * - 접힘은 이동해도 남는다. 닫기(toRoot)면 첫 화면만. 한 칸(twoPane 끔)이면 예전처럼 늘 쌓는다.
+ * 상세 화면은 SDUI로 남은 admin.cc/session/tickets로 본다 — 그리핀 대화는 네이티브 화면이라 SDUI 화면을 받지 않는다(LEADER-704).
  */
 class TwoPaneStackTest {
     private fun cmd(s: String): JsonObject = Json.parseToJsonElement(s).jsonObject
-    private fun nav(s: String) = cmd("""{"type":"navigate","route":"admin.cc/session","params":{"s":"$s"}}""")
+    private fun nav(s: String) = cmd("""{"type":"navigate","route":"admin.cc/session/tickets","params":{"s":"$s"}}""")
 
     @Test
     fun listOpensReplaceDetailAndDetailOpensStack() = runBlocking {
@@ -32,7 +33,7 @@ class TwoPaneStackTest {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/api/ui/screen") { ex ->
                 val request = ex.requestBody.readBytes().decodeToString()
-                val route = listOf("admin.cc/session", "tf/ticket").firstOrNull { "\"$it\"" in request } ?: "admin.cc"
+                val route = listOf("admin.cc/session/tickets", "tf/ticket").firstOrNull { "\"$it\"" in request } ?: "admin.cc"
                 val bytes = """{"route":"$route","title":"$route","body":[{"type":"text","text":"안녕"}]}""".encodeToByteArray()
                 ex.responseHeaders.add("Content-Type", "application/json")
                 ex.sendResponseHeaders(200, bytes.size.toLong())
@@ -62,21 +63,21 @@ class TwoPaneStackTest {
             // A → B: `A | B`(목록 → 세션 2를 오른쪽 칸에)
             withContext(Dispatchers.Main) { vm.run(listOf(nav("2")), origin = root) }
             until { vm.stack.size == 2 && vm.current.screen != null }
-            assertEquals(listOf("admin.cc", "admin.cc/session#2"), stack())
+            assertEquals(listOf("admin.cc", "admin.cc/session/tickets#2"), stack())
             withContext(Dispatchers.Main) { assertEquals("admin.cc", name(vm.left)) }
 
             // B → C: `B | C` — 한 칸씩 밀려 왼쪽 칸이 직전 화면(세션 2)이 된다. 첫 화면에 고정되지 않는다(LEADER-691)
             withContext(Dispatchers.Main) { vm.run(listOf(cmd("""{"type":"open_url","url":"moonlet://tf/ticket?t=DV-655"}"""))) }
             until { vm.stack.size == 3 && vm.current.screen != null }
-            assertEquals(listOf("admin.cc", "admin.cc/session#2", "tf/ticket"), stack())
+            assertEquals(listOf("admin.cc", "admin.cc/session/tickets#2", "tf/ticket"), stack())
             withContext(Dispatchers.Main) {
-                assertEquals("admin.cc/session#2", name(vm.left))
+                assertEquals("admin.cc/session/tickets#2", name(vm.left))
                 assertTrue(vm.isShown(vm.left!!) && !vm.isShown(root))
             }
 
             // 뒤로: `B | C` → `A | B`
             withContext(Dispatchers.Main) { vm.back() }
-            assertEquals(listOf("admin.cc", "admin.cc/session#2"), stack())
+            assertEquals(listOf("admin.cc", "admin.cc/session/tickets#2"), stack())
             withContext(Dispatchers.Main) { assertEquals("admin.cc", name(vm.left)) }
 
             // 다시 `B | C`로 연 뒤, 왼쪽 칸(세션 2)에서 연 화면은 오른쪽 칸을 바꾼다: `B | D`(쌓지 않음)
@@ -85,13 +86,13 @@ class TwoPaneStackTest {
             val b = withContext(Dispatchers.Main) { vm.left!! }
             withContext(Dispatchers.Main) { vm.run(listOf(nav("4")), origin = b) }
             until { vm.stack.size == 3 && vm.current.link.second["s"] == "4" && vm.current.screen != null }
-            assertEquals(listOf("admin.cc", "admin.cc/session#2", "admin.cc/session#4"), stack())
+            assertEquals(listOf("admin.cc", "admin.cc/session/tickets#2", "admin.cc/session/tickets#4"), stack())
             withContext(Dispatchers.Main) { assertEquals(b, vm.left) }
 
             // 왼쪽 칸의 서버 액션은 왼쪽 칸 화면으로 부른다(오른쪽 칸이 열려 있어도)
             withContext(Dispatchers.Main) { vm.run(listOf(cmd("""{"type":"call","name":"archive","args":{"s":"2"}}""")), origin = b) }
             until { actions.isNotEmpty() }
-            assertTrue("\"route\":\"admin.cc/session\"" in actions.last(), actions.last())
+            assertTrue("\"route\":\"admin.cc/session/tickets\"" in actions.last(), actions.last())
             // 왼쪽 칸이 낸 back은 오른쪽 칸을 닫지 않는다
             withContext(Dispatchers.Main) { vm.run(listOf(cmd("""{"type":"back"}""")), origin = b) }
             delay(100)
@@ -116,13 +117,13 @@ class TwoPaneStackTest {
             until { vm.stack.size == 2 && vm.current.screen != null }
             withContext(Dispatchers.Main) { vm.run(listOf(nav("4"))) }
             until { vm.stack.size == 3 && vm.current.screen != null }
-            assertEquals(listOf("admin.cc", "admin.cc/session#2", "admin.cc/session#4"), stack())
+            assertEquals(listOf("admin.cc", "admin.cc/session/tickets#2", "admin.cc/session/tickets#4"), stack())
 
             // 넓게 → 좁게 바꿔도 스택은 그대로(열려 있던 상세가 맨 위)
             withContext(Dispatchers.Main) { vm.twoPane = true }
             withContext(Dispatchers.Main) { vm.back() }
             withContext(Dispatchers.Main) { vm.twoPane = false }
-            assertEquals("admin.cc/session#2", stack().last())
+            assertEquals("admin.cc/session/tickets#2", stack().last())
         } finally {
             server.stop(0)
         }
@@ -130,7 +131,7 @@ class TwoPaneStackTest {
 
     @Test
     fun linkTargetReadsAllInAppLinks() {
-        assertEquals("admin.cc/session" to mapOf("s" to "2"), nav("2").linkTarget())
+        assertEquals("admin.cc/session/tickets" to mapOf("s" to "2"), nav("2").linkTarget())
         assertEquals("tf/ticket" to mapOf("t" to "DV-1"), cmd("""{"type":"open_menu","key":"tf","route":"tf/ticket","params":{"t":"DV-1"}}""").linkTarget())
         assertEquals("tf/ticket", cmd("""{"type":"open_url","url":"moonlet://tf/ticket?t=DV-1"}""").linkTarget()?.first)
         assertEquals(null, cmd("""{"type":"open_menu","key":"tf"}""").linkTarget())
