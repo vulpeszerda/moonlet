@@ -1,5 +1,6 @@
 package com.stellaforge.moonlet.ui.sdui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -492,10 +493,14 @@ private fun UiListItem(node: JsonObject, scope: RenderScope, modifier: Modifier)
     val accent = MoonletTheme.colors.accent
     val excerpt = node.searchSnippet(filter)?.takeIf { filter.words.isNotEmpty() }
         ?.let { highlightWords(it, filter.words, SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) }
+    // 두 칸에서 오른쪽 칸에 열린 화면의 줄은 칠해 둔다(macOS 메일처럼, DV-655)
+    val opened = LocalOpenedLink.current
+    val selected = opened != null && action.firstNotNullOfOrNull { it.linkTarget() } == opened
     SwipeAction(node.obj("swipe"), scope) { // 렌더러 13: 밀어서 실행 · 우클릭 메뉴(DV-484)
         ListRow(
             headline = node.str("headline").orEmpty(),
-            modifier = modifier.common(node, scope, fillWidthByDefault = true).pressing(press.busy),
+            modifier = modifier.common(node, scope, fillWidthByDefault = true).pressing(press.busy)
+                .let { if (selected) it.background(MoonletTheme.colors.accentSoft) else it },
             supporting = node.str("supporting"),
             excerpt = excerpt,
             overline = node.str("overline"),

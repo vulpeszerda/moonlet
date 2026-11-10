@@ -1,10 +1,22 @@
 package com.stellaforge.moonlet.desktop
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.stellaforge.moonlet.core.MoonletCore
@@ -53,21 +65,29 @@ fun main() {
     val remote = core.remote
     application {
         val remoteStatus = remote?.status?.collectAsState()
+        val windowState = rememberWindowState(width = 1100.dp, height = 720.dp)
         Window(
             onCloseRequest = ::exitApplication,
             title = remoteStatus?.value?.let(::remoteLabel)?.let { "Moonlet — $it" } ?: "Moonlet",
-            state = rememberWindowState(width = 1100.dp, height = 720.dp),
+            state = windowState,
         ) {
             if (remote != null) RemoteControlMenu(remote)
             if (isMac()) {
-                // macOS: 제목 표시줄을 투명하게 해 앱 바탕이 창 위끝까지 오게 한다. 신호등 버튼과 창 끌기는 OS가 그대로 맡고,
+                // macOS: 제목 표시줄을 투명하게 해 앱 바탕이 창 위끝까지 오게 한다. 신호등 버튼은 OS가 그대로 맡고,
                 // 앱은 그 줄 높이만큼 글·버튼을 내린다(DV-481). Windows는 OS 제목 표시줄을 그대로 둔다.
                 remember {
                     window.rootPane.putClientProperty("apple.awt.fullWindowContent", true)
                     window.rootPane.putClientProperty("apple.awt.transparentTitleBar", true)
                     window.rootPane.putClientProperty("apple.awt.windowTitleVisible", false)
                 }
-                MoonletApp(core, extraInsets = WindowInsets(top = MacTitleBarHeight))
+                Box(Modifier.fillMaxSize()) {
+                    MoonletApp(core, extraInsets = WindowInsets(top = MacTitleBarHeight))
+                    // 그 줄도 Compose 화면이 덮어 마우스를 가져가므로 OS가 창을 끌지 못했다(DV-655). 그 줄을 끌 자리로 둔다 —
+                    // 끌면 창이 옮겨지고, 두 번 누르면 macOS 제목 표시줄처럼 창을 키우거나(확대) 되돌린다. 신호등 버튼은 OS 것이라 이 위에 있다.
+                    WindowDraggableArea(Modifier.fillMaxWidth().height(MacTitleBarHeight).onDoubleClick { windowState.toggleZoom() }) {
+                        Box(Modifier.fillMaxSize())
+                    }
+                }
             } else {
                 MoonletApp(core)
             }
@@ -82,6 +102,29 @@ private fun isMac(): Boolean = "mac" in System.getProperty("os.name").lowercase(
 
 /** macOS 제목 표시줄(신호등 버튼 줄) 높이. 투명하게 한 뒤 앱 글·버튼이 이 아래에서 시작한다. */
 private val MacTitleBarHeight = 28.dp
+
+/** 제목 표시줄 두 번 누르기: 창을 화면에 맞게 키우거나(Maximized) 원래 크기로 되돌린다. */
+internal fun WindowState.toggleZoom() {
+    placement = if (placement == WindowPlacement.Maximized) WindowPlacement.Floating else WindowPlacement.Maximized
+}
+
+/**
+ * 두 번 누르면 [onDoubleClick]. 누름을 소비하지 않는다 — 같은 자리의 창 끌기([WindowDraggableArea])가 첫 누름을 받아야 한다
+ * (detectTapGestures는 누름을 소비해 끌기가 멈춘다).
+ */
+internal fun Modifier.onDoubleClick(onDoubleClick: () -> Unit): Modifier = pointerInput(onDoubleClick) {
+    var last = 0L
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val up = waitForUpOrCancellation()
+        // 끌다 놓은 것은 누르기로 세지 않는다
+        val tap = up != null && (up.position - down.position).getDistance() <= viewConfiguration.touchSlop
+        last = if (tap && last != 0L && down.uptimeMillis - last <= viewConfiguration.doubleTapTimeoutMillis) {
+            onDoubleClick()
+            0L
+        } else if (tap) up!!.uptimeMillis else 0L
+    }
+}
 
 private fun appDataDir(): File {
     val home = System.getProperty("user.home")

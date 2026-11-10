@@ -66,8 +66,6 @@ object Inset {
     val LEADING_GAP = 12.dp
     /** 목록 줄 글과 뒤 아이콘·버튼 사이. */
     val TRAILING_GAP = 8.dp
-    /** 넓은 화면(데스크톱)에서 본문이 넘지 않는 폭. 남는 폭은 오른쪽에 둔다 — 화면 제목 줄과 왼쪽 선이 맞는다. */
-    val CONTENT_MAX = 840.dp
 }
 
 /** 손가락으로 누르는 최소 영역. */

@@ -43,14 +43,22 @@ import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.messages.MessagesContent
 import com.stellaforge.moonlet.ui.messages.noticeTarget
+import androidx.compose.foundation.layout.BoxWithConstraints
+import com.stellaforge.moonlet.ui.common.LocalFrameBackground
+import com.stellaforge.moonlet.ui.sdui.ListDetailPanes
+import com.stellaforge.moonlet.ui.sdui.LocalOpenedLink
 import com.stellaforge.moonlet.ui.sdui.RenderScope
 import com.stellaforge.moonlet.ui.sdui.ServerScreenContent
+import com.stellaforge.moonlet.ui.sdui.TWO_PANE_MIN
 import com.stellaforge.moonlet.ui.sdui.UiEntry
+import com.stellaforge.moonlet.ui.sdui.linkTarget
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Rect
@@ -92,6 +100,11 @@ class ShellSnapshotTest {
         val keyboard: Boolean = false,
         // 탭 안의 하위 화면(티켓 상세·세션 대화)으로 그린다: 상단 바에 뒤로 가기가 있고 하단 탭 바는 숨는다(LEADER-580).
         val sub: Boolean = false,
+        // 넓은 화면의 창 폭(dp). 본문 칸(창 - 사이드바 260)이 840 이상이면 목록-상세 두 칸이 된다(DV-655).
+        val wideWidth: Int = WIDE_WIDTH,
+        val wideHeight: Int = WIDE_HEIGHT,
+        // 두 칸의 오른쪽 칸에 연 화면. 목록에서 그 화면을 여는 첫 줄을 칠한다.
+        val detail: UiScreen? = null,
     )
 
     private class Who(val me: Me, val badges: Map<String, Int>)
@@ -145,6 +158,18 @@ class ShellSnapshotTest {
             // 넓은 화면(사이드바): 탭 바가 없어 화면 아래, 대화 화면은 입력창 위.
             Shot("wide-tf-snack", owner, "tf", screen(dir, "tf"), snack = SNACK, wide = true),
             Shot("wide-cc-snack", owner, "admin.cc", screen(dir, "admin-cc-session"), snack = SNACK, wide = true),
+            // 넓은 창(DV-655): 본문은 칸 폭을 다 쓴다. 본문 칸이 840dp 이상이면 목록-상세 두 칸(창 1440 · 전체 화면 1920×1080).
+            Shot("wide-tf", owner, "tf", screen(dir, "tf"), wide = true),
+            Shot("wide-cc", owner, "admin.cc", screen(dir, "admin-cc"), wide = true),
+            Shot("wide-1440-cc", owner, "admin.cc", screen(dir, "admin-cc"), wide = true, wideWidth = 1440, wideHeight = 900),
+            Shot("wide-1440-cc-session", owner, "admin.cc", screen(dir, "admin-cc"), wide = true, wideWidth = 1440, wideHeight = 900,
+                detail = screen(dir, "admin-cc-session")),
+            Shot("wide-1440-tf-ticket", owner, "tf", screen(dir, "tf"), wide = true, wideWidth = 1440, wideHeight = 900, detail = screen(dir, "tf-ticket")),
+            Shot("wide-1100-todo", owner, Menu.CHECKLIST, screen(dir, "checklist"), wide = true, wideWidth = 1100, detail = screen(dir, "checklist-item")),
+            Shot("wide-full-cc-session", owner, "admin.cc", screen(dir, "admin-cc"), wide = true, wideWidth = 1920, wideHeight = 1080,
+                detail = screen(dir, "admin-cc-session")),
+            Shot("wide-full-cc-session-dark", owner, "admin.cc", screen(dir, "admin-cc"), wide = true, wideWidth = 1920, wideHeight = 1080,
+                detail = screen(dir, "admin-cc-session"), dark = true),
         ) + edgeShots(dir, owner)
         val images = shots.associate { it.name to draw(it) }
         images.forEach { (name, image) -> File(out, "shell-$name.phone.png").writeBytes(png(image)) }
@@ -157,6 +182,7 @@ class ShellSnapshotTest {
             png(sideBySide(listOf("tf-snack-0", "tf-snack-50", "tf-snack-100", "cc-snack-0", "cc-snack-100").map(images::getValue))),
         )
         File(out, "shell-wide-snack.png").writeBytes(png(sideBySide(listOf("wide-tf-snack", "wide-cc-snack").map(images::getValue))))
+        File(out, "shell-wide-panes.png").writeBytes(png(sideBySide(listOf("wide-1440-cc", "wide-1440-cc-session", "wide-1440-tf-ticket").map(images::getValue))))
         for ((name, row) in EDGE_ROWS) File(out, "shell-edge-$name.png").writeBytes(png(sideBySide(row.map { images.getValue("edge-$it") })))
         File(out, "shell-layers.png").writeBytes(
             png(sideBySide(listOf("home", "home-dark", "tf", "tf-dark", "tf-scrolled", "todo-end", "tf-ticket-end", "cc-session", "cc-session-up").map(images::getValue))),
@@ -227,8 +253,8 @@ class ShellSnapshotTest {
     private fun screen(dir: File, name: String): UiScreen = json.decodeFromString(File(dir, "json/$name.json").readText())
 
     private fun draw(shot: Shot): Image {
-        val width = if (shot.wide) WIDE_WIDTH else WIDTH
-        val height = if (shot.wide) WIDE_HEIGHT else if (shot.keyboard) HEIGHT - KEYBOARD else HEIGHT
+        val width = if (shot.wide) shot.wideWidth else WIDTH
+        val height = if (shot.wide) shot.wideHeight else if (shot.keyboard) HEIGHT - KEYBOARD else HEIGHT
         val scene = ImageComposeScene(width * DENSITY, height * DENSITY, Density(DENSITY.toFloat())) {
             MoonletTheme(if (shot.dark) ThemeMode.DARK else ThemeMode.LIGHT, 1f) { if (shot.wide) Wide(shot) else WithBars(shot) { Phone(shot) } }
         }
@@ -294,19 +320,54 @@ class ShellSnapshotTest {
         val snackbar = remember { SnackbarSpot() }
         ShowSnack(shot, snackbar)
         WideFrame(sidebar = { Sidebar(shot.who.me, shot.selected) {} }, snackbar = snackbar) {
-            val screen = shot.screen!!
-            val entry = remember { UiEntry(screen.route, screen.params).also { it.show(screen, keepEdits = false) } }
-            val scope = remember { RenderScope(baseUrl = "", form = entry.form, onCommands = {}, onEdit = { _, _ -> }) }
-            ServerScreenContent(
-                screen = screen,
-                title = screen.title,
-                scope = scope,
-                listState = remember { LazyListState() },
-                loading = false,
-                error = null,
-                onBack = null,
-            )
+            val list = shot.screen!!
+            val detail = shot.detail
+            // 앱 ServerScreen과 같은 판단: 본문 칸이 TWO_PANE_MIN 이상이면 두 칸(열린 상세가 있을 때)
+            BoxWithConstraints {
+                if (detail != null && maxWidth >= TWO_PANE_MIN) {
+                    ListDetailPanes(
+                        list = {
+                            CompositionLocalProvider(
+                                LocalFrameBackground provides null,
+                                LocalOpenedLink provides list.body.firstNotNullOfOrNull(::firstLink),
+                            ) { Pane(list) }
+                        },
+                        detail = { Pane(detail, onClose = {}) },
+                    )
+                } else {
+                    Pane(detail ?: list)
+                }
+            }
         }
+    }
+
+    @Composable
+    private fun Pane(screen: UiScreen, onClose: (() -> Unit)? = null) {
+        val entry = remember { UiEntry(screen.route, screen.params).also { it.show(screen, keepEdits = false) } }
+        val scope = remember { RenderScope(baseUrl = "", form = entry.form, onCommands = {}, onEdit = { _, _ -> }) }
+        ServerScreenContent(
+            screen = screen,
+            title = screen.title,
+            scope = scope,
+            listState = remember { LazyListState() },
+            loading = false,
+            error = null,
+            onBack = null,
+            onClose = onClose,
+        )
+    }
+
+    /** 노드 안 첫 list_item이 여는 화면 — 두 칸 그림에서 그 줄을 '열린 줄'로 칠한다. */
+    private fun firstLink(node: kotlinx.serialization.json.JsonElement): Pair<String, Map<String, String>>? = when (node) {
+        is JsonObject -> if (node["type"]?.jsonPrimitive?.content == "list_item") {
+            when (val action = node["action"]) {
+                is JsonObject -> action.linkTarget()
+                is kotlinx.serialization.json.JsonArray -> action.filterIsInstance<JsonObject>().firstNotNullOfOrNull { it.linkTarget() }
+                else -> null
+            }
+        } else node.values.firstNotNullOfOrNull(::firstLink)
+        is kotlinx.serialization.json.JsonArray -> node.firstNotNullOfOrNull(::firstLink)
+        else -> null
     }
 
     @Composable
