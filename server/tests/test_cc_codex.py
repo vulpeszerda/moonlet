@@ -259,6 +259,23 @@ def test_schedule_from_codex_session_opens_codex(ceng, crepo, tmp_path, monkeypa
     assert eng.store._q("SELECT COUNT(*) FROM cc_schedule_backends").fetchone()[0] == 0
 
 
+def test_spawn_opens_codex_session(ceng, crepo, tmp_path, monkeypatch):
+    """#466: Codex 세션이 부른 moonlet-spawn은 Codex 세션을 연다(전에는 늘 claude라 Codex 모델 이름이 Claude 세션에 들어갔다).
+    가짜 codex는 스킬을 못 부르니 '도는 턴' 확인만 흉내 내고 훅 API를 직접 부른다."""
+    from types import SimpleNamespace
+    from test_ccengine import HOOK
+    sid = new(ceng, crepo, "처음", model="gpt-6-luna", effort="high")
+    monkeypatch.setattr(ceng.engine, "_live_turn", lambda s, t: SimpleNamespace(id=t))
+    r = ceng.http.post("/v1/hook/spawn", json={"session": sid, "turn": 1, "prompt": "곁가지 일", "title": "곁가지"},
+                       headers={"Authorization": f"Bearer {HOOK}"})
+    assert r.status_code == 200, r.text
+    nid = r.json()["session"]["id"]
+    ceng.wait_idle(nid)
+    s = ceng.session(nid)["session"]
+    assert (s["backend"], s["repo_id"], s["model"], s["effort"]) == ("codex", crepo["id"], "gpt-6-luna", "high")
+    assert 'model="gpt-6-luna"' in calls(tmp_path)[-1]["argv"]
+
+
 def test_regenerate_starts_fresh_thread_with_earlier_talk(ceng, crepo, tmp_path):
     """[다시 받기](LEADER-642): `codex exec resume`은 thread id로만 잇고 그 답 시점에서 잇기가 없다 —
     새 thread로, 다시 보낼 질문 앞까지의 대화를 맥락으로 붙여 같은 질문을 보낸다. 다음 턴은 새 thread를 잇는다."""

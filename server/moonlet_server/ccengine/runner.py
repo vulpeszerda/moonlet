@@ -1189,7 +1189,8 @@ class Engine:
         return {"ok": True, "name": shown, "path": str(dest)}
 
     def spawn(self, sid: int, turn_id: int, prompt: str, title: str = "") -> dict:
-        """moonlet-spawn: 같은 레포·같은 model·effort로 새 세션을 열고 prompt로 돌린다. 엔진 전체 1분에 SPAWN_PER_MIN개."""
+        """moonlet-spawn: 같은 레포·같은 backend·model·effort로 새 세션을 열고 prompt로 돌린다(#466 — 전에는 늘 claude).
+        엔진 전체 1분에 SPAWN_PER_MIN개."""
         turn = self._live_turn(sid, turn_id)
         if not prompt.strip():
             raise EngineError("empty", "프롬프트가 비었어요", 400)
@@ -1200,7 +1201,7 @@ class Engine:
             raise EngineError("rate_limited", f"새 세션은 1분에 {SPAWN_PER_MIN}개까지예요. 잠시 뒤 다시 하세요", 429)
         self._spawned.append(now)
         s = self._session(sid)
-        new = self.create_session(s["repo_id"], prompt, s["model"], s["effort"], title)
+        new = self.create_session(s["repo_id"], prompt, s["model"], s["effort"], title, backend=s["backend"])
         self.emit(sid, turn.id, "notice", {"text": f"새 세션 #{new['id']}을 열었어요: {new['title']}", "spawned": new["id"]})
         return {"ok": True, "session": {"id": new["id"], "title": new["title"]}}
 
