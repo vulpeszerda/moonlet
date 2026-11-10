@@ -68,8 +68,10 @@ def cfg(tmp_path, monkeypatch):
     inst = tmp_path / "moonlet-tf"
     inst.mkdir()
     nodes = tmp_path / "nodes.toml"
+    tftf = tmp_path / "tftf"  # 다른 인스턴스(LEADER-688) — 하위 층 노드는 사람 창구가 없어 고르지 않는다
     nodes.write_text(f'[[nodes]]\nid = "moonlet:/"\npath = "{inst}"\nparent = ""\ncli = "{cli}"\n\n'
-                     f'[[nodes]]\nid = "tftf:/"\npath = "/nowhere"\nparent = ""\ncli = "/nowhere/taskforce"\n')
+                     f'[[nodes]]\nid = "tftf:/"\npath = "{tftf}"\nparent = ""\ncli = "{cli}"\n\n'
+                     f'[[nodes]]\nid = "tftf:/DV"\npath = "{tftf}/.taskforce/homes/DV"\nparent = "tftf:/"\ncli = "/nowhere/taskforce"\n')
     base_cfg.tf_nodes_file = nodes
     base_cfg.wake_batch, base_cfg.wake_gap = 0.3, 0.3
     return base_cfg
@@ -124,6 +126,38 @@ def test_send_rejects_bad_input_without_card(eng, repo, tmp_path):
     err, out = _tf(eng, sid, "send", {"title": "", "body": "본문"})
     assert err and "title" in out["error"]
     assert not [e for e in eng.events(sid) if e["kind"] == "ask"] and not tf_calls(tmp_path)
+
+
+def test_session_repo_picks_its_tf_instance(eng, repo, tmp_path):
+    """집주인 지시 LEADER-688: 세션 레포가 tf 인스턴스 폴더면 그 인스턴스로 보낸다(tftf 레포 세션 → tftf). 아니면 moonlet tf.
+    instance 인자로 다른 인스턴스를 고르고, 번호 접두어(`tftf.LEADER-1119`)면 그 인스턴스에서 읽는다."""
+    tftf = git_repo(tmp_path / "tftf")
+    other = eng.post("/v1/repos", {"path": str(tftf), "name": "tftf"})
+    sid = _session(eng, other)
+    err, out = _tf(eng, sid, "send", {"title": "제목", "body": "본문", "refs": ["LEADER-1119"]})
+    assert not err and out["instance"] == "tftf" and out["message"].startswith("tftf tf에 LEADER-77로")
+    (call,) = [c for c in tf_calls(tmp_path) if "send" in c]
+    assert call[2] == str(tftf) and "--refs=LEADER-1119" in call
+    (link,) = eng.get("/v1/tf/links")
+    assert (link["session_id"], link["node"]) == (sid, "tftf:/")
+    assert [e["data"]["node"] for e in eng.events(sid) if e["kind"] == "tf_ticket"] == ["tftf:/"]
+    err, out = _tf(eng, sid, "answer", {"ticket": "UP-5"})
+    assert not err and [e["data"]["node"] for e in eng.events(sid) if e["kind"] == "tf_ask"] == ["tftf:/"]
+
+    # 같은 tftf 세션에서 moonlet tf로: instance 인자 · 번호 접두어
+    (tmp_path / "tfbin/calls.jsonl").unlink()
+    err, out = _tf(eng, sid, "send", {"title": "제목", "body": "본문", "instance": "moonlet"})
+    assert not err and out["instance"] == "moonlet" and tf_calls(tmp_path)[-1][2].endswith("moonlet-tf")
+    err, out = _tf(eng, sid, "show", {"ticket": "moonlet.UP-9"})
+    shown = tf_calls(tmp_path)[-2:]  # show, 그다음 첨부 경로도 같은 tf에서
+    assert not err and [c[2] for c in shown] == ["show", "attachment"] and all(c[1].endswith("moonlet-tf") for c in shown)
+    err, out = _tf(eng, sid, "inbox", {"instance": "없는곳"})
+    assert err and "없는곳" in out["error"] and "tftf" in out["error"]
+
+    # moonlet 레포가 아닌 보통 레포 세션은 그대로 moonlet tf
+    sid2 = _session(eng, repo)
+    err, out = _tf(eng, sid2, "inbox")
+    assert not err and out["instance"] == "moonlet" and tf_calls(tmp_path)[-1][1].endswith("moonlet-tf")
 
 
 def test_show_inbox_and_answer_card_only(eng, repo, tmp_path):

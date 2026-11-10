@@ -1288,12 +1288,13 @@ def _choice_row(choice: str, options) -> dict:
 
 def _griffin_button(ctx: UiContext, node: tf.Node, t: dict):
     """'이 지시를 낸 대화'(AR-32 4.5): 이 티켓의 trace 뿌리가 그리핀 대화에 이어져 있으면 그 대화를 여는 버튼.
-    집주인만(그리핀은 집주인 전용) · 렌더러 12 앱만(다른 메뉴의 화면까지 여는 open_menu route) · 엔진이 꺼져 있으면 없음."""
-    if not ctx.user.is_owner or ctx.client_version < LINK_RENDERER or node.id != ctx.app.state.settings.cc_tf_node:
+    집주인만(그리핀은 집주인 전용) · 렌더러 12 앱만(다른 메뉴의 화면까지 여는 open_menu route) · 엔진이 꺼져 있으면 없음.
+    루트 층 티켓이면 어느 인스턴스든(그리핀은 세션 레포의 tf로 보낸다, LEADER-688 — 전에는 cc_tf_node만이라 tftf 티켓엔 없었다)."""
+    if not ctx.user.is_owner or ctx.client_version < LINK_RENDERER or not node.is_root:
         return None
     roots = {tf.trace_root(t.get("trace")), t.get("id")} - {None}
     try:
-        links = [x for x in ctx.app.state.cc.tf_links() if x.get("root") in roots]
+        links = [x for x in ctx.app.state.cc.tf_links() if x.get("root") in roots and x.get("node") == node.id]
     except (EngineOff, EngineError):
         return None
     if not links:
@@ -1386,9 +1387,9 @@ def ticket_screen(ctx: UiContext) -> dict:
     wait = _ticket_wait(ctx, node, t, waiting) if is_open and t["to_addr"] not in HUMAN_ADDRS else {"pill": _status_pill(t["status"]), "text": None}
     # 드물게 쓰는 동작이라 작은 글자 버튼으로(LEADER-191). 대화창 모양에서는 스레드와 입력 바 사이가 아니라 티켓 정보 끝에
     griffin = _griffin_button(ctx, node, t)
-    # 그리핀에서 이어 얘기하기(AR-32 4.6): 이 지시를 moonlet tf 폴더의 새 그리핀 대화로 잇는다(집주인 · 렌더러 12 · 그리핀 노드)
+    # 그리핀에서 이어 얘기하기(AR-32 4.6): 이 지시를 그 tf 폴더의 새 그리핀 대화로 잇는다(집주인 · 렌더러 12 · 루트 노드, LEADER-688)
     talk = (ctx.user.is_owner and not readonly and ctx.client_version >= LINK_RENDERER
-            and node.id == ctx.app.state.settings.cc_tf_node
+            and node.is_root
             and button("그리핀에서 이어 얘기하기", call("griffin_continue"), variant="text", icon="chat"))
     # 한 줄에 하나씩, 모두 아이콘을 달아 글자 시작이 한 세로선에 서게(LEADER-492 — 줄바꿈 row라 화면 폭에 따라 1·2·1개로 갈려
     # 시작 위치가 들쭉날쭉했다)
@@ -1491,12 +1492,12 @@ def answer(ctx: UiContext) -> list:
 
 @ui_action("tf/ticket", "griffin_continue")
 def griffin_continue(ctx: UiContext) -> list:
-    """[그리핀에서 이어 얘기하기](AR-32 4.6): moonlet tf 폴더를 레포로(없으면 등록 — 엔진이 같은 검사를 한다) 새 그리핀 대화 화면을 열고,
+    """[그리핀에서 이어 얘기하기](AR-32 4.6): 그 tf 인스턴스 폴더를 레포로(없으면 등록 — 엔진이 같은 검사를 한다) 새 그리핀 대화 화면을 열고,
     입력창에 티켓 링크만 채운다 — 묻지 않은 요약 턴을 돌리지 않는다(LEADER-618, 집주인 지시). 집주인이 보내면 그때 세션이 열리며
     이 티켓의 trace 뿌리를 잇는다(origin='continue') — 이후 보고·결정이 이 대화로 온다. 끝난 대화를 다시 여는 대신 이것을 쓴다(D1)."""
     node = _writable(ctx)
-    if not ctx.user.is_owner or node.id != ctx.app.state.settings.cc_tf_node:
-        raise UiError("그리핀은 집주인만, 그리핀이 잇는 tf에서만 쓸 수 있어요")
+    if not ctx.user.is_owner or not node.is_root:
+        raise UiError("그리핀은 집주인만, tf 인스턴스의 맨 위 층에서만 쓸 수 있어요")
     tid = ctx.params.get("t", "")
     t = _tf(_cli(ctx).show, node, tid)
     eng = ctx.app.state.cc

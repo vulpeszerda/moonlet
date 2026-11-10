@@ -168,6 +168,34 @@ def test_tf_command_and_grok_cut():
                     prot, state) is None
 
 
+def test_shell_tf_cut_only_for_moonlet_tf():
+    """집주인 지시 LEADER-688: 셸 tf 그물은 moonlet tf를 겨눌 때만 — tftf 레포 세션이 그 레포의 정식 창구(`bin/taskforce human . send`)를 쓴다."""
+    prot, state = [f"{HOME}/srv/moonlet/secrets"], f"{HOME}/workspace/moonlet/.taskforce"
+    tftf, moonlet = f"{HOME}/workspace/tftf", f"{HOME}/workspace/moonlet"
+    # tftf 세션(그 레포 폴더·그 worktree): 그 인스턴스로 부르는 셸 tf는 통과
+    for cmd in ["bin/taskforce human . send -- '지시'", ".venv/bin/python -m taskforce human . board", "tf show tftf.LEADER-1119"]:
+        assert grok_cut("Bash", {"command": cmd}, prot, state, cwd=tftf, repo=tftf) is None, cmd
+        assert grok_cut("Bash", {"command": cmd}, prot, state, cwd="/wt/tftf/9", repo=tftf) is None, cmd
+    # 같은 세션이라도 moonlet tf 폴더를 겨누면(절대·~·상대 경로) 끊는다
+    for cmd in [f"taskforce human {moonlet} send x", "taskforce human ~/workspace/moonlet send x",
+                "cd ../moonlet && tf send /Leader x"]:
+        assert "tf(taskforce)" in grok_cut("Bash", {"command": cmd}, prot, state, cwd=tftf, repo=tftf), cmd
+    # 글 옵션에 moonlet 경로를 적은 것은 겨눈 것이 아니다
+    assert grok_cut("Bash", {"command": f"bin/taskforce human . send --body '{moonlet} 얘기'"}, prot, state, cwd=tftf, repo=tftf) is None
+    # moonlet tf 레포 세션은 레포 폴더·그 worktree 모두 끊는다. cwd를 모르면 끊는다
+    assert "tf(taskforce)" in grok_cut("Bash", {"command": "tf send x"}, prot, state, cwd=moonlet, repo=moonlet)
+    assert "tf(taskforce)" in grok_cut("Bash", {"command": "tf send x"}, prot, state, cwd="/wt/moonlet/3", repo=moonlet)
+    assert "tf(taskforce)" in grok_cut("Bash", {"command": "tf send x"}, prot, state)
+    # Claude 훅(돌기 전 거절)도 같은 기준: 엔진이 준 지키는 폴더 목록과 훅 입력의 cwd
+    from moonlet_server.ccengine import hook
+    env = {"MOONLET_CC_TF_GUARD": moonlet}
+    send = {"tool_name": "Bash", "tool_input": {"command": "bin/taskforce human . send -- x"}}
+    assert hook.decide({**send, "cwd": moonlet}, env)[0] == "deny"
+    assert hook.decide({**send, "cwd": tftf}, env)[0] != "deny"
+    wt = {"MOONLET_CC_TF_GUARD": os.pathsep.join([moonlet, "/wt/moonlet/3"])}  # moonlet tf 레포의 worktree 세션
+    assert hook.decide({**send, "cwd": "/wt/moonlet/3"}, wt)[0] == "deny"
+
+
 def test_grok_cut_reads_and_written_paths_pass():
     """LEADER-663(2026-11-10 그리핀 kimi 오탐 셋): tf 상태 폴더 읽기 · 글 옵션에 적은 비밀 폴더 경로는 통과.
     실제 쓰기 · 비밀 폴더 실제 접근 · 셸 tf는 그대로 끊는다."""

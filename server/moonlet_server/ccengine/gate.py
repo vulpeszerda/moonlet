@@ -83,13 +83,32 @@ def _drop_null_redirects(tokens: list[str]) -> list[str]:
 
 
 _TF_SHELL =re.compile(r"\btaskforce\b.*\bhuman\b.*\b(send|apply|answer)\b", re.S)
-TF_SHELL_REASON = ("tf에 지시하거나 답할 때는 셸로 taskforce를 부르지 말고 mcp__moonlet_tf__send 도구를 써라"
+TF_SHELL_REASON = ("moonlet tf에 지시하거나 답할 때는 셸로 taskforce를 부르지 말고 mcp__moonlet_tf__send 도구를 써라"
                    "(보고·결정이 이 대화로 돌아온다). 결정 답은 mcp__moonlet_tf__answer로 카드를 띄워 집주인이 고른다.")
 
 
 def tf_shell_send(command: str) -> bool:
     """옛 길(셸로 `taskforce human … send|apply|answer`)인가 — 엔진 tf 창구로 돌려보내는 그물(AR-32)."""
     return bool(_TF_SHELL.search(command or ""))
+
+
+def tf_guards(guard: str, repo: str, cwd: str) -> list[str]:
+    """셸 tf 지시를 막을 폴더: moonlet tf 폴더(guard), 그리고 그 레포를 worktree로 연 세션이면 그 worktree(cwd)."""
+    return [guard, cwd] if repo and cwd and is_within(os.path.realpath(repo), os.path.realpath(guard)) else [guard]
+
+
+def tf_targets(command: str, cwd: str, guards: list[str]) -> bool:
+    """셸 tf 명령이 지키는 인스턴스(guards — moonlet tf 폴더)를 겨누나: 그 폴더 안에서 돌거나, 명령에 그 폴더 경로가 나온다
+    (`~/…`·절대 경로·cwd 기준 상대 경로). 다른 인스턴스(tftf 등)를 부르는 셸 tf는 막지 않는다(집주인 지시 LEADER-688).
+    cwd를 모르면 겨눈 곳을 가릴 수 없어 막는 쪽(True)."""
+    roots = [os.path.realpath(os.path.expanduser(g)) for g in guards if g]
+    if not cwd or any(is_within(os.path.realpath(cwd), r) for r in roots):
+        return True
+    if touches_protected({"command": command}, roots, "Bash"):
+        return True
+    return any(
+        is_within(os.path.realpath(os.path.join(cwd, w)), r)
+        for w in _words(_drop_quoted_text(command)) if w.startswith(".") or "/" in w for r in roots)
 
 
 _TF_BINS = frozenset({"taskforce", "tf"})
@@ -133,11 +152,13 @@ def tf_command(command: str) -> bool:
     return False
 
 
-def grok_cut(tool_name: str, tool_input: dict, protected: list[str], tf_state: str, who: str = "grok이") -> str | None:
+def grok_cut(tool_name: str, tool_input: dict, protected: list[str], tf_state: str, who: str = "grok이",
+             cwd: str = "", repo: str = "") -> str | None:
     """grok·Codex·OpenCode 도구 호출을 뒤에서 보는 그물(UP-193 B·UP-199 A — 샌드박스 없이 지켜보다 끊기). 끊을 까닭 글, 아니면 None.
     - 비밀 폴더: 도구 입력이 그 경로를 경로로 쓰면(읽기도, 글 내용 칸은 빼고 — DV-633).
     - 셸로 taskforce·tf 부르기: tf 지시가 그리핀 창구(연결 표·`tf_ticket` 기록)를 거치지 않고 나가지 않게.
       claude는 셸 tf 지시를 돌기 전에 거절하지만(hook) 이 그물은 돈 뒤에 끊으므로 읽기도 막는다 — 창구 MCP(`moonlet_tf`)에 같은 읽기가 있다(DV-618).
+      tf 상태 폴더의 인스턴스(moonlet tf)를 겨눌 때만 — 다른 인스턴스는 막지 않는다(`tf_targets`, LEADER-688). cwd: 도구가 도는 폴더, repo: 세션 레포.
     - tf 상태 폴더 쓰기: 쓰기 도구 · 쓰는 셸 명령 · 모르는 도구(에이전트 고유 이름)가 그 경로를 품으면. 엔진 MCP 도구는 엔진이 처리하므로 뺀다."""
     p = touches_protected(tool_input, protected, tool_name)
     if p:
@@ -145,7 +166,8 @@ def grok_cut(tool_name: str, tool_input: dict, protected: list[str], tf_state: s
     cmd = tool_input.get("command") if tool_name == "Bash" else None
     if tool_name == "Bash" and not isinstance(cmd, str):
         cmd = " ".join(_strings(tool_input))
-    if cmd is not None and tf_command(cmd):
+    guard = os.path.dirname(os.path.normpath(os.path.expanduser(tf_state)))
+    if cmd is not None and tf_command(cmd) and tf_targets(cmd, cwd, tf_guards(guard, repo, cwd)):
         return f"{who} 셸로 tf(taskforce)를 부르려 해서 이 턴을 끊었어요 — tf 일은 tf 창구 도구(moonlet_tf send·show·inbox·answer·cancel)로 해요"
     if touches_protected(tool_input, [tf_state], tool_name):
         writes = bash_writes(cmd) if cmd is not None else not (tool_name in READ_TOOLS or tool_name.startswith(ENGINE_MCP))

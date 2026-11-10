@@ -81,6 +81,7 @@ class TfItem(BaseModel):
     title: str = Field(default="", max_length=300)
     choices: list[str] = Field(default_factory=list, max_length=10)
     question: str = Field(default="", max_length=2000)
+    node: str = Field(default="", max_length=80)  # 소식이 나온 tf 노드 — 결정 카드의 답이 그리로 간다(LEADER-688)
 
 
 class SearchIn(BaseModel):

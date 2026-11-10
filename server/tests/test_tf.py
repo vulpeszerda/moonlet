@@ -1766,9 +1766,10 @@ def test_griffin_gets_linked_tickets_and_one_push(env):
 
     assert cc.notified == [
         (7, [{"ticket": "UP-11", "kind": "decision", "title": "배포할까요", "choices": ["채택", "수정 채택", "기각", "보류"],
-              "question": "question: 진행할까요?"},
-             {"ticket": "UP-13", "kind": "report", "title": "PR 머지", "choices": [], "question": "summary: 재시작 확인"}]),
-        (8, [{"ticket": "LEADER-20", "kind": "done", "title": "LEADER-20 지시"}]),
+              "question": "question: 진행할까요?", "node": "tftf:/"},
+             {"ticket": "UP-13", "kind": "report", "title": "PR 머지", "choices": [], "question": "summary: 재시작 확인",
+              "node": "tftf:/"}]),
+        (8, [{"ticket": "LEADER-20", "kind": "done", "title": "LEADER-20 지시", "node": "tftf:/"}]),
     ]
     assert [d["ticket"] for _, d in push.sent] == ["UP-12"]  # 대화로 간 UP-11은 tf 푸시 없음
     notices = client.get("/api/messages", headers=owner).json()
@@ -1789,7 +1790,8 @@ def test_griffin_gets_linked_tickets_and_one_push(env):
 
 
 def test_griffin_off_falls_back_to_tf_push(env):
-    """엔진이 꺼져 연결을 못 읽으면 지금처럼 tf 푸시가 간다 — 소식을 잃지 않는다. 그리핀 노드가 아닌 tf는 보지 않는다."""
+    """엔진이 꺼져 연결을 못 읽으면 지금처럼 tf 푸시가 간다 — 소식을 잃지 않는다.
+    다른 루트 tf의 소식도 모으지만(LEADER-688) 그 tf에 맺은 연결로만 넘긴다 — 같은 번호라도 다른 인스턴스의 연결로 가지 않는다."""
     client, bin_dir = env
     owner = login(client, OWNER)
     body = {"device_id": "android-0001", "platform": "android", "push_token": "tok"}
@@ -1808,7 +1810,9 @@ def test_griffin_off_falls_back_to_tf_push(env):
     other = next(n for n in load_nodes(app.state.settings) if n.id == "other:/")
     cc.off = False
     watcher._collect(other, _griffin_events()[0])
-    assert watcher.griffin_new == {}
+    assert list(watcher.griffin_new) == ["other:/"]
+    asyncio.run(watcher.notify_griffin(other))
+    assert cc.notified == [] and watcher.griffin_new == {}  # 연결(LEADER-9)은 tftf:/ 것이라 other:/ 소식은 넘기지 않는다
 
 
 def _v(client, headers, route, version, **params):
@@ -1930,6 +1934,9 @@ def test_ticket_screen_opens_the_griffin_chat_that_sent_it(env):
         return [n["action"] for n in walk(page["body"]) if n.get("type") == "button" and n.get("label") == "이 지시를 낸 대화"]
     assert chat_buttons() == [{"type": "open_menu", "key": "admin.cc", "route": "admin.cc/session", "params": {"s": "8"}}]
     assert chat_buttons(11) == []
+    # 그리핀 기본 tf(cc_tf_node)가 아닌 인스턴스의 티켓에도 그 인스턴스 연결이면 보인다(LEADER-688 — 전에는 cc_tf_node만이라 빠졌다)
+    client.app.state.settings.cc_tf_node = "moonlet:/"
+    assert len(chat_buttons()) == 1
     client.app.state.cc.off = True
     assert chat_buttons() == []
 
@@ -2206,6 +2213,9 @@ def test_continue_ticket_in_a_new_griffin_chat(env):
         page = _v(client, owner, "tf/ticket", version, node=node, t="UP-10")
         return [n for n in walk(page["body"]) if n.get("type") == "button" and n.get("label") == "그리핀에서 이어 얘기하기"]
     assert len(talk()) == 1 and talk(11) == []
+    client.app.state.settings.cc_tf_node = "moonlet:/"  # 기본 tf가 아닌 인스턴스(tftf)의 루트 티켓에도 보인다(LEADER-688)
+    assert len(talk()) == 1 and talk(node="tftf:/DV") == []
+    client.app.state.settings.cc_tf_node = "tftf:/"
     r = _act(client, owner, "tf/ticket", "griffin_continue", params={"node": "tftf:/", "t": "UP-10"})
     assert r.status_code == 200, r.text
     calls_ = client.app.state.cc.calls
@@ -2237,9 +2247,10 @@ def test_continue_ticket_in_a_new_griffin_chat(env):
     made = next(c for c in client.app.state.cc.calls if c[0] == "create_session")
     assert made[1] == rid and made[2] == link + " 이거 왜 멈췄어?"
     assert made[4] == {"tf_root": "UP-10", "title": params["title"]}
-    # 그리핀이 잇지 않는 tf에서는 막는다
+    # 그리핀 기본 tf가 아니어도 루트 층이면 된다(LEADER-688). 하위 층에서는 막는다(사람 창구가 루트에 있다)
     client.app.state.settings.cc_tf_node = "moonlet:/"
-    assert _act(client, owner, "tf/ticket", "griffin_continue", params={"node": "tftf:/", "t": "UP-10"}).status_code == 400
+    assert _act(client, owner, "tf/ticket", "griffin_continue", params={"node": "tftf:/", "t": "UP-10"}).status_code == 200
+    assert _act(client, owner, "tf/ticket", "griffin_continue", params={"node": "tftf:/DV", "t": "UP-10"}).status_code == 400
 
 
 def test_trace_root_and_pick_sessions():

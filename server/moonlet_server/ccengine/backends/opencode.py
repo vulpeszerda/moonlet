@@ -206,6 +206,7 @@ class OpenCodeBackend(GrokBackend):
         cost, context = 0.0, None
         usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}  # OpenRouter 채팅 턴과 같은 칸(화면 턴 끝 줄)
         protected = [str(p) for p in cfg.protected_dirs]
+        workdir, repo_path = engine.workdir(s), engine.tf.repo_path(s["id"])  # 셸 tf 그물이 겨눈 인스턴스를 가린다(LEADER-688)
 
         async def read_out():
             nonlocal cut, error, last, cost, context
@@ -248,7 +249,7 @@ class OpenCodeBackend(GrokBackend):
                     engine.emit(sid, turn.id, kind, data)
                 if msg.get("type") == "tool_use":  # 뒤 그물(UP-199 A): 도구는 이미 돈 뒤라 다음 걸음을 막는다
                     name, inp, _ = tool_call(msg.get("part") or {})
-                    cut = grok_cut(name, inp, protected, str(cfg.tf_state_dir), self.who[0])
+                    cut = grok_cut(name, inp, protected, str(cfg.tf_state_dir), self.who[0], workdir, repo_path)
                     if cut:
                         await engine._kill(turn)
                         return

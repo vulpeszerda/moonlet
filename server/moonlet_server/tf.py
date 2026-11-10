@@ -349,8 +349,9 @@ class TfWatcher:
         self.seq: dict[str, int] = {}
         self.pending: dict[str, set[str]] = {}  # 인스턴스 → 주제
         self.inbox_changed: dict[str, Node] = {}  # 노드 → inbox를 다시 볼 루트 노드
-        self.griffin_new: dict[str, tuple[str, str]] = {}  # 새 사람 앞 티켓 → (trace, 종류)
-        self.griffin_done: set[str] = set()  # 끝난 티켓(연결된 뿌리면 '지시가 끝남')
+        # 루트 노드마다(그리핀은 세션 레포의 tf로 보낸다, LEADER-688)
+        self.griffin_new: dict[str, dict[str, tuple[str, str]]] = {}  # 새 사람 앞 티켓 → (trace, 종류)
+        self.griffin_done: dict[str, set[str]] = {}  # 끝난 티켓(연결된 뿌리면 '지시가 끝남')
         self._main: asyncio.Task | None = None
 
     def start(self) -> None:
@@ -421,18 +422,18 @@ class TfWatcher:
             topics.add("tf")
         if node.is_root and str(event.get("type", "")).startswith("ticket."):
             self.inbox_changed[node.id] = node
-        if self.cc is not None and node.id == self.settings.cc_tf_node:
-            self._collect_griffin(event)
+        if self.cc is not None and node.is_root:
+            self._collect_griffin(node, event)
 
-    def _collect_griffin(self, event: dict) -> None:
+    def _collect_griffin(self, node: Node, event: dict) -> None:
         """그리핀으로 돌려보낼 후보(AR-32 4.2-1): 사람 앞 새 티켓, 끝난 티켓(집주인이 직접 끝낸 것은 빼고 — 4.3).
         사람 앞 티켓은 trace가 없어도 모은다 — 어느 지시 것인지는 flush 때 board의 블로커로 가린다(linked_root)."""
         tid, typ = str(event.get("ticket") or ""), event.get("type")
         if typ == "ticket.created" and event.get("to") in HUMAN_ADDRS:
-            self.griffin_new[tid] = (str(event.get("trace") or ""), str(event.get("kind") or ""))
+            self.griffin_new.setdefault(node.id, {})[tid] = (str(event.get("trace") or ""), str(event.get("kind") or ""))
         elif typ == "ticket.transition" and event.get("to") in CLOSED_STATUSES \
                 and not str(event.get("by") or "").startswith(("@up", "@outer")):
-            self.griffin_done.add(tid)
+            self.griffin_done.setdefault(node.id, set()).add(tid)
 
     async def _flush(self) -> None:
         pending, self.pending = self.pending, {}
@@ -448,12 +449,11 @@ class TfWatcher:
     async def notify_griffin(self, node: Node) -> tuple[dict | None, set[str]]:
         """모은 후보 중 그리핀이 맡긴 지시(linked_root)에서 나온 것을 그 대화로 넘긴다. → (읽은 board, 그리핀이 맡은 티켓).
         같은 뿌리가 여러 세션에 이어져 있으면 가장 최근의 열린 세션(없으면 가장 최근 세션 — 엔진이 '알림만'으로 둔다, 4.4)."""
-        new, self.griffin_new = self.griffin_new, {}
-        done, self.griffin_done = self.griffin_done, set()
-        if self.cc is None or node.id != self.settings.cc_tf_node or not (new or done):
+        new, done = self.griffin_new.pop(node.id, {}), self.griffin_done.pop(node.id, set())
+        if self.cc is None or not (new or done):
             return None, set()
         try:
-            links = await asyncio.to_thread(self.cc.tf_links)
+            links = [x for x in await asyncio.to_thread(self.cc.tf_links) if x.get("node") == node.id]
         except (EngineOff, EngineError) as e:
             log.info("그리핀 연결을 읽지 못해 tf 알림으로 둡니다: %s", e)
             return None, set()
@@ -468,11 +468,12 @@ class TfWatcher:
             inbox = {i.get("id"): i for i in (board or {}).get("inbox", [])}
             for tid, (trace, kind) in new.items():
                 if root := linked_root(board, tid, trace, roots):
-                    by_sid.setdefault(roots[root]["session_id"], []).append(griffin_item(tid, kind, inbox.get(tid)))
+                    by_sid.setdefault(roots[root]["session_id"], []).append(
+                        {**griffin_item(tid, kind, inbox.get(tid)), "node": node.id})
         for tid in sorted(done):
             if tid in roots:
                 by_sid.setdefault(roots[tid]["session_id"], []).append(
-                    {"ticket": tid, "kind": "done", "title": str(roots[tid].get("title") or "")[:300]})
+                    {"ticket": tid, "kind": "done", "title": str(roots[tid].get("title") or "")[:300], "node": node.id})
         linked: set[str] = set()
         for sid, items in by_sid.items():
             try:

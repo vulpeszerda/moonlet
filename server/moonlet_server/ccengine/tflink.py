@@ -49,6 +49,15 @@ def _day_start(now: float) -> float:
     return datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
+def _instance(n: dict) -> str:
+    return str(n["id"]).split(":", 1)[0]
+
+
+def _within(path: str, root: str) -> bool:
+    p, r = Path(path).expanduser().resolve(), Path(root).expanduser().resolve()
+    return p == r or r in p.parents
+
+
 def _body_of(t: dict) -> str:
     b = t.get("body")
     if isinstance(b, dict):
@@ -65,18 +74,53 @@ class TfDesk:
         self.waking: set[int] = set()  # 깨우기 턴을 넣은 세션(그 턴이 끝날 때까지)
 
     # ── tf CLI ──
-    def node(self) -> dict:
+    def _nodes(self) -> list[dict]:
         try:
             raw = tomllib.loads(Path(self.cfg.tf_nodes_file).read_text(encoding="utf-8"))
         except (OSError, tomllib.TOMLDecodeError):
-            raise TfCallError("tf 노드 목록을 읽지 못했다(moonlet tf가 꺼져 있을 수 있다)") from None
-        for n in raw.get("nodes", []):
-            if n.get("id") == self.cfg.tf_node and n.get("path") and n.get("cli"):
-                return n
-        raise TfCallError(f"tf 노드 {self.cfg.tf_node}를 찾지 못했다")
+            raise TfCallError("tf 노드 목록을 읽지 못했다(tf가 꺼져 있을 수 있다)") from None
+        return [n for n in raw.get("nodes", []) if n.get("id") and n.get("path") and n.get("cli")]
 
-    async def run(self, *args: str, via: str | None = None) -> dict:
-        n = self.node()
+    def node(self, sid: int | None = None, instance: str = "") -> dict:
+        """부를 tf 노드. 사람 창구는 루트 층에 있어 루트만 고른다(LEADER-688). 고르는 순서:
+        instance(도구 인자·티켓 번호 접두어) → 세션 레포를 품은 인스턴스(가장 깊은 것) → 기본(moonlet tf)."""
+        nodes = self._nodes()
+        roots = [n for n in nodes if not n.get("parent")]
+        if instance:
+            n = next((n for n in roots if _instance(n) == instance), None)
+            if n is None:
+                have = ", ".join(sorted(_instance(x) for x in roots))
+                raise TfCallError(f"tf 인스턴스 {instance}를 찾지 못했다(있는 것: {have})")
+            return n
+        path = self.repo_path(sid) if sid is not None else ""
+        hits = [n for n in roots if path and _within(path, str(n["path"]))]
+        if hits:
+            return max(hits, key=lambda n: len(str(n["path"])))
+        n = next((n for n in nodes if n["id"] == self.cfg.tf_node), None)
+        if n is None:
+            raise TfCallError(f"tf 노드 {self.cfg.tf_node}를 찾지 못했다")
+        return n
+
+    def repo_path(self, sid: int) -> str:
+        """세션의 등록 레포 폴더(worktree는 엔진 worktrees 폴더에 있어 인스턴스 폴더 밖이다)."""
+        s = self.e.store.session(sid)
+        return str((self.e.store.repo(s["repo_id"]) or {}).get("path") or "") if s else ""
+
+    def node_id(self, sid: int) -> str:
+        """세션이 잇는 tf 노드 이름(연결 표에 남긴다). 노드 목록을 못 읽으면 기본."""
+        try:
+            return str(self.node(sid)["id"])
+        except TfCallError:
+            return self.cfg.tf_node
+
+    def _pick(self, sid: int, tid: str = "", instance: str = "") -> dict:
+        """티켓 번호에 인스턴스 접두어(`tftf.LEADER-1`)가 있으면 그 인스턴스, 아니면 instance 인자·세션 레포."""
+        if not TICKET.match(tid):
+            raise TfCallError("ticket은 LEADER-12 같은 tf 티켓 ID다")
+        prefix = tid.split(".", 1)[0] if "." in tid else ""
+        return self.node(sid, instance or prefix)
+
+    async def run(self, n: dict, *args: str, via: str | None = None) -> dict:
         cmd = [n["cli"], "human", *([f"--via={via}"] if via else []), n["path"], *args]
         try:
             proc = await asyncio.create_subprocess_exec(*cmd, cwd=n["path"], stdout=asyncio.subprocess.PIPE,
@@ -103,17 +147,18 @@ class TfDesk:
         turn = self.e._live_turn(sid, turn_id)
         if not self.e.backend(sid).agent:  # 에이전트 세션(claude·grok·Codex·OpenCode)은 모두 쓴다(DV-618, 집주인 지시 LEADER-614)
             return {"ok": False, "error": "tf 창구는 에이전트 세션에서만 쓸 수 있다"}
+        tid, instance = str(args.get("ticket") or ""), str(args.get("instance") or "")
         try:
             if op == "send":
                 return await self.send(turn, args)
             if op == "cancel":
-                return await self.cancel(turn, str(args.get("ticket") or ""), str(args.get("reason") or ""))
+                return await self.cancel(turn, tid, str(args.get("reason") or ""))
             if op == "show":
-                return await self.show(str(args.get("ticket") or ""))
+                return await self.show(self._pick(sid, tid, instance), tid)
             if op == "inbox":
-                return await self.inbox()
+                return await self.inbox(self.node(sid, instance))
             if op == "answer":
-                return await self.answer_card(turn, str(args.get("ticket") or ""))
+                return await self.answer_card(turn, tid, instance)
         except TfCallError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": False, "error": "op는 send·show·inbox·answer·cancel 중 하나다"}
@@ -145,22 +190,23 @@ class TfDesk:
         if any(not TICKET.match(r) for r in refs):
             raise TfCallError("refs는 LEADER-12 같은 tf 티켓 ID 목록이다")
         paths = self._files(sid, args.get("files") or [])
+        n = self.node(sid, str(args.get("instance") or ""))
         cmd = ["send", *([f"--priority={priority}"] if priority else []), *([f"--refs={','.join(refs)}"] if refs else []),
                *[f"--attach={p}" for p in paths], "--", f"{title}\n\n{body}"]
-        res = await self.run(*cmd, via=f"그리핀 세션 {sid}")
+        res = await self.run(n, *cmd, via=f"그리핀 세션 {sid}")
         tid = str(res.get("id") or "")
         if not TICKET.match(tid):
             raise TfCallError("tf가 티켓 번호를 돌려주지 않았다")
-        self.e.store.add_tf_link(sid, self.cfg.tf_node, tid, title, "send")
-        self.e.emit(sid, turn.id, "tf_ticket", {"ticket": tid, "title": title, "node": self.cfg.tf_node})
-        return {"ok": True, "sent": True, "ticket": tid,
-                "message": f"{tid}로 보냈다. 무엇을 보냈는지 집주인에게 한두 줄로 알려라. "
+        self.e.store.add_tf_link(sid, n["id"], tid, title, "send")
+        self.e.emit(sid, turn.id, "tf_ticket", {"ticket": tid, "title": title, "node": n["id"]})
+        return {"ok": True, "sent": True, "ticket": tid, "instance": _instance(n),
+                "message": f"{_instance(n)} tf에 {tid}로 보냈다. 무엇을 보냈는지 집주인에게 한두 줄로 알려라. "
                            "보고·결정이 오면 이 대화로 알려 준다 — 기다리며 확인하지 마라."}
 
     async def cancel(self, turn, tid: str, reason: str) -> dict:
         if not TICKET.fullmatch(tid):
             raise TfCallError("ticket은 LEADER-12 같은 tf 티켓 ID다")
-        res = await self.run("cancel", "--", tid, reason, via=f"그리핀 세션 {turn.session_id}")
+        res = await self.run(self._pick(turn.session_id, tid), "cancel", "--", tid, reason, via=f"그리핀 세션 {turn.session_id}")
         status = res.get("status")
         if status not in ("cancelled", "doing"):
             raise TfCallError(f"tf 취소 결과를 확인하지 못했다: {status}")
@@ -168,15 +214,15 @@ class TfDesk:
         return {"ok": True, "ticket": tid, "status": status, "cancel_requested": requested,
                 "message": "실행 중이라 취소 요청을 기록했다. 아직 취소 완료는 아니다." if requested else "티켓을 취소했다."}
 
-    async def show(self, tid: str) -> dict:
+    async def show(self, n: dict, tid: str) -> dict:
         if not TICKET.match(tid):
             raise TfCallError("ticket은 LEADER-12 같은 tf 티켓 ID다")
-        t = await self.run("show", "--", tid)
+        t = await self.run(n, "show", "--", tid)
         files = []
         for a in (t.get("attachments") or [])[:MAX_FILES]:
             ref = a.get("hash") or a.get("ref")
             try:
-                files.append({"name": a.get("name"), "path": (await self.run("attachment", "--", ref)).get("path")})
+                files.append({"name": a.get("name"), "path": (await self.run(n, "attachment", "--", ref)).get("path")})
             except TfCallError:
                 files.append({"name": a.get("name"), "path": None})
         thread = [{"author": x.get("author"), "type": x.get("type"), "text": str(x.get("text") or "")[:800]}
@@ -188,26 +234,27 @@ class TfDesk:
             "trace": t.get("trace"), "attachments": files, "thread": thread,
         }}
 
-    async def inbox(self) -> dict:
-        board = await self.run("board")
+    async def inbox(self, n: dict) -> dict:
+        board = await self.run(n, "board")
         items = [{"id": i.get("id"), "kind": i.get("kind"), "title": i.get("title"), "from": i.get("from"),
                   "choices": i.get("choices") or [], "summary": _body_of(i)[:300]} for i in board.get("inbox") or []]
-        return {"ok": True, "inbox": items}
+        return {"ok": True, "instance": _instance(n), "inbox": items}
 
-    async def answer_card(self, turn, tid: str) -> dict:
+    async def answer_card(self, turn, tid: str, instance: str = "") -> dict:
         if not TICKET.match(tid):
             raise TfCallError("ticket은 LEADER-12 같은 tf 티켓 ID다")
-        item = next((i for i in (await self.run("board")).get("inbox") or [] if i.get("id") == tid), None)
+        n = self._pick(turn.session_id, tid, instance)
+        item = next((i for i in (await self.run(n, "board")).get("inbox") or [] if i.get("id") == tid), None)
         if item is None:
-            raise TfCallError(f"{tid}는 집주인 답을 기다리는 티켓이 아니다(이미 답했거나 사람 앞 티켓이 아님)")
-        self.ask_card(turn.session_id, turn.id, item)
+            raise TfCallError(f"{tid}는 {_instance(n)} tf에서 집주인 답을 기다리는 티켓이 아니다(이미 답했거나 사람 앞 티켓이 아님)")
+        self.ask_card(turn.session_id, turn.id, item, n["id"])
         return {"ok": True, "message": "결정 카드를 띄웠다. 답은 집주인이 카드에서 고른다 — 대신 고르거나 기다리지 마라."}
 
-    def ask_card(self, sid: int, turn_id: int | None, item: dict) -> None:
+    def ask_card(self, sid: int, turn_id: int | None, item: dict, node: str = "") -> None:
         self.e.emit(sid, turn_id, "tf_ask", {
             "ticket": item.get("id") or item.get("ticket"), "title": item.get("title", ""), "kind": item.get("kind"),
             "choices": item.get("choices") or [], "question": _body_of(item)[:600] or item.get("question", ""),
-            "node": self.cfg.tf_node,
+            "node": node or item.get("node") or self.cfg.tf_node,
         })
 
     # ── 소식 받기·깨우기 (서버 tf watch가 부른다, 4.3·4.4) ──

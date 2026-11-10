@@ -11,9 +11,10 @@ import os
 import sys
 import urllib.request
 
-from .gate import TF_SHELL_REASON, WRITE_TOOLS, bash_writes, tf_shell_send, touches_protected
+from .gate import TF_SHELL_REASON, WRITE_TOOLS, bash_writes, tf_shell_send, tf_targets, touches_protected
 
 PROTECTED = [os.path.expanduser("~/srv/moonlet/secrets")]
+TF_GUARD = os.path.expanduser("~/workspace/moonlet")  # 셸 tf 지시를 막는 인스턴스 폴더(엔진이 MOONLET_CC_TF_GUARD로 목록을 준다)
 
 
 def _emit(decision: str, reason: str = "") -> None:
@@ -29,8 +30,10 @@ def decide(payload: dict, env: dict) -> tuple[str, str]:
     hit = touches_protected(tool_input, protected, tool_name)
     if hit:
         return "deny", f"Moonlet 세션에서는 {hit} 를 건드릴 수 없다(비밀 파일 보호)."
-    if tool_name == "Bash" and tf_shell_send(str(tool_input.get("command", ""))):
-        return "deny", TF_SHELL_REASON
+    command = str(tool_input.get("command", ""))
+    guards = [p for p in (env.get("MOONLET_CC_TF_GUARD") or "").split(os.pathsep) if p] or [TF_GUARD]
+    if tool_name == "Bash" and tf_shell_send(command) and tf_targets(command, str(payload.get("cwd") or os.getcwd()), guards):
+        return "deny", TF_SHELL_REASON  # moonlet tf를 겨눌 때만 — 다른 인스턴스(tftf 등)는 그 레포의 정식 창구를 쓴다(LEADER-688)
     url = env.get("MOONLET_CC_URL")
     gated = tool_name in WRITE_TOOLS or (tool_name == "Bash" and bash_writes(str(tool_input.get("command", ""))))
     if not url or not gated:
