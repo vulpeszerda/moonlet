@@ -3,7 +3,7 @@
 from sqlalchemy.orm import object_session
 
 from . import tf
-from .catalog import ALL_FEATURES, OWNER_FEATURES, TF_FEATURE
+from .catalog import ALL_FEATURES, GROUP_TITLES, OWNER_FEATURES, TF_FEATURE
 from .models import User
 from .schemas import MenuOut, MeOut, RoleRef, UserOut
 from .ui.icons import ICON_PATHS, OUTLINED_ICON_PATHS
@@ -38,7 +38,7 @@ def me_out(user: User) -> MeOut:
     granted = granted_keys(user)
     menus = [
         MenuOut(
-            key=f.key, title=f.title, group=f.group, order=f.order, icon=f.icon, icon_path=ICON_PATHS[f.icon],
+            key=f.key, title=f.title, group=f.group, group_title=GROUP_TITLES[f.group], order=f.order, icon=f.icon, icon_path=ICON_PATHS[f.icon],
             icon_path_outlined=OUTLINED_ICON_PATHS.get(f.icon), pin=f.pin,
         )
         for f in ALL_FEATURES

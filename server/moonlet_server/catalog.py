@@ -11,44 +11,57 @@ from dataclasses import dataclass
 class Feature:
     key: str
     title: str
-    group: str  # "main" | "admin"
-    order: int
+    group: str  # GROUPS의 키
+    order: int  # 전체 메뉴 순서(작은 것부터). 묶음 순서대로 이어지게 매긴다 — 메뉴 목록(/me)·'전체' 화면·데스크톱 사이드바가 이 순서를 그대로 쓴다
     icon: str  # ui/icons.py의 이름. 폰 하단 막대와 '전체' 화면에 그린다.
     pin: int | None = None  # 폰 하단 막대 순서(작은 것부터, 권한 있는 것 최대 3개 — 앱 막대가 홈·전체 포함 5칸). None이면 '전체' 화면에서만 연다.
 
 
+# 메뉴 묶음과 제목(집주인 지시 LEADER-650 — 사용 빈도·비슷한 것끼리, DV-659). 폰 '전체' 화면과 데스크톱 사이드바가 같은 묶음을 쓴다.
+# 묶음 사이·묶음 안은 대체로 집주인의 최근 30일 방문 수 순. 'home'은 제목 없이 맨 위(사이드바 첫 줄, '전체'에는 안 싣는다).
+GROUPS: tuple[tuple[str, str], ...] = (
+    ("home", ""),
+    ("work", "작업"),
+    ("media", "미디어"),
+    ("device", "기기·연결"),
+    ("admin", "관리"),
+)
+GROUP_TITLES = dict(GROUPS)
+
 # 폰 하단 막대는 [홈 · 그리핀 · TF · 미디어 · 전체](집주인 결정 UP-101에 그리핀을 더하고(LEADER-455) 순서를 바꿈 — 집주인 지시 LEADER-463). '할 일'·'알림'은 막대에서 빠지고 홈·'전체' 화면에서 연다.
 FEATURES: tuple[Feature, ...] = (
-    Feature("home", "홈", "main", 0, "home"),  # 폰에서는 하단 막대 맨 왼쪽 칸이 이 이름·아이콘으로 연다
+    Feature("home", "홈", "home", 0, "home"),  # 폰에서는 하단 막대 맨 왼쪽 칸이 이 이름·아이콘으로 연다
     # 앱 안 알림센터(UP-90). 키는 역할 데이터가 기대므로 옛 이름 messages 그대로 둔다.
-    Feature("messages", "알림", "main", 5, "notifications"),
-    Feature("checklist", "할 일", "main", 6, "task_alt"),
-    Feature("vpn", "VPN", "main", 8, "open_in_new"),
+    Feature("messages", "알림", "work", 12, "notifications"),
+    Feature("checklist", "할 일", "work", 13, "task_alt"),
+    Feature("vpn", "VPN", "device", 31, "open_in_new"),
     # AI 이미지(2단계부터 영상·쇼츠) 만들기 — 가족용 sfw 기록(tools.py, 설계 AR-19). 화면 ui/screens/studio.py.
-    Feature("studio", "미디어 스튜디오", "main", 9, "image", pin=3),
-    Feature("admin.members", "구성원", "admin", 100, "person"),
-    Feature("admin.roles", "역할", "admin", 110, "star"),
+    Feature("studio", "미디어 스튜디오", "media", 20, "image", pin=3),
+    Feature("admin.members", "구성원", "admin", 42, "person"),
+    Feature("admin.roles", "역할", "admin", 43, "star"),
 )
 
 # 집주인 계정에만 붙는 메뉴. 역할 권한이 아니므로 Captain으로 올리거나 Roles에서 켜도 다른 사람에게는 생기지 않는다.
 OWNER_FEATURES: tuple[Feature, ...] = (
     # 미디어 스튜디오의 비공개(nsfw) 기록 — 집주인만. 같은 화면 함수를 studio와 함께 쓰고 트랙만 다르다.
-    Feature("studio.private", "미디어 스튜디오 (비공개)", "main", 10, "image"),
-    Feature("admin.claude", "Claude", "admin", 120, "info"),
+    Feature("studio.private", "미디어 스튜디오 (비공개)", "media", 21, "image"),
+    Feature("admin.claude", "Claude", "admin", 40, "info"),
     # 맥미니의 AI가 Windows PC를 조종하는 것(rc.py)의 상태·기록·[모두 끊기]. 서버 정의 화면(ui/screens/remote.py).
-    Feature("admin.remote", "원격 조종", "admin", 125, "computer"),
+    Feature("admin.remote", "원격 조종", "device", 30, "computer"),
     # 이 맥의 Claude Code 세션을 앱에서 연다(설계 AR-30). 화면 ui/screens/cc.py, 엔진은 따로 도는 ccengine(cc.py가 부른다).
     # 메뉴 이름은 집주인 결정 UP-189("그리핀"). 키 admin.cc와 코드 이름은 그대로.
-    Feature("admin.cc", "그리핀", "admin", 126, "terminal", pin=1),
+    Feature("admin.cc", "그리핀", "work", 11, "terminal", pin=1),
     # 이 맥 계정 전체의 비밀 토큰 저장소(secret_store.py, 설계 AR-38·집주인 답 UP-214)를 앱에서 넣고 바꾼다. 화면 ui/screens/secrets.py.
-    Feature("admin.secrets", "비밀 토큰", "admin", 127, "key"),
+    Feature("admin.secrets", "비밀 토큰", "admin", 41, "key"),
 )
 OWNER_FEATURES_BY_KEY = {f.key: f for f in OWNER_FEATURES}
 
 # tf 인스턴스 보기·처리. 역할이 아니라 사람마다 집주인이 인스턴스를 골라 준다(tf.py) — 받은 인스턴스가 있을 때만 메뉴가 생긴다.
-TF_FEATURE = Feature("tf", "TF", "admin", 105, "account_tree", pin=2)
+TF_FEATURE = Feature("tf", "TF", "work", 10, "account_tree", pin=2)
 
 ALL_FEATURES: tuple[Feature, ...] = tuple(sorted(FEATURES + OWNER_FEATURES + (TF_FEATURE,), key=lambda f: f.order))
+# order만으로 정렬해도 묶음이 섞이지 않게 한다(아래 GROUPS 순서 = order 순서).
+assert [g for g, _ in GROUPS] == list(dict.fromkeys(f.group for f in ALL_FEATURES)), "order를 묶음 순서대로 매긴다"
 
 FEATURE_KEYS = frozenset(f.key for f in FEATURES)
 FEATURES_BY_KEY = {f.key: f for f in FEATURES}

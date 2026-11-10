@@ -207,10 +207,16 @@ def test_owner_home_is_today_and_family_and_all_is_every_menu(client):
     data = _v3(client, owner, "home/all")
     assert data["title"] == "전체"
     nodes = list(walk(data["body"]))
-    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["메뉴", "관리", "앱"]
+    # 묶음은 사용 빈도·비슷한 것끼리(집주인 지시 LEADER-650, DV-659)
+    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["작업", "미디어", "기기·연결", "관리", "앱"]
     # 맨 위 내 이름 줄 → 앱 '나' 화면, 그다음 묶음별 모든 메뉴(막대에서 빠진 알림·할 일도 여기서 연다 — UP-101)
-    assert _menu_keys(nodes) == ["me", "messages", "checklist", "vpn", "studio", "studio.private",
-                                 "admin.members", "tf", "admin.roles", "admin.claude", "admin.remote", "admin.cc", "admin.secrets"]
+    keys = ["tf", "admin.cc", "messages", "checklist", "studio", "studio.private",
+            "admin.remote", "vpn", "admin.claude", "admin.secrets", "admin.members", "admin.roles"]
+    assert _menu_keys(nodes) == ["me", *keys]
+    # 데스크톱 사이드바는 /me의 메뉴 순서와 묶음 제목을 그대로 그린다 — '전체'와 같은 순서·묶음
+    menus = client.get("/api/me", headers=owner).json()["menus"]
+    assert [m["key"] for m in menus] == ["home", *keys]
+    assert list(dict.fromkeys(m["group_title"] for m in menus)) == ["", "작업", "미디어", "기기·연결", "관리"]
     menu = {n["headline"]: n for n in nodes if n.get("type") == "list_item"}
     assert menu["할 일"]["leading"]["name"] == "task_alt"
     assert {"type": "count", "value": 1, "tone": "accent"} in list(walk(menu["할 일"]["trailing"]))
@@ -231,7 +237,8 @@ def test_family_home_and_all_list_own_menus_and_family(client):
     assert not [n for n in nodes if n.get("label") == "초대"]
     # '전체': 자기 권한의 메뉴가 다 보인다
     nodes = list(walk(_v3(client, family, "home/all")["body"]))
-    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["메뉴", "앱"]
+    # 권한 있는 메뉴가 없는 묶음(기기·연결·관리)은 숨긴다
+    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["작업", "미디어", "앱"]
     assert _menu_keys(nodes) == ["me", "messages", "checklist", "studio"]  # 비공개 메뉴는 없다
     # 맨 아래 '업데이트 기록'은 가족도 연다(LEADER-418)
     updates = next(n for n in nodes if n.get("headline") == "업데이트 기록")
