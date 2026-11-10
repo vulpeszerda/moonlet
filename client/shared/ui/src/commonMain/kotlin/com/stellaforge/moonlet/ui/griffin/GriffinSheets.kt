@@ -119,7 +119,7 @@ private fun ModelSheet(tool: ComposerTool, session: GriffinSession, open: (Griff
     if ((current?.efforts?.size ?: 0) > 1) SheetCard {
         ListRow("노력", trailing = {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.XS), verticalAlignment = Alignment.CenterVertically) {
-                Text(tool.efforts[tool.effort] ?: tool.effort, style = MaterialTheme.typography.bodyMedium, color = c.textMuted)
+                Text(tool.effortShown ?: tool.efforts[tool.effort] ?: tool.effort, style = MaterialTheme.typography.bodyMedium, color = c.textMuted)
                 More()
             }
         }, onClick = { open(GriffinSheet.Effort(tool)) })
@@ -132,7 +132,7 @@ private fun EffortSheet(tool: ComposerTool, session: GriffinSession, close: () -
     val current = tool.choices.firstOrNull { it.id == tool.model } ?: return
     SheetCard {
         current.efforts.forEach { e ->
-            ListRow(e.ifEmpty { "기본" }, supporting = if (e.isEmpty()) "모델마다 정해진 기본값" else tool.efforts[e] ?: e,
+            ListRow(e.ifEmpty { "기본" }, supporting = if (e.isEmpty()) tool.effortBase ?: "모델마다 정해진 기본값" else tool.efforts[e] ?: e,
                 trailing = if (e == tool.effort) ({ Check() }) else null,
                 onClick = { close(); session.op("options", buildJsonObject { put("effort", JsonPrimitive(e)) }) })
         }

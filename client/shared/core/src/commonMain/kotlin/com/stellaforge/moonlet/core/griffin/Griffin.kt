@@ -196,6 +196,9 @@ data class ComposerTool(
     val effort: String = "",
     val choices: List<ModelChoice> = emptyList(),
     val efforts: Map<String, String> = emptyMap(),
+    /** 모델 시트 [노력] 줄 글(기본이면 풀린 단계 "기본 · 높음") · 노력 시트 "기본" 줄 설명 — 서버가 정한다(LEADER-705). */
+    @SerialName("effort_shown") val effortShown: String? = null,
+    @SerialName("effort_base") val effortBase: String? = null,
     val note: String? = null,
     val now: String = "",
     val worktree: SheetItem? = null,
