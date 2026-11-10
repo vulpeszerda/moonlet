@@ -38,6 +38,17 @@ def _no_real_release_locks(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_tf_caches():
+    # tf 화면의 기억(모듈 이름·board·답한 결정)은 모듈 전역이고 노드 ID("tftf:/")·티켓 ID로 찾는다. 시험마다 같은 ID를 쓰니
+    # 앞 시험이 남긴 값이 다음 시험에 보였다 — 병렬 실행에서 시험 순서가 바뀔 때만 드러났다(#492). 시험마다 비운다.
+    from moonlet_server import tf
+    from moonlet_server.ui.screens import cc, tf as tf_screen
+
+    for cache in (tf_screen._NAMES, cc._TF_BOARDS, cc._TF_PREFIXES, cc._TF_ANSWERS, tf.CHANGED_AT):
+        cache.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_claude_usage(monkeypatch):
     # 이 맥에는 진짜 Claude 로그인이 있다. 시험이 키체인을 읽거나 Anthropic을 부르지 않게 조회를 끈다(UP-177).
     # 조회 자체는 test_claude_quota.py가 가짜 토큰·응답으로 시험한다.
