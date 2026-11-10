@@ -30,6 +30,8 @@ def geng(cfg, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setenv("MOONLET_FAKE_GROK_TF_STATE", str(tmp_path / "tfstate"))
     cfg.grok_bin = f"{sys.executable} {FAKE}"
     cfg.tf_state_dir = tmp_path / "tfstate"
+    cfg.grok_sessions = tmp_path / "grok-sessions"
+    monkeypatch.setenv("MOONLET_FAKE_GROK_SESSIONS", str(cfg.grok_sessions))
     r = EngineRunner(cfg)
     yield r
     r.stop()
@@ -399,6 +401,18 @@ def test_options_tf_and_stop(geng, grepo, tmp_path):
     assert ends(geng, sid) == [] and geng.session(sid)["session"]["status"] == "idle"
     b = next(x for x in geng.get("/v1/backends") if x["name"] == "grok")
     assert b["pick"] == "repo" and b["agent"] is True and b["options"] == [] and "note" not in b
+
+
+def test_default_model_effort_from_init_and_summary(geng, grepo, tmp_path):
+    """'기본'이 풀린 실제 값(LEADER-708): 모델은 init 줄, 노력은 grok 대화 기록 summary.json의 reasoning_effort. 턴 전에는 모른다."""
+    row = lambda: next(x for x in geng.get("/v1/backends") if x["name"] == "grok")  # noqa: E731
+    assert (row()["default_model"], row()["default_effort"]) == (None, None)
+    sid = new(geng, grepo, "처음")
+    s = geng.session(sid)["session"]
+    assert (s["model_used"], s["effort_used"]) == ("grok-code", "high")
+    assert (row()["default_model"], row()["default_effort"]) == ("grok-code", "high")
+    from moonlet_server.ccengine.backends.grok import GrokBackend
+    assert GrokBackend().resolved(geng.engine, "../x", {}) == {} and GrokBackend().resolved(geng.engine, "없는-id", {}) == {}
 
 
 # ── 진짜 grok(이 맥) ──

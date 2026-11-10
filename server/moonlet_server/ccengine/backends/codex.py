@@ -13,6 +13,7 @@
   Codex는 MCP 자식에 env를 다 물려주지 않는다). 스킬은 작업 폴더 `.agents/skills/`에 symlink(Codex가 스스로 찾는 자리, 커밋에서 감춤).
 """
 
+import contextlib
 import json
 import re
 import shlex
@@ -152,6 +153,31 @@ class CodexBackend(GrokBackend):
 
     def model_list(self, engine) -> list[dict]:  # OpenRouter의 async catalog와 이름을 나눈다
         return load_models(engine.cfg.codex_models)
+
+    def default_effort(self, engine) -> str | None:
+        """지난 기본 턴에서 배운 단계, 없으면 배운 기본 모델의 목록 기본 노력(default_reasoning_level, LEADER-708)."""
+        learned = engine.store.default_effort(self.name)
+        model = engine.store.default_model(self.name)
+        return learned or next((m["default_effort"] for m in self.model_list(engine) if m["id"] == model), None)
+
+    def resolved(self, engine, cli_id: str | None, state: dict) -> dict:
+        """끝난 턴이 실제로 쓴 {model, effort}: Codex 대화 기록(`~/.codex/sessions/<날짜>/rollout-…-<thread id>.jsonl`)의
+        마지막 turn_context(model·collaboration_mode.settings.reasoning_effort). 노력을 안 줬으면 null이라 그 모델의
+        목록 기본 노력(2026-11-11 실측 gpt-6.1-sol · null → low, LEADER-708)."""
+        if not isinstance(cli_id, str) or not re.fullmatch(r"[\w-]+", cli_id):
+            return {}
+        f = next(Path(engine.cfg.codex_models).parent.glob(f"sessions/*/*/*/rollout-*-{cli_id}.jsonl"), None)
+        ctx: dict = {}
+        for ln in (f.read_text(errors="replace").splitlines() if f else []):
+            with contextlib.suppress(ValueError):
+                m = json.loads(ln)
+                if isinstance(m, dict) and m.get("type") == "turn_context" and isinstance(m.get("payload"), dict):
+                    ctx = m["payload"]
+        model = ctx.get("model") if isinstance(ctx.get("model"), str) else None
+        settings = (ctx.get("collaboration_mode") or {}).get("settings") or {}
+        effort = settings.get("reasoning_effort") or next(
+            (m["default_effort"] for m in self.model_list(engine) if model and m["id"] == model), None)
+        return {k: v for k, v in (("model", model), ("effort", effort)) if isinstance(v, str) and v}
 
     def check(self, engine, fields: dict) -> dict:
         """모델은 목록 안의 id만, 노력은 그 모델(모델을 안 바꾸면 목록 전체)이 받는 단계만. 목록을 못 읽으면 고르지 못한다."""

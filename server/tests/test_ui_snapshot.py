@@ -88,6 +88,7 @@ SNAPSHOTS = [
     ("admin-cc-repo", "admin.cc/repo", {"r": "1"}),  # 2단계 세션 목록(DV-432)
     ("admin-cc-new", "admin.cc/new", {"r": "1"}),
     ("admin-cc-new-codex", "admin.cc/new", {"r": "2", "b": "codex"}),  # 첫 메시지 전 Codex 칩 · strict 레포 브랜치 칩(DV-608)
+    ("admin-cc-new-kimi", "admin.cc/new", {"r": "1", "b": "kimi"}),  # 첫 메시지 전 Kimi Code 칩 — 기본 모델·노력(LEADER-708)
     # tf 티켓 [그리핀에서 이어 얘기하기]: 입력창에 티켓 링크만 채운 새 대화(LEADER-618)
     ("admin-cc-new-continue", "admin.cc/new", {"r": "1", "tf": "LEADER-618", "title": "LEADER-618 이어 얘기하기: 자동 요약 턴 없애기",
                                                "p": "moonlet://tf/ticket?node=moonlet:/&t=LEADER-618"}),
@@ -547,6 +548,16 @@ def test_list_cards_finds_only_card_lists():
     assert not list_cards([button("메뉴", sheet("메뉴", card(*rows, padding="none")))])  # 바텀시트 안 카드는 그대로
 
 
+MODEL_SHEETS = {"admin-cc-session", "admin-cc-grok", "admin-cc-codex", "admin-cc-new-codex", "admin-cc-new-kimi"}
+
+
+def model_sheet_screen(j: dict) -> dict:
+    """화면의 입력창 첫 칩(모델 칩)이 여는 바텀시트를 같은 route의 화면 한 장으로(제목 = 시트 제목, 본문 = 시트 본문)."""
+    s = j["composer"]["tools"][0]["action"]
+    assert s["type"] == "sheet", s
+    return {k: v for k, v in j.items() if k not in ("composer", "dock", "refresh")} | {"title": s["title"], "body": s["body"]}
+
+
 def test_snapshot_screens_render(env):
     out = os.environ.get("MOONLET_UI_SNAPSHOT_DIR")
     if out:
@@ -564,6 +575,8 @@ def test_snapshot_screens_render(env):
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
             if r.json().get("dock", {}).get("type") == "disclosure":  # 접힌 진행 띠(LEADER-590): 누른 뒤 모습
                 (Path(out) / "json" / f"{name}-open.json").write_text(json.dumps(dock_opened(r.json()), ensure_ascii=False, indent=1))
+            if name in MODEL_SHEETS:  # 입력창 모델 칩을 누른 바텀시트(LEADER-708 — 기본 줄·노력 줄)를 화면 한 장으로
+                (Path(out) / "json" / f"{name}-modelsheet.json").write_text(json.dumps(model_sheet_screen(r.json()), ensure_ascii=False, indent=1))
     assert natives and all("items" in v or v.get("off") for v in natives.values())
     if out:
         # 네이티브 그리핀 대화 데이터(앱 GriffinSnapshotTest가 <이름>.native.phone.png로 그린다, LEADER-704)

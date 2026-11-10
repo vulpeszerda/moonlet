@@ -28,8 +28,9 @@ class Backend(Protocol):
     # 있으면 엔진이 켤 때 한 번 부른다: async def boot(self, engine) -> None (bash: 끝난 세션의 셸 치우기)
     # 있으면 고를 수 있는 모델 목록: def model_list(self, engine) -> list[dict] ({id, name, note, efforts, default_effort} — Codex, DV-608).
     #   `GET /v1/backends`의 그 줄 models로 실려 그리핀 모델 칩이 그린다. 없으면(claude) 화면이 가진 목록을 쓴다.
-    # 있으면 기본 모델이 풀린 실제 id: def default_model(self, engine) -> str | None — 그 줄 default_model(claude, LEADER-702).
-    # 있으면 기본 effort가 풀린 실제 단계: def default_effort(self, engine) -> str | None — 그 줄 default_effort(claude, LEADER-705).
+    # 있으면 기본 모델이 풀린 실제 id: def default_model(self, engine) -> str | None — 그 줄 default_model(LEADER-702·708).
+    # 있으면 기본 effort가 풀린 실제 단계: def default_effort(self, engine) -> str | None — 그 줄 default_effort(LEADER-705·708).
+    #   둘 다 CLI가 알려 준 값만(앱·엔진에 박지 않는다): 지난 기본 턴에서 배운 것(store) 또는 CLI 설정·모델 목록. 모르면 None.
     # 있으면 마지막 답 [다시 받기](LEADER-641·642)가 된다: def regen(self, engine, sid, plan) -> str — 다음 턴을 어디서 이을지 맞추고
     #   새 대화에 붙일 앞 대화 맥락(없으면 "")을 돌려준다. 흐름·화면은 엔진 공용(`Engine.regenerate`, `regen.plan`). 없으면(bash) 아이콘이 없다.
     #   regen_fork = True면 앞 답 uuid에서 갈라 낸다(claude) — uuid 없는 옛 기록은 막는다.
@@ -53,12 +54,21 @@ def _registry() -> dict[str, Backend]:
 BACKENDS: dict[str, Backend] = _registry()
 
 
+def learned(engine: "Engine", s: dict) -> dict:
+    """세션 요약 칸 model_used·effort_used: 마지막 턴이 실제로 쓴 모델(turn_start·model 이벤트)과 노력(effort 이벤트).
+    그 뒤 모델·노력을 바꿨으면 None(다음 턴부터라 아직 모름, LEADER-702·705·708)."""
+    d = engine.store.last_model(s["id"]) or {}
+    e = (engine.store.last_event(s["id"], "effort") or {}).get("data") or {}
+    return {"model_used": d.get("model") if d.get("asked", s["model"] or "") == (s["model"] or "") else None,
+            "effort_used": e.get("level") if e.get("asked") == (s["effort"] or "")
+            and e.get("model", s["model"] or "") == (s["model"] or "") else None}  # 모델마다 기본 노력이 다르다(Codex)
+
+
 def view(b: Backend, engine: "Engine | None" = None) -> dict:
     out = {"name": b.name, "label": b.label, "pick": b.pick, "agent": b.agent, "options": list(b.options)}
     if engine is not None and hasattr(b, "model_list"):
         out["models"] = b.model_list(engine)
-    if engine is not None and hasattr(b, "default_model"):  # 화면이 "기본 · Opus 5.5"로 풀어 보인다(LEADER-702)
-        out["default_model"] = b.default_model(engine)
-    if engine is not None and hasattr(b, "default_effort"):  # "기본 · high"(LEADER-705)
-        out["default_effort"] = b.default_effort(engine)
+    for k in ("default_model", "default_effort"):  # 화면이 "기본 · Opus 5.5 · 중간"으로 풀어 보인다(LEADER-702·705·708)
+        if engine is not None and callable(getattr(b, k, None)):
+            out[k] = getattr(b, k)(engine)
     return out

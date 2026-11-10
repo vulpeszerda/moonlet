@@ -1066,13 +1066,37 @@ def test_default_effort_learned_from_hook(eng, repo):
     assert eng.session(sid)["session"]["effort_used"] is None and claude_row()["default_effort"] is None  # 쓰기 도구가 없으면 아직 모름
     eng.post(f"/v1/sessions/{sid}/messages", {"text": "#write 하나"})
     eng.wait_idle(sid)
-    assert [e["data"] for e in eng.events(sid) if e["kind"] == "effort"] == [{"level": "fake-effort", "asked": ""}]
+    assert [e["data"] for e in eng.events(sid) if e["kind"] == "effort"] == [{"level": "fake-effort", "asked": "", "model": ""}]
     assert eng.session(sid)["session"]["effort_used"] == "fake-effort" and claude_row()["default_effort"] == "fake-effort"
     eng.http.patch(f"/v1/sessions/{sid}", json={"effort": "high"})
     assert eng.session(sid)["session"]["effort_used"] is None  # 바꾼 뒤 아직 안 돌아 모른다
     eng.post(f"/v1/sessions/{sid}/messages", {"text": "#write 둘"})
     eng.wait_idle(sid)
     assert eng.session(sid)["session"]["effort_used"] == "high" and claude_row()["default_effort"] == "fake-effort"  # high 턴은 기본이 아니다
+
+
+def test_default_effort_learned_from_stop_hook_without_tools(eng, repo):
+    """도구를 안 쓴 턴도 턴 끝 Stop 훅으로 실제 effort를 배운다(LEADER-708 — 쓰기 도구 훅만으로는 집주인 화면이 '기본'에 머물렀다).
+    Stop 훅은 아무것도 찍지 않는다(찍으면 claude가 멈춤을 막는 지시로 읽을 수 있다). 모델을 바꾸면 그 모델 몫은 따로다."""
+    claude_row = lambda: next(b for b in eng.get("/v1/backends") if b["name"] == "claude")  # noqa: E731
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#stop 도구 없음"})["session"]["id"]
+    eng.wait_idle(sid)
+    texts = [e["data"]["text"] for e in eng.events(sid) if e["kind"] == "text"]
+    assert not any("Stop 훅이" in t for t in texts)
+    assert [e["data"] for e in eng.events(sid) if e["kind"] == "effort"] == [{"level": "fake-effort", "asked": "", "model": ""}]
+    assert eng.session(sid)["session"]["effort_used"] == "fake-effort" and claude_row()["default_effort"] == "fake-effort"
+    eng.http.patch(f"/v1/sessions/{sid}", json={"model": "haiku"})
+    assert eng.session(sid)["session"]["effort_used"] is None  # 모델을 바꾸면 그 모델의 기본 노력은 아직 모른다
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#stop 둘"})
+    eng.wait_idle(sid)
+    assert eng.session(sid)["session"]["effort_used"] == "fake-effort"
+    assert [e["data"]["model"] for e in eng.events(sid) if e["kind"] == "effort"] == ["", "haiku"]
+    # 끝난 턴에 늦게 닿아도 그 턴 몫으로 한 번만
+    last = [e for e in eng.events(sid) if e["kind"] == "effort"][-1]
+    r = eng.http.post("/v1/hook/stop", json={"session": sid, "turn": last["turn"], "effort": "fake-effort"},
+                      headers={"Authorization": f"Bearer {HOOK}"})
+    assert r.status_code == 200
+    assert len([e for e in eng.events(sid) if e["kind"] == "effort"]) == 2
 
 
 def test_secret_path_denied_by_hook(eng, repo):

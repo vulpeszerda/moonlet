@@ -133,6 +133,11 @@ class OpenCodeBackend(GrokBackend):
         cost, tokens = engine.store.session_usage(s["id"])
         return {"cost_usd": cost, "tokens": tokens, "model_name": short_name(self.model(engine, s))}
 
+    default_model = default_effort = None  # 모델은 엔진이 늘 골라 넘긴다(OpenRouter 기본 모델) — 배울 '기본'이 없다
+
+    def resolved(self, engine, cli_id: str | None, state: dict) -> dict:
+        return {}
+
     def rules(self, engine) -> str:
         from .. import worker
         return "\n\n".join(x for x in (worker.base_context(engine.cfg.worker), OPENCODE_NOTE) if x)

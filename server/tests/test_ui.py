@@ -332,7 +332,7 @@ def test_schedule_edit_picks_agent_and_folds_chips(client):
             "backend": "codex", "model": "opus", "effort": "high"}
     eff = action(client, owner, "admin.cc/schedule/edit", "preview", params={"r": "1"}, args={"agent": "1"}, form=form).json()["effects"]
     rows = _sheet_rows(rendered(eff))
-    assert rows["시각"]["headline"] == "오후 6:30" and rows["모델 · 노력"]["headline"] == "기본 모델"  # 에이전트를 바꿔 opus·high를 비움
+    assert rows["시각"]["headline"] == "오후 6:30" and rows["모델 · 노력"]["headline"] == "기본 · GPT-6.1-Sol · 낮음"  # 에이전트를 바꿔 opus·high를 비움 — 기본이 풀린 실제 값(LEADER-708)
     models = next(n for n in walk(rows["모델 · 노력"]["action"]["body"]) if n.get("id") == "model")
     assert [o["value"] for o in models["options"]] == ["", "gpt-6.1-sol", "gpt-6-luna"]
     # OpenCode는 모델 id 글 칸, grok은 고를 것이 없다

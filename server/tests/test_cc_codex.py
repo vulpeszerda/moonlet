@@ -234,6 +234,26 @@ def test_options_and_backend_row(ceng, crepo, tmp_path):
     assert next(x for x in ceng.get("/v1/backends") if x["name"] == "codex")["models"] == []
 
 
+def test_default_model_effort_learned_from_rollout(ceng, crepo, tmp_path, monkeypatch):
+    """'기본'이 풀린 실제 모델·노력(LEADER-708): 턴 끝에 Codex 대화 기록의 turn_context에서 읽는다.
+    노력을 안 주면 기록에는 null이라 그 모델의 목록 기본 노력(default_reasoning_level). 고른 턴은 '기본'으로 배우지 않는다."""
+    row = lambda: next(x for x in ceng.get("/v1/backends") if x["name"] == "codex")  # noqa: E731
+    assert row()["default_model"] is None and row()["default_effort"] is None  # 아직 안 돌아 모른다(앱에 박지 않는다)
+    monkeypatch.setenv("MOONLET_FAKE_CODEX_SESSIONS", str(ceng.engine.cfg.codex_models.parent / "sessions"))
+    sid = new(ceng, crepo, "처음")
+    got = [(e["kind"], e["data"]) for e in ceng.events(sid) if e["kind"] in ("model", "effort")]
+    assert got == [("model", {"model": "gpt-6.1-sol", "asked": ""}), ("effort", {"level": "low", "asked": "", "model": ""})]
+    s = ceng.session(sid)["session"]
+    assert (s["model_used"], s["effort_used"]) == ("gpt-6.1-sol", "low")
+    assert (row()["default_model"], row()["default_effort"]) == ("gpt-6.1-sol", "low")
+    ceng.http.patch(f"/v1/sessions/{sid}", json={"model": "gpt-6-luna", "effort": "max"}).raise_for_status()
+    assert ceng.session(sid)["session"]["model_used"] is None  # 바꾼 뒤 아직 안 돌아 모른다
+    send(ceng, sid, "다음")
+    s = ceng.session(sid)["session"]
+    assert (s["model_used"], s["effort_used"]) == ("gpt-6-luna", "max")
+    assert (row()["default_model"], row()["default_effort"]) == ("gpt-6.1-sol", "low")  # 고른 턴은 기본이 아니다
+
+
 def test_schedule_from_codex_session_opens_codex(ceng, crepo, tmp_path, monkeypatch):
     """#464: Codex 세션에서 만든 예약은 Codex 세션으로 연다(전에는 늘 Claude라 Codex 모델 이름이 Claude 세션에 들어갔다).
     앱에서 만든 예약(만든 세션 없음)은 전처럼 Claude로."""

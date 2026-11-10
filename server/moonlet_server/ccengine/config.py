@@ -62,6 +62,7 @@ class EngineConfig:
     tmux_server: str = ""  # 비우면 tmux_socket(운영 data_dir이면 moonlet-cc)
     # grok 세션(AR-34 4.3). 같은 까닭으로 절대 경로. 로그인은 이 맥 사용자 ~/.grok(이크란과 같이 씀).
     grok_bin: str = str(HOME / ".local/bin/grok")
+    grok_sessions: Path = HOME / ".grok/sessions"  # 대화마다 grok이 쓰는 기록(summary.json의 실제 모델·노력, LEADER-708)
     # Codex 세션(DV-471). npm 전역 설치본은 `#!/usr/bin/env node` 스크립트라 node도 절대 경로로. 로그인은 ~/.codex.
     codex_bin: str = "/opt/homebrew/bin/node /opt/homebrew/bin/codex"
     # Codex CLI가 받아 둔 모델 목록(모델마다 고를 수 있는 노력 단계) — 그리핀 모델 칩이 읽는다(DV-608). 없으면 기본 모델만
@@ -94,6 +95,7 @@ class EngineConfig:
         c.tmux_bin = os.environ.get("MOONLET_CC_TMUX_BIN") or c.tmux_bin
         c.tmux_server = os.environ.get("MOONLET_CC_TMUX_SERVER") or c.tmux_server
         c.grok_bin = os.environ.get("MOONLET_CC_GROK_BIN") or c.grok_bin
+        c.grok_sessions = _path("MOONLET_CC_GROK_SESSIONS", c.grok_sessions)
         c.codex_bin = os.environ.get("MOONLET_CC_CODEX_BIN") or c.codex_bin
         c.codex_models = _path("MOONLET_CC_CODEX_MODELS", c.codex_models)
         c.opencode_bin = os.environ.get("MOONLET_CC_OPENCODE_BIN") or c.opencode_bin

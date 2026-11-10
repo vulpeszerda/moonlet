@@ -56,7 +56,11 @@ def record_wire(sid: str, model: str | None, last: str) -> None:
     turns = sum(1 for ln in open(path) if '"turn.prompt"' in ln) if os.path.exists(path) else 0
     tokens = 14000 + 1000 * turns
     model = model or "kimi-code/kimi-for-coding"
+    effort = None if model == "kimi-code/kimi-k3-turbo" else "high"  # 설정에 support_efforts가 없는 모델은 노력 없음
     rows = [{"type": "turn.prompt", "agentId": "main"},
+            # 실제로 쓴 별칭·노력(2026-11-11 실측 꼴, LEADER-708)
+            {"type": "llm.request", "agentId": "main", "kind": "loop", "provider": "openai", "model": model.split("/")[-1],
+             "modelAlias": model, **({"thinkingEffort": effort} if effort else {})},
             {"type": "usage.record", "agentId": "main", "model": model, "usageScope": "turn",
              "usage": {"inputOther": 1500, "output": 20, "inputCacheRead": 12000, "inputCacheCreation": 0}},
             {"type": "token_counting.measured", "agentId": "main", "tokens": tokens - 500},
