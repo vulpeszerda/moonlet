@@ -41,7 +41,7 @@ from ..compat import (
 from .. import links as app_links
 from ..markdown import blocks, code_copy_text, inline, named_links
 from ..nodes import (
-    avatar, back, button, call, card, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_badge, icon_button,
+    FORM_WIDTH, avatar, back, button, call, card, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_badge, icon_button,
     icon_item, image, image_picker, list_group, list_item, load_more, navigate, open_menu, open_url, progress,
     reload, row, screen, search, section, sheet, status, swipe_action, text, text_field, toast,
 )
@@ -658,6 +658,7 @@ def rename_screen(ctx: UiContext) -> dict:
         button("저장", save, icon="check"),
         text("40자까지예요. 이 세션의 Claude도 일의 내용에 맞게 제목을 고칠 수 있어요.", style="body_small", color="text_muted"),
         topics=[session_topic(sid)],
+        max_width=FORM_WIDTH,
     )
 
 

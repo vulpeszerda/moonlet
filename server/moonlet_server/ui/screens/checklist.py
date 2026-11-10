@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta, timezone
 
 from ..nodes import (
-    back, button, call, card, checkbox, chips, empty_state, icon, list_group, list_item, navigate, reload, row, screen, spacer, text,
+    FORM_WIDTH, back, button, call, card, checkbox, chips, empty_state, icon, list_group, list_item, navigate, reload, row, screen, spacer, text,
     text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -124,6 +124,7 @@ def add_screen(ctx: UiContext) -> dict:
         text_field("text", label="내용", placeholder="장볼 것, 할 일…", submit=call("save")),
         text_field("memo", label="메모(선택)", multiline=True),
         button("저장", call("save"), icon="check", width="fill"),
+        max_width=FORM_WIDTH,
     )
 
 
@@ -164,6 +165,7 @@ def item(ctx: UiContext) -> dict:
             width="fill",
         ),
         topics=[f"checklist:{record.id}"],
+        max_width=FORM_WIDTH,
     )
 
 

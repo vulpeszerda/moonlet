@@ -6,7 +6,7 @@
 #     <화면>     앱 안 링크 moonlet://<화면>, 예: griffin/3 · tf/moonlet.LEADER-646 · admin.cc/repo?r=1(docs/design-system.md "앱 안 링크 주소")
 #     @<누를 것> 화면을 연 뒤 차례로 누를 글자 또는 접근성 설명(예: @찾기 — 세션 목록 거르기 칸 펼치기)
 #                !back = 시스템 뒤로 · !shot:<꼬리> = 그 자리에서 <이름>-<꼬리>.png로 찍기(이동 확인, LEADER-594)
-#                !up = 손가락으로 아래로 한 번 밀기(위쪽 옛 내용으로 스크롤 — 대화 이어 받기 확인, AR-41)
+#                !up = 손가락으로 아래로 한 번 밀기(위쪽 옛 내용으로 스크롤 — 대화 이어 받기 확인, AR-41) · !down = 그 반대(아래 내용으로)
 #                !type:<글> = 포커스된 칸에 치기 · !copyall = 칸 글 전체 복사 · !clear = 칸 비우기 · !wait:<n> = n초 기다리기
 #                !rec:<n> = 그 자리부터 n초 화면 녹화 → <이름>.mp4(애니메이션 확인, LEADER-681)
 #                !hold:<n> = 첫 입력칸 줄의 화면 폭 n% 자리를 길게 누르기(붙여넣기 메뉴, DV-614)
@@ -160,6 +160,7 @@ for spec in "$@"; do
             case "$t" in
                 '!back') a shell input keyevent KEYCODE_BACK; sleep 2 ;;
                 '!up') a shell input swipe 540 800 540 2000 250; sleep 2 ;;  # 손가락을 아래로 = 위의 옛 내용으로(AR-41 이어 받기 확인)
+                '!down') a shell input swipe 540 2000 540 800 250; sleep 2 ;;  # 손가락을 위로 = 아래 내용으로(긴 폼 아래 칩 누르기, LEADER-701)
                 '!shot:'*) a exec-out screencap -p > "$OUT/$name-${t#!shot:}.png"; echo "$OUT/$name-${t#!shot:}.png" ;;
                 '!type:'*) a shell input text "${t#!type:}"; sleep 1 ;;  # 포커스된 칸에 글 치기(ASCII)
                 '!wait:'*) sleep "${t#!wait:}" ;;  # n초 기다리기(답이 흘러 들어오는 중을 찍기, LEADER-643)

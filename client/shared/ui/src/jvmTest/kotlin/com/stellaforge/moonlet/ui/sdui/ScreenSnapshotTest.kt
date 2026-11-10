@@ -87,8 +87,8 @@ class ScreenSnapshotTest {
             if (screen.composer != null) File(out, "$name.dark.tall.png").writeBytes(png(draw(screen, TALL_HEIGHT, ThemeMode.DARK)))
             // 서버 응답 전 뼈대(AR-15): 이 화면을 한 번 받은 뒤 저장되는 모양 그대로.
             File(out, "$name.skeleton.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, skeleton = skeletonOf(screen))))
-            // 예약 작업 화면은 데스크톱 폭으로도(LEADER-701 — 폰·데스크톱 둘 다 보고 고친다): <이름>.desktop.png
-            if (name.startsWith("admin-cc-schedule")) File(out, "$name.desktop.png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, widthDp = DESKTOP_WIDTH)))
+            // 예약 작업 화면·폭을 준 폼 화면(max_width, 렌더러 26)은 데스크톱 폭으로도(LEADER-701 — 폰·데스크톱 둘 다 보고 고친다): <이름>.desktop.png
+            if (name.startsWith("admin-cc-schedule") || screen.maxWidth != null) File(out, "$name.desktop.png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, widthDp = DESKTOP_WIDTH)))
             drawGriffin(out, name, screen, element)
             drawSearch(out, name, screen, element)
         }

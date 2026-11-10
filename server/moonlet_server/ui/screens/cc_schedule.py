@@ -17,7 +17,7 @@ from datetime import datetime
 
 from ...cc import TOPIC, EngineError, EngineOff
 from ..nodes import (
-    back, button, call, card, chips, column, empty_state, icon, icon_button, list_group, list_item, navigate, row, screen, section, sheet,
+    FORM_WIDTH, back, button, call, card, chips, column, empty_state, icon, icon_button, list_group, list_item, navigate, row, screen, section, sheet,
     status, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -207,6 +207,7 @@ def schedule_detail(ctx: UiContext) -> dict:
         actions=[icon_button("edit", edit, description="고치기")] if edit else [],
         subtitle=sc.get("repo_name") or None,
         topics=[TOPIC],
+        max_width=FORM_WIDTH,
     )
 
 
@@ -432,6 +433,7 @@ def edit_screen(ctx: UiContext) -> dict:
         actions=[icon_button("check", save_, description="저장" if sc else "예약 만들기")],
         subtitle=(sc and sc.get("repo_name")) or (repo and ctx.params.get("r") and repo["name"]) or None,
         topics=[FORM_TOPIC],
+        max_width=FORM_WIDTH,
     )
 
 
