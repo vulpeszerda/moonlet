@@ -54,17 +54,16 @@ class TwoPaneClickTest {
             colors(MoonletTheme.colors)
             val listScope = RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = { run.commands += it }, onEdit = { _, _ -> })
             val detailScope = RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = {}, onEdit = { _, _ -> })
-            ListDetailPanes(
-                list = {
+            PaneStrip(listOf(list, detail)) { screen, role ->
+                if (role == PaneRole.Left) {
                     CompositionLocalProvider(LocalOpenedLink provides ("admin.cc/session" to mapOf("s" to "2"))) {
                         ServerScreenContent(list, list.title, listScope, LazyListState(), loading = false, error = null, onBack = null)
                     }
-                },
-                detail = {
-                    ServerScreenContent(detail, detail.title, detailScope, LazyListState(), loading = false, error = null, onBack = null,
+                } else {
+                    ServerScreenContent(screen, screen.title, detailScope, LazyListState(), loading = false, error = null, onBack = null,
                         onClose = { run.closed++ })
-                },
-            )
+                }
+            }
         }
     }
 
@@ -110,8 +109,8 @@ class TwoPaneClickTest {
     }
 
     /**
-     * 왼쪽 칸 접기(LEADER-691 → LEADER-692): 오른쪽 칸 머리 줄 맨 왼쪽 아이콘을 누르면 왼쪽 칸이 남김없이 사라지고(세로 띠 없음)
-     * 오른쪽 칸이 본문 칸을 다 쓴다. 같은 자리의 아이콘을 다시 누르면 펼쳐진다.
+     * 왼쪽 칸 접기(LEADER-691 → LEADER-692 → LEADER-696): 오른쪽 칸 머리 줄 맨 왼쪽 접기 아이콘을 누르면 왼쪽 칸이 남김없이 사라지고(세로 띠 없음)
+     * 오른쪽 칸이 본문 칸을 다 쓴다. 같은 자리에 나온 ←(숨은 왼쪽 칸 보이기)를 누르면 다시 펼쳐진다.
      */
     @Test
     fun toggleHidesLeftPaneWithoutStripAndExpandsAgain() {
@@ -121,16 +120,18 @@ class TwoPaneClickTest {
             MoonletTheme {
                 val listScope = RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = {}, onEdit = { _, _ -> })
                 val detailScope = RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = {}, onEdit = { _, _ -> })
-                ListDetailPanes(
-                    list = { ServerScreenContent(list, list.title, listScope, LazyListState(), loading = false, error = null, onBack = null) },
-                    detail = {
+                PaneStrip(listOf(list, detail), folded = collapsed) { screen, role ->
+                    if (screen === list) {
+                        ServerScreenContent(list, list.title, listScope, LazyListState(), loading = false, error = null, onBack = null)
+                    } else {
+                        val header = paneHeader(role, 1)
                         Box(Modifier.onGloballyPositioned { detailLeft = it.positionInRoot().x }) {
-                            ServerScreenContent(detail, detail.title, detailScope, LazyListState(), loading = false, error = null, onBack = null,
-                                onClose = {}, pane = PaneToggle(collapsed) { collapsed = !collapsed })
+                            ServerScreenContent(detail, detail.title, detailScope, LazyListState(), loading = false, error = null,
+                                onBack = if (header.back == PaneBack.Unfold) ({ collapsed = false }) else null,
+                                onClose = {}, onFold = if (header.fold) ({ collapsed = true }) else null)
                         }
-                    },
-                    folded = collapsed,
-                )
+                    }
+                }
             }
         }
         var t = 1_000L
@@ -175,17 +176,15 @@ class TwoPaneClickTest {
         val scene = ImageComposeScene(W, H, Density(1f)) {
             MoonletTheme {
                 val scope = RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = {}, onEdit = { _, _ -> })
-                ListDetailPanes(
-                    list = { ServerScreenContent(list, list.title, scope, LazyListState(), loading = false, error = null, onBack = null) },
-                    detail = {
+                PaneStrip(listOf(list, detail), listWidth = width, onResize = { width = it }, onResizeDone = { done++ }) { screen, _ ->
+                    if (screen === list) {
+                        ServerScreenContent(list, list.title, scope, LazyListState(), loading = false, error = null, onBack = null)
+                    } else {
                         Box(Modifier.onGloballyPositioned { detailLeft = it.positionInRoot().x }) {
                             ServerScreenContent(detail, detail.title, scope, LazyListState(), loading = false, error = null, onBack = null)
                         }
-                    },
-                    listWidth = width,
-                    onResize = { width = it },
-                    onResizeDone = { done++ },
-                )
+                    }
+                }
             }
         }
         var t = 1_000L
