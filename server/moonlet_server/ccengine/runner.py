@@ -1222,7 +1222,7 @@ class Engine:
         return {"ok": True, "to": "집주인 안드로이드 기기", "opens": f"이 세션(#{sid})"}
 
     def schedule_op(self, sid: int, turn_id: int, op: str, body: dict) -> dict:
-        """moonlet-schedule: add·list·remove. 예약은 부른 세션의 레포에 묶이고, 그 세션의 model·effort를 이어받는다."""
+        """moonlet-schedule: add·list·remove. 예약은 부른 세션의 레포에 묶이고, 그 세션의 backend·model·effort를 이어받는다(#464)."""
         turn = self._live_turn(sid, turn_id)
         s = self._session(sid)
         if op == "list":
@@ -1239,7 +1239,8 @@ class Engine:
                 expr = "" if once else cron.parse(str(body.get("cron") or "")).raw
             except cron.CronError as e:
                 raise EngineError("bad_cron", str(e), 400) from None
-            sc = _schedule_view(self.store.add_schedule(s["repo_id"], name, expr, prompt, s["model"], s["effort"], sid, once_at))
+            sc = _schedule_view(self.store.add_schedule(s["repo_id"], name, expr, prompt, s["model"], s["effort"], sid, once_at,
+                                                        s["backend"]))
             self.emit(sid, turn.id, "notice", {"text": f"예약 #{sc['id']} 등록: {name} · {sc['when']} · 다음 {sc['next_run'] or '없음'}"})
             return {"ok": True, "schedule": sc}
         if op == "remove":
@@ -1305,7 +1306,8 @@ class Engine:
         return opened
 
     def _open_scheduled(self, sc: dict, manual: bool) -> int:
-        sid = self.create_session(sc["repo_id"], sc["prompt"], sc["model"], sc["effort"], f"⏰ {sc['name']}")["id"]
+        sid = self.create_session(sc["repo_id"], sc["prompt"], sc["model"], sc["effort"], f"⏰ {sc['name']}",
+                                  backend=sc["backend"])["id"]
         self.store.add_schedule_run(sc["id"], sid, manual)
         return sid
 

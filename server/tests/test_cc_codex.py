@@ -234,6 +234,31 @@ def test_options_and_backend_row(ceng, crepo, tmp_path):
     assert next(x for x in ceng.get("/v1/backends") if x["name"] == "codex")["models"] == []
 
 
+def test_schedule_from_codex_session_opens_codex(ceng, crepo, tmp_path, monkeypatch):
+    """#464: Codex 세션에서 만든 예약은 Codex 세션으로 연다(전에는 늘 Claude라 Codex 모델 이름이 Claude 세션에 들어갔다).
+    앱에서 만든 예약(만든 세션 없음)은 전처럼 Claude로."""
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+
+    from test_ccengine import _on_loop
+    sid = new(ceng, crepo, "처음", model="gpt-6-luna", effort="max")
+    eng = ceng.engine
+    monkeypatch.setattr(eng, "_live_turn", lambda s, t: SimpleNamespace(id=None))  # 가짜 codex는 스킬을 못 불러, 턴 안인 것처럼
+    sc = _on_loop(ceng, eng.schedule_op, sid, 0, "add", {"name": "점검", "after": "1분", "prompt": "예약 점검"})["schedule"]
+    app = ceng.post("/v1/schedules", {"repo_id": crepo["id"], "name": "앱", "cron": "0 9 1 1 *", "prompt": "#text 앱"})
+    opened = _on_loop(ceng, eng.run_due, datetime.fromtimestamp(sc["once_at"]) + timedelta(minutes=1))
+    assert len(opened) == 1
+    ceng.wait_idle(opened[0])
+    s = ceng.session(opened[0])["session"]
+    assert (s["backend"], s["model"], s["effort"], s["title"]) == ("codex", "gpt-6-luna", "max", "⏰ 점검")
+    assert 'model="gpt-6-luna"' in calls(tmp_path)[-1]["argv"]
+    now = ceng.post(f"/v1/schedules/{app['id']}/run")["session"]
+    ceng.wait_idle(now["id"])
+    assert now["backend"] == "claude"
+    ceng.http.delete(f"/v1/schedules/{sc['id']}").raise_for_status()
+    assert eng.store._q("SELECT COUNT(*) FROM cc_schedule_backends").fetchone()[0] == 0
+
+
 def test_regenerate_starts_fresh_thread_with_earlier_talk(ceng, crepo, tmp_path):
     """[다시 받기](LEADER-642): `codex exec resume`은 thread id로만 잇고 그 답 시점에서 잇기가 없다 —
     새 thread로, 다시 보낼 질문 앞까지의 대화를 맥락으로 붙여 같은 질문을 보낸다. 다음 턴은 새 thread를 잇는다."""
