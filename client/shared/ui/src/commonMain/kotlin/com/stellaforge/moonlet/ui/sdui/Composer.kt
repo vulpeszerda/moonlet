@@ -78,6 +78,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -630,11 +631,15 @@ private fun ToolNode(node: JsonObject, scope: RenderScope, bg: Color, modifier: 
     } else UiNode(node, scope, modifier)
 }
 
-/** 아랫줄 회색 알약 칩(40dp) — 모델·노력, 브랜치.누르면 그 칩의 명령(바텀시트 등). 폭이 모자라면 글이 말줄임. */
+/**
+ * 아랫줄 회색 알약 칩(40dp) — 모델·노력, 브랜치.누르면 그 칩의 명령(바텀시트 등). 폭이 모자라면 글이 말줄임.
+ * 칩은 포커스를 받지 않는다 — 마우스로 누르면 clickable이 누르는 순간 포커스를 가져가, 입력 칸이 포커스를 잃고 카드가 접히며
+ * 칩이 사라져 뗌이 칩에 닿지 않았다(시트가 안 열리고 입력창만 줄어듦, LEADER-697).
+ */
 @Composable
 private fun ToolChip(label: String, bg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = CircleShape, color = bg, contentColor = MoonletTheme.colors.text,
-        modifier = modifier.heightIn(min = 40.dp).testTag("composer-tool")) {
+        modifier = modifier.heightIn(min = 40.dp).focusProperties { canFocus = false }.testTag("composer-tool")) {
         Box(Modifier.padding(horizontal = Space.LG), contentAlignment = Alignment.Center) {
             Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
