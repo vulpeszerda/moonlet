@@ -20,6 +20,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -168,6 +169,40 @@ class CardComposerTest {
             expand()
             tap(chipX, buttonY)
             assertEquals(listOf("sheet"), sent)
+        }
+    }
+
+    /** 누르고 [hold]ms 동안 화면을 그린 뒤 뗀다 — 사람 손처럼 누름과 뗌 사이에 프레임이 지나간다. */
+    private fun Run.slowTap(x: Float, y: Float, type: PointerType = PointerType.Mouse, hold: Int = 300) {
+        val at = Offset(x, y)
+        var t = 1_000_000_000L
+        scene.sendPointerEvent(PointerEventType.Move, at, type = type)
+        scene.sendPointerEvent(PointerEventType.Press, at, type = type)
+        repeat(hold / 16) { scene.render(t); t += 16_000_000L }
+        scene.sendPointerEvent(PointerEventType.Release, at, type = type)
+        repeat(30) { scene.render(t); t += 16_000_000L }
+    }
+
+    @Test
+    fun modelChipOpensSheetWhileFieldIsFocused() {
+        // LEADER-697: 입력 칸에 포커스가 있을 때 마우스로 칩을 누르면 칩이 포커스를 가져가 카드가 접히고(칩이 사라짐) 뗌이 빗나갔다.
+        // 칩은 포커스를 받지 않아 카드가 펼친 채로 남고, 뗄 때 시트 명령이 간다. 손가락(터치)도 같다.
+        for (type in listOf(PointerType.Mouse, PointerType.Touch)) {
+            run(session(stop = false), mapOf("msg" to JsonPrimitive(""))) {
+                expand()
+                slowTap(chipX, buttonY, type)
+                assertEquals(listOf("sheet"), sent, "$type")
+            }
+        }
+    }
+
+    @Test
+    fun sendButtonWorksOnSlowPressWhileFocused() {
+        // 같은 입력창의 보내기도 느리게 눌러 본다 — [+]·보내기는 카드가 접혀도 화면에서 제자리라 뗌이 닿는다
+        run(session(stop = false), mapOf("msg" to JsonPrimitive("안녕"))) {
+            expand()
+            slowTap(rightX, buttonY)
+            assertEquals(listOf("send"), sent)
         }
     }
 
