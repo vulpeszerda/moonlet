@@ -21,6 +21,7 @@ from moonlet_server.release_queue import Change, Queue, ReleaseQueue
 from moonlet_server.releases import ReleaseStore
 from moonlet_server.ui.compat import downgrade
 from moonlet_server.ui.registry import SCREENS
+from moonlet_server.ui.screens import cc as cc_screen
 
 from cc_fixtures import FakeEngine
 from studio_fixtures import make_character_set, make_set, make_shorts_set, make_video_set
@@ -403,6 +404,8 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         params = {k: item if v == ITEM else studio_ids.get(v, v) for k, v in params.items()}
         user = family if name.endswith(".family") else owner
         client.app.state.cc.off = name in ENGINE_OFF
+        if route == "admin.cc/new" and "b" in params:  # 링크의 b는 첫 열 때만 — 앞 장면이 남긴 그 레포 초안을 지워야 그 에이전트로 그려진다
+            cc_screen._DRAFTS.clear()
         out.append((name, _post(client, user | DEVICE.get(name, {}), route, params, ui)))
         if natives is not None and route == "admin.cc/session":
             natives[name] = client.get(f"/api/cc/sessions/{params['s']}", headers=owner).json()
