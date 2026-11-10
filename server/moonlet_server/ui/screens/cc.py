@@ -2335,6 +2335,9 @@ def session_screen(ctx: UiContext) -> dict:
         # 되는지(답이 있나, 갈라 낼 자리가 기록돼 있나)는 엔진이 센다
         can_regen = claude_s and s.get("regen") and not closed and not offline and not stoppable and not live
         history = chat(events, link, url, tf=tf_info, regen=can_regen and call("regen") or None)
+        # 렌더러 23: 마지막 내 말 줄의 key — 보낸 뒤 앱이 그 줄을 맨 위에 붙이고 답을 아래로 채운다(Claude 앱, LEADER-643). 옛 앱은 무시
+        if last_user := next((e for e in reversed(events) if e.get("kind") == "user"), None):
+            extra["pin"] = f"ev:{last_user.get('seq')}"
         # OpenRouter 모델 이름은 입력창 칩에 있으니 부제는 비용까지 잘리지 않게 상태 · 세션 비용만
         extra["subtitle"] = " · ".join(x for x in (label, chat_usage(s) if chat_s else place) if x)
         # 대화 밖 줄도 자리 이름 key(AR-41) — 지금 턴 줄은 순서 번호, 질문 카드는 질문 id

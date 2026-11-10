@@ -18,6 +18,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
@@ -755,6 +757,8 @@ internal fun ServerScreenContent(
             val barInset = LocalBottomBarInset.current
             val stick = if (screen.stickBottom) rememberStickBottom(listState, screen.startTop) else null
             val jumpScope = rememberCoroutineScope()
+            // 보낸 뒤 서버가 새 pin을 주면 그 줄을 맨 위에 붙인다(렌더러 23, LEADER-643)
+            if (stick != null) LaunchedEffect(stick, screen.pin) { stick.onPin(screen.pin, keys.indexOf(screen.pin)) }
             // 맨 아래 입력창은 대화 위에 떠 있다(LEADER-523): 대화는 입력창 뒤까지 이어지고, 목록 끝·"맨 아래로"는 입력창 높이만큼 올린다.
             var composerHeight by remember { mutableStateOf(0.dp) }
             val focus = LocalFocusManager.current
@@ -783,9 +787,14 @@ internal fun ServerScreenContent(
                                 CompositionLocalProvider(LocalSearchFilter provides filter, LocalLoadMore provides loadMore) { BodyItem(node, scope) }
                             }
                         }
+                        // 붙인 내 말이 답이 짧아도 맨 위에 머물게 목록 끝을 채우는 빈 칸
+                        if (stick?.pinned != null) item(key = FILLER_KEY) {
+                            Spacer(Modifier.height(with(LocalDensity.current) { stick.filler.toDp() }))
+                        }
                     }
                     // 위로 올려 읽는 동안만 "맨 아래로"(DV-431). 따라가는 동안은 새 답이 와도 알아서 내려간다. 입력창 바로 위에 뜬다.
-                    if (stick != null && !stick.follow && listState.canScrollForward) {
+                    // 내 말을 붙여 둔 동안도 아래에 답이 더 있으면 뜬다.
+                    if (stick != null && (!stick.follow || stick.pinned != null) && listState.canScrollForward) {
                         JumpToBottom(
                             onClick = { jumpScope.launch { stick.jump() } },
                             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + Space.SM),
@@ -840,9 +849,12 @@ internal fun ServerScreenContent(
                             .padding(bottom = composerBottom(barInset)),
                     ) {
                         screen.dock?.let { DockBubble(it, scope) }
-                        // 맨 위부터 여는 화면(start_top)은 글을 보내면 맨 아래로 내려가 방금 단 글까지 따라간다(LEADER-596)
-                        ScreenComposer(it, scope,
-                            onSend = { if (screen.startTop) stick?.let { s -> jumpScope.launch { s.jump() } } })
+                        // 맨 위부터 여는 화면(start_top)은 글을 보내면 맨 아래로 내려가 방금 단 글까지 따라간다(LEADER-596).
+                        // pin을 주는 화면(그리핀)은 보낸 뒤 오는 새 pin 줄을 맨 위에 붙인다(LEADER-643).
+                        ScreenComposer(it, scope, onSend = {
+                            stick?.arm(screen.pin)
+                            if (screen.startTop) stick?.let { s -> jumpScope.launch { s.jump() } }
+                        })
                     }
                 }
             }

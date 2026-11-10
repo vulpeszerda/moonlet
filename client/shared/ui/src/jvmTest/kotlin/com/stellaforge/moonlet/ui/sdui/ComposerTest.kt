@@ -398,6 +398,61 @@ class ComposerTest {
         }
     }
 
+    /** 줄마다 서버처럼 key `ev:<n>`를 단 대화 + pin(렌더러 23) = 마지막 내 말 줄. */
+    private fun pinned(lines: Int, pin: Int, answer: Int = 0) = session(lines = lines + answer).let { s ->
+        s.copy(body = s.body.mapIndexed { i, n -> JsonObject(n + ("key" to JsonPrimitive("ev:${i + 1}"))) }, pin = "ev:$pin")
+    }
+
+    /** 위 여백(상단 바 자리) 아래 첫 줄 — 그 위로 반쯤 비치는 앞 줄(음수 자리)은 뺀다. */
+    private fun LazyListState.top() = layoutInfo.visibleItemsInfo.first { it.offset >= 0 }.let { it.key to it.offset }
+
+    @Test
+    fun sendPinsMyMessageAtTopAndAnswerFillsBelow() {
+        // LEADER-643(Claude 앱): 보내면 내 말이 맨 위에 붙고, 답이 짧아도 그대로, 길어져도 끌려 내려가지 않는다.
+        for (before in listOf(40, 3)) { // 긴 대화 · 한 화면에 다 보이는 짧은 대화
+            var screen by mutableStateOf(pinned(before, pin = before))
+            val list = LazyListState()
+            run({ screen }, text = "질문", listState = list) {
+                assertFalse(list.canScrollForward, "처음 열면 맨 아래($before)")
+                tap(WIDTH - 44f, rowY) // 보내기
+                assertEquals(listOf("send"), sent)
+                screen = pinned(before + 1, pin = before + 1) // 서버가 방금 보낸 내 말 줄과 새 pin을 준다
+                frames(scene)
+                val mine = "ev:${before + 1}"
+                assertEquals(mine to 0, list.top(), "보낸 직후 내 말이 맨 위($before)")
+                screen = pinned(before + 1, pin = before + 1, answer = 2) // 답이 짧게 들어옴
+                frames(scene)
+                assertEquals(mine to 0, list.top(), "답이 짧아도 내 말은 맨 위($before)")
+                screen = pinned(before + 1, pin = before + 1, answer = 40) // 답이 화면보다 길어짐
+                frames(scene)
+                assertEquals(mine to 0, list.top(), "답이 길어져도 바닥으로 따라가지 않는다($before)")
+                assertTrue(list.canScrollForward, "아래 답은 사람이 내려 읽는다")
+                tap(WIDTH / 2f, (HEIGHT - BAR - 64 - 8 - 20).toFloat()) // "맨 아래로"
+                assertFalse(list.canScrollForward, "맨 아래로를 누르면 맨 아래($before)")
+                screen = pinned(before + 1, pin = before + 1, answer = 45)
+                frames(scene)
+                assertFalse(list.canScrollForward, "그다음은 다시 따라간다($before)")
+            }
+        }
+    }
+
+    @Test
+    fun pinWithoutSendingDoesNotMove() {
+        // 다른 기기에서 보낸 글처럼 내가 보내지 않았는데 pin이 바뀌면 지금처럼 따라가기만 — 위로 올려 둔 자리도 그대로.
+        var screen by mutableStateOf(pinned(40, pin = 40))
+        val list = LazyListState()
+        run({ screen }, listState = list) {
+            screen = pinned(41, pin = 41)
+            frames(scene)
+            assertFalse(list.canScrollForward, "보내지 않았으면 맨 아래를 따라간다")
+            runBlocking { list.scrollToItem(0) } // 위로 올려 둠
+            frames(scene)
+            screen = pinned(42, pin = 42)
+            frames(scene)
+            assertEquals(0, list.firstVisibleItemIndex, "위로 올려 둔 자리 그대로")
+        }
+    }
+
     @Test
     fun opensAtBottomEvenWhenListWasLaidOutFirst() {
         // DV-431 원인: 폰은 긴 대화를 맨 위에 먼저 배치한 뒤에야 따라가기 판단이 처음 돈다. 예전 판단은 그 첫 값을

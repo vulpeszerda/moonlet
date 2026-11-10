@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,6 +87,7 @@ import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -108,17 +110,75 @@ internal fun composerBottom(barInset: Dp): Dp {
     return maxOf(barInset * (1f - hidden), safeBottom)
 }
 
-/** stick_bottom 화면의 따라가기 상태. [follow]가 꺼지면(위로 올려 읽는 중) "맨 아래로" 버튼을 보인다. */
+/**
+ * stick_bottom 화면의 따라가기 상태. [follow]가 꺼지면(위로 올려 읽는 중) "맨 아래로" 버튼을 보인다.
+ *
+ * 화면 pin(렌더러 23, 그리핀 — LEADER-643, Claude 앱): 글을 보낸 뒤 서버가 새 pin(방금 보낸 내 말 줄의 key)을 주면 그 줄을
+ * 목록 맨 위에 붙이고([pinned]), 답은 그 아래로 채워진다. 붙어 있는 동안은 맨 아래로 따라가지 않는다 — 답이 길어지면 사람이 내려 읽는다.
+ * 답이 짧아도 내 말이 위에 머물게 목록 끝에 빈 칸([filler])을 둔다. "맨 아래로"·다음 글 보내기 전까지 붙어 있고, 화면을 새로 열면 없다.
+ */
 @Stable
 internal class StickBottom(private val state: LazyListState, follow: Boolean) {
     var follow by mutableStateOf(follow)
 
-    /** 맨 아래로 내리고 다시 따라간다("맨 아래로" 버튼). */
+    /** 맨 위에 붙인 줄의 key. 없으면 보통 따라가기. */
+    var pinned by mutableStateOf<String?>(null)
+        private set
+
+    /** 목록 끝 빈 칸 높이(px) — 붙인 줄부터 목록 끝까지가 보이는 칸 높이가 되게. */
+    var filler by mutableStateOf(0)
+        private set
+
+    /** 보내기를 누를 때의 pin. 서버가 이와 다른 pin을 주면 그 줄을 붙인다. 보내지 않았으면 null. */
+    private var sentAt: String? = null
+    private var armed = false
+
+    /** 보내기를 눌렀다 — 다음에 오는 새 pin을 붙인다. */
+    fun arm(pin: String?) {
+        armed = true
+        sentAt = pin
+    }
+
+    /** 화면을 다시 받을 때마다: 보낸 뒤 새 pin이 왔고 그 줄이 목록 [index]에 있으면 붙이고 그 줄까지 스크롤한다. */
+    suspend fun onPin(pin: String?, index: Int) {
+        if (!armed || pin == null || pin == sentAt || index < 0) return
+        armed = false
+        follow = false
+        pinned = pin
+        filler = state.layoutInfo.viewportSize.height // 처음엔 화면 한 장 — 그래야 그 줄을 맨 위까지 올릴 수 있다. 붙인 뒤 [fit]이 줄인다
+        snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > index + 1 } // 빈 칸 줄이 목록에 들어간 뒤
+        state.scrollToItem(index)    }
+
+    /**
+     * 빈 칸을 맞춘다: 붙인 줄 위끝 ~ 빈 칸 아래끝 = 보이는 칸 높이. 둘이 다 보일 때만 잰다.
+     * 빈 칸이 안 보여도 붙인 줄부터 보이는 끝까지가 이미 한 화면이면(답이 화면보다 김) 0.
+     * 그 밖(위로 올려 붙인 줄이 안 보임)은 그대로 둔다 — 안 보이는 줄 높이는 모른다.
+     */
+    fun fit(info: LazyListLayoutInfo) {
+        val key = pinned ?: return
+        val items = info.visibleItemsInfo
+        val pin = items.firstOrNull { it.key == key } ?: return
+        val area = info.viewportEndOffset - info.afterContentPadding // 보이는 칸 끝(목록 안쪽 여백 뺌)
+        val end = items.firstOrNull { it.key == FILLER_KEY }
+        val next = when {
+            end != null -> area - (end.offset - pin.offset)
+            items.last().let { it.offset + it.size - pin.offset } >= area -> 0
+            else -> return
+        }.coerceAtLeast(0)
+        if (next != filler) filler = next
+    }
+
+    /** 맨 아래로 내리고 다시 따라간다("맨 아래로" 버튼). 붙여 둔 줄도 놓는다. */
     suspend fun jump() {
+        pinned = null
+        filler = 0
         follow = true
         state.scrollToEnd()
     }
 }
+
+/** 목록 끝 빈 칸 줄의 key — 서버 key(AR-41)와 겹치지 않게 서버가 쓰지 않는 글자로. */
+internal const val FILLER_KEY = "#pin-filler"
 
 /**
  * 화면 칸 stick_bottom(렌더러 8): 처음 열면 맨 아래를 보이고, 새 내용이 오거나 줄 높이가 늦게 바뀌거나 보이는 칸이 줄면(키보드)
@@ -141,6 +201,8 @@ internal fun rememberStickBottom(state: LazyListState, startTop: Boolean = false
                 val moved = seen != null && seen != index to offset
                 seen = index to offset
                 when {
+                    // 내 말을 맨 위에 붙여 둔 동안은 따라가지 않는다 — 답이 아래로 채워지고, 길면 사람이 내려 읽는다(LEADER-643)
+                    stick.pinned != null -> Unit
                     // 줄을 아직 배치하기 전의 "아래 없음"은 맨 아래에 닿은 것이 아니다(start_top이 첫 프레임에 따라가기를 켜지 않게)
                     !behind -> if (laidOut) stick.follow = true
                     moved -> stick.follow = false
@@ -154,6 +216,7 @@ internal fun rememberStickBottom(state: LazyListState, startTop: Boolean = false
                 }
             }
     }
+    LaunchedEffect(stick) { snapshotFlow { state.layoutInfo }.collect { stick.fit(it) } }
     return stick
 }
 
@@ -198,7 +261,7 @@ internal fun ScreenComposer(
     enterToSend: Boolean = enterSends,
     onSend: () -> Unit = {},
 ) {
-    if (composer.str("style") == "card") return CardComposer(composer, scope, modifier, enterToSend)
+    if (composer.str("style") == "card") return CardComposer(composer, scope, modifier, enterToSend, onSend)
     val id = composer.str("id") ?: return
     val enabled = composer.bool("disabled") != true
     val value = scope.form[id]?.text.orEmpty()
@@ -283,7 +346,7 @@ private val ComposerHeight = 48.dp
  * 떠 있으니 아래 가려진 대화를 덮는 면은 그리지 않는다 — 대화는 카드 둘레로 비쳐 보인다.
  */
 @Composable
-private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Modifier, enterToSend: Boolean) {
+private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Modifier, enterToSend: Boolean, onSend: () -> Unit) {
     val id = composer.str("id") ?: return
     val enabled = composer.bool("disabled") != true
     val value = scope.form[id]?.text.orEmpty()
@@ -308,7 +371,15 @@ private fun CardComposer(composer: JsonObject, scope: RenderScope, modifier: Mod
     val empty = value.isBlank() && attached.isEmpty()
     val canSend = enabled && !empty && !busy
     val press = rememberPress(scope)
-    val send = { if (canSend) press.click(composer.commands("send")) }
+    val focusManager = LocalFocusManager.current
+    val send = {
+        if (canSend) {
+            // 폰은 보내면 키보드를 내리고 입력창이 바닥으로 접힌다(Claude 앱, LEADER-643). Enter로 보내는 기기는 이어 쓰게 둔다
+            if (!enterToSend) focusManager.clearFocus()
+            onSend()
+            press.click(composer.commands("send"))
+        }
+    }
     var plusOpen by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val field = remember { FocusRequester() }
