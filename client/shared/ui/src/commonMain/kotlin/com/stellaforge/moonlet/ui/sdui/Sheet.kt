@@ -62,9 +62,12 @@ import kotlinx.serialization.json.JsonObject
  * 바텀시트(명령 sheet, 입력창 [+]) · 접힌 한 줄(disclosure) · 움직이는 점(status style="working").
  */
 
-/** 시트 안에서 명령을 누르면 시트를 먼저 닫고 실행한다(안에서 또 sheet를 열면 그 시트로 바뀐다). */
+/**
+ * 시트 안에서 명령을 누르면 시트를 먼저 닫고 실행한다(안에서 또 sheet를 열면 그 시트로 바뀐다).
+ * 명령이 없는 누름(action 없는 칩 — 값만 고름)은 닫지 않는다: 시각 시트의 [6시]가 시트를 닫아 [확인]을 못 눌렀다(DV-757).
+ */
 internal fun RenderScope.closingWith(close: () -> Unit) = RenderScope(
-    baseUrl, form, onCommands = { close(); onCommands(it) }, onEdit = onEdit, onUnknown = onUnknown, upload = upload,
+    baseUrl, form, onCommands = { if (it.isNotEmpty()) { close(); onCommands(it) } }, onEdit = onEdit, onUnknown = onUnknown, upload = upload,
 )
 
 /**

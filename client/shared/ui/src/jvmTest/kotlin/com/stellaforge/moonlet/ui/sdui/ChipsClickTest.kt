@@ -38,10 +38,18 @@ class ChipsClickTest {
         assertEquals(null, tap(Offset(20f, 2f)))
     }
 
-    private fun tap(at: Offset): JsonElement? {
+    @Test
+    fun chipInSheetKeepsSheetOpen() {
+        // 시트 안 action 없는 칩(예약 시각 [6시])은 값만 고른다 — 시트를 닫으면 [확인]을 못 누른다(DV-757)
+        var closed = 0
+        assertEquals(JsonPrimitive("a"), tap(Offset(20f, 24f)) { closingWith { closed++ } })
+        assertEquals(0, closed)
+    }
+
+    private fun tap(at: Offset, wrap: RenderScope.() -> RenderScope = { this }): JsonElement? {
         var edited: JsonElement? = null
         val scope = RenderScope(baseUrl = "https://m.example", form = mutableStateMapOf(),
-                                onCommands = {}, onEdit = { _, v -> edited = v }, onUnknown = {})
+                                onCommands = {}, onEdit = { _, v -> edited = v }, onUnknown = {}).wrap()
         val scene = ImageComposeScene(360, 200, Density(1f)) { MoonletTheme { UiNode(chips, scope) } }
         try {
             scene.render(0)

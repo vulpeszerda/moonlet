@@ -9,6 +9,7 @@
 #                !up = 손가락으로 아래로 한 번 밀기(위쪽 옛 내용으로 스크롤 — 대화 이어 받기 확인, AR-41) · !down = 그 반대(아래 내용으로)
 #                !type:<글> = 포커스된 칸에 치기 · !copyall = 칸 글 전체 복사 · !clear = 칸 비우기 · !wait:<n> = n초 기다리기
 #                !rec:<n> = 그 자리부터 n초 화면 녹화 → <이름>.mp4(애니메이션 확인, LEADER-681)
+#                !xy:<x>:<y> = 그 좌표(1080×2400 화면 픽셀) 누르기 — 덤프에 안 잡히는 바텀시트 안 칩
 #                !hold:<n> = 첫 입력칸 줄의 화면 폭 n% 자리를 길게 누르기(붙여넣기 메뉴, DV-614)
 #     --ime      다 누른 뒤 화면의 첫 입력칸을 눌러 키보드를 열고 찍는다
 #     --dark     다크 모드로 찍는다
@@ -62,18 +63,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 화면 요소 찾기: uiautomator 덤프에서 글자·접근성 설명이 같은(또는 class가 같은) 첫 요소의 가운데 좌표
+# 화면 요소 찾기: uiautomator 덤프에서 글자·접근성 설명이 같은(또는 class가 같은) 첫 요소의 가운데 좌표.
+# 앱은 한글 낱말 줄바꿈 때문에 글 사이에 보이지 않는 U+2060을 넣는다('시⁠각') — 그 글자는 빼고 비교한다(DV-757)
 find_xy() {
     a exec-out uiautomator dump /dev/tty 2>/dev/null | python3 -c '
 import re, sys, xml.etree.ElementTree as ET
 want = sys.argv[1]
 raw = sys.stdin.read()
 raw = raw[raw.find("<?xml"):raw.rfind(">") + 1]
-for n in ET.fromstring(raw).iter("node"):
-    if want in (n.get("text"), n.get("content-desc"), n.get("class")):
-        x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
-        print((x1 + x2) // 2, (y1 + y2) // 2)
-        break
+plain = lambda s: (s or "").replace("⁠", "")
+hit = next((n for n in ET.fromstring(raw).iter("node")
+            if want in (plain(n.get("text")), plain(n.get("content-desc")), n.get("class"))), None)
+if hit is not None:
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", hit.get("bounds")))
+    print((x1 + x2) // 2, (y1 + y2) // 2)
 ' "$1"
 }
 wait_xy() {  # 나타날 때까지 최대 $2초
@@ -85,6 +88,7 @@ wait_xy() {  # 나타날 때까지 최대 $2초
     done
     echo "화면에서 '$1'을(를) 못 찾음" >&2
     a exec-out screencap -p > "$OUT/_not-found.png" || true
+    a exec-out uiautomator dump /dev/tty > "$OUT/_not-found.xml" 2>/dev/null || true  # 화면 요소 글을 보고 누를 글자를 고친다
     return 1
 }
 tap() { local xy; xy="$(wait_xy "$1" "${2:-30}")"; a shell input tap $xy; }
@@ -161,6 +165,7 @@ for spec in "$@"; do
                 '!back') a shell input keyevent KEYCODE_BACK; sleep 2 ;;
                 '!up') a shell input swipe 540 800 540 2000 250; sleep 2 ;;  # 손가락을 아래로 = 위의 옛 내용으로(AR-41 이어 받기 확인)
                 '!down') a shell input swipe 540 2000 540 800 250; sleep 2 ;;  # 손가락을 위로 = 아래 내용으로(긴 폼 아래 칩 누르기, LEADER-701)
+                '!xy:'*) t="${t#!xy:}"; a shell input tap "${t%%:*}" "${t#*:}"; sleep 2 ;;  # 좌표 누르기 — 바텀시트는 따로 뜬 창이라 uiautomator 덤프에 안 잡힌다(DV-757)
                 '!shot:'*) a exec-out screencap -p > "$OUT/$name-${t#!shot:}.png"; echo "$OUT/$name-${t#!shot:}.png" ;;
                 '!type:'*) a shell input text "${t#!type:}"; sleep 1 ;;  # 포커스된 칸에 글 치기(ASCII)
                 '!wait:'*) sleep "${t#!wait:}" ;;  # n초 기다리기(답이 흘러 들어오는 중을 찍기, LEADER-643)
