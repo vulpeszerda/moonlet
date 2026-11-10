@@ -100,6 +100,23 @@ def test_network_error_on_new_version_is_not_new(env):
     assert "새 오류: Android `client_error network` tf 1회(전날 0)" in daily
 
 
+def test_network_error_burst_is_counted_once(env):
+    """같은 기기·같은 화면에서 5초 간격으로 10회 넘게 이어진 끊김 하나는 1번으로, 10회 미만의 짧은 끊김은 그대로 센다(DV-612·DV-666)."""
+    settings, db, owner = env
+    base = at(DAY, 14)
+    for i in range(13):
+        add(db, at=base + timedelta(seconds=5 * i), source="app", name="client_error", target="admin.cc/session",
+            detail="network", user_id=owner, device_id="d1", platform="android", app_version=64)
+    for i in range(3):
+        add(db, at=base + timedelta(hours=1, seconds=5 * i), source="app", name="client_error", target="admin.cc/session",
+            detail="network", user_id=owner, device_id="d2", platform="android", app_version=64)
+
+    UsageRollup(settings, db).run_once(DAY)
+
+    daily = (usage_dir(settings) / "daily" / "2026-10-30.md").read_text()
+    assert "- Android `client_error network` admin.cc/session 4회 새" in daily
+
+
 def test_fills_missing_days_and_reports_unused_menus(env):
     settings, db, owner = env
     add(db, at=at(DAY - timedelta(days=2), 9), name="screen", target="home", user_id=owner, status=200, ms=10)
