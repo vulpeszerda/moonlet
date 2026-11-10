@@ -612,6 +612,15 @@ class FakeEngine:
         self._go("add_schedule", repo_id, fields)
         return {**SCHEDULES[0], **fields, "id": 9, "when": "매일 18:30"}
 
+    def update_schedule(self, schedule_id, fields):
+        """시험 서버(android-shot)에서 저장 뒤 상세에 바뀐 값이 보이게 이 가짜 엔진의 목록을 고친다."""
+        self._go("update_schedule", schedule_id, fields)
+        from moonlet_server.ccengine import cron
+        old = self.schedule(schedule_id)  # 모듈의 SCHEDULES를 다른 시험과 함께 쓰니 바꾼 사본으로 갈아 끼운다
+        sc = {**old, **fields, **({"when": cron.describe(fields["cron"])} if fields.get("cron") else {})}
+        self.schedules_[self.schedules_.index(old)] = sc
+        return sc
+
     def cron_preview(self, expr, n=5):
         self._go("cron_preview", expr)
         from moonlet_server.ccengine import cron  # 서버는 엔진을 import하지 않지만, 시험의 가짜 엔진은 같은 규칙을 빌린다
