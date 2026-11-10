@@ -561,6 +561,49 @@ def test_mine_stalled_only_when_nobody_moves(env):
     assert _tiles(root)[:4] == [("의견 필요", "1"), ("보고", "0"), ("흐름", "5"), ("멈춤", "3")]
 
 
+def test_flow_waiting_on_other_flow_follows_blocker_chain(env):
+    # issue #435(집주인 신고): LEADER-645(trace /:LEADER-645)는 같은 화면 지시라 다른 흐름의 DV-651(trace /:LEADER-601)에
+    # 덧붙어 기다렸다. 흐름이 trace만 보아 지시 하나만 남아 2시간 뒤 '멈춤'이 됐다 — 블로커 사슬까지 보아 처리 중이어야 한다.
+    # 개발 자리 대기(DV-677 → DV-659)도 같은 모양이다. 흐름 줄은 trace대로 두어 흐름 수는 그대로다.
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    data = json.loads((bin_dir / "data.json").read_text())
+    hours = 3 * 3600
+    data["board"] = _mine_board(
+        [_mod("/Leader", "리더", blocked=[
+            _tk("LEADER-601", "/Leader", "todo", ago=hours, blocked_by=["DV-651"]),
+            _tk("LEADER-645", "/Leader", "todo", ago=hours, blocked_by=["DV-651"]),
+            _tk("LEADER-650", "/Leader", "todo", ago=hours, blocked_by=["DV-659"]),
+            _tk("LEADER-700", "/Leader", "todo", ago=hours, blocked_by=["DV-701"]),
+        ]),
+         _mod("/DV", "구축", doing=[
+             _tk("DV-651", "/DV", progress="에뮬레이터로 찍는 중", ago=120, trace="/:LEADER-601"),
+             _tk("DV-659", "/DV", progress="메뉴 묶는 중", ago=60, trace="/:LEADER-650"),
+             _tk("DV-702", "/DV", progress="테스트 중", ago=hours, trace="/:LEADER-702"),
+         ], blocked=[
+             _tk("DV-677", "/DV", "todo", progress="개발 자리 대기: DV-659", ago=hours, blocked_by=["DV-659"],
+                 trace="/:IWATCH-3530"),
+             _tk("DV-701", "/DV", "todo", ago=hours, blocked_by=["DV-702"], trace="/:LEADER-700"),
+         ])],
+        [],
+    )
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
+    rows = {tid: (pill, t) for tid, pill, t in _flow_rows(_flow_group(body)[1])}
+    assert set(rows) == {"LEADER-601", "LEADER-645", "LEADER-650", "DV-677", "LEADER-700", "DV-702"}
+    # 덧붙은 지시: 블로커가 움직이니 처리 중, 한 줄은 실제로 일하는 다른 흐름 티켓
+    assert rows["LEADER-645"][0] == "처리 중"
+    assert "다른 흐름 DV-651 · 구축 처리 중 · 에뮬레이터로 찍는 중 · 2분 전" in rows["LEADER-645"][1]
+    assert not any("2시간 넘게" in s for s in rows["LEADER-645"][1])
+    # 그 DV 티켓의 원래 흐름은 자기 티켓이라 '다른 흐름'을 붙이지 않는다
+    assert "구축 처리 중 · 에뮬레이터로 찍는 중 · 2분 전" in rows["LEADER-601"][1]
+    # 개발 자리 대기도 처리 중 — 무엇을 기다리는지 보인다. 끝난 시작 티켓(IWATCH-3530) 대신 DV-677이 줄에 보인다(DV-256)
+    assert rows["DV-677"][0] == "처리 중" and "다른 흐름 DV-659 · 구축 처리 중 · 메뉴 묶는 중 · 1분 전" in rows["DV-677"][1]
+    # 사슬 끝(DV-702, 다른 흐름)도 3시간 그대로면 기다리는 흐름도 그대로 멈춤
+    assert rows["LEADER-700"][0] == "멈춤" and any("2시간 넘게 그대로예요" in s for s in rows["LEADER-700"][1])
+    assert ("흐름", "6") in _tiles(body) and ("멈춤", "2") in _tiles(body)  # LEADER-700과, 그 블로커의 흐름(DV-702) 자신
+
+
 def test_fyi_only_flow_is_waiting_not_stalled(env):
     # issue #192: 차례인 티켓이 알림(fyi) todo뿐이면 tf가 다음 실행까지 일부러 미루는 중 — 회색 '대기'와 "알림 대기".
     # 깨울 시각(fyi_wake_at)도 지나 2시간 넘게 그대로이거나, 모듈이 멈췄거나, 보통 todo면 그대로 '멈춤'. fyi 키가 없는 옛 노드도 그대로

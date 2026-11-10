@@ -305,7 +305,7 @@ def _stats(node: tf.Node, board: dict):
     inbox = board["inbox"]
     reports = sum(map(_is_report, inbox))
     flows = _open_flows(board)
-    flow_steps = [_step_from(board, members) for members in flows.values()]
+    flow_steps = [_flow_step(board, members) for members in flows.values()]
     return row(
         _stat(len(inbox) - reports, "의견 필요", "human"),
         _stat(reports, "보고", "done"),
@@ -325,15 +325,27 @@ STALL_SECONDS = 2 * 3600  # 흐름의 어느 티켓도 이만큼 상태·progres
 def _chain(board: dict, t: dict) -> list[tuple[dict, dict | None]]:
     """지시와, blocked_by를 따라가 닿는 열린 티켓들 — (티켓, 맡은 모듈). 사람(@up) 티켓은 모듈 None.
     tf board는 열린 티켓을 모두 모듈 열이나 inbox에 주므로 board만으로 따라간다(tf show를 더 부르지 않는다)."""
+    return _follow(board, [t])
+
+
+def _flow_chain(board: dict, members: list[tuple[dict, dict | None]]) -> list[tuple[dict, dict | None]]:
+    """흐름 멤버와, 멤버들의 blocked_by를 따라가 닿는 열린 티켓들(issue #435). 같은 화면의 지시를 다른 흐름의 DV 티켓에
+    덧붙이면 trace가 달라 그 DV 티켓이 흐름 밖에 있다 — 사슬까지 넣어야 기다리는 지시가 '멈춤'으로 보이지 않는다.
+    흐름 줄은 trace로 그대로 두고(개발 자리 대기처럼 남의 일을 잠깐 기다리는 것까지 한 줄로 합치지 않는다) 단계·멈춤만 사슬로 본다."""
+    return _follow(board, [x for x, _ in members])
+
+
+def _follow(board: dict, start: list[dict]) -> list[tuple[dict, dict | None]]:
     index = {x["id"]: (x, m) for m in board["modules"] for k in OPEN + ("blocked",) for x in m[k]}
     index.update({x["id"]: (x, None) for x in board["inbox"]})
-    out, seen, todo = [], set(), [t["id"]]
+    starts = {t["id"]: t for t in start}
+    out, seen, todo = [], set(), list(starts)
     while todo:
         tid = todo.pop(0)
         if tid in seen:
             continue
         seen.add(tid)
-        x, m = index.get(tid, (t, None) if tid == t["id"] else (None, None))
+        x, m = index.get(tid, (starts[tid], None) if tid in starts else (None, None))
         if x is None:
             continue  # 끝난 블로커 — tf가 곧 풀어 준다
         out.append((x, m))
@@ -341,9 +353,10 @@ def _chain(board: dict, t: dict) -> list[tuple[dict, dict | None]]:
     return out
 
 
-def _step_from(board: dict, members: list[tuple[dict, dict | None]]) -> dict:
-    """어느 티켓 묶음(지시의 블로커 사슬, 또는 흐름 전체)의 지금 단계: {"text": 한 줄, "stalled": 멈춤 이유 또는 None,
-    "human": 내 답을 기다리는지, "working": 지금 차례인 티켓을 누가 처리 중(doing)인지, "wake": 알림 대기의 깨울 시각(없으면 0)}."""
+def _step_from(board: dict, members: list[tuple[dict, dict | None]], own: set[str] | None = None) -> dict:
+    """어느 티켓 묶음(지시의 블로커 사슬, 또는 흐름과 그 블로커 사슬)의 지금 단계: {"text": 한 줄, "stalled": 멈춤 이유 또는 None,
+    "human": 내 답을 기다리는지, "working": 지금 차례인 티켓을 누가 처리 중(doing)인지, "wake": 알림 대기의 깨울 시각(없으면 0)}.
+    own = 흐름 자기 티켓 id들 — 지금 차례인 티켓이 그 밖(다른 흐름)이면 한 줄 앞에 그 티켓 id를 붙인다(issue #435)."""
     names = {m["address"]: _module_name(m, board.get("leader", "")) for m in board["modules"]}
     ids = {x["id"] for x, _ in members}
     # 잎 = 아직 열린 블로커가 없는 티켓(지금 누군가의 차례)
@@ -367,6 +380,8 @@ def _step_from(board: dict, members: list[tuple[dict, dict | None]]) -> dict:
         line = f"{who}에게 급하지 않은 알림으로 왔어요 · claude가 뜨는 다음 차례에 함께" + (f" · 늦어도 {_hm(wake)}" if wake else "")
     else:
         line = f"{who} 차례를 기다려요 · {_title_of(x)}"
+    if own is not None and x["id"] not in own:
+        line = f"다른 흐름 {x['id']} · {line}"
     paused = next(((p, mm) for p, mm in members if mm and mm.get("paused")), None)
     last = max((v for p, _ in members for v in (p.get("updated_at"), p.get("progress_at"), p.get("created_at")) if v), default=0)
     if paused:
@@ -383,6 +398,11 @@ def _step_from(board: dict, members: list[tuple[dict, dict | None]]) -> dict:
 def _step(board: dict, t: dict) -> dict:
     """열린 티켓 t 하나의 지금 단계 — t와 그 블로커 사슬(blocked_by)만 본다(티켓 상세의 '막힘' 표시용)."""
     return _step_from(board, _chain(board, t))
+
+
+def _flow_step(board: dict, members: list[tuple[dict, dict | None]]) -> dict:
+    """흐름 하나의 지금 단계 — 흐름 멤버와 그 블로커 사슬을 함께 본다(흐름 줄·'멈춤' 타일, issue #435)."""
+    return _step_from(board, _flow_chain(board, members), own={x["id"] for x, _ in members})
 
 
 def _flow_title(key: str, members: list[tuple[dict, dict | None]]) -> tuple[str, str]:
@@ -432,7 +452,7 @@ def _flow_order(step: dict) -> tuple[int, float]:
 
 def _flow_rows(ctx: UiContext, node: tf.Node, board: dict, flows: dict[str, list[tuple[dict, dict | None]]]):
     """흐름 목록 — 멈춤 → 내 답 기다림 → 처리 중 → 대기 순, 같은 묶음은 tf 순서(안정 정렬, issue #141과 같은 기준)."""
-    steps = {key: _step_from(board, members) for key, members in flows.items()}
+    steps = {key: _flow_step(board, members) for key, members in flows.items()}
     ordered = sorted(flows.items(), key=lambda kv: _flow_order(steps[kv[0]]))
     return [_flow_row(ctx, node, key, members, steps[key]) for key, members in ordered]
 
