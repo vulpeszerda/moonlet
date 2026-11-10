@@ -3,7 +3,7 @@
 # JVM 그림(ui-snapshot.sh)은 키보드 높이(IME inset)를 흉내 낼 뿐이라, 레이아웃·키보드·여백을 바꾸면 이걸로도 본다(LEADER-589·591).
 #
 #   scripts/android-shot.sh [--ime] [--dark] [--no-build] <출력 폴더> <이름>=<화면>[@<누를 것>,…] …
-#     <화면>     앱 안 링크 moonlet://<화면>, 예: admin.cc/session?s=3
+#     <화면>     앱 안 링크 moonlet://<화면>, 예: griffin/3 · tf/moonlet.LEADER-646 · admin.cc/repo?r=1(docs/design-system.md "앱 안 링크 주소")
 #     @<누를 것> 화면을 연 뒤 차례로 누를 글자 또는 접근성 설명(예: @찾기 — 세션 목록 거르기 칸 펼치기)
 #                !back = 시스템 뒤로 · !shot:<꼬리> = 그 자리에서 <이름>-<꼬리>.png로 찍기(이동 확인, LEADER-594)
 #                !up = 손가락으로 아래로 한 번 밀기(위쪽 옛 내용으로 스크롤 — 대화 이어 받기 확인, AR-41)

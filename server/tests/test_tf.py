@@ -1789,7 +1789,7 @@ def test_decision_card_answers_tf_directly(env):
 
 def test_ticket_numbers_link_to_tf_only_on_renderer_12(env):
     """Claude 글 안 번호 자동 링크(4.5): 이 tf의 접두어(board에 보이는 번호 + UP)에 맞는 것만. `UTF-8` 같은 글자, 코드 안 번호는 그대로.
-    링크는 앱 안 주소 `moonlet://tf/ticket?…` — 렌더러 12 앱만 받으므로 11 이하에는 넣지 않는다."""
+    링크는 앱 안 주소 `moonlet://tf/<인스턴스>.<번호>`(LEADER-661) — 렌더러 12 앱만 받으므로 11 이하에는 넣지 않는다."""
     from moonlet_server.ui.screens.cc import link_tickets, ticket_pattern
     from moonlet_server.ui.markdown import blocks
     pattern = ticket_pattern(BOARD)
@@ -1797,7 +1797,7 @@ def test_ticket_numbers_link_to_tf_only_on_renderer_12(env):
     link_tickets(node, {"pattern": pattern, "node": "moonlet:/"})
     runs = next(n for n in walk(node) if n.get("type") == "text")["runs"]
     linked = [(r["text"], r["url"]) for r in runs if r.get("url")]
-    assert linked == [("DV-45", "moonlet://tf/ticket?node=moonlet:/&t=DV-45"), ("UP-7", "moonlet://tf/ticket?node=moonlet:/&t=UP-7")]
+    assert linked == [("DV-45", "moonlet://tf/moonlet.DV-45"), ("UP-7", "moonlet://tf/moonlet.UP-7")]
     assert any(r.get("code") and r["text"] == "DV-46" and not r.get("url") for r in runs)
     assert "".join(r["text"] for r in runs) == "DV-45가 끝났고 UP-7도 왔어요. UTF-8·AB-3·DV-46은 아님"
 
@@ -1805,12 +1805,24 @@ def test_ticket_numbers_link_to_tf_only_on_renderer_12(env):
     from cc_fixtures import TF_EVENTS, _ev
     TF_EVENTS.append(_ev(9, "text", {"text": "UP-10 결정을 기다려요"}, 8))
     try:
-        for version, want in ((12, ["moonlet://tf/ticket?node=tftf:/&t=UP-10"]), (11, [])):
+        for version, want in ((12, ["moonlet://tf/tftf.UP-10"]), (11, [])):
             page = _v(client, owner, "admin.cc/session", version, s="8")
             urls = [r["url"] for n in walk(page["body"]) for r in n.get("runs") or [] if (r.get("url") or "").startswith("moonlet://tf")]
             assert urls == want, version
     finally:
         TF_EVENTS.pop()
+
+
+def test_path_link_opens_ticket_screen(env):
+    """경로형 tf 주소(LEADER-661): 앱은 `moonlet://tf/tftf.UP-10`의 경로를 route로 보낸다(옛 앱도). 서버가 풀어 같은 티켓 화면 —
+    접두어 없는 번호는 그리핀이 잇는 tf로, 옛 주소(node·t)도 그대로. 같은 route로 오는 액션도 푼다."""
+    client, bin_dir, owner, ui = _griffin(env)
+    want = _v(client, owner, "tf/ticket", 12, node="tftf:/", t="UP-10")
+    assert want.get("title"), want
+    for route, params in (("tf/tftf.UP-10", {}), ("tf/UP-10", {}), ("tf/ticket", {"t": "tftf.UP-10"})):
+        page = _v(client, owner, route, 12, **params)
+        assert (page["route"], page["params"], page["title"]) == ("tf/ticket", {"node": "tftf:/", "t": "UP-10"}, want["title"]), route
+    assert _act(client, owner, "tf/tftf.UP-10", "expand").status_code != 404
 
 
 def test_ticket_screen_opens_the_griffin_chat_that_sent_it(env):
@@ -2106,7 +2118,7 @@ def test_continue_ticket_in_a_new_griffin_chat(env):
     assert added[1] == load_nodes(client.app.state.settings)[0].path and added[2] == "tftf tf"
     assert not any(c[0] == "create_session" for c in calls_)  # 묻지 않은 요약 턴이 없다
     [eff] = r.json()["effects"]
-    link = "moonlet://tf/ticket?node=tftf:/&t=UP-10"
+    link = "moonlet://tf/tftf.UP-10"  # 경로형 주소(LEADER-661)
     assert eff["type"] == "open_menu" and eff["route"] == "admin.cc/new"
     params = eff["params"]
     assert params["p"] == link and params["tf"] == "UP-10" and params["title"].startswith("UP-10 이어 얘기하기: ")

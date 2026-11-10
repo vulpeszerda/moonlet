@@ -500,8 +500,8 @@ class FakeEngine:
                     _ev(6, "file", {"name": "변경 요약.html", "path": "/Users/stella/srv/moonlet/data/cc/outbox/2/1-변경 요약.html"}, 2)]
         if sid == 6:
             return MD_EVENTS[-limit:]
-        if sid == 7:  # 붙여 넣은 대화 링크(DV-437): 내 말풍선 안에서 누른다
-            return [_ev(1, "user", {"text": "체크리스트 정렬 고친 대화 참고해: moonlet://admin.cc/session?s=3"}, 7),
+        if sid == 7:  # 붙여 넣은 대화 링크(DV-437): 내 말풍선 안에서 누른다. 새 주소는 이름으로, 옛 주소([글](주소))도 열린다(LEADER-661)
+            return [_ev(1, "user", {"text": "체크리스트 정렬 고친 대화 참고해: moonlet://griffin/3"}, 7),
                     _ev(2, "text", {"text": "그 대화([그리핀 대화 #3](moonlet://admin.cc/session?s=3))에서 고친 정렬 기준을 홈 화면에도 맞췄어요."}, 7)]
         if sid == 8:
             return TF_EVENTS[-limit:]

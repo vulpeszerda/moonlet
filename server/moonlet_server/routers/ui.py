@@ -20,7 +20,7 @@ from ..deps import CurrentUser, SessionDep
 from ..releases import PLATFORMS
 from ..usage import parse_client_header
 from ..ui import screens  # noqa: F401  (화면·액션 등록)
-from ..ui import delta
+from ..ui import delta, links
 from ..ui.compat import DELTA_RENDERER, downgrade, downgrade_effects
 from ..ui.nodes import render, screen, text
 from ..ui.registry import ACTIONS, SCREENS, UiContext, UiError
@@ -31,7 +31,8 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/ui", tags=["ui"])
 
-ROUTE_PATTERN = r"^[a-z][a-z0-9._-]*(/[a-z0-9._-]+)*$"
+# 첫 마디(메뉴 키)는 소문자. 뒤 마디는 새 앱 안 주소의 경로(`tf/moonlet.LEADER-646`, ui/links.py)라 대문자도 받는다.
+ROUTE_PATTERN = r"^[a-z][a-z0-9._-]*(/[A-Za-z0-9._-]+)*$"
 # 역할 권한 메뉴 + 집주인 전용 메뉴 + 사람마다 주는 메뉴(tf). 권한은 granted_keys로 검사한다.
 SDUI_FEATURES = {**FEATURES_BY_KEY, **OWNER_FEATURES_BY_KEY, TF_FEATURE.key: TF_FEATURE}
 
@@ -54,6 +55,11 @@ class ActionRequest(ScreenRequest):
 
 
 UiVersion = Annotated[int, Header(alias="X-Moonlet-UI")]
+
+
+def _resolve(body: ScreenRequest, request: Request) -> None:
+    """새 앱 안 주소의 경로(`griffin/12`)를 서버 화면 route·params로 푼다 — 새 주소를 모르는 옛 앱도 그 화면이 열린다(LEADER-661)."""
+    body.route, body.params = links.resolve(body.route, body.params, request.app.state.settings.cc_tf_node)
 
 
 def _context(body: ScreenRequest, user, session, request: Request, version: int) -> UiContext:
@@ -128,6 +134,7 @@ def get_screen(
     body: ScreenGet, user: CurrentUser, session: SessionDep, request: Request, background: BackgroundTasks,
     version: UiVersion = 1,
 ) -> dict:
+    _resolve(body, request)
     # 이용 기록 미들웨어가 이 요청을 `request` 대신 화면 열기로 남긴다(params 값은 남기지 않는다).
     request.state.usage = ("screen", body.route, None)
     started = time.perf_counter()
@@ -158,6 +165,7 @@ def get_badges(user: CurrentUser, session: SessionDep, request: Request) -> dict
 @router.post("/action")
 async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep, request: Request, version: UiVersion = 1) -> dict:
     """웹소켓 알림을 보내야 해서 async다. 핸들러는 외부 명령(tf)을 부르기도 하므로 스레드에서 돌린다."""
+    _resolve(body, request)
     request.state.usage = ("action", body.route, body.action)
     ctx =_context(body, user, session, request, version)
     fn = ACTIONS.get((body.route, body.action))

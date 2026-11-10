@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
         openLink(intent)
     }
 
-    /** 알림이 담아 온 화면(tf 의견 요청 → 티켓 화면)이나 moonlet:// 링크(그리핀 대화 링크, DV-437)의 화면을 연다. */
+    /** 알림이 담아 온 화면(tf 의견 요청 → 티켓 화면)이나 moonlet:// 링크(그리핀 대화 moonlet://griffin/12 등, LEADER-661)의 화면을 연다. */
     private fun openLink(intent: Intent) {
         val core = (application as MoonletApplication).core
         ScreenLink.parse(intent.dataString.orEmpty())?.let {

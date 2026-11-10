@@ -79,8 +79,8 @@ class LinkStackTest {
                 assertEquals("쓰던 글", (vm.current.form["msg"] as kotlinx.serialization.json.JsonPrimitive).content)
             }
 
-            // 대화 글 안 tf 번호 링크 = open_url moonlet://tf/ticket?… — 같은 스택에
-            withContext(Dispatchers.Main) { vm.run(listOf(cmd("""{"type":"open_url","url":"moonlet://tf/ticket?node=moonlet:/&t=DV-600"}"""))) }
+            // 대화 글 안 tf 번호 링크 = open_url moonlet://tf/moonlet.DV-600(경로형, LEADER-661) — 같은 스택에
+            withContext(Dispatchers.Main) { vm.run(listOf(cmd("""{"type":"open_url","url":"moonlet://tf/moonlet.DV-600"}"""))) }
             until { vm.stack.size == 3 && vm.current.screen != null }
             assertEquals("tf/ticket", routes().last())
             withContext(Dispatchers.Main) { vm.back() }
