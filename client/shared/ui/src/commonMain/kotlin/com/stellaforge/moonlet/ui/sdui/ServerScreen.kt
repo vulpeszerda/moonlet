@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,15 +15,18 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,7 +40,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -144,6 +150,8 @@ internal fun resolveUrl(baseUrl: String, url: String): String =
 
 /** 뒤로 가기 스택의 화면 하나. 입력 값(폼)은 화면마다 따로 둔다. [skeleton]은 화면을 받기 전에 그릴 뼈대. */
 internal class UiEntry(val route: String, params: Map<String, String>, val skeleton: List<String> = DEFAULT_SKELETON) {
+    /** 이 화면을 연 링크(route · 처음 params). 두 칸에서 목록의 어느 줄이 열려 있는지 칠하는 데 쓴다(DV-655). */
+    val link: Pair<String, Map<String, String>> = route to params
     var params by mutableStateOf(params)
     var screen by mutableStateOf<UiScreen?>(null)
     val form = mutableStateMapOf<String, JsonElement>()
@@ -220,7 +228,7 @@ internal fun openMenuEvent(command: JsonObject): UiEvent.OpenMenu? {
     return UiEvent.OpenMenu(key, command.str("route"), params)
 }
 
-internal class PendingConfirm(val message: String, val commands: List<JsonObject>)
+internal class PendingConfirm(val message: String, val commands: List<JsonObject>, val origin: UiEntry? = null)
 
 /**
  * 메뉴 키 → 그 메뉴의 화면 스택. 화면 틀이 탭을 누른 순간 그 메뉴를 첫 화면으로 되돌리는 데 쓴다(LEADER-575).
@@ -255,6 +263,19 @@ internal class ServerScreenViewModel(
 
     /** 응답을 기다리는 서버 액션(화면·이름·인자). 그동안 같은 버튼을 또 누르면 무시한다(두 번 눌러 tf 지시가 둘 생겼다 — moonlet tf DV-151). */
     private val calling = mutableMapOf<Triple<UiEntry, String, JsonObject>, Boolean>()
+
+    /**
+     * 넓은 창의 두 칸(목록-상세, 집주인 지시 DV-655): 켜져 있으면 스택 맨 아래(메뉴 첫 화면)가 왼쪽 목록으로 늘 보이고,
+     * 그 위 화면들이 오른쪽 칸에 쌓인다. 목록에서 연 화면은 오른쪽 칸을 바꾸고(쌓지 않음), 오른쪽 칸에서 연 화면은 그 칸에 쌓인다.
+     * 화면 틀이 폭을 재어 정한다. 스택은 한 칸일 때와 같아 창을 좁히면 맨 위 화면이 그대로 보인다.
+     */
+    var twoPane by mutableStateOf(false)
+
+    /** 지금 보이는 화면인가: 맨 위 화면, 두 칸이면 왼쪽 목록도. */
+    fun isShown(entry: UiEntry): Boolean = entry === current || (twoPane && entry === stack.first())
+
+    /** 지금 보이는 화면들(두 칸이면 목록 + 맨 위). */
+    private fun shownEntries(): List<UiEntry> = if (twoPane && stack.size > 1) listOf(stack.first(), current) else listOf(current)
 
     var loading by mutableStateOf(false)
         private set
@@ -323,7 +344,7 @@ internal class ServerScreenViewModel(
      */
     private suspend fun refreshLoop() {
         while (true) {
-            val every = current.screen?.refresh?.takeIf { it > 0 }
+            val every = shownEntries().mapNotNull { it.screen?.refresh?.takeIf { s -> s > 0 } }.minOrNull()
             val woke = if (every == null) {
                 wake.receive()
                 true
@@ -331,11 +352,12 @@ internal class ServerScreenViewModel(
                 withTimeoutOrNull(every * 1000L) { wake.receive() } != null
             }
             val topics = pendingTopics.toSet().also { pendingTopics.clear() }
-            val entry = current
-            val topicsOnScreen = entry.screen?.topics.orEmpty()
-            // 배경 갱신은 로딩 표시 없이 지금 화면을 둔 채 바꾼다(주기적으로 번쩍이지 않게).
-            if (!woke || ServerUiRepository.ALL_TOPICS in topics || topicsOnScreen.any { it in topics }) {
-                fetch(entry, keepEdits = true, quiet = true)
+            // 배경 갱신은 로딩 표시 없이 지금 화면을 둔 채 바꾼다(주기적으로 번쩍이지 않게). 두 칸이면 목록도 같이.
+            for (entry in shownEntries()) {
+                val topicsOnScreen = entry.screen?.topics.orEmpty()
+                if (!woke || ServerUiRepository.ALL_TOPICS in topics || topicsOnScreen.any { it in topics }) {
+                    fetch(entry, keepEdits = true, quiet = true)
+                }
             }
         }
     }
@@ -344,8 +366,8 @@ internal class ServerScreenViewModel(
      * 명령을 차례로 실행한다. [quiet]면 위쪽 로딩을 켜지 않는다 — 누른 버튼·줄이 제자리에 로딩을 그릴 때(LEADER-502, [Press]).
      * 돌려준 일은 누른 자리가 끝날 때까지 기다리는 데 쓴다.
      */
-    fun run(commands: List<JsonObject>, quiet: Boolean = false): Job =
-        viewModelScope.launch { if (commands.isNotEmpty()) execute(commands, quiet) }
+    fun run(commands: List<JsonObject>, quiet: Boolean = false, origin: UiEntry? = null): Job =
+        viewModelScope.launch { if (commands.isNotEmpty()) execute(commands, quiet, origin ?: current) }
 
     /** 이 메뉴를 처음 연 뒤인지. 처음은 init이 불러온다. */
     private var shownBefore = false
@@ -355,7 +377,7 @@ internal class ServerScreenViewModel(
      * 놓친 갱신·남아 있던 오류를 여기서 푼다. 실패하면 보던 화면을 둔다(#300).
      */
     fun shown() {
-        if (shownBefore) viewModelScope.launch { fetch(current, keepEdits = true, quiet = true) }
+        if (shownBefore) shownEntries().forEach { viewModelScope.launch { fetch(it, keepEdits = true, quiet = true) } }
         shownBefore = true
     }
 
@@ -390,44 +412,52 @@ internal class ServerScreenViewModel(
     fun answerConfirm(accepted: Boolean) {
         val pending = confirm ?: return
         confirm = null
-        if (accepted) run(pending.commands)
+        if (accepted) run(pending.commands, origin = pending.origin?.takeIf { it in stack })
     }
 
-    private suspend fun execute(commands: List<JsonObject>, quiet: Boolean = false) {
+    /**
+     * [origin]은 명령을 낸 화면이다 — 두 칸에서는 맨 위 화면이 아니라 왼쪽 목록일 수 있다(DV-655).
+     * 화면을 연 뒤의 명령은 연 화면에 한다(한 칸일 때 맨 위 화면에 하던 것과 같다).
+     */
+    private suspend fun execute(commands: List<JsonObject>, quiet: Boolean = false, origin: UiEntry = current) {
+        var at = origin
+        suspend fun open(route: String, params: Map<String, String>): Boolean =
+            navigate(route, params, quiet, at).also { if (it) at = current }
         for ((index, command) in commands.withIndex()) {
             when (command.type) {
                 "call" -> {
                     val message = command.str("confirm")
                     if (message != null) {
                         // 확인을 받은 뒤 이 명령(확인 없이)부터 나머지를 이어서 실행한다.
-                        confirm = PendingConfirm(message, listOf(JsonObject(command - "confirm")) + commands.drop(index + 1))
+                        confirm = PendingConfirm(message, listOf(JsonObject(command - "confirm")) + commands.drop(index + 1), at)
                         return
                     }
-                    if (!call(command, quiet)) return
+                    if (!call(command, quiet, at)) return
                 }
                 "navigate" -> {
                     val route = command.str("route") ?: continue
                     val params = command.obj("params")?.mapNotNull { (k, v) -> v.text?.let { k to it } }?.toMap().orEmpty()
-                    if (!navigate(route, params, quiet)) return
+                    if (!open(route, params)) return
                 }
-                "back" -> back()
-                "reload" -> fetch(current, keepEdits = true, pressed = quiet)
+                // 두 칸의 목록이 낸 back은 오른쪽 칸을 닫지 않는다(목록은 뒤로 갈 곳이 없다).
+                "back" -> if (!(twoPane && at === stack.first())) back()
+                "reload" -> fetch(at, keepEdits = true, pressed = quiet)
                 "render" -> command.obj("screen")
                     ?.let { runCatching { UiJson.decodeFromJsonElement<UiScreen>(it) }.getOrNull() }
-                    ?.let { current.show(it, keepEdits = false) }
+                    ?.let { at.show(it, keepEdits = false) }
                 "toast" -> command.str("message")?.let { _events.send(UiEvent.Toast(it, command.obj("action"))) }
                 // 화면 안 링크는 다른 메뉴의 화면이어도 지금 탭 스택에 쌓는다 — 뒤로 가면 이 화면으로 돌아온다(집주인 지시 LEADER-594).
                 // route 없는 open_menu(메뉴 첫 화면 — 홈·'전체'의 메뉴 줄)만 탭을 옮긴다. 알림은 화면 틀이 그 메뉴 탭에서 연다(openRequests).
                 "open_url" -> command.str("url")?.let { url ->
                     val link = ScreenLink.parse(url)
-                    if (link == null) _events.send(UiEvent.OpenUrl(url)) else if (!navigate(link.route, link.params, quiet)) return
+                    if (link == null) _events.send(UiEvent.OpenUrl(url)) else if (!open(link.route, link.params)) return
                 }
                 "open_menu" -> openMenuEvent(command)?.let { event ->
                     val link = event.link
-                    if (link == null) _events.send(event) else if (!navigate(link.route, link.params, quiet)) return
+                    if (link == null) _events.send(event) else if (!open(link.route, link.params)) return
                 }
                 "copy" -> command.str("text")?.let { _events.send(UiEvent.Copy(it, command.str("message"))) }
-                "sheet" -> sheet = current to command
+                "sheet" -> sheet = at to command
                 // 모르는 명령은 건너뛴다(새 명령을 서버가 먼저 써도 구버전 앱이 멈추지 않게).
             }
         }
@@ -436,11 +466,18 @@ internal class ServerScreenViewModel(
     /**
      * 하위 화면을 연다. [SKELETON_DELAY_MS] 안에 응답이 오면 받은 화면을 바로 쌓고(빠른 응답에 뼈대가 번쩍이지 않게, #25),
      * 늦으면 먼저 쌓아 뼈대를 그린 뒤 응답으로 채운다. 실패하면 쌓았던 화면을 빼고 알림. 이어서 다음 명령을 실행할지 돌려준다.
+     * 두 칸에서 왼쪽 목록([origin])이 열면 오른쪽 칸을 그 화면 하나로 바꾼다(macOS 메일·Slack처럼 — DV-655).
      */
-    private suspend fun navigate(route: String, params: Map<String, String>, quiet: Boolean = false): Boolean {
+    private suspend fun navigate(route: String, params: Map<String, String>, quiet: Boolean = false, origin: UiEntry = current): Boolean {
         if (opening != null) return false
         val from = current
         val entry = UiEntry(route, params, repo.skeleton(route))
+        val replace = twoPane && origin === stack.first() && stack.size > 1
+        fun place() {
+            if (replace) stack.removeRange(1, stack.size)
+            stack.add(entry)
+            error = null
+        }
         opening = entry
         try {
             return coroutineScope {
@@ -451,10 +488,7 @@ internal class ServerScreenViewModel(
                     loaded.cancel()
                     return@coroutineScope false
                 }
-                if (!loaded.isCompleted) {
-                    stack.add(entry)
-                    error = null
-                }
+                if (!loaded.isCompleted) place()
                 val failure = loaded.await()
                 if (failure != null) {
                     stack.remove(entry)
@@ -464,8 +498,7 @@ internal class ServerScreenViewModel(
                 if (entry !in stack) {
                     // 빨리 왔으면 여기서 쌓는다. 뼈대 동안 뒤로 갔으면 이미 빠졌으니 버린다.
                     if (current !== from || opening !== entry) return@coroutineScope false
-                    stack.add(entry)
-                    error = null
+                    place()
                 }
                 entry === current
             }
@@ -475,9 +508,9 @@ internal class ServerScreenViewModel(
     }
 
     /** 서버 액션을 호출하고 돌아온 명령을 실행한다. 실패하면 알림만 띄우고 false. [quiet]면 위쪽 로딩을 켜지 않는다. */
-    private suspend fun call(command: JsonObject, quiet: Boolean = false): Boolean {
+    private suspend fun call(command: JsonObject, quiet: Boolean = false, origin: UiEntry = current): Boolean {
         val name = command.str("name") ?: return true
-        val entry = current
+        val entry = origin
         val args = command.obj("args") ?: JsonObject(emptyMap())
         val key = Triple(entry, name, args)
         if (key in calling) return false
@@ -493,9 +526,9 @@ internal class ServerScreenViewModel(
             calling.remove(key)
             loading = calling.values.any { !it }
         }
-        // 호출하는 동안 다른 화면으로 옮겨 갔으면 render 결과를 엉뚱한 화면에 덮어쓰지 않는다.
-        if (entry !== current) return true
-        execute(result.effects, quiet)
+        // 호출하는 동안 다른 화면으로 옮겨 갔으면(그 화면이 안 보이면) 결과를 엉뚱한 화면에 덮어쓰지 않는다.
+        if (!isShown(entry)) return true
+        execute(result.effects, quiet, entry)
         return true
     }
 
@@ -554,7 +587,6 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     val menuStacks = LocalMenuStacks.current
     remember(vm, menuStacks) { menuStacks?.register(menu.key, vm) }
     val entry = vm.current
-    val screen = entry.screen
     // 스낵바는 화면 틀이 한 곳에 둔다 — 탭 바를 따라 움직이고 입력창을 가리지 않는다(DV-444). 틀이 없을 때만 여기 둔다.
     val frameSnackbar = LocalSnackbar.current
     val snackbar = frameSnackbar?.host ?: remember { SnackbarHostState() }
@@ -564,7 +596,6 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     val clipboard = LocalClipboardManager.current
     // 그림·영상은 지금 고른 주소(집 Wi-Fi면 LAN)로 받는다. 주소가 바뀌면 새로 만든다(AR-36).
     val base by core.route.base.collectAsState()
-    val scope = rememberEntryScope(vm, entry, base, core)
     // 머문 시간은 맨 위 화면의 route로 잰다(새 SDUI 화면을 만들어도 따로 할 일이 없다).
     TrackScreen(core.usage, entry.route)
     // 하위 화면으로 옮기거나 뒤로 가도(route가 바뀌면) 상단 바·탭 바가 숨은 채로 남지 않는다(moonlet #224).
@@ -606,11 +637,11 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         onBackCompleted = vm::back,
     )
 
-    Box(Modifier.fillMaxSize()) {
-        // 화면(세션 등)을 옮길 때 툭 바뀌지 않게 짧게 페이드 + 살짝 밀기(LEADER-532). 화면마다 스크롤·폼을 따로 두니 전환 중에도 이어진다.
-        AnimatedContent(entry, Modifier.fillMaxSize(), transitionSpec = { screenTransition(forward = initialState in vm.stack) }) { shown ->
-            val shownScreen = shown.screen
-            LeavingScreen(leaving = shown !== entry) {
+    /** 화면 하나. [paneTop]이면 두 칸의 오른쪽 칸 맨 아래 화면이다 — 뒤로(←) 대신 닫기(×)만 있다. */
+    @Composable
+    fun Entry(shown: UiEntry, paneTop: Boolean = false, onClose: (() -> Unit)? = null) {
+        val shownScreen = shown.screen
+        LeavingScreen(leaving = !vm.isShown(shown)) {
             ServerScreenContent(
                 screen = shownScreen,
                 // 뼈대 동안 하위 화면 제목은 비워 둔다(제목은 내용이라 기기에 저장하지 않는다).
@@ -622,16 +653,48 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                 loading = vm.loading && shown === entry,
                 error = vm.error.takeIf { shown === entry },
                 // 사라지는 중인 화면의 뒤로 버튼은 모양만 남기고 누름은 무시한다(두 번 눌려 두 단계 빠지지 않게).
-                onBack = if (vm.stack.firstOrNull() !== shown) ({ if (shown === vm.current) vm.back() }) else null,
+                onBack = if (vm.stack.firstOrNull() !== shown && !paneTop) ({ if (shown === vm.current) vm.back() }) else null,
+                onClose = onClose,
             )
-            }
+        }
+    }
+
+    /** 화면(세션 등)을 옮길 때 툭 바뀌지 않게 짧게 페이드 + 살짝 밀기(LEADER-532). 화면마다 스크롤·폼을 따로 두니 전환 중에도 이어진다. */
+    @Composable
+    fun Stack(target: UiEntry, onClose: (() -> Unit)? = null) {
+        AnimatedContent(target, Modifier.fillMaxSize(), transitionSpec = { screenTransition(forward = initialState in vm.stack) }) { shown ->
+            // 오른쪽 칸의 맨 아래 화면인지는 열 때 한 번 잰다 — 바뀌어 나가는 화면(스택에서 빠짐)의 머리 줄이 흔들리지 않게.
+            val paneTop = onClose != null && remember(shown) { vm.stack.indexOf(shown) <= 1 }
+            Entry(shown, paneTop, onClose)
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // 넓은 창(상단 바 없는 넓은 틀 + 본문 칸이 TWO_PANE_MIN 이상)은 목록-상세 두 칸(DV-655). 폰·좁은 창은 지금처럼 한 칸 쌓기.
+        val twoPane = LocalTopBar.current == null && maxWidth >= TWO_PANE_MIN
+        SideEffect { vm.twoPane = twoPane }
+        val root = vm.stack.first()
+        if (twoPane) {
+            val detail = entry.takeIf { it !== root }
+            ListDetailPanes(
+                // 오른쪽 칸이 화면 틀(창 바탕·스낵바 자리)을 맡고, 목록은 제 바탕만 그린다.
+                list = {
+                    CompositionLocalProvider(
+                        LocalFrameBackground provides LocalFrameBackground.current.takeIf { detail == null },
+                        LocalOpenedLink provides vm.stack.getOrNull(1)?.link,
+                    ) { Entry(root) }
+                },
+                detail = detail?.let { { Stack(it, onClose = vm::toRoot) } },
+            )
+        } else {
+            Stack(entry)
         }
         if (frameSnackbar == null) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth())
     }
 
-    // 바텀시트는 연 화면 위에서만(뒤로 가거나 다른 화면을 열면 닫힌다)
+    // 바텀시트는 연 화면 위에서만(뒤로 가거나 다른 화면을 열면 닫힌다). 두 칸이면 목록이 연 것도.
     vm.sheet?.let { (owner, command) ->
-        if (owner === entry) ReadingText(screen.isChat) { ServerSheet(command, scope, vm::closeSheet) }
+        if (vm.isShown(owner)) ReadingText(owner.screen.isChat) { ServerSheet(command, rememberEntryScope(vm, owner, base, core), vm::closeSheet) }
         else LaunchedEffect(owner) { vm.closeSheet() }
     }
 
@@ -653,8 +716,9 @@ private fun rememberEntryScope(vm: ServerScreenViewModel, entry: UiEntry, base: 
         RenderScope(
             baseUrl = base,
             form = entry.form,
-            onCommands = { vm.run(it) },
-            press = { vm.run(it, quiet = true) },
+            // 명령은 그 명령을 낸 화면에 한다 — 두 칸에서 목록을 누르면 맨 위(오른쪽 칸)가 아니라 목록이 낸 것(DV-655).
+            onCommands = { vm.run(it, origin = entry) },
+            press = { vm.run(it, quiet = true, origin = entry) },
             onEdit = { id, value ->
                 entry.form[id] = value
                 entry.dirty += id
@@ -667,6 +731,49 @@ private fun rememberEntryScope(vm: ServerScreenViewModel, entry: UiEntry, base: 
             moreLoading = { entry.more },
         )
     }
+
+/**
+ * 두 칸(목록-상세)을 쓰는 본문 칸의 최소 폭(DV-655). Material 3의 넓은 창(expanded) 기준 840dp를 사이드바를 뺀 본문 칸에 댄다 —
+ * 창 폭이 아니라 본문 칸으로 재야 상세 칸이 좁아지지 않는다(사이드바 260dp라 창 1100dp부터, 데스크톱 첫 창 크기).
+ */
+internal val TWO_PANE_MIN = 840.dp
+
+/** 두 칸의 왼쪽 목록 폭(macOS 메일·Slack 목록과 비슷하게). */
+internal val LIST_PANE = 360.dp
+
+/** 두 칸에서 오른쪽 칸에 열려 있는 화면의 링크. 목록이 그 줄을 칠한다(DV-655). 한 칸이면 null. */
+internal val LocalOpenedLink = staticCompositionLocalOf<Pair<String, Map<String, String>>?> { null }
+
+/** 명령 하나가 여는 앱 안 화면(route · params): navigate, route가 있는 open_menu, moonlet:// open_url. 아니면 null. */
+internal fun JsonObject.linkTarget(): Pair<String, Map<String, String>>? {
+    fun params() = obj("params")?.mapNotNull { (k, v) -> v.text?.let { k to it } }?.toMap().orEmpty()
+    return when (type) {
+        "navigate" -> str("route")?.let { it to params() }
+        "open_menu" -> str("route")?.let { it to params() }
+        "open_url" -> str("url")?.let(ScreenLink::parse)?.let { it.route to it.params }
+        else -> null
+    }
+}
+
+/**
+ * 넓은 창의 목록-상세 두 칸(DV-655, Material 3 list-detail · macOS 메일·Slack식 열고 닫기).
+ * [detail]이 없으면 목록이 칸 폭을 다 쓰고, 있으면 목록은 왼쪽 [LIST_PANE] 폭으로 줄고 오른쪽에 상세가 선다. 폭은 짧게 움직인다.
+ * 앱(ServerScreen)과 화면 그림(ShellSnapshotTest)이 같이 쓴다.
+ */
+@Composable
+internal fun ListDetailPanes(list: @Composable () -> Unit, detail: (@Composable () -> Unit)?) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val listWidth by animateDpAsState(if (detail != null) LIST_PANE else maxWidth, tween(SCREEN_ENTER_MS, easing = FastOutSlowInEasing), label = "list-pane")
+        Row(Modifier.fillMaxSize()) {
+            // 닫을 때·창 크기를 바꿀 때는 바로 칸을 다 쓴다(폭이 창을 늦게 따라오지 않게). 열 때만 줄어든다.
+            Box((if (detail != null) Modifier.width(listWidth) else Modifier.fillMaxWidth()).fillMaxHeight()) { list() }
+            if (detail != null) {
+                VerticalDivider(color = MoonletTheme.colors.line)
+                Box(Modifier.weight(1f).fillMaxHeight()) { detail() }
+            }
+        }
+    }
+}
 
 /** 화면 전환 시간(ms) — 들어오는 화면. 나가는 화면은 더 빨리 사라져 둘이 겹쳐 보이는 때를 줄인다(LEADER-532). */
 internal const val SCREEN_ENTER_MS = 240
@@ -714,14 +821,20 @@ internal fun ServerScreenContent(
     onBack: (() -> Unit)?,
     skeleton: List<String> = DEFAULT_SKELETON,
     search: ScreenSearchState = remember { ScreenSearchState() },
+    /** 두 칸의 오른쪽 칸을 닫는다(머리 줄 맨 끝 ×, DV-655). 한 칸이면 null. */
+    onClose: (() -> Unit)? = null,
 ) {
+    val screenActions = screen?.actions?.takeIf { it.isNotEmpty() }
     ReadingText(screen.isChat) {
     ScreenScaffold(
         title = title,
         loading = loading,
         error = error,
         onBack = onBack,
-        actions = screen?.actions?.takeIf { it.isNotEmpty() }?.let { nodes -> { nodes.forEach { UiNode(it, scope) } } },
+        actions = if (screenActions == null && onClose == null) null else ({
+            screenActions?.forEach { UiNode(it, scope) }
+            onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } }
+        }),
         onTitleClick = screen?.titleCommands()?.takeIf { it.isNotEmpty() }?.let { commands -> { scope.onCommands(commands) } },
         background = screen?.bg?.let { MoonletTheme.colors.token(it) },
         scrolled = screen != null && listState.scrolledState(),
@@ -765,7 +878,7 @@ internal fun ServerScreenContent(
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().then(if (composer != null) Modifier.dismissComposerOnTap(focus) else Modifier)) {
                     // 목록은 화면 가로 끝까지 그리고, 화면 여백은 본문 한 덩이마다 준다 — 전폭 목록(list_group)만 여백 없이
-                    // 끝까지 닿는다. 넓은 화면은 본문을 왼쪽부터 CONTENT_MAX 폭까지만 쓴다(LEADER-585).
+                    // 끝까지 닿는다(LEADER-585). 넓은 화면도 칸 폭을 다 쓴다(DV-655).
                     LazyColumn(
                         Modifier.fillMaxSize().bleed(ScreenSide),
                         state = listState,
@@ -892,10 +1005,14 @@ internal fun BodyItem(node: JsonObject, scope: RenderScope) {
     SelectableText { UiNode(node, scope) }
 }
 
-/** 본문 한 덩이의 자리: 넓은 화면에서도 [Inset.CONTENT_MAX]를 넘지 않고, [edgeToEdge]가 아니면 좌우에 화면 여백([Inset.PAGE]). */
+/**
+ * 본문 한 덩이의 자리: 칸 폭을 다 쓰고, [edgeToEdge]가 아니면 좌우에 화면 여백([Inset.PAGE]).
+ * 넓은 창도 폭을 자르지 않는다 — 전체 화면에서 오른쪽이 비어 보였다(집주인 지시 DV-655, LEADER-585의 840dp 한도를 뺌).
+ * 넓은 창은 목록-상세 두 칸([ListDetailPanes])으로 나뉘어 한 칸이 지나치게 넓어지는 일이 적다.
+ */
 @Composable
 private fun PageColumn(edgeToEdge: Boolean = false, content: @Composable () -> Unit) {
-    Box(Modifier.widthIn(max = Inset.CONTENT_MAX).fillMaxWidth().padding(horizontal = if (edgeToEdge) 0.dp else Inset.PAGE)) { content() }
+    Box(Modifier.fillMaxWidth().padding(horizontal = if (edgeToEdge) 0.dp else Inset.PAGE)) { content() }
 }
 
 /**
