@@ -56,6 +56,8 @@ ECHO_LOST = "보낸 메시지가 처리됐는지 확인하지 못했어요 — �
 REOPENED = 2  # cc_sessions.recover_pending 값: 1 = 엔진 재시작으로 끊김, 2 = 보관함에서 다시 엶(DV-437)
 REOPEN_NOTE = "(Moonlet 안내) 집주인이 보관했던 이 대화를 다시 열었다. 작업 폴더: {cwd}"
 HISTORY_NOTE = "(Moonlet 안내) 이전 대화에 다시 붙지 못해 새 대화로 이어 간다. 아래는 지난 대화(집주인·Claude 글만, 오래된 것부터)다."
+REGEN_NOTE = ("(Moonlet 안내) 집주인이 마지막 답을 다시 받으려고 새 대화로 이어 간다. 아래는 그 앞까지의 지난 대화"
+              "(집주인·{who} 글만, 오래된 것부터)다. 맨 아래 질문에 새로 답해라.")
 HISTORY_MAX = 12000  # 맥락으로 붙이는 지난 대화 글자 수(끝에서부터)
 # git 레포 맨 위가 아닌 폴더의 세션(workspace "folder", LEADER-559): worktree·브랜치·PR 없이 폴더에 바로 쓴다
 FOLDER_NOTE = ("(Moonlet 안내) 이 세션의 작업 폴더는 git 레포의 맨 위 폴더가 아니다. worktree·브랜치·PR 없이 이 폴더의 파일을 바로 고친다 — "
@@ -374,11 +376,12 @@ class Engine:
         s = self._session(sid)
         if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
-        if s["backend"] != "claude":
-            raise EngineError("bad_backend", "다시 받기는 Claude Code 세션만 돼요", 400)
+        b = BACKENDS[s["backend"]]
+        if not hasattr(b, "regen"):  # bash: 명령을 다시 돌리는 것이라 없다
+            raise EngineError("bad_backend", f"{b.label} 세션은 다시 받기가 안 돼요", 400)
         if (sid in self.tasks and not self.tasks[sid].done()) or self.pending.get(sid):
             raise EngineError("busy", "답을 만드는 중이라 끝난 뒤에 다시 받을 수 있어요", 409)
-        p = regen.plan(self.store.events_of(sid, ("user", "text", "regen")))
+        p = regen.plan(self.store.events_of(sid, ("user", "text", "turn_end", "regen")), fork=getattr(b, "regen_fork", False))
         if p is None:
             raise EngineError("no_regen", "다시 받을 답이 없어요", 409)
         return p
@@ -391,19 +394,17 @@ class Engine:
             return False
 
     def regenerate(self, sid: int) -> dict:
-        """[다시 받기](LEADER-641, regen.py): 마지막 질문을 그 앞 답에서 갈라 낸 대화로 다시 보낸다. 첫 턴이면 새 대화로.
+        """[다시 받기](LEADER-641, regen.py): 마지막 질문을 다시 보낸다. 흐름은 모든 backend가 같고, 다음 턴을 어디서 이을지만
+        backend의 `regen`이 정한다(LEADER-642 — claude는 앞 답에서 갈라 냄, CLI 에이전트는 새 대화 + 앞 대화 맥락, OpenRouter는 기록 되감기).
         옛 답은 지우지 않고 `regen` 표지로 가린다. 도는 중·줄 선 메시지가 있으면 409."""
-        s = self._session(sid)
+        b = BACKENDS[self._session(sid)["backend"]]
         p = self._regen_plan(sid)
-        if p["at"]:
-            self.forks[sid] = (p["session"], p["at"])
-        else:  # 첫 턴: 같은 질문을 새 대화로(앞 대화는 그대로 남는다)
-            self.store.update_session(sid, claude_name=f"moonlet-{sid}-r{p['after']}", started=0, claude_session_id=None)
+        context = b.regen(self, sid, p)  # 새 대화에 붙일 앞 대화 맥락(없으면 "")
         self.emit(sid, None, "regen", {"after": p["after"], "fork": p["at"]})
-        b = BACKENDS[s["backend"]]
         msgs = [(m.get("text") or "", [Path(f["path"]) for f in m.get("files") or [] if f.get("path")]) for m in p["messages"]]
         paths = [x for _, ps in msgs for x in ps if x.is_file()]
-        self.enqueue(sid, b.joiner.join(b.message(t, [x for x in ps if x.is_file()]) for t, ps in msgs), paths)
+        prompt = b.joiner.join(b.message(t, [x for x in ps if x.is_file()]) for t, ps in msgs)
+        self.enqueue(sid, f"{context}\n\n{prompt}" if context else prompt, paths)
         return {"ok": True, "fork": bool(p["at"])}
 
     def enqueue(self, sid: int, prompt: str, paths: list[Path] | None = None) -> bool:
@@ -500,14 +501,19 @@ class Engine:
         self._state(sid, "idle")
         return self.summary(self.store.session(sid))
 
-    def _history(self, sid: int) -> str:
-        """마지막으로 다시 연 자리 앞의 지난 대화(집주인·Claude 글) — 새 대화에 맥락으로 붙인다."""
+    def _history(self, sid: int, before: int | None = None, who: str = "Claude") -> str:
+        """마지막으로 다시 연 자리 앞의 지난 대화(집주인·Claude 글) — 새 대화에 맥락으로 붙인다.
+        before: [다시 받기](LEADER-642)가 다시 보낼 첫 질문 seq — 그 앞 대화 전부(다시 연 자리와 상관없이), who는 답한 backend 이름."""
         evs = regen.shown(self.store.session_events(sid, None, 400))  # [다시 받기]로 바뀐 옛 답은 빼고
-        cut = max((i for i, e in enumerate(evs) if e["kind"] == "notice" and e["data"].get("reopened")), default=len(evs))
-        lines = [f"[{'집주인' if e['kind'] == 'user' else 'Claude'}] {e['data']['text'].strip()}"
-                 for e in evs[:cut] if e["kind"] in ("user", "text") and (e["data"].get("text") or "").strip()]
+        if before is None:
+            cut = max((i for i, e in enumerate(evs) if e["kind"] == "notice" and e["data"].get("reopened")), default=len(evs))
+            evs, note = evs[:cut], HISTORY_NOTE
+        else:
+            evs, note = [e for e in evs if e["seq"] < before], REGEN_NOTE.format(who=who)
+        lines = [f"[{'집주인' if e['kind'] == 'user' else who}] {e['data']['text'].strip()}"
+                 for e in evs if e["kind"] in ("user", "text") and (e["data"].get("text") or "").strip()]
         body = "\n\n".join(lines)[-HISTORY_MAX:]
-        return f"{HISTORY_NOTE}\n<지난 대화>\n{body}\n</지난 대화>" if body else ""
+        return f"{note}\n<지난 대화>\n{body}\n</지난 대화>" if body else ""
 
     # ── 파일 (P3) ──
     def uploads_dir(self, sid: int) -> Path:

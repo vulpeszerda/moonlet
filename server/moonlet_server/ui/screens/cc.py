@@ -1884,6 +1884,7 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
     이름 줄 없이 자리·바탕으로 말한 사람을 가른다(내 말 = 오른쪽 어두운 말풍선, Claude = 바탕 없는 본문).
     도구 실행은 이어진 것끼리 접힌 한 줄, 내 말 앞에는 시각 구분선(30분 넘게 벌어졌거나 날이 바뀌면), Claude 답 묶음 끝에 [복사].
     regen: [다시 받기] 액션 — 대화의 마지막 답(그 뒤에 내 말이 없는 끝난 턴)에만 [복사] 옆에 붙인다(LEADER-641).
+    답 없이 오류로 끝난 마지막 턴이면 오류 줄 바로 아래에 붙인다(LEADER-657).
     노드마다 key는 엔진 이벤트 번호에서(ev:<seq> · tools:<첫 seq> · time:<seq> · copy:<seq> · model:<seq>, AR-41) — 같은 이벤트는 늘 같은 key."""
     out: list[dict] = []
     pending: list[dict] = []  # 접기 전 이어진 도구 이벤트
@@ -1926,8 +1927,11 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
             if d.get("text", "").strip():
                 answer.append(d["text"].strip())
         elif kind == "turn_end" and d.get("status") == "error":
+            had_answer = bool(answer)
             flush_answer(seq)
             out.append(keyed(error_line(d.get("error") or d.get("result") or "턴이 실패했어요"), f"ev:{seq}"))
+            if not had_answer:  # 답 없이 실패한 턴(다시 받기가 실패한 것도) — [다시 받기]는 오류 줄 바로 아래에(LEADER-657)
+                last[:] = [len(out), "", seq, False]
         else:
             if kind == "turn_end":
                 flush_answer(seq)
@@ -2331,9 +2335,9 @@ def session_screen(ctx: UiContext) -> dict:
     # 8~9는 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
     # 7 이하는 입력 카드(compat가 맨 위에 넣음) → 질문 → 지금 턴 → 지난 대화(새것이 위).
     if v12:
-        # [다시 받기]는 Claude Code 세션의 끝난 마지막 답에만 — 도는 중·줄 선 중·끊긴 동안·보관함에서는 숨긴다(LEADER-641).
-        # 되는지(답이 있나, 갈라 낼 자리가 기록돼 있나)는 엔진이 센다
-        can_regen = claude_s and s.get("regen") and not closed and not offline and not stoppable and not live
+        # [다시 받기]는 끝난 마지막 답에만 — 도는 중·줄 선 중·끊긴 동안·보관함에서는 숨긴다(LEADER-641).
+        # 되는지(이 backend가 다시 받을 수 있나, 답이 있나, 갈라 낼 자리가 기록돼 있나)는 엔진이 센다(LEADER-642 — 모든 에이전트)
+        can_regen = s.get("regen") and not closed and not offline and not stoppable and not live
         history = chat(events, link, url, tf=tf_info, regen=can_regen and call("regen") or None)
         # 렌더러 23: 마지막 내 말 줄의 key — 보낸 뒤 앱이 그 줄을 맨 위에 붙이고 답을 아래로 채운다(Claude 앱, LEADER-643). 옛 앱은 무시
         if last_user := next((e for e in reversed(events) if e.get("kind") == "user"), None):

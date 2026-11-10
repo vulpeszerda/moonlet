@@ -49,6 +49,7 @@ class FakeOR:
         self.calls: list[dict] = []
         self.catalog = CATALOG
         self.gate = None  # #slow가 기다리는 asyncio.Event를 만들 루프 쪽 표시
+        self.fail_next = 0  # 이만큼 다음 대화 요청을 429로(글과 상관없이 — 같은 질문을 다시 보내는 [다시 받기] 시험, LEADER-657)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
@@ -60,6 +61,9 @@ class FakeOR:
             return httpx.Response(200, content=_sse(_delta("요약: 앞에서 고양이 얘기를 했다"), {"usage": {"cost": 0.0001, "total_tokens": 10}}))
         last = msgs[-1]["content"]
         text = last if isinstance(last, str) else last[0]["text"]
+        if self.fail_next:
+            self.fail_next -= 1
+            return httpx.Response(429, text="rate limited")
         if text.startswith("#http"):
             return httpx.Response(429, text="rate limited " + "x" * 600)
         if text.startswith("#streamerr"):
@@ -247,6 +251,49 @@ def test_full_turn_usage_history_and_no_key_leak(eng, fake):
     dump = json.dumps(eng.events(sid), ensure_ascii=False)
     assert KEY not in dump and "sk-or-new" not in dump
     assert eng.engine.store._q("SELECT cost_usd FROM cc_turns WHERE session_id=?", (sid,)).fetchall()[0][0] == 0.0008
+
+
+def test_regenerate_rewinds_history_one_pair(eng, fake):
+    """[다시 받기](LEADER-642): 기록 파일이 엔진 것이라 끝 질문·답 한 쌍을 빼고 같은 질문을 다시 보낸다(새 대화·맥락 글 없이)."""
+    sid = _new(eng, text="첫")
+    eng.wait_idle(sid)
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "둘째"})
+    eng.wait_idle(sid)
+    assert eng.session(sid)["session"]["regen"] is True
+    assert eng.post(f"/v1/sessions/{sid}/regenerate") == {"ok": True, "fork": False}
+    eng.wait(lambda: len(_ends(eng, sid)) >= 3, what="턴 끝 3개")
+    eng.wait_idle(sid)
+    assert [m["content"] for m in fake.calls[-1]["body"]["messages"][1:]] == ["첫", "안녕하세요", "둘째"]
+    assert [m["content"] for m in _hist(eng, sid)] == ["첫", "안녕하세요", "둘째", "안녕하세요"]  # 옛 쌍 대신 새 쌍
+
+
+def test_regenerate_after_failure_does_not_rewind_twice(eng, fake):
+    """[다시 받기]가 실패하면(LEADER-657) 기록에 쌍이 붙지 않는다 — 또 누를 때 앞 턴 쌍을 지우지 않고 같은 자리에서 다시 보낸다.
+    보통 턴이 답 없이 실패한 것도 같은 길로 다시 받는다."""
+    sid = _new(eng, text="첫")
+    eng.wait_idle(sid)
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "둘째"})
+    eng.wait_idle(sid)
+    fake.fail_next = 1
+    eng.post(f"/v1/sessions/{sid}/regenerate")
+    eng.wait(lambda: len(_ends(eng, sid)) >= 3, what="턴 끝 3개")
+    eng.wait_idle(sid)
+    assert _ends(eng, sid)[-1]["status"] == "error" and [m["content"] for m in _hist(eng, sid)] == ["첫", "안녕하세요"]
+    assert eng.session(sid)["session"]["regen"] is True  # 실패해도 다시 누를 수 있다
+    eng.post(f"/v1/sessions/{sid}/regenerate")
+    eng.wait(lambda: len(_ends(eng, sid)) >= 4, what="턴 끝 4개")
+    eng.wait_idle(sid)
+    assert [m["content"] for m in fake.calls[-1]["body"]["messages"][1:]] == ["첫", "안녕하세요", "둘째"]
+    assert [m["content"] for m in _hist(eng, sid)] == ["첫", "안녕하세요", "둘째", "안녕하세요"]
+    # 보통 턴이 실패한 것
+    fake.fail_next = 1
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "셋째"})
+    eng.wait_idle(sid)
+    assert _ends(eng, sid)[-1]["status"] == "error" and eng.session(sid)["session"]["regen"] is True
+    eng.post(f"/v1/sessions/{sid}/regenerate")
+    eng.wait(lambda: len(_ends(eng, sid)) >= 6, what="턴 끝 6개")
+    eng.wait_idle(sid)
+    assert [m["content"] for m in _hist(eng, sid)] == ["첫", "안녕하세요", "둘째", "안녕하세요", "셋째", "안녕하세요"]
 
 
 def test_errors_do_not_touch_history(eng, fake):

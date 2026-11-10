@@ -189,7 +189,8 @@ def main() -> int:
         emit(result(""))
         return 0
 
-    if "#error" in prompt:
+    once = os.environ.get("MOONLET_FAKE_CC_FAIL_ONCE")  # 이 파일이 있으면 지우고 한 번 실패(같은 질문을 다시 보내는 [다시 받기] 시험)
+    if "#error" in prompt or (once and os.path.exists(once) and not os.remove(once)):
         sys.stderr.write("boom: fake failure\n")
         return 1
     if "#slow" in prompt:

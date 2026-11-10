@@ -267,6 +267,15 @@ class OpenRouterBackend:
     def history(self, engine) -> History:
         return History(engine.cfg.data_dir / "openrouter")
 
+    def regen(self, engine, sid: int, p: dict) -> str:
+        """[다시 받기](LEADER-642): 대화 기록이 엔진 파일이라 그대로 되감는다 — 끝의 질문·답 한 쌍을 빼면 다음 요청은 그 앞 대화 위에 같은 질문이다.
+        답 없이 끝난 턴(오류·빈 답, 실패한 다시 받기 — LEADER-657)은 기록에 붙지 않았으니 되감지 않는다(앞 턴 한 쌍을 지우게 된다)."""
+        hist = self.history(engine)
+        msgs = hist.load(sid)
+        if p["answered"] and len(msgs) >= 2 and (msgs[-2]["role"], msgs[-1]["role"]) == ("user", "assistant"):
+            hist.replace(sid, msgs[:-2])
+        return ""
+
     # ── 한 턴 ──
     def _attachments(self, engine, sid: int, files: list[Path], vision: bool, limit: int) -> tuple[list[str], list[dict], list[str]]:
         """(본문에 덧붙일 글, 이번 요청의 이미지 조각, 기록용 자리표시). 못 넣은 것은 알림 줄."""
