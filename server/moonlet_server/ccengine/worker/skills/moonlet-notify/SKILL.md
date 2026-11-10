@@ -7,6 +7,9 @@ description: 집주인 휴대폰의 Moonlet 앱에 알림(푸시) 하나를 보�
 
 이 세션은 **그리핀**(Moonlet 앱 안의 Claude·Codex 세션)입니다. 이 명령은 집주인의 Moonlet 앱에 알림을 하나 띄웁니다.
 
+**이 스킬을 불러오기만 해서는 알림이 가지 않습니다.** 반드시 셸(Bash)로 아래 명령을 **실행**하세요.
+결과에 `"ok": true`가 나온 뒤에만 집주인에게 "보냈다"고 말하세요. `"ok": false`면 그 `error`를 그대로 알리세요.
+
 ```bash
 python3 "$MOONLET_CC_TOOL" notify "빌드가 끝났어요. 테스트 312개 통과" --title "빌드 끝"
 python3 "$MOONLET_CC_TOOL" notify "왜 개발자는 바다에 안 갈까요? 버그(bug)가 무서워서요."   # 제목을 안 주면 "그리핀 알림"

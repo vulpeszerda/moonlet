@@ -11,7 +11,7 @@ description: 정해진 때에 같은 레포에 새 그리핀 세션을 그 프�
 
 ```bash
 # 한 번만(--in 지금부터 얼마 뒤 · --at 이 맥의 시각)
-python3 "$MOONLET_CC_TOOL" schedule add --in 1분 --name "농담" --prompt "짧은 농담 하나를 지어 moonlet-notify로 집주인에게 보내 줘"
+python3 "$MOONLET_CC_TOOL" schedule add --in 1분 --name "농담" --prompt '짧은 농담 하나를 지어, 셸에서 python3 "$MOONLET_CC_TOOL" notify "<농담>" --title "농담 한 스푼" 을 실행해 집주인에게 보내 줘(moonlet-notify)'
 python3 "$MOONLET_CC_TOOL" schedule add --at "2026-11-10 18:00" --name "퇴근 알림" --prompt "…"
 python3 "$MOONLET_CC_TOOL" schedule add --at 07:30 --name "아침 한 번" --prompt "…"   # 날짜가 없으면 다음에 오는 07:30
 # 반복(cron)
@@ -45,6 +45,6 @@ python3 "$MOONLET_CC_TOOL" schedule remove 3        # id로 삭제
 
 ## 공통
 - 프롬프트는 **아무 맥락 없이** 시작하는 새 세션이 받습니다. 완결된 지시로 쓰세요.
-- 예약이 돈 결과를 집주인에게 **알림으로** 알려야 하면("1분 뒤 알려 줘", "농담 알림") 프롬프트에 "`moonlet-notify`로 집주인에게 보내 줘"를 넣으세요. 새 세션이 그 스킬로 알림을 보냅니다.
+- 예약이 돈 결과를 집주인에게 **알림으로** 알려야 하면("1분 뒤 알려 줘", "농담 알림") 프롬프트에 알림 **명령 자체**(`python3 "$MOONLET_CC_TOOL" notify "<내용>" --title "<제목>"`을 실행하라는 말)를 넣으세요. 스킬 이름만 적으면 새 세션이 명령을 실행하지 않고 "보냈다"고만 답할 수 있습니다(DV-697 실측).
 - `add` → `{"ok": true, "schedule": {"id": ..., "next_run": ..., "once_at": ...}}`(`once_at`은 한 번짜리만). 이 세션에 등록 안내가 남습니다.
 - 집주인은 앱의 그리핀 → '예약 작업' 화면에서 같은 예약을 보고·일시정지하고·지금 한 번 돌립니다(한 번짜리는 시각을 고칠 수 없어 지우고 새로 만듭니다). `list`의 `"paused": true`는 집주인이 멈춘 것이니 마음대로 지우거나 다시 만들지 마세요.
