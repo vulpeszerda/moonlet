@@ -30,6 +30,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * 집 Wi-Fi 직접 연결의 주소 고르기(설계 AR-36 7절 시험 표). 두 주소를 진짜 로컬 서버 두 개로 흉내 낸다.
@@ -189,7 +190,7 @@ class ServerRouteTest {
      */
     @Test
     fun tailnetOffStaysPublicWithinOneTimeout() = runBlocking {
-        Fake().use { public -> Fake(slowMs = 2_500).use { lan -> Fake(slowMs = 2_500).use { ts ->
+        Fake().use { public -> Fake(slowMs = 2_500).use { lan -> Fake(slowMs = 4_000).use { ts ->
             for (tailnet in listOf(ts.url, deadUrl(), "https://ts.invalid:8443")) {
                 val probes = mutableListOf<ServerRoute.ProbeResult>()
                 val route = ServerRoute(public.url, listOf(lan.url), listOf(tailnet), onProbe = { probes += it })
@@ -204,6 +205,47 @@ class ServerRouteTest {
                 assertNull(probes.single().lanMs.getValue(tailnet))
             }
         } } }
+    }
+
+    /**
+     * 휴대폰 Tailscale은 쉬던 길을 다시 여느라 첫 확인이 1.5초를 넘기곤 한다(11-10 실측 263~1481ms, 경계에서 실패 — DV-665).
+     * LAN 제한(1.5초)보다 느려도 TAILNET_PROBE_TIMEOUT 안이면 Tailscale로 옮긴다.
+     */
+    @Test
+    fun slowTailnetPastLanTimeoutIsStillChosen() = runBlocking {
+        Fake().use { public -> Fake(slowMs = 2_000).use { ts ->
+            val probes = mutableListOf<ServerRoute.ProbeResult>()
+            val route = ServerRoute(public.url, listOf(deadUrl()), listOf(ts.url), onProbe = { probes += it })
+            assertTrue(route.probe())
+            assertEquals(ts.url, route.current)
+            assertTrue(probes.single().lanMs.getValue(ts.url)!! >= 2_000)
+        } }
+    }
+
+    /**
+     * 직접 주소에서 내려오면(서버 재시작으로 웹소켓이 끊김 등) 5분을 기다리지 않고 곧 다시 확인해 돌아간다.
+     * 11-10 운영 기록: Tailscale로 옮긴 뒤 서버 재시작 한 번에 공개 주소로 내려와 다음 5분 확인까지 머물렀다(DV-665).
+     */
+    @Test
+    fun fallbackReprobesSoonInsteadOfWaitingInterval() = runBlocking {
+        Fake().use { public -> Fake().use { ts ->
+            val route = ServerRoute(public.url, listOf(deadUrl()), listOf(ts.url), reprobeAfterFallback = 200.milliseconds)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                route.start(scope)
+                withTimeout(5_000) { route.base.first { it == ts.url } }
+                route.fallback(ts.url)
+                assertEquals(public.url, route.current)
+                withTimeout(5_000) { route.base.first { it == ts.url } }
+                assertEquals(2, ts.count("/health"))
+                // 공개 주소 실패는 내려옴이 아니다 — 다시 확인을 앞당기지 않는다
+                route.fallback(public.url)
+                delay(600)
+                assertEquals(2, ts.count("/health"))
+            } finally {
+                scope.cancel()
+            }
+        } }
     }
 
     @Test

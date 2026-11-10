@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,7 +33,10 @@ import kotlinx.serialization.json.jsonObject
  * LAN으로 보낸 요청·웹소켓이 연결 오류로 끝나면 [fallback]으로 곧바로 공개 주소로 내려온다. [lanUrls]가 비면 확인하지 않는다.
  * 후보가 여럿인 것은 맥미니가 집 공유기 두 곳에 함께 붙어 있어서다(LEADER-592) — 휴대폰이 어느 쪽에 붙든 하나는 닿는다.
  * [tailnetUrls]는 집 밖에서 Tailscale이 켜져 있을 때 맥미니에 바로 붙는 주소다(LEADER-613). 순서는 LAN → Tailscale → 공개 —
- * LAN 후보와 함께 확인하되 LAN 후보가 모두 실패했을 때만 쓴다. 함께 확인하므로 확인 시간은 [PROBE_TIMEOUT]을 넘지 않는다.
+ * LAN 후보와 함께 확인하되 LAN 후보가 모두 실패했을 때만 쓴다. Tailscale은 쉬던 길을 다시 여느라 확인이 0.6~1.5초 걸려
+ * [PROBE_TIMEOUT]에 자주 걸려서(DV-665) [TAILNET_PROBE_TIMEOUT]까지 기다린다. 앱을 켤 때 웹소켓은 그만큼 더 기다리지 않는다.
+ * 직접 주소에서 내려오면 [PROBE_INTERVAL]을 기다리지 않고 [reprobeAfterFallback] 뒤 다시 확인한다 — 서버 재시작·웹소켓 끊김 한 번에
+ * 5분 동안 공개 주소에 머물던 것을 막는다(DV-665).
  * 확인 요청에는 토큰을 싣지 않는다.
  */
 class ServerRoute(
@@ -42,6 +46,7 @@ class ServerRoute(
     httpClient: () -> HttpClient = { HttpClient() },
     /** 확인할 때마다 직접 후보(LAN·Tailscale)별·공개 `/health` 시간(설계 9절 `net_route`). */
     private val onProbe: (ProbeResult) -> Unit = {},
+    private val reprobeAfterFallback: Duration = REPROBE_AFTER_FALLBACK,
 ) {
     /** [lanMs]는 직접 후보(LAN·Tailscale) 주소별, [publicMs]는 공개 주소의 성공 왕복 시간(실패면 null). [chosen]은 옮겨 간 후보. */
     data class ProbeResult(val lanMs: Map<String, Long?>, val publicMs: Long?, val chosen: String? = null) {
@@ -66,6 +71,7 @@ class ServerRoute(
     private val client by lazy { httpClient().config { expectSuccess = false } }
     private val firstProbe = CompletableDeferred<Unit>()
     private val probing = Mutex()
+    private val fellBack = Channel<Unit>(Channel.CONFLATED)
 
     /** 앱을 켤 때 웹소켓이 첫 확인 결과를 기다린다(공개 주소로 붙었다가 곧 다시 붙지 않게). 최대 [PROBE_TIMEOUT]쯤. */
     suspend fun awaitFirstProbe() {
@@ -83,7 +89,7 @@ class ServerRoute(
                 val public = async { health(publicUrl, PUBLIC_TIMEOUT) }
                 // 후보는 모두 동시에 확인한다 — 무리마다 먼저 ok인 쪽을 고르고, 나머지는 기록용으로 끝까지(최대 PROBE_TIMEOUT) 잰다.
                 val lan = firstOk(lanUrls)
-                val tailnet = firstOk(tailnetUrls)
+                val tailnet = firstOk(tailnetUrls, TAILNET_PROBE_TIMEOUT)
                 val chosen = lan.winner.await() ?: tailnet.winner.await()
                 if (chosen != null) _base.value = chosen
                 firstProbe.complete(Unit)
@@ -99,25 +105,25 @@ class ServerRoute(
     private class Probing(val winner: CompletableDeferred<String?>, val times: List<Deferred<Long?>>)
 
     /** [urls]를 함께 확인한다. winner는 먼저 ok인 주소, 모두 실패하면(또는 비면) null. */
-    private fun CoroutineScope.firstOk(urls: List<String>): Probing {
+    private fun CoroutineScope.firstOk(urls: List<String>, timeout: Duration = PROBE_TIMEOUT): Probing {
         val winner = CompletableDeferred<String?>()
-        val times = urls.map { url -> async { health(url, PROBE_TIMEOUT).also { if (it != null) winner.complete(url) } } }
+        val times = urls.map { url -> async { health(url, timeout).also { if (it != null) winner.complete(url) } } }
         launch { times.awaitAll(); winner.complete(null) }
         return Probing(winner, times)
     }
 
     /** [failed] 주소로 보낸 요청·연결이 연결 오류로 끝났다. 그것이 직접 주소(LAN·Tailscale)면 공개 주소로 내려온다. */
     fun fallback(failed: String) {
-        if (isLan(failed)) _base.compareAndSet(failed, publicUrl)
+        if (isLan(failed) && _base.compareAndSet(failed, publicUrl)) fellBack.trySend(Unit)
     }
 
-    /** 켜져 있는 동안 [PROBE_INTERVAL]마다 확인한다(늘 켜 두는 데스크톱이 집에 돌아온 것을 알게). */
+    /** 켜져 있는 동안 [PROBE_INTERVAL]마다(직접 주소에서 내려왔으면 [reprobeAfterFallback] 뒤에) 확인한다(늘 켜 두는 데스크톱이 집에 돌아온 것을 알게). */
     fun start(scope: CoroutineScope) {
         if (directUrls.isEmpty()) return
         scope.launch {
             while (isActive) {
                 probe()
-                delay(PROBE_INTERVAL)
+                if (withTimeoutOrNull(PROBE_INTERVAL) { fellBack.receive() } != null) delay(reprobeAfterFallback)
             }
         }
     }
@@ -144,6 +150,10 @@ class ServerRoute(
 
     companion object {
         val PROBE_TIMEOUT = 1500.milliseconds
+        /** Tailscale 확인 제한. 휴대폰 실측(11-10, LTE) 성공 263~1481ms — 1.5초 경계에서 자주 실패로 잡혔다(DV-665). */
+        val TAILNET_PROBE_TIMEOUT = 3.seconds
+        /** 직접 주소에서 내려온 뒤 다시 확인할 때까지. 서버 재시작(몇 초)이 끝날 만큼, 끊김이 되풀이돼도 잦지 않을 만큼. */
+        val REPROBE_AFTER_FALLBACK = 15.seconds
         val PUBLIC_TIMEOUT = 10.seconds
         val PROBE_INTERVAL = 5.minutes
         /** LAN 요청의 연결 제한. Wi-Fi가 소리 없이 끊겼을 때 오래 매달리지 않게. */
