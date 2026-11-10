@@ -103,7 +103,6 @@ import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingAction
-import com.stellaforge.moonlet.ui.components.ListRowTopGap
 import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.components.floatingEdge
 import com.stellaforge.moonlet.ui.components.floatingShadow
@@ -952,8 +951,8 @@ internal fun ServerScreenContent(
             val barInset = LocalBottomBarInset.current
             val stick = if (screen.stickBottom) rememberStickBottom(listState, screen.startTop) else null
             val jumpScope = rememberCoroutineScope()
-            // 위 여백은 스크롤 안쪽에 둔다(#172). 첫 노드가 전폭 목록이면 줄의 빈 위 여백을 상단 바 아래 빈 자리에 겹친다(아래 contentPadding)
-            val topPad = if (body.firstOrNull()?.isListGroup == true) (LocalTopBarInset.current - ListRowTopGap).coerceAtLeast(0.dp)
+            // 위 여백은 스크롤 안쪽에 둔다(#172). 첫 노드가 전폭 목록이면 화면 위 여백만 뺀다(아래 contentPadding)
+            val topPad = if (body.firstOrNull()?.isListGroup == true) LocalTopBarInset.current
                          else ScreenContentPadding.calculateTopPadding()
             val rowGap = 12.dp
             // 보낸 뒤 서버가 새 pin을 주면 그 줄을 맨 위에 붙인다(렌더러 23, LEADER-643). 앞 메시지 끝이 상단 바 아래끝에 닿게
@@ -973,9 +972,8 @@ internal fun ServerScreenContent(
                         verticalArrangement = Arrangement.spacedBy(rowGap),
                         // 위 여백은 스크롤 안쪽에 둔다(#172). 떠 있는 버튼이 있으면 목록 끝이 가리지 않게 더 띄운다.
                         // 맨 아래 입력창이 있으면 목록 끝은 입력창(탭 바 몫 포함) 위에서 멈춘다.
-                        // 첫 노드가 전폭 목록이면 화면 위 여백(ScreenEdge)을 빼고, 첫 줄의 빈 위 여백은 상단 바 아래쪽 빈 자리에 겹친다 —
-                        // 바 제목·부제와 첫 줄 제목 사이가 구분선과 다음 줄 제목 사이만큼이 된다(LEADER-640). 바는 맨 위에서 바탕과 같은 색이라
-                        // 겹친 자리는 원래 빈 곳이다. 바가 본문 위에 겹치지 않으면(inset 0) 줄 여백을 그대로 둔다.
+                        // 첫 노드가 전폭 목록이면 목록 위 화면 여백(ScreenEdge)만 뺀다(LEADER-640). 줄 자체의 위 여백은 그대로라
+                        // 첫 줄은 상단 바 바로 아래에서 다른 줄과 같은 높이로 시작한다 — 바 밑에 깔리지 않는다(LEADER-699).
                         contentPadding = PaddingValues(
                             top = topPad,
                             bottom = if (composer != null) composerHeight + 12.dp else barInset + if (fab != null || searchNode != null) 88.dp else 72.dp,
