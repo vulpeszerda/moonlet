@@ -170,6 +170,11 @@ def test_turn_end_carries_context_and_tokens(keng, krepo):
     keng.http.patch(f"/v1/sessions/{sid}", json={"model": "kimi-code/kimi-k3-turbo"}).raise_for_status()
     send(keng, sid, "모델 바꿔서")
     assert ends(keng, sid)[-1]["context_window"] == 131072
+    send(keng, sid, "#usage 공식 줄")  # 공식 사용량 줄이 오면 토큰은 그 값, 컨텍스트는 그대로 기록에서(LEADER-655)
+    end = ends(keng, sid)[-1]
+    assert end["usage"] == {"prompt_tokens": 21000, "completion_tokens": 50, "total_tokens": 21050}
+    assert (end["context_tokens"], end["context_window"]) == (17000, 131072)
+    assert "turn.usage" not in json.dumps(keng.events(sid), ensure_ascii=False)
     send(keng, sid, "#badwire")
     other = new(keng, krepo, "#nowire")
     for end in (ends(keng, sid)[-1], ends(keng, other)[-1]):

@@ -14,8 +14,10 @@
   env `KIMI_CODE_TRUST_WORKSPACE=1`로 띄운다(grok `--trust`와 같은 수준). MCP 자식은 kimi env를 물려받아 훅 API 값이 그대로 닿는다.
 - 워커 안내를 넣을 칸이 없다(`--agent-file`은 기본 프롬프트를 통째로 바꾼다) — 새 대화 첫 턴의 글 앞에 붙인다. 그래서 context.md를 고치면 새 대화부터 바뀐다.
 - 컨텍스트·토큰(DV-661, 집주인 지시 LEADER-654): 와이어에는 없고 kimi가 대화마다 쓰는 기록 `~/.kimi-code/sessions/*/<세션 id>/agents/main/wire.jsonl`에 있다.
-  턴이 끝나면(resume_hint) 그 파일의 마지막 `turn.prompt` 뒤 줄에서 `token_counting.turn_recorded`(지금 컨텍스트)·`usage.record`(호출마다 사용량)를 읽고,
-  창 크기는 쓴 모델의 `max_context_size`(config.toml). 파일이 없거나 꼴이 다르면 표시만 빠진다. 구독 요금이라 비용(돈) 칸은 없다.
+  kimi 프로세스가 끝난 뒤(끝날 때 마저 쓴다) 그 파일의 마지막 `turn.prompt` 뒤 줄에서 `token_counting.turn_recorded`(지금 컨텍스트)·`usage.record`(호출마다 사용량)를
+  한 번 읽고, 창 크기는 쓴 모델의 `max_context_size`(config.toml). 파일이 없거나 꼴이 다르면 표시만 빠진다. 구독 요금이라 비용(돈) 칸은 없다.
+  이 파일 꼴은 공식이 아니다(LEADER-655). 와이어에 공식 사용량 줄 `{role: "meta", type: "turn.usage", usage: {inputTokens, outputTokens,
+  cacheReadTokens, cacheCreationTokens}}`(MoonshotAI/kimi-code#3080 제안 꼴, 2.5.2에는 없음)이 오면 토큰은 그 값을 먼저 쓴다. 컨텍스트는 그 줄에 없어 파일에서.
 """
 
 import json
@@ -144,6 +146,12 @@ def translate(msg: dict, state: dict) -> list[dict]:
         ok = not text.lstrip().lower().startswith(("error", "<system>error"))
         return [{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": msg.get("tool_call_id"),
                                                           "is_error": not ok, "content": text}]}}]
+    if role == "meta" and t == "turn.usage" and isinstance(msg.get("usage"), dict):  # 공식 사용량(LEADER-655) — 파일 값보다 먼저
+        u = msg["usage"]
+        sent = sum(int(u.get(k) or 0) for k in ("inputTokens", "cacheReadTokens", "cacheCreationTokens"))
+        out = int(u.get("outputTokens") or 0)
+        state["usage"] = {"prompt_tokens": sent, "completion_tokens": out, "total_tokens": sent + out}
+        return []
     if role == "meta" and t == "session.resume_hint":  # 턴이 잘 끝난 뒤에만 온다
         state["session"] = msg.get("session_id")
         return [{"type": "system", "subtype": "init", "session_id": msg.get("session_id"), "model": None},
@@ -191,7 +199,8 @@ class KimiBackend(GrokBackend):
         return translate(msg, state)
 
     def end_info(self, engine, state: dict) -> dict:
-        return wire_usage(engine.cfg.kimi_config, state.get("session"))
+        info = wire_usage(engine.cfg.kimi_config, state.get("session"))
+        return {**info, "usage": state["usage"]} if state.get("usage") else info
 
     def lost(self, stderr: str) -> bool:
         return "Session \"" in stderr and LOST in stderr and "different directory" not in stderr
