@@ -999,7 +999,7 @@ def new_tools(ctx: UiContext, repo: dict, d: dict, in_repo: list[dict]) -> list[
         model = button(short_model(d["model"]) if d["model"] else "기본 모델",
                        navigate("admin.cc/models", b="opencode", r=repo["id"], **({"m": d["model"]} if d["model"] else {})), variant="tonal")
     else:
-        model = choices and button(model_chip_label(d, choices), model_sheet(d, choices, act="draft", note="첫 메시지부터 이 모델로 해요."),
+        model = choices and button(model_chip_label(d, choices, short=True), model_sheet(d, choices, act="draft", note="첫 메시지부터 이 모델로 해요."),
                                    variant="tonal")
     branch = None
     with contextlib.suppress(EngineOff, EngineError):
@@ -1981,10 +1981,12 @@ def model_choices(b: dict) -> list[dict] | None:
     """입력창 모델 칩이 고르게 할 모델(DV-608 — 에이전트마다 다르다). 한 줄: id("" = 그 CLI 기본) · 이름 · 설명 · 노력 단계.
     Claude Code는 이 화면의 MODELS·EFFORTS, Codex는 엔진이 실어 준 Codex CLI 모델 목록(모델마다 노력 단계가 다르다).
     None = 이 칩이 없는 에이전트(grok·bash는 고를 것이 없고, OpenCode·OpenRouter는 찾기가 있는 고르기 화면).
-    Claude Code의 "기본"은 엔진이 배운 실제 모델(default_model)을 resolved로 싣는다(LEADER-702) — 앱에 박지 않는다."""
+    Claude Code의 "기본"은 엔진이 배운 실제 모델(default_model)을 resolved로, 기본 effort가 풀린 단계(default_effort)를
+    effort_default로 싣는다(LEADER-702·705) — 앱에 박지 않는다."""
     if b["name"] == "claude":
         default = claude_model_name(b.get("default_model"))
-        return [{"id": v, "name": label, "efforts": [e for e, _ in EFFORTS],
+        effort = {"effort_default": b["default_effort"]} if b.get("default_effort") else {}
+        return [{"id": v, "name": label, "efforts": [e for e, _ in EFFORTS], **effort,
                  "note": f"지금 {default} · {MODEL_NOTES[v]}" if not v and default else MODEL_NOTES.get(v),
                  **({"resolved": default} if not v and default else {})} for v, label in MODELS]
     if b["name"] in CLI_MODELS and "model" in b.get("options", ()):  # 몇 개뿐이라 바텀시트로(Kimi Code는 노력 없음, DV-654)
@@ -1996,17 +1998,26 @@ def model_choices(b: dict) -> list[dict] | None:
     return None
 
 
-def model_chip_label(s: dict, choices: list[dict] | None = None) -> str:
+def model_chip_label(s: dict, choices: list[dict] | None = None, short: bool = False) -> str:
     """입력창 모델 칩 글(Claude 앱 "Opus 5.5 중간"): 모델 · 노력. 노력이 기본이면 모델만.
-    Claude Code는 마지막 턴이 실제로 쓴 모델(model_used)로, 아직 안 돈 기본이면 엔진이 배운 기본 모델로 푼다(LEADER-702)."""
+    Claude Code는 마지막 턴이 실제로 쓴 모델(model_used)로, 아직 안 돈 기본이면 엔진이 배운 기본 모델로 푼다(LEADER-702).
+    short: 입력창 칩은 "기본 · "을 붙이지 않는다 — 옆 브랜치 칩이 줄 끝에서 잘렸다(LEADER-705). 기본인지는 칩을 누른 시트에 체크로."""
     names = {c["id"]: c for c in choices or []}
     used = claude_model_name(s.get("model_used"))
     if s.get("model"):
         model = used or (names.get(s["model"]) or {}).get("name") or s["model"]
     else:
         resolved = used or (names.get("") or {}).get("resolved")
-        model = f"기본 · {resolved}" if resolved else "기본 모델"
+        model = (resolved if short else f"기본 · {resolved}") if resolved else "기본 모델"
     return f"{model} · {EFFORT_LABELS.get(s['effort'], s['effort'])}" if s.get("effort") else model
+
+
+def effort_default(s: dict, choices: list[dict] | None = None) -> str | None:
+    """effort "기본"이 풀린 실제 단계: 이 세션이 배운 것(effort_used), 없으면 엔진이 배운 기본(effort_default, LEADER-705).
+    claude init 줄의 `per_turn_effort_active`는 단계가 아니라 effort를 보내는 방식(캐시) 표시라 쓰지 않는다."""
+    if s.get("effort"):
+        return None
+    return s.get("effort_used") or next((c["effort_default"] for c in choices or [] if c.get("effort_default")), None)
 
 
 def model_sheet(s: dict, choices: list[dict] | None = None, act: str = "options", note: str = "고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요.") -> dict:
@@ -2019,15 +2030,18 @@ def model_sheet(s: dict, choices: list[dict] | None = None, act: str = "options"
         choices.append({"id": now, "name": now, "note": None, "efforts": [""]})
     cur = next(c for c in choices if c["id"] == now)
     fit = lambda c: {} if effort in c["efforts"] else {"effort": ""}  # noqa: E731
+    learned = effort_default({**s, "effort": ""}, choices)  # 기본이 풀린 실제 단계(LEADER-705)
+    base = f"지금 {learned} · 모델마다 정해진 기본값" if learned else "모델마다 정해진 기본값"
     efforts = sheet("노력(생각 깊이)", card(*[
-        list_item(v or "기본", supporting=EFFORT_LABELS.get(v, v) if v else "모델마다 정해진 기본값",
+        list_item(v or "기본", supporting=EFFORT_LABELS.get(v, v) if v else base,
                   trailing=v == effort and icon("check", color="accent"), action=call(act, effort=v))
         for v in cur["efforts"]], padding="none", spacing="none"))
+    shown = EFFORT_LABELS.get(effort, effort) if effort or not learned else f"기본 · {EFFORT_LABELS.get(learned, learned)}"
     return sheet(
         "모델 선택",
         card(*[list_item(c["name"], supporting=c.get("note"), trailing=c["id"] == now and icon("check", color="accent"),
                          action=call(act, model=c["id"], **fit(c))) for c in choices], padding="none", spacing="none"),
-        len(cur["efforts"]) > 1 and card(list_item("노력", trailing=row(text(EFFORT_LABELS.get(effort, effort), style="body_medium", color="text_muted"),
+        len(cur["efforts"]) > 1 and card(list_item("노력", trailing=row(text(shown, style="body_medium", color="text_muted"),
                                                                      icon("chevron_right", color="text_muted"), spacing="xs", align="center"),
                                                  action=efforts), padding="none", spacing="none"),
         text(note, style="label_small", color="text_muted"),
@@ -2123,7 +2137,7 @@ def session_tools(ctx: UiContext, s: dict) -> list[dict] | None:
     if is_chat(s) or is_opencode(s):  # OpenRouter 모델은 수백 개라 바텀시트 대신 찾기가 있는 고르기 화면으로
         model = button(s.get("model_name") or short_model(s.get("model")), navigate("admin.cc/models", b=backend_of(s), s=s["id"]), variant="tonal")
     else:
-        model = choices and button(model_chip_label(s, choices), model_sheet(s, choices), variant="tonal")
+        model = choices and button(model_chip_label(s, choices, short=True), model_sheet(s, choices), variant="tonal")
     return [t for t in (model, session_branch_chip(ctx, s)) if t] or None
 
 
@@ -2177,7 +2191,8 @@ def options_label(s: dict) -> str:
     if not is_claude(s):
         return backend_of(s)
     used = claude_model_name(s.get("model_used"))  # 실제로 쓴 모델(LEADER-702)
-    return f"모델 {s.get('model') or '기본'}{f'({used})' if used else ''} · effort {s.get('effort') or '기본'}"
+    effort = effort_default(s)  # 기본 effort가 풀린 실제 단계(LEADER-705)
+    return f"모델 {s.get('model') or '기본'}{f'({used})' if used else ''} · effort {s.get('effort') or '기본'}{f'({effort})' if effort else ''}"
 
 
 def options_row(s: dict) -> dict:
@@ -2212,17 +2227,19 @@ def options_screen(ctx: UiContext) -> dict:
             text(f"고르면 다음 턴부터 바뀌어요. {chat_usage(s)}", style="body_small", color="text_muted"),
             topics=[session_topic(sid)],
         )
-    models = [(c["id"], f"기본 · {c['resolved']}" if c.get("resolved") else c["name"])
-              for c in model_choices(next((b for b in _backends(ctx) if b["name"] == "claude"), CLAUDE_BACKEND))]
+    choices = model_choices(next((b for b in _backends(ctx) if b["name"] == "claude"), CLAUDE_BACKEND))
+    models = [(c["id"], f"기본 · {c['resolved']}" if c.get("resolved") else c["name"]) for c in choices]
     if s.get("model") and s["model"] not in dict(models):
         models.append((s["model"], s["model"]))
+    learned = effort_default({**s, "effort": ""}, choices)  # "기본 · high"(LEADER-705)
+    efforts = [(v, f"기본 · {learned}" if not v and learned else label) for v, label in EFFORTS]
     return screen(
         "모델·effort",
         text("고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요.", style="body_small", color="text_muted"),
         section("모델"),
         chips("model", models, s.get("model") or "", action=call("options")),
         section("effort(생각 깊이)"),
-        chips("effort", EFFORTS, s.get("effort") or "", action=call("options")),
+        chips("effort", efforts, s.get("effort") or "", action=call("options")),
         topics=[session_topic(sid)],
     )
 

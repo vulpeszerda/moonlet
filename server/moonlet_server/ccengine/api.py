@@ -179,6 +179,7 @@ class HookIn(BaseModel):
     turn: int
     tool_name: str
     tool_input: dict = {}
+    effort: str | None = Field(default=None, max_length=20)  # 이 턴의 실제 effort 단계(훅 입력, LEADER-705)
 
 
 def _b64(data: str) -> bytes:
@@ -503,7 +504,7 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     # ── 훅 (훅 토큰) ──
     @app.post("/v1/hook/pretooluse")
     async def hook_pretooluse(request: Request, body: HookIn):
-        decision, reason = await eng(request).gate(body.session, body.turn, body.tool_name, body.tool_input)
+        decision, reason = await eng(request).gate(body.session, body.turn, body.tool_name, body.tool_input, body.effort)
         return {"decision": decision, "reason": reason}
 
     @app.post("/v1/hook/permission")

@@ -23,6 +23,13 @@ def _emit(decision: str, reason: str = "") -> None:
     }}, ensure_ascii=False))
 
 
+def effort_level(payload: dict, env: dict) -> str | None:
+    """이 턴에 실제로 쓰인 effort 단계(claude 훅 입력 `effort.level`, 없으면 `CLAUDE_EFFORT`). init 줄에는 단계가 없어 여기서 배운다(LEADER-705)."""
+    e = payload.get("effort")
+    level = e.get("level") if isinstance(e, dict) else None
+    return str(level or env.get("CLAUDE_EFFORT") or "")[:20] or None
+
+
 def decide(payload: dict, env: dict) -> tuple[str, str]:
     tool_name = str(payload.get("tool_name") or "")
     tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
@@ -40,7 +47,7 @@ def decide(payload: dict, env: dict) -> tuple[str, str]:
         return "allow", "auto-approve"
     body = json.dumps({
         "session": int(env.get("MOONLET_CC_SESSION") or 0), "turn": int(env.get("MOONLET_CC_TURN") or 0),
-        "tool_name": tool_name, "tool_input": tool_input,
+        "tool_name": tool_name, "tool_input": tool_input, "effort": effort_level(payload, env),
     }).encode()
     req = urllib.request.Request(
         url.rstrip("/") + "/v1/hook/pretooluse", data=body,

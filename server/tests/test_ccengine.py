@@ -1058,6 +1058,23 @@ def test_set_options_next_turn(eng, repo, tmp_path):
     assert eng.session(sid)["session"]["model_used"] == "fake-model"
 
 
+def test_default_effort_learned_from_hook(eng, repo):
+    """기본 effort가 풀린 실제 단계(LEADER-705): init 줄에는 없어 훅 입력 effort.level에서 배운다. 턴마다 한 번만 남긴다."""
+    claude_row = lambda: next(b for b in eng.get("/v1/backends") if b["name"] == "claude")  # noqa: E731
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text 쓰기 없음"})["session"]["id"]
+    eng.wait_idle(sid)
+    assert eng.session(sid)["session"]["effort_used"] is None and claude_row()["default_effort"] is None  # 쓰기 도구가 없으면 아직 모름
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#write 하나"})
+    eng.wait_idle(sid)
+    assert [e["data"] for e in eng.events(sid) if e["kind"] == "effort"] == [{"level": "fake-effort", "asked": ""}]
+    assert eng.session(sid)["session"]["effort_used"] == "fake-effort" and claude_row()["default_effort"] == "fake-effort"
+    eng.http.patch(f"/v1/sessions/{sid}", json={"effort": "high"})
+    assert eng.session(sid)["session"]["effort_used"] is None  # 바꾼 뒤 아직 안 돌아 모른다
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#write 둘"})
+    eng.wait_idle(sid)
+    assert eng.session(sid)["session"]["effort_used"] == "high" and claude_row()["default_effort"] == "fake-effort"  # high 턴은 기본이 아니다
+
+
 def test_secret_path_denied_by_hook(eng, repo):
     sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#secret"})["session"]["id"]
     eng.wait_idle(sid)

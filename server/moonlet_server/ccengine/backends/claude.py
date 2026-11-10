@@ -23,13 +23,20 @@ class ClaudeBackend:
         return fields
 
     def summary(self, engine, s: dict) -> dict:
-        """model_used: 마지막 턴이 실제로 쓴 모델(init 줄) — 그 뒤 모델을 바꿨으면 None(다음 턴부터라 아직 모름, LEADER-702)."""
+        """model_used: 마지막 턴이 실제로 쓴 모델(init 줄) — 그 뒤 모델을 바꿨으면 None(다음 턴부터라 아직 모름, LEADER-702).
+        effort_used: 마지막으로 배운 실제 effort 단계(훅) — 그 뒤 effort를 바꿨으면 None(LEADER-705)."""
         d = (engine.store.last_event(s["id"], "turn_start") or {}).get("data") or {}
-        return {"model_used": d.get("model") if d.get("asked", s["model"] or "") == (s["model"] or "") else None}
+        e = (engine.store.last_event(s["id"], "effort") or {}).get("data") or {}
+        return {"model_used": d.get("model") if d.get("asked", s["model"] or "") == (s["model"] or "") else None,
+                "effort_used": e.get("level") if e.get("asked") == (s["effort"] or "") else None}
 
     def default_model(self, engine) -> str | None:
         """기본(--model 없음)이 풀린 실제 모델 — claude가 정하니 마지막 기본 턴의 init 줄에서 배운다(LEADER-702)."""
         return engine.store.default_model(self.name)
+
+    def default_effort(self, engine) -> str | None:
+        """기본(--effort 없음)이 풀린 실제 단계 — init 줄에는 없어(`per_turn_effort_active`는 캐시 방식 표시일 뿐) 훅 입력에서 배운다(LEADER-705)."""
+        return engine.store.default_effort(self.name)
 
     regen_fork = True  # [다시 받기]는 앞 답 uuid에서 갈라 낸다 — 그 uuid가 없는 옛 기록이면 막는다
 
