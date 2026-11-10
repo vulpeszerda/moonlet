@@ -62,6 +62,8 @@ import com.stellaforge.moonlet.ui.sdui.linkTarget
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -428,7 +430,15 @@ class ShellSnapshotTest {
         )
         for ((name, from, to) in scenes) {
             var state by mutableStateOf(from)
-            val scene = ImageComposeScene(STRIP_WIDTH * DENSITY, WIDE_HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
+            // 효과(LaunchedEffect)는 앱의 메인 스레드처럼 줄 세워 프레임 사이에 돌린다. 기본(Unconfined)은 배치 도중에 바로 돌려,
+            // 칸 폭이 바뀌는 동안 대화 화면의 맨 아래 따라가기(stick_bottom)가 배치 안에서 스크롤해 효과가 모두 멈춘다(앱에는 없는 일).
+            val tasks = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+            val main = java.util.concurrent.Executor { tasks.add(it) }.asCoroutineDispatcher()
+            fun drain() {
+                while (true) (tasks.poll() ?: break).run()
+            }
+            val errors = CoroutineExceptionHandler { _, e -> System.err.println("strip-effect-error $name: $e") }
+            val scene = ImageComposeScene(STRIP_WIDTH * DENSITY, WIDE_HEIGHT * DENSITY, Density(DENSITY.toFloat()), main + errors) {
                 MoonletTheme(ThemeMode.LIGHT, 1f) {
                     WideFrame(sidebar = { Sidebar(owner.me, "admin.cc", collapsed = false, onToggle = {}) {} }, snackbar = remember { SnackbarSpot() }) {
                         Strip(state.first, state.second)
@@ -439,9 +449,11 @@ class ShellSnapshotTest {
                 var t = 0L
                 fun at(ms: Long): Image {
                     while (t < ms) {
+                        drain()
                         scene.render(t * 1_000_000L)
                         t += 16
                     }
+                    drain()
                     return scene.render(t * 1_000_000L)
                 }
                 val frames = mutableListOf(at(1_000))

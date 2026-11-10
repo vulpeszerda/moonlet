@@ -1,7 +1,10 @@
 package com.stellaforge.moonlet.ui.sdui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -134,6 +137,36 @@ class PaneStripTest {
             // B는 들어와서 나갈 때까지 한 번만 만들어졌다 — 오른쪽 칸 → 왼쪽 칸 → 오른쪽 칸 → 한 칸 → 다시 두 칸을 옮겨도
             assertEquals(1, seen.mounts["B"], "B를 다시 만들지 않음")
             assertEquals(1, seen.mounts["C"])
+        } finally {
+            scene.close()
+        }
+    }
+
+    /** 앱처럼 넓은 화면 틀(사이드바 + Scaffold) 안, 밀도 2에서도 칸이 끝까지 움직인다. */
+    @Test
+    fun movesInsideWideFrame() {
+        val seen = Seen()
+        val scene = ImageComposeScene(2 * (260 + W), 1200, Density(2f)) {
+            MoonletTheme {
+                com.stellaforge.moonlet.ui.shell.WideFrame(
+                    sidebar = { Box(Modifier.width(260.dp).fillMaxHeight()) },
+                    snackbar = androidx.compose.runtime.remember { com.stellaforge.moonlet.ui.common.SnackbarSpot() },
+                ) {
+                    PaneStrip(stack, folded = folded) { item, _ ->
+                        Box(Modifier.fillMaxSize().onGloballyPositioned {
+                            seen.x[item] = it.positionInRoot().x / 2 - 260
+                            seen.width[item] = it.size.width / 2f
+                        })
+                    }
+                }
+            }
+        }
+        try {
+            scene.settle()
+            stack = listOf("A", "B")
+            scene.settle()
+            assertEquals(L, seen.width["A"])
+            assertEquals(L + 1, seen.x["B"])
         } finally {
             scene.close()
         }
