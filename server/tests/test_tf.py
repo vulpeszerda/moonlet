@@ -1888,6 +1888,26 @@ def test_ticket_numbers_link_to_tf_only_on_renderer_12(env):
         TF_EVENTS.pop()
 
 
+def test_ticket_numbers_link_when_board_ids_have_instance_prefix():
+    """board 번호에 인스턴스 접두어가 붙어 와도(`moonlet.LEADER-684`, tf #326) 글 속 옛 꼴 `LEADER-667`이 링크가 된다(LEADER-684 —
+    접두어째 접두어로 모아 하나도 안 잡혔다). 표 칸·굵게·목록 안도, 이 인스턴스 접두어를 붙인 번호도. 다른 인스턴스(`tftf.DV-313`)는 아님."""
+    from moonlet_server.ui.screens.cc import link_tickets, ticket_pattern, ticket_tops
+    from moonlet_server.ui.markdown import blocks
+    board = {"modules": [{"todo": [{"id": "moonlet.DV-699"}], "doing": [{"id": "moonlet.LEADER-684"}]}],
+             "inbox": [{"id": "moonlet.UP-180"}]}
+    # 그리핀 대화 110의 실제 답 꼴: 다른 인스턴스 번호를 접두어 없이 쓴 LEADER-1119는 이 tf에 없어 링크하지 않는다(눌러 "티켓이 없어요"가 났다)
+    text = ("**LEADER-667**에서 정했고 DV-678이 고쳤어요.\n\n"
+            "| 티켓 | 상태 |\n|---|---|\n| LEADER-677 | 끝 |\n| **DV-690** | 진행 |\n\n"
+            "- 목록 안 LEADER-661\n- 접두어째 moonlet.LEADER-646\n- 다른 인스턴스 tftf.DV-313, UTF-8\n"
+            "- tftf에서는 후속 LEADER-1119가 남아 있어요")
+    node = {"type": "column", "children": blocks(text, rich=True)}
+    link_tickets(node, {"pattern": ticket_pattern(board), "tops": ticket_tops(board), "node": "moonlet:/"})
+    linked = [r["url"] for n in walk(node) for r in n.get("runs") or [] if r.get("url")]
+    assert linked == [f"moonlet://tf/moonlet.{t}" for t in
+                      ("LEADER-667", "DV-678", "LEADER-677", "DV-690", "LEADER-661", "LEADER-646")]
+    assert ticket_tops(board) == {"DV": 699, "LEADER": 684}
+
+
 def test_path_link_opens_ticket_screen(env):
     """경로형 tf 주소(LEADER-661): 앱은 `moonlet://tf/tftf.UP-10`의 경로를 route로 보낸다(옛 앱도). 서버가 풀어 같은 티켓 화면 —
     접두어 없는 번호는 그리핀이 잇는 tf로, 옛 주소(node·t)도 그대로. 같은 route로 오는 액션도 푼다."""
