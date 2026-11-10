@@ -27,6 +27,7 @@ def env(tmp_path):
         jwt_secret="test-secret-0123456789abcdef0123456789",
         database_url=f"sqlite:///{tmp_path / 'test.db'}",
         releases_dir=str(tmp_path / "releases"),
+        release_lock_dir=str(tmp_path / "locks"),  # 운영 잠금 폴더를 읽지 않게(#442)
     )
     with TestClient(create_app(settings, FakeGoogle(), NullPushSender())) as client:
         yield client, ReleaseStore(settings.releases_dir), tmp_path
