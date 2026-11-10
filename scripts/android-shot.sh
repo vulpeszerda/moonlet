@@ -8,6 +8,7 @@
 #                !back = 시스템 뒤로 · !shot:<꼬리> = 그 자리에서 <이름>-<꼬리>.png로 찍기(이동 확인, LEADER-594)
 #                !up = 손가락으로 아래로 한 번 밀기(위쪽 옛 내용으로 스크롤 — 대화 이어 받기 확인, AR-41)
 #                !type:<글> = 포커스된 칸에 치기 · !copyall = 칸 글 전체 복사 · !clear = 칸 비우기 · !wait:<n> = n초 기다리기
+#                !rec:<n> = 그 자리부터 n초 화면 녹화 → <이름>.mp4(애니메이션 확인, LEADER-681)
 #                !hold:<n> = 첫 입력칸 줄의 화면 폭 n% 자리를 길게 누르기(붙여넣기 메뉴, DV-614)
 #     --ime      다 누른 뒤 화면의 첫 입력칸을 눌러 키보드를 열고 찍는다
 #     --dark     다크 모드로 찍는다
@@ -162,6 +163,8 @@ for spec in "$@"; do
                 '!shot:'*) a exec-out screencap -p > "$OUT/$name-${t#!shot:}.png"; echo "$OUT/$name-${t#!shot:}.png" ;;
                 '!type:'*) a shell input text "${t#!type:}"; sleep 1 ;;  # 포커스된 칸에 글 치기(ASCII)
                 '!wait:'*) sleep "${t#!wait:}" ;;  # n초 기다리기(답이 흘러 들어오는 중을 찍기, LEADER-643)
+                '!rec:'*)  # 지금부터 n초 화면 녹화 → <이름>.mp4(스크롤 애니메이션 확인, LEADER-681)
+                    a shell screenrecord --time-limit "${t#!rec:}" /sdcard/shot-rec.mp4 & REC=$!; sleep 1 ;;
                 '!copyall') a shell input keycombination 113 29; a shell input keycombination 113 31; sleep 1 ;;  # Ctrl+A · Ctrl+C
                 '!clear') a shell input keycombination 113 29; a shell input keyevent KEYCODE_DEL; sleep 1 ;;
                 '!hold:'*)  # 첫 입력칸 세로 가운데, 화면 폭 <n>% 자리를 1.2초 길게 누르기(붙여넣기 메뉴 확인, DV-614)
@@ -178,5 +181,9 @@ for spec in "$@"; do
     fi
     a exec-out screencap -p > "$OUT/$name.png"
     echo "$OUT/$name.png"
+    if [ -n "${REC:-}" ]; then
+        wait "$REC" || true; REC=""
+        a pull /sdcard/shot-rec.mp4 "$OUT/$name.mp4" >/dev/null && echo "$OUT/$name.mp4"
+    fi
     if [ "$IME" = 1 ]; then a shell input keyevent KEYCODE_BACK; sleep 1; fi  # &&로 쓰면 --ime 없을 때 마지막 줄이 1로 끝난다
 done

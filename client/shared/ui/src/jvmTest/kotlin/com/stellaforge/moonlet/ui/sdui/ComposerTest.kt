@@ -115,16 +115,19 @@ class ComposerTest {
         }
     }
 
-    private fun frames(scene: ImageComposeScene) {
-        for (f in 0 until 30) scene.render(f * 16_000_000L)
+    /** 시험 시계 — 프레임마다 앞으로만 간다(애니메이션 스크롤이 시간을 따라 움직이게, LEADER-681). */
+    private var clock = 0L
+
+    private fun frames(scene: ImageComposeScene, n: Int = 30) {
+        repeat(n) { scene.render(clock); clock += 16_000_000L }
     }
 
-    private fun Run.tap(x: Float, y: Float) {
+    private fun Run.tap(x: Float, y: Float, n: Int = 30) {
         val at = Offset(x, y)
         scene.sendPointerEvent(PointerEventType.Move, at)
         scene.sendPointerEvent(PointerEventType.Press, at)
         scene.sendPointerEvent(PointerEventType.Release, at)
-        frames(scene)
+        frames(scene, n)
     }
 
     private fun Run.key(shift: Boolean) {
@@ -428,6 +431,7 @@ class ComposerTest {
                 tap(WIDTH - 44f, rowY) // 보내기
                 assertEquals(listOf("send"), sent)
                 screen = pinned(before + 1, pin = before + 1) // 서버가 방금 보낸 내 말 줄과 새 pin을 준다
+                assertTrue(list.glides(scene), "내 말은 순간이동하지 않고 부드럽게 올라간다($before, 바 $bar)") // LEADER-681
                 frames(scene)
                 val mine = "ev:${before + 1}"
                 assertEquals(0 to false, list.pinnedAt(mine), "보낸 직후 내 말이 맨 위, 앞 줄은 화면 밖($before, 바 $bar)")
@@ -438,13 +442,21 @@ class ComposerTest {
                 frames(scene)
                 assertEquals(0 to false, list.pinnedAt(mine), "답이 길어져도 바닥으로 따라가지 않는다($before, 바 $bar)")
                 assertTrue(list.canScrollForward, "아래 답은 사람이 내려 읽는다")
-                tap(WIDTH / 2f, (HEIGHT - BAR - 64 - 8 - 20).toFloat()) // "맨 아래로"
+                tap(WIDTH / 2f, (HEIGHT - BAR - 64 - 8 - 20).toFloat(), n = 0) // "맨 아래로"
+                assertTrue(list.glides(scene), "맨 아래로도 부드럽게 내려간다($before, 바 $bar)") // LEADER-681
+                frames(scene, 60)
                 assertFalse(list.canScrollForward, "맨 아래로를 누르면 맨 아래($before)")
                 screen = pinned(before + 1, pin = before + 1, answer = 45)
                 frames(scene)
                 assertFalse(list.canScrollForward, "그다음은 다시 따라간다($before)")
             }
         }
+    }
+
+    /** 몇 프레임 동안 스크롤 자리가 세 군데 이상을 지나나 — 한 프레임에 건너뛰면(순간이동) 두 군데뿐이다. */
+    private fun LazyListState.glides(scene: ImageComposeScene): Boolean {
+        val spots = (1..12).map { frames(scene, 1); firstVisibleItemIndex to firstVisibleItemScrollOffset }
+        return spots.distinct().size >= 3
     }
 
     @Test

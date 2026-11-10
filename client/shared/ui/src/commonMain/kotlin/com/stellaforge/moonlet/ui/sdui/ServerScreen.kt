@@ -923,7 +923,7 @@ internal fun ServerScreenContent(
                     // 내 말을 붙여 둔 동안도 아래에 답이 더 있으면 뜬다.
                     if (stick != null && (!stick.follow || stick.pinned != null) && listState.canScrollForward) {
                         JumpToBottom(
-                            onClick = { jumpScope.launch { stick.jump() } },
+                            onClick = { jumpScope.launch { stick.jump(animate = true) } },
                             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + Space.SM),
                         )
                     }
