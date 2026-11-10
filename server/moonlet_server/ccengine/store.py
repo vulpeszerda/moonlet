@@ -129,6 +129,13 @@ _MIGRATIONS = [
         at REAL NOT NULL
     );
     """,
+    # 7: 한 번짜리 예약(DV-697). 새 빈 표만 — 줄이 있는 예약은 cron("") 대신 run_at에 한 번 돌고, 돈 뒤(last_run)는 다시 안 돈다.
+    """
+    CREATE TABLE cc_schedule_once (
+        schedule_id INTEGER PRIMARY KEY,
+        run_at REAL NOT NULL
+    );
+    """,
 ]
 
 # 세션 줄에 backend·system_prompt·안 읽음(표 6)을 붙여 읽는다(backend 줄이 없으면 claude).
@@ -136,9 +143,9 @@ _SESSION_SELECT = ("SELECT s.*, COALESCE(b.backend, 'claude') AS backend, b.syst
                    "FROM cc_sessions s LEFT JOIN cc_session_backends b ON b.session_id = s.id "
                    "LEFT JOIN cc_session_unread u ON u.session_id = s.id")
 
-# 예약 줄에 일시정지(표 5)를 붙여 읽는다(줄이 없으면 켜짐).
-_SCHEDULE_SELECT = ("SELECT c.*, COALESCE(t.paused, 0) AS paused FROM cc_schedules c "
-                    "LEFT JOIN cc_schedule_state t ON t.schedule_id = c.id")
+# 예약 줄에 일시정지(표 5)와 한 번짜리 시각(표 7)을 붙여 읽는다(줄이 없으면 켜짐 · cron 예약).
+_SCHEDULE_SELECT = ("SELECT c.*, COALESCE(t.paused, 0) AS paused, o.run_at AS once_at FROM cc_schedules c "
+                    "LEFT JOIN cc_schedule_state t ON t.schedule_id = c.id LEFT JOIN cc_schedule_once o ON o.schedule_id = c.id")
 
 SESSION_STATUSES =("idle", "running", "queued", "interrupted", "closed")
 
@@ -370,12 +377,26 @@ class Store:
 
     # ── 예약 (DV-436) ──
     def add_schedule(self, repo_id: int, name: str, cron: str, prompt: str, model: str | None, effort: str | None,
-                     created_by: int) -> dict:
-        cur = self._q(
-            "INSERT INTO cc_schedules(repo_id, name, cron, prompt, model, effort, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
-            (repo_id, name, cron, prompt, model, effort, created_by, time.time()),
-        )
+                     created_by: int, once_at: float | None = None) -> dict:
+        """once_at을 주면 한 번짜리(cron은 빈 글) — 두 줄을 한 트랜잭션에 넣어 반쯤 만든 예약이 돌지 않게."""
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                cur = self._db.execute(
+                    "INSERT INTO cc_schedules(repo_id, name, cron, prompt, model, effort, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                    (repo_id, name, "" if once_at is not None else cron, prompt, model, effort, created_by, time.time()),
+                )
+                if once_at is not None:
+                    self._db.execute("INSERT INTO cc_schedule_once(schedule_id, run_at) VALUES (?,?)", (cur.lastrowid, once_at))
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
         return self.schedule(cur.lastrowid)
+
+    def claim_once(self, schedule_id: int, at: float) -> bool:
+        """한 번짜리 예약을 돌릴 차례를 가져간다. 아직 안 돈 것(last_run 없음)만 — 이미 돌았거나 다른 쪽이 먼저 가져갔으면 False."""
+        return self._q("UPDATE cc_schedules SET last_run=? WHERE id=? AND last_run IS NULL", (at, schedule_id)).rowcount == 1
 
     def schedule(self, schedule_id: int) -> dict | None:
         return _row(self._q(f"{_SCHEDULE_SELECT} WHERE c.id=?", (schedule_id,)).fetchone())
@@ -423,6 +444,7 @@ class Store:
     def delete_schedule(self, schedule_id: int) -> None:
         self._q("DELETE FROM cc_schedules WHERE id=?", (schedule_id,))
         self._q("DELETE FROM cc_schedule_state WHERE schedule_id=?", (schedule_id,))
+        self._q("DELETE FROM cc_schedule_once WHERE schedule_id=?", (schedule_id,))
 
     # ── tf 연결 (AR-32) ──
     def add_tf_link(self, sid: int, node: str, root: str, title: str, origin: str) -> dict:

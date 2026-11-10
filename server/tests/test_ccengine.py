@@ -1018,7 +1018,8 @@ def test_argv_default_order_and_context(cfg, monkeypatch):
     assert "그리핀" in ctx and "mcp__moonlet__ask_choice" in ctx and "moonlet-files" in ctx  # CHOICE_NOTE가 옮겨 옴
     assert (worker.PACKAGE_DIR / ".claude-plugin/plugin.json").is_file()
     skills = sorted(p.parent.name for p in (worker.PACKAGE_DIR / "skills").glob("*/SKILL.md"))
-    assert skills == ["griffin-tf", "moonlet-files", "moonlet-rename", "moonlet-schedule", "moonlet-sessions", "moonlet-spawn"]
+    assert skills == ["griffin-tf", "moonlet-files", "moonlet-notify", "moonlet-rename", "moonlet-schedule", "moonlet-sessions",
+                      "moonlet-spawn"]
     assert "mcp__moonlet_tf__" in ctx and "taskforce" in ctx  # 셸 대신 tf 도구(AR-32)
     assert _all(e._argv(_sess(), resume=True), "--resume") == ["moonlet-1"]
 
@@ -1180,6 +1181,80 @@ def test_skill_schedule_add_run_remove(eng, repo, tmp_path):
     assert _cc(eng, sid, f"schedule remove {sc}")[1]["ok"]
     assert _cc(eng, sid, "schedule list")[1]["schedules"] == []
     assert _cc(eng, sid, f"schedule remove {sc}")[1]["error"] == "not_found"
+
+
+def test_skill_schedule_once_runs_exactly_once(eng, repo, tmp_path):
+    """DV-697: `--in`·`--at` 한 번짜리는 그 시각이 지난 첫 분에 한 번만 돈다 — 같은 분·다음 분·엔진을 새로 켠 뒤에도 다시 안 돈다."""
+    from datetime import datetime, timedelta
+
+    from moonlet_server.ccengine.store import Store
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text 시작"})["session"]["id"]
+    eng.wait_idle(sid)
+    code, out = _cc(eng, sid, "schedule add --in 1분 --name 농담 --prompt '#text 농담 하나'")
+    sc = out["schedule"]
+    assert code == 0 and sc["cron"] == "" and sc["when"].startswith("한 번 · ") and sc["next_run"] and sc["once_at"]
+    at = datetime.fromtimestamp(sc["once_at"])
+    assert timedelta(seconds=50) < at - datetime.now() <= timedelta(minutes=1)
+    assert any(e["data"].get("text", "").startswith(f"예약 #{sc['id']} 등록: 농담 · 한 번") for e in eng.events(sid))
+    from moonlet_server.ccengine.worker import moonlet_cc
+    with pytest.raises(SystemExit) as e:  # CLI: --cron·--in·--at 중 하나만
+        moonlet_cc.main(["schedule", "add", "--in", "1분", "--cron", "* * * * *", "--name", "x", "--prompt", "y"])
+    assert e.value.code == 2
+    assert _cc(eng, sid, "schedule add --in 사흘 --name x --prompt y")[1]["error"] == "bad_cron"
+    assert _cc(eng, sid, "schedule add --at '2020-01-01 09:00' --name x --prompt y")[1]["error"] == "bad_cron"
+    assert _on_loop(eng, eng.engine.run_due, at - timedelta(seconds=30)) == []  # 아직
+    # 같은 분에 두 번 불러도 한 번만(늦게 켜진 엔진처럼 한참 지난 시각이어도 한 번은 돈다)
+    late = at + timedelta(minutes=5)
+    opened = _on_loop(eng, eng.engine.run_due, late)
+    assert len(opened) == 1 and _on_loop(eng, eng.engine.run_due, late) == []
+    assert _on_loop(eng, eng.engine.run_due, late + timedelta(minutes=1)) == []
+    eng.wait_idle(opened[0])
+    s = eng.session(opened[0])["session"]
+    assert (s["title"], s["schedule_id"], s["last_line"]) == ("⏰ 농담", sc["id"], "받은 글: #text 농담 하나")
+    listed = _cc(eng, sid, "schedule list")[1]["schedules"]
+    assert listed[0]["when"].endswith("· 끝남") and listed[0]["next_run"] is None
+    # 앱: 한 번짜리는 주기를 못 바꾼다(이름은 된다), 지금 한 번은 된다
+    assert eng.http.patch(f"/v1/schedules/{sc['id']}", json={"cron": "0 9 * * *"}).json()["error"] == "once"
+    assert eng.http.patch(f"/v1/schedules/{sc['id']}", json={"name": "농담2"}).json()["name"] == "농담2"
+    # 엔진을 새로 켜도(같은 DB) 다시 돌지 않는다 — 돈 기록이 DB에 있다
+    store = Store(eng.engine.cfg.data_dir / "engine.db")
+    assert store.claim_once(sc["id"], late.timestamp()) is False
+    store.close()
+    assert _cc(eng, sid, f"schedule remove {sc['id']}")[1]["ok"]
+    assert eng.engine.store._q("SELECT COUNT(*) FROM cc_schedule_once").fetchone()[0] == 0
+
+
+def test_parse_once_times():
+    from datetime import datetime
+
+    from moonlet_server.ccengine import cron
+    now = datetime(2026, 11, 10, 14, 3, 40)
+    assert cron.parse_once("", "1분", now) == datetime(2026, 11, 10, 14, 4, 40)
+    assert cron.parse_once("", "1분 뒤", now) == datetime(2026, 11, 10, 14, 4, 40)
+    assert cron.parse_once("", "1h30m", now) == datetime(2026, 11, 10, 15, 33, 40)
+    assert cron.parse_once("", "1시간 30분", now) == datetime(2026, 11, 10, 15, 33, 40)
+    assert cron.parse_once("", "1일", now) == datetime(2026, 11, 11, 14, 3, 40)
+    assert cron.parse_once("14:05", "", now) == datetime(2026, 11, 10, 14, 5)
+    assert cron.parse_once("09:00", "", now) == datetime(2026, 11, 11, 9, 0)  # 지난 시각이면 다음 날
+    assert cron.parse_once("2026-11-10 18:00", "", now) == datetime(2026, 11, 10, 18, 0)
+    assert cron.parse_once("2026-12-01T07:30", "", now) == datetime(2026, 12, 1, 7, 30)
+    for at, after in [("", ""), ("14:05", "1분"), ("", "1분x"), ("", "0분"), ("2026-11-10 14:00", ""), ("", "400일"), ("내일", "")]:
+        with pytest.raises(cron.CronError):
+            cron.parse_once(at, after, now)
+
+
+def test_skill_notify_owner(eng, repo, tmp_path):
+    """DV-697: moonlet-notify는 대화에 안내 줄(notice + push)을 남긴다 — 서버가 그 줄을 집주인 기기에 보낸다(test_cc)."""
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text 시작"})["session"]["id"]
+    eng.wait_idle(sid)
+    code, out = _cc(eng, sid, "notify '버그가 무서워서요.' --title '농담 하나'")
+    assert code == 0 and out == {"ok": True, "to": "집주인 안드로이드 기기", "opens": f"이 세션(#{sid})"}
+    ev = [e for e in eng.events(sid) if e["kind"] == "notice" and e["data"].get("push")][-1]
+    assert ev["data"] == {"text": "집주인 앱에 알림을 보냈어요: 농담 하나 — 버그가 무서워서요.",
+                          "push": {"title": "농담 하나", "body": "버그가 무서워서요."}}
+    assert ev["turn"] is not None
+    assert _cc(eng, sid, "notify '  '")[1]["error"] == "empty"
+    assert eng.http.post("/v1/hook/notify", json={"session": sid, "turn": 1, "text": "x"}).status_code == 403  # 서버 토큰으로는 못 부름
 
 
 def test_app_schedules_share_table_with_skill(eng, repo, tmp_path):

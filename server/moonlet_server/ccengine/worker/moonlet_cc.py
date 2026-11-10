@@ -4,7 +4,9 @@
 엔진 주소·훅 토큰·세션·턴은 `claude`가 물려준 env(`MOONLET_CC_*`)로 안다 — 비밀 값을 다룰 일이 없다.
   send-file <경로> [--name 이름]                        결과 파일을 이 세션으로 보낸다(moonlet-files)
   spawn --prompt 글 [--title 제목]                      같은 레포에 새 세션을 연다(moonlet-spawn)
-  schedule add --cron "0 9 * * *" --name 이름 --prompt 글 · schedule list · schedule remove <id>   (moonlet-schedule)
+  schedule add (--cron "0 9 * * *" | --in 1분 | --at "2026-11-10 14:05") --name 이름 --prompt 글
+  · schedule list · schedule remove <id>                (moonlet-schedule — --in·--at은 한 번만)
+  notify <내용> [--title 제목]                           집주인 앱에 알림(moonlet-notify)
   sessions list · sessions read <세션 번호> [--limit N]   다른 세션 읽기(moonlet-sessions)
   rename <제목>                                         이 세션 제목 바꾸기(moonlet-rename)
 """
@@ -50,7 +52,10 @@ def main(argv: list[str]) -> int:
     s.add_argument("--title", default="")
     sc = sub.add_parser("schedule").add_subparsers(dest="op", required=True)
     a = sc.add_parser("add")
-    a.add_argument("--cron", required=True)
+    when = a.add_mutually_exclusive_group(required=True)
+    when.add_argument("--cron")
+    when.add_argument("--in", dest="after", help="지금부터 얼마 뒤 한 번: 1분 · 30m · 2시간 · 1h30m · 1일")
+    when.add_argument("--at", help="이 시각에 한 번: '2026-11-10 14:05' 또는 14:05(다음에 오는 그 시각)")
     a.add_argument("--name", required=True)
     a.add_argument("--prompt", required=True)
     sc.add_parser("list")
@@ -63,6 +68,9 @@ def main(argv: list[str]) -> int:
     rd.add_argument("--limit", type=int, default=20)
     rn = sub.add_parser("rename")
     rn.add_argument("title")
+    nt = sub.add_parser("notify")
+    nt.add_argument("text")
+    nt.add_argument("--title", default="")
     args = p.parse_args(argv)
 
     if args.cmd == "send-file":
@@ -72,10 +80,12 @@ def main(argv: list[str]) -> int:
     elif args.cmd == "schedule":
         body = {"op": args.op}
         if args.op == "add":
-            body |= {"cron": args.cron, "name": args.name, "prompt": args.prompt}
+            body |= {"cron": args.cron or "", "at": args.at or "", "after": args.after or "", "name": args.name, "prompt": args.prompt}
         elif args.op == "remove":
             body["id"] = args.id
         out = post("/v1/hook/schedule", body)
+    elif args.cmd == "notify":
+        out = post("/v1/hook/notify", {"text": args.text, "title": args.title})
     elif args.cmd == "rename":
         out = post("/v1/hook/rename", {"title": args.title})
     else:

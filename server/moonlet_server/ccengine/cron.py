@@ -4,6 +4,7 @@
 일·요일이 둘 다 `*`가 아니면 둘 중 하나만 맞아도 된다(Vixie cron). 하나가 `*`면 둘 다 맞아야 한다.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -92,6 +93,46 @@ def upcoming(expr: str, after: datetime, n: int) -> list[datetime]:
     while len(out) < n and (cur := c.next_after(cur)) is not None:
         out.append(cur)
     return out
+
+
+_DELTA = re.compile(r"(\d+)\s*(일|d|시간|h|분|m)")
+_UNIT = {"일": "days", "d": "days", "시간": "hours", "h": "hours", "분": "minutes", "m": "minutes"}
+
+
+def parse_once(at: str, after: str, now: datetime) -> datetime:
+    """한 번짜리 예약(DV-697)의 시각. `after`는 지금부터("1분"·"2h"·"1시간 30분"), `at`은 이 맥의 시각
+    ("2026-11-10 14:05" 또는 "14:05" — 날짜가 없으면 다음에 오는 그 시각). 둘 중 하나만. 지났거나 1년 넘게 뒤면 CronError."""
+    at, after = (at or "").strip(), (after or "").strip()
+    if bool(at) == bool(after):
+        raise CronError("--in(지금부터 얼마 뒤)과 --at(시각) 중 하나만 주세요")
+    if after:
+        after = after.removesuffix("뒤").removesuffix("후").strip()
+        parts = _DELTA.findall(after)
+        if not parts or _DELTA.sub("", after).strip():
+            raise CronError(f"알아볼 수 없는 시간: {after!r} (예: 1분, 30m, 2시간, 1h30m, 1일)")
+        delta = timedelta()
+        for n, unit in parts:
+            delta += timedelta(**{_UNIT[unit]: int(n)})
+        when = now + delta
+    else:
+        when = None
+        for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%H:%M"):
+            try:
+                when = datetime.strptime(at, fmt)
+                break
+            except ValueError:
+                continue
+        if when is None:
+            raise CronError(f"알아볼 수 없는 시각: {at!r} (예: 2026-11-10 14:05, 14:05)")
+        if fmt == "%H:%M":
+            when = now.replace(hour=when.hour, minute=when.minute, second=0, microsecond=0)
+            if when <= now:
+                when += timedelta(days=1)
+    if when <= now:
+        raise CronError(f"이미 지난 시각이에요: {when:%Y-%m-%d %H:%M}")
+    if when - now > timedelta(days=366):
+        raise CronError("1년 안의 시각만 예약할 수 있어요")
+    return when
 
 
 FREQUENT_MINUTES = 30  # 이보다 잦으면 사용량 경고(스킬 moonlet-schedule과 같은 기준)

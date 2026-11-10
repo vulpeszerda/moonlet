@@ -141,11 +141,16 @@ def schedule_detail(ctx: UiContext) -> dict:
         return engine_off("예약", [TOPIC])
     except EngineError:
         return screen("예약", empty_state("schedule", "지운 예약이에요"), topics=[TOPIC])
-    try:
-        nxt = [] if sc["paused"] else _engine(ctx).cron_preview(sc["cron"], PREVIEW_N)["next"]
-    except (EngineOff, EngineError):
-        nxt = []
+    once = sc.get("once_at") is not None  # 한 번짜리(DV-697, 그리핀 대화에서만 만든다) — 시각은 고칠 수 없어 [고치기]가 없다
+    if sc["paused"] or once:
+        nxt = [sc["next_at"]] if once and not sc["paused"] and sc.get("next_at") else []
+    else:
+        try:
+            nxt = _engine(ctx).cron_preview(sc["cron"], PREVIEW_N)["next"]
+        except (EngineOff, EngineError):
+            nxt = []
     paused = sc["paused"]
+    edit = None if once else navigate("admin.cc/schedule/edit", id=sc["id"])
     runs = sc.get("runs") or []
     return screen(
         sc["name"],
@@ -153,7 +158,7 @@ def schedule_detail(ctx: UiContext) -> dict:
                                                          style="body_small", weight=1), spacing="sm", align="center"),
                         variant="tinted"),
         list_group(
-            list_item(sc["when"], overline="주기", supporting=None if sc["when"] == sc["cron"] else f"cron {sc['cron']}",
+            list_item(sc["when"], overline="주기", supporting=None if once or sc["when"] == sc["cron"] else f"cron {sc['cron']}",
                       leading=icon("schedule", color="text_muted")),
             list_item(", ".join(when_label(t) for t in nxt) if nxt else ("일시정지" if paused else "없음"), overline="다음 실행",
                       leading=icon("calendar", color="text_muted")),
@@ -164,7 +169,7 @@ def schedule_detail(ctx: UiContext) -> dict:
                    icon="play_arrow"),
             button("재개" if paused else "일시정지", call("pause", paused=not paused), variant="tonal",
                    icon="play_arrow" if paused else "pause"),
-            button("고치기", navigate("admin.cc/schedule/edit", id=sc["id"]), variant="outlined", icon="edit"),
+            edit and button("고치기", edit, variant="outlined", icon="edit"),
             spacing="sm", wrap=True,
         ),
         section("프롬프트"),
@@ -178,7 +183,7 @@ def schedule_detail(ctx: UiContext) -> dict:
                           style="body_small", color="text_muted"),
         button("예약 지우기", call("delete", confirm=f"‘{sc['name']}’ 예약을 지울까요? 이미 연 세션은 그대로 남아요."),
                variant="danger", icon="delete"),
-        actions=[icon_button("edit", navigate("admin.cc/schedule/edit", id=sc["id"]), description="고치기")],
+        actions=[icon_button("edit", edit, description="고치기")] if edit else [],
         subtitle=sc.get("repo_name") or None,
         topics=[TOPIC],
     )

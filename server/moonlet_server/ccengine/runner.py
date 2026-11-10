@@ -1222,6 +1222,17 @@ class Engine:
         s = self.rename(sid, title, "Claude가")
         return {"ok": True, "session": {"id": s["id"], "title": s["title"]}}
 
+    def notify_owner(self, sid: int, turn_id: int, title: str, text: str) -> dict:
+        """moonlet-notify(DV-697): 집주인 앱에 알림 하나. 엔진은 대화에 안내 줄(`notice` + `push`)만 남기고,
+        Moonlet 서버(CcWatcher)가 그 줄을 턴 끝 알림과 같은 길(집주인 안드로이드 기기 FCM)로 보낸다 — 누르면 이 세션이 열린다."""
+        turn = self._live_turn(sid, turn_id)
+        title, text = " ".join(title.split())[:60], text.strip()[:1000]
+        if not text:
+            raise EngineError("empty", "알림 내용을 주세요", 400)
+        self.emit(sid, turn.id, "notice", {"text": f"집주인 앱에 알림을 보냈어요: {title + ' — ' if title else ''}{text}",
+                                           "push": {"title": title, "body": text}})
+        return {"ok": True, "to": "집주인 안드로이드 기기", "opens": f"이 세션(#{sid})"}
+
     def schedule_op(self, sid: int, turn_id: int, op: str, body: dict) -> dict:
         """moonlet-schedule: add·list·remove. 예약은 부른 세션의 레포에 묶이고, 그 세션의 model·effort를 이어받는다."""
         turn = self._live_turn(sid, turn_id)
@@ -1232,11 +1243,15 @@ class Engine:
             name, prompt = str(body.get("name") or "").strip()[:60], str(body.get("prompt") or "").strip()
             if not name or not prompt:
                 raise EngineError("empty", "이름과 프롬프트를 주세요", 400)
+            once = body.get("at") or body.get("after")  # 한 번짜리(DV-697): cron 대신 시각 하나
             try:
-                expr = cron.parse(str(body.get("cron") or "")).raw
+                if once and body.get("cron"):
+                    raise cron.CronError("--cron(반복)과 --in·--at(한 번) 중 하나만 주세요")
+                once_at = cron.parse_once(str(body.get("at") or ""), str(body.get("after") or ""), datetime.now()).timestamp() if once else None
+                expr = "" if once else cron.parse(str(body.get("cron") or "")).raw
             except cron.CronError as e:
                 raise EngineError("bad_cron", str(e), 400) from None
-            sc = _schedule_view(self.store.add_schedule(s["repo_id"], name, expr, prompt, s["model"], s["effort"], sid))
+            sc = _schedule_view(self.store.add_schedule(s["repo_id"], name, expr, prompt, s["model"], s["effort"], sid, once_at))
             self.emit(sid, turn.id, "notice", {"text": f"예약 #{sc['id']} 등록: {name} · {sc['when']} · 다음 {sc['next_run'] or '없음'}"})
             return {"ok": True, "schedule": sc}
         if op == "remove":
@@ -1273,10 +1288,21 @@ class Engine:
 
     def run_due(self, now: datetime) -> list[int]:
         """지금 분에 맞는 예약마다 새 세션을 연다. 같은 분에 두 번 돌지 않는다. 꺼져 있던 동안 지난 분은 건너뛴다.
-        레포가 지워진 예약은 지운다. 연 세션 번호를 돌려준다."""
+        한 번짜리(DV-697)는 그 시각이 지난 첫 분에 한 번만 — 꺼져 있다 켜져도 늦게나마 한 번 돌고, 돈 기록(last_run)을
+        세션을 열기 전에 조건부로 남겨 재시작·겹친 호출에도 두 번 돌지 않는다. 레포가 지워진 예약은 지운다. 연 세션 번호를 돌려준다."""
         minute = now.replace(second=0, microsecond=0)
         opened = []
         for sc in self.store.schedules():
+            if sc["once_at"] is not None:
+                if sc["paused"] or sc["last_run"] is not None or sc["once_at"] > now.timestamp():
+                    continue
+                if not self.store.claim_once(sc["id"], minute.timestamp()):
+                    continue
+                if self.store.repo(sc["repo_id"]) is None:
+                    self.store.delete_schedule(sc["id"])
+                    continue
+                opened.append(self._open_scheduled(sc, manual=False))
+                continue
             try:
                 due = cron.parse(sc["cron"]).matches(minute)
             except cron.CronError:
@@ -1330,7 +1356,8 @@ class Engine:
         return self.schedule_detail(sc)
 
     def update_schedule_app(self, schedule_id: int, body: dict) -> dict:
-        self._schedule(schedule_id)
+        if self._schedule(schedule_id)["once_at"] is not None and "cron" in body:
+            raise EngineError("once", "한 번짜리 예약은 주기를 바꿀 수 없어요. 지우고 새로 만들어 주세요", 400)
         if "paused" in body:
             self.store.set_schedule_paused(schedule_id, bool(body["paused"]))
         self.store.update_schedule(schedule_id, **self.schedule_fields(body, partial=True))
@@ -1575,9 +1602,14 @@ def cron_preview(expr: str, n: int = 5) -> dict:
 
 
 def _schedule_view(sc: dict) -> dict:
-    """스킬 list·add 응답(문자열 시각)과 앱 화면(epoch·일시정지·model·effort)이 같이 쓴다."""
-    nxt = cron.parse(sc["cron"]).next_after(datetime.now())
-    return {"id": sc["id"], "name": sc["name"], "cron": sc["cron"], "when": cron.describe(sc["cron"]),
+    """스킬 list·add 응답(문자열 시각)과 앱 화면(epoch·일시정지·model·effort)이 같이 쓴다. 한 번짜리는 once_at(epoch)이 있다."""
+    once = sc.get("once_at")
+    if once is not None:
+        at = datetime.fromtimestamp(once)
+        nxt, when = (None if sc["last_run"] else at), f"한 번 · {at:%Y-%m-%d %H:%M}" + (" · 끝남" if sc["last_run"] else "")
+    else:
+        nxt, when = cron.parse(sc["cron"]).next_after(datetime.now()), cron.describe(sc["cron"])
+    return {"id": sc["id"], "name": sc["name"], "cron": sc["cron"], "when": when, "once_at": once,
             "prompt": sc["prompt"], "next_run": nxt.strftime("%Y-%m-%d %H:%M") if nxt else None,
             "last_run": datetime.fromtimestamp(sc["last_run"]).strftime("%Y-%m-%d %H:%M") if sc["last_run"] else None,
             "paused": bool(sc.get("paused")), "repo_id": sc["repo_id"], "model": sc["model"], "effort": sc["effort"],
