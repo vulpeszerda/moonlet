@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 
-from ...catalog import ALL_FEATURES
+from ...catalog import ALL_FEATURES, GROUPS
 from ...messaging import IS_NOTICE
 from ...models import Message, User, UserStatus
 from ...views import granted_keys
@@ -21,7 +21,6 @@ from . import tf as tf_screen
 
 KST = timezone(timedelta(hours=9))
 ME = "me"  # 앱 화면 '나'(모양·글자 크기·로그아웃). 서버 메뉴가 아니어도 open_menu로 연다.
-GROUPS = (("main", "메뉴"), ("admin", "관리"))
 
 
 def _chevron():
@@ -117,7 +116,7 @@ def _menu_row(ctx: UiContext, feature, counts: dict[str, int]) -> dict:
 def _menus(ctx: UiContext, granted: set[str], items) -> list:
     counts = menu_counts(ctx, granted, items)
     out = []
-    for group, title in GROUPS:
+    for group, title in GROUPS:  # 묶음·순서는 catalog 한 곳(데스크톱 사이드바와 같다). 권한 있는 메뉴가 없는 묶음은 숨긴다
         features = [f for f in ALL_FEATURES if f.group == group and f.key in granted and f.key != "home"]
         if features:
             out += [section(title), card(*[_menu_row(ctx, f, counts) for f in features], padding="none", spacing="none")]

@@ -11,7 +11,7 @@ router = APIRouter(prefix="/api/features", tags=["features"])
 def get_feature(key: str, user: CurrentUser) -> FeatureContentOut:
     """더미 기능 화면의 내용. 실제 기능이 생기면 기능별 라우터로 분리한다."""
     feature = FEATURES_BY_KEY.get(key)
-    if feature is None or feature.group != "main":
+    if feature is None or feature.group == "admin":
         raise HTTPException(status.HTTP_404_NOT_FOUND)
     if key not in user.role.permission_keys:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "권한이 없습니다")

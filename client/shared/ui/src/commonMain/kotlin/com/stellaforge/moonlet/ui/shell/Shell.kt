@@ -486,16 +486,16 @@ internal fun Sidebar(me: Me, selectedKey: String, onSelect: (String) -> Unit) {
             modifier = Modifier.padding(horizontal = Space.MD, vertical = Space.LG),
         )
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            val (admin, main) = me.menus.partition { it.isAdmin }
-            main.forEach { SidebarItem(it.title, it.key == selectedKey) { onSelect(it.key) } }
-            if (admin.isNotEmpty()) {
-                Text(
-                    "관리",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = c.onNav,
-                    modifier = Modifier.padding(start = Space.MD, top = Space.LG, bottom = Space.XS),
-                )
-                admin.forEach { SidebarItem(it.title, it.key == selectedKey) { onSelect(it.key) } }
+            me.menus.forEachIndexed { i, menu ->
+                sidebarHeader(me.menus, i)?.let { title ->
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.onNav,
+                        modifier = Modifier.padding(start = Space.MD, top = Space.LG, bottom = Space.XS),
+                    )
+                }
+                SidebarItem(menu.title, menu.key == selectedKey) { onSelect(menu.key) }
             }
         }
         Row(
@@ -512,6 +512,13 @@ internal fun Sidebar(me: Me, selectedKey: String, onSelect: (String) -> Unit) {
         }
     }
 }
+
+/**
+ * 사이드바에서 [i]번째 메뉴 위에 둘 묶음 제목. 묶음·순서는 서버가 보낸 메뉴 순서 그대로라 폰 '전체' 화면과 같다
+ * (catalog.GROUPS, 집주인 지시 LEADER-650). 묶음이 바뀌는 곳에만, 제목 없는 묶음(홈)은 null.
+ */
+internal fun sidebarHeader(menus: List<Menu>, i: Int): String? =
+    menus[i].groupTitle.takeIf { it.isNotEmpty() && menus[i].group != menus.getOrNull(i - 1)?.group }
 
 @Composable
 private fun SidebarItem(title: String, selected: Boolean, onClick: () -> Unit) {

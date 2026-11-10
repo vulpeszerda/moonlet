@@ -22,11 +22,10 @@ data class Menu(
     @SerialName("icon_path_outlined") val iconPathOutlined: String? = null,
     /** 폰 하단 막대 순서. 없으면 막대에 두지 않고 '전체' 화면에서 연다. */
     val pin: Int? = null,
+    /** 묶음 제목(서버 catalog.GROUPS). 데스크톱 사이드바가 폰 '전체' 화면과 같은 묶음 머리로 쓴다. ""면 머리 없음(홈). */
+    @SerialName("group_title") val groupTitle: String = "",
 ) {
-    val isAdmin: Boolean get() = group == GROUP_ADMIN
-
     companion object {
-        const val GROUP_ADMIN = "admin"
         const val HOME = "home"
         const val MESSAGES = "messages"
         const val CHECKLIST = "checklist"

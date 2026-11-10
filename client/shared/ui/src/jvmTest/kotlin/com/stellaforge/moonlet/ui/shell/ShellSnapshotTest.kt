@@ -163,6 +163,9 @@ class ShellSnapshotTest {
             Shot("wide-cc-snack", owner, "admin.cc", screen(dir, "admin-cc-session"), snack = SNACK, wide = true),
             // 넓은 창(DV-655): 본문은 칸 폭을 다 쓴다. 본문 칸이 840dp 이상이면 목록-상세 두 칸(창 1440 · 전체 화면 1920×1080).
             Shot("wide-tf", owner, "tf", screen(dir, "tf"), wide = true),
+            // 사이드바 묶음·순서는 폰 '전체'와 같다(LEADER-650) — 집주인·가족 계정 한 장씩
+            Shot("wide-home", owner, Menu.HOME, screen(dir, "home"), wide = true, wideHeight = 900),
+            Shot("wide-family-home", family, Menu.HOME, screen(dir, "home.family"), wide = true, wideHeight = 900),
             Shot("wide-cc", owner, "admin.cc", screen(dir, "admin-cc"), wide = true),
             Shot("wide-1440-cc", owner, "admin.cc", screen(dir, "admin-cc"), wide = true, wideWidth = 1440, wideHeight = 900),
             Shot("wide-1440-cc-session", owner, "admin.cc", screen(dir, "admin-cc"), wide = true, wideWidth = 1440, wideHeight = 900,
@@ -185,6 +188,7 @@ class ShellSnapshotTest {
             png(sideBySide(listOf("tf-snack-0", "tf-snack-50", "tf-snack-100", "cc-snack-0", "cc-snack-100").map(images::getValue))),
         )
         File(out, "shell-wide-snack.png").writeBytes(png(sideBySide(listOf("wide-tf-snack", "wide-cc-snack").map(images::getValue))))
+        File(out, "shell-wide-sidebar.png").writeBytes(png(sideBySide(listOf("wide-home", "wide-family-home").map(images::getValue))))
         File(out, "shell-wide-panes.png").writeBytes(png(sideBySide(listOf("wide-1440-cc", "wide-1440-cc-session", "wide-1440-tf-ticket").map(images::getValue))))
         for ((name, row) in EDGE_ROWS) File(out, "shell-edge-$name.png").writeBytes(png(sideBySide(row.map { images.getValue("edge-$it") })))
         File(out, "shell-layers.png").writeBytes(

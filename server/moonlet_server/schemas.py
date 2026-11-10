@@ -17,6 +17,7 @@ class MenuOut(BaseModel):
     key: str
     title: str
     group: str
+    group_title: str  # 묶음 제목(catalog.GROUPS). 데스크톱 사이드바가 묶음 머리로 쓴다. 'home' 묶음은 ""(머리 없음)
     order: int
     icon: str  # 아이콘 이름(ui/icons.py)
     icon_path: str  # 아이콘 경로 데이터 — 앱이 그대로 그려서 새 아이콘도 앱 배포 없이 쓴다
