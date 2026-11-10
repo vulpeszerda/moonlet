@@ -142,6 +142,13 @@ class GrokBackend:
     def summary(self, engine, s: dict) -> dict:
         return {}
 
+    def regen(self, engine, sid: int, p: dict) -> str:
+        """[다시 받기](LEADER-642): 이 CLI들(grok·Codex·Kimi Code·OpenCode)의 헤드리스 이어 하기는 대화 id 하나로만 잇고
+        "그 답 시점에서 잇기·갈라 내기"가 없다. 그래서 대화 id를 비워 새 대화로 돌리고, 다시 보낼 질문 앞까지의 대화 글을 맥락으로 붙인다.
+        도구 실행 내역은 맥락에 없다(글만). 작업 폴더는 그대로다 — 새 대화도 같은 폴더에서 뜬다."""
+        engine.store.update_session(sid, claude_session_id=None, started=0)
+        return engine._history(sid, before=p["first"], who=self.label)
+
     async def interrupt(self, engine, turn) -> None:
         await engine._kill(turn)
 

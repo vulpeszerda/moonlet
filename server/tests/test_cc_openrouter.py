@@ -249,6 +249,20 @@ def test_full_turn_usage_history_and_no_key_leak(eng, fake):
     assert eng.engine.store._q("SELECT cost_usd FROM cc_turns WHERE session_id=?", (sid,)).fetchall()[0][0] == 0.0008
 
 
+def test_regenerate_rewinds_history_one_pair(eng, fake):
+    """[다시 받기](LEADER-642): 기록 파일이 엔진 것이라 끝 질문·답 한 쌍을 빼고 같은 질문을 다시 보낸다(새 대화·맥락 글 없이)."""
+    sid = _new(eng, text="첫")
+    eng.wait_idle(sid)
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "둘째"})
+    eng.wait_idle(sid)
+    assert eng.session(sid)["session"]["regen"] is True
+    assert eng.post(f"/v1/sessions/{sid}/regenerate") == {"ok": True, "fork": False}
+    eng.wait(lambda: len(_ends(eng, sid)) >= 3, what="턴 끝 3개")
+    eng.wait_idle(sid)
+    assert [m["content"] for m in fake.calls[-1]["body"]["messages"][1:]] == ["첫", "안녕하세요", "둘째"]
+    assert [m["content"] for m in _hist(eng, sid)] == ["첫", "안녕하세요", "둘째", "안녕하세요"]  # 옛 쌍 대신 새 쌍
+
+
 def test_errors_do_not_touch_history(eng, fake):
     sid = _new(eng, "첫 말")
     eng.wait_idle(sid)

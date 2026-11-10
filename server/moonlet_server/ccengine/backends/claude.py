@@ -25,6 +25,16 @@ class ClaudeBackend:
     def summary(self, engine, s: dict) -> dict:
         return {}
 
+    regen_fork = True  # [다시 받기]는 앞 답 uuid에서 갈라 낸다 — 그 uuid가 없는 옛 기록이면 막는다
+
+    def regen(self, engine, sid: int, p: dict) -> str:
+        """[다시 받기](LEADER-641): 다음 턴이 앞 답에서 갈라 낸 대화로 돈다(`--resume-session-at` + `--fork-session`). 첫 턴이면 새 대화로."""
+        if p["at"]:
+            engine.forks[sid] = (p["session"], p["at"])
+        else:  # 앞 대화는 그대로 남는다
+            engine.store.update_session(sid, claude_name=f"moonlet-{sid}-r{p['after']}", started=0, claude_session_id=None)
+        return ""
+
     async def run_turn(self, engine, sid: int, prompt: str, files: list[Path]) -> None:
         await engine._turn(sid, prompt)
 

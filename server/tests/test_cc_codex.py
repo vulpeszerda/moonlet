@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from moonlet_server.ccengine import regen
 from moonlet_server.ccengine.backends import codex as cb
 from moonlet_server.ccengine.config import EngineConfig
 
@@ -231,6 +232,28 @@ def test_options_and_backend_row(ceng, crepo, tmp_path):
     # 목록 파일이 없으면 기본 모델만(고르면 거절)
     ceng.engine.cfg.codex_models.unlink()
     assert next(x for x in ceng.get("/v1/backends") if x["name"] == "codex")["models"] == []
+
+
+def test_regenerate_starts_fresh_thread_with_earlier_talk(ceng, crepo, tmp_path):
+    """[다시 받기](LEADER-642): `codex exec resume`은 thread id로만 잇고 그 답 시점에서 잇기가 없다 —
+    새 thread로, 다시 보낼 질문 앞까지의 대화를 맥락으로 붙여 같은 질문을 보낸다. 다음 턴은 새 thread를 잇는다."""
+    sid = new(ceng, crepo, "첫 질문")
+    send(ceng, sid, "둘째 질문")
+    old = ceng.engine.store.session(sid)["claude_session_id"]
+    assert ceng.session(sid)["session"]["regen"] is True
+    assert ceng.post(f"/v1/sessions/{sid}/regenerate") == {"ok": True, "fork": False}
+    ceng.wait(lambda: len(ends(ceng, sid)) >= 3, what="턴 끝 3개")
+    ceng.wait_idle(sid)
+    c = calls(tmp_path)[-1]
+    assert c["resume"] is None and c["prompt"].endswith("\n\n둘째 질문")
+    assert "<지난 대화>\n[집주인] 첫 질문\n\n[Codex] Codex 답: 첫 질문\n</지난 대화>" in c["prompt"]
+    assert "둘째 질문" not in c["prompt"].split("</지난 대화>")[0]  # 바뀔 답의 질문·옛 답은 맥락에 없다
+    new_id = ceng.engine.store.session(sid)["claude_session_id"]
+    assert new_id and new_id != old
+    shown = [e["data"]["text"] for e in regen.shown(ceng.events(sid)) if e["kind"] in ("user", "text")]
+    assert shown == ["첫 질문", "Codex 답: 첫 질문", "둘째 질문", "Codex 답: 둘째 질문"]
+    send(ceng, sid, "셋째")
+    assert calls(tmp_path)[-1]["resume"] == new_id and calls(tmp_path)[-1]["prompt"] == "셋째"
 
 
 # ── 진짜 codex(이 맥) ──

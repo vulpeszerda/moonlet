@@ -2331,9 +2331,9 @@ def session_screen(ctx: UiContext) -> dict:
     # 8~9는 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
     # 7 이하는 입력 카드(compat가 맨 위에 넣음) → 질문 → 지금 턴 → 지난 대화(새것이 위).
     if v12:
-        # [다시 받기]는 Claude Code 세션의 끝난 마지막 답에만 — 도는 중·줄 선 중·끊긴 동안·보관함에서는 숨긴다(LEADER-641).
-        # 되는지(답이 있나, 갈라 낼 자리가 기록돼 있나)는 엔진이 센다
-        can_regen = claude_s and s.get("regen") and not closed and not offline and not stoppable and not live
+        # [다시 받기]는 끝난 마지막 답에만 — 도는 중·줄 선 중·끊긴 동안·보관함에서는 숨긴다(LEADER-641).
+        # 되는지(이 backend가 다시 받을 수 있나, 답이 있나, 갈라 낼 자리가 기록돼 있나)는 엔진이 센다(LEADER-642 — 모든 에이전트)
+        can_regen = s.get("regen") and not closed and not offline and not stoppable and not live
         history = chat(events, link, url, tf=tf_info, regen=can_regen and call("regen") or None)
         # 렌더러 23: 마지막 내 말 줄의 key — 보낸 뒤 앱이 그 줄을 맨 위에 붙이고 답을 아래로 채운다(Claude 앱, LEADER-643). 옛 앱은 무시
         if last_user := next((e for e in reversed(events) if e.get("kind") == "user"), None):

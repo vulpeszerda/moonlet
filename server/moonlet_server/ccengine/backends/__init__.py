@@ -28,6 +28,9 @@ class Backend(Protocol):
     # 있으면 엔진이 켤 때 한 번 부른다: async def boot(self, engine) -> None (bash: 끝난 세션의 셸 치우기)
     # 있으면 고를 수 있는 모델 목록: def model_list(self, engine) -> list[dict] ({id, name, note, efforts, default_effort} — Codex, DV-608).
     #   `GET /v1/backends`의 그 줄 models로 실려 그리핀 모델 칩이 그린다. 없으면(claude) 화면이 가진 목록을 쓴다.
+    # 있으면 마지막 답 [다시 받기](LEADER-641·642)가 된다: def regen(self, engine, sid, plan) -> str — 다음 턴을 어디서 이을지 맞추고
+    #   새 대화에 붙일 앞 대화 맥락(없으면 "")을 돌려준다. 흐름·화면은 엔진 공용(`Engine.regenerate`, `regen.plan`). 없으면(bash) 아이콘이 없다.
+    #   regen_fork = True면 앞 답 uuid에서 갈라 낸다(claude) — uuid 없는 옛 기록은 막는다.
     # 있으면 답 뒤 남은 작업 하나만 멈춘다(AR-35 4.7): async def stop_job(self, engine, turn, job_id) -> str | None
     #   (보낸 제어 요청 id, 못 보냈으면 None). 없으면 엔진이 짧은 작업만 남았을 때 프로세스를 끝낸다.
     #   답 뒤 작업 분류·기한·화면 상태는 엔진 공용(`Turn.jobs`·`_answered`·`_watch_jobs`) — result를 받으면 `engine._answered`.

@@ -281,6 +281,20 @@ def test_model_options_and_stop(keng, krepo, tmp_path):
     assert [m["id"] for m in b["models"]] == ["kimi-code/kimi-for-coding", "kimi-code/kimi-k3-turbo"]
 
 
+def test_regenerate_new_session_keeps_rules_and_earlier_talk(keng, krepo, tmp_path):
+    """[다시 받기](LEADER-642): `kimi -S`는 세션 id로만 잇는다 — 새 kimi 세션으로. 새 대화라 워커 안내가 다시 맨 앞에 붙고,
+    그 뒤에 앞 대화 맥락, 끝에 같은 질문."""
+    sid = new(keng, krepo, "첫 질문")
+    send(keng, sid, "둘째 질문")
+    assert keng.post(f"/v1/sessions/{sid}/regenerate") == {"ok": True, "fork": False}
+    keng.wait(lambda: len(ends(keng, sid)) >= 3, what="턴 끝 3개")
+    keng.wait_idle(sid)
+    c = calls(tmp_path)[-1]
+    assert c["resume"] is None
+    assert kb.KIMI_NOTE in c["prompt"] and c["prompt"].index(kb.KIMI_NOTE) < c["prompt"].index("<지난 대화>")
+    assert "[Kimi Code] kimi 답: 첫 질문" in c["prompt"] and c["prompt"].endswith("\n\n둘째 질문")
+
+
 # ── 진짜 kimi(이 맥) ──
 
 @pytest.mark.live
