@@ -216,6 +216,14 @@ _SHELL_READS = [
     "git branch --contains HEAD", "git config user.name", "git config --get remote.origin.url", "git config --list",
     "git config get user.name", "git remote -v", "git remote", "git remote show origin", "git remote get-url origin",
     f"git -C {_D} status", "git --no-pager log -3",
+    # issue #482 — 쓰기 명령이 없는 sed 스크립트는 읽기
+    f"sed -n '1,20p' {_D}/a", f"sed 's/a/b/g' {_D}/a", f"sed -n '/x/,/y/p' {_D}/a", f"sed -ne 's/^v=//p' {_D}/a",
+    f"sed -E -e 's|/w|/e|2' -e '$d' {_D}/a", f"sed '/^#/d; s/[/]w/x/' {_D}/a", f"sed -n '/start/{{p;q}}' {_D}/a",
+    f"sed '1i\\\nwe' {_D}/a", f"sed '$a wrote e' {_D}/a", f"sed 'y/we/ew/' {_D}/a", f"sed --expression=10q {_D}/a",
+    f"sed -n '\\,w,p' {_D}/a", f"sed 's/x/y/I;:top' {_D}/a", f"sed -n 'r {_D}/b' {_D}/a",
+    'sed -n "${a},${b}p" f', "sed -e :a -e '$!N;ba' f", "sed -n '/^## /{=;p}' f", "sed 's/  */ /g;s/^ //' f",
+    "sed -E 's/([0-9]+)/<\\1>/g' f", "sed '0,/x/s//y/' f", "sed -n '/a/,+3p' f", "sed -z s/a/b/ f",
+    "sed -n '/[[:space:]]w/p' f",
 ]
 _SHELL_WRITES = [
     # 2절 — 읽기 목록에 있는데 쓰는 옵션
@@ -226,6 +234,11 @@ _SHELL_WRITES = [
     "git branch -u origin/x", "git config user.name x", "git config --add a.b c", "git config --unset a.b",
     "git config set a.b c", "git remote add o url", "git remote rm o", "git remote set-url o url",
     "git -c core.pager=x log", "git diff --output=x",
+    # issue #482 — sed 스크립트 안의 쓰기(w·W·e 명령, s///w·s///e 꼬리), 내용을 모르는 -f, 모르는 옵션
+    f"sed -n 'w {_D}/out' x", f"sed 's/a/b/w {_D}/out' x", "sed 'e rm -rf y' x", "sed 's/a/b/e' x",
+    f"sed -n '/x/W {_D}/o' x", f"sed -e p -e 'w {_D}/o' x", f"sed --expression='1w {_D}/o' x", "sed -ne 'w o' x",
+    f"sed '/a/{{p;w {_D}/o\n}}' x", "sed 's/[/]/x/gw o' x", f"sed -f {_D}/s.sed x", "sed --file=s x",
+    "sed --in-place s/a/b/ x", "sed -ni p x", "sed 'p;e' x", "sed 1!e x", "sed 's/a/b' x", "sed", "sed -e",
     # 쓰기 명령·리다이렉트·인터프리터
     f"rm -rf {_D}", f"mv {_D}/a b", f"cp a {_D}/b", f"touch {_D}/x", f"ls | tee {_D}/x", f"echo x > {_D}/a",
     f"echo x >> {_D}/a", f"ls 2> {_D}/err", f"ls &> {_D}/out", f"ls >| {_D}/out", f"sed -i s/a/b/ {_D}/x",

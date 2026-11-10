@@ -137,8 +137,150 @@ def _rg_writes(args: list[str]) -> bool:
     return any(a.startswith("--pre") for a in args)  # 파일마다 다른 프로그램을 돌린다
 
 
+_SED_FLAGS = frozenset("nErsuz")
+_SED_LONG = frozenset({"--quiet", "--silent", "--regexp-extended", "--separate", "--unbuffered", "--null-data",
+                       "--posix", "--debug", "--sandbox"})
+
+
 def _sed_writes(args: list[str]) -> bool:
-    return any(a.startswith("-i") or a.startswith("--in-place") for a in args)
+    """`-i`·`-f 스크립트파일`(내용을 모른다)·모르는 옵션, 또는 스크립트 안의 쓰기 명령이면 쓰기(issue #482)."""
+    scripts, pos, i = [], [], 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--":
+            pos += args[i:]
+            break
+        if a.startswith("--expression"):
+            if "=" in a:
+                scripts.append(a.split("=", 1)[1])
+            elif i < len(args):
+                scripts.append(args[i])
+                i += 1
+            else:
+                return True
+        elif a.startswith("--line-length="):
+            pass
+        elif a.startswith("--"):
+            if a not in _SED_LONG:
+                return True  # --in-place·--file 등
+        elif a.startswith("-") and len(a) > 1:
+            for k, c in enumerate(a[1:], 2):
+                if c == "e":
+                    if a[k:]:
+                        scripts.append(a[k:])
+                    elif i < len(args):
+                        scripts.append(args[i])
+                        i += 1
+                    else:
+                        return True
+                    break
+                if c == "l":
+                    i += 0 if a[k:] else 1
+                    break
+                if c not in _SED_FLAGS:
+                    return True  # -i·-f 등
+        else:
+            pos.append(a)
+    if not scripts:
+        if not pos:
+            return True
+        scripts = [pos[0]]
+    return _sed_script_writes("\n".join(scripts))
+
+
+def _sed_script_writes(s: str) -> bool:
+    """sed 스크립트에 `w`·`W`·`e` 명령이나 `s///w`·`s///e`가 있으면 True. 알아볼 수 없어도 True."""
+    n, i = len(s), 0
+
+    def delimited(j: int, d: str, regex: bool) -> int:
+        """구분자 d로 끝나는 칸 하나를 건너뛰고 그 다음 자리. 정규식이면 `[…]` 안의 d는 글자다."""
+        while j < n and s[j] != d:
+            if s[j] == "\\":
+                j += 1
+            elif regex and s[j] == "[":
+                k = j + 1 + (s[j + 1:j + 2] == "^")
+                k += s[k:k + 1] == "]"
+                while k < n and s[k] != "]":
+                    k = s.find(":]", k + 2) + 2 if s.startswith("[:", k) and ":]" in s[k + 2:] else k + 1
+                j = k
+            j += 1
+        if j >= n:
+            raise _Writes
+        return j + 1
+
+    def address(j: int) -> int:
+        if j < n and s[j] == "/":
+            j = delimited(j + 1, "/", True)
+        elif j < n and s[j] == "\\" and j + 1 < n:
+            j = delimited(j + 2, s[j + 1], True)
+        else:
+            while j < n and (s[j].isdigit() or s[j] in "$~+"):
+                j += 1
+        while j < n and s[j] in "IM":
+            j += 1
+        return j
+
+    def to_line_end(j: int) -> int:
+        k = s.find("\n", j)
+        return n if k < 0 else k
+
+    try:
+        while i < n:
+            if s[i] in " \t\n;{}":
+                i += 1
+                continue
+            if s[i] == "#":
+                i = to_line_end(i)
+                continue
+            i = address(i)
+            if i < n and s[i] == ",":
+                i = address(i + 1)
+            while i < n and s[i] in " \t!":
+                i += 1
+            if i >= n:
+                return True
+            c, i = s[i], i + 1
+            if c in "wWe":
+                return True
+            if c == "{":  # 묶음 — 뒤에 바로 명령이 온다
+                continue
+            if c in "=dDgGhHnNpPxzF}":
+                pass
+            elif c in "qQlL":
+                while i < n and (s[i].isdigit() or s[i] in " \t"):
+                    i += 1
+            elif c in ":btTv":  # 이름표 — `;`나 줄 끝까지
+                while i < n and s[i] not in ";\n":
+                    i += 1
+            elif c in "rR":  # 읽을 파일 이름 — 줄 끝까지
+                i = to_line_end(i)
+            elif c in "aic":  # 덧붙일 글 — `\`로 끝나는 줄은 다음 줄로 이어진다
+                while True:
+                    i = to_line_end(i)
+                    if i >= n or (len(s[:i]) - len(s[:i].rstrip("\\"))) % 2 == 0:
+                        break
+                    i += 1
+            elif c in "sy":
+                if i >= n or s[i] in "\\\n":
+                    return True
+                d = s[i]
+                i = delimited(delimited(i + 1, d, c == "s"), d, False)
+                while c == "s" and i < n and s[i] not in ";\n}# \t":
+                    if s[i] in "we":
+                        return True
+                    if s[i] not in "gpiImM0123456789":
+                        return True
+                    i += 1
+            else:
+                return True
+            while i < n and s[i] in " \t":
+                i += 1
+            if i < n and s[i] not in ";\n}#":
+                return True
+    except _Writes:
+        return True
+    return False
 
 
 def _xargs_writes(args: list[str]) -> bool:
