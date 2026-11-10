@@ -46,6 +46,8 @@ import com.stellaforge.moonlet.ui.messages.noticeTarget
 import androidx.compose.foundation.layout.BoxWithConstraints
 import com.stellaforge.moonlet.ui.common.LocalFrameBackground
 import com.stellaforge.moonlet.ui.sdui.ListDetailPanes
+import com.stellaforge.moonlet.ui.sdui.PaneStrip
+import com.stellaforge.moonlet.ui.sdui.PaneToggle
 import com.stellaforge.moonlet.ui.sdui.LocalOpenedLink
 import com.stellaforge.moonlet.ui.sdui.RenderScope
 import com.stellaforge.moonlet.ui.sdui.ServerScreenContent
@@ -105,6 +107,8 @@ class ShellSnapshotTest {
         val wideHeight: Int = WIDE_HEIGHT,
         // 두 칸의 오른쪽 칸에 연 화면. 목록에서 그 화면을 여는 첫 줄을 칠한다.
         val detail: UiScreen? = null,
+        // 두 칸의 왼쪽 칸을 접은 채(세로 띠) 그린다(LEADER-691).
+        val collapsed: Boolean = false,
     )
 
     private class Who(val me: Me, val badges: Map<String, Int>)
@@ -171,6 +175,11 @@ class ShellSnapshotTest {
             Shot("wide-1440-cc-session", owner, "admin.cc", screen(dir, "admin-cc"), wide = true, wideWidth = 1440, wideHeight = 900,
                 detail = screen(dir, "admin-cc-session")),
             Shot("wide-1440-tf-ticket", owner, "tf", screen(dir, "tf"), wide = true, wideWidth = 1440, wideHeight = 900, detail = screen(dir, "tf-ticket")),
+            // 한 칸씩 밀림(LEADER-691): 그리핀 목록 → 세션(A | B) → 세션에서 연 tf 티켓(B | C), 그리고 왼쪽 칸을 접은 B | C
+            Shot("wide-1440-cc-session-ticket", owner, "admin.cc", screen(dir, "admin-cc-session"), wide = true, wideWidth = 1440, wideHeight = 900,
+                detail = screen(dir, "tf-ticket")),
+            Shot("wide-1440-cc-session-ticket-collapsed", owner, "admin.cc", screen(dir, "admin-cc-session"), wide = true, wideWidth = 1440, wideHeight = 900,
+                detail = screen(dir, "tf-ticket"), collapsed = true),
             Shot("wide-1100-todo", owner, Menu.CHECKLIST, screen(dir, "checklist"), wide = true, wideWidth = 1100, detail = screen(dir, "checklist-item")),
             Shot("wide-full-cc-session", owner, "admin.cc", screen(dir, "admin-cc"), wide = true, wideWidth = 1920, wideHeight = 1080,
                 detail = screen(dir, "admin-cc-session")),
@@ -190,6 +199,8 @@ class ShellSnapshotTest {
         File(out, "shell-wide-snack.png").writeBytes(png(sideBySide(listOf("wide-tf-snack", "wide-cc-snack").map(images::getValue))))
         File(out, "shell-wide-sidebar.png").writeBytes(png(sideBySide(listOf("wide-home", "wide-family-home").map(images::getValue))))
         File(out, "shell-wide-panes.png").writeBytes(png(sideBySide(listOf("wide-1440-cc", "wide-1440-cc-session", "wide-1440-tf-ticket").map(images::getValue))))
+        File(out, "shell-wide-shift.png").writeBytes(png(sideBySide(
+            listOf("wide-1440-cc-session", "wide-1440-cc-session-ticket", "wide-1440-cc-session-ticket-collapsed").map(images::getValue))))
         for ((name, row) in EDGE_ROWS) File(out, "shell-edge-$name.png").writeBytes(png(sideBySide(row.map { images.getValue("edge-$it") })))
         File(out, "shell-layers.png").writeBytes(
             png(sideBySide(listOf("home", "home-dark", "tf", "tf-dark", "tf-scrolled", "todo-end", "tf-ticket-end", "cc-session", "cc-session-up").map(images::getValue))),
@@ -339,7 +350,8 @@ class ShellSnapshotTest {
                                 LocalOpenedLink provides list.body.firstNotNullOfOrNull(::firstLink),
                             ) { Pane(list) }
                         },
-                        detail = { Pane(detail, onClose = {}) },
+                        detail = { Pane(detail, onClose = {}, pane = PaneToggle(shot.collapsed) {}) },
+                        strip = if (shot.collapsed) ({ PaneStrip(list.title) {} }) else null,
                     )
                 } else {
                     Pane(detail ?: list)
@@ -349,7 +361,7 @@ class ShellSnapshotTest {
     }
 
     @Composable
-    private fun Pane(screen: UiScreen, onClose: (() -> Unit)? = null) {
+    private fun Pane(screen: UiScreen, onClose: (() -> Unit)? = null, pane: PaneToggle? = null) {
         val entry = remember { UiEntry(screen.route, screen.params).also { it.show(screen, keepEdits = false) } }
         val scope = remember { RenderScope(baseUrl = "", form = entry.form, onCommands = {}, onEdit = { _, _ -> }) }
         ServerScreenContent(
@@ -361,6 +373,7 @@ class ShellSnapshotTest {
             error = null,
             onBack = null,
             onClose = onClose,
+            pane = pane,
         )
     }
 

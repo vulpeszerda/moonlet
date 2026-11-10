@@ -375,6 +375,8 @@ fun ScreenScaffold(
     background: Color? = null,
     scrolled: Boolean = false,
     subtitle: String? = null,
+    /** 넓은 화면 머리 줄 맨 왼쪽(뒤로 가기 앞)에 둘 버튼 — 두 칸의 왼쪽 칸 접기(LEADER-691). 상단 바가 있는 폰에서는 쓰지 않는다. */
+    leading: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val topBar = LocalTopBar.current
@@ -419,10 +421,11 @@ fun ScreenScaffold(
     val bg = if (background != null) Modifier.background(background) else Modifier
     Column(Modifier.fillMaxSize().then(bg).padding(horizontal = ScreenSide), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (topBar == null) Row(Modifier.padding(top = ScreenEdge), verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) {
+            if (onBack != null || leading != null) {
                 // 아이콘을 본문 왼쪽 선에 맞춘다(IconButton 안쪽 여백만큼 당김).
-                IconButton(onClick = onBack, modifier = Modifier.offset(x = (-12).dp)) {
-                    Icon(MoonletIcons.Back, contentDescription = "뒤로")
+                Row(Modifier.offset(x = (-12).dp), verticalAlignment = Alignment.CenterVertically) {
+                    leading?.invoke()
+                    if (onBack != null) IconButton(onClick = onBack) { Icon(MoonletIcons.Back, contentDescription = "뒤로") }
                 }
             }
             Column(Modifier.weight(1f)) {

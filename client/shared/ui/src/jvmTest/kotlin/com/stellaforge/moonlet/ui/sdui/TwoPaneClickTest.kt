@@ -1,10 +1,17 @@
 package com.stellaforge.moonlet.ui.sdui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -97,6 +104,59 @@ class TwoPaneClickTest {
                 }
             }
             assertEquals(1, run.closed, "× 누름")
+        } finally {
+            scene.close()
+        }
+    }
+
+    /**
+     * 왼쪽 칸 접기(LEADER-691): 오른쪽 칸 머리 줄 맨 왼쪽 아이콘을 누르면 왼쪽 칸이 세로 띠로 접히고, 오른쪽 칸이 그만큼 넓어진다
+     * (띠는 내용 위에 뜨지 않고 자리를 차지한다). 띠를 누르면 다시 펼쳐진다.
+     */
+    @Test
+    fun toggleCollapsesLeftToStripAndStripExpands() {
+        var collapsed by mutableStateOf(false)
+        var detailLeft = -1f
+        val scene = ImageComposeScene(W, H, Density(1f)) {
+            MoonletTheme {
+                val listScope = RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = {}, onEdit = { _, _ -> })
+                val detailScope = RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = {}, onEdit = { _, _ -> })
+                ListDetailPanes(
+                    list = { ServerScreenContent(list, list.title, listScope, LazyListState(), loading = false, error = null, onBack = null) },
+                    detail = {
+                        Box(Modifier.onGloballyPositioned { detailLeft = it.positionInRoot().x }) {
+                            ServerScreenContent(detail, detail.title, detailScope, LazyListState(), loading = false, error = null, onBack = null,
+                                onClose = {}, pane = PaneToggle(collapsed) { collapsed = !collapsed })
+                        }
+                    },
+                    strip = if (collapsed) ({ PaneStrip(list.title) { collapsed = false } }) else null,
+                )
+            }
+        }
+        var t = 1_000L
+        fun settle() {
+            repeat(30) { scene.render(t * 1_000_000L); t += 16 }
+        }
+        try {
+            settle()
+            assertEquals(361f, detailLeft, "펼침: 오른쪽 칸은 왼쪽 칸 360 + 선 1 뒤에서 시작")
+            // 오른쪽 칸 머리 줄 맨 왼쪽 아이콘(칸 시작 + 본문 여백 안쪽 48dp 칸)
+            for (cy in listOf(28f, 36f, 44f)) for (cx in listOf(380f, 388f, 396f)) {
+                if (!collapsed) {
+                    scene.tap(Offset(cx, cy), t)
+                    t += 200
+                }
+            }
+            assertTrue(collapsed, "아이콘 누름 → 접힘")
+            settle()
+            assertEquals(41f, detailLeft, "접힘: 오른쪽 칸은 띠 40 + 선 1 뒤에서 시작(띠가 자리를 차지)")
+
+            // 띠 가운데를 누르면 펼친다
+            scene.tap(Offset(20f, 300f), t)
+            t += 200
+            assertTrue(!collapsed, "띠 누름 → 펼침")
+            settle()
+            assertEquals(361f, detailLeft)
         } finally {
             scene.close()
         }
