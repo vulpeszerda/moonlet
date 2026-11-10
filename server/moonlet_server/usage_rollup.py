@@ -38,6 +38,8 @@ SHORT_STAY_RATIO = 0.5
 SHORT_STAY_MIN_VISITS = 5
 GROWTH_FACTOR = 2
 GROWTH_MIN_COUNT = 5
+BURST_GAP = timedelta(seconds=10)  # 이 안으로 이어지면 같은 끊김의 재시도(DV-612)
+BURST_MIN_COUNT = 11  # "10회 넘게"
 
 SERVER_TARGETS = {"screen": "POST /api/ui/screen", "action": "POST /api/ui/action"}
 PLATFORM_LABEL = {"android": "Android", "ios": "iOS", "desktop": "데스크톱", "web": "웹"}
@@ -100,6 +102,7 @@ class Period:
 
     def errors(self) -> Counter:
         out: Counter = Counter()
+        bursts: dict[tuple[str, str | None], list[datetime]] = defaultdict(list)
         for r in self.rows:
             if r.source == "server" and (r.status or 0) >= 500:
                 out[f"서버 {r.status} {_server_target(r)}"] += 1
@@ -108,7 +111,14 @@ class Period:
                 platform = PLATFORM_LABEL.get(r.platform or "", r.platform or "?")
                 network = (r.detail or "").startswith("network")
                 where = platform if network else f"{platform} v{r.app_version or '?'}"
-                out[f"{where} `client_error {r.detail or '-'}` {r.target or '-'}"] += 1
+                key = f"{where} `client_error {r.detail or '-'}` {r.target or '-'}"
+                if network:
+                    # 기기 하나가 5초 간격 재시도로 길게 끊기면 같은 끊김 하나로 묶는다(DV-612·DV-666)
+                    bursts[(key, r.device_id)].append(r.at)
+                else:
+                    out[key] += 1
+        for (key, _device), times in bursts.items():
+            out[key] += _count_bursts(sorted(times))
         return out
 
     def p95(self) -> dict[str, tuple[int, int]]:
@@ -145,6 +155,19 @@ def _server_target(r: UsageEvent) -> str:
     if r.name in SERVER_TARGETS:
         return f"{SERVER_TARGETS[r.name]} {r.target}"
     return f"{r.detail} {r.target}"
+
+
+def _count_bursts(times: list[datetime]) -> int:
+    """정렬된 시각들에서 BURST_GAP 안으로 이어진 덩어리가 BURST_MIN_COUNT를 넘으면 1번으로, 아니면 그대로 센다."""
+    count, i, n = 0, 0, len(times)
+    while i < n:
+        j = i
+        while j + 1 < n and times[j + 1] - times[j] <= BURST_GAP:
+            j += 1
+        run_len = j - i + 1
+        count += 1 if run_len >= BURST_MIN_COUNT else run_len
+        i = j + 1
+    return count
 
 
 def _menu_used(key: str, visits: Iterable[str]) -> bool:
