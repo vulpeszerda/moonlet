@@ -32,8 +32,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -357,7 +365,13 @@ internal fun Shell(core: MoonletCore, me: Me) {
     CompositionLocalProvider(LocalMenuStacks provides menuStacks) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             if (maxWidth >= WideLayoutBreakpoint) {
-                WideFrame(sidebar = { Sidebar(me, selectedKey, onSelect = tap) }, snackbar = snackbar) {
+                // 사이드바를 아이콘 줄로 접은 것은 기기에 남겨 앱을 다시 켜도 그대로(LEADER-692).
+                var railed by remember { mutableStateOf(core.layout.sidebarCollapsed) }
+                val toggle = {
+                    railed = !railed
+                    core.layout.sidebarCollapsed = railed
+                }
+                WideFrame(sidebar = { Sidebar(me, selectedKey, railed, toggle, onSelect = tap) }, snackbar = snackbar) {
                     UpdateBanner(core.updates)
                     Destination(core, me, selectedKey, selected, onOpenMenu = open, onSignOut = signOut)
                 }
@@ -468,23 +482,36 @@ private fun Destination(core: MoonletCore, me: Me, key: String, menu: Menu?, onO
     }
 }
 
-/** 넓은 화면의 고정 사이드바. 숫자 알약은 두지 않는다(서버가 계산하는 값이라 — 폰 홈에서 본다). */
+/** 넓은 화면 사이드바 폭: 펼침, 아이콘 줄로 접힘(집주인 지시 LEADER-692). */
+internal val SidebarWidth = 260.dp
+internal val SidebarRailWidth = 72.dp
+
+/**
+ * 넓은 화면의 고정 사이드바. 숫자 알약은 두지 않는다(서버가 계산하는 값이라 — 폰 홈에서 본다).
+ * [onToggle]이 있으면 맨 위 줄 오른쪽(접힘이면 그 자리 가운데)의 버튼으로 아이콘 줄([collapsed])로 접고 편다(LEADER-692).
+ */
 @Composable
-internal fun Sidebar(me: Me, selectedKey: String, onSelect: (String) -> Unit) {
+internal fun Sidebar(me: Me, selectedKey: String, collapsed: Boolean = false, onToggle: (() -> Unit)? = null, onSelect: (String) -> Unit) {
+    if (collapsed) return SidebarRail(me, selectedKey, onToggle, onSelect)
     val c = MoonletTheme.colors
     // 사이드바 색은 상태 표시줄·신호등 줄 밑까지 칠하고, 글은 그 아래로(DV-481).
     Column(
         Modifier.fillMaxHeight().background(c.nav)
             .windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
-            .width(260.dp).padding(Space.MD),
+            .width(SidebarWidth).padding(Space.MD),
     ) {
-        Text(
-            "Moonlet",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = c.onAccent,
-            modifier = Modifier.padding(horizontal = Space.MD, vertical = Space.LG),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Moonlet",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = c.onAccent,
+                modifier = Modifier.weight(1f).padding(horizontal = Space.MD, vertical = Space.LG),
+            )
+            onToggle?.let {
+                IconButton(onClick = it) { Icon(MoonletIcons.PanelClose, contentDescription = "메뉴 접기", tint = c.onNav) }
+            }
+        }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             me.menus.forEachIndexed { i, menu ->
                 sidebarHeader(me.menus, i)?.let { title ->
@@ -510,6 +537,68 @@ internal fun Sidebar(me: Me, selectedKey: String, onSelect: (String) -> Unit) {
                 Text("나 · 설정", color = c.onNav, style = MaterialTheme.typography.labelSmall)
             }
         }
+    }
+}
+
+/**
+ * 아이콘 줄로 접은 사이드바(LEADER-692 · 집주인 지시 LEADER-693): 맨 위 펼치기 버튼 + 폰 떠 있는 탭 바와 같은 칸만.
+ * 칸 목록과 고른 칸은 탭 바와 같은 함수([phoneTabs]·[activeTab])로 정한다 — 탭 바 칸(서버 pin)이 바뀌면 이 줄도 따라 바뀐다.
+ * 탭 바에 없는 메뉴(관리·VPN·나 등)를 보고 있으면 탭 바처럼 맨 끝 '전체' 칸이 고른 칸이다.
+ * 아이콘에 마우스를 올리면 칸 이름이 툴팁으로 뜬다. 숫자 뱃지는 펼친 사이드바처럼 두지 않는다.
+ */
+@Composable
+private fun SidebarRail(me: Me, selectedKey: String, onToggle: (() -> Unit)?, onSelect: (String) -> Unit) {
+    val c = MoonletTheme.colors
+    val tabs = phoneTabs(me)
+    val active = activeTab(tabs, selectedKey)
+    Column(
+        Modifier.fillMaxHeight().background(c.nav)
+            .windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
+            .width(SidebarRailWidth).padding(vertical = Space.MD),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // 펼친 사이드바의 제목 줄과 같은 맨 위 줄에 둔다.
+        Box(Modifier.padding(vertical = Space.SM), contentAlignment = Alignment.Center) {
+            onToggle?.let {
+                IconButton(onClick = it) { Icon(MoonletIcons.PanelOpen, contentDescription = "메뉴 펼치기", tint = c.onNav) }
+            }
+        }
+        HorizontalDivider(Modifier.width(32.dp).padding(bottom = Space.SM), color = c.onNav.copy(alpha = 0.3f))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+            tabs.forEach { tab ->
+                val selected = tab.key == active
+                RailItem(tab.label, selected, { onSelect(tab.key) }) {
+                    // 탭 바 칸과 같은 모양: 고르면 채운 아이콘, 아니면 윤곽
+                    val path = if (selected) tab.iconPath else tab.iconPathOutlined ?: tab.iconPath
+                    Icon(
+                        tab.icon ?: rememberPathIcon(path) ?: MoonletIcons.Home,
+                        contentDescription = tab.label,
+                        tint = if (selected) c.onAccent else c.onNav,
+                        modifier = Modifier.size(IconSize.L),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 아이콘 줄 한 칸: 48dp 칸, 고르면 옅은 바탕. 마우스를 올리면 [title] 툴팁. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RailItem(title: String, selected: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    val c = MoonletTheme.colors
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Right),
+        tooltip = { PlainTooltip { Text(title) } },
+        state = rememberTooltipState(),
+        focusable = false,
+    ) {
+        Box(
+            Modifier.padding(vertical = 2.dp).size(48.dp).clip(RoundedCornerShape(Radius.MD))
+                .background(if (selected) c.onNav.copy(alpha = 0.16f) else c.nav)
+                .clickable(onClickLabel = title, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { icon() }
     }
 }
 
