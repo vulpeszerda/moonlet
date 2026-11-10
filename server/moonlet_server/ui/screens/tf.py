@@ -305,7 +305,7 @@ def _stats(node: tf.Node, board: dict):
     inbox = board["inbox"]
     reports = sum(map(_is_report, inbox))
     flows = _open_flows(board)
-    flow_steps = [_step_from(board, members) for members in flows.values()]
+    flow_steps = [_flow_step(board, members) for members in flows.values()]
     return row(
         _stat(len(inbox) - reports, "의견 필요", "human"),
         _stat(reports, "보고", "done"),
@@ -385,6 +385,18 @@ def _step(board: dict, t: dict) -> dict:
     return _step_from(board, _chain(board, t))
 
 
+def _flow_step(board: dict, members: list[tuple[dict, dict | None]]) -> dict:
+    """흐름 하나의 지금 단계 — 흐름 멤버와, 그 블로커 사슬(_chain)에 닿는 다른 trace의 티켓까지 본다.
+    Leader가 지시를 기존 티켓에 덧붙이면 블로커의 trace가 달라, 멤버만 보면 일하는 중인데 '멈춤'이 됐다(LEADER-666)."""
+    seen, wide = set(), []
+    for t, _ in members:
+        for p in _chain(board, t):
+            if p[0]["id"] not in seen:
+                seen.add(p[0]["id"])
+                wide.append(p)
+    return _step_from(board, wide)
+
+
 def _flow_title(key: str, members: list[tuple[dict, dict | None]]) -> tuple[str, str]:
     """흐름에서 보일 티켓 id와 제목 — 반드시 같은 티켓을 가리킨다(DV-256).
     시작 티켓이 지금 열려 있으면 그 티켓. 아니면(시작 티켓이 타이머처럼 빈 껍데기로 끝남, DV-245) 이 흐름에서
@@ -432,7 +444,7 @@ def _flow_order(step: dict) -> tuple[int, float]:
 
 def _flow_rows(ctx: UiContext, node: tf.Node, board: dict, flows: dict[str, list[tuple[dict, dict | None]]]):
     """흐름 목록 — 멈춤 → 내 답 기다림 → 처리 중 → 대기 순, 같은 묶음은 tf 순서(안정 정렬, issue #141과 같은 기준)."""
-    steps = {key: _step_from(board, members) for key, members in flows.items()}
+    steps = {key: _flow_step(board, members) for key, members in flows.items()}
     ordered = sorted(flows.items(), key=lambda kv: _flow_order(steps[kv[0]]))
     return [_flow_row(ctx, node, key, members, steps[key]) for key, members in ordered]
 

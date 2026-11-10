@@ -561,6 +561,34 @@ def test_mine_stalled_only_when_nobody_moves(env):
     assert _tiles(root)[:4] == [("의견 필요", "1"), ("보고", "0"), ("흐름", "5"), ("멈춤", "3")]
 
 
+def test_flow_follows_blocker_in_other_trace(env):
+    # LEADER-666: Leader가 지시(LEADER-645)를 trace가 다른 기존 티켓(DV-651, /:LEADER-601)에 블로커로 걸면,
+    # 흐름 멤버는 지시 하나뿐이라 블로커가 일하는 중인데도 '멈춤'이 됐다. 흐름도 blocked_by 사슬을 따라간다.
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    data = json.loads((bin_dir / "data.json").read_text())
+    hours = 3 * 3600
+    data["board"] = _mine_board(
+        [_mod("/Leader", "리더", blocked=[
+            _tk("LEADER-645", "/Leader", "todo", ago=hours, blocked_by=["DV-651"]),
+            _tk("LEADER-601", "/Leader", "todo", ago=hours, blocked_by=["DV-651"]),
+            _tk("LEADER-700", "/Leader", "todo", ago=hours, blocked_by=["DV-700"]),
+        ]),
+         _mod("/DV", "구축", doing=[_tk("DV-651", "/DV", progress="세션 목록 점 그리는 중", ago=60, trace="/:LEADER-601")],
+              blocked=[_tk("DV-700", "/DV", "todo", ago=hours, trace="/:LEADER-601")])],
+        [],
+    )
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
+    rows = {tid: (pill, t) for tid, pill, t in _flow_rows(_flow_group(body)[1])}
+    assert rows["LEADER-645"][0] == "처리 중" and not any("2시간 넘게" in s for s in rows["LEADER-645"][1])
+    assert "구축 처리 중 · 세션 목록 점 그리는 중 · 1분 전" in rows["LEADER-645"][1]
+    # 블로커(DV-700)도 3시간째 그대로면 사슬을 따라가도 멈춤이다
+    assert rows["LEADER-700"][0] == "멈춤"
+    # 흐름 수는 trace 뿌리 수 그대로(LEADER-645 · LEADER-601 · LEADER-700), 멈춤은 LEADER-700 하나
+    assert ("흐름", "3") in _tiles(body) and ("멈춤", "1") in _tiles(body)
+
+
 def test_fyi_only_flow_is_waiting_not_stalled(env):
     # issue #192: 차례인 티켓이 알림(fyi) todo뿐이면 tf가 다음 실행까지 일부러 미루는 중 — 회색 '대기'와 "알림 대기".
     # 깨울 시각(fyi_wake_at)도 지나 2시간 넘게 그대로이거나, 모듈이 멈췄거나, 보통 todo면 그대로 '멈춤'. fyi 키가 없는 옛 노드도 그대로
