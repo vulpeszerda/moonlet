@@ -57,11 +57,6 @@ class ShotEngine(FakeEngine):
         self.sent[sid] = (text, time.time())
         return {"queued": False}
 
-    def unqueue(self, sid, wid):
-        super().unqueue(sid, wid)
-        w = self.waiting.get(sid) or {"items": []}
-        w["items"] = [i for i in w["items"] if i["id"] != wid]
-
     def events(self, sid, limit=30):
         evs = super().events(sid, limit)
         if sid in self.sent:

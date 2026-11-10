@@ -480,9 +480,6 @@ class FakeEngine:
     def send_now(self, sid):
         self._go("send_now", sid)
 
-    def unqueue(self, sid, wid):
-        self._go("unqueue", sid, wid)
-
     def events(self, sid, limit=30):
         self._go("events", sid, limit)
         if sid == LONG_SESSION["id"]:

@@ -875,8 +875,12 @@ internal fun ServerScreenContent(
             val barInset = LocalBottomBarInset.current
             val stick = if (screen.stickBottom) rememberStickBottom(listState, screen.startTop) else null
             val jumpScope = rememberCoroutineScope()
-            // 보낸 뒤 서버가 새 pin을 주면 그 줄을 맨 위에 붙인다(렌더러 23, LEADER-643)
-            if (stick != null) LaunchedEffect(stick, screen.pin) { stick.onPin(screen.pin, keys.indexOf(screen.pin)) }
+            // 위 여백은 스크롤 안쪽에 둔다(#172). 첫 노드가 전폭 목록이면 줄의 빈 위 여백을 상단 바 아래 빈 자리에 겹친다(아래 contentPadding)
+            val topPad = if (body.firstOrNull()?.isListGroup == true) (LocalTopBarInset.current - ListRowTopGap).coerceAtLeast(0.dp)
+                         else ScreenContentPadding.calculateTopPadding()
+            val topPadPx = with(LocalDensity.current) { topPad.roundToPx() }
+            // 보낸 뒤 서버가 새 pin을 주면 그 줄을 맨 위에 붙인다(렌더러 23, LEADER-643) — 앞 메시지는 화면 밖으로(LEADER-680)
+            if (stick != null) LaunchedEffect(stick, screen.pin) { stick.onPin(screen.pin, keys.indexOf(screen.pin), topPadPx) }
             // 맨 아래 입력창은 대화 위에 떠 있다(LEADER-523): 대화는 입력창 뒤까지 이어지고, 목록 끝·"맨 아래로"는 입력창 높이만큼 올린다.
             var composerHeight by remember { mutableStateOf(0.dp) }
             val focus = LocalFocusManager.current
@@ -894,8 +898,7 @@ internal fun ServerScreenContent(
                         // 바 제목·부제와 첫 줄 제목 사이가 구분선과 다음 줄 제목 사이만큼이 된다(LEADER-640). 바는 맨 위에서 바탕과 같은 색이라
                         // 겹친 자리는 원래 빈 곳이다. 바가 본문 위에 겹치지 않으면(inset 0) 줄 여백을 그대로 둔다.
                         contentPadding = PaddingValues(
-                            top = if (body.firstOrNull()?.isListGroup == true) (LocalTopBarInset.current - ListRowTopGap).coerceAtLeast(0.dp)
-                                  else ScreenContentPadding.calculateTopPadding(),
+                            top = topPad,
                             bottom = if (composer != null) composerHeight + 12.dp else barInset + if (fab != null || searchNode != null) 88.dp else 72.dp,
                         ),
                     ) {
@@ -905,7 +908,9 @@ internal fun ServerScreenContent(
                         // 줄은 노드 key로(렌더러 21, AR-41) — 위에 줄이 끼어도 보던 줄·줄마다의 상태가 제자리에 있다
                         items(body.size, key = { keys[it] }) { i ->
                             val node = body[i]
-                            PageColumn(edgeToEdge = node.isListGroup) {
+                            // 붙인 내 말 위에는 목록 위 여백만큼 빈 칸 — 앞 메시지가 상단 바 아래·뒤로 비치지 않게(LEADER-680)
+                            val gap = if (stick != null && keys[i] == stick.pinned) with(LocalDensity.current) { stick.gap.toDp() } else 0.dp
+                            PageColumn(Modifier.padding(top = gap), edgeToEdge = node.isListGroup) {
                                 CompositionLocalProvider(LocalSearchFilter provides filter, LocalLoadMore provides loadMore) { BodyItem(node, scope) }
                             }
                         }
@@ -971,7 +976,7 @@ internal fun ServerScreenContent(
                             .padding(bottom = composerBottom(barInset)),
                     ) {
                         // 답하는 중에 보낸 대기 말풍선(렌더러 25, LEADER-656)은 그 위에 — 대화 말풍선과 같은 모양으로 떠 있다.
-                        // 대화가 그 뒤로 흐르면 [×]·[지금 보내기] 글자와 겹치니 바탕색으로 가리고, 위 끝만 옅게 이어 붙인다
+                        // 대화가 그 뒤로 흐르면 [지금 보내기] 글자와 겹치니 바탕색으로 가리고, 위 끝만 옅게 이어 붙인다
                         screen.queue?.let {
                             val bg = MoonletTheme.colors.bg
                             UiNode(
@@ -1030,8 +1035,8 @@ internal fun BodyItem(node: JsonObject, scope: RenderScope) {
  * 넓은 창은 목록-상세 두 칸([ListDetailPanes])으로 나뉘어 한 칸이 지나치게 넓어지는 일이 적다.
  */
 @Composable
-private fun PageColumn(edgeToEdge: Boolean = false, content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = if (edgeToEdge) 0.dp else Inset.PAGE)) { content() }
+private fun PageColumn(modifier: Modifier = Modifier, edgeToEdge: Boolean = false, content: @Composable () -> Unit) {
+    Box(modifier.fillMaxWidth().padding(horizontal = if (edgeToEdge) 0.dp else Inset.PAGE)) { content() }
 }
 
 /**
