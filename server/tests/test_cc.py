@@ -470,10 +470,13 @@ def test_chat12_follows_claude_app(client):
     c = s3["composer"]
     assert c["style"] == "card" and c["placeholder"] == "메시지를 대기열에 추가…" and c["stop"] == {"type": "call", "name": "stop", "args": {}}
     chip = c["tools"][0]
-    assert chip["label"] == "opus · 중간" and _screen(client, owner, "admin.cc/session", {"s": "2"}).json()["composer"]["tools"][0]["label"] == "기본 모델"
+    # 칩은 마지막 턴이 실제로 쓴 모델(엔진 model_used — claude init 줄)로 푼다(LEADER-702): opus → Opus 5.5, 기본 → 기본 · Opus 5.5 (1M)
+    assert chip["label"] == "Opus 5.5 · 중간"
+    assert _screen(client, owner, "admin.cc/session", {"s": "2"}).json()["composer"]["tools"][0]["label"] == "기본 · Opus 5.5 (1M)"
     assert chip["action"]["type"] == "sheet" and chip["action"]["title"] == "모델 선택"
     models = chip["action"]["body"][0]["children"] + chip["action"]["body"][1]["children"]
     assert [m["headline"] for m in models] == ["기본", "opus", "sonnet", "haiku", "노력"]
+    assert models[0]["supporting"] == "지금 Opus 5.5 (1M) · Claude Code 기본값"  # 엔진이 배운 기본 모델(default_model)
     assert models[1]["trailing"]["name"] == "check" and not models[2].get("trailing")  # 지금 모델에 체크
     assert models[2]["action"] == {"type": "call", "name": "options", "args": {"model": "sonnet"}}
     assert models[4]["action"]["type"] == "sheet"  # 노력 행 → 고르기 시트
@@ -865,7 +868,7 @@ def test_new_chat_chips_before_first_message(client):
     fake = client.app.state.cc = FakeEngine()
     new = lambda: _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()  # noqa: E731
     tools = new()["composer"]["tools"]
-    assert [t["label"] for t in tools] == ["기본 모델", "main"]  # Claude Code: 모델 · 브랜치
+    assert [t["label"] for t in tools] == ["기본 · Opus 5.5 (1M)", "main"]  # Claude Code: 모델(엔진이 배운 기본, LEADER-702) · 브랜치
     models = _sheet_items(tools[0]["action"])
     assert [m["headline"] for m in models][:4] == ["기본", "opus", "sonnet", "haiku"]
     act = lambda **a: action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args=a, form={"backend": "claude"})  # noqa: E731
@@ -878,7 +881,7 @@ def test_new_chat_chips_before_first_message(client):
     assert [t["label"] for t in new()["composer"]["tools"]] == ["opus · 높음", "새 worktree"]
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "x", "backend": "claude"})
     assert ("create_session", 1, "x", [], {"model": "opus", "effort": "high", "worktree": True}) in fake.calls
-    assert [t["label"] for t in new()["composer"]["tools"]] == ["기본 모델", "main"]  # 보내면 처음으로
+    assert [t["label"] for t in new()["composer"]["tools"]] == ["기본 · Opus 5.5 (1M)", "main"]  # 보내면 처음으로
     # Codex로 바꾸면 Codex CLI 모델 목록 · 모델마다 노력 단계 · worktree는 첫 턴부터라 고르지 않는다
     action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "codex"})
     tools = new()["composer"]["tools"]
@@ -935,7 +938,7 @@ def test_branch_sheet_switch_worktree_and_strict(client):
                             if t["label"].startswith(("main", "moonlet/", "fix/")))
     tools = lambda v: [t["label"] for t in _screen(client, owner, "admin.cc/session", {"s": "2"}, v).json()["composer"]["tools"]]  # noqa: E731
     # 모델 · 브랜치 — [tf에 맡기기] 칩은 없앴다(LEADER-625). 칩 둘은 옛 앱(첫 칩만 줄임)에도 그대로
-    assert tools("21") == tools("20") == ["기본 모델", "main"]
+    assert tools("21") == tools("20") == ["기본 · Opus 5.5 (1M)", "main"]
     c = chip("2")  # 레포 폴더 · 내 차례
     items = {i["headline"]: i for i in _sheet_items(c["action"])}
     assert items["새 worktree 만들기"]["action"]["args"] == {"op": "worktree"}
@@ -1564,3 +1567,20 @@ def test_waiting_bubble_above_composer(client):
     assert ("send_now", 3) in fake.calls
     fake.waiting.clear()
     assert "queue" not in _screen(client, owner, "admin.cc/session", {"s": "3"}).json()
+
+
+def test_default_model_resolved_names(client):
+    """기본 모델이 무엇으로 풀렸는지(LEADER-702): claude init 줄의 실제 id → 사람 이름. 엔진이 아직 모르면 예전 글 그대로."""
+    from moonlet_server.ui.screens.cc import claude_model_name, model_chip_label, model_choices, options_label
+
+    # 실제 id 꼴: 지시를 보낸 세션(claude-opus-5-5[1m]) · Claude 5 계열 · 날짜가 붙은 Haiku 4.5 · 모르는 꼴은 그대로
+    assert [claude_model_name(m) for m in ("claude-opus-5-5[1m]", "claude-sonnet-5", "claude-fable-5-1", "claude-haiku-4-5-20251001",
+                                           "fake-model", None)] == ["Opus 5.5 (1M)", "Sonnet 5", "Fable 5.1", "Haiku 4.5", "fake-model", None]
+    unknown = model_choices({"name": "claude"})  # 엔진이 기본 턴을 아직 못 봄(새 엔진 · 옛 엔진)
+    assert model_chip_label({"model": "", "effort": ""}, unknown) == "기본 모델" and unknown[0]["note"] == "Claude Code 기본값"
+    assert options_label({"backend": "claude", "model": "", "effort": ""}) == "모델 기본 · effort 기본"
+    assert options_label({"backend": "claude", "model": "", "effort": "", "model_used": "claude-opus-5-5[1m]"}) == "모델 기본(Opus 5.5 (1M)) · effort 기본"
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    model = next(c for c in walk(_screen(client, owner, "admin.cc/options", {"s": "2"}).json()["body"]) if c.get("id") == "model")
+    assert model["options"][0] == {"value": "", "label": "기본 · Opus 5.5 (1M)"}  # 옛 렌더러의 모델·effort 화면 칩도 같은 값

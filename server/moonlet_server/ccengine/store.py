@@ -260,6 +260,15 @@ class Store:
                        (backend,)).fetchall()
         return list(dict.fromkeys(r["model"] for r in rows))[:n]
 
+    def default_model(self, backend: str) -> str | None:
+        """그 backend가 --model 없이(기본) 돈 마지막 턴의 실제 모델(turn_start의 model, LEADER-702). 아직 없으면 None.
+        `asked`가 없는 옛 줄은 세션의 지금 모델로 본다."""
+        r = self._q("SELECT json_extract(e.data, '$.model') AS model FROM cc_events e JOIN cc_sessions s ON s.id = e.session_id "
+                    "LEFT JOIN cc_session_backends b ON b.session_id = s.id WHERE e.kind='turn_start' "
+                    "AND COALESCE(b.backend, 'claude')=? AND COALESCE(json_extract(e.data, '$.asked'), s.model, '')='' "
+                    "AND json_extract(e.data, '$.model') IS NOT NULL ORDER BY e.seq DESC LIMIT 1", (backend,)).fetchone()
+        return r["model"] if r else None
+
     def session_usage(self, sid: int) -> tuple[float, int]:
         """세션 비용 합(cc_turns.cost_usd)과 토큰 합(turn_end usage.total_tokens)."""
         cost = self._q("SELECT COALESCE(SUM(cost_usd), 0) FROM cc_turns WHERE session_id=?", (sid,)).fetchone()[0]

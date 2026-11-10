@@ -899,6 +899,8 @@ class Engine:
                             if turn.fork and data.get("claude_session_id"):
                                 fields["claude_name"] = data["claude_session_id"]  # 갈라 낸 새 대화 — 다음 턴부터 `--resume <새 ID>`
                             self.store.update_session(sid, **fields)
+                            # 이 턴에 넘긴 --model("" = 기본) — init의 model은 그것이 풀린 실제 모델(LEADER-702)
+                            data = {**data, "asked": s["model"] or ""}
                         elif kind == "text":
                             got_text, turn.text = True, ""
                         elif kind == "tool":

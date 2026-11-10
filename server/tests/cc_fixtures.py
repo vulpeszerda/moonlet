@@ -16,14 +16,15 @@ REPOS = [
 
 
 def _s(sid, title, status, last, ago, repo=1, workspace="none", branch=None, model=None, effort=None, used=None, asks=0,
-       unread=False, failed=False):
+       unread=False, failed=False, model_used=None):
     return {"id": sid, "repo_id": repo, "repo_name": REPOS[repo - 1]["name"], "repo_path": REPOS[repo - 1]["path"],
             "title": title, "status": status, "workspace": workspace,
             "worktree_path": f"/Users/stella/srv/moonlet/worktrees/moonlet/{sid}" if workspace == "worktree" else None, "branch": branch,
             "model": model, "effort": effort, "last_line": last, "pending": 0, "created_at": NOW - ago - 600, "updated_at": NOW - ago,
             # 엔진 요약(DV-432): 열린 질문 수 · 마지막 턴 컨텍스트(목록의 '컨텍스트 N%')
             "asks": asks, "context_tokens": used, "context_window": used and 200000,
-            "unread": unread, "failed": failed}  # 목록 아이콘(LEADER-581)
+            "unread": unread, "failed": failed,  # 목록 아이콘(LEADER-581)
+            "model_used": model_used}  # 마지막 턴이 실제로 쓴 모델(claude summary, LEADER-702)
 
 
 # 긴 대화(AR-41 PR-3 — [이전 보기] = load_more를 화면·에뮬레이터로 본다). 목록(SESSIONS)에는 넣지 않는다 — 다른 목록 시험의 수가 그대로.
@@ -35,8 +36,9 @@ LONG_EVENTS = [{"seq": i, "session": 22, "turn": (i + 1) // 2, "kind": "user" if
 
 SESSIONS = [
     _s(3, "체크리스트 정렬이 이상해, 고쳐 줘", "running", "정렬 함수를 찾았어요", 20, workspace="worktree", branch="moonlet/3",
-       model="opus", effort="medium", used=74000),
-    _s(2, "README 첫 줄 읽어 줘", "idle", "README 첫 줄은 ‘# Moonlet — 작업 가이드’예요", 1800, used=166000, asks=1, unread=True),
+       model="opus", effort="medium", used=74000, model_used="claude-opus-5-5"),
+    _s(2, "README 첫 줄 읽어 줘", "idle", "README 첫 줄은 ‘# Moonlet — 작업 가이드’예요", 1800, used=166000, asks=1, unread=True,
+       model_used="claude-opus-5-5[1m]"),
     _s(4, "이미지 생성 로그 정리", "interrupted", "", 7200, repo=2, asks=2),
     _s(5, "이미지 썸네일 크기 맞춰 줘", "queued", "", 3600 * 3, repo=2),  # 대기 중: 지금 턴 카드가 없다(issue #234)
     # 레포 2 목록에 상태 아이콘 4종이 나란히 보이게(LEADER-586): 안 읽음 · 끝남
@@ -214,7 +216,7 @@ server/
 WT_SESSION = _s(7, "홈 화면 오늘 한 줄 다듬기", "idle", "다 고쳤어요. 시험도 통과했어요", 900, workspace="worktree", branch="moonlet/7")
 # 입력창 모델 칩으로 바꾼 뒤(DV-432, LEADER-466 보고 장면): 세션 3과 같은 대화에서 모델만 sonnet·노력 높음.
 # 번호 12: 8은 tf 세션(AR-32), 9는 새 세션이 받는 번호, 10은 OpenRouter 채팅, 11은 tf 티켓 카드다.
-MODEL_AFTER = {**SESSIONS[0], "id": 12, "model": "sonnet", "effort": "high"}
+MODEL_AFTER = {**SESSIONS[0], "id": 12, "model": "sonnet", "effort": "high", "model_used": None}  # 바꾼 뒤 아직 안 돌아 실제 모델을 모름
 # 긴 모델 칩(moonlet #295): 노력 매우 높음 — 칩 줄이 모자라면 칩 줄을 옆으로 밀어 본다(LEADER-625)
 EFFORT_XHIGH = {**SESSIONS[0], "id": 14, "model": "opus", "effort": "xhigh"}
 WORKTREES = {
@@ -240,7 +242,9 @@ CHAT_EVENTS = [
                         "usage": {"prompt_tokens": 1610, "completion_tokens": 250, "total_tokens": 1860, "cost": 0.0115}}, 10),
 ]
 BACKENDS = [
-    {"name": "claude", "label": "Claude Code", "pick": "repo", "agent": True, "options": ["model", "effort"]},
+    # default_model: 엔진이 마지막 기본 턴의 init 줄에서 배운 실제 모델(LEADER-702 — 지시를 보낸 세션이 실제로 쓴 값)
+    {"name": "claude", "label": "Claude Code", "pick": "repo", "agent": True, "options": ["model", "effort"],
+     "default_model": "claude-opus-5-5[1m]"},
     {"name": "grok", "label": "grok", "pick": "repo", "agent": True, "options": []},
     # Codex 모델 목록(DV-608): 엔진이 `~/.codex/models_cache.json`에서 읽어 싣는 꼴(2026-11-09 실측에서 둘만)
     {"name": "codex", "label": "Codex", "pick": "repo", "agent": True, "options": ["model", "effort"], "models": [

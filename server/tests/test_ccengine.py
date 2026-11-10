@@ -1010,18 +1010,24 @@ def test_set_options_next_turn(eng, repo, tmp_path):
     sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text 하나"})["session"]["id"]
     eng.wait_idle(sid)
     assert "--model" not in fake_calls(tmp_path)[-1]["argv"]
+    # 기본으로 돈 턴의 init 줄 model(가짜 claude는 --model이 없으면 fake-model) = 이 세션의 실제 모델 · 엔진이 배운 기본(LEADER-702)
+    claude_row = lambda: next(b for b in eng.get("/v1/backends") if b["name"] == "claude")  # noqa: E731
+    assert eng.session(sid)["session"]["model_used"] == "fake-model" and claude_row()["default_model"] == "fake-model"
     r = eng.http.patch(f"/v1/sessions/{sid}", json={"model": "sonnet", "effort": "high"})
     assert r.status_code == 200 and r.json()["session"]["model"] == "sonnet"
+    assert r.json()["session"]["model_used"] is None  # 바꾼 뒤 아직 안 돌아 실제 모델을 모른다
     assert eng.http.patch(f"/v1/sessions/{sid}", json={"effort": "turbo"}).status_code == 400
     eng.post(f"/v1/sessions/{sid}/messages", {"text": "#text 둘"})
     eng.wait_idle(sid)
     argv = fake_calls(tmp_path)[-1]["argv"]
     assert argv[argv.index("--model") + 1] == "sonnet" and argv[argv.index("--effort") + 1] == "high"
     assert any(e["kind"] == "notice" and "다음 턴부터" in e["data"]["text"] for e in eng.events(sid))
+    assert eng.session(sid)["session"]["model_used"] == "sonnet" and claude_row()["default_model"] == "fake-model"  # sonnet 턴은 기본이 아니다
     eng.http.patch(f"/v1/sessions/{sid}", json={"model": "", "effort": ""})  # 빈 글 = 기본값
     eng.post(f"/v1/sessions/{sid}/messages", {"text": "#text 셋"})
     eng.wait_idle(sid)
     assert "--model" not in fake_calls(tmp_path)[-1]["argv"] and "--effort" not in fake_calls(tmp_path)[-1]["argv"]
+    assert eng.session(sid)["session"]["model_used"] == "fake-model"
 
 
 def test_secret_path_denied_by_hook(eng, repo):
