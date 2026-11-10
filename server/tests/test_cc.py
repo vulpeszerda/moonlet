@@ -1044,6 +1044,42 @@ def test_notice_push_turn_end_and_ask_to_owner_android_only(client):
     assert notice_payload({"kind": "turn_end", "session": 1, "data": {"status": "ok", "result": "x", "notify": True}})["body"] == "x"
 
 
+def test_notify_skill_pushes_to_owner_and_skips_that_turn_end(client):
+    """DV-697: 세션이 moonlet-notify로 남긴 줄(notice + push) → 집주인 안드로이드에만 그 글 그대로(누르면 그 세션).
+    알림마다 tag가 달라 서로·턴 끝 알림을 덮지 않고, 알림을 보낸 턴의 턴 끝 알림은 보내지 않는다(실패는 보냄)."""
+    owner = login(client, OWNER)
+    client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
+    family = login(client, FAMILY)
+    for who, device_id, platform in [(owner, "android-0001", "android"), (owner, "ios-0001", "ios"), (family, "android-0002", "android")]:
+        body = {"device_id": device_id, "platform": platform, "push_token": f"tok-{device_id}"}
+        assert client.put("/api/devices", json=body, headers=who).status_code == 204
+    push, hub = _FakePush(), _Hub()
+    board = NoticeBoard(client.app.state.db, push)
+    w = CcWatcher(client.app.state.settings, client.app.state.db, hub, push, notices=board)
+    joke = {"title": "농담 하나", "body": "왜 개발자는 바다에 안 갈까요?\n버그가 무서워서요."}
+    w.handle({"type": "event", "seq": 10, "session": 7, "turn": 3, "kind": "notice", "data": {"text": "…", "push": joke}})
+    w.handle({"type": "event", "seq": 11, "session": 7, "turn": 3, "kind": "notice", "data": {"text": "그냥 안내"}})
+    w.handle({"type": "event", "seq": 12, "session": 7, "turn": 3, "kind": "turn_end", "data": {"status": "ok", "result": "보냈어요"}})
+    client.portal.call(w.flush)
+    assert push.sent == [("tok-android-0001", {
+        "type": "notice", "title": "농담 하나", "body": "왜 개발자는 바다에 안 갈까요? 버그가 무서워서요.", "menu": "admin.cc",
+        "route": "admin.cc/session", "params": '{"s": 7}', "tag": "cc:7:notify:10"})]
+    push.sent.clear()
+    # 두 번 보내면 두 알림, 다음 턴(알림 없음)의 턴 끝은 평소처럼, 알림 뒤 실패한 턴은 실패 알림이 간다
+    w.handle({"type": "event", "seq": 20, "session": 7, "turn": 4, "kind": "notice", "data": {"push": {"title": "", "body": "하나"}}})
+    w.handle({"type": "event", "seq": 21, "session": 7, "turn": 4, "kind": "notice", "data": {"push": {"title": "", "body": "둘"}}})
+    w.handle({"type": "event", "seq": 22, "session": 7, "turn": 4, "kind": "turn_end", "data": {"status": "error", "error": "boom"}})
+    w.handle({"type": "event", "seq": 23, "session": 8, "turn": 5, "kind": "turn_end", "data": {"status": "ok", "result": "끝"}})
+    client.portal.call(w.flush)
+    assert sorted((d["tag"], d["title"], d["body"]) for _, d in push.sent) == [
+        ("cc:7", "그리핀: 턴이 실패했어요", "boom"), ("cc:7:notify:20", "그리핀 알림", "하나"),
+        ("cc:7:notify:21", "그리핀 알림", "둘"), ("cc:8", "그리핀: 턴이 끝났어요", "끝")]
+    assert {t for t, _ in push.sent} == {"tok-android-0001"}
+    # 집주인이 그 세션을 열면 보낸 알림도 지워진다(같은 화면을 가리킴)
+    for tag in ("cc:7:notify:10", "cc:7:notify:20", "cc:7:notify:21"):
+        assert board.shown[tag][1:] == ("admin.cc/session", {"s": "7"})
+
+
 def test_notice_cleared_on_all_devices_when_session_opened(client):
     """그리핀 알림(cc:7)은 집주인이 아무 기기(여기선 데스크톱)에서 그 세션을 열면 안드로이드 기기 모두에서 지워진다
     (notice_clear, LEADER-512). 다른 세션·두 번째 열기는 지우기를 보내지 않는다. 푸시는 화면 갱신보다 먼저 간다."""
@@ -1410,6 +1446,21 @@ def test_schedule_screens_with_real_engine(cfg, tmp_path):
             assert [(r["headline"], r["overline"].split(" · ")[0]) for r in rows] == [("아침 요약", "평일 08:20"), ("점검", "2시간마다 정각")]
             assert rows[0]["overline"].split(" · ")[1].startswith("다음 ") and rows[0]["supporting"] == "#text 어제 커밋 요약"
             assert "demo" in [n.get("title") for n in walk(listed) if n.get("type") == "section"]
+            # 한 번짜리(DV-697): 목록·화면에 그 시각, [고치기] 없음
+            from datetime import datetime, timedelta
+
+            from moonlet_server.ui.screens.cc_schedule import when_label
+            at = (datetime.now() + timedelta(days=30)).replace(hour=7, minute=30, second=0, microsecond=0)
+            code, out = _cc(eng, sid, f"schedule add --at '{at:%Y-%m-%d %H:%M}' --name 한번 --prompt '#text 한 번'")
+            assert code == 0
+            rows = [n for n in walk(_screen(c, owner, "admin.cc/schedules").json()) if n.get("type") == "list_item"]
+            label = when_label(at.timestamp())
+            assert rows[-1]["headline"] == "한번" and rows[-1]["overline"] == f"한 번 · {at:%Y-%m-%d %H:%M} · 다음 {label}"
+            once = _screen(c, owner, "admin.cc/schedule", {"id": str(out["schedule"]["id"])}).json()
+            heads = {n.get("overline"): n["headline"] for n in walk(once) if n.get("type") == "list_item"}
+            assert heads["다음 실행"] == label and heads["주기"] == f"한 번 · {at:%Y-%m-%d %H:%M}" and "cron" not in json.dumps(once)
+            assert not any(n.get("label") == "고치기" or n.get("description") == "고치기" for n in walk(once))
+            assert _cc(eng, sid, f"schedule remove {out['schedule']['id']}")[0] == 0
             # 한 예약: 일시정지 → 목록에 표시 → 재개 / 지금 한 번 → 실행 기록 · 세션의 '원래 예약 보기'
             detail = _screen(c, owner, "admin.cc/schedule", {"id": str(sc_id)}).json()
             assert detail["title"] == "아침 요약" and detail["subtitle"] == "demo" and "기본 모델 · 노력 높음" in json.dumps(detail, ensure_ascii=False)

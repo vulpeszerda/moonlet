@@ -152,6 +152,9 @@ class SkillIn(BaseModel):
     prompt: str = Field(default="", max_length=20000)
     title: str = Field(default="", max_length=200)
     cron: str = Field(default="", max_length=100)
+    at: str = Field(default="", max_length=40)  # 한 번짜리 예약(DV-697): 시각
+    after: str = Field(default="", max_length=40)  # 한 번짜리 예약: 지금부터 얼마 뒤
+    text: str = Field(default="", max_length=4000)  # 알림 내용(moonlet-notify)
     id: int | None = None
     limit: int = 20
 
@@ -528,6 +531,10 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.post("/v1/hook/schedule")
     async def hook_schedule(request: Request, body: SkillIn):
         return eng(request).schedule_op(body.session, body.turn, body.op, body.model_dump())
+
+    @app.post("/v1/hook/notify")
+    async def hook_notify(request: Request, body: SkillIn):
+        return eng(request).notify_owner(body.session, body.turn, body.title, body.text)
 
     @app.post("/v1/hook/sessions")
     async def hook_sessions(request: Request, body: SkillIn):

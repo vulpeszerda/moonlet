@@ -284,7 +284,11 @@ def notice_payload(ev: dict) -> dict[str, str] | None:
     """엔진 이벤트 → 집주인에게 보낼 type=notice 푸시(FCM data, 값은 모두 문자열). 턴 끝·질문만, 그 밖은 None.
     누르면 그 세션 화면이 열린다. 같은 세션 알림은 tag로 서로 덮는다."""
     kind, d, sid = ev.get("kind"), ev.get("data") or {}, ev.get("session")
-    if kind == "turn_end":
+    tag = f"cc:{sid}"
+    if kind == "notice" and isinstance(d.get("push"), dict):  # 세션이 moonlet-notify로 보낸 알림(DV-697) — 알림마다 따로 뜬다
+        title = d["push"].get("title") or "그리핀 알림"
+        body, tag = str(d["push"].get("body") or ""), f"cc:{sid}:notify:{ev.get('seq')}"
+    elif kind == "turn_end":
         if d.get("notify") is False:  # bash의 짧은 명령(30초 안) — 명령마다 알림이 가지 않게(AR-34 4.5)
             return None
         failed = d.get("status") == "error"
@@ -304,10 +308,13 @@ def notice_payload(ev: dict) -> dict[str, str] | None:
         body = f"{body} — {d.get('text') or '끝난 대화예요 — 알림만 남겼어요'}"
     else:
         return None
-    body = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
+    if tag == f"cc:{sid}":  # 턴 끝·질문은 첫 줄만. 보낸 알림은 그 글 전체(줄은 한 칸으로)
+        body = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")[:120]
+    else:
+        body = " ".join(body.split())[:300]
     return {
-        "type": "notice", "title": title, "body": body[:120],
-        "menu": TOPIC, "route": f"{TOPIC}/session", "params": json.dumps({"s": sid}), "tag": f"cc:{sid}",
+        "type": "notice", "title": title, "body": body,
+        "menu": TOPIC, "route": f"{TOPIC}/session", "params": json.dumps({"s": sid}), "tag": tag,
     }
 
 
@@ -325,7 +332,8 @@ class CcWatcher:
         self.last: int | None = None
         self.hello = 0
         self.pending: set[str] = set()
-        self.notices: dict[int, dict[str, str]] = {}
+        self.notices: dict[str, dict[str, str]] = {}  # tag → 보낼 알림(같은 tag는 마지막 것만)
+        self.notified_turns: set = set()  # moonlet-notify로 알림을 보낸 턴 — 그 턴 끝 알림은 보내지 않는다(DV-697, 알림이 두 개 뜨지 않게)
         self._tasks: list[asyncio.Task] = []
 
     def start(self) -> None:
@@ -377,7 +385,14 @@ class CcWatcher:
             self.last = max(self.last or 0, int(msg.get("seq") or 0))
             self.pending.update({TOPIC, session_topic(msg.get("session"))})
             if self.push is not None and (payload := notice_payload(msg)):
-                self.notices[msg.get("session")] = payload
+                turn = msg.get("turn")
+                if msg.get("kind") == "notice":
+                    self.notified_turns.add(turn)
+                elif (msg.get("kind") == "turn_end" and turn in self.notified_turns
+                      and (msg.get("data") or {}).get("status") != "error"):
+                    self.notified_turns.discard(turn)
+                    return
+                self.notices[payload["tag"]] = payload
         elif kind == "live":
             self.pending.add(session_topic(msg.get("session")))
 

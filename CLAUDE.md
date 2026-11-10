@@ -205,7 +205,9 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   들어가는 곳: 그리핀 첫 화면·레포 화면의 '예약 작업' 줄, 새 세션 [+]의 '이 프롬프트를 예약으로', 예약이 연 세션 위 [원래 예약 보기].
   엔진 `GET|POST /v1/schedules`·`GET|PATCH|DELETE /v1/schedules/{id}`·`POST …/run`·`GET /v1/cron/preview` — 스킬 `moonlet-schedule`과 같은 표
   `cc_schedules`에 새 표 `cc_schedule_state`(일시정지)·`cc_schedule_runs`(연 세션)만 더했다. 세션 요약의 `schedule_id`가 연 예약.
+  한 번짜리(DV-697, 스킬 `schedule add --in|--at`만): 새 표 `cc_schedule_once`(run_at), cron은 빈 글, 돈 뒤 `last_run`을 조건부로 적어(`claim_once`) 다시 안 돈다. 앱에서는 [고치기]가 없다.
 - 푸시(P3): `CcWatcher`가 턴 끝·질문 이벤트를 집주인 안드로이드에 `type=notice`로(누르면 `admin.cc/session`, tag `cc:<id>`).
+  스킬 `moonlet-notify`(DV-697, 엔진 `/v1/hook/notify`)는 `notice` 이벤트에 `push`를 실어 같은 길로 보낸다(tag `cc:<id>:notify:<seq>`, 그 턴의 턴 끝 알림은 뺀다).
 - 시험: `tests/test_ccengine.py`(엔진을 빈 포트에 진짜 uvicorn으로 띄우고 가짜 claude `tests/fake_claude_cc.py`로) ·
   `tests/test_cc.py`(집주인 전용 · 엔진 꺼짐 · 진짜 엔진과 끝에서 끝까지). conftest가 운영 엔진(8793)에 닿지 않게 막는다.
 
