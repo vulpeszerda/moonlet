@@ -334,8 +334,13 @@ def model_tool(ctx: UiContext, s: dict) -> dict | None:
     choices = [dict(c) for c in choices]
     if now and now not in {c["id"] for c in choices}:
         choices.append({"id": now, "name": now, "note": None, "efforts": [""]})
-    return {"type": "model", "label": ui.model_chip_label(s, choices), "model": now, "effort": s.get("effort") or "",
+    effort = s.get("effort") or ""
+    # 기본 effort가 풀린 실제 단계(LEADER-705) — SDUI model_sheet와 같은 글: 노력 줄 "기본 · 높음", 노력 시트 "기본" 줄 "지금 high · …"
+    learned = ui.effort_default({**s, "effort": ""}, choices)
+    return {"type": "model", "label": ui.model_chip_label(s, choices, short=True), "model": now, "effort": effort,
             "choices": choices, "efforts": {e: ui.EFFORT_LABELS.get(e, e) for c in choices for e in c["efforts"]},
+            "effort_shown": ui.EFFORT_LABELS.get(effort, effort) if effort or not learned else f"기본 · {ui.EFFORT_LABELS.get(learned, learned)}",
+            "effort_base": f"지금 {learned} · 모델마다 정해진 기본값" if learned else "모델마다 정해진 기본값",
             "note": "고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요."}
 
 
