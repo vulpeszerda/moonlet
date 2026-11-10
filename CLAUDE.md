@@ -171,7 +171,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   렌더러 12 앱에는 Claude 글 안 티켓 번호(board에 보이는 접두어 + UP)를 `moonlet://tf/ticket?node=…&t=…` 링크로, tf 티켓 화면에
   '이 지시를 낸 대화'(연결 표), 입력창 줄에 [tf에 맡기기](정해진 메시지 한 통).
   3단계: tf 티켓 화면 [그리핀에서 이어 얘기하기](액션 `griffin_continue` — tf 폴더를 레포로 등록·새 세션 `tf_root`), 그리핀 맨 위
-  "답을 기다려요"(열린 그리핀 질문 + tf 결정, board 30초 기억), 세션 화면 위 칩 "tf 진행 중 N · 보고 N" → `admin.cc/session/tickets`.
+  "답을 기다려요"(그리핀 세션만 — 질문 대기 + 안 읽은 새 답. tf 결정은 TF 탭에서만, LEADER-653), 세션 화면 위 칩 "tf 진행 중 N · 보고 N" → `admin.cc/session/tickets`.
 - 서버(`cc.py`): `EngineClient`(화면·액션용 HTTP) + `CcWatcher`(엔진 `GET /v1/events` NDJSON → 주제 `admin.cc`·`admin.cc:s:<id>`를
   1초씩 모아 집주인 기기에만). 서버는 아무것도 저장하지 않는다. 엔진이 없거나 토큰 파일이 없으면 화면은 "세션 엔진이 꺼져 있어요".
   엔진만 재시작되는 사이(LEADER-636)에는 대화 화면이 서버 메모리에 둔 마지막 대화(세션 20개까지)를 같은 key로 다시 그리고 입력창 위에

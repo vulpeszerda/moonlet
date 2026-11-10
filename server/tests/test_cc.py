@@ -119,8 +119,8 @@ def test_screens_with_engine_data(client):
     fake = client.app.state.cc = FakeEngine()
     # DV-432: 1단계 레포 목록 → 2단계 레포의 세션 목록
     page = _screen(client, owner, "admin.cc").json()
-    # 집주인 지시 LEADER-651·652: 본문은 받은편지함(질문 대기 세션, AR-32)과 레포 목록뿐 — '레포' 머리·OpenRouter·예약 작업·사용량 줄이 없다
-    assert [n.get("title") for n in page["body"] if n["type"] == "section"] == ["답을 기다려요 · 2"]
+    # 집주인 지시 LEADER-651·652: 본문은 받은편지함(질문 대기 2 + 안 읽은 새 답 1, LEADER-653)과 레포 목록뿐 — '레포' 머리·OpenRouter·예약 작업·사용량 줄이 없다
+    assert [n.get("title") for n in page["body"] if n["type"] == "section"] == ["답을 기다려요 · 3"]
     assert not any(n.get("headline") in ("OpenRouter 채팅", "예약 작업") for n in walk({"body": page["body"]}))
     repos = [n for n in walk(page) if n.get("type") == "list_item" and "r" in (n.get("action") or {}).get("params", {})]
     assert [r["headline"] for r in repos] == ["moonlet", "image-gen"] and page["topics"] == [TOPIC] and "fab" not in page
@@ -1250,7 +1250,12 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             c.portal.call(watcher.close)
 
             home = _screen(c, owner, "admin.cc").json()  # 1단계: 레포 하나, 열린 세션 둘
-            assert [(n["headline"], n["supporting"][:8]) for n in walk(home) if n.get("type") == "list_item"] == [("demo", "열린 세션 2개")]
+            rows = lambda page: [(n["headline"], n["supporting"][:8]) for n in walk(page) if n.get("type") == "list_item"]  # noqa: E731
+            # 끝났는데 아직 안 연 대화는 '답을 기다려요'에 '새 답'으로(LEADER-653) — 열면 엔진의 안 읽음이 지워져 빠진다
+            assert rows(home) == [("견적서.txt", "demo"), ("demo", "열린 세션 2개")]
+            _screen(c, owner, "admin.cc/session", {"s": str(sid2)}, "12")
+            home = _screen(c, owner, "admin.cc").json()
+            assert rows(home) == [("demo", "열린 세션 2개")]
             # OpenRouter 채팅(엔진 backend 표, DV-443)·예약 작업(DV-544)은 상단 바 [+] 옆 아이콘(집주인 지시 LEADER-651)
             assert [n["description"] for n in home["actions"]] == ["OpenRouter 채팅", "예약 작업", "레포 추가·관리"]
             listing = _screen11(c, owner, "admin.cc/repo", {"r": "1"}).json()

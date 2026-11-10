@@ -142,7 +142,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 하단 탭·사이드바 | — | 그 메뉴 첫 화면(쌓인 하위 화면은 비움, LEADER-575) | 그 메뉴로 |
 | 푸시 알림·알림 목록·다른 앱에서 연 `moonlet://` 링크 | `openRequests` | 그 화면이 속한 메뉴 탭 위에 쌓음 | 그 메뉴로 |
 
-- 다른 메뉴의 첫 화면을 지금 스택에 쌓고 싶으면 `open_menu(key, route=key)`처럼 route를 준다(그리핀 'tf에서 모두 보기'). 19 이하 앱에는 route 없이 보낸다(`compat.STACK_RENDERER`).
+- 다른 메뉴의 첫 화면을 지금 스택에 쌓고 싶으면 `open_menu(key, route=key)`처럼 route를 준다. 19 이하 앱에는 route 없이 보낸다(`compat.STACK_RENDERER`).
 - 알림은 "지금 탭"이 정해지지 않은 바깥에서 오므로, 그 화면이 속한 메뉴 탭으로 옮겨 그 위에 쌓는다. 뒤로 가면 그 메뉴 첫 화면이다.
 - 쌓인 화면마다 스크롤 위치·쓰던 글을 따로 둬서(`UiEntry`) 돌아오면 그대로다. 시험: `LinkStackTest`(그리핀 → tf 티켓 → 뒤로), `TabRootTest`(탭 누르면 첫 화면).
 
