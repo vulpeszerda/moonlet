@@ -1326,6 +1326,7 @@ def test_schedule_tables_are_new_and_old_sessions_link_by_title(tmp_path):
     store = Store(path)
     assert [tuple(r) for r in store._q("SELECT * FROM cc_schedules").fetchall()] == before
     assert store.schedule(1)["paused"] == 0 and store.schedule_runs(1, 5) == []
+    assert store.schedule(1)["backend"] == "claude"  # 표 8(#464) 전의 예약은 claude로 연다
     assert (store.schedule_of_session(1), store.schedule_of_session(2)) == (1, None)
     store.close()
 
