@@ -1912,6 +1912,38 @@ def test_ticket_numbers_link_when_board_ids_have_instance_prefix():
     assert ticket_tops(board) == {"DV": 699, "LEADER": 684}
 
 
+def test_just_sent_ticket_links_before_number_cache_expires(env):
+    """막 맡긴 티켓 번호는 기억한 가장 큰 번호(5분)보다 커도 링크가 된다(DV-752 — 03:02에 맡긴 moonlet.LEADER-702가
+    2분 뒤 대화에서 링크 안 됨). 이 대화의 tf 카드 번호와 방금 읽은 board로 올리고, 그 밖의 큰 번호는 그대로 거른다."""
+    import time
+    from moonlet_server.ui.screens.cc import fresh_tops, link_tickets, ticket_pattern
+    from moonlet_server.ui.markdown import blocks
+    board = {"modules": [{"doing": [{"id": "moonlet.LEADER-701"}, {"id": "moonlet.DV-750"}]}]}
+    stale = {"LEADER": 701, "DV": 750}
+    text = "moonlet.LEADER-702(P2)로 맡겼어요. LEADER-702도, DV-751도, LEADER-1119는 아님"
+
+    def linked(tops):
+        node = {"type": "column", "children": blocks(text, rich=True)}
+        link_tickets(node, {"pattern": ticket_pattern(board), "tops": tops, "node": "moonlet:/"})
+        return [r["text"] for n in walk(node) for r in n.get("runs") or [] if r.get("url")]
+
+    assert linked(stale) == []  # 고치기 전: 둘 다 "없는 번호"
+    assert linked(fresh_tops(stale, None, ["moonlet.LEADER-702"])) == ["moonlet.LEADER-702", "LEADER-702"]
+    fresh = {"modules": [{"doing": [{"id": "moonlet.LEADER-702"}, {"id": "moonlet.DV-751"}]}]}
+    assert linked(fresh_tops(stale, fresh, [])) == ["moonlet.LEADER-702", "LEADER-702", "DV-751"]
+    assert stale == {"LEADER": 701, "DV": 750}  # 기억한 값은 그대로
+
+    # 화면째: 번호 기억이 카드 티켓(LEADER-301)보다 낮아도 글 속 LEADER-301이 링크된다
+    client, bin_dir, owner, ui = _griffin(env)
+    ui._TF_PREFIXES["tftf:/"] = (time.time(), (ticket_pattern({"modules": [{"closed": [{"id": "tftf.LEADER-1"}]}]}), {"LEADER": 1}))
+    try:
+        page = _v(client, owner, "admin.cc/session", 12, s="8")
+        urls = [r["url"] for n in walk(page["body"]) for r in n.get("runs") or [] if (r.get("url") or "").startswith("moonlet://tf")]
+        assert "moonlet://tf/tftf.LEADER-301" in urls
+    finally:
+        ui._TF_PREFIXES.clear()
+
+
 def test_path_link_opens_ticket_screen(env):
     """경로형 tf 주소(LEADER-661): 앱은 `moonlet://tf/tftf.UP-10`의 경로를 route로 보낸다(옛 앱도). 서버가 풀어 같은 티켓 화면 —
     접두어 없는 번호는 그리핀이 잇는 tf로, 옛 주소(node·t)도 그대로. 같은 route로 오는 액션도 푼다."""

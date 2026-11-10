@@ -1395,6 +1395,21 @@ def ticket_tops(board: dict) -> dict[str, int]:
     return tops
 
 
+def fresh_tops(tops: dict[str, int], board: dict | None, tickets: list[str]) -> dict[str, int]:
+    """가장 큰 번호(5분 기억)를 이 대화가 맡긴·물은 티켓과 방금 읽은 board(5초 기억)로 올린다. 막 맡긴 티켓 번호는
+    기억한 가장 큰 번호보다 커서 "없는 번호"로 걸러졌다(DV-752 — 03:02에 맡긴 moonlet.LEADER-702가 2분 뒤에도 링크 안 됨)."""
+    out = dict(tops)
+    found = ticket_tops(board) if board is not None else {}
+    for tid in tickets:
+        prefix, _, num = app_links.split_ticket(tid)[1].rpartition("-")
+        if tfcore.TICKET_ID.match(tid):
+            found[prefix] = max(found.get(prefix, 0), int(num))
+    for prefix, num in found.items():
+        if prefix in out:
+            out[prefix] = max(out[prefix], num)
+    return out
+
+
 def tf_prefix(ctx: UiContext, node_id: str) -> tuple[re.Pattern | None, dict[str, int]]:
     hit = _TF_PREFIXES.get(node_id)
     if hit and time.time() - hit[0] < PREFIX_TTL:
@@ -1445,6 +1460,9 @@ def tf_states(ctx: UiContext, events: list[dict], links: bool = True) -> dict:
     node_id = next((d["node"] for e in reversed(tf_events) if (d := e.get("data") or {}).get("node")),
                    ctx.app.state.settings.cc_tf_node)
     pattern, tops = tf_prefix(ctx, node_id) if links and ctx.client_version >= LINK_RENDERER else (None, {})
+    if pattern:
+        tops = fresh_tops(tops, tf_board(ctx, node_id) if node_id in read else None,
+                          [d.get("ticket") or "" for e in tf_events if (d := e.get("data") or {}).get("node") == node_id])
     return {"v": ctx.client_version, "tickets": states, "read": read, "inbox": inbox, "answered": answered,
             "last_ask": last_ask, "pattern": pattern, "tops": tops, "node": node_id}
 
