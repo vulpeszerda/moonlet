@@ -326,7 +326,7 @@ def test_schedule_edit_picks_agent_and_folds_chips(client):
     rows = _sheet_rows(page)
     assert rows["시각"]["headline"] == "오전 9:00" and rows["시각"]["action"]["type"] == "sheet"
     assert [n["id"] for n in walk(rows["시각"]["action"]["body"]) if n.get("type") == "chips"] == ["ampm", "h12", "minute"]
-    assert rows["모델 · 노력"]["headline"] == "기본 모델"
+    assert rows["모델 · 노력"]["headline"].startswith("기본")  # Claude Code 기본은 엔진이 배운 실제 모델까지(LEADER-702)
     assert page["actions"][0]["action"]["name"] == "save"  # 상단 바 저장
     form = {"name": "아침", "prompt": "요약해 줘", "kind": "daily", "ampm": "pm", "h12": "6", "minute": "30",
             "backend": "codex", "model": "opus", "effort": "high"}
