@@ -404,18 +404,6 @@ class Engine:
             self.emit(sid, None, "notice", {"text": f"{why} 보내지 않은 메시지 {len(items)}개를 취소했어요:\n{quoted}",
                                             "cancelled": len(items)})
 
-    def unqueue(self, sid: int, wid: int) -> None:
-        """대기 말풍선 하나 지우기(LEADER-656). 이미 보냈으면 404."""
-        items = self.waiting.get(sid, [])
-        keep = [w for w in items if w["id"] != wid]
-        if len(keep) == len(items):
-            raise EngineError("not_found", "이미 보낸 메시지예요", 404)
-        if keep:
-            self.waiting[sid] = keep
-        else:
-            self.waiting.pop(sid, None)
-        self._live(sid, force=True)
-
     def send_now(self, sid: int) -> None:
         """[지금 보내기](LEADER-656): 기다리던 메시지를 모두 대화에 넣고 도는 claude의 stdin에 바로 쓴다.
         claude가 지금 답 사이(도구 호출 사이)나 답 직후에 집어 들고(되울림), 그 메시지의 답까지 이 턴이 잇는다(AR-35 4.4의 세기 그대로).

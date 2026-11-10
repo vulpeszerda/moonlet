@@ -9,6 +9,7 @@ import androidx.compose.ui.text.font.FontWeight
 import com.stellaforge.moonlet.ui.common.ChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
 import androidx.compose.foundation.layout.fillMaxSize
@@ -85,6 +86,7 @@ class ComposerTest {
         listState: LazyListState = LazyListState(),
         heightDp: Int = HEIGHT,
         viewport: () -> Int = { heightDp },
+        topBar: Int = 0,
         block: Run.() -> Unit,
     ) {
         val sent = mutableListOf<String>()
@@ -93,7 +95,7 @@ class ComposerTest {
                                 onEdit = { id, v -> form[id] = v })
         val scene = ImageComposeScene(WIDTH, heightDp, Density(1f)) {
             MoonletTheme(ThemeMode.LIGHT) {
-                CompositionLocalProvider(LocalBottomBarInset provides BAR.dp) {
+                CompositionLocalProvider(LocalBottomBarInset provides BAR.dp, LocalTopBarInset provides topBar.dp) {
                     Box(Modifier.fillMaxWidth().height(viewport().dp).background(MoonletTheme.colors.bg)) {
                         val s = screen()
                         if (enterToSend) {
@@ -403,29 +405,38 @@ class ComposerTest {
         s.copy(body = s.body.mapIndexed { i, n -> JsonObject(n + ("key" to JsonPrimitive("ev:${i + 1}"))) }, pin = "ev:$pin")
     }
 
-    /** 위 여백(상단 바 자리) 아래 첫 줄 — 그 위로 반쯤 비치는 앞 줄(음수 자리)은 뺀다. */
-    private fun LazyListState.top() = layoutInfo.visibleItemsInfo.first { it.offset >= 0 }.let { it.key to it.offset }
+    /**
+     * 붙인 줄 [key]의 내 말 자리(위 여백 바로 아래 = 0) · 앞 줄이 화면(상단 바 뒤·위 여백 포함) 안에 조금이라도 있나.
+     * 붙인 줄은 위에 목록 위 여백만큼 빈 칸을 달고 그만큼 더 올라가 있다(LEADER-680).
+     */
+    private fun LazyListState.pinnedAt(key: String): Pair<Int, Boolean> {
+        val info = layoutInfo
+        val pin = info.visibleItemsInfo.first { it.key == key }
+        val above = info.visibleItemsInfo.any { it.index < pin.index && it.offset + it.size > info.viewportStartOffset }
+        return pin.offset - info.viewportStartOffset to above
+    }
 
     @Test
     fun sendPinsMyMessageAtTopAndAnswerFillsBelow() {
         // LEADER-643(Claude 앱): 보내면 내 말이 맨 위에 붙고, 답이 짧아도 그대로, 길어져도 끌려 내려가지 않는다.
-        for (before in listOf(40, 3)) { // 긴 대화 · 한 화면에 다 보이는 짧은 대화
+        // LEADER-680: 그때 내 말 위에는 상단 바 아래 여백만 — 앞 메시지는 바 아래·반투명 바 뒤 어디에도 비치지 않는다.
+        for (before in listOf(40, 3)) for (bar in listOf(0, 64)) { // 긴 대화 · 짧은 대화 × 상단 바 없음 · 폰 상단 바
             var screen by mutableStateOf(pinned(before, pin = before))
             val list = LazyListState()
-            run({ screen }, text = "질문", listState = list) {
+            run({ screen }, text = "질문", listState = list, topBar = bar) {
                 assertFalse(list.canScrollForward, "처음 열면 맨 아래($before)")
                 tap(WIDTH - 44f, rowY) // 보내기
                 assertEquals(listOf("send"), sent)
                 screen = pinned(before + 1, pin = before + 1) // 서버가 방금 보낸 내 말 줄과 새 pin을 준다
                 frames(scene)
                 val mine = "ev:${before + 1}"
-                assertEquals(mine to 0, list.top(), "보낸 직후 내 말이 맨 위($before)")
+                assertEquals(0 to false, list.pinnedAt(mine), "보낸 직후 내 말이 맨 위, 앞 줄은 화면 밖($before, 바 $bar)")
                 screen = pinned(before + 1, pin = before + 1, answer = 2) // 답이 짧게 들어옴
                 frames(scene)
-                assertEquals(mine to 0, list.top(), "답이 짧아도 내 말은 맨 위($before)")
+                assertEquals(0 to false, list.pinnedAt(mine), "답이 짧아도 내 말은 맨 위($before, 바 $bar)")
                 screen = pinned(before + 1, pin = before + 1, answer = 40) // 답이 화면보다 길어짐
                 frames(scene)
-                assertEquals(mine to 0, list.top(), "답이 길어져도 바닥으로 따라가지 않는다($before)")
+                assertEquals(0 to false, list.pinnedAt(mine), "답이 길어져도 바닥으로 따라가지 않는다($before, 바 $bar)")
                 assertTrue(list.canScrollForward, "아래 답은 사람이 내려 읽는다")
                 tap(WIDTH / 2f, (HEIGHT - BAR - 64 - 8 - 20).toFloat()) // "맨 아래로"
                 assertFalse(list.canScrollForward, "맨 아래로를 누르면 맨 아래($before)")

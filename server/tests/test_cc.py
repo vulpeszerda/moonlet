@@ -1544,15 +1544,15 @@ def test_badges_count_waiting_griffin_questions(client):
 
 
 def test_waiting_bubble_above_composer(client):
-    """답하는 중에 보낸 글(LEADER-656): 렌더러 25는 입력창 위 queue에 대기 말풍선·[×]·[지금 보내기], 24는 dock에, 누르면 엔진으로."""
+    """답하는 중에 보낸 글(LEADER-656): 렌더러 25는 입력창 위 queue에 대기 말풍선·[지금 보내기], 24는 dock에, 누르면 엔진으로.
+    지우기 [×]는 없다 — Claude 앱처럼 말풍선과 [지금 보내기]만(LEADER-680)."""
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
     fake.waiting[3] = {"items": [{"id": 7, "text": "이어서 이것도", "files": []}, {"id": 8, "text": "", "files": ["a.png"]}], "now": True}
     page = _screen(client, owner, "admin.cc/session", {"s": "3"}).json()
     q = page["queue"]
     assert [n["text"] for n in walk([q]) if n.get("type") == "text"] == ["이어서 이것도", "📎 a.png"]
-    assert [n["action"] for n in walk([q]) if n.get("type") == "icon_button"] == [
-        {"type": "call", "name": "unqueue", "args": {"w": 7}}, {"type": "call", "name": "unqueue", "args": {"w": 8}}]
+    assert not [n for n in walk([q]) if n.get("type") == "icon_button"]
     assert [n["label"] for n in walk([q]) if n.get("type") == "button"] == ["지금 보내기"]
     assert "이어서 이것도" not in [n.get("text") for n in walk(page["body"])]  # 대화에는 아직 없다
     old = _screen(client, owner, "admin.cc/session", {"s": "3"}, "24").json()
@@ -1561,7 +1561,6 @@ def test_waiting_bubble_above_composer(client):
     later = _screen(client, owner, "admin.cc/session", {"s": "3"}).json()["queue"]
     assert not [n for n in walk([later]) if n.get("type") == "button"]
     assert action(client, owner, "admin.cc/session", "send_now", {"s": "3"}).status_code == 200
-    assert action(client, owner, "admin.cc/session", "unqueue", {"s": "3"}, {"w": 7}).status_code == 200
-    assert ("send_now", 3) in fake.calls and ("unqueue", 3, 7) in fake.calls
+    assert ("send_now", 3) in fake.calls
     fake.waiting.clear()
     assert "queue" not in _screen(client, owner, "admin.cc/session", {"s": "3"}).json()

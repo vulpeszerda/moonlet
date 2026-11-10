@@ -35,10 +35,9 @@ import kotlin.test.assertTrue
 class WaitingQueueTest {
     private val json = Json { ignoreUnknownKeys = true }
 
-    // 서버 cc.waiting_node 모양. 시험용으로 말풍선 면은 info, [지금 보내기] 자리는 success 띠로 표시한다
+    // 서버 cc.waiting_node 모양(지우기 [×] 없음, LEADER-680). 시험용으로 말풍선 면은 info, [지금 보내기] 자리는 success 띠로 표시한다
     private val queue = """{"type":"column","spacing":"xs","children":[
         {"type":"row","arrange":"end","align":"center","spacing":"xs","width":"fill","padding":["none","none","none","xxl"],"children":[
-          {"type":"icon_button","name":"close","description":"대기 메시지 지우기","color":"text_muted","action":{"type":"call","name":"unqueue","args":{"w":7}}},
           {"type":"column","bg":"info","radius":"lg","padding":["sm","md"],"children":[{"type":"text","text":"ㅎㅇㅎㅇ","style":"body_large"}]}]},
         {"type":"row","arrange":"end","width":"fill","children":[
           {"type":"box","bg":"success","width":120,"height":40,"click":{"type":"call","name":"send_now","args":{}}}]}]}"""

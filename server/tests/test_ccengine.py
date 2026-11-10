@@ -557,16 +557,15 @@ def test_coalesce(eng, repo, tmp_path, monkeypatch):
     assert eng.session(sid)["waiting"] == {"items": [], "now": False}
 
 
-def test_waiting_send_now_and_delete(eng, repo, tmp_path, monkeypatch):
-    """대기 말풍선(LEADER-656): [×]로 하나 지우기 · [지금 보내기]는 새 claude를 띄우지 않고 도는 턴의 stdin으로 — 그 턴 안에서 답한다."""
+def test_waiting_send_now(eng, repo, tmp_path, monkeypatch):
+    """대기 말풍선(LEADER-656): [지금 보내기]는 새 claude를 띄우지 않고 도는 턴의 stdin으로 — 그 턴 안에서 답한다.
+    지우기는 없다(LEADER-680)."""
     sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#steer"})["session"]["id"]
     eng.wait(lambda: eng.session(sid)["live"] and "." in eng.session(sid)["live"]["text"], what="글자 조각")
-    eng.post(f"/v1/sessions/{sid}/messages", {"text": "지울 것"})
     eng.post(f"/v1/sessions/{sid}/messages", {"text": "끼어들기"})
     items = eng.session(sid)["waiting"]["items"]
-    assert eng.http.delete(f"/v1/sessions/{sid}/waiting/{items[0]['id']}").status_code == 200
-    assert eng.http.delete(f"/v1/sessions/{sid}/waiting/{items[0]['id']}").status_code == 404  # 이미 없음
-    assert [i["text"] for i in eng.session(sid)["waiting"]["items"]] == ["끼어들기"]
+    assert [i["text"] for i in items] == ["끼어들기"]
+    assert eng.http.delete(f"/v1/sessions/{sid}/waiting/{items[0]['id']}").status_code in (404, 405)  # 지우기 API 없음
     assert eng.post(f"/v1/sessions/{sid}/waiting/now") == {"ok": True}
     assert eng.session(sid)["waiting"]["items"] == []
     eng.wait_idle(sid)

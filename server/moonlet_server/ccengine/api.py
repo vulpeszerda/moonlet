@@ -363,12 +363,6 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         eng(request).send_now(sid)
         return {"ok": True}
 
-    @app.delete("/v1/sessions/{sid}/waiting/{wid}")
-    async def unqueue(request: Request, sid: int, wid: int):
-        """대기 메시지 하나 지우기(LEADER-656)."""
-        eng(request).unqueue(sid, wid)
-        return {"ok": True}
-
     # ── 파일 (P3) ──
     @app.post("/v1/sessions/{sid}/files")
     def upload(request: Request, sid: int, body: UploadIn):

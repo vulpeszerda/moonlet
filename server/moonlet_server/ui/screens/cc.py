@@ -1242,13 +1242,12 @@ def user_bubble(body: str | None, files: list[dict], dark: bool = False) -> dict
 
 def waiting_node(waiting: dict | None) -> dict | None:
     """답하는 중에 보낸 대기 말풍선(LEADER-656, Claude 앱): 입력창 바로 위에 오른쪽 말풍선, 그 아래 [지금 보내기].
-    대화에는 아직 없다 — 지금 턴이 끝나면 엔진이 대화에 넣어 보낸다. 말풍선 왼쪽 [×]로 하나씩 지운다.
+    대화에는 아직 없다 — 지금 턴이 끝나면 엔진이 대화에 넣어 보낸다. 지우기 버튼은 두지 않는다(Claude 앱처럼 [지금 보내기]만, LEADER-680).
     [지금 보내기]는 도는 Claude Code에 바로 넣을 수 있을 때(엔진 now)만."""
     items = (waiting or {}).get("items") or []
     if not items:
         return None
     bubbles = [row(
-        icon_button("close", call("unqueue", w=w["id"]), description="대기 메시지 지우기", color="text_muted"),
         column(w.get("text") and text(w["text"], style="body_large", color="text", max_lines=6),
                *[text(f"📎 {f}", style="label_medium", color="text_muted", max_lines=1) for f in w.get("files") or []],
                bg="surface_container_high", radius="lg", padding=["sm", "md"], spacing="xs"),
@@ -2455,18 +2454,6 @@ def send_now(ctx: UiContext):
     """대기 말풍선 [지금 보내기](LEADER-656): 도는 Claude Code에 바로 넣는다 — 지금 답을 멈추지 않고 그 사이에 집어 들게."""
     _owner_only(ctx)
     _call(_engine(ctx).send_now, _sid(ctx))
-    return None
-
-
-@ui_action("admin.cc/session", "unqueue")
-def unqueue(ctx: UiContext):
-    """대기 말풍선 [×](LEADER-656): 보내지 않고 지운다."""
-    _owner_only(ctx)
-    try:
-        wid = int(ctx.arg("w"))
-    except (TypeError, ValueError):
-        raise UiError("잘못된 요청입니다") from None
-    _call(_engine(ctx).unqueue, _sid(ctx), wid)
     return None
 
 
