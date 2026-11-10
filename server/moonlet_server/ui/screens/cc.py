@@ -1318,7 +1318,7 @@ TF_TTL = 5.0  # 대화 화면이 board를 다시 읽는 간격(초) — 실시�
 BAND_DEPTH = 5  # 진행 띠가 블로커를 따라 내려가는 깊이(지시 → 하위 일 → 그 하위 일 …)
 _TF_BOARDS: dict[str, tuple[float, dict | None]] = {}  # 노드 → (읽은 시각, board 또는 못 읽음)
 PREFIX_TTL = 300.0  # 티켓 번호 접두어(모듈 구성)는 잘 안 바뀐다
-_TF_PREFIXES: dict[str, tuple[float, re.Pattern | None]] = {}  # 노드 → (읽은 시각, 번호 정규식)
+_TF_PREFIXES: dict[str, tuple[float, tuple[re.Pattern | None, dict[str, int]]]] = {}  # 노드 → (읽은 시각, (번호 정규식, 가장 큰 번호))
 _TF_ANSWERS: dict[str, str] = {}  # 답한 결정 → "답함" 줄(끝난 티켓은 바뀌지 않으니 한 번만 show)
 SUMMARIZE = "tf 소식({tickets})을 mcp__moonlet_tf__show로 읽고 3줄 안으로 요약해 줘. 짚을 점도 말해 줘."
 DELEGATE = ("지금까지 얘기한 것을 tf 지시로 맡기려 한다. 첫 줄 요약·배경·약어 풀기 형식으로 초안을 쓰고 "
@@ -1368,23 +1368,41 @@ def tf_node(ctx: UiContext, node_id: str):
 
 def ticket_pattern(board: dict) -> re.Pattern | None:
     """그 tf의 티켓 번호 꼴(`LEADER-123`). 접두어는 board에 보이는 티켓 번호에서 모은다 + 사람 앞 UP.
-    `UTF-8`·`ISO-8601` 같은 글자는 접두어가 아니라 잡히지 않는다."""
+    `UTF-8`·`ISO-8601` 같은 글자는 접두어가 아니라 잡히지 않는다.
+    board 번호에 인스턴스 접두어가 붙어 와도(`moonlet.LEADER-1`, tf #326) 접두어는 `LEADER`다 — 글에는 대개 옛 꼴로 쓴다(LEADER-684).
+    이 tf의 인스턴스 접두어를 붙인 번호도 잡고, 다른 인스턴스 번호(`tftf.DV-1`)의 뒷부분은 잡지 않는다."""
     ids = [x.get("id") or "" for m in board.get("modules") or [] for k in ("todo", "doing", "blocked", "closed")
            for x in m.get(k) or []] + [i.get("id") or "" for i in board.get("inbox") or []]
-    prefixes = {i.rsplit("-", 1)[0] for i in ids if tfcore.TICKET_ID.match(i)} | {"UP"}
+    split = [app_links.split_ticket(i) for i in ids if tfcore.TICKET_ID.match(i)]
+    prefixes = {tid.rsplit("-", 1)[0] for _, tid in split} | {"UP"}
+    insts = {inst for inst, _ in split if inst}
+    alt = lambda xs: "|".join(sorted(map(re.escape, xs), key=len, reverse=True))  # noqa: E731
     # 경계는 영문·숫자로만 본다 — "DV-45가"처럼 조사가 바로 붙는다
-    return re.compile(r"(?<![A-Za-z0-9_-])(?:" + "|".join(sorted(map(re.escape, prefixes), key=len, reverse=True))
-                      + r")-\d+(?![A-Za-z0-9_-])")
+    return re.compile(r"(?<![A-Za-z0-9_.-])" + (rf"(?:(?:{alt(insts)})\.)?" if insts else "")
+                      + rf"(?:{alt(prefixes)})-\d+(?![A-Za-z0-9_-])")
 
 
-def tf_prefix(ctx: UiContext, node_id: str) -> re.Pattern | None:
+def ticket_tops(board: dict) -> dict[str, int]:
+    """접두어마다 board에 보이는 가장 큰 번호. 번호는 늘기만 하니 이보다 큰 번호는 이 tf에 아직 없다 —
+    Claude가 다른 인스턴스 번호를 접두어 없이 쓴 것(`tftf에서는 … LEADER-1119`)을 없는 티켓 링크로 만들지 않는다(LEADER-684)."""
+    tops: dict[str, int] = {}
+    for m in board.get("modules") or []:
+        for k in ("todo", "doing", "blocked", "closed"):
+            for x in m.get(k) or []:
+                if tfcore.TICKET_ID.match(x.get("id") or ""):
+                    prefix, _, num = app_links.split_ticket(x["id"])[1].rpartition("-")
+                    tops[prefix] = max(tops.get(prefix, 0), int(num))
+    return tops
+
+
+def tf_prefix(ctx: UiContext, node_id: str) -> tuple[re.Pattern | None, dict[str, int]]:
     hit = _TF_PREFIXES.get(node_id)
     if hit and time.time() - hit[0] < PREFIX_TTL:
         return hit[1]
     board = tf_board(ctx, node_id)
-    pattern = ticket_pattern(board) if board is not None else None
-    _TF_PREFIXES[node_id] = (time.time(), pattern)
-    return pattern
+    found = (ticket_pattern(board), ticket_tops(board)) if board is not None else (None, {})
+    _TF_PREFIXES[node_id] = (time.time(), found)
+    return found
 
 
 def tf_states(ctx: UiContext, events: list[dict], links: bool = True) -> dict:
@@ -1424,9 +1442,9 @@ def tf_states(ctx: UiContext, events: list[dict], links: bool = True) -> dict:
         if e.get("kind") == "tf_ask" and d.get("node") in read and tid not in inbox:
             answered[tid] = tf_answered(ctx, d["node"], tid)
     node_id = ctx.app.state.settings.cc_tf_node
-    pattern = tf_prefix(ctx, node_id) if links and ctx.client_version >= LINK_RENDERER else None
+    pattern, tops = tf_prefix(ctx, node_id) if links and ctx.client_version >= LINK_RENDERER else (None, {})
     return {"v": ctx.client_version, "tickets": states, "read": read, "inbox": inbox, "answered": answered,
-            "last_ask": last_ask, "pattern": pattern, "node": node_id}
+            "last_ask": last_ask, "pattern": pattern, "tops": tops, "node": node_id}
 
 
 def tf_answered(ctx: UiContext, node_id: str, tid: str) -> str:
@@ -1671,6 +1689,12 @@ def link_tickets(node, tf_info: dict | None):
     if not pattern:
         return node
     url = lambda tid: app_links.tf_ticket(tf_info["node"], tid)  # noqa: E731
+    tops = tf_info.get("tops") or {}
+
+    def known(tid: str) -> bool:  # board의 가장 큰 번호보다 크면 이 tf에 없는 번호(ticket_tops)
+        prefix, _, num = app_links.split_ticket(tid)[1].rpartition("-")
+        return prefix not in tops or int(num) <= tops[prefix]
+
     for n in walk_nodes(node):
         if n.get("type") != "text" or not pattern.search(n.get("text") or ""):
             continue
@@ -1680,7 +1704,7 @@ def link_tickets(node, tf_info: dict | None):
                 out.append(part)
                 continue
             at = 0
-            for m in pattern.finditer(part["text"]):
+            for m in filter(lambda m: known(m.group(0)), pattern.finditer(part["text"])):
                 out.append({**part, "text": part["text"][at:m.start()]})
                 out.append({**part, "text": m.group(0), "url": url(m.group(0))})
                 at = m.end()
