@@ -352,6 +352,12 @@ def render_snapshots(env, ui=UI):
     """시험 데이터를 채우고 SNAPSHOTS의 화면을 차례로 그린다 → (이름, 응답) 목록. test_ui_design_tokens.py도 쓴다."""
     client, bin_dir = env
     client.app.state.cc = FakeEngine()
+    # 대기 중 세션에 쌓인 대기 말풍선 셋 — 짧은 글 · 긴 글 · 첨부(LEADER-689: 겹치지 않고 대화 끝에 다 보이는지)
+    client.app.state.cc.waiting[5] = {"items": [
+        {"id": 1, "text": "그리고 썸네일은 정사각형으로 잘라 줘", "files": []},
+        {"id": 2, "text": "그래서 Leader에게 일반 티켓을 하나 보내 달라는 거야. 그리핀 연동만 Moonlet 전용인 건 이상한데, "
+                          "root level의 tf는 어디서든 부를 수 있으니 거기로 보내면 될 것 같아. 안 되면 이유를 알려 줘.", "files": []},
+        {"id": 3, "text": "이 사진도 참고해", "files": ["thumb.png"]}], "now": True}
     client.app.state.settings.cc_tf_node = "tftf:/"  # 그리핀이 잇는 tf = 시험 tf(번호 링크·'이 지시를 낸 대화', AR-32)
     (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL, "shows": {
         "LEADER-470": SHOW_CHAT, "LEADER-120": SHOW_THREAD, "UP-9": SHOW_ANSWERED,
