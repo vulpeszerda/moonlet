@@ -178,6 +178,22 @@ class TextSelectionTest {
         }
     }
 
+    @Test
+    fun composerChipCopiesOriginalUrl() {
+        // LEADER-664: 입력창은 링크를 칩(moonlet#431)으로 그리지만, 모두 골라 복사하면 원래 URL이 나온다
+        val text = "https://github.com/vulpeszerda/moonlet/pull/431 봐 줘"
+        val composer = node("""{"id": "msg", "send": {"type": "call", "name": "send", "args": {}}}""")
+        Scene { scope -> scope.form["msg"] = kotlinx.serialization.json.JsonPrimitive(text); ScreenComposer(composer, scope) }.run {
+            press(Offset(300f, 32f), holdMillis = 50)                             // 칩 뒤 빈 곳을 눌러 입력 칸에 포커스
+            copyKey(Key.A, 'a')                                                       // 모두 고르기
+            copyKey()
+            val copied = copied()
+            close()
+            assertEquals(text, copied)
+            assertEquals(emptyList(), ran)                                         // 칩 밖을 누르면 링크를 열지 않는다
+        }
+    }
+
     private val openCommand = node("""{"type": "navigate", "route": "tf/ticket"}""")
 
     private fun node(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
@@ -228,11 +244,11 @@ class TextSelectionTest {
             frame(); frame()
         }
 
-        /** 데스크톱 복사 단축키(맥 Cmd+C, 그 밖 Ctrl+C). */
-        fun copyKey() {
+        /** 데스크톱 복사 단축키(맥 Cmd+C, 그 밖 Ctrl+C). [key]를 주면 같은 수식키로 그 키(Cmd+A 모두 고르기 등). */
+        fun copyKey(key: Key = Key.C, char: Char = 'c') {
             val mac = hostOs.isMacOS
             for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {
-                scene.sendKeyEvent(KeyEvent(Key.C, type, codePoint = 'c'.code, isMetaPressed = mac, isCtrlPressed = !mac))
+                scene.sendKeyEvent(KeyEvent(key, type, codePoint = char.code, isMetaPressed = mac, isCtrlPressed = !mac))
                 frame()
             }
         }

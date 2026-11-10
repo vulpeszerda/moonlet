@@ -220,6 +220,38 @@ class CardComposerTest {
         }
     }
 
+    private fun Run.key(key: Key) {
+        for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) scene.sendKeyEvent(KeyEvent(key, type))
+        frames(scene)
+    }
+
+    @Test
+    fun continueLinkPutsCursorAfterChipAndDeletesAsOne() {
+        // LEADER-664: [그리핀에서 이어 얘기하기]로 채운 링크 — 열자마자 커서가 링크 뒤라 바로 이어 쓴다(예전엔 링크 앞).
+        // 보내는 글에는 원래 URL이 그대로 있고, 칩 바로 뒤 Backspace 한 번이면 링크 전체가 지워진다.
+        val link = "moonlet://tf/moonlet.LEADER-618"
+        run(session(stop = false, extra = ""","autofocus":true"""), mapOf("msg" to JsonPrimitive(link))) {
+            // 시험 장면은 글자(typed) 이벤트를 받지 않아 Shift+Enter 줄바꿈으로 커서 자리를 본다 — 링크 뒤에 붙는다
+            typeNewLine()
+            assertEquals("$link\n", form["msg"]!!.jsonPrimitive.content, "커서가 링크 뒤")
+            key(Key.Backspace)
+            assertEquals(link, form["msg"]!!.jsonPrimitive.content)
+            key(Key.Backspace)
+            assertEquals("", form["msg"]!!.jsonPrimitive.content, "칩 뒤 Backspace는 링크를 한 번에 지운다")
+        }
+    }
+
+    @Test
+    fun tappingChipOpensOriginalLink() {
+        // LEADER-664: 칩을 누르면 원래 링크를 연다(화면의 open_url — 앱 안 링크면 그 화면). 펼친 카드 윗줄 맨 앞이 칩이다.
+        val link = "https://github.com/vulpeszerda/moonlet/pull/431"
+        run(session(stop = false, extra = ""","autofocus":true"""), mapOf("msg" to JsonPrimitive("$link 봐 줘"))) {
+            tap((side + 1 + 8 + 8 + 30).toFloat(), (HEIGHT - BAR - 8 - 8 - 40 - 20).toFloat())
+            assertEquals(listOf("open_url"), sent)
+            assertEquals("$link 봐 줘", form["msg"]!!.jsonPrimitive.content)
+        }
+    }
+
     @Test
     fun chipRowKeepsModelWholeAndStopsBeforeSend() {
         // DV-608: 모델 · 브랜치 칩이 폰 폭(글자 1.3배 · 노력 매우 높음)에 다 안 들어가면 모델 칩은 제 폭 그대로 첫 자리,

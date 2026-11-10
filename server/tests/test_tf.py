@@ -2151,11 +2151,16 @@ def test_continue_ticket_in_a_new_griffin_chat(env):
     params = eff["params"]
     assert params["p"] == link and params["tf"] == "UP-10" and params["title"].startswith("UP-10 이어 얘기하기: ")
     rid = int(params["r"])
-    # 새 대화 화면: 입력창에 링크만 채워져 있다(렌더러 8+ 앱이 composer.value를 처음 글로 쓴다), 옛 앱은 글 칸에
+    # 새 대화 화면: 입력창에 링크와 빈칸 하나만 채워져 있다(렌더러 8+ 앱이 composer.value를 처음 글로 쓴다), 옛 앱은 글 칸에.
+    # 빈칸은 링크 칩 뒤에 바로 친 글자가 URL에 붙지 않게(LEADER-664)
     page = _v(client, owner, "admin.cc/new", 12, **params)
-    assert page["composer"]["value"] == link and page["composer"]["send"]["args"] == {"r": rid, "tf": "UP-10", "title": params["title"]}
+    assert page["composer"]["value"] == link + " " and page["composer"]["send"]["args"] == {"r": rid, "tf": "UP-10", "title": params["title"]}
     old = _v(client, owner, "admin.cc/new", 7, **params)
-    assert [n["value"] for n in walk(old["body"]) if n.get("type") == "text_field"] == [link]
+    assert [n["value"] for n in walk(old["body"]) if n.get("type") == "text_field"] == [link + " "]
+    # 링크만 두고 보내도 끝 빈칸은 빠진다
+    _act(client, owner, "admin.cc/new", "start", params=params, args=page["composer"]["send"]["args"], form={"text": link + " "})
+    assert next(c for c in client.app.state.cc.calls if c[0] == "create_session")[2] == link
+    client.app.state.cc.calls.clear()
     # 그냥 새 세션(tf 없이)은 그대로 — 빈 입력창, 보내도 tf를 잇지 않는다
     plain = _v(client, owner, "admin.cc/new", 12, r=params["r"])
     assert "value" not in plain["composer"] and plain["composer"]["send"]["args"] == {"r": rid}

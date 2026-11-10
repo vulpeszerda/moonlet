@@ -930,7 +930,8 @@ def new_session(ctx: UiContext) -> dict:
     v = ctx.client_version
     # tf 티켓 [그리핀에서 이어 얘기하기](LEADER-618): 입력창에 링크(p)만 채워 두고, 보낼 때 trace 뿌리(tf)와 제목을 함께 싣는다
     cont = {k: str(ctx.params[k]) for k in ("tf", "title") if repo and ctx.params.get(k)}
-    prefill = str(ctx.params.get("p") or "")
+    # 링크 뒤 빈칸 하나(LEADER-664): 앱이 링크를 칩으로 그리고 커서를 끝에 두니, 바로 친 글자가 URL에 붙지 않게. 보낼 때 앞뒤 빈칸은 빠진다(ctx.text)
+    prefill = f"{ctx.params['p']} " if ctx.params.get("p") else ""
     start_ = call("start", **({"r": repo["id"]} if repo else {}), **cont)
     # 레포 목록에서 들어오면(r) 레포는 정해져 있다. 옛 링크(r 없음)는 레포를 고른다.
     pick = None if repo else column(section("레포"), chips("repo", [(str(r["id"]), r["name"]) for r in items], str(items[0]["id"])),
