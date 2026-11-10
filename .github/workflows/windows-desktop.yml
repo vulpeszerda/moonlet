@@ -23,9 +23,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # JetBrains Runtime(JBR)으로 빌드·묶는다. 일반 Java와 달리 OS 제목 표시줄을 없애도 끌기·스냅·창 버튼을 OS가 그대로 맡는
+      # 사용자 정의 제목 표시줄 기능이 있다(DV-658). MSI에 묶이는 Java가 이것이 된다.
       - uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: jetbrains
           java-version: "21"
 
       - uses: gradle/actions/setup-gradle@v4

@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
@@ -71,10 +74,18 @@ fun main() {
             title = remoteStatus?.value?.let(::remoteLabel)?.let { "Moonlet — $it" } ?: "Moonlet",
             state = windowState,
         ) {
-            if (remote != null) RemoteControlMenu(remote)
-            if (isMac()) {
+            val windowsTitleBar = remember { if (isWindows()) installWindowsTitleBar(window) else null }
+            // 메뉴 막대는 OS 제목 표시줄을 못 없앨 때(JetBrains Runtime이 아님)만 둔다. 없앴으면 그 항목은 제목 줄 버튼으로 옮겼다(DV-658).
+            if (remote != null && windowsTitleBar == null) RemoteControlMenu(remote)
+            if (windowsTitleBar != null) {
+                var dark by remember { mutableStateOf(false) }
+                Box(Modifier.fillMaxSize()) {
+                    MoonletApp(core, extraInsets = WindowInsets(top = WindowsTitleBarHeight), onDarkThemeChanged = { dark = it })
+                    WindowsTitleBarArea(window, windowsTitleBar, dark, remote)
+                }
+            } else if (isMac()) {
                 // macOS: 제목 표시줄을 투명하게 해 앱 바탕이 창 위끝까지 오게 한다. 신호등 버튼은 OS가 그대로 맡고,
-                // 앱은 그 줄 높이만큼 글·버튼을 내린다(DV-481). Windows는 OS 제목 표시줄을 그대로 둔다.
+                // 앱은 그 줄 높이만큼 글·버튼을 내린다(DV-481). 창 제목 글자도 숨긴다.
                 remember {
                     window.rootPane.putClientProperty("apple.awt.fullWindowContent", true)
                     window.rootPane.putClientProperty("apple.awt.transparentTitleBar", true)
