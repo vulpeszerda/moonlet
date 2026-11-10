@@ -1727,6 +1727,18 @@ def link_tickets(node, tf_info: dict | None):
     pattern = tf_info and tf_info.get("pattern")
     if not pattern:
         return node
+    for n in walk_nodes(node):
+        if n.get("type") != "text" or not pattern.search(n.get("text") or ""):
+            continue
+        n["runs"] = ticket_runs(n.get("runs") or [{"text": n["text"]}], tf_info)
+    return node
+
+
+def ticket_runs(parts: list[dict], tf_info: dict | None) -> list[dict]:
+    """글자 조각 안의 tf 티켓 번호를 링크 조각으로 가른다(link_tickets와 네이티브 대화 데이터가 같이 쓴다, LEADER-704)."""
+    pattern = tf_info and tf_info.get("pattern")
+    if not pattern:
+        return parts
     url = lambda tid: app_links.tf_ticket(tf_info["node"], tid)  # noqa: E731
     tops = tf_info.get("tops") or {}
 
@@ -1734,22 +1746,18 @@ def link_tickets(node, tf_info: dict | None):
         prefix, _, num = app_links.split_ticket(tid)[1].rpartition("-")
         return prefix not in tops or int(num) <= tops[prefix]
 
-    for n in walk_nodes(node):
-        if n.get("type") != "text" or not pattern.search(n.get("text") or ""):
+    out = []
+    for part in parts:
+        if part.get("code") or part.get("url"):
+            out.append(part)
             continue
-        out = []
-        for part in n.get("runs") or [{"text": n["text"]}]:
-            if part.get("code") or part.get("url"):
-                out.append(part)
-                continue
-            at = 0
-            for m in filter(lambda m: known(m.group(0)), pattern.finditer(part["text"])):
-                out.append({**part, "text": part["text"][at:m.start()]})
-                out.append({**part, "text": m.group(0), "url": url(m.group(0))})
-                at = m.end()
-            out.append({**part, "text": part["text"][at:]})
-        n["runs"] = [p for p in out if p["text"]]
-    return node
+        at = 0
+        for m in filter(lambda m: known(m.group(0)), pattern.finditer(part["text"])):
+            out.append({**part, "text": part["text"][at:m.start()]})
+            out.append({**part, "text": m.group(0), "url": url(m.group(0))})
+            at = m.end()
+        out.append({**part, "text": part["text"][at:]})
+    return [p for p in out if p["text"]]
 
 
 def walk_nodes(node):

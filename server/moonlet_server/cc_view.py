@@ -1,0 +1,550 @@
+"""그리핀 대화 화면 데이터 — 네이티브 앱 화면용(집주인 지시 LEADER-704, DV-753).
+
+SDUI 대화 화면(`ui/screens/cc.py`의 `admin.cc/session`)과 같은 엔진 값·같은 규칙으로, 노드가 아니라 **데이터**를 준다.
+앱(`shared/ui/.../griffin/`)이 이 데이터를 제 컴포넌트로 그린다. 세션 로직(엔진 호출·검사·갱신 주제)은 SDUI 쪽 함수를 그대로 쓴다:
+  - 화면 데이터 `view()` — 엔진 session·events + tf 상태(tf_states)·진행 띠(tf_session_links)·입력창 칩(모델·브랜치)
+  - 동작 `run_op()` — SDUI 액션 함수(send·stop·answer …)를 같은 UiContext로 부르고, 돌아온 명령에서 알림·되돌리기만 데이터로 옮긴다
+옛 앱은 지금처럼 SDUI 화면을 받는다(앱이 네이티브 화면을 고른다 — 서버는 버전으로 가르지 않는다).
+
+데이터 안의 "누르면 할 일"(do)은 셋 중 하나다: {"route","params"}(앱 안 화면을 연다) · {"op","args","confirm"?}(run_op) ·
+{"copy","message"}(클립보드). 글 꾸밈은 markdown.doc() 블록, 링크는 조각(runs)의 url.
+"""
+
+import contextlib
+from datetime import datetime
+from typing import Any
+
+from . import tf as tfcore
+from .cc import EngineError, EngineOff, file_link, session_topic, shown_events
+from .ui import links as app_links
+from .ui.compat import QUEUE_RENDERER
+from .ui.markdown import doc, named_links
+from .ui.registry import ACTIONS, UiContext, UiError
+from .ui.screens import cc as ui
+from .ui.screens import tf as tf_ui
+
+ROUTE = "admin.cc/session"
+# 네이티브 화면이 데이터를 쓰는 판(앱이 모르는 판이면 SDUI로 돌아갈 수 있게 응답에 싣는다)
+VIEW_VERSION = 1
+
+
+def context(user, session, app, sid: int, params: dict[str, str] | None = None, args: dict | None = None,
+            form: dict | None = None) -> UiContext:
+    """SDUI 대화 화면과 같은 UiContext — 같은 도우미(tf 링크·카드)가 가장 새 앱 기준으로 돈다."""
+    return UiContext(user=user, session=session, route=ROUTE, params={**(params or {}), "s": str(sid)},
+                     client_version=QUEUE_RENDERER, app=app, args=args or {}, form=form or {})
+
+
+# ── 누르면 할 일 ──
+
+def go(route: str, **params: Any) -> dict:
+    return {"route": route, "params": {k: str(v) for k, v in params.items() if v is not None}}
+
+
+def op(name: str, confirm: str | None = None, **args: Any) -> dict:
+    return {"op": name, "args": args, **({"confirm": confirm} if confirm else {})}
+
+
+def from_command(cmd: dict | None) -> dict | None:
+    """SDUI 명령 하나 → do. 대화 화면이 쓰는 것(navigate·open_menu·open_url·call·copy)만."""
+    if not cmd:
+        return None
+    t = cmd.get("type")
+    if t in ("navigate", "open_menu") and cmd.get("route"):
+        return {"route": cmd["route"], "params": dict(cmd.get("params") or {})}
+    if t == "open_url":
+        return {"url": cmd["url"]}
+    if t == "call":
+        return op(cmd["name"], cmd.get("confirm"), **(cmd.get("args") or {}))
+    if t == "copy":
+        return {"copy": cmd["text"], "message": cmd.get("message")}
+    return None
+
+
+def tf_ticket_do(node_id: str, tid: str) -> dict:
+    return go("tf/ticket", node=node_id, t=tid)
+
+
+# ── 글 ──
+
+def linked(blocks: list[dict], tf_info: dict | None) -> list[dict]:
+    """블록 글 조각 안의 tf 티켓 번호를 링크로(SDUI link_tickets와 같은 규칙, DV-752)."""
+    if not (tf_info and tf_info.get("pattern")):
+        return blocks
+    for b in blocks:
+        if "runs" in b:
+            b["runs"] = ui.ticket_runs(b["runs"], tf_info)
+        for cells in [b.get("head") or [], *(b.get("rows") or [])]:
+            for i, cell in enumerate(cells):
+                cells[i] = ui.ticket_runs(cell, tf_info)
+    return blocks
+
+
+def answer_doc(value: str, tf_info: dict | None = None) -> list[dict]:
+    return linked(doc(value or ""), tf_info)
+
+
+# ── 대화 줄 ──
+
+def _file(f: dict, url) -> dict:
+    name = f.get("name", "")
+    kind = name.rsplit(".", 1)[-1].upper() if "." in name else "파일"
+    return {"name": name, "kind": kind, "image": name.lower().endswith(ui.IMAGE_EXT), "url": url(f["path"]) if url else None}
+
+
+def user_item(d: dict, url) -> dict:
+    body = d.get("text")
+    shown, found = named_links(body) if body else (body or "", [])
+    return {"type": "user", "text": shown or "", "links": found, "files": [_file(f, url) for f in d.get("files") or [] if f.get("path")]}
+
+
+def todos(items: list[dict]) -> list[dict]:
+    return [{"text": i.get("text", ""), "status": i.get("status") or "pending"} for i in items]
+
+
+def tool_line(ev: dict, url) -> dict | None:
+    """접힌 도구 줄 안의 한 줄(SDUI event_node의 tool·tool_result와 같은 글)."""
+    kind, d = ev.get("kind"), ev.get("data") or {}
+    if kind == "tool":
+        line = f"▸ {d.get('name', '')} {d.get('summary', '')}".rstrip()
+        return {"text": line, "tone": "muted", "url": url(d["path"]) if d.get("path") and url else None}
+    if kind == "tool_result" and not d.get("ok", True):
+        return {"text": f"  ✕ {d.get('summary', '')}", "tone": "danger"}
+    return None
+
+
+def tf_ticket_item(d: dict, tf_info: dict) -> dict:
+    """티켓 카드(SDUI tf_ticket_card와 같은 값): 윗줄 · 제목 · 상태 점과 지금 담당 · 누르면 tf 티켓."""
+    tid, node_id = str(d.get("ticket") or ""), str(d.get("node") or "")
+    state = tf_info["tickets"].get(tid)
+    if state is None and node_id in tf_info["read"]:
+        state = ("gone", "")
+    dot = None
+    if state:
+        label, tone = {"gone": ("끝남", "done"), "human": ("내 차례", "human")}.get(
+            state[0], (tf_ui.STATUS_LABELS.get(state[0], state[0]), tf_ui.STATUS_TONES.get(state[0], "idle")))
+        dot = {"label": label, "tone": tone}
+    owner = state and state[0] in ("todo", "doing", "blocked") and state[1]
+    return {"type": "tf_ticket", "head": f"{'이어 받음' if d.get('continued') else 'tf에 맡김'} · {tid}",
+            "title": d.get("title") or tid, "state": dot, "owner": owner or None, "do": tf_ticket_do(node_id, tid)}
+
+
+def tf_ask_item(d: dict, tf_info: dict) -> dict:
+    """결정 카드(SDUI tf_ask_card와 같은 값). answered가 있으면 끝난 결정(가벼운 블록)."""
+    tid, node_id = str(d.get("ticket") or ""), str(d.get("node") or "")
+    word = ui.TF_KIND.get(d.get("kind"), "결정 요청")
+    choices = [str(c) for c in d.get("choices") or []] or ["확인"]
+    needs = [c for c in choices if c in tf_ui.NEEDS_COMMENT]
+    return {"type": "tf_ask", "head": f"{word} · {tid}", "ticket": tid, "node": node_id, "title": d.get("title") or tid,
+            "question": ui.inline(d["question"]) if d.get("question") else None,
+            "choices": choices, "answered": tf_info["answered"].get(tid),
+            "needs": f"{'·'.join(needs)}{tf_ui._josa(needs[-1], '은')} 코멘트를 적어야 해요" if needs else None,
+            "do": tf_ticket_do(node_id, tid)}
+
+
+def line_item(ev: dict, url, tf_info: dict | None) -> dict | None:
+    """대화 흐름의 나머지 줄(SDUI chat()이 event_node로 그리는 것) — 같은 글·같은 색."""
+    kind, d = ev.get("kind"), ev.get("data") or {}
+    if kind == "file" and d.get("path"):
+        return {"type": "file", "name": d.get("name", ""), "url": url(d["path"]) if url else None}
+    if kind == "todos":
+        return {"type": "todos", "items": todos(d.get("items") or [])}
+    if kind == "turn_end":
+        if d.get("status") == "error":  # chat()은 이걸 error로 따로 다룬다 — 여기 오지 않는다
+            return None
+        left = ui.context_left(d)
+        bits = [f"{(d.get('duration_ms') or 0) / 1000:.0f}초" if d.get("duration_ms") else "",
+                f"컨텍스트 {left}% 남음" if left is not None else ""]
+        if isinstance(d.get("usage"), dict):
+            u = d["usage"]
+            bits += [f"입력 {u.get('prompt_tokens') or 0:,} · 출력 {u.get('completion_tokens') or 0:,} 토큰", ui.money(d.get("cost_usd")) or ""]
+        return {"type": "line", "text": " · ".join(["턴 끝", *[b for b in bits if b]]),
+                "tone": "warning" if left is not None and left <= ui.LOW_CONTEXT else "muted"}
+    if kind == "notice":
+        return {"type": "line", "text": ui.inline(d.get("text", "")), "tone": "muted"}
+    if kind == "answer":
+        return {"type": "line", "text": f"답: {d.get('choice', '')}", "tone": "muted"}
+    if kind == "tf_ticket" and tf_info is not None:
+        return tf_ticket_item(d, tf_info)
+    if kind == "tf_ask" and tf_info is not None:
+        return tf_ask_item(d, tf_info) if tf_info["last_ask"].get(d.get("ticket")) == ev.get("seq") else None
+    if kind in ("tf_notice", "tf_unwoken"):
+        summarize = tf_info is not None and kind == "tf_unwoken" and d.get("reason") == "limit"
+        tickets = "·".join(str(i.get("ticket", "")) for i in d.get("items") or [])
+        return {"type": "tf_notice", "text": ui.inline(ui.tf_line(kind, d)),
+                "do": op("tf_summarize", tickets=tickets) if summarize else None}
+    if kind in ui.TF_LINES:
+        return {"type": "line", "text": ui.inline(ui.tf_line(kind, d)), "tone": "muted"}
+    return None
+
+
+def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict | None = None, regen: bool = False) -> list[dict]:
+    """지난 대화(옛것 위) → 줄 데이터. SDUI chat()과 같은 묶음·같은 key(ev:<seq> · tools:<첫 seq> · time:<seq> · copy:<seq> · model:<seq>)."""
+    out: list[dict] = []
+    pending: list[dict] = []
+    answer: list[str] = []
+    last: list = []
+    last_at = None
+
+    def add(item: dict, key: str):
+        out.append({"key": key, **item})
+
+    def flush_tools():
+        if pending:
+            tools = [e.get("data") or {} for e in pending if e.get("kind") == "tool"]
+            failed = sum(1 for e in pending if e.get("kind") == "tool_result" and not (e.get("data") or {}).get("ok", True))
+            lines = [x for x in (tool_line(e, url) for e in pending) if x]
+            add({"type": "tools", "title": ui.tools_title(tools, failed), "lines": lines}, f"tools:{pending[0].get('seq')}")
+            pending.clear()
+
+    def flush_answer(seq=None, show: bool = True):
+        if answer and show:
+            joined = "\n\n".join(answer)
+            copyable = not ui.only_copyable_code(joined)
+            last[:] = [len(out), joined, seq, copyable]
+            if copyable:
+                add({"type": "copy", "text": joined, "regen": False}, f"copy:{seq}")
+        answer.clear()
+
+    for ev in events:
+        kind, d, at, seq = ev.get("kind"), ev.get("data") or {}, ev.get("at"), ev.get("seq")
+        if kind in ("tool", "tool_result"):
+            pending.append(ev)
+            continue
+        flush_tools()
+        if kind == "user":
+            flush_answer(show=False)
+            last.clear()
+            if at and (last_at is None or at - last_at > ui.GAP_SECONDS
+                       or datetime.fromtimestamp(at).date() != datetime.fromtimestamp(last_at).date()):
+                add({"type": "time", "label": ui.time_label(at, now)}, f"time:{seq}")
+            add(user_item(d, url), f"ev:{seq}")
+        elif kind == "text":
+            if d.get("model") and not answer:
+                add({"type": "model", "name": ui.short_model(d["model"])}, f"model:{seq}")
+            add({"type": "answer", "doc": answer_doc(d.get("text", ""), tf_info)}, f"ev:{seq}")
+            if d.get("text", "").strip():
+                answer.append(d["text"].strip())
+        elif kind == "turn_end" and d.get("status") == "error":
+            had_answer = bool(answer)
+            flush_answer(seq)
+            add({"type": "error", "text": ui.inline(d.get("error") or d.get("result") or "턴이 실패했어요")}, f"ev:{seq}")
+            if not had_answer:
+                last[:] = [len(out), "", seq, False]
+        else:
+            if kind == "turn_end":
+                flush_answer(seq)
+            if item := line_item(ev, url, tf_info):
+                add(item, f"ev:{seq}")
+        if at:
+            last_at = at
+    flush_tools()
+    flush_answer(show=False)
+    if regen and last:
+        at, joined, seq, copyable = last
+        item = {"key": f"copy:{seq}", "type": "copy", "text": joined if copyable else None, "regen": True}
+        out[at:at + copyable] = [item]
+    return out
+
+
+# ── 지금 턴 · 질문 · 대기 ──
+
+def live_data(live: dict | None, tf_info: dict | None = None) -> dict | None:
+    """지금 턴(SDUI live_now와 같은 값): 답 글 · 작업 목록 · 상태(움직이는 점 = working) · 답 끝이면 작업 줄."""
+    if not live:
+        return None
+    if live.get("offline"):
+        st = {"text": live["status"], "tone": "idle", "working": False}
+    elif live.get("answered"):
+        st = {"text": live.get("status") or "답 끝", "tone": "idle", "working": False}
+    else:
+        st = {"text": live.get("status") or "생각하는 중…", "tone": "live", "working": True}
+    jobs = [{"id": j["id"], "label": f"⚙ {j.get('label', '')} · {ui.JOB_WORDS.get(j.get('kind'), '작업')} · {j.get('elapsed', '')}"}
+            for j in live.get("jobs") or [] if j.get("id")] if live.get("answered") else []
+    return {"doc": answer_doc(live["text"], tf_info) if live.get("text") else [], "todos": todos(live.get("todos") or []),
+            "status": st, "jobs": jobs}
+
+
+def ask_data(ask: dict) -> dict:
+    """답을 기다리는 질문(SDUI ask_card의 재료). 버튼 글·안내 글은 앱이 종류마다 그린다(지금 화면과 같은 글)."""
+    p = ask.get("payload") or {}
+    return {"id": ask["id"], "kind": ask.get("kind") or "", "tool": p.get("tool") or "", "summary": p.get("summary") or "",
+            "note": p.get("note") or "", "question": p.get("question") or "", "choices": [str(c) for c in p.get("choices") or []]}
+
+
+def waiting_data(waiting: dict | None) -> dict | None:
+    items = (waiting or {}).get("items") or []
+    if not items:
+        return None
+    return {"items": [{"id": w["id"], "text": w.get("text") or "", "files": list(w.get("files") or [])} for w in items],
+            "now": bool(waiting.get("now"))}
+
+
+# ── tf 진행 띠 · 칩 ──
+
+def band_data(summary: dict | None, board: dict | None, sid: int) -> dict | None:
+    """입력창 위 진행 띠(SDUI tf_band와 같은 줄·같은 접는 기준). 접음·펼침은 앱이 기기에 기억한다."""
+    entries = (summary or {}).get("band") or []
+    if not entries:
+        return None
+    node_id = summary["node"]
+    names = {m["address"]: tf_ui._module_name(m, (board or {}).get("leader", "")) for m in (board or {}).get("modules") or []}
+    asks = sum(1 for e in entries if e["ask"])
+    rows = []
+    for e in sorted(entries, key=lambda e: not e["ask"]):
+        _, tone = ui.band_stage(e)
+        root, ask = e["root"], e["ask"]
+        rows.append({"ask": bool(ask), "tone": tone,
+                     "id": f"이어 받음 · {root['id']}" if e.get("continued") else root["id"],
+                     "title": e["title"], "line": ui.band_line(e, names),
+                     "do": tf_ticket_do(node_id, ask["id"] if ask else ui.band_own(e)["id"])})
+    return {"rows": rows, "fold": len(entries) > ui.BAND_FOLD_OVER, "count": len(entries), "asks": asks,
+            "summary": " · ".join(x for x in (f"tf 진행 중 {len(entries)}", asks and f"내 답 {asks}") if x),
+            "all": go("admin.cc/session/tickets", s=sid)}
+
+
+def chips_data(summary: dict | None, s: dict) -> list[dict]:
+    """대화 맨 위 칩: tf 지시(진행 띠가 없을 때) · 예약이 연 세션의 [원래 예약 보기]."""
+    out = []
+    if summary and not summary.get("band"):
+        taken = sum(1 for x in summary["links"] if ui.continued(x))
+        if summary["open"] is None:
+            sent = len(summary["links"]) - taken
+            label = " · ".join(x for x in (sent and f"tf 지시 {sent}", taken and f"이어 받음 {taken}") if x)
+        else:
+            label = f"tf 진행 중 {len(summary['open'])} · 보고 {len(summary['waiting'])}"
+        out.append({"label": label, "icon": "send", "do": go("admin.cc/session/tickets", s=s["id"])})
+    if s.get("schedule_id"):
+        out.append({"label": "원래 예약 보기", "icon": "schedule", "do": go("admin.cc/schedule", id=s["schedule_id"])})
+    return out
+
+
+# ── 입력창 ──
+
+def model_tool(ctx: UiContext, s: dict) -> dict | None:
+    """모델(·노력) 칩. Claude Code·Codex·Kimi는 바텀시트 재료(choices), OpenRouter·OpenCode는 찾기가 있는 고르기 화면."""
+    if ui.is_chat(s) or ui.is_opencode(s):
+        return {"type": "model", "label": s.get("model_name") or ui.short_model(s.get("model")),
+                "do": go("admin.cc/models", b=ui.backend_of(s), s=s["id"])}
+    b = next((x for x in ui._backends(ctx) if x["name"] == ui.backend_of(s)), {"name": ui.backend_of(s)})
+    choices = ui.model_choices(b)
+    if not choices:
+        return None
+    now = s.get("model") or ""
+    choices = [dict(c) for c in choices]
+    if now and now not in {c["id"] for c in choices}:
+        choices.append({"id": now, "name": now, "note": None, "efforts": [""]})
+    return {"type": "model", "label": ui.model_chip_label(s, choices), "model": now, "effort": s.get("effort") or "",
+            "choices": choices, "efforts": {e: ui.EFFORT_LABELS.get(e, e) for c in choices for e in c["efforts"]},
+            "note": "고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요."}
+
+
+def branch_tool(ctx: UiContext, s: dict) -> dict | None:
+    """브랜치 칩(SDUI session_branch_chip·branch_sheet와 같은 값). git 레포가 아니면 없음."""
+    if ui.is_chat(s):
+        return None
+    try:
+        g = ui._engine(ctx).session_git(s["id"])
+    except (EngineOff, EngineError):
+        return None
+    if not g.get("git"):
+        return None
+    worktree = None
+    if g.get("can_worktree"):
+        worktree = {"title": "새 worktree 만들기", "note": f"브랜치 moonlet/{s['id']} · 다음 턴부터 그 폴더에서 해요",
+                    "do": None if g.get("busy") else op("git", op="worktree")}
+    elif g.get("where") == "repo" and g.get("bound") and ui.is_agent(s):
+        worktree = {"title": "새 worktree 만들기", "note": "이 대화는 레포 폴더에서 시작해 그 폴더에 묶여 있어요 · 새 worktree는 새 대화에서 골라요",
+                    "do": None}
+    blocked = ui.switch_block(g)
+    current = g.get("branch")
+    strict_main = lambda b: g.get("strict") and b == g.get("default")  # noqa: E731
+    where = "worktree" if g.get("where") == "worktree" else "레포 폴더"
+    changes = g.get("changes")
+    rid = g.get("repo_id")
+    strict = g.get("strict")
+    return {
+        "type": "branch", "label": ui.branch_chip_label(g),
+        "now": f"{where} · {current or 'HEAD ' + (g.get('head') or '')}" + (f" · 커밋 안 한 변경 {changes}개" if changes else ""),
+        "worktree": worktree, "blocked": blocked,
+        "branches": [{"name": b, "current": b == current,
+                      "note": "지금 브랜치" if b == current else
+                      "항상 worktree(strict) 레포라 기본 브랜치로는 바로 전환하지 않아요" if strict_main(b) else None,
+                      "do": None if blocked or b == current or strict_main(b) else op("git", op="switch", branch=b)}
+                     for b in g.get("branches") or []],
+        "strict": rid is not None and {
+            "on": bool(strict),
+            "do": op("strict", "이 레포를 항상 worktree에서 작업하게 할까요?" if not strict else "이 레포의 항상 worktree(strict)를 끌까요?",
+                     r=rid, on="0" if strict else "1")} or None,
+    }
+
+
+def plus_items(s: dict) -> list[dict]:
+    """[+] 바텀시트 아래 목록(SDUI plus_menu와 같은 줄)."""
+    if ui.is_chat(s):
+        return [{"icon": "edit", "title": "시스템 프롬프트", "note": (s.get("system_prompt") or "기본").split("\n", 1)[0][:60],
+                 "do": go("admin.cc/options", s=s["id"])}]
+    if ui.is_opencode(s):
+        where = {"worktree": f"worktree · {s.get('branch') or ''}", "folder": ui.FOLDER_WHERE}.get(
+            s.get("workspace"), "레포 폴더 지금 브랜치 — 입력창 브랜치 칩")
+        return [{"icon": "computer", "title": "엔진", "note": ui.AUTO_APPROVE["opencode"]},
+                {"icon": "account_tree", "title": "작업 위치", "note": where}]
+    if not ui.is_claude(s):
+        return []
+    where = {"worktree": f"worktree · {s.get('branch') or ''}", "main": "main(레포 폴더)", "folder": ui.FOLDER_WHERE}.get(
+        s.get("workspace"), "레포 폴더 지금 브랜치(strict 레포는 첫 쓰기 때 worktree로) — 입력창 브랜치 칩")
+    return [{"icon": "account_tree", "title": "작업 위치", "note": where}]
+
+
+def menu_items(s: dict) -> list[dict]:
+    """[⋮] 세션 메뉴(SDUI session_menu_items와 같은 줄)."""
+    closed = s["status"] == "closed"
+    archive = (go("admin.cc/close", s=s["id"], **{"from": "session"}) if s.get("worktree_path") else
+               op("archive", "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."))
+    return [
+        {"icon": "edit", "title": "제목 바꾸기", "note": "목록에 보이는 이름을 고쳐요", "do": go("admin.cc/rename", s=s["id"])},
+        {"icon": "link", "title": "대화 링크 복사", "note": "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
+         "do": {"copy": ui.session_link(s["id"]), "message": "대화 링크를 복사했어요"}},
+        {"icon": "unarchive", "title": "다시 시작", "note": "보관함에서 꺼내 이 대화를 이어 가요", "do": op("reopen")} if closed else
+        {"icon": "archive", "title": "보관하기", "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요", "do": archive},
+    ]
+
+
+# ── 화면 ──
+
+def view(ctx: UiContext, sid: int, pages: int = 1) -> dict:
+    """대화 화면 데이터 하나. 엔진이 재시작되는 사이에는 SDUI 화면처럼 마지막 대화를 offline으로 준다(LEADER-636).
+    엔진이 꺼져 있고 기억도 없으면 {"off": true}."""
+    pages = max(1, min(pages, ui.MAX_PAGES))
+    topics = [session_topic(sid)]
+    offline = False
+    engine = ui._engine(ctx)
+    try:
+        info = engine.session(sid)
+        events = engine.events(sid, ui.PAGE * pages)
+        ui._remember(ctx, sid, seen := {"info": info, "events": events})
+    except EngineOff:
+        if (seen := ui._recall(ctx, sid)) is None:
+            return {"v": VIEW_VERSION, "id": sid, "off": True, "topics": topics, "refresh": ui.RECONNECT_REFRESH}
+        info, events, offline = seen["info"], seen["events"], True
+    s, live, asks = info["session"], info.get("live"), info.get("asks") or []
+    if offline:
+        live, asks = ui.offline_live(live), []
+    with contextlib.suppress(EngineOff, EngineError):
+        if not offline and s.get("unread") and engine.seen(sid):
+            ctx.invalidate(ui.TOPIC)
+    label, tone = ("다시 연결 중", "idle") if offline else ui.state_of({**s, "asks": len(asks)})
+    closed = s["status"] == "closed"
+    where = {"worktree": f"worktree {s.get('branch') or ''}", "main": "main", "folder": "폴더"}.get(s.get("workspace"), "")
+    stoppable = not offline and s["status"] in ("running", "queued")
+    secret = ctx.app.state.settings.jwt_secret
+    url = lambda path: file_link(secret, ctx.user.id, sid, path)  # noqa: E731
+    more = len(events) >= ui.PAGE * pages and pages < ui.MAX_PAGES
+    events = shown_events(events)
+    who = None if ui.is_claude(s) else ui.AUTO_APPROVE.get(ui.backend_of(s), ui.backend_of(s))
+    place = " · ".join(x for x in (who, s.get("repo_name"), where) if x)
+    chat_s, shell_s, agent_s = ui.is_chat(s), ui.is_shell(s), ui.is_agent(s)
+    if chat_s:
+        place = f"{s.get('model_name') or ui.short_model(s.get('model'))} · {ui.chat_usage(s)}"
+    tf_info = ui.tf_states(ctx, events, links=agent_s)
+    if not offline:
+        seen["tf_sum"] = ui.tf_session_links(ctx, sid) if agent_s else None
+    tf_sum = seen.get("tf_sum")
+    band = band_data(tf_sum, ui.tf_board(ctx, tf_sum["node"]) if tf_sum else None, sid)
+    topics += ui.band_topics(tf_sum)
+    can_regen = bool(s.get("regen") and not closed and not offline and not stoppable and not live)
+    items = chat(events, url, tf_info=tf_info, regen=can_regen)
+    last_user = next((e for e in reversed(events) if e.get("kind") == "user"), None)
+    queues = stoppable and not (ui.is_claude(s) and live and live.get("answered"))
+    if not offline:
+        seen["native_tools"] = None if closed else [t for t in (model_tool(ctx, s), branch_tool(ctx, s)) if t] or None
+    refresh = None
+    if live and not live.get("answered"):
+        refresh = ui.LIVE_REFRESH
+    if offline:
+        refresh = ui.RECONNECT_REFRESH
+    return {
+        "v": VIEW_VERSION,
+        "id": sid,
+        "title": s.get("title") or f"세션 {sid}",
+        "subtitle": " · ".join(x for x in (label, ui.chat_usage(s) if chat_s else place) if x),
+        "status": {"label": label, "tone": tone},
+        "closed": closed,
+        "offline": offline,
+        "reconnecting": ui.RECONNECTING if offline else None,
+        "stoppable": stoppable,
+        "chips": chips_data(tf_sum, s),
+        "more": more,
+        "pages": pages,
+        "items": items,
+        "live": live_data(live, tf_info),
+        "asks": [ask_data(a) for a in asks],
+        "waiting": None if offline else waiting_data(info.get("waiting")),
+        "band": band,
+        "pin": f"ev:{last_user.get('seq')}" if last_user else None,
+        "empty": None if items or live else {"title": ui.SHELL_HINT if shell_s else "무엇을 할까요?", "note": place or None},
+        "composer": {
+            "placeholder": "메시지를 대기열에 추가…" if queues else ui.SHELL_HINT if shell_s else "메시지를 적어요",
+            "hint": ui.ARCHIVED_HINT if closed else ui.ASK_HINT if asks else None,
+            "disabled": closed,
+            "attach": None if closed or shell_s else {"max": ui.MAX_FILES, "chunk": ui.CHUNK_BYTES},
+            "tools": seen.get("native_tools"),
+            "plus": plus_items(s),
+            "stop": stoppable,
+        },
+        "menu": menu_items(s),
+        "refresh": refresh,
+        "topics": topics,
+    }
+
+
+# ── 동작 ──
+
+# 네이티브 화면이 부르는 동작 → SDUI 대화 화면의 같은 액션(같은 검사·같은 갱신 주제). 글·첨부·코멘트는 form으로 넘긴다.
+OPS = {"send", "stop", "send_now", "regen", "stop_job", "answer", "tf_answer", "tf_summarize", "options", "git", "strict",
+       "archive", "reopen", "upload", "tf_delegate"}
+
+
+def _form(name: str, args: dict) -> dict:
+    """SDUI 액션이 form에서 읽는 값을 args에서 옮긴다(입력 칸이 화면 노드가 아니라 앱 상태라서)."""
+    if name == "send":
+        return {"msg": args.get("text") or "", ui.FILES: args.get("files") or []}
+    if name == "upload":
+        return {ui.FILES: [args.get("file")]}
+    if name == "answer" and args.get("free"):
+        return {f"ask_{args.get('ask')}": args.get("text") or ""}
+    if name == "tf_answer":
+        return {f"tfnote_{args.get('ticket')}": args.get("note") or ""}
+    return {}
+
+
+def effects_data(effects) -> dict:
+    """SDUI 액션이 돌려준 명령 → 앱이 할 일(알림·되돌리기·뒤로·맡긴 파일). render·reload는 뺀다 — 앱이 데이터를 다시 받는다."""
+    out: dict[str, Any] = {}
+    for e in effects if isinstance(effects, list) else []:
+        t = e.get("type")
+        if t == "toast":
+            out["toast"] = e.get("message")
+            if (action := e.get("action")) and (undo := from_command(action.get("command"))):
+                out["undo"] = {"label": action.get("label") or "되돌리기", "do": undo}
+        elif t == "back":
+            out["back"] = True
+        elif t == "attached":
+            out["file"] = {"file_id": e.get("file_id"), "name": e.get("name")}
+    return out
+
+
+def run_op(ctx: UiContext, name: str) -> dict:
+    """동작 하나. 거절은 UiError(라우터가 400으로). 대기 글 [취소]는 거둔 글을 돌려준다 — 입력창에 되돌리는 것은 앱이 한다."""
+    if name == "cancel_waiting":
+        ui._owner_only(ctx)
+        try:
+            wid = int(ctx.arg("id"))
+        except (TypeError, ValueError):
+            raise UiError("잘못된 요청입니다") from None
+        item = ui._call(ui._engine(ctx).cancel_waiting, ui._sid(ctx), wid) or {}
+        return {"text": item.get("text") or ""}
+    if name not in OPS:
+        raise UiError("없는 동작입니다")
+    ctx.form = _form(name, ctx.args)
+    return effects_data(ACTIONS[(ROUTE, name)](ctx))

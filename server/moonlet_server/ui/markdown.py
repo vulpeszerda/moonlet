@@ -389,3 +389,106 @@ def blocks(value: str, link_spans: bool = False, rich: bool = False) -> list[Nod
         i += 1
     flush_para(); flush_item()
     return out
+
+
+def doc(value: str) -> list[dict]:
+    """마크다운 → 블록 데이터(네이티브 그리핀 대화, LEADER-704). 노드가 아니라 문서 구조라 앱이 제 컴포넌트로 그린다.
+    읽는 규칙·블록 위 간격은 blocks(rich=True)와 같다 — 블록마다 gap(간격 토큰)을 실어 앱이 따로 셈하지 않게 한다.
+      p {runs} · h {level 1~3, runs} · li {marker, level, runs} · sub {indent dp, runs}(항목에 딸린 덜 들여쓴 문장) ·
+      code {text, copy(복사할 글 또는 None)} · quote {runs} · table {head:[runs], rows:[[runs]]} · rule"""
+    lines = value.replace("\r\n", "\n").split("\n")
+    out: list[dict] = []
+    para: list[str] = []
+    prev: str | None = None
+
+    def emit(block: dict, kind: str = "block"):
+        nonlocal prev
+        if prev is None:
+            g = "none"
+        elif prev == "heading":
+            g = _GAP_AFTER_HEADING
+        elif kind == "heading":
+            g = _GAP_HEADING
+        elif kind == "item" and prev == "item":
+            g = _GAP_LIST
+        else:
+            g = _GAP
+        prev = kind
+        out.append({**block, "gap": g})
+
+    item: dict | None = None
+
+    def flush_para():
+        nonlocal para
+        if para:
+            emit({"t": "p", "runs": runs("\n".join(para))})
+            para = []
+
+    def flush_item():
+        nonlocal item
+        if item:
+            emit({"t": "li", "marker": item["marker"], "level": item["level"], "runs": runs("\n".join(item["lines"]))}, "item")
+            item = None
+
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            flush_para(); flush_item()
+            code = []
+            i += 1
+            while i < len(lines) and not lines[i].strip().startswith("```"):
+                code.append(lines[i])
+                i += 1
+            emit({"t": "code", "text": "\n".join(code), "copy": code_copy_text(stripped[3:].strip(), code)})
+            i += 1
+            continue
+        if stripped.startswith("|") and i + 1 < len(lines) and _TABLE_SEP.match(lines[i + 1]):
+            flush_para(); flush_item()
+            header = _cells(line)
+            rows = []
+            i += 2
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                rows.append(_cells(lines[i]))
+                i += 1
+            emit({"t": "table", "head": [runs(c) for c in header],
+                  "rows": [[runs(c) for c in (r + [""] * len(header))[:len(header)]] for r in rows]})
+            continue
+        if not stripped:
+            flush_para(); flush_item()
+        elif _RULE.match(line):
+            flush_para(); flush_item()
+            emit({"t": "rule"})
+        elif m := _HEADING.match(stripped):
+            flush_para(); flush_item()
+            emit({"t": "h", "level": min(len(m.group(1)), 3), "runs": runs(m.group(2))}, "heading")
+        elif m := _BULLET.match(line):
+            flush_para(); flush_item()
+            lead = len(m.group(1).expandtabs(4))
+            item = {"level": lead // 2, "marker": "•", "lines": [m.group(2)], "body": lead + 2}
+        elif m := _ORDERED.match(line):
+            flush_para(); flush_item()
+            lead = len(m.group(1).expandtabs(4))
+            item = {"level": lead // 2, "marker": f"{m.group(2)}.", "lines": [m.group(3)], "body": lead + len(m.group(2)) + 2}
+        elif stripped.startswith(">"):
+            flush_para(); flush_item()
+            quote = []
+            while i < len(lines) and lines[i].strip().startswith(">"):
+                quote.append(lines[i].strip()[1:].lstrip())
+                i += 1
+            emit({"t": "quote", "runs": runs("\n".join(quote))})
+            continue
+        elif item is not None and line[:1] in (" ", "\t"):
+            indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
+            if indent >= item["body"]:
+                item["lines"].append(stripped)
+            else:
+                flush_item()
+                emit({"t": "sub", "indent": 16 * max(indent // 2 - 1, 0) + 28, "runs": runs(stripped)}, "item")
+        else:
+            flush_item()
+            para.append(stripped)
+        i += 1
+    flush_para(); flush_item()
+    return out

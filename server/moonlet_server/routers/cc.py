@@ -3,20 +3,28 @@
 앱은 open_url로 브라우저를 열어 받으므로 로그인 헤더가 없다. 세션 화면이 집주인 앞으로 서명한 10분짜리 링크(cc.file_link)를 준다.
 받을 때 서명·만료와 함께 집주인 계정인지 다시 보고, 파일은 엔진(`GET /v1/sessions/{id}/file`)에서 그대로 흘려 보낸다.
 어느 경로까지 줄지(세션 레포·worktree·올린 파일 폴더 안, 50MB까지)는 엔진이 판단한다.
+
+네이티브 대화 화면(집주인 지시 LEADER-704, `cc_view.py`) — 노드 없이 데이터만:
+  GET  /api/cc/sessions/{sid}?pages=N        → 대화 화면 데이터. 앱은 응답 topics의 웹소켓 ui 알림을 받으면 다시 부른다.
+  POST /api/cc/sessions/{sid}/op/{name} {args} → SDUI 대화 화면과 같은 액션 함수 → {toast?, undo?, back?, file?, text?}
 """
 
 import mimetypes
 from pathlib import PurePath
+from typing import Any
 from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from .. import cc
-from ..deps import SessionDep
+from .. import cc, cc_view
+from ..deps import CurrentUser, SessionDep
 from ..models import User, UserStatus
+from ..ui.registry import UiError
 
 router = APIRouter(prefix="/api/cc", tags=["cc"])
 # 브라우저가 열어 보여 줄 수 있는 것만 inline — 그 밖은 내려받기
@@ -69,3 +77,53 @@ async def file(u: int, s: int, p: str, exp: int, sig: str, request: Request, ses
     if length := r.headers.get("content-length"):
         headers["Content-Length"] = length
     return StreamingResponse(r.aiter_raw(), media_type=mime, headers=headers, background=BackgroundTask(close))
+
+
+class OpRequest(BaseModel):
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+def _owner(user: User) -> None:
+    if not user.is_owner:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "집주인만 쓸 수 있습니다")
+
+
+async def _announce(request: Request, ctx) -> None:
+    """화면·동작이 바꾼 주제(읽음 표시·세션 목록 등)를 웹소켓으로 알린다 — SDUI 라우터와 같이(routers/ui.py)."""
+    for job in ctx.after:
+        await job()
+    if ctx.invalidated:
+        await request.app.state.hub.broadcast({"type": "ui", "topics": sorted(ctx.invalidated)})
+
+
+@router.get("/sessions/{sid}")
+async def session_view(sid: int, user: CurrentUser, session: SessionDep, request: Request, pages: int = 1) -> dict:
+    """대화 화면 데이터. 엔진·tf를 부르므로 스레드에서 만든다(웹소켓 루프를 막지 않게)."""
+    _owner(user)
+    # 이용 기록은 SDUI 대화 화면과 같은 route, detail "native" — 옛 SDUI 화면을 언제 걷을지 이 기록으로 본다
+    request.state.usage = ("screen", cc_view.ROUTE, "native")
+    ctx = cc_view.context(user, session, request.app, sid, {"pages": str(pages)})
+    try:
+        out = await run_in_threadpool(cc_view.view, ctx, sid, pages)
+    except cc.EngineError as e:
+        raise HTTPException(e.status if 400 <= e.status < 500 else status.HTTP_502_BAD_GATEWAY, e.detail) from None
+    except UiError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+    await _announce(request, ctx)
+    return out
+
+
+@router.post("/sessions/{sid}/op/{name}")
+async def session_op(sid: int, name: str, body: OpRequest, user: CurrentUser, session: SessionDep, request: Request) -> dict:
+    """대화 화면 동작 하나(cc_view.run_op) — SDUI 액션과 같은 함수·같은 검사. 거절은 400과 사용자에게 보일 이유."""
+    _owner(user)
+    known = name in cc_view.OPS or name == "cancel_waiting"
+    request.state.usage = ("action", cc_view.ROUTE, name if known else None)
+    ctx = cc_view.context(user, session, request.app, sid, args=body.args)
+    try:
+        out = await run_in_threadpool(cc_view.run_op, ctx, name)
+    except UiError as e:
+        session.rollback()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+    await _announce(request, ctx)
+    return out

@@ -1,0 +1,162 @@
+"""네이티브 그리핀 대화 화면 데이터(LEADER-704, cc_view.py): SDUI 대화 화면과 같은 것을 하나도 빠뜨리지 않고 데이터로 준다."""
+
+import re
+
+import cc_fixtures as fx
+from cc_fixtures import FakeEngine
+from moonlet_server.ui.markdown import blocks, doc
+from test_api import OWNER, client, login  # noqa: F401  (client fixture 재사용)
+from test_cc import FAMILY, _screen, _texts
+from test_ui import walk
+
+HISTORY = ("ev:", "tools:", "time:", "copy:", "model:")
+# 모든 가짜 세션(목록·대화 장면) — 장면마다 SDUI 화면과 맞댄다
+SIDS = sorted({s["id"] for s in [*fx.SESSIONS, fx.MD_SESSION, fx.WT_SESSION, fx.TF_SESSION, fx.MODEL_AFTER, fx.CHAT_SESSION,
+                                 fx.TF_CARD_SESSION, fx.TF_ASK_SESSION, fx.EFFORT_XHIGH, fx.BASH_SESSION, fx.GROK_SESSION,
+                                 fx.OPENCODE_SESSION, fx.BG_SESSION, fx.SCHED_SESSION, fx.TF_BAND_SESSION, fx.TF_BAND_ASK_SESSION,
+                                 fx.LONG_SESSION, fx.CODEX_SESSION, fx.REGEN_FAIL_SESSION]})
+
+
+def shown(data) -> str:
+    """데이터에서 화면에 보일 글을 모은다(글 조각 runs는 이어 붙인다)."""
+    out = []
+
+    def go(x):
+        if isinstance(x, dict):
+            if isinstance(x.get("runs"), list):
+                out.append("".join(r.get("text", "") for r in x["runs"]))
+            for v in x.values():
+                go(v)
+        elif isinstance(x, list):
+            if x and all(isinstance(r, dict) and "text" in r and set(r) <= {"text", "bold", "italic", "code", "url"} for r in x):
+                out.append("".join(r["text"] for r in x))  # 표 칸
+            for v in x:
+                go(v)
+        elif isinstance(x, str):
+            out.append(x)
+    go(data)
+    return "\n".join(out)
+
+
+def view(client, headers, sid, pages=1):
+    return client.get(f"/api/cc/sessions/{sid}", params={"pages": pages}, headers=headers)
+
+
+def do(client, headers, sid, name, **args):
+    return client.post(f"/api/cc/sessions/{sid}/op/{name}", json={"args": args}, headers=headers)
+
+
+def test_owner_only(client):
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    client.post("/api/admin/members", json={"email": FAMILY, "role_key": "captain"}, headers=owner)
+    other = login(client, FAMILY)
+    assert view(client, other, 3).status_code == 403
+    assert do(client, other, 3, "send", text="x").status_code == 403
+    assert view(client, owner, 3).status_code == 200
+
+
+def test_engine_off_and_missing_session(client):
+    owner = login(client, OWNER)
+    r = view(client, owner, 1)  # conftest: 엔진 없음
+    assert r.status_code == 200 and r.json()["off"] is True and r.json()["refresh"] == 3
+    assert do(client, owner, 1, "send", text="안녕").json()["detail"] == "세션 엔진이 꺼져 있어요"
+    client.app.state.cc = FakeEngine()
+    assert view(client, owner, 999).status_code == 404
+
+
+def test_same_history_keys_and_texts_as_sdui_screen(client):
+    """장면마다 SDUI 화면(지금 앱)의 대화 줄 key와 보이는 글이 데이터에 모두 있다 — 옮기며 잃은 것이 없다."""
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    for sid in SIDS:
+        sdui = _screen(client, owner, "admin.cc/session", {"s": str(sid)}).json()
+        data = view(client, owner, sid).json()
+        keys = [n["key"] for n in sdui["body"] if isinstance(n, dict) and str(n.get("key", "")).startswith(HISTORY)]
+        assert [i["key"] for i in data["items"]] == keys, sid
+        dump = shown(data)
+        # 앱이 제 글로 그리는 것(버튼·카드 머리·안내 — 같은 글을 앱 코드에 둔다)과 SDUI 전용 칸은 맞대지 않는다
+        app_owned = {"보관한 세션이에요. 대화는 그대로 남아 있어요.", "이 도구를 써도 될까요?", "첫 파일 쓰기예요. 어디서 작업할까요?",
+                     "골라 주세요"}
+        for t in _texts({"body": sdui["body"], "dock": sdui.get("dock"), "queue": sdui.get("queue")}):
+            if t in app_owned or t.endswith("작업을 허용할까요?") or t.startswith(("항상:", "worktree: 따로", "답을 기다리는 질문")):
+                continue
+            # 파일 줄의 클립 표시·작업 목록의 ✓▸○는 앱이 그린다(상태는 데이터의 status)
+            assert re.sub(r"^(📎|✓|▸|○) ", "", t) in dump, (sid, t)
+        assert data["title"] == sdui["title"] and data["subtitle"] == sdui.get("subtitle"), sid
+        assert data["pin"] == sdui.get("pin") and data["refresh"] == sdui.get("refresh"), sid
+        assert set(data["topics"]) == set(sdui["topics"]), sid
+
+
+def test_waiting_cancel_returns_text_and_removes_from_engine(client):
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    fake.waiting[3] = {"items": [{"id": 1, "text": "첫째"}, {"id": 2, "text": "둘째", "files": ["a.png"]}], "now": True}
+    w = view(client, owner, 3).json()["waiting"]
+    assert w == {"items": [{"id": 1, "text": "첫째", "files": []}, {"id": 2, "text": "둘째", "files": ["a.png"]}], "now": True}
+    assert do(client, owner, 3, "cancel_waiting", id=2).json() == {"text": "둘째"}
+    assert [i["id"] for i in view(client, owner, 3).json()["waiting"]["items"]] == [1]
+    assert do(client, owner, 3, "cancel_waiting", id=2).json()["detail"] == "이미 보냈거나 없는 메시지예요"
+
+
+def test_ops_call_the_same_sdui_actions(client):
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    assert do(client, owner, 3, "send", text="안녕", files=[{"file_id": "st_1", "name": "a.png"}]).json() == {}
+    assert ("send", 3, "안녕", ["st_1"]) in fake.calls
+    assert do(client, owner, 3, "send", text="").json()["detail"] == "메시지를 적어 주세요"
+    assert do(client, owner, 3, "stop").json() == {"toast": "중지했어요"}
+    assert do(client, owner, 2, "options", model="opus").json() == {"toast": "다음 턴부터 바뀌어요"}
+    assert ("set_options", 2, {"model": "opus"}) in fake.calls
+    r = do(client, owner, 2, "archive").json()  # worktree 없는 세션: 보관하고 목록으로 + [되돌리기]
+    assert r["back"] is True and r["undo"] == {"label": "되돌리기", "do": {"op": "reopen", "args": {"s": 2}}}
+    up = do(client, owner, 3, "upload", file={"name": "a.txt", "mime": "text/plain", "data": "aGk="}).json()
+    assert up["file"]["file_id"] and up["file"]["name"] == "a.txt"
+    assert do(client, owner, 2, "answer", ask=fx.ASK["id"], free=1, text="직접 쓴 답").status_code == 200
+    assert ("answer", fx.ASK["id"], "직접 쓴 답") in fake.calls
+    assert do(client, owner, 3, "rm_rf").json()["detail"] == "없는 동작입니다"
+
+
+def test_composer_tools_and_menus(client):
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    data = view(client, owner, 3).json()
+    model = next(t for t in data["composer"]["tools"] if t["type"] == "model")
+    assert model["label"].startswith("Opus 5.5") and model["model"] == "opus" and model["effort"] == "medium"
+    assert {c["id"] for c in model["choices"]} == {"", "opus", "sonnet", "haiku"} and model["efforts"]["medium"] == "중간"
+    assert data["composer"]["stop"] is True and data["composer"]["placeholder"] == "메시지를 대기열에 추가…"
+    assert data["composer"]["attach"] == {"max": 20, "chunk": 8 * 1024 * 1024}
+    assert [m["title"] for m in data["menu"]] == ["제목 바꾸기", "대화 링크 복사", "보관하기"]
+    assert data["menu"][1]["do"] == {"copy": "moonlet://griffin/3", "message": "대화 링크를 복사했어요"}
+    assert data["menu"][2]["do"]["route"] == "admin.cc/close"  # worktree가 있으면 남길지 지울지 묻는 화면(SDUI 그대로)
+    closed = view(client, owner, 1).json()
+    assert closed["closed"] and closed["composer"]["disabled"] and closed["composer"]["tools"] is None
+    assert closed["menu"][2] == {"icon": "unarchive", "title": "다시 시작", "note": "보관함에서 꺼내 이 대화를 이어 가요",
+                                 "do": {"op": "reopen", "args": {}}}
+
+
+def test_doc_follows_the_same_rules_as_sdui_blocks():
+    """블록 데이터의 종류·위 간격은 SDUI rich 블록과 같다(같은 파서 규칙)."""
+    md = ("# 제목\n첫 문단 **굵게** `코드`\n\n- 하나\n- 둘\n  이어짐\n 덜 들여씀\n1. 첫째\n\n> 인용\n\n```bash\n$ ls\nout\n```\n\n"
+          "| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n끝 https://example.com/x.")
+    data, nodes = doc(md), blocks(md, rich=True)
+    assert [b["t"] for b in data] == ["h", "p", "li", "li", "sub", "li", "quote", "code", "table", "rule", "p"]
+    gaps = []
+    for n in nodes:
+        pad = n.get("padding") or ["none"]
+        gaps.append(pad[0])
+    assert [b["gap"] for b in data] == gaps
+    assert data[7]["copy"] == "ls" and data[8]["head"][0] == [{"text": "a"}]
+    assert data[1]["runs"] == [{"text": "첫 문단 "}, {"text": "굵게", "bold": True}, {"text": " "}, {"text": "코드", "code": True}]
+    assert data[-1]["runs"][-2] == {"text": "https://example.com/x", "url": "https://example.com/x"}
+
+
+def test_ticket_numbers_link_in_answer_runs(client):
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    sdui = _screen(client, owner, "admin.cc/session", {"s": str(fx.TF_CARD_SESSION["id"])}).json()
+    sdui_urls = sorted({r["url"] for n in walk(sdui) for r in n.get("runs") or [] if str(r.get("url", "")).startswith("moonlet://tf/")})
+    data = view(client, owner, fx.TF_CARD_SESSION["id"]).json()
+    urls = sorted({r["url"] for i in data["items"] if i["type"] == "answer" for b in i["doc"] for r in b.get("runs") or []
+                   if str(r.get("url", "")).startswith("moonlet://tf/")})
+    assert urls == sdui_urls
