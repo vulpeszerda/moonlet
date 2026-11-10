@@ -1,7 +1,7 @@
 """Claude Code 세션(집주인 전용, admin.cc — 설계 AR-30). 전부 SDUI.
 
 그리핀은 3단계다(DV-432, 사람 지시 "레포 리스트 → 그 안에서 세션 리스트"):
-  admin.cc            1단계 레포 목록 — 머리에 Claude 사용량 한 줄, 레포마다 열린 세션 수·실행 중·질문 대기·마지막 활동
+  admin.cc            1단계 레포 목록 — 답을 기다리는 세션 · 레포마다 열린 세션 수·실행 중·질문 대기·마지막 활동
   admin.cc/repo       2단계 한 레포의 세션 목록(r=레포) — 떠 있는 [+ 새 세션]·왼쪽 아래 거르기(DV-570), 항목마다 상태·모델·컨텍스트·worktree, 상단 바에 [예약 작업]·[보관함](LEADER-599)
   admin.cc/session    3단계 대화 — 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 고정 입력창
   admin.cc/repos      레포 등록·지우기(검사는 엔진이 한다: 홈 아래 · ~/srv 밖, git이 아니어도 됨 — LEADER-559)
@@ -12,7 +12,7 @@
   admin.cc/options    model·effort(렌더러 11 이하 — 12는 입력창 모델 칩의 바텀시트). OpenRouter 세션은 모델·시스템 프롬프트
   admin.cc/models     OpenRouter 모델 고르기(b, s=세션 또는 새 세션, m=지금 고른 것, q=찾기) — 기본 · 최근 쓴 5개 · 찾은 것
 backend(AR-34 — 한 턴을 누가 도나)는 엔진 `GET /v1/backends`의 표에 있는 것만 보인다. 레포를 고르는 backend(claude 등)는
-레포 안에서, 모델을 고르는 backend(openrouter)는 레포 목록 맨 위 한 줄(admin.cc/repo?b=…)에서 연다. tf 연결은 에이전트 세션 모두(DV-618).
+레포 안에서, 모델을 고르는 backend(openrouter)는 레포 목록 상단 바의 아이콘(admin.cc/repo?b=…, LEADER-651)에서 연다. tf 연결은 에이전트 세션 모두(DV-618).
 보관(닫기) = 턴 멈춤 + 상태 closed. 대화 기록은 엔진에 그대로 남고, [다시 시작]하면 같은 Claude Code 세션을 --resume한다.
 대화 링크는 `moonlet://admin.cc/session?s=<id>` — 앱이 그 화면을 연다(글 안 링크·다른 앱에서 연 링크 모두).
 
@@ -31,11 +31,10 @@ import re
 import time
 from datetime import datetime
 
-from ... import claude_quota
 from ... import tf as tfcore
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic, shown_events
 from ..compat import (
-    CHAT_RENDERER, COMPOSER_RENDERER, DELTA_RENDERER, DOCK_RENDERER, LINK_RENDERER, MARK_RENDERER, RICH_RENDERER, SHEET_RENDERER,
+    CHAT_RENDERER, COMPOSER_RENDERER, DELTA_RENDERER, DOCK_RENDERER, LINK_RENDERER, MARK_RENDERER, PULSE_RENDERER, RICH_RENDERER, SHEET_RENDERER,
     SPINNER_RENDERER, STACK_RENDERER,
 )
 from ..markdown import blocks, code_copy_text, inline, inline_links
@@ -260,19 +259,6 @@ def chat_usage(s: dict) -> str:
 
 # ── 1단계: 레포 목록 ──
 
-def quota_line(quota: dict | None) -> dict | None:
-    """목록 머리의 Claude 사용량 한 줄(설계 12절 — Ikran·tf 모듈과 같은 한도를 나눠 쓴다). 계산은 claude_quota.
-    이 화면은 세션 이벤트마다 다시 그려져서, tf board를 읽지 않고 60초 기억되는 계정 조회 값만 쓴다. 없으면 그리지 않는다."""
-    if not quota:
-        return None
-    worst = min(quota["lines"], key=lambda l: l["remaining"] if l["remaining"] is not None else 101)
-    return row(
-        status("사용량", worst["tone"], style="dot_text"),
-        text(" · ".join(l["label"] for l in quota["lines"]), style="label_small", color="text_muted", weight=1),
-        spacing="sm", align="center",
-    )
-
-
 def repo_row(r: dict, open_: list[dict], closed: int) -> dict:
     """레포 한 줄: 이름 · 열린 세션 수 · 마지막 활동, 오른쪽에 실행 중·질문 대기 표시."""
     last = max((s.get("updated_at") or 0 for s in open_), default=0)
@@ -291,43 +277,12 @@ def repo_row(r: dict, open_: list[dict], closed: int) -> dict:
     )
 
 
-def chat_row(b: dict, open_: list[dict]) -> dict:
-    """레포 없는 backend(openrouter) 한 줄 — 레포처럼 열린 세션 수 · 마지막 활동(AR-33 4.8)."""
-    mine = [s for s in open_ if backend_of(s) == b["name"]]
-    last = max((s.get("updated_at") or 0 for s in mine), default=0)
-    running = sum(1 for s in mine if s["status"] in ("running", "queued"))
-    detail = [f"열린 대화 {len(mine)}개" if mine else "열린 대화 없음", elapsed_label(last or None)]
-    return list_item(
-        b["label"], supporting=" · ".join(d for d in detail if d),
-        leading=icon("chat", color="accent" if mine else "text_muted"),
-        trailing=row(running and status(f"실행 {running}", "live", style="dot_text"),
-                     icon("chevron_right", color="text_muted"), spacing="sm", align="center"),
-        action=navigate("admin.cc/repo", b=b["name"]), size="large",
-    )
-
-
 def _schedules(ctx: UiContext, rid: int | None = None) -> list[dict] | None:
     """예약 목록(DV-544). 예약 API를 모르는 옛 엔진이면 None — 들어가는 줄을 그리지 않는다."""
     try:
         return _engine(ctx).schedules(rid)
     except EngineError:
         return None
-
-
-def schedules_row(items: list[dict] | None, rid: int | None = None) -> dict | None:
-    """목록 화면의 '예약 작업' 한 줄(DV-544): 개수 · 가장 가까운 다음 실행 → admin.cc/schedules."""
-    if items is None:
-        return None
-    on = [s for s in items if not s.get("paused") and s.get("next_at")]
-    soon = min(on, key=lambda s: s["next_at"], default=None)
-    if soon:
-        d = datetime.fromtimestamp(soon["next_at"])
-        detail = f"{len(items)}개 · 다음 {d.month}/{d.day} {d:%H:%M} {soon['name']}"
-    else:
-        detail = f"{len(items)}개 · 모두 일시정지" if items else "정해진 때마다 새 세션을 열어 프롬프트를 돌려요"
-    return list_item("예약 작업", supporting=detail, leading=icon("schedule", color="accent" if on else "text_muted"),
-                     trailing=icon("chevron_right", color="text_muted"),
-                     action=navigate("admin.cc/schedules", **({"r": rid} if rid else {})))
 
 
 INBOX_TTL = 30.0  # 레포 목록은 세션 이벤트마다 다시 그려진다 — tf board는 30초에 한 번만(tf 갱신은 주제 tf로 온다)
@@ -382,22 +337,25 @@ def repos_home(ctx: UiContext) -> dict:
     # 최근에 일한 레포가 위 — 열린 세션의 마지막 활동, 없으면 등록 순서대로 아래
     items = sorted(items, key=lambda r: -max((s.get("updated_at") or 0 for s in by_repo[r["id"]]), default=0))
     waiting = inbox_rows(ctx, open_)
+    # 집주인 지시(LEADER-651·652): 사용량 줄·'OpenRouter 채팅'·'예약 작업' 줄·'레포' 머리를 뺐다 — 첫 화면은 기다리는 답과 레포만.
+    # OpenRouter 채팅(레포 없는 대화)과 예약 작업은 상단 바 [+] 옆 아이콘으로 들어간다. 사용량은 'Claude' 메뉴에 그대로 있다.
     return screen(
         MENU_TITLE,
-        quota_line(claude_quota.quota_lines([], usage=claude_quota.oauth_usage())),
         waiting and section(f"답을 기다려요 · {len(waiting)}"),
         waiting and list_group(*waiting[:INBOX_ROWS], key="waiting"),
         # 렌더러 20 앱은 route가 있는 open_menu를 그리핀 스택에 쌓는다 — 뒤로 가면 이 목록으로(LEADER-594). 19 이하는 tf 탭으로.
         len(waiting) > INBOX_ROWS and button(f"tf에서 모두 보기({len(waiting)})",
                                              open_menu("tf", "tf") if ctx.client_version >= STACK_RENDERER else open_menu("tf"), variant="text"),
-        (chats or scheduled is not None) and list_group(*[chat_row(b, open_) for b in chats], schedules_row(scheduled), key="chats"),
-        section("레포"),
         items and list_group(*[keyed(repo_row(r, by_repo[r["id"]], closed_by[r["id"]]), f"r:{r['id']}") for r in items], key="repos"),
         not items and empty_state("folder", "세션을 열 레포를 먼저 등록해 주세요",
                                   button=button("레포 추가", navigate("admin.cc/repos"), icon="add")),
         text("레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 작업 브랜치·worktree는 입력창 브랜치 칩에서 정해요.",
              style="body_small", color="text_muted"),
-        actions=[icon_button("add", navigate("admin.cc/repos"), description="레포 추가·관리")],
+        actions=[a for a in (
+            *[icon_button("chat", navigate("admin.cc/repo", b=b["name"]), description=b["label"]) for b in chats],
+            scheduled is not None and icon_button("schedule", navigate("admin.cc/schedules"), description="예약 작업"),
+            icon_button("add", navigate("admin.cc/repos"), description="레포 추가·관리"),
+        ) if a],
         topics=[TOPIC],
     )
 
@@ -466,11 +424,17 @@ LIST_MARKS = {
 }
 MARK_SIZE = 12
 SPINNER_MARK = 10
+# 렌더러 24(집주인 지시 LEADER-645): 진행 중은 회전 휠 대신 깜빡이는 초록 점. 새 답(파랑 점)과 색으로, 가만히 있는 점과 깜빡임으로 가른다.
+# 초록(status_live)은 그리핀 첫 화면 레포 줄의 '● 실행 N'과 같은 '돌고 있음' 색이다.
+RUNNING_MARK = ("dot", "status_live")
 
 
-def state_mark(s: dict) -> dict | None:
+def state_mark(s: dict, version: int = PULSE_RENDERER) -> dict | None:
     state = list_state(s)
     label = LIST_STATES[state][2]
+    if state == "running" and version >= PULSE_RENDERER:
+        name, color = RUNNING_MARK
+        return icon(name, size=MARK_SIZE, color=color, pulse=True, description=label)
     if state == "running":
         return progress(variant="circular", size=SPINNER_MARK, color="accent", description=label)
     if state in LIST_MARKS:
@@ -498,7 +462,7 @@ def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
     return list_item(
         s.get("title") or f"세션 {s['id']}",
         supporting=" · ".join(d for d in detail if d),
-        leading=state_mark(s) if marks else state_icon(s, version),
+        leading=state_mark(s, version) if marks else state_icon(s, version),
         leading_style="mark" if marks else None,
         trailing=icon_button("more_vert", menu_command(s, version), description="세션 메뉴"),
         action=navigate("admin.cc/session", s=s["id"]),

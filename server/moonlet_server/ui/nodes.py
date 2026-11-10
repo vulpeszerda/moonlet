@@ -203,7 +203,8 @@ def text(
 
 
 def icon(name: str, size: float | None = None, color: str | None = None, **mod: Any) -> Node:
-    """아이콘은 경로 데이터째로 내려가므로 앱 배포 없이 icons.py에 추가만 하면 된다."""
+    """아이콘은 경로 데이터째로 내려가므로 앱 배포 없이 icons.py에 추가만 하면 된다.
+    pulse=True(렌더러 24): 알파가 1.2초마다 진하게 → 옅게 → 진하게 깜빡인다(그리핀 '진행 중' 점, LEADER-645)."""
     return _node("icon", name=name, path=icon_path(name), size=size, color=color, **mod)
 
 

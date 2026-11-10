@@ -141,6 +141,9 @@ class ShellSnapshotTest {
             Shot("cc-session", owner, "admin.cc", screen(dir, "admin-cc-session")),
             // 지난 대화를 위로 올려 읽는 중: 입력창은 면·선 없이 떠 있다(LEADER-597)
             Shot("cc-session-up", owner, "admin.cc", screen(dir, "admin-cc-session"), scrollUp = true),
+            // 첫 노드가 전폭 목록인 레포 세션 목록: 첫 줄이 상단 바 바로 아래(LEADER-640). 보관함은 안내 글이 먼저라 그대로.
+            Shot("cc-repo", owner, "admin.cc", screen(dir, "admin-cc-repo"), sub = true),
+            Shot("cc-archive", owner, "admin.cc", screen(dir, "admin-cc-archive"), sub = true),
             // 스크롤로 상단 바·탭 바가 숨는 정도 0·0.5·1(#224·#266): 본문 위 여백이 바와 함께 줄어드는지
             Shot("tf-hidden-0", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 0f),
             Shot("tf-hidden-50", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 0.5f),

@@ -138,6 +138,22 @@ class EdgeToEdgeTest {
     }
 
     @Test
+    fun listGroupFirstStartsRightBelowTopBar() {
+        // 첫 노드가 전폭 목록이면 화면 위 여백 16을 빼고 첫 줄의 빈 위 여백 12를 상단 바 아래쪽 빈 자리에 겹친다(LEADER-640):
+        // 24 + 64 - 12 = 76. 첫 노드가 글이면 그대로 24 + 64 + 16 = 104.
+        for ((first, expected) in listOf("""{"type":"card","variant":"list","padding":"none","children":[$ROW,$ROW]}""" to 76.dp,
+                                         """{"type":"text","text":"안내"}""" to 104.dp)) {
+            val list = LazyListState()
+            render(ThemeMode.LIGHT) {
+                val s = Json { ignoreUnknownKeys = true }.decodeFromString<UiScreen>("""{"route":"admin.cc/repo","title":"moonlet","body":[$first]}""")
+                val scope = remember { RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = {}, onEdit = { _, _ -> }) }
+                ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onBack = null)
+            }
+            assertEquals(expected, with(Density(1f)) { list.layoutInfo.beforeContentPadding.toDp() }, "첫 노드 $first")
+        }
+    }
+
+    @Test
     fun scrolledContentShowsBehindStatusBarTopBarAndNavigationBar() {
         // 집주인 지적(LEADER-524): 바탕색만 끝까지 칠해지고 내용은 시스템 바 뒤로 안 들어갔다. 색만 보는 시험은 이것을 못 잡아서,
         // 여기서는 실제 내용(빨간 줄)을 스크롤해 두고 상태 표시줄·상단 바·내비게이션 바 자리에 그 빨강이 보이는지 본다.
@@ -417,6 +433,7 @@ class EdgeToEdgeTest {
         val STATUS = 24.dp
         val NAV = 24.dp
         val RED = Color(0xFFFF0000)
+        const val ROW = """{"type":"list_item","headline":"세션","supporting":"방금"}"""
         val MAC_TITLE = 28.dp
         const val DENSITY = 2
         const val WIDE_W = 900

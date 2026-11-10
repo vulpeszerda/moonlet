@@ -119,7 +119,9 @@ def test_screens_with_engine_data(client):
     fake = client.app.state.cc = FakeEngine()
     # DV-432: 1단계 레포 목록 → 2단계 레포의 세션 목록
     page = _screen(client, owner, "admin.cc").json()
-    # 맨 위는 받은편지함(질문 대기 세션, AR-32)과 OpenRouter 채팅 줄(DV-443) — 레포 줄만 본다
+    # 집주인 지시 LEADER-651·652: 본문은 받은편지함(질문 대기 세션, AR-32)과 레포 목록뿐 — '레포' 머리·OpenRouter·예약 작업·사용량 줄이 없다
+    assert [n.get("title") for n in page["body"] if n["type"] == "section"] == ["답을 기다려요 · 2"]
+    assert not any(n.get("headline") in ("OpenRouter 채팅", "예약 작업") for n in walk({"body": page["body"]}))
     repos = [n for n in walk(page) if n.get("type") == "list_item" and "r" in (n.get("action") or {}).get("params", {})]
     assert [r["headline"] for r in repos] == ["moonlet", "image-gen"] and page["topics"] == [TOPIC] and "fab" not in page
     assert repos[0]["action"] == {"type": "navigate", "route": "admin.cc/repo", "params": {"r": "1"}}
@@ -147,10 +149,16 @@ def test_screens_with_engine_data(client):
     # LEADER-581: 상태는 왼쪽 아이콘 4종뿐 — 모델·컨텍스트·질문 대기 같은 상태 글은 목록에 없다
     assert rows[0]["supporting"].startswith("worktree · ") and "opus" not in rows[0]["supporting"]
     assert "컨텍스트" not in str(r1) and "모델" not in rows[1]["supporting"]
-    # LEADER-629: 렌더러 22는 좁은 표시 칸의 작은 표시 — 진행 중 = 10dp 스피너, 새 답 = 10dp 꽉 찬 점(12 틀의 dot), 끝남 = 표시 없음
+    # LEADER-629: 렌더러 22는 좁은 표시 칸의 작은 표시 — 새 답 = 10dp 꽉 찬 파랑 점(12 틀의 dot), 끝남 = 표시 없음.
+    # LEADER-645: 렌더러 24는 진행 중이 같은 크기의 깜빡이는 초록 점(status_live), 23 이하는 지금의 10dp 스피너
     assert all(n["leading_style"] == "mark" for n in rows)
-    assert rows[0]["leading"] == {"type": "progress", "variant": "circular", "size": 10, "color": "accent", "description": "진행 중"}
+    run = rows[0]["leading"]
+    assert (run["type"], run["name"], run["size"], run["color"], run["pulse"], run["description"]) == (
+        "icon", "dot", 12, "status_live", True, "진행 중")
+    v23 = _screen(client, owner, "admin.cc/repo", {"r": "1"}, "23").json()["body"][0]["children"]
+    assert v23[0]["leading"] == {"type": "progress", "variant": "circular", "size": 10, "color": "accent", "description": "진행 중"}
     dot = rows[1]["leading"]
+    assert "pulse" not in dot  # 새 답 점은 가만히 있다
     assert (dot["type"], dot["name"], dot["size"], dot["color"], dot["description"]) == ("icon", "dot", 12, "accent", "끝남 · 안 읽음")
     from moonlet_server.ui.screens.cc import state_mark
     assert state_mark({"status": "idle"}) is None
@@ -341,17 +349,14 @@ def test_p2_permission_choice_options_and_quota(client, monkeypatch):
     s1 = _screen11(client, owner, "admin.cc/session", {"s": "1"}).json()  # 끝난 세션에는 바꾸기 줄이 없다
     assert not any(n.get("label") == "바꾸기" for n in walk(s1))
 
-    # 사용량 한 줄: 계정 조회 값이 있으면 목록 머리에, 없으면(conftest 기본) 그리지 않는다
-    assert "사용량" not in str(_screen(client, owner, "admin.cc").json())
+    # 사용량 줄은 그리핀 첫 화면에서 뺐다(집주인 지시 LEADER-652) — 계정 조회 값이 있어도 그리지 않는다('Claude' 메뉴에 있다)
     now = time.time()
     monkeypatch.setattr(claude_quota, "oauth_usage", lambda: {
         "five_hour": {"utilization": 0.3, "resets_at": now + 3600, "at": now},
         "seven_day": {"utilization": 0.85, "resets_at": now + 86400 * 3, "at": now},
     })
     page = _screen(client, owner, "admin.cc").json()
-    head = page["body"][0]
-    assert head["type"] == "row" and head["children"][0]["label"] == "사용량" and head["children"][0]["tone"] == "blocked"
-    assert "5시간 세션 70% 남음" in head["children"][1]["text"] and "이번 주 15% 남음" in head["children"][1]["text"]
+    assert "사용량" not in str(page) and "남음" not in str(page)
 
 
 def test_conversation_marks_speakers_links_and_code():
@@ -730,11 +735,11 @@ def test_openrouter_chat_screens(client):
 
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
-    # 1단계: 레포 목록 맨 위 한 줄 → 대화 목록(그 backend 세션만)
+    # 1단계: 그리핀 첫 화면 상단 바의 대화 아이콘 → 대화 목록(그 backend 세션만). 본문 줄은 뺐다(집주인 지시 LEADER-651)
     home = _screen(client, owner, "admin.cc").json()
-    chat_row = next(n for n in walk(home) if n.get("type") == "list_item" and n["headline"] == "OpenRouter 채팅")
-    assert chat_row["action"] == {"type": "navigate", "route": "admin.cc/repo", "params": {"b": "openrouter"}}
-    assert chat_row["supporting"].startswith("열린 대화 1개")
+    assert "OpenRouter 채팅" not in str(home["body"])
+    entry = next(a for a in home["actions"] if a.get("description") == "OpenRouter 채팅")
+    assert entry["action"] == {"type": "navigate", "route": "admin.cc/repo", "params": {"b": "openrouter"}}
     chats = _screen(client, owner, "admin.cc/repo", {"b": "openrouter"}).json()
     rows = [n for n in walk(chats) if n.get("type") == "list_item" and (n.get("action") or {}).get("route") == "admin.cc/session"]
     assert [r["headline"] for r in rows] == ["제주 2박 3일 일정 짜 줘"]
@@ -1244,9 +1249,10 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             assert watcher.last and watcher.last > 0
             c.portal.call(watcher.close)
 
-            home = _screen(c, owner, "admin.cc").json()  # 1단계: 레포 하나, 열린 세션 둘 + 엔진 backend 표의 OpenRouter 줄(DV-443)
-            assert [(n["headline"], n["supporting"][:8]) for n in walk(home) if n.get("type") == "list_item"] == [
-                ("OpenRouter 채팅", "열린 대화 없음"), ("예약 작업", "정해진 때마다 "), ("demo", "열린 세션 2개")]  # 예약 없음(DV-544)
+            home = _screen(c, owner, "admin.cc").json()  # 1단계: 레포 하나, 열린 세션 둘
+            assert [(n["headline"], n["supporting"][:8]) for n in walk(home) if n.get("type") == "list_item"] == [("demo", "열린 세션 2개")]
+            # OpenRouter 채팅(엔진 backend 표, DV-443)·예약 작업(DV-544)은 상단 바 [+] 옆 아이콘(집주인 지시 LEADER-651)
+            assert [n["description"] for n in home["actions"]] == ["OpenRouter 채팅", "예약 작업", "레포 추가·관리"]
             listing = _screen11(c, owner, "admin.cc/repo", {"r": "1"}).json()
             assert [n["headline"] for n in walk(listing) if n.get("type") == "list_item"] == ["견적서.txt", "#tool 읽어 줘"]
             # 진짜 엔진(예약 API 있음, 예약·보관 없음)에서도 상단 바 [예약 작업]·[보관함](LEADER-599)
@@ -1350,8 +1356,8 @@ def test_schedule_screens_with_real_engine(cfg, tmp_path):
             repo = git_repo(tmp_path / "work/demo")
             assert action(c, owner, "admin.cc/repos", "add", form={"path": str(repo), "name": "demo"}).status_code == 200
             home = _screen(c, owner, "admin.cc").json()
-            entry = next(n for n in walk(home) if n.get("type") == "list_item" and n["headline"] == "예약 작업")
-            assert entry["action"]["route"] == "admin.cc/schedules" and entry["supporting"].startswith("정해진 때마다")
+            entry = next(a for a in home["actions"] if a.get("description") == "예약 작업")  # 상단 바 시계(LEADER-651)
+            assert entry["action"] == {"type": "navigate", "route": "admin.cc/schedules", "params": {}}
             empty = _screen(c, owner, "admin.cc/schedules").json()
             assert "예약 작업이 없어요" in _texts(empty)
             # 새 세션 [+] → 쓴 글을 들고 예약 만들기로
