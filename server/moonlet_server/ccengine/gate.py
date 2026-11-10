@@ -11,7 +11,7 @@ import shlex
 
 WRITE_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
 _READ_CMDS = frozenset({
-    "ls", "cat", "pwd", "echo", "grep", "rg", "find", "head", "tail", "wc", "which", "file", "stat", "tree",
+    "cd", "ls", "cat", "pwd", "echo", "grep", "rg", "find", "head", "tail", "wc", "which", "file", "stat", "tree",
     "date", "whoami", "ps", "df", "du", "true", "test", "sort", "uniq", "diff", "less", "more",
 })
 _GIT_READ = frozenset({"status", "log", "diff", "show", "branch", "blame", "describe", "ls-files", "rev-parse", "remote", "config"})
@@ -36,7 +36,7 @@ def bash_writes(command: str) -> bool:
         try:
             lex = shlex.shlex(line, posix=True, punctuation_chars=";()<>&|")
             lex.whitespace_split = True
-            tokens = list(lex)
+            tokens = _drop_null_redirects(list(lex))
         except ValueError:
             return True
         if any(">" in t for t in tokens):
@@ -62,7 +62,22 @@ def bash_writes(command: str) -> bool:
     return False
 
 
-_TF_SHELL = re.compile(r"\btaskforce\b.*\bhuman\b.*\b(send|apply|answer)\b", re.S)
+def _drop_null_redirects(tokens: list[str]) -> list[str]:
+    """파일에 안 쓰는 리다이렉트(`2>/dev/null`·`2>&1`·`&>/dev/null`)를 뺀다 — 남은 `>`는 쓰기(LEADER-663)."""
+    out, i = [], 0
+    while i < len(tokens):
+        t, nxt = tokens[i], tokens[i + 1] if i + 1 < len(tokens) else ""
+        if ">" in t and set(t) <= set("<>&|") and (nxt == "/dev/null" or (t.endswith("&") and nxt.isdigit())):
+            if out and out[-1].isdigit():
+                out.pop()
+            i += 2
+            continue
+        out.append(t)
+        i += 1
+    return out
+
+
+_TF_SHELL =re.compile(r"\btaskforce\b.*\bhuman\b.*\b(send|apply|answer)\b", re.S)
 TF_SHELL_REASON = ("tf에 지시하거나 답할 때는 셸로 taskforce를 부르지 말고 mcp__moonlet_tf__send 도구를 써라"
                    "(보고·결정이 이 대화로 돌아온다). 결정 답은 mcp__moonlet_tf__answer로 카드를 띄워 집주인이 고른다.")
 
@@ -163,7 +178,7 @@ def touches_protected(tool_input: dict, protected: list[str], tool_name: str = "
     - 글 내용 칸(`_TEXT_KEYS`)은 보지 않는다. 나머지 칸(file_path·path·command 등)만 본다.
     - 절대 경로·`~/`·`$HOME/` 꼴은 그 칸 어디에 있든 잡는다(`python -c "open('…')"`도).
     - 홈 기준 상대 경로는 셸 낱말이 그것이거나 그 아래일 때만 잡는다(`cat <상대>/x`). 빈칸 낀 글·grep 패턴은 빼고 본다."""
-    values = _path_strings(tool_input, "glob" in tool_name.lower())
+    values = [_drop_quoted_text(v) for v in _path_strings(tool_input, "glob" in tool_name.lower())]
     if not values:
         return None
     words = [w for v in values for w in _words(v)]
@@ -180,6 +195,30 @@ def touches_protected(tool_input: dict, protected: list[str], tool_name: str = "
         if rel and any(w == rel or w.startswith(rel + "/") for w in words):
             return p
     return None
+
+
+_QUOTED = r"""(?P<q>"(?:[^"\\]|\\.)*"|'[^']*')"""
+_TEXT_ARG = re.compile(r"(?<!\S)(?:--body|--title|--message|--notes|-m)(?:=|\s+)" + _QUOTED)
+_GH_TEXT_ARG = re.compile(r"(?<!\S)-[bt]\s+" + _QUOTED)
+_HEREDOC = re.compile(r"""^"\$\(cat <<-?(['"])(\w+)\1\n(.*)\n\2\n?\)"$""", re.S)
+
+
+def _quiet_heredoc(q: str) -> bool:
+    """`"$(cat <<'EOF' … EOF)"` — 펼치지 않는 heredoc 하나만 있어 안에서 명령이 돌지 않나(끝 줄이 본문에 또 나오면 아님)."""
+    m = _HEREDOC.match(q)
+    return bool(m) and m.group(2) not in m.group(3).split("\n")
+
+
+def _drop_quoted_text(value: str) -> str:
+    """셸 명령에서 글 옵션(`--body "…"`·`-m '…'`, gh면 `-b`·`-t`도)의 따옴표 값을 뺀다 — issue 본문에 적은 경로는 접근이 아니다(LEADER-663).
+    값 안에 `$(`·`` ` ``가 있으면(명령이 돈다) 그대로 둔다. 예외: `_quiet_heredoc`."""
+    def drop(m: re.Match) -> str:
+        q = m.group("q")
+        if q[0] == '"' and ("$(" in q or "`" in q) and not _quiet_heredoc(q):  # 작은따옴표 안은 펼치지 않는다
+            return m.group(0)
+        return m.group(0)[: m.start("q") - m.start()] + "''"
+    value = _TEXT_ARG.sub(drop, value)
+    return _GH_TEXT_ARG.sub(drop, value) if re.search(r"(?<![\w.-])gh\s", value) else value
 
 
 def _path_strings(v, glob: bool, key: str = "") -> list[str]:
