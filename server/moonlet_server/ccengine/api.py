@@ -364,6 +364,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         eng(request).send_now(sid)
         return {"ok": True}
 
+    @app.delete("/v1/sessions/{sid}/waiting/{wid}")
+    def cancel_waiting(request: Request, sid: int, wid: int):
+        """대기 메시지 [취소](LEADER-700): 그 하나를 보내지 않고 뺀다 → {item: {id, text, files}}(앱이 입력창에 되돌린다). 없으면 404."""
+        return {"item": eng(request).cancel_waiting(sid, wid)}
+
     # ── 파일 (P3) ──
     @app.post("/v1/sessions/{sid}/files")
     def upload(request: Request, sid: int, body: UploadIn):

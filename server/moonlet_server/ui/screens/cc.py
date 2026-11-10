@@ -1252,20 +1252,24 @@ def user_bubble(body: str | None, files: list[dict], dark: bool = False) -> dict
 
 
 def waiting_node(waiting: dict | None) -> dict | None:
-    """답하는 중에 보낸 대기 말풍선(LEADER-656, Claude 앱): 입력창 바로 위에 오른쪽 말풍선, 그 아래 [지금 보내기].
-    대화에는 아직 없다 — 지금 턴이 끝나면 엔진이 대화에 넣어 보낸다. 지우기 버튼은 두지 않는다(Claude 앱처럼 [지금 보내기]만, LEADER-680).
-    [지금 보내기]는 도는 Claude Code에 바로 넣을 수 있을 때(엔진 now)만."""
+    """답하는 중에 보낸 대기 말풍선(LEADER-656, Claude 앱): 입력창 바로 위에 오른쪽 말풍선, 그 아래 [취소]·[지금 보내기].
+    대화에는 아직 없다 — 지금 턴이 끝나면 엔진이 대화에 넣어 보낸다.
+    [취소]는 말풍선마다 그 하나를 거둬 입력창으로 되돌린다(LEADER-700 — LEADER-680의 "지우기 없음"을 바꿈).
+    [지금 보내기]는 기다리는 글을 모두 보내므로 맨 아래 말풍선 줄에 하나, 도는 Claude Code에 바로 넣을 수 있을 때(엔진 now)만."""
     items = (waiting or {}).get("items") or []
     if not items:
         return None
-    bubbles = [row(
-        column(w.get("text") and text(w["text"], style="body_large", color="text", max_lines=6),
-               *[text(f"📎 {f}", style="label_medium", color="text_muted", max_lines=1) for f in w.get("files") or []],
-               bg="surface_container_high", radius="lg", padding=["sm", "md"], spacing="xs"),
-        arrange="end", align="center", spacing="xs", width="fill", padding=["none", "none", "none", "xxl"],
-    ) for w in items]
-    now = waiting.get("now") and row(button("지금 보내기", call("send_now"), variant="text"), arrange="end", width="fill")
-    return column(*bubbles, now, spacing="xs")
+    out = []
+    for i, w in enumerate(items):
+        out.append(row(
+            column(w.get("text") and text(w["text"], style="body_large", color="text", max_lines=6),
+                   *[text(f"📎 {f}", style="label_medium", color="text_muted", max_lines=1) for f in w.get("files") or []],
+                   bg="surface_container_high", radius="lg", padding=["sm", "md"], spacing="xs"),
+            arrange="end", align="center", spacing="xs", width="fill", padding=["none", "none", "none", "xxl"],
+        ))
+        now = i == len(items) - 1 and waiting.get("now") and button("지금 보내기", call("send_now"), variant="text")
+        out.append(row(button("취소", call("cancel_waiting", id=w["id"]), variant="text"), now, arrange="end", width="fill"))
+    return column(*out, spacing="xs")
 
 
 LOW_CONTEXT = 20  # 이 %(남은 양) 이하면 턴 끝 줄을 눈에 띄게
@@ -2524,6 +2528,27 @@ def send_now(ctx: UiContext):
     _owner_only(ctx)
     _call(_engine(ctx).send_now, _sid(ctx))
     return None
+
+
+@ui_action("admin.cc/session", "cancel_waiting")
+def cancel_waiting(ctx: UiContext):
+    """대기 말풍선 [취소](LEADER-700): 그 글 하나를 엔진 대기열에서 빼고(턴이 끝나도 안 간다) 입력창으로 되돌린다.
+    입력창에 쓰던 글은 지우지 않고 그 뒤에 줄을 바꿔 붙인다. 고르던 첨부도 그대로 둔다(다시 그리면 폼이 처음 값으로 돌아가서)."""
+    _owner_only(ctx)
+    try:
+        wid = int(ctx.arg("id"))
+    except (TypeError, ValueError):
+        raise UiError("잘못된 요청입니다") from None
+    item = _call(_engine(ctx).cancel_waiting, _sid(ctx), wid)
+    draft = str(ctx.form.get("msg") or "").rstrip()
+    back = item.get("text") or ""
+    out = session_screen(ctx)
+    box = out.get("composer")
+    if box is not None:
+        box["value"] = f"{draft}\n{back}" if draft and back else draft or back
+        if box.get("attach") and ctx.form.get(FILES):
+            box["attach"]["value"] = ctx.form[FILES]
+    return out  # 그 글에 붙였던 파일은 되돌리지 않는다(엔진 세션 폴더로 이미 옮겨져 입력창 첨부가 아니다)
 
 
 @ui_action("admin.cc/session", "regen")

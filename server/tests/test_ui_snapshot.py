@@ -402,7 +402,22 @@ def render_snapshots(env, ui=UI):
         client.app.state.cc.off = name in ENGINE_OFF
         out.append((name, _post(client, user | DEVICE.get(name, {}), route, params, ui)))
     client.app.state.cc.off = False
+    # admin-cc-queued에서 둘째 대기 글 [취소](LEADER-700): 남은 둘은 그대로, 거둔 글은 쓰던 글 뒤에 줄을 바꿔 입력창으로
+    r = client.post("/api/ui/action", headers=owner | ui, json={"route": "admin.cc/session", "params": {"s": "5"},
+                                                              "action": "cancel_waiting", "args": {"id": 2}, "form": {"msg": "쓰던 글"}})
+    out.append(("admin-cc-queued-cancel", _Rendered(r)))
     return out
+
+
+class _Rendered:
+    """액션 결과의 render 화면을 화면 응답처럼(status_code·json) — 장면 목록에 섞는다."""
+
+    def __init__(self, r):
+        self.status_code, self.text = r.status_code, r.text
+        self._screen = next((e["screen"] for e in r.json().get("effects", []) if e["type"] == "render"), None) if r.status_code == 200 else None
+
+    def json(self):
+        return self._screen
 
 
 def fill_studio(client, owner, family, family_id) -> dict[str, str]:

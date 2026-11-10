@@ -1547,22 +1547,23 @@ def test_badges_count_waiting_griffin_questions(client):
 
 
 def test_waiting_bubble_above_composer(client):
-    """답하는 중에 보낸 글(LEADER-656): 렌더러 25는 입력창 위 queue에 대기 말풍선·[지금 보내기], 24는 dock에, 누르면 엔진으로.
-    지우기 [×]는 없다 — Claude 앱처럼 말풍선과 [지금 보내기]만(LEADER-680)."""
+    """답하는 중에 보낸 글(LEADER-656): 렌더러 25는 입력창 위 queue에 대기 말풍선·[취소]·[지금 보내기], 24는 dock에, 누르면 엔진으로.
+    [취소]는 말풍선마다(LEADER-700), [지금 보내기]는 모두 보내므로 맨 아래 하나."""
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
     fake.waiting[3] = {"items": [{"id": 7, "text": "이어서 이것도", "files": []}, {"id": 8, "text": "", "files": ["a.png"]}], "now": True}
     page = _screen(client, owner, "admin.cc/session", {"s": "3"}).json()
     q = page["queue"]
-    assert [n["text"] for n in walk([q]) if n.get("type") == "text"] == ["이어서 이것도", "📎 a.png"]
+    assert [n.get("text") or n.get("label") for n in walk([q]) if n.get("type") in ("text", "button")] == [
+        "이어서 이것도", "취소", "📎 a.png", "취소", "지금 보내기"]
+    assert [n["action"]["args"] for n in walk([q]) if n.get("label") == "취소"] == [{"id": 7}, {"id": 8}]
     assert not [n for n in walk([q]) if n.get("type") == "icon_button"]
-    assert [n["label"] for n in walk([q]) if n.get("type") == "button"] == ["지금 보내기"]
     assert "이어서 이것도" not in [n.get("text") for n in walk(page["body"])]  # 대화에는 아직 없다
     old = _screen(client, owner, "admin.cc/session", {"s": "3"}, "24").json()
     assert "queue" not in old and "이어서 이것도" in [n.get("text") for n in walk([old["dock"]])]
-    fake.waiting[3]["now"] = False  # 도는 claude에 못 넣으면 [지금 보내기] 없이 말풍선만
+    fake.waiting[3]["now"] = False  # 도는 claude에 못 넣으면 [지금 보내기] 없이 말풍선과 [취소]만
     later = _screen(client, owner, "admin.cc/session", {"s": "3"}).json()["queue"]
-    assert not [n for n in walk([later]) if n.get("type") == "button"]
+    assert [n["label"] for n in walk([later]) if n.get("type") == "button"] == ["취소", "취소"]
     assert action(client, owner, "admin.cc/session", "send_now", {"s": "3"}).status_code == 200
     assert ("send_now", 3) in fake.calls
     fake.waiting.clear()
@@ -1584,3 +1585,30 @@ def test_default_model_resolved_names(client):
     client.app.state.cc = FakeEngine()
     model = next(c for c in walk(_screen(client, owner, "admin.cc/options", {"s": "2"}).json()["body"]) if c.get("id") == "model")
     assert model["options"][0] == {"value": "", "label": "기본 · Opus 5.5 (1M)"}  # 옛 렌더러의 모델·effort 화면 칩도 같은 값
+
+
+def test_waiting_cancel_back_to_composer(client):
+    """대기 말풍선 [취소](LEADER-700): 그 글 하나만 엔진에서 빼고, 입력창으로 되돌린다.
+    쓰던 글은 지우지 않고 그 뒤에 줄을 바꿔 붙인다. 고르던 첨부는 그대로. 이미 간 글이면 거절."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    fake.waiting[3] = {"items": [{"id": 7, "text": "첫 대기 글", "files": []}, {"id": 8, "text": "둘째 대기 글", "files": []}], "now": True}
+
+    def composer_of(r):
+        assert r.status_code == 200, r.text
+        (eff,) = [e for e in r.json()["effects"] if e["type"] == "render"]
+        return eff["screen"]
+
+    out = composer_of(action(client, owner, "admin.cc/session", "cancel_waiting", {"s": "3"}, {"id": 8}))
+    assert ("cancel_waiting", 3, 8) in fake.calls
+    assert out["composer"]["value"] == "둘째 대기 글"  # 빈 입력창이면 그 글만
+    assert [n.get("text") for n in walk([out["queue"]]) if n.get("type") == "text"] == ["첫 대기 글"]  # 다른 글은 남는다
+    picked = [{"name": "a.png", "mime": "image/png", "file_id": "f1"}]
+    out = composer_of(action(client, owner, "admin.cc/session", "cancel_waiting", {"s": "3"}, {"id": 7},
+                             form={"msg": "쓰던 글\n", "files": picked}))
+    assert out["composer"]["value"] == "쓰던 글\n첫 대기 글"
+    assert out["composer"]["attach"]["value"] == picked
+    assert "queue" not in out  # 다 거두면 대기열이 없다
+    gone = action(client, owner, "admin.cc/session", "cancel_waiting", {"s": "3"}, {"id": 7})
+    assert gone.status_code == 400 and "이미 보냈" in gone.json()["detail"]
+    assert action(client, owner, "admin.cc/session", "cancel_waiting", {"s": "3"}, {"id": "x"}).status_code == 400

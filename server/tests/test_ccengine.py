@@ -630,14 +630,12 @@ def test_coalesce(eng, repo, tmp_path, monkeypatch):
 
 
 def test_waiting_send_now(eng, repo, tmp_path, monkeypatch):
-    """대기 말풍선(LEADER-656): [지금 보내기]는 새 claude를 띄우지 않고 도는 턴의 stdin으로 — 그 턴 안에서 답한다.
-    지우기는 없다(LEADER-680)."""
+    """대기 말풍선(LEADER-656): [지금 보내기]는 새 claude를 띄우지 않고 도는 턴의 stdin으로 — 그 턴 안에서 답한다."""
     sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#steer"})["session"]["id"]
     eng.wait(lambda: eng.session(sid)["live"] and "." in eng.session(sid)["live"]["text"], what="글자 조각")
     eng.post(f"/v1/sessions/{sid}/messages", {"text": "끼어들기"})
     items = eng.session(sid)["waiting"]["items"]
     assert [i["text"] for i in items] == ["끼어들기"]
-    assert eng.http.delete(f"/v1/sessions/{sid}/waiting/{items[0]['id']}").status_code in (404, 405)  # 지우기 API 없음
     assert eng.post(f"/v1/sessions/{sid}/waiting/now") == {"ok": True}
     assert eng.session(sid)["waiting"]["items"] == []
     eng.wait_idle(sid)
@@ -647,6 +645,36 @@ def test_waiting_send_now(eng, repo, tmp_path, monkeypatch):
     assert [e["data"]["text"] for e in ev if e["kind"] == "text"][-1] == "끼어든 말 받음: 끼어들기"
     assert len([e for e in ev if e["kind"] == "turn_end"]) == 1
     assert eng.http.post(f"/v1/sessions/{sid}/waiting/now").status_code == 404  # 기다리는 것이 없음
+
+
+def test_waiting_cancel(eng, repo, tmp_path, monkeypatch):
+    """대기 말풍선 [취소](LEADER-700): 그 글 하나만 대기열에서 빠지고 턴이 끝나도 가지 않는다. 글을 돌려준다(앱이 입력창에)."""
+    monkeypatch.setenv("MOONLET_FAKE_CC_SLOW", "1.5")
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#slow"})["session"]["id"]
+    eng.wait(lambda: eng.session(sid)["session"]["status"] == "running", what="running")
+    for t in ("하나", "둘", "셋"):
+        eng.post(f"/v1/sessions/{sid}/messages", {"text": t})
+    items = eng.session(sid)["waiting"]["items"]
+    assert [i["text"] for i in items] == ["하나", "둘", "셋"]
+    r = eng.http.delete(f"/v1/sessions/{sid}/waiting/{items[1]['id']}")
+    assert r.status_code == 200 and r.json()["item"] == {"id": items[1]["id"], "text": "둘", "files": []}
+    assert [i["text"] for i in eng.session(sid)["waiting"]["items"]] == ["하나", "셋"]
+    assert eng.http.delete(f"/v1/sessions/{sid}/waiting/{items[1]['id']}").status_code == 404  # 두 번은 없다
+    eng.wait_idle(sid)
+    assert [c["prompt"] for c in fake_calls(tmp_path)] == ["#slow", "하나\n\n셋"]
+    ev = eng.events(sid)
+    assert [e["data"]["text"] for e in ev if e["kind"] == "user"] == ["#slow", "하나", "셋"]
+    assert not [e for e in ev if e["kind"] == "notice" and e["data"].get("cancelled")]  # 거둔 글은 알림 줄도 없다(입력창으로 갔다)
+    # 다 거두면 다음 턴이 없다
+    sid2 = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#slow"})["session"]["id"]
+    eng.wait(lambda: eng.session(sid2)["session"]["status"] == "running", what="running")
+    eng.post(f"/v1/sessions/{sid2}/messages", {"text": "거둘 글"})
+    (only,) = eng.session(sid2)["waiting"]["items"]
+    assert eng.http.delete(f"/v1/sessions/{sid2}/waiting/{only['id']}").status_code == 200
+    assert eng.session(sid2)["waiting"] == {"items": [], "now": False}
+    eng.wait_idle(sid2)
+    assert [c["prompt"] for c in fake_calls(tmp_path)][-1] == "#slow"
+    assert "거둘 글" not in [e["data"].get("text") for e in eng.events(sid2) if e["kind"] == "user"]
 
 
 def test_waiting_survives_reconnect_but_not_engine_restart(cfg, tmp_path, monkeypatch):
