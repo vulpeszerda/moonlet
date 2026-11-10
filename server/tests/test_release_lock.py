@@ -178,3 +178,12 @@ def test_release_now_passes_mandatory_and_owner_notes(release_env):
 @pytest.mark.parametrize("script", ["release-now.sh", "release-lock.sh"])
 def test_new_release_scripts_parse(script):
     assert subprocess.run(["bash", "-n", str(SCRIPTS / script)], capture_output=True).returncode == 0
+
+
+def test_tests_never_read_the_real_lock_dir(tmp_path):
+    # 운영 배포가 잠금을 쥔 동안에도 시험이 '배포 중'을 읽지 않게, Settings 기본 잠금 폴더는 시험마다 임시 폴더다(#446, conftest.py).
+    from moonlet_server.config import Settings
+
+    lock_dir = Path(Settings(_env_file=None).release_lock_dir)
+    assert lock_dir == tmp_path / "locks"
+    assert not lock_dir.is_relative_to(Path.home() / "srv")

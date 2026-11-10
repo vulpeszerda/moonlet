@@ -31,6 +31,13 @@ def _no_real_release_repo(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_release_locks(monkeypatch, tmp_path):
+    # 기본 잠금 폴더(~/srv/moonlet/locks)는 운영 배포가 쓴다. 배포가 도는 동안 시험이 '배포 중'을 읽지 않게
+    # 모든 시험의 기본값을 임시 폴더로 둔다(#446). 잠금 시험은 이 폴더나 자기 폴더에 잠금을 직접 잡는다.
+    monkeypatch.setenv("MOONLET_RELEASE_LOCK_DIR", str(tmp_path / "locks"))
+
+
+@pytest.fixture(autouse=True)
 def _no_real_claude_usage(monkeypatch):
     # 이 맥에는 진짜 Claude 로그인이 있다. 시험이 키체인을 읽거나 Anthropic을 부르지 않게 조회를 끈다(UP-177).
     # 조회 자체는 test_claude_quota.py가 가짜 토큰·응답으로 시험한다.
