@@ -13,6 +13,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.swing)
     // 원격 조종의 창 목록·창 앞으로·유휴 시간·소리 키(Windows user32). AWT Robot에 없는 것만 쓴다.
     implementation(libs.jna.platform)
+    // Windows에서 OS 제목 표시줄을 없애고 끌기·스냅·창 버튼은 OS에 맡긴다(JetBrains Runtime에서만 동작, DV-658).
+    implementation(libs.jbr.api)
     testImplementation(kotlin("test"))
 }
 

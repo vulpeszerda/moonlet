@@ -20,6 +20,8 @@ wireguard-tunnel = "1.0.20260102"
 coil = "3.6.3"
 navigationevent = "1.1.0"
 jna = "5.17.0"
+# Compose Desktop이 실행 때 이미 끌어오는 버전과 맞춘다(Windows 사용자 정의 제목 표시줄, DV-658).
+jbr-api = "1.9.0"
 media3 = "1.8.0"
 
 android-compileSdk = "37"
@@ -38,6 +40,7 @@ lifecycle-viewmodel-compose = { module = "org.jetbrains.androidx.lifecycle:lifec
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
+jbr-api = { module = "org.jetbrains.runtime:jbr-api", version.ref = "jbr-api" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
