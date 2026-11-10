@@ -50,16 +50,44 @@ def mcp_json(servers: dict[str, dict]) -> str:
 
 def load_models(path: Path) -> list[dict]:
     """`~/.kimi-code/config.toml`의 `[models.<별칭>]`(로그인하면 CLI가 채운다) → 모델 칩 줄. 기본 모델(default_model)이 맨 앞.
-    별칭이 `-m`에 들어간다. 노력은 kimi -p에 고를 칸이 없어 비운다. 파일이 없거나 깨졌으면 빈 목록(칩은 기본 모델만)."""
-    try:
-        raw = tomllib.loads(path.read_text())
-    except (OSError, ValueError):
-        return []
+    별칭이 `-m`에 들어간다. 고를 노력(efforts)은 kimi -p에 칸이 없어 비우고, 그 모델이 늘 쓰는 노력(default_effort — 설정에
+    support_efforts가 없는 모델은 None = 노력 없음)만 싣는다(LEADER-708). 파일이 없거나 깨졌으면 빈 목록(칩은 기본 모델만)."""
+    raw = _config(path)
     models = raw.get("models") if isinstance(raw.get("models"), dict) else {}
     default = raw.get("default_model")
     out = [{"id": alias, "name": m.get("display_name") or m.get("model") or alias, "note": "기본 모델" if alias == default else "",
-            "efforts": [], "default_effort": None} for alias, m in models.items() if isinstance(m, dict)]
+            "efforts": [], "default_effort": m.get("default_effort") if m.get("support_efforts") else None,
+            "no_effort": not m.get("support_efforts")}
+           for alias, m in models.items() if isinstance(m, dict)]
     return sorted(out, key=lambda m: m["id"] != default)
+
+
+def _config(path: Path) -> dict:
+    try:
+        return tomllib.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def wire_resolved(config: Path, session_id: str | None) -> dict:
+    """끝난 턴이 실제로 쓴 {model(별칭), effort}: 대화 기록 wire.jsonl의 마지막 llm.request(modelAlias·thinkingEffort,
+    2026-11-11 실측 kimi-code/kimi-for-coding · max). 못 읽으면 {}."""
+    if not isinstance(session_id, str) or not re.fullmatch(r"[\w.-]+", session_id):
+        return {}
+    try:
+        wire = next((config.parent / "sessions").glob(f"*/{session_id}/agents/main/wire.jsonl"), None)
+        lines = wire.read_text(errors="replace").splitlines() if wire else []
+    except OSError:
+        return {}
+    out: dict = {}
+    for ln in lines:
+        try:
+            rec = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and rec.get("type") == "llm.request":
+            out = {"model": rec.get("modelAlias"), "effort": rec.get("thinkingEffort")}
+    return {k: v for k, v in out.items() if isinstance(v, str) and v}
 
 
 def wire_usage(config: Path, session_id: str | None) -> dict:
@@ -171,6 +199,19 @@ class KimiBackend(GrokBackend):
 
     def model_list(self, engine) -> list[dict]:
         return load_models(engine.cfg.kimi_config)
+
+    def default_model(self, engine) -> str | None:
+        """기본(-m 없음)이 쓰는 별칭: kimi 설정의 default_model(CLI가 정한 값, 턴 전에도 안다 — LEADER-708). 없으면 지난 기본 턴에서 배운 것."""
+        default = _config(engine.cfg.kimi_config).get("default_model")
+        return default if isinstance(default, str) and default else engine.store.default_model(self.name)
+
+    def default_effort(self, engine) -> str | None:
+        """기본 모델이 늘 쓰는 노력: 설정의 그 모델 default_effort(노력이 없는 모델이면 None, LEADER-708)."""
+        model = self.default_model(engine)
+        return next((m["default_effort"] for m in self.model_list(engine) if m["id"] == model), None)
+
+    def resolved(self, engine, cli_id: str | None, state: dict) -> dict:
+        return wire_resolved(engine.cfg.kimi_config, state.get("session") or cli_id)
 
     def check(self, engine, fields: dict) -> dict:
         """모델은 설정의 별칭만(못 읽으면 고르지 못한다). 노력은 받지 않는다."""

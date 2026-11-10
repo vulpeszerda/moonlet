@@ -473,11 +473,12 @@ def test_chat12_follows_claude_app(client):
     # 칩은 마지막 턴이 실제로 쓴 모델(엔진 model_used — claude init 줄)로 푼다(LEADER-702): opus → Opus 5.5, 기본 → Opus 5.5 (1M)
     # ("기본 · "을 붙이면 옆 브랜치 칩이 잘려 뺐다 — LEADER-705. 기본인지는 시트의 체크로)
     assert chip["label"] == "Opus 5.5 · 중간"
-    assert _screen(client, owner, "admin.cc/session", {"s": "2"}).json()["composer"]["tools"][0]["label"] == "Opus 5.5 (1M)"
+    # 노력이 기본이어도 풀린 실제 단계를 붙인다(LEADER-708 — 엔진 default_effort, 훅이 배운 값)
+    assert _screen(client, owner, "admin.cc/session", {"s": "2"}).json()["composer"]["tools"][0]["label"] == "Opus 5.5 (1M) · 높음"  # 세션 2가 배운 단계
     assert chip["action"]["type"] == "sheet" and chip["action"]["title"] == "모델 선택"
     models = chip["action"]["body"][0]["children"] + chip["action"]["body"][1]["children"]
     assert [m["headline"] for m in models] == ["기본", "opus", "sonnet", "haiku", "노력"]
-    assert models[0]["supporting"] == "지금 Opus 5.5 (1M) · Claude Code 기본값"  # 엔진이 배운 기본 모델(default_model)
+    assert models[0]["supporting"] == "지금 Opus 5.5 (1M) · 노력 중간"  # 엔진이 배운 기본 모델·노력(default_model·default_effort)
     assert models[1]["trailing"]["name"] == "check" and not models[2].get("trailing")  # 지금 모델에 체크
     assert models[2]["action"] == {"type": "call", "name": "options", "args": {"model": "sonnet"}}
     assert models[4]["action"]["type"] == "sheet"  # 노력 행 → 고르기 시트
@@ -852,8 +853,11 @@ def test_grok_session_screen_says_auto_approve_and_has_tf(client):
     s = _screen(client, owner, "admin.cc/session", {"s": "16"}, "12").json()
     assert "grok · 자동 승인" in s["subtitle"]
     c = s["composer"]
-    # 고를 모델이 없어 브랜치 칩만(DV-608)
-    assert [b["label"] for b in c["tools"]] == ["moonlet/16"] and c.get("attach") is not None
+    # 고를 모델은 없어도 기본이 무엇인지는 칩으로(LEADER-708 — init 줄·대화 기록에서 엔진이 배운 grok-4.7 · high)
+    assert [b["label"] for b in c["tools"]] == ["grok-4.7 · 높음", "moonlet/16"] and c.get("attach") is not None
+    items = _sheet_items(c["tools"][0]["action"])
+    assert [(i["headline"], i.get("supporting")) for i in items] == [("기본", "지금 grok-4.7 · 노력 높음"), ("노력", "이 에이전트에서는 못 바꿔요")]
+    assert items[0].get("action") is None and items[1]["trailing"]["text"] == "기본 · 높음"  # 고르기 없음(엔진이 model을 받지 않는다)
     assert any("이 턴을 끊었어요" in t for t in _texts(s))
     assert [x for x in fake.calls if x[0] == "tf_links"]
     assert action(client, owner, "admin.cc/session", "tf_delegate", params={"s": "16"}).status_code == 200
@@ -869,7 +873,7 @@ def test_new_chat_chips_before_first_message(client):
     fake = client.app.state.cc = FakeEngine()
     new = lambda: _screen(client, owner, "admin.cc/new", {"r": "1"}, "12").json()  # noqa: E731
     tools = new()["composer"]["tools"]
-    assert [t["label"] for t in tools] == ["Opus 5.5 (1M)", "main"]  # Claude Code: 모델(엔진이 배운 기본, LEADER-702) · 브랜치
+    assert [t["label"] for t in tools] == ["Opus 5.5 (1M) · 중간", "main"]  # Claude Code: 모델·노력(엔진이 배운 기본, LEADER-702·708) · 브랜치
     models = _sheet_items(tools[0]["action"])
     assert [m["headline"] for m in models][:4] == ["기본", "opus", "sonnet", "haiku"]
     act = lambda **a: action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args=a, form={"backend": "claude"})  # noqa: E731
@@ -882,11 +886,16 @@ def test_new_chat_chips_before_first_message(client):
     assert [t["label"] for t in new()["composer"]["tools"]] == ["opus · 높음", "새 worktree"]
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "x", "backend": "claude"})
     assert ("create_session", 1, "x", [], {"model": "opus", "effort": "high", "worktree": True}) in fake.calls
-    assert [t["label"] for t in new()["composer"]["tools"]] == ["Opus 5.5 (1M)", "main"]  # 보내면 처음으로
+    assert [t["label"] for t in new()["composer"]["tools"]] == ["Opus 5.5 (1M) · 중간", "main"]  # 보내면 처음으로
     # Codex로 바꾸면 Codex CLI 모델 목록 · 모델마다 노력 단계 · worktree는 첫 턴부터라 고르지 않는다
     action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "codex"})
     tools = new()["composer"]["tools"]
     assert [m["headline"] for m in _sheet_items(tools[0]["action"])][:3] == ["기본", "GPT-6.1-Sol", "GPT-6-Luna"]
+    # 기본 = 엔진이 Codex 대화 기록에서 배운 모델 · 그 모델의 목록 기본 노력(LEADER-708)
+    assert tools[0]["label"] == "GPT-6.1-Sol · 낮음"
+    assert _sheet_items(tools[0]["action"])[0]["supporting"] == "지금 GPT-6.1-Sol · 노력 낮음"
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args={"model": "gpt-6-luna"}, form={"backend": "codex"})
+    assert new()["composer"]["tools"][0]["label"] == "GPT-6-Luna · 중간"  # 모델마다 기본 노력이 다르다
     action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args={"model": "gpt-6.1-sol", "effort": "ultra"}, form={"backend": "codex"})
     tools = new()["composer"]["tools"]
     assert tools[0]["label"] == "GPT-6.1-Sol · ultra"
@@ -897,19 +906,26 @@ def test_new_chat_chips_before_first_message(client):
     # Kimi Code(DV-654): 같은 바텀시트로 kimi 설정의 모델 별칭 · 노력 행 없음 · 고른 모델이 첫 메시지에 실린다
     action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "kimi"})
     tools = new()["composer"]["tools"]
-    assert tools[0]["label"] == "기본 모델" and [m["headline"] for m in _sheet_items(tools[0]["action"])] == ["기본", "Kimi for Coding"]
-    assert "노력" not in [m["headline"] for m in _sheet_items(tools[0]["action"])]
+    # 기본 = kimi 설정의 default_model과 그 모델이 늘 쓰는 노력(LEADER-708) · 노력은 못 고르고 보이기만
+    items = _sheet_items(tools[0]["action"])
+    assert tools[0]["label"] == "K2.8 Preview · 최대"
+    assert [m["headline"] for m in items] == ["기본", "K2.8 Preview", "K2.7 Code Highspeed", "노력"]
+    assert items[0]["supporting"] == "지금 K2.8 Preview · 노력 최대" and items[-1].get("action") is None
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args={"model": "kimi-code/kimi-for-coding-highspeed"}, form={"backend": "kimi"})
+    tools = new()["composer"]["tools"]
+    assert tools[0]["label"] == "K2.7 Code Highspeed · 노력 없음"  # 설정에 노력 단계가 없는 모델
+    assert _sheet_items(tools[0]["action"])[-1]["trailing"]["text"] == "노력 없음"
     action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args={"model": "kimi-code/kimi-for-coding"}, form={"backend": "kimi"})
-    assert new()["composer"]["tools"][0]["label"] == "Kimi for Coding"
+    assert new()["composer"]["tools"][0]["label"] == "K2.8 Preview · 최대"
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "k", "backend": "kimi"})
     assert ("create_session", 1, "k", [], {"backend": "kimi", "model": "kimi-code/kimi-for-coding"}) in fake.calls
-    # grok·bash는 고를 모델이 없어 브랜치 칩만 · git 레포가 아니면 칩 없음
+    # grok은 고를 모델이 없어도 기본 모델·노력 칩(LEADER-708) · bash는 브랜치 칩만 · git 레포가 아니면 칩 없음
     action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "grok"})
-    assert [t["label"] for t in new()["composer"]["tools"]] == ["main"]
+    assert [t["label"] for t in new()["composer"]["tools"]] == ["grok-4.7 · 높음", "main"]
     # grok·Codex·OpenCode도 Claude Code와 같은 [새 worktree에서 시작] 선택 — 기본은 레포 폴더 지금 브랜치(LEADER-623)
-    assert "새 worktree에서 시작" in [i["headline"] for i in _sheet_items(new()["composer"]["tools"][0]["action"])]
+    assert "새 worktree에서 시작" in [i["headline"] for i in _sheet_items(new()["composer"]["tools"][-1]["action"])]
     action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args={"wt": "1"}, form={"backend": "grok"})
-    assert [t["label"] for t in new()["composer"]["tools"]] == ["새 worktree"]
+    assert [t["label"] for t in new()["composer"]["tools"]] == ["grok-4.7 · 높음", "새 worktree"]
     action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args={"r": 1}, form={"text": "g", "backend": "grok"})
     assert ("create_session", 1, "g", [], {"backend": "grok", "worktree": True}) in fake.calls
     action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "bash"})
@@ -925,6 +941,8 @@ def test_new_chat_chips_before_first_message(client):
     assert ("create_session", 1, "z", [], {"backend": "opencode", "model": "qwen/qwen3-coder"}) in fake.calls
     action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "grok"})
     fake.git_ = {"git": False}
+    assert [t["label"] for t in new()["composer"]["tools"]] == ["grok-4.7 · 높음"]  # 브랜치 칩만 빠진다
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "bash"})
     assert new()["composer"].get("tools") is None
     # 렌더러 11 이하 앱은 그대로(칩 없음)
     fake.git_ = {}
@@ -939,7 +957,7 @@ def test_branch_sheet_switch_worktree_and_strict(client):
                             if t["label"].startswith(("main", "moonlet/", "fix/")))
     tools = lambda v: [t["label"] for t in _screen(client, owner, "admin.cc/session", {"s": "2"}, v).json()["composer"]["tools"]]  # noqa: E731
     # 모델 · 브랜치 — [tf에 맡기기] 칩은 없앴다(LEADER-625). 칩 둘은 옛 앱(첫 칩만 줄임)에도 그대로
-    assert tools("21") == tools("20") == ["Opus 5.5 (1M)", "main"]
+    assert tools("21") == tools("20") == ["Opus 5.5 (1M) · 높음", "main"]
     c = chip("2")  # 레포 폴더 · 내 차례
     items = {i["headline"]: i for i in _sheet_items(c["action"])}
     assert items["새 worktree 만들기"]["action"]["args"] == {"op": "worktree"}
@@ -1626,8 +1644,11 @@ def test_default_effort_resolved(client):
     assert options_label({**s, "effort_used": "high"}) == "모델 기본 · effort 기본(high)"
     assert options_label({**s, "effort": "low", "effort_used": "low"}) == "모델 기본 · effort low"  # 고른 단계는 그대로
     learned = model_choices({"name": "claude", "default_model": "claude-opus-5-5[1m]", "default_effort": "xhigh"})
-    # 입력창 칩은 "기본 · "도 effort도 붙이지 않는다(브랜치 칩이 잘리지 않게) · 예약 화면 줄은 기본임을 그대로
-    assert model_chip_label(s, learned, short=True) == "Opus 5.5 (1M)" and model_chip_label(s, learned) == "기본 · Opus 5.5 (1M)"
+    # 입력창 칩은 "기본 · "을 붙이지 않는다(브랜치 칩이 잘리지 않게, LEADER-705) · 예약 화면 줄은 기본임을 그대로
+    # 노력이 기본이어도 풀린 실제 단계를 붙인다(LEADER-708). 모르면 모델만
+    assert model_chip_label(s, learned, short=True) == "Opus 5.5 (1M) · 매우 높음"
+    assert model_chip_label(s, learned) == "기본 · Opus 5.5 (1M) · 매우 높음"
+    assert model_chip_label(s, model_choices({"name": "claude", "default_model": "claude-opus-5-5[1m]"}), short=True) == "Opus 5.5 (1M)"
     sheet = model_sheet(s, learned)
     effort_row = sheet["body"][1]["children"][0]
     assert effort_row["headline"] == "노력" and effort_row["trailing"]["children"][0]["text"] == "기본 · 매우 높음"
@@ -1640,7 +1661,7 @@ def test_default_effort_resolved(client):
     effort = next(c for c in walk(_screen(client, owner, "admin.cc/options", {"s": "2"}).json()["body"]) if c.get("id") == "effort")
     assert effort["options"][0] == {"value": "", "label": "기본 · high"}  # 세션 2가 배운 단계
     effort = next(c for c in walk(_screen(client, owner, "admin.cc/options", {"s": "4"}).json()["body"]) if c.get("id") == "effort")
-    assert effort["options"][0] == {"value": "", "label": "기본 · high"}  # 아직 모르는 세션은 엔진이 배운 기본
+    assert effort["options"][0] == {"value": "", "label": "기본 · medium"}  # 아직 모르는 세션은 엔진이 배운 기본
 
 
 def test_waiting_cancel_back_to_composer(client):

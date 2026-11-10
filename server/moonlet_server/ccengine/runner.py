@@ -201,7 +201,11 @@ class Engine:
             "autoCompactEnabled": True,  # Ikran과 같음: 긴 세션이 압축 없이 커지지 않게
             "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [
                 {"type": "command", "command": f"PYTHONPATH={pp} {py} -m moonlet_server.ccengine.hook", "timeout": 660},
-            ]}]},
+            ]}],
+                # 턴 끝마다 실제 effort 단계를 알린다 — 도구를 안 쓴 턴도(LEADER-708). 막지 않는다(출력 없음)
+                "Stop": [{"hooks": [
+                    {"type": "command", "command": f"PYTHONPATH={pp} {py} -m moonlet_server.ccengine.hook stop", "timeout": 10},
+                ]}]},
         }
         servers = mcp_servers()
         self.settings_file.write_text(json.dumps(settings, ensure_ascii=False, indent=1))
@@ -1101,15 +1105,29 @@ class Engine:
                 os.killpg(proc.pid, signal.SIGKILL)
             await proc.wait()
 
+    def learn_effort(self, sid: int, turn_id: int, effort: str | None) -> None:
+        """훅(PreToolUse·Stop)이 알려 준 이 턴의 실제 effort 단계를 턴마다 한 번 남긴다 — init 줄에는 없다(LEADER-705).
+        Stop 훅은 도구를 안 쓴 턴에도 온다(LEADER-708). 턴이 이미 끝났어도(Stop이 result 뒤에 닿음) 그 턴 몫으로 남긴다."""
+        if not effort:
+            return
+        turn = self.turns.get(sid)
+        if turn is not None and turn.id == turn_id:
+            if turn.effort is not None:
+                return
+            turn.effort = effort
+        elif (self.store.last_event(sid, "effort") or {}).get("turn") == turn_id:
+            return
+        s = self.store.session(sid)
+        if s is None:
+            return
+        self.emit(sid, turn_id, "effort", {"level": effort, "asked": s.get("effort") or "", "model": s.get("model") or ""})
+
     # ── 첫 쓰기 게이트 (훅이 부른다, 설계 7.2) ──
     async def gate(self, sid: int, turn_id: int, tool_name: str, tool_input: dict, effort: str | None = None) -> tuple[str, str]:
         turn = self.turns.get(sid)
         if turn is None or turn.id != turn_id:
             return "allow", "no live turn"
-        if effort and turn.effort is None:  # 기본(--effort 없음)이 풀린 실제 단계 — init 줄에는 없다(LEADER-705)
-            turn.effort = effort
-            s = self.store.session(sid)
-            self.emit(sid, turn.id, "effort", {"level": effort, "asked": (s or {}).get("effort") or ""})
+        self.learn_effort(sid, turn_id, effort)
         lock = self.gate_locks.setdefault(sid, asyncio.Lock())
         async with lock:
             s = self.store.session(sid)

@@ -244,20 +244,27 @@ CHAT_EVENTS = [
 ]
 BACKENDS = [
     # default_model: 엔진이 마지막 기본 턴의 init 줄에서 배운 실제 모델(LEADER-702 — 지시를 보낸 세션이 실제로 쓴 값)
-    # default_effort: 마지막 기본 턴의 훅 입력에서 배운 실제 effort 단계(LEADER-705 — 보기 값)
+    # default_effort: 마지막 기본 턴의 훅 입력에서 배운 실제 effort 단계(LEADER-705 — 값은 2026-11-11 실측, LEADER-708)
     {"name": "claude", "label": "Claude Code", "pick": "repo", "agent": True, "options": ["model", "effort"],
-     "default_model": "claude-opus-5-5[1m]", "default_effort": "high"},
-    {"name": "grok", "label": "grok", "pick": "repo", "agent": True, "options": []},
+     "default_model": "claude-opus-5-5[1m]", "default_effort": "medium"},
+    # grok: init 줄·대화 기록 summary.json에서 배운 기본(LEADER-708 실측)
+    {"name": "grok", "label": "grok", "pick": "repo", "agent": True, "options": [], "default_model": "grok-4.7", "default_effort": "high"},
     # Codex 모델 목록(DV-608): 엔진이 `~/.codex/models_cache.json`에서 읽어 싣는 꼴(2026-11-09 실측에서 둘만)
-    {"name": "codex", "label": "Codex", "pick": "repo", "agent": True, "options": ["model", "effort"], "models": [
+    # 기본: 대화 기록 turn_context에서 배운 모델 · 그 모델의 목록 기본 노력(LEADER-708 실측)
+    {"name": "codex", "label": "Codex", "pick": "repo", "agent": True, "options": ["model", "effort"],
+     "default_model": "gpt-6.1-sol", "default_effort": "low", "models": [
         {"id": "gpt-6.1-sol", "name": "GPT-6.1-Sol", "note": "Latest workhorse model for coding and everyday work.",
          "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"], "default_effort": "low"},
         {"id": "gpt-6-luna", "name": "GPT-6-Luna", "note": "Fast model for simple tasks.",
          "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"}]},
     {"name": "opencode", "label": "OpenCode", "pick": "repo", "agent": True, "options": ["model"]},
-    # Kimi Code 모델 목록(DV-654): 엔진이 `~/.kimi-code/config.toml`의 별칭에서 읽어 싣는 꼴 · 노력 없음
-    {"name": "kimi", "label": "Kimi Code", "pick": "repo", "agent": True, "options": ["model"], "models": [
-        {"id": "kimi-code/kimi-for-coding", "name": "Kimi for Coding", "note": "기본 모델", "efforts": [], "default_effort": None}]},
+    # Kimi Code 모델 목록(DV-654): 엔진이 `~/.kimi-code/config.toml`의 별칭에서 읽어 싣는 꼴 · 노력은 못 고르고
+    # 모델마다 늘 쓰는 노력(default_effort, support_efforts 없는 모델은 노력 없음 — LEADER-708 실측)
+    {"name": "kimi", "label": "Kimi Code", "pick": "repo", "agent": True, "options": ["model"],
+     "default_model": "kimi-code/kimi-for-coding", "default_effort": "max", "models": [
+        {"id": "kimi-code/kimi-for-coding", "name": "K2.8 Preview", "note": "기본 모델", "efforts": [], "default_effort": "max", "no_effort": False},
+        {"id": "kimi-code/kimi-for-coding-highspeed", "name": "K2.7 Code Highspeed", "note": "", "efforts": [], "default_effort": None,
+         "no_effort": True}]},
     {"name": "openrouter", "label": "OpenRouter 채팅", "pick": "model", "agent": False, "options": ["model", "system_prompt"]},
     {"name": "bash", "label": "bash", "pick": "repo", "agent": False, "options": []},
 ]

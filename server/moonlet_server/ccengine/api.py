@@ -182,6 +182,12 @@ class HookIn(BaseModel):
     effort: str | None = Field(default=None, max_length=20)  # 이 턴의 실제 effort 단계(훅 입력, LEADER-705)
 
 
+class StopIn(BaseModel):  # Stop 훅(턴 끝마다, LEADER-708)
+    session: int
+    turn: int
+    effort: str | None = Field(default=None, max_length=20)
+
+
 def _b64(data: str) -> bytes:
     try:
         return base64.b64decode(data, validate=True)
@@ -506,6 +512,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     async def hook_pretooluse(request: Request, body: HookIn):
         decision, reason = await eng(request).gate(body.session, body.turn, body.tool_name, body.tool_input, body.effort)
         return {"decision": decision, "reason": reason}
+
+    @app.post("/v1/hook/stop")
+    async def hook_stop(request: Request, body: StopIn):
+        eng(request).learn_effort(body.session, body.turn, body.effort)  # 턴 끝 실제 effort 단계(LEADER-708)
+        return {"ok": True}
 
     @app.post("/v1/hook/permission")
     async def hook_permission(request: Request, body: HookIn):

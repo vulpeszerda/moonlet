@@ -61,10 +61,32 @@ def decide(payload: dict, env: dict) -> tuple[str, str]:
         return "allow", f"engine unreachable: {type(e).__name__}"
 
 
-def main() -> None:
+def stop(payload: dict, env: dict) -> None:
+    """Stop 훅(`… hook stop`, 턴 끝마다 — 도구를 안 쓴 턴도): 이 턴의 실제 effort 단계를 엔진에 알린다(LEADER-708).
+    아무것도 찍지 않는다(찍으면 claude가 멈춤을 막는 지시로 읽을 수 있다). 엔진에 못 닿으면 그냥 끝(표시만 빠진다)."""
+    url, effort = env.get("MOONLET_CC_URL"), effort_level(payload, env)
+    if not url or not effort:
+        return
+    body = json.dumps({"session": int(env.get("MOONLET_CC_SESSION") or 0), "turn": int(env.get("MOONLET_CC_TURN") or 0),
+                       "effort": effort}).encode()
+    req = urllib.request.Request(url.rstrip("/") + "/v1/hook/stop", data=body, headers={
+        "Content-Type": "application/json", "Authorization": f"Bearer {env.get('MOONLET_CC_HOOK_TOKEN', '')}"})
     try:
-        payload = json.loads(sys.stdin.read() or "{}")
+        urllib.request.urlopen(req, timeout=5).close()
+    except Exception:  # noqa: BLE001 — 표시용이라 실패해도 턴을 건드리지 않는다
+        pass
+
+
+def main() -> None:
+    raw = sys.stdin.read() or "{}"
+    try:
+        payload = json.loads(raw)
     except ValueError:
+        payload = None
+    if sys.argv[1:] == ["stop"]:
+        stop(payload if isinstance(payload, dict) else {}, dict(os.environ))
+        return
+    if payload is None:
         _emit("deny", "unparseable hook input")
         return
     _emit(*decide(payload if isinstance(payload, dict) else {}, dict(os.environ)))

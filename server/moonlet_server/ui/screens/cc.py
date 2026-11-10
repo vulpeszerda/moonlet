@@ -1990,43 +1990,79 @@ def model_choices(b: dict) -> list[dict] | None:
     """입력창 모델 칩이 고르게 할 모델(DV-608 — 에이전트마다 다르다). 한 줄: id("" = 그 CLI 기본) · 이름 · 설명 · 노력 단계.
     Claude Code는 이 화면의 MODELS·EFFORTS, Codex는 엔진이 실어 준 Codex CLI 모델 목록(모델마다 노력 단계가 다르다).
     None = 이 칩이 없는 에이전트(grok·bash는 고를 것이 없고, OpenCode·OpenRouter는 찾기가 있는 고르기 화면).
-    Claude Code의 "기본"은 엔진이 배운 실제 모델(default_model)을 resolved로, 기본 effort가 풀린 단계(default_effort)를
-    effort_default로 싣는다(LEADER-702·705) — 앱에 박지 않는다."""
+    "기본" 줄은 엔진이 실어 준 실제 값(LEADER-702·705·708 — 앱에 박지 않는다): resolved = 기본이 풀린 모델 이름,
+    effort_default = 그 모델이 노력을 안 줬을 때 쓰는 단계, no_effort = 그 모델에는 노력이 없다(Kimi Code 일부 모델).
+    엔진이 어디서 배웠나: Claude Code는 init 줄·Stop 훅, Codex는 대화 기록 turn_context와 모델 목록, Kimi Code는 설정 파일,
+    grok은 init 줄과 대화 기록 summary.json. fixed = 고를 수 없는 줄(grok은 CLI 기본 모델만 — 보여 주기만)."""
     if b["name"] == "claude":
         default = claude_model_name(b.get("default_model"))
         effort = {"effort_default": b["default_effort"]} if b.get("default_effort") else {}
         return [{"id": v, "name": label, "efforts": [e for e, _ in EFFORTS], **effort,
-                 "note": f"지금 {default} · {MODEL_NOTES[v]}" if not v and default else MODEL_NOTES.get(v),
+                 "note": now_note(default, b.get("default_effort")) if not v and default else MODEL_NOTES.get(v),
                  **({"resolved": default} if not v and default else {})} for v, label in MODELS]
-    if b["name"] in CLI_MODELS and "model" in b.get("options", ()):  # 몇 개뿐이라 바텀시트로(Kimi Code는 노력 없음, DV-654)
+    if b["name"] in CLI_MODELS and "model" in b.get("options", ()):  # 몇 개뿐이라 바텀시트로(Kimi Code는 노력을 못 고른다, DV-654)
         listed = [m for m in b.get("models") or [] if m.get("id")]
         every = list(dict.fromkeys(e for m in listed for e in m.get("efforts") or []))
-        return [{"id": "", "name": "기본", "note": f"{CLI_MODELS[b['name']]} 기본값", "efforts": ["", *every]},
-                *[{"id": m["id"], "name": m.get("name") or m["id"], "note": m.get("note"),
-                   "efforts": ["", *(m.get("efforts") or [])]} for m in listed]]
+        row = next((m for m in listed if m["id"] == b.get("default_model")), None)
+        resolved = (row or {}).get("name") or b.get("default_model")
+        no_effort = bool(row and row.get("no_effort"))
+        return [{"id": "", "name": "기본", "efforts": ["", *every], "effort_default": b.get("default_effort"), "no_effort": no_effort,
+                 "note": now_note(resolved, b.get("default_effort"), no_effort) or f"{CLI_MODELS[b['name']]} 기본값",
+                 **({"resolved": resolved} if resolved else {})},
+                *[{"id": m["id"], "name": m.get("name") or m["id"], "note": m.get("note"), "efforts": ["", *(m.get("efforts") or [])],
+                   "effort_default": m.get("default_effort"), "no_effort": bool(m.get("no_effort"))} for m in listed]]
+    if b["name"] == "grok":  # 모델·노력을 넘기지 않는다(AR-34 4.3) — 고를 것은 없지만 기본이 무엇인지는 보인다(LEADER-708)
+        resolved = b.get("default_model")
+        return [{"id": "", "name": "기본", "efforts": [""], "effort_default": b.get("default_effort"), "fixed": True,
+                 "note": now_note(resolved, b.get("default_effort")) or "grok CLI 기본값", **({"resolved": resolved} if resolved else {})}]
     return None
 
 
+def now_note(model: str | None, effort: str | None, no_effort: bool = False) -> str | None:
+    """시트 "기본" 줄 설명: '지금 GPT-6.1 Sol · 노력 낮음'(LEADER-708). 모델을 아직 모르면 None."""
+    if not model:
+        return None
+    tail = " · 노력 없음" if no_effort else f" · 노력 {EFFORT_LABELS.get(effort, effort)}" if effort else ""
+    return f"지금 {model}{tail}"
+
+
 def model_chip_label(s: dict, choices: list[dict] | None = None, short: bool = False) -> str:
-    """입력창 모델 칩 글(Claude 앱 "Opus 5.5 중간"): 모델 · 노력. 노력이 기본이면 모델만.
-    Claude Code는 마지막 턴이 실제로 쓴 모델(model_used)로, 아직 안 돈 기본이면 엔진이 배운 기본 모델로 푼다(LEADER-702).
+    """입력창 모델 칩 글(Claude 앱 "Opus 5.5 중간"): 모델 · 노력. 노력이 기본이어도 그것이 풀린 실제 단계를 붙인다(LEADER-708),
+    그 모델에 노력이 없으면 "노력 없음". 모델은 마지막 턴이 실제로 쓴 것(model_used), 아직 안 돈 기본이면 엔진이 배운 기본 모델(LEADER-702).
     short: 입력창 칩은 "기본 · "을 붙이지 않는다 — 옆 브랜치 칩이 줄 끝에서 잘렸다(LEADER-705). 기본인지는 칩을 누른 시트에 체크로."""
     names = {c["id"]: c for c in choices or []}
-    used = claude_model_name(s.get("model_used"))
+    used = model_name(s.get("model_used"), names)
     if s.get("model"):
         model = used or (names.get(s["model"]) or {}).get("name") or s["model"]
     else:
         resolved = used or (names.get("") or {}).get("resolved")
         model = (resolved if short else f"기본 · {resolved}") if resolved else "기본 모델"
-    return f"{model} · {EFFORT_LABELS.get(s['effort'], s['effort'])}" if s.get("effort") else model
+    effort = s.get("effort") or effort_default(s, choices)
+    if effort:
+        return f"{model} · {EFFORT_LABELS.get(effort, effort)}"
+    return f"{model} · 노력 없음" if no_effort(s, choices) else model
+
+
+def model_name(model_id: str | None, names: dict[str, dict]) -> str | None:
+    """실제 모델 id → 사람 이름: CLI 모델 목록에 있으면 그 이름(Codex·Kimi Code), 아니면 claude 꼴 풀기(없으면 id 그대로)."""
+    if model_id and model_id in names:
+        return names[model_id].get("name") or model_id
+    return claude_model_name(model_id)
 
 
 def effort_default(s: dict, choices: list[dict] | None = None) -> str | None:
-    """effort "기본"이 풀린 실제 단계: 이 세션이 배운 것(effort_used), 없으면 엔진이 배운 기본(effort_default, LEADER-705).
-    claude init 줄의 `per_turn_effort_active`는 단계가 아니라 effort를 보내는 방식(캐시) 표시라 쓰지 않는다."""
+    """effort "기본"이 풀린 실제 단계: 이 세션이 배운 것(effort_used), 없으면 지금 모델 줄의 effort_default(엔진이 실어 준 것,
+    LEADER-705·708 — Codex는 모델마다 다르다). claude init 줄의 `per_turn_effort_active`는 단계가 아니라 캐시 방식 표시라 쓰지 않는다."""
     if s.get("effort"):
         return None
-    return s.get("effort_used") or next((c["effort_default"] for c in choices or [] if c.get("effort_default")), None)
+    cur = next((c for c in choices or [] if c["id"] == (s.get("model") or "")), None)
+    return s.get("effort_used") or (cur or {}).get("effort_default")
+
+
+def no_effort(s: dict, choices: list[dict] | None = None) -> bool:
+    """지금 모델에는 노력 단계가 없다(CLI 설정이 그렇게 말함 — Kimi Code 일부 모델, LEADER-708)."""
+    cur = next((c for c in choices or [] if c["id"] == (s.get("model") or "")), None)
+    return bool(cur and cur.get("no_effort")) and not s.get("effort_used")
 
 
 def model_sheet(s: dict, choices: list[dict] | None = None, act: str = "options", note: str = "고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요.") -> dict:
@@ -2046,13 +2082,22 @@ def model_sheet(s: dict, choices: list[dict] | None = None, act: str = "options"
                   trailing=v == effort and icon("check", color="accent"), action=call(act, effort=v))
         for v in cur["efforts"]], padding="none", spacing="none"))
     shown = EFFORT_LABELS.get(effort, effort) if effort or not learned else f"기본 · {EFFORT_LABELS.get(learned, learned)}"
+    if len(cur["efforts"]) > 1:
+        effort_row = list_item("노력", trailing=row(text(shown, style="body_medium", color="text_muted"),
+                                                   icon("chevron_right", color="text_muted"), spacing="xs", align="center"), action=efforts)
+    elif learned or no_effort(s, choices):  # 고를 수는 없어도 무엇으로 도는지는 보인다(Kimi Code·grok, LEADER-708)
+        effort_row = list_item("노력", supporting="이 에이전트에서는 못 바꿔요",
+                               trailing=text("노력 없음" if not learned else shown, style="body_medium", color="text_muted"))
+    else:
+        effort_row = None
+    if all(c.get("fixed") for c in choices):
+        note = "이 에이전트는 CLI 기본 모델·노력으로만 돌아요."
     return sheet(
         "모델 선택",
         card(*[list_item(c["name"], supporting=c.get("note"), trailing=c["id"] == now and icon("check", color="accent"),
-                         action=call(act, model=c["id"], **fit(c))) for c in choices], padding="none", spacing="none"),
-        len(cur["efforts"]) > 1 and card(list_item("노력", trailing=row(text(shown, style="body_medium", color="text_muted"),
-                                                                     icon("chevron_right", color="text_muted"), spacing="xs", align="center"),
-                                                 action=efforts), padding="none", spacing="none"),
+                         action=None if c.get("fixed") else call(act, model=c["id"], **fit(c))) for c in choices],
+             padding="none", spacing="none"),
+        effort_row and card(effort_row, padding="none", spacing="none"),
         text(note, style="label_small", color="text_muted"),
     )
 

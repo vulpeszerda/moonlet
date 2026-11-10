@@ -32,6 +32,7 @@ model = "kimi-for-coding"
 max_context_size = 262144
 display_name = "Kimi for Coding"
 support_efforts = ["low", "high"]
+default_effort = "high"
 
 [models."kimi-code/kimi-k3-turbo"]
 provider = "managed:kimi-code"
@@ -89,6 +90,8 @@ def test_argv_models_and_mcp_shape(tmp_path):
     models = kb.load_models(tmp_path / "c.toml")
     assert [(m["id"], m["name"], m["note"], m["efforts"]) for m in models] == [
         ("kimi-code/kimi-for-coding", "Kimi for Coding", "기본 모델", []), ("kimi-code/kimi-k3-turbo", "kimi-k3-turbo", "", [])]
+    # 고를 노력은 없어도 그 모델이 늘 쓰는 노력은 싣는다 · support_efforts가 없는 모델은 노력 없음(LEADER-708)
+    assert [(m["default_effort"], m["no_effort"]) for m in models] == [("high", False), (None, True)]
     assert kb.load_models(tmp_path / "없음.toml") == []
     (tmp_path / "bad.toml").write_text("default_model = ")
     assert kb.load_models(tmp_path / "bad.toml") == []
@@ -279,6 +282,21 @@ def test_model_options_and_stop(keng, krepo, tmp_path):
     b = next(x for x in keng.get("/v1/backends") if x["name"] == "kimi")
     assert b["pick"] == "repo" and b["agent"] is True and b["options"] == ["model"] and b["label"] == "Kimi Code"
     assert [m["id"] for m in b["models"]] == ["kimi-code/kimi-for-coding", "kimi-code/kimi-k3-turbo"]
+
+
+def test_default_model_effort_from_config_then_wire(keng, krepo, tmp_path):
+    """'기본'이 풀린 실제 값(LEADER-708): 턴 전에는 kimi 설정(default_model · 그 모델의 default_effort), 턴 뒤에는 대화 기록의
+    llm.request(modelAlias·thinkingEffort)로 이 세션이 실제로 쓴 것. 노력이 없는 모델은 effort 이벤트가 없다."""
+    b = next(x for x in keng.get("/v1/backends") if x["name"] == "kimi")
+    assert (b["default_model"], b["default_effort"]) == ("kimi-code/kimi-for-coding", "high")
+    sid = new(keng, krepo, "처음")
+    s = keng.session(sid)["session"]
+    assert (s["model_used"], s["effort_used"]) == ("kimi-code/kimi-for-coding", "high")
+    keng.http.patch(f"/v1/sessions/{sid}", json={"model": "kimi-code/kimi-k3-turbo"}).raise_for_status()
+    send(keng, sid, "다음")
+    s = keng.session(sid)["session"]
+    assert (s["model_used"], s["effort_used"]) == ("kimi-code/kimi-k3-turbo", None)
+    assert kb.wire_resolved(tmp_path / "kimi-config.toml", "../x") == {} and kb.wire_resolved(tmp_path / "없음.toml", "s") == {}
 
 
 def test_regenerate_new_session_keeps_rules_and_earlier_talk(keng, krepo, tmp_path):

@@ -326,6 +326,12 @@ def main() -> int:
     for piece in ("안녕", "하세요"):
         emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": piece}}})
     emit(text(f"받은 글: {prompt}"))
+    if "#stop" in prompt:  # 진짜 claude처럼 턴 끝 Stop 훅(도구 없이도 effort.level이 온다, LEADER-708) — 출력이 없어야 한다
+        settings = json.load(open(arg(argv, "--settings")))
+        out = subprocess.run(settings["hooks"]["Stop"][0]["hooks"][0]["command"], shell=True, capture_output=True, text=True, timeout=60,
+                             input=json.dumps({"hook_event_name": "Stop", "effort": {"level": arg(argv, "--effort") or "fake-effort"}}))
+        if out.stdout.strip():
+            emit(text(f"Stop 훅이 무언가 찍음: {out.stdout.strip()}"))
     emit(result(f"받은 글: {prompt}"))
     return 0
 

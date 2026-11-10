@@ -73,7 +73,13 @@ def main() -> int:
         return 1
     if "#crash" in prompt:
         return 3
-    emit({"type": "system", "subtype": "init", "session_id": resume or str(uuid.uuid4()), "model": "grok-code"})
+    gid = resume or str(uuid.uuid4())
+    emit({"type": "system", "subtype": "init", "session_id": gid, "model": "grok-code"})
+    if os.environ.get("MOONLET_FAKE_GROK_SESSIONS"):  # 진짜처럼 대화 기록 summary.json(실제 모델·노력, 2026-11-11 실측 꼴, LEADER-708)
+        d = os.path.join(os.environ["MOONLET_FAKE_GROK_SESSIONS"], os.getcwd().replace("/", "%2F"), gid)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "summary.json"), "w") as f:
+            json.dump({"info": {"id": gid}, "current_model_id": "grok-code", "session_kind": "headless", "reasoning_effort": "high"}, f)
     secret = os.path.expanduser("~/srv/moonlet/secrets/openrouter.key")
     tf_state = os.environ.get("MOONLET_FAKE_GROK_TF_STATE", "")
     if "#tools" in prompt:

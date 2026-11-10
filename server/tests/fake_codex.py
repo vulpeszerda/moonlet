@@ -45,8 +45,18 @@ def main() -> int:
         return 1
     if "#crash" in prompt:
         return 3
-    emit({"type": "thread.started", "thread_id": resume or str(uuid.uuid4())})
+    tid = resume or str(uuid.uuid4())
+    emit({"type": "thread.started", "thread_id": tid})
     emit({"type": "turn.started"})
+    if os.environ.get("MOONLET_FAKE_CODEX_SESSIONS"):  # 진짜처럼 대화 기록에 turn_context(실제 모델·노력, 2026-11-11 실측 꼴, LEADER-708)
+        conf = dict(a.split("=", 1) for a in argv if "=" in a and not a.startswith("-"))
+        day = os.path.join(os.environ["MOONLET_FAKE_CODEX_SESSIONS"], "2026", "11", "11")
+        os.makedirs(day, exist_ok=True)
+        with open(os.path.join(day, f"rollout-2026-11-11T08-09-10-{tid}.jsonl"), "a") as f:
+            model = json.loads(conf["model"]) if "model" in conf else "gpt-6.1-sol"
+            effort = json.loads(conf["model_reasoning_effort"]) if "model_reasoning_effort" in conf else None
+            f.write(json.dumps({"type": "turn_context", "payload": {"model": model, "summary": "none", "collaboration_mode": {
+                "mode": "default", "settings": {"model": model, "reasoning_effort": effort, "developer_instructions": None}}}}) + "\n")
     if "#fail" in prompt:
         emit({"type": "turn.failed", "error": {"message": "usage limit reached"}})
         return 1

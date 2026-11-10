@@ -23,6 +23,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shlex
 import time
 from pathlib import Path
@@ -140,7 +141,29 @@ class GrokBackend:
         return fields
 
     def summary(self, engine, s: dict) -> dict:
-        return {}
+        from . import learned
+        return learned(engine, s)
+
+    def default_model(self, engine) -> str | None:
+        """기본(모델 안 줌)이 풀린 실제 모델 — 지난 기본 턴에서 CLI가 알려 준 것(grok은 init 줄, LEADER-708)."""
+        return engine.store.default_model(self.name)
+
+    def default_effort(self, engine) -> str | None:
+        """기본(노력 안 줌)이 풀린 실제 단계 — 지난 기본 턴의 CLI 기록에서 읽은 것(`resolved`, LEADER-708)."""
+        return engine.store.default_effort(self.name)
+
+    def resolved(self, engine, cli_id: str | None, state: dict) -> dict:
+        """끝난 턴이 실제로 쓴 {model, effort}(CLI 기록에서, 모르면 칸이 빠진다 — LEADER-708).
+        grok: 대화 기록 `~/.grok/sessions/<폴더>/<id>/summary.json`의 current_model_id·reasoning_effort(2026-11-11 실측 grok-4.7·high)."""
+        if not isinstance(cli_id, str) or not re.fullmatch(r"[\w.-]+", cli_id):
+            return {}
+        f = next(Path(engine.cfg.grok_sessions).glob(f"*/{cli_id}/summary.json"), None)
+        try:
+            d = json.loads(f.read_text()) if f else {}
+        except (OSError, ValueError):
+            return {}
+        out = {"model": d.get("current_model_id"), "effort": d.get("reasoning_effort")}
+        return {k: v for k, v in out.items() if isinstance(v, str) and v}
 
     def regen(self, engine, sid: int, p: dict) -> str:
         """[다시 받기](LEADER-642): 이 CLI들(grok·Codex·Kimi Code·OpenCode)의 헤드리스 이어 하기는 대화 id 하나로만 잇고
@@ -366,6 +389,12 @@ class GrokBackend:
         else:
             with contextlib.suppress(Exception):  # 프로세스가 끝난 뒤에 읽는다(kimi는 기록을 끝날 때 마저 쓴다). 못 읽으면 표시만 빠진다(DV-661)
                 result = {**result, **await asyncio.to_thread(self.end_info, engine, state)}
+            with contextlib.suppress(Exception):  # 이 턴이 실제로 쓴 모델·노력 → 칩의 "기본 · <모델> · <노력>"(LEADER-708)
+                used = await asyncio.to_thread(self.resolved, engine, engine._session(sid)["claude_session_id"], state)
+                if used.get("model"):
+                    engine.emit(sid, turn.id, "model", {"model": used["model"], "asked": s["model"] or ""})
+                if used.get("effort"):
+                    engine.emit(sid, turn.id, "effort", {"level": used["effort"], "asked": s["effort"] or "", "model": s["model"] or ""})
             if result.get("status") == "ok" and not got_text and not result.get("result"):
                 engine.emit(sid, turn.id, "notice", {"text": f"{self.who[0]} 빈 답을 보냈어요"})
         engine._end(turn, result)

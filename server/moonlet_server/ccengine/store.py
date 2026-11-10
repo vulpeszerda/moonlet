@@ -261,10 +261,11 @@ class Store:
         return list(dict.fromkeys(r["model"] for r in rows))[:n]
 
     def default_model(self, backend: str) -> str | None:
-        """그 backend가 --model 없이(기본) 돈 마지막 턴의 실제 모델(turn_start의 model, LEADER-702). 아직 없으면 None.
+        """그 backend가 --model 없이(기본) 돈 마지막 턴의 실제 모델(turn_start의 model, LEADER-702 — init 줄에 모델이 없는
+        Codex·Kimi Code는 턴 끝에 CLI 기록에서 읽어 남긴 model 이벤트, LEADER-708). 아직 없으면 None.
         `asked`가 없는 옛 줄은 세션의 지금 모델로 본다."""
         r = self._q("SELECT json_extract(e.data, '$.model') AS model FROM cc_events e JOIN cc_sessions s ON s.id = e.session_id "
-                    "LEFT JOIN cc_session_backends b ON b.session_id = s.id WHERE e.kind='turn_start' "
+                    "LEFT JOIN cc_session_backends b ON b.session_id = s.id WHERE e.kind IN ('turn_start', 'model') "
                     "AND COALESCE(b.backend, 'claude')=? AND COALESCE(json_extract(e.data, '$.asked'), s.model, '')='' "
                     "AND json_extract(e.data, '$.model') IS NOT NULL ORDER BY e.seq DESC LIMIT 1", (backend,)).fetchone()
         return r["model"] if r else None
@@ -274,6 +275,7 @@ class Store:
         r = self._q("SELECT json_extract(e.data, '$.level') AS level FROM cc_events e "
                     "LEFT JOIN cc_session_backends b ON b.session_id = e.session_id WHERE e.kind='effort' "
                     "AND COALESCE(b.backend, 'claude')=? AND COALESCE(json_extract(e.data, '$.asked'), '')='' "
+                    "AND COALESCE(json_extract(e.data, '$.model'), '')='' "  # 기본 모델의 기본 노력(모델마다 다르다, LEADER-708)
                     "AND json_extract(e.data, '$.level') IS NOT NULL ORDER BY e.seq DESC LIMIT 1", (backend,)).fetchone()
         return r["level"] if r else None
 
@@ -367,6 +369,12 @@ class Store:
                         "ORDER BY seq DESC LIMIT 1", (sid, w)).fetchone()
             hits[sid] = snippet(r[0], w)
         return hits
+
+    def last_model(self, sid: int) -> dict | None:
+        """그 세션의 마지막 실제 모델 줄(turn_start·model 이벤트 중 model이 있는 것)의 data(LEADER-708)."""
+        r = self._q("SELECT * FROM cc_events WHERE session_id=? AND kind IN ('turn_start', 'model') "
+                    "AND json_extract(data, '$.model') IS NOT NULL ORDER BY seq DESC LIMIT 1", (sid,)).fetchone()
+        return self._event(r)["data"] if r else None
 
     def last_event(self, sid: int, kind: str) -> dict | None:
         r = self._q("SELECT * FROM cc_events WHERE session_id=? AND kind=? ORDER BY seq DESC LIMIT 1", (sid, kind)).fetchone()
