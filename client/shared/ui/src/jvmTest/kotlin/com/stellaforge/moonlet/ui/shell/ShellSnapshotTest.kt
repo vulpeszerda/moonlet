@@ -45,10 +45,15 @@ import com.stellaforge.moonlet.ui.messages.MessagesContent
 import com.stellaforge.moonlet.ui.messages.noticeTarget
 import androidx.compose.foundation.layout.BoxWithConstraints
 import com.stellaforge.moonlet.ui.common.LocalFrameBackground
-import com.stellaforge.moonlet.ui.sdui.ListDetailPanes
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.stellaforge.moonlet.ui.sdui.LIST_PANE
-import com.stellaforge.moonlet.ui.sdui.PaneToggle
 import com.stellaforge.moonlet.ui.sdui.LocalOpenedLink
+import com.stellaforge.moonlet.ui.sdui.PaneHeader
+import com.stellaforge.moonlet.ui.sdui.PaneRole
+import com.stellaforge.moonlet.ui.sdui.PaneStrip
+import com.stellaforge.moonlet.ui.sdui.paneHeader
 import com.stellaforge.moonlet.ui.sdui.RenderScope
 import com.stellaforge.moonlet.ui.sdui.ServerScreenContent
 import com.stellaforge.moonlet.ui.sdui.TWO_PANE_MIN
@@ -113,6 +118,8 @@ class ShellSnapshotTest {
         val rail: Boolean = false,
         // 경계를 끌어 바꾼 왼쪽 칸 폭(dp, LEADER-692). null이면 기본 폭.
         val listWidth: Int? = null,
+        // 왼쪽 칸 아래에 숨은 화면(B | C의 A, LEADER-696). 있으면 보이는 칸 중 가장 왼쪽 칸 머리 줄에 ←가 선다.
+        val under: UiScreen? = null,
     )
 
     private class Who(val me: Me, val badges: Map<String, Int>)
@@ -181,9 +188,9 @@ class ShellSnapshotTest {
             Shot("wide-1440-tf-ticket", owner, "tf", screen(dir, "tf"), wide = true, wideWidth = 1440, wideHeight = 900, detail = screen(dir, "tf-ticket")),
             // 한 칸씩 밀림(LEADER-691): 그리핀 목록 → 세션(A | B) → 세션에서 연 tf 티켓(B | C), 그리고 왼쪽 칸을 접은 B | C
             Shot("wide-1440-cc-session-ticket", owner, "admin.cc", screen(dir, "admin-cc-session"), wide = true, wideWidth = 1440, wideHeight = 900,
-                detail = screen(dir, "tf-ticket")),
+                detail = screen(dir, "tf-ticket"), under = screen(dir, "admin-cc")),
             Shot("wide-1440-cc-session-ticket-collapsed", owner, "admin.cc", screen(dir, "admin-cc-session"), wide = true, wideWidth = 1440, wideHeight = 900,
-                detail = screen(dir, "tf-ticket"), collapsed = true),
+                detail = screen(dir, "tf-ticket"), collapsed = true, under = screen(dir, "admin-cc")),
             // 왼쪽 메뉴를 아이콘 줄로 접음 · 메뉴와 두 칸 왼쪽 칸을 함께 접음 · 경계를 끌어 왼쪽 칸 560dp(LEADER-692)
             Shot("wide-1440-rail", owner, "admin.cc", screen(dir, "admin-cc"), wide = true, wideWidth = 1440, wideHeight = 900,
                 detail = screen(dir, "admin-cc-session"), rail = true),
@@ -361,18 +368,7 @@ class ShellSnapshotTest {
             // 앱 ServerScreen과 같은 판단: 본문 칸이 TWO_PANE_MIN 이상이면 두 칸(열린 상세가 있을 때)
             BoxWithConstraints {
                 if (detail != null && maxWidth >= TWO_PANE_MIN) {
-                    ListDetailPanes(
-                        list = {
-                            CompositionLocalProvider(
-                                LocalFrameBackground provides null,
-                                LocalOpenedLink provides list.body.firstNotNullOfOrNull(::firstLink),
-                            ) { Pane(list) }
-                        },
-                        detail = { Pane(detail, onClose = {}, pane = PaneToggle(shot.collapsed) {}) },
-                        folded = shot.collapsed,
-                        listWidth = shot.listWidth?.dp ?: LIST_PANE,
-                        onResize = {},
-                    )
+                    Strip(listOfNotNull(shot.under, list, detail), shot.collapsed, shot.listWidth?.dp ?: LIST_PANE)
                 } else {
                     Pane(detail ?: list)
                 }
@@ -380,8 +376,20 @@ class ShellSnapshotTest {
         }
     }
 
+    /** 앱 ServerScreen의 넓은 창 띠와 같은 칸·머리 줄([paneHeader]). 왼쪽 칸은 오른쪽 칸에 연 줄을 칠한다. */
     @Composable
-    private fun Pane(screen: UiScreen, onClose: (() -> Unit)? = null, pane: PaneToggle? = null) {
+    private fun Strip(stack: List<UiScreen>, folded: Boolean, listWidth: androidx.compose.ui.unit.Dp = LIST_PANE) {
+        PaneStrip(stack, folded = folded, listWidth = listWidth, onResize = {}) { screen, role ->
+            val left = role == PaneRole.Left
+            CompositionLocalProvider(
+                LocalFrameBackground provides LocalFrameBackground.current.takeUnless { left },
+                LocalOpenedLink provides if (left) screen.body.firstNotNullOfOrNull(::firstLink) else null,
+            ) { Pane(screen, paneHeader(role, stack.indexOf(screen))) }
+        }
+    }
+
+    @Composable
+    private fun Pane(screen: UiScreen, header: PaneHeader = PaneHeader()) {
         val entry = remember { UiEntry(screen.route, screen.params).also { it.show(screen, keepEdits = false) } }
         val scope = remember { RenderScope(baseUrl = "", form = entry.form, onCommands = {}, onEdit = { _, _ -> }) }
         ServerScreenContent(
@@ -391,10 +399,62 @@ class ShellSnapshotTest {
             listState = remember { LazyListState() },
             loading = false,
             error = null,
-            onBack = null,
-            onClose = onClose,
-            pane = pane,
+            onBack = header.back?.let { {} },
+            onClose = if (header.close) ({}) else null,
+            onFold = if (header.fold) ({}) else null,
         )
+    }
+
+    /**
+     * 넓은 창 칸 띠의 전환(집주인 지시 LEADER-696)을 실제 서버 화면으로 프레임마다 그린다: 그리핀 목록(A) · 세션(B) · 세션에서 연 tf 티켓(C).
+     * 장면마다 전환 시작 · 약 1/3 · 약 2/3 · 끝을 나란히 <dir>/png/shell-strip-<장면>.png로.
+     */
+    @Test
+    fun drawPaneTransitions() {
+        val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let(::File) ?: return
+        val owner = who(dir, "owner") ?: return
+        val out = File(dir, "png").apply { mkdirs() }
+        val a = screen(dir, "admin-cc")
+        val b = screen(dir, "admin-cc-session")
+        val c = screen(dir, "tf-ticket")
+        // 장면: 이름, 시작 (스택, 접힘), 끝 (스택, 접힘)
+        val scenes = listOf(
+            Triple("open", listOf(a) to false, listOf(a, b) to false),
+            Triple("close", listOf(a, b) to false, listOf(a) to false),
+            Triple("shift", listOf(a, b) to false, listOf(a, b, c) to false),
+            Triple("back", listOf(a, b, c) to false, listOf(a, b) to false),
+            Triple("fold", listOf(a, b) to false, listOf(a, b) to true),
+            Triple("unfold", listOf(a, b) to true, listOf(a, b) to false),
+        )
+        for ((name, from, to) in scenes) {
+            var state by mutableStateOf(from)
+            val scene = ImageComposeScene(STRIP_WIDTH * DENSITY, WIDE_HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
+                MoonletTheme(ThemeMode.LIGHT, 1f) {
+                    WideFrame(sidebar = { Sidebar(owner.me, "admin.cc", collapsed = false, onToggle = {}) {} }, snackbar = remember { SnackbarSpot() }) {
+                        Strip(state.first, state.second)
+                    }
+                }
+            }
+            try {
+                var t = 0L
+                fun at(ms: Long): Image {
+                    while (t < ms) {
+                        scene.render(t * 1_000_000L)
+                        t += 16
+                    }
+                    return scene.render(t * 1_000_000L)
+                }
+                val frames = mutableListOf(at(1_000))
+                state = to
+                val start = t
+                frames += at(start + 80)
+                frames += at(start + 160)
+                frames += at(start + 1_000)
+                File(out, "shell-strip-$name.png").writeBytes(png(sideBySide(frames)))
+            } finally {
+                scene.close()
+            }
+        }
     }
 
     /** 노드 안 첫 list_item이 여는 화면 — 두 칸 그림에서 그 줄을 '열린 줄'로 칠한다. */
@@ -463,6 +523,8 @@ class ShellSnapshotTest {
         const val HEIGHT = 780
         const val WIDE_WIDTH = 1024
         const val WIDE_HEIGHT = 700
+        // 칸 띠 전환 그림의 창 폭: 사이드바 260 + 본문 칸 1040(두 칸)
+        const val STRIP_WIDTH = 1300
         const val TOP_BAR = 64
         const val DENSITY = 2
         const val FRAME_NANOS = 16_000_000L
