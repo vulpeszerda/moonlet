@@ -25,6 +25,9 @@ object MoonletIcons {
     val Video = icon("Video", "M17,10.5V7c0,-0.55 -0.45,-1 -1,-1H4c-0.55,0 -1,0.45 -1,1v10c0,0.55 0.45,1 1,1h12c0.55,0 1,-0.45 1,-1v-3.5l4,4v-11l-4,4z")
     val ChevronRight = icon("ChevronRight","M10,6L8.59,7.41 13.17,12l-4.58,4.59L10,18l6,-6z")
     val Check = icon("Check", "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z")
+    // 넓은 창 두 칸의 왼쪽 칸 접기·펼치기(LEADER-691): 펼침 = 채운 왼쪽 칸 + 왼쪽 화살, 접힘 = 빈 틀 + 오른쪽 화살
+    val PanelClose = icon("PanelClose", "M3,3h6v18H3zM9,3h12v2H9zM9,19h12v2H9zM19,5h2v14h-2zM16,9.41L14.59,8l-4,4 4,4L16,14.59 13.41,12z")
+    val PanelOpen = icon("PanelOpen", "M3,3h18v2H3zM3,19h18v2H3zM3,5h2v14H3zM19,5h2v14h-2zM8,5h2v14H8zM12,9.41L13.41,8l4,4 -4,4L12,14.59 14.59,12z")
 
     // 하단 탭·'나' 화면(선 아이콘 — 서버 화면 아이콘과 같은 모양)
     val Home = icon("Home", "M12,5.69l5,4.5V18h-2v-6H9v6H7v-7.81l5,-4.5M12,3L2,12h3v8h6v-6h2v6h6v-8h3L12,3z")

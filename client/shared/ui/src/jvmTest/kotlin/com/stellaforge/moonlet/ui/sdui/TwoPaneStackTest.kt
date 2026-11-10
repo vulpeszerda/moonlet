@@ -17,10 +17,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * 넓은 창의 목록-상세 두 칸(집주인 지시 DV-655): 스택 맨 아래(목록)는 왼쪽에 남고 그 위가 오른쪽 칸이다.
- * - 목록에서 연 화면은 오른쪽 칸을 바꾼다(쌓지 않음). 오른쪽 칸에서 연 화면은 그 칸에 쌓이고 뒤로 한 단계.
- * - 목록의 서버 액션은 목록 화면(route)으로 부른다 — 맨 위(오른쪽 칸) 화면으로 부르지 않는다.
- * - 닫기(toRoot)면 목록만. 한 칸(twoPane 끔)이면 예전처럼 늘 쌓는다.
+ * 넓은 창의 두 칸(DV-655 → 집주인 지시 LEADER-691): 맨 위가 오른쪽 칸, 그 바로 아래(직전 화면)가 왼쪽 칸이다.
+ * - A → B → C면 `A` → `A | B` → `B | C`, 뒤로 가면 `A | B`. 왼쪽 칸에서 연 화면은 오른쪽 칸을 바꾼다(쌓지 않음).
+ * - 왼쪽 칸의 서버 액션은 왼쪽 칸 화면(route)으로 부른다 — 맨 위(오른쪽 칸) 화면으로 부르지 않는다.
+ * - 접힘은 이동해도 남는다. 닫기(toRoot)면 첫 화면만. 한 칸(twoPane 끔)이면 예전처럼 늘 쌓는다.
  */
 class TwoPaneStackTest {
     private fun cmd(s: String): JsonObject = Json.parseToJsonElement(s).jsonObject
@@ -57,34 +57,58 @@ class TwoPaneStackTest {
             val root = withContext(Dispatchers.Main) { vm.stack.first() }
             until { root.screen != null }
 
-            // 목록 → 세션 2: 오른쪽 칸에 연다
+            fun name(e: UiEntry?) = e?.let { it.route + (it.link.second["s"]?.let { s -> "#$s" } ?: "") }
+
+            // A → B: `A | B`(목록 → 세션 2를 오른쪽 칸에)
             withContext(Dispatchers.Main) { vm.run(listOf(nav("2")), origin = root) }
             until { vm.stack.size == 2 && vm.current.screen != null }
             assertEquals(listOf("admin.cc", "admin.cc/session#2"), stack())
+            withContext(Dispatchers.Main) { assertEquals("admin.cc", name(vm.left)) }
 
-            // 오른쪽 칸 → tf 티켓: 그 칸에 쌓인다
+            // B → C: `B | C` — 한 칸씩 밀려 왼쪽 칸이 직전 화면(세션 2)이 된다. 첫 화면에 고정되지 않는다(LEADER-691)
             withContext(Dispatchers.Main) { vm.run(listOf(cmd("""{"type":"open_url","url":"moonlet://tf/ticket?t=DV-655"}"""))) }
             until { vm.stack.size == 3 && vm.current.screen != null }
             assertEquals(listOf("admin.cc", "admin.cc/session#2", "tf/ticket"), stack())
+            withContext(Dispatchers.Main) {
+                assertEquals("admin.cc/session#2", name(vm.left))
+                assertTrue(vm.isShown(vm.left!!) && !vm.isShown(root))
+            }
 
-            // 목록에서 다른 줄(세션 4): 오른쪽 칸을 그 화면 하나로 바꾼다(쌓지 않음)
-            withContext(Dispatchers.Main) { vm.run(listOf(nav("4")), origin = root) }
-            until { vm.stack.size == 2 && vm.current.link.second["s"] == "4" && vm.current.screen != null }
-            assertEquals(listOf("admin.cc", "admin.cc/session#4"), stack())
-            withContext(Dispatchers.Main) { assertEquals("admin.cc/session" to mapOf("s" to "4"), vm.stack[1].link) }
+            // 뒤로: `B | C` → `A | B`
+            withContext(Dispatchers.Main) { vm.back() }
+            assertEquals(listOf("admin.cc", "admin.cc/session#2"), stack())
+            withContext(Dispatchers.Main) { assertEquals("admin.cc", name(vm.left)) }
 
-            // 목록의 서버 액션은 목록 화면으로 부른다(오른쪽 칸이 열려 있어도)
-            withContext(Dispatchers.Main) { vm.run(listOf(cmd("""{"type":"call","name":"archive","args":{"s":"2"}}""")), origin = root) }
+            // 다시 `B | C`로 연 뒤, 왼쪽 칸(세션 2)에서 연 화면은 오른쪽 칸을 바꾼다: `B | D`(쌓지 않음)
+            withContext(Dispatchers.Main) { vm.run(listOf(cmd("""{"type":"open_url","url":"moonlet://tf/ticket?t=DV-655"}"""))) }
+            until { vm.stack.size == 3 && vm.current.screen != null }
+            val b = withContext(Dispatchers.Main) { vm.left!! }
+            withContext(Dispatchers.Main) { vm.run(listOf(nav("4")), origin = b) }
+            until { vm.stack.size == 3 && vm.current.link.second["s"] == "4" && vm.current.screen != null }
+            assertEquals(listOf("admin.cc", "admin.cc/session#2", "admin.cc/session#4"), stack())
+            withContext(Dispatchers.Main) { assertEquals(b, vm.left) }
+
+            // 왼쪽 칸의 서버 액션은 왼쪽 칸 화면으로 부른다(오른쪽 칸이 열려 있어도)
+            withContext(Dispatchers.Main) { vm.run(listOf(cmd("""{"type":"call","name":"archive","args":{"s":"2"}}""")), origin = b) }
             until { actions.isNotEmpty() }
-            assertTrue("\"route\":\"admin.cc\"" in actions.last(), actions.last())
-            // 목록이 낸 back은 오른쪽 칸을 닫지 않는다
-            withContext(Dispatchers.Main) { vm.run(listOf(cmd("""{"type":"back"}""")), origin = root) }
+            assertTrue("\"route\":\"admin.cc/session\"" in actions.last(), actions.last())
+            // 왼쪽 칸이 낸 back은 오른쪽 칸을 닫지 않는다
+            withContext(Dispatchers.Main) { vm.run(listOf(cmd("""{"type":"back"}""")), origin = b) }
             delay(100)
-            assertEquals(2, stack().size)
+            assertEquals(3, stack().size)
 
-            // 닫기(×) → 목록만
+            // 접힘은 사람이 펼칠 때까지 이동·뒤로 가기 뒤에도 남는다(LEADER-691)
+            withContext(Dispatchers.Main) {
+                vm.leftCollapsed = true
+                vm.back()
+                assertTrue(vm.leftCollapsed)
+                vm.leftCollapsed = false
+            }
+
+            // 닫기(×) → 첫 화면만
             withContext(Dispatchers.Main) { vm.toRoot() }
             assertEquals(listOf("admin.cc"), stack())
+            withContext(Dispatchers.Main) { assertEquals(null, vm.left) }
 
             // 한 칸(좁은 창): 목록에서 연 화면도 예전처럼 쌓인다
             withContext(Dispatchers.Main) { vm.twoPane = false }

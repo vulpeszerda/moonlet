@@ -17,6 +17,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -270,17 +277,23 @@ internal class ServerScreenViewModel(
     private val calling = mutableMapOf<Triple<UiEntry, String, JsonObject>, Boolean>()
 
     /**
-     * 넓은 창의 두 칸(목록-상세, 집주인 지시 DV-655): 켜져 있으면 스택 맨 아래(메뉴 첫 화면)가 왼쪽 목록으로 늘 보이고,
-     * 그 위 화면들이 오른쪽 칸에 쌓인다. 목록에서 연 화면은 오른쪽 칸을 바꾸고(쌓지 않음), 오른쪽 칸에서 연 화면은 그 칸에 쌓인다.
+     * 넓은 창의 두 칸(DV-655 → 집주인 지시 LEADER-691): 켜져 있으면 맨 위 화면이 오른쪽 칸, 그 바로 아래(직전 화면)가 왼쪽 칸이다.
+     * 한 칸씩 밀린다 — A → B → C로 열면 `A` → `A | B` → `B | C`, 뒤로 가면 `A | B`. 왼쪽 칸에서 연 화면은 오른쪽 칸을 바꾼다(쌓지 않음).
      * 화면 틀이 폭을 재어 정한다. 스택은 한 칸일 때와 같아 창을 좁히면 맨 위 화면이 그대로 보인다.
      */
     var twoPane by mutableStateOf(false)
 
-    /** 지금 보이는 화면인가: 맨 위 화면, 두 칸이면 왼쪽 목록도. */
-    fun isShown(entry: UiEntry): Boolean = entry === current || (twoPane && entry === stack.first())
+    /** 사람이 왼쪽 칸을 접었는지(LEADER-691). 접으면 왼쪽 칸 자리에 세로 띠만 남는다. 사람이 직접 접었으니 이동해도 그대로 둔다. */
+    var leftCollapsed by mutableStateOf(false)
 
-    /** 지금 보이는 화면들(두 칸이면 목록 + 맨 위). */
-    private fun shownEntries(): List<UiEntry> = if (twoPane && stack.size > 1) listOf(stack.first(), current) else listOf(current)
+    /** 두 칸의 왼쪽 칸 화면(맨 위 바로 아래). 한 칸이거나 화면이 하나뿐이면 null. */
+    val left: UiEntry? get() = if (twoPane && stack.size > 1) stack[stack.lastIndex - 1] else null
+
+    /** 지금 보이는 화면인가: 맨 위 화면, 두 칸이면 왼쪽 칸도(접혀 있어도 — 펼치면 바로 최신이게). */
+    fun isShown(entry: UiEntry): Boolean = entry === current || entry === left
+
+    /** 지금 보이는 화면들(두 칸이면 왼쪽 칸 + 맨 위). */
+    private fun shownEntries(): List<UiEntry> = listOfNotNull(left, current)
 
     var loading by mutableStateOf(false)
         private set
@@ -444,8 +457,8 @@ internal class ServerScreenViewModel(
                     val params = command.obj("params")?.mapNotNull { (k, v) -> v.text?.let { k to it } }?.toMap().orEmpty()
                     if (!open(route, params)) return
                 }
-                // 두 칸의 목록이 낸 back은 오른쪽 칸을 닫지 않는다(목록은 뒤로 갈 곳이 없다).
-                "back" -> if (!(twoPane && at === stack.first())) back()
+                // 두 칸의 왼쪽 칸이 낸 back은 오른쪽 칸을 닫지 않는다(뒤로는 오른쪽 칸의 일이다).
+                "back" -> if (at !== left) back()
                 "reload" -> fetch(at, keepEdits = true, pressed = quiet)
                 "render" -> command.obj("screen")
                     ?.let { runCatching { UiJson.decodeFromJsonElement<UiScreen>(it) }.getOrNull() }
@@ -471,15 +484,15 @@ internal class ServerScreenViewModel(
     /**
      * 하위 화면을 연다. [SKELETON_DELAY_MS] 안에 응답이 오면 받은 화면을 바로 쌓고(빠른 응답에 뼈대가 번쩍이지 않게, #25),
      * 늦으면 먼저 쌓아 뼈대를 그린 뒤 응답으로 채운다. 실패하면 쌓았던 화면을 빼고 알림. 이어서 다음 명령을 실행할지 돌려준다.
-     * 두 칸에서 왼쪽 목록([origin])이 열면 오른쪽 칸을 그 화면 하나로 바꾼다(macOS 메일·Slack처럼 — DV-655).
+     * 두 칸에서 왼쪽 칸([origin])이 열면 오른쪽 칸을 그 화면으로 바꾼다(macOS 메일·Slack처럼 — DV-655).
      */
     private suspend fun navigate(route: String, params: Map<String, String>, quiet: Boolean = false, origin: UiEntry = current): Boolean {
         if (opening != null) return false
         val from = current
         val entry = UiEntry(route, params, repo.skeleton(route))
-        val replace = twoPane && origin === stack.first() && stack.size > 1
+        val replace = origin === left
         fun place() {
-            if (replace) stack.removeRange(1, stack.size)
+            if (replace) stack.remove(from)
             stack.add(entry)
             error = null
         }
@@ -642,54 +655,69 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         onBackCompleted = vm::back,
     )
 
-    /** 화면 하나. [paneTop]이면 두 칸의 오른쪽 칸 맨 아래 화면이다 — 뒤로(←) 대신 닫기(×)만 있다. */
+    /**
+     * 화면 하나. [paneTop]이면 두 칸의 오른쪽 칸 맨 아래 화면이다 — 뒤로(←) 대신 닫기(×)만 있다.
+     * [side]는 이 화면이 그려지는 칸이 보여야 할 화면이다(한 칸·오른쪽 칸 = 맨 위, 왼쪽 칸 = [ServerScreenViewModel.left]). 아니면 사라지는 중이다.
+     */
     @Composable
-    fun Entry(shown: UiEntry, paneTop: Boolean = false, onClose: (() -> Unit)? = null) {
+    fun Entry(shown: UiEntry, side: UiEntry?, paneTop: Boolean = false, onClose: (() -> Unit)? = null, pane: PaneToggle? = null) {
         val shownScreen = shown.screen
-        LeavingScreen(leaving = !vm.isShown(shown)) {
+        val leaving = shown !== side
+        // 한 칸씩 밀릴 때(A | B → B | C) B가 오른쪽 칸에서 나가며 왼쪽 칸에 들어온다. 나가는 쪽은 스크롤 상태를 따로 써
+        // 같은 목록 상태를 두 목록이 함께 쥐지 않게 한다.
+        val ghost = remember(shown) { LazyListState(shown.listState.firstVisibleItemIndex, shown.listState.firstVisibleItemScrollOffset) }
+        LeavingScreen(leaving = leaving) {
             ServerScreenContent(
                 screen = shownScreen,
                 // 뼈대 동안 하위 화면 제목은 비워 둔다(제목은 내용이라 기기에 저장하지 않는다).
                 title = shownScreen?.title ?: if (vm.stack.firstOrNull() !== shown) "" else menu.title,
                 skeleton = shown.skeleton,
                 scope = rememberEntryScope(vm, shown, base, core),
-                listState = shown.listState,
+                listState = if (leaving && vm.isShown(shown)) ghost else shown.listState,
                 search = shown.search,
                 loading = vm.loading && shown === entry,
                 error = vm.error.takeIf { shown === entry },
-                // 사라지는 중인 화면의 뒤로 버튼은 모양만 남기고 누름은 무시한다(두 번 눌려 두 단계 빠지지 않게).
-                onBack = if (vm.stack.firstOrNull() !== shown && !paneTop) ({ if (shown === vm.current) vm.back() }) else null,
+                // 사라지는 중인 화면의 뒤로 버튼은 모양만 남기고 누름은 무시한다(두 번 눌려 두 단계 빠지지 않게). 왼쪽 칸에는 없다.
+                onBack = if (vm.stack.firstOrNull() !== shown && !paneTop && side === entry) ({ if (shown === vm.current) vm.back() }) else null,
                 onClose = onClose,
+                pane = pane,
             )
         }
     }
 
     /** 화면(세션 등)을 옮길 때 툭 바뀌지 않게 짧게 페이드 + 살짝 밀기(LEADER-532). 화면마다 스크롤·폼을 따로 두니 전환 중에도 이어진다. */
     @Composable
-    fun Stack(target: UiEntry, onClose: (() -> Unit)? = null) {
-        AnimatedContent(target, Modifier.fillMaxSize(), transitionSpec = { screenTransition(forward = initialState in vm.stack) }) { shown ->
+    fun Stack(target: UiEntry, onClose: (() -> Unit)? = null, pane: PaneToggle? = null) {
+        AnimatedContent(target, Modifier.fillMaxSize(), transitionSpec = {
+            // 스택 위로 옮기면(새로 열거나 한 칸 밀림) 오른쪽에서, 빠지거나 아래로 내려가면 왼쪽에서 들어온다.
+            screenTransition(forward = initialState in vm.stack && vm.stack.indexOf(initialState) < vm.stack.indexOf(targetState))
+        }) { shown ->
             // 오른쪽 칸의 맨 아래 화면인지는 열 때 한 번 잰다 — 바뀌어 나가는 화면(스택에서 빠짐)의 머리 줄이 흔들리지 않게.
             val paneTop = onClose != null && remember(shown) { vm.stack.indexOf(shown) <= 1 }
-            Entry(shown, paneTop, onClose)
+            Entry(shown, target, paneTop, onClose, pane)
         }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // 넓은 창(상단 바 없는 넓은 틀 + 본문 칸이 TWO_PANE_MIN 이상)은 목록-상세 두 칸(DV-655). 폰·좁은 창은 지금처럼 한 칸 쌓기.
+        // 넓은 창(상단 바 없는 넓은 틀 + 본문 칸이 TWO_PANE_MIN 이상)은 두 칸(DV-655). 폰·좁은 창은 지금처럼 한 칸 쌓기.
         val twoPane = LocalTopBar.current == null && maxWidth >= TWO_PANE_MIN
         SideEffect { vm.twoPane = twoPane }
-        val root = vm.stack.first()
         if (twoPane) {
-            val detail = entry.takeIf { it !== root }
+            // 왼쪽 칸 = 직전 화면, 오른쪽 칸 = 맨 위(LEADER-691). 화면이 하나면 그 화면이 칸을 다 쓴다.
+            val left = vm.stack.getOrNull(vm.stack.lastIndex - 1)
+            val detail = entry.takeIf { left != null }
+            val collapsed = vm.leftCollapsed && detail != null
+            val pane = PaneToggle(collapsed) { vm.leftCollapsed = !vm.leftCollapsed }
             ListDetailPanes(
-                // 오른쪽 칸이 화면 틀(창 바탕·스낵바 자리)을 맡고, 목록은 제 바탕만 그린다.
+                // 오른쪽 칸이 화면 틀(창 바탕·스낵바 자리)을 맡고, 왼쪽 칸은 제 바탕만 그린다.
                 list = {
                     CompositionLocalProvider(
                         LocalFrameBackground provides LocalFrameBackground.current.takeIf { detail == null },
-                        LocalOpenedLink provides vm.stack.getOrNull(1)?.link,
-                    ) { Entry(root) }
+                        LocalOpenedLink provides detail?.link,
+                    ) { Stack(left ?: entry) }
                 },
-                detail = detail?.let { { Stack(it, onClose = vm::toRoot) } },
+                detail = detail?.let { { Stack(it, onClose = vm::toRoot, pane = pane) } },
+                strip = if (collapsed && left != null) ({ PaneStrip(left.screen?.title ?: menu.title) { vm.leftCollapsed = false } }) else null,
             )
         } else {
             Stack(entry)
@@ -760,18 +788,60 @@ internal fun JsonObject.linkTarget(): Pair<String, Map<String, String>>? {
     }
 }
 
+/** 두 칸의 왼쪽 칸 접기·펼치기(LEADER-691). 오른쪽 칸 머리 줄 맨 왼쪽 버튼이 쓴다. */
+internal class PaneToggle(val collapsed: Boolean, val onToggle: () -> Unit)
+
+/** 접힌 왼쪽 칸이 남기는 세로 띠의 폭(LEADER-691 — Slack처럼 자리를 차지하는 띠). */
+internal val PANE_STRIP = 40.dp
+
 /**
- * 넓은 창의 목록-상세 두 칸(DV-655, Material 3 list-detail · macOS 메일·Slack식 열고 닫기).
- * [detail]이 없으면 목록이 칸 폭을 다 쓰고, 있으면 목록은 왼쪽 [LIST_PANE] 폭으로 줄고 오른쪽에 상세가 선다. 폭은 짧게 움직인다.
+ * 접힌 왼쪽 칸 자리의 세로 띠(LEADER-691): 왼쪽 칸 화면 제목을 세로로 세워 보여 주고, 누르면 왼쪽 칸을 펼친다.
+ * 내용 위에 떠 있지 않고 칸 하나로 자리를 차지한다.
+ */
+@Composable
+internal fun PaneStrip(title: String, onExpand: () -> Unit) {
+    val c = MoonletTheme.colors
+    Box(
+        Modifier.fillMaxSize().background(c.surface).clickable(onClickLabel = "왼쪽 칸 펼치기", onClick = onExpand)
+            .semantics { contentDescription = "왼쪽 칸 펼치기: $title" },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Text(
+            title,
+            Modifier.padding(top = 20.dp).verticalText(),
+            color = c.textMuted,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 글을 위로 세운다(왼쪽으로 90° 돌림). 돌린 모양대로 자리를 잡는다 — 띠 높이까지 쓰고 넘치면 말줄임. */
+private fun Modifier.verticalText(): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(Constraints(maxWidth = (constraints.maxHeight - 40.dp.roundToPx()).coerceAtLeast(0), maxHeight = constraints.maxWidth))
+    layout(placeable.height, placeable.width) {
+        placeable.placeWithLayer(-(placeable.width - placeable.height) / 2, (placeable.width - placeable.height) / 2) { rotationZ = -90f }
+    }
+}
+
+/**
+ * 넓은 창의 두 칸(DV-655, Material 3 list-detail · macOS 메일·Slack식 열고 닫기).
+ * [detail]이 없으면 [list]가 칸 폭을 다 쓰고, 있으면 왼쪽 [LIST_PANE] 폭으로 줄고 오른쪽에 상세가 선다. 폭은 짧게 움직인다.
+ * [strip]이 있으면(왼쪽 칸을 접음, LEADER-691) 왼쪽 칸 대신 [PANE_STRIP] 폭의 세로 띠가 서고 오른쪽 칸이 그만큼 넓어진다.
  * 앱(ServerScreen)과 화면 그림(ShellSnapshotTest)이 같이 쓴다.
  */
 @Composable
-internal fun ListDetailPanes(list: @Composable () -> Unit, detail: (@Composable () -> Unit)?) {
+internal fun ListDetailPanes(list: @Composable () -> Unit, detail: (@Composable () -> Unit)?, strip: (@Composable () -> Unit)? = null) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val listWidth by animateDpAsState(if (detail != null) LIST_PANE else maxWidth, tween(SCREEN_ENTER_MS, easing = FastOutSlowInEasing), label = "list-pane")
+        val folded = strip != null && detail != null
+        val target = if (detail == null) maxWidth else if (folded) PANE_STRIP else LIST_PANE
+        val listWidth by animateDpAsState(target, tween(SCREEN_ENTER_MS, easing = FastOutSlowInEasing), label = "list-pane")
         Row(Modifier.fillMaxSize()) {
             // 닫을 때·창 크기를 바꿀 때는 바로 칸을 다 쓴다(폭이 창을 늦게 따라오지 않게). 열 때만 줄어든다.
-            Box((if (detail != null) Modifier.width(listWidth) else Modifier.fillMaxWidth()).fillMaxHeight()) { list() }
+            Box((if (detail != null) Modifier.width(listWidth) else Modifier.fillMaxWidth()).fillMaxHeight().clipToBounds()) {
+                if (folded) strip!!() else list()
+            }
             if (detail != null) {
                 VerticalDivider(color = MoonletTheme.colors.line)
                 Box(Modifier.weight(1f).fillMaxHeight()) { detail() }
@@ -828,6 +898,8 @@ internal fun ServerScreenContent(
     search: ScreenSearchState = remember { ScreenSearchState() },
     /** 두 칸의 오른쪽 칸을 닫는다(머리 줄 맨 끝 ×, DV-655). 한 칸이면 null. */
     onClose: (() -> Unit)? = null,
+    /** 두 칸의 왼쪽 칸 접기·펼치기(머리 줄 맨 왼쪽, LEADER-691). 한 칸이면 null. */
+    pane: PaneToggle? = null,
 ) {
     val screenActions = screen?.actions?.takeIf { it.isNotEmpty() }
     ReadingText(screen.isChat) {
@@ -836,6 +908,14 @@ internal fun ServerScreenContent(
         loading = loading,
         error = error,
         onBack = onBack,
+        leading = pane?.let { p ->
+            {
+                IconButton(onClick = p.onToggle) {
+                    if (p.collapsed) Icon(MoonletIcons.PanelOpen, contentDescription = "왼쪽 칸 펼치기")
+                    else Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기")
+                }
+            }
+        },
         actions = if (screenActions == null && onClose == null) null else ({
             screenActions?.forEach { UiNode(it, scope) }
             onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } }
