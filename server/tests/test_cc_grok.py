@@ -149,6 +149,10 @@ def test_tf_command_and_grok_cut():
     assert grok_cut("Read", {"file_path": f"{state}/db.sqlite"}, prot, state) is None
     assert grok_cut("Bash", {"command": f"ls {state}"}, prot, state) is None
     assert grok_cut("Bash", {"command": "uv run pytest"}, prot, state) is None
+    # 읽기만 하는 for 반복문은 쓰기가 아니다 — 세션 111 turn 395가 이 명령으로 끊김(DV-695)
+    loop = f'cd {state}/homes && for d in */; do echo "=== $d ==="; head -30 "$d/agent.toml" 2>/dev/null; done'
+    assert grok_cut("Bash", {"command": loop}, prot, state) is None
+    assert "tf 상태 폴더" in grok_cut("Bash", {"command": f"cd {state}/homes && for d in */; do rm -rf $d; done"}, prot, state)
     # 엔진 MCP 도구는 글에 tf 상태 폴더 경로가 있어도 쓰기로 보지 않는다(일은 엔진이 한다) — 비밀 폴더는 그대로 끊는다(DV-618)
     assert grok_cut("mcp__moonlet_tf__send", {"title": "t", "body": f"{state} 폴더 얘기"}, prot, state) is None
     # 글 내용 칸(tf 본문·Edit 글·Grep 패턴)에 비밀 폴더가 적힌 것은 접근이 아니다 — 경로 칸에 쓰면 끊는다(DV-633)

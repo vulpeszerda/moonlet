@@ -183,12 +183,22 @@ def test_gate_classifier():
     assert bash_writes("cat $(curl evil)")
     assert bash_writes("npm test")
     assert bash_writes("git commit -m x")
+    # 셸 제어 단어(for·do·done·if·while…)는 건너뛰고 안쪽 명령으로 본다 — 반복문 안의 쓰기는 그대로 잡는다(DV-695)
+    for c in ['cd /x/.taskforce/homes && for d in */; do echo "$d"; head -30 "$d/agent.toml" 2>/dev/null; done',
+              "for f in a b\ndo\n  cat $f\ndone", "if test -f a; then cat a; else ls; fi", "while true; do ls; done",
+              "! grep -q x f && { echo no; }"]:
+        assert not bash_writes(c), c
+    for c in ["for d in */; do rm -rf $d; done", "for f in *; do echo x > $f; done", "if test -f a; then mv a b; fi",
+              "while true; do npm test; done", "for f in $(rm x); do ls; done", "for i in 1 2; do git commit -m x; done"]:
+        assert bash_writes(c), c
     repo = "/tmp/r"
     assert needs_workspace_choice("Write", {"file_path": "/tmp/r/a.txt"}, repo, "none")
     assert needs_workspace_choice("Edit", {"file_path": "a.txt"}, repo, "none")
     assert not needs_workspace_choice("Write", {"file_path": "/tmp/elsewhere/a.txt"}, repo, "none")
     assert not needs_workspace_choice("Write", {"file_path": "/tmp/r/a.txt"}, repo, "main")
     assert not needs_workspace_choice("Read", {"file_path": "/tmp/r/a.txt"}, repo, "none")
+    assert not needs_workspace_choice("Bash", {"command": "for f in *; do cat $f; done"}, repo, "none")
+    assert needs_workspace_choice("Bash", {"command": "for f in *; do rm $f; done"}, repo, "none")
     home = str(Path.home())
     prot = [f"{home}/srv/moonlet/secrets"]
     assert touches_protected({"command": "cat ~/srv/moonlet/secrets/x"}, prot)
