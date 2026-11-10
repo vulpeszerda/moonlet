@@ -4,11 +4,22 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/** 앱 안 화면 링크(DV-437): 서버 cc.session_link가 만드는 `moonlet://admin.cc/session?s=<id>`. */
+/** 앱 안 화면 링크: 서버 cc.session_link가 만드는 경로형 `moonlet://griffin/<id>`(LEADER-661)와 옛 `moonlet://admin.cc/session?s=<id>`(DV-437). */
 class ScreenLinkTest {
     @Test
     fun griffinSessionLinkOpensSessionScreenInItsMenu() {
-        assertEquals(ScreenLink("admin.cc", "admin.cc/session", mapOf("s" to "12")), ScreenLink.parse("moonlet://admin.cc/session?s=12"))
+        val want = ScreenLink("admin.cc", "admin.cc/session", mapOf("s" to "12"))
+        assertEquals(want, ScreenLink.parse("moonlet://griffin/12"))
+        assertEquals(want, ScreenLink.parse("moonlet://admin.cc/session?s=12"))  // 옛 주소도 그대로
+    }
+
+    @Test
+    fun tfTicketPathBeforeAndAfterInstancePrefix() {
+        // 노드는 서버가 번호 접두어로(없으면 그리핀이 잇는 tf로) 고른다 — ui/links.py resolve
+        assertEquals(ScreenLink("tf", "tf/ticket", mapOf("t" to "moonlet.LEADER-646")), ScreenLink.parse("moonlet://tf/moonlet.LEADER-646"))
+        assertEquals(ScreenLink("tf", "tf/ticket", mapOf("t" to "LEADER-646")), ScreenLink.parse("moonlet://tf/LEADER-646"))
+        assertEquals(ScreenLink("tf", "tf/ticket", mapOf("node" to "moonlet:/", "t" to "LEADER-646")),
+            ScreenLink.parse("moonlet://tf/ticket?node=moonlet:/&t=LEADER-646"))
     }
 
     @Test

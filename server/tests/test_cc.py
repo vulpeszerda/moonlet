@@ -1276,7 +1276,11 @@ def test_end_to_end_with_real_engine(cfg, tmp_path):
             assert eng.session(sid)["session"]["status"] == "idle"
             menu = _screen(c, owner, "admin.cc/menu", {"s": str(sid)}).json()
             items = {n["headline"]: n["action"] for n in walk(menu) if n.get("type") == "list_item"}
-            assert items["대화 링크 복사"] == {"type": "copy", "text": f"moonlet://admin.cc/session?s={sid}", "message": "대화 링크를 복사했어요"}
+            assert items["대화 링크 복사"] == {"type": "copy", "text": f"moonlet://griffin/{sid}", "message": "대화 링크를 복사했어요"}
+            # 그 링크(경로형, LEADER-661)를 옛 앱처럼 route로 보내도 같은 대화 화면 — 옛 주소의 route·params도 그대로
+            for route, params in ((f"griffin/{sid}", {}), ("admin.cc/session", {"s": str(sid)})):
+                page = _screen(c, owner, route, params).json()
+                assert (page["route"], page["params"]) == ("admin.cc/session", {"s": str(sid)}), route
             assert items["보관하기"]["name"] == "archive" and items["보관하기"]["confirm"]
             r = action(c, owner, "admin.cc/menu", "archive", params={"s": str(sid)}, args=items["보관하기"]["args"])
             effects = r.json()["effects"]

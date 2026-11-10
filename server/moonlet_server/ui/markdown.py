@@ -12,6 +12,7 @@ from typing import Any
 
 from urllib.parse import parse_qsl, urlparse
 
+from . import links as app_links
 from .nodes import SPACE, Node, button, column, copy, divider, icon, navigate, open_url, row, text
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
@@ -21,19 +22,18 @@ _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
 _RULE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
 
 
-# moonlet://<route>?<params> = 앱 안 화면 링크(예: 그리핀 대화 링크, DV-437). 앱이 그 화면을 연다(ScreenLink.parse).
+# moonlet:// = 앱 안 화면 링크(그리핀 대화 `moonlet://griffin/12` 등 — ui/links.py, LEADER-661). 앱이 그 화면을 연다(ScreenLink.parse).
 _MD_LINK = re.compile(r"\[([^\]]*)\]\(((?:https?|moonlet)://[^)\s]+)\)")
 _BARE_URL = re.compile(r"(?:https?|moonlet)://[^\s<>\"'`\]]+")
 _GITHUB = re.compile(r"^https?://github\.com/[^/]+/([^/]+)/(pull|issues)/(\d+)")
-_CC_SESSION = re.compile(r"^moonlet://admin\.cc/session\?s=(\d+)$")
 MAX_LINKS = 4
 
 
 def _link_label(url: str) -> str:
     if m := _GITHUB.match(url):
         return f"{m.group(1)} {'PR' if m.group(2) == 'pull' else 'issue'} #{m.group(3)}"
-    if m := _CC_SESSION.match(url):
-        return f"그리핀 대화 #{m.group(1)}"
+    if name := app_links.label(url):
+        return name
     u = urlparse(url)
     label = (u.netloc + u.path).rstrip("/")
     return label if len(label) <= 40 else label[:39] + "…"
@@ -62,7 +62,8 @@ def link_command(url: str) -> dict:
     """링크 버튼 명령. 앱 안 화면 링크(moonlet://)는 navigate — 링크를 여는 법을 모르는 옛 앱에서도 그 화면이 열린다."""
     u = urlparse(url)
     if u.scheme == "moonlet":
-        return navigate(u.netloc + u.path, **dict(parse_qsl(u.query)))
+        route, params = app_links.resolve((u.netloc + u.path).rstrip("/"), dict(parse_qsl(u.query)), "")
+        return navigate(route, **params)
     return open_url(url)
 
 
@@ -124,6 +125,17 @@ def inline_links(value: str) -> list[dict[str, str]]:
     return out
 
 
+def named_links(value: str) -> tuple[str, list[dict[str, str]]]:
+    """inline_links와 같되 맨 앱 안 주소는 글에서 이름으로 바꾼다(`moonlet://griffin/12` → `그리핀 대화 #12`, LEADER-661).
+    돌려주는 것은 (화면에 보일 글, links 칸)."""
+    found = inline_links(value)
+    for link in found:
+        if link["text"] == link["url"] and (name := app_links.label(link["url"])):
+            value = re.sub(re.escape(link["url"]) + r"(?![\w/?=&])", lambda _: name, value, count=1)
+            link["text"] = name
+    return value, found
+
+
 # 글자 꾸밈(렌더러 11 text runs). 코드가 먼저다 — 코드 안의 `**`·`_`를 꾸밈으로 읽지 않게.
 _INLINE = re.compile(
     r"`(?P<code>[^`\n]+)`"
@@ -165,7 +177,8 @@ def runs(value: str, style: dict | None = None) -> list[dict]:
             url = m.group("url").rstrip(".,;:!?")
             while url.endswith(")") and url.count(")") > url.count("("):
                 url = url[:-1]
-            inner = [{"text": url, **style, "url": url}]
+            # 맨 앱 안 주소는 이름으로 보인다(`그리핀 대화 #12`, LEADER-661). 그 밖의 주소는 그대로.
+            inner = [{"text": app_links.label(url) or url, **style, "url": url}]
             at = m.start() + len(url)
         for part in inner:
             add(part)

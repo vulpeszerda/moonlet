@@ -1,3 +1,4 @@
+from moonlet_server.ui import links
 from moonlet_server.ui import markdown as md
 from moonlet_server.ui.nodes import NODE_TYPES
 
@@ -72,18 +73,51 @@ def test_no_links_no_buttons():
 
 
 def test_app_screen_links():
-    """moonlet://<route>?<params> = 앱 안 화면 링크(DV-437, 그리핀 대화 링크). 맨 주소·[글](주소) 모두 링크가 되고,
-    옛 앱용 링크 버튼은 open_url이 아니라 navigate — 링크 여는 법을 모르는 앱에서도 그 화면이 열린다."""
-    value = "참고: moonlet://admin.cc/session?s=12 · [그 대화](moonlet://admin.cc/session?s=3)"
-    assert md.links(value) == [("그 대화", "moonlet://admin.cc/session?s=3"), ("그리핀 대화 #12", "moonlet://admin.cc/session?s=12")]
+    """moonlet:// = 앱 안 화면 링크(DV-437 → 경로형 LEADER-661). 맨 주소·[글](주소) 모두 링크가 되고,
+    옛 앱용 링크 버튼은 open_url이 아니라 navigate — 링크 여는 법을 모르는 앱에서도 그 화면이 열린다. 옛 주소도 같다."""
+    value = "참고: moonlet://griffin/12 · [그 대화](moonlet://admin.cc/session?s=3) · moonlet://tf/tftf.UP-10"
+    assert md.links(value) == [("그 대화", "moonlet://admin.cc/session?s=3"), ("그리핀 대화 #12", "moonlet://griffin/12"),
+                               ("tftf.UP-10", "moonlet://tf/tftf.UP-10")]
     buttons = md.link_buttons(value)["children"]
+    assert buttons[0]["action"] == {"type": "navigate", "route": "admin.cc/session", "params": {"s": "3"}}
     assert buttons[1]["action"] == {"type": "navigate", "route": "admin.cc/session", "params": {"s": "12"}}
+    assert buttons[2]["action"] == {"type": "navigate", "route": "tf/ticket", "params": {"t": "UP-10", "node": "tftf:/"}}
     assert md.link_command("https://x.y/z") == {"type": "open_url", "url": "https://x.y/z"}
+    # 글 안 맨 주소는 이름으로 보인다(LEADER-661) — 누르면 그 주소
     assert [p for p in md.runs(value) if p.get("url")] == [
-        {"text": "moonlet://admin.cc/session?s=12", "url": "moonlet://admin.cc/session?s=12"},
-        {"text": "그 대화", "url": "moonlet://admin.cc/session?s=3"}]
+        {"text": "그리핀 대화 #12", "url": "moonlet://griffin/12"},
+        {"text": "그 대화", "url": "moonlet://admin.cc/session?s=3"},
+        {"text": "tftf.UP-10", "url": "moonlet://tf/tftf.UP-10"}]
+    assert md.runs("옛 주소 moonlet://admin.cc/session?s=7.")[1] == {"text": "그리핀 대화 #7", "url": "moonlet://admin.cc/session?s=7"}
+    assert md.runs("https://x.y/z")[0] == {"text": "https://x.y/z", "url": "https://x.y/z"}
     assert md.inline_links("붙여 넣음 moonlet://admin.cc/session?s=7") == [
         {"text": "moonlet://admin.cc/session?s=7", "url": "moonlet://admin.cc/session?s=7"}]
+    # 내 말풍선(렌더러 10 links): 맨 앱 안 주소는 글에서도 이름으로 — 끝 문장부호·비슷한 주소·바깥 주소는 그대로
+    assert md.named_links("봐 moonlet://griffin/30, moonlet://griffin/3. https://x.y/z") == (
+        "봐 그리핀 대화 #30, 그리핀 대화 #3. https://x.y/z",
+        [{"text": "그리핀 대화 #30", "url": "moonlet://griffin/30"}, {"text": "그리핀 대화 #3", "url": "moonlet://griffin/3"},
+         {"text": "https://x.y/z", "url": "https://x.y/z"}])
+
+
+def test_path_links_resolve():
+    """경로형 주소(LEADER-661) → 서버 화면. 옛 앱은 경로를 route로 보내므로 서버가 푼다(routers/ui.py). 티켓 접두어
+    전(`LEADER-646`)·후(`moonlet.LEADER-646`, taskforce-engine#326) 모두 열리고, 옛 주소·다른 화면은 그대로."""
+    r = lambda route, params=None: links.resolve(route, params or {}, "moonlet:/")  # noqa: E731
+    assert r("griffin/12") == ("admin.cc/session", {"s": "12"})
+    assert r("tf/moonlet.LEADER-646") == ("tf/ticket", {"t": "LEADER-646", "node": "moonlet:/"})
+    assert r("tf/tftf.UP-10") == ("tf/ticket", {"t": "UP-10", "node": "tftf:/"})
+    assert r("tf/LEADER-646") == ("tf/ticket", {"t": "LEADER-646", "node": "moonlet:/"})
+    assert r("tf/ticket", {"node": "tftf:/", "t": "UP-10"}) == ("tf/ticket", {"node": "tftf:/", "t": "UP-10"})
+    assert r("tf/ticket", {"t": "tftf.UP-10"}) == ("tf/ticket", {"t": "UP-10", "node": "tftf:/"})
+    assert r("admin.cc/session", {"s": "3"}) == ("admin.cc/session", {"s": "3"})
+    for other in ("tf", "tf/node", "griffin", "griffin/x", "tf/leader-1"):
+        assert r(other) == (other, {})
+    assert links.griffin(12) == "moonlet://griffin/12"
+    assert links.tf_ticket("moonlet:/", "LEADER-646") == "moonlet://tf/moonlet.LEADER-646"
+    assert links.tf_ticket("moonlet:/", "tftf.UP-1") == "moonlet://tf/tftf.UP-1"  # 접두어가 이미 있으면 그대로
+    assert links.label("moonlet://tf/ticket?node=moonlet:/&t=LEADER-646") == "moonlet.LEADER-646"
+    assert links.label("moonlet://tf/LEADER-646") == "LEADER-646"
+    assert links.label("moonlet://tf") is None and links.label("https://x") is None
 
 
 def test_runs_mark_bold_italic_code_links():

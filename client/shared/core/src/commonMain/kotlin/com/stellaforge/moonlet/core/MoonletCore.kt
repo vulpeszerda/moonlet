@@ -244,14 +244,21 @@ data class ScreenLink(val menu: String, val route: String, val params: Map<Strin
     companion object {
         const val SCHEME = "moonlet://"
 
+        /** 경로형 주소(LEADER-661) — 그리핀 대화 `griffin/12`, tf 티켓 `tf/moonlet.LEADER-646`·`tf/LEADER-646`. */
+        private val GRIFFIN = Regex("""griffin/(\d+)""")
+        private val TF_TICKET = Regex("""tf/((?:[a-z0-9][a-z0-9_-]*\.)?[A-Z][A-Z0-9_]*-\d+)""")
+
         /**
-         * 앱 안 화면 링크 `moonlet://<route>?<k>=<v>&…`(예: 그리핀 대화 링크 `moonlet://admin.cc/session?s=12`, DV-437).
-         * 메뉴 = route의 첫 마디. 이 꼴이 아니면 null — 보통 주소는 브라우저로 연다.
+         * 앱 안 화면 링크. 경로형 `moonlet://griffin/12`·`moonlet://tf/moonlet.LEADER-646`(LEADER-661 — 서버 ui/links.py와 같은 표)은
+         * 그 화면으로 풀고(tf 노드는 서버가 번호 접두어로 고른다), 그 밖은 옛 꼴 `moonlet://<route>?<k>=<v>&…`(DV-437) — 메뉴 = route의 첫 마디.
+         * 이 꼴이 아니면 null — 보통 주소는 브라우저로 연다.
          */
         fun parse(url: String): ScreenLink? {
             if (!url.startsWith(SCHEME)) return null
             val rest = url.removePrefix(SCHEME).substringBefore('#')
             val route = rest.substringBefore('?').trimEnd('/')
+            GRIFFIN.matchEntire(route)?.let { return ScreenLink("admin.cc", "admin.cc/session", mapOf("s" to it.groupValues[1])) }
+            TF_TICKET.matchEntire(route)?.let { return ScreenLink("tf", "tf/ticket", mapOf("t" to it.groupValues[1])) }
             val menu = route.substringBefore('/')
             if (menu.isEmpty()) return null
             // 값은 번호 같은 맨 글자만 싣는다(퍼센트 인코딩은 풀지 않는다)

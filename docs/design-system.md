@@ -137,7 +137,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 |---|---|---|---|
 | 같은 메뉴의 하위 화면 | `navigate` | 지금 탭 스택에 쌓음 | 그대로 |
 | 다른 메뉴의 화면(그리핀 → tf 티켓, tf 티켓 → 그리핀 대화) | `open_menu` + `route` | 지금 탭 스택에 쌓음(렌더러 20) | 그대로 |
-| 글 안 앱 링크 `moonlet://<route>?…` | `open_url` | 지금 탭 스택에 쌓음(렌더러 20) | 그대로 |
+| 글 안 앱 링크 `moonlet://griffin/12`·`moonlet://tf/moonlet.LEADER-646`(아래 "앱 안 링크 주소") | `open_url` | 지금 탭 스택에 쌓음(렌더러 20) | 그대로 |
 | 메뉴 줄(홈 카드·'전체' 목록·메뉴 첫 화면으로 가기) | `open_menu`(`route` 없음) | 그 메뉴 탭의 지금 화면 | 그 메뉴로 |
 | 하단 탭·사이드바 | — | 그 메뉴 첫 화면(쌓인 하위 화면은 비움, LEADER-575) | 그 메뉴로 |
 | 푸시 알림·알림 목록·다른 앱에서 연 `moonlet://` 링크 | `openRequests` | 그 화면이 속한 메뉴 탭 위에 쌓음 | 그 메뉴로 |
@@ -145,6 +145,20 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 - 다른 메뉴의 첫 화면을 지금 스택에 쌓고 싶으면 `open_menu(key, route=key)`처럼 route를 준다. 19 이하 앱에는 route 없이 보낸다(`compat.STACK_RENDERER`).
 - 알림은 "지금 탭"이 정해지지 않은 바깥에서 오므로, 그 화면이 속한 메뉴 탭으로 옮겨 그 위에 쌓는다. 뒤로 가면 그 메뉴 첫 화면이다.
 - 쌓인 화면마다 스크롤 위치·쓰던 글을 따로 둬서(`UiEntry`) 돌아오면 그대로다. 시험: `LinkStackTest`(그리핀 → tf 티켓 → 뒤로), `TabRootTest`(탭 누르면 첫 화면).
+
+### 앱 안 링크 주소 (LEADER-661)
+화면 하나에 주소 하나, 서버 메뉴 이름(`admin.cc`)·한 글자 키를 드러내지 않는 경로형이다. 표는 서버 `ui/links.py`와 앱 `ScreenLink.parse` 두 곳에 같다.
+
+| 화면 | 주소 | 옛 주소(계속 열림) | 글 안 맨 주소로 보이는 이름 |
+|---|---|---|---|
+| 그리핀 대화 | `moonlet://griffin/12` | `moonlet://admin.cc/session?s=12` | 그리핀 대화 #12 |
+| tf 티켓 | `moonlet://tf/moonlet.LEADER-646` | `moonlet://tf/ticket?node=moonlet:/&t=LEADER-646` | moonlet.LEADER-646 |
+| tf 티켓(접두어 없는 번호) | `moonlet://tf/LEADER-646` — 그리핀이 잇는 tf(`cc_tf_node`) | — | LEADER-646 |
+
+- 티켓 접두어 `<인스턴스>.`은 tf 티켓 번호 제안(taskforce-engine#326)과 같은 꼴. 서버가 접두어로 노드를 고르고 떼어 tf를 부른다.
+- 새 주소를 모르는 옛 앱은 경로를 그대로 route로 보낸다(`griffin/12`). 서버 `routers/ui.py`가 화면·액션 요청 모두 `links.resolve`로 풀어 같은 화면을 준다.
+  옛 앱이 **다른 앱에서** 새 주소를 받으면 메뉴를 못 찾아 열리지 않는다 — 앱을 업데이트하면 열린다.
+- 그 밖의 화면은 옛 꼴 `moonlet://<route>?<k>=<v>`로 연다(`scripts/android-shot.sh`가 쓴다). 새로 사람에게 보일 주소가 생기면 이 표에 더한다.
 
 ## 새 컴포넌트 추가 순서
 1. 이 문서의 컴포넌트 표에 행을 더한다.

@@ -24,6 +24,7 @@ from ..nodes import (
     image_picker, list_item, navigate, open_menu, open_url, reload, row, screen, spacer, status, text, text_field, toast,
 )
 from ..nodes import count as nodes_count  # _section의 인자 이름 count와 겹치지 않게
+from .. import links as app_links
 from .. import markdown as md
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
@@ -1497,7 +1498,7 @@ def griffin_continue(ctx: UiContext) -> list:
     except EngineError as e:
         raise UiError(e.detail) from None
     return [open_menu("admin.cc", "admin.cc/new", r=repo["id"], tf=tf.trace_root(t.get("trace")) or tid,
-                      title=f"{tid} 이어 얘기하기: {_title_of(t)}", p=f"moonlet://tf/ticket?node={node.id}&t={tid}")]
+                      title=f"{tid} 이어 얘기하기: {_title_of(t)}", p=app_links.tf_ticket(node.id, tid))]
 
 
 @ui_action("tf/ticket", "cancel")

@@ -14,7 +14,8 @@
 backend(AR-34 — 한 턴을 누가 도나)는 엔진 `GET /v1/backends`의 표에 있는 것만 보인다. 레포를 고르는 backend(claude 등)는
 레포 안에서, 모델을 고르는 backend(openrouter)는 레포 목록 상단 바의 아이콘(admin.cc/repo?b=…, LEADER-651)에서 연다. tf 연결은 에이전트 세션 모두(DV-618).
 보관(닫기) = 턴 멈춤 + 상태 closed. 대화 기록은 엔진에 그대로 남고, [다시 시작]하면 같은 Claude Code 세션을 --resume한다.
-대화 링크는 `moonlet://admin.cc/session?s=<id>` — 앱이 그 화면을 연다(글 안 링크·다른 앱에서 연 링크 모두).
+대화 링크는 `moonlet://griffin/<id>`(ui/links.py, LEADER-661) — 앱이 그 화면을 연다(글 안 링크·다른 앱에서 연 링크 모두).
+옛 `moonlet://admin.cc/session?s=<id>`도 그대로 열린다.
 
 렌더러 12(SHEET_RENDERER) 대화 화면은 Claude 앱 모양을 따른다(LEADER-470·472): 두 줄 카드 입력창(윗줄 글, 아랫줄 [+]·모델 칩·
 보내기/중지), [+]와 모델 칩은 바텀시트, 도구 실행은 접힌 한 줄, 턴 사이 시각 구분선, 내 말은 오른쪽 회색 말풍선, 답 아래 복사.
@@ -37,7 +38,8 @@ from ..compat import (
     CHAT_RENDERER, COMPOSER_RENDERER, DELTA_RENDERER, DOCK_RENDERER, LINK_RENDERER, MARK_RENDERER, PULSE_RENDERER, QUEUE_RENDERER,
     RICH_RENDERER, SHEET_RENDERER, SPINNER_RENDERER,
 )
-from ..markdown import blocks, code_copy_text, inline, inline_links
+from .. import links as app_links
+from ..markdown import blocks, code_copy_text, inline, named_links
 from ..nodes import (
     avatar, back, button, call, card, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_badge, icon_button,
     icon_item, image, image_picker, list_group, list_item, load_more, navigate, open_menu, open_url, progress,
@@ -154,8 +156,8 @@ def _rid(ctx: UiContext) -> int | None:
 
 
 def session_link(sid: int) -> str:
-    """대화 링크(DV-437). 앱이 글 안 링크·다른 앱에서 받은 링크를 이 화면으로 연다(ScreenLink.parse)."""
-    return f"moonlet://admin.cc/session?s={sid}"
+    """대화 링크(DV-437 → 경로형 LEADER-661). 앱이 글 안 링크·다른 앱에서 받은 링크를 이 화면으로 연다(ScreenLink.parse)."""
+    return app_links.griffin(sid)
 
 
 def copy_link(sid: int) -> dict:
@@ -1228,9 +1230,10 @@ def user_bubble(body: str | None, files: list[dict], dark: bool = False) -> dict
     왼쪽을 xxl 비워 긴 글도 화면 끝까지 차지 않게 한다(짧은 글은 오른쪽 끝에 붙는다).
     dark(렌더러 12): 회색 면 + 본문 글자색(LEADER-472). 면은 surface_container_high — 라이트 surface_raised는 바탕과 같은 흰색이라
     말풍선이 안 보인다(LEADER-505, Moonlet 테마 그대로)."""
+    # 붙여 넣은 링크(대화 링크 등)는 글 안에서 누른다(DV-437). 앱 안 주소는 이름으로 보인다(`그리핀 대화 #12`, LEADER-661)
+    shown, found = named_links(body) if body else (body, [])
     return row(
-        # 붙여 넣은 링크(대화 링크 등)는 글 안에서 누른다(DV-437)
-        column(body and text(body, style="body_large", color="text" if dark else "on_accent_soft", links=inline_links(body) or None),
+        column(body and text(shown, style="body_large", color="text" if dark else "on_accent_soft", links=found or None),
                *files, bg="surface_container_high" if dark else "accent_soft", radius="lg", padding=["sm", "md"], spacing="xs"),
         arrange="end", width="fill", padding=["none", "none", "none", "xxl"],
     )
@@ -1667,7 +1670,7 @@ def link_tickets(node, tf_info: dict | None):
     pattern = tf_info and tf_info.get("pattern")
     if not pattern:
         return node
-    url = lambda tid: f"moonlet://tf/ticket?node={tf_info['node']}&t={tid}"  # noqa: E731 — 앱은 값을 디코딩하지 않는다
+    url = lambda tid: app_links.tf_ticket(tf_info["node"], tid)  # noqa: E731
     for n in walk_nodes(node):
         if n.get("type") != "text" or not pattern.search(n.get("text") or ""):
             continue

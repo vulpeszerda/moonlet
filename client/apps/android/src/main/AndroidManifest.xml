@@ -33,7 +33,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- 앱 안 화면 링크 moonlet://<route>?…(그리핀 대화 링크, DV-437). 다른 앱에서 누르면 그 화면을 연다. -->
+            <!-- 앱 안 화면 링크 moonlet://griffin/12 · moonlet://tf/moonlet.LEADER-646(LEADER-661, 옛 moonlet://<route>?… 도). 다른 앱에서 누르면 그 화면을 연다. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
