@@ -165,6 +165,37 @@ def test_menu_only_with_granted_instance(env):
     assert action(client, kid, "tf/access", "grant", args={"user": kid_id, "instance": "other"}).status_code == 400
 
 
+def test_access_entry_moved_into_tf_screen(env):
+    # LEADER-662(UP-228): TF 목록에는 카드만, 접근 관리·Claude 사용량은 각 tf 화면 안. 접근 관리는 집주인에게만, 그 tf 체크만
+    client, _ = env
+    owner = login(client, OWNER)
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")
+
+    home = screen(client, owner, "tf").json()
+    assert home["actions"] == [] and "이 맥에서 도는 tf" not in texts(home)
+
+    def access_route(headers, node):
+        acts = screen(client, headers, "tf/node", node=node).json()["actions"]
+        return [a["action"] for a in acts if a.get("description") == "접근 관리"]
+
+    # 루트와 하위 tf 모두 같은 인스턴스의 접근 관리로 간다
+    want = [{"type": "navigate", "route": "tf/access", "params": {"instance": "tftf"}}]
+    assert access_route(owner, "tftf:/") == want and access_route(owner, "tftf:/DV") == want
+
+    data = screen(client, owner, "tf/access", instance="tftf").json()
+    boxes = [n["id"] for n in walk(data["body"]) if n.get("type") == "checkbox"]
+    assert data["title"] == "tftf 접근 관리" and boxes == [f"{kid_id}:tftf"]
+    # instance 없이 오면 지금처럼 전부
+    every = [n["id"] for n in walk(screen(client, owner, "tf/access").json()["body"]) if n.get("type") == "checkbox"]
+    assert set(every) > set(boxes)
+
+    action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"}, form={f"{kid_id}:tftf": True})
+    assert access_route(kid, "tftf:/") == []
+    assert screen(client, kid, "tf/access", instance="tftf").status_code == 400
+
+
 def claude_block(body):
     """Claude 남은 사용량 묶음: (머리 글, [(줄 글, 톤)]). 없으면 None."""
     for n in walk(body):
@@ -174,10 +205,13 @@ def claude_block(body):
     return None
 
 
-def body_now(client, headers, route="tf", **params):
-    """지금 앱 렌더러로 그린 화면 body(옛 렌더러는 status 점을 아이콘으로 바꿔 톤이 안 보인다)."""
+def body_now(client, headers, route="tf/node", **params):
+    """지금 앱 렌더러로 그린 화면 body(옛 렌더러는 status 점을 아이콘으로 바꿔 톤이 안 보인다).
+    Claude 사용량은 tf 화면(tf/node)에 있다(LEADER-662) — 기본은 루트 tf 화면."""
     from test_ui_snapshot import _post
 
+    if route == "tf/node":
+        params.setdefault("node", "tftf:/")
     return _post(client, headers, route, params).json()["body"]
 
 
@@ -300,7 +334,7 @@ def test_claude_line_owner_only(env):
     kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")
     action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"}, form={f"{kid_id}:tftf": True})
     assert len(claude_texts(client, owner)) == 1
-    assert screen(client, kid, "tf").status_code == 200
+    assert screen(client, kid, "tf/node", node="tftf:/").status_code == 200
     assert claude_texts(client, kid) == []
 
 
@@ -324,14 +358,15 @@ def test_claude_line_on_node_screen(env):
     assert lines == [(f"5시간 세션 한도 — {kst_hm(now + 3600)}에 다시 시작", "blocked")]
     assert at == 1 and any(n.get("label") == "새 지시 보내기" for n in walk(body[2]))
     assert head == "Claude 남은 사용량 · 3분 전 기준"
-    # 평소에는 남은 % — TF 목록 줄과 같은 글
+    # 평소에는 남은 %
     write_quota(bin_dir, {"windows": [
         {"type": "five_hour", "status": "allowed", "utilization": 0.62, "resets_at": now + 3600, "at": now},
     ], "limited_until": None})
     [(_, (_, lines))] = node_claude(owner)[0]
-    assert [label for label, _ in lines] == claude_texts(client, owner) == [f"5시간 세션 38% 남음 · {kst_hm(now + 3600)}에 초기화"]
-    # 보기 전용 하위 tf·집주인 아닌 사람에게는 없다
-    assert node_claude(owner, "tftf:/DV")[0] == []
+    assert [label for label, _ in lines] == [f"5시간 세션 38% 남음 · {kst_hm(now + 3600)}에 초기화"]
+    # 보기 전용 하위 tf에도 같은 값(맥 한 대가 같은 계정, LEADER-662) — 집주인 아닌 사람에게는 없다
+    [(_, (_, sub))] = node_claude(owner, "tftf:/DV")[0]
+    assert sub == lines
     client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
     kid = login(client, "kid@example.com")
     kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")

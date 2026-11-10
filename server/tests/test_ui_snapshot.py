@@ -76,6 +76,7 @@ SNAPSHOTS = [
     ("tf-log", "tf/log", {"node": "tftf:/", "run": "R-12"}),
     ("tf-send", "tf/send", {"node": "tftf:/"}),
     ("tf-access", "tf/access", {}),
+    ("tf-access-instance", "tf/access", {"instance": "tftf"}),  # tf 화면 상단 바에서 들어온 그 tf 체크만(LEADER-662)
     ("admin-remote", "admin.remote", {}),
     # 비밀 토큰(AR-38, DV-535): 목록 · 추가 · 서버가 쓰는 값 수정(경고). 렌더러 12 앱은 추가·수정을 같은 내용의 바텀시트로 연다
     ("admin-secrets", "admin.secrets", {}),
