@@ -42,11 +42,25 @@ STEP = 2.0  # 초마다 한 문단
 
 class ShotEngine(FakeEngine):
     sent: dict = {}  # 세션 → (보낸 글, 보낸 시각)
+    queued: dict = {}  # 답하는 중에 보낸 글 → 대기 말풍선(LEADER-656). 요청마다 새 엔진이라 클래스에 둔다
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.waiting = self.queued
 
     def send(self, sid, text, files=None):
         super().send(sid, text, files)
+        if sid in self.sent:  # 답하는 중 — 진짜 엔진처럼 대화에 끼우지 않고 기다린다
+            w = self.waiting.setdefault(sid, {"items": [], "now": True})
+            w["items"].append({"id": len(w["items"]) + 1, "text": text, "files": []})
+            return {"queued": True}
         self.sent[sid] = (text, time.time())
         return {"queued": False}
+
+    def unqueue(self, sid, wid):
+        super().unqueue(sid, wid)
+        w = self.waiting.get(sid) or {"items": []}
+        w["items"] = [i for i in w["items"] if i["id"] != wid]
 
     def events(self, sid, limit=30):
         evs = super().events(sid, limit)

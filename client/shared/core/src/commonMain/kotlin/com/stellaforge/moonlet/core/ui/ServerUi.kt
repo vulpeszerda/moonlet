@@ -59,8 +59,10 @@ import kotlinx.serialization.json.JsonObject
  *     옛 앱은 칸을 무시하고 지금처럼 맨 아래를 따라간다 — 서버가 낮출 것은 없다.
  * 24: icon pulse(알파가 1.2초마다 진하게 → 옅게 → 진하게 깜빡임 — 그리핀 세션 목록 '진행 중' 점, LEADER-645).
  *     23 이하 앱은 칸을 무시해 가만히 있는 점이 되므로, 서버가 지금의 스피너를 보낸다.
+ * 25: 화면 queue(입력창·dock 바로 위에 테두리 없이 그릴 노드 — 답하는 중에 보낸 대기 말풍선과 [지금 보내기], 그리핀 LEADER-656).
+ *     24 이하 앱에는 서버가 같은 노드를 dock 버블에 넣는다.
  */
-const val UI_RENDERER_VERSION = 24
+const val UI_RENDERER_VERSION = 25
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
@@ -88,6 +90,8 @@ data class UiScreen(
     val composer: JsonObject? = null,
     /** composer 바로 위에 떠 있는 버블로 그릴 노드 하나(렌더러 18·19, 그리핀 tf 진행 띠). 높이는 화면의 30% + 머리 줄까지. */
     val dock: JsonObject? = null,
+    /** dock·composer 바로 위에 면·테두리 없이 그릴 노드 하나(렌더러 25, 그리핀 대기 말풍선 — LEADER-656). 대화는 그 뒤로 흐른다. */
+    val queue: JsonObject? = null,
     /** 새 내용이 오면 맨 아래로 따라간다 — 사용자가 위로 올려 보고 있을 때는 그대로(렌더러 8). */
     @SerialName("stick_bottom") val stickBottom: Boolean = false,
     /** stick_bottom 화면을 처음 열 때 맨 아래가 아니라 맨 위부터 보인다(tf 티켓 상세 — 제목·본문부터, LEADER-596). 모르는 앱은 무시하고 맨 아래부터. */

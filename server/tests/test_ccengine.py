@@ -534,9 +534,56 @@ def test_coalesce(eng, repo, tmp_path, monkeypatch):
     assert eng.post(f"/v1/sessions/{sid}/messages", {"text": "둘"}) == {"queued": True}
     live = eng.wait(lambda: eng.session(sid)["live"], what="live")
     assert live["status"].split(" · ")[0] in ("생각 중", "답 쓰는 중")  # 글 조각이 오기 시작하면 답 쓰는 중(DV-480)
+    # 답하는 중에 보낸 글은 대화에 끼지 않고 대기 말풍선으로(LEADER-656) — 도는 claude라 [지금 보내기]가 된다
+    w = eng.session(sid)["waiting"]
+    assert [i["text"] for i in w["items"]] == ["하나", "둘"] and w["now"] is True
+    assert [e["data"]["text"] for e in eng.events(sid) if e["kind"] == "user"] == ["#slow"]
     eng.wait_idle(sid)
     calls = fake_calls(tmp_path)
     assert [c["prompt"] for c in calls] == ["#slow", "하나\n\n둘"]
+    # 턴이 끝나면 대화에 들어간다 — 첫 답 뒤에, 보낸 차례대로
+    ev = [(e["kind"], e["data"].get("text")) for e in eng.events(sid) if e["kind"] in ("user", "turn_end")]
+    assert ev[:4] == [("user", "#slow"), ("turn_end", None), ("user", "하나"), ("user", "둘")]
+    assert eng.session(sid)["waiting"] == {"items": [], "now": False}
+
+
+def test_waiting_send_now_and_delete(eng, repo, tmp_path, monkeypatch):
+    """대기 말풍선(LEADER-656): [×]로 하나 지우기 · [지금 보내기]는 새 claude를 띄우지 않고 도는 턴의 stdin으로 — 그 턴 안에서 답한다."""
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#steer"})["session"]["id"]
+    eng.wait(lambda: eng.session(sid)["live"] and "." in eng.session(sid)["live"]["text"], what="글자 조각")
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "지울 것"})
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "끼어들기"})
+    items = eng.session(sid)["waiting"]["items"]
+    assert eng.http.delete(f"/v1/sessions/{sid}/waiting/{items[0]['id']}").status_code == 200
+    assert eng.http.delete(f"/v1/sessions/{sid}/waiting/{items[0]['id']}").status_code == 404  # 이미 없음
+    assert [i["text"] for i in eng.session(sid)["waiting"]["items"]] == ["끼어들기"]
+    assert eng.post(f"/v1/sessions/{sid}/waiting/now") == {"ok": True}
+    assert eng.session(sid)["waiting"]["items"] == []
+    eng.wait_idle(sid)
+    assert [c["prompt"] for c in fake_calls(tmp_path)] == ["#steer"]  # 두 번째 claude는 없다
+    ev = eng.events(sid)
+    assert [e["data"]["text"] for e in ev if e["kind"] == "user"] == ["#steer", "끼어들기"]
+    assert [e["data"]["text"] for e in ev if e["kind"] == "text"][-1] == "끼어든 말 받음: 끼어들기"
+    assert len([e for e in ev if e["kind"] == "turn_end"]) == 1
+    assert eng.http.post(f"/v1/sessions/{sid}/waiting/now").status_code == 404  # 기다리는 것이 없음
+
+
+def test_waiting_survives_reconnect_but_not_engine_restart(cfg, tmp_path, monkeypatch):
+    """앱을 껐다 켜도 대기 말풍선은 엔진에 있다(다시 받으면 그대로). 엔진이 다시 켜지면 보내지 않고 알림 줄에 글을 옮겨 둔다."""
+    first = EngineRunner(cfg)
+    rid = first.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/demo"))})["id"]
+    sid = first.post("/v1/sessions", {"repo_id": rid, "text": "#slow"})["session"]["id"]
+    first.wait(lambda: first.session(sid)["session"]["status"] == "running", what="running")
+    first.post(f"/v1/sessions/{sid}/messages", {"text": "다시 보낼 글"})
+    assert [i["text"] for i in first.session(sid)["waiting"]["items"]] == ["다시 보낼 글"]
+    first.stop()
+    second = EngineRunner(cfg)
+    try:
+        assert second.session(sid)["waiting"]["items"] == []
+        notes = [e["data"] for e in second.events(sid) if e["kind"] == "notice" and e["data"].get("cancelled")]
+        assert notes and "엔진이 다시 시작돼" in notes[-1]["text"] and "> 다시 보낼 글" in notes[-1]["text"]
+    finally:
+        second.stop()
 
 
 def test_stop_abandons(eng, repo, tmp_path):
@@ -549,7 +596,8 @@ def test_stop_abandons(eng, repo, tmp_path):
     assert eng.session(sid)["session"]["status"] == "idle"
     ev = eng.events(sid)
     assert not [e for e in ev if e["kind"] == "turn_end"]  # 버린 턴은 끝 줄을 남기지 않는다
-    assert any(e["kind"] == "notice" and e["data"].get("cancelled") == 1 for e in ev)
+    assert any(e["kind"] == "notice" and e["data"].get("cancelled") == 1 and "> 취소될 것" in e["data"]["text"] for e in ev)
+    assert "취소될 것" not in [e["data"].get("text") for e in ev if e["kind"] == "user"]  # 대화에 들어간 적 없다
     assert [c["prompt"] for c in fake_calls(tmp_path)] == ["#slow"]
     eng.post(f"/v1/sessions/{sid}/close")
     assert eng.session(sid)["session"]["status"] == "closed"

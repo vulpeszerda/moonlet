@@ -34,8 +34,8 @@ from datetime import datetime
 from ... import tf as tfcore
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic, shown_events
 from ..compat import (
-    CHAT_RENDERER, COMPOSER_RENDERER, DELTA_RENDERER, DOCK_RENDERER, LINK_RENDERER, MARK_RENDERER, PULSE_RENDERER, RICH_RENDERER, SHEET_RENDERER,
-    SPINNER_RENDERER,
+    CHAT_RENDERER, COMPOSER_RENDERER, DELTA_RENDERER, DOCK_RENDERER, LINK_RENDERER, MARK_RENDERER, PULSE_RENDERER, QUEUE_RENDERER,
+    RICH_RENDERER, SHEET_RENDERER, SPINNER_RENDERER,
 )
 from ..markdown import blocks, code_copy_text, inline, inline_links
 from ..nodes import (
@@ -1236,6 +1236,24 @@ def user_bubble(body: str | None, files: list[dict], dark: bool = False) -> dict
     )
 
 
+def waiting_node(waiting: dict | None) -> dict | None:
+    """답하는 중에 보낸 대기 말풍선(LEADER-656, Claude 앱): 입력창 바로 위에 오른쪽 말풍선, 그 아래 [지금 보내기].
+    대화에는 아직 없다 — 지금 턴이 끝나면 엔진이 대화에 넣어 보낸다. 말풍선 왼쪽 [×]로 하나씩 지운다.
+    [지금 보내기]는 도는 Claude Code에 바로 넣을 수 있을 때(엔진 now)만."""
+    items = (waiting or {}).get("items") or []
+    if not items:
+        return None
+    bubbles = [row(
+        icon_button("close", call("unqueue", w=w["id"]), description="대기 메시지 지우기", color="text_muted"),
+        column(w.get("text") and text(w["text"], style="body_large", color="text", max_lines=6),
+               *[text(f"📎 {f}", style="label_medium", color="text_muted", max_lines=1) for f in w.get("files") or []],
+               bg="surface_container_high", radius="lg", padding=["sm", "md"], spacing="xs"),
+        arrange="end", align="center", spacing="xs", width="fill", padding=["none", "none", "none", "xxl"],
+    ) for w in items]
+    now = waiting.get("now") and row(button("지금 보내기", call("send_now"), variant="text"), arrange="end", width="fill")
+    return column(*bubbles, now, spacing="xs")
+
+
 LOW_CONTEXT = 20  # 이 %(남은 양) 이하면 턴 끝 줄을 눈에 띄게
 
 
@@ -2326,6 +2344,14 @@ def session_screen(ctx: UiContext) -> dict:
         else:
             body.insert(0, card(reconnecting_line(), variant="tinted"))
         extra["refresh"] = RECONNECT_REFRESH
+    # 답하는 중에 보낸 대기 말풍선(LEADER-656): 입력창 바로 위. 엔진에 못 닿는 동안은 모른다(엔진이 다시 켜지면 취소 알림 줄로 남는다)
+    if wait := not offline and waiting_node(info.get("waiting")):
+        if v >= QUEUE_RENDERER:
+            extra["queue"] = wait
+        elif v >= DOCK_RENDERER:
+            extra["dock"] = column(wait, divider(), extra["dock"], spacing="xs") if extra.get("dock") else wait
+        else:
+            body.append(wait)
     # 답 끝(백그라운드 작업만 남음)인 Claude Code 턴에 쓴 글은 줄 서지 않고 바로 간다(AR-35 4.4)
     queues = stoppable and not (claude_s and live and live.get("answered"))
     if v12:
@@ -2418,6 +2444,26 @@ def stop(ctx: UiContext):
     _owner_only(ctx)
     _call(_engine(ctx).stop, _sid(ctx))
     return [toast("중지했어요"), reload()]
+
+
+@ui_action("admin.cc/session", "send_now")
+def send_now(ctx: UiContext):
+    """대기 말풍선 [지금 보내기](LEADER-656): 도는 Claude Code에 바로 넣는다 — 지금 답을 멈추지 않고 그 사이에 집어 들게."""
+    _owner_only(ctx)
+    _call(_engine(ctx).send_now, _sid(ctx))
+    return None
+
+
+@ui_action("admin.cc/session", "unqueue")
+def unqueue(ctx: UiContext):
+    """대기 말풍선 [×](LEADER-656): 보내지 않고 지운다."""
+    _owner_only(ctx)
+    try:
+        wid = int(ctx.arg("w"))
+    except (TypeError, ValueError):
+        raise UiError("잘못된 요청입니다") from None
+    _call(_engine(ctx).unqueue, _sid(ctx), wid)
+    return None
 
 
 @ui_action("admin.cc/session", "regen")
