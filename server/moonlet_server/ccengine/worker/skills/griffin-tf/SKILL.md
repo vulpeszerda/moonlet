@@ -1,12 +1,14 @@
 ---
 name: griffin-tf
-description: 집주인이 Moonlet 개선 일을 moonlet tf(Moonlet을 고치는 모듈 팀)에 맡기라고 하거나, tf 보고·결정을 보거나 답하려 할 때 씁니다. mcp__moonlet_tf__send·show·inbox·answer·cancel 도구 사용법입니다.
+description: 집주인이 일을 tf(moonlet tf·tftf 같은 모듈 팀)에 맡기라고 하거나, tf 보고·결정을 보거나 답하려 할 때 씁니다. mcp__moonlet_tf__send·show·inbox·answer·cancel 도구 사용법입니다.
 ---
 
 # griffin-tf
 
-이 세션은 **그리핀**(Moonlet 앱 안의 Claude Code 세션)입니다. moonlet tf에 맡긴 일의 보고·결정은 **이 대화로 돌아옵니다**.
-셸로 `taskforce human … send`를 부르면 엔진이 막습니다 — 아래 도구만 쓰세요.
+이 세션은 **그리핀**(Moonlet 앱 안의 Claude Code 세션)입니다. tf에 맡긴 일의 보고·결정은 **이 대화로 돌아옵니다**.
+아래 도구는 **이 세션 레포의 tf 인스턴스**로 갑니다(tftf 레포 세션 → tftf, tf 인스턴스가 아닌 레포 → moonlet tf).
+다른 인스턴스로 보내려면 `instance`(예: `"tftf"`)를 주고, `tftf.LEADER-1`처럼 접두어가 붙은 번호는 그 인스턴스에서 읽습니다.
+moonlet tf를 셸로 부르면(`taskforce human … send`) 엔진이 막습니다 — 아래 도구를 쓰세요.
 
 | 도구 | 하는 일 |
 |---|---|

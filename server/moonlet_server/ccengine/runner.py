@@ -36,7 +36,7 @@ from pathlib import Path
 from . import cron, regen, worker
 from .backends import BACKENDS, Backend
 from .config import EngineConfig
-from .gate import needs_workspace_choice
+from .gate import needs_workspace_choice, tf_guards
 from .parser import parse_line, tool_summary
 from .store import Store
 from .tflink import TICKET, TfDesk
@@ -357,7 +357,7 @@ class Engine:
             except EngineError as e:
                 self.emit(s["id"], None, "notice", {"text": f"{e.detail} — 레포 폴더에서 시작해요"})
         if tf_root:
-            self.store.add_tf_link(s["id"], self.cfg.tf_node, tf_root, title, "continue")
+            self.store.add_tf_link(s["id"], self.tf.node_id(s["id"]), tf_root, title, "continue")  # 세션 레포의 tf(LEADER-688)
         self.send_message(s["id"], text, files)
         return self.summary(self.store.session(s["id"]))
 
@@ -820,6 +820,8 @@ class Engine:
             "MOONLET_CC_TURN": str(turn.id),
             "MOONLET_CC_PROTECTED": os.pathsep.join(str(p) for p in self.cfg.protected_dirs),
             "MOONLET_CC_TOOL": str(worker.TOOL),  # 스킬이 부르는 CLI
+            # 훅이 셸 tf 지시를 막는 폴더: moonlet tf와 그 레포의 worktree만(LEADER-688 — 다른 인스턴스는 막지 않는다)
+            "MOONLET_CC_TF_GUARD": os.pathsep.join(tf_guards(str(self.cfg.tf_state_dir.parent), repo["path"], cwd)),
         })
         try:
             proc = await asyncio.create_subprocess_exec(

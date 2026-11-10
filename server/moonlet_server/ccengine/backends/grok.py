@@ -289,6 +289,7 @@ class GrokBackend:
         err_task = asyncio.create_task(read_err())
         got_text, result, cut = False, None, None
         protected = [str(p) for p in cfg.protected_dirs]
+        workdir, repo_path = engine.workdir(s), engine.tf.repo_path(s["id"])  # 셸 tf 그물이 겨눈 인스턴스를 가린다(LEADER-688)
         state: dict = {}  # translate가 한 턴 동안 들고 있는 것
 
         async def read_out():
@@ -327,7 +328,7 @@ class GrokBackend:
                             turn.todos = data["items"]
                         engine.emit(sid, turn.id, kind, data)
                 for name, inp in uses:  # 뒤 그물(UP-193 B): 하위 작업 안 도구도 본다
-                    cut = grok_cut(name, inp, protected, str(cfg.tf_state_dir), self.who[0])
+                    cut = grok_cut(name, inp, protected, str(cfg.tf_state_dir), self.who[0], workdir, repo_path)
                     if cut:
                         await engine._kill(turn)
                         return

@@ -1441,7 +1441,9 @@ def tf_states(ctx: UiContext, events: list[dict], links: bool = True) -> dict:
         tid = d.get("ticket")
         if e.get("kind") == "tf_ask" and d.get("node") in read and tid not in inbox:
             answered[tid] = tf_answered(ctx, d["node"], tid)
-    node_id = ctx.app.state.settings.cc_tf_node
+    # 글 안 번호는 이 대화가 마지막으로 쓴 tf 인스턴스 것으로 본다(없으면 그리핀 기본 tf, LEADER-688)
+    node_id = next((d["node"] for e in reversed(tf_events) if (d := e.get("data") or {}).get("node")),
+                   ctx.app.state.settings.cc_tf_node)
     pattern, tops = tf_prefix(ctx, node_id) if links and ctx.client_version >= LINK_RENDERER else (None, {})
     return {"v": ctx.client_version, "tickets": states, "read": read, "inbox": inbox, "answered": answered,
             "last_ask": last_ask, "pattern": pattern, "tops": tops, "node": node_id}
@@ -1506,7 +1508,9 @@ def tf_session_links(ctx: UiContext, sid: int) -> dict | None:
         return None
     if not links:
         return None
-    node_id = ctx.app.state.settings.cc_tf_node
+    # 이 대화가 마지막으로 맡긴 인스턴스의 지시만(세션 레포의 tf로 보낸다, LEADER-688 — 다른 인스턴스의 같은 번호와 섞지 않게)
+    node_id = links[-1].get("node") or ctx.app.state.settings.cc_tf_node
+    links = [x for x in links if (x.get("node") or node_id) == node_id]
     board = tf_board(ctx, node_id)
     if board is None:
         return {"links": links, "open": None, "waiting": None, "node": node_id}
