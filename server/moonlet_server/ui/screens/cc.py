@@ -236,6 +236,17 @@ def short_model(model: str | None) -> str:
     return (model or "").split("/", 1)[-1]
 
 
+def claude_model_name(model_id: str | None) -> str | None:
+    """claude가 실제로 쓴 모델 id → 사람 이름(LEADER-702): `claude-opus-5-5[1m]` → `Opus 5.5 (1M)`. 모르는 꼴이면 id 그대로."""
+    if not model_id:
+        return None
+    m = re.fullmatch(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?", model_id)
+    if not m:
+        return model_id
+    family, major, minor, big = m.groups()
+    return f"{family.capitalize()} {major}{f'.{minor}' if minor else ''}{' (1M)' if big else ''}"
+
+
 def money(usd: float | None) -> str | None:
     """$ 금액을 유효 숫자 두 자리로: 0.012 → $0.012, 0.0008 → $0.0008, 1.5 → $1.50."""
     if usd is None:
@@ -1964,9 +1975,13 @@ CLI_MODELS = {"codex": "Codex CLI", "kimi": "Kimi Code CLI"}  # 엔진이 실어
 def model_choices(b: dict) -> list[dict] | None:
     """입력창 모델 칩이 고르게 할 모델(DV-608 — 에이전트마다 다르다). 한 줄: id("" = 그 CLI 기본) · 이름 · 설명 · 노력 단계.
     Claude Code는 이 화면의 MODELS·EFFORTS, Codex는 엔진이 실어 준 Codex CLI 모델 목록(모델마다 노력 단계가 다르다).
-    None = 이 칩이 없는 에이전트(grok·bash는 고를 것이 없고, OpenCode·OpenRouter는 찾기가 있는 고르기 화면)."""
+    None = 이 칩이 없는 에이전트(grok·bash는 고를 것이 없고, OpenCode·OpenRouter는 찾기가 있는 고르기 화면).
+    Claude Code의 "기본"은 엔진이 배운 실제 모델(default_model)을 resolved로 싣는다(LEADER-702) — 앱에 박지 않는다."""
     if b["name"] == "claude":
-        return [{"id": v, "name": label, "note": MODEL_NOTES.get(v), "efforts": [e for e, _ in EFFORTS]} for v, label in MODELS]
+        default = claude_model_name(b.get("default_model"))
+        return [{"id": v, "name": label, "efforts": [e for e, _ in EFFORTS],
+                 "note": f"지금 {default} · {MODEL_NOTES[v]}" if not v and default else MODEL_NOTES.get(v),
+                 **({"resolved": default} if not v and default else {})} for v, label in MODELS]
     if b["name"] in CLI_MODELS and "model" in b.get("options", ()):  # 몇 개뿐이라 바텀시트로(Kimi Code는 노력 없음, DV-654)
         listed = [m for m in b.get("models") or [] if m.get("id")]
         every = list(dict.fromkeys(e for m in listed for e in m.get("efforts") or []))
@@ -1977,9 +1992,15 @@ def model_choices(b: dict) -> list[dict] | None:
 
 
 def model_chip_label(s: dict, choices: list[dict] | None = None) -> str:
-    """입력창 모델 칩 글(Claude 앱 "Opus 5.5 중간"): 모델 · 노력. 노력이 기본이면 모델만."""
-    names = {c["id"]: c["name"] for c in choices or []}
-    model = (names.get(s["model"]) or s["model"]) if s.get("model") else "기본 모델"
+    """입력창 모델 칩 글(Claude 앱 "Opus 5.5 중간"): 모델 · 노력. 노력이 기본이면 모델만.
+    Claude Code는 마지막 턴이 실제로 쓴 모델(model_used)로, 아직 안 돈 기본이면 엔진이 배운 기본 모델로 푼다(LEADER-702)."""
+    names = {c["id"]: c for c in choices or []}
+    used = claude_model_name(s.get("model_used"))
+    if s.get("model"):
+        model = used or (names.get(s["model"]) or {}).get("name") or s["model"]
+    else:
+        resolved = used or (names.get("") or {}).get("resolved")
+        model = f"기본 · {resolved}" if resolved else "기본 모델"
     return f"{model} · {EFFORT_LABELS.get(s['effort'], s['effort'])}" if s.get("effort") else model
 
 
@@ -1994,7 +2015,7 @@ def model_sheet(s: dict, choices: list[dict] | None = None, act: str = "options"
     cur = next(c for c in choices if c["id"] == now)
     fit = lambda c: {} if effort in c["efforts"] else {"effort": ""}  # noqa: E731
     efforts = sheet("노력(생각 깊이)", card(*[
-        list_item(v or "기본", supporting=EFFORT_LABELS.get(v, v) if v else "기본값",
+        list_item(v or "기본", supporting=EFFORT_LABELS.get(v, v) if v else "모델마다 정해진 기본값",
                   trailing=v == effort and icon("check", color="accent"), action=call(act, effort=v))
         for v in cur["efforts"]], padding="none", spacing="none"))
     return sheet(
@@ -2150,7 +2171,8 @@ def options_label(s: dict) -> str:
         return f"OpenCode · 모델 {s.get('model_name') or short_model(s.get('model'))}"
     if not is_claude(s):
         return backend_of(s)
-    return f"모델 {s.get('model') or '기본'} · effort {s.get('effort') or '기본'}"
+    used = claude_model_name(s.get("model_used"))  # 실제로 쓴 모델(LEADER-702)
+    return f"모델 {s.get('model') or '기본'}{f'({used})' if used else ''} · effort {s.get('effort') or '기본'}"
 
 
 def options_row(s: dict) -> dict:
@@ -2185,7 +2207,8 @@ def options_screen(ctx: UiContext) -> dict:
             text(f"고르면 다음 턴부터 바뀌어요. {chat_usage(s)}", style="body_small", color="text_muted"),
             topics=[session_topic(sid)],
         )
-    models = list(MODELS)
+    models = [(c["id"], f"기본 · {c['resolved']}" if c.get("resolved") else c["name"])
+              for c in model_choices(next((b for b in _backends(ctx) if b["name"] == "claude"), CLAUDE_BACKEND))]
     if s.get("model") and s["model"] not in dict(models):
         models.append((s["model"], s["model"]))
     return screen(
