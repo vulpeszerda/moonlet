@@ -99,6 +99,51 @@ class WaitingQueueTest {
         }
     }
 
+    @Test
+    fun conversationDoesNotShowThroughBehindQueue() {
+        // LEADER-690: 위로 올려 읽는 동안 대화(warning 띠)가 대기 말풍선 칸 뒤로 지나가도, 위 끝 옅어지는 자리(40dp)
+        // 아래로는 말풍선 사이·[지금 보내기]와 입력창 사이·입력창 아래 어디에도 비치지 않는다. 옅어지는 자리에서는 조금 비친다.
+        val body = (1..40).joinToString(",") { """{"type":"box","bg":"warning","height":30,"width":"fill"}""" }
+        val screen = json.decodeFromString<UiScreen>(
+            """{"route":"admin.cc/session","params":{"s":"3"},"title":"세션","stick_bottom":true,"body":[$body],"queue":$queue,
+               "composer":{"id":"msg","style":"card","send":{"type":"call","name":"send","args":{}},"placeholder":"메시지를 대기열에 추가…"}}""",
+        )
+        val scope = RenderScope(baseUrl = "", form = mutableStateMapOf<String, JsonElement>(), onCommands = {}, onEdit = { _, _ -> })
+        val list = LazyListState()
+        val scene = ImageComposeScene(WIDTH * DENSITY, HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
+            MoonletTheme(ThemeMode.LIGHT, 1f) {
+                CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
+                    Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg, contentColor = MoonletTheme.colors.text) {
+                        ServerScreenContent(screen, screen.title, scope, list, loading = false, error = null, onBack = {})
+                    }
+                }
+            }
+        }
+        try {
+            var t = 0L
+            repeat(30) { scene.render(t); t += 16_000_000L }
+            kotlinx.coroutines.runBlocking { list.scrollToItem(10) } // 위로 올려 읽는 중 — 대화가 대기열 뒤까지 차 있다
+            repeat(10) { scene.render(t); t += 16_000_000L }
+            val b = Bitmap.makeFromImage(scene.render(t))
+            val bg = LightMoonletColors.bg.toArgb()
+            val bubbleTop = (0 until HEIGHT * DENSITY).first { y -> (0 until WIDTH * DENSITY step 4).any { b.getColor(it, y) == LightMoonletColors.info.toArgb() } }
+            val queueTop = bubbleTop - 28 * DENSITY
+            val opaque = queueTop + 40 * DENSITY
+            // 대화 띠 색이 바탕과 섞인 것까지 잡는다: 바탕도 말풍선(info)·[지금 보내기](success)도 아닌 칸 중 따뜻한 색(빨강 > 파랑)
+            fun warm(c: Int) = c != bg && (c shr 16 and 0xFF) > (c and 0xFF) + 24
+            // 대화 띠(화면 여백 16dp 안쪽)는 보이고 대기 말풍선(왼쪽 48dp부터)은 없는 세로 띠 20~40dp를 본다
+            val xs = 20 * DENSITY until 40 * DENSITY
+            assertTrue((0 until queueTop).any { y -> b.getColor(30 * DENSITY, y) == LightMoonletColors.warning.toArgb() }, "대기열 위로는 대화가 보인다")
+            val leaks = (opaque until HEIGHT * DENSITY).filter { y -> xs.any { warm(b.getColor(it, y)) } }
+            assertTrue(leaks.isEmpty(), "옅어지는 자리 아래로 대화가 비치지 않는다(비친 줄 ${leaks.take(5)}…, 칸 위 $queueTop)")
+            val x = 30 * DENSITY
+            assertTrue((queueTop + 4 * DENSITY until opaque - 4 * DENSITY).any { y -> warm(b.getColor(x, y)) && b.getColor(x, y) != LightMoonletColors.warning.toArgb() },
+                "위 끝은 끊기지 않고 옅게 이어진다")
+        } finally {
+            scene.close()
+        }
+    }
+
     private companion object {
         const val WIDTH = 360
         const val HEIGHT = 640

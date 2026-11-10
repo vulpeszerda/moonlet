@@ -142,8 +142,14 @@ private val FAB_SHADOW = 16.dp
 /** 입력창 뒤 그라데이션이 화면 바탕색에 다 닿는 자리(입력창 칸 위에서부터의 비율) — 알약 윗부분부터 아래는 바탕색(LEADER-597). */
 private const val ComposerFadeStop = 0.4f
 
-/** 대기 말풍선 칸(렌더러 25) 위 끝에서 바탕색이 다 차는 자리 — 그 아래는 대화가 비치지 않는다. */
-private const val QueueFadeStop = 0.15f
+/**
+ * 대기 말풍선 칸(렌더러 25) 위 끝에서 바탕색이 다 차기까지의 높이 — 그 아래는 대화가 비치지 않는다.
+ * 예전엔 칸 높이의 15%라 말풍선이 하나면 몇 dp 만에 급히 흐려져 경계가 잘려 보였다(LEADER-690, Claude 앱 정도로 넓힘).
+ */
+private val QueueFade = 40.dp
+
+/** 첫 대기 말풍선 위 여백 — 옅어지는 자리의 대부분을 빈 곳으로 두어 말풍선 글은 위 끝만 살짝 옅어진다. */
+private val QueueFadeTop = 28.dp
 
 /** dock 높이 한도: 화면(본문 자리) 높이의 30% + 머리 줄 하나. 넘으면 dock 안에서 스크롤한다(LEADER-587). */
 private const val DOCK_SHARE = 0.3f
@@ -1041,9 +1047,16 @@ internal fun ServerScreenContent(
                 // 그대로 흐르고(목록 높이는 줄지 않음), 대화 끝·"맨 아래로"는 버블까지 합친 높이 위에서 멈춰 마지막 메시지를 가리지 않는다.
                 // 보통 입력창(알약)은 뒤에 화면 바탕색으로 짙어지는 그라데이션을 깐다: 선 없이 떠 있으면서, 내비게이션 바 자리로
                 // 본문 글자가 비치지 않는다(LEADER-597). 그리핀 카드는 탭 바가 그 자리를 덮으니 그대로 둔다.
-                val fade = if (screen.isChat) Modifier else {
-                    val bg = screen.bg?.let { MoonletTheme.colors.token(it) } ?: MoonletTheme.colors.bg
-                    Modifier.background(Brush.verticalGradient(0f to bg.copy(alpha = 0f), ComposerFadeStop to bg))
+                // 다만 대기 말풍선(렌더러 25)이 있으면 그 위 끝부터 바닥까지를 바탕색으로 덮는다 — 말풍선 사이·[지금 보내기]와 입력창 사이·
+                // 입력창 아래로 대화가 비쳐 보였다. 위 끝은 [QueueFade] 높이에 걸쳐 옅게 이어 대화에서 부드럽게 넘어간다(LEADER-690).
+                val bg = screen.bg?.let { MoonletTheme.colors.token(it) } ?: MoonletTheme.colors.bg
+                val fade = when {
+                    screen.queue != null -> {
+                        val end = with(density) { QueueFade.toPx() }
+                        Modifier.background(Brush.verticalGradient(listOf(bg.copy(alpha = 0f), bg), startY = 0f, endY = end))
+                    }
+                    screen.isChat -> Modifier
+                    else -> Modifier.background(Brush.verticalGradient(0f to bg.copy(alpha = 0f), ComposerFadeStop to bg))
                 }
                 composer?.let {
                     Column(
@@ -1056,14 +1069,9 @@ internal fun ServerScreenContent(
                             .padding(bottom = composerBottom(barInset)),
                     ) {
                         // 답하는 중에 보낸 대기 말풍선(렌더러 25, LEADER-656)은 그 위에 — 대화 말풍선과 같은 모양으로 떠 있다.
-                        // 대화가 그 뒤로 흐르면 [지금 보내기] 글자와 겹치니 바탕색으로 가리고, 위 끝만 옅게 이어 붙인다
+                        // 뒤는 위 [fade]가 바탕색으로 가리고, 위 여백은 옅어지는 자리라 그만큼 둔다
                         screen.queue?.let {
-                            val bg = MoonletTheme.colors.bg
-                            UiNode(
-                                it, scope,
-                                Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to bg.copy(alpha = 0f), QueueFadeStop to bg))
-                                    .padding(top = Space.LG).testTag("screen-queue"),
-                            )
+                            UiNode(it, scope, Modifier.fillMaxWidth().padding(top = QueueFadeTop).testTag("screen-queue"))
                         }
                         screen.dock?.let { DockBubble(it, scope) }
                         // 맨 위부터 여는 화면(start_top)은 글을 보내면 맨 아래로 내려가 방금 단 글까지 따라간다(LEADER-596).
