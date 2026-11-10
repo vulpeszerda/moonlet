@@ -16,6 +16,9 @@ _READ_CMDS = frozenset({
 })
 _GIT_READ = frozenset({"status", "log", "diff", "show", "branch", "blame", "describe", "ls-files", "rev-parse", "remote", "config"})
 _SEPARATORS = frozenset({"&&", "||", ";", "|", "&"})
+# 셸 제어 단어는 명령이 아니다 — 건너뛰고 뒤 단어로 본다. `for x in …` 머리는 반복 목록이라 조각째 뺀다(DV-695).
+_SHELL_KEYWORDS = frozenset({"do", "done", "then", "else", "elif", "if", "fi", "while", "until", "!", "{", "}"})
+_LOOP_HEADS = frozenset({"for", "select"})
 
 
 def is_within(path: str, root: str) -> bool:
@@ -48,7 +51,9 @@ def bash_writes(command: str) -> bool:
                 continue
             words = [w for w in segment if w != "<"]
             segment = []
-            if not words:
+            while words and words[0] in _SHELL_KEYWORDS:
+                words = words[1:]
+            if not words or words[0] in _LOOP_HEADS:
                 continue
             head = os.path.basename(words[0])
             if head == "git":
