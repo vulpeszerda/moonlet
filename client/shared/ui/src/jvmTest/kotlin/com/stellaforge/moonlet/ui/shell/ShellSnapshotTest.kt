@@ -46,7 +46,7 @@ import com.stellaforge.moonlet.ui.messages.noticeTarget
 import androidx.compose.foundation.layout.BoxWithConstraints
 import com.stellaforge.moonlet.ui.common.LocalFrameBackground
 import com.stellaforge.moonlet.ui.sdui.ListDetailPanes
-import com.stellaforge.moonlet.ui.sdui.PaneStrip
+import com.stellaforge.moonlet.ui.sdui.LIST_PANE
 import com.stellaforge.moonlet.ui.sdui.PaneToggle
 import com.stellaforge.moonlet.ui.sdui.LocalOpenedLink
 import com.stellaforge.moonlet.ui.sdui.RenderScope
@@ -107,8 +107,12 @@ class ShellSnapshotTest {
         val wideHeight: Int = WIDE_HEIGHT,
         // 두 칸의 오른쪽 칸에 연 화면. 목록에서 그 화면을 여는 첫 줄을 칠한다.
         val detail: UiScreen? = null,
-        // 두 칸의 왼쪽 칸을 접은 채(세로 띠) 그린다(LEADER-691).
+        // 두 칸의 왼쪽 칸을 접은 채 그린다(LEADER-691 → 띠 없음 LEADER-692).
         val collapsed: Boolean = false,
+        // 사이드바를 아이콘 줄로 접은 채 그린다(LEADER-692).
+        val rail: Boolean = false,
+        // 경계를 끌어 바꾼 왼쪽 칸 폭(dp, LEADER-692). null이면 기본 폭.
+        val listWidth: Int? = null,
     )
 
     private class Who(val me: Me, val badges: Map<String, Int>)
@@ -180,6 +184,16 @@ class ShellSnapshotTest {
                 detail = screen(dir, "tf-ticket")),
             Shot("wide-1440-cc-session-ticket-collapsed", owner, "admin.cc", screen(dir, "admin-cc-session"), wide = true, wideWidth = 1440, wideHeight = 900,
                 detail = screen(dir, "tf-ticket"), collapsed = true),
+            // 왼쪽 메뉴를 아이콘 줄로 접음 · 메뉴와 두 칸 왼쪽 칸을 함께 접음 · 경계를 끌어 왼쪽 칸 560dp(LEADER-692)
+            Shot("wide-1440-rail", owner, "admin.cc", screen(dir, "admin-cc"), wide = true, wideWidth = 1440, wideHeight = 900,
+                detail = screen(dir, "admin-cc-session"), rail = true),
+            Shot("wide-1440-rail-collapsed", owner, "admin.cc", screen(dir, "admin-cc"), wide = true, wideWidth = 1440, wideHeight = 900,
+                detail = screen(dir, "admin-cc-session"), rail = true, collapsed = true),
+            Shot("wide-1440-resized", owner, "admin.cc", screen(dir, "admin-cc"), wide = true, wideWidth = 1440, wideHeight = 900,
+                detail = screen(dir, "admin-cc-session"), listWidth = 560),
+            // 탭 바에 없는 메뉴(관리 > 멤버)를 보는 중: 접힌 줄은 탭 바처럼 '전체' 칸이 고른 칸(LEADER-693)
+            Shot("wide-1440-rail-admin", owner, Menu.ADMIN_MEMBERS, screen(dir, "home"), wide = true, wideWidth = 1440, wideHeight = 900, rail = true),
+            Shot("wide-1100-rail-dark", owner, "tf", screen(dir, "tf"), wide = true, wideWidth = 1100, detail = screen(dir, "tf-ticket"), rail = true, dark = true),
             Shot("wide-1100-todo", owner, Menu.CHECKLIST, screen(dir, "checklist"), wide = true, wideWidth = 1100, detail = screen(dir, "checklist-item")),
             Shot("wide-full-cc-session", owner, "admin.cc", screen(dir, "admin-cc"), wide = true, wideWidth = 1920, wideHeight = 1080,
                 detail = screen(dir, "admin-cc-session")),
@@ -201,6 +215,10 @@ class ShellSnapshotTest {
         File(out, "shell-wide-panes.png").writeBytes(png(sideBySide(listOf("wide-1440-cc", "wide-1440-cc-session", "wide-1440-tf-ticket").map(images::getValue))))
         File(out, "shell-wide-shift.png").writeBytes(png(sideBySide(
             listOf("wide-1440-cc-session", "wide-1440-cc-session-ticket", "wide-1440-cc-session-ticket-collapsed").map(images::getValue))))
+        // 접힌 메뉴 줄과 폰 떠 있는 탭 바가 같은 칸인지 나란히(LEADER-693)
+        File(out, "shell-rail-vs-tabs.png").writeBytes(png(sideBySide(listOf("wide-1440-rail", "home", "wide-1440-rail-admin").map(images::getValue))))
+        File(out, "shell-wide-fold.png").writeBytes(png(sideBySide(
+            listOf("wide-1440-rail", "wide-1440-cc-session-ticket-collapsed", "wide-1440-resized", "wide-1440-rail-collapsed").map(images::getValue))))
         for ((name, row) in EDGE_ROWS) File(out, "shell-edge-$name.png").writeBytes(png(sideBySide(row.map { images.getValue("edge-$it") })))
         File(out, "shell-layers.png").writeBytes(
             png(sideBySide(listOf("home", "home-dark", "tf", "tf-dark", "tf-scrolled", "todo-end", "tf-ticket-end", "cc-session", "cc-session-up").map(images::getValue))),
@@ -337,7 +355,7 @@ class ShellSnapshotTest {
     private fun Wide(shot: Shot) {
         val snackbar = remember { SnackbarSpot() }
         ShowSnack(shot, snackbar)
-        WideFrame(sidebar = { Sidebar(shot.who.me, shot.selected) {} }, snackbar = snackbar) {
+        WideFrame(sidebar = { Sidebar(shot.who.me, shot.selected, shot.rail, onToggle = {}) {} }, snackbar = snackbar) {
             val list = shot.screen!!
             val detail = shot.detail
             // 앱 ServerScreen과 같은 판단: 본문 칸이 TWO_PANE_MIN 이상이면 두 칸(열린 상세가 있을 때)
@@ -351,7 +369,9 @@ class ShellSnapshotTest {
                             ) { Pane(list) }
                         },
                         detail = { Pane(detail, onClose = {}, pane = PaneToggle(shot.collapsed) {}) },
-                        strip = if (shot.collapsed) ({ PaneStrip(list.title) {} }) else null,
+                        folded = shot.collapsed,
+                        listWidth = shot.listWidth?.dp ?: LIST_PANE,
+                        onResize = {},
                     )
                 } else {
                     Pane(detail ?: list)

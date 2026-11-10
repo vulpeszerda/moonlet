@@ -5,7 +5,16 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -17,13 +26,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -289,7 +294,7 @@ internal class ServerScreenViewModel(
      */
     var twoPane by mutableStateOf(false)
 
-    /** 사람이 왼쪽 칸을 접었는지(LEADER-691). 접으면 왼쪽 칸 자리에 세로 띠만 남는다. 사람이 직접 접었으니 이동해도 그대로 둔다. */
+    /** 사람이 왼쪽 칸을 접었는지(LEADER-691). 접으면 왼쪽 칸이 사라진다(띠 없음, LEADER-692). 사람이 직접 접었으니 이동해도 그대로 둔다. */
     var leftCollapsed by mutableStateOf(false)
 
     /** 두 칸의 왼쪽 칸 화면(맨 위 바로 아래). 한 칸이거나 화면이 하나뿐이면 null. */
@@ -714,6 +719,8 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
             val detail = entry.takeIf { left != null }
             val collapsed = vm.leftCollapsed && detail != null
             val pane = PaneToggle(collapsed) { vm.leftCollapsed = !vm.leftCollapsed }
+            // 사람이 끌어 고친 왼쪽 칸 폭은 기기에 남겨 앱을 다시 켜도, 다른 메뉴에서도 같다(LEADER-692).
+            var listWidth by remember { mutableStateOf(core.layout.listPaneWidth?.dp ?: LIST_PANE) }
             ListDetailPanes(
                 // 오른쪽 칸이 화면 틀(창 바탕·스낵바 자리)을 맡고, 왼쪽 칸은 제 바탕만 그린다.
                 list = {
@@ -723,7 +730,10 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                     ) { Stack(left ?: entry) }
                 },
                 detail = detail?.let { { Stack(it, onClose = vm::toRoot, pane = pane) } },
-                strip = if (collapsed && left != null) ({ PaneStrip(left.screen?.title ?: menu.title) { vm.leftCollapsed = false } }) else null,
+                folded = collapsed,
+                listWidth = listWidth,
+                onResize = { listWidth = it },
+                onResizeDone = { core.layout.listPaneWidth = listWidth.value },
             )
         } else {
             Stack(entry)
@@ -777,7 +787,7 @@ private fun rememberEntryScope(vm: ServerScreenViewModel, entry: UiEntry, base: 
  */
 internal val TWO_PANE_MIN = 840.dp
 
-/** 두 칸의 왼쪽 목록 폭(macOS 메일·Slack 목록과 비슷하게). */
+/** 두 칸의 왼쪽 목록 기본 폭(macOS 메일·Slack 목록과 비슷하게). 사람이 경계를 끌어 바꾸면 그 폭(LEADER-692). */
 internal val LIST_PANE = 360.dp
 
 /** 두 칸에서 오른쪽 칸에 열려 있는 화면의 링크. 목록이 그 줄을 칠한다(DV-655). 한 칸이면 null. */
@@ -797,61 +807,75 @@ internal fun JsonObject.linkTarget(): Pair<String, Map<String, String>>? {
 /** 두 칸의 왼쪽 칸 접기·펼치기(LEADER-691). 오른쪽 칸 머리 줄 맨 왼쪽 버튼이 쓴다. */
 internal class PaneToggle(val collapsed: Boolean, val onToggle: () -> Unit)
 
-/** 접힌 왼쪽 칸이 남기는 세로 띠의 폭(LEADER-691 — Slack처럼 자리를 차지하는 띠). */
-internal val PANE_STRIP = 40.dp
+/** 두 칸 각 칸의 최소 폭(LEADER-692). 본문 칸이 [TWO_PANE_MIN]보다 좁으면 한 칸 화면이라 두 칸일 때는 늘 지킬 수 있다. */
+internal val PANE_MIN = 280.dp
 
-/**
- * 접힌 왼쪽 칸 자리의 세로 띠(LEADER-691): 왼쪽 칸 화면 제목을 세로로 세워 보여 주고, 누르면 왼쪽 칸을 펼친다.
- * 내용 위에 떠 있지 않고 칸 하나로 자리를 차지한다.
- */
-@Composable
-internal fun PaneStrip(title: String, onExpand: () -> Unit) {
-    val c = MoonletTheme.colors
-    Box(
-        Modifier.fillMaxSize().background(c.surface).clickable(onClickLabel = "왼쪽 칸 펼치기", onClick = onExpand)
-            .semantics { contentDescription = "왼쪽 칸 펼치기: $title" },
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        Text(
-            title,
-            Modifier.padding(top = 20.dp).verticalText(),
-            color = c.textMuted,
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
+/** 두 칸 경계를 잡는 영역의 폭(LEADER-692) — 보이는 1dp 선보다 넓게, 왼쪽 칸 쪽으로 더. */
+internal val PANE_HANDLE = 12.dp
+private val PANE_HANDLE_LEFT = 8.dp
 
-/** 글을 위로 세운다(왼쪽으로 90° 돌림). 돌린 모양대로 자리를 잡는다 — 띠 높이까지 쓰고 넘치면 말줄임. */
-private fun Modifier.verticalText(): Modifier = layout { measurable, constraints ->
-    val placeable = measurable.measure(Constraints(maxWidth = (constraints.maxHeight - 40.dp.roundToPx()).coerceAtLeast(0), maxHeight = constraints.maxWidth))
-    layout(placeable.height, placeable.width) {
-        placeable.placeWithLayer(-(placeable.width - placeable.height) / 2, (placeable.width - placeable.height) / 2) { rotationZ = -90f }
-    }
-}
+/** 사람이 고른 왼쪽 칸 폭을 두 칸 모두 [PANE_MIN] 이상이 되게 줄인다. */
+internal fun clampListPane(width: Dp, total: Dp): Dp = width.coerceIn(PANE_MIN, maxOf(PANE_MIN, total - PANE_MIN))
 
 /**
  * 넓은 창의 두 칸(DV-655, Material 3 list-detail · macOS 메일·Slack식 열고 닫기).
- * [detail]이 없으면 [list]가 칸 폭을 다 쓰고, 있으면 왼쪽 [LIST_PANE] 폭으로 줄고 오른쪽에 상세가 선다. 폭은 짧게 움직인다.
- * [strip]이 있으면(왼쪽 칸을 접음, LEADER-691) 왼쪽 칸 대신 [PANE_STRIP] 폭의 세로 띠가 서고 오른쪽 칸이 그만큼 넓어진다.
+ * [detail]이 없으면 [list]가 칸 폭을 다 쓰고, 있으면 왼쪽 [listWidth] 폭으로 줄고 오른쪽에 상세가 선다. 폭은 짧게 움직인다.
+ * [folded](왼쪽 칸을 접음, LEADER-692)면 왼쪽 칸이 남김없이 사라지고 오른쪽 칸이 본문 칸을 다 쓴다(LEADER-691의 세로 띠는 없앰).
+ * [onResize]가 있으면 경계를 마우스로 끌어 왼쪽 칸 폭을 바꾼다(두 칸 모두 [PANE_MIN] 이상). 끌기를 마치면 [onResizeDone].
  * 앱(ServerScreen)과 화면 그림(ShellSnapshotTest)이 같이 쓴다.
  */
 @Composable
-internal fun ListDetailPanes(list: @Composable () -> Unit, detail: (@Composable () -> Unit)?, strip: (@Composable () -> Unit)? = null) {
+internal fun ListDetailPanes(
+    list: @Composable () -> Unit,
+    detail: (@Composable () -> Unit)?,
+    folded: Boolean = false,
+    listWidth: Dp = LIST_PANE,
+    onResize: ((Dp) -> Unit)? = null,
+    onResizeDone: () -> Unit = {},
+) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val folded = strip != null && detail != null
-        val target = if (detail == null) maxWidth else if (folded) PANE_STRIP else LIST_PANE
-        val listWidth by animateDpAsState(target, tween(SCREEN_ENTER_MS, easing = FastOutSlowInEasing), label = "list-pane")
+        val hidden = folded && detail != null
+        val wanted = clampListPane(listWidth, maxWidth)
+        var dragging by remember { mutableStateOf(false) }
+        val target = if (detail == null) maxWidth else if (hidden) 0.dp else wanted
+        // 끄는 동안은 마우스를 바로 따라간다.
+        val width by animateDpAsState(target, if (dragging) snap() else tween(SCREEN_ENTER_MS, easing = FastOutSlowInEasing), label = "list-pane")
         Row(Modifier.fillMaxSize()) {
-            // 닫을 때·창 크기를 바꿀 때는 바로 칸을 다 쓴다(폭이 창을 늦게 따라오지 않게). 열 때만 줄어든다.
-            Box((if (detail != null) Modifier.width(listWidth) else Modifier.fillMaxWidth()).fillMaxHeight().clipToBounds()) {
-                if (folded) strip!!() else list()
-            }
-            if (detail != null) {
-                VerticalDivider(color = MoonletTheme.colors.line)
+            if (detail == null) {
+                // 닫을 때·창 크기를 바꿀 때는 바로 칸을 다 쓴다(폭이 창을 늦게 따라오지 않게). 열 때만 줄어든다.
+                Box(Modifier.fillMaxSize()) { list() }
+            } else {
+                // 접는 중에는 줄어드는 대로 그리고, 다 접히면 그리지 않는다.
+                if (width > 0.dp) Box(Modifier.width(width).fillMaxHeight().clipToBounds()) { list() }
+                if (!hidden) VerticalDivider(color = MoonletTheme.colors.line)
                 Box(Modifier.weight(1f).fillMaxHeight()) { detail() }
             }
+        }
+        if (detail != null && !hidden && onResize != null) {
+            val start by rememberUpdatedState(wanted)
+            val resize by rememberUpdatedState(onResize)
+            val resized by rememberUpdatedState(onResizeDone)
+            val total = maxWidth
+            Box(
+                Modifier.offset(x = width - PANE_HANDLE_LEFT).width(PANE_HANDLE).fillMaxHeight()
+                    .pointerHoverIcon(resizeHorizontalCursor)
+                    // 누른 자리부터 마우스를 그대로 따라간다(draggable은 처음 몇 px을 버려 경계가 커서보다 뒤처진다).
+                    .pointerInput(total) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            var w = start
+                            dragging = true
+                            drag(down.id) { change ->
+                                w = clampListPane(w + change.positionChange().x.toDp(), total)
+                                resize(w)
+                                change.consume()
+                            }
+                            dragging = false
+                            resized()
+                        }
+                    }
+                    .semantics { contentDescription = "두 칸 폭 조절" },
+            )
         }
     }
 }

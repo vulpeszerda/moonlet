@@ -110,11 +110,11 @@ class TwoPaneClickTest {
     }
 
     /**
-     * 왼쪽 칸 접기(LEADER-691): 오른쪽 칸 머리 줄 맨 왼쪽 아이콘을 누르면 왼쪽 칸이 세로 띠로 접히고, 오른쪽 칸이 그만큼 넓어진다
-     * (띠는 내용 위에 뜨지 않고 자리를 차지한다). 띠를 누르면 다시 펼쳐진다.
+     * 왼쪽 칸 접기(LEADER-691 → LEADER-692): 오른쪽 칸 머리 줄 맨 왼쪽 아이콘을 누르면 왼쪽 칸이 남김없이 사라지고(세로 띠 없음)
+     * 오른쪽 칸이 본문 칸을 다 쓴다. 같은 자리의 아이콘을 다시 누르면 펼쳐진다.
      */
     @Test
-    fun toggleCollapsesLeftToStripAndStripExpands() {
+    fun toggleHidesLeftPaneWithoutStripAndExpandsAgain() {
         var collapsed by mutableStateOf(false)
         var detailLeft = -1f
         val scene = ImageComposeScene(W, H, Density(1f)) {
@@ -129,7 +129,7 @@ class TwoPaneClickTest {
                                 onClose = {}, pane = PaneToggle(collapsed) { collapsed = !collapsed })
                         }
                     },
-                    strip = if (collapsed) ({ PaneStrip(list.title) { collapsed = false } }) else null,
+                    folded = collapsed,
                 )
             }
         }
@@ -137,26 +137,86 @@ class TwoPaneClickTest {
         fun settle() {
             repeat(30) { scene.render(t * 1_000_000L); t += 16 }
         }
-        try {
-            settle()
-            assertEquals(361f, detailLeft, "펼침: 오른쪽 칸은 왼쪽 칸 360 + 선 1 뒤에서 시작")
-            // 오른쪽 칸 머리 줄 맨 왼쪽 아이콘(칸 시작 + 본문 여백 안쪽 48dp 칸)
-            for (cy in listOf(28f, 36f, 44f)) for (cx in listOf(380f, 388f, 396f)) {
-                if (!collapsed) {
-                    scene.tap(Offset(cx, cy), t)
+        // 오른쪽 칸 머리 줄 맨 왼쪽 아이콘(칸 시작 + 본문 여백 안쪽 48dp 칸)을 누른다
+        fun tapToggle(paneLeft: Float) {
+            val before = collapsed
+            for (cy in listOf(28f, 36f, 44f)) for (dx in listOf(19f, 27f, 35f)) {
+                if (collapsed == before) {
+                    scene.tap(Offset(paneLeft + dx, cy), t)
                     t += 200
                 }
             }
+        }
+        try {
+            settle()
+            assertEquals(361f, detailLeft, "펼침: 오른쪽 칸은 왼쪽 칸 360 + 선 1 뒤에서 시작")
+            tapToggle(361f)
             assertTrue(collapsed, "아이콘 누름 → 접힘")
             settle()
-            assertEquals(41f, detailLeft, "접힘: 오른쪽 칸은 띠 40 + 선 1 뒤에서 시작(띠가 자리를 차지)")
-
-            // 띠 가운데를 누르면 펼친다
-            scene.tap(Offset(20f, 300f), t)
-            t += 200
-            assertTrue(!collapsed, "띠 누름 → 펼침")
+            assertEquals(0f, detailLeft, "접힘: 띠도 선도 없이 오른쪽 칸이 본문 칸 맨 왼쪽부터")
+            tapToggle(0f)
+            assertTrue(!collapsed, "같은 아이콘 → 펼침")
             settle()
             assertEquals(361f, detailLeft)
+        } finally {
+            scene.close()
+        }
+    }
+
+    /**
+     * 두 칸 폭 조절(LEADER-692): 경계(보이는 선보다 넓은 잡는 영역)를 마우스로 끌면 왼쪽 칸 폭이 따라 바뀌고,
+     * 양쪽 칸은 [PANE_MIN] 아래로 줄지 않는다. 끌기를 마치면 한 번 알린다(기기에 남기려고).
+     */
+    @Test
+    fun dragBorderResizesWithinMinimums() {
+        var width by mutableStateOf(LIST_PANE)
+        var done = 0
+        var detailLeft = -1f
+        val scene = ImageComposeScene(W, H, Density(1f)) {
+            MoonletTheme {
+                val scope = RenderScope(baseUrl = "", form = mutableStateMapOf(), onCommands = {}, onEdit = { _, _ -> })
+                ListDetailPanes(
+                    list = { ServerScreenContent(list, list.title, scope, LazyListState(), loading = false, error = null, onBack = null) },
+                    detail = {
+                        Box(Modifier.onGloballyPositioned { detailLeft = it.positionInRoot().x }) {
+                            ServerScreenContent(detail, detail.title, scope, LazyListState(), loading = false, error = null, onBack = null)
+                        }
+                    },
+                    listWidth = width,
+                    onResize = { width = it },
+                    onResizeDone = { done++ },
+                )
+            }
+        }
+        var t = 1_000L
+        fun settle() {
+            repeat(30) { scene.render(t * 1_000_000L); t += 16 }
+        }
+        fun drag(fromX: Float, toX: Float) {
+            val y = 300f
+            scene.sendPointerEvent(PointerEventType.Move, Offset(fromX, y), timeMillis = t)
+            scene.sendPointerEvent(PointerEventType.Press, Offset(fromX, y), timeMillis = t + 10)
+            t += 20
+            for (i in 1..10) {
+                scene.sendPointerEvent(PointerEventType.Move, Offset(fromX + (toX - fromX) * i / 10, y), timeMillis = t)
+                scene.render(t * 1_000_000L)
+                t += 16
+            }
+            scene.sendPointerEvent(PointerEventType.Release, Offset(toX, y), timeMillis = t)
+            t += 16
+            settle()
+        }
+        try {
+            settle()
+            assertEquals(361f, detailLeft)
+            // 선(360)에서 4px 왼쪽을 잡아 끈다 — 보이는 선 위가 아니어도 잡힌다
+            drag(356f, 556f)
+            assertEquals(561f, detailLeft, "200 오른쪽으로 끔 → 왼쪽 칸 560")
+            assertEquals(1, done, "끌기를 마치면 한 번 알림")
+            drag(556f, 1090f)
+            assertEquals(W - PANE_MIN.value + 1f, detailLeft, "오른쪽 칸 최소 280")
+            drag(W - PANE_MIN.value - 4f, 10f)
+            assertEquals(PANE_MIN.value + 1f, detailLeft, "왼쪽 칸 최소 280")
         } finally {
             scene.close()
         }
