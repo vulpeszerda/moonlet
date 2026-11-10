@@ -6,7 +6,7 @@ description: 정해진 때에 같은 레포에 새 그리핀 세션을 그 프�
 # moonlet-schedule
 
 이 세션은 **그리핀**(Moonlet 앱 안의 Claude·Codex 세션)입니다. 예약은 **이 세션의 레포**에 묶입니다.
-때가 되면 세션 엔진이 `⏰ <이름>` 제목의 새 세션을 열고 예약 프롬프트로 돌립니다(이 세션의 모델·effort를 이어받음).
+때가 되면 세션 엔진이 `⏰ <이름>` 제목의 새 세션을 열고 예약 프롬프트로 돌립니다(기본은 이 세션의 에이전트·모델·effort를 이어받음).
 **이 대화에 이어 쓰지 않습니다** — 늘 새 세션입니다.
 
 ```bash
@@ -20,6 +20,15 @@ python3 "$MOONLET_CC_TOOL" schedule list            # 이 레포의 예약
 python3 "$MOONLET_CC_TOOL" schedule remove 3        # id로 삭제
 ```
 `--cron`·`--in`·`--at` 중 **하나만** 줍니다.
+
+## 다른 에이전트로(--backend · --model)
+집주인이 "Codex로", "grok으로" 돌려 달라고 하면 `--backend`를 줍니다. 안 주면 이 세션의 에이전트로 돕니다.
+```bash
+python3 "$MOONLET_CC_TOOL" schedule add --cron "0 9 * * 1-5" --name "아침 점검" --prompt "…" --backend codex
+python3 "$MOONLET_CC_TOOL" schedule add --in 10분 --name "한 번" --prompt "…" --backend kimi --model <모델 별칭>
+```
+- `--backend`: `claude` · `codex` · `grok` · `opencode` · `kimi`(레포에서 도는 에이전트만 — OpenRouter 채팅·bash는 예약이 없습니다).
+- 다른 에이전트를 고르면 모델은 `--model`(없으면 그 에이전트 기본), 노력은 그 에이전트 기본입니다. 그 에이전트가 모르는 모델이면 거절됩니다.
 
 ## 한 번짜리(--in · --at)
 - `--in`: `1분`, `30m`, `2시간`, `1h30m`, `1일`(분·시간·일, 섞어 써도 됨). `--at`: `YYYY-MM-DD HH:MM` 또는 `HH:MM`. 지난 시각·1년 넘게 뒤는 거절됩니다.

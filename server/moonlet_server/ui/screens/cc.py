@@ -1078,12 +1078,13 @@ def start(ctx: UiContext):
 
 @ui_action("admin.cc/new", "to_schedule")
 def to_schedule(ctx: UiContext):
-    """새 세션 [+]의 "이 프롬프트를 예약으로"(DV-544): 쓴 글을 프롬프트 칸에 채워 예약 만들기를 연다. 예약은 Claude Code 세션만 연다."""
+    """새 세션 [+]의 "이 프롬프트를 예약으로"(DV-544): 쓴 글을 프롬프트 칸에 채워 예약 만들기를 연다.
+    위에서 고른 에이전트도 들고 간다(LEADER-701 — 전에는 Claude Code만 됐다). bash는 예약이 없어 거기서 Claude Code로 고른다."""
     _owner_only(ctx)
-    if (ctx.text("backend") or "claude") != "claude":
-        raise UiError("예약은 Claude Code 세션으로만 돌아요. 위에서 Claude Code를 골라 주세요")
     rid = ctx.arg("r") or ctx.text("repo")
-    return [back(), navigate("admin.cc/schedule/edit", **({"r": rid} if rid else {}), p=ctx.text("text"))]
+    b = ctx.text("backend")
+    agent = {"b": b} if b in AUTO_APPROVE else {}  # 레포에서 도는 에이전트(grok·Codex·OpenCode·Kimi Code). 없으면 Claude Code
+    return [back(), navigate("admin.cc/schedule/edit", **({"r": rid} if rid else {}), **agent, p=ctx.text("text"))]
 
 
 # ── 세션 ──

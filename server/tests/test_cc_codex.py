@@ -259,6 +259,27 @@ def test_schedule_from_codex_session_opens_codex(ceng, crepo, tmp_path, monkeypa
     assert eng.store._q("SELECT COUNT(*) FROM cc_schedule_backends").fetchone()[0] == 0
 
 
+def test_app_schedule_picks_codex(ceng, crepo, tmp_path):
+    """LEADER-701: 앱 예약 화면에서 에이전트를 고른다 — Codex로 만들면 Codex 모델·노력으로 Codex 세션을 연다.
+    모델은 그 에이전트 목록 안의 것만, 고치기로 Claude Code로 돌리면 표 8 줄이 지워진다."""
+    app = ceng.post("/v1/schedules", {"repo_id": crepo["id"], "name": "앱", "cron": "0 9 1 1 *", "prompt": "#text 앱",
+                                      "backend": "codex", "model": "gpt-6-luna", "effort": "max"})
+    assert (app["backend"], app["model"], app["effort"]) == ("codex", "gpt-6-luna", "max")
+    now = ceng.post(f"/v1/schedules/{app['id']}/run")["session"]
+    ceng.wait_idle(now["id"])
+    s = ceng.session(now["id"])["session"]
+    assert (s["backend"], s["model"], s["effort"], s["title"]) == ("codex", "gpt-6-luna", "max", "⏰ 앱")
+    assert 'model="gpt-6-luna"' in calls(tmp_path)[-1]["argv"]
+    bad = ceng.http.post("/v1/schedules", json={"repo_id": crepo["id"], "name": "x", "cron": "0 9 * * *", "prompt": "y",
+                                                "backend": "codex", "model": "opus"}).json()
+    assert bad["error"] == "bad_model"
+    # 모델만 바꿔도(에이전트는 그대로) 그 에이전트 목록으로 검사한다
+    assert ceng.http.patch(f"/v1/schedules/{app['id']}", json={"model": "sonnet"}).json()["error"] == "bad_model"
+    got = ceng.http.patch(f"/v1/schedules/{app['id']}", json={"backend": "claude", "model": "opus", "effort": "high"}).json()
+    assert (got["backend"], got["model"], got["effort"]) == ("claude", "opus", "high")
+    assert ceng.engine.store._q("SELECT COUNT(*) FROM cc_schedule_backends").fetchone()[0] == 0
+
+
 def test_spawn_opens_codex_session(ceng, crepo, tmp_path, monkeypatch):
     """#466: Codex 세션이 부른 moonlet-spawn은 Codex 세션을 연다(전에는 늘 claude라 Codex 모델 이름이 Claude 세션에 들어갔다).
     가짜 codex는 스킬을 못 부르니 '도는 턴' 확인만 흉내 내고 훅 API를 직접 부른다."""

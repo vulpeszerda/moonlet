@@ -1446,8 +1446,10 @@ def test_schedule_screens_with_real_engine(cfg, tmp_path):
             assert _cc(eng, sid, "schedule add --cron '0 */2 * * *' --name 점검 --prompt '#text 점검'")[0] == 0
             listed = _screen(c, owner, "admin.cc/schedules").json()
             rows = [n for n in walk(listed) if n.get("type") == "list_item"]
-            assert [(r["headline"], r["overline"].split(" · ")[0]) for r in rows] == [("아침 요약", "평일 08:20"), ("점검", "2시간마다 정각")]
-            assert rows[0]["overline"].split(" · ")[1].startswith("다음 ") and rows[0]["supporting"] == "#text 어제 커밋 요약"
+            # 목록 한 줄(LEADER-701): 이름 · 아래 "주기 · 다음" 한 줄 · 그 아래 프롬프트 앞부분(Claude Code면 에이전트 이름 없음)
+            lines = [r["supporting"].split("\n") for r in rows]
+            assert [(r["headline"], ln[0].split(" · ")[0]) for r, ln in zip(rows, lines)] == [("아침 요약", "평일 08:20"), ("점검", "2시간마다 정각")]
+            assert lines[0][0].split(" · ")[1].startswith("다음 ") and lines[0][1] == "#text 어제 커밋 요약" and not rows[0].get("overline")
             assert "demo" in [n.get("title") for n in walk(listed) if n.get("type") == "section"]
             # 한 번짜리(DV-697): 목록·화면에 그 시각, [고치기] 없음
             from datetime import datetime, timedelta
@@ -1458,7 +1460,7 @@ def test_schedule_screens_with_real_engine(cfg, tmp_path):
             assert code == 0
             rows = [n for n in walk(_screen(c, owner, "admin.cc/schedules").json()) if n.get("type") == "list_item"]
             label = when_label(at.timestamp())
-            assert rows[-1]["headline"] == "한번" and rows[-1]["overline"] == f"한 번 · {at:%Y-%m-%d %H:%M} · 다음 {label}"
+            assert rows[-1]["headline"] == "한번" and rows[-1]["supporting"].split("\n")[0] == f"한 번 · {at:%Y-%m-%d %H:%M} · 다음 {label}"
             once = _screen(c, owner, "admin.cc/schedule", {"id": str(out["schedule"]["id"])}).json()
             heads = {n.get("overline"): n["headline"] for n in walk(once) if n.get("type") == "list_item"}
             assert heads["다음 실행"] == label and heads["주기"] == f"한 번 · {at:%Y-%m-%d %H:%M}" and "cron" not in json.dumps(once)
@@ -1466,10 +1468,10 @@ def test_schedule_screens_with_real_engine(cfg, tmp_path):
             assert _cc(eng, sid, f"schedule remove {out['schedule']['id']}")[0] == 0
             # 한 예약: 일시정지 → 목록에 표시 → 재개 / 지금 한 번 → 실행 기록 · 세션의 '원래 예약 보기'
             detail = _screen(c, owner, "admin.cc/schedule", {"id": str(sc_id)}).json()
-            assert detail["title"] == "아침 요약" and detail["subtitle"] == "demo" and "기본 모델 · 노력 높음" in json.dumps(detail, ensure_ascii=False)
+            assert detail["title"] == "아침 요약" and detail["subtitle"] == "demo" and "Claude Code · 노력 높음" in json.dumps(detail, ensure_ascii=False)
             assert action(c, owner, "admin.cc/schedule", "pause", params={"id": str(sc_id)}, args={"paused": True}).status_code == 200
             rows = [n for n in walk(_screen(c, owner, "admin.cc/schedules", {"r": "1"}).json()) if n.get("type") == "list_item"]
-            assert rows[0]["overline"] == "평일 08:20 · 일시정지" and rows[0]["leading"]["name"] == "pause"
+            assert rows[0]["supporting"].split("\n")[0] == "평일 08:20 · 일시정지" and rows[0]["leading"]["name"] == "pause"
             eff = action(c, owner, "admin.cc/schedule", "run", params={"id": str(sc_id)}).json()["effects"]
             run_sid = int(eff[-1]["params"]["s"])
             eng.wait_idle(run_sid)
@@ -1492,6 +1494,32 @@ def test_schedule_screens_with_real_engine(cfg, tmp_path):
             claude_made = next(r for r in eng.get("/v1/schedules") if r["name"] == "점검")
             edit = _screen(c, owner, "admin.cc/schedule/edit", {"id": str(claude_made["id"])}).json()
             assert (_chips(edit, "kind")["value"], _chips(edit, "every_h")["value"]) == ("hours", "2")
+            # 에이전트(LEADER-701): 칩을 grok으로 바꾸면 모델·노력이 비고(grok은 고를 것이 없다) → 저장하면 엔진 표 8에, 목록·상세에 이름
+            edit = _screen(c, owner, "admin.cc/schedule/edit", {"id": str(sc_id)}).json()
+            assert _chips(edit, "backend")["value"] == "claude" and [o["value"] for o in _chips(edit, "backend")["options"]] == \
+                ["claude", "grok", "codex", "opencode", "kimi"]  # 레포 없는 채팅(openrouter)·bash는 예약이 없다
+            page = action(c, owner, "admin.cc/schedule/edit", "preview", params={"id": str(sc_id)}, args={"agent": "1"},
+                          form={**form, "backend": "grok"}).json()["effects"][0]["screen"]
+            assert not any(n.get("id") in ("model", "effort") for n in walk(page)) and any("기본 모델로 돌아요" in t for t in _texts(page))
+            eff = action(c, owner, "admin.cc/schedule/edit", "save", params={"id": str(sc_id)},
+                         form={**form, "backend": "grok", "model": "", "effort": ""}).json()["effects"]
+            assert eff[-1]["message"].startswith("‘아침 요약’을(를) 고쳤어요")
+            assert eng.get(f"/v1/schedules/{sc_id}")["backend"] == "grok"
+            rows = [n for n in walk(_screen(c, owner, "admin.cc/schedules", {"r": "1"}).json()) if n.get("type") == "list_item"]
+            assert next(r for r in rows if r["headline"] == "아침 요약")["supporting"].split("\n")[1].startswith("grok · ")
+            assert "grok · 기본 모델" in json.dumps(_screen(c, owner, "admin.cc/schedule", {"id": str(sc_id)}).json(), ensure_ascii=False)
+            r = action(c, owner, "admin.cc/schedule/edit", "save", params={"id": str(sc_id)}, form={**form, "backend": "openrouter"})
+            assert r.status_code == 400 and "예약은 claude·grok·codex·opencode·kimi 중 하나로" in r.json()["detail"]
+            r = action(c, owner, "admin.cc/schedule/edit", "save", params={"id": str(sc_id)}, form={**form, "backend": "grok"})  # 노력 high
+            assert r.status_code == 400 and "effort를 받지 않아요" in r.json()["detail"]
+            # 다시 Claude Code로 → 표 8 줄이 지워진다
+            action(c, owner, "admin.cc/schedule/edit", "save", params={"id": str(sc_id)}, form={**form, "backend": "claude"})
+            assert eng.get(f"/v1/schedules/{sc_id}")["backend"] == "claude"
+            # 그리핀 대화의 스킬: --backend로 다른 에이전트(모델·노력은 그 에이전트 기본), 레포 밖 backend는 거절
+            code, out = _cc(eng, sid, "schedule add --cron '0 7 * * *' --name 코덱스 --prompt '#text x' --backend codex")
+            assert code == 0 and (out["schedule"]["backend"], out["schedule"]["model"], out["schedule"]["effort"]) == ("codex", None, None)
+            assert _cc(eng, sid, "schedule add --cron '0 7 * * *' --name 셸 --prompt 'ls' --backend bash")[0] == 1
+            assert _cc(eng, sid, f"schedule remove {out['schedule']['id']}")[0] == 0
             assert action(c, owner, "admin.cc/schedule", "delete", params={"id": str(sc_id)}).status_code == 200
             assert [x["name"] for x in _cc(eng, sid, "schedule list")[1]["schedules"]] == ["점검"]
     finally:
