@@ -151,8 +151,13 @@ class MoonletCore(private val platform: PlatformServices) {
         remote?.start()
         usage.start()
         route.start(scope)
-        // 주소가 바뀌면(LAN ↔ 공개) 웹소켓을 새 주소로 다시 붙인다.
-        scope.launch { route.base.drop(1).collect { realtime.switchServer() } }
+        // 주소가 바뀌면(LAN ↔ 공개) 웹소켓을 새 주소로 다시 붙인다. 바뀐 주소를 net_route `switch`로 남겨 실제로 어느 길을 썼는지 본다(DV-665).
+        scope.launch {
+            route.base.drop(1).collect {
+                usage.track(NET_ROUTE, target = route.label(it), detail = "switch")
+                realtime.switchServer()
+            }
+        }
         session.beforeSignOut = {
             vpn.disconnect()
             messages.unregisterDevice()
@@ -231,7 +236,7 @@ class MoonletCore(private val platform: PlatformServices) {
     }
 }
 
-/** 주소 고르기 측정 이벤트(AR-36 9절). target = lan·public, detail = probe(확인)·update(앱 업데이트 내려받기). */
+/** 주소 고르기 측정 이벤트(AR-36 9절). target = lan·lan-a·ts·public, detail = probe(확인)·switch(쓰는 주소가 바뀜)·update(앱 업데이트 내려받기). */
 private const val NET_ROUTE = "net_route"
 
 /** 메뉴 [menu] 안의 서버 정의 화면 [route]([params]) — SDUI navigate 명령과 같은 값. */
