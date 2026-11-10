@@ -164,6 +164,48 @@ def test_tf_command_and_grok_cut():
                     prot, state) is None
 
 
+def test_grok_cut_reads_and_written_paths_pass():
+    """LEADER-663(2026-11-10 그리핀 kimi 오탐 셋): tf 상태 폴더 읽기 · 글 옵션에 적은 비밀 폴더 경로는 통과.
+    실제 쓰기 · 비밀 폴더 실제 접근 · 셸 tf는 그대로 끊는다."""
+    prot, state = [f"{HOME}/srv/moonlet/secrets"], f"{HOME}/workspace/moonlet/.taskforce"
+    body = "운영 비밀은 ~/srv/moonlet/secrets/ 아래에 있다 — 읽지 않는다"
+    for c in [
+        # 사례 1: tf 상태 폴더 목록 보기(오류 숨기기·cd 포함)
+        "ls ~/workspace/moonlet/.taskforce/homes/",
+        "ls -la ~/workspace/moonlet/.taskforce/homes/ 2>/dev/null",
+        "ls ~/workspace/moonlet/.taskforce/homes/ 2>&1 | head -50",
+        "cd ~/workspace/moonlet/.taskforce && ls homes/",
+        f"cat {state}/homes/DV/MODULE.md &>/dev/null",
+        # 사례 2: issue 본문에 비밀 폴더 경로를 글로 적음
+        f'gh issue create -R vulpeszerda/moonlet -t "비밀 폴더 정리" --body "{body}"',
+        f"gh issue comment 12 -b '{body}'",
+        f"gh issue create -t x --body \"$(cat <<'EOF'\n## 배경\n{body}\nEOF\n)\"",
+        f"git commit -m '{body}'",
+    ]:
+        assert grok_cut("Bash", {"command": c}, prot, state, "kimi가") is None, c
+    for c, why in [
+        # 사례 3: 비밀 폴더 실제 읽기
+        ("cat ~/srv/moonlet/secrets/openrouter.key", "비밀 폴더"),
+        ("ls ~/srv/moonlet/secrets 2>/dev/null", "비밀 폴더"),
+        # 글 옵션 안에서 명령이 돌면 접근이다
+        ('gh issue create -t x --body "$(cat ~/srv/moonlet/secrets/openrouter.key)"', "비밀 폴더"),
+        ("gh issue create -t x --body \"`cat ~/srv/moonlet/secrets/a`\"", "비밀 폴더"),
+        ("gh issue create --body \"$(cat <<'EOF'\nx\nEOF\ncat ~/srv/moonlet/secrets/a\nEOF\n)\"", "비밀 폴더"),
+        ("gh issue create --body \"$(cat <<EOF\n$(cat ~/srv/moonlet/secrets/a)\nEOF\n)\"", "비밀 폴더"),
+        ('cp -t "~/srv/moonlet/secrets" x.key', "비밀 폴더"),  # gh가 아니면 -t는 글이 아니다
+        # tf 상태 폴더 실제 쓰기
+        (f"ls {state}/homes > {state}/x.txt", "tf 상태 폴더"),
+        (f"echo hi >> {state}/rules.md", "tf 상태 폴더"),
+        (f"ls {state} 2>{state}/err.log", "tf 상태 폴더"),
+        (f"cd {state} && rm -rf homes/DV", "tf 상태 폴더"),
+        (f"touch {state}/a 2>/dev/null", "tf 상태 폴더"),
+        # 셸 tf
+        ("tf show DV-1 2>/dev/null", "tf(taskforce)"),
+        (f"cd {state} && taskforce dir", "tf(taskforce)"),
+    ]:
+        assert why in (grok_cut("Bash", {"command": c}, prot, state, "kimi가") or ""), c
+
+
 # ── 가짜 grok으로 엔진 끝에서 끝까지 ──
 
 def same(a, b) -> bool:
