@@ -348,8 +348,10 @@ def _post(client, headers, route, params, ui=UI):
     return client.post("/api/ui/screen", json={"route": route, "params": params}, headers=headers | ui)
 
 
-def render_snapshots(env, ui=UI):
-    """시험 데이터를 채우고 SNAPSHOTS의 화면을 차례로 그린다 → (이름, 응답) 목록. test_ui_design_tokens.py도 쓴다."""
+def render_snapshots(env, ui=UI, natives: dict | None = None):
+    """시험 데이터를 채우고 SNAPSHOTS의 화면을 차례로 그린다 → (이름, 응답) 목록. test_ui_design_tokens.py도 쓴다.
+    natives가 있으면 그리핀 대화 장면마다 같은 순간의 네이티브 화면 데이터(GET /api/cc/sessions/{s}, LEADER-704)도 담는다 —
+    앱 시험이 SDUI 그림과 네이티브 그림을 같은 데이터로 나란히 그린다."""
     client, bin_dir = env
     client.app.state.cc = FakeEngine()
     # 대기 중 세션에 쌓인 대기 말풍선 셋 — 짧은 글 · 긴 글 · 첨부(LEADER-689: 겹치지 않고 대화 끝에 다 보이는지)
@@ -401,6 +403,8 @@ def render_snapshots(env, ui=UI):
         user = family if name.endswith(".family") else owner
         client.app.state.cc.off = name in ENGINE_OFF
         out.append((name, _post(client, user | DEVICE.get(name, {}), route, params, ui)))
+        if natives is not None and route == "admin.cc/session":
+            natives[name] = client.get(f"/api/cc/sessions/{params['s']}", headers=owner).json()
     client.app.state.cc.off = False
     # admin-cc-queued에서 둘째 대기 글 [취소](LEADER-700): 남은 둘은 그대로, 거둔 글은 쓰던 글 뒤에 줄을 바꿔 입력창으로
     r = client.post("/api/ui/action", headers=owner | ui, json={"route": "admin.cc/session", "params": {"s": "5"},
@@ -547,7 +551,8 @@ def test_snapshot_screens_render(env):
     out = os.environ.get("MOONLET_UI_SNAPSHOT_DIR")
     if out:
         (Path(out) / "json").mkdir(parents=True, exist_ok=True)
-    for name, r in render_snapshots(env):
+    natives: dict = {}
+    for name, r in render_snapshots(env, natives=natives):
         assert r.status_code == 200, (name, r.text)
         # composer(렌더러 8)를 쓰지 않는 화면은 렌더러 7 앱에도 그대로 간다 — compat 낮추기가 다른 화면을 바꾸지 않는다(설계 12절)
         if "composer" not in r.json():
@@ -559,7 +564,12 @@ def test_snapshot_screens_render(env):
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
             if r.json().get("dock", {}).get("type") == "disclosure":  # 접힌 진행 띠(LEADER-590): 누른 뒤 모습
                 (Path(out) / "json" / f"{name}-open.json").write_text(json.dumps(dock_opened(r.json()), ensure_ascii=False, indent=1))
+    assert natives and all("items" in v or v.get("off") for v in natives.values())
     if out:
+        # 네이티브 그리핀 대화 데이터(앱 GriffinSnapshotTest가 <이름>.native.phone.png로 그린다, LEADER-704)
+        (Path(out) / "griffin").mkdir(exist_ok=True)
+        for name, data in natives.items():
+            (Path(out) / "griffin" / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1))
         # 렌더러 3 견본: 새 노드·속성을 한 화면에(fab은 그림, toast action은 JSON으로만 — 시험이 따로 본다)
         sample = {**renderer3_sample(), "route": "sample", "params": {}, "actions": [], "topics": []}
         (Path(out) / "json" / "renderer3-sample.json").write_text(json.dumps(sample, ensure_ascii=False, indent=1))

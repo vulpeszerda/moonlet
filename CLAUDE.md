@@ -184,6 +184,11 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   그 밖에 레포 관리 · 새 세션(`r`, 세션과 같은 입력창) · 보관함 · 세션 보관(worktree 남기기/지우기). 입력창은 화면 칸 `composer`·
   `stick_bottom`(렌더러 8, 키보드·떠 있는 탭 바 위, 데스크톱·웹은 Enter 보내기 / Shift+Enter 줄바꿈). 렌더러 7 이하 앱에는 `compat.py`가
   composer를 본문 맨 위 카드로 낮추고 순서는 새것이 위.
+- 네이티브 대화 데이터(집주인 지시 LEADER-704, `cc_view.py`): `GET /api/cc/sessions/{sid}?pages=N`(대화 화면을 노드 없이 데이터로 — 줄·지금 턴·질문·
+  대기 글·진행 띠·입력창 칩, 글은 `markdown.doc()` 블록) · `POST /api/cc/sessions/{sid}/op/{name} {args}`(SDUI 대화 화면의 같은 액션 함수를 부른다).
+  갱신은 SDUI와 같은 웹소켓 `ui` 주제. 네이티브 화면이 있는 앱은 `admin.cc/session`을 SDUI로 받지 않고 이 데이터로 그리고, 옛 앱은 지금처럼
+  SDUI 화면을 받는다(서버는 버전으로 가르지 않는다). 이용 기록은 같은 route에 detail `native`. `tests/test_cc_view.py`가 모든 대화 장면에서
+  SDUI 화면의 줄 key·보이는 글이 데이터에 다 있는지 맞댄다 — SDUI 대화 화면을 고치면 데이터도 같이 고친다.
 - backend(AR-34 — 한 턴을 누가 도나: claude·openrouter, 엔진 `backends/`)는 엔진 `GET /v1/backends` 표에 있는 것만 화면에 보인다.
   레포 없는 openrouter는 레포 목록 맨 위 한 줄 → `admin.cc/repo?b=openrouter` 대화 목록 → `admin.cc/new?b=` 새 대화(모델 줄) →
   `admin.cc/models`(기본·최근 5개·찾기, 세션이면 PATCH). 답마다 모델 이름, 턴 끝 입력·출력 토큰·$, 부제·옵션에 세션 비용,
