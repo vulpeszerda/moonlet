@@ -9,16 +9,20 @@ import kotlin.test.assertEquals
 
 /** 입력창 링크 라벨(집주인 지시 LEADER-664): 글은 원래 URL, 화면에만 짧은 칩. 칩은 한 덩어리로 지워진다. */
 class ComposerLinksTest {
-    // 서버 tf.py griffin_continue가 채우는 실제 링크 꼴
-    private val ticket = "moonlet://tf/ticket?node=moonlet:/&t=LEADER-618"
+    // 서버 tf.py griffin_continue가 채우는 실제 링크 꼴(ui/links.tf_ticket, LEADER-661)
+    private val ticket = "moonlet://tf/moonlet.LEADER-618"
 
     @Test
     fun labelsReadLikeSlackAndGithub() {
         assertEquals("moonlet#431", linkLabel("https://github.com/vulpeszerda/moonlet/pull/431"))
         assertEquals("taskforce-engine#131", linkLabel("https://github.com/vulpeszerda/taskforce-engine/issues/131"))
         assertEquals("LEADER-618", linkLabel(ticket))
+        assertEquals("LEADER-618", linkLabel("moonlet://tf/ticket?node=moonlet:/&t=LEADER-618"))  // 옛 주소(LEADER-661 전)
+        assertEquals("LEADER-646", linkLabel("moonlet://tf/LEADER-646"))  // 인스턴스 접두어 없는 경로형
+        assertEquals("LEADER-646", linkLabel("moonlet://tf/moonlet.LEADER-646"))
         assertEquals("DV-437", linkLabel("moonlet://tf/ticket?node=moonlet&id=DV-437"))
-        assertEquals("세션 12", linkLabel("moonlet://admin.cc/session?s=12"))
+        assertEquals("그리핀 대화 #12", linkLabel("moonlet://griffin/12"))
+        assertEquals("그리핀 대화 #12", linkLabel("moonlet://admin.cc/session?s=12"))
         assertEquals("example.com/docs/a", linkLabel("https://www.example.com/docs/a?x=1"))
         assertEquals("example.com", linkLabel("https://example.com/"))
         assertEquals(32, linkLabel("https://example.com/" + "a".repeat(80)).length)

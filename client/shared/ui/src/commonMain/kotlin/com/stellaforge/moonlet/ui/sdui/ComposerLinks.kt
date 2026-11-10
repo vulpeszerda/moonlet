@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.ScreenLink
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -52,19 +53,18 @@ internal fun composerLinks(text: String): List<ComposerLink> = LinkPattern.findA
 /**
  * 링크를 알아볼 수 있는 짧은 이름으로:
  * - GitHub PR·issue `https://github.com/<o>/<레포>/pull/123` → `<레포>#123`
- * - tf 티켓 `moonlet://tf/ticket?…&t=LEADER-618` → `LEADER-618` · 그리핀 세션 `moonlet://admin.cc/session?s=12` → `세션 12`
+ * - tf 티켓 `moonlet://tf/moonlet.LEADER-618` → `LEADER-618` · 그리핀 대화 `moonlet://griffin/12` → `그리핀 대화 #12`(서버 글 안 이름과 같게)
  * - 그 밖은 도메인+경로(길면 줄임)
  */
 internal fun linkLabel(url: String): String {
     val scheme = url.substringBefore("://")
-    val rest = url.substringAfter("://")
-    val path = rest.substringBefore('?').substringBefore('#')
-    val query = rest.substringAfter('?', "").substringBefore('#').split('&')
-        .mapNotNull { kv -> kv.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+    val path = url.substringAfter("://").substringBefore('?').substringBefore('#')
     if (scheme == "moonlet") {
-        when (path.trimEnd('/')) {
-            "tf/ticket" -> (query["t"] ?: query["id"])?.let { return it }
-            "admin.cc/session" -> query["s"]?.let { return "세션 $it" }
+        // 경로형(moonlet://griffin/12 · moonlet://tf/moonlet.LEADER-646, LEADER-661)과 옛 꼴을 앱이 여는 그대로 푼다
+        val link = ScreenLink.parse(url)
+        when (link?.route) {
+            "tf/ticket" -> (link.params["t"] ?: link.params["id"])?.let { return it.substringAfter('.') }
+            "admin.cc/session" -> link.params["s"]?.let { return "그리핀 대화 #$it" }
         }
         return shorten(path.trimEnd('/'))
     }
