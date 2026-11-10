@@ -131,6 +131,8 @@ SNAPSHOTS = [
     ("admin-cc-opencode", "admin.cc/session", {"s": "17"}),
     # Codex 세션: 긴 모델 칩 + 브랜치 칩 — 칩 줄을 밀어 보는 모습(LEADER-625)
     ("admin-cc-codex", "admin.cc/session", {"s": "23"}),
+    # [다시 받기]가 실패해 오류만 남은 Codex 대화: 오류 줄 아래에 [다시 받기](LEADER-657)
+    ("admin-cc-regen-failed", "admin.cc/session", {"s": "24"}),
     # 예약 작업(DV-544): 목록(레포별) · 한 레포 · 한 예약 · 일시정지한 예약 · 만들기(빈 칸) · 고치기 · 예약이 연 세션([원래 예약 보기])
     ("admin-cc-schedules", "admin.cc/schedules", {}),
     ("admin-cc-schedules-repo", "admin.cc/schedules", {"r": "1"}),

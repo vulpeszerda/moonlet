@@ -269,10 +269,10 @@ class OpenRouterBackend:
 
     def regen(self, engine, sid: int, p: dict) -> str:
         """[다시 받기](LEADER-642): 대화 기록이 엔진 파일이라 그대로 되감는다 — 끝의 질문·답 한 쌍을 빼면 다음 요청은 그 앞 대화 위에 같은 질문이다.
-        답이 기록에 붙지 않은 턴(오류·빈 답)은 regen.plan이 이미 막는다(답 이벤트가 없다)."""
+        답 없이 끝난 턴(오류·빈 답, 실패한 다시 받기 — LEADER-657)은 기록에 붙지 않았으니 되감지 않는다(앞 턴 한 쌍을 지우게 된다)."""
         hist = self.history(engine)
         msgs = hist.load(sid)
-        if len(msgs) >= 2 and (msgs[-2]["role"], msgs[-1]["role"]) == ("user", "assistant"):
+        if p["answered"] and len(msgs) >= 2 and (msgs[-2]["role"], msgs[-1]["role"]) == ("user", "assistant"):
             hist.replace(sid, msgs[:-2])
         return ""
 

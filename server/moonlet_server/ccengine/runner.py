@@ -381,7 +381,7 @@ class Engine:
             raise EngineError("bad_backend", f"{b.label} 세션은 다시 받기가 안 돼요", 400)
         if (sid in self.tasks and not self.tasks[sid].done()) or self.pending.get(sid):
             raise EngineError("busy", "답을 만드는 중이라 끝난 뒤에 다시 받을 수 있어요", 409)
-        p = regen.plan(self.store.events_of(sid, ("user", "text", "regen")), fork=getattr(b, "regen_fork", False))
+        p = regen.plan(self.store.events_of(sid, ("user", "text", "turn_end", "regen")), fork=getattr(b, "regen_fork", False))
         if p is None:
             raise EngineError("no_regen", "다시 받을 답이 없어요", 409)
         return p

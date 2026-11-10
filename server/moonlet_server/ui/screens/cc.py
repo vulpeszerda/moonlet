@@ -1884,6 +1884,7 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
     이름 줄 없이 자리·바탕으로 말한 사람을 가른다(내 말 = 오른쪽 어두운 말풍선, Claude = 바탕 없는 본문).
     도구 실행은 이어진 것끼리 접힌 한 줄, 내 말 앞에는 시각 구분선(30분 넘게 벌어졌거나 날이 바뀌면), Claude 답 묶음 끝에 [복사].
     regen: [다시 받기] 액션 — 대화의 마지막 답(그 뒤에 내 말이 없는 끝난 턴)에만 [복사] 옆에 붙인다(LEADER-641).
+    답 없이 오류로 끝난 마지막 턴이면 오류 줄 바로 아래에 붙인다(LEADER-657).
     노드마다 key는 엔진 이벤트 번호에서(ev:<seq> · tools:<첫 seq> · time:<seq> · copy:<seq> · model:<seq>, AR-41) — 같은 이벤트는 늘 같은 key."""
     out: list[dict] = []
     pending: list[dict] = []  # 접기 전 이어진 도구 이벤트
@@ -1926,8 +1927,11 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
             if d.get("text", "").strip():
                 answer.append(d["text"].strip())
         elif kind == "turn_end" and d.get("status") == "error":
+            had_answer = bool(answer)
             flush_answer(seq)
             out.append(keyed(error_line(d.get("error") or d.get("result") or "턴이 실패했어요"), f"ev:{seq}"))
+            if not had_answer:  # 답 없이 실패한 턴(다시 받기가 실패한 것도) — [다시 받기]는 오류 줄 바로 아래에(LEADER-657)
+                last[:] = [len(out), "", seq, False]
         else:
             if kind == "turn_end":
                 flush_answer(seq)

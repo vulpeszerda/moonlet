@@ -284,6 +284,15 @@ CODEX_EVENTS = [
     _ev(5, "text", {"text": "문구를 **비밀번호가 맞지 않아요. 다시 입력해 주세요**로 바꿨어요."}, 23),
     _ev(6, "turn_end", {"status": "ok", "result": "…", "duration_ms": 7200, "cost_usd": 0.021}, 23),
 ]
+# [다시 받기]가 실패해 답 없이 오류만 남은 Codex 대화(LEADER-657): 옛 답은 regen 표지로 가려지고, 오류 줄 아래에 [다시 받기]
+REGEN_FAIL_SESSION = {**CODEX_SESSION, "id": 24, "title": "로그인 오류 메시지 더 짧게"}
+REGEN_FAIL_EVENTS = [{**e, "session": 24} for e in CODEX_EVENTS] + [
+    _ev(7, "user", {"text": "더 짧게 줄여 줘"}, 24),
+    _ev(8, "text", {"text": "**비밀번호가 틀렸어요**로 줄였어요."}, 24),
+    _ev(9, "turn_end", {"status": "ok", "result": "…", "duration_ms": 3100}, 24),
+    _ev(10, "regen", {"after": 7, "fork": None}, 24),
+    _ev(11, "turn_end", {"status": "error", "error": "Codex 사용 한도에 걸렸어요(usage limit reached)"}, 24),
+]
 # OpenCode 세션(DV-470): grok처럼 처음부터 worktree · 모델은 OpenRouter id · 도구는 claude 이름 · 비용·토큰은 요약에(실제 엔진 이벤트 꼴, test_cc_opencode)
 OPENCODE_SESSION = {**_s(17, "체크리스트 정렬 고쳐 줘", "idle", "", 80, workspace="worktree", branch="moonlet/17"), "backend": "opencode",
                     "model": "qwen/qwen3-coder", "model_name": "qwen3-coder", "cost_usd": 0.0041, "tokens": 15520,
@@ -457,7 +466,7 @@ class FakeEngine:
         self._go("session", sid)
         s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
                               TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION, OPENCODE_SESSION, BG_SESSION, SCHED_SESSION,
-                              TF_BAND_SESSION, TF_BAND_ASK_SESSION, LONG_SESSION, CODEX_SESSION]
+                              TF_BAND_SESSION, TF_BAND_ASK_SESSION, LONG_SESSION, CODEX_SESSION, REGEN_FAIL_SESSION]
                   if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
@@ -508,6 +517,8 @@ class FakeEngine:
             return OPENCODE_EVENTS[-limit:]
         if sid == 23:
             return CODEX_EVENTS[-limit:]
+        if sid == 24:
+            return REGEN_FAIL_EVENTS[-limit:]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)

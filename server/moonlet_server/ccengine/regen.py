@@ -23,15 +23,21 @@ def shown(events: list[dict]) -> list[dict]:
 
 
 def plan(events: list[dict], fork: bool = True) -> dict | None:
-    """마지막 질문을 다시 보낼 계획. events: 한 세션의 user·text·regen 이벤트(seq 오름차순, 다른 종류가 섞여도 된다).
+    """마지막 질문을 다시 보낼 계획. events: 한 세션의 user·text·turn_end·regen 이벤트(seq 오름차순, 다른 종류가 섞여도 된다).
     → {"after": 마지막 질문 seq, "first": 다시 보낼 첫 질문 seq, "at": 갈라 낼 앞 답 uuid, "session": 그 답이 있는 claude 대화 ID,
-    "messages": [질문 data …]}. at이 None이면 첫 턴이라 새 대화로. 갈라 낼 대화는 그 답을 낸 대화다 — 한 번 갈라 낸 뒤 또 누르면 앞 답은 옛 대화에 있다.
+    "messages": [질문 data …], "answered": 마지막 질문에 보이는 답이 있나}.
+    at이 None이면 첫 턴이라 새 대화로. 갈라 낼 대화는 그 답을 낸 대화다 — 한 번 갈라 낸 뒤 또 누르면 앞 답은 옛 대화에 있다.
     fork: 앞 답의 uuid로 갈라 내는 backend(claude)인가 — 아니면 uuid를 보지 않는다(at·session은 None).
-    None = 다시 받을 수 없다(질문이 없음, 그 뒤 답이 아직 없음, 갈라 내야 하는데 앞 답의 uuid가 없는 옛 기록)."""
-    ev = [e for e in shown(events) if e.get("kind") in ("user", "text")]
+    답 없이 끝난 턴(오류 — 다시 받기가 실패한 것도, LEADER-657)도 다시 받는다. 기준점은 늘 그 질문 앞 답이라 실패한 시도는 끼어들지 않는다.
+    None = 다시 받을 수 없다(질문이 없음, 그 뒤 답도 턴 끝도 아직 없음, 갈라 내야 하는데 앞 답의 uuid가 없는 옛 기록)."""
+    seen = shown(events)
+    ev = [e for e in seen if e.get("kind") in ("user", "text")]
     last = max((i for i, e in enumerate(ev) if e["kind"] == "user"), default=None)
-    if last is None or last == len(ev) - 1:
+    if last is None:
         return None
+    answered = last < len(ev) - 1
+    if not answered and not any(e.get("kind") == "turn_end" and (e.get("seq") or 0) > ev[last]["seq"] for e in seen):
+        return None  # 아직 답을 만드는 중
     anchor = max((i for i in range(last) if ev[i]["kind"] == "text"), default=None)
     mark = (ev[anchor].get("data") or {}) if anchor is not None and fork else {}
     if fork and anchor is not None and not (mark.get("uuid") and mark.get("session")):
@@ -39,4 +45,4 @@ def plan(events: list[dict], fork: bool = True) -> dict | None:
     start = 0 if anchor is None else anchor + 1
     # 앞 답 뒤에 쌓인 질문들(도는 중 줄 서서 한 턴으로 간 것)을 모두 다시 보낸다
     return {"after": ev[last]["seq"], "first": ev[start]["seq"], "at": mark.get("uuid"), "session": mark.get("session"),
-            "messages": [e.get("data") or {} for e in ev[start:last + 1]]}
+            "messages": [e.get("data") or {} for e in ev[start:last + 1]], "answered": answered}
