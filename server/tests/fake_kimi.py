@@ -5,6 +5,7 @@
 첫 줄 `system.version` → 도구 부르기 줄(`assistant` + tool_calls) 바로 뒤 그 결과(`tool`) → 마지막 글 → 끝나면 `session.resume_hint`.
 부를 때마다 argv·env·cwd·stdin이 닫혔는지를 `MOONLET_FAKE_KIMI_LOG`(JSON 줄)에 남긴다. 시나리오는 프롬프트 낱말로:
   #tools #secret #tfshell #lost #crash #occupied #slow #nowire #badwire
+  #usage — 끝 줄 앞에 공식 사용량 줄 `turn.usage`(MoonshotAI/kimi-code#3080 제안 꼴, LEADER-655)를 낸다
 대화 기록(DV-661): `MOONLET_FAKE_KIMI_HOME/sessions/wd_fake/<세션 id>/agents/main/wire.jsonl`에 턴마다 진짜 2.5.2 꼴 줄을 덧붙인다
 (`turn.prompt` → 호출마다 `usage.record` + `token_counting.measured` → `token_counting.turn_recorded`). 컨텍스트는 턴마다 1000씩 는다.
   #mcp <서버__도구> <JSON 인자> — 진짜 kimi처럼 cwd의 `.kimi-code/mcp.json`에서 그 MCP 서버를 띄워(env는 제 것을 물려줌) 부르고 "mcp: …"로 답한다.
@@ -114,6 +115,9 @@ def main() -> int:
     else:
         emit({"role": "assistant", "content": f"kimi 답: {last[:40]}"})
     record_wire(sid, argv[argv.index("-m") + 1] if "-m" in argv else None, last)
+    if "#usage" in last:
+        emit({"role": "meta", "type": "turn.usage",
+              "usage": {"inputTokens": 700, "outputTokens": 50, "cacheReadTokens": 20000, "cacheCreationTokens": 300}})
     emit({"role": "meta", "type": "session.resume_hint", "session_id": sid, "command": f"kimi -r {sid}",
           "content": f"To resume this session: kimi -r {sid}"})
     return 0
