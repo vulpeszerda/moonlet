@@ -16,7 +16,7 @@ REPOS = [
 
 
 def _s(sid, title, status, last, ago, repo=1, workspace="none", branch=None, model=None, effort=None, used=None, asks=0,
-       unread=False, failed=False, model_used=None):
+       unread=False, failed=False, model_used=None, effort_used=None):
     return {"id": sid, "repo_id": repo, "repo_name": REPOS[repo - 1]["name"], "repo_path": REPOS[repo - 1]["path"],
             "title": title, "status": status, "workspace": workspace,
             "worktree_path": f"/Users/stella/srv/moonlet/worktrees/moonlet/{sid}" if workspace == "worktree" else None, "branch": branch,
@@ -24,7 +24,8 @@ def _s(sid, title, status, last, ago, repo=1, workspace="none", branch=None, mod
             # 엔진 요약(DV-432): 열린 질문 수 · 마지막 턴 컨텍스트(목록의 '컨텍스트 N%')
             "asks": asks, "context_tokens": used, "context_window": used and 200000,
             "unread": unread, "failed": failed,  # 목록 아이콘(LEADER-581)
-            "model_used": model_used}  # 마지막 턴이 실제로 쓴 모델(claude summary, LEADER-702)
+            "model_used": model_used,  # 마지막 턴이 실제로 쓴 모델(claude summary, LEADER-702)
+            "effort_used": effort_used}  # 기본 effort가 풀린 실제 단계(claude summary — 훅 입력, LEADER-705)
 
 
 # 긴 대화(AR-41 PR-3 — [이전 보기] = load_more를 화면·에뮬레이터로 본다). 목록(SESSIONS)에는 넣지 않는다 — 다른 목록 시험의 수가 그대로.
@@ -38,7 +39,7 @@ SESSIONS = [
     _s(3, "체크리스트 정렬이 이상해, 고쳐 줘", "running", "정렬 함수를 찾았어요", 20, workspace="worktree", branch="moonlet/3",
        model="opus", effort="medium", used=74000, model_used="claude-opus-5-5"),
     _s(2, "README 첫 줄 읽어 줘", "idle", "README 첫 줄은 ‘# Moonlet — 작업 가이드’예요", 1800, used=166000, asks=1, unread=True,
-       model_used="claude-opus-5-5[1m]"),
+       model_used="claude-opus-5-5[1m]", effort_used="high"),
     _s(4, "이미지 생성 로그 정리", "interrupted", "", 7200, repo=2, asks=2),
     _s(5, "이미지 썸네일 크기 맞춰 줘", "queued", "", 3600 * 3, repo=2),  # 대기 중: 지금 턴 카드가 없다(issue #234)
     # 레포 2 목록에 상태 아이콘 4종이 나란히 보이게(LEADER-586): 안 읽음 · 끝남
@@ -243,8 +244,9 @@ CHAT_EVENTS = [
 ]
 BACKENDS = [
     # default_model: 엔진이 마지막 기본 턴의 init 줄에서 배운 실제 모델(LEADER-702 — 지시를 보낸 세션이 실제로 쓴 값)
+    # default_effort: 마지막 기본 턴의 훅 입력에서 배운 실제 effort 단계(LEADER-705 — 보기 값)
     {"name": "claude", "label": "Claude Code", "pick": "repo", "agent": True, "options": ["model", "effort"],
-     "default_model": "claude-opus-5-5[1m]"},
+     "default_model": "claude-opus-5-5[1m]", "default_effort": "high"},
     {"name": "grok", "label": "grok", "pick": "repo", "agent": True, "options": []},
     # Codex 모델 목록(DV-608): 엔진이 `~/.codex/models_cache.json`에서 읽어 싣는 꼴(2026-11-09 실측에서 둘만)
     {"name": "codex", "label": "Codex", "pick": "repo", "agent": True, "options": ["model", "effort"], "models": [

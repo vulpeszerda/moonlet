@@ -269,6 +269,14 @@ class Store:
                     "AND json_extract(e.data, '$.model') IS NOT NULL ORDER BY e.seq DESC LIMIT 1", (backend,)).fetchone()
         return r["model"] if r else None
 
+    def default_effort(self, backend: str) -> str | None:
+        """그 backend가 --effort 없이(기본) 돈 마지막 턴의 실제 effort 단계(훅이 알려 준 effort 이벤트, LEADER-705). 아직 없으면 None."""
+        r = self._q("SELECT json_extract(e.data, '$.level') AS level FROM cc_events e "
+                    "LEFT JOIN cc_session_backends b ON b.session_id = e.session_id WHERE e.kind='effort' "
+                    "AND COALESCE(b.backend, 'claude')=? AND COALESCE(json_extract(e.data, '$.asked'), '')='' "
+                    "AND json_extract(e.data, '$.level') IS NOT NULL ORDER BY e.seq DESC LIMIT 1", (backend,)).fetchone()
+        return r["level"] if r else None
+
     def session_usage(self, sid: int) -> tuple[float, int]:
         """세션 비용 합(cc_turns.cost_usd)과 토큰 합(turn_end usage.total_tokens)."""
         cost = self._q("SELECT COALESCE(SUM(cost_usd), 0) FROM cc_turns WHERE session_id=?", (sid,)).fetchone()[0]

@@ -51,7 +51,9 @@ def result(t="", error=False):
 def run_hook(argv, tool_name, tool_input) -> dict:
     settings = json.load(open(arg(argv, "--settings")))
     cmd = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-    payload = {"hook_event_name": "PreToolUse", "tool_name": tool_name, "tool_input": tool_input}
+    # 진짜 claude처럼 이 턴의 실제 effort 단계를 싣는다(--effort가 없으면 가짜 기본 fake-effort, LEADER-705)
+    payload = {"hook_event_name": "PreToolUse", "tool_name": tool_name, "tool_input": tool_input,
+               "effort": {"level": arg(argv, "--effort") or "fake-effort"}}
     out = subprocess.run(cmd, shell=True, input=json.dumps(payload), capture_output=True, text=True, timeout=60)
     return json.loads(out.stdout)["hookSpecificOutput"]
 

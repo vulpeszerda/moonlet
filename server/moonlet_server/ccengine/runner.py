@@ -121,6 +121,7 @@ class Turn:
     last_result: dict | None = None  # 마지막 result(되울림을 포기할 때 "답 끝"으로 넘길 답)
     stream_task: asyncio.Task | None = None  # HTTP 스트림으로 도는 backend(openrouter)의 받기 — 중지가 이것을 닫는다
     fork: tuple[str, str] | None = None  # [다시 받기]로 갈라 낼 (claude 대화 ID, 답 uuid) — 첫 실행에만(LEADER-641)
+    effort: str | None = None  # 훅이 알려 준 이 턴의 실제 effort 단계 — 턴마다 한 번만 남긴다(LEADER-705)
 
 
 @dataclass
@@ -1101,10 +1102,14 @@ class Engine:
             await proc.wait()
 
     # ── 첫 쓰기 게이트 (훅이 부른다, 설계 7.2) ──
-    async def gate(self, sid: int, turn_id: int, tool_name: str, tool_input: dict) -> tuple[str, str]:
+    async def gate(self, sid: int, turn_id: int, tool_name: str, tool_input: dict, effort: str | None = None) -> tuple[str, str]:
         turn = self.turns.get(sid)
         if turn is None or turn.id != turn_id:
             return "allow", "no live turn"
+        if effort and turn.effort is None:  # 기본(--effort 없음)이 풀린 실제 단계 — init 줄에는 없다(LEADER-705)
+            turn.effort = effort
+            s = self.store.session(sid)
+            self.emit(sid, turn.id, "effort", {"level": effort, "asked": (s or {}).get("effort") or ""})
         lock = self.gate_locks.setdefault(sid, asyncio.Lock())
         async with lock:
             s = self.store.session(sid)

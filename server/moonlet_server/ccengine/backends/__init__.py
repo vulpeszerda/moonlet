@@ -29,6 +29,7 @@ class Backend(Protocol):
     # 있으면 고를 수 있는 모델 목록: def model_list(self, engine) -> list[dict] ({id, name, note, efforts, default_effort} — Codex, DV-608).
     #   `GET /v1/backends`의 그 줄 models로 실려 그리핀 모델 칩이 그린다. 없으면(claude) 화면이 가진 목록을 쓴다.
     # 있으면 기본 모델이 풀린 실제 id: def default_model(self, engine) -> str | None — 그 줄 default_model(claude, LEADER-702).
+    # 있으면 기본 effort가 풀린 실제 단계: def default_effort(self, engine) -> str | None — 그 줄 default_effort(claude, LEADER-705).
     # 있으면 마지막 답 [다시 받기](LEADER-641·642)가 된다: def regen(self, engine, sid, plan) -> str — 다음 턴을 어디서 이을지 맞추고
     #   새 대화에 붙일 앞 대화 맥락(없으면 "")을 돌려준다. 흐름·화면은 엔진 공용(`Engine.regenerate`, `regen.plan`). 없으면(bash) 아이콘이 없다.
     #   regen_fork = True면 앞 답 uuid에서 갈라 낸다(claude) — uuid 없는 옛 기록은 막는다.
@@ -58,4 +59,6 @@ def view(b: Backend, engine: "Engine | None" = None) -> dict:
         out["models"] = b.model_list(engine)
     if engine is not None and hasattr(b, "default_model"):  # 화면이 "기본 · Opus 5.5"로 풀어 보인다(LEADER-702)
         out["default_model"] = b.default_model(engine)
+    if engine is not None and hasattr(b, "default_effort"):  # "기본 · high"(LEADER-705)
+        out["default_effort"] = b.default_effort(engine)
     return out
