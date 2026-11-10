@@ -2,6 +2,7 @@ package com.stellaforge.moonlet.ui.sdui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -409,20 +410,25 @@ class ComposerTest {
     }
 
     /**
-     * 붙인 줄 [key]의 내 말 자리(위 여백 바로 아래 = 0) · 앞 줄이 화면(상단 바 뒤·위 여백 포함) 안에 조금이라도 있나.
-     * 붙인 줄은 위에 목록 위 여백만큼 빈 칸을 달고 그만큼 더 올라가 있다(LEADER-680).
+     * 붙인 줄 [key] 위끝이 상단 바([bar]) 아래끝에서 얼마나 떨어졌나 · 앞 줄이 바 아래에 조금이라도 보이나.
+     * 앞 메시지 끝은 바 아래끝에 닿고, 내 말 위에는 줄 간격만 보여야 한다(LEADER-680·686).
      */
-    private fun LazyListState.pinnedAt(key: String): Pair<Int, Boolean> {
+    private fun LazyListState.pinnedAt(key: String, bar: Int): Pair<Int, Boolean> {
         val info = layoutInfo
+        val barEnd = info.viewportStartOffset + bar
         val pin = info.visibleItemsInfo.first { it.key == key }
-        val above = info.visibleItemsInfo.any { it.index < pin.index && it.offset + it.size > info.viewportStartOffset }
-        return pin.offset - info.viewportStartOffset to above
+        val above = info.visibleItemsInfo.any { it.index < pin.index && it.offset + it.size > barEnd }
+        return pin.offset - barEnd to above
     }
+
+    /** 보이는 대화 줄 사이 간격들(빈 칸 줄 뺌) — 붙인 줄 위만 넓으면 안 된다(LEADER-686). */
+    private fun LazyListState.rowGaps(): Set<Int> = layoutInfo.visibleItemsInfo.filter { it.key != FILLER_KEY }
+        .zipWithNext { a, b -> b.offset - (a.offset + a.size) }.toSet()
 
     @Test
     fun sendPinsMyMessageAtTopAndAnswerFillsBelow() {
         // LEADER-643(Claude 앱): 보내면 내 말이 맨 위에 붙고, 답이 짧아도 그대로, 길어져도 끌려 내려가지 않는다.
-        // LEADER-680: 그때 내 말 위에는 상단 바 아래 여백만 — 앞 메시지는 바 아래·반투명 바 뒤 어디에도 비치지 않는다.
+        // LEADER-680·686: 그때 앞 메시지는 상단 바 아래에 한 줄도 없고, 내 말 위에는 보통 줄 간격(12)만. 간격은 모든 줄이 같다.
         for (before in listOf(40, 3)) for (bar in listOf(0, 64)) { // 긴 대화 · 짧은 대화 × 상단 바 없음 · 폰 상단 바
             var screen by mutableStateOf(pinned(before, pin = before))
             val list = LazyListState()
@@ -434,14 +440,17 @@ class ComposerTest {
                 assertTrue(list.glides(scene), "내 말은 순간이동하지 않고 부드럽게 올라간다($before, 바 $bar)") // LEADER-681
                 frames(scene)
                 val mine = "ev:${before + 1}"
-                assertEquals(0 to false, list.pinnedAt(mine), "보낸 직후 내 말이 맨 위, 앞 줄은 화면 밖($before, 바 $bar)")
+                assertEquals(12 to false, list.pinnedAt(mine, bar), "보낸 직후 내 말이 맨 위, 바 아래에 앞 줄 없음($before, 바 $bar)")
                 screen = pinned(before + 1, pin = before + 1, answer = 2) // 답이 짧게 들어옴
                 frames(scene)
-                assertEquals(0 to false, list.pinnedAt(mine), "답이 짧아도 내 말은 맨 위($before, 바 $bar)")
+                assertEquals(12 to false, list.pinnedAt(mine, bar), "답이 짧아도 내 말은 맨 위($before, 바 $bar)")
                 screen = pinned(before + 1, pin = before + 1, answer = 40) // 답이 화면보다 길어짐
                 frames(scene)
-                assertEquals(0 to false, list.pinnedAt(mine), "답이 길어져도 바닥으로 따라가지 않는다($before, 바 $bar)")
+                assertEquals(12 to false, list.pinnedAt(mine, bar), "답이 길어져도 바닥으로 따라가지 않는다($before, 바 $bar)")
                 assertTrue(list.canScrollForward, "아래 답은 사람이 내려 읽는다")
+                runBlocking { list.scrollBy(-150f) } // 위로 올려 앞 대화와 내 말을 함께 본다
+                frames(scene)
+                assertEquals(setOf(12), list.rowGaps(), "위로 올려도 줄 간격이 모두 같다($before, 바 $bar)")
                 tap(WIDTH / 2f, (HEIGHT - BAR - 64 - 8 - 20).toFloat(), n = 0) // "맨 아래로"
                 assertTrue(list.glides(scene), "맨 아래로도 부드럽게 내려간다($before, 바 $bar)") // LEADER-681
                 frames(scene, 60)

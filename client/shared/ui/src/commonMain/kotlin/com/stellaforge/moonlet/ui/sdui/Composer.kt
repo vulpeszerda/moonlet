@@ -131,12 +131,11 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         private set
 
     /**
-     * 붙인 줄 위에 두는 빈 칸 높이(px) = 목록 위 여백(상단 바 + 화면 여백). 줄을 이만큼 더 올려 붙이면 내 말은 그대로 상단 바 아래
-     * 여백 뒤에 오고, 앞 메시지는 화면 위 끝 밖으로 나간다 — 여백(16dp)이 줄 간격(12dp)보다 커 앞 줄 끝이 바 바로 아래와
-     * 반투명 바 뒤로 비쳤다(LEADER-680).
+     * 붙인 줄을 목록 위 여백 위끝보다 더 올리는 양(px) = 목록 위 여백 − 상단 바 − 줄 간격. 이만큼 올리면 앞 메시지 끝이 상단 바
+     * 아래끝(divider)에 닿아 바 아래에는 안 보이고, 내 말 위에는 줄 간격만 보인다. 위 여백(16dp)이 줄 간격(12dp)보다 커서
+     * 위 여백 끝에 붙이면 앞 줄 끝 4dp가 divider 아래에 남았다(LEADER-680·686 — 줄 위에 빈 칸을 달면 간격이 그 줄만 넓어진다).
      */
-    var gap by mutableStateOf(0)
-        private set
+    private var lift = 0
 
     /** 보내기를 누를 때의 pin. 서버가 이와 다른 pin을 주면 그 줄을 붙인다. 보내지 않았으면 null. */
     private var sentAt: String? = null
@@ -148,20 +147,20 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         sentAt = pin
     }
 
-    /** 화면을 다시 받을 때마다: 보낸 뒤 새 pin이 왔고 그 줄이 목록 [index]에 있으면 붙이고 그 줄까지 스크롤한다. [top]은 목록 위 여백(px). */
-    suspend fun onPin(pin: String?, index: Int, top: Int) {
+    /** 화면을 다시 받을 때마다: 보낸 뒤 새 pin이 왔고 그 줄이 목록 [index]에 있으면 붙이고 그 줄까지 스크롤한다. [lift]는 위 [StickBottom.lift](px). */
+    suspend fun onPin(pin: String?, index: Int, lift: Int) {
         if (!armed || pin == null || pin == sentAt || index < 0) return
         armed = false
         follow = false
         pinned = pin
-        gap = top
+        this.lift = lift
         filler = state.layoutInfo.viewportSize.height // 처음엔 화면 한 장 — 그래야 그 줄을 맨 위까지 올릴 수 있다. 붙인 뒤 [fit]이 줄인다
         snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > index + 1 } // 빈 칸 줄이 목록에 들어간 뒤
-        state.animateScrollToItem(index, gap) // Claude 앱처럼 부드럽게 올라간다(LEADER-681)
+        state.animateScrollToItem(index, lift) // Claude 앱처럼 부드럽게 올라간다(LEADER-681)
     }
 
     /**
-     * 빈 칸을 맞춘다: 붙인 줄 위끝(위 빈 칸 [gap] 포함) ~ 빈 칸 아래끝 = 보이는 칸 높이 + [gap]. 둘이 다 보일 때만 잰다.
+     * 빈 칸을 맞춘다: 붙인 줄 위끝 ~ 빈 칸 아래끝 = 보이는 칸 높이 + [lift]. 둘이 다 보일 때만 잰다.
      * 빈 칸이 안 보여도 붙인 줄부터 보이는 끝까지가 이미 한 화면이면(답이 화면보다 김) 0.
      * 그 밖(위로 올려 붙인 줄이 안 보임)은 그대로 둔다 — 안 보이는 줄 높이는 모른다.
      */
@@ -169,8 +168,8 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         val key = pinned ?: return
         val items = info.visibleItemsInfo
         val pin = items.firstOrNull { it.key == key } ?: return
-        // 보이는 칸 끝(목록 안쪽 여백 뺌) + 줄 위 빈 칸 — 줄 위끝이 화면 위 끝(목록 위 여백만큼 위)에 닿아야 내 말이 여백 바로 아래에 온다
-        val area = info.viewportEndOffset - info.afterContentPadding + gap
+        // 보이는 칸 끝(목록 안쪽 여백 뺌) + 올린 양 — 줄을 목록 위 여백 위끝보다 [lift]만큼 올려 둘 수 있어야 한다
+        val area = info.viewportEndOffset - info.afterContentPadding + lift
         val end = items.firstOrNull { it.key == FILLER_KEY }
         val next = when {
             end != null -> area - (end.offset - pin.offset)
@@ -184,7 +183,7 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
     suspend fun jump(animate: Boolean = false) {
         pinned = null
         filler = 0
-        gap = 0
+        lift = 0
         follow = true
         if (animate) state.animateScrollToEnd() else state.scrollToEnd()
     }
