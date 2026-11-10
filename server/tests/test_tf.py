@@ -1838,35 +1838,44 @@ def test_delegate_button_sends_fixed_message(env):
     assert sent[1] == 3 and "mcp__moonlet_tf__send" in sent[2]
 
 
-def test_inbox_merges_griffin_questions_and_tf_decisions(env):
-    """합친 받은편지함(4.6): 그리핀 맨 위 화면 "답을 기다려요" = 열린 그리핀 질문 + tf 결정(보고는 빼고).
-    그리핀에서 낸 지시의 결정은 그 대화로, 그 밖의 결정은 tf 티켓 화면으로 연다."""
-    client, bin_dir, owner, ui = _griffin(env)
-    other = dict(BOARD["inbox"][2], id="UP-20", title="다른 결정")
-    _set_board_inbox(bin_dir, [*BOARD["inbox"], other])
-    page = _v(client, owner, "admin.cc", 12)
-    from cc_fixtures import SESSIONS
-    asking = sorted((s for s in SESSIONS if s.get("asks") and s["status"] != "closed"), key=lambda s: -s["updated_at"])
-    assert f"답을 기다려요 · {len(asking) + 2}" in [n.get("title") for n in walk(page["body"]) if n.get("type") == "section"]
-    rows = [(n["overline"], n["action"]) for n in walk(page["body"]) if n.get("type") == "list_item" and n.get("overline")]
-    assert [o for o, _ in rows] == ["그리핀 질문"] * len(asking) + ["tf 결정 · UP-10 · 그리핀에서 낸 지시", "tf 결정 · UP-20"]
-    assert [a["params"]["s"] for _, a in rows[:len(asking)]] == [str(s["id"]) for s in asking]
-    assert rows[-2][1] == {"type": "navigate", "route": "admin.cc/session", "params": {"s": "8"}}  # 결정 카드가 있는 대화(D2)
-    assert rows[-1][1] == {"type": "open_menu", "key": "tf", "route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-20"}}
-
-
-def test_see_all_in_griffin_stacks_tf_home_on_new_apps(env):
-    """그리핀 '답을 기다려요'가 넘치면 'tf에서 모두 보기': 렌더러 20 앱은 route가 있는 open_menu라 그리핀 스택에 쌓이고
-    (뒤로 가면 그리핀, 집주인 지시 LEADER-594), 19 이하 앱은 지금처럼 tf 탭으로 옮긴다."""
+def test_griffin_inbox_shows_only_griffin_sessions(env):
+    """그리핀 첫 화면 "답을 기다려요"(집주인 지시 LEADER-653): 그리핀 세션만 — 질문 대기 세션 → 안 읽은 새 답 세션.
+    tf 결정은 board에 사람 차례가 많아도 여기 없고 TF 탭(사람 차례)에만 있다. 대화를 열면 안 읽음이 지워져 목록에서 빠진다."""
     client, bin_dir, owner, ui = _griffin(env)
     many = [dict(BOARD["inbox"][2], id=f"UP-{30 + i}", title=f"결정 {i}") for i in range(9)]
     _set_board_inbox(bin_dir, [*BOARD["inbox"], *many])
+    from cc_fixtures import SESSIONS
+    live = sorted((s for s in SESSIONS if s["status"] != "closed"), key=lambda s: -s["updated_at"])
+    asking = [s for s in live if s.get("asks")]
+    unread = [s for s in live if s.get("unread") and not s.get("asks")]
+    assert asking and unread  # 진짜 시험 데이터에 둘 다 있다
 
-    def see_all(version):
+    def inbox(version=24):
         page = _v(client, owner, "admin.cc", version)
-        return [n["action"] for n in walk(page["body"]) if n.get("type") == "button" and n.get("label", "").startswith("tf에서 모두 보기")]
-    assert see_all(20) == [{"type": "open_menu", "key": "tf", "route": "tf", "params": {}}]
-    assert see_all(19) == [{"type": "open_menu", "key": "tf"}]
+        group = next((n for n in walk(page["body"]) if n.get("type") == "card" and n.get("key") == "waiting"), None)
+        titles = [n.get("title") for n in walk(page["body"]) if n.get("type") == "section"]
+        buttons = [n.get("label") for n in walk(page["body"]) if n.get("type") == "button"]
+        return [(n["overline"], n["action"]) for n in (group or {}).get("children", [])], titles, buttons
+    for version in (12, 20, 24):
+        rows, titles, buttons = inbox(version)
+        assert [o for o, _ in rows] == ["그리핀 질문"] * len(asking) + ["새 답"] * len(unread), version
+        assert [a for _, a in rows] == [{"type": "navigate", "route": "admin.cc/session", "params": {"s": str(s["id"])}}
+                                        for s in asking + unread]
+        assert titles[:1] == [f"답을 기다려요 · {len(asking) + len(unread)}"]
+        assert not [b for b in buttons if b and b.startswith("tf에서")]
+    # tf 결정은 TF 탭의 노드 화면 '의견이 필요해요'에 그대로 있다
+    assert "의견이 필요해요" in _section_titles(screen(client, owner, "tf/node", node="tftf:/").json()["body"])
+
+    # 대화를 열면 엔진에 '봤음'을 알리고(안 읽음 지움, 진짜 엔진은 test_cc), 안 읽음이 없으면 첫 화면에서 빠진다
+    first = unread[0]
+    _v(client, owner, "admin.cc/session", 24, s=str(first["id"]))
+    assert ("seen", first["id"]) in client.app.state.cc.calls
+    first["unread"] = False
+    try:
+        rows, _, _ = inbox()
+    finally:
+        first["unread"] = True
+    assert str(first["id"]) not in [a["params"]["s"] for _, a in rows]
 
 
 def test_session_chip_and_its_ticket_list(env):
@@ -1897,7 +1906,7 @@ def test_continued_ticket_is_not_shown_as_sent(env, monkeypatch):
     assert "이어 받은 티켓" in sections and "맡긴 지시" not in sections
     assert "이어 받음 · UP-10" in texts(tickets) and "tf에 맡김 · UP-10" not in texts(tickets)
     overlines = [n["overline"] for n in walk(_v(client, owner, "admin.cc", 12)["body"]) if n.get("type") == "list_item" and n.get("overline")]
-    assert "tf 결정 · UP-10 · 그리핀에서 이어 받은 티켓" in overlines
+    assert not [o for o in overlines if o.startswith("tf 결정")]  # 그리핀 첫 화면에는 tf 결정이 없다(LEADER-653)
     ticket = _v(client, owner, "tf/ticket", 12, node="tftf:/", t="UP-10")
     assert [n["label"] for n in walk(ticket["body"]) if n.get("type") == "button" and "대화" in n.get("label", "")][:1] == ["이어 얘기한 대화"]
 

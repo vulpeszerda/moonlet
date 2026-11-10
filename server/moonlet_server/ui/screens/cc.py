@@ -35,7 +35,7 @@ from ... import tf as tfcore
 from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic, shown_events
 from ..compat import (
     CHAT_RENDERER, COMPOSER_RENDERER, DELTA_RENDERER, DOCK_RENDERER, LINK_RENDERER, MARK_RENDERER, PULSE_RENDERER, RICH_RENDERER, SHEET_RENDERER,
-    SPINNER_RENDERER, STACK_RENDERER,
+    SPINNER_RENDERER,
 )
 from ..markdown import blocks, code_copy_text, inline, inline_links
 from ..nodes import (
@@ -285,38 +285,20 @@ def _schedules(ctx: UiContext, rid: int | None = None) -> list[dict] | None:
         return None
 
 
-INBOX_TTL = 30.0  # 레포 목록은 세션 이벤트마다 다시 그려진다 — tf board는 30초에 한 번만(tf 갱신은 주제 tf로 온다)
-INBOX_ROWS = 8
-
-
-def inbox_rows(ctx: UiContext, open_: list[dict]) -> list[dict]:
-    """합친 받은편지함(AR-32 4.6) "답을 기다려요": 열린 그리핀 질문 + tf 사람 앞 결정(보고 빼고) 한 목록.
-    그리핀 질문은 그 대화로, 그리핀에서 낸 지시의 결정은 그 대화로(결정 카드가 거기 있다 — D2), 그 밖의 결정은 tf 티켓으로."""
-    rows = [list_item(s.get("title") or f"세션 {s['id']}", overline="그리핀 질문", supporting=s.get("repo_name") or None,
-                      leading=icon("chat", color="accent"), trailing=status(f"질문 {s['asks']}", "human"),
-                      action=navigate("admin.cc/session", s=s["id"]))
-            for s in sorted(open_, key=lambda s: -(s.get("updated_at") or 0)) if s.get("asks")]
-    node_id = ctx.app.state.settings.cc_tf_node
-    board = tf_board(ctx, node_id, INBOX_TTL)
-    asks = [i for i in (board or {}).get("inbox") or [] if not tfcore.is_report(i)]
-    if asks:
-        try:
-            roots = tfcore.pick_sessions(_engine(ctx).tf_links())
-        except (EngineOff, EngineError):
-            roots = {}
-        for i in asks:
-            link = roots.get(tfcore.linked_root(board, i["id"], i.get("trace"), roots) or "")
-            if link:
-                go = navigate("admin.cc/session", s=link["session_id"])
-            elif ctx.client_version >= LINK_RENDERER:
-                go = open_menu("tf", "tf/ticket", node=node_id, t=i["id"])
-            else:
-                go = open_menu("tf")
-            via = link and (" · 그리핀에서 이어 받은 티켓" if continued(link) else " · 그리핀에서 낸 지시")
-            rows.append(list_item(i.get("title") or i["id"], overline=f"tf 결정 · {i['id']}" + (via or ""),
-                                  leading=icon("task_alt", color="accent"), trailing=icon("chevron_right", color="text_muted"),
-                                  action=go))
-    return rows
+def inbox_rows(open_: list[dict]) -> list[dict]:
+    """첫 화면 "답을 기다려요": 그리핀 세션만 — 질문·권한 확인에 집주인 답을 기다리는 세션 → 새 답을 아직 안 읽은 세션.
+    tf 결정은 TF 탭에서만 본다(집주인 지시 LEADER-653). 안 읽음은 엔진의 세션 표시(LEADER-581, 서버 하나라 기기 모두 같다) —
+    대화를 열면 지워져 목록에서 빠진다."""
+    recent = sorted(open_, key=lambda s: -(s.get("updated_at") or 0))
+    asking = [list_item(s.get("title") or f"세션 {s['id']}", overline="그리핀 질문", supporting=s.get("repo_name") or None,
+                        leading=icon("chat", color="accent"), trailing=status(f"질문 {s['asks']}", "human"),
+                        action=navigate("admin.cc/session", s=s["id"]))
+              for s in recent if s.get("asks")]
+    unread = [list_item(s.get("title") or f"세션 {s['id']}", overline="새 답", supporting=s.get("repo_name") or None,
+                        leading=icon("chat", color="accent"), trailing=icon("chevron_right", color="text_muted"),
+                        action=navigate("admin.cc/session", s=s["id"]))
+              for s in recent if s.get("unread") and not s.get("asks")]
+    return asking + unread
 
 
 @ui_screen("admin.cc")
@@ -336,16 +318,13 @@ def repos_home(ctx: UiContext) -> dict:
     closed_by = {r["id"]: sum(1 for s in closed if s["repo_id"] == r["id"]) for r in items}
     # 최근에 일한 레포가 위 — 열린 세션의 마지막 활동, 없으면 등록 순서대로 아래
     items = sorted(items, key=lambda r: -max((s.get("updated_at") or 0 for s in by_repo[r["id"]]), default=0))
-    waiting = inbox_rows(ctx, open_)
+    waiting = inbox_rows(open_)
     # 집주인 지시(LEADER-651·652): 사용량 줄·'OpenRouter 채팅'·'예약 작업' 줄·'레포' 머리를 뺐다 — 첫 화면은 기다리는 답과 레포만.
     # OpenRouter 채팅(레포 없는 대화)과 예약 작업은 상단 바 [+] 옆 아이콘으로 들어간다. 사용량은 'Claude' 메뉴에 그대로 있다.
     return screen(
         MENU_TITLE,
         waiting and section(f"답을 기다려요 · {len(waiting)}"),
-        waiting and list_group(*waiting[:INBOX_ROWS], key="waiting"),
-        # 렌더러 20 앱은 route가 있는 open_menu를 그리핀 스택에 쌓는다 — 뒤로 가면 이 목록으로(LEADER-594). 19 이하는 tf 탭으로.
-        len(waiting) > INBOX_ROWS and button(f"tf에서 모두 보기({len(waiting)})",
-                                             open_menu("tf", "tf") if ctx.client_version >= STACK_RENDERER else open_menu("tf"), variant="text"),
+        waiting and list_group(*waiting, key="waiting"),
         items and list_group(*[keyed(repo_row(r, by_repo[r["id"]], closed_by[r["id"]]), f"r:{r['id']}") for r in items], key="repos"),
         not items and empty_state("folder", "세션을 열 레포를 먼저 등록해 주세요",
                                   button=button("레포 추가", navigate("admin.cc/repos"), icon="add")),
