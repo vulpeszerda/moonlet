@@ -4,7 +4,7 @@
 엔진 주소·훅 토큰·세션·턴은 `claude`가 물려준 env(`MOONLET_CC_*`)로 안다 — 비밀 값을 다룰 일이 없다.
   send-file <경로> [--name 이름]                        결과 파일을 이 세션으로 보낸다(moonlet-files)
   spawn --prompt 글 [--title 제목]                      같은 레포에 새 세션을 연다(moonlet-spawn)
-  schedule add (--cron "0 9 * * *" | --in 1분 | --at "2026-11-10 14:05") --name 이름 --prompt 글
+  schedule add (--cron "0 9 * * *" | --in 1분 | --at "2026-11-10 14:05") --name 이름 --prompt 글 [--backend codex] [--model m]
   · schedule list · schedule remove <id>                (moonlet-schedule — --in·--at은 한 번만)
   notify <내용> [--title 제목]                           집주인 앱에 알림(moonlet-notify)
   sessions list · sessions read <세션 번호> [--limit N]   다른 세션 읽기(moonlet-sessions)
@@ -58,6 +58,8 @@ def main(argv: list[str]) -> int:
     when.add_argument("--at", help="이 시각에 한 번: '2026-11-10 14:05' 또는 14:05(다음에 오는 그 시각)")
     a.add_argument("--name", required=True)
     a.add_argument("--prompt", required=True)
+    a.add_argument("--backend", default="", help="다른 에이전트로 돌리기: claude · codex · grok · opencode · kimi(비우면 이 세션 것)")
+    a.add_argument("--model", default="", help="그 에이전트의 모델(비우면 --backend를 줬으면 그 에이전트 기본, 아니면 이 세션 모델)")
     sc.add_parser("list")
     r = sc.add_parser("remove")
     r.add_argument("id", type=int)
@@ -80,7 +82,8 @@ def main(argv: list[str]) -> int:
     elif args.cmd == "schedule":
         body = {"op": args.op}
         if args.op == "add":
-            body |= {"cron": args.cron or "", "at": args.at or "", "after": args.after or "", "name": args.name, "prompt": args.prompt}
+            body |= {"cron": args.cron or "", "at": args.at or "", "after": args.after or "", "name": args.name, "prompt": args.prompt,
+                     "backend": args.backend, "model": args.model}
         elif args.op == "remove":
             body["id"] = args.id
         out = post("/v1/hook/schedule", body)

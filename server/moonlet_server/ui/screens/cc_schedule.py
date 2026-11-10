@@ -3,10 +3,13 @@
 예약 = 정해진 때마다 그 레포에 새 세션(`⏰ <이름>`)을 열어 프롬프트를 돌리는 것. 데이터는 엔진 표 `cc_schedules`
 (+ 일시정지 `cc_schedule_state`·실행 기록 `cc_schedule_runs`) 하나라, 그리핀 대화에서 Claude가 스킬 `moonlet-schedule`로
 만들거나 지운 예약도 이 화면에 그대로 보인다(엔진이 예약을 돌리고, 이 화면은 읽고 고치기만 한다).
-  admin.cc/schedules       목록(r가 있으면 그 레포만, 없으면 레포별로 묶음) — 이름 · 주기 · 다음 실행 · 마지막 실행(세션 링크) · 프롬프트 앞부분
-  admin.cc/schedule        한 예약(id) — 다음 실행 3번 · 모델 · 프롬프트 · [지금 한 번]·[일시정지/재개]·[고치기] · 실행 기록 · [지우기]
-  admin.cc/schedule/edit   만들기(r = 레포, p = 미리 채울 프롬프트) / 고치기(id). 주기는 프리셋 칩 + 시각 칩이라 cron을 몰라도 되고,
-                           칩을 누를 때마다 액션 preview가 같은 화면을 그 값으로 다시 그려 "다음 실행"을 보여 준다. cron 직접 입력은 맨 끝 칩.
+  admin.cc/schedules       목록(r가 있으면 그 레포만, 없으면 레포별로 묶음) — 이름 · 주기 · 다음 실행 · 에이전트 · 프롬프트 앞부분 · 마지막 실행 세션 링크
+  admin.cc/schedule        한 예약(id) — 프롬프트 · 주기 · 다음 실행 3번 · 에이전트·모델 · [지금 한 번]·[일시정지/재개] · 실행 기록 · [지우기]
+  admin.cc/schedule/edit   만들기(r = 레포, p = 미리 채울 프롬프트, b = 에이전트) / 고치기(id). 무엇을(이름·프롬프트) → 언제 → 누가(에이전트·모델).
+                           주기는 프리셋 칩 + 시각 한 줄(→ 바텀시트)이라 cron을 몰라도 되고, 칩을 누를 때마다 액션 preview가
+                           같은 화면을 그 값으로 다시 그려 "다음 실행"을 보여 준다. cron 직접 입력은 맨 끝 칩.
+에이전트(LEADER-701): 엔진 `/v1/backends` 중 레포에서 도는 에이전트(Claude Code·grok·Codex·OpenCode·Kimi Code). 엔진이 표 8
+`cc_schedule_backends`에 두고 그 에이전트로 세션을 연다(줄이 없는 옛 예약은 Claude Code).
 Ikran(Discord 핀 메시지 목록)을 참고했지만 슬래시 명령·핀 글 대신 앱 화면으로 다시 짰다.
 """
 
@@ -14,11 +17,13 @@ from datetime import datetime
 
 from ...cc import TOPIC, EngineError, EngineOff
 from ..nodes import (
-    back, button, call, card, chips, column, empty_state, icon, icon_button, list_group, list_item, navigate, row, screen, section, status, text,
-    text_field, toast,
+    back, button, call, card, chips, column, empty_state, icon, icon_button, list_group, list_item, navigate, row, screen, section, sheet,
+    status, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
-from .cc import EFFORT_LABELS, EFFORTS, MODELS, _call, _engine, _owner_only, engine_off
+from .cc import (
+    CLAUDE_BACKEND, EFFORT_LABELS, EFFORTS, _backends, _call, _engine, _owner_only, engine_off, model_chip_label, model_choices, short_model,
+)
 
 FORM_TOPIC = f"{TOPIC}:schedule-form"  # 아무도 보내지 않는 주제 — 고치는 동안 세션 이벤트로 다시 그려 칩이 되돌아가지 않게
 DOW = "일월화수목금토"
@@ -62,19 +67,34 @@ def preview_line(prompt: str, n: int = 60) -> str:
     return line if len(line) <= n else line[: n - 1] + "…"
 
 
+AGENT_LABELS = {"claude": "Claude Code", "grok": "grok", "codex": "Codex", "opencode": "OpenCode", "kimi": "Kimi Code"}
+
+
+def agent_of(sc: dict) -> str:
+    """예약이 열 세션의 에이전트(LEADER-701). 엔진이 backend를 안 싣는(옛) 예약은 claude."""
+    return sc.get("backend") or "claude"
+
+
+def agent_label(name: str) -> str:
+    return AGENT_LABELS.get(name, name)
+
+
 def model_label(sc: dict) -> str:
-    return f"{sc.get('model') or '기본 모델'} · 노력 {EFFORT_LABELS.get(sc.get('effort') or '', sc.get('effort'))}"
+    """'Codex · gpt-6.1-sol · 노력 높음' — 고르지 않은 칸은 빼고, 둘 다 기본이면 '기본 모델'."""
+    effort = sc.get("effort") and f"노력 {EFFORT_LABELS.get(sc['effort'], sc['effort'])}"
+    return " · ".join(x for x in (agent_label(agent_of(sc)), short_model(sc.get("model")) or (not effort and "기본 모델"), effort) if x)
 
 
 def schedule_row(sc: dict) -> dict:
-    """목록 한 줄: 이름, 위에 주기, 아래 다음·마지막 실행과 프롬프트 앞부분. 오른쪽은 마지막 실행 세션으로 바로 가는 버튼."""
+    """목록 한 줄(LEADER-701 — 전에는 위·아래 네 줄): 이름, 아래 한 줄에 주기 · 다음 실행, 그 아래 에이전트(Claude Code 밖일 때만)와 프롬프트 앞부분.
+    오른쪽은 마지막 실행 세션으로 바로 가는 버튼(마지막 실행 시각은 상세에)."""
     paused = sc.get("paused")
     timing = "일시정지" if paused else f"다음 {when_label(sc.get('next_at'))}" if sc.get("next_at") else "다음 실행 없음"
     _, last = _last_run(sc)
+    agent = agent_of(sc) != "claude" and agent_label(agent_of(sc))
     return list_item(
         sc["name"],
-        overline=f"{sc['when']} · {timing}",  # 위 한 줄에 주기 · 다음(좁은 폰에서도 한 줄), 아래에 마지막 실행 · 프롬프트
-        supporting="\n".join(x for x in (_last_text(sc), preview_line(sc["prompt"])) if x),
+        supporting=f"{sc['when']} · {timing}\n" + " · ".join(x for x in (agent, preview_line(sc["prompt"], 40)) if x),
         leading=icon("pause" if paused else "schedule", color="text_muted" if paused else "accent"),
         trailing=last and icon_button("chat", navigate("admin.cc/session", s=last["session_id"]), description="마지막 실행 세션 열기"),
         action=navigate("admin.cc/schedule", id=sc["id"]),
@@ -157,23 +177,24 @@ def schedule_detail(ctx: UiContext) -> dict:
         paused and card(row(status("일시정지", "idle"), text("정해진 때가 와도 돌지 않아요. [재개]하면 다음 때부터 돌아요.",
                                                          style="body_small", weight=1), spacing="sm", align="center"),
                         variant="tinted"),
+        # 무엇을 → 언제 → 누가 순서(LEADER-701). 다음 실행은 한 줄에 하나씩(쉼표로 이으면 폰에서 줄이 끊겨 읽기 어려웠다)
+        section("프롬프트"),
+        card(text(sc["prompt"], style="body_medium")),
         list_group(
             list_item(sc["when"], overline="주기", supporting=None if once or sc["when"] == sc["cron"] else f"cron {sc['cron']}",
                       leading=icon("schedule", color="text_muted")),
-            list_item(", ".join(when_label(t) for t in nxt) if nxt else ("일시정지" if paused else "없음"), overline="다음 실행",
-                      leading=icon("calendar", color="text_muted")),
-            list_item(model_label(sc), overline="모델 · 노력", leading=icon("chat", color="text_muted")),
+            list_item(when_label(nxt[0]) if nxt else ("일시정지" if paused else "없음"), overline="다음 실행",
+                      supporting="\n".join(f"그다음 {when_label(t)}" for t in nxt[1:]) or None, leading=icon("calendar", color="text_muted")),
+            list_item(model_label(sc), overline="에이전트 · 모델", leading=icon("chat", color="text_muted")),
         ),
+        # 버튼은 둘만 한 줄에(고치기는 상단 바 연필 하나 — 같은 버튼이 두 곳에 있었다)
         row(
             button("지금 한 번", call("run", confirm=f"‘{sc['name']}’을(를) 지금 새 세션에서 한 번 돌릴까요? 정해진 실행은 그대로예요."),
-                   icon="play_arrow"),
+                   icon="play_arrow", weight=1),
             button("재개" if paused else "일시정지", call("pause", paused=not paused), variant="tonal",
-                   icon="play_arrow" if paused else "pause"),
-            edit and button("고치기", edit, variant="outlined", icon="edit"),
-            spacing="sm", wrap=True,
+                   icon="play_arrow" if paused else "pause", weight=1),
+            spacing="sm",
         ),
-        section("프롬프트"),
-        card(text(sc["prompt"], style="body_medium")),
         section(f"실행 기록 · {len(runs)}" if runs else "실행 기록"),
         runs and list_group(*[list_item(r.get("session_title") or f"세션 {r['session_id']}",
                                         supporting=f"{when_label(r['at'])} · {'지금 한 번' if r.get('manual') else '정해진 시각'}",
@@ -284,13 +305,15 @@ def form_state(ctx: UiContext, sc: dict | None) -> dict:
             "hour": _hour(g("ampm"), g("h12"), g("hour")), "minute": str(g("minute") or DEFAULT["minute"]),
             "days": [d for d in days if d in dict(WEEK)], "dom": ctx.text("dom") or DEFAULT["dom"],
             "every_h": _pick(g("every_h"), EVERY_H, DEFAULT["every_h"]), "every_m": _pick(g("every_m"), EVERY_M, DEFAULT["every_m"]),
-            "cron": ctx.text("cron"), "model": str(g("model") or ""), "effort": str(g("effort") or ""),
+            "cron": ctx.text("cron"), "backend": ctx.text("backend") or "claude",
+            # 에이전트 칩을 바꾸면(agent) 모델·노력은 그 에이전트 기본으로 — 앞 에이전트의 모델이 새 에이전트에 안 맞는다
+            "model": "" if ctx.arg("agent") else ctx.text("model"), "effort": "" if ctx.arg("agent") else str(g("effort") or ""),
         }
     if sc:
         return {**from_cron(sc["cron"]), "name": sc["name"], "prompt": sc["prompt"], "repo": str(sc["repo_id"]),
-                "model": sc.get("model") or "", "effort": sc.get("effort") or ""}
+                "backend": agent_of(sc), "model": sc.get("model") or "", "effort": sc.get("effort") or ""}
     return {**DEFAULT, "days": list(DEFAULT["days"]), "name": "", "prompt": ctx.params.get("p", ""),
-            "repo": ctx.params.get("r", ""), "model": "", "effort": ""}
+            "repo": ctx.params.get("r", ""), "backend": ctx.params.get("b") or "claude", "model": "", "effort": ""}
 
 
 def _opts(values: list[str], current: str, label=lambda v: v) -> list[tuple[str, str]]:
@@ -299,8 +322,32 @@ def _opts(values: list[str], current: str, label=lambda v: v) -> list[tuple[str,
     return [(v, label(v)) for v in vals]
 
 
+def pick_row(label: str, value: str, icon_name: str, title: str, *body: dict | None) -> dict:
+    """한 줄 요약('시각 · 오전 9:00 >') — 누르면 고르는 칩이 든 바텀시트, [확인]이 그 값으로 화면을 다시 그린다(LEADER-701).
+    칩을 화면에 펼쳐 두던 것(시각 24칸·모델·노력 11칸)을 접어 폼이 한눈에 들어오게. 시트 안 칩도 화면 폼이라 [저장]에 함께 실린다."""
+    return list_item(value, overline=label, leading=icon(icon_name, color="text_muted"), trailing=icon("chevron_right", color="text_muted"),
+                     action=sheet(title, *body, button("확인", call("preview"), width="fill")))
+
+
+def time_label(f: dict) -> str:
+    h, m = int(f["hour"]), int(f["minute"])
+    return f"매시 {m:02d}분" if f["kind"] == "hours" else f"{'오후' if h >= 12 else '오전'} {h % 12 or 12}:{m:02d}"
+
+
+def time_row(f: dict) -> dict:
+    """시각 줄 → 바텀시트(오전/오후 · 시 · 분 칩). N시간마다는 분만."""
+    h = int(f["hour"])
+    minute = chips("minute", _opts(MINUTES, f["minute"], lambda v: f"{int(v):02d}"), f["minute"])
+    if f["kind"] == "hours":
+        return pick_row("매시 몇 분에", time_label(f), "schedule", "매시 몇 분에", minute)
+    return pick_row("시각", time_label(f), "schedule", "시각",
+                    chips("ampm", [("am", "오전"), ("pm", "오후")], "pm" if h >= 12 else "am", style="segmented"),
+                    section("시"), chips("h12", [(v, f"{v}시") for v in H12], str(h % 12 or 12)),
+                    section("분"), minute)
+
+
 def when_fields(f: dict) -> list[dict]:
-    """프리셋마다 고를 것만: 요일·날짜·간격, 시각(시·분 칩)."""
+    """프리셋마다 고를 것만: 요일·날짜·간격, 시각(한 줄 → 바텀시트)."""
     kind, pv = f["kind"], call("preview")
     out = []
     if kind == "weekly":
@@ -313,13 +360,8 @@ def when_fields(f: dict) -> list[dict]:
         out += [section("간격"), chips("every_h", [(v, f"{v}시간") for v in EVERY_H], f["every_h"], action=pv)]
     if kind == "minutes":
         out += [section("간격"), chips("every_m", [(v, f"{v}분") for v in EVERY_M], f["every_m"], action=pv)]
-    if kind in ("daily", "weekdays", "weekly", "monthly"):  # 오전/오후 + 12칸 — 24칸 칩은 화면 하나를 다 차지했다
-        h = int(f["hour"])
-        out += [section("시각"), chips("ampm", [("am", "오전"), ("pm", "오후")], "pm" if h >= 12 else "am", action=pv, style="segmented"),
-                chips("h12", [(v, f"{v}시") for v in H12], str(h % 12 or 12), action=pv)]
     if kind in ("daily", "weekdays", "weekly", "monthly", "hours"):
-        out += [section("분" if kind != "hours" else "매시 몇 분에"),
-                chips("minute", _opts(MINUTES, f["minute"], lambda v: f"{int(v):02d}"), f["minute"], action=pv)]
+        out.append(list_group(time_row(f)))
     if kind == "cron":
         out += [text_field("cron", label="cron(분 시 일 월 요일)", value=f["cron"], placeholder="0 9 * * 1-5", submit=pv),
                 text("이 맥의 시각이에요. 요일 0·7 = 일요일. 다 쓰면 [미리보기]나 Enter.", style="label_small", color="text_muted"),
@@ -338,7 +380,7 @@ def preview_card(ctx: UiContext, expr: str) -> tuple[dict, dict | None]:
     if p is None:
         return card(text("cron을 적으면 다음 실행을 보여 드려요", style="body_small", color="text_muted"), variant="outlined"), None
     warn = p["frequent"] and text(
-        f"⚠ {p['min_gap']}분마다 돌 수 있어요. 30분보다 잦은 예약은 Claude 사용량을 많이 써요(Ikran·tf와 같은 한도).",
+        f"⚠ {p['min_gap']}분마다 돌 수 있어요. 30분보다 잦은 예약은 그 에이전트 사용량을 많이 써요(Claude Code는 Ikran·tf와 같은 한도).",
         style="body_small", color="warning")
     return card(
         text(p["when"], style="title_medium"),
@@ -359,6 +401,7 @@ def edit_screen(ctx: UiContext) -> dict:
             return screen("예약 고치기", empty_state("schedule", "지운 예약이에요"), topics=[FORM_TOPIC])
     try:
         repos = _load(_engine(ctx).repos)
+        agents = schedule_agents(ctx)
     except EngineOff:
         return engine_off("예약 만들기", [FORM_TOPIC])
     if not repos:
@@ -371,27 +414,57 @@ def edit_screen(ctx: UiContext) -> dict:
     # 레포는 만들 때만 고른다(레포 화면에서 들어오면 정해져 있다). 고치기는 레포를 바꾸지 않는다.
     pick = None if sc or ctx.params.get("r") else column(
         section("레포"), chips("repo", [(str(r["id"]), r["name"]) for r in repos], f["repo"] or str(repos[0]["id"])), spacing="xs")
-    models = list(MODELS) + ([(f["model"], f["model"])] if f["model"] and f["model"] not in dict(MODELS) else [])
+    save_ = call("save")
+    # 무엇을 → 언제 → 누가(LEADER-701). 저장은 상단 바에도 — 폼이 길어 맨 아래 버튼이 폰 첫 화면 밖이었다
     return screen(
         "예약 고치기" if sc else "예약 만들기",
         pick,
         text_field("name", label="이름", value=f["name"], placeholder="예: 아침 보고"),
         text_field("prompt", label="프롬프트", value=f["prompt"], multiline=True,
                    placeholder="매번 아무 맥락 없이 새 세션이 받아요. 완결된 지시로 적어 주세요."),
-        section("주기"),
+        section("언제"),
         chips("kind", KINDS, f["kind"], action=call("preview")),
         *when_fields(f),
         prev,
-        section("모델"),
-        chips("model", models, f["model"]),
-        section("노력(생각 깊이)"),
-        chips("effort", EFFORTS, f["effort"]),
-        text("‘기본’은 Claude Code 기본값이에요. 그리핀 대화에서 만든 예약은 그 대화의 모델·노력을 이어받아요.",
-             style="label_small", color="text_muted"),
-        button("저장" if sc else "예약 만들기", call("save"), icon="check", width="fill"),
+        section("누가 돌릴까요"),
+        *agent_fields(f, agents),
+        button("저장" if sc else "예약 만들기", save_, icon="check", width="fill"),
+        actions=[icon_button("check", save_, description="저장" if sc else "예약 만들기")],
         subtitle=(sc and sc.get("repo_name")) or (repo and ctx.params.get("r") and repo["name"]) or None,
         topics=[FORM_TOPIC],
     )
+
+
+def schedule_agents(ctx: UiContext) -> list[dict]:
+    """예약이 열 수 있는 에이전트(LEADER-701): 엔진 `/v1/backends` 중 레포에서 도는 에이전트(엔진 SCHEDULE_BACKENDS와 같은 거르기).
+    레포 없는 채팅(openrouter)·명령 하나씩인 bash는 예약 프롬프트를 받을 수 없어 뺀다."""
+    return [b for b in _backends(ctx) if b["pick"] == "repo" and b.get("agent")] or [CLAUDE_BACKEND]
+
+
+def agent_fields(f: dict, agents: list[dict]) -> list[dict | None]:
+    """에이전트 칩 + 모델·노력 한 줄(→ 바텀시트). 고를 것은 에이전트마다 다르다(새 대화 입력창 칩과 같은 목록, model_choices):
+    Claude Code 모델·노력 · Codex 모델 목록·노력 · Kimi Code 모델 별칭 · OpenCode는 OpenRouter 모델 id 글 · grok은 고를 것이 없다."""
+    b = next((x for x in agents if x["name"] == f["backend"]), {"name": f["backend"], "label": agent_label(f["backend"]), "options": []})
+    opts = b.get("options") or []
+    out: list[dict | None] = [chips("backend", [(x["name"], x["label"]) for x in agents], b["name"], action=call("preview", agent="1"))
+                              if len(agents) > 1 else None]
+    choices = model_choices(b) if "model" in opts else None
+    body: list[dict | None] = []
+    if choices:
+        listed = [(c["id"], c["name"]) for c in choices]
+        if f["model"] and f["model"] not in dict(listed):  # 그리핀 대화에서 이어받은, 목록 밖 모델
+            listed.append((f["model"], short_model(f["model"])))
+        body += [section("모델"), chips("model", listed, f["model"])]
+    elif "model" in opts:  # OpenCode: OpenRouter 모델이 수백 개라 칩 대신 id
+        body += [text_field("model", label="OpenRouter 모델 id", value=f["model"], placeholder="비우면 기본 · 예: deepseek/deepseek-chat")]
+    if "effort" in opts:
+        efforts = list(dict.fromkeys(e for c in choices or [] for e in c["efforts"])) if b["name"] != "claude" else [e for e, _ in EFFORTS]
+        body += [section("노력(생각 깊이)"), chips("effort", [(e, EFFORT_LABELS.get(e, e) if e else "기본") for e in efforts], f["effort"]),
+                 b["name"] != "claude" and text("모델마다 받는 노력 단계가 달라요. 안 맞으면 저장할 때 알려 드려요.", style="label_small", color="text_muted")]
+    if not body:
+        return [*out, text(f"{b['label']}은(는) 고를 모델이 없어 기본 모델로 돌아요.", style="body_small", color="text_muted")]
+    shown = model_chip_label({"model": f["model"] if choices else short_model(f["model"]), "effort": f["effort"]}, choices)
+    return [*out, list_group(pick_row("모델 · 노력" if "effort" in opts else "모델", shown, "chat", "모델", *body))]
 
 
 @ui_screen("admin.cc/schedule/edit")
@@ -412,7 +485,8 @@ def save(ctx: UiContext):
     _owner_only(ctx)
     sc_id = ctx.params.get("id")
     f = form_state(ctx, None)
-    fields = {"name": f["name"], "prompt": f["prompt"].strip(), "cron": to_cron(f), "model": f["model"], "effort": f["effort"]}
+    fields = {"name": f["name"], "prompt": f["prompt"].strip(), "cron": to_cron(f), "model": f["model"], "effort": f["effort"],
+              "backend": f["backend"]}
     if not fields["name"]:
         raise UiError("이름을 적어 주세요")
     if not fields["prompt"]:

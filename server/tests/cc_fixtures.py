@@ -349,9 +349,9 @@ _NEXT = {"0 9 * * *": datetime(2026, 11, 8, 9, 0), "20 8 * * 1-5": datetime(2026
          "*/15 * * * *": datetime(2026, 11, 7, 10, 15)}
 
 
-def _sc(sid, repo, name, expr, when, prompt, runs=(), paused=False, model=None, effort=None):
+def _sc(sid, repo, name, expr, when, prompt, runs=(), paused=False, model=None, effort=None, backend="claude"):
     return {"id": sid, "repo_id": repo, "repo_name": REPOS[repo - 1]["name"], "name": name, "cron": expr, "when": when,
-            "prompt": prompt, "paused": paused, "model": model, "effort": effort, "next_at": _NEXT[expr].timestamp(),
+            "prompt": prompt, "paused": paused, "model": model, "effort": effort, "backend": backend, "next_at": _NEXT[expr].timestamp(),
             "next_run": _NEXT[expr].strftime("%Y-%m-%d %H:%M"), "last_run": None, "runs": list(runs)}
 
 
@@ -365,7 +365,8 @@ SCHEDULES = [
                "session_title": "서버 시험 돌려 줘", "session_status": "closed"}],
         model="opus", effort="high"),
     _sc(2, 1, "출근 전 서버 점검", "20 8 * * 1-5", "평일 08:20", "운영 서버 /health와 어제 오류 로그를 보고 이상이 있으면 알려 줘.", paused=True),
-    _sc(3, 2, "큐 확인", "*/15 * * * *", "15분마다", "이미지 생성 큐에 30분 넘게 멈춘 작업이 있는지 봐 줘."),
+    _sc(3, 2, "큐 확인", "*/15 * * * *", "15분마다", "이미지 생성 큐에 30분 넘게 멈춘 작업이 있는지 봐 줘.",
+        model="gpt-6-luna", effort="medium", backend="codex"),  # Codex로 도는 예약(LEADER-701)
 ]
 
 
@@ -604,6 +605,10 @@ class FakeEngine:
         if sc is None:
             raise EngineError("not_found", "그런 예약이 없어요", 404)
         return sc
+
+    def add_schedule(self, repo_id, fields):
+        self._go("add_schedule", repo_id, fields)
+        return {**SCHEDULES[0], **fields, "id": 9, "when": "매일 18:30"}
 
     def cron_preview(self, expr, n=5):
         self._go("cron_preview", expr)

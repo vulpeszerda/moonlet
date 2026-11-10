@@ -430,7 +430,11 @@ class Store:
         self._q("UPDATE cc_schedules SET last_run=? WHERE id=?", (at, schedule_id))
 
     def update_schedule(self, schedule_id: int, **fields: Any) -> None:
-        """앱에서 고치기(DV-544): name·cron·prompt·model·effort만."""
+        """앱에서 고치기(DV-544): name·cron·prompt·model·effort, 그리고 backend(표 8 줄 — claude면 줄을 지운다, LEADER-701)."""
+        if "backend" in fields:
+            self._q("DELETE FROM cc_schedule_backends WHERE schedule_id=?", (schedule_id,))
+            if fields["backend"] != "claude":
+                self._q("INSERT INTO cc_schedule_backends(schedule_id, backend) VALUES (?,?)", (schedule_id, fields["backend"]))
         fields = {k: v for k, v in fields.items() if k in ("name", "cron", "prompt", "model", "effort")}
         if fields:
             cols = ", ".join(f"{k}=?" for k in fields)

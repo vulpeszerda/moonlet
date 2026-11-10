@@ -66,6 +66,7 @@ FOLDER_NOTE = ("(Moonlet 안내) 이 세션의 작업 폴더는 git 레포의 �
 # `claude --effort`가 받는 값. ultracode = xhigh + 워크플로 자동 지휘(Ikran `types.EFFORT_LEVELS`와 같음)
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultracode")
 SPAWN_PER_MIN = 10  # moonlet-spawn: 1분에 새 세션 몇 개까지(엔진 전체)
+SCHEDULE_BACKENDS = [n for n, b in BACKENDS.items() if b.pick == "repo" and b.agent]  # 예약이 열 수 있는 에이전트(LEADER-701)
 PEER_TEXT = 4000  # moonlet-sessions read: 글 하나 자르는 길이
 TITLE_MAX = 40  # 세션 제목(새 세션·제목 바꾸기)
 CHOICE_MAX, CHOICE_LEN = 10, 200
@@ -1257,8 +1258,15 @@ class Engine:
                 expr = "" if once else cron.parse(str(body.get("cron") or "")).raw
             except cron.CronError as e:
                 raise EngineError("bad_cron", str(e), 400) from None
-            sc = _schedule_view(self.store.add_schedule(s["repo_id"], name, expr, prompt, s["model"], s["effort"], sid, once_at,
-                                                        s["backend"]))
+            # --backend로 다른 에이전트를 고르면(LEADER-701) 모델은 --model, 노력은 그 에이전트 기본 — 이 세션 것은 그 에이전트에 안 맞을 수 있다
+            other, model = str(body.get("backend") or "").strip(), str(body.get("model") or "").strip() or None
+            if other and other != s["backend"]:
+                agent = self.schedule_agent(other, model, None)
+            elif model:
+                agent = self.schedule_agent(s["backend"], model, s["effort"])
+            else:  # 전처럼 이 세션 그대로(#464)
+                agent = (s["backend"], s["model"], s["effort"])
+            sc = _schedule_view(self.store.add_schedule(s["repo_id"], name, expr, prompt, agent[1], agent[2], sid, once_at, agent[0]))
             self.emit(sid, turn.id, "notice", {"text": f"예약 #{sc['id']} 등록: {name} · {sc['when']} · 다음 {sc['next_run'] or '없음'}"})
             return {"ok": True, "schedule": sc}
         if op == "remove":
@@ -1351,24 +1359,40 @@ class Engine:
                 out[k] = v[:60] if k == "name" else v
         if "cron" in body or not partial:
             out["cron"] = _cron_raw(body.get("cron"))
-        for k in ("model", "effort"):
+        for k in ("model", "effort", "backend"):
             if k in body or not partial:
                 out[k] = str(body.get(k) or "").strip() or None
         return out
+
+    def schedule_agent(self, backend: str | None, model: str | None, effort: str | None) -> tuple[str, str | None, str | None]:
+        """예약이 열 세션의 에이전트·모델·노력 검사(LEADER-701 — 전에는 앱에서 만든 예약이 늘 claude).
+        레포에서 도는 에이전트만: 레포가 없는 채팅(openrouter)·명령 하나씩인 bash는 예약 프롬프트를 받을 수 없다."""
+        b = BACKENDS.get(backend or "claude")
+        if b is None or b.pick != "repo" or not b.agent:
+            raise EngineError("bad_backend", f"예약은 {'·'.join(SCHEDULE_BACKENDS)} 중 하나로 돌아요", 400)
+        for k, v in (("model", model), ("effort", effort)):
+            if v and k not in b.options:
+                raise EngineError("bad_option", f"{b.label} 예약은 {k}를 받지 않아요", 400)
+        return b.name, b.check(self, {"model": model, "effort": effort})["model"], effort
 
     def add_schedule_app(self, repo_id: int, body: dict) -> dict:
         if self.store.repo(repo_id) is None:
             raise EngineError("not_found", "등록한 레포가 아니에요", 404)
         f = self.schedule_fields(body, partial=False)
-        sc = self.store.add_schedule(repo_id, f["name"], f["cron"], f["prompt"], f["model"], f["effort"], 0)
+        backend, model, effort = self.schedule_agent(f["backend"], f["model"], f["effort"])
+        sc = self.store.add_schedule(repo_id, f["name"], f["cron"], f["prompt"], model, effort, 0, backend=backend)
         return self.schedule_detail(sc)
 
     def update_schedule_app(self, schedule_id: int, body: dict) -> dict:
-        if self._schedule(schedule_id)["once_at"] is not None and "cron" in body:
+        sc = self._schedule(schedule_id)
+        if sc["once_at"] is not None and "cron" in body:
             raise EngineError("once", "한 번짜리 예약은 주기를 바꿀 수 없어요. 지우고 새로 만들어 주세요", 400)
+        f = self.schedule_fields(body, partial=True)
+        if {"backend", "model", "effort"} & f.keys():  # 셋 중 하나만 와도 합친 모양을 검사한다(에이전트를 바꾸면 모델이 안 맞을 수 있다)
+            f["backend"], f["model"], f["effort"] = self.schedule_agent(*(f[k] if k in f else sc[k] for k in ("backend", "model", "effort")))
         if "paused" in body:
             self.store.set_schedule_paused(schedule_id, bool(body["paused"]))
-        self.store.update_schedule(schedule_id, **self.schedule_fields(body, partial=True))
+        self.store.update_schedule(schedule_id, **f)
         return self.schedule_detail(self._schedule(schedule_id))
 
     def run_schedule_now(self, schedule_id: int) -> dict:
@@ -1621,7 +1645,7 @@ def _schedule_view(sc: dict) -> dict:
             "prompt": sc["prompt"], "next_run": nxt.strftime("%Y-%m-%d %H:%M") if nxt else None,
             "last_run": datetime.fromtimestamp(sc["last_run"]).strftime("%Y-%m-%d %H:%M") if sc["last_run"] else None,
             "paused": bool(sc.get("paused")), "repo_id": sc["repo_id"], "model": sc["model"], "effort": sc["effort"],
-            "next_at": nxt.timestamp() if nxt else None}
+            "backend": sc.get("backend") or "claude", "next_at": nxt.timestamp() if nxt else None}
 
 
 def always_rule(tool_name: str, tool_input: dict) -> dict:

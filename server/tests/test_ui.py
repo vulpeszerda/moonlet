@@ -308,6 +308,44 @@ def test_home_renderer2_gets_lowered_nodes(client):
     assert not [n for n in walk(old["body"]) if isinstance(n.get("padding"), str) or isinstance(n.get("spacing"), str)]
 
 
+def _sheet_rows(page) -> dict:
+    """overline → 그 list_item(예약 만들기의 '시각'·'모델 · 노력' 줄)."""
+    return {n["overline"]: n for n in walk(page["body"]) if n.get("type") == "list_item" and n.get("overline")}
+
+
+def test_schedule_edit_picks_agent_and_folds_chips(client):
+    """LEADER-701 예약 만들기: 칩을 다 펼치지 않는다 — 시각·모델은 한 줄(→ 바텀시트), 저장은 상단 바에도.
+    에이전트 칩을 바꾸면 모델 줄이 그 에이전트 목록(Codex 모델·노력)으로 바뀌고 앞 에이전트 모델은 비운다."""
+    from cc_fixtures import FakeEngine
+
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    page = screen(client, owner, "admin.cc/schedule/edit", r="1").json()
+    in_sheets = [id(c) for s in walk(page["body"]) if s.get("type") == "sheet" for c in walk(s["body"])]
+    assert [n["id"] for n in walk(page["body"]) if n.get("type") == "chips" and id(n) not in in_sheets] == ["kind", "backend"]
+    rows = _sheet_rows(page)
+    assert rows["시각"]["headline"] == "오전 9:00" and rows["시각"]["action"]["type"] == "sheet"
+    assert [n["id"] for n in walk(rows["시각"]["action"]["body"]) if n.get("type") == "chips"] == ["ampm", "h12", "minute"]
+    assert rows["모델 · 노력"]["headline"] == "기본 모델"
+    assert page["actions"][0]["action"]["name"] == "save"  # 상단 바 저장
+    form = {"name": "아침", "prompt": "요약해 줘", "kind": "daily", "ampm": "pm", "h12": "6", "minute": "30",
+            "backend": "codex", "model": "opus", "effort": "high"}
+    eff = action(client, owner, "admin.cc/schedule/edit", "preview", params={"r": "1"}, args={"agent": "1"}, form=form).json()["effects"]
+    rows = _sheet_rows(rendered(eff))
+    assert rows["시각"]["headline"] == "오후 6:30" and rows["모델 · 노력"]["headline"] == "기본 모델"  # 에이전트를 바꿔 opus·high를 비움
+    models = next(n for n in walk(rows["모델 · 노력"]["action"]["body"]) if n.get("id") == "model")
+    assert [o["value"] for o in models["options"]] == ["", "gpt-6.1-sol", "gpt-6-luna"]
+    # OpenCode는 모델 id 글 칸, grok은 고를 것이 없다
+    eff = action(client, owner, "admin.cc/schedule/edit", "preview", params={"r": "1"}, form={**form, "backend": "opencode"}).json()["effects"]
+    assert any(n.get("type") == "text_field" and n["id"] == "model" for n in walk(rendered(eff)["body"]))
+    eff = action(client, owner, "admin.cc/schedule/edit", "preview", params={"r": "1"}, form={**form, "backend": "grok"}).json()["effects"]
+    assert not any(n.get("id") in ("model", "effort") for n in walk(rendered(eff)["body"]))
+    # 저장하면 엔진에 에이전트를 함께 보낸다
+    action(client, owner, "admin.cc/schedule/edit", "save", params={"r": "1"}, form={**form, "model": "gpt-6-luna", "effort": "max"})
+    add = next(c for c in fake.calls if c[0] == "add_schedule")
+    assert (add[2]["backend"], add[2]["model"], add[2]["effort"], add[2]["cron"]) == ("codex", "gpt-6-luna", "max", "30 18 * * *")
+
+
 def test_unknown_icon_is_rejected_at_build_time():
     assert icon("add")["path"].startswith("M")
     with pytest.raises(ValueError):

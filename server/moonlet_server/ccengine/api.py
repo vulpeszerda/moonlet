@@ -155,6 +155,8 @@ class SkillIn(BaseModel):
     cron: str = Field(default="", max_length=100)
     at: str = Field(default="", max_length=40)  # 한 번짜리 예약(DV-697): 시각
     after: str = Field(default="", max_length=40)  # 한 번짜리 예약: 지금부터 얼마 뒤
+    backend: str = Field(default="", max_length=20)  # 예약을 다른 에이전트로(LEADER-701) — 비우면 이 세션의 backend
+    model: str = Field(default="", max_length=100)  # 예약의 모델(backend를 줬을 때만 — 안 주면 이 세션의 모델)
     text: str = Field(default="", max_length=4000)  # 알림 내용(moonlet-notify)
     id: int | None = None
     limit: int = 20
@@ -168,6 +170,7 @@ class ScheduleIn(BaseModel):
     prompt: str = Field(default="", max_length=20000)
     model: str | None = Field(default=None, max_length=100)
     effort: str | None = Field(default=None, max_length=20)
+    backend: str | None = Field(default=None, max_length=20)  # 예약이 열 세션의 에이전트(LEADER-701). 안 주면 claude(만들기)·그대로(고치기)
     paused: bool | None = None
 
 
