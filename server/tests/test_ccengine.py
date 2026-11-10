@@ -191,6 +191,65 @@ def test_gate_classifier():
     for c in ["for d in */; do rm -rf $d; done", "for f in *; do echo x > $f; done", "if test -f a; then mv a b; fi",
               "while true; do npm test; done", "for f in $(rm x); do ls; done", "for i in 1 2; do git commit -m x; done"]:
         assert bash_writes(c), c
+
+
+# issue #479 — 셸 문법은 한 번에 알아보고(1절), 읽기 목록의 쓰는 옵션은 쓰기(2절), 흔한 읽기 프로그램은 읽기(3절)
+_D = "~/workspace/moonlet/.taskforce/homes"
+_SHELL_READS = [
+    f"case $x in a) ls {_D};; esac", f"case $x in\n  a|b) ls {_D} ;;\n  (*) cat x;;\nesac", f"case $x in a) ls; esac",
+    f"(cd {_D} && ls)", f"( (cd {_D}) ; ls ) | wc -l",
+    f"[ -d {_D} ] && ls {_D}", f"[[ -d {_D} && $x > 1 ]] || ls {_D}", f"if [[ $a < $b ]]; then ls; fi",
+    f"D={_D}; ls $D", f"export X={_D}; ls $X", f"X=1 Y=2 ls {_D}", f'D="$(dirname {_D})"; ls "$D"',
+    f"f() {{ ls {_D}; }}; f", f"function g {{ cat {_D}/a; }}\ng", f"function h() {{ ls; }}; h",
+    f"ls $(dirname {_D})", f"cat `ls {_D}/*.toml | head -1`", f'echo "$(ls "{_D}")"', f"diff <(ls a) <(ls b)",
+    f"for ((i=0; i<3; i++)); do ls {_D}; done", "echo $((1 + 2))", "(( n > 3 )) && echo big",
+    f"ls {_D} 2>/dev/null", f"ls {_D} >/dev/null 2>&1", f"ls {_D} &>/dev/null", f"ls 2>&1 | head", f"cat < {_D}/a",
+    f"while read l; do echo $l; done < {_D}/list", f"cat <<'EOF'\n> 이건 글이다 $(rm -rf x)\nEOF\nls {_D}",
+    f"grep -c x <<< \"$y\"", f"ls {_D} # 뒤는 주석 > x", f"ls \\\n  {_D}",
+    # 3절 — 쓰기 옵션이 없는 흔한 읽기 프로그램
+    f"printf '%s\\n' {_D}", f"jq .status {_D}/a.json", f"cut -d: -f1 {_D}/x", "tr a-z A-Z < x",
+    f"readlink -f {_D}", f"realpath {_D}", f"basename {_D}", f"dirname {_D}", "sleep 1",
+    f"ls {_D} | xargs -n1 basename", f"find {_D} -name '*.toml' | xargs -I{{}} head -3 {{}}", "echo a | xargs",
+    # 2절의 읽는 꼴은 그대로 읽기
+    f"find {_D} -name '*.md' -print", f"sort -k2 -t, {_D}/a", f"tree -L 2 {_D}", "uniq -c a",
+    "git branch", "git branch -a -vv", "git branch --show-current", "git branch --list 'fix/*'",
+    "git branch --contains HEAD", "git config user.name", "git config --get remote.origin.url", "git config --list",
+    "git config get user.name", "git remote -v", "git remote", "git remote show origin", "git remote get-url origin",
+    f"git -C {_D} status", "git --no-pager log -3",
+]
+_SHELL_WRITES = [
+    # 2절 — 읽기 목록에 있는데 쓰는 옵션
+    f"find {_D} -delete", f"find {_D} -name x -exec rm {{}} \\;", f"find {_D} -execdir touch y \\;", f"find {_D} -ok rm {{}} \\;",
+    f"find {_D} -fprint out", f"find {_D} -fprintf out %p", f"sort -o {_D}/a {_D}/a", f"sort -ro {_D}/a b",
+    f"sort --output={_D}/a b", f"tree -o {_D}/t.txt", "uniq a b",
+    "git branch -d x", "git branch -D x", "git branch -m a b", "git branch -c a b", "git branch new-name",
+    "git branch -u origin/x", "git config user.name x", "git config --add a.b c", "git config --unset a.b",
+    "git config set a.b c", "git remote add o url", "git remote rm o", "git remote set-url o url",
+    "git -c core.pager=x log", "git diff --output=x",
+    # 쓰기 명령·리다이렉트·인터프리터
+    f"rm -rf {_D}", f"mv {_D}/a b", f"cp a {_D}/b", f"touch {_D}/x", f"ls | tee {_D}/x", f"echo x > {_D}/a",
+    f"echo x >> {_D}/a", f"ls 2> {_D}/err", f"ls &> {_D}/out", f"ls >| {_D}/out", f"sed -i s/a/b/ {_D}/x",
+    "python3 -c 'open(\"x\",\"w\")'", f"sqlite3 {_D}/db 'delete from t'", "node -e 1", "uv run x.py", "awk 1 x",
+    # 문법 안쪽의 쓰기도 잡는다
+    f"case $x in a) rm {_D};; esac", f"case $x in a) ls;; b) touch {_D}/y;; esac", f"(cd {_D} && rm x)",
+    f"[ -d {_D} ] && rm -r {_D}", f"D=$(rm {_D}); ls", f"X=1 rm {_D}", f"f() {{ rm {_D}; }}; f",
+    f"ls $(rm {_D})", f"cat `touch {_D}/x`", f'echo "$(rm x)"', f"diff <(rm a) b", f"ls >({_D}/x)",
+    f"ls | xargs rm", f"find {_D} | xargs -I{{}} mv {{}} /tmp", "xargs -n1 touch < list",
+    f"cat <<EOF > {_D}/a\nhi\nEOF", f"cat <<EOF\n$(rm x)\nEOF", "for f in $(rm x); do ls; done",
+    "eval ls", "source x.sh", "bash -c ls", "$CMD x", "{ls,rm} x",
+    # 알아볼 수 없으면 쓰기
+    "echo 'unclosed", 'echo "unclosed', "ls $(unclosed", "echo x (", "ls ;; ls", "cat <<EOF",
+]
+
+
+def test_bash_writes_shell_grammar():
+    for c in _SHELL_READS:
+        assert not bash_writes(c), c
+    for c in _SHELL_WRITES:
+        assert bash_writes(c), c
+
+
+def test_gate_workspace_choice():
     repo = "/tmp/r"
     assert needs_workspace_choice("Write", {"file_path": "/tmp/r/a.txt"}, repo, "none")
     assert needs_workspace_choice("Edit", {"file_path": "a.txt"}, repo, "none")

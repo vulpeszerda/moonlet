@@ -1,7 +1,7 @@
 """첫 쓰기 게이트·보호 경로 판단(설계 7.2, Ikran `core/gate.py`와 같은 뜻으로 새로 씀). 순수 함수만.
 
 - 세션의 첫 "레포 안 쓰기"면 worktree/main을 묻는다(GATE). 한 번 정하면 다시 묻지 않는다.
-- 쓰기 도구(Edit·Write·MultiEdit·NotebookEdit)는 경로로, Bash는 읽기 명령이 아니면 쓰기로 본다(애매하면 묻는 쪽).
+- 쓰기 도구(Edit·Write·MultiEdit·NotebookEdit)는 경로로, Bash는 읽기 명령이 아니면 쓰기로 본다(애매하면 묻는 쪽, `bashread.py`).
 - 보호 경로(`~/srv/moonlet/secrets`)를 경로로 쓰는 도구 입력은 거절한다(분명한 경우만 막는 그물 — 글 속 단어는 두고, DV-633).
 """
 
@@ -9,77 +9,15 @@ import os
 import re
 import shlex
 
+from moonlet_server.ccengine.bashread import bash_writes  # noqa: F401 — 판정은 bashread(issue #479), hook·시험은 여기서 가져간다
+
 WRITE_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
-_READ_CMDS = frozenset({
-    "cd", "ls", "cat", "pwd", "echo", "grep", "rg", "find", "head", "tail", "wc", "which", "file", "stat", "tree",
-    "date", "whoami", "ps", "df", "du", "true", "test", "sort", "uniq", "diff", "less", "more",
-})
-_GIT_READ = frozenset({"status", "log", "diff", "show", "branch", "blame", "describe", "ls-files", "rev-parse", "remote", "config"})
 _SEPARATORS = frozenset({"&&", "||", ";", "|", "&"})
-# 셸 제어 단어는 명령이 아니다 — 건너뛰고 뒤 단어로 본다. `for x in …` 머리는 반복 목록이라 조각째 뺀다(DV-695).
-_SHELL_KEYWORDS = frozenset({"do", "done", "then", "else", "elif", "if", "fi", "while", "until", "!", "{", "}"})
-_LOOP_HEADS = frozenset({"for", "select"})
 
 
 def is_within(path: str, root: str) -> bool:
     root_n, path_n = os.path.normpath(root), os.path.normpath(path)
     return path_n == root_n or path_n.startswith(root_n + os.sep)
-
-
-def bash_writes(command: str) -> bool:
-    """읽기만 하는 명령이면 False. 나머지(쓰기·모르는 명령·파싱 불가·리다이렉트·치환)는 True."""
-    cmd = command.strip()
-    if not cmd:
-        return False
-    if any(m in cmd for m in ("$(", "`", "<(", ">(")):
-        return True
-    for line in cmd.split("\n"):
-        if not line.strip():
-            continue
-        try:
-            lex = shlex.shlex(line, posix=True, punctuation_chars=";()<>&|")
-            lex.whitespace_split = True
-            tokens = _drop_null_redirects(list(lex))
-        except ValueError:
-            return True
-        if any(">" in t for t in tokens):
-            return True
-        segment: list[str] = []
-        for tok in [*tokens, ";"]:
-            if tok not in _SEPARATORS:
-                segment.append(tok)
-                continue
-            words = [w for w in segment if w != "<"]
-            segment = []
-            while words and words[0] in _SHELL_KEYWORDS:
-                words = words[1:]
-            if not words or words[0] in _LOOP_HEADS:
-                continue
-            head = os.path.basename(words[0])
-            if head == "git":
-                if (words[1] if len(words) > 1 else "") not in _GIT_READ:
-                    return True
-            elif head == "sed":
-                if any(w.startswith("-i") or w == "--in-place" for w in words[1:]):
-                    return True
-            elif head not in _READ_CMDS:
-                return True
-    return False
-
-
-def _drop_null_redirects(tokens: list[str]) -> list[str]:
-    """파일에 안 쓰는 리다이렉트(`2>/dev/null`·`2>&1`·`&>/dev/null`)를 뺀다 — 남은 `>`는 쓰기(LEADER-663)."""
-    out, i = [], 0
-    while i < len(tokens):
-        t, nxt = tokens[i], tokens[i + 1] if i + 1 < len(tokens) else ""
-        if ">" in t and set(t) <= set("<>&|") and (nxt == "/dev/null" or (t.endswith("&") and nxt.isdigit())):
-            if out and out[-1].isdigit():
-                out.pop()
-            i += 2
-            continue
-        out.append(t)
-        i += 1
-    return out
 
 
 _TF_SHELL =re.compile(r"\btaskforce\b.*\bhuman\b.*\b(send|apply|answer)\b", re.S)
