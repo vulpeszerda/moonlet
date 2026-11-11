@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
+import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
@@ -35,6 +36,7 @@ import org.jetbrains.skia.Image
  * 네이티브 그리핀 대화(LEADER-704) 그림. 서버 test_ui_snapshot.py가 그리핀 대화 장면마다 쓴 데이터(<dir>/griffin/<이름>.json)를
  * 같은 이름의 SDUI 그림(ScreenSnapshotTest의 <이름>.phone.png) 옆에 둘 그림으로 그린다. MOONLET_UI_SNAPSHOT_DIR이 없으면 아무것도 안 한다.
  *   <dir>/png/<이름>.native.phone.png · .native.dark.phone.png · .native.desktop.png(900dp 폭) · .native.dark.tall.png(긴 대화)
+ * 목록·보관함(<dir>/griffin/list/<이름>.json, DV-804)은 .native.phone.png · .native.dark.phone.png.
  */
 class GriffinSnapshotTest {
     private val json = Json { ignoreUnknownKeys = true }
@@ -48,18 +50,29 @@ class GriffinSnapshotTest {
         for (file in files) {
             val view = json.decodeFromString(GriffinView.serializer(), file.readText())
             val name = file.nameWithoutExtension
-            File(out, "$name.native.phone.png").writeBytes(png(draw(view, WIDTH, PHONE_HEIGHT)))
-            File(out, "$name.native.dark.phone.png").writeBytes(png(draw(view, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
-            File(out, "$name.native.desktop.png").writeBytes(png(draw(view, DESKTOP_WIDTH, DESKTOP_HEIGHT)))
-            File(out, "$name.native.dark.tall.png").writeBytes(png(draw(view, WIDTH, TALL_HEIGHT, ThemeMode.DARK)))
+            val session = { GriffinSession(FixedRepo(view), view.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } } }
+            val screen: @Composable () -> Unit = { Phone { SessionScreen(remember { session() }) } }
+            File(out, "$name.native.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT)))
+            File(out, "$name.native.dark.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
+            File(out, "$name.native.desktop.png").writeBytes(png(draw(screen, DESKTOP_WIDTH, DESKTOP_HEIGHT)))
+            File(out, "$name.native.dark.tall.png").writeBytes(png(draw(screen, WIDTH, TALL_HEIGHT, ThemeMode.DARK)))
+        }
+        // 목록·보관함(griffin/list/<이름>.json — 서버 GET /api/cc/list, DV-804): SDUI 그림 <이름>.phone.png 옆에
+        for (file in File(dir, "griffin/list").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }) {
+            val list = json.decodeFromString(GriffinList.serializer(), file.readText())
+            val name = file.nameWithoutExtension
+            val state = { GriffinListState(FixedRepo(list = list), emptyMap(), CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } } }
+            val screen: @Composable () -> Unit = {
+                Phone { GriffinListScreen(remember { state() }, emptyFlow(), remember { LazyListState() }, title = null, onBack = {}, onOpen = { _, _ -> }, live = false) }
+            }
+            File(out, "$name.native.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT)))
+            File(out, "$name.native.dark.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
         }
     }
 
-    private fun draw(view: GriffinView, widthDp: Int, heightDp: Int, mode: ThemeMode = ThemeMode.LIGHT): Image {
-        val session = GriffinSession(FixedRepo(view), view.id, CoroutineScope(Dispatchers.Unconfined))
-        runBlocking { session.load() }
+    private fun draw(content: @Composable () -> Unit, widthDp: Int, heightDp: Int, mode: ThemeMode = ThemeMode.LIGHT): Image {
         val scene = ImageComposeScene(widthDp * DENSITY, heightDp * DENSITY, Density(DENSITY.toFloat())) {
-            MoonletTheme(mode) { Phone(session) }
+            MoonletTheme(mode) { content() }
         }
         try {
             for (frame in 0 until 60) scene.render(frame * FRAME_NANOS)
@@ -69,26 +82,28 @@ class GriffinSnapshotTest {
         }
     }
 
-    /** 앱 Shell의 폰 배치: 상단 바(뒤로 가기·제목) 아래에 실제 화면과 같은 [GriffinSessionScreen]. */
+    /** 앱 Shell의 폰 배치: 상단 바(뒤로 가기·제목) 아래에 실제 화면과 같은 네이티브 화면. */
     @Composable
-    private fun Phone(session: GriffinSession) {
+    private fun Phone(content: @Composable () -> Unit) {
         val topBar = remember { TopBarState() }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column {
                 MoonletTopBar(topBar)
-                CompositionLocalProvider(LocalTopBar provides topBar) {
-                    GriffinSessionScreen(session, emptyFlow(), remember { LazyListState() }, "", onBack = {}, onOpen = { _, _ -> },
-                        onOpenUrl = {}, onLeave = {}, live = false)
-                }
+                CompositionLocalProvider(LocalTopBar provides topBar) { content() }
             }
         }
     }
 
+    @Composable
+    private fun SessionScreen(session: GriffinSession) =
+        GriffinSessionScreen(session, emptyFlow(), remember { LazyListState() }, "", onBack = {}, onOpen = { _, _ -> }, onOpenUrl = {}, onLeave = {}, live = false)
+
     private fun png(image: Image): ByteArray = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
 
-    private class FixedRepo(private val view: GriffinView) : GriffinRepository {
-        override suspend fun view(sid: Int, pages: Int, since: Int?) = view
+    private class FixedRepo(private val view: GriffinView? = null, private val list: GriffinList? = null) : GriffinRepository {
+        override suspend fun view(sid: Int, pages: Int, since: Int?) = view!!
         override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
+        override suspend fun list(params: Map<String, String>, q: String) = list!!
     }
 
     private companion object {

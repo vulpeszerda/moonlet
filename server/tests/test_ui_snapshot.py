@@ -351,6 +351,10 @@ def _post(client, headers, route, params, ui=UI):
     return client.post("/api/ui/screen", json={"route": route, "params": params}, headers=headers | ui)
 
 
+# 알파가 네이티브 목록으로 그리는 route(앱 griffinListParams) — 데이터는 GET /api/cc/list, 앱 GriffinSnapshotTest가 griffin/list/에서 그린다
+NATIVE_LISTS = ("admin.cc", "admin.cc/repo", "admin.cc/archive")
+
+
 def render_snapshots(env, ui=UI, natives: dict | None = None):
     """시험 데이터를 채우고 SNAPSHOTS의 화면을 차례로 그린다 → (이름, 응답) 목록. test_ui_design_tokens.py도 쓴다.
     natives가 있으면 그리핀 대화 장면마다 같은 순간의 네이티브 화면 데이터(GET /api/cc/sessions/{s}, LEADER-704)도 담는다 —
@@ -410,6 +414,9 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         out.append((name, _post(client, user | DEVICE.get(name, {}), route, params, ui)))
         if natives is not None and route == "admin.cc/session":
             natives[name] = client.get(f"/api/cc/sessions/{params['s']}", headers=owner).json()
+        if natives is not None and route in NATIVE_LISTS and (route != "admin.cc/repo" or params):
+            where = {k: params[k] for k in ("r", "b") if k in params} | ({"archive": 1} if route == "admin.cc/archive" else {})
+            natives[f"list/{name}"] = client.get("/api/cc/list", params=where, headers=owner).json()
     client.app.state.cc.off = False
     # admin-cc-queued에서 둘째 대기 글 [취소](LEADER-700): 남은 둘은 그대로, 거둔 글은 쓰던 글 뒤에 줄을 바꿔 입력창으로
     r = client.post("/api/ui/action", headers=owner | ui, json={"route": "admin.cc/session", "params": {"s": "5"},
@@ -581,10 +588,11 @@ def test_snapshot_screens_render(env):
                 (Path(out) / "json" / f"{name}-open.json").write_text(json.dumps(dock_opened(r.json()), ensure_ascii=False, indent=1))
             if name in MODEL_SHEETS:  # 입력창 모델 칩을 누른 바텀시트(LEADER-708 — 기본 줄·노력 줄)를 화면 한 장으로
                 (Path(out) / "json" / f"{name}-modelsheet.json").write_text(json.dumps(model_sheet_screen(r.json()), ensure_ascii=False, indent=1))
-    assert natives and all("items" in v or v.get("off") for v in natives.values())
+    assert natives and all("items" in v or v.get("off") for k, v in natives.items() if not k.startswith("list/"))
+    assert "list/admin-cc-archive" in natives and natives["list/admin-cc-archive"]["sessions"]
     if out:
-        # 네이티브 그리핀 대화 데이터(앱 GriffinSnapshotTest가 <이름>.native.phone.png로 그린다, LEADER-704)
-        (Path(out) / "griffin").mkdir(exist_ok=True)
+        # 네이티브 그리핀 대화·목록 데이터(앱 GriffinSnapshotTest가 <이름>.native.phone.png로 그린다, LEADER-704·DV-804)
+        (Path(out) / "griffin" / "list").mkdir(parents=True, exist_ok=True)
         for name, data in natives.items():
             (Path(out) / "griffin" / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1))
         # 렌더러 3 견본: 새 노드·속성을 한 화면에(fab은 그림, toast action은 JSON으로만 — 시험이 따로 본다)

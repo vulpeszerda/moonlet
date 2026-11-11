@@ -539,23 +539,26 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
 
 # ── 목록(LEADER-724 4) ──
 # 넓은 화면 두 칸(왼쪽 세션 목록 · 오른쪽 대화)을 위해 알파의 레포·세션 목록도 데이터로 준다. 엔진 값·줄 글·상태는 SDUI 목록
-# (ui/screens/cc.py의 repos_home·repo_sessions)과 같은 함수다. 보관함·새 세션·예약·레포 관리는 SDUI 화면을 그대로 연다(do route).
+# (ui/screens/cc.py의 repos_home·repo_sessions·archive)와 같은 함수다. 그 밖의 화면은 do route로 열고, 앱이 고른다(DV-804).
 
 LIST_ROUTE = "admin.cc"
+ARCHIVE_ROUTE = "admin.cc/archive"
 
 
-def list_context(user, session, app, params: dict[str, str]) -> UiContext:
-    return UiContext(user=user, session=session, route="admin.cc/repo" if params else LIST_ROUTE, params=params,
-                     client_version=QUEUE_RENDERER, app=app)
+def list_context(user, session, app, params: dict[str, str], archive: bool = False) -> UiContext:
+    route = ARCHIVE_ROUTE if archive else "admin.cc/repo" if params else LIST_ROUTE
+    return UiContext(user=user, session=session, route=route, params=params, client_version=QUEUE_RENDERER, app=app)
 
 
 def list_menu(s: dict) -> list[dict]:
-    """목록 줄 [⋮](SDUI session_menu_items(sid_arg=True)와 같은 줄). op는 그 줄 세션의 동작이다."""
+    """목록 줄 [⋮](SDUI session_menu_items(sid_arg=True)와 같은 줄). op는 그 줄 세션의 동작이다.
+    보관함의 [다시 시작]은 SDUI 보관함처럼 꺼낸 뒤 그 대화를 연다(from=archive → run_op가 open을 싣는다)."""
+    if s["status"] == "closed":
+        return [{**item, "do": op("reopen", **{"from": "archive"})} if item["icon"] == "unarchive" else item for item in menu_items(s)]
     archive = (go("admin.cc/close", s=s["id"], **{"from": "list"}) if s.get("worktree_path") else
                op("archive", "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."))
-    return [item for item in menu_items(s) if item["icon"] != "archive"] + (
-        [] if s["status"] == "closed" else [{"icon": "archive", "title": "보관하기", "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
-                                              "do": archive}])
+    return [item for item in menu_items(s) if item["icon"] != "archive"] + [
+        {"icon": "archive", "title": "보관하기", "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요", "do": archive}]
 
 
 def session_item(s: dict) -> dict:
@@ -658,6 +661,32 @@ def sessions(ctx: UiContext, rid: int | None, b: str | None, q: str = "") -> dic
     }
 
 
+def archived(ctx: UiContext, rid: int | None, b: str | None, q: str = "") -> dict:
+    """보관함(SDUI archive): 위 안내 글 + 보관한 세션(r·b로 거름, 없으면 모두). 찾기(q)는 세션 목록과 같다. 입구·[+]는 없다."""
+    ui._owner_only(ctx)
+    topics = [ui.TOPIC]
+    engine = ui._engine(ctx)
+    try:
+        closed = [s for s in engine.sessions("closed", ui.ARCHIVE_LIMIT, repo_id=rid if not b else None, backend=b)
+                  if ui.in_list(s, rid, b)]
+        q = q.strip()[:200]
+        hits = (engine.search(q, [s["id"] for s in closed]) or {}) if q and closed else {}
+    except EngineOff:
+        return {"v": VIEW_VERSION, "off": True, "topics": topics, "refresh": ui.RECONNECT_REFRESH}
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    return {
+        "v": VIEW_VERSION,
+        "title": "보관함",
+        "intro": "보관한 세션의 대화는 그대로 남아 있어요. 열어서 보거나 [다시 시작]으로 이어 가요.",
+        "sessions": [session_item(s) for s in closed],
+        "empty": None if closed else {"title": "보관한 세션이 없어요", "icon": "archive"},
+        "actions": [],
+        **({"q": q, "hits": {str(k): v for k, v in hits.items()}} if q else {}),
+        "topics": topics,
+    }
+
+
 # ── 동작 ──
 
 # 네이티브 화면이 부르는 동작 → SDUI 대화 화면의 같은 액션(같은 검사·같은 갱신 주제). 글·첨부·코멘트는 form으로 넘긴다.
@@ -707,4 +736,7 @@ def run_op(ctx: UiContext, name: str) -> dict:
     if name not in OPS:
         raise UiError("없는 동작입니다")
     ctx.form = _form(name, ctx.args)
-    return effects_data(ACTIONS[(ROUTE, name)](ctx))
+    out = effects_data(ACTIONS[(ROUTE, name)](ctx))
+    if name == "reopen" and ctx.args.get("from") == "archive":  # 보관함 [다시 시작] — SDUI 보관함처럼 알림 뒤 그 대화로
+        out.update(toast="다시 열었어요", open=go(ROUTE, s=ui._sid(ctx)))
+    return out
