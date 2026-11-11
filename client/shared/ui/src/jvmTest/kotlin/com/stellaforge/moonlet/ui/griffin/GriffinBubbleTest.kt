@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -14,19 +13,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.hapticfeedback.HapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.NativeClipboard
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.griffin.ChatFile
@@ -38,7 +42,9 @@ import com.stellaforge.moonlet.core.griffin.OpResult
 import com.stellaforge.moonlet.core.griffin.TextRun
 import com.stellaforge.moonlet.core.griffin.ToolLine
 import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.sdui.SelectableText
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import java.awt.datatransfer.DataFlavor
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -49,13 +55,15 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skiko.hostOs
 
 /**
- * 그리핀 알파 말풍선 다루기(LEADER-724 2): 길게 눌러(마우스는 오른쪽 클릭) 메뉴 · 도구 묶음 접고 펴기 애니메이션과 기억 ·
- * 코드 블록 가로 스크롤과 [복사] · 사진 크게 보기. 사람이 누르는 자리(말풍선·메뉴 줄·코드 복사 아이콘·사진)를 실제로 누른다.
+ * 그리핀 알파 말풍선 다루기: 내 말·답을 길게 눌러(마우스는 끌어) 글자 단위로 고르기, 메뉴 없음(LEADER-742) · 답 아래 [답 복사][다시 받기][인용],
+ * 마지막 내 말 아래 [복사][다시 보내기] · 도구 묶음 접고 펴기 애니메이션과 기억(LEADER-724 2) · 코드 블록 가로 스크롤과 [복사] · 사진 크게 보기.
+ * 사람이 누르는 자리(말풍선 글자·아이콘·코드 복사 아이콘·사진)를 실제로 누른다.
  * 그림은 build/griffin-bubble/에 남긴다(PR·결과 첨부용).
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class GriffinBubbleTest {
     private val out = File("build/griffin-bubble").apply { mkdirs() }
 
@@ -77,38 +85,91 @@ class GriffinBubbleTest {
         assertEquals("첫 줄은 Moonlet이에요.\n• 서버", answer.doc.plainText())
     }
 
+    // LEADER-742: 말풍선 메뉴를 없애고 내 말·답도 글자 단위로 고른다. 고른 부분만 클립보드에 들어가는지 Cmd/Ctrl+C로 본다
+
     @Test
-    fun longPressMyMessageOpensMenuAndQuotes() = Harness(touch = true, listOf(mine)).use { h ->
+    fun longPressMyMessageSelectsWordWithoutMenu() = Harness(touch = true, listOf(mine)).use { h ->
         val b = h.bounds.getValue(mine.key)
         val at = Offset(b.right - 40f, b.top + 20f)
-        h.tap(at)
-        assertEquals(0, h.haptics.size, "짧게 누르면 메뉴가 뜨지 않는다")
         h.longPress(at)
-        assertEquals(listOf(HapticFeedbackType.LongPress), h.haptics, "길게 누르면 떨림과 함께 메뉴")
-        h.save("1-touch-menu")
-        h.tapMenu(at, b, 1) // [인용해서 답하기]
-        assertEquals("> README 첫 줄 읽어 줘\n\n", h.session.text.text)
-        assertEquals(1, h.session.focusAsks, "입력창을 고른다")
+        h.save("1-touch-select")
+        h.copyKey()
+        val got = h.clip()
+        assertTrue(!got.isNullOrBlank() && got != mine.text && got in mine.text!!, "길게 누르면 그 자리 낱말만 골라진다: $got")
+        assertEquals("", h.session.text.text, "메뉴(인용)가 없다")
+        assertEquals(emptyList(), h.repo.ops)
     }
 
     @Test
-    fun menuSendsMyMessageAgain() = Harness(touch = true, listOf(mine)).use { h ->
+    fun mouseDragSelectsPartOfAnswer() = Harness(touch = false, listOf(answer)).use { h ->
+        val b = h.bounds.getValue(answer.key)
+        h.drag(Offset(b.left + 2f, b.top + 20f), Offset(b.left + 60 * DENSITY, b.top + 20f))
+        h.save("2-desktop-drag")
+        h.copyKey()
+        val got = h.clip()
+        assertTrue(!got.isNullOrBlank() && "첫 줄은 Moonlet이에요.".startsWith(got) && got.length < 12, "끈 만큼만 골라진다: $got")
+    }
+
+    @Test
+    fun rightClickAnswerShowsNoAppMenu() = Harness(touch = false, listOf(answer)).use { h ->
+        val b = h.bounds.getValue(answer.key)
+        h.rightClick(Offset(b.left + 30f, b.top + 20f))
+        h.save("2b-desktop-rightclick")
+        assertTrue(h.copied.isEmpty() && h.session.text.text.isEmpty(), "앱 메뉴(복사·인용)는 없다 — 기본 선택 메뉴만")
+    }
+
+    @Test
+    fun longPressInsideCodeBlockSelects() = Harness(touch = true, listOf(code)).use { h ->
+        val b = h.bounds.getValue(code.key)
+        h.longPress(Offset(b.left + 40 * DENSITY, b.center.y))
+        h.copyKey()
+        val got = h.clip()
+        assertTrue(!got.isNullOrBlank() && got in longCode, "가로로 미는 코드 블록 안 글도 골라진다: $got")
+        assertTrue(h.copied.isEmpty(), "[코드 복사] 아이콘은 누르지 않았다")
+    }
+
+    @Test
+    fun answerIconRowQuotes() {
+        val row = ChatItem("copy:2", "copy", text = "첫 줄은 Moonlet이에요.", regen = true)
+        Harness(touch = true, listOf(row)).use { h ->
+            val b = h.bounds.getValue(row.key)
+            val icon = 28 * DENSITY // 20dp 아이콘 + 양옆 4dp
+            h.save("10-answer-icons")
+            h.tap(Offset(b.left + icon / 2f, b.center.y)) // [답 복사]
+            assertEquals(listOf("첫 줄은 Moonlet이에요."), h.copied)
+            h.tap(Offset(b.left + icon * 2.5f, b.center.y)) // [인용] — [다시 받기] 뒤
+            assertEquals("> 첫 줄은 Moonlet이에요.\n\n", h.session.text.text)
+            assertEquals(1, h.session.focusAsks, "입력창을 고른다")
+        }
+        // 코드만 있는 답(글 없음)은 [인용]도 없다 — [다시 받기]만
+        val bare = ChatItem("copy:3", "copy", regen = true)
+        Harness(touch = true, listOf(bare)).use { h ->
+            val b = h.bounds.getValue(bare.key)
+            h.tap(Offset(b.left + 28 * DENSITY * 1.5f, b.center.y))
+            assertEquals("", h.session.text.text)
+        }
+    }
+
+    @Test
+    fun lastMyMessageHasCopyAndSendAgain() = Harness(touch = true, listOf(mine), last = mine.key).use { h ->
         val b = h.bounds.getValue(mine.key)
-        val at = Offset(b.right - 40f, b.top + 20f)
-        h.longPress(at)
-        h.tapMenu(at, b, 2) // [다시 보내기]
+        h.save("11-last-mine-icons")
+        val icon = 28 * DENSITY
+        val y = b.bottom - icon / 2f
+        h.tap(Offset(b.right - icon * 1.5f, y)) // [복사]
+        assertEquals(listOf("README 첫 줄 읽어 줘"), h.copied)
+        h.tap(Offset(b.right - icon / 2f, y)) // [다시 보내기]
         assertEquals(listOf("send:README 첫 줄 읽어 줘"), h.repo.ops)
     }
 
     @Test
-    fun rightClickAnswerOpensMenuAndCopies() = Harness(touch = false, listOf(answer)).use { h ->
-        val b = h.bounds.getValue(answer.key)
-        val at = Offset(b.left + 30f, b.top + 20f)
-        h.rightClick(at)
-        h.save("2-desktop-rightclick")
-        assertEquals(2, h.menuRows(at, b), "답 메뉴는 [복사 · 인용해서 답하기] — 다시 보내기는 내 말에만")
-        h.tapMenu(at, b, 0) // [복사]
-        assertEquals(listOf("첫 줄은 Moonlet이에요.\n• 서버"), h.copied)
+    fun onlyLastMyMessageGetsIconRow() {
+        val older = ChatItem("ev:0", "user", text = "먼저 한 말")
+        assertEquals(mine.key, lastUserKey(listOf(older, mine, answer, photo)), "사진만 보낸 말은 빼고 글이 있는 마지막 내 말")
+        assertEquals(null, lastUserKey(listOf(answer)))
+        val plain = Harness(touch = true, listOf(mine)).use { it.bounds.getValue(mine.key).height }
+        val withRow = Harness(touch = true, listOf(mine), last = mine.key).use { it.bounds.getValue(mine.key).height }
+        assertTrue(withRow > plain, "마지막 내 말만 아이콘 줄만큼 높다: $plain → $withRow")
     }
 
     @Test
@@ -208,29 +269,25 @@ class GriffinBubbleTest {
         }
     }
 
-    private inner class Harness(private val touch: Boolean, items: List<ChatItem>) : AutoCloseable {
+    /** 화면과 같게 줄마다 [SelectableText]로 감싼다(줄 하나 = 고르기 범위 하나). [last]는 마지막 내 말 key. */
+    private inner class Harness(private val touch: Boolean, items: List<ChatItem>, last: String? = null) : AutoCloseable {
         val repo = RecRepo()
         val session = GriffinSession(repo, 3, CoroutineScope(Dispatchers.Unconfined))
         val copied = mutableListOf<String>()
-        val haptics = mutableListOf<HapticFeedbackType>()
         val bounds = mutableMapOf<String, Rect>()
-        var menuColor = 0
         var scrim = 0
         var shown by mutableStateOf(true)
         var t = 0L
-        private val feel = object : HapticFeedback {
-            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { haptics += hapticFeedbackType }
-        }
+        private val clipboard = FakeClipboard()
         val scene = ImageComposeScene(WIDTH * DENSITY, HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
             MoonletTheme(ThemeMode.LIGHT, 1f) {
-                menuColor = MenuDefaults.containerColor.toArgb()
                 scrim = androidx.compose.material3.MaterialTheme.colorScheme.scrim.toArgb()
-                CompositionLocalProvider(LocalTouchMenu provides touch, LocalHapticFeedback provides feel) {
+                CompositionLocalProvider(LocalClipboard provides clipboard) {
                     Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (shown) items.forEach { item ->
                                 Box(Modifier.fillMaxWidth().onGloballyPositioned { bounds[item.key] = it.boundsInRoot() }) {
-                                    ChatRow(item, session, {}, { text, _ -> copied += text })
+                                    SelectableText { ChatRow(item, session, {}, { text, _ -> copied += text }, last = item.key == last) }
                                 }
                             }
                         }
@@ -238,6 +295,19 @@ class GriffinBubbleTest {
                 }
             }
         }
+
+        /** 데스크톱 복사 단축키(맥 Cmd+C, 그 밖 Ctrl+C). */
+        fun copyKey() {
+            val mac = hostOs.isMacOS
+            for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {
+                scene.sendKeyEvent(KeyEvent(Key.C, type, codePoint = 'c'.code, isMetaPressed = mac, isCtrlPressed = !mac))
+                frames(16)
+            }
+        }
+
+        /** 고르기로 클립보드에 들어간 글. */
+        fun clip(): String? = clipboard.entry?.let { it.nativeClipEntry as? java.awt.datatransfer.Transferable }
+            ?.getTransferData(DataFlavor.stringFlavor) as? String
 
         init { frames(100) }
 
@@ -269,6 +339,8 @@ class GriffinBubbleTest {
             frames(50)
             Thread.sleep(700) // 길게 누르기 시간은 실제 시계로 잰다
             frames(700)
+            scene.sendPointerEvent(PointerEventType.Move, at, timeMillis = ms(), type = kind) // 떼기 전 한 번 — 길게 누르기 판정이 끝나게
+            frames(16)
             release(at)
             frames(400)
         }
@@ -291,28 +363,6 @@ class GriffinBubbleTest {
             frames(400)
         }
 
-        /** 메뉴 판(MenuDefaults.containerColor) 칸: 말풍선 아래(또는 위)에서 그 색이 칠해진 세로 범위와 가로 가운데. */
-        private fun menuBox(b: Rect): Triple<Int, Int, Int> {
-            val bmp = Bitmap.makeFromImage(scene.render(t))
-            val ys = (0 until HEIGHT * DENSITY).filter { y -> (0 until WIDTH * DENSITY step 4).count { x -> bmp.getColor(x, y) == menuColor } > 40 }
-            check(ys.isNotEmpty()) { "메뉴가 보이지 않는다" }
-            val mid = (ys.first() + ys.last()) / 2
-            val xs = (0 until WIDTH * DENSITY).filter { x -> bmp.getColor(x, mid) == menuColor }
-            return Triple(ys.first(), ys.last(), (xs.first() + xs.last()) / 2)
-        }
-
-        /** 메뉴 줄 수(줄 48dp + 위아래 여백 8dp). */
-        fun menuRows(@Suppress("UNUSED_PARAMETER") at: Offset, b: Rect): Int {
-            val (top, bottom, _) = menuBox(b)
-            return ((bottom - top) / DENSITY - 16 + 24) / 48
-        }
-
-        /** 메뉴 [index]번째 줄을 누른다. */
-        fun tapMenu(@Suppress("UNUSED_PARAMETER") at: Offset, b: Rect, index: Int) {
-            val (top, _, x) = menuBox(b)
-            tap(Offset(x.toFloat(), top + (8 + 24 + 48 * index) * DENSITY.toFloat()))
-        }
-
         fun pixels(r: Rect): List<Int> {
             val bmp = Bitmap.makeFromImage(scene.render(t))
             return (r.top.toInt() until r.bottom.toInt() step 2).flatMap { y -> (r.left.toInt() until r.right.toInt() step 2).map { x -> bmp.getColor(x, y) } }
@@ -323,6 +373,13 @@ class GriffinBubbleTest {
         }
 
         override fun close() = scene.close()
+    }
+
+    private class FakeClipboard : Clipboard {
+        var entry: ClipEntry? = null
+        override suspend fun getClipEntry(): ClipEntry? = entry
+        override suspend fun setClipEntry(clipEntry: ClipEntry?) { entry = clipEntry }
+        override val nativeClipboard: NativeClipboard get() = error("시험에서는 쓰지 않는다")
     }
 
     private companion object {

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -287,13 +288,24 @@ internal fun TfTicketCard(head: String, title: AnnotatedString, state: StateDot?
     }
 }
 
-/** 말풍선 메뉴(길게 누르기·오른쪽 클릭)가 붙는 줄 종류: 내 말 · Claude 답(LEADER-724 2). 이 줄은 [BubbleMenu]가 글 고르기도 맡는다. */
-internal val BUBBLE_TYPES = setOf("user", "answer")
+/** 마지막 내 말(글이 있는 user 줄)의 key — 그 아래에만 [복사][다시 보내기] 줄을 둔다(LEADER-742). 대기 말풍선은 [items]에 없다. */
+internal fun lastUserKey(items: List<ChatItem>): String? = items.lastOrNull { it.type == "user" && !it.text.isNullOrBlank() }?.key
 
-/** 대화 줄 하나. 모르는 종류는 그리지 않는다(서버가 새 종류를 먼저 써도 깨지지 않게). [again]이면 내 말 메뉴에 [다시 보내기]. */
+/** 말풍선 아래 작은 아이콘 하나(답 복사·다시 받기·인용, 내 말 복사·다시 보내기). 못 누를 때는 흐리게. */
+@Composable
+private fun RowIcon(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val c = MoonletTheme.colors
+    Icon(icon, contentDescription = label, tint = if (enabled) c.textMuted else c.textFaint,
+        modifier = Modifier.clip(RoundedCornerShape(Radius.SM)).clickable(enabled = enabled, onClick = onClick).padding(Space.XS).size(IconSize.M))
+}
+
+/**
+ * 대화 줄 하나. 모르는 종류는 그리지 않는다(서버가 새 종류를 먼저 써도 깨지지 않게).
+ * [last]면(마지막 내 말) 말풍선 아래에 [복사][다시 보내기]. 글 고르기는 감싸는 쪽(SelectableText)이 맡는다.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, copy: (String, String) -> Unit, again: Boolean = true) {
+internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, copy: (String, String) -> Unit, last: Boolean = false) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
     when (item.type) {
@@ -303,29 +315,29 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
             Text(item.label, style = type.labelSmall, color = c.textFaint)
             HorizontalDivider(Modifier.weight(1f), color = c.line)
         }
-        "user" -> Row(Modifier.fillMaxWidth().padding(start = Space.XXL), horizontalArrangement = Arrangement.End) {
+        "user" -> Column(Modifier.fillMaxWidth().padding(start = Space.XXL), horizontalAlignment = Alignment.End) {
             var zoomed by remember { mutableStateOf<ChatFile?>(null) }
             val base = LocalGriffinBase.current
-            MaybeMenu(item.text.orEmpty(), session, copy, again) { UserBubble(item, open, base) { zoomed = it } }
+            UserBubble(item, open, base) { zoomed = it }
+            val t = item.text
+            if (last && !t.isNullOrBlank()) DisableSelection {
+                Row(Modifier.testTag("user-actions")) {
+                    RowIcon(MoonletIcons.Copy, "복사") { copy(t, "복사했어요") }
+                    RowIcon(MoonletIcons.Send, "다시 보내기", enabled = !session.sending) { session.sendAgain(t) }
+                }
+            }
             zoomed?.let { f -> ImageViewer(resolveUrl(base, f.url!!), f.name, onOriginal = { open(f.url!!) }, onDismiss = { zoomed = null }) }
         }
         "model" -> Text(item.name, style = type.labelMedium, color = c.textMuted)
-        "answer" -> {
-            val plain = remember(item.doc) { item.doc.plainText() }
-            MaybeMenu(plain, session, copy, again = false) { DocView(item.doc, open, copy) }
-        }
+        "answer" -> DocView(item.doc, open, copy)
         "copy" -> DisableSelection {
             Row {
-                item.text?.let { t ->
-                    Icon(MoonletIcons.Copy, contentDescription = "답 복사", tint = c.textMuted,
-                        modifier = Modifier.clip(RoundedCornerShape(Radius.SM)).clickable { copy(t, "답을 복사했어요") }.padding(Space.XS).size(IconSize.M))
-                }
+                item.text?.let { t -> RowIcon(MoonletIcons.Copy, "답 복사") { copy(t, "답을 복사했어요") } }
                 if (item.regen) {
                     val busy = session.busy[session.busyKey("regen")] == true
-                    Icon(MoonletIcons.Refresh, contentDescription = "다시 받기", tint = if (busy) c.textFaint else c.textMuted,
-                        modifier = Modifier.clip(RoundedCornerShape(Radius.SM)).clickable(enabled = !busy) { session.op("regen") }
-                            .padding(Space.XS).size(IconSize.M))
+                    RowIcon(MoonletIcons.Refresh, "다시 받기", enabled = !busy) { session.op("regen") }
                 }
+                item.text?.let { t -> RowIcon(MoonletIcons.Quote, "인용해서 답하기") { session.quote(t) } }
             }
         }
         "tools" -> {
@@ -408,7 +420,7 @@ internal fun PendingBubble(p: PendingSend, session: GriffinSession, open: OpenLi
     val c = MoonletTheme.colors
     Column(Modifier.fillMaxWidth().testTag("pending-bubble"), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
         val item = remember(p.key, p.text, p.files) { p.chatItem() }
-        ChatRow(item, session, open, copy, again = false) // 아직 서버에 없는 말 — 다시 보내기는 실패 줄의 [다시 보내기]로
+        ChatRow(item, session, open, copy) // 아직 서버에 없는 말 — 다시 보내기는 실패 줄의 [다시 보내기]로
         if (p.failed) DisableSelection {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.SM, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                 Icon(MoonletIcons.Warning, contentDescription = null, tint = c.danger, modifier = Modifier.size(IconSize.S))

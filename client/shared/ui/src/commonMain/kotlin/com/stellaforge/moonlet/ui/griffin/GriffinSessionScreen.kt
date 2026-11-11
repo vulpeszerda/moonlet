@@ -342,17 +342,18 @@ private fun Conversation(
                         }
                     }
                 }
+                val lastMine = lastUserKey(v.items)
                 v.items.forEach { it ->
-                    // 내 말·답은 말풍선 메뉴(BubbleMenu)가 글 고르기도 맡는다 — 손가락 기기에서 길게 누르기가 부딪히지 않게(LEADER-724 2)
+                    // 줄 하나 = 고르기 범위 하나 — 내 말·답도 끌어(폰은 길게 눌러) 고른다(LEADER-742, 말풍선 메뉴는 없앴다)
                     item(key = it.key, contentType = it.type) {
                         CompositionLocalProvider(LocalFindMark provides markOf(it.key)) {
-                            Page { if (it.type in BUBBLE_TYPES) ChatRow(it, session, open, copy) else SelectableText { ChatRow(it, session, open, copy) } }
+                            Page { SelectableText { ChatRow(it, session, open, copy, last = it.key == lastMine) } }
                         }
                     }
                 }
                 v.live?.let { live -> item(key = LIVE) { Page { SelectableText { LiveRows(live, session, open, copy) } } } }
                 v.asks.forEach { ask -> item(key = "ask:${ask.id}") { Page { AskCardView(ask, session) } } }
-                shown.forEach { p -> item(key = p.key, contentType = "user") { Page { PendingBubble(p, session, open, copy) } } }
+                shown.forEach { p -> item(key = p.key, contentType = "user") { Page { SelectableText { PendingBubble(p, session, open, copy) } } } }
                 if (shown.isEmpty()) v.empty?.let { g -> item(key = EMPTY) { GreetingView(g) } }
                 // 붙인 내 말이 답이 짧아도 맨 위에 머물게 목록 끝을 채우는 빈 칸
                 if (stick.pinned != null) item(key = FILLER_KEY) { Spacer(Modifier.height(with(density) { stick.filler.toDp() })) }
