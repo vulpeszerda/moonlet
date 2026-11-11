@@ -6,6 +6,7 @@ import com.stellaforge.moonlet.core.claude.ClaudeLoginResult
 import com.stellaforge.moonlet.core.claude.ClaudePendingLogin
 import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinNew
+import com.stellaforge.moonlet.core.griffin.GriffinPage
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpRequest
 import com.stellaforge.moonlet.core.griffin.OpResult
@@ -146,6 +147,12 @@ class MoonletApi(
     /** 알파 새 세션 화면(DV-804): r·b·m·p·tf·title. */
     internal suspend fun griffinNew(params: Map<String, String>): GriffinNew =
         call(HttpMethod.Get, "api/cc/new" + params.entries.joinToString("&", prefix = if (params.isEmpty()) "" else "?") {
+            "${it.key}=${it.value.encodeURLParameter()}"
+        })
+
+    /** 알파 작은 화면(DV-804): route + 그 화면 params. */
+    internal suspend fun griffinPage(query: Map<String, String>): GriffinPage =
+        call(HttpMethod.Get, "api/cc/page" + query.entries.joinToString("&", prefix = "?") {
             "${it.key}=${it.value.encodeURLParameter()}"
         })
 

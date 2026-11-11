@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinNew
+import com.stellaforge.moonlet.core.griffin.GriffinPage
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
@@ -30,6 +31,8 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 
@@ -85,6 +88,22 @@ class GriffinSnapshotTest {
             File(out, "$name.native.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT)))
             File(out, "$name.native.dark.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
         }
+        // 작은 화면(griffin/page/<이름>.json — 서버 GET /api/cc/page + 그 route, DV-804): SDUI 그림 <이름>.phone.png 옆에
+        for (file in File(dir, "griffin/page").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }) {
+            val text = file.readText()
+            val data = json.decodeFromString(GriffinPage.serializer(), text)
+            val route = json.parseToJsonElement(text).jsonObject["route"]!!.jsonPrimitive.content
+            val name = file.nameWithoutExtension
+            val state = {
+                GriffinPageState(FixedRepo(page = data), route, emptyMap(), CoroutineScope(Dispatchers.Unconfined), { _, _, _ -> emptyList() }, {})
+                    .also { runBlocking { it.load() } }
+            }
+            val screen: @Composable () -> Unit = {
+                Phone { GriffinPageScreen(remember { state() }, emptyFlow(), remember { LazyListState() }, onBack = {}, live = false) }
+            }
+            File(out, "$name.native.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT)))
+            File(out, "$name.native.dark.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
+        }
     }
 
     private fun draw(content: @Composable () -> Unit, widthDp: Int, heightDp: Int, mode: ThemeMode = ThemeMode.LIGHT): Image {
@@ -121,7 +140,9 @@ class GriffinSnapshotTest {
         private val view: GriffinView? = null,
         private val list: GriffinList? = null,
         private val new: GriffinNew? = null,
+        private val page: GriffinPage? = null,
     ) : GriffinRepository {
+        override suspend fun page(route: String, params: Map<String, String>) = page!!
         override suspend fun view(sid: Int, pages: Int, since: Int?) = view!!
         override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
         override suspend fun list(params: Map<String, String>, q: String) = list!!

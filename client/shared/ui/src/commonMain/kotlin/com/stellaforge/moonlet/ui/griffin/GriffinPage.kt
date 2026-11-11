@@ -1,0 +1,380 @@
+package com.stellaforge.moonlet.ui.griffin
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.griffin.ClosePage
+import com.stellaforge.moonlet.core.griffin.GriffinDo
+import com.stellaforge.moonlet.core.griffin.GriffinPage
+import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.RenamePage
+import com.stellaforge.moonlet.core.griffin.ReposPage
+import com.stellaforge.moonlet.core.griffin.SheetItem
+import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
+import com.stellaforge.moonlet.core.ui.ServerUiRepository
+import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.common.LocalSnackbar
+import com.stellaforge.moonlet.ui.common.ScreenContentPadding
+import com.stellaforge.moonlet.ui.common.ScreenScaffold
+import com.stellaforge.moonlet.ui.common.ScreenSide
+import com.stellaforge.moonlet.ui.components.ButtonVariant
+import com.stellaforge.moonlet.ui.components.EmptyState
+import com.stellaforge.moonlet.ui.components.ListGroup
+import com.stellaforge.moonlet.ui.components.ListRow
+import com.stellaforge.moonlet.ui.components.LocalListRowSide
+import com.stellaforge.moonlet.ui.components.MoonletButton
+import com.stellaforge.moonlet.ui.components.MoonletCard
+import com.stellaforge.moonlet.ui.components.SectionHeader
+import com.stellaforge.moonlet.ui.components.bleed
+import com.stellaforge.moonlet.ui.sdui.SkeletonBody
+import com.stellaforge.moonlet.ui.sdui.copyNotice
+import com.stellaforge.moonlet.ui.sdui.type
+import com.stellaforge.moonlet.ui.theme.IconSize
+import com.stellaforge.moonlet.ui.theme.Inset
+import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Space
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** 이 파일이 그리는 작은 화면 route(DV-804, 서버 cc_view.PAGES와 같다). 옛 앱·기존 그리핀은 같은 route를 SDUI로 받는다. */
+internal val GRIFFIN_PAGE_ROUTES = setOf("admin.cc/rename", "admin.cc/close", "admin.cc/repos", "admin.cc/menu")
+
+/** SDUI 폼 화면의 줄 폭 한도(서버 nodes.FORM_WIDTH — 제목 바꾸기). */
+private val FORM_WIDTH = 720.dp
+
+/**
+ * 작은 화면 하나의 상태(DV-804). 데이터는 GET /api/cc/page, 동작은 그 route의 SDUI 액션 그대로다 — [action]이 부르고,
+ * 돌아온 명령 중 reload는 여기서 데이터를 다시 받고 나머지(back·navigate·toast)는 [run](화면 스택)이 실행한다.
+ * 글 칸([fields] — 제목·폴더 경로·이름)은 SDUI form과 같은 이름으로 실어 보낸다.
+ */
+@Stable
+internal class GriffinPageState(
+    private val repo: GriffinRepository,
+    val route: String,
+    val params: Map<String, String>,
+    private val scope: CoroutineScope,
+    private val action: NewAction,
+    private val run: (List<JsonObject>) -> Unit,
+    private val onError: (ApiException) -> Unit = {},
+) {
+    var data by mutableStateOf<GriffinPage?>(null)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+
+    /** 글 칸. 처음 받을 때 서버가 채울 글(제목)을 한 번 넣는다 — 그 뒤 다시 받아도 쓰던 글 그대로(SDUI reload와 같다). */
+    val fields = mutableStateMapOf<String, String>()
+    private var filled = false
+
+    /** 누른 동작의 이름+인자 → 응답을 기다리는 중(같은 버튼을 또 눌러도 한 번만). */
+    val busy = mutableStateMapOf<String, Boolean>()
+
+    private val _toasts = Channel<String>(Channel.BUFFERED)
+    val toasts: Flow<String> = _toasts.receiveAsFlow()
+
+    suspend fun load(quiet: Boolean = true) {
+        if (!quiet) loading = true
+        try {
+            val got = repo.page(route, params)
+            data = got
+            error = null
+            if (!filled && !got.off) {
+                filled = true
+                got.rename?.let { if (fields["title"] == null) fields["title"] = it.value }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            onError(e)
+            if (data == null) error = e.message
+        } finally {
+            if (!quiet) loading = false
+        }
+    }
+
+    /** 화면이 보이는 동안: 처음 받고, 화면 주제의 알림이 오면 다시 받는다(레포를 빼면 목록에서 사라진다). */
+    suspend fun run(invalidations: Flow<Set<String>>) = coroutineScope {
+        load(quiet = data != null)
+        invalidations.collect { topics ->
+            if (ServerUiRepository.ALL_TOPICS in topics || data?.topics.orEmpty().any { it in topics }) load()
+        }
+    }
+
+    fun key(name: String, args: JsonObject = JsonObject(emptyMap())) = "$name:$args"
+
+    /** 동작 하나. 실패하면 서버가 준 이유를 알림으로(SDUI와 같다 — 경로를 안 적으면 "폴더 경로를 적어 주세요"). */
+    fun call(name: String, args: JsonObject = JsonObject(emptyMap())) {
+        val key = key(name, args)
+        if (busy[key] == true) return
+        busy[key] = true
+        scope.launch {
+            try {
+                val effects = action(name, args, fields.mapValues { JsonPrimitive(it.value) })
+                if (effects.any { it.type == "reload" }) load()
+                effects.filter { it.type != "reload" }.takeIf { it.isNotEmpty() }?.let(run)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                _toasts.send(e.message)
+            } finally {
+                busy.remove(key)
+            }
+        }
+    }
+
+    fun toast(message: String) {
+        _toasts.trySend(message)
+    }
+
+    /** 누르면 할 일: 동작(op)은 [confirm]이 있으면 화면이 먼저 묻는다. 화면 열기는 스택에 쌓는다. 복사는 화면이 한다. */
+    fun perform(d: GriffinDo, confirmed: Boolean = false, onConfirm: (GriffinDo) -> Unit = {}) {
+        when {
+            d.op != null -> if (d.confirm != null && !confirmed) onConfirm(d) else call(d.op!!, d.args)
+            d.route != null -> run(listOf(JsonObject(mapOf(
+                "type" to JsonPrimitive("navigate"),
+                "route" to JsonPrimitive(d.route!!),
+                "params" to JsonObject(d.params.mapValues { JsonPrimitive(it.value) }),
+            ))))
+        }
+    }
+}
+
+/**
+ * 네이티브 작은 화면(DV-804) — SDUI 화면과 같은 자리·같은 글·같은 동작:
+ * 제목 바꾸기(제목 칸 · [저장] · 안내) · 세션 보관(안내 · worktree 카드 · [남기기] · [지우기] · 안내) ·
+ * 레포 관리(안내 · 레포 목록[빼기] · 레포 추가 카드) · 세션 메뉴(전폭 목록).
+ */
+@Composable
+internal fun GriffinPageScreen(
+    state: GriffinPageState,
+    invalidations: Flow<Set<String>>,
+    listState: LazyListState,
+    onBack: (() -> Unit)?,
+    onClose: (() -> Unit)? = null,
+    onFold: (() -> Unit)? = null,
+    live: Boolean = true,
+) {
+    if (live) LaunchedEffect(state) { state.run(invalidations) }
+    val d = state.data
+    val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    var confirm by remember { mutableStateOf<GriffinDo?>(null) }
+    val perform: (GriffinDo) -> Unit = { a ->
+        if (a.copy != null) {
+            clipboard.setText(AnnotatedString(a.copy!!))
+            copyNotice(a.message)?.let(state::toast)
+        } else state.perform(a) { confirm = it }
+    }
+    LaunchedEffect(state) { state.toasts.collect { launch { snackbar.showSnackbar(it, withDismissAction = true) } } }
+    ScreenScaffold(
+        title = d?.title ?: "",
+        loading = state.loading,
+        error = state.error,
+        onBack = onBack,
+        leading = onFold?.let { fold -> { IconButton(onClick = fold) { Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기") } } },
+        actions = onClose?.let { close -> { IconButton(onClick = close) { Icon(MoonletIcons.Close, contentDescription = "닫기") } } },
+        badge = "알파",
+    ) {
+        when {
+            d == null -> if (state.error == null) Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(DEFAULT_SKELETON) }
+            d.off -> Column(Modifier.padding(ScreenContentPadding)) {
+                EmptyState("세션 엔진이 꺼져 있어요", icon = MoonletIcons.Terminal, error = true)
+            }
+            else -> PageBody(d, state, listState, perform)
+        }
+    }
+    confirm?.let { a ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            text = { Text(a.confirm.orEmpty()) },
+            confirmButton = { TextButton(onClick = { confirm = null; state.perform(a, confirmed = true) }) { Text("확인") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("취소") } },
+        )
+    }
+}
+
+/** 본문 줄 하나(SDUI 화면 본문 한 덩이): 좌우 화면 여백, [maxWidth]면 그 폭까지 칸 가운데. [edge]면 여백 없이(전폭 목록). */
+@Composable
+private fun Block(edge: Boolean = false, maxWidth: Dp? = null, content: @Composable () -> Unit) {
+    val row = Modifier.fillMaxWidth().padding(horizontal = if (edge) 0.dp else Inset.PAGE)
+    if (maxWidth == null) Box(row) { content() }
+    else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { Box(Modifier.widthIn(max = maxWidth).then(row)) { content() } }
+}
+
+@Composable
+private fun PageBody(d: GriffinPage, state: GriffinPageState, listState: LazyListState, perform: (GriffinDo) -> Unit) {
+    val barInset = LocalBottomBarInset.current
+    LazyColumn(
+        Modifier.fillMaxSize().bleed(ScreenSide).testTag("griffin-page"),
+        state = listState,
+        verticalArrangement = Arrangement.spacedBy(Space.MD), // SDUI 화면 줄 간격(rowGap)과 같다
+        contentPadding = PaddingValues(top = ScreenContentPadding.calculateTopPadding(), bottom = barInset + 72.dp),
+    ) {
+        d.rename?.let { r -> item(key = "rename") { RenameBody(r, state) } }
+        d.close?.let { c -> item(key = "close") { CloseBody(c, state, perform) } }
+        d.repos?.let { r -> item(key = "repos") { ReposBody(r, state, perform) } }
+        d.menu?.let { items -> item(key = "menu") { Block(edge = true) { MenuBody(items, perform) } } }
+    }
+}
+
+@Composable
+private fun Muted(text: String, warn: Boolean = false, small: Boolean = true) = Text(
+    text,
+    style = if (small) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+    color = if (warn) MoonletTheme.colors.warning else MoonletTheme.colors.textMuted,
+)
+
+@Composable
+private fun RenameBody(r: RenamePage, state: GriffinPageState) {
+    val save = { state.call("rename") }
+    Block(maxWidth = FORM_WIDTH) {
+        Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+            OutlinedTextField(
+                value = state.fields["title"].orEmpty(),
+                onValueChange = { state.fields["title"] = it },
+                modifier = Modifier.fillMaxWidth().testTag("page-title"),
+                label = { Text("제목") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { save() }),
+            )
+            MoonletButton("저장", save, icon = MoonletIcons.Check, loading = state.busy[state.key("rename")] == true)
+            r.note?.let { Muted(it) }
+        }
+    }
+}
+
+@Composable
+private fun CloseBody(c: ClosePage, state: GriffinPageState, perform: (GriffinDo) -> Unit) {
+    Block {
+        Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+            Text(c.intro, style = MaterialTheme.typography.bodyMedium)
+            c.worktree?.let { w ->
+                MoonletCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+                        CompositionLocalProvider(LocalListRowSide provides 0.dp) {
+                            ListRow(w.path, supporting = w.branch, overline = "worktree",
+                                leading = { MoonletIcons.named("account_tree")?.let { Icon(it, contentDescription = null, tint = MoonletTheme.colors.textMuted) } })
+                        }
+                        Text(w.changes, style = MaterialTheme.typography.labelMedium,
+                            color = if (w.warn) MoonletTheme.colors.warning else MoonletTheme.colors.textMuted)
+                        w.files.forEach { line ->
+                            Text(line, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
+                                color = MoonletTheme.colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        w.ahead?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MoonletTheme.colors.textMuted) }
+                    }
+                }
+            }
+            c.keep?.let { keep ->
+                MoonletButton("보관(worktree 남기기)", { perform(keep) }, icon = MoonletIcons.named("archive"),
+                    loading = state.busy[state.key(keep.op.orEmpty(), keep.args)] == true)
+            }
+            if (c.worktree != null) {
+                val remove = c.remove
+                MoonletButton("보관(worktree 지우기)", { remove?.let(perform) }, variant = ButtonVariant.OUTLINED,
+                    icon = MoonletIcons.named("delete"), enabled = remove != null,
+                    loading = remove != null && state.busy[state.key(remove.op.orEmpty(), remove.args)] == true)
+            }
+            c.note?.let { Muted(it, warn = c.warn) }
+        }
+    }
+}
+
+@Composable
+private fun ReposBody(r: ReposPage, state: GriffinPageState, perform: (GriffinDo) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+        Block { Muted(r.intro) }
+        if (r.items.isNotEmpty()) Block(edge = true) {
+            ListGroup(r.items.map { item ->
+                @Composable {
+                    ListRow(item.name, supporting = item.detail, trailing = item.delete?.let { del ->
+                        { IconButton(onClick = { perform(del) }) { Icon(MoonletIcons.named("delete") ?: MoonletIcons.Close, contentDescription = "빼기") } }
+                    })
+                }
+            })
+        }
+        r.empty?.let { Block { EmptyState(it, icon = MoonletIcons.named("description")) } }
+        Block { SectionHeader("레포 추가") }
+        Block {
+            MoonletCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
+                    OutlinedTextField(state.fields["path"].orEmpty(), { state.fields["path"] = it }, Modifier.fillMaxWidth(),
+                        label = { Text("폴더 경로") }, placeholder = { Text("/Users/stella/workspace/moonlet") }, singleLine = true)
+                    OutlinedTextField(state.fields["name"].orEmpty(), { state.fields["name"] = it }, Modifier.fillMaxWidth(),
+                        label = { Text("이름(비우면 폴더 이름)") }, singleLine = true)
+                    MoonletButton("추가", { state.call("add") }, icon = MoonletIcons.named("add"), loading = state.busy[state.key("add")] == true)
+                }
+            }
+        }
+    }
+}
+
+/** 세션 메뉴(SDUI list_group + icon_item): 원형 면 아이콘 · 제목 · 부제. */
+@Composable
+private fun MenuBody(items: List<SheetItem>, perform: (GriffinDo) -> Unit) {
+    ListGroup(items.map { item ->
+        @Composable {
+            ListRow(item.title, supporting = item.note, onClick = item.action?.let { a -> { perform(a) } },
+                leading = MoonletIcons.named(item.icon)?.let { icon ->
+                    {
+                        Box(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape).padding(Space.SM)) {
+                            Icon(icon, contentDescription = null, tint = MoonletTheme.colors.text, modifier = Modifier.size(IconSize.L))
+                        }
+                    }
+                })
+        }
+    })
+}
