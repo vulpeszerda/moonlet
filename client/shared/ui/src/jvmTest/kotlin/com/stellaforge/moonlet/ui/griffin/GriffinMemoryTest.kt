@@ -234,7 +234,7 @@ class GriffinMemoryTest {
             frames(30)
         }
 
-        fun shownKeys() = list.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
+        fun shownKeys() = list.layoutInfo.visibleItemsInfo.filter { it.index >= list.firstVisibleItemIndex }.mapNotNull { it.key as? String }
         fun firstRow() = shownKeys().first { !it.startsWith("#") }
         fun lastShown() = shownKeys().last { !it.startsWith("#") }
 

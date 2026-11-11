@@ -395,7 +395,8 @@ private fun Conversation(
  * 맨 아래면(따라가는 중) null — 다음에 열면 맨 아래부터다. 앱이 붙인 줄(# 머리·질문 카드)은 다음에 없을 수 있어 건너뛴다.
  */
 private fun scrollSpot(state: LazyListState): Pair<String?, Int> {
-    val shown = state.layoutInfo.visibleItemsInfo
+    // visibleItemsInfo에는 화면 위로 벗어난 줄(고르기 칸이 붙잡아 둔 것)도 끼므로 첫 보이는 줄부터 본다(LEADER-742)
+    val shown = state.layoutInfo.visibleItemsInfo.filter { it.index >= state.firstVisibleItemIndex }
     val first = shown.firstOrNull() ?: return null to 0
     if (!state.canScrollForward) return null to 0
     val row = shown.firstOrNull { (it.key as? String)?.let { k -> !k.startsWith("#") && !k.startsWith("ask:") } == true } ?: return null to 0

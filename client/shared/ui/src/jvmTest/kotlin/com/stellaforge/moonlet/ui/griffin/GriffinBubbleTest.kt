@@ -337,7 +337,7 @@ class GriffinBubbleTest {
         fun longPress(at: Offset) {
             press(at)
             frames(50)
-            Thread.sleep(700) // 길게 누르기 시간은 실제 시계로 잰다
+            Thread.sleep(1200) // 길게 누르기 시간은 실제 시계로 잰다 — 다른 빌드와 겹쳐 바쁠 때도 넘게 넉넉히
             frames(700)
             scene.sendPointerEvent(PointerEventType.Move, at, timeMillis = ms(), type = kind) // 떼기 전 한 번 — 길게 누르기 판정이 끝나게
             frames(16)
