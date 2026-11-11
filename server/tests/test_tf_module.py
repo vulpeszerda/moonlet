@@ -179,7 +179,7 @@ def test_engine_module_command_gives_home_config_and_prompt(env, tmp_path):
     assert any("다른 자리 플레이북" in d.text for d in info.docs)
     sp = info.system_prompt()
     assert sp.startswith("엔진이 만든 프롬프트") and "일하는 법 (taskforce 모듈)" in sp and OAUTH not in sp
-    assert "module" in [c["args"][2] for c in calls(bin_dir) if c["args"][0] == "human"]
+    assert ["module", "show"] in [c["args"][:2] for c in calls(bin_dir)]
 
 
 def wait_idle(client, addr="/DV"):
@@ -228,8 +228,8 @@ def test_chat_runs_read_only_claude_in_module_home(env, tmp_path):
     assert OAUTH not in sp
     # 맥락: 이 모듈의 지금 티켓 + 질문에 나온 티켓(읽기 명령 show)
     assert "DV-45" in call["stdin"] and "## 티켓 UP-10" in call["stdin"] and call["stdin"].rstrip().endswith("UP-10은 왜 이렇게 했어?")
-    tf_cmds = {c["args"][0] if c["args"][0] != "human" else c["args"][2] for c in calls(bin_dir)}
-    assert tf_cmds <= {"rules", "module", "board", "tickets", "show"}  # 상태를 바꾸는 tf 명령을 부르지 않는다
+    tf_cmds = {" ".join(c["args"][:2]) if c["args"][0] in ("ticket", "module") else c["args"][0] for c in calls(bin_dir)}
+    assert tf_cmds <= {"rules", "module show", "ticket board", "ticket list", "ticket show"}  # 상태를 바꾸는 tf 명령을 부르지 않는다
     assert before == {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
 
     data = chat_screen(client, owner)

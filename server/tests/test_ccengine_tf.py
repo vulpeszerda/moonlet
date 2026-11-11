@@ -28,7 +28,7 @@ args = sys.argv[1:]
 with open(os.path.join(here, "calls.jsonl"), "a") as f:
     f.write(json.dumps({{"args": args, "cwd": os.getcwd()}}, ensure_ascii=False) + "\n")
 pos = [a for a in args if not a.startswith("--")]
-cmd = pos[2]
+cmd = pos[1]
 if cmd == "send":
     for a in args:
         if a.startswith("--attach="):
@@ -120,7 +120,7 @@ def test_send_needs_card_then_links(eng, repo, tmp_path):
     err, out = _tf(eng, sid, "send", args, answer="보내기")
     assert not err and out == {**out, "ok": True, "sent": True, "ticket": "LEADER-77"} and "승인" in out["message"]
     (call,) = [c for c in tf_calls(tmp_path) if "send" in c]
-    assert call[:2] == ["human", f"--via=그리핀 세션 {sid}"] and call[2].endswith("moonlet-tf")  # 루트 노드, --user 없음
+    assert call[:3] == ["ticket", "send", f"--via=그리핀 세션 {sid}"] and call[call.index("--") + 1].endswith("moonlet-tf")  # 루트 노드, --user 없음
     assert "--priority=P2" in call and call[-1] == "그리핀 화면을 고쳐 달라\n\n" + args["body"]
     attach = [a.split("=", 1)[1] for a in call if a.startswith("--attach=")]
     assert len(attach) == 1 and attach[0].startswith("/") and attach[0].endswith("화면.png")  # file_id → 절대 경로
@@ -149,7 +149,7 @@ def test_session_repo_picks_its_tf_instance(eng, repo, tmp_path):
     err, out = _tf(eng, sid, "send", {"title": "제목", "body": "본문", "refs": ["LEADER-1119"]})
     assert not err and out["instance"] == "tftf" and out["message"].startswith("tftf tf에 LEADER-77로")
     (call,) = [c for c in tf_calls(tmp_path) if "send" in c]
-    assert call[2] == str(tftf) and "--refs=LEADER-1119" in call
+    assert call[call.index("--") + 1] == str(tftf) and "--refs=LEADER-1119" in call
     (link,) = eng.get("/v1/tf/links")
     assert (link["session_id"], link["node"]) == (sid, "tftf:/")
     assert [e["data"]["node"] for e in eng.events(sid) if e["kind"] == "tf_ticket"] == ["tftf:/"]
@@ -159,17 +159,17 @@ def test_session_repo_picks_its_tf_instance(eng, repo, tmp_path):
     # 같은 tftf 세션에서 moonlet tf로: instance 인자 · 번호 접두어
     (tmp_path / "tfbin/calls.jsonl").unlink()
     err, out = _tf(eng, sid, "send", {"title": "제목", "body": "본문", "instance": "moonlet"})
-    assert not err and out["instance"] == "moonlet" and tf_calls(tmp_path)[-1][2].endswith("moonlet-tf")
+    assert not err and out["instance"] == "moonlet" and (c := tf_calls(tmp_path)[-1])[c.index("--") + 1].endswith("moonlet-tf")
     err, out = _tf(eng, sid, "show", {"ticket": "moonlet.UP-9"})
     shown = tf_calls(tmp_path)[-2:]  # show, 그다음 첨부 경로도 같은 tf에서
-    assert not err and [c[2] for c in shown] == ["show", "attachment"] and all(c[1].endswith("moonlet-tf") for c in shown)
+    assert not err and [c[1] for c in shown] == ["show", "attachment"] and all(c[c.index("--") + 1].endswith("moonlet-tf") for c in shown)
     err, out = _tf(eng, sid, "inbox", {"instance": "없는곳"})
     assert err and "없는곳" in out["error"] and "tftf" in out["error"]
 
     # moonlet 레포가 아닌 보통 레포 세션은 그대로 moonlet tf
     sid2 = _session(eng, repo)
     err, out = _tf(eng, sid2, "inbox")
-    assert not err and out["instance"] == "moonlet" and tf_calls(tmp_path)[-1][1].endswith("moonlet-tf")
+    assert not err and out["instance"] == "moonlet" and (c := tf_calls(tmp_path)[-1])[c.index("--") + 1].endswith("moonlet-tf")
 
 
 def test_show_inbox_and_answer_card_only(eng, repo, tmp_path):
@@ -326,7 +326,8 @@ def test_gate_blocks_shell_tf_send():
         assert tf_shell_send(cmd)
         decision, reason = hook.decide({"tool_name": "Bash", "tool_input": {"command": cmd}}, {})
         assert decision == "deny" and "mcp__moonlet_tf__send" in reason
-    for cmd in ("taskforce human . board", "taskforce human . show UP-1", "ls taskforce"):
+    assert tf_shell_send("taskforce ticket send --title x -- . y") and tf_shell_send("taskforce ticket apply -- /p -")
+    for cmd in ("taskforce human . board", "taskforce ticket show -- . UP-1", "taskforce ticket list .", "ls taskforce"):
         assert not tf_shell_send(cmd)  # 읽기는 막지 않는다
         assert hook.decide({"tool_name": "Bash", "tool_input": {"command": cmd}}, {})[0] == "allow"
 
@@ -361,7 +362,7 @@ def test_grok_session_sends_to_tf_and_asks_choice(grok_eng, tmp_path):
     out = json.loads(_grok_text(grok_eng, sid).removeprefix("mcp: "))
     assert out["ok"] and out["ticket"] == "LEADER-77"
     (call,) = [c for c in tf_calls(tmp_path) if "send" in c]
-    assert call[1] == f"--via=그리핀 세션 {sid}" and call[-1] == "grok에서 보냄\n\n배경 한 줄."
+    assert call[2] == f"--via=그리핀 세션 {sid}" and call[-1] == "grok에서 보냄\n\n배경 한 줄."
     assert [e["data"]["name"] for e in grok_eng.events(sid) if e["kind"] == "tool"] == ["mcp__moonlet_tf__send"]
     (link,) = grok_eng.get("/v1/tf/links")
     assert (link["session_id"], link["root"]) == (sid, "LEADER-77")
@@ -412,8 +413,8 @@ def test_cancel_uses_cli_without_sending_ticket(eng, repo, tmp_path, tid, status
     sid = _session(eng, repo)
     err, out = _tf(eng, sid, "cancel", {"ticket": tid, "reason": "집주인 지시 철회"})
     assert not err and out["status"] == status and out["cancel_requested"] is requested
-    assert tf_calls(tmp_path) == [["human", f"--via=그리핀 세션 {sid}",
-                                  str(tmp_path / "moonlet-tf"), "cancel", "--", tid, "집주인 지시 철회"]]
+    assert tf_calls(tmp_path) == [["ticket", "cancel", f"--via=그리핀 세션 {sid}", "--",
+                                  str(tmp_path / "moonlet-tf"), tid, "집주인 지시 철회"]]
     assert not [e for e in eng.events(sid) if e["kind"] in ("ask", "tf_ticket")]
 
 

@@ -1,7 +1,7 @@
-"""그리핀 ↔ moonlet tf 창구(설계 AR-32). 엔진이 tf CLI(`taskforce human …`)를 부르고, 소식이 오면 Claude를 깨운다.
+"""그리핀 ↔ moonlet tf 창구(설계 AR-32). 엔진이 tf CLI(`taskforce ticket …`)를 부르고, 소식이 오면 Claude를 깨운다.
 
 - 도구 5개(`tf_mcp.py`의 mcp__moonlet_tf__send·show·inbox·answer·cancel)가 `/v1/hook/tf`로 여기를 부른다.
-  - send: 확인 카드([보내기]/[고쳐 쓰기]) → 집주인이 [보내기]를 골라야만 `human --via="그리핀 세션 N" send`(집주인 지시 LEADER-753 —
+  - send: 확인 카드([보내기]/[고쳐 쓰기]) → 집주인이 [보내기]를 골라야만 `ticket send --via="그리핀 세션 N"`(집주인 지시 LEADER-753 —
     LEADER-557의 "바로 보내기"를 되돌림). 고쳐 쓰라거나 답이 없으면 보내지 않는다. 보내면 연결 표 + `tf_ticket` 이벤트.
   - show·inbox: 읽기만. answer: 답을 고르지 않고 결정 카드(`tf_ask` 이벤트)만 띄운다 — 고르는 것은 집주인(서버 액션).
 - 연결: 보낸 지시의 ID가 tf trace의 뿌리다(`/:LEADER-N`). Moonlet 서버의 tf watch가 같은 뿌리의 사람 앞 티켓을 찾아
@@ -122,8 +122,10 @@ class TfDesk:
         prefix = tid.split(".", 1)[0] if "." in tid else ""
         return self.node(sid, instance or prefix)
 
-    async def run(self, n: dict, *args: str, via: str | None = None) -> dict:
-        cmd = [n["cli"], "human", *([f"--via={via}"] if via else []), n["path"], *args]
+    async def run(self, n: dict, action: str, *args: str, via: str | None = None) -> dict:
+        """`ticket <action> [옵션] -- <path> <위치 인자>`(taskforce-engine#384). args에서 `--` 앞은 옵션, 뒤는 위치 인자."""
+        opts, pos = (args[:args.index("--")], args[args.index("--") + 1:]) if "--" in args else (args, ())
+        cmd = [n["cli"], "ticket", action, *([f"--via={via}"] if via else []), *opts, "--", n["path"], *pos]
         try:
             proc = await asyncio.create_subprocess_exec(*cmd, cwd=n["path"], stdout=asyncio.subprocess.PIPE,
                                                         stderr=asyncio.subprocess.PIPE)
