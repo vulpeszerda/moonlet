@@ -132,6 +132,22 @@ async def new_session(user: CurrentUser, session: SessionDep, request: Request, 
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 
 
+@router.get("/page")
+async def small_page(user: CurrentUser, session: SessionDep, request: Request, route: str) -> dict:
+    """그리핀 알파의 작은 화면 데이터(DV-804, cc_view.PAGES — 제목 바꾸기·세션 보관·레포 관리·세션 메뉴).
+    route 밖의 쿼리는 그 화면의 params다. 모르는 route는 404 — 앱은 SDUI로 그린다. 동작은 그 route의 SDUI 액션을 그대로 쓴다."""
+    _owner(user)
+    if route not in cc_view.PAGES:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "네이티브로 그리지 않는 화면이에요")
+    params = {k: v for k, v in request.query_params.items() if k != "route"}
+    ctx = cc_view.page_context(user, session, request.app, route, params)
+    request.state.usage = ("screen", route, "native")
+    try:
+        return await run_in_threadpool(cc_view.page_view, ctx)
+    except UiError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+
+
 @router.get("/sessions/{sid}")
 async def session_view(sid: int, user: CurrentUser, session: SessionDep, request: Request, pages: int = 1,
                        since: int | None = None) -> dict:

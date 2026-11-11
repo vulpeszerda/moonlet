@@ -814,6 +814,103 @@ def new_view(ctx: UiContext) -> dict:
     }
 
 
+# ── 작은 화면들(DV-804) ──
+# 제목 바꾸기·세션 보관·레포 관리·세션 메뉴도 데이터로 준다(GET /api/cc/page?route=…). 글·엔진 값은 SDUI 화면(ui/screens/cc.py)과 같다.
+# 동작은 새 세션처럼 새 길이 없다 — 앱이 그 route의 SDUI 액션(rename·archive·add·delete·reopen)을 부르고 돌아온 명령을 스택이 실행한다.
+
+def page_context(user, session, app, route: str, params: dict[str, str]) -> UiContext:
+    return UiContext(user=user, session=session, route=route, params=params, client_version=QUEUE_RENDERER, app=app)
+
+
+def _off(title: str, topics: list[str]) -> dict:
+    return {"v": VIEW_VERSION, "off": True, "title": title, "topics": topics}
+
+
+def rename_page(ctx: UiContext) -> dict:
+    """제목 바꾸기(SDUI rename_screen): 제목 칸(form title) + [저장] = 액션 rename."""
+    sid = ui._sid(ctx)
+    try:
+        s = ui._summary(ctx, sid)
+    except EngineOff:
+        return _off("제목 바꾸기", [session_topic(sid)])
+    return {"v": VIEW_VERSION, "title": "제목 바꾸기", "topics": [session_topic(sid)],
+            "rename": {"value": s.get("title") or "", "note": "40자까지예요. 이 세션의 Claude도 일의 내용에 맞게 제목을 고칠 수 있어요."}}
+
+
+def close_page(ctx: UiContext) -> dict:
+    """worktree가 있는 세션 보관(SDUI close_screen): 남기기 / 지우기. 커밋 안 한 변경이 있거나 확인을 못 하면 지우기를 막는다."""
+    sid = ui._sid(ctx)
+    try:
+        s = ui._summary(ctx, sid)
+    except EngineOff:
+        return _off("세션 보관", [session_topic(sid)])
+    try:
+        wt = ui._engine(ctx).worktree(sid)
+    except (EngineOff, EngineError):
+        wt = {"path": s.get("worktree_path"), "branch": s.get("branch"), "changes": [], "changes_count": None, "ahead": None}
+    keep = op("archive", worktree="keep")
+    base = {"v": VIEW_VERSION, "title": "세션 보관", "topics": [session_topic(sid)]}
+    if not wt.get("path"):
+        return {**base, "close": {"intro": "돌던 턴은 멈추고, 대화는 보관함에 남아요.", "keep": keep}}
+    dirty = wt.get("changes_count")
+    block = ("변경이 있는지 확인하지 못해 지울 수 없어요." if dirty is None else
+             f"커밋하지 않은 변경 {dirty}개가 있어 지울 수 없어요. 커밋하거나 남겨 두고 보관해 주세요." if dirty else None)
+    ahead = wt.get("ahead")
+    return {**base, "close": {
+        "intro": "보관하면 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요. 이 세션의 worktree는 어떻게 할까요?",
+        "worktree": {
+            "path": wt["path"], "branch": f"브랜치 {wt.get('branch') or '-'}",
+            "changes": f"커밋하지 않은 변경 {dirty}개" if dirty else "커밋하지 않은 변경 없음" if dirty == 0 else "변경 확인 못 함",
+            "warn": bool(dirty or dirty is None),
+            "files": (wt.get("changes") or [])[:5],
+            "ahead": f"레포 main에 없는 커밋 {ahead}개 — 지워도 브랜치에 남아요" if ahead else None,
+        },
+        "keep": keep,
+        "remove": op("archive", worktree="remove") if not block else None,
+        "note": block or "지워도 브랜치와 커밋은 남아요. 다시 시작하면 레포 폴더에서 이어 가고, 첫 파일 쓰기 때 그 브랜치로 worktree를 다시 만들 수 있어요.",
+        "warn": bool(block),
+    }}
+
+
+def repos_page(ctx: UiContext) -> dict:
+    """레포 관리(SDUI repos): 안내 · 등록한 레포(빼기) · 추가 폼(form path·name → 액션 add)."""
+    try:
+        items = ui._engine(ctx).repos()
+    except EngineOff:
+        return _off("레포 관리", [ui.TOPIC])
+    return {"v": VIEW_VERSION, "title": "레포 관리", "topics": [ui.TOPIC], "repos": {
+        "intro": "세션을 열 폴더를 등록해요. 홈 폴더 아래만 되고, ~/srv 아래(운영 배포 클론)는 안 돼요. "
+                 "git 레포가 아닌 폴더는 worktree 없이 그 폴더에 바로 써요.",
+        "items": [{"id": r["id"], "name": r["name"], "detail": r["path"] if r.get("git", True) else f"{r['path']} · git 없음",
+                   "delete": op("delete", f"‘{r['name']}’ 레포를 목록에서 뺄까요? 폴더는 그대로예요.", id=r["id"])} for r in items],
+        "empty": None if items else "등록한 레포가 없어요",
+    }}
+
+
+def menu_page(ctx: UiContext) -> dict:
+    """옛 앱용 세션 메뉴 화면(SDUI session_menu) — 알파는 시트로 열지만 링크로 오면 이 화면. 줄은 대화 화면 [⋮]과 같다."""
+    try:
+        s = ui._summary(ctx, ui._sid(ctx))
+    except EngineOff:
+        return _off("세션 메뉴", [ui.TOPIC])
+    return {"v": VIEW_VERSION, "title": s.get("title") or f"세션 {s['id']}", "topics": [ui.TOPIC, session_topic(s["id"])],
+            "menu": menu_items(s)}
+
+
+# 앱이 네이티브로 그리는 작은 화면. 여기 없는 route는 404 — 앱은 SDUI로 그린다.
+PAGES = {
+    "admin.cc/rename": rename_page,
+    "admin.cc/close": close_page,
+    "admin.cc/repos": repos_page,
+    "admin.cc/menu": menu_page,
+}
+
+
+def page_view(ctx: UiContext) -> dict:
+    ui._owner_only(ctx)
+    return PAGES[ctx.route](ctx)
+
+
 # ── 동작 ──
 
 # 네이티브 화면이 부르는 동작 → SDUI 대화 화면의 같은 액션(같은 검사·같은 갱신 주제). 글·첨부·코멘트는 form으로 넘긴다.
