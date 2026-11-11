@@ -15,7 +15,7 @@ from moonlet_server.ui.nodes import (
 )
 from sqlalchemy import select
 
-from moonlet_server import secret_store, tools
+from moonlet_server import cc_view, secret_store, tools
 from moonlet_server.models import StudioSet
 from moonlet_server.release_queue import Change, Queue, ReleaseQueue
 from moonlet_server.releases import ReleaseStore
@@ -419,6 +419,8 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
             natives[f"list/{name}"] = client.get("/api/cc/list", params=where, headers=owner).json()
         if natives is not None and route == "admin.cc/new":  # 새 세션(DV-804) — 데이터는 GET /api/cc/new, 앱이 griffin/new/에서 그린다
             natives[f"new/{name}"] = client.get("/api/cc/new", params=params, headers=owner).json()
+        if natives is not None and route in cc_view.PAGES:  # 작은 화면(DV-804) — GET /api/cc/page, 앱이 griffin/page/에서 그린다
+            natives[f"page/{name}"] = client.get("/api/cc/page", params={"route": route, **params}, headers=owner).json() | {"route": route}
     client.app.state.cc.off = False
     # admin-cc-queued에서 둘째 대기 글 [취소](LEADER-700): 남은 둘은 그대로, 거둔 글은 쓰던 글 뒤에 줄을 바꿔 입력창으로
     r = client.post("/api/ui/action", headers=owner | ui, json={"route": "admin.cc/session", "params": {"s": "5"},
@@ -590,13 +592,15 @@ def test_snapshot_screens_render(env):
                 (Path(out) / "json" / f"{name}-open.json").write_text(json.dumps(dock_opened(r.json()), ensure_ascii=False, indent=1))
             if name in MODEL_SHEETS:  # 입력창 모델 칩을 누른 바텀시트(LEADER-708 — 기본 줄·노력 줄)를 화면 한 장으로
                 (Path(out) / "json" / f"{name}-modelsheet.json").write_text(json.dumps(model_sheet_screen(r.json()), ensure_ascii=False, indent=1))
-    assert natives and all("items" in v or v.get("off") for k, v in natives.items() if not k.startswith(("list/", "new/")))
+    assert natives and all("items" in v or v.get("off") for k, v in natives.items() if not k.startswith(("list/", "new/", "page/")))
     assert "list/admin-cc-archive" in natives and natives["list/admin-cc-archive"]["sessions"]
     assert natives["new/admin-cc-new"]["agents"] and natives["new/admin-cc-chat-new"]["model"]
+    assert natives["page/admin-cc-close-dirty"]["close"]["worktree"] and natives["page/admin-cc-repos"]["repos"]["items"]
     if out:
         # 네이티브 그리핀 대화·목록·새 세션 데이터(앱 GriffinSnapshotTest가 <이름>.native.phone.png로 그린다, LEADER-704·DV-804)
         (Path(out) / "griffin" / "list").mkdir(parents=True, exist_ok=True)
         (Path(out) / "griffin" / "new").mkdir(parents=True, exist_ok=True)
+        (Path(out) / "griffin" / "page").mkdir(parents=True, exist_ok=True)
         for name, data in natives.items():
             (Path(out) / "griffin" / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1))
         # 렌더러 3 견본: 새 노드·속성을 한 화면에(fab은 그림, toast action은 JSON으로만 — 시험이 따로 본다)

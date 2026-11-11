@@ -427,3 +427,74 @@ def test_new_chat_and_no_repos(client):
     empty = new(client, owner).json()
     assert empty["need_repo"] == {"title": "먼저 세션을 열 레포를 등록해 주세요", "label": "레포 관리",
                                   "do": {"route": "admin.cc/repos", "params": {}}}
+
+
+# ── 작은 화면들(DV-804): 제목 바꾸기·세션 보관·레포 관리·세션 메뉴 ──
+
+def page(client, headers, route, **params):
+    return client.get("/api/cc/page", params={"route": route, **params}, headers=headers)
+
+
+def strings(x) -> set[str]:
+    """JSON 안 모든 글(키 빼고 값만)."""
+    if isinstance(x, dict):
+        return set().union(*(strings(v) for v in x.values()))
+    if isinstance(x, list):
+        return set().union(*(strings(v) for v in x))
+    return {x} if isinstance(x, str) else set()
+
+
+def korean(x) -> set[str]:
+    return {s for s in strings(x) if re.search("[가-힣]", s)}
+
+
+def test_page_owner_only_unknown_route_and_engine_off(client):
+    owner = login(client, OWNER)
+    assert page(client, owner, "admin.cc/repos").json() == {"v": 1, "off": True, "title": "레포 관리", "topics": ["admin.cc"]}
+    client.app.state.cc = FakeEngine()
+    assert page(client, owner, "admin.cc/models").status_code == 404  # 아직 네이티브가 아닌 화면 → 앱은 SDUI로
+    assert page(client, owner, "admin.cc/rename").status_code == 400  # s 없음
+    client.post("/api/admin/members", json={"email": FAMILY, "role_key": "captain"}, headers=owner)
+    assert page(client, login(client, FAMILY), "admin.cc/repos").status_code == 403
+
+
+def test_pages_say_the_same_as_sdui(client):
+    """화면에 보일 글(한글이 든 값 — 제목·안내·줄·확인 문구)이 모두 같은 SDUI 화면에 있고, 갱신 주제도 같다."""
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    for route, params in (("admin.cc/rename", {"s": "2"}), ("admin.cc/close", {"s": "3"}), ("admin.cc/close", {"s": "7"}),
+                          ("admin.cc/close", {"s": "2"}), ("admin.cc/repos", {}), ("admin.cc/menu", {"s": "2"}),
+                          ("admin.cc/menu", {"s": "1"})):
+        sdui = _screen(client, owner, route, params).json()
+        data = page(client, owner, route, **params).json()
+        assert data["title"] == sdui["title"] and data["topics"] == sdui["topics"], (route, params)
+        assert korean(data) <= strings(sdui), (route, params, korean(data) - strings(sdui))
+    rename = page(client, owner, "admin.cc/rename", s="2").json()["rename"]
+    field = next(n for n in walk(_screen(client, owner, "admin.cc/rename", {"s": "2"}).json()) if n.get("type") == "text_field")
+    assert rename["value"] == field["value"]
+    dirty = page(client, owner, "admin.cc/close", s="3").json()["close"]
+    assert dirty["remove"] is None and dirty["warn"] and dirty["worktree"]["warn"] and dirty["worktree"]["files"]
+    assert dirty["keep"] == {"op": "archive", "args": {"worktree": "keep"}}
+    clean = page(client, owner, "admin.cc/close", s="7").json()["close"]
+    assert clean["remove"] == {"op": "archive", "args": {"worktree": "remove"}} and not clean["warn"]
+    repos = page(client, owner, "admin.cc/repos").json()["repos"]
+    assert [r["name"] for r in repos["items"]] == ["moonlet", "image-gen"] and repos["empty"] is None
+    assert repos["items"][0]["delete"]["op"] == "delete" and repos["items"][0]["delete"]["args"] == {"id": 1}
+    menu = page(client, owner, "admin.cc/menu", s="1").json()["menu"]
+    assert [m["title"] for m in menu] == ["제목 바꾸기", "대화 링크 복사", "다시 시작"] and menu[2]["do"]["op"] == "reopen"
+
+
+def test_page_actions_are_the_sdui_actions(client):
+    """동작은 그 route의 SDUI 액션 그대로 — 앱은 form(제목·경로)을 실어 /api/ui/action을 부른다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    r = action(client, owner, "admin.cc/rename", "rename", params={"s": "2"}, form={"title": "새 제목"}).json()["effects"]
+    assert r[0] == {"type": "back"} and r[1]["message"] == "제목을 바꿨어요"
+    assert ("rename", 2, "새 제목") in fake.calls
+    r = action(client, owner, "admin.cc/repos", "add", form={"path": "/Users/stella/workspace/x", "name": ""}).json()["effects"]
+    assert r[-1] == {"type": "reload"}
+    assert "x" in [i["name"] for i in page(client, owner, "admin.cc/repos").json()["repos"]["items"]]
+    clean = page(client, owner, "admin.cc/close", s="7").json()["close"]
+    r = action(client, owner, "admin.cc/close", "archive", params={"s": "7"}, args=clean["remove"]["args"]).json()["effects"]
+    assert [e["type"] for e in r] == ["back", "back", "toast"]
+    assert any(c[0] == "close" and c[1] == 7 for c in fake.calls)

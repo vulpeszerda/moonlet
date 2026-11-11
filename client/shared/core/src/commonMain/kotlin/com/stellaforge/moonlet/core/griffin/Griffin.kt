@@ -278,6 +278,56 @@ data class GriffinNew(
     val topics: List<String> = emptyList(),
 )
 
+/** 제목 바꾸기: 제목 칸(처음 [value]) + [저장] = SDUI 액션 rename(form title). */
+@Serializable
+data class RenamePage(val value: String = "", val note: String? = null)
+
+/** 보관 화면의 worktree 카드. [warn]이면 변경 줄을 주의 색으로. */
+@Serializable
+data class WorktreeCard(
+    val path: String = "",
+    val branch: String = "",
+    val changes: String = "",
+    val warn: Boolean = false,
+    val files: List<String> = emptyList(),
+    val ahead: String? = null,
+)
+
+/** 세션 보관: [keep] 남기기 · [remove] 지우기(null이면 막힘 — 이유는 [note], [warn]). worktree 없는 세션은 [worktree]가 없다. */
+@Serializable
+data class ClosePage(
+    val intro: String = "",
+    val worktree: WorktreeCard? = null,
+    val keep: GriffinDo? = null,
+    val remove: GriffinDo? = null,
+    val note: String? = null,
+    val warn: Boolean = false,
+)
+
+@Serializable
+data class RepoItem(val id: Int, val name: String = "", val detail: String = "", val delete: GriffinDo? = null)
+
+/** 레포 관리: 안내 · 등록한 레포(빼기) · 추가 폼(form path·name → SDUI 액션 add). */
+@Serializable
+data class ReposPage(val intro: String = "", val items: List<RepoItem> = emptyList(), val empty: String? = null)
+
+/**
+ * 그리핀 알파의 작은 화면 하나(DV-804, 서버 cc_view.PAGES — GET /api/cc/page). route마다 한 칸만 온다:
+ * admin.cc/rename → [rename] · admin.cc/close → [close] · admin.cc/repos → [repos] · admin.cc/menu → [menu].
+ * 동작(op)은 그 route의 SDUI 액션을 그대로 부른다.
+ */
+@Serializable
+data class GriffinPage(
+    val v: Int = 1,
+    val off: Boolean = false,
+    val title: String = "",
+    val rename: RenamePage? = null,
+    val close: ClosePage? = null,
+    val repos: ReposPage? = null,
+    val menu: List<SheetItem>? = null,
+    val topics: List<String> = emptyList(),
+)
+
 /** 대화 화면 하나. [off]면 세션 엔진이 꺼져 있고 보여 줄 마지막 대화도 없다. */
 @Serializable
 data class GriffinView(
@@ -424,6 +474,9 @@ interface GriffinRepository {
 
     /** 새 세션 화면(DV-804): r·b·m·p·tf·title — SDUI admin.cc/new와 같은 params. */
     suspend fun newSession(params: Map<String, String>): GriffinNew = GriffinNew(off = true)
+
+    /** 작은 화면(DV-804): 제목 바꾸기·세션 보관·레포 관리·세션 메뉴 — SDUI와 같은 route·params. */
+    suspend fun page(route: String, params: Map<String, String>): GriffinPage = GriffinPage(off = true)
 }
 
 class GriffinApi(private val api: MoonletApi) : GriffinRepository {
@@ -435,6 +488,8 @@ class GriffinApi(private val api: MoonletApi) : GriffinRepository {
         api.griffinList(params.filterKeys { it == "r" || it == "b" || it == "archive" } + if (q.isBlank()) emptyMap() else mapOf("q" to q))
 
     override suspend fun newSession(params: Map<String, String>): GriffinNew = api.griffinNew(params.filterKeys { it in NEW_PARAMS })
+
+    override suspend fun page(route: String, params: Map<String, String>): GriffinPage = api.griffinPage(mapOf("route" to route) + params)
 }
 
 /** 새 세션 화면이 서버에 넘기는 params(SDUI admin.cc/new와 같다). */

@@ -121,6 +121,9 @@ import com.stellaforge.moonlet.ui.griffin.GriffinListState
 import com.stellaforge.moonlet.ui.griffin.GRIFFIN_NEW_ROUTE
 import com.stellaforge.moonlet.ui.griffin.GriffinNewScreen
 import com.stellaforge.moonlet.ui.griffin.GriffinNewState
+import com.stellaforge.moonlet.ui.griffin.GRIFFIN_PAGE_ROUTES
+import com.stellaforge.moonlet.ui.griffin.GriffinPageScreen
+import com.stellaforge.moonlet.ui.griffin.GriffinPageState
 import com.stellaforge.moonlet.ui.griffin.griffinListParams
 import com.stellaforge.moonlet.ui.griffin.GriffinSession
 import com.stellaforge.moonlet.ui.griffin.GriffinSessionScreen
@@ -214,6 +217,9 @@ internal class UiEntry(
 
     /** 알파의 새 세션 화면이면 참(DV-804) — 앱 화면([GriffinNewScreen])으로 그린다. 동작은 같은 SDUI 액션을 부른다. */
     val griffinNew: Boolean = nativeGriffin && route == GRIFFIN_NEW_ROUTE
+
+    /** 알파의 작은 화면(제목 바꾸기·세션 보관·레포 관리·세션 메뉴)이면 참(DV-804) — 앱 화면([GriffinPageScreen])으로. 동작은 같은 SDUI 액션. */
+    val griffinPage: Boolean = nativeGriffin && route in GRIFFIN_PAGE_ROUTES
 
     /** 네이티브 화면의 상태(쓰던 글·붙인 파일). 화면 스택에 붙여 두어 다른 탭에 갔다 와도 남는다. */
     var native: Any? = null
@@ -620,8 +626,8 @@ internal class ServerScreenViewModel(
 
     /** 화면을 불러와 [entry]에 채운다. 실패하면 오류 문구를 돌려준다. [quiet]면 로딩 표시를 켜지 않는다. */
     private suspend fun load(entry: UiEntry, keepEdits: Boolean, quiet: Boolean = false): String? {
-        // 네이티브 화면은 제 데이터를 스스로 받는다(GriffinSession·GriffinListState·GriffinNewState)
-        if (entry.griffinSid != null || entry.griffinList != null || entry.griffinNew) return null
+        // 네이티브 화면은 제 데이터를 스스로 받는다(GriffinSession·GriffinListState·GriffinNewState·GriffinPageState)
+        if (entry.griffinSid != null || entry.griffinList != null || entry.griffinNew || entry.griffinPage) return null
         if (!quiet) loading = true
         return try {
             // 지금 보이는 화면을 have로 — 바뀐 노드만 받는다(렌더러 21, AR-41)
@@ -717,6 +723,8 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                 onBack = if (vm.stack.firstOrNull() !== shown && side === entry) ({ if (shown === vm.current) vm.back() }) else null)
             if (shown.griffinNew) return@LeavingScreen GriffinNewEntry(vm, shown, core,
                 onBack = if (vm.stack.firstOrNull() !== shown && side === entry) ({ if (shown === vm.current) vm.back() }) else null)
+            if (shown.griffinPage) return@LeavingScreen GriffinPageEntry(vm, shown, core,
+                onBack = if (vm.stack.firstOrNull() !== shown && side === entry) ({ if (shown === vm.current) vm.back() }) else null)
             ServerScreenContent(
                 screen = shownScreen,
                 // 뼈대 동안 하위 화면 제목은 비워 둔다(제목은 내용이라 기기에 저장하지 않는다).
@@ -773,6 +781,15 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                 onFold = if (header.fold) ({ if (shown === vm.current) vm.leftCollapsed = true }) else null,
             )
             if (shown.griffinNew) return@LeavingScreen GriffinNewEntry(vm, shown, core,
+                onBack = when (header.back) {
+                    PaneBack.Pop -> ({ if (vm.left === shown) vm.back() })
+                    PaneBack.Unfold -> ({ if (shown === vm.current) vm.leftCollapsed = false })
+                    null -> null
+                },
+                onClose = if (header.close) ({ if (shown === vm.current) vm.toRoot() }) else null,
+                onFold = if (header.fold) ({ if (shown === vm.current) vm.leftCollapsed = true }) else null,
+            )
+            if (shown.griffinPage) return@LeavingScreen GriffinPageEntry(vm, shown, core,
                 onBack = when (header.back) {
                     PaneBack.Pop -> ({ if (vm.left === shown) vm.back() })
                     PaneBack.Unfold -> ({ if (shown === vm.current) vm.leftCollapsed = false })
@@ -970,6 +987,30 @@ private fun GriffinNewEntry(
         onClose = onClose,
         onFold = onFold,
     )
+}
+
+/**
+ * 스택의 알파 작은 화면 하나를 네이티브 화면으로(DV-804). 동작은 이 화면의 SDUI 액션(같은 route)을 그대로 부르고,
+ * 돌아온 명령(뒤로·알림)은 SDUI 화면과 같이 스택이 이 화면에서 실행한다.
+ */
+@Composable
+private fun GriffinPageEntry(
+    vm: ServerScreenViewModel,
+    entry: UiEntry,
+    core: MoonletCore,
+    onBack: (() -> Unit)?,
+    onClose: (() -> Unit)? = null,
+    onFold: (() -> Unit)? = null,
+) {
+    val state = remember(entry) {
+        (entry.native as? GriffinPageState) ?: GriffinPageState(
+            core.griffin, entry.route, entry.link.second, vm.viewModelScope,
+            action = { name, args, form -> core.ui.action(entry.route, entry.params, name, args, form).effects },
+            run = { if (entry in vm.stack) vm.run(it, origin = entry) },
+            onError = { core.usage.apiError(entry.route, it) },
+        ).also { entry.native = it }
+    }
+    GriffinPageScreen(state, core.ui.invalidations, entry.listState, onBack = onBack, onClose = onClose, onFold = onFold)
 }
 
 /**
