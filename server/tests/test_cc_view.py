@@ -520,3 +520,34 @@ def test_page_actions_are_the_sdui_actions(client):
     assert r[-1] == {"type": "reload"}
     r = action(client, owner, "admin.cc/models", "search", params={"b": "openrouter", "s": "10"}, form={"q": "gpt"}).json()["effects"]
     assert r[-1]["route"] == "admin.cc/models" and r[-1]["params"]["q"] == "gpt"
+
+
+def test_schedule_pages_say_the_same_as_sdui(client):
+    """예약 목록·상세(DV-804): 글·줄·버튼이 SDUI 화면과 같고, 동작은 그 route의 SDUI 액션(pause 등)."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine(schedules=fx.SCHEDULES)
+    for route, params in (("admin.cc/schedules", {}), ("admin.cc/schedules", {"r": "1"}), ("admin.cc/schedules", {"r": "99"}),
+                          ("admin.cc/schedule", {"id": "1"}), ("admin.cc/schedule", {"id": "2"}), ("admin.cc/schedule", {"id": "77"})):
+        sdui = _screen(client, owner, route, params).json()
+        data = page(client, owner, route, **params).json()
+        assert data["title"] == sdui["title"] and data["topics"] == sdui["topics"], (route, params)
+        assert data.get("subtitle") == sdui.get("subtitle"), (route, params)
+        assert korean(data) <= strings(sdui), (route, params, korean(data) - strings(sdui))
+    # 목록: 줄(이름·아래 줄)이 SDUI list_item과 같은 순서, 레포를 정하면 묶음 머리가 없다
+    every = page(client, owner, "admin.cc/schedules").json()
+    rows = [i for g in every["schedules"]["groups"] for i in g["items"]]
+    sdui_items = [n for n in walk(_screen(client, owner, "admin.cc/schedules", {}).json()) if n.get("type") == "list_item"]
+    assert [(i["name"], i["detail"]) for i in rows] == [(n["headline"], n["supporting"]) for n in sdui_items]
+    assert all(g["title"] for g in every["schedules"]["groups"]) and every["actions"][0]["do"]["route"] == "admin.cc/schedule/edit"
+    one = page(client, owner, "admin.cc/schedules", r="1").json()
+    assert [g["title"] for g in one["schedules"]["groups"]] == [None] and one["actions"][0]["do"]["params"] == {"r": "1"}
+    assert page(client, owner, "admin.cc/schedules", r="99").json()["empty"]["button"]["label"] == "예약 만들기"
+    # 상세: 일시정지 카드 · [재개] · 지운 예약은 빈 상태
+    paused = page(client, owner, "admin.cc/schedule", id="2").json()
+    assert paused["schedule"]["paused"] and paused["schedule"]["pause"]["label"] == "재개"
+    assert paused["schedule"]["pause"]["do"] == {"op": "pause", "args": {"paused": False}}
+    assert page(client, owner, "admin.cc/schedule", id="77").json()["empty"]["title"] == "지운 예약이에요"
+    one = page(client, owner, "admin.cc/schedule", id="1").json()["schedule"]
+    assert one["runs"] and one["runs"][0]["do"]["route"] == "admin.cc/session" and one["delete"]["confirm"]
+    r = action(client, owner, "admin.cc/schedule", "pause", params={"id": "1"}, args={"paused": True})
+    assert r.status_code == 200 and ("update_schedule", 1, {"paused": True}) in fake.calls

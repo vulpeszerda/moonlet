@@ -21,6 +21,7 @@ from .ui.compat import QUEUE_RENDERER
 from .ui.markdown import doc, named_links
 from .ui.registry import ACTIONS, UiContext, UiError
 from .ui.screens import cc as ui
+from .ui.screens import cc_schedule as sched
 from .ui.screens import tf as tf_ui
 
 ROUTE = "admin.cc/session"
@@ -958,6 +959,86 @@ def models_page(ctx: UiContext) -> dict:
     }}
 
 
+def schedules_page(ctx: UiContext) -> dict:
+    """예약 목록(SDUI cc_schedule.schedules): 안내 · 레포별 묶음(r가 있으면 한 묶음, 머리 없이) · 빈 상태. [+]는 상단 바."""
+    try:
+        rid = int(ctx.params["r"]) if ctx.params.get("r") else None
+    except ValueError:
+        rid = None
+    try:
+        items = sched._load(ui._engine(ctx).schedules, rid)
+        repos = sched._load(ui._engine(ctx).repos)
+    except EngineOff:
+        return _off("예약 작업", [ui.TOPIC])
+    repo = next((r for r in repos if r["id"] == rid), None)
+    new = go("admin.cc/schedule/edit", r=rid)
+    names = {r["id"]: r["name"] for r in repos}
+    groups: dict[int, list[dict]] = {}
+    for sc in items:
+        groups.setdefault(sc["repo_id"], []).append(sc)
+
+    def item(sc: dict) -> dict:
+        paused = bool(sc.get("paused"))
+        timing = "일시정지" if paused else f"다음 {sched.when_label(sc.get('next_at'))}" if sc.get("next_at") else "다음 실행 없음"
+        _, last = sched._last_run(sc)
+        agent = sched.agent_of(sc) != "claude" and sched.agent_label(sched.agent_of(sc))
+        return {"name": sc["name"], "detail": f"{sc['when']} · {timing}\n" + " · ".join(x for x in (agent, sched.preview_line(sc["prompt"], 40)) if x),
+                "paused": paused, "last": go(ROUTE, s=last["session_id"]) if last else None, "do": go("admin.cc/schedule", id=sc["id"])}
+    empty = None if items else {
+        "title": "예약 작업이 없어요" if repos else "예약을 붙일 레포를 먼저 등록해 주세요", "icon": "schedule",
+        "button": {"icon": "add", "label": "예약 만들기", "do": new} if repos else {"icon": "add", "label": "레포 추가", "do": go("admin.cc/repos")}}
+    return {"v": VIEW_VERSION, "title": "예약 작업", "subtitle": repo and repo["name"] or None, "topics": [ui.TOPIC],
+            "actions": [{"icon": "add", "label": "예약 만들기", "do": new}] if repos else [], "empty": empty,
+            "schedules": {
+                "intro": "정해진 때마다 새 세션을 열어 프롬프트를 돌려요. 그리핀 대화에서 Claude에게 말로 만든 예약도 여기 보여요.",
+                "groups": [{"title": None if rid is not None else names.get(repo_id) or f"레포 {repo_id}", "items": [item(sc) for sc in scs]}
+                           for repo_id, scs in sorted(groups.items(), key=lambda g: names.get(g[0], ""))],
+            }}
+
+
+def schedule_page(ctx: UiContext) -> dict:
+    """한 예약(SDUI cc_schedule.schedule_detail): 일시정지 카드 · 프롬프트 · 주기·다음 실행·에이전트 · [지금 한 번]·[일시정지/재개] · 실행 기록 · [지우기].
+    [고치기]는 상단 바(한 번짜리 예약은 없음). 동작(run·pause·delete)은 그 route의 SDUI 액션."""
+    try:
+        sc = ui._engine(ctx).schedule(sched._sc_id(ctx), 10)
+    except EngineOff:
+        return _off("예약", [ui.TOPIC])
+    except EngineError:
+        return {"v": VIEW_VERSION, "title": "예약", "topics": [ui.TOPIC], "empty": {"title": "지운 예약이에요", "icon": "schedule"}}
+    once = sc.get("once_at") is not None
+    paused = bool(sc["paused"])
+    if paused or once:
+        nxt = [sc["next_at"]] if once and not paused and sc.get("next_at") else []
+    else:
+        try:
+            nxt = ui._engine(ctx).cron_preview(sc["cron"], sched.PREVIEW_N)["next"]
+        except (EngineOff, EngineError):
+            nxt = []
+    runs = sc.get("runs") or []
+    return {"v": VIEW_VERSION, "title": sc["name"], "subtitle": sc.get("repo_name") or None, "topics": [ui.TOPIC],
+            "actions": [] if once else [{"icon": "edit", "label": "고치기", "do": go("admin.cc/schedule/edit", id=sc["id"])}],
+            "schedule": {
+                "paused": "정해진 때가 와도 돌지 않아요. [재개]하면 다음 때부터 돌아요." if paused else None,
+                "prompt": sc["prompt"],
+                "rows": [
+                    {"overline": "주기", "title": sc["when"], "icon": "schedule",
+                     "detail": None if once or sc["when"] == sc["cron"] else f"cron {sc['cron']}"},
+                    {"overline": "다음 실행", "title": sched.when_label(nxt[0]) if nxt else ("일시정지" if paused else "없음"), "icon": "calendar",
+                     "detail": "\n".join(f"그다음 {sched.when_label(t)}" for t in nxt[1:]) or None},
+                    {"overline": "에이전트 · 모델", "title": sched.model_label(sc), "icon": "chat", "detail": None},
+                ],
+                "run": op("run", f"‘{sc['name']}’을(를) 지금 새 세션에서 한 번 돌릴까요? 정해진 실행은 그대로예요."),
+                "pause": {"label": "재개" if paused else "일시정지", "icon": "play_arrow" if paused else "pause", "do": op("pause", paused=not paused)},
+                "runs_title": f"실행 기록 · {len(runs)}" if runs else "실행 기록",
+                "runs": [{"title": r.get("session_title") or f"세션 {r['session_id']}",
+                          "detail": f"{sched.when_label(r['at'])} · {'지금 한 번' if r.get('manual') else '정해진 시각'}",
+                          "do": go(ROUTE, s=r["session_id"])} for r in runs],
+                "runs_empty": None if runs else (sched._last_text(sc) + " · 그때 연 세션은 기록 전이라 링크가 없어요" if sc.get("last_run")
+                                                 else "아직 돈 적이 없어요"),
+                "delete": op("delete", f"‘{sc['name']}’ 예약을 지울까요? 이미 연 세션은 그대로 남아요."),
+            }}
+
+
 # 앱이 네이티브로 그리는 작은 화면. 여기 없는 route는 404 — 앱은 SDUI로 그린다.
 PAGES = {
     "admin.cc/rename": rename_page,
@@ -966,6 +1047,8 @@ PAGES = {
     "admin.cc/menu": menu_page,
     "admin.cc/options": options_page,
     "admin.cc/models": models_page,
+    "admin.cc/schedules": schedules_page,
+    "admin.cc/schedule": schedule_page,
 }
 
 
