@@ -1,0 +1,155 @@
+package com.stellaforge.moonlet.ui.griffin
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.griffin.ChatItem
+import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.GriffinView
+import com.stellaforge.moonlet.core.griffin.LiveStatus
+import com.stellaforge.moonlet.core.griffin.LiveTurn
+import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.griffin.Waiting
+import com.stellaforge.moonlet.core.griffin.WaitingItem
+import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.MoonletTopBar
+import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.sdui.FILLER_KEY
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import org.jetbrains.skia.EncodedImageFormat
+
+/**
+ * 답하는 중에 보낸 대기 글(집주인 지시 LEADER-730): SDUI 그리핀처럼 대화 흐름에 끼지 않고 입력창 위 대기열에만 뜬다.
+ * 알파는 보내자마자 말풍선을 띄우는데(LEADER-724 1) 그것을 대화 맨 끝에 보통 내 말로 놓고 맨 위로 붙였다가,
+ * 서버가 대기열에 넣은 뒤에야 입력창 위로 옮겼다 — 그 사이 대화 줄 하나처럼 보였다.
+ * 데이터는 서버가 가짜 엔진으로 낸 대화(resources/griffin/list-session.json)에 답하는 중·대기열을 얹은 것. 그림은 build/griffin-queue/.
+ */
+class GriffinQueueTest {
+    private val out = File("build/griffin-queue").apply { mkdirs() }
+    private val json = Json { ignoreUnknownKeys = true }
+    private val served = json.decodeFromString(GriffinView.serializer(), javaClass.getResource("/griffin/list-session.json")!!.readText())
+
+    /** 답하는 중: 생각 중 줄 · 중지 버튼 · 보내면 대기열로(cc_view.py composer.queues). */
+    private fun answering(waiting: List<String>) = served.copy(
+        live = LiveTurn(status = LiveStatus("생각 중 · 33초", working = true)),
+        asks = emptyList(), band = null,
+        waiting = if (waiting.isEmpty()) null else Waiting(waiting.mapIndexed { i, t -> WaitingItem(i + 1, t) }, now = true),
+        composer = served.composer.copy(placeholder = "메시지를 대기열에 추가…", stop = true, queues = true),
+    )
+
+    private class Repo(var view: GriffinView) : GriffinRepository {
+        val gate = CompletableDeferred<Unit>()
+        override suspend fun view(sid: Int, pages: Int, since: Int?) = view
+        override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult {
+            if (name == "send") gate.await() // 서버 답을 시험이 정한 때 돌려준다
+            return OpResult()
+        }
+    }
+
+    private inner class Phone(val session: GriffinSession) : AutoCloseable {
+        val list = LazyListState()
+        private var t = 0L
+        val scene = ImageComposeScene(W * D, H * D, Density(D.toFloat())) {
+            MoonletTheme(ThemeMode.LIGHT, 1f) {
+                val topBar = remember { TopBarState() }
+                CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
+                    Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
+                        Column {
+                            MoonletTopBar(topBar)
+                            CompositionLocalProvider(LocalTopBar provides topBar) {
+                                GriffinSessionScreen(session, emptyFlow(), list, "", onBack = {}, onOpen = { _, _ -> },
+                                    onOpenUrl = {}, onLeave = {}, live = false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        fun frames(n: Int = 30) = repeat(n) { scene.render(t); t += 16_000_000L }
+        fun save(name: String) = File(out, "$name.png").writeBytes(scene.render(t).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+        val keys get() = list.layoutInfo.visibleItemsInfo.map { it.key }
+        override fun close() = scene.close()
+    }
+
+    private fun session(repo: Repo) = GriffinSession(repo, served.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+
+    @Test
+    fun queuedTextStaysAboveTheComposerAndNeverJoinsTheConversation() {
+        for (before in listOf(emptyList(), listOf("그리고 썸네일은 정사각형으로 잘라 줘", "그래서 Leader에게 일반 티켓을 하나 보내 달라는 거야."))) {
+            val n = before.size + 1
+            val repo = Repo(answering(before))
+            val s = session(repo)
+            Phone(s).use { p ->
+                p.frames(40)
+                s.text = TextFieldValue("그리고 중간에 보냈을 때")
+                s.send()
+                p.frames(40)
+                // 서버가 답하기 전: 말풍선은 대기열 맨 끝에 뜨고 대화 목록에는 없다. 대화는 맨 위로 붙지 않고 그대로다
+                val mine = s.pending.single()
+                assertTrue(mine.inQueue, "답하는 중에 보낸 글은 대기열 말풍선")
+                assertFalse(mine.key in p.keys, "대화 목록에 내 말로 끼지 않는다(대기 $n)")
+                // 대기열이 길어진 만큼만 대화가 올라갈 뿐 맨 아래를 따라간다 — 답하는 중 줄이 대기열 바로 위에 보인다
+                assertFalse(FILLER_KEY in p.keys, "맨 위 붙이기를 걸지 않는다(대기 $n)")
+                assertTrue("#live" in p.keys && !p.list.canScrollForward, "대화는 맨 아래 그대로(대기 $n): ${p.keys}")
+                p.save("queue$n-sending")
+                // 서버가 받아 대기열에 넣었다 — 띄운 말풍선은 걷히고 같은 자리에 서버 대기 글이 선다
+                repo.view = answering(before + "그리고 중간에 보냈을 때")
+                repo.gate.complete(Unit)
+                p.frames(40)
+                assertTrue(s.pending.isEmpty())
+                p.save("queue$n")
+            }
+        }
+    }
+
+    @Test
+    fun queuedRowsJoinTheServerQueueWithoutCancel() {
+        val server = Waiting(listOf(WaitingItem(4, "서버에 있는 글")), now = true)
+        val mine = listOf(PendingSend("#sending:a", "방금 보낸 글", emptyList(), queued = true))
+        val w = server.orEmpty(mine)!!
+        assertEquals(listOf(4, -1), w.items.map { it.id }) // 음수 = 아직 서버에 없음 → [취소] 없음
+        assertEquals(listOf("방금 보낸 글"), null.orEmpty(mine)!!.items.map { it.text })
+        assertEquals(null, null.orEmpty(emptyList()))
+        // 보내지 못한 글은 대기열이 아니라 대화 쪽 실패 말풍선([다시 보내기])
+        assertFalse(mine.single().copy(failed = true).inQueue)
+    }
+
+    @Test
+    fun idleSendStillGoesIntoTheConversation() {
+        val repo = Repo(served.copy(live = null, waiting = null, composer = served.composer.copy(queues = false)))
+        val s = session(repo)
+        s.text = TextFieldValue("답이 끝난 뒤 보낸 글")
+        s.send()
+        assertFalse(s.pending.single().inQueue, "답하는 중이 아니면 늘 그렇듯 대화에 바로 뜬다(LEADER-724 1)")
+        repo.gate.complete(Unit)
+    }
+
+    private companion object {
+        const val W = 360
+        const val H = 760
+        const val D = 2
+    }
+}

@@ -125,6 +125,9 @@ def test_composer_tools_and_menus(client):
     assert model["label"].startswith("Opus 5.5") and model["model"] == "opus" and model["effort"] == "medium"
     assert {c["id"] for c in model["choices"]} == {"", "opus", "sonnet", "haiku"} and model["efforts"]["medium"] == "중간"
     assert data["composer"]["stop"] is True and data["composer"]["placeholder"] == "메시지를 대기열에 추가…"
+    # 보낸 글이 대기열로 가는지 — 알파가 보내자마자 띄운 말풍선을 대화가 아니라 대기열에 둔다(LEADER-730)
+    assert data["composer"]["queues"] is True
+    assert view(client, owner, 1).json()["composer"]["queues"] is False
     assert data["composer"]["attach"] == {"max": 20, "chunk": 8 * 1024 * 1024}
     assert [m["title"] for m in data["menu"]] == ["제목 바꾸기", "대화 링크 복사", "보관하기"]
     assert data["menu"][1]["do"] == {"copy": "moonlet://griffin/3", "message": "대화 링크를 복사했어요"}

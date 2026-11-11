@@ -221,6 +221,8 @@ data class ComposerSpec(
     val tools: List<ComposerTool>? = null,
     val plus: List<SheetItem> = emptyList(),
     val stop: Boolean = false,
+    /** 지금 보내면 대화가 아니라 대기열로 간다(답하는 중, LEADER-730). */
+    val queues: Boolean = false,
 )
 
 @Serializable
