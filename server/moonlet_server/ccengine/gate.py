@@ -20,13 +20,13 @@ def is_within(path: str, root: str) -> bool:
     return path_n == root_n or path_n.startswith(root_n + os.sep)
 
 
-_TF_SHELL =re.compile(r"\btaskforce\b.*\bhuman\b.*\b(send|apply|answer)\b", re.S)
+_TF_SHELL = re.compile(r"\btaskforce\b.*\b(human|ticket)\b.*\b(send|apply|answer)\b", re.S)
 TF_SHELL_REASON = ("moonlet tf에 지시하거나 답할 때는 셸로 taskforce를 부르지 말고 mcp__moonlet_tf__send 도구를 써라"
                    "(보고·결정이 이 대화로 돌아온다). 결정 답은 mcp__moonlet_tf__answer로 카드를 띄워 집주인이 고른다.")
 
 
 def tf_shell_send(command: str) -> bool:
-    """옛 길(셸로 `taskforce human … send|apply|answer`)인가 — 엔진 tf 창구로 돌려보내는 그물(AR-32)."""
+    """옛 길(셸로 `taskforce ticket|human … send|apply|answer`)인가 — 엔진 tf 창구로 돌려보내는 그물(AR-32)."""
     return bool(_TF_SHELL.search(command or ""))
 
 

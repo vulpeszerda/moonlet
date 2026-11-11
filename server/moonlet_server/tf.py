@@ -2,9 +2,10 @@
 
 tf를 import하지 않는다. 인스턴스마다 tf 버전이 다를 수 있으므로 노드 목록(`~/.config/taskforce/nodes.toml`, 엔진이 스스로
 등록)에 적힌 그 인스턴스의 `cli`(taskforce 실행 파일)를 subprocess로 불러 JSON을 받는다(tf issue #78·#79).
-  - 읽기: `human <path> board|show`, `logs <path> <run>`
-  - 처리: `human --via moonlet --user <이메일> <path> apply|send|cancel|note`, `pause|resume <path> <모듈>`
-  - 첨부: `send --attach <파일>`, `human <path> attachment <sha256:…>`(tf #143)
+  - 읽기: `ticket board|show|list -- <path> …`, `module show -- <path> <모듈>`, `logs <path> <run>`
+  - 처리: `ticket apply|send|cancel|note --via=moonlet --user=<이메일> -- <path> …`, `module pause|resume -- <path> <모듈>`
+  - 첨부: `ticket send --attach=<파일>`, `ticket attachment -- <path> <sha256:…>`(tf #143)
+  명령은 "대상 → 동작 → 인스턴스" 순서다(taskforce-engine#384 둘째 단계, PR #389 — 옛 `human <path> …`·`tickets`·`pause`는 별칭).
   - 실시간: 노드마다 `watch <path> --since-seq N`을 띄워 두고, 사건을 SDUI 주제 갱신(`tf`, `tf:<노드>`, `tf:<노드>:<티켓>`)으로 넘긴다.
 
 접근 권한은 역할이 아니라 사람마다 준다: 집주인은 전부, 다른 사람은 집주인이 준 인스턴스(그 아래 하위 노드 포함)만.
@@ -214,16 +215,19 @@ class TfCli:
         except json.JSONDecodeError:
             raise TfError("tf 응답을 읽지 못했어요") from None
 
-    def human(self, node: Node, *args: str, user: User | None = None, stdin: str | None = None) -> Any:
+    def ticket(self, node: Node, action: str, *args: str, user: User | None = None, stdin: str | None = None,
+               group: str = "ticket") -> Any:
+        """`<group> <action> [옵션] -- <path> <위치 인자>`. args에서 `--` 앞은 옵션, 뒤는 위치 인자(없으면 전부 옵션)."""
+        opts, pos = (args[:args.index("--")], args[args.index("--") + 1:]) if "--" in args else (args, ())
         via = ["--via=moonlet", f"--user={user.email}"] if user is not None else []
-        return self.run(node, "human", *via, node.path, *args, stdin=stdin)
+        return self.run(node, group, action, *via, *opts, "--", node.path, *pos, stdin=stdin)
 
     # 읽기
     def board(self, node: Node) -> dict:
-        return self.human(node, "board")
+        return self.ticket(node, "board")
 
     def show(self, node: Node, tid: str) -> dict:
-        return self.human(node, "show", "--", _ticket(tid))
+        return self.ticket(node, "show", "--", _ticket(tid))
 
     def tickets(self, node: Node, to: str, status: str, limit: int, before: str | None = None) -> dict:
         """티켓 목록 한 페이지(tf #87). {"tickets": [...], "next": 커서|None}. 옛 tf에는 이 명령이 없어 TfError.
@@ -231,7 +235,7 @@ class TfCli:
         if not (MODULE_ADDR.match(to) or to in HUMAN_ADDRS) or status not in ("open", "closed"):
             raise TfError("잘못된 요청이에요")
         args = [f"--to={to}", f"--status={status}", f"--limit={limit}"] + ([f"--before={before}"] if before else [])
-        return self.human(node, "tickets", *args)
+        return self.ticket(node, "list", *args)
 
     def rules(self, node: Node, module: str) -> str:
         """그 모듈 앞에 엔진이 쌓아 넣는 규칙 전문(층 규칙 → R&R 등록본 → RULES.md → GOALS.md). 엔진 명령 `rules`(읽기만)."""
@@ -243,7 +247,7 @@ class TfCli:
         """모듈 하나의 홈·실행 설정·agent.toml·실행 때 시스템 프롬프트 전문(taskforce-engine#383). 옛 엔진에는 없어 TfError."""
         if not MODULE_ADDR.match(module):
             raise TfError("잘못된 모듈이에요")
-        return self.human(node, "module", "--", module.lstrip("/"))
+        return self.ticket(node, "show", "--", module.lstrip("/"), group="module")
 
     def logs(self, node: Node, run_id: str, stream: str) -> str:
         if not RUN_ID.match(run_id) or stream not in ("out", "err"):
@@ -256,7 +260,7 @@ class TfCli:
         lines = ["결정 보드 답변"]
         for tid, choice, note in answers:
             lines.append(f"- {_ticket(tid)} | {_one_line(choice)} | {_one_line(note)}")
-        return self.human(node, "apply", "-", user=user, stdin="\n".join(lines) + "\n")
+        return self.ticket(node, "apply", "--", "-", user=user, stdin="\n".join(lines) + "\n")
 
     def send(self, node: Node, user: User, text: str, priority: str, refs: list[str], attach: list[Path] = ()) -> dict:
         """attach: 붙일 파일 경로(tf가 읽어 내용 해시로 저장한다 — tf #143).
@@ -275,7 +279,7 @@ class TfCli:
             if (hit := self._recent_sends.get(key.hexdigest())) is not None:
                 log.info("같은 지시가 겹쳐 와 tf에 다시 보내지 않음 user=%s node=%s → %s", user.email, node.id, hit[1].get("id"))
                 return hit[1]
-            result = self.human(node, "send", *args, "--", text, user=user)
+            result = self.ticket(node, "send", *args, "--", text, user=user)
             self._recent_sends[key.hexdigest()] = (time.monotonic(), result)
             return result
 
@@ -283,20 +287,21 @@ class TfCli:
         """첨부의 name·size·mime·path(읽기 전용 원본) — tf #143."""
         if not ATTACH_REF.match(ref or ""):
             raise TfError("잘못된 첨부예요")
-        return self.human(node, "attachment", "--", ref)
+        return self.ticket(node, "attachment", "--", ref)
 
     def cancel(self, node: Node, user: User, tid: str, reason: str) -> dict:
-        return self.human(node, "cancel", "--", _ticket(tid), reason, user=user)
+        return self.ticket(node, "cancel", "--", _ticket(tid), reason, user=user)
 
     def note(self, node: Node, user: User, tid: str, text: str) -> dict:
-        return self.human(node, "note", "--", _ticket(tid), text, user=user)
+        return self.ticket(node, "note", "--", _ticket(tid), text, user=user)
 
     def pause(self, node: Node, user: User, module: str, reason: str, resume: bool = False) -> Any:
         if not MODULE_ADDR.match(module):
             raise TfError("잘못된 모듈이에요")
-        # pause/resume에는 경유 기록 옵션이 없어서 이유 앞에 누가 했는지 붙인다.
+        # 옛 pause/resume에는 경유 기록 옵션이 없어서 이유 앞에 누가 했는지 붙여 왔다(보드에 보이는 글이라 그대로 둔다).
         why = f"[moonlet · {user.email}] {reason}".strip()
-        return self.run(node, "resume" if resume else "pause", f"--reason={why}", "--", node.path, module.lstrip("/"), parse=False)
+        return self.run(node, "module", "resume" if resume else "pause", f"--reason={why}", "--", node.path, module.lstrip("/"),
+                        parse=False)
 
 
 # 선택지는 tf가 inbox 항목마다 주는 choices를 그대로 쓴다(tf #131). 아래는 choices가 없는 옛 tf용 대체 목록.

@@ -1,10 +1,10 @@
 """tf 모듈 상세 — 모듈 하나의 설정·프롬프트 보기와 읽기 전용 대화(집주인 지시 LEADER-733).
 
-  - 홈 위치·agent.toml·실행 때 시스템 프롬프트 전문은 엔진 명령 `human module`로 받는다(taskforce-engine#383).
+  - 홈 위치·agent.toml·실행 때 시스템 프롬프트 전문은 엔진 명령 `module show`로 받는다(taskforce-engine#383).
     그 명령이 없는 옛 엔진이면 설치 기본 자리(`<층 폴더>/.taskforce/homes/<ID>`)를 홈으로 보고 agent.toml을 읽는다.
   - 화면에 보일 글(module.toml·MODULE.md·skills/*/SKILL.md)은 그 홈에서 읽기만 한다.
   - 규칙(층 규칙·R&R·RULES·GOALS)은 엔진 명령 `rules`로 받는다 — 실행 때 엔진이 넣는 것과 같은 글이다.
-  - 홈 파일을 고치지 않는다. 모델 바꾸기는 고를 모델 목록을 정한 뒤 엔진 명령(`human set-model`)으로 한다(LEADER-747).
+  - 홈 파일을 고치지 않는다. 모델 바꾸기는 고를 모델 목록을 정한 뒤 엔진 명령(`module set-model`)으로 한다(LEADER-747).
 
 대화는 그 모듈이 일할 때의 시스템 프롬프트(엔진이 준 전문, 옛 엔진이면 규칙 + MODULE.md)·모델·홈 폴더로 claude를 띄우되, 읽기 전용으로 막는다:
   `--restricted`(명령 실행 도구를 빼고 파일 도구를 홈 안으로 가둠) + 보이는 도구 Read·Glob·Grep만 + 묻는 권한은 모두 거절(dontAsk)
@@ -60,7 +60,7 @@ def mask(text: str) -> tuple[str, int]:
 
 
 def module_home(node: Node, addr: str) -> Path | None:
-    """옛 엔진(`human module` 없음)일 때의 모듈 홈 — 설치 기본 자리."""
+    """옛 엔진(`module show` 없음)일 때의 모듈 홈 — 설치 기본 자리."""
     if not MODULE_ADDR.match(addr or ""):
         raise TfError("잘못된 모듈이에요")
     home = Path(node.path) / ".taskforce" / "homes" / addr.lstrip("/")

@@ -160,11 +160,11 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   도구 오류로 돌려준다. model·effort는 `PATCH /v1/sessions/{id}`로 다음 턴부터(화면 `admin.cc/options`).
   엔진이 재시작되면 돌던 세션은 `interrupted` — 자동으로 다시 돌리지 않고, 다음 메시지의 첫 턴 한 번만 안내를 붙인다.
 - tf 창구(AR-32, `ccengine/tflink.py`): 따로 둔 MCP 서버 `moonlet_tf`(`tf_mcp.py`)의 send·show·inbox·answer → 엔진 `/v1/hook/tf`가
-  `nodes.toml`의 루트 노드 CLI를 `human --via="그리핀 세션 N"`으로 부른다 — 노드는 도구 인자 `instance`·번호 접두어(`tftf.LEADER-1`) →
+  `nodes.toml`의 루트 노드 CLI를 `ticket <동작> --via="그리핀 세션 N" -- <path> …`으로 부른다 — 노드는 도구 인자 `instance`·번호 접두어(`tftf.LEADER-1`) →
   세션 레포를 품은 인스턴스(tftf 레포 세션 → `tftf:/`) → 기본 `moonlet:/` 순서로 고른다(집주인 지시 LEADER-688). send는 확인 카드(`tf_send` ask)에서 집주인이 [보내기]를 골라야만 보내고(집주인 지시 LEADER-753 — LEADER-557의 "바로 보내기"를 되돌림, 보낸 것은 `tf_ticket` 줄로 대화에 보인다),
   answer는 결정 카드(`tf_ask` 이벤트)만 띄우고 답하지 않는다. 보낸 지시 ID(= tf trace 뿌리)는 새 표 `cc_tf_links`에 남는다(`GET /v1/tf/links`).
   서버 tf watch가 `POST /v1/sessions/{id}/tf`로 소식을 넘기면 `tf_notice` 줄 + 깨우기(2분 모으기·직전 깨우기 뒤 10분·세션당 하루 6·전체 20·
-  한 번에 하나, 끝난 세션은 알림만, 넘으면 `tf_unwoken`). 셸로 `taskforce human … send|apply|answer`는 moonlet tf(폴더·그 레포의 worktree·명령에 그 경로)를 겨눌 때만 훅이 거절한다(`gate.tf_targets` — 다른 인스턴스는 그 레포의 창구를 그대로 쓴다).
+  한 번에 하나, 끝난 세션은 알림만, 넘으면 `tf_unwoken`). 셸로 `taskforce ticket|human … send|apply|answer`는 moonlet tf(폴더·그 레포의 worktree·명령에 그 경로)를 겨눌 때만 훅이 거절한다(`gate.tf_targets` — 다른 인스턴스는 그 레포의 창구를 그대로 쓴다).
   서버 쪽(`tf.py` TfWatcher): 루트 노드마다 `@up`·`@up:AU` 새 티켓은 trace 뿌리로, 끝난 티켓은 자기 번호로 그 노드의 연결 표를 찾아
   넘긴다(같은 뿌리면 가장 최근의 열린 세션). 넘긴 결정은 tf 의견 요청 푸시를 보내지 않고(앱 안 알림 목록엔 남김), `CcWatcher`가
   깨우지 못한 때(`tf_notice` closed·`tf_unwoken`)만 그리핀 푸시를 보낸다. 대화의 `tf_ticket`은 티켓 카드(board 한 번, 5초 기억).
@@ -225,15 +225,16 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   처리한다. 전부 SDUI 화면(`ui/screens/tf.py`): `tf`(루트 목록) → `tf/node`(요약·inbox·모듈·하위 tf·내 지시) → `tf/module` →
   `tf/ticket`(본문·답하기·취소·진행 스레드·로그) · `tf/send` · `tf/log` · `tf/access`(집주인).
 - **tf를 import하지 않는다**(인스턴스마다 버전이 다를 수 있음). `tf.py`가 노드 목록(`~/.config/taskforce/nodes.toml`, 엔진이
-  스스로 등록 — tf #78)에 적힌 그 인스턴스의 `cli`를 subprocess로 불러 JSON을 받는다(tf #79): `human <path> board|show`,
-  답하기·일괄 확인은 `human apply`(보류는 코멘트만, 보고 코멘트는 Leader 피드백으로 가는 tf 규칙을 그대로 탐), 처리 명령엔
-  `--via=moonlet --user=<이메일>`. 위치 인자는 항상 `--` 뒤에 둬서 '-'로 시작하는 글이 옵션이 되지 않게 한다.
+  스스로 등록 — tf #78)에 적힌 그 인스턴스의 `cli`를 subprocess로 불러 JSON을 받는다(tf #79): `ticket board|show -- <path> …`,
+  답하기·일괄 확인은 `ticket apply`(보류는 코멘트만, 보고 코멘트는 Leader 피드백으로 가는 tf 규칙을 그대로 탐), 처리 명령엔
+  `--via=moonlet --user=<이메일>`. 위치 인자는 항상 `--` 뒤에 둬서 '-'로 시작하는 글이 옵션이 되지 않게 한다. 명령은 "대상 → 동작 → 인스턴스" 순서(`ticket …`·`module show|pause|resume …`,
+  taskforce-engine#384 — 옛 `human <path> …`·`tickets`·`pause`는 경고를 찍는 별칭이고 2버전 뒤 없어진다).
 - **권한은 역할이 아니라 사람마다**: 메뉴 키 `tf`(`catalog.TF_FEATURE`, 관리 묶음)는 집주인이거나 `tf/access`에서 인스턴스를
   하나라도 받은 사람에게만 붙는다(`views.granted_keys`, 저장은 `Record` collection `tf_access`). 받은 인스턴스와 그 하위 노드만
   보이고, 하위 노드(부모 있음)는 보기만 한다. captain이어도 받은 게 없으면 메뉴가 없다.
 - 실시간: `TfWatcher`가 살아 있는 노드마다 `taskforce watch`를 띄워 사건을 `tf` · `tf:<노드>` · `tf:<노드>:<티켓>` 주제 갱신으로
   모아 보낸다(1.5초, 그 인스턴스를 볼 수 있는 사람에게만). 끊기면 마지막 seq부터 이어 받는다.
-- 모듈 화면 끝남 탭은 `human tickets`(tf #87)로 20건씩 [더 보기] — 화면 params `pages`만큼 처음부터 다시 받는다. 이 명령이 없는 옛 tf는 board의 최근 5건.
+- 모듈 화면 끝남 탭은 `ticket list`(tf #87)로 20건씩 [더 보기] — 화면 params `pages`만큼 처음부터 다시 받는다. 이 명령이 없는 옛 tf는 board의 최근 5건.
 - 티켓은 tf #105부터 `title`(한 줄)·`body`(마크다운)·`data`(기계용 JSON). 화면 제목은 title(옛 티켓을 옮기며 생긴 '<종류> 티켓'이면 data에서 찾음), 본문은 body 마크다운 + data 중 링크·번호 같은 것만. 옛 형식으로 옮겨진 본문(`**키**`·`- **키**: 값`)은 data를 한글 항목 이름으로 다시 그린다. **다른 인스턴스 폴더에서 이 맥의 다른 tf 버전 명령을 직접 돌리지 말 것** — 그 버전이 DB를 옮겨 버려 인스턴스 엔진이 못 읽는다(2026-10-28 실제 사고).
 - 티켓 본문·결과·스레드는 마크다운이라 `ui/markdown.py`가 SDUI 블록(제목·들여쓴 목록·인용·코드·표)으로 풀어 그린다(앱에 마크다운 렌더러 없음, 글자 꾸밈 기호는 걷어 냄). 글 안의 링크는 그 블록 아래 링크 버튼(open_url)으로 붙인다(GitHub PR·issue는 짧은 이름).
 - SDUI 액션은 스레드풀에서 돈다(`routers/ui.py`) — tf 명령처럼 오래 걸리는 처리가 웹소켓 루프를 막지 않게.

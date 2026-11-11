@@ -31,8 +31,8 @@ if os.path.exists(fail):
     print(json.dumps({{"error": open(fail).read()}}), file=sys.stderr); sys.exit(1)
 pos = [a for a in args if not a.startswith("--")]
 data = json.load(open(os.path.join(here, "data.json")))
-if pos[0] == "human":
-    cmd = pos[2]
+if pos[0] in ("ticket", "module") and pos[1] not in ("pause", "resume"):
+    cmd = {{"list": "tickets", "show": "module" if pos[0] == "module" else "show"}}.get(pos[1], pos[1])
     if cmd == "apply":
         lines = [l for l in stdin.splitlines() if l.startswith("- ")]
         out = [{{"id": l[2:].split(" | ")[0], "choice": l.split(" | ")[1], "result": "처리"}} for l in lines]
@@ -40,7 +40,7 @@ if pos[0] == "human":
         out = data.get("shows", {{}}).get(pos[-1], data["show"])
     elif cmd == "tickets":
         if os.path.exists(os.path.join(here, "old_tf")):
-            print("usage: taskforce human ... invalid choice: 'tickets'", file=sys.stderr); sys.exit(2)
+            print("usage: taskforce ... invalid choice: 'ticket'", file=sys.stderr); sys.exit(2)
         opt = dict(a[2:].split("=", 1) for a in args if a.startswith("--") and "=" in a)
         start = int(opt.get("before", "0"))
         limit = int(opt["limit"])

@@ -433,8 +433,8 @@ def test_answer_and_bulk_ack_go_through_apply_with_via(env):
                form={"choice": "수정 채택", "note": "범위는\n작게"})
     assert r.status_code == 200, r.text
     call_ = applied(bin_dir)
-    assert call_["args"][:4] == ["human", "--via=moonlet", f"--user={OWNER}", call_["args"][3]]
-    assert "apply" in call_["args"]
+    assert call_["args"][:4] == ["ticket", "apply", "--via=moonlet", f"--user={OWNER}"]
+    assert call_["args"][-1] == "-"
     assert "- UP-10 | 수정 채택 | 범위는 작게" in call_["stdin"]
 
     r = action(client, owner, "tf/node", "ack_all", params={"node": "tftf:/"})
@@ -449,10 +449,10 @@ def test_positional_text_cannot_become_option(env):
     r = action(client, owner, "tf/ticket", "note", params={"node": "tftf:/", "t": "UP-10"}, form={"text": "--drop 장난"})
     assert r.status_code == 200, r.text
     [args] = [c["args"] for c in calls(bin_dir) if "note" in c["args"]]
-    assert args[args.index("--"):] == ["--", "UP-10", "--drop 장난"]
+    assert args[args.index("--") + 2:] == ["UP-10", "--drop 장난"]
     action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "-x 지시", "priority": "P1", "refs": "up-3 DV-1"})
     args = calls(bin_dir)[-1]["args"]
-    assert "--priority=P1" in args and "--refs=UP-3,DV-1" in args and args[-2:] == ["--", "-x 지시"]
+    assert "--priority=P1" in args and "--refs=UP-3,DV-1" in args and args[args.index("--") + 2:] == ["-x 지시"]
 
 
 def test_prefixed_ticket_ids_are_accepted():
@@ -1311,7 +1311,7 @@ def test_send_with_images_passes_attach_and_cleans_up(env):
     args = calls(bin_dir)[-1]["args"]
     attach = [a.split("=", 1)[1] for a in args if a.startswith("--attach=")]
     assert [os.path.basename(p) for p in attach] == ["cap.png", "b.jpg"]
-    assert args[-2:] == ["--", "버튼 위치가 이상해"]
+    assert args[args.index("--") + 2:] == ["버튼 위치가 이상해"]
     assert (bin_dir / "sent-cap.png").read_bytes() == PNG
     assert not any(os.path.exists(p) for p in attach)  # 보낸 뒤 지운다
 
@@ -1560,7 +1560,7 @@ def test_past_reports_merge_human_addrs_newest_first(env):
 
     page = screen(client, owner, "tf/past", node="tftf:/").json()
     assert_known_types(page)
-    asked = [c["args"] for c in calls(bin_dir) if "tickets" in c["args"]]
+    asked = [c["args"] for c in calls(bin_dir) if c["args"][:2] == ["ticket", "list"]]
     assert {a for args in asked for a in args if a.startswith("--to=")} == {"--to=@up", "--to=@up:AU"}
     heads = [t for t in texts(page) if t.startswith("지난 보고") or t == "감사 직통 보고"]
     assert heads[:5] == ["지난 보고 0", "지난 보고 1", "지난 보고 2", "감사 직통 보고", "지난 보고 3"]
