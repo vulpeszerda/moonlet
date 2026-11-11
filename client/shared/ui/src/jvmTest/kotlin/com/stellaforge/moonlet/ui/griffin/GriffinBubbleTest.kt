@@ -59,7 +59,7 @@ import org.jetbrains.skiko.hostOs
 
 /**
  * 그리핀 알파 말풍선 다루기: 내 말·답을 길게 눌러(마우스는 끌어) 글자 단위로 고르기, 메뉴 없음(LEADER-742) · 답 아래 [답 복사][다시 받기][인용],
- * 마지막 내 말 아래 [복사][다시 보내기] · 도구 묶음 접고 펴기 애니메이션과 기억(LEADER-724 2) · 코드 블록 가로 스크롤과 [복사] · 사진 크게 보기.
+ * 내 말 아래 아이콘 줄 없음 · [인용]은 답 참조 칩(LEADER-754) · 도구 묶음 접고 펴기 애니메이션과 기억(LEADER-724 2) · 코드 블록 가로 스크롤과 [복사] · 사진 크게 보기.
  * 사람이 누르는 자리(말풍선 글자·아이콘·코드 복사 아이콘·사진)를 실제로 누른다.
  * 그림은 build/griffin-bubble/에 남긴다(PR·결과 첨부용).
  */
@@ -79,10 +79,47 @@ class GriffinBubbleTest {
     private val photo = ChatItem("ev:5", "user", files = listOf(ChatFile("cat.png", "PNG", image = true, url = "/api/cc/file?f=cat.png")))
 
     @Test
-    fun quoteAndPlainText() {
-        assertEquals("> 첫 줄\n> 둘째 줄\n\n", quoteOf("첫 줄\n둘째 줄\n"))
-        assertTrue(quoteOf("가".repeat(500)).let { it.length < 420 && it.trimEnd().endsWith("…") }, "긴 글은 앞만 인용한다")
+    fun plainText() {
         assertEquals("첫 줄은 Moonlet이에요.\n• 서버", answer.doc.plainText())
+    }
+
+    /** [인용](LEADER-754): 입력창 맨 앞(이미 넣은 참조 뒤)에 참조 하나, 같은 답은 하나만, 쓰던 글은 칩 뒤에 빈칸 하나 두고. */
+    @Test
+    fun quoteInsertsOneReferenceChip() {
+        val s = GriffinSession(RecRepo(), 3, CoroutineScope(Dispatchers.Unconfined))
+        s.text = androidx.compose.ui.text.input.TextFieldValue("  왜 이렇게 했어?")
+        s.quote("moonlet://griffin/3?m=10", "어쩌구저쩌구 이렇게 했…")
+        val one = "[어쩌구저쩌구 이렇게 했…](moonlet://griffin/3?m=10) 왜 이렇게 했어?"
+        assertEquals(one, s.text.text)
+        assertEquals(one.length, s.text.selection.start, "커서는 글 끝")
+        s.quote("moonlet://griffin/3?m=10", "어쩌구저쩌구 이렇게 했…")
+        assertEquals(one, s.text.text, "같은 답을 두 번 눌러도 하나")
+        s.quote("moonlet://griffin/3?m=20", "짧은 답")
+        assertEquals("[어쩌구저쩌구 이렇게 했…](moonlet://griffin/3?m=10) [짧은 답](moonlet://griffin/3?m=20) 왜 이렇게 했어?", s.text.text, "이미 넣은 참조 뒤에 이어 붙인다")
+        assertEquals(3, s.focusAsks, "누를 때마다 입력창을 고른다")
+        // 화면에는 주소 자리에 라벨 칩 — 칩 라벨은 글 안 이름 그대로
+        assertEquals(listOf("어쩌구저쩌구 이렇게 했…", "짧은 답"), com.stellaforge.moonlet.ui.sdui.composerLinks(s.text.text).map { it.label })
+        // ⌫ 한 번(칩 바로 뒤 한 글자 지우기)이면 칩 전체가 지워진다
+        val t = s.text.text
+        val end = t.indexOf(") [짧은") + 1
+        val old = androidx.compose.ui.text.input.TextFieldValue(t, androidx.compose.ui.text.TextRange(end))
+        val back = androidx.compose.ui.text.input.TextFieldValue(t.removeRange(end - 1, end), androidx.compose.ui.text.TextRange(end - 1))
+        assertEquals(" [짧은 답](moonlet://griffin/3?m=20) 왜 이렇게 했어?", com.stellaforge.moonlet.ui.sdui.keepLinksWhole(old, back).text)
+        // 빈 입력창이면 칩 + 빈칸
+        val e = GriffinSession(RecRepo(), 3, CoroutineScope(Dispatchers.Unconfined))
+        e.quote("moonlet://griffin/3?m=10", "답")
+        assertEquals("[답](moonlet://griffin/3?m=10) ", e.text.text)
+    }
+
+    @Test
+    fun answerRefAndAnswerKeys() {
+        assertEquals(3 to 10, answerRef("moonlet://griffin/3?m=10"))
+        assertEquals(null, answerRef("moonlet://griffin/3"))
+        val items = listOf(ChatItem("time:1", "time"), mine, ChatItem("model:2", "model"), answer, tools, ChatItem("copy:9", "copy", text = "x"),
+            ChatItem("ev:10", "user", text = "다음"), ChatItem("ev:11", "answer"), ChatItem("copy:12", "copy", text = "y"))
+        assertEquals(listOf("model:2", "ev:2", "tools:4", "copy:9"), answerKeys(items, "copy:9"), "내 말 다음 줄부터 복사 줄까지")
+        assertEquals(listOf("ev:11", "copy:12"), answerKeys(items, "copy:12"))
+        assertEquals(emptyList(), answerKeys(items, "copy:99"))
     }
 
     // LEADER-742: 말풍선 메뉴를 없애고 내 말·답도 글자 단위로 고른다. 고른 부분만 클립보드에 들어가는지 Cmd/Ctrl+C로 본다
@@ -130,7 +167,7 @@ class GriffinBubbleTest {
 
     @Test
     fun answerIconRowQuotes() {
-        val row = ChatItem("copy:2", "copy", text = "첫 줄은 Moonlet이에요.", regen = true)
+        val row = ChatItem("copy:2", "copy", text = "첫 줄은 Moonlet이에요.", regen = true, url = "moonlet://griffin/3?m=2", label = "첫 줄은 Moonlet이에요.")
         Harness(touch = true, listOf(row)).use { h ->
             val b = h.bounds.getValue(row.key)
             val icon = 28 * DENSITY // 20dp 아이콘 + 양옆 4dp
@@ -138,7 +175,7 @@ class GriffinBubbleTest {
             h.tap(Offset(b.left + icon / 2f, b.center.y)) // [답 복사]
             assertEquals(listOf("첫 줄은 Moonlet이에요."), h.copied)
             h.tap(Offset(b.left + icon * 2.5f, b.center.y)) // [인용] — [다시 받기] 뒤
-            assertEquals("> 첫 줄은 Moonlet이에요.\n\n", h.session.text.text)
+            assertEquals("[첫 줄은 Moonlet이에요.](moonlet://griffin/3?m=2) ", h.session.text.text, "답 원문이 아니라 참조 하나")
             assertEquals(1, h.session.focusAsks, "입력창을 고른다")
         }
         // 코드만 있는 답(글 없음)은 [인용]도 없다 — [다시 받기]만
@@ -150,26 +187,33 @@ class GriffinBubbleTest {
         }
     }
 
+    /** 내 말 아래에는 아이콘 줄이 없다(LEADER-754): 말풍선 아래를 눌러도 복사·보내기가 없고, 줄 높이는 말풍선 높이 그대로. */
     @Test
-    fun lastMyMessageHasCopyAndSendAgain() = Harness(touch = true, listOf(mine), last = mine.key).use { h ->
+    fun lastMyMessageHasNoIconRow() = Harness(touch = true, listOf(mine)).use { h ->
         val b = h.bounds.getValue(mine.key)
-        h.save("11-last-mine-icons")
+        h.save("11-last-mine-no-icons")
+        // 한 줄 말풍선 = 위아래 여백 8dp + 글 한 줄(약 24dp). 아이콘 줄(28dp)이 있으면 60dp를 넘는다
+        assertTrue(b.height < 52 * DENSITY, "줄은 말풍선만큼 — 아래 아이콘 줄이 없다: ${b.height / DENSITY}dp")
         val icon = 28 * DENSITY
-        val y = b.bottom - icon / 2f
-        h.tap(Offset(b.right - icon * 1.5f, y)) // [복사]
-        assertEquals(listOf("README 첫 줄 읽어 줘"), h.copied)
-        h.tap(Offset(b.right - icon / 2f, y)) // [다시 보내기]
-        assertEquals(listOf("send:README 첫 줄 읽어 줘"), h.repo.ops)
+        h.tap(Offset(b.right - icon / 2f, b.bottom - 4f))
+        h.tap(Offset(b.right - icon * 1.5f, b.bottom - 4f))
+        assertEquals(emptyList(), h.repo.ops, "다시 보내기 없음")
+        assertEquals(emptyList(), h.copied, "복사 없음")
     }
 
+    /** 보낸 말풍선 안 답 참조는 라벨 링크 글(서버가 준 text·links)이고, 누르면 그 주소로 연다(화면이 같은 대화면 그 답으로 옮긴다). */
     @Test
-    fun onlyLastMyMessageGetsIconRow() {
-        val older = ChatItem("ev:0", "user", text = "먼저 한 말")
-        assertEquals(mine.key, lastUserKey(listOf(older, mine, answer, photo)), "사진만 보낸 말은 빼고 글이 있는 마지막 내 말")
-        assertEquals(null, lastUserKey(listOf(answer)))
-        val plain = Harness(touch = true, listOf(mine)).use { it.bounds.getValue(mine.key).height }
-        val withRow = Harness(touch = true, listOf(mine), last = mine.key).use { it.bounds.getValue(mine.key).height }
-        assertTrue(withRow > plain, "마지막 내 말만 아이콘 줄만큼 높다: $plain → $withRow")
+    fun referenceInMyBubbleIsLinkLabel() {
+        val ref = "moonlet://griffin/3?m=2"
+        val label = "어쩌구저쩌구 이렇게 했…"
+        val item = ChatItem("ev:7", "user", text = "왜? $label", links = listOf(com.stellaforge.moonlet.core.griffin.TextLink(label, ref)))
+        val opened = mutableListOf<String>()
+        Harness(touch = true, listOf(item), open = { opened += it }).use { h ->
+            h.save("12-mine-with-reference")
+            val b = h.bounds.getValue(item.key)
+            h.tap(Offset(b.right - 30 * DENSITY, b.top + 20 * DENSITY)) // 말풍선 끝 글자들 = 링크 라벨(말풍선은 오른쪽 정렬, 안쪽 여백 12dp)
+            assertEquals(listOf(ref), opened)
+        }
     }
 
     @Test
@@ -269,8 +313,8 @@ class GriffinBubbleTest {
         }
     }
 
-    /** 화면과 같게 줄마다 [SelectableText]로 감싼다(줄 하나 = 고르기 범위 하나). [last]는 마지막 내 말 key. */
-    private inner class Harness(private val touch: Boolean, items: List<ChatItem>, last: String? = null) : AutoCloseable {
+    /** 화면과 같게 줄마다 [SelectableText]로 감싼다(줄 하나 = 고르기 범위 하나). [open]은 글 안 링크를 누를 때. */
+    private inner class Harness(private val touch: Boolean, items: List<ChatItem>, open: (String) -> Unit = {}) : AutoCloseable {
         val repo = RecRepo()
         val session = GriffinSession(repo, 3, CoroutineScope(Dispatchers.Unconfined))
         val copied = mutableListOf<String>()
@@ -287,7 +331,7 @@ class GriffinBubbleTest {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (shown) items.forEach { item ->
                                 Box(Modifier.fillMaxWidth().onGloballyPositioned { bounds[item.key] = it.boundsInRoot() }) {
-                                    SelectableText { ChatRow(item, session, {}, { text, _ -> copied += text }, last = item.key == last) }
+                                    SelectableText { ChatRow(item, session, open, { text, _ -> copied += text }) }
                                 }
                             }
                         }

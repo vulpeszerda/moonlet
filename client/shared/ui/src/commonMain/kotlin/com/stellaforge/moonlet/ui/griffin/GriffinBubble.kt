@@ -28,27 +28,48 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import com.stellaforge.moonlet.core.griffin.ChatItem
 import com.stellaforge.moonlet.core.griffin.DocBlock
 import com.stellaforge.moonlet.core.griffin.TextRun
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.MoonletButton
+import com.stellaforge.moonlet.ui.sdui.composerLinks
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 
 /*
  * 그리핀 알파 말풍선 다루기: 내 말·Claude 답도 다른 줄처럼 끌어(폰은 길게 눌러) 글자 단위로 고르고 OS 선택 도구로 복사한다
- * (LEADER-742 — 길게 누르기 메뉴는 없앴다). 답 복사·인용은 답 아래 아이콘 줄, 다시 보내기는 마지막 내 말 아래 아이콘 줄([ChatRow]).
- * 사진은 눌러 크게 보기. SDUI 그리핀에는 넣지 않는다.
+ * (LEADER-742 — 길게 누르기 메뉴는 없앴다). 답 복사·다시 받기·인용은 답 아래 아이콘 줄([ChatRow]). 내 말 아래에는 아이콘 줄이 없다(LEADER-754).
+ * 인용은 답 원문이 아니라 그 답을 가리키는 참조 칩이다. 사진은 눌러 크게 보기. SDUI 그리핀에는 넣지 않는다.
  */
 
-/** 인용할 때 입력창에 넣는 글 길이 상한 — 긴 답을 통째로 넣으면 입력창이 글로 가득 찬다. */
-private const val QUOTE_MAX = 400
+/** 답 참조 주소(서버 ui/links.answer): `moonlet://griffin/<세션>?m=<답 끝 seq>`. */
+private val AnswerRef = Regex("""moonlet://griffin/(\d+)\?m=(\d+)""")
 
-/** 인용해서 답하기: 각 줄 앞에 "> "를 붙이고 빈 줄 하나. 길면 앞 [QUOTE_MAX]자만. */
-internal fun quoteOf(text: String): String {
-    val t = text.trim().let { if (it.length > QUOTE_MAX) it.take(QUOTE_MAX).trimEnd() + "…" else it }
-    return t.lines().joinToString("\n") { "> $it" } + "\n\n"
+/** 답 참조면 (세션, seq), 아니면 null. */
+internal fun answerRef(url: String): Pair<Int, Int>? = AnswerRef.matchEntire(url)?.let { m ->
+    val sid = m.groupValues[1].toIntOrNull() ?: return null
+    val seq = m.groupValues[2].toIntOrNull() ?: return null
+    sid to seq
+}
+
+/** 글 맨 앞에 띄어쓰기로만 이어진 답 참조 칩들의 끝 — 새 [인용]은 그 뒤에 붙는다. 없으면 0. */
+internal fun leadingRefsEnd(text: String): Int {
+    var end = 0
+    for (l in composerLinks(text)) {
+        if (answerRef(l.url) == null || text.substring(end, l.start).isNotBlank()) break
+        end = l.end
+    }
+    return end
+}
+
+/** 답 복사 줄 key(`copy:<seq>`)로 그 답 덩어리의 줄 key들 — 내 말 다음 줄부터 그 복사 줄까지. 없으면 빈 목록. */
+internal fun answerKeys(items: List<ChatItem>, copyKey: String): List<String> {
+    val end = items.indexOfFirst { it.key == copyKey }
+    if (end < 0) return emptyList()
+    val start = (end - 1 downTo 0).firstOrNull { items[it].type == "user" }?.plus(1) ?: 0
+    return items.subList(start, end + 1).map { it.key }
 }
 
 /** 답 글(블록)을 복사·인용할 맨글로. 블록마다 한 줄, 목록은 표시를 앞에, 표는 칸을 " | "로. */

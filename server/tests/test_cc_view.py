@@ -611,3 +611,24 @@ def test_schedule_edit_page_says_the_same_as_sdui(client):
     # [저장]은 SDUI 액션 save 그대로
     eff = action(client, owner, "admin.cc/schedule/edit", "save", params={"id": "1"}, form=form).json()["effects"]
     assert eff[0] == {"type": "back"} and any(c[0] == "update_schedule" and c[2]["cron"] == "0 15 * * 1,3" for c in fake.calls)
+
+
+def test_answer_ref_on_copy_row_and_bubble_label():
+    """[인용] 참조(LEADER-754): 답 복사 줄에 그 답 주소·라벨(꾸밈 뗀 맨글 앞 12글자 + …)을 싣고, 참조를 담은 내 말은 라벨만 링크 글로 보인다."""
+    from moonlet_server import cc_view
+
+    events = [
+        {"kind": "user", "seq": 1, "data": {"text": "해 줘"}},
+        {"kind": "text", "seq": 2, "data": {"text": "**어쩌구저쩌구** 이렇게\n\n- 했어 그리고 더"}},
+        {"kind": "turn_end", "seq": 3, "data": {"status": "ok"}},
+        {"kind": "user", "seq": 4, "data": {"text": "[어쩌구저쩌구 이렇게 했…](moonlet://griffin/7?m=3) 왜?"}},
+        {"kind": "text", "seq": 5, "data": {"text": "짧은 [답]"}},
+        {"kind": "turn_end", "seq": 6, "data": {"status": "ok"}},
+    ]
+    items = {i["key"]: i for i in cc_view.chat(events, sid=7, regen=True)}
+    assert items["copy:3"]["url"] == "moonlet://griffin/7?m=3" and items["copy:3"]["label"] == "어쩌구저쩌구 이렇게 했…"
+    assert items["copy:6"]["url"] == "moonlet://griffin/7?m=6" and items["copy:6"]["label"] == "짧은 답"  # 12글자 이하는 … 없이, 대괄호는 뺀다
+    mine = items["ev:4"]
+    assert mine["text"] == "어쩌구저쩌구 이렇게 했… 왜?"
+    assert mine["links"] == [{"text": "어쩌구저쩌구 이렇게 했…", "url": "moonlet://griffin/7?m=3"}]
+    assert all("url" not in i for i in cc_view.chat(events) if i["type"] == "copy")  # sid 없이 부르면 참조를 싣지 않는다

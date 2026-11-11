@@ -288,10 +288,7 @@ internal fun TfTicketCard(head: String, title: AnnotatedString, state: StateDot?
     }
 }
 
-/** 마지막 내 말(글이 있는 user 줄)의 key — 그 아래에만 [복사][다시 보내기] 줄을 둔다(LEADER-742). 대기 말풍선은 [items]에 없다. */
-internal fun lastUserKey(items: List<ChatItem>): String? = items.lastOrNull { it.type == "user" && !it.text.isNullOrBlank() }?.key
-
-/** 말풍선 아래 작은 아이콘 하나(답 복사·다시 받기·인용, 내 말 복사·다시 보내기). 못 누를 때는 흐리게. */
+/** 답 아래 작은 아이콘 하나(답 복사·다시 받기·인용). 못 누를 때는 흐리게. */
 @Composable
 private fun RowIcon(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
     val c = MoonletTheme.colors
@@ -301,11 +298,11 @@ private fun RowIcon(icon: ImageVector, label: String, enabled: Boolean = true, o
 
 /**
  * 대화 줄 하나. 모르는 종류는 그리지 않는다(서버가 새 종류를 먼저 써도 깨지지 않게).
- * [last]면(마지막 내 말) 말풍선 아래에 [복사][다시 보내기]. 글 고르기는 감싸는 쪽(SelectableText)이 맡는다.
+ * 내 말 아래에는 아이콘 줄이 없다(LEADER-754 — 복사는 끌어 고르기로). 글 고르기는 감싸는 쪽(SelectableText)이 맡는다.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, copy: (String, String) -> Unit, last: Boolean = false) {
+internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, copy: (String, String) -> Unit) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
     when (item.type) {
@@ -319,13 +316,6 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
             var zoomed by remember { mutableStateOf<ChatFile?>(null) }
             val base = LocalGriffinBase.current
             UserBubble(item, open, base) { zoomed = it }
-            val t = item.text
-            if (last && !t.isNullOrBlank()) DisableSelection {
-                Row(Modifier.testTag("user-actions")) {
-                    RowIcon(MoonletIcons.Copy, "복사") { copy(t, "복사했어요") }
-                    RowIcon(MoonletIcons.Send, "다시 보내기", enabled = !session.sending) { session.sendAgain(t) }
-                }
-            }
             zoomed?.let { f -> ImageViewer(resolveUrl(base, f.url!!), f.name, onOriginal = { open(f.url!!) }, onDismiss = { zoomed = null }) }
         }
         "model" -> Text(item.name, style = type.labelMedium, color = c.textMuted)
@@ -337,7 +327,8 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
                     val busy = session.busy[session.busyKey("regen")] == true
                     RowIcon(MoonletIcons.Refresh, "다시 받기", enabled = !busy) { session.op("regen") }
                 }
-                item.text?.let { t -> RowIcon(MoonletIcons.Quote, "인용해서 답하기") { session.quote(t) } }
+                // 답 원문이 아니라 그 답을 가리키는 참조 칩(LEADER-754). 서버가 참조(url·label)를 준 답만
+                item.url?.let { url -> RowIcon(MoonletIcons.Quote, "인용해서 답하기") { session.quote(url, item.label) } }
             }
         }
         "tools" -> {

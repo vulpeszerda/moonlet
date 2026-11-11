@@ -18,7 +18,7 @@ from . import tf as tfcore
 from .cc import EngineError, EngineOff, file_link, session_topic, shown_events
 from .ui import links as app_links
 from .ui.compat import QUEUE_RENDERER
-from .ui.markdown import doc, named_links
+from .ui.markdown import doc, named_links, plain
 from .ui.registry import ACTIONS, UiContext, UiError
 from .ui.screens import cc as ui
 from .ui.screens import cc_schedule as sched
@@ -179,8 +179,20 @@ def line_item(ev: dict, url, tf_info: dict | None) -> dict | None:
     return None
 
 
-def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict | None = None, regen: bool = False) -> list[dict]:
-    """지난 대화(옛것 위) → 줄 데이터. SDUI chat()과 같은 묶음·같은 key(ev:<seq> · tools:<첫 seq> · time:<seq> · copy:<seq> · model:<seq>)."""
+REF_LABEL_MAX = 12
+
+
+def ref_label(answer: str) -> str:
+    """답 참조 칩 라벨(LEADER-754): 꾸밈을 뗀 맨글의 띄어쓰기·줄바꿈을 한 칸으로 줄여 앞 12글자 + `…`.
+    마크다운 링크 글 안에 들어가므로 대괄호는 뺀다."""
+    text = " ".join(plain(answer).replace("[", "").replace("]", "").split())
+    return text if len(text) <= REF_LABEL_MAX else text[:REF_LABEL_MAX] + "…"
+
+
+def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict | None = None, regen: bool = False,
+         sid: int | None = None) -> list[dict]:
+    """지난 대화(옛것 위) → 줄 데이터. SDUI chat()과 같은 묶음·같은 key(ev:<seq> · tools:<첫 seq> · time:<seq> · copy:<seq> · model:<seq>).
+    [sid]가 있으면 답 복사 줄에 [인용]이 넣을 참조(url = `moonlet://griffin/<sid>?m=<seq>`, label = [ref_label])를 싣는다(LEADER-754)."""
     out: list[dict] = []
     pending: list[dict] = []
     answer: list[str] = []
@@ -189,6 +201,9 @@ def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict |
 
     def add(item: dict, key: str):
         out.append({"key": key, **item})
+
+    def ref(joined: str, seq) -> dict:
+        return {"url": app_links.answer(sid, seq), "label": ref_label(joined)} if sid is not None and seq is not None else {}
 
     def flush_tools():
         if pending:
@@ -204,7 +219,7 @@ def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict |
             copyable = not ui.only_copyable_code(joined)
             last[:] = [len(out), joined, seq, copyable]
             if copyable:
-                add({"type": "copy", "text": joined, "regen": False}, f"copy:{seq}")
+                add({"type": "copy", "text": joined, "regen": False, **ref(joined, seq)}, f"copy:{seq}")
         answer.clear()
 
     for ev in events:
@@ -248,7 +263,7 @@ def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict |
     flush_answer(show=False)
     if regen and last:
         at, joined, seq, copyable = last
-        item = {"key": f"copy:{seq}", "type": "copy", "text": joined if copyable else None, "regen": True}
+        item = {"key": f"copy:{seq}", "type": "copy", "text": joined if copyable else None, "regen": True, **(ref(joined, seq) if copyable else {})}
         out[at:at + copyable] = [item]
     return out
 
@@ -514,7 +529,7 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
     band = band_data(tf_sum, ui.tf_board(ctx, tf_sum["node"]) if tf_sum else None, sid)
     topics += ui.band_topics(tf_sum)
     can_regen = bool(s.get("regen") and not closed and not offline and not stoppable and not live)
-    items = chat(events, url, tf_info=tf_info, regen=can_regen)
+    items = chat(events, url, tf_info=tf_info, regen=can_regen, sid=sid)
     delta = None if since is None or offline else changed_only(items, raw, since, more)
     last_user = next((e for e in reversed(events) if e.get("kind") == "user"), None)
     queues = stoppable and not (ui.is_claude(s) and live and live.get("answered"))

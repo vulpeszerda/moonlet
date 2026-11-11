@@ -1,5 +1,7 @@
 package com.stellaforge.moonlet.ui.griffin
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,8 +44,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -162,9 +168,13 @@ internal fun GriffinSessionScreen(
     val clipboard = LocalClipboardManager.current
     var sheet by remember { mutableStateOf<GriffinSheet?>(null) }
     var confirm by remember { mutableStateOf<GriffinDo?>(null) }
-    // 글 안 링크: 앱 안 주소면 그 화면, 아니면 브라우저(SDUI open_url과 같다)
-    val openLink: (String) -> Unit = remember(onOpen, onOpenUrl) {
-        { url -> ScreenLink.parse(url)?.let { onOpen(it.route, it.params) } ?: onOpenUrl(url) }
+    // 글 안 링크: 이 대화 안 답 참조면 그 답으로(LEADER-754), 앱 안 주소면 그 화면, 아니면 브라우저(SDUI open_url과 같다)
+    val openLink: (String) -> Unit = remember(session, onOpen, onOpenUrl) {
+        { url ->
+            val ref = answerRef(url)
+            if (ref != null && ref.first == session.sid) session.goToAnswer(ref.second)
+            else ScreenLink.parse(url)?.let { onOpen(it.route, it.params) } ?: onOpenUrl(url)
+        }
     }
     val perform: (GriffinDo) -> Unit = { d -> session.perform(d) { confirm = it } }
     val copy: (String, String) -> Unit = { text, message ->
@@ -297,6 +307,28 @@ private fun Conversation(
         if (i >= 0) listState.animateScrollToItem(i, -findHeight)
     }
     val markOf = { key: String -> if (word.isEmpty()) FindMark() else FindMark(word, key == find.at) }
+    // 답 참조를 누르면(LEADER-754) 그 답 첫 줄을 상단 바 바로 아래로(찾기와 같은 방식) 옮기고, 그 답 덩어리 뒤를 accent_soft로 칠했다가 지운다
+    var flashKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val flash = remember { Animatable(0f) }
+    LaunchedEffect(session.jump) {
+        val key = session.jump?.first ?: return@LaunchedEffect
+        val answer = answerKeys(v.items, key)
+        val i = answer.firstOrNull()?.let(keys::indexOf) ?: -1
+        if (i < 0) return@LaunchedEffect
+        flashKeys = answer.toSet()
+        flash.snapTo(1f)
+        withFrameNanos {} // 앞 대화를 받아 온 뒤면 [이전 보기]의 자리 되돌리기가 먼저 끝나게 — 그 스크롤이 이 이동을 끊지 않는다
+        listState.animateScrollToItem(i)
+        flash.animateTo(0f, tween(FLASH_MILLIS))
+        flashKeys = emptySet()
+    }
+    val gapPx = with(density) { 12.dp.toPx() }
+    val flashOf = { key: String ->
+        if (key in flashKeys) Modifier.drawBehind {
+            // 줄 사이 틈까지 덮어 한 덩어리로 보이게 위아래로 틈의 반씩 넓힌다
+            drawRect(c.accentSoft.copy(alpha = flash.value), Offset(0f, -gapPx / 2), Size(size.width, size.height + gapPx))
+        } else Modifier
+    }
     val jump = rememberCoroutineScope()
     val topPad = ScreenContentPadding.calculateTopPadding()
     val rowGap = 12.dp
@@ -342,12 +374,11 @@ private fun Conversation(
                         }
                     }
                 }
-                val lastMine = lastUserKey(v.items)
                 v.items.forEach { it ->
                     // 줄 하나 = 고르기 범위 하나 — 내 말·답도 끌어(폰은 길게 눌러) 고른다(LEADER-742, 말풍선 메뉴는 없앴다)
                     item(key = it.key, contentType = it.type) {
                         CompositionLocalProvider(LocalFindMark provides markOf(it.key)) {
-                            Page { SelectableText { ChatRow(it, session, open, copy, last = it.key == lastMine) } }
+                            Page(flashOf(it.key)) { SelectableText { ChatRow(it, session, open, copy) } }
                         }
                     }
                 }
@@ -405,9 +436,12 @@ private fun scrollSpot(state: LazyListState): Pair<String?, Int> {
 
 /** 본문 한 덩이의 자리: 칸 폭을 다 쓰고 좌우에 화면 여백(SDUI PageColumn과 같다). */
 @Composable
-private fun Page(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = Inset.PAGE)) { content() }
+private fun Page(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Box(modifier.fillMaxWidth().padding(horizontal = Inset.PAGE)) { content() }
 }
+
+/** 답 참조로 옮겨 간 답을 칠한 면이 사라지는 시간(LEADER-754, 약 1.2초). */
+internal const val FLASH_MILLIS = 1200
 
 /**
  * [이전 보기](SDUI load_more, LEADER-612·628): 그 줄이 한 번 화면 밖에 있다가 보이면 옛 대화 한 쪽을 더 받는다(처음 열 때 한꺼번에 그려진 것으로는 부르지 않는다).
