@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     # tf(taskforce) 노드 목록. 비어 있으면 tf 기본 위치(~/.config/taskforce/nodes.toml).
     tf_nodes_file: str = ""
     tf_cli_timeout_seconds: float = 20.0
+    tf_chat_timeout_seconds: float = 300.0  # 모듈과 대화(LEADER-733) — 한 답을 기다리는 시간
     # 노드마다 `taskforce watch`를 띄워 화면을 실시간 갱신할지. 노드 목록은 tf_scan_seconds마다 다시 읽는다.
     tf_watch: bool = True
     tf_scan_seconds: float = 15.0

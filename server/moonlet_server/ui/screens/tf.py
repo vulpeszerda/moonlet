@@ -1,6 +1,7 @@
 """tf 모니터링 — 이 맥에서 도는 tf 인스턴스의 모듈 상태·티켓을 보고, 루트 tf의 사람 inbox를 처리한다.
 
 화면: tf(루트 목록) → tf/node(인스턴스: inbox·모듈·진행 중인 흐름·하위 tf) → tf/module(모듈 티켓) → tf/ticket(내용·답하기·진행 스레드)
+      tf/module/info·doc(모듈 설정·프롬프트) · tf/module/chat(모듈과 읽기 전용 대화) — 집주인 전용
       tf/past(확인·답한 지난 보고·결정) · tf/flows(끝난 흐름) · tf/send(새 지시) · tf/log(실행 로그) · tf/access(누구에게 어떤 tf를 줄지, 집주인 전용)
 데이터는 전부 그 인스턴스의 taskforce 명령줄(tf.py)에서 온다. 하위 노드는 보기만 한다.
 """
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from ... import claude_quota, tf
+from ... import claude_quota, tf, tf_module
 from ...cc import EngineError, EngineOff
 from ...models import User, UserStatus
 from ..compat import ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER, LINK_RENDERER
@@ -818,6 +819,16 @@ def module_screen(ctx: UiContext) -> dict:
             pause_area,
             spacing="sm", bg="surface", radius="lg", padding="lg", width="fill",
         ),
+        # 모듈 상세(LEADER-733): 설정·프롬프트 보기와 읽기 전용 대화. 모듈 글과 Claude 계정은 집주인 것이라 집주인에게만
+        # 엔진 몫 줄(@await 등 — 긴 명령 맡기기)은 홈·프롬프트가 없어 뺀다
+        ctx.user.is_owner and m["address"].startswith("/") and _group(
+            _row_item(icon("description", size="m", color="secondary"),
+                      text("설정·프롬프트 보기", style="body_medium", weight=1), _chevron(),
+                      click=navigate("tf/module/info", node=node.id, addr=m["address"])),
+            _row_item(icon("chat", size="m", color="secondary"),
+                      text("이 모듈과 대화하기", style="body_medium", weight=1), _chevron(),
+                      click=navigate("tf/module/chat", node=node.id, addr=m["address"])),
+        ),
         chips("filter", [(k, f"{label} {counts[k]}" if k in counts else label) for k, label in MODULE_FILTERS], current, action=call("filter")),
         _group(*rows),
         more and button("더 보기", call("more"), variant="outlined", width="fill"),
@@ -920,6 +931,192 @@ def resume(ctx: UiContext) -> list:
     _tf(_cli(ctx).pause, node, ctx.user, ctx.params.get("addr", ""), "", resume=True)
     ctx.invalidate("tf", f"tf:{node.id}")
     return [toast("다시 켰어요"), reload()]
+
+
+# ---- 모듈 상세: 설정·프롬프트 보기 · 읽기 전용 대화(집주인 지시 LEADER-733) ----
+# 엔진에 설정·프롬프트를 내주는 명령이 아직 없어 홈의 정해진 글을 읽는다(tf_module.py, taskforce-engine#382). 홈은 고치지 않는다.
+
+
+def _owner_module(ctx: UiContext) -> tuple[tf.Node, str]:
+    if not ctx.user.is_owner:
+        raise UiError("모듈 설정과 대화는 집주인만 볼 수 있어요")
+    node = _node(ctx)
+    addr = ctx.params.get("addr", "")
+    if not tf.MODULE_ADDR.match(addr):
+        raise UiError("없는 모듈이에요")
+    return node, addr
+
+
+def _info(ctx: UiContext, node: tf.Node, addr: str) -> tf_module.ModuleInfo:
+    return _tf(tf_module.load_info, _cli(ctx), node, addr)
+
+
+def _kv(label: str, value: str, sub: str | None = None):
+    return _row_item(
+        text(label, style="body_medium", color="on_surface_variant"),
+        column(text(value, style="body_medium", font_weight="medium", align="end"),
+               sub and text(sub, style="body_small", color="on_surface_variant", align="end"),
+               spacing="none", weight=1, align="end"),
+    )
+
+
+def _setting_rows(info: tf_module.ModuleInfo) -> list:
+    run = info.manifest.get("run") or {}
+    models = info.agent.get("models") or {}
+    backends = info.agent.get("backends") or {}
+    timers = info.manifest.get("timers") or []
+    accepts = [a.get("kind") for a in info.manifest.get("accepts") or [] if a.get("kind")]
+    script = run.get("command") and "taskforce.sdk.agent_module" not in " ".join(map(str, run["command"]))
+    rows = [
+        _kv("실행 방식", "스크립트(LLM 없음)" if script else f"에이전트 · {info.backend}"),
+        not script and _kv("모델", str(info.agent.get("model") or "CLI 기본"),
+                           None if info.backend == "claude" else f"{info.backend}의 모델"),
+        *[_kv(f"모델 · {k}", str(v)) for k, v in models.items()],
+        *[_kv(f"에이전트 · {k}", str(v)) for k, v in backends.items()],
+        not script and _kv("추론 강도", "CLI 기본", "tf가 아직 정하지 않아요"),
+        _kv("동시 실행", str(run.get("concurrency", 1))),
+        run.get("timeout") and _kv("한 번 실행 한도", str(run["timeout"])),
+        accepts and _kv("받는 일", ", ".join(_kind(k) for k in accepts)),
+        *[_kv(f"정기 일정 · {t.get('name')}", str(t.get("cron") or t.get("every") or "")) for t in timers],
+    ]
+    return [r for r in rows if r]
+
+
+@ui_screen("tf/module/info")
+def module_info_screen(ctx: UiContext) -> dict:
+    node, addr = _owner_module(ctx)
+    names = _names(ctx, node)
+    info = _info(ctx, node, addr)
+    name = _who(names, addr)
+    return screen(
+        f"{name} 설정",
+        info.home is None and row(
+            icon("warning", size="m", color="error"),
+            text("모듈 홈을 찾지 못해 설정·플레이북을 읽지 못했어요. 규칙만 보여요.", style="body_small", color="error", weight=1),
+            spacing="sm", align="center", bg="surface", radius="lg", padding="lg", width="fill",
+        ),
+        _section("설정"),
+        _group(*_setting_rows(info)) if info.home else _empty("설정 파일을 읽지 못했어요"),
+        # 편집(지시 2): 엔진 명령이 생길 때까지 보기만(Leader 설계 방향 — 남의 홈 파일을 고치지 않는다)
+        column(
+            row(icon("edit", size="m", color="outline"), text("모델 바꾸기", style="title_small", font_weight="semibold", weight=1),
+                _pill("준비 중"), spacing="sm", align="center", width="fill"),
+            text("tf 엔진에 모듈 설정을 바꾸는 기능이 생기면 여기서 바꿀 수 있어요. 지금은 보기만 해요.",
+                 style="body_small", color="on_surface_variant"),
+            text("적용 시점: 바꾸면 다음 실행부터 — 모듈은 실행할 때마다 설정을 다시 읽어서 엔진 재시작이 필요 없어요.",
+                 style="body_small", color="on_surface_variant"),
+            button(f"엔진 issue {tf_module.ENGINE_ISSUE.split('/')[-1]}", open_url(tf_module.ENGINE_ISSUE_URL), variant="text", icon="open_in_new"),
+            spacing="xs", bg="surface", radius="lg", padding="lg", width="fill",
+        ),
+        _section("프롬프트", len(info.docs)),
+        text("모듈이 일할 때 이 순서로 받아요. 위가 우선이에요.", style="body_small", color="on_surface_variant", padding=["none", "xs"]),
+        _group(*[_doc_row(node, addr, d, i) for i, d in enumerate(info.docs, 1)]),
+        info.skills and _section("스킬", len(info.skills)),
+        info.skills and text("일의 종류에 맞을 때 모듈이 꺼내 읽는 절차예요.", style="body_small", color="on_surface_variant", padding=["none", "xs"]),
+        info.skills and _group(*[_doc_row(node, addr, d) for d in info.skills]),
+        info.masked and text(f"비밀처럼 보이는 글자 {info.masked}곳을 가렸어요.", style="body_small", color="on_surface_variant",
+                             padding=["none", "xs"]),
+        topics=[f"tf:{node.id}"],
+        bg=GROUPED,
+    )
+
+
+def _doc_row(node: tf.Node, addr: str, d: tf_module.Doc, order: int | None = None):
+    return _row_item(
+        column(
+            text(f"{order}. {d.title}" if order else d.title, style="body_medium", font_weight="medium"),
+            text(d.source or f"{len(d.text):,}자", style="body_small", color="on_surface_variant", max_lines=2),
+            spacing="none", weight=1,
+        ),
+        _chevron(),
+        click=navigate("tf/module/doc", node=node.id, addr=addr, doc=d.key),
+    )
+
+
+@ui_screen("tf/module/doc")
+def module_doc_screen(ctx: UiContext) -> dict:
+    node, addr = _owner_module(ctx)
+    d = _info(ctx, node, addr).doc(ctx.params.get("doc", ""))
+    if d is None:
+        raise UiError("없는 글이에요")
+    return screen(
+        d.title,
+        text(f"{d.source} · {len(d.text):,}자", style="body_small", color="on_surface_variant", padding=["none", "xs"]),
+        column(*md.blocks(d.text), spacing="xs", bg="surface", radius="lg", padding="lg", width="fill"),
+        topics=[f"tf:{node.id}"],
+        bg=GROUPED,
+    )
+
+
+CHAT_EXAMPLES = ("요즘 뭐 하고 있어?", "가장 최근에 끝낸 일은 어떻게 처리했어?")
+
+
+def _chat_bubble(name: str, msg: dict):
+    mine, err = msg["role"] == "me", msg["role"] == "error"
+    head = " · ".join([("나" if mine else "오류" if err else name), _clock(msg["at"])])
+    value = msg["text"]
+    fg = "status_blocked_text" if err else "on_accent_soft" if mine else "text"
+    body = md.blocks(value) if "\n" in value.strip() else [text(md.inline(value), style="body_medium", color=fg)]
+    return _thread_item(head, column(*body, spacing="xs", radius="lg", padding=["sm", "md"],
+                                     bg="status_blocked_bg" if err else "accent_soft" if mine else "surface"), mine)
+
+
+@ui_screen("tf/module/chat")
+def module_chat_screen(ctx: UiContext) -> dict:
+    node, addr = _owner_module(ctx)
+    names = _names(ctx, node)
+    name = _who(names, addr)
+    conv = ctx.app.state.tf_chat.get(ctx.user.id, node.id, addr)
+    info = _info(ctx, node, addr)
+    model = info.model or "CLI 기본 모델"
+    intro = column(
+        text(f"{name}가 일할 때 받는 규칙·플레이북과 같은 모델({model})로 답해요.", style="body_small", color="on_surface_variant"),
+        text("읽기 전용이에요. 모듈 홈의 파일을 읽을 수만 있고, 파일·티켓은 바꾸지 못해요. 일을 시키려면 [새 지시 보내기]를 써 주세요.",
+             style="body_small", color="on_surface_variant"),
+        info.backend != "claude" and text(f"이 모듈은 {info.backend}로 일하지만 대화는 Claude로 해요.", style="body_small", color="error"),
+        spacing="xs", bg="surface", radius="lg", padding="lg", width="fill",
+    )
+    entries = [_chat_bubble(name, m) for m in conv.messages]
+    waiting = conv.busy and _thread_item(name, row(_dot("live"), text("생각하는 중…", style="body_small", color="text_muted"),
+                                                   spacing="sm", align="center", padding=["sm", "md"]))
+    examples = not conv.messages and column(
+        text("이렇게 물어볼 수 있어요", style="label_medium", color="on_surface_variant"),
+        *[button(q, call("send", text=q), variant="outlined") for q in CHAT_EXAMPLES],
+        spacing="xs", padding=["none", "xs"],
+    )
+    chat = ctx.client_version >= COMPOSER_RENDERER
+    old_input = not chat and row(
+        text_field("text", placeholder=f"{name}에게 묻기", multiline=True, weight=1),
+        icon_button("send", call("send"), description="보내기"),
+        spacing="xs", align="center", width="fill",
+    )
+    return screen(
+        f"{name}와 대화",
+        intro, examples, *entries, waiting, old_input,
+        actions=[icon_button("refresh", call("reset", confirm="대화를 지우고 새로 시작할까요?"), description="새 대화")] if conv.messages else None,
+        topics=[tf_module.topic(node.id, addr)],
+        **({"composer": composer("text", call("send"), placeholder=f"{name}에게 묻기", disabled=conv.busy,
+                                 hint="답을 기다리는 중이에요" if conv.busy else None),
+            "stick_bottom": True} if chat else {}),
+        bg=GROUPED,
+    )
+
+
+@ui_action("tf/module/chat", "send")
+def module_chat_send(ctx: UiContext) -> None:
+    node, addr = _owner_module(ctx)
+    question = (ctx.text("text") or str(ctx.arg("text", "") or "")).strip()
+    if not question:
+        raise UiError("물어볼 내용을 적어 주세요")
+    chat = ctx.app.state.tf_chat
+    _tf(chat.ask, ctx.user.id, node, addr, question[:4000])
+    ctx.after.append(lambda: chat.start(ctx.user.id, node, addr))
+
+
+@ui_action("tf/module/chat", "reset")
+def module_chat_reset(ctx: UiContext) -> None:
+    node, addr = _owner_module(ctx)
+    _tf(ctx.app.state.tf_chat.reset, ctx.user.id, node.id, addr)
 
 
 # ---- 지난 보고·결정(moonlet #152) ----

@@ -16,7 +16,7 @@ from moonlet_server.ui.nodes import (
 from sqlalchemy import select
 
 from moonlet_server import cc_view, secret_store, tools
-from moonlet_server.models import StudioSet
+from moonlet_server.models import StudioSet, User
 from moonlet_server.release_queue import Change, Queue, ReleaseQueue
 from moonlet_server.releases import ReleaseStore
 from moonlet_server.ui.compat import downgrade
@@ -67,6 +67,11 @@ SNAPSHOTS = [
     ("tf", "tf", {}),
     ("tf-node", "tf/node", {"node": "tftf:/"}),
     ("tf-module", "tf/module", {"node": "tftf:/", "addr": "/DV"}),
+    # 모듈 상세(LEADER-733): 설정·프롬프트 · 글 하나(플레이북) · 대화(처음 연 모습 / 답 둘 + 셋째 질문을 기다리는 중)
+    ("tf-module-info", "tf/module/info", {"node": "tftf:/", "addr": "/DV"}),
+    ("tf-module-doc", "tf/module/doc", {"node": "tftf:/", "addr": "/DV", "doc": "playbook"}),
+    ("tf-module-chat-empty", "tf/module/chat", {"node": "tftf:/", "addr": "/AU"}),
+    ("tf-module-chat", "tf/module/chat", {"node": "tftf:/", "addr": "/DV"}),
     ("tf-ticket", "tf/ticket", {"node": "tftf:/", "t": "UP-10"}),
     ("tf-ticket-chat", "tf/ticket", {"node": "tftf:/", "t": "LEADER-470"}),  # 대화창 스레드 + PDF 첨부(LEADER-469)
     ("tf-ticket-thread", "tf/ticket", {"node": "tftf:/", "t": "LEADER-120"}),  # 엔진 줄·기다리는 티켓·리더 글·동작 링크(LEADER-492)
@@ -370,9 +375,10 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
     client.app.state.settings.cc_tf_node = "tftf:/"  # 그리핀이 잇는 tf = 시험 tf(번호 링크·'이 지시를 낸 대화', AR-32)
     (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL, "shows": {
         "LEADER-470": SHOW_CHAT, "LEADER-120": SHOW_THREAD, "UP-9": SHOW_ANSWERED,
-        "LEADER-578": SHOW_WAITING, "LEADER-580": SHOW_WAITING_PROGRESS}},
+        "LEADER-578": SHOW_WAITING, "LEADER-580": SHOW_WAITING_PROGRESS}, "rules": MODULE_RULES},
                                                   ensure_ascii=False))
     owner = login(client, OWNER)
+    fill_module(client, owner)
     client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
     family = login(client, FAMILY)
     for text in CHECKLIST:
@@ -427,6 +433,76 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                                                               "action": "cancel_waiting", "args": {"id": 2}, "form": {"msg": "쓰던 글"}})
     out.append(("admin-cc-queued-cancel", _Rendered(r)))
     return out
+
+
+# 모듈 상세 장면(LEADER-733): 실제 moonlet tf DV 홈의 글을 줄인 것
+MODULE_RULES = """# [1] 이 층의 규칙 (rules.md — 이 층의 바깥이 정함)
+
+## 0. 이 층은 무엇인가
+- **Moonlet**: 집주인과 가족만 쓰는 개인 앱(서버 FastAPI + 클라이언트 Kotlin Multiplatform).
+
+# [2] /DV의 R&R (CHARTER.md 등록본 — 모듈이 못 고침, 바꾸려면 Leader에 decision)
+
+# DV의 R&R — 구축·운영, 등록 담당
+승인된 설계를 모듈로 만들어 등록하고, 운영 이상에 대응한다.
+
+# [3] /DV의 규칙 (RULES.md — 모듈이 직접 고침)
+
+- 엔진이 반영을 거절하면 고쳐서 다시 밀어붙이지 않는다.
+
+# [4] /DV의 목표 (GOALS.md — 모듈이 R&R 범위 안에서 직접 고침)
+
+- 승인된 설치·반영은 받은 날 안에 끝낸다."""
+MODULE_PLAYBOOK = """# DV 플레이북
+
+## 나는 누구인가
+나는 가족이 매일 쓰는 Moonlet을 고치고 올리는 운영 반장이다. 깨뜨리지 않는 것이 빨리 하는 것보다 먼저다.
+- 근거(승인 티켓·상시 승인) 없이는 손대지 않는다. 엔진이 거절하면 우기지 않고 이유와 함께 멈춘다.
+- 같은 일을 두 번 하면 스크립트로 만든다(`python3 bin/dvops.py …`).
+
+## 받는 일
+| 종류 | 끝 | 스킬 |
+|---|---|---|
+| moonlet-fix | PR·머지·반영·배포 끝 확인까지 | moonlet-fix |
+| ops `release_app` | 바로 배포 | app-release |
+"""
+MODULE_ANSWER = """지금은 **DV-45**(한도 분류 고치기)를 처리하고 있어요. 테스트를 돌리는 단계예요.
+
+최근 끝낸 일은 이래요.
+- **DV-100**: Moonlet 서버 고침을 머지하고 운영 서버에 반영했어요.
+- **DV-99**: 앱 배포를 묶어 한 번에 올렸어요.
+
+더 알고 싶은 티켓 번호를 말해 주면 그 티켓의 본문과 결과를 보고 답할게요."""
+
+
+def fill_module(client, owner):
+    inst = Path(client.app.state.settings.tf_nodes_file).parent / "tftf"
+    home = inst / ".taskforce" / "homes" / "DV"
+    for skill, desc in (("moonlet-fix", "Moonlet 소스를 고칠 때 — 개발 자리·worktree·테스트·PR·머지"),
+                        ("app-release", "개발 티켓 끝내기 직전 '끝 확인', ops release_app")):
+        (home / "skills" / skill).mkdir(parents=True)
+        (home / "skills" / skill / "SKILL.md").write_text(f"---\nname: {skill}\ndescription: {desc}\n---\n# 스킬 {skill}\n")
+    (home / "module.toml").write_text(
+        'id = "DV"\nsummary = "구축·운영 — 승인된 모듈을 설치·반영하고, 엔진 문제를 GitHub issue로 올린다"\n'
+        '[run]\ncommand = ["python3", "-m", "taskforce.sdk.agent_module"]\nmode = "oneshot"\ntimeout = "2h"\nconcurrency = 7\n'
+        + "".join(f'[[accepts]]\nkind = "{k}"\n' for k in ("build", "engine-issue", "ops", "moonlet-fix", "improve"))
+        + '[[timers]]\nname = "release-batch"\ncron = "*/30 * * * *"\n[[timers]]\nname = "build-clean"\ncron = "15 * * * *"\n')
+    (home / "agent.toml").write_text('allowed_tools = ["Bash(tf:*)", "Read"]\n[models]\nengine-issue = "sonnet"\nops = "sonnet"\n'
+                                     'release-batch = "sonnet"\n')
+    (home / "MODULE.md").write_text(MODULE_PLAYBOOK)
+    with client.app.state.db.open() as session:
+        owner_id = session.scalars(select(User.id).where(User.email == OWNER)).one()
+    conv = client.app.state.tf_chat.get(owner_id, "tftf:/", "/DV")
+    now = time.time()
+    conv.messages = [
+        {"role": "me", "text": "요즘 뭐 하고 있어?", "at": now - 600},
+        {"role": "module", "text": MODULE_ANSWER, "at": now - 580},
+        {"role": "me", "text": "DV-99는 왜 묶어서 배포했어?", "at": now - 300},
+        {"role": "module", "text": "연달아 머지된 PR이 셋이라서요. 배포마다 가족 기기에 업데이트 알림이 가니, 층 규칙대로 모아서 한 번에 올렸어요.",
+         "at": now - 280},
+        {"role": "me", "text": "다음 배포는 언제 해?", "at": now - 20},
+    ]
+    conv.busy = True
 
 
 class _Rendered:
