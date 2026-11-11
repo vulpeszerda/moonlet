@@ -239,6 +239,12 @@ class TfCli:
             raise TfError("잘못된 모듈이에요")
         return self.run(node, "rules", "--", node.path, module.lstrip("/"), parse=False)
 
+    def module(self, node: Node, module: str) -> dict:
+        """모듈 하나의 홈·실행 설정·agent.toml·실행 때 시스템 프롬프트 전문(taskforce-engine#383). 옛 엔진에는 없어 TfError."""
+        if not MODULE_ADDR.match(module):
+            raise TfError("잘못된 모듈이에요")
+        return self.human(node, "module", "--", module.lstrip("/"))
+
     def logs(self, node: Node, run_id: str, stream: str) -> str:
         if not RUN_ID.match(run_id) or stream not in ("out", "err"):
             raise TfError("잘못된 요청이에요")

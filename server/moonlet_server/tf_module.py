@@ -1,11 +1,12 @@
 """tf 모듈 상세 — 모듈 하나의 설정·프롬프트 보기와 읽기 전용 대화(집주인 지시 LEADER-733).
 
-엔진에 모듈 설정·프롬프트를 내주는 명령이 아직 없어서(taskforce-engine#382) 임시로:
-  - 홈은 설치 기본 자리(`<층 폴더>/.taskforce/homes/<ID>`)에서 찾고, 그 안의 정해진 글(module.toml·agent.toml·MODULE.md·skills/*/SKILL.md)만 읽는다.
+  - 홈 위치·agent.toml·실행 때 시스템 프롬프트 전문은 엔진 명령 `human module`로 받는다(taskforce-engine#383).
+    그 명령이 없는 옛 엔진이면 설치 기본 자리(`<층 폴더>/.taskforce/homes/<ID>`)를 홈으로 보고 agent.toml을 읽는다.
+  - 화면에 보일 글(module.toml·MODULE.md·skills/*/SKILL.md)은 그 홈에서 읽기만 한다.
   - 규칙(층 규칙·R&R·RULES·GOALS)은 엔진 명령 `rules`로 받는다 — 실행 때 엔진이 넣는 것과 같은 글이다.
-  - 홈 파일을 고치지 않는다. 모델 바꾸기는 엔진 명령이 생기면 그것으로 한다(Leader 설계 방향 — 사람 창구가 남의 홈을 고치지 않는다).
+  - 홈 파일을 고치지 않는다. 모델 바꾸기는 고를 모델 목록을 정한 뒤 엔진 명령(`human set-model`)으로 한다(LEADER-747).
 
-대화는 그 모듈이 일할 때의 시스템 프롬프트(규칙 + MODULE.md)·모델·홈 폴더로 claude를 띄우되, 읽기 전용으로 막는다:
+대화는 그 모듈이 일할 때의 시스템 프롬프트(엔진이 준 전문, 옛 엔진이면 규칙 + MODULE.md)·모델·홈 폴더로 claude를 띄우되, 읽기 전용으로 막는다:
   `--restricted`(명령 실행 도구를 빼고 파일 도구를 홈 안으로 가둠) + 보이는 도구 Read·Glob·Grep만 + 묻는 권한은 모두 거절(dontAsk)
   + 세션 기록을 남기지 않음(`--no-session-persistence`) + 설정·MCP·스킬을 읽지 않음. tf 명령(Bash)이 없으니 티켓 상태도 못 바꾼다.
   티켓은 서버가 읽기 명령(board·tickets·show)으로 읽어 질문과 함께 넘긴다. 대화는 서버 메모리에만 둔다(재시작하면 사라짐).
@@ -27,8 +28,6 @@ from .tf import MODULE_ADDR, Node, TfCli, TfError
 
 log = logging.getLogger(__name__)
 
-ENGINE_ISSUE = "vulpeszerda/taskforce-engine#382"
-ENGINE_ISSUE_URL = "https://github.com/vulpeszerda/taskforce-engine/issues/382"
 # 화면·대화에 내보내기 전에 가리는 비밀 꼴 글자(구글 OAuth·개인 키·API 토큰). 모듈 글에 비밀을 적지 않는 것이 규칙이고, 이건 그물이다.
 # 낱말을 쪼개 적는다 — 커밋 전 비밀 검사(층 규칙 2절 grep)가 이 패턴 자체에 걸리지 않게
 _OAUTH, _PKEY, _STORE = "GOC" "SPX", "private" "_key", "store" "Password"
@@ -61,7 +60,7 @@ def mask(text: str) -> tuple[str, int]:
 
 
 def module_home(node: Node, addr: str) -> Path | None:
-    """모듈 홈(임시: 설치 기본 자리 — 엔진이 홈 위치를 내주는 명령이 없다, taskforce-engine#382)."""
+    """옛 엔진(`human module` 없음)일 때의 모듈 홈 — 설치 기본 자리."""
     if not MODULE_ADDR.match(addr or ""):
         raise TfError("잘못된 모듈이에요")
     home = Path(node.path) / ".taskforce" / "homes" / addr.lstrip("/")
@@ -98,6 +97,7 @@ class ModuleInfo:
     docs: list[Doc]  # 모듈이 받는 순서: 규칙 묶음들 → 플레이북
     skills: list[Doc]
     masked: int = 0  # 가린 비밀 꼴 글자 수
+    prompt: str | None = None  # 엔진이 준 실행 때 시스템 프롬프트 전문(옛 엔진이면 None)
 
     @property
     def backend(self) -> str:
@@ -113,8 +113,8 @@ class ModuleInfo:
         return next((d for d in self.docs + self.skills if d.key == key), None)
 
     def system_prompt(self) -> str:
-        """대화의 시스템 프롬프트: 실행 때처럼 규칙 → 플레이북, 끝에 읽기 전용 안내."""
-        return "\n\n---\n\n".join(d.text for d in self.docs if d.text.strip()) + CHAT_NOTE
+        """대화의 시스템 프롬프트: 실행 때와 같은 글(엔진이 준 전문, 옛 엔진이면 규칙 → 플레이북), 끝에 읽기 전용 안내."""
+        return (self.prompt or "\n\n---\n\n".join(d.text for d in self.docs if d.text.strip())) + CHAT_NOTE
 
 
 def split_rules(text: str) -> list[tuple[str, str]]:
@@ -142,7 +142,14 @@ def _rule_title(source: str) -> str:
 
 
 def load_info(cli: TfCli, node: Node, addr: str) -> ModuleInfo:
-    home = module_home(node, addr)
+    try:
+        engine = cli.module(node, addr)
+    except TfError:  # 옛 엔진 — 명령이 없다
+        engine = None
+    if engine:
+        home = Path(engine["home"]) if engine.get("home") and Path(engine["home"]).is_dir() else None
+    else:
+        home = module_home(node, addr)
     masked = 0
 
     def clean(text: str) -> str:
@@ -154,7 +161,8 @@ def load_info(cli: TfCli, node: Node, addr: str) -> ModuleInfo:
     rules_text = cli.rules(node, addr)
     docs = [Doc(f"r{i}", _rule_title(src), src, clean(body)) for i, (src, body) in enumerate(split_rules(rules_text), 1)]
     manifest = _toml(home / "module.toml") if home else {}
-    agent = _toml(home / "agent.toml") if home else {}
+    agent = engine["agent"] if engine and engine.get("agent") is not None else _toml(home / "agent.toml") if home else {}
+    prompt = clean(engine["system_prompt"]) if engine and engine.get("system_prompt") else None
     skills: list[Doc] = []
     if home:
         playbook = _read(home / "MODULE.md")
@@ -165,7 +173,7 @@ def load_info(cli: TfCli, node: Node, addr: str) -> ModuleInfo:
             body = _read(d / "SKILL.md")
             if body.strip():
                 skills.append(Doc(f"skill:{d.name}", d.name, _skill_desc(body), clean(body)))
-    return ModuleInfo(home, manifest, agent, docs, skills, masked)
+    return ModuleInfo(home, manifest, agent, docs, skills, masked, prompt)
 
 
 def _skill_desc(body: str) -> str:

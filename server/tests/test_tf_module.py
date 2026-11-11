@@ -128,7 +128,7 @@ def test_info_shows_settings_prompt_order_and_masks_secrets(env):
     t = texts(r.json())
     for want in ("에이전트 · claude", "모델 · 노력", "opus · 기본", "운영 일의 모델", "sonnet", "7", "2h", "30분마다", "준비 중"):
         assert want in t, want
-    assert any(x.startswith("모델 바꾸기는 준비 중이에요") and "#382" in x for x in t)
+    assert "모델 바꾸기는 준비 중이에요. 지금은 보기만 해요." in t  # 엔진 기능 번호는 적지 않는다(LEADER-747)
     assert "*/30 * * * *" not in t and "추론 강도" not in t
     # 실행 때 받는 순서: 층 규칙 → R&R → RULES → GOALS → MODULE.md(글 속 '# [9]'는 머리가 아니다)
     order = [x for x in t if x[:2] in ("1.", "2.", "3.", "4.", "5.", "6.")]
@@ -159,6 +159,27 @@ def test_info_without_home_shows_rules_only(env):
     assert r.status_code == 200, r.text
     t = texts(r.json())
     assert any("모듈 홈을 찾지 못해" in x for x in t) and "1. 층 규칙" in t and "5. 플레이북(MODULE.md)" not in t
+
+
+def test_engine_module_command_gives_home_config_and_prompt(env, tmp_path):
+    """엔진에 `human module`이 있으면(taskforce-engine#383) 홈 위치를 짐작하지 않고, 설정·시스템 프롬프트도 엔진 것을 쓴다."""
+    client, bin_dir = env
+    make_home(client, bin_dir)  # 기본 자리의 홈은 쓰이지 않아야 한다
+    home = tmp_path / "elsewhere"
+    home.mkdir()
+    (home / "module.toml").write_text('id = "DV"\n[run]\ncommand = ["python3", "-m", "taskforce.sdk.agent_module"]\n')
+    (home / "MODULE.md").write_text("# 다른 자리 플레이북\n")
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["module"] = {"module": "DV", "home": str(home), "agent": {"model": "sonnet"},
+                      "system_prompt": f"엔진이 만든 프롬프트\n## 일하는 법 (taskforce 모듈)\n키: {OAUTH}-abcdefghijklmnop"}
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    node = tf.load_nodes(client.app.state.settings)[0]
+    info = tf_module.load_info(tf.TfCli(client.app.state.settings), node, "/DV")
+    assert info.home == home and info.model == "sonnet"
+    assert any("다른 자리 플레이북" in d.text for d in info.docs)
+    sp = info.system_prompt()
+    assert sp.startswith("엔진이 만든 프롬프트") and "일하는 법 (taskforce 모듈)" in sp and OAUTH not in sp
+    assert "module" in [c["args"][2] for c in calls(bin_dir) if c["args"][0] == "human"]
 
 
 def wait_idle(client, addr="/DV"):
@@ -208,7 +229,7 @@ def test_chat_runs_read_only_claude_in_module_home(env, tmp_path):
     # 맥락: 이 모듈의 지금 티켓 + 질문에 나온 티켓(읽기 명령 show)
     assert "DV-45" in call["stdin"] and "## 티켓 UP-10" in call["stdin"] and call["stdin"].rstrip().endswith("UP-10은 왜 이렇게 했어?")
     tf_cmds = {c["args"][0] if c["args"][0] != "human" else c["args"][2] for c in calls(bin_dir)}
-    assert tf_cmds <= {"rules", "board", "tickets", "show"}  # 상태를 바꾸는 tf 명령을 부르지 않는다
+    assert tf_cmds <= {"rules", "module", "board", "tickets", "show"}  # 상태를 바꾸는 tf 명령을 부르지 않는다
     assert before == {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
 
     data = chat_screen(client, owner)
@@ -280,6 +301,9 @@ def test_live_restricted_claude_reads_home_only(tmp_path, monkeypatch):
     class Cli:
         def rules(self, node, addr):
             return "# [1] 이 층의 규칙 (rules.md)\n\n시험 규칙"
+
+        def module(self, node, addr):
+            raise tf.TfError("옛 엔진")  # 홈은 아래 module_home으로 준다
 
         def board(self, node):
             return {"modules": []}

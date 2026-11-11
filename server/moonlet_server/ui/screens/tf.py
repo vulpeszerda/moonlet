@@ -942,7 +942,7 @@ def resume(ctx: UiContext) -> list:
 
 
 # ---- 모듈 상세: 설정·프롬프트 보기 · 읽기 전용 대화(집주인 지시 LEADER-733) ----
-# 엔진에 설정·프롬프트를 내주는 명령이 아직 없어 홈의 정해진 글을 읽는다(tf_module.py, taskforce-engine#382). 홈은 고치지 않는다.
+# 홈 위치·설정·시스템 프롬프트는 엔진 명령 `human module`로 받고, 글은 그 홈에서 읽기만 한다(tf_module.py). 홈은 고치지 않는다.
 
 
 def _owner_module(ctx: UiContext) -> tuple[tf.Node, str]:
@@ -1004,7 +1004,7 @@ def _cron_label(expr: str) -> str:
 
 
 def _model_row(value: str, sub: str | None):
-    """모델 · 노력 — 바꾸는 엔진 명령(taskforce-engine#382)이 생길 때까지 '준비 중'으로 보기만 한다(누를 수 없음)."""
+    """모델 · 노력 — 고를 모델 목록을 어디서 받을지 정할 때까지 '준비 중'으로 보기만 한다(누를 수 없음, LEADER-747)."""
     return _row_item(
         text("모델 · 노력", style="body_medium", color="on_surface_variant"),
         column(text(value, style="body_medium", color="text_muted", align="end"),
@@ -1029,8 +1029,8 @@ def module_info_screen(ctx: UiContext) -> dict:
         ),
         _section("설정"),
         _group(*_setting_rows(info)) if info.home else _empty("설정 파일을 읽지 못했어요"),
-        # 편집(지시 2): 엔진 명령이 생길 때까지 보기만(Leader 설계 방향 — 남의 홈 파일을 고치지 않는다)
-        info.home and text(f"모델 바꾸기는 준비 중이에요(tf 엔진 기능 {tf_module.ENGINE_ISSUE.split('/')[-1]} 기다림). 지금은 보기만 해요.",
+        # 편집(지시 2): 모델 목록 출처를 정할 때까지 보기만(LEADER-747 — 남의 홈 파일을 고치지 않는다)
+        info.home and text("모델 바꾸기는 준비 중이에요. 지금은 보기만 해요.",
                            style="body_small", color="text_muted", padding=["none", "xs"]),
         _section("프롬프트", len(info.docs)),
         text("모듈이 일할 때 이 순서로 받아요. 위가 우선이에요.", style="body_small", color="on_surface_variant", padding=["none", "xs"]),
