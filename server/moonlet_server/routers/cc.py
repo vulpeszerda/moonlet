@@ -117,6 +117,21 @@ async def session_list(user: CurrentUser, session: SessionDep, request: Request,
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 
 
+@router.get("/new")
+async def new_session(user: CurrentUser, session: SessionDep, request: Request, r: int | None = None, b: str | None = None,
+                      m: str | None = None, p: str | None = None, tf: str | None = None, title: str | None = None) -> dict:
+    """그리핀 알파의 새 세션 화면 데이터(DV-804, cc_view.new_view). 동작은 SDUI 액션(route admin.cc/new)을 그대로 쓴다.
+    옛 앱·기존 그리핀은 이 길을 부르지 않는다(SDUI 화면 그대로)."""
+    _owner(user)
+    params = {k: str(v) for k, v in (("r", r), ("b", b), ("m", m), ("p", p), ("tf", tf), ("title", title)) if v is not None}
+    ctx = cc_view.new_context(user, session, request.app, params)
+    request.state.usage = ("screen", cc_view.NEW_ROUTE, "native")
+    try:
+        return await run_in_threadpool(cc_view.new_view, ctx)
+    except UiError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+
+
 @router.get("/sessions/{sid}")
 async def session_view(sid: int, user: CurrentUser, session: SessionDep, request: Request, pages: int = 1,
                        since: int | None = None) -> dict:
