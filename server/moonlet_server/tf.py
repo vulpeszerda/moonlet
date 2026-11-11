@@ -233,6 +233,18 @@ class TfCli:
         args = [f"--to={to}", f"--status={status}", f"--limit={limit}"] + ([f"--before={before}"] if before else [])
         return self.human(node, "tickets", *args)
 
+    def rules(self, node: Node, module: str) -> str:
+        """그 모듈 앞에 엔진이 쌓아 넣는 규칙 전문(층 규칙 → R&R 등록본 → RULES.md → GOALS.md). 엔진 명령 `rules`(읽기만)."""
+        if not MODULE_ADDR.match(module):
+            raise TfError("잘못된 모듈이에요")
+        return self.run(node, "rules", "--", node.path, module.lstrip("/"), parse=False)
+
+    def module(self, node: Node, module: str) -> dict:
+        """모듈 하나의 홈·실행 설정·agent.toml·실행 때 시스템 프롬프트 전문(taskforce-engine#383). 옛 엔진에는 없어 TfError."""
+        if not MODULE_ADDR.match(module):
+            raise TfError("잘못된 모듈이에요")
+        return self.human(node, "module", "--", module.lstrip("/"))
+
     def logs(self, node: Node, run_id: str, stream: str) -> str:
         if not RUN_ID.match(run_id) or stream not in ("out", "err"):
             raise TfError("잘못된 요청이에요")

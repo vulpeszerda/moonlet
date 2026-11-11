@@ -72,6 +72,8 @@ if pos[0] == "human":
     print(json.dumps(out, ensure_ascii=False))
 elif pos[0] == "logs":
     print("로그 내용")
+elif pos[0] == "rules":
+    print(data.get("rules", "(규칙 없음)"))
 else:
     print("ok")
 '''
