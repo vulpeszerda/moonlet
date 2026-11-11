@@ -61,7 +61,9 @@ class GriffinSnapshotTest {
         for (file in File(dir, "griffin/list").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }) {
             val list = json.decodeFromString(GriffinList.serializer(), file.readText())
             val name = file.nameWithoutExtension
-            val state = { GriffinListState(FixedRepo(list = list), emptyMap(), CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } } }
+            // 레포 목록(admin-cc)만 params 없음 — 세션 목록·보관함은 앱처럼 params가 있어야 거르기 버튼이 나온다
+            val params = if (name == "admin-cc") emptyMap() else mapOf("r" to name)
+            val state = { GriffinListState(FixedRepo(list = list), params, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } } }
             val screen: @Composable () -> Unit = {
                 Phone { GriffinListScreen(remember { state() }, emptyFlow(), remember { LazyListState() }, title = null, onBack = {}, onOpen = { _, _ -> }, live = false) }
             }

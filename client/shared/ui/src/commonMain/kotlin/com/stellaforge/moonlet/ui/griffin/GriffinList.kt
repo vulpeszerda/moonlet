@@ -359,7 +359,7 @@ private fun ListBody(
         ) {
             d.intro?.let { t ->
                 item(key = "#intro") {
-                    Text(t.keepWords(), style = MaterialTheme.typography.bodySmall, color = c.textMuted, modifier = Modifier.padding(horizontal = Inset.PAGE))
+                    Text(t.keepWords(), style = MaterialTheme.typography.bodySmall, color = c.textMuted, modifier = Modifier.padding(horizontal = Inset.PAGE).padding(top = Inset.PAGE))
                 }
             }
             if (d.waiting.isNotEmpty()) {
