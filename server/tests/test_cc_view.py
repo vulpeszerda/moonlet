@@ -279,8 +279,32 @@ def test_home_list_has_the_same_rows_as_sdui_home(client):
     assert waiting, "가짜 엔진에 답을 기다리는 세션이 있어야 맞대 볼 수 있다"
     assert [(w["title"], w["overline"]) for w in data["waiting"]] == [(n["headline"], n["overline"]) for n in waiting]
     assert all(w["do"] == {"route": "admin.cc/session", "params": {"s": str(w["id"])}} for w in data["waiting"])
+    # 옛 앱(v 없음)은 상단 바 입구를 SDUI 홈과 같이 그대로 받는다(LEADER-755 전 모양)
     assert [a["label"] for a in data["actions"]] == [a.get("description") for a in sdui["actions"]]
+    assert "menu" not in data and "fab" not in data
     assert data["topics"] == sdui["topics"]
+
+
+def test_home_menu_for_new_app(client):
+    """v=2 앱(LEADER-755): 상단 바 입구 대신 [⋮] 시트 카드(① 레포 없는 대화 ② 예약 작업·레포 관리)와 [+ 레포 추가] fab.
+    옛 입구와 같은 엔진·같은 화면을 연다. 레포가 없으면 빈 목록 버튼은 없다(fab와 같은 일)."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    old = lists(client, owner).json()
+    data = lists(client, owner, v=2).json()
+    assert "actions" not in data
+    talk, manage = data["menu"]
+    assert [(i["icon"], i["title"], i["do"]) for i in talk] == [(a["icon"], a["label"], a["do"]) for a in old["actions"] if a["icon"] == "chat"]
+    assert talk and all(i["note"] == "레포 없이 바로 대화해요" for i in talk)
+    assert [(i["icon"], i["title"], i["do"]["route"]) for i in manage] == [
+        ("schedule", "예약 작업", "admin.cc/schedules"), ("folder", "레포 관리", "admin.cc/repos")]
+    assert data["fab"] == {"icon": "add", "label": "레포 추가", "do": {"route": "admin.cc/repos", "params": {"add": "1"}}}
+    assert data["repos"] == old["repos"] and data["waiting"] == old["waiting"]
+    # 레포가 없으면: 예약 API를 묻지 않아 예약 줄이 없고, 빈 목록에 버튼이 없다. 옛 앱에는 버튼이 그대로다
+    fake.repos_ = []
+    empty = lists(client, owner, v=2).json()
+    assert [i["title"] for i in empty["menu"][-1]] == ["레포 관리"] and "button" not in empty["empty"]
+    assert lists(client, owner).json()["empty"]["button"]["do"] == {"route": "admin.cc/repos", "params": {}}
 
 
 def test_session_list_has_the_same_rows_as_sdui_repo(client):

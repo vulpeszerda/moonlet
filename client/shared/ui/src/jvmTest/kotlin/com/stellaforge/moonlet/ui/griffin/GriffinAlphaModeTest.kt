@@ -51,7 +51,7 @@ import org.jetbrains.skia.Image
 /**
  * 그리핀을 네이티브판으로 올린 뒤(집주인 지시 LEADER-743·744):
  * - 대화 화면 제목 옆 '알파' 알약은 걷었다(LEADER-723에서 정한 대로).
- * - 대화 [⋮] 시트의 서버 메뉴 아래에 '알파 모드' 스위치가 있고, 값은 기기에 남는다(기본 꺼짐).
+ * - '알파 모드' 값은 기기에 남는다(기본 꺼짐). 스위치는 홈 [⋮] 시트에 있고 대화 [⋮] 시트에는 없다(LEADER-755).
  * 그림은 build/griffin-alpha/에 남긴다(PR·결과 첨부용). 데이터는 서버가 가짜 엔진으로 낸 대화(resources/griffin/list-session.json).
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -71,35 +71,29 @@ class GriffinAlphaModeTest {
         assertFalse(GriffinAlphaStore(settings).on.value)
     }
 
+    /** 알파 스위치는 홈 [⋮]로 옮겼다(LEADER-755) — 대화 [⋮] 시트 어디를 눌러도 알파 값은 바뀌지 않는다(홈 쪽은 GriffinHomeMenuTest). */
     @Test
-    fun menuSheetSwitchTogglesAndSavesWithoutClosing() {
-        val settings = PropertiesSettings(Properties())
-        val store = GriffinAlphaStore(settings)
+    fun sessionMenuSheetHasNoAlphaSwitch() {
+        val store = GriffinAlphaStore(PropertiesSettings(Properties()))
         var sheet = Rect.Zero
-        var ran = false
-        var closed = false
         Scene(WIDTH, SHEET_HEIGHT) {
             val on by store.on.collectAsState()
             CompositionLocalProvider(LocalGriffinAlpha provides GriffinAlpha(on, store::set)) {
                 // 시트 높이만큼만 잰다(바탕 Surface가 화면 높이를 최소 높이로 준다)
                 Column(Modifier.wrapContentHeight(Alignment.Top).onGloballyPositioned { sheet = it.boundsInRoot() }) {
-                    SessionMenuSheet(view.title, view.menu, run = { ran = true }, close = { closed = true })
+                    SessionMenuSheet(view.title, view.menu, run = {}, close = {})
                 }
             }
         }.use { s ->
-            assertTrue(view.menu.isNotEmpty(), "실제 서버 메뉴가 위 카드에 있다")
-            s.save("menu-sheet-off")
-            // 시트 맨 아래 카드가 알파 카드다: 아래 여백(Space.XL) 바로 위 20dp 줄을 누른다
-            val y = sheet.bottom - (Space.XL.value + 20f) * DENSITY
-            s.tap(80f * DENSITY, y)
-            assertTrue(store.on.value, "줄(글자 쪽)을 누르면 켜진다")
-            assertTrue(GriffinAlphaStore(settings).on.value, "바로 저장한다")
-            assertFalse(closed, "시트는 닫지 않는다")
-            assertFalse(ran, "서버 메뉴 줄을 누른 게 아니다")
-            s.save("menu-sheet-on")
-            // 스위치 자체(오른쪽 끝)를 눌러도 바뀐다
-            s.tap(sheet.right - (Space.LG.value + 36f) * DENSITY, y)
-            assertFalse(store.on.value, "스위치를 누르면 꺼진다")
+            assertTrue(view.menu.isNotEmpty(), "실제 서버 메뉴가 카드에 있다")
+            s.save("menu-sheet")
+            var y = sheet.top + 4f
+            while (y < sheet.bottom) {
+                s.tap(80f * DENSITY, y)
+                s.tap(sheet.right - (Space.LG.value + 36f) * DENSITY, y)
+                y += 8f * DENSITY
+            }
+            assertFalse(store.on.value, "대화 [⋮] 시트에는 알파 모드 줄이 없다")
         }
     }
 

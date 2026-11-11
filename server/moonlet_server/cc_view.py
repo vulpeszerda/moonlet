@@ -602,8 +602,14 @@ def session_item(s: dict) -> dict:
     }
 
 
-def home(ctx: UiContext) -> dict:
-    """레포 목록(SDUI repos_home): 답을 기다리는 세션 → 레포(최근에 일한 것이 위). 상단 바 입구는 actions."""
+# 홈 상단 바를 [⋮] 하나로 모은 앱(LEADER-755)이 목록을 물을 때 싣는 v. 그 전 앱은 v 없이 묻고 상단 바 입구(actions)만 읽는다.
+HOME_MENU_VERSION = 2
+
+
+def home(ctx: UiContext, menu: bool = False) -> dict:
+    """레포 목록(SDUI repos_home): 답을 기다리는 세션 → 레포(최근에 일한 것이 위).
+    [menu]면(새 앱) 상단 바 [⋮] 시트의 카드(대화 · 관리 — 알파 모드 카드는 기기 설정이라 앱이 더한다)와 [+ 레포 추가] fab,
+    아니면(옛 앱) 상단 바 입구 actions와 빈 목록 [레포 추가] 버튼(LEADER-755)."""
     ui._owner_only(ctx)
     topics = [ui.TOPIC]
     engine = ui._engine(ctx)
@@ -629,19 +635,32 @@ def home(ctx: UiContext) -> dict:
         detail, running, asking = ui.repo_counts(by_repo[r["id"]], closed_by[r["id"]])
         rows.append({"id": r["id"], "name": r["name"], "detail": detail, "active": bool(by_repo[r["id"]]),
                      "running": running, "asking": asking, "do": go("admin.cc/repo", r=r["id"])})
-    actions = [{"icon": "chat", "label": b["label"], "do": go("admin.cc/repo", b=b["name"])} for b in chats]
-    if scheduled is not None:
-        actions.append({"icon": "schedule", "label": "예약 작업", "do": go("admin.cc/schedules")})
-    actions.append({"icon": "add", "label": "레포 추가·관리", "do": go("admin.cc/repos")})
+    empty = None if repos else {"title": "세션을 열 레포를 먼저 등록해 주세요", "icon": "folder"}
+    if menu:
+        # 카드: ① 자주 쓰는 대화 열기(엔진이 없으면 통째로 뺀다) ② 가끔 쓰는 관리 화면(UX-149)
+        talk = [{"icon": "chat", "title": b["label"], "note": "레포 없이 바로 대화해요", "do": go("admin.cc/repo", b=b["name"])} for b in chats]
+        manage = [{"icon": "schedule", "title": "예약 작업", "note": "정해 둔 시각에 세션을 돌려요", "do": go("admin.cc/schedules")}] \
+            if scheduled is not None else []
+        manage.append({"icon": "folder", "title": "레포 관리", "note": "등록한 레포를 보고 빼요", "do": go("admin.cc/repos")})
+        # 레포 관리를 열고 '레포 추가' 칸에 바로 쓰게 한다(add=1). 빈 목록 버튼은 같은 일이라 두지 않는다(DV-570과 같다)
+        extra = {"menu": [card for card in (talk, manage) if card],
+                 "fab": {"icon": "add", "label": "레포 추가", "do": go("admin.cc/repos", add="1")}}
+    else:
+        actions = [{"icon": "chat", "label": b["label"], "do": go("admin.cc/repo", b=b["name"])} for b in chats]
+        if scheduled is not None:
+            actions.append({"icon": "schedule", "label": "예약 작업", "do": go("admin.cc/schedules")})
+        actions.append({"icon": "add", "label": "레포 추가·관리", "do": go("admin.cc/repos")})
+        extra = {"actions": actions}
+        if empty:
+            empty["button"] = {"label": "레포 추가", "icon": "add", "do": go("admin.cc/repos")}
     return {
         "v": VIEW_VERSION,
         "title": ui.MENU_TITLE,
         "waiting": waiting,
         "repos": rows,
-        "empty": None if repos else {"title": "세션을 열 레포를 먼저 등록해 주세요", "icon": "folder",
-                                     "button": {"label": "레포 추가", "icon": "add", "do": go("admin.cc/repos")}},
+        "empty": empty,
         "note": "레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 작업 브랜치·worktree는 입력창 브랜치 칩에서 정해요.",
-        "actions": actions,
+        **extra,
         "topics": topics,
     }
 

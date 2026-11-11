@@ -1,6 +1,8 @@
 package com.stellaforge.moonlet.ui.griffin
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,10 +34,14 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -425,6 +431,16 @@ private fun CloseBody(c: ClosePage, state: GriffinPageState, perform: (GriffinDo
 
 @Composable
 private fun ReposBody(r: ReposPage, state: GriffinPageState, perform: (GriffinDo) -> Unit) {
+    // 홈 [+ 레포 추가](add=1, LEADER-755)로 열면 '레포 추가' 카드가 보이게 내리고 '폴더 경로' 칸에 바로 쓴다
+    val path = remember { FocusRequester() }
+    val shown = remember { BringIntoViewRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    if (state.params["add"] == "1") LaunchedEffect(Unit) {
+        withFrameNanos {} // 칸이 자리를 잡은 뒤에 포커스·스크롤한다(첫 구성 때는 아직 붙지 않았다)
+        path.requestFocus()
+        keyboard?.show()
+        shown.bringIntoView()
+    }
     Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
         Block { Muted(r.intro) }
         if (r.items.isNotEmpty()) Block(edge = true) {
@@ -439,9 +455,10 @@ private fun ReposBody(r: ReposPage, state: GriffinPageState, perform: (GriffinDo
         r.empty?.let { Block { EmptyState(it, icon = MoonletIcons.named("description")) } }
         Block { SectionHeader("레포 추가") }
         Block {
-            MoonletCard(Modifier.fillMaxWidth()) {
+            MoonletCard(Modifier.fillMaxWidth().bringIntoViewRequester(shown)) {
                 Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
-                    OutlinedTextField(state.fields["path"].orEmpty(), { state.fields["path"] = it }, Modifier.fillMaxWidth(),
+                    OutlinedTextField(state.fields["path"].orEmpty(), { state.fields["path"] = it },
+                        Modifier.fillMaxWidth().focusRequester(path).testTag("repos-path"),
                         label = { Text("폴더 경로") }, placeholder = { Text("/Users/stella/workspace/moonlet") }, singleLine = true)
                     OutlinedTextField(state.fields["name"].orEmpty(), { state.fields["name"] = it }, Modifier.fillMaxWidth(),
                         label = { Text("이름(비우면 폴더 이름)") }, singleLine = true)
