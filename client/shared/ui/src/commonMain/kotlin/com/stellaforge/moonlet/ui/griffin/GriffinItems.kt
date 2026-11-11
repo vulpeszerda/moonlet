@@ -385,6 +385,20 @@ private fun UserBubble(item: ChatItem, open: OpenLink, base: String, onZoom: (Ch
     }
 }
 
+private fun PendingSend.chatItem() = ChatItem(key, "user", text = text, files = files.map { ChatFile(it.name, it.mime.substringAfter('/').uppercase()) })
+
+/**
+ * 새 세션 화면에서 보내기를 누른 내 말풍선(LEADER-741) — [PendingBubble]과 같은 자리·모양. 세션이 열리면 대화 화면이 같은 말풍선을 이어 그린다.
+ * 아직 세션이 없어 말풍선 메뉴는 없다.
+ */
+@Composable
+internal fun SentBubble(p: PendingSend, open: OpenLink) {
+    val item = remember(p.key, p.text, p.files) { p.chatItem() }
+    Row(Modifier.fillMaxWidth().padding(start = Space.XXL).testTag("pending-bubble"), horizontalArrangement = Arrangement.End) {
+        UserBubble(item, open, LocalGriffinBase.current) {}
+    }
+}
+
 /**
  * 보내자마자 띄운 내 말풍선(LEADER-724 1) — 서버가 준 내 말 줄과 같은 모양. 사진·파일은 이름 칩으로.
  * 보내지 못했으면 아래에 "보내지 못했어요" + [다시 보내기].
@@ -393,9 +407,7 @@ private fun UserBubble(item: ChatItem, open: OpenLink, base: String, onZoom: (Ch
 internal fun PendingBubble(p: PendingSend, session: GriffinSession, open: OpenLink, copy: (String, String) -> Unit) {
     val c = MoonletTheme.colors
     Column(Modifier.fillMaxWidth().testTag("pending-bubble"), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
-        val item = remember(p.key, p.text, p.files) {
-            ChatItem(p.key, "user", text = p.text, files = p.files.map { ChatFile(it.name, it.mime.substringAfter('/').uppercase()) })
-        }
+        val item = remember(p.key, p.text, p.files) { p.chatItem() }
         ChatRow(item, session, open, copy, again = false) // 아직 서버에 없는 말 — 다시 보내기는 실패 줄의 [다시 보내기]로
         if (p.failed) DisableSelection {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.SM, Alignment.End), verticalAlignment = Alignment.CenterVertically) {

@@ -14,13 +14,18 @@ import com.stellaforge.moonlet.core.griffin.GriffinNew
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.ui.sdui.ComposerFile
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -74,6 +79,61 @@ class GriffinNewTest {
         assertEquals(JsonPrimitive("claude"), form["backend"])
         assertEquals(JsonArray(emptyList()), form["files"])
         assertEquals(listOf(calls.reply), calls.ran, "세션 열기는 SDUI 화면처럼 스택이 한다")
+    }
+
+    /**
+     * 보내기(LEADER-741): 누르자마자 입력창이 비고 보낸 글·파일이 말풍선이 된다. 세션이 열리면 대화가 그 말풍선·상단 바·입력창을 이어 받아
+     * 첫 프레임부터 그린다(뼈대 없음). 첫 받기가 끝나면 말풍선은 서버의 첫 메시지 줄로 바뀐다.
+     */
+    @Test
+    fun sendShowsBubbleAndSessionPicksItUp() = runBlocking {
+        val calls = Calls().apply { reply = listOf(cmd("back"), cmd("navigate", "route" to "admin.cc/session")) }
+        val s = state(Repo(data), calls).also { it.load() }
+        s.text = TextFieldValue("고쳐 줘")
+        s.files += ComposerFile("k", "shot.png", "image/png", fileId = "f1")
+        s.focused = true
+        s.send()
+        assertEquals("", s.text.text, "입력창이 빈다")
+        assertTrue(s.files.isEmpty())
+        val sent = assertNotNull(s.sent)
+        assertEquals("고쳐 줘" to listOf("shot.png"), sent.text to sent.files.map { it.name })
+        val h = assertNotNull(s.handoff())
+        var asked = 0
+        val repo = object : GriffinRepository by Repo(data) {
+            override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView {
+                asked++
+                assertNull(since, "넘겨받은 첫 화면은 서버 것이 아니다 — 전체를 받는다")
+                return GriffinView(id = sid, title = "버그 고치기", subtitle = "moonlet")
+            }
+        }
+        val session = GriffinSession(repo, 5, CoroutineScope(Dispatchers.Unconfined)).apply { seed(h) }
+        val v = assertNotNull(session.view, "첫 프레임부터 그린다(뼈대 없음)")
+        assertEquals("새 세션" to "moonlet", v.title to v.subtitle, "서버가 주기 전 상단 바는 새 세션 화면 글 그대로")
+        assertEquals(listOf(sent.key), session.pending.map { it.key }, "같은 말풍선")
+        assertEquals(1, session.focusAsks, "키보드가 열려 있었으면 대화 입력창도 바로 포커스")
+        session.load()
+        assertEquals(1, asked)
+        assertEquals("버그 고치기", session.view?.title, "제목이 세션 제목으로")
+        assertTrue(session.pending.isEmpty(), "서버의 첫 메시지 줄이 대신한다")
+    }
+
+    /** 시작 실패(LEADER-741): 말풍선을 거두고 글·파일을 입력창에 되돌린 뒤 알림. 새 세션 화면 그대로. */
+    @Test
+    fun failedStartPutsTextAndFilesBack() = runBlocking {
+        val s = GriffinNewState(Repo(data), mapOf("r" to "1"), CoroutineScope(Dispatchers.Unconfined),
+            action = { _, _, _ -> throw ApiException(400, "레포를 골라 주세요") }, run = { error("안 부름") })
+        s.load()
+        s.text = TextFieldValue("고쳐 줘")
+        s.files += ComposerFile("k", "shot.png", "image/png", fileId = "f1")
+        val toasts = mutableListOf<String>()
+        val job = launch(Dispatchers.Unconfined) { s.toasts.collect { toasts += it } }
+        s.send()
+        assertNull(s.sent)
+        assertNull(s.handoff())
+        assertEquals("고쳐 줘", s.text.text)
+        assertEquals(listOf("shot.png"), s.files.map { it.name })
+        assertEquals(listOf("레포를 골라 주세요"), toasts)
+        job.cancel()
     }
 
     @Test
