@@ -37,6 +37,16 @@ class Backend(Protocol):
     # 있으면 답 뒤 남은 작업 하나만 멈춘다(AR-35 4.7): async def stop_job(self, engine, turn, job_id) -> str | None
     #   (보낸 제어 요청 id, 못 보냈으면 None). 없으면 엔진이 짧은 작업만 남았을 때 프로세스를 끝낸다.
     #   답 뒤 작업 분류·기한·화면 상태는 엔진 공용(`Turn.jobs`·`_answered`·`_watch_jobs`) — result를 받으면 `engine._answered`.
+    # 있으면 대기 말풍선 [지금 보내기]가 된다(LEADER-656·739): 지금 답을 멈추지 않고 도는 턴에 메시지를 넣는다.
+    #   def live_input(self, engine, turn, prompt) -> bool — 지금 넣을 수 있나 · async def put_input(self, engine, turn, prompt) -> bool — 넣기.
+    #   claude는 stdin, bash는 도는 명령의 입력(tmux). 흐름·화면은 엔진 공용(`Engine.waiting_of`·`send_now`).
+    #   없으면(헤드리스 한 번 실행 CLI·OpenRouter 채팅) 답이 끝나면 보내고, 대기 말풍선에 그 까닭(`no_now`)이 보인다.
+
+
+def no_now(b: Backend) -> str:
+    """[지금 보내기]가 없는 backend의 대기 말풍선 설명줄(UX-136). 조사는 `who`(이·을·은)가 있으면 그것."""
+    topic = (getattr(b, "who", None) or ("", "", f"{b.label}은"))[2]
+    return f"{topic} 답하는 중에 끼워 넣을 수 없어 이 답이 끝나면 보내요"
 
 
 def _registry() -> dict[str, Backend]:

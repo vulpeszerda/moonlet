@@ -141,6 +141,36 @@ def test_stop_sends_ctrl_c_and_keeps_shell(beng, brepo, cfg):  # noqa: F811
     assert not has(cfg, sid)
 
 
+def test_send_now_feeds_running_command(beng, brepo):
+    """LEADER-739: 대기 말풍선 [지금 보내기]는 도는 명령의 입력에 한 줄을 넣는다 — 같은 턴이 그 답을 잇고, 글은 대화 속 내 말풍선으로."""
+    sid = run(beng, brepo, "true")
+    beng.post(f"/v1/sessions/{sid}/messages", {"text": "read x; echo got $x"})
+    beng.wait(lambda: beng.engine.turns.get(sid) and beng.engine.turns[sid].shell_tok, what="명령 들어감")
+    assert beng.post(f"/v1/sessions/{sid}/messages", {"text": "hi"}) == {"queued": True}
+    w = beng.session(sid)["waiting"]
+    assert [i["text"] for i in w["items"]] == ["hi"] and w["now"] is True and "no_now" not in w
+    assert beng.post(f"/v1/sessions/{sid}/waiting/now") == {"ok": True}
+    beng.wait_idle(sid)
+    assert texts(beng, sid)[-1] == "```\ngot hi\n```"
+    assert [e["data"]["text"] for e in beng.events(sid) if e["kind"] == "user"] == ["true", "read x; echo got $x", "hi"]
+    assert len(ends(beng, sid)) == 2 and beng.session(sid)["waiting"] == {"items": [], "now": False}
+
+
+def test_stop_when_ctrl_c_is_ignored_closes_shell(beng, brepo, cfg, monkeypatch):  # noqa: F811
+    """LEADER-739: Ctrl-C에도 프롬프트로 안 돌아오면(신호를 무시하는 명령) 셸을 닫고 알림 줄 — 다음 명령은 새 셸에서 바로 돈다."""
+    monkeypatch.setattr(bb, "STOP_GRACE", 1.0)
+    sid = run(beng, brepo, "true")
+    beng.post(f"/v1/sessions/{sid}/messages", {"text": "trap '' INT; sleep 60"})
+    beng.wait(lambda: beng.session(sid)["session"]["status"] == "running", what="running")
+    time.sleep(0.5)
+    beng.post(f"/v1/sessions/{sid}/stop")
+    beng.wait_idle(sid, timeout=10)
+    assert bb.STUCK in [e["data"]["text"] for e in beng.events(sid) if e["kind"] == "notice"]
+    assert not has(cfg, sid)
+    send(beng, sid, "echo 다시")
+    assert texts(beng, sid)[-1] == "```\n다시\n```" and ends(beng, sid)[-1]["status"] == "ok"
+
+
 def test_shell_exit_errors_then_new_shell(beng, brepo, cfg):  # noqa: F811
     """#4: 셸이 죽으면 2초 안팎에 오류로 끝나고, 다음 명령 때 새 셸을 띄운다."""
     sid = run(beng, brepo, "exit")

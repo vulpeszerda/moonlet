@@ -5,6 +5,10 @@
   끝나면 코드 블록 `text` 이벤트 하나(마지막 16,000자). 출력이 없으면 `(exit N)`.
 - 끝남은 닫힌 끝 표지 `@@E_<tok>@@<종료 코드>@@`가 보일 때만 — 시작 표지가 화면 밖으로 밀려나도 놓치지 않는다.
 - 중지 = Ctrl-C만(셸은 산다). 끝내기 = `kill-session`. 셸이 죽으면(`exit` 등) 2초 안팎에 오류로 끝내고 다음 명령 때 새로 띄운다.
+  Ctrl-C 뒤 5초 안에 프롬프트로 안 돌아오면(`vim`·`less`처럼 Ctrl-C를 받는 프로그램) 그 셸을 닫는다 — 다음 명령이 그 프로그램 안으로
+  들어가지 않고 새 셸에서 돈다(cd·변수는 처음으로, LEADER-739).
+- 대기 말풍선 [지금 보내기] = 도는 명령의 입력에 한 줄씩 넣는다(`read`·`y/n` 물음 등에 답하기, LEADER-739). 입력을 읽지 않는 명령이면
+  터미널에서 미리 친 것처럼 그 명령이 끝난 뒤 셸이 명령으로 돌린다(그 출력은 대화에 남지 않는다).
 - 30초 안에 끝난 명령은 `turn_end`에 `notify: false` — 서버가 푸시하지 않는다(명령마다 알림이 가면 시끄럽다).
 - 샌드박스는 걸지 않는다(UP-194 B — ssh로 맥에 들어간 것과 같다). 동시 실행 자리(sem)도 쓰지 않는다.
 """
@@ -24,6 +28,7 @@ QUIET = 30.0  # 이보다 빨리 끝난 명령은 푸시하지 않는다
 CUT = "(앞부분 생략)\n"
 STOP_GRACE = 5.0  # Ctrl-C 뒤 프롬프트로 돌아오길 기다리는 시간(안 돌아오면 그냥 끝낸다)
 DEAD = "bash 셸이 끝났어요(exit 등). 다음 명령 때 새 셸을 띄워요"
+STUCK = "Ctrl-C에도 명령이 끝나지 않아 셸을 닫았어요. 다음 명령은 새 셸에서 돌아요(cd·변수는 처음으로)"
 
 
 def plain(s: str) -> str:
@@ -91,6 +96,17 @@ class BashBackend:
     async def interrupt(self, engine, turn) -> None:
         await self.shells(engine).interrupt(turn.session_id)
 
+    def live_input(self, engine, turn, prompt: str) -> bool:
+        """[지금 보내기]: 명령을 셸에 넣은 뒤(끝 표지 토큰이 있음)."""
+        return turn.shell_tok is not None
+
+    async def put_input(self, engine, turn, prompt: str) -> bool:
+        try:
+            await self.shells(engine).send_input(turn.session_id, prompt)
+        except OSError:
+            return False
+        return True
+
     async def teardown(self, engine, sid: int) -> None:
         with contextlib.suppress(OSError):
             await self.shells(engine).kill(sid)
@@ -105,13 +121,17 @@ class BashBackend:
         sh = self.shells(engine)
         try:
             await sh.ensure(sid, repo.get("path") or str(Path.home()))
-            tok = await sh.send_command(sid, prompt)
+            tok = turn.shell_tok = await sh.send_command(sid, prompt)
             rc, out, timed_out = await self._watch(engine, sh, turn, tok)
+            turn.shell_tok = None
             engine.store.update_session(sid, recover_pending=0)
             if out or rc is not None:
                 engine.emit(sid, turn.id, "text", {"text": block(clip(out)) if out else f"(exit {rc})"})
             if turn.abandoned:
                 if not engine.closing:
+                    if rc is None and await sh.has(sid):  # Ctrl-C에도 프롬프트로 안 돌아옴 — 다음 명령이 그 안으로 가지 않게
+                        await sh.kill(sid)
+                        engine.emit(sid, turn.id, "notice", {"text": STUCK})
                     engine.store.end_turn(turn.id, "stopped", abandoned=True)
                 return
             took = time.time() - turn.started

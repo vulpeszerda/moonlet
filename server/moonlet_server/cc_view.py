@@ -302,8 +302,11 @@ def waiting_data(waiting: dict | None) -> dict | None:
     items = (waiting or {}).get("items") or []
     if not items:
         return None
-    return {"items": [{"id": w["id"], "text": w.get("text") or "", "files": list(w.get("files") or [])} for w in items],
-            "now": bool(waiting.get("now"))}
+    out = {"items": [{"id": w["id"], "text": w.get("text") or "", "files": list(w.get("files") or [])} for w in items],
+           "now": bool(waiting.get("now"))}
+    if waiting.get("no_now"):  # [지금 보내기]가 없는 엔진의 까닭 한 줄(UX-136, LEADER-739)
+        out["no_now"] = str(waiting["no_now"])
+    return out
 
 
 # ── tf 진행 띠 · 칩 ──

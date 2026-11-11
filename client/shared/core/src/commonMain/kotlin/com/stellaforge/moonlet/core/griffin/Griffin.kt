@@ -138,7 +138,12 @@ data class AskCard(
 data class WaitingItem(val id: Int, val text: String = "", val files: List<String> = emptyList())
 
 @Serializable
-data class Waiting(val items: List<WaitingItem> = emptyList(), val now: Boolean = false)
+data class Waiting(
+    val items: List<WaitingItem> = emptyList(),
+    val now: Boolean = false,
+    /** [지금 보내기]가 없는 엔진의 까닭 한 줄(UX-136, LEADER-739) — 서버가 엔진 이름을 넣어 보낸다. */
+    @SerialName("no_now") val noNow: String = "",
+)
 
 @Serializable
 data class BandRow(

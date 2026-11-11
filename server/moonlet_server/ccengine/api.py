@@ -369,9 +369,9 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         return {"queued": eng(request).send_message(sid, body.text, body.files)}
 
     @app.post("/v1/sessions/{sid}/waiting/now")
-    async def send_now(request: Request, sid: int):  # 엔진 루프에서 — 도는 claude의 stdin에 쓴다
-        """대기 메시지 [지금 보내기](LEADER-656): 도는 claude에 바로 넣는다. 못 넣으면 409 not_now(턴이 끝나면 저절로 간다)."""
-        eng(request).send_now(sid)
+    async def send_now(request: Request, sid: int):  # 엔진 루프에서 — 도는 턴(claude stdin·bash 명령 입력)에 쓴다
+        """대기 메시지 [지금 보내기](LEADER-656·739): 도는 턴에 바로 넣는다. 못 넣으면 409 not_now(턴이 끝나면 저절로 간다)."""
+        await eng(request).send_now(sid)
         return {"ok": True}
 
     @app.delete("/v1/sessions/{sid}/waiting/{wid}")

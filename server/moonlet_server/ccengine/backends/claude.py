@@ -53,6 +53,13 @@ class ClaudeBackend:
     async def interrupt(self, engine, turn) -> None:
         await engine._kill(turn)
 
+    def live_input(self, engine, turn, prompt: str) -> bool:
+        """[지금 보내기]: 도는 claude의 stdin이 열려 있다(답 끝이든 답하는 중이든, LEADER-656)."""
+        return engine._live_stdin(turn.session_id, prompt) is not None
+
+    async def put_input(self, engine, turn, prompt: str) -> bool:
+        return engine._inject(turn, prompt)
+
     async def stop_job(self, engine, turn, job_id: str) -> str | None:
         """그 작업만 멈추는 `stop_task` 제어 요청을 stdin에 쓴다(AR-35 4.3). 보낸 request_id, 못 보냈으면 None."""
         proc = turn.proc

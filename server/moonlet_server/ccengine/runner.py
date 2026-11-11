@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import cron, regen, worker
-from .backends import BACKENDS, Backend
+from .backends import BACKENDS, Backend, no_now
 from .config import EngineConfig
 from .gate import needs_workspace_choice, tf_guards
 from .parser import parse_line, tool_summary
@@ -122,6 +122,7 @@ class Turn:
     stream_task: asyncio.Task | None = None  # HTTP 스트림으로 도는 backend(openrouter)의 받기 — 중지가 이것을 닫는다
     fork: tuple[str, str] | None = None  # [다시 받기]로 갈라 낼 (claude 대화 ID, 답 uuid) — 첫 실행에만(LEADER-641)
     effort: str | None = None  # 훅이 알려 준 이 턴의 실제 effort 단계 — 턴마다 한 번만 남긴다(LEADER-705)
+    shell_tok: str | None = None  # bash: 셸에 넣은 명령의 끝 표지 토큰 — 있는 동안 [지금 보내기]가 그 명령의 입력에 넣는다(LEADER-739)
 
 
 @dataclass
@@ -389,11 +390,16 @@ class Engine:
         return self.enqueue(sid, prompt, paths)
 
     def waiting_of(self, sid: int) -> dict:
-        """대기 말풍선(LEADER-656): items [{id, text, files(이름)}] · now = [지금 보내기]가 되나(도는 claude의 stdin에 넣을 수 있다)."""
+        """대기 말풍선(LEADER-656): items [{id, text, files(이름)}] · now = [지금 보내기]가 되나(backend가 도는 턴에 지금 넣을 수 있다).
+        no_now: [지금 보내기]가 아예 없는 backend면 그 까닭 한 줄(UX-136, LEADER-739) — 기다리는 글이 있을 때만."""
         items = [{"id": w["id"], "text": w["data"]["text"], "files": [f["name"] for f in w["data"].get("files") or []]}
                  for w in self.waiting.get(sid, [])]
-        prompt = self.backend(sid).joiner.join(w["prompt"] for w in self.waiting.get(sid, []))
-        return {"items": items, "now": bool(items) and self._live_stdin(sid, prompt) is not None}
+        b = self.backend(sid)
+        prompt = b.joiner.join(w["prompt"] for w in self.waiting.get(sid, []))
+        out = {"items": items, "now": bool(items) and self._now_turn(sid, prompt) is not None}
+        if items and not hasattr(b, "live_input"):
+            out["no_now"] = no_now(b)
+        return out
 
     def _release(self, sid: int) -> None:
         """기다리던 메시지를 대화에 넣고 턴 대기열로 — 앞 턴이 끝나 다음 턴을 돌리기 직전."""
@@ -423,19 +429,28 @@ class Engine:
         self._live(sid, force=True)
         return {"id": wid, "text": w["data"]["text"], "files": [f["name"] for f in w["data"].get("files") or []]}
 
-    def send_now(self, sid: int) -> None:
-        """[지금 보내기](LEADER-656): 기다리던 메시지를 모두 대화에 넣고 도는 claude의 stdin에 바로 쓴다.
-        claude가 지금 답 사이(도구 호출 사이)나 답 직후에 집어 들고(되울림), 그 메시지의 답까지 이 턴이 잇는다(AR-35 4.4의 세기 그대로).
-        지금 답은 멈추지 않는다. stdin이 없는 backend·아직 안 뜬 턴은 409 — 그때는 턴이 끝나면 저절로 간다."""
+    async def send_now(self, sid: int) -> None:
+        """[지금 보내기](LEADER-656·739): 기다리던 메시지를 모두 대화에 넣고 도는 턴에 바로 넣는다(backend `put_input`).
+        claude는 stdin — 지금 답 사이(도구 호출 사이)나 답 직후에 집어 들고(되울림), 그 메시지의 답까지 이 턴이 잇는다(AR-35 4.4의 세기 그대로).
+        bash는 도는 명령의 입력에 한 줄씩. 지금 답은 멈추지 않는다. 넣을 길이 없는 backend·아직 안 뜬 턴은 409 — 그때는 턴이 끝나면 저절로 간다."""
         items = self.waiting.get(sid)
         if not items:
             raise EngineError("not_found", "기다리는 메시지가 없어요", 404)
-        prompt = self.backend(sid).joiner.join(w["prompt"] for w in items)
-        turn = self._live_stdin(sid, prompt)
-        if turn is None or not self._inject(turn, prompt):
+        b = self.backend(sid)
+        prompt = b.joiner.join(w["prompt"] for w in items)
+        turn = self._now_turn(sid, prompt)
+        if turn is None or not await b.put_input(self, turn, prompt):
             raise EngineError("not_now", "지금은 끼워 넣을 수 없어요. 이 답이 끝나면 바로 보내요", 409)
-        for w in self.waiting.pop(sid):
+        for w in self.waiting.pop(sid, []):
             self.emit(sid, None, "user", w["data"])
+        self._live(sid, force=True)
+
+    def _now_turn(self, sid: int, prompt: str) -> Turn | None:
+        """[지금 보내기]로 이 메시지를 지금 넣을 도는 턴 — 넣을 수 있는지는 backend `live_input`이 정한다(없으면 못 넣는 backend)."""
+        turn, b = self.turns.get(sid), self.backend(sid)
+        if turn is None or turn.abandoned or turn.promote or not hasattr(b, "live_input"):
+            return None
+        return turn if b.live_input(self, turn, prompt) else None
 
     def _regen_plan(self, sid: int) -> dict:
         """[다시 받기]를 할 수 없으면 그 이유로 EngineError, 되면 regen.plan."""
