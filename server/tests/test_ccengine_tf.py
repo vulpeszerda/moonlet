@@ -5,6 +5,7 @@
 """
 
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -321,15 +322,25 @@ def test_continue_links_tf_root(eng, repo):
 
 
 def test_gate_blocks_shell_tf_send():
-    for cmd in ("taskforce human . send --title x -- y", "/Users/x/.venv/bin/taskforce human --via=a /p apply -",
-                "cd ~/workspace/moonlet && bin/taskforce human . answer UP-1"):
+    """셸 tf 쓰기는 moonlet tf를 겨눌 때만 막는다(LEADER-688). cwd를 늘 주어 pytest를 어디서 돌려도 같은 답."""
+    moonlet, tftf = hook.TF_GUARD, os.path.expanduser("~/workspace/tftf")
+
+    def decide(cmd, cwd):
+        return hook.decide({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": cwd}, {})
+
+    for cmd, cwd in (("taskforce human . send --title x -- y", moonlet),
+                     ("/Users/x/.venv/bin/taskforce human --via=a /p apply -", f"{moonlet}/.taskforce/homes/DV"),
+                     ("cd ~/workspace/moonlet && bin/taskforce human . answer UP-1", tftf)):
         assert tf_shell_send(cmd)
-        decision, reason = hook.decide({"tool_name": "Bash", "tool_input": {"command": cmd}}, {})
+        decision, reason = decide(cmd, cwd)
         assert decision == "deny" and "mcp__moonlet_tf__send" in reason
+    # 다른 인스턴스(tftf)를 겨누는 셸 tf는 그 레포의 정식 창구라 막지 않는다
+    assert decide("taskforce human . send --title x -- y", tftf)[0] == "allow"
+    assert decide(f"taskforce human --via=a {tftf} apply -", "/tmp")[0] == "allow"
     assert tf_shell_send("taskforce ticket send --title x -- . y") and tf_shell_send("taskforce ticket apply -- /p -")
     for cmd in ("taskforce human . board", "taskforce ticket show -- . UP-1", "taskforce ticket list .", "ls taskforce"):
         assert not tf_shell_send(cmd)  # 읽기는 막지 않는다
-        assert hook.decide({"tool_name": "Bash", "tool_input": {"command": cmd}}, {})[0] == "allow"
+        assert decide(cmd, moonlet)[0] == "allow"
 
 
 # ── grok 세션도 같은 창구·선택지(DV-618, 집주인 지시 LEADER-614) ──
