@@ -19,7 +19,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** 알파가 어느 그리핀 route를 네이티브로 그리는지(DV-804) — 모르는 route는 SDUI로 떨어진다. */
+/** 그리핀 메뉴 스택이 어느 그리핀 route를 네이티브로 그리는지(DV-804) — 모르는 route는 SDUI로 떨어진다. */
 class GriffinRoutesTest {
     @Test
     fun listRoutesAreNativeAndUnknownRoutesFallBackToSdui() {
@@ -32,9 +32,9 @@ class GriffinRoutesTest {
         assertNull(griffinListParams("tf/ticket", mapOf("t" to "DV-1")))
     }
 
-    /** 서버가 내는 그리핀 route 모두(server cc_view·ui/screens/cc.py) — 알파 스택에서는 다 네이티브, 기존 그리핀은 다 SDUI. */
+    /** 서버가 내는 그리핀 route 모두(server cc_view·ui/screens/cc.py) — 그리핀 메뉴 스택에서는 다 네이티브(LEADER-743), 다른 메뉴 스택은 다 SDUI. */
     @Test
-    fun everyGriffinRouteIsNativeInTheAlphaStack() {
+    fun everyGriffinRouteIsNativeInTheGriffinStack() {
         val params = mapOf("s" to "3", "r" to "1")
         val routes = listOf(
             "admin.cc", "admin.cc/repo", "admin.cc/archive", "admin.cc/session", "admin.cc/new",
@@ -42,8 +42,8 @@ class GriffinRoutesTest {
             "admin.cc/schedules", "admin.cc/schedule", "admin.cc/schedule/edit", "admin.cc/session/tickets",
         )
         for (route in routes) {
-            assertNotNull(UiEntry(route, params, nativeGriffin = true).griffin, "알파는 네이티브: $route")
-            assertNull(UiEntry(route, params).griffin, "기존 그리핀은 SDUI 그대로: $route")
+            assertNotNull(UiEntry(route, params, nativeGriffin = true).griffin, "그리핀 메뉴 스택은 네이티브: $route")
+            assertNull(UiEntry(route, params).griffin, "다른 메뉴 스택은 SDUI: $route")
         }
         assertEquals(GriffinNative.Session(3), griffinNative("admin.cc/session", params))
         assertNull(griffinNative("admin.cc/session", emptyMap()), "세션 번호 없는 옛 링크는 SDUI")

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -31,7 +32,7 @@ import kotlinx.serialization.json.buildJsonObject
 
 /** 대화 화면 위에 뜨는 바텀시트(SDUI 명령 sheet로 띄우던 것들 — LEADER-470·472, DV-608). */
 internal sealed interface GriffinSheet {
-    /** [⋮] 세션 메뉴: 제목 바꾸기 · 대화 링크 복사 · 보관하기/다시 시작(LEADER-506). */
+    /** [⋮] 세션 메뉴: 제목 바꾸기 · 대화 링크 복사 · 보관하기/다시 시작(LEADER-506), 그 아래 알파 모드 스위치(LEADER-743). */
     data object Menu : GriffinSheet
     /** 모델 칩 → 모델 고르기. */
     data class Model(val tool: ComposerTool) : GriffinSheet
@@ -91,15 +92,32 @@ internal fun GriffinSheetHost(
     val run: (GriffinDo) -> Unit = { close(); act(it) }
     BottomSheet(close) {
         when (sheet) {
-            GriffinSheet.Menu -> SheetFrame(title, close) {
-                SheetCard { menu.forEach { SheetRow(it, run) } }
-            }
+            GriffinSheet.Menu -> SessionMenuSheet(title, menu, run, close)
             is GriffinSheet.Model -> SheetFrame("모델 선택", close) { ModelSheet(sheet.tool, op, open, close) }
             is GriffinSheet.Effort -> SheetFrame("노력(생각 깊이)", close) { EffortSheet(sheet.tool, op, close) }
             is GriffinSheet.Branch -> SheetFrame("브랜치", close) { BranchSheet(sheet.tool, open, run) }
             is GriffinSheet.Branches -> SheetFrame("다른 브랜치로 전환", close) { BranchesSheet(sheet.tool, run) }
         }
     }
+}
+
+/** [⋮] 세션 메뉴 시트: 서버가 준 세션 동작 카드, 그 아래 알파 모드 카드([LocalGriffinAlpha]가 있을 때). */
+@Composable
+internal fun SessionMenuSheet(title: String, menu: List<SheetItem>, run: (GriffinDo) -> Unit, close: () -> Unit) =
+    SheetFrame(title, close) {
+        SheetCard { menu.forEach { SheetRow(it, run) } }
+        LocalGriffinAlpha.current?.let { AlphaModeCard(it) }
+    }
+
+/**
+ * 알파 모드 스위치(LEADER-743·744). 자주 쓰지 않는 기기 설정이라 세션 동작과 나눠 서버 메뉴 아래 따로 둔다.
+ * 줄 어디를 눌러도 바뀌고 바로 저장한다. 시트는 닫지 않는다 — 스위치가 바뀌는 게 보이게.
+ */
+@Composable
+internal fun AlphaModeCard(alpha: GriffinAlpha) = SheetCard {
+    ListRow("알파 모드", supporting = "새 기능을 먼저 써 봐요. 지금은 켜도 화면이 같아요.",
+        trailing = { Switch(alpha.on, onCheckedChange = alpha.set) },
+        onClick = { alpha.set(!alpha.on) }, modifier = Modifier.testTag("griffin-alpha"))
 }
 
 /**

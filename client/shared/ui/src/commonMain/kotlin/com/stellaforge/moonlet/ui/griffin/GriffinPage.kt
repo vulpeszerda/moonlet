@@ -299,7 +299,6 @@ internal fun GriffinPageScreen(
             onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } }
         },
         subtitle = d?.subtitle,
-        badge = "알파",
     ) {
         when {
             d == null -> if (state.error == null) Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(DEFAULT_SKELETON) }
