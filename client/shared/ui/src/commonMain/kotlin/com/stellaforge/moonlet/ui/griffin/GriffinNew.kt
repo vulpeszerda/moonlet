@@ -1,0 +1,468 @@
+package com.stellaforge.moonlet.ui.griffin
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.griffin.Choice
+import com.stellaforge.moonlet.core.griffin.GriffinDo
+import com.stellaforge.moonlet.core.griffin.GriffinNew
+import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.ModelLine
+import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
+import com.stellaforge.moonlet.core.ui.ServerUiRepository
+import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalSnackbar
+import com.stellaforge.moonlet.ui.common.ScreenContentPadding
+import com.stellaforge.moonlet.ui.common.ScreenScaffold
+import com.stellaforge.moonlet.ui.common.ScreenSide
+import com.stellaforge.moonlet.ui.components.EmptyState
+import com.stellaforge.moonlet.ui.components.ListRow
+import com.stellaforge.moonlet.ui.components.MoonletButton
+import com.stellaforge.moonlet.ui.components.MoonletCard
+import com.stellaforge.moonlet.ui.components.MoonletChip
+import com.stellaforge.moonlet.ui.components.SectionHeader
+import com.stellaforge.moonlet.ui.components.bleed
+import com.stellaforge.moonlet.ui.sdui.ChatComposer
+import com.stellaforge.moonlet.ui.sdui.ComposerFile
+import com.stellaforge.moonlet.ui.sdui.PickedImage
+import com.stellaforge.moonlet.ui.sdui.SkeletonBody
+import com.stellaforge.moonlet.ui.sdui.ToolChip
+import com.stellaforge.moonlet.ui.sdui.composerBottom
+import com.stellaforge.moonlet.ui.sdui.dismissComposerOnTap
+import com.stellaforge.moonlet.ui.sdui.keepLinksWhole
+import com.stellaforge.moonlet.ui.sdui.rememberPlusTiles
+import com.stellaforge.moonlet.ui.sdui.str
+import com.stellaforge.moonlet.ui.sdui.type
+import com.stellaforge.moonlet.ui.sdui.uploadFile
+import com.stellaforge.moonlet.ui.theme.Inset
+import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.ReadingText
+import com.stellaforge.moonlet.ui.theme.Space
+import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+
+/** 이 화면이 그리는 route(DV-804). 옛 앱·기존 그리핀은 같은 route를 SDUI로 받는다. */
+internal const val GRIFFIN_NEW_ROUTE = "admin.cc/new"
+
+/** SDUI 액션 하나를 부르고 돌아온 명령을 준다: (동작 이름, 인자, form). */
+internal typealias NewAction = suspend (String, JsonObject, Map<String, JsonElement>) -> List<JsonObject>
+
+/**
+ * 네이티브 새 세션 화면 하나의 상태(DV-804). 데이터는 서버 cc_view.new_view, 동작은 SDUI 액션(route admin.cc/new) 그대로다 —
+ * [action]이 부르고, 돌아온 명령 중 reload는 여기서 데이터를 다시 받고 나머지(back·navigate·toast)는 [run](화면 스택)이 실행한다.
+ * 쓰던 글·붙인 파일·고른 칩은 화면 스택의 그 화면에 붙어 있어 모델 고르기 화면에 갔다 와도 남는다.
+ */
+@Stable
+internal class GriffinNewState(
+    private val repo: GriffinRepository,
+    val params: Map<String, String>,
+    private val scope: CoroutineScope,
+    private val action: NewAction,
+    private val run: (List<JsonObject>) -> Unit,
+    private val onError: (ApiException) -> Unit = {},
+) {
+    var data by mutableStateOf<GriffinNew?>(null)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+
+    /** 입력창 글. 처음 받을 때 서버가 채울 글(value)을 한 번 넣는다 — 그 뒤 다시 받아도 쓰던 글 그대로. */
+    var text by mutableStateOf(TextFieldValue(""))
+    private var filled = false
+
+    val files = mutableStateListOf<ComposerFile>()
+
+    /** 사람이 고른 에이전트·레포(아직 안 골랐으면 null — 데이터의 것). draft가 있는 화면은 서버가 기억하니 다시 받으면 비운다. */
+    var agent by mutableStateOf<String?>(null)
+        private set
+    var repoPick by mutableStateOf<String?>(null)
+
+    var sending by mutableStateOf(false)
+        private set
+
+    /** 누른 동작의 이름+인자 → 응답을 기다리는 중(같은 칩을 또 눌러도 한 번만). */
+    val busy = mutableStateMapOf<String, Boolean>()
+
+    private val _toasts = Channel<String>(Channel.BUFFERED)
+    val toasts: Flow<String> = _toasts.receiveAsFlow()
+
+    val shownAgent get() = agent ?: data?.agent
+    val shownRepo get() = repoPick ?: data?.repo
+
+    suspend fun load(quiet: Boolean = true) {
+        if (!quiet) loading = true
+        try {
+            val got = repo.newSession(params)
+            data = got
+            error = null
+            if (got.draft) agent = null
+            if (!filled && !got.off) {
+                filled = true
+                val v = got.composer.value
+                if (v.isNotEmpty() && text.text.isEmpty()) text = TextFieldValue(v, TextRange(v.length))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            onError(e)
+            if (data == null) error = e.message
+        } finally {
+            if (!quiet) loading = false
+        }
+    }
+
+    /** 화면이 보이는 동안: 처음 받고, 화면 주제(그리핀 목록 갱신 등)의 알림이 오면 다시 받는다. 다른 화면에서 돌아와도 다시 받는다. */
+    suspend fun run(invalidations: Flow<Set<String>>) = coroutineScope {
+        load(quiet = data != null)
+        invalidations.collect { topics ->
+            if (ServerUiRepository.ALL_TOPICS in topics || data?.topics.orEmpty().any { it in topics }) load()
+        }
+    }
+
+    /** SDUI 액션이 읽는 form: 글(text) · 맡긴 파일(files) · 고른 레포(repo) · 고른 에이전트(backend). */
+    private fun form(): Map<String, JsonElement> = buildMap {
+        put("text", JsonPrimitive(text.text))
+        put("files", JsonArray(files.mapNotNull { f ->
+            f.fileId?.let { buildJsonObject { put("file_id", JsonPrimitive(it)); put("name", JsonPrimitive(f.name)); put("mime", JsonPrimitive(f.mime)) } }
+        }))
+        shownRepo?.let { put("repo", JsonPrimitive(it)) }
+        shownAgent?.let { put("backend", JsonPrimitive(it)) }
+    }
+
+    private suspend fun follow(effects: List<JsonObject>) {
+        if (effects.any { it.type == "reload" }) load()
+        effects.filter { it.type != "reload" }.takeIf { it.isNotEmpty() }?.let(run)
+    }
+
+    /** 동작 하나(칩·시트 줄). 실패하면 서버가 준 이유를 알림으로. */
+    fun call(name: String, args: JsonObject = JsonObject(emptyMap())) {
+        val key = "$name:$args"
+        if (busy[key] == true) return
+        busy[key] = true
+        scope.launch {
+            try {
+                follow(action(name, args, form()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                _toasts.send(e.message)
+            } finally {
+                busy.remove(key)
+            }
+        }
+    }
+
+    /** 에이전트 칩. 새 세션 화면이면(draft) 서버에 알려 아랫줄 칩을 그 에이전트 것으로 바꾼다(DV-608). */
+    fun pickAgent(id: String) {
+        agent = id
+        if (data?.draft == true) call("draft")
+    }
+
+    /** 보내기 = start: 세션이 열리면 서버가 [뒤로 · 그 대화 열기]를 준다(새 세션 화면은 빠지고 뒤로 가면 세션 목록). */
+    fun send() {
+        val d = data ?: return
+        if (sending || files.any { it.uploading } || (text.text.isBlank() && files.isEmpty())) return
+        sending = true
+        scope.launch {
+            try {
+                follow(action("start", d.start, form()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                _toasts.send(e.message)
+            } finally {
+                sending = false
+            }
+        }
+    }
+
+    /** 누르면 할 일: 동작(op)은 [confirm]이 있으면 화면이 먼저 묻는다. 화면 열기는 스택에 쌓는다. */
+    fun perform(d: GriffinDo, confirmed: Boolean = false, onConfirm: (GriffinDo) -> Unit = {}) {
+        when {
+            d.op != null -> if (d.confirm != null && !confirmed) onConfirm(d) else call(d.op!!, d.args)
+            d.route != null -> run(listOf(navigate(d.route!!, d.params)))
+        }
+    }
+
+    /** 고른 파일을 하나씩 맡긴다(SDUI 입력창 upload 액션 — 대화 화면 [GriffinSession.attach]와 같은 흐름). */
+    fun attach(picked: List<PickedImage>, max: Int, chunk: Int?) {
+        val take = picked.take((max - files.size).coerceAtLeast(0))
+        val slots = take.map { p ->
+            val key = Random.nextLong().toULong().toString(36)
+            val thumb = if (p.mime.startsWith("image/")) runCatching { p.bytes() }.getOrNull() else null
+            files += ComposerFile(key, p.name, p.mime, uploading = true, thumb = thumb)
+            p to key
+        }
+        fun edit(key: String, change: (ComposerFile) -> ComposerFile?) {
+            val i = files.indexOfFirst { it.key == key }
+            if (i < 0) return
+            val next = change(files[i])
+            if (next == null) files.removeAt(i) else files[i] = next
+        }
+        scope.launch {
+            for ((p, key) in slots) {
+                val got = try {
+                    uploadFile(p, chunk, alive = { files.any { it.key == key } }, progress = { pct -> edit(key) { it.copy(progress = pct) } }) { file ->
+                        action("upload", JsonObject(emptyMap()), mapOf("files" to JsonArray(listOf(file))))
+                            .firstOrNull { it.type == "attached" }
+                            ?.let { a -> buildJsonObject { put("file_id", JsonPrimitive(a.str("file_id").orEmpty())); put("name", JsonPrimitive(a.str("name").orEmpty())) } }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: ApiException) {
+                    onError(e)
+                    _toasts.send("${p.name}: ${e.message}")
+                    null
+                } catch (_: Exception) {
+                    null // 파일을 읽지 못함 — 자리를 뺀다
+                }
+                edit(key) { f -> got?.let { f.copy(uploading = false, progress = null, fileId = it) } }
+            }
+        }
+    }
+
+    fun removeFile(index: Int) {
+        if (index in files.indices) files.removeAt(index)
+    }
+}
+
+private fun navigate(route: String, params: Map<String, String>) = JsonObject(mapOf(
+    "type" to JsonPrimitive("navigate"),
+    "route" to JsonPrimitive(route),
+    "params" to JsonObject(params.mapValues { JsonPrimitive(it.value) }),
+))
+
+/** 본문 줄 key. */
+private const val REPOS = "#repos"
+private const val AGENTS = "#agents"
+private const val MODEL = "#model"
+private const val GREETING = "#greeting"
+
+/**
+ * 네이티브 새 세션 화면(DV-804). SDUI admin.cc/new와 같은 자리·같은 동작:
+ * 상단 바(새 세션 · 레포 부제) → 레포 칩(옛 링크만) · 에이전트 칩 · (새 대화면) 모델 줄 → 인사 → 맨 아래 대화 화면과 같은 입력창(칩·[+]).
+ * 엔진이 꺼져 있으면 안내, 레포가 하나도 없으면 [레포 관리].
+ */
+@Composable
+internal fun GriffinNewScreen(
+    state: GriffinNewState,
+    invalidations: Flow<Set<String>>,
+    listState: LazyListState,
+    onBack: (() -> Unit)?,
+    onOpenLink: (String) -> Unit,
+    onClose: (() -> Unit)? = null,
+    onFold: (() -> Unit)? = null,
+    live: Boolean = true,
+) {
+    if (live) LaunchedEffect(state) { state.run(invalidations) }
+    val d = state.data
+    val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
+    var sheet by remember { mutableStateOf<GriffinSheet?>(null) }
+    var confirm by remember { mutableStateOf<GriffinDo?>(null) }
+    val perform: (GriffinDo) -> Unit = { a -> state.perform(a) { confirm = it } }
+    LaunchedEffect(state) { state.toasts.collect { launch { snackbar.showSnackbar(it, withDismissAction = true) } } }
+    ReadingText(true) {
+        ScreenScaffold(
+            title = d?.title ?: "",
+            loading = state.loading,
+            error = state.error,
+            onBack = onBack,
+            leading = onFold?.let { fold -> { IconButton(onClick = fold) { Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기") } } },
+            actions = onClose?.let { close -> { IconButton(onClick = close) { Icon(MoonletIcons.Close, contentDescription = "닫기") } } },
+            subtitle = d?.subtitle,
+            badge = "알파",
+        ) {
+            when {
+                d == null -> if (state.error == null) Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(DEFAULT_SKELETON) }
+                d.off -> Column(Modifier.padding(ScreenContentPadding)) {
+                    EmptyState("세션 엔진이 꺼져 있어요", icon = MoonletIcons.Terminal, error = true)
+                }
+                d.needRepo != null -> Column(Modifier.padding(ScreenContentPadding)) {
+                    val need = d.needRepo!!
+                    EmptyState(need.title, icon = MoonletIcons.named("description"), button = need.action?.let { a ->
+                        { MoonletButton(need.label, { perform(a) }) }
+                    })
+                }
+                else -> NewBody(d, state, listState, onOpenLink, perform) { sheet = it }
+            }
+        }
+        sheet?.let { s -> GriffinSheetHost(s, "", emptyList(), { n, a -> state.call(n, a) }, { sheet = it }, perform) }
+        confirm?.let { a ->
+            AlertDialog(
+                onDismissRequest = { confirm = null },
+                text = { Text(a.confirm.orEmpty()) },
+                confirmButton = { TextButton(onClick = { confirm = null; state.perform(a, confirmed = true) }) { Text("확인") } },
+                dismissButton = { TextButton(onClick = { confirm = null }) { Text("취소") } },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NewBody(
+    d: GriffinNew,
+    state: GriffinNewState,
+    listState: LazyListState,
+    open: (String) -> Unit,
+    perform: (GriffinDo) -> Unit,
+    openSheet: (GriffinSheet) -> Unit,
+) {
+    val density = LocalDensity.current
+    // 입력창이 있는 화면은 폰 탭 바를 치운다(대화 화면·SDUI 새 세션과 같다)
+    LocalChromeVisibility.current?.let { chrome ->
+        DisposableEffect(chrome) {
+            chrome.chatScreen = true
+            onDispose { chrome.chatScreen = false }
+        }
+    }
+    var composerHeight by remember { mutableStateOf(0.dp) }
+    val focus = LocalFocusManager.current
+    val barInset = LocalBottomBarInset.current
+    val spot = LocalSnackbar.current
+    if (spot != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.fillMaxSize().bleed(ScreenSide).dismissComposerOnTap(focus).testTag("griffin-new"),
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(Space.MD), // SDUI 화면 줄 간격(rowGap)과 같다
+            contentPadding = PaddingValues(top = ScreenContentPadding.calculateTopPadding(), bottom = composerHeight + 12.dp),
+        ) {
+            d.repos?.let { repos ->
+                item(key = REPOS) {
+                    Column(Modifier.padding(horizontal = Inset.PAGE), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+                        SectionHeader("레포")
+                        Chips(repos, state.shownRepo) { state.repoPick = it }
+                    }
+                }
+            }
+            if (d.agents.isNotEmpty()) item(key = AGENTS) {
+                Box(Modifier.padding(horizontal = Inset.PAGE)) { Chips(d.agents, state.shownAgent, state::pickAgent) }
+            }
+            d.model?.let { m -> item(key = MODEL) { Box(Modifier.padding(horizontal = Inset.PAGE)) { ModelLineCard(m, perform) } } }
+            d.greeting?.let { g -> item(key = GREETING) { Box(Modifier.padding(horizontal = Inset.PAGE)) { GreetingView(g) } } }
+        }
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .onSizeChanged { size ->
+                    composerHeight = with(density) { size.height.toDp() }
+                    spot?.composerHeight = composerHeight
+                }
+                .padding(bottom = composerBottom(barInset)),
+        ) {
+            NewComposer(d, state, open, perform, openSheet)
+        }
+    }
+}
+
+/** 하나만 고르는 칩 묶음(SDUI chips와 같은 모양). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Chips(choices: List<Choice>, selected: String?, onPick: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        choices.forEach { c -> MoonletChip(selected = c.id == selected, onClick = { onPick(c.id) }, label = c.label) }
+    }
+}
+
+/** 새 대화(OpenRouter)의 모델 줄 — SDUI model_line과 같다: 모델 · 이름 · id + [바꾸기]. */
+@Composable
+private fun ModelLineCard(m: ModelLine, perform: (GriffinDo) -> Unit) {
+    val c = MoonletTheme.colors
+    MoonletCard(Modifier.fillMaxWidth()) {
+        ListRow(m.name, supporting = m.id, overline = "모델",
+            leading = { Icon(MoonletIcons.Chat, contentDescription = null, tint = c.textMuted) },
+            trailing = { Text("바꾸기", style = MaterialTheme.typography.labelLarge, color = c.accent) },
+            onClick = m.action?.let { a -> { perform(a) } })
+    }
+}
+
+/** 맨 아래 입력창 — 대화 화면과 같은 부품([ChatComposer]): 칩은 모델·브랜치 바텀시트, [+]는 사진·파일 타일 + 예약으로. */
+@Composable
+private fun NewComposer(d: GriffinNew, state: GriffinNewState, open: (String) -> Unit, perform: (GriffinDo) -> Unit, openSheet: (GriffinSheet) -> Unit) {
+    val spec = d.composer
+    val attach = spec.attach
+    val tiles = attach?.let { a -> rememberPlusTiles(a.max) { picked -> state.attach(picked, a.max, a.chunk) } }
+    ChatComposer(
+        text = state.text,
+        onText = { state.text = keepLinksWhole(state.text, it) },
+        placeholder = spec.placeholder,
+        hint = spec.hint,
+        enabled = !spec.disabled,
+        files = state.files,
+        onRemoveFile = state::removeFile,
+        attach = attach != null,
+        tiles = tiles,
+        room = attach != null && state.files.size < attach.max,
+        plusMenu = if (spec.plus.isEmpty()) null else ({ close -> PlusMenu(spec.plus) { close(); perform(it) } }),
+        tools = spec.tools.orEmpty().map { tool ->
+            { m: Modifier ->
+                ToolChip(tool.label, m) {
+                    when {
+                        tool.type == "model" && tool.choices.isNotEmpty() -> openSheet(GriffinSheet.Model(tool))
+                        tool.type == "branch" -> openSheet(GriffinSheet.Branch(tool))
+                        else -> tool.action?.let(perform)
+                    }
+                }
+            }
+        },
+        sending = state.sending,
+        onSend = state::send,
+        onStop = null,
+        onOpenLink = open,
+        modifier = Modifier.testTag("griffin-composer"),
+        // 첫 지시를 쓰러 오는 화면이라 바로 키보드를(AR-40, SDUI와 같다)
+        autofocus = true,
+    )
+}

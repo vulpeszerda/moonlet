@@ -220,7 +220,7 @@ internal fun GriffinSessionScreen(
                     else -> Conversation(v, session, listState, folds, openLink, copy, perform) { s -> sheet = s }
                 }
             }
-            sheet?.let { s -> GriffinSheetHost(s, v?.title.orEmpty(), v?.menu.orEmpty(), session, { sheet = it }, perform) }
+            sheet?.let { s -> GriffinSheetHost(s, v?.title.orEmpty(), v?.menu.orEmpty(), { n, a -> session.op(n, a) }, { sheet = it }, perform) }
             confirm?.let { d ->
                 AlertDialog(
                     onDismissRequest = { confirm = null },

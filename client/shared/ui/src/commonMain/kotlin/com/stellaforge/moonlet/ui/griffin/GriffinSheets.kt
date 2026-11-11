@@ -25,6 +25,7 @@ import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
@@ -70,15 +71,19 @@ internal fun SheetRow(item: SheetItem, onClick: ((GriffinDo) -> Unit)?, more: Bo
     )
 }
 
+/** 서버 동작 하나(이름 · 인자) — 대화 화면은 세션 op, 새 세션 화면은 SDUI 액션. */
+internal typealias SheetOp = (String, JsonObject) -> Unit
+
 /**
  * 열린 시트 하나를 띄운다. [act]: 시트 줄의 할 일(시트를 닫고 실행 — 확인이 필요하면 화면이 묻는다). [open]: 다른 시트로 바꾼다.
+ * [op]: 모델·노력을 고르면 부를 동작(이름은 칩이 정한다 — [ComposerTool.op], 없으면 options).
  */
 @Composable
 internal fun GriffinSheetHost(
     sheet: GriffinSheet,
     title: String,
     menu: List<SheetItem>,
-    session: GriffinSession,
+    op: SheetOp,
     open: (GriffinSheet?) -> Unit,
     act: (GriffinDo) -> Unit,
 ) {
@@ -89,8 +94,8 @@ internal fun GriffinSheetHost(
             GriffinSheet.Menu -> SheetFrame(title, close) {
                 SheetCard { menu.forEach { SheetRow(it, run) } }
             }
-            is GriffinSheet.Model -> SheetFrame("모델 선택", close) { ModelSheet(sheet.tool, session, open, close) }
-            is GriffinSheet.Effort -> SheetFrame("노력(생각 깊이)", close) { EffortSheet(sheet.tool, session, close) }
+            is GriffinSheet.Model -> SheetFrame("모델 선택", close) { ModelSheet(sheet.tool, op, open, close) }
+            is GriffinSheet.Effort -> SheetFrame("노력(생각 깊이)", close) { EffortSheet(sheet.tool, op, close) }
             is GriffinSheet.Branch -> SheetFrame("브랜치", close) { BranchSheet(sheet.tool, open, run) }
             is GriffinSheet.Branches -> SheetFrame("다른 브랜치로 전환", close) { BranchesSheet(sheet.tool, run) }
         }
@@ -99,21 +104,22 @@ internal fun GriffinSheetHost(
 
 /**
  * 모델 바텀시트(LEADER-470 #3, SDUI model_sheet와 같은 줄): 모델마다 이름 + 한 줄 설명, 지금 모델에 체크, 아래 [노력] 줄(지금 모델이 단계를 받으면).
- * 모델을 바꿀 때 지금 노력을 그 모델이 받지 않으면 노력을 기본으로 함께 돌린다.
+ * 모델을 바꿀 때 지금 노력을 그 모델이 받지 않으면 노력을 기본으로 함께 돌린다. CLI가 정한 모델(fixed)은 누를 수 없고,
+ * 노력을 고를 수 없는 에이전트는 무엇으로 도는지만 보인다(effortLocked).
  */
 @Composable
-private fun ModelSheet(tool: ComposerTool, session: GriffinSession, open: (GriffinSheet?) -> Unit, close: () -> Unit) {
+private fun ModelSheet(tool: ComposerTool, op: SheetOp, open: (GriffinSheet?) -> Unit, close: () -> Unit) {
     val c = MoonletTheme.colors
     val current = tool.choices.firstOrNull { it.id == tool.model }
     SheetCard {
         tool.choices.forEach { m ->
-            ListRow(m.name, supporting = m.note, trailing = if (m.id == tool.model) ({ Check() }) else null, onClick = {
+            ListRow(m.name, supporting = m.note, trailing = if (m.id == tool.model) ({ Check() }) else null, onClick = if (m.fixed) null else ({
                 close()
-                session.op("options", buildJsonObject {
+                op(tool.op ?: "options", buildJsonObject {
                     put("model", JsonPrimitive(m.id))
                     if (tool.effort !in m.efforts) put("effort", JsonPrimitive(""))
                 })
-            }, modifier = Modifier.testTag("model-${m.id.ifEmpty { "default" }}"))
+            }), modifier = Modifier.testTag("model-${m.id.ifEmpty { "default" }}"))
         }
     }
     if ((current?.efforts?.size ?: 0) > 1) SheetCard {
@@ -123,18 +129,23 @@ private fun ModelSheet(tool: ComposerTool, session: GriffinSession, open: (Griff
                 More()
             }
         }, onClick = { open(GriffinSheet.Effort(tool)) })
+    } else tool.effortLocked?.let { shown ->
+        SheetCard {
+            ListRow("노력", supporting = "이 에이전트에서는 못 바꿔요",
+                trailing = { Text(shown, style = MaterialTheme.typography.bodyMedium, color = c.textMuted) })
+        }
     }
     tool.note?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted) }
 }
 
 @Composable
-private fun EffortSheet(tool: ComposerTool, session: GriffinSession, close: () -> Unit) {
+private fun EffortSheet(tool: ComposerTool, op: SheetOp, close: () -> Unit) {
     val current = tool.choices.firstOrNull { it.id == tool.model } ?: return
     SheetCard {
         current.efforts.forEach { e ->
             ListRow(e.ifEmpty { "기본" }, supporting = if (e.isEmpty()) tool.effortBase ?: "모델마다 정해진 기본값" else tool.efforts[e] ?: e,
                 trailing = if (e == tool.effort) ({ Check() }) else null,
-                onClick = { close(); session.op("options", buildJsonObject { put("effort", JsonPrimitive(e)) }) })
+                onClick = { close(); op(tool.op ?: "options", buildJsonObject { put("effort", JsonPrimitive(e)) }) })
         }
     }
 }
@@ -145,7 +156,7 @@ private fun BranchSheet(tool: ComposerTool, open: (GriffinSheet?) -> Unit, run: 
     val c = MoonletTheme.colors
     Text(tool.now, style = MaterialTheme.typography.bodyMedium)
     SheetCard {
-        tool.worktree?.let { SheetRow(it.copy(icon = if (it.action != null) "add" else "account_tree"), run) }
+        tool.worktree?.let { SheetRow(it.copy(icon = it.icon.ifEmpty { if (it.action != null) "add" else "account_tree" }), run) }
         ListRow("다른 브랜치로 전환", supporting = tool.blocked ?: "로컬 브랜치에서 골라요",
             leading = { Icon(MoonletIcons.Tree, contentDescription = null, tint = c.text) }, trailing = { More() },
             onClick = { open(GriffinSheet.Branches(tool)) })

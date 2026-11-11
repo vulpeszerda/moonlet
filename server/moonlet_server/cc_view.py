@@ -352,7 +352,13 @@ def model_tool(ctx: UiContext, s: dict) -> dict | None:
         return {"type": "model", "label": s.get("model_name") or ui.short_model(s.get("model")),
                 "do": go("admin.cc/models", b=ui.backend_of(s), s=s["id"])}
     b = next((x for x in ui._backends(ctx) if x["name"] == ui.backend_of(s)), {"name": ui.backend_of(s)})
-    choices = ui.model_choices(b)
+    return model_sheet_data(s, ui.model_choices(b))
+
+
+def model_sheet_data(s: dict, choices: list[dict] | None, note: str = "고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요.",
+                     act: str | None = None) -> dict | None:
+    """모델 칩 + 바텀시트 재료(SDUI model_sheet와 같은 값). s는 세션, 또는 새 대화에서 고른 것(draft — model·effort).
+    act: 고른 값을 받을 동작(없으면 대화의 options, 새 대화 = draft — DV-608)."""
     if not choices:
         return None
     now = s.get("model") or ""
@@ -362,11 +368,19 @@ def model_tool(ctx: UiContext, s: dict) -> dict | None:
     effort = s.get("effort") or ""
     # 기본 effort가 풀린 실제 단계(LEADER-705) — SDUI model_sheet와 같은 글: 노력 줄 "기본 · 높음", 노력 시트 "기본" 줄 "지금 high · …"
     learned = ui.effort_default({**s, "effort": ""}, choices)
+    if all(c.get("fixed") for c in choices):  # SDUI model_sheet와 같은 안내 — 고정 모델(fixed)은 앱이 못 누르게 그린다
+        note = "이 에이전트는 CLI 기본 모델·노력으로만 돌아요."
+    cur = next((c for c in choices if c["id"] == now), {"efforts": [""]})
+    shown = ui.EFFORT_LABELS.get(effort, effort) if effort or not learned else f"기본 · {ui.EFFORT_LABELS.get(learned, learned)}"
+    # 노력을 고를 수는 없어도 무엇으로 도는지 보이는 줄(SDUI model_sheet — Kimi Code·grok, LEADER-708)
+    locked = None
+    if len(cur["efforts"]) <= 1 and (learned or ui.no_effort(s, choices)):
+        locked = shown if learned else "노력 없음"
     return {"type": "model", "label": ui.model_chip_label(s, choices, short=True), "model": now, "effort": effort,
             "choices": choices, "efforts": {e: ui.EFFORT_LABELS.get(e, e) for c in choices for e in c["efforts"]},
-            "effort_shown": ui.EFFORT_LABELS.get(effort, effort) if effort or not learned else f"기본 · {ui.EFFORT_LABELS.get(learned, learned)}",
+            "effort_shown": shown, "effort_locked": locked,
             "effort_base": f"지금 {learned} · 모델마다 정해진 기본값" if learned else "모델마다 정해진 기본값",
-            "note": "고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요."}
+            "note": note, **({"op": act} if act else {})}
 
 
 def branch_tool(ctx: UiContext, s: dict) -> dict | None:
@@ -381,26 +395,30 @@ def branch_tool(ctx: UiContext, s: dict) -> dict | None:
         return None
     worktree = None
     if g.get("can_worktree"):
-        worktree = {"title": "새 worktree 만들기", "note": f"브랜치 moonlet/{s['id']} · 다음 턴부터 그 폴더에서 해요",
+        worktree = {"icon": "add", "title": "새 worktree 만들기", "note": f"브랜치 moonlet/{s['id']} · 다음 턴부터 그 폴더에서 해요",
                     "do": None if g.get("busy") else op("git", op="worktree")}
     elif g.get("where") == "repo" and g.get("bound") and ui.is_agent(s):
-        worktree = {"title": "새 worktree 만들기", "note": "이 대화는 레포 폴더에서 시작해 그 폴더에 묶여 있어요 · 새 worktree는 새 대화에서 골라요",
-                    "do": None}
+        worktree = {"icon": "account_tree", "title": "새 worktree 만들기",
+                    "note": "이 대화는 레포 폴더에서 시작해 그 폴더에 묶여 있어요 · 새 worktree는 새 대화에서 골라요", "do": None}
+    return branch_sheet_data(g, worktree, g.get("repo_id"), ui.branch_chip_label(g))
+
+
+def branch_sheet_data(g: dict, worktree: dict | None, rid: int | None, label: str, act: str = "git") -> dict:
+    """브랜치 칩 + 바텀시트 재료(SDUI branch_sheet와 같은 값). act: 브랜치 전환 동작(대화 = git, 새 대화 = switch_repo)."""
     blocked = ui.switch_block(g)
     current = g.get("branch")
     strict_main = lambda b: g.get("strict") and b == g.get("default")  # noqa: E731
     where = "worktree" if g.get("where") == "worktree" else "레포 폴더"
     changes = g.get("changes")
-    rid = g.get("repo_id")
     strict = g.get("strict")
     return {
-        "type": "branch", "label": ui.branch_chip_label(g),
+        "type": "branch", "label": label,
         "now": f"{where} · {current or 'HEAD ' + (g.get('head') or '')}" + (f" · 커밋 안 한 변경 {changes}개" if changes else ""),
         "worktree": worktree, "blocked": blocked,
         "branches": [{"name": b, "current": b == current,
                       "note": "지금 브랜치" if b == current else
                       "항상 worktree(strict) 레포라 기본 브랜치로는 바로 전환하지 않아요" if strict_main(b) else None,
-                      "do": None if blocked or b == current or strict_main(b) else op("git", op="switch", branch=b)}
+                      "do": None if blocked or b == current or strict_main(b) else op(act, op="switch", branch=b)}
                      for b in g.get("branches") or []],
         "strict": rid is not None and {
             "on": bool(strict),
@@ -684,6 +702,115 @@ def archived(ctx: UiContext, rid: int | None, b: str | None, q: str = "") -> dic
         "actions": [],
         **({"q": q, "hits": {str(k): v for k, v in hits.items()}} if q else {}),
         "topics": topics,
+    }
+
+
+# ── 새 세션(DV-804) ──
+# 새 세션·새 대화 화면(admin.cc/new)도 데이터로 준다. 엔진 값·글은 SDUI new_session·new_chat·new_tools와 같다.
+# 동작(start·draft·switch_repo·strict·upload·to_schedule)은 새 길이 없다 — 앱이 SDUI 액션(/api/ui/action, route admin.cc/new)을
+# 그대로 부르고, 돌아온 명령(back·navigate·toast·reload)을 화면 스택이 실행한다. 글은 form text, 파일은 form files, 고른 칩은 repo·backend.
+
+NEW_ROUTE = "admin.cc/new"
+
+
+def new_context(user, session, app, params: dict[str, str]) -> UiContext:
+    return UiContext(user=user, session=session, route=NEW_ROUTE, params=params, client_version=QUEUE_RENDERER, app=app)
+
+
+def _choices(pairs) -> list[dict]:
+    return [{"id": str(k), "label": v} for k, v in pairs]
+
+
+def new_tools_data(ctx: UiContext, repo: dict, d: dict, in_repo: list[dict]) -> list[dict] | None:
+    """입력창 아랫줄 칩 — SDUI new_tools와 같은 값(DV-608). 고른 것은 draft에 두었다가 첫 메시지에 싣는다."""
+    b = next((x for x in in_repo if x["name"] == d["b"]), {"name": d["b"]})
+    if d["b"] == "opencode":  # OpenRouter 모델은 수백 개라 찾기가 있는 고르기 화면으로(DV-614)
+        model = {"type": "model", "label": ui.short_model(d["model"]) if d["model"] else "기본 모델",
+                 "do": go("admin.cc/models", b="opencode", r=repo["id"], **({"m": d["model"]} if d["model"] else {}))}
+    else:
+        model = model_sheet_data(d, ui.model_choices(b), note="첫 메시지부터 이 모델로 해요.", act="draft")
+    branch = None
+    with contextlib.suppress(EngineOff, EngineError):
+        g = ui._engine(ctx).repo_git(repo["id"])
+        if g.get("git"):
+            wt = None
+            if g.get("top") and ui.is_agent({"backend": d["b"]}):  # 에이전트 모두 같은 선택 — 기본은 레포 폴더 지금 브랜치(LEADER-623)
+                wt = {"icon": "account_tree" if d["wt"] else "add",
+                      "title": "레포 폴더에서 시작" if d["wt"] else "새 worktree에서 시작",
+                      "note": f"지금 브랜치 {g.get('branch') or g.get('head')}에서 그대로" if d["wt"] else "브랜치 moonlet/<세션 번호> · 첫 메시지 전에 만들어요",
+                      "do": op("draft", wt="0" if d["wt"] else "1")}
+            branch = branch_sheet_data(g, wt, repo["id"], ui.branch_chip_label(g, d["wt"]), act="switch_repo")
+    return [t for t in (model, branch) if t] or None
+
+
+def new_chat_view(ctx: UiContext, b: dict) -> dict:
+    """레포 없이 모델을 고르는 새 대화(openrouter) — SDUI new_chat과 같은 값. m = 모델 고르기 화면에서 고른 id."""
+    try:
+        default = ui._engine(ctx).models("", 1)["default"]
+    except EngineOff:
+        return {"v": VIEW_VERSION, "off": True, "title": "새 대화", "topics": [ui.TOPIC]}
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    m = ctx.params.get("m") or default["id"]
+    return {
+        "v": VIEW_VERSION,
+        "title": f"새 {b['label']}",
+        "model": {"name": default["name"] if m == default["id"] else ui.short_model(m), "id": m,
+                  "do": go("admin.cc/models", b=b["name"], m=m)},
+        "greeting": {"title": "무엇을 물어볼까요?", "note": "첫 메시지를 보내면 대화가 열려요. 사진은 이미지를 보는 모델만 받아요.", "icon": "chat"},
+        "composer": {"placeholder": "무엇을 물어볼까요?", "attach": {"max": ui.MAX_FILES, "chunk": ui.CHUNK_BYTES}},
+        "start": {"b": b["name"], "m": m},
+        "topics": [ui.TOPIC],
+    }
+
+
+def new_view(ctx: UiContext) -> dict:
+    """새 세션 화면 데이터(SDUI new_session과 같은 갈래): 엔진 꺼짐 → off · 레포 없는 backend(b) → 새 대화 · 레포가 없음 → need_repo ·
+    그 밖에는 에이전트 칩(agents — 둘 이상일 때) · 인사 · 입력창(칩·[+] 예약으로). r 없는 옛 링크는 레포도 칩으로 고른다(repos).
+    [그리핀에서 이어 얘기하기](LEADER-618)는 p(입력창에 채울 링크)·tf·title — 보낼 때 start 인자로 함께 싣는다."""
+    ui._owner_only(ctx)
+    try:
+        items = ui._engine(ctx).repos()
+        backends = ui._backends(ctx)
+    except EngineOff:
+        return {"v": VIEW_VERSION, "off": True, "title": "새 세션", "topics": [ui.TOPIC]}
+    chosen = next((b for b in backends if b["name"] == ctx.params.get("b") and b["pick"] != "repo"), None)
+    if chosen:
+        return new_chat_view(ctx, chosen)
+    if not items:
+        return {"v": VIEW_VERSION, "title": "새 세션", "topics": [ui.TOPIC],
+                "need_repo": {"title": "먼저 세션을 열 레포를 등록해 주세요", "label": "레포 관리", "do": go("admin.cc/repos")}}
+    repo = next((r for r in items if r["id"] == ui._rid(ctx)), None)
+    cont = {k: str(ctx.params[k]) for k in ("tf", "title") if repo and ctx.params.get(k)}
+    in_repo = [b for b in backends if b["pick"] == "repo"]
+    d = ui._draft(ctx, repo, in_repo) if repo else {}
+    rid = {"r": repo["id"]} if repo else {}
+    return {
+        "v": VIEW_VERSION,
+        "title": "새 세션",
+        "subtitle": repo and repo["name"],
+        # 레포 목록에서 들어오면(r) 레포는 정해져 있다. 옛 링크(r 없음)는 레포를 고른다 — 보낼 때 form repo
+        "repos": None if repo else _choices((r["id"], r["name"]) for r in items),
+        "repo": None if repo else str(items[0]["id"]),
+        # 에이전트가 둘 이상이면 고르는 칩(form backend). draft면 고를 때 draft를 불러 아랫줄 칩을 그 에이전트 것으로(DV-608)
+        "agents": _choices((b["name"], b["label"]) for b in in_repo) if len(in_repo) > 1 else [],
+        "agent": d.get("b") or (in_repo[0]["name"] if in_repo else None),
+        "draft": bool(d),
+        "greeting": {"title": "무엇을 할까요?", "icon": "terminal",
+                     "note": f"{cont['tf']} 이야기를 이어요. 보내면 세션이 열리고, 이 일의 보고·결정이 이 대화로 와요." if cont.get("tf")
+                     else "첫 메시지를 보내면 세션이 열려요. 파일만 붙여 보내도 돼요."},
+        "composer": {
+            "placeholder": "무엇을 할까요?",
+            # 링크 뒤 빈칸 하나(LEADER-664) — 바로 친 글자가 URL에 붙지 않게
+            "value": f"{ctx.params['p']} " if ctx.params.get("p") else "",
+            "attach": {"max": ui.MAX_FILES, "chunk": ui.CHUNK_BYTES},
+            "tools": new_tools_data(ctx, repo, d, in_repo) if d else None,
+            # [+] 바텀시트의 "이 프롬프트를 예약으로"(DV-544)
+            "plus": [{"icon": "schedule", "title": "이 프롬프트를 예약으로", "note": "지금 말고 정해진 때마다 새 세션에서 돌려요",
+                      "do": op("to_schedule", **rid)}],
+        },
+        "start": {**rid, **cont},
+        "topics": [ui.TOPIC],
     }
 
 

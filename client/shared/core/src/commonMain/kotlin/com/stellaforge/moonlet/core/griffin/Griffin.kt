@@ -164,8 +164,15 @@ data class Band(
 @Serializable
 data class Chip(val label: String = "", val icon: String = "", @SerialName("do") val action: GriffinDo? = null)
 
+/** 모델 바텀시트 한 줄. [fixed]면 CLI가 정한 모델이라 고를 수 없다(SDUI model_sheet와 같다). */
 @Serializable
-data class ModelChoice(val id: String = "", val name: String = "", val note: String? = null, val efforts: List<String> = listOf(""))
+data class ModelChoice(
+    val id: String = "",
+    val name: String = "",
+    val note: String? = null,
+    val efforts: List<String> = listOf(""),
+    val fixed: Boolean = false,
+)
 
 @Serializable
 data class BranchChoice(
@@ -201,7 +208,11 @@ data class ComposerTool(
     /** 모델 시트 [노력] 줄 글(기본이면 풀린 단계 "기본 · 높음") · 노력 시트 "기본" 줄 설명 — 서버가 정한다(LEADER-705). */
     @SerialName("effort_shown") val effortShown: String? = null,
     @SerialName("effort_base") val effortBase: String? = null,
+    /** 노력을 고를 수 없을 때 보이기만 하는 글(Kimi Code·grok — "기본 · 최대"·"노력 없음", LEADER-708). */
+    @SerialName("effort_locked") val effortLocked: String? = null,
     val note: String? = null,
+    /** 모델·노력을 고르면 부를 동작. 없으면 대화의 options, 새 세션은 draft(DV-804). */
+    val op: String? = null,
     val now: String = "",
     val worktree: SheetItem? = null,
     val blocked: String? = null,
@@ -215,6 +226,8 @@ data class Attach(val max: Int = 20, val chunk: Int? = null)
 @Serializable
 data class ComposerSpec(
     val placeholder: String = "메시지를 적어요",
+    /** 처음 채울 글(새 세션의 [그리핀에서 이어 얘기하기] 링크, LEADER-618). */
+    val value: String = "",
     val hint: String? = null,
     val disabled: Boolean = false,
     val attach: Attach? = null,
@@ -226,7 +239,44 @@ data class ComposerSpec(
 )
 
 @Serializable
-data class Greeting(val title: String = "", val note: String? = null)
+data class Greeting(val title: String = "", val note: String? = null, val icon: String? = null)
+
+/** 고르는 칩 하나(에이전트·레포). */
+@Serializable
+data class Choice(val id: String = "", val label: String = "")
+
+/** 레포 없는 새 대화(OpenRouter)의 모델 줄: 이름 · id + [바꾸기](고르기 화면). */
+@Serializable
+data class ModelLine(val name: String = "", val id: String = "", @SerialName("do") val action: GriffinDo? = null)
+
+/** 레포가 하나도 없을 때의 안내와 [레포 관리]. */
+@Serializable
+data class NeedRepo(val title: String = "", val label: String = "", @SerialName("do") val action: GriffinDo? = null)
+
+/**
+ * 새 세션·새 대화 화면(DV-804, 서버 cc_view.new_view — SDUI admin.cc/new와 같은 값). 동작은 SDUI 액션(route admin.cc/new)을 그대로 부른다:
+ * 보내기 = start([start] 인자 + form text·files·repo·backend), 칩 = draft·switch_repo·strict, [+] 예약으로 = to_schedule.
+ * [agents]가 있으면 에이전트 칩(고른 것 [agent]) — [draft]면 고를 때마다 draft를 불러 아랫줄 칩이 그 에이전트 것으로 바뀐다.
+ * [repos]는 r 없는 옛 링크의 레포 칩(고른 것 [repo]).
+ */
+@Serializable
+data class GriffinNew(
+    val v: Int = 1,
+    val off: Boolean = false,
+    val title: String = "",
+    val subtitle: String? = null,
+    @SerialName("need_repo") val needRepo: NeedRepo? = null,
+    val model: ModelLine? = null,
+    val repos: List<Choice>? = null,
+    val repo: String? = null,
+    val agents: List<Choice> = emptyList(),
+    val agent: String? = null,
+    val draft: Boolean = false,
+    val greeting: Greeting? = null,
+    val composer: ComposerSpec = ComposerSpec(),
+    val start: JsonObject = JsonObject(emptyMap()),
+    val topics: List<String> = emptyList(),
+)
 
 /** 대화 화면 하나. [off]면 세션 엔진이 꺼져 있고 보여 줄 마지막 대화도 없다. */
 @Serializable
@@ -371,6 +421,9 @@ interface GriffinRepository {
 
     /** 목록(LEADER-724 4): [params]가 비면 레포 목록, r(레포)·b(backend)면 그 세션 목록, archive=1이면 보관함(DV-804). [q]는 대화 내용 찾기. */
     suspend fun list(params: Map<String, String>, q: String = ""): GriffinList = GriffinList(off = true)
+
+    /** 새 세션 화면(DV-804): r·b·m·p·tf·title — SDUI admin.cc/new와 같은 params. */
+    suspend fun newSession(params: Map<String, String>): GriffinNew = GriffinNew(off = true)
 }
 
 class GriffinApi(private val api: MoonletApi) : GriffinRepository {
@@ -380,4 +433,9 @@ class GriffinApi(private val api: MoonletApi) : GriffinRepository {
 
     override suspend fun list(params: Map<String, String>, q: String): GriffinList =
         api.griffinList(params.filterKeys { it == "r" || it == "b" || it == "archive" } + if (q.isBlank()) emptyMap() else mapOf("q" to q))
+
+    override suspend fun newSession(params: Map<String, String>): GriffinNew = api.griffinNew(params.filterKeys { it in NEW_PARAMS })
 }
+
+/** 새 세션 화면이 서버에 넘기는 params(SDUI admin.cc/new와 같다). */
+private val NEW_PARAMS = setOf("r", "b", "m", "p", "tf", "title")

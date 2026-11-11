@@ -6,7 +6,7 @@ import cc_fixtures as fx
 from cc_fixtures import FakeEngine
 from moonlet_server.ui.markdown import blocks, doc
 from test_api import OWNER, client, login  # noqa: F401  (client fixture 재사용)
-from test_cc import FAMILY, _screen, _texts
+from test_cc import FAMILY, _screen, _texts, action
 from test_ui import walk
 
 HISTORY = ("ev:", "tools:", "time:", "copy:", "model:")
@@ -334,3 +334,96 @@ def test_list_of_missing_repo(client):
     client.app.state.cc = FakeEngine()
     data = lists(client, owner, r=99).json()
     assert data["sessions"] == [] and data["empty"]["title"] == "목록에서 뺀 레포예요"
+
+
+# ── 새 세션(DV-804) ──
+
+def new(client, headers, **params):
+    return client.get("/api/cc/new", params=params, headers=headers)
+
+
+def test_new_owner_only_and_engine_off(client):
+    owner = login(client, OWNER)
+    assert new(client, owner).json()["off"] is True  # conftest: 엔진 없음
+    client.app.state.cc = FakeEngine()
+    client.post("/api/admin/members", json={"email": FAMILY, "role_key": "captain"}, headers=owner)
+    assert new(client, login(client, FAMILY), r=1).status_code == 403
+
+
+def test_new_session_has_the_same_parts_as_sdui_new(client):
+    """새 세션: SDUI admin.cc/new와 같은 제목·부제·에이전트 칩·인사 글·입력창(채운 글·칩 글)·[+] 예약으로. 레포 없는 옛 링크는 레포 칩도."""
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    cont = {"r": "1", "p": "https://moonlet.example/tf/LEADER-1", "tf": "LEADER-1", "title": "이어 얘기"}
+    for params in ({"r": "1"}, {"r": "2"}, {}, cont):
+        sdui = _screen(client, owner, "admin.cc/new", params).json()
+        data = new(client, owner, **params).json()
+        assert data["title"] == sdui["title"] and data.get("subtitle") == sdui.get("subtitle"), params
+        chips = {n["id"]: n for n in walk(sdui) if n.get("type") == "chips"}
+        assert [(a["id"], a["label"]) for a in data["agents"]] == \
+            [(o["value"], o["label"]) for o in chips["backend"]["options"]], params
+        assert data["agent"] == chips["backend"]["value"], params
+        if "r" in params:
+            assert data["repos"] is None and data["draft"] is True
+        else:
+            assert [(r["id"], r["label"]) for r in data["repos"]] == [(o["value"], o["label"]) for o in chips["repo"]["options"]]
+            assert data["repo"] == chips["repo"]["value"] and data["draft"] is False
+        texts = _texts(sdui)
+        assert data["greeting"]["title"] in texts and data["greeting"]["note"] in texts, params
+        c = sdui["composer"]
+        assert data["composer"]["placeholder"] == c["placeholder"] and data["composer"]["value"] == c.get("value", ""), params
+        assert [t["label"] for t in data["composer"]["tools"] or []] == [t["label"] for t in c.get("tools") or []], params
+        assert [p["title"] for p in data["composer"]["plus"]] == ["이 프롬프트를 예약으로"]
+        assert data["composer"]["plus"][0]["do"] == {"op": "to_schedule", "args": {"r": int(params["r"])} if "r" in params else {}}
+        assert data["topics"] == sdui["topics"]
+    data = new(client, owner, **cont).json()
+    assert data["start"] == {"r": 1, "tf": "LEADER-1", "title": "이어 얘기"} and data["composer"]["value"].endswith(" ")
+    assert new(client, owner, r=1).json()["start"] == {"r": 1}
+
+
+def test_new_chips_call_the_sdui_draft_and_start(client):
+    """칩의 동작은 SDUI 새 세션 액션 그대로(draft·switch_repo·strict) — 앱이 /api/ui/action으로 부르고 데이터를 다시 받는다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    model, branch = new(client, owner, r=1).json()["composer"]["tools"]
+    assert model["label"] == "Opus 5.5 (1M) · 중간" and model["op"] == "draft" and model["note"] == "첫 메시지부터 이 모델로 해요."
+    assert branch["label"] == "main" and branch["worktree"]["do"] == {"op": "draft", "args": {"wt": "1"}}
+    assert all(b["do"] is None or b["do"]["op"] == "switch_repo" for b in branch["branches"])
+    assert branch["strict"]["do"]["op"] == "strict" and branch["strict"]["do"]["args"]["r"] == 1
+    act = lambda name, **a: action(client, owner, "admin.cc/new", name, params={"r": "1"}, args=a, form={"backend": "claude"})  # noqa: E731
+    assert act(model["op"], model="opus", effort="high").json()["effects"] == [{"type": "reload"}]
+    act("draft", **branch["worktree"]["do"]["args"])
+    model, branch = new(client, owner, r=1).json()["composer"]["tools"]
+    assert (model["label"], branch["label"]) == ("opus · 높음", "새 worktree")
+    assert branch["worktree"]["title"] == "레포 폴더에서 시작" and branch["worktree"]["icon"] == "account_tree"
+    r = action(client, owner, "admin.cc/new", "start", params={"r": "1"}, args=new(client, owner, r=1).json()["start"],
+               form={"text": "x", "backend": "claude", "files": []}).json()["effects"]
+    assert r[0] == {"type": "back"} and r[1]["route"] == "admin.cc/session"
+    assert ("create_session", 1, "x", [], {"model": "opus", "effort": "high", "worktree": True}) in fake.calls
+    # Kimi Code: 노력은 못 고르고 보이기만(SDUI 노력 줄 "이 에이전트에서는 못 바꿔요")
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "kimi"})
+    kimi = new(client, owner, r=1).json()["composer"]["tools"][0]
+    assert kimi["label"] == "K2.8 Preview · 최대" and kimi["effort_locked"] == "기본 · 최대"
+    # OpenCode: 모델은 찾기가 있는 고르기 화면(SDUI 그대로)
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, form={"backend": "opencode"})
+    oc = new(client, owner, r=1).json()["composer"]["tools"][0]
+    assert oc["do"] == {"route": "admin.cc/models", "params": {"b": "opencode", "r": "1"}}
+
+
+def test_new_chat_and_no_repos(client):
+    """레포 없는 backend(openrouter)는 SDUI new_chat과 같은 모델 줄·인사, start 인자는 b·m. 레포가 하나도 없으면 [레포 관리]."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    sdui = _screen(client, owner, "admin.cc/new", {"b": "openrouter"}).json()
+    data = new(client, owner, b="openrouter").json()
+    assert data["title"] == sdui["title"] and data["greeting"]["title"] in _texts(sdui) and data["greeting"]["icon"] == "chat"
+    line = next(n for n in walk(sdui) if n.get("type") == "list_item" and n.get("overline") == "모델")
+    assert (data["model"]["name"], data["model"]["id"]) == (line["headline"], line["supporting"])
+    assert data["model"]["do"] == {"route": "admin.cc/models", "params": {"b": "openrouter", "m": line["supporting"]}}
+    assert data["start"] == {"b": "openrouter", "m": line["supporting"]}
+    assert data["composer"]["placeholder"] == sdui["composer"]["placeholder"]
+    assert new(client, owner, b="openrouter", m="qwen/qwen3-32b").json()["start"]["m"] == "qwen/qwen3-32b"
+    fake.repos_ = []
+    empty = new(client, owner).json()
+    assert empty["need_repo"] == {"title": "먼저 세션을 열 레포를 등록해 주세요", "label": "레포 관리",
+                                  "do": {"route": "admin.cc/repos", "params": {}}}
