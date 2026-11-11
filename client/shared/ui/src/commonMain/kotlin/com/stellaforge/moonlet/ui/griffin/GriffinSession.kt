@@ -328,6 +328,27 @@ internal class GriffinSession(
         focusAsks++
     }
 
+    /**
+     * 데스크톱 ↑(빈 입력창, LEADER-724 4): 마지막 내 글을 고치러 입력창으로 가져온다. 되는 범위는 셋이다.
+     * - 답을 기다리는 대기 글이 있으면 가장 늦은 것을 대기열에서 빼 입력창으로(아직 Claude가 읽지 않았으니 정말 고친다 — 대기 글 [취소]와 같다).
+     * - 보내지 못한 말풍선이 있으면 가장 늦은 것을 걷고 글·붙인 파일을 입력창으로.
+     * - 아니면 이미 보낸 마지막 내 말을 입력창에 복사한다(보낸 말은 대화에서 바꿀 수 없다 — 고쳐 새로 보낸다).
+     * 가져올 것이 없으면 false(↑는 입력창 커서 이동으로 그대로 간다).
+     */
+    fun recallLast(): Boolean {
+        val v = view
+        v?.waiting?.items?.lastOrNull()?.let { cancelWaiting(it.id); return true }
+        pending.lastOrNull { it.failed }?.let { p ->
+            pending.remove(p)
+            files += p.files.filter { f -> files.none { it.key == f.key } }
+            text = TextFieldValue(p.text, TextRange(p.text.length))
+            return true
+        }
+        val last = v?.items?.lastOrNull { it.type == "user" && !it.text.isNullOrBlank() }?.text ?: return false
+        text = TextFieldValue(last, TextRange(last.length))
+        return true
+    }
+
     /** 보내지 못한 말풍선의 [다시 보내기]. */
     fun resend(key: String) {
         if (sending) return

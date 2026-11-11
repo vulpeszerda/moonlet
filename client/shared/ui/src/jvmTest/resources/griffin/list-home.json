@@ -1,0 +1,108 @@
+{
+ "v": 1,
+ "title": "그리핀",
+ "waiting": [
+  {
+   "id": 2,
+   "title": "README 첫 줄 읽어 줘",
+   "overline": "그리핀 질문",
+   "detail": "moonlet",
+   "asks": 1,
+   "do": {
+    "route": "admin.cc/session",
+    "params": {
+     "s": "2"
+    }
+   }
+  },
+  {
+   "id": 4,
+   "title": "이미지 생성 로그 정리",
+   "overline": "그리핀 질문",
+   "detail": "image-gen",
+   "asks": 2,
+   "do": {
+    "route": "admin.cc/session",
+    "params": {
+     "s": "4"
+    }
+   }
+  },
+  {
+   "id": 20,
+   "title": "사진 올리기가 느린 이유 찾아 줘",
+   "overline": "새 답",
+   "detail": "image-gen",
+   "asks": 0,
+   "do": {
+    "route": "admin.cc/session",
+    "params": {
+     "s": "20"
+    }
+   }
+  }
+ ],
+ "repos": [
+  {
+   "id": 1,
+   "name": "moonlet",
+   "detail": "열린 세션 2개 · 보관 1개 · 방금",
+   "active": true,
+   "running": 1,
+   "asking": 1,
+   "do": {
+    "route": "admin.cc/repo",
+    "params": {
+     "r": "1"
+    }
+   }
+  },
+  {
+   "id": 2,
+   "name": "image-gen",
+   "detail": "열린 세션 4개 · 10분 전",
+   "active": true,
+   "running": 1,
+   "asking": 1,
+   "do": {
+    "route": "admin.cc/repo",
+    "params": {
+     "r": "2"
+    }
+   }
+  }
+ ],
+ "empty": null,
+ "note": "레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 작업 브랜치·worktree는 입력창 브랜치 칩에서 정해요.",
+ "actions": [
+  {
+   "icon": "chat",
+   "label": "OpenRouter 채팅",
+   "do": {
+    "route": "admin.cc/repo",
+    "params": {
+     "b": "openrouter"
+    }
+   }
+  },
+  {
+   "icon": "schedule",
+   "label": "예약 작업",
+   "do": {
+    "route": "admin.cc/schedules",
+    "params": {}
+   }
+  },
+  {
+   "icon": "add",
+   "label": "레포 추가·관리",
+   "do": {
+    "route": "admin.cc/repos",
+    "params": {}
+   }
+  }
+ ],
+ "topics": [
+  "admin.cc"
+ ]
+}

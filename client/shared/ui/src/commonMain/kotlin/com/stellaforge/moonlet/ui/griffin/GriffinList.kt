@@ -1,0 +1,447 @@
+package com.stellaforge.moonlet.ui.griffin
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.griffin.GriffinDo
+import com.stellaforge.moonlet.core.griffin.GriffinList
+import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.ListAction
+import com.stellaforge.moonlet.core.griffin.SessionRow
+import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
+import com.stellaforge.moonlet.core.ui.ServerUiRepository
+import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.common.LocalSnackbar
+import com.stellaforge.moonlet.ui.common.LocalTopBarInset
+import com.stellaforge.moonlet.ui.common.ScreenContentPadding
+import com.stellaforge.moonlet.ui.common.ScreenScaffold
+import com.stellaforge.moonlet.ui.common.ScreenSide
+import com.stellaforge.moonlet.ui.common.scrolledState
+import com.stellaforge.moonlet.ui.components.EmptyState
+import com.stellaforge.moonlet.ui.components.FloatingAction
+import com.stellaforge.moonlet.ui.components.ListGroup
+import com.stellaforge.moonlet.ui.components.ListRow
+import com.stellaforge.moonlet.ui.components.MoonletButton
+import com.stellaforge.moonlet.ui.components.ButtonVariant
+import com.stellaforge.moonlet.ui.components.SectionHeader
+import com.stellaforge.moonlet.ui.components.StatusIndicator
+import com.stellaforge.moonlet.ui.components.StatusStyle
+import com.stellaforge.moonlet.ui.components.bleed
+import com.stellaforge.moonlet.ui.components.showUndo
+import com.stellaforge.moonlet.ui.sdui.BottomSheet
+import com.stellaforge.moonlet.ui.sdui.SEARCH_DELAY_MS
+import com.stellaforge.moonlet.ui.sdui.ScreenSearch
+import com.stellaforge.moonlet.ui.sdui.ScreenSearchState
+import com.stellaforge.moonlet.ui.sdui.SearchFilter
+import com.stellaforge.moonlet.ui.sdui.SearchHits
+import com.stellaforge.moonlet.ui.sdui.SheetFrame
+import com.stellaforge.moonlet.ui.sdui.SkeletonBody
+import com.stellaforge.moonlet.ui.sdui.copyNotice
+import com.stellaforge.moonlet.ui.sdui.highlightWords
+import com.stellaforge.moonlet.ui.sdui.searchBottom
+import com.stellaforge.moonlet.ui.theme.Inset
+import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Space
+import com.stellaforge.moonlet.ui.theme.keepWords
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** 알파의 레포 목록 route — 앱이 SDUI 대신 [GriffinListScreen]으로 그린다(LEADER-724 4). 옛 앱·기존 그리핀은 같은 route를 SDUI로 받는다. */
+internal const val GRIFFIN_HOME_ROUTE = "admin.cc"
+
+/** 알파의 세션 목록 route(r=레포 또는 b=레포 없는 backend). */
+internal const val GRIFFIN_REPO_ROUTE = "admin.cc/repo"
+
+/** 이 route·params를 알파가 네이티브 목록으로 그리는가. 보관함·새 세션 등 다른 그리핀 화면은 SDUI 그대로다. */
+internal fun isGriffinList(route: String, params: Map<String, String>): Boolean =
+    route == GRIFFIN_HOME_ROUTE || (route == GRIFFIN_REPO_ROUTE && (params["r"] != null || params["b"] != null))
+
+/** 목록 화면의 할 일(화면 틀이 띄운다). */
+internal sealed interface GriffinListEvent {
+    data class Toast(val message: String, val undoLabel: String? = null, val undo: GriffinDo? = null, val sid: Int? = null) : GriffinListEvent
+}
+
+/**
+ * 알파 목록 하나의 상태(LEADER-724 4). 화면 스택의 그 화면(UiEntry)에 붙어 있어 다른 탭에 갔다 와도 거른 글·스크롤이 남는다.
+ * 데이터는 서버 `cc_view.home`·`sessions`, 갱신은 대화 화면처럼 웹소켓 ui 주제 알림([run]).
+ */
+@Stable
+internal class GriffinListState(
+    private val repo: GriffinRepository,
+    val params: Map<String, String>,
+    private val scope: CoroutineScope,
+    private val onError: (ApiException) -> Unit = {},
+) {
+    var data by mutableStateOf<GriffinList?>(null)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+
+    /** 세션 목록 왼쪽 아래 거르기(SDUI 화면 search와 같은 부품·같은 모양). */
+    val search = ScreenSearchState()
+
+    /** 누른 줄 동작(세션 번호:이름) → 응답을 기다리는 중. */
+    val busy = mutableStateMapOf<String, Boolean>()
+
+    private val _events = Channel<GriffinListEvent>(Channel.BUFFERED)
+    val events: Flow<GriffinListEvent> = _events.receiveAsFlow()
+
+    fun toast(message: String) {
+        _events.trySend(GriffinListEvent.Toast(message))
+    }
+
+    private val fetching = Mutex()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    suspend fun load(quiet: Boolean = true) = fetching.withLock {
+        if (!quiet) loading = true
+        try {
+            data = repo.list(params)
+            error = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            onError(e)
+            if (data == null) error = e.message
+        } finally {
+            if (!quiet) loading = false
+        }
+    }
+
+    /** 화면이 보이는 동안: 처음 받고, 목록 주제(admin.cc) 알림이 오면 다시 받는다. refresh(초)가 있으면 그동안 알림이 없을 때도. */
+    suspend fun run(invalidations: Flow<Set<String>>) = coroutineScope {
+        val pending = mutableSetOf<String>()
+        launch {
+            invalidations.collect { topics ->
+                pending += topics
+                wake.trySend(Unit)
+            }
+        }
+        load(quiet = data != null)
+        while (true) {
+            val every = data?.refresh?.takeIf { it > 0 }
+            val woke = if (every == null) {
+                wake.receive()
+                true
+            } else {
+                withTimeoutOrNull(every * 1000L) { wake.receive() } != null
+            }
+            val topics = pending.toSet().also { pending.clear() }
+            val mine = data?.topics.orEmpty()
+            if (!woke || ServerUiRepository.ALL_TOPICS in topics || mine.any { it in topics }) load()
+        }
+    }
+
+    /** 대화 내용 찾기(SDUI DV-577과 같은 엔진 찾기). 결과는 거르기 상태에 — 거르는 낱말이 바뀌면 그 낱말로 다시 묻는다. */
+    suspend fun find(q: String): Map<String, String>? = try {
+        repo.list(params, q).hits
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: ApiException) {
+        onError(e)
+        null
+    }
+
+    /** 세션 [sid]의 동작 하나(목록 [⋮]의 보관하기 · 알림의 되돌리기). 대화 화면과 같은 서버 동작을 부르고, 끝나면 목록을 다시 받는다. */
+    fun op(sid: Int, name: String, args: JsonObject) {
+        val key = "$sid:$name"
+        if (busy[key] == true) return
+        busy[key] = true
+        scope.launch {
+            try {
+                val r = repo.op(sid, name, args)
+                r.toast?.let { _events.send(GriffinListEvent.Toast(it, r.undo?.label, r.undo?.action, sid)) }
+                load()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                _events.send(GriffinListEvent.Toast(e.message))
+            } finally {
+                busy.remove(key)
+            }
+        }
+    }
+}
+
+/**
+ * 알파의 레포 목록·세션 목록(LEADER-724 4 — 넓은 화면 두 칸의 왼쪽 칸). SDUI 목록(admin.cc · admin.cc/repo)과 같은 줄·같은 입구:
+ * 레포 목록 = "답을 기다려요" → 레포(열린 세션 수·실행 중·질문 대기), 상단 바에 OpenRouter 대화·예약 작업·레포 추가.
+ * 세션 목록 = 상태 표시 · 제목 · 아래 줄 · [⋮], 상단 바에 예약 작업·보관함, 떠 있는 [+ 새 세션], 왼쪽 아래 거르기(대화 내용까지).
+ * 보관함·새 세션·레포 관리 같은 그 밖의 화면은 SDUI 화면을 연다([onOpen]). [opened]는 두 칸에서 오른쪽에 열린 화면 — 그 줄을 칠한다.
+ */
+@Composable
+internal fun GriffinListScreen(
+    state: GriffinListState,
+    invalidations: Flow<Set<String>>,
+    listState: LazyListState,
+    title: String?,
+    onBack: (() -> Unit)?,
+    onOpen: (String, Map<String, String>) -> Unit,
+    opened: Pair<String, Map<String, String>>? = null,
+    onClose: (() -> Unit)? = null,
+    onFold: (() -> Unit)? = null,
+    live: Boolean = true,
+) {
+    if (live) LaunchedEffect(state) { state.run(invalidations) }
+    val d = state.data
+    val frame = LocalSnackbar.current
+    val snackbar = frame?.host ?: remember { SnackbarHostState() }
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    var menu by remember { mutableStateOf<SessionRow?>(null) }
+    var confirm by remember { mutableStateOf<Pair<Int, GriffinDo>?>(null) }
+    // 누르면 할 일: 화면 열기 · 클립보드 · 그 줄 세션의 동작(확인이 있으면 먼저 묻는다)
+    val perform: (GriffinDo, Int?) -> Unit = { a, sid ->
+        when {
+            a.route != null -> onOpen(a.route!!, a.params)
+            a.copy != null -> {
+                clipboard.setText(AnnotatedString(a.copy!!))
+                copyNotice(a.message)?.let(state::toast)
+            }
+            a.op != null && sid != null -> if (a.confirm != null) confirm = sid to a else state.op(sid, a.op!!, a.args)
+        }
+    }
+    LaunchedEffect(state) {
+        state.events.collect { e ->
+            when (e) {
+                is GriffinListEvent.Toast -> launch {
+                    val undo = e.undo
+                    if (undo == null || e.undoLabel == null) snackbar.showSnackbar(e.message, withDismissAction = true)
+                    else if (snackbar.showUndo(e.message, e.undoLabel)) perform(undo, e.sid)
+                }
+            }
+        }
+    }
+    val sessionList = state.params.isNotEmpty()
+    ScreenScaffold(
+        title = title ?: d?.title.orEmpty(),
+        loading = state.loading,
+        error = state.error,
+        onBack = onBack,
+        leading = onFold?.let { fold -> { IconButton(onClick = fold) { Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기") } } },
+        actions = {
+            d?.actions.orEmpty().forEach { a ->
+                IconButton(onClick = { a.action?.let { perform(it, null) } }, modifier = Modifier.testTag("list-action-${a.icon}")) {
+                    Icon(MoonletIcons.named(a.icon) ?: MoonletIcons.ChevronRight, contentDescription = a.label)
+                }
+            }
+            onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } }
+        },
+        scrolled = d != null && listState.scrolledState(),
+        subtitle = d?.subtitle,
+    ) {
+        when {
+            d == null -> if (state.error == null) Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(DEFAULT_SKELETON) }
+            d.off -> Box(Modifier.padding(ScreenContentPadding)) { EmptyState("세션 엔진이 꺼져 있어요", icon = MoonletIcons.Terminal, error = true) }
+            else -> ListBody(d, state, listState, sessionList, opened, perform) { menu = it }
+        }
+    }
+    menu?.let { row ->
+        val close = { menu = null }
+        BottomSheet(close) {
+            SheetFrame(row.title, close) {
+                SheetCard { row.menu.forEach { item -> SheetRow(item, { a -> close(); perform(a, row.id) }) } }
+            }
+        }
+    }
+    confirm?.let { (sid, a) ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            text = { Text(a.confirm.orEmpty().keepWords()) },
+            confirmButton = { TextButton(onClick = { confirm = null; state.op(sid, a.op!!, a.args) }) { Text("확인") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("취소") } },
+        )
+    }
+}
+
+@Composable
+private fun ListBody(
+    d: GriffinList,
+    state: GriffinListState,
+    listState: LazyListState,
+    sessionList: Boolean,
+    opened: Pair<String, Map<String, String>>?,
+    perform: (GriffinDo, Int?) -> Unit,
+    openMenu: (SessionRow) -> Unit,
+) {
+    val c = MoonletTheme.colors
+    val search = state.search
+    val filter = if (sessionList) search.filter else SearchFilter()
+    val words = filter.words
+    // 입력을 멈추면 서버에 대화 내용까지 찾기를 묻는다(SDUI 렌더러 16과 같다). 더 치면 앞 물음은 버린다.
+    if (sessionList) LaunchedEffect(search.open, search.query) {
+        val asked = search.words
+        if (asked.isEmpty()) return@LaunchedEffect
+        delay(SEARCH_DELAY_MS)
+        state.find(search.query.trim())?.let { search.hits = SearchHits(asked, it) }
+    }
+    val rows = if (words.isEmpty()) d.sessions else d.sessions.filter { s ->
+        words.all { it in s.filter.lowercase() } || filter.hits[s.id.toString()] != null
+    }
+    val barInset = LocalBottomBarInset.current
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.fillMaxSize().bleed(ScreenSide).testTag("griffin-list-rows"),
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(top = LocalTopBarInset.current, bottom = barInset + if (sessionList) 88.dp else 72.dp),
+        ) {
+            if (d.waiting.isNotEmpty()) {
+                item(key = "#waiting-head") { Box(Modifier.padding(horizontal = Inset.PAGE)) { SectionHeader("답을 기다려요 · ${d.waiting.size}") } }
+                item(key = "#waiting") {
+                    ListGroup(d.waiting.map { w ->
+                        @Composable {
+                            ListRow(w.title, overline = w.overline, supporting = w.detail,
+                                leading = { Icon(MoonletIcons.Chat, contentDescription = null, tint = c.accent) },
+                                trailing = { if (w.asks > 0) StatusIndicator("질문 ${w.asks}", "human") else Icon(MoonletIcons.ChevronRight, contentDescription = null) },
+                                modifier = Modifier.selectedRow(opened, w.action),
+                                onClick = w.action?.let { a -> { perform(a, w.id) } })
+                        }
+                    })
+                }
+            }
+            if (d.repos.isNotEmpty()) item(key = "#repos") {
+                ListGroup(d.repos.map { r ->
+                    @Composable {
+                        ListRow(r.name, supporting = r.detail, large = true,
+                            leading = { Icon(MoonletIcons.Folder, contentDescription = null, tint = if (r.active) c.accent else c.textMuted) },
+                            trailing = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
+                                    if (r.running > 0) StatusIndicator("실행 ${r.running}", "live", StatusStyle.DOT_TEXT)
+                                    if (r.asking > 0) StatusIndicator("질문 ${r.asking}", "human")
+                                    Icon(MoonletIcons.ChevronRight, contentDescription = null)
+                                }
+                            },
+                            modifier = Modifier.selectedRow(opened, r.action).testTag("repo-${r.id}"),
+                            onClick = r.action?.let { a -> { perform(a, null) } })
+                    }
+                })
+            }
+            if (words.isNotEmpty() && rows.isEmpty()) item(key = "#nohit") {
+                Box(Modifier.padding(horizontal = Inset.PAGE)) { EmptyState("‘${search.query.trim()}’에 맞는 것이 없어요", icon = MoonletIcons.Search) }
+            }
+            if (rows.isNotEmpty()) item(key = "#sessions") {
+                val mark = SpanStyle(background = c.accentSoft)
+                ListGroup(rows.map { s ->
+                    @Composable {
+                        val excerpt = filter.hits[s.id.toString()]?.let { highlightWords(it, words, mark) }
+                        ListRow(s.title, supporting = s.detail, mark = true, excerpt = excerpt,
+                            leading = { StateMark(s.state) },
+                            trailing = {
+                                IconButton(onClick = { openMenu(s) }, modifier = Modifier.testTag("row-menu-${s.id}")) {
+                                    Icon(MoonletIcons.MoreVert, contentDescription = "세션 메뉴")
+                                }
+                            },
+                            trailingTouch = true,
+                            modifier = Modifier.selectedRow(opened, s.action).testTag("session-${s.id}"),
+                            onClick = s.action?.let { a -> { perform(a, s.id) } })
+                    }
+                })
+            }
+            d.empty?.takeIf { words.isEmpty() }?.let { e ->
+                item(key = "#empty") {
+                    Box(Modifier.padding(horizontal = Inset.PAGE)) {
+                        EmptyState(e.title, icon = MoonletIcons.named(e.icon), button = e.button?.let { b ->
+                            { MoonletButton(b.label, { b.action?.let { perform(it, null) } }, variant = ButtonVariant.TONAL, icon = MoonletIcons.named(b.icon)) }
+                        })
+                    }
+                }
+            }
+            d.note?.let { n ->
+                item(key = "#note") {
+                    Text(n.keepWords(), style = MaterialTheme.typography.bodySmall, color = c.textMuted, modifier = Modifier.padding(horizontal = Inset.PAGE))
+                }
+            }
+        }
+        // 거르는 동안 [+ 새 세션]은 치우고 아래 칸만 둔다(SDUI 목록과 같다)
+        d.fab?.takeIf { !search.open }?.let { f -> Fab(f, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset))) { perform(it, null) } }
+        if (sessionList) ScreenSearch(SEARCH_SPEC, search, Modifier.align(Alignment.BottomStart).padding(horizontal = Inset.PAGE).padding(bottom = searchBottom(barInset)))
+    }
+}
+
+private val SEARCH_SPEC = JsonObject(mapOf("placeholder" to JsonPrimitive("세션 필터링")))
+
+@Composable
+private fun Fab(f: ListAction, modifier: Modifier, perform: (GriffinDo) -> Unit) {
+    FloatingAction(f.label, { f.action?.let(perform) }, modifier.testTag("list-fab"), icon = MoonletIcons.named(f.icon))
+}
+
+/** 두 칸에서 오른쪽에 열린 화면의 줄을 칠한다(SDUI 목록 DV-655와 같은 accentSoft). */
+@Composable
+private fun Modifier.selectedRow(opened: Pair<String, Map<String, String>>?, action: GriffinDo?): Modifier {
+    val on = opened != null && action?.route != null && opened.first == action.route && opened.second == action.params
+    return if (on) background(MoonletTheme.colors.accentSoft) else this
+}
+
+/**
+ * 세션 목록 상태 표시(SDUI LIST_MARKS·RUNNING_MARK와 같은 넷, LEADER-629·645): 새 답 = 파란 점 · 진행 중 = 깜빡이는 초록 점 ·
+ * 에러 = 작은 경고 삼각형 · 끝남 = 표시 없음.
+ */
+@Composable
+private fun StateMark(state: String) {
+    val c = MoonletTheme.colors
+    when (state) {
+        "unread" -> Box(Modifier.size(MARK).background(c.accent, CircleShape).testTag("mark-unread"))
+        "running" -> {
+            val alpha by rememberInfiniteTransition().animateFloat(1f, 0.25f, infiniteRepeatable(tween(600), RepeatMode.Reverse))
+            Box(Modifier.size(MARK).graphicsLayer { this.alpha = alpha }.background(c.statusLive, CircleShape).testTag("mark-running"))
+        }
+        "error" -> Icon(MoonletIcons.Warning, contentDescription = "에러", tint = c.danger, modifier = Modifier.size(12.dp))
+        else -> {}
+    }
+}
+
+private val MARK = 10.dp

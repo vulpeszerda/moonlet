@@ -272,15 +272,21 @@ def chat_usage(s: dict) -> str:
 
 # ── 1단계: 레포 목록 ──
 
-def repo_row(r: dict, open_: list[dict], closed: int) -> dict:
-    """레포 한 줄: 이름 · 열린 세션 수 · 마지막 활동, 오른쪽에 실행 중·질문 대기 표시."""
+def repo_counts(open_: list[dict], closed: int) -> tuple[str, int, int]:
+    """레포 한 줄의 아래 줄(열린 세션 수 · 보관 수 · 마지막 활동)과 실행 중·질문 대기 수. 네이티브 목록(cc_view)도 쓴다."""
     last = max((s.get("updated_at") or 0 for s in open_), default=0)
     running = sum(1 for s in open_ if s["status"] in ("running", "queued"))
     asking = sum(1 for s in open_ if s.get("asks"))
     detail = [f"열린 세션 {len(open_)}개" if open_ else "열린 세션 없음", closed and f"보관 {closed}개", elapsed_label(last or None)]
+    return " · ".join(d for d in detail if d), running, asking
+
+
+def repo_row(r: dict, open_: list[dict], closed: int) -> dict:
+    """레포 한 줄: 이름 · 열린 세션 수 · 마지막 활동, 오른쪽에 실행 중·질문 대기 표시."""
+    detail, running, asking = repo_counts(open_, closed)
     return list_item(
         r["name"],
-        supporting=" · ".join(d for d in detail if d),
+        supporting=detail,
         leading=icon("folder", color="accent" if open_ else "text_muted"),
         trailing=row(running and status(f"실행 {running}", "live", style="dot_text"),
                      asking and status(f"질문 {asking}", "human"),
@@ -455,17 +461,22 @@ def state_icon(s: dict, version: int = SPINNER_RENDERER) -> dict:
     return icon(name, size="m", color=color, description=label)
 
 
-def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
-    """세션 한 줄: 왼쪽 상태 표시 · 제목, 아래 줄에 예약·backend·worktree · 마지막 활동. 오른쪽 [⋮]."""
-    if is_chat(s):  # OpenRouter: 이 세션 비용
+def session_detail(s: dict) -> str:
+    """세션 한 줄의 아래 줄: 예약·backend·worktree · 마지막 활동(OpenRouter는 이 세션 비용). 네이티브 목록(cc_view)도 쓴다."""
+    if is_chat(s):
         detail = [money(s.get("cost_usd") or 0), elapsed_label(s.get("updated_at"))]
     else:
         detail = [s.get("schedule_id") and "예약 실행", not is_claude(s) and backend_of(s),
                   s.get("worktree_path") and "worktree", elapsed_label(s.get("updated_at"))]
+    return " · ".join(d for d in detail if d)
+
+
+def session_row(s: dict, version: int = SHEET_RENDERER) -> dict:
+    """세션 한 줄: 왼쪽 상태 표시 · 제목, 아래 줄에 예약·backend·worktree · 마지막 활동. 오른쪽 [⋮]."""
     marks = version >= MARK_RENDERER
     return list_item(
         s.get("title") or f"세션 {s['id']}",
-        supporting=" · ".join(d for d in detail if d),
+        supporting=session_detail(s),
         leading=state_mark(s, version) if marks else state_icon(s, version),
         leading_style="mark" if marks else None,
         trailing=icon_button("more_vert", menu_command(s, version), description="세션 메뉴"),

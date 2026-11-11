@@ -10,6 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -18,7 +19,7 @@ import kotlinx.coroutines.withTimeout
 
 /**
  * 네이티브 그리핀 대화(LEADER-704)는 '그리핀 알파' 메뉴 스택에서만 그린다(집주인 지시 UP-231, 두 벌 관리):
- * - 알파: 목록(SDUI)에서 대화를 열면 네이티브 화면이 쌓이고(서버 admin.cc/session을 부르지 않음) 뒤로 가면 목록이다.
+ * - 알파: 목록(네이티브, LEADER-724 4)에서 대화를 열면 네이티브 화면이 쌓이고(서버 SDUI 화면을 부르지 않음) 뒤로 가면 목록이다.
  * - 기존 그리핀 메뉴: 같은 route(목록 줄·푸시·moonlet://griffin/N)를 지금처럼 SDUI로 받는다.
  */
 class GriffinStackTest {
@@ -46,7 +47,8 @@ class GriffinStackTest {
     fun alphaOpensSessionNativeAndBackReturnsToList() = runBlocking {
         try {
             val vm = withContext(Dispatchers.Main) { ServerScreenViewModel(repo(), "admin.cc", nativeGriffin = true) }
-            until { vm.current.screen != null }
+            // 알파의 레포 목록도 네이티브(LEADER-724 4) — SDUI로 받지 않는다
+            assertTrue(vm.current.griffinList)
             val link = ScreenLink.parse("moonlet://griffin/3")!!
             withContext(Dispatchers.Main) { vm.open(link.route, link.params) }
             until { vm.stack.size == 2 }
@@ -55,7 +57,45 @@ class GriffinStackTest {
             withContext(Dispatchers.Main) { vm.back() }
             until { vm.stack.size == 1 }
             delay(200)
-            assertEquals(listOf("admin.cc"), asked.distinct())
+            assertEquals(emptyList(), asked.distinct())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    /**
+     * 알파 목록 → 대화(LEADER-724 4). 폰(한 칸)은 지금처럼 레포 목록 → 세션 목록 → 대화로 쌓이고, 뒤로 가면 목록이다.
+     * 넓은 창 두 칸에서 왼쪽 세션 목록이 연 대화는 오른쪽 칸을 바꾼다(쌓지 않음). 보관함 같은 그 밖의 화면은 SDUI 그대로.
+     */
+    @Test
+    fun alphaListsStackOnPhoneAndLeftListReplacesRightOnWide() = runBlocking {
+        try {
+            val vm = withContext(Dispatchers.Main) { ServerScreenViewModel(repo(), "admin.cc", nativeGriffin = true) }
+            withContext(Dispatchers.Main) { vm.open("admin.cc/repo", mapOf("r" to "1")) }
+            until { vm.stack.size == 2 }
+            assertTrue(vm.current.griffinList, "세션 목록도 네이티브")
+            withContext(Dispatchers.Main) { vm.open("admin.cc/session", mapOf("s" to "3")) }
+            until { vm.stack.size == 3 }
+            assertEquals(3, vm.current.griffinSid, "폰: 목록 → 대화로 쌓인다")
+            withContext(Dispatchers.Main) { vm.back() }
+            until { vm.stack.size == 2 && vm.current.griffinList }
+            // 넓은 창: 목록 | 대화
+            withContext(Dispatchers.Main) {
+                vm.open("admin.cc/session", mapOf("s" to "3"))
+            }
+            until { vm.stack.size == 3 }
+            withContext(Dispatchers.Main) { vm.twoPane = true }
+            val list = vm.left!!
+            assertTrue(list.griffinList)
+            withContext(Dispatchers.Main) { vm.open("admin.cc/session", mapOf("s" to "2"), origin = list) }
+            until { vm.current.griffinSid == 2 }
+            assertEquals(3, vm.stack.size, "왼쪽 목록이 연 대화는 오른쪽 칸을 바꾼다")
+            assertTrue(vm.left === list)
+            // 보관함은 SDUI 화면(목록 데이터 길을 새로 만들지 않았다)
+            withContext(Dispatchers.Main) { vm.open("admin.cc/archive", mapOf("r" to "1"), origin = list) }
+            until { vm.current.route == "admin.cc/archive" && vm.current.screen != null }
+            assertTrue(!vm.current.griffinList)
+            assertEquals(listOf("admin.cc/archive"), asked.distinct())
         } finally {
             server.stop(0)
         }

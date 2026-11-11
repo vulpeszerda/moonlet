@@ -45,6 +45,16 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -88,6 +98,7 @@ import com.stellaforge.moonlet.ui.sdui.composerBottom
 import com.stellaforge.moonlet.ui.sdui.copyNotice
 import com.stellaforge.moonlet.ui.sdui.dismissComposerOnTap
 import com.stellaforge.moonlet.ui.sdui.dockHeightLimit
+import com.stellaforge.moonlet.ui.sdui.enterSends
 import com.stellaforge.moonlet.ui.sdui.keepLinksWhole
 import com.stellaforge.moonlet.ui.sdui.rememberPlusTiles
 import com.stellaforge.moonlet.ui.sdui.rememberStickBottom
@@ -302,7 +313,7 @@ private fun Conversation(
     val barInset = LocalBottomBarInset.current
     val spot = LocalSnackbar.current
     if (spot != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().onPreviewKeyEvent { screenKey(it, session) }) {
         Box(Modifier.fillMaxSize().dismissComposerOnTap(focus)) {
             LazyColumn(
                 Modifier.fillMaxSize().bleed(ScreenSide).testTag("griffin-list"),
@@ -572,5 +583,47 @@ private fun Composer(
         onOpenLink = open,
         modifier = Modifier.testTag("griffin-composer"),
         focusAsks = session.focusAsks,
+        onKey = { e, send -> composerKey(e, session, send) },
+        // 키보드로 쓰는 기기(Enter로 보내는 데스크톱·웹)만 안내를 붙인다. 폰은 화면 키보드라 붙이지 않는다
+        footer = if (enterSends) SHORTCUTS else null,
     )
+}
+
+/** 입력창 아래에 붙이는 단축키 안내(LEADER-724 4). */
+internal const val SHORTCUTS = "⌘/Ctrl+Enter 보내기 · Esc 중지 · ↑ 마지막 글 고치기 · ⌘/Ctrl+F 찾기"
+
+private fun KeyEvent.command(): Boolean = isMetaPressed || isCtrlPressed
+
+/**
+ * 입력 칸 단축키(LEADER-724 4): ⌘/Ctrl+Enter 보내기(폰에 붙인 키보드에서도) · 빈 입력 칸의 ↑ 마지막 글 고치기([GriffinSession.recallLast]).
+ * 쓴 키면 참. 나머지(Enter·Shift+Enter 등)는 입력창이 지금처럼 처리한다.
+ */
+internal fun composerKey(e: KeyEvent, session: GriffinSession, send: () -> Unit): Boolean = when {
+    (e.key == Key.Enter || e.key == Key.NumPadEnter) && e.command() -> {
+        if (e.type == KeyEventType.KeyDown) send()
+        true
+    }
+    e.key == Key.DirectionUp && e.type == KeyEventType.KeyDown && !e.command() && !e.isShiftPressed && !e.isAltPressed &&
+        session.text.text.isEmpty() && session.files.isEmpty() -> session.recallLast()
+    else -> false
+}
+
+/**
+ * 화면 단축키(LEADER-724 4): ⌘/Ctrl+F 대화에서 찾기 · Esc 답 중지(돌고 있을 때). 찾기 칸이 열려 있으면 Esc는 찾기 칸이 닫는다.
+ * 화면 안 어디에 포커스가 있든(입력창·찾기 칸) 먼저 본다.
+ */
+internal fun screenKey(e: KeyEvent, session: GriffinSession): Boolean {
+    if (e.type != KeyEventType.KeyDown) return false
+    return when {
+        e.key == Key.F && e.command() -> {
+            session.find.open = true
+            session.find.focusAsks++
+            true
+        }
+        e.key == Key.Escape && !session.find.open && session.view?.composer?.stop == true -> {
+            session.op("stop")
+            true
+        }
+        else -> false
+    }
 }
