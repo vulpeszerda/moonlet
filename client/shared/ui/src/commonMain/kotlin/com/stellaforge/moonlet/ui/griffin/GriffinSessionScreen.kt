@@ -190,6 +190,8 @@ internal fun GriffinSessionScreen(
                 },
                 scrolled = v != null && listState.scrolledState(),
                 subtitle = v?.subtitle,
+                // SDUI 대화 화면과 한눈에 구분되게(LEADER-723). 정식판으로 올릴 때 같이 걷어 낸다.
+                badge = "알파",
             ) {
                 when {
                     v == null -> if (session.error == null) Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(DEFAULT_SKELETON) }
