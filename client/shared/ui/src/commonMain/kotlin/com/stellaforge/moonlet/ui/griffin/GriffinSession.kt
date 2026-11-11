@@ -20,6 +20,7 @@ import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.ui.sdui.ComposerFile
 import com.stellaforge.moonlet.ui.sdui.PickedImage
+import com.stellaforge.moonlet.ui.sdui.composerLinks
 import com.stellaforge.moonlet.ui.sdui.uploadFile
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
@@ -192,7 +193,9 @@ internal class GriffinSession(
         val id = ++fetches
         try {
             val old = view
-            val since = old?.seq?.takeIf { !wantFull && it > 0 && old.pages == pages && !old.offline }
+            // 기기에 둔 답 복사 줄에 참조 주소가 없으면(LEADER-754 앞 서버가 준 것) 한 번 전체로 받아 [인용]이 보이게 한다
+            val noRefs = old?.items?.any { it.type == "copy" && it.text != null && it.url == null } == true
+            val since = old?.seq?.takeIf { !wantFull && !noRefs && it > 0 && old.pages == pages && !old.offline }
             val got = repo.view(sid, pages, since)
             view = got.mergedInto(old) ?: repo.view(sid, pages) // 앱에 없는 줄이 "같음"으로 왔다 — 전체로 맞춘다
             if (since == null) wantFull = false
@@ -283,16 +286,21 @@ internal class GriffinSession(
     fun loadMore() {
         val v = view ?: return
         if (loadingMore || !v.more) return
+        scope.launch { older() }
+    }
+
+    /** 한 쪽 더 받고 끝날 때까지 기다린다. 받았으면 참(이미 받는 중이거나 더 없거나 못 받았으면 거짓). */
+    private suspend fun older(): Boolean {
+        if (loadingMore || view?.more != true) return false
         loadingMore = true
         pages += 1
-        scope.launch {
-            try {
-                val before = view
-                load()
-                if (view === before) pages -= 1 // 못 받음
-            } finally {
-                loadingMore = false
-            }
+        try {
+            val before = view
+            load()
+            if (view === before) pages -= 1 // 못 받음
+            return view !== before
+        } finally {
+            loadingMore = false
         }
     }
 
@@ -352,19 +360,54 @@ internal class GriffinSession(
         deliver(p)
     }
 
-    /** 말풍선 메뉴 [다시 보내기](LEADER-724 2): 그 글을 새 말로 한 번 더 보낸다. 사진·파일은 함께 가지 않는다(서버 줄에는 맡긴 id가 없다). */
-    fun sendAgain(body: String) {
-        if (sending || body.isBlank()) return
-        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), body, emptyList(), queued = view?.composer?.queues == true)
-        pending += p
-        deliver(p)
+    /**
+     * 답 아래 [인용](LEADER-754): 답 원문 대신 그 답을 가리키는 참조 `[라벨](주소)` 하나를 입력창 맨 앞(이미 넣은 참조 칩들 뒤)에 넣는다.
+     * 화면에는 칩([com.stellaforge.moonlet.ui.sdui.LinkLabels]), 에이전트에는 엔진이 답 원문 인용으로 펼쳐 보낸다. 같은 답은 하나만.
+     * 칩 뒤 빈칸 하나, 그 뒤 쓰던 글. 커서는 끝, 입력창을 고른다.
+     */
+    fun quote(url: String, label: String) {
+        val t = text.text
+        if (composerLinks(t).none { it.url == url }) {
+            val lead = leadingRefsEnd(t)
+            val head = t.substring(0, lead).trimEnd()
+            val ref = "[$label]($url)"
+            val next = (if (head.isEmpty()) ref else "$head $ref") + " " + t.substring(lead).trimStart()
+            text = TextFieldValue(next, TextRange(next.length))
+        }
+        focusAsks++
     }
 
-    /** 말풍선 메뉴 [인용해서 답하기](LEADER-724 2): 인용 글을 입력창 맨 앞에 넣고 쓰던 글은 그 뒤에 둔다. 커서는 끝, 입력창을 고른다. */
-    fun quote(body: String) {
-        val next = quoteOf(body) + text.text.trimStart()
-        text = TextFieldValue(next, TextRange(next.length))
-        focusAsks++
+    /** 이 대화 안 답으로 가라는 요청(답 복사 줄 key, 횟수). 화면이 받아 스크롤하고 그 답 덩어리를 잠깐 칠한다. */
+    var jump by mutableStateOf<Pair<String, Int>?>(null)
+        private set
+    private var jumps = 0
+    private var seeking = false
+
+    /**
+     * 답 참조를 눌렀을 때(LEADER-754): 그 답이 받은 대화에 있으면 [jump]. 없으면 [이전 보기]처럼 앞 대화를 한 쪽씩 더 받아 찾는다.
+     * 맨 처음까지 받아도 없으면(지워졌거나 다시 받기로 바뀜) 알림. 찾는 동안 다시 눌러도 겹쳐 부르지 않는다.
+     */
+    fun goToAnswer(seq: Int) {
+        if (seeking) return
+        seeking = true
+        scope.launch {
+            try {
+                val key = "copy:$seq"
+                while (true) {
+                    val v = view ?: return@launch
+                    if (v.items.any { it.key == key }) {
+                        jump = key to ++jumps
+                        return@launch
+                    }
+                    if (!v.more || !older()) {
+                        toast("그 답을 찾지 못했어요")
+                        return@launch
+                    }
+                }
+            } finally {
+                seeking = false
+            }
+        }
     }
 
     /**

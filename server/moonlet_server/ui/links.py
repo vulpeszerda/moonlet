@@ -23,6 +23,12 @@ def griffin(sid: int | str) -> str:
     return f"moonlet://{GRIFFIN}/{sid}"
 
 
+def answer(sid: int | str, seq: int | str) -> str:
+    """그리핀 대화 안 답 하나(답 복사 줄 key `copy:<seq>`의 seq) — [인용]이 입력창에 넣는 참조(LEADER-754).
+    앱은 같은 대화면 그 답으로 스크롤하고, 다른 대화면 그 대화를 연다. 엔진은 에이전트에 넘길 때 답 원문 인용으로 펼친다."""
+    return f"{griffin(sid)}?m={seq}"
+
+
 def tf_ticket(node_id: str, tid: str) -> str:
     """tf 티켓 주소. 번호에 접두어가 없으면 그 노드의 인스턴스 이름을 붙인다(인스턴스끼리 번호가 겹친다)."""
     return f"moonlet://tf/{tid if _PREFIXED.match(tid) else node_id.split(':', 1)[0] + '.' + tid}"

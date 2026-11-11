@@ -43,6 +43,9 @@ from .tflink import TICKET, TfDesk
 
 log = logging.getLogger(__name__)
 
+# 답 참조(서버 ui/links.answer, LEADER-754): 마크다운 링크 꼴 또는 맨 주소
+ANSWER_REF = re.compile(r"[ \t]*(?:\[[^\]\n]*\]\(moonlet://griffin/(\d+)\?m=(\d+)\)|moonlet://griffin/(\d+)\?m=(\d+))[ \t]*")
+
 
 def expects_echo(prompt: str) -> bool:
     """`--replay-user-messages`가 이 메시지를 되울리나 — `/` 명령은 되울리지 않을 수 있다(Ikran `expects_echo`)."""
@@ -382,7 +385,7 @@ class Engine:
             raise EngineError("empty", "메시지를 적어 주세요", 400)
         # `! 명령`(LEADER-740)은 에이전트에게 보내지 않고 엔진이 돌린다. 도는 턴이 있으면 보통 메시지처럼 줄 선다(답 끝 턴에도 끼우지 않는다)
         cmd = bang.command_of(s["backend"], text, paths)
-        prompt = cmd if cmd is not None else BACKENDS[s["backend"]].message(text, paths)
+        prompt = cmd if cmd is not None else BACKENDS[s["backend"]].message(self.expand_refs(text), paths)
         running = sid in self.tasks and not self.tasks[sid].done()
         busy = running and (cmd is not None or self._answered_turn(sid, prompt) is None)
         data = {"text": text, "queued": busy, **({"shell": True} if cmd is not None else {})}
@@ -399,6 +402,21 @@ class Engine:
             self.tasks[sid] = asyncio.get_running_loop().create_task(self._consume(sid))
             return False
         return self.enqueue(sid, prompt, paths)
+
+    def answer_text(self, sid: int, seq: int) -> str:
+        """그 대화에서 seq(답 끝 이벤트) 앞, 마지막 내 말 뒤의 답 글(화면 답 복사 줄과 같은 글). [다시 받기]로 바뀐 옛 답은 없다 → ""."""
+        evs = [e for e in regen.shown(self.store.events_of(sid, ("user", "text", "regen"))) if (e.get("seq") or 0) < seq]
+        start = next((i + 1 for i in range(len(evs) - 1, -1, -1) if evs[i]["kind"] == "user"), 0)
+        return "\n\n".join(t for e in evs[start:] if (t := (e["data"].get("text") or "").strip()))
+
+    def expand_refs(self, text: str) -> str:
+        """답 참조(앱 [인용], LEADER-754 — `[앞 12글자…](moonlet://griffin/<세션>?m=<seq>)`)를 에이전트에 넘길 때만 답 원문 인용(`> …`)으로 펼친다.
+        대화에 남는 내 말은 참조 그대로다(말풍선은 짧게). 못 찾은 참조는 그대로 둔다."""
+        def quote(m: re.Match) -> str:
+            answer = self.answer_text(int(m[1] or m[3]), int(m[2] or m[4]))
+            return "\n\n" + "\n".join(f"> {line}" for line in answer.splitlines()) + "\n\n" if answer else m[0]
+        out = ANSWER_REF.sub(quote, text)
+        return text if out == text else re.sub(r"\n{3,}", "\n\n", out).strip()
 
     def waiting_of(self, sid: int) -> dict:
         """대기 말풍선(LEADER-656): items [{id, text, files(이름)}] · now = [지금 보내기]가 되나(backend가 도는 턴에 지금 넣을 수 있다).
@@ -501,7 +519,7 @@ class Engine:
         self.emit(sid, None, "regen", {"after": p["after"], "fork": p["at"]})
         msgs = [(m.get("text") or "", [Path(f["path"]) for f in m.get("files") or [] if f.get("path")]) for m in p["messages"]]
         paths = [x for _, ps in msgs for x in ps if x.is_file()]
-        prompt = b.joiner.join(b.message(t, [x for x in ps if x.is_file()]) for t, ps in msgs)
+        prompt = b.joiner.join(b.message(self.expand_refs(t), [x for x in ps if x.is_file()]) for t, ps in msgs)
         self.enqueue(sid, f"{context}\n\n{prompt}" if context else prompt, paths)
         return {"ok": True, "fork": bool(p["at"])}
 

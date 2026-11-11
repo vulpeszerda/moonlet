@@ -8,13 +8,16 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.griffin.ChatItem
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.griffin.TextLink
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -25,8 +28,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
+import org.jetbrains.skia.Bitmap
 
 /**
  * 네이티브 그리핀 대화의 [이전 보기](LEADER-704) — SDUI LoadMoreScrollTest와 같은 약속(LEADER-612·628):
@@ -95,6 +100,89 @@ class GriffinLoadMoreTest {
         } finally {
             scene.close()
         }
+    }
+
+    /**
+     * 보낸 말풍선 안 답 참조를 누르면(LEADER-754) 그 답으로 간다. 아직 안 받은 옛 답이면 [이전 보기]처럼 앞 대화를 받아 찾고(받는 동안 다시 눌러도 겹쳐 부르지 않는다),
+     * 그 답 첫 줄이 목록 맨 위로 오고 답 덩어리 뒤가 잠깐 accent_soft로 칠해졌다가 사라진다.
+     */
+    @Test
+    fun tappingAnswerReferenceLoadsOlderAndScrollsThere() {
+        val ref = "moonlet://griffin/3?m=9"
+        val recent = listOf(ChatItem("ev:31", "user", text = "다음 질문")) +
+            (32..58).map { ChatItem("ev:$it", "line", text = "$it. 요즘 이야기의 한 줄이에요. 길게 이어지는 대화를 흉내 내요.") } +
+            listOf(ChatItem("copy:59", "copy", text = "요즘 답"), ChatItem("ev:60", "user", text = "왜? 첫 답 앞 열두 글자…", links = listOf(TextLink("첫 답 앞 열두 글자…", ref))))
+        val old = listOf(ChatItem("ev:1", "user", text = "첫 질문")) +
+            (2..8).map { ChatItem("ev:$it", "line", text = "$it. 첫 답의 한 줄이에요.") } + listOf(ChatItem("copy:9", "copy", text = "첫 답"))
+        val repo = Repo(GriffinView(id = 3, title = "세션", more = true, pages = 1, items = recent))
+        val session = GriffinSession(repo, 3, CoroutineScope(Dispatchers.Unconfined))
+        runBlocking { session.load() }
+        val state = LazyListState()
+        var bg = 0
+        val scene = ImageComposeScene(WIDTH * DENSITY, HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
+            MoonletTheme(ThemeMode.LIGHT, 1f) {
+                bg = MoonletTheme.colors.bg.toArgb()
+                CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
+                    Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
+                        GriffinSessionScreen(session, emptyFlow(), state, "", onBack = {}, onOpen = { _, _ -> error("같은 대화 참조는 화면을 열지 않는다") },
+                            onOpenUrl = { error("브라우저로 가지 않는다") }, onLeave = {}, live = false)
+                    }
+                }
+            }
+        }
+        var t = 0L
+        fun frames(n: Int = 30) = repeat(n) { scene.render(t); t += 16_000_000L }
+        fun row(key: String) = state.layoutInfo.visibleItemsInfo.first { it.key == key }
+        // 줄의 화면 y: 목록은 앱바 아래에서 화면 맨 아래(입력창 밑)까지, 줄 offset은 위 여백 다음부터 센다
+        fun screenTop(key: String) = state.layoutInfo.let { HEIGHT * DENSITY - it.viewportSize.height + row(key).offset - it.viewportStartOffset }
+        fun tap(at: Offset) {
+            // 화면 시계와 같은 시각을 실어야 누르기로 알아본다(GriffinBubbleTest Harness와 같다)
+            scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = t / 1_000_000L, type = PointerType.Touch)
+            frames(3)
+            scene.sendPointerEvent(PointerEventType.Release, at, timeMillis = t / 1_000_000L, type = PointerType.Touch)
+            frames(10)
+        }
+        fun shot(name: String) = java.io.File("build/griffin-bubble").apply { mkdirs() }.resolve("griffin-bubble-$name.png")
+            .writeBytes(scene.render(t).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.bytes)
+        try {
+            // 그림용: 입력창 맨 앞 참조 칩(답 [인용]을 누른 것과 같다) + 쓰던 글
+            session.text = androidx.compose.ui.text.input.TextFieldValue("이건 왜 그래?")
+            session.quote("moonlet://griffin/3?m=59", "요즘 이야기의 한 줄이에요…")
+            frames()
+            shot("13-reference-before-tap")
+            // 말풍선 끝 글자들 = 링크 라벨(말풍선은 오른쪽 정렬)
+            val at = Offset(WIDTH * DENSITY - (16 + 12 + 20) * DENSITY.toFloat(), screenTop("ev:60") + (8 + 12) * DENSITY.toFloat())
+            tap(at)
+            assertEquals(listOf(1, 2), repo.asked, "받은 대화에 없는 답이라 앞 대화를 받는다")
+            tap(at)
+            assertEquals(listOf(1, 2), repo.asked, "받는 동안 다시 눌러도 겹쳐 부르지 않는다")
+            repo.older.complete(GriffinView(id = 3, title = "세션", more = false, pages = 2, items = old + recent))
+            frames(20)
+            val first = state.layoutInfo.visibleItemsInfo.first { it.index == state.firstVisibleItemIndex }
+            assertEquals("ev:2", first.key, "그 답 첫 줄(내 말 다음 줄)이 맨 위")
+            shot("14-reference-jumped-flash")
+            val y = screenTop("ev:4") + row("ev:4").size / 2
+            val painted = Bitmap.makeFromImage(scene.render(t)).getColor(2, y)
+            assertTrue(painted != bg, "답 덩어리 뒤를 칠한다")
+            frames(100)
+            assertEquals(bg, Bitmap.makeFromImage(scene.render(t)).getColor(2, y), "약 1.2초 뒤 사라진다")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun missingAnswerShowsNotice() {
+        val repo = Repo(GriffinView(id = 3, more = false, items = listOf(ChatItem("ev:1", "user", text = "질문"), ChatItem("copy:2", "copy", text = "답"))))
+        val session = GriffinSession(repo, 3, CoroutineScope(Dispatchers.Unconfined))
+        runBlocking { session.load() }
+        session.goToAnswer(2)
+        assertEquals("copy:2", session.jump?.first, "받은 대화에 있으면 바로 그 답으로")
+        session.goToAnswer(99)
+        val e = runBlocking { session.events.first() }
+        assertEquals(GriffinEvent.Toast("그 답을 찾지 못했어요"), e, "맨 처음까지 없으면 알림 — 자리는 그대로")
+        assertEquals("copy:2", session.jump?.first)
+        assertEquals(listOf(1), repo.asked)
     }
 
     private companion object {

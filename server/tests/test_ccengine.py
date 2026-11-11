@@ -608,6 +608,29 @@ def test_error_turn(eng, repo):
     assert end["status"] == "error" and "boom" in end["error"]
 
 
+def test_answer_ref_expands_only_for_agent(eng, repo, tmp_path):
+    """앱 [인용]이 넣은 답 참조(LEADER-754): 대화에 남는 내 말은 참조 그대로, 에이전트에 가는 글만 답 원문 인용으로 펼친다.
+    못 찾는 답(없는 seq·다른 대화에 없는 답)은 그대로 둔다."""
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#tool 읽어 줘"})["session"]["id"]
+    eng.wait_idle(sid)
+    ev = eng.events(sid)
+    answer = "\n\n".join(e["data"]["text"].strip() for e in ev if e["kind"] == "text")
+    end = next(e for e in ev if e["kind"] == "turn_end")["seq"]
+    assert answer and eng.engine.answer_text(sid, end) == answer
+    ref = f"[{answer[:12]}…](moonlet://griffin/{sid}?m={end})"
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": f"{ref} 이거 다시 설명해 줘"})
+    eng.wait_idle(sid)
+    prompt = fake_calls(tmp_path)[-1]["prompt"]
+    assert prompt.startswith("\n".join(f"> {line}" for line in answer.splitlines()) + "\n\n이거 다시 설명해 줘")
+    assert "moonlet://" not in prompt
+    assert [e for e in eng.events(sid) if e["kind"] == "user"][-1]["data"]["text"] == f"{ref} 이거 다시 설명해 줘"
+    # 맨 주소도 펼치고, 못 찾는 답은 그대로
+    run = eng.engine
+    assert run.expand_refs(f"moonlet://griffin/{sid}?m={end}") == "\n".join(f"> {line}" for line in answer.splitlines())
+    assert run.expand_refs(f"[x](moonlet://griffin/{sid}?m=1) 왜") == f"[x](moonlet://griffin/{sid}?m=1) 왜"
+    assert run.expand_refs("[x](moonlet://griffin/999?m=5)") == "[x](moonlet://griffin/999?m=5)"
+
+
 def test_coalesce(eng, repo, tmp_path, monkeypatch):
     monkeypatch.setenv("MOONLET_FAKE_CC_SLOW", "1.5")
     sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#slow"})["session"]["id"]

@@ -127,8 +127,10 @@ def inline_links(value: str) -> list[dict[str, str]]:
 
 def named_links(value: str) -> tuple[str, list[dict[str, str]]]:
     """inline_links와 같되 맨 앱 안 주소는 글에서 이름으로 바꾼다(`moonlet://griffin/12` → `그리핀 대화 #12`, LEADER-661).
+    `[글](moonlet://…)`도 글만 남긴다 — 답 참조(`[어쩌구…](moonlet://griffin/12?m=34)`, LEADER-754)가 말풍선에 링크 글로 보이게.
     돌려주는 것은 (화면에 보일 글, links 칸)."""
     found = inline_links(value)
+    value = _MD_LINK.sub(lambda m: (inline(m.group(1).strip()) or m.group(2)) if m.group(2).startswith("moonlet://") else m.group(0), value)
     for link in found:
         if link["text"] == link["url"] and (name := app_links.label(link["url"])):
             value = re.sub(re.escape(link["url"]) + r"(?![\w/?=&])", lambda _: name, value, count=1)

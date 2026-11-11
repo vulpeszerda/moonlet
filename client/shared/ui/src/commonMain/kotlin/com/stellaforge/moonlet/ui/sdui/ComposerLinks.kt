@@ -41,10 +41,14 @@ import kotlinx.serialization.json.JsonPrimitive
 internal class ComposerLink(val start: Int, val end: Int, val url: String, val label: String)
 
 // URL은 ASCII만 — 링크 바로 뒤에 붙여 쓴 한글("…UP-10왜")이 링크로 먹히지 않게. 끝의 문장부호는 링크가 아니다.
-private val LinkPattern = Regex("""(?:https?|moonlet)://[!-~]+""")
+// 앞 갈래: 이름을 단 앱 안 링크 `[이름](moonlet://…)` — 답 참조(LEADER-754 [인용])가 이 꼴이라 칩 라벨이 글 안에 있다(`)`는 주소에 없다).
+private val LinkPattern = Regex("""\[([^\]\n]*)\]\((moonlet://[!-(*-~]+)\)|(?:https?|moonlet)://[!-~]+""")
 private const val TrailingPunct = ".,;:!?)]}>'\""
 
 internal fun composerLinks(text: String): List<ComposerLink> = LinkPattern.findAll(text).mapNotNull { m ->
+    m.groups[2]?.let { named ->
+        return@mapNotNull ComposerLink(m.range.first, m.range.last + 1, named.value, m.groupValues[1].trim().ifEmpty { linkLabel(named.value) })
+    }
     val url = m.value.trimEnd { it in TrailingPunct }
     if (url.substringAfter("://").isEmpty()) null
     else ComposerLink(m.range.first, m.range.first + url.length, url, linkLabel(url))
