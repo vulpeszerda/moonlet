@@ -44,7 +44,7 @@ class WaitingQueue(ReleaseQueue):
     def __init__(self):
         super().__init__("snapshot")
 
-    def pending(self):
+    def pending(self, wait=False):
         now = time.time()
         return Queue([
             Change("a" * 40, "client: 그리핀 입력창 테두리를 옅게, 화면(세션) 전환에 짧은 페이드·밀기 (LEADER-532, DV-509) (#337)",

@@ -241,7 +241,7 @@ def flush(ctx: UiContext):
     if phase == "building":
         raise UiError(f"{DEPLOY_LABELS[platform]}는 지금 배포 중이에요"
                       + (" — Mac·Windows는 한 번에 하나씩 내요" if platform != "android" else ""))
-    pending = q.pending()
+    pending = q.pending(wait=True)  # 낡은 캐시로 '기다리는 변경 없음'이라 거절하지 않게(issue #498)
     changes = q.of(pending, platform) if pending else []
     if not changes and phase == "idle":
         raise UiError(f"{DEPLOY_LABELS[platform]}에 배포를 기다리는 변경이 없어요")
