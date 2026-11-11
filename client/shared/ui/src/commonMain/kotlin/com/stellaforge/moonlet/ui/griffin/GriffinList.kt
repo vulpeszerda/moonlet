@@ -45,6 +45,7 @@ import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.ListAction
 import com.stellaforge.moonlet.core.griffin.SessionRow
+import com.stellaforge.moonlet.core.griffin.SheetItem
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
@@ -234,7 +235,8 @@ internal class GriffinListState(
 
 /**
  * 알파의 레포 목록·세션 목록(LEADER-724 4 — 넓은 화면 두 칸의 왼쪽 칸). SDUI 목록(admin.cc · admin.cc/repo)과 같은 줄·같은 입구:
- * 레포 목록 = "답을 기다려요" → 레포(열린 세션 수·실행 중·질문 대기), 상단 바에 OpenRouter 대화·예약 작업·레포 추가.
+ * 레포 목록 = "답을 기다려요" → 레포(열린 세션 수·실행 중·질문 대기), 상단 바 [⋮] 하나(대화·예약 작업·레포 관리·알파 모드 시트),
+ * 떠 있는 [+ 레포 추가](LEADER-755).
  * 세션 목록 = 상태 표시 · 제목 · 아래 줄 · [⋮], 상단 바에 예약 작업·보관함, 떠 있는 [+ 새 세션], 왼쪽 아래 거르기(대화 내용까지).
  * 보관함(admin.cc/archive, DV-804) = 위 안내 글 + 보관한 세션(세션 목록과 같은 줄, [⋮] 다시 시작) + 거르기.
  * 그 밖의 화면은 [onOpen]으로 연다(스택이 네이티브인지 SDUI인지 고른다). [opened]는 두 칸에서 오른쪽에 열린 화면 — 그 줄을 칠한다.
@@ -259,6 +261,7 @@ internal fun GriffinListScreen(
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     var menu by remember { mutableStateOf<SessionRow?>(null) }
+    var homeMenu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Pair<Int, GriffinDo>?>(null) }
     // 누르면 할 일: 화면 열기 · 클립보드 · 그 줄 세션의 동작(확인이 있으면 먼저 묻는다)
     val perform: (GriffinDo, Int?) -> Unit = { a, sid ->
@@ -296,6 +299,12 @@ internal fun GriffinListScreen(
                     Icon(MoonletIcons.named(a.icon) ?: MoonletIcons.ChevronRight, contentDescription = a.label)
                 }
             }
+            // 레포 목록은 입구를 [⋮] 하나에 모은다 — 엔진이 늘어도 상단 바 아이콘은 하나(LEADER-755)
+            if (!sessionList && d != null && !d.off) {
+                IconButton(onClick = { homeMenu = true }, modifier = Modifier.testTag("home-menu")) {
+                    Icon(MoonletIcons.MoreVert, contentDescription = "그리핀 메뉴")
+                }
+            }
             onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } }
         },
         scrolled = d != null && listState.scrolledState(),
@@ -314,6 +323,10 @@ internal fun GriffinListScreen(
                 SheetCard { row.menu.forEach { item -> SheetRow(item, { a -> close(); perform(a, row.id) }) } }
             }
         }
+    }
+    if (homeMenu && d != null) {
+        val close = { homeMenu = false }
+        BottomSheet(close) { HomeMenuSheet(d.title, d.menu, { a -> close(); perform(a, null) }, close) }
     }
     confirm?.let { (sid, a) ->
         AlertDialog(
@@ -356,7 +369,8 @@ private fun ListBody(
             Modifier.fillMaxSize().testTag("griffin-list-rows"),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(top = LocalTopBarInset.current, bottom = barInset + if (sessionList) 88.dp else 72.dp),
+            // 아래 여백은 떠 있는 버튼([+ 새 세션]·[+ 레포 추가])에 마지막 줄이 가리지 않게(LEADER-755)
+            contentPadding = PaddingValues(top = LocalTopBarInset.current, bottom = barInset + 88.dp),
         ) {
             d.intro?.let { t ->
                 item(key = "#intro") {
@@ -437,6 +451,17 @@ private fun ListBody(
 }
 
 private val SEARCH_SPEC = JsonObject(mapOf("placeholder" to JsonPrimitive("세션 필터링")))
+
+/**
+ * 레포 목록 [⋮] 시트(LEADER-755, UX-149): 서버가 준 카드(① 레포 없는 대화 ② 예약 작업·레포 관리 — 엔진이 없으면 ①은 오지 않는다),
+ * 맨 아래 이 기기의 알파 모드 카드([LocalGriffinAlpha]가 있을 때). [run]은 시트를 닫고 그 화면을 연다.
+ */
+@Composable
+internal fun HomeMenuSheet(title: String, cards: List<List<SheetItem>>, run: (GriffinDo) -> Unit, close: () -> Unit) =
+    SheetFrame(title, close) {
+        cards.forEach { card -> SheetCard { card.forEach { SheetRow(it, run) } } }
+        LocalGriffinAlpha.current?.let { AlphaModeCard(it) }
+    }
 
 @Composable
 private fun Fab(f: ListAction, modifier: Modifier, perform: (GriffinDo) -> Unit) {

@@ -612,6 +612,7 @@ data class SessionRow(
 /**
  * 목록 화면 하나 — 레포 목록이면 [waiting]·[repos], 세션 목록·보관함이면 [sessions]. [intro]는 목록 위 안내 글(보관함).
  * [hits]는 찾기(q)로 대화에서 맞은 글 조각(세션 번호 → 조각).
+ * [menu]는 레포 목록 상단 바 [⋮] 시트의 카드(카드마다 줄 — LEADER-755). 세션 목록은 상단 바 입구가 [actions]다.
  */
 @Serializable
 data class GriffinList(
@@ -626,6 +627,7 @@ data class GriffinList(
     val empty: ListEmpty? = null,
     val note: String? = null,
     val actions: List<ListAction> = emptyList(),
+    val menu: List<List<SheetItem>> = emptyList(),
     val fab: ListAction? = null,
     val q: String? = null,
     val hits: Map<String, String> = emptyMap(),
@@ -658,8 +660,10 @@ class GriffinApi(private val api: MoonletApi) : GriffinRepository {
 
     override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = api.griffinOp(sid, name, OpRequest(args))
 
+    // v: 이 앱이 아는 목록 모양 — 2부터 레포 목록 상단 바가 [⋮] 시트·[+ 레포 추가]다(서버 HOME_MENU_VERSION, LEADER-755)
     override suspend fun list(params: Map<String, String>, q: String): GriffinList =
-        api.griffinList(params.filterKeys { it == "r" || it == "b" || it == "archive" } + if (q.isBlank()) emptyMap() else mapOf("q" to q))
+        api.griffinList(params.filterKeys { it == "r" || it == "b" || it == "archive" } + (if (q.isBlank()) emptyMap() else mapOf("q" to q)) +
+            ("v" to LIST_VERSION))
 
     override suspend fun newSession(params: Map<String, String>): GriffinNew = api.griffinNew(params.filterKeys { it in NEW_PARAMS })
 
@@ -674,3 +678,5 @@ internal data class PageFormRequest(val route: String, val params: Map<String, S
 
 /** 새 세션 화면이 서버에 넘기는 params(SDUI admin.cc/new와 같다). */
 private val NEW_PARAMS = setOf("r", "b", "m", "p", "tf", "title")
+
+private const val LIST_VERSION = "2"

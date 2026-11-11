@@ -74,34 +74,51 @@
  ],
  "empty": null,
  "note": "레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 작업 브랜치·worktree는 입력창 브랜치 칩에서 정해요.",
- "actions": [
-  {
-   "icon": "chat",
-   "label": "OpenRouter 채팅",
-   "do": {
-    "route": "admin.cc/repo",
-    "params": {
-     "b": "openrouter"
+ "menu": [
+  [
+   {
+    "icon": "chat",
+    "title": "OpenRouter 채팅",
+    "note": "레포 없이 바로 대화해요",
+    "do": {
+     "route": "admin.cc/repo",
+     "params": {
+      "b": "openrouter"
+     }
     }
    }
-  },
-  {
-   "icon": "schedule",
-   "label": "예약 작업",
-   "do": {
-    "route": "admin.cc/schedules",
-    "params": {}
+  ],
+  [
+   {
+    "icon": "schedule",
+    "title": "예약 작업",
+    "note": "정해 둔 시각에 세션을 돌려요",
+    "do": {
+     "route": "admin.cc/schedules",
+     "params": {}
+    }
+   },
+   {
+    "icon": "folder",
+    "title": "레포 관리",
+    "note": "등록한 레포를 보고 빼요",
+    "do": {
+     "route": "admin.cc/repos",
+     "params": {}
+    }
    }
-  },
-  {
-   "icon": "add",
-   "label": "레포 추가·관리",
-   "do": {
-    "route": "admin.cc/repos",
-    "params": {}
+  ]
+ ],
+ "fab": {
+  "icon": "add",
+  "label": "레포 추가",
+  "do": {
+   "route": "admin.cc/repos",
+   "params": {
+    "add": "1"
    }
   }
- ],
+ },
  "topics": [
   "admin.cc"
  ]
