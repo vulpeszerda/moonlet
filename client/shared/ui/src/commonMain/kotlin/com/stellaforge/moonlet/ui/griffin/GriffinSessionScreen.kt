@@ -606,6 +606,7 @@ private fun Composer(
         onOpenLink = open,
         modifier = Modifier.testTag("griffin-composer"),
         focusAsks = session.focusAsks,
+        startOpen = session.composerOpen,
         onKey = { e, send -> composerKey(e, session, send) },
         // 키보드로 쓰는 기기(Enter로 보내는 데스크톱·웹)만 안내를 붙인다. 폰은 화면 키보드라 붙이지 않는다 — `!` 안내만 폰에도
         footer = composerFooter(session.text.text, spec.bang, enterSends),

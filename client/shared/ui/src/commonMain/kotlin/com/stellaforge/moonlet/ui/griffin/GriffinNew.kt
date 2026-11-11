@@ -1,5 +1,8 @@
 package com.stellaforge.moonlet.ui.griffin
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,12 +33,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.griffin.Choice
 import com.stellaforge.moonlet.core.griffin.GriffinDo
@@ -61,9 +67,11 @@ import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.sdui.ChatComposer
 import com.stellaforge.moonlet.ui.sdui.ComposerFile
 import com.stellaforge.moonlet.ui.sdui.PickedImage
+import com.stellaforge.moonlet.ui.sdui.SCREEN_ENTER_MS
 import com.stellaforge.moonlet.ui.sdui.SkeletonBody
 import com.stellaforge.moonlet.ui.sdui.ToolChip
 import com.stellaforge.moonlet.ui.sdui.composerBottom
+import com.stellaforge.moonlet.ui.sdui.enterSends
 import com.stellaforge.moonlet.ui.sdui.dismissComposerOnTap
 import com.stellaforge.moonlet.ui.sdui.keepLinksWhole
 import com.stellaforge.moonlet.ui.sdui.rememberPlusTiles
@@ -75,6 +83,7 @@ import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.ReadingText
 import com.stellaforge.moonlet.ui.theme.Space
+import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -209,14 +218,33 @@ internal class GriffinNewState(
         if (data?.draft == true) call("draft")
     }
 
-    /** 보내기 = start: 세션이 열리면 서버가 [뒤로 · 그 대화 열기]를 준다(새 세션 화면은 빠지고 뒤로 가면 세션 목록). */
+    /** 보낸 첫 메시지(LEADER-741). 보내기를 누르자마자 입력창 위 내 말풍선으로 띄우고, 세션이 열리면 대화 화면이 이어 받는다([handoff]). */
+    var sent by mutableStateOf<PendingSend?>(null)
+        private set
+
+    /** 입력창에 포커스가 있나 — 세션이 열려 대화 화면 입력창으로 바뀔 때 키보드를 닫지 않으려고 넘긴다. */
+    var focused = false
+
+    /**
+     * 보내기 = start: 누르자마자 입력창을 비우고 보낸 글을 말풍선으로 띄운다(에이전트 칩·모델 줄·인사는 걷힌다).
+     * 세션이 열리면 서버가 [뒤로 · 그 대화 열기]를 주고 화면 스택이 이 화면을 그 자리에서 대화 화면으로 바꾼다(전환 없음, LEADER-741).
+     * 못 열면 말풍선을 거두고 글·파일을 입력창에 되돌린 뒤 알림.
+     */
     fun send() {
         val d = data ?: return
         if (sending || files.any { it.uploading } || (text.text.isBlank() && files.isEmpty())) return
         sending = true
+        val body = form()
+        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), text.text, files.toList())
+        sent = p
+        text = TextFieldValue("")
+        files.clear()
         scope.launch {
+            var opened = false
             try {
-                follow(action("start", d.start, form()))
+                val effects = action("start", d.start, body)
+                opened = effects.any { it.type == "navigate" }
+                follow(effects)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -224,8 +252,20 @@ internal class GriffinNewState(
                 _toasts.send(e.message)
             } finally {
                 sending = false
+                if (!opened) {
+                    sent = null
+                    if (text.text.isEmpty()) text = TextFieldValue(p.text, TextRange(p.text.length))
+                    files.addAll(0, p.files.filter { f -> files.none { it.key == f.key } })
+                }
             }
         }
+    }
+
+    /** 세션이 열린 대화 화면이 이어 받을 것: 말풍선 · 상단 바 글 · 입력창 모양 · 포커스(LEADER-741). 보낸 글이 없으면 null. */
+    fun handoff(): GriffinHandoff? {
+        val p = sent ?: return null
+        val d = data ?: return null
+        return GriffinHandoff(p, d.title, d.subtitle, d.composer, focused)
     }
 
     /** 누르면 할 일: 동작(op)은 [confirm]이 있으면 화면이 먼저 묻는다. 화면 열기는 스택에 쌓는다. */
@@ -373,8 +413,9 @@ private fun NewBody(
     val barInset = LocalBottomBarInset.current
     val spot = LocalSnackbar.current
     if (spot != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
+    val sent = state.sent
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(
+        if (sent != null) SentRow(sent, composerHeight, open) else LazyColumn(
             Modifier.fillMaxSize().bleed(ScreenSide).dismissComposerOnTap(focus).testTag("griffin-new"),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(Space.MD), // SDUI 화면 줄 간격(rowGap)과 같다
@@ -404,6 +445,26 @@ private fun NewBody(
         ) {
             NewComposer(d, state, open, perform, openSheet)
         }
+    }
+}
+
+/**
+ * 보내기를 누른 뒤의 본문(LEADER-741): 칩·모델 줄·인사를 걷고 보낸 글만 내 말풍선으로. 말풍선은 입력창 바로 위에 뜬 뒤 대화 화면에서 보낸 글처럼
+ * 맨 위로 올라간다 — 세션이 열리면 대화 화면이 그 자리(대화 목록 첫 줄)에 같은 말풍선을 이어 그린다.
+ */
+@Composable
+private fun SentRow(sent: PendingSend, composerHeight: Dp, open: (String) -> Unit) {
+    val rise = remember(sent.key) { Animatable(1f) }
+    LaunchedEffect(sent.key) { rise.animateTo(0f, tween(SCREEN_ENTER_MS, easing = FastOutSlowInEasing)) }
+    Box(
+        Modifier.fillMaxSize().bleed(ScreenSide).testTag("griffin-new")
+            // 대화 화면 목록과 같은 안쪽 여백 — 다 올라간 자리가 대화 화면의 첫 줄 자리다
+            .padding(top = ScreenContentPadding.calculateTopPadding(), bottom = composerHeight + 12.dp),
+    ) {
+        Box(Modifier.padding(horizontal = Inset.PAGE).layout { m, c ->
+            val p = m.measure(c.copy(minHeight = 0))
+            layout(p.width, c.maxHeight) { p.place(0, ((c.maxHeight - p.height).coerceAtLeast(0) * rise.value).roundToInt()) }
+        }) { SentBubble(sent, open) }
     }
 }
 
@@ -461,8 +522,10 @@ private fun NewComposer(d: GriffinNew, state: GriffinNewState, open: (String) ->
         onSend = state::send,
         onStop = null,
         onOpenLink = open,
-        modifier = Modifier.testTag("griffin-composer"),
+        modifier = Modifier.testTag("griffin-composer").onFocusChanged { state.focused = it.hasFocus },
         // 첫 지시를 쓰러 오는 화면이라 바로 키보드를(AR-40, SDUI와 같다)
         autofocus = true,
+        // 대화 화면 입력창 아래 단축키 안내 줄만큼 빈 줄 — 세션이 열려 안내가 생겨도 입력창이 제자리다(LEADER-741)
+        footer = if (enterSends) "" else null,
     )
 }

@@ -16,6 +16,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * 네이티브 그리핀 대화(LEADER-704)는 '그리핀 알파' 메뉴 스택에서만 그린다(집주인 지시 UP-231, 두 벌 관리):
@@ -101,6 +103,46 @@ class GriffinStackTest {
             until { vm.current.route == "tf/ticket" && vm.current.screen != null }
             assertNull(vm.current.griffinList)
             assertEquals(listOf("tf/ticket"), asked.distinct())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private fun cmd(type: String, route: String? = null, vararg params: Pair<String, String>) = JsonObject(buildMap {
+        put("type", JsonPrimitive(type))
+        route?.let { put("route", JsonPrimitive(it)) }
+        if (params.isNotEmpty()) put("params", JsonObject(params.associate { (k, v) -> k to JsonPrimitive(v) }))
+    })
+
+    /**
+     * 새 세션 → 첫 메시지(LEADER-741): 서버의 [뒤로 · 그 대화 열기]를 빼고 쌓지 않고 그 자리에서 바꾼다 — 스택은 목록 → 대화(새 세션은 남지 않음),
+     * 대화는 바꾼 화면을 안다(전환 없이 그리고 말풍선을 이어 받으려고). 알파(네이티브)·기존 그리핀(SDUI) 모두. 다른 [뒤로 · 열기]는 지금처럼 빼고 쌓는다.
+     */
+    @Test
+    fun startingFromNewSessionSwapsInPlace() = runBlocking {
+        try {
+            for (alpha in listOf(true, false)) {
+                val vm = withContext(Dispatchers.Main) { ServerScreenViewModel(repo(), "admin.cc", nativeGriffin = alpha) }
+                withContext(Dispatchers.Main) { vm.open("admin.cc/repo", mapOf("r" to "1")) }
+                until { vm.stack.size == 2 && (alpha || vm.current.screen != null) }
+                val list = vm.current
+                withContext(Dispatchers.Main) { vm.open("admin.cc/new", mapOf("r" to "1")) }
+                until { vm.stack.size == 3 && (alpha || vm.current.screen != null) }
+                val new = vm.current
+                assertEquals(alpha, new.griffinNew)
+                withContext(Dispatchers.Main) { vm.run(listOf(cmd("back"), cmd("navigate", "admin.cc/session", "s" to "5")), origin = new) }
+                until { vm.current.route == "admin.cc/session" && (alpha || vm.current.screen != null) }
+                assertEquals(3, vm.stack.size, "alpha=$alpha: 목록 → 대화")
+                assertTrue(vm.stack[1] === list && new !in vm.stack, "alpha=$alpha: 새 세션 화면은 빠지고 그 자리에 대화")
+                assertTrue(vm.current.replaced === new, "alpha=$alpha: 그 자리에서 바꿈")
+                if (alpha) assertEquals(5, vm.current.griffinSid)
+                // 새 세션이 아닌 화면의 [뒤로 · 열기]는 지금처럼 빼고 쌓는다
+                val session = vm.current
+                withContext(Dispatchers.Main) { vm.run(listOf(cmd("back"), cmd("navigate", "admin.cc/schedules", "r" to "1")), origin = session) }
+                until { vm.current.route == "admin.cc/schedules" && (alpha || vm.current.screen != null) }
+                assertEquals(3, vm.stack.size)
+                assertNull(vm.current.replaced)
+            }
         } finally {
             server.stop(0)
         }

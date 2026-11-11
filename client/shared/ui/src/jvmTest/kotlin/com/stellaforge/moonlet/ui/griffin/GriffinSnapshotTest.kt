@@ -1,10 +1,18 @@
 package com.stellaforge.moonlet.ui.griffin
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.awaitCancellation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -87,6 +95,33 @@ class GriffinSnapshotTest {
             }
             File(out, "$name.native.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT)))
             File(out, "$name.native.dark.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
+            // 첫 메시지를 보낸 뒤(LEADER-741): 보내기 직후(말풍선이 입력창 위) → 다 올라간 뒤 → 세션이 열린 대화의 첫 프레임(서버 데이터 전).
+            // 뒤 둘이 같은 자리·같은 모양이어야 전환 없이 이어진다. 넓은 창은 두 칸(왼쪽 세션 목록)으로.
+            val sending = {
+                GriffinNewState(FixedRepo(new = data), emptyMap(), CoroutineScope(Dispatchers.Unconfined), { _, _, _ -> awaitCancellation() }, {})
+                    .also { s -> runBlocking { s.load() }; s.text = TextFieldValue(SENT_TEXT); s.focused = true; s.send() }
+            }
+            val opened = { GriffinSession(FixedRepo(), 5, CoroutineScope(Dispatchers.Unconfined)).apply { seed(sending().handoff()!!) } }
+            val sent: @Composable () -> Unit = {
+                Phone { GriffinNewScreen(remember { sending() }, emptyFlow(), remember { LazyListState() }, onBack = {}, onOpenLink = {}, live = false) }
+            }
+            val handoff: @Composable () -> Unit = { Phone { SessionScreen(remember { opened() }) } }
+            File(out, "$name.sending.native.phone.png").writeBytes(png(draw(sent, WIDTH, PHONE_HEIGHT, frames = 1)))
+            File(out, "$name.sent.native.phone.png").writeBytes(png(draw(sent, WIDTH, PHONE_HEIGHT)))
+            File(out, "$name.opened.native.phone.png").writeBytes(png(draw(handoff, WIDTH, PHONE_HEIGHT)))
+            // 견줄 것: 넘겨받지 않은 대화의 첫 프레임(바꾸기 전 — 뼈대)
+            val bare: @Composable () -> Unit = { Phone { SessionScreen(remember { GriffinSession(FixedRepo(), 5, CoroutineScope(Dispatchers.Unconfined)) }) } }
+            File(out, "$name.unseeded.native.phone.png").writeBytes(png(draw(bare, WIDTH, PHONE_HEIGHT)))
+            val list = File(dir, "griffin/list").listFiles { f -> f.extension == "json" && f.nameWithoutExtension != "admin-cc" }.orEmpty().minByOrNull { it.name }
+                ?.let { json.decodeFromString(GriffinList.serializer(), it.readText()) }
+            if (list != null) {
+                val left: @Composable () -> Unit = {
+                    GriffinListScreen(remember { GriffinListState(FixedRepo(list = list), mapOf("r" to "1"), CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } } },
+                        emptyFlow(), remember { LazyListState() }, title = null, onBack = null, onOpen = { _, _ -> }, live = false)
+                }
+                File(out, "$name.sent.native.wide.png").writeBytes(png(draw({ Wide(left, sent) }, WIDE_WIDTH, DESKTOP_HEIGHT)))
+                File(out, "$name.opened.native.wide.png").writeBytes(png(draw({ Wide(left, handoff) }, WIDE_WIDTH, DESKTOP_HEIGHT)))
+            }
         }
         // 작은 화면(griffin/page/<이름>.json — 서버 GET /api/cc/page + 그 route, DV-804): SDUI 그림 <이름>.phone.png 옆에
         for (file in File(dir, "griffin/page").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }) {
@@ -106,15 +141,25 @@ class GriffinSnapshotTest {
         }
     }
 
-    private fun draw(content: @Composable () -> Unit, widthDp: Int, heightDp: Int, mode: ThemeMode = ThemeMode.LIGHT): Image {
+    private fun draw(content: @Composable () -> Unit, widthDp: Int, heightDp: Int, mode: ThemeMode = ThemeMode.LIGHT, frames: Int = 60): Image {
         val scene = ImageComposeScene(widthDp * DENSITY, heightDp * DENSITY, Density(DENSITY.toFloat())) {
             MoonletTheme(mode) { content() }
         }
         try {
-            for (frame in 0 until 60) scene.render(frame * FRAME_NANOS)
-            return scene.render(60 * FRAME_NANOS)
+            for (frame in 0 until frames) scene.render(frame * FRAME_NANOS)
+            return scene.render(frames * FRAME_NANOS)
         } finally {
             scene.close()
+        }
+    }
+
+    /** 넓은 창 두 칸: 왼쪽 목록(360dp) | 오른쪽 화면 — 각 칸이 제 상단 바를 그린다. */
+    @Composable
+    private fun Wide(left: @Composable () -> Unit, right: @Composable () -> Unit) {
+        Row(Modifier.fillMaxSize()) {
+            Box(Modifier.width(360.dp).fillMaxHeight()) { Phone(left) }
+            VerticalDivider()
+            Box(Modifier.weight(1f).fillMaxHeight()) { right() }
         }
     }
 
@@ -154,6 +199,8 @@ class GriffinSnapshotTest {
         const val PHONE_HEIGHT = 780
         const val TALL_HEIGHT = 1300
         const val DESKTOP_WIDTH = 900
+        const val WIDE_WIDTH = 1100
+        const val SENT_TEXT = "로그인 화면에서 비밀번호를 틀리면 오류 문구가 안 보여요. 원인을 찾아서 고쳐 줘"
         const val DESKTOP_HEIGHT = 640
         const val DENSITY = 2
         const val FRAME_NANOS = 16_000_000L

@@ -93,6 +93,8 @@ internal fun <T : Any> PaneStrip(
     listWidth: Dp = LIST_PANE,
     onResize: ((Dp) -> Unit)? = null,
     onResizeDone: () -> Unit = {},
+    /** 화면이 그 자리에서 바꿔 든 화면(새 세션 → 대화, LEADER-741). 그 둘은 페이드 없이 바로 바꿔 그린다. */
+    replacedOf: (T) -> T? = { null },
     pane: @Composable (item: T, role: PaneRole) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
@@ -111,7 +113,10 @@ internal fun <T : Any> PaneStrip(
         val added = stack.filter { it !in panes }
         val gone = panes.filter { (item, p) -> item !in stack && !p.leaving }
         val replace = added.isNotEmpty() && gone.isNotEmpty()
-        gone.values.forEach {
+        // 그 자리에서 바꾼 화면이면 나가는 칸을 바로 치우고 새 칸을 제자리에 그대로 그린다(전환 없음)
+        val swapped = replace && added.all { replacedOf(it) in gone.keys }
+        if (swapped) gone.keys.forEach { panes.remove(it) }
+        else gone.values.forEach {
             it.leaving = true
             it.fade = replace
         }
@@ -125,7 +130,7 @@ internal fun <T : Any> PaneStrip(
             val (spot, _) = paneSpot(i, count, split, list, total)
             // 맨 위에 새로 쌓인 화면만 오른쪽에서 밀려 들어온다. 처음 그릴 때(창을 넓히거나 메뉴를 다시 엶)는 제자리에.
             val slide = started[0] && i == count - 1 && !replace
-            panes[item] = StripPane(if (slide) total.value else spot.x.value, spot.width.value, if (replace && started[0]) 0f else 1f)
+            panes[item] = StripPane(if (slide) total.value else spot.x.value, spot.width.value, if (replace && !swapped && started[0]) 0f else 1f)
         }
 
         var dragging by remember { mutableStateOf(false) }

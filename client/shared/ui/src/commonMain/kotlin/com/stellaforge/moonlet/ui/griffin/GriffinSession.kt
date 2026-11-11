@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import com.stellaforge.moonlet.core.griffin.ComposerSpec
 import com.stellaforge.moonlet.core.griffin.GriffinCache
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinLocal
@@ -66,6 +67,19 @@ internal data class PendingSend(
     /** 대기열에 띄우는 말풍선인가(대화 목록·맨 위 붙이기에서 뺀다). */
     val inQueue get() = queued && !failed
 }
+
+/**
+ * 새 세션 화면에서 첫 메시지를 보내 연 대화가 첫 프레임부터 그릴 것(LEADER-741): 보낸 말풍선 · 상단 바 글 · 입력창 모양 · 입력창 포커스.
+ * 서버 데이터가 오기 전에도 뼈대 없이 새 세션 화면과 같은 자리에 같은 것이 보이게 한다.
+ */
+@Immutable
+internal data class GriffinHandoff(
+    val sent: PendingSend,
+    val title: String,
+    val subtitle: String?,
+    val composer: ComposerSpec,
+    val focused: Boolean,
+)
 
 /**
  * 네이티브 그리핀 대화 화면 하나의 상태(LEADER-704). 화면 스택의 그 화면(UiEntry)에 붙어 있어 다른 탭에 갔다 와도 쓰던 글·붙인 파일이 남는다.
@@ -224,6 +238,26 @@ internal class GriffinSession(
             if (!woke || all || mine.any { it in topics }) load(full = all)
         }
     }
+
+    /**
+     * 새 세션 화면이 넘긴 것으로 첫 프레임을 채운다(LEADER-741). 서버 데이터를 받기 전까지 상단 바는 새 세션 화면 글, 입력창은 같은 모양
+     * (칩은 누를 수 없게 — 새 세션 화면의 동작이라), 보낸 글은 말풍선. 첫 받기가 끝나면 말풍선은 서버의 첫 메시지 줄로 바뀐다.
+     */
+    fun seed(h: GriffinHandoff) {
+        if (view == null) view = GriffinView(
+            id = sid, title = h.title, subtitle = h.subtitle,
+            composer = h.composer.copy(value = "", plus = emptyList(), tools = h.composer.tools?.map { it.copy(type = "", action = null) }),
+        )
+        pending += h.sent.copy(accepted = 0)
+        if (h.focused) {
+            composerOpen = true
+            focusAsks++
+        }
+    }
+
+    /** 입력창을 펼친 채로 시작한다 — 새 세션 화면에서 펼친 입력창으로 보내 이어 받았을 때([seed]). */
+    var composerOpen = false
+        private set
 
     /** 도구 묶음 하나를 펼치거나 접는다. 기기에도 둔다. */
     fun toggleFold(key: String) {

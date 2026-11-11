@@ -3,6 +3,8 @@ package com.stellaforge.moonlet.ui.sdui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -118,6 +120,8 @@ import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import com.stellaforge.moonlet.ui.griffin.GriffinListScreen
 import com.stellaforge.moonlet.ui.griffin.GriffinListState
 import com.stellaforge.moonlet.ui.griffin.GriffinNative
+import com.stellaforge.moonlet.ui.griffin.GRIFFIN_NEW_ROUTE
+import com.stellaforge.moonlet.ui.griffin.GRIFFIN_SESSION_ROUTE
 import com.stellaforge.moonlet.ui.griffin.GriffinNewScreen
 import com.stellaforge.moonlet.ui.griffin.GriffinNewState
 import com.stellaforge.moonlet.ui.griffin.GRIFFIN_PAGE_ROUTES
@@ -223,6 +227,9 @@ internal class UiEntry(
 
     /** 네이티브 화면의 상태(쓰던 글·붙인 파일). 화면 스택에 붙여 두어 다른 탭에 갔다 와도 남는다. */
     var native: Any? = null
+
+    /** 이 화면이 그 자리에서 바꿔 든 화면(새 세션 → 대화, LEADER-741). 그 둘 사이는 전환 없이 바꿔 그리고, 대화는 새 세션 화면이 넘긴 것으로 첫 프레임을 채운다. */
+    var replaced: UiEntry? = null
 
     /** 서버가 준 값으로 폼을 채운다. [keepEdits]면 사용자가 고치던 글 입력 칸은 그대로 둔다. */
     fun show(next: UiScreen, keepEdits: Boolean) {
@@ -485,8 +492,9 @@ internal class ServerScreenViewModel(
      */
     private suspend fun execute(commands: List<JsonObject>, quiet: Boolean = false, origin: UiEntry = current) {
         var at = origin
+        var swap = false
         suspend fun open(route: String, params: Map<String, String>): Boolean =
-            navigate(route, params, quiet, at).also { if (it) at = current }
+            navigate(route, params, quiet, at, inPlace = swap).also { swap = false; if (it) at = current }
         for ((index, command) in commands.withIndex()) {
             when (command.type) {
                 "call" -> {
@@ -504,7 +512,8 @@ internal class ServerScreenViewModel(
                     if (!open(route, params)) return
                 }
                 // 두 칸의 왼쪽 칸이 낸 back은 오른쪽 칸을 닫지 않는다(뒤로는 오른쪽 칸의 일이다).
-                "back" -> if (at !== left) back()
+                // 새 세션의 [뒤로 · 그 대화 열기]는 빼고 쌓지 않고 그 자리에서 바꾼다(LEADER-741) — 서버 명령은 그대로라 옛 앱도 지금처럼 대화로 간다.
+                "back" -> if (at === current && swapsInPlace(at.route, commands.getOrNull(index + 1))) swap = true else if (at !== left) back()
                 "reload" -> fetch(at, keepEdits = true, pressed = quiet)
                 "render" -> command.obj("screen")
                     ?.let { runCatching { UiJson.decodeFromJsonElement<UiScreen>(it) }.getOrNull() }
@@ -531,16 +540,32 @@ internal class ServerScreenViewModel(
      * 하위 화면을 연다. [SKELETON_DELAY_MS] 안에 응답이 오면 받은 화면을 바로 쌓고(빠른 응답에 뼈대가 번쩍이지 않게, #25),
      * 늦으면 먼저 쌓아 뼈대를 그린 뒤 응답으로 채운다. 실패하면 쌓았던 화면을 빼고 알림. 이어서 다음 명령을 실행할지 돌려준다.
      * 두 칸에서 왼쪽 칸([origin])이 열면 오른쪽 칸을 그 화면으로 바꾼다(macOS 메일·Slack처럼 — DV-655).
+     * [inPlace]면 맨 위 화면을 그 자리에서 이 화면으로 바꾼다(새 세션 → 대화, LEADER-741). 못 열면 맨 위 화면을 되돌린다.
      */
-    private suspend fun navigate(route: String, params: Map<String, String>, quiet: Boolean = false, origin: UiEntry = current): Boolean {
+    private suspend fun navigate(
+        route: String, params: Map<String, String>, quiet: Boolean = false, origin: UiEntry = current, inPlace: Boolean = false,
+    ): Boolean {
         if (opening != null) return false
         val from = current
         val entry = UiEntry(route, params, repo.skeleton(route), nativeGriffin)
         val replace = origin === left
         fun place() {
-            if (replace) stack.remove(from)
-            stack.add(entry)
+            val at = stack.indexOf(from)
+            if (inPlace && at >= 0) {
+                entry.replaced = from
+                stack[at] = entry
+                // 빠진 화면 아래(세션 목록)는 back처럼 새로 받는다 — 두 칸이면 새 세션 줄이 생긴다
+                stack.getOrNull(at - 1)?.let { below -> viewModelScope.launch { fetch(below, keepEdits = true, quiet = true) } }
+            } else {
+                if (replace) stack.remove(from)
+                stack.add(entry)
+            }
             error = null
+        }
+        fun unplace() {
+            val i = stack.indexOf(entry)
+            if (i < 0) return
+            if (entry.replaced === from) stack[i] = from else stack.removeAt(i)
         }
         opening = entry
         try {
@@ -555,7 +580,7 @@ internal class ServerScreenViewModel(
                 if (!loaded.isCompleted) place()
                 val failure = loaded.await()
                 if (failure != null) {
-                    stack.remove(entry)
+                    unplace()
                     _events.send(UiEvent.Toast(failure))
                     return@coroutineScope false
                 }
@@ -739,8 +764,10 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     @Composable
     fun Stack(target: UiEntry) {
         AnimatedContent(target, Modifier.fillMaxSize(), transitionSpec = {
+            // 그 자리에서 바꾼 화면(새 세션 → 대화, LEADER-741)은 전환 없이 바꿔 그린다.
+            if (targetState.replaced === initialState) EnterTransition.None togetherWith ExitTransition.None
             // 스택 위로 옮기면(새로 열기) 오른쪽에서, 빠지면 왼쪽에서 들어온다.
-            screenTransition(forward = initialState in vm.stack && vm.stack.indexOf(initialState) < vm.stack.indexOf(targetState))
+            else screenTransition(forward = initialState in vm.stack && vm.stack.indexOf(initialState) < vm.stack.indexOf(targetState))
         }) { shown -> Entry(shown, target) }
     }
 
@@ -802,6 +829,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                 listWidth = listWidth,
                 onResize = { listWidth = it },
                 onResizeDone = { core.layout.listPaneWidth = listWidth.value },
+                replacedOf = { it.replaced },
             ) { shown, role ->
                 // 오른쪽 칸(한 칸이면 그 칸)이 화면 틀(창 바탕·스낵바 자리)을 맡고, 왼쪽 칸은 제 바탕만 그린다.
                 CompositionLocalProvider(
@@ -893,7 +921,11 @@ private fun GriffinEntry(
     val sid = entry.griffinSid ?: return
     val session = remember(entry) {
         (entry.native as? GriffinSession) ?: GriffinSession(core.griffin, sid, vm.viewModelScope, { core.usage.apiError(entry.route, it) }, core.griffinCache)
-            .also { entry.native = it }
+            .also { s ->
+                // 새 세션 화면에서 바꿔 든 대화면 보낸 말풍선·상단 바·입력창을 이어 받아 첫 프레임부터 그린다(LEADER-741)
+                (entry.replaced?.native as? GriffinNewState)?.handoff()?.let(s::seed)
+                entry.native = s
+            }
     }
     val uriHandler = LocalUriHandler.current
     GriffinSessionScreen(
@@ -1012,6 +1044,13 @@ internal val LIST_PANE = 360.dp
 
 /** 두 칸에서 오른쪽 칸에 열려 있는 화면의 링크. 목록이 그 줄을 칠한다(DV-655). 한 칸이면 null. */
 internal val LocalOpenedLink = staticCompositionLocalOf<Pair<String, Map<String, String>>?> { null }
+
+/**
+ * [from] 화면이 낸 back 바로 다음 명령이 [next]일 때, 빼고 쌓는 대신 그 자리에서 바꿀지(LEADER-741):
+ * 새 세션 화면이 첫 메시지로 세션을 열어 그 대화로 가는 것만. 다른 [뒤로 · 열기]는 지금처럼 빼고 쌓는다(전환 그대로).
+ */
+internal fun swapsInPlace(from: String, next: JsonObject?): Boolean =
+    from == GRIFFIN_NEW_ROUTE && next?.type == "navigate" && next.str("route") == GRIFFIN_SESSION_ROUTE
 
 /** 명령 하나가 여는 앱 안 화면(route · params): navigate, route가 있는 open_menu, moonlet:// open_url. 아니면 null. */
 internal fun JsonObject.linkTarget(): Pair<String, Map<String, String>>? {
