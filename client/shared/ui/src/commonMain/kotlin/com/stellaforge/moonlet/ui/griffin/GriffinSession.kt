@@ -1,0 +1,276 @@
+package com.stellaforge.moonlet.ui.griffin
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import com.stellaforge.moonlet.core.griffin.GriffinDo
+import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.GriffinView
+import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.core.ui.ServerUiRepository
+import com.stellaforge.moonlet.ui.sdui.ComposerFile
+import com.stellaforge.moonlet.ui.sdui.PickedImage
+import com.stellaforge.moonlet.ui.sdui.uploadFile
+import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+
+/** 화면이 할 일(알림·복사·화면 열기·뒤로). 상태가 낸다 — 띄우는 것은 화면 틀이 한다. */
+internal sealed interface GriffinEvent {
+    data class Toast(val message: String, val undoLabel: String? = null, val undo: GriffinDo? = null) : GriffinEvent
+    data class Copy(val text: String, val message: String?) : GriffinEvent
+    data class Open(val route: String, val params: Map<String, String>) : GriffinEvent
+    data class OpenUrl(val url: String) : GriffinEvent
+    data object Back : GriffinEvent
+}
+
+/**
+ * 네이티브 그리핀 대화 화면 하나의 상태(LEADER-704). 화면 스택의 그 화면(UiEntry)에 붙어 있어 다른 탭에 갔다 와도 쓰던 글·붙인 파일이 남는다.
+ * 데이터는 [repo]의 대화 데이터(서버 cc_view.py), 갱신은 SDUI와 같은 웹소켓 ui 주제 알림([invalidations]) + 데이터의 refresh(초)다.
+ * 동작은 서버의 같은 액션(op)을 부르고, 끝나면 데이터를 다시 받는다(SDUI가 화면을 다시 그리던 것과 같다).
+ */
+@Stable
+internal class GriffinSession(
+    private val repo: GriffinRepository,
+    val sid: Int,
+    private val scope: CoroutineScope,
+    private val onError: (ApiException) -> Unit = {},
+) {
+    var view by mutableStateOf<GriffinView?>(null)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+
+    /** 받은 대화 쪽수(한 쪽 30개 이벤트, 서버 PAGE). [이전 보기]가 하나씩 늘린다. */
+    var pages by mutableStateOf(1)
+        private set
+
+    /** [이전 보기]로 옛 대화를 받는 중. */
+    var loadingMore by mutableStateOf(false)
+        private set
+
+    /** 입력창 글(커서까지). 다시 받아도 그대로 — 쓰던 글은 사람의 것이다. */
+    var text by mutableStateOf(TextFieldValue(""))
+
+    /** 입력창에 붙인 파일(하나씩 맡기는 중이면 uploading). */
+    val files = mutableStateListOf<ComposerFile>()
+
+    /** 보내는 중(보내기 자리가 로딩). */
+    var sending by mutableStateOf(false)
+        private set
+
+    /** 누른 동작의 이름+인자 → 응답을 기다리는 중. 그동안 같은 버튼을 또 누르면 무시한다(DV-151과 같은 이유). */
+    val busy = mutableStateMapOf<String, Boolean>()
+
+    /** 결정 카드 코멘트·직접 쓰기 답처럼 카드 안에 쓰는 글(칸 이름 → 글). */
+    val drafts = mutableStateMapOf<String, String>()
+
+    private val _events = Channel<GriffinEvent>(Channel.BUFFERED)
+    val events: Flow<GriffinEvent> = _events.receiveAsFlow()
+
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    /** 데이터를 받는다. [quiet]면 로딩 표시 없이(배경 갱신). 실패해도 보던 데이터는 둔다(#300). */
+    suspend fun load(quiet: Boolean = true) {
+        if (!quiet) loading = true
+        try {
+            val got = repo.view(sid, pages)
+            view = got
+            error = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            onError(e)
+            if (view == null) error = e.message
+        } finally {
+            if (!quiet) loading = false
+        }
+    }
+
+    /**
+     * 화면이 보이는 동안 돈다: 처음 받고, 지금 화면 주제의 갱신 알림이 오면(또는 [ServerUiRepository.ALL_TOPICS]) 다시 받는다.
+     * 데이터가 refresh(초)를 주면 그동안 알림이 없을 때도 다시 받는다(놓친 알림의 안전망, DV-480). 알림은 모으기만 하고 바로 돌아온다.
+     */
+    suspend fun run(invalidations: Flow<Set<String>>) = coroutineScope {
+        val pending = mutableSetOf<String>()
+        launch {
+            invalidations.collect { topics ->
+                pending += topics
+                wake.trySend(Unit)
+            }
+        }
+        load(quiet = view != null)
+        while (true) {
+            val every = view?.refresh?.takeIf { it > 0 }
+            val woke = if (every == null) {
+                wake.receive()
+                true
+            } else {
+                withTimeoutOrNull(every * 1000L) { wake.receive() } != null
+            }
+            val topics = pending.toSet().also { pending.clear() }
+            val mine = view?.topics.orEmpty()
+            if (!woke || ServerUiRepository.ALL_TOPICS in topics || mine.any { it in topics }) load()
+        }
+    }
+
+    /** [이전 보기]: 한 쪽 더 받는다. 실패하면 쪽수를 되돌린다. */
+    fun loadMore() {
+        val v = view ?: return
+        if (loadingMore || !v.more) return
+        loadingMore = true
+        pages += 1
+        scope.launch {
+            try {
+                val before = view
+                load()
+                if (view === before) pages -= 1 // 못 받음
+            } finally {
+                loadingMore = false
+            }
+        }
+    }
+
+    /** 누르면 할 일 하나. 동작(op)은 [confirm]이 있으면 화면이 먼저 물은 뒤 [confirmed]로 다시 부른다. */
+    fun perform(action: GriffinDo?, confirmed: Boolean = false, onConfirm: (GriffinDo) -> Unit = {}) {
+        action ?: return
+        when {
+            action.op != null -> if (action.confirm != null && !confirmed) onConfirm(action) else op(action.op!!, action.args)
+            action.route != null -> _events.trySend(GriffinEvent.Open(action.route!!, action.params))
+            action.copy != null -> _events.trySend(GriffinEvent.Copy(action.copy!!, action.message))
+            action.url != null -> _events.trySend(GriffinEvent.OpenUrl(action.url!!))
+        }
+    }
+
+    fun busyKey(name: String, args: JsonObject = JsonObject(emptyMap())) = "$name:$args"
+
+    /** 짧은 알림 하나(복사했어요 등). */
+    fun toast(message: String) {
+        _events.trySend(GriffinEvent.Toast(message))
+    }
+
+    /** 서버 동작 하나. 끝나면 알림·뒤로를 내고 데이터를 다시 받는다. 실패하면 서버가 준 이유를 알림으로. */
+    fun op(name: String, args: JsonObject = JsonObject(emptyMap()), after: (OpResult) -> Unit = {}) {
+        val key = busyKey(name, args)
+        if (busy[key] == true) return
+        busy[key] = true
+        scope.launch {
+            try {
+                val result = repo.op(sid, name, args)
+                after(result)
+                result.toast?.let { _events.send(GriffinEvent.Toast(it, result.undo?.label, result.undo?.action)) }
+                if (result.back) _events.send(GriffinEvent.Back) else load()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                _events.send(GriffinEvent.Toast(e.message))
+            } finally {
+                busy.remove(key)
+            }
+        }
+    }
+
+    /** 보내기: 글·붙인 파일(맡긴 id만)을 보내고, 받아들여지면 입력창을 비운다. 실패하면 글은 그대로 둔다. */
+    fun send() {
+        if (sending) return
+        val body = text.text
+        val sent = files.toList()
+        if (body.isBlank() && sent.isEmpty()) return
+        sending = true
+        val args = buildJsonObject {
+            put("text", JsonPrimitive(body))
+            put("files", JsonArray(sent.mapNotNull { f ->
+                f.fileId?.let { buildJsonObject { put("file_id", JsonPrimitive(it)); put("name", JsonPrimitive(f.name)); put("mime", JsonPrimitive(f.mime)) } }
+            }))
+        }
+        scope.launch {
+            try {
+                repo.op(sid, "send", args)
+                // 보내는 사이 사람이 더 쓴 글은 지우지 않는다
+                if (text.text == body) text = TextFieldValue("")
+                files.removeAll { f -> sent.any { it.key == f.key } }
+                load()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                _events.send(GriffinEvent.Toast(e.message))
+            } finally {
+                sending = false
+            }
+        }
+    }
+
+    /**
+     * 대기 글 [취소](LEADER-700): 엔진 대기열에서 빼고 그 글을 입력창으로 되돌린다.
+     * 입력창에 쓰던 글은 지우지 않고 그 뒤에 줄을 바꿔 붙인다. 붙인 파일은 그대로(그 글의 파일은 이미 세션 폴더로 옮겨져 되돌리지 않는다).
+     */
+    fun cancelWaiting(id: Int) = op("cancel_waiting", buildJsonObject { put("id", JsonPrimitive(id)) }) { result ->
+        val back = result.text.orEmpty()
+        val draft = text.text.trimEnd()
+        val next = if (draft.isNotEmpty() && back.isNotEmpty()) "$draft\n$back" else draft.ifEmpty { back }
+        text = TextFieldValue(next, TextRange(next.length))
+    }
+
+    /**
+     * 고른(찍은) 파일을 하나씩 맡긴다(SDUI image_picker upload와 같은 흐름 — 20개까지, 큰 파일은 [chunk]씩 나눠).
+     * 맡기는 동안 자리는 uploading, 끝나면 file_id. 실패한 자리는 뺀다. 사람이 뺀 자리는 멈춘다.
+     */
+    fun attach(picked: List<PickedImage>, max: Int, chunk: Int?) {
+        val take = picked.take((max - files.size).coerceAtLeast(0))
+        val slots = take.map { p ->
+            val key = Random.nextLong().toULong().toString(36)
+            val thumb = if (p.mime.startsWith("image/")) runCatching { p.bytes() }.getOrNull() else null
+            files += ComposerFile(key, p.name, p.mime, uploading = true, thumb = thumb)
+            p to key
+        }
+        fun edit(key: String, change: (ComposerFile) -> ComposerFile?) {
+            val i = files.indexOfFirst { it.key == key }
+            if (i < 0) return
+            val next = change(files[i])
+            if (next == null) files.removeAt(i) else files[i] = next
+        }
+        scope.launch {
+            for ((p, key) in slots) {
+                val got = try {
+                    uploadFile(p, chunk, alive = { files.any { it.key == key } }, progress = { pct -> edit(key) { it.copy(progress = pct) } }) { file ->
+                        val r = repo.op(sid, "upload", buildJsonObject { put("file", file) })
+                        r.file?.let { buildJsonObject { put("file_id", JsonPrimitive(it.fileId)); put("name", JsonPrimitive(it.name)) } }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: ApiException) {
+                    onError(e)
+                    _events.send(GriffinEvent.Toast("${p.name}: ${e.message}"))
+                    null
+                } catch (_: Exception) {
+                    null // 파일을 읽지 못함 — 자리를 뺀다
+                }
+                edit(key) { f -> got?.let { f.copy(uploading = false, progress = null, fileId = it) } }
+            }
+        }
+    }
+
+    fun removeFile(index: Int) {
+        if (index in files.indices) files.removeAt(index)
+    }
+}

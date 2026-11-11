@@ -4,6 +4,9 @@ import com.stellaforge.moonlet.core.claude.ClaudeAuthStatus
 import com.stellaforge.moonlet.core.claude.ClaudeCodeRequest
 import com.stellaforge.moonlet.core.claude.ClaudeLoginResult
 import com.stellaforge.moonlet.core.claude.ClaudePendingLogin
+import com.stellaforge.moonlet.core.griffin.GriffinView
+import com.stellaforge.moonlet.core.griffin.OpRequest
+import com.stellaforge.moonlet.core.griffin.OpResult
 import com.stellaforge.moonlet.core.messaging.AckRequest
 import com.stellaforge.moonlet.core.messaging.DeviceRegisterRequest
 import com.stellaforge.moonlet.core.messaging.InboxMessage
@@ -119,6 +122,12 @@ class MoonletApi(
         }
 
     suspend fun menuBadges(): MenuBadges = call(HttpMethod.Get, "api/ui/badges")
+
+    // ---- 그리핀 대화 데이터(네이티브 화면, LEADER-704) ----
+    internal suspend fun griffinSession(sid: Int, pages: Int): GriffinView = call(HttpMethod.Get, "api/cc/sessions/$sid?pages=$pages")
+
+    internal suspend fun griffinOp(sid: Int, name: String, request: OpRequest): OpResult =
+        call(HttpMethod.Post, "api/cc/sessions/$sid/op/$name") { setBody(request) }
 
     // ---- 관리자: 구성원 ----
     suspend fun members(): List<Member> = call(HttpMethod.Get, "api/admin/members")

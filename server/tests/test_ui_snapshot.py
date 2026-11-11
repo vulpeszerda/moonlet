@@ -85,6 +85,7 @@ SNAPSHOTS = [
     ("admin-secrets-edit", "admin.secrets/edit", {"n": "MOONLET_JWT_SECRET"}),
     # Claude Code 세션(설계 AR-30): 가짜 엔진(cc_fixtures) — 목록·레포·새 세션·실행 중 세션·질문을 기다리는 세션
     ("admin-cc", "admin.cc", {}),
+    ("admin-cc-alpha-old-app", "admin.cc.alpha", {}),  # 실험실 '그리핀 알파'를 모르는 옛 앱용 안내(UP-231)
     ("admin-cc-repos", "admin.cc/repos", {}),
     ("admin-cc-repo", "admin.cc/repo", {"r": "1"}),  # 2단계 세션 목록(DV-432)
     ("admin-cc-new", "admin.cc/new", {"r": "1"}),

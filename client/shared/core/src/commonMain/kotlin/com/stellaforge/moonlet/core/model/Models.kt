@@ -33,6 +33,9 @@ data class Menu(
         const val ADMIN_MEMBERS = "admin.members"
         const val ADMIN_ROLES = "admin.roles"
         const val ADMIN_CLAUDE = "admin.claude"
+        const val GRIFFIN = "admin.cc"
+        /** 실험실의 '그리핀 알파' — 그리핀 목록을 열고 대화만 네이티브로 그린다(집주인 지시 UP-231). */
+        const val GRIFFIN_ALPHA = "admin.cc.alpha"
         const val MAX_PINS = 4
     }
 }

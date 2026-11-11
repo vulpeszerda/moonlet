@@ -1,0 +1,508 @@
+package com.stellaforge.moonlet.ui.griffin
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.ScreenLink
+import com.stellaforge.moonlet.core.griffin.Band
+import com.stellaforge.moonlet.core.griffin.GriffinDo
+import com.stellaforge.moonlet.core.griffin.GriffinView
+import com.stellaforge.moonlet.core.griffin.Waiting
+import com.stellaforge.moonlet.core.ui.FoldStore
+import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalSnackbar
+import com.stellaforge.moonlet.ui.common.LocalTopBarInset
+import com.stellaforge.moonlet.ui.common.ScreenContentPadding
+import com.stellaforge.moonlet.ui.common.ScreenScaffold
+import com.stellaforge.moonlet.ui.common.ScreenSide
+import com.stellaforge.moonlet.ui.common.scrolledState
+import com.stellaforge.moonlet.ui.components.ButtonVariant
+import com.stellaforge.moonlet.ui.components.EmptyState
+import com.stellaforge.moonlet.ui.components.MoonletButton
+import com.stellaforge.moonlet.ui.components.StatusIndicator
+import com.stellaforge.moonlet.ui.components.StatusStyle
+import com.stellaforge.moonlet.ui.components.bleed
+import com.stellaforge.moonlet.ui.components.floatingEdge
+import com.stellaforge.moonlet.ui.components.floatingShadow
+import com.stellaforge.moonlet.ui.components.showUndo
+import com.stellaforge.moonlet.ui.sdui.ChatComposer
+import com.stellaforge.moonlet.ui.sdui.FILLER_KEY
+import com.stellaforge.moonlet.ui.sdui.JumpToBottom
+import com.stellaforge.moonlet.ui.sdui.QueueFade
+import com.stellaforge.moonlet.ui.sdui.QueueFadeTop
+import com.stellaforge.moonlet.ui.sdui.SelectableText
+import com.stellaforge.moonlet.ui.sdui.SkeletonBody
+import com.stellaforge.moonlet.ui.sdui.ToolChip
+import com.stellaforge.moonlet.ui.sdui.composerBottom
+import com.stellaforge.moonlet.ui.sdui.copyNotice
+import com.stellaforge.moonlet.ui.sdui.dismissComposerOnTap
+import com.stellaforge.moonlet.ui.sdui.dockHeightLimit
+import com.stellaforge.moonlet.ui.sdui.keepLinksWhole
+import com.stellaforge.moonlet.ui.sdui.rememberPlusTiles
+import com.stellaforge.moonlet.ui.sdui.rememberStickBottom
+import com.stellaforge.moonlet.ui.theme.Inset
+import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Radius
+import com.stellaforge.moonlet.ui.theme.ReadingText
+import com.stellaforge.moonlet.ui.theme.Space
+import com.stellaforge.moonlet.ui.theme.keepWords
+import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+
+/** 그림·파일 링크의 상대 주소("/api/cc/file?…")를 풀 서버 주소(집 Wi-Fi면 LAN). */
+internal val LocalGriffinBase = staticCompositionLocalOf { "" }
+
+/** 이 화면이 그리는 route — 앱이 SDUI 대신 이 화면을 연다(LEADER-704). 옛 앱은 같은 route를 SDUI로 받는다. */
+internal const val GRIFFIN_SESSION_ROUTE = "admin.cc/session"
+
+/** 본문 줄 key(서버 줄 key와 겹치지 않는 이름). */
+private const val ARCHIVED = "#archived"
+private const val CHIPS = "#chips"
+private const val MORE = "#more"
+private const val LIVE = "#live"
+private const val EMPTY = "#empty"
+
+/** 접힌 진행 띠의 펼침을 기기에 기억하는 이름(SDUI disclosure remember와 같은 이름 — 새 화면으로 바꿔도 이어진다). */
+private const val BAND_FOLD = "cc.tf_band"
+
+/**
+ * 네이티브 그리핀 대화 화면(집주인 지시 LEADER-704). 지금 SDUI 대화(렌더러 25)와 같은 자리·같은 동작:
+ * 상단 바(제목 · 상태·레포 부제 · [⋮] 세션 메뉴) → 대화(보관 카드 · 칩 · [이전 보기] · 지난 대화 · 지금 턴 · 질문 카드) →
+ * 입력창 바로 위 대기 말풍선 · tf 진행 띠 → 맨 아래 떠 있는 두 줄 카드 입력창.
+ * [onOpen]: 앱 안 화면(route·params)을 지금 탭 스택에 쌓는다. [onOpenUrl]: 바깥 주소를 브라우저로. [onLeave]: 보관한 뒤 목록으로.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun GriffinSessionScreen(
+    session: GriffinSession,
+    invalidations: Flow<Set<String>>,
+    listState: LazyListState,
+    baseUrl: String,
+    onBack: (() -> Unit)?,
+    onOpen: (String, Map<String, String>) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onLeave: () -> Unit,
+    folds: FoldStore? = null,
+    onClose: (() -> Unit)? = null,
+    onFold: (() -> Unit)? = null,
+    live: Boolean = true,
+) {
+    if (live) LaunchedEffect(session) { session.run(invalidations) }
+    val v = session.view
+    val frame = LocalSnackbar.current
+    val snackbar = frame?.host ?: remember { SnackbarHostState() }
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    var sheet by remember { mutableStateOf<GriffinSheet?>(null) }
+    var confirm by remember { mutableStateOf<GriffinDo?>(null) }
+    // 글 안 링크: 앱 안 주소면 그 화면, 아니면 브라우저(SDUI open_url과 같다)
+    val openLink: (String) -> Unit = remember(onOpen, onOpenUrl) {
+        { url -> ScreenLink.parse(url)?.let { onOpen(it.route, it.params) } ?: onOpenUrl(url) }
+    }
+    val perform: (GriffinDo) -> Unit = { d -> session.perform(d) { confirm = it } }
+    val copy: (String, String) -> Unit = { text, message ->
+        clipboard.setText(AnnotatedString(text))
+        copyNotice(message)?.let { m -> session.toast(m) }
+    }
+    LaunchedEffect(session) {
+        session.events.collect { e ->
+            when (e) {
+                is GriffinEvent.Toast -> launch {
+                    val undo = e.undo
+                    if (undo == null || e.undoLabel == null) snackbar.showSnackbar(e.message, withDismissAction = true)
+                    else if (snackbar.showUndo(e.message, e.undoLabel)) session.perform(undo)
+                }
+                is GriffinEvent.Copy -> copy(e.text, e.message.orEmpty())
+                is GriffinEvent.Open -> onOpen(e.route, e.params)
+                is GriffinEvent.OpenUrl -> openLink(e.url)
+                GriffinEvent.Back -> onLeave()
+            }
+        }
+    }
+    CompositionLocalProvider(LocalGriffinBase provides baseUrl) {
+        ReadingText(true) {
+            ScreenScaffold(
+                title = v?.title ?: "",
+                loading = session.loading,
+                error = session.error,
+                onBack = onBack,
+                leading = onFold?.let { fold -> { IconButton(onClick = fold) { Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기") } } },
+                actions = {
+                    if (v != null && !v.off) IconButton(onClick = { sheet = GriffinSheet.Menu }, modifier = Modifier.testTag("session-menu")) {
+                        Icon(MoonletIcons.MoreVert, contentDescription = "세션 메뉴")
+                    }
+                    onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } }
+                },
+                scrolled = v != null && listState.scrolledState(),
+                subtitle = v?.subtitle,
+            ) {
+                when {
+                    v == null -> if (session.error == null) Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(DEFAULT_SKELETON) }
+                    v.off -> Column(Modifier.padding(ScreenContentPadding)) {
+                        EmptyState("세션 엔진이 꺼져 있어요", icon = MoonletIcons.Terminal, error = true)
+                        Text("이 맥에서 Claude Code를 띄우는 세션 엔진이 아직 설치되지 않았거나 멈춰 있어요. 엔진이 다시 뜨면 이 화면이 저절로 이어져요.".keepWords(),
+                            style = MaterialTheme.typography.bodySmall, color = MoonletTheme.colors.textMuted)
+                    }
+                    else -> Conversation(v, session, listState, folds, openLink, copy, perform) { s -> sheet = s }
+                }
+            }
+            sheet?.let { s -> GriffinSheetHost(s, v?.title.orEmpty(), v?.menu.orEmpty(), session, { sheet = it }, perform) }
+            confirm?.let { d ->
+                AlertDialog(
+                    onDismissRequest = { confirm = null },
+                    text = { Text(d.confirm.orEmpty().keepWords()) },
+                    confirmButton = { TextButton(onClick = { confirm = null; session.perform(d, confirmed = true) }) { Text("확인") } },
+                    dismissButton = { TextButton(onClick = { confirm = null }) { Text("취소") } },
+                )
+            }
+        }
+    }
+}
+
+/** 화면 본문: 대화 목록 + 입력창 자리. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Conversation(
+    v: GriffinView,
+    session: GriffinSession,
+    listState: LazyListState,
+    folds: FoldStore?,
+    open: OpenLink,
+    copy: (String, String) -> Unit,
+    perform: (GriffinDo) -> Unit,
+    openSheet: (GriffinSheet) -> Unit,
+) {
+    val c = MoonletTheme.colors
+    val density = LocalDensity.current
+    // 대화 화면은 폰 탭 바를 치운다(DV-411) — SDUI 대화 화면과 같다
+    LocalChromeVisibility.current?.let { chrome ->
+        DisposableEffect(chrome) {
+            chrome.chatScreen = true
+            onDispose { chrome.chatScreen = false }
+        }
+    }
+    val keys = buildList {
+        if (v.closed) add(ARCHIVED)
+        if (v.chips.isNotEmpty()) add(CHIPS)
+        if (v.more) add(MORE)
+        v.items.forEach { add(it.key) }
+        if (v.live != null) add(LIVE)
+        v.asks.forEach { add("ask:${it.id}") }
+        if (v.empty != null) add(EMPTY)
+    }
+    val stick = rememberStickBottom(listState)
+    val jump = rememberCoroutineScope()
+    val topPad = ScreenContentPadding.calculateTopPadding()
+    val rowGap = 12.dp
+    // 보낸 뒤 새 pin(방금 보낸 내 말 줄)을 맨 위에 붙인다(LEADER-643). 앞 메시지 끝이 상단 바 아래끝에 닿게(LEADER-680·686)
+    val lift = with(density) { (topPad - LocalTopBarInset.current - rowGap).coerceAtLeast(0.dp).roundToPx() }
+    LaunchedEffect(stick, v.pin) { stick.onPin(v.pin, keys.indexOf(v.pin), lift) }
+    rememberOlder(v, session, listState, keys)
+    var composerHeight by remember { mutableStateOf(0.dp) }
+    val focus = LocalFocusManager.current
+    val barInset = LocalBottomBarInset.current
+    val spot = LocalSnackbar.current
+    if (spot != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().dismissComposerOnTap(focus)) {
+            LazyColumn(
+                Modifier.fillMaxSize().bleed(ScreenSide).testTag("griffin-list"),
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(rowGap),
+                contentPadding = PaddingValues(top = topPad, bottom = composerHeight + 12.dp),
+            ) {
+                if (v.closed) item(key = ARCHIVED) { Page { ArchivedCard(session) } }
+                if (v.chips.isNotEmpty()) item(key = CHIPS) {
+                    Page {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
+                            v.chips.forEach { chip ->
+                                MoonletButton(chip.label, { perform(chip.action ?: return@MoonletButton) }, variant = ButtonVariant.TONAL,
+                                    icon = MoonletIcons.named(chip.icon))
+                            }
+                        }
+                    }
+                }
+                if (v.more) item(key = MORE) {
+                    Page {
+                        Box(Modifier.fillMaxWidth().padding(vertical = Space.XS).testTag("load-more"), contentAlignment = Alignment.Center) {
+                            if (session.loadingMore) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            else TextButton(onClick = session::loadMore) { Text("이전 보기") }
+                        }
+                    }
+                }
+                v.items.forEach { it ->
+                    item(key = it.key, contentType = it.type) { Page { SelectableText { ChatRow(it, session, open, copy) } } }
+                }
+                v.live?.let { live -> item(key = LIVE) { Page { SelectableText { LiveRows(live, session, open, copy) } } } }
+                v.asks.forEach { ask -> item(key = "ask:${ask.id}") { Page { AskCardView(ask, session) } } }
+                v.empty?.let { g -> item(key = EMPTY) { GreetingView(g) } }
+                // 붙인 내 말이 답이 짧아도 맨 위에 머물게 목록 끝을 채우는 빈 칸
+                if (stick.pinned != null) item(key = FILLER_KEY) { Spacer(Modifier.height(with(density) { stick.filler.toDp() })) }
+            }
+            if ((!stick.follow || stick.pinned != null) && listState.canScrollForward) {
+                JumpToBottom(onClick = { jump.launch { stick.jump(animate = true) } },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + Space.SM))
+            }
+        }
+        // 대기 말풍선이 있으면 그 위 끝부터 바닥까지를 바탕색으로 덮는다(LEADER-690) — 그리핀 카드만 있으면 덮지 않는다
+        val fade = if (v.waiting != null) {
+            val end = with(density) { QueueFade.toPx() }
+            Modifier.background(Brush.verticalGradient(listOf(c.bg.copy(alpha = 0f), c.bg), startY = 0f, endY = end))
+        } else Modifier
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .onSizeChanged { size ->
+                    composerHeight = with(density) { size.height.toDp() }
+                    spot?.composerHeight = composerHeight
+                }
+                .then(fade).padding(bottom = composerBottom(barInset)),
+        ) {
+            v.waiting?.let { WaitingQueue(it, session, Modifier.fillMaxWidth().padding(top = QueueFadeTop)) }
+            if (v.band != null || v.reconnecting != null) Dock(v, folds, perform)
+            Composer(v, session, open, perform, openSheet) { stick.arm(v.pin) }
+        }
+    }
+}
+
+/** 본문 한 덩이의 자리: 칸 폭을 다 쓰고 좌우에 화면 여백(SDUI PageColumn과 같다). */
+@Composable
+private fun Page(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = Inset.PAGE)) { content() }
+}
+
+/**
+ * [이전 보기](SDUI load_more, LEADER-612·628): 그 줄이 한 번 화면 밖에 있다가 보이면 옛 대화 한 쪽을 더 받는다(처음 열 때 한꺼번에 그려진 것으로는 부르지 않는다).
+ * 받는 동안 보이는 대화 줄을 모두 앵커로 적어 두고, 새 쪽이 오면 그중 남은 첫 줄을 같은 자리로 되돌린다 — 위에 옛 대화가 붙어도 보던 자리가 튀지 않는다.
+ * 페이지 경계 줄(첫 시각 구분선 time:·도구 묶음 tools:)은 옛 대화가 붙으면 key가 바뀌거나 사라지므로 한 줄만 적으면 되돌리지 못한다(LEADER-628).
+ */
+@Composable
+private fun rememberOlder(v: GriffinView, session: GriffinSession, listState: LazyListState, keys: List<String>) {
+    var want by remember { mutableStateOf<Int?>(null) }
+    val anchor = remember { arrayOfNulls<List<Pair<String, Int>>>(1) }
+    val latest by rememberUpdatedState(v)
+    // 직접 누른 [이전 보기]도 같은 앵커를 쓴다
+    val pages = session.pages
+    LaunchedEffect(pages) { if (session.loadingMore && want == null) want = pages }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val w = want
+            if (w == null || latest.pages >= w) return@snapshotFlow null
+            listState.layoutInfo.visibleItemsInfo
+                .mapNotNull { info -> (info.key as? String)?.takeIf { !it.startsWith("#") }?.let { it to info.offset } }
+                .takeIf { it.isNotEmpty() }
+        }.collect { if (it != null) anchor[0] = it }
+    }
+    if (v.more) LaunchedEffect(listState, v.pages) {
+        var hidden = false
+        snapshotFlow {
+            val shown = listState.layoutInfo.visibleItemsInfo
+            if (shown.isEmpty()) null else shown.any { it.key == MORE }
+        }.collect { visible ->
+            when (visible) {
+                null -> {}
+                false -> hidden = true
+                true -> if (hidden && !session.loadingMore) {
+                    hidden = false
+                    session.loadMore()
+                }
+            }
+        }
+    }
+    LaunchedEffect(v) {
+        val w = want ?: return@LaunchedEffect
+        if (v.pages < w) {
+            if (!session.loadingMore) want = null // 못 받음 — 다음에 다시
+            return@LaunchedEffect
+        }
+        want = null
+        val seen = anchor[0] ?: return@LaunchedEffect
+        anchor[0] = null
+        val a = seen.firstOrNull { it.first in keys } ?: return@LaunchedEffect
+        listState.scrollToItem(keys.indexOf(a.first), -a.second)
+    }
+}
+
+/**
+ * 답하는 중에 보낸 대기 말풍선(LEADER-656, Claude 앱): 입력창 바로 위 오른쪽 말풍선, 말풍선마다 [취소](LEADER-700),
+ * 맨 아래 줄에만 [지금 보내기](도는 Claude Code에 바로 넣을 수 있을 때 — 기다리는 글을 모두 보낸다).
+ */
+@Composable
+private fun WaitingQueue(w: Waiting, session: GriffinSession, modifier: Modifier) {
+    val type = MaterialTheme.typography
+    Column(modifier.testTag("screen-queue"), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+        w.items.forEachIndexed { i, item ->
+            Row(Modifier.fillMaxWidth().padding(start = Space.XXL), horizontalArrangement = Arrangement.End) {
+                Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(Radius.LG))
+                    .padding(horizontal = Space.MD, vertical = Space.SM), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+                    if (item.text.isNotEmpty()) Text(item.text.keepWords(), style = type.bodyLarge, color = MoonletTheme.colors.text, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                    item.files.forEach { Text("📎 $it", style = type.labelMedium, color = MoonletTheme.colors.textMuted, maxLines = 1) }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                val cancelKey = session.busyKey("cancel_waiting", buildJsonObject { put("id", JsonPrimitive(item.id)) })
+                MoonletButton("취소", { session.cancelWaiting(item.id) }, variant = ButtonVariant.TEXT, loading = session.busy[cancelKey] == true)
+                if (i == w.items.lastIndex && w.now) MoonletButton("지금 보내기", { session.op("send_now") }, variant = ButtonVariant.TEXT,
+                    loading = session.busy[session.busyKey("send_now")] == true)
+            }
+        }
+    }
+}
+
+/**
+ * 입력창 바로 위 떠 있는 버블(SDUI dock, LEADER-587·590): 엔진에 다시 연결하는 중 안내 · tf 진행 띠.
+ * 대화는 버블 뒤로 흐르고, 높이는 화면의 30% + 머리 줄까지 — 넘으면 안에서 스크롤한다.
+ */
+@Composable
+private fun Dock(v: GriffinView, folds: FoldStore?, perform: (GriffinDo) -> Unit) {
+    val c = MoonletTheme.colors
+    val shape = RoundedCornerShape(Radius.LG)
+    Surface(
+        Modifier.fillMaxWidth().padding(top = Space.SM).dockHeightLimit().floatingShadow(shape, c.isDark).testTag("screen-dock"),
+        shape = shape, color = c.surfaceRaised, contentColor = c.text, border = floatingEdge(c),
+    ) {
+        Column(Modifier.padding(horizontal = Space.MD, vertical = Space.XS), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+            v.reconnecting?.let {
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(MoonletIcons.Refresh, contentDescription = null, tint = c.textMuted)
+                    Text(it.keepWords(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                }
+                if (v.band != null) HorizontalDivider(color = c.line)
+            }
+            v.band?.let { BandView(it, folds, perform) }
+        }
+    }
+}
+
+/**
+ * tf 진행 띠(LEADER-582 → 587 → 590): 행은 지시마다 [상태 점(내 답 기다림은 노란 알약) · 번호 · 제목 한 줄] + 진행 한 줄, 누르면 그 tf 티켓.
+ * 지시가 둘 이하면 행을 그대로, 넘으면 "tf 진행 중 N · 내 답 N" 한 줄로 접고(펼침은 기기에 기억) 펼치면 모든 행과 [모두 보기].
+ */
+@Composable
+private fun BandView(band: Band, folds: FoldStore?, perform: (GriffinDo) -> Unit) {
+    val c = MoonletTheme.colors
+    val type = MaterialTheme.typography
+    val rows: @Composable () -> Unit = {
+        band.rows.forEach { r ->
+            Column(Modifier.fillMaxWidth().clickable(enabled = r.action != null) { r.action?.let(perform) }.padding(vertical = Space.XS)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
+                    if (r.ask) StatusIndicator("내 답", "human") else StatusIndicator("", r.tone, StatusStyle.DOT)
+                    Text(r.id, style = type.labelSmall, color = c.textMuted)
+                    Text(r.title, style = type.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                }
+                Text(r.line, style = type.bodySmall, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    if (!band.fold) return Column(verticalArrangement = Arrangement.spacedBy(Space.XS)) { rows() }
+    var unfolded by remember { mutableStateOf(folds?.get(BAND_FOLD) ?: false) }
+    Fold(band.summary, unfolded, { unfolded = !unfolded; folds?.put(BAND_FOLD, unfolded) }, head = {
+        Row(Modifier.padding(vertical = Space.SM), horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
+            Text("tf 진행 중 ${band.count}", style = type.labelMedium, color = c.textMuted)
+            if (band.asks > 0) StatusIndicator("내 답 ${band.asks}", "human")
+        }
+    }) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+            rows()
+            band.all?.let { MoonletButton("이 대화의 tf 지시 모두 보기", { perform(it) }, variant = ButtonVariant.TEXT) }
+        }
+    }
+}
+
+/** 맨 아래 두 줄 카드 입력창(공용 [ChatComposer] — SDUI 그리핀 입력창과 같은 부품). 칩은 모델·브랜치 바텀시트, [+]는 사진·파일 타일 + 대화 설정. */
+@Composable
+private fun Composer(
+    v: GriffinView,
+    session: GriffinSession,
+    open: OpenLink,
+    perform: (GriffinDo) -> Unit,
+    openSheet: (GriffinSheet) -> Unit,
+    onSend: () -> Unit,
+) {
+    val spec = v.composer
+    val attach = spec.attach
+    val tiles = attach?.let { a -> rememberPlusTiles(a.max) { picked -> session.attach(picked, a.max, a.chunk) } }
+    ChatComposer(
+        text = session.text,
+        onText = { session.text = keepLinksWhole(session.text, it) },
+        placeholder = spec.placeholder,
+        hint = spec.hint,
+        enabled = !spec.disabled,
+        files = session.files,
+        onRemoveFile = session::removeFile,
+        attach = attach != null,
+        tiles = tiles,
+        room = attach != null && session.files.size < attach.max,
+        plusMenu = if (spec.plus.isEmpty()) null else ({ close -> PlusMenu(spec.plus) { close(); perform(it) } }),
+        tools = spec.tools.orEmpty().map { tool ->
+            { m: Modifier ->
+                ToolChip(tool.label, m) {
+                    when {
+                        tool.type == "model" && tool.choices.isNotEmpty() -> openSheet(GriffinSheet.Model(tool))
+                        tool.type == "branch" -> openSheet(GriffinSheet.Branch(tool))
+                        else -> tool.action?.let(perform)
+                    }
+                }
+            }
+        },
+        sending = session.sending,
+        onSend = { onSend(); session.send() },
+        onStop = if (spec.stop) ({ session.op("stop") }) else null,
+        onOpenLink = open,
+        modifier = Modifier.testTag("griffin-composer"),
+    )
+}
