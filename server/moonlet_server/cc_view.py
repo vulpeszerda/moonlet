@@ -247,6 +247,31 @@ def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict |
     return out
 
 
+SAME = "same"
+# 이벤트가 새로 오지 않아도 바뀌는 줄 — 받은 줄만 보낼 때도 늘 다시 보낸다(tf 카드 상태·답함 · 시각 글 "오늘 …")
+LIVE_TYPES = {"tf_ticket", "tf_ask", "time"}
+
+
+def changed_only(items: list[dict], events: list[dict], since: int, more: bool) -> list[dict] | None:
+    """앱이 since(받은 마지막 이벤트 seq)까지 받았을 때 보낼 줄(DV-782). 순서는 지금 줄 그대로, 앱이 가진 줄과 같은 것은
+    {"key", "same": true}만 — 앱은 제 줄을 그 key로 꺼내 쓰고, 없는 key가 있으면 전체를 다시 받는다.
+    다시 보내는 것: since에 걸친 마지막 턴(내 말부터 — 도구 묶음·답 복사·[다시 받기]가 그 턴 안에서 바뀐다)과 LIVE_TYPES.
+    빠진 줄(결정 카드가 새 카드로 바뀜 등)은 목록에 없어서 앱에서도 빠진다. 다 맞출 수 없으면 None(전체를 보낸다)."""
+    seqs = [e.get("seq") or 0 for e in events]
+    if seqs and (since > max(seqs) or (more and since < seqs[0])):
+        return None  # 엔진 DB가 바뀌었거나, 앱이 받은 곳이 지금 받은 범위 앞이다
+    if any(s > since for s in seqs):
+        start = next((e.get("seq") for e in reversed(events) if e.get("kind") == "user" and (e.get("seq") or 0) <= since), None)
+        if start is None:
+            return None
+        cut = next((i for i, it in enumerate(items) if it["key"] in (f"time:{start}", f"ev:{start}")), None)
+        if cut is None:
+            return None
+    else:
+        cut = len(items)
+    return [it if i >= cut or it["type"] in LIVE_TYPES else {"key": it["key"], SAME: True} for i, it in enumerate(items)]
+
+
 # ── 지금 턴 · 질문 · 대기 ──
 
 def live_data(live: dict | None, tf_info: dict | None = None) -> dict | None:
@@ -417,9 +442,11 @@ def menu_items(s: dict) -> list[dict]:
 
 # ── 화면 ──
 
-def view(ctx: UiContext, sid: int, pages: int = 1) -> dict:
+def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> dict:
     """대화 화면 데이터 하나. 엔진이 재시작되는 사이에는 SDUI 화면처럼 마지막 대화를 offline으로 준다(LEADER-636).
-    엔진이 꺼져 있고 기억도 없으면 {"off": true}."""
+    엔진이 꺼져 있고 기억도 없으면 {"off": true}.
+    seq는 받은 마지막 이벤트 번호다. 앱이 그것을 since로 다시 물으면 items는 바뀐 줄만 싣고 나머지는 {"key","same"}이며
+    "delta": true가 붙는다(changed_only). 나머지 칸(지금 턴 live·질문·입력창 …)은 늘 전체다."""
     pages = max(1, min(pages, ui.MAX_PAGES))
     topics = [session_topic(sid)]
     offline = False
@@ -445,6 +472,8 @@ def view(ctx: UiContext, sid: int, pages: int = 1) -> dict:
     secret = ctx.app.state.settings.jwt_secret
     url = lambda path: file_link(secret, ctx.user.id, sid, path)  # noqa: E731
     more = len(events) >= ui.PAGE * pages and pages < ui.MAX_PAGES
+    seq = max((e.get("seq") or 0 for e in events), default=0)
+    raw = events
     events = shown_events(events)
     who = None if ui.is_claude(s) else ui.AUTO_APPROVE.get(ui.backend_of(s), ui.backend_of(s))
     place = " · ".join(x for x in (who, s.get("repo_name"), where) if x)
@@ -459,6 +488,7 @@ def view(ctx: UiContext, sid: int, pages: int = 1) -> dict:
     topics += ui.band_topics(tf_sum)
     can_regen = bool(s.get("regen") and not closed and not offline and not stoppable and not live)
     items = chat(events, url, tf_info=tf_info, regen=can_regen)
+    delta = None if since is None or offline else changed_only(items, raw, since, more)
     last_user = next((e for e in reversed(events) if e.get("kind") == "user"), None)
     queues = stoppable and not (ui.is_claude(s) and live and live.get("answered"))
     if not offline:
@@ -481,7 +511,9 @@ def view(ctx: UiContext, sid: int, pages: int = 1) -> dict:
         "chips": chips_data(tf_sum, s),
         "more": more,
         "pages": pages,
-        "items": items,
+        "seq": seq,
+        **({"delta": True} if delta is not None else {}),
+        "items": items if delta is None else delta,
         "live": live_data(live, tf_info),
         "asks": [ask_data(a) for a in asks],
         "waiting": None if offline else waiting_data(info.get("waiting")),

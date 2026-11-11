@@ -167,3 +167,75 @@ def test_ticket_numbers_link_in_answer_runs(client):
     urls = sorted({r["url"] for i in data["items"] if i["type"] == "answer" for b in i["doc"] for r in b.get("runs") or []
                    if str(r.get("url", "")).startswith("moonlet://tf/")})
     assert urls == sdui_urls
+
+
+def merge(old: list[dict], got: list[dict]) -> list[dict] | None:
+    """앱이 할 일(DV-782): same 줄은 제 줄을 key로 꺼내 쓴다. 없는 key면 None(앱은 전체를 다시 받는다)."""
+    mine = {i["key"]: i for i in old}
+    out = []
+    for i in got:
+        if i.get("same"):
+            if i["key"] not in mine:
+                return None
+            out.append(mine[i["key"]])
+        else:
+            out.append(i)
+    return out
+
+
+def since(client, headers, sid, seq):
+    return client.get(f"/api/cc/sessions/{sid}", params={"since": seq}, headers=headers).json()
+
+
+def test_since_sends_changed_lines_only_and_merges_to_the_full_list(client):
+    """since로 물으면 바뀐 줄만 오고, 앱이 가진 줄과 합치면 전체로 받은 것과 같다 — 모든 장면, 이벤트가 하나씩 늘어나는 모든 때."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    every = fake.events
+    tried = sent = total = 0
+    for sid in SIDS:
+        full = view(client, owner, sid).json()
+        seqs = [e["seq"] for e in every(sid, 30)]
+        assert full["seq"] == max(seqs, default=0) and "delta" not in full, sid
+        for cut in [0, *seqs]:
+            fake.events = lambda s, limit=30, cut=cut: [e for e in every(s, limit) if e["seq"] <= cut]
+            old = view(client, owner, sid).json()
+            fake.events = every
+            got = since(client, owner, sid, old["seq"])
+            items = merge(old["items"], got["items"]) if got.get("delta") else got["items"]
+            assert items == full["items"], (sid, cut)
+            rest = {k: v for k, v in got.items() if k not in ("items", "delta")}
+            assert rest == {k: v for k, v in full.items() if k != "items"}, sid
+            if got.get("delta"):
+                tried += 1
+                sent += sum(1 for i in got["items"] if not i.get("same"))
+                total += len(got["items"])
+    # 거의 모든 때 delta로 왔고(전체로 돌아간 것은 아직 내 말이 없던 때뿐), 다시 보낸 줄은 일부다
+    # (가짜 장면은 대부분 턴 하나라 그 턴을 다시 보낸다 — 턴이 여럿인 긴 대화일수록 줄어든다)
+    assert tried > 100 and sent < total * 0.8, (tried, sent, total)
+
+
+def test_since_with_nothing_new_sends_only_keys(client):
+    """새 이벤트가 없으면(지금 턴 글만 자람 — 스트리밍) 지난 대화는 key만, 지금 턴 글은 live.doc에 전체로 온다."""
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    sid = fx.LONG_SESSION["id"]
+    full = view(client, owner, sid).json()
+    got = since(client, owner, sid, full["seq"])
+    assert got["delta"] is True and len(got["items"]) == len(full["items"])
+    assert all(i.get("same") or i["type"] == "time" for i in got["items"])
+    assert len(str(got["items"])) < len(str(full["items"])) / 3
+    live = since(client, owner, 3, view(client, owner, 3).json()["seq"])["live"]
+    assert "".join(r["text"] for b in live["doc"] for r in b.get("runs") or []) == fx.LIVE["text"]
+
+
+def test_since_falls_back_to_full_list(client):
+    """앱이 받은 곳을 맞출 수 없으면(엔진 DB가 바뀌어 seq가 앞으로 감 · 받은 범위 밖) delta 없이 전체."""
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    full = view(client, owner, 3).json()
+    got = since(client, owner, 3, full["seq"] + 100)
+    assert "delta" not in got and got["items"] == full["items"]
+    sid = fx.LONG_SESSION["id"]
+    got = since(client, owner, sid, 1)  # 앞 페이지는 받지 않은 범위
+    assert "delta" not in got and got["items"] == view(client, owner, sid).json()["items"]
