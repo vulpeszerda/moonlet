@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -62,6 +63,7 @@ import com.stellaforge.moonlet.core.griffin.ChatItem
 import com.stellaforge.moonlet.core.griffin.DocBlock
 import com.stellaforge.moonlet.core.griffin.Greeting
 import com.stellaforge.moonlet.core.griffin.LiveTurn
+import com.stellaforge.moonlet.core.griffin.StateDot
 import com.stellaforge.moonlet.core.griffin.TextRun
 import com.stellaforge.moonlet.core.griffin.Todo
 import com.stellaforge.moonlet.ui.components.ButtonVariant
@@ -268,6 +270,23 @@ private fun TfBlock(onClick: (() -> Unit)?, content: @Composable () -> Unit) {
     ) { content() }
 }
 
+/** 티켓 카드(SDUI tf_ticket_card): 윗줄 · 제목 두 줄까지 · 상태 점과 지금 담당. 대화 줄과 이 대화의 tf 지시 화면이 같이 쓴다. */
+@Composable
+internal fun TfTicketCard(head: String, title: AnnotatedString, state: StateDot?, owner: String?, onClick: (() -> Unit)?) {
+    val c = MoonletTheme.colors
+    val type = MaterialTheme.typography
+    TfBlock(onClick) {
+        Text(head, style = type.labelSmall, color = c.textMuted)
+        Text(title, style = type.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        state?.let { st ->
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.XS), verticalAlignment = Alignment.CenterVertically) {
+                StatusIndicator(st.label, st.tone, StatusStyle.DOT_TEXT)
+                owner?.let { Text("· 지금 $it", style = type.labelSmall, color = c.textMuted, maxLines = 1, modifier = Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
 /** 말풍선 메뉴(길게 누르기·오른쪽 클릭)가 붙는 줄 종류: 내 말 · Claude 답(LEADER-724 2). 이 줄은 [BubbleMenu]가 글 고르기도 맡는다. */
 internal val BUBBLE_TYPES = setOf("user", "answer")
 
@@ -324,16 +343,7 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
         "file" -> FileLine("📎 ${item.name}", item.url, open)
         "todos" -> TodoList(item.items)
         "tf_ticket" -> DisableSelection {
-            TfBlock({ session.perform(item.action) }) {
-                Text(item.head, style = type.labelSmall, color = c.textMuted)
-                Text(item.title.keepWords().found(), style = type.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                item.state?.let { st ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(Space.XS), verticalAlignment = Alignment.CenterVertically) {
-                        StatusIndicator(st.label, st.tone, StatusStyle.DOT_TEXT)
-                        item.owner?.let { Text("· 지금 $it", style = type.labelSmall, color = c.textMuted, maxLines = 1, modifier = Modifier.weight(1f)) }
-                    }
-                }
-            }
+            TfTicketCard(item.head, item.title.keepWords().found(), item.state, item.owner) { session.perform(item.action) }
         }
         "tf_ask" -> TfAsk(item, session)
         "tf_notice" -> Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {

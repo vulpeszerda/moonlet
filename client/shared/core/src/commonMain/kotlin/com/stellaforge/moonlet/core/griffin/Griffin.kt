@@ -440,11 +440,34 @@ data class ScheduleEditPage(
     val save: String = "저장",
 )
 
+/** 답을 기다리는 tf 티켓 줄(보고·결정): 작은 머리(종류 · 번호) · 제목 → tf 티켓 화면. */
+@Serializable
+data class TicketWaitRow(val overline: String = "", val title: String = "", @SerialName("do") val action: GriffinDo? = null)
+
+/** 이 대화의 tf 지시: 답을 기다려요 · 맡긴 지시 · 이어 받은 티켓. 카드는 대화 줄 tf_ticket과 같은 값(key는 없다). */
+@Serializable
+data class TicketsPage(
+    val waiting: List<TicketWaitRow> = emptyList(),
+    val sent: List<TicketCard> = emptyList(),
+    val taken: List<TicketCard> = emptyList(),
+)
+
+/** 티켓 카드(서버 tf_ticket_item): 윗줄 · 제목 · 상태 점과 지금 담당 · 누르면 tf 티켓. */
+@Serializable
+data class TicketCard(
+    val head: String = "",
+    val title: String = "",
+    val state: StateDot? = null,
+    val owner: String? = null,
+    @SerialName("do") val action: GriffinDo? = null,
+)
+
 /**
  * 그리핀 알파의 작은 화면 하나(DV-804, 서버 cc_view.PAGES — GET /api/cc/page). route마다 한 칸만 온다:
  * admin.cc/rename → [rename] · admin.cc/close → [close] · admin.cc/repos → [repos] · admin.cc/menu → [menu] ·
  * admin.cc/options → [options](OpenRouter 세션은 [prompt]) · admin.cc/models → [models] ·
- * admin.cc/schedules → [schedules] · admin.cc/schedule → [schedule](지운 예약이면 [empty]) · admin.cc/schedule/edit → [scheduleEdit].
+ * admin.cc/schedules → [schedules] · admin.cc/schedule → [schedule](지운 예약이면 [empty]) · admin.cc/schedule/edit → [scheduleEdit] ·
+ * admin.cc/session/tickets → [tickets](맡긴 지시가 없으면 [empty]).
  * [actions]는 상단 바 버튼, [subtitle]은 제목 아래 줄. 동작(op)은 그 route의 SDUI 액션을 그대로 부른다.
  */
 @Serializable
@@ -465,6 +488,7 @@ data class GriffinPage(
     val options: OptionsPage? = null,
     val prompt: PromptPage? = null,
     val models: ModelsPage? = null,
+    val tickets: TicketsPage? = null,
     val topics: List<String> = emptyList(),
 )
 
