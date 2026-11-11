@@ -551,3 +551,35 @@ def test_schedule_pages_say_the_same_as_sdui(client):
     assert one["runs"] and one["runs"][0]["do"]["route"] == "admin.cc/session" and one["delete"]["confirm"]
     r = action(client, owner, "admin.cc/schedule", "pause", params={"id": "1"}, args={"paused": True})
     assert r.status_code == 200 and ("update_schedule", 1, {"paused": True}) in fake.calls
+
+
+def test_schedule_edit_page_says_the_same_as_sdui(client):
+    """예약 만들기·고치기(DV-804): 글·칩이 SDUI 폼과 같고, form을 실어 POST로 다시 받으면 SDUI 액션 preview처럼 그 값으로 다시 그린다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine(schedules=fx.SCHEDULES)
+    for params in ({"r": "1"}, {}, {"id": "1"}, {"id": "3"}, {"id": "77"}):
+        sdui = _screen(client, owner, "admin.cc/schedule/edit", params).json()
+        data = page(client, owner, "admin.cc/schedule/edit", **params).json()
+        assert data["title"] == sdui["title"] and data["topics"] == sdui["topics"], params
+        assert data.get("subtitle") == sdui.get("subtitle"), params
+        assert korean(data) <= strings(sdui), (params, korean(data) - strings(sdui))
+    edit = page(client, owner, "admin.cc/schedule/edit", id="1").json()
+    e = edit["schedule_edit"]
+    assert e["repos"] is None and e["form"]["name"] == "아침 커밋 요약" and e["form"]["kind"] == "daily"
+    assert e["form"]["ampm"] == "am" and e["form"]["h12"] == "9" and e["time"]["value"] == "오전 9:00"
+    assert e["preview"]["title"] and e["model"]["label"] == "모델 · 노력" and edit["actions"][0]["do"] == {"op": "save", "args": {}}
+    new = page(client, owner, "admin.cc/schedule/edit").json()["schedule_edit"]
+    assert new["repos"] and new["form"]["repo"] == new["repos"][0]["id"]
+    # 칩을 고르면: 지금 form으로 다시 — 매주는 요일 칩, 오후 3시, 에이전트를 바꾸면 모델·노력은 그 에이전트 기본
+    form = {**e["form"], "days": ["1", "3"], "kind": "weekly", "ampm": "pm", "h12": "3"}
+    r = client.post("/api/cc/page", headers=owner, json={"route": "admin.cc/schedule/edit", "params": {"id": "1"}, "form": form})
+    w = r.json()["schedule_edit"]
+    assert r.status_code == 200 and w["days"] and w["days_value"] == ["1", "3"] and w["time"]["value"] == "오후 3:00"
+    r = client.post("/api/cc/page", headers=owner, json={"route": "admin.cc/schedule/edit", "params": {"id": "1"},
+                                                          "form": {**form, "backend": "grok"}, "args": {"agent": "1"}})
+    g = r.json()["schedule_edit"]
+    assert g["form"]["backend"] == "grok" and g["form"]["model"] == "" and g["form"]["effort"] == ""
+    assert client.post("/api/cc/page", headers=owner, json={"route": "admin.cc/nope"}).status_code == 404
+    # [저장]은 SDUI 액션 save 그대로
+    eff = action(client, owner, "admin.cc/schedule/edit", "save", params={"id": "1"}, form=form).json()["effects"]
+    assert eff[0] == {"type": "back"} and any(c[0] == "update_schedule" and c[2]["cron"] == "0 15 * * 1,3" for c in fake.calls)

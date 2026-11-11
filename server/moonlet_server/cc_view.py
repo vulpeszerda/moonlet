@@ -1039,6 +1039,69 @@ def schedule_page(ctx: UiContext) -> dict:
             }}
 
 
+def schedule_edit_page(ctx: UiContext) -> dict:
+    """예약 만들기·고치기(SDUI cc_schedule.edit_screen): 레포 칩(만들 때만) · 이름 · 프롬프트 · 언제(프리셋 칩 + 고를 것 + 시각 줄 → 시트) ·
+    다음 실행 카드 · 누가(에이전트 칩 + 모델·노력 줄 → 시트) · [저장]. form은 칸 값(처음 채울 값) — 칩을 고르면 앱이 form을 실어
+    POST /api/cc/page로 다시 받는다(SDUI 액션 preview와 같다, agent=1이면 모델·노력은 그 에이전트 기본으로). [저장]은 SDUI 액션 save."""
+    base = {"v": VIEW_VERSION, "topics": [sched.FORM_TOPIC]}
+    sc = None
+    if ctx.params.get("id"):
+        try:
+            sc = ui._engine(ctx).schedule(sched._sc_id(ctx), 1)
+        except EngineOff:
+            return _off("예약 고치기", [sched.FORM_TOPIC])
+        except EngineError:
+            return {**base, "title": "예약 고치기", "empty": {"title": "지운 예약이에요", "icon": "schedule"}}
+    try:
+        repos = sched._load(ui._engine(ctx).repos)
+        agents = sched.schedule_agents(ctx)
+    except EngineOff:
+        return _off("예약 만들기", [sched.FORM_TOPIC])
+    if not repos:
+        return {**base, "title": "예약 만들기",
+                "empty": {"title": "예약을 붙일 레포를 먼저 등록해 주세요", "icon": "folder", "button": {"label": "레포 관리", "do": go("admin.cc/repos")}}}
+    f = sched.form_state(ctx, sc)
+    pick = not sc and not ctx.params.get("r")
+    if pick and not f["repo"]:
+        f["repo"] = str(repos[0]["id"])
+    repo = next((r for r in repos if str(r["id"]) == f["repo"]), None)
+    kind, h = f["kind"], int(f["hour"])
+    hours = kind == "hours"
+    a = sched.agent_data(f, agents)
+    save = "저장" if sc else "예약 만들기"
+    return {**base, "title": "예약 고치기" if sc else "예약 만들기",
+            "subtitle": (sc and sc.get("repo_name")) or (repo and ctx.params.get("r") and repo["name"]) or None,
+            "actions": [{"icon": "check", "label": save, "do": op("save")}],
+            "schedule_edit": {
+                "form": {**{k: v for k, v in f.items() if k != "days"}, "ampm": "pm" if h >= 12 else "am", "h12": str(h % 12 or 12)},
+                "days_value": f["days"],
+                "repos": _choices((str(r["id"]), r["name"]) for r in repos) if pick else None,
+                "prompt_placeholder": "매번 아무 맥락 없이 새 세션이 받아요. 완결된 지시로 적어 주세요.",
+                "name_placeholder": "예: 아침 보고",
+                "kinds": _choices(sched.KINDS),
+                "days": _choices(sched.WEEK) if kind == "weekly" else None,
+                "dom_note": "29~31일은 그 날이 없는 달에는 건너뛰어요." if kind == "monthly" else None,
+                "every_h": _choices((v, f"{v}시간") for v in sched.EVERY_H) if hours else None,
+                "every_m": _choices((v, f"{v}분") for v in sched.EVERY_M) if kind == "minutes" else None,
+                "time": None if kind not in ("daily", "weekdays", "weekly", "monthly", "hours") else {
+                    "label": "매시 몇 분에" if hours else "시각", "value": sched.time_label(f),
+                    "minutes": _choices(sched._opts(sched.MINUTES, f["minute"], lambda v: f"{int(v):02d}")),
+                    "h12s": None if hours else _choices((v, f"{v}시") for v in sched.H12),
+                },
+                "cron": {"label": "cron(분 시 일 월 요일)", "placeholder": "0 9 * * 1-5",
+                         "note": "이 맥의 시각이에요. 요일 0·7 = 일요일. 다 쓰면 [미리보기]나 Enter."} if kind == "cron" else None,
+                "preview": sched.preview_data(ctx, sched.to_cron(f)),
+                "agents": _choices(a["agents"]) if a["agents"] else None,
+                "model": None if a["none"] else {
+                    "label": a["label"], "value": a["value"],
+                    "models": _choices(a["models"]) if a["models"] is not None else None, "field": a["model_field"],
+                    "efforts": _choices(a["efforts"]) if a["efforts"] is not None else None, "effort_note": a["effort_note"],
+                },
+                "model_none": a["none"],
+                "save": save,
+            }}
+
+
 # 앱이 네이티브로 그리는 작은 화면. 여기 없는 route는 404 — 앱은 SDUI로 그린다.
 PAGES = {
     "admin.cc/rename": rename_page,
@@ -1049,6 +1112,7 @@ PAGES = {
     "admin.cc/models": models_page,
     "admin.cc/schedules": schedules_page,
     "admin.cc/schedule": schedule_page,
+    "admin.cc/schedule/edit": schedule_edit_page,
 }
 
 
