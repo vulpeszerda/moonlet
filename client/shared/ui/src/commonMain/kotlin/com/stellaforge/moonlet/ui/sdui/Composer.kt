@@ -165,6 +165,15 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
     }
 
     /**
+     * 붙여 둔 줄([from], 보내자마자 띄운 말풍선)이 목록에서 빠지고 그 자리를 서버의 내 말 줄([to], 목록 [index])이 대신했다 — 스크롤하지 않고 붙임만 넘긴다
+     * (네이티브 그리핀, LEADER-724 1). 서버가 새 줄을 주지 않았으면(대기 말풍선으로 감 · 보내기 전 pin 그대로) 놓고 맨 아래로 간다.
+     */
+    suspend fun handOver(from: String, to: String?, index: Int) {
+        if (pinned != from) return
+        if (to == null || to == sentAt || index < 0) jump() else pinned = to
+    }
+
+    /**
      * 빈 칸을 맞춘다: 붙인 줄 위끝 ~ 빈 칸 아래끝 = 보이는 칸 높이 + [lift]. 둘이 다 보일 때만 잰다.
      * 빈 칸이 안 보여도 붙인 줄부터 보이는 끝까지가 이미 한 화면이면(답이 화면보다 김) 0.
      * 그 밖(위로 올려 붙인 줄이 안 보임)은 그대로 둔다 — 안 보이는 줄 높이는 모른다.

@@ -87,7 +87,7 @@ class GriffinSnapshotTest {
     private fun png(image: Image): ByteArray = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
 
     private class FixedRepo(private val view: GriffinView) : GriffinRepository {
-        override suspend fun view(sid: Int, pages: Int) = view
+        override suspend fun view(sid: Int, pages: Int, since: Int?) = view
         override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
     }
 

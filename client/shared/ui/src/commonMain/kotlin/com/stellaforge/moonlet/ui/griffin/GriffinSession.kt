@@ -1,5 +1,6 @@
 package com.stellaforge.moonlet.ui.griffin
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -19,12 +20,15 @@ import com.stellaforge.moonlet.ui.sdui.PickedImage
 import com.stellaforge.moonlet.ui.sdui.uploadFile
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -39,6 +43,22 @@ internal sealed interface GriffinEvent {
     data class OpenUrl(val url: String) : GriffinEvent
     data object Back : GriffinEvent
 }
+
+/** 보내자마자 띄운 말풍선의 key 머리 — 서버 줄 key와 겹치지 않는 글자. */
+internal const val PENDING_PREFIX = "#sending:"
+
+/**
+ * 보내기를 누른 내 말(LEADER-724 1). [accepted]는 서버가 받아들인 때의 받기 번호 — 그 뒤에 시작한 받기가 끝나면 서버의 내 말 줄(또는 대기 말풍선)이
+ * 대신하므로 걷는다. [failed]면 보내지 못해 [다시 보내기]를 붙인다.
+ */
+@Immutable
+internal data class PendingSend(
+    val key: String,
+    val text: String,
+    val files: List<ComposerFile>,
+    val failed: Boolean = false,
+    val accepted: Int? = null,
+)
 
 /**
  * 네이티브 그리핀 대화 화면 하나의 상태(LEADER-704). 화면 스택의 그 화면(UiEntry)에 붙어 있어 다른 탭에 갔다 와도 쓰던 글·붙인 파일이 남는다.
@@ -86,15 +106,47 @@ internal class GriffinSession(
     private val _events = Channel<GriffinEvent>(Channel.BUFFERED)
     val events: Flow<GriffinEvent> = _events.receiveAsFlow()
 
+    /** 보내자마자 띄운 내 말(LEADER-724 1). 서버가 받은 뒤 새로 받은 데이터에 실리면 걷는다. */
+    val pending = mutableStateListOf<PendingSend>()
+
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
-    /** 데이터를 받는다. [quiet]면 로딩 표시 없이(배경 갱신). 실패해도 보던 데이터는 둔다(#300). */
-    suspend fun load(quiet: Boolean = true) {
-        if (!quiet) loading = true
+    /** 한 번에 하나만 받는다. 받는 중에 또 부르면 다음 한 번으로 모은다 — 알림·보내기·동작이 겹쳐 같은 순간 서너 번 받던 것(11-11 로그). */
+    private val fetching = Mutex()
+    private var queued: CompletableDeferred<Unit>? = null
+    private var fetches = 0
+    private var wantFull = false
+
+    /**
+     * 데이터를 받는다. [quiet]면 로딩 표시 없이(배경 갱신). 실패해도 보던 데이터는 둔다(#300).
+     * 처음과 [full]·쪽수가 바뀐 때만 전체를, 그 밖에는 받은 seq 뒤로 바뀐 줄만 받아 붙인다(LEADER-724 1, 서버 DV-782).
+     */
+    suspend fun load(quiet: Boolean = true, full: Boolean = false) {
+        if (full) wantFull = true
+        queued?.let { return it.await() } // 줄 선 받기가 이 부름도 대신한다(그것이 시작하기 전이라 그 뒤 바뀐 것까지 받는다)
+        val mine = CompletableDeferred<Unit>().also { queued = it }
         try {
-            val got = repo.view(sid, pages)
-            view = got
+            fetching.withLock {
+                if (queued === mine) queued = null
+                fetch(quiet)
+            }
+        } finally {
+            if (queued === mine) queued = null
+            mine.complete(Unit)
+        }
+    }
+
+    private suspend fun fetch(quiet: Boolean) {
+        if (!quiet) loading = true
+        val id = ++fetches
+        try {
+            val old = view
+            val since = old?.seq?.takeIf { !wantFull && it > 0 && old.pages == pages && !old.offline }
+            val got = repo.view(sid, pages, since)
+            view = got.mergedInto(old) ?: repo.view(sid, pages) // 앱에 없는 줄이 "같음"으로 왔다 — 전체로 맞춘다
+            if (since == null) wantFull = false
             error = null
+            pending.removeAll { it.accepted != null && it.accepted < id }
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
@@ -108,6 +160,7 @@ internal class GriffinSession(
     /**
      * 화면이 보이는 동안 돈다: 처음 받고, 지금 화면 주제의 갱신 알림이 오면(또는 [ServerUiRepository.ALL_TOPICS]) 다시 받는다.
      * 데이터가 refresh(초)를 주면 그동안 알림이 없을 때도 다시 받는다(놓친 알림의 안전망, DV-480). 알림은 모으기만 하고 바로 돌아온다.
+     * 다시 연결되면([ServerUiRepository.ALL_TOPICS]) 전체를 받아 맞춘다 — 그 밖에는 바뀐 줄만.
      */
     suspend fun run(invalidations: Flow<Set<String>>) = coroutineScope {
         val pending = mutableSetOf<String>()
@@ -128,7 +181,8 @@ internal class GriffinSession(
             }
             val topics = pending.toSet().also { pending.clear() }
             val mine = view?.topics.orEmpty()
-            if (!woke || ServerUiRepository.ALL_TOPICS in topics || mine.any { it in topics }) load()
+            val all = ServerUiRepository.ALL_TOPICS in topics
+            if (!woke || all || mine.any { it in topics }) load(full = all)
         }
     }
 
@@ -189,30 +243,54 @@ internal class GriffinSession(
         }
     }
 
-    /** 보내기: 글·붙인 파일(맡긴 id만)을 보내고, 받아들여지면 입력창을 비운다. 실패하면 글은 그대로 둔다. */
+    /**
+     * 보내기: 누르자마자 입력창을 비우고 내 말풍선을 띄운 뒤([pending], LEADER-724 1) 글·붙인 파일(맡긴 id만)을 보낸다.
+     * 실패하면 그 말풍선에 [다시 보내기]가 붙는다([resend]). 보내는 동안 다음 글은 기다린다 — 보낸 순서가 바뀌지 않게.
+     */
     fun send() {
         if (sending) return
         val body = text.text
         val sent = files.toList()
         if (body.isBlank() && sent.isEmpty()) return
+        text = TextFieldValue("")
+        files.removeAll { f -> sent.any { it.key == f.key } }
+        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), body, sent)
+        pending += p
+        deliver(p)
+    }
+
+    /** 보내지 못한 말풍선의 [다시 보내기]. */
+    fun resend(key: String) {
+        if (sending) return
+        val p = pending.firstOrNull { it.key == key && it.failed } ?: return
+        editPending(key) { it.copy(failed = false) }
+        deliver(p)
+    }
+
+    private fun editPending(key: String, change: (PendingSend) -> PendingSend) {
+        val i = pending.indexOfFirst { it.key == key }
+        if (i >= 0) pending[i] = change(pending[i])
+    }
+
+    private fun deliver(p: PendingSend) {
         sending = true
         val args = buildJsonObject {
-            put("text", JsonPrimitive(body))
-            put("files", JsonArray(sent.mapNotNull { f ->
+            put("text", JsonPrimitive(p.text))
+            put("files", JsonArray(p.files.mapNotNull { f ->
                 f.fileId?.let { buildJsonObject { put("file_id", JsonPrimitive(it)); put("name", JsonPrimitive(f.name)); put("mime", JsonPrimitive(f.mime)) } }
             }))
         }
         scope.launch {
             try {
                 repo.op(sid, "send", args)
-                // 보내는 사이 사람이 더 쓴 글은 지우지 않는다
-                if (text.text == body) text = TextFieldValue("")
-                files.removeAll { f -> sent.any { it.key == f.key } }
+                editPending(p.key) { it.copy(accepted = fetches) } // 이 뒤에 시작한 받기가 서버의 내 말 줄을 가져오면 걷는다
+                sending = false
                 load()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
                 onError(e)
+                editPending(p.key) { it.copy(failed = true) }
                 _events.send(GriffinEvent.Toast(e.message))
             } finally {
                 sending = false
