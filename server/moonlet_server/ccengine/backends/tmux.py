@@ -60,6 +60,11 @@ class TmuxShells:
         await self._send_line(sid, f"MOONLET_TOK={tok}; printf '\\n@@S_{tok}@@\\n'; eval \"$(printf %s '{b64}' | base64 -d)\"")
         return tok
 
+    async def send_input(self, sid: int, text: str) -> None:
+        """도는 명령의 입력에 줄마다 글 + Enter(대기 말풍선 [지금 보내기], LEADER-739). 셸 입력 줄이 아니라 그 명령이 읽는다."""
+        for line in text.split("\n"):
+            await self._send_line(sid, line)
+
     async def capture(self, sid: int) -> str:
         return (await self._raw("capture-pane", "-p", "-J", "-S", f"-{self.scroll}", "-t", name(sid)))[1]
 

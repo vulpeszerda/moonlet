@@ -473,7 +473,8 @@ internal fun Waiting?.orEmpty(queued: List<PendingSend>): Waiting? {
 
 /**
  * 답하는 중에 보낸 대기 말풍선(LEADER-656, Claude 앱): 입력창 바로 위 오른쪽 말풍선, 말풍선마다 [취소](LEADER-700),
- * 맨 아래 줄에만 [지금 보내기](도는 Claude Code에 바로 넣을 수 있을 때 — 기다리는 글을 모두 보낸다).
+ * 맨 아래 줄에만 [지금 보내기](도는 턴에 바로 넣을 수 있을 때 — 기다리는 글을 모두 보낸다. 모든 엔진 같은 뜻, LEADER-739).
+ * 넣을 길이 없는 엔진([Waiting.noNow])은 맨 아래 말풍선과 [취소] 줄 사이에 그 까닭 한 줄(UX-136).
  */
 @Composable
 private fun WaitingQueue(w: Waiting, session: GriffinSession, modifier: Modifier) {
@@ -486,6 +487,9 @@ private fun WaitingQueue(w: Waiting, session: GriffinSession, modifier: Modifier
                     if (item.text.isNotEmpty()) Text(item.text.keepWords(), style = type.bodyLarge, color = MoonletTheme.colors.text, maxLines = 6, overflow = TextOverflow.Ellipsis)
                     item.files.forEach { Text("📎 $it", style = type.labelMedium, color = MoonletTheme.colors.textMuted, maxLines = 1) }
                 }
+            }
+            if (i == w.items.lastIndex && w.noNow.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Text(w.noNow.keepWords(), style = type.labelMedium, color = MoonletTheme.colors.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             val last = i == w.items.lastIndex && w.now
             if (item.id >= 0 || last) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

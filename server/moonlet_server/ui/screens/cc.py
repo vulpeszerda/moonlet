@@ -1280,19 +1280,23 @@ def waiting_node(waiting: dict | None) -> dict | None:
     """답하는 중에 보낸 대기 말풍선(LEADER-656, Claude 앱): 입력창 바로 위에 오른쪽 말풍선, 그 아래 [취소]·[지금 보내기].
     대화에는 아직 없다 — 지금 턴이 끝나면 엔진이 대화에 넣어 보낸다.
     [취소]는 말풍선마다 그 하나를 거둬 입력창으로 되돌린다(LEADER-700 — LEADER-680의 "지우기 없음"을 바꿈).
-    [지금 보내기]는 기다리는 글을 모두 보내므로 맨 아래 말풍선 줄에 하나, 도는 Claude Code에 바로 넣을 수 있을 때(엔진 now)만."""
+    [지금 보내기]는 기다리는 글을 모두 보내므로 맨 아래 말풍선 줄에 하나, 도는 턴에 바로 넣을 수 있을 때(엔진 now)만 — 모든 엔진 같은 뜻(LEADER-739).
+    넣을 길이 없는 엔진(엔진 no_now)은 맨 아래 말풍선과 [취소] 줄 사이에 그 까닭 한 줄(UX-136)."""
     items = (waiting or {}).get("items") or []
     if not items:
         return None
     out = []
     for i, w in enumerate(items):
+        last = i == len(items) - 1
         out.append(row(
             column(w.get("text") and text(w["text"], style="body_large", color="text", max_lines=6),
                    *[text(f"📎 {f}", style="label_medium", color="text_muted", max_lines=1) for f in w.get("files") or []],
                    bg="surface_container_high", radius="lg", padding=["sm", "md"], spacing="xs"),
             arrange="end", align="center", spacing="xs", width="fill", padding=["none", "none", "none", "xxl"],
         ))
-        now = i == len(items) - 1 and waiting.get("now") and button("지금 보내기", call("send_now"), variant="text")
+        if last and waiting.get("no_now"):
+            out.append(row(text(waiting["no_now"], style="label_medium", color="text_muted", max_lines=2), arrange="end", width="fill"))
+        now = last and waiting.get("now") and button("지금 보내기", call("send_now"), variant="text")
         out.append(row(button("취소", call("cancel_waiting", id=w["id"]), variant="text"), now, arrange="end", width="fill"))
     return column(*out, spacing="xs")
 

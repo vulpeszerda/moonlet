@@ -90,6 +90,7 @@ class GriffinQueueTest {
 
         fun frames(n: Int = 30) = repeat(n) { scene.render(t); t += 16_000_000L }
         fun save(name: String) = File(out, "$name.png").writeBytes(scene.render(t).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+        fun bitmap() = org.jetbrains.skia.Bitmap.makeFromImage(scene.render(t))
         val keys get() = list.layoutInfo.visibleItemsInfo.map { it.key }
         override fun close() = scene.close()
     }
@@ -135,6 +136,34 @@ class GriffinQueueTest {
         assertEquals(null, null.orEmpty(emptyList()))
         // 보내지 못한 글은 대기열이 아니라 대화 쪽 실패 말풍선([다시 보내기])
         assertFalse(mine.single().copy(failed = true).inQueue)
+    }
+
+    /**
+     * LEADER-739·UX-136: [지금 보내기]는 넣을 수 있는 모든 엔진에 같다(now). 넣을 길이 없는 엔진(noNow)은 [지금 보내기] 대신
+     * 맨 아래 말풍선과 [취소] 사이에 까닭 한 줄 — 그 줄만큼 대기열이 위로 자란다. 그림 build/griffin-queue/engine-*.png.
+     */
+    @Test
+    fun sendNowForLiveEnginesAndReasonLineForTheRest() {
+        val items = listOf(WaitingItem(1, "이것도 같이 봐 줘"))
+        fun shot(name: String, w: Waiting): org.jetbrains.skia.Bitmap {
+            val s = session(Repo(answering(emptyList()).copy(waiting = w)))
+            return Phone(s).use { p ->
+                p.frames(40)
+                p.save(name)
+                p.bitmap()
+            }
+        }
+        // 입력창 위 대기열 자리(아래 1/3)에서 두 그림이 다른 줄 수
+        fun diff(a: org.jetbrains.skia.Bitmap, b: org.jetbrains.skia.Bitmap) =
+            (H * D * 2 / 3 until H * D).count { y -> (0 until W * D step 2).any { a.getColor(it, y) != b.getColor(it, y) } }
+        val live = shot("engine-now", Waiting(items, now = true))
+        val later = shot("engine-later", Waiting(items, now = false))
+        val never = shot("engine-no-now", Waiting(items, now = false, noNow = "Codex는 답하는 중에 끼워 넣을 수 없어 이 답이 끝나면 보내요"))
+        assertTrue(diff(never, later) > 0, "까닭 줄이 보인다")
+        assertTrue(diff(live, later) > 0, "넣을 수 있으면 [지금 보내기]가 보인다")
+        assertEquals("", Waiting(items, now = true).noNow, "서버가 안 보내면 까닭 줄 없음")
+        val decoded = json.decodeFromString(Waiting.serializer(), """{"items":[],"now":false,"no_now":"grok은 …"}""")
+        assertEquals("grok은 …", decoded.noNow)
     }
 
     @Test

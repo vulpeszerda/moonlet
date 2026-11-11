@@ -403,6 +403,37 @@ def test_options_tf_and_stop(geng, grepo, tmp_path):
     assert b["pick"] == "repo" and b["agent"] is True and b["options"] == [] and "note" not in b
 
 
+def test_waiting_has_no_send_now_and_stop_resumes(geng, grepo, tmp_path):
+    """LEADER-739·UX-136: 헤드리스 CLI(grok — Codex·OpenCode·Kimi Code도 이 틀)는 답하는 중에 넣을 길이 없다 →
+    대기 말풍선에 [지금 보내기] 대신 까닭 한 줄(no_now), 눌러도 409. [중지] 뒤 idle이고 다음 턴은 같은 대화(--resume)로 잇는다."""
+    sid = new(geng, grepo, "처음")
+    uuid = geng.engine.store.session(sid)["claude_session_id"]
+    geng.post(f"/v1/sessions/{sid}/messages", {"text": "#slow"})
+    geng.wait(lambda: (geng.session(sid).get("live") or {}).get("text"), what="글자 조각")
+    geng.post(f"/v1/sessions/{sid}/messages", {"text": "끼어들기"})
+    w = geng.session(sid)["waiting"]
+    assert [i["text"] for i in w["items"]] == ["끼어들기"] and w["now"] is False
+    assert w["no_now"] == "grok은 답하는 중에 끼워 넣을 수 없어 이 답이 끝나면 보내요"
+    r = geng.http.post(f"/v1/sessions/{sid}/waiting/now")
+    assert r.status_code == 409 and r.json()["error"] == "not_now"
+    geng.post(f"/v1/sessions/{sid}/stop")
+    geng.wait_idle(sid, timeout=10)
+    assert geng.session(sid)["waiting"] == {"items": [], "now": False}
+    notices = [e["data"]["text"] for e in geng.events(sid) if e["kind"] == "notice"]
+    assert "중지했어요" in notices and any("끼어들기" in n for n in notices)  # 대기 글은 알림 줄로 옮겨 둔다
+    send(geng, sid, "다음")
+    assert calls(tmp_path)[-1]["resume"] == uuid and ends(geng, sid)[-1]["status"] == "ok"
+
+
+def test_no_now_line_for_every_engine_without_live_input():
+    """[지금 보내기]가 되는 backend는 claude·bash뿐(LEADER-739). 나머지는 엔진 이름으로 까닭 한 줄 — 조사(은·는)도 맞게."""
+    from moonlet_server.ccengine.backends import BACKENDS, no_now
+    assert sorted(n for n, b in BACKENDS.items() if hasattr(b, "live_input")) == ["bash", "claude"]
+    lines = {n: no_now(b) for n, b in BACKENDS.items() if not hasattr(b, "live_input")}
+    assert lines == {n: f"{t} 답하는 중에 끼워 넣을 수 없어 이 답이 끝나면 보내요" for n, t in {
+        "grok": "grok은", "codex": "Codex는", "opencode": "OpenCode는", "kimi": "Kimi Code는", "openrouter": "OpenRouter 채팅은"}.items()}
+
+
 def test_default_model_effort_from_init_and_summary(geng, grepo, tmp_path):
     """'기본'이 풀린 실제 값(LEADER-708): 모델은 init 줄, 노력은 grok 대화 기록 summary.json의 reasoning_effort. 턴 전에는 모른다."""
     row = lambda: next(x for x in geng.get("/v1/backends") if x["name"] == "grok")  # noqa: E731

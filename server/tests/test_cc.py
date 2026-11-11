@@ -1611,6 +1611,14 @@ def test_waiting_bubble_above_composer(client):
     fake.waiting[3]["now"] = False  # 도는 claude에 못 넣으면 [지금 보내기] 없이 말풍선과 [취소]만
     later = _screen(client, owner, "admin.cc/session", {"s": "3"}).json()["queue"]
     assert [n["label"] for n in walk([later]) if n.get("type") == "button"] == ["취소", "취소"]
+    # 넣을 길이 없는 엔진(LEADER-739, UX-136): 맨 아래 말풍선과 그 [취소] 사이에 까닭 한 줄
+    fake.waiting[3]["no_now"] = "Codex는 답하는 중에 끼워 넣을 수 없어 이 답이 끝나면 보내요"
+    never = _screen(client, owner, "admin.cc/session", {"s": "3"}).json()["queue"]
+    assert [n.get("text") or n.get("label") for n in walk([never]) if n.get("type") in ("text", "button")] == [
+        "이어서 이것도", "취소", "📎 a.png", fake.waiting[3]["no_now"], "취소"]
+    note = next(n for n in walk([never]) if n.get("text") == fake.waiting[3]["no_now"])
+    assert (note["style"], note["color"], note["max_lines"]) == ("label_medium", "text_muted", 2)
+    del fake.waiting[3]["no_now"]
     assert action(client, owner, "admin.cc/session", "send_now", {"s": "3"}).status_code == 200
     assert ("send_now", 3) in fake.calls
     fake.waiting.clear()
