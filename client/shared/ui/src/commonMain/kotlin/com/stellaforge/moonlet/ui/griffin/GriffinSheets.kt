@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -20,6 +19,7 @@ import com.stellaforge.moonlet.core.griffin.SheetItem
 import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.LocalListRowSide
 import com.stellaforge.moonlet.ui.components.MoonletCard
+import com.stellaforge.moonlet.ui.components.MoonletSwitch
 import com.stellaforge.moonlet.ui.sdui.BottomSheet
 import com.stellaforge.moonlet.ui.sdui.SheetFrame
 import com.stellaforge.moonlet.ui.theme.Inset
@@ -116,7 +116,7 @@ internal fun SessionMenuSheet(title: String, menu: List<SheetItem>, run: (Griffi
 @Composable
 internal fun AlphaModeCard(alpha: GriffinAlpha) = SheetCard {
     ListRow("알파 모드", supporting = "새 기능을 먼저 써 봐요. 지금은 켜도 화면이 같아요.",
-        trailing = { Switch(alpha.on, onCheckedChange = alpha.set) },
+        trailing = { MoonletSwitch(alpha.on, onCheckedChange = alpha.set) },
         onClick = { alpha.set(!alpha.on) }, modifier = Modifier.testTag("griffin-alpha"))
 }
 

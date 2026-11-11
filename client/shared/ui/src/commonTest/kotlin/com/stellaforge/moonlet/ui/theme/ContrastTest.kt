@@ -60,6 +60,8 @@ class ContrastTest {
         "status_blocked/surface" to (statusBlocked to surface),
         "status_done/surface" to (statusDone to surface),
         "text_muted/surface(빈 둥근 체크 테두리)" to (textMuted to surface),
+        // 꺼진 스위치(moonlet #528): 손잡이 text_muted ↔ 트랙(Material surfaceContainerHighest = 다크 line_strong·라이트 line)
+        "text_muted/스위치 꺼짐 트랙" to (textMuted to (if (isDark) lineStrong else line)),
         // 고른 칩(text 면)이 놓이는 카드·안 고른 칩과 구별되는지(moonlet #180). 답하기 카드 = surface(#181).
         "text/surface(고른 칩/답하기 카드)" to (text to surface),
         "text/status_human_bg(고른 칩/결정 카드)" to (text to statusHumanBg),

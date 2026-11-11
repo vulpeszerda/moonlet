@@ -92,7 +92,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 텍스트 입력 | — | 체크리스트·메시지 | `text_field` | (Material 그대로) |
 | 분할 버튼 | segmented | 나·미디어 스튜디오 | `chips` style="segmented" | `Segmented` |
 | 칩 | 테두리 없는 알약(36dp) · 고른 칩 = `text` 면 + `bg` 글자 + ✓ · 안 고른 칩 = `track` 면 + `text` 글자 | tf 답하기·체크리스트·미디어 스튜디오·구성원·역할 | `chips` | `MoonletChip` |
-| 체크·스위치 | 네모·circle | 체크리스트·홈 | `checkbox` · `switch` | `RoundCheck` |
+| 체크·스위치 | 네모·circle · 꺼진 스위치 손잡이·테두리 = `text_muted`(#528) | 체크리스트·홈·구성원 | `checkbox` · `switch` | `RoundCheck` · `MoonletSwitch` |
 | 접힌 줄 | 제목 + `>` · 누르면 펼침(렌더러 12) | 그리핀(도구 실행) | `disclosure` | `sdui/Sheet.kt` `UiDisclosure` |
 | 이어 받기 | 가운데 글 버튼 · 스크롤해 보이면 같은 화면 안에서 이어 받음, 받는 동안 작은 스피너(렌더러 21, AR-41) | 그리핀 대화 [이전 보기] · 세션 목록 [더 보기] | `load_more` | `sdui/LoadMore.kt` `UiLoadMore` |
 | 바텀시트 | 위 모서리 28dp · `bg_grouped` 바탕 + 흰 카드 · 제목 + 닫기 · 안 명령을 누르면 닫고 실행(렌더러 12) | 그리핀(모델·[+]·세션 메뉴) | 명령 `sheet` | `sdui/Sheet.kt` |

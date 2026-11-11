@@ -47,7 +47,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProgressIndicatorDefaults
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -111,6 +110,7 @@ import com.stellaforge.moonlet.ui.components.LocalListRowSide
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.MoonletChip
+import com.stellaforge.moonlet.ui.components.MoonletSwitch
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.IconSize
 import com.stellaforge.moonlet.ui.theme.Inset
@@ -443,7 +443,7 @@ private fun UiToggle(node: JsonObject, scope: RenderScope, modifier: Modifier) {
         return
     }
     if (label == null) {
-        if (isSwitch) Switch(checked, onChange, modifier.common(node, scope))
+        if (isSwitch) MoonletSwitch(checked, onChange, modifier.common(node, scope))
         else Checkbox(checked, onChange, modifier.common(node, scope))
         return
     }
@@ -453,7 +453,7 @@ private fun UiToggle(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     ) {
         if (isSwitch) {
             Text(label.keepWords(), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Switch(checked, onChange)
+            MoonletSwitch(checked, onChange)
         } else {
             Checkbox(checked, onChange)
             Text(label.keepWords(), style = MaterialTheme.typography.bodyLarge)
