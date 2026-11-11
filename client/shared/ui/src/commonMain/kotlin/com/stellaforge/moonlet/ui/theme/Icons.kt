@@ -128,6 +128,13 @@ object MoonletIcons {
 
     val Folder = icon("Folder", "M10,4H4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2h-8l-2,-2z")
     val Delete = icon("Delete", "M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z")
+    val Pause = icon("Pause", "M6,19h4V5H6v14zM14,5v14h4V5h-4z")
+    val PlayArrow = icon("PlayArrow", "M8,5v14l11,-7z")
+    val Calendar = icon(
+        "Calendar",
+        "M17,12h-5v5h5v-5zM16,1v2H8V1H6v2H5c-1.11,0 -1.99,0.9 -1.99,2L3,19c0,1.1 0.89,2 2,2h14c1.1,0 " +
+            "2,-0.9 2,-2V5c0,-1.1 -0.9,-2 -2,-2h-1V1h-2zM19,19H5V8h14v11z",
+    )
 
     /** 서버 데이터의 아이콘 이름(ui/icons.py 이름) → 앱 아이콘. 모르는 이름은 null(그 칸을 비운다). */
     fun named(name: String?): ImageVector? = when (name) {
@@ -145,6 +152,10 @@ object MoonletIcons {
         "add" -> Add
         "delete" -> Delete
         "description" -> Description
+        "pause" -> Pause
+        "play_arrow" -> PlayArrow
+        "calendar" -> Calendar
+        "chevron_right" -> ChevronRight
         else -> null
     }
 
