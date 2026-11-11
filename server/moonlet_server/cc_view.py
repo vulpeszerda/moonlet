@@ -535,6 +535,127 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
     }
 
 
+# ── 목록(LEADER-724 4) ──
+# 넓은 화면 두 칸(왼쪽 세션 목록 · 오른쪽 대화)을 위해 알파의 레포·세션 목록도 데이터로 준다. 엔진 값·줄 글·상태는 SDUI 목록
+# (ui/screens/cc.py의 repos_home·repo_sessions)과 같은 함수다. 보관함·새 세션·예약·레포 관리는 SDUI 화면을 그대로 연다(do route).
+
+LIST_ROUTE = "admin.cc"
+
+
+def list_context(user, session, app, params: dict[str, str]) -> UiContext:
+    return UiContext(user=user, session=session, route="admin.cc/repo" if params else LIST_ROUTE, params=params,
+                     client_version=QUEUE_RENDERER, app=app)
+
+
+def list_menu(s: dict) -> list[dict]:
+    """목록 줄 [⋮](SDUI session_menu_items(sid_arg=True)와 같은 줄). op는 그 줄 세션의 동작이다."""
+    archive = (go("admin.cc/close", s=s["id"], **{"from": "list"}) if s.get("worktree_path") else
+               op("archive", "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."))
+    return [item for item in menu_items(s) if item["icon"] != "archive"] + (
+        [] if s["status"] == "closed" else [{"icon": "archive", "title": "보관하기", "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
+                                              "do": archive}])
+
+
+def session_item(s: dict) -> dict:
+    return {
+        "id": s["id"],
+        "title": s.get("title") or f"세션 {s['id']}",
+        "detail": ui.session_detail(s),
+        "state": ui.list_state(s),
+        "filter": ui.session_filter(s),
+        "menu": list_menu(s),
+        "do": go(ROUTE, s=s["id"]),
+    }
+
+
+def home(ctx: UiContext) -> dict:
+    """레포 목록(SDUI repos_home): 답을 기다리는 세션 → 레포(최근에 일한 것이 위). 상단 바 입구는 actions."""
+    ui._owner_only(ctx)
+    topics = [ui.TOPIC]
+    engine = ui._engine(ctx)
+    try:
+        repos = engine.repos()
+        open_ = engine.sessions("open", ui.ARCHIVE_LIMIT)
+        closed = engine.sessions("closed", ui.ARCHIVE_LIMIT)
+        chats = [b for b in ui._backends(ctx) if b["pick"] != "repo"]
+        scheduled = ui._schedules(ctx) if repos else None
+    except EngineOff:
+        return {"v": VIEW_VERSION, "off": True, "topics": topics, "refresh": ui.RECONNECT_REFRESH}
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    by_repo = {r["id"]: [s for s in open_ if s["repo_id"] == r["id"]] for r in repos}
+    closed_by = {r["id"]: sum(1 for s in closed if s["repo_id"] == r["id"]) for r in repos}
+    repos = sorted(repos, key=lambda r: -max((s.get("updated_at") or 0 for s in by_repo[r["id"]]), default=0))
+    recent = sorted(open_, key=lambda s: -(s.get("updated_at") or 0))
+    waiting = [{"id": s["id"], "title": s.get("title") or f"세션 {s['id']}", "overline": "그리핀 질문" if s.get("asks") else "새 답",
+                "detail": s.get("repo_name") or None, "asks": s.get("asks") or 0, "do": go(ROUTE, s=s["id"])}
+               for s in [*(s for s in recent if s.get("asks")), *(s for s in recent if s.get("unread") and not s.get("asks"))]]
+    rows = []
+    for r in repos:
+        detail, running, asking = ui.repo_counts(by_repo[r["id"]], closed_by[r["id"]])
+        rows.append({"id": r["id"], "name": r["name"], "detail": detail, "active": bool(by_repo[r["id"]]),
+                     "running": running, "asking": asking, "do": go("admin.cc/repo", r=r["id"])})
+    actions = [{"icon": "chat", "label": b["label"], "do": go("admin.cc/repo", b=b["name"])} for b in chats]
+    if scheduled is not None:
+        actions.append({"icon": "schedule", "label": "예약 작업", "do": go("admin.cc/schedules")})
+    actions.append({"icon": "add", "label": "레포 추가·관리", "do": go("admin.cc/repos")})
+    return {
+        "v": VIEW_VERSION,
+        "title": ui.MENU_TITLE,
+        "waiting": waiting,
+        "repos": rows,
+        "empty": None if repos else {"title": "세션을 열 레포를 먼저 등록해 주세요", "icon": "folder",
+                                     "button": {"label": "레포 추가", "icon": "add", "do": go("admin.cc/repos")}},
+        "note": "레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 작업 브랜치·worktree는 입력창 브랜치 칩에서 정해요.",
+        "actions": actions,
+        "topics": topics,
+    }
+
+
+def sessions(ctx: UiContext, rid: int | None, b: str | None, q: str = "") -> dict:
+    """한 레포(rid) 또는 레포 없는 backend(b)의 열린 세션(SDUI repo_sessions·chat_sessions). 200개까지 한 번에.
+    q가 있으면 대화 내용에 그 낱말이 있는 세션의 맞은 글 조각(hits: 세션 번호 → 조각)도 싣는다(SDUI search_sessions와 같은 엔진 찾기)."""
+    ui._owner_only(ctx)
+    topics = [ui.TOPIC]
+    engine = ui._engine(ctx)
+    try:
+        if b:
+            meta = next((x for x in ui._backends(ctx) if x["name"] == b), None)
+            open_ = [s for s in engine.sessions("open", ui.ARCHIVE_LIMIT, backend=b) if ui.backend_of(s) == b]
+            repo, scheduled = None, None
+        else:
+            meta = None
+            repo = next((r for r in engine.repos() if r["id"] == rid), None)
+            open_ = [s for s in engine.sessions("open", ui.ARCHIVE_LIMIT, repo_id=rid) if s["repo_id"] == rid]
+            scheduled = ui._schedules(ctx, rid) if repo else None
+        q = q.strip()[:200]
+        hits = (engine.search(q, [s["id"] for s in open_]) or {}) if q and open_ else {}
+    except EngineOff:
+        return {"v": VIEW_VERSION, "off": True, "topics": topics, "refresh": ui.RECONNECT_REFRESH}
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    if (b and meta is None) or (not b and repo is None):
+        return {"v": VIEW_VERSION, "title": "대화" if b else "레포", "sessions": [],
+                "empty": {"title": "세션 엔진에 없는 종류예요" if b else "목록에서 뺀 레포예요", "icon": "chat" if b else "folder"},
+                "actions": [], "topics": topics}
+    where = {"b": b} if b else {"r": rid}
+    actions = []
+    if scheduled is not None:
+        actions.append({"icon": "schedule", "label": "예약 작업", "do": go("admin.cc/schedules", **where)})
+    actions.append({"icon": "archive", "label": "보관함", "do": go("admin.cc/archive", **where)})
+    return {
+        "v": VIEW_VERSION,
+        "title": meta["label"] if b else repo["name"],
+        "subtitle": None if b else repo["path"],
+        "sessions": [session_item(s) for s in open_],
+        "empty": None if open_ else {"title": "열린 대화가 없어요" if b else "열린 세션이 없어요", "icon": "chat" if b else "terminal"},
+        "actions": actions,
+        "fab": {"label": "새 대화" if b else "새 세션", "icon": "add", "do": go("admin.cc/new", **where)},
+        **({"q": q, "hits": {str(k): v for k, v in hits.items()}} if q else {}),
+        "topics": topics,
+    }
+
+
 # ── 동작 ──
 
 # 네이티브 화면이 부르는 동작 → SDUI 대화 화면의 같은 액션(같은 검사·같은 갱신 주제). 글·첨부·코멘트는 form으로 넘긴다.

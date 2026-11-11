@@ -44,7 +44,7 @@ internal sealed interface GriffinSheet {
 
 /** 시트 안 목록 카드(여백 없는 카드에 줄들 — 디자인 시스템: 바텀시트는 카드에 목록을 담는다). */
 @Composable
-private fun SheetCard(content: @Composable () -> Unit) {
+internal fun SheetCard(content: @Composable () -> Unit) {
     MoonletCard(Modifier.fillMaxWidth()) {
         CompositionLocalProvider(LocalListRowSide provides Inset.PAGE) { Column { content() } }
     }

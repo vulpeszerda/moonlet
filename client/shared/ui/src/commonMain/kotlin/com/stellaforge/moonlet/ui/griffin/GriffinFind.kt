@@ -64,6 +64,9 @@ internal class GriffinFind {
     /** 지금 고른 맞은 줄의 key. */
     var at by mutableStateOf<String?>(null)
 
+    /** 찾기 칸에 포커스를 달라는 횟수 — ⌘/Ctrl+F(LEADER-724 4)가 올린다. 이미 열려 있어도 칸으로 간다. */
+    var focusAsks by mutableStateOf(0)
+
     fun close() {
         open = false
         query = ""
@@ -153,7 +156,7 @@ internal fun FindBar(find: GriffinFind, hits: List<String>, modifier: Modifier =
     val type = MaterialTheme.typography
     val shape = RoundedCornerShape(Radius.LG)
     val field = remember { FocusRequester() }
-    LaunchedEffect(Unit) { field.requestFocus() }
+    LaunchedEffect(find.focusAsks) { field.requestFocus() }
     Surface(
         modifier.fillMaxWidth().floatingShadow(shape, c.isDark).testTag("find-bar"),
         shape = shape, color = c.surfaceRaised, contentColor = c.text, border = floatingEdge(c),

@@ -116,6 +116,9 @@ import com.stellaforge.moonlet.ui.theme.Radius
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import com.stellaforge.moonlet.ui.griffin.GRIFFIN_SESSION_ROUTE
+import com.stellaforge.moonlet.ui.griffin.GriffinListScreen
+import com.stellaforge.moonlet.ui.griffin.GriffinListState
+import com.stellaforge.moonlet.ui.griffin.isGriffinList
 import com.stellaforge.moonlet.ui.griffin.GriffinSession
 import com.stellaforge.moonlet.ui.griffin.GriffinSessionScreen
 import kotlinx.coroutines.Job
@@ -199,6 +202,9 @@ internal class UiEntry(
      * '그리핀 알파' 메뉴 스택에서만 켠다([nativeGriffin]) — 기존 그리핀 메뉴·푸시·링크는 SDUI 그대로(집주인 지시 UP-231, 두 벌 관리).
      */
     val griffinSid: Int? = if (nativeGriffin && route == GRIFFIN_SESSION_ROUTE) params["s"]?.toIntOrNull() else null
+
+    /** 알파의 레포·세션 목록이면 참(LEADER-724 4) — SDUI로 받지 않고 앱 화면([GriffinListScreen])으로 그린다. 보관함 등은 SDUI 그대로. */
+    val griffinList: Boolean = nativeGriffin && isGriffinList(route, params)
 
     /** 네이티브 화면의 상태(쓰던 글·붙인 파일). 화면 스택에 붙여 두어 다른 탭에 갔다 와도 남는다. */
     var native: Any? = null
@@ -424,13 +430,13 @@ internal class ServerScreenViewModel(
         shownBefore = true
     }
 
-    /** 바깥에서 화면 하나를 연다 — 서버가 주는 navigate 명령과 같다. */
-    fun open(route: String, params: Map<String, String>) {
+    /** 바깥에서 화면 하나를 연다 — 서버가 주는 navigate 명령과 같다. [origin]은 연 화면(두 칸의 왼쪽 목록이면 오른쪽 칸을 바꾼다). */
+    fun open(route: String, params: Map<String, String>, origin: UiEntry? = null) {
         run(listOf(JsonObject(mapOf(
             "type" to JsonPrimitive("navigate"),
             "route" to JsonPrimitive(route),
             "params" to JsonObject(params.mapValues { JsonPrimitive(it.value) }),
-        ))))
+        ))), origin = origin)
     }
 
     fun back() {
@@ -605,7 +611,7 @@ internal class ServerScreenViewModel(
 
     /** 화면을 불러와 [entry]에 채운다. 실패하면 오류 문구를 돌려준다. [quiet]면 로딩 표시를 켜지 않는다. */
     private suspend fun load(entry: UiEntry, keepEdits: Boolean, quiet: Boolean = false): String? {
-        if (entry.griffinSid != null) return null // 네이티브 화면은 제 데이터를 스스로 받는다(GriffinSession)
+        if (entry.griffinSid != null || entry.griffinList) return null // 네이티브 화면은 제 데이터를 스스로 받는다(GriffinSession·GriffinListState)
         if (!quiet) loading = true
         return try {
             // 지금 보이는 화면을 have로 — 바뀐 노드만 받는다(렌더러 21, AR-41)
@@ -627,7 +633,8 @@ internal class ServerScreenViewModel(
  */
 @Composable
 internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) -> Unit) {
-    // '그리핀 알파'(실험실, 집주인 지시 UP-231)는 기존 그리핀 목록(SDUI)을 그대로 열고, 이 스택에서 연 대화만 네이티브로 그린다.
+    // '그리핀 알파'(실험실, 집주인 지시 UP-231)는 그리핀 메뉴의 화면 스택을 열고, 레포·세션 목록(LEADER-724 4)과 대화는 네이티브로 그린다.
+    // 보관함·새 세션·레포 관리 같은 그 밖의 그리핀 화면은 SDUI 그대로다.
     // 서버의 admin.cc.alpha 화면은 이 메뉴를 모르는 옛 앱용 안내다.
     val alpha = menu.key == Menu.GRIFFIN_ALPHA
     val vm = viewModel(key = "sdui:${menu.key}") {
@@ -696,6 +703,8 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         LeavingScreen(leaving = leaving) {
             if (shown.griffinSid != null) return@LeavingScreen GriffinEntry(vm, shown, core, base,
                 onBack = if (vm.stack.firstOrNull() !== shown && side === entry) ({ if (shown === vm.current) vm.back() }) else null)
+            if (shown.griffinList) return@LeavingScreen GriffinListEntry(vm, shown, core, rootTitle(shown),
+                onBack = if (vm.stack.firstOrNull() !== shown && side === entry) ({ if (shown === vm.current) vm.back() }) else null)
             ServerScreenContent(
                 screen = shownScreen,
                 // 뼈대 동안 하위 화면 제목은 비워 둔다(제목은 내용이라 기기에 저장하지 않는다).
@@ -734,6 +743,15 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         val header = last[0]
         LeavingScreen(leaving = leaving) {
             if (shown.griffinSid != null) return@LeavingScreen GriffinEntry(vm, shown, core, base,
+                onBack = when (header.back) {
+                    PaneBack.Pop -> ({ if (vm.left === shown) vm.back() })
+                    PaneBack.Unfold -> ({ if (shown === vm.current) vm.leftCollapsed = false })
+                    null -> null
+                },
+                onClose = if (header.close) ({ if (shown === vm.current) vm.toRoot() }) else null,
+                onFold = if (header.fold) ({ if (shown === vm.current) vm.leftCollapsed = true }) else null,
+            )
+            if (shown.griffinList) return@LeavingScreen GriffinListEntry(vm, shown, core, rootTitle(shown),
                 onBack = when (header.back) {
                     PaneBack.Pop -> ({ if (vm.left === shown) vm.back() })
                     PaneBack.Unfold -> ({ if (shown === vm.current) vm.leftCollapsed = false })
@@ -863,6 +881,36 @@ private fun GriffinEntry(
         onOpenUrl = { url -> runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, url)) } },
         onLeave = { if (entry === vm.current) vm.back() },
         folds = core.folds,
+        onClose = onClose,
+        onFold = onFold,
+    )
+}
+
+/**
+ * 스택의 알파 목록 하나를 네이티브 화면으로(LEADER-724 4). 줄을 누르면 이 화면에서 연다 — 두 칸의 왼쪽 칸이면 오른쪽 칸을 그 화면으로 바꾼다(SDUI 목록과 같다).
+ */
+@Composable
+private fun GriffinListEntry(
+    vm: ServerScreenViewModel,
+    entry: UiEntry,
+    core: MoonletCore,
+    title: String?,
+    onBack: (() -> Unit)?,
+    onClose: (() -> Unit)? = null,
+    onFold: (() -> Unit)? = null,
+) {
+    val state = remember(entry) {
+        (entry.native as? GriffinListState) ?: GriffinListState(core.griffin, entry.link.second, vm.viewModelScope, { core.usage.apiError(entry.route, it) })
+            .also { entry.native = it }
+    }
+    GriffinListScreen(
+        state = state,
+        invalidations = core.ui.invalidations,
+        listState = entry.listState,
+        title = title,
+        onBack = onBack,
+        onOpen = { route, params -> if (entry in vm.stack) vm.open(route, params, origin = entry) },
+        opened = LocalOpenedLink.current,
         onClose = onClose,
         onFold = onFold,
     )

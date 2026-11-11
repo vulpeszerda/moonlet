@@ -4,6 +4,7 @@ import com.stellaforge.moonlet.core.claude.ClaudeAuthStatus
 import com.stellaforge.moonlet.core.claude.ClaudeCodeRequest
 import com.stellaforge.moonlet.core.claude.ClaudeLoginResult
 import com.stellaforge.moonlet.core.claude.ClaudePendingLogin
+import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpRequest
 import com.stellaforge.moonlet.core.griffin.OpResult
@@ -48,6 +49,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.contentType
+import io.ktor.http.encodeURLParameter
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlin.coroutines.cancellation.CancellationException
@@ -133,6 +135,12 @@ class MoonletApi(
 
     internal suspend fun griffinOp(sid: Int, name: String, request: OpRequest): OpResult =
         call(HttpMethod.Post, "api/cc/sessions/$sid/op/$name") { setBody(request) }
+
+    /** 알파 목록(LEADER-724 4): 비면 레포 목록, r·b면 세션 목록, q는 대화 내용 찾기. */
+    internal suspend fun griffinList(params: Map<String, String>): GriffinList =
+        call(HttpMethod.Get, "api/cc/list" + params.entries.joinToString("&", prefix = if (params.isEmpty()) "" else "?") {
+            "${it.key}=${it.value.encodeURLParameter()}"
+        })
 
     // ---- 관리자: 구성원 ----
     suspend fun members(): List<Member> = call(HttpMethod.Get, "api/admin/members")

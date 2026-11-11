@@ -7,6 +7,7 @@
 네이티브 대화 화면(집주인 지시 LEADER-704, `cc_view.py`) — 노드 없이 데이터만:
   GET  /api/cc/sessions/{sid}?pages=N        → 대화 화면 데이터. 앱은 응답 topics의 웹소켓 ui 알림을 받으면 다시 부른다.
   POST /api/cc/sessions/{sid}/op/{name} {args} → SDUI 대화 화면과 같은 액션 함수 → {toast?, undo?, back?, file?, text?}
+  GET  /api/cc/list[?r=|b=][&q=]               → 레포 목록 / 세션 목록 데이터(LEADER-724 4, 넓은 화면 두 칸)
 """
 
 import mimetypes
@@ -94,6 +95,23 @@ async def _announce(request: Request, ctx) -> None:
         await job()
     if ctx.invalidated:
         await request.app.state.hub.broadcast({"type": "ui", "topics": sorted(ctx.invalidated)})
+
+
+@router.get("/list")
+async def session_list(user: CurrentUser, session: SessionDep, request: Request, r: int | None = None, b: str | None = None,
+                       q: str = "") -> dict:
+    """그리핀 알파의 목록 데이터(LEADER-724 4): 아무것도 없으면 레포 목록, r(레포)·b(레포 없는 backend)면 그 세션 목록.
+    q는 세션 목록의 대화 내용 찾기. 옛 앱·기존 그리핀은 이 길을 부르지 않는다(SDUI 목록 그대로)."""
+    _owner(user)
+    params = {"r": str(r)} if r is not None else {"b": b} if b else {}
+    ctx = cc_view.list_context(user, session, request.app, params)
+    request.state.usage = ("screen", ctx.route, "native")
+    try:
+        if params:
+            return await run_in_threadpool(cc_view.sessions, ctx, r, b, q)
+        return await run_in_threadpool(cc_view.home, ctx)
+    except UiError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 
 
 @router.get("/sessions/{sid}")

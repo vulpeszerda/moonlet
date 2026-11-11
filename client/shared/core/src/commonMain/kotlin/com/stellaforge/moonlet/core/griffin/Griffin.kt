@@ -289,16 +289,88 @@ data class OpResult(
 @Serializable
 internal data class OpRequest(val args: JsonObject)
 
+/*
+ * 그리핀 알파의 목록 데이터(LEADER-724 4 — 넓은 화면 두 칸을 위해 목록도 네이티브로). 서버 `cc_view.home`·`cc_view.sessions`가 준다.
+ */
+
+/** 목록 상단 바 입구·빈 목록 버튼·떠 있는 [+ 새 세션] 하나. */
+@Serializable
+data class ListAction(val icon: String = "", val label: String = "", @SerialName("do") val action: GriffinDo? = null)
+
+@Serializable
+data class ListEmpty(val title: String = "", val icon: String = "", val button: ListAction? = null)
+
+/** 첫 화면 "답을 기다려요" 한 줄: 질문 대기([asks] > 0) 또는 안 읽은 새 답. */
+@Serializable
+data class WaitingRow(
+    val id: Int,
+    val title: String = "",
+    val overline: String = "",
+    val detail: String? = null,
+    val asks: Int = 0,
+    @SerialName("do") val action: GriffinDo? = null,
+)
+
+/** 레포 한 줄. [active]면 열린 세션이 있다(아이콘 색). */
+@Serializable
+data class RepoRow(
+    val id: Int,
+    val name: String = "",
+    val detail: String = "",
+    val active: Boolean = false,
+    val running: Int = 0,
+    val asking: Int = 0,
+    @SerialName("do") val action: GriffinDo? = null,
+)
+
+/** 세션 한 줄. [state]: running · unread · done · error(SDUI 목록 표시와 같은 넷). [filter]는 거르기 칸이 찾는 글. */
+@Serializable
+data class SessionRow(
+    val id: Int,
+    val title: String = "",
+    val detail: String = "",
+    val state: String = "done",
+    val filter: String = "",
+    val menu: List<SheetItem> = emptyList(),
+    @SerialName("do") val action: GriffinDo? = null,
+)
+
+/** 목록 화면 하나 — 레포 목록이면 [waiting]·[repos], 세션 목록이면 [sessions]. [hits]는 찾기(q)로 대화에서 맞은 글 조각(세션 번호 → 조각). */
+@Serializable
+data class GriffinList(
+    val v: Int = 1,
+    val off: Boolean = false,
+    val title: String = "",
+    val subtitle: String? = null,
+    val waiting: List<WaitingRow> = emptyList(),
+    val repos: List<RepoRow> = emptyList(),
+    val sessions: List<SessionRow> = emptyList(),
+    val empty: ListEmpty? = null,
+    val note: String? = null,
+    val actions: List<ListAction> = emptyList(),
+    val fab: ListAction? = null,
+    val q: String? = null,
+    val hits: Map<String, String> = emptyMap(),
+    val refresh: Int? = null,
+    val topics: List<String> = emptyList(),
+)
+
 /** 그리핀 대화 데이터 창구. 실시간 갱신 주제는 SDUI와 같은 웹소켓 ui 알림([com.stellaforge.moonlet.core.ui.ServerUiRepository.invalidations])을 쓴다. */
 interface GriffinRepository {
     /** [since]를 주면(앞서 받은 [GriffinView.seq]) 대화 줄은 바뀐 것만 온다. */
     suspend fun view(sid: Int, pages: Int, since: Int? = null): GriffinView
 
     suspend fun op(sid: Int, name: String, args: JsonObject): OpResult
+
+    /** 목록(LEADER-724 4): [params]가 비면 레포 목록, r(레포)·b(backend)면 그 세션 목록. [q]는 대화 내용 찾기. */
+    suspend fun list(params: Map<String, String>, q: String = ""): GriffinList = GriffinList(off = true)
 }
 
 class GriffinApi(private val api: MoonletApi) : GriffinRepository {
     override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = api.griffinSession(sid, pages, since)
 
     override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = api.griffinOp(sid, name, OpRequest(args))
+
+    override suspend fun list(params: Map<String, String>, q: String): GriffinList =
+        api.griffinList(params.filterKeys { it == "r" || it == "b" } + if (q.isBlank()) emptyMap() else mapOf("q" to q))
 }

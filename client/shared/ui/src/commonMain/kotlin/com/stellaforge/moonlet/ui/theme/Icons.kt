@@ -126,8 +126,13 @@ object MoonletIcons {
             "M18,17h-6v-2h6V17zM7.5,17l-1.41,-1.41L8.67,13l-2.59,-2.59L7.5,9l4,4L7.5,17z",
     )
 
+    val Folder = icon("Folder", "M10,4H4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2h-8l-2,-2z")
+
     /** 서버 데이터의 아이콘 이름(ui/icons.py 이름) → 앱 아이콘. 모르는 이름은 null(그 칸을 비운다). */
     fun named(name: String?): ImageVector? = when (name) {
+        "chat" -> Chat
+        "folder" -> Folder
+        "terminal" -> Terminal
         "edit" -> Edit
         "link" -> Link
         "archive" -> Archive

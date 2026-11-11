@@ -239,3 +239,73 @@ def test_since_falls_back_to_full_list(client):
     sid = fx.LONG_SESSION["id"]
     got = since(client, owner, sid, 1)  # 앞 페이지는 받지 않은 범위
     assert "delta" not in got and got["items"] == view(client, owner, sid).json()["items"]
+
+
+# ── 목록(LEADER-724 4): 알파의 레포·세션 목록 데이터 ──
+
+def lists(client, headers, **params):
+    return client.get("/api/cc/list", params=params, headers=headers)
+
+
+def test_list_owner_only_and_engine_off(client):
+    owner = login(client, OWNER)
+    r = lists(client, owner)  # conftest: 엔진 없음
+    assert r.status_code == 200 and r.json()["off"] is True
+    assert lists(client, owner, r=1).json()["off"] is True
+    client.app.state.cc = FakeEngine()
+    client.post("/api/admin/members", json={"email": FAMILY, "role_key": "captain"}, headers=owner)
+    assert lists(client, login(client, FAMILY)).status_code == 403
+
+
+def test_home_list_has_the_same_rows_as_sdui_home(client):
+    """레포 목록: SDUI 첫 화면(admin.cc)과 같은 '답을 기다려요' 줄·레포 줄(같은 순서·같은 아래 줄)·상단 바 입구."""
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    sdui = _screen(client, owner, "admin.cc").json()
+    data = lists(client, owner).json()
+    items = [n for n in walk(sdui) if n.get("type") == "list_item"]
+    repo_rows = [n for n in items if str(n.get("key", "")).startswith("r:")]
+    assert [r["name"] for r in data["repos"]] == [n["headline"] for n in repo_rows]
+    assert [r["detail"] for r in data["repos"]] == [n.get("supporting") for n in repo_rows]
+    assert all(r["do"] == {"route": "admin.cc/repo", "params": {"r": str(r["id"])}} for r in data["repos"])
+    waiting = [n for n in items if n.get("overline") in ("그리핀 질문", "새 답")]
+    assert waiting, "가짜 엔진에 답을 기다리는 세션이 있어야 맞대 볼 수 있다"
+    assert [(w["title"], w["overline"]) for w in data["waiting"]] == [(n["headline"], n["overline"]) for n in waiting]
+    assert all(w["do"] == {"route": "admin.cc/session", "params": {"s": str(w["id"])}} for w in data["waiting"])
+    assert [a["label"] for a in data["actions"]] == [a.get("description") for a in sdui["actions"]]
+    assert data["topics"] == sdui["topics"]
+
+
+def test_session_list_has_the_same_rows_as_sdui_repo(client):
+    """세션 목록: SDUI 레포 화면(admin.cc/repo)과 같은 세션(같은 순서·제목·아래 줄·거르기 글), [⋮]는 같은 메뉴, [+ 새 세션]·보관함."""
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    for params in ({"r": "1"}, {"r": "2"}, {"b": "openrouter"}):
+        sdui = _screen(client, owner, "admin.cc/repo", params).json()
+        data = lists(client, owner, **params).json()
+        rows = [n for n in walk(sdui) if n.get("type") == "list_item" and str(n.get("key", "")).startswith("s:")]
+        assert [s["id"] for s in data["sessions"]] == [int(n["key"][2:]) for n in rows], params
+        assert [(s["title"], s["detail"], s["filter"]) for s in data["sessions"]] == \
+            [(n["headline"], n.get("supporting") or "", n["filter"]) for n in rows], params
+        assert data["title"] == sdui["title"] and data.get("subtitle") == sdui.get("subtitle"), params
+        assert data["fab"]["do"] == {"route": "admin.cc/new", "params": params}
+        assert [a["label"] for a in data["actions"]] == [a.get("description") for a in sdui["actions"]], params
+    rows = lists(client, owner, r=1).json()["sessions"]
+    assert rows and [m["title"] for m in rows[0]["menu"]] == ["제목 바꾸기", "대화 링크 복사", "보관하기"]
+    assert {r["state"] for r in rows} <= {"running", "unread", "done", "error"}
+
+
+def test_session_list_search_finds_in_conversations(client):
+    """q: SDUI 세션 목록 찾기(search 액션)와 같은 엔진 찾기 — 대화에 낱말이 있는 세션의 글 조각."""
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    data = lists(client, owner, r=1, q="가이드").json()
+    assert data["q"] == "가이드" and data["hits"] == {"2": "…첫 줄은 ‘# Moonlet — 작업 가이드’예요"}
+    assert "hits" not in lists(client, owner, r=1).json()
+
+
+def test_list_of_missing_repo(client):
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    data = lists(client, owner, r=99).json()
+    assert data["sessions"] == [] and data["empty"]["title"] == "목록에서 뺀 레포예요"

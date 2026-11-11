@@ -462,6 +462,10 @@ internal fun ChatComposer(
     autofocus: Boolean = false,
     enterToSend: Boolean = enterSends,
     focusAsks: Int = 0,
+    /** 입력 칸 키 먼저 보기 — 그리핀 알파 단축키(LEADER-724 4). 참을 돌려주면 그 키를 썼다. SDUI는 null(지금 그대로). */
+    onKey: ((KeyEvent, send: () -> Unit) -> Boolean)? = null,
+    /** 입력창 아래 작은 안내 한 줄(그리핀 알파 단축키 안내). */
+    footer: String? = null,
 ) {
     val value = text.text
     val busy = files.any { it.uploading }
@@ -548,6 +552,7 @@ internal fun ChatComposer(
                                 .linkChips(labels, { layout }, c.accentSoft).openLinkChips(labels, { layout }, onOpenLink)
                                 .testTag("composer").focusRequester(field).onFocusChanged { focused = it.isFocused }
                                 .onPreviewKeyEvent {
+                                    if (onKey?.invoke(it, send) == true) return@onPreviewKeyEvent true
                                     if (!enterToSend || !isSendKey(it)) return@onPreviewKeyEvent false
                                     if (it.type == KeyEventType.KeyDown) send()
                                     true
@@ -591,6 +596,10 @@ internal fun ChatComposer(
                     action = action,
                 )
             }
+        }
+        footer?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.End).padding(top = Space.XS, end = Space.MD).testTag("composer-footer"))
         }
     }
     if (plusOpen) {
