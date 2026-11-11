@@ -102,13 +102,28 @@ internal const val GRIFFIN_HOME_ROUTE = "admin.cc"
 /** 알파의 세션 목록 route(r=레포 또는 b=레포 없는 backend). */
 internal const val GRIFFIN_REPO_ROUTE = "admin.cc/repo"
 
-/** 이 route·params를 알파가 네이티브 목록으로 그리는가. 보관함·새 세션 등 다른 그리핀 화면은 SDUI 그대로다. */
-internal fun isGriffinList(route: String, params: Map<String, String>): Boolean =
-    route == GRIFFIN_HOME_ROUTE || (route == GRIFFIN_REPO_ROUTE && (params["r"] != null || params["b"] != null))
+/** 알파의 보관함 route(r·b로 거름, 없으면 모두 — DV-804). */
+internal const val GRIFFIN_ARCHIVE_ROUTE = "admin.cc/archive"
+
+/**
+ * 이 route를 알파가 네이티브 목록으로 그리면 목록 데이터를 물을 params(보관함은 archive=1을 더한다), 아니면 null.
+ * 레포 목록 · 세션 목록(r 또는 b) · 보관함.
+ */
+internal fun griffinListParams(route: String, params: Map<String, String>): Map<String, String>? {
+    val where = params.filterKeys { it == "r" || it == "b" }
+    return when (route) {
+        GRIFFIN_HOME_ROUTE -> emptyMap()
+        GRIFFIN_REPO_ROUTE -> where.takeIf { it.isNotEmpty() }
+        GRIFFIN_ARCHIVE_ROUTE -> where + ("archive" to "1")
+        else -> null
+    }
+}
 
 /** 목록 화면의 할 일(화면 틀이 띄운다). */
 internal sealed interface GriffinListEvent {
     data class Toast(val message: String, val undoLabel: String? = null, val undo: GriffinDo? = null, val sid: Int? = null) : GriffinListEvent
+    /** 동작 뒤 열 화면(보관함 [다시 시작] → 그 대화). */
+    data class Open(val action: GriffinDo) : GriffinListEvent
 }
 
 /**
@@ -203,6 +218,7 @@ internal class GriffinListState(
             try {
                 val r = repo.op(sid, name, args)
                 r.toast?.let { _events.send(GriffinListEvent.Toast(it, r.undo?.label, r.undo?.action, sid)) }
+                r.open?.let { _events.send(GriffinListEvent.Open(it)) }
                 load()
             } catch (e: CancellationException) {
                 throw e
@@ -220,7 +236,8 @@ internal class GriffinListState(
  * 알파의 레포 목록·세션 목록(LEADER-724 4 — 넓은 화면 두 칸의 왼쪽 칸). SDUI 목록(admin.cc · admin.cc/repo)과 같은 줄·같은 입구:
  * 레포 목록 = "답을 기다려요" → 레포(열린 세션 수·실행 중·질문 대기), 상단 바에 OpenRouter 대화·예약 작업·레포 추가.
  * 세션 목록 = 상태 표시 · 제목 · 아래 줄 · [⋮], 상단 바에 예약 작업·보관함, 떠 있는 [+ 새 세션], 왼쪽 아래 거르기(대화 내용까지).
- * 보관함·새 세션·레포 관리 같은 그 밖의 화면은 SDUI 화면을 연다([onOpen]). [opened]는 두 칸에서 오른쪽에 열린 화면 — 그 줄을 칠한다.
+ * 보관함(admin.cc/archive, DV-804) = 위 안내 글 + 보관한 세션(세션 목록과 같은 줄, [⋮] 다시 시작) + 거르기.
+ * 그 밖의 화면은 [onOpen]으로 연다(스택이 네이티브인지 SDUI인지 고른다). [opened]는 두 칸에서 오른쪽에 열린 화면 — 그 줄을 칠한다.
  */
 @Composable
 internal fun GriffinListScreen(
@@ -262,6 +279,7 @@ internal fun GriffinListScreen(
                     if (undo == null || e.undoLabel == null) snackbar.showSnackbar(e.message, withDismissAction = true)
                     else if (snackbar.showUndo(e.message, e.undoLabel)) perform(undo, e.sid)
                 }
+                is GriffinListEvent.Open -> perform(e.action, null)
             }
         }
     }
@@ -332,13 +350,19 @@ private fun ListBody(
         words.all { it in s.filter.lowercase() } || filter.hits[s.id.toString()] != null
     }
     val barInset = LocalBottomBarInset.current
-    Box(Modifier.fillMaxSize()) {
+    // 줄도 떠 있는 버튼도 화면 끝에서 Inset.PAGE — 화면 틀 안쪽 여백(ScreenSide)을 통째로 벗어난다(SDUI 목록과 같은 자리, DV-804)
+    Box(Modifier.fillMaxSize().bleed(ScreenSide)) {
         LazyColumn(
-            Modifier.fillMaxSize().bleed(ScreenSide).testTag("griffin-list-rows"),
+            Modifier.fillMaxSize().testTag("griffin-list-rows"),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(top = LocalTopBarInset.current, bottom = barInset + if (sessionList) 88.dp else 72.dp),
         ) {
+            d.intro?.let { t ->
+                item(key = "#intro") {
+                    Text(t.keepWords(), style = MaterialTheme.typography.bodySmall, color = c.textMuted, modifier = Modifier.padding(horizontal = Inset.PAGE).padding(top = Inset.PAGE))
+                }
+            }
             if (d.waiting.isNotEmpty()) {
                 item(key = "#waiting-head") { Box(Modifier.padding(horizontal = Inset.PAGE)) { SectionHeader("답을 기다려요 · ${d.waiting.size}") } }
                 item(key = "#waiting") {

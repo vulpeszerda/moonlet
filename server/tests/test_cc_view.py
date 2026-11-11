@@ -307,6 +307,28 @@ def test_session_list_search_finds_in_conversations(client):
     assert "hits" not in lists(client, owner, r=1).json()
 
 
+def test_archive_has_the_same_rows_as_sdui_archive(client):
+    """보관함(DV-804): SDUI 보관함과 같은 세션·같은 안내 글. [다시 시작]은 꺼낸 뒤 그 대화를 연다(SDUI 보관함과 같다)."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    for params in ({}, {"r": "1"}, {"b": "openrouter"}):
+        sdui = _screen(client, owner, "admin.cc/archive", params).json()
+        data = lists(client, owner, archive=1, **params).json()
+        rows = [n for n in walk(sdui) if n.get("type") == "list_item" and str(n.get("key", "")).startswith("s:")]
+        assert [s["id"] for s in data["sessions"]] == [int(n["key"][2:]) for n in rows], params
+        assert [(s["title"], s["detail"], s["filter"]) for s in data["sessions"]] == \
+            [(n["headline"], n.get("supporting") or "", n["filter"]) for n in rows], params
+        assert data["title"] == sdui["title"] and data["intro"] in _texts(sdui), params
+        assert "fab" not in data and data["actions"] == []
+    rows = lists(client, owner, archive=1).json()["sessions"]
+    sid = rows[0]["id"]  # 가짜 엔진의 보관 세션
+    again = next(m for m in rows[0]["menu"] if m["title"] == "다시 시작")
+    r = do(client, owner, sid, again["do"]["op"], **again["do"]["args"]).json()
+    assert r["toast"] == "다시 열었어요" and r["open"] == {"route": "admin.cc/session", "params": {"s": str(sid)}}
+    assert ("reopen", sid) in fake.calls
+    assert lists(client, owner, archive=1, q="x").json()["q"] == "x"
+
+
 def test_list_of_missing_repo(client):
     owner = login(client, OWNER)
     client.app.state.cc = FakeEngine()

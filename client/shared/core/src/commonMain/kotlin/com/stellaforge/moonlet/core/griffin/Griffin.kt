@@ -278,12 +278,13 @@ data class Undo(val label: String = "되돌리기", @SerialName("do") val action
 @Serializable
 data class StagedFile(@SerialName("file_id") val fileId: String, val name: String = "")
 
-/** 동작 결과: 알림([toast], [undo]면 되돌리기 버튼) · [back](목록으로) · [file](맡긴 파일) · [text](거둔 대기 글). */
+/** 동작 결과: 알림([toast], [undo]면 되돌리기 버튼) · [back](목록으로) · [open](열 화면 — 보관함 [다시 시작]) · [file](맡긴 파일) · [text](거둔 대기 글). */
 @Serializable
 data class OpResult(
     val toast: String? = null,
     val undo: Undo? = null,
     val back: Boolean = false,
+    val open: GriffinDo? = null,
     val file: StagedFile? = null,
     val text: String? = null,
 )
@@ -337,13 +338,17 @@ data class SessionRow(
     @SerialName("do") val action: GriffinDo? = null,
 )
 
-/** 목록 화면 하나 — 레포 목록이면 [waiting]·[repos], 세션 목록이면 [sessions]. [hits]는 찾기(q)로 대화에서 맞은 글 조각(세션 번호 → 조각). */
+/**
+ * 목록 화면 하나 — 레포 목록이면 [waiting]·[repos], 세션 목록·보관함이면 [sessions]. [intro]는 목록 위 안내 글(보관함).
+ * [hits]는 찾기(q)로 대화에서 맞은 글 조각(세션 번호 → 조각).
+ */
 @Serializable
 data class GriffinList(
     val v: Int = 1,
     val off: Boolean = false,
     val title: String = "",
     val subtitle: String? = null,
+    val intro: String? = null,
     val waiting: List<WaitingRow> = emptyList(),
     val repos: List<RepoRow> = emptyList(),
     val sessions: List<SessionRow> = emptyList(),
@@ -364,7 +369,7 @@ interface GriffinRepository {
 
     suspend fun op(sid: Int, name: String, args: JsonObject): OpResult
 
-    /** 목록(LEADER-724 4): [params]가 비면 레포 목록, r(레포)·b(backend)면 그 세션 목록. [q]는 대화 내용 찾기. */
+    /** 목록(LEADER-724 4): [params]가 비면 레포 목록, r(레포)·b(backend)면 그 세션 목록, archive=1이면 보관함(DV-804). [q]는 대화 내용 찾기. */
     suspend fun list(params: Map<String, String>, q: String = ""): GriffinList = GriffinList(off = true)
 }
 
@@ -374,5 +379,5 @@ class GriffinApi(private val api: MoonletApi) : GriffinRepository {
     override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = api.griffinOp(sid, name, OpRequest(args))
 
     override suspend fun list(params: Map<String, String>, q: String): GriffinList =
-        api.griffinList(params.filterKeys { it == "r" || it == "b" } + if (q.isBlank()) emptyMap() else mapOf("q" to q))
+        api.griffinList(params.filterKeys { it == "r" || it == "b" || it == "archive" } + if (q.isBlank()) emptyMap() else mapOf("q" to q))
 }
