@@ -377,7 +377,7 @@ private fun NewBody(
         LazyColumn(
             Modifier.fillMaxSize().bleed(ScreenSide).dismissComposerOnTap(focus).testTag("griffin-new"),
             state = listState,
-            verticalArrangement = Arrangement.spacedBy(Space.LG),
+            verticalArrangement = Arrangement.spacedBy(Space.MD), // SDUI 화면 줄 간격(rowGap)과 같다
             contentPadding = PaddingValues(top = ScreenContentPadding.calculateTopPadding(), bottom = composerHeight + 12.dp),
         ) {
             d.repos?.let { repos ->
@@ -392,7 +392,7 @@ private fun NewBody(
                 Box(Modifier.padding(horizontal = Inset.PAGE)) { Chips(d.agents, state.shownAgent, state::pickAgent) }
             }
             d.model?.let { m -> item(key = MODEL) { Box(Modifier.padding(horizontal = Inset.PAGE)) { ModelLineCard(m, perform) } } }
-            d.greeting?.let { g -> item(key = GREETING) { GreetingView(g) } }
+            d.greeting?.let { g -> item(key = GREETING) { Box(Modifier.padding(horizontal = Inset.PAGE)) { GreetingView(g) } } }
         }
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
