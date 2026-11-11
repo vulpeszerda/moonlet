@@ -61,6 +61,8 @@ SNAPSHOTS = [
     ("releases.family", "home/releases", {}),  # 업데이트 기록(LEADER-418): 게시 서버 기록 + 옛 기록
     ("deploy.family", "home/deploy", {}),  # 배포 상태(LEADER-533): 한 버전 뒤 Android 기기에서 연 모습(DEVICE)
     ("deploy", "home/deploy", {}),  # 집주인: 배포를 기다리는 변경(WAITING) + '지금 배포'
+    # 버전 상세(LEADER-752): 긴 문구 전문 + 같은 날 함께 낸 데스크톱 버전
+    ("releases-version.family", "home/releases/version", {"platform": "android", "version": "0.1.36"}),
     ("checklist", "checklist", {}),
     ("checklist-item", "checklist/item", {"id": ITEM}),
     ("checklist-add", "checklist/add", {}),
@@ -395,7 +397,10 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
     studio_ids = fill_studio(client, owner, family, family_id)
     client.app.state.release_queue = WaitingQueue()
     store = ReleaseStore(client.app.state.settings.releases_dir)
-    note = "화면을 벗어나 취소된 요청이 네트워크 오류로 잘못 표시되던 문제를 고쳤어요."
+    # 줄에서는 두 줄로 잘리는 긴 문구 — 버전 상세(LEADER-752)에서 전문이 보이는지 본다
+    note = ("화면을 벗어나 취소된 요청이 네트워크 오류로 잘못 표시되던 문제를 고쳤어요. 그리핀 대화창에서 긴 답을 내려 읽을 때 "
+            "입력창이 답을 가리지 않게 했고, 할 일 목록에서 끝낸 항목을 한 번에 지울 수 있어요. 배포 상태에서 버전 줄을 누르면 "
+            "그 버전에서 바뀐 것을 끝까지 읽을 수 있어요.")
     # 0.1.35는 문구 없이 — 업데이트 기록에는 안 나오고 배포 상태의 '이 기기' 이름으로만 쓴다
     for platform, code, name, notes in (("android", 36, "0.1.35", ""), ("android", 37, "0.1.36", note), ("desktop", 38, "1.0.37", note),
                                         ("windows", 38, "1.0.37", note)):

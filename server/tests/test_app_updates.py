@@ -189,6 +189,66 @@ def test_release_notes_screen_lists_newest_first_and_joins_platforms(env):
     assert sections[0] == f"{today.month}월 {today.day}일" and sections[-1] == "10월 29일"
 
 
+LONG = ("그리핀 대화창을 다듬었어요. " * 12).strip()  # 줄에서는 두 줄로 잘리는 길이
+
+
+def _screen(client, route, **params):
+    return client.post("/api/ui/screen", json={"route": route, "params": params},
+                       headers=login(client, OWNER) | {"X-Moonlet-UI": "7"})
+
+
+def test_release_rows_and_deploy_heads_open_version_detail(env):
+    """LEADER-752: 업데이트 기록 줄·배포 상태 플랫폼 줄을 누르면 같은 버전 상세로 간다. 묶인 줄은 첫(최신순으로 먼저 온) 버전으로."""
+    client, store, tmp = env
+    for platform, code, name in (("android", 79, "0.1.78"), ("desktop", 80, "1.0.79"), ("windows", 80, "1.0.79")):
+        store.publish(platform, fake_apk(tmp, platform.encode()), version_code=code, version_name=name, notes=LONG)
+
+    rows = [n for n in _walk(_screen(client, "home/releases").json()["body"]) if n.get("type") == "list_item"]
+    assert rows[0]["supporting"] == "Android 0.1.78 · 데스크톱 1.0.79"
+    assert rows[0]["action"] == {"type": "navigate", "route": "home/releases/version",
+                                 "params": {"platform": "android", "version": "0.1.78"}}
+    assert all(r["action"]["route"] == "home/releases/version" for r in rows)  # 옛 기록 줄도
+    old = rows[-1]["action"]["params"]  # 옛 기록(PAST_RELEASES) 10월 29일 Android 0.1.6 · 데스크톱 1.0.5
+    assert old == {"platform": "android", "version": "0.1.6"}
+    assert _screen(client, "home/releases/version", **old).status_code == 200
+
+    heads = _deploy(client, {})[1:]
+    assert [h["action"]["params"] for h in heads] == [{"platform": "android", "version": "0.1.78"},
+                                                       {"platform": "desktop", "version": "1.0.79"},
+                                                       {"platform": "windows", "version": "1.0.79"}]
+    assert heads[0]["action"]["route"] == "home/releases/version"
+
+
+def test_version_detail_shows_full_notes_and_versions_released_together(env):
+    client, store, tmp = env
+    for platform, code, name in (("android", 79, "0.1.78"), ("desktop", 80, "1.0.79")):
+        store.publish(platform, fake_apk(tmp, platform.encode()), version_code=code, version_name=name, notes=LONG)
+
+    data = _screen(client, "home/releases/version", platform="android", version="0.1.78").json()
+    assert data["title"] == "Android 0.1.78"
+    rows = [n for n in _walk(data["body"]) if n.get("type") == "list_item"]
+    assert [r["headline"] for r in rows] == ["Android 0.1.78", "데스크톱 1.0.79"]  # 연 버전이 먼저
+    assert all(r["supporting"].endswith(" 배포") and "월 " in r["supporting"] for r in rows)
+    body = [n for n in _walk(data["body"]) if n.get("type") == "text"]
+    assert [(t["text"], t.get("max_lines")) for t in body] == [(LONG, None)]  # 자르지 않은 전문
+    assert [n["title"] for n in data["body"] if n.get("type") == "section"] == ["바뀐 것"]
+    # Windows 줄에서 들어와도 같은 데스크톱 기록(제목 '데스크톱 …')
+    win = _screen(client, "home/releases/version", platform="windows", version="1.0.79").json()
+    assert win["title"] == "데스크톱 1.0.79"
+    assert [n["headline"] for n in _walk(win["body"]) if n.get("type") == "list_item"] == ["데스크톱 1.0.79", "Android 0.1.78"]
+
+    for params in ({"platform": "android", "version": "9.9.9"}, {"platform": "ios", "version": "0.1.78"}, {}):
+        r = _screen(client, "home/releases/version", **params)
+        assert r.status_code == 400 and r.json()["detail"] == "이 버전의 기록을 찾지 못했어요"
+
+
+def test_deploy_head_without_notes_has_no_action(env):
+    client, store, tmp = env
+    store.publish("android", fake_apk(tmp, b"a"), version_code=39, version_name="0.1.38", notes="")
+    heads = _deploy(client, {})[1:]
+    assert all("action" not in h for h in heads)
+
+
 def _deploy(client, headers):
     data = client.post("/api/ui/screen", json={"route": "home/deploy", "params": {}},
                        headers=login(client, OWNER) | {"X-Moonlet-UI": "7"} | headers).json()
