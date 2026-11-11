@@ -51,6 +51,7 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -60,6 +61,9 @@ private const val CLIENT_HEADER = "X-Moonlet-Client"
 private const val RELEASE_HEADER = "X-Moonlet-Release"
 /** POST지만 읽기만 하는 요청 — LAN에서 실패하면 공개 주소로 한 번 다시 보내도 된다. */
 private val READ_ONLY_POSTS = setOf("api/ui/screen")
+/** 서버 재시작 중 Cloudflare Tunnel이 돌려주는 일시적 오류 — 읽기 요청만 잠깐 뒤 한 번 다시 보낸다(#499). */
+private val TRANSIENT_STATUSES = setOf(502, 503)
+private const val TRANSIENT_RETRY_DELAY_MS = 1_500L
 
 internal val MoonletJson = Json {
     ignoreUnknownKeys = true
@@ -193,7 +197,11 @@ class MoonletApi(
     ): T {
         val token = if (auth) tokenProvider() else null
         val response = try {
-            send(method, path, token) { block() }
+            send(method, path, token) { block() }.let { first ->
+                if (first.status.value !in TRANSIENT_STATUSES || !isReadOnly(method, path)) return@let first
+                delay(TRANSIENT_RETRY_DELAY_MS)
+                send(method, path, token) { block() }
+            }
         } catch (e: CancellationException) {
             // 화면을 떠나 취소된 요청은 오류가 아니다 — 감싸면 '네트워크 오류'로 기록되고 코루틴도 멈추지 않는다(#214).
             throw e
@@ -220,10 +228,12 @@ class MoonletApi(
         } catch (e: Exception) {
             if (!route.isLan(base)) throw e
             route.fallback(base)
-            if (method != HttpMethod.Get && path !in READ_ONLY_POSTS) throw e
+            if (!isReadOnly(method, path)) throw e
             request(route.publicUrl, method, path, token, block)
         }
     }
+
+    private fun isReadOnly(method: HttpMethod, path: String) = method == HttpMethod.Get || path in READ_ONLY_POSTS
 
     private suspend fun request(
         base: String,

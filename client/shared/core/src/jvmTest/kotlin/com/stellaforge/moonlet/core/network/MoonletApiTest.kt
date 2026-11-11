@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -58,6 +59,65 @@ class MoonletApiTest {
             val route = ServerRoute("http://127.0.0.1:${server.address.port}")
             MoonletApi(route, tokenProvider = { null }, clientInfo = "desktop/44/dev", releaseKey = "windows").menuBadges()
             assertEquals("desktop/44/dev" to "windows", withTimeout(5_000) { seen.await() })
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    /** [statuses] 차례로 답하는(끝나면 마지막 것을 되풀이) 서버. 받은 요청 수를 센다. */
+    private fun statusServer(vararg statuses: Int): Pair<HttpServer, AtomicInteger> {
+        val hits = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val n = hits.getAndIncrement()
+                val status = statuses[minOf(n, statuses.size - 1)]
+                val body = (if (status == 200) """{"badges":{}}""" else """{"detail":"bad gateway"}""").encodeToByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(status, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        return server to hits
+    }
+
+    /** 서버 재시작 중 Tunnel이 돌려준 502는 읽기 요청이면 잠깐 뒤 한 번 다시 보내 성공한다 — client_error로 남지 않는다(#499). */
+    @Test
+    fun transient502IsRetriedOnceForReads() = runBlocking {
+        val (server, hits) = statusServer(502, 200)
+        try {
+            MoonletApi("http://127.0.0.1:${server.address.port}", tokenProvider = { null }).menuBadges()
+            assertEquals(2, hits.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    /** 다시 보내도 503이면 그 오류를 그대로 낸다 — 계속 멈춰 있는 서버는 계속 'http' 오류로 기록된다. */
+    @Test
+    fun persistent503FailsAfterOneRetry() = runBlocking {
+        val (server, hits) = statusServer(503)
+        try {
+            val e = assertFailsWith<ApiException> {
+                MoonletApi("http://127.0.0.1:${server.address.port}", tokenProvider = { null }).menuBadges()
+            }
+            assertEquals(503, e.status)
+            assertEquals(2, hits.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    /** 쓰는 요청은 서버가 이미 처리했을 수 있어 다시 보내지 않는다(AR-36 5-2와 같은 기준). */
+    @Test
+    fun writesAreNotRetried() = runBlocking {
+        val (server, hits) = statusServer(502, 200)
+        try {
+            val e = assertFailsWith<ApiException> {
+                MoonletApi("http://127.0.0.1:${server.address.port}", tokenProvider = { null }).usageEvents(emptyList())
+            }
+            assertEquals(502, e.status)
+            assertEquals(1, hits.get())
         } finally {
             server.stop(0)
         }
