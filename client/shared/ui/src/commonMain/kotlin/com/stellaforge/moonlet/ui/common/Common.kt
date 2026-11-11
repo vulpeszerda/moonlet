@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -68,10 +69,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.ui.components.LocalScreenBackground
+import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletColors
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.coroutines.launch
 
 /** 로딩·에러 상태를 공통으로 다루는 화면용 ViewModel. */
@@ -109,6 +112,8 @@ class TopBarState {
     var title by mutableStateOf<String?>(null)
     /** 제목 아래 작은 한 줄(렌더러 10 화면 subtitle, 예: 그리핀 세션 상태). 없으면 제목 한 줄. */
     var subtitle by mutableStateOf<String?>(null)
+    /** 제목 끝의 작은 표시(예: 그리핀 알파 대화 화면의 '알파', LEADER-723). 없으면 제목만. */
+    var badge by mutableStateOf<String?>(null)
     var onBack by mutableStateOf<(() -> Unit)?>(null)
     var loading by mutableStateOf(false)
     var actions by mutableStateOf<(@Composable () -> Unit)?>(null)
@@ -333,10 +338,14 @@ fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBac
             val title = state.title ?: fallbackTitle
             val subtitle = state.subtitle
             if (title != null && subtitle != null) Column(Modifier.titleClick(state.onTitleClick)) {
-                Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                BadgedTitle(state.badge) { m ->
+                    Text(title, m, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                }
                 Text(subtitle, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
             }
-            else if (title != null) Text(title, Modifier.titleClick(state.onTitleClick), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            else if (title != null) BadgedTitle(state.badge, Modifier.titleClick(state.onTitleClick)) { m ->
+                Text(title, m, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             else Text("Moonlet", color = c.accent, fontWeight = FontWeight.Bold)
         },
         navigationIcon = {
@@ -377,6 +386,8 @@ fun ScreenScaffold(
     subtitle: String? = null,
     /** 넓은 화면 머리 줄 맨 왼쪽(뒤로 가기 앞)에 둘 버튼 — 두 칸의 왼쪽 칸 접기(LEADER-691). 상단 바가 있는 폰에서는 쓰지 않는다. */
     leading: (@Composable () -> Unit)? = null,
+    /** 제목 끝의 작은 표시(예: '알파', LEADER-723). 제목이 길면 제목만 말줄임하고 표시는 늘 보인다. */
+    badge: String? = null,
     content: @Composable () -> Unit,
 ) {
     val topBar = LocalTopBar.current
@@ -396,6 +407,7 @@ fun ScreenScaffold(
                 topBar.onBack = null
                 topBar.title = null
                 topBar.subtitle = null
+                topBar.badge = null
                 topBar.actions = null
                 topBar.onTitleClick = null
                 topBar.loading = false
@@ -407,6 +419,7 @@ fun ScreenScaffold(
         SideEffect {
             topBar.loading = loading
             topBar.subtitle = subtitle
+            topBar.badge = badge
             topBar.background = background
             topBar.scrolled = scrolled
         }
@@ -429,7 +442,7 @@ fun ScreenScaffold(
                 }
             }
             Column(Modifier.weight(1f)) {
-                Text(title, Modifier.titleClick(onTitleClick), style = MaterialTheme.typography.headlineSmall)
+                BadgedTitle(badge, Modifier.titleClick(onTitleClick)) { m -> Text(title, m, style = MaterialTheme.typography.headlineSmall) }
                 subtitle?.let { Text(it, color = MoonletTheme.colors.textMuted, style = MaterialTheme.typography.labelSmall) }
             }
             if (loading) CircularProgressIndicator(Modifier.padding(8.dp).padding(end = 4.dp), strokeWidth = 2.dp)
@@ -492,6 +505,17 @@ fun Modifier.coveringEdge(line: Color, lineAtTop: Boolean, fill: Color? = null, 
 fun ScrollState.scrolledState(): Boolean {
     val scrolled by remember(this) { derivedStateOf { value > 0 } }
     return scrolled
+}
+
+/** 제목 + 끝의 [badge] 알약(디자인 시스템 [TextPill], accentSoft). 제목이 길면 제목만 줄어 말줄임하고 알약은 밀려나지 않는다. */
+@Composable
+private fun BadgedTitle(badge: String?, modifier: Modifier = Modifier, title: @Composable (Modifier) -> Unit) {
+    if (badge == null) return title(modifier)
+    val c = MoonletTheme.colors
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+        title(Modifier.weight(1f, fill = false))
+        TextPill(badge, c.accentSoft, c.onAccentSoft, Modifier.testTag("title-badge"))
+    }
 }
 
 /** 제목 누르기. 크기·여백은 그대로 두고 누르는 동작만 더한다(상단 바 높이가 바뀌지 않게). */
