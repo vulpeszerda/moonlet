@@ -589,8 +589,11 @@ private fun Composer(
     )
 }
 
-/** 입력창 아래에 붙이는 단축키 안내(LEADER-724 4). */
-internal const val SHORTCUTS = "⌘/Ctrl+Enter 보내기 · Esc 중지 · ↑ 마지막 글 고치기 · ⌘/Ctrl+F 찾기"
+/**
+ * 입력창 아래에 붙이는 단축키 안내(LEADER-724 4). 안내가 붙는 기기는 Enter로 보내니 Enter·Shift+Enter를 적는다(UP-235).
+ * ⌘/Ctrl+Enter 보내기는 동작만 남기고 안내에서는 뺀다.
+ */
+internal const val SHORTCUTS = "Enter 보내기 · Shift+Enter 줄바꿈 · Esc 중지 · ↑ 마지막 글 고치기 · ⌘/Ctrl+F 찾기"
 
 private fun KeyEvent.command(): Boolean = isMetaPressed || isCtrlPressed
 

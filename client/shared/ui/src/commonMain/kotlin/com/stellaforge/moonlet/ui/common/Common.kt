@@ -441,9 +441,12 @@ fun ScreenScaffold(
                     if (onBack != null) IconButton(onClick = onBack) { Icon(MoonletIcons.Back, contentDescription = "뒤로") }
                 }
             }
+            // 제목·부제는 폰 상단 바처럼 한 줄 말줄임 — 좁은 왼쪽 칸에서 긴 경로가 머리 줄을 늘리지 않게(UP-234)
             Column(Modifier.weight(1f)) {
-                BadgedTitle(badge, Modifier.titleClick(onTitleClick)) { m -> Text(title, m, style = MaterialTheme.typography.headlineSmall) }
-                subtitle?.let { Text(it, color = MoonletTheme.colors.textMuted, style = MaterialTheme.typography.labelSmall) }
+                BadgedTitle(badge, Modifier.titleClick(onTitleClick)) { m ->
+                    Text(title, m, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall)
+                }
+                subtitle?.let { Text(it, color = MoonletTheme.colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) }
             }
             if (loading) CircularProgressIndicator(Modifier.padding(8.dp).padding(end = 4.dp), strokeWidth = 2.dp)
             actions?.invoke()

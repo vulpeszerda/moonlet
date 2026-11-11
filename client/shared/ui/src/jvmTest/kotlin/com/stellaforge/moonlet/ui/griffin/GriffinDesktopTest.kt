@@ -1,8 +1,11 @@
 package com.stellaforge.moonlet.ui.griffin
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -17,6 +20,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -30,10 +35,12 @@ import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
+import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.sdui.LocalOpenedLink
 import com.stellaforge.moonlet.ui.sdui.PaneRole
 import com.stellaforge.moonlet.ui.sdui.PaneStrip
+import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import java.io.File
 import kotlin.test.Test
@@ -53,7 +60,8 @@ import org.jetbrains.skia.Image
  * 그리핀 알파 데스크톱(LEADER-724 4). 데이터는 서버가 가짜 엔진으로 실제로 낸 것(resources/griffin/list-*.json — 서버 `GET /api/cc/list`·대화).
  * - 넓은 창: 왼쪽 네이티브 세션 목록 · 오른쪽 대화. 왼쪽 줄을 누르면 그 세션을 열고, 오른쪽에 열린 줄은 칠해진다.
  * - 폰: 레포 목록 · 세션 목록을 한 칸으로 그린다(목록 → 대화로 넘어가는 스택은 GriffinListStackTest).
- * - 단축키: ⌘/Ctrl+Enter 보내기 · Esc 중지 · ↑ 마지막 글 고치기 · ⌘/Ctrl+F 찾기. 입력창 아래 안내.
+ * - 단축키: Enter 보내기 · Shift+Enter 줄바꿈 · ⌘/Ctrl+Enter 보내기 · Esc 중지 · ↑ 마지막 글 고치기 · ⌘/Ctrl+F 찾기.
+ *   입력창 아래 안내는 실제 보내는 키(Enter)로 적는다(UP-235).
  * 그림은 build/griffin-desktop/에 남긴다(PR·결과 첨부용).
  */
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
@@ -104,10 +112,10 @@ class GriffinDesktopTest {
             frames(20)
         }
 
-        fun key(key: Key, command: Boolean = false) {
+        fun key(key: Key, command: Boolean = false, shift: Boolean = false) {
             val mac = org.jetbrains.skiko.hostOs.isMacOS
             for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {
-                scene.sendKeyEvent(KeyEvent(key, type, isMetaPressed = command && mac, isCtrlPressed = command && !mac))
+                scene.sendKeyEvent(KeyEvent(key, type, isMetaPressed = command && mac, isCtrlPressed = command && !mac, isShiftPressed = shift))
                 frames(2)
             }
             frames(10)
@@ -157,6 +165,33 @@ class GriffinDesktopTest {
         }
     }
 
+    /** 넓은 창 머리 줄의 제목·경로 부제는 한 줄 말줄임(UP-234) — 긴 경로여도 머리 줄 높이가 짧은 경로와 같다. */
+    @Test
+    fun wideHeaderKeepsTitleAndPathOnOneLine() {
+        fun contentTop(title: String, subtitle: String, name: String): Float {
+            var top = -1f
+            Scene(LEFT, 200, 2) {
+                ScreenScaffold(title, loading = false, error = null, onBack = {}, subtitle = subtitle, badge = "알파",
+                    leading = { IconButton(onClick = {}) { Icon(MoonletIcons.PanelClose, contentDescription = null) } },
+                    actions = { repeat(2) { IconButton(onClick = {}) { Icon(MoonletIcons.Close, contentDescription = null) } } }) {
+                    Box(Modifier.fillMaxSize().onGloballyPositioned { top = it.positionInRoot().y })
+                }
+            }.use { s ->
+                s.frames(10)
+                s.save(name)
+            }
+            return top
+        }
+        // 실제 서버 목록(list-repo1)의 제목·경로와 짧은 것을 맞댄다
+        val short = contentTop("m", "/a", "6-wide-header-short")
+        val long = contentTop(repo1.title, repo1.subtitle!!, "6-wide-header-long")
+        assertEquals(short, long, "긴 경로 부제가 머리 줄을 늘리지 않는다")
+        val longTitle = contentTop("아주 긴 레포 이름이 들어가 제목이 넘치는 경우", repo1.subtitle!!, "6-wide-header-long-title")
+        // 한글 글꼴은 줄 높이가 조금 달라 짧은 한글 제목과 맞댄다
+        val shortKo = contentTop("짧은", "/a", "6-wide-header-short-ko")
+        assertEquals(shortKo, longTitle, "긴 제목도 한 줄로 줄인다('알파' 알약은 늘 보인다)")
+    }
+
     @Test
     fun phoneListsDrawOnePane() {
         for ((name, data, params) in listOf(Triple("2-phone-home", home, emptyMap()), Triple("3-phone-repo", repo1, mapOf("r" to "1")))) {
@@ -200,6 +235,17 @@ class GriffinDesktopTest {
             s.key(Key.Enter, command = true)
             assertEquals("send", repo.ops.lastOrNull()?.first, "⌘/Ctrl+Enter → 보내기")
             assertEquals("", talk.text.text)
+            // 안내 문구대로 Enter는 보내고 Shift+Enter는 보내지 않는다(UP-235)
+            talk.text = TextFieldValue("엔터로 보냄")
+            s.frames(5)
+            s.key(Key.Enter)
+            assertEquals(2, repo.ops.count { it.first == "send" }, "Enter → 보내기")
+            talk.text = TextFieldValue("줄바꿈")
+            s.frames(5)
+            s.key(Key.Enter, shift = true)
+            assertEquals(2, repo.ops.count { it.first == "send" }, "Shift+Enter는 보내지 않는다")
+            talk.text = TextFieldValue("")
+            s.frames(5)
             // Esc: 답이 돌고 있으면(composer.stop) 중지
             s.key(Key.Escape)
             assertEquals("stop", repo.ops.lastOrNull()?.first, "Esc → 중지")
@@ -224,6 +270,7 @@ class GriffinDesktopTest {
     private companion object {
         const val W = 1100
         const val DESK = 900
+        const val LEFT = 360
         const val H = 700
     }
 }
