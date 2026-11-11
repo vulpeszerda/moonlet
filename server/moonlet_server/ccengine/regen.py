@@ -31,7 +31,8 @@ def plan(events: list[dict], fork: bool = True) -> dict | None:
     답 없이 끝난 턴(오류 — 다시 받기가 실패한 것도, LEADER-657)도 다시 받는다. 기준점은 늘 그 질문 앞 답이라 실패한 시도는 끼어들지 않는다.
     None = 다시 받을 수 없다(질문이 없음, 그 뒤 답도 턴 끝도 아직 없음, 갈라 내야 하는데 앞 답의 uuid가 없는 옛 기록)."""
     seen = shown(events)
-    ev = [e for e in seen if e.get("kind") in ("user", "text")]
+    # `! 명령`(LEADER-740)은 에이전트에게 간 질문이 아니라 다시 보내지 않는다
+    ev = [e for e in seen if e.get("kind") == "text" or (e.get("kind") == "user" and not (e.get("data") or {}).get("shell"))]
     last = max((i for i, e in enumerate(ev) if e["kind"] == "user"), default=None)
     if last is None:
         return None

@@ -607,10 +607,19 @@ private fun Composer(
         modifier = Modifier.testTag("griffin-composer"),
         focusAsks = session.focusAsks,
         onKey = { e, send -> composerKey(e, session, send) },
-        // 키보드로 쓰는 기기(Enter로 보내는 데스크톱·웹)만 안내를 붙인다. 폰은 화면 키보드라 붙이지 않는다
-        footer = if (enterSends) SHORTCUTS else null,
+        // 키보드로 쓰는 기기(Enter로 보내는 데스크톱·웹)만 안내를 붙인다. 폰은 화면 키보드라 붙이지 않는다 — `!` 안내만 폰에도
+        footer = composerFooter(session.text.text, spec.bang, enterSends),
     )
 }
+
+/** 입력창 아래 안내 줄: `!`로 시작하는 글이면(LEADER-740) [BANG_HINT](키보드 기기는 `· Esc 중지`), 아니면 키보드 기기만 [SHORTCUTS]. */
+internal fun composerFooter(text: String, bang: Boolean, keyboard: Boolean): String? = when {
+    bang && text.trimStart().startsWith("!") -> if (keyboard) "$BANG_HINT · Esc 중지" else BANG_HINT
+    keyboard -> SHORTCUTS
+    else -> null
+}
+
+internal const val BANG_HINT = "셸 명령으로 바로 실행해요"
 
 /**
  * 입력창 아래에 붙이는 단축키 안내(LEADER-724 4). 안내가 붙는 기기는 Enter로 보내니 Enter·Shift+Enter를 적는다(UP-235).

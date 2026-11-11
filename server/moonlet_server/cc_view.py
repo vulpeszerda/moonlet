@@ -226,6 +226,11 @@ def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict |
             add({"type": "answer", "doc": answer_doc(d.get("text", ""), tf_info)}, f"ev:{seq}")
             if d.get("text", "").strip():
                 answer.append(d["text"].strip())
+        elif kind == "shell":  # `! 명령` 결과(LEADER-740): 출력 코드 블록(없으면 뺌) → 작은 상태 줄. [복사]·모델 줄 없음
+            label, tone = ui.shell_status(d)
+            if d.get("output"):
+                add({"type": "answer", "doc": answer_doc(d["output"])}, f"ev:{seq}")
+            add({"type": "line", "text": label, "tone": tone}, f"shell:{seq}" if d.get("output") else f"ev:{seq}")
         elif kind == "turn_end" and d.get("status") == "error":
             had_answer = bool(answer)
             flush_answer(seq)
@@ -552,6 +557,8 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
             "stop": stoppable,
             # 보낸 글이 대기열로 간다 — 알파가 보내자마자 띄우는 말풍선을 대화가 아니라 대기열에 둔다(LEADER-730)
             "queues": bool(queues),
+            # `!`로 시작하는 글은 셸 명령으로 바로 돈다(LEADER-740) — 입력창 아래 안내 줄을 바꿔 보인다. bash 세션은 글 자체가 명령이라 없다
+            "bang": not closed and not shell_s,
         },
         "menu": menu_items(s),
         "refresh": refresh,

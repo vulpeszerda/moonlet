@@ -36,6 +36,8 @@ class EngineConfig:
     # 재시작 절차(AR-30 6.2)의 15분 기다림보다 짧아야 걸린 명령이 재시작을 막지 않는다.
     bg_limit: float = 10 * 60
     stop_grace: float = 15.0
+    # 에이전트 세션의 `!` 명령(LEADER-740, bang.py) 시간 제한 — 넘으면 멈춘다. 상태 줄 글이 이 값을 분으로 보인다
+    shell_timeout: float = 10 * 60
     # 답 끝에 바로 넣은 메시지의 되울림을 result 뒤 기다리는 시간(AR-35 4.4, Ikran과 같음)
     echo_grace: float = 60.0
     ask_timeout: float = 10 * 60
@@ -89,6 +91,7 @@ class EngineConfig:
         c.ask_timeout = float(os.environ.get("MOONLET_CC_ASK_TIMEOUT") or c.ask_timeout)
         c.turn_timeout = float(os.environ.get("MOONLET_CC_TURN_TIMEOUT") or c.turn_timeout)
         c.bg_limit = float(os.environ.get("MOONLET_CC_BG_LIMIT") or c.bg_limit)
+        c.shell_timeout = float(os.environ.get("MOONLET_CC_SHELL_TIMEOUT") or c.shell_timeout)
         c.tf_nodes_file =_path("MOONLET_CC_TF_NODES", c.tf_nodes_file)
         c.tf_node = os.environ.get("MOONLET_CC_TF_NODE") or c.tf_node
         c.openrouter_key_file = _path("MOONLET_CC_OPENROUTER_KEY_FILE", c.openrouter_key_file)
