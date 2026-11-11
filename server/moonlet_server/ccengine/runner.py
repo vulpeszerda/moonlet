@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import cron, regen, worker
+from . import bang, cron, regen, worker
 from .backends import BACKENDS, Backend, no_now
 from .config import EngineConfig
 from .gate import needs_workspace_choice, tf_guards
@@ -123,6 +123,7 @@ class Turn:
     fork: tuple[str, str] | None = None  # [다시 받기]로 갈라 낼 (claude 대화 ID, 답 uuid) — 첫 실행에만(LEADER-641)
     effort: str | None = None  # 훅이 알려 준 이 턴의 실제 effort 단계 — 턴마다 한 번만 남긴다(LEADER-705)
     shell_tok: str | None = None  # bash: 셸에 넣은 명령의 끝 표지 토큰 — 있는 동안 [지금 보내기]가 그 명령의 입력에 넣는다(LEADER-739)
+    shell: bool = False  # 에이전트 턴이 아니라 `!` 명령(bang.py, LEADER-740) — 중지는 backend가 아니라 엔진이 프로세스를 끝낸다
 
 
 @dataclass
@@ -176,6 +177,7 @@ class Engine:
         self.waiting: dict[int, list[dict]] = {}
         self._waiting_id = 0
         self.bg_notes: dict[int, list[str]] = {}  # 프로세스를 끝내 멈춘 백그라운드 명령 — 다음 턴 앞에 한 번 알린다(메모리만)
+        self.shell_notes: dict[int, list[str]] = {}  # `!` 명령 결과(bang.note) — 다음 에이전트 턴 앞에 한 번 붙인다(메모리만)
         self.forks: dict[int, tuple[str, str]] = {}  # [다시 받기]: 다음 턴이 갈라 낼 (claude 대화 ID, 답 uuid)(LEADER-641, 메모리만)
         self.tasks: dict[int, asyncio.Task] = {}
         self.turns: dict[int, Turn] = {}
@@ -274,7 +276,9 @@ class Engine:
             return None
         now = time.time()
         jobs = [{"id": j.id, "kind": j.kind, "label": j.label, "elapsed": _elapsed(now - j.started)} for j in t.jobs.values()]
-        if t.answered_at is not None:
+        if t.shell:
+            status = bang.LIVE_STATUS
+        elif t.answered_at is not None:
             status = f"답 끝 · 백그라운드 작업 {len(jobs)}개 실행 중"
         else:
             # 집주인 확인을 기다리는 동안·답을 쓰는 동안은 '생각 중'과 갈라 보인다(DV-480: 확인 카드 대기도 '생각 중'처럼 보였다)
@@ -376,9 +380,12 @@ class Engine:
         paths = [self._upload_path(sid, f) for f in files or []]
         if not text.strip() and not paths:
             raise EngineError("empty", "메시지를 적어 주세요", 400)
-        prompt = BACKENDS[s["backend"]].message(text, paths)
-        busy = sid in self.tasks and not self.tasks[sid].done() and self._answered_turn(sid, prompt) is None
-        data = {"text": text, "queued": busy}
+        # `! 명령`(LEADER-740)은 에이전트에게 보내지 않고 엔진이 돌린다. 도는 턴이 있으면 보통 메시지처럼 줄 선다(답 끝 턴에도 끼우지 않는다)
+        cmd = bang.command_of(s["backend"], text, paths)
+        prompt = cmd if cmd is not None else BACKENDS[s["backend"]].message(text, paths)
+        running = sid in self.tasks and not self.tasks[sid].done()
+        busy = running and (cmd is not None or self._answered_turn(sid, prompt) is None)
+        data = {"text": text, "queued": busy, **({"shell": True} if cmd is not None else {})}
         if paths:
             data["files"] = [{"name": p.name.split("-", 1)[-1], "path": str(p)} for p in paths]
         if busy:  # 대화에 끼우지 않고 대기 말풍선으로(LEADER-656) — 턴이 끝나면 _release가 대화에 넣는다
@@ -387,6 +394,10 @@ class Engine:
             self._live(sid, force=True)
             return True
         self.emit(sid, None, "user", data)
+        if cmd is not None:
+            self.pending.setdefault(sid, []).append(cmd)
+            self.tasks[sid] = asyncio.get_running_loop().create_task(self._consume(sid))
+            return False
         return self.enqueue(sid, prompt, paths)
 
     def waiting_of(self, sid: int) -> dict:
@@ -400,6 +411,10 @@ class Engine:
         if items and not hasattr(b, "live_input"):
             out["no_now"] = no_now(b)
         return out
+
+    def _has_shell(self, sid: int) -> bool:
+        """기다리는 메시지에 `!` 명령이 있나 — 있으면 [지금 보내기]가 없다(명령을 도는 에이전트에 끼울 수 없다)."""
+        return any(isinstance(w["prompt"], bang.Command) for w in self.waiting.get(sid, []))
 
     def _release(self, sid: int) -> None:
         """기다리던 메시지를 대화에 넣고 턴 대기열로 — 앞 턴이 끝나 다음 턴을 돌리기 직전."""
@@ -449,6 +464,8 @@ class Engine:
         """[지금 보내기]로 이 메시지를 지금 넣을 도는 턴 — 넣을 수 있는지는 backend `live_input`이 정한다(없으면 못 넣는 backend)."""
         turn, b = self.turns.get(sid), self.backend(sid)
         if turn is None or turn.abandoned or turn.promote or not hasattr(b, "live_input"):
+            return None
+        if turn.shell or self._has_shell(sid):  # `!` 명령이 돌거나 기다리면 끼울 데가 없다(LEADER-740) — 차례대로 간다
             return None
         return turn if b.live_input(self, turn, prompt) else None
 
@@ -511,6 +528,9 @@ class Engine:
         turn = self.turns.get(sid)
         if turn is not None:
             turn.abandoned = True  # 먼저 표시하고 죽인다
+            if turn.shell:  # `!` 명령: 결과 줄이 "중지했어요"를 보인다
+                await self._kill(turn)
+                return
             self._expire_asks(sid)
             await b.interrupt(self, turn)
             self.emit(sid, turn.id, "notice", {"text": "중지했어요"})
@@ -743,16 +763,27 @@ class Engine:
         try:
             b = self.backend(sid)
             while self.pending.get(sid) or self.waiting.get(sid):
+                self._release(sid)
+                if (cmd := self._take_shell(sid)) is not None:  # `!` 명령은 자리 없이 바로, 줄 선 차례대로
+                    await self._shell(sid, cmd)
+                    continue
                 if sid not in self.turns:
                     self._state(sid, "queued")
                 # 동시 실행 자리는 맥에서 도는 코딩 에이전트만 쓴다(AR-34 4.1)
                 async with self.sem if b.agent else contextlib.nullcontext():
                     self._release(sid)  # 앞 턴이 끝났다 — 대기 말풍선을 대화에 넣고 이번 턴에 싣는다
                     msgs = self.pending.pop(sid, [])
-                    files = self.pending_files.pop(sid, [])
+                    cut = next((i for i, m in enumerate(msgs) if isinstance(m, bang.Command)), len(msgs))
+                    if msgs[cut:]:  # `!` 명령 앞 메시지까지만 이번 턴에 — 명령과 그 뒤는 다음 차례
+                        self.pending[sid] = msgs[cut:]
+                    msgs = msgs[:cut]
                     if not msgs:
-                        break
-                    await b.run_turn(self, sid, b.joiner.join(msgs), files)
+                        continue
+                    files = self.pending_files.pop(sid, [])
+                    prompt = b.joiner.join(msgs)
+                    if notes := self.shell_notes.pop(sid, None):  # 앞서 돌린 `!` 명령 결과를 이 턴 앞에(LEADER-740)
+                        prompt = "\n\n".join([bang.NOTE, *notes, prompt])
+                    await b.run_turn(self, sid, prompt, files)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # 한 세션의 실패가 엔진을 멈추지 않게
@@ -763,6 +794,35 @@ class Engine:
             s = None if self.closing else self.store.session(sid)
             if s and s["status"] in ("running", "queued"):
                 self._state(sid, "idle")
+
+    def _take_shell(self, sid: int) -> "bang.Command | None":
+        msgs = self.pending.get(sid) or []
+        if msgs and isinstance(msgs[0], bang.Command):
+            cmd = msgs.pop(0)
+            if not msgs:
+                self.pending.pop(sid, None)
+            return cmd
+        return None
+
+    async def _shell(self, sid: int, cmd: str) -> None:
+        """`! 명령` 하나(bang.py): 작업 폴더에서 돌리고 shell 이벤트를 남긴다. 결과는 다음 에이전트 턴 앞에 붙는다.
+        턴 기록(cc_turns)은 남기되 turn_end는 내지 않는다 — 에이전트 답이 아니라 [복사]·[다시 받기]·푸시가 붙지 않는다."""
+        s = self._session(sid)
+        turn = Turn(self.store.add_turn(sid), sid, shell=True)
+        self.turns[sid] = turn
+        self._state(sid, "running", turn.id)
+        try:
+            d = await bang.run(self, turn, cmd, self.workdir(s) or str(Path.home()), self.cfg.shell_timeout)
+            self.store.end_turn(turn.id, "ok" if d["exit_code"] == 0 else d["status"] if d["status"] != "done" else "error",
+                                duration_ms=d["duration_ms"], abandoned=turn.abandoned)
+            if self.closing:
+                return
+            self.shell_notes.setdefault(sid, []).append(bang.note(d))
+            self.emit(sid, turn.id, "shell", {k: v for k, v in d.items() if k not in ("stdout", "stderr")})
+        finally:
+            self.turns.pop(sid, None)
+            if not self.closing:
+                self._live(sid, force=True)
 
     async def _turn(self, sid: int, prompt: str) -> None:
         s = self._session(sid)

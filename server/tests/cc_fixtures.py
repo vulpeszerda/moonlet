@@ -336,6 +336,21 @@ BASH_EVENTS = [
     _ev(5, "text", {"text": "```\nERROR: file or directory not found: tests/test_nope.py\n\nno tests ran in 0.01s\n```"}, 15),
     _ev(6, "turn_end", {"status": "error", "error": "명령이 코드 4로 끝났어요", "exit_code": 4, "notify": False, "duration_ms": 900}, 15),
 ]
+# 에이전트 세션의 `! 명령`(LEADER-740, bang.py): 내 말 → shell 이벤트(출력 코드 블록 + 상태 줄). 출력 없음·실패·중지 · 다음 답
+SHELL_SESSION = {**CODEX_SESSION, "id": 25, "title": "! ls 해 보기"}
+SHELL_EVENTS = [
+    _ev(1, "user", {"text": "! ls", "shell": True}, 25),
+    _ev(2, "shell", {"command": "ls", "output": "```\nCLAUDE.md\nREADME.md\nclient\ndocs\nscripts\nserver\n```", "exit_code": 0,
+                     "duration_ms": 1200, "status": "done", "limit_s": 600}, 25),
+    _ev(3, "user", {"text": "! false", "shell": True}, 25),
+    _ev(4, "shell", {"command": "false", "output": "", "exit_code": 1, "duration_ms": 400, "status": "done", "limit_s": 600}, 25),
+    _ev(5, "user", {"text": "! sleep 600", "shell": True}, 25),
+    _ev(6, "shell", {"command": "sleep 600", "output": "", "exit_code": None, "duration_ms": 3100, "status": "stopped",
+                     "limit_s": 600}, 25),
+    _ev(7, "user", {"text": "방금 결과 요약해 줘"}, 25),
+    _ev(8, "text", {"text": "레포 맨 위에는 `client`·`server`·`docs`·`scripts` 폴더와 `CLAUDE.md`·`README.md`가 있어요."}, 25),
+    _ev(9, "turn_end", {"status": "ok", "duration_ms": 4100, "context_tokens": 20000, "context_window": 262144}, 25),
+]
 CATALOG = [
     {"id": "anthropic/claude-sonnet-5", "name": "Anthropic: Claude Sonnet 5", "context_length": 200000, "vision": True},
     {"id": "deepseek/deepseek-chat", "name": "DeepSeek: DeepSeek V3", "context_length": 163840, "vision": False},
@@ -481,7 +496,7 @@ class FakeEngine:
         self._go("session", sid)
         s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
                               TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION, OPENCODE_SESSION, BG_SESSION, SCHED_SESSION,
-                              TF_BAND_SESSION, TF_BAND_ASK_SESSION, LONG_SESSION, CODEX_SESSION, REGEN_FAIL_SESSION]
+                              TF_BAND_SESSION, TF_BAND_ASK_SESSION, LONG_SESSION, CODEX_SESSION, REGEN_FAIL_SESSION, SHELL_SESSION]
                   if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
@@ -547,6 +562,8 @@ class FakeEngine:
             return CODEX_EVENTS[-limit:]
         if sid == 24:
             return REGEN_FAIL_EVENTS[-limit:]
+        if sid == 25:
+            return SHELL_EVENTS[-limit:]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)

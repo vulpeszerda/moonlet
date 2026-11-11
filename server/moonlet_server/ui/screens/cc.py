@@ -1328,6 +1328,8 @@ def event_node(ev: dict, link=None, spans: bool = False, rich: bool = False, tf:
         return text(f"  ✕ {d.get('summary', '')}", style="label_small", color="danger", max_lines=3)
     if kind == "todos":
         return column(*todo_nodes(d.get("items") or []), spacing="none")
+    if kind == "shell":  # `! 명령` 결과(LEADER-740) — 렌더러 12 chat()은 두 줄로 따로 넣는다
+        return column(*shell_nodes(d), spacing="xs", width="fill")
     if kind == "turn_end":
         if d.get("status") == "error":
             return text(inline(f"턴 실패: {d.get('error') or d.get('result') or ''}"), style="label_small", color="danger")
@@ -1916,6 +1918,30 @@ def error_line(message: str) -> dict:
                spacing="sm", align="center")
 
 
+SHELL_PASS = "다음 답에 넘겨요"  # 결과가 다음 턴 문맥에 들어간다는 표시 — 넘긴 뒤에도 그대로 둔다
+
+
+def shell_status(d: dict) -> tuple[str, str]:
+    """`! 명령` 결과(엔진 shell 이벤트, LEADER-740) 아래 작은 상태 줄: (글, 톤 muted|danger)."""
+    st = d.get("status")
+    if st == "timeout":
+        limit = d.get("limit_s") or 0
+        return f"시간 제한({f'{limit // 60}분' if limit >= 60 and not limit % 60 else f'{limit}초'})에 걸려 멈췄어요 · {SHELL_PASS}", "danger"
+    if st == "stopped":
+        return f"중지했어요 · {SHELL_PASS}", "muted"
+    rc, sec = d.get("exit_code"), (d.get("duration_ms") or 0) / 1000
+    took = f"{sec:.1f}초" if sec < 60 else f"{int(sec) // 60}분 {int(sec) % 60}초"
+    head = "" if d.get("output") else "출력 없음 · "
+    return f"{head}종료 코드 {rc} · {took} · {SHELL_PASS}", "muted" if rc == 0 else "danger"
+
+
+def shell_nodes(d: dict) -> list[dict]:
+    """`! 명령` 결과 두 줄: 출력 코드 블록(바탕 없는 답 본문, 출력이 없으면 뺀다) → 작은 상태 줄. [복사]·모델 이름 줄은 없다."""
+    label, tone = shell_status(d)
+    return [n for n in (d.get("output") and _answer(d["output"], True, True),
+                        text(label, style="label_small", color="danger" if tone == "danger" else "text_muted")) if n]
+
+
 def answer_tools(answer: str, regen: dict | None = None, copyable: bool = True) -> dict:
     """턴 끝 답 아래 작은 동작 — 복사(Claude 앱처럼 작은 회색 아이콘), 마지막 답이면 그 옆에 [다시 받기](LEADER-641)."""
     return row(copyable and icon("content_copy", size="m", color="text_muted", description="답 복사", padding="xs",
@@ -1988,6 +2014,8 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
             out.append(keyed(link_tickets(_answer(d.get("text", ""), True, True), tf), f"ev:{seq}"))
             if d.get("text", "").strip():
                 answer.append(d["text"].strip())
+        elif kind == "shell":
+            out += [keyed(n, f"{'ev' if i == 0 else 'shell'}:{seq}") for i, n in enumerate(shell_nodes(d))]
         elif kind == "turn_end" and d.get("status") == "error":
             had_answer = bool(answer)
             flush_answer(seq)
