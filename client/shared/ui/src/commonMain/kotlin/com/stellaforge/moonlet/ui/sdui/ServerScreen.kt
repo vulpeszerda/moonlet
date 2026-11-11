@@ -287,10 +287,10 @@ internal val LocalMenuStacks = staticCompositionLocalOf<MenuStacks?> { null }
 internal class ServerScreenViewModel(
     private val repo: ServerUiRepository,
     rootRoute: String,
-    /** 요청 실패를 이용 기록에 남긴다(route, 오류). */
-    private val onError: (String, ApiException) -> Unit = { _, _ -> },
     /** 이 스택의 그리핀 대화를 네이티브로 그릴지('그리핀 알파' 메뉴, UP-231). */
     private val nativeGriffin: Boolean = false,
+    /** 요청 실패를 이용 기록에 남긴다(route, 오류). */
+    private val onError: (String, ApiException) -> Unit = { _, _ -> },
 ) : ViewModel() {
     val stack = mutableStateListOf(UiEntry(rootRoute, emptyMap(), repo.skeleton(rootRoute), nativeGriffin))
     val current: UiEntry get() = stack.last()
@@ -631,7 +631,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     // 서버의 admin.cc.alpha 화면은 이 메뉴를 모르는 옛 앱용 안내다.
     val alpha = menu.key == Menu.GRIFFIN_ALPHA
     val vm = viewModel(key = "sdui:${menu.key}") {
-        ServerScreenViewModel(core.ui, if (alpha) Menu.GRIFFIN else menu.key, core.usage::apiError, nativeGriffin = alpha)
+        ServerScreenViewModel(core.ui, if (alpha) Menu.GRIFFIN else menu.key, nativeGriffin = alpha, onError = core.usage::apiError)
     }
     // 알파의 첫 화면 제목은 메뉴 이름 — 기존 그리핀 목록과 헷갈리지 않게
     fun rootTitle(shown: UiEntry): String? = menu.title.takeIf { alpha && vm.stack.firstOrNull() === shown }
