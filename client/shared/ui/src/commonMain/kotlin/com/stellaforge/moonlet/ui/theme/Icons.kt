@@ -156,6 +156,7 @@ object MoonletIcons {
         "play_arrow" -> PlayArrow
         "calendar" -> Calendar
         "chevron_right" -> ChevronRight
+        "check" -> Check
         else -> null
     }
 

@@ -370,25 +370,35 @@ def when_fields(f: dict) -> list[dict]:
     return out
 
 
-def preview_card(ctx: UiContext, expr: str) -> tuple[dict, dict | None]:
-    """"다음 실행" 미리보기 카드와 엔진 결과(틀린 cron이면 None)."""
+def preview_data(ctx: UiContext, expr: str) -> dict:
+    """"다음 실행" 미리보기 값(SDUI 카드·그리핀 알파 네이티브 폼이 같이 쓴다, DV-804):
+    error(틀린 cron — outlined면 테두리 카드) · hint(cron이 비었음) · 아니면 title·detail·warn(30분보다 잦음)."""
     try:
         p = _engine(ctx).cron_preview(expr, PREVIEW_N) if expr.strip() else None
     except EngineError as e:
-        return card(text(e.detail, style="body_small", color="error"), variant="outlined"), None
+        return {"error": e.detail, "outlined": True}
     except EngineOff:
-        return card(text("세션 엔진이 꺼져 있어 미리 볼 수 없어요", style="body_small", color="error")), None
+        return {"error": "세션 엔진이 꺼져 있어 미리 볼 수 없어요", "outlined": False}
     if p is None:
-        return card(text("cron을 적으면 다음 실행을 보여 드려요", style="body_small", color="text_muted"), variant="outlined"), None
-    warn = p["frequent"] and text(
-        f"⚠ {p['min_gap']}분마다 돌 수 있어요. 30분보다 잦은 예약은 그 에이전트 사용량을 많이 써요(Claude Code는 Ikran·tf와 같은 한도).",
-        style="body_small", color="warning")
+        return {"hint": "cron을 적으면 다음 실행을 보여 드려요"}
+    warn = p["frequent"] and (
+        f"⚠ {p['min_gap']}분마다 돌 수 있어요. 30분보다 잦은 예약은 그 에이전트 사용량을 많이 써요(Claude Code는 Ikran·tf와 같은 한도).")
+    return {"title": p["when"], "warn": warn or None,
+            "detail": "다음 실행: " + (", ".join(when_label(t) for t in p["next"]) + " …" if p["next"] else "1년 안에 없어요")}
+
+
+def preview_card(ctx: UiContext, expr: str) -> dict:
+    """"다음 실행" 미리보기 카드."""
+    p = preview_data(ctx, expr)
+    if "error" in p:
+        return card(text(p["error"], style="body_small", color="error"), variant="outlined" if p["outlined"] else None)
+    if "hint" in p:
+        return card(text(p["hint"], style="body_small", color="text_muted"), variant="outlined")
     return card(
-        text(p["when"], style="title_medium"),
-        text("다음 실행: " + (", ".join(when_label(t) for t in p["next"]) + " …" if p["next"] else "1년 안에 없어요"),
-             style="body_small", color="text_muted"),
-        warn, variant="tinted", spacing="xs",
-    ), p
+        text(p["title"], style="title_medium"),
+        text(p["detail"], style="body_small", color="text_muted"),
+        p["warn"] and text(p["warn"], style="body_small", color="warning"), variant="tinted", spacing="xs",
+    )
 
 
 def edit_screen(ctx: UiContext) -> dict:
@@ -410,7 +420,7 @@ def edit_screen(ctx: UiContext) -> dict:
                                                 button=button("레포 관리", navigate("admin.cc/repos"))), topics=[FORM_TOPIC])
     f = form_state(ctx, sc)
     expr = to_cron(f)
-    prev, _ = preview_card(ctx, expr)
+    prev = preview_card(ctx, expr)
     repo = next((r for r in repos if str(r["id"]) == f["repo"]), None)
     # 레포는 만들 때만 고른다(레포 화면에서 들어오면 정해져 있다). 고치기는 레포를 바꾸지 않는다.
     pick = None if sc or ctx.params.get("r") else column(
@@ -443,30 +453,49 @@ def schedule_agents(ctx: UiContext) -> list[dict]:
     return [b for b in _backends(ctx) if b["pick"] == "repo" and b.get("agent")] or [CLAUDE_BACKEND]
 
 
-def agent_fields(f: dict, agents: list[dict]) -> list[dict | None]:
-    """에이전트 칩 + 모델·노력 한 줄(→ 바텀시트). 고를 것은 에이전트마다 다르다(새 대화 입력창 칩과 같은 목록, model_choices):
-    Claude Code 모델·노력 · Codex 모델 목록·노력 · Kimi Code 모델 별칭 · OpenCode는 OpenRouter 모델 id 글 · grok은 고를 것이 없다."""
+def agent_data(f: dict, agents: list[dict]) -> dict:
+    """에이전트 칩과 모델·노력 고를 것(SDUI 폼·그리핀 알파 네이티브 폼이 같이 쓴다, DV-804). 고를 것은 에이전트마다 다르다
+    (새 대화 입력창 칩과 같은 목록, model_choices): Claude Code 모델·노력 · Codex 모델 목록·노력 · Kimi Code 모델 별칭 ·
+    OpenCode는 OpenRouter 모델 id 글(model_field) · grok은 고를 것이 없다(none). 칩 목록은 (값, 이름) 쌍."""
     b = next((x for x in agents if x["name"] == f["backend"]), {"name": f["backend"], "label": agent_label(f["backend"]), "options": []})
     opts = b.get("options") or []
-    out: list[dict | None] = [chips("backend", [(x["name"], x["label"]) for x in agents], b["name"], action=call("preview", agent="1"))
-                              if len(agents) > 1 else None]
+    d: dict = {"agents": [(x["name"], x["label"]) for x in agents] if len(agents) > 1 else None, "agent": b["name"],
+               "models": None, "model_field": None, "efforts": None, "effort_note": None, "none": None, "label": None, "value": None}
     choices = model_choices(b) if "model" in opts else None
-    body: list[dict | None] = []
     if choices:
         listed = [(c["id"], c["name"]) for c in choices]
         if f["model"] and f["model"] not in dict(listed):  # 그리핀 대화에서 이어받은, 목록 밖 모델
             listed.append((f["model"], short_model(f["model"])))
-        body += [section("모델"), chips("model", listed, f["model"])]
+        d["models"] = listed
     elif "model" in opts:  # OpenCode: OpenRouter 모델이 수백 개라 칩 대신 id
-        body += [text_field("model", label="OpenRouter 모델 id", value=f["model"], placeholder="비우면 기본 · 예: deepseek/deepseek-chat")]
+        d["model_field"] = {"label": "OpenRouter 모델 id", "placeholder": "비우면 기본 · 예: deepseek/deepseek-chat"}
     if "effort" in opts:
         efforts = list(dict.fromkeys(e for c in choices or [] for e in c["efforts"])) if b["name"] != "claude" else [e for e, _ in EFFORTS]
-        body += [section("노력(생각 깊이)"), chips("effort", [(e, EFFORT_LABELS.get(e, e) if e else "기본") for e in efforts], f["effort"]),
-                 b["name"] != "claude" and text("모델마다 받는 노력 단계가 달라요. 안 맞으면 저장할 때 알려 드려요.", style="label_small", color="text_muted")]
-    if not body:
-        return [*out, text(f"{b['label']}은(는) 고를 모델이 없어 기본 모델로 돌아요.", style="body_small", color="text_muted")]
-    shown = model_chip_label({"model": f["model"] if choices else short_model(f["model"]), "effort": f["effort"]}, choices)
-    return [*out, list_group(pick_row("모델 · 노력" if "effort" in opts else "모델", shown, "chat", "모델", *body))]
+        d["efforts"] = [(e, EFFORT_LABELS.get(e, e) if e else "기본") for e in efforts]
+        d["effort_note"] = "모델마다 받는 노력 단계가 달라요. 안 맞으면 저장할 때 알려 드려요." if b["name"] != "claude" else None
+    if d["models"] is None and d["model_field"] is None and d["efforts"] is None:
+        d["none"] = f"{b['label']}은(는) 고를 모델이 없어 기본 모델로 돌아요."
+        return d
+    d["label"] = "모델 · 노력" if "effort" in opts else "모델"
+    d["value"] = model_chip_label({"model": f["model"] if choices else short_model(f["model"]), "effort": f["effort"]}, choices)
+    return d
+
+
+def agent_fields(f: dict, agents: list[dict]) -> list[dict | None]:
+    """에이전트 칩 + 모델·노력 한 줄(→ 바텀시트)."""
+    d = agent_data(f, agents)
+    out: list[dict | None] = [chips("backend", d["agents"], d["agent"], action=call("preview", agent="1")) if d["agents"] else None]
+    if d["none"]:
+        return [*out, text(d["none"], style="body_small", color="text_muted")]
+    body: list[dict | None] = []
+    if d["models"] is not None:
+        body += [section("모델"), chips("model", d["models"], f["model"])]
+    elif d["model_field"]:
+        body += [text_field("model", label=d["model_field"]["label"], value=f["model"], placeholder=d["model_field"]["placeholder"])]
+    if d["efforts"] is not None:
+        body += [section("노력(생각 깊이)"), chips("effort", d["efforts"], f["effort"]),
+                 d["effort_note"] and text(d["effort_note"], style="label_small", color="text_muted")]
+    return [*out, list_group(pick_row(d["label"], d["value"], "chat", "모델", *body))]
 
 
 @ui_screen("admin.cc/schedule/edit")

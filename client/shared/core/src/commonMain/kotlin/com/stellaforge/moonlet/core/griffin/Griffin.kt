@@ -386,11 +386,65 @@ data class SchedulePage(
     val delete: GriffinDo? = null,
 )
 
+/** 예약 폼의 시각 줄(→ 시트): 머리 · 지금 값 · 분 칩 · 시 칩(N시간마다면 없음 — 오전/오후도 없다). */
+@Serializable
+data class EditTime(val label: String = "", val value: String = "", val minutes: List<Choice> = emptyList(), val h12s: List<Choice>? = null)
+
+@Serializable
+data class EditField(val label: String = "", val placeholder: String = "", val note: String? = null)
+
+/** 미리보기 카드: [error](틀린 cron, [outlined]면 테두리) · [hint](cron이 빔) · 아니면 [title]·[detail]·[warn]. */
+@Serializable
+data class EditPreview(
+    val error: String? = null,
+    val outlined: Boolean = false,
+    val hint: String? = null,
+    val title: String? = null,
+    val detail: String? = null,
+    val warn: String? = null,
+)
+
+/** 모델·노력 줄(→ 시트): 모델 칩([models]) 또는 OpenRouter id 칸([field]) · 노력 칩 · 노력 안내. */
+@Serializable
+data class EditModel(
+    val label: String = "",
+    val value: String = "",
+    val models: List<Choice>? = null,
+    val field: EditField? = null,
+    val efforts: List<Choice>? = null,
+    @SerialName("effort_note") val effortNote: String? = null,
+)
+
+/**
+ * 예약 만들기·고치기: [form]은 칸 값(SDUI form과 같은 이름, 요일은 [daysValue]). 칩을 고르면 앱이 form을 실어 다시 받는다
+ * (POST /api/cc/page — SDUI 액션 preview). [저장]은 SDUI 액션 save. 칸마다 그 프리셋에서만 온다(매주 → [days] 등).
+ */
+@Serializable
+data class ScheduleEditPage(
+    val form: Map<String, String> = emptyMap(),
+    @SerialName("days_value") val daysValue: List<String> = emptyList(),
+    val repos: List<Choice>? = null,
+    @SerialName("prompt_placeholder") val promptPlaceholder: String = "",
+    @SerialName("name_placeholder") val namePlaceholder: String = "",
+    val kinds: List<Choice> = emptyList(),
+    val days: List<Choice>? = null,
+    @SerialName("dom_note") val domNote: String? = null,
+    @SerialName("every_h") val everyH: List<Choice>? = null,
+    @SerialName("every_m") val everyM: List<Choice>? = null,
+    val time: EditTime? = null,
+    val cron: EditField? = null,
+    val preview: EditPreview = EditPreview(),
+    val agents: List<Choice>? = null,
+    val model: EditModel? = null,
+    @SerialName("model_none") val modelNone: String? = null,
+    val save: String = "저장",
+)
+
 /**
  * 그리핀 알파의 작은 화면 하나(DV-804, 서버 cc_view.PAGES — GET /api/cc/page). route마다 한 칸만 온다:
  * admin.cc/rename → [rename] · admin.cc/close → [close] · admin.cc/repos → [repos] · admin.cc/menu → [menu] ·
  * admin.cc/options → [options](OpenRouter 세션은 [prompt]) · admin.cc/models → [models] ·
- * admin.cc/schedules → [schedules] · admin.cc/schedule → [schedule](지운 예약이면 [empty]).
+ * admin.cc/schedules → [schedules] · admin.cc/schedule → [schedule](지운 예약이면 [empty]) · admin.cc/schedule/edit → [scheduleEdit].
  * [actions]는 상단 바 버튼, [subtitle]은 제목 아래 줄. 동작(op)은 그 route의 SDUI 액션을 그대로 부른다.
  */
 @Serializable
@@ -403,6 +457,7 @@ data class GriffinPage(
     val empty: ListEmpty? = null,
     val schedules: SchedulesPage? = null,
     val schedule: SchedulePage? = null,
+    @SerialName("schedule_edit") val scheduleEdit: ScheduleEditPage? = null,
     val rename: RenamePage? = null,
     val close: ClosePage? = null,
     val repos: ReposPage? = null,
@@ -562,6 +617,9 @@ interface GriffinRepository {
 
     /** 작은 화면(DV-804): 제목 바꾸기·세션 보관·레포 관리·세션 메뉴 — SDUI와 같은 route·params. */
     suspend fun page(route: String, params: Map<String, String>): GriffinPage = GriffinPage(off = true)
+
+    /** 지금 칸 값으로 다시 그린 작은 화면(예약 폼의 칩 — SDUI 액션 preview와 같다). */
+    suspend fun pageWith(route: String, params: Map<String, String>, form: JsonObject, args: JsonObject): GriffinPage = page(route, params)
 }
 
 class GriffinApi(private val api: MoonletApi) : GriffinRepository {
@@ -575,7 +633,13 @@ class GriffinApi(private val api: MoonletApi) : GriffinRepository {
     override suspend fun newSession(params: Map<String, String>): GriffinNew = api.griffinNew(params.filterKeys { it in NEW_PARAMS })
 
     override suspend fun page(route: String, params: Map<String, String>): GriffinPage = api.griffinPage(mapOf("route" to route) + params)
+
+    override suspend fun pageWith(route: String, params: Map<String, String>, form: JsonObject, args: JsonObject): GriffinPage =
+        api.griffinPageForm(PageFormRequest(route, params, form, args))
 }
+
+@Serializable
+internal data class PageFormRequest(val route: String, val params: Map<String, String>, val form: JsonObject, val args: JsonObject)
 
 /** 새 세션 화면이 서버에 넘기는 params(SDUI admin.cc/new와 같다). */
 private val NEW_PARAMS = setOf("r", "b", "m", "p", "tf", "title")

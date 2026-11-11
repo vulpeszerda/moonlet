@@ -9,6 +9,7 @@ import com.stellaforge.moonlet.core.griffin.ModelsPage
 import com.stellaforge.moonlet.core.griffin.OpResult
 import com.stellaforge.moonlet.core.griffin.OptionsPage
 import com.stellaforge.moonlet.core.griffin.RenamePage
+import com.stellaforge.moonlet.core.griffin.ScheduleEditPage
 import com.stellaforge.moonlet.core.griffin.SchedulePage
 import com.stellaforge.moonlet.ui.sdui.UiEntry
 import kotlin.test.Test
@@ -18,6 +19,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -29,6 +31,9 @@ class GriffinPageTest {
         override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = error("안 부름")
         override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
         override suspend fun page(route: String, params: Map<String, String>) = data.also { asked += route to params }
+        val redrawn = mutableListOf<Pair<JsonObject, JsonObject>>()
+        override suspend fun pageWith(route: String, params: Map<String, String>, form: JsonObject, args: JsonObject) =
+            data.also { redrawn += form to args }
     }
 
     private val actions = mutableListOf<Triple<String, JsonObject, Map<String, JsonElement>>>()
@@ -114,5 +119,30 @@ class GriffinPageTest {
         reply = listOf(cmd("toast"), cmd("navigate"))
         s.perform(GriffinDo(op = "run", confirm = "돌릴까요?"), confirmed = true)
         assertEquals(listOf(listOf(cmd("toast"), cmd("navigate"))), ran, "[지금 한 번]이 연 세션은 스택이 연다")
+    }
+
+    @Test
+    fun scheduleFormRedrawsWithTheFormAndSavesWithDaysAsList() = runBlocking {
+        val first = GriffinPage(title = "예약 고치기", scheduleEdit = ScheduleEditPage(
+            form = mapOf("name" to "아침 커밋 요약", "kind" to "daily", "backend" to "claude", "model" to "opus"), daysValue = listOf("1")))
+        val repo = Repo(first)
+        val s = state(repo, "admin.cc/schedule/edit", mapOf("id" to "1"))
+        s.load()
+        assertEquals("아침 커밋 요약", s.fields["name"])
+        s.fields["name"] = "저녁 요약"
+        s.fields["kind"] = "weekly"
+        s.lists["days"] = listOf("1", "3")
+        repo.data = first.copy(scheduleEdit = first.scheduleEdit!!.copy(
+            form = mapOf("name" to "아침 커밋 요약", "kind" to "weekly", "backend" to "grok", "model" to ""), daysValue = listOf("1", "3")))
+        s.refresh(JsonObject(mapOf("agent" to JsonPrimitive("1"))))
+        val (form, args) = repo.redrawn.single()
+        assertEquals(JsonPrimitive("weekly"), form["kind"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("1"), JsonPrimitive("3"))), form["days"], "요일은 목록으로")
+        assertEquals(JsonPrimitive("1"), args["agent"])
+        assertEquals("저녁 요약", s.fields["name"], "다시 받아도 쓰던 이름 그대로")
+        assertEquals("", s.fields["model"], "에이전트를 바꾸면 모델은 서버가 정한 기본으로")
+        s.call("save")
+        assertEquals("save", actions.single().first)
+        assertEquals(JsonArray(listOf(JsonPrimitive("1"), JsonPrimitive("3"))), actions.single().third["days"])
     }
 }

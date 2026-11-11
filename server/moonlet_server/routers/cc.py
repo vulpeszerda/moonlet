@@ -148,6 +148,28 @@ async def small_page(user: CurrentUser, session: SessionDep, request: Request, r
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 
 
+class PageForm(BaseModel):
+    route: str
+    params: dict[str, str] = {}
+    form: dict[str, Any] = {}
+    args: dict[str, Any] = {}
+
+
+@router.post("/page")
+async def small_page_form(body: PageForm, user: CurrentUser, session: SessionDep, request: Request) -> dict:
+    """작은 화면을 지금 칸 값(form)으로 다시 그린 데이터(DV-804 — 예약 폼의 칩을 고를 때, SDUI 액션 preview와 같다). 읽기만 한다."""
+    _owner(user)
+    if body.route not in cc_view.PAGES:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "네이티브로 그리지 않는 화면이에요")
+    ctx = cc_view.page_context(user, session, request.app, body.route, body.params)
+    ctx.form, ctx.args = body.form, body.args
+    request.state.usage = ("screen", body.route, "native")
+    try:
+        return await run_in_threadpool(cc_view.page_view, ctx)
+    except UiError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+
+
 @router.get("/sessions/{sid}")
 async def session_view(sid: int, user: CurrentUser, session: SessionDep, request: Request, pages: int = 1,
                        since: int | None = None) -> dict:

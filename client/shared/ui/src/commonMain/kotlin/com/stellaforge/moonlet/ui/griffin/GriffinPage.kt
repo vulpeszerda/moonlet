@@ -90,17 +90,33 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.input.KeyboardType
+import com.stellaforge.moonlet.core.griffin.Choice
+import com.stellaforge.moonlet.core.griffin.EditPreview
+import com.stellaforge.moonlet.core.griffin.ScheduleEditPage
+import com.stellaforge.moonlet.ui.components.MoonletChip
+import com.stellaforge.moonlet.ui.components.Segmented
+import com.stellaforge.moonlet.ui.sdui.BottomSheet
+import com.stellaforge.moonlet.ui.sdui.SheetFrame
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** 이 파일이 그리는 작은 화면 route(DV-804, 서버 cc_view.PAGES와 같다). 옛 앱·기존 그리핀은 같은 route를 SDUI로 받는다. */
 internal val GRIFFIN_PAGE_ROUTES = setOf(
     "admin.cc/rename", "admin.cc/close", "admin.cc/repos", "admin.cc/menu", "admin.cc/options", "admin.cc/models",
-    "admin.cc/schedules", "admin.cc/schedule",
+    "admin.cc/schedules", "admin.cc/schedule", "admin.cc/schedule/edit",
 )
 
 /** SDUI 폼 화면의 줄 폭 한도(서버 nodes.FORM_WIDTH — 제목 바꾸기). */
 private val FORM_WIDTH = 720.dp
+
+/** 예약 폼에서 다시 받아도 쓰던 대로 두는 글 칸. */
+private val EDIT_TEXT = setOf("name", "prompt")
 
 /**
  * 작은 화면 하나의 상태(DV-804). 데이터는 GET /api/cc/page, 동작은 그 route의 SDUI 액션 그대로다 — [action]이 부르고,
@@ -128,6 +144,39 @@ internal class GriffinPageState(
     val fields = mutableStateMapOf<String, String>()
     private var filled = false
 
+    /** 여럿 고르는 칸(예약 폼 요일 days) — form에는 목록으로 실린다. */
+    val lists = mutableStateMapOf<String, List<String>>()
+
+    fun form(): Map<String, JsonElement> =
+        fields.mapValues { JsonPrimitive(it.value) } + lists.mapValues { (_, v) -> JsonArray(v.map(::JsonPrimitive)) }
+
+    /** 예약 폼 칸을 서버가 준 값으로. [keepText]면 쓰던 이름·프롬프트는 그대로(칩을 고르는 사이에 쓴 글이 되돌아가지 않게). */
+    private fun fillEdit(e: ScheduleEditPage, keepText: Boolean) {
+        e.form.forEach { (k, v) -> if (!keepText || k !in EDIT_TEXT) fields[k] = v }
+        lists["days"] = e.daysValue
+    }
+
+    /** 지금 칸 값으로 다시 받는다(예약 폼의 칩·[확인]·Enter — SDUI 액션 preview, agent=1이면 모델·노력은 그 에이전트 기본). */
+    fun refresh(args: JsonObject = JsonObject(emptyMap())) {
+        val key = key("preview", args)
+        if (busy[key] == true) return
+        busy[key] = true
+        scope.launch {
+            try {
+                val got = repo.pageWith(route, params, JsonObject(form()), args)
+                data = got
+                got.scheduleEdit?.let { fillEdit(it, keepText = true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                _toasts.send(e.message)
+            } finally {
+                busy.remove(key)
+            }
+        }
+    }
+
     /** 누른 동작의 이름+인자 → 응답을 기다리는 중(같은 버튼을 또 눌러도 한 번만). */
     val busy = mutableStateMapOf<String, Boolean>()
 
@@ -146,6 +195,7 @@ internal class GriffinPageState(
                 got.options?.let { fields["model"] = it.model; fields["effort"] = it.effort }
                 got.prompt?.let { if (fields["system_prompt"] == null) fields["system_prompt"] = it.value }
                 got.models?.let { if (fields["q"] == null) fields["q"] = it.q }
+                got.scheduleEdit?.let { fillEdit(it, keepText = false) }
             }
         } catch (e: CancellationException) {
             throw e
@@ -174,7 +224,7 @@ internal class GriffinPageState(
         busy[key] = true
         scope.launch {
             try {
-                val effects = action(name, args, fields.mapValues { JsonPrimitive(it.value) })
+                val effects = action(name, args, form())
                 if (effects.any { it.type == "reload" }) load()
                 effects.filter { it.type != "reload" }.takeIf { it.isNotEmpty() }?.let(run)
             } catch (e: CancellationException) {
@@ -295,6 +345,7 @@ private fun PageBody(d: GriffinPage, state: GriffinPageState, listState: LazyLis
         d.models?.let { m -> item(key = "models") { ModelsBody(m, state, perform) } }
         d.schedules?.let { sc -> item(key = "schedules") { SchedulesBody(sc, perform) } }
         d.schedule?.let { sc -> item(key = "schedule") { ScheduleBody(sc, state, perform) } }
+        d.scheduleEdit?.let { e -> item(key = "schedule-edit") { ScheduleEditBody(e, state) } }
         d.empty?.let { e ->
             item(key = "empty") {
                 Block {
@@ -544,6 +595,159 @@ private fun ScheduleBody(p: SchedulePage, state: GriffinPageState, perform: (Gri
                 MoonletButton("예약 지우기", { perform(del) }, variant = ButtonVariant.DANGER, icon = MoonletIcons.Delete, loading = busy(del))
             }
         }
+    }
+}
+
+/**
+ * 예약 만들기·고치기(SDUI cc_schedule.edit_screen, 무엇을 → 언제 → 누가): 레포 칩(만들 때만) · 이름 · 프롬프트 · 언제 칩 ·
+ * 프리셋마다 고를 것(요일·날짜·간격 / 시각 줄 → 시트 / cron 칸) · 다음 실행 카드 · 누가 칩 · 모델·노력 줄(→ 시트) · [저장].
+ * 칩을 고르면(시트는 [확인]) 지금 칸 값으로 다시 받는다([GriffinPageState.refresh] — SDUI 액션 preview). 폭은 폼 화면 한도까지.
+ */
+@Composable
+private fun ScheduleEditBody(e: ScheduleEditPage, state: GriffinPageState) {
+    val c = MoonletTheme.colors
+    val f = state.fields
+    val preview = { state.refresh() }
+    val pick = { key: String -> { value: String -> f[key] = value; preview() } }
+    var sheet by remember { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+        e.repos?.let { repos ->
+            Field {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+                    SectionHeader("레포")
+                    Chips(repos, f["repo"]) { f["repo"] = it }
+                }
+            }
+        }
+        Field {
+            OutlinedTextField(f["name"].orEmpty(), { f["name"] = it }, Modifier.fillMaxWidth().testTag("page-name"),
+                label = { Text("이름") }, placeholder = { Text(e.namePlaceholder) }, singleLine = true)
+        }
+        Field {
+            OutlinedTextField(f["prompt"].orEmpty(), { f["prompt"] = it }, Modifier.fillMaxWidth().testTag("page-prompt"),
+                label = { Text("프롬프트") }, placeholder = { Text(e.promptPlaceholder) }, minLines = 3)
+        }
+        Field { SectionHeader("언제") }
+        Field { Chips(e.kinds, f["kind"], pick("kind")) }
+        e.days?.let { days ->
+            Field { SectionHeader("요일") }
+            Field {
+                MultiChips(days, state.lists["days"].orEmpty()) { state.lists["days"] = it; preview() }
+            }
+        }
+        e.domNote?.let { note ->
+            Field { SectionHeader("날짜") }
+            Field {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                    OutlinedTextField(f["dom"].orEmpty(), { f["dom"] = it }, Modifier.weight(1f), singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { preview() }))
+                    Text("일", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            Field { Text(note.keepWords(), style = MaterialTheme.typography.labelSmall, color = c.textMuted) }
+        }
+        e.everyH?.let { Field { SectionHeader("간격") }; Field { Chips(it, f["every_h"], pick("every_h")) } }
+        e.everyM?.let { Field { SectionHeader("간격") }; Field { Chips(it, f["every_m"], pick("every_m")) } }
+        e.time?.let { t -> Block(edge = true, maxWidth = FORM_WIDTH) { ListGroup(listOf(@Composable { PickRow(t.label, t.value, MoonletIcons.Schedule) { sheet = "time" } })) } }
+        e.cron?.let { cron ->
+            Field {
+                OutlinedTextField(f["cron"].orEmpty(), { f["cron"] = it }, Modifier.fillMaxWidth(), label = { Text(cron.label) },
+                    placeholder = { Text(cron.placeholder) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { preview() }))
+            }
+            cron.note?.let { Field { Text(it.keepWords(), style = MaterialTheme.typography.labelSmall, color = c.textMuted) } }
+            Field { MoonletButton("미리보기", preview, variant = ButtonVariant.TEXT, icon = MoonletIcons.Refresh) }
+        }
+        Field { PreviewCard(e.preview) }
+        Field { SectionHeader("누가 돌릴까요") }
+        e.agents?.let { agents ->
+            Field {
+                Chips(agents, f["backend"]) { f["backend"] = it; state.refresh(JsonObject(mapOf("agent" to JsonPrimitive("1")))) }
+            }
+        }
+        e.modelNone?.let { Field { Muted(it) } }
+        e.model?.let { m -> Block(edge = true, maxWidth = FORM_WIDTH) { ListGroup(listOf(@Composable { PickRow(m.label, m.value, MoonletIcons.Chat) { sheet = "model" } })) } }
+        Field {
+            MoonletButton(e.save, { state.call("save") }, Modifier.fillMaxWidth(), icon = MoonletIcons.Check,
+                loading = state.busy[state.key("save")] == true)
+        }
+    }
+    val close = { sheet = null }
+    val confirm = { sheet = null; preview() }
+    when (sheet) {
+        "time" -> e.time?.let { t ->
+            BottomSheet(close) {
+                SheetFrame(t.label, close) {
+                    t.h12s?.let { h12s ->
+                        Segmented(listOf("am" to "오전", "pm" to "오후"), f["ampm"], onSelect = { f["ampm"] = it }, modifier = Modifier.fillMaxWidth())
+                        SectionHeader("시")
+                        Chips(h12s, f["h12"]) { f["h12"] = it }
+                        SectionHeader("분")
+                    }
+                    Chips(t.minutes, f["minute"]) { f["minute"] = it }
+                    MoonletButton("확인", confirm, Modifier.fillMaxWidth())
+                }
+            }
+        }
+        "model" -> e.model?.let { m ->
+            BottomSheet(close) {
+                SheetFrame("모델", close) {
+                    m.models?.let { SectionHeader("모델"); Chips(it, f["model"]) { v -> f["model"] = v } }
+                    if (m.models == null) m.field?.let { fl ->
+                        OutlinedTextField(f["model"].orEmpty(), { f["model"] = it }, Modifier.fillMaxWidth(), label = { Text(fl.label) },
+                            placeholder = { Text(fl.placeholder) }, singleLine = true)
+                    }
+                    m.efforts?.let { SectionHeader("노력(생각 깊이)"); Chips(it, f["effort"]) { v -> f["effort"] = v } }
+                    m.effortNote?.let { Text(it.keepWords(), style = MaterialTheme.typography.labelSmall, color = c.textMuted) }
+                    MoonletButton("확인", confirm, Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+/** 폼 화면의 본문 줄(폭은 폼 화면 한도까지). */
+@Composable
+private fun Field(content: @Composable () -> Unit) = Block(maxWidth = FORM_WIDTH, content = content)
+
+/** 한 줄 요약('시각 · 오전 9:00 >', SDUI pick_row) — 누르면 고르는 칩이 든 시트. */
+@Composable
+private fun PickRow(label: String, value: String, icon: ImageVector, onClick: () -> Unit) {
+    val c = MoonletTheme.colors
+    ListRow(value, overline = label, onClick = onClick,
+        leading = { Icon(icon, contentDescription = null, tint = c.textMuted) },
+        trailing = { Icon(MoonletIcons.ChevronRight, contentDescription = null, tint = c.textMuted) })
+}
+
+/** 여럿 고르는 칩 묶음(SDUI chips multi — 예약 요일). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MultiChips(choices: List<Choice>, selected: List<String>, onChange: (List<String>) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        choices.forEach { ch ->
+            val on = ch.id in selected
+            MoonletChip(selected = on, onClick = { onChange(if (on) selected - ch.id else selected + ch.id) }, label = ch.label)
+        }
+    }
+}
+
+/** 다음 실행 카드(SDUI cc_schedule.preview_card): 틀린 cron은 빨간 글 · 빈 cron은 안내 · 아니면 주기 · 다음 실행 · 잦음 경고. */
+@Composable
+private fun PreviewCard(p: EditPreview) {
+    val c = MoonletTheme.colors
+    val small = MaterialTheme.typography.bodySmall
+    val (variant, body) = when {
+        p.error != null -> (if (p.outlined) CardVariant.OUTLINED else CardVariant.FILLED) to @Composable { Text(p.error!!.keepWords(), style = small, color = MaterialTheme.colorScheme.error) }
+        p.hint != null -> CardVariant.OUTLINED to @Composable { Text(p.hint!!.keepWords(), style = small, color = c.textMuted) }
+        else -> CardVariant.TINTED to @Composable {
+            Text(p.title.orEmpty(), style = MaterialTheme.typography.titleMedium)
+            p.detail?.let { Text(it.keepWords(), style = small, color = c.textMuted) }
+            p.warn?.let { Text(it.keepWords(), style = small, color = c.warning) }
+        }
+    }
+    MoonletCard(Modifier.fillMaxWidth(), variant = variant) {
+        Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.XS)) { body() }
     }
 }
 

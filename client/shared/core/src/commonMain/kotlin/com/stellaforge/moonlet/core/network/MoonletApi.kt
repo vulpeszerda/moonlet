@@ -10,6 +10,7 @@ import com.stellaforge.moonlet.core.griffin.GriffinPage
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpRequest
 import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.griffin.PageFormRequest
 import com.stellaforge.moonlet.core.messaging.AckRequest
 import com.stellaforge.moonlet.core.messaging.DeviceRegisterRequest
 import com.stellaforge.moonlet.core.messaging.InboxMessage
@@ -155,6 +156,10 @@ class MoonletApi(
         call(HttpMethod.Get, "api/cc/page" + query.entries.joinToString("&", prefix = "?") {
             "${it.key}=${it.value.encodeURLParameter()}"
         })
+
+    /** 알파 작은 화면을 지금 칸 값으로 다시(DV-804 — 예약 폼의 칩). */
+    internal suspend fun griffinPageForm(request: PageFormRequest): GriffinPage =
+        call(HttpMethod.Post, "api/cc/page") { setBody(request) }
 
     // ---- 관리자: 구성원 ----
     suspend fun members(): List<Member> = call(HttpMethod.Get, "api/admin/members")
