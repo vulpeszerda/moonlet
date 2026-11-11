@@ -612,7 +612,8 @@ internal fun ArchivedCard(session: GriffinSession) {
 internal fun GreetingView(g: Greeting) {
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.LG, vertical = Space.XXL), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Space.MD)) {
-        Icon(MoonletIcons.Terminal, contentDescription = null, tint = MoonletTheme.colors.accent, modifier = Modifier.size(IconSize.XL))
+        Icon(g.icon?.let(MoonletIcons::named) ?: MoonletIcons.Terminal, contentDescription = null, tint = MoonletTheme.colors.accent,
+            modifier = Modifier.size(IconSize.XL))
         Text(g.title.keepWords(), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         g.note?.let { Text(it.keepWords(), style = MaterialTheme.typography.bodyMedium, color = MoonletTheme.colors.textMuted, textAlign = TextAlign.Center) }
     }

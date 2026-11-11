@@ -12,6 +12,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import com.stellaforge.moonlet.core.griffin.GriffinList
+import com.stellaforge.moonlet.core.griffin.GriffinNew
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
@@ -36,7 +37,7 @@ import org.jetbrains.skia.Image
  * 네이티브 그리핀 대화(LEADER-704) 그림. 서버 test_ui_snapshot.py가 그리핀 대화 장면마다 쓴 데이터(<dir>/griffin/<이름>.json)를
  * 같은 이름의 SDUI 그림(ScreenSnapshotTest의 <이름>.phone.png) 옆에 둘 그림으로 그린다. MOONLET_UI_SNAPSHOT_DIR이 없으면 아무것도 안 한다.
  *   <dir>/png/<이름>.native.phone.png · .native.dark.phone.png · .native.desktop.png(900dp 폭) · .native.dark.tall.png(긴 대화)
- * 목록·보관함(<dir>/griffin/list/<이름>.json, DV-804)은 .native.phone.png · .native.dark.phone.png.
+ * 목록·보관함(<dir>/griffin/list/<이름>.json, DV-804)·새 세션(<dir>/griffin/new/<이름>.json)은 .native.phone.png · .native.dark.phone.png.
  */
 class GriffinSnapshotTest {
     private val json = Json { ignoreUnknownKeys = true }
@@ -66,6 +67,20 @@ class GriffinSnapshotTest {
             val state = { GriffinListState(FixedRepo(list = list), params, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } } }
             val screen: @Composable () -> Unit = {
                 Phone { GriffinListScreen(remember { state() }, emptyFlow(), remember { LazyListState() }, title = null, onBack = {}, onOpen = { _, _ -> }, live = false) }
+            }
+            File(out, "$name.native.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT)))
+            File(out, "$name.native.dark.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
+        }
+        // 새 세션(griffin/new/<이름>.json — 서버 GET /api/cc/new, DV-804): SDUI 그림 <이름>.phone.png 옆에
+        for (file in File(dir, "griffin/new").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }) {
+            val data = json.decodeFromString(GriffinNew.serializer(), file.readText())
+            val name = file.nameWithoutExtension
+            val state = {
+                GriffinNewState(FixedRepo(new = data), emptyMap(), CoroutineScope(Dispatchers.Unconfined), { _, _, _ -> emptyList() }, {})
+                    .also { runBlocking { it.load() } }
+            }
+            val screen: @Composable () -> Unit = {
+                Phone { GriffinNewScreen(remember { state() }, emptyFlow(), remember { LazyListState() }, onBack = {}, onOpenLink = {}, live = false) }
             }
             File(out, "$name.native.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT)))
             File(out, "$name.native.dark.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
@@ -102,10 +117,15 @@ class GriffinSnapshotTest {
 
     private fun png(image: Image): ByteArray = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
 
-    private class FixedRepo(private val view: GriffinView? = null, private val list: GriffinList? = null) : GriffinRepository {
+    private class FixedRepo(
+        private val view: GriffinView? = null,
+        private val list: GriffinList? = null,
+        private val new: GriffinNew? = null,
+    ) : GriffinRepository {
         override suspend fun view(sid: Int, pages: Int, since: Int?) = view!!
         override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
         override suspend fun list(params: Map<String, String>, q: String) = list!!
+        override suspend fun newSession(params: Map<String, String>) = new!!
     }
 
     private companion object {

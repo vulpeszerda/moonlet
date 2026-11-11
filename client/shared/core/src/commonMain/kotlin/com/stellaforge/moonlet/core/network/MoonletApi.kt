@@ -5,6 +5,7 @@ import com.stellaforge.moonlet.core.claude.ClaudeCodeRequest
 import com.stellaforge.moonlet.core.claude.ClaudeLoginResult
 import com.stellaforge.moonlet.core.claude.ClaudePendingLogin
 import com.stellaforge.moonlet.core.griffin.GriffinList
+import com.stellaforge.moonlet.core.griffin.GriffinNew
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpRequest
 import com.stellaforge.moonlet.core.griffin.OpResult
@@ -139,6 +140,12 @@ class MoonletApi(
     /** 알파 목록(LEADER-724 4): 비면 레포 목록, r·b면 세션 목록, q는 대화 내용 찾기. */
     internal suspend fun griffinList(params: Map<String, String>): GriffinList =
         call(HttpMethod.Get, "api/cc/list" + params.entries.joinToString("&", prefix = if (params.isEmpty()) "" else "?") {
+            "${it.key}=${it.value.encodeURLParameter()}"
+        })
+
+    /** 알파 새 세션 화면(DV-804): r·b·m·p·tf·title. */
+    internal suspend fun griffinNew(params: Map<String, String>): GriffinNew =
+        call(HttpMethod.Get, "api/cc/new" + params.entries.joinToString("&", prefix = if (params.isEmpty()) "" else "?") {
             "${it.key}=${it.value.encodeURLParameter()}"
         })
 
