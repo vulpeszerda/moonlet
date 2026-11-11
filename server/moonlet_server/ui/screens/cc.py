@@ -1139,6 +1139,19 @@ def ask_card(ask: dict, version: int = 0) -> dict:
                 button("보내기", call("answer", ask=aid, free=1), variant="text"), spacing="sm", align="center"),
             variant="tinted",
         )
+    if ask.get("kind") == "tf_send":  # 그리핀이 tf에 보내려는 지시(AR-32) — 집주인이 [보내기]를 골라야만 간다(LEADER-753)
+        files = p.get("files") or []
+        return card(
+            text("tf에 이 지시를 보낼까요?", style="title_small"),
+            text(p.get("title") or "", style="body_medium", font_weight="semibold", max_lines=2),
+            p.get("preview") and text(p["preview"], style="body_small", color="text_muted", max_lines=3),
+            text(f"📎 {' · '.join(files)}", style="body_small", color="text_muted", max_lines=2) if files else None,
+            row(button("보내기", call("answer", ask=aid, choice="보내기")),
+                button("고쳐 쓰기", call("answer", ask=aid, choice="고쳐 쓰기"), variant="outlined"), spacing="sm", wrap=True),
+            row(text_field(f"ask_{aid}", placeholder="고칠 점 쓰기", weight=1),
+                button("전하기", call("answer", ask=aid, free=1), variant="text"), spacing="sm", align="center"),
+            variant="tinted",
+        )
     if ask.get("kind") == "workspace":
         return card(
             text("첫 파일 쓰기예요. 어디서 작업할까요?", style="title_small"),
@@ -1356,7 +1369,7 @@ _TF_PREFIXES: dict[str, tuple[float, tuple[re.Pattern | None, dict[str, int]]]] 
 _TF_ANSWERS: dict[str, str] = {}  # 답한 결정 → "답함" 줄(끝난 티켓은 바뀌지 않으니 한 번만 show)
 SUMMARIZE = "tf 소식({tickets})을 mcp__moonlet_tf__show로 읽고 3줄 안으로 요약해 줘. 짚을 점도 말해 줘."
 DELEGATE = ("지금까지 얘기한 것을 tf 지시로 맡기려 한다. 첫 줄 요약·배경·약어 풀기 형식으로 초안을 쓰고 "
-            "mcp__moonlet_tf__send로 바로 보내고, 무엇을 보냈는지 짧게 알려 줘라.")
+            "대화에 먼저 보여 준 뒤 mcp__moonlet_tf__send를 불러라(보내기 전 확인 카드가 뜬다).")
 
 
 def tf_line(kind: str, d: dict) -> str:
@@ -2592,7 +2605,7 @@ def send(ctx: UiContext):
 
 @ui_action("admin.cc/session", "tf_delegate")
 def tf_delegate(ctx: UiContext):
-    """[tf에 맡기기]: 정해진 메시지 한 통 — Claude가 초안을 쓰고 send 도구로 바로 보낸다(새 장치가 아니라 버튼 하나).
+    """[tf에 맡기기]: 정해진 메시지 한 통 — Claude가 초안을 쓰고 send 도구를 부르면 확인 카드가 뜬다(새 장치가 아니라 버튼 하나).
     버튼은 없앴고(LEADER-625), 이미 받아 둔 옛 화면에서 누를 때만 온다."""
     _owner_only(ctx)
     sid = _sid(ctx)

@@ -23,7 +23,8 @@ _TOOLS = [
     {
         "name": "send",
         "description": "tf 인스턴스의 루트(Leader)에 일을 맡긴다. " + WHERE +
-                       "확인 카드 없이 바로 보낸다 — 보낸 뒤 무엇을 보냈는지 집주인에게 짧게 알려라."
+                       "부르기 전에 초안(확인한 사실과 추정을 나누고, 집주인 말은 원문 그대로)을 대화에 보여 주고 집주인 확인을 받아라. "
+                       "부르면 집주인에게 확인 카드가 뜨고, [보내기]를 골라야만 보낸다. 보충·정정 지시도 같다. "
                        "보고·결정은 이 대화로 돌아온다. " + WRITING,
         "inputSchema": {
             "type": "object",
@@ -52,7 +53,7 @@ _TOOLS = [
     },
     {
         "name": "answer",
-        "description": "tf 결정 요청의 답 카드를 이 대화에 띄운다. 답을 고르지 않는다 — 고르는 것은 집주인이다.",
+        "description": "tf 결정 요청의 답 카드를 이 대화에 띄운다. 답을 고르지 않는다 — 고르는 것은 집주인이고, 답은 카드에서만 나간다.",
         "inputSchema": {"type": "object", "properties": {"ticket": {"type": "string"}, "instance": INSTANCE}, "required": ["ticket"]},
     },
     {

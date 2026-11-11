@@ -69,7 +69,7 @@ class EngineConfig:
     codex_bin: str = "/opt/homebrew/bin/node /opt/homebrew/bin/codex"
     # Codex CLI가 받아 둔 모델 목록(모델마다 고를 수 있는 노력 단계) — 그리핀 모델 칩이 읽는다(DV-608). 없으면 기본 모델만
     codex_models: Path = HOME / ".codex/models_cache.json"
-    # grok·Codex가 쓰면 턴을 끊는 tf 인스턴스 상태 폴더(UP-193 B — tf 지시가 확인 카드 없이 나가지 않게)
+    # grok·Codex·OpenCode·Kimi가 쓰면 턴을 끊는 moonlet tf 상태 폴더(UP-193 B — tf 지시가 그리핀 창구의 확인 카드를 건너뛰고 나가지 않게, LEADER-753)
     tf_state_dir: Path = HOME / "workspace/moonlet/.taskforce"
     # OpenCode 세션(UP-197, DV-470). npm 전역 설치(opencode-ai). 모델·키는 OpenRouter 채팅 것을 같이 쓴다.
     opencode_bin: str = "/opt/homebrew/bin/opencode"
