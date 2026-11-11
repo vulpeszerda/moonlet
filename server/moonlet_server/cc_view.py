@@ -897,12 +897,75 @@ def menu_page(ctx: UiContext) -> dict:
             "menu": menu_items(s)}
 
 
+def options_page(ctx: UiContext) -> dict:
+    """모델·effort(SDUI options_screen): 칩을 고르면 액션 options(form model·effort). OpenRouter 세션은 모델 줄 + 시스템 프롬프트(액션 prompt)."""
+    sid = ui._sid(ctx)
+    try:
+        s = ui._engine(ctx).session(sid)["session"]
+    except EngineOff:
+        return _off("모델·effort", [session_topic(sid)])
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    base = {"v": VIEW_VERSION, "topics": [session_topic(sid)]}
+    if ui.is_chat(s):
+        return {**base, "title": "모델·시스템 프롬프트", "prompt": {
+            "model": {"name": s.get("model_name") or ui.short_model(s.get("model")), "id": s.get("model") or "기본 모델",
+                      "do": go("admin.cc/models", b=ui.backend_of(s), s=sid)},
+            "value": s.get("system_prompt") or "", "placeholder": "비우면 기본(한국어로, 마크다운으로 답하기)",
+            "note": f"고르면 다음 턴부터 바뀌어요. {ui.chat_usage(s)}",
+        }}
+    choices = ui.model_choices(next((b for b in ui._backends(ctx) if b["name"] == "claude"), ui.CLAUDE_BACKEND))
+    models = [(c["id"], f"기본 · {c['resolved']}" if c.get("resolved") else c["name"]) for c in choices]
+    if s.get("model") and s["model"] not in dict(models):
+        models.append((s["model"], s["model"]))
+    learned = ui.effort_default({**s, "effort": ""}, choices)
+    efforts = [(v, f"기본 · {learned}" if not v and learned else label) for v, label in ui.EFFORTS]
+    return {**base, "title": "모델·effort", "options": {
+        "note": "고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요.",
+        "models": _choices(models), "model": s.get("model") or "",
+        "efforts": _choices(efforts), "effort": s.get("effort") or "",
+    }}
+
+
+def models_page(ctx: UiContext) -> dict:
+    """모델 고르기(SDUI models_screen): 찾기 칸(form q → 액션 search) · 기본 · 최근 쓴 모델 · 찾은 것. 줄을 누르면 액션 pick."""
+    q = ctx.params.get("q", "")
+    try:
+        sid = int(ctx.params["s"]) if ctx.params.get("s") else None
+        data = ui._engine(ctx).models(q, ui.MODEL_LIMIT)
+        current = (ui._summary(ctx, sid).get("model") if sid else ctx.params.get("m")) or data["default"]["id"]
+    except EngineOff:
+        return _off("모델 고르기", [ui.TOPIC])
+    except (EngineError, ValueError):
+        raise UiError("모델 목록을 받지 못했어요") from None
+
+    def item(m: dict) -> dict:
+        ctx_len = m.get("context_length")
+        detail = [m["id"], ctx_len and f"{ctx_len // 1000}K", m.get("vision") and "이미지"]
+        return {"name": m["name"], "detail": " · ".join(d for d in detail if d), "current": m["id"] == current,
+                "do": op("pick", model=m["id"])}
+
+    found = data.get("models") or []
+    groups = [{"title": "기본", "items": [item(data["default"])]}]
+    if data.get("recent"):
+        groups.append({"title": "최근 쓴 모델", "items": [item(m) for m in data["recent"]]})
+    groups.append({"title": f"‘{q}’ 찾은 모델" if q else "모든 모델", "items": [item(m) for m in found]})
+    return {"v": VIEW_VERSION, "title": "모델 고르기", "topics": [ui.TOPIC], "models": {
+        "q": q, "placeholder": "이름이나 id로 찾기(예: gpt, claude, llama)", "groups": groups,
+        "empty": None if found else "찾은 모델이 없어요" if data.get("catalog") else "모델 목록을 아직 받지 못했어요",
+        "limit": f"앞 {ui.MODEL_LIMIT}개만 보여요 · 더 좁혀 찾아 주세요" if len(found) >= ui.MODEL_LIMIT else None,
+        "note": "‘이미지’가 붙은 모델만 사진을 봐요. " + ("고르면 첫 메시지부터 이 모델로 해요." if ctx.params.get("r") else "고르면 다음 턴부터 바뀌어요."),
+    }}
+
+
 # 앱이 네이티브로 그리는 작은 화면. 여기 없는 route는 404 — 앱은 SDUI로 그린다.
 PAGES = {
     "admin.cc/rename": rename_page,
     "admin.cc/close": close_page,
     "admin.cc/repos": repos_page,
     "admin.cc/menu": menu_page,
+    "admin.cc/options": options_page,
+    "admin.cc/models": models_page,
 }
 
 
