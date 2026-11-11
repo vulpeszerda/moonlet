@@ -208,32 +208,20 @@ def test_owner_home_is_today_and_family_and_all_is_every_menu(client):
     assert data["title"] == "전체"
     nodes = list(walk(data["body"]))
     # 묶음은 사용 빈도·비슷한 것끼리(집주인 지시 LEADER-650, DV-659)
-    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["작업", "미디어", "기기·연결", "관리", "실험실", "앱"]
+    # '실험실'·'그리핀 알파'는 그리핀이 네이티브판으로 올라가며 뺐다(LEADER-743)
+    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["작업", "미디어", "기기·연결", "관리", "앱"]
     # 맨 위 내 이름 줄 → 앱 '나' 화면, 그다음 묶음별 모든 메뉴(막대에서 빠진 알림·할 일도 여기서 연다 — UP-101)
     keys = ["tf", "admin.cc", "messages", "checklist", "studio", "studio.private",
-            "admin.remote", "vpn", "admin.claude", "admin.secrets", "admin.members", "admin.roles", "admin.cc.alpha"]
+            "admin.remote", "vpn", "admin.claude", "admin.secrets", "admin.members", "admin.roles"]
     assert _menu_keys(nodes) == ["me", *keys]
     # 데스크톱 사이드바는 /me의 메뉴 순서와 묶음 제목을 그대로 그린다 — '전체'와 같은 순서·묶음
     menus = client.get("/api/me", headers=owner).json()["menus"]
     assert [m["key"] for m in menus] == ["home", *keys]
-    assert list(dict.fromkeys(m["group_title"] for m in menus)) == ["", "작업", "미디어", "기기·연결", "관리", "실험실"]
+    assert list(dict.fromkeys(m["group_title"] for m in menus)) == ["", "작업", "미디어", "기기·연결", "관리"]
     menu = {n["headline"]: n for n in nodes if n.get("type") == "list_item"}
     assert menu["할 일"]["leading"]["name"] == "task_alt"
     assert {"type": "count", "value": 1, "tone": "accent"} in list(walk(menu["할 일"]["trailing"]))
     assert set(data["topics"]) == {"home", "checklist"}
-
-
-def test_griffin_alpha_old_app_falls_back_to_griffin(client):
-    """실험실 '그리핀 알파'(UP-231): 새 앱은 이 화면을 부르지 않는다. 이 메뉴를 모르는 옛 앱은 안내와 [그리핀 열기]를 본다."""
-    owner = login(client, OWNER)
-    [alpha] = [m for m in client.get("/api/me", headers=owner).json()["menus"] if m["key"] == "admin.cc.alpha"]
-    assert (alpha["title"], alpha["group_title"], alpha.get("pin")) == ("그리핀 알파", "실험실", None)
-    data = screen(client, owner, "admin.cc.alpha").json()
-    assert data["title"] == "그리핀 알파"
-    assert {"type": "open_menu", "key": "admin.cc"} in list(walk(data["body"]))
-    family = _invite(client, owner, "kid@example.com")
-    assert "admin.cc.alpha" not in {m["key"] for m in client.get("/api/me", headers=family).json()["menus"]}
-    assert screen(client, family, "admin.cc.alpha").status_code == 403
 
 
 def test_family_home_and_all_list_own_menus_and_family(client):

@@ -320,18 +320,6 @@ def inbox_rows(open_: list[dict]) -> list[dict]:
     return asking + unread
 
 
-@ui_screen("admin.cc.alpha")
-def alpha_old_app(ctx: UiContext) -> dict:
-    """실험실 '그리핀 알파'(집주인 지시 UP-231). 새 앱은 이 화면을 부르지 않고 그리핀 목록(admin.cc)을 열어 대화만 네이티브로 그린다 —
-    이 메뉴를 모르는 옛 앱만 여기 온다. 안내와 함께 기존 그리핀으로 보낸다."""
-    _owner_only(ctx)
-    return screen(
-        "그리핀 알파",
-        empty_state("terminal", "그리핀 알파는 앱을 업데이트하면 열려요. 지금은 그리핀에서 대화할 수 있어요.",
-                    button=button("그리핀 열기", open_menu("admin.cc"), variant="tonal")),
-    )
-
-
 @ui_screen("admin.cc")
 def repos_home(ctx: UiContext) -> dict:
     _owner_only(ctx)

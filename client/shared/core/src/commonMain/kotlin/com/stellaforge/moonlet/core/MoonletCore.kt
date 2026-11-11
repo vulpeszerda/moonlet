@@ -6,6 +6,7 @@ import com.stellaforge.moonlet.core.auth.SessionState
 import com.stellaforge.moonlet.core.auth.SessionStore
 import com.stellaforge.moonlet.core.auth.SettingsSessionStore
 import com.stellaforge.moonlet.core.settings.AppearanceStore
+import com.stellaforge.moonlet.core.settings.GriffinAlphaStore
 import com.stellaforge.moonlet.core.claude.ClaudeAuthRepository
 import com.stellaforge.moonlet.core.data.AdminRepository
 import com.stellaforge.moonlet.core.griffin.GriffinApi
@@ -133,6 +134,9 @@ class MoonletCore(private val platform: PlatformServices) {
     val vpn = VpnManager(api, platform.vpnTunnel, device)
     /** 모양(시스템·라이트·다크)·글자 크기. '나' 화면에서 고른다. */
     val appearance = AppearanceStore()
+
+    /** 그리핀 알파 모드(대화 [⋮]의 스위치, LEADER-743). 그리핀 화면에는 LocalGriffinAlpha로 내려준다. */
+    val griffinAlpha = GriffinAlphaStore()
 
     /** 서버 정의 화면에서 사람이 접고 펼친 상태(그리핀 tf 진행 띠, LEADER-590). */
     val folds = FoldStore()

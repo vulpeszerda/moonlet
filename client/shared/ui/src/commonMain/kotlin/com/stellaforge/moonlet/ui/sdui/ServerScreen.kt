@@ -117,7 +117,9 @@ import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Radius
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
+import com.stellaforge.moonlet.ui.griffin.GriffinAlpha
 import com.stellaforge.moonlet.ui.griffin.GriffinListScreen
+import com.stellaforge.moonlet.ui.griffin.LocalGriffinAlpha
 import com.stellaforge.moonlet.ui.griffin.GriffinListState
 import com.stellaforge.moonlet.ui.griffin.GriffinNative
 import com.stellaforge.moonlet.ui.griffin.GRIFFIN_NEW_ROUTE
@@ -208,7 +210,7 @@ internal class UiEntry(
 
     /**
      * 앱이 직접 그리는 그리핀 화면이면 그 종류([griffinNative], DV-804) — SDUI로 받지 않고 앱 화면으로 그린다. 동작은 같은 SDUI 액션을 부른다.
-     * '그리핀 알파' 메뉴 스택에서만 켠다([nativeGriffin]) — 기존 그리핀 메뉴·푸시·링크는 SDUI 그대로(집주인 지시 UP-231, 두 벌 관리).
+     * 그리핀 메뉴 스택은 native다([nativeGriffin], LEADER-743) — 하단 탭·사이드바·푸시·앱 안 링크가 모두 이 스택으로 연다.
      * 앱이 모르는 그리핀 route는 null — SDUI로 그린다.
      */
     val griffin: GriffinNative? = if (nativeGriffin) griffinNative(route, params) else null
@@ -315,7 +317,7 @@ internal val LocalMenuStacks = staticCompositionLocalOf<MenuStacks?> { null }
 internal class ServerScreenViewModel(
     private val repo: ServerUiRepository,
     rootRoute: String,
-    /** 이 스택의 그리핀 대화를 네이티브로 그릴지('그리핀 알파' 메뉴, UP-231). */
+    /** 이 스택의 그리핀 화면을 네이티브로 그릴지(그리핀 메뉴 스택, LEADER-743). */
     private val nativeGriffin: Boolean = false,
     /** 요청 실패를 이용 기록에 남긴다(route, 오류). */
     private val onError: (String, ApiException) -> Unit = { _, _ -> },
@@ -669,20 +671,19 @@ internal class ServerScreenViewModel(
 }
 
 /**
+ * 메뉴 하나의 화면 스택. 그리핀 메뉴 스택은 앱이 아는 그리핀 화면(목록·보관함·대화 — LEADER-724 4, DV-804)을 네이티브로 그린다(LEADER-743).
+ * 하단 탭·데스크톱 사이드바·푸시·앱 안 링크가 모두 이 스택으로 연다. 앱이 모르는 route(서버에 새로 생긴 그리핀 화면, tf 화면 등)는 SDUI로 그린다.
+ */
+internal fun menuStack(repo: ServerUiRepository, key: String, onError: (String, ApiException) -> Unit = { _, _ -> }) =
+    ServerScreenViewModel(repo, key, nativeGriffin = key == Menu.GRIFFIN, onError = onError)
+
+/**
  * 서버가 내려준 화면을 그리는 범용 화면. 전용 화면이 없는 메뉴는 모두 여기로 온다.
  * 화면 구성·동작은 서버(server/moonlet_server/ui/screens/)가 정하므로 앱 배포 없이 바꿀 수 있다.
  */
 @Composable
 internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) -> Unit) {
-    // '그리핀 알파'(실험실, 집주인 지시 UP-231)는 그리핀 메뉴의 화면 스택을 열고, 앱이 아는 그리핀 화면(목록·보관함·대화 — LEADER-724 4, DV-804)은
-    // 네이티브로 그린다. 앱이 모르는 route(아직 안 옮긴 그리핀 화면, tf 화면 등)는 SDUI로 그린다.
-    // 서버의 admin.cc.alpha 화면은 이 메뉴를 모르는 옛 앱용 안내다.
-    val alpha = menu.key == Menu.GRIFFIN_ALPHA
-    val vm = viewModel(key = "sdui:${menu.key}") {
-        ServerScreenViewModel(core.ui, if (alpha) Menu.GRIFFIN else menu.key, nativeGriffin = alpha, onError = core.usage::apiError)
-    }
-    // 알파의 첫 화면 제목은 메뉴 이름 — 기존 그리핀 목록과 헷갈리지 않게
-    fun rootTitle(shown: UiEntry): String? = menu.title.takeIf { alpha && vm.stack.firstOrNull() === shown }
+    val vm = viewModel(key = "sdui:${menu.key}") { menuStack(core.ui, menu.key, onError = core.usage::apiError) }
     val menuStacks = LocalMenuStacks.current
     remember(vm, menuStacks) { menuStacks?.register(menu.key, vm) }
     val entry = vm.current
@@ -742,12 +743,12 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         val shownScreen = shown.screen
         val leaving = shown !== side
         LeavingScreen(leaving = leaving) {
-            if (shown.griffin != null) return@LeavingScreen GriffinNativeEntry(vm, shown, core, base, rootTitle(shown),
+            if (shown.griffin != null) return@LeavingScreen GriffinNativeEntry(vm, shown, core, base,
                 onBack = if (vm.stack.firstOrNull() !== shown && side === entry) ({ if (shown === vm.current) vm.back() }) else null)
             ServerScreenContent(
                 screen = shownScreen,
                 // 뼈대 동안 하위 화면 제목은 비워 둔다(제목은 내용이라 기기에 저장하지 않는다).
-                title = rootTitle(shown) ?: shownScreen?.title ?: if (vm.stack.firstOrNull() !== shown) "" else menu.title,
+                title = shownScreen?.title ?: if (vm.stack.firstOrNull() !== shown) "" else menu.title,
                 skeleton = shown.skeleton,
                 scope = rememberEntryScope(vm, shown, base, core),
                 listState = shown.listState,
@@ -783,7 +784,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         if (!leaving) last[0] = paneHeader(role, vm.stack.indexOf(shown))
         val header = last[0]
         LeavingScreen(leaving = leaving) {
-            if (shown.griffin != null) return@LeavingScreen GriffinNativeEntry(vm, shown, core, base, rootTitle(shown),
+            if (shown.griffin != null) return@LeavingScreen GriffinNativeEntry(vm, shown, core, base,
                 onBack = when (header.back) {
                     PaneBack.Pop -> ({ if (vm.left === shown) vm.back() })
                     PaneBack.Unfold -> ({ if (shown === vm.current) vm.leftCollapsed = false })
@@ -794,7 +795,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
             )
             ServerScreenContent(
                 screen = shownScreen,
-                title = rootTitle(shown) ?: shownScreen?.title ?: if (vm.stack.firstOrNull() !== shown) "" else menu.title,
+                title = shownScreen?.title ?: if (vm.stack.firstOrNull() !== shown) "" else menu.title,
                 skeleton = shown.skeleton,
                 scope = rememberEntryScope(vm, shown, base, core),
                 listState = shown.listState,
@@ -883,24 +884,29 @@ private fun rememberEntryScope(vm: ServerScreenViewModel, entry: UiEntry, base: 
         )
     }
 
-/** 스택의 알파 그리핀 화면 하나를 그 종류([UiEntry.griffin])의 네이티브 화면으로(DV-804). 머리 줄 버튼은 SDUI 화면과 같이 받는다. */
+/**
+ * 스택의 그리핀 화면 하나를 그 종류([UiEntry.griffin])의 네이티브 화면으로(DV-804). 머리 줄 버튼은 SDUI 화면과 같이 받는다.
+ * 알파 모드(기기 설정, LEADER-743·744)는 여기서 [LocalGriffinAlpha]로 내려준다 — 실험 기능은 그 값으로 얹는다.
+ */
 @Composable
 private fun GriffinNativeEntry(
     vm: ServerScreenViewModel,
     entry: UiEntry,
     core: MoonletCore,
     base: String,
-    title: String?,
     onBack: (() -> Unit)?,
     onClose: (() -> Unit)? = null,
     onFold: (() -> Unit)? = null,
 ) {
-    when (entry.griffin) {
-        is GriffinNative.Session -> GriffinEntry(vm, entry, core, base, onBack, onClose, onFold)
-        is GriffinNative.Listing -> GriffinListEntry(vm, entry, core, title, onBack, onClose, onFold)
-        GriffinNative.New -> GriffinNewEntry(vm, entry, core, onBack, onClose, onFold)
-        GriffinNative.Page -> GriffinPageEntry(vm, entry, core, onBack, onClose, onFold)
-        null -> Unit
+    val alpha by core.griffinAlpha.on.collectAsState()
+    CompositionLocalProvider(LocalGriffinAlpha provides GriffinAlpha(alpha, core.griffinAlpha::set)) {
+        when (entry.griffin) {
+            is GriffinNative.Session -> GriffinEntry(vm, entry, core, base, onBack, onClose, onFold)
+            is GriffinNative.Listing -> GriffinListEntry(vm, entry, core, null, onBack, onClose, onFold)
+            GriffinNative.New -> GriffinNewEntry(vm, entry, core, onBack, onClose, onFold)
+            GriffinNative.Page -> GriffinPageEntry(vm, entry, core, onBack, onClose, onFold)
+            null -> Unit
+        }
     }
 }
 
