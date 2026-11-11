@@ -161,7 +161,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   엔진이 재시작되면 돌던 세션은 `interrupted` — 자동으로 다시 돌리지 않고, 다음 메시지의 첫 턴 한 번만 안내를 붙인다.
 - tf 창구(AR-32, `ccengine/tflink.py`): 따로 둔 MCP 서버 `moonlet_tf`(`tf_mcp.py`)의 send·show·inbox·answer → 엔진 `/v1/hook/tf`가
   `nodes.toml`의 루트 노드 CLI를 `human --via="그리핀 세션 N"`으로 부른다 — 노드는 도구 인자 `instance`·번호 접두어(`tftf.LEADER-1`) →
-  세션 레포를 품은 인스턴스(tftf 레포 세션 → `tftf:/`) → 기본 `moonlet:/` 순서로 고른다(집주인 지시 LEADER-688). send는 확인 카드 없이 바로 보내고(집주인 지시 LEADER-557, 보낸 것은 `tf_ticket` 줄로 대화에 보인다),
+  세션 레포를 품은 인스턴스(tftf 레포 세션 → `tftf:/`) → 기본 `moonlet:/` 순서로 고른다(집주인 지시 LEADER-688). send는 확인 카드(`tf_send` ask)에서 집주인이 [보내기]를 골라야만 보내고(집주인 지시 LEADER-753 — LEADER-557의 "바로 보내기"를 되돌림, 보낸 것은 `tf_ticket` 줄로 대화에 보인다),
   answer는 결정 카드(`tf_ask` 이벤트)만 띄우고 답하지 않는다. 보낸 지시 ID(= tf trace 뿌리)는 새 표 `cc_tf_links`에 남는다(`GET /v1/tf/links`).
   서버 tf watch가 `POST /v1/sessions/{id}/tf`로 소식을 넘기면 `tf_notice` 줄 + 깨우기(2분 모으기·직전 깨우기 뒤 10분·세션당 하루 6·전체 20·
   한 번에 하나, 끝난 세션은 알림만, 넘으면 `tf_unwoken`). 셸로 `taskforce human … send|apply|answer`는 moonlet tf(폴더·그 레포의 worktree·명령에 그 경로)를 겨눌 때만 훅이 거절한다(`gate.tf_targets` — 다른 인스턴스는 그 레포의 창구를 그대로 쓴다).

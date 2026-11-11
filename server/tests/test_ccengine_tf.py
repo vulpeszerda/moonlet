@@ -82,9 +82,13 @@ def tf_calls(tmp_path) -> list[list[str]]:
     return [json.loads(ln)["args"] for ln in f.read_text().splitlines()] if f.exists() else []
 
 
-def _tf(eng, sid, tool, args=None):
-    """세션에 `#tf` 턴을 보낸다. Claude가 받은 도구 결과를 돌려준다."""
+def _tf(eng, sid, tool, args=None, answer="보내기"):
+    """세션에 `#tf` 턴을 보낸다. send면 확인 카드에 answer로 답한다(빈 값이면 카드를 기다리지 않는다). Claude가 받은 도구 결과를 돌려준다."""
     eng.post(f"/v1/sessions/{sid}/messages", {"text": f"#tf {tool} {json.dumps(args or {}, ensure_ascii=False)}"})
+    if tool == "send" and answer:
+        ask = _wait_ask(eng, sid)
+        assert ask["kind"] == "tf_send"
+        eng.post(f"/v1/asks/{ask['id']}", {"choice": answer})
     eng.wait_idle(sid)
     out = [e for e in eng.events(sid) if e["kind"] == "text"][-1]["data"]["text"].removeprefix("tf: ")
     err = out.startswith("오류 ")
@@ -97,16 +101,24 @@ def _session(eng, repo, text="#text 시작"):
     return sid
 
 
-def test_send_goes_without_card_then_links(eng, repo, tmp_path):
-    """집주인 지시 LEADER-557: 확인 카드 없이 바로 보낸다. 보낸 기록(tf_ticket·연결 표)은 남는다."""
+def test_send_needs_card_then_links(eng, repo, tmp_path):
+    """집주인 지시 LEADER-753(LEADER-557 되돌림): 집주인이 확인 카드에서 [보내기]를 골라야만 보낸다.
+    [고쳐 쓰기]·직접 쓴 글이면 보내지 않고 그 말을 원문 그대로 돌려준다. 보낸 기록(tf_ticket·연결 표)은 남는다."""
     sid = _session(eng, repo)
     up = eng.post(f"/v1/sessions/{sid}/files", {"name": "화면.png", "data": "aGVsbG8="})
     args = {"title": "그리핀 화면을 고쳐 달라", "body": "배경 한 줄.\n둘째 줄.\n셋째 줄.\n넷째 줄.", "files": [up["file_id"]],
             "priority": "P2"}
 
-    err, out = _tf(eng, sid, "send", args)
-    assert not err and out == {**out, "ok": True, "sent": True, "ticket": "LEADER-77"} and "보냈는지" in out["message"]
-    assert not [e for e in eng.events(sid) if e["kind"] == "ask"]  # 카드가 뜨지 않았다
+    err, out = _tf(eng, sid, "send", args, answer="고쳐 쓰기")  # 카드에서 [고쳐 쓰기] → 보내지 않는다
+    assert not err and out["sent"] is False and "고쳐" in out["message"]
+    err, out = _tf(eng, sid, "send", args, answer="진단이 틀렸어, 로그부터 봐")  # 직접 쓴 거절 이유 → 원문 그대로
+    assert not err and out["sent"] is False and "집주인 말(원문): 진단이 틀렸어, 로그부터 봐" in out["message"]
+    assert not [c for c in tf_calls(tmp_path) if "send" in c]
+    ask = [e for e in eng.events(sid) if e["kind"] == "ask"][-1]["data"]
+    assert ask["title"] == "그리핀 화면을 고쳐 달라" and ask["preview"] == "배경 한 줄.\n둘째 줄.\n셋째 줄." and ask["files"]
+
+    err, out = _tf(eng, sid, "send", args, answer="보내기")
+    assert not err and out == {**out, "ok": True, "sent": True, "ticket": "LEADER-77"} and "승인" in out["message"]
     (call,) = [c for c in tf_calls(tmp_path) if "send" in c]
     assert call[:2] == ["human", f"--via=그리핀 세션 {sid}"] and call[2].endswith("moonlet-tf")  # 루트 노드, --user 없음
     assert "--priority=P2" in call and call[-1] == "그리핀 화면을 고쳐 달라\n\n" + args["body"]
@@ -121,9 +133,9 @@ def test_send_goes_without_card_then_links(eng, repo, tmp_path):
 
 def test_send_rejects_bad_input_without_card(eng, repo, tmp_path):
     sid = _session(eng, repo)
-    err, out = _tf(eng, sid, "send", {"title": "제목", "body": "본문", "files": ["../../etc/passwd"]})
+    err, out = _tf(eng, sid, "send", {"title": "제목", "body": "본문", "files": ["../../etc/passwd"]}, answer="")
     assert err and "붙일 파일" in out["error"]
-    err, out = _tf(eng, sid, "send", {"title": "", "body": "본문"})
+    err, out = _tf(eng, sid, "send", {"title": "", "body": "본문"}, answer="")
     assert err and "title" in out["error"]
     assert not [e for e in eng.events(sid) if e["kind"] == "ask"] and not tf_calls(tmp_path)
 
@@ -336,11 +348,15 @@ def _grok_text(eng, sid) -> str:
 
 def test_grok_session_sends_to_tf_and_asks_choice(grok_eng, tmp_path):
     """가짜 grok이 진짜 grok처럼 worktree `.grok/config.toml`의 MCP 서버를 띄워 `use_tool`로 부른다:
-    tf send가 창구를 지나 tf에 가고 연결이 남는다 · 선택지 카드가 떠 집주인 답이 돌아온다 · 도구 줄은 claude 이름."""
+    tf send가 창구의 확인 카드(LEADER-753)를 지나 tf에 가고 연결이 남는다 · 선택지 카드가 떠 집주인 답이 돌아온다 · 도구 줄은 claude 이름."""
     rid = grok_eng.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/g")), "name": "g"})["id"]
     send = {"title": "grok에서 보냄", "body": "배경 한 줄."}
     sid = grok_eng.post("/v1/sessions", {"repo_id": rid, "backend": "grok",
                                          "text": f"#mcp moonlet_tf__send {json.dumps(send, ensure_ascii=False)}"})["session"]["id"]
+    ask = _wait_ask(grok_eng, sid)  # grok 세션도 집주인 확인 없이는 못 보낸다
+    assert ask["kind"] == "tf_send" and ask["payload"]["title"] == "grok에서 보냄"
+    assert not [c for c in tf_calls(tmp_path) if "send" in c]
+    grok_eng.post(f"/v1/asks/{ask['id']}", {"choice": "보내기"})
     grok_eng.wait_idle(sid)
     out = json.loads(_grok_text(grok_eng, sid).removeprefix("mcp: "))
     assert out["ok"] and out["ticket"] == "LEADER-77"
@@ -373,10 +389,11 @@ def test_live_agent_sends_to_tf_and_asks_choice(cfg, tmp_path, backend):
         prompt = ("두 가지를 차례로 해라. 1) tf 창구 send 도구로 title '시험 지시', body '시험 본문 한 줄.'을 보내라. "
                   "2) 선택지 도구(ask_choice)로 질문 '과일?', 선택지 ['사과','배']를 내고, 고른 답을 그대로 한 단어로 답해라.")
         sid = eng.post("/v1/sessions", {"repo_id": rid, "backend": backend, "text": prompt})["session"]["id"]
-        ask = eng.wait(lambda: eng.session(sid)["asks"] or eng.session(sid)["session"]["status"] == "idle", timeout=240, what="질문")
-        print("tools:", [e["data"].get("name") for e in eng.events(sid) if e["kind"] == "tool"])
-        assert isinstance(ask, list), [e for e in eng.events(sid) if e["kind"] in ("text", "turn_end", "notice")]
-        eng.post(f"/v1/asks/{ask[0]['id']}", {"choice": "배"})
+        for kind, choice in (("tf_send", "보내기"), ("choice", "배")):  # 보내기 확인 카드(LEADER-753) → 선택지 카드
+            ask = eng.wait(lambda: eng.session(sid)["asks"] or eng.session(sid)["session"]["status"] == "idle", timeout=240, what=kind)
+            print("tools:", [e["data"].get("name") for e in eng.events(sid) if e["kind"] == "tool"])
+            assert isinstance(ask, list) and ask[0]["kind"] == kind, [e for e in eng.events(sid) if e["kind"] in ("text", "turn_end", "notice")]
+            eng.post(f"/v1/asks/{ask[0]['id']}", {"choice": choice})
         eng.wait_idle(sid, timeout=240)
         ev = eng.events(sid)
         print("텍스트:", [e["data"]["text"] for e in ev if e["kind"] == "text"][-1:])

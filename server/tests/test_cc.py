@@ -513,9 +513,19 @@ def test_event_node_strips_markdown_marks_only_from_engine_prose():
     assert event_node({"kind": "tool", "data": {"name": "Bash", "summary": "echo `date`"}})["text"] == "▸ Bash echo `date`"
 
 
-def test_tf_lines():
-    """tf 창구(AR-32): 보내기는 확인 카드 없이 바로 간다(LEADER-557) — 보낸 것은 tf_ticket 한 줄로 대화에 보인다."""
-    from moonlet_server.ui.screens.cc import event_node
+def test_tf_send_card_and_tf_lines():
+    """tf 창구(AR-32): 보내기 확인 카드에 제목·앞 3줄·파일, [보내기]/[고쳐 쓰기]·고칠 점 쓰기(LEADER-753 — LEADER-557 되돌림).
+    보낸 것은 tf_ticket 한 줄로 대화에 보인다."""
+    from moonlet_server.ui.screens.cc import ask_card, event_node
+    c = ask_card({"id": 3, "kind": "tf_send", "payload": {"title": "화면 고치기", "preview": "배경\n할 일", "files": ["a.png"],
+                                                          "choices": ["보내기", "고쳐 쓰기"], "free": True}})
+    shown = [n.get("text") for n in walk(c)] + [n.get("label") for n in walk(c)]
+    assert {"tf에 이 지시를 보낼까요?", "화면 고치기", "배경\n할 일", "📎 a.png", "보내기", "고쳐 쓰기", "전하기"} <= set(shown)
+    acts = [n["action"] for n in walk(c) if n.get("type") == "button"]
+    assert {"type": "call", "name": "answer", "args": {"ask": 3, "choice": "보내기"}} in acts
+    assert {"type": "call", "name": "answer", "args": {"ask": 3, "free": 1}} in acts  # 고칠 점(거절 이유)을 글로
+    push = notice_payload({"kind": "ask", "session": 4, "data": {"kind": "tf_send", "title": "화면 고치기"}})
+    assert push["title"] == "그리핀: tf에 보낼 지시를 확인해 달라고 해요" and push["body"] == "화면 고치기"
     assert event_node({"kind": "tf_ticket", "data": {"ticket": "LEADER-7", "title": "화면 고치기"}})["text"] == "📮 tf에 맡겼어요: LEADER-7 화면 고치기"
     line = event_node({"kind": "tf_notice", "data": {"items": [{"ticket": "UP-1", "kind": "decision"}], "wake": "closed"}})["text"]
     assert "UP-1 결정 요청" in line and "알림만" in line
