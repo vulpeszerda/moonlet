@@ -109,6 +109,13 @@ internal class GriffinSession(
     /** 보내자마자 띄운 내 말(LEADER-724 1). 서버가 받은 뒤 새로 받은 데이터에 실리면 걷는다. */
     val pending = mutableStateListOf<PendingSend>()
 
+    /** 펼친 도구 묶음(줄 key, LEADER-724 2). 목록 밖으로 스크롤됐다 돌아와도·다시 받아도·다른 탭에 갔다 와도 펼친 채로 둔다. */
+    val unfolded = mutableStateMapOf<String, Boolean>()
+
+    /** 입력창에 포커스를 달라는 횟수([quote]가 올린다). 화면은 바뀔 때마다 입력창을 고른다. */
+    var focusAsks by mutableStateOf(0)
+        private set
+
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
     /** 한 번에 하나만 받는다. 받는 중에 또 부르면 다음 한 번으로 모은다 — 알림·보내기·동작이 겹쳐 같은 순간 서너 번 받던 것(11-11 로그). */
@@ -257,6 +264,21 @@ internal class GriffinSession(
         val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), body, sent)
         pending += p
         deliver(p)
+    }
+
+    /** 말풍선 메뉴 [다시 보내기](LEADER-724 2): 그 글을 새 말로 한 번 더 보낸다. 사진·파일은 함께 가지 않는다(서버 줄에는 맡긴 id가 없다). */
+    fun sendAgain(body: String) {
+        if (sending || body.isBlank()) return
+        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), body, emptyList())
+        pending += p
+        deliver(p)
+    }
+
+    /** 말풍선 메뉴 [인용해서 답하기](LEADER-724 2): 인용 글을 입력창 맨 앞에 넣고 쓰던 글은 그 뒤에 둔다. 커서는 끝, 입력창을 고른다. */
+    fun quote(body: String) {
+        val next = quoteOf(body) + text.text.trimStart()
+        text = TextFieldValue(next, TextRange(next.length))
+        focusAsks++
     }
 
     /** 보내지 못한 말풍선의 [다시 보내기]. */

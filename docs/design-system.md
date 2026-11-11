@@ -98,6 +98,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 바텀시트 | 위 모서리 28dp · `bg_grouped` 바탕 + 흰 카드 · 제목 + 닫기 · 안 명령을 누르면 닫고 실행(렌더러 12) | 그리핀(모델·[+]·세션 메뉴) | 명령 `sheet` | `sdui/Sheet.kt` |
 | 카드 입력창 | 두 줄 둥근 카드(윗줄 글, 아랫줄 [+] · 칩 · 보내기/중지)(렌더러 12) | 그리핀(SDUI 새 세션 · 네이티브 대화) | 화면 `composer` style="card" | `sdui/Composer.kt` `ChatComposer`(SDUI는 `CardComposer`가 감싼다) |
 | 그리핀 대화(네이티브) | 내 말 말풍선 · 바탕 없는 답(`markdown.doc` 블록) · 접힌 도구 줄 · 시각 구분선 · 답 복사/다시 받기 · tf 티켓·결정 카드 · 질문 카드 · 대기 말풍선 · 진행 띠 버블 — 모양은 위 SDUI 부품과 같다(LEADER-704) | 그리핀 대화 | — (데이터 `GET /api/cc/sessions/{sid}`) | `griffin/` `GriffinSessionScreen`·`GriffinItems`·`GriffinSheets` |
+| 말풍선 메뉴 · 사진 크게 보기 | 내 말·답을 길게 눌러(마우스는 우클릭) Material 드롭다운 [복사 · 인용해서 답하기 · 다시 보내기(내 말만) · 글 고르기(손가락 기기만)] · 사진을 누르면 `scrim` 바탕 전체 화면(벌려 키우기·두 번 눌러 2.5배·[원본]) · 도구 묶음 펼침 200ms 애니메이션(LEADER-724 2) | 그리핀 대화(네이티브만) | — | `griffin/GriffinBubble.kt` `BubbleMenu`·`ImageViewer` |
 | 원형 아이콘 면 · 아이콘 줄 | 둥근 `surface_container_high` 면 위 아이콘 · 줄 = 면 + 제목 + 회색 부제(+ `>`) | 그리핀 시트 | `list_item`의 `leading` = `nodes.icon_badge` · 줄 `nodes.icon_item`(있는 노드만, 모든 렌더러) | `IconBadge` |
 | 큰 둥근 타일 | 원형 아이콘 면 + 글, `surface` 면 모서리 20dp | 그리핀 [+] 시트(사진·파일) | — (앱이 그림) | `IconTile` |
 | 원형 아이콘 버튼 | 기본 · 떠 있음(테두리 + 그림자, '맨 아래로') | 카드 입력창 [+]·보내기·중지 · `stick_bottom` 화면 | (화면 `stick_bottom` · `composer`) | `RoundIconButton` |
