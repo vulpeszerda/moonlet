@@ -848,7 +848,7 @@ private fun GriffinEntry(
 ) {
     val sid = entry.griffinSid ?: return
     val session = remember(entry) {
-        (entry.native as? GriffinSession) ?: GriffinSession(core.griffin, sid, vm.viewModelScope) { core.usage.apiError(entry.route, it) }
+        (entry.native as? GriffinSession) ?: GriffinSession(core.griffin, sid, vm.viewModelScope, { core.usage.apiError(entry.route, it) }, core.griffinCache)
             .also { entry.native = it }
     }
     val uriHandler = LocalUriHandler.current

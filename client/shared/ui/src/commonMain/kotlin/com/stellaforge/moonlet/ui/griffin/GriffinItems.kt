@@ -127,7 +127,7 @@ internal fun RunsText(
     val text = remember(runs, c.accent, underline) { richRuns(runs, c.accent, underline, open) }
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    Text(text, modifier.drawBehind { layout?.let { drawCodeBoxes(text, it, style.fontSize, codeBg) } }, onTextLayout = { layout = it },
+    Text(text.found(), modifier.drawBehind { layout?.let { drawCodeBoxes(text, it, style.fontSize, codeBg) } }, onTextLayout = { layout = it },
         color = color, style = style, fontWeight = fontWeight)
 }
 
@@ -158,7 +158,7 @@ internal fun DocView(blocks: List<DocBlock>, open: OpenLink, onCopy: (String, St
                         .border(1.dp, c.line, RoundedCornerShape(Radius.SM)).padding(vertical = Space.MD).padding(start = Space.MD, end = Space.SM),
                         horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
                         Box(Modifier.weight(1f).horizontalScroll(rememberScrollState()).testTag("code-scroll")) {
-                            Text(b.text, style = type.bodyMedium.copy(fontFamily = FontFamily.Monospace), softWrap = false)
+                            Text(b.text.found(), style = type.bodyMedium.copy(fontFamily = FontFamily.Monospace), softWrap = false)
                         }
                         b.copy?.let { copied ->
                             DisableSelection {
@@ -214,7 +214,7 @@ internal fun Fold(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (head != null) Box(Modifier.weight(1f)) { head() }
-                else Text(title, style = MaterialTheme.typography.bodyMedium, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                else Text(title.found(), style = MaterialTheme.typography.bodyMedium, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(Space.XS))
                 Icon(MoonletIcons.ChevronRight, contentDescription = if (open) "접기" else "펼치기", tint = c.textMuted,
@@ -235,7 +235,7 @@ internal fun Fold(
 /** 작은 회색 글 줄(턴 끝 · 안내 · 답: · 실패). */
 @Composable
 private fun SmallLine(text: String, tone: String = "muted", maxLines: Int = Int.MAX_VALUE, modifier: Modifier = Modifier) =
-    Text(text.keepWords(), modifier, style = MaterialTheme.typography.labelSmall, color = toneColor(tone), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+    Text(text.keepWords().found(), modifier, style = MaterialTheme.typography.labelSmall, color = toneColor(tone), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 
 /** 파일 한 줄 + [받기](서명 링크를 브라우저로). */
 @Composable
@@ -252,7 +252,7 @@ internal fun TodoList(items: List<Todo>, gap: Dp = 0.dp) {
     val marks = mapOf("completed" to "✓", "in_progress" to "▸", "pending" to "○")
     Column(verticalArrangement = Arrangement.spacedBy(gap)) {
         items.forEach {
-            Text("${marks[it.status] ?: "○"} ${it.text}".keepWords(), style = MaterialTheme.typography.bodySmall,
+            Text("${marks[it.status] ?: "○"} ${it.text}".keepWords().found(), style = MaterialTheme.typography.bodySmall,
                 color = if (it.status == "completed") MoonletTheme.colors.textMuted else Color.Unspecified)
         }
     }
@@ -310,15 +310,15 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
             }
         }
         "tools" -> {
-            // 펼친 상태는 화면 상태에 둔다 — 목록 밖으로 스크롤되면 줄의 remember가 지워져 다시 접히던 것(LEADER-724 2)
+            // 펼친 상태는 화면 상태에 둔다 — 목록 밖으로 스크롤되면 줄의 remember가 지워져 다시 접히던 것(LEADER-724 2). 기기에도 둔다(3)
             val unfolded = session.unfolded[item.key] == true
-            Fold(item.title, unfolded, { if (unfolded) session.unfolded.remove(item.key) else session.unfolded[item.key] = true }) {
+            Fold(item.title, unfolded, { session.toggleFold(item.key) }) {
                 item.lines.forEach { l -> if (l.url != null) FileLine(l.text, l.url, open, l.tone) else SmallLine(l.text, l.tone, if (l.tone == "danger") 3 else 2) }
             }
         }
         "error" -> Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
             Icon(MoonletIcons.Warning, contentDescription = null, tint = c.danger, modifier = Modifier.size(IconSize.S))
-            Text(item.text.orEmpty().keepWords(), style = type.bodyMedium, color = c.danger, modifier = Modifier.weight(1f))
+            Text(item.text.orEmpty().keepWords().found(), style = type.bodyMedium, color = c.danger, modifier = Modifier.weight(1f))
         }
         "line" -> SmallLine(item.text.orEmpty(), item.tone)
         "file" -> FileLine("📎 ${item.name}", item.url, open)
@@ -326,7 +326,7 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
         "tf_ticket" -> DisableSelection {
             TfBlock({ session.perform(item.action) }) {
                 Text(item.head, style = type.labelSmall, color = c.textMuted)
-                Text(item.title.keepWords(), style = type.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(item.title.keepWords().found(), style = type.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 item.state?.let { st ->
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.XS), verticalAlignment = Alignment.CenterVertically) {
                         StatusIndicator(st.label, st.tone, StatusStyle.DOT_TEXT)
@@ -354,7 +354,7 @@ private fun UserBubble(item: ChatItem, open: OpenLink, base: String, onZoom: (Ch
         if (!item.text.isNullOrEmpty()) {
             val underline = LocalLinkUnderline.current
             val shown = remember(item.text, item.links, c.accent) { linkedTextOf(item.text!!, item.links, c.accent, underline, open) }
-            Text(shown, style = type.bodyLarge, color = c.text)
+            Text(shown.found(), style = type.bodyLarge, color = c.text)
         }
         item.files.forEach { f ->
             if (f.image && f.url != null) {
@@ -410,7 +410,7 @@ private fun TfAsk(item: ChatItem, session: GriffinSession) {
         DisableSelection {
             TfBlock(null) {
                 Text(item.head, style = type.labelSmall, color = c.textMuted)
-                Text(item.title.keepWords(), style = type.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(item.title.keepWords().found(), style = type.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
                     Icon(MoonletIcons.CheckCircle, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(IconSize.S))
                     Text(answered.keepWords(), style = type.bodySmall, color = c.textMuted, maxLines = 2, modifier = Modifier.weight(1f))

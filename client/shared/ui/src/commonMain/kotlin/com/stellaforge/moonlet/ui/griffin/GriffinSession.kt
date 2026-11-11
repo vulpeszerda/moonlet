@@ -9,7 +9,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import com.stellaforge.moonlet.core.griffin.GriffinCache
 import com.stellaforge.moonlet.core.griffin.GriffinDo
+import com.stellaforge.moonlet.core.griffin.GriffinLocal
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
@@ -64,6 +66,7 @@ internal data class PendingSend(
  * 네이티브 그리핀 대화 화면 하나의 상태(LEADER-704). 화면 스택의 그 화면(UiEntry)에 붙어 있어 다른 탭에 갔다 와도 쓰던 글·붙인 파일이 남는다.
  * 데이터는 [repo]의 대화 데이터(서버 cc_view.py), 갱신은 SDUI와 같은 웹소켓 ui 주제 알림([invalidations]) + 데이터의 refresh(초)다.
  * 동작은 서버의 같은 액션(op)을 부르고, 끝나면 데이터를 다시 받는다(SDUI가 화면을 다시 그리던 것과 같다).
+ * [cache]가 있으면 쓰던 글·스크롤 자리·펼친 도구 묶음·마지막 대화를 기기에 두고, 새로 만들 때 그것부터 보인다(LEADER-724 3).
  */
 @Stable
 internal class GriffinSession(
@@ -71,8 +74,16 @@ internal class GriffinSession(
     val sid: Int,
     private val scope: CoroutineScope,
     private val onError: (ApiException) -> Unit = {},
+    private val cache: GriffinCache? = null,
 ) {
-    var view by mutableStateOf<GriffinView?>(null)
+    private var local: GriffinLocal = cache?.local(sid) ?: GriffinLocal()
+
+    /** 처음엔 기기에 둔 마지막 대화(있으면) — 화면을 열자마자 보이고, 받으면 바뀐 것만 이어 붙인다(LEADER-724 3). */
+    var view by mutableStateOf<GriffinView?>(cache?.view(sid))
+        private set
+
+    /** 보이는 대화가 기기에 둔 것이고 아직 서버에서 받지 못했다. 그동안 상단 바에 받는 중을 보인다. */
+    var stale by mutableStateOf(view != null)
         private set
     var error by mutableStateOf<String?>(null)
         private set
@@ -80,15 +91,23 @@ internal class GriffinSession(
         private set
 
     /** 받은 대화 쪽수(한 쪽 30개 이벤트, 서버 PAGE). [이전 보기]가 하나씩 늘린다. */
-    var pages by mutableStateOf(1)
+    var pages by mutableStateOf(view?.pages ?: 1)
         private set
 
     /** [이전 보기]로 옛 대화를 받는 중. */
     var loadingMore by mutableStateOf(false)
         private set
 
-    /** 입력창 글(커서까지). 다시 받아도 그대로 — 쓰던 글은 사람의 것이다. */
-    var text by mutableStateOf(TextFieldValue(""))
+    private var typed by mutableStateOf(TextFieldValue(local.draft, TextRange(local.draft.length)))
+
+    /** 입력창 글(커서까지). 다시 받아도 그대로 — 쓰던 글은 사람의 것이다. 글이 바뀌면 기기에 둔다(앱을 껐다 켜도 남게, LEADER-724 3). */
+    var text: TextFieldValue
+        get() = typed
+        set(value) {
+            val changed = value.text != typed.text
+            typed = value
+            if (changed) keep(local.copy(draft = value.text))
+        }
 
     /** 입력창에 붙인 파일(하나씩 맡기는 중이면 uploading). */
     val files = mutableStateListOf<ComposerFile>()
@@ -109,8 +128,14 @@ internal class GriffinSession(
     /** 보내자마자 띄운 내 말(LEADER-724 1). 서버가 받은 뒤 새로 받은 데이터에 실리면 걷는다. */
     val pending = mutableStateListOf<PendingSend>()
 
-    /** 펼친 도구 묶음(줄 key, LEADER-724 2). 목록 밖으로 스크롤됐다 돌아와도·다시 받아도·다른 탭에 갔다 와도 펼친 채로 둔다. */
-    val unfolded = mutableStateMapOf<String, Boolean>()
+    /** 펼친 도구 묶음(줄 key, LEADER-724 2). 목록 밖으로 스크롤됐다 돌아와도·다시 받아도·다른 탭에 갔다 와도·앱을 껐다 켜도(3) 펼친 채로 둔다. */
+    val unfolded = mutableStateMapOf<String, Boolean>().apply { local.unfolded.forEach { put(it, true) } }
+
+    /** 대화 안 찾기(LEADER-724 3). 화면에 붙여 다른 탭에 갔다 와도 찾던 그대로다. */
+    val find = GriffinFind()
+
+    /** 이 세션을 마지막으로 볼 때의 스크롤 자리(맨 아래였으면 null). 화면이 처음 한 번 꺼내 그 자리로 간다. */
+    private var restoreAt: Pair<String, Int>? = local.anchor?.let { it to local.offset }
 
     /** 입력창에 포커스를 달라는 횟수([quote]가 올린다). 화면은 바뀔 때마다 입력창을 고른다. */
     var focusAsks by mutableStateOf(0)
@@ -153,6 +178,8 @@ internal class GriffinSession(
             view = got.mergedInto(old) ?: repo.view(sid, pages) // 앱에 없는 줄이 "같음"으로 왔다 — 전체로 맞춘다
             if (since == null) wantFull = false
             error = null
+            stale = false
+            view?.let { cache?.putView(sid, it) }
             pending.removeAll { it.accepted != null && it.accepted < id }
         } catch (e: CancellationException) {
             throw e
@@ -177,7 +204,7 @@ internal class GriffinSession(
                 wake.trySend(Unit)
             }
         }
-        load(quiet = view != null)
+        load(quiet = view != null && !stale)
         while (true) {
             val every = view?.refresh?.takeIf { it > 0 }
             val woke = if (every == null) {
@@ -191,6 +218,26 @@ internal class GriffinSession(
             val all = ServerUiRepository.ALL_TOPICS in topics
             if (!woke || all || mine.any { it in topics }) load(full = all)
         }
+    }
+
+    /** 도구 묶음 하나를 펼치거나 접는다. 기기에도 둔다. */
+    fun toggleFold(key: String) {
+        if (unfolded[key] == true) unfolded.remove(key) else unfolded[key] = true
+        keep(local.copy(unfolded = unfolded.keys.toList()))
+    }
+
+    /** 앞서 본 스크롤 자리(줄 key · 그 줄 위끝에서 내려 본 px). 한 번만 준다 — 두 번째부터는 화면 스택이 자리를 기억한다. */
+    fun takeRestore(): Pair<String, Int>? = restoreAt.also { restoreAt = null }
+
+    /** 지금 스크롤 자리를 기기에 둔다. [anchor]가 null이면 맨 아래 — 다음에 열면 늘 그렇듯 맨 아래부터. */
+    fun keepScroll(anchor: String?, offset: Int) {
+        val o = if (anchor == null) 0 else offset
+        if (local.anchor != anchor || local.offset != o) keep(local.copy(anchor = anchor, offset = o))
+    }
+
+    private fun keep(next: GriffinLocal) {
+        local = next
+        cache?.putLocal(sid, next)
     }
 
     /** [이전 보기]: 한 쪽 더 받는다. 실패하면 쪽수를 되돌린다. */
