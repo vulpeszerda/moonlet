@@ -55,6 +55,7 @@ import com.stellaforge.moonlet.core.griffin.ReposPage
 import com.stellaforge.moonlet.core.griffin.SchedulePage
 import com.stellaforge.moonlet.core.griffin.SchedulesPage
 import com.stellaforge.moonlet.core.griffin.SheetItem
+import com.stellaforge.moonlet.core.griffin.TicketsPage
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
@@ -109,7 +110,7 @@ import kotlinx.serialization.json.JsonPrimitive
 /** 이 파일이 그리는 작은 화면 route(DV-804, 서버 cc_view.PAGES와 같다). 옛 앱·기존 그리핀은 같은 route를 SDUI로 받는다. */
 internal val GRIFFIN_PAGE_ROUTES = setOf(
     "admin.cc/rename", "admin.cc/close", "admin.cc/repos", "admin.cc/menu", "admin.cc/options", "admin.cc/models",
-    "admin.cc/schedules", "admin.cc/schedule", "admin.cc/schedule/edit",
+    "admin.cc/schedules", "admin.cc/schedule", "admin.cc/schedule/edit", "admin.cc/session/tickets",
 )
 
 /** SDUI 폼 화면의 줄 폭 한도(서버 nodes.FORM_WIDTH — 제목 바꾸기). */
@@ -346,6 +347,7 @@ private fun PageBody(d: GriffinPage, state: GriffinPageState, listState: LazyLis
         d.schedules?.let { sc -> item(key = "schedules") { SchedulesBody(sc, perform) } }
         d.schedule?.let { sc -> item(key = "schedule") { ScheduleBody(sc, state, perform) } }
         d.scheduleEdit?.let { e -> item(key = "schedule-edit") { ScheduleEditBody(e, state) } }
+        d.tickets?.let { t -> item(key = "tickets") { TicketsBody(t, perform) } }
         d.empty?.let { e ->
             item(key = "empty") {
                 Block {
@@ -531,6 +533,28 @@ private fun SchedulesBody(p: SchedulesPage, perform: (GriffinDo) -> Unit) {
                             }, trailingTouch = true)
                     }
                 })
+            }
+        }
+    }
+}
+
+/** 이 대화의 tf 지시(SDUI session_tickets): 답을 기다려요(앞 체크 · 작은 머리 · 제목 · 뒤 화살표) · 맡긴 지시 · 이어 받은 티켓(티켓 카드). */
+@Composable
+private fun TicketsBody(t: TicketsPage, perform: (GriffinDo) -> Unit) {
+    val c = MoonletTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+        if (t.waiting.isNotEmpty()) Block { SectionHeader("답을 기다려요") }
+        t.waiting.forEach { w ->
+            Block {
+                ListRow(w.title, overline = w.overline, onClick = w.action?.let { a -> { perform(a) } },
+                    leading = { Icon(MoonletIcons.TaskAlt, contentDescription = null, tint = c.accent) },
+                    trailing = { Icon(MoonletIcons.ChevronRight, contentDescription = null, tint = c.textMuted) })
+            }
+        }
+        listOf("맡긴 지시" to t.sent, "이어 받은 티켓" to t.taken).forEach { (title, cards) ->
+            if (cards.isNotEmpty()) Block { SectionHeader(title) }
+            cards.forEach { card ->
+                Block { TfTicketCard(card.head, AnnotatedString(card.title.keepWords()), card.state, card.owner, card.action?.let { a -> { perform(a) } }) }
             }
         }
     }

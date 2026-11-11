@@ -2039,6 +2039,14 @@ def test_session_chip_and_its_ticket_list(env):
     assert [n["headline"] for n in items] == ["결정"]  # 답을 기다리는 UP-10(제목 '결정')
     texts = [n.get("text") or n.get("label") for n in walk(tickets["body"]) if n.get("type") in ("text", "status")]
     assert texts[-3:] == ["tf에 맡김 · UP-10", "알림 화면", "내 차례"]  # 맡긴 지시 카드 — inbox에 있는 티켓은 끝난 게 아니라 사람 차례
+    # 그리핀 알파는 같은 목록을 데이터로 받아 네이티브로 그린다(DV-804) — 같은 줄·같은 카드
+    page = client.get("/api/cc/page", params={"route": "admin.cc/session/tickets", "s": "8"}, headers=owner).json()["tickets"]
+    assert [(w["overline"], w["title"]) for w in page["waiting"]] == [("결정 요청 · UP-10", "결정")]
+    assert page["waiting"][0]["do"] == {"route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-10"}}
+    card = page["sent"][0]
+    assert (card["head"], card["title"], card["state"]["label"]) == ("tf에 맡김 · UP-10", "알림 화면", "내 차례") and not page["taken"]
+    none = client.get("/api/cc/page", params={"route": "admin.cc/session/tickets", "s": "3"}, headers=owner).json()
+    assert none["empty"]["title"] == "이 대화에서 tf에 맡긴 지시가 없어요" and "tickets" not in none
 
 
 def test_continued_ticket_is_not_shown_as_sent(env, monkeypatch):

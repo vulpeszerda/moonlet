@@ -1102,6 +1102,28 @@ def schedule_edit_page(ctx: UiContext) -> dict:
             }}
 
 
+def session_tickets_page(ctx: UiContext) -> dict:
+    """이 대화의 tf 지시(SDUI session_tickets): 답을 기다려요(보고·결정 줄) · 맡긴 지시 · 이어 받은 티켓(대화 화면과 같은 티켓 카드).
+    누르면 tf 티켓 화면(대화 화면 카드와 같은 길)."""
+    sid = ui._sid(ctx)
+    topics = [session_topic(sid)]
+    summary = ui.tf_session_links(ctx, sid)
+    if summary is None:
+        return {"v": VIEW_VERSION, "title": "이 대화의 tf 지시", "topics": topics,
+                "empty": {"title": "이 대화에서 tf에 맡긴 지시가 없어요", "icon": "send"}}
+    node_id = summary["node"]
+    waiting = [{"overline": f"{ui.TF_KIND.get('report' if tfcore.is_report(i) else 'decision')} · {i['id']}",
+                "title": i.get("title") or i["id"], "do": tf_ticket_do(node_id, i["id"])} for i in summary["waiting"] or []]
+    events = [{"ticket": x["root"], "title": x.get("title") or x["root"], "node": node_id, "continued": ui.continued(x)}
+              for x in reversed(summary["links"])]
+    info = ui.tf_states(ctx, [{"kind": "tf_ticket", "data": d} for d in events], links=False)
+    return {"v": VIEW_VERSION, "title": "이 대화의 tf 지시", "topics": [*topics, "tf"], "tickets": {
+        "waiting": waiting,
+        "sent": [tf_ticket_item(d, info) for d in events if not d["continued"]],
+        "taken": [tf_ticket_item(d, info) for d in events if d["continued"]],
+    }}
+
+
 # 앱이 네이티브로 그리는 작은 화면. 여기 없는 route는 404 — 앱은 SDUI로 그린다.
 PAGES = {
     "admin.cc/rename": rename_page,
@@ -1113,6 +1135,7 @@ PAGES = {
     "admin.cc/schedules": schedules_page,
     "admin.cc/schedule": schedule_page,
     "admin.cc/schedule/edit": schedule_edit_page,
+    "admin.cc/session/tickets": session_tickets_page,
 }
 
 
