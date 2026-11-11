@@ -128,7 +128,8 @@ class MoonletApi(
     suspend fun menuBadges(): MenuBadges = call(HttpMethod.Get, "api/ui/badges")
 
     // ---- 그리핀 대화 데이터(네이티브 화면, LEADER-704) ----
-    internal suspend fun griffinSession(sid: Int, pages: Int): GriffinView = call(HttpMethod.Get, "api/cc/sessions/$sid?pages=$pages")
+    internal suspend fun griffinSession(sid: Int, pages: Int, since: Int? = null): GriffinView =
+        call(HttpMethod.Get, "api/cc/sessions/$sid?pages=$pages" + (since?.let { "&since=$it" } ?: ""))
 
     internal suspend fun griffinOp(sid: Int, name: String, request: OpRequest): OpResult =
         call(HttpMethod.Post, "api/cc/sessions/$sid/op/$name") { setBody(request) }

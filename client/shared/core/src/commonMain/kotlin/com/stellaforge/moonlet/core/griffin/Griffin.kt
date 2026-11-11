@@ -76,11 +76,13 @@ data class StateDot(val label: String = "", val tone: String = "idle")
  * time(label) · user(text, links, files) · model(name) · answer(doc) · copy(text = 복사할 답 또는 null, regen) ·
  * tools(title, lines) · error(text) · line(text, tone) · file(name, url) · todos(items) ·
  * tf_ticket(head, title, state, owner, do) · tf_ask(head, ticket, node, title, question, choices, answered, needs, do) · tf_notice(text, do).
+ * 바뀐 것만 받을 때([GriffinView.delta]) 앱이 가진 줄과 같은 줄은 [key]와 [same]만 온다 — [GriffinView.mergedInto]가 앱의 줄로 채운다.
  */
 @Serializable
 data class ChatItem(
     val key: String,
-    val type: String,
+    val type: String = "",
+    val same: Boolean = false,
     val label: String = "",
     val text: String? = null,
     val links: List<TextLink> = emptyList(),
@@ -240,6 +242,10 @@ data class GriffinView(
     val chips: List<Chip> = emptyList(),
     val more: Boolean = false,
     val pages: Int = 1,
+    /** 받은 마지막 이벤트 번호. 다음에 since로 물으면 서버가 바뀐 줄만 준다(DV-782). 옛 서버는 0. */
+    val seq: Int = 0,
+    /** since로 물어 바뀐 줄만 받았다 — 나머지 줄은 [ChatItem.same]. */
+    val delta: Boolean = false,
     val items: List<ChatItem> = emptyList(),
     val live: LiveTurn? = null,
     val asks: List<AskCard> = emptyList(),
@@ -251,7 +257,18 @@ data class GriffinView(
     val menu: List<SheetItem> = emptyList(),
     val refresh: Int? = null,
     val topics: List<String> = emptyList(),
-)
+) {
+    /**
+     * 바뀐 것만 받은 데이터를 [old]의 줄로 채운 온전한 데이터(LEADER-724 1). 순서는 받은 것 그대로 — 빠진 줄은 앱에서도 빠진다.
+     * 전체를 받았으면 그대로. [old]에 없는 key가 [ChatItem.same]으로 오면 맞출 수 없어 null(전체를 다시 받는다).
+     */
+    fun mergedInto(old: GriffinView?): GriffinView? {
+        if (!delta) return this
+        val mine = old?.items.orEmpty().associateBy { it.key }
+        val items = items.map { if (it.same) mine[it.key] ?: return null else it }
+        return copy(delta = false, items = items)
+    }
+}
 
 @Serializable
 data class Undo(val label: String = "되돌리기", @SerialName("do") val action: GriffinDo? = null)
@@ -274,13 +291,14 @@ internal data class OpRequest(val args: JsonObject)
 
 /** 그리핀 대화 데이터 창구. 실시간 갱신 주제는 SDUI와 같은 웹소켓 ui 알림([com.stellaforge.moonlet.core.ui.ServerUiRepository.invalidations])을 쓴다. */
 interface GriffinRepository {
-    suspend fun view(sid: Int, pages: Int): GriffinView
+    /** [since]를 주면(앞서 받은 [GriffinView.seq]) 대화 줄은 바뀐 것만 온다. */
+    suspend fun view(sid: Int, pages: Int, since: Int? = null): GriffinView
 
     suspend fun op(sid: Int, name: String, args: JsonObject): OpResult
 }
 
 class GriffinApi(private val api: MoonletApi) : GriffinRepository {
-    override suspend fun view(sid: Int, pages: Int): GriffinView = api.griffinSession(sid, pages)
+    override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = api.griffinSession(sid, pages, since)
 
     override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = api.griffinOp(sid, name, OpRequest(args))
 }

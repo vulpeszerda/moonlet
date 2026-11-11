@@ -23,10 +23,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.stellaforge.moonlet.core.griffin.AskCard
+import com.stellaforge.moonlet.core.griffin.ChatFile
 import com.stellaforge.moonlet.core.griffin.ChatItem
 import com.stellaforge.moonlet.core.griffin.DocBlock
 import com.stellaforge.moonlet.core.griffin.Greeting
@@ -327,6 +330,29 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
     }
 }
 
+/**
+ * 보내자마자 띄운 내 말풍선(LEADER-724 1) — 서버가 준 내 말 줄과 같은 모양. 사진·파일은 이름 칩으로.
+ * 보내지 못했으면 아래에 "보내지 못했어요" + [다시 보내기].
+ */
+@Composable
+internal fun PendingBubble(p: PendingSend, session: GriffinSession, open: OpenLink, copy: (String, String) -> Unit) {
+    val c = MoonletTheme.colors
+    Column(Modifier.fillMaxWidth().testTag("pending-bubble"), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+        val item = remember(p.key, p.text, p.files) {
+            ChatItem(p.key, "user", text = p.text, files = p.files.map { ChatFile(it.name, it.mime.substringAfter('/').uppercase()) })
+        }
+        ChatRow(item, session, open, copy)
+        if (p.failed) DisableSelection {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.SM, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                Icon(MoonletIcons.Warning, contentDescription = null, tint = c.danger, modifier = Modifier.size(IconSize.S))
+                Text("보내지 못했어요", style = MaterialTheme.typography.labelSmall, color = c.danger)
+                MoonletButton("다시 보내기", { session.resend(p.key) }, variant = ButtonVariant.TEXT, enabled = !session.sending,
+                    modifier = Modifier.testTag("resend"))
+            }
+        }
+    }
+}
+
 /** 결정 카드(AR-32 4.5): 답을 기다리면 선택지 버튼 + 코멘트 칸(눈에 띄는 tinted 카드), 답했으면 가벼운 tf 블록 "답함: …". */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -376,11 +402,76 @@ private fun TfAsk(item: ChatItem, session: GriffinSession) {
     }
 }
 
+/** 블록 하나의 글자 수(흘려 보일 때 세는 단위). 가로줄은 한 글자로 센다. */
+private fun DocBlock.size(): Int = when (t) {
+    "code" -> text.length
+    "table" -> (head + rows.flatten()).sumOf { cell -> cell.sumOf { it.text.length } }
+    "rule" -> 1
+    else -> runs.sumOf { it.text.length }
+}
+
+private fun List<TextRun>.take(n: Int): List<TextRun> {
+    var left = n
+    return buildList {
+        for (r in this@take) {
+            if (left <= 0) break
+            add(if (r.text.length <= left) r else r.copy(text = r.text.take(left)))
+            left -= r.text.length
+        }
+    }
+}
+
+/** 답 글의 앞 [n]글자만. 걸친 블록은 그 안에서 자르고(표는 통째로), 뒤 블록은 뺀다. */
+internal fun List<DocBlock>.firstChars(n: Int): List<DocBlock> {
+    var left = n
+    return buildList {
+        for (b in this@firstChars) {
+            if (left <= 0) break
+            val size = b.size()
+            add(when {
+                size <= left || b.t == "table" || b.t == "rule" -> b
+                b.t == "code" -> b.copy(text = b.text.take(left))
+                else -> b.copy(runs = b.runs.take(left))
+            })
+            left -= size
+        }
+    }
+}
+
+internal fun List<DocBlock>.chars(): Int = sumOf { it.size() }
+
+/** 새로 붙은 글자를 드러내는 시간. 서버는 쓴 글 전체를 1초쯤마다 다시 준다(엔진 live 0.5초 · 서버 알림 1초, DV-782) — 그동안 이어 흐르게. */
+private const val STREAM_MS = 900f
+
+/**
+ * 지금 턴 답을 써지는 대로 흘려 보인다(LEADER-724 1): 새 글이 오면 늘어난 글자를 [STREAM_MS] 동안 앞에서부터 조금씩 드러낸다.
+ * 화면을 처음 열 때 이미 쓴 글은 바로 다 보이고, 글이 줄면(다시 쓰기) 바로 맞춘다.
+ */
+@Composable
+internal fun streamed(doc: List<DocBlock>): List<DocBlock> {
+    val total = remember(doc) { doc.chars() }
+    var shown by remember { mutableStateOf(total) }
+    LaunchedEffect(total) {
+        if (total <= shown) {
+            shown = total
+            return@LaunchedEffect
+        }
+        val from = shown
+        val start = withFrameMillis { it }
+        while (shown < total) {
+            val t = withFrameMillis { it } - start
+            shown = (from + (total - from) * (t / STREAM_MS).coerceAtMost(1f)).toInt().coerceAtLeast(from + 1).coerceAtMost(total)
+        }
+    }
+    return if (shown >= total) doc else remember(doc, shown) { doc.firstChars(shown) }
+}
+
 /** 지금 턴(SDUI live_now): 바탕 없는 답 글 → 작업 목록 → 움직이는 점 + 짧은 상태(또는 멈춘 상태 줄) → 답 끝이면 작업 줄 [멈추기]. */
 @Composable
 internal fun LiveRows(live: LiveTurn, session: GriffinSession, open: OpenLink, copy: (String, String) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (live.doc.isNotEmpty()) DocView(live.doc, open, copy)
+        val doc = streamed(live.doc)
+        if (doc.isNotEmpty()) DocView(doc, open, copy)
         if (live.todos.isNotEmpty()) TodoList(live.todos, 12.dp)
         if (live.status.working) WorkingStatus(live.status.text)
         else StatusIndicator(live.status.text, live.status.tone, StatusStyle.DOT_TEXT)

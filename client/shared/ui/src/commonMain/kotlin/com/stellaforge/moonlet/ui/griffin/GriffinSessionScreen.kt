@@ -245,7 +245,8 @@ private fun Conversation(
         v.items.forEach { add(it.key) }
         if (v.live != null) add(LIVE)
         v.asks.forEach { add("ask:${it.id}") }
-        if (v.empty != null) add(EMPTY)
+        session.pending.forEach { add(it.key) }
+        if (v.empty != null && session.pending.isEmpty()) add(EMPTY)
     }
     val stick = rememberStickBottom(listState)
     val jump = rememberCoroutineScope()
@@ -253,7 +254,13 @@ private fun Conversation(
     val rowGap = 12.dp
     // 보낸 뒤 새 pin(방금 보낸 내 말 줄)을 맨 위에 붙인다(LEADER-643). 앞 메시지 끝이 상단 바 아래끝에 닿게(LEADER-680·686)
     val lift = with(density) { (topPad - LocalTopBarInset.current - rowGap).coerceAtLeast(0.dp).roundToPx() }
-    LaunchedEffect(stick, v.pin) { stick.onPin(v.pin, keys.indexOf(v.pin), lift) }
+    // 보내자마자 띄운 말풍선을 먼저 붙이고, 서버의 내 말 줄이 오면 붙임만 그 줄로 넘긴다(LEADER-724 1)
+    val pin = session.pending.lastOrNull()?.key ?: v.pin
+    LaunchedEffect(stick, pin) {
+        val held = stick.pinned
+        if (held != null && held.startsWith(PENDING_PREFIX) && held !in keys) stick.handOver(held, pin, keys.indexOf(pin))
+        else stick.onPin(pin, keys.indexOf(pin), lift)
+    }
     rememberOlder(v, session, listState, keys)
     var composerHeight by remember { mutableStateOf(0.dp) }
     val focus = LocalFocusManager.current
@@ -292,7 +299,8 @@ private fun Conversation(
                 }
                 v.live?.let { live -> item(key = LIVE) { Page { SelectableText { LiveRows(live, session, open, copy) } } } }
                 v.asks.forEach { ask -> item(key = "ask:${ask.id}") { Page { AskCardView(ask, session) } } }
-                v.empty?.let { g -> item(key = EMPTY) { GreetingView(g) } }
+                session.pending.forEach { p -> item(key = p.key, contentType = "user") { Page { SelectableText { PendingBubble(p, session, open, copy) } } } }
+                if (session.pending.isEmpty()) v.empty?.let { g -> item(key = EMPTY) { GreetingView(g) } }
                 // 붙인 내 말이 답이 짧아도 맨 위에 머물게 목록 끝을 채우는 빈 칸
                 if (stick.pinned != null) item(key = FILLER_KEY) { Spacer(Modifier.height(with(density) { stick.filler.toDp() })) }
             }

@@ -1,11 +1,17 @@
 package com.stellaforge.moonlet.ui.griffin
 
 import androidx.compose.ui.text.input.TextFieldValue
+import com.stellaforge.moonlet.core.griffin.DocBlock
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.griffin.TextRun
 import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.core.ui.ServerUiRepository
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import com.stellaforge.moonlet.ui.sdui.ComposerFile
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,8 +37,11 @@ class GriffinSessionTest {
         var result: (String) -> OpResult = { OpResult() }
         var fail: String? = null
 
-        override suspend fun view(sid: Int, pages: Int): GriffinView {
+        val sinces = mutableListOf<Int?>()
+
+        override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView {
             views++
+            sinces += since
             return view.copy(pages = pages)
         }
 
@@ -76,12 +85,113 @@ class GriffinSessionTest {
     }
 
     @Test
-    fun failedSendKeepsTheDraft() {
+    fun sentTextShowsAtOnceAndLeavesWhenTheServerHasIt() {
+        val gate = CompletableDeferred<Unit>()
+        val repo = object : GriffinRepository {
+            var views = 0
+            override suspend fun view(sid: Int, pages: Int, since: Int?) = GriffinView(id = 3).also { views++ }
+            override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = OpResult().also { gate.await() }
+        }
+        val s = GriffinSession(repo, 3, CoroutineScope(Dispatchers.Unconfined))
+        s.text = TextFieldValue("바로 보여야 하는 글")
+        s.send()
+        // 서버가 답하기 전: 입력창은 비고 말풍선이 떠 있다(LEADER-724 1)
+        assertEquals("", s.text.text)
+        assertEquals("바로 보여야 하는 글", s.pending.single().text)
+        assertEquals(0, repo.views)
+        gate.complete(Unit)
+        // 받아들인 뒤 새로 받은 데이터가 서버의 내 말 줄을 가져오면 걷는다
+        assertEquals(1, repo.views)
+        assertTrue(s.pending.isEmpty())
+    }
+
+    @Test
+    fun failedSendKeepsTheBubbleWithResend() {
         val repo = Repo().apply { fail = "세션 엔진이 꺼져 있어요" }
         val s = session(repo)
         s.text = TextFieldValue("지우면 안 되는 글")
         s.send()
-        assertEquals("지우면 안 되는 글", s.text.text)
+        val failed = s.pending.single()
+        assertTrue(failed.failed)
+        assertEquals("지우면 안 되는 글", failed.text) // 글은 말풍선에 남는다
+        repo.fail = null
+        s.resend(failed.key)
+        assertEquals(listOf("send", "send"), repo.ops.map { it.first })
+        assertEquals("지우면 안 되는 글", repo.ops.last().second["text"]!!.jsonPrimitive.content)
+        assertTrue(s.pending.isEmpty())
+    }
+
+    @Test
+    fun overlappingLoadsBecomeOneMore() = runBlocking {
+        val gates = ArrayDeque<CompletableDeferred<Unit>>()
+        var calls = 0
+        val repo = object : GriffinRepository {
+            override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView {
+                calls++
+                CompletableDeferred<Unit>().also { gates += it }.await()
+                return GriffinView(id = 3)
+            }
+            override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
+        }
+        val s = GriffinSession(repo, 3, this)
+        val jobs = List(4) { launch(Dispatchers.Unconfined) { s.load() } }
+        assertEquals(1, calls) // 하나가 받는 중 — 나머지 셋은 다음 한 번을 기다린다
+        gates.removeFirst().complete(Unit)
+        withTimeout(5_000) { while (calls < 2) yield() }
+        gates.removeFirst().complete(Unit)
+        jobs.forEach { it.join() }
+        assertEquals(2, calls) // 네 번 불러 두 번 받았다(11-11 로그: 같은 순간 3건)
+    }
+
+    @Test
+    fun asksOnlyForChangesAfterTheFirstAndAllOnReconnect() = runBlocking {
+        val repo = Repo(GriffinView(id = 3, seq = 41, topics = listOf("admin.cc:s:3")))
+        val s = session(repo)
+        val flow = MutableSharedFlow<Set<String>>(extraBufferCapacity = 8)
+        val job = launch(Dispatchers.Default) { s.run(flow) }
+        withTimeout(5_000) { while (s.view == null || flow.subscriptionCount.value < 1) yield() }
+        flow.emit(setOf("admin.cc:s:3"))
+        withTimeout(5_000) { while (repo.views < 2) yield() }
+        flow.emit(setOf(ServerUiRepository.ALL_TOPICS)) // 다시 연결됨 — 놓친 알림이 있을 수 있어 전체로 맞춘다
+        withTimeout(5_000) { while (repo.views < 3) yield() }
+        job.cancel()
+        assertEquals(listOf(null, 41, null), repo.sinces)
+    }
+
+    /** 서버(test_cc_view 가짜 장면, PR #504)가 실제로 준 응답: 앞서 받은 전체 + since 응답을 합치면 지금 전체와 같다. */
+    @Test
+    fun serverDeltasMergeToTheFullList() {
+        val json = Json { ignoreUnknownKeys = true }
+        val text = javaClass.getResource("/griffin/delta-cases.json")!!.readText()
+        val cases = json.parseToJsonElement(text).jsonArray
+        assertTrue(cases.size >= 3)
+        var same = 0
+        for (c in cases) {
+            val o = c.jsonObject
+            fun get(k: String) = json.decodeFromJsonElement(GriffinView.serializer(), o[k]!!)
+            val since = get("since")
+            assertTrue(since.delta, o["name"].toString())
+            assertEquals(get("full").items, since.mergedInto(get("old"))!!.items, o["name"].toString())
+            if (since.items.any { it.same }) {
+                same++
+                assertEquals(null, since.mergedInto(GriffinView(id = 3)), "앱에 없는 줄이 '같음'이면 맞출 수 없다")
+            }
+        }
+        assertTrue(same >= 2, "'같음' 줄이 실린 응답이 적어도 둘")
+    }
+
+    @Test
+    fun streamingCutsTheAnswerByCharacters() {
+        val doc = listOf(
+            DocBlock(runs = listOf(TextRun("안녕"), TextRun("하세요", bold = true))),
+            DocBlock(t = "code", text = "val x = 1"),
+            DocBlock(t = "p", runs = listOf(TextRun("끝"))),
+        )
+        assertEquals(15, doc.chars())
+        assertEquals(listOf(DocBlock(runs = listOf(TextRun("안녕"), TextRun("하", bold = true)))), doc.firstChars(3))
+        assertEquals(listOf(doc[0], DocBlock(t = "code", text = "val")), doc.firstChars(8))
+        assertEquals(doc, doc.firstChars(15))
+        assertEquals(emptyList(), doc.firstChars(0))
     }
 
     @Test

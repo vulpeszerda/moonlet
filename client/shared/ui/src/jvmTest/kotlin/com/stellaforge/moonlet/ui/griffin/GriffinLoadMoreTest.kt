@@ -45,7 +45,7 @@ class GriffinLoadMoreTest {
     private class Repo(val first: GriffinView) : GriffinRepository {
         val asked = mutableListOf<Int>()
         val older = CompletableDeferred<GriffinView>()
-        override suspend fun view(sid: Int, pages: Int): GriffinView {
+        override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView {
             asked += pages
             return if (pages == 1) first else older.await()
         }
