@@ -165,12 +165,17 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
     }
 
     /**
-     * 붙여 둔 줄([from], 보내자마자 띄운 말풍선)이 목록에서 빠지고 그 자리를 서버의 내 말 줄([to], 목록 [index])이 대신했다 — 스크롤하지 않고 붙임만 넘긴다
-     * (네이티브 그리핀, LEADER-724 1). 서버가 새 줄을 주지 않았으면(대기 말풍선으로 감 · 보내기 전 pin 그대로) 놓고 맨 아래로 간다.
+     * 붙여 둔 줄([from], 보내자마자 띄운 말풍선)이 목록에서 빠지고 그 자리를 서버의 내 말 줄([to], 목록 [index])이 대신했다 — 붙임을 넘기고
+     * 그 줄을 맨 위로 마저 올린다(네이티브 그리핀, LEADER-724 1). 말풍선을 붙이는 스크롤이 도는 중에 서버 줄이 오면 그 스크롤은 끊기므로,
+     * 이어서 올리지 않으면 한 줄쯤 덜 올라간 채 앞 턴 끝 줄이 비치고 아래 빈 칸 때문에 [↓]가 떴다(LEADER-729). 이미 올라가 있으면 움직이지 않는다.
+     * 서버가 새 줄을 주지 않았으면(대기 말풍선으로 감 · 보내기 전 pin 그대로) 놓고 맨 아래로 간다.
      */
     suspend fun handOver(from: String, to: String?, index: Int) {
         if (pinned != from) return
-        if (to == null || to == sentAt || index < 0) jump() else pinned = to
+        if (to == null || to == sentAt || index < 0) return jump()
+        pinned = to
+        snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > index + 1 } // 새 줄이 목록에 들어간 뒤
+        state.animateScrollToItem(index, lift)
     }
 
     /**
