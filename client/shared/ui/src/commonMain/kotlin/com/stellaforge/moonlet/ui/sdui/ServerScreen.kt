@@ -115,16 +115,15 @@ import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Radius
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
-import com.stellaforge.moonlet.ui.griffin.GRIFFIN_SESSION_ROUTE
 import com.stellaforge.moonlet.ui.griffin.GriffinListScreen
 import com.stellaforge.moonlet.ui.griffin.GriffinListState
-import com.stellaforge.moonlet.ui.griffin.GRIFFIN_NEW_ROUTE
+import com.stellaforge.moonlet.ui.griffin.GriffinNative
 import com.stellaforge.moonlet.ui.griffin.GriffinNewScreen
 import com.stellaforge.moonlet.ui.griffin.GriffinNewState
 import com.stellaforge.moonlet.ui.griffin.GRIFFIN_PAGE_ROUTES
 import com.stellaforge.moonlet.ui.griffin.GriffinPageScreen
 import com.stellaforge.moonlet.ui.griffin.GriffinPageState
-import com.stellaforge.moonlet.ui.griffin.griffinListParams
+import com.stellaforge.moonlet.ui.griffin.griffinNative
 import com.stellaforge.moonlet.ui.griffin.GriffinSession
 import com.stellaforge.moonlet.ui.griffin.GriffinSessionScreen
 import kotlinx.coroutines.Job
@@ -204,22 +203,23 @@ internal class UiEntry(
     var more by mutableStateOf<String?>(null)
 
     /**
-     * 네이티브 그리핀 대화 화면(LEADER-704)이면 그 세션 번호. 그 화면을 SDUI로 받지 않고 앱 화면([GriffinSessionScreen])으로 그린다.
+     * 앱이 직접 그리는 그리핀 화면이면 그 종류([griffinNative], DV-804) — SDUI로 받지 않고 앱 화면으로 그린다. 동작은 같은 SDUI 액션을 부른다.
      * '그리핀 알파' 메뉴 스택에서만 켠다([nativeGriffin]) — 기존 그리핀 메뉴·푸시·링크는 SDUI 그대로(집주인 지시 UP-231, 두 벌 관리).
-     */
-    val griffinSid: Int? = if (nativeGriffin && route == GRIFFIN_SESSION_ROUTE) params["s"]?.toIntOrNull() else null
-
-    /**
-     * 알파의 레포·세션 목록·보관함이면 그 목록 데이터를 물을 params(LEADER-724 4, DV-804) — SDUI로 받지 않고 앱 화면([GriffinListScreen])으로 그린다.
      * 앱이 모르는 그리핀 route는 null — SDUI로 그린다.
      */
-    val griffinList: Map<String, String>? = if (nativeGriffin) griffinListParams(route, params) else null
+    val griffin: GriffinNative? = if (nativeGriffin) griffinNative(route, params) else null
 
-    /** 알파의 새 세션 화면이면 참(DV-804) — 앱 화면([GriffinNewScreen])으로 그린다. 동작은 같은 SDUI 액션을 부른다. */
-    val griffinNew: Boolean = nativeGriffin && route == GRIFFIN_NEW_ROUTE
+    /** 대화 화면이면 그 세션 번호(LEADER-704). */
+    val griffinSid: Int? get() = (griffin as? GriffinNative.Session)?.sid
 
-    /** 알파의 작은 화면(제목 바꾸기·세션 보관·레포 관리·세션 메뉴)이면 참(DV-804) — 앱 화면([GriffinPageScreen])으로. 동작은 같은 SDUI 액션. */
-    val griffinPage: Boolean = nativeGriffin && route in GRIFFIN_PAGE_ROUTES
+    /** 레포·세션 목록·보관함이면 목록 데이터를 물을 params(LEADER-724 4). */
+    val griffinList: Map<String, String>? get() = (griffin as? GriffinNative.Listing)?.params
+
+    /** 새 세션 화면이면 참. */
+    val griffinNew: Boolean get() = griffin == GriffinNative.New
+
+    /** 작은 화면([GRIFFIN_PAGE_ROUTES])이면 참. */
+    val griffinPage: Boolean get() = griffin == GriffinNative.Page
 
     /** 네이티브 화면의 상태(쓰던 글·붙인 파일). 화면 스택에 붙여 두어 다른 탭에 갔다 와도 남는다. */
     var native: Any? = null
@@ -627,7 +627,7 @@ internal class ServerScreenViewModel(
     /** 화면을 불러와 [entry]에 채운다. 실패하면 오류 문구를 돌려준다. [quiet]면 로딩 표시를 켜지 않는다. */
     private suspend fun load(entry: UiEntry, keepEdits: Boolean, quiet: Boolean = false): String? {
         // 네이티브 화면은 제 데이터를 스스로 받는다(GriffinSession·GriffinListState·GriffinNewState·GriffinPageState)
-        if (entry.griffinSid != null || entry.griffinList != null || entry.griffinNew || entry.griffinPage) return null
+        if (entry.griffin != null) return null
         if (!quiet) loading = true
         return try {
             // 지금 보이는 화면을 have로 — 바뀐 노드만 받는다(렌더러 21, AR-41)
@@ -717,13 +717,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         val shownScreen = shown.screen
         val leaving = shown !== side
         LeavingScreen(leaving = leaving) {
-            if (shown.griffinSid != null) return@LeavingScreen GriffinEntry(vm, shown, core, base,
-                onBack = if (vm.stack.firstOrNull() !== shown && side === entry) ({ if (shown === vm.current) vm.back() }) else null)
-            if (shown.griffinList != null) return@LeavingScreen GriffinListEntry(vm, shown, core, rootTitle(shown),
-                onBack = if (vm.stack.firstOrNull() !== shown && side === entry) ({ if (shown === vm.current) vm.back() }) else null)
-            if (shown.griffinNew) return@LeavingScreen GriffinNewEntry(vm, shown, core,
-                onBack = if (vm.stack.firstOrNull() !== shown && side === entry) ({ if (shown === vm.current) vm.back() }) else null)
-            if (shown.griffinPage) return@LeavingScreen GriffinPageEntry(vm, shown, core,
+            if (shown.griffin != null) return@LeavingScreen GriffinNativeEntry(vm, shown, core, base, rootTitle(shown),
                 onBack = if (vm.stack.firstOrNull() !== shown && side === entry) ({ if (shown === vm.current) vm.back() }) else null)
             ServerScreenContent(
                 screen = shownScreen,
@@ -762,34 +756,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         if (!leaving) last[0] = paneHeader(role, vm.stack.indexOf(shown))
         val header = last[0]
         LeavingScreen(leaving = leaving) {
-            if (shown.griffinSid != null) return@LeavingScreen GriffinEntry(vm, shown, core, base,
-                onBack = when (header.back) {
-                    PaneBack.Pop -> ({ if (vm.left === shown) vm.back() })
-                    PaneBack.Unfold -> ({ if (shown === vm.current) vm.leftCollapsed = false })
-                    null -> null
-                },
-                onClose = if (header.close) ({ if (shown === vm.current) vm.toRoot() }) else null,
-                onFold = if (header.fold) ({ if (shown === vm.current) vm.leftCollapsed = true }) else null,
-            )
-            if (shown.griffinList != null) return@LeavingScreen GriffinListEntry(vm, shown, core, rootTitle(shown),
-                onBack = when (header.back) {
-                    PaneBack.Pop -> ({ if (vm.left === shown) vm.back() })
-                    PaneBack.Unfold -> ({ if (shown === vm.current) vm.leftCollapsed = false })
-                    null -> null
-                },
-                onClose = if (header.close) ({ if (shown === vm.current) vm.toRoot() }) else null,
-                onFold = if (header.fold) ({ if (shown === vm.current) vm.leftCollapsed = true }) else null,
-            )
-            if (shown.griffinNew) return@LeavingScreen GriffinNewEntry(vm, shown, core,
-                onBack = when (header.back) {
-                    PaneBack.Pop -> ({ if (vm.left === shown) vm.back() })
-                    PaneBack.Unfold -> ({ if (shown === vm.current) vm.leftCollapsed = false })
-                    null -> null
-                },
-                onClose = if (header.close) ({ if (shown === vm.current) vm.toRoot() }) else null,
-                onFold = if (header.fold) ({ if (shown === vm.current) vm.leftCollapsed = true }) else null,
-            )
-            if (shown.griffinPage) return@LeavingScreen GriffinPageEntry(vm, shown, core,
+            if (shown.griffin != null) return@LeavingScreen GriffinNativeEntry(vm, shown, core, base, rootTitle(shown),
                 onBack = when (header.back) {
                     PaneBack.Pop -> ({ if (vm.left === shown) vm.back() })
                     PaneBack.Unfold -> ({ if (shown === vm.current) vm.leftCollapsed = false })
@@ -887,6 +854,27 @@ private fun rememberEntryScope(vm: ServerScreenViewModel, entry: UiEntry, base: 
             moreLoading = { entry.more },
         )
     }
+
+/** 스택의 알파 그리핀 화면 하나를 그 종류([UiEntry.griffin])의 네이티브 화면으로(DV-804). 머리 줄 버튼은 SDUI 화면과 같이 받는다. */
+@Composable
+private fun GriffinNativeEntry(
+    vm: ServerScreenViewModel,
+    entry: UiEntry,
+    core: MoonletCore,
+    base: String,
+    title: String?,
+    onBack: (() -> Unit)?,
+    onClose: (() -> Unit)? = null,
+    onFold: (() -> Unit)? = null,
+) {
+    when (entry.griffin) {
+        is GriffinNative.Session -> GriffinEntry(vm, entry, core, base, onBack, onClose, onFold)
+        is GriffinNative.Listing -> GriffinListEntry(vm, entry, core, title, onBack, onClose, onFold)
+        GriffinNative.New -> GriffinNewEntry(vm, entry, core, onBack, onClose, onFold)
+        GriffinNative.Page -> GriffinPageEntry(vm, entry, core, onBack, onClose, onFold)
+        null -> Unit
+    }
+}
 
 /**
  * 스택의 그리핀 대화 화면 하나를 네이티브 화면으로(LEADER-704). 상태는 그 화면(UiEntry)에 붙여 두고 메뉴 스택의 수명(viewModelScope)으로 돌린다.
