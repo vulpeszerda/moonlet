@@ -71,6 +71,7 @@ import com.stellaforge.moonlet.ui.sdui.SCREEN_ENTER_MS
 import com.stellaforge.moonlet.ui.sdui.SkeletonBody
 import com.stellaforge.moonlet.ui.sdui.ToolChip
 import com.stellaforge.moonlet.ui.sdui.composerBottom
+import com.stellaforge.moonlet.ui.sdui.enterSends
 import com.stellaforge.moonlet.ui.sdui.dismissComposerOnTap
 import com.stellaforge.moonlet.ui.sdui.keepLinksWhole
 import com.stellaforge.moonlet.ui.sdui.rememberPlusTiles
@@ -524,5 +525,7 @@ private fun NewComposer(d: GriffinNew, state: GriffinNewState, open: (String) ->
         modifier = Modifier.testTag("griffin-composer").onFocusChanged { state.focused = it.hasFocus },
         // 첫 지시를 쓰러 오는 화면이라 바로 키보드를(AR-40, SDUI와 같다)
         autofocus = true,
+        // 대화 화면 입력창 아래 단축키 안내 줄만큼 빈 줄 — 세션이 열려 안내가 생겨도 입력창이 제자리다(LEADER-741)
+        footer = if (enterSends) "" else null,
     )
 }

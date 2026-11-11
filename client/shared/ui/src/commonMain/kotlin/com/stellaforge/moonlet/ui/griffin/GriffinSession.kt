@@ -249,8 +249,15 @@ internal class GriffinSession(
             composer = h.composer.copy(value = "", plus = emptyList(), tools = h.composer.tools?.map { it.copy(type = "", action = null) }),
         )
         pending += h.sent.copy(accepted = 0)
-        if (h.focused) focusAsks++
+        if (h.focused) {
+            composerOpen = true
+            focusAsks++
+        }
     }
+
+    /** 입력창을 펼친 채로 시작한다 — 새 세션 화면에서 펼친 입력창으로 보내 이어 받았을 때([seed]). */
+    var composerOpen = false
+        private set
 
     /** 도구 묶음 하나를 펼치거나 접는다. 기기에도 둔다. */
     fun toggleFold(key: String) {

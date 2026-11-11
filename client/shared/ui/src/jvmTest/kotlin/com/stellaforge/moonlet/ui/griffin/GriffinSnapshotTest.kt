@@ -99,7 +99,7 @@ class GriffinSnapshotTest {
             // 뒤 둘이 같은 자리·같은 모양이어야 전환 없이 이어진다. 넓은 창은 두 칸(왼쪽 세션 목록)으로.
             val sending = {
                 GriffinNewState(FixedRepo(new = data), emptyMap(), CoroutineScope(Dispatchers.Unconfined), { _, _, _ -> awaitCancellation() }, {})
-                    .also { s -> runBlocking { s.load() }; s.text = TextFieldValue(SENT_TEXT); s.send() }
+                    .also { s -> runBlocking { s.load() }; s.text = TextFieldValue(SENT_TEXT); s.focused = true; s.send() }
             }
             val opened = { GriffinSession(FixedRepo(), 5, CoroutineScope(Dispatchers.Unconfined)).apply { seed(sending().handoff()!!) } }
             val sent: @Composable () -> Unit = {

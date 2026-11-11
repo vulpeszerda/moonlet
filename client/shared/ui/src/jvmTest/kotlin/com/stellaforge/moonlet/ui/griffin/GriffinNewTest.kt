@@ -111,6 +111,7 @@ class GriffinNewTest {
         assertEquals("새 세션" to "moonlet", v.title to v.subtitle, "서버가 주기 전 상단 바는 새 세션 화면 글 그대로")
         assertEquals(listOf(sent.key), session.pending.map { it.key }, "같은 말풍선")
         assertEquals(1, session.focusAsks, "키보드가 열려 있었으면 대화 입력창도 바로 포커스")
+        assertTrue(session.composerOpen, "펼친 입력창으로 보냈으면 대화 입력창도 펼친 채 시작(접혔다 펼쳐지며 튀지 않게)")
         session.load()
         assertEquals(1, asked)
         assertEquals("버그 고치기", session.view?.title, "제목이 세션 제목으로")

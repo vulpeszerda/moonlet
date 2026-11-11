@@ -94,6 +94,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -471,6 +472,8 @@ internal fun ChatComposer(
     onKey: ((KeyEvent, send: () -> Unit) -> Boolean)? = null,
     /** 입력창 아래 작은 안내 한 줄(그리핀 알파 단축키 안내). */
     footer: String? = null,
+    /** 펼친 채로 시작한다(새 세션 화면에서 이어 받은 대화 입력창, LEADER-741). */
+    startOpen: Boolean = false,
 ) {
     val value = text.text
     val busy = files.any { it.uploading }
@@ -499,7 +502,13 @@ internal fun ChatComposer(
         field.requestFocus()
         keyboard?.show()
     }
-    val expanded = focused || files.isNotEmpty()
+    // 이어 받은 입력창(LEADER-741 — 새 세션 화면에서 펼친 채 보냄): 펼친 채 시작해 포커스가 올 때까지 접지 않는다(접혔다 다시 펼치지 않게)
+    var holdOpen by remember { mutableStateOf(startOpen) }
+    if (holdOpen) LaunchedEffect(Unit) {
+        withTimeoutOrNull(1_000) { snapshotFlow { focused }.first { it } }
+        holdOpen = false
+    }
+    val expanded = focused || holdOpen || files.isNotEmpty()
     CollapseWhenKeyboardHides(focused)
     // 펼침 정도 0(한 줄 알약) → 1(두 줄 카드). 펼칠 때·접을 때 둘 다 이 값이 이어서 움직인다(LEADER-545).
     val open by animateFloatAsState(if (expanded) 1f else 0f, tween(OpenMillis, easing = FastOutSlowInEasing), label = "composer-open")
