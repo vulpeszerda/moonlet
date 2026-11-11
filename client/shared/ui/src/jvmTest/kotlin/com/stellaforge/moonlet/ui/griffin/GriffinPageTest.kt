@@ -4,7 +4,9 @@ import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinPage
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinView
+import com.stellaforge.moonlet.core.griffin.ModelsPage
 import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.griffin.OptionsPage
 import com.stellaforge.moonlet.core.griffin.RenamePage
 import com.stellaforge.moonlet.ui.sdui.UiEntry
 import kotlin.test.Test
@@ -78,6 +80,24 @@ class GriffinPageTest {
             assertTrue(UiEntry(route, mapOf("s" to "1"), nativeGriffin = true).griffinPage, route)
             assertFalse(UiEntry(route, mapOf("s" to "1")).griffinPage, "기존 그리핀은 SDUI 그대로: $route")
         }
-        assertFalse(UiEntry("admin.cc/models", emptyMap(), nativeGriffin = true).griffinPage, "아직 옮기지 않은 화면은 SDUI")
+        assertFalse(UiEntry("admin.cc/nope", emptyMap(), nativeGriffin = true).griffinPage, "옮기지 않은 화면은 SDUI")
+    }
+
+    @Test
+    fun optionsSendBothChoicesAndModelsSendTheSearchWord() = runBlocking {
+        val opts = Repo(GriffinPage(title = "모델·effort", options = OptionsPage(model = "opus", effort = "medium")))
+        val o = state(opts, "admin.cc/options", mapOf("s" to "3"))
+        o.load()
+        assertEquals("opus", o.fields["model"])
+        o.fields["effort"] = "high"
+        o.call("options")
+        assertEquals(mapOf("model" to JsonPrimitive("opus"), "effort" to JsonPrimitive("high")), actions.last().third, "SDUI처럼 두 값을 함께")
+        val models = Repo(GriffinPage(title = "모델 고르기", models = ModelsPage(q = "gemini")))
+        val m = state(models, "admin.cc/models", mapOf("b" to "openrouter", "s" to "10", "q" to "gemini"))
+        m.load()
+        assertEquals("gemini", m.fields["q"])
+        m.fields["q"] = "gpt"
+        m.call("search")
+        assertEquals(JsonPrimitive("gpt"), actions.last().third["q"])
     }
 }

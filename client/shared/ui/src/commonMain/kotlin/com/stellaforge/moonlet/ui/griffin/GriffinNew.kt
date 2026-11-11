@@ -410,15 +410,15 @@ private fun NewBody(
 /** 하나만 고르는 칩 묶음(SDUI chips와 같은 모양). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Chips(choices: List<Choice>, selected: String?, onPick: (String) -> Unit) {
+internal fun Chips(choices: List<Choice>, selected: String?, onPick: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         choices.forEach { c -> MoonletChip(selected = c.id == selected, onClick = { onPick(c.id) }, label = c.label) }
     }
 }
 
-/** 새 대화(OpenRouter)의 모델 줄 — SDUI model_line과 같다: 모델 · 이름 · id + [바꾸기]. */
+/** 새 대화(OpenRouter)·옵션 화면의 모델 줄 — SDUI model_line과 같다: 모델 · 이름 · id + [바꾸기]. */
 @Composable
-private fun ModelLineCard(m: ModelLine, perform: (GriffinDo) -> Unit) {
+internal fun ModelLineCard(m: ModelLine, perform: (GriffinDo) -> Unit) {
     val c = MoonletTheme.colors
     MoonletCard(Modifier.fillMaxWidth()) {
         ListRow(m.name, supporting = m.id, overline = "모델",

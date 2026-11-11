@@ -452,7 +452,7 @@ def test_page_owner_only_unknown_route_and_engine_off(client):
     owner = login(client, OWNER)
     assert page(client, owner, "admin.cc/repos").json() == {"v": 1, "off": True, "title": "레포 관리", "topics": ["admin.cc"]}
     client.app.state.cc = FakeEngine()
-    assert page(client, owner, "admin.cc/models").status_code == 404  # 아직 네이티브가 아닌 화면 → 앱은 SDUI로
+    assert page(client, owner, "admin.cc/nope").status_code == 404  # 네이티브로 그리지 않는 화면 → 앱은 SDUI로
     assert page(client, owner, "admin.cc/rename").status_code == 400  # s 없음
     client.post("/api/admin/members", json={"email": FAMILY, "role_key": "captain"}, headers=owner)
     assert page(client, login(client, FAMILY), "admin.cc/repos").status_code == 403
@@ -464,7 +464,9 @@ def test_pages_say_the_same_as_sdui(client):
     client.app.state.cc = FakeEngine()
     for route, params in (("admin.cc/rename", {"s": "2"}), ("admin.cc/close", {"s": "3"}), ("admin.cc/close", {"s": "7"}),
                           ("admin.cc/close", {"s": "2"}), ("admin.cc/repos", {}), ("admin.cc/menu", {"s": "2"}),
-                          ("admin.cc/menu", {"s": "1"})):
+                          ("admin.cc/menu", {"s": "1"}), ("admin.cc/options", {"s": "3"}), ("admin.cc/options", {"s": "10"}),
+                          ("admin.cc/models", {"b": "openrouter", "m": "deepseek/deepseek-chat"}),
+                          ("admin.cc/models", {"b": "openrouter", "s": "10", "q": "gemini"})):
         sdui = _screen(client, owner, route, params).json()
         data = page(client, owner, route, **params).json()
         assert data["title"] == sdui["title"] and data["topics"] == sdui["topics"], (route, params)
@@ -482,6 +484,22 @@ def test_pages_say_the_same_as_sdui(client):
     assert repos["items"][0]["delete"]["op"] == "delete" and repos["items"][0]["delete"]["args"] == {"id": 1}
     menu = page(client, owner, "admin.cc/menu", s="1").json()["menu"]
     assert [m["title"] for m in menu] == ["제목 바꾸기", "대화 링크 복사", "다시 시작"] and menu[2]["do"]["op"] == "reopen"
+    # 모델·effort: 칩 값·고른 값이 SDUI chips와 같다
+    opts = page(client, owner, "admin.cc/options", s="3").json()["options"]
+    chips = {n["id"]: n for n in walk(_screen(client, owner, "admin.cc/options", {"s": "3"}).json()) if n.get("type") == "chips"}
+    for key, value in (("models", "model"), ("efforts", "effort")):
+        assert [(c["id"], c["label"]) for c in opts[key]] == [(o["value"], o["label"]) for o in chips[value]["options"]]
+        assert opts[value] == chips[value]["value"]
+    prompt = page(client, owner, "admin.cc/options", s="10").json()["prompt"]
+    assert prompt["model"]["do"] == {"route": "admin.cc/models", "params": {"b": "openrouter", "s": "10"}}
+    # 모델 고르기: 줄·고른 표시가 SDUI list_item과 같고, 누르면 pick
+    q = {"b": "openrouter", "s": "10", "q": "gemini"}
+    models = page(client, owner, "admin.cc/models", **q).json()["models"]
+    sdui_items = [n for n in walk(_screen(client, owner, "admin.cc/models", q).json()) if n.get("type") == "list_item"]
+    rows = [i for g in models["groups"] for i in g["items"]]
+    assert [(i["name"], i["detail"], i["current"]) for i in rows] == \
+        [(n["headline"], n["supporting"], bool(n.get("trailing"))) for n in sdui_items]
+    assert models["q"] == "gemini" and rows[0]["do"]["op"] == "pick" and "model" in rows[0]["do"]["args"]
 
 
 def test_page_actions_are_the_sdui_actions(client):
@@ -498,3 +516,7 @@ def test_page_actions_are_the_sdui_actions(client):
     r = action(client, owner, "admin.cc/close", "archive", params={"s": "7"}, args=clean["remove"]["args"]).json()["effects"]
     assert [e["type"] for e in r] == ["back", "back", "toast"]
     assert any(c[0] == "close" and c[1] == 7 for c in fake.calls)
+    r = action(client, owner, "admin.cc/options", "options", params={"s": "3"}, form={"model": "sonnet", "effort": "high"}).json()["effects"]
+    assert r[-1] == {"type": "reload"}
+    r = action(client, owner, "admin.cc/models", "search", params={"b": "openrouter", "s": "10"}, form={"q": "gpt"}).json()["effects"]
+    assert r[-1]["route"] == "admin.cc/models" and r[-1]["params"]["q"] == "gpt"
