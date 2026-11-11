@@ -649,6 +649,16 @@ def model_sheet_screen(j: dict) -> dict:
     return {k: v for k, v in j.items() if k not in ("composer", "dock", "refresh")} | {"title": s["title"], "body": s["body"]}
 
 
+MENU_SHEETS = {"tf-module"}
+
+
+def menu_sheet_screen(j: dict) -> dict:
+    """앱 바 마지막 버튼(⋮)이 여는 바텀시트를 같은 route의 화면 한 장으로."""
+    s = j["actions"][-1]["action"]
+    assert s["type"] == "sheet", s
+    return {k: v for k, v in j.items() if k not in ("composer", "dock", "refresh", "actions")} | {"title": s["title"], "body": s["body"]}
+
+
 def test_snapshot_screens_render(env):
     out = os.environ.get("MOONLET_UI_SNAPSHOT_DIR")
     if out:
@@ -668,6 +678,8 @@ def test_snapshot_screens_render(env):
                 (Path(out) / "json" / f"{name}-open.json").write_text(json.dumps(dock_opened(r.json()), ensure_ascii=False, indent=1))
             if name in MODEL_SHEETS:  # 입력창 모델 칩을 누른 바텀시트(LEADER-708 — 기본 줄·노력 줄)를 화면 한 장으로
                 (Path(out) / "json" / f"{name}-modelsheet.json").write_text(json.dumps(model_sheet_screen(r.json()), ensure_ascii=False, indent=1))
+            if name in MENU_SHEETS:  # 앱 바 ⋮를 누른 바텀시트(UP-236 — 모듈 메뉴)를 화면 한 장으로
+                (Path(out) / "json" / f"{name}-menusheet.json").write_text(json.dumps(menu_sheet_screen(r.json()), ensure_ascii=False, indent=1))
     assert natives and all("items" in v or v.get("off") for k, v in natives.items() if not k.startswith(("list/", "new/", "page/")))
     assert "list/admin-cc-archive" in natives and natives["list/admin-cc-archive"]["sessions"]
     assert natives["new/admin-cc-new"]["agents"] and natives["new/admin-cc-chat-new"]["model"]

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from moonlet_server import tf, tf_module
+from moonlet_server.ui.compat import SHEET_RENDERER
 
 from test_api import OWNER, login
 from test_tf import CHAT_UI, calls
@@ -85,19 +86,33 @@ def clicks(data):
     return [n["click"] for n in walk(data["body"]) if isinstance(n.get("click"), dict)]
 
 
-def test_module_screen_links_to_info_and_chat_for_owner_only(env):
+SHEET_UI = {"X-Moonlet-UI": str(SHEET_RENDERER)}
+
+
+def module_page(client, headers, ui=SHEET_UI):
+    return client.post("/api/ui/screen", json={"route": "tf/module", "params": {"node": "tftf:/", "addr": "/DV"}},
+                       headers=headers | ui).json()
+
+
+def test_module_menu_opens_info_and_chat_for_owner_only(env):
+    """들어가는 길은 앱 바 ⋮ 바텀시트 뒤(집주인 결정 UP-236) — 본문에는 아무것도 더하지 않는다."""
     client, _ = env
     owner = login(client, OWNER)
-    data = screen(client, owner, "tf/module", node="tftf:/", addr="/DV").json()
-    routes = [c.get("route") for c in clicks(data) if c.get("type") == "navigate"]
-    assert "tf/module/info" in routes and "tf/module/chat" in routes
+    data = module_page(client, owner)
+    assert not {"tf/module/info", "tf/module/chat"} & {c.get("route") for c in clicks(data)}  # 본문에는 없다
+    [more] = data["actions"]
+    assert more["description"] == "모듈 메뉴" and more["action"]["type"] == "sheet" and more["action"]["title"] == "구축"
+    items = [n for n in walk(more["action"]["body"]) if n.get("type") == "list_item"]
+    assert [(n["headline"], n["action"]["route"]) for n in items] == [
+        ("설정·프롬프트 보기", "tf/module/info"), ("이 모듈과 대화하기", "tf/module/chat")]
+    # 바텀시트를 못 그리는 옛 앱에는 ⋮가 없다(따로 메뉴 화면을 두지 않음)
+    assert not module_page(client, owner, {"X-Moonlet-UI": str(SHEET_RENDERER - 1)}).get("actions")
     # 접근을 받은 가족에게는 없다 — 모듈 글과 Claude 계정은 집주인 것
     client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
     kid = login(client, "kid@example.com")
     kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")
     action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"}, form={f"{kid_id}:tftf": True})
-    kid_data = screen(client, kid, "tf/module", node="tftf:/", addr="/DV").json()
-    assert not {"tf/module/info", "tf/module/chat"} & {c.get("route") for c in clicks(kid_data)}
+    assert not module_page(client, kid).get("actions")
     assert screen(client, kid, "tf/module/info", node="tftf:/", addr="/DV").status_code == 400
     assert screen(client, kid, "tf/module/chat", node="tftf:/", addr="/DV").status_code == 400
 
@@ -111,9 +126,10 @@ def test_info_shows_settings_prompt_order_and_masks_secrets(env):
                     headers=owner | CHAT_UI)  # 알약(status)은 렌더러 3부터
     assert r.status_code == 200, r.text
     t = texts(r.json())
-    for want in ("에이전트 · claude", "opus", "모델 · ops", "sonnet", "7", "2h", "*/30 * * * *", "모델 바꾸기", "준비 중"):
+    for want in ("에이전트 · claude", "모델 · 노력", "opus · 기본", "운영 일의 모델", "sonnet", "7", "2h", "30분마다", "준비 중"):
         assert want in t, want
-    assert any("다음 실행부터" in x for x in t)
+    assert any(x.startswith("모델 바꾸기는 준비 중이에요") and "#382" in x for x in t)
+    assert "*/30 * * * *" not in t and "추론 강도" not in t
     # 실행 때 받는 순서: 층 규칙 → R&R → RULES → GOALS → MODULE.md(글 속 '# [9]'는 머리가 아니다)
     order = [x for x in t if x[:2] in ("1.", "2.", "3.", "4.", "5.", "6.")]
     assert order == ["1. 층 규칙", "2. R&R(CHARTER.md)", "3. 규칙(RULES.md)", "4. 목표(GOALS.md)", "5. 플레이북(MODULE.md)"]
@@ -127,6 +143,12 @@ def test_info_shows_settings_prompt_order_and_masks_secrets(env):
     assert screen(client, owner, "tf/module/doc", node="tftf:/", addr="/DV", doc="../x").status_code == 400
     # 보기는 홈을 고치지 않는다
     assert before == {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
+
+
+def test_timer_cron_label():
+    from moonlet_server.ui.screens.tf import _cron_label
+    assert [_cron_label(e) for e in ("*/30 * * * *", "15 * * * *", "0 */6 * * *", "0 9 * * *", "30 21 * * 1-5", "1 2 3 4 5")] == [
+        "30분마다", "매시 15분", "6시간마다 0분", "매일 오전 9:00", "평일 오후 9:30", "1 2 3 4 5"]
 
 
 def test_info_without_home_shows_rules_only(env):
@@ -159,6 +181,11 @@ def test_chat_runs_read_only_claude_in_module_home(env, tmp_path):
     first = chat_screen(client, owner)
     assert "요즘 뭐 하고 있어?" in [n.get("label") for n in walk(first["body"])]
     assert first["composer"]["send"] == {"type": "call", "name": "send", "args": {}} and first["stick_bottom"] is True
+    # 받침에 맞춘 조사("구축과 대화" · "구축이 일할 때") · 맨 위 "읽기만 해요" · 빈칸 글에도 읽기만
+    assert first["title"] == "구축과 대화" and first["composer"]["placeholder"] == "구축에게 묻기 · 읽기만 해요"
+    t = texts(first)
+    assert t[0] == "읽기만 해요" and "구축이 일할 때와 같은 규칙·모델(opus)로 답해요." in t
+    assert not any("새 지시 보내기" in x for x in t)
 
     r = action(client, owner, "tf/module/chat", "send", params={"node": "tftf:/", "addr": "/DV"}, form={"text": "UP-10은 왜 이렇게 했어?"})
     assert r.status_code == 200, r.text

@@ -19,10 +19,11 @@ from sqlalchemy import select
 from ... import claude_quota, tf, tf_module
 from ...cc import EngineError, EngineOff
 from ...models import User, UserStatus
-from ..compat import ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER, LINK_RENDERER
+from ..compat import ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER, LINK_RENDERER, SHEET_RENDERER
 from ..nodes import (
-    FORM_WIDTH, back, badge, button, call, card, checkbox, chips, column, composer, copy, divider, empty_state, icon, icon_button, image,
-    image_picker, list_item, navigate, open_menu, open_url, reload, row, screen, spacer, status, text, text_field, toast,
+    FORM_WIDTH, back, badge, button, call, card, checkbox, chips, column, composer, copy, divider, empty_state, icon, icon_button,
+    icon_item, image, image_picker, list_item, navigate, open_menu, open_url, reload, row, screen, sheet, spacer, status, text,
+    text_field, toast,
 )
 from ..nodes import count as nodes_count  # _section의 인자 이름 count와 겹치지 않게
 from .. import links as app_links
@@ -819,24 +820,31 @@ def module_screen(ctx: UiContext) -> dict:
             pause_area,
             spacing="sm", bg="surface", radius="lg", padding="lg", width="fill",
         ),
-        # 모듈 상세(LEADER-733): 설정·프롬프트 보기와 읽기 전용 대화. 모듈 글과 Claude 계정은 집주인 것이라 집주인에게만
-        # 엔진 몫 줄(@await 등 — 긴 명령 맡기기)은 홈·프롬프트가 없어 뺀다
-        ctx.user.is_owner and m["address"].startswith("/") and _group(
-            _row_item(icon("description", size="m", color="secondary"),
-                      text("설정·프롬프트 보기", style="body_medium", weight=1), _chevron(),
-                      click=navigate("tf/module/info", node=node.id, addr=m["address"])),
-            _row_item(icon("chat", size="m", color="secondary"),
-                      text("이 모듈과 대화하기", style="body_medium", weight=1), _chevron(),
-                      click=navigate("tf/module/chat", node=node.id, addr=m["address"])),
-        ),
         chips("filter", [(k, f"{label} {counts[k]}" if k in counts else label) for k, label in MODULE_FILTERS], current, action=call("filter")),
         _group(*rows),
         more and button("더 보기", call("more"), variant="outlined", width="fill"),
         not rows and _empty("티켓이 없어요"),
         pause_footer,
+        actions=_module_menu(ctx, node, m["address"], names[m["address"]]),
         topics=[f"tf:{node.id}"],
         bg=GROUPED,
     )
+
+
+def _module_menu(ctx: UiContext, node: tf.Node, addr: str, name: str) -> list | None:
+    """모듈 상세(LEADER-733): 설정·프롬프트 보기와 읽기 전용 대화는 자주 쓰는 길이 아니라 앱 바 ⋮ 바텀시트 뒤에 둔다(UP-236).
+    모듈 글과 Claude 계정은 집주인 것이라 집주인에게만. 엔진 몫 주소(@await 등)는 홈·프롬프트가 없어 뺀다.
+    바텀시트를 못 그리는 옛 앱에는 ⋮를 달지 않는다(따로 메뉴 화면을 두지 않음)."""
+    if not (ctx.user.is_owner and addr.startswith("/")) or ctx.client_version < SHEET_RENDERER:
+        return None
+    menu = sheet(name, card(
+        icon_item("설정·프롬프트 보기", "description", supporting="모델·받는 일·역할 문서를 봐요",
+                  action=navigate("tf/module/info", node=node.id, addr=addr)),
+        icon_item("이 모듈과 대화하기", "chat", supporting="일할 때와 같은 규칙으로 묻고 답해요 · 읽기만 해요",
+                  action=navigate("tf/module/chat", node=node.id, addr=addr)),
+        padding="none", spacing="none",
+    ))
+    return [icon_button("more_vert", menu, description="모듈 메뉴")]
 
 
 def _ticket_row(ctx: UiContext, node: tf.Node, t: dict, names: dict[str, str]):
@@ -967,19 +975,43 @@ def _setting_rows(info: tf_module.ModuleInfo) -> list:
     timers = info.manifest.get("timers") or []
     accepts = [a.get("kind") for a in info.manifest.get("accepts") or [] if a.get("kind")]
     script = run.get("command") and "taskforce.sdk.agent_module" not in " ".join(map(str, run["command"]))
+    model = f"{info.agent.get('model') or 'CLI 기본'} · {info.agent.get('effort') or '기본'}"
     rows = [
         _kv("실행 방식", "스크립트(LLM 없음)" if script else f"에이전트 · {info.backend}"),
-        not script and _kv("모델", str(info.agent.get("model") or "CLI 기본"),
-                           None if info.backend == "claude" else f"{info.backend}의 모델"),
-        *[_kv(f"모델 · {k}", str(v)) for k, v in models.items()],
-        *[_kv(f"에이전트 · {k}", str(v)) for k, v in backends.items()],
-        not script and _kv("추론 강도", "CLI 기본", "tf가 아직 정하지 않아요"),
+        not script and _model_row(model, None if info.backend == "claude" else f"{info.backend}의 모델"),
+        *[_kv(f"{_kind(k)} 일의 모델", str(v)) for k, v in models.items()],
+        *[_kv(f"{_kind(k)} 일의 에이전트", str(v)) for k, v in backends.items()],
         _kv("동시 실행", str(run.get("concurrency", 1))),
         run.get("timeout") and _kv("한 번 실행 한도", str(run["timeout"])),
         accepts and _kv("받는 일", ", ".join(_kind(k) for k in accepts)),
-        *[_kv(f"정기 일정 · {t.get('name')}", str(t.get("cron") or t.get("every") or "")) for t in timers],
+        *[_kv(f"정기 일정 · {t.get('name')}", _cron_label(str(t["cron"])) if t.get("cron") else str(t.get("every") or ""))
+          for t in timers],
     ]
     return [r for r in rows if r]
+
+
+def _cron_label(expr: str) -> str:
+    """cron → "30분마다"·"매시 15분"·"매일 오전 9:00"(그리핀 예약의 풀이 cc_schedule.from_cron). 못 풀면 원문."""
+    from . import cc_schedule  # cc → tf → cc_schedule → cc 순환을 피해 쓸 때 불러온다
+    f = cc_schedule.from_cron(expr)
+    if f["kind"] == "minutes":
+        return f"{f['every_m']}분마다"
+    if f["kind"] == "hours":
+        return cc_schedule.time_label(f) if f["every_h"] == "1" else f"{f['every_h']}시간마다 {int(f['minute'])}분"
+    if f["kind"] in ("daily", "weekdays"):
+        return f"{dict(cc_schedule.KINDS)[f['kind']]} {cc_schedule.time_label(f)}"
+    return expr
+
+
+def _model_row(value: str, sub: str | None):
+    """모델 · 노력 — 바꾸는 엔진 명령(taskforce-engine#382)이 생길 때까지 '준비 중'으로 보기만 한다(누를 수 없음)."""
+    return _row_item(
+        text("모델 · 노력", style="body_medium", color="on_surface_variant"),
+        column(text(value, style="body_medium", color="text_muted", align="end"),
+               sub and text(sub, style="body_small", color="on_surface_variant", align="end"),
+               spacing="none", weight=1, align="end"),
+        _pill("준비 중"),
+    )
 
 
 @ui_screen("tf/module/info")
@@ -998,16 +1030,8 @@ def module_info_screen(ctx: UiContext) -> dict:
         _section("설정"),
         _group(*_setting_rows(info)) if info.home else _empty("설정 파일을 읽지 못했어요"),
         # 편집(지시 2): 엔진 명령이 생길 때까지 보기만(Leader 설계 방향 — 남의 홈 파일을 고치지 않는다)
-        column(
-            row(icon("edit", size="m", color="outline"), text("모델 바꾸기", style="title_small", font_weight="semibold", weight=1),
-                _pill("준비 중"), spacing="sm", align="center", width="fill"),
-            text("tf 엔진에 모듈 설정을 바꾸는 기능이 생기면 여기서 바꿀 수 있어요. 지금은 보기만 해요.",
-                 style="body_small", color="on_surface_variant"),
-            text("적용 시점: 바꾸면 다음 실행부터 — 모듈은 실행할 때마다 설정을 다시 읽어서 엔진 재시작이 필요 없어요.",
-                 style="body_small", color="on_surface_variant"),
-            button(f"엔진 issue {tf_module.ENGINE_ISSUE.split('/')[-1]}", open_url(tf_module.ENGINE_ISSUE_URL), variant="text", icon="open_in_new"),
-            spacing="xs", bg="surface", radius="lg", padding="lg", width="fill",
-        ),
+        info.home and text(f"모델 바꾸기는 준비 중이에요(tf 엔진 기능 {tf_module.ENGINE_ISSUE.split('/')[-1]} 기다림). 지금은 보기만 해요.",
+                           style="body_small", color="text_muted", padding=["none", "xs"]),
         _section("프롬프트", len(info.docs)),
         text("모듈이 일할 때 이 순서로 받아요. 위가 우선이에요.", style="body_small", color="on_surface_variant", padding=["none", "xs"]),
         _group(*[_doc_row(node, addr, d, i) for i, d in enumerate(info.docs, 1)]),
@@ -1070,9 +1094,9 @@ def module_chat_screen(ctx: UiContext) -> dict:
     info = _info(ctx, node, addr)
     model = info.model or "CLI 기본 모델"
     intro = column(
-        text(f"{name}가 일할 때 받는 규칙·플레이북과 같은 모델({model})로 답해요.", style="body_small", color="on_surface_variant"),
-        text("읽기 전용이에요. 모듈 홈의 파일을 읽을 수만 있고, 파일·티켓은 바꾸지 못해요. 일을 시키려면 [새 지시 보내기]를 써 주세요.",
-             style="body_small", color="on_surface_variant"),
+        _pill("읽기만 해요"),
+        text(f"{name}{_josa(name, '이')} 일할 때와 같은 규칙·모델({model})로 답해요.", style="body_small", color="on_surface_variant"),
+        text("파일·티켓은 바꾸지 못해요.", style="body_small", color="on_surface_variant"),
         info.backend != "claude" and text(f"이 모듈은 {info.backend}로 일하지만 대화는 Claude로 해요.", style="body_small", color="error"),
         spacing="xs", bg="surface", radius="lg", padding="lg", width="fill",
     )
@@ -1086,16 +1110,16 @@ def module_chat_screen(ctx: UiContext) -> dict:
     )
     chat = ctx.client_version >= COMPOSER_RENDERER
     old_input = not chat and row(
-        text_field("text", placeholder=f"{name}에게 묻기", multiline=True, weight=1),
+        text_field("text", placeholder=f"{name}에게 묻기 · 읽기만 해요", multiline=True, weight=1),
         icon_button("send", call("send"), description="보내기"),
         spacing="xs", align="center", width="fill",
     )
     return screen(
-        f"{name}와 대화",
+        f"{name}{_josa(name, '와')} 대화",
         intro, examples, *entries, waiting, old_input,
-        actions=[icon_button("refresh", call("reset", confirm="대화를 지우고 새로 시작할까요?"), description="새 대화")] if conv.messages else None,
+        actions=[icon_button("add", call("reset", confirm="대화를 지우고 새로 시작할까요?"), description="새 대화")] if conv.messages else None,
         topics=[tf_module.topic(node.id, addr)],
-        **({"composer": composer("text", call("send"), placeholder=f"{name}에게 묻기", disabled=conv.busy,
+        **({"composer": composer("text", call("send"), placeholder=f"{name}에게 묻기 · 읽기만 해요", disabled=conv.busy,
                                  hint="답을 기다리는 중이에요" if conv.busy else None),
             "stick_bottom": True} if chat else {}),
         bg=GROUPED,
