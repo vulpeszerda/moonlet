@@ -295,11 +295,14 @@ private fun Conversation(
                     }
                 }
                 v.items.forEach { it ->
-                    item(key = it.key, contentType = it.type) { Page { SelectableText { ChatRow(it, session, open, copy) } } }
+                    // 내 말·답은 말풍선 메뉴(BubbleMenu)가 글 고르기도 맡는다 — 손가락 기기에서 길게 누르기가 부딪히지 않게(LEADER-724 2)
+                    item(key = it.key, contentType = it.type) {
+                        Page { if (it.type in BUBBLE_TYPES) ChatRow(it, session, open, copy) else SelectableText { ChatRow(it, session, open, copy) } }
+                    }
                 }
                 v.live?.let { live -> item(key = LIVE) { Page { SelectableText { LiveRows(live, session, open, copy) } } } }
                 v.asks.forEach { ask -> item(key = "ask:${ask.id}") { Page { AskCardView(ask, session) } } }
-                session.pending.forEach { p -> item(key = p.key, contentType = "user") { Page { SelectableText { PendingBubble(p, session, open, copy) } } } }
+                session.pending.forEach { p -> item(key = p.key, contentType = "user") { Page { PendingBubble(p, session, open, copy) } } }
                 if (session.pending.isEmpty()) v.empty?.let { g -> item(key = EMPTY) { GreetingView(g) } }
                 // 붙인 내 말이 답이 짧아도 맨 위에 머물게 목록 끝을 채우는 빈 칸
                 if (stick.pinned != null) item(key = FILLER_KEY) { Spacer(Modifier.height(with(density) { stick.filler.toDp() })) }
@@ -514,5 +517,6 @@ private fun Composer(
         onStop = if (spec.stop) ({ session.op("stop") }) else null,
         onOpenLink = open,
         modifier = Modifier.testTag("griffin-composer"),
+        focusAsks = session.focusAsks,
     )
 }

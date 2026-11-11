@@ -461,6 +461,7 @@ internal fun ChatComposer(
     modifier: Modifier = Modifier,
     autofocus: Boolean = false,
     enterToSend: Boolean = enterSends,
+    focusAsks: Int = 0,
 ) {
     val value = text.text
     val busy = files.any { it.uploading }
@@ -483,6 +484,11 @@ internal fun ChatComposer(
     if (enabled && autofocus) LaunchedEffect(Unit) {
         field.requestFocus()
         keyboard?.show() // 첫 그림 직후 포커스만으로 키보드가 안 뜨는 기기가 있어 함께 부른다
+    }
+    // 그리핀 알파 [인용해서 답하기](LEADER-724 2): 올라갈 때마다 입력창을 고른다. SDUI는 늘 0이라 하지 않는다
+    if (enabled && focusAsks > 0) LaunchedEffect(focusAsks) {
+        field.requestFocus()
+        keyboard?.show()
     }
     val expanded = focused || files.isNotEmpty()
     CollapseWhenKeyboardHides(focused)

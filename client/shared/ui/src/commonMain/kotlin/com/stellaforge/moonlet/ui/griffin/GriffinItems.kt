@@ -1,6 +1,16 @@
 package com.stellaforge.moonlet.ui.griffin
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -142,14 +152,18 @@ internal fun DocView(blocks: List<DocBlock>, open: OpenLink, onCopy: (String, St
                     RunsText(b.runs, body, open, Modifier.weight(1f))
                 }
                 "sub" -> RunsText(b.runs, body, open, top.padding(start = b.indent.dp))
+                // 코드 줄은 접지 않고 가로로 밀어 본다(LEADER-724 2). [복사]는 밀리지 않는 오른쪽 위
                 "code" -> Box(top.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(Radius.SM))
-                        .border(1.dp, c.line, RoundedCornerShape(Radius.SM)).padding(Space.MD), horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
-                        Text(b.text, style = type.bodyMedium.copy(fontFamily = FontFamily.Monospace), modifier = Modifier.weight(1f))
+                        .border(1.dp, c.line, RoundedCornerShape(Radius.SM)).padding(vertical = Space.MD).padding(start = Space.MD, end = Space.SM),
+                        horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                        Box(Modifier.weight(1f).horizontalScroll(rememberScrollState()).testTag("code-scroll")) {
+                            Text(b.text, style = type.bodyMedium.copy(fontFamily = FontFamily.Monospace), softWrap = false)
+                        }
                         b.copy?.let { copied ->
                             DisableSelection {
                                 Icon(MoonletIcons.Copy, contentDescription = "코드 복사", tint = c.textMuted,
-                                    modifier = Modifier.size(IconSize.M).clickable { onCopy(copied, "코드를 복사했어요") })
+                                    modifier = Modifier.size(IconSize.M).clickable { onCopy(copied, "코드를 복사했어요") }.testTag("code-copy"))
                             }
                         }
                     }
@@ -174,7 +188,13 @@ internal fun DocView(blocks: List<DocBlock>, open: OpenLink, onCopy: (String, St
     }
 }
 
-/** 접힌 한 줄(도구 실행 묶음 · 진행 띠): 회색 제목 + ›. 누르면 아래를 펼친다. [head]가 있으면 제목 대신 그 줄을 폭 가득. */
+/** 접고 펼치는 시간(LEADER-724 2) — 입력창 펼침(Composer OpenMillis)과 같은 결로 짧게. */
+private const val FOLD_MS = 200
+
+/**
+ * 접힌 한 줄(도구 실행 묶음 · 진행 띠): 회색 제목 + ›. 누르면 아래를 펼친다. [head]가 있으면 제목 대신 그 줄을 폭 가득.
+ * 펼치고 접을 때 아래가 [FOLD_MS] 동안 늘고 줄며 흐려졌다 나타나고, ›는 같은 동안 돈다(LEADER-724 2).
+ */
 @Composable
 internal fun Fold(
     title: String,
@@ -185,6 +205,7 @@ internal fun Fold(
     content: @Composable () -> Unit,
 ) {
     val c = MoonletTheme.colors
+    val turn by animateFloatAsState(if (open) 90f else 0f, tween(FOLD_MS, easing = FastOutSlowInEasing), label = "fold-chevron")
     Column(modifier.fillMaxWidth()) {
         DisableSelection {
             Row(
@@ -197,11 +218,17 @@ internal fun Fold(
                     modifier = Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(Space.XS))
                 Icon(MoonletIcons.ChevronRight, contentDescription = if (open) "접기" else "펼치기", tint = c.textMuted,
-                    modifier = Modifier.size(18.dp).rotate(if (open) 90f else 0f))
+                    modifier = Modifier.size(18.dp).rotate(turn))
             }
         }
-        if (open) Column(Modifier.padding(start = if (head != null) 0.dp else Space.SM, top = Space.XS),
-            verticalArrangement = Arrangement.spacedBy(Space.XS)) { content() }
+        AnimatedVisibility(
+            open,
+            enter = expandVertically(tween(FOLD_MS, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) + fadeIn(tween(FOLD_MS)),
+            exit = shrinkVertically(tween(FOLD_MS, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top) + fadeOut(tween(FOLD_MS)),
+        ) {
+            Column(Modifier.padding(start = if (head != null) 0.dp else Space.SM, top = Space.XS).testTag("fold-body"),
+                verticalArrangement = Arrangement.spacedBy(Space.XS)) { content() }
+        }
     }
 }
 
@@ -241,10 +268,13 @@ private fun TfBlock(onClick: (() -> Unit)?, content: @Composable () -> Unit) {
     ) { content() }
 }
 
-/** 대화 줄 하나. 모르는 종류는 그리지 않는다(서버가 새 종류를 먼저 써도 깨지지 않게). */
+/** 말풍선 메뉴(길게 누르기·오른쪽 클릭)가 붙는 줄 종류: 내 말 · Claude 답(LEADER-724 2). 이 줄은 [BubbleMenu]가 글 고르기도 맡는다. */
+internal val BUBBLE_TYPES = setOf("user", "answer")
+
+/** 대화 줄 하나. 모르는 종류는 그리지 않는다(서버가 새 종류를 먼저 써도 깨지지 않게). [again]이면 내 말 메뉴에 [다시 보내기]. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, copy: (String, String) -> Unit) {
+internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, copy: (String, String) -> Unit, again: Boolean = true) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
     when (item.type) {
@@ -255,34 +285,16 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
             HorizontalDivider(Modifier.weight(1f), color = c.line)
         }
         "user" -> Row(Modifier.fillMaxWidth().padding(start = Space.XXL), horizontalArrangement = Arrangement.End) {
-            // 회색 면 + 본문 글자색(LEADER-472). 라이트 surface_raised는 바탕과 같은 흰색이라 surface_container_high(LEADER-505)
-            Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(Radius.LG))
-                .padding(horizontal = Space.MD, vertical = Space.SM).testTag("user-bubble"), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
-                if (!item.text.isNullOrEmpty()) {
-                    val underline = LocalLinkUnderline.current
-                    val shown = remember(item.text, item.links, c.accent) { linkedTextOf(item.text!!, item.links, c.accent, underline, open) }
-                    Text(shown, style = type.bodyLarge, color = c.text)
-                }
-                item.files.forEach { f ->
-                    if (f.image && f.url != null) {
-                        AsyncImage(resolveUrl(LocalGriffinBase.current, f.url!!), contentDescription = f.name, contentScale = ContentScale.Crop,
-                            modifier = Modifier.width(120.dp).aspectRatio(1f).clip(RoundedCornerShape(12.dp)).clickable { open(f.url!!) })
-                    } else {
-                        Row(Modifier.clip(RoundedCornerShape(Radius.MD)).background(c.track).then(if (f.url != null) Modifier.clickable { open(f.url!!) } else Modifier)
-                            .padding(horizontal = Space.SM, vertical = Space.XS), horizontalArrangement = Arrangement.spacedBy(Space.SM),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Icon(MoonletIcons.Description, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(IconSize.L))
-                            Column(Modifier.weight(1f, fill = false)) {
-                                Text(f.name, style = type.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(f.kind, style = type.labelSmall, color = c.textMuted)
-                            }
-                        }
-                    }
-                }
-            }
+            var zoomed by remember { mutableStateOf<ChatFile?>(null) }
+            val base = LocalGriffinBase.current
+            MaybeMenu(item.text.orEmpty(), session, copy, again) { UserBubble(item, open, base) { zoomed = it } }
+            zoomed?.let { f -> ImageViewer(resolveUrl(base, f.url!!), f.name, onOriginal = { open(f.url!!) }, onDismiss = { zoomed = null }) }
         }
         "model" -> Text(item.name, style = type.labelMedium, color = c.textMuted)
-        "answer" -> DocView(item.doc, open, copy)
+        "answer" -> {
+            val plain = remember(item.doc) { item.doc.plainText() }
+            MaybeMenu(plain, session, copy, again = false) { DocView(item.doc, open, copy) }
+        }
         "copy" -> DisableSelection {
             Row {
                 item.text?.let { t ->
@@ -298,8 +310,9 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
             }
         }
         "tools" -> {
-            var unfolded by remember(item.key) { mutableStateOf(false) }
-            Fold(item.title, unfolded, { unfolded = !unfolded }) {
+            // 펼친 상태는 화면 상태에 둔다 — 목록 밖으로 스크롤되면 줄의 remember가 지워져 다시 접히던 것(LEADER-724 2)
+            val unfolded = session.unfolded[item.key] == true
+            Fold(item.title, unfolded, { if (unfolded) session.unfolded.remove(item.key) else session.unfolded[item.key] = true }) {
                 item.lines.forEach { l -> if (l.url != null) FileLine(l.text, l.url, open, l.tone) else SmallLine(l.text, l.tone, if (l.tone == "danger") 3 else 2) }
             }
         }
@@ -330,6 +343,38 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
     }
 }
 
+/** 내 말 말풍선 한 덩이(글 · 사진 · 파일 칩). 사진을 누르면 [onZoom] — 앱 안에서 크게 본다(LEADER-724 2), 브라우저는 그 안 [원본]으로. */
+@Composable
+private fun UserBubble(item: ChatItem, open: OpenLink, base: String, onZoom: (ChatFile) -> Unit) {
+    val c = MoonletTheme.colors
+    val type = MaterialTheme.typography
+    // 회색 면 + 본문 글자색(LEADER-472). 라이트 surface_raised는 바탕과 같은 흰색이라 surface_container_high(LEADER-505)
+    Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(Radius.LG))
+        .padding(horizontal = Space.MD, vertical = Space.SM).testTag("user-bubble"), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+        if (!item.text.isNullOrEmpty()) {
+            val underline = LocalLinkUnderline.current
+            val shown = remember(item.text, item.links, c.accent) { linkedTextOf(item.text!!, item.links, c.accent, underline, open) }
+            Text(shown, style = type.bodyLarge, color = c.text)
+        }
+        item.files.forEach { f ->
+            if (f.image && f.url != null) {
+                AsyncImage(resolveUrl(base, f.url!!), contentDescription = f.name, contentScale = ContentScale.Crop,
+                    modifier = Modifier.width(120.dp).aspectRatio(1f).clip(RoundedCornerShape(12.dp)).clickable { onZoom(f) }.testTag("bubble-image"))
+            } else {
+                Row(Modifier.clip(RoundedCornerShape(Radius.MD)).background(c.track).then(if (f.url != null) Modifier.clickable { open(f.url!!) } else Modifier)
+                    .padding(horizontal = Space.SM, vertical = Space.XS), horizontalArrangement = Arrangement.spacedBy(Space.SM),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(MoonletIcons.Description, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(IconSize.L))
+                    Column(Modifier.weight(1f, fill = false)) {
+                        Text(f.name, style = type.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(f.kind, style = type.labelSmall, color = c.textMuted)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * 보내자마자 띄운 내 말풍선(LEADER-724 1) — 서버가 준 내 말 줄과 같은 모양. 사진·파일은 이름 칩으로.
  * 보내지 못했으면 아래에 "보내지 못했어요" + [다시 보내기].
@@ -341,7 +386,7 @@ internal fun PendingBubble(p: PendingSend, session: GriffinSession, open: OpenLi
         val item = remember(p.key, p.text, p.files) {
             ChatItem(p.key, "user", text = p.text, files = p.files.map { ChatFile(it.name, it.mime.substringAfter('/').uppercase()) })
         }
-        ChatRow(item, session, open, copy)
+        ChatRow(item, session, open, copy, again = false) // 아직 서버에 없는 말 — 다시 보내기는 실패 줄의 [다시 보내기]로
         if (p.failed) DisableSelection {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.SM, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                 Icon(MoonletIcons.Warning, contentDescription = null, tint = c.danger, modifier = Modifier.size(IconSize.S))
