@@ -6,7 +6,8 @@
 moonlet tf의 묶음 배포도 같은 잠금을 쓴다. 강제 업데이트는 집주인이 스위치를 켜고 확인 창까지 눌렀을 때만 붙는다
 (그 배포에 대한 사람 승인, 층 규칙 2절).
 
-둘 다 '전체' 화면 맨 아래 '앱' 묶음에서 연다. 권한은 home으로 검사한다(누구나 보는 앱 소식).
+둘 다 '홈'·'전체' 화면 맨 아래 '앱' 묶음에서 연다(홈은 펼친 데스크톱 사이드바에도 있다, LEADER-751).
+버전 줄을 누르면 그 버전 변경 내용 전문이 시트로 뜬다(notes_sheet — 목록 줄은 2줄에서 잘린다, LEADER-751). 권한은 home으로 검사한다(누구나 보는 앱 소식).
 업데이트 기록은 날짜별 묶음 머리 + 카드 안 줄(변경 내용 · 플랫폼 버전) — '전체' 화면 메뉴 목록과 같은 모양이다.
 같은 날 같은 문구로 낸 Android·데스크톱은 한 줄로 합친다.
 """
@@ -18,20 +19,35 @@ from pathlib import Path
 from ... import release_lock
 from ...release_history import PAST_RELEASES
 from ...releases import PLATFORMS, DeployStatus, ReleaseStore
-from ..nodes import button, call, card, empty_state, list_item, screen, section, status, switch, text, text_field, toast
+from ..nodes import (Command, button, call, card, empty_state, icon, list_item, navigate, screen, section, sheet, status,
+                     switch, text, text_field, toast)
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
 # windows는 desktop(macOS)과 같은 빌드·버전·문구로 내므로 '데스크톱' 하나로 보인다.
 LABELS = {"android": "Android", "desktop": "데스크톱", "windows": "데스크톱"}
+# 업데이트 기록 params platform('지난 버전' 줄이 넘긴다) → 보일 릴리스 플랫폼과 화면 제목. 그 밖의 값·없음은 전체.
+HISTORY_FILTERS = {"android": ({"android"}, "Android 업데이트 기록"),
+                   "desktop": ({"desktop", "windows"}, "데스크톱 업데이트 기록")}
 
 
-def entries(store: ReleaseStore) -> list[tuple[datetime, str, str, str]]:
-    """(게시 시각, 플랫폼 이름, 버전, 변경 내용) 최신순. 게시 서버 기록이 같은 버전의 옛 기록보다 앞선다."""
+def notes_sheet(title: str, when: str | None, versions: str | None, notes: str) -> Command:
+    """버전 하나의 변경 내용 전문 시트(배포 상태·업데이트 기록이 같이 쓴다). 본문은 max_lines 없이 = 자르지 않는다."""
+    return sheet(title,
+                 when and text(when, style="label_small", color="text_muted"),
+                 versions and text(versions, style="body_small", color="text_muted"),
+                 text(notes.strip() or "변경 내용 없음", style="body_large"))
+
+
+def entries(store: ReleaseStore, platforms: set[str] | None = None) -> list[tuple[datetime, str, str, str]]:
+    """(게시 시각, 플랫폼 이름, 버전, 변경 내용) 최신순. 게시 서버 기록이 같은 버전의 옛 기록보다 앞선다.
+    platforms를 주면 그 릴리스 플랫폼 것만."""
     seen: dict[tuple[str, str], tuple[datetime, str, str, str]] = {}
     recorded = [(r.platform, r.version_name, r.published_at, r.notes) for p in PLATFORMS for r in store.history(p)]
     for platform, version, at, notes in recorded + list(PAST_RELEASES):
         key = (LABELS[platform], version)
+        if platforms is not None and platform not in platforms:
+            continue
         if notes.strip() and key not in seen:
             seen[key] = (datetime.fromisoformat(at).astimezone(KST), *key, notes.strip())
     return sorted(seen.values(), key=lambda e: e[0], reverse=True)
@@ -43,7 +59,9 @@ def _rows(items: list[tuple[datetime, str, str, str]]) -> list:
     def flush():
         if lines:
             out.extend([section(f"{day.month}월 {day.day}일"),
-                        card(*[list_item(n, supporting=" · ".join(v)) for n, v in lines.items()], padding="none", spacing="none")])
+                        card(*[list_item(n, supporting=" · ".join(v),
+                                         action=notes_sheet(f"{day.month}월 {day.day}일 업데이트", None, " · ".join(v), n))
+                               for n, v in lines.items()], padding="none", spacing="none")])
     for at, label, version, notes in items:
         if day is None or at.date() != day:
             flush()
@@ -89,8 +107,9 @@ def this_device(ctx: UiContext, latest: dict) -> tuple[str | None, list]:
                                                        supporting="Android·데스크톱 앱에서 이 기기 버전과 비교해 보여요"),
                                              padding="none", spacing="none")]
     candidates = [platform] if platform else ["desktop", "windows"]
-    names = {r.version_code: r.version_name for p in candidates for r in _store(ctx).history(p)}
-    name = names.get(code, f"versionCode {code}")
+    records = {r.version_code: r for p in candidates for r in _store(ctx).history(p)}
+    record = records.get(code)
+    name = record.version_name if record else f"versionCode {code}"
     newest = [latest[p] for p in candidates if latest.get(p)]
     label = DEPLOY_LABELS[platform] if platform else "데스크톱"
     if newest and all(code >= r.version_code for r in newest):
@@ -101,7 +120,9 @@ def this_device(ctx: UiContext, latest: dict) -> tuple[str | None, list]:
         line, tone, word = "Mac·Windows 중 어느 앱인지 몰라 비교하지 못했어요 — 다음 업데이트부터 보여요", "idle", "확인 못 함"
     else:
         line, tone, word = "아직 배포된 버전이 없어요", "idle", "확인 못 함"
-    return platform, [section("이 기기"), card(list_item(f"{label} {name}", supporting=line, trailing=status(word, tone)),
+    notes = record and notes_sheet(f"{label} {name}", _when(record.published_at), None, record.notes)
+    return platform, [section("이 기기"), card(list_item(f"{label} {name}", supporting=line, trailing=status(word, tone),
+                                                        action=notes or None),
                                               padding="none", spacing="none")]
 
 
@@ -162,9 +183,14 @@ def _platform(ctx: UiContext, platform: str, store: ReleaseStore, latest, mine: 
     head = list_item(f"{label} {latest.version_name}" if latest else label,
                      overline=_when(latest.published_at) if latest else None,
                      supporting=(latest.notes.strip() or "변경 내용 없음") if latest else "아직 배포된 버전이 없어요",
-                     trailing=status("이 기기", "live", style="dot_text") if platform == mine else None)
+                     trailing=status("이 기기", "live", style="dot_text") if platform == mine else None,
+                     action=latest and notes_sheet(f"{label} {latest.version_name}", _when(latest.published_at), None, latest.notes))
+    # 업데이트 기록은 Mac·Windows를 '데스크톱' 하나로 합쳐 보이므로 windows도 desktop으로 넘긴다
+    past = latest and list_item("지난 버전", supporting="이 플랫폼에서 지난 업데이트에서 바뀐 것",
+                                trailing=icon("chevron_right", color="text_muted"),
+                                action=navigate("home/releases", platform="android" if platform == "android" else "desktop"))
     phase, info = _phase(ctx, platform, store)
-    out = [section(label), card(head, _phase_row(phase, info), padding="none", spacing="none")]
+    out = [section(label), card(head, _phase_row(phase, info), past, padding="none", spacing="none")]
     if pending is None:
         if q.repo is not None:
             out.append(text("배포를 기다리는 변경을 읽지 못했어요 — 잠시 뒤 다시 열어 주세요", style="body_small", color="text_muted"))
@@ -261,9 +287,10 @@ def flush(ctx: UiContext):
 
 @ui_screen("home/releases")
 def releases(ctx: UiContext) -> dict:
-    rows = _rows(entries(_store(ctx)))
+    platforms, title = HISTORY_FILTERS.get(ctx.params.get("platform", ""), (None, "업데이트 기록"))
+    rows = _rows(entries(_store(ctx), platforms))
     return screen(
-        "업데이트 기록",
+        title,
         *(rows or [empty_state("history", "아직 업데이트 기록이 없어요")]),
         topics=["home"],
         bg="bg_grouped",

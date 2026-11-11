@@ -59,6 +59,7 @@ SNAPSHOTS = [
     ("all", "home/all", {}),
     ("all.family", "home/all", {}),
     ("releases.family", "home/releases", {}),  # 업데이트 기록(LEADER-418): 게시 서버 기록 + 옛 기록
+    ("releases-android", "home/releases", {"platform": "android"}),  # 배포 상태 '지난 버전'이 연 Android만(LEADER-751)
     ("deploy.family", "home/deploy", {}),  # 배포 상태(LEADER-533): 한 버전 뒤 Android 기기에서 연 모습(DEVICE)
     ("deploy", "home/deploy", {}),  # 집주인: 배포를 기다리는 변경(WAITING) + '지금 배포'
     ("checklist", "checklist", {}),
@@ -652,6 +653,13 @@ def model_sheet_screen(j: dict) -> dict:
 
 
 MENU_SHEETS = {"tf-module"}
+NOTES_SHEETS = {"deploy", "releases.family"}
+
+
+def notes_sheet_screen(j: dict) -> dict:
+    """첫 버전 줄(시트를 여는 list_item)을 누른 변경 내용 전문 시트를 같은 route의 화면 한 장으로(LEADER-751)."""
+    s = next(n["action"] for n in walk(j["body"]) if n.get("type") == "list_item" and n.get("action", {}).get("type") == "sheet")
+    return {k: v for k, v in j.items() if k not in ("composer", "dock", "refresh", "actions")} | {"title": s["title"], "body": s["body"]}
 
 
 def menu_sheet_screen(j: dict) -> dict:
@@ -682,6 +690,8 @@ def test_snapshot_screens_render(env):
                 (Path(out) / "json" / f"{name}-modelsheet.json").write_text(json.dumps(model_sheet_screen(r.json()), ensure_ascii=False, indent=1))
             if name in MENU_SHEETS:  # 앱 바 ⋮를 누른 바텀시트(UP-236 — 모듈 메뉴)를 화면 한 장으로
                 (Path(out) / "json" / f"{name}-menusheet.json").write_text(json.dumps(menu_sheet_screen(r.json()), ensure_ascii=False, indent=1))
+            if name in NOTES_SHEETS:  # 버전 줄을 누른 변경 내용 전문 시트(LEADER-751)
+                (Path(out) / "json" / f"{name}-notessheet.json").write_text(json.dumps(notes_sheet_screen(r.json()), ensure_ascii=False, indent=1))
     assert natives and all("items" in v or v.get("off") for k, v in natives.items() if not k.startswith(("list/", "new/", "page/")))
     assert "list/admin-cc-archive" in natives and natives["list/admin-cc-archive"]["sessions"]
     assert natives["new/admin-cc-new"]["agents"] and natives["new/admin-cc-chat-new"]["model"]

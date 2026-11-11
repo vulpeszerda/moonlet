@@ -206,7 +206,7 @@ def test_deploy_status_compares_this_device_with_latest(env):
     store.publish("windows", fake_apk(tmp, b"w44"), version_code=44, version_name="1.0.43", notes="알림을 고쳤어요")
 
     rows = _deploy(client, {"X-Moonlet-Client": "android/52/dev-1"})
-    device, platforms = rows[0], rows[1:]
+    device, platforms = rows[0], [r for r in rows[1:] if r["headline"] != "지난 버전"]
     assert device["headline"] == "Android 0.1.51"
     assert device["trailing"]["label"] == "업데이트 있음" and "0.1.52" in device["supporting"]
     assert [p["headline"] for p in platforms] == ["Android 0.1.52", "데스크톱(Mac) 1.0.44", "데스크톱(Windows) 1.0.43"]
@@ -217,7 +217,7 @@ def test_deploy_status_compares_this_device_with_latest(env):
     # Windows 앱 1.0.43은 Windows 최신이다 — Mac 1.0.44와 비교하지 않는다
     win = _deploy(client, {"X-Moonlet-Client": "desktop/44/dev-2", "X-Moonlet-Release": "windows"})
     assert (win[0]["headline"], win[0]["trailing"]["label"]) == ("데스크톱(Windows) 1.0.43", "최신")
-    assert win[3]["trailing"]["label"] == "이 기기"
+    assert [r for r in win[1:] if r["headline"] != "지난 버전"][2]["trailing"]["label"] == "이 기기"
     mac = _deploy(client, {"X-Moonlet-Client": "desktop/44/dev-3", "X-Moonlet-Release": "desktop"})
     assert mac[0]["trailing"]["label"] == "업데이트 있음"
     # X-Moonlet-Release 전 데스크톱 앱: 어느 쪽인지 몰라 둘 다 이상일 때만 최신
@@ -226,7 +226,54 @@ def test_deploy_status_compares_this_device_with_latest(env):
     # 앱 안 업데이트가 없는 기기(웹·iOS)·헤더 없음은 비교하지 않고 플랫폼 줄만
     for h in ({"X-Moonlet-Client": "web//dev-4"}, {}):
         rows = _deploy(client, h)
-        assert rows[0]["headline"] == "이 기기는 앱 안 업데이트를 쓰지 않아요" and len(rows) == 4
+        assert rows[0]["headline"] == "이 기기는 앱 안 업데이트를 쓰지 않아요" and len(rows) == 7  # 플랫폼마다 머리 줄 · 지난 버전
+
+
+def test_version_rows_open_full_notes_sheet_and_past_versions(env):
+    """버전 줄을 누르면 그 버전 변경 내용 전문 시트, '지난 버전'은 그 플랫폼 업데이트 기록(집주인 지시 LEADER-751)."""
+    client, store, tmp = env
+    long_note = "그리핀 대화창을 다듬었어요. " * 30  # 목록 줄(2줄)에서 잘리는 길이
+    store.publish("android", fake_apk(tmp, b"a1"), version_code=78, version_name="0.1.77", notes="옛 안드로이드")
+    store.publish("android", fake_apk(tmp, b"a2"), version_code=79, version_name="0.1.78", notes=long_note)
+    store.publish("windows", fake_apk(tmp, b"w"), version_code=50, version_name="1.0.49", notes="윈도우 창을 고쳤어요.")
+
+    rows = _deploy(client, {"X-Moonlet-Client": "android/78/dev-1"})
+    by = {r["headline"]: r for r in rows}
+    head = rows[1]
+    assert head["headline"] == "Android 0.1.78" and head["action"]["type"] == "sheet"
+    assert head["action"]["title"] == "Android 0.1.78"
+    body = head["action"]["body"]
+    assert body[-1]["text"] == long_note.strip() and "max_lines" not in body[-1]  # 자르지 않은 전문
+    assert body[0]["text"].endswith(" 배포")
+    # '지난 버전': android는 android, windows는 desktop(업데이트 기록이 Mac·Windows를 '데스크톱' 하나로 합친다)
+    past = [r["action"] for r in rows if r["headline"] == "지난 버전"]
+    assert past == [{"type": "navigate", "route": "home/releases", "params": {"platform": "android"}},
+                    {"type": "navigate", "route": "home/releases", "params": {"platform": "desktop"}}]
+    assert "action" not in by["데스크톱(Mac)"]  # 게시된 버전이 없으면 시트·'지난 버전' 없음
+    # '이 기기'(0.1.77) 줄도 그 버전 노트
+    assert rows[0]["headline"] == "Android 0.1.77" and rows[0]["action"]["body"][-1]["text"] == "옛 안드로이드"
+    # 기록에 없는 버전이면 누를 곳 없음
+    assert "action" not in _deploy(client, {"X-Moonlet-Client": "android/3/dev-1"})[0]
+
+    def releases(params):
+        data = client.post("/api/ui/screen", json={"route": "home/releases", "params": params},
+                           headers=login(client, OWNER) | {"X-Moonlet-UI": "12"}).json()
+        return data["title"], [n for n in _walk(data["body"]) if n.get("type") == "list_item"]
+
+    title, items = releases({"platform": "android"})
+    assert title == "Android 업데이트 기록"
+    assert items and all(i["supporting"].startswith("Android ") and "데스크톱" not in i["supporting"] for i in items)
+    newest = next(i for i in items if i["supporting"] == "Android 0.1.78")
+    today = datetime.now(KST)
+    assert newest["action"]["type"] == "sheet" and newest["action"]["title"] == f"{today.month}월 {today.day}일 업데이트"
+    assert newest["action"]["body"][-1]["text"] == long_note.strip()
+    assert newest["action"]["body"][0]["text"] == "Android 0.1.78"
+    assert all(i["action"]["type"] == "sheet" for i in items)
+    title, items = releases({"platform": "desktop"})
+    assert title == "데스크톱 업데이트 기록" and items[0]["supporting"] == "데스크톱 1.0.49"
+    assert all("Android" not in i["supporting"] for i in items)
+    title, items = releases({"platform": "ios"})  # 모르는 값은 전체
+    assert title == "업데이트 기록" and {"Android", "데스크톱"} <= {i["supporting"].split()[0] for i in items}
 
 
 def test_deploy_status_without_any_release(env):

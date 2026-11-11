@@ -199,8 +199,8 @@ def test_owner_home_is_today_and_family_and_all_is_every_menu(client):
     assert data["title"] == "홈"
     nodes = list(walk(data["body"]))
     assert "오늘 할 일 1개 남음 · 0/1 끝냄" in [n.get("text") for n in nodes]
-    # 홈에는 메뉴 목록을 두지 않는다(폰 막대 끝 '전체'가 연다)
-    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["가족"]
+    # 홈에는 메뉴 목록을 두지 않는다(폰 막대 끝 '전체'가 연다). 맨 아래 '앱' 묶음만 — 펼친 사이드바에 '전체'가 없어서(LEADER-751)
+    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["가족", "앱"]
     assert _menu_keys(nodes) == ["me"]
     assert set(data["topics"]) == {"home", "checklist"}
 
@@ -243,7 +243,10 @@ def test_family_home_and_all_list_own_menus_and_family(client):
         action(client, owner, "checklist", "add", form={"text": name})
 
     nodes = list(walk(_v3(client, family, "home")["body"]))
-    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["가족"]
+    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["가족", "앱"]
+    # 홈 맨 아래에도 '배포 상태'·'업데이트 기록'(펼친 데스크톱·웹 사이드바에는 '전체'가 없다, LEADER-751)
+    assert [(n["headline"], n["action"]["route"]) for n in nodes if n.get("headline") in ("배포 상태", "업데이트 기록")] \
+        == [("배포 상태", "home/deploy"), ("업데이트 기록", "home/releases")]
     assert "오늘 할 일 2개 남음 · 0/2 끝냄" in [n.get("text") for n in nodes]
     # 가족 줄: 활성 구성원 아바타, 초대 권한이 없으니 초대 버튼 없음
     assert len([n for n in nodes if n.get("type") == "avatar" and n["size"] == "l"]) == 2

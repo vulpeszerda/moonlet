@@ -124,7 +124,7 @@ def _menus(ctx: UiContext, granted: set[str], items) -> list:
 
 
 def _app_rows() -> list:
-    """'전체' 맨 아래 '앱' 묶음: 배포 상태(LEADER-533)·업데이트 기록(LEADER-418). 메뉴(권한)가 아니라 home 안의 화면이라 누구에게나 보인다."""
+    """'홈'·'전체' 맨 아래 '앱' 묶음: 배포 상태(LEADER-533)·업데이트 기록(LEADER-418). 메뉴(권한)가 아니라 home 안의 화면이라 누구에게나 보인다."""
     return [section("앱"), card(list_item("배포 상태", supporting="지금 배포된 버전과 이 기기 버전",
                                          leading=icon("info", color="accent"), trailing=_chevron(),
                                          action=navigate("home/deploy")),
@@ -157,6 +157,7 @@ def home(ctx: UiContext) -> dict:
         _me_row(ctx),
         _today(datetime.now(KST), _checklist_items(ctx)),
         *_family_row(ctx, granted),
+        *_app_rows(),  # 펼친 데스크톱·웹 사이드바에는 '전체'가 없어 홈에도 둔다(LEADER-751)
         topics=["home", "checklist"],
         bg="bg_grouped",
     )
