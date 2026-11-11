@@ -25,6 +25,7 @@ GROUPS: tuple[tuple[str, str], ...] = (
     ("media", "미디어"),
     ("device", "기기·연결"),
     ("admin", "관리"),
+    ("lab", "실험실"),  # 안정되기 전 기능을 기존 것과 나란히 두는 자리(집주인 지시 UP-231)
 )
 GROUP_TITLES = dict(GROUPS)
 
@@ -53,6 +54,9 @@ OWNER_FEATURES: tuple[Feature, ...] = (
     Feature("admin.cc", "그리핀", "work", 11, "terminal", pin=1),
     # 이 맥 계정 전체의 비밀 토큰 저장소(secret_store.py, 설계 AR-38·집주인 답 UP-214)를 앱에서 넣고 바꾼다. 화면 ui/screens/secrets.py.
     Feature("admin.secrets", "비밀 토큰", "admin", 41, "key"),
+    # 그리핀 대화를 네이티브 화면으로 그리는 알파판(집주인 지시 UP-231 — 안정될 때까지 그리핀과 두 벌 관리).
+    # 새 앱은 이 메뉴에서 그리핀 목록(admin.cc)을 열고 대화만 네이티브로 그린다. 서버 화면(ui/screens/cc.py cc_alpha)은 옛 앱용 안내.
+    Feature("admin.cc.alpha", "그리핀 알파", "lab", 50, "terminal"),
 )
 OWNER_FEATURES_BY_KEY = {f.key: f for f in OWNER_FEATURES}
 

@@ -173,7 +173,9 @@ internal fun resolveUrl(baseUrl: String, url: String): String =
     if (url.startsWith("/") && !url.startsWith("//")) baseUrl.trimEnd('/') + url else url
 
 /** 뒤로 가기 스택의 화면 하나. 입력 값(폼)은 화면마다 따로 둔다. [skeleton]은 화면을 받기 전에 그릴 뼈대. */
-internal class UiEntry(val route: String, params: Map<String, String>, val skeleton: List<String> = DEFAULT_SKELETON) {
+internal class UiEntry(
+    val route: String, params: Map<String, String>, val skeleton: List<String> = DEFAULT_SKELETON, nativeGriffin: Boolean = false,
+) {
     /** 이 화면을 연 링크(route · 처음 params). 두 칸에서 목록의 어느 줄이 열려 있는지 칠하는 데 쓴다(DV-655). */
     val link: Pair<String, Map<String, String>> = route to params
     var params by mutableStateOf(params)
@@ -193,10 +195,10 @@ internal class UiEntry(val route: String, params: Map<String, String>, val skele
     var more by mutableStateOf<String?>(null)
 
     /**
-     * 네이티브 그리핀 대화 화면(LEADER-704)이면 그 세션 번호. 이 앱은 그 화면을 SDUI로 받지 않고 앱 화면([GriffinSessionScreen])으로 그린다 —
-     * 옛 앱은 같은 route를 지금처럼 SDUI로 받는다(서버는 버전으로 가르지 않는다).
+     * 네이티브 그리핀 대화 화면(LEADER-704)이면 그 세션 번호. 그 화면을 SDUI로 받지 않고 앱 화면([GriffinSessionScreen])으로 그린다.
+     * '그리핀 알파' 메뉴 스택에서만 켠다([nativeGriffin]) — 기존 그리핀 메뉴·푸시·링크는 SDUI 그대로(집주인 지시 UP-231, 두 벌 관리).
      */
-    val griffinSid: Int? = if (route == GRIFFIN_SESSION_ROUTE) params["s"]?.toIntOrNull() else null
+    val griffinSid: Int? = if (nativeGriffin && route == GRIFFIN_SESSION_ROUTE) params["s"]?.toIntOrNull() else null
 
     /** 네이티브 화면의 상태(쓰던 글·붙인 파일). 화면 스택에 붙여 두어 다른 탭에 갔다 와도 남는다. */
     var native: Any? = null
@@ -287,8 +289,10 @@ internal class ServerScreenViewModel(
     rootRoute: String,
     /** 요청 실패를 이용 기록에 남긴다(route, 오류). */
     private val onError: (String, ApiException) -> Unit = { _, _ -> },
+    /** 이 스택의 그리핀 대화를 네이티브로 그릴지('그리핀 알파' 메뉴, UP-231). */
+    private val nativeGriffin: Boolean = false,
 ) : ViewModel() {
-    val stack = mutableStateListOf(UiEntry(rootRoute, emptyMap(), repo.skeleton(rootRoute)))
+    val stack = mutableStateListOf(UiEntry(rootRoute, emptyMap(), repo.skeleton(rootRoute), nativeGriffin))
     val current: UiEntry get() = stack.last()
 
     /** 여는 중인 하위 화면. 그동안 또 누른 navigate는 무시한다(두 번 눌러 두 화면이 쌓이지 않게). */
@@ -510,7 +514,7 @@ internal class ServerScreenViewModel(
     private suspend fun navigate(route: String, params: Map<String, String>, quiet: Boolean = false, origin: UiEntry = current): Boolean {
         if (opening != null) return false
         val from = current
-        val entry = UiEntry(route, params, repo.skeleton(route))
+        val entry = UiEntry(route, params, repo.skeleton(route), nativeGriffin)
         val replace = origin === left
         fun place() {
             if (replace) stack.remove(from)
@@ -623,7 +627,14 @@ internal class ServerScreenViewModel(
  */
 @Composable
 internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) -> Unit) {
-    val vm = viewModel(key = "sdui:${menu.key}") { ServerScreenViewModel(core.ui, menu.key, core.usage::apiError) }
+    // '그리핀 알파'(실험실, 집주인 지시 UP-231)는 기존 그리핀 목록(SDUI)을 그대로 열고, 이 스택에서 연 대화만 네이티브로 그린다.
+    // 서버의 admin.cc.alpha 화면은 이 메뉴를 모르는 옛 앱용 안내다.
+    val alpha = menu.key == Menu.GRIFFIN_ALPHA
+    val vm = viewModel(key = "sdui:${menu.key}") {
+        ServerScreenViewModel(core.ui, if (alpha) Menu.GRIFFIN else menu.key, core.usage::apiError, nativeGriffin = alpha)
+    }
+    // 알파의 첫 화면 제목은 메뉴 이름 — 기존 그리핀 목록과 헷갈리지 않게
+    fun rootTitle(shown: UiEntry): String? = menu.title.takeIf { alpha && vm.stack.firstOrNull() === shown }
     val menuStacks = LocalMenuStacks.current
     remember(vm, menuStacks) { menuStacks?.register(menu.key, vm) }
     val entry = vm.current
@@ -688,7 +699,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
             ServerScreenContent(
                 screen = shownScreen,
                 // 뼈대 동안 하위 화면 제목은 비워 둔다(제목은 내용이라 기기에 저장하지 않는다).
-                title = shownScreen?.title ?: if (vm.stack.firstOrNull() !== shown) "" else menu.title,
+                title = rootTitle(shown) ?: shownScreen?.title ?: if (vm.stack.firstOrNull() !== shown) "" else menu.title,
                 skeleton = shown.skeleton,
                 scope = rememberEntryScope(vm, shown, base, core),
                 listState = shown.listState,
@@ -733,7 +744,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
             )
             ServerScreenContent(
                 screen = shownScreen,
-                title = shownScreen?.title ?: if (vm.stack.firstOrNull() !== shown) "" else menu.title,
+                title = rootTitle(shown) ?: shownScreen?.title ?: if (vm.stack.firstOrNull() !== shown) "" else menu.title,
                 skeleton = shown.skeleton,
                 scope = rememberEntryScope(vm, shown, base, core),
                 listState = shown.listState,
