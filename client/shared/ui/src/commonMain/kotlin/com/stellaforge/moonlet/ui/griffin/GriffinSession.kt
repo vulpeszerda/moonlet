@@ -52,6 +52,7 @@ internal const val PENDING_PREFIX = "#sending:"
 /**
  * 보내기를 누른 내 말(LEADER-724 1). [accepted]는 서버가 받아들인 때의 받기 번호 — 그 뒤에 시작한 받기가 끝나면 서버의 내 말 줄(또는 대기 말풍선)이
  * 대신하므로 걷는다. [failed]면 보내지 못해 [다시 보내기]를 붙인다.
+ * [queued]면 답하는 중에 보낸 글이라 대화가 아니라 입력창 위 대기열에 띄운다(LEADER-730, SDUI와 같다). 보내지 못하면 대화 쪽 실패 말풍선으로 내려온다.
  */
 @Immutable
 internal data class PendingSend(
@@ -60,7 +61,11 @@ internal data class PendingSend(
     val files: List<ComposerFile>,
     val failed: Boolean = false,
     val accepted: Int? = null,
-)
+    val queued: Boolean = false,
+) {
+    /** 대기열에 띄우는 말풍선인가(대화 목록·맨 위 붙이기에서 뺀다). */
+    val inQueue get() = queued && !failed
+}
 
 /**
  * 네이티브 그리핀 대화 화면 하나의 상태(LEADER-704). 화면 스택의 그 화면(UiEntry)에 붙어 있어 다른 탭에 갔다 와도 쓰던 글·붙인 파일이 남는다.
@@ -308,7 +313,7 @@ internal class GriffinSession(
         if (body.isBlank() && sent.isEmpty()) return
         text = TextFieldValue("")
         files.removeAll { f -> sent.any { it.key == f.key } }
-        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), body, sent)
+        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), body, sent, queued = view?.composer?.queues == true)
         pending += p
         deliver(p)
     }
@@ -316,7 +321,7 @@ internal class GriffinSession(
     /** 말풍선 메뉴 [다시 보내기](LEADER-724 2): 그 글을 새 말로 한 번 더 보낸다. 사진·파일은 함께 가지 않는다(서버 줄에는 맡긴 id가 없다). */
     fun sendAgain(body: String) {
         if (sending || body.isBlank()) return
-        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), body, emptyList())
+        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), body, emptyList(), queued = view?.composer?.queues == true)
         pending += p
         deliver(p)
     }

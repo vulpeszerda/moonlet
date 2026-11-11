@@ -169,6 +169,36 @@ class GriffinBubbleTest {
         }
     }
 
+    /**
+     * "이거봐" 사진 빈 칸(LEADER-730): 붙인 사진이 위아래에만 글이 있고 가운데가 흰 세로 폰 캡처(1080×2340 비율)였다.
+     * 말풍선 썸네일은 120dp 정사각형 가운데 자르기(SDUI와 같다)라 흰 가운데만 보인다 — 사진은 그려진 것이다.
+     * 못 읽은 사진이면 썸네일 자리에 말풍선 회색이 비친다(흰 칸이 아니다).
+     */
+    @Test
+    fun tallScreenshotThumbnailShowsItsWhiteMiddle() {
+        val file = File(out, "tall-capture.png")
+        val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(270, 585)
+        surface.canvas.clear(0xFFFFFFFF.toInt())
+        val ink = org.jetbrains.skia.Paint().apply { color = 0xFF333333.toInt() }
+        surface.canvas.drawRect(org.jetbrains.skia.Rect.makeXYWH(20f, 20f, 230f, 90f), ink) // 위쪽 글
+        surface.canvas.drawRect(org.jetbrains.skia.Rect.makeXYWH(20f, 520f, 230f, 40f), ink) // 아래쪽 입력창
+        file.writeBytes(surface.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)!!.bytes)
+        fun thumbCenter(url: String, name: String): Int {
+            val item = ChatItem("ev:6", "user", text = "이거봐", files = listOf(ChatFile("capture.png", "PNG", image = true, url = url)))
+            return Harness(touch = true, listOf(item)).use { h ->
+                h.frames(50)
+                Thread.sleep(500) // 썸네일을 읽는 동안(실제 시계)
+                h.frames(100)
+                h.save(name)
+                val b = h.bounds.getValue(item.key)
+                // 썸네일(120dp)은 말풍선 오른쪽 아래 — 그 가운데
+                Bitmap.makeFromImage(h.scene.render(h.t)).getColor((b.right - (16 + 60) * DENSITY).toInt(), (b.bottom - (8 + 60) * DENSITY).toInt())
+            }
+        }
+        assertEquals(0xFFFFFFFF.toInt(), thumbCenter(file.toURI().toString(), "8-tall-capture-thumb"), "가운데 자르기라 흰 가운데만 보인다")
+        assertTrue(thumbCenter(File(out, "none.png").toURI().toString(), "9-photo-missing") != 0xFFFFFFFF.toInt(), "못 읽으면 흰 칸이 아니라 말풍선 회색")
+    }
+
     private class RecRepo : GriffinRepository {
         val ops = mutableListOf<String>()
         override suspend fun view(sid: Int, pages: Int, since: Int?) = GriffinView(id = sid)

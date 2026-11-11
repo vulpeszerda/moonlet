@@ -528,6 +528,8 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
             "tools": seen.get("native_tools"),
             "plus": plus_items(s),
             "stop": stoppable,
+            # 보낸 글이 대기열로 간다 — 알파가 보내자마자 띄우는 말풍선을 대화가 아니라 대기열에 둔다(LEADER-730)
+            "queues": bool(queues),
         },
         "menu": menu_items(s),
         "refresh": refresh,

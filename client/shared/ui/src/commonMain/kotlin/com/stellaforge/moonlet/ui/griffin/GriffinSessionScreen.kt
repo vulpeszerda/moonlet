@@ -68,6 +68,7 @@ import com.stellaforge.moonlet.core.griffin.Band
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.Waiting
+import com.stellaforge.moonlet.core.griffin.WaitingItem
 import com.stellaforge.moonlet.core.ui.FoldStore
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
@@ -247,6 +248,9 @@ private fun Conversation(
 ) {
     val c = MoonletTheme.colors
     val density = LocalDensity.current
+    // 답하는 중에 보낸 글은 대화 흐름에 끼지 않고 입력창 위 대기열에 뜬다(LEADER-656·730)
+    val shown = session.pending.filterNot { it.inQueue }
+    val queued = session.pending.filter { it.inQueue }
     // 대화 화면은 폰 탭 바를 치운다(DV-411) — SDUI 대화 화면과 같다
     LocalChromeVisibility.current?.let { chrome ->
         DisposableEffect(chrome) {
@@ -261,8 +265,8 @@ private fun Conversation(
         v.items.forEach { add(it.key) }
         if (v.live != null) add(LIVE)
         v.asks.forEach { add("ask:${it.id}") }
-        session.pending.forEach { add(it.key) }
-        if (v.empty != null && session.pending.isEmpty()) add(EMPTY)
+        shown.forEach { add(it.key) }
+        if (v.empty != null && shown.isEmpty()) add(EMPTY)
     }
     // 앱을 껐다 켠 뒤 처음 열면 마지막에 보던 자리로(LEADER-724 3). 맨 아래였으면 늘 그렇듯 맨 아래부터
     val restore = remember(session) { session.takeRestore() }
@@ -301,7 +305,7 @@ private fun Conversation(
     // 보낸 뒤 새 pin(방금 보낸 내 말 줄)을 맨 위에 붙인다(LEADER-643). 앞 메시지 끝이 상단 바 아래끝에 닿게(LEADER-680·686)
     val lift = with(density) { (topPad - LocalTopBarInset.current - rowGap).coerceAtLeast(0.dp).roundToPx() }
     // 보내자마자 띄운 말풍선을 먼저 붙이고, 서버의 내 말 줄이 오면 붙임만 그 줄로 넘긴다(LEADER-724 1)
-    val pin = session.pending.lastOrNull()?.key ?: v.pin
+    val pin = shown.lastOrNull()?.key ?: v.pin
     LaunchedEffect(stick, pin) {
         val held = stick.pinned
         if (held != null && held.startsWith(PENDING_PREFIX) && held !in keys) stick.handOver(held, pin, keys.indexOf(pin))
@@ -350,8 +354,8 @@ private fun Conversation(
                 }
                 v.live?.let { live -> item(key = LIVE) { Page { SelectableText { LiveRows(live, session, open, copy) } } } }
                 v.asks.forEach { ask -> item(key = "ask:${ask.id}") { Page { AskCardView(ask, session) } } }
-                session.pending.forEach { p -> item(key = p.key, contentType = "user") { Page { PendingBubble(p, session, open, copy) } } }
-                if (session.pending.isEmpty()) v.empty?.let { g -> item(key = EMPTY) { GreetingView(g) } }
+                shown.forEach { p -> item(key = p.key, contentType = "user") { Page { PendingBubble(p, session, open, copy) } } }
+                if (shown.isEmpty()) v.empty?.let { g -> item(key = EMPTY) { GreetingView(g) } }
                 // 붙인 내 말이 답이 짧아도 맨 위에 머물게 목록 끝을 채우는 빈 칸
                 if (stick.pinned != null) item(key = FILLER_KEY) { Spacer(Modifier.height(with(density) { stick.filler.toDp() })) }
             }
@@ -366,7 +370,8 @@ private fun Conversation(
                 .padding(horizontal = Inset.PAGE).onSizeChanged { findHeight = it.height + gap * 2 })
         }
         // 대기 말풍선이 있으면 그 위 끝부터 바닥까지를 바탕색으로 덮는다(LEADER-690) — 그리핀 카드만 있으면 덮지 않는다
-        val fade = if (v.waiting != null) {
+        val waiting = v.waiting.orEmpty(queued)
+        val fade = if (waiting != null) {
             val end = with(density) { QueueFade.toPx() }
             Modifier.background(Brush.verticalGradient(listOf(c.bg.copy(alpha = 0f), c.bg), startY = 0f, endY = end))
         } else Modifier
@@ -378,9 +383,10 @@ private fun Conversation(
                 }
                 .then(fade).padding(bottom = composerBottom(barInset)),
         ) {
-            v.waiting?.let { WaitingQueue(it, session, Modifier.fillMaxWidth().padding(top = QueueFadeTop)) }
+            waiting?.let { WaitingQueue(it, session, Modifier.fillMaxWidth().padding(top = QueueFadeTop)) }
             if (v.band != null || v.reconnecting != null) Dock(v, folds, perform)
-            Composer(v, session, open, perform, openSheet) { stick.arm(v.pin) }
+            // 대기열로 가는 글은 대화에 새 줄이 생기지 않으니 맨 위 붙이기를 걸지 않는다(LEADER-730)
+            Composer(v, session, open, perform, openSheet) { if (!v.composer.queues) stick.arm(v.pin) }
         }
     }
 }
@@ -456,6 +462,16 @@ private fun rememberOlder(v: GriffinView, session: GriffinSession, listState: La
 }
 
 /**
+ * 서버 대기열 뒤에 보내자마자 띄운 대기 글([PendingSend.inQueue])을 붙인다(LEADER-730). 아직 서버에 없는 글은 id가 음수라 [취소]가 없다.
+ * 둘 다 없으면 null(대기열을 그리지 않는다).
+ */
+internal fun Waiting?.orEmpty(queued: List<PendingSend>): Waiting? {
+    if (queued.isEmpty()) return this
+    val mine = queued.mapIndexed { i, p -> WaitingItem(-1 - i, p.text, p.files.map { it.name }) }
+    return (this ?: Waiting()).let { it.copy(items = it.items + mine) }
+}
+
+/**
  * 답하는 중에 보낸 대기 말풍선(LEADER-656, Claude 앱): 입력창 바로 위 오른쪽 말풍선, 말풍선마다 [취소](LEADER-700),
  * 맨 아래 줄에만 [지금 보내기](도는 Claude Code에 바로 넣을 수 있을 때 — 기다리는 글을 모두 보낸다).
  */
@@ -471,10 +487,13 @@ private fun WaitingQueue(w: Waiting, session: GriffinSession, modifier: Modifier
                     item.files.forEach { Text("📎 $it", style = type.labelMedium, color = MoonletTheme.colors.textMuted, maxLines = 1) }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                val cancelKey = session.busyKey("cancel_waiting", buildJsonObject { put("id", JsonPrimitive(item.id)) })
-                MoonletButton("취소", { session.cancelWaiting(item.id) }, variant = ButtonVariant.TEXT, loading = session.busy[cancelKey] == true)
-                if (i == w.items.lastIndex && w.now) MoonletButton("지금 보내기", { session.op("send_now") }, variant = ButtonVariant.TEXT,
+            val last = i == w.items.lastIndex && w.now
+            if (item.id >= 0 || last) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (item.id >= 0) {
+                    val cancelKey = session.busyKey("cancel_waiting", buildJsonObject { put("id", JsonPrimitive(item.id)) })
+                    MoonletButton("취소", { session.cancelWaiting(item.id) }, variant = ButtonVariant.TEXT, loading = session.busy[cancelKey] == true)
+                }
+                if (last) MoonletButton("지금 보내기", { session.op("send_now") }, variant = ButtonVariant.TEXT,
                     loading = session.busy[session.busyKey("send_now")] == true)
             }
         }
