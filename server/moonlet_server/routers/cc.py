@@ -97,14 +97,16 @@ async def _announce(request: Request, ctx) -> None:
 
 
 @router.get("/sessions/{sid}")
-async def session_view(sid: int, user: CurrentUser, session: SessionDep, request: Request, pages: int = 1) -> dict:
-    """대화 화면 데이터. 엔진·tf를 부르므로 스레드에서 만든다(웹소켓 루프를 막지 않게)."""
+async def session_view(sid: int, user: CurrentUser, session: SessionDep, request: Request, pages: int = 1,
+                       since: int | None = None) -> dict:
+    """대화 화면 데이터. 엔진·tf를 부르므로 스레드에서 만든다(웹소켓 루프를 막지 않게).
+    since(앞서 받은 데이터의 seq)를 주면 대화 줄은 바뀐 것만 싣는다(DV-782) — 주지 않는 앱은 지금처럼 전체."""
     _owner(user)
     # 이용 기록은 SDUI 대화 화면과 같은 route, detail "native" — 옛 SDUI 화면을 언제 걷을지 이 기록으로 본다
     request.state.usage = ("screen", cc_view.ROUTE, "native")
     ctx = cc_view.context(user, session, request.app, sid, {"pages": str(pages)})
     try:
-        out = await run_in_threadpool(cc_view.view, ctx, sid, pages)
+        out = await run_in_threadpool(cc_view.view, ctx, sid, pages, since)
     except cc.EngineError as e:
         raise HTTPException(e.status if 400 <= e.status < 500 else status.HTTP_502_BAD_GATEWAY, e.detail) from None
     except UiError as e:
