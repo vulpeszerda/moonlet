@@ -16,7 +16,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,6 +38,7 @@ import com.stellaforge.moonlet.core.model.Role
 import com.stellaforge.moonlet.core.model.UserStatus
 import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.MoonletChip
+import com.stellaforge.moonlet.ui.components.MoonletSwitch
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -242,7 +242,7 @@ internal fun MemberDialog(
                 RolePicker(roles, member.role.key, onRole)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("사용 허용", Modifier.weight(1f))
-                    Switch(checked = member.status != UserStatus.DISABLED, onCheckedChange = onEnabled)
+                    MoonletSwitch(checked = member.status != UserStatus.DISABLED, onCheckedChange = onEnabled)
                 }
             }
         },
