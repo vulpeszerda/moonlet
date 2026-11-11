@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -72,7 +73,36 @@ def test_pending_fetches_and_counts_client_changes_since_last_release(repos):
     commit(dev, "client/apps/desktop/version.properties", "데스크톱 1.0.2 게시 (#8)")
     git(dev, "push", "-q", "origin", "main")
     q._fetched_at = 0
-    assert [c.apps for c in q.pending().changes] == [("android",), ("android",)]
+    assert [c.apps for c in q.refresh().changes] == [("android",), ("android",)]
+
+
+def test_screen_reads_cache_and_recounts_in_background(repos, monkeypatch):
+    """issue #498: 화면은 캐시만 읽어 git을 돌리지 않고, FETCH_SECONDS가 지나면 뒤에서 새로 센다.
+    origin/main이 그대로면 fetch·rev-parse만 하고 다시 세지 않는다."""
+    dev, deploy = repos
+    q = ReleaseQueue(str(deploy))
+    first = q.pending()
+    calls = []
+    real = q._git
+    monkeypatch.setattr(q, "_git", lambda *a: calls.append(a[0]) or real(*a))
+    assert q.pending() is first and calls == []  # 60초 안: git 없이 캐시
+
+    commit(dev, "client/apps/android/src/main/E.kt", "Android 또 고침 (#8)")
+    git(dev, "push", "-q", "origin", "main")
+    q._fetched_at = 0
+    assert q.pending() is first  # 낡았어도 기다리지 않고 직전 목록
+    for _ in range(100):
+        if not q._refreshing:
+            break
+        time.sleep(0.05)
+    assert calls[0] == "fetch" and "log" in calls
+    assert q.pending().changes[0].subject == "Android 또 고침 (#8)"  # 다음 열기부터 새 목록
+
+    calls.clear()
+    q._fetched_at = 0
+    q.refresh()
+    assert calls == ["fetch", "rev-parse"]  # main이 그대로면 다시 세지 않는다
+    assert q.pending(wait=True) is not first  # '지금 배포'는 그 자리에서 맞춘다
 
 
 def test_mac_and_windows_are_released_separately(repos):
@@ -80,8 +110,8 @@ def test_mac_and_windows_are_released_separately(repos):
     dev, deploy = repos
     q = ReleaseQueue(str(deploy))
     push = lambda: (git(dev, "push", "-q", "origin", "main"), setattr(q, "_fetched_at", 0))
-    desktop = lambda: [c.subject for c in q.pending().changes if "desktop" in c.apps]
-    windows = lambda: [c.subject for c in q.pending().changes if "windows" in c.apps]
+    desktop = lambda: [c.subject for c in q.refresh().changes if "desktop" in c.apps]
+    windows = lambda: [c.subject for c in q.refresh().changes if "windows" in c.apps]
 
     # 나누는 커밋(Windows 파일을 만듦)은 게시가 아니다 — Windows는 나누기 전 함께 쓰던 1.0.1 게시부터 센다
     commit(dev, "client/apps/desktop/version-windows.properties", "Mac·Windows 배포 나누기 (#8)")
@@ -330,6 +360,7 @@ def test_no_flush_when_nothing_waits(app_env, repos):
         commit(dev, f"client/apps/{f}", f"{f} 게시")
     git(dev, "push", "-q", "origin", "main")
     client.app.state.release_queue._fetched_at = 0
+    client.app.state.release_queue.refresh()
     s = _sections(client, owner)
     assert all(f"{p}에 배포를 기다리는 변경이 없어요" in [n.get("text") for n in s[p]] for p in s)
     assert not [n for g in s.values() for n in g if n.get("type") in ("button", "switch")]

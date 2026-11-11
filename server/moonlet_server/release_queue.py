@@ -10,6 +10,10 @@ moonlet tf(DV)는 클라이언트 머지를 바로 배포하지 않고 30분 조
 운영 서버는 배포 클론(`~/srv/moonlet/app`)에서 돈다. 서버 반영은 서버 PR이 있을 때만 하므로 클론의 origin/main은
 클라이언트만 바꾼 머지를 모른다. 그래서 `git fetch origin main`(원격 추적 ref만 바꾸고 작업 트리·브랜치는 그대로)으로 맞추고,
 FETCH_SECONDS 안에는 다시 하지 않는다. fetch가 실패하면 마지막으로 아는 origin/main으로 보이고 그렇다고 알린다.
+
+센 결과는 그 origin/main 커밋과 함께 캐시한다(issue #498 — 열 때마다 git을 여러 번 돌려 p95 5.5초였다).
+화면은 캐시만 읽고, FETCH_SECONDS가 지났으면 fetch·다시 세기를 뒤에서 띄운다(그 열기는 직전 목록, 다음 열기부터 새 목록).
+캐시가 없을 때(서버를 띄운 뒤 처음)와 '지금 배포'(pending(wait=True))만 그 자리에서 센다.
 """
 
 import logging
@@ -56,6 +60,8 @@ class ReleaseQueue:
         self._lock = threading.Lock()
         self._fetched_at = 0.0
         self._fetch_ok = True
+        self._cache: tuple[str, Queue] | None = None  # (센 기준 origin/main 커밋, 결과)
+        self._refreshing = False
         # 플랫폼마다 집주인이 '지금 배포'를 누른 (시각, 강제 업데이트) — 서버 메모리에만(재시작하면 잊는다)
         self.requested: dict[str, tuple[float, bool]] = {}
         # 집주인이 '강제 업데이트로 배포'를 켜 둔 플랫폼(기본은 꺼짐). 배포를 요청하면 다시 꺼진다.
@@ -89,27 +95,54 @@ class ReleaseQueue:
             return self._git("log", "-1", "--format=%H", added or "origin/main", "--", MAC_FILE).strip()
         return self._git("log", "-1", "--format=%H", "origin/main", "--", file).strip()
 
-    def pending(self) -> Queue | None:
+    def pending(self, wait: bool = False) -> Queue | None:
         """None이면 볼 수 없음(저장소 없음·git 실패). 커밋은 최신순, apps = 그 커밋이 아직 안 나간 플랫폼들
-        (이미 그 플랫폼에 게시된 커밋은 그 플랫폼 몫에 들지 않는다 — 화면은 플랫폼별로 나눠 보인다)."""
+        (이미 그 플랫폼에 게시된 커밋은 그 플랫폼 몫에 들지 않는다 — 화면은 플랫폼별로 나눠 보인다).
+        wait=False면 캐시가 있을 때 바로 돌려주고, 낡았으면 뒤에서 새로 센다."""
         if self.repo is None:
             return None
+        cached = self._cache
+        if cached is None or wait:
+            return self.refresh()
+        with self._lock:
+            start = not self._refreshing and time.monotonic() - self._fetched_at >= FETCH_SECONDS
+            self._refreshing = self._refreshing or start
+        if start:
+            threading.Thread(target=self._refresh_in_background, daemon=True).start()
+        return cached[1]
+
+    def _refresh_in_background(self) -> None:
+        try:
+            self.refresh()
+        finally:
+            self._refreshing = False
+
+    def refresh(self) -> Queue | None:
+        """fetch(FETCH_SECONDS 안이면 건너뜀) 뒤 origin/main이 캐시와 다를 때만 다시 센다. 실패하면 캐시는 그대로."""
         fetched = self._fetch()
         try:
-            found: dict[str, Change] = {}
-            for app in APPS:
-                last = self.last_release(app)
-                if not last:
-                    continue
-                out = self._git("log", "--format=%H%x00%ct%x00%s", f"{last}..origin/main", "--", *_paths(app))
-                for line in out.splitlines():
-                    sha, ts, subject = line.split("\x00", 2)
-                    old = found.get(sha)
-                    found[sha] = Change(sha, subject, float(ts), (old.apps if old else ()) + (app,))
+            head = self._git("rev-parse", "origin/main").strip()
+            cached = self._cache
+            changes = cached[1].changes if cached and cached[0] == head else self._count()
         except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError) as e:
             log.warning("배포 대기 변경을 읽지 못함: %s", e)
             return None
-        return Queue(sorted(found.values(), key=lambda c: c.merged_at, reverse=True), fetched)
+        queue = Queue(changes, fetched)
+        self._cache = (head, queue)
+        return queue
+
+    def _count(self) -> list[Change]:
+        found: dict[str, Change] = {}
+        for app in APPS:
+            last = self.last_release(app)
+            if not last:
+                continue
+            out = self._git("log", "--format=%H%x00%ct%x00%s", f"{last}..origin/main", "--", *_paths(app))
+            for line in out.splitlines():
+                sha, ts, subject = line.split("\x00", 2)
+                old = found.get(sha)
+                found[sha] = Change(sha, subject, float(ts), (old.apps if old else ()) + (app,))
+        return sorted(found.values(), key=lambda c: c.merged_at, reverse=True)
 
     @staticmethod
     def of(queue: Queue, platform: str) -> list[Change]:
