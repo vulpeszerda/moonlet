@@ -350,9 +350,10 @@ private fun ListBody(
         words.all { it in s.filter.lowercase() } || filter.hits[s.id.toString()] != null
     }
     val barInset = LocalBottomBarInset.current
-    Box(Modifier.fillMaxSize()) {
+    // 줄도 떠 있는 버튼도 화면 끝에서 Inset.PAGE — 화면 틀 안쪽 여백(ScreenSide)을 통째로 벗어난다(SDUI 목록과 같은 자리, DV-804)
+    Box(Modifier.fillMaxSize().bleed(ScreenSide)) {
         LazyColumn(
-            Modifier.fillMaxSize().bleed(ScreenSide).testTag("griffin-list-rows"),
+            Modifier.fillMaxSize().testTag("griffin-list-rows"),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(top = LocalTopBarInset.current, bottom = barInset + if (sessionList) 88.dp else 72.dp),
