@@ -343,17 +343,66 @@ data class ModelsPage(
     val note: String? = null,
 )
 
+/** 예약 목록 한 줄: 이름 · 주기·다음 실행(둘째 줄에 에이전트·프롬프트 앞부분). [last]는 마지막 실행 세션 열기(오른쪽 버튼). */
+@Serializable
+data class ScheduleRow(
+    val name: String = "",
+    val detail: String = "",
+    val paused: Boolean = false,
+    val last: GriffinDo? = null,
+    @SerialName("do") val action: GriffinDo? = null,
+)
+
+/** 레포 하나의 예약 묶음. 레포를 정한 목록이면 [title]이 없다. */
+@Serializable
+data class ScheduleGroup(val title: String? = null, val items: List<ScheduleRow> = emptyList())
+
+/** 예약 목록: 안내 · 레포별 묶음. 빈 상태·[+]는 [GriffinPage.empty]·[GriffinPage.actions]. */
+@Serializable
+data class SchedulesPage(val intro: String = "", val groups: List<ScheduleGroup> = emptyList())
+
+/** 상세의 정보 줄(주기·다음 실행·에이전트): 앞 아이콘 · 작은 머리 · 값 · 아래 글. */
+@Serializable
+data class InfoRow(val overline: String = "", val title: String = "", val icon: String = "", val detail: String? = null)
+
+/** 실행 기록 한 줄 → 그 세션. */
+@Serializable
+data class RunRow(val title: String = "", val detail: String = "", @SerialName("do") val action: GriffinDo? = null)
+
+/**
+ * 예약 하나: [paused]면 일시정지 카드 글 · 프롬프트 · 정보 줄 · [지금 한 번]([run]) · [일시정지/재개]([pause]) · 실행 기록 · [지우기]([delete]).
+ * 동작은 SDUI 액션 run·pause·delete.
+ */
+@Serializable
+data class SchedulePage(
+    val paused: String? = null,
+    val prompt: String = "",
+    val rows: List<InfoRow> = emptyList(),
+    val run: GriffinDo? = null,
+    val pause: ListAction? = null,
+    @SerialName("runs_title") val runsTitle: String = "",
+    val runs: List<RunRow> = emptyList(),
+    @SerialName("runs_empty") val runsEmpty: String? = null,
+    val delete: GriffinDo? = null,
+)
+
 /**
  * 그리핀 알파의 작은 화면 하나(DV-804, 서버 cc_view.PAGES — GET /api/cc/page). route마다 한 칸만 온다:
  * admin.cc/rename → [rename] · admin.cc/close → [close] · admin.cc/repos → [repos] · admin.cc/menu → [menu] ·
- * admin.cc/options → [options](OpenRouter 세션은 [prompt]) · admin.cc/models → [models].
- * 동작(op)은 그 route의 SDUI 액션을 그대로 부른다.
+ * admin.cc/options → [options](OpenRouter 세션은 [prompt]) · admin.cc/models → [models] ·
+ * admin.cc/schedules → [schedules] · admin.cc/schedule → [schedule](지운 예약이면 [empty]).
+ * [actions]는 상단 바 버튼, [subtitle]은 제목 아래 줄. 동작(op)은 그 route의 SDUI 액션을 그대로 부른다.
  */
 @Serializable
 data class GriffinPage(
     val v: Int = 1,
     val off: Boolean = false,
     val title: String = "",
+    val subtitle: String? = null,
+    val actions: List<ListAction> = emptyList(),
+    val empty: ListEmpty? = null,
+    val schedules: SchedulesPage? = null,
+    val schedule: SchedulePage? = null,
     val rename: RenamePage? = null,
     val close: ClosePage? = null,
     val repos: ReposPage? = null,

@@ -52,6 +52,8 @@ import com.stellaforge.moonlet.core.griffin.OptionsPage
 import com.stellaforge.moonlet.core.griffin.PromptPage
 import com.stellaforge.moonlet.core.griffin.RenamePage
 import com.stellaforge.moonlet.core.griffin.ReposPage
+import com.stellaforge.moonlet.core.griffin.SchedulePage
+import com.stellaforge.moonlet.core.griffin.SchedulesPage
 import com.stellaforge.moonlet.core.griffin.SheetItem
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
@@ -62,6 +64,7 @@ import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.components.ButtonVariant
+import com.stellaforge.moonlet.ui.components.CardVariant
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.ListGroup
 import com.stellaforge.moonlet.ui.components.ListRow
@@ -69,6 +72,7 @@ import com.stellaforge.moonlet.ui.components.LocalListRowSide
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.SectionHeader
+import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.sdui.SkeletonBody
 import com.stellaforge.moonlet.ui.sdui.copyNotice
@@ -92,6 +96,7 @@ import kotlinx.serialization.json.JsonPrimitive
 /** 이 파일이 그리는 작은 화면 route(DV-804, 서버 cc_view.PAGES와 같다). 옛 앱·기존 그리핀은 같은 route를 SDUI로 받는다. */
 internal val GRIFFIN_PAGE_ROUTES = setOf(
     "admin.cc/rename", "admin.cc/close", "admin.cc/repos", "admin.cc/menu", "admin.cc/options", "admin.cc/models",
+    "admin.cc/schedules", "admin.cc/schedule",
 )
 
 /** SDUI 폼 화면의 줄 폭 한도(서버 nodes.FORM_WIDTH — 제목 바꾸기). */
@@ -234,7 +239,15 @@ internal fun GriffinPageScreen(
         error = state.error,
         onBack = onBack,
         leading = onFold?.let { fold -> { IconButton(onClick = fold) { Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기") } } },
-        actions = onClose?.let { close -> { IconButton(onClick = close) { Icon(MoonletIcons.Close, contentDescription = "닫기") } } },
+        actions = {
+            d?.actions.orEmpty().forEach { a ->
+                IconButton(onClick = { a.action?.let(perform) }, modifier = Modifier.testTag("page-action-${a.icon}")) {
+                    Icon(MoonletIcons.named(a.icon) ?: MoonletIcons.ChevronRight, contentDescription = a.label)
+                }
+            }
+            onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } }
+        },
+        subtitle = d?.subtitle,
         badge = "알파",
     ) {
         when {
@@ -280,6 +293,17 @@ private fun PageBody(d: GriffinPage, state: GriffinPageState, listState: LazyLis
         d.options?.let { o -> item(key = "options") { OptionsBody(o, state) } }
         d.prompt?.let { p -> item(key = "prompt") { PromptBody(p, state, perform) } }
         d.models?.let { m -> item(key = "models") { ModelsBody(m, state, perform) } }
+        d.schedules?.let { sc -> item(key = "schedules") { SchedulesBody(sc, perform) } }
+        d.schedule?.let { sc -> item(key = "schedule") { ScheduleBody(sc, state, perform) } }
+        d.empty?.let { e ->
+            item(key = "empty") {
+                Block {
+                    EmptyState(e.title, icon = MoonletIcons.named(e.icon), button = e.button?.let { b ->
+                        { MoonletButton(b.label, { b.action?.let(perform) }, icon = MoonletIcons.named(b.icon)) }
+                    })
+                }
+            }
+        }
     }
 }
 
@@ -432,6 +456,94 @@ private fun ModelsBody(m: ModelsPage, state: GriffinPageState, perform: (Griffin
         m.empty?.let { Block { EmptyState(it, icon = MoonletIcons.Search) } }
         m.limit?.let { Block { Text(it, style = MaterialTheme.typography.labelSmall, color = MoonletTheme.colors.textMuted) } }
         m.note?.let { Block { Muted(it) } }
+    }
+}
+
+/** 예약 목록(SDUI cc_schedule.schedules): 안내 · 레포 머리 + 전폭 목록(앞 시계/일시정지 · 뒤 마지막 실행 세션 버튼). */
+@Composable
+private fun SchedulesBody(p: SchedulesPage, perform: (GriffinDo) -> Unit) {
+    val c = MoonletTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+        Block { Muted(p.intro) }
+        p.groups.forEach { g ->
+            g.title?.let { Block { SectionHeader(it) } }
+            Block(edge = true) {
+                ListGroup(g.items.map { row ->
+                    @Composable {
+                        ListRow(row.name, supporting = row.detail, onClick = row.action?.let { a -> { perform(a) } },
+                            leading = {
+                                Icon(if (row.paused) MoonletIcons.Pause else MoonletIcons.Schedule, contentDescription = null,
+                                    tint = if (row.paused) c.textMuted else c.accent)
+                            },
+                            trailing = row.last?.let { last ->
+                                { IconButton(onClick = { perform(last) }) { Icon(MoonletIcons.Chat, contentDescription = "마지막 실행 세션 열기") } }
+                            }, trailingTouch = true)
+                    }
+                })
+            }
+        }
+    }
+}
+
+/**
+ * 예약 하나(SDUI cc_schedule.schedule_detail): 일시정지 카드 · 프롬프트 카드 · 주기·다음 실행·에이전트 줄 ·
+ * [지금 한 번]·[일시정지/재개] · 실행 기록(→ 그 세션) · [예약 지우기]. 폭은 폼 화면 한도까지.
+ */
+@Composable
+private fun ScheduleBody(p: SchedulePage, state: GriffinPageState, perform: (GriffinDo) -> Unit) {
+    val c = MoonletTheme.colors
+    val busy = { a: GriffinDo? -> a != null && state.busy[state.key(a.op.orEmpty(), a.args)] == true }
+    Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+        p.paused?.let { note ->
+            Block(maxWidth = FORM_WIDTH) {
+                MoonletCard(Modifier.fillMaxWidth(), variant = CardVariant.TINTED) {
+                    Row(Modifier.padding(Space.LG), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                        StatusIndicator("일시정지", "idle")
+                        Text(note.keepWords(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        Block(maxWidth = FORM_WIDTH) { SectionHeader("프롬프트") }
+        Block(maxWidth = FORM_WIDTH) {
+            MoonletCard(Modifier.fillMaxWidth()) {
+                Text(p.prompt.keepWords(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(Space.LG))
+            }
+        }
+        Block(edge = true, maxWidth = FORM_WIDTH) {
+            ListGroup(p.rows.map { row ->
+                @Composable {
+                    ListRow(row.title, supporting = row.detail, overline = row.overline,
+                        leading = MoonletIcons.named(row.icon)?.let { icon -> { Icon(icon, contentDescription = null, tint = c.textMuted) } })
+                }
+            })
+        }
+        Block(maxWidth = FORM_WIDTH) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                p.run?.let { run ->
+                    MoonletButton("지금 한 번", { perform(run) }, Modifier.weight(1f), icon = MoonletIcons.PlayArrow, loading = busy(run))
+                }
+                p.pause?.let { pause ->
+                    MoonletButton(pause.label, { pause.action?.let(perform) }, Modifier.weight(1f), variant = ButtonVariant.TONAL,
+                        icon = MoonletIcons.named(pause.icon), loading = busy(pause.action))
+                }
+            }
+        }
+        Block(maxWidth = FORM_WIDTH) { SectionHeader(p.runsTitle) }
+        if (p.runs.isNotEmpty()) Block(edge = true, maxWidth = FORM_WIDTH) {
+            ListGroup(p.runs.map { run ->
+                @Composable {
+                    ListRow(run.title, supporting = run.detail, onClick = run.action?.let { a -> { perform(a) } },
+                        trailing = { Icon(MoonletIcons.ChevronRight, contentDescription = null, tint = c.textMuted) })
+                }
+            })
+        }
+        p.runsEmpty?.let { Block(maxWidth = FORM_WIDTH) { Muted(it) } }
+        p.delete?.let { del ->
+            Block(maxWidth = FORM_WIDTH) {
+                MoonletButton("예약 지우기", { perform(del) }, variant = ButtonVariant.DANGER, icon = MoonletIcons.Delete, loading = busy(del))
+            }
+        }
     }
 }
 

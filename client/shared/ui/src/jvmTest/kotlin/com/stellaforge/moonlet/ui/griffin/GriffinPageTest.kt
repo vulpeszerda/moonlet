@@ -4,10 +4,12 @@ import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinPage
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinView
+import com.stellaforge.moonlet.core.griffin.ListAction
 import com.stellaforge.moonlet.core.griffin.ModelsPage
 import com.stellaforge.moonlet.core.griffin.OpResult
 import com.stellaforge.moonlet.core.griffin.OptionsPage
 import com.stellaforge.moonlet.core.griffin.RenamePage
+import com.stellaforge.moonlet.core.griffin.SchedulePage
 import com.stellaforge.moonlet.ui.sdui.UiEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -99,5 +101,18 @@ class GriffinPageTest {
         m.fields["q"] = "gpt"
         m.call("search")
         assertEquals(JsonPrimitive("gpt"), actions.last().third["q"])
+    }
+
+    @Test
+    fun scheduleButtonsAreTheSduiActionsWithTheirArgs() = runBlocking {
+        val pause = GriffinDo(op = "pause", args = JsonObject(mapOf("paused" to JsonPrimitive(false))))
+        val repo = Repo(GriffinPage(title = "출근 전 서버 점검", schedule = SchedulePage(pause = ListAction("pause", "재개", pause))))
+        val s = state(repo, "admin.cc/schedule", mapOf("id" to "2"))
+        s.load()
+        s.perform(repo.data.schedule!!.pause!!.action!!)
+        assertEquals("pause" to pause.args, actions.single().first to actions.single().second)
+        reply = listOf(cmd("toast"), cmd("navigate"))
+        s.perform(GriffinDo(op = "run", confirm = "돌릴까요?"), confirmed = true)
+        assertEquals(listOf(listOf(cmd("toast"), cmd("navigate"))), ran, "[지금 한 번]이 연 세션은 스택이 연다")
     }
 }
