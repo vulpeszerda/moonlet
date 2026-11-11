@@ -183,6 +183,11 @@ internal fun GriffinSessionScreen(
                 onBack = onBack,
                 leading = onFold?.let { fold -> { IconButton(onClick = fold) { Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기") } } },
                 actions = {
+                    // 대화 안 찾기(LEADER-724 3) — 다시 누르면 닫는다
+                    if (v != null && !v.off) IconButton(onClick = { if (session.find.open) session.find.close() else session.find.open = true },
+                        modifier = Modifier.testTag("find-open")) {
+                        Icon(MoonletIcons.Search, contentDescription = "대화에서 찾기")
+                    }
                     if (v != null && !v.off) IconButton(onClick = { sheet = GriffinSheet.Menu }, modifier = Modifier.testTag("session-menu")) {
                         Icon(MoonletIcons.MoreVert, contentDescription = "세션 메뉴")
                     }
@@ -248,7 +253,37 @@ private fun Conversation(
         session.pending.forEach { add(it.key) }
         if (v.empty != null && session.pending.isEmpty()) add(EMPTY)
     }
-    val stick = rememberStickBottom(listState)
+    // 앱을 껐다 켠 뒤 처음 열면 마지막에 보던 자리로(LEADER-724 3). 맨 아래였으면 늘 그렇듯 맨 아래부터
+    val restore = remember(session) { session.takeRestore() }
+    val stick = rememberStickBottom(listState, startTop = restore != null)
+    var restored by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(session) {
+        if (restore != null) {
+            val i = keys.indexOf(restore.first)
+            if (i >= 0) listState.scrollToItem(i, restore.second) else stick.jump()
+        }
+        restored = true
+    }
+    // 되돌리기 전의 자리(맨 위)로 덮어쓰지 않게 되돌린 뒤부터 적는다
+    if (restored) LaunchedEffect(session, listState) {
+        snapshotFlow { scrollSpot(listState) }.collect { (key, offset) -> session.keepScroll(key, offset) }
+    }
+    val find = session.find
+    val word = if (find.open) findWord(find.query) else ""
+    val hits = remember(v.items, word) { findHits(v.items, word) }
+    var findHeight by remember { mutableStateOf(0) }
+    // 글이 바뀌어 고른 줄이 빠지면 가장 최근 맞은 줄로
+    LaunchedEffect(hits) { if (find.at !in hits) find.at = hits.lastOrNull() }
+    LaunchedEffect(find.at) {
+        val key = find.at ?: return@LaunchedEffect
+        // 접힌 도구 묶음 안에서 맞았으면 펼쳐 보인다
+        v.items.firstOrNull { it.key == key && it.type == "tools" }?.let {
+            if (session.unfolded[key] != true && word !in findWord(it.title)) session.toggleFold(key)
+        }
+        val i = keys.indexOf(key)
+        if (i >= 0) listState.animateScrollToItem(i, -findHeight)
+    }
+    val markOf = { key: String -> if (word.isEmpty()) FindMark() else FindMark(word, key == find.at) }
     val jump = rememberCoroutineScope()
     val topPad = ScreenContentPadding.calculateTopPadding()
     val rowGap = 12.dp
@@ -297,7 +332,9 @@ private fun Conversation(
                 v.items.forEach { it ->
                     // 내 말·답은 말풍선 메뉴(BubbleMenu)가 글 고르기도 맡는다 — 손가락 기기에서 길게 누르기가 부딪히지 않게(LEADER-724 2)
                     item(key = it.key, contentType = it.type) {
-                        Page { if (it.type in BUBBLE_TYPES) ChatRow(it, session, open, copy) else SelectableText { ChatRow(it, session, open, copy) } }
+                        CompositionLocalProvider(LocalFindMark provides markOf(it.key)) {
+                            Page { if (it.type in BUBBLE_TYPES) ChatRow(it, session, open, copy) else SelectableText { ChatRow(it, session, open, copy) } }
+                        }
                     }
                 }
                 v.live?.let { live -> item(key = LIVE) { Page { SelectableText { LiveRows(live, session, open, copy) } } } }
@@ -311,6 +348,11 @@ private fun Conversation(
                 JumpToBottom(onClick = { jump.launch { stick.jump(animate = true) } },
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + Space.SM))
             }
+        }
+        if (find.open) {
+            val gap = with(density) { Space.SM.roundToPx() }
+            FindBar(find, hits, Modifier.align(Alignment.TopCenter).padding(top = LocalTopBarInset.current + Space.SM)
+                .padding(horizontal = Inset.PAGE).onSizeChanged { findHeight = it.height + gap * 2 })
         }
         // 대기 말풍선이 있으면 그 위 끝부터 바닥까지를 바탕색으로 덮는다(LEADER-690) — 그리핀 카드만 있으면 덮지 않는다
         val fade = if (v.waiting != null) {
@@ -330,6 +372,18 @@ private fun Conversation(
             Composer(v, session, open, perform, openSheet) { stick.arm(v.pin) }
         }
     }
+}
+
+/**
+ * 기기에 둘 스크롤 자리(LEADER-724 3): 보이는 첫 대화 줄(서버 key)과 그 줄 위끝에서 내려 본 양(px, [LazyListState.scrollToItem]의 scrollOffset).
+ * 맨 아래면(따라가는 중) null — 다음에 열면 맨 아래부터다. 앱이 붙인 줄(# 머리·질문 카드)은 다음에 없을 수 있어 건너뛴다.
+ */
+private fun scrollSpot(state: LazyListState): Pair<String?, Int> {
+    val shown = state.layoutInfo.visibleItemsInfo
+    val first = shown.firstOrNull() ?: return null to 0
+    if (!state.canScrollForward) return null to 0
+    val row = shown.firstOrNull { (it.key as? String)?.let { k -> !k.startsWith("#") && !k.startsWith("ask:") } == true } ?: return null to 0
+    return row.key as String to state.firstVisibleItemScrollOffset - (row.offset - first.offset)
 }
 
 /** 본문 한 덩이의 자리: 칸 폭을 다 쓰고 좌우에 화면 여백(SDUI PageColumn과 같다). */

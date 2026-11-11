@@ -5,6 +5,7 @@ import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.PlatformServices
 import com.stellaforge.moonlet.core.auth.GoogleSignInProvider
 import com.stellaforge.moonlet.core.auth.GoogleSignInResult
+import com.stellaforge.moonlet.core.griffin.FileGriffinStore
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -46,6 +47,7 @@ fun MainViewController(apiBaseUrl: String, googleSignIn: IosGoogleSignIn?): UIVi
             platform = ClientPlatform.Ios,
             apiBaseUrl = apiBaseUrl,
             dedupStore = FileDedupStore(applicationSupportPath("Moonlet/dedup.ring")),
+            griffinStore = FileGriffinStore(applicationSupportPath("Moonlet/griffin")),
             googleSignIn = googleSignIn?.let(::IosGoogleSignInAdapter),
             // TODO: APNs 키를 Firebase에 등록한 뒤 FCM 토큰 공급자 연결 (Apple Developer 계정 필요)
             pushTokens = null,
