@@ -5,8 +5,10 @@ import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.ui.sdui.UiEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +30,25 @@ class GriffinRoutesTest {
         assertEquals(mapOf("b" to "openrouter", "archive" to "1"), griffinListParams("admin.cc/archive", mapOf("b" to "openrouter")))
         assertNull(griffinListParams("admin.cc/some-new-screen", emptyMap()))
         assertNull(griffinListParams("tf/ticket", mapOf("t" to "DV-1")))
+    }
+
+    /** 서버가 내는 그리핀 route 모두(server cc_view·ui/screens/cc.py) — 알파 스택에서는 다 네이티브, 기존 그리핀은 다 SDUI. */
+    @Test
+    fun everyGriffinRouteIsNativeInTheAlphaStack() {
+        val params = mapOf("s" to "3", "r" to "1")
+        val routes = listOf(
+            "admin.cc", "admin.cc/repo", "admin.cc/archive", "admin.cc/session", "admin.cc/new",
+            "admin.cc/rename", "admin.cc/close", "admin.cc/repos", "admin.cc/menu", "admin.cc/options", "admin.cc/models",
+            "admin.cc/schedules", "admin.cc/schedule", "admin.cc/schedule/edit", "admin.cc/session/tickets",
+        )
+        for (route in routes) {
+            assertNotNull(UiEntry(route, params, nativeGriffin = true).griffin, "알파는 네이티브: $route")
+            assertNull(UiEntry(route, params).griffin, "기존 그리핀은 SDUI 그대로: $route")
+        }
+        assertEquals(GriffinNative.Session(3), griffinNative("admin.cc/session", params))
+        assertNull(griffinNative("admin.cc/session", emptyMap()), "세션 번호 없는 옛 링크는 SDUI")
+        assertNull(griffinNative("admin.cc/some-new-screen", params), "앱이 모르는 route는 SDUI")
+        assertNull(griffinNative("tf/ticket", mapOf("t" to "DV-1")), "그리핀 밖 화면은 SDUI")
     }
 
     @Test
