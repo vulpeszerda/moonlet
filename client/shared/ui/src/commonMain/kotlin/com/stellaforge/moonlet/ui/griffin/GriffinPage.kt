@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -46,6 +47,9 @@ import com.stellaforge.moonlet.core.griffin.ClosePage
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinPage
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.ModelsPage
+import com.stellaforge.moonlet.core.griffin.OptionsPage
+import com.stellaforge.moonlet.core.griffin.PromptPage
 import com.stellaforge.moonlet.core.griffin.RenamePage
 import com.stellaforge.moonlet.core.griffin.ReposPage
 import com.stellaforge.moonlet.core.griffin.SheetItem
@@ -86,7 +90,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** 이 파일이 그리는 작은 화면 route(DV-804, 서버 cc_view.PAGES와 같다). 옛 앱·기존 그리핀은 같은 route를 SDUI로 받는다. */
-internal val GRIFFIN_PAGE_ROUTES = setOf("admin.cc/rename", "admin.cc/close", "admin.cc/repos", "admin.cc/menu")
+internal val GRIFFIN_PAGE_ROUTES = setOf(
+    "admin.cc/rename", "admin.cc/close", "admin.cc/repos", "admin.cc/menu", "admin.cc/options", "admin.cc/models",
+)
 
 /** SDUI 폼 화면의 줄 폭 한도(서버 nodes.FORM_WIDTH — 제목 바꾸기). */
 private val FORM_WIDTH = 720.dp
@@ -132,6 +138,9 @@ internal class GriffinPageState(
             if (!filled && !got.off) {
                 filled = true
                 got.rename?.let { if (fields["title"] == null) fields["title"] = it.value }
+                got.options?.let { fields["model"] = it.model; fields["effort"] = it.effort }
+                got.prompt?.let { if (fields["system_prompt"] == null) fields["system_prompt"] = it.value }
+                got.models?.let { if (fields["q"] == null) fields["q"] = it.q }
             }
         } catch (e: CancellationException) {
             throw e
@@ -268,6 +277,9 @@ private fun PageBody(d: GriffinPage, state: GriffinPageState, listState: LazyLis
         d.close?.let { c -> item(key = "close") { CloseBody(c, state, perform) } }
         d.repos?.let { r -> item(key = "repos") { ReposBody(r, state, perform) } }
         d.menu?.let { items -> item(key = "menu") { Block(edge = true) { MenuBody(items, perform) } } }
+        d.options?.let { o -> item(key = "options") { OptionsBody(o, state) } }
+        d.prompt?.let { p -> item(key = "prompt") { PromptBody(p, state, perform) } }
+        d.models?.let { m -> item(key = "models") { ModelsBody(m, state, perform) } }
     }
 }
 
@@ -361,6 +373,65 @@ private fun ReposBody(r: ReposPage, state: GriffinPageState, perform: (GriffinDo
                 }
             }
         }
+    }
+}
+
+/** 모델·effort(SDUI options_screen): 안내 · 모델 칩 · effort 칩. 칩을 고르면 두 값을 실어 options — 다음 턴부터. */
+@Composable
+private fun OptionsBody(o: OptionsPage, state: GriffinPageState) {
+    val pick = { key: String -> { value: String -> state.fields[key] = value; state.call("options") } }
+    Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+        o.note?.let { Block { Muted(it) } }
+        Block { SectionHeader("모델") }
+        Block { Chips(o.models, state.fields["model"], pick("model")) }
+        Block { SectionHeader("effort(생각 깊이)") }
+        Block { Chips(o.efforts, state.fields["effort"], pick("effort")) }
+    }
+}
+
+/** OpenRouter 세션(SDUI options_screen의 is_chat): 모델 줄(→ 모델 고르기) · 시스템 프롬프트 칸 · [저장] · 안내(이 세션 비용). */
+@Composable
+private fun PromptBody(p: PromptPage, state: GriffinPageState, perform: (GriffinDo) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+        Block { ModelLineCard(p.model, perform) }
+        Block { SectionHeader("시스템 프롬프트") }
+        Block {
+            OutlinedTextField(state.fields["system_prompt"].orEmpty(), { state.fields["system_prompt"] = it },
+                Modifier.fillMaxWidth().testTag("page-prompt"), placeholder = { Text(p.placeholder) }, minLines = 3)
+        }
+        Block { MoonletButton("저장", { state.call("prompt") }, icon = MoonletIcons.Check, loading = state.busy[state.key("prompt")] == true) }
+        p.note?.let { Block { Muted(it) } }
+    }
+}
+
+/** 모델 고르기(SDUI models_screen): 찾기 칸 + [찾기](누를 때만 묻는다) · 묶음마다 머리 + 전폭 목록(지금 것에 체크) · 빈 글 · 한도 글 · 안내. */
+@Composable
+private fun ModelsBody(m: ModelsPage, state: GriffinPageState, perform: (GriffinDo) -> Unit) {
+    val search = { state.call("search") }
+    Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+        Block {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                OutlinedTextField(state.fields["q"].orEmpty(), { state.fields["q"] = it }, Modifier.weight(1f).testTag("page-q"),
+                    placeholder = { Text(m.placeholder) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { search() }))
+                MoonletButton("찾기", search, variant = ButtonVariant.TONAL, icon = MoonletIcons.Search,
+                    loading = state.busy[state.key("search")] == true)
+            }
+        }
+        m.groups.forEach { g ->
+            Block { SectionHeader(g.title) }
+            if (g.items.isNotEmpty()) Block(edge = true) {
+                ListGroup(g.items.map { row ->
+                    @Composable {
+                        ListRow(row.name, supporting = row.detail, onClick = row.action?.let { a -> { perform(a) } },
+                            trailing = if (row.current) ({ Icon(MoonletIcons.Check, contentDescription = "지금 모델", tint = MoonletTheme.colors.accent) }) else null)
+                    }
+                })
+            }
+        }
+        m.empty?.let { Block { EmptyState(it, icon = MoonletIcons.Search) } }
+        m.limit?.let { Block { Text(it, style = MaterialTheme.typography.labelSmall, color = MoonletTheme.colors.textMuted) } }
+        m.note?.let { Block { Muted(it) } }
     }
 }
 

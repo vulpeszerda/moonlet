@@ -311,9 +311,42 @@ data class RepoItem(val id: Int, val name: String = "", val detail: String = "",
 @Serializable
 data class ReposPage(val intro: String = "", val items: List<RepoItem> = emptyList(), val empty: String? = null)
 
+/** 모델·effort: 칩을 고르면 SDUI 액션 options(form model·effort). 고른 값 [model]·[effort]("" = 기본). */
+@Serializable
+data class OptionsPage(
+    val note: String? = null,
+    val models: List<Choice> = emptyList(),
+    val model: String = "",
+    val efforts: List<Choice> = emptyList(),
+    val effort: String = "",
+)
+
+/** OpenRouter 세션의 모델 줄(→ 모델 고르기) + 시스템 프롬프트 칸(처음 [value]) · [저장] = SDUI 액션 prompt(form system_prompt). */
+@Serializable
+data class PromptPage(val model: ModelLine = ModelLine(), val value: String = "", val placeholder: String = "", val note: String? = null)
+
+/** 모델 한 줄: 이름 · id·컨텍스트·이미지. [current]면 체크. 누르면 SDUI 액션 pick. */
+@Serializable
+data class ModelRow(val name: String = "", val detail: String = "", val current: Boolean = false, @SerialName("do") val action: GriffinDo? = null)
+
+@Serializable
+data class ModelGroup(val title: String = "", val items: List<ModelRow> = emptyList())
+
+/** 모델 고르기: 찾기 칸(처음 [q], form q → SDUI 액션 search) · 묶음(기본·최근 쓴·찾은 것) · 빈 글 · 개수 한도 글 · 안내. */
+@Serializable
+data class ModelsPage(
+    val q: String = "",
+    val placeholder: String = "",
+    val groups: List<ModelGroup> = emptyList(),
+    val empty: String? = null,
+    val limit: String? = null,
+    val note: String? = null,
+)
+
 /**
  * 그리핀 알파의 작은 화면 하나(DV-804, 서버 cc_view.PAGES — GET /api/cc/page). route마다 한 칸만 온다:
- * admin.cc/rename → [rename] · admin.cc/close → [close] · admin.cc/repos → [repos] · admin.cc/menu → [menu].
+ * admin.cc/rename → [rename] · admin.cc/close → [close] · admin.cc/repos → [repos] · admin.cc/menu → [menu] ·
+ * admin.cc/options → [options](OpenRouter 세션은 [prompt]) · admin.cc/models → [models].
  * 동작(op)은 그 route의 SDUI 액션을 그대로 부른다.
  */
 @Serializable
@@ -325,6 +358,9 @@ data class GriffinPage(
     val close: ClosePage? = null,
     val repos: ReposPage? = null,
     val menu: List<SheetItem>? = null,
+    val options: OptionsPage? = null,
+    val prompt: PromptPage? = null,
+    val models: ModelsPage? = null,
     val topics: List<String> = emptyList(),
 )
 
