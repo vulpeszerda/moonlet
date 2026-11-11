@@ -74,6 +74,7 @@ import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import com.stellaforge.moonlet.ui.theme.keepWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -260,7 +261,8 @@ private fun PageBody(d: GriffinPage, state: GriffinPageState, listState: LazyLis
         Modifier.fillMaxSize().bleed(ScreenSide).testTag("griffin-page"),
         state = listState,
         verticalArrangement = Arrangement.spacedBy(Space.MD), // SDUI 화면 줄 간격(rowGap)과 같다
-        contentPadding = PaddingValues(top = ScreenContentPadding.calculateTopPadding(), bottom = barInset + 72.dp),
+        // 전폭 목록으로 시작하는 화면(세션 메뉴)은 SDUI처럼 위 여백 없이 — 줄 자체 위 여백이 있다
+        contentPadding = PaddingValues(top = if (d.menu != null) 0.dp else ScreenContentPadding.calculateTopPadding(), bottom = barInset + 72.dp),
     ) {
         d.rename?.let { r -> item(key = "rename") { RenameBody(r, state) } }
         d.close?.let { c -> item(key = "close") { CloseBody(c, state, perform) } }
@@ -271,7 +273,7 @@ private fun PageBody(d: GriffinPage, state: GriffinPageState, listState: LazyLis
 
 @Composable
 private fun Muted(text: String, warn: Boolean = false, small: Boolean = true) = Text(
-    text,
+    text.keepWords(),
     style = if (small) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
     color = if (warn) MoonletTheme.colors.warning else MoonletTheme.colors.textMuted,
 )
@@ -300,7 +302,7 @@ private fun RenameBody(r: RenamePage, state: GriffinPageState) {
 private fun CloseBody(c: ClosePage, state: GriffinPageState, perform: (GriffinDo) -> Unit) {
     Block {
         Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
-            Text(c.intro, style = MaterialTheme.typography.bodyMedium)
+            Text(c.intro.keepWords(), style = MaterialTheme.typography.bodyMedium)
             c.worktree?.let { w ->
                 MoonletCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
@@ -325,7 +327,7 @@ private fun CloseBody(c: ClosePage, state: GriffinPageState, perform: (GriffinDo
             if (c.worktree != null) {
                 val remove = c.remove
                 MoonletButton("보관(worktree 지우기)", { remove?.let(perform) }, variant = ButtonVariant.OUTLINED,
-                    icon = MoonletIcons.named("delete"), enabled = remove != null,
+                    icon = MoonletIcons.Delete, enabled = remove != null,
                     loading = remove != null && state.busy[state.key(remove.op.orEmpty(), remove.args)] == true)
             }
             c.note?.let { Muted(it, warn = c.warn) }
@@ -341,8 +343,8 @@ private fun ReposBody(r: ReposPage, state: GriffinPageState, perform: (GriffinDo
             ListGroup(r.items.map { item ->
                 @Composable {
                     ListRow(item.name, supporting = item.detail, trailing = item.delete?.let { del ->
-                        { IconButton(onClick = { perform(del) }) { Icon(MoonletIcons.named("delete") ?: MoonletIcons.Close, contentDescription = "빼기") } }
-                    })
+                        { IconButton(onClick = { perform(del) }) { Icon(MoonletIcons.Delete, contentDescription = "빼기") } }
+                    }, trailingTouch = true)
                 }
             })
         }
