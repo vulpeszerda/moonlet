@@ -113,6 +113,7 @@ SNAPSHOTS = [
     ("admin-cc-tf-cards", "admin.cc/session", {"s": "11"}),  # 티켓 카드: 진행 중·끝남(AR-32 1단계)
     ("admin-cc-tf-decision", "admin.cc/session", {"s": "13"}),  # 결정 카드: 답함·답 기다림, 번호 링크(AR-32 2단계)
     ("admin-cc-tf-tickets", "admin.cc/session/tickets", {"s": "8"}),  # 좌상단 메뉴 [모두 보기]를 누르면: 이 대화의 tf 지시(AR-32 3단계)
+    ("admin-cc-tf-tickets-continued", "admin.cc/session/tickets", {"s": "11"}),  # 이어 받은 티켓도 맡긴 지시 한 섹션에(LEADER-797)
     ("admin-cc-tf-band", "admin.cc/session", {"s": "20"}),  # 입력창 위 진행 띠: 하위 일(DV-581) 진행 중(LEADER-582)
     ("admin-cc-tf-band-ask", "admin.cc/session", {"s": "21"}),  # 진행 띠: 내 답 기다림(UP-14) + 대화의 결정 카드
     ("admin-cc-options", "admin.cc/options", {"s": "3"}),

@@ -130,6 +130,9 @@ TF_LINKS = [{"id": 1, "session_id": 8, "node": "tftf:/", "root": "UP-10", "title
              "session_status": "idle", "session_updated_at": NOW},
             {"id": 6, "session_id": 21, "node": "tftf:/", "root": "LEADER-586",
              "title": "세션 목록 '진행 중' 아이콘을 새로고침 화살표에서 돌아가는 원형 스피너로 바꾸기", "origin": "send",
+             "session_status": "idle", "session_updated_at": NOW},
+            # 세션 11이 [그리핀에서 이어 얘기하기]로 이어 받은 티켓 — 맡긴 지시와 똑같이 보인다(LEADER-797)
+            {"id": 7, "session_id": 11, "node": "tftf:/", "root": "LEADER-616", "title": "그리핀 대화 링크 복사", "origin": "continue",
              "session_status": "idle", "session_updated_at": NOW}]
 # 티켓 카드만 보이는 짧은 대화(AR-32 스크린샷): 보낸 지시 둘(하나는 진행 중, 하나는 board에 없어 '끝남') · 알림 줄.
 TF_CARD_SESSION = _s(11, "오늘 보고 정리 맡기기", "idle", "", 120)

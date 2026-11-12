@@ -62,16 +62,27 @@ class GriffinTfBandTest {
     private val json = Json { ignoreUnknownKeys = true }
     private val base = json.decodeFromString(GriffinView.serializer(), javaClass.getResource("/griffin/list-session.json")!!.readText())
 
-    private fun row(id: String, title: String, line: String, tone: String = "live", ask: Boolean = false) =
-        BandRow(ask = ask, tone = tone, id = id, title = title, line = line, action = GriffinDo(route = "tf.ticket", params = mapOf("id" to id)))
+    // 서버 band_data 행 모양(LEADER-797): id = 지시 번호, who = 지금 담당 모듈 이름. 내 답 기다림이 위(서버가 정렬)
+    private fun row(id: String, title: String, who: String, tone: String = "live", ask: Boolean = false) =
+        BandRow(ask = ask, tone = tone, id = id, who = who, title = title, action = GriffinDo(route = "tf.ticket", params = mapOf("id" to id)))
 
     private val all = GriffinDo(route = "admin.cc/session/tickets", params = mapOf("s" to "1"))
-    private val one = Band(rows = listOf(row("LEADER-781", "그리핀 대화: tf 진행 표시를 좌상단 버튼으로", "DV가 고치는 중")), count = 1, all = all)
+    private val one = Band(rows = listOf(row("LEADER-797", "그리핀 대화: \"이어 받은 티켓\" 구분을 없애고, tf 좌상단 버튼 메뉴의 행을 두 줄로 단순하게", "구축")),
+        count = 1, all = all)
+    private val many = Band(
+        rows = listOf(
+            row("LEADER-797", "그리핀 대화: \"이어 받은 티켓\" 구분을 없애고, tf 좌상단 버튼 메뉴의 행을 두 줄로 단순하게", "구축"),
+            row("LEADER-790", "남은 목록에도 줄 key·애니메이션·낙관적 업데이트 적용(2단계)", "UX", tone = "done"),
+            row("LEADER-796", "그리핀 대화: 맨 위 세션 칩 \"tf 진행 중 N · 보고 N\"을 없애고 좌상단 배지 버튼 메뉴로 일원화", "리더", tone = "idle"),
+            row("LEADER-801", "앱 배포", ""), // 담당이 없는 줄(옛 서버): 첫 줄은 번호만
+        ),
+        fold = true, count = 4, all = all,
+    )
     private val three = Band(
         rows = listOf(
-            row("LEADER-781", "그리핀 대화: tf 진행 표시를 좌상단 버튼으로", "DV가 고치는 중"),
-            row("LEADER-790", "남은 목록에도 줄 key·애니메이션·낙관적 업데이트 적용(2단계)", "UX 명세 쓰는 중"),
-            row("LEADER-788", "앱 배포 승인", "내 답을 기다려요", tone = "human", ask = true),
+            row("LEADER-788", "앱 배포 승인", "리더", tone = "human", ask = true),
+            row("LEADER-781", "그리핀 대화: tf 진행 표시를 좌상단 버튼으로", "구축"),
+            row("LEADER-790", "남은 목록에도 줄 key·애니메이션·낙관적 업데이트 적용(2단계)", "UX"),
         ),
         fold = true, count = 3, asks = 1, summary = "tf 진행 중 3 · 내 답 1", all = all,
     )
@@ -158,6 +169,15 @@ class GriffinTfBandTest {
         assertNull(s.center(s.human), "내 답 기다림이 없으면 노란 배지가 아니에요")
         // 왼쪽 위: 화면 여백 16dp + 버튼 40dp 오른쪽 끝 근처, 앱바(64dp) 아래
         assertTrue(badge.x in 40f..70f && badge.y in 56f..100f, "배지 자리: $badge")
+        s.tap(Offset(badge.x - 15f, badge.y + 15f))
+        s.save("1-menu-open")
+    }
+
+    @Test
+    fun manyTicketsMenuRowsAreTwoLines() = Scene(many).use { s ->
+        val badge = assertNotNull(s.center(s.accent))
+        s.tap(Offset(badge.x - 15f, badge.y + 15f))
+        s.save("4-menu-open")
     }
 
     @Test
@@ -169,11 +189,11 @@ class GriffinTfBandTest {
         s.save("3-menu-open")
         // 첫 행: 버튼 아래(버튼 끝 + 메뉴 위 여백 8dp + 행 안)
         s.tap(Offset(button.x + 120f, button.y + 20f + 8f + 24f))
-        assertEquals(listOf("tf.ticket" to mapOf("id" to "LEADER-781")), s.opened)
+        assertEquals(listOf("tf.ticket" to mapOf("id" to "LEADER-788")), s.opened)
         s.save("3-menu-closed")
-        // 다시 열어 맨 아래 [이 대화의 tf 지시 모두 보기]까지 보인다 — 행 셋(각 약 48dp) 아래
+        // 다시 열어 맨 아래 [이 대화의 tf 지시 모두 보기]까지 보인다 — 두 줄 행 셋(제목 한 줄 약 56dp · 두 줄 약 76dp) 아래, 버튼에서 약 240dp
         s.tap(button)
-        s.tap(Offset(button.x + 100f, button.y + 20f + 8f + 3 * 52f + 20f))
+        s.tap(Offset(button.x + 100f, button.y + 240f))
         assertEquals("admin.cc/session/tickets" to mapOf("s" to "1"), s.opened.last())
     }
 

@@ -575,7 +575,7 @@ private fun Dock(reconnecting: String) {
 
 /**
  * tf 진행(LEADER-582 → 587 → 590 → 781): 대화 왼쪽 위에 뜬 둥근 버튼(진행 중 개수 배지 — 내 답을 기다리는 일이 있으면 노랑).
- * 누르면 버튼 아래로 드롭다운 목록: 지시마다 [상태 점(내 답 기다림은 노란 알약) · 번호 · 제목 한 줄] + 진행 한 줄, 누르면 그 tf 티켓.
+ * 누르면 버튼 아래로 드롭다운 목록: 지시마다 [상태 점(내 답 기다림은 노란 알약) · 번호 · 담당] / 제목 두 줄까지(LEADER-797), 누르면 그 tf 티켓.
  * 접기 없이 모든 행, 맨 아래 [이 대화의 tf 지시 모두 보기]. 폭 = 화면 − 32dp(최대 360dp), 높이는 화면의 50%까지 — 넘으면 안에서 스크롤.
  */
 @Composable
@@ -595,10 +595,10 @@ private fun TfBand(band: Band, perform: (GriffinDo) -> Unit, modifier: Modifier)
                     .padding(horizontal = Space.LG, vertical = Space.SM)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
                         if (r.ask) StatusIndicator("내 답", "human") else StatusIndicator("", r.tone, StatusStyle.DOT)
-                        Text(r.id, style = type.labelSmall, color = c.textMuted)
-                        Text(r.title, style = type.bodyMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(if (r.who.isEmpty()) r.id else "${r.id} · ${r.who}", style = type.labelSmall, color = c.textMuted,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     }
-                    Text(r.line, style = type.bodySmall, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(r.title, style = type.bodyMedium, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             band.all?.let { all ->

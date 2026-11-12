@@ -88,7 +88,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 빈 화면 | empty·error | 체크리스트·tf | `empty_state` | `EmptyState` |
 | 버튼 | filled·tonal·outlined·text·danger | 모든 곳 | `button` | `MoonletButton` |
 | 떠 있는 버튼 | — | 체크리스트 | 화면 `fab` | `FloatingAction` |
-| 배지 단 떠 있는 버튼 | 원형 떠 있는 버튼 + 오른쪽 위 숫자 배지, 누르면 드롭다운 목록 | 그리핀 대화(tf 진행) | — | `BadgedIconButton` |
+| 배지 단 떠 있는 버튼 | 원형 떠 있는 버튼 + 오른쪽 위 숫자 배지, 누르면 드롭다운 목록(행 = `[상태] 번호 · 담당` `labelSmall` `text_muted` / 제목 `bodyMedium` 두 줄까지, LEADER-797) | 그리핀 대화(tf 진행) | — | `BadgedIconButton` |
 | 아이콘 버튼 | — | 모든 곳 | `icon_button` | (Material 그대로) |
 | 텍스트 입력 | — | 체크리스트·메시지 | `text_field` | (Material 그대로) |
 | 분할 버튼 | segmented | 나·미디어 스튜디오 | `chips` style="segmented" | `Segmented` |
@@ -98,7 +98,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 이어 받기 | 가운데 글 버튼 · 스크롤해 보이면 같은 화면 안에서 이어 받음, 받는 동안 작은 스피너(렌더러 21, AR-41) | 그리핀 대화 [이전 보기] · 세션 목록 [더 보기] | `load_more` | `sdui/LoadMore.kt` `UiLoadMore` |
 | 바텀시트 | 위 모서리 28dp · `bg_grouped` 바탕 + 흰 카드 · 제목 + 닫기 · 안 명령을 누르면 닫고 실행(렌더러 12) | 그리핀(모델·[+]·세션 메뉴) | 명령 `sheet` | `sdui/Sheet.kt` |
 | 카드 입력창 | 두 줄 둥근 카드(윗줄 글, 아랫줄 [+] · 칩 · 보내기/중지)(렌더러 12) | 그리핀(SDUI 새 세션 · 네이티브 대화) | 화면 `composer` style="card" | `sdui/Composer.kt` `ChatComposer`(SDUI는 `CardComposer`가 감싼다) |
-| 그리핀 대화(네이티브) | 내 말 말풍선 · 바탕 없는 답(`markdown.doc` 블록) · 접힌 도구 줄 · 시각 구분선 · 답 복사/다시 받기 · tf 티켓·결정 카드 · 질문 카드 · 대기 말풍선 · 다시 연결 중 버블(입력창 위) · tf 진행 버튼(대화 왼쪽 위 `BadgedIconButton` + 드롭다운, LEADER-781) — 모양은 위 SDUI 부품과 같다(LEADER-704) | 그리핀 대화 | — (데이터 `GET /api/cc/sessions/{sid}`) | `griffin/` `GriffinSessionScreen`·`GriffinItems`·`GriffinSheets` |
+| 그리핀 대화(네이티브) | 내 말 말풍선 · 바탕 없는 답(`markdown.doc` 블록) · 접힌 도구 줄 · 시각 구분선 · 답 복사/다시 받기 · tf 티켓·결정 카드 · 질문 카드 · 대기 말풍선 · 다시 연결 중 버블(입력창 위) · tf 진행 버튼(대화 왼쪽 위 `BadgedIconButton` + 드롭다운, LEADER-781 — 메뉴 행 `[상태] 번호 · 담당` / 제목 두 줄, LEADER-797) — 모양은 위 SDUI 부품과 같다(LEADER-704) | 그리핀 대화 | — (데이터 `GET /api/cc/sessions/{sid}`) | `griffin/` `GriffinSessionScreen`·`GriffinItems`·`GriffinSheets` |
 | 말풍선 메뉴 · 사진 크게 보기 | 내 말·답을 길게 눌러(마우스는 우클릭) Material 드롭다운 [복사 · 인용해서 답하기 · 다시 보내기(내 말만) · 글 고르기(손가락 기기만)] · 사진을 누르면 `scrim` 바탕 전체 화면(벌려 키우기·두 번 눌러 2.5배·[원본]) · 도구 묶음 펼침 200ms 애니메이션(LEADER-724 2) | 그리핀 대화(네이티브만) | — | `griffin/GriffinBubble.kt` `BubbleMenu`·`ImageViewer` |
 | 대화 안 찾기 | 상단 바 돋보기 → 대화 위에 뜬 둥근 칸(`surface_raised` · `Radius.LG` · 떠 있는 그림자) [돋보기 · 글칸 · n/m · ↑ · ↓ · X] · 맞은 글자 바탕 `accent_soft`, 지금 고른 줄은 `warning_bg` · 가장 최근 것부터, 접힌 도구 묶음 안에서 맞으면 펼침 · Enter 앞 · Shift+Enter 뒤 · Esc 닫기(LEADER-724 3) | 그리핀 대화(네이티브만) | — | `griffin/GriffinFind.kt` `FindBar` |
 | 그리핀 알파 목록 · 단축키 | 레포 목록·세션 목록을 SDUI 목록과 같은 부품으로(`ListGroup`·`ListRow` mark 칸 — 새 답 `accent` 점 · 진행 중 깜빡이는 `status_live` 점 · 에러 경고 · 거르기 `ScreenSearch` · [+ 새 세션] `FloatingAction`), 홈 최근 대화 탭 [+ 새 대화] `FloatingAction` · 레포 줄 오른쪽 [⋮](`MoreVert`, `trailingTouch`) → 시트 '목록에서 빼기' → 확인 창, 먼저 뺀다 · [+ 레포 추가]·레포 없음 [레포 추가] → 레포 추가 시트(`BottomSheet`+`SheetFrame` · 안내 `bodySmall` `text_muted` · `MoonletCard` 안 칸 둘 + [추가], 실패는 칸 아래 `isError` 글) · 새 세션 레포 줄(`ModelLineCard`와 같은 모양, `folder` · 레포 · 이름 · 경로 · "바꾸기") → 레포 고르기 시트(지금 레포 체크)(LEADER-791, UX-162), 두 칸 왼쪽에서 열린 줄 `accent_soft` · 키보드 기기는 입력창 아래 `labelSmall` `text_muted` 한 줄로 단축키 안내(⌘/Ctrl+Enter 보내기 · Esc 중지 · ↑ 마지막 글 고치기 · ⌘/Ctrl+F 찾기)(LEADER-724 4) | 그리핀 알파(네이티브만) | — | `griffin/GriffinList.kt` `GriffinListScreen` · `GriffinSessionScreen` `composerKey`·`screenKey` |
