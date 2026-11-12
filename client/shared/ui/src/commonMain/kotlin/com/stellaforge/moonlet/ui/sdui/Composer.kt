@@ -28,9 +28,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameMillis
+import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.runtime.derivedStateOf
@@ -150,6 +153,19 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
     private var sentAt: String? = null
     private var armed = false
 
+    /**
+     * 붙인 줄을 제자리에 지키는 중인가(LEADER-780) — 붙인 뒤 사람이 스크롤하지 않았다. 그동안 빈 칸은 화면 한 장 + [lift]로 넉넉히 둔다.
+     * 빈 칸을 배치 뒤에 맞추면([fit]) 답이 줄어든 프레임에 목록 끝이 모자라, 목록이 끝을 넘지 않으려 스크롤을 당겨 내 말이 아래로 끌려왔다.
+     * 넉넉한 빈 칸은 보이는 칸 아래에 있어 보이지 않는다. 사람이 움직이면(드래그·휠·찾기·답 참조 이동) 놓고 [fit]대로 맞춘다.
+     */
+    private var hold by mutableStateOf(false)
+
+    /** 내가 붙이는 스크롤이 도는 중 — 그 움직임은 사람이 움직인 것이 아니다. */
+    private var settling = false
+
+    /** 지키는 자리(첫 줄 번호 · 어긋남). 여기서 벗어나면 사람이 움직인 것이다. */
+    private var heldAt: Pair<Int, Int>? = null
+
     /** 보내기를 눌렀다 — 다음에 오는 새 pin을 붙인다. */
     fun arm(pin: String?) {
         armed = true
@@ -163,9 +179,48 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         follow = false
         pinned = pin
         this.lift = lift
-        filler = state.layoutInfo.viewportSize.height // 처음엔 화면 한 장 — 그래야 그 줄을 맨 위까지 올릴 수 있다. 붙인 뒤 [fit]이 줄인다
+        hold = true
+        filler = state.layoutInfo.viewportSize.height // 처음엔 화면 한 장 — 그래야 그 줄을 맨 위까지 올릴 수 있다. 붙인 뒤 [fit]이 맞춘다
         snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > index + 1 } // 빈 칸 줄이 목록에 들어간 뒤
-        state.animateScrollToItem(index, lift) // Claude 앱처럼 부드럽게 올라간다(LEADER-681)
+        settle { state.animateScrollToItem(index, lift) } // Claude 앱처럼 부드럽게 올라간다(LEADER-681)
+    }
+
+    private suspend fun settle(scroll: suspend () -> Unit) {
+        settling = true
+        try {
+            scroll()
+            heldAt = state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive() // 화면을 다시 받아 붙이기를 넘기는 중이면 그쪽([handOver])이 잇는다
+            hold = false // 사람 스크롤이 끼어들어 끊겼다 — 그 자리는 사람이 고른 것
+        } finally {
+            settling = false
+        }
+    }
+
+    /** 배치가 바뀔 때마다: 지키는 자리에서 벗어났으면 사람이 움직인 것 — 놓는다. 그 뒤 자리는 사람이 고른 것이다. */
+    fun watch() {
+        val at = heldAt ?: return
+        if (!hold || settling) return
+        if (at != state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset) {
+            hold = false
+            heldAt = null
+        }
+    }
+
+    /** [↓ 맨 아래로]를 보일까 — 위로 올려 읽는 중이거나 붙여 둔 내 말 아래에 읽을 것이 남았다(DV-431). */
+    val jumpShown by derivedStateOf { (!this.follow || pinned != null) && more() } // this. — 생성자 인자 follow가 아니라 지금 값
+
+    /**
+     * 아래에 읽을 것이 남았나. 지키는 동안의 넉넉한 빈 칸은 읽을 것이 아니다:
+     * 빈 칸 줄이 보이는 칸 안에서 시작하면 그 아래는 빈 칸뿐이다.
+     */
+    private fun more(): Boolean {
+        if (!state.canScrollForward) return false
+        if (pinned == null || !hold) return true
+        val info = state.layoutInfo
+        val end = info.visibleItemsInfo.firstOrNull { it.key == FILLER_KEY } ?: return true
+        return end.offset > info.viewportEndOffset - info.afterContentPadding
     }
 
     /**
@@ -179,16 +234,27 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         if (to == null || to == sentAt || index < 0) return jump()
         pinned = to
         snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > index + 1 } // 새 줄이 목록에 들어간 뒤
-        state.animateScrollToItem(index, lift)
+        // 말풍선(·그 위 시간 구분선)과 서버 줄(·구분선)이 같은 번호·같은 높이면 이미 제자리라 움직이지 않는다(LEADER-780)
+        if (state.firstVisibleItemIndex == index && state.firstVisibleItemScrollOffset == lift) {
+            if (hold) heldAt = index to lift
+            return
+        }
+        settle { state.animateScrollToItem(index, lift) }
     }
 
     /**
      * 빈 칸을 맞춘다: 붙인 줄 위끝 ~ 빈 칸 아래끝 = 보이는 칸 높이 + [lift]. 둘이 다 보일 때만 잰다.
      * 빈 칸이 안 보여도 붙인 줄부터 보이는 끝까지가 이미 한 화면이면(답이 화면보다 김) 0.
      * 그 밖(위로 올려 붙인 줄이 안 보임)은 그대로 둔다 — 안 보이는 줄 높이는 모른다.
+     * 제자리를 지키는 동안([hold])은 화면 한 장 + [lift] — 붙인 줄 아래가 다 줄어도(답이 접힘·키보드가 내려가 칸이 커짐) 목록 끝이 모자라지 않는다.
      */
     fun fit(info: LazyListLayoutInfo) {
         val key = pinned ?: return
+        if (hold) {
+            val next = info.viewportSize.height + lift
+            if (next != filler) filler = next
+            return
+        }
         val items = info.visibleItemsInfo
         val pin = items.firstOrNull { it.key == key } ?: return
         // 보이는 칸 끝(목록 안쪽 여백 뺌) + 올린 양 — 줄을 목록 위 여백 위끝보다 [lift]만큼 올려 둘 수 있어야 한다
@@ -219,6 +285,8 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
     /** 맨 아래로 내리고 다시 따라간다. 붙여 둔 줄도 놓는다. "맨 아래로" 버튼은 [animate]로 부드럽게 내려간다(LEADER-681). */
     suspend fun jump(animate: Boolean = false) {
         pinned = null
+        hold = false
+        heldAt = null
         filler = 0
         lift = 0
         follow = true
@@ -278,7 +346,12 @@ internal fun rememberStickBottom(state: LazyListState, startTop: Boolean = false
                 }
             }
     }
-    LaunchedEffect(stick) { snapshotFlow { state.layoutInfo }.collect { stick.fit(it) } }
+    LaunchedEffect(stick) {
+        snapshotFlow { state.layoutInfo }.collect {
+            stick.watch()
+            stick.fit(it)
+        }
+    }
     return stick
 }
 
@@ -538,10 +611,12 @@ internal fun ChatComposer(
         withTimeoutOrNull(1_000) { snapshotFlow { focused }.first { it } }
         holdOpen = false
     }
-    val expanded = focused || holdOpen || files.isNotEmpty()
+    val stay = holdOpen || files.isNotEmpty()
+    val expanded = focused || stay
     CollapseWhenKeyboardHides(focused)
     // 펼침 정도 0(한 줄 알약) → 1(두 줄 카드). 펼칠 때·접을 때 둘 다 이 값이 이어서 움직인다(LEADER-545).
-    val open by animateFloatAsState(if (expanded) 1f else 0f, tween(OpenMillis, easing = FastOutSlowInEasing), label = "composer-open")
+    // 화면 키보드가 오르내리는 동안은 키보드 높이를 따라 함께 움직인다(LEADER-782)
+    val open = rememberComposerOpen(expanded, stay)
     val c = MoonletTheme.colors
     // 카드 위 회색 원·알약(Claude 앱 입력창). 라이트는 옅은 테두리에 맞춰 옅게(LEADER-532), 색은 Moonlet 회색 그대로(LEADER-505).
     val soft = c.text.copy(alpha = if (c.isDark) 0.10f else 0.06f)
@@ -716,6 +791,92 @@ internal fun OpenLayout(
 }
 
 private fun mix(from: Int, to: Int, t: Float): Int = (from + (to - from) * t).roundToInt()
+
+/**
+ * 입력창 펼침 정도(0 = 한 줄 알약, 1 = 두 줄 카드). 화면 키보드가 오르내리는 동안은 그 높이를 프레임마다 따라간다(LEADER-782) —
+ * 예전에는 키보드가 다 내려간 뒤에야 포커스가 풀려 그때부터 200ms 접힘이 따로 돌아 "탁 > 탁" 두 번 움직였다.
+ * - 내려감: 첫 프레임부터 남은 키보드 비율(지금 높이 ÷ 내리기 시작한 높이)을 따라가 키보드가 0에 닿을 때 알약도 0. 붙인 파일 등으로 펼친 채 두는 것([stay])은 그대로.
+ * - 올라옴(펼침): 지금 높이 ÷ 지난번 다 올라온 높이. 그 높이를 아직 모르면(처음 한 번) 200ms. 눌렀는데 키보드가 아직이면 잠깐 기다린다.
+ * - 키보드가 움직이지 않으면(키보드 없는 데스크톱·웹·하드웨어 키보드) 지금처럼 200ms. 보내기처럼 포커스를 놓았는데 키보드가 아직 떠 있으면
+ *   내려가기 시작할 때까지 잠깐([KeyboardWaitMillis]) 기다린다 — 그사이 다른 입력 칸으로 옮겨 키보드가 그대로면 그때 200ms로 접는다.
+ * 내려가는 중에 다시 누르면 그 자리 값부터 다시 펼친다(키보드가 다시 올라오는 비율을 따라감).
+ */
+@Composable
+private fun rememberComposerOpen(expanded: Boolean, stay: Boolean): Float {
+    val kb = keyboardInsets.getBottom(LocalDensity.current)
+    val open = remember { Animatable(if (expanded) 1f else 0f) }
+    val ride = remember { KeyboardRide() }
+    val scope = rememberCoroutineScope()
+    // 따라갈 값은 그리는 중에 정해 이 프레임에 보인다 — 효과에서 정하면 키보드가 움직인 다음 프레임에야 따라갔다.
+    // 효과가 [open]을 그 값으로 옮기면 비운다(그 뒤는 [open]이 잇는다)
+    val now = remember(kb, expanded, stay) { mutableStateOf(ride.step(kb, expanded, stay, open.value)) }
+    LaunchedEffect(kb, expanded, stay) {
+        val target = if (expanded) 1f else 0f
+        val follow = now.value
+        if (follow != null) {
+            open.snapTo(follow)
+            now.value = null
+        } else {
+            // 접는데 키보드가 아직 떠 있다(보내기) · 펼치는데 화면 키보드가 있는 기기에서 아직 안 올라왔다 — 움직이기 시작하면 따라간다
+            if ((!expanded && kb > 0) || (expanded && kb == 0 && ride.knowsKeyboard)) framesFor(KeyboardWaitMillis)
+            // 같은 곳으로 가는 중이면 잇는다 — 키보드 높이가 바뀔 때마다 200ms를 새로 시작하면 끝나지 않는다
+            if (open.value != target && !(open.isRunning && open.targetValue == target)) {
+                scope.launch { open.animateTo(target, tween(OpenMillis, easing = FastOutSlowInEasing)) }
+            }
+        }
+        framesFor(KeyboardSettleMillis) // 키보드가 멈췄다 — 다 올라온 높이를 기억하고, 중간에 멈췄으면 남은 만큼 200ms로
+        ride.settle(kb)
+        if (follow != null && open.value != target) open.animateTo(target, tween(OpenMillis, easing = FastOutSlowInEasing))
+    }
+    return now.value ?: open.value
+}
+
+/** 키보드 높이(px)가 프레임마다 어떻게 바뀌는지 보고 입력창 펼침이 따라갈 값을 낸다([rememberComposerOpen]). */
+internal class KeyboardRide {
+    private var last = 0
+    /** 내리기 시작한 높이(내려가는 중이 아니면 0). */
+    private var from = 0
+    /** 지난번 다 올라온 높이(모르면 0). */
+    private var full = 0
+
+    /** 키보드 높이가 [kb]로 바뀌었다 — 따라갈 펼침 정도. null이면 따라가지 않는다(200ms로 목표까지). */
+    fun step(kb: Int, expanded: Boolean, stay: Boolean, open: Float): Float? {
+        val prev = last
+        last = kb
+        return when {
+            kb < prev -> {
+                if (from == 0) from = prev
+                if (stay) null else minOf(open, kb.toFloat() / from)
+            }
+            kb > prev -> {
+                from = 0
+                if (!expanded || full == 0) null else maxOf(open, minOf(1f, kb.toFloat() / full))
+            }
+            else -> null
+        }
+    }
+
+    /** 이 기기에 화면 키보드가 올라온 적이 있다(다 올라온 높이를 안다). */
+    val knowsKeyboard get() = full > 0
+
+    /** 키보드가 [kb]에서 멈췄다. */
+    fun settle(kb: Int) {
+        from = 0
+        if (kb > 0) full = kb
+    }
+}
+
+/** 화면 프레임 시계로 [millis]만큼 기다린다 — 키보드 높이도 프레임마다 오므로 같은 시계로 잰다. */
+private suspend fun framesFor(millis: Long) {
+    val start = withFrameMillis { it }
+    while (withFrameMillis { it } - start < millis) Unit
+}
+
+/** 포커스를 놓은 뒤 키보드가 움직이기 시작하기를 기다리는 시간(ms). */
+private const val KeyboardWaitMillis = 150L
+
+/** 키보드 높이가 이만큼 그대로면 멈춘 것으로 본다(ms). */
+private const val KeyboardSettleMillis = 120L
 
 /**
  * 키보드를 내리면(Android 뒤로·내림 키) 입력 칸 포커스도 놓아 카드를 접는다.
