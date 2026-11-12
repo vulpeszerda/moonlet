@@ -310,13 +310,26 @@ private const val PULSE_MIN = 0.25f
 /** 전폭 목록(서버 `nodes.list_group`): 카드 노드의 변형이라 이 변형을 모르는 옛 앱은 여백 없는 카드로 그린다(LEADER-585). */
 internal val JsonObject.isListGroup: Boolean get() = str("type") == "card" && str("variant") == "list"
 
+/**
+ * 전폭 목록 줄의 key(UX-161): 줄 노드의 `key`, 없으면 `id`. 없거나 겹치면 `#<번호>`(서버 key는 #으로 시작하지 않는다 — 본문 줄 key와 같은 규칙).
+ * 옛 앱은 줄의 key를 모르고 무시하니 예전처럼 그린다.
+ */
+internal fun rowKeys(rows: List<JsonObject>): List<String> {
+    val seen = HashSet<String>()
+    return rows.mapIndexed { i, r -> (r.str("key") ?: r.str("id"))?.takeIf { !it.startsWith("#") && seen.add(it) } ?: "#$i" }
+}
+
 @Composable
 private fun UiCard(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     if (node.isListGroup) {
         // 숨은 줄은 먼저 빼고 넘긴다 — 줄 앞 구분선은 ListGroup이 긋기 때문에, 숨은 줄 몫의 선이 쌓여 회색 띠가 되지 않게(DV-656)
         val filter = LocalSearchFilter.current
-        val rows = node.objects("children").filterNot { it.hiddenBy(filter) }.map { child -> @Composable { UiNode(child, scope) } }
-        ListGroup(rows, modifier.common(node, scope, fillWidthByDefault = true, includePadding = false, includeClick = false))
+        val children = node.objects("children").filterNot { it.hiddenBy(filter) }
+        // 줄 key(UX-161): 서버가 준 key/id로 줄을 이어 그려 다시 받아도 바뀐 줄만 움직인다. 한 줄도 없으면(옛 서버) 예전처럼 순서대로
+        val keys = rowKeys(children)
+        ListGroup(children.zip(keys) { child, k -> k to @Composable { UiNode(child, scope) } },
+            modifier.common(node, scope, fillWidthByDefault = true, includePadding = false, includeClick = false),
+            keyed = keys.any { !it.startsWith("#") })
         return
     }
     // 카드의 padding은 바깥 여백이 아니라 안쪽 여백(기본 lg)이고, click은 카드 자체의 onClick으로 건다.

@@ -52,6 +52,7 @@ def _device_row(device: dict) -> dict:
         device["host"] or f"기기 {device['id'][:8]}",
         supporting=" · ".join(detail) or None,
         trailing=status(label, tone),
+        key=f"d:{device['id']}",  # 전폭 목록 줄 key(UX-161)
     )
 
 

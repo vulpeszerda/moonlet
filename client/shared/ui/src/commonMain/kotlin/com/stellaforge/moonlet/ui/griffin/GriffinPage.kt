@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -74,6 +75,7 @@ import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.CardVariant
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.ListGroup
+import com.stellaforge.moonlet.ui.components.listGroupItems
 import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.LocalListRowSide
 import com.stellaforge.moonlet.ui.components.MoonletButton
@@ -119,6 +121,8 @@ internal val GRIFFIN_PAGE_ROUTES = setOf(
     "admin.cc/schedules", "admin.cc/schedule", "admin.cc/schedule/edit", "admin.cc/session/tickets",
 )
 
+private const val RENAME_ROUTE = "admin.cc/rename"
+
 /** SDUI 폼 화면의 줄 폭 한도(서버 nodes.FORM_WIDTH — 제목 바꾸기). */
 private val FORM_WIDTH = 720.dp
 
@@ -139,6 +143,8 @@ internal class GriffinPageState(
     private val action: NewAction,
     private val run: (List<JsonObject>) -> Unit,
     private val onError: (ApiException) -> Unit = {},
+    /** 같은 메뉴 스택의 세션 목록들(제목 바꾸기 [저장] → 그 줄 제목을 먼저 바꾼다, UX-161). */
+    private val sessionLists: () -> List<GriffinListState> = { emptyList() },
 ) {
     var data by mutableStateOf<GriffinPage?>(null)
         private set
@@ -224,21 +230,33 @@ internal class GriffinPageState(
 
     fun key(name: String, args: JsonObject = JsonObject(emptyMap())) = "$name:$args"
 
+    /** 서버에 묻기 전에 세션 목록을 먼저 바꾼다 — 제목 바꾸기만(UX-161). 되돌릴 수 있고 실패가 드문 동작이라서다. */
+    private fun guess(name: String): List<GriffinListState.Pending> {
+        if (route != RENAME_ROUTE || name != "rename") return emptyList()
+        val sid = params["s"]?.toIntOrNull() ?: return emptyList()
+        val title = fields["title"]?.trim().takeUnless { it.isNullOrEmpty() } ?: return emptyList()
+        return sessionLists().mapNotNull { it.renamed(sid, title) }
+    }
+
     /** 동작 하나. 실패하면 서버가 준 이유를 알림으로(SDUI와 같다 — 경로를 안 적으면 "폴더 경로를 적어 주세요"). */
     fun call(name: String, args: JsonObject = JsonObject(emptyMap())) {
         val key = key(name, args)
         if (busy[key] == true) return
         busy[key] = true
+        val guessed = guess(name)
         scope.launch {
             try {
                 val effects = action(name, args, form())
+                guessed.forEach { it.done() }
                 if (effects.any { it.type == "reload" }) load()
                 effects.filter { it.type != "reload" }.takeIf { it.isNotEmpty() }?.let(run)
             } catch (e: CancellationException) {
+                guessed.forEach { it.undo() }
                 throw e
             } catch (e: ApiException) {
+                guessed.forEach { it.undo() }
                 onError(e)
-                _toasts.send(e.message)
+                _toasts.send(if (guessed.isNotEmpty()) e.message.ifBlank { "제목을 바꾸지 못했어요. 다시 해 주세요" } else e.message)
             } finally {
                 busy.remove(key)
             }
@@ -338,23 +356,29 @@ private fun PageBody(d: GriffinPage, state: GriffinPageState, listState: LazyLis
     LazyColumn(
         Modifier.fillMaxSize().bleed(ScreenSide).testTag("griffin-page"),
         state = listState,
-        verticalArrangement = Arrangement.spacedBy(Space.MD), // SDUI 화면 줄 간격(rowGap)과 같다
+        // 줄 간격(Space.MD — SDUI 화면 rowGap과 같다)은 spacedBy 대신 덩이 위 여백으로 준다: 전폭 목록은 줄 하나 = 항목 하나라
+        // 줄 사이에는 간격이 없어야 한다(UX-161, listGroupItems)
         // 전폭 목록으로 시작하는 화면(세션 메뉴)은 SDUI처럼 위 여백 없이 — 줄 자체 위 여백이 있다
         contentPadding = PaddingValues(top = if (d.menu != null) 0.dp else ScreenContentPadding.calculateTopPadding(), bottom = barInset + 72.dp),
     ) {
-        d.rename?.let { r -> item(key = "rename") { RenameBody(r, state) } }
-        d.close?.let { c -> item(key = "close") { CloseBody(c, state, perform) } }
-        d.repos?.let { r -> item(key = "repos") { ReposBody(r, state, perform) } }
-        d.menu?.let { items -> item(key = "menu") { Block(edge = true) { MenuBody(items, perform) } } }
-        d.options?.let { o -> item(key = "options") { OptionsBody(o, state) } }
-        d.prompt?.let { p -> item(key = "prompt") { PromptBody(p, state, perform) } }
-        d.models?.let { m -> item(key = "models") { ModelsBody(m, state, perform) } }
-        d.schedules?.let { sc -> item(key = "schedules") { SchedulesBody(sc, perform) } }
-        d.schedule?.let { sc -> item(key = "schedule") { ScheduleBody(sc, state, perform) } }
-        d.scheduleEdit?.let { e -> item(key = "schedule-edit") { ScheduleEditBody(e, state) } }
-        d.tickets?.let { t -> item(key = "tickets") { TicketsBody(t, perform) } }
+        val gap = Gap()
+        fun block(key: String, content: @Composable () -> Unit) {
+            val top = gap()
+            item(key = key) { Box(Modifier.animateItem().padding(top = top)) { content() } }
+        }
+        d.rename?.let { r -> block("rename") { RenameBody(r, state) } }
+        d.close?.let { c -> block("close") { CloseBody(c, state, perform) } }
+        d.repos?.let { r -> block("repos") { ReposBody(r, state, perform) } }
+        d.menu?.let { items -> block("menu") { Block(edge = true) { MenuBody(items, perform) } } }
+        d.options?.let { o -> block("options") { OptionsBody(o, state) } }
+        d.prompt?.let { p -> block("prompt") { PromptBody(p, state, perform) } }
+        d.models?.let { m -> block("models") { ModelsBody(m, state, perform) } }
+        d.schedules?.let { sc -> schedulesItems(sc, gap, { k, c -> block(k, c) }, perform) }
+        d.schedule?.let { sc -> block("schedule") { ScheduleBody(sc, state, perform) } }
+        d.scheduleEdit?.let { e -> block("schedule-edit") { ScheduleEditBody(e, state) } }
+        d.tickets?.let { t -> ticketsItems(t, { k, c -> block(k, c) }, perform) }
         d.empty?.let { e ->
-            item(key = "empty") {
+            block("empty") {
                 Block {
                     EmptyState(e.title, icon = MoonletIcons.named(e.icon), button = e.button?.let { b ->
                         { MoonletButton(b.label, { b.action?.let(perform) }, icon = MoonletIcons.named(b.icon)) }
@@ -363,6 +387,18 @@ private fun PageBody(d: GriffinPage, state: GriffinPageState, listState: LazyLis
             }
         }
     }
+}
+
+/** 본문 덩이 위 여백: 첫 덩이는 0, 그 뒤는 [Space.MD](예전 spacedBy와 같은 자리). */
+private class Gap {
+    private var n = 0
+    operator fun invoke(): Dp = if (n++ == 0) 0.dp else Space.MD
+}
+
+/** 겹치지 않는 줄 key — [want]가 없거나 이미 쓴 것이면 `#<prefix>:<번호>`(LazyColumn은 key가 겹치면 죽는다). */
+private fun uniqueKeys(prefix: String, wants: List<String?>): List<String> {
+    val seen = HashSet<String>()
+    return wants.mapIndexed { i, w -> w?.let { "$prefix:$it" }?.takeIf { seen.add(it) } ?: "#$prefix:$i" }
 }
 
 @Composable
@@ -528,48 +564,53 @@ private fun ModelsBody(m: ModelsPage, state: GriffinPageState, perform: (Griffin
     }
 }
 
-/** 예약 목록(SDUI cc_schedule.schedules): 안내 · 레포 머리 + 전폭 목록(앞 시계/일시정지 · 뒤 마지막 실행 세션 버튼). */
-@Composable
-private fun SchedulesBody(p: SchedulesPage, perform: (GriffinDo) -> Unit) {
-    val c = MoonletTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
-        Block { Muted(p.intro) }
-        p.groups.forEach { g ->
-            g.title?.let { Block { SectionHeader(it) } }
-            Block(edge = true) {
-                ListGroup(g.items.map { row ->
-                    @Composable {
-                        ListRow(row.name, supporting = row.detail, onClick = row.action?.let { a -> { perform(a) } },
-                            leading = {
-                                Icon(if (row.paused) MoonletIcons.Pause else MoonletIcons.Schedule, contentDescription = null,
-                                    tint = if (row.paused) c.textMuted else c.accent)
-                            },
-                            trailing = row.last?.let { last ->
-                                { IconButton(onClick = { perform(last) }) { Icon(MoonletIcons.Chat, contentDescription = "마지막 실행 세션 열기") } }
-                            }, trailingTouch = true)
-                    }
-                })
-            }
+/**
+ * 예약 목록(SDUI cc_schedule.schedules): 안내 · 레포 머리 + 전폭 목록(앞 시계/일시정지 · 뒤 마지막 실행 세션 버튼).
+ * 줄 하나 = 목록 항목 하나(key = 예약 번호, [listGroupItems]) — 예약이 생기고 빠질 때 그 줄만 움직인다(UX-161).
+ */
+private fun LazyListScope.schedulesItems(
+    p: SchedulesPage, gap: Gap, block: (String, @Composable () -> Unit) -> Unit, perform: (GriffinDo) -> Unit,
+) {
+    block("schedules-intro") { Block { Muted(p.intro) } }
+    val keys = uniqueKeys("sc", p.groups.flatMap { g -> g.items.map { it.action?.params?.get("id") } }).iterator()
+    p.groups.forEachIndexed { gi, g ->
+        g.title?.let { block("schedules-head:$gi") { Block { SectionHeader(it) } } }
+        val rows = g.items.map { keys.next() to it }
+        listGroupItems(rows, gap(), { it.first }) { (_, row) ->
+            val c = MoonletTheme.colors
+            ListRow(row.name, supporting = row.detail, onClick = row.action?.let { a -> { perform(a) } },
+                leading = {
+                    Icon(if (row.paused) MoonletIcons.Pause else MoonletIcons.Schedule, contentDescription = null,
+                        tint = if (row.paused) c.textMuted else c.accent)
+                },
+                trailing = row.last?.let { last ->
+                    { IconButton(onClick = { perform(last) }) { Icon(MoonletIcons.Chat, contentDescription = "마지막 실행 세션 열기") } }
+                }, trailingTouch = true)
         }
     }
 }
 
-/** 이 대화의 tf 지시(SDUI session_tickets): 답을 기다려요(앞 체크 · 작은 머리 · 제목 · 뒤 화살표) · 맡긴 지시 · 이어 받은 티켓(티켓 카드). */
-@Composable
-private fun TicketsBody(t: TicketsPage, perform: (GriffinDo) -> Unit) {
-    val c = MoonletTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(Space.MD)) {
-        if (t.waiting.isNotEmpty()) Block { SectionHeader("답을 기다려요") }
-        t.waiting.forEach { w ->
+/**
+ * 이 대화의 tf 지시(SDUI session_tickets): 답을 기다려요(앞 체크 · 작은 머리 · 제목 · 뒤 화살표) · 맡긴 지시 · 이어 받은 티켓(티켓 카드).
+ * 줄·카드 하나 = 목록 항목 하나(key = 그 티켓) — 새 지시가 생기면 그 카드만 나타나고 아래는 밀린다(UX-161).
+ * 줄 사이가 떨어진 줄·카드라 전폭 목록([listGroupItems] — 줄 사이 선, 간격 없음)이 아니라 덩이마다 위 여백을 둔다(모양 그대로).
+ */
+private fun LazyListScope.ticketsItems(t: TicketsPage, block: (String, @Composable () -> Unit) -> Unit, perform: (GriffinDo) -> Unit) {
+    if (t.waiting.isNotEmpty()) block("tickets-wait-head") { Block { SectionHeader("답을 기다려요") } }
+    t.waiting.zip(uniqueKeys("tw", t.waiting.map { w -> w.action?.params?.values?.joinToString(",") })).forEach { (w, key) ->
+        block(key) {
+            val c = MoonletTheme.colors
             Block {
                 ListRow(w.title, overline = w.overline, onClick = w.action?.let { a -> { perform(a) } },
                     leading = { Icon(MoonletIcons.TaskAlt, contentDescription = null, tint = c.accent) },
                     trailing = { Icon(MoonletIcons.ChevronRight, contentDescription = null, tint = c.textMuted) })
             }
         }
-        listOf("맡긴 지시" to t.sent, "이어 받은 티켓" to t.taken).forEach { (title, cards) ->
-            if (cards.isNotEmpty()) Block { SectionHeader(title) }
-            cards.forEach { card ->
+    }
+    listOf(Triple("sent", "맡긴 지시", t.sent), Triple("taken", "이어 받은 티켓", t.taken)).forEach { (name, title, cards) ->
+        if (cards.isNotEmpty()) block("tickets-head:$name") { Block { SectionHeader(title) } }
+        cards.zip(uniqueKeys("t$name", cards.map { it.head })).forEach { (card, key) ->
+            block(key) {
                 Block { TfTicketCard(card.head, AnnotatedString(card.title.keepWords()), card.state, card.owner, card.action?.let { a -> { perform(a) } }) }
             }
         }

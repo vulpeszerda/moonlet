@@ -65,7 +65,7 @@ def characters_list(ctx: UiContext) -> dict:
     for r in found:
         label, _ = LORA.get(_lora_state(by_name.get(r.tool), r), LORA["none"])
         items.append(list_item(r.title, supporting=f"{label} · 참고 이미지 {r.count}장 · {_day(r.created_at)}",
-                               leading=_thumb(ctx, r, 56), trailing=CHEVRON, action=navigate(f"{MENU}/character", s=r.id)))
+                               leading=_thumb(ctx, r, 56), trailing=CHEVRON, action=navigate(f"{MENU}/character", s=r.id), key=f"c:{r.id}"))
     return screen(
         "캐릭터",
         button("새 캐릭터", navigate(f"{MENU}/character/new"), icon="add", width="fill"),

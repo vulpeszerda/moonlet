@@ -316,10 +316,14 @@ class GriffinListSwipeTest {
             s.drag(y.getValue("s:${swipeable.id}"), PHONE_W - 20f, 4f)
             s.frames(60)
             s.save("phone-7-failed")
-            assertEquals(listOf("archive:${swipeable.id}"), repo.calls)
-            assertEquals(y, rowsY(list, s), "실패하면 줄이 모두 제자리")
-            assertEquals("보관하지 못했어요", s.spot.host.currentSnackbarData?.visuals?.message)
-            assertEquals(0, s.softIn(y.getValue("s:${swipeable.id}") - 20, y.getValue("s:${swipeable.id}") + 20), "민 줄도 제자리(뒤 면이 안 보인다)")
+            // 한 번 흔들렸다(DV-887, 전체 시험 중 한 번 — 그때 어느 줄이 틀렸는지 남지 않았다). 다음에 틀리면 그 상태를 한꺼번에 보게 한다(DV-899)
+            val target = y.getValue("s:${swipeable.id}")
+            val seen = "calls=${repo.calls} · 줄 전=$y 후=${rowsY(list, s)} · 알림=${s.spot.host.currentSnackbarData?.visuals?.message} · " +
+                "뒤 면 픽셀=${s.softIn(target - 20, target + 20)}"
+            assertEquals(listOf("archive:${swipeable.id}"), repo.calls, seen)
+            assertEquals(y, rowsY(list, s), "실패하면 줄이 모두 제자리 — $seen")
+            assertEquals("보관하지 못했어요", s.spot.host.currentSnackbarData?.visuals?.message, seen)
+            assertEquals(0, s.softIn(target - 20, target + 20), "민 줄도 제자리(뒤 면이 안 보인다) — $seen")
         }
     }
 

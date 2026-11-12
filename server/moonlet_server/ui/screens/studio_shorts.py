@@ -146,7 +146,7 @@ def shorts_list(ctx: UiContext) -> dict:
         q = q.where(StudioSet.shared.is_(True))
     found = list(ctx.session.scalars(q.order_by(StudioSet.created_at.desc(), StudioSet.id.desc()).limit(100)))
     items = [list_item(r.title, supporting=_line(r), leading=_thumb(ctx, r, 56), trailing=CHEVRON,
-                       action=navigate(f"{menu}/shorts/project", s=r.id)) for r in found]
+                       action=navigate(f"{menu}/shorts/project", s=r.id), key=f"p:{r.id}") for r in found]
     return screen(
         "쇼츠 제작",
         family and chips("scope", scopes, scope, action=call("filter"), style="segmented"),
