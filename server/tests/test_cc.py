@@ -414,6 +414,37 @@ def test_rich_conversation_bubbles_me_and_marks_claude(client):
     assert "**" not in str(old["body"])  # 10 앱은 기호를 걷은 글 그대로
 
 
+def test_hidden_events_keep_tool_group():
+    """LEADER-777: 화면에 안 그리는 이벤트(effort·state, 마지막 것이 아닌 결정 카드 등)가 도구 사이에 끼어도 도구 묶음은 한 줄.
+    세션 173의 seq 9701~9708 모양. 그리는 이벤트(안내 줄)는 여전히 묶음을 끊는다. 네이티브 줄 데이터(cc_view.chat)도 같다."""
+    from moonlet_server import cc_view
+    from moonlet_server.ui.screens.cc import chat
+
+    events = [
+        {"kind": "user", "seq": 9700, "data": {"text": "봐 줘"}},
+        {"kind": "tool", "seq": 9701, "data": {"name": "ToolSearch", "summary": "select:Bash"}},
+        {"kind": "tool_result", "seq": 9702, "data": {"ok": True, "summary": ""}},
+        {"kind": "tool", "seq": 9703, "data": {"name": "Bash", "summary": "git status"}},
+        {"kind": "effort", "seq": 9704, "data": {"level": "high", "asked": "", "model": ""}},
+        {"kind": "state", "seq": 9705, "data": {"status": "running"}},
+        {"kind": "tool_result", "seq": 9706, "data": {"ok": True, "summary": ""}},
+        {"kind": "tool", "seq": 9707, "data": {"name": "Bash", "summary": "git log"}},
+        {"kind": "tool_result", "seq": 9708, "data": {"ok": True, "summary": ""}},
+        {"kind": "text", "seq": 9709, "data": {"text": "깨끗해요."}},
+        {"kind": "turn_end", "seq": 9710, "data": {"status": "ok"}},
+    ]
+    nodes = chat(events)
+    groups = [n for n in nodes if n["type"] == "disclosure"]
+    assert [(g["key"], g["title"]) for g in groups] == [("tools:9701", "도구 1개 · 명령어 2개 실행됨")]
+    assert not any(n["key"] in ("ev:9704", "ev:9705") for n in nodes)
+    items = cc_view.chat(events)
+    assert [(i["key"], i["title"]) for i in items if i["type"] == "tools"] == [("tools:9701", "도구 1개 · 명령어 2개 실행됨")]
+
+    shown = [*events[:4], {"kind": "notice", "seq": 9705, "data": {"text": "자동 압축했어요"}}, *events[6:]]
+    assert [n["key"] for n in chat(shown) if n["type"] == "disclosure"] == ["tools:9701", "tools:9706"]
+    assert [i["key"] for i in cc_view.chat(shown) if i["type"] == "tools"] == ["tools:9701", "tools:9706"]
+
+
 def test_chat12_follows_claude_app(client):
     """DV-432(LEADER-470·472): 렌더러 12 대화 = 시각 구분선 · 오른쪽 어두운 말풍선(이름 줄 없음) · 접힌 도구 줄 · 답 아래 복사 ·
     움직이는 점 · 두 줄 카드 입력창([+] 시트 · 모델 칩 시트 · 실행 중엔 중지) · 세로 버튼 권한 카드 · 경고 아이콘 오류 줄."""

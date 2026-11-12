@@ -227,6 +227,11 @@ def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict |
         if kind in ("tool", "tool_result"):
             pending.append(ev)
             continue
+        item = None
+        if kind not in ui.OWN_ROWS and not (item := line_item(ev, url, tf_info)):
+            if at:  # 그리지 않는 이벤트(state·effort 등)는 도구 묶음을 끊지 않는다(LEADER-777) — SDUI chat()과 같게
+                last_at = at
+            continue
         flush_tools()
         if kind == "user":
             flush_answer(show=False)
@@ -255,7 +260,8 @@ def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict |
         else:
             if kind == "turn_end":
                 flush_answer(seq)
-            if item := line_item(ev, url, tf_info):
+                item = line_item(ev, url, tf_info)
+            if item:
                 add(item, f"ev:{seq}")
         if at:
             last_at = at

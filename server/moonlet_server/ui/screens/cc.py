@@ -1967,11 +1967,14 @@ def keyed(node, key: str):
     return {**node, "key": key} if node else node
 
 
+OWN_ROWS = ("user", "text", "shell", "turn_end")  # chat()이 event_node 없이(또는 답 묶음을 닫고) 그리는 이벤트
+
+
 def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: dict | None = None,
          regen: dict | None = None) -> list[dict]:
     """렌더러 12 지난 대화(옛것 위) → 노드. 순수 함수.
     이름 줄 없이 자리·바탕으로 말한 사람을 가른다(내 말 = 오른쪽 어두운 말풍선, Claude = 바탕 없는 본문).
-    도구 실행은 이어진 것끼리 접힌 한 줄, 내 말 앞에는 시각 구분선(30분 넘게 벌어졌거나 날이 바뀌면), Claude 답 묶음 끝에 [복사].
+    도구 실행은 이어진 것끼리 접힌 한 줄(사이에 그리지 않는 이벤트가 끼어도 — LEADER-777), 내 말 앞에는 시각 구분선(30분 넘게 벌어졌거나 날이 바뀌면), Claude 답 묶음 끝에 [복사].
     regen: [다시 받기] 액션 — 대화의 마지막 답(그 뒤에 내 말이 없는 끝난 턴)에만 [복사] 옆에 붙인다(LEADER-641).
     답 없이 오류로 끝난 마지막 턴이면 오류 줄 바로 아래에 붙인다(LEADER-657).
     노드마다 key는 엔진 이벤트 번호에서(ev:<seq> · tools:<첫 seq> · time:<seq> · copy:<seq> · model:<seq>, AR-41) — 같은 이벤트는 늘 같은 key."""
@@ -2000,6 +2003,11 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
         if kind in ("tool", "tool_result"):
             pending.append(ev)
             continue
+        node = None
+        if kind not in OWN_ROWS and not (node := event_node(ev, link, tf=tf)):
+            if at:  # 그리지 않는 이벤트(state·effort 등)는 도구 묶음을 끊지 않는다(LEADER-777)
+                last_at = at
+            continue
         flush_tools()
         if kind == "user":
             flush_answer(show=False)  # 끝난 턴은 turn_end에서 이미 붙였다
@@ -2026,7 +2034,8 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
         else:
             if kind == "turn_end":
                 flush_answer(seq)
-            if node := event_node(ev, link, tf=tf):
+                node = event_node(ev, link, tf=tf)
+            if node:
                 out.append(keyed(node, f"ev:{seq}"))
         if at:
             last_at = at
