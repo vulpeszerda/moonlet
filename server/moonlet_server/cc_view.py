@@ -369,17 +369,9 @@ def band_data(summary: dict | None, board: dict | None, sid: int) -> dict | None
             "all": go("admin.cc/session/tickets", s=sid)}
 
 
-def chips_data(summary: dict | None, s: dict) -> list[dict]:
-    """대화 맨 위 칩: tf 지시(진행 띠가 없을 때) · 예약이 연 세션의 [원래 예약 보기]."""
+def chips_data(s: dict) -> list[dict]:
+    """대화 맨 위 칩: 예약이 연 세션의 [원래 예약 보기]만. tf 칩은 없앴다 — [모두 보기]는 좌상단 배지 메뉴에(LEADER-796)."""
     out = []
-    if summary and not summary.get("band"):
-        taken = sum(1 for x in summary["links"] if ui.continued(x))
-        if summary["open"] is None:
-            sent = len(summary["links"]) - taken
-            label = " · ".join(x for x in (sent and f"tf 지시 {sent}", taken and f"이어 받음 {taken}") if x)
-        else:
-            label = f"tf 진행 중 {len(summary['open'])} · 보고 {len(summary['waiting'])}"
-        out.append({"label": label, "icon": "send", "do": go("admin.cc/session/tickets", s=s["id"])})
     if s.get("schedule_id"):
         out.append({"label": "원래 예약 보기", "icon": "schedule", "do": go("admin.cc/schedule", id=s["schedule_id"])})
     return out
@@ -567,7 +559,7 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
         "offline": offline,
         "reconnecting": ui.RECONNECTING if offline else None,
         "stoppable": stoppable,
-        "chips": chips_data(tf_sum, s),
+        "chips": chips_data(s),
         "more": more,
         "pages": pages,
         "seq": seq,

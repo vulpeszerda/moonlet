@@ -1565,7 +1565,7 @@ def tf_ask_card(d: dict, tf_info: dict) -> dict:
 
 
 def tf_session_links(ctx: UiContext, sid: int) -> dict | None:
-    """이 세션에 이어진 tf 지시(AR-32 4.6 세션 칩): {links, open: 아직 진행 중인 지시, waiting: 사람 차례 티켓(보고·결정)}.
+    """이 세션에 이어진 tf 지시(AR-32 4.6, 진행 띠·tf 지시 목록):{links, open: 아직 진행 중인 지시, waiting: 사람 차례 티켓(보고·결정)}.
     연결 표 + board 한 번. 연결이 없거나 엔진을 못 읽으면 None(칩 없음). board를 못 읽으면 open·waiting은 None."""
     try:
         links = _engine(ctx).tf_links(sid)
@@ -1705,22 +1705,9 @@ def band_topics(summary: dict | None) -> list[str]:
     return [f"tf:{summary['node']}:{t}" for t in sorted(ids)]
 
 
-def session_chip(summary: dict | None, sid: int) -> dict | None:
-    """세션 화면 위쪽 칩 "tf 진행 중 N · 보고 N" — 누르면 이 대화의 tf 지시 목록. 진행 띠가 있으면 띠의 [모두 보기]가 대신한다."""
-    if not summary or summary.get("band"):
-        return None
-    taken = sum(1 for x in summary["links"] if continued(x))
-    if summary["open"] is None:
-        sent = len(summary["links"]) - taken
-        label = " · ".join(x for x in (sent and f"tf 지시 {sent}", taken and f"이어 받음 {taken}") if x)
-    else:
-        label = f"tf 진행 중 {len(summary['open'])} · 보고 {len(summary['waiting'])}"
-    return row(button(label, navigate("admin.cc/session/tickets", s=sid), variant="tonal", icon="send"), spacing="none")
-
-
 @ui_screen("admin.cc/session/tickets")
 def session_tickets(ctx: UiContext) -> dict:
-    """이 대화의 tf 지시(세션 칩을 누르면): 사람 차례인 티켓 → 맡긴 지시(티켓 카드). 누르면 tf 메뉴의 그 티켓."""
+    """이 대화의 tf 지시(좌상단 배지 메뉴 [모두 보기]를 누르면): 사람 차례인 티켓 → 맡긴 지시(티켓 카드). 누르면 tf 메뉴의 그 티켓."""
     _owner_only(ctx)
     sid = _sid(ctx)
     summary = tf_session_links(ctx, sid)
@@ -2495,7 +2482,7 @@ def session_screen(ctx: UiContext) -> dict:
     if not offline:  # 연결 표는 엔진에 있다 — 못 닿는 동안은 마지막 것으로 칩·진행 띠를 그대로 둔다
         seen["tf_sum"] = tf_session_links(ctx, sid) if agent_s else None
     tf_sum = seen.get("tf_sum")
-    chip = session_chip(tf_sum, sid)
+    chip = None  # 맨 위 tf 칩은 없앴다 — 이 대화의 tf 지시 [모두 보기]는 좌상단 배지 메뉴에만(LEADER-796)
     # 진행 띠는 입력창 바로 위에 떠 있는 버블(dock, 렌더러 18 — LEADER-587·590). 17 이하는 대화 맨 끝, 칩을 쓰는 옛 앱(렌더러 7 이하)은 칩 자리에.
     band = tf_band(tf_sum, tf_board(ctx, tf_sum["node"]) if tf_sum else None, sid, v)
     if v >= DOCK_RENDERER:
@@ -2503,7 +2490,7 @@ def session_screen(ctx: UiContext) -> dict:
     topics += band_topics(tf_sum)
     if s.get("schedule_id"):  # 예약이 연 세션(DV-544) — 원래 예약으로 돌아가는 칩
         back_to = button("원래 예약 보기", navigate("admin.cc/schedule", id=s["schedule_id"]), variant="tonal", icon="schedule")
-        chip = row(chip, back_to, spacing="sm", wrap=True)
+        chip = row(back_to, spacing="none")
     # 12는 Claude 앱 모양(시각 구분선·말풍선·접힌 도구 줄·움직이는 점, 모델은 입력창 칩).
     # 10~11은 상태·레포를 상단 바 부제로 올리고(DV-404), 대화는 말한 사람 이름 줄로 나눈다.
     # 8~9는 채팅 순서: 지난 대화(옛것 위) → 지금 턴 → 답을 기다리는 질문 → 맨 아래 composer.
