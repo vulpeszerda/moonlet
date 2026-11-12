@@ -556,6 +556,10 @@ internal class ServerScreenViewModel(
             if (inPlace && at >= 0) {
                 entry.replaced = from
                 stack[at] = entry
+                // 새 세션이 열렸다 — 그 레포·backend의 세션 목록에 서버보다 먼저 줄을 얹는다(UX-156). 그 목록이 스택에 없으면 처음 열 때 받는다.
+                entry.griffinSid?.let { sid -> (from.native as? GriffinNewState)?.startedRow(sid) }?.let { (where, row) ->
+                    stack.mapNotNull { it.native as? GriffinListState }.filter { it.params == where }.forEach { it.started(row) }
+                }
                 // 빠진 화면 아래(세션 목록)는 back처럼 새로 받는다 — 두 칸이면 새 세션 줄이 생긴다
                 stack.getOrNull(at - 1)?.let { below -> viewModelScope.launch { fetch(below, keepEdits = true, quiet = true) } }
             } else {
@@ -964,7 +968,8 @@ private fun GriffinListEntry(
     onFold: (() -> Unit)? = null,
 ) {
     val state = remember(entry) {
-        (entry.native as? GriffinListState) ?: GriffinListState(core.griffin, entry.griffinList.orEmpty(), vm.viewModelScope, { core.usage.apiError(entry.route, it) })
+        (entry.native as? GriffinListState) ?: GriffinListState(core.griffin, entry.griffinList.orEmpty(), vm.viewModelScope, { core.usage.apiError(entry.route, it) },
+            peers = { vm.stack.mapNotNull { it.native as? GriffinListState } })
             .also { entry.native = it }
     }
     GriffinListScreen(
