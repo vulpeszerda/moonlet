@@ -48,6 +48,7 @@ import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.ListAction
+import com.stellaforge.moonlet.core.griffin.RepoRow
 import com.stellaforge.moonlet.core.griffin.SessionRow
 import com.stellaforge.moonlet.core.griffin.SheetItem
 import com.stellaforge.moonlet.core.network.ApiException
@@ -83,6 +84,8 @@ import com.stellaforge.moonlet.ui.sdui.SkeletonBody
 import com.stellaforge.moonlet.ui.sdui.copyNotice
 import com.stellaforge.moonlet.ui.sdui.highlightWords
 import com.stellaforge.moonlet.ui.sdui.searchBottom
+import com.stellaforge.moonlet.ui.sdui.str
+import com.stellaforge.moonlet.ui.sdui.type
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -314,7 +317,47 @@ internal class GriffinListState(
         }
     }
 
+    /** 조용히 다시 받는다(레포 추가 시트가 레포를 더한 뒤 — 알림을 기다리지 않고 새 줄을 바로). */
+    fun reload() {
+        scope.launch { load() }
+    }
+
+    /** 먼저 뺀 레포 줄(LEADER-791, UX-156과 같은 낙관적 업데이트): 레포 id → 이 차례 번호부터의 받기는 서버를 따른다(동작 중이면 MAX). */
+    private val goneRepos = mutableStateMapOf<Int, Int>()
+
+    /** 그리는 레포 줄 = 서버 줄에서 먼저 뺀 것을 뺀 것. */
+    fun repoRows(d: GriffinList): List<RepoRow> = if (goneRepos.isEmpty()) d.repos else d.repos.filter { it.id !in goneRepos }
+
+    /**
+     * 레포 줄 [⋮]의 동작 하나(목록에서 빼기 — 레포 관리 화면과 같은 SDUI 액션, [action]이 부른다). 빼기는 응답 전에 줄을 먼저 빼고,
+     * 실패하면 되돌린 뒤 서버 이유(없으면 기본 글)를 알린다.
+     */
+    fun repoOp(rid: Int, name: String, args: JsonObject, action: NewAction) {
+        val key = "r$rid:$name"
+        if (busy[key] == true) return
+        busy[key] = true
+        val guessed = name == "delete"
+        if (guessed) goneRepos[rid] = Int.MAX_VALUE
+        scope.launch {
+            try {
+                action(name, args, emptyMap()).firstOrNull { it.type == "toast" }?.str("message")?.let { _events.send(GriffinListEvent.Toast(it)) }
+                if (guessed) goneRepos[rid] = started + 1
+                load()
+            } catch (e: CancellationException) {
+                if (guessed) goneRepos.remove(rid)
+                throw e
+            } catch (e: ApiException) {
+                if (guessed) goneRepos.remove(rid)
+                onError(e)
+                _events.send(GriffinListEvent.Toast(e.message.ifBlank { "레포를 빼지 못했어요. 다시 해 주세요" }))
+            } finally {
+                busy.remove(key)
+            }
+        }
+    }
+
     private fun settle(got: GriffinList, seq: Int) {
+        goneRepos.entries.filter { (id, after) -> seq >= after || got.repos.none { it.id == id } }.map { it.key }.forEach { goneRepos.remove(it) }
         adds.removeAll { p -> seq >= p.after || got.sessions.any { it.id == p.row.id } }
         hides.entries.filter { (id, p) -> seq >= p.after || got.sessions.none { it.id == id } }.map { it.key }.forEach { hides.remove(it) }
         titles.entries.filter { (id, p) -> seq >= p.after || got.sessions.any { it.id == id && it.title == p.row.title } }.map { it.key }
@@ -358,8 +401,8 @@ internal class GriffinListState(
 /**
  * 알파의 레포 목록·세션 목록(LEADER-724 4 — 넓은 화면 두 칸의 왼쪽 칸). SDUI 목록(admin.cc · admin.cc/repo)과 같은 줄·같은 입구:
  * 레포 목록(홈) = 맨 위 [최근 대화 | 레포] 분할 버튼(LEADER-776, UX-154) — 최근 대화 탭은 7일 안에 활동한 열린 세션(세션 목록과 같은 줄 +
- * 아래 줄 앞 레포 이름 + "질문 N"), 레포 탭은 레포(열린 세션 수·실행 중·질문 대기)와 떠 있는 [+ 레포 추가](LEADER-755).
- * 상단 바 [⋮] 하나(대화·예약 작업·레포 관리·알파 모드 시트)는 두 탭 모두.
+ * 아래 줄 앞 레포 이름 + "질문 N")와 떠 있는 [+ 새 대화], 레포 탭은 레포(열린 세션 수·실행 중·질문 대기·[⋮] 목록에서 빼기)와
+ * 떠 있는 [+ 레포 추가](LEADER-755 → 바텀시트, LEADER-791). 상단 바 [⋮] 하나(대화·예약 작업·알파 모드 시트)는 두 탭 모두.
  * 세션 목록 = 상태 표시 · 제목 · 아래 줄 · [⋮], 상단 바에 예약 작업·보관함, 떠 있는 [+ 새 세션], 왼쪽 아래 거르기(대화 내용까지).
  * 보관함(admin.cc/archive, DV-804) = 위 안내 글 + 보관한 세션(세션 목록과 같은 줄, [⋮] 다시 시작) + 거르기.
  * 그 밖의 화면은 [onOpen]으로 연다(스택이 네이티브인지 SDUI인지 고른다). [opened]는 두 칸에서 오른쪽에 열린 화면 — 그 줄을 칠한다.
@@ -384,11 +427,16 @@ internal fun GriffinListScreen(
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     var menu by remember { mutableStateOf<SessionRow?>(null) }
+    var repoMenu by remember { mutableStateOf<RepoRow?>(null) }
     var homeMenu by remember { mutableStateOf(false) }
+    var addingRepo by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Pair<Int, GriffinDo>?>(null) }
-    // 누르면 할 일: 화면 열기 · 클립보드 · 그 줄 세션의 동작(확인이 있으면 먼저 묻는다)
+    var repoConfirm by remember { mutableStateOf<Pair<Int, GriffinDo>?>(null) }
+    val reposAction = LocalReposAction.current
+    // 누르면 할 일: 화면 열기(레포 추가는 시트 — LEADER-791) · 클립보드 · 그 줄 세션의 동작(확인이 있으면 먼저 묻는다)
     val perform: (GriffinDo, Int?) -> Unit = { a, sid ->
         when {
+            a.opensRepoAdd() && reposAction != null -> addingRepo = true
             a.route != null -> onOpen(a.route!!, a.params)
             a.copy != null -> {
                 clipboard.setText(AnnotatedString(a.copy!!))
@@ -436,7 +484,32 @@ internal fun GriffinListScreen(
         when {
             d == null -> if (state.error == null) Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(DEFAULT_SKELETON) }
             d.off -> Box(Modifier.padding(ScreenContentPadding)) { EmptyState("세션 엔진이 꺼져 있어요", icon = MoonletIcons.Terminal, error = true) }
-            else -> ListBody(d, state, listState, sessionList, opened, perform) { menu = it }
+            else -> ListBody(d, state, listState, sessionList, opened, perform, { repoMenu = it }) { menu = it }
+        }
+    }
+    repoMenu?.let { row ->
+        val close = { repoMenu = null }
+        BottomSheet(close) {
+            SheetFrame(row.name, close) {
+                SheetCard {
+                    row.menu.forEach { item ->
+                        SheetRow(item, { a ->
+                            close()
+                            val act = a.op
+                            if (act != null && reposAction != null) {
+                                if (a.confirm != null) repoConfirm = row.id to a else state.repoOp(row.id, act, a.args, reposAction)
+                            } else perform(a, null)
+                        })
+                    }
+                }
+            }
+        }
+    }
+    if (addingRepo && reposAction != null) {
+        RepoAddSheet(reposAction, onClose = { addingRepo = false }) { message ->
+            addingRepo = false
+            message?.let(state::toast)
+            state.reload()
         }
     }
     menu?.let { row ->
@@ -459,6 +532,16 @@ internal fun GriffinListScreen(
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("취소") } },
         )
     }
+    repoConfirm?.let { (rid, a) ->
+        AlertDialog(
+            onDismissRequest = { repoConfirm = null },
+            text = { Text(a.confirm.orEmpty().keepWords()) },
+            confirmButton = {
+                TextButton(onClick = { repoConfirm = null; reposAction?.let { state.repoOp(rid, a.op!!, a.args, it) } }, Modifier.testTag("repo-confirm")) { Text("확인") }
+            },
+            dismissButton = { TextButton(onClick = { repoConfirm = null }) { Text("취소") } },
+        )
+    }
 }
 
 @Composable
@@ -469,6 +552,7 @@ private fun ListBody(
     sessionList: Boolean,
     opened: Pair<String, Map<String, String>>?,
     perform: (GriffinDo, Int?) -> Unit,
+    openRepoMenu: (RepoRow) -> Unit,
     openMenu: (SessionRow) -> Unit,
 ) {
     val c = MoonletTheme.colors
@@ -526,16 +610,22 @@ private fun ListBody(
                             .fillMaxWidth().testTag("home-tabs"))
                 }
             }
-            if (reposTab && d.repos.isNotEmpty()) listGroupItems(d.repos, gap(), { "r:${it.id}" }) { r ->
+            // 레포 줄: 먼저 뺀 줄은 빼고(LEADER-791). 서버가 [⋮] 줄을 주면 > 대신 [⋮](세션 줄과 같은 자리·같이 따로 눌림)
+            val repos = state.repoRows(d)
+            if (reposTab && repos.isNotEmpty()) listGroupItems(repos, gap(), { "r:${it.id}" }) { r ->
+                val withMenu = r.menu.isNotEmpty()
                 ListRow(r.name, supporting = r.detail, large = true,
                     leading = { Icon(MoonletIcons.Folder, contentDescription = null, tint = if (r.active) c.accent else c.textMuted) },
                     trailing = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(if (withMenu) Space.XS else Space.SM), verticalAlignment = Alignment.CenterVertically) {
                             if (r.running > 0) StatusIndicator("실행 ${r.running}", "live", StatusStyle.DOT_TEXT)
                             if (r.asking > 0) StatusIndicator("질문 ${r.asking}", "human")
-                            Icon(MoonletIcons.ChevronRight, contentDescription = null)
+                            if (withMenu) IconButton(onClick = { openRepoMenu(r) }, modifier = Modifier.testTag("repo-menu-${r.id}")) {
+                                Icon(MoonletIcons.MoreVert, contentDescription = "레포 메뉴")
+                            } else Icon(MoonletIcons.ChevronRight, contentDescription = null)
                         }
                     },
+                    trailingTouch = withMenu,
                     modifier = Modifier.selectedRow(opened, r.action).testTag("repo-${r.id}"),
                     onClick = r.action?.let { a -> { perform(a, null) } })
             }
@@ -592,8 +682,9 @@ private fun ListBody(
                 }
             }
         }
-        // 거르는 동안 [+ 새 세션]은 치우고 아래 칸만 둔다(SDUI 목록과 같다). [+ 레포 추가]는 레포 탭에서만(UX-154)
-        d.fab?.takeIf { !search.open && !recentTab }?.let { f -> Fab(f, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset))) { perform(it, null) } }
+        // 거르는 동안 [+ 새 세션]은 치우고 아래 칸만 둔다(SDUI 목록과 같다). [+ 레포 추가]는 레포 탭에서만(UX-154),
+        // 최근 대화 탭은 [+ 새 대화](같은 자리 — LEADER-791. 옛 서버는 주지 않아 없다)
+        (if (recentTab) d.recentFab else d.fab)?.takeIf { !search.open }?.let { f -> Fab(f, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset))) { perform(it, null) } }
         if (sessionList) ScreenSearch(SEARCH_SPEC, search, Modifier.align(Alignment.BottomStart).padding(horizontal = Inset.PAGE).padding(bottom = searchBottom(barInset)))
     }
 }
@@ -609,7 +700,8 @@ private val SEARCH_SPEC =JsonObject(mapOf("placeholder" to JsonPrimitive("세션
 private val BLOCK_GAP = 12.dp
 
 /**
- * 레포 목록 [⋮] 시트(LEADER-755, UX-149): 서버가 준 카드(① 레포 없는 대화 ② 예약 작업·레포 관리 — 엔진이 없으면 ①은 오지 않는다),
+ * 레포 목록 [⋮] 시트(LEADER-755, UX-149): 서버가 준 카드(① 레포 없는 대화 ② 예약 작업 — 엔진·예약이 없으면 그 카드는 오지 않는다.
+ * 옛 서버는 ②에 레포 관리도 준다, LEADER-791),
  * 맨 아래 이 기기의 알파 모드 카드([LocalGriffinAlpha]가 있을 때). [run]은 시트를 닫고 그 화면을 연다.
  */
 @Composable

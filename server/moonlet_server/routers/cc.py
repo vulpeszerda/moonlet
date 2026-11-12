@@ -103,7 +103,8 @@ async def session_list(user: CurrentUser, session: SessionDep, request: Request,
     """그리핀 알파의 목록 데이터(LEADER-724 4): 아무것도 없으면 레포 목록, r(레포)·b(레포 없는 backend)면 그 세션 목록.
     archive면 보관함(r·b로 거름, 없으면 모두 — DV-804). q는 세션 목록·보관함의 대화 내용 찾기.
     v는 앱이 아는 목록 모양 — HOME_MENU_VERSION 이상이면 레포 목록 상단 바를 [⋮] 시트·fab로 준다(LEADER-755),
-    HOME_RECENT_VERSION 이상이면 '답을 기다려요' 대신 최근 대화 탭 줄을 준다(LEADER-776).
+    HOME_RECENT_VERSION 이상이면 '답을 기다려요' 대신 최근 대화 탭 줄을 준다(LEADER-776),
+    HOME_REPO_SHEET_VERSION 이상이면 최근 대화 [+ 새 대화]·레포 줄 [⋮]을 주고 [⋮] 시트의 '레포 관리'를 뺀다(LEADER-791).
     옛 앱·기존 그리핀은 이 길을 부르지 않는다(SDUI 목록 그대로)."""
     _owner(user)
     params = {"r": str(r)} if r is not None else {"b": b} if b else {}
@@ -114,22 +115,24 @@ async def session_list(user: CurrentUser, session: SessionDep, request: Request,
             return await run_in_threadpool(cc_view.archived, ctx, r, b, q)
         if params:
             return await run_in_threadpool(cc_view.sessions, ctx, r, b, q)
-        return await run_in_threadpool(cc_view.home, ctx, v >= cc_view.HOME_MENU_VERSION, v >= cc_view.HOME_RECENT_VERSION)
+        return await run_in_threadpool(cc_view.home, ctx, v >= cc_view.HOME_MENU_VERSION, v >= cc_view.HOME_RECENT_VERSION,
+                                       v >= cc_view.HOME_REPO_SHEET_VERSION)
     except UiError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 
 
 @router.get("/new")
 async def new_session(user: CurrentUser, session: SessionDep, request: Request, r: int | None = None, b: str | None = None,
-                      m: str | None = None, p: str | None = None, tf: str | None = None, title: str | None = None) -> dict:
+                      m: str | None = None, p: str | None = None, tf: str | None = None, title: str | None = None, v: int = 1) -> dict:
     """그리핀 알파의 새 세션 화면 데이터(DV-804, cc_view.new_view). 동작은 SDUI 액션(route admin.cc/new)을 그대로 쓴다.
+    v는 앱이 아는 모양 — NEW_REPO_LINE_VERSION 이상이면 레포 칩 대신 레포 줄(시트로 고르기, LEADER-791).
     옛 앱·기존 그리핀은 이 길을 부르지 않는다(SDUI 화면 그대로)."""
     _owner(user)
     params = {k: str(v) for k, v in (("r", r), ("b", b), ("m", m), ("p", p), ("tf", tf), ("title", title)) if v is not None}
     ctx = cc_view.new_context(user, session, request.app, params)
     request.state.usage = ("screen", cc_view.NEW_ROUTE, "native")
     try:
-        return await run_in_threadpool(cc_view.new_view, ctx)
+        return await run_in_threadpool(cc_view.new_view, ctx, v >= cc_view.NEW_REPO_LINE_VERSION)
     except UiError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 

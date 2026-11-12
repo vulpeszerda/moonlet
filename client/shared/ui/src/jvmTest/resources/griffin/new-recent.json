@@ -1,0 +1,229 @@
+{
+ "v": 1,
+ "title": "새 세션",
+ "subtitle": null,
+ "repos": null,
+ "repo": null,
+ "repo_line": {
+  "id": "1",
+  "name": "moonlet",
+  "path": "/Users/stella/workspace/moonlet",
+  "items": [
+   {
+    "id": "1",
+    "name": "moonlet",
+    "path": "/Users/stella/workspace/moonlet"
+   },
+   {
+    "id": "2",
+    "name": "image-gen",
+    "path": "/Users/stella/workspace/image-gen"
+   }
+  ]
+ },
+ "agents": [
+  {
+   "id": "claude",
+   "label": "Claude Code"
+  },
+  {
+   "id": "grok",
+   "label": "grok"
+  },
+  {
+   "id": "codex",
+   "label": "Codex"
+  },
+  {
+   "id": "opencode",
+   "label": "OpenCode"
+  },
+  {
+   "id": "kimi",
+   "label": "Kimi Code"
+  },
+  {
+   "id": "bash",
+   "label": "bash"
+  }
+ ],
+ "agent": "claude",
+ "draft": true,
+ "greeting": {
+  "title": "무엇을 할까요?",
+  "icon": "terminal",
+  "note": "첫 메시지를 보내면 세션이 열려요. 파일만 붙여 보내도 돼요."
+ },
+ "composer": {
+  "placeholder": "무엇을 할까요?",
+  "value": "",
+  "attach": {
+   "max": 20,
+   "chunk": 8388608
+  },
+  "tools": [
+   {
+    "type": "model",
+    "label": "Opus 5.5 (1M) · 중간",
+    "model": "",
+    "effort": "",
+    "choices": [
+     {
+      "id": "",
+      "name": "기본",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max",
+       "ultracode"
+      ],
+      "effort_default": "medium",
+      "note": "지금 Opus 5.5 (1M) · 노력 중간",
+      "resolved": "Opus 5.5 (1M)"
+     },
+     {
+      "id": "opus",
+      "name": "opus",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max",
+       "ultracode"
+      ],
+      "effort_default": "medium",
+      "note": "복잡한 작업과 일상 업무"
+     },
+     {
+      "id": "sonnet",
+      "name": "sonnet",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max",
+       "ultracode"
+      ],
+      "effort_default": "medium",
+      "note": "간단한 작업에 효율적"
+     },
+     {
+      "id": "haiku",
+      "name": "haiku",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max",
+       "ultracode"
+      ],
+      "effort_default": "medium",
+      "note": "가장 빠른 답"
+     }
+    ],
+    "efforts": {
+     "": "기본",
+     "low": "낮음",
+     "medium": "중간",
+     "high": "높음",
+     "xhigh": "매우 높음",
+     "max": "최대",
+     "ultracode": "ultracode"
+    },
+    "effort_shown": "기본 · 중간",
+    "effort_locked": null,
+    "effort_base": "지금 medium · 모델마다 정해진 기본값",
+    "note": "첫 메시지부터 이 모델로 해요.",
+    "op": "draft"
+   },
+   {
+    "type": "branch",
+    "label": "main",
+    "now": "레포 폴더 · main",
+    "worktree": {
+     "icon": "add",
+     "title": "새 worktree에서 시작",
+     "note": "브랜치 moonlet/<세션 번호> · 첫 메시지 전에 만들어요",
+     "do": {
+      "op": "draft",
+      "args": {
+       "wt": "1"
+      }
+     }
+    },
+    "blocked": null,
+    "branches": [
+     {
+      "name": "main",
+      "current": true,
+      "note": "지금 브랜치",
+      "do": null
+     },
+     {
+      "name": "fix/checklist-sort",
+      "current": false,
+      "note": null,
+      "do": {
+       "op": "switch_repo",
+       "args": {
+        "op": "switch",
+        "branch": "fix/checklist-sort"
+       }
+      }
+     },
+     {
+      "name": "moonlet/3",
+      "current": false,
+      "note": null,
+      "do": {
+       "op": "switch_repo",
+       "args": {
+        "op": "switch",
+        "branch": "moonlet/3"
+       }
+      }
+     }
+    ],
+    "strict": {
+     "on": false,
+     "do": {
+      "op": "strict",
+      "args": {
+       "r": 1,
+       "on": "1"
+      },
+      "confirm": "이 레포를 항상 worktree에서 작업하게 할까요?"
+     }
+    }
+   }
+  ],
+  "plus": [
+   {
+    "icon": "schedule",
+    "title": "이 프롬프트를 예약으로",
+    "note": "지금 말고 정해진 때마다 새 세션에서 돌려요",
+    "do": {
+     "op": "to_schedule",
+     "args": {
+      "r": 1
+     }
+    }
+   }
+  ]
+ },
+ "start": {
+  "r": 1
+ },
+ "topics": [
+  "admin.cc"
+ ]
+}
