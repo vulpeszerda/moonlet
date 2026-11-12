@@ -1204,6 +1204,8 @@ class _Hub:
         self.on_broadcast = lambda: None
 
     async def broadcast(self, payload, user_ids=None):
+        if payload["type"] != "ui":  # 새 앱 저장소의 cc 이벤트(DV-928)는 test_cc_store.py가 본다
+            return
         self.on_broadcast()
         self.sent.append((payload["topics"], user_ids))
 
