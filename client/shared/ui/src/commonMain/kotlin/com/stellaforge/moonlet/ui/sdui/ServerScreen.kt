@@ -1218,7 +1218,7 @@ internal fun ServerScreenContent(
                     // 목록은 화면 가로 끝까지 그리고, 화면 여백은 본문 한 덩이마다 준다 — 전폭 목록(list_group)만 여백 없이
                     // 끝까지 닿는다(LEADER-585). 넓은 화면도 칸 폭을 다 쓴다(DV-655).
                     LazyColumn(
-                        Modifier.fillMaxSize().bleed(ScreenSide),
+                        Modifier.fillMaxSize().bleed(ScreenSide).veilAbovePin(stick, listState),
                         state = listState,
                         verticalArrangement = Arrangement.spacedBy(rowGap),
                         // 위 여백은 스크롤 안쪽에 둔다(#172). 떠 있는 버튼이 있으면 목록 끝이 가리지 않게 더 띄운다.

@@ -109,6 +109,7 @@ import com.stellaforge.moonlet.ui.sdui.enterSends
 import com.stellaforge.moonlet.ui.sdui.keepLinksWhole
 import com.stellaforge.moonlet.ui.sdui.rememberPlusTiles
 import com.stellaforge.moonlet.ui.sdui.rememberStickBottom
+import com.stellaforge.moonlet.ui.sdui.veilAbovePin
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -350,7 +351,7 @@ private fun Conversation(
     Box(Modifier.fillMaxSize().onPreviewKeyEvent { screenKey(it, session) }) {
         Box(Modifier.fillMaxSize().dismissComposerOnTap(focus)) {
             LazyColumn(
-                Modifier.fillMaxSize().bleed(ScreenSide).testTag("griffin-list"),
+                Modifier.fillMaxSize().bleed(ScreenSide).veilAbovePin(stick, listState).testTag("griffin-list"),
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(rowGap),
                 contentPadding = PaddingValues(top = topPad, bottom = composerHeight + 12.dp),
