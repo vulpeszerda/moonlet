@@ -33,6 +33,23 @@ def session_topic(sid: int | str) -> str:
     return f"{TOPIC}:s:{sid}"
 
 
+# 앱 그리핀 저장소(GriffinData)가 드는 열린 세션 요약(DV-922 2단계). 목록 줄 글은 앱이 이 값으로 만든다(Kotlin GriffinRows —
+# cc_view.session_item·recent_item·ui.repo_counts와 같은 글). GET /api/cc/state와 웹소켓 cc 이벤트가 같은 꼴로 싣는다.
+SUMMARY_KEYS = ("id", "title", "repo_id", "repo_name", "backend", "status", "unread", "failed", "asks", "updated_at",
+                "worktree_path", "schedule_id", "branch", "model", "model_name", "cost_usd")
+
+
+def session_summary(s: dict) -> dict:
+    return {k: v for k in SUMMARY_KEYS if (v := s.get(k)) is not None}
+
+
+def touch(app, topics) -> None:
+    """서버 동작(보관·제목·읽음·레포 추가 등)이 그리핀 목록 주제를 바꿨다 — 다음 1초 묶음에 바뀐 세션·레포를 cc 이벤트로 보낸다."""
+    watcher = getattr(app.state, "cc_watcher", None)
+    if watcher is not None and TOPIC in topics:
+        watcher.touch()
+
+
 class EngineOff(Exception):
     """엔진이 꺼져 있거나(연결 안 됨) 아직 설치 전(토큰 파일 없음)."""
 
@@ -324,15 +341,23 @@ class CcWatcher:
 
     처음 붙을 때와 엔진이 `reset`을 줄 때는 `admin.cc` 주제 전체를 한 번 갱신한다(놓친 것은 화면이 엔진에서 다시 읽는다).
     턴 끝·질문 이벤트는 집주인 안드로이드 기기에 푸시한다(push가 있을 때, 세션마다 마지막 것 하나).
+    목록 주제가 바뀐 묶음에는 바뀐 세션 요약만 cc 이벤트로 함께 보낸다(DV-922 2단계 — 새 앱은 목록을 통째로 다시 받지 않는다).
     """
 
-    def __init__(self, settings, db, hub, push=None, retry_seconds: float = 5.0, flush_seconds: float = 1.0, notices=None):
+    def __init__(self, settings, db, hub, push=None, retry_seconds: float = 5.0, flush_seconds: float = 1.0, notices=None, engine=None):
         self.settings, self.db, self.hub, self.push = settings, db, hub, push
         self.board = notices  # notices.NoticeBoard — 해결된 알림 지우기
+        self.engine = engine  # 없으면 묶음마다 EngineClient(settings)
         self.retry_seconds, self.flush_seconds = retry_seconds, flush_seconds
         self.last: int | None = None
         self.hello = 0
         self.pending: set[str] = set()
+        # cc 이벤트: 지난번에 본 열린 세션 요약·레포 표지(레포 목록 + 레포별 보관 수)와 이벤트 번호.
+        # 번호는 밀리초 시각 이상이라 서버를 다시 켜도 줄지 않는다 — 앱이 /api/cc/state의 seq와 견줘 늦게 온 받기가 새 이벤트를 덮지 않게 한다.
+        self.seq = 0
+        self.seen: dict[int, dict] | None = None
+        self.repos_seen: list | None = None
+        self.dirty = False  # 서버 동작이 목록을 바꿈(touch) — 레포·보관 수까지 다시 본다
         self.notices: dict[str, dict[str, str]] = {}  # tag → 보낼 알림(같은 tag는 마지막 것만)
         self.notified_turns: set = set()  # moonlet-notify로 알림을 보낸 턴 — 그 턴 끝 알림은 보내지 않는다(DV-697, 알림이 두 개 뜨지 않게)
         self._tasks: list[asyncio.Task] = []
@@ -397,18 +422,61 @@ class CcWatcher:
         elif kind == "live":
             self.pending.add(session_topic(msg.get("session")))
 
+    def touch(self) -> None:
+        self.dirty = True
+
+    def _engine(self):
+        return self.engine or EngineClient(self.settings)
+
+    def next_seq(self) -> int:
+        self.seq = max(self.seq + 1, int(time.time() * 1000))
+        return self.seq
+
+    def changes(self, full: bool) -> dict | None:
+        """지난번과 달라진 열린 세션 요약(sessions)·빠진 세션(gone)·레포가 바뀌었나(repos) → cc 이벤트. 바뀐 것이 없으면 None.
+        엔진 이벤트만이면 열린 세션만 본다. [full](서버 동작·엔진 reset)이면 레포 목록과 레포별 보관 수도 — 바뀌면 앱이 /api/cc/state를 다시 받는다.
+        처음 한 번은 기준만 잡는다(앱은 웹소켓이 붙을 때 /api/cc/state를 받는다)."""
+        engine = self._engine()
+        try:
+            now = {s["id"]: session_summary(s) for s in engine.sessions("open", ENGINE_MAX)}
+            repos = self.repos_seen
+            if full or repos is None:
+                closed: dict[int, int] = {}
+                for s in engine.sessions("closed", ENGINE_MAX):
+                    closed[s["repo_id"]] = closed.get(s["repo_id"], 0) + 1
+                repos = [(r["id"], r["name"], r["path"], closed.get(r["id"], 0)) for r in engine.repos()]
+        except (EngineOff, EngineError):
+            return None
+        before, self.seen = self.seen, now
+        repos_before, self.repos_seen = self.repos_seen, repos
+        if before is None:
+            return None
+        changed = [v for k, v in now.items() if before.get(k) != v]
+        gone = [k for k in before if k not in now]
+        moved = repos_before is not None and repos != repos_before
+        if not changed and not gone and not moved:
+            return None
+        return {"type": "cc", "seq": self.next_seq(), "sessions": changed, "gone": gone, "repos": moved}
+
     async def _flusher(self) -> None:
         while True:
             await asyncio.sleep(self.flush_seconds)
-            if self.pending:
+            if self.pending or self.dirty:
                 await self.flush()
 
     async def flush(self) -> None:
         topics, self.pending = self.pending, set()
+        full, self.dirty = self.dirty or f"{TOPIC}:*" in topics, False
+        event = None
+        if full or TOPIC in topics:
+            try:
+                event = await asyncio.to_thread(self.changes, full)
+            except Exception:  # 엔진이 낯선 꼴을 줘도 아래 ui 알림·푸시는 그대로(이 묶음 도는 일이 멈추지 않게)
+                log.exception("그리핀 cc 이벤트를 만들지 못했어요")
         if f"{TOPIC}:*" in topics:  # 전체 갱신: 열린 세션 화면 모두
             topics.discard(f"{TOPIC}:*")
             try:
-                sessions = await asyncio.to_thread(EngineClient(self.settings).sessions, None, 200)
+                sessions = await asyncio.to_thread(self._engine().sessions, None, 200)
                 topics.update(session_topic(s["id"]) for s in sessions)
             except (EngineOff, EngineError):
                 pass
@@ -424,7 +492,11 @@ class CcWatcher:
             for token in tokens:
                 result = await self.push.send(token, payload)
                 log.info("그리핀 알림 %s → %s", payload["tag"], result)
-        await self.hub.broadcast({"type": "ui", "topics": sorted(topics)}, user_ids=owners)
+        # 바뀐 세션 줄(새 앱 저장소)을 화면 알림보다 먼저 — 옛 앱은 모르는 type이라 버리고, 아래 ui 알림으로 지금처럼 다시 받는다
+        if event is not None:
+            await self.hub.broadcast(event, user_ids=owners)
+        if topics:
+            await self.hub.broadcast({"type": "ui", "topics": sorted(topics)}, user_ids=owners)
 
 
 def shown_events(events: list[dict]) -> list[dict]:

@@ -15,6 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, 
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, StringConstraints
 
+from .. import cc
 from ..catalog import FEATURES_BY_KEY, OWNER_FEATURES_BY_KEY, TF_FEATURE
 from ..deps import CurrentUser, SessionDep
 from ..releases import PLATFORMS
@@ -193,4 +194,5 @@ async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep
         await job()
     if ctx.invalidated:
         await request.app.state.hub.broadcast({"type": "ui", "topics": sorted(ctx.invalidated)})
+        cc.touch(request.app, ctx.invalidated)  # 그리핀 목록이 바뀌었으면 새 앱 저장소에 cc 이벤트로(DV-922 2단계)
     return {"effects": _mark_renders(downgrade_effects(effects, version), version)}

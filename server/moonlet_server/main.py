@@ -92,7 +92,8 @@ def create_app(
         studio_watcher = StudioWatcher(settings, db, app.state.hub, push, notices=notices) if settings.studio_watch else None
         if studio_watcher:
             studio_watcher.start()
-        cc_watcher = CcWatcher(settings, db, app.state.hub, push, notices=notices) if settings.cc_watch else None
+        cc_watcher = CcWatcher(settings, db, app.state.hub, push, notices=notices, engine=app.state.cc) if settings.cc_watch else None
+        app.state.cc_watcher = cc_watcher  # 서버 동작이 그리핀 목록을 바꾸면 다음 묶음에 cc 이벤트를(cc.touch, DV-922 2단계)
         if cc_watcher:
             cc_watcher.start()
         app.state.rc = RemoteControl(settings, db, app.state.hub)

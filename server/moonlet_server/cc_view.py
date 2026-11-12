@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import Any
 
 from . import tf as tfcore
-from .cc import EngineError, EngineOff, file_link, session_topic, shown_events
+from .cc import EngineError, EngineOff, file_link, session_summary, session_topic, shown_events
 from .ui import links as app_links
 from .ui.compat import QUEUE_RENDERER
 from .ui.markdown import doc, named_links, plain
@@ -812,7 +812,8 @@ def archived(ctx: UiContext, rid: int | None, b: str | None, q: str = "") -> dic
         "v": VIEW_VERSION,
         "title": "보관함",
         "intro": "보관한 세션의 대화는 그대로 남아 있어요. 열어서 보거나 [다시 시작]으로 이어 가요.",
-        "sessions": [session_item(s) for s in closed],
+        # summary: [다시 시작]을 누르면 새 앱이 응답 전에 이 요약을 저장소 열린 목록에 얹는다(DV-928)
+        "sessions": [{**session_item(s), "summary": session_summary(s)} for s in closed],
         "empty": None if closed else {"title": "보관한 세션이 없어요", "icon": "archive"},
         "actions": [],
         **({"q": q, "hits": {str(k): v for k, v in hits.items()}} if q else {}),
@@ -989,24 +990,33 @@ def backend_data(b: dict) -> dict:
 
 
 def state_data(ctx: UiContext) -> dict:
-    """GET /api/cc/state: 레포(최근에 일한 것이 위 — 홈 레포 탭·새 세션 레포 시트와 같은 순서) · 에이전트(backends). 엔진이 꺼져 있으면 off."""
+    """GET /api/cc/state: 레포(최근에 일한 것이 위 — 홈 레포 탭·새 세션 레포 시트와 같은 순서, 레포별 보관 수 closed) · 에이전트(backends) ·
+    열린 세션 요약(sessions, 엔진 순서 — DV-922 2단계: 홈·세션 목록 줄은 앱이 이것으로 만든다) · 예약 API가 있나(schedules) ·
+    이 데이터를 만들기 시작할 때의 cc 이벤트 번호(seq — 앱이 이보다 새 이벤트로 고친 세션은 이 데이터로 덮지 않는다). 엔진이 꺼져 있으면 off."""
     ui._owner_only(ctx)
+    watcher = getattr(ctx.app.state, "cc_watcher", None) if ctx.app is not None else None
+    seq = watcher.seq if watcher is not None else 0
     clock = Clock()
     try:
         repos = ui._engine(ctx).repos()
         clock.lap("repos")
         backends = ui._backends(ctx)
         clock.lap("backends")
-        if repos:
-            repos = by_recent(repos, ui._engine(ctx).sessions("open", ui.ARCHIVE_LIMIT))
-            clock.lap("sessions")
+        open_ = ui._engine(ctx).sessions("open", ui.ARCHIVE_LIMIT)
+        closed = ui._engine(ctx).sessions("closed", ui.ARCHIVE_LIMIT) if repos else []
+        clock.lap("sessions")
+        schedules = ui._schedules(ctx) is not None
+        clock.lap("schedules")
     except EngineOff:
-        return {"v": STATE_VERSION, "off": True, "repos": [], "backends": []}
+        return {"v": STATE_VERSION, "off": True, "repos": [], "backends": [], "sessions": []}
     except EngineError as e:
         raise UiError(e.detail) from None
+    repos = by_recent(repos, open_)
     clock.log("state")
-    return {"v": STATE_VERSION, "repos": [{"id": str(r["id"]), "name": r["name"], "path": r["path"]} for r in repos],
-            "backends": [backend_data(b) for b in backends]}
+    return {"v": STATE_VERSION, "seq": seq,
+            "repos": [{"id": str(r["id"]), "name": r["name"], "path": r["path"], "closed": sum(1 for s in closed if s["repo_id"] == r["id"])}
+                      for r in repos],
+            "backends": [backend_data(b) for b in backends], "sessions": [session_summary(s) for s in open_], "schedules": schedules}
 
 
 def repo_git_data(ctx: UiContext, rid: int) -> dict:

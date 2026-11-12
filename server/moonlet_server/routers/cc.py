@@ -95,6 +95,7 @@ async def _announce(request: Request, ctx) -> None:
         await job()
     if ctx.invalidated:
         await request.app.state.hub.broadcast({"type": "ui", "topics": sorted(ctx.invalidated)})
+        cc.touch(request.app, ctx.invalidated)
 
 
 @router.get("/list")

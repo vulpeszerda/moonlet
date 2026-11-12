@@ -573,7 +573,7 @@ def test_state_matches_the_new_view(client):
     """GET /api/cc/state: 옛 새 세션 화면(v=2)과 같은 레포 순서·에이전트·모델 칩 글. 집주인만, 엔진이 꺼져 있으면 off."""
     owner = login(client, OWNER)
     ui_cc._DRAFTS.clear()  # 앞 시험이 옛 길에서 고른 draft가 옛 화면 칩 글을 바꾸지 않게
-    assert client.get("/api/cc/state", headers=owner).json() == {"v": 1, "off": True, "repos": [], "backends": []}
+    assert client.get("/api/cc/state", headers=owner).json() == {"v": 1, "off": True, "repos": [], "backends": [], "sessions": []}
     fake = client.app.state.cc = FakeEngine()
     fake.repos_ = list(reversed(fx.REPOS))
     st = client.get("/api/cc/state", headers=owner).json()
@@ -666,7 +666,7 @@ def test_new_view_logs_its_steps(client, caplog):
         client.get("/api/cc/repos/1/git", headers=owner)
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("cc 시간")]
     assert re.fullmatch(r"cc 시간 new repos=\d+ backends=\d+ sessions=\d+ tools=\d+", lines[0])
-    assert re.fullmatch(r"cc 시간 state repos=\d+ backends=\d+ sessions=\d+", lines[1])
+    assert re.fullmatch(r"cc 시간 state repos=\d+ backends=\d+ sessions=\d+ schedules=\d+", lines[1])
     assert re.fullmatch(r"cc 시간 git r=1 git=\d+", lines[2])
 
 
