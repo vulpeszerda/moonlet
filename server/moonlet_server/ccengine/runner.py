@@ -44,7 +44,19 @@ from .tflink import TICKET, TfDesk
 log = logging.getLogger(__name__)
 
 # 답 참조(서버 ui/links.answer, LEADER-754): 마크다운 링크 꼴 또는 맨 주소
-ANSWER_REF = re.compile(r"[ \t]*(?:\[[^\]\n]*\]\(moonlet://griffin/(\d+)\?m=(\d+)\)|moonlet://griffin/(\d+)\?m=(\d+))[ \t]*")
+ANSWER_REF = re.compile(r"\[([^\]\n]*)\]\(moonlet://griffin/(\d+)\?m=(\d+)\)|moonlet://griffin/(\d+)\?m=(\d+)")
+
+
+def agent_refs(sid: int, text: str) -> str:
+    """답 참조(앱 [인용], LEADER-754 — `[앞 12글자…](moonlet://griffin/<세션>?m=<seq>)`)를 에이전트가 알아볼 짧은 표시로 바꾼다.
+    답 원문은 넣지 않는다(LEADER-762 "링크만 해야지 매번 원문을 넣냐"). 같은 대화면 맥락에서 그 라벨로 시작하는 답을 찾고,
+    맥락에 없으면(다른 대화·요약으로 빠짐) 에이전트가 `moonlet-sessions`의 `read <대화> --answer <m>`으로 직접 읽는다."""
+    def mark(m: re.Match) -> str:
+        peer, seq = int(m[2] or m[4]), m[3] or m[5]
+        where = "이 대화의 앞선 답" if peer == sid else f"다른 그리핀 대화(#{peer})의 답"
+        label = f' "{m[1].strip()}"' if m[1] and m[1].strip() else ""
+        return f"[인용: {where}{label} — 대화 #{peer} m={seq}]"
+    return ANSWER_REF.sub(mark, text)
 
 
 def expects_echo(prompt: str) -> bool:
@@ -385,7 +397,7 @@ class Engine:
             raise EngineError("empty", "메시지를 적어 주세요", 400)
         # `! 명령`(LEADER-740)은 에이전트에게 보내지 않고 엔진이 돌린다. 도는 턴이 있으면 보통 메시지처럼 줄 선다(답 끝 턴에도 끼우지 않는다)
         cmd = bang.command_of(s["backend"], text, paths)
-        prompt = cmd if cmd is not None else BACKENDS[s["backend"]].message(self.expand_refs(text), paths)
+        prompt = cmd if cmd is not None else BACKENDS[s["backend"]].message(agent_refs(sid, text), paths)
         running = sid in self.tasks and not self.tasks[sid].done()
         busy = running and (cmd is not None or self._answered_turn(sid, prompt) is None)
         data = {"text": text, "queued": busy, **({"shell": True} if cmd is not None else {})}
@@ -408,15 +420,6 @@ class Engine:
         evs = [e for e in regen.shown(self.store.events_of(sid, ("user", "text", "regen"))) if (e.get("seq") or 0) < seq]
         start = next((i + 1 for i in range(len(evs) - 1, -1, -1) if evs[i]["kind"] == "user"), 0)
         return "\n\n".join(t for e in evs[start:] if (t := (e["data"].get("text") or "").strip()))
-
-    def expand_refs(self, text: str) -> str:
-        """답 참조(앱 [인용], LEADER-754 — `[앞 12글자…](moonlet://griffin/<세션>?m=<seq>)`)를 에이전트에 넘길 때만 답 원문 인용(`> …`)으로 펼친다.
-        대화에 남는 내 말은 참조 그대로다(말풍선은 짧게). 못 찾은 참조는 그대로 둔다."""
-        def quote(m: re.Match) -> str:
-            answer = self.answer_text(int(m[1] or m[3]), int(m[2] or m[4]))
-            return "\n\n" + "\n".join(f"> {line}" for line in answer.splitlines()) + "\n\n" if answer else m[0]
-        out = ANSWER_REF.sub(quote, text)
-        return text if out == text else re.sub(r"\n{3,}", "\n\n", out).strip()
 
     def waiting_of(self, sid: int) -> dict:
         """대기 말풍선(LEADER-656): items [{id, text, files(이름)}] · now = [지금 보내기]가 되나(backend가 도는 턴에 지금 넣을 수 있다).
@@ -519,7 +522,7 @@ class Engine:
         self.emit(sid, None, "regen", {"after": p["after"], "fork": p["at"]})
         msgs = [(m.get("text") or "", [Path(f["path"]) for f in m.get("files") or [] if f.get("path")]) for m in p["messages"]]
         paths = [x for _, ps in msgs for x in ps if x.is_file()]
-        prompt = b.joiner.join(b.message(self.expand_refs(t), [x for x in ps if x.is_file()]) for t, ps in msgs)
+        prompt = b.joiner.join(b.message(agent_refs(sid, t),[x for x in ps if x.is_file()]) for t, ps in msgs)
         self.enqueue(sid, f"{context}\n\n{prompt}" if context else prompt, paths)
         return {"ok": True, "fork": bool(p["at"])}
 
@@ -630,7 +633,7 @@ class Engine:
             evs, note = evs[:cut], HISTORY_NOTE
         else:
             evs, note = [e for e in evs if e["seq"] < before], REGEN_NOTE.format(who=who)
-        lines = [f"[{'집주인' if e['kind'] == 'user' else who}] {e['data']['text'].strip()}"
+        lines = [f"[{'집주인' if e['kind'] == 'user' else who}] {agent_refs(sid, e['data']['text'].strip())}"
                  for e in evs if e["kind"] in ("user", "text") and (e["data"].get("text") or "").strip()]
         body = "\n\n".join(lines)[-HISTORY_MAX:]
         return f"{note}\n<지난 대화>\n{body}\n</지난 대화>" if body else ""
@@ -1394,14 +1397,21 @@ class Engine:
             return {"ok": True}
         raise EngineError("bad_op", "op는 add·list·remove 중 하나예요", 400)
 
-    def peers(self, sid: int, turn_id: int, op: str, peer: int | None, limit: int) -> dict:
-        """moonlet-sessions: 세션 목록, 또는 한 세션의 최근 user·text 이벤트(읽기만)."""
+    def peers(self, sid: int, turn_id: int, op: str, peer: int | None, limit: int, answer: int | None = None) -> dict:
+        """moonlet-sessions: 세션 목록, 또는 한 세션의 최근 user·text 이벤트(읽기만).
+        answer: 인용 표시(`[인용: … — 대화 #<id> m=<seq>]`, agent_refs)의 m — 그 답 하나를 자르지 않고 돌려준다(LEADER-762)."""
         self._live_turn(sid, turn_id)
         if op == "list":
             keep = ("id", "repo_name", "title", "status", "workspace", "branch", "last_line", "updated_at")
             return {"ok": True, "sessions": [{k: self.summary(x)[k] for k in keep} for x in self.store.sessions(None, 30)]}
         if op == "read":
             s = self._session(int(peer or 0))
+            if answer is not None:
+                text = self.answer_text(s["id"], answer)
+                if not text:
+                    raise EngineError("not_found", "그 답이 없어요(지워졌거나 다시 받기로 바뀜)", 404)
+                return {"ok": True, "session": {"id": s["id"], "title": s["title"], "status": s["status"]},
+                        "answer": {"m": answer, "text": text}}
             evs = [e for e in self.store.session_events(s["id"], None, 200) if e["kind"] in ("user", "text")]
             msgs = [{"seq": e["seq"], "who": "집주인" if e["kind"] == "user" else "Claude", "at": e["at"],
                      "text": (e["data"].get("text") or "")[:PEER_TEXT]} for e in evs[-max(1, min(limit, 50)):]]
