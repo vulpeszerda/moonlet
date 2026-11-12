@@ -34,6 +34,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameMillis
 import kotlinx.coroutines.launch
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.runtime.derivedStateOf
@@ -929,11 +930,12 @@ private fun ToolNode(node: JsonObject, scope: RenderScope, modifier: Modifier = 
  * 아랫줄 회색 알약 칩(40dp) — 모델·노력, 브랜치.누르면 그 칩의 명령(바텀시트 등). 폭이 모자라면 글이 말줄임.
  * 칩은 포커스를 받지 않는다 — 마우스로 누르면 clickable이 누르는 순간 포커스를 가져가, 입력 칸이 포커스를 잃고 카드가 접히며
  * 칩이 사라져 뗌이 칩에 닿지 않았다(시트가 안 열리고 입력창만 줄어듦, LEADER-697).
+ * [enabled]가 아니면 MoonletChip 비활성과 같은 흐림(0.6)으로 못 누른다 — 자리·크기는 그대로(UX-172).
  */
 @Composable
-internal fun ToolChip(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = LocalToolChipColor.current, contentColor = MoonletTheme.colors.text,
-        modifier = modifier.heightIn(min = 40.dp).focusProperties { canFocus = false }.testTag("composer-tool")) {
+internal fun ToolChip(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = LocalToolChipColor.current, contentColor = MoonletTheme.colors.text,
+        modifier = modifier.heightIn(min = 40.dp).alpha(if (enabled) 1f else 0.6f).focusProperties { canFocus = false }.testTag("composer-tool")) {
         Box(Modifier.padding(horizontal = Space.LG), contentAlignment = Alignment.Center) {
             Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

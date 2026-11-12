@@ -42,7 +42,8 @@ fun MoonletChip(selected: Boolean, onClick: () -> Unit, label: String, modifier:
             selectedLabelColor = c.bg,
             selectedLeadingIconColor = c.bg,
             disabledContainerColor = c.track,
-            disabledLabelColor = c.text,
+            // 비활성 글자 색은 고름과 상관없이 하나라 여기서 고른다 — 고른 칩이 c.text 면에 c.text 글자로 사라지지 않게(UX-172)
+            disabledLabelColor = if (selected) c.bg else c.text,
             disabledSelectedContainerColor = c.text,
             disabledLeadingIconColor = c.bg,
         ),
