@@ -267,6 +267,11 @@ internal class GriffinPageState(
         _toasts.trySend(message)
     }
 
+    /** 조용히 다시 받는다(레포 추가 시트가 레포를 더한 뒤 — 예약 빈 화면이 예약 만들기로 바뀐다). */
+    fun reload() {
+        scope.launch { load() }
+    }
+
     /** 누르면 할 일: 동작(op)은 [confirm]이 있으면 화면이 먼저 묻는다. 화면 열기는 스택에 쌓는다. 복사는 화면이 한다. */
     fun perform(d: GriffinDo, confirmed: Boolean = false, onConfirm: (GriffinDo) -> Unit = {}) {
         when {
@@ -301,11 +306,18 @@ internal fun GriffinPageScreen(
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     var confirm by remember { mutableStateOf<GriffinDo?>(null) }
+    var addingRepo by remember { mutableStateOf(false) }
+    val reposAction = LocalReposAction.current
     val perform: (GriffinDo) -> Unit = { a ->
-        if (a.copy != null) {
-            clipboard.setText(AnnotatedString(a.copy!!))
-            copyNotice(a.message)?.let(state::toast)
-        } else state.perform(a) { confirm = it }
+        when {
+            a.copy != null -> {
+                clipboard.setText(AnnotatedString(a.copy!!))
+                copyNotice(a.message)?.let(state::toast)
+            }
+            // 예약 빈 화면의 [레포 추가]는 화면 이동 없이 레포 추가 시트(LEADER-791)
+            a.opensRepoAdd() && reposAction != null -> addingRepo = true
+            else -> state.perform(a) { confirm = it }
+        }
     }
     LaunchedEffect(state) { state.toasts.collect { launch { snackbar.showSnackbar(it, withDismissAction = true) } } }
     ScreenScaffold(
@@ -330,6 +342,13 @@ internal fun GriffinPageScreen(
                 EmptyState("세션 엔진이 꺼져 있어요", icon = MoonletIcons.Terminal, error = true)
             }
             else -> PageBody(d, state, listState, perform)
+        }
+    }
+    if (addingRepo && reposAction != null) {
+        RepoAddSheet(reposAction, onClose = { addingRepo = false }) { message ->
+            addingRepo = false
+            message?.let(state::toast)
+            state.reload()
         }
     }
     confirm?.let { a ->

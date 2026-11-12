@@ -118,6 +118,9 @@ import com.stellaforge.moonlet.ui.theme.Radius
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import com.stellaforge.moonlet.ui.griffin.GriffinAlpha
+import com.stellaforge.moonlet.ui.griffin.GRIFFIN_REPOS_ROUTE
+import com.stellaforge.moonlet.ui.griffin.LocalReposAction
+import com.stellaforge.moonlet.ui.griffin.NewAction
 import com.stellaforge.moonlet.ui.griffin.GriffinListScreen
 import com.stellaforge.moonlet.ui.griffin.LocalGriffinAlpha
 import com.stellaforge.moonlet.ui.griffin.GriffinListState
@@ -560,6 +563,10 @@ internal class ServerScreenViewModel(
                 entry.griffinSid?.let { sid -> (from.native as? GriffinNewState)?.startedRow(sid) }?.let { (where, row) ->
                     stack.mapNotNull { it.native as? GriffinListState }.filter { it.params == where }.forEach { it.started(row) }
                 }
+                // 홈 최근 대화 탭에도(LEADER-791 — [+ 새 대화]로 보내고 돌아오면 맨 위에 바로 보이게)
+                entry.griffinSid?.let { sid -> (from.native as? GriffinNewState)?.homeRow(sid) }?.let { row ->
+                    stack.mapNotNull { it.native as? GriffinListState }.filter { it.params.isEmpty() }.forEach { it.started(row) }
+                }
                 // 빠진 화면 아래(세션 목록)는 back처럼 새로 받는다 — 두 칸이면 새 세션 줄이 생긴다
                 stack.getOrNull(at - 1)?.let { below -> viewModelScope.launch { fetch(below, keepEdits = true, quiet = true) } }
             } else {
@@ -903,7 +910,9 @@ private fun GriffinNativeEntry(
     onFold: (() -> Unit)? = null,
 ) {
     val alpha by core.griffinAlpha.on.collectAsState()
-    CompositionLocalProvider(LocalGriffinAlpha provides GriffinAlpha(alpha, core.griffinAlpha::set)) {
+    // 레포 추가 시트·레포 줄 [⋮] 빼기가 부르는 레포 관리 화면의 SDUI 액션(add·delete — LEADER-791)
+    val reposAction: NewAction = remember(core) { { name, args, form -> core.ui.action(GRIFFIN_REPOS_ROUTE, emptyMap(), name, args, form).effects } }
+    CompositionLocalProvider(LocalGriffinAlpha provides GriffinAlpha(alpha, core.griffinAlpha::set), LocalReposAction provides reposAction) {
         when (entry.griffin) {
             is GriffinNative.Session -> GriffinEntry(vm, entry, core, base, onBack, onClose, onFold)
             is GriffinNative.Listing -> GriffinListEntry(vm, entry, core, null, onBack, onClose, onFold)
@@ -998,12 +1007,17 @@ private fun GriffinNewEntry(
     onFold: (() -> Unit)? = null,
 ) {
     val state = remember(entry) {
-        (entry.native as? GriffinNewState) ?: GriffinNewState(
-            core.griffin, entry.link.second, vm.viewModelScope,
-            action = { name, args, form -> core.ui.action(entry.route, entry.params, name, args, form).effects },
-            run = { if (entry in vm.stack) vm.run(it, origin = entry) },
-            onError = { core.usage.apiError(entry.route, it) },
-        ).also { entry.native = it }
+        (entry.native as? GriffinNewState) ?: run {
+            // 동작은 이 화면의 지금 params로 — 레포 줄에서 레포를 바꾸면 r이 바뀐다(LEADER-791)
+            lateinit var s: GriffinNewState
+            s = GriffinNewState(
+                core.griffin, entry.link.second, vm.viewModelScope,
+                action = { name, args, form -> core.ui.action(entry.route, s.params, name, args, form).effects },
+                run = { if (entry in vm.stack) vm.run(it, origin = entry) },
+                onError = { core.usage.apiError(entry.route, it) },
+            )
+            s
+        }.also { entry.native = it }
     }
     val uriHandler = LocalUriHandler.current
     GriffinNewScreen(

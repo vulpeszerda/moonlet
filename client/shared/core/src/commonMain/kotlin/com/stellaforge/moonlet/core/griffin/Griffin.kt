@@ -258,7 +258,18 @@ data class Choice(val id: String = "", val label: String = "")
 @Serializable
 data class ModelLine(val name: String = "", val id: String = "", @SerialName("do") val action: GriffinDo? = null)
 
-/** 레포가 하나도 없을 때의 안내와 [레포 관리]. */
+/** 레포 고르기 시트의 한 줄(이름 · 폴더 경로). */
+@Serializable
+data class RepoChoice(val id: String = "", val name: String = "", val path: String = "")
+
+/**
+ * 새 세션의 레포 줄(LEADER-791, UX-162): 지금 레포([id]·[name]·[path]) + [바꾸기] 시트에 띄울 레포들([items] — 최근에 일한 것이 위).
+ * 고르면 앱이 r을 바꿔 화면을 다시 받는다(그 레포 세션 목록의 [+ 새 세션]과 같아진다).
+ */
+@Serializable
+data class RepoLine(val id: String = "", val name: String = "", val path: String = "", val items: List<RepoChoice> = emptyList())
+
+/** 레포가 하나도 없을 때의 안내와 [레포 추가](옛 서버는 [레포 관리]). */
 @Serializable
 data class NeedRepo(val title: String = "", val label: String = "", @SerialName("do") val action: GriffinDo? = null)
 
@@ -266,7 +277,7 @@ data class NeedRepo(val title: String = "", val label: String = "", @SerialName(
  * 새 세션·새 대화 화면(DV-804, 서버 cc_view.new_view — SDUI admin.cc/new와 같은 값). 동작은 SDUI 액션(route admin.cc/new)을 그대로 부른다:
  * 보내기 = start([start] 인자 + form text·files·repo·backend), 칩 = draft·switch_repo·strict, [+] 예약으로 = to_schedule.
  * [agents]가 있으면 에이전트 칩(고른 것 [agent]) — [draft]면 고를 때마다 draft를 불러 아랫줄 칩이 그 에이전트 것으로 바뀐다.
- * [repos]는 r 없는 옛 링크의 레포 칩(고른 것 [repo]).
+ * [repos]는 r 없는 옛 링크의 레포 칩(고른 것 [repo]) — 이 앱에는 대신 [repoLine]이 온다(레포 줄 → 시트, LEADER-791).
  */
 @Serializable
 data class GriffinNew(
@@ -278,6 +289,7 @@ data class GriffinNew(
     val model: ModelLine? = null,
     val repos: List<Choice>? = null,
     val repo: String? = null,
+    @SerialName("repo_line") val repoLine: RepoLine? = null,
     val agents: List<Choice> = emptyList(),
     val agent: String? = null,
     val draft: Boolean = false,
@@ -581,7 +593,7 @@ data class ListAction(val icon: String = "", val label: String = "", @SerialName
 @Serializable
 data class ListEmpty(val title: String = "", val icon: String = "", val button: ListAction? = null)
 
-/** 레포 한 줄. [active]면 열린 세션이 있다(아이콘 색). */
+/** 레포 한 줄. [active]면 열린 세션이 있다(아이콘 색). [menu]는 줄 [⋮] 시트(목록에서 빼기 — op는 SDUI 액션 admin.cc/repos, LEADER-791). */
 @Serializable
 data class RepoRow(
     val id: Int,
@@ -590,6 +602,7 @@ data class RepoRow(
     val active: Boolean = false,
     val running: Int = 0,
     val asking: Int = 0,
+    val menu: List<SheetItem> = emptyList(),
     @SerialName("do") val action: GriffinDo? = null,
 )
 
@@ -616,6 +629,7 @@ data class SessionRow(
  * 세션 목록·보관함이면 [sessions]. [intro]는 목록 위 안내 글(보관함).
  * [hits]는 찾기(q)로 대화에서 맞은 글 조각(세션 번호 → 조각).
  * [menu]는 레포 목록 상단 바 [⋮] 시트의 카드(카드마다 줄 — LEADER-755). 세션 목록은 상단 바 입구가 [actions]다.
+ * [fab]은 레포 탭(홈)·세션 목록의 떠 있는 버튼, [recentFab]은 홈 최근 대화 탭의 [+ 새 대화](LEADER-791).
  */
 @Serializable
 data class GriffinList(
@@ -632,6 +646,7 @@ data class GriffinList(
     val actions: List<ListAction> = emptyList(),
     val menu: List<List<SheetItem>> = emptyList(),
     val fab: ListAction? = null,
+    @SerialName("recent_fab") val recentFab: ListAction? = null,
     val q: String? = null,
     val hits: Map<String, String> = emptyMap(),
     val refresh: Int? = null,
@@ -664,12 +679,15 @@ class GriffinApi(private val api: MoonletApi) : GriffinRepository {
     override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = api.griffinOp(sid, name, OpRequest(args))
 
     // v: 이 앱이 아는 목록 모양 — 2부터 레포 목록 상단 바가 [⋮] 시트·[+ 레포 추가](서버 HOME_MENU_VERSION, LEADER-755),
-    // 3부터 홈이 [최근 대화 | 레포] 두 탭(서버 HOME_RECENT_VERSION — '답을 기다려요' 대신 최근 대화 줄, LEADER-776)
+    // 3부터 홈이 [최근 대화 | 레포] 두 탭(서버 HOME_RECENT_VERSION — '답을 기다려요' 대신 최근 대화 줄, LEADER-776),
+    // 4부터 최근 대화 [+ 새 대화]·레포 줄 [⋮]·[⋮] 시트에 '레포 관리' 없음(서버 HOME_REPO_SHEET_VERSION, LEADER-791)
     override suspend fun list(params: Map<String, String>, q: String): GriffinList =
         api.griffinList(params.filterKeys { it == "r" || it == "b" || it == "archive" } + (if (q.isBlank()) emptyMap() else mapOf("q" to q)) +
             ("v" to LIST_VERSION))
 
-    override suspend fun newSession(params: Map<String, String>): GriffinNew = api.griffinNew(params.filterKeys { it in NEW_PARAMS })
+    // v: 2부터 레포 칩 대신 레포 줄 → 시트, r이 없으면 최근에 일한 레포(서버 NEW_REPO_LINE_VERSION, LEADER-791)
+    override suspend fun newSession(params: Map<String, String>): GriffinNew =
+        api.griffinNew(params.filterKeys { it in NEW_PARAMS } + ("v" to NEW_VERSION))
 
     override suspend fun page(route: String, params: Map<String, String>): GriffinPage = api.griffinPage(mapOf("route" to route) + params)
 
@@ -683,4 +701,6 @@ internal data class PageFormRequest(val route: String, val params: Map<String, S
 /** 새 세션 화면이 서버에 넘기는 params(SDUI admin.cc/new와 같다). */
 private val NEW_PARAMS = setOf("r", "b", "m", "p", "tf", "title")
 
-private const val LIST_VERSION = "3"
+private const val LIST_VERSION = "4"
+
+private const val NEW_VERSION = "2"

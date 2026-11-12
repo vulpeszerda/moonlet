@@ -113,12 +113,19 @@ internal typealias NewAction = suspend (String, JsonObject, Map<String, JsonElem
 @Stable
 internal class GriffinNewState(
     private val repo: GriffinRepository,
-    val params: Map<String, String>,
+    params: Map<String, String>,
     private val scope: CoroutineScope,
     private val action: NewAction,
     private val run: (List<JsonObject>) -> Unit,
     private val onError: (ApiException) -> Unit = {},
 ) {
+    /**
+     * 이 화면의 params(SDUI admin.cc/new와 같다 — 동작도 이 params로 부른다). 레포 줄(LEADER-791)에서 레포를 고르면 r이 바뀌고,
+     * r 없이 열었으면(최근 대화 [+ 새 대화]) 처음 받은 레포(서버가 고른 최근 레포)로 r을 붙인다 — draft·칩 동작이 그 레포를 안다.
+     */
+    var params by mutableStateOf(params)
+        private set
+
     var data by mutableStateOf<GriffinNew?>(null)
         private set
     var error by mutableStateOf<String?>(null)
@@ -155,6 +162,7 @@ internal class GriffinNewState(
             val got = repo.newSession(params)
             data = got
             error = null
+            got.repoLine?.let { line -> if ("r" !in params && "b" !in params) params = params + ("r" to line.id) }
             if (got.draft) agent = null
             if (!filled && !got.off) {
                 filled = true
@@ -217,6 +225,30 @@ internal class GriffinNewState(
     fun pickAgent(id: String) {
         agent = id
         if (data?.draft == true) call("draft")
+    }
+
+    /**
+     * 레포 줄 시트에서 고른 레포(LEADER-791): r을 바꿔 다시 받는다 — 그 레포 세션 목록의 [+ 새 세션]으로 온 것과 같은 에이전트 칩·아랫줄 칩·draft.
+     * 쓰던 글·붙인 파일은 그대로다. 고른 에이전트가 새 레포 draft와 다르면 그 에이전트로 draft를 맞춘다.
+     */
+    fun pickRepo(id: String) {
+        if (id == data?.repoLine?.id) return
+        val keep = shownAgent
+        params = params + ("r" to id)
+        scope.launch {
+            load()
+            val d = data ?: return@launch
+            if (keep != null && d.draft && d.agent != keep && d.agents.any { it.id == keep }) pickAgent(keep)
+        }
+    }
+
+    /** 조용히 다시 받는다(레포 추가 시트가 레포를 더한 뒤). */
+    fun reload() {
+        scope.launch { load() }
+    }
+
+    fun toast(message: String) {
+        _toasts.trySend(message)
     }
 
     /** 보낸 첫 메시지(LEADER-741). 보내기를 누르자마자 입력창 위 내 말풍선으로 띄우고, 세션이 열리면 대화 화면이 이어 받는다([handoff]). */
@@ -282,6 +314,16 @@ internal class GriffinNewState(
             action = GriffinDo(route = GRIFFIN_SESSION_ROUTE, params = mapOf("s" to sid.toString())))
     }
 
+    /**
+     * 세션 [sid]가 열렸을 때 홈 최근 대화 탭에 먼저 얹을 줄(LEADER-791, UX-162): [startedRow]와 같은 줄 + 아래 줄 앞 레포 이름(서버 최근 대화 줄과 같은 모양).
+     * 레포 줄이 없는 화면(레포 없는 대화·옛 서버)은 null.
+     */
+    fun homeRow(sid: Int): SessionRow? {
+        val name = data?.repoLine?.name ?: return null
+        val row = startedRow(sid)?.second ?: return null
+        return row.copy(detail = "$name · ${row.detail}")
+    }
+
     /** 누르면 할 일: 동작(op)은 [confirm]이 있으면 화면이 먼저 묻는다. 화면 열기는 스택에 쌓는다. */
     fun perform(d: GriffinDo, confirmed: Boolean = false, onConfirm: (GriffinDo) -> Unit = {}) {
         when {
@@ -340,14 +382,16 @@ private fun navigate(route: String, params: Map<String, String>) = JsonObject(ma
 
 /** 본문 줄 key. */
 private const val REPOS = "#repos"
+private const val REPO_LINE = "#repo-line"
 private const val AGENTS = "#agents"
 private const val MODEL = "#model"
 private const val GREETING = "#greeting"
 
 /**
  * 네이티브 새 세션 화면(DV-804). SDUI admin.cc/new와 같은 자리·같은 동작:
- * 상단 바(새 세션 · 레포 부제) → 레포 칩(옛 링크만) · 에이전트 칩 · (새 대화면) 모델 줄 → 인사 → 맨 아래 대화 화면과 같은 입력창(칩·[+]).
- * 엔진이 꺼져 있으면 안내, 레포가 하나도 없으면 [레포 관리].
+ * 상단 바(새 세션) → 레포 줄(→ 레포 고르기 시트, LEADER-791 — 옛 서버는 부제 레포 이름 + 옛 링크의 레포 칩) · 에이전트 칩 ·
+ * (새 대화면) 모델 줄 → 인사 → 맨 아래 대화 화면과 같은 입력창(칩·[+]).
+ * 엔진이 꺼져 있으면 안내, 레포가 하나도 없으면 [레포 추가](레포 추가 시트).
  */
 @Composable
 internal fun GriffinNewScreen(
@@ -365,7 +409,11 @@ internal fun GriffinNewScreen(
     val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
     var sheet by remember { mutableStateOf<GriffinSheet?>(null) }
     var confirm by remember { mutableStateOf<GriffinDo?>(null) }
-    val perform: (GriffinDo) -> Unit = { a -> state.perform(a) { confirm = it } }
+    var repoSheet by remember { mutableStateOf(false) }
+    var addingRepo by remember { mutableStateOf(false) }
+    val reposAction = LocalReposAction.current
+    // [레포 추가](레포 없음)는 화면 이동 없이 레포 추가 시트(LEADER-791)
+    val perform: (GriffinDo) -> Unit = { a -> if (a.opensRepoAdd() && reposAction != null) addingRepo = true else state.perform(a) { confirm = it } }
     LaunchedEffect(state) { state.toasts.collect { launch { snackbar.showSnackbar(it, withDismissAction = true) } } }
     ReadingText(true) {
         ScreenScaffold(
@@ -388,10 +436,18 @@ internal fun GriffinNewScreen(
                         { MoonletButton(need.label, { perform(a) }) }
                     })
                 }
-                else -> NewBody(d, state, listState, onOpenLink, perform) { sheet = it }
+                else -> NewBody(d, state, listState, onOpenLink, perform, { repoSheet = true }) { sheet = it }
             }
         }
         sheet?.let { s -> GriffinSheetHost(s, "", emptyList(), { n, a -> state.call(n, a) }, { sheet = it }, perform) }
+        d?.repoLine?.takeIf { repoSheet }?.let { line -> RepoPickSheet(line, { repoSheet = false }, state::pickRepo) }
+        if (addingRepo && reposAction != null) {
+            RepoAddSheet(reposAction, onClose = { addingRepo = false }) { message ->
+                addingRepo = false
+                message?.let(state::toast)
+                state.reload()
+            }
+        }
         confirm?.let { a ->
             AlertDialog(
                 onDismissRequest = { confirm = null },
@@ -411,6 +467,7 @@ private fun NewBody(
     listState: LazyListState,
     open: (String) -> Unit,
     perform: (GriffinDo) -> Unit,
+    openRepos: () -> Unit,
     openSheet: (GriffinSheet) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -434,7 +491,9 @@ private fun NewBody(
             verticalArrangement = Arrangement.spacedBy(Space.MD), // SDUI 화면 줄 간격(rowGap)과 같다
             contentPadding = PaddingValues(top = ScreenContentPadding.calculateTopPadding(), bottom = composerHeight + 12.dp),
         ) {
-            d.repos?.let { repos ->
+            // 레포 줄 → 레포 고르기 시트(LEADER-791, UX-162). 옛 서버는 레포 줄 대신 r 없는 링크의 레포 칩을 준다
+            d.repoLine?.let { line -> item(key = REPO_LINE) { Box(Modifier.padding(horizontal = Inset.PAGE)) { RepoLineCard(line, openRepos) } } }
+            d.repos?.takeIf { d.repoLine == null }?.let { repos ->
                 item(key = REPOS) {
                     Column(Modifier.padding(horizontal = Inset.PAGE), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
                         SectionHeader("레포")
