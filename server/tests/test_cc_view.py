@@ -356,6 +356,37 @@ def test_home_recent_tab_for_two_tab_app(client, monkeypatch):
     assert empty["sessions"] == [] and empty["repos"]
 
 
+def test_home_repo_sheet_for_new_app(client):
+    """v=4 앱(LEADER-791, UX-162): 최근 대화 탭 [+ 새 대화](r 없는 새 세션), 레포 줄 [⋮] '목록에서 빼기'(레포 관리 빼기와 같은 SDUI 액션·확인 글),
+    [⋮] 시트에서 '레포 관리' 줄이 빠지고 예약 작업이 없으면 ② 카드도 없다. [+ 레포 추가]는 같은 do(새 앱이 시트로 가로챈다).
+    옛 앱(v=3)은 지금 그대로 — '레포 관리' 줄, 레포 줄 메뉴 없음, 최근 대화 fab 없음."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    old = lists(client, owner, v=3).json()
+    data = lists(client, owner, v=4).json()
+    assert "recent_fab" not in old and all("menu" not in r for r in old["repos"])
+    assert [i["title"] for i in old["menu"][-1]] == ["예약 작업", "레포 관리"]
+    assert data["recent_fab"] == {"icon": "add", "label": "새 대화", "do": {"route": "admin.cc/new", "params": {}}}
+    assert data["fab"] == old["fab"] == {"icon": "add", "label": "레포 추가", "do": {"route": "admin.cc/repos", "params": {"add": "1"}}}
+    assert [i["title"] for i in data["menu"][-1]] == ["예약 작업"] and data["menu"][:-1] == old["menu"][:-1]
+    assert data["sessions"] == old["sessions"] and [{k: v for k, v in r.items() if k != "menu"} for r in data["repos"]] == old["repos"]
+    # 레포 줄 [⋮]의 빼기 = 레포 관리 화면의 빼기와 같은 do
+    managed = {i["id"]: i["delete"] for i in page(client, owner, "admin.cc/repos").json()["repos"]["items"]}
+    for r in data["repos"]:
+        (item,) = r["menu"]
+        path = next(x["path"] for x in fx.REPOS if x["id"] == r["id"])
+        assert (item["icon"], item["title"], item["note"]) == ("delete", "목록에서 빼기", f"그리핀 목록에서만 빼요. 폴더 {path}는 그대로예요")
+        assert item["do"] == managed[r["id"]]
+    target = data["repos"][-1]
+    assert action(client, owner, "admin.cc/repos", "delete", args=target["menu"][0]["do"]["args"]).status_code == 200
+    assert ("delete_repo", target["id"]) in fake.calls
+    # 예약 작업이 없는 엔진: ② 카드를 통째로 뺀다(옛 앱은 '레포 관리'만 남은 카드)
+    client.app.state.cc = FakeEngine(schedules=None)
+    plain = lists(client, owner, v=4).json()
+    assert all(i["title"] != "레포 관리" for card in plain["menu"] for i in card)
+    assert len(plain["menu"]) == len(lists(client, owner, v=3).json()["menu"]) - 1
+
+
 def test_session_list_has_the_same_rows_as_sdui_repo(client):
     """세션 목록: SDUI 레포 화면(admin.cc/repo)과 같은 세션(같은 순서·제목·아래 줄·거르기 글), [⋮]는 같은 메뉴, [+ 새 세션]·보관함."""
     owner = login(client, OWNER)
@@ -527,6 +558,50 @@ def test_new_chat_and_no_repos(client):
     empty = new(client, owner).json()
     assert empty["need_repo"] == {"title": "먼저 세션을 열 레포를 등록해 주세요", "label": "레포 관리",
                                   "do": {"route": "admin.cc/repos", "params": {}}}
+    # 새 앱(v=2, LEADER-791): [레포 추가] → 레포 추가 시트(앱이 add=1을 가로챈다)
+    assert new(client, owner, v=2).json()["need_repo"] == {"title": "먼저 세션을 열 레포를 등록해 주세요", "label": "레포 추가",
+                                                         "do": {"route": "admin.cc/repos", "params": {"add": "1"}}}
+
+
+def test_new_repo_line_for_new_app(client):
+    """v=2 앱(LEADER-791, UX-162): 레포 칩·부제 대신 레포 줄(지금 레포 + 시트의 레포들, 홈 레포 탭과 같은 순서).
+    r이 없으면(최근 대화 [+ 새 대화]) 최근에 일한 레포로 열고, r을 붙인 것과 같은 draft·아랫줄 칩·start를 준다.
+    옛 앱(v 없음)의 r 없는 옛 링크는 지금처럼 레포 칩(엔진 순서 첫 레포)."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    fake.repos_ = list(reversed(fx.REPOS))  # 엔진 순서 첫 레포(image-gen)와 최근에 일한 레포(moonlet)를 다르게
+    first = fake.repos_[0]["id"]
+    home = lists(client, owner, v=4).json()["repos"]
+    recent = home[0]["id"]
+    assert recent != first, "엔진 순서 첫 레포와 최근 레포가 달라야 기본 레포를 맞대 볼 수 있다"
+    data = new(client, owner, v=2).json()
+    line = data["repo_line"]
+    assert (line["id"], line["name"]) == (str(recent), home[0]["name"])
+    assert line["path"] == next(r["path"] for r in fx.REPOS if r["id"] == recent)
+    assert [(i["id"], i["name"]) for i in line["items"]] == [(str(r["id"]), r["name"]) for r in home]
+    assert data["repos"] is None and data["subtitle"] is None and data["draft"] is True
+    same = new(client, owner, r=recent, v=2).json()
+    assert data["start"] == same["start"] == {"r": recent}
+    assert data["composer"]["tools"] == same["composer"]["tools"] and data["composer"]["tools"]
+    assert data["composer"]["plus"][0]["do"]["args"] == {"r": recent}
+    # r이 있으면 그 레포가 레포 줄 — 시트에서 고르면 앱이 r을 바꿔 다시 받는다
+    other = new(client, owner, r=first, v=2).json()["repo_line"]
+    assert other["id"] == str(first) and other["items"] == line["items"]
+    # 옛 앱: 지금 그대로(엔진 순서 첫 레포 칩)
+    old = new(client, owner).json()
+    assert "repo_line" not in old and old["repo"] == str(first) and old["draft"] is False
+    assert new(client, owner, r=1).json()["subtitle"] == "moonlet"
+
+
+def test_schedule_empty_opens_repo_add(client):
+    """예약 작업·예약 만들기의 빈 화면(레포 없음) 버튼은 레포 추가(add=1 — 새 앱은 시트, 옛 앱은 레포 관리의 '레포 추가' 칸, LEADER-791)."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine(schedules=[])
+    fake.repos_ = []
+    add = {"route": "admin.cc/repos", "params": {"add": "1"}}
+    for route in ("admin.cc/schedules", "admin.cc/schedule/edit"):
+        button = page(client, owner, route).json()["empty"]["button"]
+        assert (button["label"], button["do"]) == ("레포 추가", add), route
 
 
 # ── 작은 화면들(DV-804): 제목 바꾸기·세션 보관·레포 관리·세션 메뉴 ──

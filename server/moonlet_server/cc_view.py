@@ -647,6 +647,9 @@ def session_item(s: dict) -> dict:
 HOME_MENU_VERSION = 2
 # 홈을 [최근 대화 | 레포] 두 탭으로 그리는 앱(LEADER-776, UX-154). 이 v부터 '답을 기다려요'(waiting) 대신 최근 대화(sessions)를 준다.
 HOME_RECENT_VERSION = 3
+# 레포 관리 화면을 걷은 앱(LEADER-791, UX-162). 이 v부터 최근 대화 탭 [+ 새 대화](recent_fab)·레포 줄 [⋮](menu)를 주고, [⋮] 시트에서 '레포 관리'를 뺀다.
+# 레포 추가는 이 앱이 admin.cc/repos?add=1을 가로채 바텀시트로 연다 — 옛 앱은 같은 do로 레포 관리 화면을 연다.
+HOME_REPO_SHEET_VERSION = 4
 # 최근 대화에 드는 기간 — 열린 세션 중 마지막 활동(updated_at)이 이 안인 것(UX-154: 7일)
 RECENT_DAYS = 7
 
@@ -657,12 +660,30 @@ def recent_item(s: dict, where: str) -> dict:
     return {**item, "detail": " · ".join(x for x in (where, item["detail"]) if x), "asks": s.get("asks") or 0}
 
 
-def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False) -> dict:
+def repo_add() -> dict:
+    """레포 추가를 여는 do(LEADER-791). 새 앱은 이 route를 가로채 바텀시트로, 옛 앱은 레포 관리 화면('레포 추가' 칸에 바로 쓰게)."""
+    return go("admin.cc/repos", add="1")
+
+
+def by_recent(repos: list[dict], open_: list[dict]) -> list[dict]:
+    """레포를 최근에 일한 것이 위로(열린 세션의 마지막 활동 순) — 홈 레포 탭과 새 세션 레포 시트가 같은 순서다."""
+    last = {r["id"]: max((s.get("updated_at") or 0 for s in open_ if s["repo_id"] == r["id"]), default=0) for r in repos}
+    return sorted(repos, key=lambda r: -last[r["id"]])
+
+
+def repo_menu(r: dict) -> list[dict]:
+    """레포 줄 [⋮] 시트(LEADER-791): 목록에서 빼기 — 레포 관리의 빼기와 같은 SDUI 액션(admin.cc/repos delete)·같은 확인 글."""
+    return [{"icon": "delete", "title": "목록에서 빼기", "note": f"그리핀 목록에서만 빼요. 폴더 {r['path']}는 그대로예요",
+             "do": op("delete", f"‘{r['name']}’ 레포를 목록에서 뺄까요? 폴더는 그대로예요.", id=r["id"])}]
+
+
+def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False, repo_sheet: bool = False) -> dict:
     """레포 목록(SDUI repos_home): 답을 기다리는 세션 → 레포(최근에 일한 것이 위).
     [menu]면(새 앱) 상단 바 [⋮] 시트의 카드(대화 · 관리 — 알파 모드 카드는 기기 설정이라 앱이 더한다)와 [+ 레포 추가] fab,
     아니면(옛 앱) 상단 바 입구 actions와 빈 목록 [레포 추가] 버튼(LEADER-755).
     [recent_tab]이면(두 탭 앱) '답을 기다려요' 대신 최근 대화 탭 줄(sessions — 세션 목록과 같은 줄이라 밀어서 보관·먼저 반영이 같다)과
-    그 빈 안내(recent_empty)를 준다(LEADER-776)."""
+    그 빈 안내(recent_empty)를 준다(LEADER-776).
+    [repo_sheet]면(LEADER-791) 최근 대화 탭 [+ 새 대화](recent_fab)와 레포 줄 [⋮](menu)를 더하고 [⋮] 시트의 '레포 관리'를 뺀다."""
     ui._owner_only(ctx)
     topics = [ui.TOPIC]
     engine = ui._engine(ctx)
@@ -679,7 +700,7 @@ def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False) -> dict:
         raise UiError(e.detail) from None
     by_repo = {r["id"]: [s for s in open_ if s["repo_id"] == r["id"]] for r in repos}
     closed_by = {r["id"]: sum(1 for s in closed if s["repo_id"] == r["id"]) for r in repos}
-    repos = sorted(repos, key=lambda r: -max((s.get("updated_at") or 0 for s in by_repo[r["id"]]), default=0))
+    repos = by_recent(repos, open_)
     recent = sorted(open_, key=lambda s: -(s.get("updated_at") or 0))
     waiting = [{"id": s["id"], "title": s.get("title") or f"세션 {s['id']}", "overline": "그리핀 질문" if s.get("asks") else "새 답",
                 "detail": s.get("repo_name") or None, "asks": s.get("asks") or 0, "do": go(ROUTE, s=s["id"])}
@@ -697,17 +718,20 @@ def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False) -> dict:
     for r in repos:
         detail, running, asking = ui.repo_counts(by_repo[r["id"]], closed_by[r["id"]])
         rows.append({"id": r["id"], "name": r["name"], "detail": detail, "active": bool(by_repo[r["id"]]),
-                     "running": running, "asking": asking, "do": go("admin.cc/repo", r=r["id"])})
+                     "running": running, "asking": asking, "do": go("admin.cc/repo", r=r["id"]),
+                     **({"menu": repo_menu(r)} if repo_sheet else {})})
     empty = None if repos else {"title": "세션을 열 레포를 먼저 등록해 주세요", "icon": "folder"}
     if menu:
         # 카드: ① 자주 쓰는 대화 열기(엔진이 없으면 통째로 뺀다) ② 가끔 쓰는 관리 화면(UX-149)
         talk = [{"icon": "chat", "title": b["label"], "note": "레포 없이 바로 대화해요", "do": go("admin.cc/repo", b=b["name"])} for b in chats]
         manage = [{"icon": "schedule", "title": "예약 작업", "note": "정해 둔 시각에 세션을 돌려요", "do": go("admin.cc/schedules")}] \
             if scheduled is not None else []
-        manage.append({"icon": "folder", "title": "레포 관리", "note": "등록한 레포를 보고 빼요", "do": go("admin.cc/repos")})
-        # 레포 관리를 열고 '레포 추가' 칸에 바로 쓰게 한다(add=1). 빈 목록 버튼은 같은 일이라 두지 않는다(DV-570과 같다)
-        extra = {"menu": [card for card in (talk, manage) if card],
-                 "fab": {"icon": "add", "label": "레포 추가", "do": go("admin.cc/repos", add="1")}}
+        if not repo_sheet:  # 새 앱은 레포 빼기가 레포 줄 [⋮], 추가가 [+ 레포 추가] 시트라 입구를 걷는다(LEADER-791)
+            manage.append({"icon": "folder", "title": "레포 관리", "note": "등록한 레포를 보고 빼요", "do": go("admin.cc/repos")})
+        # 레포 추가 칸에 바로 쓰게 한다(add=1). 빈 목록 버튼은 같은 일이라 두지 않는다(DV-570과 같다)
+        extra = {"menu": [card for card in (talk, manage) if card], "fab": {"icon": "add", "label": "레포 추가", "do": repo_add()}}
+        if repo_sheet:  # 최근 대화 탭 [+ 새 대화] — 레포는 새 세션 화면이 최근에 일한 것으로 고른다(UX-162)
+            extra["recent_fab"] = {"icon": "add", "label": "새 대화", "do": go(NEW_ROUTE)}
     else:
         actions = [{"icon": "chat", "label": b["label"], "do": go("admin.cc/repo", b=b["name"])} for b in chats]
         if scheduled is not None:
@@ -858,23 +882,35 @@ def new_chat_view(ctx: UiContext, b: dict) -> dict:
     }
 
 
-def new_view(ctx: UiContext) -> dict:
+# 새 세션 화면을 레포 줄 → 레포 고르기 시트로 그리는 앱(LEADER-791, UX-162). 이 v부터 레포 칩(repos) 대신 레포 줄(repo_line)을 주고,
+# r이 없으면 최근에 일한 레포로 연다(draft·아랫줄 칩까지). 레포가 없으면 [레포 추가] 시트.
+NEW_REPO_LINE_VERSION = 2
+
+
+def new_view(ctx: UiContext, repo_line: bool = False) -> dict:
     """새 세션 화면 데이터(SDUI new_session과 같은 갈래): 엔진 꺼짐 → off · 레포 없는 backend(b) → 새 대화 · 레포가 없음 → need_repo ·
     그 밖에는 에이전트 칩(agents — 둘 이상일 때) · 인사 · 입력창(칩·[+] 예약으로). r 없는 옛 링크는 레포도 칩으로 고른다(repos).
+    [repo_line]이면(새 앱, LEADER-791) 레포 칩 대신 레포 줄(지금 레포 + 시트에 띄울 레포들, 최근에 일한 것이 위)이고, r이 없으면 최근 레포로 연다.
     [그리핀에서 이어 얘기하기](LEADER-618)는 p(입력창에 채울 링크)·tf·title — 보낼 때 start 인자로 함께 싣는다."""
     ui._owner_only(ctx)
     try:
         items = ui._engine(ctx).repos()
         backends = ui._backends(ctx)
+        if repo_line and items:
+            items = by_recent(items, ui._engine(ctx).sessions("open", ui.ARCHIVE_LIMIT))
     except EngineOff:
         return {"v": VIEW_VERSION, "off": True, "title": "새 세션", "topics": [ui.TOPIC]}
     chosen = next((b for b in backends if b["name"] == ctx.params.get("b") and b["pick"] != "repo"), None)
     if chosen:
         return new_chat_view(ctx, chosen)
     if not items:
-        return {"v": VIEW_VERSION, "title": "새 세션", "topics": [ui.TOPIC],
-                "need_repo": {"title": "먼저 세션을 열 레포를 등록해 주세요", "label": "레포 관리", "do": go("admin.cc/repos")}}
+        need = {"title": "먼저 세션을 열 레포를 등록해 주세요", "label": "레포 추가", "do": repo_add()} if repo_line else \
+            {"title": "먼저 세션을 열 레포를 등록해 주세요", "label": "레포 관리", "do": go("admin.cc/repos")}
+        return {"v": VIEW_VERSION, "title": "새 세션", "topics": [ui.TOPIC], "need_repo": need}
     repo = next((r for r in items if r["id"] == ui._rid(ctx)), None)
+    if repo is None and repo_line:  # 최근 대화 [+ 새 대화](r 없음) — 홈 레포 탭 맨 위 레포. r을 붙인 것처럼 draft·칩까지 준다
+        repo = items[0]
+        ctx.params = {**ctx.params, "r": str(repo["id"])}
     cont = {k: str(ctx.params[k]) for k in ("tf", "title") if repo and ctx.params.get(k)}
     in_repo = [b for b in backends if b["pick"] == "repo"]
     d = ui._draft(ctx, repo, in_repo) if repo else {}
@@ -882,10 +918,14 @@ def new_view(ctx: UiContext) -> dict:
     return {
         "v": VIEW_VERSION,
         "title": "새 세션",
-        "subtitle": repo and repo["name"],
+        # 새 앱은 레포 줄에 이름이 있어 부제를 두 번 쓰지 않는다(UX-162)
+        "subtitle": None if repo_line else repo and repo["name"],
         # 레포 목록에서 들어오면(r) 레포는 정해져 있다. 옛 링크(r 없음)는 레포를 고른다 — 보낼 때 form repo
         "repos": None if repo else _choices((r["id"], r["name"]) for r in items),
         "repo": None if repo else str(items[0]["id"]),
+        # 새 앱의 레포 줄(→ 레포 고르기 시트). 고르면 앱이 r을 바꿔 다시 받는다 — 그 레포 세션 목록의 [+ 새 세션]과 같아진다
+        **({"repo_line": {"id": str(repo["id"]), "name": repo["name"], "path": repo["path"],
+                          "items": [{"id": str(r["id"]), "name": r["name"], "path": r["path"]} for r in items]}} if repo_line else {}),
         # 에이전트가 둘 이상이면 고르는 칩(form backend). draft면 고를 때 draft를 불러 아랫줄 칩을 그 에이전트 것으로(DV-608)
         "agents": _choices((b["name"], b["label"]) for b in in_repo) if len(in_repo) > 1 else [],
         "agent": d.get("b") or (in_repo[0]["name"] if in_repo else None),
@@ -1079,7 +1119,7 @@ def schedules_page(ctx: UiContext) -> dict:
                 "paused": paused, "last": go(ROUTE, s=last["session_id"]) if last else None, "do": go("admin.cc/schedule", id=sc["id"])}
     empty = None if items else {
         "title": "예약 작업이 없어요" if repos else "예약을 붙일 레포를 먼저 등록해 주세요", "icon": "schedule",
-        "button": {"icon": "add", "label": "예약 만들기", "do": new} if repos else {"icon": "add", "label": "레포 추가", "do": go("admin.cc/repos")}}
+        "button": {"icon": "add", "label": "예약 만들기", "do": new} if repos else {"icon": "add", "label": "레포 추가", "do": repo_add()}}
     return {"v": VIEW_VERSION, "title": "예약 작업", "subtitle": repo and repo["name"] or None, "topics": [ui.TOPIC],
             "actions": [{"icon": "add", "label": "예약 만들기", "do": new}] if repos else [], "empty": empty,
             "schedules": {
@@ -1152,7 +1192,7 @@ def schedule_edit_page(ctx: UiContext) -> dict:
         return _off("예약 만들기", [sched.FORM_TOPIC])
     if not repos:
         return {**base, "title": "예약 만들기",
-                "empty": {"title": "예약을 붙일 레포를 먼저 등록해 주세요", "icon": "folder", "button": {"label": "레포 관리", "do": go("admin.cc/repos")}}}
+                "empty": {"title": "예약을 붙일 레포를 먼저 등록해 주세요", "icon": "folder", "button": {"icon": "add", "label": "레포 추가", "do": repo_add()}}}
     f = sched.form_state(ctx, sc)
     pick = not sc and not ctx.params.get("r")
     if pick and not f["repo"]:
