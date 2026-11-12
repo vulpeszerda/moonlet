@@ -397,11 +397,18 @@ class Engine:
         self.send_message(s["id"], text, files)
         return self.summary(self.store.session(s["id"]))
 
-    def send_message(self, sid: int, text: str, files: list[str] | None = None) -> bool:
-        """files: upload()가 돌려준 file_id. claude 턴에는 글 뒤에 그 절대 경로를 붙여 알린다(P3)."""
+    def send_message(self, sid: int, text: str, files: list[str] | None = None, cid: str | None = None) -> bool:
+        """files: upload()가 돌려준 file_id. claude 턴에는 글 뒤에 그 절대 경로를 붙여 알린다(P3).
+        cid: 앱이 만든 메시지 id(LEADER-775). 응답을 잃은 앱이 같은 cid로 다시 보내면 또 넣지 않고 앞의 결과를 돌려준다.
+        대화 줄·대기 글에 함께 실어 앱이 띄워 둔 말풍선과 맞춘다."""
         s = self._session(sid)
         if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
+        if cid:
+            if any(w["data"].get("cid") == cid for w in self.waiting.get(sid, [])):
+                return True
+            if any(e["data"].get("cid") == cid for e in self.store.events_of(sid, ("user",))):
+                return False
         paths = [self._upload_path(sid, f) for f in files or []]
         if not text.strip() and not paths:
             raise EngineError("empty", "메시지를 적어 주세요", 400)
@@ -410,7 +417,7 @@ class Engine:
         prompt = cmd if cmd is not None else BACKENDS[s["backend"]].message(agent_refs(sid, text), paths)
         running = sid in self.tasks and not self.tasks[sid].done()
         busy = running and (cmd is not None or self._answered_turn(sid, prompt) is None)
-        data = {"text": text, "queued": busy, **({"shell": True} if cmd is not None else {})}
+        data = {"text": text, "queued": busy, **({"shell": True} if cmd is not None else {}), **({"cid": cid} if cid else {})}
         if paths:
             data["files"] = [{"name": p.name.split("-", 1)[-1], "path": str(p)} for p in paths]
         if busy:  # 대화에 끼우지 않고 대기 말풍선으로(LEADER-656) — 턴이 끝나면 _release가 대화에 넣는다
@@ -434,7 +441,8 @@ class Engine:
     def waiting_of(self, sid: int) -> dict:
         """대기 말풍선(LEADER-656): items [{id, text, files(이름)}] · now = [지금 보내기]가 되나(backend가 도는 턴에 지금 넣을 수 있다).
         no_now: [지금 보내기]가 아예 없는 backend면 그 까닭 한 줄(UX-136, LEADER-739) — 기다리는 글이 있을 때만."""
-        items = [{"id": w["id"], "text": w["data"]["text"], "files": [f["name"] for f in w["data"].get("files") or []]}
+        items = [{"id": w["id"], "text": w["data"]["text"], "files": [f["name"] for f in w["data"].get("files") or []],
+                  **({"cid": w["data"]["cid"]} if w["data"].get("cid") else {})}
                  for w in self.waiting.get(sid, [])]
         b = self.backend(sid)
         prompt = b.joiner.join(w["prompt"] for w in self.waiting.get(sid, []))

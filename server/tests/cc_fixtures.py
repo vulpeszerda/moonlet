@@ -574,8 +574,8 @@ class FakeEngine:
                     _ev(3, "turn_end", {"status": "ok", "cost_usd": 0.02, "duration_ms": 5100, "num_turns": 1}, 1)]
         return EVENTS[-limit:]
 
-    def send(self, sid, text, files=None):
-        self._go("send", sid, text, files or [])
+    def send(self, sid, text, files=None, cid=None):
+        self._go("send", sid, text, files or [], *([cid] if cid else []))
         return {"queued": False}
 
     def upload(self, sid, name, mime, data):

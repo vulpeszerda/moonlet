@@ -154,8 +154,8 @@ class EngineClient:
             before = chunk[0]["seq"]
         return out
 
-    def send(self, sid: int, text: str, files: list[str] | None = None) -> dict:
-        return self._req("POST", f"/v1/sessions/{sid}/messages", {"text": text, "files": files or []})
+    def send(self, sid: int, text: str, files: list[str] | None = None, cid: str | None = None) -> dict:
+        return self._req("POST", f"/v1/sessions/{sid}/messages", {"text": text, "files": files or [], **({"cid": cid} if cid else {})})
 
     def upload(self, sid: int, name: str, mime: str, data: str) -> dict:
         """data: base64 그대로(image_picker 값). → {file_id, path, name}"""

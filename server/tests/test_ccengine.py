@@ -683,6 +683,34 @@ def test_coalesce(eng, repo, tmp_path, monkeypatch):
     assert eng.session(sid)["waiting"] == {"items": [], "now": False}
 
 
+def test_same_cid_is_taken_once(eng, repo, tmp_path, monkeypatch):
+    """앱이 send 응답을 잃고 같은 cid로 다시 보내도 한 번만 받는다(LEADER-775). cid는 대기 글·대화 줄에 실려 앱이 말풍선과 맞춘다."""
+    monkeypatch.setenv("MOONLET_FAKE_CC_SLOW", "1.5")
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#slow"})["session"]["id"]
+    eng.wait(lambda: eng.session(sid)["session"]["status"] == "running", what="running")
+    # 답하는 중: 대기열에 하나만, cid를 실어
+    for _ in range(2):
+        assert eng.post(f"/v1/sessions/{sid}/messages", {"text": "하나", "cid": "a1"}) == {"queued": True}
+    assert [(i["text"], i.get("cid")) for i in eng.session(sid)["waiting"]["items"]] == [("하나", "a1")]
+    eng.wait_idle(sid)
+    # 대화에 들어간 뒤에 같은 cid가 와도 또 넣지 않는다(새 턴도 없다)
+    assert eng.post(f"/v1/sessions/{sid}/messages", {"text": "하나", "cid": "a1"}) == {"queued": False}
+    # 쉴 때 보낸 글도 같다
+    assert eng.post(f"/v1/sessions/{sid}/messages", {"text": "둘", "cid": "b2"}) == {"queued": False}
+    eng.wait_idle(sid)
+    assert eng.post(f"/v1/sessions/{sid}/messages", {"text": "둘", "cid": "b2"}) == {"queued": False}
+    eng.wait_idle(sid)
+    users = [(e["data"]["text"], e["data"].get("cid")) for e in eng.events(sid) if e["kind"] == "user"]
+    assert users == [("#slow", None), ("하나", "a1"), ("둘", "b2")]
+    assert [c["prompt"] for c in fake_calls(tmp_path)] == ["#slow", "하나", "둘"]
+    # cid 없는 요청(지금 배포된 앱·SDUI)은 그대로 매번 받는다
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "셋"})
+    eng.wait_idle(sid)
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "셋"})
+    eng.wait_idle(sid)
+    assert [e["data"]["text"] for e in eng.events(sid) if e["kind"] == "user"][-2:] == ["셋", "셋"]
+
+
 def test_waiting_send_now(eng, repo, tmp_path, monkeypatch):
     """대기 말풍선(LEADER-656): [지금 보내기]는 새 claude를 띄우지 않고 도는 턴의 stdin으로 — 그 턴 안에서 답한다."""
     sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#steer"})["session"]["id"]

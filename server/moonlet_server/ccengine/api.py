@@ -105,6 +105,7 @@ class TfHookIn(BaseModel):
 class MessageIn(BaseModel):
     text: str = Field(default="", max_length=20000)  # 파일만 보낼 때는 비어도 된다
     files: list[str] = Field(default_factory=list, max_length=MAX_FILES)
+    cid: str | None = Field(default=None, max_length=64)  # 앱이 만든 메시지 id — 같은 id는 한 번만 받는다(LEADER-775)
 
 
 class UploadIn(BaseModel):
@@ -367,7 +368,7 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
 
     @app.post("/v1/sessions/{sid}/messages")
     async def message(request: Request, sid: int, body: MessageIn):
-        return {"queued": eng(request).send_message(sid, body.text, body.files)}
+        return {"queued": eng(request).send_message(sid, body.text, body.files, cid=body.cid)}
 
     @app.post("/v1/sessions/{sid}/waiting/now")
     async def send_now(request: Request, sid: int):  # 엔진 루프에서 — 도는 턴(claude stdin·bash 명령 입력)에 쓴다
