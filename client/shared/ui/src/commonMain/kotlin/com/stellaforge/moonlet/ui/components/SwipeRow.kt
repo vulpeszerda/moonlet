@@ -1,6 +1,5 @@
 package com.stellaforge.moonlet.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -25,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -84,8 +85,13 @@ fun SwipeRow(label: String, icon: (@Composable () -> Unit)?, onSwipe: () -> Unit
             state = state,
             enableDismissFromStartToEnd = false,
             backgroundContent = {
+                // 줄 내용은 칠하지 않아 쉬는 모습은 화면 바탕 그대로다(surface로 칠하면 다크에서 밀 수 있는 줄만 밝은 띠, #554).
+                // 그 대신 뒤 면은 밀려 드러난 자리에만 그린다
                 Row(
-                    Modifier.fillMaxSize().background(c.accentSoft).padding(horizontal = Space.XL),
+                    Modifier.fillMaxSize().drawWithContent {
+                        val shown = -(runCatching { state.requireOffset() }.getOrNull() ?: 0f)
+                        if (shown > 0f) clipRect(left = size.width - shown) { drawRect(c.accentSoft); this@drawWithContent.drawContent() }
+                    }.padding(horizontal = Space.XL),
                     horizontalArrangement = Arrangement.spacedBy(Space.SM, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -96,7 +102,7 @@ fun SwipeRow(label: String, icon: (@Composable () -> Unit)?, onSwipe: () -> Unit
                 }
             },
         ) {
-            Box(Modifier.background(c.surface)) { content() }
+            content()
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
