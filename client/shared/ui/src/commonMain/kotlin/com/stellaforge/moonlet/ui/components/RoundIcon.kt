@@ -84,7 +84,7 @@ fun RoundIconButton(
 
 /**
  * 배지 단 떠 있는 버튼(LEADER-781): 떠 있는 [RoundIconButton](글자 없이 아이콘만) + 오른쪽 위 모서리에 겹친 [CountBadge].
- * [count]가 0이면 배지를 숨긴다. 누르면 여는 목록은 부르는 쪽이 이 버튼과 같은 Box 안에 Material `DropdownMenu`로 붙인다.
+ * [count]가 0이면 배지를 숨긴다. 누르면 여는 목록은 부르는 쪽이 이 버튼과 같은 Box 안에 [MoonletDropdownMenu]로 붙인다(다크에서 높이만큼 밝은 띄운 면, LEADER-802).
  */
 @Composable
 fun BadgedIconButton(

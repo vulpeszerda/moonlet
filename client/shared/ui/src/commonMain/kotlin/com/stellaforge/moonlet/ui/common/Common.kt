@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +31,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -70,6 +73,8 @@ import androidx.lifecycle.viewModelScope
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.ui.components.LocalScreenBackground
 import com.stellaforge.moonlet.ui.components.TextPill
+import com.stellaforge.moonlet.ui.components.floatingEdge
+import com.stellaforge.moonlet.ui.components.overlaySurfaceColor
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletColors
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
@@ -286,10 +291,18 @@ val LocalSnackbar = staticCompositionLocalOf<SnackbarSpot?> { null }
 /** 스낵바 아래 여백: 보이는 만큼의 탭 바([barInset] × (1 − [hidden]))와 입력창 높이 중 큰 쪽 — 둘 다 가리지 않는다. */
 fun snackbarBottom(barInset: Dp, hidden: Float, composerHeight: Dp): Dp = maxOf(barInset * (1f - hidden), composerHeight)
 
-/** 화면 틀의 스낵바. [bottom] 위에 화면 너비로 뜬다(폰·넓은 화면이 같이 쓴다). 넓은 화면은 [SnackbarMaxWidth]로 가운데. */
+/**
+ * 화면 틀의 스낵바. [bottom] 위에 화면 너비로 뜬다(폰·넓은 화면이 같이 쓴다). 넓은 화면은 [SnackbarMaxWidth]로 가운데.
+ * 다크는 메뉴보다 한 단계 높은 띄운 면(6dp 높이 색 + [floatingEdge], LEADER-802), 라이트는 Material 기본 그대로.
+ */
 @Composable
 fun FrameSnackbar(spot: SnackbarSpot, bottom: Dp, modifier: Modifier = Modifier) {
-    SnackbarHost(spot.host, modifier.padding(bottom = bottom).padding(16.dp).widthIn(max = SnackbarMaxWidth).fillMaxWidth())
+    val raised = overlaySurfaceColor()
+    val edge = floatingEdge(MoonletTheme.colors)
+    SnackbarHost(spot.host, modifier.padding(bottom = bottom).padding(16.dp).widthIn(max = SnackbarMaxWidth).fillMaxWidth()) { data ->
+        if (raised == null) Snackbar(data)
+        else Snackbar(data, Modifier.border(edge, SnackbarDefaults.shape), containerColor = raised)
+    }
 }
 
 /** 넓은 화면에서 스낵바가 본문 끝까지 늘어나지 않게 하는 폭(Material 스낵바 최대 폭 600dp + 안쪽 여백). */

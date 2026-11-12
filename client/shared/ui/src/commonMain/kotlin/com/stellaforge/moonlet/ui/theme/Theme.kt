@@ -196,7 +196,8 @@ internal fun MoonletColors.materialScheme(): ColorScheme {
         onSurface = text,
         surfaceVariant = track,
         onSurfaceVariant = textMuted,
-        surfaceTint = Color.Transparent,
+        // 다크는 높이 뜬 면을 M2 막처럼 밝게(중립 text 색을 높이만큼 섞음, LEADER-802), 라이트는 끔(그림자로 뜨고, 섞으면 흰 면이 물든다)
+        surfaceTint = if (isDark) text else Color.Transparent,
         inverseSurface = if (isDark) surfaceRaised else nav,
         inverseOnSurface = if (isDark) text else onAccent,
         outline = lineStrong,
