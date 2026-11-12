@@ -2605,10 +2605,10 @@ def session_screen(ctx: UiContext) -> dict:
 def send(ctx: UiContext):
     _owner_only(ctx)
     msg, sid = ctx.text("msg"), _sid(ctx)
-    files = _file_ids(ctx)
+    files, cid = _file_ids(ctx), ctx.text("cid")
     if not msg and not files:
         raise UiError("메시지를 적어 주세요")
-    _call(_engine(ctx).send, sid, msg, files)
+    _call(_engine(ctx).send, sid, msg, files, **({"cid": cid} if cid else {}))  # cid: 네이티브 앱만(LEADER-775)
     return None  # 같은 화면을 다시 그려 입력 칸·첨부를 비운다
 
 

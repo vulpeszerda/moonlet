@@ -67,6 +67,9 @@ internal data class PendingSend(
 ) {
     /** 대기열에 띄우는 말풍선인가(대화 목록·맨 위 붙이기에서 뺀다). */
     val inQueue get() = queued && !failed
+
+    /** send에 실어 보내는 id(LEADER-775). 서버는 같은 id를 한 번만 받고 그 줄(대화·대기열)에 실어 돌려준다. */
+    val cid get() = key.removePrefix(PENDING_PREFIX)
 }
 
 /**
@@ -202,7 +205,10 @@ internal class GriffinSession(
             error = null
             stale = false
             view?.let { cache?.putView(sid, it) }
-            pending.removeAll { it.accepted != null && it.accepted < id }
+            // 서버 줄에 내 말풍선 id가 실렸으면 바로 걷는다 — 응답을 잃어 "보내지 못했어요"가 된 것도(LEADER-775).
+            // cid를 안 싣는 옛 서버에서는 받아들인 뒤 시작한 받기가 끝나면 걷는다(LEADER-724 1)
+            val landed = view?.let { v -> v.items.mapNotNull { it.cid } + v.waiting?.items.orEmpty().mapNotNull { it.cid } }.orEmpty().toSet()
+            pending.removeAll { it.cid in landed || it.accepted != null && it.accepted < id }
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
@@ -447,6 +453,7 @@ internal class GriffinSession(
     private fun deliver(p: PendingSend) {
         sending = true
         val args = buildJsonObject {
+            put("cid", JsonPrimitive(p.cid)) // [다시 보내기]도 같은 id — 서버가 이미 받았으면 또 넣지 않는다
             put("text", JsonPrimitive(p.text))
             put("files", JsonArray(p.files.mapNotNull { f ->
                 f.fileId?.let { buildJsonObject { put("file_id", JsonPrimitive(it)); put("name", JsonPrimitive(f.name)); put("mime", JsonPrimitive(f.mime)) } }
@@ -464,6 +471,8 @@ internal class GriffinSession(
                 onError(e)
                 editPending(p.key) { it.copy(failed = true) }
                 _events.send(GriffinEvent.Toast(e.message))
+                sending = false
+                load() // 응답만 잃었고 서버는 받았을 수 있다 — 그 줄이 오면 실패 말풍선이 걷힌다(LEADER-775)
             } finally {
                 sending = false
             }

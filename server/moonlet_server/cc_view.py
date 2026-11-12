@@ -96,7 +96,10 @@ def _file(f: dict, url) -> dict:
 def user_item(d: dict, url) -> dict:
     body = d.get("text")
     shown, found = named_links(body) if body else (body or "", [])
-    return {"type": "user", "text": shown or "", "links": found, "files": [_file(f, url) for f in d.get("files") or [] if f.get("path")]}
+    out = {"type": "user", "text": shown or "", "links": found, "files": [_file(f, url) for f in d.get("files") or [] if f.get("path")]}
+    if d.get("cid"):  # 앱이 보낸 말풍선 id — 앱이 이 줄을 보면 그 말풍선을 걷는다(LEADER-775)
+        out["cid"] = d["cid"]
+    return out
 
 
 def todos(items: list[dict]) -> list[dict]:
@@ -328,7 +331,8 @@ def waiting_data(waiting: dict | None) -> dict | None:
     items = (waiting or {}).get("items") or []
     if not items:
         return None
-    out = {"items": [{"id": w["id"], "text": w.get("text") or "", "files": list(w.get("files") or [])} for w in items],
+    out = {"items": [{"id": w["id"], "text": w.get("text") or "", "files": list(w.get("files") or []), **({"cid": w["cid"]} if w.get("cid") else {})}
+                     for w in items],
            "now": bool(waiting.get("now"))}
     if waiting.get("no_now"):  # [지금 보내기]가 없는 엔진의 까닭 한 줄(UX-136, LEADER-739)
         out["no_now"] = str(waiting["no_now"])
@@ -1203,8 +1207,8 @@ OPS = {"send", "stop", "send_now", "regen", "stop_job", "answer", "tf_answer", "
 
 def _form(name: str, args: dict) -> dict:
     """SDUI 액션이 form에서 읽는 값을 args에서 옮긴다(입력 칸이 화면 노드가 아니라 앱 상태라서)."""
-    if name == "send":
-        return {"msg": args.get("text") or "", ui.FILES: args.get("files") or []}
+    if name == "send":  # cid: 앱이 띄운 말풍선 id — 응답을 잃고 다시 보내도 한 번만, 서버 줄과 말풍선을 맞춘다(LEADER-775)
+        return {"msg": args.get("text") or "", ui.FILES: args.get("files") or [], "cid": args.get("cid") or ""}
     if name == "upload":
         return {ui.FILES: [args.get("file")]}
     if name == "answer" and args.get("free"):

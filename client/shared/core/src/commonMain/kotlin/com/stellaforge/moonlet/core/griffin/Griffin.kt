@@ -105,6 +105,8 @@ data class ChatItem(
     val answered: String? = null,
     val needs: String? = null,
     @SerialName("do") val action: GriffinDo? = null,
+    /** 내 말 줄: 앱이 보낼 때 붙인 id(LEADER-775). 띄워 둔 말풍선을 이 줄로 맞춰 걷는다. */
+    val cid: String? = null,
 )
 
 @Serializable
@@ -135,7 +137,7 @@ data class AskCard(
 )
 
 @Serializable
-data class WaitingItem(val id: Int, val text: String = "", val files: List<String> = emptyList())
+data class WaitingItem(val id: Int, val text: String = "", val files: List<String> = emptyList(), val cid: String? = null)
 
 @Serializable
 data class Waiting(

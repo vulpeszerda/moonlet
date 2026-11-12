@@ -103,6 +103,22 @@ def test_waiting_cancel_returns_text_and_removes_from_engine(client):
     assert do(client, owner, 3, "cancel_waiting", id=2).json()["detail"] == "이미 보냈거나 없는 메시지예요"
 
 
+def test_send_cid_reaches_engine_and_comes_back_on_rows(client):
+    """앱이 띄운 말풍선 id(cid)가 엔진까지 가고, 대기 글·대화 줄에 실려 돌아온다(LEADER-775). 없으면 전과 같다."""
+    from moonlet_server.cc_view import user_item
+
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    assert do(client, owner, 3, "send", text="안녕", files=[], cid="k7").json() == {}
+    assert ("send", 3, "안녕", [], "k7") in fake.calls
+    assert do(client, owner, 3, "send", text="cid 없이").json() == {}
+    assert ("send", 3, "cid 없이", []) in fake.calls
+    fake.waiting[3] = {"items": [{"id": 1, "text": "첫째", "cid": "k7"}, {"id": 2, "text": "둘째"}], "now": True}
+    assert [i.get("cid") for i in view(client, owner, 3).json()["waiting"]["items"]] == ["k7", None]
+    assert user_item({"text": "안녕", "cid": "k7"}, None)["cid"] == "k7"
+    assert "cid" not in user_item({"text": "안녕"}, None)
+
+
 def test_ops_call_the_same_sdui_actions(client):
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
