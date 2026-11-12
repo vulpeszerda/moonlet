@@ -98,6 +98,7 @@ def schedule_row(sc: dict) -> dict:
         leading=icon("pause" if paused else "schedule", color="text_muted" if paused else "accent"),
         trailing=last and icon_button("chat", navigate("admin.cc/session", s=last["session_id"]), description="마지막 실행 세션 열기"),
         action=navigate("admin.cc/schedule", id=sc["id"]),
+        key=f"sc:{sc['id']}",  # 전폭 목록 줄 key(UX-161) — 예약이 생기고 빠질 때 그 줄만 움직인다
     )
 
 

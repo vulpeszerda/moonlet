@@ -1038,6 +1038,7 @@ private fun GriffinPageEntry(
             action = { name, args, form -> core.ui.action(entry.route, entry.params, name, args, form).effects },
             run = { if (entry in vm.stack) vm.run(it, origin = entry) },
             onError = { core.usage.apiError(entry.route, it) },
+            sessionLists = { vm.stack.mapNotNull { it.native as? GriffinListState } },
         ).also { entry.native = it }
     }
     GriffinPageScreen(state, core.ui.invalidations, entry.listState, onBack = onBack, onClose = onClose, onFold = onFold)

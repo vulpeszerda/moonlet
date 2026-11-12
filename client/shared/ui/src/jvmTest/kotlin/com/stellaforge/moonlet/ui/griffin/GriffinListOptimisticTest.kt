@@ -265,6 +265,57 @@ class GriffinListOptimisticTest {
         }
     }
 
+    /** 제목 바꾸기 화면(admin.cc/rename) — 그 세션 목록과 같은 스택에 있다(UX-161). [reply]가 서버 답, 던지면 실패. */
+    private fun renamePage(sid: Int, title: String, lists: List<GriffinListState>, reply: suspend () -> Unit) =
+        GriffinPageState(Repo(old, repo1), "admin.cc/rename", mapOf("s" to "$sid"), scope,
+            action = { _, _, _ -> reply(); emptyList() }, run = {}, sessionLists = { lists }).also { it.fields["title"] = title }
+
+    private fun title(st: GriffinListState, sid: Int) = st.rows(st.data!!).first { it.id == sid }.title
+
+    @Test
+    fun renameShowsNewTitleBeforeServerAnswersAndKeepsItAfter() {
+        val repo = Repo(old, repo1)
+        val st = state(repo)
+        val sid = old[1].id
+        val wait = CompletableDeferred<Unit>()
+        val page = renamePage(sid, "  새 제목  ", listOf(st)) { wait.await() }
+        page.call("rename")
+        assertEquals("새 제목", title(st, sid), "[저장]을 누르자마자 목록 줄 제목이 바뀐다(앞뒤 빈칸은 뺀다)")
+        assertEquals(old.map { it.id }, ids(st), "줄 자리는 그대로")
+        runBlocking { st.load() } // 서버가 아직 모르는 동안 다시 받아도
+        assertEquals("새 제목", title(st, sid), "서버 답 전에 받은 옛 목록이 덮어쓰지 않는다")
+        repo.sessions = old.map { if (it.id == sid) it.copy(title = "새 제목") else it }
+        wait.complete(Unit)
+        runBlocking { st.load() }
+        assertEquals("새 제목", title(st, sid), "서버 답 뒤에도 같은 제목(서버 것)")
+        repo.sessions = old.map { if (it.id == sid) it.copy(title = "서버가 다시 바꿈") else it }
+        runBlocking { st.load() }
+        assertEquals("서버가 다시 바꿈", title(st, sid), "맞춘 뒤에는 서버를 따른다")
+    }
+
+    @Test
+    fun failedRenamePutsOldTitleBackWithError() {
+        val st = state(Repo(old, repo1))
+        val sid = old[1].id
+        val page = renamePage(sid, "새 제목", listOf(st)) { throw ApiException(500, "") }
+        val toast = runBlocking {
+            launch { page.call("rename") }
+            withTimeout(2_000) { page.toasts.first() }
+        }
+        assertEquals(old[1].title, title(st, sid), "실패하면 옛 제목으로")
+        assertEquals("제목을 바꾸지 못했어요. 다시 해 주세요", toast, "서버 이유가 없으면 기본 문구")
+    }
+
+    @Test
+    fun blankRenameOrOtherListLeavesRowsAlone() {
+        val st = state(Repo(old, repo1))
+        val sid = old[1].id
+        renamePage(sid, "   ", listOf(st)) { CompletableDeferred<Unit>().await() }.call("rename")
+        assertEquals(old[1].title, title(st, sid), "빈 제목은 먼저 바꾸지 않는다(서버가 정한다)")
+        renamePage(12345, "새 제목", listOf(st)) { CompletableDeferred<Unit>().await() }.call("rename")
+        assertEquals(old.map { it.title }, st.rows(st.data!!).map { it.title }, "목록에 없는 세션이면 아무것도 바꾸지 않는다")
+    }
+
     companion object {
         const val PHONE_W = 360
         const val PHONE_H = 640

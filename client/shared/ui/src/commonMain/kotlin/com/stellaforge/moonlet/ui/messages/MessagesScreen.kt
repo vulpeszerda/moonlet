@@ -2,6 +2,7 @@ package com.stellaforge.moonlet.ui.messages
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -102,9 +103,10 @@ internal fun MessagesContent(
         notices.forEachIndexed { i, m ->
             val day = MessageTime.day(m.createdAt)
             val newerDay = notices.getOrNull(i - 1)?.let { MessageTime.day(it.createdAt) }
-            if (day != null && (i == 0 || day != newerDay)) item(key = "day-$day-${m.id}") { DateDivider(MessageTime.dayLabel(day, today)) }
+            // 줄 key + animateItem(UX-161): 새 알림이 오면 그 줄만 나타나고 아래는 밀린다
+            if (day != null && (i == 0 || day != newerDay)) item(key = "day-$day-${m.id}") { Box(Modifier.animateItem()) { DateDivider(MessageTime.dayLabel(day, today)) } }
             // 알림 글은 골라 복사할 수 있다(DV-469). 누르면 여는 줄도 짧게 누르기는 그대로 연다.
-            item(key = m.id) { SelectableText { NoticeRow(m, openOf(m)) } }
+            item(key = m.id) { Box(Modifier.animateItem()) { SelectableText { NoticeRow(m, openOf(m)) } } }
         }
     }
 }

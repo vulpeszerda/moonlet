@@ -50,6 +50,7 @@ def checklist(ctx: UiContext) -> dict:
                 size="large",
                 color="text_muted" if done else None,
                 decoration="line_through" if done else None,
+                key=f"i:{r.id}",  # 전폭 목록 줄 key(UX-161) — 항목을 더하고 지울 때 그 줄만 움직인다
             )
         )
 

@@ -1,6 +1,7 @@
 package com.stellaforge.moonlet.ui.admin
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -150,7 +151,8 @@ internal fun MembersContent(
         LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = ScreenContentPadding) {
             items(members, key = { it.id }) { member ->
                 val editable = !member.isOwner && member.id != meId
-                MemberRow(member, onClick = if (editable) ({ onEdit(member) }) else null)
+                // 줄 key + animateItem(UX-161): 초대·빼기 때 그 줄만 나타나고 사라지며 나머지는 밀린다
+                Box(Modifier.animateItem()) { MemberRow(member, onClick = if (editable) ({ onEdit(member) }) else null) }
             }
         }
     }

@@ -133,9 +133,12 @@ internal fun VpnScreen(core: MoonletCore) {
             if (profile != null && nodes.isEmpty()) {
                 item { Text("아직 등록된 위치가 없어요. Captain이 노드를 추가하면 여기에 보여요.", style = MaterialTheme.typography.bodySmall) }
             }
+            // 줄 key + animateItem(UX-161): 위치가 생기고 빠질 때 그 줄만 움직인다
             items(nodes, key = { it.id }) { node ->
-                LocationRow(node, selected = node.id == selected?.id, active = (status as? VpnStatus.Connected)?.nodeId == node.id) {
-                    vm.choose(node)
+                Box(Modifier.animateItem()) {
+                    LocationRow(node, selected = node.id == selected?.id, active = (status as? VpnStatus.Connected)?.nodeId == node.id) {
+                        vm.choose(node)
+                    }
                 }
             }
             item {

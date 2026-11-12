@@ -1,6 +1,7 @@
 package com.stellaforge.moonlet.ui.admin
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -90,7 +91,8 @@ internal fun RolesScreen(core: MoonletCore) {
     ) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = ScreenContentPadding) {
             items(vm.roles, key = { it.key }) { role ->
-                RoleCard(role, vm.permissions, onToggle = { vm.toggle(role, it) }, onDelete = { vm.delete(role) })
+                // 줄 key + animateItem(UX-161): 역할을 더하고 지울 때 그 줄만 움직인다
+                Box(Modifier.animateItem()) { RoleCard(role, vm.permissions, onToggle = { vm.toggle(role, it) }, onDelete = { vm.delete(role) }) }
             }
         }
     }

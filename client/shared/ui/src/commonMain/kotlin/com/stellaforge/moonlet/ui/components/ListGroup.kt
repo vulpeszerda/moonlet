@@ -1,5 +1,11 @@
 package com.stellaforge.moonlet.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
@@ -7,6 +13,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
@@ -29,6 +38,72 @@ fun ListGroup(rows: List<@Composable () -> Unit>, modifier: Modifier = Modifier)
                 row()
             }
         }
+    }
+}
+
+/**
+ * 줄마다 key가 있는 [ListGroup](UX-161 — SDUI `list_group`은 본문 줄 하나라 LazyColumn 항목으로 못 편다).
+ * key가 같은 줄은 그대로 두고, 새 줄은 펼쳐지며 나타나고(fadeIn + expandVertically), 빠진 줄은 접히며 사라져
+ * 아래 줄이 밀려 올라온다(fadeOut + shrinkVertically) — LazyColumn `animateItem`과 같은 생김·없어짐·밀림을 일반 Column에서 낸다.
+ * 처음 그릴 때는 움직이지 않는다. 순서만 바뀐 줄은 미끄러지지 않고 바로 옮긴다(Column에는 자리 움직임이 없다).
+ */
+@Composable
+fun ListGroup(rows: List<Pair<Any, @Composable () -> Unit>>, modifier: Modifier = Modifier, keyed: Boolean) {
+    if (!keyed) return ListGroup(rows.map { it.second }, modifier)
+    val line = MoonletTheme.colors.line
+    val shown = remember { ShownRows() }
+    val entries = shown.merge(rows)
+    // 펼침·접힘 목표는 그린 뒤에 바꾼다(그리는 중에 상태를 쓰지 않게)
+    SideEffect { entries.forEach { it.visible.targetState = it.wanted } }
+    Column(modifier) {
+        CompositionLocalProvider(LocalListRowSide provides Inset.PAGE) {
+            entries.forEachIndexed { i, e ->
+                key(e.key) {
+                    AnimatedVisibility(e.visible, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                        Column {
+                            if (i > 0) HorizontalDivider(Modifier.padding(start = Inset.PAGE), thickness = 0.5.dp, color = line)
+                            e.content()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** [ListGroup](keyed)가 그리는 줄 — 빠진 줄([wanted] false)은 접히는 동안 옛 내용으로 남는다. */
+private class ShownRow(val key: Any, var content: @Composable () -> Unit, val visible: MutableTransitionState<Boolean>) {
+    var wanted = true
+}
+
+private class ShownRows {
+    private var rows = emptyList<ShownRow>()
+    private var first = true
+
+    /**
+     * 새 줄 목록에 맞춘다: 남은 줄은 내용만 바꾸고, 새 줄은 접힌 채 넣어 펼치고(처음 그릴 때는 펼친 채), 빠진 줄은 옛 자리
+     * (바로 앞 남은 줄 뒤)에 남겨 접는다. 다 접힌 줄은 뺀다. 새 줄 목록의 순서는 그대로 지킨다.
+     */
+    fun merge(next: List<Pair<Any, @Composable () -> Unit>>): List<ShownRow> {
+        val old = rows.associateBy { it.key }
+        val keys = next.mapTo(HashSet()) { it.first }
+        val fresh = next.map { (k, c) ->
+            (old[k]?.also { it.content = c } ?: ShownRow(k, c, MutableTransitionState(first))).also { it.wanted = true }
+        }
+        first = false
+        val out = ArrayList<ShownRow>(fresh.size)
+        var at = 0
+        for (r in rows) {
+            if (r.key in keys) {
+                while (at < fresh.size) { val f = fresh[at++]; out += f; if (f.key == r.key) break }
+            } else if (r.wanted || !r.visible.isIdle || r.visible.currentState) {
+                r.wanted = false
+                out += r
+            }
+        }
+        while (at < fresh.size) out += fresh[at++]
+        rows = out
+        return out
     }
 }
 

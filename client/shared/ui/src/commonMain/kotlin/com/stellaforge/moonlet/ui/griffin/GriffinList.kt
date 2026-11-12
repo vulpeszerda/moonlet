@@ -227,7 +227,7 @@ internal class GriffinListState(
     }
 
     /**
-     * 서버가 아직 모르는 변경 하나(UX-156 낙관적 업데이트) — 맨 위에 얹은 줄([adds]) 또는 뺀 줄([hides]).
+     * 서버가 아직 모르는 변경 하나(UX-156 낙관적 업데이트) — 맨 위에 얹은 줄([adds]), 뺀 줄([hides]) 또는 제목을 바꾼 줄([titles], UX-161).
      * 서버 목록이 그 변경을 담으면 지운다(key가 같아 줄은 그대로, 내용만 서버 것). 동작이 끝난 뒤 시작한 받기([after]번째부터)가
      * 그 변경을 담지 않으면 서버를 따른다. 동작이 실패하면 [undo]로 되돌린다.
      */
@@ -241,11 +241,13 @@ internal class GriffinListState(
         fun undo() {
             adds.remove(this)
             if (hides[row.id] === this) hides.remove(row.id)
+            if (titles[row.id] === this) titles.remove(row.id)
         }
     }
 
     private val adds = mutableStateListOf<Pending>()
     private val hides = mutableStateMapOf<Int, Pending>()
+    private val titles = mutableStateMapOf<Int, Pending>()
 
     /** 보관하기로 뺀 줄과 그 아래 줄 번호 — 되돌리기가 그 줄을 같은 자리에 다시 얹는다. */
     private val archived = mutableMapOf<Int, Pair<SessionRow, Int?>>()
@@ -258,13 +260,22 @@ internal class GriffinListState(
 
     private val archive get() = "archive" in params
 
-    /** 그리는 세션 줄 = 서버 줄(뺀 것 빼고) + 얹은 줄(서버에 아직 없는 것 — [Pending.before] 줄 위, 없으면 맨 위). */
+    /** 그리는 세션 줄 = 서버 줄(뺀 것 빼고) + 얹은 줄(서버에 아직 없는 것 — [Pending.before] 줄 위, 없으면 맨 위). 제목을 바꾼 줄은 새 제목으로. */
     fun rows(d: GriffinList): List<SessionRow> {
         val out = d.sessions.filter { it.id !in hides }.toMutableList()
         adds.asReversed().filter { p -> d.sessions.none { it.id == p.row.id } }.forEach { p ->
             out.add(p.before?.let { b -> out.indexOfFirst { it.id == b } }?.takeIf { it >= 0 } ?: 0, p.row)
         }
-        return out
+        return if (titles.isEmpty()) out else out.map { s -> titles[s.id]?.let { s.copy(title = it.row.title) } ?: s }
+    }
+
+    /**
+     * 제목 바꾸기 화면이 [저장]을 눌렀다(UX-161) — 서버 답 전에 이 목록의 그 줄 제목을 [title]로 바꾼다.
+     * 서버 동작이 끝나면 [Pending.done], 실패하면 [Pending.undo](옛 제목으로). 이 목록에 그 줄이 없으면 null.
+     */
+    fun renamed(sid: Int, title: String): Pending? {
+        val row = data?.let(::rows)?.firstOrNull { it.id == sid } ?: return null
+        return Pending(row.copy(title = title)).also { titles[sid] = it }
     }
 
     /** 얹었는데 서버 목록에 아직 없는 줄 — [⋮]는 서버 줄이 올 때까지 쓰지 않는다. */
@@ -306,6 +317,8 @@ internal class GriffinListState(
     private fun settle(got: GriffinList, seq: Int) {
         adds.removeAll { p -> seq >= p.after || got.sessions.any { it.id == p.row.id } }
         hides.entries.filter { (id, p) -> seq >= p.after || got.sessions.none { it.id == id } }.map { it.key }.forEach { hides.remove(it) }
+        titles.entries.filter { (id, p) -> seq >= p.after || got.sessions.any { it.id == id && it.title == p.row.title } }.map { it.key }
+            .forEach { titles.remove(it) }
     }
 
     /** 밀어서 보관이 실패해 돌아온 횟수(세션별) — 바뀌면 그 줄의 밀기 상태를 새로 그려 바로 제자리로 돌린다. */
