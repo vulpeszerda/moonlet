@@ -1139,7 +1139,7 @@ def ask_card(ask: dict, version: int = 0) -> dict:
                 button("보내기", call("answer", ask=aid, free=1), variant="text"), spacing="sm", align="center"),
             variant="tinted",
         )
-    if ask.get("kind") == "tf_send":  # 그리핀이 tf에 보내려는 지시(AR-32) — 집주인이 [보내기]를 골라야만 간다(LEADER-753)
+    if ask.get("kind") == "tf_send":  # 옛 tf 보내기 확인 카드(LEADER-753) — LEADER-769부터 새로 뜨지 않고, 남은 기록만 그린다
         files = p.get("files") or []
         return card(
             text("tf에 이 지시를 보낼까요?", style="title_small"),
@@ -1369,7 +1369,7 @@ _TF_PREFIXES: dict[str, tuple[float, tuple[re.Pattern | None, dict[str, int]]]] 
 _TF_ANSWERS: dict[str, str] = {}  # 답한 결정 → "답함" 줄(끝난 티켓은 바뀌지 않으니 한 번만 show)
 SUMMARIZE = "tf 소식({tickets})을 mcp__moonlet_tf__show로 읽고 3줄 안으로 요약해 줘. 짚을 점도 말해 줘."
 DELEGATE = ("지금까지 얘기한 것을 tf 지시로 맡기려 한다. 첫 줄 요약·배경·약어 풀기 형식으로 초안을 쓰고 "
-            "대화에 먼저 보여 준 뒤 mcp__moonlet_tf__send를 불러라(보내기 전 확인 카드가 뜬다).")
+            "대화에 먼저 보여 주고, 내가 확인하면 그 말을 owner_said로 mcp__moonlet_tf__send를 불러라.")
 
 
 def tf_line(kind: str, d: dict) -> str:
@@ -2605,7 +2605,7 @@ def send(ctx: UiContext):
 
 @ui_action("admin.cc/session", "tf_delegate")
 def tf_delegate(ctx: UiContext):
-    """[tf에 맡기기]: 정해진 메시지 한 통 — Claude가 초안을 쓰고 send 도구를 부르면 확인 카드가 뜬다(새 장치가 아니라 버튼 하나).
+    """[tf에 맡기기]: 정해진 메시지 한 통 — Claude가 초안을 쓰고 집주인 확인을 받아 send 도구를 부른다(새 장치가 아니라 버튼 하나).
     버튼은 없앴고(LEADER-625), 이미 받아 둔 옛 화면에서 누를 때만 온다."""
     _owner_only(ctx)
     sid = _sid(ctx)

@@ -1,9 +1,11 @@
 """그리핀 ↔ moonlet tf 창구(설계 AR-32). 엔진이 tf CLI(`taskforce ticket …`)를 부르고, 소식이 오면 Claude를 깨운다.
 
 - 도구 5개(`tf_mcp.py`의 mcp__moonlet_tf__send·show·inbox·answer·cancel)가 `/v1/hook/tf`로 여기를 부른다.
-  - send: 확인 카드([보내기]/[고쳐 쓰기]) → 집주인이 [보내기]를 골라야만 `ticket send --via="그리핀 세션 N"`(집주인 지시 LEADER-753 —
-    LEADER-557의 "바로 보내기"를 되돌림). 고쳐 쓰라거나 답이 없으면 보내지 않는다. 보내면 연결 표 + `tf_ticket` 이벤트.
-  - show·inbox: 읽기만. answer: 답을 고르지 않고 결정 카드(`tf_ask` 이벤트)만 띄운다 — 고르는 것은 집주인(서버 액션).
+  - send: 바로 `ticket send --via="그리핀 세션 N"`. 집주인 확인은 카드가 아니라 대화에서 받는다 — `owner_said`(집주인이 대화에서
+    초안을 확인한 말, 원문)가 없으면 보내지 않고, 있으면 티켓 스레드에 남긴다(집주인 지시 LEADER-769 "tf 티켓 등록과 답변 채택은
+    너가 할 수 있어야 해" — LEADER-753의 "보내기 전 집주인 확인"은 대화로 지킨다). 보내면 연결 표 + `tf_ticket` 이벤트.
+  - show·inbox: 읽기만. answer: `choice`가 있으면 집주인이 대화에서 정한 답을 바로 `ticket apply --via=…`로 낸다(LEADER-769,
+    `owner_said` 필수 — 서버 tf 메뉴 답하기와 같은 apply 한 줄). 없으면 결정 카드(`tf_ask` 이벤트)만 띄운다.
 - 연결: 보낸 지시의 ID가 tf trace의 뿌리다(`/:LEADER-N`). Moonlet 서버의 tf watch가 같은 뿌리의 사람 앞 티켓을 찾아
   `POST /v1/sessions/{sid}/tf`로 넘기면 `notify()`가 알림 줄(`tf_notice`)을 남기고 깨우기 규칙(4.3)을 적용한다.
 - 깨우기: 첫 소식 뒤 2분, 직전 깨우기 뒤 10분까지 모아 한 턴. 세션당 하루 6번·전체 하루 20번. 깨우기 턴은 한 번에 하나.
@@ -24,7 +26,7 @@ log = logging.getLogger(__name__)
 
 TICKET = re.compile(r"^(?:[a-z0-9][a-z0-9_-]*\.)?[A-Z][A-Z0-9_]*-\d+$")  # 인스턴스 접두어 허용(tf #326, links.py와 같은 꼴)
 PRIORITIES = ("P0", "P1", "P2", "P3")
-SEND_CHOICES = ("보내기", "고쳐 쓰기")
+OWNER_SAID = 1000  # 티켓 스레드에 남기는 집주인 확인 원문 길이
 MAX_FILES = 10
 SHOW_TEXT = 4000
 REBATCH_SECONDS = 60 * 60  # 엔진이 켜질 때 이만큼 안의 못 깨운 소식을 다시 묶는다
@@ -40,7 +42,7 @@ def wake_prompt(items: list[dict]) -> str:
     return "\n".join([
         "(Moonlet 안내) 이 대화에서 tf에 맡긴 일에 소식이 왔다:", *lines,
         "mcp__moonlet_tf__show로 읽고 3줄 안으로 요약하고 짚을 점을 말해라. "
-        "결정 요청이면 mcp__moonlet_tf__answer로 카드를 띄워라(답은 집주인이 고른다).",
+        "결정 요청이면 선택지와 추천을 말하고 집주인 답을 물어라. 집주인이 답을 정하면 mcp__moonlet_tf__answer로 그 답을 내라.",
     ])
 
 
@@ -58,6 +60,19 @@ def _instance(n: dict) -> str:
 def _within(path: str, root: str) -> bool:
     p, r = Path(path).expanduser().resolve(), Path(root).expanduser().resolve()
     return p == r or r in p.parents
+
+
+def _one_line(v) -> str:
+    return " ".join(str(v or "").split())
+
+
+def _owner_said(args: dict) -> str:
+    """집주인이 대화에서 확인·결정한 말(원문). 카드 대신 이것으로 '집주인이 정한 것만 낸다'(LEADER-753·769)를 지킨다."""
+    said = _one_line(args.get("owner_said"))
+    if not said:
+        raise TfCallError("owner_said(집주인이 이 대화에서 확인·결정한 말, 원문 그대로)를 줘라 — "
+                          "집주인이 아직 정하지 않았으면 부르지 말고 먼저 물어라")
+    return said[:OWNER_SAID]
 
 
 def _body_of(t: dict) -> str:
@@ -122,14 +137,15 @@ class TfDesk:
         prefix = tid.split(".", 1)[0] if "." in tid else ""
         return self.node(sid, instance or prefix)
 
-    async def run(self, n: dict, action: str, *args: str, via: str | None = None) -> dict:
+    async def run(self, n: dict, action: str, *args: str, via: str | None = None, stdin: str | None = None) -> dict:
         """`ticket <action> [옵션] -- <path> <위치 인자>`(taskforce-engine#384). args에서 `--` 앞은 옵션, 뒤는 위치 인자."""
         opts, pos = (args[:args.index("--")], args[args.index("--") + 1:]) if "--" in args else (args, ())
         cmd = [n["cli"], "ticket", action, *([f"--via={via}"] if via else []), *opts, "--", n["path"], *pos]
         try:
             proc = await asyncio.create_subprocess_exec(*cmd, cwd=n["path"], stdout=asyncio.subprocess.PIPE,
-                                                        stderr=asyncio.subprocess.PIPE)
-            out, err = await asyncio.wait_for(proc.communicate(), self.cfg.tf_timeout)
+                                                        stderr=asyncio.subprocess.PIPE,
+                                                        stdin=asyncio.subprocess.PIPE if stdin is not None else None)
+            out, err = await asyncio.wait_for(proc.communicate(None if stdin is None else stdin.encode()), self.cfg.tf_timeout)
         except TimeoutError:
             raise TfCallError("tf가 제때 답하지 않았다") from None
         except OSError as e:
@@ -162,6 +178,8 @@ class TfDesk:
             if op == "inbox":
                 return await self.inbox(self.node(sid, instance))
             if op == "answer":
+                if args.get("choice"):
+                    return await self.answer(turn, tid, instance, args)
                 return await self.answer_card(turn, tid, instance)
         except TfCallError as e:
             return {"ok": False, "error": str(e)}
@@ -193,20 +211,10 @@ class TfDesk:
         refs = [str(r) for r in args.get("refs") or []]
         if any(not TICKET.match(r) for r in refs):
             raise TfCallError("refs는 LEADER-12 같은 tf 티켓 ID 목록이다")
+        said = _owner_said(args)
         paths = self._files(sid, args.get("files") or [])
         n = self.node(sid, str(args.get("instance") or ""))
-        preview = "\n".join([ln for ln in body.splitlines() if ln.strip()][:3])
-        choice = await self.e._ask(turn, "tf_send", {
-            "title": title, "preview": preview, "files": [p.name for p in paths], "priority": priority,
-            "choices": list(SEND_CHOICES), "free": True,
-        }, "답이 없어 tf에 보내지 않았어요")
-        if choice is None:
-            return {"ok": False, "sent": False, "error": "집주인이 답하지 않아 보내지 않았다. 다시 보내지 말고 기다려라."}
-        if choice != "보내기":
-            note = "" if choice == "고쳐 쓰기" else f" 집주인 말(원문): {choice}"
-            return {"ok": True, "sent": False, "message": f"집주인이 보내지 말고 고쳐 쓰라고 했다.{note} "
-                    "무엇을 고칠지 물어 고친 초안을 대화에 다시 보여 준 뒤 send하라."}
-        cmd = ["send", *([f"--priority={priority}"] if priority else []), *([f"--refs={','.join(refs)}"] if refs else []),
+        cmd =["send", *([f"--priority={priority}"] if priority else []), *([f"--refs={','.join(refs)}"] if refs else []),
                *[f"--attach={p}" for p in paths], "--", f"{title}\n\n{body}"]
         res = await self.run(n, *cmd, via=f"그리핀 세션 {sid}")
         tid = str(res.get("id") or "")
@@ -214,9 +222,17 @@ class TfDesk:
             raise TfCallError("tf가 티켓 번호를 돌려주지 않았다")
         self.e.store.add_tf_link(sid, n["id"], tid, title, "send")
         self.e.emit(sid, turn.id, "tf_ticket", {"ticket": tid, "title": title, "node": n["id"]})
+        await self._note(n, tid, sid, f"집주인 확인(그리핀 대화 원문): {said}")
         return {"ok": True, "sent": True, "ticket": tid, "instance": _instance(n),
-                "message": f"{_instance(n)} tf에 {tid}로 보냈다(집주인이 확인 카드에서 승인함). "
+                "message": f"{_instance(n)} tf에 {tid}로 보냈다. 무엇을 보냈는지(번호·제목) 집주인에게 짧게 알려라. "
                            "보고·결정이 오면 이 대화로 알려 준다 — 기다리며 확인하지 마라."}
+
+    async def _note(self, n: dict, tid: str, sid: int, text: str) -> None:
+        """집주인 확인 원문을 티켓 스레드에 남긴다. 실패해도 보낸·답한 것은 그대로다(이미 tf에 들어갔다)."""
+        try:
+            await self.run(n, "note", "--", tid, text, via=f"그리핀 세션 {sid}")
+        except TfCallError as e:
+            log.warning("tf note %s 실패: %s", tid, e)
 
     async def cancel(self, turn, tid: str, reason: str) -> dict:
         if not TICKET.fullmatch(tid):
@@ -255,15 +271,37 @@ class TfDesk:
                   "choices": i.get("choices") or [], "summary": _body_of(i)[:300]} for i in board.get("inbox") or []]
         return {"ok": True, "instance": _instance(n), "inbox": items}
 
-    async def answer_card(self, turn, tid: str, instance: str = "") -> dict:
-        if not TICKET.match(tid):
-            raise TfCallError("ticket은 LEADER-12 같은 tf 티켓 ID다")
-        n = self._pick(turn.session_id, tid, instance)
-        item = next((i for i in (await self.run(n, "board")).get("inbox") or [] if i.get("id") == tid), None)
+    async def _waiting(self, sid: int, tid: str, instance: str) -> tuple[dict, dict]:
+        """집주인 답을 기다리는 그 티켓(board inbox). 번호 접두어(`tftf.UP-1`)는 떼고 맞춘다."""
+        n = self._pick(sid, tid, instance)
+        bare = tid.split(".", 1)[-1]
+        item = next((i for i in (await self.run(n, "board")).get("inbox") or []
+                     if str(i.get("id") or "").split(".", 1)[-1] == bare), None)
         if item is None:
             raise TfCallError(f"{tid}는 {_instance(n)} tf에서 집주인 답을 기다리는 티켓이 아니다(이미 답했거나 사람 앞 티켓이 아님)")
+        return n, item
+
+    async def answer_card(self, turn, tid: str, instance: str = "") -> dict:
+        n, item = await self._waiting(turn.session_id, tid, instance)
         self.ask_card(turn.session_id, turn.id, item, n["id"])
-        return {"ok": True, "message": "결정 카드를 띄웠다. 답은 집주인이 카드에서 고른다 — 대신 고르거나 기다리지 마라."}
+        return {"ok": True, "message": "결정 카드를 띄웠다. 집주인이 대화에서 답을 정하면 choice를 주어 answer로 그 답을 내라."}
+
+    async def answer(self, turn, tid: str, instance: str, args: dict) -> dict:
+        """집주인이 대화에서 정한 답을 낸다(LEADER-769). 서버 tf 메뉴 답하기(`TfCli.answer`)와 같은 `apply` 한 줄."""
+        sid = turn.session_id
+        choice, note = _one_line(args.get("choice")), _one_line(args.get("note"))
+        said = _owner_said(args)
+        if "|" in choice or "|" in note:
+            raise TfCallError("choice·note에는 '|'를 쓸 수 없다")
+        n, item = await self._waiting(sid, tid, instance)
+        choices = [str(c) for c in item.get("choices") or []]
+        if choices and choice not in choices:
+            raise TfCallError(f"choice는 이 결정의 선택지 중 하나다: {', '.join(choices)}")
+        real = str(item["id"])
+        await self.run(n, "apply", "--", "-", via=f"그리핀 세션 {sid}", stdin=f"결정 보드 답변\n- {real} | {choice} | {note}\n")
+        await self._note(n, real, sid, f"집주인 결정(그리핀 대화 원문): {said}")
+        return {"ok": True, "answered": True, "ticket": real, "choice": choice, "instance": _instance(n),
+                "message": f"{_instance(n)} tf의 {real}에 '{choice}'로 답했다. 무엇으로 답했는지 집주인에게 짧게 알려라."}
 
     def ask_card(self, sid: int, turn_id: int | None, item: dict, node: str = "") -> None:
         self.e.emit(sid, turn_id, "tf_ask", {

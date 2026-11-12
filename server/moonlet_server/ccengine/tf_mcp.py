@@ -18,13 +18,15 @@ WRITING = ("지시문 쓰는 법: title은 무엇을·왜 한 문장. body는 �
 WHERE = ("보내는 곳: 이 세션 레포가 tf 인스턴스 폴더(예: tftf)면 그 인스턴스, 아니면 moonlet tf(Moonlet을 고치는 모듈 팀). "
          "다른 인스턴스로 보내려면 instance를 준다(LEADER-688). ")
 INSTANCE = {"type": "string", "description": "tf 인스턴스 이름(예: moonlet·tftf). 비우면 이 세션 레포의 인스턴스"}
+# 확인 카드 대신 집주인이 대화에서 한 말로 확인한다(집주인 지시 LEADER-769 — LEADER-753의 "집주인 확인 뒤에만"은 대화로 지킨다).
+OWNER_SAID = {"type": "string", "description": "집주인이 이 대화에서 확인·결정한 말, 원문 그대로(예: \"그대로 보내\"). 티켓 스레드에 남는다"}
 
 _TOOLS = [
     {
         "name": "send",
         "description": "tf 인스턴스의 루트(Leader)에 일을 맡긴다. " + WHERE +
                        "부르기 전에 초안(확인한 사실과 추정을 나누고, 집주인 말은 원문 그대로)을 대화에 보여 주고 집주인 확인을 받아라. "
-                       "부르면 집주인에게 확인 카드가 뜨고, [보내기]를 골라야만 보낸다. 보충·정정 지시도 같다. "
+                       "집주인이 확인하면 그 말을 owner_said에 원문 그대로 넣어 불러라 — 카드 없이 바로 보낸다. 보충·정정 지시도 같다. "
                        "보고·결정은 이 대화로 돌아온다. " + WRITING,
         "inputSchema": {
             "type": "object",
@@ -36,8 +38,9 @@ _TOOLS = [
                 "priority": {"type": "string", "enum": ["P0", "P1", "P2", "P3"]},
                 "refs": {"type": "array", "items": {"type": "string"}, "description": "참고 tf 티켓 ID(예: LEADER-12) — 보내는 인스턴스의 티켓"},
                 "instance": INSTANCE,
+                "owner_said": OWNER_SAID,
             },
-            "required": ["title", "body"],
+            "required": ["title", "body", "owner_said"],
         },
     },
     {
@@ -53,8 +56,20 @@ _TOOLS = [
     },
     {
         "name": "answer",
-        "description": "tf 결정 요청의 답 카드를 이 대화에 띄운다. 답을 고르지 않는다 — 고르는 것은 집주인이고, 답은 카드에서만 나간다.",
-        "inputSchema": {"type": "object", "properties": {"ticket": {"type": "string"}, "instance": INSTANCE}, "required": ["ticket"]},
+        "description": "tf 결정 요청에 집주인이 이 대화에서 정한 답을 낸다. choice(선택지 중 하나)와 owner_said(집주인이 그 답을 정한 말, 원문)를 "
+                       "주면 바로 답한다. 집주인이 아직 정하지 않았으면 답을 짐작해 고르지 말고 물어라. "
+                       "choice 없이 부르면 결정 카드만 띄운다(집주인이 카드에서 고를 수도 있다).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ticket": {"type": "string"},
+                "choice": {"type": "string", "description": "답할 선택지(inbox·show의 choices 중 하나, 라벨 그대로)"},
+                "note": {"type": "string", "description": "답에 붙일 코멘트(기각·보류 이유 등). 한 줄로 들어간다"},
+                "owner_said": OWNER_SAID,
+                "instance": INSTANCE,
+            },
+            "required": ["ticket"],
+        },
     },
     {
         "name": "cancel",
