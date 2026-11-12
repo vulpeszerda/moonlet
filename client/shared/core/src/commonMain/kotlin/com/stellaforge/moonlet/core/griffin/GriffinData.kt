@@ -1,15 +1,31 @@
 package com.stellaforge.moonlet.core.griffin
 
+import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.core.network.MoonletJson
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonObject
 
 /**
- * 그리핀 메모리 저장소(DV-922 1단계, DV-924): 레포·에이전트([GriffinState]). 화면은 이것을 읽고, 서버에는 화면 모양이 아니라 이 데이터만 묻는다.
- * 앱을 켠 뒤 한 번 받으면 다음 새 세션 화면은 서버를 기다리지 않고 바로 그린다. 기기에 남기지 않는다(앱을 껐다 켜면 비어 있다).
- * 2단계에서 열린 세션 요약도 여기 든다.
+ * 그리핀 메모리 저장소(DV-922 1·2단계, DV-924·DV-928): 레포·에이전트·열린 세션 요약([GriffinState]). 화면은 이것을 읽고,
+ * 서버에는 화면 모양이 아니라 이 데이터만 묻는다. 앱을 켠 뒤 한 번 받으면 다음 화면은 서버를 기다리지 않고 바로 그린다.
+ * 기기에 남기지 않는다(앱을 껐다 켜면 비어 있다).
+ *
+ * 고침은 셋이다:
+ * - 받기([refresh]) — 전체. 그 데이터를 만들기 시작한 뒤의 이벤트([GriffinState.seq]보다 새 것)로 고친 세션은 덮지 않는다.
+ * - 웹소켓 cc 이벤트([apply]) — 바뀐 세션 줄만. 받은 데이터보다 옛 이벤트는 버린다.
+ * - 아직 서버가 모르는 변경([Change], UX-156 낙관적 업데이트) — 보관(뺌)·새 세션·다시 시작(얹음)·제목·레포 빼기.
+ *   서버 데이터가 그 변경을 담으면 지운다. 동작이 끝난 뒤 시작한 받기가 담지 않으면 서버를 따른다. 동작이 실패하면 [Change.undo].
+ * [state]는 서버 데이터에 이 변경들을 얹은 것이다.
  */
-class GriffinData(private val repo: GriffinRepository) {
+@OptIn(ExperimentalTime::class)
+class GriffinData(
+    private val repo: GriffinRepository,
+    private val now: () -> Double = { Clock.System.now().toEpochMilliseconds() / 1000.0 },
+) {
     private val _state = MutableStateFlow<GriffinState?>(null)
     val state: StateFlow<GriffinState?> = _state.asStateFlow()
 
@@ -17,11 +33,27 @@ class GriffinData(private val repo: GriffinRepository) {
     var unsupported = false
         private set
 
+    /** 서버가 준 그대로(변경을 얹기 전). */
+    private var confirmed: GriffinState? = null
+
+    /** 이벤트로 고친 세션 → (이벤트 번호, 요약 — null이면 빠짐). 받기가 이보다 옛 데이터면 이것이 이긴다. */
+    private val events = mutableMapOf<Int, Pair<Long, GriffinSummary?>>()
+
+    private val changes = mutableListOf<Change>()
+
+    /** 시작한 받기 수(받기 하나의 차례 번호). */
+    private var started = 0
+
     /** 서버에서 다시 받는다. 받은 값(이 길이 없는 서버면 null)을 준다. 못 받으면 [com.stellaforge.moonlet.core.network.ApiException] — 든 값은 그대로 둔다. */
     suspend fun refresh(): GriffinState? {
+        val seq = ++started
         val got = repo.state()
         unsupported = got == null
-        if (got != null) _state.value = got
+        if (got != null) {
+            confirmed = merged(got)
+            changes.removeAll { seq >= it.after || it.settledBy(confirmed!!) }
+            publish()
+        }
         return got
     }
 
@@ -30,8 +62,153 @@ class GriffinData(private val repo: GriffinRepository) {
         if (_state.value == null && !unsupported) refresh()
     }
 
+    /** 이미 받은 적이 있으면 다시 받는다(웹소켓이 다시 붙음 — 끊긴 동안 놓친 이벤트를 메운다). */
+    suspend fun resync() {
+        if (confirmed != null) refresh()
+    }
+
+    /** 세션 요약을 받는 저장소인가(옛 서버·아직 안 받음이면 false — 목록은 옛 길). */
+    val hasSessions: Boolean get() = confirmed?.sessions != null
+
+    /** 받기 데이터 [got]에, 그보다 새 이벤트로 고친 세션을 덮는다. */
+    private fun merged(got: GriffinState): GriffinState {
+        val list = got.sessions ?: return got
+        events.entries.removeAll { it.value.first <= got.seq }
+        if (events.isEmpty()) return got
+        val out = list.filter { it.id !in events }.toMutableList()
+        events.values.mapNotNullTo(out) { it.second }
+        return got.copy(sessions = out)
+    }
+
+    /**
+     * cc 이벤트 하나를 얹는다. 레포가 바뀌었으면(repos) true — 부른 쪽이 [refresh]한다.
+     * 아직 받은 데이터가 없거나 옛 서버면 버린다. 받은 데이터보다 옛 이벤트(늦게 온 것)도 버린다.
+     */
+    fun apply(e: GriffinEvent): Boolean {
+        val c = confirmed ?: return false
+        val list = c.sessions ?: return false
+        if (e.seq <= c.seq) return false
+        val drop = e.gone.toSet() + e.sessions.map { it.id }
+        val out = list.filter { it.id !in drop } + e.sessions
+        e.gone.forEach { events[it] = e.seq to null }
+        e.sessions.forEach { events[it.id] = e.seq to it }
+        confirmed = c.copy(sessions = out)
+        changes.removeAll { it.settledBy(confirmed!!) }
+        publish()
+        return e.repos
+    }
+
+    /**
+     * 웹소켓에서 온 것: cc 이벤트([frame])를 얹고, 레포가 바뀌었으면 다시 받는다. null이면 다시 붙었다 — 받은 적이 있으면 다시 받는다.
+     * 못 받으면 든 값 그대로 둔다(다음 이벤트·화면이 다시 받는다). [onError]로 알린다.
+     */
+    suspend fun receive(frame: JsonObject?, onError: (ApiException) -> Unit = {}) {
+        try {
+            if (frame == null) resync()
+            else if (apply(runCatching { MoonletJson.decodeFromJsonElement(GriffinEvent.serializer(), frame) }.getOrNull() ?: return)) refresh()
+        } catch (e: ApiException) {
+            onError(e)
+        }
+    }
+
     fun clear() {
         _state.value = null
+        confirmed = null
         unsupported = false
+        events.clear()
+        changes.clear()
+        picks.clear()
+    }
+
+    /** 아직 서버가 모르는 변경 하나. */
+    inner class Change internal constructor(internal val kind: Kind, val sid: Int, internal val row: GriffinSummary? = null, internal val title: String? = null) {
+        internal var after = Int.MAX_VALUE
+            private set
+
+        /** 서버 동작이 끝났다 — 이제부터 시작하는 받기의 답이 맞다. */
+        fun done() = apply { after = started + 1 }
+
+        /** 동작이 실패했다 — 변경을 걷는다. */
+        fun undo() {
+            if (changes.remove(this)) publish()
+        }
+
+        /** 서버 데이터가 이 변경을 담았나. */
+        internal fun settledBy(s: GriffinState): Boolean {
+            val list = s.sessions.orEmpty()
+            return when (kind) {
+                Kind.Hide -> list.none { it.id == sid }
+                Kind.Show -> list.any { it.id == sid }
+                Kind.Title -> list.none { it.id == sid } || list.any { it.id == sid && it.title == title }
+                Kind.DropRepo -> s.repos.none { it.id == sid.toString() }
+            }
+        }
+    }
+
+    internal enum class Kind { Hide, Show, Title, DropRepo }
+
+    private fun add(c: Change): Change {
+        changes.removeAll { it.kind == c.kind && it.sid == c.sid || (c.kind == Kind.Show && it.kind == Kind.Hide && it.sid == c.sid) ||
+            (c.kind == Kind.Hide && it.kind == Kind.Show && it.sid == c.sid) }
+        changes += c
+        publish()
+        return c
+    }
+
+    /** 세션을 열린 목록에서 먼저 뺀다(보관하기·밀어서 보관). 목록에 없으면 null. */
+    fun hide(sid: Int): Change? = if (shown(sid) == null) null else add(Change(Kind.Hide, sid))
+
+    /** 세션 줄을 먼저 얹는다(새 세션이 열림 · 보관함 [다시 시작] · 보관 되돌리기). 마지막 활동은 [row]의 것(없으면 지금). */
+    fun show(row: GriffinSummary): Change =
+        add(Change(Kind.Show, row.id, row.copy(status = if (row.status == "closed") "idle" else row.status, updatedAt = row.updatedAt ?: now())))
+
+    /** 제목을 먼저 바꾼다(제목 바꾸기 [저장], UX-161). 목록에 없으면 null. */
+    fun retitle(sid: Int, title: String): Change? = if (shown(sid) == null) null else add(Change(Kind.Title, sid, title = title))
+
+    /** 레포를 먼저 뺀다(레포 줄 [⋮] 목록에서 빼기, LEADER-791). */
+    fun dropRepo(rid: Int): Change = add(Change(Kind.DropRepo, rid))
+
+    /** 보이는 세션 요약 하나(변경을 얹은 것). */
+    fun shown(sid: Int): GriffinSummary? = _state.value?.sessions?.firstOrNull { it.id == sid }
+
+    /** 얹었는데 서버 데이터에 아직 없는 세션 — [⋮]는 서버 줄이 올 때까지 쓰지 않는다. */
+    fun unsynced(sid: Int): Boolean = changes.any { it.kind == Kind.Show && it.sid == sid } && confirmed?.sessions.orEmpty().none { it.id == sid }
+
+    private fun publish() {
+        val c = confirmed ?: return
+        if (changes.isEmpty()) {
+            _state.value = c
+            return
+        }
+        val hidden = changes.filter { it.kind == Kind.Hide }.map { it.sid }.toSet()
+        val titles = changes.filter { it.kind == Kind.Title }.associate { it.sid to it.title }
+        val shows = changes.filter { it.kind == Kind.Show }.mapNotNull { it.row }
+        val gone = changes.filter { it.kind == Kind.DropRepo }.map { it.sid.toString() }.toSet()
+        val sessions = c.sessions?.let { list ->
+            (list.filter { it.id !in hidden } + shows.filter { s -> list.none { it.id == s.id } })
+                .map { s -> titles[s.id]?.let { s.copy(title = it) } ?: s }
+        }
+        _state.value = c.copy(sessions = sessions, repos = if (gone.isEmpty()) c.repos else c.repos.filter { it.id !in gone })
+    }
+
+    /**
+     * 새 세션 화면에서 고르고 아직 보내지 않은 것(레포 id → 고른 것, DV-928). 옛 길에서 서버가 레포별로 6시간 기억하던 것(_DRAFTS)과 같다:
+     * 화면을 닫았다 다시 열면 이어 쓰고, 보내면 잊는다. 앱을 껐다 켜면 잊는다.
+     */
+    private val picks = mutableMapOf<String, NewPicks>()
+
+    fun picks(rid: String): NewPicks? = picks[rid]?.takeIf { now() - it.at <= PICKS_TTL }
+
+    /** [p]가 null이면 잊는다. */
+    fun keepPicks(rid: String, p: NewPicks?) {
+        if (p == null) picks.remove(rid) else picks[rid] = p.copy(at = picks[rid]?.takeIf { now() - it.at <= PICKS_TTL }?.at ?: now())
+    }
+
+    companion object {
+        /** 고른 것을 기억하는 시간(초) — 서버 DRAFT_TTL과 같다. 처음 고른 때부터 센다. */
+        const val PICKS_TTL = 6 * 3600.0
     }
 }
+
+/** 새 세션 화면에서 고른 에이전트·모델·노력(""= 기본)·새 worktree. [at]은 처음 고른 때(초). */
+data class NewPicks(val agent: String, val model: String = "", val effort: String = "", val worktree: Boolean = false, val at: Double = 0.0)

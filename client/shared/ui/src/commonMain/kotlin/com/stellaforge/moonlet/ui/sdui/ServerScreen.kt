@@ -982,7 +982,7 @@ private fun GriffinListEntry(
 ) {
     val state = remember(entry) {
         (entry.native as? GriffinListState) ?: GriffinListState(core.griffin, entry.griffinList.orEmpty(), vm.viewModelScope, { core.usage.apiError(entry.route, it) },
-            peers = { vm.stack.mapNotNull { it.native as? GriffinListState } })
+            peers = { vm.stack.mapNotNull { it.native as? GriffinListState } }, store = core.griffinData)
             .also { entry.native = it }
     }
     // 그리핀 저장소를 미리 채운다(DV-924) — 홈·목록에서 [+ 새 세션]을 누르면 서버를 기다리지 않고 바로 그린다. 차 있으면 받지 않는다
