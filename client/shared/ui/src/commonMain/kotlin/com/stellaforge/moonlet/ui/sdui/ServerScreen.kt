@@ -125,6 +125,7 @@ import com.stellaforge.moonlet.ui.griffin.GriffinListScreen
 import com.stellaforge.moonlet.ui.griffin.LocalGriffinAlpha
 import com.stellaforge.moonlet.ui.griffin.GriffinListState
 import com.stellaforge.moonlet.ui.griffin.GriffinNative
+import com.stellaforge.moonlet.ui.griffin.GRIFFIN_MODELS_ROUTE
 import com.stellaforge.moonlet.ui.griffin.GRIFFIN_NEW_ROUTE
 import com.stellaforge.moonlet.ui.griffin.GRIFFIN_SESSION_ROUTE
 import com.stellaforge.moonlet.ui.griffin.GriffinNewScreen
@@ -980,6 +981,14 @@ private fun GriffinListEntry(
             peers = { vm.stack.mapNotNull { it.native as? GriffinListState } })
             .also { entry.native = it }
     }
+    // 그리핀 저장소를 미리 채운다(DV-924) — 홈·목록에서 [+ 새 세션]을 누르면 서버를 기다리지 않고 바로 그린다. 차 있으면 받지 않는다
+    LaunchedEffect(core) {
+        try {
+            core.griffinData.prefetch()
+        } catch (e: ApiException) {
+            core.usage.apiError(entry.route, e)
+        }
+    }
     GriffinListScreen(
         state = state,
         invalidations = core.ui.invalidations,
@@ -1015,6 +1024,7 @@ private fun GriffinNewEntry(
                 action = { name, args, form -> core.ui.action(entry.route, s.params, name, args, form).effects },
                 run = { if (entry in vm.stack) vm.run(it, origin = entry) },
                 onError = { core.usage.apiError(entry.route, it) },
+                store = core.griffinData,
             )
             s
         }.also { entry.native = it }
@@ -1049,7 +1059,16 @@ private fun GriffinPageEntry(
     val state = remember(entry) {
         (entry.native as? GriffinPageState) ?: GriffinPageState(
             core.griffin, entry.route, entry.link.second, vm.viewModelScope,
-            action = { name, args, form -> core.ui.action(entry.route, entry.params, name, args, form).effects },
+            action = { name, args, form ->
+                core.ui.action(entry.route, entry.params, name, args, form).effects.also {
+                    // 새 세션 OpenCode 모델 고르기(DV-924): 고른 모델은 그 레포 새 세션 화면의 앱 상태로(그 화면은 그리핀 알림에 다시 받지 않는다)
+                    val r = entry.params["r"]
+                    if (entry.route == GRIFFIN_MODELS_ROUTE && name == "pick" && r != null) {
+                        val picked = (args["model"] as? JsonPrimitive)?.content.orEmpty()
+                        vm.stack.mapNotNull { e -> e.native as? GriffinNewState }.lastOrNull { s -> s.params["r"] == r }?.pickModel(picked)
+                    }
+                }
+            },
             run = { if (entry in vm.stack) vm.run(it, origin = entry) },
             onError = { core.usage.apiError(entry.route, it) },
             sessionLists = { vm.stack.mapNotNull { it.native as? GriffinListState } },

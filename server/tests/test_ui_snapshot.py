@@ -433,6 +433,11 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
             natives[f"list/{name}"] = client.get("/api/cc/list", params=where, headers=owner).json()
         if natives is not None and route == "admin.cc/new":  # 새 세션(DV-804) — 데이터는 GET /api/cc/new, 앱이 griffin/new/에서 그린다
             natives[f"new/{name}"] = client.get("/api/cc/new", params=params | {"v": cc_view.NEW_REPO_LINE_VERSION}, headers=owner).json()
+            if "b" not in params:  # 같은 장면을 새 앱 길로(DV-924): 저장소 데이터 + 고른 레포 브랜치 칩 — 앱이 griffin/app/에서 그린다
+                state = client.get("/api/cc/state", headers=owner).json()
+                rid = params.get("r") or (state["repos"] or [{"id": None}])[0]["id"]
+                natives[f"app/{name}"] = {"params": params, "state": state,
+                                          "git": rid and client.get(f"/api/cc/repos/{rid}/git", headers=owner).json()}
         if natives is not None and route in cc_view.PAGES:  # 작은 화면(DV-804) — GET /api/cc/page, 앱이 griffin/page/에서 그린다
             natives[f"page/{name}"] = client.get("/api/cc/page", params={"route": route, **params}, headers=owner).json() | {"route": route}
     client.app.state.cc.off = False
@@ -688,7 +693,8 @@ def test_snapshot_screens_render(env):
                 (Path(out) / "json" / f"{name}-modelsheet.json").write_text(json.dumps(model_sheet_screen(r.json()), ensure_ascii=False, indent=1))
             if name in MENU_SHEETS:  # 앱 바 ⋮를 누른 바텀시트(UP-236 — 모듈 메뉴)를 화면 한 장으로
                 (Path(out) / "json" / f"{name}-menusheet.json").write_text(json.dumps(menu_sheet_screen(r.json()), ensure_ascii=False, indent=1))
-    assert natives and all("items" in v or v.get("off") for k, v in natives.items() if not k.startswith(("list/", "new/", "page/")))
+    assert natives and all("items" in v or v.get("off") for k, v in natives.items() if not k.startswith(("list/", "new/", "page/", "app/")))
+    assert natives["app/admin-cc-new"]["state"]["repos"] and natives["app/admin-cc-new"]["git"]["git"]
     assert "list/admin-cc-archive" in natives and natives["list/admin-cc-archive"]["sessions"]
     assert natives["new/admin-cc-new"]["agents"] and natives["new/admin-cc-chat-new"]["model"]
     assert natives["page/admin-cc-close-dirty"]["close"]["worktree"] and natives["page/admin-cc-repos"]["repos"]["items"]
@@ -697,6 +703,7 @@ def test_snapshot_screens_render(env):
         (Path(out) / "griffin" / "list").mkdir(parents=True, exist_ok=True)
         (Path(out) / "griffin" / "new").mkdir(parents=True, exist_ok=True)
         (Path(out) / "griffin" / "page").mkdir(parents=True, exist_ok=True)
+        (Path(out) / "griffin" / "app").mkdir(parents=True, exist_ok=True)
         for name, data in natives.items():
             (Path(out) / "griffin" / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1))
         # 렌더러 3 견본: 새 노드·속성을 한 화면에(fab은 그림, toast action은 JSON으로만 — 시험이 따로 본다)

@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -43,13 +44,25 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.griffin.Attach
 import com.stellaforge.moonlet.core.griffin.Choice
+import com.stellaforge.moonlet.core.griffin.ComposerSpec
+import com.stellaforge.moonlet.core.griffin.ComposerTool
+import com.stellaforge.moonlet.core.griffin.Greeting
+import com.stellaforge.moonlet.core.griffin.GriffinBackend
+import com.stellaforge.moonlet.core.griffin.GriffinData
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinNew
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.GriffinState
 import com.stellaforge.moonlet.core.griffin.ModelLine
+import com.stellaforge.moonlet.core.griffin.NeedRepo
 import com.stellaforge.moonlet.core.griffin.RepoChoice
+import com.stellaforge.moonlet.core.griffin.RepoGit
+import com.stellaforge.moonlet.core.griffin.RepoLine
 import com.stellaforge.moonlet.core.griffin.SessionRow
+import com.stellaforge.moonlet.core.griffin.SheetItem
+import com.stellaforge.moonlet.core.griffin.StartRequest
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
@@ -103,13 +116,29 @@ import kotlinx.serialization.json.buildJsonObject
 /** 이 화면이 그리는 route(DV-804). 옛 앱·기존 그리핀은 같은 route를 SDUI로 받는다. */
 internal const val GRIFFIN_NEW_ROUTE = "admin.cc/new"
 
+/** 모델 고르기 작은 화면(OpenCode·OpenRouter). 새 세션에서 열면 params r — 고른 모델은 그 새 세션 화면이 받는다(DV-924). */
+internal const val GRIFFIN_MODELS_ROUTE = "admin.cc/models"
+
 /** SDUI 액션 하나를 부르고 돌아온 명령을 준다: (동작 이름, 인자, form). */
 internal typealias NewAction = suspend (String, JsonObject, Map<String, JsonElement>) -> List<JsonObject>
 
+/** 새 세션 화면을 그리는 길(DV-924): 앱 상태 · 옛 길(서버 화면 데이터). */
+private enum class NewMode { App, Legacy }
+
+private const val NEW_TITLE = "새 세션"
+
+/** 붙일 수 있는 파일 수 · 큰 파일을 나눠 올리는 조각(서버 ui/screens/cc.py MAX_FILES·CHUNK_BYTES와 같다 — 서버가 다시 본다). */
+private const val MAX_FILES = 20
+private const val CHUNK_BYTES = 8 * 1024 * 1024
+
 /**
- * 네이티브 새 세션 화면 하나의 상태(DV-804). 데이터는 서버 cc_view.new_view, 동작은 SDUI 액션(route admin.cc/new) 그대로다 —
- * [action]이 부르고, 돌아온 명령 중 reload는 여기서 데이터를 다시 받고 나머지(back·navigate·toast)는 [run](화면 스택)이 실행한다.
- * 쓰던 글·붙인 파일·고른 칩은 화면 스택의 그 화면에 붙어 있어 모델 고르기 화면에 갔다 와도 남는다.
+ * 네이티브 새 세션 화면 하나의 상태(DV-804). 그리는 길이 둘이다:
+ * - **앱 상태**(DV-922 1단계, DV-924): 레포·에이전트는 메모리 저장소 [store](`GET /api/cc/state`), 고른 레포·에이전트·모델·노력·worktree는
+ *   이 상태가 든다. 화면 데이터([data])는 그것으로 앱이 만든다 — 고르면 서버에 묻지 않고 바로 바뀐다. 브랜치 칩만 git이라 따로 받고([git]),
+ *   보내기는 고른 값을 실어 `POST /api/cc/sessions`. 저장소가 차 있으면 첫 프레임부터 그린다.
+ * - **옛 길**: 레포 없는 새 대화(b = openrouter)와 이 길이 없는 서버. 데이터는 서버 cc_view.new_view, 동작은 SDUI 액션(route admin.cc/new) —
+ *   [action]이 부르고, 돌아온 명령 중 reload는 여기서 다시 받고 나머지(back·navigate·toast)는 [run](화면 스택)이 실행한다.
+ * 예약으로·파일 맡기기·strict는 두 길 모두 SDUI 액션이다. 쓰던 글·붙인 파일·고른 칩은 화면 스택의 그 화면에 붙어 있어 다른 화면에 갔다 와도 남는다.
  */
 @Stable
 internal class GriffinNewState(
@@ -119,6 +148,7 @@ internal class GriffinNewState(
     private val action: NewAction,
     private val run: (List<JsonObject>) -> Unit,
     private val onError: (ApiException) -> Unit = {},
+    private val store: GriffinData = GriffinData(repo),
 ) {
     /**
      * 이 화면의 params(SDUI admin.cc/new와 같다 — 동작도 이 params로 부른다). 레포 줄(LEADER-791)에서 레포를 고르면 r이 바뀌고,
@@ -127,8 +157,37 @@ internal class GriffinNewState(
     var params by mutableStateOf(params)
         private set
 
-    var data by mutableStateOf<GriffinNew?>(null)
+    /** 무엇으로 그리나(정하기 전 null). */
+    private var mode by mutableStateOf<NewMode?>(null)
+
+    /** 옛 길로 받은 화면 데이터. */
+    private var legacy by mutableStateOf<GriffinNew?>(null)
+
+    /** 앱 상태로 그릴 때 저장소의 값(저장소가 바뀌면 [run]이 맞춘다). */
+    private var shared by mutableStateOf(store.state.value)
+
+    /** 앱 상태로 만든 화면 데이터 — 고른 것·저장소·git이 바뀌면 다시 만든다. */
+    private val built by derivedStateOf { shared?.let(::build) }
+
+    val data: GriffinNew? get() = if (mode == NewMode.App) built else legacy
+
+    /** 앱 상태: 고른 모델·노력(""= 기본)·새 worktree에서 시작. 에이전트를 바꾸면 처음으로(서버 draft와 같다). */
+    var model by mutableStateOf("")
         private set
+    var effort by mutableStateOf("")
+        private set
+    var worktree by mutableStateOf(false)
+        private set
+
+    /** 앱 상태: 고른 레포의 브랜치 칩 재료. [gitWaiting]이면 아직 안 옴 — 칩은 "브랜치"(새 worktree면 "새 worktree")로 흐리게(UX-173). */
+    var git by mutableStateOf<RepoGit?>(null)
+        private set
+    var gitWaiting by mutableStateOf(false)
+        private set
+    private var gitFor: String? = null
+    private var gitSeq = 0
+    private var gitBusy = false
+
     var error by mutableStateOf<String?>(null)
         private set
     var loading by mutableStateOf(false)
@@ -180,7 +239,7 @@ internal class GriffinNewState(
         val asked = params
         val got = repo.newSession(asked)
         if (params != asked) return false
-        data = got
+        legacy = got
         error = null
         waiting = false
         chosen = got.repoLine?.let { RepoChoice(it.id, it.name, it.path) }
@@ -194,10 +253,78 @@ internal class GriffinNewState(
         return true
     }
 
+    init {
+        shared?.takeIf { !chat(it) }?.let(::enterApp)
+    }
+
+    /** 레포 없는 새 대화(b가 레포에서 돌지 않는 에이전트)는 옛 길로 — 모델 줄·기본 모델이 엔진 모델 목록에서 온다. */
+    private fun chat(st: GriffinState) = params["b"]?.let { b -> st.backends.none { it.name == b && it.pick == "repo" } } ?: false
+
+    /** 앱 상태로 그리기 시작: 레포는 params r(없으면 최근에 일한 레포), 입력창 글은 p(링크 + 빈칸, LEADER-664). */
+    private fun enterApp(st: GriffinState) {
+        shared = st
+        if (mode == NewMode.App) return
+        mode = NewMode.App
+        error = null
+        val first = st.repos.firstOrNull { it.id == params["r"] } ?: st.repos.firstOrNull()
+        first?.let { r ->
+            chosen = r
+            params = params + ("r" to r.id)
+        }
+        if (!filled) {
+            filled = true
+            val v = params["p"]?.let { "$it " }.orEmpty()
+            if (v.isNotEmpty() && text.text.isEmpty()) text = TextFieldValue(v, TextRange(v.length))
+        }
+        refreshGit()
+    }
+
+    /**
+     * 고른 레포의 브랜치 칩 재료를 받는다. 레포가 바뀌었으면 예전 칩 글을 지우고 기다림 표시로(예전 레포의 브랜치가 새 레포 것처럼 보이지 않게),
+     * 같은 레포면 지금 칩을 둔 채 조용히 바꾼다. 늦게 온 예전 응답은 버린다. 못 받거나 git이 아니면 칩을 뺀다 — 알림은 없다(브랜치는 안 골라도 보낸다).
+     */
+    private fun refreshGit() {
+        val rid = chosen?.id ?: return
+        if (rid == gitFor && gitBusy) return
+        val seq = ++gitSeq
+        if (rid != gitFor) {
+            gitFor = rid
+            git = null
+            gitWaiting = true
+        }
+        gitBusy = true
+        scope.launch {
+            val got = try {
+                repo.repoGit(rid)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                RepoGit()
+            } finally {
+                if (seq == gitSeq) gitBusy = false
+            }
+            if (seq != gitSeq) return@launch
+            git = got
+            gitWaiting = false
+        }
+    }
+
     suspend fun load(quiet: Boolean = true) {
         if (!quiet) loading = true
         try {
-            fetch()
+            if (mode == NewMode.Legacy) {
+                fetch()
+            } else {
+                if (mode == NewMode.App) refreshGit() // 저장소를 다시 받는 동안 브랜치 칩도 함께
+                val st = store.refresh()
+                if (st == null || (mode == null && chat(st))) {
+                    mode = NewMode.Legacy
+                    fetch()
+                } else {
+                    enterApp(st)
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
@@ -208,12 +335,84 @@ internal class GriffinNewState(
         }
     }
 
-    /** 화면이 보이는 동안: 처음 받고, 화면 주제(그리핀 목록 갱신 등)의 알림이 오면 다시 받는다. 다른 화면에서 돌아와도 다시 받는다. */
+    /**
+     * 화면이 보이는 동안: 처음 받는다(저장소가 차 있으면 이미 그린 채 조용히). 다른 화면에서 돌아와도 다시 받는다.
+     * 앱 상태면 저장소가 바뀔 때(홈이 받는 등) 그 값으로 다시 그린다. 그리핀 알림(admin.cc)에는 다시 받지 않는다 — 옛 길만 화면 주제 알림에 다시 받는다.
+     */
     suspend fun run(invalidations: Flow<Set<String>>) = coroutineScope {
+        launch { store.state.collect { st -> if (st != null && mode == NewMode.App) shared = st } }
         load(quiet = data != null)
-        invalidations.collect { topics ->
+        if (mode == NewMode.Legacy) invalidations.collect { topics ->
             if (ServerUiRepository.ALL_TOPICS in topics || data?.topics.orEmpty().any { it in topics }) load()
         }
+    }
+
+    /** 앱 상태로 만든 화면 데이터 — 옛 길 cc_view.new_view(v=2)와 같은 글·같은 갈래(엔진 꺼짐 · 레포 없음 · 레포 줄·에이전트 칩·입력창). */
+    private fun build(st: GriffinState): GriffinNew {
+        if (st.off) return GriffinNew(off = true, title = NEW_TITLE)
+        if (st.repos.isEmpty()) return GriffinNew(title = NEW_TITLE, needRepo = NeedRepo("먼저 세션을 열 레포를 등록해 주세요", "레포 추가",
+            GriffinDo(route = GRIFFIN_REPOS_ROUTE, params = mapOf("add" to "1"))))
+        val r = chosen ?: st.repos.first()
+        val inRepo = st.backends.filter { it.pick == "repo" }
+        val ag = shownAgentIn(inRepo)
+        val b = inRepo.firstOrNull { it.name == ag }
+        val tf = params["tf"]
+        val rid = JsonPrimitive(r.id.toIntOrNull() ?: 0)
+        return GriffinNew(
+            title = NEW_TITLE,
+            repoLine = RepoLine(r.id, r.name, r.path, st.repos),
+            agents = if (inRepo.size > 1) inRepo.map { Choice(it.name, it.label) } else emptyList(),
+            agent = ag,
+            draft = true,
+            greeting = Greeting("무엇을 할까요?", icon = "terminal", note = tf?.let { "$it 이야기를 이어요. 보내면 세션이 열리고, 이 일의 보고·결정이 이 대화로 와요." }
+                ?: "첫 메시지를 보내면 세션이 열려요. 파일만 붙여 보내도 돼요."),
+            composer = ComposerSpec(
+                placeholder = "무엇을 할까요?",
+                value = params["p"]?.let { "$it " }.orEmpty(),
+                attach = Attach(MAX_FILES, CHUNK_BYTES),
+                tools = listOfNotNull(modelTool(b, r), branchTool(b)).ifEmpty { null },
+                plus = listOf(SheetItem("schedule", "이 프롬프트를 예약으로", "지금 말고 정해진 때마다 새 세션에서 돌려요",
+                    GriffinDo(op = "to_schedule", args = JsonObject(mapOf("r" to rid))))),
+            ),
+            start = JsonObject(buildMap {
+                put("r", rid)
+                if (tf != null) {
+                    put("tf", JsonPrimitive(tf))
+                    params["title"]?.let { put("title", JsonPrimitive(it)) }
+                }
+            }),
+        )
+    }
+
+    private fun shownAgentIn(inRepo: List<GriffinBackend>) =
+        agent ?: params["b"]?.takeIf { b -> inRepo.any { it.name == b } } ?: inRepo.firstOrNull()?.name ?: "claude"
+
+    /** 모델 칩: 서버가 준 기본 칩을 고른 모델·노력으로([ComposerTool.picked]). OpenCode는 고르기 화면에 이 레포·고른 모델을 붙인다. */
+    private fun modelTool(b: GriffinBackend?, r: RepoChoice): ComposerTool? {
+        val base = b?.model ?: return null
+        val open = base.action ?: return base.picked(model, effort)
+        return base.copy(label = if (model.isEmpty()) base.label else model.substringAfter('/'),
+            action = open.copy(params = open.params + ("r" to r.id) + (if (model.isEmpty()) emptyMap() else mapOf("m" to model))))
+    }
+
+    /** 브랜치 칩(UX-173): git 응답 전엔 같은 자리에 "브랜치"(새 worktree를 골랐으면 "새 worktree") — 화면이 흐리게 막는다. git이 아니면 없음. */
+    private fun branchTool(b: GriffinBackend?): ComposerTool? {
+        if (gitWaiting) return ComposerTool("branch", if (worktree) "새 worktree" else "브랜치")
+        val g = git?.takeIf { it.git } ?: return null
+        val tool = g.tool ?: return null
+        // 에이전트 모두 같은 선택 — 기본은 레포 폴더 지금 브랜치(LEADER-623). 서버 new_tools_data의 worktree 줄과 같은 글
+        val item = if (g.top && b?.agent == true) SheetItem(
+            icon = if (worktree) "account_tree" else "add",
+            title = if (worktree) "레포 폴더에서 시작" else "새 worktree에서 시작",
+            note = if (worktree) g.here else "브랜치 moonlet/<세션 번호> · 첫 메시지 전에 만들어요",
+            action = GriffinDo(op = "draft", args = JsonObject(mapOf("wt" to JsonPrimitive(if (worktree) "0" else "1")))),
+        ) else null
+        return tool.copy(label = if (worktree) g.newLabel else tool.label, worktree = item)
+    }
+
+    /** 새 세션 OpenCode 모델 고르기 화면에서 고른 모델(DV-924) — 이 화면의 앱 상태로. */
+    fun pickModel(id: String) {
+        model = id
     }
 
     /** SDUI 액션이 읽는 form: 글(text) · 맡긴 파일(files) · 고른 레포(repo) · 고른 에이전트(backend). */
@@ -231,10 +430,39 @@ internal class GriffinNewState(
         effects.filter { it.type != "reload" }.takeIf { it.isNotEmpty() }?.let(run)
     }
 
-    /** 동작 하나(칩·시트 줄). 실패하면 서버가 준 이유를 알림으로. */
+    /**
+     * 동작 하나(칩·시트 줄). 실패하면 서버가 준 이유를 알림으로.
+     * 앱 상태면 고르기(draft — 모델·노력·worktree)는 서버 없이 이 상태만 바꾸고, 브랜치 전환(switch_repo)은 전용 길로 부른다.
+     */
     fun call(name: String, args: JsonObject = JsonObject(emptyMap())) {
+        if (mode == NewMode.App && name == "draft") {
+            fun arg(k: String) = (args[k] as? JsonPrimitive)?.content
+            arg("model")?.let { model = it }
+            arg("effort")?.let { effort = it }
+            arg("wt")?.let { worktree = it == "1" }
+            return
+        }
         val key = "$name:$args"
         if (busy[key] == true) return
+        if (mode == NewMode.App && name == "switch_repo") {
+            val rid = chosen?.id ?: return
+            val branch = (args["branch"] as? JsonPrimitive)?.content.orEmpty()
+            busy[key] = true
+            scope.launch {
+                try {
+                    repo.switchBranch(rid, branch)?.let { _toasts.send(it) }
+                    refreshGit()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: ApiException) {
+                    onError(e)
+                    _toasts.send(e.message)
+                } finally {
+                    busy.remove(key)
+                }
+            }
+            return
+        }
         busy[key] = true
         scope.launch {
             try {
@@ -252,6 +480,14 @@ internal class GriffinNewState(
 
     /** 에이전트 칩. 새 세션 화면이면(draft) 서버에 알려 아랫줄 칩을 그 에이전트 것으로 바꾼다(DV-608). */
     fun pickAgent(id: String) {
+        if (mode == NewMode.App) { // 앱 상태: 아랫줄 칩은 저장소의 그 에이전트 것으로 바로. 모델·노력·worktree는 처음으로(서버 draft와 같다)
+            if (id == shownAgent) return
+            agent = id
+            model = ""
+            effort = ""
+            worktree = false
+            return
+        }
         agent = id
         if (data?.draft == true) call("draft")
     }
@@ -263,6 +499,14 @@ internal class GriffinNewState(
      * 못 받으면(아직 안 보냈을 때) 원래 레포(마지막으로 받은 화면의 레포)로 되돌리고 알림. 보낸 뒤면 열린 세션이 고른 레포라 그대로 둔다.
      */
     fun pickRepo(id: String) {
+        if (mode == NewMode.App) { // 앱 상태: 카드·에이전트·모델 칩은 바로 그 레포로, 브랜치 칩만 기다림(UX-173). 고른 에이전트·모델은 그대로
+            val st = shared ?: return
+            if (id == chosen?.id) return
+            chosen = st.repos.firstOrNull { it.id == id } ?: RepoChoice(id)
+            params = params + ("r" to id)
+            refreshGit()
+            return
+        }
         val line = data?.repoLine ?: return
         if (id == chosen?.id) return
         val seq = ++pickSeq
@@ -291,6 +535,27 @@ internal class GriffinNewState(
                 _toasts.send("레포를 바꾸지 못했어요" + e.message.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty())
             }
         }
+    }
+
+    /**
+     * 앱 상태의 세션 열기 몸통: 고른 레포·에이전트·모델·노력·worktree + 보낸 글·파일 + 이어 얘기(tf·title).
+     * 새 worktree는 git 응답이 그 레포를 맨 위 폴더라고 했거나 아직 모를 때만(골라 둔 채 git 아닌 레포로 바꿨으면 싣지 않는다).
+     * cid는 이 보내기 하나의 번호 — 응답을 잃고 같은 몸통이 다시 가도 세션은 하나다.
+     */
+    private fun startRequest(p: PendingSend): StartRequest {
+        val tf = params["tf"]
+        return StartRequest(
+            repoId = chosen?.id?.toIntOrNull(),
+            backend = shownAgent,
+            model = model.ifEmpty { null },
+            effort = effort.ifEmpty { null },
+            worktree = worktree && (git?.let { it.git && it.top } ?: true),
+            text = p.text,
+            files = p.files.mapNotNull { it.fileId },
+            tf = tf,
+            title = params["title"].takeIf { tf != null },
+            cid = p.key,
+        )
     }
 
     /** 보낼 start 인자: r을 고른 레포로(받기 전에 보내도, LEADER-798). 레포 없는 대화의 b·m은 그대로. */
@@ -329,9 +594,17 @@ internal class GriffinNewState(
         sent = p
         text = TextFieldValue("")
         files.clear()
+        val request = if (mode == NewMode.App) startRequest(p) else null
         scope.launch {
             var opened = false
             try {
+                if (request != null) {
+                    // 앱 상태: 고른 값을 실어 전용 길로(브랜치 칩 응답 전이어도 — 브랜치는 그 레포 지금 브랜치). 열리면 옛 길과 같이 스택이 대화로 바꾼다
+                    val sid = repo.start(request)
+                    opened = true
+                    run(listOf(JsonObject(mapOf("type" to JsonPrimitive("back"))), navigate(GRIFFIN_SESSION_ROUTE, mapOf("s" to sid.toString()))))
+                    return@launch
+                }
                 val effects = action("start", startArgs(d), body)
                 opened = effects.any { it.type == "navigate" }
                 follow(effects)
@@ -638,10 +911,11 @@ private fun NewComposer(d: GriffinNew, state: GriffinNewState, open: (String) ->
         tiles = tiles,
         room = attach != null && state.files.size < attach.max,
         plusMenu = if (spec.plus.isEmpty()) null else ({ close -> PlusMenu(spec.plus) { close(); perform(it) } }),
-        // 고른 레포를 받기 전에는 예전 레포의 칩이라 흐리게 막는다(UX-172) — 자리·크기는 그대로
+        // 고른 레포를 받기 전에는 예전 레포의 칩이라 흐리게 막는다(UX-172) — 자리·크기는 그대로.
+        // 앱 상태(DV-924)는 브랜치 칩만 git 응답 전에 "브랜치"로 흐리게(UX-173)
         tools = spec.tools.orEmpty().map { tool ->
             { m: Modifier ->
-                ToolChip(tool.label, m, enabled = !state.waiting) {
+                ToolChip(tool.label, m, enabled = !state.waiting && !(tool.type == "branch" && state.gitWaiting)) {
                     when {
                         tool.type == "model" && tool.choices.isNotEmpty() -> openSheet(GriffinSheet.Model(tool))
                         tool.type == "branch" -> openSheet(GriffinSheet.Branch(tool))
