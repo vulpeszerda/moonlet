@@ -110,13 +110,15 @@ class GriffinListSwipeTest {
     private fun state(repo: Repo, params: Map<String, String> = mapOf("r" to "1")) =
         GriffinListState(repo, params, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
 
-    private inner class Scene(val w: Int, val h: Int, val d: Int, content: @Composable () -> Unit) : AutoCloseable {
+    private inner class Scene(val w: Int, val h: Int, val d: Int, val mode: ThemeMode = ThemeMode.LIGHT, content: @Composable () -> Unit) : AutoCloseable {
         var soft = 0
+        var bg = 0
         val spot = SnackbarSpot()
         private var t = 0L
         val scene = ImageComposeScene(w * d, h * d, Density(d.toFloat())) {
-            MoonletTheme(ThemeMode.LIGHT, 1f) {
+            MoonletTheme(mode, 1f) {
                 soft = MoonletTheme.colors.accentSoft.toArgb()
+                bg = MoonletTheme.colors.bg.toArgb()
                 CompositionLocalProvider(LocalBottomBarInset provides 0.dp, LocalSnackbar provides spot) {
                     Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
                         Box(Modifier.fillMaxSize()) {
@@ -133,6 +135,7 @@ class GriffinListSwipeTest {
         fun frames(n: Int = 30) = repeat(n) { scene.render(t); t += 16_000_000L }
         fun image(): Image = scene.render(t)
         fun save(name: String) = File(out, "$name.png").writeBytes(image().encodeToData(EncodedImageFormat.PNG)!!.bytes)
+        fun pixel(xDp: Float, yDp: Float): Int = Bitmap.makeFromImage(image()).getColor((xDp * d).toInt(), (yDp * d).toInt())
         fun pixels(): IntArray = Bitmap.makeFromImage(image()).let { b -> IntArray(b.width * b.height) { b.getColor(it % b.width, it / b.width) } }
 
         /** [y0, y1) dp 띠(왼쪽 [x1] dp까지)의 accent_soft 픽셀 수 — 민 자리 뒤 "보관" 면. */
@@ -179,7 +182,8 @@ class GriffinListSwipeTest {
         return info.visibleItemsInfo.associate { it.key.toString() to (top + it.offset + it.size / 2f) / s.d }
     }
 
-    private fun phone(state: GriffinListState, list: LazyListState, opened: MutableList<String> = mutableListOf()) = Scene(PHONE_W, PHONE_H, 2) {
+    private fun phone(state: GriffinListState, list: LazyListState, opened: MutableList<String> = mutableListOf(), mode: ThemeMode = ThemeMode.LIGHT) =
+        Scene(PHONE_W, PHONE_H, 2, mode) {
         val topBar = androidx.compose.runtime.remember { TopBarState() }
         Column {
             MoonletTopBar(topBar)
@@ -277,6 +281,28 @@ class GriffinListSwipeTest {
             s.scene.sendPointerEvent(PointerEventType.Release, Offset(PHONE_W / 2f * s.d, y * s.d))
             s.frames(40)
             assertTrue(arch.calls.isEmpty())
+        }
+    }
+
+    @Test
+    fun darkRestingSwipeRowKeepsScreenBackground() {
+        // #554: 줄 내용 뒤를 surface로 칠해 다크에서 밀 수 있는 줄만 밝은 띠로 보였다. 쉬는 모습은 밀 수 없는 줄과 같은 화면 바탕이어야 한다
+        val repo = Repo(rows, repo1)
+        val list = LazyListState()
+        phone(state(repo), list, mode = ThemeMode.DARK).use { s ->
+            s.frames(20)
+            s.save("phone-8-dark-rest")
+            val y = rowsY(list, s)
+            // 줄 왼쪽 안쪽 여백(글이 시작하기 전) 자리
+            for (key in listOf("s:${running.id}", "s:${swipeable.id}", "s:21", "s:22")) {
+                assertEquals(s.bg, s.pixel(4f, y.getValue(key)), "$key 줄 바탕 = 화면 바탕($y)")
+            }
+            // 밀면 드러난 자리에만 '보관' 면 — 밀린 줄 내용 아래로는 비치지 않는다
+            val t = y.getValue("s:${swipeable.id}")
+            s.drag(t, PHONE_W - 20f, PHONE_W / 2f, release = false)
+            s.save("phone-9-dark-half")
+            assertTrue(s.softIn(t - 20, t + 20) > 2_000, "민 자리 뒤에 '보관' 면(accent_soft)")
+            assertEquals(0, s.softIn(t - 20, t + 20, PHONE_W / 2 - 40), "밀린 줄 내용 아래로 '보관' 면이 비치지 않는다")
         }
     }
 
