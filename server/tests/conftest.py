@@ -55,3 +55,12 @@ def _no_real_claude_usage(monkeypatch):
     from moonlet_server import claude_quota
 
     monkeypatch.setattr(claude_quota, "oauth_usage", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_title_check(monkeypatch):
+    # 제목 점검 안내(LEADER-774)는 첫 턴 글 뒤에 제목을 실어 붙는다. 가짜 에이전트는 글의 낱말(#slow 등)로 시나리오를 고르고
+    # 시험은 받은 글을 그대로 비교하니, 모든 시험에서 끄고 test_title_check_*만 켠다.
+    from moonlet_server.ccengine import runner
+
+    monkeypatch.setattr(runner, "title_check_turn", lambda n: False)
