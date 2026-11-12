@@ -527,6 +527,11 @@ data class GriffinView(
     val waiting: Waiting? = null,
     val band: Band? = null,
     val pin: String? = null,
+    /**
+     * 다음 내 말 앞에 시간 구분선을 넣을지 서버가 견주는 앞 이벤트 시각(epoch 초, 없으면 null — 첫 말에는 구분선).
+     * 보내자마자 띄우는 말풍선 위에 같은 구분선을 미리 그려, 서버 줄이 와도 내 말이 밀리지 않게 한다(LEADER-780).
+     */
+    @SerialName("last_at") val lastAt: Double? = null,
     val empty: Greeting? = null,
     val composer: ComposerSpec = ComposerSpec(),
     val menu: List<SheetItem> = emptyList(),

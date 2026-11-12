@@ -277,6 +277,12 @@ def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict |
     return out
 
 
+def last_at(events: list[dict]) -> float | None:
+    """다음 내 말 앞에 시간 구분선을 넣을지 [chat]이 견주는 "앞 이벤트 시각"(도구 이벤트는 빼고, 그리지 않는 이벤트는 넣는다).
+    앱이 보내자마자 띄우는 말풍선 위에 같은 조건으로 구분선을 미리 그린다 — 서버 줄이 와도 내 말이 밀리지 않게(LEADER-780)."""
+    return next((e["at"] for e in reversed(events) if e.get("kind") not in ("tool", "tool_result") and e.get("at")), None)
+
+
 SAME = "same"
 # 이벤트가 새로 오지 않아도 바뀌는 줄 — 받은 줄만 보낼 때도 늘 다시 보낸다(tf 카드 상태·답함 · 시각 글 "오늘 …")
 LIVE_TYPES = {"tf_ticket", "tf_ask", "time"}
@@ -571,6 +577,7 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
         "waiting": None if offline else waiting_data(info.get("waiting")),
         "band": band,
         "pin": f"ev:{last_user.get('seq')}" if last_user else None,
+        "last_at": last_at(events),
         "empty": None if items or live else {"title": ui.SHELL_HINT if shell_s else "무엇을 할까요?", "note": place or None},
         "composer": {
             "placeholder": "메시지를 대기열에 추가…" if queues else ui.SHELL_HINT if shell_s else "메시지를 적어요",

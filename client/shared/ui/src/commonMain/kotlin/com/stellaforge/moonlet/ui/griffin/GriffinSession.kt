@@ -23,6 +23,8 @@ import com.stellaforge.moonlet.ui.sdui.PickedImage
 import com.stellaforge.moonlet.ui.sdui.composerLinks
 import com.stellaforge.moonlet.ui.sdui.uploadFile
 import kotlin.random.Random
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -64,13 +66,47 @@ internal data class PendingSend(
     val failed: Boolean = false,
     val accepted: Int? = null,
     val queued: Boolean = false,
+    /** 말풍선 바로 위 시간 구분선 글 — 서버가 이 말 앞에 넣을 구분선을 미리 그린다([sendDivider], LEADER-780). 없으면 null. */
+    val divider: String? = null,
 ) {
     /** 대기열에 띄우는 말풍선인가(대화 목록·맨 위 붙이기에서 뺀다). */
     val inQueue get() = queued && !failed
 
     /** send에 실어 보내는 id(LEADER-775). 서버는 같은 id를 한 번만 받고 그 줄(대화·대기열)에 실어 돌려준다. */
     val cid get() = key.removePrefix(PENDING_PREFIX)
+
+    /** 미리 그린 시간 구분선 줄의 key. */
+    val dividerKey get() = "$key:time"
+
+    /** 맨 위에 붙일 줄 — 구분선이 있으면 그 줄(서버 줄로 넘어갈 때 구분선 + 내 말이 같은 자리에 그대로). */
+    val pinKey get() = if (divider != null) dividerKey else key
 }
+
+/**
+ * 지금 보낼 내 말 앞에 서버가 시간 구분선을 넣을지(cc_view chat(): 앞 이벤트와 30분 넘게 벌어짐 · 날이 바뀜 · 첫 말) — 넣으면 그 글.
+ * 글은 서버 time_label과 같다. 보내는 말은 늘 오늘이라 "오후 3:12"꼴이다. 날짜는 서버와 같이 한국 시간으로 본다(가족이 모두 한국, [MessageTime]).
+ * [lastAt]을 모르는 옛 서버 데이터(대화가 있는데 null)는 구분선을 그리지 않는다(지금과 같다).
+ * 시계가 몇 초 어긋나 서버와 판단이 다르면 지금처럼 서버 줄이 올 때 한 번 맞춘다.
+ */
+internal fun sendDivider(v: GriffinView?, nowSec: Double): String? {
+    v ?: return null
+    val last = v.lastAt
+    if (last == null && v.items.isNotEmpty()) return null
+    if (last != null && nowSec - last <= DIVIDER_GAP_SECONDS && kstDay(nowSec) == kstDay(last)) return null
+    val minutes = (((nowSec + KST_SECONDS) / 60).toLong()).mod(24 * 60L)
+    val hour = (minutes / 60).toInt()
+    return "${if (hour < 12) "오전" else "오후"} ${if (hour % 12 == 0) 12 else hour % 12}:${(minutes % 60).toString().padStart(2, '0')}"
+}
+
+private fun kstDay(sec: Double): Long = (sec.toLong() + KST_SECONDS).floorDiv(86_400L)
+
+@OptIn(ExperimentalTime::class)
+private fun epochSeconds(): Double = Clock.System.now().toEpochMilliseconds() / 1000.0
+
+private const val KST_SECONDS = 9 * 3600
+
+/** 서버 GAP_SECONDS(ui/screens/cc.py) — 내 말 사이가 이만큼 넘게 벌어지면 구분선. */
+private const val DIVIDER_GAP_SECONDS = 30 * 60
 
 /**
  * 새 세션 화면에서 첫 메시지를 보내 연 대화가 첫 프레임부터 그릴 것(LEADER-741): 보낸 말풍선 · 상단 바 글 · 입력창 모양 · 입력창 포커스.
@@ -98,6 +134,8 @@ internal class GriffinSession(
     private val scope: CoroutineScope,
     private val onError: (ApiException) -> Unit = {},
     private val cache: GriffinCache? = null,
+    /** 지금 시각(epoch 초) — 보낼 때 시간 구분선을 그릴지 본다([sendDivider]). 시험이 바꾼다. */
+    private val now: () -> Double = ::epochSeconds,
 ) {
     private var local: GriffinLocal = cache?.local(sid) ?: GriffinLocal()
 
@@ -361,7 +399,10 @@ internal class GriffinSession(
         if (body.isBlank() && sent.isEmpty()) return
         text = TextFieldValue("")
         files.removeAll { f -> sent.any { it.key == f.key } }
-        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), body, sent, queued = view?.composer?.queues == true)
+        val queued = view?.composer?.queues == true
+        // 대화에 이미 띄운 말풍선이 있으면 그것이 바로 앞 이벤트다 — 구분선은 첫 말풍선만
+        val divider = if (queued || pending.any { !it.inQueue }) null else sendDivider(view, now())
+        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), body, sent, queued = queued, divider = divider)
         pending += p
         deliver(p)
     }

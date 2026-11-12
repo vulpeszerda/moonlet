@@ -1,11 +1,21 @@
 package com.stellaforge.moonlet.ui.griffin
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.stellaforge.moonlet.ui.common.LocalKeyboardInsets
+import com.stellaforge.moonlet.ui.common.LocalSnackbar
+import com.stellaforge.moonlet.ui.common.SnackbarSpot
+import com.stellaforge.moonlet.ui.common.keyboardInsets
+import com.stellaforge.moonlet.ui.sdui.FILLER_KEY
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
@@ -58,8 +68,8 @@ class GriffinPinTest {
     private val json = Json { ignoreUnknownKeys = true }
     private val served = json.decodeFromString(GriffinView.serializer(), javaClass.getResource("/griffin/list-session.json")!!.readText())
 
-    /** 턴이 끝난 대화: 서버 줄 끝에 턴 끝 줄(cc_view.py 꼴). [turns]만큼 앞 턴을 더해 화면보다 길게도. */
-    private fun before(turns: Int): GriffinView {
+    /** 턴이 끝난 대화: 서버 줄 끝에 턴 끝 줄(cc_view.py 꼴). [turns]만큼 앞 턴을 더해 화면보다 길게도. [lastAt]은 서버 last_at(앞 이벤트 시각). */
+    private fun before(turns: Int, lastAt: Double? = NOW - 60): GriffinView {
         val older = (1..turns).flatMap { n ->
             listOf(
                 ChatItem("old:u$n", "user", text = "$n 번째 질문이에요"),
@@ -69,16 +79,33 @@ class GriffinPinTest {
         return served.copy(
             items = older + served.items + ChatItem("ev:90", "line", text = "턴 끝 · 2초 · 컨텍스트 95% 남음"),
             live = null, asks = emptyList(), waiting = null, band = null, pin = served.items.last { it.type == "user" }.key,
+            lastAt = lastAt,
         )
     }
 
-    /** 서버가 받은 뒤: 내 말 줄 + 생각 중, 새 pin = 그 줄. */
-    private fun after(v: GriffinView, text: String) = v.copy(
+    /** 서버가 받은 뒤: (앞 이벤트와 30분 넘게 벌어졌으면 시간 구분선 `time:91` +) 내 말 줄 + 생각 중, 새 pin = 그 줄. */
+    private fun after(v: GriffinView, text: String, divider: String? = null) = v.copy(
         seq = v.seq + 2,
-        items = v.items + ChatItem("ev:91", "user", text = text),
+        items = v.items + listOfNotNull(divider?.let { ChatItem("time:91", "time", label = it) }) + ChatItem("ev:91", "user", text = text),
         live = LiveTurn(status = LiveStatus("생각 중 · 1초", working = true)),
         pin = "ev:91",
+        lastAt = NOW,
     )
+
+    /** 답이 스트리밍되는 중: 지금 턴 줄([LIVE])에 [lines]문단 답. */
+    private fun streaming(v: GriffinView, lines: Int) = v.copy(
+        seq = v.seq + 1,
+        live = LiveTurn(doc = paragraphs(lines), status = LiveStatus("답하는 중 · 3초", working = true)),
+    )
+
+    /** 답 끝: 지금 턴 줄이 끝난 답 줄(짧게 정리됨) + 턴 끝 줄로 바뀐다 — 내 말부터 목록 끝까지가 화면보다 짧아진다. */
+    private fun finished(v: GriffinView, lines: Int) = v.copy(
+        seq = v.seq + 2,
+        items = v.items + ChatItem("ev:93", "answer", doc = paragraphs(lines)) + ChatItem("ev:94", "line", text = "턴 끝 · 9초"),
+        live = null,
+    )
+
+    private fun paragraphs(n: Int) = (1..n).map { DocBlock(runs = listOf(TextRun("$it. 답 문단이에요. 한 줄보다 조금 긴 글이라 두 줄로 넘어가요."))) }
 
     private class Repo(var view: GriffinView) : GriffinRepository {
         var gate = CompletableDeferred<Unit>()
@@ -96,12 +123,17 @@ class GriffinPinTest {
     private inner class Phone(val session: GriffinSession) : AutoCloseable {
         val list = LazyListState()
         private var t = 0L
+
+        /** 화면 키보드 높이(dp) — 앱 뿌리(MoonletApp)처럼 본문은 키보드 위에서 끝난다. */
+        var keyboard by mutableStateOf(0)
+        val spot = SnackbarSpot()
         val scene = ImageComposeScene(W * D, H * D, Density(D.toFloat())) {
             MoonletTheme(ThemeMode.LIGHT, 1f) {
                 val topBar = remember { TopBarState() }
-                CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
+                CompositionLocalProvider(LocalBottomBarInset provides 0.dp, LocalKeyboardInsets provides WindowInsets(bottom = keyboard.dp),
+                    LocalSnackbar provides spot) {
                     Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
-                        Column {
+                        Column(Modifier.windowInsetsPadding(keyboardInsets)) {
                             MoonletTopBar(topBar)
                             CompositionLocalProvider(LocalTopBar provides topBar) {
                                 GriffinSessionScreen(session, emptyFlow(), list, "", onBack = {}, onOpen = { _, _ -> },
@@ -113,6 +145,12 @@ class GriffinPinTest {
             }
         }
 
+        /** 붙인 줄 위끝 — 보이는 줄 가운데 [keys]에 든 맨 위 줄의 목록 위끝에서 px. */
+        fun topOf(keys: Set<String>): Int {
+            val info = list.layoutInfo
+            return info.visibleItemsInfo.first { it.key in keys }.offset - info.viewportStartOffset
+        }
+
         fun frames(n: Int = 30) = repeat(n) { scene.render(t); t += 16_000_000L }
 
         fun tap(x: Float, y: Float) {
@@ -122,6 +160,16 @@ class GriffinPinTest {
             frames(3)
             scene.sendPointerEvent(PointerEventType.Release, at)
             frames(10)
+        }
+
+        /** 손가락으로 짧게 누른다 — 폰처럼 뗀 바로 다음 프레임에 키보드가 움직이기 시작하게 프레임을 거의 넘기지 않는다. */
+        fun press(x: Float, y: Float) {
+            val at = Offset(x * D, y * D)
+            scene.sendPointerEvent(PointerEventType.Move, at)
+            scene.sendPointerEvent(PointerEventType.Press, at)
+            frames(1)
+            scene.sendPointerEvent(PointerEventType.Release, at)
+            frames(1)
         }
 
         fun enter() {
@@ -166,7 +214,7 @@ class GriffinPinTest {
         for (turns in listOf(0, 8)) for (wait in listOf(4, 60)) for (text in texts) {
             val name = "t$turns-w$wait-${if (text.length > 10) "long" else "short"}"
             val repo = Repo(before(turns))
-            val session = GriffinSession(repo, served.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+            val session = session(repo)
             Phone(session).use { s ->
                 s.frames(40)
                 s.send(repo, text)
@@ -177,15 +225,145 @@ class GriffinPinTest {
                 s.save(name)
                 val gap = 12 * D // 내 말 위에는 줄 간격만(LEADER-686) — 앞 턴 끝 줄은 목록 위끝 위로 다 밀려난다
                 assertEquals(gap to false, s.pinnedAt("ev:91"), "보낸 직후 내 말이 맨 위, 앞 턴 끝 줄은 안 보인다($name)")
-                assertFalse(s.list.canScrollForward, "아래는 빈 칸뿐이라 더 내려가지 않는다 — [↓]가 뜨지 않는다($name)")
+                assertTrue(s.onlyBlankBelow(), "아래는 빈 칸뿐이다 — [↓]가 뜨지 않는다($name)")
             }
+        }
+    }
+
+    /** 서버가 늘 [NOW]로 아는 세션 — 보낼 때 시간 구분선 판단이 시험마다 같게. */
+    private fun session(repo: Repo) =
+        GriffinSession(repo, served.id, CoroutineScope(Dispatchers.Unconfined), now = { NOW }).also { runBlocking { it.load() } }
+
+    /** 목록 끝 빈 칸 줄이 보이는 칸 안에서 시작한다 — 그 아래는 읽을 것이 없다([↓]를 띄우지 않는 조건, StickBottom.jumpShown). */
+    private fun Phone.onlyBlankBelow(): Boolean {
+        val info = list.layoutInfo
+        val end = info.visibleItemsInfo.firstOrNull { it.key == FILLER_KEY } ?: return false
+        return end.offset <= info.viewportEndOffset - info.afterContentPadding
+    }
+
+    /**
+     * 보낸 내 말이 스크롤 없이 움직이지 않는다(집주인 지시 LEADER-780, UX-157): 보내기 → 말풍선 붙음 → 서버 줄 도착(30분 넘게 벌어졌으면
+     * 시간 구분선과 함께) → 답이 화면보다 길게 스트리밍 → 끝난 답 줄로 바뀌며 짧아짐. 모든 프레임에서 붙인 줄(구분선 또는 내 말) 위끝이 같다.
+     * 예전에는 서버 구분선이 말풍선 자리에 끼어 40dp 밀렸다가 다시 올라갔고("덜컥"), 답이 줄면 목록 끝이 모자라 내 말이 아래로 끌려왔다.
+     * 프레임마다 y는 build/griffin-pin/still-*.txt에 남긴다.
+     */
+    @Test
+    fun sentMessageStaysPutThroughDividerAndShrinkingAnswer() {
+        for (gap in listOf(3600.0, 60.0)) { // 앞 이벤트와 1시간(구분선 있음) · 1분(구분선 없음)
+            val divided = gap > 1800
+            val name = if (divided) "divider" else "no-divider"
+            val repo = Repo(before(8, lastAt = NOW - gap))
+            val session = session(repo)
+            Phone(session).use { s ->
+                s.frames(40)
+                s.send(repo, "질문")
+                val p = session.pending.single()
+                assertEquals(divided, p.divider != null, "서버와 같은 조건으로 말풍선 위 구분선($name)")
+                s.frames(60) // 말풍선이 맨 위에 다 붙었다
+                val pinned = setOf(p.dividerKey, p.key, "time:91", "ev:91")
+                val ys = mutableListOf<Pair<String, Int>>()
+                fun record(phase: String, n: Int) = repeat(n) { s.frames(1); ys += phase to s.topOf(pinned) }
+                record("말풍선 붙음", 5)
+                repo.view = after(repo.view, "질문", divider = p.divider)
+                repo.gate.complete(Unit)
+                record("서버 줄 도착", 40)
+                s.save("still-$name-1-server")
+                repo.view = streaming(repo.view, 40)
+                runBlocking { session.load() }
+                record("답 스트리밍(화면보다 김)", 40)
+                s.save("still-$name-2-streaming")
+                repo.view = finished(repo.view, 2)
+                runBlocking { session.load() }
+                record("답 끝(짧아짐)", 60)
+                s.save("still-$name-3-finished")
+                File(out, "still-$name.txt").writeText(ys.joinToString("\n") { (phase, y) -> "$phase\t$y" })
+                val top = ys.first().second
+                assertEquals(12 * D, top, "구분선(또는 내 말) 위에는 줄 간격만($name)")
+                val moved = ys.filter { (_, y) -> kotlin.math.abs(y - top) > 1 }
+                assertTrue(moved.isEmpty(), "붙인 줄은 한 프레임도 움직이지 않는다($name): ${moved.take(5)}")
+                if (divided) assertEquals(top, s.topOf(setOf("time:91")), "서버 구분선이 말풍선 위 구분선 자리 그대로")
+                assertTrue(s.onlyBlankBelow(), "답이 짧아진 뒤 아래는 빈 칸뿐 — [↓]가 뜨지 않는다($name)")
+            }
+        }
+    }
+
+    @Test
+    fun scrollingDownToReadIsLeftWhereThePersonPutIt() {
+        // 사람이 내려 읽은 뒤(붙인 줄이 화면 위로 나감)에는 답이 바뀌어도 붙인 자리로 되돌리지 않는다
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "내려 읽기")
+            repo.view = after(repo.view, "내려 읽기")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            repo.view = streaming(repo.view, 40)
+            runBlocking { session.load() }
+            s.frames(30)
+            assertEquals(12 * D to false, s.pinnedAt("ev:91"))
+            s.wheel(3f) // 사람이 내려 읽는다
+            s.frames(30)
+            val read = s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset
+            repo.view = streaming(repo.view, 41) // 답이 조금 더 온다
+            runBlocking { session.load() }
+            s.frames(60)
+            assertEquals(read, s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset, "내려 읽던 자리 그대로")
+        }
+    }
+
+    /**
+     * 입력창 접힘·펼침이 키보드 슬라이드와 함께 움직인다(집주인 지시 LEADER-782, UX-157 추가 명세). 키보드 높이를 프레임마다 20dp씩
+     * 300 → 0으로 줄이면 첫 감소 프레임부터 접히기 시작해 0인 프레임에 다 접힌다. 다시 올리면 같은 비율로 펼친다. 붙인 내 말 y는 그대로.
+     * 펼침 정도는 입력창 칸 높이(접힘 h0 ~ 펼침 h1)에서 읽는다. 프레임 값은 build/griffin-pin/keyboard.txt.
+     */
+    @Test
+    fun composerFoldsWithTheKeyboardSlide() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "키보드")
+            repo.view = after(repo.view, "키보드")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            val pinTop = s.topOf(setOf("ev:91"))
+            s.tap(W / 2f, H / 3f) // 빈 곳 탭 — 포커스를 놓아 접는다(Enter로 보낸 뒤라 포커스가 남아 있다)
+            s.frames(30)
+            val h0 = s.spot.composerHeight.value
+            s.tap(W / 3f, H - 60f) // 입력창을 누른다 — 처음 한 번은 다 올라온 높이를 몰라 200ms로 펼친다
+            for (kb in 20..300 step 20) { s.keyboard = kb; s.frames(1) }
+            s.frames(30)
+            val h1 = s.spot.composerHeight.value
+            assertTrue(h1 > h0 + 20, "펼쳤다: $h0 → $h1")
+            val openOf = { ((s.spot.composerHeight.value - h0) / (h1 - h0)) }
+            val log = mutableListOf<String>()
+            val ys = mutableListOf<Int>()
+            fun slide(range: IntProgression, label: String): List<Float> = range.map { kb ->
+                s.keyboard = kb
+                s.frames(1)
+                ys += s.topOf(setOf("ev:91"))
+                openOf().also { log += "$label\t$kb\t${"%.2f".format(it)}" }
+            }
+            val down = slide(280 downTo 0 step 20, "내림")
+            s.frames(30)
+            assertTrue(down.first() < 0.99f, "키보드가 줄기 시작한 첫 프레임부터 접힌다: ${down.first()}")
+            assertTrue(down.last() < 0.02f, "키보드가 0에 닿는 프레임에 다 접힌다: ${down.last()}")
+            assertTrue(down.zipWithNext().all { (a, b) -> b <= a + 0.01f }, "접힘은 되돌아가지 않는다: $down")
+            s.press(W / 3f, H - 60f) // 다시 누른다 — 이번엔 다 올라온 높이를 알아 그 비율로 펼친다. 키보드는 누른 바로 다음 프레임부터 오른다
+            val up = slide(20..300 step 20, "올림")
+            s.frames(30)
+            File(out, "keyboard.txt").writeText(log.joinToString("\n"))
+            assertTrue(up.first() in 0.01f..0.3f, "키보드가 오르기 시작한 첫 프레임에 조금만 펼친다: ${up.first()}")
+            assertTrue(up.last() > 0.98f, "키보드가 다 올라온 프레임에 다 펼친다: ${up.last()}")
+            assertTrue(ys.all { kotlin.math.abs(it - pinTop) <= 1 }, "키보드가 오르내려도 붙인 내 말은 그대로: $pinTop → ${ys.distinct()}")
         }
     }
 
     @Test
     fun scrollingUpWhilePinnedStaysWhereThePersonPutIt() {
         val repo = Repo(before(8))
-        val session = GriffinSession(repo, served.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+        val session = session(repo)
         Phone(session).use { s ->
             s.frames(40)
             s.send(repo, "올려 읽기")
@@ -204,5 +382,8 @@ class GriffinPinTest {
         const val W = 360
         const val H = 640
         const val D = 2
+
+        /** 시험의 "지금"(2026-11-12 오후, epoch 초). */
+        const val NOW = 1_794_470_000.0
     }
 }

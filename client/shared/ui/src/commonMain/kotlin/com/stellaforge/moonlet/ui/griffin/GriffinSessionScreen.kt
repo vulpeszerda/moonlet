@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.ScreenLink
 import com.stellaforge.moonlet.core.griffin.Band
+import com.stellaforge.moonlet.core.griffin.ChatItem
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.Waiting
@@ -274,7 +275,10 @@ private fun Conversation(
         v.items.forEach { add(it.key) }
         if (v.live != null) add(LIVE)
         v.asks.forEach { add("ask:${it.id}") }
-        shown.forEach { add(it.key) }
+        shown.forEach {
+            if (it.divider != null) add(it.dividerKey)
+            add(it.key)
+        }
         if (v.empty != null && shown.isEmpty()) add(EMPTY)
     }
     // 앱을 껐다 켠 뒤 처음 열면 마지막에 보던 자리로(LEADER-724 3). 맨 아래였으면 늘 그렇듯 맨 아래부터
@@ -335,8 +339,10 @@ private fun Conversation(
     val rowGap = 12.dp
     // 보낸 뒤 새 pin(방금 보낸 내 말 줄)을 맨 위에 붙인다(LEADER-643). 앞 메시지 끝이 상단 바 아래끝에 닿게(LEADER-680·686)
     val lift = with(density) { (topPad - LocalTopBarInset.current - rowGap).coerceAtLeast(0.dp).roundToPx() }
-    // 보내자마자 띄운 말풍선을 먼저 붙이고, 서버의 내 말 줄이 오면 붙임만 그 줄로 넘긴다(LEADER-724 1)
-    val pin = shown.lastOrNull()?.key ?: v.pin
+    // 보내자마자 띄운 말풍선을 먼저 붙이고, 서버의 내 말 줄이 오면 붙임만 그 줄로 넘긴다(LEADER-724 1).
+    // 내 말 바로 위에 시간 구분선이 있으면 그 구분선 줄을 붙인다 — 말풍선 위에 미리 그린 구분선과 같은 자리라 넘길 때 움직이지 않는다(LEADER-780)
+    val serverPin = v.pin?.let { p -> "time:" + p.removePrefix("ev:") }?.takeIf { it in keys } ?: v.pin
+    val pin = shown.lastOrNull()?.pinKey ?: serverPin
     LaunchedEffect(stick, pin) {
         val held = stick.pinned
         if (held != null && held.startsWith(PENDING_PREFIX) && held !in keys) stick.handOver(held, pin, keys.indexOf(pin))
@@ -385,12 +391,19 @@ private fun Conversation(
                 }
                 v.live?.let { live -> item(key = LIVE) { Page { SelectableText { LiveRows(live, session, open, copy) } } } }
                 v.asks.forEach { ask -> item(key = "ask:${ask.id}") { Page { AskCardView(ask, session) } } }
-                shown.forEach { p -> item(key = p.key, contentType = "user") { Page { SelectableText { PendingBubble(p, session, open, copy) } } } }
+                shown.forEach { p ->
+                    p.divider?.let { label ->
+                        item(key = p.dividerKey, contentType = "time") {
+                            Page { SelectableText { ChatRow(ChatItem(p.dividerKey, "time", label = label), session, open, copy) } }
+                        }
+                    }
+                    item(key = p.key, contentType = "user") { Page { SelectableText { PendingBubble(p, session, open, copy) } } }
+                }
                 if (shown.isEmpty()) v.empty?.let { g -> item(key = EMPTY) { GreetingView(g) } }
                 // 붙인 내 말이 답이 짧아도 맨 위에 머물게 목록 끝을 채우는 빈 칸
                 if (stick.pinned != null) item(key = FILLER_KEY) { Spacer(Modifier.height(with(density) { stick.filler.toDp() })) }
             }
-            if ((!stick.follow || stick.pinned != null) && listState.canScrollForward) {
+            if (stick.jumpShown) {
                 JumpToBottom(onClick = { jump.launch { stick.jump(animate = true) } },
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + Space.SM))
             }
@@ -417,7 +430,7 @@ private fun Conversation(
             waiting?.let { WaitingQueue(it, session, Modifier.fillMaxWidth().padding(top = QueueFadeTop)) }
             if (v.band != null || v.reconnecting != null) Dock(v, folds, perform)
             // 대기열로 가는 글은 대화에 새 줄이 생기지 않으니 맨 위 붙이기를 걸지 않는다(LEADER-730)
-            Composer(v, session, open, perform, openSheet) { if (!v.composer.queues) stick.arm(v.pin) }
+            Composer(v, session, open, perform, openSheet) { if (!v.composer.queues) stick.arm(serverPin) }
         }
     }
 }

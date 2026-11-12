@@ -1252,7 +1252,7 @@ internal fun ServerScreenContent(
                     }
                     // 위로 올려 읽는 동안만 "맨 아래로"(DV-431). 따라가는 동안은 새 답이 와도 알아서 내려간다. 입력창 바로 위에 뜬다.
                     // 내 말을 붙여 둔 동안도 아래에 답이 더 있으면 뜬다.
-                    if (stick != null && (!stick.follow || stick.pinned != null) && listState.canScrollForward) {
+                    if (stick != null && stick.jumpShown) {
                         JumpToBottom(
                             onClick = { jumpScope.launch { stick.jump(animate = true) } },
                             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + Space.SM),

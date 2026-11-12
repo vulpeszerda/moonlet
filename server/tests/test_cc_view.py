@@ -671,3 +671,28 @@ def test_answer_ref_on_copy_row_and_bubble_label():
     assert mine["text"] == "어쩌구저쩌구 이렇게 했… 왜?"
     assert mine["links"] == [{"text": "어쩌구저쩌구 이렇게 했…", "url": "moonlet://griffin/7?m=3"}]
     assert all("url" not in i for i in cc_view.chat(events) if i["type"] == "copy")  # sid 없이 부르면 참조를 싣지 않는다
+
+
+def test_last_at_predicts_time_divider_before_next_message(client):
+    """last_at(LEADER-780): 앱이 보내자마자 띄우는 말풍선 위 구분선을 서버와 같은 조건으로 그리게 "앞 이벤트 시각"을 준다.
+    도구 이벤트는 빼고 그리지 않는 이벤트(state 등)는 넣는다 — chat()이 다음 내 말 앞에서 견주는 값과 같아야 한다."""
+    from moonlet_server import cc_view
+    from moonlet_server.ui.screens import cc as ui
+
+    base = 1_794_400_000.0
+    events = [
+        {"kind": "user", "seq": 1, "at": base, "data": {"text": "해 줘"}},
+        {"kind": "text", "seq": 2, "at": base + 5, "data": {"text": "했어"}},
+        {"kind": "turn_end", "seq": 3, "at": base + 6, "data": {"status": "ok"}},
+        {"kind": "state", "seq": 4, "at": base + 9, "data": {}},
+        {"kind": "tool", "seq": 5, "at": base + 99, "data": {"name": "Bash"}},
+    ]
+    at = cc_view.last_at(events)
+    assert at == base + 9
+    for gap, divider in ((60, False), (ui.GAP_SECONDS + 1, True)):
+        nxt = [*events, {"kind": "user", "seq": 6, "at": at + gap, "data": {"text": "다음"}}]
+        assert ("time:6" in [i["key"] for i in cc_view.chat(nxt)]) is divider, gap
+    assert cc_view.last_at([]) is None
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    assert "last_at" in view(client, owner, 3).json()
