@@ -10,18 +10,23 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
 import com.stellaforge.moonlet.core.griffin.Choice
 import com.stellaforge.moonlet.core.griffin.ComposerSpec
+import com.stellaforge.moonlet.core.griffin.ComposerTool
 import com.stellaforge.moonlet.core.griffin.GriffinNew
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.griffin.RepoChoice
+import com.stellaforge.moonlet.core.griffin.RepoLine
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.ui.sdui.ComposerFile
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emptyFlow
@@ -55,7 +60,7 @@ class GriffinNewTest {
         var reply: List<JsonObject> = emptyList()
     }
 
-    private fun state(repo: Repo, calls: Calls) = GriffinNewState(repo, mapOf("r" to "1"), CoroutineScope(Dispatchers.Unconfined),
+    private fun state(repo: GriffinRepository, calls: Calls) = GriffinNewState(repo, mapOf("r" to "1"), CoroutineScope(Dispatchers.Unconfined),
         action = { name, args, form -> calls.actions += Triple(name, args, form); calls.reply }, run = { calls.ran += it })
 
     private fun cmd(type: String, vararg kv: Pair<String, String>) =
@@ -135,6 +140,124 @@ class GriffinNewTest {
         assertEquals(listOf("shot.png"), s.files.map { it.name })
         assertEquals(listOf("레포를 골라 주세요"), toasts)
         job.cancel()
+    }
+
+    /** 레포 줄이 있는 화면(LEADER-791): moonlet(1) · tf(2) · notes(3). */
+    private fun lined(id: String) = data.copy(subtitle = null,
+        repoLine = RepoLine(id, mapOf("1" to "moonlet", "2" to "tf", "3" to "notes").getValue(id), "~/w/$id", listOf(
+            RepoChoice("1", "moonlet", "~/w/1"), RepoChoice("2", "tf", "~/w/2"), RepoChoice("3", "notes", "~/w/3"))),
+        composer = ComposerSpec(tools = listOf(ComposerTool("model", "Opus · 높음"), ComposerTool("branch", "main"))),
+        start = JsonObject(mapOf("r" to JsonPrimitive(id.toInt()))))
+
+    /** 응답을 테스트가 풀어 줄 때까지 멈추는 저장소 — 레포를 고른 뒤 응답 전 상태를 본다(LEADER-798). 첫 받기는 바로 준다. */
+    private class SlowRepo(first: GriffinNew) : GriffinRepository {
+        val asked = mutableListOf<Pair<Map<String, String>, CompletableDeferred<GriffinNew>>>()
+        private var first: GriffinNew? = first
+        override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = error("안 부름")
+        override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
+        override suspend fun newSession(params: Map<String, String>): GriffinNew {
+            first?.let { this.first = null; return it }
+            return CompletableDeferred<GriffinNew>().also { asked += params to it }.await()
+        }
+    }
+
+    /** 레포를 고르자마자 카드·체크가 그 레포고, 받는 동안 칩만 막힌다. 그 사이 보내면 고른 레포로 바로 시작한다(LEADER-798, UX-172). */
+    @Test
+    fun beforeTheReplyPickedRepoShowsAndStartsTheSession() = runBlocking {
+        val repo = SlowRepo(lined("1"))
+        val calls = Calls().apply { reply = listOf(cmd("back"), cmd("navigate", "route" to "admin.cc/session")) }
+        val s = state(repo, calls).also { it.load() }
+        s.pickRepo("2")
+        assertEquals(mapOf("r" to "2"), repo.asked.single().first, "고른 레포로 다시 받는 중")
+        assertEquals(Triple("2", "tf", "~/w/2"), s.shownLine?.let { Triple(it.id, it.name, it.path) }, "카드·체크는 바로 고른 레포")
+        assertTrue(s.waiting, "앱 바 로딩 원 · 칩 흐림")
+        s.text = TextFieldValue("고쳐 줘")
+        s.send()
+        val (name, args, form) = calls.actions.single()
+        assertEquals("start", name)
+        assertEquals(JsonPrimitive("2"), args["r"], "응답 전에 보내도 고른 레포로 시작(고치기 전에는 예전 레포 1)")
+        assertEquals(JsonPrimitive("2"), form["repo"])
+        assertEquals(mapOf("r" to "2"), s.startedRow(7)?.first, "목록에 미리 얹는 줄도 고른 레포")
+        assertEquals("tf · 방금", s.homeRow(7)?.detail)
+        repo.asked.single().second.completeExceptionally(ApiException(500, "엔진이 바빠요"))
+        assertEquals("2", s.shownLine?.id, "보낸 뒤 실패는 되돌리지 않는다")
+    }
+
+    @Test
+    fun replyReplacesThePickWithTheServerLine() = runBlocking {
+        val repo = SlowRepo(lined("1"))
+        val s = state(repo, Calls()).also { it.load() }
+        s.pickRepo("2")
+        repo.asked.single().second.complete(lined("2"))
+        assertFalse(s.waiting)
+        assertEquals(lined("2").repoLine, s.shownLine, "카드는 서버 레포 줄")
+        assertEquals(JsonPrimitive(2), s.data?.start?.get("r"))
+    }
+
+    @Test
+    fun failedPickBeforeSendingGoesBackWithAToast() = runBlocking {
+        val repo = SlowRepo(lined("1"))
+        val s = state(repo, Calls()).also { it.load() }
+        val toasts = mutableListOf<String>()
+        val job = launch(Dispatchers.Unconfined) { s.toasts.collect { toasts += it } }
+        s.pickRepo("2")
+        repo.asked.single().second.completeExceptionally(ApiException(404, "레포가 없어요"))
+        assertFalse(s.waiting)
+        assertEquals("moonlet", s.shownLine?.name, "원래 레포로")
+        assertEquals("1", s.params["r"])
+        assertEquals(listOf("레포를 바꾸지 못했어요: 레포가 없어요"), toasts)
+        job.cancel()
+    }
+
+    @Test
+    fun onlyTheLastPickSticksWhenRepliesComeLate() = runBlocking {
+        val repo = SlowRepo(lined("1"))
+        val s = state(repo, Calls()).also { it.load() }
+        s.pickRepo("2")
+        s.pickRepo("3")
+        val (two, three) = repo.asked.map { it.second }
+        three.complete(lined("3"))
+        two.complete(lined("2"))
+        assertEquals("notes", s.shownLine?.name, "앞 응답이 늦게 와도 덮지 않는다")
+        assertEquals("notes", s.data?.repoLine?.name)
+        s.pickRepo("2")
+        repo.asked.last().second.completeExceptionally(ApiException(500, "x"))
+        assertEquals("notes", s.shownLine?.name)
+    }
+
+    /** 받는 동안 에이전트 칩은 흐리고 눌러도 아무 일이 없다(예전 레포 값이라). 카드는 고른 레포 이름. */
+    @Test
+    fun chipsAreLockedWhileWaiting() {
+        val repo = SlowRepo(lined("1"))
+        val calls = Calls()
+        val s = state(repo, calls).also { runBlocking { it.load() } }
+        s.pickRepo("2")
+        val scene = ImageComposeScene(360, 780, Density(1f)) {
+            MoonletTheme { GriffinNewScreen(s, emptyFlow(), remember { LazyListState() }, onBack = {}, onOpenLink = {}, live = false) }
+        }
+        try {
+            scene.render(0)
+            // 칩 줄(레포 카드 아래)의 둘째 칩(Codex) 자리 — 카드를 누르면 시트가 열리니 카드 밑부터
+            var t = 0L
+            fun tapChipRow() {
+                for (y in 196..260 step 4) {
+                    val at = Offset(195f, y.toFloat())
+                    scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = t)
+                    scene.sendPointerEvent(PointerEventType.Release, at, timeMillis = t + 60)
+                    scene.render((t + 80) * 1_000_000)
+                    t += 400
+                }
+            }
+            tapChipRow()
+            assertTrue(calls.actions.none { it.first == "draft" }, "막힌 칩은 draft를 부르지 않는다")
+            assertEquals("tf", s.shownLine?.name)
+            repo.asked.single().second.complete(lined("2"))
+            scene.render(t * 1_000_000)
+            tapChipRow()
+            assertTrue(calls.actions.any { it.first == "draft" }, "받은 뒤엔 같은 자리를 누르면 칩이 눌린다(누른 자리가 맞다)")
+        } finally {
+            scene.close()
+        }
     }
 
     @Test

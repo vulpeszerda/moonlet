@@ -48,6 +48,7 @@ import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinNew
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.ModelLine
+import com.stellaforge.moonlet.core.griffin.RepoChoice
 import com.stellaforge.moonlet.core.griffin.SessionRow
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
@@ -153,22 +154,44 @@ internal class GriffinNewState(
     private val _toasts = Channel<String>(Channel.BUFFERED)
     val toasts: Flow<String> = _toasts.receiveAsFlow()
 
+    /**
+     * 레포 줄 시트에서 골랐지만 그 레포 화면을 아직 못 받은 레포(LEADER-798, UX-172). 그동안 카드·체크·보내기는 이 레포다 —
+     * 칩(에이전트·모델·브랜치)은 예전 레포 값이라 흐리게 막는다([waiting]). 받으면 비운다.
+     */
+    var picked by mutableStateOf<RepoChoice?>(null)
+        private set
+    private var pickSeq = 0
+
+    /** 고른 레포의 화면을 기다리는 중 — 앱 바 로딩 원 · 칩 흐림. 입력창·보내기는 막지 않는다. */
+    val waiting get() = picked != null
+
     val shownAgent get() = agent ?: data?.agent
-    val shownRepo get() = repoPick ?: data?.repo
+    val shownRepo get() = picked?.id ?: repoPick ?: data?.repo
+
+    /** 카드·시트가 그릴 레포 줄: 고른 레포가 있으면 그 이름·경로·체크. */
+    val shownLine get() = data?.repoLine?.let { l -> picked?.let { p -> l.copy(id = p.id, name = p.name, path = p.path) } ?: l }
+
+    /** params로 받는다. 받는 사이 params가 바뀌었으면(레포를 또 고름) 늦게 온 이 응답은 버리고 false. */
+    private suspend fun fetch(): Boolean {
+        val asked = params
+        val got = repo.newSession(asked)
+        if (params != asked) return false
+        data = got
+        error = null
+        got.repoLine?.let { line -> if ("r" !in params && "b" !in params) params = params + ("r" to line.id) }
+        if (got.draft) agent = null
+        if (!filled && !got.off) {
+            filled = true
+            val v = got.composer.value
+            if (v.isNotEmpty() && text.text.isEmpty()) text = TextFieldValue(v, TextRange(v.length))
+        }
+        return true
+    }
 
     suspend fun load(quiet: Boolean = true) {
         if (!quiet) loading = true
         try {
-            val got = repo.newSession(params)
-            data = got
-            error = null
-            got.repoLine?.let { line -> if ("r" !in params && "b" !in params) params = params + ("r" to line.id) }
-            if (got.draft) agent = null
-            if (!filled && !got.off) {
-                filled = true
-                val v = got.composer.value
-                if (v.isNotEmpty() && text.text.isEmpty()) text = TextFieldValue(v, TextRange(v.length))
-            }
+            if (fetch() && picked?.id == data?.repoLine?.id) picked = null
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
@@ -230,16 +253,42 @@ internal class GriffinNewState(
     /**
      * 레포 줄 시트에서 고른 레포(LEADER-791): r을 바꿔 다시 받는다 — 그 레포 세션 목록의 [+ 새 세션]으로 온 것과 같은 에이전트 칩·아랫줄 칩·draft.
      * 쓰던 글·붙인 파일은 그대로다. 고른 에이전트가 새 레포 draft와 다르면 그 에이전트로 draft를 맞춘다.
+     * 카드는 고르자마자 그 레포다([picked], LEADER-798) — 받기 전에 보내도 그 레포로 시작한다. 연달아 고르면 마지막 것만 남는다.
+     * 못 받으면(아직 안 보냈을 때) 원래 레포로 되돌리고 알림. 보낸 뒤면 열린 세션이 고른 레포라 그대로 둔다.
      */
     fun pickRepo(id: String) {
-        if (id == data?.repoLine?.id) return
-        val keep = shownAgent
+        val line = data?.repoLine ?: return
+        if (id == shownLine?.id) return
+        val seq = ++pickSeq
         params = params + ("r" to id)
-        scope.launch {
-            load()
-            val d = data ?: return@launch
-            if (keep != null && d.draft && d.agent != keep && d.agents.any { it.id == keep }) pickAgent(keep)
+        if (id == line.id) {
+            picked = null // 받기 전에 원래 레포로 다시 고름 — 이미 그 화면이다
+            return
         }
+        val keep = shownAgent
+        picked = line.items.firstOrNull { it.id == id } ?: RepoChoice(id)
+        scope.launch {
+            try {
+                if (!fetch() || seq != pickSeq) return@launch
+                picked = null
+                val d = data ?: return@launch
+                if (sent == null && keep != null && d.draft && d.agent != keep && d.agents.any { it.id == keep }) pickAgent(keep)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                if (seq != pickSeq || sent != null) return@launch
+                picked = null
+                params = params + ("r" to line.id)
+                _toasts.send("레포를 바꾸지 못했어요" + e.message.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty())
+            }
+        }
+    }
+
+    /** 보낼 start 인자: 받기 전에 고른 레포가 있으면 r을 그 레포로(레포 없는 대화의 b·m은 그대로). */
+    private fun startArgs(d: GriffinNew): JsonObject {
+        val p = picked ?: return d.start
+        return if ("r" in d.start) JsonObject(d.start + ("r" to JsonPrimitive(p.id))) else d.start
     }
 
     /** 조용히 다시 받는다(레포 추가 시트가 레포를 더한 뒤). */
@@ -275,7 +324,7 @@ internal class GriffinNewState(
         scope.launch {
             var opened = false
             try {
-                val effects = action("start", d.start, body)
+                val effects = action("start", startArgs(d), body)
                 opened = effects.any { it.type == "navigate" }
                 follow(effects)
             } catch (e: CancellationException) {
@@ -307,7 +356,8 @@ internal class GriffinNewState(
      */
     fun startedRow(sid: Int): Pair<Map<String, String>, SessionRow>? {
         val d = data ?: return null
-        fun arg(k: String) = (d.start[k] as? JsonPrimitive)?.content
+        val start = startArgs(d)
+        fun arg(k: String) = (start[k] as? JsonPrimitive)?.content
         val where = arg("r")?.let { mapOf("r" to it) } ?: arg("b")?.let { mapOf("b" to it) } ?: shownRepo?.let { mapOf("r" to it) } ?: return null
         val first = sent?.text.orEmpty().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(60)
         return where to SessionRow(sid, first ?: d.title, detail = "방금", state = "running",
@@ -319,7 +369,7 @@ internal class GriffinNewState(
      * 레포 줄이 없는 화면(레포 없는 대화·옛 서버)은 null.
      */
     fun homeRow(sid: Int): SessionRow? {
-        val name = data?.repoLine?.name ?: return null
+        val name = shownLine?.name ?: return null
         val row = startedRow(sid)?.second ?: return null
         return row.copy(detail = "$name · ${row.detail}")
     }
@@ -418,7 +468,7 @@ internal fun GriffinNewScreen(
     ReadingText(true) {
         ScreenScaffold(
             title = d?.title ?: "",
-            loading = state.loading,
+            loading = state.loading || state.waiting,
             error = state.error,
             onBack = onBack,
             leading = onFold?.let { fold -> { IconButton(onClick = fold) { Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기") } } },
@@ -440,7 +490,7 @@ internal fun GriffinNewScreen(
             }
         }
         sheet?.let { s -> GriffinSheetHost(s, "", emptyList(), { n, a -> state.call(n, a) }, { sheet = it }, perform) }
-        d?.repoLine?.takeIf { repoSheet }?.let { line -> RepoPickSheet(line, { repoSheet = false }, state::pickRepo) }
+        state.shownLine?.takeIf { repoSheet }?.let { line -> RepoPickSheet(line, { repoSheet = false }, state::pickRepo) }
         if (addingRepo && reposAction != null) {
             RepoAddSheet(reposAction, onClose = { addingRepo = false }) { message ->
                 addingRepo = false
@@ -492,7 +542,7 @@ private fun NewBody(
             contentPadding = PaddingValues(top = ScreenContentPadding.calculateTopPadding(), bottom = composerHeight + 12.dp),
         ) {
             // 레포 줄 → 레포 고르기 시트(LEADER-791, UX-162). 옛 서버는 레포 줄 대신 r 없는 링크의 레포 칩을 준다
-            d.repoLine?.let { line -> item(key = REPO_LINE) { Box(Modifier.padding(horizontal = Inset.PAGE)) { RepoLineCard(line, openRepos) } } }
+            state.shownLine?.let { line -> item(key = REPO_LINE) { Box(Modifier.padding(horizontal = Inset.PAGE)) { RepoLineCard(line, openRepos) } } }
             d.repos?.takeIf { d.repoLine == null }?.let { repos ->
                 item(key = REPOS) {
                     Column(Modifier.padding(horizontal = Inset.PAGE), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
@@ -502,7 +552,7 @@ private fun NewBody(
                 }
             }
             if (d.agents.isNotEmpty()) item(key = AGENTS) {
-                Box(Modifier.padding(horizontal = Inset.PAGE)) { Chips(d.agents, state.shownAgent, state::pickAgent) }
+                Box(Modifier.padding(horizontal = Inset.PAGE)) { Chips(d.agents, state.shownAgent, state::pickAgent.takeIf { !state.waiting }) }
             }
             d.model?.let { m -> item(key = MODEL) { Box(Modifier.padding(horizontal = Inset.PAGE)) { ModelLineCard(m, perform) } } }
             d.greeting?.let { g -> item(key = GREETING) { Box(Modifier.padding(horizontal = Inset.PAGE)) { GreetingView(g) } } }
@@ -543,9 +593,10 @@ private fun SentRow(sent: PendingSend, composerHeight: Dp, open: (String) -> Uni
 /** 하나만 고르는 칩 묶음(SDUI chips와 같은 모양). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun Chips(choices: List<Choice>, selected: String?, onPick: (String) -> Unit) {
+internal fun Chips(choices: List<Choice>, selected: String?, onPick: ((String) -> Unit)?) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        choices.forEach { c -> MoonletChip(selected = c.id == selected, onClick = { onPick(c.id) }, label = c.label) }
+        // onPick이 없으면 흐리게 막는다(MoonletChip 비활성)
+        choices.forEach { c -> MoonletChip(selected = c.id == selected, onClick = { onPick?.invoke(c.id) }, label = c.label, enabled = onPick != null) }
     }
 }
 
@@ -579,9 +630,10 @@ private fun NewComposer(d: GriffinNew, state: GriffinNewState, open: (String) ->
         tiles = tiles,
         room = attach != null && state.files.size < attach.max,
         plusMenu = if (spec.plus.isEmpty()) null else ({ close -> PlusMenu(spec.plus) { close(); perform(it) } }),
+        // 고른 레포를 받기 전에는 예전 레포의 칩이라 흐리게 막는다(UX-172) — 자리·크기는 그대로
         tools = spec.tools.orEmpty().map { tool ->
             { m: Modifier ->
-                ToolChip(tool.label, m) {
+                ToolChip(tool.label, m, enabled = !state.waiting) {
                     when {
                         tool.type == "model" && tool.choices.isNotEmpty() -> openSheet(GriffinSheet.Model(tool))
                         tool.type == "branch" -> openSheet(GriffinSheet.Branch(tool))
