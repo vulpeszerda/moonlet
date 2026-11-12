@@ -1,10 +1,14 @@
 """네이티브 그리핀 대화 화면 데이터(LEADER-704, cc_view.py): SDUI 대화 화면과 같은 것을 하나도 빠뜨리지 않고 데이터로 준다."""
 
+import json
 import re
+from pathlib import Path
 
 import cc_fixtures as fx
 from cc_fixtures import FakeEngine
+from moonlet_server import cc_view
 from moonlet_server.ui.markdown import blocks, doc
+from moonlet_server.ui.screens import cc as ui_cc
 from test_api import OWNER, client, login  # noqa: F401  (client fixture 재사용)
 from test_cc import FAMILY, _screen, _texts, action
 from test_ui import walk
@@ -561,6 +565,109 @@ def test_new_chat_and_no_repos(client):
     # 새 앱(v=2, LEADER-791): [레포 추가] → 레포 추가 시트(앱이 add=1을 가로챈다)
     assert new(client, owner, v=2).json()["need_repo"] == {"title": "먼저 세션을 열 레포를 등록해 주세요", "label": "레포 추가",
                                                          "do": {"route": "admin.cc/repos", "params": {"add": "1"}}}
+
+
+# ── 그리핀 도메인 데이터·전용 동작(DV-924) ──
+
+def test_state_matches_the_new_view(client):
+    """GET /api/cc/state: 옛 새 세션 화면(v=2)과 같은 레포 순서·에이전트·모델 칩 글. 집주인만, 엔진이 꺼져 있으면 off."""
+    owner = login(client, OWNER)
+    ui_cc._DRAFTS.clear()  # 앞 시험이 옛 길에서 고른 draft가 옛 화면 칩 글을 바꾸지 않게
+    assert client.get("/api/cc/state", headers=owner).json() == {"v": 1, "off": True, "repos": [], "backends": []}
+    fake = client.app.state.cc = FakeEngine()
+    fake.repos_ = list(reversed(fx.REPOS))
+    st = client.get("/api/cc/state", headers=owner).json()
+    old = new(client, owner, v=2).json()
+    assert [(r["id"], r["name"], r["path"]) for r in st["repos"]] == [(r["id"], r["name"], r["path"]) for r in old["repo_line"]["items"]]
+    in_repo = [b for b in st["backends"] if b["pick"] == "repo"]
+    assert [(b["name"], b["label"]) for b in in_repo] == [(a["id"], a["label"]) for a in old["agents"]]
+    claude = next(b for b in in_repo if b["name"] == "claude")
+    assert claude["agent"] is True and claude["model"] == old["composer"]["tools"][0]
+    assert next(b for b in in_repo if b["name"] == "opencode")["model"]["do"] == {"route": "admin.cc/models", "params": {"b": "opencode"}}
+    assert all("model" not in b for b in st["backends"] if b["pick"] != "repo")
+    client.post("/api/admin/members", json={"email": FAMILY, "role_key": "captain"}, headers=owner)
+    assert client.get("/api/cc/state", headers=login(client, FAMILY)).status_code == 403
+
+
+LABELS = Path(__file__).parents[2] / "client/shared/ui/src/jvmTest/resources/griffin/new-model-labels.json"
+
+
+def test_new_model_labels_fixture_for_the_app():
+    """새 앱은 고른 모델·노력으로 모델 칩 글을 제가 만든다(DV-924, Kotlin ComposerTool.picked). 그 시험의 기대값은 이 서버 글이다 —
+    서버 글 규칙(model_sheet_data·model_chip_label)이 바뀌면 여기서 걸린다: 고정본을 지우고 이 시험을 다시 돌려 새로 쓰고, 앱 쪽도 맞춘다."""
+    out = {}
+    for b in fx.BACKENDS:
+        if b.get("pick") != "repo" or not (choices := ui_cc.model_choices(b)):
+            continue
+        picks = []
+        for c in choices:
+            for e in c["efforts"]:
+                t = cc_view.model_sheet_data({"model": c["id"], "effort": e}, choices, note=cc_view.NEW_MODEL_NOTE, act="draft")
+                picks.append([c["id"], e, t["label"], t["effort_shown"], t["effort_locked"], t["effort_base"]])
+        out[b["name"]] = {"tool": cc_view.backend_data(b)["model"], "picks": picks}
+    if not LABELS.exists():
+        LABELS.write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n")
+    assert json.loads(LABELS.read_text()) == out
+
+
+def test_repo_git_is_the_branch_chip(client):
+    """GET /api/cc/repos/{id}/git: 옛 화면 브랜치 칩과 같은 글·시트 줄. 새 worktree 글·worktree 줄 재료(top·here). git 아님 → git false."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    g = client.get("/api/cc/repos/1/git", headers=owner).json()
+    branch = new(client, owner, r=1).json()["composer"]["tools"][1]
+    assert g["git"] is True and g["tool"]["label"] == branch["label"] == "main"
+    assert g["tool"]["branches"] == branch["branches"] and g["tool"]["strict"] == branch["strict"] and g["tool"]["worktree"] is None
+    assert g["new_label"] == "새 worktree" and g["top"] is True and g["here"] == "지금 브랜치 main에서 그대로"
+    assert client.get("/api/cc/repos/2/git", headers=owner).json()["new_label"] == "새 worktree · strict"
+    fake.git_ = {"git": False}
+    assert client.get("/api/cc/repos/1/git", headers=owner).json() == {"git": False}
+    client.app.state.cc = FakeEngine(off=True)
+    assert client.get("/api/cc/repos/1/git", headers=owner).json()["detail"] == "세션 엔진이 꺼져 있어요"
+
+
+def test_switch_branch(client):
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    r = client.post("/api/cc/repos/1/switch", json={"branch": "dev"}, headers=owner)
+    assert r.json() == {"toast": "레포 폴더를 dev 브랜치로 바꿨어요"} and ("repo_switch", 1, "dev") in fake.calls
+    assert client.post("/api/cc/repos/1/switch", json={}, headers=owner).status_code == 400
+
+
+def test_start_session_carries_the_picks(client):
+    """POST /api/cc/sessions: 몸통의 에이전트·모델·노력·worktree·파일·이어 얘기(tf)로 연다 — 서버 draft를 읽지 않는다. 같은 cid면 세션 하나."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args={"model": "sonnet"}, form={"backend": "claude"})  # 옛 길의 draft
+    go_ = lambda **b: client.post("/api/cc/sessions", json=b, headers=owner)  # noqa: E731
+    r = go_(repo_id=1, text="x", model="opus", effort="high", worktree=True, files=["st_1"], cid="c1")
+    assert r.json() == {"session": {"id": 9}}
+    assert ("create_session", 1, "x", ["st_1"], {"model": "opus", "effort": "high", "worktree": True}) in fake.calls
+    assert go_(repo_id=1, text="x", cid="c1").json() == {"session": {"id": 9}, "again": True}
+    assert sum(c[0] == "create_session" for c in fake.calls) == 1
+    go_(repo_id=2, text="y", backend="codex", tf="LEADER-1", title="이어")
+    assert ("create_session", 2, "y", [], {"backend": "codex", "tf_root": "LEADER-1", "title": "이어"}) in fake.calls
+    go_(text="z", backend="openrouter", model="qwen/qwen3-32b")
+    assert ("create_session", 0, "z", [], {"backend": "openrouter", "model": "qwen/qwen3-32b"}) in fake.calls
+    assert go_(repo_id=1, text=" ").json()["detail"] == "첫 메시지를 적거나 파일을 붙여 주세요"
+    assert go_(text="x").json()["detail"] == "레포를 골라 주세요"
+    client.app.state.cc = FakeEngine(off=True)
+    r = go_(repo_id=1, text="x", cid="c2")
+    assert r.status_code == 400 and r.json()["detail"] == "세션 엔진이 꺼져 있어요"
+
+
+def test_new_view_logs_its_steps(client, caplog):
+    """옛 새 세션 화면·새 데이터 길은 단계별 시간을 로그 한 줄로 남긴다(DV-924 — 반영 전후를 이 줄로 잰다)."""
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    with caplog.at_level("INFO", logger="moonlet_server.cc_view"):
+        new(client, owner, r=1, v=2)
+        client.get("/api/cc/state", headers=owner)
+        client.get("/api/cc/repos/1/git", headers=owner)
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("cc 시간")]
+    assert re.fullmatch(r"cc 시간 new repos=\d+ backends=\d+ sessions=\d+ tools=\d+", lines[0])
+    assert re.fullmatch(r"cc 시간 state repos=\d+ backends=\d+ sessions=\d+", lines[1])
+    assert re.fullmatch(r"cc 시간 git r=1 git=\d+", lines[2])
 
 
 def test_new_repo_line_for_new_app(client):
