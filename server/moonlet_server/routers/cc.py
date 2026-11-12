@@ -137,6 +137,75 @@ async def new_session(user: CurrentUser, session: SessionDep, request: Request, 
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 
 
+@router.get("/state")
+async def griffin_state(user: CurrentUser, session: SessionDep, request: Request) -> dict:
+    """그리핀 도메인 데이터(DV-924, cc_view.state_data): 레포·에이전트. 새 앱은 이것을 저장소(GriffinData)에 두고 새 세션 화면을 바로 그린다."""
+    _owner(user)
+    ctx = cc_view.new_context(user, session, request.app, {})
+    request.state.usage = ("screen", cc_view.NEW_ROUTE, "state")
+    try:
+        return await run_in_threadpool(cc_view.state_data, ctx)
+    except UiError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+
+
+@router.get("/repos/{rid}/git")
+async def repo_git(rid: int, user: CurrentUser, session: SessionDep, request: Request) -> dict:
+    """새 세션 브랜치 칩 재료(DV-924, cc_view.repo_git_data) — git 명령이 여럿이라 화면과 따로 받는다."""
+    _owner(user)
+    ctx = cc_view.new_context(user, session, request.app, {"r": str(rid)})
+    request.state.usage = ("screen", cc_view.NEW_ROUTE, "git")
+    try:
+        return await run_in_threadpool(cc_view.repo_git_data, ctx, rid)
+    except UiError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+
+
+class SwitchRequest(BaseModel):
+    branch: str = ""
+
+
+@router.post("/repos/{rid}/switch")
+async def repo_switch(rid: int, body: SwitchRequest, user: CurrentUser, session: SessionDep, request: Request) -> dict:
+    """새 세션 브랜치 시트의 [다른 브랜치로 전환](DV-924) — 레포 폴더 자체를 그 브랜치로. → {toast}"""
+    _owner(user)
+    ctx = cc_view.new_context(user, session, request.app, {"r": str(rid)})
+    request.state.usage = ("action", cc_view.NEW_ROUTE, "switch_repo")
+    try:
+        out = await run_in_threadpool(cc_view.switch_branch, ctx, rid, body.branch)
+    except UiError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+    await _announce(request, ctx)
+    return out
+
+
+class StartRequest(BaseModel):
+    repo_id: int | None = None
+    backend: str | None = None
+    model: str | None = None
+    effort: str | None = None
+    worktree: bool = False
+    text: str = ""
+    files: list[str] = Field(default_factory=list)
+    tf: str | None = None
+    title: str | None = None
+    cid: str | None = None
+
+
+@router.post("/sessions")
+async def start_session(body: StartRequest, user: CurrentUser, session: SessionDep, request: Request) -> dict:
+    """세션 열기(DV-924, cc_view.start_session): 앱이 고른 값을 몸통에 싣는다. 같은 cid면 같은 세션. → {session: {id}}"""
+    _owner(user)
+    ctx = cc_view.new_context(user, session, request.app, {})
+    request.state.usage = ("action", cc_view.NEW_ROUTE, "start")
+    try:
+        out = await run_in_threadpool(cc_view.start_session, ctx, body.model_dump())
+    except UiError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+    await _announce(request, ctx)
+    return out
+
+
 @router.get("/page")
 async def small_page(user: CurrentUser, session: SessionDep, request: Request, route: str) -> dict:
     """그리핀 알파의 작은 화면 데이터(DV-804, cc_view.PAGES — 제목 바꾸기·세션 보관·레포 관리·세션 메뉴).

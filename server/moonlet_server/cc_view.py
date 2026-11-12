@@ -11,6 +11,8 @@ SDUI 대화 화면(`ui/screens/cc.py`의 `admin.cc/session`)과 같은 엔진 �
 """
 
 import contextlib
+import logging
+import threading
 import time
 from datetime import datetime
 from typing import Any
@@ -24,6 +26,8 @@ from .ui.registry import ACTIONS, UiContext, UiError
 from .ui.screens import cc as ui
 from .ui.screens import cc_schedule as sched
 from .ui.screens import tf as tf_ui
+
+log = logging.getLogger(__name__)
 
 ROUTE = "admin.cc/session"
 # 네이티브 화면이 데이터를 쓰는 판(앱이 모르는 판이면 SDUI로 돌아갈 수 있게 응답에 싣는다)
@@ -886,11 +890,15 @@ def new_view(ctx: UiContext, repo_line: bool = False) -> dict:
     [repo_line]이면(새 앱, LEADER-791) 레포 칩 대신 레포 줄(지금 레포 + 시트에 띄울 레포들, 최근에 일한 것이 위)이고, r이 없으면 최근 레포로 연다.
     [그리핀에서 이어 얘기하기](LEADER-618)는 p(입력창에 채울 링크)·tf·title — 보낼 때 start 인자로 함께 싣는다."""
     ui._owner_only(ctx)
+    clock = Clock()
     try:
         items = ui._engine(ctx).repos()
+        clock.lap("repos")
         backends = ui._backends(ctx)
+        clock.lap("backends")
         if repo_line and items:
             items = by_recent(items, ui._engine(ctx).sessions("open", ui.ARCHIVE_LIMIT))
+            clock.lap("sessions")
     except EngineOff:
         return {"v": VIEW_VERSION, "off": True, "title": "새 세션", "topics": [ui.TOPIC]}
     chosen = next((b for b in backends if b["name"] == ctx.params.get("b") and b["pick"] != "repo"), None)
@@ -908,6 +916,9 @@ def new_view(ctx: UiContext, repo_line: bool = False) -> dict:
     in_repo = [b for b in backends if b["pick"] == "repo"]
     d = ui._draft(ctx, repo, in_repo) if repo else {}
     rid = {"r": repo["id"]} if repo else {}
+    tools = new_tools_data(ctx, repo, d, in_repo) if d else None
+    clock.lap("tools")  # 모델 칩 + 브랜치 칩(엔진 repo_git — git 명령 여럿)
+    clock.log("new")
     return {
         "v": VIEW_VERSION,
         "title": "새 세션",
@@ -931,7 +942,7 @@ def new_view(ctx: UiContext, repo_line: bool = False) -> dict:
             # 링크 뒤 빈칸 하나(LEADER-664) — 바로 친 글자가 URL에 붙지 않게
             "value": f"{ctx.params['p']} " if ctx.params.get("p") else "",
             "attach": {"max": ui.MAX_FILES, "chunk": ui.CHUNK_BYTES},
-            "tools": new_tools_data(ctx, repo, d, in_repo) if d else None,
+            "tools": tools,
             # [+] 바텀시트의 "이 프롬프트를 예약으로"(DV-544)
             "plus": [{"icon": "schedule", "title": "이 프롬프트를 예약으로", "note": "지금 말고 정해진 때마다 새 세션에서 돌려요",
                       "do": op("to_schedule", **rid)}],
@@ -939,6 +950,134 @@ def new_view(ctx: UiContext, repo_line: bool = False) -> dict:
         "start": {**rid, **cont},
         "topics": [ui.TOPIC],
     }
+
+
+class Clock:
+    """화면·데이터를 만드는 단계별 시간(DV-924) — 끝에 로그 한 줄(`cc 시간 new repos=12 backends=3 …`, ms)."""
+
+    def __init__(self) -> None:
+        self.at, self.parts = time.monotonic(), []
+
+    def lap(self, name: str) -> None:
+        now = time.monotonic()
+        self.parts.append(f"{name}={round((now - self.at) * 1000)}")
+        self.at = now
+
+    def log(self, what: str) -> None:
+        log.info("cc 시간 %s %s", what, " ".join(self.parts))
+
+
+# ── 그리핀 도메인 데이터(DV-922 1단계, DV-924) ──
+# 새 앱은 화면 모양 대신 이 데이터를 받아 상태를 제가 든다: 레포·에이전트·모델·노력·worktree는 앱이 고르고, 보낼 때 POST /api/cc/sessions에 싣는다.
+# 브랜치 칩만 git을 돌려야 해서 따로(GET /api/cc/repos/{id}/git) — 늦게 와도 화면은 먼저 뜬다. 옛 길(GET /api/cc/new·SDUI admin.cc/new)은 그대로 둔다.
+
+STATE_VERSION = 1
+NEW_MODEL_NOTE = "첫 메시지부터 이 모델로 해요."
+
+
+def backend_data(b: dict) -> dict:
+    """에이전트 하나: 이름·글·고르는 곳(pick — repo면 레포에서 돈다) · 에이전트인가(새 worktree를 고를 수 있다) ·
+    모델 칩 재료(model — 기본 모델·기본 노력으로 고른 상태. 앱이 고른 모델·노력으로 글을 바꾼다). OpenCode는 고르기 화면으로(route)."""
+    out = {"name": b["name"], "label": b.get("label") or b["name"], "pick": b.get("pick") or "repo", "agent": ui.is_agent({"backend": b["name"]})}
+    if out["pick"] != "repo":
+        return out
+    if b["name"] == "opencode":  # OpenRouter 모델은 수백 개라 찾기가 있는 고르기 화면(DV-614) — 앱이 r·m을 붙인다
+        out["model"] = {"type": "model", "label": "기본 모델", "do": go("admin.cc/models", b="opencode")}
+    elif tool := model_sheet_data({"model": "", "effort": ""}, ui.model_choices(b), note=NEW_MODEL_NOTE, act="draft"):
+        out["model"] = tool
+    return out
+
+
+def state_data(ctx: UiContext) -> dict:
+    """GET /api/cc/state: 레포(최근에 일한 것이 위 — 홈 레포 탭·새 세션 레포 시트와 같은 순서) · 에이전트(backends). 엔진이 꺼져 있으면 off."""
+    ui._owner_only(ctx)
+    clock = Clock()
+    try:
+        repos = ui._engine(ctx).repos()
+        clock.lap("repos")
+        backends = ui._backends(ctx)
+        clock.lap("backends")
+        if repos:
+            repos = by_recent(repos, ui._engine(ctx).sessions("open", ui.ARCHIVE_LIMIT))
+            clock.lap("sessions")
+    except EngineOff:
+        return {"v": STATE_VERSION, "off": True, "repos": [], "backends": []}
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    clock.log("state")
+    return {"v": STATE_VERSION, "repos": [{"id": str(r["id"]), "name": r["name"], "path": r["path"]} for r in repos],
+            "backends": [backend_data(b) for b in backends]}
+
+
+def repo_git_data(ctx: UiContext, rid: int) -> dict:
+    """GET /api/cc/repos/{id}/git: 새 세션 브랜치 칩 재료(SDUI new_tools·cc_view.new_tools_data와 같은 값). git 레포가 아니면 {"git": false}.
+    worktree 줄(새 worktree에서 시작 ↔ 레포 폴더에서 시작)은 앱이 고른 에이전트·worktree로 붙인다 — 재료는 top·here·new_label."""
+    ui._owner_only(ctx)
+    clock = Clock()
+    g = ui._call(ui._engine(ctx).repo_git, rid)
+    clock.lap("git")
+    clock.log(f"git r={rid}")
+    if not g.get("git"):
+        return {"git": False}
+    return {"git": True, "top": bool(g.get("top")), "here": f"지금 브랜치 {g.get('branch') or g.get('head')}에서 그대로",
+            "new_label": ui.branch_chip_label(g, True),
+            "tool": branch_sheet_data(g, None, rid, ui.branch_chip_label(g), act="switch_repo")}
+
+
+# 같은 cid로 다시 온 열기(응답을 잃고 앱이 다시 보냄)는 처음 연 세션을 돌려준다 — (집주인, cid) → (세션 id, 연 때)
+_STARTED: dict[tuple[int, str], tuple[int, float]] = {}
+_STARTED_LOCK = threading.Lock()
+STARTED_TTL = 600
+
+
+def start_session(ctx: UiContext, body: dict) -> dict:
+    """POST /api/cc/sessions: 세션을 연다(SDUI admin.cc/new start와 같은 검사·같은 엔진 호출). 고른 값은 몸통에 실려 온다 — 서버 draft를 읽지 않는다.
+    몸통: repo_id(레포 없는 대화는 없음 + model) · backend · model · effort · worktree · text · files(맡긴 파일 id) · tf·title · cid."""
+    ui._owner_only(ctx)
+    text = str(body.get("text") or "").strip()
+    files = [f for f in body.get("files") or [] if isinstance(f, str) and f]
+    if len(files) > ui.MAX_FILES:
+        raise UiError(f"파일은 {ui.MAX_FILES}개까지 붙일 수 있어요")
+    if not text and not files:
+        raise UiError("첫 메시지를 적거나 파일을 붙여 주세요")
+    backend = str(body.get("backend") or "claude")
+    extra: dict[str, Any] = {} if backend == "claude" else {"backend": backend}
+    repo_id = body.get("repo_id")
+    if repo_id is None:  # 레포 없는 대화(openrouter): 레포 대신 모델
+        if not body.get("model"):
+            raise UiError("레포를 골라 주세요")
+        repo_id = 0
+    elif not isinstance(repo_id, int) or isinstance(repo_id, bool) or repo_id <= 0:
+        raise UiError("레포를 골라 주세요")
+    extra.update({k: str(body[k]) for k in ("model", "effort") if body.get(k)})
+    if body.get("worktree") and repo_id:
+        extra["worktree"] = True
+    if body.get("tf") and repo_id:  # [그리핀에서 이어 얘기하기](LEADER-618) — 첫 메시지가 링크뿐이라 제목도 따로
+        extra.update(tf_root=str(body["tf"]), title=str(body.get("title") or ""))
+    cid = str(body.get("cid") or "")[:80]
+    key = (ctx.user.id, cid)
+    with _STARTED_LOCK:  # 같은 cid 둘이 겹쳐 와도 세션은 하나
+        now = time.time()
+        for k in [k for k, (_, at) in _STARTED.items() if now - at > STARTED_TTL]:
+            del _STARTED[k]
+        if cid and key in _STARTED:
+            return {"session": {"id": _STARTED[key][0]}, "again": True}
+        s = ui._call(ui._engine(ctx).create_session, repo_id, text, files, **extra)
+        if cid:
+            _STARTED[key] = (s["id"], now)
+    ui._DRAFTS.pop((ctx.user.id, repo_id), None)  # 옛 길에서 고른 것이 남아 있으면 지운다(SDUI start와 같다)
+    ctx.invalidate(ui.TOPIC)
+    return {"session": {"id": s["id"]}}
+
+
+def switch_branch(ctx: UiContext, rid: int, branch: str) -> dict:
+    """POST /api/cc/repos/{id}/switch: 레포 폴더를 그 브랜치로(SDUI admin.cc/new switch_repo와 같다 — 커밋 안 한 변경·strict·도는 세션은 엔진이 막는다)."""
+    ui._owner_only(ctx)
+    if not branch:
+        raise UiError("브랜치를 골라 주세요")
+    ui._call(ui._engine(ctx).repo_switch, rid, branch)
+    ctx.invalidate(ui.TOPIC)
+    return {"toast": f"레포 폴더를 {branch} 브랜치로 바꿨어요"}
 
 
 # ── 작은 화면들(DV-804) ──

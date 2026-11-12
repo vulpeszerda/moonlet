@@ -1,0 +1,661 @@
+{
+ "claude": {
+  "tool": {
+   "type": "model",
+   "label": "Opus 5.5 (1M) · 중간",
+   "model": "",
+   "effort": "",
+   "choices": [
+    {
+     "id": "",
+     "name": "기본",
+     "efforts": [
+      "",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultracode"
+     ],
+     "effort_default": "medium",
+     "note": "지금 Opus 5.5 (1M) · 노력 중간",
+     "resolved": "Opus 5.5 (1M)"
+    },
+    {
+     "id": "opus",
+     "name": "opus",
+     "efforts": [
+      "",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultracode"
+     ],
+     "effort_default": "medium",
+     "note": "복잡한 작업과 일상 업무"
+    },
+    {
+     "id": "sonnet",
+     "name": "sonnet",
+     "efforts": [
+      "",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultracode"
+     ],
+     "effort_default": "medium",
+     "note": "간단한 작업에 효율적"
+    },
+    {
+     "id": "haiku",
+     "name": "haiku",
+     "efforts": [
+      "",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultracode"
+     ],
+     "effort_default": "medium",
+     "note": "가장 빠른 답"
+    }
+   ],
+   "efforts": {
+    "": "기본",
+    "low": "낮음",
+    "medium": "중간",
+    "high": "높음",
+    "xhigh": "매우 높음",
+    "max": "최대",
+    "ultracode": "ultracode"
+   },
+   "effort_shown": "기본 · 중간",
+   "effort_locked": null,
+   "effort_base": "지금 medium · 모델마다 정해진 기본값",
+   "note": "첫 메시지부터 이 모델로 해요.",
+   "op": "draft"
+  },
+  "picks": [
+   [
+    "",
+    "",
+    "Opus 5.5 (1M) · 중간",
+    "기본 · 중간",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "",
+    "low",
+    "Opus 5.5 (1M) · 낮음",
+    "낮음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "",
+    "medium",
+    "Opus 5.5 (1M) · 중간",
+    "중간",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "",
+    "high",
+    "Opus 5.5 (1M) · 높음",
+    "높음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "",
+    "xhigh",
+    "Opus 5.5 (1M) · 매우 높음",
+    "매우 높음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "",
+    "max",
+    "Opus 5.5 (1M) · 최대",
+    "최대",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "",
+    "ultracode",
+    "Opus 5.5 (1M) · ultracode",
+    "ultracode",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "opus",
+    "",
+    "opus · 중간",
+    "기본 · 중간",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "opus",
+    "low",
+    "opus · 낮음",
+    "낮음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "opus",
+    "medium",
+    "opus · 중간",
+    "중간",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "opus",
+    "high",
+    "opus · 높음",
+    "높음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "opus",
+    "xhigh",
+    "opus · 매우 높음",
+    "매우 높음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "opus",
+    "max",
+    "opus · 최대",
+    "최대",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "opus",
+    "ultracode",
+    "opus · ultracode",
+    "ultracode",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "sonnet",
+    "",
+    "sonnet · 중간",
+    "기본 · 중간",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "sonnet",
+    "low",
+    "sonnet · 낮음",
+    "낮음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "sonnet",
+    "medium",
+    "sonnet · 중간",
+    "중간",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "sonnet",
+    "high",
+    "sonnet · 높음",
+    "높음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "sonnet",
+    "xhigh",
+    "sonnet · 매우 높음",
+    "매우 높음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "sonnet",
+    "max",
+    "sonnet · 최대",
+    "최대",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "sonnet",
+    "ultracode",
+    "sonnet · ultracode",
+    "ultracode",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "haiku",
+    "",
+    "haiku · 중간",
+    "기본 · 중간",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "haiku",
+    "low",
+    "haiku · 낮음",
+    "낮음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "haiku",
+    "medium",
+    "haiku · 중간",
+    "중간",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "haiku",
+    "high",
+    "haiku · 높음",
+    "높음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "haiku",
+    "xhigh",
+    "haiku · 매우 높음",
+    "매우 높음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "haiku",
+    "max",
+    "haiku · 최대",
+    "최대",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "haiku",
+    "ultracode",
+    "haiku · ultracode",
+    "ultracode",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ]
+  ]
+ },
+ "grok": {
+  "tool": {
+   "type": "model",
+   "label": "grok-4.7 · 높음",
+   "model": "",
+   "effort": "",
+   "choices": [
+    {
+     "id": "",
+     "name": "기본",
+     "efforts": [
+      ""
+     ],
+     "effort_default": "high",
+     "fixed": true,
+     "note": "지금 grok-4.7 · 노력 높음",
+     "resolved": "grok-4.7"
+    }
+   ],
+   "efforts": {
+    "": "기본"
+   },
+   "effort_shown": "기본 · 높음",
+   "effort_locked": "기본 · 높음",
+   "effort_base": "지금 high · 모델마다 정해진 기본값",
+   "note": "이 에이전트는 CLI 기본 모델·노력으로만 돌아요.",
+   "op": "draft"
+  },
+  "picks": [
+   [
+    "",
+    "",
+    "grok-4.7 · 높음",
+    "기본 · 높음",
+    "기본 · 높음",
+    "지금 high · 모델마다 정해진 기본값"
+   ]
+  ]
+ },
+ "codex": {
+  "tool": {
+   "type": "model",
+   "label": "GPT-6.1-Sol · 낮음",
+   "model": "",
+   "effort": "",
+   "choices": [
+    {
+     "id": "",
+     "name": "기본",
+     "efforts": [
+      "",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "effort_default": "low",
+     "no_effort": false,
+     "note": "지금 GPT-6.1-Sol · 노력 낮음",
+     "resolved": "GPT-6.1-Sol"
+    },
+    {
+     "id": "gpt-6.1-sol",
+     "name": "GPT-6.1-Sol",
+     "note": "Latest workhorse model for coding and everyday work.",
+     "efforts": [
+      "",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+     ],
+     "effort_default": "low",
+     "no_effort": false
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "GPT-6-Luna",
+     "note": "Fast model for simple tasks.",
+     "efforts": [
+      "",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "effort_default": "medium",
+     "no_effort": false
+    }
+   ],
+   "efforts": {
+    "": "기본",
+    "low": "낮음",
+    "medium": "중간",
+    "high": "높음",
+    "xhigh": "매우 높음",
+    "max": "최대",
+    "ultra": "ultra"
+   },
+   "effort_shown": "기본 · 낮음",
+   "effort_locked": null,
+   "effort_base": "지금 low · 모델마다 정해진 기본값",
+   "note": "첫 메시지부터 이 모델로 해요.",
+   "op": "draft"
+  },
+  "picks": [
+   [
+    "",
+    "",
+    "GPT-6.1-Sol · 낮음",
+    "기본 · 낮음",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "",
+    "low",
+    "GPT-6.1-Sol · 낮음",
+    "낮음",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "",
+    "medium",
+    "GPT-6.1-Sol · 중간",
+    "중간",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "",
+    "high",
+    "GPT-6.1-Sol · 높음",
+    "높음",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "",
+    "xhigh",
+    "GPT-6.1-Sol · 매우 높음",
+    "매우 높음",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "",
+    "max",
+    "GPT-6.1-Sol · 최대",
+    "최대",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "",
+    "ultra",
+    "GPT-6.1-Sol · ultra",
+    "ultra",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "gpt-6.1-sol",
+    "",
+    "GPT-6.1-Sol · 낮음",
+    "기본 · 낮음",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "gpt-6.1-sol",
+    "low",
+    "GPT-6.1-Sol · 낮음",
+    "낮음",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "gpt-6.1-sol",
+    "medium",
+    "GPT-6.1-Sol · 중간",
+    "중간",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "gpt-6.1-sol",
+    "high",
+    "GPT-6.1-Sol · 높음",
+    "높음",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "gpt-6.1-sol",
+    "xhigh",
+    "GPT-6.1-Sol · 매우 높음",
+    "매우 높음",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "gpt-6.1-sol",
+    "max",
+    "GPT-6.1-Sol · 최대",
+    "최대",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "gpt-6.1-sol",
+    "ultra",
+    "GPT-6.1-Sol · ultra",
+    "ultra",
+    null,
+    "지금 low · 모델마다 정해진 기본값"
+   ],
+   [
+    "gpt-6-luna",
+    "",
+    "GPT-6-Luna · 중간",
+    "기본 · 중간",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "gpt-6-luna",
+    "low",
+    "GPT-6-Luna · 낮음",
+    "낮음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "gpt-6-luna",
+    "medium",
+    "GPT-6-Luna · 중간",
+    "중간",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "gpt-6-luna",
+    "high",
+    "GPT-6-Luna · 높음",
+    "높음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "gpt-6-luna",
+    "xhigh",
+    "GPT-6-Luna · 매우 높음",
+    "매우 높음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "gpt-6-luna",
+    "max",
+    "GPT-6-Luna · 최대",
+    "최대",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ]
+  ]
+ },
+ "kimi": {
+  "tool": {
+   "type": "model",
+   "label": "K2.8 Preview · 최대",
+   "model": "",
+   "effort": "",
+   "choices": [
+    {
+     "id": "",
+     "name": "기본",
+     "efforts": [
+      ""
+     ],
+     "effort_default": "max",
+     "no_effort": false,
+     "note": "지금 K2.8 Preview · 노력 최대",
+     "resolved": "K2.8 Preview"
+    },
+    {
+     "id": "kimi-code/kimi-for-coding",
+     "name": "K2.8 Preview",
+     "note": "기본 모델",
+     "efforts": [
+      ""
+     ],
+     "effort_default": "max",
+     "no_effort": false
+    },
+    {
+     "id": "kimi-code/kimi-for-coding-highspeed",
+     "name": "K2.7 Code Highspeed",
+     "note": "",
+     "efforts": [
+      ""
+     ],
+     "effort_default": null,
+     "no_effort": true
+    }
+   ],
+   "efforts": {
+    "": "기본"
+   },
+   "effort_shown": "기본 · 최대",
+   "effort_locked": "기본 · 최대",
+   "effort_base": "지금 max · 모델마다 정해진 기본값",
+   "note": "첫 메시지부터 이 모델로 해요.",
+   "op": "draft"
+  },
+  "picks": [
+   [
+    "",
+    "",
+    "K2.8 Preview · 최대",
+    "기본 · 최대",
+    "기본 · 최대",
+    "지금 max · 모델마다 정해진 기본값"
+   ],
+   [
+    "kimi-code/kimi-for-coding",
+    "",
+    "K2.8 Preview · 최대",
+    "기본 · 최대",
+    "기본 · 최대",
+    "지금 max · 모델마다 정해진 기본값"
+   ],
+   [
+    "kimi-code/kimi-for-coding-highspeed",
+    "",
+    "K2.7 Code Highspeed · 노력 없음",
+    "기본",
+    "노력 없음",
+    "모델마다 정해진 기본값"
+   ]
+  ]
+ }
+}
