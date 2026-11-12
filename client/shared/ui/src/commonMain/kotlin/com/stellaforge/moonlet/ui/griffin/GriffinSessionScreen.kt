@@ -15,16 +15,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,9 +65,11 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.ScreenLink
 import com.stellaforge.moonlet.core.griffin.Band
@@ -76,7 +78,6 @@ import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.Waiting
 import com.stellaforge.moonlet.core.griffin.WaitingItem
-import com.stellaforge.moonlet.core.ui.FoldStore
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
@@ -85,6 +86,7 @@ import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.scrolledState
+import com.stellaforge.moonlet.ui.components.BadgedIconButton
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.MoonletButton
@@ -137,13 +139,10 @@ private const val MORE = "#more"
 private const val LIVE = "#live"
 private const val EMPTY = "#empty"
 
-/** 접힌 진행 띠의 펼침을 기기에 기억하는 이름(SDUI disclosure remember와 같은 이름 — 새 화면으로 바꿔도 이어진다). */
-private const val BAND_FOLD = "cc.tf_band"
-
 /**
  * 네이티브 그리핀 대화 화면(집주인 지시 LEADER-704). 지금 SDUI 대화(렌더러 25)와 같은 자리·같은 동작:
  * 상단 바(제목 · 상태·레포 부제 · [⋮] 세션 메뉴) → 대화(보관 카드 · 칩 · [이전 보기] · 지난 대화 · 지금 턴 · 질문 카드) →
- * 입력창 바로 위 대기 말풍선 · tf 진행 띠 → 맨 아래 떠 있는 두 줄 카드 입력창.
+ * 대화 왼쪽 위 tf 진행 버튼(LEADER-781) · 입력창 바로 위 대기 말풍선 → 맨 아래 떠 있는 두 줄 카드 입력창.
  * [onOpen]: 앱 안 화면(route·params)을 지금 탭 스택에 쌓는다. [onOpenUrl]: 바깥 주소를 브라우저로. [onLeave]: 보관한 뒤 목록으로.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -157,7 +156,6 @@ internal fun GriffinSessionScreen(
     onOpen: (String, Map<String, String>) -> Unit,
     onOpenUrl: (String) -> Unit,
     onLeave: () -> Unit,
-    folds: FoldStore? = null,
     onClose: (() -> Unit)? = null,
     onFold: (() -> Unit)? = null,
     live: Boolean = true,
@@ -227,7 +225,7 @@ internal fun GriffinSessionScreen(
                         Text("이 맥에서 Claude Code를 띄우는 세션 엔진이 아직 설치되지 않았거나 멈춰 있어요. 엔진이 다시 뜨면 이 화면이 저절로 이어져요.".keepWords(),
                             style = MaterialTheme.typography.bodySmall, color = MoonletTheme.colors.textMuted)
                     }
-                    else -> Conversation(v, session, listState, folds, openLink, copy, perform) { s -> sheet = s }
+                    else -> Conversation(v, session, listState, openLink, copy, perform) { s -> sheet = s }
                 }
             }
             sheet?.let { s -> GriffinSheetHost(s, v?.title.orEmpty(), v?.menu.orEmpty(), { n, a -> session.op(n, a) }, { sheet = it }, perform) }
@@ -250,7 +248,6 @@ private fun Conversation(
     v: GriffinView,
     session: GriffinSession,
     listState: LazyListState,
-    folds: FoldStore?,
     open: OpenLink,
     copy: (String, String) -> Unit,
     perform: (GriffinDo) -> Unit,
@@ -413,6 +410,10 @@ private fun Conversation(
             FindBar(find, hits, Modifier.align(Alignment.TopCenter).padding(top = LocalTopBarInset.current + Space.SM)
                 .padding(horizontal = Inset.PAGE).onSizeChanged { findHeight = it.height + gap * 2 })
         }
+        // tf 진행은 대화 왼쪽 위에 뜬 버튼(LEADER-781) — 찾기 칸이 열려 있으면 같은 자리라 숨긴다
+        if (!find.open) v.band?.let { band ->
+            TfBand(band, perform, Modifier.align(Alignment.TopStart).padding(top = LocalTopBarInset.current + Space.SM, start = Inset.PAGE))
+        }
         // 대기 말풍선이 있으면 그 위 끝부터 바닥까지를 바탕색으로 덮는다(LEADER-690) — 그리핀 카드만 있으면 덮지 않는다
         val waiting = v.waiting.orEmpty(queued)
         val fade = if (waiting != null) {
@@ -428,7 +429,7 @@ private fun Conversation(
                 .then(fade).padding(bottom = composerBottom(barInset)),
         ) {
             waiting?.let { WaitingQueue(it, session, Modifier.fillMaxWidth().padding(top = QueueFadeTop)) }
-            if (v.band != null || v.reconnecting != null) Dock(v, folds, perform)
+            v.reconnecting?.let { Dock(it) }
             // 대기열로 가는 글은 대화에 새 줄이 생기지 않으니 맨 위 붙이기를 걸지 않는다(LEADER-730)
             Composer(v, session, open, perform, openSheet) { if (!v.composer.queues) stick.arm(serverPin) }
         }
@@ -553,61 +554,56 @@ private fun WaitingQueue(w: Waiting, session: GriffinSession, modifier: Modifier
 }
 
 /**
- * 입력창 바로 위 떠 있는 버블(SDUI dock, LEADER-587·590): 엔진에 다시 연결하는 중 안내 · tf 진행 띠.
+ * 입력창 바로 위 떠 있는 버블(SDUI dock, LEADER-587·590): 엔진에 다시 연결하는 중 안내. tf 진행은 좌상단 [TfBand]로 옮겼다(LEADER-781).
  * 대화는 버블 뒤로 흐르고, 높이는 화면의 30% + 머리 줄까지 — 넘으면 안에서 스크롤한다.
  */
 @Composable
-private fun Dock(v: GriffinView, folds: FoldStore?, perform: (GriffinDo) -> Unit) {
+private fun Dock(reconnecting: String) {
     val c = MoonletTheme.colors
     val shape = RoundedCornerShape(Radius.LG)
     Surface(
         Modifier.fillMaxWidth().padding(top = Space.SM).dockHeightLimit().floatingShadow(shape, c.isDark).testTag("screen-dock"),
         shape = shape, color = c.surfaceRaised, contentColor = c.text, border = floatingEdge(c),
     ) {
-        Column(Modifier.padding(horizontal = Space.MD, vertical = Space.XS), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
-            v.reconnecting?.let {
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(MoonletIcons.Refresh, contentDescription = null, tint = c.textMuted)
-                    Text(it.keepWords(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                }
-                if (v.band != null) HorizontalDivider(color = c.line)
-            }
-            v.band?.let { BandView(it, folds, perform) }
+        Row(Modifier.padding(horizontal = Space.MD, vertical = Space.XS), horizontalArrangement = Arrangement.spacedBy(Space.SM),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(MoonletIcons.Refresh, contentDescription = null, tint = c.textMuted)
+            Text(reconnecting.keepWords(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
         }
     }
 }
 
 /**
- * tf 진행 띠(LEADER-582 → 587 → 590): 행은 지시마다 [상태 점(내 답 기다림은 노란 알약) · 번호 · 제목 한 줄] + 진행 한 줄, 누르면 그 tf 티켓.
- * 지시가 둘 이하면 행을 그대로, 넘으면 "tf 진행 중 N · 내 답 N" 한 줄로 접고(펼침은 기기에 기억) 펼치면 모든 행과 [모두 보기].
+ * tf 진행(LEADER-582 → 587 → 590 → 781): 대화 왼쪽 위에 뜬 둥근 버튼(진행 중 개수 배지 — 내 답을 기다리는 일이 있으면 노랑).
+ * 누르면 버튼 아래로 드롭다운 목록: 지시마다 [상태 점(내 답 기다림은 노란 알약) · 번호 · 제목 한 줄] + 진행 한 줄, 누르면 그 tf 티켓.
+ * 접기 없이 모든 행, 맨 아래 [이 대화의 tf 지시 모두 보기]. 폭 = 화면 − 32dp(최대 360dp), 높이는 화면의 50%까지 — 넘으면 안에서 스크롤.
  */
 @Composable
-private fun BandView(band: Band, folds: FoldStore?, perform: (GriffinDo) -> Unit) {
+private fun TfBand(band: Band, perform: (GriffinDo) -> Unit, modifier: Modifier) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
-    val rows: @Composable () -> Unit = {
-        band.rows.forEach { r ->
-            Column(Modifier.fillMaxWidth().clickable(enabled = r.action != null) { r.action?.let(perform) }.padding(vertical = Space.XS)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
-                    if (r.ask) StatusIndicator("내 답", "human") else StatusIndicator("", r.tone, StatusStyle.DOT)
-                    Text(r.id, style = type.labelSmall, color = c.textMuted)
-                    Text(r.title, style = type.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+    var open by remember { mutableStateOf(false) }
+    val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.let { DpSize(it.width.toDp(), it.height.toDp()) } }
+    val go = { d: GriffinDo -> open = false; perform(d) }
+    Box(modifier) {
+        BadgedIconButton(MoonletIcons.Tree, "tf 진행 중 ${band.count}개", band.count, { open = true }, Modifier.testTag("tf-band"),
+            tone = if (band.asks > 0) "human" else "accent")
+        DropdownMenu(open, { open = false },
+            Modifier.width((window.width - 32.dp).coerceIn(0.dp, 360.dp)).heightIn(max = window.height * 0.5f).testTag("tf-band-menu")) {
+            band.rows.forEach { r ->
+                Column(Modifier.fillMaxWidth().clickable(enabled = r.action != null) { r.action?.let(go) }
+                    .padding(horizontal = Space.LG, vertical = Space.SM)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
+                        if (r.ask) StatusIndicator("내 답", "human") else StatusIndicator("", r.tone, StatusStyle.DOT)
+                        Text(r.id, style = type.labelSmall, color = c.textMuted)
+                        Text(r.title, style = type.bodyMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    }
+                    Text(r.line, style = type.bodySmall, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(r.line, style = type.bodySmall, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        }
-    }
-    if (!band.fold) return Column(verticalArrangement = Arrangement.spacedBy(Space.XS)) { rows() }
-    var unfolded by remember { mutableStateOf(folds?.get(BAND_FOLD) ?: false) }
-    Fold(band.summary, unfolded, { unfolded = !unfolded; folds?.put(BAND_FOLD, unfolded) }, head = {
-        Row(Modifier.padding(vertical = Space.SM), horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
-            Text("tf 진행 중 ${band.count}", style = type.labelMedium, color = c.textMuted)
-            if (band.asks > 0) StatusIndicator("내 답 ${band.asks}", "human")
-        }
-    }) {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
-            rows()
-            band.all?.let { MoonletButton("이 대화의 tf 지시 모두 보기", { perform(it) }, variant = ButtonVariant.TEXT) }
+            band.all?.let { all ->
+                Box(Modifier.padding(horizontal = Space.SM)) { MoonletButton("이 대화의 tf 지시 모두 보기", { go(all) }, variant = ButtonVariant.TEXT) }
+            }
         }
     }
 }

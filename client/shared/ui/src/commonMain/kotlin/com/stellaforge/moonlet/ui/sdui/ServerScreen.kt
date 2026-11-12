@@ -948,7 +948,6 @@ private fun GriffinEntry(
         // 바깥 브라우저는 늘 공개 주소로 연다(LAN 주소는 앱만 안다 — AR-36)
         onOpenUrl = { url -> runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, url)) } },
         onLeave = { if (entry === vm.current) vm.back() },
-        folds = core.folds,
         onClose = onClose,
         onFold = onFold,
     )
