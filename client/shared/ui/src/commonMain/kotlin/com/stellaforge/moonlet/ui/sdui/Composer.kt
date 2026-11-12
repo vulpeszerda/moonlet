@@ -32,6 +32,9 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.runtime.derivedStateOf
+import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -199,6 +202,20 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         if (next != filler) filler = next
     }
 
+    /**
+     * 붙인 줄 위의 앞 대화가 모두 상단 바([topPx], 바가 숨으면 상태 표시줄) 뒤에 들어갔나. 그러면 목록을 바 아래끝에서 잘라 그린다([veilAbovePin]).
+     * 붙인 자리는 앞 메시지 끝을 바 아래끝에 딱 맞추므로 앞 답의 끝줄·아이콘이 반투명 바(DV-494) 뒤에 비쳤다(LEADER-764).
+     * 사람이 위로 올려 앞 대화가 바 아래로 나오거나, 내려 읽어 붙인 줄이 바 뒤로 들어가면 보통처럼 바 뒤에도 비친다.
+     */
+    fun veils(info: LazyListLayoutInfo, topPx: Float): Boolean {
+        val key = pinned ?: return false
+        val items = info.visibleItemsInfo
+        val pin = items.firstOrNull { it.key == key } ?: return false
+        val start = info.viewportStartOffset // 줄 offset은 목록 위 여백 끝 기준 — 빼면 목록 위끝 기준
+        if (pin.offset - start < topPx - 1) return false
+        return items.none { it.index < pin.index && it.offset + it.size - start > topPx + 1 }
+    }
+
     /** 맨 아래로 내리고 다시 따라간다. 붙여 둔 줄도 놓는다. "맨 아래로" 버튼은 [animate]로 부드럽게 내려간다(LEADER-681). */
     suspend fun jump(animate: Boolean = false) {
         pinned = null
@@ -206,6 +223,19 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         lift = 0
         follow = true
         if (animate) state.animateScrollToEnd() else state.scrollToEnd()
+    }
+}
+
+/** 내 말을 붙여 둔 채 앞 대화가 다 상단 바 뒤에 있으면 바 뒤로는 그리지 않는다([StickBottom.veils], LEADER-764). 목록(LazyColumn)에 단다. */
+@Composable
+internal fun Modifier.veilAbovePin(stick: StickBottom?, state: LazyListState): Modifier {
+    if (stick == null) return this
+    val top = with(LocalDensity.current) { LocalTopBarInset.current.toPx() }
+    val veil by remember(stick, state, top) { derivedStateOf { stick.veils(state.layoutInfo, top) } }
+    return drawWithContent {
+        if (!veil) drawContent()
+        // 옆으로는 넉넉히(줄 그림자·bleed) — 위만 자른다
+        else clipRect(left = -size.width, top = top, right = size.width * 2, bottom = size.height * 2) { this@drawWithContent.drawContent() }
     }
 }
 

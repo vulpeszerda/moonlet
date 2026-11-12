@@ -441,6 +441,8 @@ class ComposerTest {
                 frames(scene)
                 val mine = "ev:${before + 1}"
                 assertEquals(12 to false, list.pinnedAt(mine, bar), "보낸 직후 내 말이 맨 위, 바 아래에 앞 줄 없음($before, 바 $bar)")
+                // LEADER-764: 바 뒤(반투명 상단 바·상태 표시줄 자리)에도 앞 답 끝이 비치지 않는다
+                if (bar > 0) assertFalse(drawsBehindBar(bar), "보낸 직후 바 뒤에 앞 대화가 그려지지 않는다($before)")
                 screen = pinned(before + 1, pin = before + 1, answer = 2) // 답이 짧게 들어옴
                 frames(scene)
                 assertEquals(12 to false, list.pinnedAt(mine, bar), "답이 짧아도 내 말은 맨 위($before, 바 $bar)")
@@ -451,6 +453,8 @@ class ComposerTest {
                 runBlocking { list.scrollBy(-150f) } // 위로 올려 앞 대화와 내 말을 함께 본다
                 frames(scene)
                 assertEquals(setOf(12), list.rowGaps(), "위로 올려도 줄 간격이 모두 같다($before, 바 $bar)")
+                // 짧은 대화는 올려도 맨 위 여백뿐이라 긴 대화만 본다
+                if (bar > 0 && before == 40) assertTrue(drawsBehindBar(bar), "위로 올리면 보통처럼 바 뒤에도 비친다($before)")
                 tap(WIDTH / 2f, (HEIGHT - BAR - 64 - 8 - 20).toFloat(), n = 0) // "맨 아래로"
                 assertTrue(list.glides(scene), "맨 아래로도 부드럽게 내려간다($before, 바 $bar)") // LEADER-681
                 frames(scene, 60)
@@ -460,6 +464,16 @@ class ComposerTest {
                 assertFalse(list.canScrollForward, "그다음은 다시 따라간다($before)")
             }
         }
+    }
+
+    /**
+     * 목록 맨 위 [bar]dp 띠(상단 바 뒤)에 목록이 무엇이든 그렸나 — 바탕색이 아닌 점이 있나.
+     * 이 시험 화면은 화면 틀 없이 ServerScreenContent 제 제목 줄(TopAppBar 64dp)이 위에 있어 목록은 그 아래에서 시작한다.
+     */
+    private fun Run.drawsBehindBar(bar: Int): Boolean {
+        val bitmap = Bitmap.makeFromImage(scene.render(clock))
+        val bg = LightMoonletColors.bg.toArgb()
+        return (TITLE until TITLE + bar).any { y -> (0 until WIDTH).any { x -> bitmap.getColor(x, y) != bg } }
     }
 
     /** 몇 프레임 동안 스크롤 자리가 세 군데 이상을 지나나 — 한 프레임에 건너뛰면(순간이동) 두 군데뿐이다. */
@@ -682,5 +696,6 @@ class ComposerTest {
         const val WIDTH = 360
         const val HEIGHT = 640
         const val BAR = 76
+        const val TITLE = 64
     }
 }
