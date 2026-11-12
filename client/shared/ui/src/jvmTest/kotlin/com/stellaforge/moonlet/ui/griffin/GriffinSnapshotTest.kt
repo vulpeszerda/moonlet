@@ -19,12 +19,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
+import com.stellaforge.moonlet.core.griffin.GriffinData
 import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinNew
 import com.stellaforge.moonlet.core.griffin.GriffinPage
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.GriffinState
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.griffin.RepoGit
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
@@ -95,6 +98,7 @@ class GriffinSnapshotTest {
             File(out, "$name.repo-add.native.phone.png").writeBytes(png(draw(adding, WIDTH, PHONE_HEIGHT)))
             File(out, "$name.repo-add.ime.native.phone.png").writeBytes(png(draw(adding, WIDTH, IME_HEIGHT)))
         }
+        drawAppScenes(dir, out)
         // 새 세션(griffin/new/<이름>.json — 서버 GET /api/cc/new, DV-804): SDUI 그림 <이름>.phone.png 옆에
         for (file in File(dir, "griffin/new").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }) {
             val data = json.decodeFromString(GriffinNew.serializer(), file.readText())
@@ -209,6 +213,43 @@ class GriffinSnapshotTest {
         override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
         override suspend fun list(params: Map<String, String>, q: String) = list!!
         override suspend fun newSession(params: Map<String, String>) = new!!
+    }
+
+    /** 새 앱 길(DV-924)의 서버 데이터 한 장면: 저장소(`/api/cc/state`) · 고른 레포 브랜치 칩(`/repos/{id}/git`). [held]면 git 응답을 붙잡는다. */
+    private class AppScene(val params: Map<String, String>, val state: GriffinState, val git: RepoGit?)
+
+    private fun appScene(text: String): AppScene {
+        val o = json.parseToJsonElement(text).jsonObject
+        return AppScene(o.getValue("params").jsonObject.mapValues { it.value.jsonPrimitive.content },
+            json.decodeFromJsonElement(GriffinState.serializer(), o.getValue("state")),
+            (o["git"] as? JsonObject)?.let { json.decodeFromJsonElement(RepoGit.serializer(), it) })
+    }
+
+    private class AppRepo(private val scene: AppScene, private val held: Boolean) : GriffinRepository {
+        override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = error("안 부름")
+        override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
+        override suspend fun state() = scene.state
+        override suspend fun repoGit(rid: String): RepoGit = if (held) awaitCancellation() else scene.git ?: RepoGit()
+    }
+
+    /** 새 앱 길 새 세션: 저장소가 찬 채로 열어 첫 프레임부터(UX-173). .app = git 응답 뒤, .app-branch-wait = git 응답 전(브랜치 칩만 흐림). */
+    private fun drawAppScenes(dir: File, out: File) {
+        for (file in File(dir, "griffin/app").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }) {
+            val scene = appScene(file.readText())
+            val name = file.nameWithoutExtension
+            for ((suffix, held) in listOf("app" to false, "app-branch-wait" to true)) {
+                val state = {
+                    val repo = AppRepo(scene, held)
+                    val store = GriffinData(repo).also { runBlocking { it.refresh() } }
+                    GriffinNewState(repo, scene.params, CoroutineScope(Dispatchers.Unconfined), { _, _, _ -> emptyList() }, {}, store = store)
+                }
+                val screen: @Composable () -> Unit = {
+                    Phone { GriffinNewScreen(remember { state() }, emptyFlow(), remember { LazyListState() }, onBack = {}, onOpenLink = {}, live = false) }
+                }
+                File(out, "$name.$suffix.native.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT)))
+                File(out, "$name.$suffix.native.dark.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
+            }
+        }
     }
 
     private companion object {

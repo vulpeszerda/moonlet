@@ -7,6 +7,12 @@ import com.stellaforge.moonlet.core.claude.ClaudePendingLogin
 import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinNew
 import com.stellaforge.moonlet.core.griffin.GriffinPage
+import com.stellaforge.moonlet.core.griffin.GriffinState
+import com.stellaforge.moonlet.core.griffin.RepoGit
+import com.stellaforge.moonlet.core.griffin.StartRequest
+import com.stellaforge.moonlet.core.griffin.Started
+import com.stellaforge.moonlet.core.griffin.SwitchRequest
+import com.stellaforge.moonlet.core.griffin.Toasted
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpRequest
 import com.stellaforge.moonlet.core.griffin.OpResult
@@ -150,6 +156,16 @@ class MoonletApi(
         call(HttpMethod.Get, "api/cc/new" + params.entries.joinToString("&", prefix = if (params.isEmpty()) "" else "?") {
             "${it.key}=${it.value.encodeURLParameter()}"
         })
+
+    // ---- 그리핀 도메인 데이터·전용 동작(DV-924) ----
+    internal suspend fun griffinState(): GriffinState = call(HttpMethod.Get, "api/cc/state")
+
+    internal suspend fun griffinRepoGit(rid: String): RepoGit = call(HttpMethod.Get, "api/cc/repos/${rid.encodeURLParameter()}/git")
+
+    internal suspend fun griffinSwitch(rid: String, request: SwitchRequest): Toasted =
+        call(HttpMethod.Post, "api/cc/repos/${rid.encodeURLParameter()}/switch") { setBody(request) }
+
+    internal suspend fun griffinStart(request: StartRequest): Started = call(HttpMethod.Post, "api/cc/sessions") { setBody(request) }
 
     /** 알파 작은 화면(DV-804): route + 그 화면 params. */
     internal suspend fun griffinPage(query: Map<String, String>): GriffinPage =

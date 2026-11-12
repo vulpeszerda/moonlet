@@ -1,5 +1,6 @@
 package com.stellaforge.moonlet.core.griffin
 
+import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.network.MoonletApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -181,6 +182,10 @@ data class ModelChoice(
     val note: String? = null,
     val efforts: List<String> = listOf(""),
     val fixed: Boolean = false,
+    /** 노력을 안 줬을 때 이 모델이 쓰는 단계 · 이 모델엔 노력이 없음 · "기본" 줄이 풀린 모델 이름(엔진이 실어 준 값, LEADER-705·708). */
+    @SerialName("effort_default") val effortDefault: String? = null,
+    @SerialName("no_effort") val noEffort: Boolean = false,
+    val resolved: String? = null,
 )
 
 @Serializable
@@ -227,7 +232,35 @@ data class ComposerTool(
     val blocked: String? = null,
     val branches: List<BranchChoice> = emptyList(),
     val strict: StrictSwitch? = null,
-)
+) {
+    /**
+     * 새 세션에서 고른 모델·노력으로 바꾼 모델 칩(DV-924) — 서버 model_sheet_data(draft)·model_chip_label(short)와 같은 글.
+     * 서버가 준 칩은 기본 모델·기본 노력 상태다. 앱이 고른 값을 들고 있어 서버에 묻지 않고 글을 바꾼다.
+     * 기대값은 서버 시험이 만든 고정본(new-model-labels.json)이다 — 서버 규칙이 바뀌면 그 시험이 먼저 걸린다.
+     */
+    fun picked(model: String, effort: String): ComposerTool {
+        if (choices.isEmpty()) return this
+        fun name(e: String) = efforts[e] ?: EFFORT_LABELS[e] ?: e
+        val cur = choices.firstOrNull { it.id == model }
+        val learned = cur?.effortDefault?.takeIf { it.isNotEmpty() }
+        val noEff = cur?.noEffort == true
+        val shownModel = if (model.isNotEmpty()) cur?.name ?: model else choices.firstOrNull { it.id.isEmpty() }?.resolved ?: "기본 모델"
+        val e = effort.ifEmpty { learned.orEmpty() }
+        val chip = when {
+            e.isNotEmpty() -> "$shownModel · ${name(e)}"
+            noEff -> "$shownModel · 노력 없음"
+            else -> shownModel
+        }
+        val shown = if (effort.isNotEmpty() || learned == null) name(effort) else "기본 · ${name(learned)}"
+        val locked = if ((cur?.efforts ?: listOf("")).size <= 1 && (learned != null || noEff)) (if (learned != null) shown else "노력 없음") else null
+        return copy(label = chip, model = model, effort = effort, effortShown = shown, effortLocked = locked,
+            effortBase = learned?.let { "지금 $it · 모델마다 정해진 기본값" } ?: "모델마다 정해진 기본값")
+    }
+}
+
+/** 노력 단계 글(서버 ui/screens/cc.py EFFORT_LABELS와 같다). 칩의 [ComposerTool.efforts]에 없는 단계(고를 수 없는 기본 — grok)에 쓴다. */
+private val EFFORT_LABELS = mapOf("" to "기본", "low" to "낮음", "medium" to "중간", "high" to "높음", "xhigh" to "매우 높음", "max" to "최대",
+    "ultracode" to "ultracode")
 
 @Serializable
 data class Attach(val max: Int = 20, val chunk: Int? = null)
@@ -300,6 +333,68 @@ data class GriffinNew(
     val start: JsonObject = JsonObject(emptyMap()),
     val topics: List<String> = emptyList(),
 )
+
+/**
+ * 에이전트 하나(DV-924, 서버 cc_view.backend_data): [pick]이 repo면 레포에서 돈다(아니면 레포 없는 대화 — openrouter).
+ * [agent]면 새 worktree를 고를 수 있다. [model]은 기본 모델·기본 노력 상태의 모델 칩 재료(OpenCode는 고르기 화면 [ComposerTool.action]).
+ */
+@Serializable
+data class GriffinBackend(
+    val name: String = "",
+    val label: String = "",
+    val pick: String = "repo",
+    val agent: Boolean = false,
+    val model: ComposerTool? = null,
+)
+
+/** 그리핀 도메인 데이터(DV-924, `GET /api/cc/state`): 레포(최근에 일한 것이 위) · 에이전트. 엔진이 꺼져 있으면 [off]. */
+@Serializable
+data class GriffinState(
+    val v: Int = 1,
+    val off: Boolean = false,
+    val repos: List<RepoChoice> = emptyList(),
+    val backends: List<GriffinBackend> = emptyList(),
+)
+
+/**
+ * 새 세션 브랜치 칩 재료(DV-924, `GET /api/cc/repos/{id}/git`). [git]이 아니면 칩이 없다.
+ * [tool]은 레포 폴더 지금 브랜치로 그린 칩 — worktree 줄은 앱이 고른 에이전트·worktree로 붙인다([top]·[here]·[newLabel]).
+ */
+@Serializable
+data class RepoGit(
+    val git: Boolean = false,
+    val top: Boolean = false,
+    val here: String = "",
+    @SerialName("new_label") val newLabel: String = "새 worktree",
+    val tool: ComposerTool? = null,
+)
+
+/** 세션 열기 몸통(DV-924, `POST /api/cc/sessions`) — 앱이 고른 값. 같은 [cid]로 다시 보내면 같은 세션. */
+@Serializable
+data class StartRequest(
+    @SerialName("repo_id") val repoId: Int? = null,
+    val backend: String? = null,
+    val model: String? = null,
+    val effort: String? = null,
+    val worktree: Boolean = false,
+    val text: String = "",
+    val files: List<String> = emptyList(),
+    val tf: String? = null,
+    val title: String? = null,
+    val cid: String? = null,
+)
+
+@Serializable
+data class StartedSession(val id: Int = 0)
+
+@Serializable
+data class Started(val session: StartedSession = StartedSession())
+
+@Serializable
+data class SwitchRequest(val branch: String)
+
+@Serializable
+data class Toasted(val toast: String? = null)
 
 /** 제목 바꾸기: 제목 칸(처음 [value]) + [저장] = SDUI 액션 rename(form title). */
 @Serializable
@@ -673,6 +768,18 @@ interface GriffinRepository {
 
     /** 지금 칸 값으로 다시 그린 작은 화면(예약 폼의 칩 — SDUI 액션 preview와 같다). */
     suspend fun pageWith(route: String, params: Map<String, String>, form: JsonObject, args: JsonObject): GriffinPage = page(route, params)
+
+    /** 그리핀 도메인 데이터(DV-924). null = 이 길이 없는 서버 — 새 세션 화면은 옛 길([newSession])로 그린다. */
+    suspend fun state(): GriffinState? = null
+
+    /** 새 세션 브랜치 칩 재료(DV-924). */
+    suspend fun repoGit(rid: String): RepoGit = RepoGit()
+
+    /** 세션 열기(DV-924) — 연 세션 번호. */
+    suspend fun start(request: StartRequest): Int = throw ApiException(404, "세션을 열 수 없어요")
+
+    /** 레포 폴더를 그 브랜치로(DV-924) — 알림 글. */
+    suspend fun switchBranch(rid: String, branch: String): String? = throw ApiException(404, "브랜치를 바꾸지 못했어요")
 }
 
 class GriffinApi(private val api: MoonletApi) : GriffinRepository {
@@ -695,6 +802,19 @@ class GriffinApi(private val api: MoonletApi) : GriffinRepository {
 
     override suspend fun pageWith(route: String, params: Map<String, String>, form: JsonObject, args: JsonObject): GriffinPage =
         api.griffinPageForm(PageFormRequest(route, params, form, args))
+
+    // 이 길이 없는 서버(404)면 null — 새 세션 화면이 옛 길로 그린다
+    override suspend fun state(): GriffinState? = try {
+        api.griffinState()
+    } catch (e: ApiException) {
+        if (e.status == 404) null else throw e
+    }
+
+    override suspend fun repoGit(rid: String): RepoGit = api.griffinRepoGit(rid)
+
+    override suspend fun start(request: StartRequest): Int = api.griffinStart(request).session.id
+
+    override suspend fun switchBranch(rid: String, branch: String): String? = api.griffinSwitch(rid, SwitchRequest(branch)).toast
 }
 
 @Serializable

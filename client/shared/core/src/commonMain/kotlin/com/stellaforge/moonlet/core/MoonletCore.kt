@@ -11,6 +11,7 @@ import com.stellaforge.moonlet.core.claude.ClaudeAuthRepository
 import com.stellaforge.moonlet.core.data.AdminRepository
 import com.stellaforge.moonlet.core.griffin.GriffinApi
 import com.stellaforge.moonlet.core.griffin.GriffinCache
+import com.stellaforge.moonlet.core.griffin.GriffinData
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinStore
 import com.stellaforge.moonlet.core.griffin.SettingsGriffinStore
@@ -102,6 +103,8 @@ class MoonletCore(private val platform: PlatformServices) {
     val ui = ServerUiRepository(api)
     /** 그리핀 대화 데이터(네이티브 화면, LEADER-704). 갱신 알림은 [ui]의 invalidations를 같이 쓴다. */
     val griffin: GriffinRepository = GriffinApi(api)
+    /** 그리핀 메모리 저장소(레포·에이전트, DV-924). 화면이 서버 화면 모양 대신 이것을 읽는다. */
+    val griffinData = GriffinData(griffin)
     /** 그리핀 알파 세션마다 기기에 둔 마지막 대화·쓰던 글·스크롤 자리(LEADER-724 3). 로그아웃하면 지운다. */
     val griffinCache = GriffinCache(platform.griffinStore, scope)
     val claude = ClaudeAuthRepository(api)
@@ -181,6 +184,7 @@ class MoonletCore(private val platform: PlatformServices) {
             vpn.disconnect()
             messages.unregisterDevice()
             griffinCache.clear()
+            griffinData.clear()
         }
         scope.launch {
             session.state
