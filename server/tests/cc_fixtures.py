@@ -116,7 +116,7 @@ TF_ASK_EVENTS = [
 # 연결 표(엔진 cc_tf_links): 세션 8이 UP-10의 뿌리를 냈다(시험용 — SHOW의 trace가 없어 티켓 번호 자신이 뿌리)
 TF_LINKS = [{"id": 1, "session_id": 8, "node": "tftf:/", "root": "UP-10", "title": "알림 화면", "origin": "send",
              "session_status": "running", "session_updated_at": NOW},
-            # 세션 11(티켓 카드 장면)이 LEADER-120을 냈다 — 세션 칩 "tf 진행 중 1"
+            # 세션 11(티켓 카드 장면)이 LEADER-120을 냈다 — 좌상단 메뉴 [모두 보기]를 누르면 보이는 이 대화의 tf 지시
             {"id": 2, "session_id": 11, "node": "tftf:/", "root": "LEADER-120", "title": "하루 보고 정리", "origin": "send",
              "session_status": "idle", "session_updated_at": NOW},
             # 진행 띠(LEADER-582) — 세션 20: 리더가 하위 일(DV-581)에 넘긴 지시 · 세션 21: 집주인 답을 기다리는 지시(UP-14)

@@ -2024,16 +2024,14 @@ def test_griffin_inbox_shows_only_griffin_sessions(env):
     assert str(first["id"]) not in [a["params"]["s"] for _, a in rows]
 
 
-def test_session_chip_and_its_ticket_list(env):
-    """세션 칩(4.6): 세션 화면 위쪽 "tf 진행 중 N · 보고 N"(연결 표 + board 한 번). 누르면 그 대화의 tf 지시 목록.
-    연결이 없는 대화에는 칩이 없다."""
+def test_no_session_chip_and_its_ticket_list(env):
+    """대화 맨 위 tf 칩("tf 진행 중 N · 보고 N")은 없다(집주인 지시 LEADER-796 — [모두 보기]는 좌상단 배지 메뉴에만).
+    진행 띠가 없어도(진행 0개) SDUI 화면에도 네이티브 chips에도 tf 칩이 없다. 이 대화의 tf 지시 목록 화면은 남는다."""
     client, bin_dir, owner, ui = _griffin(env)
-    page = _v(client, owner, "admin.cc/session", 12, s="8")
-    chip = next(n for n in walk(page["body"]) if n.get("type") == "button" and n["label"].startswith("tf 진행 중"))
-    assert chip["label"] == "tf 진행 중 0 · 보고 1"  # UP-10은 사람 차례
-    assert chip["action"] == {"type": "navigate", "route": "admin.cc/session/tickets", "params": {"s": "8"}}
-    assert not [n for n in walk(_v(client, owner, "admin.cc/session", 12, s="3")["body"])
-                if n.get("type") == "button" and n.get("label", "").startswith("tf ")]
+    for sid in ("8", "3"):  # 8: 지시 이력 있음(진행 0개) · 3: 연결 없음
+        assert not [n for n in walk(_v(client, owner, "admin.cc/session", 12, s=sid)["body"])
+                    if n.get("type") == "button" and n.get("label", "").startswith("tf ")], sid
+        assert client.get(f"/api/cc/sessions/{sid}", headers=owner).json()["chips"] == [], sid
     tickets = _v(client, owner, "admin.cc/session/tickets", 12, s="8")
     items = [n for n in walk(tickets["body"]) if n.get("type") == "list_item"]
     assert [n["headline"] for n in items] == ["결정"]  # 답을 기다리는 UP-10(제목 '결정')
@@ -2051,7 +2049,7 @@ def test_session_chip_and_its_ticket_list(env):
 
 def test_continued_ticket_is_not_shown_as_sent(env, monkeypatch):
     """[그리핀에서 이어 얘기하기]로 이어 받은 티켓(origin='continue')은 이 대화가 보낸 지시처럼 보이지 않는다(집주인 지시 LEADER-617 —
-    이어 받은 LEADER-616이 '맡긴 지시'·'그리핀에서 낸 지시'로 보였다). 티켓 카드 · 대화의 tf 지시 목록 · 받은편지함 · 진행 띠 · 칩 · tf 티켓 화면 버튼."""
+    이어 받은 LEADER-616이 '맡긴 지시'·'그리핀에서 낸 지시'로 보였다). 티켓 카드 · 대화의 tf 지시 목록 · 받은편지함 · 진행 띠 · tf 티켓 화면 버튼."""
     from cc_fixtures import TF_LINKS
     client, bin_dir, owner, ui = _griffin(env)
     monkeypatch.setitem(TF_LINKS[0], "origin", "continue")  # 세션 8이 UP-10을 이어 받음
@@ -2064,7 +2062,7 @@ def test_continued_ticket_is_not_shown_as_sent(env, monkeypatch):
     ticket = _v(client, owner, "tf/ticket", 12, node="tftf:/", t="UP-10")
     assert [n["label"] for n in walk(ticket["body"]) if n.get("type") == "button" and "대화" in n.get("label", "")][:1] == ["이어 얘기한 대화"]
 
-    from moonlet_server.ui.screens.cc import band_entries, session_chip, tf_band
+    from moonlet_server.ui.screens.cc import band_entries, tf_band
     board = {"inbox": [], "modules": [{"address": "/Leader", "doing": [_row("UP-10", "/Leader"), _row("LEADER-1", "/Leader")]}]}
     links = [{**TF_LINKS[0], "root": "UP-10"}, {**TF_LINKS[0], "id": 9, "root": "LEADER-1", "origin": "send"}]
     entries = band_entries(links, board, {})
@@ -2072,8 +2070,6 @@ def test_continued_ticket_is_not_shown_as_sent(env, monkeypatch):
     band = tf_band({"node": "tftf:/", "band": entries, "links": links}, board, 8, 18)
     ids = [n["text"] for n in walk(band) if n.get("type") == "text" and n.get("style") == "label_small"]
     assert ids == ["LEADER-1", "이어 받음 · UP-10"]
-    chip = session_chip({"links": links, "open": None, "waiting": None, "band": []}, 8)
-    assert chip["children"][0]["label"] == "tf 지시 1 · 이어 받음 1"
 
 
 def _row(tid, to, status="doing", blocked_by=(), trace=None, progress=None):
@@ -2147,7 +2143,7 @@ def test_progress_band_above_composer(env):
     """진행 띠(LEADER-582 → 587 → 590): 입력창 위에 떠 있는 버블(dock, 렌더러 18).
     지시가 둘 이하면 접지 않고 행(상태 점 · 번호 · 제목 한 줄 + 진행 한 줄)을 바로, 셋부터 "tf 진행 중 N · 내 답 N" 한 줄로 접는다.
     펼치면 모든 행이 진행 한 줄까지 보인다(행 안에 또 접힌 메모 없음). 17 이하 앱은 대화 맨 끝.
-    띠의 티켓마다 갱신 주제. 끝난 지시는 빠지고, 다 끝나면 칩으로 돌아간다."""
+    띠의 티켓마다 갱신 주제. 끝난 지시는 빠지고, 다 끝나면 띠가 없어진다(맨 위 칩도 없다 — LEADER-796)."""
     from cc_fixtures import TF_LINKS
     client, bin_dir, owner, ui = _griffin(env)
     data = json.loads((bin_dir / "data.json").read_text())
@@ -2201,12 +2197,12 @@ def test_progress_band_above_composer(env):
         page = _v(client, owner, "admin.cc/session", 18, s="8")
         assert _band_rows(page["dock"]) == [("LEADER-581", "live", 1, "리더 — 결과 정리 중", "LEADER-581")]
 
-        # 다 끝나면 띠가 없고 위쪽 칩(이 대화의 tf 지시 목록)만
+        # 다 끝나면 띠가 없고 위쪽 tf 칩도 없다(LEADER-796)
         (bin_dir / "data.json").write_text(json.dumps({**data, "board": BOARD}, ensure_ascii=False))
         tf.CHANGED_AT["tftf:/"] = time.time() + 2
         page = _v(client, owner, "admin.cc/session", 18, s="8")
         assert "dock" not in page
-        assert any(n.get("type") == "button" and n.get("label", "").startswith("tf 진행 중") for n in walk(page["body"]))
+        assert not [n for n in walk(page["body"]) if n.get("type") == "button" and n.get("label", "").startswith("tf ")]
     finally:
         del TF_LINKS[-2:]
         tf.CHANGED_AT.pop("tftf:/", None)
