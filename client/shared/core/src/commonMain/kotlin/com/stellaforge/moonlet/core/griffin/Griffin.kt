@@ -581,17 +581,6 @@ data class ListAction(val icon: String = "", val label: String = "", @SerialName
 @Serializable
 data class ListEmpty(val title: String = "", val icon: String = "", val button: ListAction? = null)
 
-/** 첫 화면 "답을 기다려요" 한 줄: 질문 대기([asks] > 0) 또는 안 읽은 새 답. */
-@Serializable
-data class WaitingRow(
-    val id: Int,
-    val title: String = "",
-    val overline: String = "",
-    val detail: String? = null,
-    val asks: Int = 0,
-    @SerialName("do") val action: GriffinDo? = null,
-)
-
 /** 레포 한 줄. [active]면 열린 세션이 있다(아이콘 색). */
 @Serializable
 data class RepoRow(
@@ -607,6 +596,7 @@ data class RepoRow(
 /**
  * 세션 한 줄. [state]: running · unread · done · error(SDUI 목록 표시와 같은 넷). [filter]는 거르기 칸이 찾는 글.
  * [swipe]가 있으면 줄을 왼쪽으로 밀어(데스크톱은 우클릭 메뉴) 그 동작을 한다 — 어느 줄이 밀리는지는 서버가 정한다(DV-877).
+ * [asks]는 홈 최근 대화 줄의 열린 질문 수("질문 N" 알약 — 레포 안 세션 목록은 늘 0, LEADER-776).
  */
 @Serializable
 data class SessionRow(
@@ -617,11 +607,13 @@ data class SessionRow(
     val filter: String = "",
     val menu: List<SheetItem> = emptyList(),
     val swipe: ListAction? = null,
+    val asks: Int = 0,
     @SerialName("do") val action: GriffinDo? = null,
 )
 
 /**
- * 목록 화면 하나 — 레포 목록이면 [waiting]·[repos], 세션 목록·보관함이면 [sessions]. [intro]는 목록 위 안내 글(보관함).
+ * 목록 화면 하나 — 레포 목록(홈)이면 [repos]와 최근 대화 탭 줄 [sessions]·그 빈 안내 [recentEmpty](LEADER-776),
+ * 세션 목록·보관함이면 [sessions]. [intro]는 목록 위 안내 글(보관함).
  * [hits]는 찾기(q)로 대화에서 맞은 글 조각(세션 번호 → 조각).
  * [menu]는 레포 목록 상단 바 [⋮] 시트의 카드(카드마다 줄 — LEADER-755). 세션 목록은 상단 바 입구가 [actions]다.
  */
@@ -632,10 +624,10 @@ data class GriffinList(
     val title: String = "",
     val subtitle: String? = null,
     val intro: String? = null,
-    val waiting: List<WaitingRow> = emptyList(),
     val repos: List<RepoRow> = emptyList(),
     val sessions: List<SessionRow> = emptyList(),
     val empty: ListEmpty? = null,
+    @SerialName("recent_empty") val recentEmpty: ListEmpty? = null,
     val note: String? = null,
     val actions: List<ListAction> = emptyList(),
     val menu: List<List<SheetItem>> = emptyList(),
@@ -671,7 +663,8 @@ class GriffinApi(private val api: MoonletApi) : GriffinRepository {
 
     override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = api.griffinOp(sid, name, OpRequest(args))
 
-    // v: 이 앱이 아는 목록 모양 — 2부터 레포 목록 상단 바가 [⋮] 시트·[+ 레포 추가]다(서버 HOME_MENU_VERSION, LEADER-755)
+    // v: 이 앱이 아는 목록 모양 — 2부터 레포 목록 상단 바가 [⋮] 시트·[+ 레포 추가](서버 HOME_MENU_VERSION, LEADER-755),
+    // 3부터 홈이 [최근 대화 | 레포] 두 탭(서버 HOME_RECENT_VERSION — '답을 기다려요' 대신 최근 대화 줄, LEADER-776)
     override suspend fun list(params: Map<String, String>, q: String): GriffinList =
         api.griffinList(params.filterKeys { it == "r" || it == "b" || it == "archive" } + (if (q.isBlank()) emptyMap() else mapOf("q" to q)) +
             ("v" to LIST_VERSION))
@@ -690,4 +683,4 @@ internal data class PageFormRequest(val route: String, val params: Map<String, S
 /** 새 세션 화면이 서버에 넘기는 params(SDUI admin.cc/new와 같다). */
 private val NEW_PARAMS = setOf("r", "b", "m", "p", "tf", "title")
 
-private const val LIST_VERSION = "2"
+private const val LIST_VERSION = "3"

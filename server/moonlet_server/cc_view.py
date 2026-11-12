@@ -11,6 +11,7 @@ SDUI 대화 화면(`ui/screens/cc.py`의 `admin.cc/session`)과 같은 엔진 �
 """
 
 import contextlib
+import time
 from datetime import datetime
 from typing import Any
 
@@ -644,12 +645,24 @@ def session_item(s: dict) -> dict:
 
 # 홈 상단 바를 [⋮] 하나로 모은 앱(LEADER-755)이 목록을 물을 때 싣는 v. 그 전 앱은 v 없이 묻고 상단 바 입구(actions)만 읽는다.
 HOME_MENU_VERSION = 2
+# 홈을 [최근 대화 | 레포] 두 탭으로 그리는 앱(LEADER-776, UX-154). 이 v부터 '답을 기다려요'(waiting) 대신 최근 대화(sessions)를 준다.
+HOME_RECENT_VERSION = 3
+# 최근 대화에 드는 기간 — 열린 세션 중 마지막 활동(updated_at)이 이 안인 것(UX-154: 7일)
+RECENT_DAYS = 7
 
 
-def home(ctx: UiContext, menu: bool = False) -> dict:
+def recent_item(s: dict, where: str) -> dict:
+    """최근 대화 한 줄 = 세션 목록 줄 + 아래 줄 앞에 레포 이름(레포 없는 대화는 엔진 이름) + 질문 수(UX-154)."""
+    item = session_item(s)
+    return {**item, "detail": " · ".join(x for x in (where, item["detail"]) if x), "asks": s.get("asks") or 0}
+
+
+def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False) -> dict:
     """레포 목록(SDUI repos_home): 답을 기다리는 세션 → 레포(최근에 일한 것이 위).
     [menu]면(새 앱) 상단 바 [⋮] 시트의 카드(대화 · 관리 — 알파 모드 카드는 기기 설정이라 앱이 더한다)와 [+ 레포 추가] fab,
-    아니면(옛 앱) 상단 바 입구 actions와 빈 목록 [레포 추가] 버튼(LEADER-755)."""
+    아니면(옛 앱) 상단 바 입구 actions와 빈 목록 [레포 추가] 버튼(LEADER-755).
+    [recent_tab]이면(두 탭 앱) '답을 기다려요' 대신 최근 대화 탭 줄(sessions — 세션 목록과 같은 줄이라 밀어서 보관·먼저 반영이 같다)과
+    그 빈 안내(recent_empty)를 준다(LEADER-776)."""
     ui._owner_only(ctx)
     topics = [ui.TOPIC]
     engine = ui._engine(ctx)
@@ -657,7 +670,8 @@ def home(ctx: UiContext, menu: bool = False) -> dict:
         repos = engine.repos()
         open_ = engine.sessions("open", ui.ARCHIVE_LIMIT)
         closed = engine.sessions("closed", ui.ARCHIVE_LIMIT)
-        chats = [b for b in ui._backends(ctx) if b["pick"] != "repo"]
+        backends = ui._backends(ctx)
+        chats = [b for b in backends if b["pick"] != "repo"]
         scheduled = ui._schedules(ctx) if repos else None
     except EngineOff:
         return {"v": VIEW_VERSION, "off": True, "topics": topics, "refresh": ui.RECONNECT_REFRESH}
@@ -670,6 +684,15 @@ def home(ctx: UiContext, menu: bool = False) -> dict:
     waiting = [{"id": s["id"], "title": s.get("title") or f"세션 {s['id']}", "overline": "그리핀 질문" if s.get("asks") else "새 답",
                 "detail": s.get("repo_name") or None, "asks": s.get("asks") or 0, "do": go(ROUTE, s=s["id"])}
                for s in [*(s for s in recent if s.get("asks")), *(s for s in recent if s.get("unread") and not s.get("asks"))]]
+    tab = {}
+    if recent_tab:
+        since = time.time() - RECENT_DAYS * 86400
+        names = {r["id"]: r["name"] for r in repos}
+        labels = {b["name"]: b["label"] for b in backends}
+        tab = {"sessions": [recent_item(s, names.get(s["repo_id"]) or labels.get(ui.backend_of(s), ""))
+                            for s in recent if (s.get("updated_at") or 0) >= since],
+               "recent_empty": {"title": "최근 7일 동안 새 대화가 없어요. 레포 탭에서 세션을 열어요", "icon": "chat"}}
+        waiting = []
     rows = []
     for r in repos:
         detail, running, asking = ui.repo_counts(by_repo[r["id"]], closed_by[r["id"]])
@@ -698,6 +721,7 @@ def home(ctx: UiContext, menu: bool = False) -> dict:
         "title": ui.MENU_TITLE,
         "waiting": waiting,
         "repos": rows,
+        **tab,
         "empty": empty,
         "note": "레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 작업 브랜치·worktree는 입력창 브랜치 칩에서 정해요.",
         **extra,

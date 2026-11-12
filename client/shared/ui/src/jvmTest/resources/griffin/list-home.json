@@ -1,47 +1,7 @@
 {
  "v": 1,
  "title": "그리핀",
- "waiting": [
-  {
-   "id": 2,
-   "title": "README 첫 줄 읽어 줘",
-   "overline": "그리핀 질문",
-   "detail": "moonlet",
-   "asks": 1,
-   "do": {
-    "route": "admin.cc/session",
-    "params": {
-     "s": "2"
-    }
-   }
-  },
-  {
-   "id": 4,
-   "title": "이미지 생성 로그 정리",
-   "overline": "그리핀 질문",
-   "detail": "image-gen",
-   "asks": 2,
-   "do": {
-    "route": "admin.cc/session",
-    "params": {
-     "s": "4"
-    }
-   }
-  },
-  {
-   "id": 20,
-   "title": "사진 올리기가 느린 이유 찾아 줘",
-   "overline": "새 답",
-   "detail": "image-gen",
-   "asks": 0,
-   "do": {
-    "route": "admin.cc/session",
-    "params": {
-     "s": "20"
-    }
-   }
-  }
- ],
+ "waiting": [],
  "repos": [
   {
    "id": 1,
@@ -72,6 +32,378 @@
    }
   }
  ],
+ "sessions": [
+  {
+   "id": 3,
+   "title": "체크리스트 정렬이 이상해, 고쳐 줘",
+   "detail": "moonlet · worktree · 방금",
+   "state": "running",
+   "filter": "체크리스트 정렬이 이상해, 고쳐 줘 moonlet moonlet/3 opus",
+   "menu": [
+    {
+     "icon": "edit",
+     "title": "제목 바꾸기",
+     "note": "목록에 보이는 이름을 고쳐요",
+     "do": {
+      "route": "admin.cc/rename",
+      "params": {
+       "s": "3"
+      }
+     }
+    },
+    {
+     "icon": "link",
+     "title": "대화 링크 복사",
+     "note": "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
+     "do": {
+      "copy": "moonlet://griffin/3",
+      "message": "대화 링크를 복사했어요"
+     }
+    },
+    {
+     "icon": "archive",
+     "title": "보관하기",
+     "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
+     "do": {
+      "route": "admin.cc/close",
+      "params": {
+       "s": "3",
+       "from": "list"
+      }
+     }
+    }
+   ],
+   "swipe": null,
+   "do": {
+    "route": "admin.cc/session",
+    "params": {
+     "s": "3"
+    }
+   },
+   "asks": 0
+  },
+  {
+   "id": 10,
+   "title": "제주 2박 3일 일정 짜 줘",
+   "detail": "OpenRouter 채팅 · $0.012 · 5분 전",
+   "state": "done",
+   "filter": "제주 2박 3일 일정 짜 줘 gpt-4o-mini",
+   "menu": [
+    {
+     "icon": "edit",
+     "title": "제목 바꾸기",
+     "note": "목록에 보이는 이름을 고쳐요",
+     "do": {
+      "route": "admin.cc/rename",
+      "params": {
+       "s": "10"
+      }
+     }
+    },
+    {
+     "icon": "link",
+     "title": "대화 링크 복사",
+     "note": "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
+     "do": {
+      "copy": "moonlet://griffin/10",
+      "message": "대화 링크를 복사했어요"
+     }
+    },
+    {
+     "icon": "archive",
+     "title": "보관하기",
+     "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
+     "do": {
+      "op": "archive",
+      "args": {},
+      "confirm": "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."
+     }
+    }
+   ],
+   "swipe": {
+    "icon": "archive",
+    "label": "보관",
+    "do": {
+     "op": "archive",
+     "args": {}
+    }
+   },
+   "do": {
+    "route": "admin.cc/session",
+    "params": {
+     "s": "10"
+    }
+   },
+   "asks": 0
+  },
+  {
+   "id": 20,
+   "title": "사진 올리기가 느린 이유 찾아 줘",
+   "detail": "image-gen · 10분 전",
+   "state": "unread",
+   "filter": "사진 올리기가 느린 이유 찾아 줘 image-gen",
+   "menu": [
+    {
+     "icon": "edit",
+     "title": "제목 바꾸기",
+     "note": "목록에 보이는 이름을 고쳐요",
+     "do": {
+      "route": "admin.cc/rename",
+      "params": {
+       "s": "20"
+      }
+     }
+    },
+    {
+     "icon": "link",
+     "title": "대화 링크 복사",
+     "note": "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
+     "do": {
+      "copy": "moonlet://griffin/20",
+      "message": "대화 링크를 복사했어요"
+     }
+    },
+    {
+     "icon": "archive",
+     "title": "보관하기",
+     "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
+     "do": {
+      "op": "archive",
+      "args": {},
+      "confirm": "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."
+     }
+    }
+   ],
+   "swipe": {
+    "icon": "archive",
+    "label": "보관",
+    "do": {
+     "op": "archive",
+     "args": {}
+    }
+   },
+   "do": {
+    "route": "admin.cc/session",
+    "params": {
+     "s": "20"
+    }
+   },
+   "asks": 0
+  },
+  {
+   "id": 2,
+   "title": "README 첫 줄 읽어 줘",
+   "detail": "moonlet · 30분 전",
+   "state": "unread",
+   "filter": "README 첫 줄 읽어 줘 moonlet",
+   "menu": [
+    {
+     "icon": "edit",
+     "title": "제목 바꾸기",
+     "note": "목록에 보이는 이름을 고쳐요",
+     "do": {
+      "route": "admin.cc/rename",
+      "params": {
+       "s": "2"
+      }
+     }
+    },
+    {
+     "icon": "link",
+     "title": "대화 링크 복사",
+     "note": "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
+     "do": {
+      "copy": "moonlet://griffin/2",
+      "message": "대화 링크를 복사했어요"
+     }
+    },
+    {
+     "icon": "archive",
+     "title": "보관하기",
+     "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
+     "do": {
+      "op": "archive",
+      "args": {},
+      "confirm": "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."
+     }
+    }
+   ],
+   "swipe": {
+    "icon": "archive",
+    "label": "보관",
+    "do": {
+     "op": "archive",
+     "args": {}
+    }
+   },
+   "do": {
+    "route": "admin.cc/session",
+    "params": {
+     "s": "2"
+    }
+   },
+   "asks": 1
+  },
+  {
+   "id": 21,
+   "title": "알림 문구 다듬어 줘",
+   "detail": "image-gen · 1시간 전",
+   "state": "done",
+   "filter": "알림 문구 다듬어 줘 image-gen",
+   "menu": [
+    {
+     "icon": "edit",
+     "title": "제목 바꾸기",
+     "note": "목록에 보이는 이름을 고쳐요",
+     "do": {
+      "route": "admin.cc/rename",
+      "params": {
+       "s": "21"
+      }
+     }
+    },
+    {
+     "icon": "link",
+     "title": "대화 링크 복사",
+     "note": "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
+     "do": {
+      "copy": "moonlet://griffin/21",
+      "message": "대화 링크를 복사했어요"
+     }
+    },
+    {
+     "icon": "archive",
+     "title": "보관하기",
+     "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
+     "do": {
+      "op": "archive",
+      "args": {},
+      "confirm": "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."
+     }
+    }
+   ],
+   "swipe": {
+    "icon": "archive",
+    "label": "보관",
+    "do": {
+     "op": "archive",
+     "args": {}
+    }
+   },
+   "do": {
+    "route": "admin.cc/session",
+    "params": {
+     "s": "21"
+    }
+   },
+   "asks": 0
+  },
+  {
+   "id": 4,
+   "title": "이미지 생성 로그 정리",
+   "detail": "image-gen · 2시간 전",
+   "state": "error",
+   "filter": "이미지 생성 로그 정리 image-gen",
+   "menu": [
+    {
+     "icon": "edit",
+     "title": "제목 바꾸기",
+     "note": "목록에 보이는 이름을 고쳐요",
+     "do": {
+      "route": "admin.cc/rename",
+      "params": {
+       "s": "4"
+      }
+     }
+    },
+    {
+     "icon": "link",
+     "title": "대화 링크 복사",
+     "note": "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
+     "do": {
+      "copy": "moonlet://griffin/4",
+      "message": "대화 링크를 복사했어요"
+     }
+    },
+    {
+     "icon": "archive",
+     "title": "보관하기",
+     "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
+     "do": {
+      "op": "archive",
+      "args": {},
+      "confirm": "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."
+     }
+    }
+   ],
+   "swipe": {
+    "icon": "archive",
+    "label": "보관",
+    "do": {
+     "op": "archive",
+     "args": {}
+    }
+   },
+   "do": {
+    "route": "admin.cc/session",
+    "params": {
+     "s": "4"
+    }
+   },
+   "asks": 2
+  },
+  {
+   "id": 5,
+   "title": "이미지 썸네일 크기 맞춰 줘",
+   "detail": "image-gen · 3시간 전",
+   "state": "running",
+   "filter": "이미지 썸네일 크기 맞춰 줘 image-gen",
+   "menu": [
+    {
+     "icon": "edit",
+     "title": "제목 바꾸기",
+     "note": "목록에 보이는 이름을 고쳐요",
+     "do": {
+      "route": "admin.cc/rename",
+      "params": {
+       "s": "5"
+      }
+     }
+    },
+    {
+     "icon": "link",
+     "title": "대화 링크 복사",
+     "note": "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
+     "do": {
+      "copy": "moonlet://griffin/5",
+      "message": "대화 링크를 복사했어요"
+     }
+    },
+    {
+     "icon": "archive",
+     "title": "보관하기",
+     "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
+     "do": {
+      "op": "archive",
+      "args": {},
+      "confirm": "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."
+     }
+    }
+   ],
+   "swipe": null,
+   "do": {
+    "route": "admin.cc/session",
+    "params": {
+     "s": "5"
+    }
+   },
+   "asks": 0
+  }
+ ],
+ "recent_empty": {
+  "title": "최근 7일 동안 새 대화가 없어요. 레포 탭에서 세션을 열어요",
+  "icon": "chat"
+ },
  "empty": null,
  "note": "레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 작업 브랜치·worktree는 입력창 브랜치 칩에서 정해요.",
  "menu": [

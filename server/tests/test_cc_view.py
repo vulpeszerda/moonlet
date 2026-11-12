@@ -323,6 +323,39 @@ def test_home_menu_for_new_app(client):
     assert lists(client, owner).json()["empty"]["button"]["do"] == {"route": "admin.cc/repos", "params": {}}
 
 
+def test_home_recent_tab_for_two_tab_app(client, monkeypatch):
+    """v=3 앱(LEADER-776, UX-154): '답을 기다려요' 대신 최근 대화 탭 줄 — 보관하지 않은 세션 중 7일 안에 활동한 것, 최신 순.
+    줄은 세션 목록 줄과 같고(밀어서 보관·[⋮] 포함), 아래 줄 앞에 레포 이름(레포 없는 대화는 엔진 이름), 질문 수 asks가 붙는다.
+    8일 전에 마지막으로 활동한 열린 세션은 최근 대화에 없고 레포 안 세션 목록에는 있다. 옛 앱(v=2)은 그대로 waiting을 받는다."""
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    stale = fx._s(30, "지난주에 하던 일", "idle", "", 86400 * 8)
+    monkeypatch.setattr(fx, "SESSIONS", [*fx.SESSIONS, stale])
+    old = lists(client, owner, v=2).json()
+    data = lists(client, owner, v=3).json()
+    assert old["waiting"] and "sessions" not in old and "recent_empty" not in old
+    assert data["waiting"] == [] and data["repos"] == old["repos"] and data["fab"] == old["fab"] and data["menu"] == old["menu"]
+    opened = [s for s in [*fx.SESSIONS, fx.CHAT_SESSION] if s["status"] != "closed" and s["id"] != stale["id"]]
+    assert [s["id"] for s in data["sessions"]] == [s["id"] for s in sorted(opened, key=lambda s: -s["updated_at"])]
+    assert stale["id"] not in [s["id"] for s in data["sessions"]]
+    assert stale["id"] in [s["id"] for s in lists(client, owner, r=1).json()["sessions"]]
+    rows = {s["id"]: s for s in data["sessions"]}
+    in_repo = {s["id"]: s for p in ({"r": "1"}, {"r": "2"}, {"b": "openrouter"}) for s in lists(client, owner, **p).json()["sessions"]}
+    for sid, row in rows.items():
+        same = in_repo[sid]
+        assert {k: v for k, v in row.items() if k not in ("detail", "asks")} == {k: v for k, v in same.items() if k != "detail"}, sid
+    assert rows[3]["detail"] == f"moonlet · {in_repo[3]['detail']}"
+    assert rows[4]["detail"].startswith("image-gen · ") and rows[4]["asks"] == 2 and rows[3]["asks"] == 0
+    chat = rows[fx.CHAT_SESSION["id"]]
+    assert chat["detail"] == f"OpenRouter 채팅 · {in_repo[fx.CHAT_SESSION['id']]['detail']}"
+    assert data["recent_empty"] == {"title": "최근 7일 동안 새 대화가 없어요. 레포 탭에서 세션을 열어요", "icon": "chat"}
+    # 모두 오래되면 빈 탭(레포 탭은 그대로)
+    monkeypatch.setattr(fx, "SESSIONS", [stale])
+    monkeypatch.setattr(fx, "CHAT_SESSION", {**fx.CHAT_SESSION, "updated_at": stale["updated_at"]})
+    empty = lists(client, owner, v=3).json()
+    assert empty["sessions"] == [] and empty["repos"]
+
+
 def test_session_list_has_the_same_rows_as_sdui_repo(client):
     """세션 목록: SDUI 레포 화면(admin.cc/repo)과 같은 세션(같은 순서·제목·아래 줄·거르기 글), [⋮]는 같은 메뉴, [+ 새 세션]·보관함."""
     owner = login(client, OWNER)
