@@ -427,7 +427,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         if natives is not None and route == "admin.cc/session":
             natives[name] = client.get(f"/api/cc/sessions/{params['s']}", headers=owner).json()
         if natives is not None and route in NATIVE_LISTS and (route != "admin.cc/repo" or params):
-            where = {k: params[k] for k in ("r", "b") if k in params} | ({"archive": 1} if route == "admin.cc/archive" else {}) | {"v": 2}
+            where = {k: params[k] for k in ("r", "b") if k in params} | ({"archive": 1} if route == "admin.cc/archive" else {}) | {"v": cc_view.HOME_RECENT_VERSION}
             natives[f"list/{name}"] = client.get("/api/cc/list", params=where, headers=owner).json()
         if natives is not None and route == "admin.cc/new":  # 새 세션(DV-804) — 데이터는 GET /api/cc/new, 앱이 griffin/new/에서 그린다
             natives[f"new/{name}"] = client.get("/api/cc/new", params=params, headers=owner).json()

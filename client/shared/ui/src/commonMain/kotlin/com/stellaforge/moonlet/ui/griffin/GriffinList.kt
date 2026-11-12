@@ -66,7 +66,7 @@ import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.SwipeRow
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.ButtonVariant
-import com.stellaforge.moonlet.ui.components.SectionHeader
+import com.stellaforge.moonlet.ui.components.Segmented
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.StatusStyle
 import com.stellaforge.moonlet.ui.components.bleed
@@ -154,6 +154,12 @@ internal class GriffinListState(
 
     /** 세션 목록 왼쪽 아래 거르기(SDUI 화면 search와 같은 부품·같은 모양). */
     val search = ScreenSearchState()
+
+    /**
+     * 홈의 고른 탭([HOME_RECENT] 최근 대화 · [HOME_REPOS] 레포, LEADER-776). 이 상태가 스택의 화면에 붙어 있어 레포를 열었다 돌아와도 그대로고,
+     * 그리핀을 처음 열면(새 상태) 최근 대화다. 두 탭 데이터는 한 응답에 다 와서 바꿀 때 서버에 묻지 않는다.
+     */
+    var tab by mutableStateOf(HOME_RECENT)
 
     /** 누른 줄 동작(세션 번호:이름) → 응답을 기다리는 중. */
     val busy = mutableStateMapOf<String, Boolean>()
@@ -338,8 +344,9 @@ internal class GriffinListState(
 
 /**
  * 알파의 레포 목록·세션 목록(LEADER-724 4 — 넓은 화면 두 칸의 왼쪽 칸). SDUI 목록(admin.cc · admin.cc/repo)과 같은 줄·같은 입구:
- * 레포 목록 = "답을 기다려요" → 레포(열린 세션 수·실행 중·질문 대기), 상단 바 [⋮] 하나(대화·예약 작업·레포 관리·알파 모드 시트),
- * 떠 있는 [+ 레포 추가](LEADER-755).
+ * 레포 목록(홈) = 맨 위 [최근 대화 | 레포] 분할 버튼(LEADER-776, UX-154) — 최근 대화 탭은 7일 안에 활동한 열린 세션(세션 목록과 같은 줄 +
+ * 아래 줄 앞 레포 이름 + "질문 N"), 레포 탭은 레포(열린 세션 수·실행 중·질문 대기)와 떠 있는 [+ 레포 추가](LEADER-755).
+ * 상단 바 [⋮] 하나(대화·예약 작업·레포 관리·알파 모드 시트)는 두 탭 모두.
  * 세션 목록 = 상태 표시 · 제목 · 아래 줄 · [⋮], 상단 바에 예약 작업·보관함, 떠 있는 [+ 새 세션], 왼쪽 아래 거르기(대화 내용까지).
  * 보관함(admin.cc/archive, DV-804) = 위 안내 글 + 보관한 세션(세션 목록과 같은 줄, [⋮] 다시 시작) + 거르기.
  * 그 밖의 화면은 [onOpen]으로 연다(스택이 네이티브인지 SDUI인지 고른다). [opened]는 두 칸에서 오른쪽에 열린 화면 — 그 줄을 칠한다.
@@ -453,6 +460,9 @@ private fun ListBody(
 ) {
     val c = MoonletTheme.colors
     val search = state.search
+    val home = !sessionList
+    val recentTab = home && state.tab == HOME_RECENT
+    val reposTab = home && !recentTab
     val filter = if (sessionList) search.filter else SearchFilter()
     val words = filter.words
     // 입력을 멈추면 서버에 대화 내용까지 찾기를 묻는다(SDUI 렌더러 16과 같다). 더 치면 앞 물음은 버린다.
@@ -494,18 +504,16 @@ private fun ListBody(
                     Text(t.keepWords(), style = MaterialTheme.typography.bodySmall, color = c.textMuted, modifier = Modifier.animateItem().padding(top = top).padding(horizontal = Inset.PAGE).padding(top = Inset.PAGE))
                 }
             }
-            if (d.waiting.isNotEmpty()) {
+            // 홈 맨 위 [최근 대화 | 레포](LEADER-776, UX-154) — 고정 줄이 아니라 목록 첫 항목이라 같이 스크롤된다
+            if (home) {
                 val top = gap()
-                item(key = "#waiting-head") { Box(Modifier.animateItem().padding(top = top).padding(horizontal = Inset.PAGE)) { SectionHeader("답을 기다려요 · ${d.waiting.size}") } }
-                listGroupItems(d.waiting, gap(), { "w:${it.id}" }) { w ->
-                    ListRow(w.title, overline = w.overline, supporting = w.detail,
-                        leading = { Icon(MoonletIcons.Chat, contentDescription = null, tint = c.accent) },
-                        trailing = { if (w.asks > 0) StatusIndicator("질문 ${w.asks}", "human") else Icon(MoonletIcons.ChevronRight, contentDescription = null) },
-                        modifier = Modifier.selectedRow(opened, w.action),
-                        onClick = w.action?.let { a -> { perform(a, w.id) } })
+                item(key = "#tabs") {
+                    Segmented(HOME_TABS, state.tab, onSelect = { state.tab = it },
+                        modifier = Modifier.animateItem().padding(top = top).padding(horizontal = Inset.PAGE).padding(top = Space.SM)
+                            .fillMaxWidth().testTag("home-tabs"))
                 }
             }
-            if (d.repos.isNotEmpty()) listGroupItems(d.repos, gap(), { "r:${it.id}" }) { r ->
+            if (reposTab && d.repos.isNotEmpty()) listGroupItems(d.repos, gap(), { "r:${it.id}" }) { r ->
                 ListRow(r.name, supporting = r.detail, large = true,
                     leading = { Icon(MoonletIcons.Folder, contentDescription = null, tint = if (r.active) c.accent else c.textMuted) },
                     trailing = {
@@ -524,14 +532,19 @@ private fun ListBody(
                     Box(Modifier.animateItem().padding(top = top).padding(horizontal = Inset.PAGE)) { EmptyState("‘${search.query.trim()}’에 맞는 것이 없어요", icon = MoonletIcons.Search) }
                 }
             }
-            if (rows.isNotEmpty()) listGroupItems(rows, gap(), { "s:${it.id}" }) { s ->
+            // 세션 줄: 세션 목록·보관함, 홈이면 최근 대화 탭(같은 줄이라 밀어서 보관·먼저 반영이 그대로 — DV-877·887)
+            if (!reposTab && rows.isNotEmpty()) listGroupItems(rows, gap(), { "s:${it.id}" }) { s ->
                 val excerpt = filter.hits[s.id.toString()]?.let { highlightWords(it, words, SpanStyle(background = c.accentSoft)) }
                 val row = @Composable {
                     ListRow(s.title, supporting = s.detail, mark = true, excerpt = excerpt,
                         leading = { StateMark(s.state) },
                         trailing = {
-                            IconButton(onClick = { if (state.unsynced(s.id)) state.toast("잠깐 뒤에 다시 눌러 주세요") else openMenu(s) }, modifier = Modifier.testTag("row-menu-${s.id}")) {
-                                Icon(MoonletIcons.MoreVert, contentDescription = "세션 메뉴")
+                            Row(horizontalArrangement = Arrangement.spacedBy(Space.XS), verticalAlignment = Alignment.CenterVertically) {
+                                // 최근 대화 줄만 질문 대기 수를 싣는다('답을 기다려요' 묶음 자리, LEADER-776)
+                                if (s.asks > 0) StatusIndicator("질문 ${s.asks}", "human")
+                                IconButton(onClick = { if (state.unsynced(s.id)) state.toast("잠깐 뒤에 다시 눌러 주세요") else openMenu(s) }, modifier = Modifier.testTag("row-menu-${s.id}")) {
+                                    Icon(MoonletIcons.MoreVert, contentDescription = "세션 메뉴")
+                                }
                             }
                         },
                         trailingTouch = true,
@@ -548,8 +561,8 @@ private fun ListBody(
                              { state.op(s.id, act.op!!, act.args) }, row)
                 }
             }
-            // 서버 목록이 비었어도 먼저 얹은 줄이 있으면 빈 안내는 두지 않는다
-            d.empty?.takeIf { words.isEmpty() && rows.isEmpty() }?.let { e ->
+            // 서버 목록이 비었어도 먼저 얹은 줄이 있으면 빈 안내는 두지 않는다. 레포 탭의 빈 안내(레포 없음)는 서버가 레포가 없을 때만 싣는다
+            (if (recentTab) d.recentEmpty else d.empty)?.takeIf { words.isEmpty() && (reposTab || rows.isEmpty()) }?.let { e ->
                 val top = gap()
                 item(key = "#empty") {
                     Box(Modifier.animateItem().padding(top = top).padding(horizontal = Inset.PAGE)) {
@@ -559,20 +572,25 @@ private fun ListBody(
                     }
                 }
             }
-            d.note?.let { n ->
+            d.note?.takeIf { !recentTab }?.let { n ->
                 val top = gap()
                 item(key = "#note") {
                     Text(n.keepWords(), style = MaterialTheme.typography.bodySmall, color = c.textMuted, modifier = Modifier.animateItem().padding(top = top).padding(horizontal = Inset.PAGE))
                 }
             }
         }
-        // 거르는 동안 [+ 새 세션]은 치우고 아래 칸만 둔다(SDUI 목록과 같다)
-        d.fab?.takeIf { !search.open }?.let { f -> Fab(f, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset))) { perform(it, null) } }
+        // 거르는 동안 [+ 새 세션]은 치우고 아래 칸만 둔다(SDUI 목록과 같다). [+ 레포 추가]는 레포 탭에서만(UX-154)
+        d.fab?.takeIf { !search.open && !recentTab }?.let { f -> Fab(f, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset))) { perform(it, null) } }
         if (sessionList) ScreenSearch(SEARCH_SPEC, search, Modifier.align(Alignment.BottomStart).padding(horizontal = Inset.PAGE).padding(bottom = searchBottom(barInset)))
     }
 }
 
-private val SEARCH_SPEC = JsonObject(mapOf("placeholder" to JsonPrimitive("세션 필터링")))
+/** 홈 탭(LEADER-776): 최근 대화(처음 고른 탭) · 레포. */
+internal const val HOME_RECENT = "recent"
+internal const val HOME_REPOS = "repos"
+private val HOME_TABS = listOf(HOME_RECENT to "최근 대화", HOME_REPOS to "레포")
+
+private val SEARCH_SPEC =JsonObject(mapOf("placeholder" to JsonPrimitive("세션 필터링")))
 
 /** 목록 묶음 사이 간격(예전 LazyColumn spacedBy와 같은 값 — 이제 묶음 경계에만 둔다, DV-877). */
 private val BLOCK_GAP = 12.dp

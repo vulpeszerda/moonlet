@@ -54,7 +54,7 @@ import org.jetbrains.skia.Image
  * 그리핀 홈(레포 목록) 상단 바를 [⋮] 하나로(집주인 지시 LEADER-755, 명세 UX-149):
  * - 상단 바 오른쪽은 [⋮] 하나. 누르면 "그리핀" 시트 — ① 레포 없는 대화 ② 예약 작업·레포 관리 ③ 알파 모드 스위치(시트가 닫히지 않는다).
  * - 오른쪽 아래 [+ 레포 추가]는 레포 관리를 열고 '폴더 경로' 칸에 바로 쓰게 한다(add=1).
- * 데이터는 서버가 가짜 엔진으로 낸 홈(resources/griffin/list-home.json — GET /api/cc/list?v=2). 그림은 build/griffin-home-menu/.
+ * 데이터는 서버가 가짜 엔진으로 낸 홈(resources/griffin/list-home.json — GET /api/cc/list?v=3). 그림은 build/griffin-home-menu/.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class GriffinHomeMenuTest {
@@ -169,8 +169,9 @@ class GriffinHomeMenuTest {
                 Column {
                     MoonletTopBar(topBar)
                     CompositionLocalProvider(LocalTopBar provides topBar) {
-                        GriffinListScreen(listState(home), emptyFlow(), remember { LazyListState() }, title = null, onBack = null,
-                            onOpen = { r, p -> opened += r to p }, live = false)
+                        // [+ 레포 추가]는 레포 탭에만 있다(LEADER-776 — 두 탭은 GriffinHomeTabsTest)
+                        GriffinListScreen(listState(home).also { it.tab = HOME_REPOS }, emptyFlow(), remember { LazyListState() }, title = null,
+                            onBack = null, onOpen = { r, p -> opened += r to p }, live = false)
                     }
                 }
             }
