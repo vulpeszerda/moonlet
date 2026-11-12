@@ -288,7 +288,7 @@ internal fun TfTicketCard(head: String, title: AnnotatedString, state: StateDot?
     }
 }
 
-/** 답 아래 작은 아이콘 하나(답 복사·다시 받기·인용). 못 누를 때는 흐리게. */
+/** 답 아래 작은 아이콘 하나(답 복사·인용·다시 받기). 못 누를 때는 흐리게. */
 @Composable
 private fun RowIcon(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
     val c = MoonletTheme.colors
@@ -323,12 +323,13 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
         "copy" -> DisableSelection {
             Row {
                 item.text?.let { t -> RowIcon(MoonletIcons.Copy, "답 복사") { copy(t, "답을 복사했어요") } }
+                // 답 원문이 아니라 그 답을 가리키는 참조 칩(LEADER-754). 서버가 참조(url·label)를 준 답만
+                item.url?.let { url -> RowIcon(MoonletIcons.Quote, "인용해서 답하기") { session.quote(url, item.label) } }
+                // 순서는 복사 · 인용 · 다시 받기(집주인 지시 LEADER-773)
                 if (item.regen) {
                     val busy = session.busy[session.busyKey("regen")] == true
                     RowIcon(MoonletIcons.Refresh, "다시 받기", enabled = !busy) { session.op("regen") }
                 }
-                // 답 원문이 아니라 그 답을 가리키는 참조 칩(LEADER-754). 서버가 참조(url·label)를 준 답만
-                item.url?.let { url -> RowIcon(MoonletIcons.Quote, "인용해서 답하기") { session.quote(url, item.label) } }
             }
         }
         "tools" -> {

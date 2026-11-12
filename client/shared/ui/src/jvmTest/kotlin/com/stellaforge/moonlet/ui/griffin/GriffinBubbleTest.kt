@@ -58,7 +58,7 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skiko.hostOs
 
 /**
- * 그리핀 알파 말풍선 다루기: 내 말·답을 길게 눌러(마우스는 끌어) 글자 단위로 고르기, 메뉴 없음(LEADER-742) · 답 아래 [답 복사][다시 받기][인용],
+ * 그리핀 알파 말풍선 다루기: 내 말·답을 길게 눌러(마우스는 끌어) 글자 단위로 고르기, 메뉴 없음(LEADER-742) · 답 아래 [답 복사][인용][다시 받기],
  * 내 말 아래 아이콘 줄 없음 · [인용]은 답 참조 칩(LEADER-754) · 도구 묶음 접고 펴기 애니메이션과 기억(LEADER-724 2) · 코드 블록 가로 스크롤과 [복사] · 사진 크게 보기.
  * 사람이 누르는 자리(말풍선 글자·아이콘·코드 복사 아이콘·사진)를 실제로 누른다.
  * 그림은 build/griffin-bubble/에 남긴다(PR·결과 첨부용).
@@ -174,9 +174,12 @@ class GriffinBubbleTest {
             h.save("10-answer-icons")
             h.tap(Offset(b.left + icon / 2f, b.center.y)) // [답 복사]
             assertEquals(listOf("첫 줄은 Moonlet이에요."), h.copied)
-            h.tap(Offset(b.left + icon * 2.5f, b.center.y)) // [인용] — [다시 받기] 뒤
+            h.tap(Offset(b.left + icon * 1.5f, b.center.y)) // [인용] — [답 복사] 바로 뒤
             assertEquals("[첫 줄은 Moonlet이에요.](moonlet://griffin/3?m=2) ", h.session.text.text, "답 원문이 아니라 참조 하나")
             assertEquals(1, h.session.focusAsks, "입력창을 고른다")
+            assertEquals(emptyList(), h.repo.ops, "[인용]은 다시 받지 않는다")
+            h.tap(Offset(b.left + icon * 2.5f, b.center.y)) // [다시 받기] — 맨 끝(LEADER-773)
+            assertTrue(h.repo.ops.any { it.startsWith("regen:") }, "셋째 자리는 [다시 받기]: ${h.repo.ops}")
         }
         // 코드만 있는 답(글 없음)은 [인용]도 없다 — [다시 받기]만
         val bare = ChatItem("copy:3", "copy", regen = true)
