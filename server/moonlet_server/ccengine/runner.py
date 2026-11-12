@@ -84,6 +84,16 @@ SPAWN_PER_MIN = 10  # moonlet-spawn: 1분에 새 세션 몇 개까지(엔진 전
 SCHEDULE_BACKENDS = [n for n, b in BACKENDS.items() if b.pick == "repo" and b.agent]  # 예약이 열 수 있는 에이전트(LEADER-701)
 PEER_TEXT = 4000  # moonlet-sessions read: 글 하나 자르는 길이
 TITLE_MAX = 40  # 세션 제목(새 세션·제목 바꾸기)
+# 제목 점검(LEADER-774): 첫 턴과 5의 배수 턴에 이 안내를 글 뒤에 붙인다. 집주인이 앱에서 제목을 고친 세션은 붙이지 않는다
+TITLE_EVERY = 5
+TITLE_NOTE = ("(Moonlet 안내) 제목 점검: 이 세션을 대표하는 주제가 지금 제목 '{title}'과 달라졌다고 보이면 "
+              "`moonlet-rename` 스킬로 짧게 고쳐라. 주제가 그대로면 제목을 건드리지 마라. 이 안내는 답에서 말하지 마라.")
+OWNER_TITLE = "집주인이 제목을"  # rename(by="집주인이") 안내 줄의 앞머리 — 집주인이 정한 제목의 흔적
+
+
+def title_check_turn(n: int) -> bool:
+    """n번째 에이전트 턴(1부터)이 제목 점검 턴인가: 1, 5, 10, 15…"""
+    return n == 1 or n % TITLE_EVERY == 0
 CHOICE_MAX, CHOICE_LEN = 10, 200
 UPLOAD_MAX = 500 * 1024 * 1024  # 올리는 파일 한 개(P3·LEADER-549 휴대폰 동영상). 큰 파일은 앱이 조각으로 나눠 이어 붙인다
 CHUNK_MAX = 20 * 1024 * 1024  # 한 요청에 싣는 조각(또는 나누지 않은 파일) 하나 — 요청이 Cloudflare 한도(100MB)보다 한참 작게
@@ -731,6 +741,18 @@ class Engine:
             self.emit(sid, None, "notice", {"text": f"{by} 제목을 '{title}'(으)로 바꿨어요", "title": title})
         return self.summary(self.store.session(sid))
 
+    def _owner_titled(self, sid: int) -> bool:
+        """집주인이 앱에서 제목을 고친 적 있나 — 있으면 워커가 제목을 덮어쓰지 않는다(LEADER-774)."""
+        return any(e["data"].get("title") and str(e["data"].get("text", "")).startswith(OWNER_TITLE)
+                   for e in self.store.events_of(sid, ("notice",)))
+
+    def _title_note(self, sid: int) -> str:
+        """이번 에이전트 턴이 제목 점검 턴이면 붙일 안내, 아니면 "". 턴 수는 끝난 턴(turn_end) 수 + 1 — DB에 남아 재개·재시작에도 이어 센다."""
+        n = len(self.store.events_of(sid, ("turn_end",))) + 1
+        if not title_check_turn(n) or self._owner_titled(sid):
+            return ""
+        return TITLE_NOTE.format(title=self._session(sid)["title"])
+
     def set_options(self, sid: int, fields: dict) -> dict:
         """model·effort 바꾸기(P2). 빈 글은 기본값(옵션 안 붙임). 지금 도는 턴은 그대로, 다음 턴부터."""
         s = self._session(sid)
@@ -804,6 +826,8 @@ class Engine:
                     prompt = b.joiner.join(msgs)
                     if notes := self.shell_notes.pop(sid, None):  # 앞서 돌린 `!` 명령 결과를 이 턴 앞에(LEADER-740)
                         prompt = "\n\n".join([bang.NOTE, *notes, prompt])
+                    if b.agent and (note := self._title_note(sid)):  # 스킬을 쓰는 코딩 에이전트만(claude·codex·grok·kimi·opencode)
+                        prompt = f"{prompt}\n\n{note}"
                     await b.run_turn(self, sid, prompt, files)
         except asyncio.CancelledError:
             raise
@@ -1345,6 +1369,8 @@ class Engine:
     def rename_self(self, sid: int, turn_id: int, title: str) -> dict:
         """moonlet-rename: 세션 워커가 자기 세션 제목만 바꾼다(지금 도는 턴에서만)."""
         self._live_turn(sid, turn_id)
+        if self._owner_titled(sid):
+            raise EngineError("owner_title", "집주인이 앱에서 정한 제목이라 바꾸지 않아요", 409)
         s = self.rename(sid, title, "Claude가")
         return {"ok": True, "session": {"id": s["id"], "title": s["title"]}}
 

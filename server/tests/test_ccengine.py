@@ -17,12 +17,13 @@ import httpx
 import pytest
 import uvicorn
 
-from moonlet_server.ccengine import parser
+from moonlet_server.ccengine import parser, runner
 from moonlet_server.ccengine.api import create_engine_app
 from moonlet_server.ccengine.config import EngineConfig
 from moonlet_server.ccengine.gate import bash_writes, needs_workspace_choice, touches_protected
 from moonlet_server.ccengine.permission_mcp import handle
-from moonlet_server.ccengine.runner import HISTORY_NOTE, RECOVER_NOTE, always_rule, build_env, choice_spec_error
+from moonlet_server.ccengine.runner import (HISTORY_NOTE, RECOVER_NOTE, TITLE_NOTE, always_rule, build_env, choice_spec_error,
+                                            title_check_turn)
 
 FAKE = Path(__file__).with_name("fake_claude_cc.py")
 TOKEN = "test-cc-server-token-0123456789"
@@ -1331,15 +1332,19 @@ def test_rename_and_unread(eng, repo, tmp_path):
     assert eng.post(f"/v1/sessions/{sid}/seen") == {"changed": True}
     assert eng.post(f"/v1/sessions/{sid}/seen") == {"changed": False}
     assert eng.session(sid)["session"]["unread"] is False
+    code, out = _cc(eng, sid, "rename '이슈 #42 고치기'")
+    assert code == 0 and out["session"] == {"id": sid, "title": "이슈 #42 고치기"}
+    assert any(e["data"].get("text") == "Claude가 제목을 '이슈 #42 고치기'(으)로 바꿨어요" for e in eng.events(sid))
+    eng.post(f"/v1/sessions/{sid}/seen")
     before = eng.session(sid)["session"]["updated_at"]
     r = eng.http.put(f"/v1/sessions/{sid}/title", json={"title": "  로그인   오류 고치기 "})
     assert r.status_code == 200 and r.json()["session"]["title"] == "로그인 오류 고치기"
     assert eng.session(sid)["session"]["updated_at"] == before
     assert eng.events(sid)[-1]["data"]["text"] == "집주인이 제목을 '로그인 오류 고치기'(으)로 바꿨어요"
     assert eng.http.put(f"/v1/sessions/{sid}/title", json={"title": "   "}).json()["error"] == "empty"
-    code, out = _cc(eng, sid, "rename '이슈 #42 고치기'")
-    assert code == 0 and out["session"] == {"id": sid, "title": "이슈 #42 고치기"}
-    assert any(e["data"].get("text") == "Claude가 제목을 '이슈 #42 고치기'(으)로 바꿨어요" for e in eng.events(sid))
+    # 집주인이 정한 제목은 워커가 덮어쓰지 않는다(LEADER-774)
+    code, out = _cc(eng, sid, "rename '다른 제목'")
+    assert code == 1 and out["error"] == "owner_title" and eng.session(sid)["session"]["title"] == "로그인 오류 고치기"
     # 훅 토큰은 지금 도는 턴에서만 — 끝난 턴 번호로는 못 바꾼다(서버 토큰으로는 훅 API 자체가 막힘)
     assert eng.http.post("/v1/hook/rename", json={"session": sid, "turn": 1, "title": "x"}).status_code == 403
     eng.post(f"/v1/sessions/{sid}/messages", {"text": "#error"})
@@ -1351,6 +1356,51 @@ def test_rename_and_unread(eng, repo, tmp_path):
     eng.wait_idle(sid)
     s = eng.session(sid)["session"]
     assert s["failed"] is False and s["unread"] is True
+
+
+def test_title_check_turns():
+    """LEADER-774: 제목 점검은 첫 턴과 5의 배수 턴(1, 5, 10, 15…)."""
+    assert [n for n in range(1, 21) if title_check_turn(n)] == [1, 5, 10, 15, 20]
+
+
+def _say(r, sid, texts):
+    for t in texts:
+        r.post(f"/v1/sessions/{sid}/messages", {"text": t})
+        r.wait_idle(sid)
+
+
+def test_title_check_note(eng, repo, tmp_path, monkeypatch):
+    """점검 턴에만 글 뒤에 안내가 붙고(대화 화면의 내 말에는 안 보임), 그 밖의 턴은 글 그대로다.
+    집주인이 앱에서 제목을 고치면 그 뒤로는 점검 턴에도 붙지 않는다."""
+    monkeypatch.setattr(runner, "title_check_turn", title_check_turn)
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "README 읽어 줘"})["session"]["id"]
+    eng.wait_idle(sid)
+    _say(eng, sid, [f"{i}번째" for i in range(2, 7)])
+    prompts = [c["prompt"] for c in fake_calls(tmp_path)]
+    note = TITLE_NOTE.format(title="README 읽어 줘")
+    assert prompts[0] == "README 읽어 줘\n\n" + note and prompts[4] == "5번째\n\n" + note
+    assert [p for i, p in enumerate(prompts) if i not in (0, 4)] == ["2번째", "3번째", "4번째", "6번째"]
+    assert not [e for e in eng.events(sid) if e["kind"] == "user" and "제목 점검" in e["data"]["text"]]
+    eng.http.put(f"/v1/sessions/{sid}/title", json={"title": "README 보기"})
+    _say(eng, sid, [f"{i}번째" for i in range(7, 11)])
+    assert fake_calls(tmp_path)[-1]["prompt"] == "10번째"  # 10번째 턴이지만 집주인이 정한 제목이라 안 붙음
+
+
+def test_title_check_counts_across_restart(cfg, tmp_path, monkeypatch):
+    """턴 수는 DB의 끝난 턴 수로 센다 — 엔진이 다시 켜져도(=서버 재시작·재개) 세션 단위로 이어 센다."""
+    monkeypatch.setattr(runner, "title_check_turn", title_check_turn)
+    first = EngineRunner(cfg)
+    rid = first.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/demo"))})["id"]
+    sid = first.post("/v1/sessions", {"repo_id": rid, "text": "시작"})["session"]["id"]
+    first.wait_idle(sid)
+    _say(first, sid, ["2번째", "3번째"])
+    first.stop()
+    second = EngineRunner(cfg)
+    try:
+        _say(second, sid, ["4번째", "5번째"])
+        assert ["제목 점검" in c["prompt"] for c in fake_calls(tmp_path)] == [True, False, False, False, True]
+    finally:
+        second.stop()
 
 
 def _on_loop(eng, fn, *args):
