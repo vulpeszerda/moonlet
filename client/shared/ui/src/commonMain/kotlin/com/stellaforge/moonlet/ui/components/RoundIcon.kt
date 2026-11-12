@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -78,5 +79,25 @@ fun RoundIconButton(
             if (icon != null) Icon(icon, contentDescription = description, modifier = Modifier.size(iconSize))
             else CircularProgressIndicator(Modifier.size(20.dp), color = content, strokeWidth = 2.dp)
         }
+    }
+}
+
+/**
+ * 배지 단 떠 있는 버튼(LEADER-781): 떠 있는 [RoundIconButton](글자 없이 아이콘만) + 오른쪽 위 모서리에 겹친 [CountBadge].
+ * [count]가 0이면 배지를 숨긴다. 누르면 여는 목록은 부르는 쪽이 이 버튼과 같은 Box 안에 Material `DropdownMenu`로 붙인다.
+ */
+@Composable
+fun BadgedIconButton(
+    icon: ImageVector,
+    description: String,
+    count: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tone: String = "accent",
+) {
+    Box(modifier) {
+        RoundIconButton(icon, description, onClick, floating = true)
+        // 배지 가운데가 버튼 원의 오른쪽 위 끝 근처에 오게
+        if (count > 0) CountBadge(count, tone, Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp))
     }
 }

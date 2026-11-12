@@ -195,7 +195,7 @@ internal fun DocView(blocks: List<DocBlock>, open: OpenLink, onCopy: (String, St
 private const val FOLD_MS = 200
 
 /**
- * 접힌 한 줄(도구 실행 묶음 · 진행 띠): 회색 제목 + ›. 누르면 아래를 펼친다. [head]가 있으면 제목 대신 그 줄을 폭 가득.
+ * 접힌 한 줄(도구 실행 묶음):회색 제목 + ›. 누르면 아래를 펼친다. [head]가 있으면 제목 대신 그 줄을 폭 가득.
  * 펼치고 접을 때 아래가 [FOLD_MS] 동안 늘고 줄며 흐려졌다 나타나고, ›는 같은 동안 돈다(LEADER-724 2).
  */
 @Composable
