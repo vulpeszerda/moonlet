@@ -48,6 +48,7 @@ import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinNew
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.ModelLine
+import com.stellaforge.moonlet.core.griffin.SessionRow
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
@@ -266,6 +267,19 @@ internal class GriffinNewState(
         val p = sent ?: return null
         val d = data ?: return null
         return GriffinHandoff(p, d.title, d.subtitle, d.composer, focused)
+    }
+
+    /**
+     * 세션 [sid]가 열렸을 때 그 세션 목록(r=레포 또는 b=레포 없는 backend)에 먼저 얹을 줄(UX-156): 제목 = 보낸 첫 글 첫 줄(60자),
+     * 비면 이 화면 상단 바 제목 · 아래 줄 "방금" · 실행 중. 서버 줄이 오면 그것으로 바뀐다. 어느 목록인지 모르면 null.
+     */
+    fun startedRow(sid: Int): Pair<Map<String, String>, SessionRow>? {
+        val d = data ?: return null
+        fun arg(k: String) = (d.start[k] as? JsonPrimitive)?.content
+        val where = arg("r")?.let { mapOf("r" to it) } ?: arg("b")?.let { mapOf("b" to it) } ?: shownRepo?.let { mapOf("r" to it) } ?: return null
+        val first = sent?.text.orEmpty().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(60)
+        return where to SessionRow(sid, first ?: d.title, detail = "방금", state = "running",
+            action = GriffinDo(route = GRIFFIN_SESSION_ROUTE, params = mapOf("s" to sid.toString())))
     }
 
     /** 누르면 할 일: 동작(op)은 [confirm]이 있으면 화면이 먼저 묻는다. 화면 열기는 스택에 쌓는다. */
