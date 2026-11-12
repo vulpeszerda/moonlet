@@ -277,7 +277,7 @@ def _sign(secret: str, user_id: int, sid: int, path: str, exp: int) -> str:
 
 # ---- 턴 끝·입력 대기 푸시(P3, 설계 14절) ----
 ASK_WORDS = {"permission": "도구를 써도 될지 물어요", "choice": "골라 달라고 해요", "workspace": "어디서 작업할지 물어요",
-             "tf_send": "tf에 보낼 지시를 확인해 달라고 해요"}
+             "tf_send": "tf에 보낼 지시를 확인해 달라고 해요"}  # 옛 카드(LEADER-769부터 새로 뜨지 않음)
 TF_WORDS = {"report": "보고", "decision": "결정 요청", "done": "지시가 끝났어요"}
 
 

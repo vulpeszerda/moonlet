@@ -896,7 +896,7 @@ class Engine:
             "--replay-user-messages",  # stdin에 쓴 메시지를 집어 들 때 되울린다 — 답 끝에 바로 넣은 메시지의 답 세기(AR-35 4.4)
             "--permission-mode", "acceptEdits",
         ]
-        allowed = ["mcp__moonlet__ask_choice", *TF_TOOLS]  # tf 보내기는 자체 확인 카드(LEADER-753), 답은 결정 카드만 띄운다(AR-32)
+        allowed = ["mcp__moonlet__ask_choice", *TF_TOOLS]  # tf 보내기·답은 집주인이 대화에서 확인한 말(owner_said)이 있어야 나간다(LEADER-753·769)
         if s["model"]:
             argv += ["--model", s["model"]]
         if s["effort"]:

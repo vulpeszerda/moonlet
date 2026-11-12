@@ -22,7 +22,7 @@ def is_within(path: str, root: str) -> bool:
 
 _TF_SHELL = re.compile(r"\btaskforce\b.*\b(human|ticket)\b.*\b(send|apply|answer)\b", re.S)
 TF_SHELL_REASON = ("moonlet tf에 지시하거나 답할 때는 셸로 taskforce를 부르지 말고 mcp__moonlet_tf__send 도구를 써라"
-                   "(보고·결정이 이 대화로 돌아온다). 결정 답은 mcp__moonlet_tf__answer로 카드를 띄워 집주인이 고른다.")
+                   "(보고·결정이 이 대화로 돌아온다). 결정 답은 집주인이 정한 답을 mcp__moonlet_tf__answer로 낸다.")
 
 
 def tf_shell_send(command: str) -> bool:
