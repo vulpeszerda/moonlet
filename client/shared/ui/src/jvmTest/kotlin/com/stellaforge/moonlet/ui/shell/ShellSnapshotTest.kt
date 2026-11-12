@@ -259,6 +259,8 @@ class ShellSnapshotTest {
         shots += Shot("edge-cc-dark-100", owner, "admin.cc", cc, hidden = 1f, dark = true, bars = true, scrollUp = true, scrollPx = up)
         for (h in listOf(0, 100)) shots += Shot("edge-cc-ime-$h", owner, "admin.cc", cc, hidden = h / 100f, bars = true, keyboard = true, scrollUp = true, scrollPx = up)
         shots += Shot("edge-cc-ime-dark-0", owner, "admin.cc", cc, hidden = 0f, dark = true, bars = true, keyboard = true, scrollUp = true, scrollPx = up)
+        // 탭 바가 숨는 만큼 떠 있는 버튼·거르기 버튼도 같이 내려가 내비게이션 바 위 16dp에서 멈춘다(LEADER-778)
+        for (h in HIDDEN) shots += Shot("edge-fab-$h", owner, "admin.cc", screen(dir, "admin-cc-repo"), hidden = h / 100f, bars = true)
         // 앱 전용 화면(알림): 같은 틀·같은 목록 여백(ScreenContentPadding)
         val notices: @Composable () -> Unit = { Notices(owner, NOTICES + NOTICES.map { it.copy(id = it.id + "b") }) }
         for (h in listOf(0, 100)) shots += Shot("edge-notices-$h", owner, Menu.MESSAGES, null, title = "알림", native = notices, hidden = h / 100f, bars = true)
@@ -531,6 +533,7 @@ class ShellSnapshotTest {
         } + listOf(
             "cc" to HIDDEN.map { "cc-$it" } + listOf("cc-dark-0", "cc-dark-100", "cc-ime-0", "cc-ime-100", "cc-ime-dark-0"),
             "notices" to listOf("notices-0", "notices-100", "notices-dark-0"),
+            "fab" to HIDDEN.map { "fab-$it" },
         )
         const val WIDTH = 360
         const val HEIGHT = 780
