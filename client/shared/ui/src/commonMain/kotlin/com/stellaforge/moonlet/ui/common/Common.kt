@@ -4,7 +4,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,6 +58,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
@@ -301,7 +305,17 @@ fun FrameSnackbar(spot: SnackbarSpot, bottom: Dp, modifier: Modifier = Modifier)
     val edge = floatingEdge(MoonletTheme.colors)
     SnackbarHost(spot.host, modifier.padding(bottom = bottom).padding(16.dp).widthIn(max = SnackbarMaxWidth).fillMaxWidth()) { data ->
         if (raised == null) Snackbar(data)
-        else Snackbar(data, Modifier.border(edge, SnackbarDefaults.shape), containerColor = raised)
+        else Snackbar(data, Modifier.snackbarEdge(edge, SnackbarDefaults.shape), containerColor = raised)
+    }
+}
+
+/** 스낵바 면 둘레의 테두리. M3 `Snackbar(data)`는 받은 modifier 뒤에 바깥 여백 12dp를 붙이니, `border`로는 면보다 12dp 바깥에 그려진다 — 그 여백만큼 안쪽에 그린다. */
+private fun Modifier.snackbarEdge(edge: BorderStroke, shape: Shape): Modifier = drawWithContent {
+    drawContent()
+    val w = edge.width.toPx()
+    val pad = 12.dp.toPx() + w / 2
+    inset(pad) {
+        drawOutline(shape.createOutline(size, layoutDirection, this), edge.brush, style = Stroke(w))
     }
 }
 
