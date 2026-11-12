@@ -160,6 +160,7 @@ class SkillIn(BaseModel):
     text: str = Field(default="", max_length=4000)  # 알림 내용(moonlet-notify)
     id: int | None = None
     limit: int = 20
+    answer: int | None = None  # moonlet-sessions read: 인용한 답 하나(m, LEADER-762)
 
 
 class ScheduleIn(BaseModel):
@@ -553,6 +554,6 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
 
     @app.post("/v1/hook/sessions")
     async def hook_sessions(request: Request, body: SkillIn):
-        return eng(request).peers(body.session, body.turn, body.op, body.id, body.limit)
+        return eng(request).peers(body.session, body.turn, body.op, body.id, body.limit, body.answer)
 
     return app

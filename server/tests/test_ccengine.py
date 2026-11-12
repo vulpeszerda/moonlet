@@ -608,27 +608,57 @@ def test_error_turn(eng, repo):
     assert end["status"] == "error" and "boom" in end["error"]
 
 
-def test_answer_ref_expands_only_for_agent(eng, repo, tmp_path):
-    """앱 [인용]이 넣은 답 참조(LEADER-754): 대화에 남는 내 말은 참조 그대로, 에이전트에 가는 글만 답 원문 인용으로 펼친다.
-    못 찾는 답(없는 seq·다른 대화에 없는 답)은 그대로 둔다."""
-    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#tool 읽어 줘"})["session"]["id"]
+def test_answer_ref_goes_to_agent_as_ref_only(eng, repo, tmp_path):
+    """앱 [인용]이 넣은 답 참조(LEADER-754→762 "링크만 해야지 매번 원문을 넣냐"): 에이전트에는 답 원문 없이 짧은 인용 표시만 간다.
+    첫 전송·줄 선 말·[다시 받기] 모두. 맥락에 없는 답은 에이전트가 moonlet-sessions `read <대화> --answer <m>`으로 직접 읽는다."""
+    from moonlet_server.ccengine.runner import agent_refs
+
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#text 어쩌구저쩌구 이렇게 했어 그리고 아주 긴 원문 꼬리"})["session"]["id"]
     eng.wait_idle(sid)
     ev = eng.events(sid)
-    answer = "\n\n".join(e["data"]["text"].strip() for e in ev if e["kind"] == "text")
+    answer = next(e for e in ev if e["kind"] == "text")["data"]["text"].strip()
+    tail = answer[12:]  # 라벨(앞 12글자) 뒤 원문 — 에이전트에 가면 안 된다
     end = next(e for e in ev if e["kind"] == "turn_end")["seq"]
-    assert answer and eng.engine.answer_text(sid, end) == answer
     ref = f"[{answer[:12]}…](moonlet://griffin/{sid}?m={end})"
+    mark = f'[인용: 이 대화의 앞선 답 "{answer[:12]}…" — 대화 #{sid} m={end}]'
+
     eng.post(f"/v1/sessions/{sid}/messages", {"text": f"{ref} 이거 다시 설명해 줘"})
     eng.wait_idle(sid)
     prompt = fake_calls(tmp_path)[-1]["prompt"]
-    assert prompt.startswith("\n".join(f"> {line}" for line in answer.splitlines()) + "\n\n이거 다시 설명해 줘")
-    assert "moonlet://" not in prompt
-    assert [e for e in eng.events(sid) if e["kind"] == "user"][-1]["data"]["text"] == f"{ref} 이거 다시 설명해 줘"
-    # 맨 주소도 펼치고, 못 찾는 답은 그대로
-    run = eng.engine
-    assert run.expand_refs(f"moonlet://griffin/{sid}?m={end}") == "\n".join(f"> {line}" for line in answer.splitlines())
-    assert run.expand_refs(f"[x](moonlet://griffin/{sid}?m=1) 왜") == f"[x](moonlet://griffin/{sid}?m=1) 왜"
-    assert run.expand_refs("[x](moonlet://griffin/999?m=5)") == "[x](moonlet://griffin/999?m=5)"
+    assert prompt.startswith(f"{mark} 이거 다시 설명해 줘") and tail not in prompt and "moonlet://" not in prompt
+    assert [e for e in eng.events(sid) if e["kind"] == "user"][-1]["data"]["text"] == f"{ref} 이거 다시 설명해 줘"  # 대화에는 참조 그대로
+
+    # [다시 받기]로 다시 보내는 글도 참조만
+    assert eng.post(f"/v1/sessions/{sid}/regenerate")["ok"]
+    eng.wait_idle(sid)
+    prompt = fake_calls(tmp_path)[-1]["prompt"]
+    assert mark in prompt and tail not in prompt
+    # CLI 에이전트의 [다시 받기]·다시 열기 맥락(지난 대화 글)에서도 내 말의 참조는 같은 표시로
+    history = eng.engine._history(sid)
+    assert mark in history and "moonlet://griffin" not in history
+
+    # 다른 대화·맨 주소·지워진 답도 원문을 읽지 않고 표시만
+    assert agent_refs(sid, "[짧은 답](moonlet://griffin/12?m=34) 봐") == '[인용: 다른 그리핀 대화(#12)의 답 "짧은 답" — 대화 #12 m=34] 봐'
+    assert agent_refs(sid, f"moonlet://griffin/{sid}?m=5") == f"[인용: 이 대화의 앞선 답 — 대화 #{sid} m=5]"
+    assert agent_refs(sid, "moonlet://griffin/12 그 대화") == "moonlet://griffin/12 그 대화"  # 대화 링크(답 아님)는 그대로
+
+    # 에이전트가 맥락에 없는 답을 직접 읽는 길(같은 대화든 다른 대화든)
+    code, out = _cc(eng, sid, f"sessions read {sid} --answer {end}")
+    assert code == 0 and out["answer"] == {"m": end, "text": answer}
+    code, out = _cc(eng, sid, f"sessions read {sid} --answer 1")
+    assert code == 1 and out["error"] == "not_found"
+
+
+def test_answer_ref_no_original_in_any_backend_message():
+    """여섯 에이전트(claude·codex·grok·kimi·opencode·openrouter)가 모두 같은 agent_refs → backend.message 길을 지난다.
+    어느 backend의 message도 참조를 원문으로 펼치지 않는다(LEADER-762)."""
+    from moonlet_server.ccengine.backends import BACKENDS
+    from moonlet_server.ccengine.runner import agent_refs
+
+    text = "[어쩌구저쩌구 이렇게 했…](moonlet://griffin/7?m=3) 왜?"
+    want = '[인용: 이 대화의 앞선 답 "어쩌구저쩌구 이렇게 했…" — 대화 #7 m=3] 왜?'
+    for name in ("claude", "codex", "grok", "kimi", "opencode", "openrouter"):
+        assert BACKENDS[name].message(agent_refs(7, text), []) == want, name
 
 
 def test_coalesce(eng, repo, tmp_path, monkeypatch):
