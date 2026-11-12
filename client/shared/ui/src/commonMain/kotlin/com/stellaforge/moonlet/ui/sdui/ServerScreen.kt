@@ -106,6 +106,7 @@ import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingAction
+import com.stellaforge.moonlet.ui.components.MoonletSnackbar
 import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.components.floatingEdge
 import com.stellaforge.moonlet.ui.components.floatingShadow
@@ -853,7 +854,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         } else {
             Stack(entry)
         }
-        if (frameSnackbar == null) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth())
+        if (frameSnackbar == null) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth(), snackbar = { MoonletSnackbar(it) })
     }
 
     // 바텀시트는 연 화면 위에서만(뒤로 가거나 다른 화면을 열면 닫힌다). 두 칸이면 목록이 연 것도.

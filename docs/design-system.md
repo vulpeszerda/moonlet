@@ -89,6 +89,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 버튼 | filled·tonal·outlined·text·danger | 모든 곳 | `button` | `MoonletButton` |
 | 떠 있는 버튼 | — | 체크리스트 | 화면 `fab` | `FloatingAction` |
 | 배지 단 떠 있는 버튼 | 원형 떠 있는 버튼 + 오른쪽 위 숫자 배지, 누르면 드롭다운 목록(행 = `[상태] 번호 · 담당` `labelSmall` `text_muted` / 제목 `bodyMedium` 두 줄까지, LEADER-797) | 그리핀 대화(tf 진행) | — | `BadgedIconButton` |
+| 띄운 면(드롭다운·스낵바·툴팁) | 다크는 `surface_raised` + `floatingEdge` 테두리, 라이트는 Material 기본(UX-174). 새 메뉴는 `MoonletDropdownMenu`로 | 그리핀 대화(tf 진행)·목록 우클릭 메뉴·앱 전체 스낵바·넓은 화면 레일 툴팁 | — | `components/Floating.kt` `MoonletDropdownMenu`·`MoonletSnackbar`·`MoonletTooltip` |
 | 아이콘 버튼 | — | 모든 곳 | `icon_button` | (Material 그대로) |
 | 텍스트 입력 | — | 체크리스트·메시지 | `text_field` | (Material 그대로) |
 | 분할 버튼 | segmented | 나·미디어 스튜디오 | `chips` style="segmented" | `Segmented` |

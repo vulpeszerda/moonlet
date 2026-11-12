@@ -36,7 +36,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
@@ -98,6 +97,7 @@ import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.components.Avatar
 import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.components.CountBadge
+import com.stellaforge.moonlet.ui.components.MoonletTooltip
 import com.stellaforge.moonlet.ui.me.MeScreen
 import com.stellaforge.moonlet.ui.messages.MessagesScreen
 import com.stellaforge.moonlet.ui.sdui.LocalFoldStore
@@ -589,7 +589,7 @@ private fun RailItem(title: String, selected: Boolean, onClick: () -> Unit, icon
     val c = MoonletTheme.colors
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Right),
-        tooltip = { PlainTooltip { Text(title) } },
+        tooltip = { MoonletTooltip(title) },
         state = rememberTooltipState(),
         focusable = false,
     ) {

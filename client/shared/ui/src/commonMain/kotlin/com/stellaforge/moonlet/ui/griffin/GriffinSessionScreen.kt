@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -90,6 +89,7 @@ import com.stellaforge.moonlet.ui.components.BadgedIconButton
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.MoonletButton
+import com.stellaforge.moonlet.ui.components.MoonletDropdownMenu
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.StatusStyle
 import com.stellaforge.moonlet.ui.components.bleed
@@ -588,7 +588,7 @@ private fun TfBand(band: Band, perform: (GriffinDo) -> Unit, modifier: Modifier)
     Box(modifier) {
         BadgedIconButton(MoonletIcons.Tree, "tf 진행 중 ${band.count}개", band.count, { open = true }, Modifier.testTag("tf-band"),
             tone = if (band.asks > 0) "human" else "accent")
-        DropdownMenu(open, { open = false },
+        MoonletDropdownMenu(open, { open = false },
             Modifier.width((window.width - 32.dp).coerceIn(0.dp, 360.dp)).heightIn(max = window.height * 0.5f).testTag("tf-band-menu")) {
             band.rows.forEach { r ->
                 Column(Modifier.fillMaxWidth().clickable(enabled = r.action != null) { r.action?.let(go) }

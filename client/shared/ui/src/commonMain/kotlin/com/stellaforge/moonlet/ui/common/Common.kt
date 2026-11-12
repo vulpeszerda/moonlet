@@ -69,6 +69,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.ui.components.LocalScreenBackground
+import com.stellaforge.moonlet.ui.components.MoonletSnackbar
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletColors
@@ -289,7 +290,7 @@ fun snackbarBottom(barInset: Dp, hidden: Float, composerHeight: Dp): Dp = maxOf(
 /** 화면 틀의 스낵바. [bottom] 위에 화면 너비로 뜬다(폰·넓은 화면이 같이 쓴다). 넓은 화면은 [SnackbarMaxWidth]로 가운데. */
 @Composable
 fun FrameSnackbar(spot: SnackbarSpot, bottom: Dp, modifier: Modifier = Modifier) {
-    SnackbarHost(spot.host, modifier.padding(bottom = bottom).padding(16.dp).widthIn(max = SnackbarMaxWidth).fillMaxWidth())
+    SnackbarHost(spot.host, modifier.padding(bottom = bottom).padding(16.dp).widthIn(max = SnackbarMaxWidth).fillMaxWidth(), snackbar = { MoonletSnackbar(it) })
 }
 
 /** 넓은 화면에서 스낵바가 본문 끝까지 늘어나지 않게 하는 폭(Material 스낵바 최대 폭 600dp + 안쪽 여백). */

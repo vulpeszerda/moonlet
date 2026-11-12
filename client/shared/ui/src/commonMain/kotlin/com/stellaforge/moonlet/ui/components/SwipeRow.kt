@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.SwipeToDismissBox
@@ -104,7 +103,7 @@ fun SwipeRow(label: String, icon: (@Composable () -> Unit)?, onSwipe: () -> Unit
         ) {
             content()
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        MoonletDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
                 text = { Text(label) },
                 leadingIcon = icon,
