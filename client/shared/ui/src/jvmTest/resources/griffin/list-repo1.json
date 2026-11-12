@@ -43,6 +43,7 @@
      }
     }
    ],
+   "swipe": null,
    "do": {
     "route": "admin.cc/session",
     "params": {
@@ -88,6 +89,14 @@
      }
     }
    ],
+   "swipe": {
+    "icon": "archive",
+    "label": "보관",
+    "do": {
+     "op": "archive",
+     "args": {}
+    }
+   },
    "do": {
     "route": "admin.cc/session",
     "params": {

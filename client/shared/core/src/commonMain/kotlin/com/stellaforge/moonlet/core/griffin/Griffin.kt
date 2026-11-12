@@ -599,7 +599,10 @@ data class RepoRow(
     @SerialName("do") val action: GriffinDo? = null,
 )
 
-/** 세션 한 줄. [state]: running · unread · done · error(SDUI 목록 표시와 같은 넷). [filter]는 거르기 칸이 찾는 글. */
+/**
+ * 세션 한 줄. [state]: running · unread · done · error(SDUI 목록 표시와 같은 넷). [filter]는 거르기 칸이 찾는 글.
+ * [swipe]가 있으면 줄을 왼쪽으로 밀어(데스크톱은 우클릭 메뉴) 그 동작을 한다 — 어느 줄이 밀리는지는 서버가 정한다(DV-877).
+ */
 @Serializable
 data class SessionRow(
     val id: Int,
@@ -608,6 +611,7 @@ data class SessionRow(
     val state: String = "done",
     val filter: String = "",
     val menu: List<SheetItem> = emptyList(),
+    val swipe: ListAction? = null,
     @SerialName("do") val action: GriffinDo? = null,
 )
 

@@ -76,7 +76,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 섹션 머리 | — | 홈·tf·나 | `section` | `SectionHeader` |
 | 리스트 행 | 기본·large · 앞 아이콘(선택)·제목·부제·뒤 아이콘/버튼(선택) · 제목 두 줄 + 말줄임 | 체크리스트·tf·홈 | `list_item` | `ListRow` |
 | 전폭 목록 | 카드 없이 화면 가로 끝까지 · 줄 사이 얇은 `line` 선 | 그리핀 목록·체크리스트·원격·스튜디오·예약 | `card` variant=`list` = `nodes.list_group` | `ListGroup` |
-| 밀어서 실행 | 왼쪽으로 끝까지 밀면 실행 · 민 자리 뒤 `accent_soft` 면 + 아이콘·글 · 마우스는 우클릭 메뉴(렌더러 13) | 그리핀 세션 목록(밀어 보관) | `list_item`의 `swipe` = `nodes.swipe_action` | `sdui/Swipe.kt` |
+| 밀어서 실행 | 왼쪽으로 끝까지 밀면 실행 · 민 자리 뒤 `accent_soft` 면 + 아이콘·글 · 마우스는 우클릭 메뉴(렌더러 13) | 그리핀 세션 목록(밀어 보관 — SDUI·네이티브) | `list_item`의 `swipe` = `nodes.swipe_action` · 네이티브 목록은 세션 줄 `swipe`(`cc_view.list_swipe`) | `components/SwipeRow.kt`(SDUI는 `sdui/Swipe.kt`가 감쌈) |
 | 카드 | filled·elevated·outlined·tinted | 홈·tf | `card` | `MoonletCard` |
 | 메시지 행 | — | 메시지(네이티브) | — | `MessageRow` |
 | 메시지 입력줄 | 한 줄(48dp) → 펼침 | 메시지(네이티브) | — | `messages/MessagesScreen.kt` |

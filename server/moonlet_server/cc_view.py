@@ -615,6 +615,13 @@ def list_menu(s: dict) -> list[dict]:
         {"icon": "archive", "title": "보관하기", "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요", "do": archive}]
 
 
+def list_swipe(s: dict) -> dict | None:
+    """줄을 왼쪽으로 밀면 할 일(SDUI swipe_archive와 같은 규칙 — 보관함·답을 만드는 중인 세션은 없음, DV-877).
+    확인 없이 바로 보관하고, 알림의 [되돌리기]로 되돌린다."""
+    swipe = ui.swipe_archive(s)
+    return swipe and {"icon": swipe["icon"]["name"], "label": swipe["label"], "do": op("archive")}
+
+
 def session_item(s: dict) -> dict:
     return {
         "id": s["id"],
@@ -623,6 +630,7 @@ def session_item(s: dict) -> dict:
         "state": ui.list_state(s),
         "filter": ui.session_filter(s),
         "menu": list_menu(s),
+        "swipe": list_swipe(s),
         "do": go(ROUTE, s=s["id"]),
     }
 

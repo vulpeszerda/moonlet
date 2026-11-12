@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,8 +16,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -25,9 +29,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +45,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinList
@@ -60,6 +67,8 @@ import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingAction
 import com.stellaforge.moonlet.ui.components.ListGroup
 import com.stellaforge.moonlet.ui.components.ListRow
+import com.stellaforge.moonlet.ui.components.LocalListRowSide
+import com.stellaforge.moonlet.ui.components.SwipeRow
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.SectionHeader
@@ -210,11 +219,21 @@ internal class GriffinListState(
         null
     }
 
-    /** 세션 [sid]의 동작 하나(목록 [⋮]의 보관하기 · 알림의 되돌리기). 대화 화면과 같은 서버 동작을 부르고, 끝나면 목록을 다시 받는다. */
-    fun op(sid: Int, name: String, args: JsonObject) {
+    /** 밀어서 보관한 뒤 응답을 기다리는 세션 — 목록에서 바로 뺀다(줄이 빠지고 아래 줄이 올라온다, DV-877). 실패하면 다시 넣는다. */
+    val hidden = mutableStateMapOf<Int, Boolean>()
+
+    /** 밀어서 보관이 실패해 돌아온 횟수(세션별) — 바뀌면 그 줄의 밀기 상태를 새로 그려 바로 제자리로 돌린다. */
+    val returned = mutableStateMapOf<Int, Int>()
+
+    /**
+     * 세션 [sid]의 동작 하나(목록 [⋮]의 보관하기 · 밀어서 보관 · 알림의 되돌리기). 대화 화면과 같은 서버 동작을 부르고, 끝나면 목록을 다시 받는다.
+     * [hide]면(밀어서 보관) 응답을 기다리지 않고 그 줄을 먼저 뺀다.
+     */
+    fun op(sid: Int, name: String, args: JsonObject, hide: Boolean = false) {
         val key = "$sid:$name"
         if (busy[key] == true) return
         busy[key] = true
+        if (hide) hidden[sid] = true
         scope.launch {
             try {
                 val r = repo.op(sid, name, args)
@@ -224,10 +243,12 @@ internal class GriffinListState(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
+                if (hide) returned[sid] = (returned[sid] ?: 0) + 1
                 onError(e)
                 _events.send(GriffinListEvent.Toast(e.message))
             } finally {
                 busy.remove(key)
+                if (hide) hidden.remove(sid) // 성공이면 다시 받은 목록에 이미 없다
             }
         }
     }
@@ -359,7 +380,8 @@ private fun ListBody(
         delay(SEARCH_DELAY_MS)
         state.find(search.query.trim())?.let { search.hits = SearchHits(asked, it) }
     }
-    val rows = if (words.isEmpty()) d.sessions else d.sessions.filter { s ->
+    val shown = if (state.hidden.isEmpty()) d.sessions else d.sessions.filter { state.hidden[it.id] != true }
+    val rows = if (words.isEmpty()) shown else shown.filter { s ->
         words.all { it in s.filter.lowercase() } || filter.hits[s.id.toString()] != null
     }
     val barInset = LocalBottomBarInset.current
@@ -368,70 +390,77 @@ private fun ListBody(
         LazyColumn(
             Modifier.fillMaxSize().testTag("griffin-list-rows"),
             state = listState,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
             // 아래 여백은 떠 있는 버튼([+ 새 세션]·[+ 레포 추가])에 마지막 줄이 가리지 않게(LEADER-755)
             contentPadding = PaddingValues(top = LocalTopBarInset.current, bottom = barInset + 88.dp),
         ) {
+            // 줄 하나가 LazyColumn 줄 하나다(key r:·s:·w:) — 생기고 빠지고 자리를 옮길 때 그 줄만 움직인다(DV-877).
+            // 12dp 간격은 묶음(안내 글·제목·줄 묶음·빈 화면) 사이에만 — 줄 사이에는 구분선뿐이다.
+            var blocks = 0
+            fun gap(): Dp = if (blocks++ == 0) 0.dp else BLOCK_GAP
             d.intro?.let { t ->
+                val top = gap()
                 item(key = "#intro") {
-                    Text(t.keepWords(), style = MaterialTheme.typography.bodySmall, color = c.textMuted, modifier = Modifier.padding(horizontal = Inset.PAGE).padding(top = Inset.PAGE))
+                    Text(t.keepWords(), style = MaterialTheme.typography.bodySmall, color = c.textMuted, modifier = Modifier.animateItem().padding(top = top).padding(horizontal = Inset.PAGE).padding(top = Inset.PAGE))
                 }
             }
             if (d.waiting.isNotEmpty()) {
-                item(key = "#waiting-head") { Box(Modifier.padding(horizontal = Inset.PAGE)) { SectionHeader("답을 기다려요 · ${d.waiting.size}") } }
-                item(key = "#waiting") {
-                    ListGroup(d.waiting.map { w ->
-                        @Composable {
-                            ListRow(w.title, overline = w.overline, supporting = w.detail,
-                                leading = { Icon(MoonletIcons.Chat, contentDescription = null, tint = c.accent) },
-                                trailing = { if (w.asks > 0) StatusIndicator("질문 ${w.asks}", "human") else Icon(MoonletIcons.ChevronRight, contentDescription = null) },
-                                modifier = Modifier.selectedRow(opened, w.action),
-                                onClick = w.action?.let { a -> { perform(a, w.id) } })
-                        }
-                    })
+                val top = gap()
+                item(key = "#waiting-head") { Box(Modifier.animateItem().padding(top = top).padding(horizontal = Inset.PAGE)) { SectionHeader("답을 기다려요 · ${d.waiting.size}") } }
+                rowGroup(d.waiting, gap(), { "w:${it.id}" }) { w ->
+                    ListRow(w.title, overline = w.overline, supporting = w.detail,
+                        leading = { Icon(MoonletIcons.Chat, contentDescription = null, tint = c.accent) },
+                        trailing = { if (w.asks > 0) StatusIndicator("질문 ${w.asks}", "human") else Icon(MoonletIcons.ChevronRight, contentDescription = null) },
+                        modifier = Modifier.selectedRow(opened, w.action),
+                        onClick = w.action?.let { a -> { perform(a, w.id) } })
                 }
             }
-            if (d.repos.isNotEmpty()) item(key = "#repos") {
-                ListGroup(d.repos.map { r ->
-                    @Composable {
-                        ListRow(r.name, supporting = r.detail, large = true,
-                            leading = { Icon(MoonletIcons.Folder, contentDescription = null, tint = if (r.active) c.accent else c.textMuted) },
-                            trailing = {
-                                Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
-                                    if (r.running > 0) StatusIndicator("실행 ${r.running}", "live", StatusStyle.DOT_TEXT)
-                                    if (r.asking > 0) StatusIndicator("질문 ${r.asking}", "human")
-                                    Icon(MoonletIcons.ChevronRight, contentDescription = null)
-                                }
-                            },
-                            modifier = Modifier.selectedRow(opened, r.action).testTag("repo-${r.id}"),
-                            onClick = r.action?.let { a -> { perform(a, null) } })
-                    }
-                })
+            if (d.repos.isNotEmpty()) rowGroup(d.repos, gap(), { "r:${it.id}" }) { r ->
+                ListRow(r.name, supporting = r.detail, large = true,
+                    leading = { Icon(MoonletIcons.Folder, contentDescription = null, tint = if (r.active) c.accent else c.textMuted) },
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
+                            if (r.running > 0) StatusIndicator("실행 ${r.running}", "live", StatusStyle.DOT_TEXT)
+                            if (r.asking > 0) StatusIndicator("질문 ${r.asking}", "human")
+                            Icon(MoonletIcons.ChevronRight, contentDescription = null)
+                        }
+                    },
+                    modifier = Modifier.selectedRow(opened, r.action).testTag("repo-${r.id}"),
+                    onClick = r.action?.let { a -> { perform(a, null) } })
             }
-            if (words.isNotEmpty() && rows.isEmpty()) item(key = "#nohit") {
-                Box(Modifier.padding(horizontal = Inset.PAGE)) { EmptyState("‘${search.query.trim()}’에 맞는 것이 없어요", icon = MoonletIcons.Search) }
+            if (words.isNotEmpty() && rows.isEmpty()) {
+                val top = gap()
+                item(key = "#nohit") {
+                    Box(Modifier.animateItem().padding(top = top).padding(horizontal = Inset.PAGE)) { EmptyState("‘${search.query.trim()}’에 맞는 것이 없어요", icon = MoonletIcons.Search) }
+                }
             }
-            if (rows.isNotEmpty()) item(key = "#sessions") {
-                val mark = SpanStyle(background = c.accentSoft)
-                ListGroup(rows.map { s ->
-                    @Composable {
-                        val excerpt = filter.hits[s.id.toString()]?.let { highlightWords(it, words, mark) }
-                        ListRow(s.title, supporting = s.detail, mark = true, excerpt = excerpt,
-                            leading = { StateMark(s.state) },
-                            trailing = {
-                                IconButton(onClick = { openMenu(s) }, modifier = Modifier.testTag("row-menu-${s.id}")) {
-                                    Icon(MoonletIcons.MoreVert, contentDescription = "세션 메뉴")
-                                }
-                            },
-                            trailingTouch = true,
-                            modifier = Modifier.selectedRow(opened, s.action).testTag("session-${s.id}"),
-                            onClick = s.action?.let { a -> { perform(a, s.id) } })
-                    }
-                })
+            if (rows.isNotEmpty()) rowGroup(rows, gap(), { "s:${it.id}" }) { s ->
+                val excerpt = filter.hits[s.id.toString()]?.let { highlightWords(it, words, SpanStyle(background = c.accentSoft)) }
+                val row = @Composable {
+                    ListRow(s.title, supporting = s.detail, mark = true, excerpt = excerpt,
+                        leading = { StateMark(s.state) },
+                        trailing = {
+                            IconButton(onClick = { openMenu(s) }, modifier = Modifier.testTag("row-menu-${s.id}")) {
+                                Icon(MoonletIcons.MoreVert, contentDescription = "세션 메뉴")
+                            }
+                        },
+                        trailingTouch = true,
+                        modifier = Modifier.selectedRow(opened, s.action).testTag("session-${s.id}"),
+                        onClick = s.action?.let { a -> { perform(a, s.id) } })
+                }
+                // 밀어서 보관(DV-877, SDUI DV-484와 같은 부품): 서버가 swipe를 실은 줄만. 응답을 기다리지 않고 줄을 먼저 뺀다
+                val swipe = s.swipe
+                val act = swipe?.action?.takeIf { it.op != null }
+                // 실패해 돌아오면(returned) 새로 그려 민 줄을 바로 제자리로
+                if (swipe == null || act == null) row()
+                else key(state.returned[s.id]) {
+                    SwipeRow(swipe.label, MoonletIcons.named(swipe.icon)?.let { ic -> { Icon(ic, contentDescription = null) } },
+                             { state.op(s.id, act.op!!, act.args, hide = true) }, row)
+                }
             }
             d.empty?.takeIf { words.isEmpty() }?.let { e ->
+                val top = gap()
                 item(key = "#empty") {
-                    Box(Modifier.padding(horizontal = Inset.PAGE)) {
+                    Box(Modifier.animateItem().padding(top = top).padding(horizontal = Inset.PAGE)) {
                         EmptyState(e.title, icon = MoonletIcons.named(e.icon), button = e.button?.let { b ->
                             { MoonletButton(b.label, { b.action?.let { perform(it, null) } }, variant = ButtonVariant.TONAL, icon = MoonletIcons.named(b.icon)) }
                         })
@@ -439,8 +468,9 @@ private fun ListBody(
                 }
             }
             d.note?.let { n ->
+                val top = gap()
                 item(key = "#note") {
-                    Text(n.keepWords(), style = MaterialTheme.typography.bodySmall, color = c.textMuted, modifier = Modifier.padding(horizontal = Inset.PAGE))
+                    Text(n.keepWords(), style = MaterialTheme.typography.bodySmall, color = c.textMuted, modifier = Modifier.animateItem().padding(top = top).padding(horizontal = Inset.PAGE))
                 }
             }
         }
@@ -451,6 +481,21 @@ private fun ListBody(
 }
 
 private val SEARCH_SPEC = JsonObject(mapOf("placeholder" to JsonPrimitive("세션 필터링")))
+
+/** 목록 묶음 사이 간격(예전 LazyColumn spacedBy와 같은 값 — 이제 묶음 경계에만 둔다, DV-877). */
+private val BLOCK_GAP = 12.dp
+
+/**
+ * 전폭 목록 묶음([ListGroup]과 같은 모양)을 줄마다 LazyColumn 줄 하나로 편다(DV-877): 줄이 생기면 페이드인, 빠지면 페이드아웃,
+ * 순서가 바뀌면 미끄러져 옮긴다. 줄 사이 0.5dp 구분선은 줄이 위에 직접 긋고(묶음의 첫 줄만 빼고), [top]은 묶음 위 간격이다.
+ */
+private fun <T> LazyListScope.rowGroup(rows: List<T>, top: Dp, key: (T) -> String, row: @Composable (T) -> Unit) =
+    itemsIndexed(rows, key = { _, r -> key(r) }) { i, r ->
+        Column(Modifier.animateItem().padding(top = if (i == 0) top else 0.dp)) {
+            if (i > 0) HorizontalDivider(Modifier.padding(start = Inset.PAGE), thickness = 0.5.dp, color = MoonletTheme.colors.line)
+            CompositionLocalProvider(LocalListRowSide provides Inset.PAGE) { row(r) }
+        }
+    }
 
 /**
  * 레포 목록 [⋮] 시트(LEADER-755, UX-149): 서버가 준 카드(① 레포 없는 대화 ② 예약 작업·레포 관리 — 엔진이 없으면 ①은 오지 않는다),
