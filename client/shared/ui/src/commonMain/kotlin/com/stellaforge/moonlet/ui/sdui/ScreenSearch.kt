@@ -56,7 +56,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.keyboardInsets
+import com.stellaforge.moonlet.ui.common.safeBottom
 import com.stellaforge.moonlet.ui.components.RoundIconButton
 import com.stellaforge.moonlet.ui.components.floatingEdge
 import com.stellaforge.moonlet.ui.components.floatingShadow
@@ -235,13 +237,15 @@ internal fun ScreenSearch(search: JsonObject, state: ScreenSearchState, modifier
  * 툭 내려갔다가 키보드를 따라 올라온다. 그래서 탭 바가 있던 높이를 기억해 두고, 키보드가 버튼 자리(아래에서 [Space.LG] + 탭 바)를
  * 넘기 전까지는 그 자리에 머물고, 넘으면 키보드 바로 위([Space.SM])를 따라간다.
  * 앱 뿌리의 imePadding이 본문을 이미 키보드 위에서 끝내므로, 화면에서 같은 자리가 되게 키보드 높이만큼 여백에서 뺀다.
+ * 탭 바가 스크롤로 숨으면 버튼 자리도 같이 내려가 내비게이션 바 위 [Space.LG]에서 멈춘다(LEADER-778, 스낵바·입력창과 같다).
  */
 @Composable
 internal fun searchBottom(barInset: Dp): Dp {
     val bar = remember { arrayOf(barInset) }
     if (barInset > 0.dp) bar[0] = barInset
     val ime = with(LocalDensity.current) { keyboardInsets.getBottom(this).toDp() }
-    return searchBottom(composerBottom(barInset), bar[0], ime)
+    val hidden = LocalChromeVisibility.current?.hidden ?: 0f
+    return searchBottom(composerBottom(barInset), maxOf(bar[0] * (1f - hidden), safeBottom), ime)
 }
 
 /** [lift] = 지금 탭 바·내비게이션 바 몫(composerBottom), [bar] = 탭 바가 있던 높이, [ime] = 키보드 높이. */

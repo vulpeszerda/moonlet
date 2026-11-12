@@ -1259,7 +1259,7 @@ internal fun ServerScreenContent(
                         AnimatedVisibility(
                             visible = fab != null,
                             modifier = Modifier.align(Alignment.BottomEnd)
-                                .padding(bottom = if (searchNode != null) searchBottom(barInset) else Space.LG + barInset)
+                                .padding(bottom = if (searchNode != null) searchBottom(barInset) else Space.LG + composerBottom(barInset))
                                 .offset(FAB_SHADOW, FAB_SHADOW),
                             enter = fadeIn(tween(SEARCH_ANIM_MS)) + scaleIn(tween(SEARCH_ANIM_MS), initialScale = 0.8f),
                             exit = fadeOut(tween(SEARCH_ANIM_MS)) + scaleOut(tween(SEARCH_ANIM_MS), targetScale = 0.8f),
