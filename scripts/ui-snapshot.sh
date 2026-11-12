@@ -45,6 +45,12 @@ echo "==> 3/3 index.html"
         if [ -f "$OUT/png/$name.native.phone.png" ]; then echo "<img src=\"png/$name.native.phone.png\" alt=\"$name 네이티브\"><img src=\"png/$name.native.dark.phone.png\" alt=\"$name 네이티브 다크\">"; fi
         echo "</div><figcaption>$name</figcaption></figure>"
     done
+    # 그리핀 시트(GriffinSnapshotTest, DV-915): 홈 레포 탭·레포 추가 시트(키보드 열림)·새 세션 레포 고르기 시트
+    for f in "$OUT"/png/*.repos.native.phone.png "$OUT"/png/*.repo-add*.native.phone.png "$OUT"/png/*.repo-sheet.native.phone.png; do
+        [ -f "$f" ] || continue
+        name="$(basename "$f" .native.phone.png)"
+        echo "<figure><img src=\"png/$(basename "$f")\" alt=\"$name\"><figcaption>$name(그리핀 네이티브)</figcaption></figure>"
+    done
     # 네이티브 화면('나'·메시지·구성원 편집 대화상자 — NativeSnapshotTest)
     for name in native-me native-messages native-member-dialog; do
         echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\">"

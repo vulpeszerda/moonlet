@@ -49,6 +49,8 @@ import org.jetbrains.skia.Image
  * 같은 이름의 SDUI 그림(ScreenSnapshotTest의 <이름>.phone.png) 옆에 둘 그림으로 그린다. MOONLET_UI_SNAPSHOT_DIR이 없으면 아무것도 안 한다.
  *   <dir>/png/<이름>.native.phone.png · .native.dark.phone.png · .native.desktop.png(900dp 폭) · .native.dark.tall.png(긴 대화)
  * 목록·보관함(<dir>/griffin/list/<이름>.json, DV-804)·새 세션(<dir>/griffin/new/<이름>.json)은 .native.phone.png · .native.dark.phone.png.
+ * 홈(admin-cc)은 더해 .repos.native(레포 탭) · .repo-add.native(레포 추가 시트) · .repo-add.ime.native(키보드 열림),
+ * 레포 줄이 있는 새 세션은 .repo-sheet.native(레포 고르기 시트) — LEADER-791, DV-915.
  */
 class GriffinSnapshotTest {
     private val json = Json { ignoreUnknownKeys = true }
@@ -81,6 +83,17 @@ class GriffinSnapshotTest {
             }
             File(out, "$name.native.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT)))
             File(out, "$name.native.dark.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
+            if (name != "admin-cc") continue
+            // 홈 레포 탭(줄마다 [⋮])과 그 위 레포 추가 시트 — 키보드 열림은 키보드 위에 보이는 높이(LEADER-791, DV-915)
+            val repos = { state().also { it.tab = HOME_REPOS } }
+            val reposTab: @Composable () -> Unit = {
+                Phone { GriffinListScreen(remember { repos() }, emptyFlow(), remember { LazyListState() }, title = null, onBack = {}, onOpen = { _, _ -> }, live = false) }
+            }
+            val adding: @Composable () -> Unit = { reposTab(); RepoAddSheet({ _, _, _ -> emptyList() }, onClose = {}) {} }
+            File(out, "$name.repos.native.phone.png").writeBytes(png(draw(reposTab, WIDTH, PHONE_HEIGHT)))
+            File(out, "$name.repos.native.dark.phone.png").writeBytes(png(draw(reposTab, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
+            File(out, "$name.repo-add.native.phone.png").writeBytes(png(draw(adding, WIDTH, PHONE_HEIGHT)))
+            File(out, "$name.repo-add.ime.native.phone.png").writeBytes(png(draw(adding, WIDTH, IME_HEIGHT)))
         }
         // 새 세션(griffin/new/<이름>.json — 서버 GET /api/cc/new, DV-804): SDUI 그림 <이름>.phone.png 옆에
         for (file in File(dir, "griffin/new").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }) {
@@ -95,6 +108,10 @@ class GriffinSnapshotTest {
             }
             File(out, "$name.native.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT)))
             File(out, "$name.native.dark.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
+            // 레포 줄을 누르면 뜨는 레포 고르기 시트(LEADER-791, DV-915)
+            data.repoLine?.let { line ->
+                File(out, "$name.repo-sheet.native.phone.png").writeBytes(png(draw({ screen(); RepoPickSheet(line, onClose = {}) {} }, WIDTH, PHONE_HEIGHT)))
+            }
             // 첫 메시지를 보낸 뒤(LEADER-741): 보내기 직후(말풍선이 입력창 위) → 다 올라간 뒤 → 세션이 열린 대화의 첫 프레임(서버 데이터 전).
             // 뒤 둘이 같은 자리·같은 모양이어야 전환 없이 이어진다. 넓은 창은 두 칸(왼쪽 세션 목록)으로.
             val sending = {
@@ -198,6 +215,7 @@ class GriffinSnapshotTest {
         const val WIDTH = 360
         const val PHONE_HEIGHT = 780
         const val TALL_HEIGHT = 1300
+        const val IME_HEIGHT = PHONE_HEIGHT - 300 // ScreenSnapshotTest와 같다: 키보드가 열렸을 때 보이는 위쪽
         const val DESKTOP_WIDTH = 900
         const val WIDE_WIDTH = 1100
         const val SENT_TEXT = "로그인 화면에서 비밀번호를 틀리면 오류 문구가 안 보여요. 원인을 찾아서 고쳐 줘"
