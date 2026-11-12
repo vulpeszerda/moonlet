@@ -342,6 +342,29 @@ def test_session_list_has_the_same_rows_as_sdui_repo(client):
     assert {r["state"] for r in rows} <= {"running", "unread", "done", "error"}
 
 
+def test_session_list_swipe_archives_like_sdui(client):
+    """밀어서 보관(DV-877): SDUI 세션 목록에서 밀리는 줄(swipe)만 밀리고, 확인 없이 보관 → 알림 [되돌리기] = 다시 열기.
+    보관함 줄·답을 만드는 중인 줄은 밀리지 않는다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    for params in ({"r": "1"}, {"r": "2"}, {"b": "openrouter"}):
+        sdui = _screen(client, owner, "admin.cc/repo", params).json()
+        swiped = {int(n["key"][2:]) for n in walk(sdui) if n.get("type") == "list_item"
+                  and str(n.get("key", "")).startswith("s:") and n.get("swipe")}
+        data = lists(client, owner, **params).json()
+        assert {s["id"] for s in data["sessions"] if s["swipe"]} == swiped, params
+    states = {s["id"]: s["status"] for s in fake.sessions()}
+    rows = lists(client, owner, r=1).json()["sessions"]
+    assert any(not s["swipe"] for s in rows if states[s["id"]] in ("running", "queued")), "가짜 엔진에 돌고 있는 세션이 있어야 한다"
+    assert all(not s["swipe"] for s in rows if states[s["id"]] in ("running", "queued"))
+    row = next(s for s in rows if s["swipe"])
+    assert row["swipe"] == {"icon": "archive", "label": "보관", "do": {"op": "archive", "args": {}}}
+    r = do(client, owner, row["id"], "archive").json()
+    assert r["toast"].startswith("보관했어요") and r["undo"]["label"] == "되돌리기"
+    assert r["undo"]["do"]["op"] == "reopen" and ("close", row["id"], "keep") in fake.calls  # worktree는 남긴다
+    assert all(not s["swipe"] for s in lists(client, owner, archive=1).json()["sessions"])
+
+
 def test_session_list_search_finds_in_conversations(client):
     """q: SDUI 세션 목록 찾기(search 액션)와 같은 엔진 찾기 — 대화에 낱말이 있는 세션의 글 조각."""
     owner = login(client, OWNER)
