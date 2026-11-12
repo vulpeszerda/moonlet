@@ -37,21 +37,21 @@ import kotlin.test.assertTrue
 
 /**
  * 그리핀 입력창 위 tf 진행 띠(LEADER-587 → 590): 화면 dock은 입력창 위에 떠 있는 버블, 접힘은 한 단계.
- * 지시가 많으면 요약 한 줄로 접히고, 한 번 펼치면 모든 행이 진행 한 줄까지 보인다(행 안에 접힌 메모 없음). 행을 누르면 그 티켓으로.
+ * 지시가 많으면 요약 한 줄로 접히고, 한 번 펼치면 모든 행이 보인다(행 안에 접힌 메모 없음). 행을 누르면 그 티켓으로.
+ * 행은 두 줄: [점 · 번호 · 담당] / 제목 두 줄까지(LEADER-797).
  * 접음·펼침은 기기에 기억한다(disclosure remember, 렌더러 19). 대화는 버블 뒤로 흐르고 마지막 메시지는 버블 위에서 끝난다.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class TfDockTest {
     private val json = Json { ignoreUnknownKeys = true }
 
-    // 서버 cc.tf_band의 행: [점(또는 내 답 알약) · 번호 · 제목 한 줄] + 진행 한 줄, 행을 누르면 그 티켓
-    private fun row(id: String, title: String, mark: String, line: String) = """
+    // 서버 cc.tf_band의 행: [점(또는 내 답 알약) · 번호 · 담당] / 제목 두 줄까지, 행을 누르면 그 티켓(LEADER-797)
+    private fun row(id: String, title: String, mark: String, who: String) = """
         {"type":"column","spacing":"none","width":"fill","padding":["xs","none"],
          "click":{"type":"open_menu","key":"tf","route":"tf/ticket","params":{"node":"tftf:/","t":"$id"}},
          "children":[{"type":"row","align":"center","spacing":"sm","children":[
-            $mark,{"type":"text","text":"$id","style":"label_small","color":"text_muted"},
-            {"type":"text","text":"$title","style":"body_medium","max_lines":1,"weight":1}]},
-           {"type":"text","text":"$line","style":"body_small","color":"text_muted","max_lines":1}]}"""
+            $mark,{"type":"text","text":"$id · $who","style":"label_small","color":"text_muted","max_lines":1,"weight":1}]},
+           {"type":"text","text":"$title","style":"body_medium","max_lines":2}]}"""
 
     private val dot = """{"type":"status","label":"","tone":"live","style":"dot"}"""
     private val long = "세션 목록 '진행 중' 아이콘을 새로고침 화살표에서 돌아가는 원형 스피너로 바꾸기"
@@ -62,8 +62,8 @@ class TfDockTest {
             "head":{"type":"row","align":"center","spacing":"sm","children":[
               {"type":"text","text":"tf 진행 중 8","style":"label_medium","color":"text_muted"},
               {"type":"status","label":"내 답 1","tone":"human","style":"pill"}]},
-            "children":[${row("UP-14", "세션 목록 검색 넓히기", """{"type":"status","label":"내 답","tone":"human","style":"pill"}""", "내 답 기다림: UP-14 머지 요청: PR #371")},
-              ${(4..10).joinToString(",") { row("DV-58$it", long, dot, "구축 · DV-58$it — PR #364 머지 대기 후 시작, 끝나면 이 화면 시험을 다시 돌려요") }}]}""",
+            "children":[${row("UP-14", "세션 목록 검색 넓히기", """{"type":"status","label":"내 답","tone":"human","style":"pill"}""", "리더")},
+              ${(4..10).joinToString(",") { row("LEADER-58$it", long, dot, "구축") }}]}""",
     )
 
     private fun scope(onCommands: (List<JsonObject>) -> Unit = {}) =
@@ -108,8 +108,8 @@ class TfDockTest {
             assertEquals(listOf("UP-14"), opened)
             assertEquals(limit, height)
 
-            // 행 하나 = 제목 한 줄 + 진행 한 줄(긴 제목·긴 진행 글도 꺾이지 않는다)
-            val one = json.decodeFromString<JsonObject>(row("DV-586", long, dot, "구축 · DV-586 — 아주 긴 진행 글이 와도 한 줄에서 말줄임으로 끝나요. ".repeat(3)))
+            // 행 하나 = 번호·담당 한 줄 + 제목 두 줄까지(아주 긴 제목도 셋째 줄로 넘지 않고 말줄임)
+            val one = json.decodeFromString<JsonObject>(row("LEADER-586", long.repeat(3), dot, "구축"))
             var rowHeight = 0
             val s2 = ImageComposeScene(WIDTH * DENSITY, 200 * DENSITY, Density(DENSITY.toFloat())) {
                 MoonletTheme(ThemeMode.LIGHT, 1f) {
@@ -118,7 +118,7 @@ class TfDockTest {
             }
             s2.render()
             s2.close()
-            assertTrue(rowHeight in 40..56, "행은 두 줄(제목 + 진행, 40~56dp): $rowHeight")
+            assertTrue(rowHeight in 56..72, "행은 번호·담당 한 줄 + 제목 두 줄(56~72dp): $rowHeight")
             println("tf 띠 높이(dp): 접힘 $folded · 펼침 한도 $limit · 행 하나 $rowHeight")
         } finally {
             scene.close()
@@ -167,7 +167,7 @@ class TfDockTest {
         val body = (1..24).joinToString(",") { """{"type":"text","text":"$it. 용량을 비우셨는데도 배포가 안 나간 건, 실패 직후에 걸어 둔 고정 대기 타이머 때문이에요."}""" } +
             """,{"type":"box","bg":"danger","height":24,"width":"fill"}"""
         val dock = """{"type":"column","spacing":"xs","children":[{"type":"box","bg":"info","height":6,"width":"fill"},
-            ${row("LEADER-590", "진행 띠를 버블로", dot, "구축 · DV-594 — 앱 버블 그리는 중")}]}"""
+            ${row("LEADER-590", "진행 띠를 버블로", dot, "구축")}]}"""
         val screen = json.decodeFromString<UiScreen>(
             """{"route":"admin.cc/session","params":{"s":"3"},"title":"세션","stick_bottom":true,"body":[$body],"dock":$dock,
                "composer":{"id":"msg","style":"card","send":{"type":"call","name":"send","args":{}},"placeholder":"메시지를 적어요"}}""",

@@ -153,6 +153,8 @@ data class BandRow(
     val tone: String = "idle",
     val id: String = "",
     val title: String = "",
+    /** 지금 그 일을 맡은 모듈 이름(LEADER-797) — 행 첫 줄 `번호 · 담당`. 옛 서버는 보내지 않는다. */
+    val who: String = "",
     val line: String = "",
     @SerialName("do") val action: GriffinDo? = null,
 )
@@ -465,7 +467,7 @@ data class ScheduleEditPage(
 @Serializable
 data class TicketWaitRow(val overline: String = "", val title: String = "", @SerialName("do") val action: GriffinDo? = null)
 
-/** 이 대화의 tf 지시: 답을 기다려요 · 맡긴 지시 · 이어 받은 티켓. 카드는 대화 줄 tf_ticket과 같은 값(key는 없다). */
+/** 이 대화의 tf 지시: 답을 기다려요 · 맡긴 지시([taken]은 옛 서버만 채운다 — 이어 받은 티켓도 맡긴 지시에, LEADER-797). 카드는 대화 줄 tf_ticket과 같은 값(key는 없다). */
 @Serializable
 data class TicketsPage(
     val waiting: List<TicketWaitRow> = emptyList(),

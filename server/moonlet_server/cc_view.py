@@ -130,7 +130,7 @@ def tf_ticket_item(d: dict, tf_info: dict) -> dict:
             state[0], (tf_ui.STATUS_LABELS.get(state[0], state[0]), tf_ui.STATUS_TONES.get(state[0], "idle")))
         dot = {"label": label, "tone": tone}
     owner = state and state[0] in ("todo", "doing", "blocked") and state[1]
-    return {"type": "tf_ticket", "head": f"{'이어 받음' if d.get('continued') else 'tf에 맡김'} · {tid}",
+    return {"type": "tf_ticket", "head": f"tf에 맡김 · {tid}",
             "title": d.get("title") or tid, "state": dot, "owner": owner or None, "do": tf_ticket_do(node_id, tid)}
 
 
@@ -349,7 +349,9 @@ def waiting_data(waiting: dict | None) -> dict | None:
 # ── tf 진행 띠 · 칩 ──
 
 def band_data(summary: dict | None, board: dict | None, sid: int) -> dict | None:
-    """입력창 위 진행 띠(SDUI tf_band와 같은 줄·같은 접는 기준). 접음·펼침은 앱이 기기에 기억한다."""
+    """입력창 위 진행 띠(SDUI tf_band와 같은 줄·같은 접는 기준). 접음·펼침은 앱이 기기에 기억한다.
+    행: id = 지시 번호, who = 지금 담당 모듈 이름 → 앱이 `번호 · 담당` / 제목 두 줄로 그린다(LEADER-797).
+    line(진행 한 줄)은 그리지 않지만 옛 앱이 읽어 남긴다."""
     entries = (summary or {}).get("band") or []
     if not entries:
         return None
@@ -360,8 +362,7 @@ def band_data(summary: dict | None, board: dict | None, sid: int) -> dict | None
     for e in sorted(entries, key=lambda e: not e["ask"]):
         _, tone = ui.band_stage(e)
         root, ask = e["root"], e["ask"]
-        rows.append({"ask": bool(ask), "tone": tone,
-                     "id": f"이어 받음 · {root['id']}" if e.get("continued") else root["id"],
+        rows.append({"ask": bool(ask), "tone": tone, "id": root["id"], "who": ui.band_who(e, names),
                      "title": e["title"], "line": ui.band_line(e, names),
                      "do": tf_ticket_do(node_id, ask["id"] if ask else ui.band_own(e)["id"])})
     return {"rows": rows, "fold": len(entries) > ui.BAND_FOLD_OVER, "count": len(entries), "asks": asks,
@@ -1228,7 +1229,8 @@ def schedule_edit_page(ctx: UiContext) -> dict:
 
 
 def session_tickets_page(ctx: UiContext) -> dict:
-    """이 대화의 tf 지시(SDUI session_tickets): 답을 기다려요(보고·결정 줄) · 맡긴 지시 · 이어 받은 티켓(대화 화면과 같은 티켓 카드).
+    """이 대화의 tf 지시(SDUI session_tickets): 답을 기다려요(보고·결정 줄) · 맡긴 지시(대화 화면과 같은 티켓 카드).
+    이어 받은 티켓도 맡긴 지시에 함께 — taken은 늘 비어 있다(옛 앱이 읽는 키, LEADER-797).
     누르면 tf 티켓 화면(대화 화면 카드와 같은 길)."""
     sid = ui._sid(ctx)
     topics = [session_topic(sid)]
@@ -1239,13 +1241,12 @@ def session_tickets_page(ctx: UiContext) -> dict:
     node_id = summary["node"]
     waiting = [{"overline": f"{ui.TF_KIND.get('report' if tfcore.is_report(i) else 'decision')} · {i['id']}",
                 "title": i.get("title") or i["id"], "do": tf_ticket_do(node_id, i["id"])} for i in summary["waiting"] or []]
-    events = [{"ticket": x["root"], "title": x.get("title") or x["root"], "node": node_id, "continued": ui.continued(x)}
-              for x in reversed(summary["links"])]
+    events = [{"ticket": x["root"], "title": x.get("title") or x["root"], "node": node_id} for x in reversed(summary["links"])]
     info = ui.tf_states(ctx, [{"kind": "tf_ticket", "data": d} for d in events], links=False)
     return {"v": VIEW_VERSION, "title": "이 대화의 tf 지시", "topics": [*topics, "tf"], "tickets": {
         "waiting": waiting,
-        "sent": [tf_ticket_item(d, info) for d in events if not d["continued"]],
-        "taken": [tf_ticket_item(d, info) for d in events if d["continued"]],
+        "sent": [tf_ticket_item(d, info) for d in events],
+        "taken": [],
     }}
 
 

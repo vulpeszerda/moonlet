@@ -2047,29 +2047,37 @@ def test_no_session_chip_and_its_ticket_list(env):
     assert none["empty"]["title"] == "이 대화에서 tf에 맡긴 지시가 없어요" and "tickets" not in none
 
 
-def test_continued_ticket_is_not_shown_as_sent(env, monkeypatch):
-    """[그리핀에서 이어 얘기하기]로 이어 받은 티켓(origin='continue')은 이 대화가 보낸 지시처럼 보이지 않는다(집주인 지시 LEADER-617 —
-    이어 받은 LEADER-616이 '맡긴 지시'·'그리핀에서 낸 지시'로 보였다). 티켓 카드 · 대화의 tf 지시 목록 · 받은편지함 · 진행 띠 · tf 티켓 화면 버튼."""
+def test_continued_ticket_looks_like_sent(env, monkeypatch):
+    """[그리핀에서 이어 얘기하기]로 이어 받은 티켓(origin='continue')도 이 대화가 보낸 지시와 똑같이 보인다(집주인 지시 LEADER-797 —
+    "이어받은 티켓이라는 개념 없애"). 티켓 카드 · 대화의 tf 지시 목록 · 진행 띠. tf 티켓 화면의 [이어 얘기한 대화]는 다른 정보라 남는다."""
     from cc_fixtures import TF_LINKS
     client, bin_dir, owner, ui = _griffin(env)
     monkeypatch.setitem(TF_LINKS[0], "origin", "continue")  # 세션 8이 UP-10을 이어 받음
     tickets = _v(client, owner, "admin.cc/session/tickets", 12, s="8")
     sections = [n["title"] for n in walk(tickets["body"]) if n.get("type") == "section"]
-    assert "이어 받은 티켓" in sections and "맡긴 지시" not in sections
-    assert "이어 받음 · UP-10" in texts(tickets) and "tf에 맡김 · UP-10" not in texts(tickets)
+    assert "맡긴 지시" in sections and "이어 받은 티켓" not in sections
+    assert "tf에 맡김 · UP-10" in texts(tickets) and not [t for t in texts(tickets) if "이어 받음" in t]
+    page = client.get("/api/cc/page", params={"route": "admin.cc/session/tickets", "s": "8"}, headers=owner).json()["tickets"]
+    assert [c["head"] for c in page["sent"]] == ["tf에 맡김 · UP-10"] and page["taken"] == []
     overlines = [n["overline"] for n in walk(_v(client, owner, "admin.cc", 12)["body"]) if n.get("type") == "list_item" and n.get("overline")]
     assert not [o for o in overlines if o.startswith("tf 결정")]  # 그리핀 첫 화면에는 tf 결정이 없다(LEADER-653)
     ticket = _v(client, owner, "tf/ticket", 12, node="tftf:/", t="UP-10")
     assert [n["label"] for n in walk(ticket["body"]) if n.get("type") == "button" and "대화" in n.get("label", "")][:1] == ["이어 얘기한 대화"]
 
+    from moonlet_server import cc_view
     from moonlet_server.ui.screens.cc import band_entries, tf_band
-    board = {"inbox": [], "modules": [{"address": "/Leader", "doing": [_row("UP-10", "/Leader"), _row("LEADER-1", "/Leader")]}]}
+    board = {"inbox": [], "modules": [{"address": "/Leader", "doing": [_row("UP-10", "/Leader"), _row("LEADER-1", "/Leader")]},
+                                      {"address": "/DV", "name": "구축", "doing": [_row("DV-2", "/DV")]}]}
+    board["modules"][0]["doing"][1]["blocked_by"] = ["DV-2"]  # LEADER-1은 DV-2(구축)에 넘김
     links = [{**TF_LINKS[0], "root": "UP-10"}, {**TF_LINKS[0], "id": 9, "root": "LEADER-1", "origin": "send"}]
     entries = band_entries(links, board, {})
-    assert {e["root"]["id"]: e["continued"] for e in entries} == {"UP-10": True, "LEADER-1": False}
+    assert "continued" not in entries[0]
     band = tf_band({"node": "tftf:/", "band": entries, "links": links}, board, 8, 18)
-    ids = [n["text"] for n in walk(band) if n.get("type") == "text" and n.get("style") == "label_small"]
-    assert ids == ["LEADER-1", "이어 받음 · UP-10"]
+    heads = [n["text"] for n in walk(band) if n.get("type") == "text" and n.get("style") == "label_small"]
+    who = cc_view.band_data({"node": "tftf:/", "band": entries, "links": links}, board, 8)["rows"]
+    assert [(r["id"], r["who"]) for r in who] == [("LEADER-1", heads[0].split(" · ")[1]), ("UP-10", heads[1].split(" · ")[1])]
+    assert heads[0].startswith("LEADER-1 · ") and heads[1].startswith("UP-10 · ") and who[0]["who"] != who[1]["who"]
+    assert [n["max_lines"] for n in walk(band) if n.get("type") == "text" and n.get("style") == "body_medium"] == [2, 2]
 
 
 def _row(tid, to, status="doing", blocked_by=(), trace=None, progress=None):
@@ -2125,17 +2133,18 @@ def test_griffin_question_from_sub_module_goes_to_the_session_that_sent_it(env):
 
 
 def _band_rows(band: dict) -> list[tuple]:
-    """진행 띠의 행: (지시 번호, 상태 표시(점 tone 또는 알약 글), 제목 줄 수, 진행 한 줄, 누르면 열 티켓).
+    """진행 띠의 행: (`지시 번호 · 담당`, 상태 표시(점 tone 또는 알약 글), 제목 줄 수, 누르면 열 티켓).
+    행은 두 줄(LEADER-797): [상태 · 번호 · 담당] / 제목 두 줄까지. 진행 한 줄은 그리지 않는다.
     행은 접히지 않는다(LEADER-590 — 두 단계 접힘 금지): 행 안에 disclosure·button이 없고 행 자체를 누른다."""
     out = []
     for n in band["children"]:
         if n["type"] != "column":
             continue
-        (head, line) = n["children"]
-        mark, tid, title = head["children"]
+        (head, title) = n["children"]
+        mark, tid = head["children"]
         assert not [x for x in walk(n) if x.get("type") in ("disclosure", "button")]
-        assert line["max_lines"] == 1
-        out.append((tid["text"], mark.get("label") or mark["tone"], title["max_lines"], line["text"], n["click"]["params"]["t"]))
+        assert tid["max_lines"] == 1 and title["style"] == "body_medium"
+        out.append((tid["text"], mark.get("label") or mark["tone"], title["max_lines"], n["click"]["params"]["t"]))
     return out
 
 
@@ -2158,8 +2167,8 @@ def test_progress_band_above_composer(env):
         assert not [n for n in walk(page["body"]) if n.get("type") == "column" and n.get("click", {}).get("params", {}).get("t") == "DV-580"]
         assert not [n for n in walk(band) if n.get("type") == "icon"]  # 전송 아이콘 없음
         assert _band_rows(band) == [
-            ("LEADER-582", "내 답", 1, "내 답 기다림: UP-14 머지 요청: PR #370", "UP-14"),
-            ("LEADER-581", "live", 1, "구축 · DV-580 — 아이콘 4종 그리는 중", "DV-580"),
+            ("LEADER-582 · 구축", "내 답", 2, "UP-14"),
+            ("LEADER-581 · 구축", "live", 2, "DV-580"),
         ]
         assert "tf:tftf:/:DV-580" in page["topics"] and "tf:tftf:/:UP-14" in page["topics"]
         assert not [n for n in walk(page["body"]) if n.get("type") == "button" and n.get("label", "").startswith("tf 진행 중")]
@@ -2184,7 +2193,7 @@ def test_progress_band_above_composer(env):
         assert band["title"] == "tf 진행 중 3 · 내 답 2"
         assert [x.get("text") or x.get("label") for x in band["head"]["children"]] == ["tf 진행 중 3", "내 답 2"]
         assert band["head"]["children"][1]["tone"] == "human"
-        assert [r[0] for r in _band_rows(band)] == ["LEADER-590", "LEADER-582", "LEADER-581"]  # 내 답 기다림이 위
+        assert [r[0].split(" · ")[0] for r in _band_rows(band)] == ["LEADER-590", "LEADER-582", "LEADER-581"]  # 내 답 기다림이 위
         assert band["children"][-1]["label"] == "이 대화의 tf 지시 모두 보기"
         del TF_LINKS[-1:]
 
@@ -2195,7 +2204,7 @@ def test_progress_band_above_composer(env):
         (bin_dir / "data.json").write_text(json.dumps({**data, "board": board}, ensure_ascii=False))
         tf.CHANGED_AT["tftf:/"] = time.time() + 1
         page = _v(client, owner, "admin.cc/session", 18, s="8")
-        assert _band_rows(page["dock"]) == [("LEADER-581", "live", 1, "리더 — 결과 정리 중", "LEADER-581")]
+        assert _band_rows(page["dock"]) == [("LEADER-581 · 리더", "live", 2, "LEADER-581")]  # 넘기지 않았으면 담당 = 리더
 
         # 다 끝나면 띠가 없고 위쪽 tf 칩도 없다(LEADER-796)
         (bin_dir / "data.json").write_text(json.dumps({**data, "board": BOARD}, ensure_ascii=False))
@@ -2227,13 +2236,16 @@ def test_progress_band_shows_own_ticket_and_what_it_waits_on(env):
     tf.CHANGED_AT["tftf:/"] = time.time() + 1  # 앞 시험이 기억해 둔 board를 쓰지 않게
     try:
         page = _v(client, owner, "admin.cc/session", 18, s="8")
-        assert _band_rows(page["dock"]) == [("LEADER-585", "done", 1, "구축 · DV-585 — PR #364 머지 대기 후 시작", "DV-585")]
+        # 담당은 직접 맡은 DV-585의 모듈 — 블로커 끝 DV-577이 아니다(LEADER-587). 진행 한 줄은 옛 앱용 line에만(LEADER-797)
+        assert _band_rows(page["dock"]) == [("LEADER-585 · 구축", "done", 2, "DV-585")]
+        native = client.get("/api/cc/sessions/8", headers=owner).json()["band"]["rows"]
+        assert [(r["id"], r["who"], r["line"]) for r in native] == [("LEADER-585", "구축", "구축 · DV-585 — PR #364 머지 대기 후 시작")]
         # 직접 맡은 티켓에 진행 글이 없으면 그 한 줄에 무엇을 기다리는지(남의 일을 내 진행으로 읽지 않게)
         mods = [board["modules"][0], {**board["modules"][1], "blocked": [_row("DV-585", "/DV", "todo", ["DV-577"], "/:LEADER-581")]}]
         (bin_dir / "data.json").write_text(json.dumps({**data, "board": {**board, "modules": mods}}, ensure_ascii=False))
         tf.CHANGED_AT["tftf:/"] = time.time() + 2
         page = _v(client, owner, "admin.cc/session", 18, s="8")
-        assert _band_rows(page["dock"]) == [("LEADER-585", "done", 1, "기다리는 일: 구축 · DV-577 대화 검색 — PR #364 rebase 뒤 시험", "DV-585")]
+        assert _band_rows(page["dock"]) == [("LEADER-585 · 구축", "done", 2, "DV-585")]
     finally:
         del TF_LINKS[-1:]
         tf.CHANGED_AT.pop("tftf:/", None)
