@@ -225,6 +225,23 @@ class GriffinNewTest {
         assertEquals("notes", s.shownLine?.name)
     }
 
+    /** 고르기 전에 시작된 받기(엔진 알림, 예전 r)가 고른 레포 응답보다 늦게 끝나도 예전 레포로 되돌아가지 않는다(DV-922에서 본 것). */
+    @Test
+    fun aStaleReloadDoesNotUndoThePick() = runBlocking {
+        val repo = SlowRepo(lined("1"))
+        val s = state(repo, Calls()).also { it.load() }
+        val old = launch(Dispatchers.Unconfined) { s.load() }
+        s.pickRepo("2")
+        val (stale, picked) = repo.asked.map { it.second }
+        assertEquals(listOf(mapOf("r" to "1"), mapOf("r" to "2")), repo.asked.map { it.first })
+        picked.complete(lined("2"))
+        stale.complete(lined("1"))
+        old.join()
+        assertEquals("tf", s.shownLine?.name)
+        assertEquals("tf", s.data?.repoLine?.name, "예전 r로 받은 응답은 버린다")
+        assertFalse(s.waiting)
+    }
+
     /** 받는 동안 에이전트 칩은 흐리고 눌러도 아무 일이 없다(예전 레포 값이라). 카드는 고른 레포 이름. */
     @Test
     fun chipsAreLockedWhileWaiting() {

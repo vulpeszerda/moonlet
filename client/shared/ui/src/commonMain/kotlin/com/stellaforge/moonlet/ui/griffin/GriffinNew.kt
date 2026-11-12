@@ -155,29 +155,35 @@ internal class GriffinNewState(
     val toasts: Flow<String> = _toasts.receiveAsFlow()
 
     /**
-     * 레포 줄 시트에서 골랐지만 그 레포 화면을 아직 못 받은 레포(LEADER-798, UX-172). 그동안 카드·체크·보내기는 이 레포다 —
-     * 칩(에이전트·모델·브랜치)은 예전 레포 값이라 흐리게 막는다([waiting]). 받으면 비운다.
+     * 고른 레포(LEADER-798, UX-172) — 앱 쪽 상태다. 카드·시트 체크·보내기(start r·form repo)·목록에 미리 얹는 줄이 모두 이것을 읽고,
+     * 서버 응답은 이것을 맞추기만 한다(고른 r로 받은 응답일 때만). 레포 줄이 없는 화면(레포 없는 대화·옛 서버)은 null.
      */
-    var picked by mutableStateOf<RepoChoice?>(null)
+    var chosen by mutableStateOf<RepoChoice?>(null)
         private set
     private var pickSeq = 0
 
-    /** 고른 레포의 화면을 기다리는 중 — 앱 바 로딩 원 · 칩 흐림. 입력창·보내기는 막지 않는다. */
-    val waiting get() = picked != null
+    /** 고른 레포의 화면을 기다리는 중 — 앱 바 로딩 원 · 칩(예전 레포 값) 흐림. 입력창·보내기는 막지 않는다. */
+    var waiting by mutableStateOf(false)
+        private set
 
     val shownAgent get() = agent ?: data?.agent
-    val shownRepo get() = picked?.id ?: repoPick ?: data?.repo
+    val shownRepo get() = chosen?.id ?: repoPick ?: data?.repo
 
-    /** 카드·시트가 그릴 레포 줄: 고른 레포가 있으면 그 이름·경로·체크. */
-    val shownLine get() = data?.repoLine?.let { l -> picked?.let { p -> l.copy(id = p.id, name = p.name, path = p.path) } ?: l }
+    /** 카드·시트가 그릴 레포 줄: 지금·고를 수 있는 레포는 서버 것, 고른 것은 [chosen]. */
+    val shownLine get() = data?.repoLine?.let { l -> chosen?.let { p -> l.copy(id = p.id, name = p.name, path = p.path) } ?: l }
 
-    /** params로 받는다. 받는 사이 params가 바뀌었으면(레포를 또 고름) 늦게 온 이 응답은 버리고 false. */
+    /**
+     * params로 받는다. 받는 사이 params가 바뀌었으면(레포를 또 고름) 늦게 온 이 응답은 버리고 false —
+     * 엔진 알림으로 도는 받기(예전 r)가 고른 뒤에 끝나도 예전 레포로 되돌아가지 않는다(DV-922에서 본 것).
+     */
     private suspend fun fetch(): Boolean {
         val asked = params
         val got = repo.newSession(asked)
         if (params != asked) return false
         data = got
         error = null
+        waiting = false
+        chosen = got.repoLine?.let { RepoChoice(it.id, it.name, it.path) }
         got.repoLine?.let { line -> if ("r" !in params && "b" !in params) params = params + ("r" to line.id) }
         if (got.draft) agent = null
         if (!filled && !got.off) {
@@ -191,7 +197,7 @@ internal class GriffinNewState(
     suspend fun load(quiet: Boolean = true) {
         if (!quiet) loading = true
         try {
-            if (fetch() && picked?.id == data?.repoLine?.id) picked = null
+            fetch()
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
@@ -253,42 +259,44 @@ internal class GriffinNewState(
     /**
      * 레포 줄 시트에서 고른 레포(LEADER-791): r을 바꿔 다시 받는다 — 그 레포 세션 목록의 [+ 새 세션]으로 온 것과 같은 에이전트 칩·아랫줄 칩·draft.
      * 쓰던 글·붙인 파일은 그대로다. 고른 에이전트가 새 레포 draft와 다르면 그 에이전트로 draft를 맞춘다.
-     * 카드는 고르자마자 그 레포다([picked], LEADER-798) — 받기 전에 보내도 그 레포로 시작한다. 연달아 고르면 마지막 것만 남는다.
-     * 못 받으면(아직 안 보냈을 때) 원래 레포로 되돌리고 알림. 보낸 뒤면 열린 세션이 고른 레포라 그대로 둔다.
+     * 카드는 고르자마자 그 레포다([chosen], LEADER-798) — 받기 전에 보내도 그 레포로 시작한다. 연달아 고르면 마지막 것만 남는다.
+     * 못 받으면(아직 안 보냈을 때) 원래 레포(마지막으로 받은 화면의 레포)로 되돌리고 알림. 보낸 뒤면 열린 세션이 고른 레포라 그대로 둔다.
      */
     fun pickRepo(id: String) {
         val line = data?.repoLine ?: return
-        if (id == shownLine?.id) return
+        if (id == chosen?.id) return
         val seq = ++pickSeq
         params = params + ("r" to id)
+        chosen = line.items.firstOrNull { it.id == id } ?: RepoChoice(id)
         if (id == line.id) {
-            picked = null // 받기 전에 원래 레포로 다시 고름 — 이미 그 화면이다
+            waiting = false // 받기 전에 원래 레포로 다시 고름 — 이미 그 화면이다
             return
         }
+        waiting = true
         val keep = shownAgent
-        picked = line.items.firstOrNull { it.id == id } ?: RepoChoice(id)
         scope.launch {
             try {
                 if (!fetch() || seq != pickSeq) return@launch
-                picked = null
                 val d = data ?: return@launch
                 if (sent == null && keep != null && d.draft && d.agent != keep && d.agents.any { it.id == keep }) pickAgent(keep)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
                 onError(e)
-                if (seq != pickSeq || sent != null) return@launch
-                picked = null
+                // 더 나중에 고름 · 그 사이 다른 받기가 이 레포 화면을 받음 · 이미 보냄 — 되돌리지 않는다
+                if (seq != pickSeq || !waiting || sent != null) return@launch
+                waiting = false
+                chosen = RepoChoice(line.id, line.name, line.path)
                 params = params + ("r" to line.id)
                 _toasts.send("레포를 바꾸지 못했어요" + e.message.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty())
             }
         }
     }
 
-    /** 보낼 start 인자: 받기 전에 고른 레포가 있으면 r을 그 레포로(레포 없는 대화의 b·m은 그대로). */
+    /** 보낼 start 인자: r을 고른 레포로(받기 전에 보내도, LEADER-798). 레포 없는 대화의 b·m은 그대로. */
     private fun startArgs(d: GriffinNew): JsonObject {
-        val p = picked ?: return d.start
-        return if ("r" in d.start) JsonObject(d.start + ("r" to JsonPrimitive(p.id))) else d.start
+        val c = chosen ?: return d.start
+        return if ("r" in d.start) JsonObject(d.start + ("r" to JsonPrimitive(c.id))) else d.start
     }
 
     /** 조용히 다시 받는다(레포 추가 시트가 레포를 더한 뒤). */
