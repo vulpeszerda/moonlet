@@ -176,6 +176,8 @@ class ShellSnapshotTest {
             Shot("tf-snack-100", owner, "tf", screen(dir, "tf"), scrollPx = 120 * DENSITY, hidden = 1f, snack = SNACK),
             Shot("cc-snack-0", owner, "admin.cc", screen(dir, "admin-cc-session"), hidden = 0f, snack = SNACK),
             Shot("cc-snack-100", owner, "admin.cc", screen(dir, "admin-cc-session"), hidden = 1f, snack = SNACK),
+            // 다크 대화 위 스낵바 — 둘레 floatingEdge로 뒤 대화와 구분(UX-174, DV-927)
+            Shot("cc-snack-dark", owner, "admin.cc", screen(dir, "admin-cc-session"), hidden = 0f, snack = SNACK, dark = true),
             // 넓은 화면(사이드바): 탭 바가 없어 화면 아래, 대화 화면은 입력창 위.
             Shot("wide-tf-snack", owner, "tf", screen(dir, "tf"), snack = SNACK, wide = true),
             Shot("wide-cc-snack", owner, "admin.cc", screen(dir, "admin-cc-session"), snack = SNACK, wide = true),

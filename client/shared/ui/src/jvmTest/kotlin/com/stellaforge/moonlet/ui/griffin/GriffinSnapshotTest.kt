@@ -19,6 +19,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.layout.onGloballyPositioned
 import com.stellaforge.moonlet.core.griffin.GriffinData
 import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinNew
@@ -58,6 +63,9 @@ import org.jetbrains.skia.Image
 class GriffinSnapshotTest {
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** [Phone] 상단 바의 아래 끝(px) — 누를 자리를 잡을 때 쓴다. */
+    private var barBottom = 0f
+
     @Test
     fun drawNativeScreens() {
         val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let(::File) ?: return
@@ -73,6 +81,11 @@ class GriffinSnapshotTest {
             File(out, "$name.native.dark.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
             File(out, "$name.native.desktop.png").writeBytes(png(draw(screen, DESKTOP_WIDTH, DESKTOP_HEIGHT)))
             File(out, "$name.native.dark.tall.png").writeBytes(png(draw(screen, WIDTH, TALL_HEIGHT, ThemeMode.DARK)))
+            // tf 진행 버튼(상단 바 아래 왼쪽 위)을 눌러 연 드롭다운(UX-174, DV-927)
+            if (name.startsWith("admin-cc-tf-band")) {
+                File(out, "$name.menu.native.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, tap = BAND_TAP)))
+                File(out, "$name.menu.native.dark.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, ThemeMode.DARK, tap = BAND_TAP)))
+            }
         }
         // 목록·보관함(griffin/list/<이름>.json — 서버 GET /api/cc/list, DV-804): SDUI 그림 <이름>.phone.png 옆에
         for (file in File(dir, "griffin/list").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }) {
@@ -162,13 +175,19 @@ class GriffinSnapshotTest {
         }
     }
 
-    private fun draw(content: @Composable () -> Unit, widthDp: Int, heightDp: Int, mode: ThemeMode = ThemeMode.LIGHT, frames: Int = 60): Image {
+    /** [tap]이 있으면 다 그린 뒤 상단 바 아래 끝에서 [tap](dp) 자리를 한 번 누르고 다시 그린다. */
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun draw(content: @Composable () -> Unit, widthDp: Int, heightDp: Int, mode: ThemeMode = ThemeMode.LIGHT, frames: Int = 60, tap: DpOffset? = null): Image {
         val scene = ImageComposeScene(widthDp * DENSITY, heightDp * DENSITY, Density(DENSITY.toFloat())) {
             MoonletTheme(mode) { content() }
         }
         try {
             for (frame in 0 until frames) scene.render(frame * FRAME_NANOS)
-            return scene.render(frames * FRAME_NANOS)
+            if (tap == null) return scene.render(frames * FRAME_NANOS)
+            val at = Offset(tap.x.value * DENSITY, barBottom + tap.y.value * DENSITY)
+            for (type in listOf(PointerEventType.Move, PointerEventType.Press, PointerEventType.Release)) scene.sendPointerEvent(type, at)
+            for (frame in frames until frames * 2) scene.render(frame * FRAME_NANOS)
+            return scene.render(frames * 2 * FRAME_NANOS)
         } finally {
             scene.close()
         }
@@ -190,7 +209,7 @@ class GriffinSnapshotTest {
         val topBar = remember { TopBarState() }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column {
-                MoonletTopBar(topBar)
+                Box(Modifier.onGloballyPositioned { barBottom = it.size.height.toFloat() }) { MoonletTopBar(topBar) }
                 CompositionLocalProvider(LocalTopBar provides topBar) { content() }
             }
         }
@@ -263,5 +282,7 @@ class GriffinSnapshotTest {
         const val DESKTOP_HEIGHT = 640
         const val DENSITY = 2
         const val FRAME_NANOS = 16_000_000L
+        /** tf 진행 버튼 안쪽: 화면 왼쪽 16dp · 상단 바 아래 8dp에서 시작하는 둥근 버튼의 가운데 근처 */
+        val BAND_TAP = DpOffset(36.dp, 28.dp)
     }
 }
