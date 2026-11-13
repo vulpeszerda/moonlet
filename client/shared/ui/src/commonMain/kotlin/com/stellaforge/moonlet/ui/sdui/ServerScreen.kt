@@ -190,6 +190,12 @@ internal fun Modifier.dockHeightLimit(): Modifier = layout { measurable, constra
 internal fun resolveUrl(baseUrl: String, url: String): String =
     if (url.startsWith("/") && !url.startsWith("//")) baseUrl.trimEnd('/') + url else url
 
+/** 파일 받기도 앱이 고른 LAN·Tailscale 경로로 연다. 서명 쿼리는 그대로 두고 일반 링크는 공개 주소를 쓴다. */
+internal fun resolveBrowserUrl(publicBase: String, currentBase: String, url: String): String {
+    val file = url.substringBefore('?').substringBefore('#') in setOf("/api/cc/file", "/api/tf/attachment", "/api/studio/file")
+    return resolveUrl(if (file) currentBase.ifBlank { publicBase } else publicBase, url)
+}
+
 /** 뒤로 가기 스택의 화면 하나. 입력 값(폼)은 화면마다 따로 둔다. [skeleton]은 화면을 받기 전에 그릴 뼈대. */
 internal class UiEntry(
     val route: String, params: Map<String, String>, val skeleton: List<String> = DEFAULT_SKELETON, nativeGriffin: Boolean = false,
@@ -725,8 +731,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                     else if (snackbar.showUndo(event.message, label)) vm.run(commands)
                 }
                 // 앱 안 화면 링크(moonlet://)·route가 있는 open_menu는 지금 스택에 쌓아 여기 오지 않는다(execute, LEADER-594).
-                // 바깥 브라우저는 늘 공개 주소로 연다(LAN 주소는 앱만 안다 — AR-36).
-                is UiEvent.OpenUrl -> runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, event.url)) }
+                is UiEvent.OpenUrl -> runCatching { uriHandler.openUri(resolveBrowserUrl(core.apiBaseUrl, core.route.current, event.url)) }
                 is UiEvent.OpenMenu -> onOpenMenu(event.key)
                 is UiEvent.Copy -> {
                     clipboard.setText(AnnotatedString(event.text))
@@ -955,8 +960,7 @@ private fun GriffinEntry(
         baseUrl = base,
         onBack = onBack,
         onOpen = { route, params -> vm.open(route, params) },
-        // 바깥 브라우저는 늘 공개 주소로 연다(LAN 주소는 앱만 안다 — AR-36)
-        onOpenUrl = { url -> runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, url)) } },
+        onOpenUrl = { url -> runCatching { uriHandler.openUri(resolveBrowserUrl(core.apiBaseUrl, core.route.current, url)) } },
         onLeave = { if (entry === vm.current) vm.back() },
         onClose = onClose,
         onFold = onFold,
@@ -1037,7 +1041,7 @@ private fun GriffinNewEntry(
         onBack = onBack,
         // 글 안 링크: 앱 안 주소면 그 화면, 아니면 브라우저(대화 화면과 같다)
         onOpenLink = { url -> ScreenLink.parse(url)?.let { vm.open(it.route, it.params, origin = entry) }
-            ?: runCatching { uriHandler.openUri(resolveUrl(core.apiBaseUrl, url)) } },
+            ?: runCatching { uriHandler.openUri(resolveBrowserUrl(core.apiBaseUrl, core.route.current, url)) } },
         onClose = onClose,
         onFold = onFold,
     )
