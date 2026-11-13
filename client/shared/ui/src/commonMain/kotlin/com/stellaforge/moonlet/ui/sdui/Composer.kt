@@ -128,8 +128,8 @@ internal fun composerBottom(barInset: Dp): Dp {
  * stick_bottom 화면의 따라가기 상태. [follow]가 꺼지면(위로 올려 읽는 중) "맨 아래로" 버튼을 보인다.
  *
  * 화면 pin(렌더러 23, 그리핀 — LEADER-643, Claude 앱): 글을 보낸 뒤 서버가 새 pin(방금 보낸 내 말 줄의 key)을 주면 그 줄을
- * 목록 맨 위에 붙이고([pinned]), 답은 그 아래로 채워진다. 붙어 있는 동안은 맨 아래로 따라가지 않는다 — 답이 길어지면 사람이 내려 읽는다.
- * 답이 짧아도 내 말이 위에 머물게 목록 끝에 빈 칸([filler])을 둔다. "맨 아래로"·다음 글 보내기 전까지 붙어 있고, 화면을 새로 열면 없다.
+ * 목록 맨 위에 붙이고([pinned]), 답은 그 아래로 채워진다. 처음에는 그 자리를 지키고, 사람이 맨 아래까지 내려 읽으면 다시 새 내용을 따라간다.
+ * 답이 짧아도 내 말이 위에 머물게 목록 끝에 빈 칸([filler])을 둔다. 맨 아래로 내려 읽거나 "맨 아래로"를 누르면 놓으며, 화면을 새로 열면 없다.
  */
 @Stable
 internal class StickBottom(private val state: LazyListState, follow: Boolean) {
@@ -207,6 +207,11 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
             hold = false
             heldAt = null
         }
+    }
+
+    /** 내 말을 붙인 뒤 사람이 내려 읽어 맨 아래에서 멈췄으면 붙임을 놓고 다시 따라간다. */
+    suspend fun resumeAtBottom() {
+        if (pinned != null && !hold && !settling && !state.isScrollInProgress && !state.canScrollForward) jump()
     }
 
     /** [↓ 맨 아래로]를 보일까 — 위로 올려 읽는 중이거나 붙여 둔 내 말 아래에 읽을 것이 남았다(DV-431). */
@@ -328,12 +333,16 @@ internal fun rememberStickBottom(state: LazyListState, startTop: Boolean = false
     LaunchedEffect(stick) {
         var seen: Pair<Int, Int>? = null // 마지막으로 본 위치. 처음 값은 "움직임"이 아니다
         snapshotFlow { state.spot() }
-            .collect { (index, offset, behind, scrolling, laidOut) ->
+            .collect { spot ->
+                val (index, offset, behind, scrolling, laidOut) = spot
                 val moved = seen != null && seen != index to offset
                 seen = index to offset
                 when {
-                    // 내 말을 맨 위에 붙여 둔 동안은 따라가지 않는다 — 답이 아래로 채워지고, 길면 사람이 내려 읽는다(LEADER-643)
-                    stick.pinned != null -> Unit
+                    // 보낸 직후에는 질문 자리를 지킨다. 내려 읽어 하단에서 멈추면 새 내용을 따라간다.
+                    stick.pinned != null -> {
+                        stick.watch()
+                        stick.resumeAtBottom()
+                    }
                     // 줄을 아직 배치하기 전의 "아래 없음"은 맨 아래에 닿은 것이 아니다(start_top이 첫 프레임에 따라가기를 켜지 않게)
                     !behind -> if (laidOut) stick.follow = true
                     moved -> stick.follow = false
@@ -357,7 +366,10 @@ internal fun rememberStickBottom(state: LazyListState, startTop: Boolean = false
 }
 
 /** 따라가기가 보는 값: 위치(첫 줄 번호·어긋남) · 아래가 남았나 · 스크롤이 도는 중인가 · 줄을 배치했나. */
-private data class Spot(val index: Int, val offset: Int, val behind: Boolean, val scrolling: Boolean, val laidOut: Boolean)
+private data class Spot(
+    val index: Int, val offset: Int, val behind: Boolean, val scrolling: Boolean, val laidOut: Boolean,
+    val count: Int, val last: Triple<Int, Int, Int>?, val viewportEnd: Int,
+)
 
 /**
  * 위치는 마지막 배치 결과(layoutInfo)에서 읽는다 — canScrollForward와 같은 때 바뀐다.
@@ -365,7 +377,10 @@ private data class Spot(val index: Int, val offset: Int, val behind: Boolean, va
  */
 private fun LazyListState.spot(): Spot {
     val first = layoutInfo.visibleItemsInfo.firstOrNull()
-    return Spot(first?.index ?: 0, first?.offset ?: 0, canScrollForward, isScrollInProgress, first != null)
+    // 같은 긴 답변 줄의 높이만 늘어도 따라간다. 위치·아래 남음만 보면 두 번째 갱신부터 놓칠 수 있다.
+    val last = layoutInfo.visibleItemsInfo.lastOrNull()
+    return Spot(first?.index ?: 0, first?.offset ?: 0, canScrollForward, isScrollInProgress, first != null,
+        layoutInfo.totalItemsCount, last?.let { Triple(it.index, it.offset, it.size) }, layoutInfo.viewportEndOffset)
 }
 
 private suspend fun LazyListState.scrollToEnd() {
