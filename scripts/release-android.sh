@@ -48,9 +48,9 @@ if [ ! -x "${JAVA_HOME:-}/bin/java" ]; then
 fi
 
 echo "▶ $VERSION_NAME (versionCode $CURRENT_CODE → $NEXT_CODE) 빌드"
-(cd "$ROOT/client" && ./gradlew :apps:android:assembleRelease -q \
+(cd "$ROOT/client" && ./gradlew :apps:android:assembleProductionRelease -q \
     -Pmoonlet.versionCode="$NEXT_CODE" -Pmoonlet.versionName="$VERSION_NAME")
-APK="$ROOT/client/apps/android/build/outputs/apk/release/android-release.apk"
+APK="$ROOT/client/apps/android/build/outputs/apk/production/release/android-production-release.apk"
 
 # 빌드에 수 분이 걸리니, 그 사이에 걸린 배포 보류·취소를 게시 바로 전에 다시 본다. 게시 뒤에는 거둘 수 없다.
 if [ -n "$PRECHECK" ]; then

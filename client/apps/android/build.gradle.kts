@@ -27,6 +27,26 @@ android {
         buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"${prop("moonlet.googleServerClientId")}\"")
     }
 
+    flavorDimensions += "channel"
+    productFlavors {
+        create("production") {
+            dimension = "channel"
+            isDefault = true
+            resValue("string", "app_name", "Moonlet")
+            buildConfigField("boolean", "ALPHA", "false")
+            buildConfigField("boolean", "FIREBASE_ENABLED", "true")
+        }
+        create("alpha") {
+            dimension = "channel"
+            applicationIdSuffix = ".alpha"
+            versionNameSuffix = "-alpha"
+            resValue("string", "app_name", "Moonlet Alpha")
+            buildConfigField("boolean", "ALPHA", "true")
+            // 알파 전용 Firebase 앱을 등록하기 전에도 실행할 수 있다. 정식 앱 설정을 재사용하지 않는다.
+            buildConfigField("boolean", "FIREBASE_ENABLED", file("src/alpha/google-services.json").exists().toString())
+        }
+    }
+
     // 배포용 서명 키. Android 개발자 인증에 이 키의 인증서로 패키지명을 등록했으므로 배포 APK는 반드시 이 키로 서명한다.
     // 키와 비밀번호는 git 밖(moonlet/.secrets/release-signing.properties)에 있다.
     val releaseSigning = rootProject.file("../.secrets/release-signing.properties").takeIf { it.exists() }?.let { file ->
@@ -54,12 +74,18 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+// Google Services는 패키지가 일치하는 설정만 받는다. 알파 설정이 없으면 푸시 없이 빌드한다.
+tasks.matching { it.name.startsWith("processAlpha") && it.name.endsWith("GoogleServices") }.configureEach {
+    enabled = file("src/alpha/google-services.json").exists()
 }
 
 dependencies {

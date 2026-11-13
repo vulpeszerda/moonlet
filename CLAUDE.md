@@ -333,11 +333,16 @@ tail -f ~/Library/Logs/moonlet-server.log
 # 클라이언트 (client/)  — 셸 JAVA_HOME이 깨져 있을 수 있으니 명시
 export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 ./gradlew :shared:core:jvmTest                  # 링버퍼·중복제거·파일 저장 테스트
-./gradlew :apps:android:assembleDebug :apps:android:assembleRelease
+./gradlew :apps:android:assembleProductionDebug :apps:android:assembleProductionRelease
+./gradlew :apps:android:assembleAlphaDebug       # 별도 설치: com.stellaforge.moonlet.alpha, Moonlet Alpha
 ./gradlew :apps:desktop:run
 ./gradlew :apps:web:wasmJsBrowserDevelopmentRun # http://localhost:8080 (CORS 허용 origin)
 ./gradlew :shared:ui:compileKotlinIosSimulatorArm64   # Xcode 없이 가능한 iOS 확인은 여기까지
 ```
+
+- Android는 `production`·`alpha` flavor를 쓴다. 알파는 정식 앱과 별도 패키지·데이터로 설치되며 정식 APK 인앱 업데이트를 받지 않는다.
+  알파 Google 로그인에는 Google Cloud에 알파 패키지와 디버그 인증서 SHA-1을 등록해야 한다. 푸시도 시험하려면 Firebase에 별도 Android 앱을
+  등록하고 `client/apps/android/src/alpha/google-services.json`에 설정을 둔다. 설정이 없으면 알파는 FCM 등록 없이 실행된다.
 
 - 에뮬레이터: AVD `moonlet_pixel`(Play 포함 이미지). 운영 서버는 개발용 로그인이 꺼져 있으므로 에뮬레이터 테스트는
   **별도 서버 인스턴스**로 한다: `MOONLET_DEV_AUTH=true MOONLET_DATABASE_URL=sqlite:////tmp/x/test.db
