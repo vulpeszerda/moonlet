@@ -13,7 +13,7 @@
 #                !hold:<n> = 첫 입력칸 줄의 화면 폭 n% 자리를 길게 누르기(붙여넣기 메뉴, DV-614)
 #     --ime      다 누른 뒤 화면의 첫 입력칸을 눌러 키보드를 열고 찍는다
 #     --dark     다크 모드로 찍는다
-#     --no-build 이미 만든 APK(client/apps/android/build/outputs/apk/debug/)를 그대로 쓴다
+#     --no-build 이미 만든 APK(client/apps/android/build/outputs/apk/production/debug/)를 그대로 쓴다
 #   → <출력>/<이름>.png (1080×2400, AVD moonlet_pixel)
 #
 # 예: scripts/android-shot.sh --ime /tmp/shot cc-chat='admin.cc/session?s=3' cc-filter='admin.cc/repo?r=1@찾기'
@@ -101,13 +101,13 @@ wait_ime() {  # 키보드가 떠서 다 올라올 때까지(화면이 inset을 �
     return 1
 }
 
-APK="$ROOT/client/apps/android/build/outputs/apk/debug/android-debug.apk"
+APK="$ROOT/client/apps/android/build/outputs/apk/production/debug/android-production-debug.apk"
 if [ "$BUILD" = 1 ]; then
     echo "==> 1/5 디버그 APK(서버 = 에뮬레이터에서 본 이 맥 10.0.2.2:$SPORT)"
-    (cd "$ROOT/client" && ./gradlew -q :apps:android:assembleDebug \
+    (cd "$ROOT/client" && ./gradlew -q :apps:android:assembleProductionDebug \
         -Pmoonlet.apiBaseUrl.android="http://10.0.2.2:$SPORT" -Pmoonlet.lanApiBaseUrl= -Pmoonlet.tailnetApiBaseUrl=)
 fi
-[ -f "$APK" ] || APK="$(ls "$ROOT"/client/apps/android/build/outputs/apk/debug/*.apk | head -1)"
+[ -f "$APK" ] || APK="$(ls "$ROOT"/client/apps/android/build/outputs/apk/production/debug/*.apk | head -1)"
 
 echo "==> 2/5 시험 서버(127.0.0.1:$SPORT, 임시 폴더 $TMP)"
 (cd "$ROOT/server" && exec uv run python ../scripts/android-shot-server.py "$TMP/server" "$SPORT" "$OWNER") > "$TMP/server.log" 2>&1 &

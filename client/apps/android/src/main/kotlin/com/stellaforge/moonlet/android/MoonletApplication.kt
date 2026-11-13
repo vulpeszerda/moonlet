@@ -44,7 +44,8 @@ class MoonletApplication : Application() {
                 },
                 // FCM 토큰은 MoonletMessagingService.onRegistered로 비동기로 들어와 여기에 저장된다.
                 pushTokens = { pushTokenStore.token },
-                appInstaller = PackageInstallerUpdater(this),
+                // 알파는 별도 패키지다. 정식 APK 업데이트를 제안하거나 설치하지 않는다.
+                appInstaller = if (BuildConfig.ALPHA) null else PackageInstallerUpdater(this),
                 vpnTunnel = vpnTunnel,
             ),
         )
@@ -72,8 +73,10 @@ class MoonletApplication : Application() {
         // 시스템 설정의 '항상 켜기 VPN'으로 서비스가 깨워지면 마지막 위치로 다시 붙는다.
         GoBackend.setAlwaysOnCallback { core.scope.launch { vpnTunnel.reconnectLast() } }
         // 토큰 발급(또는 갱신)을 요청한다. 결과는 MoonletMessagingService.onRegistered로 온다.
-        FirebaseMessaging.getInstance().register().addOnCompleteListener { task ->
-            if (!task.isSuccessful) Log.w(TAG, "FCM 등록 실패", task.exception)
+        if (BuildConfig.FIREBASE_ENABLED) {
+            FirebaseMessaging.getInstance().register().addOnCompleteListener { task ->
+                if (!task.isSuccessful) Log.w(TAG, "FCM 등록 실패", task.exception)
+            }
         }
 
         // 웹소켓이든 FCM이든 새 메시지(중복 제거 후)는 여기로 모인다. 화면을 보고 있으면 앱 안 스낵바가,
