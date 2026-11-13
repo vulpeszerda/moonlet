@@ -81,6 +81,29 @@ class UiEntryTest {
     }
 
     @Test
+    fun downloadsUseTheCurrentRouteWithoutChangingTheSignedQuery() {
+        val public = "https://moonlet.example"
+        val routes = listOf("https://lan.moonlet.example:8443/", "https://ts.moonlet.example:8443", public)
+        for (base in routes) for (path in listOf("/api/cc/file", "/api/tf/attachment", "/api/studio/file")) {
+            val url = "$path?u=1&p=%2Ftmp%2Fa%20b.apk&exp=999&sig=a%2Bb%3D"
+            assertEquals(base.trimEnd('/') + url, resolveBrowserUrl(public, base, url))
+        }
+        assertEquals("$public/api/cc/file?sig=x", resolveBrowserUrl(public, "", "/api/cc/file?sig=x"))
+    }
+
+    @Test
+    fun normalBrowserLinksKeepTheirDestination() {
+        val public = "https://moonlet.example"
+        val lan = "https://lan.moonlet.example:8443"
+        for (url in listOf("https://github.com/a", "$public/api/cc/file?sig=x", "//cdn.example/x", "moonlet://griffin/1")) {
+            assertEquals(url, resolveBrowserUrl(public, lan, url))
+        }
+        for (url in listOf("/privacy", "/api/cc/file-other?x=1", "/api/cc/file/other?x=1")) {
+            assertEquals(public + url, resolveBrowserUrl(public, lan, url))
+        }
+    }
+
+    @Test
     fun videoUrlsResolveAgainstServer() {
         val node = buildJsonObject {
             put("type", JsonPrimitive("video"))
