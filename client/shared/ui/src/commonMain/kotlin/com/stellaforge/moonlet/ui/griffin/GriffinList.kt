@@ -1,10 +1,5 @@
 package com.stellaforge.moonlet.ui.griffin
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -61,6 +55,7 @@ import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.scrolledState
+import com.stellaforge.moonlet.ui.components.pulse
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingAction
 import com.stellaforge.moonlet.ui.components.ListRow
@@ -733,8 +728,7 @@ private fun StateMark(state: String) {
     when (state) {
         "unread" -> Box(Modifier.size(MARK).background(c.accent, CircleShape).testTag("mark-unread"))
         "running" -> {
-            val alpha by rememberInfiniteTransition().animateFloat(1f, 0.25f, infiniteRepeatable(tween(600), RepeatMode.Reverse))
-            Box(Modifier.size(MARK).graphicsLayer { this.alpha = alpha }.background(c.statusLive, CircleShape).testTag("mark-running"))
+            Box(Modifier.size(MARK).pulse(true).background(c.statusLive, CircleShape).testTag("mark-running"))
         }
         "error" -> Icon(MoonletIcons.Warning, contentDescription = "에러", tint = c.danger, modifier = Modifier.size(12.dp))
         else -> {}

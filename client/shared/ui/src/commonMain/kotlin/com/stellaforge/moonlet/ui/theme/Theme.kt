@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
+import com.stellaforge.moonlet.ui.components.PulseProvider
 import com.stellaforge.moonlet.core.settings.ThemeMode
 
 /**
@@ -239,7 +240,9 @@ fun MoonletTheme(mode: ThemeMode = ThemeMode.SYSTEM, textScale: Float = 1f, cont
         LocalMoonletColors provides colors,
         LocalDensity provides Density(density.density, density.fontScale * textScale),
     ) {
-        MaterialTheme(colorScheme = colors.materialScheme(), typography = moonletTypography(), shapes = MoonletShapes, content = content)
+        PulseProvider {
+            MaterialTheme(colorScheme = colors.materialScheme(), typography = moonletTypography(), shapes = MoonletShapes, content = content)
+        }
     }
 }
 
