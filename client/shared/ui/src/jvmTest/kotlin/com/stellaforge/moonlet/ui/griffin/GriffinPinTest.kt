@@ -51,6 +51,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -309,6 +310,91 @@ class GriffinPinTest {
             runBlocking { session.load() }
             s.frames(60)
             assertEquals(read, s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset, "내려 읽던 자리 그대로")
+        }
+    }
+
+    @Test
+    fun reachingBottomAfterSendingResumesFollowingStreamingAndNewMessages() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "하단에서 따라가기")
+            repo.view = after(repo.view, "하단에서 따라가기")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            repo.view = streaming(repo.view, 40)
+            runBlocking { session.load() }
+            s.frames(30)
+            s.wheel(10000f) // ↓ 버튼 대신 직접 맨 아래로 내려 읽는다
+            s.frames(60)
+            assertFalse(s.list.canScrollForward, "직접 하단에 도착했다")
+            assertTrue(s.list.layoutInfo.visibleItemsInfo.none { it.key == FILLER_KEY }, "하단에서 질문 붙임을 놓았다")
+            for (lines in listOf(41, 44, 50)) {
+                repo.view = streaming(repo.view, lines)
+                runBlocking { session.load() }
+                s.frames(60)
+                assertFalse(s.list.canScrollForward, "같은 답변의 높이가 늘어도 하단을 따라간다: $lines")
+            }
+            repo.view = finished(repo.view, 50)
+            runBlocking { session.load() }
+            s.frames(60)
+            assertFalse(s.list.canScrollForward, "완료 메시지가 추가되어도 하단을 따라간다")
+            s.wheel(-20f)
+            s.frames(30)
+            assertTrue(s.list.canScrollForward, "앞 내용을 읽으러 올라갔다")
+            val read = s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset
+            repo.view = repo.view.copy(items = repo.view.items + ChatItem("ev:95", "line", text = "새 소식"))
+            runBlocking { session.load() }
+            s.frames(60)
+            assertEquals(read, s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset, "앞 내용을 읽는 중에는 새 메시지가 와도 자리를 유지한다")
+        }
+    }
+
+    @Test
+    fun openingAtBottomKeepsFollowingRepeatedStreamingUpdates() {
+        val repo = Repo(streaming(before(8), 40))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(60)
+            assertFalse(s.list.canScrollForward)
+            for (lines in listOf(41, 42, 48)) {
+                repo.view = streaming(repo.view, lines)
+                runBlocking { session.load() }
+                s.frames(60)
+                assertFalse(s.list.canScrollForward, "하단에서 가만히 있으면 스트리밍을 계속 따라간다: $lines")
+            }
+        }
+    }
+
+    @Test
+    fun incomingStreamingDoesNotInterruptAnActiveScroll() {
+        val repo = Repo(streaming(before(8), 40))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(60)
+            val released = CompletableDeferred<Unit>()
+            val scroll = CoroutineScope(Dispatchers.Unconfined).launch {
+                s.list.scroll {
+                    scrollBy(-200f)
+                    released.await()
+                }
+            }
+            try {
+                s.frames(10)
+                assertTrue(s.list.isScrollInProgress)
+                val read = s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset
+                repo.view = streaming(repo.view, 45)
+                runBlocking { session.load() }
+                s.frames(60)
+                assertTrue(s.list.isScrollInProgress, "새 답변이 사용자 스크롤을 끊지 않는다")
+                assertEquals(read, s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset)
+                released.complete(Unit)
+                s.frames(30)
+                assertEquals(read, s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset, "하단에서 벗어나 멈추면 그 자리에서 읽는다")
+            } finally {
+                scroll.cancel()
+            }
         }
     }
 
