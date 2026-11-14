@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -61,6 +62,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -97,7 +99,6 @@ import com.stellaforge.moonlet.ui.components.floatingEdge
 import com.stellaforge.moonlet.ui.components.floatingShadow
 import com.stellaforge.moonlet.ui.components.showUndo
 import com.stellaforge.moonlet.ui.sdui.ChatComposer
-import com.stellaforge.moonlet.ui.sdui.FILLER_KEY
 import com.stellaforge.moonlet.ui.sdui.JumpToBottom
 import com.stellaforge.moonlet.ui.sdui.QueueFade
 import com.stellaforge.moonlet.ui.sdui.QueueFadeTop
@@ -111,8 +112,6 @@ import com.stellaforge.moonlet.ui.sdui.dockHeightLimit
 import com.stellaforge.moonlet.ui.sdui.enterSends
 import com.stellaforge.moonlet.ui.sdui.keepLinksWhole
 import com.stellaforge.moonlet.ui.sdui.rememberPlusTiles
-import com.stellaforge.moonlet.ui.sdui.rememberStickBottom
-import com.stellaforge.moonlet.ui.sdui.veilAbovePin
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -159,6 +158,7 @@ internal fun GriffinSessionScreen(
     onClose: (() -> Unit)? = null,
     onFold: (() -> Unit)? = null,
     live: Boolean = true,
+    scroll: GriffinScroll? = null,
 ) {
     if (live) LaunchedEffect(session) { session.run(invalidations) }
     val v = session.view
@@ -225,7 +225,7 @@ internal fun GriffinSessionScreen(
                         Text("이 맥에서 Claude Code를 띄우는 세션 엔진이 아직 설치되지 않았거나 멈춰 있어요. 엔진이 다시 뜨면 이 화면이 저절로 이어져요.".keepWords(),
                             style = MaterialTheme.typography.bodySmall, color = MoonletTheme.colors.textMuted)
                     }
-                    else -> Conversation(v, session, listState, openLink, copy, perform) { s -> sheet = s }
+                    else -> Conversation(v, session, listState, openLink, copy, perform, scroll) { s -> sheet = s }
                 }
             }
             sheet?.let { s -> GriffinSheetHost(s, v?.title.orEmpty(), v?.menu.orEmpty(), { n, a -> session.op(n, a) }, { sheet = it }, perform) }
@@ -251,6 +251,7 @@ private fun Conversation(
     open: OpenLink,
     copy: (String, String) -> Unit,
     perform: (GriffinDo) -> Unit,
+    scroll: GriffinScroll?,
     openSheet: (GriffinSheet) -> Unit,
 ) {
     val c = MoonletTheme.colors
@@ -280,18 +281,30 @@ private fun Conversation(
     }
     // 앱을 껐다 켠 뒤 처음 열면 마지막에 보던 자리로(LEADER-724 3). 맨 아래였으면 늘 그렇듯 맨 아래부터
     val restore = remember(session) { session.takeRestore() }
-    val stick = rememberStickBottom(listState, startTop = restore != null)
+    val stick = rememberGriffinScroll(listState, startReading = restore != null, provided = scroll)
+    val serverPin = v.pin?.let { p -> "time:" + p.removePrefix("ev:") }?.takeIf { it in keys } ?: v.pin
+    val pin = shown.lastOrNull()?.pinKey ?: serverPin
+    val turnStart = if (stick.turn != null) keys.indexOf(pin) else -1
+    val turnKeys = if (turnStart >= 0) keys.drop(turnStart) else emptyList()
+    val turnSet = turnKeys.toSet()
+    fun indexOf(key: String): Int = keys.indexOf(key).let { if (turnStart >= 0 && it >= turnStart) turnStart else it }
+    suspend fun navigate(key: String, offset: Int = 0) {
+        val index = indexOf(key)
+        if (index < 0) return
+        val inner = if (key in turnSet) stick.turn?.rows?.firstOrNull { it.key == key }?.offset ?: 0 else 0
+        stick.navigate(index, inner + offset)
+    }
     var restored by remember(session) { mutableStateOf(false) }
     LaunchedEffect(session) {
         if (restore != null) {
             val i = keys.indexOf(restore.first)
-            if (i >= 0) listState.scrollToItem(i, restore.second) else stick.jump()
+            if (i >= 0) stick.restore(i, restore.second) else stick.jump()
         }
         restored = true
     }
     // 되돌리기 전의 자리(맨 위)로 덮어쓰지 않게 되돌린 뒤부터 적는다
     if (restored) LaunchedEffect(session, listState) {
-        snapshotFlow { scrollSpot(listState) }.collect { (key, offset) -> session.keepScroll(key, offset) }
+        snapshotFlow { scrollSpot(listState, stick.turn) }.collect { (key, offset) -> session.keepScroll(key, offset) }
     }
     val find = session.find
     val word = if (find.open) findWord(find.query) else ""
@@ -305,8 +318,7 @@ private fun Conversation(
         v.items.firstOrNull { it.key == key && it.type == "tools" }?.let {
             if (session.unfolded[key] != true && word !in findWord(it.title)) session.toggleFold(key)
         }
-        val i = keys.indexOf(key)
-        if (i >= 0) listState.animateScrollToItem(i, -findHeight)
+        navigate(key, -findHeight)
     }
     val markOf = { key: String -> if (word.isEmpty()) FindMark() else FindMark(word, key == find.at) }
     // 답 참조를 누르면(LEADER-754) 그 답 첫 줄을 상단 바 바로 아래로(찾기와 같은 방식) 옮기고, 그 답 덩어리 뒤를 accent_soft로 칠했다가 지운다
@@ -315,12 +327,12 @@ private fun Conversation(
     LaunchedEffect(session.jump) {
         val key = session.jump?.first ?: return@LaunchedEffect
         val answer = answerKeys(v.items, key)
-        val i = answer.firstOrNull()?.let(keys::indexOf) ?: -1
+        val i = answer.firstOrNull()?.let(::indexOf) ?: -1
         if (i < 0) return@LaunchedEffect
         flashKeys = answer.toSet()
         flash.snapTo(1f)
         withFrameNanos {} // 앞 대화를 받아 온 뒤면 [이전 보기]의 자리 되돌리기가 먼저 끝나게 — 그 스크롤이 이 이동을 끊지 않는다
-        listState.animateScrollToItem(i)
+        navigate(answer.first())
         flash.animateTo(0f, tween(FLASH_MILLIS))
         flashKeys = emptySet()
     }
@@ -334,27 +346,23 @@ private fun Conversation(
     val jump = rememberCoroutineScope()
     val topPad = ScreenContentPadding.calculateTopPadding()
     val rowGap = 12.dp
+    val headerPx = with(density) { LocalTopBarInset.current.toPx() }
     // 보낸 뒤 새 pin(방금 보낸 내 말 줄)을 맨 위에 붙인다(LEADER-643). 앞 메시지 끝이 상단 바 아래끝에 닿게(LEADER-680·686)
     val lift = with(density) { (topPad - LocalTopBarInset.current - rowGap).coerceAtLeast(0.dp).roundToPx() }
-    // 보내자마자 띄운 말풍선을 먼저 붙이고, 서버의 내 말 줄이 오면 붙임만 그 줄로 넘긴다(LEADER-724 1).
-    // 내 말 바로 위에 시간 구분선이 있으면 그 구분선 줄을 붙인다 — 말풍선 위에 미리 그린 구분선과 같은 자리라 넘길 때 움직이지 않는다(LEADER-780)
-    val serverPin = v.pin?.let { p -> "time:" + p.removePrefix("ev:") }?.takeIf { it in keys } ?: v.pin
-    val pin = shown.lastOrNull()?.pinKey ?: serverPin
-    LaunchedEffect(stick, pin) {
-        val held = stick.pinned
-        if (held != null && held.startsWith(PENDING_PREFIX) && held !in keys) stick.handOver(held, pin, keys.indexOf(pin))
-        else stick.onPin(pin, keys.indexOf(pin), lift)
+    LaunchedEffect(stick.turn) {
+        if (turnStart >= 0) stick.pin(turnStart, lift)
     }
-    rememberOlder(v, session, listState, keys)
+    rememberOlder(v, session, listState, keys, stick, ::indexOf)
     var composerHeight by remember { mutableStateOf(0.dp) }
     val focus = LocalFocusManager.current
     val barInset = LocalBottomBarInset.current
     val spot = LocalSnackbar.current
     if (spot != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
     Box(Modifier.fillMaxSize().onPreviewKeyEvent { screenKey(it, session) }) {
-        Box(Modifier.fillMaxSize().dismissComposerOnTap(focus)) {
+        BoxWithConstraints(Modifier.fillMaxSize().dismissComposerOnTap(focus)) {
+            val turnMinimum = with(density) { (maxHeight - topPad - composerHeight - 12.dp).roundToPx() } + lift
             LazyColumn(
-                Modifier.fillMaxSize().bleed(ScreenSide).veilAbovePin(stick, listState).testTag("griffin-list"),
+                Modifier.fillMaxSize().bleed(ScreenSide).nestedScroll(stick.connection).veilAboveQuestion(stick, listState, headerPx).testTag("griffin-list"),
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(rowGap),
                 contentPadding = PaddingValues(top = topPad, bottom = composerHeight + 12.dp),
@@ -378,7 +386,7 @@ private fun Conversation(
                         }
                     }
                 }
-                v.items.forEach { it ->
+                v.items.filterNot { it.key in turnSet }.forEach { it ->
                     // 줄 하나 = 고르기 범위 하나 — 내 말·답도 끌어(폰은 길게 눌러) 고른다(LEADER-742, 말풍선 메뉴는 없앴다)
                     item(key = it.key, contentType = it.type) {
                         CompositionLocalProvider(LocalFindMark provides markOf(it.key)) {
@@ -386,9 +394,9 @@ private fun Conversation(
                         }
                     }
                 }
-                v.live?.let { live -> item(key = LIVE) { Page { SelectableText { LiveRows(live, session, open, copy) } } } }
-                v.asks.forEach { ask -> item(key = "ask:${ask.id}") { Page { AskCardView(ask, session) } } }
-                shown.forEach { p ->
+                v.live?.takeIf { LIVE !in turnSet }?.let { live -> item(key = LIVE) { Page { SelectableText { LiveRows(live, session, open, copy) } } } }
+                v.asks.filterNot { "ask:${it.id}" in turnSet }.forEach { ask -> item(key = "ask:${ask.id}") { Page { AskCardView(ask, session) } } }
+                shown.filterNot { it.key in turnSet }.forEach { p ->
                     p.divider?.let { label ->
                         item(key = p.dividerKey, contentType = "time") {
                             Page { SelectableText { ChatRow(ChatItem(p.dividerKey, "time", label = label), session, open, copy) } }
@@ -397,8 +405,24 @@ private fun Conversation(
                     item(key = p.key, contentType = "user") { Page { SelectableText { PendingBubble(p, session, open, copy) } } }
                 }
                 if (shown.isEmpty()) v.empty?.let { g -> item(key = EMPTY) { GreetingView(g) } }
-                // 붙인 내 말이 답이 짧아도 맨 위에 머물게 목록 끝을 채우는 빈 칸
-                if (stick.pinned != null) item(key = FILLER_KEY) { Spacer(Modifier.height(with(density) { stick.filler.toDp() })) }
+                val turn = stick.turn
+                if (turn != null && turnStart >= 0) item(key = turn.key) {
+                    GriffinTurnLayout(stick, turn, turnKeys, turnMinimum.coerceAtLeast(0), gapPx.toInt()) { key ->
+                        val item = v.items.firstOrNull { it.key == key }
+                        val pending = shown.firstOrNull { it.key == key || it.dividerKey == key }
+                        when {
+                            item != null -> CompositionLocalProvider(LocalFindMark provides markOf(key)) {
+                                Page(flashOf(key)) { SelectableText { ChatRow(item, session, open, copy) } }
+                            }
+                            key == LIVE -> v.live?.let { Page { SelectableText { LiveRows(it, session, open, copy) } } }
+                            pending != null -> Page { SelectableText {
+                                if (key == pending.key) PendingBubble(pending, session, open, copy)
+                                else ChatRow(ChatItem(key, "time", label = pending.divider.orEmpty()), session, open, copy)
+                            } }
+                            key.startsWith("ask:") -> v.asks.firstOrNull { "ask:${it.id}" == key }?.let { Page { AskCardView(it, session) } }
+                        }
+                    }
+                }
             }
             if (stick.jumpShown) {
                 JumpToBottom(onClick = { jump.launch { stick.jump(animate = true) } },
@@ -431,7 +455,7 @@ private fun Conversation(
             waiting?.let { WaitingQueue(it, session, Modifier.fillMaxWidth().padding(top = QueueFadeTop)) }
             v.reconnecting?.let { Dock(it) }
             // 대기열로 가는 글은 대화에 새 줄이 생기지 않으니 맨 위 붙이기를 걸지 않는다(LEADER-730)
-            Composer(v, session, open, perform, openSheet) { if (!v.composer.queues) stick.arm(serverPin) }
+            Composer(v, session, open, perform, openSheet) { if (!v.composer.queues) stick.arm() }
         }
     }
 }
@@ -440,13 +464,12 @@ private fun Conversation(
  * 기기에 둘 스크롤 자리(LEADER-724 3): 보이는 첫 대화 줄(서버 key)과 그 줄 위끝에서 내려 본 양(px, [LazyListState.scrollToItem]의 scrollOffset).
  * 맨 아래면(따라가는 중) null — 다음에 열면 맨 아래부터다. 앱이 붙인 줄(# 머리·질문 카드)은 다음에 없을 수 있어 건너뛴다.
  */
-private fun scrollSpot(state: LazyListState): Pair<String?, Int> {
+private fun scrollSpot(state: LazyListState, turn: GriffinTurn?): Pair<String?, Int> {
     // visibleItemsInfo에는 화면 위로 벗어난 줄(고르기 칸이 붙잡아 둔 것)도 끼므로 첫 보이는 줄부터 본다(LEADER-742)
-    val shown = state.layoutInfo.visibleItemsInfo.filter { it.index >= state.firstVisibleItemIndex }
-    val first = shown.firstOrNull() ?: return null to 0
+    val shown = conversationRows(state, turn).filter { it.offset + it.size > state.layoutInfo.viewportStartOffset }
     if (!state.canScrollForward) return null to 0
-    val row = shown.firstOrNull { (it.key as? String)?.let { k -> !k.startsWith("#") && !k.startsWith("ask:") } == true } ?: return null to 0
-    return row.key as String to state.firstVisibleItemScrollOffset - (row.offset - first.offset)
+    val row = shown.firstOrNull { !it.key.startsWith("#") && !it.key.startsWith("ask:") } ?: return null to 0
+    return row.key to -row.offset
 }
 
 /** 본문 한 덩이의 자리: 칸 폭을 다 쓰고 좌우에 화면 여백(SDUI PageColumn과 같다). */
@@ -464,7 +487,7 @@ internal const val FLASH_MILLIS = 1200
  * 페이지 경계 줄(첫 시각 구분선 time:·도구 묶음 tools:)은 옛 대화가 붙으면 key가 바뀌거나 사라지므로 한 줄만 적으면 되돌리지 못한다(LEADER-628).
  */
 @Composable
-private fun rememberOlder(v: GriffinView, session: GriffinSession, listState: LazyListState, keys: List<String>) {
+private fun rememberOlder(v: GriffinView, session: GriffinSession, listState: LazyListState, keys: List<String>, scroll: GriffinScroll, indexOf: (String) -> Int) {
     var want by remember { mutableStateOf<Int?>(null) }
     val anchor = remember { arrayOfNulls<List<Pair<String, Int>>>(1) }
     val latest by rememberUpdatedState(v)
@@ -475,8 +498,8 @@ private fun rememberOlder(v: GriffinView, session: GriffinSession, listState: La
         snapshotFlow {
             val w = want
             if (w == null || latest.pages >= w) return@snapshotFlow null
-            listState.layoutInfo.visibleItemsInfo
-                .mapNotNull { info -> (info.key as? String)?.takeIf { !it.startsWith("#") }?.let { it to info.offset } }
+            conversationRows(listState, scroll.turn)
+                .mapNotNull { info -> info.key.takeIf { !it.startsWith("#") }?.let { it to info.offset } }
                 .takeIf { it.isNotEmpty() }
         }.collect { if (it != null) anchor[0] = it }
     }
@@ -506,7 +529,8 @@ private fun rememberOlder(v: GriffinView, session: GriffinSession, listState: La
         val seen = anchor[0] ?: return@LaunchedEffect
         anchor[0] = null
         val a = seen.firstOrNull { it.first in keys } ?: return@LaunchedEffect
-        listState.scrollToItem(keys.indexOf(a.first), -a.second)
+        val inner = scroll.turn?.rows?.firstOrNull { it.key == a.first }?.offset ?: 0
+        scroll.restore(indexOf(a.first), inner - a.second)
     }
 }
 
