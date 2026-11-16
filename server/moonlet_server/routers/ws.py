@@ -19,7 +19,6 @@ import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from ..models import Device, User, UserStatus, utcnow
-from ..realtime import Connection
 from ..security import InvalidToken, read_session_token
 
 log = logging.getLogger(__name__)
@@ -73,7 +72,7 @@ async def realtime(websocket: WebSocket) -> None:
 
     hub = app.state.hub
     messenger = app.state.messenger
-    connection = Connection(websocket, device_id, user_id, str(frame.get("platform")))
+    connection = hub.connect(websocket, device_id, user_id, str(frame.get("platform")))
     await hub.register(connection)
     log.info("웹소켓 연결 user=%s device=%s", user_id, device_id)
     try:
@@ -92,7 +91,7 @@ async def realtime(websocket: WebSocket) -> None:
                     app.state.rc.on_state(connection, frame)
                 case "rc_result":
                     app.state.rc.on_result(connection, frame, len(raw))
-    except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, RuntimeError):
+    except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, RuntimeError, ConnectionError):
         pass
     finally:
         hub.unregister(connection)

@@ -26,7 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import Device, Record, StudioSet, User, utcnow
-from .push import PushSender
+from .push import PushLane, PushSender
 
 log = logging.getLogger(__name__)
 
@@ -364,7 +364,7 @@ class StudioWatcher:
         self.settings = settings
         self.db = db
         self.hub = hub
-        self.push = push
+        self.push = PushLane.wrap(push)  # 알림 푸시 줄 — 화면 갱신 묶음이 FCM을 기다리지 않게(#587)
         self.notices = notices  # notices.NoticeBoard — 해결된 알림 지우기
         self.cli = ToolCli(settings)
         self.finished: list[tuple[str, dict]] = []  # (도구, job.done·job.failed 사건) — flush 때 알린다
@@ -552,8 +552,7 @@ class StudioWatcher:
         if self.notices is not None:
             self.notices.record(payload, {user.id})
         for token in tokens:
-            result = await self.push.send(token, payload)
-            log.info("미디어 작업 완료 알림 %s %s → %s", tool_name, job, result)
+            self.push.submit(token, payload, label=f"미디어 작업 완료 알림 {tool_name} {job}")
 
 
 NOTICE_WORDS = {
