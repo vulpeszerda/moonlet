@@ -1289,7 +1289,8 @@ def waiting_node(waiting: dict | None) -> dict | None:
     대화에는 아직 없다 — 지금 턴이 끝나면 엔진이 대화에 넣어 보낸다.
     [취소]는 말풍선마다 그 하나를 거둬 입력창으로 되돌린다(LEADER-700 — LEADER-680의 "지우기 없음"을 바꿈).
     [지금 보내기]는 기다리는 글을 모두 보내므로 맨 아래 말풍선 줄에 하나, 도는 턴에 바로 넣을 수 있을 때(엔진 now)만 — 모든 엔진 같은 뜻(LEADER-739).
-    넣을 길이 없는 엔진(엔진 no_now)은 맨 아래 말풍선과 [취소] 줄 사이에 그 까닭 한 줄(UX-136)."""
+    바로 넣을 길이 없는 엔진은 [지금 보내기]가 지금 답을 멈추고 보낸다 — 버튼 바로 왼쪽에 엔진 now_note 글(#595, UX-190).
+    멈추는 중이면 버튼 없이 그 글만. 글은 남는 너비를 채워 끝 정렬, 길면 두 줄로 접힌다(버튼을 밀지 않게)."""
     items = (waiting or {}).get("items") or []
     if not items:
         return None
@@ -1302,10 +1303,11 @@ def waiting_node(waiting: dict | None) -> dict | None:
                    bg="surface_container_high", radius="lg", padding=["sm", "md"], spacing="xs"),
             arrange="end", align="center", spacing="xs", width="fill", padding=["none", "none", "none", "xxl"],
         ))
-        if last and waiting.get("no_now"):
-            out.append(row(text(waiting["no_now"], style="label_medium", color="text_muted", max_lines=2), arrange="end", width="fill"))
+        note = last and waiting.get("now_note") and text(waiting["now_note"], style="label_medium", color="text_muted", max_lines=2,
+                                                         align="end", weight=1)
         now = last and waiting.get("now") and button("지금 보내기", call("send_now"), variant="text")
-        out.append(row(button("취소", call("cancel_waiting", id=w["id"]), variant="text"), now, arrange="end", width="fill"))
+        out.append(row(button("취소", call("cancel_waiting", id=w["id"]), variant="text"), note, now,
+                       arrange="end", align="center", width="fill"))
     return column(*out, spacing="xs")
 
 
@@ -2651,7 +2653,8 @@ def stop(ctx: UiContext):
 
 @ui_action("admin.cc/session", "send_now")
 def send_now(ctx: UiContext):
-    """대기 말풍선 [지금 보내기](LEADER-656): 도는 Claude Code에 바로 넣는다 — 지금 답을 멈추지 않고 그 사이에 집어 들게."""
+    """대기 말풍선 [지금 보내기](LEADER-656): 도는 Claude Code에 바로 넣는다 — 지금 답을 멈추지 않고 그 사이에 집어 들게.
+    바로 넣을 길이 없는 엔진은 지금 답을 멈추고 이어 보낸다(#595). 확인 팝업은 없다."""
     _owner_only(ctx)
     _call(_engine(ctx).send_now, _sid(ctx))
     return None

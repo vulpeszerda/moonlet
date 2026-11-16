@@ -373,6 +373,9 @@ class OpenRouterBackend:
                     turn.text += d
                     engine._live(sid)
 
+            if turn.abandoned:  # 요청 전에 멈춤(중지·멈추고 보내기, 요약하는 동안 등) — 스트림을 열지 않는다
+                engine.store.end_turn(turn.id, "stopped", round(sum(costs), 6) if costs else None, abandoned=True)
+                return
             turn.stream_task = asyncio.get_running_loop().create_task(self._stream(engine, key, model, messages, on_delta))
             usage, error = None, None
             remaining = max(1.0, cfg.turn_timeout - (time.time() - turn.started))

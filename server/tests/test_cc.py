@@ -1663,14 +1663,21 @@ def test_waiting_bubble_above_composer(client):
     fake.waiting[3]["now"] = False  # 도는 claude에 못 넣으면 [지금 보내기] 없이 말풍선과 [취소]만
     later = _screen(client, owner, "admin.cc/session", {"s": "3"}).json()["queue"]
     assert [n["label"] for n in walk([later]) if n.get("type") == "button"] == ["취소", "취소"]
-    # 넣을 길이 없는 엔진(LEADER-739, UX-136): 맨 아래 말풍선과 그 [취소] 사이에 까닭 한 줄
-    fake.waiting[3]["no_now"] = "Codex는 답하는 중에 끼워 넣을 수 없어 이 답이 끝나면 보내요"
-    never = _screen(client, owner, "admin.cc/session", {"s": "3"}).json()["queue"]
-    assert [n.get("text") or n.get("label") for n in walk([never]) if n.get("type") in ("text", "button")] == [
-        "이어서 이것도", "취소", "📎 a.png", fake.waiting[3]["no_now"], "취소"]
-    note = next(n for n in walk([never]) if n.get("text") == fake.waiting[3]["no_now"])
-    assert (note["style"], note["color"], note["max_lines"]) == ("label_medium", "text_muted", 2)
-    del fake.waiting[3]["no_now"]
+    # 멈추고 보내는 엔진(#595, UX-190): 맨 아래 [취소]와 [지금 보내기] 사이, 같은 줄에 옆 글 — 남는 너비를 채워 끝 정렬
+    def bottom(waiting):
+        fake.waiting[3] |= waiting
+        q = _screen(client, owner, "admin.cc/session", {"s": "3"}).json()["queue"]
+        return q["children"][-1], [n.get("text") or n.get("label") for n in walk([q]) if n.get("type") in ("text", "button")]
+    row, seen = bottom({"now": True, "now_note": "현재 응답을 멈추고 보내요"})
+    assert seen == ["이어서 이것도", "취소", "📎 a.png", "취소", "현재 응답을 멈추고 보내요", "지금 보내기"]
+    assert [c.get("text") or c.get("label") for c in row["children"]] == ["취소", "현재 응답을 멈추고 보내요", "지금 보내기"]
+    note = row["children"][1]
+    assert (note["style"], note["color"], note["max_lines"], note["weight"], note["align"]) == ("label_medium", "text_muted", 2, 1, "end")
+    assert row["align"] == "center"
+    row, seen = bottom({"now": False, "now_note": "응답을 멈추는 중이에요. 끝나면 바로 보내요"})  # 멈추는 중: 버튼 없이 글만
+    assert [c.get("text") or c.get("label") for c in row["children"]] == ["취소", "응답을 멈추는 중이에요. 끝나면 바로 보내요"]
+    row, seen = bottom({"now": True, "now_note": ""})  # Claude: 옆 글 없음(지금과 같음)
+    assert [c.get("text") or c.get("label") for c in row["children"]] == ["취소", "지금 보내기"]
     assert action(client, owner, "admin.cc/session", "send_now", {"s": "3"}).status_code == 200
     assert ("send_now", 3) in fake.calls
     fake.waiting.clear()

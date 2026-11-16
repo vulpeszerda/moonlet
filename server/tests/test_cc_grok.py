@@ -403,35 +403,109 @@ def test_options_tf_and_stop(geng, grepo, tmp_path):
     assert b["pick"] == "repo" and b["agent"] is True and b["options"] == [] and "note" not in b
 
 
-def test_waiting_has_no_send_now_and_stop_resumes(geng, grepo, tmp_path):
-    """LEADER-739·UX-136: 헤드리스 CLI(grok — Codex·OpenCode·Kimi Code도 이 틀)는 답하는 중에 넣을 길이 없다 →
-    대기 말풍선에 [지금 보내기] 대신 까닭 한 줄(no_now), 눌러도 409. [중지] 뒤 idle이고 다음 턴은 같은 대화(--resume)로 잇는다."""
+def test_waiting_stop_still_drops_and_resumes(geng, grepo, tmp_path):
+    """일반 [중지]는 그대로(#595 — 멈추고 보내기와 따로): 기다리던 글을 알림 줄로 옮겨 버리고 idle, 다음 턴은 같은 대화(--resume)로."""
     sid = new(geng, grepo, "처음")
     uuid = geng.engine.store.session(sid)["claude_session_id"]
     geng.post(f"/v1/sessions/{sid}/messages", {"text": "#slow"})
     geng.wait(lambda: (geng.session(sid).get("live") or {}).get("text"), what="글자 조각")
     geng.post(f"/v1/sessions/{sid}/messages", {"text": "끼어들기"})
-    w = geng.session(sid)["waiting"]
-    assert [i["text"] for i in w["items"]] == ["끼어들기"] and w["now"] is False
-    assert w["no_now"] == "grok은 답하는 중에 끼워 넣을 수 없어 이 답이 끝나면 보내요"
-    r = geng.http.post(f"/v1/sessions/{sid}/waiting/now")
-    assert r.status_code == 409 and r.json()["error"] == "not_now"
     geng.post(f"/v1/sessions/{sid}/stop")
     geng.wait_idle(sid, timeout=10)
-    assert geng.session(sid)["waiting"] == {"items": [], "now": False}
+    assert geng.session(sid)["waiting"] == {"items": [], "now": False, "now_note": ""}
     notices = [e["data"]["text"] for e in geng.events(sid) if e["kind"] == "notice"]
     assert "중지했어요" in notices and any("끼어들기" in n for n in notices)  # 대기 글은 알림 줄로 옮겨 둔다
     send(geng, sid, "다음")
     assert calls(tmp_path)[-1]["resume"] == uuid and ends(geng, sid)[-1]["status"] == "ok"
 
 
-def test_no_now_line_for_every_engine_without_live_input():
-    """[지금 보내기]가 되는 backend는 claude·bash뿐(LEADER-739). 나머지는 엔진 이름으로 까닭 한 줄 — 조사(은·는)도 맞게."""
-    from moonlet_server.ccengine.backends import BACKENDS, no_now
+def test_send_now_stops_answer_then_sends_waiting_once(geng, grepo, tmp_path):
+    """#595·UX-190: 헤드리스 CLI(grok — Codex·OpenCode·Kimi Code도 이 틀)도 [지금 보내기]가 된다 — 버튼 옆 "현재 응답을 멈추고 보내요".
+    누르면 지금 답을 멈추고(중지와 같은 "중지했어요"), 기다리던 메시지는 버리지 않고 순서대로 다음 한 턴으로 같은 대화(--resume)에 간다."""
+    sid = new(geng, grepo, "처음")
+    uuid = geng.engine.store.session(sid)["claude_session_id"]
+    geng.post(f"/v1/sessions/{sid}/messages", {"text": "#slow"})
+    geng.wait(lambda: (geng.session(sid).get("live") or {}).get("text"), what="글자 조각")
+    geng.post(f"/v1/sessions/{sid}/messages", {"text": "끼어들기"})
+    geng.post(f"/v1/sessions/{sid}/messages", {"text": "둘째"})
+    w = geng.session(sid)["waiting"]
+    assert [i["text"] for i in w["items"]] == ["끼어들기", "둘째"]
+    assert w["now"] is True and w["now_note"] == "현재 응답을 멈추고 보내요" and "no_now" not in w
+    before = len(calls(tmp_path))
+    assert geng.http.post(f"/v1/sessions/{sid}/waiting/now").json() == {"ok": True}
+    assert geng.http.post(f"/v1/sessions/{sid}/waiting/now").status_code == 200  # 두 번 눌러도 오류 없이 한 번만
+    geng.wait(lambda: len(ends(geng, sid)) == 2, what="이어 보낸 턴 끝")
+    geng.wait_idle(sid)
+    assert geng.session(sid)["waiting"] == {"items": [], "now": False, "now_note": ""}
+    evs = geng.events(sid)
+    assert [e["data"]["text"] for e in evs if e["kind"] == "user"] == ["처음", "#slow", "끼어들기", "둘째"]
+    notices = [e["data"]["text"] for e in evs if e["kind"] == "notice"]
+    assert "중지했어요" in notices and not any("취소했어요" in n for n in notices)  # 메시지를 버리지 않는다
+    new_calls = calls(tmp_path)[before:]
+    assert len(new_calls) == 1 and new_calls[0]["resume"] == uuid  # 다음 턴은 한 번, 같은 대화
+    p = new_calls[0]["prompt"]
+    assert "#slow" not in p and p.index("끼어들기") < p.index("둘째")
+    assert ends(geng, sid)[-1]["status"] == "ok"
+
+
+def test_send_now_after_answer_ended_joins_auto_send(geng, grepo):
+    """누를 때 이미 답이 끝났으면(기다리던 글은 저절로 갔다) 오류 없이 끝난다 — 토스트가 뜨지 않게."""
+    sid = new(geng, grepo, "처음")
+    assert geng.http.post(f"/v1/sessions/{sid}/waiting/now").status_code == 200
+
+
+def _fake_waiting(engine, sid, text="끼어들기"):
+    from moonlet_server.ccengine.runner import Turn
+    engine.waiting[sid] = [{"id": 99, "data": {"text": text, "queued": True}, "prompt": text, "paths": []}]
+    turn = Turn(0, sid)
+    engine.turns[sid] = turn
+    return turn
+
+
+def test_waiting_now_note_states(geng, grepo):
+    """now·now_note 갈래(UX-190 표): 답하는 중 → 버튼 + "멈추고 보내요" · 멈추는 중 → 버튼 없이 "멈추는 중" · `!` 명령·턴 없음 → 둘 다 없음."""
+    sid = new(geng, grepo, "처음")
+    eng = geng.engine
+    turn = _fake_waiting(eng, sid)
+    state = lambda: {k: v for k, v in eng.waiting_of(sid).items() if k != "items"}  # noqa: E731
+    try:
+        assert state() == {"now": True, "now_note": "현재 응답을 멈추고 보내요"}
+        turn.abandoned = True
+        assert state() == {"now": False, "now_note": "응답을 멈추는 중이에요. 끝나면 바로 보내요"}
+        turn.abandoned, turn.shell = False, True
+        assert state() == {"now": False, "now_note": ""}
+        eng.turns.pop(sid)
+        assert state() == {"now": False, "now_note": ""}  # 턴 없음(자리 기다림)
+    finally:
+        eng.turns.pop(sid, None)
+        eng.waiting.pop(sid, None)
+
+
+def test_send_now_stop_failure_keeps_waiting(geng, grepo, monkeypatch):
+    """멈추지 못하면 성공으로 보이지 않는다: 500 stop_failed + 문구, 대기 글과 [지금 보내기]가 그대로 돌아온다."""
+    from moonlet_server.ccengine.backends import BACKENDS
+    sid = new(geng, grepo, "처음")
+    eng = geng.engine
+    turn = _fake_waiting(eng, sid)
+
+    async def broken(engine, t):
+        raise OSError("kill 실패")
+    monkeypatch.setattr(BACKENDS["grok"], "interrupt", broken)
+    try:
+        r = geng.http.post(f"/v1/sessions/{sid}/waiting/now")
+        assert r.status_code == 500 and r.json()["detail"] == "응답을 멈추지 못했어요. 메시지는 그대로 기다려요"
+        assert turn.abandoned is False and [w["id"] for w in eng.waiting[sid]] == [99]
+        assert eng.waiting_of(sid)["now"] is True
+    finally:
+        eng.turns.pop(sid, None)
+        eng.waiting.pop(sid, None)
+
+
+def test_only_claude_and_bash_put_input_live():
+    """바로 넣기(live_input)는 claude·bash뿐(LEADER-739) — 나머지는 멈추고 보내기(#595)라 모두 interrupt가 있다."""
+    from moonlet_server.ccengine.backends import BACKENDS
     assert sorted(n for n, b in BACKENDS.items() if hasattr(b, "live_input")) == ["bash", "claude"]
-    lines = {n: no_now(b) for n, b in BACKENDS.items() if not hasattr(b, "live_input")}
-    assert lines == {n: f"{t} 답하는 중에 끼워 넣을 수 없어 이 답이 끝나면 보내요" for n, t in {
-        "grok": "grok은", "codex": "Codex는", "opencode": "OpenCode는", "kimi": "Kimi Code는", "openrouter": "OpenRouter 채팅은"}.items()}
+    assert all(callable(getattr(b, "interrupt", None)) for b in BACKENDS.values())
 
 
 def test_default_model_effort_from_init_and_summary(geng, grepo, tmp_path):

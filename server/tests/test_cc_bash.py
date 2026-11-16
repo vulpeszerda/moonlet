@@ -148,12 +148,12 @@ def test_send_now_feeds_running_command(beng, brepo):
     beng.wait(lambda: beng.engine.turns.get(sid) and beng.engine.turns[sid].shell_tok, what="명령 들어감")
     assert beng.post(f"/v1/sessions/{sid}/messages", {"text": "hi"}) == {"queued": True}
     w = beng.session(sid)["waiting"]
-    assert [i["text"] for i in w["items"]] == ["hi"] and w["now"] is True and "no_now" not in w
+    assert [i["text"] for i in w["items"]] == ["hi"] and w["now"] is True and w["now_note"] == ""  # 바로 넣기: 옆 글 없음(#595)
     assert beng.post(f"/v1/sessions/{sid}/waiting/now") == {"ok": True}
     beng.wait_idle(sid)
     assert texts(beng, sid)[-1] == "```\ngot hi\n```"
     assert [e["data"]["text"] for e in beng.events(sid) if e["kind"] == "user"] == ["true", "read x; echo got $x", "hi"]
-    assert len(ends(beng, sid)) == 2 and beng.session(sid)["waiting"] == {"items": [], "now": False}
+    assert len(ends(beng, sid)) == 2 and beng.session(sid)["waiting"] == {"items": [], "now": False, "now_note": ""}
 
 
 def test_stop_when_ctrl_c_is_ignored_closes_shell(beng, brepo, cfg, monkeypatch):  # noqa: F811

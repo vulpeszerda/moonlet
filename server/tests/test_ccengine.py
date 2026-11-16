@@ -698,7 +698,7 @@ def test_coalesce(eng, repo, tmp_path, monkeypatch):
     # 턴이 끝나면 대화에 들어간다 — 첫 답 뒤에, 보낸 차례대로
     ev = [(e["kind"], e["data"].get("text")) for e in eng.events(sid) if e["kind"] in ("user", "turn_end")]
     assert ev[:4] == [("user", "#slow"), ("turn_end", None), ("user", "하나"), ("user", "둘")]
-    assert eng.session(sid)["waiting"] == {"items": [], "now": False}
+    assert eng.session(sid)["waiting"] == {"items": [], "now": False, "now_note": ""}
 
 
 def test_same_cid_is_taken_once(eng, repo, tmp_path, monkeypatch):
@@ -771,7 +771,7 @@ def test_waiting_cancel(eng, repo, tmp_path, monkeypatch):
     eng.post(f"/v1/sessions/{sid2}/messages", {"text": "거둘 글"})
     (only,) = eng.session(sid2)["waiting"]["items"]
     assert eng.http.delete(f"/v1/sessions/{sid2}/waiting/{only['id']}").status_code == 200
-    assert eng.session(sid2)["waiting"] == {"items": [], "now": False}
+    assert eng.session(sid2)["waiting"] == {"items": [], "now": False, "now_note": ""}
     eng.wait_idle(sid2)
     assert [c["prompt"] for c in fake_calls(tmp_path)][-1] == "#slow"
     assert "거둘 글" not in [e["data"].get("text") for e in eng.events(sid2) if e["kind"] == "user"]

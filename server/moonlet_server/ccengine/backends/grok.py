@@ -293,6 +293,10 @@ class GrokBackend:
         })
         await asyncio.to_thread(self.prepare, engine, s)  # git 한 번(감추기) — 이벤트 루프를 막지 않게
         argv = self.argv(engine, prompt, resume_id, s)
+        if turn.abandoned:  # 띄우기 전에 멈춤(중지·멈추고 보내기) — 띄우면 멈출 프로세스 없이 답이 끝까지 돈다
+            if not engine.closing:
+                engine.store.end_turn(turn.id, "stopped", abandoned=True)
+            return "abandoned"
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv, cwd=engine.workdir(s), env=env, start_new_session=True, limit=_STDOUT_LIMIT,
