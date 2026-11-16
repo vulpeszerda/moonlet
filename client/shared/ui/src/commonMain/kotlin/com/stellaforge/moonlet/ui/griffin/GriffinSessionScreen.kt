@@ -60,6 +60,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -69,6 +70,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.ScreenLink
@@ -347,12 +349,32 @@ private fun Conversation(
         else stick.onPin(pin, keys.indexOf(pin), lift)
     }
     rememberOlder(v, session, listState, keys)
-    var composerHeight by remember { mutableStateOf(0.dp) }
     val focus = LocalFocusManager.current
     val barInset = LocalBottomBarInset.current
     val spot = LocalSnackbar.current
     if (spot != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
-    Box(Modifier.fillMaxSize().onPreviewKeyEvent { screenKey(it, session) }) {
+    // 대기 말풍선이 있으면 그 위 끝부터 바닥까지를 바탕색으로 덮는다(LEADER-690) — 그리핀 카드만 있으면 덮지 않는다
+    val waiting = v.waiting.orEmpty(queued)
+    val fade = if (waiting != null) {
+        val end = with(density) { QueueFade.toPx() }
+        Modifier.background(Brush.verticalGradient(listOf(c.bg.copy(alpha = 0f), c.bg), startY = 0f, endY = end))
+    } else Modifier
+    ComposerLayout(
+        Modifier.fillMaxSize().onPreviewKeyEvent { screenKey(it, session) },
+        composer = {
+            Column(
+                Modifier.fillMaxWidth()
+                    // 스낵바는 화면 틀(Shell)에 있어 같은 측정 단계에 못 든다 — 그쪽만 크기를 적어 알린다
+                    .onSizeChanged { size -> spot?.composerHeight = with(density) { size.height.toDp() } }
+                    .then(fade).padding(bottom = composerBottom(barInset)),
+            ) {
+                waiting?.let { WaitingQueue(it, session, Modifier.fillMaxWidth().padding(top = QueueFadeTop)) }
+                v.reconnecting?.let { Dock(it) }
+                // 대기열로 가는 글은 대화에 새 줄이 생기지 않으니 맨 위 붙이기를 걸지 않는다(LEADER-730)
+                Composer(v, session, open, perform, openSheet) { if (!v.composer.queues) stick.arm(serverPin) }
+            }
+        },
+    ) { composerHeight -> Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().dismissComposerOnTap(focus)) {
             LazyColumn(
                 Modifier.fillMaxSize().bleed(ScreenSide).veilAbovePin(stick, listState).testTag("griffin-list"),
@@ -415,24 +437,31 @@ private fun Conversation(
         if (!find.open) v.band?.let { band ->
             TfBand(band, perform, Modifier.align(Alignment.TopStart).padding(top = LocalTopBarInset.current + Space.SM, start = Inset.PAGE))
         }
-        // 대기 말풍선이 있으면 그 위 끝부터 바닥까지를 바탕색으로 덮는다(LEADER-690) — 그리핀 카드만 있으면 덮지 않는다
-        val waiting = v.waiting.orEmpty(queued)
-        val fade = if (waiting != null) {
-            val end = with(density) { QueueFade.toPx() }
-            Modifier.background(Brush.verticalGradient(listOf(c.bg.copy(alpha = 0f), c.bg), startY = 0f, endY = end))
-        } else Modifier
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .onSizeChanged { size ->
-                    composerHeight = with(density) { size.height.toDp() }
-                    spot?.composerHeight = composerHeight
-                }
-                .then(fade).padding(bottom = composerBottom(barInset)),
-        ) {
-            waiting?.let { WaitingQueue(it, session, Modifier.fillMaxWidth().padding(top = QueueFadeTop)) }
-            v.reconnecting?.let { Dock(it) }
-            // 대기열로 가는 글은 대화에 새 줄이 생기지 않으니 맨 위 붙이기를 걸지 않는다(LEADER-730)
-            Composer(v, session, open, perform, openSheet) { if (!v.composer.queues) stick.arm(serverPin) }
+    } }
+}
+
+private enum class ComposerSlot { Composer, Body }
+
+/**
+ * 입력창을 먼저 재고, 그 높이로 본문(대화 목록의 아래 여백·[↓] 자리)을 같은 측정 단계에서 잰다(issue #599).
+ * 입력창 높이를 onSizeChanged로 상태에 적어 목록이 읽으면 다음 프레임에야 따라와, 여러 줄 입력·키보드·대기 말풍선이 바뀌는 동안
+ * 목록 끝과 [↓]가 한 프레임 늦게 움직였다. 본문을 깔고 그 위 바닥 가운데에 입력창을 얹는다.
+ */
+@Composable
+internal fun ComposerLayout(
+    modifier: Modifier = Modifier,
+    composer: @Composable () -> Unit,
+    body: @Composable (composerHeight: Dp) -> Unit,
+) {
+    SubcomposeLayout(modifier) { cs ->
+        val bar = subcompose(ComposerSlot.Composer, composer).map { it.measure(cs.copy(minWidth = 0, minHeight = 0)) }
+        val barHeight = bar.maxOfOrNull { it.height } ?: 0
+        val main = subcompose(ComposerSlot.Body) { body(barHeight.toDp()) }.map { it.measure(cs) }
+        val w = cs.maxWidth
+        val h = cs.maxHeight
+        layout(w, h) {
+            main.forEach { it.place(0, 0) }
+            bar.forEach { it.place((w - it.width) / 2, h - it.height) }
         }
     }
 }
