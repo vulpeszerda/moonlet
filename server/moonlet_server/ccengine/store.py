@@ -7,6 +7,8 @@ import json
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -172,13 +174,36 @@ def snippet(text: str, word: str, before: int = 24, after: int = 56) -> str:
     return ("…" if start else "") + flat[start:end].strip() + ("…" if end < len(flat) else "")
 
 
+class _Result:
+    """잠금 안에서 다 읽어 둔 쿼리 결과(#574) — 잠금 밖에서 cursor를 읽다 다른 스레드의 쿼리와 섞이지 않게."""
+
+    def __init__(self, cur: sqlite3.Cursor):
+        self._rows = cur.fetchall() if cur.description is not None else []
+        self.rowcount = cur.rowcount
+        self.lastrowid = cur.lastrowid
+
+    def fetchone(self) -> sqlite3.Row | None:
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self) -> list[sqlite3.Row]:
+        return list(self._rows)
+
+
 class Store:
+    """연결 하나를 잠금 하나로 나눠 쓴다(#574 1단계).
+    - `_q`는 실행과 결과 읽기를 잠금 안에서 끝낸다.
+    - 여러 줄을 쓰는 일은 `transaction()` 안에서 한다 — 트랜잭션 동안 잠금을 쥐어 다른 스레드의 쿼리가 끼어들지 않는다.
+      잠금은 재진입(RLock)이라 트랜잭션 안에서 이 클래스의 다른 메서드를 불러도 되고, 그 쓰기는 바깥 트랜잭션에 합쳐진다
+      (안쪽 `transaction()`은 새로 열지 않는다 — 실패하면 바깥이 통째로 되돌린다).
+    - 트랜잭션 안에서는 await·Git·파일 복사·외부 CLI 실행을 하지 않는다(이벤트 루프 스레드에서 다른 코루틴이 같은 트랜잭션에 끼게 된다)."""
+
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._depth = 0  # 잠금을 쥔 스레드의 트랜잭션 깊이
         self._migrate()
 
     def _migrate(self) -> None:
@@ -188,11 +213,34 @@ class Store:
                 self._db.executescript(f"BEGIN; {sql} PRAGMA user_version = {i}; COMMIT;")
 
     def close(self) -> None:
-        self._db.close()
+        with self._lock:  # 도는 트랜잭션이 끝난 뒤 닫는다
+            self._db.close()
 
-    def _q(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """안의 쓰기를 모두 넣거나 하나도 안 넣는다. 이미 트랜잭션 안이면 그 트랜잭션에 합쳐진다."""
         with self._lock:
-            return self._db.execute(sql, args)
+            if self._depth:
+                self._depth += 1
+                try:
+                    yield
+                finally:
+                    self._depth -= 1
+                return
+            self._db.execute("BEGIN IMMEDIATE")
+            self._depth = 1
+            try:
+                yield
+            except BaseException:
+                self._depth = 0
+                self._db.execute("ROLLBACK")
+                raise
+            self._depth = 0
+            self._db.execute("COMMIT")
+
+    def _q(self, sql: str, args: tuple = ()) -> _Result:
+        with self._lock:
+            return _Result(self._db.execute(sql, args))
 
     # ── 레포 ──
     def repos(self) -> list[dict]:
@@ -217,15 +265,17 @@ class Store:
     # ── 세션 ──
     def add_session(self, repo_id: int, title: str, model: str | None, effort: str | None,
                     backend: str = "claude", system_prompt: str | None = None) -> dict:
+        """세션 본체·backend·실행 이름을 한 트랜잭션에 — 반쯤 만든 세션이 claude로 읽히지 않게(#574)."""
         now = time.time()
-        cur = self._q(
-            "INSERT INTO cc_sessions(repo_id, title, model, effort, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-            (repo_id, title, model, effort, now, now),
-        )
-        sid = cur.lastrowid
-        self._q("INSERT INTO cc_session_backends(session_id, backend, system_prompt, created_at) VALUES (?,?,?,?)",
-                (sid, backend, system_prompt, now))
-        self.update_session(sid, claude_name=f"moonlet-{sid}")
+        with self.transaction():
+            cur = self._q(
+                "INSERT INTO cc_sessions(repo_id, title, model, effort, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                (repo_id, title, model, effort, now, now),
+            )
+            sid = cur.lastrowid
+            self._q("INSERT INTO cc_session_backends(session_id, backend, system_prompt, created_at) VALUES (?,?,?,?)",
+                    (sid, backend, system_prompt, now))
+            self.update_session(sid, claude_name=f"moonlet-{sid}")
         return self.session(sid)
 
     def session(self, sid: int) -> dict | None:
@@ -250,8 +300,9 @@ class Store:
         return [dict(r) for r in rows.fetchall()]
 
     def set_system_prompt(self, sid: int, text: str | None) -> None:
-        self._q("UPDATE cc_session_backends SET system_prompt=? WHERE session_id=?", (text, sid))
-        self.update_session(sid, updated_at=time.time())
+        with self.transaction():
+            self._q("UPDATE cc_session_backends SET system_prompt=? WHERE session_id=?", (text, sid))
+            self.update_session(sid, updated_at=time.time())
 
     def recent_models(self, backend: str, n: int) -> list[str]:
         """그 backend 세션에서 쓴 모델, 최근 것부터 중복 없이 n개(따로 저장하지 않고 읽을 때 모은다)."""
@@ -413,21 +464,15 @@ class Store:
                      created_by: int, once_at: float | None = None, backend: str = "claude") -> dict:
         """once_at을 주면 한 번짜리(cron은 빈 글) — 줄들을 한 트랜잭션에 넣어 반쯤 만든 예약이 돌지 않게.
         backend: 이 예약이 열 세션의 backend(#464) — claude가 아닐 때만 표 8에 줄을 남긴다."""
-        with self._lock:
-            self._db.execute("BEGIN")
-            try:
-                cur = self._db.execute(
-                    "INSERT INTO cc_schedules(repo_id, name, cron, prompt, model, effort, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                    (repo_id, name, "" if once_at is not None else cron, prompt, model, effort, created_by, time.time()),
-                )
-                if once_at is not None:
-                    self._db.execute("INSERT INTO cc_schedule_once(schedule_id, run_at) VALUES (?,?)", (cur.lastrowid, once_at))
-                if backend != "claude":
-                    self._db.execute("INSERT INTO cc_schedule_backends(schedule_id, backend) VALUES (?,?)", (cur.lastrowid, backend))
-                self._db.execute("COMMIT")
-            except Exception:
-                self._db.execute("ROLLBACK")
-                raise
+        with self.transaction():
+            cur = self._q(
+                "INSERT INTO cc_schedules(repo_id, name, cron, prompt, model, effort, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (repo_id, name, "" if once_at is not None else cron, prompt, model, effort, created_by, time.time()),
+            )
+            if once_at is not None:
+                self._q("INSERT INTO cc_schedule_once(schedule_id, run_at) VALUES (?,?)", (cur.lastrowid, once_at))
+            if backend != "claude":
+                self._q("INSERT INTO cc_schedule_backends(schedule_id, backend) VALUES (?,?)", (cur.lastrowid, backend))
         return self.schedule(cur.lastrowid)
 
     def claim_once(self, schedule_id: int, at: float) -> bool:
@@ -447,14 +492,15 @@ class Store:
 
     def update_schedule(self, schedule_id: int, **fields: Any) -> None:
         """앱에서 고치기(DV-544): name·cron·prompt·model·effort, 그리고 backend(표 8 줄 — claude면 줄을 지운다, LEADER-701)."""
-        if "backend" in fields:
-            self._q("DELETE FROM cc_schedule_backends WHERE schedule_id=?", (schedule_id,))
-            if fields["backend"] != "claude":
-                self._q("INSERT INTO cc_schedule_backends(schedule_id, backend) VALUES (?,?)", (schedule_id, fields["backend"]))
-        fields = {k: v for k, v in fields.items() if k in ("name", "cron", "prompt", "model", "effort")}
-        if fields:
-            cols = ", ".join(f"{k}=?" for k in fields)
-            self._q(f"UPDATE cc_schedules SET {cols} WHERE id=?", (*fields.values(), schedule_id))
+        with self.transaction():
+            if "backend" in fields:
+                self._q("DELETE FROM cc_schedule_backends WHERE schedule_id=?", (schedule_id,))
+                if fields["backend"] != "claude":
+                    self._q("INSERT INTO cc_schedule_backends(schedule_id, backend) VALUES (?,?)", (schedule_id, fields["backend"]))
+            fields = {k: v for k, v in fields.items() if k in ("name", "cron", "prompt", "model", "effort")}
+            if fields:
+                cols = ", ".join(f"{k}=?" for k in fields)
+                self._q(f"UPDATE cc_schedules SET {cols} WHERE id=?", (*fields.values(), schedule_id))
 
     def set_schedule_paused(self, schedule_id: int, paused: bool) -> None:
         self._q("INSERT INTO cc_schedule_state(schedule_id, paused, updated_at) VALUES (?,?,?) "
@@ -482,10 +528,11 @@ class Store:
         return r["id"] if r else None
 
     def delete_schedule(self, schedule_id: int) -> None:
-        self._q("DELETE FROM cc_schedules WHERE id=?", (schedule_id,))
-        self._q("DELETE FROM cc_schedule_state WHERE schedule_id=?", (schedule_id,))
-        self._q("DELETE FROM cc_schedule_once WHERE schedule_id=?", (schedule_id,))
-        self._q("DELETE FROM cc_schedule_backends WHERE schedule_id=?", (schedule_id,))
+        with self.transaction():
+            self._q("DELETE FROM cc_schedules WHERE id=?", (schedule_id,))
+            self._q("DELETE FROM cc_schedule_state WHERE schedule_id=?", (schedule_id,))
+            self._q("DELETE FROM cc_schedule_once WHERE schedule_id=?", (schedule_id,))
+            self._q("DELETE FROM cc_schedule_backends WHERE schedule_id=?", (schedule_id,))
 
     # ── tf 연결 (AR-32) ──
     def add_tf_link(self, sid: int, node: str, root: str, title: str, origin: str) -> dict:
@@ -515,10 +562,11 @@ class Store:
     # ── 재시작 복구 (설계 6.3) ──
     def recover(self) -> list[int]:
         """켤 때: 돌던 세션 → interrupted(+ 다음 첫 턴에 안내), 열린 질문 → expired. 끊긴 세션 번호를 돌려준다."""
-        rows = self._q("SELECT id FROM cc_sessions WHERE status IN ('running','queued')").fetchall()
-        ids = [r["id"] for r in rows]
-        for sid in ids:
-            self.update_session(sid, status="interrupted", recover_pending=1)
-        self._q("UPDATE cc_turns SET status='interrupted', ended_at=? WHERE ended_at IS NULL", (time.time(),))
-        self._q("UPDATE cc_asks SET status='expired', answered_at=? WHERE status='open'", (time.time(),))
+        with self.transaction():  # 반만 복구하면 다음에 켤 때 그 세션을 못 찾는다(#574)
+            rows = self._q("SELECT id FROM cc_sessions WHERE status IN ('running','queued')").fetchall()
+            ids = [r["id"] for r in rows]
+            for sid in ids:
+                self.update_session(sid, status="interrupted", recover_pending=1)
+            self._q("UPDATE cc_turns SET status='interrupted', ended_at=? WHERE ended_at IS NULL", (time.time(),))
+            self._q("UPDATE cc_asks SET status='expired', answered_at=? WHERE status='open'", (time.time(),))
         return ids
