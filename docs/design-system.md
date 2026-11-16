@@ -16,7 +16,7 @@ Moonlet 화면은 이 문서의 **토큰**(색·글자·간격·모서리·아�
 | 묶음 | 이름 | 뜻 |
 |---|---|---|
 | 강조 | `accent` · `accent_fill` · `on_accent` · `accent_soft` · `on_accent_soft` | 글자용 강조 · 채운 면 · 그 위 글자 · 옅은 면 · 그 위 글자 |
-| 면 | `bg` · `bg_grouped` · `surface` · `surface_raised` · `nav` · `on_nav` · `track` | 바탕 · 묶음 바탕 · 카드 면 · 한 단계 뜬 면 · 사이드바 · 그 위 글자 · 분할 버튼 바탕 |
+| 면 | `bg` · `bg_grouped` · `surface` · `surface_raised` · `nav` · `on_nav` · `track` | 바탕 · 묶음 바탕 · 카드 면 · 한 단계 뜬 면(입력창·찾기 칸 등 늘 떠 있는 면) · 사이드바 · 그 위 글자 · 분할 버튼 바탕 |
 | 글·선 | `text` · `text_muted` · `text_faint` · `line` · `line_strong` | 본문 · 보조 글 · 흐린 장식(글자에 쓰지 않는다) · 구분선 · 테두리 |
 | 뜻 | `success` · `warning` · `warning_bg` · `danger` · `info` | 성공 · 주의(P1 알약 글자) · 주의 바탕 · 위험 · 안내 |
 | 상태 | `status_{live,human,blocked,idle,done}` · `…_text` · `…_bg` · `status_human_fill` · `on_status_human` | 점 · 알약 글자 · 알약 바탕 · 사람 차례 채운 면 · 그 위 글자 |
@@ -108,6 +108,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 마크다운 표 | 머리 칸 굵게 · 줄마다 `line` 선 · `line` 테두리 · 넉넉한 칸 여백(rich) | 그리핀 답 | `markdown.blocks(rich=True)`가 `column`·`row`·`divider`로 | (SDUI 노드 그대로) |
 | 확인 대화상자 | — | 위험 동작 | 명령 `call.confirm` | (Material 그대로) |
 | 토스트 | 기본·실행 취소 | 액션 결과 | 명령 `toast` | `UndoSnackbar` |
+| 드롭다운 메뉴 | — | 그리핀 대화·목록 우클릭 | — | `MoonletDropdownMenu` |
 
 ### 층 나누기(바탕 · 카드 · 바) — moonlet #181, 집주인 결정 UP-166
 선 대신 바탕/카드 명암과 '띄움'으로 층을 나눈다.
@@ -120,6 +121,8 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 - **하단 탭 바(폰)**: 화면 끝에서 좌우 16·아래 12dp 떨어져 떠 있는 알약(높이 64dp). 라이트는 `surface_raised` + 그림자, 다크는 `surface_raised` + 1dp `line` 테두리.
   본문은 탭 바 뒤까지 이어지고, 스크롤 목록 끝·떠 있는 버튼은 탭 바 높이(64 + 12dp + 시스템 내비)만큼 위로 올린다(`LocalBottomBarInset`).
   탭 바가 스크롤로 숨으면 떠 있는 버튼·거르기 버튼도 같이 내려가 내비게이션 바 위 16dp에서 멈춘다(스낵바·입력창과 같다, LEADER-778).
+- **띄운 면의 높이(다크)**(LEADER-802): 테마 `surfaceTint` = `text`(라이트는 끔). 잠깐 열리는 면은 높이로 밝힌다 — 드롭다운 3dp, 스낵바·툴팁 6dp — 그리고 `floatingEdge` 테두리. 새 메뉴는 `MoonletDropdownMenu`. 다이얼로그·시트는 scrim이 있어 높이를 주지 않는다. 라이트는 Material 기본(그림자).
+  다크 밝기 순서: `bg` → 카드 `surface` → 떠 있는 입력창 `surface_raised` → 메뉴(3dp) → 스낵바·툴팁(6dp). 6dp 면 위에는 `text_muted`를 쓰지 않는다(4.45:1).
 - **edge-to-edge — 내용은 화면 끝까지, 조작 요소만 띄운다**(DV-494, 집주인 지시 LEADER-524): 스크롤되는 내용은 상태 표시줄·앱 바 뒤와
   탭 바·입력창·내비게이션 바(제스처 바) 뒤까지 그린다. 시스템 바·앱 바가 가리는 높이(inset)는 본문 바깥 padding으로 먹지 않는다.
   그 높이는 스크롤 목록의 안쪽 여백(`ScreenContentPadding` — `LocalTopBarInset`·`LocalBottomBarInset`)과 조작 요소(앱 바 글·버튼, 탭 바, 입력창, 떠 있는 버튼) 자리에만 쓴다.

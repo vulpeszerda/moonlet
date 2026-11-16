@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,6 +99,8 @@ import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.components.Avatar
 import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.components.CountBadge
+import com.stellaforge.moonlet.ui.components.floatingEdge
+import com.stellaforge.moonlet.ui.components.overlaySurfaceColor
 import com.stellaforge.moonlet.ui.me.MeScreen
 import com.stellaforge.moonlet.ui.messages.MessagesScreen
 import com.stellaforge.moonlet.ui.sdui.LocalFoldStore
@@ -589,7 +592,12 @@ private fun RailItem(title: String, selected: Boolean, onClick: () -> Unit, icon
     val c = MoonletTheme.colors
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Right),
-        tooltip = { PlainTooltip { Text(title) } },
+        tooltip = {
+            // 다크는 스낵바와 같은 6dp 높이 색 + floatingEdge(LEADER-802), 라이트는 Material 기본 그대로
+            val raised = overlaySurfaceColor()
+            if (raised == null) PlainTooltip { Text(title) }
+            else PlainTooltip(Modifier.border(floatingEdge(c), TooltipDefaults.plainTooltipContainerShape), containerColor = raised) { Text(title) }
+        },
         state = rememberTooltipState(),
         focusable = false,
     ) {

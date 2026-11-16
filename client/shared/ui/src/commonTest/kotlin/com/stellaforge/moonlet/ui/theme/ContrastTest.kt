@@ -1,10 +1,15 @@
 package com.stellaforge.moonlet.ui.theme
 
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.ui.components.Elevation
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -84,6 +89,34 @@ class ContrastTest {
 
     @Test
     fun unselectedChipStandsOutFromItsBackground() = check(1.1) { distinctPairs() }
+
+    // 다크 띄운 면(LEADER-802): 테마 surfaceTint(text)가 높이만큼 섞인 면 위 글자. 6dp(스낵바·툴팁)의 text_muted는 4.45라 쓰지 않는다.
+    @Test
+    fun raisedSurfacesKeepTextReadable() {
+        val dark = DarkMoonletColors
+        val scheme = dark.materialScheme()
+        val menu = scheme.surfaceColorAtElevation(Elevation.MENU)
+        val overlay = scheme.surfaceColorAtElevation(Elevation.OVERLAY)
+        val pairs = mapOf(
+            "text/메뉴 3dp" to contrast(dark.text, menu),
+            "text_muted/메뉴 3dp" to contrast(dark.textMuted, menu),
+            "text/스낵바·툴팁 6dp" to contrast(dark.text, overlay),
+        )
+        val failures = pairs.filterValues { it < 4.5 }
+        assertTrue(failures.isEmpty(), "대비 부족(기준 4.5): $failures")
+        // 위로 갈수록 밝다: 카드 surface < 떠 있는 입력창 surface_raised < 메뉴 < 스낵바·툴팁
+        assertTrue(luminance(dark.surface) < luminance(dark.surfaceRaised) && luminance(dark.surfaceRaised) < luminance(menu) && luminance(menu) < luminance(overlay))
+    }
+
+    // 라이트는 tint를 전처럼 끈 채(Transparent)다(LEADER-802 — 라이트에서 물들면 깨진 것). 라이트 메뉴·스낵바·툴팁은 높이를 새로 주지 않는다:
+    // Transparent도 Material 공식에선 "검정 0%"라 surfaceColorAtElevation이 흰 면을 회색으로 만든다(6dp → #E4E4E4).
+    @Test
+    fun lightSurfacesDoNotTint() {
+        val scheme = LightMoonletColors.materialScheme()
+        assertEquals(Color.Transparent, scheme.surfaceTint)
+        // Material 메뉴 기본 높이는 0 — tint만 켜서는 메뉴가 안 밝아져 MoonletDropdownMenu가 다크에서 높이를 준다
+        assertEquals(0.dp, MenuDefaults.TonalElevation)
+    }
 
     @Test
     fun everyTokenNameResolvesInBothThemes() {

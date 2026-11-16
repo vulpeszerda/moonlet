@@ -1,6 +1,12 @@
 package com.stellaforge.moonlet.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.surfaceColorAtElevation
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
@@ -9,6 +15,7 @@ import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.ui.theme.MoonletColors
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
 
 /*
  * 대화 위에 떠 있는 면(그리핀 카드 입력창·"맨 아래로" 버튼·tf 스레드 입력창)이 함께 쓰는 테두리·그림자.
@@ -28,3 +35,36 @@ fun floatingEdge(c: MoonletColors): BorderStroke = BorderStroke(1.dp, c.text.cop
 fun Modifier.floatingShadow(shape: Shape, dark: Boolean): Modifier =
     dropShadow(shape, Shadow(radius = 24.dp, color = Color.Black, offset = DpOffset(0.dp, 6.dp), alpha = if (dark) 0.45f else 0.08f))
         .dropShadow(shape, Shadow(radius = 3.dp, color = Color.Black, offset = DpOffset(0.dp, 1.dp), alpha = if (dark) 0.30f else 0.05f))
+
+/**
+ * 잠깐 열리는 띄운 면의 높이(LEADER-802) — 다크에서 테마 surfaceTint(text)가 이 높이만큼 섞여 M2 흰 막처럼 밝아진다.
+ * M3 기준: 메뉴 level2(3dp), 스낵바·툴팁 level3(6dp). 다크에서만 쓴다 — 라이트 tint(Transparent)도 공식에선 검정 0%라 높이를 주면 흰 면이 회색이 된다.
+ */
+object Elevation {
+    val MENU = 3.dp
+    val OVERLAY = 6.dp
+}
+
+/**
+ * 공용 드롭다운 메뉴(LEADER-802). 다크: 바탕 surface + [Elevation.MENU] → tint가 섞여 뒤 카드·입력창보다 밝고, [floatingEdge] 테두리.
+ * 라이트: Material 기본 그대로(바탕 MenuDefaults.containerColor, 높이 0, 테두리 없음, 그림자) — surface로 바꾸면 #F6F8FA → 흰색으로 바뀐다.
+ */
+@Composable
+fun MoonletDropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val c = MoonletTheme.colors
+    DropdownMenu(
+        expanded, onDismissRequest, modifier,
+        containerColor = if (c.isDark) MaterialTheme.colorScheme.surface else MenuDefaults.containerColor,
+        tonalElevation = if (c.isDark) Elevation.MENU else MenuDefaults.TonalElevation,
+        border = if (c.isDark) floatingEdge(c) else null,
+        content = content,
+    )
+}
+
+/**
+ * 스낵바·툴팁의 다크 바탕(LEADER-802). 둘은 M3에서 tint가 안 먹는 반전 색(inverseSurface)이라, 같은 공식으로 [Elevation.OVERLAY] 높이의 색을 구해 직접 칠한다.
+ * 라이트는 null — 부르는 쪽이 지금 값(Material 기본)을 그대로 쓴다.
+ */
+@Composable
+fun overlaySurfaceColor(): Color? =
+    if (MoonletTheme.colors.isDark) MaterialTheme.colorScheme.surfaceColorAtElevation(Elevation.OVERLAY) else null

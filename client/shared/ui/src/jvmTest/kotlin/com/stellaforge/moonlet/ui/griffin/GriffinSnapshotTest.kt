@@ -15,8 +15,12 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.awaitCancellation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import com.stellaforge.moonlet.core.griffin.GriffinData
@@ -29,7 +33,10 @@ import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
 import com.stellaforge.moonlet.core.griffin.RepoGit
 import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.common.FrameSnackbar
+import com.stellaforge.moonlet.ui.common.LocalSnackbar
 import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.SnackbarSpot
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -73,6 +80,14 @@ class GriffinSnapshotTest {
             File(out, "$name.native.dark.phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
             File(out, "$name.native.desktop.png").writeBytes(png(draw(screen, DESKTOP_WIDTH, DESKTOP_HEIGHT)))
             File(out, "$name.native.dark.tall.png").writeBytes(png(draw(screen, WIDTH, TALL_HEIGHT, ThemeMode.DARK)))
+            // 띄운 면(LEADER-802): 왼쪽 위 tf 진행 버튼을 눌러 연 드롭다운 · 대화 위에 뜬 스낵바(다크·라이트)
+            if (name == "admin-cc-tf-band") {
+                val toast: @Composable () -> Unit = { Phone(snackbar = TOAST) { SessionScreen(remember { session() }) } }
+                for ((suffix, mode) in listOf("dark." to ThemeMode.DARK, "" to ThemeMode.LIGHT)) {
+                    File(out, "$name.menu.native.${suffix}phone.png").writeBytes(png(draw(screen, WIDTH, PHONE_HEIGHT, mode, tap = TF_BAND)))
+                    File(out, "$name.snackbar.native.${suffix}phone.png").writeBytes(png(draw(toast, WIDTH, PHONE_HEIGHT, mode)))
+                }
+            }
         }
         // 목록·보관함(griffin/list/<이름>.json — 서버 GET /api/cc/list, DV-804): SDUI 그림 <이름>.phone.png 옆에
         for (file in File(dir, "griffin/list").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }) {
@@ -173,12 +188,19 @@ class GriffinSnapshotTest {
         }
     }
 
-    private fun draw(content: @Composable () -> Unit, widthDp: Int, heightDp: Int, mode: ThemeMode = ThemeMode.LIGHT, frames: Int = 60): Image {
+    /** [tap]이 있으면 그린 뒤 그 자리(dp)를 눌렀다 떼고 30프레임 더 그린다(메뉴가 다 열린 뒤). */
+    private fun draw(content: @Composable () -> Unit, widthDp: Int, heightDp: Int, mode: ThemeMode = ThemeMode.LIGHT, frames: Int = 60, tap: Offset? = null): Image {
         val scene = ImageComposeScene(widthDp * DENSITY, heightDp * DENSITY, Density(DENSITY.toFloat())) {
             MoonletTheme(mode) { content() }
         }
         try {
             for (frame in 0 until frames) scene.render(frame * FRAME_NANOS)
+            if (tap != null) {
+                scene.sendPointerEvent(PointerEventType.Press, tap * DENSITY.toFloat())
+                scene.sendPointerEvent(PointerEventType.Release, tap * DENSITY.toFloat())
+                for (frame in frames until frames + 30) scene.render(frame * FRAME_NANOS)
+                return scene.render((frames + 30) * FRAME_NANOS)
+            }
             return scene.render(frames * FRAME_NANOS)
         } finally {
             scene.close()
@@ -189,20 +211,30 @@ class GriffinSnapshotTest {
     @Composable
     private fun Wide(left: @Composable () -> Unit, right: @Composable () -> Unit) {
         Row(Modifier.fillMaxSize()) {
-            Box(Modifier.width(360.dp).fillMaxHeight()) { Phone(left) }
+            Box(Modifier.width(360.dp).fillMaxHeight()) { Phone(content = left) }
             VerticalDivider()
             Box(Modifier.weight(1f).fillMaxHeight()) { right() }
         }
     }
 
-    /** 앱 Shell의 폰 배치: 상단 바(뒤로 가기·제목) 아래에 실제 화면과 같은 네이티브 화면. */
+    /**
+     * 앱 Shell의 폰 배치: 상단 바(뒤로 가기·제목) 아래에 실제 화면과 같은 네이티브 화면.
+     * [snackbar]가 있으면 Shell처럼 화면 틀의 스낵바([FrameSnackbar])를 입력창 위에 두고 그 글을 띄운다.
+     */
     @Composable
-    private fun Phone(content: @Composable () -> Unit) {
+    private fun Phone(snackbar: String? = null, content: @Composable () -> Unit) {
         val topBar = remember { TopBarState() }
+        val spot = remember { SnackbarSpot() }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column {
-                MoonletTopBar(topBar)
-                CompositionLocalProvider(LocalTopBar provides topBar) { content() }
+            Box {
+                Column {
+                    MoonletTopBar(topBar)
+                    CompositionLocalProvider(LocalTopBar provides topBar, LocalSnackbar provides spot.takeIf { snackbar != null }) { content() }
+                }
+                if (snackbar != null) {
+                    FrameSnackbar(spot, spot.composerHeight, Modifier.align(Alignment.BottomCenter))
+                    LaunchedEffect(Unit) { spot.host.showSnackbar(snackbar, withDismissAction = true) }
+                }
             }
         }
     }
@@ -272,6 +304,9 @@ class GriffinSnapshotTest {
         const val IME_HEIGHT = PHONE_HEIGHT - 300 // ScreenSnapshotTest와 같다: 키보드가 열렸을 때 보이는 위쪽
         const val DESKTOP_WIDTH = 900
         const val WIDE_WIDTH = 1100
+        /** 진행 띠 버튼 가운데(dp): 상단 바 64 + 위 여백 8 + 버튼 반 20, 왼쪽 여백 16 + 버튼 반 20. */
+        val TF_BAND = Offset(36f, 92f)
+        const val TOAST = "LEADER-802를 tf에 보냈어요"
         const val SENT_TEXT = "로그인 화면에서 비밀번호를 틀리면 오류 문구가 안 보여요. 원인을 찾아서 고쳐 줘"
         const val DESKTOP_HEIGHT = 640
         const val DENSITY = 2
