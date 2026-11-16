@@ -70,7 +70,10 @@ import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
+import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
+import com.stellaforge.moonlet.ui.common.ScreenEdge
+import com.stellaforge.moonlet.ui.common.insetPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.components.ButtonVariant
@@ -416,7 +419,8 @@ private fun PageBody(d: GriffinPage, state: GriffinPageState, listState: LazyLis
         // 줄 간격(Space.MD — SDUI 화면 rowGap과 같다)은 spacedBy 대신 덩이 위 여백으로 준다: 전폭 목록은 줄 하나 = 항목 하나라
         // 줄 사이에는 간격이 없어야 한다(UX-161, listGroupItems)
         // 전폭 목록으로 시작하는 화면(세션 메뉴)은 SDUI처럼 위 여백 없이 — 줄 자체 위 여백이 있다
-        contentPadding = PaddingValues(top = if (d.menu != null) 0.dp else ScreenContentPadding.calculateTopPadding(), bottom = barInset + 72.dp),
+        contentPadding = if (d.menu != null) PaddingValues(bottom = barInset + 72.dp)
+            else insetPadding(LocalTopBarInset.current, ScreenEdge, barInset + 72.dp),
     ) {
         val gap = Gap()
         fun block(key: String, content: @Composable () -> Unit) {

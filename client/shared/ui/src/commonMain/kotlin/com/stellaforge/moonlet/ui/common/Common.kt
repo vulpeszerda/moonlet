@@ -44,7 +44,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
@@ -69,6 +68,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -155,9 +155,28 @@ val LocalBottomBarInset = staticCompositionLocalOf { 0.dp }
 /**
  * 폰 상단 바(+ 상태 표시줄)가 본문 위쪽을 가리는 높이. 본문은 화면 맨 위(상태 표시줄 뒤)부터 그리고, 스크롤 목록은
  * 위에 이만큼 빈 칸을 둬 맨 위에서는 첫 줄이 상단 바 아래에 보이게 한다 — 스크롤하면 반투명 상단 바·상태 표시줄 뒤로
- * 내용이 비쳐 지나간다(DV-494). 상단 바가 스크롤로 숨는 동안 매 프레임 바뀌어, 읽는 곳만 다시 그리게 동적 local이다. 넓은 화면은 0.
+ * 내용이 비쳐 지나간다(DV-494). 넓은 화면은 0.
+ * 값이 아니라 읽는 함수다: 상단 바가 스크롤로 숨는 동안 매 프레임 바뀌는데, 값으로 넘기면 읽는 화면 전체가 매 프레임
+ * 다시 구성된다(#601). 여백은 [insetPadding]으로 배치 때 읽고, 컴포지션에서는 부르지 않는다.
  */
-val LocalTopBarInset = compositionLocalOf { 0.dp }
+val LocalTopBarInset = staticCompositionLocalOf<() -> Dp> { NoTopBarInset }
+
+/** 상단 바가 가리지 않음(넓은 화면, 고정 줄 아래 본문). */
+val NoTopBarInset: () -> Dp = { 0.dp }
+
+/**
+ * 위 = [extraTop] + [top](), 아래 = [bottom]인 여백. [top]은 배치(measure) 때 읽어 상단 바가 숨는 동안 다시 구성하지 않고
+ * 다시 배치만 한다(#601). LazyColumn의 contentPadding이나 Modifier.padding에 그대로 준다.
+ */
+fun insetPadding(top: () -> Dp, extraTop: Dp = 0.dp, bottom: Dp = 0.dp): PaddingValues = InsetPadding(top, extraTop, bottom)
+
+/** 같은 읽는 함수·값이면 같다 — 다시 구성될 때마다 LazyColumn이 배치 정책을 새로 만들지 않게. */
+private data class InsetPadding(val top: () -> Dp, val extraTop: Dp, val bottom: Dp) : PaddingValues {
+    override fun calculateTopPadding(): Dp = extraTop + top()
+    override fun calculateBottomPadding(): Dp = bottom
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = 0.dp
+    override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = 0.dp
+}
 
 /**
  * OS가 WindowInsets로 알려 주지 않는, 내용이 피할 자리. macOS 데스크톱의 투명 제목 표시줄(신호등 버튼 줄)이 쓴다(DV-481).
@@ -480,18 +499,19 @@ fun ScreenScaffold(
         }
         // 고정된 오류 줄은 스크롤되지 않으니 상단 바 아래에 두고, 그 아래 본문은 상단 바 몫을 다시 띄우지 않는다(DV-494).
         val barTop = LocalTopBarInset.current
-        error?.let { Text(it, Modifier.padding(top = if (topBar == null) 0.dp else ScreenEdge + barTop), color = MoonletTheme.colors.danger) }
+        error?.let { Text(it, if (topBar == null) Modifier else Modifier.padding(insetPadding(barTop, ScreenEdge)), color = MoonletTheme.colors.danger) }
         Box(Modifier.fillMaxWidth().weight(1f)) {
             CompositionLocalProvider(
                 LocalScreenBackground provides background,
-                LocalTopBarInset provides if (error != null) 0.dp else barTop,
+                LocalTopBarInset provides if (error != null) NoTopBarInset else barTop,
                 content = content,
             )
         }
     }
 }
 
-private val ScreenEdge = 16.dp
+/** [ScreenScaffold] 본문의 위·아래 화면 여백(상단 바·탭 바 몫은 뺀 것). */
+internal val ScreenEdge = 16.dp
 
 /** [ScreenScaffold] 본문의 좌우 여백(토큰 [Inset.PAGE] — 전폭 목록 줄의 안쪽 여백과 같다). */
 val ScreenSide = Inset.PAGE
@@ -499,9 +519,10 @@ val ScreenSide = Inset.PAGE
 /**
  * [ScreenScaffold] 본문의 위·아래 여백. 스크롤 목록의 contentPadding(또는 스크롤 안쪽 padding)으로 준다.
  * 폰에서는 아래에 떠 있는 탭 바 높이([LocalBottomBarInset])를 더해 마지막 줄이 탭 바에 가리지 않는다.
+ * 위 여백은 배치 때 읽으니(#601) 컴포지션에서 calculateTopPadding()을 부르지 않는다.
  */
 val ScreenContentPadding: PaddingValues
-    @Composable get() = PaddingValues(top = ScreenEdge + LocalTopBarInset.current, bottom = ScreenEdge + LocalBottomBarInset.current)
+    @Composable get() = insetPadding(LocalTopBarInset.current, ScreenEdge, ScreenEdge + LocalBottomBarInset.current)
 
 /** 목록이 맨 위에서 내려갔는지(상단 바 선 표시용). 스크롤할 때마다가 아니라 참·거짓이 바뀔 때만 다시 그린다. */
 @Composable

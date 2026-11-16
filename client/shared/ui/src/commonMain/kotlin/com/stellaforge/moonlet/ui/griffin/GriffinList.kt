@@ -8,7 +8,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -61,6 +60,7 @@ import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
 import com.stellaforge.moonlet.ui.common.LocalTopBarInset
+import com.stellaforge.moonlet.ui.common.insetPadding
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenSide
@@ -600,10 +600,15 @@ private fun ListBody(
         delay(SEARCH_DELAY_MS)
         state.find(search.query.trim())?.let { search.hits = SearchHits(asked, it) }
     }
-    // 서버 줄 + 먼저 얹은 줄(새 세션)·먼저 뺀 줄(보관하기) — UX-156 낙관적 업데이트
-    val shown = state.rows(d)
-    val rows = if (words.isEmpty()) shown else shown.filter { s ->
-        words.all { it in s.filter.lowercase() } || filter.hits[s.id.toString()] != null
+    // 서버 줄 + 먼저 얹은 줄(새 세션)·먼저 뺀 줄(보관하기) — UX-156 낙관적 업데이트.
+    // 병합·거르기는 목록(d)·먼저 바꾼 것(state 안의 상태)·거르기 조건이 바뀔 때만 다시 센다 — 다시 구성될 때마다 세지 않는다(#601)
+    val rows by remember(state, d, filter) {
+        derivedStateOf {
+            val shown = state.rows(d)
+            if (filter.words.isEmpty()) shown else shown.filter { s ->
+                filter.words.all { it in s.filter.lowercase() } || filter.hits[s.id.toString()] != null
+            }
+        }
     }
     // 맨 위를 보던 중 맨 위에 줄이 생기면 그 줄이 보이게 맨 위에 머문다 — LazyColumn은 key로 보던 줄을 지켜 새 줄이 위로 숨는다(UX-156)
     val head = remember { arrayOfNulls<Int>(1) }
@@ -620,7 +625,7 @@ private fun ListBody(
             Modifier.fillMaxSize().testTag("griffin-list-rows"),
             state = listState,
             // 아래 여백은 떠 있는 버튼([+ 새 세션]·[+ 레포 추가])에 마지막 줄이 가리지 않게(LEADER-755)
-            contentPadding = PaddingValues(top = LocalTopBarInset.current, bottom = barInset + 88.dp),
+            contentPadding = insetPadding(LocalTopBarInset.current, bottom = barInset + 88.dp),
         ) {
             // 줄 하나가 LazyColumn 줄 하나다(key r:·s:·w:) — 생기고 빠지고 자리를 옮길 때 그 줄만 움직인다(DV-877).
             // 12dp 간격은 묶음(안내 글·제목·줄 묶음·빈 화면) 사이에만 — 줄 사이에는 구분선뿐이다.

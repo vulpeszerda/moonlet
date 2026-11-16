@@ -101,7 +101,7 @@ class EdgeToEdgeTest {
         var bottom: Dp? = null
         val image = render(ThemeMode.DARK) {
             Box(Modifier.fillMaxSize().onGloballyPositioned { content = it.boundsInRoot() })
-            top = LocalTopBarInset.current
+            top = LocalTopBarInset.current()
             bottom = LocalBottomBarInset.current
         }
         // 본문은 화면 맨 위(상태 표시줄 뒤)부터 아래 끝(탭 바·내비게이션 바 뒤)까지 그린다(DV-494).
@@ -119,7 +119,7 @@ class EdgeToEdgeTest {
     fun hiddenTopBarLeavesStatusBarAsListPadding() {
         // 스크롤로 상단 바가 다 숨으면 목록 위 여백은 상태 표시줄만큼만 남는다(내용은 그 뒤로도 그려진다).
         var top: Dp? = null
-        render(ThemeMode.LIGHT, chrome = hiddenChrome()) { top = LocalTopBarInset.current }
+        render(ThemeMode.LIGHT, chrome = hiddenChrome()) { top = LocalTopBarInset.current() }
         assertEquals(24.dp, top)
     }
 

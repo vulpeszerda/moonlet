@@ -23,6 +23,7 @@ import com.stellaforge.moonlet.core.settings.TextScale
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalTopBarInset
+import com.stellaforge.moonlet.ui.common.insetPadding
 import com.stellaforge.moonlet.ui.components.Avatar
 import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.components.ButtonVariant
@@ -74,7 +75,7 @@ internal fun MeContent(
         // 아래 여백에 떠 있는 탭 바 높이를 더해 로그아웃 버튼이 가리지 않게(#181). 위는 상단 바 몫을 스크롤 안쪽에 둬
         // 내용이 상단 바·상태 표시줄 뒤로 지나간다(DV-494).
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-            .padding(start = Space.XL, end = Space.XL, top = Space.LG + LocalTopBarInset.current, bottom = Space.LG + LocalBottomBarInset.current),
+            .padding(horizontal = Space.XL).padding(insetPadding(LocalTopBarInset.current, Space.LG, Space.LG + LocalBottomBarInset.current)),
         verticalArrangement = Arrangement.spacedBy(Space.SM),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

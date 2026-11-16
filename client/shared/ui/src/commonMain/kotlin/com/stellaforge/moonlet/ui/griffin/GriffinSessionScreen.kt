@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -85,6 +84,8 @@ import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
 import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
+import com.stellaforge.moonlet.ui.common.ScreenEdge
+import com.stellaforge.moonlet.ui.common.insetPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.scrolledState
@@ -335,10 +336,11 @@ private fun Conversation(
         } else Modifier
     }
     val jump = rememberCoroutineScope()
-    val topPad = ScreenContentPadding.calculateTopPadding()
+    // 상단 바 몫은 배치 때 읽는다(#601) — 대화 화면이 상단 바가 숨는 동안 매 프레임 다시 구성되지 않게
+    val barTop = LocalTopBarInset.current
     val rowGap = 12.dp
     // 보낸 뒤 새 pin(방금 보낸 내 말 줄)을 맨 위에 붙인다(LEADER-643). 앞 메시지 끝이 상단 바 아래끝에 닿게(LEADER-680·686)
-    val lift = with(density) { (topPad - LocalTopBarInset.current - rowGap).coerceAtLeast(0.dp).roundToPx() }
+    val lift = with(density) { (ScreenEdge - rowGap).coerceAtLeast(0.dp).roundToPx() }
     // 보내자마자 띄운 말풍선을 먼저 붙이고, 서버의 내 말 줄이 오면 붙임만 그 줄로 넘긴다(LEADER-724 1).
     // 내 말 바로 위에 시간 구분선이 있으면 그 구분선 줄을 붙인다 — 말풍선 위에 미리 그린 구분선과 같은 자리라 넘길 때 움직이지 않는다(LEADER-780)
     val serverPin = v.pin?.let { p -> "time:" + p.removePrefix("ev:") }?.takeIf { it in keys } ?: v.pin
@@ -380,7 +382,7 @@ private fun Conversation(
                 Modifier.fillMaxSize().bleed(ScreenSide).veilAbovePin(stick, listState).testTag("griffin-list"),
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(rowGap),
-                contentPadding = PaddingValues(top = topPad, bottom = composerHeight + 12.dp),
+                contentPadding = insetPadding(barTop, ScreenEdge, composerHeight + 12.dp),
             ) {
                 if (v.closed) item(key = ARCHIVED) { Page { ArchivedCard(session) } }
                 if (v.chips.isNotEmpty()) item(key = CHIPS) {
@@ -430,12 +432,12 @@ private fun Conversation(
         }
         if (find.open) {
             val gap = with(density) { Space.SM.roundToPx() }
-            FindBar(find, hits, Modifier.align(Alignment.TopCenter).padding(top = LocalTopBarInset.current + Space.SM)
+            FindBar(find, hits, Modifier.align(Alignment.TopCenter).padding(insetPadding(barTop, Space.SM))
                 .padding(horizontal = Inset.PAGE).onSizeChanged { findHeight = it.height + gap * 2 })
         }
         // tf 진행은 대화 왼쪽 위에 뜬 버튼(LEADER-781) — 찾기 칸이 열려 있으면 같은 자리라 숨긴다
         if (!find.open) v.band?.let { band ->
-            TfBand(band, perform, Modifier.align(Alignment.TopStart).padding(top = LocalTopBarInset.current + Space.SM, start = Inset.PAGE))
+            TfBand(band, perform, Modifier.align(Alignment.TopStart).padding(insetPadding(barTop, Space.SM)).padding(start = Inset.PAGE))
         }
     } }
 }
