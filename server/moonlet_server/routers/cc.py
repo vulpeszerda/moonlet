@@ -8,6 +8,11 @@
   GET  /api/cc/sessions/{sid}?pages=N        → 대화 화면 데이터. 앱은 응답 topics의 웹소켓 ui 알림을 받으면 다시 부른다.
   POST /api/cc/sessions/{sid}/op/{name} {args} → SDUI 대화 화면과 같은 액션 함수 → {toast?, undo?, back?, file?, text?}
   GET  /api/cc/list[?r=|b=][&q=][&archive=1][&v=2] → 레포 목록 / 세션 목록 / 보관함 데이터(LEADER-724 4, DV-804 · v=2 홈 [⋮] LEADER-755)
+
+작은 화면 동작의 전용 길(DV-957 — 앱이 먼저 바꾸고 실패하면 되돌린다):
+  POST /api/cc/sessions/{sid}/op/rename {title} → {toast, session(엔진이 다듬은 제목의 요약)}
+  POST /api/cc/sessions/{sid}/op/archive {worktree: keep|remove} → 세션 보관 화면의 고른 것도 이 길
+  POST /api/cc/repos {path, name} → {repo, toast} · DELETE /api/cc/repos/{id} → {}
 """
 
 import mimetypes
@@ -180,6 +185,39 @@ async def repo_switch(rid: int, body: SwitchRequest, user: CurrentUser, session:
     return out
 
 
+class RepoRequest(BaseModel):
+    path: str = ""
+    name: str = ""
+
+
+@router.post("/repos")
+async def repo_add(body: RepoRequest, user: CurrentUser, session: SessionDep, request: Request) -> dict:
+    """레포 추가 시트 [추가](DV-957, cc_view.add_repo) → {repo: {id, name, path, closed}, toast}. 앱은 받은 레포를 저장소에 바로 얹는다."""
+    _owner(user)
+    ctx = cc_view.new_context(user, session, request.app, {})
+    request.state.usage = ("action", cc_view.REPOS_ROUTE, "add")
+    try:
+        out = await run_in_threadpool(cc_view.add_repo, ctx, body.path, body.name)
+    except UiError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+    await _announce(request, ctx)
+    return out
+
+
+@router.delete("/repos/{rid}")
+async def repo_delete(rid: int, user: CurrentUser, session: SessionDep, request: Request) -> dict:
+    """레포 줄 [⋮] 목록에서 빼기(DV-957) — 폴더는 그대로. 앱은 줄을 먼저 빼고, 실패하면 되돌린다. → {}"""
+    _owner(user)
+    ctx = cc_view.new_context(user, session, request.app, {})
+    request.state.usage = ("action", cc_view.REPOS_ROUTE, "delete")
+    try:
+        out = await run_in_threadpool(cc_view.delete_repo, ctx, rid)
+    except UiError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+    await _announce(request, ctx)
+    return out
+
+
 class StartRequest(BaseModel):
     repo_id: int | None = None
     backend: str | None = None
@@ -268,7 +306,7 @@ async def session_view(sid: int, user: CurrentUser, session: SessionDep, request
 async def session_op(sid: int, name: str, body: OpRequest, user: CurrentUser, session: SessionDep, request: Request) -> dict:
     """대화 화면 동작 하나(cc_view.run_op) — SDUI 액션과 같은 함수·같은 검사. 거절은 400과 사용자에게 보일 이유."""
     _owner(user)
-    known = name in cc_view.OPS or name == "cancel_waiting"
+    known = name in cc_view.OPS or name in cc_view.OWN_OPS
     request.state.usage = ("action", cc_view.ROUTE, name if known else None)
     ctx = cc_view.context(user, session, request.app, sid, args=body.args)
     try:

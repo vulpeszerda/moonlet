@@ -746,9 +746,9 @@ def archive_in_list(ctx: UiContext):
 @ui_action("admin.cc/session", "archive")
 @ui_action("admin.cc/menu", "archive")
 def archive_quick(ctx: UiContext):
-    """worktree 없는 세션: 확인 한 번 뒤 보관하고 목록으로."""
+    """worktree 없는 세션: 확인 한 번 뒤 보관하고 목록으로. 네이티브 앱은 세션 보관 화면의 고른 것도 여기로 싣는다(args worktree, DV-957)."""
     _owner_only(ctx)
-    return [back(), _archive(ctx)]
+    return [back(), _archive(ctx, "remove" if ctx.arg("worktree") == "remove" else "keep")]
 
 
 @ui_action("admin.cc/close", "archive")

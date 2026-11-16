@@ -911,3 +911,79 @@ def test_last_at_predicts_time_divider_before_next_message(client):
     owner = login(client, OWNER)
     client.app.state.cc = FakeEngine()
     assert "last_at" in view(client, owner, 3).json()
+
+
+# ── 작은 화면 동작의 전용 길(DV-957): 앱이 먼저 바꾸고, 실패하면 되돌린다 ──
+
+def test_rename_op_returns_the_engine_title(client):
+    """op/rename: 엔진 rename → 알림 + 엔진이 다듬은 제목의 세션 요약(앱이 먼저 바꾼 제목을 이것으로 맞춘다). 엔진 꺼짐은 400."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    r = do(client, owner, 3, "rename", title="새 제목")
+    assert r.status_code == 200 and r.json()["toast"] == "제목을 바꿨어요"
+    assert r.json()["session"]["id"] == 3 and r.json()["session"]["title"] == "새 제목"
+    assert ("rename", 3, "새 제목") in fake.calls
+    assert set(r.json()) == {"toast", "session"}  # back 없음 — 앱은 누르자마자 화면을 닫는다
+    assert do(client, owner, 3, "nope").json()["detail"] == "없는 동작입니다"
+    client.app.state.cc = FakeEngine(off=True)
+    assert do(client, owner, 3, "rename", title="x").json()["detail"] == "세션 엔진이 꺼져 있어요"
+
+
+def test_archive_op_carries_the_worktree_choice(client):
+    """세션 보관 화면의 [보관(worktree 지우기)]도 op/archive로 — args worktree=remove만 지운다(옛 SDUI admin.cc/close archive와 같다)."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    r = do(client, owner, 7, "archive", worktree="remove").json()
+    assert r["toast"].startswith("보관했어요") and r["undo"]["do"]["op"] == "reopen"
+    do(client, owner, 7, "archive", worktree="nonsense")
+    do(client, owner, 7, "archive")
+    assert [c for c in fake.calls if c[0] == "close"] == [("close", 7, "remove"), ("close", 7, "keep"), ("close", 7, "keep")]
+
+
+def test_repo_add_and_delete(client):
+    """POST /api/cc/repos → 받은 레포(state 레포 줄과 같은 모양)·알림. DELETE /api/cc/repos/{id} → {}. 거절은 엔진 이유로 400."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    r = client.post("/api/cc/repos", json={"path": " /Users/stella/workspace/notes ", "name": ""}, headers=owner)
+    assert r.json() == {"repo": {"id": "3", "name": "notes", "path": "/Users/stella/workspace/notes", "closed": 0},
+                        "toast": "‘notes’를 등록했어요"}
+    assert ("add_repo", "/Users/stella/workspace/notes", "") in fake.calls
+    state = client.get("/api/cc/state", headers=owner).json()["repos"]
+    assert next(x for x in state if x["id"] == "3") == r.json()["repo"]
+    assert client.post("/api/cc/repos", json={"path": " "}, headers=owner).json()["detail"] == "폴더 경로를 적어 주세요"
+    bad = client.post("/api/cc/repos", json={"path": "/Users/stella/srv/x"}, headers=owner)
+    assert bad.status_code == 400 and "등록할 수 없어요" in bad.json()["detail"]
+    assert client.delete("/api/cc/repos/2", headers=owner).json() == {} and ("delete_repo", 2) in fake.calls
+    client.app.state.cc = FakeEngine(off=True)
+    assert client.delete("/api/cc/repos/2", headers=owner).json()["detail"] == "세션 엔진이 꺼져 있어요"
+
+
+def test_new_action_routes_are_owner_only(client):
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    client.post("/api/admin/members", json={"email": FAMILY, "role_key": "captain"}, headers=owner)
+    other = login(client, FAMILY)
+    assert client.post("/api/cc/repos", json={"path": "/x"}, headers=other).status_code == 403
+    assert client.delete("/api/cc/repos/1", headers=other).status_code == 403
+    assert do(client, other, 3, "rename", title="x").status_code == 403
+
+
+def test_new_action_routes_announce(client):
+    """새 길의 동작도 ui 알림(옛 앱)을 내고 cc 이벤트(새 앱 저장소 — 다른 기기)를 깨운다."""
+    owner = login(client, OWNER)
+    client.app.state.cc = FakeEngine()
+    sent = []
+    hub = client.app.state.hub
+    orig = hub.broadcast
+
+    async def spy(msg):
+        sent.append(msg)
+        await orig(msg)
+    hub.broadcast = spy
+    try:
+        do(client, owner, 3, "rename", title="b")
+        client.post("/api/cc/repos", json={"path": "/Users/stella/workspace/z"}, headers=owner)
+        client.delete("/api/cc/repos/1", headers=owner)
+    finally:
+        hub.broadcast = orig
+    assert [m["topics"] for m in sent if m.get("type") == "ui"] == [["admin.cc", "admin.cc:s:3"], ["admin.cc"], ["admin.cc"]]
