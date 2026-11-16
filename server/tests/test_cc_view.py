@@ -867,6 +867,28 @@ def test_schedule_edit_page_says_the_same_as_sdui(client):
     assert eff[0] == {"type": "back"} and any(c[0] == "update_schedule" and c[2]["cron"] == "0 15 * * 1,3" for c in fake.calls)
 
 
+def test_turn_end_without_values_draws_no_status_line():
+    """보일 값이 없는 턴 끝(#594): 상태 줄은 빠지고 [복사]·[다시 받기] 줄은 그 자리 그대로 — 앱 줄과 SDUI 노드 모두."""
+    from moonlet_server import cc_view
+    from moonlet_server.ui.screens.cc import chat
+
+    events = [
+        {"kind": "user", "seq": 1, "data": {"text": "해 줘"}},
+        {"kind": "text", "seq": 2, "data": {"text": "했어"}},
+        {"kind": "turn_end", "seq": 3, "data": {"status": "ok"}},
+        {"kind": "user", "seq": 4, "data": {"text": "또"}},
+        {"kind": "text", "seq": 5, "data": {"text": "또 했어"}},
+        {"kind": "turn_end", "seq": 6, "data": {"status": "ok", "duration_ms": 9000}},
+    ]
+    keys = ["ev:1", "ev:2", "copy:3", "ev:4", "ev:5", "copy:6", "ev:6"]
+    items = cc_view.chat(events, regen=True)
+    assert [i["key"] for i in items] == keys
+    assert [i["type"] for i in items if i["key"].startswith("copy:")] == ["copy", "copy"] and items[5]["regen"] is True
+    assert items[-1]["text"] == "9초"
+    nodes = chat(events, regen={"op": "regen"})
+    assert [n["key"] for n in nodes] == keys and nodes[-1]["text"] == "9초"
+
+
 def test_answer_ref_on_copy_row_and_bubble_label():
     """[인용] 참조(LEADER-754): 답 복사 줄에 그 답 주소·라벨(꾸밈 뗀 맨글 앞 12글자 + …)을 싣고, 참조를 담은 내 말은 라벨만 링크 글로 보인다."""
     from moonlet_server import cc_view

@@ -1342,7 +1342,11 @@ def event_node(ev: dict, link=None, spans: bool = False, rich: bool = False, tf:
             bits += [f"입력 {u.get('prompt_tokens') or 0:,} · 출력 {u.get('completion_tokens') or 0:,} 토큰",
                      money(d.get("cost_usd")) or ""]
         # 금액은 빼고 컨텍스트 남은 양(DV-429, 사람 지시). 20% 이하면 곧 자동 압축되니 주황으로.
-        return text(" · ".join(["턴 끝", *[b for b in bits if b]]), style="label_small",
+        # '턴 끝' 머리말은 내부 용어라 빼고, 보일 값이 없으면 줄을 내지 않는다(#594).
+        bits = [b for b in bits if b]
+        if not bits:
+            return None
+        return text(" · ".join(bits), style="label_small",
                     color="warning" if left is not None and left <= LOW_CONTEXT else "text_muted")
     if kind == "notice":  # 엔진 안내는 `경로`처럼 마크다운이라 기호를 걷어 낸다(#235). 도구 요약은 명령 원문이라 그대로 둔다.
         return text(inline(d.get("text", "")), style="label_small", color="text_muted")
