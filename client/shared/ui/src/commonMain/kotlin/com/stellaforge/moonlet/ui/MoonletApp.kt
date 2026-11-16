@@ -11,8 +11,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.annotation.ExperimentalCoilApi
@@ -44,6 +50,7 @@ fun MoonletApp(core: MoonletCore, extraInsets: WindowInsets = WindowInsets(0, 0,
     // 모양·글자 크기는 '나' 화면에서 고르면 바로 바뀐다(기기마다 저장).
     val mode by core.appearance.mode.collectAsState()
     val textScale by core.appearance.textScale.collectAsState()
+    val accounts = viewModel { AccountStores() }
     MoonletTheme(mode, textScale.factor) {
         val isDark = MoonletTheme.colors.isDark
         SideEffect { onDarkThemeChanged(isDark) }
@@ -57,13 +64,45 @@ fun MoonletApp(core: MoonletCore, extraInsets: WindowInsets = WindowInsets(0, 0,
                         SessionState.Restoring -> Box(Modifier.fillMaxSize().windowInsetsPadding(appSafeInsets), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
-                        is SessionState.SignedOut -> Box(Modifier.windowInsetsPadding(appSafeInsets)) { LoginScreen(core, s) }
-                        is SessionState.SignedIn -> Shell(core, s.me)
+                        is SessionState.SignedOut -> {
+                            SideEffect { accounts.of(null) }
+                            Box(Modifier.windowInsetsPadding(appSafeInsets)) { LoginScreen(core, s) }
+                        }
+                        is SessionState.SignedIn -> AccountScope(accounts.of(s.me.user.id)) { Shell(core, s.me) }
                     }
                 }
             }
         }
     }
+}
+
+/**
+ * 계정마다 따로 두는 ViewModel 저장소(#582). 메뉴 스택(쌓인 화면·쓰던 글·도는 조회와 서버 동작)은 그 계정 것이라,
+ * 로그아웃하거나 다른 계정으로 들어오면 모두 버린다. 이것은 기기(Activity)의 저장소에 두어 화면을 돌려도 남는다 —
+ * 기기 저장소에 메뉴 스택을 바로 두면 계정이 바뀌어도 앱이 살아 있는 동안 남는다.
+ */
+internal class AccountStores : ViewModel() {
+    private var account: Int? = null
+    private var store = ViewModelStore()
+
+    /** [account]의 저장소. 계정이 바뀌었으면(null = 로그아웃) 앞 계정 것을 비우고 새로 준다. */
+    fun of(account: Int?): ViewModelStore {
+        if (account != this.account) {
+            store.clear()
+            store = ViewModelStore()
+            this.account = account
+        }
+        return store
+    }
+
+    override fun onCleared() = store.clear()
+}
+
+/** [store]를 이 아래 화면들의 ViewModel 저장소로 — 메뉴 스택(`viewModel(key = "sdui:…")`)이 계정마다 따로 생긴다. */
+@Composable
+private fun AccountScope(store: ViewModelStore, content: @Composable () -> Unit) {
+    val owner = remember(store) { object : ViewModelStoreOwner { override val viewModelStore = store } }
+    CompositionLocalProvider(LocalViewModelStoreOwner provides owner, content = content)
 }
 
 internal fun imageLoader(context: PlatformContext): ImageLoader =

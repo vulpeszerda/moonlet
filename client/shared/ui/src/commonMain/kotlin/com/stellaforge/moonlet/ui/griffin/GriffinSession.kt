@@ -136,6 +136,8 @@ internal class GriffinSession(
     private val cache: GriffinCache? = null,
     /** 지금 시각(epoch 초) — 보낼 때 시간 구분선을 그릴지 본다([sendDivider]). 시험이 바꾼다. */
     private val now: () -> Double = ::epochSeconds,
+    /** 이미 누른 서버 동작(보내기·op)의 수명(메뉴 스택) — 화면이 빠져도 응답까지 둔다. 조회·파일 맡기기는 [scope](화면 수명), #582. */
+    private val work: CoroutineScope = scope,
 ) {
     private var local: GriffinLocal = cache?.local(sid) ?: GriffinLocal()
 
@@ -371,7 +373,7 @@ internal class GriffinSession(
         val key = busyKey(name, args)
         if (busy[key] == true) return
         busy[key] = true
-        scope.launch {
+        work.launch {
             try {
                 val result = repo.op(sid, name, args)
                 after(result)
@@ -500,7 +502,7 @@ internal class GriffinSession(
                 f.fileId?.let { buildJsonObject { put("file_id", JsonPrimitive(it)); put("name", JsonPrimitive(f.name)); put("mime", JsonPrimitive(f.mime)) } }
             }))
         }
-        scope.launch {
+        work.launch {
             try {
                 repo.op(sid, "send", args)
                 editPending(p.key) { it.copy(accepted = fetches) } // 이 뒤에 시작한 받기가 서버의 내 말 줄을 가져오면 걷는다

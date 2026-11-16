@@ -172,6 +172,8 @@ internal class GriffinListState(
     /** 줄 글의 '지금'(초) — 마지막 활동 글(방금·N분 전). 시험은 고정한다. */
     @OptIn(ExperimentalTime::class)
     private val now: () -> Double = { Clock.System.now().toEpochMilliseconds() / 1000.0 },
+    /** 이미 누른 서버 동작(보관·레포 빼기)의 수명(메뉴 스택) — 화면이 빠져도 응답까지 둔다(끊으면 서버는 했는데 줄만 되살아난다). 조회는 [scope], #582. */
+    private val work: CoroutineScope = scope,
 ) {
     /** 서버에서 받은 목록(보관함·옛 서버). */
     private var fetched by mutableStateOf<GriffinList?>(null)
@@ -445,7 +447,7 @@ internal class GriffinListState(
         val guessed = name == "delete"
         val change = if (guessed && fromStore) store?.dropRepo(rid) else null
         if (guessed && change == null) goneRepos[rid] = Int.MAX_VALUE
-        scope.launch {
+        work.launch {
             try {
                 action(name, args, emptyMap()).firstOrNull { it.type == "toast" }?.str("message")?.let { _events.send(GriffinListEvent.Toast(it)) }
                 change?.done()
@@ -487,7 +489,7 @@ internal class GriffinListState(
         if (busy[key] == true) return
         busy[key] = true
         val guessed = guess(sid, name)
-        scope.launch {
+        work.launch {
             try {
                 val r = repo.op(sid, name, args)
                 guessed.forEach { it.done() }

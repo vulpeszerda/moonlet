@@ -4,6 +4,10 @@ import com.stellaforge.moonlet.core.ScreenLink
 import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.network.MoonletApi
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
+import com.stellaforge.moonlet.ui.griffin.GriffinScreens
+import com.stellaforge.moonlet.ui.griffin.griffinList
+import com.stellaforge.moonlet.ui.griffin.griffinNew
+import com.stellaforge.moonlet.ui.griffin.griffinSid
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
@@ -123,7 +127,7 @@ class GriffinStackTest {
     fun startingFromNewSessionSwapsInPlace() = runBlocking {
         try {
             for (alpha in listOf(true, false)) {
-                val vm = withContext(Dispatchers.Main) { ServerScreenViewModel(repo(), "admin.cc", nativeGriffin = alpha) }
+                val vm = withContext(Dispatchers.Main) { ServerScreenViewModel(repo(), "admin.cc", screens = GriffinScreens.takeIf { alpha }) }
                 withContext(Dispatchers.Main) { vm.open("admin.cc/repo", mapOf("r" to "1")) }
                 until { vm.stack.size == 2 && (alpha || vm.current.screen != null) }
                 val list = vm.current

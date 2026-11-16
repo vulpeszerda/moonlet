@@ -151,6 +151,8 @@ internal class GriffinNewState(
     private val run: (List<JsonObject>) -> Unit,
     private val onError: (ApiException) -> Unit = {},
     private val store: GriffinData = GriffinData(repo),
+    /** 이미 누른 서버 동작(세션 열기·칩 동작·브랜치 바꾸기)의 수명(메뉴 스택) — 화면이 빠져도 응답까지 둔다. 조회·파일 맡기기는 [scope](화면 수명), #582. */
+    private val work: CoroutineScope = scope,
 ) {
     /**
      * 이 화면의 params(SDUI admin.cc/new와 같다 — 동작도 이 params로 부른다). 레포 줄(LEADER-791)에서 레포를 고르면 r이 바뀌고,
@@ -474,7 +476,7 @@ internal class GriffinNewState(
             val rid = chosen?.id ?: return
             val branch = (args["branch"] as? JsonPrimitive)?.content.orEmpty()
             busy[key] = true
-            scope.launch {
+            work.launch {
                 try {
                     repo.switchBranch(rid, branch)?.let { _toasts.send(it) }
                     refreshGit()
@@ -490,7 +492,7 @@ internal class GriffinNewState(
             return
         }
         busy[key] = true
-        scope.launch {
+        work.launch {
             try {
                 follow(action(name, args, form()))
             } catch (e: CancellationException) {
@@ -623,7 +625,7 @@ internal class GriffinNewState(
         text = TextFieldValue("")
         files.clear()
         val request = if (mode == NewMode.App) startRequest(p) else null
-        scope.launch {
+        work.launch {
             var opened = false
             try {
                 if (request != null) {

@@ -145,6 +145,8 @@ internal class GriffinPageState(
     private val onError: (ApiException) -> Unit = {},
     /** 같은 메뉴 스택의 세션 목록들(제목 바꾸기 [저장] → 그 줄 제목을 먼저 바꾼다, UX-161). */
     private val sessionLists: () -> List<GriffinListState> = { emptyList() },
+    /** 이미 누른 서버 동작의 수명(메뉴 스택) — 화면이 빠져도 응답까지 둔다. 조회·미리 보기는 [scope](화면 수명), #582. */
+    private val work: CoroutineScope = scope,
 ) {
     var data by mutableStateOf<GriffinPage?>(null)
         private set
@@ -244,7 +246,7 @@ internal class GriffinPageState(
         if (busy[key] == true) return
         busy[key] = true
         val guessed = guess(name)
-        scope.launch {
+        work.launch {
             try {
                 val effects = action(name, args, form())
                 guessed.forEach { it.done() }
