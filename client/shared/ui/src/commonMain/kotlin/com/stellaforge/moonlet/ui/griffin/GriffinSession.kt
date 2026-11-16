@@ -18,11 +18,10 @@ import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
+import com.stellaforge.moonlet.ui.chat.ChatAttachments
 import com.stellaforge.moonlet.ui.sdui.ComposerFile
 import com.stellaforge.moonlet.ui.sdui.PickedImage
 import com.stellaforge.moonlet.ui.sdui.composerLinks
-import com.stellaforge.moonlet.ui.sdui.thumbBytes
-import com.stellaforge.moonlet.ui.sdui.uploadFile
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -203,8 +202,21 @@ internal class GriffinSession(
             if (changed) keep(local.copy(draft = value.text))
         }
 
+    /** 입력창에 붙인 파일 — 맡기는 곳만 이 대화의 upload op(공통 첨부 상태, #584). */
+    private val attachments = ChatAttachments(
+        scope,
+        upload = { file ->
+            val r = repo.op(sid, "upload", buildJsonObject { put("file", file) })
+            r.file?.let { buildJsonObject { put("file_id", JsonPrimitive(it.fileId)); put("name", JsonPrimitive(it.name)) } }
+        },
+        onFail = { name, e ->
+            onError(e)
+            _events.send(GriffinEvent.Toast("$name: ${e.message}"))
+        },
+    )
+
     /** 입력창에 붙인 파일(하나씩 맡기는 중이면 uploading). */
-    val files = mutableStateListOf<ComposerFile>()
+    val files get() = attachments.files
 
     /** 보내는 중(보내기 자리가 로딩). */
     var sending by mutableStateOf(false)
@@ -458,10 +470,9 @@ internal class GriffinSession(
     fun send() {
         if (sending) return
         val body = text.text
-        val sent = files.toList()
-        if (body.isBlank() && sent.isEmpty()) return
+        if (body.isBlank() && files.isEmpty()) return
         text = TextFieldValue("")
-        files.removeAll { f -> sent.any { it.key == f.key } }
+        val sent = attachments.take()
         val queued = view?.composer?.queues == true
         // 대화에 이미 띄운 말풍선이 있으면 그것이 바로 앞 이벤트다 — 구분선은 첫 말풍선만
         val divider = if (queued || pending.any { !it.inQueue }) null else sendDivider(view, now())
@@ -532,7 +543,7 @@ internal class GriffinSession(
         v?.waiting?.items?.lastOrNull()?.let { cancelWaiting(it.id); return true }
         pending.lastOrNull { it.failed }?.let { p ->
             pending.remove(p)
-            files += p.files.filter { f -> files.none { it.key == f.key } }
+            attachments.restore(p.files)
             text = TextFieldValue(p.text, TextRange(p.text.length))
             return true
         }
@@ -594,46 +605,8 @@ internal class GriffinSession(
         text = TextFieldValue(next, TextRange(next.length))
     }
 
-    /**
-     * 고른(찍은) 파일을 하나씩 맡긴다(SDUI image_picker upload와 같은 흐름 — 20개까지, 큰 파일은 [chunk]씩 나눠).
-     * 맡기는 동안 자리는 uploading, 끝나면 file_id. 실패한 자리는 뺀다. 사람이 뺀 자리는 멈춘다.
-     */
-    fun attach(picked: List<PickedImage>, max: Int, chunk: Int?) {
-        val take = picked.take((max - files.size).coerceAtLeast(0))
-        val slots = take.map { p ->
-            val key = Random.nextLong().toULong().toString(36)
-            files += ComposerFile(key, p.name, p.mime, uploading = true)
-            p to key
-        }
-        fun edit(key: String, change: (ComposerFile) -> ComposerFile?) {
-            val i = files.indexOfFirst { it.key == key }
-            if (i < 0) return
-            val next = change(files[i])
-            if (next == null) files.removeAt(i) else files[i] = next
-        }
-        scope.launch { for ((p, key) in slots) p.thumbBytes()?.let { t -> edit(key) { it.copy(thumb = t) } } }
-        scope.launch {
-            for ((p, key) in slots) {
-                val got = try {
-                    uploadFile(p, chunk, alive = { files.any { it.key == key } }, progress = { pct -> edit(key) { it.copy(progress = pct) } }) { file ->
-                        val r = repo.op(sid, "upload", buildJsonObject { put("file", file) })
-                        r.file?.let { buildJsonObject { put("file_id", JsonPrimitive(it.fileId)); put("name", JsonPrimitive(it.name)) } }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: ApiException) {
-                    onError(e)
-                    _events.send(GriffinEvent.Toast("${p.name}: ${e.message}"))
-                    null
-                } catch (_: Exception) {
-                    null // 파일을 읽지 못함 — 자리를 뺀다
-                }
-                edit(key) { f -> got?.let { f.copy(uploading = false, progress = null, fileId = it) } }
-            }
-        }
-    }
+    /** 고른(찍은) 파일을 하나씩 맡긴다([ChatAttachments.pick] — 20개까지, 큰 파일은 [chunk]씩 나눠). */
+    fun attach(picked: List<PickedImage>, max: Int, chunk: Int?) = attachments.pick(picked, max, chunk)
 
-    fun removeFile(index: Int) {
-        if (index in files.indices) files.removeAt(index)
-    }
+    fun removeFile(index: Int) = attachments.remove(index)
 }
