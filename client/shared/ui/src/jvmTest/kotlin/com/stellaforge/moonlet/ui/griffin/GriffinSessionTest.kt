@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonArray
 import com.stellaforge.moonlet.ui.sdui.ComposerFile
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -192,6 +193,43 @@ class GriffinSessionTest {
         assertEquals(listOf(doc[0], DocBlock(t = "code", text = "val")), doc.firstChars(8))
         assertEquals(doc, doc.firstChars(15))
         assertEquals(emptyList(), doc.firstChars(0))
+    }
+
+    /** #602: 걸친 블록만 찾아 자르는 방식이 앞에서부터 세던 방식과 모든 글자 수에서 같고, 다 보인 블록은 같은 인스턴스다. */
+    @Test
+    fun streamingCutMatchesCountingFromTheStartAndKeepsShownBlocks() {
+        val doc = listOf(
+            DocBlock(t = "h", level = 2, runs = listOf(TextRun("제목"))),
+            DocBlock(runs = listOf(TextRun("안녕"), TextRun("하세요", bold = true), TextRun(" 링크", url = "https://example.com"))),
+            DocBlock(runs = emptyList()),
+            DocBlock(t = "code", text = "val x = 1\nval y = 2", copy = "val x = 1\nval y = 2"),
+            DocBlock(t = "table", head = listOf(listOf(TextRun("이름")), listOf(TextRun("값"))), rows = listOf(listOf(listOf(TextRun("가")), listOf(TextRun("1"))))),
+            DocBlock(t = "rule"),
+            DocBlock(t = "li", marker = "•", runs = listOf(TextRun("목록"))),
+        )
+        fun counted(n: Int): List<DocBlock> { // 고치기 전 방식(앞에서부터 센다)
+            var left = n
+            return buildList {
+                for (b in doc) {
+                    if (left <= 0) break
+                    val size = listOf(b).chars()
+                    var l = left
+                    add(when {
+                        size <= left || b.t == "table" || b.t == "rule" -> b
+                        b.t == "code" -> b.copy(text = b.text.take(left))
+                        else -> b.copy(runs = b.runs.mapNotNull { r -> if (l <= 0) null else r.copy(text = r.text.take(l)).also { l -= r.text.length } })
+                    })
+                    left -= size
+                }
+            }
+        }
+        val starts = doc.starts()
+        assertEquals(doc.chars(), starts.last())
+        for (n in -1..doc.chars() + 2) {
+            val cut = doc.firstChars(n, starts)
+            assertEquals(counted(n), cut, "글자 수 $n")
+            cut.dropLast(1).forEachIndexed { i, b -> assertSame(doc[i], b, "글자 수 $n: 다 보인 블록 $i 는 그대로") }
+        }
     }
 
     @Test

@@ -75,6 +75,38 @@ class GriffinLiveTest {
         }
     }
 
+    /** #602: 흘리는 중에 새 글이 와도(앞 흐름 취소) 이어서 늘고, 화면을 다시 열면 바로 다 보인다. */
+    @Test
+    fun updateMidStreamContinuesAndReentryShowsAll() {
+        val blocks = (1..30).map { DocBlock(gap = "md", runs = listOf(TextRun("문단 $it. ".repeat(8)))) }
+        var live by mutableStateOf(blocks.take(10))
+        var open by mutableStateOf(true)
+        val seen = mutableListOf<List<DocBlock>>()
+        val scene = ImageComposeScene(100, 100, Density(1f)) { if (open) seen += streamed(live) }
+        try {
+            scene.render(0)
+            var t = 0L
+            live = blocks.take(20)
+            repeat(20) { t += FRAME; scene.render(t) } // 900ms 흐름의 중간쯤
+            val mid = seen.last().chars()
+            assertTrue(mid in blocks.take(10).chars() + 1 until blocks.take(20).chars(), "중간: $mid")
+            live = blocks // 다 흐르기 전에 다음 갱신
+            val counts = mutableListOf<Int>()
+            repeat(70) { t += FRAME; scene.render(t); counts += seen.last().chars() }
+            assertTrue(counts.first() >= mid, "앞 흐름을 끊고도 줄지 않는다: ${counts.first()} < $mid")
+            assertEquals(counts, counts.sorted(), "글자가 줄지 않는다")
+            assertEquals(blocks, seen.last(), "끝에는 전체 글 그대로")
+            open = false
+            scene.render(t + FRAME)
+            live = blocks + DocBlock(runs = listOf(TextRun("화면을 닫은 사이 온 글")))
+            open = true
+            scene.render(t + 2 * FRAME)
+            assertEquals(live, seen.last(), "다시 열면 이미 쓴 글은 바로 다 보인다")
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test
     fun drawStreamingFrames() {
         val answer = "그리핀 알파가 이제 바뀐 것만 받아요. 처음 한 번만 대화 전체를 받고, 그 뒤로는 새로 쓴 줄과 바뀐 줄만 받아 붙여요. " +
