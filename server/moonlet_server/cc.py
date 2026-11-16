@@ -154,8 +154,12 @@ class EngineClient:
 
     def create_session(self, repo_id: int, text: str, files: list[str] | None = None, **extra) -> dict:
         """files: stage()가 돌려준 맡긴 파일 id. 글 없이 파일만으로도 시작한다(DV-432).
-        extra: backend·model(AR-34) — openrouter는 repo_id 0."""
+        extra: backend·model(AR-34) — openrouter는 repo_id 0. cid: 요청 ID — 같은 ID면 엔진이 앞서 연 세션(again)을 준다(#590)."""
         return self._req("POST", "/v1/sessions", {"repo_id": repo_id, "text": text, "files": files or [], **extra})["session"]
+
+    def command(self, key: str) -> dict:
+        """요청 ID로 연 것(#590) → {kind, session: {id}, at}. 없으면 404 EngineError."""
+        return self._req("GET", "/v1/commands", params={"key": key})
 
     def session(self, sid: int) -> dict:
         return self._req("GET", f"/v1/sessions/{sid}")

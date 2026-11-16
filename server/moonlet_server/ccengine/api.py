@@ -9,6 +9,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import hashlib
 import hmac
 import json
 import os
@@ -61,6 +62,14 @@ class SessionIn(BaseModel):
     backend: str = Field(default="claude", max_length=20)
     system_prompt: str | None = Field(default=None, max_length=20000)
     worktree: bool = False  # 새 대화 화면 브랜치 칩의 [새 worktree에서 시작](DV-608) — 에이전트 세션(LEADER-623)
+    cid: str | None = Field(default=None, max_length=120)  # 요청 ID(서버: `<사용자>:<앱 cid>`) — 같은 ID는 세션 하나(#590)
+
+    def command(self) -> tuple[str, str] | None:
+        """(요청 ID, 나머지 몸통의 해시) — 같은 ID에 다른 내용이 오면 엔진이 충돌로 거절한다."""
+        if not self.cid:
+            return None
+        raw = json.dumps(self.model_dump(exclude={"cid"}), sort_keys=True, ensure_ascii=False)
+        return self.cid, hashlib.sha256(raw.encode()).hexdigest()
 
 
 class GitOpIn(BaseModel):
@@ -344,7 +353,16 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     async def create_session(request: Request, body: SessionIn):
         return {"session": await eng(request).open_session(body.repo_id, body.text, body.model, body.effort, body.title,
                                                            files=body.files, tf_root=body.tf_root, backend=body.backend,
-                                                           system_prompt=body.system_prompt, worktree=body.worktree)}
+                                                           system_prompt=body.system_prompt, worktree=body.worktree,
+                                                           command=body.command())}
+
+    @app.get("/v1/commands")
+    def command(request: Request, key: str):
+        """요청 ID로 결과 보기(#590) → {kind, session: {id}, at}. 404면 그 ID로는 아무것도 안 열었다 — 같은 ID로 다시 보내도 된다."""
+        c = eng(request).store.command(key)
+        if c is None:
+            raise EngineError("not_found", "그 요청 번호로 연 것이 없어요", 404)
+        return {"kind": c["kind"], "session": {"id": c["session_id"]}, "at": c["created_at"]}
 
     @app.get("/v1/sessions/{sid}")
     async def session(request: Request, sid: int):

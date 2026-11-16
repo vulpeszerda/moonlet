@@ -46,7 +46,7 @@ from .config import EngineConfig
 from .errors import EngineError
 from .gate import needs_workspace_choice, tf_guards
 from .parser import parse_line, tool_summary
-from .store import Store
+from .store import CommandTaken, Store
 from .tflink import TICKET, TfDesk
 from .workspace import _git_out, add_worktree, git_state, is_git_top, set_policy
 
@@ -431,11 +431,19 @@ class Engine:
 
     async def open_session(self, repo_id: int, text: str, model: str | None, effort: str | None, title: str = "",
                            files: list[str] | None = None, tf_root: str | None = None, backend: str = "claude",
-                           system_prompt: str | None = None, worktree: bool = False) -> dict:
+                           system_prompt: str | None = None, worktree: bool = False,
+                           command: tuple[str, str] | None = None) -> dict:
         """앱의 새 대화(POST /v1/sessions): create_session과 같되 git(맨 위인가·새 worktree)은 worker에서 돌려
-        그동안 health·스트림이 멈추지 않는다(#574 4단계). worktree를 못 만들면 세션을 지우지 않고 레포 폴더에서(DV-608)."""
+        그동안 health·스트림이 멈추지 않는다(#574 4단계). worktree를 못 만들면 세션을 지우지 않고 레포 폴더에서(DV-608).
+        command: (요청 ID, 내용 해시) — 같은 ID로 이미 연 세션이 있으면 새로 열지 않고 그 세션에 again을 붙여 돌려준다(#590)."""
+        if command and (done := self.command_result(*command)):
+            return done
         top = await asyncio.to_thread(self.git_top_of, backend, repo_id)
-        s = self._add_session(repo_id, text, model, effort, title, files, tf_root, backend, system_prompt, worktree, None, top)
+        try:  # git을 보는 동안 같은 ID가 먼저 세션을 열었으면 기록 줄이 겹쳐 이 세션은 되돌려진다
+            s = self._add_session(repo_id, text, model, effort, title, files, tf_root, backend, system_prompt, worktree, None, top,
+                                  command=(command[0], "open_session", command[1]) if command else None)
+        except CommandTaken:
+            return self.command_result(*command)
         if worktree:  # 첫 턴 전에 `moonlet/<세션 번호>` worktree를 만든다(DV-608)
             b, repo = BACKENDS[backend], self.store.repo(repo_id)
             dest, branch = self._worktree_plan(s["id"], repo)
@@ -449,6 +457,16 @@ class Engine:
                 self.emit(s["id"], None, "notice", {"text": note, "worktree": str(dest)})
         return self._begin(s, text, files, tf_root)
 
+    def command_result(self, key: str, digest: str) -> dict | None:
+        """요청 ID의 명령이 연 세션 요약(again: True) — 기록이 없으면 None(아직 안 한 명령, #590).
+        같은 ID에 다른 내용이면 409 command_conflict: 앞 결과로 조용히 바꿔 주지 않는다."""
+        c = self.store.command(key)
+        if c is None:
+            return None
+        if c["hash"] != digest:
+            raise EngineError("command_conflict", "같은 요청 번호로 다른 내용이 왔어요. 새로 보내 주세요", 409)
+        return {**self.summary(self._session(c["session_id"])), "again": True}
+
     def git_top_of(self, backend: str, repo_id: int) -> bool:
         """그 backend 세션이 git 레포 맨 위에서 도나 — git을 부르니 루프에서는 to_thread로. 레포 세션이 아니거나 레포가 없으면 False."""
         b = BACKENDS.get(backend)
@@ -457,7 +475,8 @@ class Engine:
 
     def _add_session(self, repo_id: int, text: str, model: str | None, effort: str | None, title: str,
                      files: list[str] | None, tf_root: str | None, backend: str, system_prompt: str | None,
-                     worktree: bool, schedule_run: tuple[int, bool] | None, git_top: bool) -> dict:
+                     worktree: bool, schedule_run: tuple[int, bool] | None, git_top: bool,
+                     command: tuple[str, str, str] | None = None) -> dict:
         """검사하고 세션 줄을 만든다(첫 메시지 전). git은 부르지 않는다 — git_top은 부른 쪽이 본 값."""
         b = BACKENDS.get(backend)
         if b is None:
@@ -484,7 +503,8 @@ class Engine:
             self._staged_path(f)  # 세션을 만들기 전에 파일이 있는지 본다
         names = ", ".join(f.split("-", 1)[-1] for f in files or [])
         title = " ".join((title or text or names).split())[:TITLE_MAX]
-        s = self.store.add_session(repo_id, title, model, effort, b.name, system_prompt or None, schedule_run=schedule_run)
+        s = self.store.add_session(repo_id, title, model, effort, b.name, system_prompt or None, schedule_run=schedule_run,
+                                   command=command)
         if b.pick == "repo" and not git_top:
             self.store.update_session(s["id"], workspace="folder")  # 묻지도 worktree를 만들지도 않는다(LEADER-559)
         return s
