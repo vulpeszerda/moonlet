@@ -28,7 +28,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -213,6 +215,7 @@ class Engine:
         self.waiters: dict[int, asyncio.Future] = {}
         self.gate_locks: dict[int, asyncio.Lock] = {}
         self.subscribers: set[asyncio.Queue] = set()
+        self._held = threading.local()  # _atomic 안에서 commit 뒤로 미룬 발행 줄(.lines, 스레드마다)
         self._live_sent: dict[int, float] = {}
         self._live_rev = 0
         self.closing = False
@@ -272,9 +275,35 @@ class Engine:
 
     # ── 이벤트 내보내기 ──
     def emit(self, sid: int, turn_id: int | None, kind: str, data: dict) -> dict:
-        ev = self.store.add_event(sid, turn_id, kind, data)
-        self._push({"type": "event", **ev})
+        """저장하고 구독자에게 보낸다. 저장과 보내기를 DB 잠금 하나 안에서 해 seq 순서대로 나간다
+        (스트림은 이미 보낸 seq 이하를 버려서, 순서가 뒤집히면 줄을 잃는다). `_atomic` 안이면 commit 뒤에 보낸다."""
+        with self.store.lock:
+            ev = self.store.add_event(sid, turn_id, kind, data)
+            held = getattr(self._held, "lines", None)
+            if held is None:
+                self._push({"type": "event", **ev})
+            else:
+                held.append({"type": "event", **ev})
         return ev
+
+    @contextlib.contextmanager
+    def _atomic(self) -> Iterator[None]:
+        """안의 DB 쓰기와 emit을 한 트랜잭션에(#574 2단계). 이벤트는 commit에 성공한 뒤에만 seq 순서대로 보내고,
+        되돌리면 보내지 않는다. commit 뒤 보내기 전에 엔진이 꺼져도 줄은 DB에 있어, 다시 붙는 구독자가 `since`로 받는다.
+        안에서 await·Git·외부 실행을 하지 않는다(Store.transaction과 같음). 겹쳐 부르면 바깥에 합쳐진다."""
+        with self.store.lock:
+            if getattr(self._held, "lines", None) is not None:
+                with self.store.transaction():
+                    yield
+                return
+            self._held.lines = lines = []
+            try:
+                with self.store.transaction():
+                    yield
+            finally:
+                self._held.lines = None
+            for line in lines:
+                self._push(line)
 
     def _push(self, line: dict) -> None:
         for q in list(self.subscribers):
@@ -289,8 +318,9 @@ class Engine:
         self._push({"type": "live", "session": sid, "rev": self._live_rev})
 
     def _state(self, sid: int, status: str, turn_id: int | None = None) -> None:
-        self.store.update_session(sid, status=status)
-        self.emit(sid, turn_id, "state", {"status": status})
+        with self._atomic():  # 상태만 바뀌고 state 줄이 빠지지 않게(#574)
+            self.store.update_session(sid, status=status)
+            self.emit(sid, turn_id, "state", {"status": status})
 
     # ── 조회 ──
     def health(self) -> dict:
@@ -356,10 +386,12 @@ class Engine:
     # ── 세션 조작 ──
     def create_session(self, repo_id: int, text: str, model: str | None, effort: str | None, title: str = "",
                        files: list[str] | None = None, tf_root: str | None = None, backend: str = "claude",
-                       system_prompt: str | None = None, worktree: bool = False) -> dict:
+                       system_prompt: str | None = None, worktree: bool = False,
+                       schedule_run: tuple[int, bool] | None = None) -> dict:
         """files: stage()가 돌려준 맡긴 파일 id — 글 없이 파일만으로도 시작한다(DV-432).
         tf_root: tf 티켓에서 '이어 얘기하기'로 열 때 그 지시를 이 세션에 잇는다(AR-32 4.6, origin='continue').
-        backend: 한 턴을 누가 도나(AR-34). tf 연결은 에이전트 세션 모두(DV-618 — 전에는 claude만, AR-34 4.8)."""
+        backend: 한 턴을 누가 도나(AR-34). tf 연결은 에이전트 세션 모두(DV-618 — 전에는 claude만, AR-34 4.8).
+        schedule_run: 예약이 연 세션이면 (예약 번호, 손으로 돌림) — 실행 기록을 세션과 한 트랜잭션에 남긴다(#574 2단계)."""
         b = BACKENDS.get(backend)
         if b is None:
             raise EngineError("bad_backend", f"backend는 {'·'.join(BACKENDS)} 중 하나예요", 400)
@@ -385,7 +417,7 @@ class Engine:
             self._staged_path(f)  # 세션을 만들기 전에 파일이 있는지 본다
         names = ", ".join(f.split("-", 1)[-1] for f in files or [])
         title = " ".join((title or text or names).split())[:TITLE_MAX]
-        s = self.store.add_session(repo_id, title, model, effort, b.name, system_prompt or None)
+        s = self.store.add_session(repo_id, title, model, effort, b.name, system_prompt or None, schedule_run=schedule_run)
         if b.pick == "repo" and not git_top:
             self.store.update_session(s["id"], workspace="folder")  # 묻지도 worktree를 만들지도 않는다(LEADER-559)
         if worktree:  # 첫 턴 전에 `moonlet/<세션 번호>` worktree를 만든다(DV-608). 못 만들면 세션을 지우지 않고 레포 폴더에서
@@ -1250,10 +1282,11 @@ class Engine:
         return {"ok": True, "stopped": False, "killed": False}
 
     def _end(self, turn: Turn, result: dict) -> None:
-        self.store.end_turn(turn.id, result.get("status", "error"), result.get("cost_usd"), result.get("duration_ms"))
-        if result.get("status") != "error":  # 에러는 목록에 에러 아이콘으로 따로 보인다(LEADER-581)
-            self.store.set_unread(turn.session_id)
-        self.emit(turn.session_id, turn.id, "turn_end", result)
+        with self._atomic():  # 턴 끝·안 읽음·turn_end 줄을 함께(#574)
+            self.store.end_turn(turn.id, result.get("status", "error"), result.get("cost_usd"), result.get("duration_ms"))
+            if result.get("status") != "error":  # 에러는 목록에 에러 아이콘으로 따로 보인다(LEADER-581)
+                self.store.set_unread(turn.session_id)
+            self.emit(turn.session_id, turn.id, "turn_end", result)
 
     async def _kill(self, turn: Turn) -> None:
         proc = turn.proc
@@ -1498,39 +1531,42 @@ class Engine:
 
     def run_due(self, now: datetime) -> list[int]:
         """지금 분에 맞는 예약마다 새 세션을 연다. 같은 분에 두 번 돌지 않는다. 꺼져 있던 동안 지난 분은 건너뛴다.
-        한 번짜리(DV-697)는 그 시각이 지난 첫 분에 한 번만 — 꺼져 있다 켜져도 늦게나마 한 번 돌고, 돈 기록(last_run)을
-        세션을 열기 전에 조건부로 남겨 재시작·겹친 호출에도 두 번 돌지 않는다. 레포가 지워진 예약은 지운다. 연 세션 번호를 돌려준다."""
+        한 번짜리(DV-697)는 그 시각이 지난 첫 분에 한 번만 — 꺼져 있다 켜져도 늦게나마 한 번 돌고, 차례(last_run)를
+        세션을 열기 전에 조건부로 가져가 재시작·겹친 호출에도 두 번 돌지 않는다. 세션을 못 열었으면(실패·그 사이 꺼짐)
+        실행 기록이 없어 다음 분에 다시 연다(claim_once, #574 2단계). 주기 예약은 그 분을 놓치면 다음 차례에 돈다.
+        예약 하나가 실패해도 나머지는 연다. 레포가 지워진 예약은 지운다. 연 세션 번호를 돌려준다."""
         minute = now.replace(second=0, microsecond=0)
         opened = []
         for sc in self.store.schedules():
-            if sc["once_at"] is not None:
-                if sc["paused"] or sc["last_run"] is not None or sc["once_at"] > now.timestamp():
-                    continue
-                if not self.store.claim_once(sc["id"], minute.timestamp()):
-                    continue
-                if self.store.repo(sc["repo_id"]) is None:
-                    self.store.delete_schedule(sc["id"])
-                    continue
-                opened.append(self._open_scheduled(sc, manual=False))
+            try:
+                sid = self._run_if_due(sc, now, minute)
+            except Exception:
+                log.exception("예약 #%s 실행 실패", sc["id"])
                 continue
+            if sid is not None:
+                opened.append(sid)
+        return opened
+
+    def _run_if_due(self, sc: dict, now: datetime, minute: datetime) -> int | None:
+        if sc["once_at"] is not None:
+            if sc["paused"] or sc["once_at"] > now.timestamp() or not self.store.claim_once(sc["id"], minute.timestamp()):
+                return None
+        else:
             try:
                 due = cron.parse(sc["cron"]).matches(minute)
             except cron.CronError:
-                continue
+                return None
             if not due or sc["paused"] or (sc["last_run"] or 0) >= minute.timestamp():
-                continue
+                return None
             self.store.schedule_ran(sc["id"], minute.timestamp())
-            if self.store.repo(sc["repo_id"]) is None:
-                self.store.delete_schedule(sc["id"])
-                continue
-            opened.append(self._open_scheduled(sc, manual=False))
-        return opened
+        if self.store.repo(sc["repo_id"]) is None:
+            self.store.delete_schedule(sc["id"])
+            return None
+        return self._open_scheduled(sc, manual=False)
 
     def _open_scheduled(self, sc: dict, manual: bool) -> int:
-        sid = self.create_session(sc["repo_id"], sc["prompt"], sc["model"], sc["effort"], f"⏰ {sc['name']}",
-                                  backend=sc["backend"])["id"]
-        self.store.add_schedule_run(sc["id"], sid, manual)
-        return sid
+        return self.create_session(sc["repo_id"], sc["prompt"], sc["model"], sc["effort"], f"⏰ {sc['name']}",
+                                   backend=sc["backend"], schedule_run=(sc["id"], manual))["id"]
 
     # ── 앱 예약 화면(DV-544, 서버 토큰) — 스킬(schedule_op)과 같은 표를 쓴다 ──
     def _schedule(self, schedule_id: int) -> dict:

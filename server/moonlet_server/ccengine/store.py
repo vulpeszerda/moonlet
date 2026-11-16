@@ -159,6 +159,7 @@ _MIGRATIONS = [
 ]
 
 GRIFFIN = "griffin"  # 소속 줄이 없는 세션의 소속
+ONCE_RETRY_SECONDS = 86400  # 한 번짜리 예약이 세션을 못 열었을 때 다시 여는 기간(claim_once)
 
 # 세션 줄에 backend·system_prompt·안 읽음(표 6)·소속(표 9)을 붙여 읽는다(backend 줄이 없으면 claude, 소속 줄이 없으면 griffin).
 _SESSION_SELECT = ("SELECT s.*, COALESCE(b.backend, 'claude') AS backend, b.system_prompt AS system_prompt, u.at AS unread_at, "
@@ -218,6 +219,7 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._lock = threading.RLock()
+        self.lock = self._lock  # 쓰기와 그 이벤트 발행을 한 덩어리로 묶을 때(Engine.emit·_atomic, #574 2단계)
         self._depth = 0  # 잠금을 쥔 스레드의 트랜잭션 깊이
         self._migrate()
 
@@ -279,9 +281,12 @@ class Store:
 
     # ── 세션 ──
     def add_session(self, repo_id: int, title: str, model: str | None, effort: str | None,
-                    backend: str = "claude", system_prompt: str | None = None, scope: str = GRIFFIN, target: str = "") -> dict:
+                    backend: str = "claude", system_prompt: str | None = None, scope: str = GRIFFIN, target: str = "",
+                    schedule_run: tuple[int, bool] | None = None) -> dict:
         """세션 본체·backend·소속·실행 이름을 한 트랜잭션에 — 반쯤 만든 세션이 claude·griffin으로 읽히지 않게(#574).
-        scope: griffin이 아닐 때만 표 9에 줄을 남긴다(#571)."""
+        scope: griffin이 아닐 때만 표 9에 줄을 남긴다(#571).
+        schedule_run: (예약 번호, 손으로 돌림) — 예약 실행 기록도 같은 트랜잭션에. 세션이 있으면 기록도 있어,
+        기록이 없는 한 번짜리 예약은 아직 안 연 것으로 보고 다시 열어도 겹치지 않는다(#574 2단계)."""
         now = time.time()
         with self.transaction():
             cur = self._q(
@@ -295,6 +300,8 @@ class Store:
                 self._q("INSERT INTO cc_session_scopes(session_id, scope, target, created_at) VALUES (?,?,?,?)",
                         (sid, scope, target, now))
             self.update_session(sid, claude_name=f"moonlet-{sid}")
+            if schedule_run is not None:
+                self.add_schedule_run(schedule_run[0], sid, schedule_run[1])
         return self.session(sid)
 
     def session(self, sid: int) -> dict | None:
@@ -503,8 +510,14 @@ class Store:
         return self.schedule(cur.lastrowid)
 
     def claim_once(self, schedule_id: int, at: float) -> bool:
-        """한 번짜리 예약을 돌릴 차례를 가져간다. 아직 안 돈 것(last_run 없음)만 — 이미 돌았거나 다른 쪽이 먼저 가져갔으면 False."""
-        return self._q("UPDATE cc_schedules SET last_run=? WHERE id=? AND last_run IS NULL", (at, schedule_id)).rowcount == 1
+        """한 번짜리 예약을 돌릴 차례를 가져간다(at = 이번 분). 예약이 연 세션(손으로 돌린 것 말고)이 없을 때만:
+        - 아직 안 가져감(last_run 없음), 또는
+        - 하루 안의 앞선 분에 가져갔는데 세션을 못 열었음(실패·그 사이 엔진 꺼짐, #574 2단계) — 다음 분에 다시 연다.
+          하루가 넘은 것은 다시 열지 않는다(이 고침 전에 묻힌 오래된 실패가 갑자기 열리지 않게).
+        같은 분에 두 번 불리거나 이미 세션을 열었으면 False. 세션과 실행 기록은 한 트랜잭션이라(add_session) 겹쳐 열리지 않는다."""
+        return self._q("UPDATE cc_schedules SET last_run=? WHERE id=? AND (last_run IS NULL OR last_run BETWEEN ? AND ?) "
+                       "AND NOT EXISTS (SELECT 1 FROM cc_schedule_runs WHERE schedule_id=? AND manual=0)",
+                       (at, schedule_id, at - ONCE_RETRY_SECONDS, at - 1, schedule_id)).rowcount == 1
 
     def schedule(self, schedule_id: int) -> dict | None:
         return _row(self._q(f"{_SCHEDULE_SELECT} WHERE c.id=?", (schedule_id,)).fetchone())
