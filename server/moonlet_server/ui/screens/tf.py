@@ -22,7 +22,7 @@ from ...models import User, UserStatus
 from ..compat import ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER, LINK_RENDERER, SHEET_RENDERER
 from ..nodes import (
     FORM_WIDTH, back, badge, button, call, card, checkbox, chips, column, composer, copy, divider, empty_state, icon, icon_button,
-    icon_item, image, image_picker, list_item, navigate, open_menu, open_url, reload, row, screen, sheet, spacer, status, text,
+    icon_item, image, image_picker, keyed, list_item, navigate, open_menu, open_url, reload, row, screen, sheet, spacer, status, text,
     text_field, toast,
 )
 from ..nodes import count as nodes_count  # _section의 인자 이름 count와 겹치지 않게
@@ -448,7 +448,7 @@ def _flow_rows(ctx: UiContext, node: tf.Node, board: dict, flows: dict[str, list
     """흐름 목록 — 멈춤 → 내 답 기다림 → 처리 중 → 대기 순, 같은 묶음은 tf 순서(안정 정렬, issue #141과 같은 기준)."""
     steps = {key: _flow_step(board, members) for key, members in flows.items()}
     ordered = sorted(flows.items(), key=lambda kv: _flow_order(steps[kv[0]]))
-    return [_flow_row(ctx, node, key, members, steps[key]) for key, members in ordered]
+    return [keyed(_flow_row(ctx, node, key, members, steps[key]), f"flows/{key}") for key, members in ordered]
 
 
 def _closed_flow_row(ctx: UiContext, node: tf.Node, key: str, members: list[tuple[dict, dict | None]]):
@@ -468,17 +468,21 @@ def _closed_flow_row(ctx: UiContext, node: tf.Node, key: str, members: list[tupl
     )
 
 
-def _group(*rows):
-    """둥근 배경 하나에 줄을 모으고 사이에 구분선."""
+def _group(*rows, key: str | None = None):
+    """둥근 배경 하나에 줄을 모으고 사이에 구분선.
+    key(DV-934): 묶음 key. 줄에 key(`<묶음>/<줄>`)가 있으면 그 위 선은 `<줄 key>:line` — 다시 받을 때 앱이 바뀐 줄만 펼치고 접으며
+    선도 그 줄과 함께 접힌다. 묶음 이름을 앞에 붙여 같은 티켓이 두 묶음에 있어도 key가 겹치지 않는다(겹치면 delta.dedupe가 지운다)."""
     items = [r for r in rows if r]
     if not items:
         return None
     children = []
     for i, r in enumerate(items):
         if i:
-            children.append(divider(color="line", padding=["none", "md"]))
+            line = divider(color="line", padding=["none", "md"])
+            children.append(keyed(line, f"{r['key']}:line") if "key" in r else line)
         children.append(r)
-    return column(*children, spacing="none", bg="surface", radius="lg", width="fill")
+    group = column(*children, spacing="none", bg="surface", radius="lg", width="fill")
+    return keyed(group, key) if key else group
 
 
 def _row_item(*children, click=None, long_click=None):
@@ -555,6 +559,9 @@ def tf_home(ctx: UiContext) -> dict:
     for node in roots:
         alive = node.alive
         body = []
+        # 카드 안 자식 key(DV-934): 다시 받을 때 결정 요청 줄·진행 줄만 펼치고 접힌다. tf 카드가 여럿이어도 겹치지 않게 tf id를 앞에 붙인다
+        def k(name: str, pre: str = f"{node.id}/") -> str:
+            return pre + name
         if alive:
             try:
                 board = _cli(ctx).board(node)
@@ -563,31 +570,33 @@ def tf_home(ctx: UiContext) -> dict:
             else:
                 names = _remember(node, board)
                 doing = [t for m in board["modules"] for t in m["doing"]]
-                body.append(_stats(node, board))
+                body.append(keyed(_stats(node, board), k("stats")))
                 # 결정 답하기·새 지시는 카드에서 바로 시작한다(issue #127). 줄은 2개까지, 전체 수는 위 숫자가 알려 준다
                 asks = [t for t in board["inbox"] if not _is_report(t)]
-                body.append(_group(*[_inbox_row(ctx, node, t, False, names) for t in asks[:2]]))
+                body.append(_group(*[keyed(_inbox_row(ctx, node, t, False, names), k(f"asks/{t['id']}")) for t in asks[:2]],
+                                   key=k("asks")))
                 for t in doing[:1 if asks else 2]:
-                    body.append(row(
+                    body.append(keyed(row(
                         _dot("live"),
                         text(_who(names, t["to"]), style="label_medium", font_weight="semibold"),
                         text(t["progress"] or _title_of(t), style="body_small", color="on_surface_variant", max_lines=1, weight=1),
                         spacing="sm", align="center", width="fill",
-                    ))
+                    ), k(f"doing/{t['id']}")))
                 if not doing:
                     closed = sorted((t for m in board["modules"] for t in m["closed"]), key=lambda t: t["updated_at"] or 0)
                     if closed:
                         last = closed[-1]
-                        body.append(row(
+                        body.append(keyed(row(
                             icon("history", size="s", color="outline"),
                             text(f"{_ago(last['updated_at'])} · {_who(names, last['to'])} · {_title_of(last)}",
                                  style="body_small", color="on_surface_variant", max_lines=1, weight=1),
                             spacing="sm", align="center", width="fill",
-                        ))
-                body.append(button("새 지시 보내기", navigate("tf/send", node=node.id), variant="tonal", icon="send", width="fill"))
+                        ), k("last")))
+                body.append(keyed(button("새 지시 보내기", navigate("tf/send", node=node.id), variant="tonal", icon="send", width="fill"),
+                                  k("send")))
         else:
             body.append(text(f"마지막 신호 {_ago(node.alive_at)}", style="body_small", color="on_surface_variant"))
-        cards.append(card(
+        cards.append(keyed(card(
             row(
                 _dot("live" if alive else "idle"),
                 text(node.instance, style="title_large", font_weight="semibold", weight=1),
@@ -598,7 +607,7 @@ def tf_home(ctx: UiContext) -> dict:
             *body,
             spacing="md", padding="lg",
             click=navigate("tf/node", node=node.id),
-        ))
+        ), f"node:{node.id}"))
     # 목록에는 tf 카드만 둔다. Claude 사용량·접근 관리는 각 tf 화면(tf/node) 안으로 옮겼다(LEADER-662, UP-228)
     return screen(
         "TF",
@@ -682,51 +691,54 @@ def node_screen(ctx: UiContext) -> dict:
     # 지금 열린 흐름: 내가 시킨 것뿐 아니라 moonlet tf가 스스로 시작한 것까지(issue #178·#139, DV-252, UP-161)
     flows = {} if readonly else _open_flows(board)
 
+    # 본문 덩이마다 key(DV-934): 섹션이 조건에 따라 생기고 빠져도 아래 묶음이 같은 key로 남아 바뀐 줄만 움직인다
     return screen(
         node.instance if node.is_root else f"{node.instance} {node.layer}",
-        row(
+        keyed(row(
             _dot("live" if node.alive else "idle"),
             text(f"엔진 {'실행 중' if node.alive else '꺼짐'} · 신호 {_ago(node.alive_at)}" + (" · 보기 전용" if readonly else ""),
                  style="body_medium", color="on_surface_variant"),
             spacing="sm", align="center", padding=["none", "xs"],
-        ),
+        ), "status"),
         # 멈춤이 한도 때문인지 보이게(issue #129). 맥 한 대의 모든 tf가 같은 계정이라 하위 tf에도 같은 값(LEADER-662).
         # Claude 계정은 집주인 것이라 집주인에게만(접근을 받은 가족은 안 본다)
-        ctx.user.is_owner and _claude_line([board]),
+        ctx.user.is_owner and keyed(_claude_line([board]), "claude"),
         # 가장 자주 하는 일이라 스크롤 없이 보이게 상태 줄 바로 아래에 둔다(issue #43)
-        not readonly and button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send", width="fill"),
-        _stats(node, board),
+        not readonly and keyed(button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send", width="fill"), "send"),
+        keyed(_stats(node, board), "stats"),
         # 순서는 사람 기준(issue #139): 내가 답할 것 → 내가 읽을 것 → 내가 시킨 일 → 모듈 안
-        not readonly and asks and _section("의견이 필요해요", len(asks), alert=True),
-        not readonly and asks and _group(*[_inbox_row(ctx, node, t, readonly, names) for t in asks]),
-        not readonly and reports and _section(
+        not readonly and asks and keyed(_section("의견이 필요해요", len(asks), alert=True), "asks-head"),
+        not readonly and asks and _group(*[keyed(_inbox_row(ctx, node, t, readonly, names), f"asks/{t['id']}") for t in asks], key="asks"),
+        not readonly and reports and keyed(_section(
             "보고", len(reports),
             trailing=button("모두 확인", call("ack_all", confirm=f"보고 {len(reports)}건을 모두 '확인'으로 닫을까요?"),
                             variant="tonal", icon="done_all"),
-        ),
-        not readonly and reports and _group(*[_inbox_row(ctx, node, t, readonly, names) for t in reports]),
-        not readonly and not inbox and _section("내 처리 필요"),
+        ), "reports-head"),
+        not readonly and reports and _group(*[keyed(_inbox_row(ctx, node, t, readonly, names), f"reports/{t['id']}") for t in reports],
+                                            key="reports"),
+        not readonly and not inbox and keyed(_section("내 처리 필요"), "inbox-empty-head"),
         not readonly and not inbox and _group(_row_item(icon("check_circle", size="m", color="primary"),
-                                                        text("처리할 일이 없어요", style="body_medium", color="on_surface_variant"))),
+                                                        text("처리할 일이 없어요", style="body_medium", color="on_surface_variant")),
+                                              key="inbox-empty"),
         # 확인·답하면 위 목록에서 빠지니 다시 볼 길을 바로 아래에 둔다(moonlet #152)
         not readonly and _group(_row_item(icon("history", size="m", color="outline"),
                                           text("지난 보고·결정", style="body_medium", weight=1), _chevron(),
-                                          click=navigate("tf/past", node=node.id))),
-        flows and _section("진행 중인 흐름", len(flows)),
-        flows and _group(*_flow_rows(ctx, node, board, flows)),
+                                          click=navigate("tf/past", node=node.id)), key="past"),
+        flows and keyed(_section("진행 중인 흐름", len(flows)), "flows-head"),
+        flows and _group(*_flow_rows(ctx, node, board, flows), key="flows"),
         # 끝난 흐름은 목록에서 빠지니 다시 볼 길을 바로 아래에 둔다(moonlet #178, DV-252)
         not readonly and _group(_row_item(icon("history", size="m", color="outline"),
                                           text("지난 흐름", style="body_medium", weight=1), _chevron(),
-                                          click=navigate("tf/flows", node=node.id))),
-        _section("모듈", len(modules)),
-        _group(*[_module_row(node, m, names) for m in ordered]),
-        children and _section("하위 tf"),
+                                          click=navigate("tf/flows", node=node.id)), key="flows-past"),
+        keyed(_section("모듈", len(modules)), "modules-head"),
+        _group(*[keyed(_module_row(node, m, names), f"modules/{m['address']}") for m in ordered], key="modules"),
+        children and keyed(_section("하위 tf"), "children-head"),
         children and _group(*[
-            _row_item(icon("account_tree", size="m", color="secondary"),
-                      column(text(c.layer, style="title_small"), text(f"{'실행 중' if c.alive else '꺼짐'} · 보기 전용", style="body_small", color="on_surface_variant"), spacing="none", weight=1),
-                      _chevron(), click=navigate("tf/node", node=c.id))
+            keyed(_row_item(icon("account_tree", size="m", color="secondary"),
+                            column(text(c.layer, style="title_small"), text(f"{'실행 중' if c.alive else '꺼짐'} · 보기 전용", style="body_small", color="on_surface_variant"), spacing="none", weight=1),
+                            _chevron(), click=navigate("tf/node", node=c.id)), f"children/{c.id}")
             for c in children
-        ]),
+        ], key="children"),
         # 접근은 인스턴스 단위라 하위 tf에서도 그 인스턴스의 접근 관리로 간다(LEADER-662)
         actions=[icon_button("person", navigate("tf/access", instance=node.instance), description="접근 관리")]
         if ctx.user.is_owner else None,
@@ -809,7 +821,9 @@ def module_screen(ctx: UiContext) -> dict:
         else:
             pause_footer = button("이 모듈 멈추기", call("pausing", on="1"), variant="text")
 
-    rows = [_ticket_row(ctx, node, t, names) for t in tickets]
+    # 필터마다 다른 묶음 key(DV-934): 필터를 바꾸면 줄이 한꺼번에 접히고 펼쳐지지 않고 새 묶음으로 바로 바뀐다
+    group = f"tickets:{current}"
+    rows = [keyed(_ticket_row(ctx, node, t, names), f"{group}/{t['id']}") for t in tickets]
     return screen(
         f"{node.instance} › {names[m['address']]}",
         column(
@@ -821,7 +835,7 @@ def module_screen(ctx: UiContext) -> dict:
             spacing="sm", bg="surface", radius="lg", padding="lg", width="fill",
         ),
         chips("filter", [(k, f"{label} {counts[k]}" if k in counts else label) for k, label in MODULE_FILTERS], current, action=call("filter")),
-        _group(*rows),
+        _group(*rows, key=group),
         more and button("더 보기", call("more"), variant="outlined", width="fill"),
         not rows and _empty("티켓이 없어요"),
         pause_footer,
@@ -1155,11 +1169,11 @@ def past_screen(ctx: UiContext) -> dict:
     found = [p for p in (_closed_tickets(ctx, node, addr, want) for addr in HUMAN_ADDRS) if p is not None]
     merged = sorted((t for tickets, _ in found for t in tickets), key=lambda t: (t["updated_at"] or 0, t["id"]), reverse=True)
     more = any(m for _, m in found) or len(merged) > want
-    rows = [_ticket_row(ctx, node, t, names) for t in merged[:want]]
+    rows = [keyed(_ticket_row(ctx, node, t, names), f"past/{t['id']}") for t in merged[:want]]
     return screen(
         "지난 보고·결정",
         text("확인하거나 답한 것, 최근 것부터", style="body_medium", color="on_surface_variant", padding=["none", "xs"]),
-        _group(*rows),
+        _group(*rows, key="past"),
         more and button("더 보기", call("more"), variant="outlined", width="fill"),
         not rows and _empty("이 tf 버전에서는 볼 수 없어요" if not found else "아직 확인한 보고가 없어요", "history"),
         topics=[f"tf:{node.id}"],
@@ -1189,11 +1203,11 @@ def flows_past_screen(ctx: UiContext) -> dict:
             if key not in open_keys:  # 일부만 끝난 흐름은 아직 '진행 중인 흐름' 쪽(DV-252)
                 groups.setdefault(key, []).append((x, m))
     ordered = sorted(groups.items(), key=lambda kv: max(x.get("updated_at") or 0 for x, _ in kv[1]), reverse=True)
-    rows = [_closed_flow_row(ctx, node, key, members) for key, members in ordered[:CLOSED_PAGE]]
+    rows = [keyed(_closed_flow_row(ctx, node, key, members), f"flows/{key}") for key, members in ordered[:CLOSED_PAGE]]
     return screen(
         "지난 흐름",
         text("끝난 흐름, 최근 것부터", style="body_medium", color="on_surface_variant", padding=["none", "xs"]),
-        _group(*rows),
+        _group(*rows, key="flows"),
         not rows and _empty("끝난 흐름이 없어요", "history"),
         topics=[f"tf:{node.id}"],
     )

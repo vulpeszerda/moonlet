@@ -51,6 +51,24 @@ class DeltaTest {
         assertNull(fillSame(screen("""{"route":"r","body":[{"type":"same","key":"s:9"}]}"""), prev))
     }
 
+    /** tf 묶음 카드(DV-934): column·card 자식(줄·선) 안의 same도 가진 노드로 채운다 — 카드 안 묶음 안 줄까지. */
+    @Test
+    fun fillSameInsideColumnAndCardChildren() {
+        val prev = screen("""{"route":"tf","title":"TF","body":[{"type":"card","key":"node:a","h":"c1","children":[
+            {"type":"row","key":"a/stats","h":"s1"},
+            {"type":"column","key":"a/asks","h":"g1","children":[{"type":"row","key":"a/asks/X","h":"x1"},
+              {"type":"divider","key":"a/asks/Y:line","h":"l1"},{"type":"row","key":"a/asks/Y","h":"y1"}]}]}]}""")
+        val next = screen("""{"route":"tf","title":"TF","body":[{"type":"card","key":"node:a","h":"c2","children":[
+            {"type":"same","key":"a/stats"},
+            {"type":"column","key":"a/asks","h":"g2","children":[{"type":"same","key":"a/asks/X"},
+              {"type":"divider","key":"a/asks/Z:line","h":"l2"},{"type":"row","key":"a/asks/Z","h":"z1"}]}]}]}""")
+        val card = fillSame(next, prev)!!.body[0]
+        fun kids(o: JsonObject) = (o["children"] as kotlinx.serialization.json.JsonArray).map { it.jsonObject }
+        assertEquals(listOf("row", "column"), kids(card).map { it["type"]!!.jsonPrimitive.content })
+        assertEquals("s1", kids(card)[0]["h"]!!.jsonPrimitive.content)
+        assertEquals(listOf("x1", "l2", "z1"), kids(kids(card)[1]).map { it["h"]!!.jsonPrimitive.content })
+    }
+
     private class Memory : SkeletonStore {
         val map = mutableMapOf<String, String>()
         override fun get(key: String) = map[key]

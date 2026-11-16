@@ -42,7 +42,7 @@ from .. import links as app_links
 from ..markdown import blocks, code_copy_text, inline, named_links
 from ..nodes import (
     FORM_WIDTH, avatar, back, button, call, card, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_badge, icon_button,
-    icon_item, image, image_picker, list_group, list_item, load_more, navigate, open_menu, open_url, progress,
+    icon_item, image, image_picker, keyed, list_group, list_item, load_more, navigate, open_menu, open_url, progress,
     reload, row, screen, search, section, sheet, status, swipe_action, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -1943,11 +1943,6 @@ def only_copyable_code(answer: str) -> bool:
     if any(ln.strip().startswith("```") for ln in code):
         return False
     return code_copy_text(lines[0].strip()[3:].strip(), code) is not None
-
-
-def keyed(node, key: str):
-    """노드에 key(설계 AR-41 — 화면 안에서 겹치지 않는, 데이터에서 나온 이름)를 단다. 없는 노드(None·False·[])는 그대로."""
-    return {**node, "key": key} if node else node
 
 
 OWN_ROWS = ("user", "text", "shell", "turn_end")  # chat()이 event_node 없이(또는 답 묶음을 닫고) 그리는 이벤트

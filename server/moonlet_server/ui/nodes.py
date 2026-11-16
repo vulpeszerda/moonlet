@@ -170,6 +170,11 @@ def list_group(*rows: Node | None, **mod: Any) -> Node:
     return card(*rows, variant="list", padding="none", spacing="none", **mod)
 
 
+def keyed(node, key: str):
+    """노드에 key(설계 AR-41 — 화면 안에서 겹치지 않는, 데이터에서 나온 이름)를 단다. 없는 노드(None·False·[])는 그대로."""
+    return {**node, "key": key} if node else node
+
+
 def divider(**mod: Any) -> Node:
     return _node("divider", **mod)
 
