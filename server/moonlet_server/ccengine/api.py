@@ -324,8 +324,8 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         """최근 것부터. offset만큼 건너뛰고 limit(200까지)개 — 200개 너머는 offset으로 이어 받는다(AR-41 A). repo_id로 그 레포만.
         scope·target: 그 소속(기본 griffin)·대상의 세션만(#571, docs/chat-core.md)."""
         e = eng(request)
-        return [e.summary(s) for s in e.store.sessions(status, max(1, min(limit, 200)), backend, max(0, offset), repo_id,
-                                                       scope=scope, target=target)]
+        return e.summaries(e.store.sessions(status, max(1, min(limit, 200)), backend, max(0, offset), repo_id,
+                                            scope=scope, target=target))
 
     @app.post("/v1/search")
     def search(request: Request, body: SearchIn):

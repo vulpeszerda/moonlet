@@ -333,6 +333,49 @@ class Store:
                        (*args, limit, offset))
         return [dict(r) for r in rows.fetchall()]
 
+    def summary_facts(self, sids: list[int], usage: list[int]) -> dict[int, dict]:
+        """세션 요약(Engine.summaries)이 읽는 DB 값을 세션 수와 상관없이 쿼리 몇 개로(#574 3단계 — 전에는 세션마다 8번).
+        세션마다: repo_name·repo_path, 마지막 text·turn_end·effort 이벤트와 마지막 실제 모델 줄(turn_start·model 중 model이
+        있는 것, LEADER-708)의 data(없으면 None), 열린 질문 수 asks, 연 예약 schedule_id(schedule_of_session과 같은 규칙).
+        usage에 든 세션만 cost_usd·tokens — 비용 합(cc_turns.cost_usd)과 토큰 합(turn_end usage.total_tokens).
+        '마지막 그 종류'는 세션마다 색인(session_id, seq)을 뒤에서 훑는 하위 쿼리라 JOIN처럼 행이 늘지 않는다.
+        한 잠금 안에서 읽어 쿼리 사이에 다른 스레드의 쓰기가 끼지 않는다."""
+        if not sids:
+            return {}
+        marks = ",".join("?" * len(sids))
+        lasts = {"text": "kind='text'", "turn_end": "kind='turn_end'", "effort": "kind='effort'",
+                 "model": "kind IN ('turn_start', 'model') AND json_extract(data, '$.model') IS NOT NULL"}  # last_model과 같은 조건
+        cols = "".join(f"(SELECT seq FROM cc_events WHERE session_id=s.id AND {cond} ORDER BY seq DESC LIMIT 1) AS {k}_seq, "
+                       for k, cond in lasts.items())
+        with self._lock:
+            rows = self._q(
+                f"SELECT s.id, COALESCE(r.name, '') AS repo_name, COALESCE(r.path, '') AS repo_path, {cols}"
+                "(SELECT COUNT(*) FROM cc_asks WHERE session_id=s.id AND status='open') AS asks, "
+                "COALESCE((SELECT schedule_id FROM cc_schedule_runs WHERE session_id=s.id ORDER BY id LIMIT 1), "
+                "(SELECT c.id FROM cc_schedules c WHERE c.repo_id = s.repo_id AND s.title = '⏰ ' || c.name ORDER BY c.id LIMIT 1)) "
+                f"AS schedule_id FROM cc_sessions s LEFT JOIN cc_repos r ON r.id = s.repo_id WHERE s.id IN ({marks})",
+                tuple(sids)).fetchall()
+            seqs = [r[f"{k}_seq"] for r in rows for k in lasts if r[f"{k}_seq"] is not None]
+            data = {r["seq"]: json.loads(r["data"]) for r in self._q(
+                f"SELECT seq, data FROM cc_events WHERE seq IN ({','.join('?' * len(seqs))})", tuple(seqs)).fetchall()} if seqs else {}
+            cost, tokens = {}, {}
+            if usage:
+                um = ",".join("?" * len(usage))
+                cost = {r[0]: r[1] for r in self._q(f"SELECT session_id, COALESCE(SUM(cost_usd), 0) FROM cc_turns "
+                                                    f"WHERE session_id IN ({um}) GROUP BY session_id", tuple(usage)).fetchall()}
+                tokens = {r[0]: r[1] for r in self._q(
+                    f"SELECT session_id, COALESCE(SUM(json_extract(data, '$.usage.total_tokens')), 0) FROM cc_events "
+                    f"WHERE session_id IN ({um}) AND kind='turn_end' GROUP BY session_id", tuple(usage)).fetchall()}
+        out, want = {}, set(usage)
+        for r in rows:
+            f = {"repo_name": r["repo_name"], "repo_path": r["repo_path"], "asks": r["asks"], "schedule_id": r["schedule_id"]}
+            for k in lasts:
+                f[k] = data.get(r[f"{k}_seq"])
+            if r["id"] in want:
+                f["cost_usd"], f["tokens"] = round(float(cost.get(r["id"], 0)), 6), int(tokens.get(r["id"], 0))
+            out[r["id"]] = f
+        return out
+
     def set_system_prompt(self, sid: int, text: str | None) -> None:
         with self.transaction():
             self._q("UPDATE cc_session_backends SET system_prompt=? WHERE session_id=?", (text, sid))
@@ -363,13 +406,6 @@ class Store:
                     "AND COALESCE(json_extract(e.data, '$.model'), '')='' "  # 기본 모델의 기본 노력(모델마다 다르다, LEADER-708)
                     "AND json_extract(e.data, '$.level') IS NOT NULL ORDER BY e.seq DESC LIMIT 1", (backend,)).fetchone()
         return r["level"] if r else None
-
-    def session_usage(self, sid: int) -> tuple[float, int]:
-        """세션 비용 합(cc_turns.cost_usd)과 토큰 합(turn_end usage.total_tokens)."""
-        cost = self._q("SELECT COALESCE(SUM(cost_usd), 0) FROM cc_turns WHERE session_id=?", (sid,)).fetchone()[0]
-        tokens = self._q("SELECT COALESCE(SUM(json_extract(data, '$.usage.total_tokens')), 0) FROM cc_events "
-                         "WHERE session_id=? AND kind='turn_end'", (sid,)).fetchone()[0]
-        return round(float(cost), 6), int(tokens)
 
     def update_session(self, sid: int, **fields: Any) -> None:
         if not fields:
@@ -454,12 +490,6 @@ class Store:
                         "ORDER BY seq DESC LIMIT 1", (sid, w)).fetchone()
             hits[sid] = snippet(r[0], w)
         return hits
-
-    def last_model(self, sid: int) -> dict | None:
-        """그 세션의 마지막 실제 모델 줄(turn_start·model 이벤트 중 model이 있는 것)의 data(LEADER-708)."""
-        r = self._q("SELECT * FROM cc_events WHERE session_id=? AND kind IN ('turn_start', 'model') "
-                    "AND json_extract(data, '$.model') IS NOT NULL ORDER BY seq DESC LIMIT 1", (sid,)).fetchone()
-        return self._event(r)["data"] if r else None
 
     def last_event(self, sid: int, kind: str) -> dict | None:
         r = self._q("SELECT * FROM cc_events WHERE session_id=? AND kind=? ORDER BY seq DESC LIMIT 1", (sid, kind)).fetchone()

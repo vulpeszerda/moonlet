@@ -22,11 +22,11 @@ class ClaudeBackend:
             raise EngineError("bad_effort", f"effort는 {'·'.join(EFFORTS)} 중 하나예요", 400)
         return fields
 
-    def summary(self, engine, s: dict) -> dict:
+    def summary(self, engine, s: dict, f: dict) -> dict:
         """model_used: 마지막 턴이 실제로 쓴 모델(init 줄) — 그 뒤 모델을 바꿨으면 None(다음 턴부터라 아직 모름, LEADER-702).
         effort_used: 마지막으로 배운 실제 effort 단계(훅) — 그 뒤 effort를 바꿨으면 None(LEADER-705)."""
         from . import learned
-        return learned(engine, s)
+        return learned(s, f)
 
     def default_model(self, engine) -> str | None:
         """기본(--model 없음)이 풀린 실제 모델 — claude가 정하니 마지막 기본 턴의 init 줄에서 배운다(LEADER-702)."""

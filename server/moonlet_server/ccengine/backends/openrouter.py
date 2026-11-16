@@ -188,6 +188,7 @@ class OpenRouterBackend:
     name, label, pick, agent = "openrouter", "OpenRouter 채팅", "model", False
     options = ("model", "system_prompt")
     joiner = "\n\n"
+    usage = True  # 요약에 비용·토큰 합(summary_facts)
 
     def __init__(self):
         self.transport: httpx.AsyncBaseTransport | None = None  # 시험이 가짜 OpenRouter를 끼운다
@@ -251,9 +252,8 @@ class OpenRouterBackend:
                 raise EngineError("bad_model", f"OpenRouter에 없는 모델이에요: {m}", 400)
         return fields
 
-    def summary(self, engine, s: dict) -> dict:
-        cost, tokens = engine.store.session_usage(s["id"])
-        return {"system_prompt": s["system_prompt"], "cost_usd": cost, "tokens": tokens,
+    def summary(self, engine, s: dict, f: dict) -> dict:
+        return {"system_prompt": s["system_prompt"], "cost_usd": f["cost_usd"], "tokens": f["tokens"],
                 "model_name": short_name(resolve_model(s["model"], engine.cfg.openrouter_default_model))}
 
     async def interrupt(self, engine, turn) -> None:

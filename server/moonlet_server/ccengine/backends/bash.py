@@ -81,7 +81,7 @@ class BashBackend:
             raise EngineError("bad_option", "bash 세션은 model을 받지 않아요", 400)
         return fields
 
-    def summary(self, engine, s: dict) -> dict:
+    def summary(self, engine, s: dict, f: dict) -> dict:
         return {}
 
     async def boot(self, engine) -> None:

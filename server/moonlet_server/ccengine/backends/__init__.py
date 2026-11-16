@@ -21,7 +21,9 @@ class Backend(Protocol):
 
     def message(self, text: str, paths: list[Path]) -> str: ...
     def check(self, engine: "Engine", fields: dict) -> dict: ...  # 새 세션·PATCH 값 검사(틀리면 EngineError). 고친 값을 돌려준다
-    def summary(self, engine: "Engine", s: dict) -> dict: ...  # 세션 요약에 더할 칸
+    # 세션 요약에 더할 칸. f = store.summary_facts의 그 세션 값(목록을 한 번에 읽은 것, #574 3단계) — 여기서 DB를 다시 읽지 않는다.
+    # usage = True인 backend만 f에 cost_usd·tokens가 있다.
+    def summary(self, engine: "Engine", s: dict, f: dict) -> dict: ...
     async def run_turn(self, engine: "Engine", sid: int, prompt: str, files: list[Path]) -> None: ...
     async def interrupt(self, engine: "Engine", turn: "Turn") -> None: ...
     async def teardown(self, engine: "Engine", sid: int) -> None: ...
@@ -59,11 +61,11 @@ def _registry() -> dict[str, Backend]:
 BACKENDS: dict[str, Backend] = _registry()
 
 
-def learned(engine: "Engine", s: dict) -> dict:
+def learned(s: dict, f: dict) -> dict:
     """세션 요약 칸 model_used·effort_used: 마지막 턴이 실제로 쓴 모델(turn_start·model 이벤트)과 노력(effort 이벤트).
     그 뒤 모델·노력을 바꿨으면 None(다음 턴부터라 아직 모름, LEADER-702·705·708)."""
-    d = engine.store.last_model(s["id"]) or {}
-    e = (engine.store.last_event(s["id"], "effort") or {}).get("data") or {}
+    d = f["model"] or {}
+    e = f["effort"] or {}
     return {"model_used": d.get("model") if d.get("asked", s["model"] or "") == (s["model"] or "") else None,
             "effort_used": e.get("level") if e.get("asked") == (s["effort"] or "")
             and e.get("model", s["model"] or "") == (s["model"] or "") else None}  # 모델마다 기본 노력이 다르다(Codex)
