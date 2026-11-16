@@ -22,11 +22,14 @@ class FakePush:
     def __init__(self):
         self.sent: list[tuple[str, dict]] = []
         self.result = PushResult.SENT
+        self.later = None  # result가 RETRYING이면 뒤의 재시도가 낸 최종 결과
         self._lock = threading.Lock()
 
-    async def send(self, token, data):
+    async def send(self, token, data, on_result=None):
         with self._lock:
             self.sent.append((token, data))
+        if self.result == PushResult.RETRYING and self.later is not None:
+            on_result(self.later)
         return self.result
 
 
@@ -196,6 +199,45 @@ def test_invalid_token_is_cleared(client, auth, push):
     send(client, auth)
     time.sleep(0.4)
     assert len(push.sent) == 1  # 지워진 토큰으로는 다시 보내지 않는다
+
+
+def delivery_of(client, message_id):
+    from moonlet_server.models import Delivery
+
+    with client.app.state.db.open() as session:
+        d = session.get(Delivery, (message_id, DEVICE))
+        return d.channel, d.status
+
+
+@pytest.mark.parametrize("result", [PushResult.REQUEST_ERROR, PushResult.AUTH_ERROR, PushResult.FAILED])
+def test_request_or_server_error_keeps_token(client, auth, push, result):
+    """issue #586: 요청·설정 오류는 토큰 탓이 아니다 — 다음 메시지도 같은 토큰으로 간다."""
+    push.result = result
+    register(client, auth, push_token="good-token")
+    send(client, auth)
+    assert wait_until(lambda: len(push.sent) == 1)
+    send(client, auth)
+    assert wait_until(lambda: len(push.sent) == 2)
+    assert [t for t, _ in push.sent] == ["good-token", "good-token"]
+
+
+def test_retry_result_settles_delivery(client, auth, push):
+    """재시도 뒤 최종 결과로 토큰 지우기·채널 기록을 한다."""
+    push.result, push.later = PushResult.RETRYING, PushResult.INVALID_TOKEN
+    register(client, auth, push_token="dead-token")
+    message_id = send(client, auth)
+    assert wait_until(lambda: delivery_of(client, message_id)[0] == "none")
+    send(client, auth)
+    time.sleep(0.5)
+    assert len(push.sent) == 1
+
+
+def test_fcm_accept_is_not_ack(client, auth, push):
+    """issue #586: FCM이 받았다(SENT)고 기기가 받은 것으로 치지 않는다 — 기기 ack 전까지 pending."""
+    register(client, auth, push_token="tok-1")
+    message_id = send(client, auth)
+    assert wait_until(lambda: delivery_of(client, message_id)[0] == "fcm")
+    assert delivery_of(client, message_id) == ("fcm", "pending")
 
 
 def test_inbox_lists_messages(client, auth):
