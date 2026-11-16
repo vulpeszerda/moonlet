@@ -21,6 +21,7 @@ import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.ui.sdui.ComposerFile
 import com.stellaforge.moonlet.ui.sdui.PickedImage
 import com.stellaforge.moonlet.ui.sdui.composerLinks
+import com.stellaforge.moonlet.ui.sdui.thumbBytes
 import com.stellaforge.moonlet.ui.sdui.uploadFile
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -140,6 +141,7 @@ internal class GriffinSession(
     /** 이미 누른 서버 동작(보내기·op)의 수명(메뉴 스택) — 화면이 빠져도 응답까지 둔다. 조회·파일 맡기기는 [scope](화면 수명), #582. */
     private val work: CoroutineScope = scope,
 ) {
+    // 화면(컴포지션) 안에서 만들어지니 메모리에 있는 것만 본다. 디스크는 [restore]가 화면 밖에서 읽는다(#585)
     private var local: GriffinLocal = cache?.local(sid) ?: GriffinLocal()
 
     /** 처음엔 기기에 둔 마지막 대화(있으면) — 화면을 열자마자 보이고, 받으면 바뀐 것만 이어 붙인다(LEADER-724 3). */
@@ -273,6 +275,7 @@ internal class GriffinSession(
                 wake.trySend(Unit)
             }
         }
+        restore()
         load(quiet = view != null && !stale)
         while (true) {
             val every = view?.refresh?.takeIf { it > 0 }
@@ -288,6 +291,31 @@ internal class GriffinSession(
             if (!woke || all || mine.any { it in topics }) load(full = all)
         }
     }
+
+    /**
+     * 메모리에 없던 기기 기억(앱을 켜고 처음 여는 세션)을 화면 밖에서 읽어 채운다(#585). 첫 받기 전에 부른다([run]) —
+     * 그래서 늦게 읽힌 기억이 서버에서 받은 대화를 덮지 않는다. 그새 보인 대화(새 세션 화면이 넘긴 것)나 사람이 손댄 글·자리·펼침은 두고,
+     * 손대지 않은 것만 기억으로 채운다. 스크롤 자리는 대화보다 먼저 둔다 — 화면은 대화가 처음 보일 때 그 자리를 꺼낸다.
+     */
+    suspend fun restore() {
+        val c = cache ?: return
+        if (restored) return
+        restored = true
+        val (l, v) = c.load(sid)
+        if (local == GriffinLocal() && typed.text.isEmpty()) {
+            local = l
+            typed = TextFieldValue(l.draft, TextRange(l.draft.length))
+            l.unfolded.forEach { unfolded[it] = true }
+            if (view == null) restoreAt = l.anchor?.let { it to l.offset }
+        }
+        if (view == null && v != null) {
+            pages = v.pages
+            stale = true
+            view = v
+        }
+    }
+
+    private var restored = false
 
     /**
      * 새 세션 화면이 넘긴 것으로 첫 프레임을 채운다(LEADER-741). 서버 데이터를 받기 전까지 상단 바는 새 세션 화면 글, 입력창은 같은 모양
@@ -542,8 +570,7 @@ internal class GriffinSession(
         val take = picked.take((max - files.size).coerceAtLeast(0))
         val slots = take.map { p ->
             val key = Random.nextLong().toULong().toString(36)
-            val thumb = if (p.mime.startsWith("image/")) runCatching { p.bytes() }.getOrNull() else null
-            files += ComposerFile(key, p.name, p.mime, uploading = true, thumb = thumb)
+            files += ComposerFile(key, p.name, p.mime, uploading = true)
             p to key
         }
         fun edit(key: String, change: (ComposerFile) -> ComposerFile?) {
@@ -552,6 +579,7 @@ internal class GriffinSession(
             val next = change(files[i])
             if (next == null) files.removeAt(i) else files[i] = next
         }
+        scope.launch { for ((p, key) in slots) p.thumbBytes()?.let { t -> edit(key) { it.copy(thumb = t) } } }
         scope.launch {
             for ((p, key) in slots) {
                 val got = try {

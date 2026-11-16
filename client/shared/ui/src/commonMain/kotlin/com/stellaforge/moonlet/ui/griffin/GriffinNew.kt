@@ -94,6 +94,7 @@ import com.stellaforge.moonlet.ui.sdui.keepLinksWhole
 import com.stellaforge.moonlet.ui.sdui.rememberPlusTiles
 import com.stellaforge.moonlet.ui.sdui.str
 import com.stellaforge.moonlet.ui.sdui.type
+import com.stellaforge.moonlet.ui.sdui.thumbBytes
 import com.stellaforge.moonlet.ui.sdui.uploadFile
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
@@ -711,8 +712,7 @@ internal class GriffinNewState(
         val take = picked.take((max - files.size).coerceAtLeast(0))
         val slots = take.map { p ->
             val key = Random.nextLong().toULong().toString(36)
-            val thumb = if (p.mime.startsWith("image/")) runCatching { p.bytes() }.getOrNull() else null
-            files += ComposerFile(key, p.name, p.mime, uploading = true, thumb = thumb)
+            files += ComposerFile(key, p.name, p.mime, uploading = true)
             p to key
         }
         fun edit(key: String, change: (ComposerFile) -> ComposerFile?) {
@@ -721,6 +721,7 @@ internal class GriffinNewState(
             val next = change(files[i])
             if (next == null) files.removeAt(i) else files[i] = next
         }
+        scope.launch { for ((p, key) in slots) p.thumbBytes()?.let { t -> edit(key) { it.copy(thumb = t) } } }
         scope.launch {
             for ((p, key) in slots) {
                 val got = try {
