@@ -258,8 +258,10 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     def eng(request: Request) -> Engine:
         return request.app.state.engine
 
+    # 실행 상태(턴·대기열·Future·Task·구독자, runner 머리말)를 읽거나 바꾸는 endpoint는 `async def` — 이벤트 루프에서 돈다.
+    # `def` endpoint는 FastAPI가 worker 스레드에서 돌리므로 DB·파일만 다룬다(#574 4단계, test_ccengine_ownership이 지킨다).
     @app.get("/v1/health")
-    def health(request: Request):
+    async def health(request: Request):
         return {"ok": True, "version": VERSION, **eng(request).health()}
 
     # ── 레포 ──
@@ -287,25 +289,25 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
 
     # ── 입력창 브랜치 칩(DV-608) ──
     @app.get("/v1/repos/{repo_id}/git")
-    def repo_git(request: Request, repo_id: int):
-        return eng(request).repo_git(repo_id)
+    async def repo_git(request: Request, repo_id: int):
+        return await eng(request).repo_git(repo_id)
 
     @app.post("/v1/repos/{repo_id}/switch")
-    def repo_switch(request: Request, repo_id: int, body: SwitchIn):
-        return eng(request).repo_switch(repo_id, body.branch)
+    async def repo_switch(request: Request, repo_id: int, body: SwitchIn):
+        return await eng(request).repo_switch(repo_id, body.branch)
 
     @app.put("/v1/repos/{repo_id}/strict")
-    def repo_strict(request: Request, repo_id: int, body: StrictIn):
+    async def repo_strict(request: Request, repo_id: int, body: StrictIn):
         """항상 worktree(strict)를 켜고 끈다 — 값은 레포의 `git config ikran.policy` 하나뿐(LEADER-605)."""
-        return eng(request).set_strict(repo_id, body.on)
+        return await eng(request).set_strict(repo_id, body.on)
 
     @app.get("/v1/sessions/{sid}/git")
-    def session_git(request: Request, sid: int):
-        return eng(request).session_git(sid)
+    async def session_git(request: Request, sid: int):
+        return await eng(request).session_git(sid)
 
     @app.post("/v1/sessions/{sid}/git")
-    def session_git_op(request: Request, sid: int, body: GitOpIn):
-        return {"session": eng(request).git_op(sid, body.op, body.branch)}
+    async def session_git_op(request: Request, sid: int, body: GitOpIn):
+        return {"session": await eng(request).git_op(sid, body.op, body.branch)}
 
     # ── 세션 ──
     @app.get("/v1/backends")
@@ -319,13 +321,18 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         return b.search(eng(request), q, max(1, min(limit, 100)))
 
     @app.get("/v1/sessions")
-    def sessions(request: Request, status: str | None = None, limit: int = 50, backend: str | None = None, offset: int = 0,
-                 repo_id: int | None = None, scope: str = GRIFFIN, target: str | None = None):
+    async def sessions(request: Request, status: str | None = None, limit: int = 50, backend: str | None = None, offset: int = 0,
+                       repo_id: int | None = None, scope: str = GRIFFIN, target: str | None = None):
         """최근 것부터. offset만큼 건너뛰고 limit(200까지)개 — 200개 너머는 offset으로 이어 받는다(AR-41 A). repo_id로 그 레포만.
-        scope·target: 그 소속(기본 griffin)·대상의 세션만(#571, docs/chat-core.md)."""
+        scope·target: 그 소속(기본 griffin)·대상의 세션만(#571, docs/chat-core.md).
+        DB 읽기는 worker에서, 도는 턴·대기열을 붙이는 것은 루프에서(#574 4단계)."""
         e = eng(request)
-        return e.summaries(e.store.sessions(status, max(1, min(limit, 200)), backend, max(0, offset), repo_id,
-                                            scope=scope, target=target))
+
+        def read():
+            rows = e.store.sessions(status, max(1, min(limit, 200)), backend, max(0, offset), repo_id, scope=scope, target=target)
+            return rows, e.summary_facts(rows)
+        rows, facts = await asyncio.to_thread(read)
+        return e.summaries(rows, facts)
 
     @app.post("/v1/search")
     def search(request: Request, body: SearchIn):
@@ -334,12 +341,12 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
 
     @app.post("/v1/sessions")
     async def create_session(request: Request, body: SessionIn):
-        return {"session": eng(request).create_session(body.repo_id, body.text, body.model, body.effort, body.title, files=body.files,
-                                                       tf_root=body.tf_root, backend=body.backend,
-                                                       system_prompt=body.system_prompt, worktree=body.worktree)}
+        return {"session": await eng(request).open_session(body.repo_id, body.text, body.model, body.effort, body.title,
+                                                           files=body.files, tf_root=body.tf_root, backend=body.backend,
+                                                           system_prompt=body.system_prompt, worktree=body.worktree)}
 
     @app.get("/v1/sessions/{sid}")
-    def session(request: Request, sid: int):
+    async def session(request: Request, sid: int):
         e = eng(request)
         s = e._session(sid)
         # regen: 마지막 답에 [다시 받기]를 붙일 수 있나(LEADER-641) — 대화 하나를 열 때만 센다(목록에는 없음)
@@ -354,11 +361,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         return e.store.session_events(sid, before, max(1, min(limit, 200)))
 
     @app.patch("/v1/sessions/{sid}")
-    def set_options(request: Request, sid: int, body: OptionsIn):
+    async def set_options(request: Request, sid: int, body: OptionsIn):
         return {"session": eng(request).set_options(sid, body.model_dump(exclude_unset=True))}
 
     @app.put("/v1/sessions/{sid}/title")
-    def set_title(request: Request, sid: int, body: TitleIn):
+    async def set_title(request: Request, sid: int, body: TitleIn):
         """앱 [⋮] '제목 바꾸기'(LEADER-581). 세션 워커는 같은 rename을 /v1/hook/rename으로."""
         return {"session": eng(request).rename(sid, body.title, "집주인이")}
 
@@ -380,7 +387,7 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         return {"ok": True}
 
     @app.delete("/v1/sessions/{sid}/waiting/{wid}")
-    def cancel_waiting(request: Request, sid: int, wid: int):
+    async def cancel_waiting(request: Request, sid: int, wid: int):
         """대기 메시지 [취소](LEADER-700): 그 하나를 보내지 않고 뺀다 → {item: {id, text, files}}(앱이 입력창에 되돌린다). 없으면 404."""
         return {"item": eng(request).cancel_waiting(sid, wid)}
 
@@ -427,7 +434,7 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         return eng(request).worktree_info(sid)
 
     @app.post("/v1/sessions/{sid}/reopen")
-    def reopen(request: Request, sid: int):
+    async def reopen(request: Request, sid: int):
         return {"session": eng(request).reopen(sid)}
 
     # ── 예약 (DV-544 앱 화면 — 스킬 /v1/hook/schedule과 같은 표) ──
@@ -458,7 +465,7 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
 
     @app.post("/v1/schedules/{schedule_id}/run")
     async def run_schedule(request: Request, schedule_id: int):  # 세션을 여는 것은 엔진 이벤트 루프에서(create_session과 같게)
-        return eng(request).run_schedule_now(schedule_id)
+        return await eng(request).run_schedule(schedule_id)
 
     @app.get("/v1/cron/preview")
     def preview(request: Request, expr: str, n: int = 5):
@@ -470,11 +477,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         return eng(request).store.tf_links(session)
 
     @app.post("/v1/sessions/{sid}/tf")
-    def tf_notify(request: Request, sid: int, body: TfNotifyIn):
+    async def tf_notify(request: Request, sid: int, body: TfNotifyIn):  # 깨우기 타이머(Task)를 루프에서 만든다
         return eng(request).tf.notify(sid, [i.model_dump() for i in body.items])
 
     @app.post("/v1/asks/{ask_id}")
-    def answer(request: Request, ask_id: int, body: AnswerIn):
+    async def answer(request: Request, ask_id: int, body: AnswerIn):  # 기다리는 Future를 루프에서 푼다
         return eng(request).answer(ask_id, body.choice)
 
     # ── 이벤트 스트림 (설계 5.2) ──
@@ -538,11 +545,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     # ── 그리핀 스킬 (훅 토큰, DV-436) ──
     @app.post("/v1/hook/file")
     async def hook_file(request: Request, body: SkillIn):
-        return eng(request).send_file(body.session, body.turn, body.path, body.name)
+        return await eng(request).send_file(body.session, body.turn, body.path, body.name)
 
     @app.post("/v1/hook/spawn")
     async def hook_spawn(request: Request, body: SkillIn):
-        return eng(request).spawn(body.session, body.turn, body.prompt, body.title)
+        return await eng(request).spawn(body.session, body.turn, body.prompt, body.title)
 
     @app.post("/v1/hook/rename")
     async def hook_rename(request: Request, body: SkillIn):
