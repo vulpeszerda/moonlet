@@ -1131,7 +1131,7 @@ def test_notify_skill_pushes_to_owner_and_skips_that_turn_end(client):
     w.handle({"type": "event", "seq": 11, "session": 7, "turn": 3, "kind": "notice", "data": {"text": "그냥 안내"}})
     w.handle({"type": "event", "seq": 12, "session": 7, "turn": 3, "kind": "turn_end", "data": {"status": "ok", "result": "보냈어요"}})
     client.portal.call(w.flush)
-    assert push.sent == [("tok-android-0001", {
+    assert [(t, _unmarked(d)) for t, d in push.sent] == [("tok-android-0001", {
         "type": "notice", "title": "농담 하나", "body": "왜 개발자는 바다에 안 갈까요? 버그가 무서워서요.", "menu": "admin.cc",
         "route": "admin.cc/session", "params": '{"s": 7}', "tag": "cc:7:notify:10"})]
     push.sent.clear()
@@ -1146,8 +1146,8 @@ def test_notify_skill_pushes_to_owner_and_skips_that_turn_end(client):
         ("cc:7:notify:21", "그리핀 알림", "둘"), ("cc:8", "그리핀: 턴이 끝났어요", "끝")]
     assert {t for t, _ in push.sent} == {"tok-android-0001"}
     # 집주인이 그 세션을 열면 보낸 알림도 지워진다(같은 화면을 가리킴)
-    for tag in ("cc:7:notify:10", "cc:7:notify:20", "cc:7:notify:21"):
-        assert board.shown[tag][1:] == ("admin.cc/session", {"s": "7"})
+    owner_id = client.app.state.db.open().scalar(select(User.id).where(User.email == OWNER))
+    assert board.matches(owner_id, "admin.cc/session", {"s": "7"}) == ["cc:7", "cc:7:notify:10", "cc:7:notify:20", "cc:7:notify:21"]
 
 
 def test_notice_cleared_on_all_devices_when_session_opened(client):
@@ -1172,8 +1172,10 @@ def test_notice_cleared_on_all_devices_when_session_opened(client):
     assert push.sent == []  # 다른 세션
     assert _screen(client, owner, "admin.cc/session", {"s": "7", "pages": "2"}).status_code == 200
     client.portal.call(board.push.drain)
-    assert sorted(push.sent) == [("tok-android-0001", {"type": "notice_clear", "tag": "cc:7"}),
-                                 ("tok-android-0003", {"type": "notice_clear", "tag": "cc:7"})]
+    assert sorted((t, _unmarked(d)) for t, d in push.sent) == [("tok-android-0001", {"type": "notice_clear", "tag": "cc:7"}),
+                                                              ("tok-android-0003", {"type": "notice_clear", "tag": "cc:7"})]
+    # 다른 기기도 놓친 지우기를 조회로 맞춘다 — 읽음 표지(#589)
+    assert [(s["tag"], s["state"]) for s in client.get("/api/notices", headers=owner).json()] == [("cc:7", "read")]
     push.sent.clear()
     assert _screen(client, owner, "admin.cc/session", {"s": "7"}).status_code == 200
     assert push.sent == []  # 이미 지움
@@ -1193,7 +1195,13 @@ def test_notice_cleared_when_linked_tf_decision_answered(client):
     assert push.sent == []
     client.portal.call(board.resolve_tickets, ["UP-1"])
     client.portal.call(board.push.drain)  # 지우기는 푸시 줄에서 뒤에 간다(#587)
-    assert push.sent == [("tok-a", {"type": "notice_clear", "tag": "cc:5"})]
+    assert [(t, _unmarked(d)) for t, d in push.sent] == [("tok-a", {"type": "notice_clear", "tag": "cc:5"})]
+
+
+def _unmarked(payload: dict) -> dict:
+    """순서 표지(rev·expires, #589)를 뺀 푸시 — 표지는 test_notices.py가 본다."""
+    assert payload["rev"].isdigit() and payload["expires"].isdigit()
+    return {k: v for k, v in payload.items() if k not in ("rev", "expires")}
 
 
 class _FakePush:

@@ -13,8 +13,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.stellaforge.moonlet.core.messaging.InboxMessage
+import com.stellaforge.moonlet.core.messaging.NoticeLedger
+import com.stellaforge.moonlet.core.messaging.NoticeState
 
-class MessageNotifier(private val context: Context) {
+class MessageNotifier(private val context: Context, private val ledger: NoticeLedger) {
 
     fun ensureChannel() {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -46,9 +48,13 @@ class MessageNotifier(private val context: Context) {
         notify(message.id, notification)
     }
 
-    /** 서버가 보낸 tf 의견 요청(type=tf_ask). 누르면 그 티켓 화면(menu·route·params)을 연다. */
-    fun showTfAsk(data: Map<String, String>) {
+    /**
+     * 서버가 보낸 tf 의견 요청(type=tf_ask). 누르면 그 티켓 화면(menu·route·params)을 연다.
+     * 지운 뒤 늦게 온 옛 푸시·만료된 푸시는 띄우지 않는다(#589). [display]가 false(앱을 쓰는 중)면 기억만 한다.
+     */
+    suspend fun showTfAsk(data: Map<String, String>, display: Boolean) {
         val ticket = data["ticket"] ?: return
+        if (!ledger.admit(NoticeLedger.key(NoticeLedger.TF_ASK, ticket), data.rev, data.expires) || !display) return
         val intent = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(MainActivity.EXTRA_MENU, data["menu"])
@@ -74,10 +80,12 @@ class MessageNotifier(private val context: Context) {
     /**
      * 서버가 보낸 범용 알림(type=notice: title·body·menu·route·params·tag). 누르면 그 화면을 연다.
      * 같은 tag면 한 알림으로 합친다. 비공개 작업은 서버가 본문 없이 "비공개 작업 완료"만 보낸다.
+     * 지운 뒤 늦게 온 옛 푸시·만료된 푸시는 띄우지 않는다(#589). [display]가 false(앱을 쓰는 중)면 기억만 한다.
      */
-    fun showNotice(data: Map<String, String>) {
+    suspend fun showNotice(data: Map<String, String>, display: Boolean) {
         val title = data["title"] ?: return
-        val tag = "notice:" + (data["tag"] ?: title)
+        val tag = NoticeLedger.key("notice", data["tag"] ?: title)
+        if (!ledger.admit(tag, data.rev, data.expires) || !display) return
         val intent = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(MainActivity.EXTRA_MENU, data["menu"])
@@ -96,17 +104,25 @@ class MessageNotifier(private val context: Context) {
         notify(tag, builder.build())
     }
 
-    /** 서버가 보낸 type=tf_ask_clear: 답했거나 취소된 의견 요청의 알림을 지운다(없으면 아무 일 없음). */
-    fun clearTfAsk(data: Map<String, String>) {
-        val ticket = data["ticket"] ?: return
-        NotificationManagerCompat.from(context).cancel("tf:$ticket", 0)
+    /** 서버가 보낸 type=tf_ask_clear: 답했거나 취소된 의견 요청의 알림을 지운다(없으면 아무 일 없음). 새 요청 뒤에 늦게 온 옛 지우기는 버린다. */
+    suspend fun clearTfAsk(data: Map<String, String>) {
+        val key = NoticeLedger.key(NoticeLedger.TF_ASK, data["ticket"] ?: return)
+        if (ledger.clear(key, data.rev, data.expires)) NotificationManagerCompat.from(context).cancel(key, 0)
     }
 
     /** 서버가 보낸 type=notice_clear: 해결된 건(어느 기기에서든 그 화면을 엶 등)의 범용 알림을 지운다. tag는 showNotice와 같다. */
-    fun clearNotice(data: Map<String, String>) {
-        val tag = data["tag"] ?: return
-        NotificationManagerCompat.from(context).cancel("notice:$tag", 0)
+    suspend fun clearNotice(data: Map<String, String>) {
+        val key = NoticeLedger.key("notice", data["tag"] ?: return)
+        if (ledger.clear(key, data.rev, data.expires)) NotificationManagerCompat.from(context).cancel(key, 0)
     }
+
+    /** 서버 조회(`GET /api/notices`)로 놓친 지우기를 맞춘다 — 앱 시작·복귀 때(#589). */
+    suspend fun sync(states: List<NoticeState>) {
+        for (key in ledger.reconcile(states)) NotificationManagerCompat.from(context).cancel(key, 0)
+    }
+
+    private val Map<String, String>.rev get() = this["rev"]?.toLongOrNull()
+    private val Map<String, String>.expires get() = this["expires"]?.toLongOrNull()
 
     private fun notify(tag: String, notification: Notification) {
         if (Build.VERSION.SDK_INT >= 33 &&

@@ -549,8 +549,8 @@ class StudioWatcher:
                 return
             tokens = list(session.scalars(select(Device.push_token).where(
                 Device.user_id == user.id, Device.platform == "android", Device.push_token.is_not(None))))
-        if self.notices is not None:
-            self.notices.record(payload, {user.id})
+        if self.notices is not None:  # 남기고 순서 표지(rev)를 붙인다(#589)
+            payload = self.notices.record(payload, {user.id})
         for token in tokens:
             self.push.submit(token, payload, label=f"미디어 작업 완료 알림 {tool_name} {job}")
 

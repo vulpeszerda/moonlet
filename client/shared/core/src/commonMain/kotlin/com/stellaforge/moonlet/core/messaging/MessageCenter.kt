@@ -2,6 +2,7 @@ package com.stellaforge.moonlet.core.messaging
 
 import com.russhwolf.settings.Settings
 import com.stellaforge.moonlet.core.auth.AuthGuard
+import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.network.MoonletApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,6 +71,14 @@ class MessageCenter(
     suspend fun refreshInbox() {
         guard.forCurrentUser({ api.messages() }) { _inbox.value = it }
     }
+
+    /** 기기 알림 상태(issue #589) — 놓친 지우기 푸시를 맞출 때. 서버에 닿지 못했거나 옛 서버(404)면 null. */
+    suspend fun noticeStates(): List<NoticeState>? =
+        try {
+            api.notices()
+        } catch (e: ApiException) {
+            null
+        }
 
     internal suspend fun registerDevice(pushToken: String?) {
         api.registerDevice(DeviceRegisterRequest(device.deviceId, device.platform.wire, pushToken))

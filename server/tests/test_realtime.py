@@ -234,8 +234,10 @@ def test_cc_flush_ui_is_not_held_by_stuck_fcm_and_clear_follows_create(client, m
     started = time.monotonic()
     client.portal.call(w.flush)
     assert hub.sent and hub.sent[0][0] - started < 1.0 and push.sent == []
-    assert board.shown["cc:7"][0] == {owner_id}
-    client.portal.call(board.clear, "cc:7")  # 화면을 엶 → 지우기(줄 뒤에 섬, 기다리지 않음)
+    assert board.matches(owner_id, "admin.cc/session", {"s": "7"}) == ["cc:7"]
+    client.portal.call(board.seen, owner_id, "admin.cc/session", {"s": "7"})  # 화면을 엶 → 지우기(줄 뒤에 섬, 기다리지 않음)
     client.portal.call(push.hold.set)
     client.portal.call(lane.drain)
     assert [d["type"] for _, d in push.sent] == ["notice", "notice_clear"]
+    # 줄이 순서를 지키지 못해도 앱이 거르게 지우기의 rev가 만들기보다 크다(#589)
+    assert int(push.sent[1][1]["rev"]) > int(push.sent[0][1]["rev"])
