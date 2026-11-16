@@ -293,9 +293,9 @@ data class Choice(val id: String = "", val label: String = "")
 @Serializable
 data class ModelLine(val name: String = "", val id: String = "", @SerialName("do") val action: GriffinDo? = null)
 
-/** 레포 고르기 시트의 한 줄(이름 · 폴더 경로). */
+/** 레포 고르기 시트의 한 줄(이름 · 폴더 경로). [closed]는 그 레포의 보관한 세션 수(`/api/cc/state`만 — 홈 레포 줄 글, DV-928). */
 @Serializable
-data class RepoChoice(val id: String = "", val name: String = "", val path: String = "")
+data class RepoChoice(val id: String = "", val name: String = "", val path: String = "", val closed: Int = 0)
 
 /**
  * 새 세션의 레포 줄(LEADER-791, UX-162): 지금 레포([id]·[name]·[path]) + [바꾸기] 시트에 띄울 레포들([items] — 최근에 일한 것이 위).
@@ -347,13 +347,56 @@ data class GriffinBackend(
     val model: ComposerTool? = null,
 )
 
-/** 그리핀 도메인 데이터(DV-924, `GET /api/cc/state`): 레포(최근에 일한 것이 위) · 에이전트. 엔진이 꺼져 있으면 [off]. */
+/**
+ * 그리핀 도메인 데이터(DV-924, `GET /api/cc/state`): 레포(최근에 일한 것이 위) · 에이전트. 엔진이 꺼져 있으면 [off].
+ * 2단계(DV-928): 열린 세션 요약([sessions], 엔진 순서 — 없으면 이 길을 모르는 옛 서버라 목록은 옛 길) · 예약 기능이 있나([schedules]) ·
+ * 만들기 시작할 때의 cc 이벤트 번호([seq] — 이보다 새 이벤트로 고친 세션은 이 데이터로 덮지 않는다).
+ */
 @Serializable
 data class GriffinState(
     val v: Int = 1,
     val off: Boolean = false,
+    val seq: Long = 0,
     val repos: List<RepoChoice> = emptyList(),
     val backends: List<GriffinBackend> = emptyList(),
+    val sessions: List<GriffinSummary>? = null,
+    val schedules: Boolean = false,
+)
+
+/**
+ * 열린 세션 요약(DV-928, 서버 cc.session_summary — 엔진 세션 값 그대로). 홈·세션 목록 줄 글은 앱이 이것으로 만든다(ui GriffinRows).
+ * 빈 값은 서버가 싣지 않는다.
+ */
+@Serializable
+data class GriffinSummary(
+    val id: Int,
+    val title: String? = null,
+    @SerialName("repo_id") val repoId: Int = 0,
+    @SerialName("repo_name") val repoName: String? = null,
+    val backend: String? = null,
+    val status: String = "idle",
+    val unread: Boolean = false,
+    val failed: Boolean = false,
+    val asks: Int = 0,
+    @SerialName("updated_at") val updatedAt: Double? = null,
+    @SerialName("worktree_path") val worktreePath: String? = null,
+    @SerialName("schedule_id") val scheduleId: Int? = null,
+    val branch: String? = null,
+    val model: String? = null,
+    @SerialName("model_name") val modelName: String? = null,
+    @SerialName("cost_usd") val costUsd: Double? = null,
+)
+
+/**
+ * 웹소켓 `{"type":"cc"}`(DV-928): 서버 1초 묶음에서 바뀐 세션 요약([sessions])·빠진 세션([gone]).
+ * [repos]면 레포 목록이나 레포별 보관 수가 바뀌어 `GET /api/cc/state`를 다시 받는다.
+ */
+@Serializable
+data class GriffinEvent(
+    val seq: Long = 0,
+    val sessions: List<GriffinSummary> = emptyList(),
+    val gone: List<Int> = emptyList(),
+    val repos: Boolean = false,
 )
 
 /**
@@ -719,6 +762,8 @@ data class SessionRow(
     val swipe: ListAction? = null,
     val asks: Int = 0,
     @SerialName("do") val action: GriffinDo? = null,
+    /** 보관함 줄의 세션 요약(DV-928) — [다시 시작]을 누르면 응답 전에 저장소 열린 목록에 얹는다. */
+    val summary: GriffinSummary? = null,
 )
 
 /**

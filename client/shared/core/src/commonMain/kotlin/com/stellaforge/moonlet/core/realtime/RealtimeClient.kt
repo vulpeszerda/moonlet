@@ -53,6 +53,8 @@ class RealtimeClient(
     private val onMessage: suspend (InboxMessage) -> Unit,
     private val onAuthRejected: () -> Unit = {},
     private val onUiInvalidate: (Set<String>) -> Unit = {},
+    /** 그리핀 목록 이벤트({"type":"cc"}, DV-928) — ack 없이. 받기 루프를 막지 않게 바로 돌아와야 한다. */
+    private val onGriffin: (JsonObject) -> Unit = {},
     /** 원격 조종 rc·rc_off 프레임(core/remote). 받기 루프를 막지 않게 바로 돌아와야 한다. */
     private val onRemoteCommand: (JsonObject) -> Unit = {},
     /** ready를 받을 때마다(연결마다). */
@@ -201,6 +203,7 @@ class RealtimeClient(
                                 .getOrNull()
                                 ?.let(onUiInvalidate)
                         }
+                        "cc" -> onGriffin(obj)
                         "rc", "rc_off" -> onRemoteCommand(obj)
                     }
                 }

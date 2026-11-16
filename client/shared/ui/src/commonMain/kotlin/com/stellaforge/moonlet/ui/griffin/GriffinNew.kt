@@ -55,8 +55,10 @@ import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinNew
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinState
+import com.stellaforge.moonlet.core.griffin.GriffinSummary
 import com.stellaforge.moonlet.core.griffin.ModelLine
 import com.stellaforge.moonlet.core.griffin.NeedRepo
+import com.stellaforge.moonlet.core.griffin.NewPicks
 import com.stellaforge.moonlet.core.griffin.RepoChoice
 import com.stellaforge.moonlet.core.griffin.RepoGit
 import com.stellaforge.moonlet.core.griffin.RepoLine
@@ -270,6 +272,7 @@ internal class GriffinNewState(
         first?.let { r ->
             chosen = r
             params = params + ("r" to r.id)
+            restorePicks(r.id, st)
         }
         if (!filled) {
             filled = true
@@ -413,6 +416,28 @@ internal class GriffinNewState(
     /** 새 세션 OpenCode 모델 고르기 화면에서 고른 모델(DV-924) — 이 화면의 앱 상태로. */
     fun pickModel(id: String) {
         model = id
+        keepPicks()
+    }
+
+    /**
+     * 이 레포에서 고르고 보내지 않은 것(에이전트·모델·노력·worktree)을 이어 쓴다(DV-928 — 옛 길에서 서버가 레포별로 6시간 기억하던 것과 같다).
+     * 그 에이전트가 이제 없으면 쓰지 않는다. 링크의 에이전트(b)보다 앞선다(서버 _draft와 같다).
+     */
+    private fun restorePicks(rid: String, st: GriffinState) {
+        val p = store.picks(rid) ?: return
+        if (st.backends.none { it.name == p.agent && it.pick == "repo" }) return
+        agent = p.agent
+        model = p.model
+        effort = p.effort
+        worktree = p.worktree
+    }
+
+    /** 고른 것을 저장소에 둔다 — 화면을 닫았다 다시 열어도 이 레포는 이것으로 시작한다. */
+    private fun keepPicks() {
+        if (mode != NewMode.App) return
+        val rid = chosen?.id ?: return
+        val ag = shownAgent ?: return
+        store.keepPicks(rid, NewPicks(ag, model, effort, worktree))
     }
 
     /** SDUI 액션이 읽는 form: 글(text) · 맡긴 파일(files) · 고른 레포(repo) · 고른 에이전트(backend). */
@@ -440,6 +465,7 @@ internal class GriffinNewState(
             arg("model")?.let { model = it }
             arg("effort")?.let { effort = it }
             arg("wt")?.let { worktree = it == "1" }
+            keepPicks()
             return
         }
         val key = "$name:$args"
@@ -486,6 +512,7 @@ internal class GriffinNewState(
             model = ""
             effort = ""
             worktree = false
+            keepPicks()
             return
         }
         agent = id
@@ -505,6 +532,7 @@ internal class GriffinNewState(
             chosen = st.repos.firstOrNull { it.id == id } ?: RepoChoice(id)
             params = params + ("r" to id)
             refreshGit()
+            keepPicks() // 고른 에이전트·모델은 그대로 새 레포로(1단계와 같다) — 그 레포의 기억도 이것으로
             return
         }
         val line = data?.repoLine ?: return
@@ -602,6 +630,9 @@ internal class GriffinNewState(
                     // 앱 상태: 고른 값을 실어 전용 길로(브랜치 칩 응답 전이어도 — 브랜치는 그 레포 지금 브랜치). 열리면 옛 길과 같이 스택이 대화로 바꾼다
                     val sid = repo.start(request)
                     opened = true
+                    // 보냈으니 이 레포에서 고른 것은 잊는다(서버 start가 draft를 지우던 것과 같다). 새 세션 줄은 저장소 목록에 먼저 얹는다(DV-928)
+                    chosen?.id?.let { store.keepPicks(it, null) }
+                    if (store.hasSessions) store.show(startedSummary(sid)).done()
                     run(listOf(JsonObject(mapOf("type" to JsonPrimitive("back"))), navigate(GRIFFIN_SESSION_ROUTE, mapOf("s" to sid.toString()))))
                     return@launch
                 }
@@ -643,6 +674,16 @@ internal class GriffinNewState(
         val first = sent?.text.orEmpty().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(60)
         return where to SessionRow(sid, first ?: d.title, detail = "방금", state = "running",
             action = GriffinDo(route = GRIFFIN_SESSION_ROUTE, params = mapOf("s" to sid.toString())))
+    }
+
+    /**
+     * 세션 [sid]가 열렸을 때 저장소에 먼저 얹을 요약(DV-928): 제목 = 보낸 첫 글 첫 줄(60자, 비면 상단 바 제목) · 고른 레포·에이전트 · 진행 중 ·
+     * 마지막 활동 지금. 줄 글(아래 줄 "방금" 등)은 목록이 요약으로 만든다. 서버 요약이 cc 이벤트로 오면 그것으로 바뀐다.
+     */
+    private fun startedSummary(sid: Int): GriffinSummary {
+        val first = sent?.text.orEmpty().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(60)
+        return GriffinSummary(sid, title = first ?: data?.title, repoId = chosen?.id?.toIntOrNull() ?: 0, repoName = chosen?.name,
+            backend = shownAgent, status = "running")
     }
 
     /**

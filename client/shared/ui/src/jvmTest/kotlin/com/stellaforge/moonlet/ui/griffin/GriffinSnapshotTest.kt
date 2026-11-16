@@ -80,7 +80,18 @@ class GriffinSnapshotTest {
             val name = file.nameWithoutExtension
             // 레포 목록(admin-cc)만 params 없음 — 세션 목록·보관함은 앱처럼 params가 있어야 거르기 버튼이 나온다
             val params = if (name == "admin-cc") emptyMap() else mapOf("r" to name)
-            val state = { GriffinListState(FixedRepo(list = list), params, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } } }
+            // 홈·세션 목록은 새 앱 길로(DV-928): 같은 순간의 저장소 데이터(griffin/store/)로 앱이 줄 글을 만든다 — 그림이 서버 목록 데이터로 그린 것과 같아야 한다
+            val stored = File(dir, "griffin/store/$name.json").takeIf { it.exists() }?.let { json.parseToJsonElement(it.readText()).jsonObject }
+            val state = {
+                if (stored == null) GriffinListState(FixedRepo(list = list), params, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+                else {
+                    val st = json.decodeFromJsonElement(GriffinState.serializer(), stored["state"]!!)
+                    val repo = FixedRepo(list = list, state = st)
+                    val at = stored["now"]!!.jsonPrimitive.content.toDouble()
+                    val where = stored["params"]!!.jsonObject.mapValues { it.value.jsonPrimitive.content }
+                    GriffinListState(repo, where, CoroutineScope(Dispatchers.Unconfined), store = GriffinData(repo), now = { at }).also { runBlocking { it.load() } }
+                }
+            }
             val screen: @Composable () -> Unit = {
                 Phone { GriffinListScreen(remember { state() }, emptyFlow(), remember { LazyListState() }, title = null, onBack = {}, onOpen = { _, _ -> }, live = false) }
             }
@@ -207,7 +218,9 @@ class GriffinSnapshotTest {
         private val list: GriffinList? = null,
         private val new: GriffinNew? = null,
         private val page: GriffinPage? = null,
+        private val state: GriffinState? = null,
     ) : GriffinRepository {
+        override suspend fun state() = state
         override suspend fun page(route: String, params: Map<String, String>) = page!!
         override suspend fun view(sid: Int, pages: Int, since: Int?) = view!!
         override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()

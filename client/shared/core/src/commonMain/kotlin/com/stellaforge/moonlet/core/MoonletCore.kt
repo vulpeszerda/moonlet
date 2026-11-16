@@ -119,8 +119,11 @@ class MoonletCore(private val platform: PlatformServices) {
         // 서버가 토큰을 거부하면 /api/me로 확인해 세션 만료 처리를 태운다.
         onAuthRejected = { scope.launch { session.refresh() } },
         onUiInvalidate = ui::invalidate,
+        // 그리핀 저장소는 화면(메인 스레드)이 읽고 고치므로 이벤트도 메인에서 얹는다(DV-928)
+        onGriffin = { frame -> scope.launch(Dispatchers.Main) { griffinData.receive(frame) } },
         onRemoteCommand = { remote?.onFrame(it) },
-        onReady = { remote?.onConnected() },
+        // 다시 붙으면 그리핀 저장소도 다시 받는다 — 끊긴 동안 놓친 cc 이벤트를 메운다
+        onReady = { remote?.onConnected(); scope.launch(Dispatchers.Main) { griffinData.receive(null) } },
         beforeFirstConnect = route::awaitFirstProbe,
         onConnectFailed = route::fallback,
     )

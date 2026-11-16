@@ -231,7 +231,7 @@ internal class GriffinPageState(
     fun key(name: String, args: JsonObject = JsonObject(emptyMap())) = "$name:$args"
 
     /** 서버에 묻기 전에 세션 목록을 먼저 바꾼다 — 제목 바꾸기만(UX-161). 되돌릴 수 있고 실패가 드문 동작이라서다. */
-    private fun guess(name: String): List<GriffinListState.Pending> {
+    private fun guess(name: String): List<Guess> {
         if (route != RENAME_ROUTE || name != "rename") return emptyList()
         val sid = params["s"]?.toIntOrNull() ?: return emptyList()
         val title = fields["title"]?.trim().takeUnless { it.isNullOrEmpty() } ?: return emptyList()
