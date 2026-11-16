@@ -14,7 +14,7 @@ import time
 import httpx
 import pytest
 
-from moonlet_server.ccengine import runner
+from moonlet_server.ccengine import files, runner
 from moonlet_server.ccengine.api import create_engine_app
 from moonlet_server.ccengine.runner import Engine
 from moonlet_server.ccengine.store import Store
@@ -154,7 +154,7 @@ def test_slow_file_copy_does_not_block_health(eng, repo, tmp_path, monkeypatch):
     src = tmp_path / "밖/큰파일.bin"
     src.parent.mkdir()
     src.write_bytes(b"x" * 1000)
-    monkeypatch.setattr(runner.shutil, "copyfile", _slow(runner.shutil.copyfile))
+    monkeypatch.setattr(files.shutil, "copyfile", _slow(files.shutil.copyfile))
     out: list = []
     times = _health_while(eng, lambda: out.append(_cc(eng, sid, f"send-file {src}")))
     assert max(times) < 0.5, times

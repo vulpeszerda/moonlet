@@ -219,7 +219,7 @@ class GrokBackend:
         """턴 전에 worktree를 붙여야 하나(LEADER-623). 기본은 claude처럼 레포 폴더의 지금 브랜치 — 붙이지 않는다("").
         - "again": worktree에서 태어난 세션의 폴더가 없어짐(보관 때 지움 등) — 남긴 브랜치로 다시 붙인다(대화가 그 폴더에 묶여 있다).
         - "strict": strict 레포의 새 대화 — 이 CLI에는 첫 쓰기 게이트가 없어, 대화가 태어나기 전에 worktree로."""
-        from ..runner import _git_out
+        from ..workspace import _git_out
         if s["workspace"] == "folder":
             return ""
         if s["workspace"] == "worktree" and s["worktree_path"] and Path(s["worktree_path"]).is_dir():

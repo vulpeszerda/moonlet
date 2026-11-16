@@ -18,6 +18,8 @@
   알림 메모(bg_notes 등)는 루프에서만 바꾼다 — 이것을 건드리는 HTTP endpoint는 `async def`다. 느린 git·파일 복사는
   `asyncio.to_thread`로 worker에 맡기되, worker 함수는 경로·값만 받아 결과를 돌려주고 실행 상태를 만지지 않는다.
   DB(Store)는 스레드 어디서나 쓸 수 있다(1단계 잠금). emit은 어느 스레드에서 불러도 루프가 seq 순서로 보낸다(_push).
+- 그 worker 일은 Engine 밖에 있다: 작업 폴더 git(worktree·브랜치·strict)은 `workspace`, 올린·맡긴·보낸 파일 폴더와
+  경로 검사는 `files`. 둘 다 세션 DB·실행 상태를 모르고 값만 받는다. Engine은 세션을 읽어 넘기고, 결과로 세션을 고치고 알림을 낸다.
 """
 
 import asyncio
@@ -28,9 +30,7 @@ import logging
 import os
 import re
 import shlex
-import shutil
 import signal
-import subprocess
 import sys
 import threading
 import time
@@ -39,13 +39,16 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import bang, cron, regen, worker
+from . import bang, cron, regen, worker, workspace
+from . import files as filestore
 from .backends import BACKENDS, Backend
 from .config import EngineConfig
+from .errors import EngineError
 from .gate import needs_workspace_choice, tf_guards
 from .parser import parse_line, tool_summary
 from .store import Store
 from .tflink import TICKET, TfDesk
+from .workspace import _git_out, add_worktree, git_state, is_git_top, set_policy
 
 log = logging.getLogger(__name__)
 
@@ -105,11 +108,6 @@ def title_check_turn(n: int) -> bool:
     """n번째 에이전트 턴(1부터)이 제목 점검 턴인가: 1, 5, 10, 15…"""
     return n == 1 or n % TITLE_EVERY == 0
 CHOICE_MAX, CHOICE_LEN = 10, 200
-UPLOAD_MAX = 500 * 1024 * 1024  # 올리는 파일 한 개(P3·LEADER-549 휴대폰 동영상). 큰 파일은 앱이 조각으로 나눠 이어 붙인다
-CHUNK_MAX = 20 * 1024 * 1024  # 한 요청에 싣는 조각(또는 나누지 않은 파일) 하나 — 요청이 Cloudflare 한도(100MB)보다 한참 작게
-STAGED = "st_"  # 세션 없이 맡긴 파일 id 앞머리(DV-432 — 새 세션 화면은 세션을 만들기 전에 올린다)
-STAGED_TTL = 24 * 3600  # 쓰이지 않은 맡긴 파일을 지우는 나이
-FILE_MAX = 50 * 1024 * 1024  # 받는 파일 한 개(설계 5.1)
 UPLOAD_NOTE = "(Moonlet 안내) 집주인이 Moonlet 앱에서 파일을 올렸다. 아래 절대 경로에서 읽어라:"
 _STDOUT_LIMIT = 10 * 1024 * 1024
 TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer", "cancel"))
@@ -122,12 +120,6 @@ def mcp_servers() -> dict[str, dict]:
     grok·Codex·OpenCode는 각자 설정 꼴로 받는다(DV-618 — 모든 에이전트 세션이 같은 도구를 쓴다)."""
     return {name: {"command": sys.executable, "args": ["-m", f"moonlet_server.ccengine.{mod}"], "env": {"PYTHONPATH": str(SERVER_DIR)}}
             for name, mod in (("moonlet", "permission_mcp"), ("moonlet_tf", "tf_mcp"))}
-
-
-class EngineError(Exception):
-    def __init__(self, code: str, detail: str, status: int = 400):
-        super().__init__(detail)
-        self.code, self.detail, self.status = code, detail, status
 
 
 @dataclass
@@ -229,6 +221,7 @@ class Engine:
         self.mcp_file = cfg.data_dir / "mcp.json"
         self.tf_mcp_file = cfg.data_dir / "tf_mcp.json"  # moonlet_tf 서버(AR-32, LEADER-484) — 승인 서버와 따로
         self.tf = TfDesk(self)
+        self.files = filestore.FileStore(cfg.data_dir)  # 올린·맡긴·보낸 파일 폴더(#574 4단계)
         self._spawned: collections.deque[float] = collections.deque()
         self._scheduler: asyncio.Task | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -726,21 +719,16 @@ class Engine:
     def worktree_info(self, sid: int) -> dict:
         """보관 전 확인: worktree 경로·브랜치 · 커밋 안 한 변경(`git status --porcelain` 줄, changes_count None = 확인 못 함)
         · 레포 HEAD에 없는 커밋 수(ahead). worktree가 없으면 path None."""
+        return workspace.worktree_status(*self._worktree_of(sid))
+
+    def _worktree_of(self, sid: int) -> tuple[str | None, str, str | None]:
+        """worktree_status에 넘길 값(worktree 경로 · 레포 폴더 · 브랜치)."""
         s = self._session(sid)
-        path = s["worktree_path"]
-        info = {"path": None, "branch": s["branch"], "changes": [], "changes_count": 0, "ahead": 0}
-        if not path or not Path(path).is_dir():
-            return info
-        code, out = _git_sync(path, "status", "--porcelain")
-        changes = out.splitlines() if code == 0 else []
-        repo = self.store.repo(s["repo_id"]) or {}
-        code_b, base = _git_sync(repo.get("path") or path, "rev-parse", "HEAD")
-        code_a, ahead = _git_sync(path, "rev-list", "--count", f"{base}..HEAD") if code_b == 0 else (1, "")
-        return {**info, "path": path, "changes": changes[:20], "changes_count": len(changes) if code == 0 else None,
-                "ahead": int(ahead) if code_a == 0 and ahead.isdigit() else None}
+        return s["worktree_path"], (self.store.repo(s["repo_id"]) or {}).get("path") or "", s["branch"]
 
     async def _remove_worktree(self, sid: int) -> bool:
-        info = await asyncio.to_thread(self.worktree_info, sid)
+        path, repo_path, branch = self._worktree_of(sid)
+        info = await asyncio.to_thread(workspace.worktree_status, path, repo_path, branch)
         if not info["path"]:
             return False
         if info["changes_count"] != 0:
@@ -748,8 +736,7 @@ class Engine:
                    else "변경이 있는지 확인하지 못해")
             self.emit(sid, None, "notice", {"text": f"{why} worktree `{info['path']}`는 남겼어요"})
             return False
-        repo = self.store.repo(self._session(sid)["repo_id"]) or {}
-        code, err = await _git(repo.get("path") or info["path"], "worktree", "remove", info["path"])
+        code, err = await asyncio.to_thread(workspace.remove_worktree, repo_path or info["path"], info["path"])
         if code:
             self.emit(sid, None, "notice", {"text": f"worktree를 지우지 못해 남겼어요: {err[:200]}"})
             return False
@@ -793,86 +780,38 @@ class Engine:
         body = "\n\n".join(lines)[-HISTORY_MAX:]
         return f"{note}\n<지난 대화>\n{body}\n</지난 대화>" if body else ""
 
-    # ── 파일 (P3) ──
+    # ── 파일 (P3) — 폴더·검사는 files.FileStore, 여기는 세션을 보고 넘기는 facade ──
     def uploads_dir(self, sid: int) -> Path:
-        return self.cfg.data_dir / "uploads" / str(sid)
+        return self.files.uploads_dir(sid)
+
+    def outbox_dir(self, sid: int) -> Path:
+        return self.files.outbox_dir(sid)
 
     def upload(self, sid: int, name: str, data: bytes) -> dict:
         """집주인이 올린 파일을 세션 업로드 폴더에 둔다. 턴에는 send_message(files=)로 경로를 알린다."""
         if self._session(sid)["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
-        _check_upload(data)
-        path = _numbered(self.uploads_dir(sid), name)
-        path.write_bytes(data)
-        return {"file_id": path.name, "path": str(path), "name": path.name.split("-", 1)[1]}
-
-    def outbox_dir(self, sid: int) -> Path:
-        """moonlet-files로 보낸 파일의 복사본(DV-436). 보낸 뒤 원본을 지워도 [받기]가 된다."""
-        return self.cfg.data_dir / "outbox" / str(sid)
+        return self.files.save(sid, name, data)
 
     def stage(self, name: str, data: bytes, size: int | None = None) -> dict:
-        """세션 없이 파일 하나를 맡긴다(DV-432). 앱은 파일을 고르는 즉시 하나씩 올리고, 보낼 때 id만 실어 보낸다 —
-        한 요청에 여러 파일을 base64로 싣던 때는 개수를 4개로 묶어 둬야 했다. send_message가 세션 폴더로 옮긴다.
-        큰 파일은 첫 조각만 여기로, 나머지는 append로 이어 붙인다. size: 앱이 아는 전체 크기 — 넘으면 받기 전에 거절한다."""
-        _check_upload(data)
-        if size is not None and size > UPLOAD_MAX:
-            raise _too_big()
-        d = self.cfg.data_dir / "uploads" / "_staged"
-        d.mkdir(parents=True, exist_ok=True)
-        old = time.time() - STAGED_TTL
-        for p in d.iterdir():
-            with contextlib.suppress(OSError):
-                if p.stat().st_mtime < old:
-                    p.unlink()
-        safe = _safe_name(name)
-        path = d / f"{STAGED}{os.urandom(8).hex()}-{safe}"
-        path.write_bytes(data)
-        return {"file_id": path.name, "name": safe}
+        return self.files.stage(name, data, size)
 
     def append(self, file_id: str, data: bytes) -> dict:
-        """맡긴 파일 뒤에 다음 조각을 붙인다(LEADER-549). 다 붙인 크기가 UPLOAD_MAX를 넘으면 그 파일을 지우고 거절한다."""
-        _check_upload(data)
-        path = self._staged_path(file_id)
-        if path.stat().st_size + len(data) > UPLOAD_MAX:
-            path.unlink(missing_ok=True)
-            raise _too_big()
-        with path.open("ab") as f:
-            f.write(data)
-        return {"file_id": file_id, "name": file_id.split("-", 1)[1]}
+        return self.files.append(file_id, data)
 
     def _staged_path(self, file_id: str) -> Path:
-        path = self.cfg.data_dir / "uploads" / "_staged" / file_id
-        if "/" in file_id or not file_id.startswith(STAGED) or not path.is_file():
-            raise EngineError("bad_file", "올린 파일을 찾지 못했어요. 다시 붙여 주세요", 400)
-        return path
+        return self.files.staged(file_id)
 
     def _upload_path(self, sid: int, file_id: str) -> Path:
-        if file_id.startswith(STAGED):  # 맡긴 파일 → 이 세션 폴더로 옮긴다
-            src = self._staged_path(file_id)
-            dst = _numbered(self.uploads_dir(sid), file_id.split("-", 1)[1])
-            shutil.move(src, dst)
-            return dst
-        path = self.uploads_dir(sid) / file_id
-        if "/" in file_id or file_id.startswith(".") or not path.is_file():
-            raise EngineError("bad_file", "올린 파일을 찾지 못했어요", 400)
-        return path
+        return self.files.take(sid, file_id)
 
     def file_path(self, sid: int, raw: str) -> Path:
-        """세션 레포·worktree·업로드·보낸 파일 폴더 안의 파일만, 50MB까지(설계 5.1). 상대 경로는 작업 폴더 기준. .git 안은 주지 않는다."""
+        """세션 레포·worktree·업로드·보낸 파일 폴더 안의 파일만(files.readable). 상대 경로는 작업 폴더 기준."""
         s = self._session(sid)
         repo = self.store.repo(s["repo_id"]) or {}
         roots = [Path(r) for r in (repo.get("path"), s["worktree_path"]) if r] + [self.uploads_dir(sid), self.outbox_dir(sid)]
-        p = Path(raw).expanduser()
-        if not p.is_absolute():
-            p = Path(s["worktree_path"] if s["workspace"] == "worktree" and s["worktree_path"] else repo.get("path", "/")) / p
-        real = p.resolve()
-        if not any(real == r.resolve() or r.resolve() in real.parents for r in roots) or ".git" in real.parts:
-            raise EngineError("forbidden", "이 세션의 레포·worktree·올린 파일만 받을 수 있어요", 403)
-        if not real.is_file():
-            raise EngineError("not_found", "그런 파일이 없어요", 404)
-        if real.stat().st_size > FILE_MAX:
-            raise EngineError("too_big", f"{FILE_MAX // 1024 // 1024}MB가 넘는 파일은 받을 수 없어요", 413)
-        return real
+        base = s["worktree_path"] if s["workspace"] == "worktree" and s["worktree_path"] else repo.get("path", "/")
+        return filestore.readable(roots, base, raw)
 
     def rename(self, sid: int, title: str, by: str) -> dict:
         """제목 바꾸기(LEADER-581) — 앱 [⋮] '제목 바꾸기'와 세션 워커 스킬 moonlet-rename이 같이 쓴다.
@@ -1480,23 +1419,9 @@ class Engine:
         """moonlet-files: 파일을 세션 보낸 파일 폴더에 복사하고 `file` 이벤트(앱의 📎 줄 + [받기])를 낸다.
         복사(50MB까지)는 worker에서 — 자리(번호 붙은 이름)는 루프에서 먼저 잡아 함께 보낸 파일끼리 겹치지 않는다."""
         turn = self._live_turn(sid, turn_id)
-        p = Path(raw).expanduser()
-        if not p.is_absolute():
-            raise EngineError("bad_path", "절대 경로로 주세요", 400)
-        real = p.resolve()
-        if ".git" in real.parts or any(real == d.resolve() or d.resolve() in real.parents for d in self.cfg.protected_dirs):
-            raise EngineError("forbidden", "비밀 폴더나 .git 안 파일은 보낼 수 없어요", 403)
-        if not real.is_file():
-            raise EngineError("not_found", "그런 파일이 없어요", 404)
-        if real.stat().st_size > FILE_MAX:
-            raise EngineError("too_big", f"{FILE_MAX // 1024 // 1024}MB가 넘는 파일은 보낼 수 없어요", 413)
-        dest = _numbered(self.outbox_dir(sid), name or real.name)
-        dest.touch(exist_ok=False)
-        try:
-            await asyncio.to_thread(shutil.copyfile, real, dest)
-        except OSError as e:
-            dest.unlink(missing_ok=True)
-            raise EngineError("copy_failed", f"파일을 복사하지 못했어요: {e}", 500) from None
+        real = filestore.sendable(raw, self.cfg.protected_dirs)
+        dest = self.files.outbox_slot(sid, name or real.name)
+        await asyncio.to_thread(filestore.copy_out, real, dest)
         shown = dest.name.split("-", 1)[1]
         self.emit(sid, turn.id, "file", {"name": shown, "path": str(dest)})
         return {"ok": True, "name": shown, "path": str(dest)}
@@ -1730,9 +1655,7 @@ class Engine:
         return (self.store.repo(s["repo_id"]) or {}).get("path", "")
 
     def _worktree_plan(self, sid: int, repo: dict) -> tuple[Path, str]:
-        """세션 worktree 자리와 브랜치: `<worktrees>/<레포 이름>/<세션 번호>` · `moonlet/<세션 번호>`."""
-        name = re.sub(r"[^A-Za-z0-9._-]+", "-", repo["name"]).strip("-") or f"repo{repo['id']}"
-        return self.cfg.worktrees_dir / name / str(sid), f"moonlet/{sid}"
+        return workspace.worktree_plan(self.cfg.worktrees_dir, sid, repo)
 
     async def _make_worktree(self, sid: int, turn_id: int, always: str = "") -> None:
         """always: strict 레포라 새 대화를 worktree에서 시작하는 backend의 이름(첫 쓰기 게이트가 없는 grok·Codex·OpenCode).
@@ -1743,12 +1666,8 @@ class Engine:
             self.store.update_session(sid, workspace="folder")
             return
         dest, branch = self._worktree_plan(sid, repo)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        again = (await _git(repo["path"], "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"))[0] == 0
-        if again:
-            code, err = await _git(repo["path"], "worktree", "add", str(dest), branch)  # 보관 때 남긴 브랜치로 다시(DV-437)
-        else:
-            code, err = await _git(repo["path"], "worktree", "add", "-b", branch, str(dest), "HEAD")
+        again = await asyncio.to_thread(workspace.branch_exists, repo["path"], branch)  # 보관 때 남긴 브랜치로 다시(DV-437)
+        code, err = await asyncio.to_thread(add_worktree, repo["path"], dest, branch)
         if code:
             if always:
                 self.emit(sid, turn_id, "notice", {"text": f"worktree를 만들지 못했어요: {err[:200]}"})
@@ -1847,29 +1766,12 @@ class Engine:
         return await self.repo_git(repo_id)
 
     async def _switch(self, path: str, branch: str, in_worktree: bool, but: int | None = None) -> str:
-        """로컬 브랜치로 전환하고 앞 브랜치 이름을 돌려준다. 커밋하지 않은 변경이 있으면 바꾸지 않는다(옮기거나 버리지 않는다).
-        strict 레포(`ikran.policy=strict`)는 레포 폴더를 바꾸지 않고, worktree도 기본 브랜치로는 바꾸지 않는다(그 레포는 main에 바로 쓰지 않는다)."""
+        """로컬 브랜치로 전환하고 앞 브랜치 이름을 돌려준다. 바꿔도 되는지는 workspace.check_switch."""
         st = await asyncio.to_thread(git_state, path)
-        if not st.get("git"):
-            raise EngineError("not_git", "git 레포가 아니에요", 400)
-        if not st.get("top"):
-            raise EngineError("not_top", "git 레포 맨 위 폴더가 아니라 브랜치를 바꾸지 않아요", 400)
-        if branch not in st["branches"]:
-            raise EngineError("bad_branch", f"로컬 브랜치가 아니에요: {branch}", 400)
-        if branch == st["branch"]:
-            raise EngineError("same_branch", f"이미 `{branch}` 브랜치예요", 400)
-        if st["strict"] and not in_worktree:
-            raise EngineError("strict", "strict 레포라 레포 폴더의 브랜치는 바꾸지 않아요. 새 worktree에서 작업해 주세요", 409)
-        if st["strict"] and branch == st["default"]:
-            raise EngineError("strict", f"strict 레포라 기본 브랜치 `{branch}`(으)로는 바로 전환하지 않아요", 409)
-        if st["changes"] is None:
-            raise EngineError("unknown_changes", "커밋하지 않은 변경이 있는지 확인하지 못해 바꾸지 않았어요", 409)
-        if st["changes"]:
-            raise EngineError("dirty", f"커밋하지 않은 변경 {st['changes']}개가 있어 브랜치를 바꾸지 않았어요. "
-                                       "커밋하거나 되돌린 뒤 바꿔 주세요", 409)
-        if (other := self._busy_in(path, but)) is not None:
+        workspace.check_switch(st, branch, in_worktree)
+        if (other := self._busy_in(path, but)) is not None:  # 도는 턴은 루프가 안다
             raise EngineError("busy", f"세션 {other}이(가) 이 폴더에서 도는 중이라 바꾸지 않았어요", 409)
-        code, err = await asyncio.to_thread(_git_run, path, "switch", branch)
+        code, err = await asyncio.to_thread(workspace.switch, path, branch)
         if code:
             raise EngineError("git_failed", f"브랜치를 바꾸지 못했어요: {err[:300]}", 409)
         return st["branch"] or st.get("head") or "HEAD"
@@ -1903,28 +1805,6 @@ class Engine:
         self.emit(s["id"], None, "notice", {"text": notice, **data})
         if s["backend"] == "claude":
             self.bg_notes.setdefault(s["id"], []).append(note)
-
-
-def _check_upload(data: bytes) -> None:
-    """한 요청에 실린 것(조각 하나, 또는 나누지 않은 파일 하나)."""
-    if not data:
-        raise EngineError("empty", "빈 파일이에요", 400)
-    if len(data) > CHUNK_MAX:
-        raise EngineError("too_big", f"한 번에 {CHUNK_MAX // 1024 // 1024}MB까지 올릴 수 있어요 — 앱을 업데이트하면 더 큰 파일도 돼요", 413)
-
-
-def _too_big() -> EngineError:
-    return EngineError("too_big", f"파일 하나는 {UPLOAD_MAX // 1024 // 1024}MB까지 올릴 수 있어요", 413)
-
-
-def _safe_name(name: str) -> str:
-    return re.sub(r"[^\w.\- ]+", "_", Path(name).name).strip(" .")[:80] or "file"
-
-
-def _numbered(d: Path, name: str) -> Path:
-    """d 안의 새 파일 자리 `<번호>-<안전한 이름>`. 같은 이름을 또 넣어도 덮지 않는다."""
-    d.mkdir(parents=True, exist_ok=True)
-    return d / f"{sum(1 for _ in d.iterdir()) + 1}-{_safe_name(name)}"
 
 
 def _cron_raw(expr) -> str:
@@ -1987,80 +1867,3 @@ def choice_spec_error(question, options) -> str | None:
     return None
 
 
-def is_git_top(path: str) -> bool:
-    """git 레포의 맨 위 폴더인가 — worktree는 여기서만 만든다. 아니면(git 없음·레포 안 하위 폴더) 폴더 세션(LEADER-559)."""
-    code, top = _git_sync(path, "rev-parse", "--show-toplevel")
-    return code == 0 and bool(top) and Path(top).resolve() == Path(path).resolve()
-
-
-BRANCH_LIMIT = 30  # 브랜치 칩 바텀시트에 보일 로컬 브랜치(최근 커밋 순)
-
-
-def git_state(path: str) -> dict:
-    """입력창 브랜치 칩(DV-608): git이 추적하나 · 지금 브랜치(떨어진 HEAD면 None과 짧은 커밋) · 로컬 브랜치 · 커밋하지 않은 변경 수
-    (None = 확인 못 함) · strict 레포인가 · 기본 브랜치 · 레포 맨 위 폴더인가."""
-    code, top = _git_sync(path, "rev-parse", "--show-toplevel")
-    if code or not top:
-        return {"git": False}
-    code, branch = _git_sync(path, "symbolic-ref", "--short", "-q", "HEAD")
-    head = None if code == 0 else _git_sync(path, "rev-parse", "--short", "HEAD")[1] or None
-    _, refs = _git_sync(path, "for-each-ref", "--sort=-committerdate", f"--count={BRANCH_LIMIT}", "--format=%(refname:short)", "refs/heads")
-    code, status = _git_sync(path, "status", "--porcelain")
-    _, origin = _git_sync(path, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
-    branches = refs.splitlines()
-    default = origin.split("/", 1)[1] if "/" in origin else next((b for b in ("main", "master") if b in branches), None)
-    return {"git": True, "branch": branch if branch else None, "head": head, "branches": branches,
-            "changes": len(status.splitlines()) if code == 0 else None,
-            "strict": _git_sync(path, "config", "ikran.policy")[1] == "strict", "default": default,
-            "top": Path(top).resolve() == Path(path).resolve()}
-
-
-def add_worktree(repo_path: str, dest: Path, branch: str) -> tuple[int, str]:
-    """worktree를 만든다: 브랜치가 있으면 그것으로(보관 때 남긴 브랜치, DV-437), 없으면 HEAD에서 새로. (종료 코드, 에러 글).
-    경로·값만 받는다 — worker 스레드에서 돌려도 된다(#574 4단계)."""
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if _git_sync(repo_path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")[0] == 0:
-        return _git_run(repo_path, "worktree", "add", str(dest), branch)
-    return _git_run(repo_path, "worktree", "add", "-b", branch, str(dest), "HEAD")
-
-
-def set_policy(path: str, on: bool) -> tuple[int, str]:
-    """레포의 `git config ikran.policy`를 strict로 쓰거나 지운다(LEADER-605). 지울 줄이 없었으면(5) 성공으로 본다."""
-    if on:
-        return _git_run(path, "config", "ikran.policy", "strict")
-    code, err = _git_run(path, "config", "--unset", "ikran.policy")
-    return (0 if code == 5 else code), err
-
-
-def _git_run(cwd: str, *args: str) -> tuple[int, str]:
-    """`_git`의 동기판: (종료 코드, 에러 글 또는 출력)."""
-    try:
-        r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return 1, str(e)
-    return r.returncode, (r.stderr or r.stdout).strip()
-
-
-async def _git(cwd: str, *args: str) -> tuple[int, str]:
-    proc = await asyncio.create_subprocess_exec(
-        "git", *args, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-    )
-    out, err = await proc.communicate()
-    return proc.returncode or 0, (err or out).decode("utf-8", "replace").strip()
-
-
-def _git_sync(cwd: str, *args: str) -> tuple[int, str]:
-    """(종료 코드, 출력 앞뒤 공백 뺀 것). git을 못 띄우면 (1, "")."""
-    try:
-        r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
-        return 1, ""
-    return r.returncode, r.stdout.strip()
-
-
-async def _git_out(cwd: str, *args: str) -> str:
-    proc = await asyncio.create_subprocess_exec(
-        "git", *args, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-    )
-    out, _ = await proc.communicate()
-    return out.decode("utf-8", "replace").strip() if proc.returncode == 0 else ""
