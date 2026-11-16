@@ -38,8 +38,8 @@ SHORT_STAY_RATIO = 0.5
 SHORT_STAY_MIN_VISITS = 5
 GROWTH_FACTOR = 2
 GROWTH_MIN_COUNT = 5
-BURST_GAP = timedelta(seconds=10)  # 이 안으로 이어지면 같은 끊김의 재시도(DV-612)
-BURST_MIN_COUNT = 11  # "10회 넘게"
+BURST_GAP = timedelta(seconds=60)  # 이 안으로 이어지면 같은 끊김의 재시도 — 타임아웃으로 간격이 벌어져도 끊김 1번(DV-612·#607)
+SLOW_SKIP_TARGETS = {"/api/cc/file"}  # 내려받기가 끝날 때까지 재는 스트리밍 — 느린 게 아니라 크게 받은 것(#607)
 
 SERVER_TARGETS = {"screen": "POST /api/ui/screen", "action": "POST /api/ui/action"}
 PLATFORM_LABEL = {"android": "Android", "ios": "iOS", "desktop": "데스크톱", "web": "웹"}
@@ -125,7 +125,7 @@ class Period:
         """요청 종류 → (p95 ms, 표본 수). 표본이 적으면 한두 번의 느린 요청으로 흔들리므로 SLOW_MIN_SAMPLES 이상만."""
         samples: dict[str, list[int]] = defaultdict(list)
         for r in self.rows:
-            if r.source == "server" and r.ms is not None:
+            if r.source == "server" and r.ms is not None and r.target not in SLOW_SKIP_TARGETS:
                 samples[_server_target(r)].append(r.ms)
         out = {}
         for k, v in samples.items():
@@ -158,16 +158,8 @@ def _server_target(r: UsageEvent) -> str:
 
 
 def _count_bursts(times: list[datetime]) -> int:
-    """정렬된 시각들에서 BURST_GAP 안으로 이어진 덩어리가 BURST_MIN_COUNT를 넘으면 1번으로, 아니면 그대로 센다."""
-    count, i, n = 0, 0, len(times)
-    while i < n:
-        j = i
-        while j + 1 < n and times[j + 1] - times[j] <= BURST_GAP:
-            j += 1
-        run_len = j - i + 1
-        count += 1 if run_len >= BURST_MIN_COUNT else run_len
-        i = j + 1
-    return count
+    """정렬된 시각들에서 BURST_GAP 안으로 이어진 덩어리를 길이와 상관없이 끊김 1번으로 센다."""
+    return sum(1 for i, t in enumerate(times) if i == 0 or t - times[i - 1] > BURST_GAP)
 
 
 def _menu_used(key: str, visits: Iterable[str]) -> bool:
