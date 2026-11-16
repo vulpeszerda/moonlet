@@ -144,8 +144,8 @@ data class WaitingItem(val id: Int, val text: String = "", val files: List<Strin
 data class Waiting(
     val items: List<WaitingItem> = emptyList(),
     val now: Boolean = false,
-    /** [지금 보내기]가 없는 엔진의 까닭 한 줄(UX-136, LEADER-739) — 서버가 엔진 이름을 넣어 보낸다. */
-    @SerialName("no_now") val noNow: String = "",
+    /** [지금 보내기] 바로 왼쪽 글(#595, UX-190) — 멈추고 보내는 엔진의 "현재 응답을 멈추고 보내요"·멈추는 중 글. 없으면 "". */
+    @SerialName("now_note") val nowNote: String = "",
 )
 
 @Serializable

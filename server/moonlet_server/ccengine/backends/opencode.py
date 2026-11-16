@@ -190,6 +190,10 @@ class OpenCodeBackend(GrokBackend):
             await self._catalog().catalog(engine, wait=3)  # 컨텍스트 창 크기(남은 %)용 — 못 받아도 턴은 돈다
         await asyncio.to_thread(self.prepare, engine, s)
         argv = build_argv(cfg.opencode_bin, prompt, model, resume_id)
+        if turn.abandoned:  # 띄우기 전에 멈춤(grok `_drive`와 같음)
+            if not engine.closing:
+                engine.store.end_turn(turn.id, "stopped", abandoned=True)
+            return "abandoned"
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv, cwd=engine.workdir(s), env=self.env(engine, turn, s), start_new_session=True, limit=_STDOUT_LIMIT,

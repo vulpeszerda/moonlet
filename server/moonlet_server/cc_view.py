@@ -348,8 +348,8 @@ def waiting_data(waiting: dict | None) -> dict | None:
     out = {"items": [{"id": w["id"], "text": w.get("text") or "", "files": list(w.get("files") or []), **({"cid": w["cid"]} if w.get("cid") else {})}
                      for w in items],
            "now": bool(waiting.get("now"))}
-    if waiting.get("no_now"):  # [지금 보내기]가 없는 엔진의 까닭 한 줄(UX-136, LEADER-739)
-        out["no_now"] = str(waiting["no_now"])
+    if waiting.get("now_note"):  # [지금 보내기] 옆 글 — 멈추고 보내는 엔진(#595, UX-190)
+        out["now_note"] = str(waiting["now_note"])
     return out
 
 

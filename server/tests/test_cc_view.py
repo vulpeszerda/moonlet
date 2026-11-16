@@ -98,10 +98,10 @@ def test_waiting_cancel_returns_text_and_removes_from_engine(client):
     fake.waiting[3] = {"items": [{"id": 1, "text": "첫째"}, {"id": 2, "text": "둘째", "files": ["a.png"]}], "now": True}
     w = view(client, owner, 3).json()["waiting"]
     assert w == {"items": [{"id": 1, "text": "첫째", "files": []}, {"id": 2, "text": "둘째", "files": ["a.png"]}], "now": True}
-    fake.waiting[3] |= {"now": False, "no_now": "grok은 답하는 중에 끼워 넣을 수 없어 이 답이 끝나면 보내요"}  # LEADER-739
-    assert view(client, owner, 3).json()["waiting"]["no_now"] == fake.waiting[3]["no_now"]
-    fake.waiting[3] |= {"now": True}
-    del fake.waiting[3]["no_now"]
+    fake.waiting[3] |= {"now": True, "now_note": "현재 응답을 멈추고 보내요"}  # 멈추고 보내는 엔진(#595, UX-190)
+    assert view(client, owner, 3).json()["waiting"]["now_note"] == "현재 응답을 멈추고 보내요"
+    fake.waiting[3]["now_note"] = ""  # Claude: 옆 글 칸 없음
+    assert "now_note" not in view(client, owner, 3).json()["waiting"]
     assert do(client, owner, 3, "cancel_waiting", id=2).json() == {"text": "둘째"}
     assert [i["id"] for i in view(client, owner, 3).json()["waiting"]["items"]] == [1]
     assert do(client, owner, 3, "cancel_waiting", id=2).json()["detail"] == "이미 보냈거나 없는 메시지예요"

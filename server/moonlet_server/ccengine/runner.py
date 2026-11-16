@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import bang, cron, regen, worker
-from .backends import BACKENDS, Backend, no_now
+from .backends import BACKENDS, Backend
 from .config import EngineConfig
 from .gate import needs_workspace_choice, tf_guards
 from .parser import parse_line, tool_summary
@@ -68,6 +68,10 @@ SERVER_DIR = Path(__file__).resolve().parents[2]  # server/ — 훅·MCP 자식�
 STRIPPED_ENV_PREFIXES = ("CLAUDE", "ANTHROPIC")
 RECOVER_NOTE = "(Moonlet 안내) 이전 턴이 엔진 재시작으로 끊겼다. 하던 일을 확인하고 이어서 해라."
 ECHO_LOST = "보낸 메시지가 처리됐는지 확인하지 못했어요 — 안 보이면 다시 보내 주세요"
+# [지금 보내기]가 도는 답을 멈추고 보내는 backend(바로 넣기 `live_input`이 없음, #595·UX-190)의 대기 말풍선 옆 글·실패 글
+NOW_STOP = "현재 응답을 멈추고 보내요"
+NOW_STOPPING = "응답을 멈추는 중이에요. 끝나면 바로 보내요"
+NOW_STOP_FAILED = "응답을 멈추지 못했어요. 메시지는 그대로 기다려요"
 REOPENED = 2  # cc_sessions.recover_pending 값: 1 = 엔진 재시작으로 끊김, 2 = 보관함에서 다시 엶(DV-437)
 REOPEN_NOTE = "(Moonlet 안내) 집주인이 보관했던 이 대화를 다시 열었다. 작업 폴더: {cwd}"
 HISTORY_NOTE = "(Moonlet 안내) 이전 대화에 다시 붙지 못해 새 대화로 이어 간다. 아래는 지난 대화(집주인·Claude 글만, 오래된 것부터)다."
@@ -439,17 +443,26 @@ class Engine:
         return "\n\n".join(t for e in evs[start:] if (t := (e["data"].get("text") or "").strip()))
 
     def waiting_of(self, sid: int) -> dict:
-        """대기 말풍선(LEADER-656): items [{id, text, files(이름)}] · now = [지금 보내기]가 되나(backend가 도는 턴에 지금 넣을 수 있다).
-        no_now: [지금 보내기]가 아예 없는 backend면 그 까닭 한 줄(UX-136, LEADER-739) — 기다리는 글이 있을 때만."""
+        """대기 말풍선(LEADER-656): items [{id, text, files(이름)}] · now = [지금 보내기]가 되나 · now_note = 버튼 옆 글(#595, UX-190).
+        바로 넣는 backend(`live_input` — claude·bash)는 도는 턴에 지금 넣을 수 있을 때 now, 옆 글 없음.
+        그 밖의 backend는 도는 에이전트 턴이 있으면 now("현재 응답을 멈추고 보내요"), 멈추는 중이면 now 없이 "멈추는 중" 글."""
         items = [{"id": w["id"], "text": w["data"]["text"], "files": [f["name"] for f in w["data"].get("files") or []],
                   **({"cid": w["data"]["cid"]} if w["data"].get("cid") else {})}
                  for w in self.waiting.get(sid, [])]
         b = self.backend(sid)
-        prompt = b.joiner.join(w["prompt"] for w in self.waiting.get(sid, []))
-        out = {"items": items, "now": bool(items) and self._now_turn(sid, prompt) is not None}
-        if items and not hasattr(b, "live_input"):
-            out["no_now"] = no_now(b)
-        return out
+        if hasattr(b, "live_input"):
+            prompt = b.joiner.join(w["prompt"] for w in self.waiting.get(sid, []))
+            return {"items": items, "now": bool(items) and self._now_turn(sid, prompt) is not None, "now_note": ""}
+        turn = self._stop_turn(sid) if items else None
+        note = "" if turn is None else NOW_STOPPING if turn.abandoned else NOW_STOP
+        return {"items": items, "now": turn is not None and not turn.abandoned, "now_note": note}
+
+    def _stop_turn(self, sid: int) -> Turn | None:
+        """멈추고 보내기([지금 보내기], #595)가 멈출 도는 에이전트 턴 — `!` 명령이 돌거나 기다리면 없다(차례대로 간다, LEADER-740)."""
+        turn = self.turns.get(sid)
+        if turn is None or turn.shell or self._has_shell(sid):
+            return None
+        return turn
 
     def _has_shell(self, sid: int) -> bool:
         """기다리는 메시지에 `!` 명령이 있나 — 있으면 [지금 보내기]가 없다(명령을 도는 에이전트에 끼울 수 없다)."""
@@ -486,11 +499,15 @@ class Engine:
     async def send_now(self, sid: int) -> None:
         """[지금 보내기](LEADER-656·739): 기다리던 메시지를 모두 대화에 넣고 도는 턴에 바로 넣는다(backend `put_input`).
         claude는 stdin — 지금 답 사이(도구 호출 사이)나 답 직후에 집어 들고(되울림), 그 메시지의 답까지 이 턴이 잇는다(AR-35 4.4의 세기 그대로).
-        bash는 도는 명령의 입력에 한 줄씩. 지금 답은 멈추지 않는다. 넣을 길이 없는 backend·아직 안 뜬 턴은 409 — 그때는 턴이 끝나면 저절로 간다."""
+        bash는 도는 명령의 입력에 한 줄씩. 지금 답은 멈추지 않는다. 아직 안 뜬 턴은 409 — 그때는 턴이 끝나면 저절로 간다.
+        바로 넣을 길이 없는 backend는 지금 답을 멈추고(#595) 기다리던 메시지를 그대로 둔다 — `_consume`이 앞 턴을 정리한 뒤 `_release`로 보낸다."""
         items = self.waiting.get(sid)
+        b = self.backend(sid)
+        if not hasattr(b, "live_input"):
+            await self._stop_then_send(sid, b)
+            return
         if not items:
             raise EngineError("not_found", "기다리는 메시지가 없어요", 404)
-        b = self.backend(sid)
         prompt = b.joiner.join(w["prompt"] for w in items)
         turn = self._now_turn(sid, prompt)
         if turn is None or not await b.put_input(self, turn, prompt):
@@ -498,6 +515,24 @@ class Engine:
         for w in self.waiting.pop(sid, []):
             self.emit(sid, None, "user", w["data"])
         self._live(sid, force=True)
+
+    async def _stop_then_send(self, sid: int, b: Backend) -> None:
+        """멈추고 보내기(#595): 일반 중지(stop)와 같게 턴을 abandoned로 적고 backend `interrupt`를 부르되, 대기 메시지·pending은 버리지 않는다.
+        이미 답이 끝났거나(대기 메시지는 저절로 감) 멈추는 중이면(두 번 누름) 아무것도 하지 않는다. 멈추지 못하면 되돌리고 오류."""
+        turn = self._stop_turn(sid) if self.waiting.get(sid) else None
+        if turn is None or turn.abandoned:
+            return
+        turn.abandoned = True  # 먼저 표시하고 멈춘다 — 남은 줄이 답을 되살리지 못한다
+        self._live(sid, force=True)  # "멈추는 중" 글
+        try:
+            await b.interrupt(self, turn)
+        except Exception:
+            log.exception("세션 %s 멈추고 보내기 실패", sid)
+            turn.abandoned = False
+            self._live(sid, force=True)
+            raise EngineError("stop_failed", NOW_STOP_FAILED, 500) from None
+        self._expire_asks(sid)
+        self.emit(sid, turn.id, "notice", {"text": "중지했어요"})
 
     def _now_turn(self, sid: int, prompt: str) -> Turn | None:
         """[지금 보내기]로 이 메시지를 지금 넣을 도는 턴 — 넣을 수 있는지는 backend `live_input`이 정한다(없으면 못 넣는 backend)."""

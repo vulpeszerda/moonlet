@@ -139,11 +139,11 @@ class GriffinQueueTest {
     }
 
     /**
-     * LEADER-739·UX-136: [지금 보내기]는 넣을 수 있는 모든 엔진에 같다(now). 넣을 길이 없는 엔진(noNow)은 [지금 보내기] 대신
-     * 맨 아래 말풍선과 [취소] 사이에 까닭 한 줄 — 그 줄만큼 대기열이 위로 자란다. 그림 build/griffin-queue/engine-*.png.
+     * #595·UX-190: [지금 보내기]는 모든 엔진에 같은 버튼(now). 바로 넣을 길이 없는 엔진은 지금 답을 멈추고 보내므로
+     * 버튼 바로 왼쪽, 같은 줄에 nowNote 글. 멈추는 중이면 버튼 없이 그 글만. 그림 build/griffin-queue/engine-*.png.
      */
     @Test
-    fun sendNowForLiveEnginesAndReasonLineForTheRest() {
+    fun sendNowForEveryEngineWithStopNoteBesideIt() {
         val items = listOf(WaitingItem(1, "이것도 같이 봐 줘"))
         fun shot(name: String, w: Waiting): org.jetbrains.skia.Bitmap {
             val s = session(Repo(answering(emptyList()).copy(waiting = w)))
@@ -153,17 +153,27 @@ class GriffinQueueTest {
                 p.bitmap()
             }
         }
-        // 입력창 위 대기열 자리(아래 1/3)에서 두 그림이 다른 줄 수
-        fun diff(a: org.jetbrains.skia.Bitmap, b: org.jetbrains.skia.Bitmap) =
-            (H * D * 2 / 3 until H * D).count { y -> (0 until W * D step 2).any { a.getColor(it, y) != b.getColor(it, y) } }
-        val live = shot("engine-now", Waiting(items, now = true))
+        // 입력창 위 대기열 자리(아래 1/3)에서 두 그림이 다른 줄(y)들 — xs: 볼 가로 범위(px)
+        fun diffRows(a: org.jetbrains.skia.Bitmap, b: org.jetbrains.skia.Bitmap, xs: IntProgression = 0 until W * D step 2) =
+            (H * D * 2 / 3 until H * D).filter { y -> xs.any { a.getColor(it, y) != b.getColor(it, y) } }
+        val button = (W - BUTTON) * D until W * D step 2 // 오른쪽 끝 [지금 보내기] 자리
+        val claude = shot("engine-now", Waiting(items, now = true))
         val later = shot("engine-later", Waiting(items, now = false))
-        val never = shot("engine-no-now", Waiting(items, now = false, noNow = "Codex는 답하는 중에 끼워 넣을 수 없어 이 답이 끝나면 보내요"))
-        assertTrue(diff(never, later) > 0, "까닭 줄이 보인다")
-        assertTrue(diff(live, later) > 0, "넣을 수 있으면 [지금 보내기]가 보인다")
-        assertEquals("", Waiting(items, now = true).noNow, "서버가 안 보내면 까닭 줄 없음")
-        val decoded = json.decodeFromString(Waiting.serializer(), """{"items":[],"now":false,"no_now":"grok은 …"}""")
-        assertEquals("grok은 …", decoded.noNow)
+        val stop = shot("engine-stop", Waiting(items, now = true, nowNote = "현재 응답을 멈추고 보내요"))
+        val stopping = shot("engine-stopping", Waiting(items, now = false, nowNote = "응답을 멈추는 중이에요. 끝나면 바로 보내요"))
+        assertTrue(diffRows(claude, later).isNotEmpty(), "[지금 보내기]가 보인다")
+        // 다른 엔진: 버튼은 Claude와 같은 자리 그대로, 글은 그 왼쪽 같은 줄 — 대기열 높이가 늘지 않는다(다른 줄이 한 줄 높이 안)
+        val noted = diffRows(stop, claude)
+        assertTrue(noted.isNotEmpty(), "버튼 옆 글이 보인다")
+        assertTrue(diffRows(stop, claude, button).isEmpty(), "[지금 보내기]는 Claude와 같은 자리")
+        assertTrue(noted.last() - noted.first() < ROW * D, "글이 버튼과 같은 줄(다른 줄 ${noted.first()}..${noted.last()})")
+        // 멈추는 중: 버튼은 없고 그 줄에 글만(대기열 높이 그대로) — 그림 engine-stopping.png
+        val stoppingRows = diffRows(stopping, later)
+        assertTrue(stoppingRows.isNotEmpty(), "멈추는 중 글이 보인다")
+        assertTrue(stoppingRows.last() - stoppingRows.first() < ROW * D, "멈추는 중 글도 [취소] 줄 안")
+        assertEquals("", Waiting(items, now = true).nowNote, "서버가 안 보내면(Claude) 옆 글 없음")
+        val decoded = json.decodeFromString(Waiting.serializer(), """{"items":[],"now":true,"now_note":"현재 응답을 멈추고 보내요"}""")
+        assertEquals("현재 응답을 멈추고 보내요", decoded.nowNote)
     }
 
     @Test
@@ -180,5 +190,7 @@ class GriffinQueueTest {
         const val W = 360
         const val H = 760
         const val D = 2
+        const val BUTTON = 40 // [지금 보내기] 글자 안쪽(dp, 오른쪽 끝부터) — 옆 글은 이 왼쪽에만
+        const val ROW = 48 // 버튼 줄 높이(dp) 안
     }
 }
