@@ -1090,6 +1090,30 @@ def switch_branch(ctx: UiContext, rid: int, branch: str) -> dict:
     return {"toast": f"레포 폴더를 {branch} 브랜치로 바꿨어요"}
 
 
+REPOS_ROUTE = "admin.cc/repos"
+
+
+def add_repo(ctx: UiContext, path: str, name: str) -> dict:
+    """POST /api/cc/repos: 레포 등록(SDUI admin.cc/repos add와 같은 검사·같은 엔진 호출 — 홈 폴더 아래인지 등은 엔진이 본다).
+    받은 레포는 /api/cc/state 레포 한 줄과 같은 모양이다."""
+    ui._owner_only(ctx)
+    path = path.strip()
+    if not path:
+        raise UiError("폴더 경로를 적어 주세요")
+    repo = ui._call(ui._engine(ctx).add_repo, path, name.strip())
+    ctx.invalidate(ui.TOPIC)
+    return {"repo": {"id": str(repo["id"]), "name": repo["name"], "path": repo["path"], "closed": 0},
+            "toast": f"‘{repo['name']}’를 등록했어요"}
+
+
+def delete_repo(ctx: UiContext, rid: int) -> dict:
+    """DELETE /api/cc/repos/{id}: 그리핀 목록에서만 뺀다(SDUI admin.cc/repos delete와 같다)."""
+    ui._owner_only(ctx)
+    ui._call(ui._engine(ctx).delete_repo, rid)
+    ctx.invalidate(ui.TOPIC)
+    return {}
+
+
 # ── 작은 화면들(DV-804) ──
 # 제목 바꾸기·세션 보관·레포 관리·세션 메뉴도 데이터로 준다(GET /api/cc/page?route=…). 글·엔진 값은 SDUI 화면(ui/screens/cc.py)과 같다.
 # 동작은 새 세션처럼 새 길이 없다 — 앱이 그 route의 SDUI 액션(rename·archive·add·delete·reopen)을 부르고 돌아온 명령을 스택이 실행한다.
@@ -1424,6 +1448,8 @@ def page_view(ctx: UiContext) -> dict:
 # 네이티브 화면이 부르는 동작 → SDUI 대화 화면의 같은 액션(같은 검사·같은 갱신 주제). 글·첨부·코멘트는 form으로 넘긴다.
 OPS = {"send", "stop", "send_now", "regen", "stop_job", "answer", "tf_answer", "tf_summarize", "options", "git", "strict",
        "archive", "reopen", "upload", "tf_delegate"}
+# 대화 화면 액션이 아닌 세션 동작(DV-957) — run_op가 직접 한다
+OWN_OPS = {"rename", "cancel_waiting"}
 
 
 def _form(name: str, args: dict) -> dict:
@@ -1465,6 +1491,12 @@ def run_op(ctx: UiContext, name: str) -> dict:
             raise UiError("잘못된 요청입니다") from None
         item = ui._call(ui._engine(ctx).cancel_waiting, ui._sid(ctx), wid) or {}
         return {"text": item.get("text") or ""}
+    if name == "rename":  # 제목 바꾸기 [저장](DV-957) — 앱이 목록·대화 제목을 먼저 바꾸고, 엔진이 다듬은 제목(session)으로 맞춘다
+        ui._owner_only(ctx)
+        sid = ui._sid(ctx)
+        s = ui._call(ui._engine(ctx).rename, sid, str(ctx.args.get("title") or ""))
+        ctx.invalidate(ui.TOPIC, session_topic(sid))
+        return {"toast": "제목을 바꿨어요", "session": session_summary(s)}
     if name not in OPS:
         raise UiError("없는 동작입니다")
     ctx.form = _form(name, ctx.args)
