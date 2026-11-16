@@ -84,6 +84,7 @@ class GriffinMemoryTest {
 
     /** 쓰기를 기다리지 않는 기기 기억(시험은 바로 써야 다음 "앱 실행"이 읽는다). */
     private fun cache(dir: File) = GriffinCache(FileGriffinStore(dir.path), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, gap = 0)
+        .apply { open("https://moonlet.test|1") }.handle()
 
     @Test
     fun reopenShowsSavedConversationAndDraftThenFetchesOnlyChanges() = runBlocking {

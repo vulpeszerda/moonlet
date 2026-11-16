@@ -133,7 +133,8 @@ internal class GriffinSession(
     val sid: Int,
     private val scope: CoroutineScope,
     private val onError: (ApiException) -> Unit = {},
-    private val cache: GriffinCache? = null,
+    /** 이 화면을 연 로그인 세대의 기기 기억(#580) — 로그아웃 뒤에는 읽기가 비고 쓰기를 버린다. */
+    private val cache: GriffinCache.Handle? = null,
     /** 지금 시각(epoch 초) — 보낼 때 시간 구분선을 그릴지 본다([sendDivider]). 시험이 바꾼다. */
     private val now: () -> Double = ::epochSeconds,
     /** 이미 누른 서버 동작(보내기·op)의 수명(메뉴 스택) — 화면이 빠져도 응답까지 둔다. 조회·파일 맡기기는 [scope](화면 수명), #582. */

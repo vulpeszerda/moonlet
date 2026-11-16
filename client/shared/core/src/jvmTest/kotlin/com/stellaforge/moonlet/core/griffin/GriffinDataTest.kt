@@ -8,6 +8,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -76,6 +77,52 @@ class GriffinDataTest {
         d.refresh()
         assertEquals(listOf(1, 2, 3), ids(d))
         assertTrue(d.shown(2)!!.unread)
+    }
+
+    @Test
+    fun refreshStartedBeforeClearDoesNotRefill() = runBlocking {
+        // #580 재현 1: 받기 시작 → 로그아웃(clear) → 옛 답 도착. 비운 저장소가 다시 차면 안 된다
+        val repo = Repo(state(100, s(1), s(2)))
+        val d = GriffinData(repo)
+        val hold = CompletableDeferred<Unit>().also { repo.hold = it }
+        val late = CoroutineScope(Dispatchers.Unconfined).async { d.refresh() }
+        d.clear()
+        hold.complete(Unit)
+        assertNull(late.await(), "옛 답은 부른 쪽에도 주지 않는다")
+        assertNull(d.state.value)
+        assertFalse(d.hasSessions)
+        // 그 사이 늦게 온 이벤트도 얹지 않는다(받은 데이터가 없다)
+        assertFalse(d.apply(GriffinEvent(seq = 101, sessions = listOf(s(3)))))
+        assertNull(d.state.value)
+        // 새 세대의 받기는 그대로 반영된다
+        repo.hold = null
+        repo.next = state(200, s(7))
+        d.refresh()
+        assertEquals(listOf(7), ids(d))
+    }
+
+    @Test
+    fun prefetchDoesNotStartASecondRefresh() = runBlocking {
+        val repo = Repo(state(100, s(1)))
+        val d = GriffinData(repo)
+        val hold = CompletableDeferred<Unit>().also { repo.hold = it }
+        val first = CoroutineScope(Dispatchers.Unconfined).launch { d.prefetch() }
+        d.prefetch() // 홈·목록이 함께 열림 — 이미 받는 중이다
+        assertEquals(1, repo.calls)
+        hold.complete(Unit)
+        first.join()
+        assertEquals(listOf(1), ids(d))
+        // 받는 중에 로그아웃하면 새 세대의 prefetch는 막히지 않는다
+        val again = CompletableDeferred<Unit>().also { repo.hold = it }
+        val stuck = CoroutineScope(Dispatchers.Unconfined).launch { d.refresh() } // 옛 사용자의 데이터(세션 1)를 묻는 중
+        d.clear()
+        repo.hold = null
+        repo.next = state(200, s(9))
+        d.prefetch()
+        assertEquals(3, repo.calls)
+        again.complete(Unit)
+        stuck.join()
+        assertEquals(listOf(9), ids(d), "옛 세대 받기의 답은 버린다")
     }
 
     @Test

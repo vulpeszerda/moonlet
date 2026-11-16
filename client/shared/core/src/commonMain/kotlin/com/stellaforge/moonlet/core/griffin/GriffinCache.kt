@@ -2,6 +2,8 @@ package com.stellaforge.moonlet.core.griffin
 
 import com.russhwolf.settings.Settings
 import com.stellaforge.moonlet.core.network.MoonletJson
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +93,10 @@ data class GriffinLocal(
  * 세션별 기기 기억. 읽기는 바로(화면을 열자마자 보이려고), 쓰기는 [writer] 한 줄로 모아 [gap]마다 한 번 —
  * 답이 흘러오는 동안 데이터가 초마다 바뀌어도 디스크에는 가끔만 쓴다. 최근 [keep]개 세션만 두고 그보다 오래된 것은 지운다.
  * [store]가 null이면 아무것도 기억하지 않는다(시험·옛 진입점).
+ *
+ * 로그인 세대로 나눈다(#580): 로그인하면 [open]으로 주인(서버·사용자)을 정하고, 화면은 그 세대의 [Handle]로만 읽고 쓴다.
+ * [clear](로그아웃) 뒤에는 옛 Handle의 읽기가 바로 비고, 늦게 온 쓰기도 버린다 — 새 로그인의 Handle도 옛 쓰기를 받지 않는다.
+ * 기기에는 주인 한 명 것만 둔다: [open]의 주인이 기기에 적힌 주인(없으면 #580 전 캐시)과 다르면 모두 지우고 시작한다.
  */
 class GriffinCache(
     private val store: GriffinStore?,
@@ -100,54 +106,122 @@ class GriffinCache(
     private val keep: Int = KEEP,
 ) {
     private sealed interface Job
-    private data class Put(val name: String, val sid: Int, val value: String?) : Job
+    private data class Put(val gen: Int, val name: String, val sid: Int, val value: String?) : Job
     private data object Clear : Job
+    private data class Open(val gen: Int, val owner: String) : Job
+    private data class Sync(val done: CompletableDeferred<Unit>) : Job
 
     private val jobs = Channel<Job>(Channel.UNLIMITED)
+
+    /** 로그인·로그아웃마다 오른다. Handle과 쓰기는 만든 때의 값을 들고, 이 값이 그대로일 때만 읽고 쓴다. */
+    @Volatile
+    private var gen = 0
+
+    /** 기기의 주인 확인([Open])을 마친 세대 — 그 전에는 옛 주인 것일 수 있어 읽지 않는다. */
+    @Volatile
+    private var ready = -1
+
+    /** 로그인해 있다([open] 뒤, [clear] 전). */
+    @Volatile
+    private var opened = false
 
     init {
         if (store != null) scope.launch(writer) {
             for (first in jobs) {
-                delay(gap)
+                // 쓰기만 모은다. 지우기·주인 확인·기다리기는 바로 한다
+                if (first is Put) delay(gap)
                 val batch = mutableListOf(first)
                 while (true) batch += jobs.tryReceive().getOrNull() ?: break
-                runCatching { apply(store, batch) }
+                apply(store, batch)
             }
         }
     }
 
-    fun local(sid: Int): GriffinLocal = read<GriffinLocal>(LOCAL + sid) ?: GriffinLocal()
-
-    fun putLocal(sid: Int, local: GriffinLocal) {
-        put(LOCAL + sid, sid, if (local == GriffinLocal()) null else MoonletJson.encodeToString(local))
+    /** 로그인(복원 포함) — 이 세대의 주인. [owner]는 서버와 사용자를 가린다(LAN·공개 주소는 같은 서버). */
+    fun open(owner: String) {
+        if (store == null) return
+        val g = ++gen
+        opened = true
+        jobs.trySend(Open(g, owner))
     }
 
-    /** 마지막에 본 대화. 이 앱이 모르는 판이거나 다른 세션 것이면 없는 것으로 친다. */
-    fun view(sid: Int): GriffinView? = read<GriffinView>(VIEW + sid)?.takeIf { it.id == sid && it.v <= GRIFFIN_VIEW_VERSION && !it.delta }
-
-    fun putView(sid: Int, view: GriffinView) {
-        put(VIEW + sid, sid, MoonletJson.encodeToString(view.forCache()))
-    }
-
-    /** 로그아웃 — 이 기기에 남은 대화·쓰던 글을 모두 지운다. */
+    /** 로그아웃 — 옛 Handle은 바로 못 읽고, 이 기기에 남은 대화·쓰던 글을 모두 지운다. 디스크가 끝났는지는 [idle]. */
     fun clear() {
-        if (store != null) jobs.trySend(Clear)
+        if (store == null) return
+        opened = false
+        gen++
+        jobs.trySend(Clear)
     }
 
-    private fun put(name: String, sid: Int, value: String?) {
-        if (store != null) jobs.trySend(Put(name, sid, value))
+    /** 지금까지 맡은 지우기·쓰기가 디스크에 끝날 때까지 기다린다. */
+    suspend fun idle() {
+        if (store == null) return
+        val done = CompletableDeferred<Unit>()
+        jobs.trySend(Sync(done))
+        done.await()
     }
 
-    private inline fun <reified T> read(name: String): T? =
-        store?.let { s -> runCatching { s.read(name)?.let { MoonletJson.decodeFromString<T>(it) } }.getOrNull() }
+    /** 지금 세대의 기억. 로그인하지 않았으면 null. */
+    fun handle(): Handle? = if (store == null || !opened) null else Handle(gen)
 
-    /** 모은 쓰기를 차례로: 같은 이름은 마지막 것만 쓰고, 쓴 세션을 최근 목록 맨 앞으로 올린다. 지우기가 끼면 그 앞의 쓰기는 버린다. */
+    /** 한 로그인 세대의 기억. 세대가 바뀌면 읽기는 비고 쓰기는 버린다. */
+    inner class Handle internal constructor(private val gen: Int) {
+        private val live get() = gen == this@GriffinCache.gen && gen == ready
+
+        fun local(sid: Int): GriffinLocal = read<GriffinLocal>(LOCAL + sid) ?: GriffinLocal()
+
+        fun putLocal(sid: Int, local: GriffinLocal) {
+            put(LOCAL + sid, sid, if (local == GriffinLocal()) null else MoonletJson.encodeToString(local))
+        }
+
+        /** 마지막에 본 대화. 이 앱이 모르는 판이거나 다른 세션 것이면 없는 것으로 친다. */
+        fun view(sid: Int): GriffinView? = read<GriffinView>(VIEW + sid)?.takeIf { it.id == sid && it.v <= GRIFFIN_VIEW_VERSION && !it.delta }
+
+        fun putView(sid: Int, view: GriffinView) {
+            put(VIEW + sid, sid, MoonletJson.encodeToString(view.forCache()))
+        }
+
+        private fun put(name: String, sid: Int, value: String?) {
+            if (gen == this@GriffinCache.gen) jobs.trySend(Put(gen, name, sid, value))
+        }
+
+        private inline fun <reified T> read(name: String): T? {
+            if (!live) return null
+            return store?.let { s -> runCatching { s.read(name)?.let { MoonletJson.decodeFromString<T>(it) } }.getOrNull() }
+        }
+    }
+
+    /**
+     * 맡은 일을 차례로. 쓰기는 이어진 것끼리 모아 같은 이름은 마지막 것만 쓰고, 쓴 세션을 최근 목록 맨 앞으로 올린다.
+     * 디스크에 닿기 전에 세대가 바뀐 쓰기(로그아웃 전에 시작한 것)는 버린다.
+     */
     private fun apply(store: GriffinStore, batch: List<Job>) {
-        val after = batch.subList(batch.indexOfLast { it == Clear } + 1, batch.size).filterIsInstance<Put>()
-        if (Clear in batch) store.clear()
-        if (after.isEmpty()) return
-        after.associateBy { it.name }.values.forEach { store.write(it.name, it.value) }
-        val recent = (after.map { it.sid }.distinct().reversed() + recent(store)).distinct()
+        val puts = mutableListOf<Put>()
+        for (job in batch) {
+            if (job is Put) {
+                puts += job
+                continue
+            }
+            runCatching { write(store, puts) }
+            puts.clear()
+            when (job) {
+                Clear -> runCatching { store.clear() }
+                is Open -> {
+                    runCatching { if (store.read(OWNER) != job.owner) { store.clear(); store.write(OWNER, job.owner) } }
+                    if (job.gen == gen) ready = job.gen
+                }
+                is Sync -> job.done.complete(Unit)
+                is Put -> Unit
+            }
+        }
+        runCatching { write(store, puts) }
+    }
+
+    private fun write(store: GriffinStore, puts: List<Put>) {
+        val now = puts.filter { it.gen == gen && it.gen == ready }
+        if (now.isEmpty()) return
+        now.associateBy { it.name }.values.forEach { store.write(it.name, it.value) }
+        val recent = (now.map { it.sid }.distinct().reversed() + recent(store)).distinct()
         recent.drop(keep).forEach { sid ->
             store.write(VIEW + sid, null)
             store.write(LOCAL + sid, null)
@@ -164,9 +238,17 @@ class GriffinCache(
         /** 기억하는 세션 수. 한 세션의 대화는 수십~수백 KB라 웹(localStorage 5MB)에도 들어가게. */
         const val KEEP = 12
 
-        private const val VIEW = "view-"
-        private const val LOCAL = "local-"
-        private const val INDEX = "recent"
+        /**
+         * 이름 앞머리 = 기능·대상. 지금은 그리핀 Claude Code 세션(cc) 하나다.
+         * 채팅 대상이 늘면(#571) 대상마다 다른 앞머리를 써서 같은 sid가 부딪히지 않게 한다.
+         */
+        private const val TARGET = "cc."
+        private const val VIEW = TARGET + "view-"
+        private const val LOCAL = TARGET + "local-"
+        private const val INDEX = TARGET + "recent"
+
+        /** 기기에 둔 기억의 주인(서버·사용자). */
+        private const val OWNER = "owner"
     }
 }
 
