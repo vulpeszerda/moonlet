@@ -126,10 +126,11 @@ def test_info_shows_settings_prompt_order_and_masks_secrets(env):
                     headers=owner | CHAT_UI)  # 알약(status)은 렌더러 3부터
     assert r.status_code == 200, r.text
     t = texts(r.json())
-    for want in ("에이전트 · claude", "모델 · 노력", "opus · 기본", "운영 일의 모델", "sonnet", "7", "2h", "30분마다", "준비 중"):
+    for want in ("에이전트 · claude", "모델", "opus", "운영 일의 모델", "sonnet", "7", "2h", "30분마다"):
         assert want in t, want
-    assert "모델 바꾸기는 준비 중이에요. 지금은 보기만 해요." in t  # 엔진 기능 번호는 적지 않는다(LEADER-747)
-    assert "*/30 * * * *" not in t and "추론 강도" not in t
+    # 옛 엔진(model_choices 없음)·옛 앱: 보기만 — "준비 중"도, 바꾸기 안내도 없다
+    assert "준비 중" not in t and not any("눌러서 바꿀 수" in x for x in t)
+    assert "*/30 * * * *" not in t and "추론 강도" not in t and "노력(생각 깊이)" not in t
     # 실행 때 받는 순서: 층 규칙 → R&R → RULES → GOALS → MODULE.md(글 속 '# [9]'는 머리가 아니다)
     order = [x for x in t if x[:2] in ("1.", "2.", "3.", "4.", "5.", "6.")]
     assert order == ["1. 층 규칙", "2. R&R(CHARTER.md)", "3. 규칙(RULES.md)", "4. 목표(GOALS.md)", "5. 플레이북(MODULE.md)"]
@@ -180,6 +181,105 @@ def test_engine_module_command_gives_home_config_and_prompt(env, tmp_path):
     sp = info.system_prompt()
     assert sp.startswith("엔진이 만든 프롬프트") and "일하는 법 (taskforce 모듈)" in sp and OAUTH not in sp
     assert ["module", "show"] in [c["args"][:2] for c in calls(bin_dir)]
+
+
+CHOICES = {"backend": "claude", "choices": ["", "opus", "sonnet", "haiku"]}
+
+
+def engine_module(client, bin_dir, agent: dict, choices=CHOICES) -> Path:
+    """엔진 `module show`가 홈·agent·model_choices를 주는 상태(taskforce-engine#391)."""
+    home = make_home(client, bin_dir)
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["module"] = {"module": "DV", "home": str(home), "agent": agent, "model_choices": choices}
+    data["set-model"] = {"module": "DV", "before": agent.get("model"), "model": None, "applies": "다음 실행부터", "kept_by_kind": []}
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    return home
+
+
+def info_page(client, owner, ui=SHEET_UI):
+    return client.post("/api/ui/screen", json={"route": "tf/module/info", "params": {"node": "tftf:/", "addr": "/DV"}},
+                       headers=owner | ui).json()
+
+
+def model_row(data):
+    return next(n for n in walk(data["body"]) if n.get("type") == "row" and any(
+        c.get("text") == "모델" for c in n.get("children") or [] if isinstance(c, dict)))
+
+
+def test_info_model_row_opens_sheet_with_engine_choices(env):
+    """모델 줄 → 바텀시트(엔진 목록 칩 + 적용 시점 안내 + [저장]) — LEADER-733 할 일 2, UX-134·DV-954 명세."""
+    client, bin_dir = env
+    engine_module(client, bin_dir, {"model": "claude-x-custom", "effort": "high", "models": {"ops": "sonnet"}})
+    owner = login(client, OWNER)
+    data = info_page(client, owner)
+    t = texts(data)
+    assert "모델은 눌러서 바꿀 수 있어요. 바꾸면 다음 실행부터 적용돼요." in t and "준비 중" not in t
+    assert "노력(생각 깊이)" in t and "high" in t  # 노력은 보기만(엔진이 쓰기를 안 줌)
+    row_ = model_row(data)
+    assert row_["click"]["type"] == "sheet" and row_["click"]["title"] == "모델"
+    assert any(c.get("type") == "icon" and c.get("name") == "chevron_right" for c in row_["children"])
+    sheet_ = row_["click"]["body"]
+    [chip] = [n for n in walk(sheet_) if n.get("type") == "chips"]
+    # 엔진 목록 그대로 + 손으로 적은 지금 값
+    assert [(o["value"], o["label"]) for o in chip["options"]] == [
+        ("", "기본"), ("opus", "opus"), ("sonnet", "sonnet"), ("haiku", "haiku"), ("claude-x-custom", "claude-x-custom")]
+    assert chip["value"] == "claude-x-custom"
+    st = [n.get("text") for n in walk(sheet_) if n.get("type") == "text"]
+    assert any(x.startswith("바꾸면 다음 실행부터 적용돼요") and "다시 켤 필요는 없어요" in x for x in st)
+    assert "운영 일은 따로 정한 모델(sonnet)을 그대로 써요." in st
+    assert any(n.get("type") == "button" and n.get("label") == "저장" for n in walk(sheet_))
+
+
+def test_info_model_row_view_only_without_choices_or_old_app(env):
+    client, bin_dir = env
+    engine_module(client, bin_dir, {"model": "gpt-x"}, {"backend": "codex", "choices": None})
+    owner = login(client, OWNER)
+    data = info_page(client, owner)
+    assert "click" not in model_row(data) and not any("눌러서 바꿀 수" in x for x in texts(data))
+    assert "준비 중" not in texts(data)
+    engine_module_choices = json.loads((bin_dir / "data.json").read_text())
+    engine_module_choices["module"]["model_choices"] = CHOICES
+    (bin_dir / "data.json").write_text(json.dumps(engine_module_choices, ensure_ascii=False))
+    assert "click" in model_row(info_page(client, owner))
+    assert "click" not in model_row(info_page(client, owner, {"X-Moonlet-UI": str(SHEET_RENDERER - 1)}))
+
+
+def set_model(client, headers, model):
+    return action(client, headers, "tf/module/info", "set_model", params={"node": "tftf:/", "addr": "/DV"}, form={"model": model})
+
+
+def toast_of(r) -> str:
+    return r.json()["effects"][0]["message"]
+
+
+def test_set_model_calls_engine_and_checks_choices(env):
+    client, bin_dir = env
+    home = engine_module(client, bin_dir, {"model": "opus"})
+    before = {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
+    owner = login(client, OWNER)
+    # 같은 값 → 바뀐 곳 없음, 엔진을 부르지 않는다
+    r = set_model(client, owner, "opus")
+    assert r.status_code == 200 and toast_of(r) == "바뀐 곳이 없어요"
+    # 목록 밖 값 → 막힘
+    assert set_model(client, owner, "gpt-x").status_code == 400
+    assert not [c for c in calls(bin_dir) if c["args"][:2] == ["module", "set-model"]]
+    # "" → 기본으로
+    r = set_model(client, owner, "")
+    assert r.status_code == 200, r.text
+    assert toast_of(r) == "다음 실행부터 기본 모델로 돌아요" and [e["type"] for e in r.json()["effects"]] == ["toast", "reload"]
+    [c] = [c for c in calls(bin_dir) if c["args"][:2] == ["module", "set-model"]]
+    assert c["args"][-4:] == ["--", str(home.parents[2]), "DV", ""] and "--via=moonlet" in c["args"]
+    r = set_model(client, owner, "sonnet")
+    assert toast_of(r) == "다음 실행부터 sonnet로 돌아요"
+    assert [c["args"][-1] for c in calls(bin_dir) if c["args"][:2] == ["module", "set-model"]] == ["", "sonnet"]
+    assert before == {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}  # 홈은 엔진이 고친다(서버는 안 건드림)
+    # 집주인 아님 → 막힘
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")
+    action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"}, form={f"{kid_id}:tftf": True})
+    assert set_model(client, kid, "sonnet").status_code == 400
+    assert len([c for c in calls(bin_dir) if c["args"][:2] == ["module", "set-model"]]) == 2
 
 
 def wait_idle(client, addr="/DV"):

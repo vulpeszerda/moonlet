@@ -22,7 +22,7 @@ from ...models import User, UserStatus
 from ..compat import ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER, LINK_RENDERER, SHEET_RENDERER
 from ..nodes import (
     FORM_WIDTH, back, badge, button, call, card, checkbox, chips, column, composer, copy, divider, empty_state, icon, icon_button,
-    icon_item, image, image_picker, keyed, list_item, navigate, open_menu, open_url, reload, row, screen, sheet, spacer, status, text,
+    icon_item, image, image_picker, keyed, list_item, navigate, open_menu, open_url, reload, row, screen, section, sheet, spacer, status, text,
     text_field, toast,
 )
 from ..nodes import count as nodes_count  # _section의 인자 이름 count와 겹치지 않게
@@ -982,17 +982,29 @@ def _kv(label: str, value: str, sub: str | None = None):
     )
 
 
-def _setting_rows(info: tf_module.ModuleInfo) -> list:
+def _is_script(info: tf_module.ModuleInfo) -> bool:
+    run = info.manifest.get("run") or {}
+    return bool(run.get("command") and "taskforce.sdk.agent_module" not in " ".join(map(str, run["command"])))
+
+
+def _model_editable(ctx: UiContext, info: tf_module.ModuleInfo) -> bool:
+    """모델 줄을 눌러 바꿀 수 있나: 엔진이 고를 목록을 줬고(스크립트·목록 모르는 backend면 없음) 앱이 바텀시트를 그린다.
+    집주인 확인은 _owner_module이 이미 했다."""
+    return bool(info.home and not _is_script(info) and info.choices and ctx.client_version >= SHEET_RENDERER)
+
+
+def _setting_rows(info: tf_module.ModuleInfo, editable: bool) -> list:
     run = info.manifest.get("run") or {}
     models = info.agent.get("models") or {}
     backends = info.agent.get("backends") or {}
     timers = info.manifest.get("timers") or []
     accepts = [a.get("kind") for a in info.manifest.get("accepts") or [] if a.get("kind")]
-    script = run.get("command") and "taskforce.sdk.agent_module" not in " ".join(map(str, run["command"]))
-    model = f"{info.agent.get('model') or 'CLI 기본'} · {info.agent.get('effort') or '기본'}"
+    script = _is_script(info)
     rows = [
         _kv("실행 방식", "스크립트(LLM 없음)" if script else f"에이전트 · {info.backend}"),
-        not script and _model_row(model, None if info.backend == "claude" else f"{info.backend}의 모델"),
+        not script and _model_row(info, None if info.backend == "claude" else f"{info.backend}의 모델", editable),
+        # 노력(effort)은 엔진이 쓰기를 주지 않아 보기만(taskforce-engine#383 보류) — 적혀 있을 때만
+        not script and info.agent.get("effort") and _kv("노력(생각 깊이)", str(info.agent["effort"])),
         *[_kv(f"{_kind(k)} 일의 모델", str(v)) for k, v in models.items()],
         *[_kv(f"{_kind(k)} 일의 에이전트", str(v)) for k, v in backends.items()],
         _kv("동시 실행", str(run.get("concurrency", 1))),
@@ -1017,15 +1029,52 @@ def _cron_label(expr: str) -> str:
     return expr
 
 
-def _model_row(value: str, sub: str | None):
-    """모델 · 노력 — 고를 모델 목록을 어디서 받을지 정할 때까지 '준비 중'으로 보기만 한다(누를 수 없음, LEADER-747)."""
+MODEL_APPLIES = "바꾸면 다음 실행부터 적용돼요. 지금 하고 있는 일은 원래 모델로 끝나요. 엔진을 다시 켤 필요는 없어요."
+
+
+def _model_opts(info: tf_module.ModuleInfo) -> list[tuple[str, str]]:
+    """칩 목록 — 엔진 model_choices에서만 만든다. 지금 값이 목록에 없으면(손으로 적은 이름) 그 값도 넣는다."""
+    cur = str(info.agent.get("model") or "")
+    vals = list(info.choices or [])
+    if cur not in vals:
+        vals.append(cur)
+    return [(v, v or "기본") for v in vals]
+
+
+def _model_row(info: tf_module.ModuleInfo, sub: str | None, editable: bool):
+    """모델 — 누르면 바텀시트에서 엔진 목록(model_choices) 칩으로 골라 [저장](LEADER-733 할 일 2, 엔진 #391).
+    못 바꿀 때(목록 없음·옛 앱)는 보기만."""
+    cur = str(info.agent.get("model") or "")
+    value = column(text(cur or "기본", style="body_medium", align="end",
+                        **({"font_weight": "medium"} if editable else {"color": "text_muted"})),
+                   sub and text(sub, style="body_small", color="on_surface_variant", align="end"),
+                   spacing="none", weight=1, align="end")
+    label = text("모델", style="body_medium", color="on_surface_variant")
+    if not editable:
+        return _row_item(label, value)
+    kept = [f"{_kind(k)} 일은 따로 정한 모델({v})을 그대로 써요." for k, v in (info.agent.get("models") or {}).items()]
     return _row_item(
-        text("모델 · 노력", style="body_medium", color="on_surface_variant"),
-        column(text(value, style="body_medium", color="text_muted", align="end"),
-               sub and text(sub, style="body_small", color="on_surface_variant", align="end"),
-               spacing="none", weight=1, align="end"),
-        _pill("준비 중"),
+        label, value, icon("chevron_right", color="text_muted"),
+        click=sheet("모델", section("모델"), chips("model", _model_opts(info), cur),
+                    text(MODEL_APPLIES, style="body_small", color="text_muted"),
+                    kept and text(" ".join(kept), style="body_small", color="text_muted"),
+                    button("저장", call("set_model"), width="fill")),
     )
+
+
+@ui_action("tf/module/info", "set_model")
+def set_model(ctx: UiContext) -> list:
+    node = _writable(ctx)
+    _, addr = _owner_module(ctx)
+    info = _info(ctx, node, addr)
+    model, cur = ctx.text("model"), str(info.agent.get("model") or "")
+    if model == cur:
+        return [toast("바뀐 곳이 없어요")]
+    if _is_script(info) or model not in (info.choices or []):
+        raise UiError("고를 수 없는 모델이에요")
+    _tf(_cli(ctx).set_model, node, ctx.user, addr, model)
+    ctx.invalidate("tf", f"tf:{node.id}")
+    return [toast(f"다음 실행부터 {model or '기본 모델'}로 돌아요"), reload()]
 
 
 @ui_screen("tf/module/info")
@@ -1034,6 +1083,7 @@ def module_info_screen(ctx: UiContext) -> dict:
     names = _names(ctx, node)
     info = _info(ctx, node, addr)
     name = _who(names, addr)
+    editable = _model_editable(ctx, info)
     return screen(
         f"{name} 설정",
         info.home is None and row(
@@ -1042,10 +1092,10 @@ def module_info_screen(ctx: UiContext) -> dict:
             spacing="sm", align="center", bg="surface", radius="lg", padding="lg", width="fill",
         ),
         _section("설정"),
-        _group(*_setting_rows(info)) if info.home else _empty("설정 파일을 읽지 못했어요"),
-        # 편집(지시 2): 모델 목록 출처를 정할 때까지 보기만(LEADER-747 — 남의 홈 파일을 고치지 않는다)
-        info.home and text("모델 바꾸기는 준비 중이에요. 지금은 보기만 해요.",
-                           style="body_small", color="text_muted", padding=["none", "xs"]),
+        _group(*_setting_rows(info, editable)) if info.home else _empty("설정 파일을 읽지 못했어요"),
+        # 편집(지시 2): 모델만 엔진 set-model로 바꾼다(홈 파일을 직접 고치지 않는다). 못 바꾸면 안내를 두지 않는다
+        editable and text("모델은 눌러서 바꿀 수 있어요. 바꾸면 다음 실행부터 적용돼요.",
+                          style="body_small", color="text_muted", padding=["none", "xs"]),
         _section("프롬프트", len(info.docs)),
         text("모듈이 일할 때 이 순서로 받아요. 위가 우선이에요.", style="body_small", color="on_surface_variant", padding=["none", "xs"]),
         _group(*[_doc_row(node, addr, d, i) for i, d in enumerate(info.docs, 1)]),

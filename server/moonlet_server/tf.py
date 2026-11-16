@@ -249,6 +249,13 @@ class TfCli:
             raise TfError("잘못된 모듈이에요")
         return self.ticket(node, "show", "--", module.lstrip("/"), group="module")
 
+    def set_model(self, node: Node, user: User, module: str, model: str) -> dict:
+        """agent.toml 맨 위 model 바꾸기(""면 기본) — 다음 실행부터, 엔진 재시작 없음(taskforce-engine#391).
+        → {"before", "model", "applies", "kept_by_kind"}."""
+        if not MODULE_ADDR.match(module):
+            raise TfError("잘못된 모듈이에요")
+        return self.ticket(node, "set-model", "--", module.lstrip("/"), model, user=user, group="module")
+
     def logs(self, node: Node, run_id: str, stream: str) -> str:
         if not RUN_ID.match(run_id) or stream not in ("out", "err"):
             raise TfError("잘못된 요청이에요")

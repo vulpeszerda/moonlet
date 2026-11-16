@@ -4,7 +4,8 @@
     그 명령이 없는 옛 엔진이면 설치 기본 자리(`<층 폴더>/.taskforce/homes/<ID>`)를 홈으로 보고 agent.toml을 읽는다.
   - 화면에 보일 글(module.toml·MODULE.md·skills/*/SKILL.md)은 그 홈에서 읽기만 한다.
   - 규칙(층 규칙·R&R·RULES·GOALS)은 엔진 명령 `rules`로 받는다 — 실행 때 엔진이 넣는 것과 같은 글이다.
-  - 홈 파일을 고치지 않는다. 모델 바꾸기는 고를 모델 목록을 정한 뒤 엔진 명령(`module set-model`)으로 한다(LEADER-747).
+  - 홈 파일을 직접 고치지 않는다. 모델 바꾸기는 엔진 명령 `module set-model`로, 고를 목록은 `module show`의
+    `model_choices`에서만 받는다(taskforce-engine#391, LEADER-733 할 일 2).
 
 대화는 그 모듈이 일할 때의 시스템 프롬프트(엔진이 준 전문, 옛 엔진이면 규칙 + MODULE.md)·모델·홈 폴더로 claude를 띄우되, 읽기 전용으로 막는다:
   `--restricted`(명령 실행 도구를 빼고 파일 도구를 홈 안으로 가둠) + 보이는 도구 Read·Glob·Grep만 + 묻는 권한은 모두 거절(dontAsk)
@@ -98,6 +99,13 @@ class ModuleInfo:
     skills: list[Doc]
     masked: int = 0  # 가린 비밀 꼴 글자 수
     prompt: str | None = None  # 엔진이 준 실행 때 시스템 프롬프트 전문(옛 엔진이면 None)
+    model_choices: dict | None = None  # 엔진 `module show`의 model_choices({"backend", "choices": [""(기본), …] | None})
+
+    @property
+    def choices(self) -> list[str] | None:
+        """set-model로 고를 수 있는 값 목록. 엔진이 목록을 안 주면(옛 엔진·스크립트·목록 모르는 backend) None."""
+        c = (self.model_choices or {}).get("choices")
+        return [str(v) for v in c] if isinstance(c, list) and c else None
 
     @property
     def backend(self) -> str:
@@ -173,7 +181,7 @@ def load_info(cli: TfCli, node: Node, addr: str) -> ModuleInfo:
             body = _read(d / "SKILL.md")
             if body.strip():
                 skills.append(Doc(f"skill:{d.name}", d.name, _skill_desc(body), clean(body)))
-    return ModuleInfo(home, manifest, agent, docs, skills, masked, prompt)
+    return ModuleInfo(home, manifest, agent, docs, skills, masked, prompt, engine.get("model_choices") if engine else None)
 
 
 def _skill_desc(body: str) -> str:
