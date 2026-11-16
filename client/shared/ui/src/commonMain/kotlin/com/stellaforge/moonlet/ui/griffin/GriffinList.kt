@@ -26,6 +26,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -44,9 +47,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.griffin.GriffinData
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.GriffinSummary
 import com.stellaforge.moonlet.core.griffin.ListAction
 import com.stellaforge.moonlet.core.griffin.RepoRow
 import com.stellaforge.moonlet.core.griffin.SessionRow
@@ -135,9 +140,25 @@ internal sealed interface GriffinListEvent {
     data class Open(val action: GriffinDo) : GriffinListEvent
 }
 
+/** 서버에 묻기 전에 먼저 바꾼 것 하나 — 동작이 끝나면 [done], 실패하면 [undo]. */
+internal interface Guess {
+    fun done()
+    fun undo()
+}
+
+private class StoreGuess(val change: GriffinData.Change) : Guess {
+    override fun done() {
+        change.done()
+    }
+
+    override fun undo() = change.undo()
+}
+
 /**
  * 알파 목록 하나의 상태(LEADER-724 4). 화면 스택의 그 화면(UiEntry)에 붙어 있어 다른 탭에 갔다 와도 거른 글·스크롤이 남는다.
- * 데이터는 서버 `cc_view.home`·`sessions`, 갱신은 대화 화면처럼 웹소켓 ui 주제 알림([run]).
+ * 홈·세션 목록은 앱 그리핀 저장소([store], DV-928)를 읽어 줄을 만든다([griffinListFrom]) — 다른 세션이 턴을 돌아도 목록을 다시 받지 않고,
+ * 바뀐 세션 줄만 웹소켓 cc 이벤트로 고쳐진다. 먼저 바꾸기(보관·다시 시작·제목·레포 빼기)도 저장소에 둔다.
+ * 보관함과 이 길을 모르는 옛 서버는 서버 `cc_view.archived`·`home`·`sessions`를 받고, 웹소켓 ui 주제 알림에 다시 받는다([run]).
  */
 @Stable
 internal class GriffinListState(
@@ -145,11 +166,26 @@ internal class GriffinListState(
     val params: Map<String, String>,
     private val scope: CoroutineScope,
     private val onError: (ApiException) -> Unit = {},
-    /** 같은 메뉴 스택의 다른 목록 상태들(보관함 [다시 시작] → 그 세션 목록에 줄을 다시 얹는다). */
+    /** 같은 메뉴 스택의 다른 목록 상태들(보관함 [다시 시작] → 그 세션 목록에 줄을 다시 얹는다 — 옛 길). */
     private val peers: () -> List<GriffinListState> = { emptyList() },
+    private val store: GriffinData? = null,
+    /** 줄 글의 '지금'(초) — 마지막 활동 글(방금·N분 전). 시험은 고정한다. */
+    @OptIn(ExperimentalTime::class)
+    private val now: () -> Double = { Clock.System.now().toEpochMilliseconds() / 1000.0 },
 ) {
-    var data by mutableStateOf<GriffinList?>(null)
-        private set
+    /** 서버에서 받은 목록(보관함·옛 서버). */
+    private var fetched by mutableStateOf<GriffinList?>(null)
+
+    /** 저장소 값(저장소가 바뀌면 [run]이 맞춘다). */
+    private var shared by mutableStateOf(store?.state?.value)
+    private var clock by mutableStateOf(now())
+
+    /** 저장소로 그린다 — 보관함이 아니고 저장소가 세션 요약을 든다(이 길을 아는 서버). */
+    private val fromStore: Boolean get() = !archive && shared?.sessions != null
+
+    private val built by derivedStateOf { shared?.takeIf { fromStore }?.let { griffinListFrom(it, params, clock) } }
+
+    val data: GriffinList? get() = if (fromStore) built else fetched
     var error by mutableStateOf<String?>(null)
         private set
     var loading by mutableStateOf(false)
@@ -177,13 +213,23 @@ internal class GriffinListState(
     private val fetching = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
+    /** 받는다: 홈·세션 목록은 저장소를 다시 받고(옛 서버면 아래 옛 길로), 보관함은 서버 목록을. */
     suspend fun load(quiet: Boolean = true) = fetching.withLock {
         if (!quiet) loading = true
         try {
+            if (store != null && !archive && !store.unsupported) {
+                store.refresh()
+                shared = store.state.value
+                clock = now()
+                if (fromStore) {
+                    error = null
+                    return@withLock
+                }
+            }
             val seq = ++started
             val got = repo.list(params)
             settle(got, seq)
-            data = got
+            fetched = got
             error = null
         } catch (e: CancellationException) {
             throw e
@@ -195,8 +241,34 @@ internal class GriffinListState(
         }
     }
 
-    /** 화면이 보이는 동안: 처음 받고, 목록 주제(admin.cc) 알림이 오면 다시 받는다. refresh(초)가 있으면 그동안 알림이 없을 때도. */
+    /**
+     * 화면이 보이는 동안. 저장소로 그리면: 저장소가 비었을 때만 받고(차 있으면 웹소켓 이벤트가 맞춰 둔다), 저장소가 바뀌면 다시 그린다.
+     * 그리핀 알림(admin.cc)에는 다시 받지 않는다. 마지막 활동 글은 [CLOCK_TICK_MS]마다, 엔진이 꺼져 있으면 3초마다 다시 받는다.
+     * 옛 길이면: 처음 받고, 목록 주제(admin.cc) 알림이 오면 다시 받는다. refresh(초)가 있으면 그동안 알림이 없을 때도.
+     */
     suspend fun run(invalidations: Flow<Set<String>>) = coroutineScope {
+        var loaded = false
+        if (store != null && !archive) {
+            shared = store.state.value
+            if (!fromStore) {
+                load(quiet = data != null)
+                loaded = true
+            }
+            if (fromStore) {
+                launch {
+                    store.state.collect {
+                        shared = it
+                        clock = now()
+                    }
+                }
+                while (true) {
+                    val off = shared?.off == true
+                    delay(if (off) RECONNECT_MS else CLOCK_TICK_MS)
+                    clock = now()
+                    if (off) load()
+                }
+            }
+        }
         val pending = mutableSetOf<String>()
         launch {
             invalidations.collect { topics ->
@@ -204,7 +276,7 @@ internal class GriffinListState(
                 wake.trySend(Unit)
             }
         }
-        load(quiet = data != null)
+        if (!loaded) load(quiet = data != null)
         while (true) {
             val every = data?.refresh?.takeIf { it > 0 }
             val woke = if (every == null) {
@@ -230,18 +302,20 @@ internal class GriffinListState(
     }
 
     /**
-     * 서버가 아직 모르는 변경 하나(UX-156 낙관적 업데이트) — 맨 위에 얹은 줄([adds]), 뺀 줄([hides]) 또는 제목을 바꾼 줄([titles], UX-161).
+     * 옛 길(보관함·옛 서버)에서 서버가 아직 모르는 변경 하나(UX-156 낙관적 업데이트) — 맨 위에 얹은 줄([adds]), 뺀 줄([hides]) 또는 제목을 바꾼 줄([titles], UX-161).
      * 서버 목록이 그 변경을 담으면 지운다(key가 같아 줄은 그대로, 내용만 서버 것). 동작이 끝난 뒤 시작한 받기([after]번째부터)가
-     * 그 변경을 담지 않으면 서버를 따른다. 동작이 실패하면 [undo]로 되돌린다.
+     * 그 변경을 담지 않으면 서버를 따른다. 동작이 실패하면 [undo]로 되돌린다. 저장소로 그리는 목록은 같은 일을 저장소의 [GriffinData.Change]가 한다.
      */
-    inner class Pending(val row: SessionRow, val before: Int? = null) {
+    inner class Pending(val row: SessionRow, val before: Int? = null) : Guess {
         var after = Int.MAX_VALUE
             private set
 
         /** 서버 동작이 끝났다 — 이제부터 시작하는 받기의 답이 맞다. */
-        fun done() = apply { after = started + 1 }
+        override fun done() {
+            after = started + 1
+        }
 
-        fun undo() {
+        override fun undo() {
             adds.remove(this)
             if (hides[row.id] === this) hides.remove(row.id)
             if (titles[row.id] === this) titles.remove(row.id)
@@ -255,6 +329,9 @@ internal class GriffinListState(
     /** 보관하기로 뺀 줄과 그 아래 줄 번호 — 되돌리기가 그 줄을 같은 자리에 다시 얹는다. */
     private val archived = mutableMapOf<Int, Pair<SessionRow, Int?>>()
 
+    /** 저장소로 그리는 목록에서 보관하기로 뺀 세션의 요약 — 되돌리기가 다시 얹는다(마지막 활동 순이라 같은 자리). */
+    private val archivedSummaries = mutableMapOf<Int, GriffinSummary>()
+
     /** 시작한 받기 수(받기 하나의 차례 번호). */
     private var started = 0
 
@@ -265,6 +342,7 @@ internal class GriffinListState(
 
     /** 그리는 세션 줄 = 서버 줄(뺀 것 빼고) + 얹은 줄(서버에 아직 없는 것 — [Pending.before] 줄 위, 없으면 맨 위). 제목을 바꾼 줄은 새 제목으로. */
     fun rows(d: GriffinList): List<SessionRow> {
+        if (fromStore) return d.sessions // 먼저 바꾼 것은 저장소가 이미 얹었다
         val out = d.sessions.filter { it.id !in hides }.toMutableList()
         adds.asReversed().filter { p -> d.sessions.none { it.id == p.row.id } }.forEach { p ->
             out.add(p.before?.let { b -> out.indexOfFirst { it.id == b } }?.takeIf { it >= 0 } ?: 0, p.row)
@@ -276,13 +354,15 @@ internal class GriffinListState(
      * 제목 바꾸기 화면이 [저장]을 눌렀다(UX-161) — 서버 답 전에 이 목록의 그 줄 제목을 [title]로 바꾼다.
      * 서버 동작이 끝나면 [Pending.done], 실패하면 [Pending.undo](옛 제목으로). 이 목록에 그 줄이 없으면 null.
      */
-    fun renamed(sid: Int, title: String): Pending? {
+    fun renamed(sid: Int, title: String): Guess? {
+        if (fromStore) return store?.retitle(sid, title)?.let(::StoreGuess)
         val row = data?.let(::rows)?.firstOrNull { it.id == sid } ?: return null
         return Pending(row.copy(title = title)).also { titles[sid] = it }
     }
 
     /** 얹었는데 서버 목록에 아직 없는 줄 — [⋮]는 서버 줄이 올 때까지 쓰지 않는다. */
-    fun unsynced(sid: Int): Boolean = adds.any { it.row.id == sid } && data?.sessions.orEmpty().none { it.id == sid }
+    fun unsynced(sid: Int): Boolean =
+        if (fromStore) store?.unsynced(sid) == true else adds.any { it.row.id == sid } && data?.sessions.orEmpty().none { it.id == sid }
 
     private fun show(row: SessionRow, before: Int? = null): Pending {
         hides.remove(row.id)
@@ -292,15 +372,41 @@ internal class GriffinListState(
 
     private fun hide(row: SessionRow): Pending = Pending(row).also { hides[row.id] = it }
 
-    /** 새 세션 화면이 세션을 열었다(start가 그 세션 번호를 돌려줌) — 맨 위에 얹고 조용히 다시 받는다(목록이 화면에 없어도). */
+    /**
+     * 새 세션 화면이 세션을 열었다(start가 그 세션 번호를 돌려줌) — 맨 위에 얹고 조용히 다시 받는다(목록이 화면에 없어도).
+     * 저장소로 그리면 저장소에 얹는다(새 세션 화면이 이미 얹었으면 그대로) — 서버 줄은 cc 이벤트로 온다.
+     */
     fun started(row: SessionRow) {
+        val s = store
+        if (fromStore && s != null) {
+            if (s.shown(row.id) != null) return
+            val b = params["b"]
+            val rid = params["r"]?.toIntOrNull() ?: 0
+            s.show(GriffinSummary(row.id, title = row.title, repoId = rid, repoName = shared?.repos?.firstOrNull { it.id == rid.toString() }?.name,
+                backend = b, status = "running")).done()
+            return
+        }
         show(row).done()
         scope.launch { load() }
     }
 
     /** 동작 [name]을 서버에 묻기 전에 목록을 먼저 바꾼다. 바꾼 것(여러 목록일 수 있다)을 돌려준다. */
-    private fun guess(sid: Int, name: String): List<Pending> {
+    private fun guess(sid: Int, name: String): List<Guess> {
         val d = data ?: return emptyList()
+        val s = store?.takeIf { shared?.sessions != null }
+        if (fromStore && s != null) return when (name) {
+            "archive" -> {
+                s.shown(sid)?.let { archivedSummaries[sid] = it }
+                listOfNotNull(s.hide(sid)?.let(::StoreGuess))
+            }
+            "reopen" -> listOfNotNull(archivedSummaries.remove(sid)?.let { StoreGuess(s.show(it)) })
+            else -> emptyList()
+        }
+        // 보관함 [다시 시작]: 이 목록에서 빼고, 저장소로 그리는 세션 목록에는 저장소에 얹는다(보관함 줄의 요약으로)
+        if (archive && name == "reopen" && s != null) {
+            val row = rows(d).firstOrNull { it.id == sid } ?: return emptyList()
+            return listOf(hide(row)) + listOfNotNull(row.summary?.let { StoreGuess(s.show(it)) })
+        }
         return when (name) {
             "archive" -> {
                 val now = rows(d)
@@ -326,27 +432,31 @@ internal class GriffinListState(
     private val goneRepos = mutableStateMapOf<Int, Int>()
 
     /** 그리는 레포 줄 = 서버 줄에서 먼저 뺀 것을 뺀 것. */
-    fun repoRows(d: GriffinList): List<RepoRow> = if (goneRepos.isEmpty()) d.repos else d.repos.filter { it.id !in goneRepos }
+    fun repoRows(d: GriffinList): List<RepoRow> = if (fromStore || goneRepos.isEmpty()) d.repos else d.repos.filter { it.id !in goneRepos }
 
     /**
      * 레포 줄 [⋮]의 동작 하나(목록에서 빼기 — 레포 관리 화면과 같은 SDUI 액션, [action]이 부른다). 빼기는 응답 전에 줄을 먼저 빼고,
-     * 실패하면 되돌린 뒤 서버 이유(없으면 기본 글)를 알린다.
+     * 실패하면 되돌린 뒤 서버 이유(없으면 기본 글)를 알린다. 저장소로 그리면 저장소에서 빼고, 서버 줄은 cc 이벤트(repos)가 맞춘다.
      */
     fun repoOp(rid: Int, name: String, args: JsonObject, action: NewAction) {
         val key = "r$rid:$name"
         if (busy[key] == true) return
         busy[key] = true
         val guessed = name == "delete"
-        if (guessed) goneRepos[rid] = Int.MAX_VALUE
+        val change = if (guessed && fromStore) store?.dropRepo(rid) else null
+        if (guessed && change == null) goneRepos[rid] = Int.MAX_VALUE
         scope.launch {
             try {
                 action(name, args, emptyMap()).firstOrNull { it.type == "toast" }?.str("message")?.let { _events.send(GriffinListEvent.Toast(it)) }
-                if (guessed) goneRepos[rid] = started + 1
-                load()
+                change?.done()
+                if (guessed && change == null) goneRepos[rid] = started + 1
+                if (change == null) load()
             } catch (e: CancellationException) {
+                change?.undo()
                 if (guessed) goneRepos.remove(rid)
                 throw e
             } catch (e: ApiException) {
+                change?.undo()
                 if (guessed) goneRepos.remove(rid)
                 onError(e)
                 _events.send(GriffinListEvent.Toast(e.message.ifBlank { "레포를 빼지 못했어요. 다시 해 주세요" }))
@@ -368,7 +478,8 @@ internal class GriffinListState(
     val returned = mutableStateMapOf<Int, Int>()
 
     /**
-     * 세션 [sid]의 동작 하나(목록 [⋮]의 보관하기 · 밀어서 보관 · 알림의 되돌리기 · 보관함의 다시 시작). 대화 화면과 같은 서버 동작을 부르고, 끝나면 목록을 다시 받는다.
+     * 세션 [sid]의 동작 하나(목록 [⋮]의 보관하기 · 밀어서 보관 · 알림의 되돌리기 · 보관함의 다시 시작). 대화 화면과 같은 서버 동작을 부르고, 끝나면 목록을 다시 받는다
+     * (저장소로 그리는 목록은 다시 받지 않는다 — 서버 줄은 cc 이벤트로 온다).
      * 보관하기·되돌리기·다시 시작은 응답을 기다리지 않고 줄을 먼저 빼거나 얹고(DV-877, UX-156), 실패하면 되돌린 뒤 알린다.
      */
     fun op(sid: Int, name: String, args: JsonObject) {
@@ -382,7 +493,7 @@ internal class GriffinListState(
                 guessed.forEach { it.done() }
                 r.toast?.let { _events.send(GriffinListEvent.Toast(it, r.undo?.label, r.undo?.action, sid)) }
                 r.open?.let { _events.send(GriffinListEvent.Open(it)) }
-                load()
+                if (!fromStore) load()
             } catch (e: CancellationException) {
                 guessed.forEach { it.undo() }
                 throw e
@@ -693,6 +804,10 @@ private fun ListBody(
 internal const val HOME_RECENT = "recent"
 internal const val HOME_REPOS = "repos"
 private val HOME_TABS = listOf(HOME_RECENT to "최근 대화", HOME_REPOS to "레포")
+
+/** 마지막 활동 글(방금·N분 전)을 다시 만드는 간격 · 엔진이 꺼져 있을 때 저장소를 다시 받는 간격(서버 RECONNECT_REFRESH와 같은 3초). */
+private const val CLOCK_TICK_MS = 30_000L
+private const val RECONNECT_MS = 3_000L
 
 private val SEARCH_SPEC =JsonObject(mapOf("placeholder" to JsonPrimitive("세션 필터링")))
 
