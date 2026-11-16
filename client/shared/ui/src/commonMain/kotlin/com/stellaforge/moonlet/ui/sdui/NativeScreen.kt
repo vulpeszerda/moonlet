@@ -28,10 +28,10 @@ internal interface NativeScreen {
     fun Content(chrome: NativeChrome)
 
     /**
-     * 스택이 이 화면을 그 자리에서 [next] 종류의 화면으로 바꿨다(새 세션 → 대화, LEADER-741). [peers]는 스택의 다른 앱 화면들.
-     * 넘겨줄 것(보낸 말풍선·초안·포커스)은 다음 화면이 [NativeHost.replaced]로 꺼내 간다.
+     * 스택이 이 화면을 그 자리에서 [next] 종류의 화면으로 바꿨다(새 세션 → 대화, LEADER-741).
+     * 넘겨줄 것(보낸 말풍선·초안·포커스)은 다음 화면이 [NativeHost.replaced]로 꺼내 간다. 다른 화면에 알릴 것은 계정 공통 저장소로(#581).
      */
-    fun replacedBy(next: NativeKind?, peers: List<NativeScreen>) {}
+    fun replacedBy(next: NativeKind?) {}
 }
 
 /** 화면 틀이 정한 머리 줄 버튼. null이면 그 버튼이 없다. */

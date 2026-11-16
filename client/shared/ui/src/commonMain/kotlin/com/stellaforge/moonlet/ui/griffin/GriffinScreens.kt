@@ -45,9 +45,6 @@ internal fun GriffinNative.screen(host: NativeHost): NativeScreen = when (this) 
     GriffinNative.Page -> PageScreen(host)
 }
 
-/** 스택의 다른 그리핀 목록들. */
-private fun NativeHost.lists(): List<GriffinListState> = peers().mapNotNull { (it as? ListScreen)?.state }
-
 /**
  * 그리핀 화면 공통 틀: 알파 모드(기기 설정, LEADER-743·744)는 [LocalGriffinAlpha]로, 레포 추가 시트·레포 줄 [⋮] 빼기가 부르는
  * 레포 관리 화면의 SDUI 액션(add·delete — LEADER-791)은 [LocalReposAction]으로 내려준다.
@@ -95,7 +92,7 @@ private class SessionScreen(private val host: NativeHost, sid: Int) : NativeScre
 
 /** 레포·세션 목록·보관함(LEADER-724 4). 줄을 누르면 이 화면에서 연다 — 두 칸의 왼쪽 칸이면 오른쪽 칸을 그 화면으로 바꾼다. */
 private class ListScreen(private val host: NativeHost, params: Map<String, String>) : NativeScreen {
-    val state = GriffinListState(host.core.griffin, params, host.scope, host::apiError, peers = { host.lists() }, store = host.core.griffinData, work = host.work)
+    val state = GriffinListState(host.core.griffin, params, host.scope, host::apiError, store = host.core.griffinData, work = host.work)
 
     @Composable
     override fun Content(chrome: NativeChrome) = GriffinFrame(host.core) {
@@ -135,15 +132,10 @@ private class NewScreen(private val host: NativeHost) : NativeScreen {
         work = host.work,
     )
 
-    /**
-     * 새 세션이 열려 대화로 바뀌었다 — 그 레포·backend의 세션 목록과 홈 최근 대화 탭에 서버보다 먼저 줄을 얹는다(UX-156, LEADER-791).
-     * 그 목록이 스택에 없으면 처음 열 때 받는다.
-     */
-    override fun replacedBy(next: NativeKind?, peers: List<NativeScreen>) {
+    /** 새 세션이 열려 대화로 바뀌었다 — 그 레포·backend의 세션 목록과 홈 최근 대화 탭에 서버보다 먼저 줄을 얹는다(UX-156, LEADER-791). */
+    override fun replacedBy(next: NativeKind?) {
         val sid = (next as? GriffinNative.Session)?.sid ?: return
-        val lists = peers.mapNotNull { (it as? ListScreen)?.state }
-        state.startedRow(sid)?.let { (where, row) -> lists.filter { it.params == where }.forEach { it.started(row) } }
-        state.homeRow(sid)?.let { row -> lists.filter { it.params.isEmpty() }.forEach { it.started(row) } }
+        state.opened(sid)
     }
 
     @Composable
@@ -178,7 +170,7 @@ private class PageScreen(private val host: NativeHost) : NativeScreen {
         },
         run = host::run,
         onError = host::apiError,
-        sessionLists = { host.lists() },
+        store = host.core.griffinData,
         work = host.work,
     )
 
