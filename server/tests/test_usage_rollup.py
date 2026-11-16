@@ -100,21 +100,39 @@ def test_network_error_on_new_version_is_not_new(env):
     assert "새 오류: Android `client_error network` tf 1회(전날 0)" in daily
 
 
-def test_network_error_burst_is_counted_once(env):
-    """같은 기기·같은 화면에서 5초 간격으로 10회 넘게 이어진 끊김 하나는 1번으로, 10회 미만의 짧은 끊김은 그대로 센다(DV-612·DV-666)."""
+@pytest.mark.parametrize("offsets, expected", [
+    ([5 * i for i in range(10)], 1),  # 5초 간격 10개 = 끊김 1번
+    ([5 * i for i in range(5)] + [37 + 5 * i for i in range(5)], 1),  # 17초 간격으로 끊긴 두 덩어리 = 1번
+    ([5 * i for i in range(5)] + [140 + 5 * i for i in range(5)], 2),  # 2분 떨어진 두 덩어리 = 2번
+])
+def test_network_error_burst_is_counted_once(env, offsets, expected):
+    """같은 기기·같은 화면의 연결 끊김은 60초 안으로 이어지면 길이와 상관없이 끊김 1번으로 센다(DV-612·#607)."""
     settings, db, owner = env
     base = at(DAY, 14)
-    for i in range(13):
-        add(db, at=base + timedelta(seconds=5 * i), source="app", name="client_error", target="admin.cc/session",
+    for s in offsets:
+        add(db, at=base + timedelta(seconds=s), source="app", name="client_error", target="admin.cc/session",
             detail="network", user_id=owner, device_id="d1", platform="android", app_version=64)
-    for i in range(3):
-        add(db, at=base + timedelta(hours=1, seconds=5 * i), source="app", name="client_error", target="admin.cc/session",
-            detail="network", user_id=owner, device_id="d2", platform="android", app_version=64)
+    add(db, at=base, source="app", name="client_error", target="admin.cc/session",  # 다른 기기는 따로 센다
+        detail="network", user_id=owner, device_id="d2", platform="android", app_version=64)
 
     UsageRollup(settings, db).run_once(DAY)
 
     daily = (usage_dir(settings) / "daily" / "2026-10-30.md").read_text()
-    assert "- Android `client_error network` admin.cc/session 4회 새" in daily
+    assert f"- Android `client_error network` admin.cc/session {expected + 1}회 새" in daily
+
+
+def test_streaming_file_download_is_not_slow_api(env):
+    """`/api/cc/file`은 내려받기가 끝날 때까지 재므로 느린 API로 올리지 않는다(#607)."""
+    settings, db, owner = env
+    for i in range(6):
+        add(db, at=at(DAY, 12, i), name="request", target="/api/cc/file", detail="GET", status=200, ms=270000)
+        add(db, at=at(DAY, 13, i), name="request", target="/api/vpn/peer", detail="POST", status=200, ms=3000)
+
+    UsageRollup(settings, db).run_once(DAY)
+
+    daily = (usage_dir(settings) / "daily" / "2026-10-30.md").read_text()
+    assert "/api/cc/file" not in daily
+    assert "느린 API: POST /api/vpn/peer p95 3.0초" in daily
 
 
 def test_fills_missing_days_and_reports_unused_menus(env):
