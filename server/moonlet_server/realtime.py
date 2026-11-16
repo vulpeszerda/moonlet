@@ -10,18 +10,28 @@
 """
 
 import asyncio
+import functools
 import logging
 import time
 from collections import Counter, deque
 from typing import Any
 
-from fastapi import WebSocket
+import anyio.from_thread
+from fastapi import Request, WebSocket
 
 log = logging.getLogger(__name__)
 
 SEND_TIMEOUT = 10.0
 QUEUE_LIMIT = 256
 SLOW_CLOSE_CODE = 4008
+
+# 연결 중 권한이 바뀌어 끊을 때(issue #588). 앱은 ready 뒤 끊기면 늘 다시 붙고, 그때 인증이 거절(4401)되면 로그인 화면으로 간다.
+# - 4401: 계정 비활성·삭제·토큰 만료·로그아웃 — 같은 토큰으로는 다시 못 붙는다.
+# - 4003: 그 기기에 다른 계정이 로그인함 — 새 계정 토큰으로 바로 다시 붙는다.
+REVOKED = (4401, "revoked")
+EXPIRED = (4401, "token expired")
+LOGGED_OUT = (4401, "logged out")
+ACCOUNT_CHANGED = (4003, "account changed")
 
 
 class _Frame:
@@ -141,6 +151,11 @@ class Connection:
             pass
 
 
+def revoke_ws(request: Request, why: tuple[int, str], **targets: Any) -> None:
+    """동기 라우트(스레드)에서 ConnectionHub.revoke를 이벤트 루프로 불러 끝날 때까지 기다린다."""
+    anyio.from_thread.run(functools.partial(request.app.state.hub.revoke, why, **targets))
+
+
 class ConnectionHub:
     def __init__(self, send_timeout: float = SEND_TIMEOUT, queue_limit: int = QUEUE_LIMIT) -> None:
         self._connections: dict[str, Connection] = {}
@@ -179,6 +194,19 @@ class ConnectionHub:
             del self._connections[connection.device_id]
         self._release(connection)
 
+    async def revoke(self, why: tuple[int, str], user_id: int | None = None, device_id: str | None = None,
+                     keep_user: int | None = None) -> int:
+        """권한이 바뀐 연결을 바로 끊는다(issue #588) — user_id의 연결 전부, 또는 device_id의 연결(keep_user 계정이면 둠).
+        목록에서 먼저 빼므로 끊긴 연결로는 그 뒤 아무것도 가지 않는다. 끊은 수를 돌려준다."""
+        targets = [c for c in list(self._connections.values())
+                   if (user_id is not None and c.user_id == user_id)
+                   or (device_id is not None and c.device_id == device_id and c.user_id != keep_user)]
+        for connection in targets:
+            log.info("권한이 바뀐 웹소켓을 끊음(%s) user=%s device=%s", why[1], connection.user_id, connection.device_id)
+            self.unregister(connection)
+            await connection._close(*why)
+        return len(targets)
+
     def _release(self, connection: Connection) -> None:
         connection.stop()
         for key, (future, owner) in list(self._pending_acks.items()):
@@ -186,14 +214,16 @@ class ConnectionHub:
                 future.set_exception(ConnectionError("connection closed"))
                 future.exception()  # 기다리던 쪽이 이미 기한으로 떠났어도 경고가 남지 않게
 
-    async def send_and_wait_ack(self, device_id: str, message_id: str, payload: dict[str, Any], timeout: float) -> bool:
+    async def send_and_wait_ack(self, device_id: str, message_id: str, payload: dict[str, Any], timeout: float,
+                                user_id: int) -> bool:
         """웹소켓으로 보내고 ack가 오면 True.
 
         큐 대기·쓰기는 send_timeout, 쓴 뒤 ack는 timeout까지 기다린다 — 쓰기가 멈춰도 그 안에 False로 돌아와 FCM으로 넘어간다.
         보낸 연결이 그 사이 끊기면 기다리지 않고 바로 False.
+        그 기기에 지금 붙은 계정이 메시지 주인(user_id)이 아니면 보내지 않는다(같은 기기의 계정 바꾸기, issue #588).
         """
         connection = self._connections.get(device_id)
-        if connection is None:
+        if connection is None or connection.user_id != user_id:
             return False
         key = (device_id, message_id)
         entry = self._pending_acks.get(key)
@@ -231,7 +261,9 @@ class ConnectionHub:
             except ConnectionError as e:
                 log.info("브로드캐스트 실패 device=%s: %s", connection.device_id, e)
 
-    def resolve_ack(self, device_id: str, message_id: str) -> None:
+    def resolve_ack(self, device_id: str, message_id: str, user_id: int | None = None) -> None:
         entry = self._pending_acks.get((device_id, message_id))
+        if entry is not None and user_id is not None and entry[1].user_id != user_id:
+            return  # 다른 계정의 연결로 보낸 메시지의 ack가 아니다
         if entry is not None and not entry[0].done():
             entry[0].set_result(None)

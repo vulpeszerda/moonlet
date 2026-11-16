@@ -20,10 +20,15 @@ def issue_session_token(user_id: int, secret: str, ttl_days: int) -> str:
 
 
 def read_session_token(token: str, secret: str) -> int:
+    return read_session_claims(token, secret)[0]
+
+
+def read_session_claims(token: str, secret: str) -> tuple[int, float]:
+    """(사용자 ID, 만료 시각 epoch 초). 웹소켓은 만료 시각에 연결을 끊는다(issue #588)."""
     try:
         payload = jwt.decode(token, secret, algorithms=[JWT_ALGORITHM])
-        return int(payload["sub"])
-    except (jwt.PyJWTError, KeyError, ValueError) as e:
+        return int(payload["sub"]), float(payload["exp"])
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError) as e:
         raise InvalidToken(str(e)) from e
 
 

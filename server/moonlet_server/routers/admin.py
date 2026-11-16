@@ -1,11 +1,12 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select
 
 from ..catalog import CAPTAIN, FEATURE_KEYS, FEATURES
 from ..deps import SessionDep, require_permission
 from ..models import Role, RolePermission, User, UserStatus
+from ..realtime import REVOKED, revoke_ws
 from ..schemas import (
     InviteRequest,
     MemberUpdateRequest,
@@ -85,7 +86,7 @@ def _get_member(session, user_id: int) -> User:
 
 @router.patch("/members/{user_id}")
 def update_member(
-    user_id: int, body: MemberUpdateRequest, actor: MembersAdmin, session: SessionDep
+    user_id: int, body: MemberUpdateRequest, actor: MembersAdmin, session: SessionDep, request: Request
 ) -> UserOut:
     target = _get_member(session, user_id)
     _guard_target(actor, target)
@@ -101,15 +102,18 @@ def update_member(
             target.status = body.status
     session.commit()
     session.refresh(target)
+    if target.status == UserStatus.DISABLED:
+        revoke_ws(request, REVOKED, user_id=target.id)  # 붙어 있던 기기로 더 보내지 않는다(issue #588)
     return user_out(target)
 
 
 @router.delete("/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def remove_member(user_id: int, actor: MembersAdmin, session: SessionDep) -> Response:
+def remove_member(user_id: int, actor: MembersAdmin, session: SessionDep, request: Request) -> Response:
     target = _get_member(session, user_id)
     _guard_target(actor, target)
     session.delete(target)
     session.commit()
+    revoke_ws(request, REVOKED, user_id=user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

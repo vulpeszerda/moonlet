@@ -79,7 +79,7 @@ def test_ack_wait_is_bounded_when_send_itself_hangs():
         hub = ConnectionHub(send_timeout=0.2)
         await connect(hub, "slow-0001", stuck=True)
         started = time.monotonic()
-        assert await hub.send_and_wait_ack("slow-0001", "m1", {"type": "msg", "id": "m1"}, timeout=0.2) is False
+        assert await hub.send_and_wait_ack("slow-0001", "m1", {"type": "msg", "id": "m1"}, timeout=0.2, user_id=1) is False
         assert time.monotonic() - started < 0.6
         assert hub._pending_acks == {}
 
@@ -92,20 +92,20 @@ def test_ack_wait_fails_fast_when_connection_goes_away():
     async def main():
         hub = ConnectionHub()
         _, first = await connect(hub, "phone-0001")
-        waiting = asyncio.create_task(hub.send_and_wait_ack("phone-0001", "m1", {"type": "msg", "id": "m1"}, timeout=5))
+        waiting = asyncio.create_task(hub.send_and_wait_ack("phone-0001", "m1", {"type": "msg", "id": "m1"}, timeout=5, user_id=1))
         await settle()
         started = time.monotonic()
         second_socket, second = await connect(hub, "phone-0001")  # 교체
         assert await waiting is False and time.monotonic() - started < 0.5
         assert first.closed and not second.closed
         # 새 연결로 다시 보내면(재연결 replay) 그 ack는 받는다 — 옛 연결이 남긴 대기와 섞이지 않는다
-        again = asyncio.create_task(hub.send_and_wait_ack("phone-0001", "m1", {"type": "msg", "id": "m1"}, timeout=5))
+        again = asyncio.create_task(hub.send_and_wait_ack("phone-0001", "m1", {"type": "msg", "id": "m1"}, timeout=5, user_id=1))
         await settle()
         assert second_socket.sent == [{"type": "msg", "id": "m1"}]
         hub.resolve_ack("phone-0001", "m1")
         assert await again is True
         # 받는 쪽에서 끊김(ws 라우터 finally) → 기다리던 쪽이 바로 깨어난다
-        waiting = asyncio.create_task(hub.send_and_wait_ack("phone-0001", "m2", {"type": "msg", "id": "m2"}, timeout=5))
+        waiting = asyncio.create_task(hub.send_and_wait_ack("phone-0001", "m2", {"type": "msg", "id": "m2"}, timeout=5, user_id=1))
         await settle()
         hub.unregister(second)
         assert await waiting is False
@@ -153,7 +153,7 @@ def test_replay_sends_pending_in_bounded_batches():
         def is_connected(self, device_id):
             return self.connected
 
-        async def send_and_wait_ack(self, device_id, message_id, payload, timeout):
+        async def send_and_wait_ack(self, device_id, message_id, payload, timeout, user_id):
             self.live += 1
             self.peak = max(self.peak, self.live)
             self.sent.append(message_id)
@@ -167,7 +167,7 @@ def test_replay_sends_pending_in_bounded_batches():
         hub = Hub()
         messenger = Messenger(None, hub, None, ack_timeout=1)
         payloads = [{"id": f"m{i}"} for i in range(REPLAY_BATCH * 5)]
-        await messenger._replay_all("phone-0001", payloads)
+        await messenger._replay_all("phone-0001", 1, payloads)
         assert hub.peak == REPLAY_BATCH
         assert hub.sent == [p["id"] for p in payloads[:REPLAY_BATCH * 2]]  # 순서대로, 끊긴 뒤는 보내지 않음
 

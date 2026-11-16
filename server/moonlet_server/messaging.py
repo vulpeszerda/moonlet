@@ -104,18 +104,19 @@ class Messenger:
             session.commit()
             payload = message_payload(message)
         for device_id in device_ids:
-            self._spawn(self._deliver(device_id, payload))
+            self._spawn(self._deliver(device_id, user_id, payload))
         return message
 
-    async def _deliver(self, device_id: str, payload: dict[str, str]) -> None:
+    async def _deliver(self, device_id: str, user_id: int, payload: dict[str, str]) -> None:
         message_id = payload["id"]
         ws_payload = {"type": "msg", **payload}
-        if await self._hub.send_and_wait_ack(device_id, message_id, ws_payload, self._ack_timeout):
+        if await self._hub.send_and_wait_ack(device_id, message_id, ws_payload, self._ack_timeout, user_id):
             self._mark(device_id, message_id, "ws", acked=True)
             return
 
         with self._db.open() as session:
-            token = session.scalar(select(Device.push_token).where(Device.id == device_id))
+            # 그 사이 기기가 다른 계정으로 넘어갔으면 그 계정의 토큰으로 보내지 않는다(issue #588)
+            token = session.scalar(select(Device.push_token).where(Device.id == device_id, Device.user_id == user_id))
         if not token:
             self._mark(device_id, message_id, "none", acked=False)
             return
@@ -148,16 +149,19 @@ class Messenger:
                 device.push_token = None
             session.commit()
 
-    def ack(self, device_id: str, message_ids: list[str], channel: str | None = None) -> None:
+    def ack(self, device_id: str, message_ids: list[str], user_id: int, channel: str | None = None) -> None:
         """기기가 메시지를 받았다고 확인(웹소켓 ack 또는 FCM 수신 후 HTTP ack).
 
         channel을 주면(웹소켓 ack) 실제로 받은 채널을 기록한다. HTTP ack는 직전에 시도한 채널(fcm)을 그대로 둔다.
+        user_id(지금 그 기기의 계정) 앞으로 온 메시지만 확인한다 — 앞 계정의 미전달 메시지를 지우지 않는다(issue #588).
         """
         for message_id in message_ids:
-            self._hub.resolve_ack(device_id, message_id)
+            self._hub.resolve_ack(device_id, message_id, user_id)
         with self._db.open() as session:
             deliveries = session.scalars(
-                select(Delivery).where(Delivery.device_id == device_id, Delivery.message_id.in_(message_ids))
+                select(Delivery).join(Message).where(
+                    Delivery.device_id == device_id, Delivery.message_id.in_(message_ids), Message.user_id == user_id
+                )
             )
             for delivery in deliveries:
                 if channel is not None:
@@ -166,8 +170,9 @@ class Messenger:
                 delivery.updated_at = utcnow()
             session.commit()
 
-    def replay_pending(self, device_id: str) -> None:
-        """웹소켓이 (재)연결되면 아직 ack되지 않은 최근 메시지를 다시 보낸다."""
+    def replay_pending(self, device_id: str, user_id: int) -> None:
+        """웹소켓이 (재)연결되면 아직 ack되지 않은 최근 메시지를 다시 보낸다.
+        지금 붙은 계정(user_id) 앞으로 온 것만 — 같은 기기에서 앞 계정이 못 받은 것은 보내지 않는다(issue #588)."""
         since = utcnow() - PENDING_REPLAY_WINDOW
         with self._db.open() as session:
             deliveries = session.scalars(
@@ -176,6 +181,7 @@ class Messenger:
                 .where(
                     Delivery.device_id == device_id,
                     Delivery.status == DeliveryStatus.PENDING,
+                    Message.user_id == user_id,
                     Message.created_at >= since,
                 )
                 .order_by(Message.created_at)
@@ -187,7 +193,7 @@ class Messenger:
         previous = self._replaying.pop(device_id, None)
         if previous is not None:
             previous.cancel()
-        task = asyncio.create_task(self._replay_all(device_id, payloads))
+        task = asyncio.create_task(self._replay_all(device_id, user_id, payloads))
         self._replaying[device_id] = task
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -198,14 +204,14 @@ class Messenger:
 
         task.add_done_callback(forget)
 
-    async def _replay_all(self, device_id: str, payloads: list[dict[str, str]]) -> None:
+    async def _replay_all(self, device_id: str, user_id: int, payloads: list[dict[str, str]]) -> None:
         for start in range(0, len(payloads), REPLAY_BATCH):
             if not self._hub.is_connected(device_id):
                 return  # 다음 연결 때 남은 것부터 다시
-            await asyncio.gather(*(self._replay(device_id, p) for p in payloads[start:start + REPLAY_BATCH]))
+            await asyncio.gather(*(self._replay(device_id, user_id, p) for p in payloads[start:start + REPLAY_BATCH]))
 
-    async def _replay(self, device_id: str, payload: dict[str, str]) -> None:
+    async def _replay(self, device_id: str, user_id: int, payload: dict[str, str]) -> None:
         if await self._hub.send_and_wait_ack(
-            device_id, payload["id"], {"type": "msg", **payload}, self._ack_timeout
+            device_id, payload["id"], {"type": "msg", **payload}, self._ack_timeout, user_id
         ):
             self._mark(device_id, payload["id"], "ws", acked=True)
