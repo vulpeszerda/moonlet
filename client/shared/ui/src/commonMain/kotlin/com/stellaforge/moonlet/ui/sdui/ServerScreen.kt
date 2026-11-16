@@ -244,6 +244,33 @@ internal class UiEntry(
         (own ?: CoroutineScope(Job()).also { own = it }).cancel()
     }
 
+    /**
+     * 조회 번호(#583): 배경 갱신·메뉴 재진입·뒤로 가기·load_more가 같은 화면을 함께 받을 수 있다. 응답은 시작한 순서로만 반영한다 —
+     * 늦게 시작한 조회가 이미 반영됐으면 먼저 시작한 조회의 늦은 응답은 버린다. 늦게 시작한 조회가 실패했으면 먼저 시작한 것이라도 반영한다.
+     */
+    private var started = 0L
+    private var applied = 0L
+
+    /** 조회를 시작한다. 받은 번호를 [accept]에 넘긴다. */
+    fun begin(): Long = ++started
+
+    /** 지금까지 시작한 마지막 조회 번호. [appliedAfter]와 함께 "이 뒤에 시작한 조회가 반영됐나"를 본다. */
+    val lastStarted: Long get() = started
+
+    /** [mark] 뒤에 시작한 조회의 응답이 반영됐는가. */
+    fun appliedAfter(mark: Long): Boolean = applied > mark
+
+    /**
+     * [ticket] 조회가 [sent] params로 받은 [next]를 반영한다. 버리면 false:
+     * 더 늦게 시작한 조회가 이미 반영됐거나, 보낸 뒤 params(load_more의 페이지 범위 등)가 바뀌었다 — 옛 범위로 새 범위를 덮지 않는다.
+     */
+    fun accept(ticket: Long, sent: Map<String, String>, next: UiScreen, keepEdits: Boolean): Boolean {
+        if (ticket <= applied || sent != params) return false
+        applied = ticket
+        show(next, keepEdits)
+        return true
+    }
+
     /** 서버가 준 값으로 폼을 채운다. [keepEdits]면 사용자가 고치던 글 입력 칸은 그대로 둔다. */
     fun show(next: UiScreen, keepEdits: Boolean) {
         val inputs = buildMap {
@@ -621,7 +648,8 @@ internal class ServerScreenViewModel(
                 "reload" -> fetch(at, keepEdits = true, pressed = quiet)
                 "render" -> command.obj("screen")
                     ?.let { runCatching { UiJson.decodeFromJsonElement<UiScreen>(it) }.getOrNull() }
-                    ?.let { at.show(it, keepEdits = false) }
+                    // 동작이 돌려준 화면이 가장 새것이다 — 그 앞에 시작한 조회의 늦은 응답이 덮지 않게 번호를 받아 반영한다(#583)
+                    ?.let { at.accept(at.begin(), at.params, it, keepEdits = false) }
                 "toast" -> command.str("message")?.let { _events.send(UiEvent.Toast(it, command.obj("action"))) }
                 // 화면 안 링크는 다른 메뉴의 화면이어도 지금 탭 스택에 쌓는다 — 뒤로 가면 이 화면으로 돌아온다(집주인 지시 LEADER-594).
                 // route 없는 open_menu(메뉴 첫 화면 — 홈·'전체'의 메뉴 줄)만 탭을 옮긴다. 알림은 화면 틀이 그 메뉴 탭에서 연다(openRequests).
@@ -742,9 +770,11 @@ internal class ServerScreenViewModel(
         val before = entry.params
         entry.more = key
         entry.params = before + add
+        val mark = entry.lastStarted
         entry.scope(viewModelScope).launch {
             try {
-                if (load(entry, keepEdits = true, quiet = true) != null) entry.params = before
+                // 그 사이 시작한 다른 조회(배경 갱신 등)가 새 params로 반영됐으면 되돌리지 않는다(#583)
+                if (load(entry, keepEdits = true, quiet = true) != null && !entry.appliedAfter(mark)) entry.params = before
             } finally {
                 entry.more = null
             }
@@ -764,10 +794,14 @@ internal class ServerScreenViewModel(
         // 앱 화면은 제 데이터를 스스로 받는다([NativeScreen])
         if (entry.kind != null) return null
         if (!quiet) loading = true
+        val ticket = entry.begin()
+        val sent = entry.params
         return try {
-            // 지금 보이는 화면을 have로 — 바뀐 노드만 받는다(렌더러 21, AR-41)
-            entry.show(repo.screen(entry.route, entry.params, entry.screen), keepEdits)
-            wake.trySend(Unit) // 새 화면의 refresh 간격으로 다시 잰다
+            // 지금 보이는 화면을 have로 — 바뀐 노드만 받는다(렌더러 21, AR-41). 받은 것은 have에 합친 전체 화면이다.
+            // 그 사이 더 늦게 시작한 조회가 반영됐거나 params가 바뀌었으면 버린다(#583) — 실패가 아니니 null.
+            if (entry.accept(ticket, sent, repo.screen(entry.route, sent, entry.screen), keepEdits)) {
+                wake.trySend(Unit) // 새 화면의 refresh 간격으로 다시 잰다
+            }
             null
         } catch (e: ApiException) {
             onError(entry.route, e)
