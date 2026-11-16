@@ -12,7 +12,6 @@ SDUI 대화 화면(`ui/screens/cc.py`의 `admin.cc/session`)과 같은 엔진 �
 
 import contextlib
 import logging
-import threading
 import time
 from datetime import datetime
 from typing import Any
@@ -1037,10 +1036,19 @@ def repo_git_data(ctx: UiContext, rid: int) -> dict:
             "tool": branch_sheet_data(g, None, rid, ui.branch_chip_label(g), act="switch_repo")}
 
 
-# 같은 cid로 다시 온 열기(응답을 잃고 앱이 다시 보냄)는 처음 연 세션을 돌려준다 — (집주인, cid) → (세션 id, 연 때)
-_STARTED: dict[tuple[int, str], tuple[int, float]] = {}
-_STARTED_LOCK = threading.Lock()
-STARTED_TTL = 600
+class CommandError(UiError):
+    """명령 API 거절에 HTTP 상태를 붙인다 — 앱·도구가 다시 보낼지 가를 수 있게(#590).
+    400 몸통이 틀림(다시 보내도 같음) · 404 그 요청 번호로 연 것 없음(같은 cid로 다시 보내도 됨) ·
+    409 같은 요청 번호에 다른 내용 · 503 엔진에 못 닿음(열렸는지 모름 — 같은 cid로 다시 보내면 겹치지 않는다)."""
+
+    def __init__(self, detail: str, status: int):
+        super().__init__(detail)
+        self.status = status
+
+
+def _command_key(ctx: UiContext, cid: str) -> str:
+    """엔진에 넘기는 요청 ID — 사용자마다 따로(#590)."""
+    return f"{ctx.user.id}:{cid[:80]}"
 
 
 def start_session(ctx: UiContext, body: dict) -> dict:
@@ -1067,20 +1075,32 @@ def start_session(ctx: UiContext, body: dict) -> dict:
         extra["worktree"] = True
     if body.get("tf") and repo_id:  # [그리핀에서 이어 얘기하기](LEADER-618) — 첫 메시지가 링크뿐이라 제목도 따로
         extra.update(tf_root=str(body["tf"]), title=str(body.get("title") or ""))
-    cid = str(body.get("cid") or "")[:80]
-    key = (ctx.user.id, cid)
-    with _STARTED_LOCK:  # 같은 cid 둘이 겹쳐 와도 세션은 하나
-        now = time.time()
-        for k in [k for k, (_, at) in _STARTED.items() if now - at > STARTED_TTL]:
-            del _STARTED[k]
-        if cid and key in _STARTED:
-            return {"session": {"id": _STARTED[key][0]}, "again": True}
-        s = ui._call(ui._engine(ctx).create_session, repo_id, text, files, **extra)
-        if cid:
-            _STARTED[key] = (s["id"], now)
+    # 같은 cid로 다시 온 열기(응답을 잃고 앱이 다시 보냄)는 처음 연 세션을 돌려준다. 기록은 엔진 DB에 세션과 한 트랜잭션으로
+    # 남아(#590) 서버·엔진을 다시 켜도, 엔진이 열고 응답만 잃었어도 겹치지 않는다. 보관 기간은 엔진 store.COMMAND_TTL.
+    if cid := str(body.get("cid") or ""):
+        extra["cid"] = _command_key(ctx, cid)
+    try:
+        s = ui._engine(ctx).create_session(repo_id, text, files, **extra)
+    except EngineOff:
+        raise CommandError("세션 엔진이 꺼져 있어요", 503) from None
+    except EngineError as e:
+        raise CommandError(e.detail, 409 if e.code == "command_conflict" else 400) from None
     ui._DRAFTS.pop((ctx.user.id, repo_id), None)  # 옛 길에서 고른 것이 남아 있으면 지운다(SDUI start와 같다)
     ctx.invalidate(ui.TOPIC)
-    return {"session": {"id": s["id"]}}
+    return {"session": {"id": s["id"]}, **({"again": True} if s.get("again") else {})}
+
+
+def command_data(ctx: UiContext, cid: str) -> dict:
+    """GET /api/cc/commands/{cid}: 그 요청 번호로 연 세션(#590) → {state: "done", session: {id}}.
+    없으면 404 — 아직 아무것도 안 열었으니 같은 cid로 다시 보내도 세션은 하나다."""
+    ui._owner_only(ctx)
+    try:
+        c = ui._engine(ctx).command(_command_key(ctx, cid))
+    except EngineOff:
+        raise CommandError("세션 엔진이 꺼져 있어요", 503) from None
+    except EngineError as e:
+        raise CommandError(e.detail, e.status if e.status == 404 else 400) from None
+    return {"state": "done", "session": {"id": c["session"]["id"]}}
 
 
 def switch_branch(ctx: UiContext, rid: int, branch: str) -> dict:

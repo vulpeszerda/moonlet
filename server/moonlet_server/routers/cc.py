@@ -233,16 +233,28 @@ class StartRequest(BaseModel):
 
 @router.post("/sessions")
 async def start_session(body: StartRequest, user: CurrentUser, session: SessionDep, request: Request) -> dict:
-    """세션 열기(DV-924, cc_view.start_session): 앱이 고른 값을 몸통에 싣는다. 같은 cid면 같은 세션. → {session: {id}}"""
+    """세션 열기(DV-924, cc_view.start_session): 앱이 고른 값을 몸통에 싣는다. 같은 cid면 같은 세션(again). → {session: {id}, again?}
+    거절 상태는 cc_view.CommandError(#590): 400 몸통 · 409 같은 cid에 다른 내용 · 503 엔진에 못 닿음(같은 cid로 다시 보내도 됨)."""
     _owner(user)
     ctx = cc_view.new_context(user, session, request.app, {})
     request.state.usage = ("action", cc_view.NEW_ROUTE, "start")
     try:
         out = await run_in_threadpool(cc_view.start_session, ctx, body.model_dump())
     except UiError as e:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+        raise HTTPException(getattr(e, "status", status.HTTP_400_BAD_REQUEST), str(e)) from None
     await _announce(request, ctx)
     return out
+
+
+@router.get("/commands/{cid}")
+async def command(cid: str, user: CurrentUser, session: SessionDep, request: Request) -> dict:
+    """세션 열기 결과를 cid로 보기(#590) → {state: "done", session: {id}}. 404면 그 cid로 연 것이 없다(다시 보내도 겹치지 않는다)."""
+    _owner(user)
+    ctx = cc_view.new_context(user, session, request.app, {})
+    try:
+        return await run_in_threadpool(cc_view.command_data, ctx, cid)
+    except UiError as e:
+        raise HTTPException(getattr(e, "status", status.HTTP_400_BAD_REQUEST), str(e)) from None
 
 
 @router.get("/page")

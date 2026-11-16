@@ -156,9 +156,22 @@ _MIGRATIONS = [
     );
     CREATE INDEX cc_session_scopes_scope ON cc_session_scopes(scope, target);
     """,
+    # 10: 명령 요청 ID(#590). 새 빈 표만 — 줄은 그 명령이 연 세션과 한 트랜잭션에 생긴다(줄이 있으면 세션도 있다).
+    # key는 부른 쪽이 정한 요청 ID(서버: `<사용자>:<cid>`), hash는 요청 내용 — 같은 key에 다른 내용이면 충돌로 거절한다.
+    """
+    CREATE TABLE cc_commands (
+        key TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        session_id INTEGER NOT NULL,
+        created_at REAL NOT NULL
+    );
+    CREATE INDEX cc_commands_created ON cc_commands(created_at);
+    """,
 ]
 
 GRIFFIN = "griffin"  # 소속 줄이 없는 세션의 소속
+COMMAND_TTL = 7 * 86400  # 명령 요청 ID를 기억하는 기간(#590) — 지나면 같은 ID도 새 명령으로 받는다
 ONCE_RETRY_SECONDS = 86400  # 한 번짜리 예약이 세션을 못 열었을 때 다시 여는 기간(claim_once)
 
 # 세션 줄에 backend·system_prompt·안 읽음(표 6)·소속(표 9)을 붙여 읽는다(backend 줄이 없으면 claude, 소속 줄이 없으면 griffin).
@@ -188,6 +201,10 @@ def snippet(text: str, word: str, before: int = 24, after: int = 56) -> str:
         return flat[:before + after]
     start, end = max(0, i - before), min(len(flat), i + len(word) + after)
     return ("…" if start else "") + flat[start:end].strip() + ("…" if end < len(flat) else "")
+
+
+class CommandTaken(Exception):
+    """같은 요청 ID의 명령이 이미 세션을 열었다(#590) — 넣으려던 세션은 되돌렸다."""
 
 
 class _Result:
@@ -282,27 +299,42 @@ class Store:
     # ── 세션 ──
     def add_session(self, repo_id: int, title: str, model: str | None, effort: str | None,
                     backend: str = "claude", system_prompt: str | None = None, scope: str = GRIFFIN, target: str = "",
-                    schedule_run: tuple[int, bool] | None = None) -> dict:
+                    schedule_run: tuple[int, bool] | None = None, command: tuple[str, str, str] | None = None) -> dict:
         """세션 본체·backend·소속·실행 이름을 한 트랜잭션에 — 반쯤 만든 세션이 claude·griffin으로 읽히지 않게(#574).
         scope: griffin이 아닐 때만 표 9에 줄을 남긴다(#571).
         schedule_run: (예약 번호, 손으로 돌림) — 예약 실행 기록도 같은 트랜잭션에. 세션이 있으면 기록도 있어,
-        기록이 없는 한 번짜리 예약은 아직 안 연 것으로 보고 다시 열어도 겹치지 않는다(#574 2단계)."""
+        기록이 없는 한 번짜리 예약은 아직 안 연 것으로 보고 다시 열어도 겹치지 않는다(#574 2단계).
+        command: (요청 ID, 종류, 내용 해시) — 명령 기록도 같은 트랜잭션에(#590). 같은 ID가 이미 있으면 세션을 넣지 않고 CommandTaken."""
         now = time.time()
-        with self.transaction():
-            cur = self._q(
-                "INSERT INTO cc_sessions(repo_id, title, model, effort, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                (repo_id, title, model, effort, now, now),
-            )
-            sid = cur.lastrowid
-            self._q("INSERT INTO cc_session_backends(session_id, backend, system_prompt, created_at) VALUES (?,?,?,?)",
-                    (sid, backend, system_prompt, now))
-            if scope != GRIFFIN:
-                self._q("INSERT INTO cc_session_scopes(session_id, scope, target, created_at) VALUES (?,?,?,?)",
-                        (sid, scope, target, now))
-            self.update_session(sid, claude_name=f"moonlet-{sid}")
-            if schedule_run is not None:
-                self.add_schedule_run(schedule_run[0], sid, schedule_run[1])
+        try:
+            with self.transaction():
+                cur = self._q(
+                    "INSERT INTO cc_sessions(repo_id, title, model, effort, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                    (repo_id, title, model, effort, now, now),
+                )
+                sid = cur.lastrowid
+                self._q("INSERT INTO cc_session_backends(session_id, backend, system_prompt, created_at) VALUES (?,?,?,?)",
+                        (sid, backend, system_prompt, now))
+                if scope != GRIFFIN:
+                    self._q("INSERT INTO cc_session_scopes(session_id, scope, target, created_at) VALUES (?,?,?,?)",
+                            (sid, scope, target, now))
+                self.update_session(sid, claude_name=f"moonlet-{sid}")
+                if schedule_run is not None:
+                    self.add_schedule_run(schedule_run[0], sid, schedule_run[1])
+                if command is not None:
+                    self._q("DELETE FROM cc_commands WHERE created_at < ?", (now - COMMAND_TTL,))
+                    self._q("INSERT INTO cc_commands(key, kind, hash, session_id, created_at) VALUES (?,?,?,?,?)",
+                            (command[0], command[1], command[2], sid, now))
+        except sqlite3.IntegrityError:
+            if command is None:
+                raise
+            raise CommandTaken(command[0]) from None
         return self.session(sid)
+
+    def command(self, key: str) -> dict | None:
+        """보관 기간 안의 명령 기록 하나(#590). 없으면 그 ID로는 아무것도 안 한 것 — 다시 보내도 된다."""
+        return _row(self._q("SELECT * FROM cc_commands WHERE key=? AND created_at >= ?",
+                            (key, time.time() - COMMAND_TTL)).fetchone())
 
     def session(self, sid: int) -> dict | None:
         return _row(self._q(f"{_SESSION_SELECT} WHERE s.id=?", (sid,)).fetchone())

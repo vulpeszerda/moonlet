@@ -7,6 +7,7 @@ from pathlib import Path
 import cc_fixtures as fx
 from cc_fixtures import FakeEngine
 from moonlet_server import cc_view
+from moonlet_server.cc import EngineError
 from moonlet_server.ui.markdown import blocks, doc
 from moonlet_server.ui.screens import cc as ui_cc
 from test_api import OWNER, client, login  # noqa: F401  (client fixture 재사용)
@@ -642,9 +643,12 @@ def test_start_session_carries_the_picks(client):
     go_ = lambda **b: client.post("/api/cc/sessions", json=b, headers=owner)  # noqa: E731
     r = go_(repo_id=1, text="x", model="opus", effort="high", worktree=True, files=["st_1"], cid="c1")
     assert r.json() == {"session": {"id": 9}}
-    assert ("create_session", 1, "x", ["st_1"], {"model": "opus", "effort": "high", "worktree": True}) in fake.calls
-    assert go_(repo_id=1, text="x", cid="c1").json() == {"session": {"id": 9}, "again": True}
-    assert sum(c[0] == "create_session" for c in fake.calls) == 1
+    key = next(c[4]["cid"] for c in fake.calls if c[0] == "create_session")
+    assert key.endswith(":c1") and key.split(":")[0].isdigit()  # 사용자마다 따로인 요청 ID를 엔진에 넘긴다(#590)
+    assert ("create_session", 1, "x", ["st_1"], {"model": "opus", "effort": "high", "worktree": True, "cid": key}) in fake.calls
+    # 다시 온 같은 cid: 기억은 엔진이 한다(#590) — 서버는 엔진이 붙인 again을 그대로 넘긴다
+    assert go_(repo_id=1, text="x", model="opus", effort="high", worktree=True, files=["st_1"], cid="c1").json() == \
+        {"session": {"id": 9}, "again": True}
     go_(repo_id=2, text="y", backend="codex", tf="LEADER-1", title="이어")
     assert ("create_session", 2, "y", [], {"backend": "codex", "tf_root": "LEADER-1", "title": "이어"}) in fake.calls
     go_(text="z", backend="openrouter", model="qwen/qwen3-32b")
@@ -653,7 +657,28 @@ def test_start_session_carries_the_picks(client):
     assert go_(text="x").json()["detail"] == "레포를 골라 주세요"
     client.app.state.cc = FakeEngine(off=True)
     r = go_(repo_id=1, text="x", cid="c2")
-    assert r.status_code == 400 and r.json()["detail"] == "세션 엔진이 꺼져 있어요"
+    assert r.status_code == 503 and r.json()["detail"] == "세션 엔진이 꺼져 있어요"  # 열렸는지 모름 — 같은 cid로 다시 보내도 된다(#590)
+
+
+def test_start_session_errors_and_lookup_by_cid(client, monkeypatch):
+    """#590: 거절은 상태로 가른다(400 몸통 · 409 같은 cid에 다른 내용 · 503 엔진에 못 닿음), 결과는 cid로 다시 본다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    go_ = lambda **b: client.post("/api/cc/sessions", json=b, headers=owner)  # noqa: E731
+    look = lambda cid: client.get(f"/api/cc/commands/{cid}", headers=owner)  # noqa: E731
+    r = look("c9")
+    assert r.status_code == 404  # 아직 아무것도 안 열었다 — 다시 보내도 겹치지 않는다
+    assert go_(repo_id=1, text="x", cid="c9").json() == {"session": {"id": 9}}
+    assert look("c9").json() == {"state": "done", "session": {"id": 9}}
+    assert go_(repo_id=1, text=" ").status_code == 400
+
+    def conflict(*a, **k):
+        raise EngineError("command_conflict", "같은 요청 번호로 다른 내용이 왔어요. 새로 보내 주세요", 409)
+    monkeypatch.setattr(fake, "create_session", conflict)
+    r = go_(repo_id=1, text="다른 글", cid="c9")
+    assert r.status_code == 409 and r.json()["detail"] == "같은 요청 번호로 다른 내용이 왔어요. 새로 보내 주세요"
+    client.app.state.cc = FakeEngine(off=True)
+    assert look("c9").status_code == 503
 
 
 def test_new_view_logs_its_steps(client, caplog):

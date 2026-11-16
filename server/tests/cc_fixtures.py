@@ -411,6 +411,7 @@ class FakeEngine:
         self.backends_ = BACKENDS if backends is None else backends
         self.schedules_ = None if schedules is None else list(schedules)
         self.waiting: dict[int, dict] = {}
+        self.commands: dict[str, int] = {}
 
     def _go(self, name, *args):
         self.calls.append((name, *args))
@@ -485,7 +486,18 @@ class FakeEngine:
 
     def create_session(self, repo_id, text, files=None, **extra):
         self._go("create_session", repo_id, text, files or [], *([extra] if extra else []))
+        cid = extra.get("cid")  # 엔진의 요청 ID 기록(#590)을 흉내 — 같은 ID면 앞 세션에 again
+        if cid in self.commands:
+            return {**SESSIONS[0], "id": self.commands[cid], "again": True}
+        if cid:
+            self.commands[cid] = 9
         return {**SESSIONS[0], "id": 9, "title": text[:40]}
+
+    def command(self, key):
+        self._go("command", key)
+        if key not in self.commands:
+            raise EngineError("not_found", "그 요청 번호로 연 것이 없어요", 404)
+        return {"kind": "open_session", "session": {"id": self.commands[key]}, "at": 0}
 
     def stage(self, name, mime, data, size=None):
         self._go("stage", name, mime, *([size] if size is not None else []))
