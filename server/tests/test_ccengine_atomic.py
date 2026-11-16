@@ -238,10 +238,10 @@ def test_one_failing_schedule_does_not_stop_the_others(eng, tmp_path):
     bad, good = once(eng, tmp_path, t), once(eng, tmp_path, t)
     real = Engine._open_scheduled
 
-    def open_(self, sc, manual):
+    def open_(self, sc, manual, **kw):
         if sc["id"] == bad["id"]:
             raise RuntimeError("주입한 실패")
-        return real(self, sc, manual)
+        return real(self, sc, manual, **kw)
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(Engine, "_open_scheduled", open_)
