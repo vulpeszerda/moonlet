@@ -13,6 +13,8 @@ import com.stellaforge.moonlet.core.griffin.StartRequest
 import com.stellaforge.moonlet.core.griffin.Started
 import com.stellaforge.moonlet.core.griffin.SwitchRequest
 import com.stellaforge.moonlet.core.griffin.Toasted
+import com.stellaforge.moonlet.core.griffin.AddedRepo
+import com.stellaforge.moonlet.core.griffin.RepoRequest
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpRequest
 import com.stellaforge.moonlet.core.griffin.OpResult
@@ -166,6 +168,11 @@ class MoonletApi(
         call(HttpMethod.Post, "api/cc/repos/${rid.encodeURLParameter()}/switch") { setBody(request) }
 
     internal suspend fun griffinStart(request: StartRequest): Started = call(HttpMethod.Post, "api/cc/sessions") { setBody(request) }
+
+    // ---- 그리핀 레포 추가·빼기(DV-957) ----
+    internal suspend fun griffinAddRepo(request: RepoRequest): AddedRepo = call(HttpMethod.Post, "api/cc/repos") { setBody(request) }
+
+    internal suspend fun griffinDeleteRepo(rid: Int): Unit = call(HttpMethod.Delete, "api/cc/repos/$rid")
 
     /** 알파 작은 화면(DV-804): route + 그 화면 params. */
     internal suspend fun griffinPage(query: Map<String, String>): GriffinPage =

@@ -203,7 +203,7 @@ internal fun GriffinSessionScreen(
     CompositionLocalProvider(LocalGriffinBase provides baseUrl) {
         ReadingText(true) {
             ScreenScaffold(
-                title = v?.title ?: "",
+                title = session.title ?: "",
                 loading = session.loading,
                 error = session.error,
                 onBack = onBack,
@@ -232,7 +232,7 @@ internal fun GriffinSessionScreen(
                     else -> Conversation(v, session, listState, openLink, copy, perform) { s -> sheet = s }
                 }
             }
-            sheet?.let { s -> GriffinSheetHost(s, v?.title.orEmpty(), v?.menu.orEmpty(), { n, a -> session.op(n, a) }, { sheet = it }, perform) }
+            sheet?.let { s -> GriffinSheetHost(s, session.title.orEmpty(), v?.menu.orEmpty(), { n, a -> session.op(n, a) }, { sheet = it }, perform) }
             confirm?.let { d ->
                 AlertDialog(
                     onDismissRequest = { confirm = null },

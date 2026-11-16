@@ -17,7 +17,7 @@ import kotlinx.serialization.json.JsonObject
  * 고침은 셋이다:
  * - 받기([refresh]) — 전체. 그 데이터를 만들기 시작한 뒤의 이벤트([GriffinState.seq]보다 새 것)로 고친 세션은 덮지 않는다.
  * - 웹소켓 cc 이벤트([apply]) — 바뀐 세션 줄만. 받은 데이터보다 옛 이벤트는 버린다.
- * - 아직 서버가 모르는 변경([Change], UX-156 낙관적 업데이트) — 보관(뺌)·새 세션·다시 시작(얹음)·제목·레포 빼기.
+ * - 아직 서버가 모르는 변경([Change], UX-156 낙관적 업데이트) — 보관(뺌)·새 세션·다시 시작(얹음)·제목·레포 빼기·레포 추가(DV-957).
  *   서버 데이터가 그 변경을 담으면 지운다. 동작이 끝난 뒤 시작한 받기가 담지 않으면 서버를 따른다. 동작이 실패하면 [Change.undo].
  * [state]는 서버 데이터에 이 변경들을 얹은 것이다.
  * 이 저장소가 들지 않는 목록(보관함·옛 서버)의 먼저 바꾼 것은 [rows]가 든다(#581) — 둘 다 계정 하나에 하나고 [clear]로 함께 비운다.
@@ -149,12 +149,29 @@ class GriffinData(
     }
 
     /** 아직 서버가 모르는 변경 하나. */
-    inner class Change internal constructor(internal val kind: Kind, val sid: Int, internal val row: GriffinSummary? = null, internal val title: String? = null) {
+    inner class Change internal constructor(
+        internal val kind: Kind, val sid: Int, internal val row: GriffinSummary? = null, title: String? = null, internal val repo: RepoChoice? = null,
+    ) {
         internal var after = Int.MAX_VALUE
+            private set
+
+        internal var title = title
             private set
 
         /** 서버 동작이 끝났다 — 이제부터 시작하는 받기의 답이 맞다. */
         fun done() = apply { after = started + 1 }
+
+        /**
+         * 제목 바꾸기가 끝났다(DV-957): 서버가 다듬은 제목([title] — 공백 정리·40자)으로 맞추고 [done].
+         * 이 변경이 아직 마지막 것일 때만 — 그 뒤 다시 바꿨으면(늦게 온 옛 응답) 새 제목을 덮지 않는다.
+         */
+        fun settle(title: String?) = apply {
+            if (kind == Kind.Title && title != null && this in changes && this.title != title) {
+                this.title = title
+                publish()
+            }
+            done()
+        }
 
         /** 동작이 실패했다 — 변경을 걷는다. */
         fun undo() {
@@ -169,11 +186,12 @@ class GriffinData(
                 Kind.Show -> list.any { it.id == sid }
                 Kind.Title -> list.none { it.id == sid } || list.any { it.id == sid && it.title == title }
                 Kind.DropRepo -> s.repos.none { it.id == sid.toString() }
+                Kind.AddRepo -> s.repos.any { it.id == sid.toString() }
             }
         }
     }
 
-    internal enum class Kind { Hide, Show, Title, DropRepo }
+    internal enum class Kind { Hide, Show, Title, DropRepo, AddRepo }
 
     private fun add(c: Change): Change {
         changes.removeAll { it.kind == c.kind && it.sid == c.sid || (c.kind == Kind.Show && it.kind == Kind.Hide && it.sid == c.sid) ||
@@ -199,6 +217,16 @@ class GriffinData(
     /** 레포를 먼저 뺀다(레포 줄 [⋮] 목록에서 빼기, LEADER-791). */
     fun dropRepo(rid: Int): Change = add(Change(Kind.DropRepo, rid))
 
+    /**
+     * 서버가 등록한 레포를 바로 얹는다(레포 추가 [추가], DV-957) — 열린 세션이 없는 레포라 서버 순서(최근에 일한 것이 위)로는 맨 아래다.
+     * 다시 받지 않는다. 서버의 cc 이벤트(repos)가 오면 그 받기가 맞춘다. 이미 있으면 그대로.
+     */
+    fun addRepo(r: RepoChoice) {
+        val rid = r.id.toIntOrNull() ?: return
+        if (confirmed == null || confirmed!!.repos.any { it.id == r.id }) return
+        add(Change(Kind.AddRepo, rid, repo = r)).done() // 서버가 이미 받았다 — 이 뒤 시작한 받기가 맞다(그 전 받기가 덮지 않는다)
+    }
+
     /** 보이는 세션 요약 하나(변경을 얹은 것). */
     fun shown(sid: Int): GriffinSummary? = _state.value?.sessions?.firstOrNull { it.id == sid }
 
@@ -215,11 +243,12 @@ class GriffinData(
         val titles = changes.filter { it.kind == Kind.Title }.associate { it.sid to it.title }
         val shows = changes.filter { it.kind == Kind.Show }.mapNotNull { it.row }
         val gone = changes.filter { it.kind == Kind.DropRepo }.map { it.sid.toString() }.toSet()
+        val added = changes.mapNotNull { it.repo }.filter { r -> c.repos.none { it.id == r.id } }
         val sessions = c.sessions?.let { list ->
             (list.filter { it.id !in hidden } + shows.filter { s -> list.none { it.id == s.id } })
                 .map { s -> titles[s.id]?.let { s.copy(title = it) } ?: s }
         }
-        _state.value = c.copy(sessions = sessions, repos = if (gone.isEmpty()) c.repos else c.repos.filter { it.id !in gone })
+        _state.value = c.copy(sessions = sessions, repos = (c.repos + added).filter { it.id !in gone })
     }
 
     /**

@@ -7,6 +7,7 @@ import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.network.ApiException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * 앱이 직접 그리는 화면의 종류(#582). 기능(그리핀 등)이 정하고 만든다 — 화면 스택은 이것을 들고 다니며 [create]와 [NativeScreen.Content]만 부른다.
@@ -90,10 +91,16 @@ internal class NativeHost(
         if (inStack) vm.open(route, params)
     }
 
-    /** 맨 위 화면이면 한 단계 뒤로(보관한 대화 등). */
-    fun leave() {
-        if (entry === vm.current) vm.back()
+    /** 맨 위 화면이면 [n]단계 뒤로(보관한 대화 등). */
+    fun leave(n: Int = 1) {
+        if (entry === vm.current) repeat(n) { vm.back() }
     }
+
+    /** 맨 위 화면이면 [n]단계 아래 앱 화면(뒤로 [n]번 하면 보일 화면). 아니거나 SDUI 화면이면 null. */
+    fun below(n: Int): NativeScreen? = if (entry === vm.current) vm.stack.getOrNull(vm.stack.lastIndex - n)?.native else null
+
+    /** 스택 알림 하나(서버 toast와 같다) — 이 화면이 스택에서 빠진 뒤에도 뜬다(닫고 나서 온 응답). */
+    fun toast(message: String) = vm.run(listOf(JsonObject(mapOf("type" to JsonPrimitive("toast"), "message" to JsonPrimitive(message)))))
 
     /** 스택의 앱 화면들(이 화면 포함). */
     fun peers(): List<NativeScreen> = vm.stack.mapNotNull { it.native }

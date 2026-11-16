@@ -18,6 +18,7 @@ import com.stellaforge.moonlet.ui.sdui.NativeScreen
 import com.stellaforge.moonlet.ui.sdui.NativeScreens
 import com.stellaforge.moonlet.ui.sdui.UiEntry
 import com.stellaforge.moonlet.ui.sdui.resolveBrowserUrl
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
@@ -46,13 +47,24 @@ internal fun GriffinNative.screen(host: NativeHost): NativeScreen = when (this) 
 }
 
 /**
- * 그리핀 화면 공통 틀: 알파 모드(기기 설정, LEADER-743·744)는 [LocalGriffinAlpha]로, 레포 추가 시트·레포 줄 [⋮] 빼기가 부르는
- * 레포 관리 화면의 SDUI 액션(add·delete — LEADER-791)은 [LocalReposAction]으로 내려준다.
+ * 보관을 [pops]개 아래 목록에 맡긴다(DV-957): 그 화면들을 닫고, 그 목록이 줄을 먼저 빼고 `op/archive`를 부른다
+ * (알림·되돌리기·실패 되돌림도 그 목록이 — 밀어서 보관과 같은 길). 이 화면이 맨 위가 아니거나 아래가 그리핀 목록이 아니면 false(옛 길).
+ */
+private fun NativeHost.archiveVia(sid: Int, args: JsonObject, pops: Int): Boolean {
+    val list = (below(pops) as? ListScreen)?.state ?: return false
+    leave(pops)
+    list.op(sid, "archive", args)
+    return true
+}
+
+/**
+ * 그리핀 화면 공통 틀: 알파 모드(기기 설정, LEADER-743·744)는 [LocalGriffinAlpha]로, 레포 추가 시트가 부르는 길
+ * (LEADER-791 → 전용 길 `POST /api/cc/repos`, 받은 레포는 저장소에 바로 — DV-957)은 [LocalReposAction]으로 내려준다.
  */
 @Composable
 private fun GriffinFrame(core: MoonletCore, content: @Composable () -> Unit) {
     val alpha by core.griffinAlpha.on.collectAsState()
-    val reposAction: NewAction = remember(core) { { name, args, form -> core.ui.action(GRIFFIN_REPOS_ROUTE, emptyMap(), name, args, form).effects } }
+    val reposAction = remember(core) { repoAdder(core.griffin, core.griffinData) }
     CompositionLocalProvider(LocalGriffinAlpha provides GriffinAlpha(alpha, core.griffinAlpha::set), LocalReposAction provides reposAction, content = content)
 }
 
@@ -70,6 +82,7 @@ private fun browser(core: MoonletCore): (String) -> Unit {
 private class SessionScreen(private val host: NativeHost, sid: Int) : NativeScreen {
     val state = GriffinSession(host.core.griffin, sid, host.scope, host::apiError, host.core.griffinCache.handle(), work = host.work).also { s ->
         (host.replaced as? NewScreen)?.state?.handoff()?.let(s::seed)
+        s.archiveVia = { args -> host.archiveVia(sid, args, 1) } // [⋮] 보관하기: 목록으로 돌아가 그 목록이 줄을 먼저 뺀다(DV-957)
     }
 
     @Composable
@@ -172,6 +185,10 @@ private class PageScreen(private val host: NativeHost) : NativeScreen {
         onError = host::apiError,
         store = host.core.griffinData,
         work = host.work,
+        sessions = { host.peers().mapNotNull { (it as? SessionScreen)?.state } },
+        leave = { host.leave() },
+        notify = host::toast,
+        archiveVia = { sid, args, pops -> host.archiveVia(sid, args, pops) },
     )
 
     @Composable

@@ -28,8 +28,9 @@ import kotlinx.serialization.json.JsonPrimitive
 class GriffinPageTest {
     private class Repo(var data: GriffinPage) : GriffinRepository {
         val asked = mutableListOf<Pair<String, Map<String, String>>>()
+        val ops = mutableListOf<Triple<Int, String, JsonObject>>()
         override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = error("안 부름")
-        override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
+        override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult().also { ops += Triple(sid, name, args) }
         override suspend fun page(route: String, params: Map<String, String>) = data.also { asked += route to params }
         val redrawn = mutableListOf<Pair<JsonObject, JsonObject>>()
         override suspend fun pageWith(route: String, params: Map<String, String>, form: JsonObject, args: JsonObject) =
@@ -47,7 +48,7 @@ class GriffinPageTest {
     private fun cmd(type: String) = JsonObject(mapOf("type" to JsonPrimitive(type)))
 
     @Test
-    fun renameFillsTheTitleOnceAndSendsItAsForm() = runBlocking {
+    fun renameFillsTheTitleOnceAndSendsItToTheOp() = runBlocking {
         val repo = Repo(GriffinPage(title = "제목 바꾸기", rename = RenamePage("README 첫 줄 읽어 줘")))
         val s = state(repo, "admin.cc/rename", mapOf("s" to "2"))
         s.load()
@@ -56,27 +57,25 @@ class GriffinPageTest {
         s.fields["title"] = "새 제목"
         s.load()
         assertEquals("새 제목", s.fields["title"], "다시 받아도 쓰던 글 그대로")
-        reply = listOf(cmd("back"), cmd("toast"))
         s.call("rename")
-        assertEquals("rename", actions.single().first)
-        assertEquals(JsonPrimitive("새 제목"), actions.single().third["title"])
-        assertEquals(listOf(listOf(cmd("back"), cmd("toast"))), ran, "뒤로·알림은 스택이")
+        assertTrue(actions.isEmpty(), "SDUI 액션이 아니라 전용 길(DV-957)")
+        assertEquals(Triple(2, "rename", JsonObject(mapOf("title" to JsonPrimitive("새 제목")))), repo.ops.single())
     }
 
     @Test
     fun reloadFetchesAgainAndConfirmComesFirst() = runBlocking {
-        val repo = Repo(GriffinPage(title = "레포 관리"))
-        val s = state(repo, "admin.cc/repos", emptyMap())
+        val repo = Repo(GriffinPage(title = "출근 전 서버 점검", schedule = SchedulePage()))
+        val s = state(repo, "admin.cc/schedule", mapOf("id" to "2"))
         s.load()
         reply = listOf(cmd("reload"))
-        s.call("add")
+        s.call("pause")
         assertEquals(2, repo.asked.size, "reload는 데이터를 다시 받는다")
         assertTrue(ran.isEmpty(), "reload는 스택에 넘기지 않는다")
-        val del = GriffinDo(op = "delete", args = JsonObject(mapOf("id" to JsonPrimitive(1))), confirm = "뺄까요?")
+        val del = GriffinDo(op = "delete", args = JsonObject(mapOf("id" to JsonPrimitive(1))), confirm = "지울까요?")
         var asked: GriffinDo? = null
         s.perform(del) { asked = it }
         assertEquals(del, asked)
-        assertEquals(listOf("add"), actions.map { it.first }, "확인 전에는 안 부른다")
+        assertEquals(listOf("pause"), actions.map { it.first }, "확인 전에는 안 부른다")
         s.perform(del, confirmed = true)
         assertEquals(JsonObject(mapOf("id" to JsonPrimitive(1))), actions.last().second)
     }
