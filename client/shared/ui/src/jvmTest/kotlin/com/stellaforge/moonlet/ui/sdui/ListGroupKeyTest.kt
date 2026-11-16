@@ -35,6 +35,9 @@ import kotlin.test.assertTrue
  * 전폭 목록 줄 key(UX-161, LEADER-779 2단계): 다시 받아도 key가 같은 줄은 그대로, 새 줄은 펼쳐지며 나타나고, 빠진 줄은 접히며 사라진다.
  * key가 없는 옛 서버 응답은 예전처럼 순서대로 한 번에 그린다.
  */
+/** 맨 아래를 따라가되 맨 위부터 여는 화면 — 목록을 펴지 않는 예전 구조로 그린다(#600). */
+private const val STICK_TOP = ""","stick_bottom":true,"start_top":true"""
+
 @OptIn(ExperimentalComposeUiApi::class)
 class ListGroupKeyTest {
     private val json = Json { ignoreUnknownKeys = true }
@@ -168,42 +171,103 @@ class ListGroupKeyTest {
         }
     }
 
-    /** 실제 SDUI 화면(그리핀 세션 목록과 같은 list_group, 서버 cc.session_row처럼 줄 key가 있음/없음) — 목록 항목 높이를 본다. */
-    @Test
-    fun serverListGroupAnimatesOnlyWhenRowsHaveKeys() {
-        fun row(id: Int, keyed: Boolean) =
-            """{"type":"list_item","headline":"세션 $id","supporting":"방금"${if (keyed) ""","key":"s:$id"""" else ""}}"""
-        fun screen(ids: List<Int>, keyed: Boolean) = json.decodeFromString<UiScreen>(
-            """{"route":"admin.cc/repo","params":{"r":"1"},"title":"moonlet","body":[{"type":"card","variant":"list","padding":"none",
-               "spacing":"none","key":"open","children":[${ids.joinToString(",") { row(it, keyed) }}]}]}""")
-        for (keyed in listOf(true, false)) {
-            var shown by mutableStateOf(screen(listOf(1, 2, 3), keyed))
-            val list = LazyListState()
-            val scope = RenderScope(baseUrl = "", form = mutableStateMapOf<String, JsonElement>(), onCommands = {}, onEdit = { _, _ -> })
-            val s = ImageComposeScene(360, 640, Density(1f)) {
-                MoonletTheme(ThemeMode.LIGHT, 1f) {
-                    CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
-                        Surface(Modifier.fillMaxSize()) { ServerScreenContent(shown, shown.title, scope, list, loading = false, error = null, onBack = {}) }
-                    }
+    private fun sessionRow(id: Int, keyed: Boolean) =
+        """{"type":"list_item","headline":"세션 $id","supporting":"방금"${if (keyed) ""","key":"s:$id"""" else ""}}"""
+
+    /** 그리핀 세션 목록과 같은 list_group(서버 nodes.list_group, 줄 key는 cc.session_row처럼 있음/없음). */
+    private fun sessionScreen(ids: List<Int>, keyed: Boolean, extra: String = "") = json.decodeFromString<UiScreen>(
+        """{"route":"admin.cc/repo","params":{"r":"1"},"title":"moonlet"$extra,"body":[{"type":"text","text":"안내","key":"head"},
+           {"type":"card","variant":"list","padding":"none","spacing":"none","key":"open",
+            "children":[${ids.joinToString(",") { sessionRow(it, keyed) }}]}]}""")
+
+    private fun serverScene(shown: () -> UiScreen, list: LazyListState): ImageComposeScene {
+        val scope = RenderScope(baseUrl = "", form = mutableStateMapOf<String, JsonElement>(), onCommands = {}, onEdit = { _, _ -> })
+        return ImageComposeScene(360, 640, Density(1f)) {
+            MoonletTheme(ThemeMode.LIGHT, 1f) {
+                CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
+                    val s = shown()
+                    Surface(Modifier.fillMaxSize()) { ServerScreenContent(s, s.title, scope, list, loading = false, error = null, onBack = {}) }
                 }
             }
+        }
+    }
+
+    /** 예전 구조(목록 한 덩이 = 항목 하나 — 맨 아래를 따라가는 화면은 지금도 그렇다)로 그린 목록 높이. */
+    private fun wholeHeight(ids: List<Int>, keyed: Boolean): Int {
+        val list = LazyListState()
+        val s = serverScene({ sessionScreen(ids, keyed, extra = STICK_TOP) }, list)
+        try {
+            s.render(0)
+            return list.layoutInfo.visibleItemsInfo.first { it.key == "open" }.size
+        } finally {
+            s.close()
+        }
+    }
+
+    /**
+     * 실제 SDUI 화면의 전폭 목록은 줄마다 LazyColumn 항목이다(#600) — 항목 key = 목록 key + 줄 key(UX-161).
+     * 위에 새 줄이 끼어도 옛 줄의 항목 key는 그대로라 제자리에 있고, 줄 key가 없으면(옛 서버) 번호 key다.
+     */
+    @Test
+    fun serverListGroupRowsAreLazyItemsKeyedByRow() {
+        for (keyed in listOf(true, false)) {
+            var shown by mutableStateOf(sessionScreen(listOf(1, 2, 3), keyed))
+            val list = LazyListState()
+            val s = serverScene({ shown }, list)
             var t = 0L
             fun frames(n: Int) = repeat(n) { s.render(t); t += 16_000_000L }
-            fun height() = list.layoutInfo.visibleItemsInfo.first { it.key == "open" }.size
+            fun keys() = list.layoutInfo.visibleItemsInfo.map { (it.key as String).replace('\u001F', '/') }
             try {
                 frames(5)
-                val three = height()
-                shown = screen(listOf(4, 1, 2, 3), keyed) // 새 세션이 맨 위에(다시 받기)
-                frames(2)
-                val mid = height()
+                if (keyed) assertEquals(listOf("head", "open/s:1", "open/s:2", "open/s:3"), keys())
+                else assertEquals(listOf("head", "open/#0", "open/#1", "open/#2"), keys())
+                // 모양은 예전 한 덩이와 같다: 줄 항목 높이 합 = 한 덩이 높이 + 덩이 사이 간격 12(첫 줄 위에만, 줄 사이는 구분선뿐)
+                val rows = list.layoutInfo.visibleItemsInfo.drop(1)
+                assertEquals(rows.last().offset + rows.last().size - rows.first().offset, wholeHeight(listOf(1, 2, 3), keyed) + 12, "keyed=$keyed")
+                // 펼친 목록은 항목 사이 간격이 없다 — 덩이 사이 간격 12는 첫 줄 항목 안 위쪽에 있다([bodyEntries] gap)
+                val head = list.layoutInfo.visibleItemsInfo[0]
+                (listOf(head) + rows).zipWithNext().forEach { (a, b) -> assertEquals(a.offset + a.size, b.offset, "항목 사이 간격 없음 keyed=$keyed") }
+                shown = sessionScreen(listOf(4, 1, 2, 3), keyed) // 새 세션이 맨 위에(다시 받기)
                 frames(60)
-                val four = height()
-                assertTrue(four > three, "줄 넷: $three → $four")
-                if (keyed) assertTrue(mid in (three + 1) until four, "key가 있으면 새 줄이 펼쳐지며 나타난다: $three → $mid → $four")
-                else assertEquals(four, mid, "key가 없으면 예전처럼 한 번에")
+                if (keyed) assertEquals(listOf("head", "open/s:4", "open/s:1", "open/s:2", "open/s:3"), keys())
+                else assertEquals(4, keys().size - 1)
             } finally {
                 s.close()
             }
         }
+    }
+
+    /**
+     * 수백 줄 목록(#600): 화면 밖 줄은 처음에 그리지 않는다. 예전 구조(목록 한 덩이 = 항목 하나, 맨 아래를 따라가는 화면은 지금도 그렇다)와
+     * 첫 그림 시간을 나란히 적는다 — 기계마다 달라 시간은 확인하지 않고, 그린 줄 수만 확인한다.
+     */
+    @Test
+    fun longListGroupComposesOnlyVisibleRows() {
+        val ids = (1..300).toList()
+        wholeHeight(listOf(1), keyed = true) // 처음 한 번 데워 둔다(시간을 나란히 볼 수 있게)
+        val list = LazyListState()
+        val spread = serverScene({ sessionScreen(ids, keyed = true) }, list)
+        val t0 = System.nanoTime()
+        spread.render(0)
+        val spreadMs = (System.nanoTime() - t0) / 1_000_000
+        try {
+            val info = list.layoutInfo
+            assertEquals(1 + ids.size, info.totalItemsCount, "줄마다 항목")
+            assertTrue(info.visibleItemsInfo.size < 20, "보이는 줄만 그린다: ${info.visibleItemsInfo.size}")
+            assertTrue(info.visibleItemsInfo.all { it.size < 200 }, "목록 한 덩이가 아니다")
+        } finally {
+            spread.close()
+        }
+        val whole = LazyListState()
+        val before = serverScene({ sessionScreen(ids, keyed = true, extra = STICK_TOP) }, whole)
+        val t1 = System.nanoTime()
+        before.render(0)
+        val wholeMs = (System.nanoTime() - t1) / 1_000_000
+        try {
+            assertTrue(whole.layoutInfo.visibleItemsInfo.any { it.key == "open" && it.size > 300 * 40 }, "한 덩이 구조는 300줄을 다 잰다")
+        } finally {
+            before.close()
+        }
+        println("list_group 300줄 첫 그림: 줄마다 항목 ${spreadMs}ms · 한 덩이 ${wholeMs}ms")
     }
 }

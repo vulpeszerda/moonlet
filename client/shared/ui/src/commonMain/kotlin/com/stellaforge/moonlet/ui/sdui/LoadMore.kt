@@ -52,11 +52,19 @@ private fun arrived(params: Map<String, String>, screen: UiScreen) = params.all 
  *    그 줄 하나만 적으면 되돌리지 못해 화면이 맨 위에 남았다(집주인 지적 LEADER-628).
  *    한 화면에 다 들어가던 짧은 대화는 아래에 더 내릴 것이 없어 맨 아래에서 멈춘다 — 보던 줄은 모두 그대로 보인다.
  * 돌려준 함수는 [LocalLoadMore]로 load_more 노드 버튼에도 준다.
+ * [items]는 LazyColumn 항목 key 차례다 — 전폭 목록을 줄마다 펴면 본문 번호와 항목 번호가 다르다(#600).
  */
 @Composable
-internal fun rememberLoadMore(screen: UiScreen, body: List<JsonObject>, keys: List<String>, listState: LazyListState, scope: RenderScope): ((JsonObject) -> Unit)? {
+internal fun rememberLoadMore(
+    screen: UiScreen, body: List<JsonObject>, keys: List<String>, items: List<String>, listState: LazyListState, scope: RenderScope,
+): ((JsonObject) -> Unit)? {
     val load = scope.loadMore ?: return null
     val latest by rememberUpdatedState(screen)
+    val more = body.indexOfFirst { it.type == "load_more" }.takeIf { it >= 0 }
+    val moreKey = more?.let { keys[it] }
+    val node = more?.let { body[it] }
+    // load_more 줄의 항목 번호(없으면 -1)
+    val moreAt by rememberUpdatedState(moreKey?.let { items.indexOf(it) } ?: -1)
     // 기다리는 응답이 담을 params(없으면 기다리지 않음)와 그동안 적은 앵커
     var pending by remember(listState) { mutableStateOf<Map<String, String>?>(null) }
     val anchor = remember(listState) { arrayOfNulls<List<Anchor>>(1) }
@@ -71,16 +79,13 @@ internal fun rememberLoadMore(screen: UiScreen, body: List<JsonObject>, keys: Li
             val want = pending
             // 응답이 온 뒤의 배치(위에 줄이 붙어 밀린 자리)는 적지 않는다 — 화면 상태가 배치보다 먼저 바뀐다
             if (want == null || arrived(want, latest)) return@snapshotFlow null
-            val at = latest.body.indexOfFirst { it.type == "load_more" }
+            val at = moreAt
             listState.layoutInfo.visibleItemsInfo
                 .filter { it.index > at && (it.key as? String)?.startsWith("#") == false }
                 .map { Anchor(it.key as String, it.offset) }
                 .takeIf { it.isNotEmpty() }
         }.collect { if (it != null) anchor[0] = it }
     }
-    val more = body.indexOfFirst { it.type == "load_more" }.takeIf { it >= 0 }
-    val moreKey = more?.let { keys[it] }
-    val node = more?.let { body[it] }
     if (moreKey != null && node != null) LaunchedEffect(listState, moreKey, node) {
         var hidden = false
         snapshotFlow {
@@ -104,8 +109,8 @@ internal fun rememberLoadMore(screen: UiScreen, body: List<JsonObject>, keys: Li
         pending = null
         val seen = anchor[0] ?: return@LaunchedEffect
         anchor[0] = null
-        val a = seen.firstOrNull { it.key in keys } ?: return@LaunchedEffect
-        val index = keys.indexOf(a.key)
+        val a = seen.firstOrNull { it.key in items } ?: return@LaunchedEffect
+        val index = items.indexOf(a.key)
         // 음수 어긋남 = 그 줄이 화면 위에서 그만큼 아래(Compose LazyList는 음수를 받는다)
         listState.scrollToItem(index, -a.offset)
     }

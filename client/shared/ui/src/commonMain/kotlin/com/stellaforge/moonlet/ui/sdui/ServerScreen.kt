@@ -47,6 +47,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -111,6 +112,7 @@ import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingAction
+import com.stellaforge.moonlet.ui.components.LocalListRowSide
 import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.components.floatingEdge
 import com.stellaforge.moonlet.ui.components.floatingShadow
@@ -1213,7 +1215,12 @@ internal fun ServerScreenContent(
             val fab = screen.fab.takeIf { searchNode == null || !search.open }
             val body = if (words.isEmpty()) screen.body else screen.body.filter { it.keepsFor(filter) }
             val keys = remember(body) { bodyKeys(body) }
-            val loadMore = rememberLoadMore(screen, body, keys, listState, scope)
+            // 전폭 목록은 줄마다 LazyColumn 항목으로 편다 — 화면 밖 줄은 그리지 않는다(#600). 맨 아래를 따라가는 화면(대화)은
+            // 줄 간격·붙이기 스크롤이 항목 사이 간격에 기대어 그대로 둔다(대화에는 전폭 목록이 없다).
+            val spread = !screen.stickBottom
+            val entries = remember(body, keys, filter, spread) { bodyEntries(body, keys, filter, spread) }
+            val itemKeys = remember(entries) { entries.map { it.key } }
+            val loadMore = rememberLoadMore(screen, body, keys, itemKeys, listState, scope)
             // 렌더러 16: 입력을 멈추면 서버에 대화 내용까지 찾기를 묻는다(DV-577). 더 치면 앞 물음은 버린다.
             val find = scope.search
             val searchAction = searchNode?.str("action")
@@ -1253,7 +1260,8 @@ internal fun ServerScreenContent(
                     LazyColumn(
                         Modifier.fillMaxSize().bleed(ScreenSide).veilAbovePin(stick, listState),
                         state = listState,
-                        verticalArrangement = Arrangement.spacedBy(rowGap),
+                        // 펼친 목록 줄 사이에는 간격이 없어 덩이 사이 간격은 항목이 위에 둔다([spread]). 대화는 예전처럼 항목 사이 간격
+                        verticalArrangement = if (spread) Arrangement.Top else Arrangement.spacedBy(rowGap),
                         // 위 여백은 스크롤 안쪽에 둔다(#172). 떠 있는 버튼이 있으면 목록 끝이 가리지 않게 더 띄운다.
                         // 맨 아래 입력창이 있으면 목록 끝은 입력창(탭 바 몫 포함) 위에서 멈춘다.
                         // 첫 노드가 전폭 목록이면 목록 위 화면 여백(ScreenEdge)만 뺀다(LEADER-640). 줄 자체의 위 여백은 그대로라
@@ -1267,13 +1275,17 @@ internal fun ServerScreenContent(
                             PageColumn(maxWidth = pageMax) { EmptyState("‘${search.query.trim()}’에 맞는 것이 없어요", icon = MoonletIcons.Search) }
                         }
                         // 줄은 노드 key로(렌더러 21, AR-41) — 위에 줄이 끼어도 보던 줄·줄마다의 상태가 제자리에 있다
-                        items(body.size, key = { keys[it] }) { i ->
-                            val node = body[i]
-                            // 서버 key가 있는 덩이는 생기고 빠질 때 아래 덩이가 튀지 않고 밀린다(DV-934). 그리핀 대화는 내 말 붙이기·
+                        // 펼친 목록 줄은 목록 key + 줄 key(UX-161)
+                        items(entries.size, key = { entries[it].key }, contentType = { if (entries[it].row) "row" else null }) { i ->
+                            val e = entries[i]
+                            // 서버 key가 있는 덩이·줄은 생기고 빠질 때 아래가 튀지 않고 밀린다(DV-934, UX-161). 그리핀 대화는 내 말 붙이기·
                             // 맨 아래 따라가기 스크롤과 겹쳐 뺀다.
-                            val move = if (!screen.isChat && !keys[i].startsWith("#")) Modifier.animateItem() else Modifier
-                            PageColumn(edgeToEdge = node.isListGroup, maxWidth = pageMax, modifier = move) {
-                                CompositionLocalProvider(LocalSearchFilter provides filter, LocalLoadMore provides loadMore) { BodyItem(node, scope) }
+                            val move = if (!screen.isChat && e.moves) Modifier.animateItem() else Modifier
+                            val gap = if (spread && i > 0 && !e.joined) Modifier.padding(top = rowGap) else Modifier
+                            PageColumn(edgeToEdge = e.edge, maxWidth = pageMax, modifier = move.then(gap)) {
+                                CompositionLocalProvider(LocalSearchFilter provides filter, LocalLoadMore provides loadMore) {
+                                    if (e.row) ListGroupRow(e.node, scope, divider = e.joined) else BodyItem(e.node, scope)
+                                }
                             }
                         }
                         // 붙인 내 말이 답이 짧아도 맨 위에 머물게 목록 끝을 채우는 빈 칸
@@ -1388,6 +1400,47 @@ private fun DockBubble(dock: JsonObject, scope: RenderScope) {
 @Composable
 internal fun BodyItem(node: JsonObject, scope: RenderScope) {
     SelectableText { UiNode(node, scope) }
+}
+
+/**
+ * 본문 LazyColumn 항목 하나: 본문 덩이([row] false) 또는 펼친 전폭 목록의 줄 하나([row] true, #600).
+ * [joined]는 같은 목록의 앞 줄에 붙는 줄(위 간격 없이 구분선), [moves]는 key가 서버에서 와 움직임을 낼 수 있는 항목.
+ */
+internal class BodyEntry(val key: String, val node: JsonObject, val row: Boolean, val joined: Boolean, val moves: Boolean, val edge: Boolean)
+
+/** 목록 key와 줄 key 사이 — 서버 key에 쓰지 않는 글자라 본문 줄 key와 겹치지 않는다. */
+private const val ROW_SEP = '\u001F'
+
+/** 펼쳐도 되는 전폭 목록: 줄 바깥에 그릴 것(배경·테두리·폭·누르기 등)이 없다. 있으면 예전처럼 한 덩이로 그린다. */
+private val SPREAD_KEYS = setOf("type", "variant", "padding", "spacing", "children", "key", "id", "h", "filter", "search_key")
+
+/**
+ * 본문을 LazyColumn 항목으로 편다(#600): [spread]면 전폭 목록(list_group)을 줄마다 한 항목으로 — 수백 줄 목록도 보이는 줄만 그린다.
+ * 줄 key는 [rowKeys](UX-161)라 다시 받아도 바뀐 줄만 움직이고, 거르는 동안 숨는 줄은 뺀다(DV-656 — 숨은 줄 몫의 선이 쌓이지 않게).
+ */
+internal fun bodyEntries(body: List<JsonObject>, keys: List<String>, filter: SearchFilter, spread: Boolean): List<BodyEntry> {
+    val out = ArrayList<BodyEntry>(body.size)
+    body.forEachIndexed { i, node ->
+        val key = keys[i]
+        if (!spread || !node.isListGroup || !node.keys.all { it in SPREAD_KEYS }) {
+            out += BodyEntry(key, node, row = false, joined = false, moves = !key.startsWith("#"), edge = node.isListGroup)
+            return@forEachIndexed
+        }
+        val rows = node.objects("children").filterNot { it.hiddenBy(filter) }
+        rowKeys(rows).forEachIndexed { r, k ->
+            out += BodyEntry("$key$ROW_SEP$k", rows[r], row = true, joined = r > 0, moves = !k.startsWith("#"), edge = true)
+        }
+    }
+    return out
+}
+
+/** 펼친 전폭 목록의 줄 하나: [ListGroup]과 같은 모양 — 둘째 줄부터 위에 0.5dp 선, 줄 안쪽 여백은 [Inset.PAGE]. */
+@Composable
+private fun ListGroupRow(node: JsonObject, scope: RenderScope, divider: Boolean) {
+    Column(Modifier.fillMaxWidth()) {
+        if (divider) HorizontalDivider(Modifier.padding(start = Inset.PAGE), thickness = 0.5.dp, color = MoonletTheme.colors.line)
+        CompositionLocalProvider(LocalListRowSide provides Inset.PAGE) { BodyItem(node, scope) }
+    }
 }
 
 /**
