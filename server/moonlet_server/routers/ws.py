@@ -10,16 +10,24 @@
                      {"type":"ui","topics":[...]}   (서버 정의 화면 갱신 알림, ack 없음)
   원격 조종(데스크톱): rc_state·rc_result(기기 → 서버), rc·rc_off(서버 → 기기) — 형식은 rc.py.
 토큰을 URL에 싣지 않으려고 인증은 첫 프레임으로 한다(브라우저 WebSocket은 헤더를 못 붙인다).
+
+연결 수명(issue #588): 연결은 첫 프레임의 사용자·기기·토큰에 묶인다.
+- 토큰이 만료되면, 또는 ping 때 다시 보니 계정이 비활성·삭제됐거나 기기가 다른 계정으로 넘어갔으면 서버가 끊는다(코드는 realtime.py).
+  관리자가 비활성·삭제하거나 기기에 다른 계정이 로그인하면 그 자리에서 바로 끊는다(ConnectionHub.revoke).
+- 앱은 ready 뒤 끊기면 다시 붙는다. 그때 인증이 거절(4401)되면 로그인 화면으로 간다 — 새 프레임 없이 지금 앱 그대로 동작한다.
+- 메시지 보내기·다시 보내기·ack는 지금 붙은 계정 앞으로 온 메시지만 다룬다(messaging.py).
 """
 
 import asyncio
 import json
 import logging
+import time
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from ..models import Device, User, UserStatus, utcnow
-from ..security import InvalidToken, read_session_token
+from ..realtime import ACCOUNT_CHANGED, EXPIRED, LOGGED_OUT, REVOKED
+from ..security import InvalidToken, read_session_claims
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -28,7 +36,7 @@ AUTH_TIMEOUT_SECONDS = 10
 PLATFORMS = {"android", "ios", "desktop", "web"}
 
 
-def _authenticate(app, frame: dict) -> tuple[int, str] | None:
+def _authenticate(app, frame: dict) -> tuple[int, str, float] | None:
     if frame.get("type") != "auth":
         return None
     device_id = str(frame.get("device_id") or "")
@@ -36,7 +44,7 @@ def _authenticate(app, frame: dict) -> tuple[int, str] | None:
     if not 8 <= len(device_id) <= 64 or platform not in PLATFORMS:
         return None
     try:
-        user_id = read_session_token(str(frame.get("token") or ""), app.state.settings.jwt_secret)
+        user_id, expires_at = read_session_claims(str(frame.get("token") or ""), app.state.settings.jwt_secret)
     except InvalidToken:
         return None
     with app.state.db.open() as session:
@@ -52,7 +60,21 @@ def _authenticate(app, frame: dict) -> tuple[int, str] | None:
             device.push_token = None
         device.last_seen_at = utcnow()
         session.commit()
-    return user_id, device_id
+    return user_id, device_id, expires_at
+
+
+def _revoked(app, user_id: int, device_id: str) -> tuple[int, str] | None:
+    """연결 중에 계정·기기 주인이 바뀌었으면 끊을 이유."""
+    with app.state.db.open() as session:
+        user = session.get(User, user_id)
+        if user is None or user.status == UserStatus.DISABLED:
+            return REVOKED
+        device = session.get(Device, device_id)
+        if device is None:
+            return LOGGED_OUT
+        if device.user_id != user_id:
+            return ACCOUNT_CHANGED
+    return None
 
 
 @router.websocket("/ws")
@@ -68,36 +90,50 @@ async def realtime(websocket: WebSocket) -> None:
     if auth is None:
         await _close(websocket, 4401, "unauthorized")
         return
-    user_id, device_id = auth
+    user_id, device_id, expires_at = auth
 
     hub = app.state.hub
     messenger = app.state.messenger
     connection = hub.connect(websocket, device_id, user_id, str(frame.get("platform")))
     await hub.register(connection)
     log.info("웹소켓 연결 user=%s device=%s", user_id, device_id)
+    why = (1000, "bye")
     try:
         await connection.send({"type": "ready"})
-        messenger.replay_pending(device_id)
+        messenger.replay_pending(device_id, user_id)
         idle = app.state.settings.ws_idle_timeout_seconds
         while True:
-            raw = await asyncio.wait_for(websocket.receive_text(), idle)
+            left = expires_at - time.time()
+            if left <= 0:
+                why = EXPIRED
+                break
+            try:
+                raw = await asyncio.wait_for(websocket.receive_text(), min(idle, left))
+            except asyncio.TimeoutError:
+                if time.time() >= expires_at:
+                    why = EXPIRED
+                break
             frame = json.loads(raw)
             match frame.get("type"):
                 case "ping":
+                    # 앱은 20초마다 ping한다 — 그때 계정·기기 주인을 다시 본다(관리 화면을 거치지 않은 변경도 잡는다)
+                    if (revoked := _revoked(app, user_id, device_id)) is not None:
+                        why = revoked
+                        break
                     await connection.send({"type": "pong"})
                 case "ack":
-                    messenger.ack(device_id, [str(frame.get("id"))], channel="ws")
+                    messenger.ack(device_id, [str(frame.get("id"))], user_id, channel="ws")
                 case "rc_state":
                     app.state.rc.on_state(connection, frame)
                 case "rc_result":
                     app.state.rc.on_result(connection, frame, len(raw))
-    except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, RuntimeError, ConnectionError):
+    except (WebSocketDisconnect, ValueError, RuntimeError, ConnectionError):
         pass
     finally:
         hub.unregister(connection)
         app.state.rc.on_disconnect(connection)
-        log.info("웹소켓 종료 user=%s device=%s", user_id, device_id)
-        await _close(websocket, 1000, "bye")
+        log.info("웹소켓 종료(%s) user=%s device=%s", why[1], user_id, device_id)
+        await _close(websocket, *why)
 
 
 async def _close(websocket: WebSocket, code: int, reason: str) -> None:

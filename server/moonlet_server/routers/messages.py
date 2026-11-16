@@ -7,6 +7,7 @@ from sqlalchemy import select
 from ..deps import CurrentUser, MessengerDep, SessionDep, require_permission
 from ..messaging import IS_NOTICE, message_payload
 from ..models import Device, Message, User
+from ..realtime import ACCOUNT_CHANGED, LOGGED_OUT, revoke_ws
 
 router = APIRouter(prefix="/api", tags=["messages"])
 
@@ -23,7 +24,7 @@ class DeviceRegisterRequest(BaseModel):
 
 
 @router.put("/devices", status_code=status.HTTP_204_NO_CONTENT)
-def register_device(body: DeviceRegisterRequest, user: CurrentUser, session: SessionDep) -> Response:
+def register_device(body: DeviceRegisterRequest, user: CurrentUser, session: SessionDep, request: Request) -> Response:
     """로그인 직후와 푸시 토큰이 바뀔 때마다 호출한다(멱등)."""
     if body.push_token:
         # 같은 토큰이 다른 기기 레코드에 남아 있으면(재설치 등) 떼어 낸다.
@@ -39,16 +40,19 @@ def register_device(body: DeviceRegisterRequest, user: CurrentUser, session: Ses
     device.platform = body.platform
     device.push_token = body.push_token
     session.commit()
+    # 이 기기에 아직 앞 계정으로 붙은 웹소켓이 있으면 끊는다(issue #588)
+    revoke_ws(request, ACCOUNT_CHANGED, device_id=body.device_id, keep_user=user.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/devices/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
-def unregister_device(device_id: str, user: CurrentUser, session: SessionDep) -> Response:
+def unregister_device(device_id: str, user: CurrentUser, session: SessionDep, request: Request) -> Response:
     """로그아웃 시 호출. 이후 이 기기로는 푸시가 가지 않는다."""
     device = session.get(Device, device_id)
     if device is not None and device.user_id == user.id:
         session.delete(device)
         session.commit()
+        revoke_ws(request, LOGGED_OUT, device_id=device_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -111,5 +115,5 @@ async def ack_messages(body: AckRequest, user: CurrentUser, session: SessionDep,
     device = session.get(Device, body.device_id)
     if device is None or device.user_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND)
-    messenger.ack(body.device_id, body.message_ids)
+    messenger.ack(body.device_id, body.message_ids, user.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
