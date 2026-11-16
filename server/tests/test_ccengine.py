@@ -445,6 +445,22 @@ def test_sessions_offset_and_repo(eng, repo):
     assert set(in_repo) == set(mine) and theirs not in in_repo
 
 
+def test_sessions_scope_lists_griffin_by_default(eng, repo):
+    """#571 1단계: 세션 소속(표 9). 줄 없는 세션(지금 세션 모두)은 griffin이고, 목록은 기본으로 griffin만 —
+    다른 소속(tf 모듈 대화 등)이 그리핀 목록·홈·뱃지에 섞이지 않는다. 소속·대상을 주면 그것만."""
+    st = eng.engine.store
+    g = st.add_session(repo["id"], "그리핀", None, None)["id"]
+    m1 = st.add_session(repo["id"], "모듈 대화", None, None, scope="tf_module", target="local:/DV")["id"]
+    m2 = st.add_session(repo["id"], "다른 모듈", None, None, scope="tf_module", target="local:/UX")["id"]
+    assert st.session(g)["scope"] == "griffin" and st.session(m1)["scope_target"] == "local:/DV"
+    assert st._q("SELECT COUNT(*) FROM cc_session_scopes").fetchone()[0] == 2  # griffin은 줄을 남기지 않는다
+    ids = lambda **p: {x["id"] for x in eng.get("/v1/sessions", params={"limit": 200, **p})}  # noqa: E731
+    assert ids() == {g} and ids(scope="griffin") == {g}
+    assert ids(scope="tf_module") == {m1, m2}
+    assert ids(scope="tf_module", target="local:/DV") == {m1}
+    assert {s["id"] for s in st.sessions(None, 200, scope=None)} == {g, m1, m2}
+
+
 def test_store_migrates_existing_db_with_new_empty_table(tmp_path):
     """운영 DB(user_version 2)에 새 빈 표만 더한다 — 기존 세션 줄은 그대로이고 claude로 읽힌다(UP-76)."""
     import sqlite3
@@ -461,6 +477,8 @@ def test_store_migrates_existing_db_with_new_empty_table(tmp_path):
     assert st._q("PRAGMA user_version").fetchone()[0] == len(store_mod._MIGRATIONS)
     assert st.session(1)["backend"] == "claude" and st.session(1)["title"] == "옛"
     assert st._q("SELECT COUNT(*) FROM cc_session_backends").fetchone()[0] == 0
+    assert st.session(1)["scope"] == "griffin" and [s["id"] for s in st.sessions(None, 10)] == [1]  # 표 9 전 세션(#571)
+    assert st._q("SELECT COUNT(*) FROM cc_session_scopes").fetchone()[0] == 0
     st.close()
 
 
