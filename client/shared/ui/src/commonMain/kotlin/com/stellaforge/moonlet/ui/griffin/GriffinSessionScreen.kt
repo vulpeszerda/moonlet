@@ -460,6 +460,7 @@ internal const val FLASH_MILLIS = 1200
 
 /**
  * [이전 보기](SDUI load_more, LEADER-612·628): 그 줄이 한 번 화면 밖에 있다가 보이면 옛 대화 한 쪽을 더 받는다(처음 열 때 한꺼번에 그려진 것으로는 부르지 않는다).
+ * 다만 맨 아래인 채로 그 줄이 보이면(대화가 화면을 다 못 채움) 스크롤 없이 받고, 다 찰 때까지 한 쪽씩 잇는다 — 서버가 more를 끄거나(MAX_PAGES) 받기에 실패하면 멈춘다(issue #572).
  * 받는 동안 보이는 대화 줄을 모두 앵커로 적어 두고, 새 쪽이 오면 그중 남은 첫 줄을 같은 자리로 되돌린다 — 위에 옛 대화가 붙어도 보던 자리가 튀지 않는다.
  * 페이지 경계 줄(첫 시각 구분선 time:·도구 묶음 tools:)은 옛 대화가 붙으면 key가 바뀌거나 사라지므로 한 줄만 적으면 되돌리지 못한다(LEADER-628).
  */
@@ -484,12 +485,13 @@ private fun rememberOlder(v: GriffinView, session: GriffinSession, listState: La
         var hidden = false
         snapshotFlow {
             val shown = listState.layoutInfo.visibleItemsInfo
-            if (shown.isEmpty()) null else shown.any { it.key == MORE }
-        }.collect { visible ->
-            when (visible) {
-                null -> {}
-                false -> hidden = true
-                true -> if (hidden && !session.loadingMore) {
+            // 목록이 맨 아래인데 [이전 보기]가 보인다 = 대화가 화면을 다 못 채웠다 — 스크롤하지 않아도 앞을 받는다(issue #572)
+            if (shown.isEmpty()) null else shown.any { it.key == MORE } to !listState.canScrollForward
+        }.collect { state ->
+            val (visible, short) = state ?: return@collect
+            when {
+                !visible -> hidden = true
+                (hidden || short) && !session.loadingMore -> {
                     hidden = false
                     session.loadMore()
                 }

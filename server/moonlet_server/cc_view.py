@@ -512,7 +512,7 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
     engine = ui._engine(ctx)
     try:
         info = engine.session(sid)
-        events = engine.events(sid, ui.PAGE * pages)
+        events = engine.events(sid, ui.PAGE * pages + 1)
         ui._remember(ctx, sid, seen := {"info": info, "events": events})
     except EngineOff:
         if (seen := ui._recall(ctx, sid)) is None:
@@ -530,7 +530,7 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
     stoppable = not offline and s["status"] in ("running", "queued")
     secret = ctx.app.state.settings.jwt_secret
     url = lambda path: file_link(secret, ctx.user.id, sid, path)  # noqa: E731
-    more = len(events) >= ui.PAGE * pages and pages < ui.MAX_PAGES
+    events, more = ui.page_of(events, pages)
     seq = max((e.get("seq") or 0 for e in events), default=0)
     raw = events
     events = shown_events(events)

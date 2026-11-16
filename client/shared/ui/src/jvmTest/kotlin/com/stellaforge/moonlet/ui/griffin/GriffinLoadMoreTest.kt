@@ -171,6 +171,46 @@ class GriffinLoadMoreTest {
         }
     }
 
+    /**
+     * 도구 이벤트가 많아 한 쪽이 몇 줄뿐이면(issue #572) 스크롤하지 않아도 화면이 찰 때까지 앞을 받는다.
+     * 서버가 more를 끄면(앞이 없음) 멈추고 [이전 보기]도 사라진다 — 무한히 부르지 않는다.
+     */
+    @Test
+    fun shortConversationFillsWithoutScrolling() {
+        val asked = mutableListOf<Int>()
+        // 쪽마다 줄 둘(도구 묶음 + 답) — 3쪽까지가 대화 전부
+        fun short(pages: Int) = GriffinView(
+            id = 3, title = "세션", more = pages < 3, pages = pages,
+            items = (pages downTo 1).flatMap { p -> listOf(ChatItem("tools:$p", "line", text = "파일 읽기 · 검색 $p"), ChatItem("ev:$p", "line", text = "답 $p")) },
+        )
+        val repo = object : GriffinRepository {
+            override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = short(pages).also { asked += pages }
+            override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
+        }
+        val session = GriffinSession(repo, 3, CoroutineScope(Dispatchers.Unconfined))
+        runBlocking { session.load() }
+        val state = LazyListState()
+        val scene = ImageComposeScene(WIDTH * DENSITY, HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
+            MoonletTheme(ThemeMode.LIGHT, 1f) {
+                CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
+                    Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
+                        GriffinSessionScreen(session, emptyFlow(), state, "", onBack = {}, onOpen = { _, _ -> }, onOpenUrl = {}, onLeave = {},
+                            live = false)
+                    }
+                }
+            }
+        }
+        var t = 0L
+        try {
+            repeat(120) { scene.render(t); t += 16_000_000L }
+            assertEquals(listOf(1, 2, 3), asked, "화면이 덜 찼으면 앞을 한 쪽씩, 앞이 없을 때까지만")
+            assertTrue(state.layoutInfo.visibleItemsInfo.none { it.key == MORE }, "앞이 없으면 [이전 보기]가 없다")
+            assertTrue(state.layoutInfo.visibleItemsInfo.any { it.key == "ev:1" }, "맨 앞 대화까지 보인다")
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test
     fun missingAnswerShowsNotice() {
         val repo = Repo(GriffinView(id = 3, more = false, items = listOf(ChatItem("ev:1", "user", text = "질문"), ChatItem("copy:2", "copy", text = "답"))))

@@ -77,6 +77,18 @@ def test_conversation_stops_when_everything_shown(client):
     assert _more(_screen(client, owner, "admin.cc/session", {"s": "2"})) is not None
 
 
+def test_conversation_exactly_one_page_has_no_older(client):
+    """딱 PAGE개(30)뿐인 대화는 앞이 없다 — [이전 보기]를 띄우지 않는다(issue #572). 31개면 띄우고 맨 앞 하나는 숨긴다."""
+    owner = _owner(client, n_events=30)
+    assert _more(_screen(client, owner, "admin.cc/session", {"s": "2"})) is None
+    native = client.get("/api/cc/sessions/2", headers=owner).json()
+    assert native["more"] is False and native["items"][0]["key"] in ("time:1", "ev:1")
+    owner = _owner(client, n_events=31)
+    assert _more(_screen(client, owner, "admin.cc/session", {"s": "2"})) is not None
+    native = client.get("/api/cc/sessions/2", headers=owner).json()
+    assert native["more"] is True and not any(it["key"] in ("time:1", "ev:1") for it in native["items"])
+
+
 def _rows(page, group):
     return [c for n in page["body"] if n.get("key") == group for c in n["children"]]
 
