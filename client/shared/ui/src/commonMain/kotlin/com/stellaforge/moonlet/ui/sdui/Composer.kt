@@ -40,7 +40,12 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.runtime.derivedStateOf
 import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -677,13 +682,14 @@ internal fun ChatComposer(
                 OpenLayout(
                     open = open,
                     hasPlus = hasPlus,
+                    firstLine = { layout?.takeIf { it.lineCount > 0 }?.getLineBottom(0) ?: 0f },
                     field = {
                         BasicTextField(
                             value = text,
                             onValueChange = onText,
                             visualTransformation = labels,
                             onTextLayout = { layout = it },
-                            modifier = Modifier.padding(vertical = Space.SM)
+                            modifier = Modifier.padding(vertical = FieldPad)
                                 .linkChips(labels, { layout }, c.accentSoft).openLinkChips(labels, { layout }, onOpenLink)
                                 .testTag("composer").focusRequester(field).onFocusChanged { focused = it.isFocused }
                                 .onPreviewKeyEvent {
@@ -696,7 +702,8 @@ internal fun ChatComposer(
                             textStyle = textStyle,
                             cursorBrush = SolidColor(c.accent),
                             minLines = 1,
-                            maxLines = if (expanded) 6 else 1,
+                            // 접히는 동안도 여러 줄로 잰다 — 1줄로 바로 줄이면 칸 높이가 먼저 줄어 카드가 툭 튄다(#598). 다 접힌 뒤 1줄
+                            maxLines = if (expanded || open > 0f) 6 else 1,
                             decorationBox = { inner ->
                                 Box {
                                     if (value.isEmpty()) placeholder?.let {
@@ -770,11 +777,14 @@ private val ButtonSize = 40.dp
  * - [+]·보내기는 늘 카드 아랫줄 양 끝이다. 카드가 위로 자라므로 화면에서는 제자리에 있고, 카드 안에서 위치만 이어서 옮긴다(같은 버튼, 다시 만들지 않음).
  * - 입력 칸은 [+]·보내기 사이(접힘)에서 카드 폭 전체(펼침)로 넓어지며 위로 올라간다.
  * - 높이는 접힌 줄 높이에서 "입력 칸 + 아랫줄"까지 이어서 바뀐다. 도구 줄은 넘치는 부분이 카드 모양에 잘린다.
+ * - 입력 칸은 전환 내내 여러 줄 그대로 재고, 접힌 높이는 첫 줄([firstLine], 칸 안 글 첫 줄 아래 끝 px, 0 = 모름)로 정한다.
+ *   보이는 칸은 그 사이를 이어서 잘라 보인다 — 줄 수를 바로 바꾸면 칸 높이가 먼저 바뀌어 카드가 튄다(#598).
  */
 @Composable
 internal fun OpenLayout(
     open: Float,
     hasPlus: Boolean,
+    firstLine: () -> Float = { 0f },
     field: @Composable () -> Unit,
     tools: @Composable () -> Unit,
     plus: @Composable () -> Unit,
@@ -791,15 +801,23 @@ internal fun OpenLayout(
     // 입력 칸은 남은 폭을 다 쓴다 — 글 폭만큼만 재면 빈 칸은 안내 글 폭만 길게 눌러 붙여넣기가 된다(DV-614).
     val fieldW = (w - left - right).coerceAtLeast(0)
     val text = fieldM.first().measure(constraints.copy(minWidth = fieldW, maxWidth = fieldW, minHeight = 0))
-    val row = maxOf(text.height, btn)
+    // 접힌 한 줄 칸 = 위 여백 + 첫 줄 + 아래 여백. 첫 줄을 모르면 지금 칸 높이
+    val pad = FieldPad.roundToPx()
+    val line = firstLine().roundToInt()
+    val one = if (line > 0) minOf(pad + line + pad, text.height) else text.height
+    val row = maxOf(one, btn)
     val height = mix(row, text.height + btn, open)
     val buttonY = mix((row - btn) / 2, text.height, open)
+    // 보이는 칸: 접힘은 위 여백 + 첫 줄(둘째 줄 윗부분이 비치지 않게), 펼침은 칸 전체
+    val shown = mix(one - pad, text.height, open)
     // 칩 줄은 보내기 버튼 앞 8에서 끝난다 — 마지막 칩(밀어 본 끝도)이 보내기에 붙지 않게(LEADER-625).
     val toolRow = toolsM.firstOrNull()?.measure(Constraints.fixed((w - plusSlot - btn - gap).coerceAtLeast(0), btn))
     val plusButton = plusM.firstOrNull()?.measure(Constraints())
     val actionButton = actionM.first().measure(Constraints())
     layout(w, height) {
-        text.place(left, mix((row - text.height) / 2, 0, open))
+        val textY = mix((row - one) / 2, 0, open)
+        if (text.height <= one || shown >= text.height) text.place(left, textY)
+        else text.placeWithLayer(left, textY) { clip = true; shape = TopPart(shown.toFloat()) }
         toolRow?.place(plusSlot, text.height)
         plusButton?.place(0, buttonY)
         actionButton.place(w - actionButton.width, buttonY)
@@ -807,6 +825,15 @@ internal fun OpenLayout(
 }
 
 private fun mix(from: Int, to: Int, t: Float): Int = (from + (to - from) * t).roundToInt()
+
+/** 입력 칸 여백(위아래). */
+private val FieldPad = Space.SM
+
+/** 위에서 [height]px까지만 남기는 자르기 모양 — 접히는 동안 여러 줄 입력 칸을 보이는 만큼만. */
+private class TopPart(private val height: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
+        Outline.Rectangle(Rect(0f, 0f, size.width, minOf(height, size.height)))
+}
 
 /**
  * 입력창 펼침 정도(0 = 한 줄 알약, 1 = 두 줄 카드). 화면 키보드가 오르내리는 동안은 그 높이를 프레임마다 따라간다(LEADER-782) —
