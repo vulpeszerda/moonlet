@@ -73,13 +73,17 @@ def test_events_from_other_threads_wake_the_stream_in_seq_order(cfg, tmp_path): 
     asyncio.run(main())
 
 
+SLOWING = threading.Event()  # _slow로 늦춘 함수가 지금 자고 있다
+
+
 def _health_while(eng, slow_call) -> list[float]:  # noqa: F811
-    """slow_call을 다른 스레드에서 돌리는 동안 /v1/health 응답 시간들."""
+    """slow_call을 다른 스레드에서 돌리고, 늦춘 git·복사가 자는 동안의 /v1/health 응답 시간들."""
+    SLOWING.clear()
     t = threading.Thread(target=slow_call)
     t.start()
-    time.sleep(0.2)  # 느린 작업이 시작되게
+    assert SLOWING.wait(10), "늦춘 함수가 불리지 않았다"
     times = []
-    while t.is_alive() and len(times) < 5:
+    while SLOWING.is_set() and len(times) < 5:
         start = time.monotonic()
         assert eng.http.get("/v1/health").status_code == 200
         times.append(time.monotonic() - start)
@@ -90,7 +94,9 @@ def _health_while(eng, slow_call) -> list[float]:  # noqa: F811
 
 def _slow(fn, sec=1.5):
     def wrapped(*a, **kw):
+        SLOWING.set()
         time.sleep(sec)
+        SLOWING.clear()
         return fn(*a, **kw)
     return wrapped
 
