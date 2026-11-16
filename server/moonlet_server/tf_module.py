@@ -15,7 +15,6 @@
 import asyncio
 import json
 import logging
-import os
 import re
 import subprocess
 import threading
@@ -24,6 +23,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .chat_plugins import Harness
 from .tf import MODULE_ADDR, Node, TfCli, TfError
 
 log = logging.getLogger(__name__)
@@ -191,6 +191,17 @@ def _skill_desc(body: str) -> str:
 # ---- 읽기 전용 대화 ----
 
 
+def module_harness(info: ModuleInfo) -> Harness:
+    """모듈 대화의 하네스(#571 하네스 계약, docs/chat-core.md). tf가 실행 때 쓰는 것을 그대로 쓴다:
+    시스템 프롬프트 전문·모델·홈은 엔진 `module show`(load_info)에서 — Moonlet이 따로 짜 맞추지 않는다.
+    권한은 읽기 전용으로 좁힌다: 도구 Read·Glob·Grep만, MCP·스킬·설정 없음, 모듈 실행 환경(TF_*)을 물려주지 않음
+    (대화가 tf 창구에 닿을 길을 두지 않는다)."""
+    if info.home is None:
+        raise TfError("모듈 홈을 찾지 못해 대화를 열 수 없어요")
+    return Harness(prompt=info.system_prompt(), backend="claude", model=info.model, cwd=info.home, tools=CHAT_TOOLS,
+                   permission="read_only", env_drop=("TF_",))
+
+
 @dataclass
 class Conversation:
     messages: list[dict] = field(default_factory=list)  # {"role": "me"|"module"|"error", "text", "at"}
@@ -250,25 +261,15 @@ class ModuleChat:
         await self.hub.broadcast({"type": "ui", "topics": [topic(node.id, addr)]}, user_ids={user_id})
 
     def reply(self, node: Node, addr: str, messages: list[dict]) -> str:
-        info = load_info(self.cli, node, addr)
-        if info.home is None:
-            raise TfError("모듈 홈을 찾지 못해 대화를 열 수 없어요")
+        info = load_info(self.cli, node, addr)  # 턴마다 다시 읽는다 — 모듈 설정이 바뀌면 다음 질문부터(docs/chat-core.md 갱신 정책)
+        h = module_harness(info)
         prompt = self.prompt(node, addr, messages)
-        cmd = [
-            self.settings.claude_bin, "-p", "--output-format", "json",
-            "--restricted", "--tools", ",".join(CHAT_TOOLS), "--allowedTools", *CHAT_TOOLS,
-            "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config",
-            "--no-session-persistence", "--disable-slash-commands",
-            "--append-system-prompt", info.system_prompt(),
-        ]
-        if info.model:
-            cmd += ["--model", info.model]
-        # 모듈 실행 환경(TF_*)을 물려주지 않는다 — 대화가 tf 창구에 닿을 길을 두지 않는다
-        env = {k: v for k, v in os.environ.items() if not k.startswith("TF_")}
+        cmd = h.claude_argv(self.settings.claude_bin)
+        env = h.env()
         if self.settings.claude_config_dir:
             env["CLAUDE_CONFIG_DIR"] = self.settings.claude_config_dir
         try:
-            p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=info.home, env=env,
+            p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=h.cwd, env=env,
                                timeout=self.settings.tf_chat_timeout_seconds)
         except subprocess.TimeoutExpired:
             raise TfError("답이 너무 오래 걸려 멈췄어요") from None

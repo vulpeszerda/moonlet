@@ -145,12 +145,27 @@ _MIGRATIONS = [
         backend TEXT NOT NULL
     );
     """,
+    # 9: 세션 소속(#571 1단계 — 공통 채팅 기반, docs/chat-core.md). 새 빈 표만 — 줄이 없는 세션(지금 세션 모두)은 griffin.
+    # target은 그 소속 안의 대상(예: tf_module이면 `<노드>:<모듈 주소>`), griffin은 빈 글.
+    """
+    CREATE TABLE cc_session_scopes (
+        session_id INTEGER PRIMARY KEY,
+        scope TEXT NOT NULL,
+        target TEXT NOT NULL DEFAULT '',
+        created_at REAL NOT NULL
+    );
+    CREATE INDEX cc_session_scopes_scope ON cc_session_scopes(scope, target);
+    """,
 ]
 
-# 세션 줄에 backend·system_prompt·안 읽음(표 6)을 붙여 읽는다(backend 줄이 없으면 claude).
-_SESSION_SELECT = ("SELECT s.*, COALESCE(b.backend, 'claude') AS backend, b.system_prompt AS system_prompt, u.at AS unread_at "
+GRIFFIN = "griffin"  # 소속 줄이 없는 세션의 소속
+
+# 세션 줄에 backend·system_prompt·안 읽음(표 6)·소속(표 9)을 붙여 읽는다(backend 줄이 없으면 claude, 소속 줄이 없으면 griffin).
+_SESSION_SELECT = ("SELECT s.*, COALESCE(b.backend, 'claude') AS backend, b.system_prompt AS system_prompt, u.at AS unread_at, "
+                   f"COALESCE(sc.scope, '{GRIFFIN}') AS scope, COALESCE(sc.target, '') AS scope_target "
                    "FROM cc_sessions s LEFT JOIN cc_session_backends b ON b.session_id = s.id "
-                   "LEFT JOIN cc_session_unread u ON u.session_id = s.id")
+                   "LEFT JOIN cc_session_unread u ON u.session_id = s.id "
+                   "LEFT JOIN cc_session_scopes sc ON sc.session_id = s.id")
 
 # 예약 줄에 일시정지(표 5)·한 번짜리 시각(표 7)·backend(표 8)를 붙여 읽는다(줄이 없으면 켜짐 · cron 예약 · claude).
 _SCHEDULE_SELECT = ("SELECT c.*, COALESCE(t.paused, 0) AS paused, o.run_at AS once_at, COALESCE(sb.backend, 'claude') AS backend "
@@ -264,8 +279,9 @@ class Store:
 
     # ── 세션 ──
     def add_session(self, repo_id: int, title: str, model: str | None, effort: str | None,
-                    backend: str = "claude", system_prompt: str | None = None) -> dict:
-        """세션 본체·backend·실행 이름을 한 트랜잭션에 — 반쯤 만든 세션이 claude로 읽히지 않게(#574)."""
+                    backend: str = "claude", system_prompt: str | None = None, scope: str = GRIFFIN, target: str = "") -> dict:
+        """세션 본체·backend·소속·실행 이름을 한 트랜잭션에 — 반쯤 만든 세션이 claude·griffin으로 읽히지 않게(#574).
+        scope: griffin이 아닐 때만 표 9에 줄을 남긴다(#571)."""
         now = time.time()
         with self.transaction():
             cur = self._q(
@@ -275,6 +291,9 @@ class Store:
             sid = cur.lastrowid
             self._q("INSERT INTO cc_session_backends(session_id, backend, system_prompt, created_at) VALUES (?,?,?,?)",
                     (sid, backend, system_prompt, now))
+            if scope != GRIFFIN:
+                self._q("INSERT INTO cc_session_scopes(session_id, scope, target, created_at) VALUES (?,?,?,?)",
+                        (sid, scope, target, now))
             self.update_session(sid, claude_name=f"moonlet-{sid}")
         return self.session(sid)
 
@@ -282,8 +301,16 @@ class Store:
         return _row(self._q(f"{_SESSION_SELECT} WHERE s.id=?", (sid,)).fetchone())
 
     def sessions(self, status: str | None, limit: int, backend: str | None = None, offset: int = 0,
-                 repo_id: int | None = None) -> list[dict]:
+                 repo_id: int | None = None, scope: str | None = GRIFFIN, target: str | None = None) -> list[dict]:
+        """scope: 그 소속만(기본 griffin — 그리핀 목록·홈·뱃지가 다른 소속 대화를 세지 않게, #571). None이면 모두.
+        target: 그 소속 안의 대상 하나만."""
         conds, args = [], []
+        if scope is not None:
+            conds.append(f"COALESCE(sc.scope, '{GRIFFIN}')=?")
+            args.append(scope)
+        if target is not None:
+            conds.append("COALESCE(sc.target, '')=?")
+            args.append(target)
         if status == "open":
             conds.append("s.status!='closed'")
         elif status == "closed":

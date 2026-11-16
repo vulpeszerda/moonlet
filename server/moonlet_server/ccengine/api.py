@@ -25,7 +25,7 @@ from .backends import BACKENDS
 from .backends import view as backends_view
 from .config import EngineConfig
 from .runner import Engine, EngineError, cron_preview, is_git_top
-from .store import Store
+from .store import GRIFFIN, Store
 
 MAX_FILES = 20  # 한 메시지에 붙이는 파일(DV-432 — 앱이 하나씩 맡기고 id만 보낸다)
 
@@ -320,10 +320,12 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
 
     @app.get("/v1/sessions")
     def sessions(request: Request, status: str | None = None, limit: int = 50, backend: str | None = None, offset: int = 0,
-                 repo_id: int | None = None):
-        """최근 것부터. offset만큼 건너뛰고 limit(200까지)개 — 200개 너머는 offset으로 이어 받는다(AR-41 A). repo_id로 그 레포만."""
+                 repo_id: int | None = None, scope: str = GRIFFIN, target: str | None = None):
+        """최근 것부터. offset만큼 건너뛰고 limit(200까지)개 — 200개 너머는 offset으로 이어 받는다(AR-41 A). repo_id로 그 레포만.
+        scope·target: 그 소속(기본 griffin)·대상의 세션만(#571, docs/chat-core.md)."""
         e = eng(request)
-        return [e.summary(s) for s in e.store.sessions(status, max(1, min(limit, 200)), backend, max(0, offset), repo_id)]
+        return [e.summary(s) for s in e.store.sessions(status, max(1, min(limit, 200)), backend, max(0, offset), repo_id,
+                                                       scope=scope, target=target)]
 
     @app.post("/v1/search")
     def search(request: Request, body: SearchIn):
