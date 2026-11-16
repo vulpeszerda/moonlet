@@ -77,6 +77,37 @@ class InvalidationRefreshTest {
         }
     }
 
+    /** 숨은 메뉴(다른 탭·앱 배경)는 주기 조회도 알림 조회도 하지 않고, 돌아오면 한 번만 새로 받은 뒤 주기를 잇는다(#597). */
+    @Test
+    fun hiddenMenuStopsRefreshAndCatchesUpOnceWhenShown() = runBlocking {
+        val fake = FakeServer(slowMs = 0, refresh = 1)
+        try {
+            val repo = ServerUiRepository(fake.api)
+            val vm = withContext(Dispatchers.Main) { ServerScreenViewModel(repo, "admin.cc/session") }
+            withContext(Dispatchers.Main) { vm.shown() } // 화면 틀이 처음 그릴 때처럼
+            until { fake.fetches.get() >= 2 } // 보이는 동안은 1초마다
+
+            withContext(Dispatchers.Main) { vm.hidden() }
+            delay(200) // 이미 보낸 요청이 끝나기를
+            val atHide = fake.fetches.get()
+            repeat(5) { repo.invalidate(setOf("admin.cc:28")) }
+            delay(2500)
+            assertEquals(atHide, fake.fetches.get(), "숨은 동안은 주기·알림 모두 다시 받지 않는다")
+
+            withContext(Dispatchers.Main) { vm.shown() }
+            until { fake.fetches.get() == atHide + 1 }
+            delay(500)
+            assertEquals(atHide + 1, fake.fetches.get(), "돌아오면 한 번만 받는다(숨은 동안 온 알림으로 또 받지 않음)")
+            until { vm.current.screen?.body?.toString()?.contains("${atHide + 1}") == true }
+            until { fake.fetches.get() >= atHide + 2 } // 주기를 다시 잇는다(루프가 하나라 두 배로 늘지 않는다)
+            delay(1500)
+            val n = fake.fetches.get()
+            assert(n <= atHide + 4) { "루프가 겹치면 1초에 두 번 이상 받는다: $n" }
+        } finally {
+            fake.server.stop(0)
+        }
+    }
+
     @Test
     fun noRefreshMeansNoPolling() = runBlocking {
         val fake = FakeServer(slowMs = 0, refresh = null)

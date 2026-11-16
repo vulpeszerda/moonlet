@@ -81,7 +81,10 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigationevent.NavigationEventInfo
@@ -130,6 +133,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -442,6 +447,9 @@ internal class ServerScreenViewModel(
     private val pendingTopics = mutableSetOf<String>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
+    /** 이 메뉴가 지금 보이는가([shown]·[hidden]). ViewModel은 화면을 그릴 때 만드니 처음은 보이는 것으로 둔다. */
+    private val visible = MutableStateFlow(true)
+
     init {
         val reopened = restored.map { (route, params) -> UiEntry(route, params, repo.skeleton(route), screens) }
         stack.addAll(reopened)
@@ -464,6 +472,8 @@ internal class ServerScreenViewModel(
      */
     private suspend fun refreshLoop() {
         while (true) {
+            // 숨은 동안은 기다리기만 한다 — 다른 탭이나 배경에서 주기 조회를 하지 않는다(#597). 돌아오면 [shown]이 한 번 새로 받는다.
+            visible.first { it }
             val every = shownEntries().mapNotNull { it.screen?.refresh?.takeIf { s -> s > 0 } }.minOrNull()
             val woke = if (every == null) {
                 wake.receive()
@@ -472,6 +482,7 @@ internal class ServerScreenViewModel(
                 withTimeoutOrNull(every * 1000L) { wake.receive() } != null
             }
             val topics = pendingTopics.toSet().also { pendingTopics.clear() }
+            if (!visible.value) continue
             // 배경 갱신은 로딩 표시 없이 지금 화면을 둔 채 바꾼다(주기적으로 번쩍이지 않게). 두 칸이면 목록도 같이.
             for (entry in shownEntries()) {
                 val topicsOnScreen = entry.screen?.topics.orEmpty()
@@ -497,8 +508,20 @@ internal class ServerScreenViewModel(
      * 놓친 갱신·남아 있던 오류를 여기서 푼다. 실패하면 보던 화면을 둔다(#300).
      */
     fun shown() {
+        // 숨은 동안 모인 알림은 아래 새로 받기가 덮는다 — 돌아오자마자 같은 화면을 두 번 받지 않게.
+        pendingTopics.clear()
+        visible.value = true
         if (shownBefore) shownEntries().forEach { viewModelScope.launch { fetch(it, keepEdits = true, quiet = true) } }
         shownBefore = true
+    }
+
+    /**
+     * 메뉴 화면이 안 보인다(다른 탭으로 옮김, 앱이 배경으로 감 — #597). 주기 조회·알림으로 다시 받기를 멈춘다.
+     * 스택·초안·스크롤은 그대로 두고, 이미 보낸 액션·업로드는 끝까지 간다(멈추는 것은 [refreshLoop]뿐).
+     */
+    fun hidden() {
+        visible.value = false
+        wake.trySend(Unit) // 기다리던 주기를 깨워 숨은 것을 보게 한다
     }
 
     /** 바깥에서 화면 하나를 연다 — 서버가 주는 navigate 명령과 같다. [origin]은 연 화면(두 칸의 왼쪽 목록이면 오른쪽 칸을 바꾼다). */
@@ -769,6 +792,33 @@ internal fun menuStack(
 private val MENU_SCREENS: Map<String, NativeScreens> = mapOf(Menu.GRIFFIN to GriffinScreens)
 
 /**
+ * [key]가 그려져 있고 앱이 보이는(STARTED 이상 — Android·iOS 앞, 데스크톱 창이 최소화 안 됨) 동안 [onShown], 벗어나면 [onHidden].
+ * 그려지지 않게 되면(다른 탭으로 옮김) 숨은 것으로 본다(#597).
+ */
+@Composable
+internal fun ShownWhileStarted(key: Any, onShown: () -> Unit, onHidden: () -> Unit) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val shown by rememberUpdatedState(onShown)
+    val hidden by rememberUpdatedState(onHidden)
+    DisposableEffect(key, lifecycle) {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) hidden()
+        // 붙이는 순간 지금 상태까지의 이벤트(ON_START 등)가 바로 온다 — 처음 그릴 때의 onShown이 여기서 불린다.
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> shown()
+                Lifecycle.Event.ON_STOP -> hidden()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            hidden()
+        }
+    }
+}
+
+/**
  * 서버가 내려준 화면을 그리는 범용 화면. 전용 화면이 없는 메뉴는 모두 여기로 온다.
  * 화면 구성·동작은 서버(server/moonlet_server/ui/screens/)가 정하므로 앱 배포 없이 바꿀 수 있다.
  */
@@ -795,7 +845,8 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     // 하위 화면으로 옮기거나 뒤로 가도(route가 바뀌면) 상단 바·탭 바가 숨은 채로 남지 않는다(moonlet #224).
     val chrome = LocalChromeVisibility.current
     LaunchedEffect(entry.route) { chrome?.show() }
-    LaunchedEffect(vm) { vm.shown() }
+    // 이 메뉴가 그려져 있고 앱이 보이는(STARTED) 동안만 자동 조회한다. 탭을 옮기거나 배경으로 가면 멈추고, 돌아오면 한 번 새로 받는다(#597).
+    ShownWhileStarted(vm, vm::shown, vm::hidden)
 
     LaunchedEffect(vm) {
         vm.events.collect { event ->
