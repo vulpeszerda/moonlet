@@ -51,9 +51,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.griffin.ClosePage
+import com.stellaforge.moonlet.core.griffin.GriffinData
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinPage
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.GriffinRowChanges
 import com.stellaforge.moonlet.core.griffin.ModelsPage
 import com.stellaforge.moonlet.core.griffin.OptionsPage
 import com.stellaforge.moonlet.core.griffin.PromptPage
@@ -143,8 +145,10 @@ internal class GriffinPageState(
     private val action: NewAction,
     private val run: (List<JsonObject>) -> Unit,
     private val onError: (ApiException) -> Unit = {},
-    /** 같은 메뉴 스택의 세션 목록들(제목 바꾸기 [저장] → 그 줄 제목을 먼저 바꾼다, UX-161). */
-    private val sessionLists: () -> List<GriffinListState> = { emptyList() },
+    /** 계정 그리핀 저장소(제목 바꾸기 [저장] → 그 세션을 보이는 모든 목록의 제목을 먼저 바꾼다, UX-161·#581). 없으면 [rows]만. */
+    private val store: GriffinData? = null,
+    /** 서버 목록을 그대로 그리는 목록(보관함·옛 서버)의 공통 먼저 바꾼 것. */
+    private val rows: GriffinRowChanges? = store?.rows,
     /** 이미 누른 서버 동작의 수명(메뉴 스택) — 화면이 빠져도 응답까지 둔다. 조회·미리 보기는 [scope](화면 수명), #582. */
     private val work: CoroutineScope = scope,
 ) {
@@ -237,7 +241,8 @@ internal class GriffinPageState(
         if (route != RENAME_ROUTE || name != "rename") return emptyList()
         val sid = params["s"]?.toIntOrNull() ?: return emptyList()
         val title = fields["title"]?.trim().takeUnless { it.isNullOrEmpty() } ?: return emptyList()
-        return sessionLists().mapNotNull { it.renamed(sid, title) }
+        val s = store?.takeIf { it.hasSessions }
+        return listOfNotNull(s?.retitle(sid, title)?.let(::StoreGuess), rows?.retitle(sid, title)?.let(::RowGuess))
     }
 
     /** 동작 하나. 실패하면 서버가 준 이유를 알림으로(SDUI와 같다 — 경로를 안 적으면 "폴더 경로를 적어 주세요"). */

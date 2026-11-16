@@ -110,13 +110,13 @@ class NativeLifecycleTest {
     }
 
     private class Fake : NativeScreen {
-        var replacedBy: Pair<NativeKind?, List<NativeScreen>>? = null
+        var replacedBy: NativeKind? = null
 
         @Composable
         override fun Content(chrome: NativeChrome) = Unit
 
-        override fun replacedBy(next: NativeKind?, peers: List<NativeScreen>) {
-            replacedBy = next to peers
+        override fun replacedBy(next: NativeKind?) {
+            replacedBy = next
         }
     }
 
@@ -137,9 +137,8 @@ class NativeLifecycleTest {
         }
         withContext(Dispatchers.Main) { vm.run(listOf(cmd("back"), cmd("navigate", "admin.cc/session", "s" to "5")), origin = newEntry) }
         until { vm.current.route == "admin.cc/session" }
-        val (next, peers) = new.replacedBy!!
-        assertEquals(GriffinNative.Session(5), next)
-        assertEquals(listOf<NativeScreen>(list), peers, "스택에 남은 앱 화면(목록)에 줄을 얹게 넘긴다")
+        assertEquals(GriffinNative.Session(5), new.replacedBy)
+        assertEquals(null, list.replacedBy, "다른 화면은 건드리지 않는다 — 목록 줄은 계정 공통 저장소로(#581)")
         assertSame(newEntry, vm.current.replaced, "대화는 바꾼 화면을 안다 — 말풍선·초안을 이어 받는다")
         assertSame(new, vm.current.replaced?.native)
         until { newJob.isCancelled }

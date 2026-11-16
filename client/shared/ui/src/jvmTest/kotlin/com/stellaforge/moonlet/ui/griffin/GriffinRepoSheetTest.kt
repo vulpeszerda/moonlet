@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.griffin.GriffinData
 import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinNew
 import com.stellaforge.moonlet.core.griffin.GriffinPage
@@ -318,16 +319,19 @@ class GriffinRepoSheetTest {
 
     @Test
     fun startedSessionGoesOnTopOfRecentTab() {
-        val repo = Repo(home, newRecent)
-        val s = GriffinNewState(repo, emptyMap(), CoroutineScope(Dispatchers.Unconfined), action = { _, _, _ -> emptyList() }, run = {})
+        // 옛 서버(세션 요약 길 없음): 홈 목록과 새 세션 화면은 계정 공통 저장소 하나만 함께 쓴다 — 서로를 찾지 않는다(#581)
+        val homeRepo = Repo(home)
+        val store = GriffinData(homeRepo)
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val homeState = GriffinListState(homeRepo, emptyMap(), scope, store = store).also { runBlocking { it.load() } }
+        val s = GriffinNewState(Repo(home, newRecent), emptyMap(), scope, action = { _, _, _ -> emptyList() }, run = {}, store = store)
             .also { runBlocking { it.load() } }
         val row = assertNotNull(s.homeRow(77))
         assertEquals("${newRecent.repoLine!!.name} · 방금", row.detail, "최근 대화 줄처럼 아래 줄 앞에 레포 이름")
-        val homeRepo = Repo(home)
-        val homeState = listState(home, homeRepo)
         homeRepo.hold = CompletableDeferred()
-        homeState.started(row)
+        s.opened(77)
         assertEquals(77, homeState.rows(homeState.data!!).first().id, "서버 답 전에 최근 대화 맨 위")
+        assertEquals(row.detail, homeState.rows(homeState.data!!).first().detail)
         homeRepo.hold?.complete(Unit)
     }
 

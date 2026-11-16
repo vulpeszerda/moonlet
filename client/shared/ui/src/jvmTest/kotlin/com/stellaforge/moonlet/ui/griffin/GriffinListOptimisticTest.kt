@@ -17,6 +17,7 @@ import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinNew
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.GriffinRowChanges
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
 import com.stellaforge.moonlet.core.griffin.SessionRow
@@ -77,8 +78,9 @@ class GriffinListOptimisticTest {
         var archived = emptyList<SessionRow>()
         override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = error("안 부름")
         override suspend fun list(params: Map<String, String>, q: String): GriffinList {
+            val answer = if ("archive" in params) archived else sessions // 물은 때의 서버 값
             slow?.await()
-            return base.copy(sessions = if ("archive" in params) archived else sessions)
+            return base.copy(sessions = answer)
         }
         override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult {
             calls += "$name:$sid"
@@ -103,10 +105,19 @@ class GriffinListOptimisticTest {
 
     private val scope = CoroutineScope(Dispatchers.Unconfined)
 
-    private fun state(repo: Repo, params: Map<String, String> = mapOf("r" to "1"), peers: () -> List<GriffinListState> = { emptyList() }) =
-        GriffinListState(repo, params, scope, peers = peers).also { runBlocking { it.load() } }
+    /** 계정 공통 먼저 바꾼 것(#581) — 이 시험의 모든 목록·제목 바꾸기 화면이 이것 하나를 함께 쓴다. */
+    private val changes = GriffinRowChanges()
+
+    private fun state(repo: Repo, params: Map<String, String> = mapOf("r" to "1")) =
+        GriffinListState(repo, params, scope, changes = changes).also { runBlocking { it.load() } }
 
     private fun ids(st: GriffinListState) = st.rows(st.data!!).map { it.id }
+
+    /** 새 세션 화면이 세션을 열었다([GriffinNewState.opened]의 옛 서버 길) — 그 목록에 얹고, 목록은 돌아오면 조용히 다시 받는다. */
+    private fun started(st: GriffinListState, row: SessionRow) {
+        changes.show(row, st.params).done()
+        scope.launch { st.load() }
+    }
 
     /** 새 세션 화면이 만들 임시 줄(GriffinNewState.startedRow와 같은 값). */
     private fun tempRow(sid: Int) = SessionRow(sid, "목록이 새 세션 뒤에 깜빡여요", detail = "방금", state = "running",
@@ -118,7 +129,7 @@ class GriffinListOptimisticTest {
         val st = state(repo)
         repo.sessions = listOf(serverNew) + old
         repo.slow = CompletableDeferred()
-        st.started(tempRow(99))
+        started(st, tempRow(99))
         assertEquals(listOf(99) + old.map { it.id }, ids(st), "서버 답 전에 맨 위에 있다")
         assertTrue(st.unsynced(99), "서버 줄이 오기 전에는 [⋮]를 쓰지 않는다")
         repo.slow!!.complete(Unit)
@@ -135,10 +146,10 @@ class GriffinListOptimisticTest {
             override suspend fun list(params: Map<String, String>, q: String) =
                 if (broken) throw ApiException(503, "잠깐 연결이 안 돼요") else repo1.copy(sessions = old)
         }
-        val st = GriffinListState(repo, mapOf("r" to "1"), scope)
+        val st = GriffinListState(repo, mapOf("r" to "1"), scope, changes = changes)
         runBlocking { st.load() }
         repo.broken = true
-        st.started(tempRow(99))
+        started(st, tempRow(99))
         assertEquals(99, ids(st).first(), "목록 받기가 실패해도 임시 줄은 남는다")
         repo.broken = false
         runBlocking { st.load() }
@@ -177,11 +188,9 @@ class GriffinListOptimisticTest {
     @Test
     fun reopenFromArchiveMovesRowToSessionListTop() {
         val repo = Repo(old, repo1)
-        val lists = mutableListOf<GriffinListState>()
-        val list = state(repo, peers = { lists }).also { lists += it }
-        runBlocking { list.load() }
+        val list = state(repo)
         list.op(old[2].id, "archive", JsonObject(emptyMap()))
-        val arch = state(repo, mapOf("r" to "1", "archive" to "1"), peers = { lists }).also { lists += it }
+        val arch = state(repo, mapOf("r" to "1", "archive" to "1"))
         assertEquals(listOf(old[2].id), ids(arch))
         repo.slow = CompletableDeferred()
         arch.op(old[2].id, "reopen", JsonObject(mapOf("from" to JsonPrimitive("archive"))))
@@ -252,8 +261,7 @@ class GriffinListOptimisticTest {
             // 새 세션 화면에서 보냄 → 서버가 세션을 엶(start → navigate). 서버 목록 받기는 1.5초 걸린다
             repo.sessions = listOf(serverNew) + old
             repo.slow = CompletableDeferred()
-            st.started(tempRow(99))
-            scope.launch { st.load() } // 돌아오면 조용히 다시 받는다(run의 load(quiet))
+            started(st, tempRow(99)) // 돌아오면 조용히 다시 받는다(run의 load(quiet))
             for (i in 1..12) frame(8, "1-back-%02d".format(i)) // 0.13초마다, 약 1.5초
             assertEquals("s:99", list.layoutInfo.visibleItemsInfo.firstOrNull { it.key.toString().startsWith("s:") }?.key, "서버 답 전에 새 줄이 맨 위")
             repo.slow!!.complete(Unit)
@@ -265,10 +273,10 @@ class GriffinListOptimisticTest {
         }
     }
 
-    /** 제목 바꾸기 화면(admin.cc/rename) — 그 세션 목록과 같은 스택에 있다(UX-161). [reply]가 서버 답, 던지면 실패. */
-    private fun renamePage(sid: Int, title: String, lists: List<GriffinListState>, reply: suspend () -> Unit) =
+    /** 제목 바꾸기 화면(admin.cc/rename, UX-161) — 목록을 찾지 않고 계정 공통 저장소에 바꾼다(#581). [reply]가 서버 답, 던지면 실패. */
+    private fun renamePage(sid: Int, title: String, reply: suspend () -> Unit) =
         GriffinPageState(Repo(old, repo1), "admin.cc/rename", mapOf("s" to "$sid"), scope,
-            action = { _, _, _ -> reply(); emptyList() }, run = {}, sessionLists = { lists }).also { it.fields["title"] = title }
+            action = { _, _, _ -> reply(); emptyList() }, run = {}, rows = changes).also { it.fields["title"] = title }
 
     private fun title(st: GriffinListState, sid: Int) = st.rows(st.data!!).first { it.id == sid }.title
 
@@ -278,7 +286,7 @@ class GriffinListOptimisticTest {
         val st = state(repo)
         val sid = old[1].id
         val wait = CompletableDeferred<Unit>()
-        val page = renamePage(sid, "  새 제목  ", listOf(st)) { wait.await() }
+        val page = renamePage(sid, "  새 제목  ") { wait.await() }
         page.call("rename")
         assertEquals("새 제목", title(st, sid), "[저장]을 누르자마자 목록 줄 제목이 바뀐다(앞뒤 빈칸은 뺀다)")
         assertEquals(old.map { it.id }, ids(st), "줄 자리는 그대로")
@@ -297,7 +305,7 @@ class GriffinListOptimisticTest {
     fun failedRenamePutsOldTitleBackWithError() {
         val st = state(Repo(old, repo1))
         val sid = old[1].id
-        val page = renamePage(sid, "새 제목", listOf(st)) { throw ApiException(500, "") }
+        val page = renamePage(sid, "새 제목") { throw ApiException(500, "") }
         val toast = runBlocking {
             launch { page.call("rename") }
             withTimeout(2_000) { page.toasts.first() }
@@ -310,10 +318,46 @@ class GriffinListOptimisticTest {
     fun blankRenameOrOtherListLeavesRowsAlone() {
         val st = state(Repo(old, repo1))
         val sid = old[1].id
-        renamePage(sid, "   ", listOf(st)) { CompletableDeferred<Unit>().await() }.call("rename")
+        renamePage(sid, "   ") { CompletableDeferred<Unit>().await() }.call("rename")
         assertEquals(old[1].title, title(st, sid), "빈 제목은 먼저 바꾸지 않는다(서버가 정한다)")
-        renamePage(12345, "새 제목", listOf(st)) { CompletableDeferred<Unit>().await() }.call("rename")
+        renamePage(12345, "새 제목") { CompletableDeferred<Unit>().await() }.call("rename")
         assertEquals(old.map { it.title }, st.rows(st.data!!).map { it.title }, "목록에 없는 세션이면 아무것도 바꾸지 않는다")
+    }
+
+    /** 같은 세션을 보이는 두 목록(레포 세션 목록·홈 최근 대화)이 제목·보관·되돌리기를 함께 반영한다 — 서로를 모른다(#581). */
+    @Test
+    fun sameSessionInTwoListsChangesTogether() {
+        val repo = Repo(old, repo1)
+        val list = state(repo)
+        val home = state(repo, emptyMap())
+        val sid = old[1].id
+        renamePage(sid, "새 제목") { CompletableDeferred<Unit>().await() }.call("rename")
+        assertEquals("새 제목" to "새 제목", title(list, sid) to title(home, sid), "제목은 두 목록 모두")
+        repo.hold = CompletableDeferred()
+        list.op(sid, "archive", JsonObject(emptyMap()))
+        assertFalse(sid in ids(home), "보관은 다른 목록에서도 바로 빠진다")
+        repo.hold!!.complete(Unit)
+        repo.hold = null
+        home.op(sid, "reopen", JsonObject(mapOf("s" to JsonPrimitive(sid))))
+        assertEquals(old.map { it.id }, ids(list), "다른 목록에서 되돌려도 처음 목록의 같은 자리에")
+    }
+
+    /** 보관 전에 시작한 받기가 늦게 와도(보관 전 서버 줄) 뺀 줄이 되살아나지 않고, 그 뒤 받기는 서버를 따른다(#581 완료 조건 3). */
+    @Test
+    fun lateFetchStartedBeforeArchiveDoesNotBringRowBack() {
+        val repo = Repo(old, repo1)
+        val list = state(repo)
+        val home = state(repo, emptyMap())
+        val sid = old[0].id
+        repo.slow = CompletableDeferred()
+        scope.launch { home.load() } // 보관 전 서버 줄을 물었다 — 늦게 온다
+        list.op(sid, "archive", JsonObject(emptyMap()))
+        repo.slow!!.complete(Unit)
+        repo.slow = null
+        assertFalse(sid in ids(home), "늦게 온 옛 답이 줄을 되살리지 않는다")
+        assertFalse(sid in ids(list))
+        runBlocking { home.load() }
+        assertEquals(old.map { it.id } - sid, ids(home), "보관이 끝난 뒤 받은 것은 서버대로")
     }
 
     companion object {

@@ -636,7 +636,7 @@ internal class ServerScreenViewModel(
                 entry.replaced = from
                 stack[at] = entry
                 // 바뀐 화면에 알린다 — 새 세션이면 세션 목록·홈 최근 대화에 서버보다 먼저 줄을 얹는다(UX-156, LEADER-791)
-                from.native?.replacedBy(entry.kind, stack.mapNotNull { it.native })
+                from.native?.replacedBy(entry.kind)
                 // 빠진 화면 아래(세션 목록)는 back처럼 새로 받는다 — 두 칸이면 새 세션 줄이 생긴다
                 stack.getOrNull(at - 1)?.let { below -> viewModelScope.launch { fetch(below, keepEdits = true, quiet = true) } }
             } else {

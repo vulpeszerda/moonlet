@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonObject
  * - 아직 서버가 모르는 변경([Change], UX-156 낙관적 업데이트) — 보관(뺌)·새 세션·다시 시작(얹음)·제목·레포 빼기.
  *   서버 데이터가 그 변경을 담으면 지운다. 동작이 끝난 뒤 시작한 받기가 담지 않으면 서버를 따른다. 동작이 실패하면 [Change.undo].
  * [state]는 서버 데이터에 이 변경들을 얹은 것이다.
+ * 이 저장소가 들지 않는 목록(보관함·옛 서버)의 먼저 바꾼 것은 [rows]가 든다(#581) — 둘 다 계정 하나에 하나고 [clear]로 함께 비운다.
  */
 @OptIn(ExperimentalTime::class)
 class GriffinData(
@@ -40,6 +41,12 @@ class GriffinData(
     private val events = mutableMapOf<Int, Pair<Long, GriffinSummary?>>()
 
     private val changes = mutableListOf<Change>()
+
+    /** 서버 목록을 그대로 받아 그리는 목록(보관함·옛 서버)의 먼저 바꾼 것(#581). */
+    val rows = GriffinRowChanges()
+
+    /** 보관하기로 뺀 세션의 요약 — 되돌리기([reshow])가 다시 얹는다(마지막 활동 순이라 같은 자리). */
+    private val hidden = mutableMapOf<Int, GriffinSummary>()
 
     /** 시작한 받기 수(받기 하나의 차례 번호). */
     private var started = 0
@@ -136,6 +143,8 @@ class GriffinData(
         unsupported = false
         events.clear()
         changes.clear()
+        hidden.clear()
+        rows.clear()
         picks.clear()
     }
 
@@ -175,7 +184,10 @@ class GriffinData(
     }
 
     /** 세션을 열린 목록에서 먼저 뺀다(보관하기·밀어서 보관). 목록에 없으면 null. */
-    fun hide(sid: Int): Change? = if (shown(sid) == null) null else add(Change(Kind.Hide, sid))
+    fun hide(sid: Int): Change? = shown(sid)?.let { hidden[sid] = it; add(Change(Kind.Hide, sid)) }
+
+    /** 보관하기로 뺀 세션을 다시 얹는다(알림의 되돌리기). 뺀 적이 없으면 null. */
+    fun reshow(sid: Int): Change? = hidden.remove(sid)?.let(::show)
 
     /** 세션 줄을 먼저 얹는다(새 세션이 열림 · 보관함 [다시 시작] · 보관 되돌리기). 마지막 활동은 [row]의 것(없으면 지금). */
     fun show(row: GriffinSummary): Change =

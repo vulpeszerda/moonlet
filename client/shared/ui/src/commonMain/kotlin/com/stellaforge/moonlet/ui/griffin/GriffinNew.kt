@@ -699,6 +699,24 @@ internal class GriffinNewState(
         return row.copy(detail = "$name · ${row.detail}")
     }
 
+    /**
+     * 세션 [sid]가 열렸다(화면 스택이 이 화면을 대화로 바꿈) — 그 레포·backend 세션 목록과 홈 최근 대화 탭에 서버보다 먼저 줄을 얹는다(UX-156, LEADER-791, #581).
+     * 저장소가 세션 요약을 들면 저장소에(이미 얹었으면 그대로), 아니면(옛 서버) 계정 공통 [GriffinData.rows]에 — 어느 목록이 스택에 있는지 찾지 않는다.
+     * 서버 줄이 오면 그것으로 바뀐다.
+     */
+    fun opened(sid: Int) {
+        val (where, row) = startedRow(sid) ?: return
+        if (store.hasSessions) {
+            if (store.shown(sid) != null) return
+            val rid = where["r"]
+            store.show(GriffinSummary(sid, title = row.title, repoId = rid?.toIntOrNull() ?: 0,
+                repoName = store.state.value?.repos?.firstOrNull { it.id == rid }?.name, backend = where["b"], status = "running")).done()
+            return
+        }
+        store.rows.show(row, where).done()
+        homeRow(sid)?.let { store.rows.show(it, emptyMap()).done() }
+    }
+
     /** 누르면 할 일: 동작(op)은 [confirm]이 있으면 화면이 먼저 묻는다. 화면 열기는 스택에 쌓는다. */
     fun perform(d: GriffinDo, confirmed: Boolean = false, onConfirm: (GriffinDo) -> Unit = {}) {
         when {

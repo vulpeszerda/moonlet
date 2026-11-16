@@ -32,7 +32,6 @@ import kotlin.time.ExperimentalTime
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +50,7 @@ import com.stellaforge.moonlet.core.griffin.GriffinData
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
-import com.stellaforge.moonlet.core.griffin.GriffinSummary
+import com.stellaforge.moonlet.core.griffin.GriffinRowChanges
 import com.stellaforge.moonlet.core.griffin.ListAction
 import com.stellaforge.moonlet.core.griffin.RepoRow
 import com.stellaforge.moonlet.core.griffin.SessionRow
@@ -98,6 +97,7 @@ import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.ui.theme.keepWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -146,7 +146,7 @@ internal interface Guess {
     fun undo()
 }
 
-private class StoreGuess(val change: GriffinData.Change) : Guess {
+internal class StoreGuess(val change: GriffinData.Change) : Guess {
     override fun done() {
         change.done()
     }
@@ -154,11 +154,20 @@ private class StoreGuess(val change: GriffinData.Change) : Guess {
     override fun undo() = change.undo()
 }
 
+internal class RowGuess(val mark: GriffinRowChanges.Mark) : Guess {
+    override fun done() {
+        mark.done()
+    }
+
+    override fun undo() = mark.undo()
+}
+
 /**
  * 알파 목록 하나의 상태(LEADER-724 4). 화면 스택의 그 화면(UiEntry)에 붙어 있어 다른 탭에 갔다 와도 거른 글·스크롤이 남는다.
  * 홈·세션 목록은 앱 그리핀 저장소([store], DV-928)를 읽어 줄을 만든다([griffinListFrom]) — 다른 세션이 턴을 돌아도 목록을 다시 받지 않고,
  * 바뀐 세션 줄만 웹소켓 cc 이벤트로 고쳐진다. 먼저 바꾸기(보관·다시 시작·제목·레포 빼기)도 저장소에 둔다.
  * 보관함과 이 길을 모르는 옛 서버는 서버 `cc_view.archived`·`home`·`sessions`를 받고, 웹소켓 ui 주제 알림에 다시 받는다([run]).
+ * 그 목록들의 먼저 바꾸기는 계정 공통 [changes]([GriffinData.rows], #581)에 둔다 — 다른 목록 상태를 찾아 고치지 않는다.
  */
 @Stable
 internal class GriffinListState(
@@ -166,9 +175,9 @@ internal class GriffinListState(
     val params: Map<String, String>,
     private val scope: CoroutineScope,
     private val onError: (ApiException) -> Unit = {},
-    /** 같은 메뉴 스택의 다른 목록 상태들(보관함 [다시 시작] → 그 세션 목록에 줄을 다시 얹는다 — 옛 길). */
-    private val peers: () -> List<GriffinListState> = { emptyList() },
     private val store: GriffinData? = null,
+    /** 서버 목록을 그대로 그릴 때 함께 쓰는 먼저 바꾼 것(같은 계정의 모든 목록이 같은 것). */
+    private val changes: GriffinRowChanges = store?.rows ?: GriffinRowChanges(),
     /** 줄 글의 '지금'(초) — 마지막 활동 글(방금·N분 전). 시험은 고정한다. */
     @OptIn(ExperimentalTime::class)
     private val now: () -> Double = { Clock.System.now().toEpochMilliseconds() / 1000.0 },
@@ -177,6 +186,16 @@ internal class GriffinListState(
 ) {
     /** 서버에서 받은 목록(보관함·옛 서버). */
     private var fetched by mutableStateOf<GriffinList?>(null)
+
+    /** [fetched]를 받은 차례 번호([GriffinRowChanges.begin]) — 그 뒤에 끝난 변경만 얹는다. */
+    private var seen by mutableStateOf(0)
+
+    /** 공통 먼저 바꾼 것(어느 목록에서 바꾸든 바뀌면 다시 그린다). */
+    private var marks by mutableStateOf(changes.state.value)
+
+    init {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { changes.state.collect { marks = it } }
+    }
 
     /** 저장소 값(저장소가 바뀌면 [run]이 맞춘다). */
     private var shared by mutableStateOf(store?.state?.value)
@@ -228,10 +247,10 @@ internal class GriffinListState(
                     return@withLock
                 }
             }
-            val seq = ++started
+            val seq = changes.begin()
             val got = repo.list(params)
-            settle(got, seq)
             fetched = got
+            seen = seq
             error = null
         } catch (e: CancellationException) {
             throw e
@@ -303,124 +322,38 @@ internal class GriffinListState(
         null
     }
 
-    /**
-     * 옛 길(보관함·옛 서버)에서 서버가 아직 모르는 변경 하나(UX-156 낙관적 업데이트) — 맨 위에 얹은 줄([adds]), 뺀 줄([hides]) 또는 제목을 바꾼 줄([titles], UX-161).
-     * 서버 목록이 그 변경을 담으면 지운다(key가 같아 줄은 그대로, 내용만 서버 것). 동작이 끝난 뒤 시작한 받기([after]번째부터)가
-     * 그 변경을 담지 않으면 서버를 따른다. 동작이 실패하면 [undo]로 되돌린다. 저장소로 그리는 목록은 같은 일을 저장소의 [GriffinData.Change]가 한다.
-     */
-    inner class Pending(val row: SessionRow, val before: Int? = null) : Guess {
-        var after = Int.MAX_VALUE
-            private set
-
-        /** 서버 동작이 끝났다 — 이제부터 시작하는 받기의 답이 맞다. */
-        override fun done() {
-            after = started + 1
-        }
-
-        override fun undo() {
-            adds.remove(this)
-            if (hides[row.id] === this) hides.remove(row.id)
-            if (titles[row.id] === this) titles.remove(row.id)
-        }
-    }
-
-    private val adds = mutableStateListOf<Pending>()
-    private val hides = mutableStateMapOf<Int, Pending>()
-    private val titles = mutableStateMapOf<Int, Pending>()
-
-    /** 보관하기로 뺀 줄과 그 아래 줄 번호 — 되돌리기가 그 줄을 같은 자리에 다시 얹는다. */
-    private val archived = mutableMapOf<Int, Pair<SessionRow, Int?>>()
-
-    /** 저장소로 그리는 목록에서 보관하기로 뺀 세션의 요약 — 되돌리기가 다시 얹는다(마지막 활동 순이라 같은 자리). */
-    private val archivedSummaries = mutableMapOf<Int, GriffinSummary>()
-
-    /** 시작한 받기 수(받기 하나의 차례 번호). */
-    private var started = 0
-
     /** 이 목록이 거르는 레포(r) 또는 backend(b). 보관함 표시(archive)는 뺀다. */
     private val where: Map<String, String> get() = params - "archive"
 
     private val archive get() = "archive" in params
 
-    /** 그리는 세션 줄 = 서버 줄(뺀 것 빼고) + 얹은 줄(서버에 아직 없는 것 — [Pending.before] 줄 위, 없으면 맨 위). 제목을 바꾼 줄은 새 제목으로. */
-    fun rows(d: GriffinList): List<SessionRow> {
-        if (fromStore) return d.sessions // 먼저 바꾼 것은 저장소가 이미 얹었다
-        val out = d.sessions.filter { it.id !in hides }.toMutableList()
-        adds.asReversed().filter { p -> d.sessions.none { it.id == p.row.id } }.forEach { p ->
-            out.add(p.before?.let { b -> out.indexOfFirst { it.id == b } }?.takeIf { it >= 0 } ?: 0, p.row)
-        }
-        return if (titles.isEmpty()) out else out.map { s -> titles[s.id]?.let { s.copy(title = it.row.title) } ?: s }
-    }
-
-    /**
-     * 제목 바꾸기 화면이 [저장]을 눌렀다(UX-161) — 서버 답 전에 이 목록의 그 줄 제목을 [title]로 바꾼다.
-     * 서버 동작이 끝나면 [Pending.done], 실패하면 [Pending.undo](옛 제목으로). 이 목록에 그 줄이 없으면 null.
-     */
-    fun renamed(sid: Int, title: String): Guess? {
-        if (fromStore) return store?.retitle(sid, title)?.let(::StoreGuess)
-        val row = data?.let(::rows)?.firstOrNull { it.id == sid } ?: return null
-        return Pending(row.copy(title = title)).also { titles[sid] = it }
-    }
+    /** 그리는 세션 줄 = 서버 줄에 공통 먼저 바꾼 것을 얹은 것([GriffinRowChanges.rows]). 저장소로 그리면 저장소가 이미 얹었다. */
+    fun rows(d: GriffinList): List<SessionRow> = if (fromStore) d.sessions else GriffinRowChanges.rows(marks, d.sessions, params, seen)
 
     /** 얹었는데 서버 목록에 아직 없는 줄 — [⋮]는 서버 줄이 올 때까지 쓰지 않는다. */
     fun unsynced(sid: Int): Boolean =
-        if (fromStore) store?.unsynced(sid) == true else adds.any { it.row.id == sid } && data?.sessions.orEmpty().none { it.id == sid }
+        if (fromStore) store?.unsynced(sid) == true else changes.unsynced(marks, sid, data?.sessions.orEmpty(), seen)
 
-    private fun show(row: SessionRow, before: Int? = null): Pending {
-        hides.remove(row.id)
-        adds.removeAll { it.row.id == row.id }
-        return Pending(row, before).also { adds.add(0, it) }
-    }
-
-    private fun hide(row: SessionRow): Pending = Pending(row).also { hides[row.id] = it }
-
-    /**
-     * 새 세션 화면이 세션을 열었다(start가 그 세션 번호를 돌려줌) — 맨 위에 얹고 조용히 다시 받는다(목록이 화면에 없어도).
-     * 저장소로 그리면 저장소에 얹는다(새 세션 화면이 이미 얹었으면 그대로) — 서버 줄은 cc 이벤트로 온다.
-     */
-    fun started(row: SessionRow) {
-        val s = store
-        if (fromStore && s != null) {
-            if (s.shown(row.id) != null) return
-            val b = params["b"]
-            val rid = params["r"]?.toIntOrNull() ?: 0
-            s.show(GriffinSummary(row.id, title = row.title, repoId = rid, repoName = shared?.repos?.firstOrNull { it.id == rid.toString() }?.name,
-                backend = b, status = "running")).done()
-            return
-        }
-        show(row).done()
-        scope.launch { load() }
-    }
-
-    /** 동작 [name]을 서버에 묻기 전에 목록을 먼저 바꾼다. 바꾼 것(여러 목록일 수 있다)을 돌려준다. */
+    /** 동작 [name]을 서버에 묻기 전에 먼저 바꾼다(계정 공통 저장소에 — 같은 세션을 보이는 모든 목록에 함께 보인다). 바꾼 것을 돌려준다. */
     private fun guess(sid: Int, name: String): List<Guess> {
         val d = data ?: return emptyList()
         val s = store?.takeIf { shared?.sessions != null }
         if (fromStore && s != null) return when (name) {
-            "archive" -> {
-                s.shown(sid)?.let { archivedSummaries[sid] = it }
-                listOfNotNull(s.hide(sid)?.let(::StoreGuess))
-            }
-            "reopen" -> listOfNotNull(archivedSummaries.remove(sid)?.let { StoreGuess(s.show(it)) })
+            "archive" -> listOfNotNull(s.hide(sid)?.let(::StoreGuess))
+            "reopen" -> listOfNotNull(s.reshow(sid)?.let(::StoreGuess))
             else -> emptyList()
         }
-        // 보관함 [다시 시작]: 이 목록에서 빼고, 저장소로 그리는 세션 목록에는 저장소에 얹는다(보관함 줄의 요약으로)
-        if (archive && name == "reopen" && s != null) {
-            val row = rows(d).firstOrNull { it.id == sid } ?: return emptyList()
-            return listOf(hide(row)) + listOfNotNull(row.summary?.let { StoreGuess(s.show(it)) })
-        }
+        val now = rows(d)
+        val at = now.indexOfFirst { it.id == sid }
+        val row = now.getOrNull(at)
         return when (name) {
-            "archive" -> {
-                val now = rows(d)
-                val at = now.indexOfFirst { it.id == sid }.takeIf { it >= 0 } ?: return emptyList()
-                archived[sid] = now[at] to now.getOrNull(at + 1)?.id
-                listOf(hide(now[at]))
-            }
+            "archive" -> if (row == null) emptyList() else listOf(RowGuess(changes.hide(row, archive, where, now.getOrNull(at + 1)?.id)))
+            // 보관함 [다시 시작]: 보관함에서 빼고 세션 목록에 얹는다 — 저장소로 그리면 저장소에(보관함 줄의 요약으로), 아니면 그 레포·backend 목록에
             "reopen" -> if (archive) {
-                val row = rows(d).firstOrNull { it.id == sid } ?: return emptyList()
-                val back = where.takeIf { it.isNotEmpty() }?.let { w -> peers().filter { it !== this && it.params == w }.map { it.show(row) } }
-                listOf(hide(row)) + back.orEmpty()
-            } else archived.remove(sid)?.let { (row, below) -> listOf(show(row, below)) }.orEmpty()
+                if (row == null) return emptyList()
+                val back = if (s != null) row.summary?.let { StoreGuess(s.show(it)) } else where.takeIf { it.isNotEmpty() }?.let { RowGuess(changes.show(row, it)) }
+                listOfNotNull(RowGuess(changes.hide(row, archive = true)), back)
+            } else listOfNotNull(changes.reshow(sid)?.let(::RowGuess))
             else -> emptyList()
         }
     }
@@ -430,11 +363,8 @@ internal class GriffinListState(
         scope.launch { load() }
     }
 
-    /** 먼저 뺀 레포 줄(LEADER-791, UX-156과 같은 낙관적 업데이트): 레포 id → 이 차례 번호부터의 받기는 서버를 따른다(동작 중이면 MAX). */
-    private val goneRepos = mutableStateMapOf<Int, Int>()
-
-    /** 그리는 레포 줄 = 서버 줄에서 먼저 뺀 것을 뺀 것. */
-    fun repoRows(d: GriffinList): List<RepoRow> = if (fromStore || goneRepos.isEmpty()) d.repos else d.repos.filter { it.id !in goneRepos }
+    /** 그리는 레포 줄 = 서버 줄에서 먼저 뺀 것(LEADER-791)을 뺀 것. 저장소로 그리면 저장소가 이미 뺐다. */
+    fun repoRows(d: GriffinList): List<RepoRow> = if (fromStore) d.repos else GriffinRowChanges.repos(marks, d.repos, seen)
 
     /**
      * 레포 줄 [⋮]의 동작 하나(목록에서 빼기 — 레포 관리 화면과 같은 SDUI 액션, [action]이 부른다). 빼기는 응답 전에 줄을 먼저 빼고,
@@ -444,36 +374,24 @@ internal class GriffinListState(
         val key = "r$rid:$name"
         if (busy[key] == true) return
         busy[key] = true
-        val guessed = name == "delete"
-        val change = if (guessed && fromStore) store?.dropRepo(rid) else null
-        if (guessed && change == null) goneRepos[rid] = Int.MAX_VALUE
+        val stored = fromStore && store != null
+        val change: Guess? = if (name != "delete") null else if (stored) StoreGuess(store!!.dropRepo(rid)) else RowGuess(changes.dropRepo(rid))
         work.launch {
             try {
                 action(name, args, emptyMap()).firstOrNull { it.type == "toast" }?.str("message")?.let { _events.send(GriffinListEvent.Toast(it)) }
                 change?.done()
-                if (guessed && change == null) goneRepos[rid] = started + 1
-                if (change == null) load()
+                if (!stored || change == null) load()
             } catch (e: CancellationException) {
                 change?.undo()
-                if (guessed) goneRepos.remove(rid)
                 throw e
             } catch (e: ApiException) {
                 change?.undo()
-                if (guessed) goneRepos.remove(rid)
                 onError(e)
                 _events.send(GriffinListEvent.Toast(e.message.ifBlank { "레포를 빼지 못했어요. 다시 해 주세요" }))
             } finally {
                 busy.remove(key)
             }
         }
-    }
-
-    private fun settle(got: GriffinList, seq: Int) {
-        goneRepos.entries.filter { (id, after) -> seq >= after || got.repos.none { it.id == id } }.map { it.key }.forEach { goneRepos.remove(it) }
-        adds.removeAll { p -> seq >= p.after || got.sessions.any { it.id == p.row.id } }
-        hides.entries.filter { (id, p) -> seq >= p.after || got.sessions.none { it.id == id } }.map { it.key }.forEach { hides.remove(it) }
-        titles.entries.filter { (id, p) -> seq >= p.after || got.sessions.any { it.id == id && it.title == p.row.title } }.map { it.key }
-            .forEach { titles.remove(it) }
     }
 
     /** 밀어서 보관이 실패해 돌아온 횟수(세션별) — 바뀌면 그 줄의 밀기 상태를 새로 그려 바로 제자리로 돌린다. */
