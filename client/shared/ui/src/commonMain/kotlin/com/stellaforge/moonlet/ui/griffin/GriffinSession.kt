@@ -148,6 +148,34 @@ internal class GriffinSession(
     var view by mutableStateOf<GriffinView?>(cache?.view(sid))
         private set
 
+    /**
+     * 제목 바꾸기로 먼저 바꾼 제목과 받기 차례(DV-957). 이 차례부터 시작한 받기나 그 제목이 실린 받기가 오면 서버 제목을 따른다 —
+     * 그 전에 시작한 받기(옛 제목)가 늦게 와도 덮지 않는다.
+     */
+    private var titled by mutableStateOf<Pair<String, Int>?>(null)
+
+    /** 상단 바 제목. */
+    val title: String? get() = titled?.first ?: view?.title
+
+    /** 제목을 먼저 [t]로(제목 바꾸기 [저장]). 서버가 끝나면 [Guess.settle](다듬은 제목), 실패하면 [Guess.undo]. */
+    fun retitle(t: String): Guess {
+        titled = t to Int.MAX_VALUE
+        return object : Guess {
+            override fun done() = settle(null)
+
+            override fun undo() {
+                if (titled?.first == t) titled = null
+            }
+
+            override fun settle(title: String?) {
+                if (titled?.first == t) titled = (title ?: t) to fetches + 1
+            }
+        }
+    }
+
+    /** 보관을 돌아갈 목록에 맡긴다(대화 [⋮] 보관하기 — 목록 [⋮]·밀어서 보관과 같은 길, DV-957). 맡겼으면 true. 화면 스택이 준다. */
+    var archiveVia: ((JsonObject) -> Boolean)? = null
+
     /** 보이는 대화가 기기에 둔 것이고 아직 서버에서 받지 못했다. 그동안 상단 바에 받는 중을 보인다. */
     var stale by mutableStateOf(view != null)
         private set
@@ -248,6 +276,7 @@ internal class GriffinSession(
             error = null
             stale = false
             view?.let { cache?.putView(sid, it) }
+            titled?.let { (t, after) -> if (id >= after || view?.title == t) titled = null }
             // 서버 줄에 내 말풍선 id가 실렸으면 바로 걷는다 — 응답을 잃어 "보내지 못했어요"가 된 것도(LEADER-775).
             // cid를 안 싣는 옛 서버에서는 받아들인 뒤 시작한 받기가 끝나면 걷는다(LEADER-724 1)
             val landed = view?.let { v -> v.items.mapNotNull { it.cid } + v.waiting?.items.orEmpty().mapNotNull { it.cid } }.orEmpty().toSet()
@@ -401,6 +430,7 @@ internal class GriffinSession(
 
     /** 서버 동작 하나. 끝나면 알림·뒤로를 내고 데이터를 다시 받는다. 실패하면 서버가 준 이유를 알림으로. */
     fun op(name: String, args: JsonObject = JsonObject(emptyMap()), after: (OpResult) -> Unit = {}) {
+        if (name == "archive" && archiveVia?.invoke(args) == true) return
         val key = busyKey(name, args)
         if (busy[key] == true) return
         busy[key] = true

@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.griffin.ClosePage
 import com.stellaforge.moonlet.core.griffin.GriffinData
 import com.stellaforge.moonlet.core.griffin.GriffinDo
+import com.stellaforge.moonlet.core.griffin.RepoItem
 import com.stellaforge.moonlet.core.griffin.GriffinPage
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinRowChanges
@@ -128,6 +129,13 @@ internal val GRIFFIN_PAGE_ROUTES = setOf(
 )
 
 private const val RENAME_ROUTE = "admin.cc/rename"
+private const val CLOSE_ROUTE = "admin.cc/close"
+private const val MENU_ROUTE = "admin.cc/menu"
+
+/** 레포 관리 줄 하나(서버 repos_page의 줄과 같은 글·같은 확인 — 추가한 레포를 다시 받지 않고 얹을 때). */
+private fun repoItem(id: Int, name: String, path: String) = RepoItem(id, name, path, GriffinDo(
+    op = "delete", args = JsonObject(mapOf("id" to JsonPrimitive(id))), confirm = "‘$name’ 레포를 목록에서 뺄까요? 폴더는 그대로예요.",
+))
 
 /** SDUI 폼 화면의 줄 폭 한도(서버 nodes.FORM_WIDTH — 제목 바꾸기). */
 private val FORM_WIDTH = 720.dp
@@ -149,12 +157,23 @@ internal class GriffinPageState(
     private val action: NewAction,
     private val run: (List<JsonObject>) -> Unit,
     private val onError: (ApiException) -> Unit = {},
-    /** 계정 그리핀 저장소(제목 바꾸기 [저장] → 그 세션을 보이는 모든 목록의 제목을 먼저 바꾼다, UX-161·#581). 없으면 [rows]만. */
+    /**
+     * 계정 그리핀 저장소(제목 바꾸기 [저장] → 그 세션을 보이는 모든 목록의 제목을 먼저 바꾼다, UX-161·#581 ·
+     * 레포 관리 [추가]·[빼기] → 홈 레포 탭도 바로, DV-957). 없으면 [rows]만.
+     */
     private val store: GriffinData? = null,
     /** 서버 목록을 그대로 그리는 목록(보관함·옛 서버)의 공통 먼저 바꾼 것. */
     private val rows: GriffinRowChanges? = store?.rows,
     /** 이미 누른 서버 동작의 수명(메뉴 스택) — 화면이 빠져도 응답까지 둔다. 조회·미리 보기는 [scope](화면 수명), #582. */
     private val work: CoroutineScope = scope,
+    /** 같은 메뉴 스택의 대화 화면들(제목 바꾸기 [저장] → 그 대화의 상단 바 제목도 먼저, DV-957). */
+    private val sessions: () -> List<GriffinSession> = { emptyList() },
+    /** 이 화면을 닫는다(맨 위일 때만 — 제목 바꾸기 [저장]을 누르자마자, DV-957). */
+    private val leave: () -> Unit = {},
+    /** 스택 알림 — 이 화면을 닫은 뒤에도 뜬다(제목 바꾸기의 결과·실패). */
+    private val notify: (String) -> Unit = {},
+    /** 보관을 [n]개 닫은 아래 목록에 맡긴다(세션 번호, worktree 인자, n). 그 아래가 목록이 아니면 false — 옛 길. */
+    private val archiveVia: (Int, JsonObject, Int) -> Boolean = { _, _, _ -> false },
 ) {
     var data by mutableStateOf<GriffinPage?>(null)
         private set
@@ -239,8 +258,10 @@ internal class GriffinPageState(
         if (!quiet) loading = true
         val ticket = ++started
         try {
+            val seq = ++loads
             val got = if (previewed) repo.pageWith(route, params, JsonObject(form()), JsonObject(emptyMap())) else repo.page(route, params)
-            if (!accept(ticket, got)) return // 더 늦게 시작한 조회(미리 보기 등)가 이미 반영됐다
+            // 더 늦게 시작한 조회(미리 보기 등)가 이미 반영됐으면 버린다. 먼저 뺀 레포는 빼기가 끝난 뒤 시작한 받기까지 빼 둔다(늦게 온 옛 응답이 되살리지 않게)
+            if (!accept(ticket, shownRepos(got, seq))) return
             error = null
             if (!filled && !got.off) {
                 filled = true
@@ -270,34 +291,151 @@ internal class GriffinPageState(
 
     fun key(name: String, args: JsonObject = JsonObject(emptyMap())) = "$name:$args"
 
-    /** 서버에 묻기 전에 세션 목록을 먼저 바꾼다 — 제목 바꾸기만(UX-161). 되돌릴 수 있고 실패가 드문 동작이라서다. */
-    private fun guess(name: String): List<Guess> {
-        if (route != RENAME_ROUTE || name != "rename") return emptyList()
-        val sid = params["s"]?.toIntOrNull() ?: return emptyList()
-        val title = fields["title"]?.trim().takeUnless { it.isNullOrEmpty() } ?: return emptyList()
-        val s = store?.takeIf { it.hasSessions }
-        return listOfNotNull(s?.retitle(sid, title)?.let(::StoreGuess), rows?.retitle(sid, title)?.let(::RowGuess))
-    }
-
-    /** 동작 하나. 실패하면 서버가 준 이유를 알림으로(SDUI와 같다 — 경로를 안 적으면 "폴더 경로를 적어 주세요"). */
+    /**
+     * 동작 하나. 세션·레포 동작(DV-957)은 전용 길로 — 누르자마자 반영하고 실패하면 되돌린다:
+     * 제목 바꾸기 [저장] · 세션 보관([남기기]·[지우기]·세션 메뉴 [보관하기]) · 레포 관리 [추가]·[빼기].
+     * 그 밖(예약·모델·옵션 등)은 그 route의 SDUI 액션 — 실패하면 서버가 준 이유를 알림으로(SDUI와 같다).
+     */
     fun call(name: String, args: JsonObject = JsonObject(emptyMap())) {
+        when {
+            route == RENAME_ROUTE && name == "rename" -> if (rename()) return
+            (route == CLOSE_ROUTE || route == MENU_ROUTE) && name == "archive" -> if (archive(args)) return
+            route == GRIFFIN_REPOS_ROUTE && name == "add" -> return addRepo()
+            route == GRIFFIN_REPOS_ROUTE && name == "delete" -> return dropRepo(args)
+        }
         val key = key(name, args)
         if (busy[key] == true) return
         busy[key] = true
-        val guessed = guess(name)
         work.launch {
             try {
                 val effects = action(name, args, form())
-                guessed.forEach { it.done() }
                 if (effects.any { it.type == "reload" }) load()
                 effects.filter { it.type != "reload" }.takeIf { it.isNotEmpty() }?.let(run)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                _toasts.send(e.message)
+            } finally {
+                busy.remove(key)
+            }
+        }
+    }
+
+    /**
+     * 제목 바꾸기 [저장](UX-161 → DV-957): 목록 줄과 대화 화면 제목을 먼저 바꾸고 화면을 바로 닫은 뒤 `op/rename`.
+     * 끝나면 서버가 다듬은 제목으로 맞추고, 실패하면 옛 제목으로 되돌려 알린다(이 화면은 닫혔으니 스택 알림으로).
+     * 빈 제목은 그대로 서버에 물어(옛 길) 이 화면에 이유를 띄운다 — 닫지 않는다.
+     */
+    private fun rename(): Boolean {
+        val sid = params["s"]?.toIntOrNull() ?: return false
+        val title = fields["title"]?.trim().takeUnless { it.isNullOrEmpty() } ?: return false
+        val s = store?.takeIf { it.hasSessions }
+        val guessed = listOfNotNull(s?.retitle(sid, title)?.let(::StoreGuess), rows?.retitle(sid, title)?.let(::RowGuess)) +
+            sessions().filter { it.sid == sid }.map { it.retitle(title) }
+        leave()
+        work.launch { // 이 화면은 이미 닫혔다 — 응답까지 메뉴 스택 수명으로(#582)
+            try {
+                val r = repo.op(sid, "rename", JsonObject(mapOf("title" to JsonPrimitive(title))))
+                guessed.forEach { it.settle(r.session?.title) }
+                r.toast?.let(notify)
             } catch (e: CancellationException) {
                 guessed.forEach { it.undo() }
                 throw e
             } catch (e: ApiException) {
                 guessed.forEach { it.undo() }
                 onError(e)
-                _toasts.send(if (guessed.isNotEmpty()) e.message.ifBlank { "제목을 바꾸지 못했어요. 다시 해 주세요" } else e.message)
+                notify(e.message.ifBlank { "제목을 바꾸지 못했어요. 다시 해 주세요" })
+            }
+        }
+        return true
+    }
+
+    /**
+     * 세션 보관(세션 보관 화면 [남기기]·[지우기] · 세션 메뉴 화면 [보관하기], DV-957): 옛 SDUI 액션처럼 목록까지 닫고([CLOSE_ROUTE]는 from=list면 하나,
+     * 아니면 대화 화면까지 둘 — 메뉴는 하나), 그 목록이 줄을 먼저 빼고 `op/archive`(worktree)를 부른다 — 밀어서 보관·목록 [⋮] 보관과 같은 길이다.
+     * 닫은 아래가 목록이 아니면 false(옛 길).
+     */
+    private fun archive(args: JsonObject): Boolean {
+        val sid = params["s"]?.toIntOrNull() ?: return false
+        val pops = if (route == CLOSE_ROUTE && params["from"] != "list") 2 else 1
+        return archiveVia(sid, args, pops)
+    }
+
+    /** 레포 관리에서 먼저 뺀 레포 → 이 받기 차례부터 서버를 따른다(동작 중이면 MAX). */
+    private val goneRepos = mutableMapOf<Int, Int>()
+    private var loads = 0
+
+    private fun shownRepos(got: GriffinPage, seq: Int): GriffinPage {
+        val r = got.repos ?: return got
+        goneRepos.entries.removeAll { (id, after) -> seq >= after || r.items.none { it.id == id } }
+        return if (goneRepos.isEmpty()) got else got.copy(repos = r.copy(items = r.items.filter { it.id !in goneRepos }))
+    }
+
+    /** 레포 관리 [빼기](확인 뒤, DV-957): 줄을 먼저 빼고(저장소 홈 레포 탭도) `DELETE /api/cc/repos/{id}` — 실패하면 되돌려 알린다. */
+    private fun dropRepo(args: JsonObject) {
+        val rid = (args["id"] as? JsonPrimitive)?.content?.toIntOrNull() ?: return
+        val key = key("delete", args)
+        if (busy[key] == true) return
+        busy[key] = true
+        val items = data?.repos?.items.orEmpty()
+        val at = items.indexOfFirst { it.id == rid }
+        val item = items.getOrNull(at)
+        goneRepos[rid] = Int.MAX_VALUE
+        data?.let { d -> d.repos?.let { r -> data = d.copy(repos = r.copy(items = r.items.filter { it.id != rid })) } }
+        // 홈 레포 탭도 먼저 — 저장소로 그리면 저장소에, 아니면 서버 목록들의 공통 먼저 바꾼 것에(#581)
+        val s = store?.takeIf { it.hasSessions }
+        val change: Guess? = s?.dropRepo(rid)?.let(::StoreGuess) ?: rows?.dropRepo(rid)?.let(::RowGuess)
+        work.launch {
+            try {
+                repo.deleteRepo(rid)
+                goneRepos[rid] = loads + 1
+                change?.done()
+            } catch (e: CancellationException) {
+                goneRepos.remove(rid)
+                change?.undo()
+                throw e
+            } catch (e: ApiException) {
+                goneRepos.remove(rid)
+                change?.undo()
+                val d = data
+                val r = d?.repos
+                if (item != null && r != null && r.items.none { it.id == rid }) {
+                    data = d.copy(repos = r.copy(items = r.items.toMutableList().apply { add(at.coerceAtMost(size), item) }))
+                }
+                onError(e)
+                _toasts.send(e.message.ifBlank { "레포를 빼지 못했어요. 다시 해 주세요" })
+            } finally {
+                busy.remove(key)
+            }
+        }
+    }
+
+    /**
+     * 레포 관리 [추가](DV-957): `POST /api/cc/repos` — 폴더가 있는지·홈 아래인지는 서버만 알아 응답을 기다린다(레포 추가 시트와 같다).
+     * 받은 레포를 이 목록 끝과 저장소에 바로 얹고 칸을 비운다. 다시 받지 않는다.
+     */
+    private fun addRepo() {
+        val key = key("add")
+        if (busy[key] == true) return
+        busy[key] = true
+        work.launch {
+            try {
+                val got = repo.addRepo(fields["path"].orEmpty(), fields["name"].orEmpty())
+                store?.addRepo(got.repo)
+                got.repo.id.toIntOrNull()?.let { id ->
+                    data?.repos?.takeIf { r -> r.items.none { it.id == id } }?.let { r ->
+                        data = data?.copy(repos = r.copy(items = r.items + repoItem(id, got.repo.name, got.repo.path), empty = null))
+                    }
+                }
+                fields["path"] = ""
+                fields["name"] = ""
+                got.toast?.let { _toasts.send(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                _toasts.send(e.message)
             } finally {
                 busy.remove(key)
             }
@@ -386,7 +524,7 @@ internal fun GriffinPageScreen(
         }
     }
     if (addingRepo && reposAction != null) {
-        RepoAddSheet(reposAction, onClose = { addingRepo = false }) { message ->
+        RepoAddSheet(reposAction, onClose = { addingRepo = false }) { message, _ ->
             addingRepo = false
             message?.let(state::toast)
             state.reload()

@@ -166,6 +166,21 @@ class GriffinStoreListTest {
     }
 
     @Test
+    fun reopenFromTheArchiveDoesNotReloadTheArchive() = runBlocking {
+        val repo = Repo()
+        val (_, list) = opened(repo)
+        val repo1 = list(mapOf("r" to "1"))
+        val closed = GriffinSummary(40, title = "보관했던 대화", repoId = 1, repoName = "moonlet", status = "closed", updatedAt = now - 7200)
+        repo.archived = listOf(sessionItem(closed, now).copy(summary = closed))
+        val archive = list(mapOf("r" to "1", "archive" to "1"))
+        val lists = repo.lists
+        archive.op(40, "reopen", JsonObject(mapOf("from" to JsonPrimitive("archive"))))
+        assertEquals(emptyList(), ids(archive))
+        assertTrue(40 in ids(repo1))
+        assertEquals(lists, repo.lists, "다시 시작 뒤 보관함·목록 다시 받기 0(DV-957)")
+    }
+
+    @Test
     fun newSessionRowIsThereAsSoonAsTheSessionOpens() = runBlocking {
         val repo = Repo()
         val (store, list) = opened(repo)

@@ -597,9 +597,15 @@ internal class GriffinNewState(
         return if ("r" in d.start) JsonObject(d.start + ("r" to JsonPrimitive(c.id))) else d.start
     }
 
-    /** 조용히 다시 받는다(레포 추가 시트가 레포를 더한 뒤). */
-    fun reload() {
-        scope.launch { load() }
+    /**
+     * 레포 추가 시트가 레포 [rid]를 더했다(레포 없음 안내의 [레포 추가]). 앱 상태면 저장소에 이미 얹혔으니(DV-957) 다시 받지 않고 그 레포를 고른다
+     * (옛 길에서 다시 받으면 서버가 최근 레포 = 그 레포를 골랐던 것과 같다). 옛 길이면 조용히 다시 받는다.
+     */
+    fun repoAdded(rid: String?) {
+        if (mode == NewMode.App) {
+            store.state.value?.let { shared = it } // 저장소를 지켜보는 쪽이 받기 전에도 새 레포 이름·경로로
+            if (chosen == null && rid != null) pickRepo(rid)
+        } else scope.launch { load() }
     }
 
     fun toast(message: String) {
@@ -837,10 +843,10 @@ internal fun GriffinNewScreen(
         sheet?.let { s -> GriffinSheetHost(s, "", emptyList(), { n, a -> state.call(n, a) }, { sheet = it }, perform) }
         state.shownLine?.takeIf { repoSheet }?.let { line -> RepoPickSheet(line, { repoSheet = false }, state::pickRepo) }
         if (addingRepo && reposAction != null) {
-            RepoAddSheet(reposAction, onClose = { addingRepo = false }) { message ->
+            RepoAddSheet(reposAction, onClose = { addingRepo = false }) { message, rid ->
                 addingRepo = false
                 message?.let(state::toast)
-                state.reload()
+                state.repoAdded(rid)
             }
         }
         confirm?.let { a ->

@@ -86,13 +86,21 @@ class GriffinRepoSheetTest {
             return d.copy(repoLine = line.copy(id = picked.id, name = picked.name, path = picked.path))
         }
         override suspend fun page(route: String, params: Map<String, String>) = GriffinPage()
+
+        /** 레포 빼기(DELETE /api/cc/repos/{id}, DV-957) — 부른 레포를 적고, [deleteGate]가 있으면 그것을 기다린다. */
+        val deletes = mutableListOf<Int>()
+        var deleteGate: CompletableDeferred<Unit>? = null
+        override suspend fun deleteRepo(rid: Int) {
+            deletes += rid
+            deleteGate?.await()
+        }
     }
 
-    /** 레포 관리 SDUI 액션(add·delete) 가짜 — 부른 것을 적고, [answer]가 돌려줄 것을 정한다. */
+    /** 레포 추가(POST /api/cc/repos, DV-957) 가짜 — 부른 것(경로·이름)을 적고, [answer]가 돌려줄 것을 정한다. */
     private class ReposAction {
-        val calls = mutableListOf<Triple<String, JsonObject, Map<String, JsonElement>>>()
-        var answer: suspend (String) -> List<JsonObject> = { emptyList() }
-        val action: NewAction = { name, args, form -> calls += Triple(name, args, form); answer(name) }
+        val calls = mutableListOf<Pair<String, String>>()
+        var answer: suspend () -> Pair<String?, String> = { null to "9" }
+        val action = RepoAdder { path, name -> calls += path to name; answer() }
     }
 
     private fun listState(data: GriffinList, repo: Repo = Repo(data)) =
@@ -196,9 +204,8 @@ class GriffinRepoSheetTest {
     @Test
     fun repoRowMenuDeleteAsksThenRemovesRowFirst() {
         val actions = ReposAction()
-        val gate = CompletableDeferred<List<JsonObject>>()
-        actions.answer = { gate.await() }
-        val state = listState(home).also { it.tab = HOME_REPOS }
+        val repo = Repo(home).also { it.deleteGate = CompletableDeferred() }
+        val state = listState(home, repo).also { it.tab = HOME_REPOS }
         val target = home.repos.first()
         val opened = mutableListOf<Pair<String, Map<String, String>>>()
         phone(state, actions, opened).use { s ->
@@ -212,30 +219,28 @@ class GriffinRepoSheetTest {
             // 시트의 '목록에서 빼기' 줄 → 시트가 닫히고 확인 창(아직 부르지 않는다)
             val sheet = s.pixels()
             assertTrue(s.tapUntil(120f, PHONE_H - 8f, PHONE_H / 2f, -8f) { s.changedFrom(sheet) > 100_000 })
-            assertTrue(actions.calls.isEmpty(), "확인 전에는 부르지 않는다")
+            assertTrue(repo.deletes.isEmpty(), "확인 전에는 부르지 않는다")
             s.save("repo-delete-confirm")
             // 확인 창 가운데에서 아래로 — [확인]은 오른쪽 아래
-            assertTrue(s.tapUntil(W - 70f, PHONE_H / 2f, PHONE_H * 0.8f, 6f) { actions.calls.isNotEmpty() }, "[확인]을 누르면 빼기 동작")
-            val (name, args) = actions.calls.single()
-            assertEquals("delete", name)
-            assertEquals(target.id.toString(), args["id"]?.jsonPrimitive?.content)
+            assertTrue(s.tapUntil(W - 70f, PHONE_H / 2f, PHONE_H * 0.8f, 6f) { repo.deletes.isNotEmpty() }, "[확인]을 누르면 빼기 동작")
+            assertEquals(listOf(target.id), repo.deletes, "전용 길 DELETE /api/cc/repos/{id}(DV-957)")
             assertFalse(state.repoRows(state.data!!).any { it.id == target.id }, "서버 답 전에 줄을 먼저 뺀다")
             s.frames()
             s.save("repo-removed")
-            gate.complete(emptyList())
+            repo.deleteGate?.complete(Unit)
         }
+        assertTrue(actions.calls.isEmpty())
     }
 
     @Test
     fun repoDeleteFailureBringsRowBackWithReason() {
-        val actions = ReposAction()
-        val gate = CompletableDeferred<List<JsonObject>>()
-        actions.answer = { gate.await() }
-        val state = listState(home)
+        val gate = CompletableDeferred<Unit>()
+        val repo = Repo(home).also { it.deleteGate = gate }
+        val state = listState(home, repo)
         val toasts = mutableListOf<String>()
         CoroutineScope(Dispatchers.Unconfined).launch { state.events.collect { if (it is GriffinListEvent.Toast) toasts += it.message } }
         val target = home.repos.last()
-        state.repoOp(target.id, "delete", target.menu.single().action!!.args, actions.action)
+        state.dropRepo(target.id)
         assertFalse(state.repoRows(state.data!!).any { it.id == target.id })
         gate.completeExceptionally(ApiException(400, ""))
         assertTrue(state.repoRows(state.data!!).any { it.id == target.id }, "실패하면 줄이 돌아온다")
@@ -249,7 +254,7 @@ class GriffinRepoSheetTest {
         var added: String? = "아직"
         var closed = false
         Scene(W, PHONE_H) {
-            RepoAddSheet(actions.action, onClose = { closed = true }) { added = it }
+            RepoAddSheet(actions.action, onClose = { closed = true }) { message, _ -> added = message }
         }.use { s ->
             s.frames(40)
             s.save("repo-add-open")
@@ -261,18 +266,14 @@ class GriffinRepoSheetTest {
             val before = s.pixels()
             // [추가]: 시트 아래쪽 왼편 버튼
             assertTrue(s.tapUntil(60f, PHONE_H - 8f, PHONE_H / 3f, -6f) { actions.calls.isNotEmpty() }, "[추가]를 누르면 add")
-            val (name, _, form) = actions.calls.single()
-            assertEquals("add", name)
-            assertEquals("", (form["path"] as JsonPrimitive).content, "'폴더 경로' 칸 글(form path)")
-            assertEquals("", (form["name"] as JsonPrimitive).content)
+            assertEquals("" to "", actions.calls.single(), "'폴더 경로'·이름 칸 글")
             s.frames()
             assertFalse(closed, "실패하면 시트를 닫지 않는다")
             assertEquals("아직", added)
             assertTrue(s.pixels().count { it == s.danger } > 200 && s.changedFrom(before) > 500, "경로 칸 아래 오류 글(빨강)")
             s.save("repo-add-error")
             // 다시 누르면 성공 — 서버 알림을 넘긴다
-            actions.answer = { listOf(JsonObject(mapOf("type" to JsonPrimitive("toast"), "message" to JsonPrimitive("‘x’를 등록했어요"))),
-                JsonObject(mapOf("type" to JsonPrimitive("reload")))) }
+            actions.answer = { "‘x’를 등록했어요" to "9" }
             s.tapUntil(60f, PHONE_H - 8f, PHONE_H / 3f, -6f) { actions.calls.size > 1 }
             assertEquals("‘x’를 등록했어요", added)
         }

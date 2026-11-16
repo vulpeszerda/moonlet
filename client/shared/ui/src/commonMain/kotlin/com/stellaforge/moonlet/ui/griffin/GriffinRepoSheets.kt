@@ -22,7 +22,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import com.stellaforge.moonlet.core.griffin.GriffinData
 import com.stellaforge.moonlet.core.griffin.GriffinDo
+import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.RepoLine
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.ui.components.ListRow
@@ -30,29 +32,35 @@ import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.sdui.BottomSheet
 import com.stellaforge.moonlet.ui.sdui.SheetFrame
-import com.stellaforge.moonlet.ui.sdui.str
-import com.stellaforge.moonlet.ui.sdui.type
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.ui.theme.keepWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 
 /*
  * 레포 관리 화면을 걷고 그 일을 시트로(집주인 지시 LEADER-791, UX-162): 레포 추가 시트 · 새 세션 레포 고르기 시트.
- * 동작은 레포 관리 화면과 같은 SDUI 액션(admin.cc/repos add·delete)이다 — 새 길을 만들지 않는다.
+ * 동작은 전용 길이다(DV-957): 추가 `POST /api/cc/repos` · 빼기 `DELETE /api/cc/repos/{id}`. 옛 SDUI 액션(admin.cc/repos add·delete)은 옛 앱이 쓴다.
  */
 
 /** 레포 관리 route. 화면은 옛 앱·옛 링크가 쓰고, 이 앱은 add=1로 여는 것을 레포 추가 시트로 가로챈다([opensRepoAdd]). */
 internal const val GRIFFIN_REPOS_ROUTE = "admin.cc/repos"
 
-/**
- * 레포 관리 화면의 SDUI 액션(add·delete)을 부르는 길 — 화면 스택이 준다. 없으면(시험·옛 틀) add=1도 지금처럼 레포 관리 화면을 연다.
- */
-internal val LocalReposAction = staticCompositionLocalOf<NewAction?> { null }
+/** 레포 추가: 등록하고 받은 레포를 저장소에 바로 얹는다(다시 받지 않는다, DV-957) → (알림 글, 레포 id). 거절이면 [ApiException]. */
+internal fun interface RepoAdder {
+    suspend fun add(path: String, name: String): Pair<String?, String>
+}
+
+/** 화면 스택이 주는 [RepoAdder]. 없으면(시험·옛 틀) add=1도 지금처럼 레포 관리 화면을 연다. */
+internal val LocalReposAction = staticCompositionLocalOf<RepoAdder?> { null }
+
+/** 그리핀 창구로 등록하고 [store]에 얹는 [RepoAdder]. */
+internal fun repoAdder(repo: GriffinRepository, store: GriffinData?) = RepoAdder { path, name ->
+    val got = repo.addRepo(path, name)
+    store?.addRepo(got.repo)
+    got.toast to got.repo.id
+}
 
 /**
  * 레포 추가를 여는 do인가(서버 cc_view.repo_add — [+ 레포 추가]·새 세션 [레포 추가]·예약 빈 화면 [레포 추가]).
@@ -65,12 +73,12 @@ internal const val REPO_ADD_INTRO = "세션을 열 폴더를 등록해요. 홈 �
     "git 레포가 아닌 폴더는 worktree 없이 그 폴더에 바로 써요."
 
 /**
- * 레포 추가 시트(UX-162 4절): 안내 · '폴더 경로' 칸(열자마자 포커스·키보드) · 이름 칸 · [추가] = SDUI 액션 add(form path·name).
- * 성공하면 시트를 닫고 서버 알림을 [onAdded]로(화면이 스낵바로 띄우고 데이터를 다시 받는다). 실패하면 시트를 두고 쓴 글 그대로,
- * 서버 이유를 경로 칸 아래 오류 글로 — 시트 뒤 스낵바는 가려진다.
+ * 레포 추가 시트(UX-162 4절): 안내 · '폴더 경로' 칸(열자마자 포커스·키보드) · 이름 칸 · [추가] = [RepoAdder](`POST /api/cc/repos`).
+ * 성공하면 시트를 닫고 서버 알림·레포 id를 [onAdded]로(화면이 스낵바로 띄운다 — 레포는 저장소에 이미 얹혔다). 실패하면 시트를 두고 쓴 글 그대로,
+ * 서버 이유를 경로 칸 아래 오류 글로 — 시트 뒤 스낵바는 가려진다. 폴더가 있는지·홈 아래인지는 서버만 알아 응답을 기다린다(UX-162 그대로).
  */
 @Composable
-internal fun RepoAddSheet(action: NewAction, onClose: () -> Unit, onAdded: (String?) -> Unit) {
+internal fun RepoAddSheet(action: RepoAdder, onClose: () -> Unit, onAdded: (String?, String?) -> Unit) {
     var path by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -88,8 +96,8 @@ internal fun RepoAddSheet(action: NewAction, onClose: () -> Unit, onAdded: (Stri
             busy = true
             scope.launch {
                 try {
-                    val effects = action("add", JsonObject(emptyMap()), mapOf("path" to JsonPrimitive(path), "name" to JsonPrimitive(name)))
-                    onAdded(effects.firstOrNull { it.type == "toast" }?.str("message"))
+                    val (message, rid) = action.add(path, name)
+                    onAdded(message, rid)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: ApiException) {

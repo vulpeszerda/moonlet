@@ -273,10 +273,16 @@ class GriffinListOptimisticTest {
         }
     }
 
-    /** 제목 바꾸기 화면(admin.cc/rename, UX-161) — 목록을 찾지 않고 계정 공통 저장소에 바꾼다(#581). [reply]가 서버 답, 던지면 실패. */
-    private fun renamePage(sid: Int, title: String, reply: suspend () -> Unit) =
-        GriffinPageState(Repo(old, repo1), "admin.cc/rename", mapOf("s" to "$sid"), scope,
-            action = { _, _, _ -> reply(); emptyList() }, run = {}, rows = changes).also { it.fields["title"] = title }
+    /**
+     * 제목 바꾸기 화면(admin.cc/rename, UX-161) — 목록을 찾지 않고 계정 공통 저장소에 바꾼다(#581). 서버 답은 전용 길 op/rename(DV-957):
+     * [hold]가 끝날 때까지 붙잡고, [fail]이면 실패. 알림은 [notes]로(화면은 누르자마자 닫혀 스택이 띄운다).
+     */
+    private fun renamePage(
+        sid: Int, title: String, hold: CompletableDeferred<Unit>? = null, fail: String? = null,
+        notes: MutableList<String> = mutableListOf(),
+    ) = GriffinPageState(Repo(old, repo1).also { it.hold = hold; it.fail = fail }, "admin.cc/rename", mapOf("s" to "$sid"), scope,
+        action = { _, _, _ -> CompletableDeferred<Unit>().await(); emptyList() }, run = {}, rows = changes, notify = { notes += it })
+        .also { it.fields["title"] = title }
 
     private fun title(st: GriffinListState, sid: Int) = st.rows(st.data!!).first { it.id == sid }.title
 
@@ -286,7 +292,7 @@ class GriffinListOptimisticTest {
         val st = state(repo)
         val sid = old[1].id
         val wait = CompletableDeferred<Unit>()
-        val page = renamePage(sid, "  새 제목  ") { wait.await() }
+        val page = renamePage(sid, "  새 제목  ", hold = wait)
         page.call("rename")
         assertEquals("새 제목", title(st, sid), "[저장]을 누르자마자 목록 줄 제목이 바뀐다(앞뒤 빈칸은 뺀다)")
         assertEquals(old.map { it.id }, ids(st), "줄 자리는 그대로")
@@ -305,22 +311,19 @@ class GriffinListOptimisticTest {
     fun failedRenamePutsOldTitleBackWithError() {
         val st = state(Repo(old, repo1))
         val sid = old[1].id
-        val page = renamePage(sid, "새 제목") { throw ApiException(500, "") }
-        val toast = runBlocking {
-            launch { page.call("rename") }
-            withTimeout(2_000) { page.toasts.first() }
-        }
+        val notes = mutableListOf<String>()
+        renamePage(sid, "새 제목", fail = "", notes = notes).call("rename")
         assertEquals(old[1].title, title(st, sid), "실패하면 옛 제목으로")
-        assertEquals("제목을 바꾸지 못했어요. 다시 해 주세요", toast, "서버 이유가 없으면 기본 문구")
+        assertEquals(listOf("제목을 바꾸지 못했어요. 다시 해 주세요"), notes, "서버 이유가 없으면 기본 문구")
     }
 
     @Test
     fun blankRenameOrOtherListLeavesRowsAlone() {
         val st = state(Repo(old, repo1))
         val sid = old[1].id
-        renamePage(sid, "   ") { CompletableDeferred<Unit>().await() }.call("rename")
+        renamePage(sid, "   ").call("rename")
         assertEquals(old[1].title, title(st, sid), "빈 제목은 먼저 바꾸지 않는다(서버가 정한다)")
-        renamePage(12345, "새 제목") { CompletableDeferred<Unit>().await() }.call("rename")
+        renamePage(12345, "새 제목", hold = CompletableDeferred()).call("rename")
         assertEquals(old.map { it.title }, st.rows(st.data!!).map { it.title }, "목록에 없는 세션이면 아무것도 바꾸지 않는다")
     }
 
@@ -331,7 +334,7 @@ class GriffinListOptimisticTest {
         val list = state(repo)
         val home = state(repo, emptyMap())
         val sid = old[1].id
-        renamePage(sid, "새 제목") { CompletableDeferred<Unit>().await() }.call("rename")
+        renamePage(sid, "새 제목", hold = CompletableDeferred()).call("rename")
         assertEquals("새 제목" to "새 제목", title(list, sid) to title(home, sid), "제목은 두 목록 모두")
         repo.hold = CompletableDeferred()
         list.op(sid, "archive", JsonObject(emptyMap()))

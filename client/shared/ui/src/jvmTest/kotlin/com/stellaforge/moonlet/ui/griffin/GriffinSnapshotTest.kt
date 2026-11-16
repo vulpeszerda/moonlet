@@ -118,7 +118,7 @@ class GriffinSnapshotTest {
             val reposTab: @Composable () -> Unit = {
                 Phone { GriffinListScreen(remember { repos() }, emptyFlow(), remember { LazyListState() }, title = null, onBack = {}, onOpen = { _, _ -> }, live = false) }
             }
-            val adding: @Composable () -> Unit = { reposTab(); RepoAddSheet({ _, _, _ -> emptyList() }, onClose = {}) {} }
+            val adding: @Composable () -> Unit = { reposTab(); RepoAddSheet({ _, _ -> null to "" }, onClose = {}) { _, _ -> } }
             File(out, "$name.repos.native.phone.png").writeBytes(png(draw(reposTab, WIDTH, PHONE_HEIGHT)))
             File(out, "$name.repos.native.dark.phone.png").writeBytes(png(draw(reposTab, WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
             File(out, "$name.repo-add.native.phone.png").writeBytes(png(draw(adding, WIDTH, PHONE_HEIGHT)))

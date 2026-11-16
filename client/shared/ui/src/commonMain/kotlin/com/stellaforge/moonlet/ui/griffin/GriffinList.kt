@@ -144,6 +144,9 @@ internal sealed interface GriffinListEvent {
 internal interface Guess {
     fun done()
     fun undo()
+
+    /** 제목 바꾸기가 끝났다 — 서버가 다듬은 제목([title], 없으면 그대로)으로 맞추고 [done](DV-957). */
+    fun settle(title: String?) = done()
 }
 
 internal class StoreGuess(val change: GriffinData.Change) : Guess {
@@ -152,6 +155,10 @@ internal class StoreGuess(val change: GriffinData.Change) : Guess {
     }
 
     override fun undo() = change.undo()
+
+    override fun settle(title: String?) {
+        change.settle(title)
+    }
 }
 
 internal class RowGuess(val mark: GriffinRowChanges.Mark) : Guess {
@@ -358,34 +365,36 @@ internal class GriffinListState(
         }
     }
 
-    /** 조용히 다시 받는다(레포 추가 시트가 레포를 더한 뒤 — 알림을 기다리지 않고 새 줄을 바로). */
-    fun reload() {
-        scope.launch { load() }
+    /**
+     * 레포 추가 시트가 레포를 더했다 — 저장소로 그리면 이미 얹었으니(DV-957) 다시 받지 않는다. 옛 길이면 조용히 다시 받는다(알림을 기다리지 않고 새 줄을 바로).
+     */
+    fun repoAdded() {
+        if (!fromStore) scope.launch { load() }
     }
 
     /** 그리는 레포 줄 = 서버 줄에서 먼저 뺀 것(LEADER-791)을 뺀 것. 저장소로 그리면 저장소가 이미 뺐다. */
     fun repoRows(d: GriffinList): List<RepoRow> = if (fromStore) d.repos else GriffinRowChanges.repos(marks, d.repos, seen)
 
     /**
-     * 레포 줄 [⋮]의 동작 하나(목록에서 빼기 — 레포 관리 화면과 같은 SDUI 액션, [action]이 부른다). 빼기는 응답 전에 줄을 먼저 빼고,
-     * 실패하면 되돌린 뒤 서버 이유(없으면 기본 글)를 알린다. 저장소로 그리면 저장소에서 빼고, 서버 줄은 cc 이벤트(repos)가 맞춘다.
+     * 레포 줄 [⋮] 목록에서 빼기(LEADER-791) — 전용 길 `DELETE /api/cc/repos/{id}`(DV-957). 응답 전에 줄을 먼저 빼고,
+     * 실패하면 되돌린 뒤 서버 이유(없으면 기본 글)를 알린다. 저장소로 그리면 저장소에서 빼고, 서버 줄은 cc 이벤트(repos)가 맞춘다(다시 받지 않는다).
      */
-    fun repoOp(rid: Int, name: String, args: JsonObject, action: NewAction) {
-        val key = "r$rid:$name"
+    fun dropRepo(rid: Int) {
+        val key = "r$rid:delete"
         if (busy[key] == true) return
         busy[key] = true
         val stored = fromStore && store != null
-        val change: Guess? = if (name != "delete") null else if (stored) StoreGuess(store!!.dropRepo(rid)) else RowGuess(changes.dropRepo(rid))
+        val change: Guess = if (stored) StoreGuess(store!!.dropRepo(rid)) else RowGuess(changes.dropRepo(rid))
         work.launch {
             try {
-                action(name, args, emptyMap()).firstOrNull { it.type == "toast" }?.str("message")?.let { _events.send(GriffinListEvent.Toast(it)) }
-                change?.done()
-                if (!stored || change == null) load()
+                repo.deleteRepo(rid)
+                change.done()
+                if (!stored) load()
             } catch (e: CancellationException) {
-                change?.undo()
+                change.undo()
                 throw e
             } catch (e: ApiException) {
-                change?.undo()
+                change.undo()
                 onError(e)
                 _events.send(GriffinListEvent.Toast(e.message.ifBlank { "레포를 빼지 못했어요. 다시 해 주세요" }))
             } finally {
@@ -413,7 +422,8 @@ internal class GriffinListState(
                 guessed.forEach { it.done() }
                 r.toast?.let { _events.send(GriffinListEvent.Toast(it, r.undo?.label, r.undo?.action, sid)) }
                 r.open?.let { _events.send(GriffinListEvent.Open(it)) }
-                if (!fromStore) load()
+                // 보관함 [다시 시작]은 줄을 이미 뺐다 — 다시 받지 않는다(DV-957). 다음 받기가 서버를 따른다
+                if (!fromStore && !(archive && name == "reopen" && guessed.isNotEmpty())) load()
             } catch (e: CancellationException) {
                 guessed.forEach { it.undo() }
                 throw e
@@ -526,9 +536,8 @@ internal fun GriffinListScreen(
                     row.menu.forEach { item ->
                         SheetRow(item, { a ->
                             close()
-                            val act = a.op
-                            if (act != null && reposAction != null) {
-                                if (a.confirm != null) repoConfirm = row.id to a else state.repoOp(row.id, act, a.args, reposAction)
+                            if (a.op == "delete") {
+                                if (a.confirm != null) repoConfirm = row.id to a else state.dropRepo(row.id)
                             } else perform(a, null)
                         })
                     }
@@ -537,10 +546,10 @@ internal fun GriffinListScreen(
         }
     }
     if (addingRepo && reposAction != null) {
-        RepoAddSheet(reposAction, onClose = { addingRepo = false }) { message ->
+        RepoAddSheet(reposAction, onClose = { addingRepo = false }) { message, _ ->
             addingRepo = false
             message?.let(state::toast)
-            state.reload()
+            state.repoAdded()
         }
     }
     menu?.let { row ->
@@ -568,7 +577,7 @@ internal fun GriffinListScreen(
             onDismissRequest = { repoConfirm = null },
             text = { Text(a.confirm.orEmpty().keepWords()) },
             confirmButton = {
-                TextButton(onClick = { repoConfirm = null; reposAction?.let { state.repoOp(rid, a.op!!, a.args, it) } }, Modifier.testTag("repo-confirm")) { Text("확인") }
+                TextButton(onClick = { repoConfirm = null; state.dropRepo(rid) }, Modifier.testTag("repo-confirm")) { Text("확인") }
             },
             dismissButton = { TextButton(onClick = { repoConfirm = null }) { Text("취소") } },
         )

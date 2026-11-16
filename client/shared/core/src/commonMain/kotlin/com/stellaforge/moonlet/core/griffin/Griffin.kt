@@ -439,6 +439,14 @@ data class SwitchRequest(val branch: String)
 @Serializable
 data class Toasted(val toast: String? = null)
 
+/** 레포 추가 몸통(DV-957, `POST /api/cc/repos`). 이름이 비면 폴더 이름. */
+@Serializable
+internal data class RepoRequest(val path: String, val name: String = "")
+
+/** 레포 추가 결과: 등록한 레포(`/api/cc/state` 레포 한 줄과 같은 모양 — 저장소에 바로 얹는다)와 알림 글. */
+@Serializable
+data class AddedRepo(val repo: RepoChoice = RepoChoice(), val toast: String? = null)
+
 /** 제목 바꾸기: 제목 칸(처음 [value]) + [저장] = SDUI 액션 rename(form title). */
 @Serializable
 data class RenamePage(val value: String = "", val note: String? = null)
@@ -708,7 +716,10 @@ data class Undo(val label: String = "되돌리기", @SerialName("do") val action
 @Serializable
 data class StagedFile(@SerialName("file_id") val fileId: String, val name: String = "")
 
-/** 동작 결과: 알림([toast], [undo]면 되돌리기 버튼) · [back](목록으로) · [open](열 화면 — 보관함 [다시 시작]) · [file](맡긴 파일) · [text](거둔 대기 글). */
+/**
+ * 동작 결과: 알림([toast], [undo]면 되돌리기 버튼) · [back](목록으로) · [open](열 화면 — 보관함 [다시 시작]) · [file](맡긴 파일) · [text](거둔 대기 글) ·
+ * [session](바뀐 세션 요약 — 제목 바꾸기, DV-957: 엔진이 다듬은 제목으로 먼저 바꾼 제목을 맞춘다).
+ */
 @Serializable
 data class OpResult(
     val toast: String? = null,
@@ -717,6 +728,7 @@ data class OpResult(
     val open: GriffinDo? = null,
     val file: StagedFile? = null,
     val text: String? = null,
+    val session: GriffinSummary? = null,
 )
 
 @Serializable
@@ -825,6 +837,12 @@ interface GriffinRepository {
 
     /** 레포 폴더를 그 브랜치로(DV-924) — 알림 글. */
     suspend fun switchBranch(rid: String, branch: String): String? = throw ApiException(404, "브랜치를 바꾸지 못했어요")
+
+    /** 레포 등록(DV-957). 거절이면 서버 이유로 [ApiException]. */
+    suspend fun addRepo(path: String, name: String): AddedRepo = throw ApiException(404, "레포를 추가하지 못했어요")
+
+    /** 레포를 그리핀 목록에서 뺀다(DV-957 — 폴더는 그대로). */
+    suspend fun deleteRepo(rid: Int): Unit = throw ApiException(404, "레포를 빼지 못했어요")
 }
 
 class GriffinApi(private val api: MoonletApi) : GriffinRepository {
@@ -860,6 +878,10 @@ class GriffinApi(private val api: MoonletApi) : GriffinRepository {
     override suspend fun start(request: StartRequest): Int = api.griffinStart(request).session.id
 
     override suspend fun switchBranch(rid: String, branch: String): String? = api.griffinSwitch(rid, SwitchRequest(branch)).toast
+
+    override suspend fun addRepo(path: String, name: String): AddedRepo = api.griffinAddRepo(RepoRequest(path, name))
+
+    override suspend fun deleteRepo(rid: Int) = api.griffinDeleteRepo(rid)
 }
 
 @Serializable
