@@ -42,8 +42,8 @@ class GriffinRoutesTest {
             "admin.cc/schedules", "admin.cc/schedule", "admin.cc/schedule/edit", "admin.cc/session/tickets",
         )
         for (route in routes) {
-            assertNotNull(UiEntry(route, params, nativeGriffin = true).griffin, "그리핀 메뉴 스택은 네이티브: $route")
-            assertNull(UiEntry(route, params).griffin, "다른 메뉴 스택은 SDUI: $route")
+            assertNotNull(UiEntry(route, params, screens = GriffinScreens).kind, "그리핀 메뉴 스택은 네이티브: $route")
+            assertNull(UiEntry(route, params).kind, "다른 메뉴 스택은 SDUI: $route")
         }
         assertEquals(GriffinNative.Session(3), griffinNative("admin.cc/session", params))
         assertNull(griffinNative("admin.cc/session", emptyMap()), "세션 번호 없는 옛 링크는 SDUI")

@@ -1,9 +1,14 @@
 package com.stellaforge.moonlet.ui.griffin
 
 import androidx.compose.runtime.compositionLocalOf
+import com.stellaforge.moonlet.ui.sdui.NativeHost
+import com.stellaforge.moonlet.ui.sdui.NativeKind
+import com.stellaforge.moonlet.ui.sdui.NativeScreen
 
-/** 그리핀 메뉴 스택에서 앱이 직접(네이티브로) 그리는 그리핀 화면 종류(DV-804). */
-internal sealed interface GriffinNative {
+/** 그리핀 메뉴 스택에서 앱이 직접(네이티브로) 그리는 그리핀 화면 종류(DV-804). 상태 만들기는 [screen]([GriffinScreens], #582). */
+internal sealed interface GriffinNative : NativeKind {
+    override fun create(host: NativeHost): NativeScreen = screen(host)
+
     /** 대화(LEADER-704). */
     data class Session(val sid: Int) : GriffinNative
 

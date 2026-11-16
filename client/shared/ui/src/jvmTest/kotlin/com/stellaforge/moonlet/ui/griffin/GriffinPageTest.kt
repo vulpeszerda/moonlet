@@ -84,10 +84,10 @@ class GriffinPageTest {
     @Test
     fun onlyAlphaStackDrawsTheseRoutesNatively() {
         for (route in GRIFFIN_PAGE_ROUTES) {
-            assertTrue(UiEntry(route, mapOf("s" to "1"), nativeGriffin = true).griffinPage, route)
+            assertTrue(UiEntry(route, mapOf("s" to "1"), screens = GriffinScreens).griffinPage, route)
             assertFalse(UiEntry(route, mapOf("s" to "1")).griffinPage, "기존 그리핀은 SDUI 그대로: $route")
         }
-        assertFalse(UiEntry("admin.cc/nope", emptyMap(), nativeGriffin = true).griffinPage, "옮기지 않은 화면은 SDUI")
+        assertFalse(UiEntry("admin.cc/nope", emptyMap(), screens = GriffinScreens).griffinPage, "옮기지 않은 화면은 SDUI")
     }
 
     @Test
