@@ -5,6 +5,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
@@ -336,6 +341,41 @@ class CardComposerTest {
             } finally {
                 scene.close()
             }
+        }
+    }
+
+    @Test
+    fun multiLineFieldHeightMovesSmoothly() {
+        // #598: 여러 줄 글을 접고 펼치는 동안 카드 높이가 프레임마다 조금씩 이어서 바뀐다. 전에는 줄 수(6 ↔ 1)를 바로 바꿔
+        // 칸 높이가 먼저 바뀌는 바람에 접기 시작(또는 펼치기 시작) 첫 프레임에 높이가 툭 튀었다. 입력창처럼 0이 되어서야 1줄로 잰다.
+        var open by mutableStateOf(1f)
+        var height = -1
+        var text: TextLayoutResult? = null
+        val scene = ImageComposeScene(300, 400, Density(1f)) {
+            Box(Modifier.onSizeChanged { height = it.height }) {
+                OpenLayout(
+                    open = open, hasPlus = true, firstLine = { text?.getLineBottom(0) ?: 0f },
+                    field = {
+                        BasicTextField("줄 1\n줄 2\n줄 3\n줄 4\n" + "아주 긴 줄 ".repeat(8), {}, Modifier.padding(vertical = 8.dp),
+                            maxLines = if (open > 0f) 6 else 1, onTextLayout = { text = it })
+                    },
+                    tools = {}, plus = { Box(Modifier.size(40.dp)) }, action = { Box(Modifier.size(40.dp)) },
+                )
+            }
+        }
+        try {
+            for ((name, steps) in listOf("접힘" to (20 downTo 0), "펼침" to (0..20))) {
+                val seen = steps.map { open = it / 20f; frames(scene); height }
+                val total = kotlin.math.abs(seen.last() - seen.first())
+                assertTrue(total > 80, "$name: 여러 줄 카드와 접힌 알약의 높이 차가 커야 시험이 된다 — $seen")
+                val jump = seen.zipWithNext { a, b -> kotlin.math.abs(b - a) }.max()
+                assertTrue(jump <= total / 20 + 2, "$name: 한 걸음에 튀지 않는다 — $seen")
+            }
+            open = 0f
+            frames(scene)
+            assertEquals(40, height, "다 접히면 버튼 높이 한 줄 알약")
+        } finally {
+            scene.close()
         }
     }
 
