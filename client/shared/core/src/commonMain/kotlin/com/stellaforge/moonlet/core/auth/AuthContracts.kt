@@ -20,6 +20,24 @@ sealed interface GoogleSignInResult {
     data class Failure(val message: String) : GoogleSignInResult
 }
 
+/**
+ * 사용자 범위 결과를 쓰는 곳(받은편지함·뱃지·캐시)이 지키는 계약(#579): 시작할 때의 로그인으로 [fetch]하고,
+ * 그 로그인이 아직 그대로일 때만 [apply]한다. 검사와 쓰기는 로그인 상태가 바뀌는 것과 같은 잠금 안에서 한다 —
+ * 그래서 로그아웃 정리가 끝난 뒤 옛 사용자 결과가 늦게 쓰이지 않는다. 로그인하지 않았으면 [fetch]도 하지 않는다.
+ * @return 썼으면 true
+ */
+interface AuthGuard {
+    suspend fun <T> forCurrentUser(fetch: suspend () -> T, apply: (T) -> Unit): Boolean
+
+    /** 검사 없이 바로 쓴다(시험·로그인과 무관한 곳). */
+    object None : AuthGuard {
+        override suspend fun <T> forCurrentUser(fetch: suspend () -> T, apply: (T) -> Unit): Boolean {
+            apply(fetch())
+            return true
+        }
+    }
+}
+
 /** 세션 토큰 저장소. 보안 저장소(Keychain 등)로 바꾸고 싶으면 이 인터페이스만 구현하면 된다. */
 interface SessionStore {
     fun readToken(): String?

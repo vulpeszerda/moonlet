@@ -1,6 +1,7 @@
 package com.stellaforge.moonlet.core.messaging
 
 import com.russhwolf.settings.Settings
+import com.stellaforge.moonlet.core.auth.AuthGuard
 import com.stellaforge.moonlet.core.network.MoonletApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +36,8 @@ class MessageCenter(
     private val api: MoonletApi,
     private val dedup: MessageDeduplicator,
     private val device: DeviceIdentity,
+    /** 받은편지함을 받은 동안 로그인이 바뀌었으면 쓰지 않는다(#579). */
+    private val guard: AuthGuard = AuthGuard.None,
 ) {
     private val _incoming = MutableSharedFlow<InboxMessage>(extraBufferCapacity = 64)
 
@@ -65,15 +68,16 @@ class MessageCenter(
     }
 
     suspend fun refreshInbox() {
-        _inbox.value = api.messages()
+        guard.forCurrentUser({ api.messages() }) { _inbox.value = it }
     }
 
     internal suspend fun registerDevice(pushToken: String?) {
         api.registerDevice(DeviceRegisterRequest(device.deviceId, device.platform.wire, pushToken))
     }
 
+    /** 실패는 부르는 쪽(로그아웃)이 무시한다. */
     internal suspend fun unregisterDevice() {
-        runCatching { api.unregisterDevice(device.deviceId) }
+        api.unregisterDevice(device.deviceId)
     }
 
     internal fun clear() {

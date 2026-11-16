@@ -103,8 +103,8 @@ class MoonletApi(
     constructor(baseUrl: String, tokenProvider: () -> String?, httpClient: HttpClient = HttpClient(), clientInfo: String? = null) :
         this(ServerRoute(baseUrl), tokenProvider, httpClient, clientInfo)
 
-    /** 토큰을 보낸 요청이 401을 받으면 호출된다(세션 만료·계정 비활성화). */
-    var onUnauthorized: () -> Unit = {}
+    /** 토큰을 보낸 요청이 401을 받으면 그 요청이 보낸 토큰으로 호출된다(세션 만료·계정 비활성화). 받는 쪽이 지금 토큰인지 가린다(#579). */
+    var onUnauthorized: suspend (token: String) -> Unit = {}
 
     private val client = httpClient.config {
         expectSuccess = false
@@ -253,7 +253,7 @@ class MoonletApi(
             throw ApiException(0, "서버에 연결할 수 없습니다 (${e.message})")
         }
         if (!response.status.isSuccess()) {
-            if (response.status.value == 401 && token != null) onUnauthorized()
+            if (response.status.value == 401 && token != null) onUnauthorized(token)
             throw ApiException(response.status.value, response.errorDetail())
         }
         return if (T::class == Unit::class) Unit as T else response.body()
