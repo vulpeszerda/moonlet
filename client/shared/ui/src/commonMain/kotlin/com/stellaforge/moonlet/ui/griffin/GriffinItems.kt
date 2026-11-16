@@ -140,54 +140,58 @@ internal fun RunsText(
  */
 @Composable
 internal fun DocView(blocks: List<DocBlock>, open: OpenLink, onCopy: (String, String) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth()) {
+        for (b in blocks) DocBlockView(b, open, onCopy)
+    }
+}
+
+/** 블록 하나. 따로 떼어, 답을 흘려 보이는 동안 다 보인 블록(같은 인스턴스)은 건너뛰고 늘어나는 블록만 다시 그린다(#602). */
+@Composable
+private fun DocBlockView(b: DocBlock, open: OpenLink, onCopy: (String, String) -> Unit) {
     val type = MaterialTheme.typography
     val c = MoonletTheme.colors
     val body = type.bodyLarge
-    Column(modifier.fillMaxWidth()) {
-        for (b in blocks) {
-            val top = Modifier.padding(top = gapOf(b.gap))
-            when (b.t) {
-                "h" -> RunsText(b.runs, listOf(type.headlineSmall, type.titleLarge, type.titleMedium)[(b.level.coerceIn(1, 3)) - 1], open, top,
-                    fontWeight = FontWeight.Bold)
-                "li" -> Row(top.fillMaxWidth().padding(start = (16 * b.level).dp), horizontalArrangement = Arrangement.spacedBy(Space.XS)) {
-                    Text(b.marker, style = body, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.width(if (b.marker == "•") 20.dp else 24.dp))
-                    RunsText(b.runs, body, open, Modifier.weight(1f))
+    val top = Modifier.padding(top = gapOf(b.gap))
+    when (b.t) {
+        "h" -> RunsText(b.runs, listOf(type.headlineSmall, type.titleLarge, type.titleMedium)[(b.level.coerceIn(1, 3)) - 1], open, top,
+            fontWeight = FontWeight.Bold)
+        "li" -> Row(top.fillMaxWidth().padding(start = (16 * b.level).dp), horizontalArrangement = Arrangement.spacedBy(Space.XS)) {
+            Text(b.marker, style = body, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(if (b.marker == "•") 20.dp else 24.dp))
+            RunsText(b.runs, body, open, Modifier.weight(1f))
+        }
+        "sub" -> RunsText(b.runs, body, open, top.padding(start = b.indent.dp))
+        // 코드 줄은 접지 않고 가로로 밀어 본다(LEADER-724 2). [복사]는 밀리지 않는 오른쪽 위
+        "code" -> Box(top.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(Radius.SM))
+                .border(1.dp, c.line, RoundedCornerShape(Radius.SM)).padding(vertical = Space.MD).padding(start = Space.MD, end = Space.SM),
+                horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                Box(Modifier.weight(1f).horizontalScroll(rememberScrollState()).testTag("code-scroll")) {
+                    Text(b.text.found(), style = type.bodyMedium.copy(fontFamily = FontFamily.Monospace), softWrap = false)
                 }
-                "sub" -> RunsText(b.runs, body, open, top.padding(start = b.indent.dp))
-                // 코드 줄은 접지 않고 가로로 밀어 본다(LEADER-724 2). [복사]는 밀리지 않는 오른쪽 위
-                "code" -> Box(top.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(Radius.SM))
-                        .border(1.dp, c.line, RoundedCornerShape(Radius.SM)).padding(vertical = Space.MD).padding(start = Space.MD, end = Space.SM),
-                        horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
-                        Box(Modifier.weight(1f).horizontalScroll(rememberScrollState()).testTag("code-scroll")) {
-                            Text(b.text.found(), style = type.bodyMedium.copy(fontFamily = FontFamily.Monospace), softWrap = false)
-                        }
-                        b.copy?.let { copied ->
-                            DisableSelection {
-                                Icon(MoonletIcons.Copy, contentDescription = "코드 복사", tint = c.textMuted,
-                                    modifier = Modifier.size(IconSize.M).clickable { onCopy(copied, "코드를 복사했어요") }.testTag("code-copy"))
-                            }
-                        }
+                b.copy?.let { copied ->
+                    DisableSelection {
+                        Icon(MoonletIcons.Copy, contentDescription = "코드 복사", tint = c.textMuted,
+                            modifier = Modifier.size(IconSize.M).clickable { onCopy(copied, "코드를 복사했어요") }.testTag("code-copy"))
                     }
                 }
-                "quote" -> RunsText(b.runs, body, open, top.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh,
-                    RoundedCornerShape(Radius.SM)).padding(horizontal = Space.MD, vertical = Space.SM), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                "table" -> Column(top.fillMaxWidth().border(1.dp, c.line, RoundedCornerShape(Radius.SM))) {
-                    Row(Modifier.fillMaxWidth().padding(Space.MD), horizontalArrangement = Arrangement.spacedBy(Space.MD)) {
-                        b.head.forEach { RunsText(it, type.bodyMedium, open, Modifier.weight(1f), fontWeight = FontWeight.Bold) }
-                    }
-                    b.rows.forEach { r ->
-                        HorizontalDivider(color = c.line)
-                        Row(Modifier.fillMaxWidth().padding(Space.MD), horizontalArrangement = Arrangement.spacedBy(Space.MD)) {
-                            r.forEach { RunsText(it, type.bodyMedium, open, Modifier.weight(1f)) }
-                        }
-                    }
-                }
-                "rule" -> HorizontalDivider(top)
-                else -> RunsText(b.runs, body, open, top)
             }
         }
+        "quote" -> RunsText(b.runs, body, open, top.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh,
+            RoundedCornerShape(Radius.SM)).padding(horizontal = Space.MD, vertical = Space.SM), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        "table" -> Column(top.fillMaxWidth().border(1.dp, c.line, RoundedCornerShape(Radius.SM))) {
+            Row(Modifier.fillMaxWidth().padding(Space.MD), horizontalArrangement = Arrangement.spacedBy(Space.MD)) {
+                b.head.forEach { RunsText(it, type.bodyMedium, open, Modifier.weight(1f), fontWeight = FontWeight.Bold) }
+            }
+            b.rows.forEach { r ->
+                HorizontalDivider(color = c.line)
+                Row(Modifier.fillMaxWidth().padding(Space.MD), horizontalArrangement = Arrangement.spacedBy(Space.MD)) {
+                    r.forEach { RunsText(it, type.bodyMedium, open, Modifier.weight(1f)) }
+                }
+            }
+        }
+        "rule" -> HorizontalDivider(top)
+        else -> RunsText(b.runs, body, open, top)
     }
 }
 
@@ -492,21 +496,30 @@ private fun List<TextRun>.take(n: Int): List<TextRun> {
     }
 }
 
-/** 답 글의 앞 [n]글자만. 걸친 블록은 그 안에서 자르고(표는 통째로), 뒤 블록은 뺀다. */
-internal fun List<DocBlock>.firstChars(n: Int): List<DocBlock> {
-    var left = n
-    return buildList {
-        for (b in this@firstChars) {
-            if (left <= 0) break
-            val size = b.size()
-            add(when {
-                size <= left || b.t == "table" || b.t == "rule" -> b
-                b.t == "code" -> b.copy(text = b.text.take(left))
-                else -> b.copy(runs = b.runs.take(left))
-            })
-            left -= size
-        }
+/** 블록마다 시작 글자 위치(앞 블록 글자 수의 합). 마지막 칸은 전체 글자 수. */
+internal fun List<DocBlock>.starts(): IntArray {
+    val at = IntArray(size + 1)
+    forEachIndexed { i, b -> at[i + 1] = at[i] + b.size() }
+    return at
+}
+
+/**
+ * 답 글의 앞 [n]글자만. 걸친 블록은 그 안에서 자르고(표는 통째로), 뒤 블록은 뺀다.
+ * 다 보이는 블록은 같은 인스턴스 그대로 둬 DocView가 다시 그리지 않게 하고, [starts]로 걸친 블록만 찾는다(#602 — 프레임마다 앞에서부터 세지 않게).
+ */
+internal fun List<DocBlock>.firstChars(n: Int, starts: IntArray = starts()): List<DocBlock> {
+    // 시작이 n보다 앞인 블록 수(starts는 늘기만 한다)
+    var lo = 0
+    var hi = size
+    while (lo < hi) {
+        val mid = (lo + hi) ushr 1
+        if (starts[mid] < n) lo = mid + 1 else hi = mid
     }
+    if (lo == 0) return emptyList()
+    val b = this[lo - 1]
+    if (starts[lo] <= n || b.t == "table" || b.t == "rule") return if (lo == size) this else subList(0, lo)
+    val left = n - starts[lo - 1]
+    return subList(0, lo - 1) + if (b.t == "code") b.copy(text = b.text.take(left)) else b.copy(runs = b.runs.take(left))
 }
 
 internal fun List<DocBlock>.chars(): Int = sumOf { it.size() }
@@ -520,7 +533,8 @@ private const val STREAM_MS = 900f
  */
 @Composable
 internal fun streamed(doc: List<DocBlock>): List<DocBlock> {
-    val total = remember(doc) { doc.chars() }
+    val starts = remember(doc) { doc.starts() }
+    val total = starts.last()
     var shown by remember { mutableStateOf(total) }
     LaunchedEffect(total) {
         if (total <= shown) {
@@ -534,7 +548,7 @@ internal fun streamed(doc: List<DocBlock>): List<DocBlock> {
             shown = (from + (total - from) * (t / STREAM_MS).coerceAtMost(1f)).toInt().coerceAtLeast(from + 1).coerceAtMost(total)
         }
     }
-    return if (shown >= total) doc else remember(doc, shown) { doc.firstChars(shown) }
+    return if (shown >= total) doc else remember(doc, shown) { doc.firstChars(shown, starts) }
 }
 
 /** 지금 턴(SDUI live_now): 바탕 없는 답 글 → 작업 목록 → 움직이는 점 + 짧은 상태(또는 멈춘 상태 줄) → 답 끝이면 작업 줄 [멈추기]. */
