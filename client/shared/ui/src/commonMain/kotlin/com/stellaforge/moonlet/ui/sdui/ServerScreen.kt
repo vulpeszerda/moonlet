@@ -68,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -125,6 +126,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -137,6 +139,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 
 private val UiJson = Json { ignoreUnknownKeys = true }
 private val INPUT_TYPES = setOf("text_field", "switch", "checkbox", "chips", "image_picker")
@@ -146,6 +150,9 @@ private val KEPT_TYPES = setOf("text_field", "image_picker")
 
 /** 하위 화면을 누른 뒤 이만큼 안에 응답이 오면 뼈대 없이 바로 보여 준다. */
 private const val SKELETON_DELAY_MS = 120L
+
+/** 되살린 화면을 버리는 응답(#596): 잘못된 화면(지워진 세션 등 — 서버 UiError)·권한 없음·없는 화면. */
+private val GONE_STATUS = setOf(400, 403, 404, 410)
 
 /** 떠 있는 버튼이 흐려지며 사라지는 동안 그림자가 잘리지 않게 둘러 두는 여백. */
 private val FAB_SHADOW = 16.dp
@@ -298,17 +305,50 @@ internal class PendingConfirm(val message: String, val commands: List<JsonObject
  * 메뉴 키 → 그 메뉴의 화면 스택. 화면 틀이 탭을 누른 순간 그 메뉴를 첫 화면으로 되돌리는 데 쓴다(LEADER-575).
  * 다른 탭에 있는 동안에도 스택(ViewModel)은 살아 있으니, 그려지기 전에 비워 하위 화면이 잠깐 보이지 않는다.
  */
-internal class MenuStacks {
+internal class MenuStacks(restored: Map<String, List<Pair<String, Map<String, String>>>> = emptyMap()) {
     private val stacks = mutableMapOf<String, ServerScreenViewModel>()
+
+    /**
+     * 프로세스가 다시 만들어지기 전 메뉴마다 쌓여 있던 하위 화면 링크(#596). 그 메뉴 스택을 처음 만들 때 [take]가 한 번 꺼내 간다.
+     * 아직 안 연 메뉴의 것은 다음 저장에도 그대로 실린다.
+     */
+    private val pending = restored.toMutableMap()
 
     fun register(key: String, vm: ServerScreenViewModel) {
         stacks[key] = vm
+        pending.remove(key)
     }
+
+    fun take(key: String): List<Pair<String, Map<String, String>>> = pending.remove(key).orEmpty()
 
     fun toRoot(key: String) {
         stacks[key]?.toRoot()
     }
+
+    /** 저장할 것: 메뉴 → 첫 화면 위 화면들의 링크(route·처음 params — 세션 번호 등). 쓰던 글·고른 파일은 싣지 않는다. */
+    fun links(): Map<String, List<Pair<String, Map<String, String>>>> =
+        (pending + stacks.mapValues { it.value.links() }).filterValues { it.isNotEmpty() }
+
+    companion object {
+        /** Android가 프로세스를 끝냈다 다시 만들 때 화면 스택을 되살린다(#596). 회전처럼 ViewModel이 살아 있으면 [take]를 부르지 않아 쓰이지 않는다. */
+        val Saver: Saver<MenuStacks, String> = Saver(save = { encodeLinks(it.links()) }, restore = { MenuStacks(decodeLinks(it)) })
+    }
 }
+
+internal fun encodeLinks(links: Map<String, List<Pair<String, Map<String, String>>>>): String = JsonObject(links.mapValues { (_, stack) ->
+    JsonArray(stack.map { (route, params) ->
+        JsonObject(mapOf("route" to JsonPrimitive(route), "params" to JsonObject(params.mapValues { JsonPrimitive(it.value) })))
+    })
+}).toString()
+
+internal fun decodeLinks(text: String): Map<String, List<Pair<String, Map<String, String>>>> = runCatching {
+    Json.parseToJsonElement(text).jsonObject.mapValues { (_, stack) ->
+        stack.jsonArray.mapNotNull { link ->
+            val o = link as? JsonObject ?: return@mapNotNull null
+            o.str("route")?.let { it to o.obj("params")?.mapNotNull { (k, v) -> v.text?.let { k to it } }?.toMap().orEmpty() }
+        }
+    }
+}.getOrDefault(emptyMap())
 
 internal val LocalMenuStacks = staticCompositionLocalOf<MenuStacks?> { null }
 
@@ -318,11 +358,16 @@ internal class ServerScreenViewModel(
     rootRoute: String,
     /** 이 스택에 등록한 앱 화면들(그리핀 메뉴 스택이면 그리핀 화면, LEADER-743). null이면 모두 SDUI. */
     private val screens: NativeScreens? = null,
+    /** 프로세스가 다시 만들어지기 전 첫 화면 위에 쌓여 있던 화면들의 링크([MenuStacks.Saver], #596). 바로 쌓고 [reopen]으로 아직 열리는지 본다. */
+    restored: List<Pair<String, Map<String, String>>> = emptyList(),
     /** 요청 실패를 이용 기록에 남긴다(route, 오류). */
     private val onError: (String, ApiException) -> Unit = { _, _ -> },
 ) : ViewModel() {
     val stack = mutableStateListOf(UiEntry(rootRoute, emptyMap(), repo.skeleton(rootRoute), screens))
     val current: UiEntry get() = stack.last()
+
+    /** 첫 화면 위 화면들의 링크 — 프로세스가 끝나도 되살리려고 저장한다(#596). */
+    fun links(): List<Pair<String, Map<String, String>>> = stack.drop(1).map { it.link }
 
     /** 여는 중인 하위 화면. 그동안 또 누른 navigate는 무시한다(두 번 눌러 두 화면이 쌓이지 않게). */
     private var opening: UiEntry? = null
@@ -398,7 +443,10 @@ internal class ServerScreenViewModel(
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
     init {
-        viewModelScope.launch { fetch(current, keepEdits = false) }
+        val reopened = restored.map { (route, params) -> UiEntry(route, params, repo.skeleton(route), screens) }
+        stack.addAll(reopened)
+        viewModelScope.launch { fetch(stack.first(), keepEdits = false) }
+        if (reopened.isNotEmpty()) viewModelScope.launch { reopen(reopened) }
         // 받는 자리에서 화면을 불러오며 기다리면, 그동안 온 알림이 공용 버퍼에서 밀려 사라질 수 있다 —
         // 그리핀 턴 끝 알림을 놓쳐 '생각 중'이 남았다(DV-480). 그래서 받기는 모으기만 하고 바로 돌아온다.
         viewModelScope.launch {
@@ -481,6 +529,36 @@ internal class ServerScreenViewModel(
         sheet = null
         confirm = null
         viewModelScope.launch { fetch(current, keepEdits = true, quiet = true) }
+    }
+
+    /**
+     * 되살린 화면들([restored])이 아직 열리는지 서버에 묻는다(#596). SDUI 화면은 받은 화면으로 채우고, 앱 화면은 열리는지만 본다(데이터는 제가 받는다).
+     * 지워졌거나 권한이 없는 화면([GONE_STATUS])이 있으면 그 화면부터 위를 빼 — 남은 맨 위(없으면 메뉴 첫 화면)로 돌아간다.
+     * 연결이 안 되는 등 다른 실패는 화면을 둔다(다시 연결되면 평소처럼 다시 받는다).
+     */
+    private suspend fun reopen(entries: List<UiEntry>) {
+        val gone = coroutineScope {
+            entries.map { entry ->
+                async {
+                    try {
+                        val screen = repo.screen(entry.route, entry.params)
+                        if (entry.kind == null) entry.show(screen, keepEdits = false)
+                        false
+                    } catch (e: ApiException) {
+                        onError(entry.route, e)
+                        if (e.status !in GONE_STATUS && entry.kind == null && entry === current) error = e.message
+                        e.status in GONE_STATUS
+                    }
+                }
+            }.awaitAll().indexOf(true)
+        }
+        if (gone < 0) return
+        val drop = entries.drop(gone).filter { it in stack }
+        if (drop.isEmpty()) return
+        drop.forEach { it.dispose() }
+        stack.removeAll(drop)
+        error = null
+        fetch(current, keepEdits = true, quiet = true)
     }
 
     fun answerConfirm(accepted: Boolean) {
@@ -681,8 +759,11 @@ internal class ServerScreenViewModel(
  * 메뉴 하나의 화면 스택. 그리핀 메뉴 스택은 앱이 아는 그리핀 화면(목록·보관함·대화 — LEADER-724 4, DV-804)을 네이티브로 그린다(LEADER-743).
  * 하단 탭·데스크톱 사이드바·푸시·앱 안 링크가 모두 이 스택으로 연다. 앱이 모르는 route(서버에 새로 생긴 그리핀 화면, tf 화면 등)는 SDUI로 그린다.
  */
-internal fun menuStack(repo: ServerUiRepository, key: String, onError: (String, ApiException) -> Unit = { _, _ -> }) =
-    ServerScreenViewModel(repo, key, screens = MENU_SCREENS[key], onError = onError)
+internal fun menuStack(
+    repo: ServerUiRepository, key: String,
+    restored: List<Pair<String, Map<String, String>>> = emptyList(),
+    onError: (String, ApiException) -> Unit = { _, _ -> },
+) =ServerScreenViewModel(repo, key, screens = MENU_SCREENS[key], onError = onError, restored = restored)
 
 /** 메뉴 키 → 그 메뉴 스택에 등록한 앱 화면(#582). 새 기능의 앱 화면은 여기 한 줄로 등록한다 — 화면 틀은 그 안을 모른다. */
 private val MENU_SCREENS: Map<String, NativeScreens> = mapOf(Menu.GRIFFIN to GriffinScreens)
@@ -693,8 +774,11 @@ private val MENU_SCREENS: Map<String, NativeScreens> = mapOf(Menu.GRIFFIN to Gri
  */
 @Composable
 internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) -> Unit) {
-    val vm = viewModel(key = "sdui:${menu.key}") { menuStack(core.ui, menu.key, onError = core.usage::apiError) }
     val menuStacks = LocalMenuStacks.current
+    // 스택을 처음 만들 때만(앱을 새로 켰거나 Android가 프로세스를 끝냈다 다시 만듦) 저장해 둔 하위 화면을 되살린다(#596)
+    val vm = viewModel(key = "sdui:${menu.key}") {
+        menuStack(core.ui, menu.key, onError = core.usage::apiError, restored = menuStacks?.take(menu.key).orEmpty())
+    }
     remember(vm, menuStacks) { menuStacks?.register(menu.key, vm) }
     val entry = vm.current
     // 스낵바는 화면 틀이 한 곳에 둔다 — 탭 바를 따라 움직이고 입력창을 가리지 않는다(DV-444). 틀이 없을 때만 여기 둔다.
@@ -734,9 +818,12 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         }
     }
     // 알림 등에서 이 메뉴의 화면을 열어 달라고 하면 navigate처럼 쌓는다(한 번만).
+    // 이미 맨 위가 그 화면이면(되살린 화면과 같은 알림을 다시 누름 등) 또 쌓지 않는다(#596).
     LaunchedEffect(vm) {
         core.openRequests.collect { link ->
-            if (link?.menu == menu.key && core.openRequests.compareAndSet(link, null)) vm.open(link.route, link.params)
+            if (link?.menu == menu.key && core.openRequests.compareAndSet(link, null) && vm.current.link != link.route to link.params) {
+                vm.open(link.route, link.params)
+            }
         }
     }
     // 하위 화면이 있으면 시스템 뒤로 가기(Android 뒤로, 웹 브라우저 뒤로 등)로 한 단계 돌아간다.
