@@ -24,7 +24,8 @@ from . import VERSION
 from .backends import BACKENDS
 from .backends import view as backends_view
 from .config import EngineConfig
-from .runner import Engine, EngineError, cron_preview, is_git_top
+from .runner import Engine, EngineError, cron_preview
+from .workspace import is_git_top
 from .store import GRIFFIN, Store
 
 MAX_FILES = 20  # 한 메시지에 붙이는 파일(DV-432 — 앱이 하나씩 맡기고 id만 보낸다)

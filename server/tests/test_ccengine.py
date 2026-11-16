@@ -17,7 +17,7 @@ import httpx
 import pytest
 import uvicorn
 
-from moonlet_server.ccengine import parser, runner
+from moonlet_server.ccengine import files, parser, runner
 from moonlet_server.ccengine.api import create_engine_app
 from moonlet_server.ccengine.config import EngineConfig
 from moonlet_server.ccengine.gate import bash_writes, needs_workspace_choice, touches_protected
@@ -600,14 +600,14 @@ def test_chunked_video_upload_reaches_session(eng, repo, tmp_path, monkeypatch):
     assert moved.read_bytes() == b"".join(parts)
     assert f"- {moved}" in fake_calls(tmp_path)[-1]["prompt"]
     # 한도: 전체 크기를 미리 알면 받기 전에, 이어 붙이다 넘으면 그 파일을 지우고 거절. 맡긴 적 없는 id에는 붙이지 않는다
-    monkeypatch.setattr(runner, "UPLOAD_MAX", 150)
+    monkeypatch.setattr(files, "UPLOAD_MAX", 150)
     r = eng.http.post("/v1/uploads", json={"name": "큰.mp4", "data": b64[1], "size": 151})
     assert r.status_code == 413 and "MB까지" in r.json()["detail"]
     st = eng.post("/v1/uploads", {"name": "큰.mp4", "data": b64[1]})
     assert eng.http.post(f"/v1/uploads/{st['file_id']}/append", json={"data": b64[1]}).status_code == 413
     assert not (eng.cfg.data_dir / "uploads" / "_staged" / st["file_id"]).exists()
     assert eng.http.post("/v1/uploads/st_nope-x.mp4/append", json={"data": b64[2]}).json()["error"] == "bad_file"
-    monkeypatch.setattr(runner, "CHUNK_MAX", 50)  # 한 요청은 조각 한도까지
+    monkeypatch.setattr(files, "CHUNK_MAX", 50)  # 한 요청은 조각 한도까지
     assert eng.http.post("/v1/uploads", json={"name": "x.mp4", "data": b64[1]}).status_code == 413
 
 
