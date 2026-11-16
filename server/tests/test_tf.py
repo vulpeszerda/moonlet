@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import logging
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -566,6 +567,39 @@ def test_node_sections_in_human_order(env):
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     titles = _section_titles(screen(client, owner, "tf/node", node="tftf:/").json()["body"])
     assert titles.index("내 처리 필요") + 1 == titles.index("진행 중인 흐름")
+
+
+def test_tf_lists_have_grouped_row_keys(env, caplog):
+    # DV-934(LEADER-779): 묶음·줄·선에 key — 앱이 다시 받을 때 바뀐 줄만 펼치고 접는다. 줄 key 앞에 묶음 이름을 붙여
+    # 같은 티켓이 '의견이 필요해요'와 '진행 중인 흐름'에 함께 있어도(받은 일 UP-10은 흐름이기도 하다) 겹쳐 지워지지 않는다
+    client, _ = env
+    owner = login(client, OWNER)
+    routes = [("tf", {}), ("tf/node", {"node": "tftf:/"}), ("tf/node", {"node": "tftf:/DV"}),
+              ("tf/module", {"node": "tftf:/", "addr": "/DV"}), ("tf/module", {"node": "tftf:/", "addr": "/DV", "filter": "closed"}),
+              ("tf/past", {"node": "tftf:/"}), ("tf/flows", {"node": "tftf:/"})]
+    with caplog.at_level(logging.WARNING, logger="moonlet_server.ui.delta"):
+        got = {(route, params.get("node"), params.get("filter")): screen(client, owner, route, **params).json() for route, params in routes}
+    assert not [r.getMessage() for r in caplog.records if "ui key 지움" in r.getMessage()]
+
+    body = got[("tf/node", "tftf:/", None)]["body"]
+    keys = [n.get("key") for n in body]
+    assert all(keys), keys  # 조건부 섹션이 빠져도 아래 묶음 key가 순서에 밀리지 않게 덩이마다
+    assert keys.index("asks-head") + 1 == keys.index("asks") and {"reports", "flows", "modules", "past", "flows-past"} <= set(keys)
+    by_key = {n["key"]: n for n in body}
+    asks = [c.get("key") for c in by_key["asks"]["children"]]
+    assert asks[0] == "asks/UP-10" and all(k.startswith("asks/") for k in asks)
+    assert [c["key"] for c in by_key["reports"]["children"]][:3] == ["reports/UP-7", "reports/UP-8:line", "reports/UP-8"]
+    flows = [c["key"] for c in by_key["flows"]["children"]]
+    assert all(k.startswith("flows/") for k in flows) and any("UP-10" in k for k in flows), flows  # asks에도 있는 그 티켓
+    assert all(c["key"].startswith("modules/") for c in by_key["modules"]["children"])
+
+    module = {n.get("key") for n in got[("tf/module", "tftf:/", "closed")]["body"]}
+    assert "tickets:closed" in module
+    # tf 카드가 여럿이라(tftf·other) 카드 안 key 앞에 tf id — 같은 'stats'가 두 카드에 있어도 겹치지 않는다
+    home = {n["key"]: n for n in got[("tf", None, None)]["body"]}
+    assert {"node:tftf:/", "node:other:/"} <= set(home)
+    home = home["node:tftf:/"]
+    assert {"tftf://stats", "tftf://asks", "tftf://send"} <= {c.get("key") for c in home["children"]}
 
 
 def test_mine_stalled_only_when_nobody_moves(env):

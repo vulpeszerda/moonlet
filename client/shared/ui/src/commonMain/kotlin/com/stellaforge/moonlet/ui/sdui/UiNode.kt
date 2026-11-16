@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.semantics.contentDescription
@@ -104,6 +105,7 @@ import com.stellaforge.moonlet.ui.components.Segmented
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.StatusStyle
 import com.stellaforge.moonlet.ui.components.CardVariant
+import com.stellaforge.moonlet.ui.components.KeyedRows
 import com.stellaforge.moonlet.ui.components.ListGroup
 import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.LocalListRowSide
@@ -264,13 +266,34 @@ private fun RowScope.Child(child: JsonObject, scope: RenderScope) {
 
 @Composable
 private fun UiColumn(node: JsonObject, scope: RenderScope, modifier: Modifier) {
+    val keyed = keyedKids(node, LocalSearchFilter.current)
     Column(
         modifier.common(node, scope),
-        verticalArrangement = verticalArrangement(node.str("arrange"), node.space("spacing")),
+        verticalArrangement = verticalArrangement(node.str("arrange"), if (keyed != null) 0f else node.space("spacing")),
         horizontalAlignment = horizontalAlignment(node.str("align")),
     ) {
-        node.objects("children").forEach { Child(it, scope) }
+        if (keyed != null) KeyedKids(keyed, scope, node.space("spacing"))
+        else node.objects("children").forEach { Child(it, scope) }
     }
+}
+
+/**
+ * column·card 자식의 줄 key(DV-934 — tf 메뉴 묶음 카드): 자식에 서버 key가 하나라도 있으면 (key, 자식) 목록, 아니면 null(예전처럼 순서대로).
+ * key 규칙은 전폭 목록과 같다([rowKeys]). 자식에 weight가 있거나 arrange가 space_between이면 자리를 나누는 Column 기능이 필요해 null.
+ * 거르기(화면 search)로 숨은 자식은 먼저 뺀다 — 간격이 자식 몫으로 들어가 숨은 자식 자리에 빈칸이 쌓이지 않게.
+ */
+private fun keyedKids(node: JsonObject, filter: SearchFilter): List<Pair<String, JsonObject>>? {
+    val kids = node.objects("children")
+    val keys = rowKeys(kids)
+    if (keys.all { it.startsWith("#") } || node.str("arrange") == "space_between" || kids.any { (it.float("weight") ?: 0f) > 0f }) return null
+    return keys.zip(kids).filterNot { it.second.hiddenBy(filter) }
+}
+
+/** [keyedKids]를 줄 key 움직임([KeyedRows])으로 그린다. 자식 사이 간격은 둘째 자식부터 그 위 빈칸으로 넣어 자식과 함께 펼치고 접는다(모양은 spacedBy와 같다). */
+@Composable
+private fun KeyedKids(kids: List<Pair<String, JsonObject>>, scope: RenderScope, spacing: Float?) {
+    val gap = (spacing ?: 0f).dp
+    KeyedRows(kids.map { (k, child) -> k to @Composable { UiNode(child, scope) } }) { Spacer(Modifier.height(gap)) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -340,13 +363,16 @@ private fun UiCard(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val padding = node.paddingValues() ?: PaddingValues(Space.LG)
     // 카드에 안쪽 여백이 있으면 그 안 목록 줄은 제 좌우 여백을 빼 여백이 두 번 들어가지 않게 한다(LEADER-585).
     val padded = padding.calculateLeftPadding(LayoutDirection.Ltr) > 0.dp
+    val spacing = node.space("spacing") ?: Space.SM.value
+    val keyed = keyedKids(node, LocalSearchFilter.current)
     MoonletCard(m.pressing(press.busy), CardVariant.of(node.str("variant")), container = uiColor(node.str("color")), onClick = onClick) {
         Column(
             Modifier.padding(padding),
-            verticalArrangement = verticalArrangement(null, node.space("spacing") ?: Space.SM.value),
+            verticalArrangement = verticalArrangement(null, if (keyed != null) 0f else spacing),
         ) {
             CompositionLocalProvider(LocalListRowSide provides if (padded) 0.dp else Inset.PAGE) {
-                node.objects("children").forEach { Child(it, scope) }
+                if (keyed != null) KeyedKids(keyed, scope, spacing)
+                else node.objects("children").forEach { Child(it, scope) }
             }
         }
     }

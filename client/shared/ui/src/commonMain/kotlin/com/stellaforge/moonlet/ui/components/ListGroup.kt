@@ -51,27 +51,38 @@ fun ListGroup(rows: List<@Composable () -> Unit>, modifier: Modifier = Modifier)
 fun ListGroup(rows: List<Pair<Any, @Composable () -> Unit>>, modifier: Modifier = Modifier, keyed: Boolean) {
     if (!keyed) return ListGroup(rows.map { it.second }, modifier)
     val line = MoonletTheme.colors.line
+    Column(modifier) {
+        CompositionLocalProvider(LocalListRowSide provides Inset.PAGE) {
+            KeyedRows(rows) { HorizontalDivider(Modifier.padding(start = Inset.PAGE), thickness = 0.5.dp, color = line) }
+        }
+    }
+}
+
+/**
+ * 줄 key 움직임(UX-161, DV-934 — 전폭 목록·SDUI `column`·`card`가 함께 쓴다): Column 안에서 부른다.
+ * key가 같은 줄은 그대로 두고 내용만 바꾸고, 새 줄은 펼쳐지며 나타나고(fadeIn + expandVertically), 빠진 줄은 옛 자리에서
+ * 접히며 사라진다(fadeOut + shrinkVertically). 처음 그릴 때는 움직이지 않는다. [between]은 둘째 줄부터 줄 위에 긋는 것(선·간격)으로,
+ * 줄과 함께 펼쳐지고 접힌다.
+ */
+@Composable
+fun KeyedRows(rows: List<Pair<Any, @Composable () -> Unit>>, between: @Composable () -> Unit = {}) {
     val shown = remember { ShownRows() }
     val entries = shown.merge(rows)
     // 펼침·접힘 목표는 그린 뒤에 바꾼다(그리는 중에 상태를 쓰지 않게)
     SideEffect { entries.forEach { it.visible.targetState = it.wanted } }
-    Column(modifier) {
-        CompositionLocalProvider(LocalListRowSide provides Inset.PAGE) {
-            entries.forEachIndexed { i, e ->
-                key(e.key) {
-                    AnimatedVisibility(e.visible, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                        Column {
-                            if (i > 0) HorizontalDivider(Modifier.padding(start = Inset.PAGE), thickness = 0.5.dp, color = line)
-                            e.content()
-                        }
-                    }
+    entries.forEachIndexed { i, e ->
+        key(e.key) {
+            AnimatedVisibility(e.visible, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                Column {
+                    if (i > 0) between()
+                    e.content()
                 }
             }
         }
     }
 }
 
-/** [ListGroup](keyed)가 그리는 줄 — 빠진 줄([wanted] false)은 접히는 동안 옛 내용으로 남는다. */
+/** [KeyedRows]가 그리는 줄 —빠진 줄([wanted] false)은 접히는 동안 옛 내용으로 남는다. */
 private class ShownRow(val key: Any, var content: @Composable () -> Unit, val visible: MutableTransitionState<Boolean>) {
     var wanted = true
 }

@@ -1089,7 +1089,10 @@ internal fun ServerScreenContent(
                         // 줄은 노드 key로(렌더러 21, AR-41) — 위에 줄이 끼어도 보던 줄·줄마다의 상태가 제자리에 있다
                         items(body.size, key = { keys[it] }) { i ->
                             val node = body[i]
-                            PageColumn(edgeToEdge = node.isListGroup, maxWidth = pageMax) {
+                            // 서버 key가 있는 덩이는 생기고 빠질 때 아래 덩이가 튀지 않고 밀린다(DV-934). 그리핀 대화는 내 말 붙이기·
+                            // 맨 아래 따라가기 스크롤과 겹쳐 뺀다.
+                            val move = if (!screen.isChat && !keys[i].startsWith("#")) Modifier.animateItem() else Modifier
+                            PageColumn(edgeToEdge = node.isListGroup, maxWidth = pageMax, modifier = move) {
                                 CompositionLocalProvider(LocalSearchFilter provides filter, LocalLoadMore provides loadMore) { BodyItem(node, scope) }
                             }
                         }
@@ -1218,10 +1221,10 @@ internal fun BodyItem(node: JsonObject, scope: RenderScope) {
  * 폰처럼 칸이 그보다 좁으면 지금과 같다.
  */
 @Composable
-private fun PageColumn(edgeToEdge: Boolean = false, maxWidth: Dp? = null, content: @Composable () -> Unit) {
+private fun PageColumn(edgeToEdge: Boolean = false, maxWidth: Dp? = null, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val row = Modifier.fillMaxWidth().padding(horizontal = if (edgeToEdge) 0.dp else Inset.PAGE)
-    if (maxWidth == null) Box(row) { content() }
-    else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { Box(Modifier.widthIn(max = maxWidth).then(row)) { content() } }
+    if (maxWidth == null) Box(modifier.then(row)) { content() }
+    else Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { Box(Modifier.widthIn(max = maxWidth).then(row)) { content() } }
 }
 
 /**

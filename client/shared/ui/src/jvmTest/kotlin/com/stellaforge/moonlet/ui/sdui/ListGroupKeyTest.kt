@@ -115,6 +115,59 @@ class ListGroupKeyTest {
         }
     }
 
+    /**
+     * tf 메뉴 묶음 카드(DV-934 — 서버 tf._group: column 안에 줄과 divider를 번갈아, 줄 key `asks/<티켓>`·선 key `<줄>:line`).
+     * key가 있으면 더한 줄(과 그 위 선)만 펼쳐지고 빠진 줄은 접히며, 남은 줄은 다시 만들지 않는다. key가 없으면 예전처럼 한 번에.
+     * card(variant 기본, tf 홈 카드)도 같은 규칙이다.
+     */
+    @Test
+    fun serverColumnAndCardAnimateOnlyChangedKeyedChildren() {
+        fun row(id: String, keyed: Boolean) =
+            """{"type":"row","padding":["md","md"],"width":"fill","children":[{"type":"text","text":"티켓 $id"}]${if (keyed) ""","key":"asks/$id"""" else ""}}"""
+        fun line(id: String, keyed: Boolean) =
+            """{"type":"divider","color":"line","padding":["none","md"]${if (keyed) ""","key":"asks/$id:line"""" else ""}}"""
+        fun kids(ids: List<String>, keyed: Boolean) = ids.mapIndexed { i, id -> (if (i > 0) line(id, keyed) + "," else "") + row(id, keyed) }.joinToString(",")
+        fun screen(type: String, ids: List<String>, keyed: Boolean) = json.decodeFromString<UiScreen>(
+            """{"route":"tf/node","title":"tf","body":[{"type":"$type","spacing":"none","bg":"surface","radius":"lg","width":"fill",
+               "key":"asks","children":[${kids(ids, keyed)}]}]}""")
+        for (type in listOf("column", "card")) for (keyed in listOf(true, false)) {
+            var shown by mutableStateOf(screen(type, listOf("A", "B"), keyed))
+            val list = LazyListState()
+            val scope = RenderScope(baseUrl = "", form = mutableStateMapOf<String, JsonElement>(), onCommands = {}, onEdit = { _, _ -> })
+            val s = ImageComposeScene(360, 640, Density(1f)) {
+                MoonletTheme(ThemeMode.LIGHT, 1f) {
+                    CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
+                        Surface(Modifier.fillMaxSize()) { ServerScreenContent(shown, shown.title, scope, list, loading = false, error = null, onBack = {}) }
+                    }
+                }
+            }
+            var t = 0L
+            fun frames(n: Int) = repeat(n) { s.render(t); t += 16_000_000L }
+            fun height() = list.layoutInfo.visibleItemsInfo.first { it.key == "asks" }.size
+            val what = "$type keyed=$keyed"
+            try {
+                frames(5)
+                val two = height()
+                shown = screen(type, listOf("A", "B", "C"), keyed) // 새 결정 요청이 왔다(다시 받기)
+                frames(2)
+                val grow = height()
+                frames(60)
+                val three = height()
+                assertTrue(three > two, "$what 줄 셋: $two → $three")
+                if (keyed) assertTrue(grow in (two + 1) until three, "$what 새 줄만 펼쳐지며 나타난다: $two → $grow → $three")
+                else assertEquals(three, grow, "$what key가 없으면 예전처럼 한 번에")
+                shown = screen(type, listOf("A", "C"), keyed) // B를 확인해 빠졌다
+                frames(5)
+                val shrink = height()
+                frames(60)
+                assertEquals(two, height(), "$what 다시 줄 둘")
+                if (keyed) assertTrue(shrink in (two + 1) until three, "$what 빠진 줄은 접히며 사라진다: $three → $shrink → $two")
+            } finally {
+                s.close()
+            }
+        }
+    }
+
     /** 실제 SDUI 화면(그리핀 세션 목록과 같은 list_group, 서버 cc.session_row처럼 줄 key가 있음/없음) — 목록 항목 높이를 본다. */
     @Test
     fun serverListGroupAnimatesOnlyWhenRowsHaveKeys() {
