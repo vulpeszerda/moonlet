@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,7 +16,9 @@ import com.stellaforge.moonlet.ui.common.LocalKeyboardInsets
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
 import com.stellaforge.moonlet.ui.common.SnackbarSpot
 import com.stellaforge.moonlet.ui.common.keyboardInsets
-import com.stellaforge.moonlet.ui.sdui.FILLER_KEY
+import com.stellaforge.moonlet.ui.shell.PhoneFrame
+import com.stellaforge.moonlet.ui.common.ChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
@@ -24,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
@@ -121,25 +125,30 @@ class GriffinPinTest {
         }
     }
 
-    private inner class Phone(val session: GriffinSession) : AutoCloseable {
+    private inner class Phone(val session: GriffinSession, val fullFrame: Boolean = false) : AutoCloseable {
         val list = LazyListState()
+        val scroll = GriffinScroll(list, following = true)
         private var t = 0L
 
         /** 화면 키보드 높이(dp) — 앱 뿌리(MoonletApp)처럼 본문은 키보드 위에서 끝난다. */
         var keyboard by mutableStateOf(0)
         val spot = SnackbarSpot()
+        val chrome = ChromeVisibility(48f)
         val scene = ImageComposeScene(W * D, H * D, Density(D.toFloat())) {
             MoonletTheme(ThemeMode.LIGHT, 1f) {
                 val topBar = remember { TopBarState() }
                 CompositionLocalProvider(LocalBottomBarInset provides 0.dp, LocalKeyboardInsets provides WindowInsets(bottom = keyboard.dp),
                     LocalSnackbar provides spot) {
                     Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
-                        Column(Modifier.windowInsetsPadding(keyboardInsets)) {
-                            MoonletTopBar(topBar)
-                            CompositionLocalProvider(LocalTopBar provides topBar) {
+                        val content: @Composable () -> Unit = {
+                            CompositionLocalProvider(LocalTopBar provides topBar, LocalChromeVisibility provides (if (fullFrame) chrome else null)) {
                                 GriffinSessionScreen(session, emptyFlow(), list, "", onBack = {}, onOpen = { _, _ -> },
-                                    onOpenUrl = {}, onLeave = {}, live = false)
+                                    onOpenUrl = {}, onLeave = {}, live = false, scroll = scroll)
                             }
+                        }
+                        Column(Modifier.windowInsetsPadding(keyboardInsets)) {
+                            if (fullFrame) PhoneFrame(topBar = { MoonletTopBar(topBar) }, bottomBar = {}, chrome = chrome, snackbar = spot) { content() }
+                            else { MoonletTopBar(topBar); content() }
                         }
                     }
                 }
@@ -149,7 +158,7 @@ class GriffinPinTest {
         /** 붙인 줄 위끝 — 보이는 줄 가운데 [keys]에 든 맨 위 줄의 목록 위끝에서 px. */
         fun topOf(keys: Set<String>): Int {
             val info = list.layoutInfo
-            return info.visibleItemsInfo.first { it.key in keys }.offset - info.viewportStartOffset
+            return conversationRows(list, scroll.turn).first { it.key in keys }.offset - info.viewportStartOffset
         }
 
         fun frames(n: Int = 30) = repeat(n) { scene.render(t); t += 16_000_000L }
@@ -182,8 +191,13 @@ class GriffinPinTest {
 
         fun wheel(dy: Float) {
             val mid = Offset(W * D / 2f, H * D / 3f)
-            scene.sendPointerEvent(PointerEventType.Move, mid)
-            repeat(3) { scene.sendPointerEvent(PointerEventType.Scroll, mid, scrollDelta = Offset(0f, dy)); frames(2) }
+            scene.sendPointerEvent(PointerEventType.Move, mid, timeMillis = t / 1_000_000L)
+            repeat(3) { scene.sendPointerEvent(PointerEventType.Scroll, mid, scrollDelta = Offset(0f, dy), timeMillis = t / 1_000_000L); frames(2) }
+        }
+
+        fun touch(type: PointerEventType, y: Float) {
+            scene.sendPointerEvent(type, Offset(180f * D, y * D), timeMillis = t / 1_000_000L, type = PointerType.Touch)
+            frames(1)
         }
 
         fun save(name: String) = File(out, "$name.png").writeBytes(scene.render(t).encodeToData(EncodedImageFormat.PNG)!!.bytes)
@@ -191,8 +205,9 @@ class GriffinPinTest {
         /** 붙인 줄 [key] 위끝이 목록 위끝(위 여백 포함)에서 몇 px · 그 위 줄이 목록 위끝 아래에 조금이라도 보이나. */
         fun pinnedAt(key: String): Pair<Int, Boolean> {
             val info = list.layoutInfo
-            val pin = info.visibleItemsInfo.first { it.key == key }
-            val above = info.visibleItemsInfo.any { it.index < pin.index && it.offset + it.size > info.viewportStartOffset }
+            val rows = conversationRows(list, scroll.turn)
+            val pin = rows.first { it.key == key }
+            val above = rows.any { it.offset < pin.offset && it.offset + it.size > info.viewportStartOffset }
             return pin.offset - info.viewportStartOffset to above
         }
 
@@ -235,11 +250,11 @@ class GriffinPinTest {
     private fun session(repo: Repo) =
         GriffinSession(repo, served.id, CoroutineScope(Dispatchers.Unconfined), now = { NOW }).also { runBlocking { it.load() } }
 
-    /** 목록 끝 빈 칸 줄이 보이는 칸 안에서 시작한다 — 그 아래는 읽을 것이 없다([↓]를 띄우지 않는 조건, StickBottom.jumpShown). */
+    /** 실제 내용 끝이 보이는 영역 안에 있으면 그 아래에는 읽을 내용이 없다. */
     private fun Phone.onlyBlankBelow(): Boolean {
         val info = list.layoutInfo
-        val end = info.visibleItemsInfo.firstOrNull { it.key == FILLER_KEY } ?: return false
-        return end.offset <= info.viewportEndOffset - info.afterContentPadding
+        val end = conversationRows(list, scroll.turn).lastOrNull() ?: return false
+        return end.offset + end.size <= info.viewportEndOffset - info.afterContentPadding + 1
     }
 
     /**
@@ -314,6 +329,37 @@ class GriffinPinTest {
     }
 
     @Test
+    fun scrollingBackToAShortTurnKeepsTheSentMessageAtItsOriginalTop() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "앞 대화를 읽고 돌아오기")
+            repo.view = after(repo.view, "앞 대화를 읽고 돌아오기")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            val top = s.topOf(setOf("ev:91"))
+            assertEquals(12 * D, top)
+            // 생각 중인 짧은 턴과 짧게 답변을 마친 턴 모두, 아래 빈 공간도 원래 위치의 일부다.
+            for (done in listOf(false, true)) {
+                if (done) {
+                    repo.view = finished(repo.view, 2)
+                    runBlocking { session.load() }
+                    s.frames(30)
+                }
+                repeat(2) {
+                    s.wheel(-15f)
+                    s.frames(30)
+                    s.wheel(10000f)
+                    s.frames(60)
+                    assertEquals(top, s.topOf(setOf("ev:91")), "앞 대화를 보고 하단으로 돌아와도 질문은 처음 위치(done=$done)")
+                    assertTrue(s.onlyBlankBelow(), "질문을 위에 두는 빈 공간을 유지한다")
+                }
+            }
+        }
+    }
+
+    @Test
     fun reachingBottomAfterSendingResumesFollowingStreamingAndNewMessages() {
         val repo = Repo(before(8))
         val session = session(repo)
@@ -329,7 +375,7 @@ class GriffinPinTest {
             s.wheel(10000f) // ↓ 버튼 대신 직접 맨 아래로 내려 읽는다
             s.frames(60)
             assertFalse(s.list.canScrollForward, "직접 하단에 도착했다")
-            assertTrue(s.list.layoutInfo.visibleItemsInfo.none { it.key == FILLER_KEY }, "하단에서 질문 붙임을 놓았다")
+            assertEquals(GriffinScrollMode.Following, s.scroll.mode, "긴 답변 끝에 도착하면 추종한다")
             for (lines in listOf(41, 44, 50)) {
                 repo.view = streaming(repo.view, lines)
                 runBlocking { session.load() }
@@ -373,6 +419,7 @@ class GriffinPinTest {
         val session = session(repo)
         Phone(session).use { s ->
             s.frames(60)
+            s.scroll.userScroll() // 아래 scroll 블록은 포인터 대신 지속 중인 사용자 이동을 모사한다.
             val released = CompletableDeferred<Unit>()
             val scroll = CoroutineScope(Dispatchers.Unconfined).launch {
                 s.list.scroll {
@@ -461,6 +508,323 @@ class GriffinPinTest {
             s.frames(60)
             val (top, above) = s.pinnedAt("ev:91")
             assertTrue(top > 12 * D && above, "사람이 올린 자리는 다시 붙이지 않는다: $top")
+        }
+    }
+
+    @Test
+    fun fullPhoneFrameKeepsQuestionStillAcrossRepeatedGrowthAndShrinkage() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session, fullFrame = true).use { s ->
+            s.frames(40)
+            s.send(repo, "높이가 줄어도 질문 유지")
+            repo.view = after(repo.view, "높이가 줄어도 질문 유지")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            val top = s.topOf(setOf("ev:91"))
+            val bar = s.chrome.hidden
+            for (lines in listOf(2, 40, 1, 45, 0, 30, 2)) {
+                repo.view = streaming(repo.view, lines)
+                runBlocking { session.load() }
+                repeat(65) {
+                    s.frames(1)
+                    assertEquals(top, s.topOf(setOf("ev:91")), "매 프레임 질문 위치 유지: $lines")
+                    assertEquals(bar, s.chrome.hidden, "답변 갱신이 상단 바를 움직이지 않는다")
+                }
+                assertEquals(lines >= 30, s.scroll.more, "실제 내용만으로 화살표 판단: $lines")
+                assertEquals(GriffinScrollMode.Question, s.scroll.mode)
+            }
+            s.save("full-phone-grow-shrink")
+            s.wheel(-20f)
+            s.frames(30)
+            runBlocking { s.scroll.jump() }
+            s.frames(60)
+            val row = conversationRows(s.list, s.scroll.turn).first { it.key == "ev:91" }
+            assertEquals(-8, row.offset, "짧은 턴으로 돌아오면 상단 여백에서 4dp 올린 질문 위치")
+            assertFalse(s.scroll.more)
+        }
+    }
+
+    @Test
+    fun followingCanShrinkBelowOneScreenThenGrowAgain() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "줄어드는 답변 따라가기")
+            repo.view = after(repo.view, "줄어드는 답변 따라가기")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            repo.view = streaming(repo.view, 40)
+            runBlocking { session.load() }
+            s.frames(70)
+            runBlocking { s.scroll.jump() }
+            s.frames(30)
+            assertEquals(GriffinScrollMode.Following, s.scroll.mode)
+            repo.view = streaming(repo.view, 1)
+            runBlocking { session.load() }
+            repeat(10) {
+                s.frames(1)
+                assertEquals(12 * D, s.topOf(setOf("ev:91")), "줄어드는 첫 프레임부터 빈 공간 확보")
+            }
+            assertFalse(s.scroll.more)
+            repo.view = streaming(repo.view, 45)
+            runBlocking { session.load() }
+            s.frames(90)
+            assertFalse(s.list.canScrollForward, "다시 길어져도 선택한 추종을 유지")
+        }
+    }
+
+    @Test
+    fun touchDoesNotResumeFollowingInTheMiddleOfAnAnswer() {
+        val repo = Repo(streaming(before(8), 40))
+        val session = session(repo)
+        Phone(session, fullFrame = true).use { s ->
+            s.frames(60)
+            fun touch(type: PointerEventType, y: Float) {
+                s.scene.sendPointerEvent(type, Offset(180f * D, y * D), type = PointerType.Touch)
+                s.frames(2)
+            }
+            touch(PointerEventType.Press, 180f)
+            for (y in 200..380 step 20) touch(PointerEventType.Move, y.toFloat())
+            assertEquals(GriffinScrollMode.Reading, s.scroll.mode)
+            val at = s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset
+            repo.view = streaming(repo.view, 44)
+            runBlocking { session.load() }
+            s.frames(65)
+            assertEquals(at, s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset, "손을 대고 있는 동안 스트리밍이 이동하지 않는다")
+            touch(PointerEventType.Release, 380f)
+            s.frames(80)
+            assertEquals(GriffinScrollMode.Reading, s.scroll.mode)
+            val read = s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset
+            repo.view = streaming(repo.view, 48)
+            runBlocking { session.load() }
+            s.frames(70)
+            assertEquals(read, s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset)
+        }
+    }
+
+    @Test
+    fun streamingDuringTouchFlingDoesNotCancelMomentumOrResumeFollowing() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session, fullFrame = true).use { s ->
+            s.frames(40)
+            s.send(repo, "관성 스크롤 중 답변 갱신")
+            repo.view = after(repo.view, "관성 스크롤 중 답변 갱신")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            repo.view = streaming(repo.view, 80)
+            runBlocking { session.load() }
+            s.frames(70)
+            runBlocking { s.scroll.jump() }
+            s.frames(20)
+            s.touch(PointerEventType.Press, 180f)
+            for (y in 200..320 step 20) s.touch(PointerEventType.Move, y.toFloat())
+            s.touch(PointerEventType.Release, 340f)
+            assertTrue(s.list.isScrollInProgress, "손을 뗀 뒤에도 관성 이동이 실제로 진행 중이다")
+            val released = s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset
+            repo.view = streaming(repo.view, 85)
+            runBlocking { session.load() }
+            repeat(8) {
+                s.frames(1)
+                assertEquals(GriffinScrollMode.Reading, s.scroll.mode, "관성 이동 중 새 글이 추종을 켜지 않는다")
+                assertTrue(s.list.canScrollForward, "새 글 때문에 하단으로 이동하지 않는다")
+            }
+            assertTrue(released != (s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset),
+                "답변이 갱신되어도 관성 이동을 끊지 않는다")
+            s.frames(120)
+            assertFalse(s.list.isScrollInProgress)
+            assertEquals(GriffinScrollMode.Reading, s.scroll.mode)
+            val resting = s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset
+            repo.view = streaming(repo.view, 90)
+            runBlocking { session.load() }
+            s.frames(70)
+            assertEquals(resting, s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset)
+        }
+    }
+
+    @Test
+    fun shrinkingEarlierContentPreservesTheRowBeingReadInsideTheTurn() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "읽는 위치 유지")
+            repo.view = after(repo.view, "읽는 위치 유지")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            repo.view = repo.view.copy(live = null, items = repo.view.items + listOf(
+                ChatItem("ev:92", "answer", doc = paragraphs(20)),
+                ChatItem("ev:93", "answer", doc = listOf(DocBlock(runs = listOf(TextRun("고유찾기")))) + paragraphs(30)),
+            ))
+            runBlocking { session.load() }
+            s.frames(40)
+            val turn = s.scroll.turn!!
+            val target = turn.rows.first { it.key == "ev:93" }
+            runBlocking { s.scroll.navigate(s.list.layoutInfo.totalItemsCount - 1, target.offset + 80, animate = false) }
+            s.frames(20)
+            val y = s.topOf(setOf("ev:93"))
+            for (lines in listOf(2, 25, 0, 12)) {
+                repo.view = repo.view.copy(items = repo.view.items.map { if (it.key == "ev:92") it.copy(doc = paragraphs(lines)) else it })
+                runBlocking { session.load() }
+                val positions = (0 until 8).map {
+                    s.frames(1)
+                    val top = s.topOf(setOf("ev:93"))
+                    "$it: top=$top state=${s.list.firstVisibleItemScrollOffset} group=${s.list.layoutInfo.visibleItemsInfo.last().offset} row=${turn.rows.first { it.key == "ev:93" }.offset}"
+                }
+                File(out, "reading-shrink-$lines.txt").writeText(positions.joinToString("\n"))
+                assertTrue(positions.all { "top=$y " in it }, "위 내용 높이가 변해도 읽던 줄 유지: $lines: $positions")
+            }
+            session.find.open = true
+            s.frames(10)
+            session.find.query = "고유찾기"
+            s.frames(60)
+            assertEquals("ev:93", session.find.at)
+            assertTrue(s.topOf(setOf("ev:93")) in 1..300, "묶음 내부 검색 결과로 이동한다")
+            assertEquals(GriffinScrollMode.Reading, s.scroll.mode)
+        }
+    }
+
+    @Test
+    fun serverAcknowledgementDoesNotRePinAfterTheUserScrollsAway() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "서버 응답 전 스크롤")
+            s.frames(60)
+            s.wheel(-15f)
+            s.frames(40)
+            val first = conversationRows(s.list, s.scroll.turn).first { !it.key.startsWith("#") && it.offset >= 0 }
+            repo.view = after(repo.view, "서버 응답 전 스크롤")
+            repo.gate.complete(Unit)
+            repeat(40) {
+                s.frames(1)
+                assertEquals(first.offset, conversationRows(s.list, s.scroll.turn).first { it.key == first.key }.offset)
+                assertEquals(GriffinScrollMode.Reading, s.scroll.mode)
+            }
+        }
+    }
+
+    @Test
+    fun shrinkingOntoTheBottomDoesNotEnableFollowingWithoutAnotherGesture() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "줄어들었다고 추종하지 않기")
+            repo.view = after(repo.view, "줄어들었다고 추종하지 않기")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            repo.view = streaming(repo.view, 40)
+            runBlocking { session.load() }
+            s.frames(70)
+            s.wheel(3f)
+            s.frames(40)
+            assertEquals(GriffinScrollMode.Reading, s.scroll.mode)
+            repo.view = streaming(repo.view, 1)
+            runBlocking { session.load() }
+            s.frames(40)
+            assertEquals(GriffinScrollMode.Reading, s.scroll.mode, "내용 축소를 사용자 하단 도착으로 오인하지 않는다")
+            repo.view = streaming(repo.view, 40)
+            runBlocking { session.load() }
+            s.frames(70)
+            assertEquals(GriffinScrollMode.Reading, s.scroll.mode)
+            assertEquals(12 * D, s.topOf(setOf("ev:91")))
+            assertTrue(s.scroll.jumpShown)
+        }
+    }
+
+    // Review regressions: #604, queued turns, offscreen search and shrinking during a drag.
+    @Test
+    fun reviewServerAdvancingToNextQuestionKeepsTheAnswerBeingRead() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "첫 번째 질문")
+            repo.view = after(repo.view, "첫 번째 질문")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            repo.view = finished(repo.view, 40)
+            runBlocking { session.load() }
+            s.frames(40)
+            val answer = s.scroll.turn!!.rows.first { it.key == "ev:93" }
+            runBlocking { s.scroll.navigate(s.list.layoutInfo.totalItemsCount - 1, answer.offset + 200, animate = false) }
+            s.frames(20)
+            val y = s.topOf(setOf("ev:93"))
+            // The server starts a queued question, or another device sends it. This device did not send again.
+            repo.view = repo.view.copy(seq = repo.view.seq + 2, pin = "ev:101", items = repo.view.items +
+                listOf(ChatItem("ev:101", "user", text = "대기 중이던 다음 질문")),
+                live = LiveTurn(status = LiveStatus("생각 중", working = true)))
+            runBlocking { session.load() }
+            s.frames(40)
+            val actual = conversationRows(s.list, s.scroll.turn).firstOrNull { it.key == "ev:93" }?.let {
+                it.offset - s.list.layoutInfo.viewportStartOffset
+            }
+            assertEquals(y, actual, "다음 질문이 서버에서 시작되어도 읽던 답변이 같은 위치에 남아야 한다")
+        }
+    }
+
+    @Test
+    fun reviewSearchFindsNewRowsInAnOffscreenCurrentTurn() {
+        val repo = Repo(before(30))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "검색할 질문")
+            repo.view = after(repo.view, "검색할 질문")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            repo.view = finished(repo.view, 40)
+            runBlocking { session.load() }
+            s.frames(40)
+            runBlocking { s.scroll.navigate(0, 0, animate = false) }
+            s.frames(30)
+            assertTrue(s.list.layoutInfo.visibleItemsInfo.none { it.key == s.scroll.turn!!.key })
+            repo.view = repo.view.copy(seq = repo.view.seq + 1, items = repo.view.items +
+                ChatItem("ev:95", "answer", doc = listOf(DocBlock(runs = listOf(TextRun("검색용고유문장"))))))
+            runBlocking { session.load() }
+            s.frames(20)
+            session.find.open = true
+            s.frames(10)
+            session.find.query = "검색용고유문장"
+            s.frames(80)
+            assertEquals("ev:95", session.find.at)
+            val y = s.topOf(setOf("ev:95"))
+            val bottom = s.list.layoutInfo.viewportEndOffset - s.list.layoutInfo.afterContentPadding - s.list.layoutInfo.viewportStartOffset
+            assertTrue(y in 0 until bottom, "찾은 문장이 화면 안에 보여야 한다: y=$y bottom=$bottom")
+        }
+    }
+
+    @Test
+    fun reviewShrinkingDuringHeldDragDoesNotReenableFollowing() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "읽다가 줄어드는 답")
+            repo.view = after(repo.view, "읽다가 줄어드는 답")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            repo.view = streaming(repo.view, 80)
+            runBlocking { session.load() }
+            s.frames(70)
+            runBlocking { s.scroll.jump() }
+            s.frames(20)
+            s.touch(PointerEventType.Press, 180f)
+            for (y in 200..320 step 20) s.touch(PointerEventType.Move, y.toFloat())
+            s.frames(30)
+            assertEquals(GriffinScrollMode.Reading, s.scroll.mode)
+            assertTrue(s.list.canScrollForward)
+            repo.view = streaming(repo.view, 30)
+            runBlocking { session.load() }
+            s.frames(40)
+            assertFalse(s.list.canScrollForward, "답이 줄어드는 바람에 목록 끝에 걸린 상태")
+            s.touch(PointerEventType.Release, 320f)
+            s.frames(60)
+            assertEquals(GriffinScrollMode.Reading, s.scroll.mode, "축소 때문에 끝에 닿았어도 사용자는 위로 읽는 중이다")
         }
     }
 
