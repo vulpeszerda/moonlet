@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
@@ -104,6 +103,8 @@ import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
+import com.stellaforge.moonlet.ui.common.ScreenEdge
+import com.stellaforge.moonlet.ui.common.insetPadding
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
@@ -1227,13 +1228,13 @@ internal fun ServerScreenContent(
             val stick = if (screen.stickBottom) rememberStickBottom(listState, screen.startTop) else null
             val jumpScope = rememberCoroutineScope()
             // 위 여백은 스크롤 안쪽에 둔다(#172). 첫 노드가 전폭 목록이면 화면 위 여백만 뺀다(아래 contentPadding)
-            val topPad = if (body.firstOrNull()?.isListGroup == true) LocalTopBarInset.current
-                         else ScreenContentPadding.calculateTopPadding()
+            // 상단 바 몫은 배치 때 읽는다(#601) — 여기서는 그 위에 더할 화면 여백만 정한다
+            val topEdge = if (body.firstOrNull()?.isListGroup == true) 0.dp else ScreenEdge
             val rowGap = 12.dp
             val pageMax = screen.maxWidth?.dp
             // 보낸 뒤 서버가 새 pin을 주면 그 줄을 맨 위에 붙인다(렌더러 23, LEADER-643). 앞 메시지 끝이 상단 바 아래끝에 닿게
             // 위 여백 − 바 − 줄 간격만큼 더 올린다 — 바 아래에는 앞 메시지가 안 보이고 내 말 위는 줄 간격만(LEADER-680·686)
-            val liftPx = with(LocalDensity.current) { (topPad - LocalTopBarInset.current - rowGap).coerceAtLeast(0.dp).roundToPx() }
+            val liftPx = with(LocalDensity.current) { (topEdge - rowGap).coerceAtLeast(0.dp).roundToPx() }
             if (stick != null) LaunchedEffect(stick, screen.pin) { stick.onPin(screen.pin, keys.indexOf(screen.pin), liftPx) }
             // 맨 아래 입력창은 대화 위에 떠 있다(LEADER-523): 대화는 입력창 뒤까지 이어지고, 목록 끝·"맨 아래로"는 입력창 높이만큼 올린다.
             var composerHeight by remember { mutableStateOf(0.dp) }
@@ -1250,8 +1251,8 @@ internal fun ServerScreenContent(
                         // 맨 아래 입력창이 있으면 목록 끝은 입력창(탭 바 몫 포함) 위에서 멈춘다.
                         // 첫 노드가 전폭 목록이면 목록 위 화면 여백(ScreenEdge)만 뺀다(LEADER-640). 줄 자체의 위 여백은 그대로라
                         // 첫 줄은 상단 바 바로 아래에서 다른 줄과 같은 높이로 시작한다 — 바 밑에 깔리지 않는다(LEADER-699).
-                        contentPadding = PaddingValues(
-                            top = topPad,
+                        contentPadding = insetPadding(
+                            LocalTopBarInset.current, topEdge,
                             bottom = if (composer != null) composerHeight + 12.dp else barInset + if (fab != null || searchNode != null) 88.dp else 72.dp,
                         ),
                     ) {

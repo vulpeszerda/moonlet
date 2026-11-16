@@ -96,7 +96,7 @@ class ComposerTest {
                                 onEdit = { id, v -> form[id] = v })
         val scene = ImageComposeScene(WIDTH, heightDp, Density(1f)) {
             MoonletTheme(ThemeMode.LIGHT) {
-                CompositionLocalProvider(LocalBottomBarInset provides BAR.dp, LocalTopBarInset provides topBar.dp) {
+                CompositionLocalProvider(LocalBottomBarInset provides BAR.dp, LocalTopBarInset provides { topBar.dp }) {
                     Box(Modifier.fillMaxWidth().height(viewport().dp).background(MoonletTheme.colors.bg)) {
                         val s = screen()
                         if (enterToSend) {

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -71,7 +70,10 @@ import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
+import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
+import com.stellaforge.moonlet.ui.common.ScreenEdge
+import com.stellaforge.moonlet.ui.common.insetPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.components.EmptyState
@@ -882,7 +884,7 @@ private fun NewBody(
             Modifier.fillMaxSize().bleed(ScreenSide).dismissComposerOnTap(focus).testTag("griffin-new"),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(Space.MD), // SDUI 화면 줄 간격(rowGap)과 같다
-            contentPadding = PaddingValues(top = ScreenContentPadding.calculateTopPadding(), bottom = composerHeight + 12.dp),
+            contentPadding = insetPadding(LocalTopBarInset.current, ScreenEdge, composerHeight + 12.dp),
         ) {
             // 레포 줄 → 레포 고르기 시트(LEADER-791, UX-162). 옛 서버는 레포 줄 대신 r 없는 링크의 레포 칩을 준다
             state.shownLine?.let { line -> item(key = REPO_LINE) { Box(Modifier.padding(horizontal = Inset.PAGE)) { RepoLineCard(line, openRepos) } } }
@@ -924,7 +926,7 @@ private fun SentRow(sent: PendingSend, composerHeight: Dp, open: (String) -> Uni
     Box(
         Modifier.fillMaxSize().bleed(ScreenSide).testTag("griffin-new")
             // 대화 화면 목록과 같은 안쪽 여백 — 다 올라간 자리가 대화 화면의 첫 줄 자리다
-            .padding(top = ScreenContentPadding.calculateTopPadding(), bottom = composerHeight + 12.dp),
+            .padding(insetPadding(LocalTopBarInset.current, ScreenEdge, composerHeight + 12.dp)),
     ) {
         Box(Modifier.padding(horizontal = Inset.PAGE).layout { m, c ->
             val p = m.measure(c.copy(minHeight = 0))

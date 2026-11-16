@@ -309,12 +309,14 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
 @Composable
 internal fun Modifier.veilAbovePin(stick: StickBottom?, state: LazyListState): Modifier {
     if (stick == null) return this
-    val top = with(LocalDensity.current) { LocalTopBarInset.current.toPx() }
-    val veil by remember(stick, state, top) { derivedStateOf { stick.veils(state.layoutInfo, top) } }
+    // 상단 바 높이는 스크롤 중 매 프레임 바뀌니 그리기 때 읽는다(#601)
+    val inset = LocalTopBarInset.current
+    val density = LocalDensity.current
+    val veil by remember(stick, state, inset, density) { derivedStateOf { stick.veils(state.layoutInfo, with(density) { inset().toPx() }) } }
     return drawWithContent {
         if (!veil) drawContent()
         // 옆으로는 넉넉히(줄 그림자·bleed) — 위만 자른다
-        else clipRect(left = -size.width, top = top, right = size.width * 2, bottom = size.height * 2) { this@drawWithContent.drawContent() }
+        else clipRect(left = -size.width, top = inset().toPx(), right = size.width * 2, bottom = size.height * 2) { this@drawWithContent.drawContent() }
     }
 }
 

@@ -2,7 +2,6 @@ package com.stellaforge.moonlet.ui.shell
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.ui.common.ChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
+import com.stellaforge.moonlet.ui.common.insetPadding
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlin.test.Test
@@ -185,7 +185,7 @@ class PhoneFrameChromeTest {
                     chrome = chrome,
                     keyboardUp = false,
                 ) {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = LocalTopBarInset.current)) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = insetPadding(LocalTopBarInset.current)) {
                         items(12) { Box(Modifier.fillMaxWidth().height(48.dp)) }
                         item { Box(Modifier.fillMaxWidth().height(20.dp)) }
                     }
@@ -213,7 +213,7 @@ class PhoneFrameChromeTest {
                     chrome = chrome,
                     keyboardUp = false,
                 ) {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = LocalTopBarInset.current)) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(insetPadding(LocalTopBarInset.current))) {
                         Box(Modifier.fillMaxWidth().height(596.dp))
                     }
                 }

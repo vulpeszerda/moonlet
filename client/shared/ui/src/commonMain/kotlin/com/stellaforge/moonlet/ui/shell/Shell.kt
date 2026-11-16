@@ -65,6 +65,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
@@ -88,7 +89,9 @@ import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
+import com.stellaforge.moonlet.ui.common.NoTopBarInset
 import com.stellaforge.moonlet.ui.common.SnackbarSpot
+import com.stellaforge.moonlet.ui.common.insetPadding
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.common.appSafeInsets
 import com.stellaforge.moonlet.ui.common.keyboardInsets
@@ -302,13 +305,16 @@ internal fun PhoneFrame(
         // 탭 바가 다 숨으면 내비게이션 바 높이만 남는다. 키보드 높이는 빼고 센다(safeBottom) — 앱 뿌리가 이미 본문을 키보드 위에서
         // 끝내므로, appSafeInsets의 아래 몫(키보드 포함)을 그대로 쓰면 입력창·거르기 칸이 키보드 높이만큼 더 떠오른다(DV-593, LEADER-589).
         val barInset = maxOf(barHeight * barShown, safeBottom)
-        val hidden = chrome?.hidden ?: 0f
         val statusInset = appSafeInsets.only(WindowInsetsSides.Top).asPaddingValues().calculateTopPadding()
         // 본문은 화면 맨 위(상태 표시줄·상단 바 뒤)부터 그린다(DV-494). 상단 바가 가리는 높이(숨는 만큼 줄고, 다 숨어도
         // 상태 표시줄만큼은 남음)는 LocalTopBarInset으로 넘겨 스크롤 목록의 위 여백(ScreenContentPadding)이 된다.
         // 예전에는 이 높이를 본문 바깥 padding으로 먹어, 반투명 상단 바 뒤에 비칠 내용이 아예 없었다(DV-481의 빈틈).
-        val barBottom = padding.calculateTopPadding() * (1f - hidden)
-        val topInset = maxOf(barBottom, statusInset)
+        // 숨는 정도(chrome.hidden)는 스크롤 중 매 프레임 바뀌니 여기서 읽지 않고 읽는 함수로 넘긴다 — 본문은 다시 구성하지 않고
+        // 다시 배치만 한다(#601). 가림막·스낵바도 각자 작은 자리에서 읽는다.
+        val barTop = padding.calculateTopPadding()
+        val topInset: () -> Dp = remember(chrome, barTop, statusInset) {
+            { maxOf(barTop * (1f - (chrome?.hidden ?: 0f)), statusInset) }
+        }
         CompositionLocalProvider(LocalBottomBarInset provides barInset, LocalTopBarInset provides topInset, LocalSnackbar provides snackbar) {
             Box(
                 Modifier.fillMaxSize()
@@ -317,14 +323,28 @@ internal fun PhoneFrame(
             ) {
                 content()
                 // Scaffold의 스낵바 자리는 탭 바가 숨어도(graphicsLayer로 밀 뿐이라) 그대로라, 본문 위에 직접 둔다.
-                FrameSnackbar(snackbar, maxOf(snackbarBottom(barInset, hidden, snackbar.composerHeight), safeBottom), Modifier.align(Alignment.BottomCenter))
+                PhoneSnackbar(snackbar, chrome, barInset, Modifier.align(Alignment.BottomCenter))
             }
-            // 상태 표시줄 가림막: 상단 바가 밀려 올라가 비운 상태 표시줄 자리에만 반투명 바탕을 깔아 시각·아이콘이 읽히게 한다.
-            // 상단 바가 덮고 있는 곳에 겹치면 반투명이 두 겹이 되어 뒤의 내용이 거의 안 비친다.
-            if (topInset > barBottom) {
-                Box(Modifier.padding(top = barBottom).fillMaxWidth().height(topInset - barBottom).background((background ?: MoonletTheme.colors.bg).copy(alpha = CoveringAlpha)))
-            }
+            StatusCover(chrome, barTop, statusInset, background ?: MoonletTheme.colors.bg)
         }
+    }
+}
+
+/** 폰 스낵바: 탭 바가 숨는 만큼 같이 내려온다. 숨는 정도는 여기서만 읽는다(#601). */
+@Composable
+private fun PhoneSnackbar(snackbar: SnackbarSpot, chrome: ChromeVisibility?, barInset: Dp, modifier: Modifier) {
+    FrameSnackbar(snackbar, maxOf(snackbarBottom(barInset, chrome?.hidden ?: 0f, snackbar.composerHeight), safeBottom), modifier)
+}
+
+/**
+ * 상태 표시줄 가림막: 상단 바가 밀려 올라가 비운 상태 표시줄 자리에만 반투명 바탕을 깔아 시각·아이콘이 읽히게 한다.
+ * 상단 바가 덮고 있는 곳에 겹치면 반투명이 두 겹이 되어 뒤의 내용이 거의 안 비친다. 숨는 정도는 여기서만 읽는다(#601).
+ */
+@Composable
+private fun StatusCover(chrome: ChromeVisibility?, barTop: Dp, statusInset: Dp, background: Color) {
+    val barBottom = barTop * (1f - (chrome?.hidden ?: 0f))
+    if (statusInset > barBottom) {
+        Box(Modifier.padding(top = barBottom).fillMaxWidth().height(statusInset - barBottom).background(background.copy(alpha = CoveringAlpha)))
     }
 }
 
@@ -457,8 +477,8 @@ private fun PhoneShell(
         val bannerShown = update != UpdateState.None
         val barTop = LocalTopBarInset.current
         Column {
-            if (bannerShown) Box(Modifier.padding(top = barTop)) { UpdateBanner(core.updates) }
-            CompositionLocalProvider(LocalTopBar provides topBar, LocalChromeVisibility provides chrome, LocalTopBarInset provides if (bannerShown) 0.dp else barTop) {
+            if (bannerShown) Box(Modifier.padding(insetPadding(barTop))) { UpdateBanner(core.updates) }
+            CompositionLocalProvider(LocalTopBar provides topBar, LocalChromeVisibility provides chrome, LocalTopBarInset provides if (bannerShown) NoTopBarInset else barTop) {
                 Destination(core, me, selectedKey, selected, onOpenMenu = onSelect, onSignOut = onSignOut)
             }
         }
