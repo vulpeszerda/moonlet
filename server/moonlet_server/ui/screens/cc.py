@@ -519,6 +519,13 @@ def _list_pages(ctx: UiContext) -> int:
         return 1
 
 
+def page_of(events: list[dict], pages: int) -> tuple[list[dict], bool]:
+    """대화 이벤트(PAGE × pages + 1개를 받은 것) → (보일 PAGE × pages개, 앞에 더 있나). 하나 더 받아 앞이 정말 있는지 본다 —
+    딱 PAGE개뿐인 대화에도 [이전 보기]가 떠서 눌러도 아무것도 안 붙던 것(issue #572)."""
+    n = PAGE * pages
+    return events[-n:], len(events) > n and pages < MAX_PAGES
+
+
 def list_limit(ctx: UiContext) -> int:
     """세션 목록에 그릴 줄 수. 렌더러 21은 LIST_PAGE씩 이어 받는다(200개 너머까지, 집주인 답 A). 20 이하 앱은 지금처럼 200개까지 한 번에."""
     return LIST_PAGE * _list_pages(ctx) if ctx.client_version >= DELTA_RENDERER else ARCHIVE_LIMIT
@@ -2433,7 +2440,7 @@ def session_screen(ctx: UiContext) -> dict:
     offline = False
     try:
         info = _engine(ctx).session(sid)
-        events = _engine(ctx).events(sid, PAGE * pages)
+        events = _engine(ctx).events(sid, PAGE * pages + 1)
         _remember(ctx, sid, seen := {"info": info, "events": events})
     except EngineOff:
         # 엔진이 재시작되는 사이(앱 서버는 살아 있음)에 받은 갱신이 대화를 '꺼져 있어요'로 통째로 바꿔
@@ -2459,7 +2466,8 @@ def session_screen(ctx: UiContext) -> dict:
     secret = ctx.app.state.settings.jwt_secret
     link = lambda path: open_url(file_link(secret, ctx.user.id, sid, path))  # noqa: E731
     url = lambda path: file_link(secret, ctx.user.id, sid, path)  # noqa: E731
-    more = len(events) >= PAGE * pages and pages < MAX_PAGES and older(
+    events, more = page_of(events, pages)
+    more = more and older(
         ctx, {"pages": pages + 1}, "이전 보기", navigate("admin.cc/session", s=sid, pages=pages + 1))
     events = shown_events(events)  # [다시 받기]로 바뀐 옛 답은 빼고 그린다(LEADER-641)
     # Claude Code 밖의 레포 세션은 머리에 backend 이름, grok·Codex·OpenCode는 묻지 않고 실행한다는 것까지(AR-34 4.9, UP-193·UP-199)
