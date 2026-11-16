@@ -140,9 +140,9 @@ class GrokBackend:
             raise EngineError("bad_option", "grok 세션은 model을 받지 않아요", 400)
         return fields
 
-    def summary(self, engine, s: dict) -> dict:
+    def summary(self, engine, s: dict, f: dict) -> dict:
         from . import learned
-        return learned(engine, s)
+        return learned(s, f)
 
     def default_model(self, engine) -> str | None:
         """기본(모델 안 줌)이 풀린 실제 모델 — 지난 기본 턴에서 CLI가 알려 준 것(grok은 init 줄, LEADER-708)."""

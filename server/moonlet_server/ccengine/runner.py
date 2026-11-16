@@ -350,28 +350,36 @@ class Engine:
         return {"text": t.text, "todos": t.todos, "status": status, "answered": t.answered_at is not None, "jobs": jobs}
 
     def summary(self, s: dict) -> dict:
-        repo = self.store.repo(s["repo_id"]) or {}
-        last = self.store.last_event(s["id"], "text")
+        return self.summaries([s])[0]
+
+    def summaries(self, rows: list[dict]) -> list[dict]:
+        """세션 줄(store.sessions·session)들의 요약, 같은 순서로. DB 값은 store.summary_facts가 세션 수와 상관없이
+        쿼리 몇 개로 한 번에 읽고(#574 3단계), 도는 턴·대기열 같은 메모리 상태는 여기서 붙인다."""
+        usage = [s["id"] for s in rows if getattr(BACKENDS[s["backend"]], "usage", False)]
+        facts = self.store.summary_facts([s["id"] for s in rows], usage)
+        return [self._summary(s, facts[s["id"]]) for s in rows]
+
+    def _summary(self, s: dict, f: dict) -> dict:
         line = ""
-        if last:
-            line = next((ln.strip() for ln in last["data"].get("text", "").splitlines() if ln.strip()), "")[:120]
-        end = (self.store.last_event(s["id"], "turn_end") or {}).get("data") or {}
+        if f["text"] is not None:
+            line = next((ln.strip() for ln in f["text"].get("text", "").splitlines() if ln.strip()), "")[:120]
+        end = f["turn_end"] or {}
         turn = self.turns.get(s["id"])
         return {
-            "id": s["id"], "repo_id": s["repo_id"], "repo_name": repo.get("name", ""), "repo_path": repo.get("path", ""),
+            "id": s["id"], "repo_id": s["repo_id"], "repo_name": f["repo_name"], "repo_path": f["repo_path"],
             "title": s["title"], "status": s["status"], "workspace": s["workspace"], "worktree_path": s["worktree_path"],
             "branch": s["branch"], "model": s["model"], "effort": s["effort"], "last_line": line,
             "backend": s["backend"],
             "pending": len(self.pending.get(s["id"], [])) + len(self.waiting.get(s["id"], [])),
             "answered": bool(turn and turn.answered_at is not None), "jobs": len(turn.jobs) if turn else 0,
             # 세션 목록에 보일 것(DV-432): 답을 기다리는 질문 수 · 마지막 턴의 컨텍스트(남은 %는 서버 화면이 계산)
-            "asks": len(self.store.open_asks(s["id"])),
+            "asks": f["asks"],
             "context_tokens": end.get("context_tokens"), "context_window": end.get("context_window"),
             "created_at": s["created_at"], "updated_at": s["updated_at"],
-            "schedule_id": self.store.schedule_of_session(s["id"]),  # 이 세션을 연 예약(DV-544, 없으면 None)
+            "schedule_id": f["schedule_id"],  # 이 세션을 연 예약(DV-544, 없으면 None)
             # 목록 아이콘(LEADER-581): 끝났는데 집주인이 아직 안 봄 · 마지막 턴이 에러로 끝남
             "unread": s.get("unread_at") is not None, "failed": end.get("status") == "error",
-            **BACKENDS[s["backend"]].summary(self, s),
+            **BACKENDS[s["backend"]].summary(self, s, f),
         }
 
     def _session(self, sid: int) -> dict:
@@ -1505,7 +1513,7 @@ class Engine:
         self._live_turn(sid, turn_id)
         if op == "list":
             keep = ("id", "repo_name", "title", "status", "workspace", "branch", "last_line", "updated_at")
-            return {"ok": True, "sessions": [{k: self.summary(x)[k] for k in keep} for x in self.store.sessions(None, 30)]}
+            return {"ok": True, "sessions": [{k: x[k] for k in keep} for x in self.summaries(self.store.sessions(None, 30))]}
         if op == "read":
             s = self._session(int(peer or 0))
             if answer is not None:

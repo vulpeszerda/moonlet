@@ -116,6 +116,7 @@ class OpenCodeBackend(GrokBackend):
     name, label, pick, agent = "opencode", "OpenCode", "repo", True
     options = ("model",)
     who = ("OpenCode가", "OpenCode를", "OpenCode는")
+    usage = True  # 요약에 비용·토큰 합(summary_facts)
 
     def _catalog(self):
         from . import BACKENDS
@@ -128,10 +129,9 @@ class OpenCodeBackend(GrokBackend):
     def check(self, engine, fields: dict) -> dict:
         return self._catalog().check(engine, fields)  # OpenRouter 채팅과 같은 모델 id·카탈로그
 
-    def summary(self, engine, s: dict) -> dict:
+    def summary(self, engine, s: dict, f: dict) -> dict:
         from .openrouter import short_name
-        cost, tokens = engine.store.session_usage(s["id"])
-        return {"cost_usd": cost, "tokens": tokens, "model_name": short_name(self.model(engine, s))}
+        return {"cost_usd": f["cost_usd"], "tokens": f["tokens"], "model_name": short_name(self.model(engine, s))}
 
     default_model = default_effort = None  # 모델은 엔진이 늘 골라 넘긴다(OpenRouter 기본 모델) — 배울 '기본'이 없다
 
