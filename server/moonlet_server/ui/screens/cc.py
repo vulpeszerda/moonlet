@@ -1290,24 +1290,26 @@ def waiting_node(waiting: dict | None) -> dict | None:
     [취소]는 말풍선마다 그 하나를 거둬 입력창으로 되돌린다(LEADER-700 — LEADER-680의 "지우기 없음"을 바꿈).
     [지금 보내기]는 기다리는 글을 모두 보내므로 맨 아래 말풍선 줄에 하나, 도는 턴에 바로 넣을 수 있을 때(엔진 now)만 — 모든 엔진 같은 뜻(LEADER-739).
     바로 넣을 길이 없는 엔진은 [지금 보내기]가 지금 답을 멈추고 보낸다 — 버튼 바로 왼쪽에 엔진 now_note 글(#595, UX-190).
-    멈추는 중이면 버튼 없이 그 글만. 글은 남는 너비를 채워 끝 정렬, 길면 두 줄로 접힌다(버튼을 밀지 않게)."""
+    멈추는 중이면 버튼 없이 그 글만. 글은 남는 너비를 채워 끝 정렬, 길면 두 줄로 접힌다(버튼을 밀지 않게).
+    말풍선과 그 아래 버튼 줄은 key를 단 한 덩이 — 앱이 새 말풍선은 펼치고 [취소]한 것만 접는다(issue #603)."""
     items = (waiting or {}).get("items") or []
     if not items:
         return None
     out = []
     for i, w in enumerate(items):
         last = i == len(items) - 1
-        out.append(row(
+        bubble = row(
             column(w.get("text") and text(w["text"], style="body_large", color="text", max_lines=6),
                    *[text(f"📎 {f}", style="label_medium", color="text_muted", max_lines=1) for f in w.get("files") or []],
                    bg="surface_container_high", radius="lg", padding=["sm", "md"], spacing="xs"),
             arrange="end", align="center", spacing="xs", width="fill", padding=["none", "none", "none", "xxl"],
-        ))
+        )
         note = last and waiting.get("now_note") and text(waiting["now_note"], style="label_medium", color="text_muted", max_lines=2,
                                                          align="end", weight=1)
         now = last and waiting.get("now") and button("지금 보내기", call("send_now"), variant="text")
-        out.append(row(button("취소", call("cancel_waiting", id=w["id"]), variant="text"), note, now,
-                       arrange="end", align="center", width="fill"))
+        buttons = row(button("취소", call("cancel_waiting", id=w["id"]), variant="text"), note, now,
+                      arrange="end", align="center", width="fill")
+        out.append(keyed(column(bubble, buttons, spacing="xs"), f"w:{w['id']}"))
     return column(*out, spacing="xs")
 
 
