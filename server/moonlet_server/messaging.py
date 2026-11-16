@@ -117,11 +117,16 @@ class Messenger:
             self._mark(device_id, message_id, "none", acked=False)
             return
 
-        result = await self._push.send(token, payload)
-        log.info("FCM 폴백 device=%s message=%s → %s", device_id, message_id, result)
-        if result == PushResult.INVALID_TOKEN:
-            self._clear_token(token)
-        self._mark(device_id, message_id, "fcm" if result == PushResult.SENT else "none", acked=False)
+        def settle(result: PushResult) -> None:
+            # FCM 접수(SENT)는 기기 수신이 아니다 — 채널만 적고 ack는 기기가 보낼 때까지 pending으로 둔다.
+            log.info("FCM 폴백 device=%s message=%s → %s", device_id, message_id, result)
+            if result == PushResult.INVALID_TOKEN:
+                self._clear_token(token)
+            self._mark(device_id, message_id, "fcm" if result == PushResult.SENT else "none", acked=False)
+
+        result = await self._push.send(token, payload, on_result=settle)
+        if result != PushResult.RETRYING:
+            settle(result)
 
     def _mark(self, device_id: str, message_id: str, channel: str, acked: bool) -> None:
         with self._db.open() as session:
