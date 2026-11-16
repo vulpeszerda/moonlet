@@ -661,20 +661,27 @@ def test_tf_unwoken_limit_line_has_summarize_button(client):
 
 
 def test_turn_end_line_shows_context_left_not_cost():
-    """턴 끝 줄: 금액은 빼고 컨텍스트 남은 %(DV-429). 20% 이하는 주황. 값이 없으면(옛 턴) 짐작하지 않고 시간만."""
+    """턴 끝 줄: 금액은 빼고 컨텍스트 남은 %(DV-429). 20% 이하는 주황. 값이 없으면(옛 턴) 짐작하지 않고 시간만.
+    '턴 끝' 머리말은 없고, 보일 값이 하나도 없으면 줄을 내지 않는다(#594)."""
+    from moonlet_server import cc_view
     from moonlet_server.ui.screens.cc import event_node
 
     def line(**d):
         return event_node({"kind": "turn_end", "data": {"status": "ok", "cost_usd": 0.62, "duration_ms": 22000, **d}})
     ev = line(context_tokens=74000, context_window=200000)
-    assert ev["text"] == "턴 끝 · 22초 · 컨텍스트 63% 남음" and ev["color"] == "text_muted" and "$" not in ev["text"]
+    assert ev["text"] == "22초 · 컨텍스트 63% 남음" and ev["color"] == "text_muted" and "$" not in ev["text"]
+    assert cc_view.line_item({"kind": "turn_end", "data": {"status": "ok", "duration_ms": 22000, "context_tokens": 74000,
+                                                           "context_window": 200000}}, None, None)["text"] == "22초 · 컨텍스트 63% 남음"
+    for empty in ({"status": "ok"}, {"status": "ok", "duration_ms": 0, "cost_usd": 0.62, "context_tokens": 74000}):
+        ev = {"kind": "turn_end", "data": empty}
+        assert event_node(ev) is None and cc_view.line_item(ev, None, None) is None
     assert line(context_tokens=160000, context_window=200000)["color"] == "warning"  # 딱 20%
     assert line(context_tokens=158000, context_window=200000)["color"] == "text_muted"  # 21%
     assert line(context_tokens=159000, context_window=200000)["text"].endswith("20% 남음")  # 79.5% 씀 → 올려 80%
     assert line(context_tokens=250000, context_window=200000)["text"].endswith("컨텍스트 0% 남음")
     assert line(context_tokens=10, context_window=1000000)["text"].endswith("컨텍스트 99% 남음")
-    assert line()["text"] == "턴 끝 · 22초"
-    assert line(context_tokens=74000, context_window=None)["text"] == "턴 끝 · 22초"
+    assert line()["text"] == "22초"
+    assert line(context_tokens=74000, context_window=None)["text"] == "22초"
 
 
 def test_server_does_not_import_engine():
@@ -831,8 +838,8 @@ def test_openrouter_chat_screens(client):
     chat = _screen(client, owner, "admin.cc/session", {"s": "10"}).json()
     texts = _texts(chat)
     assert texts.index("deepseek-chat") < texts.index("gpt-4o-mini")
-    assert "턴 끝 · 4초 · 입력 1,200 · 출력 340 토큰 · $0.0008" in texts
-    assert "턴 끝 · 3초 · 입력 1,610 · 출력 250 토큰 · $0.011" in texts  # 유효 숫자 둘
+    assert "4초 · 입력 1,200 · 출력 340 토큰 · $0.0008" in texts
+    assert "3초 · 입력 1,610 · 출력 250 토큰 · $0.011" in texts  # 유효 숫자 둘
     assert chat["subtitle"] == "내 차례 · 이 세션 $0.012 · 3.4천 토큰"
     chip = chat["composer"]["tools"][0]
     assert chip["label"] == "gpt-4o-mini" and chip["action"]["route"] == "admin.cc/models"

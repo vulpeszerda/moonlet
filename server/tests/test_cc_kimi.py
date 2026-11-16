@@ -182,7 +182,8 @@ def test_turn_end_carries_context_and_tokens(keng, krepo):
     other = new(keng, krepo, "#nowire")
     for end in (ends(keng, sid)[-1], ends(keng, other)[-1]):
         assert end["status"] == "ok" and end.get("context_tokens") is None and "usage" not in end
-        assert "컨텍스트" not in event_node({"kind": "turn_end", "data": end})["text"]
+        node = event_node({"kind": "turn_end", "data": end})  # 보일 값이 없으면 줄이 없다(#594)
+        assert node is None or "컨텍스트" not in node["text"]
 
 def test_first_turn_then_resume_by_session_id(keng, krepo, tmp_path):
     """레포 폴더에서(LEADER-623) · 첫 턴은 -S 없이, 워커 안내를 글 앞에 · 끝 줄의 세션 id로 다음 턴 -S(안내 없이)

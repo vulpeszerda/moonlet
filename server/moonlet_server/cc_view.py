@@ -167,7 +167,10 @@ def line_item(ev: dict, url, tf_info: dict | None) -> dict | None:
         if isinstance(d.get("usage"), dict):
             u = d["usage"]
             bits += [f"입력 {u.get('prompt_tokens') or 0:,} · 출력 {u.get('completion_tokens') or 0:,} 토큰", ui.money(d.get("cost_usd")) or ""]
-        return {"type": "line", "text": " · ".join(["턴 끝", *[b for b in bits if b]]),
+        bits = [b for b in bits if b]
+        if not bits:  # 보일 값이 없으면 줄을 내지 않는다(#594)
+            return None
+        return {"type": "line", "text": " · ".join(bits),
                 "tone": "warning" if left is not None and left <= ui.LOW_CONTEXT else "muted"}
     if kind == "notice":
         return {"type": "line", "text": ui.inline(d.get("text", "")), "tone": "muted"}
