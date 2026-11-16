@@ -11,7 +11,7 @@ import json
 import logging
 import random
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable
 from email.utils import parsedate_to_datetime
 from enum import StrEnum
@@ -236,3 +236,63 @@ class FcmPushSender:
             task.cancel()
         await asyncio.gather(*list(self._tasks), return_exceptions=True)
         await self._client.aclose()
+
+
+# 줄에 쌓일 수 있는 알림 수. 넘치면 새 알림은 보내지 않는다(알림 목록·화면에는 이미 남아 있다).
+PUSH_LANE_LIMIT = 500
+
+
+class PushLane:
+    """알림 푸시를 한 줄로 세워 뒤에서 보낸다(issue #587).
+
+    화면 갱신을 묶어 보내는 watcher가 FCM 응답을 기다리느라 다음 묶음을 늦추지 않게 한다.
+    한 프로세스에 하나를 두고 함께 쓰면, 한 줄이라 알림 만들기와 지우기(notice_clear)의 순서가 지켜진다(LEADER-512).
+    """
+
+    def __init__(self, push: PushSender, limit: int = PUSH_LANE_LIMIT):
+        self.push = push
+        self._limit = limit
+        self._queue: deque[tuple[str, dict[str, str], str, asyncio.Future[PushResult]]] = deque()
+        self._worker: asyncio.Task | None = None
+        self.stats: Counter[str] = Counter()
+
+    @classmethod
+    def wrap(cls, push: "PushSender | PushLane | None") -> "PushLane | None":
+        """이미 줄이면 그대로(함께 쓰는 줄), 아니면 새 줄."""
+        return push if push is None or isinstance(push, PushLane) else cls(push)
+
+    def submit(self, token: str, data: dict[str, str], label: str = "") -> asyncio.Future[PushResult]:
+        """줄에 세우고 바로 돌아온다. 결과가 필요하면 돌려준 future를 기다린다. label이 있으면 결과를 로그에 남긴다."""
+        future: asyncio.Future[PushResult] = asyncio.get_running_loop().create_future()
+        if len(self._queue) >= self._limit:
+            self.stats["dropped"] += 1
+            log.warning("푸시 줄이 가득 차 알림을 버림(%d개 대기) %s", len(self._queue), label)
+            future.set_result(PushResult.FAILED)
+            return future
+        self._queue.append((token, data, label, future))
+        self.stats["queue_max"] = max(self.stats["queue_max"], len(self._queue))
+        if self._worker is None or self._worker.done():
+            self._worker = asyncio.create_task(self._run())
+        return future
+
+    async def send(self, token: str, data: dict[str, str], on_result: OnResult | None = None) -> PushResult:
+        """줄 서서 보내고 결과를 기다린다(앞선 알림 뒤에 가야 하는 지우기 등)."""
+        return await self.submit(token, data)
+
+    async def _run(self) -> None:
+        while self._queue:
+            token, data, label, future = self._queue.popleft()
+            try:
+                result = await self.push.send(token, data)
+            except Exception:
+                log.exception("푸시 보내기 실패 %s", label)
+                result = PushResult.FAILED
+            if label:
+                log.info("%s → %s", label, result)
+            if not future.done():
+                future.set_result(result)
+
+    async def drain(self) -> None:
+        """줄이 빌 때까지 기다린다(테스트·종료용)."""
+        while self._worker is not None and not self._worker.done():
+            await asyncio.shield(self._worker)

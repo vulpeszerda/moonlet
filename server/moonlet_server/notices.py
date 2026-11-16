@@ -12,6 +12,7 @@ import logging
 from sqlalchemy import select
 
 from .models import Device
+from .push import PushLane
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +33,8 @@ def _params(raw) -> dict[str, str]:
 
 class NoticeBoard:
     def __init__(self, db, push):
-        self.db, self.push = db, push
+        # 알림 푸시 줄(#587): 지우기를 기다리지 않고, 앞서 줄 선 알림 만들기 뒤에 보낸다(main이 watcher와 같은 줄을 준다).
+        self.db, self.push = db, PushLane.wrap(push)
         self.shown: dict[str, tuple[set[int], str, dict[str, str]]] = {}  # tag → (받은 사람, 화면 경로, params)
         self.tickets: dict[str, set[str]] = {}  # tf 티켓 → 그 소식을 실은 알림 tag
 
@@ -74,5 +76,4 @@ class NoticeBoard:
             tokens = list(session.scalars(select(Device.push_token).where(
                 Device.user_id.in_(entry[0]), Device.platform == "android", Device.push_token.is_not(None))))
         for token in tokens:
-            result = await self.push.send(token, clear_payload(tag))
-            log.info("알림 지우기 %s → %s", tag, result)
+            self.push.submit(token, clear_payload(tag), label=f"알림 지우기 {tag}")

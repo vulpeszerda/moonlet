@@ -23,9 +23,12 @@ import httpx
 from sqlalchemy import select
 
 from .models import Device, User
+from .push import PushLane
 
 log = logging.getLogger(__name__)
 TOPIC = "admin.cc"
+# 묶음의 화면 갱신이 같은 묶음 알림 푸시(FCM 첫 시도)를 기다리는 최대 시간(#587, LEADER-512 순서)
+PUSH_ORDER_GRACE = 2.0
 ENGINE_MAX = 200  # 엔진 목록 API(/v1/sessions·/v1/sessions/{id}/events)가 한 번에 주는 최대 개수
 
 
@@ -345,7 +348,8 @@ class CcWatcher:
     """
 
     def __init__(self, settings, db, hub, push=None, retry_seconds: float = 5.0, flush_seconds: float = 1.0, notices=None, engine=None):
-        self.settings, self.db, self.hub, self.push = settings, db, hub, push
+        self.settings, self.db, self.hub = settings, db, hub
+        self.push = PushLane.wrap(push)  # 알림 푸시 줄 — 화면 갱신 묶음이 FCM을 기다리지 않게(#587)
         self.board = notices  # notices.NoticeBoard — 해결된 알림 지우기
         self.engine = engine  # 없으면 묶음마다 EngineClient(settings)
         self.retry_seconds, self.flush_seconds = retry_seconds, flush_seconds
@@ -486,12 +490,15 @@ class CcWatcher:
             tokens = list(session.scalars(select(Device.push_token).where(
                 Device.user_id.in_(owners), Device.platform == "android", Device.push_token.is_not(None)))) if notices else []
         # 푸시를 화면 갱신보다 먼저 보낸다: 그 세션을 보고 있던 기기가 갱신으로 화면을 다시 열면 바로 지워진다(LEADER-512).
+        # 다만 FCM이 늦거나 멈춰도 화면 갱신은 PUSH_ORDER_GRACE까지만 기다린다(#587). 지우기는 같은 푸시 줄 뒤에 서서 늦은 알림도 지운다.
+        sent = []
         for payload in notices:
             if self.board is not None:
                 self.board.record(payload, owners)
             for token in tokens:
-                result = await self.push.send(token, payload)
-                log.info("그리핀 알림 %s → %s", payload["tag"], result)
+                sent.append(self.push.submit(token, payload, label=f"그리핀 알림 {payload['tag']}"))
+        if sent:
+            await asyncio.wait(sent, timeout=PUSH_ORDER_GRACE)
         # 바뀐 세션 줄(새 앱 저장소)을 화면 알림보다 먼저 — 옛 앱은 모르는 type이라 버리고, 아래 ui 알림으로 지금처럼 다시 받는다
         if event is not None:
             await self.hub.broadcast(event, user_ids=owners)

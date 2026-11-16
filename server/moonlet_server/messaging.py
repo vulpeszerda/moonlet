@@ -22,6 +22,8 @@ from .realtime import ConnectionHub
 log = logging.getLogger(__name__)
 
 PENDING_REPLAY_WINDOW = timedelta(days=7)
+# 다시 연결했을 때 ack를 함께 기다리는 메시지 수(연결 큐 QUEUE_LIMIT보다 훨씬 작게)
+REPLAY_BATCH = 16
 
 # 사람끼리 보낸 메시지의 kind. 보내기는 없앴고(UP-90), 남은 기록은 지우지 않고 알림 목록·수에서만 거른다.
 PERSON_KIND = "message"
@@ -66,6 +68,7 @@ class Messenger:
         self._push = push
         self._ack_timeout = ack_timeout
         self._tasks: set[asyncio.Task] = set()
+        self._replaying: dict[str, asyncio.Task] = {}
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -178,8 +181,28 @@ class Messenger:
                 .order_by(Message.created_at)
             )
             payloads = [message_payload(d.message) for d in deliveries]
-        for payload in payloads:
-            self._spawn(self._replay(device_id, payload))
+        if not payloads:
+            return
+        # 기기마다 다시 보내기 하나만, REPLAY_BATCH개씩 묶어 보낸다 — 쌓인 pending이 많아도 태스크·큐가 늘지 않는다(#587).
+        previous = self._replaying.pop(device_id, None)
+        if previous is not None:
+            previous.cancel()
+        task = asyncio.create_task(self._replay_all(device_id, payloads))
+        self._replaying[device_id] = task
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+        def forget(t: asyncio.Task) -> None:
+            if self._replaying.get(device_id) is t:
+                del self._replaying[device_id]
+
+        task.add_done_callback(forget)
+
+    async def _replay_all(self, device_id: str, payloads: list[dict[str, str]]) -> None:
+        for start in range(0, len(payloads), REPLAY_BATCH):
+            if not self._hub.is_connected(device_id):
+                return  # 다음 연결 때 남은 것부터 다시
+            await asyncio.gather(*(self._replay(device_id, p) for p in payloads[start:start + REPLAY_BATCH]))
 
     async def _replay(self, device_id: str, payload: dict[str, str]) -> None:
         if await self._hub.send_and_wait_ack(

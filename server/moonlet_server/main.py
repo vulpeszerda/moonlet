@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -13,7 +14,7 @@ from .config import Settings, get_settings
 from .db import Database
 from .messaging import Messenger
 from .notices import NoticeBoard
-from .push import FcmPushSender, NullPushSender, PushSender
+from .push import FcmPushSender, NullPushSender, PushLane, PushSender
 from .rc import RemoteControl
 from .rc_local import LocalRcServer, ensure_token
 from .realtime import ConnectionHub
@@ -84,15 +85,18 @@ def create_app(
         app.state.cc = EngineClient(settings)
         # 그리핀이 보낸 지시의 보고·결정은 그 대화로 돌려보낸다(AR-32) — 그래서 tf watch가 엔진 손님을 쥔다
         # 보낸 notice 알림을 기억했다가 해결되면(화면을 엶·결정에 답함) 모든 기기에서 지운다(LEADER-512)
-        notices = app.state.notices = NoticeBoard(db, push)
-        tf_watcher = TfWatcher(settings, db, app.state.hub, push, cc=app.state.cc, notices=notices) if settings.tf_watch else None
+        # 알림 푸시는 한 줄로 뒤에서 보낸다 — 화면 갱신이 FCM을 기다리지 않고, 만들기·지우기 순서는 줄이 지킨다(#587).
+        # 메시지 전달(Messenger)은 기기마다 따로 돌며 FCM 결과로 토큰을 정리하므로 줄을 쓰지 않는다.
+        lane = app.state.push_lane = PushLane(push)
+        notices = app.state.notices = NoticeBoard(db, lane)
+        tf_watcher = TfWatcher(settings, db, app.state.hub, lane, cc=app.state.cc, notices=notices) if settings.tf_watch else None
         if tf_watcher:
             tf_watcher.start()
         app.state.studio = ToolCli(settings)
-        studio_watcher = StudioWatcher(settings, db, app.state.hub, push, notices=notices) if settings.studio_watch else None
+        studio_watcher = StudioWatcher(settings, db, app.state.hub, lane, notices=notices) if settings.studio_watch else None
         if studio_watcher:
             studio_watcher.start()
-        cc_watcher = CcWatcher(settings, db, app.state.hub, push, notices=notices, engine=app.state.cc) if settings.cc_watch else None
+        cc_watcher = CcWatcher(settings, db, app.state.hub, lane, notices=notices, engine=app.state.cc) if settings.cc_watch else None
         app.state.cc_watcher = cc_watcher  # 서버 동작이 그리핀 목록을 바꾸면 다음 묶음에 cc 이벤트를(cc.touch, DV-922 2단계)
         if cc_watcher:
             cc_watcher.start()
@@ -113,6 +117,10 @@ def create_app(
             await cc_watcher.close()
         app.state.claude_login.close()
         await app.state.messenger.drain()
+        try:
+            await asyncio.wait_for(lane.drain(), 10)  # FCM이 멈춰 있어도 종료를 오래 막지 않게
+        except asyncio.TimeoutError:
+            log.warning("종료: 푸시 줄에 남은 알림을 보내지 못함")
         if isinstance(push, FcmPushSender):
             await push.aclose()
         await usage_rollup.close()

@@ -34,7 +34,7 @@ from sqlalchemy.orm import Session
 from .cc import EngineError, EngineOff
 from .messaging import record_notice
 from .models import Device, Record, User
-from .push import PushSender
+from .push import PushLane, PushSender
 
 log = logging.getLogger(__name__)
 
@@ -358,7 +358,7 @@ class TfWatcher:
         self.settings = settings
         self.db = db
         self.hub = hub
-        self.push = push
+        self.push = PushLane.wrap(push)  # 알림 푸시 줄 — 화면 갱신 묶음이 FCM을 기다리지 않게(#587)
         self.notices = notices  # notices.NoticeBoard — 해결된 알림 지우기
         self.cc = cc  # cc.EngineClient(그리핀 세션 엔진). None이면 그리핀 연결을 하지 않는다
         self.cli = TfCli(settings)
@@ -557,12 +557,10 @@ class TfWatcher:
                 log.info("tf 의견 요청 %s %s는 그리핀 대화로 알림", node.id, item["id"])
                 continue
             for token in tokens:
-                result = await self.push.send(token, ask_payload(node, item))
-                log.info("tf 의견 요청 알림 %s %s → %s", node.id, item["id"], result)
+                self.push.submit(token, ask_payload(node, item), label=f"tf 의견 요청 알림 {node.id} {item['id']}")
         for ticket in gone:
             for token in tokens:
-                result = await self.push.send(token, clear_payload(ticket))
-                log.info("tf 의견 요청 알림 지우기 %s %s → %s", node.id, ticket, result)
+                self.push.submit(token, clear_payload(ticket), label=f"tf 의견 요청 알림 지우기 {node.id} {ticket}")
         if self.notices is not None:
             await self.notices.resolve_tickets(gone)
 

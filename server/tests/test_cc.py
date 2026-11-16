@@ -1164,6 +1164,7 @@ def test_notice_cleared_on_all_devices_when_session_opened(client):
     assert _screen(client, owner, "admin.cc/session", {"s": "8"}).status_code == 200
     assert push.sent == []  # 다른 세션
     assert _screen(client, owner, "admin.cc/session", {"s": "7", "pages": "2"}).status_code == 200
+    client.portal.call(board.push.drain)
     assert sorted(push.sent) == [("tok-android-0001", {"type": "notice_clear", "tag": "cc:7"}),
                                  ("tok-android-0003", {"type": "notice_clear", "tag": "cc:7"})]
     push.sent.clear()
@@ -1184,6 +1185,7 @@ def test_notice_cleared_when_linked_tf_decision_answered(client):
     client.portal.call(board.resolve_tickets, ["UP-2"])
     assert push.sent == []
     client.portal.call(board.resolve_tickets, ["UP-1"])
+    client.portal.call(board.push.drain)  # 지우기는 푸시 줄에서 뒤에 간다(#587)
     assert push.sent == [("tok-a", {"type": "notice_clear", "tag": "cc:5"})]
 
 
