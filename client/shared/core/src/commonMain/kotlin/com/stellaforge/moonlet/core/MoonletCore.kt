@@ -38,15 +38,18 @@ import com.stellaforge.moonlet.core.update.UpdateManager
 import com.stellaforge.moonlet.core.usage.UsageTracker
 import com.stellaforge.moonlet.core.vpn.VpnManager
 import com.stellaforge.moonlet.core.vpn.VpnTunnel
+import kotlin.concurrent.Volatile
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 플랫폼 앱이 진입점에서 채워 넘기는 의존성.
@@ -109,7 +112,7 @@ class MoonletCore(private val platform: PlatformServices) {
     val griffinCache = GriffinCache(platform.griffinStore, scope)
     val claude = ClaudeAuthRepository(api)
 
-    val messages = MessageCenter(api, MessageDeduplicator(platform.dedupStore), device)
+    val messages = MessageCenter(api, MessageDeduplicator(platform.dedupStore), device, session)
     val realtime = RealtimeClient(
         baseUrl = { route.current },
         credentials = {
@@ -157,9 +160,26 @@ class MoonletCore(private val platform: PlatformServices) {
     val badges = MutableStateFlow<Map<String, Int>>(emptyMap())
 
     fun refreshBadges() {
-        if (session.state.value !is SessionState.SignedIn) return
         // 옛 서버(엔드포인트 없음)나 네트워크 오류면 직전 값을 둔다 — 뱃지 때문에 화면이 깨지지 않게.
-        scope.launch { runCatching { api.menuBadges() }.onSuccess { badges.value = it.badges } }
+        // 받는 사이 로그인이 바뀌었으면 쓰지 않는다(#579).
+        launchForUser { session.forCurrentUser({ api.menuBadges() }) { badges.value = it.badges } }
+    }
+
+    /** 로그인한 사용자의 작업. 세션이 끝나면 함께 취소된다. 로그인하지 않았으면 돌리지 않는다. */
+    @Volatile
+    private var userJob: Job? = null
+
+    private fun launchForUser(block: suspend CoroutineScope.() -> Unit) {
+        val job = userJob ?: return
+        scope.launch(job) {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 사용자 범위 작업의 네트워크 실패는 다음 기회에 다시 한다
+            }
+        }
     }
 
     /** 주소 확인 한 번 = 직접 후보마다 한 줄(target `lan`·`lan-a`·`ts`) + 공개 한 줄(성공 200·실패 0). 1주 뒤 중앙값을 비교한다(AR-36 9절). */
@@ -183,18 +203,12 @@ class MoonletCore(private val platform: PlatformServices) {
                 realtime.switchServer()
             }
         }
-        session.beforeSignOut = {
-            vpn.disconnect()
-            messages.unregisterDevice()
-            griffinCache.clear()
-            griffinData.clear()
-        }
-        scope.launch {
-            session.state
-                .map { it is SessionState.SignedIn }
-                .distinctUntilChanged()
-                .collect { signedIn -> if (signedIn) onSignedIn() else onSignedOut() }
-        }
+        // 로그아웃 때만, 토큰이 아직 유효할 때 하는 네트워크 정리. 실패해도 아래 로컬 정리는 한다.
+        session.beforeSignOut = { messages.unregisterDevice() }
+        // 로그아웃·만료·계정 비활성화 모두 지나는 로컬 정리(#579)
+        session.onSessionEnded = ::onSignedOut
+        // 로그인마다(같은 사람이 다시 로그인해도 새 세대) 사용자 범위 작업을 새로 시작한다. 정리와 같은 잠금 안에서 불린다.
+        session.onSessionStarted = { onSignedIn() }
         // VPN 권한이 빠지면(역할 변경) 터널을 내린다. 서버도 노드에서 이 기기를 지우므로 붙어 있어 봐야 통신이 안 된다.
         // 세션 복원 중(Restoring)에는 판단하지 않는다 — 부팅 시 '항상 켜기'로 올라온 터널을 내리지 않도록.
         scope.launch {
@@ -226,28 +240,37 @@ class MoonletCore(private val platform: PlatformServices) {
         scope.launch { session.restore() }
     }
 
+    /** 세션 잠금 안에서 불린다 — 오래 걸리는 일은 띄우기만 한다. */
     private fun onSignedIn() {
+        userJob?.cancel()
+        userJob = SupervisorJob(scope.coroutineContext[Job])
         // 앱이 살아 있는 동안 웹소켓은 항상 붙어 있게 한다.
         realtime.start(scope)
-        scope.launch { runCatching { messages.registerDevice(platform.pushTokens?.currentToken()) } }
-        scope.launch { runCatching { messages.refreshInbox() } }
+        launchForUser { messages.registerDevice(platform.pushTokens?.currentToken()) }
+        launchForUser { messages.refreshInbox() }
         scope.launch { updates.check() }
         refreshBadges()
         usage.track("app_start", detail = "cold")
         scope.launch { usage.flush() }
     }
 
-    private fun onSignedOut() {
+    /** 세션 잠금 안에서 불린다 — 세션을 다시 부르지 않는다. 그 사이 사용자 범위 결과는 쓰이지 않는다. */
+    private suspend fun onSignedOut() {
+        userJob?.cancel()
+        userJob = null
         badges.value = emptyMap()
         realtime.stop()
         messages.clear()
         vpn.clear()
+        griffinCache.clear()
+        // 그리핀 저장소는 화면(메인 스레드)이 읽고 고친다
+        withContext(Dispatchers.Main) { griffinData.clear() }
+        vpn.disconnect()
     }
 
     /** 플랫폼이 새 푸시 토큰을 받았을 때(FCM onNewToken 등). */
     fun onPushTokenChanged(token: String) {
-        if (session.state.value !is SessionState.SignedIn) return
-        scope.launch { runCatching { messages.registerDevice(token) } }
+        launchForUser { messages.registerDevice(token) }
     }
 
     /** 앱이 포그라운드로 돌아왔을 때. 끊겨 있던 웹소켓을 바로 다시 붙이고 업데이트를 확인한다. */
