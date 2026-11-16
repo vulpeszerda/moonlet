@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -85,6 +85,21 @@ def list_messages(user: MessagesUser, session: SessionDep, limit: int = 50) -> l
         .limit(min(limit, 200))
     )
     return [MessageOut(**message_payload(m)) for m in messages]
+
+
+class NoticeStateOut(BaseModel):
+    kind: str  # notice | tf_ask
+    tag: str  # notice는 푸시 tag, tf_ask는 티켓 번호
+    state: str  # active | read | resolved
+    rev: int  # 푸시의 rev와 같다 — 클수록 새 소식
+    expires: int  # 밀리초. 이 뒤에 온 만들기 푸시는 띄우지 않는다
+
+
+@router.get("/notices")
+def list_notices(user: CurrentUser, request: Request) -> list[NoticeStateOut]:
+    """기기에 뜨는 작업 알림의 상태(지운 표지 포함, issue #589). 앱이 시작·복귀 때 불러 놓친 지우기 푸시를 맞춘다."""
+    board = getattr(request.app.state, "notices", None)
+    return [] if board is None else [NoticeStateOut(**s) for s in board.states(user.id)]
 
 
 @router.post("/messages/ack", status_code=status.HTTP_204_NO_CONTENT)

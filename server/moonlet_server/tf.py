@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 from .cc import EngineError, EngineOff
 from .messaging import record_notice
 from .models import Device, Record, User
+from .notices import RESOLVED, TF_ASK
 from .push import PushLane, PushSender
 
 log = logging.getLogger(__name__)
@@ -563,11 +564,17 @@ class TfWatcher:
             if item["id"] in skip:
                 log.info("tf 의견 요청 %s %s는 그리핀 대화로 알림", node.id, item["id"])
                 continue
+            payload = ask_payload(node, item)
+            if self.notices is not None:  # 남기고 순서 표지(rev)를 붙인다(#589)
+                payload = self.notices.record(payload, user_ids, kind=TF_ASK)
             for token in tokens:
-                self.push.submit(token, ask_payload(node, item), label=f"tf 의견 요청 알림 {node.id} {item['id']}")
+                self.push.submit(token, payload, label=f"tf 의견 요청 알림 {node.id} {item['id']}")
+        # 표지가 없는 것(기능을 켜기 전·#589 전에 보낸 요청)은 표지 없이 지운다 — 앱은 그대로 지운다
+        settled = self.notices.settle(TF_ASK, gone, RESOLVED) if self.notices is not None else {}
         for ticket in gone:
+            payload = clear_payload(ticket, settled[ticket][1] if ticket in settled else None)
             for token in tokens:
-                self.push.submit(token, clear_payload(ticket), label=f"tf 의견 요청 알림 지우기 {node.id} {ticket}")
+                self.push.submit(token, payload, label=f"tf 의견 요청 알림 지우기 {node.id} {ticket}")
         if self.notices is not None:
             await self.notices.resolve_tickets(gone)
 
@@ -641,10 +648,10 @@ def griffin_item(tid: str, kind: str, item: dict | None) -> dict:
             "choices": [] if report else item_choices(item)[:10], "question": body_text(item)[:2000]}
 
 
-def clear_payload(ticket: str) -> dict[str, str]:
+def clear_payload(ticket: str, mark: dict[str, str] | None = None) -> dict[str, str]:
     """더는 답을 기다리지 않는 의견 요청의 알림을 지우라는 조용한 푸시. 새 알림은 띄우지 않는다.
-    `id`가 없어 옛 앱은 무시한다."""
-    return {"type": "tf_ask_clear", "ticket": ticket}
+    `id`가 없어 옛 앱은 무시한다. mark(rev·expires, notices.py)가 있으면 앱이 그보다 늦은 만들기를 지우지 않는다."""
+    return {"type": "tf_ask_clear", "ticket": ticket, **(mark or {})}
 
 
 def ask_payload(node: Node, item: dict) -> dict[str, str]:

@@ -13,6 +13,7 @@ import com.stellaforge.moonlet.core.PlatformServices
 import com.stellaforge.moonlet.core.griffin.FileGriffinStore
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
+import com.stellaforge.moonlet.core.messaging.NoticeLedger
 import com.stellaforge.moonlet.android.update.InstallResultReceiver
 import com.stellaforge.moonlet.android.update.PackageInstallerUpdater
 import com.stellaforge.moonlet.android.vpn.VpnForegroundService
@@ -54,7 +55,7 @@ class MoonletApplication : Application() {
     val isInForeground: Boolean
         get() = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
-    val notifier by lazy { MessageNotifier(this) }
+    val notifier by lazy { MessageNotifier(this, NoticeLedger(FileDedupStore(File(filesDir, "messaging/notices.ledger").path))) }
 
     val vpnTunnel by lazy { WireGuardVpnTunnel(this) }
 
@@ -89,6 +90,8 @@ class MoonletApplication : Application() {
             override fun onStart(owner: LifecycleOwner) {
                 core.onForeground()
                 InstallResultReceiver.showPendingConfirm(this@MoonletApplication)
+                // 푸시를 놓쳤거나(기기 꺼짐·FCM 지연) 서버가 다시 켜진 뒤의 지우기를 서버 상태로 맞춘다(#589)
+                core.scope.launch { core.messages.noticeStates()?.let { notifier.sync(it) } }
             }
         })
     }

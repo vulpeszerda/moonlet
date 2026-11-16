@@ -234,3 +234,35 @@ class UsageEvent(Base):
     detail: Mapped[str | None] = mapped_column(String(64))  # 메서드 · 동작 이름 · 오류 종류/클래스
     status: Mapped[int | None]
     ms: Mapped[int | None]
+
+
+class NoticeState(Base):
+    """기기에 뜨는 작업 알림(type=notice·tf_ask) 하나 × 받는 사람의 상태(notices.py, issue #589).
+
+    revision이 클수록 새 소식이다 — 푸시와 HTTP 조회가 같은 (kind, tag, revision)을 실어, 앱이 늦게 온 옛 만들기·지우기를 버린다.
+    시각은 시간대 문제를 피하려 밀리초 정수로 둔다. 새 표라 운영 DB의 기존 표를 바꾸지 않는다(UP-76).
+    """
+
+    __tablename__ = "notice_states"
+    __table_args__ = (UniqueConstraint("user_id", "kind", "tag"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # notice | tf_ask
+    tag: Mapped[str] = mapped_column(String(200))  # notice는 payload tag, tf_ask는 티켓 번호
+    revision: Mapped[int]
+    state: Mapped[str] = mapped_column(String(16))  # active | read(그 사람이 화면을 엶) | resolved(일이 해결됨)
+    route: Mapped[str] = mapped_column(String(128), default="")  # 열면 읽음으로 칠 화면(tf_ask는 비움)
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    expires_ms: Mapped[int]  # 이 뒤에 도착한 만들기 푸시는 새 알림으로 띄우지 않는다
+    updated_ms: Mapped[int] = mapped_column(index=True)
+
+
+class NoticeLink(Base):
+    """tf 티켓 소식을 실은 알림 tag — 티켓이 답해지면 그 알림을 해결로 친다(LEADER-512). 알림보다 먼저 맺어질 수 있다."""
+
+    __tablename__ = "notice_links"
+
+    ticket: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tag: Mapped[str] = mapped_column(String(200), primary_key=True)
+    created_ms: Mapped[int]

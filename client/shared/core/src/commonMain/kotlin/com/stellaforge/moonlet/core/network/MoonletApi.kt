@@ -20,6 +20,7 @@ import com.stellaforge.moonlet.core.griffin.PageFormRequest
 import com.stellaforge.moonlet.core.messaging.AckRequest
 import com.stellaforge.moonlet.core.messaging.DeviceRegisterRequest
 import com.stellaforge.moonlet.core.messaging.InboxMessage
+import com.stellaforge.moonlet.core.messaging.NoticeState
 import com.stellaforge.moonlet.core.model.DevLoginRequest
 import com.stellaforge.moonlet.core.update.AppRelease
 import com.stellaforge.moonlet.core.model.GoogleLoginRequest
@@ -211,6 +212,9 @@ class MoonletApi(
 
     internal suspend fun ackMessages(request: AckRequest): Unit =
         call(HttpMethod.Post, "api/messages/ack") { setBody(request) }
+
+    /** 기기 알림 상태(지운 표지 포함, issue #589). */
+    internal suspend fun notices(): List<NoticeState> = call(HttpMethod.Get, "api/notices")
 
     // ---- 앱 업데이트 ----
     suspend fun latestRelease(platform: String): AppRelease = call(HttpMethod.Get, "api/app/$platform/latest")

@@ -497,8 +497,8 @@ class CcWatcher:
         # 다만 FCM이 늦거나 멈춰도 화면 갱신은 PUSH_ORDER_GRACE까지만 기다린다(#587). 지우기는 같은 푸시 줄 뒤에 서서 늦은 알림도 지운다.
         sent = []
         for payload in notices:
-            if self.board is not None:
-                self.board.record(payload, owners)
+            if self.board is not None:  # 남기고 순서 표지(rev)를 붙인다(#589)
+                payload = self.board.record(payload, owners)
             for token in tokens:
                 sent.append(self.push.submit(token, payload, label=f"그리핀 알림 {payload['tag']}"))
         if sent:

@@ -6,7 +6,10 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from sqlalchemy import select
+
 from moonlet_server import tf
+from moonlet_server.models import NoticeLink
 from moonlet_server.notices import NoticeBoard
 from moonlet_server.tf import TfWatcher, load_nodes
 from moonlet_server.ui.nodes import COMMAND_TYPES, NODE_TYPES, SPACE
@@ -1814,13 +1817,17 @@ def test_griffin_gets_linked_tickets_and_one_push(env):
     assert len(cc.notified) == 2
 
     # 대화로 넘긴 결정(UP-11)에 답하면 그 대화의 알림(cc:7)도 지운다(LEADER-512). 보고(UP-13)는 묶지 않는다.
-    assert board.tickets == {"UP-11": {"cc:7"}}
+    with app.state.db.open() as session:
+        assert [(x.ticket, x.tag) for x in session.scalars(select(NoticeLink))] == [("UP-11", "cc:7")]
     owner_id = next(iter(tf.users_for_instance(app.state.db.open(), root.instance)))
     board.record({"type": "notice", "tag": "cc:7", "route": "admin.cc/session", "params": '{"s": 7}'}, {owner_id})
     push.sent.clear()
     _set_board_inbox(bin_dir, [t for t in [*BOARD["inbox"], *new] if t["id"] != "UP-11"])
     asyncio.run(watcher.notify_asks(root))
-    assert push.sent == [("tok", {"type": "tf_ask_clear", "ticket": "UP-11"}), ("tok", {"type": "notice_clear", "tag": "cc:7"})]
+    # UP-11은 tf 푸시를 보내지 않아(대화로 감) 표지 없이 지운다. 그리핀 알림 지우기는 rev를 싣는다(#589).
+    assert [(t, {k: v for k, v in d.items() if k not in ("rev", "expires")}) for t, d in push.sent] == [
+        ("tok", {"type": "tf_ask_clear", "ticket": "UP-11"}), ("tok", {"type": "notice_clear", "tag": "cc:7"})]
+    assert "rev" not in push.sent[0][1] and push.sent[1][1]["rev"].isdigit()
 
 
 def test_griffin_off_falls_back_to_tf_push(env):
