@@ -61,9 +61,22 @@ internal interface Chunks : AutoCloseable {
 internal class PickedImage(val name: String, val mime: String, val size: Long?, val open: () -> Chunks) {
     constructor(name: String, mime: String, bytes: ByteArray) : this(name, mime, bytes.size.toLong(), { bytes.chunks() })
 
-    /** 통째로 읽는다 — 사진 미리보기, 나누지 않고 올릴 때. */
-    fun bytes(): ByteArray = open().use { c -> generateSequence { c.next(1 shl 20) }.fold(ByteArray(0)) { a, b -> a + b } }
+    /** 통째로 읽는다 — 사진 미리보기, 나누지 않고 올릴 때. 조각을 다 읽은 뒤 한 번만 이어 붙인다(조각마다 앞을 다시 복사하지 않게, #585). */
+    fun bytes(): ByteArray = open().use { c ->
+        val parts = generateSequence { c.next(1 shl 20) }.toList()
+        val out = ByteArray(parts.sumOf { it.size })
+        var at = 0
+        parts.forEach {
+            it.copyInto(out, at)
+            at += it.size
+        }
+        out
+    }
 }
+
+/** 사진이면 미리보기 바이트를 화면 스레드 밖에서 읽는다(#585 — 큰 사진을 고른 순간 화면이 멈추지 않게). 사진이 아니거나 못 읽으면 null. */
+internal suspend fun PickedImage.thumbBytes(): ByteArray? =
+    if (!mime.startsWith("image/")) null else withContext(Dispatchers.Default) { runCatching { bytes() }.getOrNull() }
 
 private fun ByteArray.chunks(): Chunks = object : Chunks {
     var at = 0
@@ -195,11 +208,8 @@ internal fun rememberAttach(node: JsonObject, scope: RenderScope, thumbs: Mutabl
             scope.onEdit(id, JsonArray(current + take.map { it.toJson() }))
             return@attach
         }
-        val slots = take.map { p ->
-            val key = Random.nextLong().toULong().toString(36)
-            if (p.mime.startsWith("image/")) runCatching { p.bytes() }.getOrNull()?.let { thumbs[key] = it }
-            p to key
-        }
+        val slots = take.map { p -> p to Random.nextLong().toULong().toString(36) }
+        co.launch { for ((p, key) in slots) p.thumbBytes()?.let { thumbs[key] = it } }
         scope.onEdit(id, JsonArray(current + slots.map { (p, key) ->
             buildJsonObject {
                 put("name", JsonPrimitive(p.name)); put("mime", JsonPrimitive(p.mime))

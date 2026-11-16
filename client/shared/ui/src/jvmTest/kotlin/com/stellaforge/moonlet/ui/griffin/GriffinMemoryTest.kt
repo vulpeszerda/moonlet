@@ -16,8 +16,10 @@ import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.griffin.ChatItem
 import com.stellaforge.moonlet.core.griffin.DocBlock
 import com.stellaforge.moonlet.core.griffin.FileGriffinStore
+import com.stellaforge.moonlet.core.griffin.ComposerSpec
 import com.stellaforge.moonlet.core.griffin.GriffinCache
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.GriffinStore
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.LiveTurn
 import com.stellaforge.moonlet.core.griffin.OpResult
@@ -83,8 +85,54 @@ class GriffinMemoryTest {
     private fun dir() = Files.createTempDirectory("griffin-memory").toFile()
 
     /** 쓰기를 기다리지 않는 기기 기억(시험은 바로 써야 다음 "앱 실행"이 읽는다). */
-    private fun cache(dir: File) = GriffinCache(FileGriffinStore(dir.path), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, gap = 0)
-        .apply { open("https://moonlet.test|1") }.handle()
+    private fun cache(dir: File, store: GriffinStore = FileGriffinStore(dir.path)) =
+        GriffinCache(store, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, gap = 0, reader = Dispatchers.Unconfined)
+            .apply { open("https://moonlet.test|1") }.handle()
+
+    /** 디스크를 몇 번 읽었나 센다. */
+    private class Counting(dir: File) : GriffinStore {
+        private val file = FileGriffinStore(dir.path)
+        var reads = 0
+        override fun read(name: String) = file.read(name).also { reads++ }
+        override fun write(name: String, value: String?) = file.write(name, value)
+        override fun clear() = file.clear()
+    }
+
+    @Test
+    fun creatingSessionOnScreenDoesNotReadDiskAndLateRestoreKeepsWhatWasTouched() = runBlocking {
+        val d = dir()
+        GriffinSession(Repo(conversation(4)), 3, CoroutineScope(Dispatchers.Unconfined), cache = cache(d)).apply {
+            load()
+            text = androidx.compose.ui.text.input.TextFieldValue("쓰다 만 글")
+        }
+        // 앱을 껐다 켬: 화면(컴포지션)에서 세션 상태를 만들 때는 디스크를 보지 않는다(#585)
+        val store = Counting(d)
+        val signedIn = cache(d, store) // 로그인 때 기기 주인 확인(#580)으로 한 번 읽는다
+        val reads = store.reads
+        val opened = GriffinSession(Repo(conversation(4)), 3, CoroutineScope(Dispatchers.Unconfined), cache = signedIn)
+        assertEquals(reads, store.reads, "만들 때 디스크를 읽지 않는다")
+        assertNull(opened.view)
+        opened.restore()
+        assertTrue(store.reads > reads)
+        assertEquals(conversation(4).items.map { it.key }, opened.view?.items?.map { it.key }, "화면 밖에서 읽어 채운다")
+        assertTrue(opened.stale)
+        assertEquals("쓰다 만 글", opened.text.text)
+        // 같은 실행에서 다시 열면 메모리에서 바로
+        val c = cache(d, store)
+        GriffinSession(Repo(conversation(4)), 3, CoroutineScope(Dispatchers.Unconfined), cache = c).restore()
+        val before = store.reads
+        val again = GriffinSession(Repo(conversation(4)), 3, CoroutineScope(Dispatchers.Unconfined), cache = c)
+        assertNotNull(again.view, "이 실행이 읽은 것은 만들자마자 보인다")
+        assertEquals("쓰다 만 글", again.text.text)
+        assertEquals(before, store.reads)
+        // 읽기가 늦게 끝나도 그새 사람이 쓴 글·보인 대화를 덮지 않는다
+        val late = GriffinSession(Repo(conversation(4)), 3, CoroutineScope(Dispatchers.Unconfined), cache = cache(d))
+        late.seed(GriffinHandoff(PendingSend(key = "c1", text = "보낸 글", files = emptyList()), "새 제목", null, ComposerSpec(), focused = false))
+        late.text = androidx.compose.ui.text.input.TextFieldValue("새로 쓴 글")
+        late.restore()
+        assertEquals("새로 쓴 글", late.text.text)
+        assertEquals("새 제목", late.view?.title, "넘겨받은 대화를 기기 기억으로 바꾸지 않는다")
+    }
 
     @Test
     fun reopenShowsSavedConversationAndDraftThenFetchesOnlyChanges() = runBlocking {
@@ -100,6 +148,7 @@ class GriffinMemoryTest {
         val repo = Repo(more.copy(delta = true, items = more.items.map { if (it.key.startsWith("ev:5") || it.key == "tools:5") it else ChatItem(it.key, same = true) }))
         repo.gate = CompletableDeferred()
         val again = GriffinSession(repo, 3, CoroutineScope(Dispatchers.Unconfined), cache = cache(d))
+        again.restore() // 화면에서는 run()이 첫 받기 전에 부른다
         val shown = assertNotNull(again.view, "서버 답 전에 마지막 대화가 보인다")
         assertEquals(first.items.map { it.key }, shown.items.map { it.key })
         assertNull(shown.live, "지금 도는 턴은 두지 않는다(지난 상태)")
@@ -114,7 +163,7 @@ class GriffinMemoryTest {
         assertTrue(!again.stale)
         // 보내면 입력창이 비고 기기에서도 지워진다
         again.send()
-        assertEquals("", GriffinSession(Repo(more), 3, CoroutineScope(Dispatchers.Unconfined), cache = cache(d)).text.text)
+        assertEquals("", GriffinSession(Repo(more), 3, CoroutineScope(Dispatchers.Unconfined), cache = cache(d)).also { it.restore() }.text.text)
     }
 
     @Test

@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -90,9 +91,10 @@ data class GriffinLocal(
 )
 
 /**
- * 세션별 기기 기억. 읽기는 바로(화면을 열자마자 보이려고), 쓰기는 [writer] 한 줄로 모아 [gap]마다 한 번 —
+ * 세션별 기기 기억. 화면 스레드에서는 디스크를 읽지도 JSON을 풀지도 않는다(#585) — 이 실행에서 쓰거나 읽은 것은 메모리에서 바로([local]·[view]),
+ * 앱을 켜고 처음 여는 세션은 [load]가 [reader]에서 읽는다. 쓰기는 [writer] 한 줄로 모아 [gap]마다 한 번, 같은 이름은 마지막 것만 JSON으로 바꿔 쓴다 —
  * 답이 흘러오는 동안 데이터가 초마다 바뀌어도 디스크에는 가끔만 쓴다. 최근 [keep]개 세션만 두고 그보다 오래된 것은 지운다.
- * [store]가 null이면 아무것도 기억하지 않는다(시험·옛 진입점).
+ * [store]가 null이면 아무것도 기억하지 않는다(시험·옛 진입점). 부르는 쪽은 한 스레드(화면)다.
  *
  * 로그인 세대로 나눈다(#580): 로그인하면 [open]으로 주인(서버·사용자)을 정하고, 화면은 그 세대의 [Handle]로만 읽고 쓴다.
  * [clear](로그아웃) 뒤에는 옛 Handle의 읽기가 바로 비고, 늦게 온 쓰기도 버린다 — 새 로그인의 Handle도 옛 쓰기를 받지 않는다.
@@ -104,9 +106,11 @@ class GriffinCache(
     writer: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
     private val gap: Long = SAVE_GAP_MS,
     private val keep: Int = KEEP,
+    private val reader: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private sealed interface Job
-    private data class Put(val gen: Int, val name: String, val sid: Int, val value: String?) : Job
+    /** [value]는 불변 값(GriffinLocal·GriffinView, null이면 지움) — JSON으로 바꾸는 것은 [writer]가 모은 뒤 이름마다 마지막 것만. */
+    private data class Put(val gen: Int, val name: String, val sid: Int, val value: Any?) : Job
     private data object Clear : Job
     private data class Open(val gen: Int, val owner: String) : Job
     private data class Sync(val done: CompletableDeferred<Unit>) : Job
@@ -125,6 +129,9 @@ class GriffinCache(
     @Volatile
     private var opened = false
 
+    /** 이 세대에서 쓰거나 읽은 것(이름 → 값, 없다고 알면 [NONE]). 최근 세션 몇 개만. 세대가 바뀌면 비운다. */
+    private val memory = LinkedHashMap<String, Any>()
+
     init {
         if (store != null) scope.launch(writer) {
             for (first in jobs) {
@@ -142,14 +149,16 @@ class GriffinCache(
         if (store == null) return
         val g = ++gen
         opened = true
+        memory.clear()
         jobs.trySend(Open(g, owner))
     }
 
-    /** 로그아웃 — 옛 Handle은 바로 못 읽고, 이 기기에 남은 대화·쓰던 글을 모두 지운다. 디스크가 끝났는지는 [idle]. */
+    /** 로그아웃 — 옛 Handle은 바로 못 읽고, 이 기기에 남은 대화·쓰던 글을 모두 지운다. 메모리는 바로 비운다. 디스크가 끝났는지는 [idle]. */
     fun clear() {
         if (store == null) return
         opened = false
         gen++
+        memory.clear()
         jobs.trySend(Clear)
     }
 
@@ -166,33 +175,65 @@ class GriffinCache(
 
     /** 한 로그인 세대의 기억. 세대가 바뀌면 읽기는 비고 쓰기는 버린다. */
     inner class Handle internal constructor(private val gen: Int) {
-        private val live get() = gen == this@GriffinCache.gen && gen == ready
+        private val now get() = gen == this@GriffinCache.gen
+        private val live get() = now && gen == ready
 
-        fun local(sid: Int): GriffinLocal = read<GriffinLocal>(LOCAL + sid) ?: GriffinLocal()
+        /** 메모리에 있는 쓰던 글·자리(없다고 알면 빈 상태). 메모리에 없으면 null — 디스크는 [load]가 본다. */
+        fun local(sid: Int): GriffinLocal? = if (!now) null else memory[LOCAL + sid]?.let { it as? GriffinLocal ?: GriffinLocal() }
 
         fun putLocal(sid: Int, local: GriffinLocal) {
-            put(LOCAL + sid, sid, if (local == GriffinLocal()) null else MoonletJson.encodeToString(local))
+            put(LOCAL + sid, sid, local.takeIf { it != GriffinLocal() })
         }
 
-        /** 마지막에 본 대화. 이 앱이 모르는 판이거나 다른 세션 것이면 없는 것으로 친다. */
-        fun view(sid: Int): GriffinView? = read<GriffinView>(VIEW + sid)?.takeIf { it.id == sid && it.v <= GRIFFIN_VIEW_VERSION && !it.delta }
+        /** 메모리에 있는 마지막 대화. 디스크는 [load]가 본다. */
+        fun view(sid: Int): GriffinView? = if (!now) null else memory[VIEW + sid] as? GriffinView
+
+        /** 이 세션 기억이 메모리에 있어(있음이든 없음이든) [load]가 디스크를 안 봐도 된다. */
+        fun known(sid: Int): Boolean = now && LOCAL + sid in memory && VIEW + sid in memory
 
         fun putView(sid: Int, view: GriffinView) {
-            put(VIEW + sid, sid, MoonletJson.encodeToString(view.forCache()))
+            put(VIEW + sid, sid, view.forCache())
         }
 
-        private fun put(name: String, sid: Int, value: String?) {
-            if (gen == this@GriffinCache.gen) jobs.trySend(Put(gen, name, sid, value))
+        /**
+         * 세션 하나의 기억을 [reader]에서 디스크로부터 읽어 메모리에 올린다. 이 앱이 모르는 판·다른 세션 것·깨진 파일은 없는 것으로 친다.
+         * 주인 확인([Open]) 전이면 끝날 때까지 기다린다. 읽는 동안 세대가 바뀌었으면 버린다. 그 사이 이 실행이 쓴 것이 있으면 그것이 이긴다.
+         */
+        suspend fun load(sid: Int): Pair<GriffinLocal, GriffinView?> {
+            val s = store ?: return GriffinLocal() to null
+            if (!now) return GriffinLocal() to null
+            if (!known(sid)) {
+                if (gen != ready) idle()
+                if (!live) return GriffinLocal() to null
+                val (l, v) = withContext(reader) {
+                    read<GriffinLocal>(s, LOCAL + sid) to
+                        read<GriffinView>(s, VIEW + sid)?.takeIf { it.id == sid && it.v <= GRIFFIN_VIEW_VERSION && !it.delta }
+                }
+                if (!live) return GriffinLocal() to null
+                if (LOCAL + sid !in memory) remember(LOCAL + sid, l)
+                if (VIEW + sid !in memory) remember(VIEW + sid, v)
+            }
+            return (local(sid) ?: GriffinLocal()) to view(sid)
         }
 
-        private inline fun <reified T> read(name: String): T? {
-            if (!live) return null
-            return store?.let { s -> runCatching { s.read(name)?.let { MoonletJson.decodeFromString<T>(it) } }.getOrNull() }
+        private fun put(name: String, sid: Int, value: Any?) {
+            if (!now) return
+            remember(name, value)
+            jobs.trySend(Put(gen, name, sid, value))
         }
     }
 
+    private fun remember(name: String, value: Any?) {
+        memory.remove(name)
+        memory[name] = value ?: NONE
+        while (memory.size > keep * 2) memory.remove(memory.keys.first())
+    }
+
+    private inline fun <reified T> read(store: GriffinStore, name: String): T? =
+        runCatching { store.read(name)?.let { MoonletJson.decodeFromString<T>(it) } }.getOrNull()
+
     /**
-     * 맡은 일을 차례로. 쓰기는 이어진 것끼리 모아 같은 이름은 마지막 것만 쓰고, 쓴 세션을 최근 목록 맨 앞으로 올린다.
+     * 맡은 일을 차례로. 쓰기는 이어진 것끼리 모아 같은 이름은 마지막 것만 JSON으로 바꿔 쓰고, 쓴 세션을 최근 목록 맨 앞으로 올린다.
      * 디스크에 닿기 전에 세대가 바뀐 쓰기(로그아웃 전에 시작한 것)는 버린다.
      */
     private fun apply(store: GriffinStore, batch: List<Job>) {
@@ -220,7 +261,7 @@ class GriffinCache(
     private fun write(store: GriffinStore, puts: List<Put>) {
         val now = puts.filter { it.gen == gen && it.gen == ready }
         if (now.isEmpty()) return
-        now.associateBy { it.name }.values.forEach { store.write(it.name, it.value) }
+        now.associateBy { it.name }.values.forEach { store.write(it.name, encode(it.value)) }
         val recent = (now.map { it.sid }.distinct().reversed() + recent(store)).distinct()
         recent.drop(keep).forEach { sid ->
             store.write(VIEW + sid, null)
@@ -229,9 +270,18 @@ class GriffinCache(
         store.write(INDEX, recent.take(keep).joinToString(","))
     }
 
+    private fun encode(value: Any?): String? = when (value) {
+        is GriffinView -> MoonletJson.encodeToString(value)
+        is GriffinLocal -> MoonletJson.encodeToString(value)
+        else -> null
+    }
+
     private fun recent(store: GriffinStore): List<Int> = store.read(INDEX).orEmpty().split(',').mapNotNull { it.toIntOrNull() }
 
     companion object {
+        /** 메모리에서 "기억 없음"을 아는 자리. */
+        private val NONE = Any()
+
         /** 디스크에 쓰는 간격(ms). 앱이 이 사이에 죽으면 마지막 1초만 잃는다. */
         const val SAVE_GAP_MS = 1_000L
 
