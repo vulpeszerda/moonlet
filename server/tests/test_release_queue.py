@@ -105,6 +105,25 @@ def test_screen_reads_cache_and_recounts_in_background(repos, monkeypatch):
     assert q.pending(wait=True) is not first  # '지금 배포'는 그 자리에서 맞춘다
 
 
+def test_screen_does_not_wait_for_background_fetch(repos, monkeypatch):
+    """LEADER-812: 뒤에서 git fetch(운영에서 약 5초)가 도는 동안 들어온 화면 열기도 캐시를 바로 돌려준다
+    (fetch가 화면이 쓰는 잠금을 쥐어 배포 상태 열기 p95가 5.9초였다)."""
+    dev, deploy = repos
+    q = ReleaseQueue(str(deploy))
+    first = q.pending()
+    real = q._git
+    monkeypatch.setattr(q, "_git", lambda *a: (time.sleep(1.0) if a[0] == "fetch" else None) or real(*a))
+    q._fetched_at = 0
+    assert q.pending() is first  # 뒤에서 fetch를 띄운다
+    started = time.monotonic()
+    assert q.pending() is first  # fetch가 도는 중에 다시 연다
+    assert time.monotonic() - started < 0.5
+    for _ in range(100):
+        if not q._refreshing:
+            break
+        time.sleep(0.05)
+
+
 def test_mac_and_windows_are_released_separately(repos):
     """LEADER-551: Windows 버전 파일을 만든 뒤로는 Mac 게시가 Windows 대기를 지우지 않고, 그 반대도 같다."""
     dev, deploy = repos

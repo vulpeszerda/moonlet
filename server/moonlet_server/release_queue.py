@@ -57,7 +57,9 @@ class Queue:
 class ReleaseQueue:
     def __init__(self, repo: str):
         self.repo = Path(repo).expanduser() if repo else None
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # 플래그만 — 네트워크를 기다리며 쥐지 않는다
+        # fetch는 한 번에 하나. _lock과 나눠, 뒤에서 fetch(약 5초)가 도는 동안 화면 열기가 기다리지 않게 한다(LEADER-812)
+        self._fetch_lock = threading.Lock()
         self._fetched_at = 0.0
         self._fetch_ok = True
         self._cache: tuple[str, Queue] | None = None  # (센 기준 origin/main 커밋, 결과)
@@ -74,7 +76,7 @@ class ReleaseQueue:
         return p.stdout
 
     def _fetch(self) -> bool:
-        with self._lock:
+        with self._fetch_lock:
             if time.monotonic() - self._fetched_at < FETCH_SECONDS and self._fetched_at:
                 return self._fetch_ok
             try:
