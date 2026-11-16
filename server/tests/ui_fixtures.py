@@ -67,6 +67,8 @@ if pos[0] in ("ticket", "module") and pos[1] not in ("pause", "resume"):
         out = {{"id": "LEADER-9"}}
     elif cmd == "attachment":
         out = data["attachments"][pos[-1]]
+    elif cmd == "module":  # 모듈마다 다른 답(modules)이 있으면 그것, 없으면 하나(module)
+        out = data.get("modules", {{}}).get(pos[-1], data.get("module", {{}}))
     else:
         out = data.get(cmd, {{}})
     print(json.dumps(out, ensure_ascii=False))

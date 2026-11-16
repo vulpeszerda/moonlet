@@ -70,7 +70,8 @@ SNAPSHOTS = [
     ("tf-node", "tf/node", {"node": "tftf:/"}),
     ("tf-module", "tf/module", {"node": "tftf:/", "addr": "/DV"}),
     # 모듈 상세(LEADER-733): 설정·프롬프트 · 글 하나(플레이북) · 대화(처음 연 모습 / 답 둘 + 셋째 질문을 기다리는 중)
-    ("tf-module-info", "tf/module/info", {"node": "tftf:/", "addr": "/DV"}),
+    ("tf-module-info", "tf/module/info", {"node": "tftf:/", "addr": "/DV"}),  # 모델 줄 → 바텀시트(-modelsheet, 종류별 모델 안내 포함)
+    ("tf-module-info-viewonly", "tf/module/info", {"node": "tftf:/", "addr": "/AR"}),  # 엔진이 목록을 안 줌 → 보기만
     ("tf-module-doc", "tf/module/doc", {"node": "tftf:/", "addr": "/DV", "doc": "playbook"}),
     ("tf-module-chat-empty", "tf/module/chat", {"node": "tftf:/", "addr": "/AU"}),
     ("tf-module-chat", "tf/module/chat", {"node": "tftf:/", "addr": "/DV"}),
@@ -383,7 +384,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         "LEADER-578": SHOW_WAITING, "LEADER-580": SHOW_WAITING_PROGRESS}, "rules": MODULE_RULES},
                                                   ensure_ascii=False))
     owner = login(client, OWNER)
-    fill_module(client, owner)
+    fill_module(client, owner, bin_dir)
     client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
     family = login(client, FAMILY)
     for text in CHECKLIST:
@@ -491,9 +492,20 @@ MODULE_ANSWER = """지금은 **DV-45**(한도 분류 고치기)를 처리하고 
 더 알고 싶은 티켓 번호를 말해 주면 그 티켓의 본문과 결과를 보고 답할게요."""
 
 
-def fill_module(client, owner):
+def fill_module(client, owner, bin_dir):
     inst = Path(client.app.state.settings.tf_nodes_file).parent / "tftf"
     home = inst / ".taskforce" / "homes" / "DV"
+    # 엔진 `module show`(taskforce-engine#391): DV는 모델 미지정 + 고를 목록 있음(모델 줄 → 바텀시트),
+    # AR은 엔진이 목록을 모르는 backend(choices: null — 보기만, LEADER-733 할 일 2)
+    data = json.loads((bin_dir / "data.json").read_text())
+    models = {"engine-issue": "sonnet", "ops": "sonnet", "release-batch": "sonnet"}
+    data["modules"] = {
+        "DV": {"module": "DV", "home": str(home), "agent": {"allowed_tools": ["Bash(tf:*)", "Read"], "models": models},
+               "model_choices": {"backend": "claude", "choices": ["", "opus", "sonnet", "haiku"]}},
+        "AR": {"module": "AR", "home": str(home), "agent": {"backend": "codex", "model": "gpt-5.5-codex", "effort": "high"},
+               "model_choices": {"backend": "codex", "choices": None}},
+    }
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     for skill, desc in (("moonlet-fix", "Moonlet 소스를 고칠 때 — 개발 자리·worktree·테스트·PR·머지"),
                         ("app-release", "개발 티켓 끝내기 직전 '끝 확인', ops release_app")):
         (home / "skills" / skill).mkdir(parents=True)
@@ -666,6 +678,14 @@ def model_sheet_screen(j: dict) -> dict:
 
 
 MENU_SHEETS = {"tf-module"}
+ROW_SHEETS = {"tf-module-info": "모델"}  # 본문 줄을 누르면 여는 바텀시트(시트 제목)
+
+
+def row_sheet_screen(j: dict, title: str) -> dict:
+    """본문 줄(row·list_item)이 여는 바텀시트 중 제목이 title인 것을 같은 route의 화면 한 장으로."""
+    s = next(c for n in walk(j["body"]) for c in (n.get("click"), n.get("action"))
+             if isinstance(c, dict) and c.get("type") == "sheet" and c.get("title") == title)
+    return {k: v for k, v in j.items() if k not in ("composer", "dock", "refresh", "actions")} | {"title": s["title"], "body": s["body"]}
 
 
 def menu_sheet_screen(j: dict) -> dict:
@@ -688,6 +708,8 @@ def test_snapshot_screens_render(env):
         # 목록만 있는 흰 바탕 화면의 목록은 카드가 아니라 전폭 목록 list_group(LEADER-585). 카드 목록은 묶음 바탕(UP-166)·바텀시트만.
         if r.json().get("bg") != "bg_grouped":
             assert not list_cards(r.json()["body"]), (name, "목록은 nodes.list_group으로")
+        if name in ROW_SHEETS:
+            assert row_sheet_screen(r.json(), ROW_SHEETS[name])["body"], name  # 그 줄이 시트를 연다
         if out:
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
             if r.json().get("dock", {}).get("type") == "disclosure":  # 접힌 진행 띠(LEADER-590): 누른 뒤 모습
@@ -696,6 +718,9 @@ def test_snapshot_screens_render(env):
                 (Path(out) / "json" / f"{name}-modelsheet.json").write_text(json.dumps(model_sheet_screen(r.json()), ensure_ascii=False, indent=1))
             if name in MENU_SHEETS:  # 앱 바 ⋮를 누른 바텀시트(UP-236 — 모듈 메뉴)를 화면 한 장으로
                 (Path(out) / "json" / f"{name}-menusheet.json").write_text(json.dumps(menu_sheet_screen(r.json()), ensure_ascii=False, indent=1))
+            if name in ROW_SHEETS:  # 본문 줄을 누른 바텀시트(LEADER-733 할 일 2 — 모델 고르기)를 화면 한 장으로
+                (Path(out) / "json" / f"{name}-modelsheet.json").write_text(
+                    json.dumps(row_sheet_screen(r.json(), ROW_SHEETS[name]), ensure_ascii=False, indent=1))
     assert natives and all("items" in v or v.get("off") for k, v in natives.items() if not k.startswith(("list/", "new/", "page/", "app/", "store/")))
     assert natives["store/admin-cc"]["state"]["sessions"]
     assert natives["app/admin-cc-new"]["state"]["repos"] and natives["app/admin-cc-new"]["git"]["git"]
