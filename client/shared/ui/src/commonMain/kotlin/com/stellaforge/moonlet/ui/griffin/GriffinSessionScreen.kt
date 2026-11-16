@@ -284,7 +284,8 @@ private fun Conversation(
     val stick = rememberGriffinScroll(listState, startReading = restore != null, provided = scroll)
     val serverPin = v.pin?.let { p -> "time:" + p.removePrefix("ev:") }?.takeIf { it in keys } ?: v.pin
     val pin = shown.lastOrNull()?.pinKey ?: serverPin
-    val turnStart = if (stick.turn != null) keys.indexOf(pin) else -1
+    // 턴의 첫 줄은 보낼 때 정한 것을 지킨다(#611). 임시 말풍선이 서버 줄로 바뀌어 그 key가 없어질 때만 지금 pin을 따른다
+    val turnStart = stick.turn?.let { t -> keys.indexOf(t.start?.takeIf { it in keys } ?: pin.also { t.start = it }) } ?: -1
     val turnKeys = if (turnStart >= 0) keys.drop(turnStart) else emptyList()
     val turnSet = turnKeys.toSet()
     fun indexOf(key: String): Int = keys.indexOf(key).let { if (turnStart >= 0 && it >= turnStart) turnStart else it }

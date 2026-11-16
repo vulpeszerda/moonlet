@@ -35,6 +35,8 @@ internal data class TurnRow(val key: String, val offset: Int, val size: Int)
 /** Stable lazy item identity across pending → server and live → completed row replacement. */
 internal class GriffinTurn {
     val key = "#turn:${kotlin.random.Random.nextLong()}"
+    /** First row of this turn, fixed when it is sent. A later server pin (queued or other-device question) joins this turn instead of replacing it. */
+    var start: String? = null
     var rows by mutableStateOf<List<TurnRow>>(emptyList())
     var minimum by mutableStateOf(0)
     var contentHeight by mutableStateOf(0)
