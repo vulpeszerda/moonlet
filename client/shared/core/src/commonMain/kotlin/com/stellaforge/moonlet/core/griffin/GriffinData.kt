@@ -44,10 +44,26 @@ class GriffinData(
     /** 시작한 받기 수(받기 하나의 차례 번호). */
     private var started = 0
 
-    /** 서버에서 다시 받는다. 받은 값(이 길이 없는 서버면 null)을 준다. 못 받으면 [com.stellaforge.moonlet.core.network.ApiException] — 든 값은 그대로 둔다. */
+    /** [clear](로그아웃)마다 오른다. 그 전에 시작한 받기의 늦은 답은 버린다(#580). */
+    private var gen = 0
+
+    /** 이 세대에서 도는 받기 수 — [prefetch]가 같은 받기를 또 시작하지 않게. */
+    private var loading = 0
+
+    /**
+     * 서버에서 다시 받는다. 받은 값(이 길이 없는 서버면 null)을 준다. 못 받으면 [com.stellaforge.moonlet.core.network.ApiException] — 든 값은 그대로 둔다.
+     * 받는 사이 [clear]됐으면 반영하지 않고 null.
+     */
     suspend fun refresh(): GriffinState? {
+        val g = gen
         val seq = ++started
-        val got = repo.state()
+        loading++
+        val got = try {
+            repo.state()
+        } finally {
+            if (g == gen) loading--
+        }
+        if (g != gen) return null
         unsupported = got == null
         if (got != null) {
             confirmed = merged(got)
@@ -57,9 +73,9 @@ class GriffinData(
         return got
     }
 
-    /** 비어 있을 때만 받는다(홈을 열 때 미리 — 새 세션 화면이 바로 뜨게). */
+    /** 비어 있고 받는 중도 아닐 때만 받는다(홈을 열 때 미리 — 새 세션 화면이 바로 뜨게). */
     suspend fun prefetch() {
-        if (_state.value == null && !unsupported) refresh()
+        if (_state.value == null && !unsupported && loading == 0) refresh()
     }
 
     /** 이미 받은 적이 있으면 다시 받는다(웹소켓이 다시 붙음 — 끊긴 동안 놓친 이벤트를 메운다). */
@@ -111,7 +127,10 @@ class GriffinData(
         }
     }
 
+    /** 로그아웃 — 비우고, 그 전에 시작한 받기의 답도 받지 않는다. */
     fun clear() {
+        gen++
+        loading = 0
         _state.value = null
         confirmed = null
         unsupported = false

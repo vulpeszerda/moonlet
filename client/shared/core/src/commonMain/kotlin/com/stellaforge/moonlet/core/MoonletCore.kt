@@ -244,6 +244,8 @@ class MoonletCore(private val platform: PlatformServices) {
     private fun onSignedIn() {
         userJob?.cancel()
         userJob = SupervisorJob(scope.coroutineContext[Job])
+        // 그리핀 기기 기억의 주인 = 서버(공개 주소 — LAN·Tailscale은 같은 서버의 다른 길) + 사용자(#580)
+        griffinCache.open("${platform.apiBaseUrl}|${session.context.value.userId}")
         // 앱이 살아 있는 동안 웹소켓은 항상 붙어 있게 한다.
         realtime.start(scope)
         launchForUser { messages.registerDevice(platform.pushTokens?.currentToken()) }
