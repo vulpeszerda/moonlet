@@ -368,12 +368,14 @@ internal class GriffinSession(
     private suspend fun older(): Boolean {
         if (loadingMore || view?.more != true) return false
         loadingMore = true
-        pages += 1
+        val want = pages + 1
+        pages = want
         try {
-            val before = view
             load()
-            if (view === before) pages -= 1 // 못 받음
-            return view !== before
+            // 받은 쪽수로 본다 — 그 사이 끝난 다른 받기(옛 쪽수의 알림 갱신)가 view를 바꿔도 받은 것으로 치지 않는다(#583)
+            val got = view?.pages == want
+            if (!got && pages == want) pages -= 1 // 못 받음 — 다음 받기가 옛 쪽수의 바뀐 줄만 받게
+            return got
         } finally {
             loadingMore = false
         }

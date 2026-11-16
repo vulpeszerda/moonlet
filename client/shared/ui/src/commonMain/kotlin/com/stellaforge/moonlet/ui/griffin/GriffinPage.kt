@@ -96,6 +96,7 @@ import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.ui.theme.keepWords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -175,23 +176,52 @@ internal class GriffinPageState(
         lists["days"] = e.daysValue
     }
 
-    /** 지금 칸 값으로 다시 받는다(예약 폼의 칩·[확인]·Enter — SDUI 액션 preview, agent=1이면 모델·노력은 그 에이전트 기본). */
+    /**
+     * 데이터 조회 번호(#583): 처음 받기·알림 갱신·미리 보기가 함께 [data]를 쓴다. 응답은 시작한 순서로만 반영한다 —
+     * 늦게 시작한 조회가 이미 반영됐으면 먼저 시작한 조회의 늦은 응답은 버린다.
+     */
+    private var started = 0L
+    private var applied = 0L
+
+    private fun accept(ticket: Long, got: GriffinPage): Boolean {
+        if (ticket <= applied) return false
+        applied = ticket
+        data = got
+        return true
+    }
+
+    /** 도는 미리 보기와 그 인자. 칸을 또 바꾸면 끊고 지금 칸 값으로 다시 묻는다. */
+    private var preview: Job? = null
+    private var previewArgs = JsonObject(emptyMap())
+
+    /** 미리 본 적이 있다 — 그 뒤 다시 받기(알림·reload)도 지금 칸 값으로 묻는다. 늦게 시작한 받기가 이기니, 칸 값 없이 받아 고른 것을 되돌리지 않게(#583). */
+    private var previewed = false
+
+    /**
+     * 지금 칸 값으로 다시 받는다(예약 폼의 칩·[확인]·Enter — SDUI 액션 preview, agent=1이면 모델·노력은 그 에이전트 기본).
+     * 칩을 빨리 바꾸면 앞 미리 보기는 끊는다 — 늦게 온 앞 응답이 새 선택을 덮지 않고, 같은 인자라도 바뀐 칸 값으로 꼭 다시 묻는다(#583).
+     * 끊은 미리 보기의 인자(agent=1)는 이어 싣는다.
+     */
     fun refresh(args: JsonObject = JsonObject(emptyMap())) {
-        val key = key("preview", args)
-        if (busy[key] == true) return
-        busy[key] = true
-        scope.launch {
+        previewed = true
+        preview?.cancel()
+        val asked = JsonObject(previewArgs + args)
+        previewArgs = asked
+        val ticket = ++started
+        preview = scope.launch {
             try {
-                val got = repo.pageWith(route, params, JsonObject(form()), args)
-                data = got
-                got.scheduleEdit?.let { fillEdit(it, keepText = true) }
+                val got = repo.pageWith(route, params, JsonObject(form()), asked)
+                if (accept(ticket, got)) got.scheduleEdit?.let { fillEdit(it, keepText = true) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
                 onError(e)
                 _toasts.send(e.message)
             } finally {
-                busy.remove(key)
+                if (preview === coroutineContext[Job]) {
+                    preview = null
+                    previewArgs = JsonObject(emptyMap())
+                }
             }
         }
     }
@@ -204,9 +234,10 @@ internal class GriffinPageState(
 
     suspend fun load(quiet: Boolean = true) {
         if (!quiet) loading = true
+        val ticket = ++started
         try {
-            val got = repo.page(route, params)
-            data = got
+            val got = if (previewed) repo.pageWith(route, params, JsonObject(form()), JsonObject(emptyMap())) else repo.page(route, params)
+            if (!accept(ticket, got)) return // 더 늦게 시작한 조회(미리 보기 등)가 이미 반영됐다
             error = null
             if (!filled && !got.off) {
                 filled = true
