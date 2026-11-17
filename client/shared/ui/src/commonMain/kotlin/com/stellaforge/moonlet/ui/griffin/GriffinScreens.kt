@@ -84,7 +84,8 @@ private fun browser(core: MoonletCore): (String) -> Unit {
  * 새 세션 화면에서 바꿔 든 대화면 보낸 말풍선·상단 바·입력창·포커스를 이어 받아 첫 프레임부터 그린다(LEADER-741).
  */
 private class SessionScreen(private val host: NativeHost, sid: Int) : NativeScreen {
-    val state = GriffinSession(host.core.griffin, sid, host.scope, host::apiError, host.core.griffinCache.handle(host.core.griffin.space), work = host.work).also { s ->
+    val state = GriffinSession(host.core.griffin, sid, host.scope, host::apiError, host.core.griffinCache.handle(host.core.griffin.space), work = host.work,
+        connection = host.core.realtime.state).also { s ->
         (host.replaced as? NewScreen)?.state?.handoff()?.let(s::seed)
         s.archiveVia = { args -> host.archiveVia(sid, args, 1) } // [⋮] 보관하기: 목록으로 돌아가 그 목록이 줄을 먼저 뺀다(DV-957)
     }

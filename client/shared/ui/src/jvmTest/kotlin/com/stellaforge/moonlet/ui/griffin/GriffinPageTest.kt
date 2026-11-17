@@ -97,7 +97,9 @@ class GriffinPageTest {
         assertEquals("opus", o.fields["model"])
         o.fields["effort"] = "high"
         o.call("options")
-        assertEquals(mapOf("model" to JsonPrimitive("opus"), "effort" to JsonPrimitive("high")), actions.last().third, "SDUI처럼 두 값을 함께")
+        // 대화 칩과 같은 길(DV-1080): SDUI 액션이 아니라 그 세션의 op/options에 두 값을 함께 — 화면은 다시 받지 않는다
+        assertEquals(Triple(3, "options", JsonObject(mapOf("model" to JsonPrimitive("opus"), "effort" to JsonPrimitive("high")))), opts.ops.single())
+        assertEquals(1, opts.asked.size)
         val models = Repo(GriffinPage(title = "모델 고르기", models = ModelsPage(q = "gemini")))
         val m = state(models, "admin.cc/models", mapOf("b" to "openrouter", "s" to "10", "q" to "gemini"))
         m.load()

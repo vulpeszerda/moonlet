@@ -15,10 +15,12 @@ import com.stellaforge.moonlet.core.chat.ChatMessage
 import com.stellaforge.moonlet.core.griffin.ComposerSpec
 import com.stellaforge.moonlet.core.griffin.GriffinCache
 import com.stellaforge.moonlet.core.griffin.GriffinDo
+import com.stellaforge.moonlet.core.griffin.GriffinHead
 import com.stellaforge.moonlet.core.griffin.GriffinLocal
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
 import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.core.realtime.ConnectionState
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.ui.chat.ChatAttachments
 import com.stellaforge.moonlet.ui.sdui.ComposerFile
@@ -33,6 +35,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -124,8 +127,8 @@ internal data class GriffinHandoff(
 
 /**
  * 네이티브 그리핀 대화 화면 하나의 상태(LEADER-704). 화면 스택의 그 화면(UiEntry)에 붙어 있어 다른 탭에 갔다 와도 쓰던 글·붙인 파일이 남는다.
- * 데이터는 [repo]의 대화 데이터(서버 cc_view.py), 갱신은 SDUI와 같은 웹소켓 ui 주제 알림([invalidations]) + 데이터의 refresh(초)다.
- * 동작은 서버의 같은 액션(op)을 부르고, 끝나면 데이터를 다시 받는다(SDUI가 화면을 다시 그리던 것과 같다).
+ * 데이터는 [repo]의 대화 데이터(서버 cc_view.py), 갱신은 SDUI와 같은 웹소켓 ui 주제 알림([invalidations]) + (끊겼을 때만) 데이터의 refresh(초)다.
+ * 동작은 서버의 같은 액션(op)을 부른다. 결과를 아는 동작은 누르자마자 바꾸고 응답의 바뀐 상태로 맞춘다 — 실패하면 되돌린다([op], DV-1080).
  * [cache]가 있으면 쓰던 글·스크롤 자리·펼친 도구 묶음·마지막 대화를 기기에 두고, 새로 만들 때 그것부터 보인다(LEADER-724 3).
  * 서버와는 공통 채팅 계약([ChatBackend], #584)으로만 이야기한다 — 그리핀이 아닌 기능도 제 adapter로 같은 대화 상태·화면을 쓴다.
  * [cache]는 그 기능의 공간([ChatBackend.space])으로 연 것을 준다.
@@ -142,13 +145,42 @@ internal class GriffinSession(
     private val now: () -> Double = ::epochSeconds,
     /** 이미 누른 서버 동작(보내기·op)의 수명(메뉴 스택) — 화면이 빠져도 응답까지 둔다. 조회·파일 맡기기는 [scope](화면 수명), #582. */
     private val work: CoroutineScope = scope,
+    /**
+     * 웹소켓 연결 상태(DV-1080). 붙어 있으면 데이터의 refresh(턴 중 5초·엔진 끊김 3초) 폴링을 하지 않는다 — 갱신은 알림으로 온다.
+     * null이면(모름) 지금처럼 폴링한다.
+     */
+    private val connection: StateFlow<ConnectionState>? = null,
 ) {
     // 화면(컴포지션) 안에서 만들어지니 메모리에 있는 것만 본다. 디스크는 [restore]가 화면 밖에서 읽는다(#585)
     private var local: GriffinLocal = cache?.local(sid) ?: GriffinLocal()
 
-    /** 처음엔 기기에 둔 마지막 대화(있으면) — 화면을 열자마자 보이고, 받으면 바뀐 것만 이어 붙인다(LEADER-724 3). */
+    /**
+     * 보이는 대화 = 서버에서 받은 마지막 대화([server])에 누른 동작이 먼저 바꾼 것([guesses])을 누른 순서로 얹은 것(DV-1080).
+     * 처음엔 기기에 둔 마지막 대화(있으면) — 화면을 열자마자 보이고, 받으면 바뀐 것만 이어 붙인다(LEADER-724 3).
+     */
     var view by mutableStateOf<GriffinView?>(cache?.view(sid))
         private set
+
+    /** 서버에서 받은 마지막 대화(먼저 바꾼 것 없이). */
+    private var server: GriffinView? = view
+
+    /**
+     * 누른 동작 하나가 먼저 바꾼 것(DV-1080 — 누르자마자 반영, 실패하면 되돌림). 응답 전에는 [until] = MAX라 어떤 받기가 와도 얹는다.
+     * 응답이 오면 [change]는 응답의 바뀐 상태로 바뀌고, 그 뒤에 시작한 받기(차례 ≥ [until])가 끝나면 서버를 따른다 —
+     * 그 전에 시작한 받기(옛 상태)가 늦게 와도 덮지 않는다.
+     */
+    private class Pressed(var change: (GriffinView) -> GriffinView, var until: Int = Int.MAX_VALUE)
+
+    private val guesses = mutableListOf<Pressed>()
+
+    private fun reshow() {
+        view = server?.let { s -> guesses.fold(s) { v, g -> g.change(v) } }
+    }
+
+    private fun showServer(next: GriffinView?) {
+        server = next
+        reshow()
+    }
 
     /**
      * 제목 바꾸기로 먼저 바꾼 제목과 받기 차례(DV-957). 이 차례부터 시작한 받기나 그 제목이 실린 받기가 오면 서버 제목을 따른다 —
@@ -285,11 +317,13 @@ internal class GriffinSession(
             val noRefs = old?.items?.any { it.type == "copy" && it.text != null && it.url == null } == true
             val since = old?.seq?.takeIf { !wantFull && !noRefs && it > 0 && old.pages == pages && !old.offline }
             val got = repo.view(sid, pages, since)
-            view = got.mergedInto(old) ?: repo.view(sid, pages) // 앱에 없는 줄이 "같음"으로 왔다 — 전체로 맞춘다
+            val merged = got.mergedInto(old) ?: repo.view(sid, pages) // 앱에 없는 줄이 "같음"으로 왔다 — 전체로 맞춘다
+            guesses.removeAll { id >= it.until } // 응답 뒤에 시작한 받기 — 서버가 그 동작을 이미 담았다
+            showServer(merged)
             if (since == null) wantFull = false
             error = null
             stale = false
-            view?.let { cache?.putView(sid, it) }
+            cache?.putView(sid, merged)
             titled?.let { (t, after) -> if (id >= after || view?.title == t) titled = null }
             // 서버 줄에 내 말풍선 id가 실렸으면 바로 걷는다 — 응답을 잃어 "보내지 못했어요"가 된 것도(LEADER-775).
             // cid를 안 싣는 옛 서버에서는 받아들인 뒤 시작한 받기가 끝나면 걷는다(LEADER-724 1)
@@ -307,7 +341,7 @@ internal class GriffinSession(
 
     /**
      * 화면이 보이는 동안 돈다: 처음 받고, 지금 화면 주제의 갱신 알림이 오면(또는 [ServerUiRepository.ALL_TOPICS]) 다시 받는다.
-     * 데이터가 refresh(초)를 주면 그동안 알림이 없을 때도 다시 받는다(놓친 알림의 안전망, DV-480). 알림은 모으기만 하고 바로 돌아온다.
+     * 데이터가 refresh(초)를 주면 웹소켓이 끊겨 있는 동안만 알림 없이도 다시 받는다(DV-1080 — 붙어 있으면 알림이 온다). 알림은 모으기만 하고 바로 돌아온다.
      * 다시 연결되면([ServerUiRepository.ALL_TOPICS]) 전체를 받아 맞춘다 — 그 밖에는 바뀐 줄만.
      */
     suspend fun run(invalidations: Flow<Set<String>>) = coroutineScope {
@@ -318,10 +352,12 @@ internal class GriffinSession(
                 wake.trySend(Unit)
             }
         }
+        // 연결이 바뀌면 기다리기를 다시 정한다(끊기면 폴링 시작 · 붙으면 멈춤)
+        connection?.let { c -> launch { c.collect { wake.trySend(Unit) } } }
         restore()
         load(quiet = view != null && !stale)
         while (true) {
-            val every = view?.refresh?.takeIf { it > 0 }
+            val every = view?.refresh?.takeIf { it > 0 && connection?.value != ConnectionState.Connected }
             val woke = if (every == null) {
                 wake.receive()
                 true
@@ -354,7 +390,7 @@ internal class GriffinSession(
         if (view == null && v != null) {
             pages = v.pages
             stale = true
-            view = v
+            showServer(v)
         }
     }
 
@@ -365,10 +401,10 @@ internal class GriffinSession(
      * (칩은 누를 수 없게 — 새 세션 화면의 동작이라), 보낸 글은 말풍선. 첫 받기가 끝나면 말풍선은 서버의 첫 메시지 줄로 바뀐다.
      */
     fun seed(h: GriffinHandoff) {
-        if (view == null) view = GriffinView(
+        if (view == null) showServer(GriffinView(
             id = sid, title = h.title, subtitle = h.subtitle,
             composer = h.composer.copy(value = "", plus = emptyList(), tools = h.composer.tools?.map { it.copy(type = "", action = null) }),
-        )
+        ))
         pending += h.sent.copy(accepted = 0)
         if (h.focused) {
             composerOpen = true
@@ -442,27 +478,51 @@ internal class GriffinSession(
         _events.trySend(GriffinEvent.Toast(message))
     }
 
-    /** 서버 동작 하나. 끝나면 알림·뒤로를 내고 데이터를 다시 받는다. 실패하면 서버가 준 이유를 알림으로. */
+    /**
+     * 서버 동작 하나(DV-1080 — LEADER-799 4단계). 멈추기·질문 답·칩처럼 결과를 아는 동작은 누르자마자 화면을 바꾸고([guessOp]),
+     * 응답의 바뀐 상태([OpResult.state])로 맞춘다 — 화면 전체를 다시 받지 않는다(대화 줄은 세션 주제 알림으로 바뀐 줄만).
+     * 실패하면 먼저 바꾼 것을 되돌리고 서버가 준 이유를 알림으로. 응답에 상태가 없으면(옛 서버·그 밖의 동작) 지금처럼 데이터를 다시 받는다.
+     */
     fun op(name: String, args: JsonObject = JsonObject(emptyMap()), after: (OpResult) -> Unit = {}) {
         if (name == "archive" && archiveVia?.invoke(args) == true) return
         val key = busyKey(name, args)
         if (busy[key] == true) return
         busy[key] = true
+        // 누른 순서의 자리 — 먼저 바꿀 것이 없는 동작도 응답의 상태가 이 자리에 얹혀, 늦게 온 앞 동작의 응답이 뒤 동작을 덮지 않는다
+        val guess = Pressed(view?.let { guessOp(it, name, args) } ?: { it })
+        guesses += guess
+        reshow()
         work.launch {
+            var settled = false
             try {
                 val result = repo.op(sid, name, args)
                 after(result)
+                val state = result.state
+                if (state != null) guess.change = { it.withHead(state) }
+                guess.until = fetches + 1
+                settled = true
+                reshow()
                 result.toast?.let { _events.send(GriffinEvent.Toast(it, result.undo?.label, result.undo?.action)) }
-                if (result.back) _events.send(GriffinEvent.Back) else load()
+                if (result.back) _events.send(GriffinEvent.Back) else if (state == null) load()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
                 onError(e)
                 _events.send(GriffinEvent.Toast(e.message))
             } finally {
+                if (!settled) { // 실패·끊김: 먼저 바꾼 것을 되돌린다
+                    guesses.remove(guess)
+                    reshow()
+                }
                 busy.remove(key)
             }
         }
+    }
+
+    /** 다른 화면(모델·노력 화면)이 이 세션에 한 동작의 응답 상태로 맞춘다(DV-1080) — 이 대화 화면도 다시 받지 않는다. */
+    fun settle(state: GriffinHead) {
+        guesses += Pressed({ it.withHead(state) }, fetches + 1)
+        reshow()
     }
 
     /**
