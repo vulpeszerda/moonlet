@@ -141,9 +141,13 @@ class ScreenSnapshotTest {
                 File(out, "$name.desktop.${suffix}png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, mode, widthDp = DESKTOP_WIDTH)))
                 File(out, "$name.desktop.focus.${suffix}png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, mode, focus = true, widthDp = DESKTOP_WIDTH)))
             }
-            // 칩이 둘 이상이면 칩 줄을 끝까지 민 모습(LEADER-625 — 마지막 칩도 보내기와 8dp 떨어진다): <이름>.focus.end.phone.png
+            // 칩이 둘 이상이면 칩 줄을 조금 민 모습과 끝까지 민 모습(LEADER-625 — 마지막 칩도 보내기와 8dp 떨어진다,
+            // LEADER-864 — 밀어 볼 것이 남은 쪽 끝이 흐리다): <이름>.focus.mid.[dark.]phone.png · <이름>.focus.end.[dark.]phone.png
             if (composer.objects("tools").size >= 2) {
-                File(out, "$name.focus.end.phone.png").writeBytes(png(draw(screen, IME_HEIGHT, focus = true, scrollChips = true)))
+                for ((suffix, mode) in listOf("dark." to ThemeMode.DARK, "" to ThemeMode.LIGHT)) {
+                    File(out, "$name.focus.mid.${suffix}phone.png").writeBytes(png(draw(screen, IME_HEIGHT, mode, focus = true, scrollChips = 0.5f)))
+                    File(out, "$name.focus.end.${suffix}phone.png").writeBytes(png(draw(screen, IME_HEIGHT, mode, focus = true, scrollChips = 1000f)))
+                }
             }
         }
         val other = (screen.actions.orEmpty() + screen.body).firstNotNullOfOrNull { firstSheet(it) }
@@ -228,7 +232,7 @@ class ScreenSnapshotTest {
         focus: Boolean = false,
         widthDp: Int = WIDTH,
         search: ScreenSearchState? = null,
-        scrollChips: Boolean = false,
+        scrollChips: Float = 0f,
     ): Image {
         val scene = ImageComposeScene(widthDp * DENSITY, heightDp * DENSITY, Density(DENSITY.toFloat())) {
             MoonletTheme(mode, textScale) { Phone(screen, skeleton, overlay, form, search) }
@@ -243,10 +247,10 @@ class ScreenSnapshotTest {
                 scene.sendPointerEvent(PointerEventType.Press, at)
                 scene.sendPointerEvent(PointerEventType.Release, at)
                 for (frame in 60 until 90) scene.render(frame * FRAME_NANOS)
-                if (scrollChips) {
-                    // 펼친 카드 아랫줄(아래 여백 8 · 안쪽 8 · 칩 반 20)의 칩 줄을 가로로 끝까지 민다(데스크톱 가로 휠과 같은 길)
+                if (scrollChips > 0f) {
+                    // 펼친 카드 아랫줄(아래 여백 8 · 안쪽 8 · 칩 반 20)의 칩 줄을 가로로 scrollChips만큼 민다(데스크톱 가로 휠과 같은 길)
                     val row = Offset(widthDp / 3f * DENSITY, (heightDp - 8 - 8 - 20f) * DENSITY)
-                    scene.sendPointerEvent(PointerEventType.Scroll, row, scrollDelta = Offset(1000f, 0f))
+                    scene.sendPointerEvent(PointerEventType.Scroll, row, scrollDelta = Offset(scrollChips, 0f))
                     for (frame in 90 until 120) scene.render(frame * FRAME_NANOS)
                     return scene.render(120 * FRAME_NANOS)
                 }
