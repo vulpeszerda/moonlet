@@ -106,6 +106,13 @@ class ModuleInfo:
         return [str(v) for v in c] if isinstance(c, list) and c else None
 
     @property
+    def backends(self) -> dict | None:
+        """에이전트마다 고를 목록(taskforce-engine#432): {이름: {"models": [{"model", "efforts"}] | None(아무 이름),
+        "efforts": [...] | None(노력 없음), "error": 못 도는 이유 | None}}. 옛 엔진이면 None."""
+        b = (self.model_choices or {}).get("backends")
+        return b if isinstance(b, dict) and b else None
+
+    @property
     def backend(self) -> str:
         return str(self.agent.get("backend") or "claude")
 

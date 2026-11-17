@@ -257,6 +257,212 @@ def test_set_model_calls_engine_and_checks_choices(env):
     assert len([c for c in calls(bin_dir) if c["args"][:2] == ["module", "set-model"]]) == 2
 
 
+# ---- 에이전트 · 모델 · 노력(집주인 지시 LEADER-883, UX-227·UP-252) ----
+# 엔진 `module show`의 model_choices.backends(taskforce-engine#433 머지본 dashboard._backend_choices가 이 층 DV에 낸 것과 같은 꼴)
+CLAUDE_E = ["low", "medium", "high", "xhigh", "max"]
+BACKENDS = {
+    "claude": {"models": [{"model": "", "efforts": CLAUDE_E}, {"model": "opus", "efforts": CLAUDE_E},
+                          {"model": "sonnet", "efforts": CLAUDE_E}, {"model": "haiku", "efforts": None}],
+               "efforts": CLAUDE_E, "error": None},
+    "grok": {"models": None, "efforts": None, "error": None},
+    "codex": {"models": None, "efforts": ["low", "medium", "high"], "error": None},
+    "opencode": {"models": None, "efforts": None, "error": None},
+    "kimi": {"models": None, "efforts": None, "error": "kimi CLI가 이 기기에 없어요"},
+}
+NEW_CHOICES = {"backend": "claude", "choices": ["", "opus", "sonnet", "haiku"], "backends": BACKENDS}
+
+
+def labelled_row(data, label):
+    return next(n for n in walk(data["body"]) if n.get("type") == "row" and any(
+        c.get("text") == label for c in n.get("children") or [] if isinstance(c, dict)))
+
+
+def sheet_chips(row_) -> dict:
+    return {n["id"]: n for n in walk(row_["click"]["body"]) if n.get("type") == "chips"}
+
+
+def sheet_texts(row_) -> list[str]:
+    return [n.get("text") for n in walk(row_["click"]["body"]) if n.get("type") == "text"]
+
+
+def reshow(bin_dir, agent: dict, choices: dict):
+    """같은 홈으로 엔진 `module show`가 내는 agent·model_choices만 바꾼다."""
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["module"] |= {"agent": agent, "model_choices": choices}
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+
+
+def set_calls(bin_dir, verb="set-model"):
+    return [c["args"] for c in calls(bin_dir) if c["args"][:2] == ["module", verb]]
+
+
+def test_node_menu_holds_access_and_settings(env):
+    """tf 화면 앱 바 오른쪽은 ⋮ 하나(UP-252): 접근 관리 · 전체 설정(루트만). 옛 앱은 👤 그대로, 가족에게는 없다."""
+    client, _ = env
+    owner = login(client, OWNER)
+
+    def acts(headers, node, ui=SHEET_UI):
+        return client.post("/api/ui/screen", json={"route": "tf/node", "params": {"node": node}}, headers=headers | ui).json()["actions"]
+
+    from moonlet_server.ui.icons import ICON_PATHS
+
+    [more] = acts(owner, "tftf:/")
+    assert (more["path"], more["description"], more["action"]["type"], more["action"]["title"]) == (
+        ICON_PATHS["more_vert"], "tf 메뉴", "sheet", "tftf")
+    items = [n for n in walk(more["action"]["body"]) if n.get("type") == "list_item"]
+    assert [(n["headline"], n["action"]["route"], n["action"]["params"]) for n in items] == [
+        ("접근 관리", "tf/access", {"instance": "tftf"}), ("전체 설정", "tf/settings", {"node": "tftf:/"})]
+    [sub] = acts(owner, "tftf:/DV")  # 하위 tf는 보기 전용 — 접근 관리 한 줄만
+    assert [n["headline"] for n in walk(sub["action"]["body"]) if n.get("type") == "list_item"] == ["접근 관리"]
+    [old] = acts(owner, "tftf:/", {"X-Moonlet-UI": str(SHEET_RENDERER - 1)})
+    assert (old["path"], old["description"], old["action"]["route"]) == (ICON_PATHS["person"], "접근 관리", "tf/access")
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")
+    action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"}, form={f"{kid_id}:tftf": True})
+    assert not acts(kid, "tftf:/")
+    assert screen(client, kid, "tf/settings", node="tftf:/").status_code == 400
+
+
+def test_info_agent_and_model_effort_rows(env):
+    """모듈 설정: '에이전트' 줄(엔진이 준 5개 칩 + 못 쓰는 에이전트 빨간 줄)과 '모델 · 노력' 줄(모델 칩 + 그 모델의 노력 칩)."""
+    client, bin_dir = env
+    engine_module(client, bin_dir, {"model": "opus", "effort": "high", "models": {"ops": "sonnet"}}, NEW_CHOICES)
+    owner = login(client, OWNER)
+    data = info_page(client, owner)
+    t = texts(data)
+    assert "실행 방식" not in t and "노력(생각 깊이)" not in t and "Claude Code" in t and "opus · 높음" in t
+    assert "눌러서 바꿀 수 있어요. 바꾸면 다음 실행부터 적용돼요." in t
+    agent = labelled_row(data, "에이전트")
+    assert agent["click"]["title"] == "에이전트"
+    chip = sheet_chips(agent)["backend"]
+    assert [(o["value"], o["label"]) for o in chip["options"]] == [
+        ("claude", "Claude Code"), ("grok", "grok"), ("codex", "Codex"), ("opencode", "OpenCode"), ("kimi", "Kimi Code")]
+    assert chip["value"] == "claude"
+    red = [n["text"] for n in walk(agent["click"]["body"]) if n.get("type") == "text" and n.get("color") == "error"]
+    assert red == ["Kimi Code: kimi CLI가 이 기기에 없어요"]
+    assert "에이전트를 바꾸면 모델·노력은 그 에이전트의 기본으로 돌아가요. 다음 실행부터 적용돼요." in sheet_texts(agent)
+    me = labelled_row(data, "모델 · 노력")
+    c = sheet_chips(me)
+    assert [o["value"] for o in c["model"]["options"]] == ["", "opus", "sonnet", "haiku"] and c["model"]["value"] == "opus"
+    assert [(o["value"], o["label"]) for o in c["effort"]["options"]] == [
+        ("", "기본"), ("low", "낮음"), ("medium", "중간"), ("high", "높음"), ("xhigh", "매우 높음"), ("max", "최대")]
+    assert c["effort"]["value"] == "high"
+    assert "운영 일은 따로 정한 모델(sonnet)을 그대로 써요." in sheet_texts(me)
+    assert [n["action"]["name"] for n in walk(me["click"]["body"]) if n.get("type") == "button"] == ["set_model_effort"]
+
+    # 엔진이 모델 목록을 모르는 에이전트(Codex) → 이름 입력칸 + 노력 칩
+    reshow(bin_dir, {"backend": "codex"}, NEW_CHOICES | {"backend": "codex", "choices": None})
+    me = labelled_row(info_page(client, owner), "모델 · 노력")
+    assert [n["id"] for n in walk(me["click"]["body"]) if n.get("type") == "text_field"] == ["model"]
+    assert [o["value"] for o in sheet_chips(me)["effort"]["options"]] == ["", "low", "medium", "high"]
+    # 노력이 없는 에이전트(grok) → 노력 칩 대신 한 줄, 값은 모델만
+    reshow(bin_dir, {"backend": "grok"}, NEW_CHOICES | {"backend": "grok", "choices": None})
+    data = info_page(client, owner)
+    me = labelled_row(data, "모델 · 노력")
+    assert "effort" not in sheet_chips(me) and "이 모델은 노력을 고르지 않아요" in sheet_texts(me) and "grok" in texts(data)
+    # 옛 앱 → 보기만
+    old = info_page(client, owner, {"X-Moonlet-UI": str(SHEET_RENDERER - 1)})
+    assert "click" not in labelled_row(old, "에이전트") and "click" not in labelled_row(old, "모델 · 노력")
+
+
+def test_set_backend_and_model_effort_call_engine(env):
+    client, bin_dir = env
+    home = engine_module(client, bin_dir, {"model": "opus", "effort": "high"}, NEW_CHOICES)
+    path = str(home.parents[2])
+    before = {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
+    owner = login(client, OWNER)
+    params = {"node": "tftf:/", "addr": "/DV"}
+
+    def act(name, form):
+        return action(client, owner, "tf/module/info", name, params=params, form=form)
+
+    assert toast_of(act("set_backend", {"backend": "claude"})) == "바뀐 곳이 없어요"
+    r = act("set_backend", {"backend": "kimi"})  # 엔진이 '이 기기에 없음'이라 준 에이전트 → 서버가 막는다
+    assert r.status_code == 400 and "이 Mac에서 쓸 수 없는 에이전트예요: kimi CLI가 이 기기에 없어요" in r.text
+    assert act("set_backend", {"backend": "gpt"}).status_code == 400
+    assert not set_calls(bin_dir)
+    r = act("set_backend", {"backend": "codex"})
+    assert r.status_code == 200, r.text
+    assert toast_of(r) == "다음 실행부터 Codex로 돌아요"
+    [c] = set_calls(bin_dir)
+    assert "--backend=codex" in c and c[-3:] == ["--", path, "DV"]  # 모델·노력은 엔진이 그 에이전트 기본으로
+
+    assert toast_of(act("set_model_effort", {"model": "opus", "effort": "high"})) == "바뀐 곳이 없어요"
+    assert act("set_model_effort", {"model": "gpt-x", "effort": ""}).status_code == 400
+    r = act("set_model_effort", {"model": "opus", "effort": "max"})  # 노력만
+    assert toast_of(r) == "다음 실행부터 opus · 최대로 돌아요"
+    assert "--effort=max" in set_calls(bin_dir)[-1] and set_calls(bin_dir)[-1][-3:] == ["--", path, "DV"]
+    # 노력 없는 모델로 바꾸면서 시트에 남은 노력은 넘기지 않는다 — 엔진이 기본으로 돌린다
+    r = act("set_model_effort", {"model": "haiku", "effort": "max"})
+    assert toast_of(r) == "다음 실행부터 haiku로 돌아요"
+    assert set_calls(bin_dir)[-1][-4:] == ["--", path, "DV", "haiku"] and not any(a.startswith("--effort") for a in set_calls(bin_dir)[-1])
+    assert before == {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}  # 홈은 엔진이 고친다
+
+
+SET_ALL = {
+    "dry_run": True, "applies": "바꾸지 않음(미리보기)",
+    "changed": [{"module": "DV", "before": {"backend": None, "model": "opus", "effort": None},
+                 "after": {"backend": None, "model": None, "effort": None}, "changed": True,
+                 "kept_by_kind": [{"module": "DV", "kind": "ops", "backend": None, "model": "sonnet"}]}],
+    "unchanged": ["Leader"], "skipped": ["AU"],
+    "kept_by_kind": [{"module": "DV", "kind": "ops", "backend": None, "model": "sonnet"}],
+}
+
+
+def test_settings_screen_previews_with_engine_dry_run_and_applies(env):
+    """전체 설정(UX-227 3번): 에이전트 칩 · 모델 · 노력 줄 · 요약 · [M개 모듈 바꾸기] · 바뀌는/그대로인 모듈 — 미리보기는 엔진 dry-run 결과만."""
+    client, bin_dir = env
+    engine_module(client, bin_dir, {"model": "opus"}, NEW_CHOICES)
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["set-all"] = SET_ALL
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    owner = login(client, OWNER)
+    r = screen(client, owner, "tf/settings", node="tftf:/")
+    assert r.status_code == 200, r.text
+    page = r.json()
+    t = texts(page)
+    assert page["title"] == "tftf 전체 설정" and page["bg"] == "bg_grouped"
+    [pick] = [n for n in walk(page["body"]) if n.get("type") == "list_item" and n.get("overline") == "모델 · 노력"]
+    assert pick["headline"] == "기본 · 기본" and pick["action"]["type"] == "sheet"
+    assert [x["action"]["name"] for x in walk(pick["action"]["body"]) if x.get("type") == "button"] == ["preview"]
+    for want in ("에이전트", "2개 중 1개 모듈이 바뀌어요", "스크립트 모듈 1개는 빠져요", "바뀌는 모듈", "구축",
+                 "Claude Code · opus · 기본 → Claude Code · 기본 · 기본", "운영 일은 따로 정한 모델(sonnet)을 그대로 써요.",
+                 "그대로인 모듈", "Leader", "감사", "스크립트라 빠져요"):
+        assert want in t, want
+    [btn] = [n for n in walk(page["body"]) if n.get("type") == "button" and n.get("label", "").endswith("모듈 바꾸기")]
+    assert btn["label"] == "1개 모듈 바꾸기"
+    assert btn["action"]["confirm"] == "1개 모듈의 에이전트·모델·노력을 바꿀까요? 다음 실행부터 적용돼요."
+    [dry] = set_calls(bin_dir, "set-all")
+    assert "--dry-run" in dry and {"--backend=claude", "--model=", "--effort="} <= set(dry)
+    # 에이전트 칩을 바꾸면 그 값으로 다시 미리 본다(모델·노력은 그 에이전트 기본)
+    params = {"node": "tftf:/"}
+    r = action(client, owner, "tf/settings", "preview", params=params, form={"backend": "codex", "model": "opus", "effort": "high"})
+    assert r.status_code == 200, r.text
+    assert {"--backend=codex", "--model=", "--effort=", "--dry-run"} <= set(set_calls(bin_dir, "set-all")[-1])
+    # 같은 에이전트에서 모델 · 노력 [확인]
+    p2 = {"node": "tftf:/", "b": "codex"}
+    action(client, owner, "tf/settings", "preview", params=p2, form={"backend": "codex", "model": "gpt-5", "effort": "high"})
+    assert {"--backend=codex", "--model=gpt-5", "--effort=high"} <= set(set_calls(bin_dir, "set-all")[-1])
+    # 못 쓰는 에이전트 → 빨간 줄, 버튼 없음, 엔진 미리보기도 부르지 않는다
+    n = len(set_calls(bin_dir, "set-all"))
+    page = screen(client, owner, "tf/settings", node="tftf:/", b="kimi").json()
+    assert "Kimi Code: kimi CLI가 이 기기에 없어요" in texts(page) and len(set_calls(bin_dir, "set-all")) == n
+    assert not [x for x in walk(page["body"]) if x.get("type") == "button" and "모듈 바꾸기" in x.get("label", "")]
+    # 적용 — dry-run 없이, 고른 값 그대로
+    r = action(client, owner, "tf/settings", "apply_all", params={"node": "tftf:/", "b": "codex", "e": "high"})
+    assert r.status_code == 200, r.text
+    assert toast_of(r) == "1개 모듈을 바꿨어요 · 다음 실행부터 적용돼요" and [e["type"] for e in r.json()["effects"]] == ["toast", "reload"]
+    last = set_calls(bin_dir, "set-all")[-1]
+    assert "--dry-run" not in last and {"--backend=codex", "--model=", "--effort=high"} <= set(last) and "--via=moonlet" in last
+    # 모두 같은 값이면 버튼 대신 한 줄
+    data["set-all"] = SET_ALL | {"changed": [], "unchanged": ["Leader", "DV"]}
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    assert "모두 이미 이 설정이에요" in texts(screen(client, owner, "tf/settings", node="tftf:/").json())
+    # 하위 tf는 보기 전용
+    assert screen(client, owner, "tf/settings", node="tftf:/DV").status_code == 400
+
+
 def test_chat_prompt_and_context_use_tf_read_commands_only(env):
     """대화 하네스의 시스템 프롬프트(규칙 → 플레이북 → 읽기 전용 안내, 비밀 꼴 가림)와 질문 앞 맥락(이 모듈의 티켓 + 질문에 나온 티켓).
     맥락은 tf 읽기 명령으로만 만든다 — 상태를 바꾸는 명령을 부르지 않고 홈도 고치지 않는다. 엔진 턴은 test_ccengine_scope, 화면은 test_tf_chat."""
@@ -299,3 +505,35 @@ def test_live_real_modules_load():
             print(node.id, m["address"], "home" if info.home else "no-home", info.backend, info.model,
                   [d.key for d in info.docs], len(info.skills), "masked", info.masked, len(info.system_prompt()))
             assert info.docs, (node.id, m["address"])
+
+
+@pytest.mark.live
+def test_live_set_all_dry_run_renders():
+    """진짜 엔진의 model_choices.backends와 set-all --dry-run(바꾸지 않음, taskforce-engine#432)을 전체 설정 화면 줄 글로 풀어 본다."""
+    from moonlet_server.config import Settings
+    from moonlet_server.ui.screens.tf import _choice_label, _conf_label
+
+    settings = Settings(_env_file=None)
+    cli = tf.TfCli(settings)
+    nodes = [n for n in tf.load_nodes(settings) if n.alive and n.is_root]
+    if not nodes:
+        pytest.skip("살아 있는 루트 tf 노드 없음")
+    for node in nodes:
+        board = cli.board(node)
+        backends = next((b for m in board["modules"] if tf.MODULE_ADDR.match(m["address"])
+                         if (b := (cli.module(node, m["address"]).get("model_choices") or {}).get("backends"))), None)
+        if not backends:
+            print(node.id, "옛 엔진 — backends 없음")
+            continue
+        for b, c in backends.items():
+            print(node.id, b, "models", None if c["models"] is None else [x["model"] for x in c["models"]], "efforts", c["efforts"],
+                  "error", c["error"], "기본 →", _choice_label("", "", c))
+        for b in ("claude", "codex"):
+            try:
+                plan = cli.set_all(node, None, b, "", "", dry_run=True)
+            except tf.TfError as e:
+                print(node.id, b, "거절:", e)
+                continue
+            print(node.id, b, "바뀜", len(plan["changed"]), "그대로", len(plan["unchanged"]), "빠짐", plan["skipped"])
+            for x in plan["changed"]:
+                print("  ", x["module"], _conf_label(x["before"], backends), "→", _conf_label(x["after"], backends))
