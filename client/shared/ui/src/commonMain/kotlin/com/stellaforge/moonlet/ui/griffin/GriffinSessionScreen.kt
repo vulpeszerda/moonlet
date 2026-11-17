@@ -176,7 +176,7 @@ internal fun GriffinSessionScreen(
     onFold: (() -> Unit)? = null,
     live: Boolean = true,
 ) {
-    if (live) LaunchedEffect(session) { session.run(invalidations) }
+    if (live) RunWhileStarted(session) { session.run(invalidations) }
     val v = session.view
     val frame = LocalSnackbar.current
     val snackbar = frame?.host ?: remember { SnackbarHostState() }

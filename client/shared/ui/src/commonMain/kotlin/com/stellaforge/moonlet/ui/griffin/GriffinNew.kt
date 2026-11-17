@@ -781,7 +781,7 @@ internal fun GriffinNewScreen(
     onFold: (() -> Unit)? = null,
     live: Boolean = true,
 ) {
-    if (live) LaunchedEffect(state) { state.run(invalidations) }
+    if (live) RunWhileStarted(state) { state.run(invalidations) }
     val d = state.data
     val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
     var sheet by remember { mutableStateOf<GriffinSheet?>(null) }
