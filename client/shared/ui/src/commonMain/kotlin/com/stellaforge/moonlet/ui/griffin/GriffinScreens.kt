@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalUriHandler
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.ScreenLink
+import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.ui.sdui.LocalOpenedLink
 import com.stellaforge.moonlet.ui.sdui.NativeChrome
@@ -60,12 +61,15 @@ private fun NativeHost.archiveVia(sid: Int, args: JsonObject, pops: Int): Boolea
 /**
  * 그리핀 화면 공통 틀: 알파 모드(기기 설정, LEADER-743·744)는 [LocalGriffinAlpha]로, 레포 추가 시트가 부르는 길
  * (LEADER-791 → 전용 길 `POST /api/cc/repos`, 받은 레포는 저장소에 바로 — DV-957)은 [LocalReposAction]으로 내려준다.
+ * 알파 모드는 그리핀 메뉴 스택 것이다 — 다른 메뉴(tf)에서 연 그리핀 화면에는 스위치·카드를 내리지 않는다(#571, docs/chat-core.md 3단계 기준).
  */
 @Composable
-private fun GriffinFrame(core: MoonletCore, content: @Composable () -> Unit) {
+private fun GriffinFrame(host: NativeHost, content: @Composable () -> Unit) {
+    val core = host.core
     val alpha by core.griffinAlpha.on.collectAsState()
     val reposAction = remember(core) { repoAdder(core.griffin, core.griffinData) }
-    CompositionLocalProvider(LocalGriffinAlpha provides GriffinAlpha(alpha, core.griffinAlpha::set), LocalReposAction provides reposAction, content = content)
+    val shown = GriffinAlpha(alpha, core.griffinAlpha::set).takeIf { host.menu == Menu.GRIFFIN }
+    CompositionLocalProvider(LocalGriffinAlpha provides shown, LocalReposAction provides reposAction, content = content)
 }
 
 /** 글 안 링크를 브라우저로(파일은 지금 고른 LAN·Tailscale 길로). */
@@ -86,7 +90,7 @@ private class SessionScreen(private val host: NativeHost, sid: Int) : NativeScre
     }
 
     @Composable
-    override fun Content(chrome: NativeChrome) = GriffinFrame(host.core) {
+    override fun Content(chrome: NativeChrome) = GriffinFrame(host) {
         val base by host.core.route.base.collectAsState()
         GriffinSessionScreen(
             session = state,
@@ -108,7 +112,7 @@ private class ListScreen(private val host: NativeHost, params: Map<String, Strin
     val state = GriffinListState(host.core.griffin, params, host.scope, host::apiError, store = host.core.griffinData, work = host.work)
 
     @Composable
-    override fun Content(chrome: NativeChrome) = GriffinFrame(host.core) {
+    override fun Content(chrome: NativeChrome) = GriffinFrame(host) {
         // 그리핀 저장소를 미리 채운다(DV-924) — 홈·목록에서 [+ 새 세션]을 누르면 서버를 기다리지 않고 바로 그린다. 차 있으면 받지 않는다
         LaunchedEffect(host.core) {
             try {
@@ -152,7 +156,7 @@ private class NewScreen(private val host: NativeHost) : NativeScreen {
     }
 
     @Composable
-    override fun Content(chrome: NativeChrome) = GriffinFrame(host.core) {
+    override fun Content(chrome: NativeChrome) = GriffinFrame(host) {
         val browse = browser(host.core)
         GriffinNewScreen(
             state = state,
@@ -192,7 +196,7 @@ private class PageScreen(private val host: NativeHost) : NativeScreen {
     )
 
     @Composable
-    override fun Content(chrome: NativeChrome) = GriffinFrame(host.core) {
+    override fun Content(chrome: NativeChrome) = GriffinFrame(host) {
         GriffinPageScreen(state, host.core.ui.invalidations, host.listState, onBack = chrome.onBack, onClose = chrome.onClose, onFold = chrome.onFold)
     }
 }

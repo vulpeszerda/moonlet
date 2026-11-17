@@ -59,6 +59,9 @@ internal class NativeHost(
 ) {
     val route: String get() = entry.route
 
+    /** 이 화면이 든 메뉴 스택의 메뉴 키(스택 첫 화면 route). 그리핀 화면을 tf 메뉴에서 열면 tf다(#571). */
+    val menu: String get() = vm.stack.first().route
+
     /** 이 화면을 연 params(처음 그대로). */
     val link: Map<String, String> get() = entry.link.second
 

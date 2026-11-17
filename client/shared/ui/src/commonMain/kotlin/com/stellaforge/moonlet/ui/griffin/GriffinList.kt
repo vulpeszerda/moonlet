@@ -123,16 +123,20 @@ internal const val GRIFFIN_REPO_ROUTE = "admin.cc/repo"
 /** 알파의 보관함 route(r·b로 거름, 없으면 모두 — DV-804). */
 internal const val GRIFFIN_ARCHIVE_ROUTE = "admin.cc/archive"
 
+/** 그리핀 메뉴 밖에서 연 목록·새 대화의 소속(#571, docs/chat-core.md "세션 소속") — 예 scope=tf_module, target=moonlet:/DV. 없으면 그리핀. */
+internal val SCOPE_PARAMS = setOf("scope", "target")
+
 /**
  * 이 route를 알파가 네이티브 목록으로 그리면 목록 데이터를 물을 params(보관함은 archive=1을 더한다), 아니면 null.
- * 레포 목록 · 세션 목록(r 또는 b) · 보관함.
+ * 레포 목록 · 세션 목록(r 또는 b) · 보관함. 소속([SCOPE_PARAMS])은 그대로 실어 서버에 묻는다.
  */
 internal fun griffinListParams(route: String, params: Map<String, String>): Map<String, String>? {
     val where = params.filterKeys { it == "r" || it == "b" }
+    val scope = params.filterKeys { it in SCOPE_PARAMS }
     return when (route) {
-        GRIFFIN_HOME_ROUTE -> emptyMap()
-        GRIFFIN_REPO_ROUTE -> where.takeIf { it.isNotEmpty() }
-        GRIFFIN_ARCHIVE_ROUTE -> where + ("archive" to "1")
+        GRIFFIN_HOME_ROUTE -> scope
+        GRIFFIN_REPO_ROUTE -> where.takeIf { it.isNotEmpty() }?.plus(scope)
+        GRIFFIN_ARCHIVE_ROUTE -> where + scope + ("archive" to "1")
         else -> null
     }
 }
@@ -212,8 +216,13 @@ internal class GriffinListState(
     private var shared by mutableStateOf(store?.state?.value)
     private var clock by mutableStateOf(now())
 
-    /** 저장소로 그린다 — 보관함이 아니고 저장소가 세션 요약을 든다(이 길을 아는 서버). */
-    private val fromStore: Boolean get() = !archive && shared?.sessions != null
+    /**
+     * 저장소로 그린다 — 보관함이 아니고 저장소가 세션 요약을 든다(이 길을 아는 서버). 저장소는 그리핀 세션만 들어,
+     * 소속을 붙여 연 목록([SCOPE_PARAMS], #571)은 서버 목록을 그린다 — 칸(줄 ⋮·밀기·앱 바 단추)도 서버가 그 소속에 맞춰 채우거나 비운다.
+     */
+    private val fromStore: Boolean get() = !archive && !scoped && shared?.sessions != null
+
+    private val scoped get() = params.keys.any { it in SCOPE_PARAMS }
 
     private val built by derivedStateOf { shared?.takeIf { fromStore }?.let { griffinListFrom(it, params, clock) } }
 
@@ -249,7 +258,7 @@ internal class GriffinListState(
     suspend fun load(quiet: Boolean = true) = fetching.withLock {
         if (!quiet) loading = true
         try {
-            if (store != null && !archive && !store.unsupported) {
+            if (store != null && !archive && !scoped && !store.unsupported) {
                 store.refresh()
                 shared = store.state.value
                 clock = now()
@@ -280,7 +289,7 @@ internal class GriffinListState(
      */
     suspend fun run(invalidations: Flow<Set<String>>) = coroutineScope {
         var loaded = false
-        if (store != null && !archive) {
+        if (store != null && !archive && !scoped) {
             shared = store.state.value
             if (!fromStore) {
                 load(quiet = data != null)

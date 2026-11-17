@@ -153,16 +153,29 @@ class GriffinStackTest {
         }
     }
 
-    /** 그리핀 밖 메뉴 스택(예: TF)은 네이티브를 켜지 않는다 — 그 스택에 쌓인 화면은 SDUI 그대로. */
+    /**
+     * tf 메뉴 스택은 그리핀 화면을 등록한다(#571): tf 화면 위에 대화를 네이티브로 쌓고, 뒤로 가면 tf 화면이다.
+     * 그리핀 화면을 등록하지 않은 메뉴 스택(예: 홈)은 네이티브를 켜지 않는다 — 그 스택에 쌓인 화면은 SDUI 그대로.
+     */
     @Test
-    fun otherMenuStacksStaySdui() = runBlocking {
+    fun tfStackOpensGriffinNativeAndOtherStacksStaySdui() = runBlocking {
         try {
-            val vm = withContext(Dispatchers.Main) { menuStack(repo(), "tf") }
-            until { vm.current.screen != null }
-            withContext(Dispatchers.Main) { vm.open("admin.cc/session", mapOf("s" to "3")) }
-            until { vm.stack.size == 2 && vm.current.screen != null }
-            assertNull(vm.current.griffinSid)
-            assertEquals(listOf("tf", "admin.cc/session"), asked.distinct())
+            val tf = withContext(Dispatchers.Main) { menuStack(repo(), "tf") }
+            until { tf.current.screen != null }
+            withContext(Dispatchers.Main) { tf.open("admin.cc/session", mapOf("s" to "3", "scope" to "tf_module")) }
+            until { tf.stack.size == 2 }
+            assertEquals(3, tf.current.griffinSid)
+            withContext(Dispatchers.Main) { tf.back() }
+            until { tf.stack.size == 1 }
+            assertEquals("tf", tf.current.route)
+            assertEquals(listOf("tf"), asked.distinct())
+
+            val other = withContext(Dispatchers.Main) { menuStack(repo(), "home") }
+            until { other.current.screen != null }
+            withContext(Dispatchers.Main) { other.open("admin.cc/session", mapOf("s" to "3")) }
+            until { other.stack.size == 2 && other.current.screen != null }
+            assertNull(other.current.griffinSid)
+            assertEquals(listOf("tf", "home", "admin.cc/session"), asked.distinct())
         } finally {
             server.stop(0)
         }

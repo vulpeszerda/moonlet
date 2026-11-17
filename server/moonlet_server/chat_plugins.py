@@ -4,7 +4,7 @@
     서버 화면 데이터는 이 선언으로 칸을 채우거나 비우고, 앱은 빈 칸을 그리지 않을 뿐 기능 이름으로 나누지 않는다.
     서버 실행 권한도 같은 선언을 따른다 — 숨기기만으로 막지 않는다.
   - 서버 안 등록형이다. 동적 로딩은 하지 않는다. 플러그인 더하기 = 아래 `PLUGINS`에 한 줄.
-  - 1단계는 꼴만: `griffin` 하나를 등록하고, 그리핀 화면(cc_view·ui/screens/cc.py)은 아직 이 선언을 읽지 않는다(2단계).
+  - 2단계부터 그리핀 대화 화면 데이터(cc_view)가 이 선언을 읽는다(cc_view.slots). 등록한 플러그인은 아직 `griffin` 하나다.
 """
 
 import os
@@ -17,10 +17,10 @@ TF_MODULE = "tf_module"  # tf 모듈 대화(3단계에서 등록). target = `<�
 
 # 플러그인이 채우거나 비우는 화면 데이터 칸(docs/chat-core.md "capability 계약")
 SLOTS = (
-    "input.attach", "input.tools", "input.plus", "input.stop", "input.queues", "input.bang",
-    "session.menu", "session.chips", "session.band",
+    "input.attach", "input.model", "input.branch", "input.plus", "input.stop", "input.queues", "input.bang",
+    "session.menu", "session.link", "session.place", "session.chips", "session.band", "session.regen",
     "row.menu", "row.swipe",
-    "list.actions",
+    "list.actions", "list.schedules",
 )
 
 
@@ -39,7 +39,7 @@ class ChatPlugin:
         return slot in self.capabilities
 
 
-# 그리핀은 모든 칸을 쓴다. backend마다 다른 것(OpenRouter 채팅에 브랜치 칩 없음 등)은 아직 cc_view가 나눈다(2단계에서 옮김).
+# 그리핀은 모든 칸을 쓴다. backend마다 값이 없는 칸(OpenRouter 채팅에 브랜치 칩 없음 등)은 cc_view.slots가 한 곳에서 뺀다.
 PLUGINS: dict[str, ChatPlugin] = {p.scope: p for p in (
     ChatPlugin(GRIFFIN, "그리핀", frozenset(SLOTS)),
 )}
@@ -47,6 +47,11 @@ PLUGINS: dict[str, ChatPlugin] = {p.scope: p for p in (
 
 def plugin(scope: str) -> ChatPlugin | None:
     return PLUGINS.get(scope)
+
+
+def scope_of(s: dict) -> str:
+    """세션 요약의 소속. 소속이 없는 세션(지금 있는 세션 모두)은 griffin이다(엔진 표 9와 같은 규칙)."""
+    return s.get("scope") or GRIFFIN
 
 
 @dataclass(frozen=True)

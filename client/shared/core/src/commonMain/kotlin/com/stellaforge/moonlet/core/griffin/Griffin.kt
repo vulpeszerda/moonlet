@@ -425,6 +425,9 @@ data class StartRequest(
     val tf: String? = null,
     val title: String? = null,
     val cid: String? = null,
+    /** 소속(#571): 그리핀 메뉴 밖에서 연 새 대화가 싣는다(예 tf_module + 모듈 주소). 없으면 그리핀. */
+    val scope: String? = null,
+    val target: String? = null,
 )
 
 @Serializable

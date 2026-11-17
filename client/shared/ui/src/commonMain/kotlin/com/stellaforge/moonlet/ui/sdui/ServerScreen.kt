@@ -823,8 +823,15 @@ internal fun menuStack(
     onError: (String, ApiException) -> Unit = { _, _ -> },
 ) =ServerScreenViewModel(repo, key, screens = MENU_SCREENS[key], onError = onError, restored = restored)
 
-/** 메뉴 키 → 그 메뉴 스택에 등록한 앱 화면(#582). 새 기능의 앱 화면은 여기 한 줄로 등록한다 — 화면 틀은 그 안을 모른다. */
-private val MENU_SCREENS: Map<String, NativeScreens> = mapOf(Menu.GRIFFIN to GriffinScreens)
+/**
+ * 메뉴 키 → 그 메뉴 스택에 등록한 앱 화면(#582). 새 기능의 앱 화면은 여기 한 줄로 등록한다 — 화면 틀은 그 안을 모른다.
+ * tf 메뉴에도 그리핀 화면을 등록한다(#571): tf 모듈 화면이 그리핀 목록·새 대화·대화를 그 스택에 쌓아 열고, 뒤로 가면 tf 화면으로 돌아온다.
+ * tf 화면은 그리핀 route를 그 스택에서 열지 않는다(그리핀 대화 링크는 그리핀 메뉴로 옮겨 간다 — open_menu) — 지금 tf 화면은 그대로다.
+ */
+private val MENU_SCREENS: Map<String, NativeScreens> = mapOf(Menu.GRIFFIN to GriffinScreens, TF_MENU to GriffinScreens)
+
+/** tf 메뉴 키(서버 메뉴 "tf"). */
+private const val TF_MENU = "tf"
 
 /**
  * [key]가 그려져 있고 앱이 보이는(STARTED 이상 — Android·iOS 앞, 데스크톱 창이 최소화 안 됨) 동안 [onShown], 벗어나면 [onHidden].

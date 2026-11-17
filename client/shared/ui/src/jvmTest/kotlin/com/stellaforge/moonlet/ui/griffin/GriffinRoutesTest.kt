@@ -30,6 +30,11 @@ class GriffinRoutesTest {
         assertEquals(mapOf("b" to "openrouter", "archive" to "1"), griffinListParams("admin.cc/archive", mapOf("b" to "openrouter")))
         assertNull(griffinListParams("admin.cc/some-new-screen", emptyMap()))
         assertNull(griffinListParams("tf/ticket", mapOf("t" to "DV-1")))
+        // 그리핀 메뉴 밖에서 연 목록은 소속을 그대로 실어 묻는다(#571)
+        val scope = mapOf("scope" to "tf_module", "target" to "moonlet:/DV")
+        assertEquals(scope, griffinListParams("admin.cc", scope + ("pages" to "2")))
+        assertEquals(scope + ("r" to "1"), griffinListParams("admin.cc/repo", scope + ("r" to "1")))
+        assertEquals(scope + ("archive" to "1"), griffinListParams("admin.cc/archive", scope))
     }
 
     /** 서버가 내는 그리핀 route 모두(server cc_view·ui/screens/cc.py) — 그리핀 메뉴 스택에서는 다 네이티브(LEADER-743), 다른 메뉴 스택은 다 SDUI. */
