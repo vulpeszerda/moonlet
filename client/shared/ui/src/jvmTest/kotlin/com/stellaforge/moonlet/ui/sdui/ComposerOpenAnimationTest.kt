@@ -1,10 +1,15 @@
 package com.stellaforge.moonlet.ui.sdui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -16,16 +21,20 @@ import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.common.LocalKeyboardInsets
+import com.stellaforge.moonlet.ui.common.keyboardInsets
 import com.stellaforge.moonlet.ui.theme.DarkMoonletColors
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface as SkSurface
 import java.io.File
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -48,7 +57,22 @@ class ComposerOpenAnimationTest {
                                 {"type":"button","label":"moonlet/3","variant":"tonal","action":{"type":"sheet","title":"브랜치","body":[]}}]}}""",
     )
 
-    private class Run(val scene: ImageComposeScene) {
+    // 아랫줄([+]·칩)이 없는 입력창(LEADER-876 — tf 모듈 대화처럼 placeholder만 받은 카드 입력창)
+    private val barless = json.decodeFromString<UiScreen>(
+        """{"route":"admin.cc/session","params":{"s":"4"},"title":"세션","stick_bottom":true,
+           "body":[{"type":"text","text":"줄 1"}],
+           "composer":{"id":"msg","style":"card","send":{"type":"call","name":"send","args":{}},"placeholder":"메시지를 적어요"}}""",
+    )
+
+    // 칩 하나만 있는 입력창 — 아랫줄이 있으니 지금처럼 펼친다
+    private val oneChip = json.decodeFromString<UiScreen>(
+        """{"route":"admin.cc/session","params":{"s":"5"},"title":"세션","stick_bottom":true,
+           "body":[{"type":"text","text":"줄 1"}],
+           "composer":{"id":"msg","style":"card","send":{"type":"call","name":"send","args":{}},"placeholder":"메시지를 적어요",
+                       "tools":[{"type":"button","label":"opus · 중간","variant":"tonal","action":{"type":"sheet","title":"모델 선택","body":[]}}]}}""",
+    )
+
+    private class Run(val scene: ImageComposeScene, val keyboard: MutableState<Int>) {
         var t = 0L
         fun step(): Image = scene.render(t).also { t += FRAME }
         fun settle() = repeat(30) { step() }
@@ -60,19 +84,24 @@ class ComposerOpenAnimationTest {
         }
     }
 
-    private fun run(dark: Boolean, block: Run.() -> Unit) {
-        val scope = RenderScope(baseUrl = "", form = mutableStateMapOf<String, JsonElement>(), onCommands = {}, onEdit = { _, _ -> })
+    private fun run(dark: Boolean, screen: UiScreen = this.screen, text: String = "", block: Run.() -> Unit) {
+        val form = mutableStateMapOf<String, JsonElement>("msg" to JsonPrimitive(text))
+        val scope = RenderScope(baseUrl = "", form = form, onCommands = {}, onEdit = { id, v -> form[id] = v })
+        val keyboard = mutableStateOf(0)
         val scene = ImageComposeScene(WIDTH * DENSITY, HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
             MoonletTheme(if (dark) ThemeMode.DARK else ThemeMode.LIGHT, 1f) {
-                CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
+                // 화면 키보드(dp) — 앱 뿌리(MoonletApp)처럼 본문은 키보드 위에서 끝난다
+                CompositionLocalProvider(LocalBottomBarInset provides 0.dp, LocalKeyboardInsets provides WindowInsets(bottom = keyboard.value.dp)) {
                     Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg, contentColor = MoonletTheme.colors.text) {
-                        ServerScreenContent(screen, screen.title, scope, LazyListState(), loading = false, error = null, onBack = {})
+                        Box(Modifier.windowInsetsPadding(keyboardInsets)) {
+                            ServerScreenContent(screen, screen.title, scope, LazyListState(), loading = false, error = null, onBack = {})
+                        }
                     }
                 }
             }
         }
         try {
-            Run(scene).apply { settle() }.block()
+            Run(scene, keyboard).apply { settle() }.block()
         } finally {
             scene.close()
         }
@@ -107,6 +136,76 @@ class ComposerOpenAnimationTest {
             assertTrue(closing.last() == closed, "다시 접힌 높이: ${closing.last()} != $closed")
             assertTrue(closing.any { it in (closed + 4 * DENSITY)..(open - 4 * DENSITY) }, "접히는 중간 높이를 지난다: $closing")
             assertTrue(closing.zipWithNext().all { (a, b) -> b <= a + DENSITY }, "접히는 동안 커지지 않는다: $closing")
+        }
+    }
+
+    /** 다크에서 [face] 색 픽셀이 세로줄 [x]dp에서 마지막으로 나오는 y(px). */
+    private fun bottomOf(image: Image, x: Int, face: Int): Int {
+        val bitmap = Bitmap.makeFromImage(image)
+        return (0 until HEIGHT * DENSITY).last { bitmap.getColor(x * DENSITY, it) == face }
+    }
+
+    /** 카드 전체 높이(px, 테두리 뺌): 보내기 왼쪽 6dp 세로줄 — 입력 칸 오른쪽 여백(4 + 8)이라 글·버튼이 없고 모서리 곡선도 지나지 않는다. */
+    private fun cardFullHeight(image: Image): Int {
+        val bitmap = Bitmap.makeFromImage(image)
+        val x = (WIDTH - 20 - 1 - 8 - 40 - 6) * DENSITY
+        val face = DarkMoonletColors.surfaceRaised.toArgb()
+        return (0 until HEIGHT * DENSITY).count { bitmap.getColor(x, it) == face }
+    }
+
+    @Test
+    fun barlessComposerStaysOneLineWhenFocused() {
+        // LEADER-876: [+]·칩이 없으면 포커스를 줘도 한 줄 알약 — 보내기만 남은 빈 아랫줄 40dp가 생기지 않는다
+        val tapY = (HEIGHT - 8 - 29).toFloat()
+        val heights = mutableMapOf<String, Pair<Int, Int>>()
+        run(dark = true, screen = barless) {
+            val closed = cardFullHeight(step())
+            val opening = transition(WIDTH / 2f, tapY).map(::cardFullHeight)
+            // 입력 칸 줄 수(접힘 1 ↔ 포커스 6)를 재는 반올림으로 1px(0.5dp) 차는 난다
+            assertTrue(opening.all { abs(it - closed) <= 1 }, "아랫줄이 없으면 높이가 그대로다: $closed → $opening")
+            heights["아랫줄 없음"] = closed to opening.last()
+        }
+        run(dark = true, screen = oneChip) {
+            val closed = cardFullHeight(step())
+            val open = transition(WIDTH / 2f, tapY).map(::cardFullHeight).last()
+            assertTrue(open - closed in 38 * DENSITY..42 * DENSITY, "칩이 있으면 지금처럼 아랫줄 40dp만큼 펼친다($closed → $open)")
+            heights["칩 하나"] = closed to open
+        }
+        // 보고용: 접힘 → 포커스 카드 높이(테두리 뺀 면, dp)
+        println(heights.entries.joinToString("\n") { (k, v) -> "높이 $k\t${v.first / DENSITY.toFloat()}dp → ${v.second / DENSITY.toFloat()}dp" })
+    }
+
+    @Test
+    fun barlessMultiLineGrowsUpAndSendSitsAtBottom() {
+        // 아랫줄 없음 + 3줄 글: 입력 칸이 3줄로 자라고, 보내기는 카드 안쪽 아래 끝(한 줄일 때와 같은 자리)
+        val face = DarkMoonletColors.surfaceRaised.toArgb()
+        val accent = DarkMoonletColors.accent.toArgb()
+        val sendX = WIDTH - 20 - 1 - 8 - 20
+        val edgeX = WIDTH - 20 - 5
+        run(dark = true, screen = barless, text = "첫 줄\n둘째 줄\n셋째 줄") {
+            val folded = step()
+            val closed = cardHeight(folded)
+            val foldedGap = bottomOf(folded, edgeX, face) - bottomOf(folded, sendX, accent)
+            val open = transition(WIDTH / 2f, (HEIGHT - 8 - 29).toFloat()).last()
+            val grown = cardHeight(open)
+            assertTrue(grown - closed >= 30 * DENSITY, "3줄 글은 입력 칸이 자란다: $closed → $grown")
+            val gap = bottomOf(open, edgeX, face) - bottomOf(open, sendX, accent)
+            assertTrue(abs(gap - foldedGap) <= DENSITY, "보내기 아래 끝 = 카드 안쪽 아래 끝: $foldedGap vs $gap")
+        }
+    }
+
+    @Test
+    fun barlessHeightDoesNotRideTheKeyboard() {
+        // 키보드 따라 펼치기(LEADER-782): 아랫줄이 없으면 따라 움직일 펼침이 없다 — 키보드가 오르내리는 프레임 내내 한 줄 높이
+        run(dark = true, screen = barless) {
+            val closed = cardHeight(step())
+            tap(WIDTH / 2f, (HEIGHT - 8 - 29).toFloat())
+            val seen = mutableListOf<Int>()
+            for (kb in (20..300 step 20) + (280 downTo 0 step 20)) { keyboard.value = kb; seen += cardHeight(step()) }
+            tap(WIDTH / 2f, 200f)
+            for (kb in 20..300 step 20) { keyboard.value = kb; seen += cardHeight(step()) }
+            repeat(TRANSITION_FRAMES) { seen += cardHeight(step()) }
+            assertTrue(seen.all { abs(it - closed) <= 1 }, "키보드가 움직여도 높이 그대로(반올림 1px 안): $closed → ${seen.distinct()}")
         }
     }
 
