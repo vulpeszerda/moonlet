@@ -58,6 +58,14 @@ internal sealed interface GriffinEvent {
 internal const val PENDING_PREFIX = "#sending:"
 
 /**
+ * 기기에 둔 스크롤 자리(LEADER-724 3): 보이던 첫 대화 줄([anchor])과 그 줄 위끝에서 내려 본 양(px).
+ * [end]는 맨 아래에서 떠났을 때 마지막으로 보인 줄 — 그 뒤에 새 줄이 없으면 맨 아래로, 있으면 [anchor] 자리로 연다(LEADER-886).
+ */
+internal data class ScrollSpot(val anchor: String, val offset: Int, val end: String? = null)
+
+private fun GriffinLocal.spot(): ScrollSpot? = anchor?.let { ScrollSpot(it, offset, end) }
+
+/**
  * 보내기를 누른 내 말(LEADER-724 1). [accepted]는 서버가 받아들인 때의 받기 번호 — 그 뒤에 시작한 받기가 끝나면 서버의 내 말 줄(또는 대기 말풍선)이
  * 대신하므로 걷는다. [failed]면 보내지 못해 [다시 보내기]를 붙인다.
  * [queued]면 답하는 중에 보낸 글이라 대화가 아니라 입력창 위 대기열에 띄운다(LEADER-730, SDUI와 같다). 보내지 못하면 대화 쪽 실패 말풍선으로 내려온다.
@@ -296,8 +304,12 @@ internal class GriffinSession(
     /** 대화 안 찾기(LEADER-724 3). 화면에 붙여 다른 탭에 갔다 와도 찾던 그대로다. */
     val find = GriffinFind()
 
-    /** 이 세션을 마지막으로 볼 때의 스크롤 자리(맨 아래였으면 null). 화면이 처음 한 번 꺼내 그 자리로 간다. */
-    private var restoreAt: Pair<String, Int>? = local.anchor?.let { it to local.offset }
+    /** 이 세션을 마지막으로 볼 때의 스크롤 자리(옛 기억으로 맨 아래였으면 null). 화면이 처음 한 번 꺼내 그 자리로 간다. */
+    private var restoreAt: ScrollSpot? = local.spot()
+
+    /** 서버에서 받기를 마친 횟수. 돌아온 화면이 새 답을 받은 뒤 자리를 맞추려고 본다(LEADER-886). */
+    var fresh by mutableStateOf(0)
+        private set
 
     /** 입력창에 포커스를 달라는 횟수([quote]가 올린다). 화면은 바뀔 때마다 입력창을 고른다. */
     var focusAsks by mutableStateOf(0)
@@ -345,6 +357,7 @@ internal class GriffinSession(
             if (since == null) wantFull = false
             error = null
             stale = false
+            fresh++
             cache?.putView(sid, merged)
             titled?.let { (t, after) -> if (id >= after || view?.title == t) titled = null }
             // 서버 줄에 내 말풍선 id가 실렸으면 바로 걷는다 — 응답을 잃어 "보내지 못했어요"가 된 것도(LEADER-775).
@@ -407,7 +420,7 @@ internal class GriffinSession(
             local = l
             typed = TextFieldValue(l.draft, TextRange(l.draft.length))
             l.unfolded.forEach { unfolded[it] = true }
-            if (view == null) restoreAt = l.anchor?.let { it to l.offset }
+            if (view == null) restoreAt = l.spot()
         }
         if (view == null && v != null) {
             pages = v.pages
@@ -445,12 +458,11 @@ internal class GriffinSession(
     }
 
     /** 앞서 본 스크롤 자리(줄 key · 그 줄 위끝에서 내려 본 px). 한 번만 준다 — 두 번째부터는 화면 스택이 자리를 기억한다. */
-    fun takeRestore(): Pair<String, Int>? = restoreAt.also { restoreAt = null }
+    fun takeRestore(): ScrollSpot? = restoreAt.also { restoreAt = null }
 
-    /** 지금 스크롤 자리를 기기에 둔다. [anchor]가 null이면 맨 아래 — 다음에 열면 늘 그렇듯 맨 아래부터. */
-    fun keepScroll(anchor: String?, offset: Int) {
-        val o = if (anchor == null) 0 else offset
-        if (local.anchor != anchor || local.offset != o) keep(local.copy(anchor = anchor, offset = o))
+    /** 지금 스크롤 자리를 기기에 둔다. null이면(보이는 대화 줄이 없음) 맨 아래 — 다음에 열면 맨 아래부터. */
+    fun keepScroll(spot: ScrollSpot?) {
+        if (local.spot() != spot) keep(local.copy(anchor = spot?.anchor, offset = spot?.offset ?: 0, end = spot?.end))
     }
 
     private fun keep(next: GriffinLocal) {
