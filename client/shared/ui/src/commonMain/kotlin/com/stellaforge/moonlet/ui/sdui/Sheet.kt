@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -44,14 +45,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.ui.FoldStore
 import com.stellaforge.moonlet.ui.common.appSafeInsets
+import com.stellaforge.moonlet.ui.components.Elevation
 import com.stellaforge.moonlet.ui.components.IconTile
 import com.stellaforge.moonlet.ui.components.LocalScreenBackground
+import com.stellaforge.moonlet.ui.theme.LocalMoonletColors
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
@@ -72,12 +76,14 @@ internal fun RenderScope.closingWith(close: () -> Unit) = RenderScope(
 
 /**
  * 바텀시트 면: 손잡이 아래 [✕] · 가운데 굵은 제목 · 내용(얇은 간격의 둥근 카드들). 실제 시트와 스냅샷이 같이 쓴다.
- * 바탕은 bg_grouped — 시트 안은 카드 묶음이라 Moonlet 카드 화면처럼 회색 바탕 + 흰 카드로 나뉜다(moonlet #181, LEADER-505).
+ * 라이트 바탕은 bg_grouped — 시트 안은 카드 묶음이라 Moonlet 카드 화면처럼 회색 바탕 + 흰 카드로 나뉜다(moonlet #181, LEADER-505).
+ * 다크는 높이만큼 tint로 밝힌다(LEADER-850): 면 [Elevation.SHEET] · 안 카드·타일(surface) [Elevation.SHEET_CARD] · 원형 아이콘 면 [Elevation.OVERLAY] · 구분선 line_strong.
+ * 시트에 진짜 tonalElevation을 주면 안 카드도 같은 높이로 칠해져 시트와 같아지므로, 높이 대신 색을 다시 정해 감싼다.
  */
 @Composable
 internal fun SheetFrame(title: String, onClose: () -> Unit, content: @Composable () -> Unit) {
-    val c = MoonletTheme.colors
-    CompositionLocalProvider(LocalScreenBackground provides c.bgGrouped) {
+    SheetColors {
+        val c = MoonletTheme.colors
         Column(Modifier.fillMaxWidth().background(c.bgGrouped).padding(horizontal = Space.LG).padding(bottom = Space.XL).testTag("sheet")) {
             Box(Modifier.fillMaxWidth().height(48.dp)) {
                 IconButton(onClick = onClose, modifier = Modifier.align(Alignment.CenterStart).testTag("sheet-close")) {
@@ -89,6 +95,29 @@ internal fun SheetFrame(title: String, onClose: () -> Unit, content: @Composable
             Spacer(Modifier.height(Space.SM))
             Column(verticalArrangement = Arrangement.spacedBy(Space.SM)) { content() }
         }
+    }
+}
+
+/** 시트 면 색: 다크 = tint 1dp([Elevation.SHEET]), 라이트 = bg_grouped. [BottomSheet]와 스냅샷의 시트 면이 같이 쓴다. */
+@Composable
+internal fun sheetSurfaceColor(): Color {
+    val c = MoonletTheme.colors
+    return if (c.isDark) MaterialTheme.colorScheme.surfaceColorAtElevation(Elevation.SHEET) else c.bgGrouped
+}
+
+/** 시트 안 색을 다크에서만 한 단계씩 올려 감싼다([SheetFrame] 설명). 라이트는 그대로. */
+@Composable
+private fun SheetColors(content: @Composable () -> Unit) {
+    val c = MoonletTheme.colors
+    if (!c.isDark) {
+        CompositionLocalProvider(LocalScreenBackground provides c.bgGrouped, content = content)
+        return
+    }
+    val scheme = MaterialTheme.colorScheme
+    val sheet = scheme.surfaceColorAtElevation(Elevation.SHEET)
+    val inner = c.copy(bg = sheet, bgGrouped = sheet, surface = scheme.surfaceColorAtElevation(Elevation.SHEET_CARD), line = c.lineStrong)
+    CompositionLocalProvider(LocalMoonletColors provides inner, LocalScreenBackground provides sheet) {
+        MaterialTheme(colorScheme = scheme.copy(surfaceContainerHigh = scheme.surfaceColorAtElevation(Elevation.OVERLAY)), content = content)
     }
 }
 
@@ -104,7 +133,7 @@ internal fun SheetBody(command: JsonObject, scope: RenderScope) {
     }
 }
 
-/** 모달 바텀시트(위 모서리 28dp, 면은 [SheetFrame]과 같은 bg_grouped). 길면 안에서 스크롤한다. */
+/** 모달 바텀시트(위 모서리 28dp, 면은 [SheetFrame]과 같은 [sheetSurfaceColor] — 높이(tonalElevation)는 0, 색으로 칠한다). 길면 안에서 스크롤한다. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BottomSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
@@ -113,7 +142,7 @@ internal fun BottomSheet(onDismiss: () -> Unit, content: @Composable () -> Unit)
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = c.bgGrouped,
+        containerColor = sheetSurfaceColor(),
         contentColor = c.text,
         // 아래(내비게이션 바·키보드)는 시트 바깥 padding이 아니라 스크롤 안쪽 여백으로 둔다 — 긴 시트의 내용이 제스처 바 뒤까지
         // 그려지고, 맨 아래까지 내리면 마지막 줄이 그 위에 선다(DV-494). 위·좌우는 그대로 안전 영역만큼 들인다.

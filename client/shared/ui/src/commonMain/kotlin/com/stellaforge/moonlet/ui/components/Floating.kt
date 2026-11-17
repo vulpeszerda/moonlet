@@ -38,9 +38,12 @@ fun Modifier.floatingShadow(shape: Shape, dark: Boolean): Modifier =
 
 /**
  * 잠깐 열리는 띄운 면의 높이(LEADER-802) — 다크에서 테마 surfaceTint(text)가 이 높이만큼 섞여 M2 흰 막처럼 밝아진다.
- * M3 기준: 메뉴 level2(3dp), 스낵바·툴팁 level3(6dp). 다크에서만 쓴다 — 라이트 tint(Transparent)도 공식에선 검정 0%라 높이를 주면 흰 면이 회색이 된다.
+ * M3 기준: 시트 level1(1dp), 메뉴 level2(3dp), 스낵바·툴팁 level3(6dp). 다크에서만 쓴다 — 라이트 tint(Transparent)도 공식에선 검정 0%라 높이를 주면 흰 면이 회색이 된다.
+ * 다크 밝기 순서: 바탕 bg → 카드 surface(0) → 시트 면 [SHEET] → 시트 안 카드·큰 타일 [SHEET_CARD]·메뉴 [MENU] → 스낵바·툴팁·시트 안 원형 아이콘 면 [OVERLAY].
  */
 object Elevation {
+    val SHEET = 1.dp
+    val SHEET_CARD = 3.dp
     val MENU = 3.dp
     val OVERLAY = 6.dp
 }

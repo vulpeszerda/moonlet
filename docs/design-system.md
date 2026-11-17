@@ -96,7 +96,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 체크·스위치 | 네모·circle · 꺼진 스위치 손잡이·테두리 = `text_muted`(#528) | 체크리스트·홈·구성원 | `checkbox` · `switch` | `RoundCheck` · `MoonletSwitch` |
 | 접힌 줄 | 제목 + `>` · 누르면 펼침(렌더러 12) | 그리핀(도구 실행) | `disclosure` | `sdui/Sheet.kt` `UiDisclosure` |
 | 이어 받기 | 가운데 글 버튼 · 스크롤해 보이면 같은 화면 안에서 이어 받음, 받는 동안 작은 스피너(렌더러 21, AR-41) | 그리핀 대화 [이전 보기] · 세션 목록 [더 보기] | `load_more` | `sdui/LoadMore.kt` `UiLoadMore` |
-| 바텀시트 | 위 모서리 28dp · `bg_grouped` 바탕 + 흰 카드 · 제목 + 닫기 · 안 명령을 누르면 닫고 실행(렌더러 12) | 그리핀(모델·[+]·세션 메뉴) | 명령 `sheet` | `sdui/Sheet.kt` |
+| 바텀시트 | 위 모서리 28dp · 라이트: `bg_grouped` 바탕 + 흰 카드 · 다크: tint 1dp 면 + 3dp 카드(안 구분선 `line_strong`, 원형 아이콘 면 6dp) · 제목 + 닫기 · 안 명령을 누르면 닫고 실행(렌더러 12) | 그리핀(모델·[+]·세션 메뉴) | 명령 `sheet` | `sdui/Sheet.kt` |
 | 카드 입력창 | 두 줄 둥근 카드(윗줄 글, 아랫줄 [+] · 칩 · 보내기/중지)(렌더러 12) | 그리핀(SDUI 새 세션 · 네이티브 대화) | 화면 `composer` style="card" | `sdui/Composer.kt` `ChatComposer`(SDUI는 `CardComposer`가 감싼다) |
 | 그리핀 대화(네이티브) | 내 말 말풍선 · 바탕 없는 답(`markdown.doc` 블록) · 접힌 도구 줄 · 시각 구분선 · 답 복사/다시 받기 · tf 티켓·결정 카드 · 질문 카드 · 대기 말풍선 · 다시 연결 중 버블(입력창 위) · tf 진행 버튼(대화 왼쪽 위 `BadgedIconButton` + 드롭다운, LEADER-781 — 메뉴 행 `[상태] 번호 · 담당` / 제목 두 줄, LEADER-797) — 모양은 위 SDUI 부품과 같다(LEADER-704) | 그리핀 대화 | — (데이터 `GET /api/cc/sessions/{sid}`) | `griffin/` `GriffinSessionScreen`·`GriffinItems`·`GriffinSheets` |
 | 말풍선 메뉴 · 사진 크게 보기 | 내 말·답을 길게 눌러(마우스는 우클릭) Material 드롭다운 [복사 · 인용해서 답하기 · 다시 보내기(내 말만) · 글 고르기(손가락 기기만)] · 사진을 누르면 `scrim` 바탕 전체 화면(벌려 키우기·두 번 눌러 2.5배·[원본]) · 도구 묶음 펼침 200ms 애니메이션(LEADER-724 2) | 그리핀 대화(네이티브만) | — | `griffin/GriffinBubble.kt` `BubbleMenu`·`ImageViewer` |
@@ -121,8 +121,8 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 - **하단 탭 바(폰)**: 화면 끝에서 좌우 16·아래 12dp 떨어져 떠 있는 알약(높이 64dp). 라이트는 `surface_raised` + 그림자, 다크는 `surface_raised` + 1dp `line` 테두리.
   본문은 탭 바 뒤까지 이어지고, 스크롤 목록 끝·떠 있는 버튼은 탭 바 높이(64 + 12dp + 시스템 내비)만큼 위로 올린다(`LocalBottomBarInset`).
   탭 바가 스크롤로 숨으면 떠 있는 버튼·거르기 버튼도 같이 내려가 내비게이션 바 위 16dp에서 멈춘다(스낵바·입력창과 같다, LEADER-778).
-- **띄운 면의 높이(다크)**(LEADER-802): 테마 `surfaceTint` = `text`(라이트는 끔). 잠깐 열리는 면은 높이로 밝힌다 — 드롭다운 3dp, 스낵바·툴팁 6dp — 그리고 `floatingEdge` 테두리. 새 메뉴는 `MoonletDropdownMenu`. 다이얼로그·시트는 scrim이 있어 높이를 주지 않는다. 라이트는 Material 기본(그림자).
-  다크 밝기 순서: `bg` → 카드 `surface` → 떠 있는 입력창 `surface_raised` → 메뉴(3dp) → 스낵바·툴팁(6dp). 6dp 면 위에는 `text_muted`를 쓰지 않는다(4.45:1).
+- **띄운 면의 높이(다크)**(LEADER-802): 테마 `surfaceTint` = `text`(라이트는 끔). 잠깐 열리는 면은 높이로 밝힌다 — 드롭다운 3dp, 스낵바·툴팁 6dp — 그리고 `floatingEdge` 테두리. 새 메뉴는 `MoonletDropdownMenu`. 바텀시트는 면 1dp, 안 카드·타일 3dp, 안 원형 아이콘 면 6dp를 색으로 칠한다(`SheetFrame`, LEADER-850). 라이트는 Material 기본(그림자).
+  다크 밝기 순서: `bg` → 카드 `surface` → 입력창·시트·대화상자(≈`surface_raised`) → 시트 안 카드·메뉴(3dp) → 스낵바·툴팁·시트 안 아이콘 면(6dp). 6dp 면 위에는 `text_muted`를 쓰지 않는다(4.45:1).
 - **edge-to-edge — 내용은 화면 끝까지, 조작 요소만 띄운다**(DV-494, 집주인 지시 LEADER-524): 스크롤되는 내용은 상태 표시줄·앱 바 뒤와
   탭 바·입력창·내비게이션 바(제스처 바) 뒤까지 그린다. 시스템 바·앱 바가 가리는 높이(inset)는 본문 바깥 padding으로 먹지 않는다.
   그 높이는 스크롤 목록의 안쪽 여백(`ScreenContentPadding` — `LocalTopBarInset`·`LocalBottomBarInset`)과 조작 요소(앱 바 글·버튼, 탭 바, 입력창, 떠 있는 버튼) 자리에만 쓴다.
