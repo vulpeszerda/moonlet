@@ -1,6 +1,7 @@
 package com.stellaforge.moonlet.core.griffin
 
 import com.russhwolf.settings.Settings
+import com.stellaforge.moonlet.core.chat.ChatSpace
 import com.stellaforge.moonlet.core.network.MoonletJson
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CompletableDeferred
@@ -110,7 +111,7 @@ class GriffinCache(
 ) {
     private sealed interface Job
     /** [value]는 불변 값(GriffinLocal·GriffinView, null이면 지움) — JSON으로 바꾸는 것은 [writer]가 모은 뒤 이름마다 마지막 것만. */
-    private data class Put(val gen: Int, val name: String, val sid: Int, val value: Any?) : Job
+    private data class Put(val gen: Int, val name: String, val space: ChatSpace, val sid: Int, val value: Any?) : Job
     private data object Clear : Job
     private data class Open(val gen: Int, val owner: String) : Job
     private data class Sync(val done: CompletableDeferred<Unit>) : Job
@@ -170,29 +171,31 @@ class GriffinCache(
         done.await()
     }
 
-    /** 지금 세대의 기억. 로그인하지 않았으면 null. */
-    fun handle(): Handle? = if (store == null || !opened) null else Handle(gen)
+    /** 지금 세대의 기능·대상 [space] 기억. 로그인하지 않았으면 null. */
+    fun handle(space: ChatSpace = ChatSpace.GRIFFIN): Handle? = if (store == null || !opened) null else Handle(gen, space)
 
-    /** 한 로그인 세대의 기억. 세대가 바뀌면 읽기는 비고 쓰기는 버린다. */
-    inner class Handle internal constructor(private val gen: Int) {
+    /** 한 로그인 세대·한 기능·대상의 기억. 세대가 바뀌면 읽기는 비고 쓰기는 버린다. 다른 [space]의 같은 sid와 섞이지 않는다(#584). */
+    inner class Handle internal constructor(private val gen: Int, private val space: ChatSpace) {
         private val now get() = gen == this@GriffinCache.gen
         private val live get() = now && gen == ready
+        private fun localName(sid: Int) = space.prefix + LOCAL + sid
+        private fun viewName(sid: Int) = space.prefix + VIEW + sid
 
         /** 메모리에 있는 쓰던 글·자리(없다고 알면 빈 상태). 메모리에 없으면 null — 디스크는 [load]가 본다. */
-        fun local(sid: Int): GriffinLocal? = if (!now) null else memory[LOCAL + sid]?.let { it as? GriffinLocal ?: GriffinLocal() }
+        fun local(sid: Int): GriffinLocal? = if (!now) null else memory[localName(sid)]?.let { it as? GriffinLocal ?: GriffinLocal() }
 
         fun putLocal(sid: Int, local: GriffinLocal) {
-            put(LOCAL + sid, sid, local.takeIf { it != GriffinLocal() })
+            put(localName(sid), sid, local.takeIf { it != GriffinLocal() })
         }
 
         /** 메모리에 있는 마지막 대화. 디스크는 [load]가 본다. */
-        fun view(sid: Int): GriffinView? = if (!now) null else memory[VIEW + sid] as? GriffinView
+        fun view(sid: Int): GriffinView? = if (!now) null else memory[viewName(sid)] as? GriffinView
 
         /** 이 세션 기억이 메모리에 있어(있음이든 없음이든) [load]가 디스크를 안 봐도 된다. */
-        fun known(sid: Int): Boolean = now && LOCAL + sid in memory && VIEW + sid in memory
+        fun known(sid: Int): Boolean = now && localName(sid) in memory && viewName(sid) in memory
 
         fun putView(sid: Int, view: GriffinView) {
-            put(VIEW + sid, sid, view.forCache())
+            put(viewName(sid), sid, view.forCache())
         }
 
         /**
@@ -206,12 +209,12 @@ class GriffinCache(
                 if (gen != ready) idle()
                 if (!live) return GriffinLocal() to null
                 val (l, v) = withContext(reader) {
-                    read<GriffinLocal>(s, LOCAL + sid) to
-                        read<GriffinView>(s, VIEW + sid)?.takeIf { it.id == sid && it.v <= GRIFFIN_VIEW_VERSION && !it.delta }
+                    read<GriffinLocal>(s, localName(sid)) to
+                        read<GriffinView>(s, viewName(sid))?.takeIf { it.id == sid && it.v <= GRIFFIN_VIEW_VERSION && !it.delta }
                 }
                 if (!live) return GriffinLocal() to null
-                if (LOCAL + sid !in memory) remember(LOCAL + sid, l)
-                if (VIEW + sid !in memory) remember(VIEW + sid, v)
+                if (localName(sid) !in memory) remember(localName(sid), l)
+                if (viewName(sid) !in memory) remember(viewName(sid), v)
             }
             return (local(sid) ?: GriffinLocal()) to view(sid)
         }
@@ -219,7 +222,7 @@ class GriffinCache(
         private fun put(name: String, sid: Int, value: Any?) {
             if (!now) return
             remember(name, value)
-            jobs.trySend(Put(gen, name, sid, value))
+            jobs.trySend(Put(gen, name, space, sid, value))
         }
     }
 
@@ -262,12 +265,16 @@ class GriffinCache(
         val now = puts.filter { it.gen == gen && it.gen == ready }
         if (now.isEmpty()) return
         now.associateBy { it.name }.values.forEach { store.write(it.name, encode(it.value)) }
-        val recent = (now.map { it.sid }.distinct().reversed() + recent(store)).distinct()
-        recent.drop(keep).forEach { sid ->
-            store.write(VIEW + sid, null)
-            store.write(LOCAL + sid, null)
+        // 최근 목록은 기능·대상마다 따로 — 한 기능의 대화가 많아도 다른 기능의 기억을 밀어내지 않는다
+        now.groupBy { it.space }.forEach { (space, puts) ->
+            val p = space.prefix
+            val recent = (puts.map { it.sid }.distinct().reversed() + recent(store, p)).distinct()
+            recent.drop(keep).forEach { sid ->
+                store.write(p + VIEW + sid, null)
+                store.write(p + LOCAL + sid, null)
+            }
+            store.write(p + INDEX, recent.take(keep).joinToString(","))
         }
-        store.write(INDEX, recent.take(keep).joinToString(","))
     }
 
     private fun encode(value: Any?): String? = when (value) {
@@ -276,7 +283,8 @@ class GriffinCache(
         else -> null
     }
 
-    private fun recent(store: GriffinStore): List<Int> = store.read(INDEX).orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+    private fun recent(store: GriffinStore, prefix: String): List<Int> =
+        store.read(prefix + INDEX).orEmpty().split(',').mapNotNull { it.toIntOrNull() }
 
     companion object {
         /** 메모리에서 "기억 없음"을 아는 자리. */
@@ -285,17 +293,13 @@ class GriffinCache(
         /** 디스크에 쓰는 간격(ms). 앱이 이 사이에 죽으면 마지막 1초만 잃는다. */
         const val SAVE_GAP_MS = 1_000L
 
-        /** 기억하는 세션 수. 한 세션의 대화는 수십~수백 KB라 웹(localStorage 5MB)에도 들어가게. */
+        /** 기능·대상마다 기억하는 세션 수. 한 세션의 대화는 수십~수백 KB라 웹(localStorage 5MB)에도 들어가게. */
         const val KEEP = 12
 
-        /**
-         * 이름 앞머리 = 기능·대상. 지금은 그리핀 Claude Code 세션(cc) 하나다.
-         * 채팅 대상이 늘면(#571) 대상마다 다른 앞머리를 써서 같은 sid가 부딪히지 않게 한다.
-         */
-        private const val TARGET = "cc."
-        private const val VIEW = TARGET + "view-"
-        private const val LOCAL = TARGET + "local-"
-        private const val INDEX = TARGET + "recent"
+        /** 이름 = [ChatSpace.prefix] + 이것 + sid(그리핀은 `cc.view-3`). */
+        private const val VIEW = "view-"
+        private const val LOCAL = "local-"
+        private const val INDEX = "recent"
 
         /** 기기에 둔 기억의 주인(서버·사용자). */
         private const val OWNER = "owner"

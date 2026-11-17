@@ -1,5 +1,6 @@
 package com.stellaforge.moonlet.core.griffin
 
+import com.stellaforge.moonlet.core.chat.ChatSpace
 import com.stellaforge.moonlet.core.network.MoonletJson
 import java.nio.file.Files
 import kotlin.coroutines.CoroutineContext
@@ -137,6 +138,34 @@ class GriffinCacheTest {
     }
 
     @Test
+    fun sameSidInAnotherFeatureNeverMixes() = kotlinx.coroutines.test.runTest {
+        // #584: 그리핀 sid 3과 다른 기능의 세션 3은 초안·대화·최근 목록을 따로 둔다
+        val store = Memory()
+        val c = cache(store, keep = 1)
+        signedIn(c)
+        val griffin = c.handle()!!
+        val tf = c.handle(TF)!!
+        griffin.putLocal(3, GriffinLocal(draft = "그리핀 초안"))
+        griffin.putView(3, view(3, 7))
+        assertEquals("그리핀 초안", griffin.local(3)?.draft)
+        // 메모리는 keep*2칸을 기능끼리 나눠 써 여기서 밀려나지만(keep = 1) 디스크에는 남는다 — 아래 again에서 읽힌다
+        tf.putLocal(3, GriffinLocal(draft = "tf 초안"))
+        assertEquals("tf 초안", tf.local(3)?.draft)
+        assertNull(tf.view(3), "다른 기능의 대화는 안 보인다")
+        settle()
+        tf.putLocal(4, GriffinLocal(draft = "tf 다른 세션"))
+        settle()
+        assertEquals(setOf("owner", "cc.view-3", "cc.local-3", "cc.recent", "tf.leader.local-4", "tf.leader.recent"), store.map.keys,
+            "최근 목록도 기능마다 — tf가 넘친 것은 tf 것만 지운다")
+        val again = GriffinCache(store, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, reader = Dispatchers.Unconfined)
+        again.open(A)
+        runBlocking {
+            assertEquals("그리핀 초안", again.handle()!!.load(3).first.draft, "그리핀은 #584 전과 같은 이름이라 그대로 읽힌다")
+            assertEquals(GriffinLocal(), again.handle(TF)!!.load(3).first)
+        }
+    }
+
+    @Test
     fun clearDropsEverythingBeforeIt() = kotlinx.coroutines.test.runTest {
         val store = Memory()
         val c = cache(store)
@@ -269,5 +298,6 @@ class GriffinCacheTest {
     private companion object {
         const val A = "https://moonlet.test|1"
         const val B = "https://moonlet.test|2"
+        val TF = ChatSpace("tf", "leader")
     }
 }
