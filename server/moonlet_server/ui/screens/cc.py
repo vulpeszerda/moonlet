@@ -793,7 +793,7 @@ def reopen(ctx: UiContext):
 def repos(ctx: UiContext) -> dict:
     _owner_only(ctx)
     try:
-        items = _engine(ctx).repos()
+        items = _engine(ctx).repos(git=True)
     except EngineOff:
         return engine_off("레포 관리", [TOPIC])
     return screen(

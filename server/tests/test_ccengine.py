@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -401,7 +402,10 @@ def test_repo_rules(eng, tmp_path):
     assert eng.post("/v1/repos", {"path": str(good / "sub"), "name": "ok-sub"})["name"] == "ok-sub"
     added = eng.post("/v1/repos", {"path": str(good)})
     assert added["name"] == "ok"
-    assert {r["name"]: r["git"] for r in eng.get("/v1/repos")} == {"plain": False, "ok-sub": False, "ok": True}
+    assert {r["name"]: r["git"] for r in eng.get("/v1/repos?git=true")} == {"plain": False, "ok-sub": False, "ok": True}
+    # git 칸을 청하지 않으면 git을 띄우지 않는다(#684 — 그리핀 홈·새 세션의 /api/cc/state가 레포 수만큼 git을 띄워 느렸다)
+    with patch("moonlet_server.ccengine.api.is_git_top", side_effect=AssertionError("git 띄움")):
+        assert ["git" in r for r in eng.get("/v1/repos")] == [False, False, False]
     assert eng.http.post("/v1/repos", json={"path": str(good)}).status_code == 409
     s = eng.post("/v1/sessions", {"repo_id": added["id"], "text": "hi"})["session"]
     assert eng.http.delete(f"/v1/repos/{added['id']}").status_code == 409

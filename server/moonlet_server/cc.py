@@ -102,8 +102,9 @@ class EngineClient:
     def health(self) -> dict:
         return self._req("GET", "/v1/health")
 
-    def repos(self) -> list[dict]:
-        return self._req("GET", "/v1/repos")
+    def repos(self, git: bool = False) -> list[dict]:
+        """git=True면 레포마다 git 칸(git 맨 위 폴더인가)도 — 엔진이 레포마다 git을 띄우니 그 칸을 보이는 레포 관리 화면만(#684)."""
+        return self._req("GET", "/v1/repos", params={"git": "true"} if git else None)
 
     def add_repo(self, path: str, name: str) -> dict:
         return self._req("POST", "/v1/repos", {"path": path, "name": name})
