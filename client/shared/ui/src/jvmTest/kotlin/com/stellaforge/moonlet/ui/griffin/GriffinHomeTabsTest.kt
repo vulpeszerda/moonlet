@@ -26,6 +26,7 @@ import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.sdui.PaneStrip
+import com.stellaforge.moonlet.ui.sdui.SEARCH_DELAY_MS
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import java.io.File
 import kotlin.test.Test
@@ -47,6 +48,7 @@ import org.jetbrains.skia.Image
  * - 처음은 최근 대화 탭 — 세션 목록과 같은 줄(상태 점·제목·아래 줄 '레포 · …'·[⋮]), 질문 대기면 [⋮] 앞 "질문 N", 떠 있는 버튼 없음.
  * - 레포 탭 — 레포 줄·안내 글·[+ 레포 추가]. 고른 탭은 목록 상태에 남아 레포를 열었다 돌아와도 그대로.
  * - 최근 대화 줄을 밀어 보관하면 그 줄이 바로 빠진다(세션 목록과 같은 부품, DV-877).
+ * - 최근 대화 탭에만 세션 목록과 같은 거르기 칸(왼쪽 아래 '세션 필터링' — LEADER-860, 명세 UX-214).
  * 데이터는 서버가 가짜 엔진으로 낸 홈(resources/griffin/list-home.json — GET /api/cc/list?v=3). 그림은 build/griffin-home-tabs/.
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -55,15 +57,20 @@ class GriffinHomeTabsTest {
     private val json = Json { ignoreUnknownKeys = true }
     private val home = json.decodeFromString(GriffinList.serializer(), javaClass.getResource("/griffin/list-home.json")!!.readText())
 
-    private class Repo(var list: GriffinList) : GriffinRepository {
+    /** [hits]: 서버가 대화 내용에서 찾은 것(물은 낱말 → 세션 번호 → 조각). */
+    private class Repo(var list: GriffinList, val hits: Map<String, Map<String, String>> = emptyMap()) : GriffinRepository {
         val ops = mutableListOf<Pair<Int, String>>()
+        val asked = mutableListOf<Pair<Map<String, String>, String>>()
         override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = error("안 부름")
         override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult {
             ops += sid to name
             list = list.copy(sessions = list.sessions.filter { it.id != sid })
             return OpResult()
         }
-        override suspend fun list(params: Map<String, String>, q: String) = list
+        override suspend fun list(params: Map<String, String>, q: String): GriffinList {
+            if (q.isNotBlank()) asked += params to q
+            return list.copy(hits = hits[q].orEmpty())
+        }
         override suspend fun page(route: String, params: Map<String, String>) = GriffinPage()
     }
 
@@ -152,6 +159,94 @@ class GriffinHomeTabsTest {
         phone(state).use { s ->
             assertTrue(s.pixels().contentEquals(repos), "돌아와도 레포 탭")
             s.save("repos")
+        }
+    }
+
+    /** 왼쪽 아래를 아래에서 위로 눌러 본다 — 접힌 거르기 칸이 있으면 펴진다. */
+    private fun Scene.tapSearch(state: GriffinListState) {
+        var y = PHONE_H - 8f
+        while (y > PHONE_H - 120f && !state.search.open) {
+            tap(40f, y)
+            y -= 8f
+        }
+    }
+
+    private fun Scene.type(state: GriffinListState, q: String) {
+        state.search.open = true
+        state.search.query = q
+        frames()
+        Thread.sleep(SEARCH_DELAY_MS + 200)  // 입력을 멈추면 서버에 대화 내용 찾기를 묻는다
+        frames()
+    }
+
+    /** 최근 대화 탭의 거르기 칸(LEADER-860, 명세 UX-214): 세션 목록과 같은 칸·같은 자리. 레포 탭엔 없다. */
+    @Test
+    fun recentTabHasSearchAndReposTabDoesNot() {
+        val repos = listState(home).also { it.tab = HOME_REPOS }
+        phone(repos).use { s ->
+            s.tapSearch(repos)
+            assertFalse(repos.search.open, "레포 탭에는 거르기 칸이 없다")
+        }
+        val state = listState(home)
+        phone(state).use { s ->
+            s.save("recent-search-closed")
+            s.tapSearch(state)
+            assertTrue(state.search.open, "최근 대화 탭 왼쪽 아래 접힌 칸을 누르면 펴진다")
+        }
+    }
+
+    @Test
+    fun recentTabFiltersByTitleAndServerHits() {
+        val opened = mutableListOf<Pair<String, Map<String, String>>>()
+        // 제목에 없는 낱말 — 서버가 대화 안에서 찾아 세션 20의 조각을 준다
+        val repo = Repo(home, hits = mapOf("캐시" to mapOf("20" to "…업로드 캐시가 비어 있어서 매번 다시 줄여요")))
+        val state = listState(home, repo)
+        phone(state, opened = opened).use { s ->
+            // 제목으로: 다른 레포 대화 중 README 하나만 남는다
+            s.type(state, "README")
+            s.tap(120f, BAR + 90f)
+            assertEquals("admin.cc/session" to mapOf("s" to "2"), opened.single(), "제목으로 거르면 README 줄이 맨 위")
+            opened.clear()
+            s.type(state, "캐시")
+            assertEquals(emptyMap<String, String>() to "캐시", repo.asked.last(), "홈은 params 없이 q만 묻는다")
+            s.save("recent-search-hit")
+            s.tap(120f, BAR + 90f)
+            assertEquals("admin.cc/session" to mapOf("s" to "20"), opened.single(), "서버가 찾은 대화가 남는다")
+        }
+        // 맞는 것이 없으면 #nohit 빈 화면 — 줄이 없어 눌러도 아무것도 안 열린다
+        val none = listState(home)
+        phone(none, opened = opened.also { it.clear() }).use { s ->
+            s.type(none, "없는낱말")
+            s.save("recent-search-nohit")
+            s.tap(120f, BAR + 90f)
+            assertTrue(opened.isEmpty())
+        }
+    }
+
+    @Test
+    fun searchHidesNewChatFabButNotRepoAddAndValueSurvivesTabs() {
+        val opened = mutableListOf<Pair<String, Map<String, String>>>()
+        val data = home.copy(recentFab = home.fab!!.copy(label = "새 대화", action = home.fab!!.action!!.copy(route = "admin.cc/new", params = emptyMap())))
+        phone(listState(data), opened = opened).use { s -> s.tapFab() }
+        assertTrue(opened.any { it.first == "admin.cc/new" }, "거르기 전에는 [+ 새 대화]")
+        opened.clear()
+        // 편 칸이 오른쪽 아래까지 차지해(닫기 단추) 눌러 볼 수 없다 — [+ 새 대화]가 없는 홈과 그림이 같은지로 본다
+        val shut = phone(listState(home)).use { it.pixels() }
+        assertFalse(phone(listState(data)).use { it.pixels() }.contentEquals(shut), "[+ 새 대화]가 있으면 그림이 다르다(아래 비교가 버튼을 잡는다)")
+        val bare = listState(home)
+        val noFab = phone(bare).use { s -> s.type(bare, "없는낱말"); s.frames(); s.pixels() }
+        val state = listState(data)
+        phone(state, opened = opened).use { s ->
+            s.type(state, "없는낱말")
+            s.frames()
+            assertTrue(s.pixels().contentEquals(noFab), "거르기를 펴면 [+ 새 대화]를 치운다")
+            s.tap(W * 0.75f, BAR + 28f)
+            assertEquals(HOME_REPOS, state.tab)
+            s.tapFab()
+            assertEquals("admin.cc/repos" to mapOf("add" to "1"), opened.firstOrNull(), "레포 탭 [+ 레포 추가]는 그대로")
+            s.tap(W * 0.25f, BAR + 28f)
+            assertEquals(HOME_RECENT, state.tab)
+            assertTrue(state.search.open && state.search.query == "없는낱말", "레포 탭에 갔다 와도 거른 값이 남는다")
         }
     }
 

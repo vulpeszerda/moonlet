@@ -618,10 +618,12 @@ private fun ListBody(
     val home = !sessionList
     val recentTab = home && state.tab == HOME_RECENT
     val reposTab = home && !recentTab
-    val filter = if (sessionList) search.filter else SearchFilter()
+    // 거르기 칸은 세션 목록과 홈 최근 대화 탭에(LEADER-860). 레포 탭은 칸도 거르기도 없다 — 값은 홈 state에 남아 돌아오면 다시 건다
+    val searchable = sessionList || recentTab
+    val filter = if (searchable) search.filter else SearchFilter()
     val words = filter.words
     // 입력을 멈추면 서버에 대화 내용까지 찾기를 묻는다(SDUI 렌더러 16과 같다). 더 치면 앞 물음은 버린다.
-    if (sessionList) LaunchedEffect(search.open, search.query) {
+    if (searchable) LaunchedEffect(searchable, search.open, search.query) {
         val asked = search.words
         if (asked.isEmpty()) return@LaunchedEffect
         delay(SEARCH_DELAY_MS)
@@ -745,14 +747,14 @@ private fun ListBody(
                 }
             }
         }
-        // 거르는 동안 [+ 새 세션]은 치우고 아래 칸만 둔다(SDUI 목록과 같다). [+ 레포 추가]는 레포 탭에서만(UX-154),
+        // 거르는 동안 [+ 새 세션]·[+ 새 대화]는 치우고 아래 칸만 둔다(SDUI 목록과 같다). [+ 레포 추가]는 레포 탭에서만(UX-154) — 칸이 없어 안 숨는다,
         // 최근 대화 탭은 [+ 새 대화](같은 자리 — LEADER-791. 옛 서버는 주지 않아 없다).
         // 치우고 돌릴 때는 SDUI 목록처럼 흐려지며 작아졌다가 돌아온다(issue #603) — 그림자 몫만큼 넓힌 판을 offset으로 되돌린다
         (if (recentTab) d.recentFab else d.fab)?.let { f ->
-            FloatingIn(!search.open, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset))
+            FloatingIn(!(searchable && search.open), Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset))
                 .offset(FAB_SHADOW, FAB_SHADOW)) { pad -> Fab(f, pad) { a -> whenShown { perform(a, null) }() } }
         }
-        if (sessionList) ScreenSearch(SEARCH_SPEC, search, Modifier.align(Alignment.BottomStart).padding(horizontal = Inset.PAGE).padding(bottom = searchBottom(barInset)))
+        if (searchable) ScreenSearch(SEARCH_SPEC, search, Modifier.align(Alignment.BottomStart).padding(horizontal = Inset.PAGE).padding(bottom = searchBottom(barInset)))
     }
 }
 
