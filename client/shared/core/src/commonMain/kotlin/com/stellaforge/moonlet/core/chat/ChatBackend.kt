@@ -1,5 +1,6 @@
 package com.stellaforge.moonlet.core.chat
 
+import com.stellaforge.moonlet.core.griffin.GriffinList
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
 import com.stellaforge.moonlet.core.griffin.StagedFile
@@ -33,6 +34,12 @@ interface ChatBackend {
 
     /** 붙인 파일(또는 그 조각 하나)을 맡긴다. 못 받았으면 null. 기본은 서버 채팅 액션 upload. */
     suspend fun upload(sid: Int, file: JsonObject): StagedFile? = op(sid, "upload", buildJsonObject { put("file", file) }).file
+
+    /**
+     * 세션 목록 한 화면([GriffinList] — 줄·줄 [⋮]·밀기·떠 있는 버튼). [params]는 그 기능이 정한 거르기(그리핀은 r·b·archive·소속), [q]는 대화 내용 찾기.
+     * 줄 동작은 [op]로 간다. 기본은 목록이 없는 기능(꺼짐).
+     */
+    suspend fun list(params: Map<String, String>, q: String = ""): GriffinList = GriffinList(off = true)
 }
 
 /** 보낼 내 말: 다시 보내기에도 같은 [cid] · 글 · 맡긴 파일. */

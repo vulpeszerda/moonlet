@@ -46,6 +46,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.chat.ChatBackend
 import com.stellaforge.moonlet.core.griffin.GriffinData
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinList
@@ -183,10 +184,12 @@ internal class RowGuess(val mark: GriffinRowChanges.Mark) : Guess {
  * 바뀐 세션 줄만 웹소켓 cc 이벤트로 고쳐진다. 먼저 바꾸기(보관·다시 시작·제목·레포 빼기)도 저장소에 둔다.
  * 보관함과 이 길을 모르는 옛 서버는 서버 `cc_view.archived`·`home`·`sessions`를 받고, 웹소켓 ui 주제 알림에 다시 받는다([run]).
  * 그 목록들의 먼저 바꾸기는 계정 공통 [changes]([GriffinData.rows], #581)에 둔다 — 다른 목록 상태를 찾아 고치지 않는다.
+ * 서버와는 공통 채팅 계약([ChatBackend], #584)으로만 이야기한다 — 그리핀이 아닌 기능도 제 adapter로 같은 목록을 그린다.
+ * 레포 줄 빼기는 그리핀만의 확장([deleteRepo])이다.
  */
 @Stable
 internal class GriffinListState(
-    private val repo: GriffinRepository,
+    private val repo: ChatBackend,
     val params: Map<String, String>,
     private val scope: CoroutineScope,
     private val onError: (ApiException) -> Unit = {},
@@ -198,6 +201,8 @@ internal class GriffinListState(
     private val now: () -> Double = { Clock.System.now().toEpochMilliseconds() / 1000.0 },
     /** 이미 누른 서버 동작(보관·레포 빼기)의 수명(메뉴 스택) — 화면이 빠져도 응답까지 둔다(끊으면 서버는 했는데 줄만 되살아난다). 조회는 [scope], #582. */
     private val work: CoroutineScope = scope,
+    /** 레포 줄 [⋮] 목록에서 빼기(그리핀 [GriffinRepository.deleteRepo], DV-957). 레포 줄이 없는 기능은 주지 않는다. */
+    private val deleteRepo: suspend (Int) -> Unit = NO_REPOS,
 ) {
     /** 서버에서 받은 목록(보관함·옛 서버). */
     private var fetched by mutableStateOf<GriffinList?>(null)
@@ -400,7 +405,7 @@ internal class GriffinListState(
         val change: Guess = if (stored) StoreGuess(store!!.dropRepo(rid)) else RowGuess(changes.dropRepo(rid))
         work.launch {
             try {
-                repo.deleteRepo(rid)
+                deleteRepo(rid)
                 change.done()
                 if (!stored) load()
             } catch (e: CancellationException) {
@@ -755,6 +760,9 @@ private fun ListBody(
 internal const val HOME_RECENT = "recent"
 internal const val HOME_REPOS = "repos"
 private val HOME_TABS = listOf(HOME_RECENT to "최근 대화", HOME_REPOS to "레포")
+
+/** 레포 줄이 없는 기능의 [GriffinListState.deleteRepo] — 그리핀 창구의 기본과 같은 거절. */
+private val NO_REPOS: suspend (Int) -> Unit = { throw ApiException(404, "레포를 빼지 못했어요") }
 
 /** 마지막 활동 글(방금·N분 전)을 다시 만드는 간격 · 엔진이 꺼져 있을 때 저장소를 다시 받는 간격(서버 RECONNECT_REFRESH와 같은 3초). */
 private const val CLOCK_TICK_MS = 30_000L
