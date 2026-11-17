@@ -103,10 +103,12 @@ flowchart LR
 
 | 묶음 | 칸 | 무엇 |
 |---|---|---|
-| 입력창 | `input.attach` · `input.tools` · `input.plus` · `input.stop` · `input.queues` · `input.bang` | 사진·파일 · 모델·브랜치 칩 · [+] 메뉴 · 중지 · 대기열 · `!` 셸 명령 |
-| 세션 | `session.menu` · `session.chips` · `session.band` | 세션 ⋮ · 대화 위 칩 줄 · tf 띠 |
+| 입력창 | `input.attach` · `input.model` · `input.branch` · `input.plus` · `input.stop` · `input.queues` · `input.bang` | 사진·파일 · 모델 칩 · 브랜치 칩 · [+] 메뉴 · 중지 · 대기열 · `!` 셸 명령 |
+| 세션 | `session.menu` · `session.link` · `session.place` · `session.chips` · `session.band` · `session.regen` | 세션 ⋮ · ⋮과 줄 ⋮의 대화 링크 복사 · 앱 바 아래 줄과 목록 아래 줄의 맥락 글(backend·레포·작업 위치·예약) · 대화 위 칩 줄 · tf 띠 · 다시 답하기 |
 | 목록 줄 | `row.menu` · `row.swipe` | 줄 ⋮ · 밀어서 보관 |
-| 목록 | `list.actions` | 목록 앱 바 단추(예약 작업·보관함) |
+| 목록 | `list.actions` · `list.schedules` | 목록 앱 바 단추(보관함) · 앱 바 '예약 작업' |
+
+2단계(DV-980)에서 `input.tools`를 `input.model`·`input.branch`로 나누고 `session.link`·`session.place`·`session.regen`·`list.schedules`를 더했다. backend에 값이 없어 빼는 칸은 `cc_view.slots` 한 곳이 정한다. 질문 카드(`asks`)는 칸이 아니다 — 엔진이 질문을 낼 때만 차고(하네스에 질문 도구가 없으면 늘 빈 목록), 앱은 빈 목록을 그리지 않는다. 알파 스위치·카드는 서버 칸이 아니라 앱의 기기 설정이라, 그리핀 메뉴 밖에서 연 그리핀 화면에는 앱이 내리지 않는다.
 
 규칙:
 - 서버 화면 데이터는 선언에 없는 칸을 **비운다**(`null`·빈 목록). 앱은 빈 칸을 그리지 않을 뿐이고, `griffin`·`tf_module` 같은 이름으로 나누지 않는다.

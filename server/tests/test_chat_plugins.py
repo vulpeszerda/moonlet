@@ -11,7 +11,7 @@ from moonlet_server.tf_module import CHAT_NOTE, Doc, ModuleInfo, module_harness
 
 
 def test_griffin_is_the_only_plugin_and_declares_every_slot():
-    """1단계는 griffin 하나 — 그리핀 화면이 지금 그리는 칸을 모두 쓴다(2단계에서 cc_view가 이 선언을 읽는다)."""
+    """등록한 플러그인은 griffin 하나 — 그리핀 화면이 지금 그리는 칸을 모두 쓴다(cc_view가 이 선언을 읽는다 — test_chat_slots)."""
     assert list(cp.PLUGINS) == ["griffin"]
     g = cp.plugin("griffin")
     assert g.capabilities == frozenset(cp.SLOTS) and all(g.allows(s) for s in cp.SLOTS)

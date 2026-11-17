@@ -588,6 +588,8 @@ internal class GriffinNewState(
             tf = tf,
             title = params["title"].takeIf { tf != null },
             cid = p.key,
+            scope = params["scope"],
+            target = params["target"],
         )
     }
 

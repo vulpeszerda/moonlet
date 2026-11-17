@@ -105,18 +105,20 @@ async def _announce(request: Request, ctx) -> None:
 
 @router.get("/list")
 async def session_list(user: CurrentUser, session: SessionDep, request: Request, r: int | None = None, b: str | None = None,
-                       q: str = "", archive: bool = False, v: int = 1) -> dict:
+                       q: str = "", archive: bool = False, v: int = 1, scope: str | None = None, target: str | None = None) -> dict:
     """그리핀 알파의 목록 데이터(LEADER-724 4): 아무것도 없으면 레포 목록, r(레포)·b(레포 없는 backend)면 그 세션 목록.
     archive면 보관함(r·b로 거름, 없으면 모두 — DV-804). q는 세션 목록·보관함의 대화 내용 찾기.
     v는 앱이 아는 목록 모양 — HOME_MENU_VERSION 이상이면 레포 목록 상단 바를 [⋮] 시트·fab로 준다(LEADER-755),
     HOME_RECENT_VERSION 이상이면 '답을 기다려요' 대신 최근 대화 탭 줄을 준다(LEADER-776),
     HOME_REPO_SHEET_VERSION 이상이면 최근 대화 [+ 새 대화]·레포 줄 [⋮]을 주고 [⋮] 시트의 '레포 관리'를 뺀다(LEADER-791).
+    scope·target은 그리핀 메뉴 밖에서 연 목록의 소속(#571) — 지금은 griffin만(cc_view.only_griffin).
     옛 앱·기존 그리핀은 이 길을 부르지 않는다(SDUI 목록 그대로)."""
     _owner(user)
     params = {"r": str(r)} if r is not None else {"b": b} if b else {}
     ctx = cc_view.list_context(user, session, request.app, params, archive)
     request.state.usage = ("screen", ctx.route, "native")
     try:
+        cc_view.only_griffin(scope)
         if archive:
             return await run_in_threadpool(cc_view.archived, ctx, r, b, q)
         if params:
@@ -229,6 +231,8 @@ class StartRequest(BaseModel):
     tf: str | None = None
     title: str | None = None
     cid: str | None = None
+    scope: str | None = None
+    target: str | None = None
 
 
 @router.post("/sessions")

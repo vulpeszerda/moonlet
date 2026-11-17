@@ -16,6 +16,7 @@ import time
 from datetime import datetime
 from typing import Any
 
+from . import chat_plugins
 from . import tf as tfcore
 from .cc import EngineError, EngineOff, file_link, session_summary, session_topic, shown_events
 from .ui import links as app_links
@@ -384,6 +385,34 @@ def chips_data(s: dict) -> list[dict]:
     return out
 
 
+# ── 채울 칸(#571 2단계, docs/chat-core.md "capability 계약") ──
+
+def slots(s: dict) -> frozenset[str]:
+    """이 세션의 화면 데이터가 채울 칸 = 소속 플러그인이 선언한 칸 ∩ 그 backend가 값을 가진 칸.
+    backend 이름으로 칸을 빼는 곳은 여기 하나다 — 화면 데이터는 칸 이름만 본다. 칸 안의 값(글·고르는 화면)이 backend마다 다른 것은 그 칸 함수가 정한다.
+    모르는 소속이면 칸이 하나도 없다."""
+    p = chat_plugins.plugin(chat_plugins.scope_of(s))
+    if p is None:
+        return frozenset()
+    drop = set()
+    if ui.is_chat(s):  # 레포 없이 모델과 대화 — git·worktree가 없다
+        drop.add("input.branch")
+    if ui.is_shell(s):  # 한 메시지 = 명령 하나, 파일을 받지 않는다(AR-34 4.9)
+        drop |= {"input.attach", "input.bang"}
+    if not ui.is_agent(s):  # tf 연결·진행 띠는 에이전트 세션만(DV-618)
+        drop.add("session.band")
+    if not (ui.is_claude(s) or ui.is_chat(s) or ui.is_opencode(s)):  # [+] 아래 줄(작업 위치·시스템 프롬프트·엔진)이 없다
+        drop.add("input.plus")
+    return p.capabilities - drop
+
+
+def only_griffin(scope: str | None) -> None:
+    """소속을 받는 길(목록·세션 열기)은 아직 griffin만 연다. 다른 소속은 엔진이 소속·하네스를 함께 받는 3단계에서 연다 —
+    소속만 붙이고 그리핀 하네스로 도는 세션이 생기면 화면 권한과 실행 권한이 어긋난다(docs/chat-core.md "세션 소속")."""
+    if scope and scope != chat_plugins.GRIFFIN:
+        raise UiError("아직 열 수 없는 대화 묶음이에요")
+
+
 # ── 입력창 ──
 
 def model_tool(ctx: UiContext, s: dict) -> dict | None:
@@ -424,9 +453,7 @@ def model_sheet_data(s: dict, choices: list[dict] | None, note: str = "고르면
 
 
 def branch_tool(ctx: UiContext, s: dict) -> dict | None:
-    """브랜치 칩(SDUI session_branch_chip·branch_sheet와 같은 값). git 레포가 아니면 없음."""
-    if ui.is_chat(s):
-        return None
+    """브랜치 칩(SDUI session_branch_chip·branch_sheet와 같은 값). git 레포가 아니면 없음. 칩을 둘지는 slots의 input.branch."""
     try:
         g = ui._engine(ctx).session_git(s["id"])
     except (EngineOff, EngineError):
@@ -468,7 +495,7 @@ def branch_sheet_data(g: dict, worktree: dict | None, rid: int | None, label: st
 
 
 def plus_items(s: dict) -> list[dict]:
-    """[+] 바텀시트 아래 목록(SDUI plus_menu와 같은 줄)."""
+    """[+] 바텀시트 아래 목록(SDUI plus_menu와 같은 줄). 줄이 있는지는 slots의 input.plus — 여기는 backend마다 다른 줄 글."""
     if ui.is_chat(s):
         return [{"icon": "edit", "title": "시스템 프롬프트", "note": (s.get("system_prompt") or "기본").split("\n", 1)[0][:60],
                  "do": go("admin.cc/options", s=s["id"])}]
@@ -477,25 +504,24 @@ def plus_items(s: dict) -> list[dict]:
             s.get("workspace"), "레포 폴더 지금 브랜치 — 입력창 브랜치 칩")
         return [{"icon": "computer", "title": "엔진", "note": ui.AUTO_APPROVE["opencode"]},
                 {"icon": "account_tree", "title": "작업 위치", "note": where}]
-    if not ui.is_claude(s):
-        return []
     where = {"worktree": f"worktree · {s.get('branch') or ''}", "main": "main(레포 폴더)", "folder": ui.FOLDER_WHERE}.get(
         s.get("workspace"), "레포 폴더 지금 브랜치(strict 레포는 첫 쓰기 때 worktree로) — 입력창 브랜치 칩")
     return [{"icon": "account_tree", "title": "작업 위치", "note": where}]
 
 
 def menu_items(s: dict) -> list[dict]:
-    """[⋮] 세션 메뉴(SDUI session_menu_items와 같은 줄)."""
+    """[⋮] 세션 메뉴(SDUI session_menu_items와 같은 줄). 링크 줄은 slots의 session.link가 있을 때만."""
     closed = s["status"] == "closed"
     archive = (go("admin.cc/close", s=s["id"], **{"from": "session"}) if s.get("worktree_path") else
                op("archive", "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."))
-    return [
+    link = {"icon": "link", "title": "대화 링크 복사", "note": "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
+            "do": {"copy": ui.session_link(s["id"]), "message": "대화 링크를 복사했어요"}} if "session.link" in slots(s) else None
+    return [x for x in (
         {"icon": "edit", "title": "제목 바꾸기", "note": "목록에 보이는 이름을 고쳐요", "do": go("admin.cc/rename", s=s["id"])},
-        {"icon": "link", "title": "대화 링크 복사", "note": "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
-         "do": {"copy": ui.session_link(s["id"]), "message": "대화 링크를 복사했어요"}},
+        link,
         {"icon": "unarchive", "title": "다시 시작", "note": "보관함에서 꺼내 이 대화를 이어 가요", "do": op("reopen")} if closed else
         {"icon": "archive", "title": "보관하기", "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요", "do": archive},
-    ]
+    ) if x]
 
 
 # ── 화면 ──
@@ -533,24 +559,31 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
     seq = max((e.get("seq") or 0 for e in events), default=0)
     raw = events
     events = shown_events(events)
+    c = slots(s)
     who = None if ui.is_claude(s) else ui.AUTO_APPROVE.get(ui.backend_of(s), ui.backend_of(s))
     place = " · ".join(x for x in (who, s.get("repo_name"), where) if x)
-    chat_s, shell_s, agent_s = ui.is_chat(s), ui.is_shell(s), ui.is_agent(s)
+    chat_s, shell_s = ui.is_chat(s), ui.is_shell(s)
     if chat_s:
         place = f"{s.get('model_name') or ui.short_model(s.get('model'))} · {ui.chat_usage(s)}"
-    tf_info = ui.tf_states(ctx, events, links=agent_s)
+    # 앱 바 아래 줄의 맥락 글(backend·레포·작업 위치 — OpenRouter는 쓴 양). 없는 소속은 상태만
+    context_line = (ui.chat_usage(s) if chat_s else place) if "session.place" in c else ""
+    if "session.place" not in c:
+        place = ""
+    tf_on = "session.band" in c  # tf 연결(진행 띠·글 속 티켓 번호 링크)
+    tf_info = ui.tf_states(ctx, events, links=tf_on)
     if not offline:
-        seen["tf_sum"] = ui.tf_session_links(ctx, sid) if agent_s else None
+        seen["tf_sum"] = ui.tf_session_links(ctx, sid) if tf_on else None
     tf_sum = seen.get("tf_sum")
     band = band_data(tf_sum, ui.tf_board(ctx, tf_sum["node"]) if tf_sum else None, sid)
     topics += ui.band_topics(tf_sum)
-    can_regen = bool(s.get("regen") and not closed and not offline and not stoppable and not live)
+    can_regen = bool(s.get("regen") and "session.regen" in c and not closed and not offline and not stoppable and not live)
     items = chat(events, url, tf_info=tf_info, regen=can_regen, sid=sid)
     delta = None if since is None or offline else changed_only(items, raw, since, more)
     last_user = next((e for e in reversed(events) if e.get("kind") == "user"), None)
-    queues = stoppable and not (ui.is_claude(s) and live and live.get("answered"))
+    queues = stoppable and "input.queues" in c and not (ui.is_claude(s) and live and live.get("answered"))
     if not offline:
-        seen["native_tools"] = None if closed else [t for t in (model_tool(ctx, s), branch_tool(ctx, s)) if t] or None
+        tools = (model_tool(ctx, s) if "input.model" in c else None, branch_tool(ctx, s) if "input.branch" in c else None)
+        seen["native_tools"] = None if closed else [t for t in tools if t] or None
     refresh = None
     if live and not live.get("answered"):
         refresh = ui.LIVE_REFRESH
@@ -560,13 +593,13 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
         "v": VIEW_VERSION,
         "id": sid,
         "title": s.get("title") or f"세션 {sid}",
-        "subtitle": " · ".join(x for x in (label, ui.chat_usage(s) if chat_s else place) if x),
+        "subtitle": " · ".join(x for x in (label, context_line) if x) or None,
         "status": {"label": label, "tone": tone},
         "closed": closed,
         "offline": offline,
         "reconnecting": ui.RECONNECTING if offline else None,
         "stoppable": stoppable,
-        "chips": chips_data(s),
+        "chips": chips_data(s) if "session.chips" in c else [],
         "more": more,
         "pages": pages,
         "seq": seq,
@@ -583,16 +616,16 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
             "placeholder": "메시지를 대기열에 추가…" if queues else ui.SHELL_HINT if shell_s else "메시지를 적어요",
             "hint": ui.ARCHIVED_HINT if closed else ui.ASK_HINT if asks else None,
             "disabled": closed,
-            "attach": None if closed or shell_s else {"max": ui.MAX_FILES, "chunk": ui.CHUNK_BYTES},
+            "attach": None if closed or "input.attach" not in c else {"max": ui.MAX_FILES, "chunk": ui.CHUNK_BYTES},
             "tools": seen.get("native_tools"),
-            "plus": plus_items(s),
-            "stop": stoppable,
+            "plus": plus_items(s) if "input.plus" in c else [],
+            "stop": stoppable and "input.stop" in c,
             # 보낸 글이 대기열로 간다 — 알파가 보내자마자 띄우는 말풍선을 대화가 아니라 대기열에 둔다(LEADER-730)
             "queues": bool(queues),
             # `!`로 시작하는 글은 셸 명령으로 바로 돈다(LEADER-740) — 입력창 아래 안내 줄을 바꿔 보인다. bash 세션은 글 자체가 명령이라 없다
-            "bang": not closed and not shell_s,
+            "bang": not closed and "input.bang" in c,
         },
-        "menu": menu_items(s),
+        "menu": menu_items(s) if "session.menu" in c else [],
         "refresh": refresh,
         "topics": topics,
     }
@@ -630,14 +663,16 @@ def list_swipe(s: dict) -> dict | None:
 
 
 def session_item(s: dict) -> dict:
+    c = slots(s)
     return {
         "id": s["id"],
         "title": s.get("title") or f"세션 {s['id']}",
-        "detail": ui.session_detail(s),
+        # 아래 줄의 예약·backend·worktree(OpenRouter는 비용)는 맥락 글 칸 — 없는 소속은 마지막 활동만
+        "detail": ui.session_detail(s) if "session.place" in c else ui.elapsed_label(s.get("updated_at")),
         "state": ui.list_state(s),
         "filter": ui.session_filter(s),
-        "menu": list_menu(s),
-        "swipe": list_swipe(s),
+        "menu": list_menu(s) if "row.menu" in c else [],
+        "swipe": list_swipe(s) if "row.swipe" in c else None,
         "do": go(ROUTE, s=s["id"]),
     }
 
@@ -780,7 +815,7 @@ def sessions(ctx: UiContext, rid: int | None, b: str | None, q: str = "") -> dic
                 "actions": [], "topics": topics}
     where = {"b": b} if b else {"r": rid}
     actions = []
-    if scheduled is not None:
+    if scheduled is not None and chat_plugins.plugin(chat_plugins.GRIFFIN).allows("list.schedules"):  # 앱 바 '예약 작업' 칸(소속은 아직 griffin만 — only_griffin)
         actions.append({"icon": "schedule", "label": "예약 작업", "do": go("admin.cc/schedules", **where)})
     actions.append({"icon": "archive", "label": "보관함", "do": go("admin.cc/archive", **where)})
     return {
@@ -1055,8 +1090,10 @@ def _command_key(ctx: UiContext, cid: str) -> str:
 
 def start_session(ctx: UiContext, body: dict) -> dict:
     """POST /api/cc/sessions: 세션을 연다(SDUI admin.cc/new start와 같은 검사·같은 엔진 호출). 고른 값은 몸통에 실려 온다 — 서버 draft를 읽지 않는다.
-    몸통: repo_id(레포 없는 대화는 없음 + model) · backend · model · effort · worktree · text · files(맡긴 파일 id) · tf·title · cid."""
+    몸통: repo_id(레포 없는 대화는 없음 + model) · backend · model · effort · worktree · text · files(맡긴 파일 id) · tf·title · cid ·
+    scope·target(소속 — 지금은 griffin만, only_griffin)."""
     ui._owner_only(ctx)
+    only_griffin(body.get("scope"))
     text = str(body.get("text") or "").strip()
     files = [f for f in body.get("files") or [] if isinstance(f, str) and f]
     if len(files) > ui.MAX_FILES:
