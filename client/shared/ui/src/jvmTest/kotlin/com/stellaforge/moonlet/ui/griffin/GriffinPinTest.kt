@@ -242,6 +242,16 @@ class GriffinPinTest {
         return end.offset <= info.viewportEndOffset - info.afterContentPadding
     }
 
+    /** 아래에 읽을 것이 남았다(입력창에 가려진 줄 포함) — [↓]가 뜨는 조건(StickBottom.more). */
+    private fun Phone.moreToRead(): Boolean = list.canScrollForward && !onlyBlankBelow()
+
+    /** 붙여 둔 채 긴 답의 끝: 마지막 줄 끝 + 줄 간격(= 빈 칸 줄 위끝)이 입력창 위(보이는 칸 끝)에 닿았다. */
+    private fun Phone.atAnswerEnd(): Boolean {
+        val info = list.layoutInfo
+        val end = info.visibleItemsInfo.firstOrNull { it.key == FILLER_KEY } ?: return false
+        return kotlin.math.abs(end.offset - (info.viewportEndOffset - info.afterContentPadding)) <= 1
+    }
+
     /**
      * 보낸 내 말이 스크롤 없이 움직이지 않는다(집주인 지시 LEADER-780, UX-157): 보내기 → 말풍선 붙음 → 서버 줄 도착(30분 넘게 벌어졌으면
      * 시간 구분선과 함께) → 답이 화면보다 길게 스트리밍 → 끝난 답 줄로 바뀌며 짧아짐. 모든 프레임에서 붙인 줄(구분선 또는 내 말) 위끝이 같다.
@@ -328,18 +338,18 @@ class GriffinPinTest {
             s.frames(30)
             s.wheel(10000f) // ↓ 버튼 대신 직접 맨 아래로 내려 읽는다
             s.frames(60)
-            assertFalse(s.list.canScrollForward, "직접 하단에 도착했다")
-            assertTrue(s.list.layoutInfo.visibleItemsInfo.none { it.key == FILLER_KEY }, "하단에서 질문 붙임을 놓았다")
+            assertTrue(s.atAnswerEnd(), "직접 하단에 도착했다")
             for (lines in listOf(41, 44, 50)) {
                 repo.view = streaming(repo.view, lines)
                 runBlocking { session.load() }
                 s.frames(60)
-                assertFalse(s.list.canScrollForward, "같은 답변의 높이가 늘어도 하단을 따라간다: $lines")
+                assertTrue(s.atAnswerEnd(), "같은 답변의 높이가 늘어도 하단을 따라간다: $lines")
+                assertFalse(s.moreToRead(), "따라가는 동안은 [↓]가 없다: $lines")
             }
-            repo.view = finished(repo.view, 50)
+            repo.view = finished(repo.view, 50) // 지금 턴 줄이 끝난 답 줄로 바뀐다 — 첫 줄이 바뀌어도 사람이 움직인 것이 아니다
             runBlocking { session.load() }
             s.frames(60)
-            assertFalse(s.list.canScrollForward, "완료 메시지가 추가되어도 하단을 따라간다")
+            assertTrue(s.atAnswerEnd(), "완료 메시지가 추가되어도 하단을 따라간다")
             s.wheel(-20f)
             s.frames(30)
             assertTrue(s.list.canScrollForward, "앞 내용을 읽으러 올라갔다")
@@ -348,6 +358,105 @@ class GriffinPinTest {
             runBlocking { session.load() }
             s.frames(60)
             assertEquals(read, s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset, "앞 내용을 읽는 중에는 새 메시지가 와도 자리를 유지한다")
+        }
+    }
+
+    /** 보내고 서버 줄까지 받은 뒤(지키기). */
+    private fun Phone.sent(repo: Repo, text: String) {
+        frames(40)
+        send(repo, text)
+        repo.view = after(repo.view, text)
+        repo.gate.complete(Unit)
+        frames(80)
+    }
+
+    private fun Phone.update(view: GriffinView, repo: Repo, n: Int = 60) {
+        repo.view = view
+        runBlocking { session.load() }
+        frames(n)
+    }
+
+    /** [↓ 맨 아래로]를 누른다 — 입력창 위 8dp, 버튼 40dp의 가운데. */
+    private fun Phone.pressJump() = tap(W / 2f, H - spot.composerHeight.value - 8 - 20)
+
+    /**
+     * 짧은 지금 턴으로 돌아오면 처음 보냈을 때처럼 내 말이 맨 위(#604): 앞 대화를 올려 보다가 직접 내려오기 · [↓] 둘 다.
+     * 아래 빈 칸은 스크롤했다고 없어지지 않고, 빈 칸만 남았을 때는 [↓]가 없다.
+     */
+    @Test
+    fun shortTurnComesBackWithTheQuestionOnTop() {
+        for (byButton in listOf(false, true)) {
+            val name = if (byButton) "button" else "wheel"
+            val repo = Repo(before(8))
+            val session = session(repo)
+            Phone(session).use { s ->
+                s.sent(repo, "짧은 턴")
+                s.update(finished(repo.view, 2), repo)
+                assertEquals(12 * D to false, s.pinnedAt("ev:91"), "보낸 직후 내 말이 맨 위($name)")
+                s.wheel(-1f) // 조금만 올린다 — 아래는 빈 칸뿐
+                s.frames(30)
+                assertTrue(s.topOf(setOf("ev:91")) > 12 * D, "올렸다($name)")
+                assertFalse(s.moreToRead(), "빈 칸만 남았을 때는 [↓]가 없다($name)")
+                s.wheel(-200f) // 앞 대화를 읽으러 멀리 올린다
+                s.frames(30)
+                assertTrue(s.moreToRead(), "아래에 지금 턴이 남았다 — [↓]($name)")
+                if (byButton) s.pressJump() else s.wheel(10000f)
+                s.frames(60)
+                s.save("short-back-$name")
+                assertEquals(12 * D to false, s.pinnedAt("ev:91"), "돌아오면 처음 보냈을 때처럼 내 말이 맨 위($name)")
+                assertTrue(s.onlyBlankBelow(), "빈 칸이 남아 있다($name)")
+                assertFalse(s.moreToRead(), "[↓]가 없다($name)")
+            }
+        }
+    }
+
+    /**
+     * 하단 추종 중 답이 줄어 한 화면보다 짧아지면 내 말이 맨 위에 머문다 — 아래로 내려앉지 않고, 줄어드는 프레임에 내려갔다 올라오지 않는다(#604).
+     * 따라가기는 [↓]로 · 직접 끝까지 내려와서 둘 다. 프레임마다 y는 build/griffin-pin/shrink-*.txt.
+     */
+    @Test
+    fun followingAShrinkingAnswerKeepsTheQuestionOnTop() {
+        for (byButton in listOf(false, true)) {
+            val name = if (byButton) "button" else "wheel"
+            val repo = Repo(before(8))
+            val session = session(repo)
+            Phone(session).use { s ->
+                s.sent(repo, "줄어드는 답")
+                s.update(streaming(repo.view, 40), repo)
+                assertTrue(s.moreToRead(), "답이 화면보다 길다 — 자동으로 내려가지 않고 [↓]($name)")
+                assertEquals(12 * D to false, s.pinnedAt("ev:91"), "내 말 자리 그대로($name)")
+                if (byButton) s.pressJump() else s.wheel(10000f)
+                s.frames(60)
+                assertTrue(s.atAnswerEnd(), "끝을 따라간다($name)")
+                val ys = mutableListOf<Int?>()
+                repo.view = streaming(repo.view, 1) // 답이 짧아진다(다시 정리됨)
+                runBlocking { session.load() }
+                repeat(40) { s.frames(1); ys += s.list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "ev:91" }?.let { it.offset - s.list.layoutInfo.viewportStartOffset } }
+                File(out, "shrink-$name.txt").writeText(ys.joinToString("\n"))
+                s.save("shrink-$name")
+                assertEquals(12 * D to false, s.pinnedAt("ev:91"), "짧아져도 내 말이 맨 위($name)")
+                val seen = ys.filterNotNull()
+                assertTrue(seen.all { it <= 12 * D + 1 }, "줄어드는 동안 내 말이 맨 위보다 아래로 내려가지 않는다($name): $seen")
+                s.update(streaming(repo.view, 2), repo) // 짧은 채로 다시 조금 는다(이 화면은 3문단쯤부터 한 화면보다 길다) — 따라가기 그대로, 내 말 그대로
+                assertEquals(12 * D to false, s.pinnedAt("ev:91"), "짧은 답이 늘어도 내 말이 맨 위($name)")
+                s.update(streaming(repo.view, 40), repo) // 다시 화면보다 길어진다 — 끝을 따라간다
+                assertTrue(s.atAnswerEnd(), "다시 길어지면 끝을 따라간다($name)")
+            }
+        }
+    }
+
+    /** 지키는 동안 답이 줄면 빈 칸이 늘어 내 말 자리를 지킨다 — 짧아진 뒤 아래는 빈 칸뿐이라 [↓]가 없다(#604). */
+    @Test
+    fun holdingThroughAShrinkingAnswerKeepsTheQuestionPut() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.sent(repo, "지키기")
+            s.update(streaming(repo.view, 40), repo)
+            assertTrue(s.moreToRead())
+            s.update(streaming(repo.view, 2), repo)
+            assertEquals(12 * D to false, s.pinnedAt("ev:91"))
+            assertFalse(s.moreToRead(), "빈 칸만 남았다")
         }
     }
 

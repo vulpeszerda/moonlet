@@ -1249,6 +1249,7 @@ internal fun ServerScreenContent(
             // 보낸 뒤 서버가 새 pin을 주면 그 줄을 맨 위에 붙인다(렌더러 23, LEADER-643). 앞 메시지 끝이 상단 바 아래끝에 닿게
             // 위 여백 − 바 − 줄 간격만큼 더 올린다 — 바 아래에는 앞 메시지가 안 보이고 내 말 위는 줄 간격만(LEADER-680·686)
             val liftPx = with(LocalDensity.current) { (topEdge - rowGap).coerceAtLeast(0.dp).roundToPx() }
+            stick?.keys = keys
             if (stick != null) LaunchedEffect(stick, screen.pin) { stick.onPin(screen.pin, keys.indexOf(screen.pin), liftPx) }
             // 맨 아래 입력창은 대화 위에 떠 있다(LEADER-523): 대화는 입력창 뒤까지 이어지고, 목록 끝·"맨 아래로"는 입력창 높이만큼 올린다.
             var composerHeight by remember { mutableStateOf(0.dp) }
@@ -1258,7 +1259,7 @@ internal fun ServerScreenContent(
                     // 목록은 화면 가로 끝까지 그리고, 화면 여백은 본문 한 덩이마다 준다 — 전폭 목록(list_group)만 여백 없이
                     // 끝까지 닿는다(LEADER-585). 넓은 화면도 칸 폭을 다 쓴다(DV-655).
                     LazyColumn(
-                        Modifier.fillMaxSize().bleed(ScreenSide).veilAbovePin(stick, listState),
+                        Modifier.fillMaxSize().bleed(ScreenSide).stickBottom(stick, listState),
                         state = listState,
                         // 펼친 목록 줄 사이에는 간격이 없어 덩이 사이 간격은 항목이 위에 둔다([spread]). 대화는 예전처럼 항목 사이 간격
                         verticalArrangement = if (spread) Arrangement.Top else Arrangement.spacedBy(rowGap),

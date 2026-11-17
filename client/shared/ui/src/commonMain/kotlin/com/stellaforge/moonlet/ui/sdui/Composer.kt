@@ -98,10 +98,14 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -132,9 +136,15 @@ internal fun composerBottom(barInset: Dp): Dp {
 /**
  * stick_bottom 화면의 따라가기 상태. [follow]가 꺼지면(위로 올려 읽는 중) "맨 아래로" 버튼을 보인다.
  *
- * 화면 pin(렌더러 23, 그리핀 — LEADER-643, Claude 앱): 글을 보낸 뒤 서버가 새 pin(방금 보낸 내 말 줄의 key)을 주면 그 줄을
- * 목록 맨 위에 붙이고([pinned]), 답은 그 아래로 채워진다. 처음에는 그 자리를 지키고, 사람이 맨 아래까지 내려 읽으면 다시 새 내용을 따라간다.
- * 답이 짧아도 내 말이 위에 머물게 목록 끝에 빈 칸([filler])을 둔다. 맨 아래로 내려 읽거나 "맨 아래로"를 누르면 놓으며, 화면을 새로 열면 없다.
+ * 화면 pin(렌더러 23, 그리핀 — LEADER-643, Claude 앱, 요구사항 moonlet #604): 글을 보낸 뒤 서버가 새 pin(방금 보낸 내 말 줄의 key)을 주면
+ * 그 줄을 목록 맨 위에 붙이고([pinned]), 답은 그 아래로 채워진다. 붙임은 다음에 보낼 때까지(화면을 새로 열면 없다) 남고, 그동안 셋 중 한 상태다.
+ * - 지키기([hold]): 보낸 뒤 사람이 스크롤하지 않았다 — 답이 길어져도 내 말 자리 그대로, 아래에 읽을 것이 남으면 [↓].
+ * - 따라가기([follow]): [↓]를 눌렀거나 사람이 직접 끝까지 내려왔다 — 끝([target])을 따라간다. 내 말부터 끝까지가 한 화면보다
+ *   짧으면 끝은 "내 말이 맨 위"인 자리라, 답이 줄어도 내 말이 내려앉지 않는다.
+ * - 읽기(둘 다 아님): 사람이 움직였다 — 그 자리를 지킨다. 사람 스크롤이 끝에서 멈췄을 때만 다시 따라간다(멈춤·높이 바뀜만으로는 아니다).
+ * 목록 끝 빈 칸([filler])은 지키기·따라가기 동안 화면 한 장 + [lift]로 넉넉히 둔다(LEADER-780): 답이 줄어든 프레임에 목록 끝이 모자라면
+ * 목록이 스크롤을 당겨 내 말이 아래로 끌려왔다. 읽는 동안은 "내 말이 맨 위"까지만 내려갈 수 있게 딱 맞춘다([fit]) — 빈 칸 속으로
+ * 스크롤해 들어가지 않고, 짧은 턴으로 끝까지 내려오면 처음 보냈을 때와 같은 자리다.
  */
 @Stable
 internal class StickBottom(private val state: LazyListState, follow: Boolean) {
@@ -147,6 +157,29 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
     /** 목록 끝 빈 칸 높이(px) — 붙인 줄부터 목록 끝까지가 보이는 칸 높이가 되게. */
     var filler by mutableStateOf(0)
         private set
+
+    /** 목록 줄 key(빈 칸 줄 앞까지, 목록 순서대로) — 화면이 그릴 때마다 넣는다. 붙인 줄이 안 보일 때 그 번호와 끝까지의 높이를 찾는다. */
+    var keys: List<String> = emptyList()
+
+    /** 본 적 있는 줄 높이(key → px). 붙인 줄이 화면 밖에 있어도 그 줄부터 끝까지의 높이를 잰다. */
+    private val sizes = HashMap<String, Int>()
+
+    /** 사람 스크롤이 있었다 — 멈추면 끝에서 멈췄는지 본다. */
+    private var touched = false
+
+    /** 마지막으로 맞춘 끝과 그때의 배치 — 같은 배치에서 같은 끝으로 거듭 스크롤하지 않는다. */
+    private var aimed: Any? = null
+
+    /**
+     * 사람 스크롤(드래그·관성·휠)을 알아챈다 — 목록(LazyColumn)에 단다([stickBottom]). 내가 부르는 scrollToItem은 여기를 지나지 않는다.
+     * 스크롤 위치만 보면 지금 턴 줄이 끝난 답 줄로 바뀌어 첫 줄 번호가 바뀐 것도 "사람이 움직임"으로 읽혀 따라가기가 꺼졌다.
+     */
+    val userScroll = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            if (available.y != 0f && pinned != null) letGo()
+            return Offset.Zero
+        }
+    }
 
     /**
      * 붙인 줄을 목록 위 여백 위끝보다 더 올리는 양(px) = 목록 위 여백 − 상단 바 − 줄 간격. 이만큼 올리면 앞 메시지 끝이 상단 바
@@ -186,21 +219,28 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         pinned = pin
         this.lift = lift
         hold = true
+        touched = false
+        aimed = null
+        sizes.clear()
         filler = state.layoutInfo.viewportSize.height // 처음엔 화면 한 장 — 그래야 그 줄을 맨 위까지 올릴 수 있다. 붙인 뒤 [fit]이 맞춘다
         snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > index + 1 } // 빈 칸 줄이 목록에 들어간 뒤
         settle { state.animateScrollToItem(index, lift) } // Claude 앱처럼 부드럽게 올라간다(LEADER-681)
     }
 
+    /** 붙이는 스크롤을 몇 번째 띄웠나 — 내 다음 스크롤이 앞 스크롤을 끊은 것은 사람이 움직인 것이 아니다. */
+    private var settles = 0
+
     private suspend fun settle(scroll: suspend () -> Unit) {
+        val mine = ++settles
         settling = true
         try {
             scroll()
             heldAt = state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset
         } catch (e: CancellationException) {
             currentCoroutineContext().ensureActive() // 화면을 다시 받아 붙이기를 넘기는 중이면 그쪽([handOver])이 잇는다
-            hold = false // 사람 스크롤이 끼어들어 끊겼다 — 그 자리는 사람이 고른 것
+            if (mine == settles) letGo() // 사람 스크롤이 끼어들어 끊겼다 — 그 자리는 사람이 고른 것
         } finally {
-            settling = false
+            if (mine == settles) settling = false
         }
     }
 
@@ -214,24 +254,123 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         }
     }
 
-    /** 내 말을 붙인 뒤 사람이 내려 읽어 맨 아래에서 멈췄으면 붙임을 놓고 다시 따라간다. */
-    suspend fun resumeAtBottom() {
-        if (pinned != null && !hold && !settling && !state.isScrollInProgress && !state.canScrollForward) jump()
+    /** 사람이 움직였다 — 지키기·따라가기를 멈추고 읽는 자리로 둔다. */
+    private fun letGo() {
+        touched = true
+        hold = false
+        heldAt = null
+        follow = false
+        aimed = null
     }
 
-    /** [↓ 맨 아래로]를 보일까 — 위로 올려 읽는 중이거나 붙여 둔 내 말 아래에 읽을 것이 남았다(DV-431). */
-    val jumpShown by derivedStateOf { (!this.follow || pinned != null) && more() } // this. — 생성자 인자 follow가 아니라 지금 값
+    /**
+     * 배치·스크롤이 바뀔 때마다(붙여 둔 동안): 내가 붙이는 스크롤이 아닌 스크롤(찾기·답 참조 이동 포함)이 돌면 놓는다.
+     * 사람 스크롤이 끝에서 멈췄으면 따라가기를 켜고, 따라가는 중이면 끝에 맞춘다. 사람 스크롤이 도는 동안은 끼어들지 않는다.
+     */
+    suspend fun track() {
+        if (pinned == null) return
+        watch()
+        if (settling) return
+        // 스크롤 위치 흐름이 실어 온 값이 아니라 지금 값 — 내 스크롤이 끝난 뒤 늦게 온 "스크롤 중"을 사람 스크롤로 읽지 않게
+        if (state.isScrollInProgress) return letGo()
+        val info = state.layoutInfo
+        if (touched) {
+            touched = false
+            if (atEnd(info)) follow = true
+            fit(info) // 따라가기면 빈 칸을 넉넉히 — 다음 배치를 기다리면 그 사이 답이 줄 때 목록 끝이 모자란다
+        }
+        if (follow) aim()
+    }
+
+    /** [↓ 맨 아래로]를 보일까 — 따라가지 않는 동안 아래에 읽을 것이 남았다(DV-431). */
+    val jumpShown by derivedStateOf { !this.follow && more() } // this. — 생성자 인자 follow가 아니라 지금 값
 
     /**
-     * 아래에 읽을 것이 남았나. 지키는 동안의 넉넉한 빈 칸은 읽을 것이 아니다:
-     * 빈 칸 줄이 보이는 칸 안에서 시작하면 그 아래는 빈 칸뿐이다.
+     * 아래에 읽을 것이 남았나(입력창에 가려진 줄 포함). 붙여 둔 동안의 빈 칸은 읽을 것이 아니다:
+     * 빈 칸 줄이 입력창 위(보이는 칸 끝)에서 시작하면 그 아래는 빈 칸뿐이다.
      */
     private fun more(): Boolean {
         if (!state.canScrollForward) return false
-        if (pinned == null || !hold) return true
+        if (pinned == null) return true
         val info = state.layoutInfo
         val end = info.visibleItemsInfo.firstOrNull { it.key == FILLER_KEY } ?: return true
         return end.offset > info.viewportEndOffset - info.afterContentPadding
+    }
+
+    /** 붙인 줄의 목록 번호. 안 보이면 [keys]에서 찾는다. 없으면 -1. */
+    private fun pinIndex(info: LazyListLayoutInfo): Int {
+        val key = pinned ?: return -1
+        return info.visibleItemsInfo.firstOrNull { it.key == key }?.index ?: keys.indexOf(key)
+    }
+
+    /**
+     * 붙인 줄 위끝 ~ 빈 칸 줄 위끝(px). 둘 다 보이면 배치에서, 아니면 본 적 있는 줄 높이([sizes])로 더한다.
+     * 그 사이에 한 번도 못 본 줄이 있으면 null.
+     */
+    private fun span(info: LazyListLayoutInfo): Int? {
+        val key = pinned ?: return null
+        val items = info.visibleItemsInfo
+        items.forEach { item -> (item.key as? String)?.let { sizes[it] = item.size } }
+        val pin = items.firstOrNull { it.key == key }
+        val end = items.firstOrNull { it.key == FILLER_KEY }
+        if (pin != null && end != null) return end.offset - pin.offset
+        val from = keys.indexOf(key).takeIf { it >= 0 } ?: return null
+        var sum = 0
+        for (k in keys.subList(from, keys.size)) sum += (sizes[k] ?: return null) + info.mainAxisItemSpacing
+        return sum
+    }
+
+    /**
+     * 붙여 둔 동안의 끝 = 붙인 줄을 위끝에서 얼마나 올린 자리인가([LazyListState.scrollToItem]의 어긋남). 붙인 줄부터 끝까지([span])가
+     * 보이는 칸(입력창 위까지) + [lift]보다 짧으면 [lift](붙인 줄이 맨 위), 길면 빈 칸 줄 위끝(= 마지막 줄 끝 + 줄 간격)이 보이는 칸 끝에 닿게.
+     */
+    private fun target(info: LazyListLayoutInfo, span: Int): Int = maxOf(lift, span - (info.viewportEndOffset - info.afterContentPadding))
+
+    /** 보이는 칸 끝(입력창 위) — 목록 안쪽 아래 여백을 뺀 자리. */
+    private fun visEnd(info: LazyListLayoutInfo): Int = info.viewportEndOffset - info.afterContentPadding
+
+    /**
+     * 지금 자리가 끝([target])에서 얼마나 위인가(px, 음수면 지나침). 붙인 줄이 위로 화면 밖이면 붙인 줄부터 끝까지가 한 화면보다 길어
+     * 끝 = 빈 칸 줄 위끝이 보이는 칸 끝에 닿은 자리라 높이 없이 잰다. 그 밖에 높이를 모르거나 둘 다 안 보이면 null.
+     */
+    private fun fromEnd(info: LazyListLayoutInfo): Int? {
+        val items = info.visibleItemsInfo
+        val pin = items.firstOrNull { it.key == pinned }
+        val end = items.firstOrNull { it.key == FILLER_KEY }
+        if (pin == null && end != null && items.first().index > pinIndex(info)) return end.offset - visEnd(info)
+        val span = span(info) ?: return null
+        val offset = target(info, span)
+        pin?.let { return it.offset + offset }
+        end?.let { return it.offset - (span - offset) }
+        return null
+    }
+
+    /** 끝에 닿았거나 지나쳤다(넉넉한 빈 칸 속으로 내려간 것 포함). */
+    private fun atEnd(info: LazyListLayoutInfo): Boolean = fromEnd(info)?.let { it <= 1 } ?: false
+
+    /**
+     * 끝([target])으로 가는 스크롤 자리(목록 번호 · 어긋남). 붙인 줄부터 끝까지 사이에 못 본 줄이 있어 높이를 모르면(멀리 올려 읽다가 [↓])
+     * 빈 칸 줄(목록 마지막) 위끝을 보이는 칸 끝에 둔다 — 한 화면보다 짧은 턴이었으면 다음 배치에서 높이를 알고 [aim]이 마저 맞춘다.
+     */
+    private fun end(info: LazyListLayoutInfo): Pair<Int, Int>? {
+        val index = pinIndex(info).takeIf { it >= 0 } ?: return null
+        // 붙인 줄부터 끝 사이 줄이 하나도 안 보이면(답이 줄어 목록이 빈 칸만 보이는 자리로 밀림) 본 높이가 낡았다 — 붙인 줄을 맨 위로 먼저
+        if (info.visibleItemsInfo.none { it.index in index until info.totalItemsCount - 1 }) return index to lift
+        val span = span(info) ?: return (info.totalItemsCount - 1) to -visEnd(info)
+        return index to target(info, span)
+    }
+
+    /** 따라가는 중: 끝에 맞춘다. 배치가 끝난 다음 프레임 시작에(목록이 줄을 치우는 배치 도중 스크롤하면 배치 안에서 다시 재려다 죽는다). */
+    private suspend fun aim() {
+        withFrameNanos {}
+        if (settling || !follow) return
+        val info = state.layoutInfo
+        if (fromEnd(info)?.let { kotlin.math.abs(it) <= 1 } == true) return
+        val (index, offset) = end(info) ?: return
+        val at = listOf(index, offset, info.totalItemsCount, info.viewportEndOffset, info.afterContentPadding, filler)
+        if (at == aimed) return
+        aimed = at
+        settle { state.scrollToItem(index, offset) }
     }
 
     /**
@@ -242,7 +381,7 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
      */
     suspend fun handOver(from: String, to: String?, index: Int) {
         if (pinned != from) return
-        if (to == null || to == sentAt || index < 0) return jump()
+        if (to == null || to == sentAt || index < 0) return release()
         pinned = to
         snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > index + 1 } // 새 줄이 목록에 들어간 뒤
         // 말풍선(·그 위 시간 구분선)과 서버 줄(·구분선)이 같은 번호·같은 높이면 이미 제자리라 움직이지 않는다(LEADER-780)
@@ -254,33 +393,24 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
     }
 
     /**
-     * 빈 칸을 맞춘다: 붙인 줄 위끝 ~ 빈 칸 아래끝 = 보이는 칸 높이 + [lift]. 둘이 다 보일 때만 잰다.
-     * 빈 칸이 안 보여도 붙인 줄부터 보이는 끝까지가 이미 한 화면이면(답이 화면보다 김) 0.
-     * 그 밖(위로 올려 붙인 줄이 안 보임)은 그대로 둔다 — 안 보이는 줄 높이는 모른다.
-     * 제자리를 지키는 동안([hold])은 화면 한 장 + [lift] — 붙인 줄 아래가 다 줄어도(답이 접힘·키보드가 내려가 칸이 커짐) 목록 끝이 모자라지 않는다.
+     * 빈 칸을 맞춘다. 지키기·따라가기 동안은 화면 한 장 + [lift] — 붙인 줄 아래가 다 줄어도(답이 줄어듦·접힘·키보드가 내려가 칸이 커짐)
+     * 목록 끝이 모자라지 않는다. 읽는 동안은 붙인 줄 위끝 ~ 빈 칸 아래끝 = 보이는 칸 높이 + [lift](끝까지 내려오면 붙인 줄이 맨 위).
+     * 붙인 줄부터 끝까지의 높이를 모르면 그대로 둔다.
      */
     fun fit(info: LazyListLayoutInfo) {
-        val key = pinned ?: return
-        if (hold) {
-            val next = info.viewportSize.height + lift
-            if (next != filler) filler = next
-            return
-        }
-        val items = info.visibleItemsInfo
-        val pin = items.firstOrNull { it.key == key } ?: return
-        // 보이는 칸 끝(목록 안쪽 여백 뺌) + 올린 양 — 줄을 목록 위 여백 위끝보다 [lift]만큼 올려 둘 수 있어야 한다
-        val area = info.viewportEndOffset - info.afterContentPadding + lift
-        val end = items.firstOrNull { it.key == FILLER_KEY }
+        if (pinned == null) return
+        val span = span(info)
         val next = when {
-            end != null -> area - (end.offset - pin.offset)
-            items.last().let { it.offset + it.size - pin.offset } >= area -> 0
+            hold || follow -> info.viewportSize.height + lift
+            // 보이는 칸 끝(목록 안쪽 여백 뺌) + 올린 양 — 줄을 목록 위 여백 위끝보다 [lift]만큼 올려 둘 수 있어야 한다
+            span != null -> (info.viewportEndOffset - info.afterContentPadding + lift - span).coerceAtLeast(0)
             else -> return
-        }.coerceAtLeast(0)
+        }
         if (next != filler) filler = next
     }
 
     /**
-     * 붙인 줄 위의 앞 대화가 모두 상단 바([topPx], 바가 숨으면 상태 표시줄) 뒤에 들어갔나. 그러면 목록을 바 아래끝에서 잘라 그린다([veilAbovePin]).
+     * 붙인 줄 위의 앞 대화가 모두 상단 바([topPx], 바가 숨으면 상태 표시줄) 뒤에 들어갔나. 그러면 목록을 바 아래끝에서 잘라 그린다([stickBottom]).
      * 붙인 자리는 앞 메시지 끝을 바 아래끝에 딱 맞추므로 앞 답의 끝줄·아이콘이 반투명 바(DV-494) 뒤에 비쳤다(LEADER-764).
      * 사람이 위로 올려 앞 대화가 바 아래로 나오거나, 내려 읽어 붙인 줄이 바 뒤로 들어가면 보통처럼 바 뒤에도 비친다.
      */
@@ -293,27 +423,51 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         return items.none { it.index < pin.index && it.offset + it.size - start > topPx + 1 }
     }
 
-    /** 맨 아래로 내리고 다시 따라간다. 붙여 둔 줄도 놓는다. "맨 아래로" 버튼은 [animate]로 부드럽게 내려간다(LEADER-681). */
+    /**
+     * 맨 아래로 내리고 다시 따라간다. "맨 아래로" 버튼은 [animate]로 부드럽게 내려간다(LEADER-681).
+     * 붙여 둔 동안은 붙임을 두고 그 끝([target])으로 — 지금 턴이 짧으면 처음 보냈을 때처럼 내 말이 맨 위에 온다(#604).
+     */
     suspend fun jump(animate: Boolean = false) {
+        hold = false
+        heldAt = null
+        touched = false
+        aimed = null
+        follow = true
+        if (pinned == null) {
+            if (animate) state.animateScrollToEnd() else state.scrollToEnd()
+            return
+        }
+        val info = state.layoutInfo
+        fit(info)
+        if (animate) end(info)?.let { (index, offset) -> settle { state.animateScrollToItem(index, offset) } }
+        if (follow) aim() // 내려가는 사이 끝이 바뀌었거나(답이 더 옴) 높이를 몰랐으면 마저 맞춘다
+    }
+
+    /** 붙임을 놓고 맨 아래로 — 보낸 글이 대화에 새 줄로 오지 않았다(대기 말풍선으로 감 · 서버 pin 그대로). */
+    private suspend fun release() {
         pinned = null
         hold = false
         heldAt = null
+        touched = false
         filler = 0
         lift = 0
         follow = true
-        if (animate) state.animateScrollToEnd() else state.scrollToEnd()
+        state.scrollToEnd()
     }
 }
 
-/** 내 말을 붙여 둔 채 앞 대화가 다 상단 바 뒤에 있으면 바 뒤로는 그리지 않는다([StickBottom.veils], LEADER-764). 목록(LazyColumn)에 단다. */
+/**
+ * stick_bottom 목록(LazyColumn)에 단다: 사람 스크롤을 알리고([StickBottom.userScroll]), 내 말을 붙여 둔 채 앞 대화가 다 상단 바 뒤에 있으면
+ * 바 뒤로는 그리지 않는다([StickBottom.veils], LEADER-764).
+ */
 @Composable
-internal fun Modifier.veilAbovePin(stick: StickBottom?, state: LazyListState): Modifier {
+internal fun Modifier.stickBottom(stick: StickBottom?, state: LazyListState): Modifier {
     if (stick == null) return this
     // 상단 바 높이는 스크롤 중 매 프레임 바뀌니 그리기 때 읽는다(#601)
     val inset = LocalTopBarInset.current
     val density = LocalDensity.current
     val veil by remember(stick, state, inset, density) { derivedStateOf { stick.veils(state.layoutInfo, with(density) { inset().toPx() }) } }
-    return drawWithContent {
+    return nestedScroll(stick.userScroll).drawWithContent {
         if (!veil) drawContent()
         // 옆으로는 넉넉히(줄 그림자·bleed) — 위만 자른다
         else clipRect(left = -size.width, top = inset().toPx(), right = size.width * 2, bottom = size.height * 2) { this@drawWithContent.drawContent() }
@@ -345,11 +499,8 @@ internal fun rememberStickBottom(state: LazyListState, startTop: Boolean = false
                 val moved = seen != null && seen != index to offset
                 seen = index to offset
                 when {
-                    // 보낸 직후에는 질문 자리를 지킨다. 내려 읽어 하단에서 멈추면 새 내용을 따라간다.
-                    stick.pinned != null -> {
-                        stick.watch()
-                        stick.resumeAtBottom()
-                    }
+                    // 내 말을 붙여 둔 동안은 지키기·따라가기·읽기([StickBottom.track])
+                    stick.pinned != null -> stick.track()
                     // 줄을 아직 배치하기 전의 "아래 없음"은 맨 아래에 닿은 것이 아니다(start_top이 첫 프레임에 따라가기를 켜지 않게)
                     !behind -> if (laidOut) stick.follow = true
                     moved -> stick.follow = false
@@ -365,8 +516,8 @@ internal fun rememberStickBottom(state: LazyListState, startTop: Boolean = false
     }
     LaunchedEffect(stick) {
         snapshotFlow { state.layoutInfo }.collect {
-            stick.watch()
             stick.fit(it)
+            stick.track()
         }
     }
     return stick
