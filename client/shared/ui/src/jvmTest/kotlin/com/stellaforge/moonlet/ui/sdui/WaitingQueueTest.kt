@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.components.BottomFadeAbove
+import com.stellaforge.moonlet.ui.components.BottomFadeBand
 import com.stellaforge.moonlet.ui.theme.LightMoonletColors
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlinx.serialization.json.Json
@@ -101,7 +103,7 @@ class WaitingQueueTest {
 
     @Test
     fun conversationDoesNotShowThroughBehindQueue() {
-        // LEADER-690: 위로 올려 읽는 동안 대화(warning 띠)가 대기 말풍선 칸 뒤로 지나가도, 위 끝 옅어지는 자리(40dp)
+        // LEADER-690: 위로 올려 읽는 동안 대화(warning 띠)가 대기 말풍선 칸 뒤로 지나가도, 위 끝 옅어지는 자리(BottomFadeAbove 위에서 BottomFadeBand만큼)
         // 아래로는 말풍선 사이·[지금 보내기]와 입력창 사이·입력창 아래 어디에도 비치지 않는다. 옅어지는 자리에서는 조금 비친다.
         val body = (1..40).joinToString(",") { """{"type":"box","bg":"warning","height":30,"width":"fill"}""" }
         val screen = json.decodeFromString<UiScreen>(
@@ -127,8 +129,8 @@ class WaitingQueueTest {
             val b = Bitmap.makeFromImage(scene.render(t))
             val bg = LightMoonletColors.bg.toArgb()
             val bubbleTop = (0 until HEIGHT * DENSITY).first { y -> (0 until WIDTH * DENSITY step 4).any { b.getColor(it, y) == LightMoonletColors.info.toArgb() } }
-            val queueTop = bubbleTop - 28 * DENSITY
-            val opaque = queueTop + 40 * DENSITY
+            val queueTop = bubbleTop - BottomFadeAbove.value.toInt() * DENSITY
+            val opaque = queueTop + BottomFadeBand.value.toInt() * DENSITY
             // 대화 띠 색이 바탕과 섞인 것까지 잡는다: 바탕도 말풍선(info)·[지금 보내기](success)도 아닌 칸 중 따뜻한 색(빨강 > 파랑)
             fun warm(c: Int) = c != bg && (c shr 16 and 0xFF) > (c and 0xFF) + 24
             // 대화 띠(화면 여백 16dp 안쪽)는 보이고 대기 말풍선(왼쪽 48dp부터)은 없는 세로 띠 20~40dp를 본다

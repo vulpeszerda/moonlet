@@ -17,9 +17,9 @@ import com.stellaforge.moonlet.ui.common.safeBottom
 import com.stellaforge.moonlet.ui.sdui.composerBottom
 
 /** 떠 있는 묶음 위 끝(stackTop)보다 이만큼 위에서 옅어지기 시작한다. 목록 아래 여백도 stackTop + 이만큼 — 마지막 줄은 옅어지지 않는다. */
-internal val BottomFadeAbove = 28.dp
+internal val BottomFadeAbove = 16.dp
 
-/** 투명 → 바탕색 띠 높이. stackTop + 12dp에서 바탕색이 다 찬다(LEADER-690 대기 말풍선 fade와 같은 숫자). */
+/** 투명 → 바탕색 띠 높이. stackTop + 24dp에서 바탕색이 다 찬다. */
 internal val BottomFadeBand = 40.dp
 
 /** 떠 있는 버튼(Extended FAB)·거르기 칸([com.stellaforge.moonlet.ui.sdui.ScreenSearch]) 높이. */

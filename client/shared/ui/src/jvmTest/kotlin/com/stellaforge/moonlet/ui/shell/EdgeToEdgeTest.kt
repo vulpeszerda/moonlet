@@ -222,8 +222,8 @@ class EdgeToEdgeTest {
             assertTrue(composer >= 48f, "입력창 높이를 틀에 알렸다($composer)")
             assertTrue(lowest > h - composer, "키보드=$keyboard: 가장 아래 줄 끝 $lowest > 입력창 위 끝 ${h - composer}")
             if (!keyboard) assertTrue(lowest > h - NAV.value, "내비게이션 바 자리까지 그려진다($lowest)")
-            // 맨 아래까지 내리면 마지막 줄은 입력창 위 fade 시작 자리(28dp 위)에 선다(가리지도 옅어지지도 않음, LEADER-862).
-            assertEquals(composer.dp + 28.dp, info.afterContentPadding.let { with(Density(1f)) { it.toDp() } }, "키보드=$keyboard: 목록 끝 여백")
+            // 맨 아래까지 내리면 마지막 줄은 입력창 위 fade 시작 자리(16dp 위)에 선다(가리지도 옅어지지도 않음, LEADER-862·875).
+            assertEquals(composer.dp + 16.dp, info.afterContentPadding.let { with(Density(1f)) { it.toDp() } }, "키보드=$keyboard: 목록 끝 여백")
         }
     }
 

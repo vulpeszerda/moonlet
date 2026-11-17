@@ -161,7 +161,7 @@ class TfDockTest {
     }
 
     /**
-     * 버블은 대화 위에 떠 있다: 대화는 버블 위 끝 28dp 위에서부터 바탕색으로 옅어지며 버블 뒤로 들어가고, 버블 둘레·입력창 아래는 바탕색이다(LEADER-862).
+     * 버블은 대화 위에 떠 있다: 대화는 버블 위 끝 16dp 위에서부터 바탕색으로 옅어지며 버블 뒤로 들어가고, 버블 둘레·입력창 아래는 바탕색이다(LEADER-862).
      * 맨 아래에서 마지막 메시지(빨간 띠)는 버블 위에서 끝나고, 위로 올렸을 때 뜨는 '맨 아래로'는 버블 위에 있다(누르면 마지막 메시지로).
      */
     @Test
@@ -207,7 +207,7 @@ class TfDockTest {
             assertEquals(bubbleTop, rows(scrolled, info).first(), "버블은 대화와 함께 움직이지 않는다")
             fun changed(ys: IntRange) = ys.sumOf { y -> (0 until WIDTH * DENSITY step 3).count { x -> atBottom.getColor(x, y) != scrolled.getColor(x, y) } }
             val solidFrom = bubbleTop + (BottomFadeBand - BottomFadeAbove).value.toInt() * DENSITY
-            assertEquals(0, changed(solidFrom until HEIGHT * DENSITY), "버블 위 끝 + 12dp 아래는 바탕색 — 버블 둘레·입력창 아래로 대화가 비치지 않는다(LEADER-862)")
+            assertEquals(0, changed(solidFrom until HEIGHT * DENSITY), "버블 위 끝 + 24dp 아래는 바탕색 — 버블 둘레·입력창 아래로 대화가 비치지 않는다(LEADER-862)")
             assertTrue(changed(0 until bubbleTop - BottomFadeAbove.value.toInt() * DENSITY) > 0, "fade 위로는 대화가 그대로 움직인다(덮는 고정 칸이 아니다)")
 
             // '맨 아래로'(40dp)는 버블 위 끝에서 8dp 위 — 거기를 누르면 마지막 메시지로 돌아간다
