@@ -325,7 +325,7 @@ def test_node_menu_holds_access_and_settings(env):
 
 
 def test_info_agent_and_model_effort_rows(env):
-    """모듈 설정: '에이전트' 줄(엔진이 준 5개 칩 + 못 쓰는 에이전트 빨간 줄)과 '모델 · 노력' 줄(모델 칩 + 그 모델의 노력 칩)."""
+    """모듈 설정: '에이전트' 줄(쓸 수 있는 에이전트 칩 + 못 쓰는 것은 회색 줄로 한 번, issue #705)과 '모델 · 노력' 줄(모델 칩 + 그 모델의 노력 칩)."""
     client, bin_dir = env
     engine_module(client, bin_dir, {"model": "opus", "effort": "high", "models": {"ops": "sonnet"}}, NEW_CHOICES)
     owner = login(client, OWNER)
@@ -337,11 +337,35 @@ def test_info_agent_and_model_effort_rows(env):
     assert agent["click"]["title"] == "에이전트"
     chip = sheet_chips(agent)["backend"]
     assert [(o["value"], o["label"]) for o in chip["options"]] == [
-        ("claude", "Claude Code"), ("grok", "grok"), ("codex", "Codex"), ("opencode", "OpenCode"), ("kimi", "Kimi Code")]
+        ("claude", "Claude Code"), ("grok", "grok"), ("codex", "Codex"), ("opencode", "OpenCode")]
     assert chip["value"] == "claude"
-    red = [n["text"] for n in walk(agent["click"]["body"]) if n.get("type") == "text" and n.get("color") == "error"]
-    assert red == ["Kimi Code: kimi CLI가 이 기기에 없어요"]
-    assert "에이전트를 바꾸면 모델·노력은 그 에이전트의 기본으로 돌아가요. 다음 실행부터 적용돼요." in sheet_texts(agent)
+    assert not [n for n in walk(agent["click"]["body"]) if n.get("color") == "error"]
+    applies = "에이전트를 바꾸면 모델·노력은 그 에이전트의 기본으로 돌아가요. 다음 실행부터 적용돼요."
+    assert sheet_texts(agent) == ["Kimi Code는 이 모듈에서 쓸 수 없어요.", "kimi CLI가 이 기기에 없어요", applies]
+
+    # 이 층 엔진이 내는 꼴(셋이 이름만 다른 같은 이유) → 이름들 한 줄 + 이유 한 번
+    tools_err = "{} 백엔드는 allowed_tools(명령 허용 목록)를 옮길 수 없어요 — agent.toml의 allowed_tools를 빼거나 claude·opencode를 써 주세요"
+    layer = {b: c | {"error": tools_err.format(b) if b in ("grok", "codex", "kimi") else None} for b, c in BACKENDS.items()}
+    reshow(bin_dir, {"backend": "claude"}, NEW_CHOICES | {"backends": layer})
+    agent = labelled_row(info_page(client, owner), "에이전트")
+    assert [o["value"] for o in sheet_chips(agent)["backend"]["options"]] == ["claude", "opencode"]
+    assert sheet_texts(agent) == ["grok·Codex·Kimi Code는 이 모듈에서 쓸 수 없어요.",
+                                  tools_err.format("")[1:], applies]
+    # 이유가 서로 다르면 다른 문구만 한 줄씩(이름째로), 이름을 못 빼면 첫 문구 하나
+    reshow(bin_dir, {"backend": "claude"}, NEW_CHOICES | {"backends": layer | {"kimi": BACKENDS["kimi"]}})
+    assert sheet_texts(labelled_row(info_page(client, owner), "에이전트"))[1:] == [
+        tools_err.format("grok"), tools_err.format("codex"), "kimi CLI가 이 기기에 없어요", applies]
+    reshow(bin_dir, {"backend": "claude"}, NEW_CHOICES | {"backends": layer | {"kimi": {**BACKENDS["kimi"], "error": "설치 안 됨"}}})
+    assert sheet_texts(labelled_row(info_page(client, owner), "에이전트"))[1:3] == [tools_err.format("grok"), applies]
+    # 지금 쓰는 에이전트가 못 쓰게 됐어도 그 칩은 남는다(고른 값이 사라지지 않게) · 못 쓰는 것이 없으면 안내 줄 없음
+    reshow(bin_dir, {"backend": "kimi"}, NEW_CHOICES | {"backend": "kimi", "choices": None})
+    chip = sheet_chips(labelled_row(info_page(client, owner), "에이전트"))["backend"]
+    assert [o["value"] for o in chip["options"]][-1] == "kimi" and chip["value"] == "kimi"
+    assert sheet_texts(labelled_row(info_page(client, owner), "에이전트")) == [applies]
+    reshow(bin_dir, {"backend": "claude"}, NEW_CHOICES | {"backends": {b: c | {"error": None} for b, c in BACKENDS.items()}})
+    agent = labelled_row(info_page(client, owner), "에이전트")
+    assert len(sheet_chips(agent)["backend"]["options"]) == 5 and sheet_texts(agent) == [applies]
+    reshow(bin_dir, {"backend": "claude"}, NEW_CHOICES)
     me = labelled_row(data, "모델 · 노력")
     c = sheet_chips(me)
     assert [o["value"] for o in c["model"]["options"]] == ["", "opus", "sonnet", "haiku"] and c["model"]["value"] == "opus"
