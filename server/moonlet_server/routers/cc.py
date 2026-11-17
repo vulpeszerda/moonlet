@@ -6,7 +6,8 @@
 
 네이티브 대화 화면(집주인 지시 LEADER-704, `cc_view.py`) — 노드 없이 데이터만:
   GET  /api/cc/sessions/{sid}?pages=N        → 대화 화면 데이터. 앱은 응답 topics의 웹소켓 ui 알림을 받으면 다시 부른다.
-  POST /api/cc/sessions/{sid}/op/{name} {args} → SDUI 대화 화면과 같은 액션 함수 → {toast?, undo?, back?, file?, text?}
+  POST /api/cc/sessions/{sid}/op/{name} {args} → SDUI 대화 화면과 같은 액션 함수 → {toast?, undo?, back?, file?, text?, state?}
+    state: 멈추기·답하기·칩 같은 동작 뒤 바뀐 상태(cc_view.head — 상단 바·지금 턴·질문·입력창, DV-1080). 앱은 화면 전체를 다시 받지 않는다
   GET  /api/cc/list[?r=|b=][&q=][&archive=1][&v=2] → 레포 목록 / 세션 목록 / 보관함 데이터(LEADER-724 4, DV-804 · v=2 홈 [⋮] LEADER-755)
 
 작은 화면 동작의 전용 길(DV-957 — 앱이 먼저 바꾸고 실패하면 되돌린다):

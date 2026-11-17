@@ -113,7 +113,7 @@ def test_asks_answer_in_composer_and_leave_records(client):
                                                                           (6, "로그를 어디까지 지울까요?", True)]
     assert four["composer"]["hint"] is None
     assert view(client, owner, 2).json()["composer"]["hint"] == ui_cc.ASK_HINT  # 옛 작업 위치 질문은 카드에서
-    assert do(client, owner, 26, "dismiss", ask=14).json() == {}
+    assert set(do(client, owner, 26, "dismiss", ask=14).json()) == {"state"}
     assert ("dismiss", 14) in fake.calls
     assert do(client, owner, 26, "dismiss", ask="x").json()["detail"] == "잘못된 요청입니다"
     # 다시 연결 중(열린 질문을 모름)이면 답이 없는 질문은 "답을 기다려요"
@@ -132,7 +132,7 @@ def test_waiting_cancel_returns_text_and_removes_from_engine(client):
     assert view(client, owner, 3).json()["waiting"]["now_note"] == "현재 응답을 멈추고 보내요"
     fake.waiting[3]["now_note"] = ""  # Claude: 옆 글 칸 없음
     assert "now_note" not in view(client, owner, 3).json()["waiting"]
-    assert do(client, owner, 3, "cancel_waiting", id=2).json() == {"text": "둘째"}
+    assert do(client, owner, 3, "cancel_waiting", id=2).json()["text"] == "둘째"
     assert [i["id"] for i in view(client, owner, 3).json()["waiting"]["items"]] == [1]
     assert do(client, owner, 3, "cancel_waiting", id=2).json()["detail"] == "이미 보냈거나 없는 메시지예요"
 
@@ -159,8 +159,8 @@ def test_ops_call_the_same_sdui_actions(client):
     assert do(client, owner, 3, "send", text="안녕", files=[{"file_id": "st_1", "name": "a.png"}]).json() == {}
     assert ("send", 3, "안녕", ["st_1"]) in fake.calls
     assert do(client, owner, 3, "send", text="").json()["detail"] == "메시지를 적어 주세요"
-    assert do(client, owner, 3, "stop").json() == {"toast": "중지했어요"}
-    assert do(client, owner, 2, "options", model="opus").json() == {"toast": "다음 턴부터 바뀌어요"}
+    assert do(client, owner, 3, "stop").json()["toast"] == "중지했어요"
+    assert do(client, owner, 2, "options", model="opus").json()["toast"] == "다음 턴부터 바뀌어요"
     assert ("set_options", 2, {"model": "opus"}) in fake.calls
     r = do(client, owner, 2, "archive").json()  # worktree 없는 세션: 보관하고 목록으로 + [되돌리기]
     assert r["back"] is True and r["undo"] == {"label": "되돌리기", "do": {"op": "reopen", "args": {"s": 2}}}
@@ -169,6 +169,87 @@ def test_ops_call_the_same_sdui_actions(client):
     assert do(client, owner, 2, "answer", ask=fx.ASK["id"], free=1, text="직접 쓴 답").status_code == 200
     assert ("answer", fx.ASK["id"], "직접 쓴 답") in fake.calls
     assert do(client, owner, 3, "rm_rf").json()["detail"] == "없는 동작입니다"
+
+
+HEAD = ("title", "subtitle", "status", "closed", "stoppable", "live", "asks", "waiting", "composer", "menu", "refresh")
+
+
+class StoppingEngine(FakeEngine):
+    """멈추기·답하기가 엔진 상태를 바꾸는 가짜 — 응답 state가 동작 뒤 엔진 값인지 본다(DV-1080)."""
+
+    def __init__(self):
+        super().__init__()
+        self.stopped: set[int] = set()
+        self.answered: set[int] = set()
+        self.off_after = False
+
+    def stop(self, sid):
+        super().stop(sid)
+        self.stopped.add(sid)
+        self.off = self.off_after  # 동작은 됐는데 그 뒤 엔진에 못 닿음
+
+    def answer(self, ask_id, choice):
+        self.answered.add(ask_id)
+        return super().answer(ask_id, choice)
+
+    def session(self, sid):
+        info = super().session(sid)
+        if sid in self.stopped:
+            info = {**info, "session": {**info["session"], "status": "idle"}, "live": None}
+        return {**info, "asks": [a for a in info["asks"] if a["id"] not in self.answered]}
+
+
+def test_op_response_carries_changed_state(client):
+    """대화 화면 동작(멈추기·답하기·칩) 응답에 바뀐 상태 state(DV-1080, LEADER-799 4단계) — 앱은 이것으로 맞추고 화면 전체를 다시 받지 않는다.
+    state는 대화 화면 데이터의 같은 칸과 같은 함수로 만든다(동작 뒤 화면을 다시 받았을 때와 같은 값)."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = StoppingEngine()
+    before = view(client, owner, 3).json()
+    assert before["stoppable"] is True and before["composer"]["stop"] is True and before["live"]
+    fake.calls.clear()
+    r = do(client, owner, 3, "stop").json()
+    called = [c[0] for c in fake.calls]
+    assert r["toast"] == "중지했어요" and set(r["state"]) == set(HEAD)
+    # 응답은 엔진 세션 하나만 더 본다 — 대화 이벤트를 다시 읽지 않고, 멈추기는 칩을 다시 만들지 않는다(git 명령 없이)
+    assert "events" not in called and "session_git" not in called and called.count("session") == 1
+    after = view(client, owner, 3).json()
+    assert {k: r["state"][k] for k in HEAD} == {k: after[k] for k in HEAD}
+    assert r["state"]["stoppable"] is False and r["state"]["composer"]["stop"] is False and r["state"]["live"] is None
+
+    # 질문 답: 그 질문이 빠진 asks · 상태 글이 '질문 대기'에서 벗어남
+    assert view(client, owner, 2).json()["asks"]
+    r = do(client, owner, 2, "answer", ask=fx.ASK["id"], choice="worktree").json()
+    assert r["state"]["asks"] == [] and r["state"]["status"] == view(client, owner, 2).json()["status"]
+
+    # 모델·노력 칩: 칩을 다시 만든다(브랜치 칩까지) — 고른 값이 칩 글에 실린 엔진 값
+    fake.calls.clear()
+    r = do(client, owner, 2, "options", effort="high").json()
+    assert [t["type"] for t in r["state"]["composer"]["tools"]] == [t["type"] for t in view(client, owner, 2).json()["composer"]["tools"]]
+    assert any(c[0] == "session_git" for c in fake.calls)
+
+    # 대화 줄 밖 동작이 아닌 것(보내기·올리기)은 state가 없다 — 대화 줄은 세션 주제 알림 → since로
+    assert "state" not in do(client, owner, 3, "send", text="안녕").json()
+
+    # 다른 에이전트(OpenCode·OpenRouter 모델 칩, Codex 멈추기)도 같은 길 — 칸이 다를 뿐 같은 state. tf 모듈 대화는 test_tf_chat
+    for sid, name in ((fx.OPENCODE_SESSION["id"], "options"), (fx.CHAT_SESSION["id"], "options"), (fx.CODEX_SESSION["id"], "stop")):
+        got = do(client, owner, sid, name, model="x").json()
+        assert {k: got["state"][k] for k in HEAD} == {k: view(client, owner, sid).json()[k] for k in HEAD}
+
+
+def test_op_state_engine_off_and_rejected(client):
+    """동작은 됐는데 그 뒤 엔진에 못 닿으면 state 없이 알림만(앱은 먼저 바꾼 그대로) · 거절은 400(state 없음) · 엔진이 꺼져 있으면 동작 자체가 거절."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = StoppingEngine()
+    fake.off_after = True
+    r = do(client, owner, 3, "stop")
+    assert r.status_code == 200 and r.json() == {"toast": "중지했어요"}
+    fake.off = False
+    r = do(client, owner, 2, "answer", ask=fx.ASK["id"], choice="")
+    assert r.status_code == 400 and r.json()["detail"] == "답을 적어 주세요"
+    r = do(client, owner, 2, "options", effort="huge")
+    assert r.status_code == 400 and "state" not in r.json()
+    fake.off = True
+    assert do(client, owner, 3, "stop").json()["detail"] == "세션 엔진이 꺼져 있어요"
 
 
 def test_composer_tools_and_menus(client):
