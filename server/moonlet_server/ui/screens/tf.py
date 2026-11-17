@@ -1186,18 +1186,36 @@ def _value(label: str, editable: bool):
                   spacing="none", weight=1, align="end")
 
 
+def _unusable_lines(unusable: dict) -> list[str]:
+    """못 쓰는 에이전트 {키: 엔진 error} → 회색 줄 글(issue #705): 이름들 한 줄 + 이유 한 번.
+    이유는 앞의 에이전트 이름을 뺀 꼴이 모두 같으면 그 하나, 다르면 서로 다른 문구만 한 줄씩(이름째로), 이름을 깔끔히 못 빼면 첫 문구 하나만."""
+    if not unusable:
+        return []
+    names = "·".join(_agent_label(b) for b in unusable)
+    errs = list(dict.fromkeys(unusable.values()))
+    heads = [next((n for n in (b, _agent_label(b)) if e.startswith(n + " ")), None) for b, e in unusable.items()]
+    if None in heads:
+        reasons = errs[:1]
+    elif len(errs) > 1 and len(rest := {e[len(h):].strip() for h, e in zip(heads, unusable.values())}) == 1:
+        reasons = [*rest]
+    else:
+        reasons = errs
+    return [f"{names}{_josa(names, '는')} 이 모듈에서 쓸 수 없어요.", *reasons]
+
+
 def _agent_row(info: tf_module.ModuleInfo, editable: bool):
-    """에이전트 — 누르면 바텀시트에서 엔진이 준 에이전트 칩으로 골라 [저장]. 쓸 수 없는 에이전트는 엔진이 준 이유를 빨간 줄로."""
+    """에이전트 — 누르면 바텀시트에서 쓸 수 있는 에이전트 칩으로 골라 [저장]. 못 쓰는 에이전트는 칩에서 빼고 회색 줄로 한 번만(issue #705)."""
     label = text("에이전트", style="body_medium", color="on_surface_variant")
     value = _value(_agent_label(info.backend), editable)
     if not editable:
         return _row_item(label, value)
     backends = info.backends or {}
+    usable = {b: c for b, c in backends.items() if not c.get("error") or b == info.backend}  # 지금 값은 못 써도 남긴다
+    unusable = {b: c["error"] for b, c in backends.items() if b not in usable}
     return _row_item(
         label, value, icon("chevron_right", color="text_muted"),
-        click=sheet("에이전트", section("에이전트"), _agent_chips(backends, info.backend),
-                    *[text(f"{_agent_label(b)}: {c['error']}", style="body_small", color="error")
-                      for b, c in backends.items() if c.get("error")],
+        click=sheet("에이전트", section("에이전트"), _agent_chips(usable, info.backend),
+                    *[text(t, style="body_small", color="text_muted") for t in _unusable_lines(unusable)],
                     text(AGENT_APPLIES, style="body_small", color="text_muted"),
                     button("저장", call("set_backend"), width="fill")),
     )

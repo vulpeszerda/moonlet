@@ -70,7 +70,7 @@ SNAPSHOTS = [
     ("tf-node", "tf/node", {"node": "tftf:/"}),
     ("tf-module", "tf/module", {"node": "tftf:/", "addr": "/DV"}),
     # 모듈 상세(LEADER-733): 설정·프롬프트 · 글 하나(플레이북) · 대화(처음 연 모습 / 답 둘 + 셋째 질문을 기다리는 중)
-    # 에이전트 줄 → 바텀시트(-agentsheet, 못 쓰는 에이전트 빨간 줄) · 모델 · 노력 줄 → 바텀시트(-modelsheet, 종류별 모델 안내 포함)
+    # 에이전트 줄 → 바텀시트(-agentsheet, 쓸 수 있는 칩만 · 못 쓰는 것은 회색 줄로 한 번 — issue #705) · 모델 · 노력 줄 → 바텀시트(-modelsheet, 종류별 모델 안내 포함)
     ("tf-module-info", "tf/module/info", {"node": "tftf:/", "addr": "/DV"}),
     ("tf-module-info-viewonly", "tf/module/info", {"node": "tftf:/", "addr": "/AR"}),  # 옛 엔진이 목록을 안 줌 → 보기만
     ("tf-settings", "tf/settings", {"node": "tftf:/"}),  # 전체 설정(UX-227 3번): 엔진 dry-run 미리보기 · -modelsheet
