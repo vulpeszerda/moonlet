@@ -797,7 +797,9 @@ internal fun ChatComposer(
     CollapseWhenKeyboardHides(focused)
     // 펼침 정도 0(한 줄 알약) → 1(두 줄 카드). 펼칠 때·접을 때 둘 다 이 값이 이어서 움직인다(LEADER-545).
     // 화면 키보드가 오르내리는 동안은 키보드 높이를 따라 함께 움직인다(LEADER-782)
-    val open = rememberComposerOpen(expanded, stay)
+    // 아랫줄에 그릴 것([+]·칩)이 없으면 펼치지 않는다 — 보내기만 남은 빈 줄 높이가 생긴다(LEADER-876). 파일은 [+]로만 붙으니 그때 파일도 없다
+    val bar = hasPlus || tools.isNotEmpty()
+    val open = rememberComposerOpen(expanded && bar, stay && bar)
     val c = MoonletTheme.colors
     // 카드 위 회색 원·알약(Claude 앱 입력창). 라이트는 옅은 테두리에 맞춰 옅게(LEADER-532), 색은 Moonlet 회색 그대로(LEADER-505).
     val soft = c.text.copy(alpha = if (c.isDark) 0.10f else 0.06f)
@@ -842,6 +844,7 @@ internal fun ChatComposer(
                 OpenLayout(
                     open = open,
                     hasPlus = hasPlus,
+                    bar = bar,
                     firstLine = { layout?.takeIf { it.lineCount > 0 }?.getLineBottom(0) ?: 0f },
                     field = {
                         BasicTextField(
@@ -1017,11 +1020,13 @@ private val ButtonSize = 40.dp
  * - 높이는 접힌 줄 높이에서 "입력 칸 + 아랫줄"까지 이어서 바뀐다. 도구 줄은 넘치는 부분이 카드 모양에 잘린다.
  * - 입력 칸은 전환 내내 여러 줄 그대로 재고, 접힌 높이는 첫 줄([firstLine], 칸 안 글 첫 줄 아래 끝 px, 0 = 모름)로 정한다.
  *   보이는 칸은 그 사이를 이어서 잘라 보인다 — 줄 수를 바로 바꾸면 칸 높이가 먼저 바뀌어 카드가 튄다(#598).
+ * - 아랫줄이 없으면([bar] 거짓, LEADER-876) 늘 접힌 줄 모양이다. 입력 칸은 자르지 않고 글 줄 수만큼 위로 자라며, 보내기는 한 줄이면 가운데·여러 줄이면 아래 끝.
  */
 @Composable
 internal fun OpenLayout(
     open: Float,
     hasPlus: Boolean,
+    bar: Boolean = true,
     firstLine: () -> Float = { 0f },
     field: @Composable () -> Unit,
     tools: @Composable () -> Unit,
@@ -1042,10 +1047,10 @@ internal fun OpenLayout(
     // 접힌 한 줄 칸 = 위 여백 + 첫 줄 + 아래 여백. 첫 줄을 모르면 지금 칸 높이
     val pad = FieldPad.roundToPx()
     val line = firstLine().roundToInt()
-    val one = if (line > 0) minOf(pad + line + pad, text.height) else text.height
+    val one = if (bar && line > 0) minOf(pad + line + pad, text.height) else text.height
     val row = maxOf(one, btn)
     val height = mix(row, text.height + btn, open)
-    val buttonY = mix((row - btn) / 2, text.height, open)
+    val buttonY = if (!bar && one > btn) row - btn else mix((row - btn) / 2, text.height, open)
     // 보이는 칸: 접힘은 위 여백 + 첫 줄(둘째 줄 윗부분이 비치지 않게), 펼침은 칸 전체
     val shown = mix(one - pad, text.height, open)
     // 칩 줄은 보내기 버튼 앞 8에서 끝난다 — 마지막 칩(밀어 본 끝도)이 보내기에 붙지 않게(LEADER-625).
