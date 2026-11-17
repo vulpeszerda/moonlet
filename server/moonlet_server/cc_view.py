@@ -763,13 +763,14 @@ def repo_menu(r: dict) -> list[dict]:
              "do": op("delete", f"‘{r['name']}’ 레포를 목록에서 뺄까요? 폴더는 그대로예요.", id=r["id"])}]
 
 
-def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False, repo_sheet: bool = False) -> dict:
+def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False, repo_sheet: bool = False, q: str = "") -> dict:
     """레포 목록(SDUI repos_home): 답을 기다리는 세션 → 레포(최근에 일한 것이 위).
     [menu]면(새 앱) 상단 바 [⋮] 시트의 카드(대화 · 관리 — 알파 모드 카드는 기기 설정이라 앱이 더한다)와 [+ 레포 추가] fab,
     아니면(옛 앱) 상단 바 입구 actions와 빈 목록 [레포 추가] 버튼(LEADER-755).
     [recent_tab]이면(두 탭 앱) '답을 기다려요' 대신 최근 대화 탭 줄(sessions — 세션 목록과 같은 줄이라 밀어서 보관·먼저 반영이 같다)과
     그 빈 안내(recent_empty)를 준다(LEADER-776).
-    [repo_sheet]면(LEADER-791) 최근 대화 탭 [+ 새 대화](recent_fab)와 레포 줄 [⋮](menu)를 더하고 [⋮] 시트의 '레포 관리'를 뺀다."""
+    [repo_sheet]면(LEADER-791) 최근 대화 탭 [+ 새 대화](recent_fab)와 레포 줄 [⋮](menu)를 더하고 [⋮] 시트의 '레포 관리'를 뺀다.
+    [recent_tab]이고 q가 있으면 최근 대화 탭 줄 안에서 찾은 맞은 글 조각(hits)도 싣는다(LEADER-860, sessions()와 같은 꼴)."""
     ui._owner_only(ctx)
     topics = [ui.TOPIC]
     engine = ui._engine(ctx)
@@ -800,6 +801,17 @@ def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False, repo_shee
                             for s in recent if (s.get("updated_at") or 0) >= since],
                "recent_empty": {"title": "최근 7일 동안 새 대화가 없어요. 레포 탭에서 세션을 열어요", "icon": "chat"}}
         waiting = []
+        # 최근 대화 탭의 거르기 칸이 묻는 대화 내용 찾기(LEADER-860) — 대상은 그 탭 줄만(세션 목록의 sessions()와 같은 꼴)
+        q = q.strip()[:200]
+        if q:
+            ids = [s["id"] for s in tab["sessions"]]
+            try:
+                hits = (engine.search(q, ids) or {}) if ids else {}
+            except EngineOff:
+                return {"v": VIEW_VERSION, "off": True, "topics": topics, "refresh": ui.RECONNECT_REFRESH}
+            except EngineError as e:
+                raise UiError(e.detail) from None
+            tab |= {"q": q, "hits": {str(k): v for k, v in hits.items()}}
     rows = []
     for r in repos:
         detail, running, asking = ui.repo_counts(by_repo[r["id"]], closed_by[r["id"]])

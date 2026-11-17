@@ -390,6 +390,25 @@ def test_home_recent_tab_for_two_tab_app(client, monkeypatch):
     assert empty["sessions"] == [] and empty["repos"]
 
 
+def test_home_recent_tab_search(client, monkeypatch):
+    """최근 대화 탭의 거르기 칸(LEADER-860): q가 있으면 그 탭 줄(7일 안 열린 세션)만 대상으로 엔진에 찾기를 묻고
+    세션 목록과 같은 꼴로 q·hits를 싣는다. q가 없거나 옛 앱(v=2, 탭 없음)이면 묻지 않고 응답에 q·hits가 없다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    stale = fx._s(30, "지난주에 하던 일", "idle", "", 86400 * 8)
+    monkeypatch.setattr(fx, "SESSIONS", [*fx.SESSIONS, stale])
+    data = lists(client, owner, v=4, q="  가이드  ").json()
+    asked = [c for c in fake.calls if c[0] == "search"]
+    assert asked == [("search", "가이드", [s["id"] for s in data["sessions"]])] and stale["id"] not in asked[0][2]
+    assert data["q"] == "가이드" and data["hits"] == {"2": "…첫 줄은 ‘# Moonlet — 작업 가이드’예요"}
+    fake.calls.clear()
+    plain = lists(client, owner, v=4).json()
+    old = lists(client, owner, v=2, q="가이드").json()
+    assert not [c for c in fake.calls if c[0] == "search"]
+    assert "hits" not in plain and "q" not in plain and "hits" not in old
+    assert plain["sessions"] == data["sessions"]
+
+
 def test_home_repo_sheet_for_new_app(client):
     """v=4 앱(LEADER-791, UX-162): 최근 대화 탭 [+ 새 대화](r 없는 새 세션), 레포 줄 [⋮] '목록에서 빼기'(레포 관리 빼기와 같은 SDUI 액션·확인 글),
     [⋮] 시트에서 '레포 관리' 줄이 빠지고 예약 작업이 없으면 ② 카드도 없다. [+ 레포 추가]는 같은 do(새 앱이 시트로 가로챈다).
