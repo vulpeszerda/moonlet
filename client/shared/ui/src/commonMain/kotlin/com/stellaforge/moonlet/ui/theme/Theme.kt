@@ -130,7 +130,8 @@ val DarkMoonletColors = MoonletColors(
     isDark = true,
     accent = Color(0xFF4493F8), accentFill = Color(0xFF1F6FEB), onAccent = Color(0xFFFFFFFF),
     accentSoft = Color(0xFF172A45), onAccentSoft = Color(0xFFCAE8FF),
-    bg = Color(0xFF0D1117), bgGrouped = Color(0xFF0D1117), surface = Color(0xFF161B22), surfaceRaised = Color(0xFF21262D),
+    // bg는 카드 surface와 ΔL* 5 이상 떨어지게 #0D1117에서 한 단계 내림(LEADER-857 — ContrastTest darkLayersDifferByLStar)
+    bg = Color(0xFF0B0F14), bgGrouped = Color(0xFF0B0F14), surface = Color(0xFF161B22), surfaceRaised = Color(0xFF21262D),
     nav = Color(0xFF010409), onNav = Color(0xFF9198A1), track = Color(0xFF010409),
     text = Color(0xFFE6EDF3), textMuted = Color(0xFF9198A1), textFaint = Color(0xFF6E7681),
     line = Color(0xFF262C36), lineStrong = Color(0xFF3D444D),

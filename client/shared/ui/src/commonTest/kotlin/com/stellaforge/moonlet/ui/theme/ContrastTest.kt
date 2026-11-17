@@ -4,6 +4,7 @@ import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.ui.components.Elevation
@@ -99,14 +100,16 @@ class ContrastTest {
         val scheme = dark.materialScheme()
         val menu = scheme.surfaceColorAtElevation(Elevation.MENU)
         val overlay = scheme.surfaceColorAtElevation(Elevation.OVERLAY)
-        // 바텀시트(LEADER-850): 면 1dp · 안 카드·타일 3dp · 안 원형 아이콘 면 6dp
+        // 바텀시트(LEADER-850·857): 면 0dp · 안 카드·타일 3dp · 안 원형 아이콘 면 line_strong
         val sheet = scheme.surfaceColorAtElevation(Elevation.SHEET)
         val sheetCard = scheme.surfaceColorAtElevation(Elevation.SHEET_CARD)
+        val iconFace = dark.lineStrong
         val pairs = mapOf(
             "text/메뉴 3dp" to contrast(dark.text, menu),
             "text_muted/메뉴 3dp" to contrast(dark.textMuted, menu),
             "text/스낵바·툴팁 6dp" to contrast(dark.text, overlay),
-        ) + listOf("시트 면 1dp" to sheet, "시트 카드 3dp" to sheetCard).flatMap { (name, face) ->
+            "text/시트 아이콘 면" to contrast(dark.text, iconFace),
+        ) + listOf("시트 면 0dp" to sheet, "시트 카드 3dp" to sheetCard).flatMap { (name, face) ->
             listOf("text" to dark.text, "text_muted" to dark.textMuted, "accent" to dark.accent, "danger" to dark.danger)
                 .map { (fg, color) -> "$fg/$name" to contrast(color, face) }
         }
@@ -115,13 +118,49 @@ class ContrastTest {
         // 위로 갈수록 밝다: 카드 surface < 떠 있는 입력창 surface_raised < 메뉴 < 스낵바·툴팁
         assertTrue(luminance(dark.surface) < luminance(dark.surfaceRaised) && luminance(dark.surfaceRaised) < luminance(menu) && luminance(menu) < luminance(overlay))
         // 시트: 바탕 < 시트 면 < 시트 카드 < 시트 아이콘 면, 시트 카드 위 구분선(line_strong)이 카드와 구별된다
-        assertTrue(luminance(dark.bg) < luminance(sheet) && luminance(sheet) < luminance(sheetCard) && luminance(sheetCard) < luminance(overlay))
+        assertTrue(luminance(dark.bg) < luminance(sheet) && luminance(sheet) < luminance(sheetCard) && luminance(sheetCard) < luminance(iconFace))
         assertTrue(contrast(dark.lineStrong, sheetCard) > contrast(dark.line, dark.surface), "시트 카드 구분선이 화면 카드 구분선보다 흐리다")
         // 실제 값(결과 보고용 — 공식이 바뀌면 여기서 드러난다)
-        assertEquals(listOf("#21262D", "#272C33", "#2C3138"), listOf(sheet, sheetCard, overlay).map(::hex))
+        assertEquals(listOf("#161B22", "#272C33", "#3D444D"), listOf(sheet, sheetCard, iconFace).map(::hex))
         // 멤버 대화상자(LEADER-850): Material 대화상자는 높이를 주지 않아(0dp) 다크 바탕을 surface_raised로 직접 칠한다
         assertEquals(0.dp, AlertDialogDefaults.TonalElevation)
         assertTrue(contrast(dark.track, dark.surfaceRaised) >= 1.1, "다크 멤버 대화상자 위 안 고른 칩이 안 보인다(moonlet #190)")
+    }
+
+    // 다크에서 면 위에 다른 면이 놓이는 쌍(아래 → 위)은 CIE 명도 L*가 5 이상 달라야 한다(LEADER-857). WCAG 대비비는 1.1~1.3 근처 면 차이를 잘 못 가른다.
+    // 근거: 시트 면 1dp/안 카드 3dp가 ΔL* 2.8이라 집주인 폰에서 "구분이 어려움" · Material 다크 0dp → 1dp(#121212 → #1E1E1E)가 ΔL* ≈ 5.8.
+    // 카드를 올려 벌리면 3dp 위 accent·danger·text_muted가 4.5 아래(8dp에서 accent 4.04)라, 시트 면을 0dp로 내리고 bg를 한 단계 어둡게 했다.
+    // 선·글자는 위 대비 시험이 맡는다.
+    @Test
+    fun darkLayersDifferByLStar() {
+        val dark = DarkMoonletColors
+        val scheme = dark.materialScheme()
+        val sheet = scheme.surfaceColorAtElevation(Elevation.SHEET)
+        val sheetCard = scheme.surfaceColorAtElevation(Elevation.SHEET_CARD)
+        val menu = scheme.surfaceColorAtElevation(Elevation.MENU)
+        val overlay = scheme.surfaceColorAtElevation(Elevation.OVERLAY)
+        val scrimmedBg = scheme.scrim.copy(alpha = 0.32f).compositeOver(dark.bg) // M3 BottomSheetDefaults.ScrimColor
+        val pairs = mapOf(
+            "bg → 카드 surface" to (dark.bg to dark.surface),
+            "bg → 탭 바·입력창 surface_raised" to (dark.bg to dark.surfaceRaised),
+            "카드 surface → 원형 아이콘 면(IconBadge)" to (dark.surface to scheme.surfaceContainerHigh),
+            "bg → 인용·도구 상자 surface_container_high" to (dark.bg to scheme.surfaceContainerHigh),
+            "시트 면 → 시트 안 카드·타일" to (sheet to sheetCard),
+            "시트 안 카드 → 원형 아이콘 면" to (sheetCard to dark.lineStrong),
+            "시트 면 → 원형 아이콘 면" to (sheet to dark.lineStrong),
+            "시트 면 → 시트 안 surface_raised" to (sheet to dark.surfaceRaised),
+            "스크림 아래 바탕 → 시트 면" to (scrimmedBg to sheet),
+            "카드 surface → 메뉴 3dp" to (dark.surface to menu),
+            "bg → 스낵바·툴팁 6dp" to (dark.bg to overlay),
+        )
+        val failures = pairs.mapValues { (_, p) -> lStar(p.second) - lStar(p.first) }.filterValues { it < 5.0 }
+            .map { (name, d) -> "$name ΔL* ${(d * 10).toInt() / 10.0}" }
+        assertTrue(failures.isEmpty(), "다크 겹친 면 명도 차 부족(기준 ΔL* 5): $failures")
+    }
+
+    private fun lStar(c: Color): Double {
+        val y = luminance(c)
+        return if (y > 0.008856) 116 * y.pow(1.0 / 3) - 16 else 903.3 * y
     }
 
     private fun hex(c: Color): String = "#" + (c.toArgb() and 0xFFFFFF).toString(16).padStart(6, '0').uppercase()
