@@ -389,6 +389,7 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     async def session(request: Request, sid: int):
         e = eng(request)
         s = e._session(sid)
+        e.live_trace.get(sid, e.turns.get(sid))  # 답 흘림 디버그 기록(LEADER-878)
         # regen: 마지막 답에 [다시 받기]를 붙일 수 있나(LEADER-641) — 대화 하나를 열 때만 센다(목록에는 없음)
         # waiting: 답하는 중에 보낸 대기 메시지와 [지금 보내기]가 되나(LEADER-656)
         return {"session": {**e.summary(s), "regen": e.can_regenerate(sid)}, "live": e.live_frame(sid), "asks": e.store.open_asks(sid),
