@@ -496,6 +496,9 @@ internal const val FILLER_KEY = "#pin-filler"
 internal fun rememberStickBottom(state: LazyListState, startTop: Boolean = false): StickBottom {
     val stick = remember(state) { StickBottom(state, follow = !startTop) }
     LaunchedEffect(stick) {
+        // 한 프레임 뒤부터 본다: 목록이 입력창과 같은 측정 단계(ComposerLayout, issue #643)에서 다시 짜이기 전의 옛 배치로
+        // 맨 아래로 옮기면, 새로 짠 배치에서 위치가 바뀌어 "사용자가 올림"으로 읽혀 따라가기가 꺼졌다
+        withFrameMillis { }
         var seen: Pair<Int, Int>? = null // 마지막으로 본 위치. 처음 값은 "움직임"이 아니다
         snapshotFlow { state.spot() }
             .collect { spot ->
