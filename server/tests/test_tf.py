@@ -517,7 +517,7 @@ def _mod(addr, summary, paused=False, **cols):
 
 def _flow_group(body):
     head = next(i for i, line in enumerate(body) if line.get("type") == "row" and line.get("children")
-                and line["children"][0].get("text") == "진행 중인 흐름")
+                and line["children"][0].get("text") == "열린 흐름")
     return body[head], body[head + 1]
 
 
@@ -537,7 +537,7 @@ def _tiles(body):
 
 
 def test_node_sections_in_human_order(env):
-    # issue #139·#178(DV-252): 의견 필요 → 보고 → 진행 중인 흐름 → 모듈. '막혔어요'는 없다(블로커가 일하는 중이면 정상 기다림)
+    # issue #139·#178(DV-252): 의견 필요 → 보고 → 열린 흐름 → 모듈. '막혔어요'는 없다(블로커가 일하는 중이면 정상 기다림)
     client, bin_dir = env
     owner = login(client, OWNER)
     data = json.loads((bin_dir / "data.json").read_text())
@@ -553,7 +553,7 @@ def test_node_sections_in_human_order(env):
     body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
     titles = _section_titles(body)
     assert "막혔어요" not in titles and "내가 보낸 지시" not in titles
-    assert titles.index("의견이 필요해요") < titles.index("보고") < titles.index("진행 중인 흐름") < titles.index("모듈")
+    assert titles.index("의견이 필요해요") < titles.index("보고") < titles.index("열린 흐름") < titles.index("모듈")
     _, group = _flow_group(body)
     rows = {r[0]: r for r in _flow_rows(group)}
     # 흐름 4개: LEADER-251(DV-175와 한 흐름) + trace 없는 받은 일 셋(UP-7·UP-8·UP-10, issue #178)
@@ -561,20 +561,20 @@ def test_node_sections_in_human_order(env):
     assert rows["LEADER-251"][1] == "처리 중"  # 블로커(지금 차례)가 일하는 중이면 처리 중(LEADER-383)
     assert "구축·운영 처리 중 · 개발 자리 확인하고 코드 읽는 중 · 3분 전" in rows["LEADER-251"][2]  # 블로커 사슬의 지금 단계
     assert rows["UP-7"][1] == "내 답 기다림" and "내 답을 기다려요 · 보고" in rows["UP-7"][2]  # inbox 티켓도 한 흐름(DV-252)
-    assert _tiles(body) == [("의견 필요", "1"), ("보고", "2"), ("흐름", "4"), ("멈춤", "0")]
-    # 보기 전용 하위 tf는 사람 지시가 없어 모듈 기준 숫자(하위 일 기다림은 정상이라 세지 않고 멈춘 모듈만, LEADER-383)
+    assert _tiles(body) == [("의견 필요", "1"), ("보고", "2"), ("진행중", "4"), ("멈춤", "0")]
+    # 보기 전용 하위 tf도 같은 흐름 단위 진행중·멈춤 두 타일(LEADER-879) — 의견 필요·보고·흐름 목록은 없다
     sub = screen(client, owner, "tf/node", node="tftf:/DV").json()["body"]
-    assert [name for name, _ in _tiles(sub)] == ["처리 중", "멈춤"] and "진행 중인 흐름" not in _section_titles(sub)
+    assert _tiles(sub) == [("진행중", "4"), ("멈춤", "0")] and "열린 흐름" not in _section_titles(sub)
     # 의견·보고가 없으면 '내 처리 필요'가 보고 자리에
     data["board"]["inbox"] = []
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     titles = _section_titles(screen(client, owner, "tf/node", node="tftf:/").json()["body"])
-    assert titles.index("내 처리 필요") + 1 == titles.index("진행 중인 흐름")
+    assert titles.index("내 처리 필요") + 1 == titles.index("열린 흐름")
 
 
 def test_tf_lists_have_grouped_row_keys(env, caplog):
     # DV-934(LEADER-779): 묶음·줄·선에 key — 앱이 다시 받을 때 바뀐 줄만 펼치고 접는다. 줄 key 앞에 묶음 이름을 붙여
-    # 같은 티켓이 '의견이 필요해요'와 '진행 중인 흐름'에 함께 있어도(받은 일 UP-10은 흐름이기도 하다) 겹쳐 지워지지 않는다
+    # 같은 티켓이 '의견이 필요해요'와 '열린 흐름'에 함께 있어도(받은 일 UP-10은 흐름이기도 하다) 겹쳐 지워지지 않는다
     client, _ = env
     owner = login(client, OWNER)
     routes = [("tf", {}), ("tf/node", {"node": "tftf:/"}), ("tf/node", {"node": "tftf:/DV"}),
@@ -605,8 +605,9 @@ def test_tf_lists_have_grouped_row_keys(env, caplog):
     assert {"tftf://stats", "tftf://asks", "tftf://send"} <= {c.get("key") for c in home["children"]}
 
 
-def test_mine_stalled_only_when_nobody_moves(env):
-    # issue #139: 멈춤 = 지시와 블로커 사슬의 어느 티켓도 2시간 넘게 안 움직임 · 맡은 모듈이 멈춤. 내 답 기다림은 멈춤이 아니다
+def test_stalled_only_when_engine_cannot_move_it(env):
+    # LEADER-879: 멈춤 = 엔진이 그 흐름을 지금 진행시킬 수 없음(여기서는 맡은 모듈 멈춤). 3시간째 그대로여도 처리 중·차례 기다림은
+    # 진행중이다(옛 2시간 무변화 기준을 없앰). 내 답 기다림도 멈춤이 아니다(issue #139)
     client, bin_dir = env
     owner = login(client, OWNER)
     data = json.loads((bin_dir / "data.json").read_text())
@@ -632,17 +633,19 @@ def test_mine_stalled_only_when_nobody_moves(env):
     body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
     ordered = _flow_rows(_flow_group(body)[1])
     # issue #141·DV-252·DV-371: 멈춤 → 내 답 기다림 → 처리 중 → 대기, 같은 묶음은 board가 주는 순서(모듈의 todo·doing·blocked)
-    assert [tid for tid, _, _ in ordered] == ["LEADER-5", "LEADER-1", "LEADER-3", "LEADER-4", "LEADER-2"]
+    assert [tid for tid, _, _ in ordered] == ["LEADER-3", "LEADER-4", "LEADER-5", "LEADER-1", "LEADER-2"]
     rows = {tid: (pill, t) for tid, pill, t in ordered}
-    assert rows["LEADER-1"][0] == "멈춤" and any("2시간 넘게 그대로예요 · 마지막 움직임 3시간 전" in s for s in rows["LEADER-1"][1])
+    assert rows["LEADER-1"][0] == "처리 중" and "구축 처리 중 · 테스트 중 · 3시간 전" in rows["LEADER-1"][1]
     assert rows["LEADER-2"][0] == "처리 중" and "화면 점검 처리 중 · 캡처하는 중 · 1분 전" in rows["LEADER-2"][1]
     assert rows["LEADER-3"][0] == "멈춤" and any(s.startswith("감사 모듈이 멈춤 — 점검 기간") for s in rows["LEADER-3"][1])
     assert rows["LEADER-4"][0] == "내 답 기다림" and "내 답을 기다려요 · 알림을 켤까요?" in rows["LEADER-4"][1]
-    assert rows["LEADER-5"][0] == "멈춤"  # 블로커 없는 지시는 자기 자신으로 본다
-    assert ("멈춤", "3") in _tiles(body) and ("흐름", "5") in _tiles(body)  # 블로커·사람 답은 지시와 한 흐름
+    assert rows["LEADER-5"][0] == "처리 중"  # 블로커 없는 지시는 자기 자신으로 본다 — 오래 걸려도 처리 중
+    assert not any("2시간 넘게" in s for _, _, t in ordered for s in t)
+    # 진행중 + 멈춤 = 열린 흐름 수(서로 겹치지 않음). 블로커·사람 답은 지시와 한 흐름
+    assert _tiles(body)[2:] == [("진행중", "4"), ("멈춤", "1")] and len(ordered) == 5
     # TF 목록 카드도 같은 숫자
     root = screen(client, owner, "tf").json()["body"]
-    assert _tiles(root)[:4] == [("의견 필요", "1"), ("보고", "0"), ("흐름", "5"), ("멈춤", "3")]
+    assert _tiles(root)[:4] == [("의견 필요", "1"), ("보고", "0"), ("진행중", "4"), ("멈춤", "1")]
 
 
 def test_flow_follows_blocker_in_other_trace(env):
@@ -665,17 +668,17 @@ def test_flow_follows_blocker_in_other_trace(env):
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
     rows = {tid: (pill, t) for tid, pill, t in _flow_rows(_flow_group(body)[1])}
-    assert rows["LEADER-645"][0] == "처리 중" and not any("2시간 넘게" in s for s in rows["LEADER-645"][1])
+    assert rows["LEADER-645"][0] == "처리 중"
     assert "구축 처리 중 · 세션 목록 점 그리는 중 · 1분 전" in rows["LEADER-645"][1]
-    # 블로커(DV-700)도 3시간째 그대로면 사슬을 따라가도 멈춤이다
-    assert rows["LEADER-700"][0] == "멈춤"
-    # 흐름 수는 trace 뿌리 수 그대로(LEADER-645 · LEADER-601 · LEADER-700), 멈춤은 LEADER-700 하나
-    assert ("흐름", "3") in _tiles(body) and ("멈춤", "1") in _tiles(body)
+    # 블로커(DV-700)가 3시간째 todo여도 모듈이 다른 일(DV-651)을 하는 중이라 차례 기다림 — 멈춤이 아니다(LEADER-879)
+    assert rows["LEADER-700"][0] == "대기" and "구축 차례를 기다려요 · DV-700 제목" in rows["LEADER-700"][1]
+    # 흐름 수는 trace 뿌리 수 그대로(LEADER-645 · LEADER-601 · LEADER-700)
+    assert _tiles(body)[2:] == [("진행중", "3"), ("멈춤", "0")]
 
 
 def test_fyi_only_flow_is_waiting_not_stalled(env):
     # issue #192: 차례인 티켓이 알림(fyi) todo뿐이면 tf가 다음 실행까지 일부러 미루는 중 — 회색 '대기'와 "알림 대기".
-    # 깨울 시각(fyi_wake_at)도 지나 2시간 넘게 그대로이거나, 모듈이 멈췄거나, 보통 todo면 그대로 '멈춤'. fyi 키가 없는 옛 노드도 그대로
+    # 깨울 시각이 지났거나 보통 todo여도 시간만으로는 멈춤이 아니다(LEADER-879). 모듈이 멈췄으면 '멈춤'. fyi 키가 없는 옛 노드도 그대로
     from moonlet_server.ui.screens.tf import _hm
 
     client, bin_dir = env
@@ -710,10 +713,37 @@ def test_fyi_only_flow_is_waiting_not_stalled(env):
         # DV-368: 사전 확인([gates])만으로 끝나는 실행은 claude를 안 띄워 알림을 못 챙긴다 — "claude가 뜨는" 차례라고 밝힌다
         assert f"감사에게 급하지 않은 알림으로 왔어요 · claude가 뜨는 다음 차례에 함께 · 늦어도 {_hm(soon)}" in rows[tid][1]
         assert not any("2시간 넘게" in s for s in rows[tid][1])
-    assert rows["LEADER-382"][0] == "멈춤" and any("2시간 넘게 그대로예요" in s for s in rows["LEADER-382"][1])
-    assert rows["LEADER-392"][0] == "멈춤" and "구축 차례를 기다려요 · DV-9 제목" in rows["LEADER-392"][1]
+    assert rows["LEADER-382"][0] == "대기" and not any("2시간 넘게" in s for s in rows["LEADER-382"][1])
+    assert rows["LEADER-392"][0] == "대기" and "구축 차례를 기다려요 · DV-9 제목" in rows["LEADER-392"][1]
     assert rows["LEADER-393"][0] == "멈춤" and any(s.startswith("화면 점검 모듈이 멈춤") for s in rows["LEADER-393"][1])
-    assert ("멈춤", "3") in _tiles(body)
+    assert _tiles(body)[2:] == [("진행중", str(len(rows) - 1)), ("멈춤", "1")]
+
+
+def test_stall_causes_engine_off_and_quota():
+    # LEADER-879: 엔진 꺼짐(node.alive 거짓)과 사용량 한도(차례 모듈이 일시 실패로 쉬는 중 + board claude_quota.limited_until)도 멈춤.
+    # 여러 원인이 겹치면 위쪽(모듈 멈춤 → 엔진 꺼짐 → 사용량 한도) 하나만. 내 답 기다림은 엔진이 꺼져도 멈춤이 아니다
+    from types import SimpleNamespace
+
+    from moonlet_server.ui.screens.tf import _hm, _step_from
+
+    until = time.time() + 1800
+    dv = _mod("/DV", "구축", todo=[_tk("DV-1", "/DV", "todo")])
+    dv["backoff_until"] = "2026-11-18T01:00:59+0900"
+    board = _mine_board([dv], [])
+    members = [(dv["todo"][0], dv)]
+    on, off = SimpleNamespace(alive=True, alive_at=time.time()), SimpleNamespace(alive=False, alive_at=time.time() - 600)
+    assert _step_from(board, members, on)["stalled"] is None  # 한도 값이 없으면 쉼은 엔진이 곧 다시 시도하는 정상 대기
+    board["claude_quota"] = {"windows": {}, "limited_until": until}
+    assert _step_from(board, members, on)["stalled"] == f"사용량 한도에 걸려 못 해요 · {_hm(until)}에 풀려요"
+    assert _step_from(board, members, off)["stalled"] == "엔진이 꺼져 있어요 · 신호 10분 전"
+    dv["paused"] = {"by": "@up", "reason": "점검"}
+    assert _step_from(board, members, off)["stalled"] == "구축 모듈이 멈춤 — 점검"
+    # 한도가 걸려도 차례 티켓이 처리 중이면(이미 띄운 실행) 멈춤이 아니다
+    dv["paused"] = False
+    doing = _tk("DV-2", "/DV")
+    assert _step_from(board, [(doing, dv)], on)["stalled"] is None
+    mine = _tk("UP-1", "@up", "todo")
+    assert _step_from(board, [(mine, None)], off)["stalled"] is None
 
 
 def test_ticket_detail_shows_wait_reason_for_standalone_todo(env):
@@ -774,7 +804,7 @@ def test_waiting_flows_sorted_by_wake_time_after_working(env):
 
 
 def test_flow_tile_counts_every_open_trace_root(env):
-    # issue #178(UP-161): '흐름' 타일 = 열린 티켓(모듈 열 todo·doing·blocked + 받은 일)의 서로 다른 trace 뿌리 수.
+    # issue #178(UP-161): 진행중 + 멈춤 = 열린 티켓(모듈 열 todo·doing·blocked + 받은 일)의 서로 다른 trace 뿌리 수(LEADER-879).
     # 사람이 보낸 지시뿐 아니라 moonlet tf가 스스로 시작한 일(IssueWatcher의 issue 고치기, 정기 점검)도 센다. 끝난 티켓은 안 센다.
     client, bin_dir = env
     owner = login(client, OWNER)
@@ -793,9 +823,12 @@ def test_flow_tile_counts_every_open_trace_root(env):
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
     # LEADER-392(지시·DV-245·UP-30) · IWATCH-1558(DV-247) · UX-90(UX-90·UP-31) = 3. 열린 내 지시는 1개뿐이다
-    assert ("흐름", "3") in _tiles(body) and "내 지시" not in [name for name, _ in _tiles(body)]
-    # 보기 전용 하위 tf 타일은 그대로
-    assert [name for name, _ in _tiles(screen(client, owner, "tf/node", node="tftf:/DV").json()["body"])] == ["처리 중", "멈춤"]
+    assert _tiles(body)[2:] == [("진행중", "3"), ("멈춤", "0")] and "내 지시" not in [name for name, _ in _tiles(body)]
+    # 보기 전용 하위 tf도 같은 흐름 단위(LEADER-879). 모듈이 멈추면 그 흐름이 진행중에서 멈춤으로 옮겨 가고 합은 그대로
+    # (/DV 멈춤 — IWATCH-1558만 멈춤. LEADER-392는 내 답 UP-30도 기다려 사람 차례가 먼저라 진행중)
+    data["board"]["modules"][1]["paused"] = {"by": "@up", "reason": "점검"}
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    assert _tiles(screen(client, owner, "tf/node", node="tftf:/DV").json()["body"]) == [("진행중", "2"), ("멈춤", "1")]
 
 
 def test_flow_row_id_title_link_agree_when_root_closed(env):
