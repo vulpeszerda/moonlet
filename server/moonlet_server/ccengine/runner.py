@@ -45,6 +45,7 @@ from .backends import BACKENDS, Backend
 from .config import EngineConfig
 from .errors import EngineError
 from .gate import needs_workspace_choice, tf_guards
+from .livetrace import LiveTrace
 from .parser import parse_line, tool_summary
 from .store import GRIFFIN, CommandTaken, Store
 from .tflink import TICKET, TfDesk
@@ -224,6 +225,7 @@ class Engine:
         self._loop_thread: int | None = None
         self._live_sent: dict[int, float] = {}
         self._live_rev = 0
+        self.live_trace = LiveTrace(cfg.data_dir)  # 답 흘림 디버그 기록(LEADER-878)
         self.closing = False
         self.settings_file = cfg.data_dir / "hooks.json"
         self.mcp_file = cfg.data_dir / "mcp.json"
@@ -356,12 +358,15 @@ class Engine:
             return
         self._live_sent[sid] = now
         self._live_rev += 1
+        self.live_trace.live(sid, self.turns.get(sid), self._live_rev)
         self._push({"type": "live", "session": sid, "rev": self._live_rev})
 
     def _state(self, sid: int, status: str, turn_id: int | None = None) -> None:
         with self._atomic():  # 상태만 바뀌고 state 줄이 빠지지 않게(#574)
             self.store.update_session(sid, status=status)
             self.emit(sid, turn_id, "state", {"status": status})
+        if status == "running" and (t := self.turns.get(sid)) is not None and t.id == turn_id:
+            self.live_trace.start(sid, t)  # 모든 backend가 턴을 세우고 바로 여기로 온다
 
     # ── 조회 ──
     def health(self) -> dict:
