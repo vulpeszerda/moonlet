@@ -110,6 +110,7 @@ import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -408,6 +409,7 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
      * 서버가 새 줄을 주지 않았으면(대기 말풍선으로 감 · 보내기 전 pin 그대로) 놓고 맨 아래로 간다.
      */
     suspend fun handOver(from: String, to: String?, index: Int) {
+        handing = null
         if (pinned != from) return
         if (to == null || to == sentAt || index < 0) return release()
         pinned = to
@@ -418,6 +420,32 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
             return
         }
         settle { state.animateScrollToItem(index, lift) }
+    }
+
+    /**
+     * [handOver]의 앞 단계 — 말풍선([from])이 빠지고 서버 줄([to], 목록 [index])이 들어온 그 구성에서 부른다(LEADER-880 깜빡임).
+     * 목록은 첫 줄을 key로 붙잡는데 붙인 자리의 첫 줄이 바로 그 말풍선(또는 그 위 구분선)이라, key가 사라지면 옛 번호 자리로 배치한다.
+     * 서버가 최근 이벤트만 주어 새 줄과 함께 맨 앞 옛 줄이 빠지면 그 번호에는 다른 줄(생각 중 줄)이 있어, 내 말·명령어 줄이 위로 한 프레임
+     * 사라졌다 [handOver]가 되돌렸다(Android 녹화). 같은 배치에서 서버 줄을 첫 줄로 잡아 두면 움직이지 않는다.
+     * 붙이는 스크롤이 도는 중이면 끊기는데, 그것은 사람이 움직인 것이 아니다.
+     */
+    /** [anchor]가 첫 줄로 잡은 서버 줄 — [handOver]가 붙임을 넘기기 전 그 배치에서도 [veils]가 붙인 줄로 본다(바 뒤 앞 대화가 한 프레임 비치지 않게). */
+    private var handing: String? = null
+
+    fun anchor(from: String, to: String?, index: Int) {
+        if (pinned != from || to == null || to == sentAt || index < 0) return
+        val first = Snapshot.withoutReadObservation {
+            state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == state.firstVisibleItemIndex }?.key
+        }
+        if (first != from) return
+        settles++
+        settling = false
+        handing = to
+        state.requestScrollToItem(index, lift)
+        if (hold) {
+            heldAt = index to lift
+            restAt = heldAt
+        }
     }
 
     /**
@@ -445,7 +473,7 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
     fun veils(info: LazyListLayoutInfo, topPx: Float): Boolean {
         val key = pinned ?: return false
         val items = info.visibleItemsInfo
-        val pin = items.firstOrNull { it.key == key } ?: return false
+        val pin = items.firstOrNull { it.key == key } ?: items.firstOrNull { it.key == handing } ?: return false
         val start = info.viewportStartOffset // 줄 offset은 목록 위 여백 끝 기준 — 빼면 목록 위끝 기준
         if (pin.offset - start < topPx - 1) return false
         return items.none { it.index < pin.index && it.offset + it.size - start > topPx + 1 }

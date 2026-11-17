@@ -85,10 +85,13 @@ class GriffinPinTest {
         )
     }
 
-    /** 서버가 받은 뒤: (앞 이벤트와 30분 넘게 벌어졌으면 시간 구분선 `time:91` +) 내 말 줄 + 생각 중, 새 pin = 그 줄. */
-    private fun after(v: GriffinView, text: String, divider: String? = null) = v.copy(
+    /**
+     * 서버가 받은 뒤: (앞 이벤트와 30분 넘게 벌어졌으면 시간 구분선 `time:91` +) 내 말 줄 + 생각 중, 새 pin = 그 줄.
+     * [slide]: 서버는 최근 이벤트 몇 개만 주니 새 줄이 오면 맨 앞 옛 줄이 그만큼 빠진다(LEADER-880 — 운영·Android 녹화 꼴).
+     */
+    private fun after(v: GriffinView, text: String, divider: String? = null, slide: Int = 0) = v.copy(
         seq = v.seq + 2,
-        items = v.items + listOfNotNull(divider?.let { ChatItem("time:91", "time", label = it) }) + ChatItem("ev:91", "user", text = text),
+        items = v.items.drop(slide) + listOfNotNull(divider?.let { ChatItem("time:91", "time", label = it) }) + ChatItem("ev:91", "user", text = text),
         live = LiveTurn(status = LiveStatus("생각 중 · 1초", working = true)),
         pin = "ev:91",
         lastAt = NOW,
@@ -276,13 +279,15 @@ class GriffinPinTest {
      * 보낸 내 말이 스크롤 없이 움직이지 않는다(집주인 지시 LEADER-780, UX-157): 보내기 → 말풍선 붙음 → 서버 줄 도착(30분 넘게 벌어졌으면
      * 시간 구분선과 함께) → 답이 화면보다 길게 스트리밍 → 끝난 답 줄로 바뀌며 짧아짐. 모든 프레임에서 붙인 줄(구분선 또는 내 말) 위끝이 같다.
      * 예전에는 서버 구분선이 말풍선 자리에 끼어 40dp 밀렸다가 다시 올라갔고("덜컥"), 답이 줄면 목록 끝이 모자라 내 말이 아래로 끌려왔다.
+     * 서버 줄이 오며 맨 앞 옛 줄이 빠지면(slide) 목록이 붙잡던 말풍선 key가 사라져 옛 번호 자리로 한 프레임 튀었다 —
+     * 내 말·명령어 줄이 위로 사라졌다 돌아오는 깜빡임(LEADER-880, Android 녹화).
      * 프레임마다 y는 build/griffin-pin/still-*.txt에 남긴다.
      */
     @Test
     fun sentMessageStaysPutThroughDividerAndShrinkingAnswer() {
-        for (gap in listOf(3600.0, 60.0)) { // 앞 이벤트와 1시간(구분선 있음) · 1분(구분선 없음)
+        for (gap in listOf(3600.0, 60.0)) for (slide in listOf(0, 2)) { // 앞 이벤트와 1시간(구분선 있음) · 1분(구분선 없음) × 옛 줄 빠짐
             val divided = gap > 1800
-            val name = if (divided) "divider" else "no-divider"
+            val name = (if (divided) "divider" else "no-divider") + if (slide > 0) "-slide" else ""
             val repo = Repo(before(8, lastAt = NOW - gap))
             val session = session(repo)
             Phone(session).use { s ->
@@ -295,7 +300,7 @@ class GriffinPinTest {
                 val ys = mutableListOf<Pair<String, Int>>()
                 fun record(phase: String, n: Int) = repeat(n) { s.frames(1); ys += phase to s.topOf(pinned) }
                 record("말풍선 붙음", 5)
-                repo.view = after(repo.view, "질문", divider = p.divider)
+                repo.view = after(repo.view, "질문", divider = p.divider, slide = slide)
                 repo.gate.complete(Unit)
                 record("서버 줄 도착", 40)
                 s.save("still-$name-1-server")

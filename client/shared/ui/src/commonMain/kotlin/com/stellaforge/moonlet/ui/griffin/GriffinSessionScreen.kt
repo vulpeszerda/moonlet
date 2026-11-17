@@ -361,6 +361,8 @@ private fun Conversation(
     // 내 말 바로 위에 시간 구분선이 있으면 그 구분선 줄을 붙인다 — 말풍선 위에 미리 그린 구분선과 같은 자리라 넘길 때 움직이지 않는다(LEADER-780)
     val serverPin = v.pin?.let { p -> "time:" + p.removePrefix("ev:") }?.takeIf { it in keys } ?: v.pin
     val pin = shown.lastOrNull()?.pinKey ?: serverPin
+    // 말풍선이 서버 줄로 바뀌는 그 배치에서 첫 줄을 서버 줄로 잡는다 — 옛 번호 자리로 한 프레임 튀지 않게(LEADER-880)
+    stick.pinned?.let { held -> if (held.startsWith(PENDING_PREFIX) && held !in keys) stick.anchor(held, pin, keys.indexOf(pin)) }
     LaunchedEffect(stick, pin) {
         val held = stick.pinned
         if (held != null && held.startsWith(PENDING_PREFIX) && held !in keys) stick.handOver(held, pin, keys.indexOf(pin))

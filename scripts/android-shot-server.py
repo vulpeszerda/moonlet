@@ -48,8 +48,8 @@ class ShotEngine(FakeEngine):
         super().__init__(*a, **kw)
         self.waiting = self.queued
 
-    def send(self, sid, text, files=None):
-        super().send(sid, text, files)
+    def send(self, sid, text, files=None, cid=None, **extra):
+        super().send(sid, text, files, cid, **extra)
         if sid in self.sent:  # 답하는 중 — 진짜 엔진처럼 대화에 끼우지 않고 기다린다
             w = self.waiting.setdefault(sid, {"items": [], "now": True})
             w["items"].append({"id": len(w["items"]) + 1, "text": text, "files": []})
@@ -62,15 +62,30 @@ class ShotEngine(FakeEngine):
         if sid in self.sent:
             text, at = self.sent[sid]
             evs = [*evs, {"seq": 10_000, "session": sid, "turn": 10_000, "kind": "user", "at": at, "data": {"text": text}}]
-        return evs
+            if text.startswith("cmd"):  # 명령어를 차례로 돌리는 턴(LEADER-880 깜빡임 녹화): 진짜 엔진처럼 tool·tool_result가 흘러 들어온다
+                evs += [{"seq": 10_001 + i, "session": sid, "turn": 10_000, "kind": k, "at": at + t, "data": d}
+                        for i, (t, k, d) in enumerate(e for e in TOOL_STEPS if e[0] <= time.time() - at)]
+        return evs[-limit:]
 
     def session(self, sid):
         out = super().session(sid)
         if sid in self.sent:
-            n = min(len(ANSWER), int((time.time() - self.sent[sid][1]) / STEP))
+            text, at = self.sent[sid]
+            gone = time.time() - at
+            if text.startswith("cmd"):
+                n = max(0, min(len(ANSWER), int((gone - TOOL_STEPS[-1][0]) / STEP)))
+                status = "생각하는 중…" if n == 0 else "답 쓰는 중"
+            else:
+                n, status = min(len(ANSWER), int(gone / STEP)), "생각하는 중…"
             out = {**out, "session": {**out["session"], "status": "running"},
-                   "live": {"text": "\n\n".join(ANSWER[:n]), "status": "생각하는 중…", "todos": []}}
+                   "live": {"text": "\n\n".join(ANSWER[:n]), "status": status, "todos": []}}
         return out
+
+
+# 보낸 뒤 (초, 종류, 데이터): 명령어 넷을 2초 간격으로 돌린 뒤 답을 쓴다
+TOOL_STEPS = [(1 + 2 * i + (k == "tool_result"), k, {"id": f"c{i}", "name": "Bash", "summary": f"grep -n flicker log-{i}.txt"} if k == "tool"
+               else {"id": f"c{i}", "ok": True, "summary": f"{i + 1}줄 찾음"})
+              for i in range(4) for k in ("tool", "tool_result")]
 
 
 main.EngineClient = lambda settings: ShotEngine()
@@ -100,7 +115,7 @@ app = main.create_app(settings)
 async def ticker():
     """진짜 엔진 감시(CcWatcher)처럼 답이 늘 때마다 그 세션 화면을 다시 받으라고 웹소켓으로 알린다(cc_watch는 꺼 둠)."""
     while True:
-        await asyncio.sleep(STEP)
+        await asyncio.sleep(1.0)
         hub = getattr(app.state, "hub", None)
         if hub and ShotEngine.sent:
             await hub.broadcast({"type": "ui", "topics": [session_topic(s) for s in ShotEngine.sent]})
