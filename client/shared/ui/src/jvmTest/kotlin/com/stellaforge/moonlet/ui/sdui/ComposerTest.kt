@@ -421,6 +421,13 @@ class ComposerTest {
         return pin.offset - barEnd to above
     }
 
+    /** 붙여 둔 채 긴 답의 끝: 빈 칸 줄 위끝(= 마지막 줄 끝 + 줄 간격)이 입력창 위(보이는 칸 끝)에 닿았다. */
+    private fun LazyListState.atAnswerEnd(): Boolean {
+        val info = layoutInfo
+        val end = info.visibleItemsInfo.firstOrNull { it.key == FILLER_KEY } ?: return false
+        return kotlin.math.abs(end.offset - (info.viewportEndOffset - info.afterContentPadding)) <= 1
+    }
+
     /** 보이는 대화 줄 사이 간격들(빈 칸 줄 뺌) — 붙인 줄 위만 넓으면 안 된다(LEADER-686). */
     private fun LazyListState.rowGaps(): Set<Int> = layoutInfo.visibleItemsInfo.filter { it.key != FILLER_KEY }
         .zipWithNext { a, b -> b.offset - (a.offset + a.size) }.toSet()
@@ -458,10 +465,11 @@ class ComposerTest {
                 tap(WIDTH / 2f, (HEIGHT - BAR - 64 - 8 - 20).toFloat(), n = 0) // "맨 아래로"
                 assertTrue(list.glides(scene), "맨 아래로도 부드럽게 내려간다($before, 바 $bar)") // LEADER-681
                 frames(scene, 60)
-                assertFalse(list.canScrollForward, "맨 아래로를 누르면 맨 아래($before)")
+                // 따라가는 동안은 붙임을 둔 채 목록 끝에 넉넉한 빈 칸이 있다(#604) — 끝 = 마지막 줄 끝 + 줄 간격이 보이는 칸 끝
+                assertTrue(list.atAnswerEnd(), "맨 아래로를 누르면 맨 아래($before)")
                 screen = pinned(before + 1, pin = before + 1, answer = 45)
                 frames(scene)
-                assertFalse(list.canScrollForward, "그다음은 다시 따라간다($before)")
+                assertTrue(list.atAnswerEnd(), "그다음은 다시 따라간다($before)")
             }
         }
     }

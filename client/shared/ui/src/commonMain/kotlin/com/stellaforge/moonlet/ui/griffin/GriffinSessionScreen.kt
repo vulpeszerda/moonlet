@@ -128,7 +128,7 @@ import com.stellaforge.moonlet.ui.sdui.enterSends
 import com.stellaforge.moonlet.ui.sdui.keepLinksWhole
 import com.stellaforge.moonlet.ui.sdui.rememberPlusTiles
 import com.stellaforge.moonlet.ui.sdui.rememberStickBottom
-import com.stellaforge.moonlet.ui.sdui.veilAbovePin
+import com.stellaforge.moonlet.ui.sdui.stickBottom
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -297,6 +297,7 @@ private fun Conversation(
     // 앱을 껐다 켠 뒤 처음 열면 마지막에 보던 자리로(LEADER-724 3). 맨 아래였으면 늘 그렇듯 맨 아래부터
     val restore = remember(session) { session.takeRestore() }
     val stick = rememberStickBottom(listState, startTop = restore != null)
+    stick.keys = keys
     var restored by remember(session) { mutableStateOf(false) }
     LaunchedEffect(session) {
         if (restore != null) {
@@ -389,7 +390,7 @@ private fun Conversation(
     ) { composerHeight -> Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().dismissComposerOnTap(focus)) {
             LazyColumn(
-                Modifier.fillMaxSize().bleed(ScreenSide).veilAbovePin(stick, listState).testTag("griffin-list"),
+                Modifier.fillMaxSize().bleed(ScreenSide).stickBottom(stick, listState).testTag("griffin-list"),
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(rowGap),
                 contentPadding = insetPadding(barTop, ScreenEdge, composerHeight + 12.dp),
