@@ -177,10 +177,24 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
     /**
      * 사람 스크롤(드래그·관성·휠)을 알아챈다 — 목록(LazyColumn)에 단다([stickBottom]). 내가 부르는 scrollToItem은 여기를 지나지 않는다.
      * 스크롤 위치만 보면 지금 턴 줄이 끝난 답 줄로 바뀌어 첫 줄 번호가 바뀐 것도 "사람이 움직임"으로 읽혀 따라가기가 꺼졌다.
+     *
+     * 아래(끝 쪽)로는 끝([target])까지만 움직이고 나머지는 여기서 먹는다(LEADER-880). 붙여 둔 동안의 넉넉한 빈 칸은 목록에게는 스크롤할 자리라,
+     * 읽을 것이 없는데도 첫 움직임이 빈 칸 속으로 들어갔다가 놓인 뒤 [fit]이 빈 칸을 줄여 끝으로 되돌아왔다(데스크톱 휠·트랙패드에서
+     * "잠깐 올라갔다 내려옴"). 끝에 있어 움직일 것이 없으면 놓지도 않는다 — 지키기·따라가기 그대로라, 그 뒤 입력창이 접히거나 답이 줄어도
+     * 내 말이 내려앉지 않는다. 끝까지 높이를 모르면(null) 예전처럼 목록에 맡긴다.
      */
     val userScroll = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (available.y != 0f && pinned != null) letGo()
+            if (available.y == 0f || pinned == null) return Offset.Zero
+            if (available.y < 0f) {
+                val room = fromEnd(state.layoutInfo)?.coerceAtLeast(0)
+                if (room != null && -available.y > room) {
+                    if (room <= 1) return available
+                    letGo()
+                    return Offset(0f, available.y + room)
+                }
+            }
+            letGo()
             return Offset.Zero
         }
     }
@@ -208,6 +222,9 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
 
     /** 지키는 자리(첫 줄 번호 · 어긋남). 여기서 벗어나면 사람이 움직인 것이다. */
     private var heldAt: Pair<Int, Int>? = null
+
+    /** 스크롤이 돌지 않을 때 마지막으로 본 자리. 스크롤 중에 여기서 벗어나면 다른 스크롤(사람·찾기·답 참조 이동)이 움직인 것이다. */
+    private var restAt: Pair<Int, Int>? = null
 
     /** 보내기를 눌렀다 — 다음에 오는 새 pin을 붙인다. */
     fun arm(pin: String?) {
@@ -240,6 +257,7 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         try {
             scroll()
             heldAt = state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset
+            restAt = heldAt
         } catch (e: CancellationException) {
             currentCoroutineContext().ensureActive() // 화면을 다시 받아 붙이기를 넘기는 중이면 그쪽([handOver])이 잇는다
             if (mine == settles) letGo() // 사람 스크롤이 끼어들어 끊겼다 — 그 자리는 사람이 고른 것
@@ -275,8 +293,14 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         if (pinned == null) return
         watch()
         if (settling) return
-        // 스크롤 위치 흐름이 실어 온 값이 아니라 지금 값 — 내 스크롤이 끝난 뒤 늦게 온 "스크롤 중"을 사람 스크롤로 읽지 않게
-        if (state.isScrollInProgress) return letGo()
+        // 스크롤 위치 흐름이 실어 온 값이 아니라 지금 값 — 내 스크롤이 끝난 뒤 늦게 온 "스크롤 중"을 사람 스크롤로 읽지 않게.
+        // 스크롤 중이어도 자리가 그대로면 놓지 않는다: 끝에서 아래로 끈 손짓은 [userScroll]이 다 먹어 움직이지 않는다(LEADER-880)
+        val at = state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset
+        if (state.isScrollInProgress) {
+            if (at != restAt) letGo()
+            return
+        }
+        restAt = at
         val info = state.layoutInfo
         if (touched) {
             touched = false
