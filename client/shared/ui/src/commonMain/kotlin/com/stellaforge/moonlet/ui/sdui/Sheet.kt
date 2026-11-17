@@ -77,7 +77,8 @@ internal fun RenderScope.closingWith(close: () -> Unit) = RenderScope(
 /**
  * 바텀시트 면: 손잡이 아래 [✕] · 가운데 굵은 제목 · 내용(얇은 간격의 둥근 카드들). 실제 시트와 스냅샷이 같이 쓴다.
  * 라이트 바탕은 bg_grouped — 시트 안은 카드 묶음이라 Moonlet 카드 화면처럼 회색 바탕 + 흰 카드로 나뉜다(moonlet #181, LEADER-505).
- * 다크는 높이만큼 tint로 밝힌다(LEADER-850): 면 [Elevation.SHEET] · 안 카드·타일(surface) [Elevation.SHEET_CARD] · 원형 아이콘 면 [Elevation.OVERLAY] · 구분선 line_strong.
+ * 다크는 높이만큼 tint로 밝힌다(LEADER-850·857): 면 [Elevation.SHEET](0dp = surface) · 안 카드·타일(surface) [Elevation.SHEET_CARD] ·
+ * 원형 아이콘 면 line_strong(tint는 3dp → 12dp가 ΔL* 5.1뿐이라 가장 높은 면 토큰) · 구분선 line_strong.
  * 시트에 진짜 tonalElevation을 주면 안 카드도 같은 높이로 칠해져 시트와 같아지므로, 높이 대신 색을 다시 정해 감싼다.
  */
 @Composable
@@ -98,7 +99,7 @@ internal fun SheetFrame(title: String, onClose: () -> Unit, content: @Composable
     }
 }
 
-/** 시트 면 색: 다크 = tint 1dp([Elevation.SHEET]), 라이트 = bg_grouped. [BottomSheet]와 스냅샷의 시트 면이 같이 쓴다. */
+/** 시트 면 색: 다크 = tint 0dp([Elevation.SHEET], = surface), 라이트 = bg_grouped. [BottomSheet]와 스냅샷의 시트 면이 같이 쓴다. */
 @Composable
 internal fun sheetSurfaceColor(): Color {
     val c = MoonletTheme.colors
@@ -117,7 +118,7 @@ private fun SheetColors(content: @Composable () -> Unit) {
     val sheet = scheme.surfaceColorAtElevation(Elevation.SHEET)
     val inner = c.copy(bg = sheet, bgGrouped = sheet, surface = scheme.surfaceColorAtElevation(Elevation.SHEET_CARD), line = c.lineStrong)
     CompositionLocalProvider(LocalMoonletColors provides inner, LocalScreenBackground provides sheet) {
-        MaterialTheme(colorScheme = scheme.copy(surfaceContainerHigh = scheme.surfaceColorAtElevation(Elevation.OVERLAY)), content = content)
+        MaterialTheme(colorScheme = scheme.copy(surfaceContainerHigh = c.lineStrong), content = content)
     }
 }
 
