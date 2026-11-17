@@ -177,7 +177,29 @@ internal class GriffinSession(
         view = server?.let { s -> guesses.fold(s) { v, g -> g.change(v) } }
     }
 
+    /** 지금 턴 답 글에서 보인 글자 수([LiveRows]가 적는다). */
+    internal var liveShown = 0
+
+    /**
+     * 흘리던 지금 턴 답 글이 끝나 답 줄로 옮겨 간 그 줄 key와, 옮길 때 보이던 글자 수(DV-1101). 그 줄은 거기서부터 이어 흐른다 —
+     * 서버가 마지막 0.5~1.5초에 쓴 글을 지금 턴으로 주지 못하고 답 줄에 한꺼번에 실어도 툭 붙지 않게.
+     */
+    var handoff by mutableStateOf<Pair<String, Int>?>(null)
+        private set
+
+    /** 옮겨 온 답 줄 [key]가 다 흘렀다. */
+    fun handoffDone(key: String) {
+        if (handoff?.first == key) handoff = null
+    }
+
     private fun showServer(next: GriffinView?) {
+        val before = server
+        // 지금 턴 줄이 화면에 없어 보인 글자를 모르면(0) 옮기지 않는다 — 답 줄은 바로 다 보인다
+        if (before != null && before.live?.doc.orEmpty().isNotEmpty() && next != null && next.live?.doc.orEmpty().isEmpty() && liveShown > 0) {
+            val old = before.items.mapTo(HashSet()) { it.key }
+            next.items.firstOrNull { it.type == "answer" && it.key !in old }?.let { handoff = it.key to liveShown }
+            liveShown = 0
+        }
         server = next
         reshow()
     }
