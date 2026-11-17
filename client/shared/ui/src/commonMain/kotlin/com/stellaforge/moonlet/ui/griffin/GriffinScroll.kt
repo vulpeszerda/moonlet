@@ -84,6 +84,7 @@ internal class GriffinScroll(private val list: LazyListState, following: Boolean
     private var operation = 0
     private var armed = false
     private var userMoved by mutableStateOf(false)
+    private var reachedEnd = false
     private var dragging by mutableStateOf(false)
     private var navigating by mutableStateOf(false)
 
@@ -102,6 +103,14 @@ internal class GriffinScroll(private val list: LazyListState, following: Boolean
     val connection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
             if (source == NestedScrollSource.UserInput && available.y != 0f) userScroll()
+            return Offset.Zero
+        }
+
+        /** Only the user's own movement (drag, wheel, fling) toward the end counts as arriving there; a shrinking answer does not. */
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            val delta = consumed.y + available.y
+            if (delta < 0f) reachedEnd = !list.canScrollForward
+            else if (delta > 0f) reachedEnd = false
             return Offset.Zero
         }
     }
@@ -190,7 +199,7 @@ internal class GriffinScroll(private val list: LazyListState, following: Boolean
         if (navigating || dragging || list.isScrollInProgress || armed || list.layoutInfo.visibleItemsInfo.isEmpty()) return
         if (mode == GriffinScrollMode.Reading && userMoved) {
             userMoved = false // Consume this gesture even away from the end; a later shrink is not new user intent.
-            if (!list.canScrollForward) mode = if (turn?.let { it.contentHeight <= it.minimum } == true) GriffinScrollMode.Question else GriffinScrollMode.Following
+            if (reachedEnd && !list.canScrollForward) mode = if (turn?.let { it.contentHeight <= it.minimum } == true) GriffinScrollMode.Question else GriffinScrollMode.Following
         }
         if (mode == GriffinScrollMode.Following && list.canScrollForward) move {
             list.scrollToItem(list.layoutInfo.totalItemsCount - 1, END)

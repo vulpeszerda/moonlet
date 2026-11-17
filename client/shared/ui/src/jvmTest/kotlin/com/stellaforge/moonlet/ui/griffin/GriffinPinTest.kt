@@ -211,6 +211,10 @@ class GriffinPinTest {
             return pin.offset - info.viewportStartOffset to above
         }
 
+        /** 실패 메시지용 위치: 첫 줄 번호/안쪽 px · 줄 수 · 턴 높이/최소. */
+        fun at() = "first=${list.firstVisibleItemIndex}/${list.firstVisibleItemScrollOffset} total=${list.layoutInfo.totalItemsCount} " +
+            "turn=${scroll.turn?.contentHeight}/${scroll.turn?.minimum} mode=${scroll.mode}"
+
         override fun close() = scene.close()
     }
 
@@ -860,6 +864,94 @@ class GriffinPinTest {
             s.touch(PointerEventType.Release, 320f)
             s.frames(60)
             assertEquals(GriffinScrollMode.Reading, s.scroll.mode, "축소 때문에 끝에 닿았어도 사용자는 위로 읽는 중이다")
+            val read = s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset
+            repo.view = streaming(repo.view, 60)
+            runBlocking { session.load() }
+            s.frames(70)
+            assertEquals(read, s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset, "읽기를 유지하니 새 글이 와도 끌려가지 않는다")
+        }
+    }
+
+    @Test
+    fun reviewGrowAndShrinkDuringUpwardFlingKeepsReading() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "관성 중 늘었다 줄어드는 답")
+            repo.view = after(repo.view, "관성 중 늘었다 줄어드는 답")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            repo.view = streaming(repo.view, 80)
+            runBlocking { session.load() }
+            s.frames(70)
+            runBlocking { s.scroll.jump() }
+            s.frames(20)
+            // #612 재현과 같은 짧은 거리를 약하게 위로 튕기고, 관성 이동 중에 답을 늘렸다 줄인다.
+            s.touch(PointerEventType.Press, 180f)
+            for (y in 190..240 step 5) s.touch(PointerEventType.Move, y.toFloat())
+            s.touch(PointerEventType.Release, 245f)
+            assertTrue(s.list.isScrollInProgress, "위로 관성 이동 중")
+            repo.view = streaming(repo.view, 85)
+            runBlocking { session.load() }
+            s.frames(2)
+            repo.view = streaming(repo.view, 10)
+            runBlocking { session.load() }
+            s.frames(150)
+            assertFalse(s.list.isScrollInProgress)
+            // 관성 중의 축소는 읽던 줄 고정이 끝과의 거리를 그대로 두므로 끝에 걸리지 않는다 — 읽기 유지만 본다.
+            assertEquals(GriffinScrollMode.Reading, s.scroll.mode, "위로 읽던 관성 이동은 추종을 켜지 않는다")
+            val read = s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset
+            repo.view = streaming(repo.view, 40)
+            runBlocking { session.load() }
+            s.frames(70)
+            assertEquals(read, s.list.firstVisibleItemIndex to s.list.firstVisibleItemScrollOffset, "읽기를 유지하니 새 글이 와도 끌려가지 않는다")
+        }
+    }
+
+    @Test
+    fun draggingToTheEndWhileTheAnswerGrowsAndShrinksResumesFollowing() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "직접 끝까지 내려오는 답")
+            repo.view = after(repo.view, "직접 끝까지 내려오는 답")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            repo.view = streaming(repo.view, 40)
+            runBlocking { session.load() }
+            s.frames(70)
+            assertEquals(GriffinScrollMode.Question, s.scroll.mode)
+            s.wheel(-1f)
+            s.frames(30)
+            assertEquals(GriffinScrollMode.Reading, s.scroll.mode)
+            assertTrue(s.list.canScrollForward)
+            s.touch(PointerEventType.Press, 620f)
+            for (y in 600 downTo 340 step 20) s.touch(PointerEventType.Move, y.toFloat())
+            repo.view = streaming(repo.view, 50)
+            runBlocking { session.load() }
+            s.frames(20)
+            for (y in 320 downTo 20 step 20) s.touch(PointerEventType.Move, y.toFloat())
+            // 한 번에 닿지 않으면 끝에 닿을 때까지 손가락을 다시 대고 올린다(마지막 손가락은 떼지 않는다).
+            repeat(10) {
+                if (!s.list.canScrollForward) return@repeat
+                s.touch(PointerEventType.Release, 20f)
+                s.frames(60)
+                s.touch(PointerEventType.Press, 620f)
+                for (y in 600 downTo 20 step 20) s.touch(PointerEventType.Move, y.toFloat())
+            }
+            assertFalse(s.list.canScrollForward, "손가락으로 직접 끝까지 내려왔다: ${s.at()}")
+            repo.view = streaming(repo.view, 45)
+            runBlocking { session.load() }
+            s.frames(20)
+            s.touch(PointerEventType.Release, 0f)
+            s.frames(60)
+            assertEquals(GriffinScrollMode.Following, s.scroll.mode, "직접 끝에 도착했으면 답이 줄어도 추종한다")
+            repo.view = streaming(repo.view, 70)
+            runBlocking { session.load() }
+            s.frames(60)
+            assertFalse(s.list.canScrollForward, "새 글을 따라 하단에 머문다")
         }
     }
 
