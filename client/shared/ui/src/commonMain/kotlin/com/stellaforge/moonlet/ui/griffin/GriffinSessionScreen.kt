@@ -292,8 +292,15 @@ private fun Conversation(
     suspend fun navigate(key: String, offset: Int = 0) {
         val index = indexOf(key)
         if (index < 0) return
-        val inner = if (key in turnSet) stick.turn?.rows?.firstOrNull { it.key == key }?.offset ?: 0 else 0
-        stick.navigate(index, inner + offset)
+        val turn = stick.turn?.takeIf { key in turnSet }
+        fun inner() = turn?.rows?.firstOrNull { it.key == key }?.offset
+        val guess = inner() ?: 0
+        stick.navigate(index, guess + offset)
+        // 화면 밖 턴의 줄 위치는 새 줄이면 없고, 앞 줄 높이가 바뀌었으면 낡았다(#613). 턴이 그려진 뒤 잰 위치로 다시 맞춘다
+        if (turn != null) {
+            withFrameNanos {}
+            inner()?.takeIf { it != guess }?.let { stick.navigate(index, it + offset, animate = false) }
+        }
     }
     var restored by remember(session) { mutableStateOf(false) }
     LaunchedEffect(session) {
