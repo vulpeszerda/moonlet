@@ -486,6 +486,21 @@ def test_new_owner_only_and_engine_off(client):
     assert new(client, login(client, FAMILY), r=1).status_code == 403
 
 
+def test_new_engine_error_is_a_reason_not_500(client, monkeypatch):
+    """LEADER-843: 엔진이 오류를 내면(운영 11-12~13 세션 목록 500 4번) 새 세션 화면은 500이 아니라 그 이유로 거절한다 — 새 데이터 길·SDUI 둘 다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+
+    def broken(*a, **k):
+        raise EngineError("error", "엔진 오류 500", 500)
+    monkeypatch.setattr(fake, "sessions", broken)  # 새 앱(v=2)은 레포 줄 순서를 세션 목록으로 정한다
+    r = new(client, owner, v=2)
+    assert r.status_code == 400 and r.json()["detail"] == "엔진 오류 500"
+    monkeypatch.setattr(fake, "repos", broken)
+    r = _screen(client, owner, "admin.cc/new")
+    assert r.status_code == 400 and r.json()["detail"] == "엔진 오류 500"
+
+
 def test_new_session_has_the_same_parts_as_sdui_new(client):
     """새 세션: SDUI admin.cc/new와 같은 제목·부제·에이전트 칩·인사 글·입력창(채운 글·칩 글)·[+] 예약으로. 레포 없는 옛 링크는 레포 칩도."""
     owner = login(client, OWNER)

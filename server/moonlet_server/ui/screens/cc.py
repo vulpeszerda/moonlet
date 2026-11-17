@@ -950,6 +950,8 @@ def new_session(ctx: UiContext) -> dict:
         backends = _backends(ctx)
     except EngineOff:
         return engine_off("새 세션", [TOPIC])
+    except EngineError as e:  # 엔진 오류는 500이 아니라 이유를 보인다(new_chat과 같다, LEADER-843)
+        raise UiError(e.detail) from None
     chosen = next((b for b in backends if b["name"] == ctx.params.get("b") and b["pick"] != "repo"), None)
     if chosen:
         return new_chat(ctx, chosen)
