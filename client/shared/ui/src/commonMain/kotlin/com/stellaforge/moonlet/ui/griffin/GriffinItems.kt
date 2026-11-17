@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -323,7 +324,12 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
             zoomed?.let { f -> ImageViewer(resolveUrl(base, f.url!!), f.name, onOriginal = { open(f.url!!) }, onDismiss = { zoomed = null }) }
         }
         "model" -> Text(item.name, style = type.labelMedium, color = c.textMuted)
-        "answer" -> DocView(item.doc, open, copy)
+        "answer" -> {
+            // 지금 턴에서 옮겨 온 답 줄은 보이던 데서 이어 흐른다(DV-1101). 다 흐르면 놓아, 나중에 다시 스크롤해 와도 다시 흐르지 않게
+            val from = session.handoff?.takeIf { it.first == item.key }?.second
+            DocView(if (from == null) item.doc else streamed(item.doc, from) { if (it >= item.doc.chars()) session.handoffDone(item.key) },
+                open, copy)
+        }
         "copy" -> DisableSelection {
             Row {
                 item.text?.let { t -> RowIcon(MoonletIcons.Copy, "답 복사") { copy(t, "답을 복사했어요") } }
@@ -478,11 +484,13 @@ private fun TfAsk(item: ChatItem, session: GriffinSession) {
     }
 }
 
-/** 블록 하나의 글자 수(흘려 보일 때 세는 단위). 가로줄은 한 글자로 센다. */
+/**
+ * 블록 하나의 글자 수(흘려 보일 때 세는 단위). 가로줄과 표는 한 글자로 센다 — 표는 통째로 드러나니,
+ * 안의 글자를 세면 표가 다 보인 뒤에도 그만큼 다음 글이 멈춘다(DV-1101).
+ */
 private fun DocBlock.size(): Int = when (t) {
     "code" -> text.length
-    "table" -> (head + rows.flatten()).sumOf { cell -> cell.sumOf { it.text.length } }
-    "rule" -> 1
+    "table", "rule" -> 1
     else -> runs.sumOf { it.text.length }
 }
 
@@ -525,30 +533,42 @@ internal fun List<DocBlock>.firstChars(n: Int, starts: IntArray = starts()): Lis
 
 internal fun List<DocBlock>.chars(): Int = sumOf { it.size() }
 
-/** 새로 붙은 글자를 드러내는 시간. 서버는 쓴 글 전체를 1초쯤마다 다시 준다(엔진 live 0.5초 · 서버 알림 1초, DV-782) — 그동안 이어 흐르게. */
-private const val STREAM_MS = 900f
+/** 기본으로 흘리는 속도(초당 글자). 읽는 속도보다 넉넉히 빠르고, Claude가 쓰는 속도보다 느리지 않게. */
+internal const val STREAM_CPS = 40f
 
 /**
- * 지금 턴 답을 써지는 대로 흘려 보인다(LEADER-724 1): 새 글이 오면 늘어난 글자를 [STREAM_MS] 동안 앞에서부터 조금씩 드러낸다.
- * 화면을 처음 열 때 이미 쓴 글은 바로 다 보이고, 글이 줄면(다시 쓰기) 바로 맞춘다.
+ * 밀린 글자를 따라잡는 시간(초). 밀린 글자가 [STREAM_CPS] × 이 값을 넘으면 그 양에 비례해 빨라진다(밀린 글자 ÷ 이 값).
+ * 서버는 쓴 글 전체를 1~1.5초마다 다시 준다(엔진 live 0.5초 · 서버 알림 1초, DV-782) — 다음 갱신 전에 다 드러내고 멈추지 않게 그보다 길게.
+ */
+private const val CATCHUP_S = 1.5f
+
+/**
+ * 지금 턴 답을 써지는 대로 흘려 보인다(LEADER-724 1): 새 글이 오면 늘어난 글자를 앞에서부터 일정한 속도로 드러낸다(DV-1101 —
+ * 덩어리 크기·갱신 간격에 끌려가지 않게). 밀린 글자가 많을 때만 [CATCHUP_S]에 맞춰 빨라진다.
+ * 화면을 처음 열 때 이미 쓴 글은 바로 다 보이고([from]이 있으면 그 글자부터 이어 흐른다), 글이 줄면(다시 쓰기) 바로 맞춘다.
+ * [onShown]은 보인 글자 수를 받는다(턴이 끝나 답 줄로 옮겨 갈 때 이어 흐르게).
  */
 @Composable
-internal fun streamed(doc: List<DocBlock>): List<DocBlock> {
+internal fun streamed(doc: List<DocBlock>, from: Int? = null, onShown: ((Int) -> Unit)? = null): List<DocBlock> {
     val starts = remember(doc) { doc.starts() }
     val total = starts.last()
-    var shown by remember { mutableStateOf(total) }
+    var shown by remember { mutableStateOf(from?.coerceAtMost(total) ?: total) }
     LaunchedEffect(total) {
         if (total <= shown) {
             shown = total
             return@LaunchedEffect
         }
-        val from = shown
-        val start = withFrameMillis { it }
+        var pos = shown.toFloat()
+        var last = withFrameMillis { it }
         while (shown < total) {
-            val t = withFrameMillis { it } - start
-            shown = (from + (total - from) * (t / STREAM_MS).coerceAtMost(1f)).toInt().coerceAtLeast(from + 1).coerceAtMost(total)
+            val now = withFrameMillis { it }
+            val rate = maxOf(STREAM_CPS, (total - pos) / CATCHUP_S)
+            pos = (pos + rate * (now - last) / 1000f).coerceAtMost(total.toFloat())
+            last = now
+            shown = pos.toInt()
         }
     }
+    if (onShown != null) SideEffect { onShown(shown) }
     return if (shown >= total) doc else remember(doc, shown) { doc.firstChars(shown, starts) }
 }
 
@@ -556,7 +576,7 @@ internal fun streamed(doc: List<DocBlock>): List<DocBlock> {
 @Composable
 internal fun LiveRows(live: LiveTurn, session: GriffinSession, open: OpenLink, copy: (String, String) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val doc = streamed(live.doc)
+        val doc = streamed(live.doc) { session.liveShown = it }
         if (doc.isNotEmpty()) DocView(doc, open, copy)
         if (live.todos.isNotEmpty()) TodoList(live.todos, 12.dp)
         if (live.status.working) WorkingStatus(live.status.text)
