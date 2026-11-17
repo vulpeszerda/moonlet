@@ -1,8 +1,10 @@
 package com.stellaforge.moonlet.ui.theme
 
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.ui.components.Elevation
 import kotlin.math.max
@@ -97,16 +99,32 @@ class ContrastTest {
         val scheme = dark.materialScheme()
         val menu = scheme.surfaceColorAtElevation(Elevation.MENU)
         val overlay = scheme.surfaceColorAtElevation(Elevation.OVERLAY)
+        // 바텀시트(LEADER-850): 면 1dp · 안 카드·타일 3dp · 안 원형 아이콘 면 6dp
+        val sheet = scheme.surfaceColorAtElevation(Elevation.SHEET)
+        val sheetCard = scheme.surfaceColorAtElevation(Elevation.SHEET_CARD)
         val pairs = mapOf(
             "text/메뉴 3dp" to contrast(dark.text, menu),
             "text_muted/메뉴 3dp" to contrast(dark.textMuted, menu),
             "text/스낵바·툴팁 6dp" to contrast(dark.text, overlay),
-        )
+        ) + listOf("시트 면 1dp" to sheet, "시트 카드 3dp" to sheetCard).flatMap { (name, face) ->
+            listOf("text" to dark.text, "text_muted" to dark.textMuted, "accent" to dark.accent, "danger" to dark.danger)
+                .map { (fg, color) -> "$fg/$name" to contrast(color, face) }
+        }
         val failures = pairs.filterValues { it < 4.5 }
         assertTrue(failures.isEmpty(), "대비 부족(기준 4.5): $failures")
         // 위로 갈수록 밝다: 카드 surface < 떠 있는 입력창 surface_raised < 메뉴 < 스낵바·툴팁
         assertTrue(luminance(dark.surface) < luminance(dark.surfaceRaised) && luminance(dark.surfaceRaised) < luminance(menu) && luminance(menu) < luminance(overlay))
+        // 시트: 바탕 < 시트 면 < 시트 카드 < 시트 아이콘 면, 시트 카드 위 구분선(line_strong)이 카드와 구별된다
+        assertTrue(luminance(dark.bg) < luminance(sheet) && luminance(sheet) < luminance(sheetCard) && luminance(sheetCard) < luminance(overlay))
+        assertTrue(contrast(dark.lineStrong, sheetCard) > contrast(dark.line, dark.surface), "시트 카드 구분선이 화면 카드 구분선보다 흐리다")
+        // 실제 값(결과 보고용 — 공식이 바뀌면 여기서 드러난다)
+        assertEquals(listOf("#21262D", "#272C33", "#2C3138"), listOf(sheet, sheetCard, overlay).map(::hex))
+        // 멤버 대화상자(LEADER-850): Material 대화상자는 높이를 주지 않아(0dp) 다크 바탕을 surface_raised로 직접 칠한다
+        assertEquals(0.dp, AlertDialogDefaults.TonalElevation)
+        assertTrue(contrast(dark.track, dark.surfaceRaised) >= 1.1, "다크 멤버 대화상자 위 안 고른 칩이 안 보인다(moonlet #190)")
     }
+
+    private fun hex(c: Color): String = "#" + (c.toArgb() and 0xFFFFFF).toString(16).padStart(6, '0').uppercase()
 
     // 라이트는 tint를 전처럼 끈 채(Transparent)다(LEADER-802 — 라이트에서 물들면 깨진 것). 라이트 메뉴·스낵바·툴팁은 높이를 새로 주지 않는다:
     // Transparent도 Material 공식에선 "검정 0%"라 surfaceColorAtElevation이 흰 면을 회색으로 만든다(6dp → #E4E4E4).

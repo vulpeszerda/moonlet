@@ -219,8 +219,7 @@ private fun InviteDialog(roles: List<Role>, onDismiss: () -> Unit, onInvite: (St
             TextButton(onClick = { onInvite(email, role!!) }, enabled = email.contains('@') && role != null) { Text("초대") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
-        // 기본 바탕(surfaceContainerHigh = 라이트 track)은 안 고른 칩 면과 같아 칩이 안 보인다(moonlet #190)
-        containerColor = MoonletTheme.colors.surface,
+        containerColor = dialogContainer(),
     )
 }
 
@@ -254,6 +253,13 @@ internal fun MemberDialog(
                 Text(if (confirmRemove) "정말 삭제" else "삭제", color = MaterialTheme.colorScheme.error)
             }
         },
-        containerColor = MoonletTheme.colors.surface,
+        containerColor = dialogContainer(),
     )
 }
+
+/**
+ * 멤버 대화상자 바탕. 라이트: surface — 기본 바탕(surfaceContainerHigh = 라이트 track)은 안 고른 칩 면과 같아 칩이 안 보인다(moonlet #190).
+ * 다크: surface_raised — 다른 대화상자(기본 surfaceContainerHigh)와 같은 단계. surface면 바탕 위 카드와 같아 한 단계 어둡다(LEADER-850).
+ */
+@Composable
+private fun dialogContainer() = MoonletTheme.colors.let { if (it.isDark) it.surfaceRaised else it.surface }

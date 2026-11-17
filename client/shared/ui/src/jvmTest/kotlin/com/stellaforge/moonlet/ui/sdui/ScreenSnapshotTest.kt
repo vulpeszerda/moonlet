@@ -295,7 +295,7 @@ class ScreenSnapshotTest {
             overlay?.let { (title, content) ->
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.BottomCenter) {
                     ReadingText(screen.isChat) {  // 실제처럼 그리핀 대화 위 시트는 대화 글 크기로(색은 테마 그대로, LEADER-505)
-                        Surface(shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = MoonletTheme.colors.bgGrouped) {
+                        Surface(shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = sheetSurfaceColor()) {
                             Column(Modifier.padding(top = 22.dp)) { SheetFrame(title, {}) { content(scope) } }
                         }
                     }
