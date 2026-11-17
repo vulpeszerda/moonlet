@@ -46,7 +46,7 @@ from .config import EngineConfig
 from .errors import EngineError
 from .gate import needs_workspace_choice, tf_guards
 from .parser import parse_line, tool_summary
-from .store import CommandTaken, Store
+from .store import GRIFFIN, CommandTaken, Store
 from .tflink import TICKET, TfDesk
 from .workspace import _git_out, add_worktree, git_state, is_git_top, set_policy
 
@@ -113,6 +113,11 @@ _STDOUT_LIMIT = 10 * 1024 * 1024
 TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer", "cancel"))
 # 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
 MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
+# griffin 밖 소속 세션(#571 3단계, docs/chat-core.md "하네스 계약")은 서버 플러그인이 준 하네스로 돈다. 권한은 엔진이 고정한다:
+# 보이는·허용 도구는 이 셋 안에서만, 묻는 권한은 모두 거절, 설정·MCP·스킬·훅 없음, 엔진 창구(MOONLET_CC_*)·tf(TF_*) env 없음.
+READ_TOOLS = ("Read", "Glob", "Grep")
+READ_ENV_DROP = ("TF_", "MOONLET_CC_")
+NO_HARNESS = "모듈 설정을 받지 못해 답하지 못했어요. 다시 보내 주세요"
 
 
 def mcp_servers() -> dict[str, dict]:
@@ -206,6 +211,9 @@ class Engine:
         self.bg_notes: dict[int, list[str]] = {}  # 프로세스를 끝내 멈춘 백그라운드 명령 — 다음 턴 앞에 한 번 알린다(메모리만)
         self.shell_notes: dict[int, list[str]] = {}  # `!` 명령 결과(bang.note) — 다음 에이전트 턴 앞에 한 번 붙인다(메모리만)
         self.forks: dict[int, tuple[str, str]] = {}  # [다시 받기]: 다음 턴이 갈라 낼 (claude 대화 ID, 답 uuid)(LEADER-641, 메모리만)
+        # griffin 밖 소속 세션의 하네스(#571 3단계) — 서버가 메시지마다 다시 싣는다(메모리만, 엔진을 다시 켜면 다음 메시지가 채운다)
+        self.harnesses: dict[int, dict] = {}
+        self._scopes: dict[int, str] = {}  # 세션 → 소속(이벤트 줄에 싣는다. 소속은 만든 뒤 바뀌지 않는다)
         self.tasks: dict[int, asyncio.Task] = {}
         self.turns: dict[int, Turn] = {}
         self.waiters: dict[int, asyncio.Future] = {}
@@ -281,10 +289,26 @@ class Engine:
             ev = self.store.add_event(sid, turn_id, kind, data)
             held = getattr(self._held, "lines", None)
             if held is None:
-                self._push({"type": "event", **ev})
+                self._push(self.event_line(ev))
             else:
-                held.append({"type": "event", **ev})
+                held.append(self.event_line(ev))
         return ev
+
+    def scope_of(self, sid: int) -> str:
+        """세션의 소속(표 9, 줄이 없으면 griffin). 처음 한 번만 DB에서 읽는다."""
+        if sid not in self._scopes:
+            s = self.store.session(sid)
+            self._scopes[sid] = s["scope"] if s else GRIFFIN
+        return self._scopes[sid]
+
+    def event_line(self, ev: dict) -> dict:
+        """구독자에게 보낼 이벤트 줄. griffin 밖 소속이면 scope를 싣는다 — 서버가 그리핀 알림·목록 갱신에서 뺀다(#571 3단계)."""
+        scope = self.scope_of(ev["session"])
+        return {"type": "event", **ev, **({"scope": scope} if scope != GRIFFIN else {})}
+
+    def scoped(self, s: dict) -> bool:
+        """griffin 밖 소속 세션(서버 플러그인의 읽기 전용 하네스로 돈다)."""
+        return (s.get("scope") or GRIFFIN) != GRIFFIN
 
     @contextlib.contextmanager
     def _atomic(self) -> Iterator[None]:
@@ -401,6 +425,7 @@ class Engine:
             "schedule_id": f["schedule_id"],  # 이 세션을 연 예약(DV-544, 없으면 None)
             # 목록 아이콘(LEADER-581): 끝났는데 집주인이 아직 안 봄 · 마지막 턴이 에러로 끝남
             "unread": s.get("unread_at") is not None, "failed": end.get("status") == "error",
+            "scope": s["scope"], "target": s["scope_target"],  # 소속(#571) — 서버 화면 데이터가 그 플러그인의 칸만 채운다
             **BACKENDS[s["backend"]].summary(self, s, f),
         }
 
@@ -432,12 +457,16 @@ class Engine:
     async def open_session(self, repo_id: int, text: str, model: str | None, effort: str | None, title: str = "",
                            files: list[str] | None = None, tf_root: str | None = None, backend: str = "claude",
                            system_prompt: str | None = None, worktree: bool = False,
-                           command: tuple[str, str] | None = None) -> dict:
+                           command: tuple[str, str] | None = None, scope: str = GRIFFIN, target: str = "",
+                           harness: dict | None = None, context: str = "") -> dict:
         """앱의 새 대화(POST /v1/sessions): create_session과 같되 git(맨 위인가·새 worktree)은 worker에서 돌려
         그동안 health·스트림이 멈추지 않는다(#574 4단계). worktree를 못 만들면 세션을 지우지 않고 레포 폴더에서(DV-608).
-        command: (요청 ID, 내용 해시) — 같은 ID로 이미 연 세션이 있으면 새로 열지 않고 그 세션에 again을 붙여 돌려준다(#590)."""
+        command: (요청 ID, 내용 해시) — 같은 ID로 이미 연 세션이 있으면 새로 열지 않고 그 세션에 again을 붙여 돌려준다(#590).
+        scope·target·harness·context: griffin 밖 소속 세션(#571 3단계) — _open_scoped."""
         if command and (done := self.command_result(*command)):
             return done
+        if scope != GRIFFIN:
+            return self._open_scoped(text, title, files, tf_root, backend, worktree, command, scope, target, harness, context)
         top = await asyncio.to_thread(self.git_top_of, backend, repo_id)
         try:  # git을 보는 동안 같은 ID가 먼저 세션을 열었으면 기록 줄이 겹쳐 이 세션은 되돌려진다
             s = self._add_session(repo_id, text, model, effort, title, files, tf_root, backend, system_prompt, worktree, None, top,
@@ -456,6 +485,44 @@ class Engine:
                 note = f"{where}에서 시작해요" if b.name == "claude" else f"{b.label} 세션은 전용 작업 폴더에서 돌아요: {where}"
                 self.emit(s["id"], None, "notice", {"text": note, "worktree": str(dest)})
         return self._begin(s, text, files, tf_root)
+
+    def _open_scoped(self, text: str, title: str, files: list[str] | None, tf_root: str | None, backend: str, worktree: bool,
+                     command: tuple[str, str] | None, scope: str, target: str, harness: dict | None, context: str) -> dict:
+        """griffin 밖 소속 세션(#571 3단계): 레포 없이, 서버 플러그인이 준 읽기 전용 하네스로 도는 claude 세션.
+        소속과 하네스를 함께 받는다 — 소속만 붙이고 그리핀 하네스(승인 카드·MCP·스킬)로 도는 세션이 생기지 않게.
+        첨부·worktree·tf 잇기는 받지 않는다(그 칸이 없는 소속, 화면만 숨기지 않고 여기서도 막는다)."""
+        if backend != "claude":
+            raise EngineError("bad_backend", "이 대화는 Claude로만 돌아요", 400)
+        if files or worktree or tf_root:
+            raise EngineError("bad_option", "이 대화는 파일·worktree·tf 잇기를 받지 않아요", 400)
+        if not text.strip():
+            raise EngineError("empty", "메시지를 적어 주세요", 400)
+        h = self._check_harness(harness)
+        title = " ".join((title or text).split())[:TITLE_MAX]
+        try:
+            s = self.store.add_session(0, title, h["model"], None, "claude", scope=scope, target=target,
+                                       command=(command[0], "open_session", command[1]) if command else None)
+        except CommandTaken:
+            return self.command_result(*command)
+        self._scopes[s["id"]] = scope
+        self.harnesses[s["id"]] = h
+        self.send_message(s["id"], text, context=context)
+        return self.summary(self.store.session(s["id"]))
+
+    def _check_harness(self, h: dict | None) -> dict:
+        """서버가 준 하네스를 읽기 전용 꼴로 검사한다: 도구는 READ_TOOLS 안, 실행 위치는 있는 절대 경로 폴더(배포 클론 밖)."""
+        if not h:
+            raise EngineError("no_harness", "이 대화는 하네스를 함께 보내야 해요", 400)
+        tools = [t for t in h.get("tools") or [] if t]
+        if not tools or any(t not in READ_TOOLS for t in tools):
+            raise EngineError("bad_harness", f"이 대화의 도구는 {'·'.join(READ_TOOLS)} 안에서만 돼요", 400)
+        cwd = Path(str(h.get("cwd") or ""))
+        if not cwd.is_absolute() or not cwd.is_dir():
+            raise EngineError("bad_harness", "하네스의 실행 위치가 없는 폴더예요", 400)
+        real = cwd.resolve()
+        if any(real == r.resolve() or r.resolve() in real.parents for r in self.cfg.forbidden_roots):
+            raise EngineError("bad_harness", "배포 클론 아래에서는 돌 수 없어요", 400)
+        return {"prompt": str(h.get("prompt") or ""), "model": h.get("model") or None, "cwd": str(real), "tools": tools}
 
     def command_result(self, key: str, digest: str) -> dict | None:
         """요청 ID의 명령이 연 세션 요약(again: True) — 기록이 없으면 None(아직 안 한 명령, #590).
@@ -516,13 +583,18 @@ class Engine:
         self.send_message(s["id"], text, files)
         return self.summary(self.store.session(s["id"]))
 
-    def send_message(self, sid: int, text: str, files: list[str] | None = None, cid: str | None = None) -> bool:
+    def send_message(self, sid: int, text: str, files: list[str] | None = None, cid: str | None = None,
+                     harness: dict | None = None, context: str = "") -> bool:
         """files: upload()가 돌려준 file_id. claude 턴에는 글 뒤에 그 절대 경로를 붙여 알린다(P3).
         cid: 앱이 만든 메시지 id(LEADER-775). 응답을 잃은 앱이 같은 cid로 다시 보내면 또 넣지 않고 앞의 결과를 돌려준다.
-        대화 줄·대기 글에 함께 실어 앱이 띄워 둔 말풍선과 맞춘다."""
+        대화 줄·대기 글에 함께 실어 앱이 띄워 둔 말풍선과 맞춘다.
+        harness·context: griffin 밖 소속 세션(#571 3단계)만 — 이번 턴부터 쓸 하네스와, 질문 앞에 붙일 맥락(대화 줄에는 글만 남는다).
+        그 세션은 파일·`!` 명령을 받지 않는다."""
         s = self._session(sid)
         if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
+        if self.scoped(s):
+            return self._send_scoped(s, text, files, cid, harness, context)
         if cid:
             if any(w["data"].get("cid") == cid for w in self.waiting.get(sid, [])):
                 return True
@@ -550,6 +622,36 @@ class Engine:
             self.tasks[sid] = asyncio.get_running_loop().create_task(self._consume(sid))
             return False
         return self.enqueue(sid, prompt, paths)
+
+    def _send_scoped(self, s: dict, text: str, files: list[str] | None, cid: str | None, harness: dict | None, context: str) -> bool:
+        """griffin 밖 소속 세션의 메시지: 하네스를 바꾸고(모델이 바뀌었으면 세션 모델도), 맥락을 붙인 글로 줄 선다.
+        답하는 중이면 그리핀처럼 대기 말풍선으로(LEADER-656) — 맥락은 그 말풍선의 글과 함께 기다린다."""
+        sid = s["id"]
+        if files:
+            raise EngineError("bad_option", "이 대화는 파일을 받지 않아요", 400)
+        if not text.strip():
+            raise EngineError("empty", "메시지를 적어 주세요", 400)
+        if cid:  # 같은 cid는 한 번만(send_message와 같다)
+            if any(w["data"].get("cid") == cid for w in self.waiting.get(sid, [])):
+                return True
+            if any(e["data"].get("cid") == cid for e in self.store.events_of(sid, ("user",))):
+                return False
+        if harness is not None:
+            h = self._check_harness(harness)
+            self.harnesses[sid] = h
+            if h["model"] != s["model"]:
+                self.store.update_session(sid, model=h["model"])
+        prompt = f"{context}\n\n# 이번 질문\n{text}" if context.strip() else text
+        running = sid in self.tasks and not self.tasks[sid].done()
+        busy = running and self._answered_turn(sid, prompt) is None
+        data = {"text": text, "queued": busy, **({"cid": cid} if cid else {})}
+        if busy:
+            self._waiting_id += 1
+            self.waiting.setdefault(sid, []).append({"id": self._waiting_id, "data": data, "prompt": prompt, "paths": []})
+            self._live(sid, force=True)
+            return True
+        self.emit(sid, None, "user", data)
+        return self.enqueue(sid, prompt)
 
     def answer_text(self, sid: int, seq: int) -> str:
         """그 대화에서 seq(답 끝 이벤트) 앞, 마지막 내 말 뒤의 답 글(화면 답 복사 줄과 같은 글). [다시 받기]로 바뀐 옛 답은 없다 → ""."""
@@ -664,6 +766,8 @@ class Engine:
         if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
         b = BACKENDS[s["backend"]]
+        if self.scoped(s):  # 다시 답하기 칸이 없는 소속(#571 3단계) — 화면만 숨기지 않고 여기서도 막는다
+            raise EngineError("bad_option", "이 대화는 다시 받기가 안 돼요", 400)
         if not hasattr(b, "regen"):  # bash: 명령을 다시 돌리는 것이라 없다
             raise EngineError("bad_backend", f"{b.label} 세션은 다시 받기가 안 돼요", 400)
         if (sid in self.tasks and not self.tasks[sid].done()) or self.pending.get(sid) or self.waiting.get(sid):
@@ -773,7 +877,9 @@ class Engine:
             self.store.update_session(sid, workspace="none", worktree_path=None)
             s = self.store.session(sid)
         self.store.update_session(sid, recover_pending=REOPENED)
-        if s["worktree_path"]:
+        if self.scoped(s):  # 레포·worktree가 없는 소속 세션(#571)
+            where = "이어서 물어봐요"
+        elif s["worktree_path"]:
             where = f"worktree `{s['worktree_path']}`에서 이어 가요"
         elif s["workspace"] == "none" and s["branch"] and self._bound(s):  # grok 등: 대화가 그 worktree에 묶여 있어 다시 만든다
             where = f"다음 턴에 남겨 둔 브랜치 `{s['branch']}`로 worktree를 다시 만들어 이어 가요"
@@ -809,8 +915,11 @@ class Engine:
 
     def upload(self, sid: int, name: str, data: bytes) -> dict:
         """집주인이 올린 파일을 세션 업로드 폴더에 둔다. 턴에는 send_message(files=)로 경로를 알린다."""
-        if self._session(sid)["status"] == "closed":
+        s = self._session(sid)
+        if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
+        if self.scoped(s):  # 첨부 칸이 없는 소속(#571 3단계)
+            raise EngineError("bad_option", "이 대화는 파일을 받지 않아요", 400)
         return self.files.save(sid, name, data)
 
     def stage(self, name: str, data: bytes, size: int | None = None) -> dict:
@@ -829,8 +938,10 @@ class Engine:
         """세션 레포·worktree·업로드·보낸 파일 폴더 안의 파일만(files.readable). 상대 경로는 작업 폴더 기준."""
         s = self._session(sid)
         repo = self.store.repo(s["repo_id"]) or {}
+        if self.scoped(s):  # 소속 세션(#571): 레포 대신 하네스 실행 위치(모듈 홈) — 대화가 읽은 파일을 집주인이 연다
+            repo = {"path": (self.harnesses.get(sid) or {}).get("cwd")}
         roots = [Path(r) for r in (repo.get("path"), s["worktree_path"]) if r] + [self.uploads_dir(sid), self.outbox_dir(sid)]
-        base = s["worktree_path"] if s["workspace"] == "worktree" and s["worktree_path"] else repo.get("path", "/")
+        base = s["worktree_path"] if s["workspace"] == "worktree" and s["worktree_path"] else repo.get("path") or "/"
         return filestore.readable(roots, base, raw)
 
     def rename(self, sid: int, title: str, by: str) -> dict:
@@ -930,7 +1041,8 @@ class Engine:
                     prompt = b.joiner.join(msgs)
                     if notes := self.shell_notes.pop(sid, None):  # 앞서 돌린 `!` 명령 결과를 이 턴 앞에(LEADER-740)
                         prompt = "\n\n".join([bang.NOTE, *notes, prompt])
-                    if b.agent and (note := self._title_note(sid)):  # 스킬을 쓰는 코딩 에이전트만(claude·codex·grok·kimi·opencode)
+                    # 스킬을 쓰는 코딩 에이전트만(claude·codex·grok·kimi·opencode) — 스킬이 없는 소속 세션(#571)은 빼고
+                    if b.agent and self.scope_of(sid) == GRIFFIN and (note := self._title_note(sid)):
                         prompt = f"{prompt}\n\n{note}"
                     await b.run_turn(self, sid, prompt, files)
         except asyncio.CancelledError:
@@ -1051,24 +1163,49 @@ class Engine:
             argv += ["--resume", s["claude_name"]] if resume else ["--name", s["claude_name"]]
         return argv
 
+    def _read_argv(self, s: dict, h: dict, resume: bool) -> list[str]:
+        """griffin 밖 소속 세션(#571 3단계)의 한 턴 argv — 서버가 준 하네스(프롬프트·모델·도구)에 읽기 전용 권한을 엔진이 고정해 붙인다:
+        `--restricted`(명령 실행 도구를 빼고 파일 도구를 실행 위치 안으로) · 보이는·허용 도구는 READ_TOOLS 안 · 묻는 권한은 모두 거절(dontAsk) ·
+        설정·MCP·스킬·슬래시 명령·훅을 읽지 않음. 대화는 그리핀처럼 `--name`/`--resume`으로 이어 간다(지난 대화를 글로 붙이지 않는다)."""
+        argv = [
+            *shlex.split(self.cfg.claude_bin), "-p",
+            "--output-format", "stream-json", "--input-format", "stream-json",
+            "--verbose", "--include-partial-messages", "--replay-user-messages",
+            "--restricted", "--tools", ",".join(h["tools"]), "--allowedTools", ",".join(h["tools"]),
+            "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+            "--append-system-prompt", h["prompt"],
+        ]
+        if h["model"]:
+            argv += ["--model", h["model"]]
+        return argv + (["--resume", s["claude_name"]] if resume else ["--name", s["claude_name"]])
+
     async def _drive(self, turn: Turn, prompt: str, resume: bool, may_retry: bool) -> str:
         sid = turn.session_id
         s = self._session(sid)
-        repo = self.store.repo(s["repo_id"])
-        cwd = s["worktree_path"] if s["workspace"] == "worktree" and s["worktree_path"] else repo["path"]
-        env = build_env(dict(os.environ), {
-            "MOONLET_CC_URL": f"http://127.0.0.1:{self.cfg.port}",
-            "MOONLET_CC_HOOK_TOKEN": self.hook_token,
-            "MOONLET_CC_SESSION": str(sid),
-            "MOONLET_CC_TURN": str(turn.id),
-            "MOONLET_CC_PROTECTED": os.pathsep.join(str(p) for p in self.cfg.protected_dirs),
-            "MOONLET_CC_TOOL": str(worker.TOOL),  # 스킬이 부르는 CLI
-            # 훅이 셸 tf 지시를 막는 폴더: moonlet tf와 그 레포의 worktree만(LEADER-688 — 다른 인스턴스는 막지 않는다)
-            "MOONLET_CC_TF_GUARD": os.pathsep.join(tf_guards(str(self.cfg.tf_state_dir.parent), repo["path"], cwd)),
-        })
+        if self.scoped(s):  # 서버 플러그인의 읽기 전용 하네스 — 엔진 창구(MOONLET_CC_*)·tf(TF_*) env를 물려주지 않는다
+            h = self.harnesses.get(sid)
+            if h is None:
+                self._end(turn, {"status": "error", "error": NO_HARNESS})
+                return "done"
+            cwd, argv = h["cwd"], self._read_argv(s, h, resume)
+            env = {k: v for k, v in build_env(dict(os.environ), {}).items() if not k.startswith(READ_ENV_DROP)}
+        else:
+            repo = self.store.repo(s["repo_id"])
+            cwd = s["worktree_path"] if s["workspace"] == "worktree" and s["worktree_path"] else repo["path"]
+            env = build_env(dict(os.environ), {
+                "MOONLET_CC_URL": f"http://127.0.0.1:{self.cfg.port}",
+                "MOONLET_CC_HOOK_TOKEN": self.hook_token,
+                "MOONLET_CC_SESSION": str(sid),
+                "MOONLET_CC_TURN": str(turn.id),
+                "MOONLET_CC_PROTECTED": os.pathsep.join(str(p) for p in self.cfg.protected_dirs),
+                "MOONLET_CC_TOOL": str(worker.TOOL),  # 스킬이 부르는 CLI
+                # 훅이 셸 tf 지시를 막는 폴더: moonlet tf와 그 레포의 worktree만(LEADER-688 — 다른 인스턴스는 막지 않는다)
+                "MOONLET_CC_TF_GUARD": os.pathsep.join(tf_guards(str(self.cfg.tf_state_dir.parent), repo["path"], cwd)),
+            })
+            argv = self._argv(s, resume, turn.fork)
         try:
             proc = await asyncio.create_subprocess_exec(
-                *self._argv(s, resume, turn.fork), cwd=cwd, env=env, start_new_session=True, limit=_STDOUT_LIMIT,
+                *argv, cwd=cwd, env=env, start_new_session=True, limit=_STDOUT_LIMIT,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
         except OSError as e:

@@ -857,7 +857,7 @@ class GriffinApi(private val api: MoonletApi) : GriffinRepository {
     // 3부터 홈이 [최근 대화 | 레포] 두 탭(서버 HOME_RECENT_VERSION — '답을 기다려요' 대신 최근 대화 줄, LEADER-776),
     // 4부터 최근 대화 [+ 새 대화]·레포 줄 [⋮]·[⋮] 시트에 '레포 관리' 없음(서버 HOME_REPO_SHEET_VERSION, LEADER-791)
     override suspend fun list(params: Map<String, String>, q: String): GriffinList =
-        api.griffinList(params.filterKeys { it == "r" || it == "b" || it == "archive" } + (if (q.isBlank()) emptyMap() else mapOf("q" to q)) +
+        api.griffinList(params.filterKeys { it in LIST_PARAMS } + (if (q.isBlank()) emptyMap() else mapOf("q" to q)) +
             ("v" to LIST_VERSION))
 
     // v: 2부터 레포 칩 대신 레포 줄 → 시트, r이 없으면 최근에 일한 레포(서버 NEW_REPO_LINE_VERSION, LEADER-791)
@@ -890,8 +890,11 @@ class GriffinApi(private val api: MoonletApi) : GriffinRepository {
 @Serializable
 internal data class PageFormRequest(val route: String, val params: Map<String, String>, val form: JsonObject, val args: JsonObject)
 
-/** 새 세션 화면이 서버에 넘기는 params(SDUI admin.cc/new와 같다). */
-private val NEW_PARAMS = setOf("r", "b", "m", "p", "tf", "title")
+/** 새 세션 화면이 서버에 넘기는 params(SDUI admin.cc/new와 같다) + 그리핀 메뉴 밖에서 연 화면의 소속(scope·target, #571). */
+private val NEW_PARAMS = setOf("r", "b", "m", "p", "tf", "title", "scope", "target")
+
+/** 목록·보관함이 서버에 넘기는 params: 거르기(r·b·archive) + 소속(tf 모듈 대화 목록이면 scope=tf_module·target=모듈, #571 3단계). */
+private val LIST_PARAMS = setOf("r", "b", "archive", "scope", "target")
 
 private const val LIST_VERSION = "4"
 

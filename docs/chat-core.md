@@ -13,14 +13,14 @@
 |---|---|---|
 | 1 | 이 문서 · 엔진 세션 소속(표 9) · 플러그인 등록 꼴(`chat_plugins.py`) · tf 모듈 하네스 함수(`tf_module.module_harness`) | 없음 |
 | 2 | 그리핀을 공통 기반 위로: `cc_view`의 backend 분기 → capability, 앱 그리핀 부품을 그리핀 메뉴 밖에서도 띄움 | 없음 — 그리핀 그대로 |
-| 3 | tf 모듈 대화를 엔진 세션 + 그리핀 세션 화면으로(아래 "3단계 기준" 표) | tf 모듈 대화 화면 |
+| 3 | tf 모듈 대화를 엔진 세션 + 그리핀 세션 화면으로(아래 "3단계 기준" 표 · "3단계에서 한 것") | tf 모듈 대화 화면 |
 
 ## 지금 구조(1단계 기준 `main`에서 확인)
 
 - `server/moonlet_server/cc.py`: Moonlet 서버가 별도 프로세스인 ccengine을 HTTP로 부르고, 사건 흐름(`/v1/events`)을 받아 화면 주제를 갱신한다.
 - `server/moonlet_server/ccengine/`: 세션·턴·사건 저장(`store.py`, 엔진 전용 `engine.db`), 턴 실행(`runner.py`), backend별 실행(`backends/`).
   - 그리핀 하네스는 `Engine._argv`에 묶여 있다: `worker.base_context`(그리핀 안내) · `worker.plugin_dirs`(스킬) · `worker.mcp_configs` + 엔진 MCP 둘(승인·tf 창구) · `--permission-prompt-tool`(승인 카드) · `--permission-mode acceptEdits`.
-- `server/moonlet_server/tf_module.py`의 `ModuleChat`: 서버가 claude를 직접 한 번씩 띄운다. 대화는 서버 메모리에만 있고(재시작하면 사라짐), 매 질문마다 지난 대화를 글로 붙인다.
+- `server/moonlet_server/tf_module.py`의 `ModuleChat`: 서버가 claude를 직접 한 번씩 띄운다. 대화는 서버 메모리에만 있고(재시작하면 사라짐), 매 질문마다 지난 대화를 글로 붙인다. (3단계에서 엔진 세션으로 옮기고 걷었다.)
 - 화면: 그리핀은 `cc_view.py`(네이티브 화면 데이터)·`ui/screens/cc.py`(SDUI) + 앱 `core/griffin`·`ui/griffin`. 모듈 대화는 `ui/screens/tf.py`(SDUI) 따로.
 
 ## 책임 경계
@@ -65,7 +65,8 @@ flowchart TB
 - 목록: `GET /v1/sessions?scope=&target=`. **`scope`의 기본값은 `griffin`**이다.
   - 그래서 그리핀 홈·최근 대화·질문 뱃지·세션 목록·tf 연결·옆 세션(peers)은 고치지 않아도 griffin 소속만 센다.
   - 엔진 상태(`/v1/health`의 도는 턴 수)는 소속과 상관없이 모두 센다 — 배포 때 "도는 턴 0" 확인이 다른 소속 대화를 놓치지 않는다.
-- 세션 만들기(`POST /v1/sessions`)는 아직 소속을 받지 않는다. 소속만 붙이고 하네스는 그리핀 것으로 도는 세션이 생기면, 화면 권한과 실행 권한이 어긋난다. 소속과 하네스는 3단계에서 함께 받는다.
+- 세션 만들기(`POST /v1/sessions`)는 griffin 밖 소속이면 소속과 하네스를 함께 받는다(3단계). 하네스 없이 소속만 오면 거절한다 — 소속만 붙이고 그리핀 하네스로 도는 세션이 생기면 화면 권한과 실행 권한이 어긋난다.
+- 이벤트 흐름(`/v1/events`)의 줄은 griffin 밖 소속이면 `scope`를 싣는다. 서버는 그 줄을 그리핀 목록 주제·그리핀 알림에 넣지 않고, 그 대화와 그 소속 목록(`admin.cc:scope:<소속>`)만 갱신한다.
 
 ```mermaid
 flowchart LR
@@ -87,8 +88,8 @@ flowchart LR
 | `tools` | 보이고 허용하는 도구 | CLI 기본 + 승인 카드 | `Read`·`Glob`·`Grep` |
 | `mcp`·`skills` | 붙일 MCP·스킬·설정 | 엔진 MCP 둘 + 워커 MCP·스킬 + 레포 `.mcp.json` | 없음(`--strict-mcp-config`·`--setting-sources ""`) |
 | `permission` | 권한 | 승인 카드(`ask` 꼴, 2단계에서 이 칸으로) | `read_only` — 묻는 권한은 모두 거절(`dontAsk`), `--restricted` |
-| `persist` | CLI가 대화 기록을 남기나 | 남김(`--resume`) | 안 남김 — 지난 대화는 글로 붙인다 |
-| `env_drop` | 물려주지 않는 환경 변수 | — | `TF_*` — 대화가 tf 창구에 닿을 길을 두지 않는다 |
+| 대화 잇기 | CLI가 대화 기록을 남기나 | 남김(`--resume`) | 남김(`--resume`, 3단계 — 엔진 세션) · 티켓 맥락은 질문마다 그때 상태로 앞에 붙인다(대화 줄에는 안 보임) |
+| `env_drop` | 물려주지 않는 환경 변수 | — | `TF_*` — 대화가 tf 창구에 닿을 길을 두지 않는다(엔진은 `MOONLET_CC_*`도 뺀다) |
 
 **갱신 정책**: 하네스는 **턴마다 다시 만든다**. 세션에 남기는 것은 소속·대상뿐이다.
 - 세션을 만들 때: 그때의 설정으로 첫 턴을 돈다.
@@ -201,8 +202,21 @@ UX-184 시안 5절 표를 그대로 옮긴다(안 A·B 공통).
 
 이 표를 capability로 쓰면 tf_module은 `input.stop`·`input.queues`·`session.menu`·`row.menu`·`row.swipe`·`list.actions`(보관함만)를 쓰고, `input.attach`·`input.tools`·`input.plus`·`input.bang`·`session.chips`·`session.band`는 쓰지 않는다.
 
-### 3단계에서 함께 할 것(1단계에서 확인한 빈 곳)
+### 3단계에서 한 것(DV-981 — UX-184 안 A, 집주인 결정 UP-247)
 
-- 엔진 세션 만들기가 소속·하네스를 함께 받기. 엔진 `_argv`가 소속의 하네스로 argv를 만들게 한다(그리핀 MCP·스킬·승인 카드가 tf_module 턴에 붙지 않게).
-- 엔진 사건 흐름(`/v1/events`)과 세션 요약에 소속을 싣기. Moonlet 서버의 그리핀 알림·안 읽음·뱃지 갱신이 griffin 소속 사건만 보게.
-- `ModuleChat`의 서버 메모리 대화를 엔진 세션으로 옮기기(대화가 영속되고 재시작 뒤에도 이어진다).
+```mermaid
+flowchart LR
+  M["tf 모듈 화면 ⋮<br/>이 모듈과 대화하기"] -->|"대화 있음"| L["대화 목록<br/>(그리핀 목록 화면)"]
+  M -->|"대화 없음"| N["새 대화<br/>(그리핀 새 대화 화면)"]
+  L -->|"줄"| S["대화<br/>(그리핀 대화 화면)"]
+  L -->|"+ 새 대화"| N
+  N -->|"보내기 → 세션 열림"| S
+```
+
+- **엔진**: 소속 세션은 하네스를 받아 `runner._read_argv`로 돈다 — 도구는 `READ_TOOLS`(Read·Glob·Grep) 안, `--restricted`·`dontAsk`, 설정·MCP·스킬·훅 없음,
+  `TF_*`·`MOONLET_CC_*` env 없음. 하네스는 메모리라 엔진을 다시 켜면 다음 메시지가 다시 싣는다(서버는 늘 싣는다). 첨부·`!`·다시 답하기·worktree·tf 잇기는 엔진도 거절한다.
+- **서버**: `chat_plugins`에 `tf_module`(칸 = 중지·대기열·세션 ⋮·줄 ⋮·밀어서 보관·보관함) 등록. 목록·새 대화·열기·하네스는 `tf_chat`.
+  대화 화면은 `cc_view.view`가 소속 플러그인의 칸·글(앱 바 아래 줄 `읽기만 해요 · <모델>`, 상태 글 답하는 중·답 끝)로 만든다.
+- **앱**: 렌더러 27부터 모듈 화면 ⋮가 tf 스택에 그리핀 목록·새 대화를 연다. 26 이하 앱은 옛 `tf/module/chat`(업데이트 안내).
+- 서버 메모리의 옛 대화(`ModuleChat`)는 걷었다. 옮기지 않고 새로 시작한다.
+- 모듈 스킬은 대화에 싣지 않았다(읽기 전용 하네스에 필요한 값은 `module show`로 다 온다) — 위 "다시 볼 조건" 그대로.

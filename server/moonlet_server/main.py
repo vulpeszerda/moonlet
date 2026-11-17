@@ -22,7 +22,6 @@ from .release_queue import ReleaseQueue
 from .routers import admin, app_updates, auth, cc as cc_router, claude, features, me, messages, studio, tf as tf_router, ui, usage, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier
 from .tf import TfCli, TfWatcher
-from .tf_module import ModuleChat
 from .tools import StudioWatcher, ToolCli
 from .usage import UsageMiddleware, UsageRecorder
 from .usage_rollup import UsageRollup
@@ -81,7 +80,6 @@ def create_app(
             settings.claude_bin, settings.claude_config_dir, settings.claude_login_ttl_seconds
         )
         app.state.tf = TfCli(settings)
-        app.state.tf_chat = ModuleChat(settings, app.state.tf, app.state.hub)  # 모듈과 읽기 전용 대화(LEADER-733)
         app.state.cc = EngineClient(settings)
         # 그리핀이 보낸 지시의 보고·결정은 그 대화로 돌려보낸다(AR-32) — 그래서 tf watch가 엔진 손님을 쥔다
         # 보낸 notice 알림을 기억했다가 해결되면(화면을 엶·결정에 답함) 모든 기기에서 지운다(LEADER-512)

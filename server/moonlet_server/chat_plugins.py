@@ -4,12 +4,12 @@
     서버 화면 데이터는 이 선언으로 칸을 채우거나 비우고, 앱은 빈 칸을 그리지 않을 뿐 기능 이름으로 나누지 않는다.
     서버 실행 권한도 같은 선언을 따른다 — 숨기기만으로 막지 않는다.
   - 서버 안 등록형이다. 동적 로딩은 하지 않는다. 플러그인 더하기 = 아래 `PLUGINS`에 한 줄.
-  - 2단계부터 그리핀 대화 화면 데이터(cc_view)가 이 선언을 읽는다(cc_view.slots). 등록한 플러그인은 아직 `griffin` 하나다.
+  - 2단계부터 그리핀 대화 화면 데이터(cc_view)가 이 선언을 읽는다(cc_view.slots).
+  - 3단계에 `tf_module`(tf 모듈 대화)을 등록했다. 소속별 목록·새 대화·하네스는 `tf_chat`이 만든다.
 """
 
-import os
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 GRIFFIN = "griffin"  # ccengine store.GRIFFIN과 같은 값 — 소속 줄이 없는 세션
@@ -26,9 +26,14 @@ SLOTS = (
 
 @dataclass(frozen=True)
 class ChatPlugin:
+    """place·status_words·row_words는 기능별 화면 몫의 글(docs/chat-core.md "책임 경계") — 앱 바 아래 줄의 맥락 글(session.place 칸이
+    없는 소속), 대화 상태 글(엔진 상태 → 글), 목록 줄 아래 줄 앞의 상태 글(목록 표시 → 글). 없으면 그리핀 글 그대로."""
     scope: str
     label: str
     capabilities: frozenset[str]
+    place: Callable[[dict], str] | None = None
+    status_words: Mapping[str, str] = field(default_factory=dict)
+    row_words: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         unknown = self.capabilities - set(SLOTS)
@@ -40,8 +45,26 @@ class ChatPlugin:
 
 
 # 그리핀은 모든 칸을 쓴다. backend마다 값이 없는 칸(OpenRouter 채팅에 브랜치 칩 없음 등)은 cc_view.slots가 한 곳에서 뺀다.
+# tf 모듈 대화(3단계, UX-184 시안 5절 표 — 집주인 결정 UP-247 안 A)는 중지·대기열·세션 ⋮(제목·보관)·줄 ⋮·밀어서 보관·보관함만 쓴다.
+# 첨부·모델·브랜치 칩·[+]·`!`·대화 링크·맥락 글·칩 줄·tf 띠·다시 답하기·예약은 없다. 앱 바 아래 줄은 플러그인 글(tf_chat.place)이다.
+TF_MODULE_SLOTS = frozenset({"input.stop", "input.queues", "session.menu", "row.menu", "row.swipe", "list.actions"})
+
+
+def module_model(model: str | None) -> str:
+    """tf 모듈 대화가 쓰는 모델 글(모듈 agent.toml model — backend가 claude가 아니면 CLI 기본)."""
+    return model or "CLI 기본 모델"
+
+
+def tf_place(s: dict) -> str:
+    """tf 모듈 대화의 앱 바 아래 줄 맥락 글: 읽기 전용임을 늘 보이게(옛 화면의 '읽기만 해요' 알약을 옮김, UX-184)."""
+    return f"읽기만 해요 · {module_model(s.get('model'))}"
+
+
 PLUGINS: dict[str, ChatPlugin] = {p.scope: p for p in (
     ChatPlugin(GRIFFIN, "그리핀", frozenset(SLOTS)),
+    ChatPlugin(TF_MODULE, "tf 모듈 대화", TF_MODULE_SLOTS, place=tf_place,
+               status_words={"running": "답하는 중", "queued": "기다리는 중", "idle": "답 끝"},
+               row_words={"running": "답하는 중", "unread": "안 읽음", "error": "오류"}),
 )}
 
 
@@ -59,7 +82,9 @@ class Harness:
     """세션 하나가 돌 환경. 턴마다 다시 만든다(갱신 정책: 바뀐 설정은 다음 턴부터) — 세션에 남기는 것은 소속·대상뿐.
 
     permission: "read_only"(보이는 도구·허용 도구 = tools, 묻는 권한은 모두 거절) — 지금 계약은 이것 하나다.
-    그리핀의 쓰기 하네스(승인 카드·MCP·스킬)는 아직 엔진 `Engine._argv`에 있다(2단계에서 이 꼴로)."""
+    3단계부터 griffin 밖 소속 세션은 엔진(ccengine)이 돈다: 서버는 [payload]를 메시지마다 싣고, 엔진이 읽기 전용 argv를 고정해 만든다
+    (`runner._read_argv` — MCP·스킬·설정·훅 없음, 엔진 창구·TF_* env 없음, 대화는 CLI 세션으로 이어 간다).
+    그리핀의 쓰기 하네스(승인 카드·MCP·스킬)는 엔진 `Engine._argv`에 그대로 있다."""
 
     prompt: str  # CLI 기본 시스템 프롬프트 뒤에 덧붙이는 글
     backend: str  # 한 턴을 도는 CLI(지금 "claude"만)
@@ -69,24 +94,10 @@ class Harness:
     permission: str = "read_only"
     mcp: tuple[str, ...] = ()  # 붙일 MCP 설정 파일 — 비면 하나도 안 붙인다(레포 .mcp.json 포함)
     skills: bool = False  # 사용자·프로젝트 설정·스킬·슬래시 명령을 읽나
-    persist: bool = False  # CLI가 대화 기록을 남기나(남기지 않으면 지난 대화는 서버가 글로 붙인다)
-    env_drop: tuple[str, ...] = ()  # 물려주지 않는 환경 변수 접두어
+    env_drop: tuple[str, ...] = ()  # 물려주지 않는 환경 변수 접두어(엔진은 TF_*·MOONLET_CC_*를 늘 뺀다)
 
-    def claude_argv(self, claude_bin: str) -> list[str]:
-        """한 번 묻고 JSON 답을 받는 claude argv(프롬프트는 stdin)."""
-        if self.backend != "claude" or self.permission != "read_only" or self.mcp or self.skills or self.persist:
-            raise ValueError("지금은 읽기 전용 claude 하네스만 argv로 만든다")
-        argv = [
-            claude_bin, "-p", "--output-format", "json",
-            "--restricted", "--tools", ",".join(self.tools), "--allowedTools", *self.tools,
-            "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config",
-            "--no-session-persistence", "--disable-slash-commands",
-            "--append-system-prompt", self.prompt,
-        ]
-        if self.model:
-            argv += ["--model", self.model]
-        return argv
-
-    def env(self, base: Mapping[str, str] | None = None) -> dict[str, str]:
-        base = os.environ if base is None else base
-        return {k: v for k, v in base.items() if not k.startswith(self.env_drop)}
+    def payload(self) -> dict:
+        """엔진 `POST /v1/sessions`·`/messages`의 harness 몸통. 읽기 전용 claude 하네스만 — 엔진도 같은 검사를 한다."""
+        if self.backend != "claude" or self.permission != "read_only" or self.mcp or self.skills:
+            raise ValueError("지금은 읽기 전용 claude 하네스만 엔진에 싣는다")
+        return {"prompt": self.prompt, "model": self.model, "cwd": str(self.cwd), "tools": list(self.tools)}

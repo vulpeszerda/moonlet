@@ -354,6 +354,34 @@ SHELL_EVENTS = [
     _ev(8, "text", {"text": "레포 맨 위에는 `client`·`server`·`docs`·`scripts` 폴더와 `CLAUDE.md`·`README.md`가 있어요."}, 25),
     _ev(9, "turn_end", {"status": "ok", "duration_ms": 4100, "context_tokens": 20000, "context_window": 262144}, 25),
 ]
+# tf 모듈 대화(#571 3단계, UX-184 시안 A-1·A-3): 레포 없는 claude 세션 · 소속 tf_module · 대상 = 시험 tf 노드의 /DV.
+# 그리핀 목록(SESSIONS)에는 넣지 않는다 — 엔진 목록 기본이 griffin이라 그리핀 그림이 그대로다. FakeEngine.scoped_에 넣어 쓴다.
+TF_MODULE_TARGET = "tftf:/:/DV"
+
+
+def _tf_chat(sid, title, status, ago, target=TF_MODULE_TARGET, **kw):
+    return {**_s(sid, title, status, "", ago, **kw), "repo_id": 0, "repo_name": None, "repo_path": None, "model": "opus",
+            "scope": "tf_module", "target": target}
+
+
+TF_CHAT_RUNNING = _tf_chat(31, "요즘 일 정리", "running", 5)
+TF_CHAT_UNREAD = _tf_chat(32, "DV-938은 왜 멈췄어?", "idle", 7200, unread=True)
+TF_CHAT_OLD = _tf_chat(35, "지난주 보고 다시 보기", "idle", 86400 * 3)
+TF_CHAT_ARCHIVED = _tf_chat(33, "옛 대화", "closed", 86400 * 9)
+TF_CHAT_OTHER = _tf_chat(34, "UX와 대화", "idle", 60, target="tftf:/:/UX")  # 다른 모듈 — DV 목록에 섞이지 않는다
+TF_CHATS = [TF_CHAT_RUNNING, TF_CHAT_UNREAD, TF_CHAT_OLD, TF_CHAT_ARCHIVED, TF_CHAT_OTHER]
+TF_CHAT_EVENTS = [  # 세션 32: 읽기 도구 줄 · 답 · 턴 끝(엔진 이벤트 꼴 그대로 — 맥락은 대화 줄에 없다)
+    _ev(1, "user", {"text": "DV-938은 왜 멈췄어? 명세가 없어서야?"}, 32),
+    _ev(2, "turn_start", {"model": "claude-opus-5-5", "claude_session_id": "u32", "asked": "opus"}, 32),
+    _ev(3, "tool", {"id": "r1", "name": "Read", "summary": "MODULE.md"}, 32),
+    _ev(4, "tool_result", {"id": "r1", "ok": True, "summary": "# DV 플레이북"}, 32),
+    _ev(5, "tool", {"id": "r2", "name": "Grep", "summary": "UX 명세"}, 32),
+    _ev(6, "tool_result", {"id": "r2", "ok": True, "summary": "skills/moonlet-fix/SKILL.md:42"}, 32),
+    _ev(7, "text", {"text": "네. DV-938은 화면이 바뀌는 일이라 **LEADER-734** 규칙대로 UX 명세를 기다리며 멈췄어요.\n\n"
+                            "- 명세가 오면 /UX가 새 티켓으로 다시 보내요.\n- 그 전에는 제가 짐작해서 만들지 않아요."}, 32),
+    _ev(8, "turn_end", {"status": "ok", "duration_ms": 9000, "context_tokens": 30000, "context_window": 200000}, 32),
+]
+
 CATALOG = [
     {"id": "anthropic/claude-sonnet-5", "name": "Anthropic: Claude Sonnet 5", "context_length": 200000, "vision": True},
     {"id": "deepseek/deepseek-chat", "name": "DeepSeek: DeepSeek V3", "context_length": 163840, "vision": False},
@@ -433,11 +461,15 @@ class FakeEngine:
     def delete_repo(self, repo_id):
         self._go("delete_repo", repo_id)
 
-    def sessions(self, status=None, limit=50, repo_id=None, backend=None):
-        self._go("sessions", status)
-        rows = [s for s in [*SESSIONS, CHAT_SESSION] if status is None or (s["status"] == "closed") == (status == "closed")]
+    # 소속 세션(#571 3단계) — 기본은 없다. 시험이 tf_module 세션을 넣는다(엔진처럼 목록 기본은 griffin만)
+    scoped_: list = []
+
+    def sessions(self, status=None, limit=50, repo_id=None, backend=None, scope=None, target=None):
+        self._go("sessions", status, *([scope] if scope else []))
+        rows = [s for s in [*SESSIONS, CHAT_SESSION, *self.scoped_] if status is None or (s["status"] == "closed") == (status == "closed")]
         rows = [s for s in rows if (repo_id is None or s["repo_id"] == repo_id)
-                and (backend is None or (s.get("backend") or "claude") == backend)]
+                and (backend is None or (s.get("backend") or "claude") == backend)
+                and (s.get("scope") or "griffin") == (scope or "griffin") and (target is None or s.get("target") == target)]
         return rows[:limit]
 
     def backends(self):
@@ -511,7 +543,8 @@ class FakeEngine:
         self._go("session", sid)
         s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
                               TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION, OPENCODE_SESSION, BG_SESSION, SCHED_SESSION,
-                              TF_BAND_SESSION, TF_BAND_ASK_SESSION, LONG_SESSION, CODEX_SESSION, REGEN_FAIL_SESSION, SHELL_SESSION]
+                              TF_BAND_SESSION, TF_BAND_ASK_SESSION, LONG_SESSION, CODEX_SESSION, REGEN_FAIL_SESSION, SHELL_SESSION,
+                              *self.scoped_]
                   if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
@@ -579,6 +612,8 @@ class FakeEngine:
             return REGEN_FAIL_EVENTS[-limit:]
         if sid == 25:
             return SHELL_EVENTS[-limit:]
+        if sid == 32:
+            return TF_CHAT_EVENTS[-limit:]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)
@@ -589,8 +624,8 @@ class FakeEngine:
                     _ev(3, "turn_end", {"status": "ok", "cost_usd": 0.02, "duration_ms": 5100, "num_turns": 1}, 1)]
         return EVENTS[-limit:]
 
-    def send(self, sid, text, files=None, cid=None):
-        self._go("send", sid, text, files or [], *([cid] if cid else []))
+    def send(self, sid, text, files=None, cid=None, **extra):
+        self._go("send", sid, text, files or [], *([cid] if cid else []), *([extra] if extra else []))
         return {"queued": False}
 
     def upload(self, sid, name, mime, data):

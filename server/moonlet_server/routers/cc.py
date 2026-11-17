@@ -27,7 +27,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from .. import cc, cc_view
+from .. import cc, cc_view, tf_chat
 from ..deps import CurrentUser, SessionDep
 from ..models import User, UserStatus
 from ..ui.registry import UiError
@@ -111,13 +111,15 @@ async def session_list(user: CurrentUser, session: SessionDep, request: Request,
     v는 앱이 아는 목록 모양 — HOME_MENU_VERSION 이상이면 레포 목록 상단 바를 [⋮] 시트·fab로 준다(LEADER-755),
     HOME_RECENT_VERSION 이상이면 '답을 기다려요' 대신 최근 대화 탭 줄을 준다(LEADER-776),
     HOME_REPO_SHEET_VERSION 이상이면 최근 대화 [+ 새 대화]·레포 줄 [⋮]을 주고 [⋮] 시트의 '레포 관리'를 뺀다(LEADER-791).
-    scope·target은 그리핀 메뉴 밖에서 연 목록의 소속(#571) — 지금은 griffin만(cc_view.only_griffin).
+    scope·target은 그리핀 메뉴 밖에서 연 목록의 소속(#571) — tf_module이면 그 모듈의 대화 목록·보관함(tf_chat), 모르는 소속은 거절.
     옛 앱·기존 그리핀은 이 길을 부르지 않는다(SDUI 목록 그대로)."""
     _owner(user)
     params = {"r": str(r)} if r is not None else {"b": b} if b else {}
     ctx = cc_view.list_context(user, session, request.app, params, archive)
     request.state.usage = ("screen", ctx.route, "native")
     try:
+        if scope == tf_chat.SCOPE:
+            return await run_in_threadpool(tf_chat.sessions, ctx, target, archive, q)
         cc_view.only_griffin(scope)
         if archive:
             return await run_in_threadpool(cc_view.archived, ctx, r, b, q)
@@ -131,15 +133,20 @@ async def session_list(user: CurrentUser, session: SessionDep, request: Request,
 
 @router.get("/new")
 async def new_session(user: CurrentUser, session: SessionDep, request: Request, r: int | None = None, b: str | None = None,
-                      m: str | None = None, p: str | None = None, tf: str | None = None, title: str | None = None, v: int = 1) -> dict:
+                      m: str | None = None, p: str | None = None, tf: str | None = None, title: str | None = None, v: int = 1,
+                      scope: str | None = None, target: str | None = None) -> dict:
     """그리핀 알파의 새 세션 화면 데이터(DV-804, cc_view.new_view). 동작은 SDUI 액션(route admin.cc/new)을 그대로 쓴다.
     v는 앱이 아는 모양 — NEW_REPO_LINE_VERSION 이상이면 레포 칩 대신 레포 줄(시트로 고르기, LEADER-791).
+    scope·target: tf_module이면 그 모듈과의 새 대화(tf_chat.new — 보내기는 POST /api/cc/sessions에 소속을 실어).
     옛 앱·기존 그리핀은 이 길을 부르지 않는다(SDUI 화면 그대로)."""
     _owner(user)
     params = {k: str(v) for k, v in (("r", r), ("b", b), ("m", m), ("p", p), ("tf", tf), ("title", title)) if v is not None}
     ctx = cc_view.new_context(user, session, request.app, params)
     request.state.usage = ("screen", cc_view.NEW_ROUTE, "native")
     try:
+        if scope == tf_chat.SCOPE:
+            return await run_in_threadpool(tf_chat.new, ctx, target)
+        cc_view.only_griffin(scope)
         return await run_in_threadpool(cc_view.new_view, ctx, v >= cc_view.NEW_REPO_LINE_VERSION)
     except UiError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
@@ -243,7 +250,8 @@ async def start_session(body: StartRequest, user: CurrentUser, session: SessionD
     ctx = cc_view.new_context(user, session, request.app, {})
     request.state.usage = ("action", cc_view.NEW_ROUTE, "start")
     try:
-        out = await run_in_threadpool(cc_view.start_session, ctx, body.model_dump())
+        start = tf_chat.start if body.scope == tf_chat.SCOPE else cc_view.start_session
+        out = await run_in_threadpool(start, ctx, body.model_dump())
     except UiError as e:
         raise HTTPException(getattr(e, "status", status.HTTP_400_BAD_REQUEST), str(e)) from None
     await _announce(request, ctx)

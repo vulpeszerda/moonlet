@@ -19,7 +19,7 @@ from sqlalchemy import select
 from ... import claude_quota, tf, tf_module
 from ...cc import EngineError, EngineOff
 from ...models import User, UserStatus
-from ..compat import ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER, LINK_RENDERER, SHEET_RENDERER
+from ..compat import ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER, LINK_RENDERER, SHEET_RENDERER, TF_CHAT_RENDERER
 from ..nodes import (
     FORM_WIDTH, back, badge, button, call, card, checkbox, chips, column, composer, copy, divider, empty_state, icon, icon_button,
     icon_item, image, image_picker, keyed, list_item, navigate, open_menu, open_url, reload, row, screen, section, sheet, spacer, status, text,
@@ -848,14 +848,16 @@ def module_screen(ctx: UiContext) -> dict:
 def _module_menu(ctx: UiContext, node: tf.Node, addr: str, name: str) -> list | None:
     """모듈 상세(LEADER-733): 설정·프롬프트 보기와 읽기 전용 대화는 자주 쓰는 길이 아니라 앱 바 ⋮ 바텀시트 뒤에 둔다(UP-236).
     모듈 글과 Claude 계정은 집주인 것이라 집주인에게만. 엔진 몫 주소(@await 등)는 홈·프롬프트가 없어 뺀다.
-    바텀시트를 못 그리는 옛 앱에는 ⋮를 달지 않는다(따로 메뉴 화면을 두지 않음)."""
+    바텀시트를 못 그리는 옛 앱에는 ⋮를 달지 않는다(따로 메뉴 화면을 두지 않음).
+    "이 모듈과 대화하기"(#571 3단계, UP-247 안 A): 그리핀 화면을 tf 스택에 그리는 앱은 누를 때 그 모듈의 대화 목록(대화가 없으면 새 대화)을 연다
+    (chat_open — 누른 때의 대화 수로 고른다). 옛 앱은 옛 화면(업데이트 안내)으로."""
     if not (ctx.user.is_owner and addr.startswith("/")) or ctx.client_version < SHEET_RENDERER:
         return None
+    talk = call("chat_open") if ctx.client_version >= TF_CHAT_RENDERER else navigate("tf/module/chat", node=node.id, addr=addr)
     menu = sheet(name, card(
         icon_item("설정·프롬프트 보기", "description", supporting="모델·받는 일·역할 문서를 봐요",
                   action=navigate("tf/module/info", node=node.id, addr=addr)),
-        icon_item("이 모듈과 대화하기", "chat", supporting="일할 때와 같은 규칙으로 묻고 답해요 · 읽기만 해요",
-                  action=navigate("tf/module/chat", node=node.id, addr=addr)),
+        icon_item("이 모듈과 대화하기", "chat", supporting="일할 때와 같은 규칙으로 묻고 답해요 · 읽기만 해요", action=talk),
         padding="none", spacing="none",
     ))
     return [icon_button("more_vert", menu, description="모듈 메뉴")]
@@ -927,6 +929,16 @@ def _closed_tickets(ctx: UiContext, node: tf.Node, addr: str, want: int) -> tupl
     except tf.TfError:
         return None if not out else (out, False)
     return out, True
+
+
+@ui_action("tf/module", "chat_open")
+def module_chat_open(ctx: UiContext) -> list:
+    """⋮ "이 모듈과 대화하기"(#571 3단계, UP-247 안 A): 그 모듈의 대화 목록 — 대화가 하나도 없으면 바로 새 대화(tf_chat.entry).
+    tf 스택에 쌓으니 뒤로 가면 이 모듈 화면이다."""
+    from ... import tf_chat  # tf_chat이 이 화면 모듈을 쓴다(순환을 피해 여기서)
+    node, addr = _owner_module(ctx)
+    route, params = tf_chat.entry(ctx, node, addr)
+    return [navigate(route, **params)]
 
 
 @ui_action("tf/module", "pausing")
@@ -1136,75 +1148,20 @@ def module_doc_screen(ctx: UiContext) -> dict:
     )
 
 
-CHAT_EXAMPLES = ("요즘 뭐 하고 있어?", "가장 최근에 끝낸 일은 어떻게 처리했어?")
-
-
-def _chat_bubble(name: str, msg: dict):
-    mine, err = msg["role"] == "me", msg["role"] == "error"
-    head = " · ".join([("나" if mine else "오류" if err else name), _clock(msg["at"])])
-    value = msg["text"]
-    fg = "status_blocked_text" if err else "on_accent_soft" if mine else "text"
-    body = md.blocks(value) if "\n" in value.strip() else [text(md.inline(value), style="body_medium", color=fg)]
-    return _thread_item(head, column(*body, spacing="xs", radius="lg", padding=["sm", "md"],
-                                     bg="status_blocked_bg" if err else "accent_soft" if mine else "surface"), mine)
-
-
 @ui_screen("tf/module/chat")
 def module_chat_screen(ctx: UiContext) -> dict:
+    """옛 앱(렌더러 26 이하)의 모듈 대화 입구(#571 3단계). 대화는 이제 세션 엔진에 남는 그리핀식 대화라 옛 앱은 그리지 못한다 —
+    업데이트 안내만 보인다(UX-184 '옛 앱' 두 길 중 작은 쪽). 메모리에만 있던 옛 대화는 옮기지 않았다."""
     node, addr = _owner_module(ctx)
-    names = _names(ctx, node)
-    name = _who(names, addr)
-    conv = ctx.app.state.tf_chat.get(ctx.user.id, node.id, addr)
-    info = _info(ctx, node, addr)
-    model = info.model or "CLI 기본 모델"
-    intro = column(
-        _pill("읽기만 해요"),
-        text(f"{name}{_josa(name, '이')} 일할 때와 같은 규칙·모델({model})로 답해요.", style="body_small", color="on_surface_variant"),
-        text("파일·티켓은 바꾸지 못해요.", style="body_small", color="on_surface_variant"),
-        info.backend != "claude" and text(f"이 모듈은 {info.backend}로 일하지만 대화는 Claude로 해요.", style="body_small", color="error"),
-        spacing="xs", bg="surface", radius="lg", padding="lg", width="fill",
-    )
-    entries = [_chat_bubble(name, m) for m in conv.messages]
-    waiting = conv.busy and _thread_item(name, row(_dot("live"), text("생각하는 중…", style="body_small", color="text_muted"),
-                                                   spacing="sm", align="center", padding=["sm", "md"]))
-    examples = not conv.messages and column(
-        text("이렇게 물어볼 수 있어요", style="label_medium", color="on_surface_variant"),
-        *[button(q, call("send", text=q), variant="outlined") for q in CHAT_EXAMPLES],
-        spacing="xs", padding=["none", "xs"],
-    )
-    chat = ctx.client_version >= COMPOSER_RENDERER
-    old_input = not chat and row(
-        text_field("text", placeholder=f"{name}에게 묻기 · 읽기만 해요", multiline=True, weight=1),
-        icon_button("send", call("send"), description="보내기"),
-        spacing="xs", align="center", width="fill",
-    )
+    name = _who(_names(ctx, node), addr)
     return screen(
         f"{name}{_josa(name, '와')} 대화",
-        intro, examples, *entries, waiting, old_input,
-        actions=[icon_button("add", call("reset", confirm="대화를 지우고 새로 시작할까요?"), description="새 대화")] if conv.messages else None,
-        topics=[tf_module.topic(node.id, addr)],
-        **({"composer": composer("text", call("send"), placeholder=f"{name}에게 묻기 · 읽기만 해요", disabled=conv.busy,
-                                 hint="답을 기다리는 중이에요" if conv.busy else None),
-            "stick_bottom": True} if chat else {}),
+        empty_state("chat", "앱을 업데이트하면 대화를 쓸 수 있어요"),
+        text("모듈과의 대화가 그리핀처럼 여러 개를 두고 이어 가는 대화로 바뀌었어요. 새 앱으로 업데이트해 주세요.",
+             style="body_small", color="on_surface_variant", padding=["none", "xs"]),
+        topics=[f"tf:{node.id}"],
         bg=GROUPED,
     )
-
-
-@ui_action("tf/module/chat", "send")
-def module_chat_send(ctx: UiContext) -> None:
-    node, addr = _owner_module(ctx)
-    question = (ctx.text("text") or str(ctx.arg("text", "") or "")).strip()
-    if not question:
-        raise UiError("물어볼 내용을 적어 주세요")
-    chat = ctx.app.state.tf_chat
-    _tf(chat.ask, ctx.user.id, node, addr, question[:4000])
-    ctx.after.append(lambda: chat.start(ctx.user.id, node, addr))
-
-
-@ui_action("tf/module/chat", "reset")
-def module_chat_reset(ctx: UiContext) -> None:
-    node, addr = _owner_module(ctx)
-    _tf(ctx.app.state.tf_chat.reset, ctx.user.id, node.id, addr)
 
 
 # ---- 지난 보고·결정(moonlet #152) ----
