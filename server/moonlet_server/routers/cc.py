@@ -5,7 +5,7 @@
 어느 경로까지 줄지(세션 레포·worktree·올린 파일 폴더 안, 50MB까지)는 엔진이 판단한다.
 
 네이티브 대화 화면(집주인 지시 LEADER-704, `cc_view.py`) — 노드 없이 데이터만:
-  GET  /api/cc/sessions/{sid}?pages=N        → 대화 화면 데이터. 앱은 응답 topics의 웹소켓 ui 알림을 받으면 다시 부른다.
+  GET  /api/cc/sessions/{sid}?pages=N[&since=seq&have=h,h…] → 대화 화면 데이터. 앱은 응답 topics의 웹소켓 ui 알림을 받으면 다시 부른다.
   POST /api/cc/sessions/{sid}/op/{name} {args} → SDUI 대화 화면과 같은 액션 함수 → {toast?, undo?, back?, file?, text?, state?}
     state: 멈추기·답하기·칩 같은 동작 뒤 바뀐 상태(cc_view.head — 상단 바·지금 턴·질문·입력창, DV-1080). 앱은 화면 전체를 다시 받지 않는다
   GET  /api/cc/list[?r=|b=][&q=][&archive=1][&v=2] → 레포 목록 / 세션 목록 / 보관함 데이터(LEADER-724 4, DV-804 · v=2 홈 [⋮] LEADER-755)
@@ -18,11 +18,11 @@
 
 import mimetypes
 from pathlib import PurePath
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -31,11 +31,14 @@ from starlette.background import BackgroundTask
 from .. import cc, cc_view, tf_chat
 from ..deps import CurrentUser, SessionDep
 from ..models import User, UserStatus
+from ..ui import delta
 from ..ui.registry import UiError
 
 router = APIRouter(prefix="/api/cc", tags=["cc"])
 # 브라우저가 열어 보여 줄 수 있는 것만 inline — 그 밖은 내려받기
 INLINE = ("image/", "text/", "application/pdf", "application/json")
+# 대화 데이터 have(쉼표로 이은 12자 지문) 길이 — SDUI have와 같은 줄 수(delta.HAVE_MAX)까지
+HAVE_CHARS = 13 * delta.HAVE_MAX
 
 
 @router.get("/file")
@@ -310,15 +313,16 @@ async def small_page_form(body: PageForm, user: CurrentUser, session: SessionDep
 
 @router.get("/sessions/{sid}")
 async def session_view(sid: int, user: CurrentUser, session: SessionDep, request: Request, pages: int = 1,
-                       since: int | None = None) -> dict:
+                       since: int | None = None, have: Annotated[str, Query(max_length=HAVE_CHARS)] = "") -> dict:
     """대화 화면 데이터. 엔진·tf를 부르므로 스레드에서 만든다(웹소켓 루프를 막지 않게).
-    since(앞서 받은 데이터의 seq)를 주면 대화 줄은 바뀐 것만 싣는다(DV-782) — 주지 않는 앱은 지금처럼 전체."""
+    since(앞서 받은 데이터의 seq)를 주면 대화 줄은 바뀐 것만 싣는다(DV-782) — 주지 않는 앱은 지금처럼 전체.
+    have(앱이 가진 줄의 지문 h를 쉼표로)를 함께 주면 지금 턴 줄도 같은 것은 same(LEADER-880) — 안 주는 옛 앱은 지금처럼."""
     _owner(user)
     # 이용 기록은 SDUI 대화 화면과 같은 route, detail "native" — 옛 SDUI 화면을 언제 걷을지 이 기록으로 본다
     request.state.usage = ("screen", cc_view.ROUTE, "native")
     ctx = cc_view.context(user, session, request.app, sid, {"pages": str(pages)})
     try:
-        out = await run_in_threadpool(cc_view.view, ctx, sid, pages, since)
+        out = await run_in_threadpool(cc_view.view, ctx, sid, pages, since, frozenset(filter(None, have.split(","))))
     except cc.EngineError as e:
         raise HTTPException(e.status if 400 <= e.status < 500 else status.HTTP_502_BAD_GATEWAY, e.detail) from None
     except UiError as e:

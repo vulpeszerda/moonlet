@@ -16,6 +16,9 @@ import kotlinx.serialization.json.JsonObject
 /** 이 앱이 아는 데이터 판. 서버가 더 큰 판을 주면 화면이 SDUI로 돌아간다(그럴 일이 생기면 서버가 판을 올린다). */
 const val GRIFFIN_VIEW_VERSION = 1
 
+/** 다시 물을 때 보낼 지문 수(주소 길이 약 2.6KB까지 — [GriffinView.have]). */
+internal const val HAVE_MAX = 200
+
 /**
  * 누르면 할 일 — 셋 중 하나: [route]+[params](앱 안 화면 열기) · [op]+[args](동작, [confirm]이면 먼저 묻기) · [copy](클립보드, [message] 알림) · [url](바깥 주소).
  */
@@ -111,6 +114,8 @@ data class ChatItem(
     @SerialName("do") val action: GriffinDo? = null,
     /** 내 말 줄: 앱이 보낼 때 붙인 id(LEADER-775). 띄워 둔 말풍선을 이 줄로 맞춰 걷는다. */
     val cid: String? = null,
+    /** 줄 내용의 지문(SDUI와 같은 방식, AR-41). 다시 물을 때 [GriffinView.have]로 보내면 같은 줄은 [same]으로 온다(LEADER-880). 옛 서버는 null. */
+    val h: String? = null,
 )
 
 @Serializable
@@ -719,6 +724,9 @@ data class GriffinView(
         return copy(delta = false, items = items)
     }
 
+    /** 다시 물을 때 since와 함께 보낼, 가진 줄의 지문(뒤에서 [HAVE_MAX]개 — 서버가 다시 보내는 줄은 마지막 턴이라 뒤쪽이면 된다). */
+    fun have(): List<String> = items.mapNotNull { it.h }.takeLast(HAVE_MAX)
+
     /** 동작 응답의 바뀐 상태([GriffinHead])로 대화 줄 밖의 칸을 바꾼 것(DV-1080). 대화 줄·띠·seq는 그대로다. */
     fun withHead(h: GriffinHead): GriffinView = copy(
         title = h.title, subtitle = h.subtitle, status = h.status, closed = h.closed, stoppable = h.stoppable, live = h.live, asks = h.asks,
@@ -883,6 +891,8 @@ interface GriffinRepository : ChatBackend {
 
 class GriffinApi(private val api: MoonletApi) : GriffinRepository {
     override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = api.griffinSession(sid, pages, since)
+
+    override suspend fun view(sid: Int, pages: Int, since: Int?, have: List<String>): GriffinView = api.griffinSession(sid, pages, since, have)
 
     override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = api.griffinOp(sid, name, OpRequest(args))
 

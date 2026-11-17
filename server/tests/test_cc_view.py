@@ -321,8 +321,63 @@ def merge(old: list[dict], got: list[dict]) -> list[dict] | None:
     return out
 
 
-def since(client, headers, sid, seq):
-    return client.get(f"/api/cc/sessions/{sid}", params={"since": seq}, headers=headers).json()
+def since(client, headers, sid, seq, have=None):
+    params = {"since": seq, **({"have": ",".join(have)} if have is not None else {})}
+    return client.get(f"/api/cc/sessions/{sid}", params=params, headers=headers).json()
+
+
+def test_have_sends_only_lines_whose_fingerprint_changed(client):
+    """앱이 가진 줄의 지문 h를 have로 주면 지금 턴 줄도 같은 것은 same — 내용이 오는 줄은 새 key거나 내용이 바뀐 줄뿐이다
+    (LEADER-880). 합치면 전체와 같고, have 없는 옛 앱(since만)은 지금처럼 지금 턴을 통째로 받는다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    every = fake.events
+    before = after = 0
+    for sid in SIDS:
+        full = view(client, owner, sid).json()
+        assert all(i.get("h") for i in full["items"]), sid
+        for cut in [e["seq"] for e in every(sid, 30)]:
+            fake.events = lambda s, limit=30, cut=cut: [e for e in every(s, limit) if e["seq"] <= cut]
+            old = view(client, owner, sid).json()
+            fake.events = every
+            mine = {i["key"]: i for i in old["items"]}
+            got = since(client, owner, sid, old["seq"], [i["h"] for i in old["items"]])
+            if not got.get("delta"):
+                continue
+            assert merge(old["items"], got["items"]) == full["items"], (sid, cut)
+            sent = [i for i in got["items"] if not i.get("same")]
+            assert all(i["key"] not in mine or mine[i["key"]] != i for i in sent), (sid, cut)
+            legacy = since(client, owner, sid, old["seq"])
+            assert merge(old["items"], legacy["items"]) == full["items"], (sid, cut)
+            before += sum(1 for i in legacy["items"] if not i.get("same"))
+            after += len(sent)
+    # 남은 것은 새 줄·바뀐 줄뿐(위 단언) — 가짜 장면에서 1366 → 907, 줄어든 459줄이 그대로 다시 오던 줄이다
+    assert after < before, (before, after)
+
+
+def test_have_on_a_running_turn_with_two_commands(client):
+    """명령어 2개를 돌리는 턴에 이벤트가 하나 더 오면(도구 결과) 내 말·끝난 명령 묶음은 다시 오지 않고 바뀐 묶음만 온다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    sid = fx.CHAT_SESSION["id"]
+    turn = [
+        fx._ev(1, "user", {"text": "시험 돌려 줘"}, sid),
+        fx._ev(2, "text", {"text": "먼저 봐요."}, sid),
+        fx._ev(3, "tool", {"id": "t1", "name": "Bash", "summary": "ls"}, sid),
+        fx._ev(4, "tool_result", {"id": "t1", "ok": True, "summary": "server client"}, sid),
+        fx._ev(5, "text", {"text": "이제 시험."}, sid),
+        fx._ev(6, "tool", {"id": "t2", "name": "Bash", "summary": "pytest"}, sid),
+        fx._ev(7, "tool_result", {"id": "t2", "ok": False, "summary": "1 failed"}, sid),
+    ]
+    fake.events = lambda s, limit=30: [e for e in turn if e["seq"] <= 6] if s == sid else []
+    old = view(client, owner, sid).json()
+    fake.events = lambda s, limit=30: turn if s == sid else []
+    legacy = since(client, owner, sid, old["seq"])
+    got = since(client, owner, sid, old["seq"], [i["h"] for i in old["items"]])
+    resent = lambda v: [i["key"] for i in v["items"] if not i.get("same")]  # noqa: E731
+    assert resent(legacy) == [i["key"] for i in got["items"]] and len(got["items"]) == 6  # 고치기 전: 턴 6줄을 통째로
+    assert resent(got) == ["tools:6"], resent(got)  # 내 말·끝난 묶음·답 글은 same
+    assert merge(old["items"], got["items"]) == view(client, owner, sid).json()["items"]
 
 
 def test_since_sends_changed_lines_only_and_merges_to_the_full_list(client):

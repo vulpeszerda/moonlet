@@ -1,6 +1,7 @@
 package com.stellaforge.moonlet.ui.griffin
 
 import androidx.compose.ui.text.input.TextFieldValue
+import com.stellaforge.moonlet.core.griffin.ChatItem
 import com.stellaforge.moonlet.core.griffin.DocBlock
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
@@ -179,6 +180,32 @@ class GriffinSessionTest {
             }
         }
         assertTrue(same >= 2, "'같음' 줄이 실린 응답이 적어도 둘")
+    }
+
+    /** 지문 방식(LEADER-880): 다시 물을 때 가진 줄의 h를 have로 보내고, same으로 온 줄은 앱이 가진 그 줄 객체를 그대로 둔다. */
+    @Test
+    fun sendsFingerprintsAndKeepsTheSameRowObjects() = runBlocking {
+        val user = ChatItem("ev:1", "user", text = "시험 돌려 줘", h = "a1")
+        val tools = ChatItem("tools:3", "tools", title = "명령 1개", h = "b2")
+        val running = ChatItem("tools:6", "tools", title = "명령 1개 실행 중", h = "c3")
+        val first = GriffinView(id = 3, seq = 6, items = listOf(user, tools, running), topics = listOf("admin.cc:s:3"))
+        val haves = mutableListOf<List<String>?>()
+        val repo = object : GriffinRepository {
+            override suspend fun view(sid: Int, pages: Int, since: Int?) = first.copy(pages = pages).also { haves += null }
+            override suspend fun view(sid: Int, pages: Int, since: Int?, have: List<String>) = GriffinView(
+                id = 3, seq = 7, pages = pages, delta = true, topics = first.topics,
+                items = listOf(ChatItem("ev:1", same = true), ChatItem("tools:3", same = true), running.copy(title = "명령 1개 · 실패", h = "d4")),
+            ).also { haves += have }
+            override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
+        }
+        val s = GriffinSession(repo, 3, this)
+        s.load()
+        s.load()
+        assertEquals(listOf(null, listOf("a1", "b2", "c3")), haves, "두 번째는 since와 함께 가진 줄의 지문")
+        val items = s.view!!.items
+        assertSame(user, items[0], "same으로 온 내 말 줄은 앱이 가진 객체 그대로")
+        assertSame(tools, items[1], "끝난 명령 묶음도 그대로")
+        assertEquals("명령 1개 · 실패", items[2].title)
     }
 
     @Test

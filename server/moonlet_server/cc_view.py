@@ -19,6 +19,7 @@ from typing import Any
 from . import chat_plugins
 from . import tf as tfcore
 from .cc import EngineError, EngineOff, file_link, session_summary, session_topic, shown_events
+from .ui import delta as fingerprint
 from .ui import links as app_links
 from .ui.compat import QUEUE_RENDERER
 from .ui.markdown import doc, named_links, plain
@@ -334,10 +335,12 @@ SAME = "same"
 LIVE_TYPES = {"tf_ticket", "tf_ask", "time"}
 
 
-def changed_only(items: list[dict], events: list[dict], since: int, more: bool) -> list[dict] | None:
+def changed_only(items: list[dict], events: list[dict], since: int, more: bool,
+                 have: frozenset[str] = frozenset()) -> list[dict] | None:
     """앱이 since(받은 마지막 이벤트 seq)까지 받았을 때 보낼 줄(DV-782). 순서는 지금 줄 그대로, 앱이 가진 줄과 같은 것은
     {"key", "same": true}만 — 앱은 제 줄을 그 key로 꺼내 쓰고, 없는 key가 있으면 전체를 다시 받는다.
     다시 보내는 것: since에 걸친 마지막 턴(내 말부터 — 도구 묶음·답 복사·[다시 받기]가 그 턴 안에서 바뀐다)과 LIVE_TYPES.
+    그중에도 지문 h가 [have](앱이 가진 줄의 h)에 있는 줄은 내용이 같으니 same(SDUI 지문 방식 AR-41, LEADER-880).
     빠진 줄(결정 카드가 새 카드로 바뀜 등)은 목록에 없어서 앱에서도 빠진다. 다 맞출 수 없으면 None(전체를 보낸다)."""
     seqs = [e.get("seq") or 0 for e in events]
     if seqs and (since > max(seqs) or (more and since < seqs[0])):
@@ -351,7 +354,8 @@ def changed_only(items: list[dict], events: list[dict], since: int, more: bool) 
             return None
     else:
         cut = len(items)
-    return [it if i >= cut or it["type"] in LIVE_TYPES else {"key": it["key"], SAME: True} for i, it in enumerate(items)]
+    return [it if (i >= cut or it["type"] in LIVE_TYPES) and it.get("h") not in have else {"key": it["key"], SAME: True}
+            for i, it in enumerate(items)]
 
 
 # ── 지금 턴 · 질문 · 대기 ──
@@ -567,11 +571,12 @@ def menu_items(s: dict) -> list[dict]:
 
 # ── 화면 ──
 
-def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> dict:
+def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None, have: frozenset[str] = frozenset()) -> dict:
     """대화 화면 데이터 하나. 엔진이 재시작되는 사이에는 SDUI 화면처럼 마지막 대화를 offline으로 준다(LEADER-636).
     엔진이 꺼져 있고 기억도 없으면 {"off": true}.
     seq는 받은 마지막 이벤트 번호다. 앱이 그것을 since로 다시 물으면 items는 바뀐 줄만 싣고 나머지는 {"key","same"}이며
-    "delta": true가 붙는다(changed_only). 나머지 칸(지금 턴 live·질문·입력창 …)은 늘 전체다."""
+    "delta": true가 붙는다(changed_only). 줄마다 SDUI와 같은 지문 h가 붙고, 앱이 since와 함께 가진 줄의 h를 have로 주면
+    지금 턴 줄도 같은 것은 same이다(LEADER-880). 나머지 칸(지금 턴 live·질문·입력창 …)은 늘 전체다."""
     pages = max(1, min(pages, ui.MAX_PAGES))
     topics = [session_topic(sid)]
     offline = False
@@ -608,7 +613,8 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
     topics += ui.band_topics(tf_sum)
     can_regen = bool(s.get("regen") and "session.regen" in c and not closed and not offline and not stoppable and not live)
     items = chat(events, url, tf_info=tf_info, regen=can_regen, sid=sid, open_asks=None if offline else {a["id"] for a in asks})
-    delta = None if since is None or offline else changed_only(items, raw, since, more)
+    items = fingerprint.mark({"body": items})["body"]
+    delta = None if since is None or offline else changed_only(items, raw, since, more, have)
     last_user = next((e for e in reversed(events) if e.get("kind") == "user"), None)
     if not offline:
         seen["native_tools"] = None if closed else native_tools(ctx, s, c)
