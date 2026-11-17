@@ -26,7 +26,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,7 +70,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -110,8 +108,11 @@ import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TrackScreen
 import com.stellaforge.moonlet.ui.common.scrolledState
+import com.stellaforge.moonlet.ui.components.BottomFade
+import com.stellaforge.moonlet.ui.components.BottomFadeAbove
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingAction
+import com.stellaforge.moonlet.ui.components.FloatingHeight
 import com.stellaforge.moonlet.ui.components.LocalListRowSide
 import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.components.floatingEdge
@@ -165,18 +166,6 @@ private val GONE_STATUS = setOf(400, 403, 404, 410)
 
 /** 떠 있는 버튼이 흐려지며 사라지는 동안 그림자가 잘리지 않게 둘러 두는 여백. */
 internal val FAB_SHADOW = 16.dp
-
-/** 입력창 뒤 그라데이션이 화면 바탕색에 다 닿는 자리(입력창 칸 위에서부터의 비율) — 알약 윗부분부터 아래는 바탕색(LEADER-597). */
-private const val ComposerFadeStop = 0.4f
-
-/**
- * 대기 말풍선 칸(렌더러 25) 위 끝에서 바탕색이 다 차기까지의 높이 — 그 아래는 대화가 비치지 않는다.
- * 예전엔 칸 높이의 15%라 말풍선이 하나면 몇 dp 만에 급히 흐려져 경계가 잘려 보였다(LEADER-690, Claude 앱 정도로 넓힘).
- */
-internal val QueueFade = 40.dp
-
-/** 첫 대기 말풍선 위 여백 — 옅어지는 자리의 대부분을 빈 곳으로 두어 말풍선 글은 위 끝만 살짝 옅어진다. */
-internal val QueueFadeTop = 28.dp
 
 /** dock 높이 한도: 화면(본문 자리) 높이의 30% + 머리 줄 하나. 넘으면 dock 안에서 스크롤한다(LEADER-587). */
 private const val DOCK_SHARE = 0.3f
@@ -1263,29 +1252,21 @@ internal fun ServerScreenContent(
             if (spot != null && composer != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
             // dock(렌더러 18, 그리핀 tf 진행 띠 — LEADER-587·590)은 입력창 바로 위에 떠 있는 둥근 버블이다. 대화는 버블 뒤로
             // 그대로 흐르고(목록 높이는 줄지 않음), 대화 끝·"맨 아래로"는 버블까지 합친 높이 위에서 멈춰 마지막 메시지를 가리지 않는다.
-            // 보통 입력창(알약)은 뒤에 화면 바탕색으로 짙어지는 그라데이션을 깐다: 선 없이 떠 있으면서, 내비게이션 바 자리로
-            // 본문 글자가 비치지 않는다(LEADER-597). 그리핀 카드는 탭 바가 그 자리를 덮으니 그대로 둔다.
-            // 다만 대기 말풍선(렌더러 25)이 있으면 그 위 끝부터 바닥까지를 바탕색으로 덮는다 — 말풍선 사이·[지금 보내기]와 입력창 사이·
-            // 입력창 아래로 대화가 비쳐 보였다. 위 끝은 [QueueFade] 높이에 걸쳐 옅게 이어 대화에서 부드럽게 넘어간다(LEADER-690).
+            // 아래 떠 있는 것(탭 바·FAB·거르기 칸·입력창과 그 위 대기 말풍선·dock) 뒤로는 본문이 화면 바탕색에 옅어지며 들어간다 —
+            // 한 화면에 한 겹, 맨 위 것의 위 끝 기준([BottomFade], LEADER-862). 말풍선 사이·입력창 아래로 대화가 비치지 않는다(LEADER-690).
             val bg = screen.bg?.let { MoonletTheme.colors.token(it) } ?: MoonletTheme.colors.bg
-            val fade = when {
-                screen.queue != null || screen.isChat -> Modifier.queueShade(screen.queue != null, bg)
-                else -> Modifier.background(Brush.verticalGradient(0f to bg.copy(alpha = 0f), ComposerFadeStop to bg))
-            }
             ComposerLayout(Modifier.fillMaxSize(), composer = {
                 composer?.let {
                     Column(
                         Modifier.fillMaxWidth()
                             // 스낵바는 화면 틀(Shell)에 있어 같은 측정 단계에 못 든다 — 그쪽만 크기를 적어 알린다
                             .onSizeChanged { size -> spot?.composerHeight = with(density) { size.height.toDp() } }
-                            .then(fade)
                             .padding(bottom = composerBottom(barInset)),
                     ) {
                         // 답하는 중에 보낸 대기 말풍선(렌더러 25, LEADER-656)은 그 위에 — 대화 말풍선과 같은 모양으로 떠 있다.
-                        // 뒤는 위 [fade]가 바탕색으로 가리고, 위 여백은 옅어지는 자리라 그만큼 둔다.
                         // 첫 말풍선이 생기면 묶음이 아래에서 펼쳐지고 마지막이 빠지면 접힌다 — 안의 말풍선은 서버 key로 하나씩(issue #603)
                         QueueIn(screen.queue) {
-                            UiNode(it, scope, Modifier.fillMaxWidth().padding(top = QueueFadeTop).testTag("screen-queue"))
+                            UiNode(it, scope, Modifier.fillMaxWidth().testTag("screen-queue"))
                         }
                         screen.dock?.let { DockBubble(it, scope) }
                         // 맨 위부터 여는 화면(start_top)은 글을 보내면 맨 아래로 내려가 방금 단 글까지 따라간다(LEADER-596).
@@ -1305,13 +1286,18 @@ internal fun ServerScreenContent(
                         state = listState,
                         // 펼친 목록 줄 사이에는 간격이 없어 덩이 사이 간격은 항목이 위에 둔다([spread]). 대화는 예전처럼 항목 사이 간격
                         verticalArrangement = if (spread) Arrangement.Top else Arrangement.spacedBy(rowGap),
-                        // 위 여백은 스크롤 안쪽에 둔다(#172). 떠 있는 버튼이 있으면 목록 끝이 가리지 않게 더 띄운다.
-                        // 맨 아래 입력창이 있으면 목록 끝은 입력창(탭 바 몫 포함) 위에서 멈춘다.
+                        // 위 여백은 스크롤 안쪽에 둔다(#172). 아래는 떠 있는 것의 위 끝 + [BottomFadeAbove] — 맨 끝까지 내리면 마지막 줄 아래 끝이
+                        // fade가 시작하는 자리에 닿아 옅어지지 않는다(LEADER-862). 떠 있는 버튼 위 끝 = 탭 바 + [Space.LG] + 버튼 높이.
+                        // 탭 바가 스크롤로 숨는 정도는 읽지 않는다 — 스크롤 중 여백이 바뀌면 목록이 흔들린다.
                         // 첫 노드가 전폭 목록이면 목록 위 화면 여백(ScreenEdge)만 뺀다(LEADER-640). 줄 자체의 위 여백은 그대로라
                         // 첫 줄은 상단 바 바로 아래에서 다른 줄과 같은 높이로 시작한다 — 바 밑에 깔리지 않는다(LEADER-699).
                         contentPadding = insetPadding(
                             LocalTopBarInset.current, topEdge,
-                            bottom = if (composer != null) composerHeight + 12.dp else barInset + if (fab != null || searchNode != null) 88.dp else 72.dp,
+                            bottom = when {
+                                composer != null -> composerHeight + BottomFadeAbove
+                                screen.fab != null || searchNode != null -> barInset + Space.LG + FloatingHeight + BottomFadeAbove
+                                else -> barInset + 72.dp
+                            },
                         ),
                     ) {
                         if (words.isNotEmpty() && body.isEmpty()) item {
@@ -1336,6 +1322,14 @@ internal fun ServerScreenContent(
                             Spacer(Modifier.height(with(LocalDensity.current) { stick.filler.toDp() }))
                         }
                     }
+                    // 떠 있는 것 중 맨 위 것의 위 끝: 입력창 칸(대기 말풍선·dock 포함) · [+ 새 세션]·거르기 칸(같은 자리·같은 높이)
+                    val floatingTop = when {
+                        composer != null -> composerHeight
+                        screen.fab != null || searchNode != null ->
+                            (if (searchNode != null) searchBottom(barInset) else Space.LG + composerBottom(barInset)) + FloatingHeight
+                        else -> 0.dp
+                    }
+                    BottomFade(bg, barInset, floatingTop)
                     // 위로 올려 읽는 동안만 "맨 아래로"(DV-431). 따라가는 동안은 새 답이 와도 알아서 내려간다. 입력창 바로 위에 뜬다.
                     // 내 말을 붙여 둔 동안도 아래에 답이 더 있으면 뜬다. [+ 새 세션]과 같은 움직임으로 생기고 사라진다(issue #603).
                     if (stick != null) {

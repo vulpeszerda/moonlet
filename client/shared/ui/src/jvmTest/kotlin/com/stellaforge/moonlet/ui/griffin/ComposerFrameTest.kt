@@ -98,7 +98,7 @@ class ComposerFrameTest {
                 scene.render(t); t += FRAME
                 val composer = spot.composerHeight.value
                 heights += composer
-                assertEquals(composer + 12f, list.layoutInfo.afterContentPadding.toFloat(), "${f + 1}번째 바꾼 그 프레임: 목록 끝 여백 = 입력창 + 12dp")
+                assertEquals(composer + 28f, list.layoutInfo.afterContentPadding.toFloat(), "${f + 1}번째 바꾼 그 프레임: 목록 끝 여백 = 입력창 + fade 위 여백 28dp")
             }
             assertTrue(heights.size >= 2, "입력창 높이가 실제로 바뀌었다: $heights")
         } finally {
