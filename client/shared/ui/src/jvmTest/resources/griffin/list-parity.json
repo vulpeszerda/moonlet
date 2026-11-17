@@ -1404,6 +1404,15 @@
         "route": "admin.cc/schedules",
         "params": {}
        }
+      },
+      {
+       "icon": "archive",
+       "title": "보관함",
+       "note": "모든 레포에서 보관한 대화를 봐요",
+       "do": {
+        "route": "admin.cc/archive",
+        "params": {}
+       }
       }
      ]
     ],
@@ -2854,6 +2863,17 @@
          "params": {
           "b": "openrouter"
          }
+        }
+       }
+      ],
+      [
+       {
+        "icon": "archive",
+        "title": "보관함",
+        "note": "모든 레포에서 보관한 대화를 봐요",
+        "do": {
+         "route": "admin.cc/archive",
+         "params": {}
         }
        }
       ]

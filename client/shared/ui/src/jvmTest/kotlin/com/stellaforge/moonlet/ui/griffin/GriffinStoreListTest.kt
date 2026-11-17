@@ -181,6 +181,26 @@ class GriffinStoreListTest {
     }
 
     @Test
+    fun reopenFromTheArchiveOfAllReposShowsInThatRepoList() = runBlocking {
+        // 통합 보관함(r·b 없음, LEADER-885)에서 [다시 시작] — 요약이 전역 저장소에 얹혀 그 레포 목록·홈 최근 대화에 바로 생긴다
+        val repo = Repo()
+        val (_, list) = opened(repo)
+        val home = list(emptyMap())
+        val repo1 = list(mapOf("r" to "1"))
+        val repo2 = list(mapOf("r" to "2"))
+        val closed = GriffinSummary(41, title = "보관했던 이미지 작업", repoId = 2, repoName = "image-gen", status = "closed", updatedAt = now - 7200)
+        repo.archived = listOf(sessionItem(closed, now).let { it.copy(detail = "image-gen · ${it.detail}", summary = closed) })
+        val archive = list(mapOf("archive" to "1"))
+        assertEquals(listOf(41), ids(archive))
+        archive.op(41, "reopen", JsonObject(mapOf("from" to JsonPrimitive("archive"))))
+        assertEquals(emptyList(), ids(archive), "보관함에서 바로 빠진다")
+        assertTrue(41 in ids(repo2), "그 레포(image-gen) 세션 목록에 바로 생긴다")
+        assertFalse(41 in ids(repo1), "다른 레포 목록에는 없다")
+        assertTrue(41 in ids(home), "홈 최근 대화에도")
+        assertEquals(listOf("reopen:41"), repo.ops)
+    }
+
+    @Test
     fun newSessionRowIsThereAsSoonAsTheSessionOpens() = runBlocking {
         val repo = Repo()
         val (store, list) = opened(repo)

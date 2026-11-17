@@ -483,13 +483,13 @@ def test_home_menu_for_new_app(client):
     assert [(i["icon"], i["title"], i["do"]) for i in talk] == [(a["icon"], a["label"], a["do"]) for a in old["actions"] if a["icon"] == "chat"]
     assert talk and all(i["note"] == "레포 없이 바로 대화해요" for i in talk)
     assert [(i["icon"], i["title"], i["do"]["route"]) for i in manage] == [
-        ("schedule", "예약 작업", "admin.cc/schedules"), ("folder", "레포 관리", "admin.cc/repos")]
+        ("schedule", "예약 작업", "admin.cc/schedules"), ("folder", "레포 관리", "admin.cc/repos"), ("archive", "보관함", "admin.cc/archive")]
     assert data["fab"] == {"icon": "add", "label": "레포 추가", "do": {"route": "admin.cc/repos", "params": {"add": "1"}}}
     assert data["repos"] == old["repos"] and data["waiting"] == old["waiting"]
     # 레포가 없으면: 예약 API를 묻지 않아 예약 줄이 없고, 빈 목록에 버튼이 없다. 옛 앱에는 버튼이 그대로다
     fake.repos_ = []
     empty = lists(client, owner, v=2).json()
-    assert [i["title"] for i in empty["menu"][-1]] == ["레포 관리"] and "button" not in empty["empty"]
+    assert [i["title"] for i in empty["menu"][-1]] == ["레포 관리", "보관함"] and "button" not in empty["empty"]
     assert lists(client, owner).json()["empty"]["button"]["do"] == {"route": "admin.cc/repos", "params": {}}
 
 
@@ -554,10 +554,10 @@ def test_home_repo_sheet_for_new_app(client):
     old = lists(client, owner, v=3).json()
     data = lists(client, owner, v=4).json()
     assert "recent_fab" not in old and all("menu" not in r for r in old["repos"])
-    assert [i["title"] for i in old["menu"][-1]] == ["예약 작업", "레포 관리"]
+    assert [i["title"] for i in old["menu"][-1]] == ["예약 작업", "레포 관리", "보관함"]
     assert data["recent_fab"] == {"icon": "add", "label": "새 대화", "do": {"route": "admin.cc/new", "params": {}}}
     assert data["fab"] == old["fab"] == {"icon": "add", "label": "레포 추가", "do": {"route": "admin.cc/repos", "params": {"add": "1"}}}
-    assert [i["title"] for i in data["menu"][-1]] == ["예약 작업"] and data["menu"][:-1] == old["menu"][:-1]
+    assert [i["title"] for i in data["menu"][-1]] == ["예약 작업", "보관함"] and data["menu"][:-1] == old["menu"][:-1]
     assert data["sessions"] == old["sessions"] and [{k: v for k, v in r.items() if k != "menu"} for r in data["repos"]] == old["repos"]
     # 레포 줄 [⋮]의 빼기 = 레포 관리 화면의 빼기와 같은 do
     managed = {i["id"]: i["delete"] for i in page(client, owner, "admin.cc/repos").json()["repos"]["items"]}
@@ -569,11 +569,12 @@ def test_home_repo_sheet_for_new_app(client):
     target = data["repos"][-1]
     assert action(client, owner, "admin.cc/repos", "delete", args=target["menu"][0]["do"]["args"]).status_code == 200
     assert ("delete_repo", target["id"]) in fake.calls
-    # 예약 작업이 없는 엔진: ② 카드를 통째로 뺀다(옛 앱은 '레포 관리'만 남은 카드)
+    # 예약 작업이 없는 엔진: ② 카드에는 통합 보관함만 남는다(LEADER-885 — 옛 앱은 '레포 관리'·보관함)
     client.app.state.cc = FakeEngine(schedules=None)
     plain = lists(client, owner, v=4).json()
     assert all(i["title"] != "레포 관리" for card in plain["menu"] for i in card)
-    assert len(plain["menu"]) == len(lists(client, owner, v=3).json()["menu"]) - 1
+    assert plain["menu"][-1] == [cc_view.ARCHIVE_ALL_ITEM]
+    assert [i["title"] for i in lists(client, owner, v=3).json()["menu"][-1]] == ["레포 관리", "보관함"]
 
 
 def test_session_list_has_the_same_rows_as_sdui_repo(client):
@@ -636,8 +637,11 @@ def test_archive_has_the_same_rows_as_sdui_archive(client):
         data = lists(client, owner, archive=1, **params).json()
         rows = [n for n in walk(sdui) if n.get("type") == "list_item" and str(n.get("key", "")).startswith("s:")]
         assert [s["id"] for s in data["sessions"]] == [int(n["key"][2:]) for n in rows], params
+        # 통합 보관함(r·b 없음)은 아래 줄 앞에 레포 이름이 붙는다(LEADER-885) — SDUI 보관함(옛 앱)은 그대로
+        where = (lambda s: next(x["name"] for x in fx.REPOS if x["id"] == s["repo_id"]) + " · ") if not params else (lambda s: "")
+        by_id = {s["id"]: s for s in fake.sessions()}
         assert [(s["title"], s["detail"], s["filter"]) for s in data["sessions"]] == \
-            [(n["headline"], n.get("supporting") or "", n["filter"]) for n in rows], params
+            [(n["headline"], where(by_id[int(n["key"][2:])]) + (n.get("supporting") or ""), n["filter"]) for n in rows], params
         assert data["title"] == sdui["title"] and data["intro"] in _texts(sdui), params
         assert "fab" not in data and data["actions"] == []
     rows = lists(client, owner, archive=1).json()["sessions"]
@@ -647,6 +651,34 @@ def test_archive_has_the_same_rows_as_sdui_archive(client):
     assert r["toast"] == "다시 열었어요" and r["open"] == {"route": "admin.cc/session", "params": {"s": str(sid)}}
     assert ("reopen", sid) in fake.calls
     assert lists(client, owner, archive=1, q="x").json()["q"] == "x"
+
+
+def test_archive_everywhere_has_recent_rows(client, monkeypatch):
+    """통합 보관함(LEADER-885, UX-228): r·b 없이 열면 모든 레포·레포 없는 대화의 보관 세션을 최근 대화 줄(recent_item)로 —
+    아래 줄 앞에 레포 이름(레포 없는 대화는 엔진 이름), 최근 갱신이 위. 레포별 보관함(r·b)은 지금 모양(session_item) 그대로.
+    [다시 시작]은 세션 번호로 부르니 그 세션(그 레포·엔진)을 연다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    older = fx._s(41, "옛 이미지 작업", "closed", "", 86400 * 5, repo=2)
+    newer = fx._s(42, "어제 고친 버그", "closed", "", 86400, repo=2)
+    # 엔진 순서가 최근순이 아니어도(older가 newer 앞) 최근 갱신이 위로 온다. 레포 없는 대화도 보관해 둔다
+    monkeypatch.setattr(fx, "SESSIONS", [*fx.SESSIONS, older, newer])
+    monkeypatch.setattr(fx, "CHAT_SESSION", {**fx.CHAT_SESSION, "id": 43, "status": "closed", "updated_at": fx.NOW - 3600})
+    rows = lists(client, owner, archive=1).json()["sessions"]
+    assert [r["id"] for r in rows] == [43, 42, 1, 41]
+    one = {s["id"]: s for p in ({"r": "1"}, {"r": "2"}) for s in lists(client, owner, archive=1, **p).json()["sessions"]}
+    for r in rows:
+        if r["id"] == 43:
+            assert r["detail"].startswith("OpenRouter 채팅 · ")
+            continue
+        assert r["detail"] == f"{'moonlet' if r['id'] == 1 else 'image-gen'} · {one[r['id']]['detail']}", r["id"]
+        assert {k: v for k, v in r.items() if k not in ("detail", "asks")} == {k: v for k, v in one[r["id"]].items() if k != "detail"}
+        assert r["asks"] == 0 and "asks" not in one[r["id"]]
+    assert rows[1]["detail"] == "image-gen · 1일 전" and "image-gen" in rows[1]["filter"]
+    # 다시 시작 → 그 세션을 연다
+    again = next(m for m in rows[1]["menu"] if m["title"] == "다시 시작")
+    r = do(client, owner, 42, again["do"]["op"], **again["do"]["args"]).json()
+    assert r["open"] == {"route": "admin.cc/session", "params": {"s": "42"}} and ("reopen", 42) in fake.calls
 
 
 def test_list_of_missing_repo(client):

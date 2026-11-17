@@ -122,7 +122,7 @@ private fun repoMenu(r: RepoChoice) = listOf(SheetItem("delete", "목록에서 �
 
 /**
  * 홈(서버 cc_view.home, v=4 — [⋮] 시트·최근 대화 탭·레포 줄 [⋮]): 레포(최근에 일한 것이 위) · 최근 대화(7일 안에 활동한 열린 세션,
- * 아래 줄 앞에 레포 이름 — 레포 없는 대화는 엔진 이름) · [⋮] 시트 카드(레포 없는 대화 · 예약 작업) · [+ 레포 추가] · [+ 새 대화].
+ * 아래 줄 앞에 레포 이름 — 레포 없는 대화는 엔진 이름) · [⋮] 시트 카드(레포 없는 대화 · 예약 작업·통합 보관함) · [+ 레포 추가] · [+ 새 대화].
  */
 internal fun griffinHome(st: GriffinState, now: Double): GriffinList {
     if (st.off) return off()
@@ -144,7 +144,11 @@ internal fun griffinHome(st: GriffinState, now: Double): GriffinList {
         RepoRow(r.id.toInt(), r.name, detail, mine.isNotEmpty(), running, asking, repoMenu(r), go(GRIFFIN_REPO_ROUTE, "r" to r.id))
     }
     val talk = st.backends.filter { it.pick != "repo" }.map { SheetItem("chat", it.label, "레포 없이 바로 대화해요", go(GRIFFIN_REPO_ROUTE, "b" to it.name)) }
-    val manage = if (st.schedules && repos.isNotEmpty()) listOf(SheetItem("schedule", "예약 작업", "정해 둔 시각에 세션을 돌려요", go("admin.cc/schedules"))) else emptyList()
+    // 관리 카드: 예약 작업(레포가 있을 때) → 통합 보관함(늘, LEADER-885 — r·b 없이 열면 모든 레포의 보관 세션)
+    val manage = listOfNotNull(
+        SheetItem("schedule", "예약 작업", "정해 둔 시각에 세션을 돌려요", go("admin.cc/schedules")).takeIf { st.schedules && repos.isNotEmpty() },
+        SheetItem("archive", "보관함", "모든 레포에서 보관한 대화를 봐요", go(GRIFFIN_ARCHIVE_ROUTE)),
+    )
     return GriffinList(
         title = MENU_TITLE,
         repos = rows,
@@ -152,7 +156,7 @@ internal fun griffinHome(st: GriffinState, now: Double): GriffinList {
         recentEmpty = ListEmpty("최근 7일 동안 새 대화가 없어요. 레포 탭에서 세션을 열어요", "chat"),
         empty = if (repos.isEmpty()) ListEmpty("세션을 열 레포를 먼저 등록해 주세요", "folder") else null,
         note = HOME_NOTE,
-        menu = listOf(talk, manage).filter { it.isNotEmpty() },
+        menu = listOf(talk, manage).filter { it.isNotEmpty() },  // manage는 보관함 줄이 늘 있어 빠지지 않는다
         fab = ListAction("add", "레포 추가", go(GRIFFIN_REPOS_ROUTE, "add" to "1")),
         recentFab = ListAction("add", "새 대화", go(GRIFFIN_NEW_ROUTE)),
         topics = listOf(TOPIC),

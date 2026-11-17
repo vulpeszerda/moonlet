@@ -46,6 +46,8 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -136,6 +138,17 @@ class GriffinHomeMenuTest {
         // 엔진이 없으면 ① 카드가 오지 않는다(서버 test_home_menu_for_new_app) — 관리 · 알파만
         val (noTalk, _) = sheetOrder(home.menu.drop(1), "sheet-no-engine")
         assertEquals(listOf("admin.cc/schedules{}", "admin.cc/repos{}", "alpha"), noTalk)
+    }
+
+    @Test
+    fun appMadeSheetEndsWithArchiveThatOpensWithoutParams() {
+        // 새 앱이 저장소로 만든 홈 시트(GriffinRows, 서버 고정본 list-parity.json): '관리' 카드 끝 보관함 → admin.cc/archive{}(LEADER-885)
+        val parity = json.parseToJsonElement(javaClass.getResource("/griffin/list-parity.json")!!.readText()).jsonObject
+        val st = json.decodeFromJsonElement(com.stellaforge.moonlet.core.griffin.GriffinState.serializer(), parity["state"]!!)
+        val made = griffinHome(st, parity["now"]!!.jsonPrimitive.content.toDouble())
+        val (order, _) = sheetOrder(made.menu, "sheet-archive")
+        assertEquals("admin.cc/archive{}", order.dropLast(1).last(), "알파 줄 바로 위가 통합 보관함")
+        assertTrue("admin.cc/schedules{}" in order && order.indexOf("admin.cc/schedules{}") < order.indexOf("admin.cc/archive{}"))
     }
 
     @Test

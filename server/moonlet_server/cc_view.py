@@ -788,6 +788,8 @@ HOME_RECENT_VERSION = 3
 HOME_REPO_SHEET_VERSION = 4
 # 최근 대화에 드는 기간 — 열린 세션 중 마지막 활동(updated_at)이 이 안인 것(UX-154: 7일)
 RECENT_DAYS = 7
+# 홈 [⋮] 시트 '관리' 카드 끝의 통합 보관함 입구(LEADER-885) — r·b 없이 열면 모든 레포의 보관 세션이 최근 대화 줄 모양으로 온다
+ARCHIVE_ALL_ITEM = {"icon": "archive", "title": "보관함", "note": "모든 레포에서 보관한 대화를 봐요", "do": go("admin.cc/archive")}
 
 
 def recent_item(s: dict, where: str) -> dict:
@@ -876,6 +878,7 @@ def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False, repo_shee
             if scheduled is not None else []
         if not repo_sheet:  # 새 앱은 레포 빼기가 레포 줄 [⋮], 추가가 [+ 레포 추가] 시트라 입구를 걷는다(LEADER-791)
             manage.append({"icon": "folder", "title": "레포 관리", "note": "등록한 레포를 보고 빼요", "do": go("admin.cc/repos")})
+        manage.append(ARCHIVE_ALL_ITEM)  # 통합 보관함 — 레포·예약 작업과 상관없이 늘(LEADER-885, UX-228)
         # 레포 추가 칸에 바로 쓰게 한다(add=1). 빈 목록 버튼은 같은 일이라 두지 않는다(DV-570과 같다)
         extra = {"menu": [card for card in (talk, manage) if card], "fab": {"icon": "add", "label": "레포 추가", "do": repo_add()}}
         if repo_sheet:  # 최근 대화 탭 [+ 새 대화] — 레포는 새 세션 화면이 최근에 일한 것으로 고른다(UX-162)
@@ -953,6 +956,11 @@ def archived(ctx: UiContext, rid: int | None, b: str | None, q: str = "") -> dic
     try:
         closed = [s for s in engine.sessions("closed", ui.ARCHIVE_LIMIT, repo_id=rid if not b else None, backend=b)
                   if ui.in_list(s, rid, b)]
+        everywhere = rid is None and not b
+        if everywhere:  # 통합 보관함(LEADER-885): 최근 대화 줄과 같은 꼴 — 아래 줄 앞에 레포 이름(없으면 엔진 이름), 최근 갱신이 위
+            names = {r["id"]: r["name"] for r in engine.repos()}
+            labels = {x["name"]: x["label"] for x in ui._backends(ctx)}
+            closed.sort(key=lambda s: -(s.get("updated_at") or 0))
         q = q.strip()[:200]
         hits = (engine.search(q, [s["id"] for s in closed]) or {}) if q and closed else {}
     except EngineOff:
@@ -964,7 +972,8 @@ def archived(ctx: UiContext, rid: int | None, b: str | None, q: str = "") -> dic
         "title": "보관함",
         "intro": "보관한 세션의 대화는 그대로 남아 있어요. 열어서 보거나 [다시 시작]으로 이어 가요.",
         # summary: [다시 시작]을 누르면 새 앱이 응답 전에 이 요약을 저장소 열린 목록에 얹는다(DV-928)
-        "sessions": [{**session_item(s), "summary": session_summary(s)} for s in closed],
+        "sessions": [{**(recent_item(s, names.get(s["repo_id"]) or labels.get(ui.backend_of(s), "")) if everywhere else session_item(s)),
+                      "summary": session_summary(s)} for s in closed],
         "empty": None if closed else {"title": "보관한 세션이 없어요", "icon": "archive"},
         "actions": [],
         **({"q": q, "hits": {str(k): v for k, v in hits.items()}} if q else {}),
