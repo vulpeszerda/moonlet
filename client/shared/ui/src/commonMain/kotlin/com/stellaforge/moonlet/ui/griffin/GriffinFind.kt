@@ -28,6 +28,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -149,6 +152,8 @@ internal fun String.found(): AnnotatedString = AnnotatedString(this).found()
 /**
  * 대화 위에 뜬 찾기 칸: 돋보기 · 글칸 · "3/7" · [↑ 앞] · [↓ 뒤] · [X]. 열면 글칸에 포커스.
  * 키보드: Enter = 앞(더 오래된 줄), Shift+Enter = 뒤, Esc = 닫기.
+ * 닫기를 시작하면(칸이 흐려지며 올라가는 동안, issue #603) 글칸 포커스를 풀어 키보드를 내리고, 글·키·버튼을 받지 않는다.
+ * 사라지는 중에 다시 열면 그대로 이어 글칸으로 간다.
  */
 @Composable
 internal fun FindBar(find: GriffinFind, hits: List<String>, modifier: Modifier = Modifier) {
@@ -156,7 +161,18 @@ internal fun FindBar(find: GriffinFind, hits: List<String>, modifier: Modifier =
     val type = MaterialTheme.typography
     val shape = RoundedCornerShape(Radius.LG)
     val field = remember { FocusRequester() }
-    LaunchedEffect(find.focusAsks) { field.requestFocus() }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var focused by remember { mutableStateOf(false) }
+    val live = find.open
+    LaunchedEffect(find.focusAsks, live) {
+        if (live) field.requestFocus()
+        else if (focused) {
+            focus.clearFocus()
+            keyboard?.hide()
+        }
+    }
+    val go = { f: () -> Unit -> if (find.open) f() }
     Surface(
         modifier.fillMaxWidth().floatingShadow(shape, c.isDark).testTag("find-bar"),
         shape = shape, color = c.surfaceRaised, contentColor = c.text, border = floatingEdge(c),
@@ -166,9 +182,12 @@ internal fun FindBar(find: GriffinFind, hits: List<String>, modifier: Modifier =
             val textStyle = type.bodyLarge.copy(color = c.text)
             BasicTextField(
                 value = find.query,
-                onValueChange = { find.query = it },
-                modifier = Modifier.weight(1f).padding(horizontal = Space.SM).focusRequester(field).testTag("find-field")
+                onValueChange = { if (find.open) find.query = it },
+                readOnly = !live,
+                modifier = Modifier.weight(1f).padding(horizontal = Space.SM).focusRequester(field)
+                    .onFocusChanged { focused = it.isFocused }.testTag("find-field")
                     .onPreviewKeyEvent {
+                        if (!find.open) return@onPreviewKeyEvent true // 사라지는 중 — 키를 먹고 아무것도 안 한다
                         if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (it.key) {
                             Key.Escape -> find.close()
@@ -181,7 +200,7 @@ internal fun FindBar(find: GriffinFind, hits: List<String>, modifier: Modifier =
                 cursorBrush = SolidColor(c.accent),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { find.step(hits, -1) }),
+                keyboardActions = KeyboardActions(onSearch = { go { find.step(hits, -1) } }),
                 decorationBox = { inner ->
                     Box {
                         if (find.query.isEmpty()) Text("대화에서 찾기", style = textStyle, color = c.textMuted, maxLines = 1)
@@ -195,13 +214,13 @@ internal fun FindBar(find: GriffinFind, hits: List<String>, modifier: Modifier =
                     modifier = Modifier.testTag("find-count"))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.NONE)) {
-                IconButton(onClick = { find.step(hits, -1) }, enabled = hits.isNotEmpty(), modifier = Modifier.testTag("find-prev")) {
+                IconButton(onClick = { go { find.step(hits, -1) } }, enabled = hits.isNotEmpty(), modifier = Modifier.testTag("find-prev")) {
                     Icon(MoonletIcons.ArrowUp, contentDescription = "앞에서 찾기", modifier = Modifier.size(IconSize.M))
                 }
-                IconButton(onClick = { find.step(hits, 1) }, enabled = hits.isNotEmpty(), modifier = Modifier.testTag("find-next")) {
+                IconButton(onClick = { go { find.step(hits, 1) } }, enabled = hits.isNotEmpty(), modifier = Modifier.testTag("find-next")) {
                     Icon(MoonletIcons.ArrowDown, contentDescription = "뒤에서 찾기", modifier = Modifier.size(IconSize.M))
                 }
-                IconButton(onClick = find::close, modifier = Modifier.testTag("find-close")) {
+                IconButton(onClick = { go(find::close) }, modifier = Modifier.testTag("find-close")) {
                     Icon(MoonletIcons.Close, contentDescription = "찾기 닫기", modifier = Modifier.size(IconSize.M))
                 }
             }

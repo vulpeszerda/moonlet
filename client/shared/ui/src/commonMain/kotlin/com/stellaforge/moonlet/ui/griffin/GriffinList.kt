@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -78,7 +79,10 @@ import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.components.listGroupItems
 import com.stellaforge.moonlet.ui.components.showUndo
 import com.stellaforge.moonlet.ui.sdui.BottomSheet
+import com.stellaforge.moonlet.ui.sdui.FAB_SHADOW
+import com.stellaforge.moonlet.ui.sdui.FloatingIn
 import com.stellaforge.moonlet.ui.sdui.SEARCH_DELAY_MS
+import com.stellaforge.moonlet.ui.sdui.whenShown
 import com.stellaforge.moonlet.ui.sdui.ScreenSearch
 import com.stellaforge.moonlet.ui.sdui.ScreenSearchState
 import com.stellaforge.moonlet.ui.sdui.SearchFilter
@@ -728,8 +732,12 @@ private fun ListBody(
             }
         }
         // 거르는 동안 [+ 새 세션]은 치우고 아래 칸만 둔다(SDUI 목록과 같다). [+ 레포 추가]는 레포 탭에서만(UX-154),
-        // 최근 대화 탭은 [+ 새 대화](같은 자리 — LEADER-791. 옛 서버는 주지 않아 없다)
-        (if (recentTab) d.recentFab else d.fab)?.takeIf { !search.open }?.let { f -> Fab(f, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset))) { perform(it, null) } }
+        // 최근 대화 탭은 [+ 새 대화](같은 자리 — LEADER-791. 옛 서버는 주지 않아 없다).
+        // 치우고 돌릴 때는 SDUI 목록처럼 흐려지며 작아졌다가 돌아온다(issue #603) — 그림자 몫만큼 넓힌 판을 offset으로 되돌린다
+        (if (recentTab) d.recentFab else d.fab)?.let { f ->
+            FloatingIn(!search.open, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset))
+                .offset(FAB_SHADOW, FAB_SHADOW)) { pad -> Fab(f, pad) { a -> whenShown { perform(a, null) }() } }
+        }
         if (sessionList) ScreenSearch(SEARCH_SPEC, search, Modifier.align(Alignment.BottomStart).padding(horizontal = Inset.PAGE).padding(bottom = searchBottom(barInset)))
     }
 }

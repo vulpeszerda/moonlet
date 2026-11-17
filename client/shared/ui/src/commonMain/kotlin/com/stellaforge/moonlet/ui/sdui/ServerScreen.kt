@@ -161,7 +161,7 @@ private const val SKELETON_DELAY_MS = 120L
 private val GONE_STATUS = setOf(400, 403, 404, 410)
 
 /** 떠 있는 버튼이 흐려지며 사라지는 동안 그림자가 잘리지 않게 둘러 두는 여백. */
-private val FAB_SHADOW = 16.dp
+internal val FAB_SHADOW = 16.dp
 
 /** 입력창 뒤 그라데이션이 화면 바탕색에 다 닿는 자리(입력창 칸 위에서부터의 비율) — 알약 윗부분부터 아래는 바탕색(LEADER-597). */
 private const val ComposerFadeStop = 0.4f
@@ -1275,12 +1275,12 @@ internal fun ServerScreenContent(
                         }
                     }
                     // 위로 올려 읽는 동안만 "맨 아래로"(DV-431). 따라가는 동안은 새 답이 와도 알아서 내려간다. 입력창 바로 위에 뜬다.
-                    // 내 말을 붙여 둔 동안도 아래에 답이 더 있으면 뜬다.
-                    if (stick != null && stick.jumpShown) {
-                        JumpToBottom(
-                            onClick = { jumpScope.launch { stick.jump(animate = true) } },
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + Space.SM),
-                        )
+                    // 내 말을 붙여 둔 동안도 아래에 답이 더 있으면 뜬다. [+ 새 세션]과 같은 움직임으로 생기고 사라진다(issue #603).
+                    if (stick != null) {
+                        FloatingIn(stick.jumpShown, Modifier.align(Alignment.BottomCenter)
+                            .padding(bottom = composerHeight + Space.SM).offset(y = FAB_SHADOW)) { pad ->
+                            JumpToBottom(onClick = whenShown { jumpScope.launch { stick.jump(animate = true) } }, modifier = pad)
+                        }
                     }
                     // 거르기 칸이 펼쳐지는 동안 [+ 새 세션]은 서서히 사라지고, 닫으면 서서히 돌아온다(DV-576).
                     // 흐려지는 동안은 버튼을 한 장으로 그려 그 테두리 밖 그림자가 네모로 잘린다 — 그림자 몫(FAB_SHADOW)만큼 판을 넓혀 둔다.
@@ -1320,11 +1320,7 @@ internal fun ServerScreenContent(
                 // 입력창 아래로 대화가 비쳐 보였다. 위 끝은 [QueueFade] 높이에 걸쳐 옅게 이어 대화에서 부드럽게 넘어간다(LEADER-690).
                 val bg = screen.bg?.let { MoonletTheme.colors.token(it) } ?: MoonletTheme.colors.bg
                 val fade = when {
-                    screen.queue != null -> {
-                        val end = with(density) { QueueFade.toPx() }
-                        Modifier.background(Brush.verticalGradient(listOf(bg.copy(alpha = 0f), bg), startY = 0f, endY = end))
-                    }
-                    screen.isChat -> Modifier
+                    screen.queue != null || screen.isChat -> Modifier.queueShade(screen.queue != null, bg)
                     else -> Modifier.background(Brush.verticalGradient(0f to bg.copy(alpha = 0f), ComposerFadeStop to bg))
                 }
                 composer?.let {
@@ -1338,8 +1334,9 @@ internal fun ServerScreenContent(
                             .padding(bottom = composerBottom(barInset)),
                     ) {
                         // 답하는 중에 보낸 대기 말풍선(렌더러 25, LEADER-656)은 그 위에 — 대화 말풍선과 같은 모양으로 떠 있다.
-                        // 뒤는 위 [fade]가 바탕색으로 가리고, 위 여백은 옅어지는 자리라 그만큼 둔다
-                        screen.queue?.let {
+                        // 뒤는 위 [fade]가 바탕색으로 가리고, 위 여백은 옅어지는 자리라 그만큼 둔다.
+                        // 첫 말풍선이 생기면 묶음이 아래에서 펼쳐지고 마지막이 빠지면 접힌다 — 안의 말풍선은 서버 key로 하나씩(issue #603)
+                        QueueIn(screen.queue) {
                             UiNode(it, scope, Modifier.fillMaxWidth().padding(top = QueueFadeTop).testTag("screen-queue"))
                         }
                         screen.dock?.let { DockBubble(it, scope) }

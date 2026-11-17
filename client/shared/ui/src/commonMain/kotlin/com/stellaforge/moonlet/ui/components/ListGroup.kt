@@ -17,6 +17,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -62,7 +64,7 @@ fun ListGroup(rows: List<Pair<Any, @Composable () -> Unit>>, modifier: Modifier 
  * 줄 key 움직임(UX-161, DV-934 — 전폭 목록·SDUI `column`·`card`가 함께 쓴다): Column 안에서 부른다.
  * key가 같은 줄은 그대로 두고 내용만 바꾸고, 새 줄은 펼쳐지며 나타나고(fadeIn + expandVertically), 빠진 줄은 옛 자리에서
  * 접히며 사라진다(fadeOut + shrinkVertically). 처음 그릴 때는 움직이지 않는다. [between]은 둘째 줄부터 줄 위에 긋는 것(선·간격)으로,
- * 줄과 함께 펼쳐지고 접힌다.
+ * 줄과 함께 펼쳐지고 접힌다. 접히는 줄은 눌리지 않는다 — 이미 빠진 것의 버튼([취소] 등)이 다시 가지 않게(issue #603).
  */
 @Composable
 fun KeyedRows(rows: List<Pair<Any, @Composable () -> Unit>>, between: @Composable () -> Unit = {}) {
@@ -73,13 +75,18 @@ fun KeyedRows(rows: List<Pair<Any, @Composable () -> Unit>>, between: @Composabl
     entries.forEachIndexed { i, e ->
         key(e.key) {
             AnimatedVisibility(e.visible, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                Column {
+                Column(if (e.wanted) Modifier else Modifier.blockTouch()) {
                     if (i > 0) between()
                     e.content()
                 }
             }
         }
     }
+}
+
+/** 안쪽이 받기 전에 누름을 모두 먹는다(접히는 줄). */
+private fun Modifier.blockTouch() = pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
 }
 
 /** [KeyedRows]가 그리는 줄 —빠진 줄([wanted] false)은 접히는 동안 옛 내용으로 남는다. */

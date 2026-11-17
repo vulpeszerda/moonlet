@@ -139,6 +139,21 @@ class GriffinQueueTest {
     }
 
     /**
+     * issue #603: 보내자마자 띄운 말풍선(id 음수)이 서버 말풍선(서버 id, 같은 cid)으로 바뀌어도 줄 key가 같다 — "빠짐 + 생김"으로 깜빡이지 않는다.
+     * 같은 cid가 서버에 이미 실렸으면 띄운 것을 다시 붙이지 않는다(같은 key 둘 없음). cid 없는 옛 서버 줄은 id로.
+     */
+    @Test
+    fun handedOverBubbleKeepsItsRowKey() {
+        val mine = listOf(PendingSend("#sending:a", "방금 보낸 글", emptyList(), queued = true))
+        val before = Waiting(listOf(WaitingItem(4, "서버에 있는 글", cid = "z"))).orEmpty(mine)!!
+        val after = Waiting(listOf(WaitingItem(4, "서버에 있는 글", cid = "z"), WaitingItem(5, "방금 보낸 글", cid = mine.single().cid))).orEmpty(mine)!!
+        assertEquals(listOf(4, -1), before.items.map { it.id })
+        assertEquals(listOf(4, 5), after.items.map { it.id }, "서버에 실린 글은 다시 붙이지 않는다")
+        assertEquals(before.items.map { it.rowKey }, after.items.map { it.rowKey }, "넘겨받아도 key가 같다")
+        assertEquals("w:7", WaitingItem(7, "옛 서버").rowKey)
+    }
+
+    /**
      * #595·UX-190: [지금 보내기]는 모든 엔진에 같은 버튼(now). 바로 넣을 길이 없는 엔진은 지금 답을 멈추고 보내므로
      * 버튼 바로 왼쪽, 같은 줄에 nowNote 글. 멈추는 중이면 버튼 없이 그 글만. 그림 build/griffin-queue/engine-*.png.
      */

@@ -1,7 +1,13 @@
 package com.stellaforge.moonlet.ui.griffin
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -100,11 +106,17 @@ import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.components.floatingEdge
 import com.stellaforge.moonlet.ui.components.floatingShadow
 import com.stellaforge.moonlet.ui.components.showUndo
+import com.stellaforge.moonlet.ui.components.KeyedRows
 import com.stellaforge.moonlet.ui.sdui.ChatComposer
+import com.stellaforge.moonlet.ui.sdui.FAB_SHADOW
 import com.stellaforge.moonlet.ui.sdui.FILLER_KEY
+import com.stellaforge.moonlet.ui.sdui.FloatingIn
 import com.stellaforge.moonlet.ui.sdui.JumpToBottom
-import com.stellaforge.moonlet.ui.sdui.QueueFade
 import com.stellaforge.moonlet.ui.sdui.QueueFadeTop
+import com.stellaforge.moonlet.ui.sdui.QueueIn
+import com.stellaforge.moonlet.ui.sdui.SEARCH_ANIM_MS
+import com.stellaforge.moonlet.ui.sdui.queueShade
+import com.stellaforge.moonlet.ui.sdui.whenShown
 import com.stellaforge.moonlet.ui.sdui.SelectableText
 import com.stellaforge.moonlet.ui.sdui.SkeletonBody
 import com.stellaforge.moonlet.ui.sdui.ToolChip
@@ -355,12 +367,10 @@ private fun Conversation(
     val barInset = LocalBottomBarInset.current
     val spot = LocalSnackbar.current
     if (spot != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
-    // 대기 말풍선이 있으면 그 위 끝부터 바닥까지를 바탕색으로 덮는다(LEADER-690) — 그리핀 카드만 있으면 덮지 않는다
+    // 대기 말풍선이 있으면 그 위 끝부터 바닥까지를 바탕색으로 덮는다(LEADER-690) — 그리핀 카드만 있으면 덮지 않는다.
+    // 덮개는 말풍선 묶음과 함께 짙어지고 옅어진다(issue #603)
     val waiting = v.waiting.orEmpty(queued)
-    val fade = if (waiting != null) {
-        val end = with(density) { QueueFade.toPx() }
-        Modifier.background(Brush.verticalGradient(listOf(c.bg.copy(alpha = 0f), c.bg), startY = 0f, endY = end))
-    } else Modifier
+    val fade = Modifier.queueShade(waiting != null, c.bg)
     ComposerLayout(
         Modifier.fillMaxSize().onPreviewKeyEvent { screenKey(it, session) },
         composer = {
@@ -370,7 +380,7 @@ private fun Conversation(
                     .onSizeChanged { size -> spot?.composerHeight = with(density) { size.height.toDp() } }
                     .then(fade).padding(bottom = composerBottom(barInset)),
             ) {
-                waiting?.let { WaitingQueue(it, session, Modifier.fillMaxWidth().padding(top = QueueFadeTop)) }
+                QueueIn(waiting) { WaitingQueue(it, session, Modifier.fillMaxWidth().padding(top = QueueFadeTop)) }
                 v.reconnecting?.let { Dock(it) }
                 // 대기열로 가는 글은 대화에 새 줄이 생기지 않으니 맨 위 붙이기를 걸지 않는다(LEADER-730)
                 Composer(v, session, open, perform, openSheet) { if (!v.composer.queues) stick.arm(serverPin) }
@@ -425,19 +435,24 @@ private fun Conversation(
                 // 붙인 내 말이 답이 짧아도 맨 위에 머물게 목록 끝을 채우는 빈 칸
                 if (stick.pinned != null) item(key = FILLER_KEY) { Spacer(Modifier.height(with(density) { stick.filler.toDp() })) }
             }
-            if (stick.jumpShown) {
-                JumpToBottom(onClick = { jump.launch { stick.jump(animate = true) } },
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + Space.SM))
+            // "맨 아래로"는 [+ 새 세션]과 같은 움직임으로 생기고 사라진다(issue #603, SDUI와 같다)
+            FloatingIn(stick.jumpShown, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + Space.SM).offset(y = FAB_SHADOW)) { pad ->
+                JumpToBottom(onClick = whenShown { jump.launch { stick.jump(animate = true) } }, modifier = pad)
             }
         }
-        if (find.open) {
-            val gap = with(density) { Space.SM.roundToPx() }
-            FindBar(find, hits, Modifier.align(Alignment.TopCenter).padding(insetPadding(barTop, Space.SM))
-                .padding(horizontal = Inset.PAGE).onSizeChanged { findHeight = it.height + gap * 2 })
+        // 찾기 칸은 위에서 칸 높이 절반만큼 내려오며 나타나고 거꾸로 사라진다. 같은 자리의 tf 진행 버튼과 엇갈려 바뀐다(issue #603)
+        val gap = with(density) { Space.SM.roundToPx() }
+        AnimatedVisibility(find.open, Modifier.align(Alignment.TopCenter).padding(insetPadding(barTop, Space.SM)).padding(horizontal = Inset.PAGE),
+            enter = fadeIn(tween(SEARCH_ANIM_MS)) + slideInVertically(tween(SEARCH_ANIM_MS, easing = FastOutSlowInEasing)) { -it / 2 },
+            exit = fadeOut(tween(SEARCH_ANIM_MS)) + slideOutVertically(tween(SEARCH_ANIM_MS, easing = FastOutSlowInEasing)) { -it / 2 }) {
+            FindBar(find, hits, Modifier.onSizeChanged { findHeight = it.height + gap * 2 })
         }
-        // tf 진행은 대화 왼쪽 위에 뜬 버튼(LEADER-781) — 찾기 칸이 열려 있으면 같은 자리라 숨긴다
-        if (!find.open) v.band?.let { band ->
-            TfBand(band, perform, Modifier.align(Alignment.TopStart).padding(insetPadding(barTop, Space.SM)).padding(start = Inset.PAGE))
+        // tf 진행은 대화 왼쪽 위에 뜬 버튼(LEADER-781) — 찾기 칸이 열려 있으면 같은 자리라 흐려지며 숨긴다
+        v.band?.let { band ->
+            AnimatedVisibility(!find.open, Modifier.align(Alignment.TopStart).padding(insetPadding(barTop, Space.SM)).padding(start = Inset.PAGE),
+                enter = fadeIn(tween(SEARCH_ANIM_MS)), exit = fadeOut(tween(SEARCH_ANIM_MS))) {
+                TfBand(band, perform, Modifier)
+            }
         }
     } }
 }
@@ -546,45 +561,59 @@ private fun rememberOlder(v: GriffinView, session: GriffinSession, listState: La
 
 /**
  * 서버 대기열 뒤에 보내자마자 띄운 대기 글([PendingSend.inQueue])을 붙인다(LEADER-730). 아직 서버에 없는 글은 id가 음수라 [취소]가 없다.
+ * 대기 글은 보낸 id(cid)를 실어 서버 말풍선이 같은 cid로 오면 같은 줄로 이어진다(issue #603) — 이미 서버에 실린 글은 다시 붙이지 않는다.
  * 둘 다 없으면 null(대기열을 그리지 않는다).
  */
 internal fun Waiting?.orEmpty(queued: List<PendingSend>): Waiting? {
-    if (queued.isEmpty()) return this
-    val mine = queued.mapIndexed { i, p -> WaitingItem(-1 - i, p.text, p.files.map { it.name }) }
+    val landed = this?.items.orEmpty().mapNotNullTo(HashSet()) { it.cid }
+    val mine = queued.filter { it.cid !in landed }.mapIndexed { i, p -> WaitingItem(-1 - i, p.text, p.files.map { it.name }, cid = p.cid) }
+    if (mine.isEmpty()) return this
     return (this ?: Waiting()).let { it.copy(items = it.items + mine) }
 }
+
+/** 대기 말풍선 줄 key: 보낸 id(cid)가 있으면 그것 — 보내자마자 띄운 말풍선이 서버 말풍선으로 바뀌어도 움직이지 않는다(issue #603). */
+internal val WaitingItem.rowKey: String get() = cid?.let { "c:$it" } ?: "w:$id"
 
 /**
  * 답하는 중에 보낸 대기 말풍선(LEADER-656, Claude 앱): 입력창 바로 위 오른쪽 말풍선, 말풍선마다 [취소](LEADER-700),
  * 맨 아래 줄에만 [지금 보내기](도는 턴에 바로 넣을 수 있을 때 — 기다리는 글을 모두 보낸다. 모든 엔진 같은 뜻, LEADER-739).
  * 바로 넣을 길이 없는 엔진은 [지금 보내기]가 지금 답을 멈추고 보낸다 — 버튼 바로 왼쪽에 [Waiting.nowNote](#595, UX-190).
  * 멈추는 중이면 버튼 없이 그 글만. 글은 남는 너비를 채워 끝 정렬, 길면 두 줄로 접힌다(버튼을 밀지 않게).
+ * 말풍선과 그 아래 버튼 줄이 한 줄([KeyedRows]) — 새 말풍선은 펼쳐지고, 빠진 것은 접히며(그동안 눌리지 않는다) 나머지가 밀린다(issue #603).
  */
 @Composable
 private fun WaitingQueue(w: Waiting, session: GriffinSession, modifier: Modifier) {
+    Column(modifier.testTag("screen-queue")) {
+        KeyedRows(w.items.mapIndexed { i, item -> item.rowKey to @Composable { WaitingRow(w, i, item, session) } }) {
+            Spacer(Modifier.height(Space.XS))
+        }
+    }
+}
+
+/** 대기 말풍선 하나와 그 아래 버튼 줄([취소] · 맨 아래면 옆 글·[지금 보내기]). */
+@Composable
+private fun WaitingRow(w: Waiting, i: Int, item: WaitingItem, session: GriffinSession) {
     val type = MaterialTheme.typography
-    Column(modifier.testTag("screen-queue"), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
-        w.items.forEachIndexed { i, item ->
-            Row(Modifier.fillMaxWidth().padding(start = Space.XXL), horizontalArrangement = Arrangement.End) {
-                Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(Radius.LG))
-                    .padding(horizontal = Space.MD, vertical = Space.SM), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
-                    if (item.text.isNotEmpty()) Text(item.text.keepWords(), style = type.bodyLarge, color = MoonletTheme.colors.text, maxLines = 6, overflow = TextOverflow.Ellipsis)
-                    item.files.forEach { Text("📎 $it", style = type.labelMedium, color = MoonletTheme.colors.textMuted, maxLines = 1) }
-                }
+    Column(verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+        Row(Modifier.fillMaxWidth().padding(start = Space.XXL), horizontalArrangement = Arrangement.End) {
+            Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(Radius.LG))
+                .padding(horizontal = Space.MD, vertical = Space.SM), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+                if (item.text.isNotEmpty()) Text(item.text.keepWords(), style = type.bodyLarge, color = MoonletTheme.colors.text, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                item.files.forEach { Text("📎 $it", style = type.labelMedium, color = MoonletTheme.colors.textMuted, maxLines = 1) }
             }
-            val note = if (i == w.items.lastIndex) w.nowNote else ""
-            val last = i == w.items.lastIndex && w.now
-            if (item.id >= 0 || last || note.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically) {
-                if (item.id >= 0) {
-                    val cancelKey = session.busyKey("cancel_waiting", buildJsonObject { put("id", JsonPrimitive(item.id)) })
-                    MoonletButton("취소", { session.cancelWaiting(item.id) }, variant = ButtonVariant.TEXT, loading = session.busy[cancelKey] == true)
-                }
-                if (note.isNotEmpty()) Text(note.keepWords(), Modifier.weight(1f).testTag("queue-now-note"), style = type.labelMedium,
-                    color = MoonletTheme.colors.textMuted, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (last) MoonletButton("지금 보내기", { session.op("send_now") }, variant = ButtonVariant.TEXT,
-                    loading = session.busy[session.busyKey("send_now")] == true)
+        }
+        val note = if (i == w.items.lastIndex) w.nowNote else ""
+        val last = i == w.items.lastIndex && w.now
+        if (item.id >= 0 || last || note.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically) {
+            if (item.id >= 0) {
+                val cancelKey = session.busyKey("cancel_waiting", buildJsonObject { put("id", JsonPrimitive(item.id)) })
+                MoonletButton("취소", { session.cancelWaiting(item.id) }, variant = ButtonVariant.TEXT, loading = session.busy[cancelKey] == true)
             }
+            if (note.isNotEmpty()) Text(note.keepWords(), Modifier.weight(1f).testTag("queue-now-note"), style = type.labelMedium,
+                color = MoonletTheme.colors.textMuted, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (last) MoonletButton("지금 보내기", { session.op("send_now") }, variant = ButtonVariant.TEXT,
+                loading = session.busy[session.busyKey("send_now")] == true)
         }
     }
 }

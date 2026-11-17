@@ -1665,6 +1665,7 @@ def test_waiting_bubble_above_composer(client):
         "이어서 이것도", "취소", "📎 a.png", "취소", "지금 보내기"]
     assert [n["action"]["args"] for n in walk([q]) if n.get("label") == "취소"] == [{"id": 7}, {"id": 8}]
     assert not [n for n in walk([q]) if n.get("type") == "icon_button"]
+    assert [c["key"] for c in q["children"]] == ["w:7", "w:8"]  # 말풍선+버튼 줄 한 덩이마다 key(issue #603)
     assert "이어서 이것도" not in [n.get("text") for n in walk(page["body"])]  # 대화에는 아직 없다
     old = _screen(client, owner, "admin.cc/session", {"s": "3"}, "24").json()
     assert "queue" not in old and "이어서 이것도" in [n.get("text") for n in walk([old["dock"]])]
@@ -1675,7 +1676,7 @@ def test_waiting_bubble_above_composer(client):
     def bottom(waiting):
         fake.waiting[3] |= waiting
         q = _screen(client, owner, "admin.cc/session", {"s": "3"}).json()["queue"]
-        return q["children"][-1], [n.get("text") or n.get("label") for n in walk([q]) if n.get("type") in ("text", "button")]
+        return q["children"][-1]["children"][-1], [n.get("text") or n.get("label") for n in walk([q]) if n.get("type") in ("text", "button")]
     row, seen = bottom({"now": True, "now_note": "현재 응답을 멈추고 보내요"})
     assert seen == ["이어서 이것도", "취소", "📎 a.png", "취소", "현재 응답을 멈추고 보내요", "지금 보내기"]
     assert [c.get("text") or c.get("label") for c in row["children"]] == ["취소", "현재 응답을 멈추고 보내요", "지금 보내기"]
