@@ -26,7 +26,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,8 +82,8 @@ import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.MoonletChip
 import com.stellaforge.moonlet.ui.components.SectionHeader
 import com.stellaforge.moonlet.ui.components.bleed
+import com.stellaforge.moonlet.ui.chat.ChatAttachments
 import com.stellaforge.moonlet.ui.sdui.ChatComposer
-import com.stellaforge.moonlet.ui.sdui.ComposerFile
 import com.stellaforge.moonlet.ui.sdui.PickedImage
 import com.stellaforge.moonlet.ui.sdui.SCREEN_ENTER_MS
 import com.stellaforge.moonlet.ui.sdui.SkeletonBody
@@ -96,8 +95,6 @@ import com.stellaforge.moonlet.ui.sdui.keepLinksWhole
 import com.stellaforge.moonlet.ui.sdui.rememberPlusTiles
 import com.stellaforge.moonlet.ui.sdui.str
 import com.stellaforge.moonlet.ui.sdui.type
-import com.stellaforge.moonlet.ui.sdui.thumbBytes
-import com.stellaforge.moonlet.ui.sdui.uploadFile
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -204,7 +201,21 @@ internal class GriffinNewState(
     var text by mutableStateOf(TextFieldValue(""))
     private var filled = false
 
-    val files = mutableStateListOf<ComposerFile>()
+    /** 입력창에 붙인 파일 — 맡기는 곳만 이 화면의 SDUI upload 액션(대화 화면과 같은 공통 첨부 상태, #584). */
+    private val attachments = ChatAttachments(
+        scope,
+        upload = { file ->
+            action("upload", JsonObject(emptyMap()), mapOf("files" to JsonArray(listOf(file))))
+                .firstOrNull { it.type == "attached" }
+                ?.let { a -> buildJsonObject { put("file_id", JsonPrimitive(a.str("file_id").orEmpty())); put("name", JsonPrimitive(a.str("name").orEmpty())) } }
+        },
+        onFail = { name, e ->
+            onError(e)
+            _toasts.send("$name: ${e.message}")
+        },
+    )
+
+    val files get() = attachments.files
 
     /** 사람이 고른 에이전트·레포(아직 안 골랐으면 null — 데이터의 것). draft가 있는 화면은 서버가 기억하니 다시 받으면 비운다. */
     var agent by mutableStateOf<String?>(null)
@@ -628,13 +639,12 @@ internal class GriffinNewState(
      */
     fun send() {
         val d = data ?: return
-        if (sending || files.any { it.uploading } || (text.text.isBlank() && files.isEmpty())) return
+        if (sending || attachments.uploading || (text.text.isBlank() && files.isEmpty())) return
         sending = true
         val body = form()
-        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), text.text, files.toList())
+        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), text.text, attachments.take())
         sent = p
         text = TextFieldValue("")
-        files.clear()
         val request = if (mode == NewMode.App) startRequest(p) else null
         work.launch {
             var opened = false
@@ -662,7 +672,7 @@ internal class GriffinNewState(
                 if (!opened) {
                     sent = null
                     if (text.text.isEmpty()) text = TextFieldValue(p.text, TextRange(p.text.length))
-                    files.addAll(0, p.files.filter { f -> files.none { it.key == f.key } })
+                    attachments.restore(p.files, first = true)
                 }
             }
         }
@@ -735,46 +745,10 @@ internal class GriffinNewState(
         }
     }
 
-    /** 고른 파일을 하나씩 맡긴다(SDUI 입력창 upload 액션 — 대화 화면 [GriffinSession.attach]와 같은 흐름). */
-    fun attach(picked: List<PickedImage>, max: Int, chunk: Int?) {
-        val take = picked.take((max - files.size).coerceAtLeast(0))
-        val slots = take.map { p ->
-            val key = Random.nextLong().toULong().toString(36)
-            files += ComposerFile(key, p.name, p.mime, uploading = true)
-            p to key
-        }
-        fun edit(key: String, change: (ComposerFile) -> ComposerFile?) {
-            val i = files.indexOfFirst { it.key == key }
-            if (i < 0) return
-            val next = change(files[i])
-            if (next == null) files.removeAt(i) else files[i] = next
-        }
-        scope.launch { for ((p, key) in slots) p.thumbBytes()?.let { t -> edit(key) { it.copy(thumb = t) } } }
-        scope.launch {
-            for ((p, key) in slots) {
-                val got = try {
-                    uploadFile(p, chunk, alive = { files.any { it.key == key } }, progress = { pct -> edit(key) { it.copy(progress = pct) } }) { file ->
-                        action("upload", JsonObject(emptyMap()), mapOf("files" to JsonArray(listOf(file))))
-                            .firstOrNull { it.type == "attached" }
-                            ?.let { a -> buildJsonObject { put("file_id", JsonPrimitive(a.str("file_id").orEmpty())); put("name", JsonPrimitive(a.str("name").orEmpty())) } }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: ApiException) {
-                    onError(e)
-                    _toasts.send("${p.name}: ${e.message}")
-                    null
-                } catch (_: Exception) {
-                    null // 파일을 읽지 못함 — 자리를 뺀다
-                }
-                edit(key) { f -> got?.let { f.copy(uploading = false, progress = null, fileId = it) } }
-            }
-        }
-    }
+    /** 고른 파일을 하나씩 맡긴다([ChatAttachments.pick] — 대화 화면 [GriffinSession.attach]와 같은 상태). */
+    fun attach(picked: List<PickedImage>, max: Int, chunk: Int?) = attachments.pick(picked, max, chunk)
 
-    fun removeFile(index: Int) {
-        if (index in files.indices) files.removeAt(index)
-    }
+    fun removeFile(index: Int) = attachments.remove(index)
 }
 
 private fun navigate(route: String, params: Map<String, String>) = JsonObject(mapOf(
