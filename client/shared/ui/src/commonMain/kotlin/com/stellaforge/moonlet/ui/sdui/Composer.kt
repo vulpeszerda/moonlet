@@ -887,7 +887,7 @@ internal fun ChatComposer(
                                 if (tools.size >= 2) {
                                     val scroll = rememberScrollState()
                                     Row(
-                                        Modifier.weight(1f, fill = false).fadeEnd(scroll.canScrollForward).horizontalScroll(scroll).testTag("composer-tools"),
+                                        Modifier.weight(1f, fill = false).fadeEdges(scroll.canScrollBackward, scroll.canScrollForward).horizontalScroll(scroll).testTag("composer-tools"),
                                         horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically,
                                     ) { tools.forEach { it(Modifier) } }
                                 } else tools.forEach { it(Modifier.weight(1f, fill = false)) }
@@ -1185,12 +1185,17 @@ internal fun Modifier.dismissComposerOnTap(focus: FocusManager): Modifier = poin
     }
 }
 
-/** 옆으로 밀어 볼 것이 남았으면 오른쪽 끝을 흐리게 — 잘린 칩이 깨진 것이 아니라 더 있다는 표시(DV-608). */
-private fun Modifier.fadeEnd(on: Boolean): Modifier = if (!on) this else
+/**
+ * 옆으로 밀어 볼 것이 남은 쪽 끝을 흐리게 — 잘린 칩이 깨진 것이 아니라 더 있다는 표시(DV-608 오른쪽, LEADER-864 왼쪽).
+ * DstIn 마스크라 바탕색과 상관없이 다크·라이트 같은 코드.
+ */
+internal fun Modifier.fadeEdges(start: Boolean, end: Boolean): Modifier = if (!start && !end) this else
     graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
         drawContent()
         val w = ToolsFade.toPx().coerceAtMost(size.width)
-        drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - w, endX = size.width),
+        if (start) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = w),
+            topLeft = Offset.Zero, size = Size(w, size.height), blendMode = BlendMode.DstIn)
+        if (end) drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - w, endX = size.width),
             topLeft = Offset(size.width - w, 0f), size = Size(w, size.height), blendMode = BlendMode.DstIn)
     }
 
