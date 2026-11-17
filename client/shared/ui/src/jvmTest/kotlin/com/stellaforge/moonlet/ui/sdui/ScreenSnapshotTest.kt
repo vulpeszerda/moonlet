@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -300,7 +299,7 @@ class ScreenSnapshotTest {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.BottomCenter) {
                     ReadingText(screen.isChat) {  // 실제처럼 그리핀 대화 위 시트는 대화 글 크기로(색은 테마 그대로, LEADER-505)
                         Surface(shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = sheetSurfaceColor()) {
-                            Column(Modifier.padding(top = 22.dp)) { SheetFrame(title, {}) { content(scope) } }
+                            Column { SheetHandle(); SheetFrame(title, {}) { content(scope) } }
                         }
                     }
                 }
