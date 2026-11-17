@@ -155,6 +155,31 @@ internal fun composerBottom(barInset: Dp): Dp {
 internal class StickBottom(private val state: LazyListState, follow: Boolean) {
     var follow by mutableStateOf(follow)
 
+    /**
+     * 돌아와 새 답을 받기 전이다(LEADER-886) — 맨 아래에 닿아도 따라가기를 켜지 않는다. 기기에 둔 옛 대화로 떠날 때 자리를 열면 아래가 짧아
+     * 맨 아래에 닿고, 그때 따라가기가 켜져 새 답이 오자 맨 아래로 내려갔다. 받은 뒤 [resume]이 푼다. [jump]·보내기도 푼다.
+     */
+    var hush = false
+
+    /** 앱이 배경으로 간다 — 그동안 온 답을 따라 내려가지 않게 따라가기를 끈다(내 말을 지키는 중이면 그대로 지킨다). */
+    fun away() {
+        hush = true
+        follow = false
+        aimed = null
+    }
+
+    /** 돌아와 새 답을 받았다 — 아래에 새로 읽을 것이 없으면(맨 아래) 지금처럼 따라간다. 있으면 그 자리 그대로 [↓]. */
+    fun resume() {
+        if (!hush) return
+        hush = false
+        if (pinned == null) {
+            if (!state.canScrollForward) follow = true
+        } else if (atEnd(state.layoutInfo)) {
+            follow = true
+            aimed = null
+        }
+    }
+
     /** 맨 위에 붙인 줄의 key. 없으면 보통 따라가기. */
     var pinned by mutableStateOf<String?>(null)
         private set
@@ -238,6 +263,7 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         if (!armed || pin == null || pin == sentAt || index < 0) return
         armed = false
         follow = false
+        hush = false
         pinned = pin
         this.lift = lift
         hold = true
@@ -484,6 +510,7 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
      * 붙여 둔 동안은 붙임을 두고 그 끝([target])으로 — 지금 턴이 짧으면 처음 보냈을 때처럼 내 말이 맨 위에 온다(#604).
      */
     suspend fun jump(animate: Boolean = false) {
+        hush = false
         hold = false
         heldAt = null
         touched = false
@@ -561,7 +588,8 @@ internal fun rememberStickBottom(state: LazyListState, startTop: Boolean = false
                     // 내 말을 붙여 둔 동안은 지키기·따라가기·읽기([StickBottom.track])
                     stick.pinned != null -> stick.track()
                     // 줄을 아직 배치하기 전의 "아래 없음"은 맨 아래에 닿은 것이 아니다(start_top이 첫 프레임에 따라가기를 켜지 않게)
-                    !behind -> if (laidOut) stick.follow = true
+                    // 돌아와 새 답을 받기 전([StickBottom.hush])의 맨 아래도 아니다 — 기기에 둔 옛 대화가 짧아 닿은 것이다(LEADER-886)
+                    !behind -> if (laidOut && !stick.hush) stick.follow = true
                     moved -> stick.follow = false
                     // 손가락이 닿아 있는 등 다른 스크롤이 도는 중이면 끼어들지 않는다(그 스크롤이 끝나면 다시 판단).
                     stick.follow && !scrolling -> try {

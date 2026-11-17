@@ -82,13 +82,17 @@ class SettingsGriffinStore(private val settings: Settings = Settings()) : Griffi
     }
 }
 
-/** 세션 하나의 앱 쪽 상태. [anchor]가 null이면 맨 아래(따라가기)였다. [offset]은 그 줄 위끝에서 얼마나 내려 봤나(px). */
+/**
+ * 세션 하나의 앱 쪽 상태. [anchor]는 마지막에 보던 첫 줄, [offset]은 그 줄 위끝에서 얼마나 내려 봤나(px). [anchor]가 null이면 맨 아래였다(옛 기억).
+ * [end]는 맨 아래에서 떠났을 때 마지막으로 보인 줄 — 다시 열 때 그 뒤에 새 줄이 왔으면 [anchor] 자리로, 없으면 맨 아래로(LEADER-886).
+ */
 @Serializable
 data class GriffinLocal(
     val draft: String = "",
     val anchor: String? = null,
     val offset: Int = 0,
     val unfolded: List<String> = emptyList(),
+    val end: String? = null,
 )
 
 /**

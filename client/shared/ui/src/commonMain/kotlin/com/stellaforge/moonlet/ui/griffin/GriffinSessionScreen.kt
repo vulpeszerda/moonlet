@@ -119,6 +119,7 @@ import com.stellaforge.moonlet.ui.sdui.FloatingIn
 import com.stellaforge.moonlet.ui.sdui.JumpToBottom
 import com.stellaforge.moonlet.ui.sdui.QueueIn
 import com.stellaforge.moonlet.ui.sdui.SEARCH_ANIM_MS
+import com.stellaforge.moonlet.ui.sdui.StickBottom
 import com.stellaforge.moonlet.ui.sdui.whenShown
 import com.stellaforge.moonlet.ui.sdui.SelectableText
 import com.stellaforge.moonlet.ui.sdui.SkeletonBody
@@ -140,7 +141,10 @@ import com.stellaforge.moonlet.ui.theme.ReadingText
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.ui.theme.keepWords
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -297,21 +301,52 @@ private fun Conversation(
         }
         if (v.empty != null && shown.isEmpty()) add(EMPTY)
     }
-    // 앱을 껐다 켠 뒤 처음 열면 마지막에 보던 자리로(LEADER-724 3). 맨 아래였으면 늘 그렇듯 맨 아래부터
+    // 다시 열면 마지막에 보던 자리로(LEADER-724 3) — 목록에서 다시 들어와도, 앱을 껐다 켜도. 맨 아래에서 떠났고 그 뒤 새 답이 없으면
+    // 늘 그렇듯 맨 아래부터, 새 답이 왔으면 떠날 때 보던 자리부터(LEADER-886 — 어디부터 새 답인지 찾지 않게)
     val restore = remember(session) { session.takeRestore() }
     val stick = rememberStickBottom(listState, startTop = restore != null)
     stick.keys = keys
     var restored by remember(session) { mutableStateOf(false) }
     LaunchedEffect(session) {
         if (restore != null) {
-            val i = keys.indexOf(restore.first)
-            if (i >= 0) listState.scrollToItem(i, restore.second) else stick.jump()
+            stick.hush = true
+            val stale = session.stale
+            restoreSpot(restore, stick, listState, settled = !stale)
+            // 기기에 둔 대화(떠날 때의 것)로 열었으면 새 답을 받은 뒤 한 번 더 맞춘다 — 옛 대화는 아래가 짧아 그 자리까지 못 내려갔을 수 있다.
+            // 그새 사람이 움직였으면 그 자리를 둔다
+            if (stale) {
+                withFrameNanos {}
+                val at = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                snapshotFlow { session.stale }.first { !it }
+                laidOut()
+                if (at == listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset) restoreSpot(restore, stick, listState, settled = true)
+            }
+            withFrameNanos {}
+            stick.resume()
         }
         restored = true
     }
     // 되돌리기 전의 자리(맨 위)로 덮어쓰지 않게 되돌린 뒤부터 적는다
     if (restored) LaunchedEffect(session, listState) {
-        snapshotFlow { scrollSpot(listState) }.collect { (key, offset) -> session.keepScroll(key, offset) }
+        snapshotFlow { scrollSpot(listState) }.collect(session::keepScroll)
+    }
+    // 화면을 연 채 앱을 배경으로 보냈다 돌아와도 같다(LEADER-886): 배경 동안 온 답을 따라 내려가지 않고, 돌아와 받은 뒤 새 답이 없으면 다시 따라간다
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(session, stick, lifecycle) {
+        var seen: Int? = null
+        lifecycle.currentStateFlow.collect { now ->
+            val shown = now.isAtLeast(Lifecycle.State.STARTED)
+            if (!shown && seen == null) {
+                seen = session.fresh
+                stick.away()
+            } else if (shown && seen != null) {
+                val before = seen!!
+                seen = null
+                snapshotFlow { session.fresh }.first { it > before }
+                laidOut()
+                stick.resume()
+            }
+        }
     }
     val find = session.find
     val word = if (find.open) findWord(find.query) else ""
@@ -490,15 +525,45 @@ internal fun ComposerLayout(
 
 /**
  * 기기에 둘 스크롤 자리(LEADER-724 3): 보이는 첫 대화 줄(서버 key)과 그 줄 위끝에서 내려 본 양(px, [LazyListState.scrollToItem]의 scrollOffset).
- * 맨 아래면(따라가는 중) null — 다음에 열면 맨 아래부터다. 앱이 붙인 줄(# 머리·질문 카드)은 다음에 없을 수 있어 건너뛴다.
+ * 맨 아래면 마지막으로 보인 대화 줄도 적는다([ScrollSpot.end], LEADER-886) — 다음에 열 때 그 뒤에 새 답이 왔는지 본다.
+ * 앱이 붙인 줄(# 머리·질문 카드)은 다음에 없을 수 있어 건너뛴다. 보이는 대화 줄이 없으면 null(맨 아래부터).
  */
-private fun scrollSpot(state: LazyListState): Pair<String?, Int> {
+private fun scrollSpot(state: LazyListState): ScrollSpot? {
     // visibleItemsInfo에는 화면 위로 벗어난 줄(고르기 칸이 붙잡아 둔 것)도 끼므로 첫 보이는 줄부터 본다(LEADER-742)
     val shown = state.layoutInfo.visibleItemsInfo.filter { it.index >= state.firstVisibleItemIndex }
-    val first = shown.firstOrNull() ?: return null to 0
-    if (!state.canScrollForward) return null to 0
-    val row = shown.firstOrNull { (it.key as? String)?.let { k -> !k.startsWith("#") && !k.startsWith("ask:") } == true } ?: return null to 0
-    return row.key as String to state.firstVisibleItemScrollOffset - (row.offset - first.offset)
+    val first = shown.firstOrNull() ?: return null
+    val rows = shown.filter { (it.key as? String)?.let(::savedRow) == true }
+    val row = rows.firstOrNull() ?: return null
+    val end = if (state.canScrollForward) null else rows.last().key as String
+    return ScrollSpot(row.key as String, state.firstVisibleItemScrollOffset - (row.offset - first.offset), end)
+}
+
+/**
+ * 방금 바뀐 대화가 목록에 배치될 때까지 기다린다. 프레임 시작(withFrameNanos)은 그 프레임의 구성·배치보다 앞이라, 한 프레임만 기다리면
+ * 줄 key([StickBottom.keys])와 "아래 남음"이 아직 옛 대화의 것이다 — 다음 프레임 시작이면 배치를 마쳤다.
+ */
+private suspend fun laidOut() {
+    withFrameNanos {}
+    withFrameNanos {}
+}
+
+/** 다음에도 있을 서버 대화 줄인가 — 앱이 붙인 줄(# 머리)·질문 카드는 아니다. */
+private fun savedRow(key: String) = !key.startsWith("#") && !key.startsWith("ask:")
+
+/**
+ * 기기에 둔 자리로 간다. 맨 아래에서 떠났고([ScrollSpot.end]) 그 뒤에 새 줄(답·지금 턴·질문 카드)이 없으면 맨 아래로, 그 밖에는 보던 첫 줄 자리로.
+ * 그 줄이 지금 대화에 없으면 맨 아래로. [settled]가 아니면(기기에 둔 옛 대화 — 새 답을 아직 못 받음) 맨 아래로 가 따라가기를 켜지 않고
+ * 보던 줄 자리로만 간다 — 받은 뒤 다시 부른다.
+ */
+private suspend fun restoreSpot(spot: ScrollSpot, stick: StickBottom, state: LazyListState, settled: Boolean) {
+    val keys = stick.keys
+    val end = spot.end?.let(keys::indexOf) ?: -1
+    val newer = spot.end == null || end < 0 || keys.subList(end + 1, keys.size).any { !it.startsWith(PENDING_PREFIX) }
+    val i = keys.indexOf(spot.anchor)
+    when {
+        i >= 0 && (newer || !settled) -> state.scrollToItem(i, spot.offset)
+        settled -> stick.jump()
+    }
 }
 
 /** 본문 한 덩이의 자리: 칸 폭을 다 쓰고 좌우에 화면 여백(SDUI PageColumn과 같다). */

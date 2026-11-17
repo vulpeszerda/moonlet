@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.griffin.ChatItem
 import com.stellaforge.moonlet.core.griffin.DocBlock
+import com.stellaforge.moonlet.core.griffin.FileGriffinStore
+import com.stellaforge.moonlet.core.griffin.GriffinCache
 import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.LiveStatus
@@ -44,6 +46,7 @@ import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -251,6 +254,40 @@ class GriffinPinTest {
                 assertEquals(gap to false, s.pinnedAt("ev:91"), "보낸 직후 내 말이 맨 위, 앞 턴 끝 줄은 안 보인다($name)")
                 assertTrue(s.onlyBlankBelow(), "아래는 빈 칸뿐이다 — [↓]가 뜨지 않는다($name)")
             }
+        }
+    }
+
+    /**
+     * 보내고 바로 나갔다가(목록으로) 그사이 긴 답이 다 온 뒤 다시 들어온다(집주인 지시 LEADER-886): 맨 아래가 아니라 떠날 때 보던 자리 —
+     * 맨 위에 붙어 있던 내 말부터 보이고, 아래로 [↓]. 기기에 둔 대화(내 말 + 생각 중)는 아래가 짧아 처음엔 맨 아래에 닿는데,
+     * 예전에는 그때 따라가기가 켜져 받은 답 끝으로 내려갔다.
+     */
+    @Test
+    fun reopenAfterSendShowsMyMessageNotTheEnd() {
+        val cache = GriffinCache(FileGriffinStore(Files.createTempDirectory("griffin-pin").toFile().path), CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined, gap = 0, reader = Dispatchers.Unconfined).apply { open("https://moonlet.test|1") }.handle()
+        val repo = Repo(before(8))
+        val first = GriffinSession(repo, served.id, CoroutineScope(Dispatchers.Unconfined), cache = cache, now = { NOW }).also { runBlocking { it.load() } }
+        Phone(first).use { s ->
+            s.frames(40)
+            s.send(repo, "질문")
+            s.frames(60)
+            repo.view = after(repo.view, "질문")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            assertEquals(12 * D to false, s.pinnedAt("ev:91"), "보낸 직후 내 말이 맨 위")
+        } // 나감 — 그사이 긴 답이 끝까지 온다
+        repo.view = finished(repo.view, 30)
+        val again = GriffinSession(repo, served.id, CoroutineScope(Dispatchers.Unconfined), cache = cache, now = { NOW })
+        Phone(again).use { s ->
+            s.frames(40) // 받기 전: 기기에 둔 대화
+            runBlocking { again.load() }
+            s.frames(80)
+            s.save("reopen-after-send")
+            val shown = s.list.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
+            assertTrue("ev:91" in shown, "떠날 때 맨 위에 있던 내 말이 보인다: $shown")
+            assertTrue("ev:94" !in shown, "답 끝(턴 끝 줄)으로 내려가지 않는다")
+            assertTrue(s.moreToRead(), "아래에 새 답 — [↓]")
         }
     }
 

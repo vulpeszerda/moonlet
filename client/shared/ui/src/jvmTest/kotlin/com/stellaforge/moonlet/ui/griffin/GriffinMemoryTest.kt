@@ -13,6 +13,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.stellaforge.moonlet.core.griffin.ChatItem
 import com.stellaforge.moonlet.core.griffin.DocBlock
 import com.stellaforge.moonlet.core.griffin.FileGriffinStore
@@ -200,6 +204,83 @@ class GriffinMemoryTest {
         }
     }
 
+    /**
+     * 맨 아래에서 떠났는데 그 뒤 답이 더 왔다(LEADER-886) — 다시 열면 맨 아래가 아니라 떠날 때 보던 자리, 아래로 [↓].
+     * (a) 목록으로 나갔다 다시 들어옴(같은 실행 — 메모리 기억)과 (c) 앱을 껐다 켬(디스크 기억) 둘 다. 기기에 둔 옛 대화는 아래가 짧아
+     * 처음엔 맨 아래에 닿는데, 그때 따라가기가 켜져 새 답이 오자 맨 아래로 내려갔다.
+     */
+    @Test
+    fun reopenAfterNewAnswersShowsWhereLeft() {
+        for (sameRun in listOf(true, false)) {
+            val d = dir()
+            val c = cache(d)
+            val left = Screen(GriffinSession(Repo(conversation(12)), 3, CoroutineScope(Dispatchers.Unconfined), cache = c).also { runBlocking { it.load() } })
+            val seen = left.use { s ->
+                s.frames(30)
+                assertEquals("tools:12", s.lastShown(), "맨 아래에서 떠난다")
+                s.shownKeys().filterNot { it.startsWith("#") }
+            }
+            val repo = Repo(conversation(16)).apply { gate = CompletableDeferred() }
+            Screen(GriffinSession(repo, 3, CoroutineScope(Dispatchers.Unconfined), cache = if (sameRun) c else cache(d))).use { s ->
+                s.frames(30)
+                assertEquals("tools:12", s.lastShown(), "받기 전엔 기기에 둔 대화의 끝")
+                repo.gate!!.complete(Unit)
+                s.frames(60)
+                s.save("6-reopen-new-answers-${if (sameRun) "same-run" else "restart"}")
+                // 보던 줄 그대로 — 그 아래(입력창 뒤)에 새 답 첫 줄이 비칠 뿐이다
+                assertEquals(seen, s.shownKeys().filterNot { it.startsWith("#") }.take(seen.size), "새 답이 와도 떠날 때 보던 줄 그대로($sameRun)")
+                assertTrue("tools:16" !in s.shownKeys())
+                assertTrue(s.jumpShown(), "아래에 새 답 — [↓]")
+                // 아래로 내리면 새 답이 이어진다
+                s.wheel(10f, 60)
+                assertEquals("tools:16", s.lastShown())
+            }
+            // 그대로 다시 열면(새 답 없음) 지금처럼 맨 아래
+            Screen(GriffinSession(Repo(conversation(16)), 3, CoroutineScope(Dispatchers.Unconfined), cache = if (sameRun) c else cache(d))).use { s ->
+                s.frames(60)
+                assertEquals("tools:16", s.lastShown(), "새 답이 없으면 맨 아래($sameRun)")
+                assertTrue(!s.jumpShown())
+            }
+        }
+    }
+
+    /** (b) 화면을 연 채 앱을 배경으로 보냈다 돌아옴(LEADER-886): 배경 동안 온 답을 따라 내려가지 않는다. 새 답이 없으면 맨 아래 그대로 따라간다. */
+    @Test
+    fun backgroundReturnKeepsSpotWhenAnswersArrived() {
+        val owner = object : LifecycleOwner {
+            val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+            override val lifecycle: Lifecycle get() = registry
+        }
+        val repo = Repo(conversation(12))
+        val session = GriffinSession(repo, 3, CoroutineScope(Dispatchers.Unconfined))
+        Screen(session, owner).use { s ->
+            s.settle { session.view != null }
+            s.frames(30)
+            assertEquals("tools:12", s.lastShown())
+            val seen = s.shownKeys().filterNot { it.startsWith("#") }
+            // 배경에서 돌아옴, 새 답 없음 — 맨 아래 그대로, 따라가기도 그대로
+            owner.registry.currentState = Lifecycle.State.CREATED
+            s.settle()
+            owner.registry.currentState = Lifecycle.State.RESUMED
+            val n = session.fresh
+            s.settle { session.fresh > n }
+            s.frames(30)
+            assertEquals("tools:12", s.lastShown())
+            assertTrue(!s.jumpShown(), "새 답이 없으면 맨 아래 그대로")
+            // 배경 동안 답이 더 옴 — 돌아와 받아도 보던 자리 그대로
+            owner.registry.currentState = Lifecycle.State.CREATED
+            s.settle()
+            repo.next = conversation(16)
+            owner.registry.currentState = Lifecycle.State.RESUMED
+            val m = session.fresh
+            s.settle { session.fresh > m }
+            s.frames(60)
+            s.save("7-background-new-answers")
+            assertEquals(seen, s.shownKeys().filterNot { it.startsWith("#") }.take(seen.size), "돌아와도 떠날 때 보던 줄")
+            assertTrue(s.jumpShown())
+        }
+    }
+
     @Test
     fun findOpensFromTopBarAndMovesBetweenHits() {
         val view = conversation(12)
@@ -241,7 +322,7 @@ class GriffinMemoryTest {
     }
 
     /** 폰 배치(상단 바 + 대화 화면)로 그린다. */
-    private inner class Screen(val session: GriffinSession) : AutoCloseable {
+    private inner class Screen(val session: GriffinSession, val owner: LifecycleOwner? = null) : AutoCloseable {
         val list = LazyListState()
         private val topBar = TopBarState()
         private var soft = 0
@@ -256,7 +337,10 @@ class GriffinMemoryTest {
                         Column {
                             MoonletTopBar(topBar)
                             CompositionLocalProvider(LocalTopBar provides topBar) {
-                                GriffinSessionScreen(session, emptyFlow(), list, "", onBack = {}, onOpen = { _, _ -> }, onOpenUrl = {}, onLeave = {})
+                                if (owner == null) GriffinSessionScreen(session, emptyFlow(), list, "", onBack = {}, onOpen = { _, _ -> }, onOpenUrl = {}, onLeave = {})
+                                else CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                                    GriffinSessionScreen(session, emptyFlow(), list, "", onBack = {}, onOpen = { _, _ -> }, onOpenUrl = {}, onLeave = {})
+                                }
                             }
                         }
                     }
@@ -283,6 +367,19 @@ class GriffinMemoryTest {
             }
             frames(30)
         }
+
+        /** 생명주기 일(repeatOnLifecycle)은 Main에서 돌아 바로 반영되지 않는다 — 그리며 잠깐 기다린다(RunWhileStartedTest와 같다). */
+        fun settle(until: () -> Boolean = { false }) {
+            val end = System.currentTimeMillis() + 2_000
+            while (System.currentTimeMillis() < end) {
+                frames(1)
+                if (until()) return
+                Thread.sleep(20)
+            }
+        }
+
+        /** 아래에 읽을 것이 남았나(붙인 내 말이 없으니 빈 칸 없음 — 남았으면 [↓]가 뜬다). */
+        fun jumpShown() = list.canScrollForward
 
         fun shownKeys() = list.layoutInfo.visibleItemsInfo.filter { it.index >= list.firstVisibleItemIndex }.mapNotNull { it.key as? String }
         fun firstRow() = shownKeys().first { !it.startsWith("#") }
