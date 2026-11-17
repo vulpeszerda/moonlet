@@ -36,6 +36,7 @@ import com.stellaforge.moonlet.core.griffin.LiveStatus
 import com.stellaforge.moonlet.core.griffin.LiveTurn
 import com.stellaforge.moonlet.core.griffin.OpResult
 import com.stellaforge.moonlet.core.griffin.TextRun
+import com.stellaforge.moonlet.core.griffin.ToolLine
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalTopBar
@@ -184,6 +185,25 @@ class GriffinPinTest {
             val mid = Offset(W * D / 2f, H * D / 3f)
             scene.sendPointerEvent(PointerEventType.Move, mid)
             repeat(3) { scene.sendPointerEvent(PointerEventType.Scroll, mid, scrollDelta = Offset(0f, dy)); frames(2) }
+        }
+
+        /**
+         * 손가락으로 [dy]dp 끈다(음수 = 위로, 아래 내용을 보려는 방향). 첫 움직임부터 목록이 그만큼 받는다 — 데스크톱 트랙패드·바로 먹는 휠과 같은 길.
+         * 끈 동안 프레임마다 [key] 줄 위끝 y를 [seen]에 적는다. 끝에 멈췄다 떼어 플링은 없다.
+         */
+        fun drag(dy: Float, seen: MutableList<Int>, key: String = "ev:91") {
+            val start = Offset(W * D / 2f, H * D / 2f)
+            val touch = androidx.compose.ui.input.pointer.PointerType.Touch
+            scene.sendPointerEvent(PointerEventType.Press, start, type = touch, timeMillis = t / 1_000_000L)
+            frames(1)
+            for (i in 1..20) {
+                scene.sendPointerEvent(PointerEventType.Move, start + Offset(0f, dy * D * i / 20), type = touch, timeMillis = t / 1_000_000L)
+                frames(1)
+                seen += list.layoutInfo.let { info -> info.visibleItemsInfo.firstOrNull { it.key == key }?.let { it.offset - info.viewportStartOffset } ?: Int.MIN_VALUE }
+            }
+            t += 500_000_000L
+            scene.sendPointerEvent(PointerEventType.Move, start + Offset(0f, dy * D), type = touch, timeMillis = t / 1_000_000L)
+            scene.sendPointerEvent(PointerEventType.Release, start + Offset(0f, dy * D), type = touch, timeMillis = t / 1_000_000L)
         }
 
         fun save(name: String) = File(out, "$name.png").writeBytes(scene.render(t).encodeToData(EncodedImageFormat.PNG)!!.bytes)
@@ -573,7 +593,134 @@ class GriffinPinTest {
         }
     }
 
+    /**
+     * 지금 턴이 도는 중: 명령어 [tools]개 묶음(서버 cc_view.py 꼴 `tools:<첫 seq>`) + "생각 중 · [secs]초".
+     * 서버는 그 턴을 내 말부터 다시 보낸다(changed_only) — 앱이 받아 풀면 값은 같고 객체는 새것이라 모든 줄을 새 객체로 준다.
+     */
+    private fun working(v: GriffinView, tools: Int, secs: Int) = v.copy(
+        seq = 91 + tools,
+        items = v.items.filterNot { it.key == "tools:92" }.map { it.copy() } + listOfNotNull(
+            if (tools > 0) ChatItem("tools:92", "tools", title = "명령어 ${tools}개 실행됨", lines = (1..tools).map { ToolLine("ls 폴더-$it") }) else null,
+        ),
+        live = LiveTurn(status = LiveStatus("생각 중 · ${secs}초", working = true)),
+    )
+
+    /** 목록 위끝부터 [key] 줄 위끝까지 장면 픽셀의 지문 — 그 사이(내 말풍선 · 그 아래 줄)가 한 프레임이라도 다르게 그려지면 바뀐다. */
+    private fun Phone.print(key: String): Int {
+        val info = list.layoutInfo
+        val bottom = (info.visibleItemsInfo.firstOrNull { it.key == key } ?: return -1).offset + info.beforeContentPadding
+        val b = org.jetbrains.skia.Bitmap.makeFromImage(scene.render(0))
+        var h = 1
+        for (y in 0 until bottom.coerceAtMost(b.height)) for (x in 0 until b.width step 3) h = 31 * h + b.getColor(x, y)
+        return h
+    }
+
+    /**
+     * 답을 쓰는 동안 맨 위 "내 말풍선 + 명령어 N개" 묶음이 깜빡이지 않는다(집주인 지시 LEADER-880). 명령어가 하나씩 늘고 "생각 중 · N초"가
+     * 매초 바뀌며 서버가 그 턴을 내 말부터 다시 보내는 동안, 프레임마다 내 말 위끝 y와 그 위·사이 픽셀 지문을 잰다 — 지키기 · 따라가기 둘 다.
+     * 값은 build/griffin-pin/working-*.txt.
+     */
+    @Test
+    fun pinnedTurnDoesNotFlickerWhileCommandsRun() {
+        for (byButton in listOf(false, true)) {
+            val name = if (byButton) "follow" else "hold"
+            val repo = Repo(before(8))
+            val session = session(repo)
+            Phone(session).use { s ->
+                s.sent(repo, "이거 로그있어?")
+                // 따라가기: 앞서 긴 답이 와서 [↓]로 끝을 따라가던 중 — 다음 갱신부터 지금 턴은 명령어 묶음과 "생각 중"만 남아 한 화면보다 짧다
+                if (byButton) { s.update(streaming(repo.view, 40), repo); s.pressJump(); s.frames(60) }
+                val log = mutableListOf<String>()
+                val ys = mutableListOf<Int>()
+                var last: Int? = null
+                var blinks = 0
+                val prints = mutableListOf<Int>()
+                for (tick in 1..8) {
+                    val tools = (tick + 1) / 3
+                    s.update(working(repo.view, tools, tick), repo, 0)
+                    val stableFrom = prints.size
+                    repeat(20) { f ->
+                        s.frames(1)
+                        val y = s.list.layoutInfo.let { info -> info.visibleItemsInfo.firstOrNull { it.key == "ev:91" }?.let { it.offset - info.viewportStartOffset } ?: Int.MIN_VALUE }
+                        // 묶음 줄이 이번 갱신에서 새로 바뀐 첫 프레임 뒤로는 그대로여야 한다 — 내 말 위끝 · 묶음 아래 "생각 중" 줄 위끝까지
+                        val p = s.print(LIVE_KEY)
+                        if (tick > 1 || !byButton) ys += y // 따라가기는 긴 답이 짧아지는 첫 갱신에 내 말이 맨 위로 온다 — 그 뒤부터 잰다
+                        prints += p
+                        log += "$tick\t$f\t$tools\t$y\t$p"
+                        if (last != null && last != p && f > 1) blinks++
+                        last = p
+                    }
+                    assertTrue(prints.subList(stableFrom + 2, prints.size).distinct().size == 1, "갱신 사이에 다시 그려지지 않는다($name, tick $tick)")
+                }
+                File(out, "working-$name.txt").writeText(log.joinToString("\n"))
+                val top = ys.first()
+                assertTrue(ys.all { kotlin.math.abs(it - top) <= 1 }, "내 말 위끝은 그대로($name): ${ys.distinct()}")
+                assertEquals(0, blinks, "갱신 사이 프레임에 내 말풍선·묶음이 다시 그려지지 않는다($name)")
+            }
+        }
+    }
+
+    /**
+     * 내 말을 맨 위에 붙여 둔 채 아래에 읽을 것이 없으면, 아래로 끌거나 휠을 굴려도 화면이 움직이지 않는다(집주인 지시 LEADER-880 — 데스크톱에서
+     * "스크롤할 게 없는데도 잠깐 올라갔다 내려온다"). 예전에는 첫 움직임이 넉넉한 빈 칸 속으로 들어간 뒤, 사람이 움직였다며 빈 칸을 딱 맞게
+     * 줄여 목록이 끝으로 되돌아왔다. 그 뒤 빈 곳을 눌러 입력창이 접히면 내 말이 아래로 내려앉았다.
+     * 보낸 직후 · 생각 중 · 답 끝 셋 다. 프레임마다 y는 build/griffin-pin/wheel-*.txt.
+     */
+    @Test
+    fun scrollingDownIntoTheBlankDoesNotMoveThePinnedTurn() {
+        for (state in listOf("sent", "thinking", "answered")) {
+            val name = state
+            val live = state != "answered"
+            val repo = Repo(before(8))
+            val session = session(repo)
+            Phone(session).use { s ->
+                s.sent(repo, "휠")
+                when (state) {
+                    "thinking" -> s.update(working(repo.view, 2, 9), repo)
+                    "answered" -> s.update(finished(repo.view, 2), repo)
+                }
+                val top = s.topOf(setOf("ev:91"))
+                assertEquals(12 * D, top)
+                val ys = mutableListOf<Int>()
+                s.drag(-80f, ys) // 손가락·트랙패드 — 첫 움직임부터 목록이 받는다
+                repeat(40) { s.frames(1); ys += s.topOf(setOf("ev:91")) }
+                val mid = Offset(W * D / 2f, H * D / 3f)
+                s.scene.sendPointerEvent(PointerEventType.Move, mid)
+                // 띄엄띄엄 한 칸씩 · 몰아서 빠르게(데스크톱 휠을 연달아 굴림)
+                for ((dy, gap) in listOf(1f to 15, 3f to 15, 1f to 2, 1f to 2, 1f to 2, 2f to 1, 2f to 1, 1f to 15)) {
+                    s.scene.sendPointerEvent(PointerEventType.Scroll, mid, scrollDelta = Offset(0f, dy))
+                    repeat(gap) { s.frames(1); ys += s.topOf(setOf("ev:91")) }
+                }
+                repeat(40) { s.frames(1); ys += s.topOf(setOf("ev:91")) }
+                s.tap(W / 2f, H / 3f) // 빈 곳을 눌러 입력창이 접힌다(Enter로 보낸 뒤라 펼쳐져 있다)
+                repeat(30) { s.frames(1); ys += s.topOf(setOf("ev:91")) }
+                File(out, "wheel-$name.txt").writeText(ys.joinToString("\n"))
+                assertTrue(ys.all { it == top }, "아래로 끌거나 굴려도 내 말이 한 프레임도 움직이지 않는다($name): ${ys.distinct()}")
+                assertFalse(s.moreToRead(), "[↓]가 없다($name)")
+                if (live) {
+                    s.update(working(repo.view, 3, 10), repo) // 굴린 뒤에도 지킨다 — 명령어가 늘어도 그대로
+                    assertEquals(top, s.topOf(setOf("ev:91")), "굴린 뒤 갱신에도 그대로($name)")
+                }
+                s.wheel(-1f) // 위로는 앞 대화가 있으니 움직인다
+                s.frames(30)
+                assertTrue(s.topOf(setOf("ev:91")) > top, "위로 굴리면 앞 대화로 올라간다($name)")
+            }
+        }
+        // 아래에 읽을 것이 있으면 끈 만큼 내려 읽는다 — 위 시험의 끌기가 목록에 닿는다는 것도 함께 본다
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.sent(repo, "긴 답")
+            s.update(streaming(repo.view, 40), repo)
+            val ys = mutableListOf<Int>()
+            s.drag(-80f, ys)
+            s.frames(30)
+            assertTrue(ys.last() < 12 * D - 60 * D, "긴 답은 끈 만큼 내려 읽는다: ${ys.distinct().take(5)}")
+        }
+    }
+
     private companion object {
+        const val LIVE_KEY = "#live"
         const val W = 360
         const val H = 640
         const val D = 2
