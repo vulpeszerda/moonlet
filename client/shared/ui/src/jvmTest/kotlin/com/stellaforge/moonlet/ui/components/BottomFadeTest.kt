@@ -115,7 +115,12 @@ class BottomFadeTest {
                 // FAB 왼쪽(x=30dp), stackTop + 12dp 아래는 바탕색 — 위로 올려 둔 줄이 비치지 않는다
                 kotlinx.coroutines.runBlocking { list.scrollToItem(5) }
                 repeat(10) { scene.render(t); t += FRAME }
-                val b2 = Bitmap.makeFromImage(scene.render(t))
+                val image2 = scene.render(t)
+                System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let { dir ->
+                    java.io.File(dir, "png").apply { mkdirs() }.resolve("bottom-fade-list-mid${if (dark) ".dark" else ""}.phone.png")
+                        .writeBytes(image2.encodeToData(EncodedImageFormat.PNG)!!.bytes)
+                }
+                val b2 = Bitmap.makeFromImage(image2)
                 val solid = (HEIGHT - stackTop + 12) * DENSITY
                 val leaks = (solid until HEIGHT * DENSITY).filter { b2.getColor(30 * DENSITY, it) != colors.bg.toArgb() }
                 assertTrue(leaks.isEmpty(), "dark=$dark: FAB·탭 바 뒤로 줄이 비치지 않는다(${leaks.take(5)})")
