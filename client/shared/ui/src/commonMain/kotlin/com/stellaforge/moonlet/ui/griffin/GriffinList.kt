@@ -474,7 +474,7 @@ internal fun GriffinListScreen(
     onFold: (() -> Unit)? = null,
     live: Boolean = true,
 ) {
-    if (live) LaunchedEffect(state) { state.run(invalidations) }
+    if (live) RunWhileStarted(state) { state.run(invalidations) }
     val d = state.data
     val frame = LocalSnackbar.current
     val snackbar = frame?.host ?: remember { SnackbarHostState() }
