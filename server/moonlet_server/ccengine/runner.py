@@ -1009,6 +1009,20 @@ class Engine:
             fut.set_result(choice)
         return self.store.ask(ask_id)
 
+    def dismiss(self, ask_id: int) -> dict:
+        """[X] 답하지 않음(issue #621): 10분 무응답과 같은 결과 — 선택지는 "답하지 않았다", 허락은 거부."""
+        ask = self.store.ask(ask_id)
+        if ask is None:
+            raise EngineError("not_found", "그런 질문이 없어요", 404)
+        if ask["status"] != "open":
+            raise EngineError("closed", "이미 답했거나 시간이 지난 질문이에요", 409)
+        self.store.close_ask(ask_id, "dismissed", None)
+        self.emit(ask["session_id"], ask["turn_id"], "answer", {"ask": ask_id, "choice": None, "dismissed": True})
+        fut = self.waiters.get(ask_id)
+        if fut is not None and not fut.done():
+            fut.set_result(None)
+        return self.store.ask(ask_id)
+
     def _expire_asks(self, sid: int) -> None:
         for ask in self.store.open_asks(sid):
             self.store.close_ask(ask["id"], "expired", None)
@@ -1520,7 +1534,7 @@ class Engine:
             choice = None
         finally:
             self.waiters.pop(ask["id"], None)
-        if choice is None and not turn.abandoned:
+        if choice is None and not turn.abandoned and self.store.ask(ask["id"])["status"] == "open":  # [X]로 닫았으면 알림 없이
             self.store.close_ask(ask["id"], "expired", None)
             self.emit(sid, turn.id, "notice", {"text": timeout_note})
         return choice

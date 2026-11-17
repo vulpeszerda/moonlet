@@ -175,7 +175,7 @@ def line_item(ev: dict, url, tf_info: dict | None) -> dict | None:
     if kind == "notice":
         return {"type": "line", "text": ui.inline(d.get("text", "")), "tone": "muted"}
     if kind == "answer":
-        return {"type": "line", "text": f"답: {d.get('choice', '')}", "tone": "muted"}
+        return {"type": "line", "text": NO_ANSWER if d.get("dismissed") else f"답: {d.get('choice', '')}", "tone": "muted"}
     if kind == "tf_ticket" and tf_info is not None:
         return tf_ticket_item(d, tf_info)
     if kind == "tf_ask" and tf_info is not None:
@@ -190,6 +190,33 @@ def line_item(ev: dict, url, tf_info: dict | None) -> dict | None:
     return None
 
 
+NO_ANSWER = "답하지 않음"
+ANSWER_KINDS = ("choice", "permission")  # 앱이 맨 아래 답하기 입력창에서 답받는 질문(issue #621)
+# 허락·작업 위치 질문의 답 값 → 버튼 글(선택지 질문은 고른 글 그대로)
+ASK_WORDS = {"allow": "한 번 허용", "always": "항상 허용", "deny": "거부", "worktree": "worktree에서", "main": "main에서"}
+
+
+def ask_question(kind: str, p: dict) -> str:
+    """질문 글 — 앱이 답하기 입력창 머리·대화 안 기록 카드에 쓰는 것과 같은 글."""
+    if kind == "permission":
+        return f"{p.get('tool') or '도구'} 작업을 허용할까요?"
+    if kind == "workspace":
+        return "첫 파일 쓰기예요. 어디서 작업할까요?"
+    return p.get("question") or "골라 주세요"
+
+
+def ask_record(d: dict, answer: dict | None, waiting: bool) -> dict:
+    """닫힌 질문의 대화 안 기록 카드(issue #621) — 버튼·입력 칸 없이 질문 글 + 고른 답 또는 "답하지 않음".
+    열린 질문은 여기 오지 않는다(앱이 asks로 "아래 입력창에서 답해요" 카드를 그린다). [waiting]: 열렸는지 모를 때(다시 연결 중)."""
+    kind = d.get("kind") or ""
+    choice = (answer or {}).get("choice")
+    if choice is not None:
+        note = f"답: {choice if kind == 'choice' else ASK_WORDS.get(choice, choice)}"
+    else:
+        note = "답을 기다려요" if waiting and answer is None else NO_ANSWER
+    return {"type": "ask", "question": ask_question(kind, d), "text": note, "tone": "muted"}
+
+
 REF_LABEL_MAX = 12
 
 
@@ -201,14 +228,17 @@ def ref_label(answer: str) -> str:
 
 
 def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict | None = None, regen: bool = False,
-         sid: int | None = None) -> list[dict]:
+         sid: int | None = None, open_asks: set[int] | None = None) -> list[dict]:
     """지난 대화(옛것 위) → 줄 데이터. SDUI chat()과 같은 묶음·같은 key(ev:<seq> · tools:<첫 seq> · time:<seq> · copy:<seq> · model:<seq>).
-    [sid]가 있으면 답 복사 줄에 [인용]이 넣을 참조(url = `moonlet://griffin/<sid>?m=<seq>`, label = [ref_label])를 싣는다(LEADER-754)."""
+    [sid]가 있으면 답 복사 줄에 [인용]이 넣을 참조(url = `moonlet://griffin/<sid>?m=<seq>`, label = [ref_label])를 싣는다(LEADER-754).
+    닫힌 질문은 ask 기록 카드 하나로(그 답 줄은 카드에 든다, issue #621). [open_asks](열린 질문 id, None = 모름)는 빼고 — 앱이 asks로 그린다."""
     out: list[dict] = []
     pending: list[dict] = []
     answer: list[str] = []
     last: list = []
     last_at = None
+    answers = {(e.get("data") or {}).get("ask"): e.get("data") or {} for e in events if e.get("kind") == "answer"}
+    drawn: set = set()
 
     def add(item: dict, key: str):
         out.append({"key": key, **item})
@@ -237,6 +267,14 @@ def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict |
         kind, d, at, seq = ev.get("kind"), ev.get("data") or {}, ev.get("at"), ev.get("seq")
         if kind in ("tool", "tool_result"):
             pending.append(ev)
+            continue
+        if kind == "ask" or (kind == "answer" and d.get("ask") in drawn):
+            if kind == "ask" and d.get("ask") not in (open_asks or ()):
+                flush_tools()
+                drawn.add(d.get("ask"))
+                add(ask_record(d, answers.get(d.get("ask")), open_asks is None), f"ev:{seq}")
+            if at:
+                last_at = at
             continue
         item = None
         if kind not in ui.OWN_ROWS and not (item := line_item(ev, url, tf_info)):
@@ -335,10 +373,13 @@ def live_data(live: dict | None, tf_info: dict | None = None) -> dict | None:
 
 
 def ask_data(ask: dict) -> dict:
-    """답을 기다리는 질문(SDUI ask_card의 재료). 버튼 글·안내 글은 앱이 종류마다 그린다(지금 화면과 같은 글)."""
+    """답을 기다리는 질문(앱의 답하기 입력창 재료, issue #621). 버튼 글은 앱이 종류마다 그린다.
+    question은 종류마다 지은 질문 글(허락은 "<도구> 작업을 허용할까요?") · free: 직접 쓴 답을 받는 질문."""
     p = ask.get("payload") or {}
-    return {"id": ask["id"], "kind": ask.get("kind") or "", "tool": p.get("tool") or "", "summary": p.get("summary") or "",
-            "note": p.get("note") or "", "question": p.get("question") or "", "choices": [str(c) for c in p.get("choices") or []]}
+    kind = ask.get("kind") or ""
+    return {"id": ask["id"], "kind": kind, "tool": p.get("tool") or "", "summary": p.get("summary") or "",
+            "note": p.get("note") or "", "question": ask_question(kind, p), "choices": [str(c) for c in p.get("choices") or []],
+            "free": bool(p.get("free"))}
 
 
 def waiting_data(waiting: dict | None) -> dict | None:
@@ -580,7 +621,7 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
     band = band_data(tf_sum, ui.tf_board(ctx, tf_sum["node"]) if tf_sum else None, sid)
     topics += ui.band_topics(tf_sum)
     can_regen = bool(s.get("regen") and "session.regen" in c and not closed and not offline and not stoppable and not live)
-    items = chat(events, url, tf_info=tf_info, regen=can_regen, sid=sid)
+    items = chat(events, url, tf_info=tf_info, regen=can_regen, sid=sid, open_asks=None if offline else {a["id"] for a in asks})
     delta = None if since is None or offline else changed_only(items, raw, since, more)
     last_user = next((e for e in reversed(events) if e.get("kind") == "user"), None)
     queues = stoppable and "input.queues" in c and not (ui.is_claude(s) and live and live.get("answered"))
@@ -617,7 +658,8 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
         "empty": None if items or live else {"title": ui.SHELL_HINT if shell_s else "무엇을 할까요?", "note": place or None},
         "composer": {
             "placeholder": "메시지를 대기열에 추가…" if queues else ui.SHELL_HINT if shell_s else "메시지를 적어요",
-            "hint": ui.ARCHIVED_HINT if closed else ui.ASK_HINT if asks else None,
+            # 선택지·허락 질문은 앱이 입력창을 답하기 모양으로 바꿔 머리 줄이 대신한다(issue #621). 그 밖(옛 작업 위치 질문)만 카드에서 답한다
+            "hint": ui.ARCHIVED_HINT if closed else ui.ASK_HINT if any(a.get("kind") not in ANSWER_KINDS for a in asks) else None,
             "disabled": closed,
             "attach": None if closed or "input.attach" not in c else {"max": ui.MAX_FILES, "chunk": ui.CHUNK_BYTES},
             "tools": seen.get("native_tools"),
@@ -1521,7 +1563,7 @@ def page_view(ctx: UiContext) -> dict:
 OPS = {"send", "stop", "send_now", "regen", "stop_job", "answer", "tf_answer", "tf_summarize", "options", "git", "strict",
        "archive", "reopen", "upload", "tf_delegate"}
 # 대화 화면 액션이 아닌 세션 동작(DV-957) — run_op가 직접 한다
-OWN_OPS = {"rename", "cancel_waiting"}
+OWN_OPS = {"rename", "cancel_waiting", "dismiss"}
 
 
 def _form(name: str, args: dict) -> dict:
@@ -1563,6 +1605,14 @@ def run_op(ctx: UiContext, name: str) -> dict:
             raise UiError("잘못된 요청입니다") from None
         item = ui._call(ui._engine(ctx).cancel_waiting, ui._sid(ctx), wid) or {}
         return {"text": item.get("text") or ""}
+    if name == "dismiss":  # 답하기 입력창 [X](issue #621) — 질문을 "답하지 않음"으로 닫는다. 앱이 데이터를 다시 받는다
+        ui._owner_only(ctx)
+        try:
+            ask_id = int(ctx.arg("ask"))
+        except (TypeError, ValueError):
+            raise UiError("잘못된 요청입니다") from None
+        ui._call(ui._engine(ctx).dismiss, ask_id)
+        return {}
     if name == "rename":  # 제목 바꾸기 [저장](DV-957) — 앱이 목록·대화 제목을 먼저 바꾸고, 엔진이 다듬은 제목(session)으로 맞춘다
         ui._owner_only(ctx)
         sid = ui._sid(ctx)

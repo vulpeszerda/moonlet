@@ -238,6 +238,10 @@ class EngineClient:
     def answer(self, ask_id: int, choice: str) -> dict:
         return self._req("POST", f"/v1/asks/{ask_id}", {"choice": choice})
 
+    def dismiss(self, ask_id: int) -> dict:
+        """[X] 답하지 않음(issue #621) — 선택지는 무응답, 허락은 거부."""
+        return self._req("POST", f"/v1/asks/{ask_id}/dismiss")
+
     def set_options(self, sid: int, fields: dict) -> dict:
         """model·effort — 다음 턴부터. 빈 글은 claude 기본값."""
         return self._req("PATCH", f"/v1/sessions/{sid}", fields)["session"]

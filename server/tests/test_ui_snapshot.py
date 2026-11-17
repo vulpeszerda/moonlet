@@ -106,6 +106,7 @@ SNAPSHOTS = [
     ("admin-cc-effort-xhigh", "admin.cc/session", {"s": "14"}),  # 긴 모델 칩(moonlet #295)
     ("admin-cc-ask", "admin.cc/session", {"s": "2"}),
     ("admin-cc-permission", "admin.cc/session", {"s": "4"}),
+    ("admin-cc-ask-done", "admin.cc/session", {"s": "26"}),  # 닫힌 질문 기록 + 직접 답 없는 선택지(issue #621)
     ("admin-cc-queued", "admin.cc/session", {"s": "5"}),
     ("admin-cc-closed", "admin.cc/session", {"s": "1"}),
     ("admin-cc-markdown", "admin.cc/session", {"s": "6"}),  # 긴 마크다운 답(DV-411)

@@ -76,7 +76,8 @@ data class StateDot(val label: String = "", val tone: String = "idle")
  * 대화 줄 하나. [type]마다 쓰는 칸이 다르다:
  * time(label) · user(text, links, files) · model(name) · answer(doc) · copy(text = 복사할 답 또는 null, regen) ·
  * tools(title, lines) · error(text) · line(text, tone) · file(name, url) · todos(items) ·
- * tf_ticket(head, title, state, owner, do) · tf_ask(head, ticket, node, title, question, choices, answered, needs, do) · tf_notice(text, do).
+ * tf_ticket(head, title, state, owner, do) · tf_ask(head, ticket, node, title, question, choices, answered, needs, do) · tf_notice(text, do) ·
+ * ask(question, text = 고른 답 또는 "답하지 않음" — 닫힌 질문의 기록 카드, issue #621).
  * 바뀐 것만 받을 때([GriffinView.delta]) 앱이 가진 줄과 같은 줄은 [key]와 [same]만 온다 — [GriffinView.mergedInto]가 앱의 줄로 채운다.
  */
 @Serializable
@@ -125,7 +126,10 @@ data class LiveTurn(
     val jobs: List<LiveJob> = emptyList(),
 )
 
-/** 답을 기다리는 질문(kind: permission · choice · workspace · 그 밖). */
+/**
+ * 답을 기다리는 질문(kind: permission · choice · workspace · 그 밖). choice·permission은 맨 아래 답하기 입력창에서 답한다(issue #621).
+ * [question]은 서버가 종류마다 지은 질문 글(옛 서버는 choice만 준다) · [free]면 직접 쓴 답도 받는다.
+ */
 @Serializable
 data class AskCard(
     val id: Int,
@@ -135,6 +139,7 @@ data class AskCard(
     val note: String = "",
     val question: String = "",
     val choices: List<String> = emptyList(),
+    val free: Boolean = false,
 )
 
 @Serializable

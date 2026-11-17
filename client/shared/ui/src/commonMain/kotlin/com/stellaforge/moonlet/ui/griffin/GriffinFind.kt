@@ -97,6 +97,7 @@ internal fun ChatItem.findText(): String = when (type) {
     "todos" -> items.joinToString("\n") { it.text }
     "tf_ticket" -> "$head\n$title"
     "tf_ask" -> listOfNotNull(title, question).joinToString("\n")
+    "ask" -> listOfNotNull(question, text).joinToString("\n")
     else -> ""
 }
 

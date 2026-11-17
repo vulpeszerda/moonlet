@@ -1,6 +1,7 @@
 package com.stellaforge.moonlet.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
@@ -41,6 +42,7 @@ private val ClickCooldown = 500.milliseconds
 /**
  * 버튼(디자인 시스템 '버튼', SDUI `button`). 조건이 안 맞으면 숨기지 말고 [enabled] = false로 흐리게.
  * [loading]이면 아이콘 자리(없으면 글자 앞)에 작은 로딩 원이 돌고 눌러도 무시한다. 막 누른 직후 다시 누른 것도 무시한다(LEADER-502).
+ * [padding]은 좁은 칸에 버튼 여럿을 한 줄로 놓을 때만(답하기 입력창 허락 버튼 셋, issue #621). null = 변형마다 기본 안쪽 여백.
  */
 @Composable
 fun MoonletButton(
@@ -51,6 +53,7 @@ fun MoonletButton(
     icon: ImageVector? = null,
     enabled: Boolean = true,
     loading: Boolean = false,
+    padding: PaddingValues? = null,
 ) {
     val content: @Composable RowScope.() -> Unit = {
         if (loading) {
@@ -72,7 +75,7 @@ fun MoonletButton(
             }
         }
     }
-    MoonletButtonFrame(guarded, modifier, variant, enabled, content)
+    MoonletButtonFrame(guarded, modifier, variant, enabled, padding, content)
 }
 
 @Composable
@@ -81,27 +84,33 @@ private fun MoonletButtonFrame(
     modifier: Modifier,
     variant: ButtonVariant,
     enabled: Boolean,
+    padding: PaddingValues?,
     content: @Composable RowScope.() -> Unit,
 ) {
     val c = MoonletTheme.colors
+    val pad = padding ?: ButtonDefaults.ContentPadding
     when (variant) {
-        ButtonVariant.FILLED -> Button(onClick, modifier, enabled, colors = moonletButtonColors(), content = content)
+        ButtonVariant.FILLED -> Button(onClick, modifier, enabled, colors = moonletButtonColors(), contentPadding = pad, content = content)
         ButtonVariant.TONAL -> FilledTonalButton(
             onClick, modifier, enabled,
             colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.accentSoft, contentColor = c.onAccentSoft),
+            contentPadding = pad,
             content = content,
         )
         ButtonVariant.OUTLINED -> OutlinedButton(
             onClick, modifier, enabled,
             colors = ButtonDefaults.outlinedButtonColors(contentColor = c.accent),
             border = BorderStroke(1.dp, c.lineStrong),
+            contentPadding = pad,
             content = content,
         )
-        ButtonVariant.TEXT -> TextButton(onClick, modifier, enabled, colors = ButtonDefaults.textButtonColors(contentColor = c.accent), content = content)
+        ButtonVariant.TEXT -> TextButton(onClick, modifier, enabled, colors = ButtonDefaults.textButtonColors(contentColor = c.accent),
+            contentPadding = padding ?: ButtonDefaults.TextButtonContentPadding, content = content)
         ButtonVariant.DANGER -> OutlinedButton(
             onClick, modifier, enabled,
             colors = ButtonDefaults.outlinedButtonColors(contentColor = c.danger),
             border = BorderStroke(1.dp, if (enabled) c.danger else c.line),
+            contentPadding = pad,
             content = content,
         )
     }

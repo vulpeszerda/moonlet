@@ -354,6 +354,7 @@ internal fun ChatRow(item: ChatItem, session: GriffinSession, open: OpenLink, co
             TfTicketCard(item.head, item.title.keepWords().found(), item.state, item.owner) { session.perform(item.action) }
         }
         "tf_ask" -> TfAsk(item, session)
+        "ask" -> AskRecord(item.question.orEmpty(), item.text.orEmpty(), tinted = false)
         "tf_notice" -> Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
             SmallLine(item.text.orEmpty(), maxLines = 3, modifier = Modifier.weight(1f))
             item.action?.let { MoonletButton("요약해 줘", { session.perform(it) }, variant = ButtonVariant.TEXT) }
@@ -571,9 +572,34 @@ internal fun LiveRows(live: LiveTurn, session: GriffinSession, open: OpenLink, c
     }
 }
 
+/** 열린 질문 기록 카드의 상태 줄 — 답은 맨 아래 답하기 입력창에서(issue #621). */
+internal const val ASK_BELOW = "아래 입력창에서 답해요"
+
+/** 맨 아래 답하기 입력창에서 답하는 질문(issue #621). 그 밖(옛 작업 위치 질문)은 대화 안 카드의 버튼으로. */
+internal val AskCard.inComposer: Boolean get() = kind == "choice" || kind == "permission"
+
+/** 질문 글 — 서버가 지어 준 글(옛 서버는 허락 질문에 비워 둔다). */
+internal val AskCard.questionText: String
+    get() = question.ifEmpty { if (kind == "permission") "${tool.ifEmpty { "도구" }} 작업을 허용할까요?" else "골라 주세요" }
+
 /**
- * 답을 기다리는 질문 카드(SDUI ask_card 렌더러 12): 권한은 Claude 앱 권한 카드(제목 · 고정폭 요약 · 세로로 꽉 찬 버튼),
- * 선택지는 버튼 + 직접 쓰기, 첫 쓰기 자리는 worktree/main. 버튼 글·안내 글은 지금 SDUI 화면과 같다.
+ * 대화 안 질문 기록 카드(issue #621): 버튼·입력 칸 없이 질문 글 + 상태 한 줄(12sp).
+ * 열린 선택지는 TINTED("아래 입력창에서 답해요"), 허락·닫힌 질문(고른 답 또는 "답하지 않음")은 기본 면.
+ */
+@Composable
+internal fun AskRecord(question: String, note: String, tinted: Boolean, modifier: Modifier = Modifier) {
+    MoonletCard(modifier.fillMaxWidth(), if (tinted) CardVariant.TINTED else CardVariant.FILLED) {
+        Column(Modifier.padding(horizontal = Space.LG, vertical = Space.MD), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+            Text(question.keepWords().found(), style = MaterialTheme.typography.titleSmall,
+                color = if (tinted) MoonletTheme.colors.text else MoonletTheme.colors.textMuted)
+            Text(note.keepWords().found(), style = MaterialTheme.typography.labelMedium, color = MoonletTheme.colors.textMuted)
+        }
+    }
+}
+
+/**
+ * 답을 기다리는 질문 카드. 선택지·허락은 맨 아래 답하기 입력창에서 답하므로 여기서는 기록 카드만(issue #621).
+ * 첫 쓰기 자리(worktree/main — 엔진이 이제 묻지 않는다, LEADER-604)와 모르는 종류는 지금처럼 카드 안 버튼으로.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -583,35 +609,7 @@ internal fun AskCardView(ask: AskCard, session: GriffinSession) {
     fun answer(choice: String) = session.op("answer", buildJsonObject { put("ask", JsonPrimitive(ask.id)); put("choice", JsonPrimitive(choice)) })
     val loading = session.busy.keys.any { it.startsWith("answer:") && "\"ask\":${ask.id}" in it }
     when (ask.kind) {
-        "permission" -> MoonletCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
-                Text("${ask.tool.ifEmpty { "도구" }} 작업을 허용할까요?".keepWords(), style = type.titleSmall)
-                if (ask.summary.isNotEmpty()) Text(ask.summary, style = type.bodySmall.copy(fontFamily = FontFamily.Monospace), maxLines = 12,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().background(c.track, RoundedCornerShape(Radius.MD)).padding(Space.MD))
-                MoonletButton("한 번 허용", { answer("allow") }, Modifier.fillMaxWidth(), loading = loading)
-                MoonletButton("이 세션 동안 항상 허용", { answer("always") }, Modifier.fillMaxWidth(), variant = ButtonVariant.OUTLINED, enabled = !loading)
-                MoonletButton("거부", { answer("deny") }, Modifier.fillMaxWidth(), variant = ButtonVariant.OUTLINED, enabled = !loading)
-                Text("항상: 이 세션 안에서 같은 도구·같은 경로는 다시 묻지 않아요. 10분 안에 답이 없으면 거부해요.".keepWords(), style = type.labelSmall, color = c.textMuted)
-            }
-        }
-        "choice" -> MoonletCard(Modifier.fillMaxWidth(), CardVariant.TINTED) {
-            Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
-                Text(ask.question.ifEmpty { "골라 주세요" }.keepWords(), style = type.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
-                    ask.choices.forEach { MoonletButton(it, { answer(it) }, variant = ButtonVariant.OUTLINED, enabled = !loading) }
-                }
-                val key = "ask_${ask.id}"
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(session.drafts[key].orEmpty(), { session.drafts[key] = it }, Modifier.weight(1f), placeholder = { Text("직접 쓰기") }, singleLine = true)
-                    MoonletButton("보내기", {
-                        val typed = session.drafts[key].orEmpty()
-                        session.op("answer", buildJsonObject { put("ask", JsonPrimitive(ask.id)); put("free", JsonPrimitive(1)); put("text", JsonPrimitive(typed)) }) {
-                            session.drafts.remove(key)
-                        }
-                    }, variant = ButtonVariant.TEXT, loading = loading)
-                }
-            }
-        }
+        "permission", "choice" -> AskRecord(ask.questionText, ASK_BELOW, tinted = ask.kind == "choice")
         "workspace" -> MoonletCard(Modifier.fillMaxWidth(), CardVariant.TINTED) {
             Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
                 Text("첫 파일 쓰기예요. 어디서 작업할까요?".keepWords(), style = type.titleSmall)
