@@ -3,6 +3,7 @@
 화면: tf(루트 목록) → tf/node(인스턴스: inbox·모듈·열린 흐름·하위 tf) → tf/module(모듈 티켓) → tf/ticket(내용·답하기·진행 스레드)
       tf/module/info·doc(모듈 설정·프롬프트) · tf/module/chat(모듈과 읽기 전용 대화) — 집주인 전용
       tf/past(확인·답한 지난 보고·결정) · tf/flows(끝난 흐름) · tf/send(새 지시) · tf/log(실행 로그) · tf/access(누구에게 어떤 tf를 줄지, 집주인 전용)
+      tf/settings(모든 모듈의 에이전트·모델·노력 한꺼번에 — 집주인·루트 tf 전용, tf/node ⋮에서)
 데이터는 전부 그 인스턴스의 taskforce 명령줄(tf.py)에서 온다. 하위 노드는 보기만 한다.
 """
 
@@ -740,12 +741,28 @@ def node_screen(ctx: UiContext) -> dict:
                             _chevron(), click=navigate("tf/node", node=c.id)), f"children/{c.id}")
             for c in children
         ], key="children"),
-        # 접근은 인스턴스 단위라 하위 tf에서도 그 인스턴스의 접근 관리로 간다(LEADER-662)
-        actions=[icon_button("person", navigate("tf/access", instance=node.instance), description="접근 관리")]
-        if ctx.user.is_owner else None,
+        actions=_node_menu(ctx, node),
         topics=[f"tf:{node.id}"],
         bg=GROUPED,
     )
+
+
+def _node_menu(ctx: UiContext, node: tf.Node) -> list | None:
+    """앱 바 오른쪽은 ⋮ 하나(UP-252): 접근 관리 · 전체 설정(루트 tf만 — 하위 tf는 보기 전용). 집주인에게만.
+    접근은 인스턴스 단위라 하위 tf에서도 그 인스턴스의 접근 관리로 간다(LEADER-662).
+    바텀시트를 못 그리는 옛 앱에는 지금처럼 👤 하나(_module_menu와 같은 이유) — 전체 설정 입구가 없다."""
+    if not ctx.user.is_owner:
+        return None
+    access = navigate("tf/access", instance=node.instance)
+    if ctx.client_version < SHEET_RENDERER:
+        return [icon_button("person", access, description="접근 관리")]
+    menu = sheet(node.instance, card(
+        icon_item("접근 관리", "person", supporting="이 tf를 볼 수 있는 사람을 초대·관리해요", action=access),
+        node.is_root and icon_item("전체 설정", "tune", supporting="모든 모듈의 에이전트·모델·노력을 한꺼번에 바꿔요",
+                                   action=navigate("tf/settings", node=node.id)),
+        padding="none", spacing="none",
+    ))
+    return [icon_button("more_vert", menu, description="tf 메뉴")]
 
 
 @ui_action("tf/node", "ack")
@@ -1001,9 +1018,9 @@ def _is_script(info: tf_module.ModuleInfo) -> bool:
 
 
 def _model_editable(ctx: UiContext, info: tf_module.ModuleInfo) -> bool:
-    """모델 줄을 눌러 바꿀 수 있나: 엔진이 고를 목록을 줬고(스크립트·목록 모르는 backend면 없음) 앱이 바텀시트를 그린다.
+    """설정 줄을 눌러 바꿀 수 있나: 엔진이 고를 목록을 줬고(스크립트·옛 엔진에서 목록 모르는 backend면 없음) 앱이 바텀시트를 그린다.
     집주인 확인은 _owner_module이 이미 했다."""
-    return bool(info.home and not _is_script(info) and info.choices and ctx.client_version >= SHEET_RENDERER)
+    return bool(info.home and not _is_script(info) and (info.backends or info.choices) and ctx.client_version >= SHEET_RENDERER)
 
 
 def _setting_rows(info: tf_module.ModuleInfo, editable: bool) -> list:
@@ -1013,11 +1030,16 @@ def _setting_rows(info: tf_module.ModuleInfo, editable: bool) -> list:
     timers = info.manifest.get("timers") or []
     accepts = [a.get("kind") for a in info.manifest.get("accepts") or [] if a.get("kind")]
     script = _is_script(info)
+    if script:
+        head = [_kv("실행 방식", "스크립트(LLM 없음)")]
+    elif info.backends:  # 엔진이 에이전트마다 고를 목록을 준다(taskforce-engine#432, UX-227): 에이전트 · 모델 · 노력
+        head = [_agent_row(info, editable), _model_effort_row(info, editable)]
+    else:  # 옛 엔진: 모델만 바꾸고 노력(effort)은 적혀 있을 때만 보기
+        head = [_kv("실행 방식", f"에이전트 · {info.backend}"),
+                _model_row(info, None if info.backend == "claude" else f"{info.backend}의 모델", editable),
+                info.agent.get("effort") and _kv("노력(생각 깊이)", str(info.agent["effort"]))]
     rows = [
-        _kv("실행 방식", "스크립트(LLM 없음)" if script else f"에이전트 · {info.backend}"),
-        not script and _model_row(info, None if info.backend == "claude" else f"{info.backend}의 모델", editable),
-        # 노력(effort)은 엔진이 쓰기를 주지 않아 보기만(taskforce-engine#383 보류) — 적혀 있을 때만
-        not script and info.agent.get("effort") and _kv("노력(생각 깊이)", str(info.agent["effort"])),
+        *head,
         *[_kv(f"{_kind(k)} 일의 모델", str(v)) for k, v in models.items()],
         *[_kv(f"{_kind(k)} 일의 에이전트", str(v)) for k, v in backends.items()],
         _kv("동시 실행", str(run.get("concurrency", 1))),
@@ -1090,6 +1112,162 @@ def set_model(ctx: UiContext) -> list:
     return [toast(f"다음 실행부터 {model or '기본 모델'}로 돌아요"), reload()]
 
 
+# ---- 에이전트 · 모델 · 노력(집주인 지시 LEADER-883, 설계 UX-227·결정 UP-252) ----
+# 고를 목록은 엔진 `module show`의 model_choices.backends에서만 받는다(taskforce-engine#432). 그리핀 화면(cc.py)의 목록은
+# 그리핀 엔진 것이라 섞지 않는다 — 섞으면 tf 엔진이 거절하는 값을 고를 수 있다. 바꾸기도 엔진 명령으로만(홈 파일을 고치지 않음).
+
+AGENT_APPLIES = "에이전트를 바꾸면 모델·노력은 그 에이전트의 기본으로 돌아가요. 다음 실행부터 적용돼요."
+
+
+def _agent_label(b: str) -> str:
+    from .cc_schedule import AGENT_LABELS  # cc → tf → cc_schedule → cc 순환을 피해 쓸 때 불러온다
+    return AGENT_LABELS.get(b, b)
+
+
+def _effort_label(e: str) -> str:
+    from .cc import EFFORT_LABELS
+    return EFFORT_LABELS.get(e, e) if e else "기본"
+
+
+def _efforts_of(choice: dict, model: str) -> list[str] | None:
+    """그 모델에 고를 노력 단계(None = 노력 없음). 엔진 efforts_for와 같은 규칙: 목록에 있는 모델은 그 모델 것, 아니면 에이전트 공통."""
+    for m in choice.get("models") or []:
+        if m.get("model") == model:
+            return m.get("efforts")
+    return choice.get("efforts")
+
+
+def _choice_label(model: str, effort: str, choice: dict) -> str:
+    """'모델 · 노력' 값(정하지 않은 것은 '기본'). 그 모델에 노력이 없으면 모델만."""
+    return f"{model or '기본'} · {_effort_label(effort)}" if _efforts_of(choice, model) else model or "기본"
+
+
+def _conf_label(c: dict, backends: dict) -> str:
+    """엔진 set-all 결과의 before·after({backend, model, effort}) → 'Claude Code · opus · 높음'."""
+    b = c.get("backend") or "claude"
+    return f"{_agent_label(b)} · {_choice_label(c.get('model') or '', c.get('effort') or '', backends.get(b) or {})}"
+
+
+def _kept_line(models: dict, backends: dict) -> str | None:
+    """종류별로 따로 정해 두어 바꾼 뒤에도 남는 것 한 줄. models·backends = {종류: 값}."""
+    parts = []
+    for k in sorted({*models, *backends}):
+        what = "·".join(x for x in (backends.get(k) and f"에이전트({_agent_label(backends[k])})",
+                                    models.get(k) and f"모델({models[k]})") if x)
+        parts.append(f"{_kind(k)} 일은 따로 정한 {what}{'을' if models.get(k) else '를'} 그대로 써요.")  # 모델(…)을 · 에이전트(…)를
+    return " ".join(parts) or None
+
+
+def _agent_chips(backends: dict, cur: str, action=None):
+    return chips("backend", [(b, _agent_label(b)) for b in backends], cur, action=action)
+
+
+def _model_effort_body(backend: str, choice: dict, model: str, effort: str) -> list:
+    """모델 · 노력 시트 안(모듈 설정·전체 설정이 같이 쓴다): 엔진이 준 모델 칩(엔진이 목록을 모르면 이름 입력칸) + 그 모델의 노력 칩."""
+    if choice.get("models") is not None:
+        opts = [(str(m["model"]), str(m["model"]) or "기본") for m in choice["models"]]
+        if model not in dict(opts):  # 손으로 적은 지금 값
+            opts.append((model, model))
+        out = [section("모델"), chips("model", opts, model)]
+    else:
+        out = [section("모델"), text_field("model", value=model, width="fill",
+                                         placeholder="OpenRouter 모델 id" if backend == "opencode" else "모델 이름 · 비우면 기본")]
+    levels = _efforts_of(choice, model)
+    if levels:
+        out += [section("노력"), chips("effort", [("", "기본"), *[(e, _effort_label(e)) for e in levels]],
+                                     effort if effort in levels else "")]
+    else:
+        out.append(text("이 모델은 노력을 고르지 않아요", style="body_small", color="text_muted"))
+    return out
+
+
+def _value(label: str, editable: bool):
+    return column(text(label, style="body_medium", align="end", **({"font_weight": "medium"} if editable else {"color": "text_muted"})),
+                  spacing="none", weight=1, align="end")
+
+
+def _agent_row(info: tf_module.ModuleInfo, editable: bool):
+    """에이전트 — 누르면 바텀시트에서 엔진이 준 에이전트 칩으로 골라 [저장]. 쓸 수 없는 에이전트는 엔진이 준 이유를 빨간 줄로."""
+    label = text("에이전트", style="body_medium", color="on_surface_variant")
+    value = _value(_agent_label(info.backend), editable)
+    if not editable:
+        return _row_item(label, value)
+    backends = info.backends or {}
+    return _row_item(
+        label, value, icon("chevron_right", color="text_muted"),
+        click=sheet("에이전트", section("에이전트"), _agent_chips(backends, info.backend),
+                    *[text(f"{_agent_label(b)}: {c['error']}", style="body_small", color="error")
+                      for b, c in backends.items() if c.get("error")],
+                    text(AGENT_APPLIES, style="body_small", color="text_muted"),
+                    button("저장", call("set_backend"), width="fill")),
+    )
+
+
+def _model_effort_row(info: tf_module.ModuleInfo, editable: bool):
+    """모델 · 노력 한 줄 — 누르면 바텀시트(모델 칩·노력 칩·적용 시점·종류별로 남는 설정) → [저장]."""
+    choice = (info.backends or {}).get(info.backend) or {}
+    model, effort = str(info.agent.get("model") or ""), str(info.agent.get("effort") or "")
+    label = text("모델 · 노력", style="body_medium", color="on_surface_variant")
+    value = _value(_choice_label(model, effort, choice), editable)
+    if not editable:
+        return _row_item(label, value)
+    kept = _kept_line(info.agent.get("models") or {}, info.agent.get("backends") or {})
+    return _row_item(
+        label, value, icon("chevron_right", color="text_muted"),
+        click=sheet("모델 · 노력", *_model_effort_body(info.backend, choice, model, effort),
+                    text(MODEL_APPLIES, style="body_small", color="text_muted"),
+                    kept and text(kept, style="body_small", color="text_muted"),
+                    button("저장", call("set_model_effort"), width="fill")),
+    )
+
+
+def _agent_info(ctx: UiContext) -> tuple[tf.Node, str, tf_module.ModuleInfo]:
+    node = _writable(ctx)
+    _, addr = _owner_module(ctx)
+    info = _info(ctx, node, addr)
+    if _is_script(info) or not info.backends:
+        raise UiError("이 모듈은 에이전트를 바꿀 수 없어요")
+    return node, addr, info
+
+
+@ui_action("tf/module/info", "set_backend")
+def set_backend(ctx: UiContext) -> list:
+    node, addr, info = _agent_info(ctx)
+    b = ctx.text("backend")
+    if b not in info.backends:
+        raise UiError("고를 수 없는 에이전트예요")
+    if b == info.backend:
+        return [toast("바뀐 곳이 없어요")]
+    if err := info.backends[b].get("error"):
+        raise UiError(f"이 Mac에서 쓸 수 없는 에이전트예요: {err}")
+    _tf(_cli(ctx).set_model, node, ctx.user, addr, backend=b)  # 모델·노력은 엔진이 그 에이전트 기본으로 돌린다
+    ctx.invalidate("tf", f"tf:{node.id}")
+    return [toast(f"다음 실행부터 {_agent_label(b)}{_josa(_agent_label(b), '로')} 돌아요"), reload()]
+
+
+@ui_action("tf/module/info", "set_model_effort")
+def set_model_effort(ctx: UiContext) -> list:
+    node, addr, info = _agent_info(ctx)
+    choice = info.backends.get(info.backend) or {}
+    cur_m, cur_e = str(info.agent.get("model") or ""), str(info.agent.get("effort") or "")
+    model = ctx.text("model", cur_m)
+    effort = ctx.text("effort", cur_e)  # 노력 칩이 없으면(그 모델은 노력 없음) 그대로
+    listed = choice.get("models")
+    if listed is not None and model != cur_m and model not in [str(m["model"]) for m in listed]:
+        raise UiError("고를 수 없는 모델이에요")
+    # 모델을 바꿔 고른 노력이 새 모델에 없으면 노력은 넘기지 않는다 — 엔진이 그 모델 기본으로 돌린다
+    give_e = effort != cur_e and (not effort or effort in (_efforts_of(choice, model) or ()))
+    if model == cur_m and not give_e:
+        return [toast("바뀐 곳이 없어요")]
+    r = _tf(_cli(ctx).set_model, node, ctx.user, addr, model if model != cur_m else None, effort=effort if give_e else None)
+    if not r.get("changed", True):
+        return [toast("바뀐 곳이 없어요")]
+    after = r.get("after") or {"model": model, "effort": effort}
+    what = _choice_label(after.get("model") or "", after.get("effort") or "", choice)
+    ctx.invalidate("tf", f"tf:{node.id}")
+    return [toast(f"다음 실행부터 {what}{_josa(what, '로')} 돌아요"), reload()]
+
+
 @ui_screen("tf/module/info")
 def module_info_screen(ctx: UiContext) -> dict:
     node, addr = _owner_module(ctx)
@@ -1106,8 +1284,8 @@ def module_info_screen(ctx: UiContext) -> dict:
         ),
         _section("설정"),
         _group(*_setting_rows(info, editable)) if info.home else _empty("설정 파일을 읽지 못했어요"),
-        # 편집(지시 2): 모델만 엔진 set-model로 바꾼다(홈 파일을 직접 고치지 않는다). 못 바꾸면 안내를 두지 않는다
-        editable and text("모델은 눌러서 바꿀 수 있어요. 바꾸면 다음 실행부터 적용돼요.",
+        # 편집(지시 2·LEADER-883): 엔진 set-model로 바꾼다(홈 파일을 직접 고치지 않는다). 못 바꾸면 안내를 두지 않는다
+        editable and text(("" if info.backends else "모델은 ") + "눌러서 바꿀 수 있어요. 바꾸면 다음 실행부터 적용돼요.",
                           style="body_small", color="text_muted", padding=["none", "xs"]),
         _section("프롬프트", len(info.docs)),
         text("모듈이 일할 때 이 순서로 받아요. 위가 우선이에요.", style="body_small", color="on_surface_variant", padding=["none", "xs"]),
@@ -1894,6 +2072,123 @@ def _files(items: list) -> list[tuple[str, bytes]]:
 def _owner(ctx: UiContext) -> None:
     if not ctx.user.is_owner:
         raise UiError("집주인만 쓸 수 있어요")
+
+
+# ---- 전체 설정: 모든 모듈의 에이전트·모델·노력 한꺼번에(집주인 지시 LEADER-883, UX-227·UP-252) ----
+# 미리보기는 엔진 `module set-all --dry-run` 결과만 그린다 — 서버가 따로 계산하지 않는다(엔진이 거절할 값을 보여 주지 않게).
+# 고른 값은 화면 param(b·m·e)에 둔다. 처음은 Claude Code · 기본 · 기본.
+
+
+def _settings_node(ctx: UiContext) -> tf.Node:
+    if not ctx.user.is_owner:
+        raise UiError("전체 설정은 집주인만 바꿀 수 있어요")
+    return _writable(ctx)
+
+
+def _layer_backends(ctx: UiContext, node: tf.Node, board: dict) -> dict:
+    """에이전트마다 고를 목록(엔진 표라 모듈마다 같다) — 에이전트 모듈 하나의 module show에서. Leader부터 본다."""
+    for m in sorted(board["modules"], key=lambda m: m["address"] != board.get("leader")):
+        if not tf.MODULE_ADDR.match(m["address"]):
+            continue
+        try:
+            b = (_cli(ctx).module(node, m["address"]).get("model_choices") or {}).get("backends")
+        except tf.TfError:
+            continue
+        if isinstance(b, dict) and b:
+            return b
+    raise UiError("이 tf 엔진은 모든 모듈 바꾸기를 아직 몰라요")
+
+
+def _settings_pick(ctx: UiContext, backends: dict) -> tuple[str, str, str]:
+    b = ctx.params.get("b") or "claude"
+    b = b if b in backends else next(iter(backends))
+    m, e = ctx.params.get("m", ""), ctx.params.get("e", "")
+    return b, m, e if e in (_efforts_of(backends[b], m) or ()) else ""
+
+
+@ui_screen("tf/settings")
+def settings_screen(ctx: UiContext) -> dict:
+    node = _settings_node(ctx)
+    board = _tf(_cli(ctx).board, node)
+    names = _remember(node, board)
+    backends = _layer_backends(ctx, node, board)
+    b, m, e = _settings_pick(ctx, backends)
+    choice = backends[b]
+    err, plan = choice.get("error") and f"{_agent_label(b)}: {choice['error']}", None
+    if not err:
+        try:
+            plan = _cli(ctx).set_all(node, ctx.user, b, m, e, dry_run=True)
+        except tf.TfError as x:  # 어느 모듈이 이 값을 못 받는다(엔진이 이유에 모듈 이름을 적는다)
+            err = str(x)
+    changed, unchanged, skipped = (plan or {}).get("changed") or [], (plan or {}).get("unchanged") or [], (plan or {}).get("skipped") or []
+    n = len(changed)
+    rows = []
+    for c in changed:
+        kept = c.get("kept_by_kind") or []
+        line = _kept_line({k["kind"]: k["model"] for k in kept if k.get("model")},
+                          {k["kind"]: k["backend"] for k in kept if k.get("backend")})
+        rows.append(_row_item(column(
+            text(_who(names, "/" + c["module"]), style="title_small"),
+            text(f"{_conf_label(c.get('before') or {}, backends)} → {_conf_label(c.get('after') or {}, backends)}", style="body_small"),
+            line and text(line, style="body_small", color="text_muted"),
+            spacing="none", weight=1)))
+    same = [_row_item(text(_who(names, "/" + x), style="title_small", weight=1)) for x in unchanged] + [
+        _row_item(column(text(_who(names, "/" + x), style="title_small"),
+                         text("스크립트라 빠져요", style="body_small", color="text_muted"), spacing="none", weight=1))
+        for x in skipped]
+    return screen(
+        f"{node.instance} 전체 설정",
+        _section("에이전트"),
+        _agent_chips(backends, b, action=call("preview")),
+        err and text(err, style="body_small", color="error", padding=["none", "xs"]),
+        card(_pick_row(b, choice, m, e), padding="none", spacing="none"),
+        plan and column(
+            text(f"{n + len(unchanged)}개 중 {n}개 모듈이 바뀌어요", style="title_small"),
+            skipped and text(f"스크립트 모듈 {len(skipped)}개는 빠져요", style="body_small", color="on_surface_variant"),
+            spacing="xs", bg="surface", radius="lg", padding="lg", width="fill",
+        ),
+        plan and n and button(f"{n}개 모듈 바꾸기", call("apply_all", confirm=f"{n}개 모듈의 에이전트·모델·노력을 바꿀까요? 다음 실행부터 적용돼요."),
+                              width="fill"),
+        plan and not n and text("모두 이미 이 설정이에요", style="body_medium", color="on_surface_variant", padding=["none", "xs"]),
+        rows and _section("바뀌는 모듈", n),
+        _group(*rows),
+        same and _section("그대로인 모듈"),
+        _group(*same),
+        topics=[f"tf:{node.id}"],
+        bg=GROUPED,
+    )
+
+
+def _pick_row(b: str, choice: dict, m: str, e: str):
+    """모델 · 노력 줄(그리핀 예약 편집 pick_row와 같은 꼴 — [확인]이 preview로 화면을 다시 그린다)."""
+    from .cc_schedule import pick_row
+    return pick_row("모델 · 노력", _choice_label(m, e, choice), "chat", "모델 · 노력", *_model_effort_body(b, choice, m, e))
+
+
+@ui_action("tf/settings", "preview")
+def settings_preview(ctx: UiContext) -> None:
+    """에이전트 칩·모델 · 노력 [확인]: 고른 값을 param에 두고 다시 그린다(미리보기가 바뀐다). 에이전트가 바뀌면 모델·노력은 기본으로."""
+    _settings_node(ctx)
+    b = ctx.text("backend", ctx.params.get("b") or "claude")
+    if b != (ctx.params.get("b") or "claude"):
+        ctx.params.update(b=b, m="", e="")
+    else:
+        ctx.params.update(m=ctx.text("model", ctx.params.get("m", "")), e=ctx.text("effort", ctx.params.get("e", "")))
+
+
+@ui_action("tf/settings", "apply_all")
+def settings_apply(ctx: UiContext) -> list:
+    node = _settings_node(ctx)
+    backends = _layer_backends(ctx, node, _tf(_cli(ctx).board, node))
+    b, m, e = _settings_pick(ctx, backends)
+    if err := backends[b].get("error"):
+        raise UiError(f"이 Mac에서 쓸 수 없는 에이전트예요: {err}")
+    r = _tf(_cli(ctx).set_all, node, ctx.user, b, m, e, dry_run=False)
+    n = len(r.get("changed") or [])
+    if not n:
+        return [toast("바뀐 곳이 없어요")]
+    ctx.invalidate("tf", f"tf:{node.id}")
+    return [toast(f"{n}개 모듈을 바꿨어요 · 다음 실행부터 적용돼요"), reload()]
 
 
 @ui_screen("tf/access")

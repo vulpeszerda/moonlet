@@ -250,12 +250,22 @@ class TfCli:
             raise TfError("잘못된 모듈이에요")
         return self.ticket(node, "show", "--", module.lstrip("/"), group="module")
 
-    def set_model(self, node: Node, user: User, module: str, model: str) -> dict:
-        """agent.toml 맨 위 model 바꾸기(""면 기본) — 다음 실행부터, 엔진 재시작 없음(taskforce-engine#391).
-        → {"before", "model", "applies", "kept_by_kind"}."""
+    def set_model(self, node: Node, user: User, module: str, model: str | None = None,
+                  backend: str | None = None, effort: str | None = None) -> dict:
+        """agent.toml 맨 위 backend·model·effort 바꾸기(None = 그대로, ""면 기본) — 다음 실행부터, 엔진 재시작 없음
+        (taskforce-engine#391·#432). backend를 바꾸면 주지 않은 model·effort는 그 backend 기본으로 돌아간다.
+        → {"before", "after", "changed", "model", "applies", "kept_by_kind"}."""
         if not MODULE_ADDR.match(module):
             raise TfError("잘못된 모듈이에요")
-        return self.ticket(node, "set-model", "--", module.lstrip("/"), model, user=user, group="module")
+        opts = [f"--{k}={v}" for k, v in (("backend", backend), ("effort", effort)) if v is not None]
+        pos = [module.lstrip("/")] + ([model] if model is not None else [])
+        return self.ticket(node, "set-model", *opts, "--", *pos, user=user, group="module")
+
+    def set_all(self, node: Node, user: User, backend: str, model: str, effort: str, dry_run: bool) -> dict:
+        """층의 SDK 에이전트 모듈 전부를 같은 backend·model·effort로(""면 기본, taskforce-engine#432). 하나라도 거절되면 아무것도 안 바꾼다.
+        dry_run이면 바꾸지 않고 결과만 → {"changed": [{module, before, after, kept_by_kind}], "unchanged", "skipped", "kept_by_kind"}."""
+        opts = [f"--backend={backend}", f"--model={model}", f"--effort={effort}"] + (["--dry-run"] if dry_run else [])
+        return self.ticket(node, "set-all", *opts, user=user, group="module")
 
     def logs(self, node: Node, run_id: str, stream: str) -> str:
         if not RUN_ID.match(run_id) or stream not in ("out", "err"):
