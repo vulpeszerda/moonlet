@@ -904,6 +904,8 @@ def new_view(ctx: UiContext, repo_line: bool = False) -> dict:
             clock.lap("sessions")
     except EngineOff:
         return {"v": VIEW_VERSION, "off": True, "title": "새 세션", "topics": [ui.TOPIC]}
+    except EngineError as e:  # 엔진 오류는 500이 아니라 이유를 보인다(새 대화·목록과 같다, LEADER-843)
+        raise UiError(e.detail) from None
     chosen = next((b for b in backends if b["name"] == ctx.params.get("b") and b["pick"] != "repo"), None)
     if chosen:
         return new_chat_view(ctx, chosen)
