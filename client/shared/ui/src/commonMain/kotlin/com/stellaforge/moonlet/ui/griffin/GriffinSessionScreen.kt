@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -81,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.ScreenLink
 import com.stellaforge.moonlet.core.griffin.Band
 import com.stellaforge.moonlet.core.griffin.ChatItem
+import com.stellaforge.moonlet.core.griffin.AskCard
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.Waiting
@@ -107,6 +109,7 @@ import com.stellaforge.moonlet.ui.components.floatingEdge
 import com.stellaforge.moonlet.ui.components.floatingShadow
 import com.stellaforge.moonlet.ui.components.showUndo
 import com.stellaforge.moonlet.ui.components.KeyedRows
+import com.stellaforge.moonlet.ui.sdui.AnswerComposer
 import com.stellaforge.moonlet.ui.sdui.ChatComposer
 import com.stellaforge.moonlet.ui.sdui.FAB_SHADOW
 import com.stellaforge.moonlet.ui.sdui.FILLER_KEY
@@ -685,6 +688,9 @@ private fun Composer(
     onSend: () -> Unit,
 ) {
     val spec = v.composer
+    // 그리핀이 답을 기다리면 이 자리가 답하기 입력창(issue #621). 여럿이면 먼저 온 것부터 하나씩. 쓰던 글(session.text)은 그대로 남는다
+    val asks = v.asks.filter { it.inComposer }
+    if (asks.isNotEmpty() && !spec.disabled) return AnswerBar(asks.first(), asks.size, session)
     val attach = spec.attach
     val tiles = attach?.let { a -> rememberPlusTiles(a.max) { picked -> session.attach(picked, a.max, a.chunk) } }
     ChatComposer(
@@ -721,6 +727,47 @@ private fun Composer(
         // 키보드로 쓰는 기기(Enter로 보내는 데스크톱·웹)만 안내를 붙인다. 폰은 화면 키보드라 붙이지 않는다 — `!` 안내만 폰에도
         footer = composerFooter(session.text.text, spec.bang, enterSends),
     )
+}
+
+/**
+ * 답하기 입력창(issue #621, [AnswerComposer]): 선택지 = 버튼 줄 + (직접 답을 받으면) 글 칸·↑, 허락 = 명령 미리보기 + 한 줄 버튼 3개.
+ * X = 답하지 않음(엔진이 10분 무응답과 같게 닫는다 — 선택지는 "답하지 않았다", 허락은 거부). 질문이 여럿이면 머리에 "질문 N개 중 1".
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AnswerBar(ask: AskCard, count: Int, session: GriffinSession) {
+    val permission = ask.kind == "permission"
+    fun args(vararg more: Pair<String, JsonPrimitive>) = buildJsonObject { put("ask", JsonPrimitive(ask.id)); more.forEach { (k, x) -> put(k, x) } }
+    fun answer(choice: String) = session.op("answer", args("choice" to JsonPrimitive(choice)))
+    val loading = session.busy.keys.any { (it.startsWith("answer:") || it.startsWith("dismiss:")) && "\"ask\":${ask.id}" in it }
+    val key = "ask_${ask.id}"
+    val head = if (permission) "그리핀이 허락을 구해요" else "그리핀이 물어요"
+    AnswerComposer(
+        label = if (count > 1) "$head · 질문 ${count}개 중 1" else head,
+        question = ask.questionText.keepWords(),
+        onDismiss = { session.op("dismiss", args()) },
+        modifier = Modifier.testTag("griffin-composer"),
+        tinted = !permission,
+        preview = ask.summary.takeIf { permission && it.isNotEmpty() },
+        note = if (permission) "항상: 이 세션 안 같은 도구·경로는 다시 묻지 않아요".keepWords() else null,
+        draft = if (!permission && ask.free) session.drafts[key].orEmpty() else null,
+        onDraft = { session.drafts[key] = it },
+        onSend = {
+            session.op("answer", args("free" to JsonPrimitive(1), "text" to JsonPrimitive(session.drafts[key].orEmpty()))) { session.drafts.remove(key) }
+        },
+        sending = loading,
+        enabled = !loading,
+    ) {
+        // 셋을 한 줄에(360dp 폰에서 한 칸 약 95dp) — 안쪽 여백을 줄이고, 로딩 원 대신 흐리게(원이 들어가면 글이 두 줄로 넘친다)
+        if (permission) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+            val pad = PaddingValues(horizontal = Space.SM, vertical = Space.SM)
+            MoonletButton("한 번 허용", { answer("allow") }, Modifier.weight(1f), enabled = !loading, padding = pad)
+            MoonletButton("항상 허용", { answer("always") }, Modifier.weight(1f), variant = ButtonVariant.OUTLINED, enabled = !loading, padding = pad)
+            MoonletButton("거부", { answer("deny") }, Modifier.weight(1f), variant = ButtonVariant.OUTLINED, enabled = !loading, padding = pad)
+        } else FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
+            ask.choices.forEach { MoonletButton(it, { answer(it) }, variant = ButtonVariant.OUTLINED, enabled = !loading) }
+        }
+    }
 }
 
 /** 입력창 아래 안내 줄: `!`로 시작하는 글이면(LEADER-740) [BANG_HINT](키보드 기기는 `· Esc 중지`), 아니면 키보드 기기만 [SHORTCUTS]. */

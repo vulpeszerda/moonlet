@@ -522,6 +522,10 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     async def answer(request: Request, ask_id: int, body: AnswerIn):  # 기다리는 Future를 루프에서 푼다
         return eng(request).answer(ask_id, body.choice)
 
+    @app.post("/v1/asks/{ask_id}/dismiss")
+    async def dismiss(request: Request, ask_id: int):  # [X] 답하지 않음(issue #621)
+        return eng(request).dismiss(ask_id)
+
     # ── 이벤트 스트림 (설계 5.2) ──
     @app.get("/v1/events")
     async def events(request: Request, since: int = 0):

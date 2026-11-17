@@ -1126,6 +1126,26 @@ def test_choice_answer_and_free_text(eng, repo):
     assert _last_text(eng, sid) == "선택 결과: 둘 다 싫어요, 귤로"
 
 
+def test_dismiss_closes_ask_like_no_answer(eng, repo):
+    """[X] 답하지 않음(issue #621): 선택지는 10분 무응답과 같은 결과, 허락은 거부 — 기다리지 않고 바로, 만료 알림 없이."""
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#choice"})["session"]["id"]
+    ask = _wait_ask(eng, sid)
+    assert eng.post(f"/v1/asks/{ask['id']}/dismiss")["status"] == "dismissed"
+    eng.wait_idle(sid)
+    assert "답하지 않았다" in _last_text(eng, sid)
+    ev = [e for e in eng.events(sid) if e["kind"] == "answer"][-1]["data"]
+    assert ev == {"ask": ask["id"], "choice": None, "dismissed": True}
+    assert not any(e["kind"] == "notice" and "답이 없어" in e["data"]["text"] for e in eng.events(sid))
+    r = eng.http.post(f"/v1/asks/{ask['id']}/dismiss")  # 이미 닫힘
+    assert r.status_code == 409 and r.json()["error"] == "closed"
+    assert eng.http.post("/v1/asks/9999/dismiss").status_code == 404
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#protected"})
+    ask = _wait_ask(eng, sid)
+    eng.post(f"/v1/asks/{ask['id']}/dismiss")
+    eng.wait_idle(sid)
+    assert _last_text(eng, sid).startswith("승인 결과: deny")
+
+
 def test_choice_spec_error(eng, repo):
     sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#badchoice"})["session"]["id"]
     eng.wait_idle(sid)

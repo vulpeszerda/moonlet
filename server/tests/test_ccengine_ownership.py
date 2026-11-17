@@ -30,7 +30,7 @@ LOOP_OWNED = {
     ("GET", "/v1/repos/{repo_id}/git"), ("POST", "/v1/repos/{repo_id}/switch"), ("PUT", "/v1/repos/{repo_id}/strict"),
     ("GET", "/v1/sessions/{sid}/git"), ("POST", "/v1/sessions/{sid}/git"),
     ("POST", "/v1/schedules/{schedule_id}/run"), ("POST", "/v1/sessions/{sid}/tf"), ("POST", "/v1/asks/{ask_id}"),
-    ("GET", "/v1/events"),
+    ("POST", "/v1/asks/{ask_id}/dismiss"), ("GET", "/v1/events"),
 }
 
 

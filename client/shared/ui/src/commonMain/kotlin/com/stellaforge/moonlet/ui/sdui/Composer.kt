@@ -1,5 +1,7 @@
 package com.stellaforge.moonlet.ui.sdui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -58,6 +60,8 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
@@ -904,6 +908,84 @@ internal fun ChatComposer(
             SheetFrame("세션에 추가", close) {
                 PlusTilesGrid(shown)
                 plusMenu?.invoke(close)
+            }
+        }
+    }
+}
+
+/**
+ * [ChatComposer]의 "답하기" 변형(issue #621 — 네이티브 그리핀 전용, 대응 SDUI 노드 없음). 답을 기다리는 동안 맨 아래 입력창 자리에 놓인다.
+ * 머리 줄(작은 강조 글 [label] + 굵은 [question]) · 오른쪽 X(32dp 원, [onDismiss] = 답하지 않음) · [preview](고정폭 명령 미리보기) ·
+ * [buttons](답 버튼 줄) · [note] 한 줄 · [draft]가 있으면 직접 답 칸 + ↑. [+]·모델 칩은 없다.
+ * 바깥은 보통 입력창과 같은 둥근 면 — [tinted]면 TINTED 카드 바탕(선택지), 아니면 기본 면 + 주 색 1.5dp 테두리(허락).
+ */
+@Composable
+internal fun AnswerComposer(
+    label: String,
+    question: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    tinted: Boolean = false,
+    preview: String? = null,
+    note: String? = null,
+    draft: String? = null,
+    onDraft: (String) -> Unit = {},
+    placeholder: String = "직접 답 쓰기",
+    onSend: () -> Unit = {},
+    sending: Boolean = false,
+    enabled: Boolean = true,
+    buttons: @Composable () -> Unit,
+) {
+    val c = MoonletTheme.colors
+    val type = MaterialTheme.typography
+    val soft = c.text.copy(alpha = if (c.isDark) 0.10f else 0.06f)
+    val shape = RoundedCornerShape(CardRadius)
+    Column(modifier.fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
+        Surface(
+            Modifier.fillMaxWidth().floatingShadow(shape, c.isDark).testTag("composer-answer"),
+            shape = shape,
+            color = if (tinted) c.accentSoft else c.surfaceRaised,
+            contentColor = c.text,
+            border = if (tinted) floatingEdge(c) else BorderStroke(1.5.dp, c.accent),
+        ) {
+            Column(Modifier.padding(start = Space.LG, top = Space.MD, end = Space.SM, bottom = Space.MD),
+                verticalArrangement = Arrangement.spacedBy(Space.SM)) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f).padding(top = Space.XS), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(label, style = type.labelMedium, color = c.accent, fontWeight = FontWeight.Bold)
+                        Text(question, style = type.titleSmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    }
+                    RoundIconButton(MoonletIcons.Close, "답하지 않기", onDismiss, Modifier.testTag("composer-dismiss"),
+                        container = if (tinted) c.surfaceRaised else soft, content = c.text, enabled = enabled, size = 32.dp, iconSize = 18.dp)
+                }
+                Column(Modifier.padding(end = Space.SM), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
+                    preview?.let {
+                        Text(it, style = type.bodySmall.copy(fontFamily = FontFamily.Monospace), maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().background(c.track, RoundedCornerShape(8.dp)).padding(Space.SM))
+                    }
+                    buttons()
+                    note?.let { Text(it, style = type.labelSmall, color = c.textMuted) }
+                }
+                if (draft != null) {
+                    val canSend = enabled && draft.isNotBlank() && !sending
+                    Row(Modifier.fillMaxWidth().padding(end = Space.XS).background(c.surfaceRaised, RoundedCornerShape(CardRadius))
+                        .padding(start = Space.LG, end = Space.XS, top = Space.XS, bottom = Space.XS),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        val textStyle = type.bodyLarge.copy(color = c.text)
+                        BasicTextField(draft, onDraft, Modifier.weight(1f).padding(vertical = FieldPad).testTag("composer-answer-field"),
+                            enabled = enabled, textStyle = textStyle, cursorBrush = SolidColor(c.accent), maxLines = 4,
+                            decorationBox = { inner ->
+                                Box {
+                                    if (draft.isEmpty()) Text(placeholder, style = textStyle, color = c.textMuted, maxLines = 1)
+                                    inner()
+                                }
+                            })
+                        if (sending) RoundButton(null, "보내는 중", onClick = {}, bg = soft, tint = c.accent, tag = "composer-answer-send")
+                        else RoundButton(MoonletIcons.ArrowUp, "답 보내기", onClick = { if (canSend) onSend() }, enabled = canSend,
+                            bg = if (canSend) c.accent else soft, tint = if (canSend) c.onAccent else c.textFaint, tag = "composer-answer-send")
+                    }
+                }
             }
         }
     }

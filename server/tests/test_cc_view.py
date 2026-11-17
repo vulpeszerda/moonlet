@@ -93,6 +93,35 @@ def test_same_history_keys_and_texts_as_sdui_screen(client):
         assert set(data["topics"]) == set(sdui["topics"]), sid
 
 
+def test_asks_answer_in_composer_and_leave_records(client):
+    """issue #621: 열린 선택지·허락 질문은 앱이 맨 아래 답하기 입력창에서 받는다(안내 글 없음) · 닫힌 질문은 대화 안 기록 카드 하나
+    (고른 답 또는 "답하지 않음", 따로 "답:" 줄 없음) · 열린 질문은 대화 줄에 넣지 않는다 · [X]는 엔진 dismiss로."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    data = view(client, owner, 26).json()
+    assert data["composer"]["hint"] is None
+    assert data["asks"] == [{"id": 14, "kind": "choice", "tool": "", "summary": "", "note": "", "question": "며칠 넘은 로그를 지울까요?",
+                             "choices": ["7일", "30일", "90일"], "free": True},
+                            {"id": 15, "kind": "choice", "tool": "", "summary": "", "note": "", "question": "지운 뒤 알림을 보낼까요?",
+                             "choices": ["예", "아니요"], "free": False}]
+    records = [(i["key"], i["question"], i["text"]) for i in data["items"] if i["type"] == "ask"]
+    assert records == [("ev:2", "어느 폴더부터 볼까요?", "답: logs"), ("ev:4", "Bash 작업을 허용할까요?", "답하지 않음"),
+                       ("ev:6", "압축해 둘까요?", "답하지 않음")]
+    assert not [i for i in data["items"] if i["type"] == "line" and i["text"].startswith(("답:", "답하지 않음"))]
+    four = view(client, owner, 4).json()  # 선택지 + 허락이 함께 열림: 먼저 온 것부터(앱이 "질문 2개 중 1")
+    assert [(a["id"], a["question"], a["free"]) for a in four["asks"]] == [(5, "Write 작업을 허용할까요?", False),
+                                                                          (6, "로그를 어디까지 지울까요?", True)]
+    assert four["composer"]["hint"] is None
+    assert view(client, owner, 2).json()["composer"]["hint"] == ui_cc.ASK_HINT  # 옛 작업 위치 질문은 카드에서
+    assert do(client, owner, 26, "dismiss", ask=14).json() == {}
+    assert ("dismiss", 14) in fake.calls
+    assert do(client, owner, 26, "dismiss", ask="x").json()["detail"] == "잘못된 요청입니다"
+    # 다시 연결 중(열린 질문을 모름)이면 답이 없는 질문은 "답을 기다려요"
+    rec = cc_view.chat(fx.ASK_DONE_EVENTS)[-1]
+    assert rec["type"] == "ask" and rec["text"] == "답을 기다려요"
+    assert cc_view.line_item({"kind": "answer", "data": {"ask": 1, "choice": None, "dismissed": True}}, None, None)["text"] == "답하지 않음"
+
+
 def test_waiting_cancel_returns_text_and_removes_from_engine(client):
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()

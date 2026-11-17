@@ -87,7 +87,25 @@ ASK_PERMISSION = {**ASK, "id": 5, "session_id": 4, "kind": "permission",
                               "choices": ["allow", "deny", "always"]}}
 ASK_CHOICE = {**ASK, "id": 6, "session_id": 4, "kind": "choice",
               "payload": {"question": "로그를 어디까지 지울까요?", "choices": ["7일 넘은 것", "30일 넘은 것", "지우지 않기"], "free": True}}
-ASKS = {2: [ASK], 4: [ASK_PERMISSION, ASK_CHOICE]}
+# 닫힌 질문 기록(issue #621): 고른 답 · 허락 [X](답하지 않음 = 거부) · 10분 무응답, 그리고 열린 질문 둘(직접 답 받음 → 받지 않음)
+ASK_DONE_SESSION = _s(26, "로그 정리 기준 정하기", "running", "", 40, asks=2)
+ASK_DONE_EVENTS = [
+    _ev(1, "user", {"text": "오래된 로그 정리해 줘"}, 26),
+    _ev(2, "ask", {"ask": 11, "kind": "choice", "question": "어느 폴더부터 볼까요?", "choices": ["logs", "tmp"], "free": True}, 26),
+    _ev(3, "answer", {"ask": 11, "choice": "logs"}, 26),
+    _ev(4, "ask", {"ask": 12, "kind": "permission", "tool": "Bash", "summary": "rm -rf logs/2025", "choices": ["allow", "deny", "always"]}, 26),
+    _ev(5, "answer", {"ask": 12, "choice": None, "dismissed": True}, 26),
+    _ev(6, "ask", {"ask": 13, "kind": "choice", "question": "압축해 둘까요?", "choices": ["예", "아니요"], "free": True}, 26),
+    _ev(7, "notice", {"text": "답이 없어 선택지 질문을 닫았어요"}, 26),
+    _ev(8, "text", {"text": "2025년 로그는 남겨 두고, 지울 기준을 하나만 더 물을게요."}, 26),
+    _ev(9, "ask", {"ask": 14, "kind": "choice", "question": "며칠 넘은 로그를 지울까요?", "choices": ["7일", "30일", "90일"], "free": True}, 26),
+    _ev(10, "ask", {"ask": 15, "kind": "choice", "question": "지운 뒤 알림을 보낼까요?", "choices": ["예", "아니요"]}, 26),
+]
+ASK_FREE = {**ASK, "id": 14, "session_id": 26, "kind": "choice",
+            "payload": {"question": "며칠 넘은 로그를 지울까요?", "choices": ["7일", "30일", "90일"], "free": True}}
+ASK_FIXED = {**ASK, "id": 15, "session_id": 26, "kind": "choice",
+             "payload": {"question": "지운 뒤 알림을 보낼까요?", "choices": ["예", "아니요"]}}
+ASKS = {2: [ASK], 4: [ASK_PERMISSION, ASK_CHOICE], 26: [ASK_FREE, ASK_FIXED]}
 TF_SESSION = _s(8, "tf에 첨부 상한 맡기기", "running", "", 60)
 TF_EVENTS = [
     _ev(1, "user", {"text": "첨부 상한 올리는 거 tf에 맡겨 줘"}, 8),
@@ -544,7 +562,7 @@ class FakeEngine:
         s = next((s for s in [*SESSIONS, MD_SESSION, WT_SESSION, TF_SESSION, MODEL_AFTER, CHAT_SESSION, TF_CARD_SESSION,
                               TF_ASK_SESSION, EFFORT_XHIGH, BASH_SESSION, GROK_SESSION, OPENCODE_SESSION, BG_SESSION, SCHED_SESSION,
                               TF_BAND_SESSION, TF_BAND_ASK_SESSION, LONG_SESSION, CODEX_SESSION, REGEN_FAIL_SESSION, SHELL_SESSION,
-                              *self.scoped_]
+                              ASK_DONE_SESSION, *self.scoped_]
                   if s["id"] == sid), None)
         if s is None:
             raise EngineError("not_found", "그런 세션이 없어요", 404)
@@ -614,6 +632,8 @@ class FakeEngine:
             return SHELL_EVENTS[-limit:]
         if sid == 32:
             return TF_CHAT_EVENTS[-limit:]
+        if sid == 26:
+            return ASK_DONE_EVENTS[-limit:]
         if sid == 5:
             return [_ev(1, "user", {"text": "이미지 썸네일 크기 맞춰 줘", "queued": True}, 5)]
         if sid == 1:  # 끝난 세션: 코드 블록(고정폭)·글 안 링크(DV-404)
@@ -662,6 +682,10 @@ class FakeEngine:
 
     def answer(self, ask_id, choice):
         self._go("answer", ask_id, choice)
+        return {}
+
+    def dismiss(self, ask_id):
+        self._go("dismiss", ask_id)
         return {}
 
     def tf_links(self, sid=None):
