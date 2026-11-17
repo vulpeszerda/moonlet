@@ -464,7 +464,7 @@ class FakeEngine:
         if self.off:
             raise EngineOff("꺼짐")
 
-    def repos(self):
+    def repos(self, git=False):
         self._go("repos")
         return self.repos_
 

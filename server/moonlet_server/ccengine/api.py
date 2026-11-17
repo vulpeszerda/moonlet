@@ -292,8 +292,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
 
     # ── 레포 ──
     @app.get("/v1/repos")
-    def repos(request: Request):
-        return [{**r, "git": is_git_top(r["path"])} for r in eng(request).store.repos()]
+    def repos(request: Request, git: bool = False):
+        """git=true면 레포마다 git 맨 위 폴더인가(git 칸)를 붙인다 — 레포마다 git을 띄워서, 레포 관리 화면만 청한다
+        (#684: 그리핀 홈·새 세션의 /api/cc/state가 쓰지 않는 칸에 레포 수만큼 git을 띄워 느렸다)."""
+        rows = eng(request).store.repos()
+        return [{**r, "git": is_git_top(r["path"])} for r in rows] if git else rows
 
     @app.post("/v1/repos")
     def add_repo(request: Request, body: RepoIn):

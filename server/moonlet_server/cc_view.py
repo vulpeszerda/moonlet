@@ -1301,7 +1301,7 @@ def close_page(ctx: UiContext) -> dict:
 def repos_page(ctx: UiContext) -> dict:
     """레포 관리(SDUI repos): 안내 · 등록한 레포(빼기) · 추가 폼(form path·name → 액션 add)."""
     try:
-        items = ui._engine(ctx).repos()
+        items = ui._engine(ctx).repos(git=True)
     except EngineOff:
         return _off("레포 관리", [ui.TOPIC])
     return {"v": VIEW_VERSION, "title": "레포 관리", "topics": [ui.TOPIC], "repos": {
