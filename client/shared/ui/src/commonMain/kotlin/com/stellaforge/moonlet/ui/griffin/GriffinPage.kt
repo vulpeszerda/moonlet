@@ -91,6 +91,7 @@ import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.sdui.SkeletonBody
 import com.stellaforge.moonlet.ui.sdui.copyNotice
+import com.stellaforge.moonlet.ui.sdui.str
 import com.stellaforge.moonlet.ui.sdui.type
 import com.stellaforge.moonlet.ui.theme.IconSize
 import com.stellaforge.moonlet.ui.theme.Inset
@@ -131,6 +132,7 @@ internal val GRIFFIN_PAGE_ROUTES = setOf(
 private const val RENAME_ROUTE = "admin.cc/rename"
 private const val CLOSE_ROUTE = "admin.cc/close"
 private const val MENU_ROUTE = "admin.cc/menu"
+private const val OPTIONS_ROUTE = "admin.cc/options"
 
 /** 레포 관리 줄 하나(서버 repos_page의 줄과 같은 글·같은 확인 — 추가한 레포를 다시 받지 않고 얹을 때). */
 private fun repoItem(id: Int, name: String, path: String) = RepoItem(id, name, path, GriffinDo(
@@ -266,7 +268,7 @@ internal class GriffinPageState(
             if (!filled && !got.off) {
                 filled = true
                 got.rename?.let { if (fields["title"] == null) fields["title"] = it.value }
-                got.options?.let { fields["model"] = it.model; fields["effort"] = it.effort }
+                got.options?.let { fields["model"] = it.model; fields["effort"] = it.effort; savedOptions = it.model to it.effort }
                 got.prompt?.let { if (fields["system_prompt"] == null) fields["system_prompt"] = it.value }
                 got.models?.let { if (fields["q"] == null) fields["q"] = it.q }
                 got.scheduleEdit?.let { fillEdit(it, keepText = false) }
@@ -302,6 +304,8 @@ internal class GriffinPageState(
             (route == CLOSE_ROUTE || route == MENU_ROUTE) && name == "archive" -> if (archive(args)) return
             route == GRIFFIN_REPOS_ROUTE && name == "add" -> return addRepo()
             route == GRIFFIN_REPOS_ROUTE && name == "delete" -> return dropRepo(args)
+            route == OPTIONS_ROUTE && name == "options" -> if (pickOptions()) return
+            route == GRIFFIN_MODELS_ROUTE && name == "pick" && params["s"] != null -> return pickModel(args)
         }
         val key = key(name, args)
         if (busy[key] == true) return
@@ -360,6 +364,63 @@ internal class GriffinPageState(
         val sid = params["s"]?.toIntOrNull() ?: return false
         val pops = if (route == CLOSE_ROUTE && params["from"] != "list") 2 else 1
         return archiveVia(sid, args, pops)
+    }
+
+    /** 모델·노력 화면에서 서버가 받아들인 마지막 값(model, effort) — 고르기가 실패하면 칩을 이것으로 되돌린다. */
+    private var savedOptions: Pair<String, String>? = null
+
+    /**
+     * 모델·노력 화면의 칩(DV-1080 — 대화 입력창 칩과 같은 동작): 칩은 고르자마자 바뀌어 있고([fields]), 대화 동작 `op/options`로 보낸다.
+     * 화면을 다시 받지 않는다. 응답의 바뀐 상태로 같은 스택의 그 대화 입력창 칩도 맞춘다. 실패하면 (그 뒤에 또 고르지 않았으면) 칩을 되돌려 알린다.
+     */
+    private fun pickOptions(): Boolean {
+        val sid = params["s"]?.toIntOrNull() ?: return false
+        val picked = fields["model"].orEmpty() to fields["effort"].orEmpty()
+        val key = key("options", JsonObject(mapOf("model" to JsonPrimitive(picked.first), "effort" to JsonPrimitive(picked.second))))
+        if (busy[key] == true) return true
+        busy[key] = true
+        work.launch {
+            try {
+                val r = repo.op(sid, "options", JsonObject(mapOf("model" to JsonPrimitive(picked.first), "effort" to JsonPrimitive(picked.second))))
+                savedOptions = picked
+                r.state?.let { st -> sessions().filter { it.sid == sid }.forEach { it.settle(st) } }
+                r.toast?.let { _toasts.send(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                val now = fields["model"].orEmpty() to fields["effort"].orEmpty()
+                savedOptions?.takeIf { now == picked }?.let { (m, ef) -> fields["model"] = m; fields["effort"] = ef }
+                _toasts.send(e.message)
+            } finally {
+                busy.remove(key)
+            }
+        }
+        return true
+    }
+
+    /**
+     * 대화의 모델 고르기(OpenCode·OpenRouter, DV-1080): 줄을 누르자마자 이 화면을 닫고 SDUI 액션 pick을 보낸다(옛 길은 응답이 와야 닫혔다).
+     * 결과·실패 알림은 화면을 닫은 뒤에도 뜨는 스택 알림으로. 대화 입력창 칩 글은 엔진이 지은 이름이라 먼저 바꾸지 않는다 — 세션 주제 알림으로 맞는다.
+     */
+    private fun pickModel(args: JsonObject) {
+        val key = key("pick", args)
+        if (busy[key] == true) return
+        busy[key] = true
+        val form = form()
+        leave()
+        work.launch { // 이 화면은 이미 닫혔다 — 응답까지 메뉴 스택 수명으로(#582)
+            try {
+                action("pick", args, form).filter { it.type == "toast" }.forEach { e -> e.str("message")?.let(notify) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                notify(e.message)
+            } finally {
+                busy.remove(key)
+            }
+        }
     }
 
     /** 레포 관리에서 먼저 뺀 레포 → 이 받기 차례부터 서버를 따른다(동작 중이면 MAX). */

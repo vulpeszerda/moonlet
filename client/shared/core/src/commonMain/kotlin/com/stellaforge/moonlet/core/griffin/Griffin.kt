@@ -718,7 +718,32 @@ data class GriffinView(
         val items = items.map { if (it.same) mine[it.key] ?: return null else it }
         return copy(delta = false, items = items)
     }
+
+    /** 동작 응답의 바뀐 상태([GriffinHead])로 대화 줄 밖의 칸을 바꾼 것(DV-1080). 대화 줄·띠·seq는 그대로다. */
+    fun withHead(h: GriffinHead): GriffinView = copy(
+        title = h.title, subtitle = h.subtitle, status = h.status, closed = h.closed, stoppable = h.stoppable, live = h.live, asks = h.asks,
+        waiting = h.waiting, composer = h.composer, menu = h.menu, refresh = h.refresh,
+    )
 }
+
+/**
+ * 동작 뒤 바뀐 상태(서버 cc_view.head, DV-1080 — LEADER-799 4단계): 대화 화면 데이터 중 대화 줄 밖의 칸.
+ * 멈추기·질문 답·칩 같은 동작의 응답에 실려 와, 앱이 화면 전체를 다시 받지 않고 이것으로 맞춘다.
+ */
+@Serializable
+data class GriffinHead(
+    val title: String = "",
+    val subtitle: String? = null,
+    val status: StateDot = StateDot(),
+    val closed: Boolean = false,
+    val stoppable: Boolean = false,
+    val live: LiveTurn? = null,
+    val asks: List<AskCard> = emptyList(),
+    val waiting: Waiting? = null,
+    val composer: ComposerSpec = ComposerSpec(),
+    val menu: List<SheetItem> = emptyList(),
+    val refresh: Int? = null,
+)
 
 @Serializable
 data class Undo(val label: String = "되돌리기", @SerialName("do") val action: GriffinDo? = null)
@@ -728,7 +753,8 @@ data class StagedFile(@SerialName("file_id") val fileId: String, val name: Strin
 
 /**
  * 동작 결과: 알림([toast], [undo]면 되돌리기 버튼) · [back](목록으로) · [open](열 화면 — 보관함 [다시 시작]) · [file](맡긴 파일) · [text](거둔 대기 글) ·
- * [session](바뀐 세션 요약 — 제목 바꾸기, DV-957: 엔진이 다듬은 제목으로 먼저 바꾼 제목을 맞춘다).
+ * [session](바뀐 세션 요약 — 제목 바꾸기, DV-957: 엔진이 다듬은 제목으로 먼저 바꾼 제목을 맞춘다) ·
+ * [state](바뀐 상태 — 멈추기·질문 답·칩 등, DV-1080. 없으면 옛 서버거나 동작 뒤 엔진에 못 닿음 — 앱은 데이터를 다시 받는다).
  */
 @Serializable
 data class OpResult(
@@ -739,6 +765,7 @@ data class OpResult(
     val file: StagedFile? = null,
     val text: String? = null,
     val session: GriffinSummary? = null,
+    val state: GriffinHead? = null,
 )
 
 @Serializable
