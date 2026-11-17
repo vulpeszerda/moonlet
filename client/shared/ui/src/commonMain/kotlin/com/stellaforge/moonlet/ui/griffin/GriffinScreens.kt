@@ -109,7 +109,8 @@ private class SessionScreen(private val host: NativeHost, sid: Int) : NativeScre
 
 /** 레포·세션 목록·보관함(LEADER-724 4). 줄을 누르면 이 화면에서 연다 — 두 칸의 왼쪽 칸이면 오른쪽 칸을 그 화면으로 바꾼다. */
 private class ListScreen(private val host: NativeHost, params: Map<String, String>) : NativeScreen {
-    val state = GriffinListState(host.core.griffin, params, host.scope, host::apiError, store = host.core.griffinData, work = host.work)
+    val state = GriffinListState(host.core.griffin, params, host.scope, host::apiError, store = host.core.griffinData, work = host.work,
+        deleteRepo = host.core.griffin::deleteRepo)
 
     @Composable
     override fun Content(chrome: NativeChrome) = GriffinFrame(host) {

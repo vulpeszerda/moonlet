@@ -104,7 +104,7 @@ class GriffinRepoSheetTest {
     }
 
     private fun listState(data: GriffinList, repo: Repo = Repo(data)) =
-        GriffinListState(repo, emptyMap(), CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+        GriffinListState(repo, emptyMap(), CoroutineScope(Dispatchers.Unconfined), deleteRepo = repo::deleteRepo).also { runBlocking { it.load() } }
 
     private inner class Scene(w: Int, h: Int, mode: ThemeMode = ThemeMode.LIGHT, content: @Composable () -> Unit) : AutoCloseable {
         var danger = 0

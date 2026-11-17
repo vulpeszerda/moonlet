@@ -819,13 +819,12 @@ data class GriffinList(
 
 /**
  * 그리핀 대화 데이터 창구. 실시간 갱신 주제는 SDUI와 같은 웹소켓 ui 알림([com.stellaforge.moonlet.core.ui.ServerUiRepository.invalidations])을 쓴다.
- * 대화 받기·동작·보내기·맡기기는 공통 채팅 계약([ChatBackend], #584) 그대로라 이 창구가 그리핀의 채팅 adapter다. 그 밖(목록·새 세션·레포·브랜치)은 그리핀 것.
+ * 대화 받기·동작·보내기·맡기기·세션 목록은 공통 채팅 계약([ChatBackend], #584) 그대로라 이 창구가 그리핀의 채팅 adapter다.
+ * 목록 [list](LEADER-724 4): params가 비면 레포 목록, r(레포)·b(backend)면 그 세션 목록, archive=1이면 보관함(DV-804).
+ * 그 밖(새 세션·레포·브랜치)은 그리핀 것.
  */
 interface GriffinRepository : ChatBackend {
     override val space: ChatSpace get() = ChatSpace.GRIFFIN
-
-    /** 목록(LEADER-724 4): [params]가 비면 레포 목록, r(레포)·b(backend)면 그 세션 목록, archive=1이면 보관함(DV-804). [q]는 대화 내용 찾기. */
-    suspend fun list(params: Map<String, String>, q: String = ""): GriffinList = GriffinList(off = true)
 
     /** 새 세션 화면(DV-804): r·b·m·p·tf·title — SDUI admin.cc/new와 같은 params. */
     suspend fun newSession(params: Map<String, String>): GriffinNew = GriffinNew(off = true)

@@ -125,7 +125,7 @@ class GriffinSmallActionsTest {
     private fun store(repo: Repo) = GriffinData(repo, now = { now }).also { runBlocking { it.refresh() } }
 
     private fun home(repo: Repo, store: GriffinData) =
-        GriffinListState(repo, emptyMap(), scope, store = store, now = { now }).also { st -> scope.launch { st.run(topics) } }
+        GriffinListState(repo, emptyMap(), scope, store = store, now = { now }, deleteRepo = repo::deleteRepo).also { st -> scope.launch { st.run(topics) } }
 
     private class Page(val state: GriffinPageState, val left: MutableList<Unit>, val notes: MutableList<String>, val via: MutableList<Triple<Int, JsonObject, Int>>)
 
