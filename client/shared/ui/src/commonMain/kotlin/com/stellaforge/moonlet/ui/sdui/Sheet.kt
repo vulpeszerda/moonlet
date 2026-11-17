@@ -148,8 +148,21 @@ internal fun BottomSheet(onDismiss: () -> Unit, content: @Composable () -> Unit)
         // 아래(내비게이션 바·키보드)는 시트 바깥 padding이 아니라 스크롤 안쪽 여백으로 둔다 — 긴 시트의 내용이 제스처 바 뒤까지
         // 그려지고, 맨 아래까지 내리면 마지막 줄이 그 위에 선다(DV-494). 위·좌우는 그대로 안전 영역만큼 들인다.
         contentWindowInsets = { appSafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) },
+        dragHandle = { SheetHandle() },
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Bottom))) { content() }
+    }
+}
+
+/**
+ * 시트 손잡이: M3 기본 손잡이와 같은 막대(32×4dp, onSurfaceVariant 40%)에 여백만 위 8 · 아래 4dp.
+ * 기본(BottomSheetDefaults.DragHandle)은 위아래 22dp씩이라 시트 위가 뚱뚱해 보였다 — Claude 앱 시트만큼 좁힌다(LEADER-863, UX-215).
+ * 기본은 여백을 안에서 붙여 modifier로 못 줄이므로 직접 그린다. 실제 시트와 스냅샷이 같이 쓴다.
+ */
+@Composable
+internal fun SheetHandle() {
+    Box(Modifier.fillMaxWidth().padding(top = Space.SM, bottom = Space.XS).testTag("sheet-handle"), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(width = 32.dp, height = 4.dp).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), CircleShape))
     }
 }
 
