@@ -30,7 +30,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * 아래 떠 있는 요소 뒤 fade(LEADER-862, UX-216): 떠 있는 묶음 위 끝(stackTop) − 28dp 위는 본문 그대로, stackTop + 12dp 아래는 바탕색 100%.
+ * 아래 떠 있는 요소 뒤 fade(LEADER-862, UX-216, LEADER-875): 떠 있는 묶음 위 끝(stackTop) − 16dp 위는 본문 그대로, stackTop + 24dp 아래는 바탕색 100%.
  * 떠 있는 것이 없거나 탭 바가 다 숨으면 fade가 없다. 목록을 맨 끝까지 내리면 마지막 줄 아래 끝이 fade 시작 자리 위에 있다.
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -50,10 +50,10 @@ class BottomFadeTest {
         try {
             val b = Bitmap.makeFromImage(scene.render())
             val x = WIDTH * DENSITY / 2
-            val start = (HEIGHT - STACK - 28) * DENSITY
-            val solid = (HEIGHT - STACK + 12) * DENSITY
-            assertEquals(0, b.getColor(x, start - 2) ushr 24, "stackTop − 28dp 위는 투명")
-            assertEquals(red.toArgb(), b.getColor(x, solid + 1), "stackTop + 12dp 아래는 바탕색 100%")
+            val start = (HEIGHT - STACK - 16) * DENSITY
+            val solid = (HEIGHT - STACK + 24) * DENSITY
+            assertEquals(0, b.getColor(x, start - 2) ushr 24, "stackTop − 16dp 위는 투명")
+            assertEquals(red.toArgb(), b.getColor(x, solid + 1), "stackTop + 24dp 아래는 바탕색 100%")
             assertEquals(red.toArgb(), b.getColor(x, HEIGHT * DENSITY - 1), "맨 아래까지 바탕색")
             val mid = b.getColor(x, (start + solid) / 2) ushr 24
             assertTrue(mid in 90..165, "띠 가운데는 반쯤 짙다($mid)")
@@ -109,10 +109,10 @@ class BottomFadeTest {
                 }
                 val b = Bitmap.makeFromImage(image)
                 val stackTop = BAR + 16 + 56
-                val fadeStart = (HEIGHT - stackTop - 28) * DENSITY
+                val fadeStart = (HEIGHT - stackTop - 16) * DENSITY
                 val lastEnd = (0 until HEIGHT * DENSITY).last { y -> b.getColor(30 * DENSITY, y) == colors.danger.toArgb() }
                 assertTrue(lastEnd < fadeStart, "dark=$dark: 마지막 줄 끝($lastEnd)은 fade 시작($fadeStart) 위 — 옅어지지 않는다")
-                // FAB 왼쪽(x=30dp), stackTop + 12dp 아래는 바탕색 — 위로 올려 둔 줄이 비치지 않는다
+                // FAB 왼쪽(x=30dp), stackTop + 24dp 아래는 바탕색 — 위로 올려 둔 줄이 비치지 않는다
                 kotlinx.coroutines.runBlocking { list.scrollToItem(5) }
                 repeat(10) { scene.render(t); t += FRAME }
                 val image2 = scene.render(t)
@@ -121,7 +121,7 @@ class BottomFadeTest {
                         .writeBytes(image2.encodeToData(EncodedImageFormat.PNG)!!.bytes)
                 }
                 val b2 = Bitmap.makeFromImage(image2)
-                val solid = (HEIGHT - stackTop + 12) * DENSITY
+                val solid = (HEIGHT - stackTop + 24) * DENSITY
                 val leaks = (solid until HEIGHT * DENSITY).filter { b2.getColor(30 * DENSITY, it) != colors.bg.toArgb() }
                 assertTrue(leaks.isEmpty(), "dark=$dark: FAB·탭 바 뒤로 줄이 비치지 않는다(${leaks.take(5)})")
                 assertTrue((0 until fadeStart).any { b2.getColor(30 * DENSITY, it) == colors.warning.toArgb() }, "dark=$dark: fade 위는 줄이 그대로 보인다")
