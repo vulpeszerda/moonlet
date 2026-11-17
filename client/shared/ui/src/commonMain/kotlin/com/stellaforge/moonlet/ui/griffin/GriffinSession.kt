@@ -9,11 +9,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import com.stellaforge.moonlet.core.chat.ChatBackend
+import com.stellaforge.moonlet.core.chat.ChatFileRef
+import com.stellaforge.moonlet.core.chat.ChatMessage
 import com.stellaforge.moonlet.core.griffin.ComposerSpec
 import com.stellaforge.moonlet.core.griffin.GriffinCache
 import com.stellaforge.moonlet.core.griffin.GriffinDo
 import com.stellaforge.moonlet.core.griffin.GriffinLocal
-import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinView
 import com.stellaforge.moonlet.core.griffin.OpResult
 import com.stellaforge.moonlet.core.network.ApiException
@@ -36,7 +38,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -126,10 +127,12 @@ internal data class GriffinHandoff(
  * 데이터는 [repo]의 대화 데이터(서버 cc_view.py), 갱신은 SDUI와 같은 웹소켓 ui 주제 알림([invalidations]) + 데이터의 refresh(초)다.
  * 동작은 서버의 같은 액션(op)을 부르고, 끝나면 데이터를 다시 받는다(SDUI가 화면을 다시 그리던 것과 같다).
  * [cache]가 있으면 쓰던 글·스크롤 자리·펼친 도구 묶음·마지막 대화를 기기에 두고, 새로 만들 때 그것부터 보인다(LEADER-724 3).
+ * 서버와는 공통 채팅 계약([ChatBackend], #584)으로만 이야기한다 — 그리핀이 아닌 기능도 제 adapter로 같은 대화 상태·화면을 쓴다.
+ * [cache]는 그 기능의 공간([ChatBackend.space])으로 연 것을 준다.
  */
 @Stable
 internal class GriffinSession(
-    private val repo: GriffinRepository,
+    private val repo: ChatBackend,
     val sid: Int,
     private val scope: CoroutineScope,
     private val onError: (ApiException) -> Unit = {},
@@ -206,8 +209,7 @@ internal class GriffinSession(
     private val attachments = ChatAttachments(
         scope,
         upload = { file ->
-            val r = repo.op(sid, "upload", buildJsonObject { put("file", file) })
-            r.file?.let { buildJsonObject { put("file_id", JsonPrimitive(it.fileId)); put("name", JsonPrimitive(it.name)) } }
+            repo.upload(sid, file)?.let { buildJsonObject { put("file_id", JsonPrimitive(it.fileId)); put("name", JsonPrimitive(it.name)) } }
         },
         onFail = { name, e ->
             onError(e)
@@ -567,16 +569,11 @@ internal class GriffinSession(
 
     private fun deliver(p: PendingSend) {
         sending = true
-        val args = buildJsonObject {
-            put("cid", JsonPrimitive(p.cid)) // [다시 보내기]도 같은 id — 서버가 이미 받았으면 또 넣지 않는다
-            put("text", JsonPrimitive(p.text))
-            put("files", JsonArray(p.files.mapNotNull { f ->
-                f.fileId?.let { buildJsonObject { put("file_id", JsonPrimitive(it)); put("name", JsonPrimitive(f.name)); put("mime", JsonPrimitive(f.mime)) } }
-            }))
-        }
+        // [다시 보내기]도 같은 cid — 서버가 이미 받았으면 또 넣지 않는다
+        val message = ChatMessage(p.cid, p.text, p.files.mapNotNull { f -> f.fileId?.let { ChatFileRef(it, f.name, f.mime) } })
         work.launch {
             try {
-                repo.op(sid, "send", args)
+                repo.send(sid, message)
                 editPending(p.key) { it.copy(accepted = fetches) } // 이 뒤에 시작한 받기가 서버의 내 말 줄을 가져오면 걷는다
                 sending = false
                 load()

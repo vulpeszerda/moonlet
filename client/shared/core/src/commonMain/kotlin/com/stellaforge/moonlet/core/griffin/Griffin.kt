@@ -1,5 +1,7 @@
 package com.stellaforge.moonlet.core.griffin
 
+import com.stellaforge.moonlet.core.chat.ChatBackend
+import com.stellaforge.moonlet.core.chat.ChatSpace
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.network.MoonletApi
 import kotlinx.serialization.SerialName
@@ -815,12 +817,12 @@ data class GriffinList(
     val topics: List<String> = emptyList(),
 )
 
-/** 그리핀 대화 데이터 창구. 실시간 갱신 주제는 SDUI와 같은 웹소켓 ui 알림([com.stellaforge.moonlet.core.ui.ServerUiRepository.invalidations])을 쓴다. */
-interface GriffinRepository {
-    /** [since]를 주면(앞서 받은 [GriffinView.seq]) 대화 줄은 바뀐 것만 온다. */
-    suspend fun view(sid: Int, pages: Int, since: Int? = null): GriffinView
-
-    suspend fun op(sid: Int, name: String, args: JsonObject): OpResult
+/**
+ * 그리핀 대화 데이터 창구. 실시간 갱신 주제는 SDUI와 같은 웹소켓 ui 알림([com.stellaforge.moonlet.core.ui.ServerUiRepository.invalidations])을 쓴다.
+ * 대화 받기·동작·보내기·맡기기는 공통 채팅 계약([ChatBackend], #584) 그대로라 이 창구가 그리핀의 채팅 adapter다. 그 밖(목록·새 세션·레포·브랜치)은 그리핀 것.
+ */
+interface GriffinRepository : ChatBackend {
+    override val space: ChatSpace get() = ChatSpace.GRIFFIN
 
     /** 목록(LEADER-724 4): [params]가 비면 레포 목록, r(레포)·b(backend)면 그 세션 목록, archive=1이면 보관함(DV-804). [q]는 대화 내용 찾기. */
     suspend fun list(params: Map<String, String>, q: String = ""): GriffinList = GriffinList(off = true)
