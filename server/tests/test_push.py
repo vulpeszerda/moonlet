@@ -104,6 +104,42 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def test_policy_by_kind():
+    """종류별 우선순위·TTL(issue #592): 보이는 알림만 high, 지우기는 normal, 만들기 알림은 expires까지만."""
+    now = 1_000_000.0
+    message = push_mod.policy({"id": "m1", "title": "t"}, now)
+    assert (message.category, message.high, message.ttl_seconds) == ("message", True, push_mod.MESSAGE_TTL_SECONDS)
+    for kind in ("notice_clear", "tf_ask_clear"):
+        clear = push_mod.policy({"type": kind, "tag": "x"}, now)
+        assert (clear.category, clear.high, clear.ttl_seconds) == ("clear", False, push_mod.CLEAR_TTL_SECONDS)
+    soon = push_mod.policy({"type": "tf_ask", "expires": str(int((now + 600) * 1000))}, now)
+    assert (soon.category, soon.high, soon.ttl_seconds) == ("notice", True, 600)
+    far = push_mod.policy({"type": "notice", "expires": str(int((now + 30 * 86400) * 1000))}, now)
+    assert far.ttl_seconds == push_mod.NOTICE_TTL_SECONDS
+    assert push_mod.policy({"type": "notice"}, now).ttl_seconds == push_mod.NOTICE_TTL_SECONDS
+    assert push_mod.policy({"type": "notice", "expires": str(int((now - 5) * 1000))}, now).ttl_seconds == 0
+
+
+def test_request_carries_policy(make_sender):
+    sender, calls, _ = make_sender([httpx.Response(200, json={"name": "x"}), httpx.Response(200, json={"name": "y"})])
+    assert run(sender.send("tok", {"id": "1", "title": "t"})) == PushResult.SENT
+    assert run(sender.send("tok", {"type": "notice_clear", "tag": "a"})) == PushResult.SENT
+    shown, clear = calls[0]["message"], calls[1]["message"]
+    assert shown["android"] == {"priority": "high", "ttl": f"{push_mod.MESSAGE_TTL_SECONDS}s"}
+    assert shown["apns"]["headers"]["apns-priority"] == "10"
+    assert clear["android"] == {"priority": "normal", "ttl": f"{push_mod.CLEAR_TTL_SECONDS}s"}
+    assert clear["apns"]["headers"]["apns-priority"] == "5"
+    assert clear["apns"]["headers"]["apns-push-type"] == "background"
+    assert "collapse_key" not in shown["android"] and "collapse_key" not in clear["android"]
+    assert sender.stats["message_high"] == 1 and sender.stats["clear_normal"] == 1
+
+
+def test_expired_notice_is_not_sent(make_sender):
+    sender, calls, _ = make_sender([])
+    assert run(sender.send("tok", {"type": "notice", "expires": "1000"})) == PushResult.SENT
+    assert calls == [] and sender.stats["expired"] == 1
+
+
 def test_bad_request_keeps_token_and_does_not_retry(make_sender):
     sender, calls, _ = make_sender([httpx.Response(400, text=error(400, "INVALID_ARGUMENT", "INVALID_ARGUMENT", ["message.data"]))])
     assert run(sender.send("tok", {"id": "1"})) == PushResult.REQUEST_ERROR

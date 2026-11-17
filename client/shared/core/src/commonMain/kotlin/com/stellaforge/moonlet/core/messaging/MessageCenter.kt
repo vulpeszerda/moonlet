@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -56,8 +58,10 @@ class MessageCenter(
             _incoming.emit(message)
         }
         // 웹소켓은 RealtimeClient가 프레임으로 ack한다. 푸시는 여기서 HTTP로 ack해 재전송을 막는다.
+        // 수신 콜백이 느린 네트워크를 기다리지 않게 짧게 끊는다(#592). 못 보낸 ack는 서버가 pending으로 두었다가
+        // 다음 웹소켓 연결 때 다시 보내고(7일), 링버퍼가 중복을 거르니 따로 재시도 작업을 두지 않는다.
         if (channel == DeliveryChannel.Push) {
-            runCatching { api.ackMessages(AckRequest(device.deviceId, listOf(message.id))) }
+            runCatching { withTimeoutOrNull(PUSH_ACK_TIMEOUT) { api.ackMessages(AckRequest(device.deviceId, listOf(message.id))) } }
         }
         return isNew
     }
@@ -95,5 +99,6 @@ class MessageCenter(
 
     private companion object {
         const val INBOX_LIMIT = 100
+        val PUSH_ACK_TIMEOUT = 5.seconds
     }
 }
