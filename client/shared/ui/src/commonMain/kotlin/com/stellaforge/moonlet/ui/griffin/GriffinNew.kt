@@ -272,11 +272,17 @@ internal class GriffinNewState(
     }
 
     init {
-        shared?.takeIf { !chat(it) }?.let(::enterApp)
+        shared?.takeIf { !chat(it) && !scoped }?.let(::enterApp)
     }
 
     /** 레포 없는 새 대화(b가 레포에서 돌지 않는 에이전트)는 옛 길로 — 모델 줄·기본 모델이 엔진 모델 목록에서 온다. */
     private fun chat(st: GriffinState) = params["b"]?.let { b -> st.backends.none { it.name == b && it.pick == "repo" } } ?: false
+
+    /**
+     * 그리핀 메뉴 밖에서 연 새 대화([SCOPE_PARAMS] — tf 모듈 대화, #571 3단계). 화면은 서버 데이터(그 소속 플러그인이 칸을 채움)로 그리고,
+     * 보내기는 소속을 실어 `POST /api/cc/sessions`. 그리핀 저장소(레포·에이전트·열린 세션)는 읽지도 얹지도 않는다 — 그리핀 목록에 섞이지 않게.
+     */
+    private val scoped get() = params.keys.any { it in SCOPE_PARAMS }
 
     /** 앱 상태로 그리기 시작: 레포는 params r(없으면 최근에 일한 레포), 입력창 글은 p(링크 + 빈칸, LEADER-664). */
     private fun enterApp(st: GriffinState) {
@@ -332,7 +338,8 @@ internal class GriffinNewState(
     suspend fun load(quiet: Boolean = true) {
         if (!quiet) loading = true
         try {
-            if (mode == NewMode.Legacy) {
+            if (mode == NewMode.Legacy || scoped) {
+                mode = NewMode.Legacy
                 fetch()
             } else {
                 if (mode == NewMode.App) refreshGit() // 저장소를 다시 받는 동안 브랜치 칩도 함께
@@ -645,7 +652,8 @@ internal class GriffinNewState(
         val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), text.text, attachments.take())
         sent = p
         text = TextFieldValue("")
-        val request = if (mode == NewMode.App) startRequest(p) else null
+        // 소속을 붙여 연 새 대화(#571)도 전용 길로 — 소속은 startRequest가 싣는다
+        val request = if (mode == NewMode.App || scoped) startRequest(p) else null
         work.launch {
             var opened = false
             try {
@@ -653,9 +661,10 @@ internal class GriffinNewState(
                     // 앱 상태: 고른 값을 실어 전용 길로(브랜치 칩 응답 전이어도 — 브랜치는 그 레포 지금 브랜치). 열리면 옛 길과 같이 스택이 대화로 바꾼다
                     val sid = repo.start(request)
                     opened = true
-                    // 보냈으니 이 레포에서 고른 것은 잊는다(서버 start가 draft를 지우던 것과 같다). 새 세션 줄은 저장소 목록에 먼저 얹는다(DV-928)
+                    // 보냈으니 이 레포에서 고른 것은 잊는다(서버 start가 draft를 지우던 것과 같다). 새 세션 줄은 저장소 목록에 먼저 얹는다(DV-928) —
+                    // 그리핀 저장소는 그리핀 세션만 들어, 소속 대화는 얹지 않는다(그 목록은 돌아오면 서버에서 다시 받는다)
                     chosen?.id?.let { store.keepPicks(it, null) }
-                    if (store.hasSessions) store.show(startedSummary(sid)).done()
+                    if (store.hasSessions && !scoped) store.show(startedSummary(sid)).done()
                     run(listOf(JsonObject(mapOf("type" to JsonPrimitive("back"))), navigate(GRIFFIN_SESSION_ROUTE, mapOf("s" to sid.toString()))))
                     return@launch
                 }

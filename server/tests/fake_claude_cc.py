@@ -177,7 +177,7 @@ def main() -> int:
     if log:
         with open(log, "a") as f:
             f.write(json.dumps({"argv": argv, "cwd": os.getcwd(), "prompt": prompt,
-                                "env": {k: v for k, v in os.environ.items() if k.startswith(("CLAUDE", "ANTHROPIC", "MOONLET_CC_"))}})
+                                "env": {k: v for k, v in os.environ.items() if k.startswith(("CLAUDE", "ANTHROPIC", "MOONLET_CC_", "TF_"))}})
                     + "\n")
     global SESSION
     resume = "--resume" in argv

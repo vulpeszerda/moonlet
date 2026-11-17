@@ -407,8 +407,8 @@ def slots(s: dict) -> frozenset[str]:
 
 
 def only_griffin(scope: str | None) -> None:
-    """소속을 받는 길(목록·세션 열기)은 아직 griffin만 연다. 다른 소속은 엔진이 소속·하네스를 함께 받는 3단계에서 연다 —
-    소속만 붙이고 그리핀 하네스로 도는 세션이 생기면 화면 권한과 실행 권한이 어긋난다(docs/chat-core.md "세션 소속")."""
+    """그리핀 목록·새 세션 길(이 파일)은 griffin 소속만. tf_module은 라우터가 먼저 tf_chat으로 보낸다(#571 3단계).
+    그 밖의 소속은 거절한다 — 소속만 붙이고 그리핀 하네스로 도는 세션이 생기면 화면 권한과 실행 권한이 어긋난다(docs/chat-core.md "세션 소속")."""
     if scope and scope != chat_plugins.GRIFFIN:
         raise UiError("아직 열 수 없는 대화 묶음이에요")
 
@@ -550,6 +550,9 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
         if not offline and s.get("unread") and engine.seen(sid):
             ctx.invalidate(ui.TOPIC)
     label, tone = ("다시 연결 중", "idle") if offline else ui.state_of({**s, "asks": len(asks)})
+    plugin = chat_plugins.plugin(chat_plugins.scope_of(s))
+    if plugin and not offline and not asks and not s.get("answered") and s["status"] in plugin.status_words:
+        label = plugin.status_words[s["status"]]  # 소속 플러그인의 상태 글(tf 모듈 대화: 답하는 중·답 끝)
     closed = s["status"] == "closed"
     where = {"worktree": f"worktree {s.get('branch') or ''}", "main": "main", "folder": "폴더"}.get(s.get("workspace"), "")
     stoppable = not offline and s["status"] in ("running", "queued")
@@ -565,8 +568,8 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
     chat_s, shell_s = ui.is_chat(s), ui.is_shell(s)
     if chat_s:
         place = f"{s.get('model_name') or ui.short_model(s.get('model'))} · {ui.chat_usage(s)}"
-    # 앱 바 아래 줄의 맥락 글(backend·레포·작업 위치 — OpenRouter는 쓴 양). 없는 소속은 상태만
-    context_line = (ui.chat_usage(s) if chat_s else place) if "session.place" in c else ""
+    # 앱 바 아래 줄의 맥락 글(backend·레포·작업 위치 — OpenRouter는 쓴 양). 그 칸이 없는 소속은 플러그인 글(없으면 상태만)
+    context_line = (ui.chat_usage(s) if chat_s else place) if "session.place" in c else plugin.place(s) if plugin and plugin.place else ""
     if "session.place" not in c:
         place = ""
     tf_on = "session.band" in c  # tf 연결(진행 띠·글 속 티켓 번호 링크)
@@ -662,13 +665,20 @@ def list_swipe(s: dict) -> dict | None:
     return swipe and {"icon": swipe["icon"]["name"], "label": swipe["label"], "do": op("archive")}
 
 
+def row_detail(s: dict) -> str:
+    """맥락 글 칸이 없는 소속의 목록 줄 아래 줄: (소속 플러그인의 상태 글) · 마지막 활동(UX-184 — '답하는 중 · 방금')."""
+    p = chat_plugins.plugin(chat_plugins.scope_of(s))
+    word = p.row_words.get(ui.list_state(s)) if p else None
+    return " · ".join(x for x in (word, ui.elapsed_label(s.get("updated_at"))) if x)
+
+
 def session_item(s: dict) -> dict:
     c = slots(s)
     return {
         "id": s["id"],
         "title": s.get("title") or f"세션 {s['id']}",
-        # 아래 줄의 예약·backend·worktree(OpenRouter는 비용)는 맥락 글 칸 — 없는 소속은 마지막 활동만
-        "detail": ui.session_detail(s) if "session.place" in c else ui.elapsed_label(s.get("updated_at")),
+        # 아래 줄의 예약·backend·worktree(OpenRouter는 비용)는 맥락 글 칸 — 없는 소속은 (상태 글) 마지막 활동만
+        "detail": ui.session_detail(s) if "session.place" in c else row_detail(s),
         "state": ui.list_state(s),
         "filter": ui.session_filter(s),
         "menu": list_menu(s) if "row.menu" in c else [],
@@ -1091,7 +1101,7 @@ def _command_key(ctx: UiContext, cid: str) -> str:
 def start_session(ctx: UiContext, body: dict) -> dict:
     """POST /api/cc/sessions: 세션을 연다(SDUI admin.cc/new start와 같은 검사·같은 엔진 호출). 고른 값은 몸통에 실려 온다 — 서버 draft를 읽지 않는다.
     몸통: repo_id(레포 없는 대화는 없음 + model) · backend · model · effort · worktree · text · files(맡긴 파일 id) · tf·title · cid ·
-    scope·target(소속 — 지금은 griffin만, only_griffin)."""
+    scope·target(소속 — 여기는 griffin만, only_griffin. tf_module은 라우터가 tf_chat.start로)."""
     ui._owner_only(ctx)
     only_griffin(body.get("scope"))
     text = str(body.get("text") or "").strip()

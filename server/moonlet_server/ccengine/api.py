@@ -51,6 +51,15 @@ class RepoIn(BaseModel):
     name: str = Field(default="", max_length=60)
 
 
+class HarnessIn(BaseModel):
+    """griffin 밖 소속 세션의 읽기 전용 하네스(#571 3단계, docs/chat-core.md "하네스 계약"). 서버 플러그인이 턴마다 다시 만들어 싣는다.
+    엔진은 이 값으로 argv를 만들되 권한은 늘 읽기 전용으로 고정한다(runner.READ_TOOLS 밖 도구는 거절)."""
+    prompt: str = Field(max_length=400_000)  # CLI 기본 시스템 프롬프트 뒤에 덧붙일 글(모듈 프롬프트 전문)
+    model: str | None = Field(default=None, max_length=100)
+    cwd: str = Field(min_length=1, max_length=1000)
+    tools: list[str] = Field(default_factory=list, max_length=10)
+
+
 class SessionIn(BaseModel):
     repo_id: int = 0  # backend가 레포를 고르는 것(pick == "repo")일 때만
     text: str = Field(default="", max_length=20000)  # 맡긴 파일만으로 시작할 때는 비어도 된다(DV-432)
@@ -63,6 +72,11 @@ class SessionIn(BaseModel):
     system_prompt: str | None = Field(default=None, max_length=20000)
     worktree: bool = False  # 새 대화 화면 브랜치 칩의 [새 worktree에서 시작](DV-608) — 에이전트 세션(LEADER-623)
     cid: str | None = Field(default=None, max_length=120)  # 요청 ID(서버: `<사용자>:<앱 cid>`) — 같은 ID는 세션 하나(#590)
+    # 소속(#571 3단계): griffin 밖 소속은 하네스를 함께 받는다 — 소속만 붙이고 그리핀 하네스로 도는 세션이 생기지 않게
+    scope: str = Field(default=GRIFFIN, max_length=40)
+    target: str = Field(default="", max_length=200)
+    harness: HarnessIn | None = None
+    context: str = Field(default="", max_length=100_000)  # 첫 질문 앞에 붙일 맥락(대화 줄에는 안 보임)
 
     def command(self) -> tuple[str, str] | None:
         """(요청 ID, 나머지 몸통의 해시) — 같은 ID에 다른 내용이 오면 엔진이 충돌로 거절한다."""
@@ -116,6 +130,8 @@ class MessageIn(BaseModel):
     text: str = Field(default="", max_length=20000)  # 파일만 보낼 때는 비어도 된다
     files: list[str] = Field(default_factory=list, max_length=MAX_FILES)
     cid: str | None = Field(default=None, max_length=64)  # 앱이 만든 메시지 id — 같은 id는 한 번만 받는다(LEADER-775)
+    harness: HarnessIn | None = None  # griffin 밖 소속: 이번 턴의 하네스(턴마다 다시 — 모듈 설정이 바뀌면 다음 질문부터)
+    context: str = Field(default="", max_length=100_000)  # 이 질문 앞에 붙일 맥락(대화 줄에는 안 보임)
 
 
 class UploadIn(BaseModel):
@@ -354,7 +370,9 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         return {"session": await eng(request).open_session(body.repo_id, body.text, body.model, body.effort, body.title,
                                                            files=body.files, tf_root=body.tf_root, backend=body.backend,
                                                            system_prompt=body.system_prompt, worktree=body.worktree,
-                                                           command=body.command())}
+                                                           command=body.command(), scope=body.scope, target=body.target,
+                                                           harness=body.harness and body.harness.model_dump(),
+                                                           context=body.context)}
 
     @app.get("/v1/commands")
     def command(request: Request, key: str):
@@ -396,7 +414,8 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
 
     @app.post("/v1/sessions/{sid}/messages")
     async def message(request: Request, sid: int, body: MessageIn):
-        return {"queued": eng(request).send_message(sid, body.text, body.files, cid=body.cid)}
+        return {"queued": eng(request).send_message(sid, body.text, body.files, cid=body.cid,
+                                                    harness=body.harness and body.harness.model_dump(), context=body.context)}
 
     @app.post("/v1/sessions/{sid}/waiting/now")
     async def send_now(request: Request, sid: int):  # 엔진 루프에서 — 도는 턴(claude stdin·bash 명령 입력)에 쓴다
@@ -521,7 +540,7 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
                 else:
                     for ev in e.store.events_after(since, limit=5000):
                         last = ev["seq"]
-                        yield json.dumps({"type": "event", **ev}, ensure_ascii=False) + "\n"
+                        yield json.dumps(e.event_line(ev), ensure_ascii=False) + "\n"
                 while True:
                     try:
                         line = await asyncio.wait_for(q.get(), cfg.ping_seconds)

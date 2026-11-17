@@ -9,19 +9,18 @@
 
 대화는 그 모듈이 일할 때의 시스템 프롬프트(엔진이 준 전문, 옛 엔진이면 규칙 + MODULE.md)·모델·홈 폴더로 claude를 띄우되, 읽기 전용으로 막는다:
   `--restricted`(명령 실행 도구를 빼고 파일 도구를 홈 안으로 가둠) + 보이는 도구 Read·Glob·Grep만 + 묻는 권한은 모두 거절(dontAsk)
-  + 세션 기록을 남기지 않음(`--no-session-persistence`) + 설정·MCP·스킬을 읽지 않음. tf 명령(Bash)이 없으니 티켓 상태도 못 바꾼다.
-  티켓은 서버가 읽기 명령(board·tickets·show)으로 읽어 질문과 함께 넘긴다. 대화는 서버 메모리에만 둔다(재시작하면 사라짐).
+  + 설정·MCP·스킬을 읽지 않음. tf 명령(Bash)이 없으니 티켓 상태도 못 바꾼다.
+  티켓은 서버가 읽기 명령(board·tickets·show)으로 읽어 질문과 함께 넘긴다(chat_context).
+  #571 3단계부터 대화는 세션 엔진(ccengine)의 tf_module 소속 세션이다 — 엔진 DB에 남아 서버를 다시 켜도 이어지고, 모듈마다 여럿 둔다.
+  이 파일은 하네스(module_harness)와 맥락만 만든다. 목록·새 대화·화면 데이터는 tf_chat.
 """
 
-import asyncio
 import json
 import logging
 import re
-import subprocess
-import threading
 import time
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from .chat_plugins import Harness
@@ -40,7 +39,6 @@ SECRET_LIKE = re.compile(
 RULE_HEAD = re.compile(r"^# \[(\d+)\] (.+)$", re.M)
 MAX_DOC = 200_000  # 홈 글 하나를 읽는 상한(글자)
 CHAT_TOOLS = ("Read", "Glob", "Grep")
-CHAT_KEEP = 40  # 대화 하나에 남기는 글 수
 CHAT_NOTE = """
 
 ---
@@ -49,7 +47,7 @@ CHAT_NOTE = """
 - 지금은 티켓을 처리하는 실행이 아니다. 집주인이 너에게 직접 묻는다. 위 플레이북은 네가 평소 어떻게 일하는지 알려 주는 맥락으로만 읽어라.
 - 너는 홈 폴더의 파일을 Read·Glob·Grep으로 읽을 수만 있다. 파일을 고치거나 만들지 못하고, 명령(tf·git 등)을 실행하지 못한다.
   "해 줄게"라고 하지 말고, 할 일이 있으면 집주인이 tf 메뉴의 [새 지시 보내기]로 지시하면 된다고 알려 줘라.
-- 티켓 정보는 질문 아래 "맥락"에 서버가 붙여 준 것이 전부다. 거기 없는 티켓은 모른다고 말해라.
+- 티켓 정보는 질문 앞 "맥락"에 서버가 붙여 준 것이 전부다(질문마다 그때 상태로 새로 붙는다). 거기 없는 티켓은 모른다고 말해라.
 - 한국어로, 배경을 모르는 사람도 알게 짧게 답한다. 비밀 값(토큰·키·비밀번호)은 보이더라도 옮겨 적지 않는다.
 """
 
@@ -210,142 +208,57 @@ def module_harness(info: ModuleInfo) -> Harness:
                    permission="read_only", env_drop=("TF_",))
 
 
-@dataclass
-class Conversation:
-    messages: list[dict] = field(default_factory=list)  # {"role": "me"|"module"|"error", "text", "at"}
-    busy: bool = False
+def chat_context(cli: TfCli, node: Node, addr: str, question: str) -> str:
+    """질문 앞에 붙이는 맥락(대화 줄에는 안 보임): 이 모듈의 지금·최근 티켓 + 질문에 나온 티켓(읽기 명령 board·tickets·show).
+    지난 대화는 붙이지 않는다 — 대화는 세션 엔진이 CLI 세션으로 이어 간다(#571 3단계). 질문마다 그때의 티켓 상태를 다시 읽는다."""
+    parts = ["# 맥락 (Moonlet 서버가 tf 읽기 명령으로 붙임 — 지금 시각 " + time.strftime("%Y-%m-%d %H:%M") + ")",
+             _module_context(cli, node, addr)]
+    for tid in list(dict.fromkeys(m.group(0) for m in TICKET_WORD.finditer(question)))[-3:]:
+        parts.append(_ticket_context(cli, node, tid))
+    return "\n\n".join(p for p in parts if p)
 
 
-def topic(node_id: str, addr: str) -> str:
-    return f"tfchat:{node_id}:{addr}"
+def _module_context(cli: TfCli, node: Node, addr: str) -> str:
+    try:
+        board = cli.board(node)
+    except TfError as e:
+        return f"(보드를 읽지 못함: {e})"
+    m = next((x for x in board.get("modules") or [] if x.get("address") == addr), None)
+    if m is None:
+        return "(보드에 이 모듈이 없음)"
+    lines = [f"## 지금 맡은 티켓 ({addr})"]
+    for col, label in (("doing", "처리 중"), ("todo", "대기"), ("blocked", "하위 일 기다림")):
+        for t in m.get(col) or []:
+            lines.append(f"- [{label}] {t.get('id')} · {t.get('kind')} · {t.get('title')}"
+                         + (f" — 진행: {t['progress']}" if t.get("progress") else ""))
+    if len(lines) == 1:
+        lines.append("- 없음")
+    try:
+        closed = cli.tickets(node, addr, "closed", 10)["tickets"]
+    except TfError:
+        closed = m.get("closed") or []
+    lines.append("## 최근 끝낸 티켓")
+    for t in closed:
+        result = " ".join(str(t.get("result") or "").split())[:300]
+        lines.append(f"- {t.get('id')} · {t.get('status')} · {t.get('title')}" + (f" — 결과: {result}" if result else ""))
+    return mask("\n".join(lines))[0]
 
 
-class ModuleChat:
-    """집주인 한 사람 · 모듈 하나마다 대화 하나(서버 메모리). 답은 떨어진 스레드에서 claude로 받고, 오면 화면 주제를 갱신한다."""
-
-    def __init__(self, settings, cli: TfCli, hub):
-        self.settings = settings
-        self.cli = cli
-        self.hub = hub
-        self._lock = threading.Lock()
-        self._convs: dict[tuple[int, str, str], Conversation] = {}
-
-    def get(self, user_id: int, node_id: str, addr: str) -> Conversation:
-        with self._lock:
-            return self._convs.setdefault((user_id, node_id, addr), Conversation())
-
-    def reset(self, user_id: int, node_id: str, addr: str) -> None:
-        with self._lock:
-            conv = self._convs.get((user_id, node_id, addr))
-            if conv and conv.busy:
-                raise TfError("답을 기다리는 중이에요. 답이 온 뒤에 새로 시작해 주세요")
-            self._convs.pop((user_id, node_id, addr), None)
-
-    def ask(self, user_id: int, node: Node, addr: str, question: str) -> None:
-        """질문을 남기고 바쁨으로 둔다. 답 받기는 start()(이벤트 루프)가 한다."""
-        conv = self.get(user_id, node.id, addr)
-        with self._lock:
-            if conv.busy:
-                raise TfError("앞 질문의 답을 기다리는 중이에요")
-            conv.busy = True
-            conv.messages.append({"role": "me", "text": question, "at": time.time()})
-
-    async def start(self, user_id: int, node: Node, addr: str) -> None:
-        asyncio.get_running_loop().create_task(self._answer(user_id, node, addr))
-
-    async def _answer(self, user_id: int, node: Node, addr: str) -> None:
-        conv = self.get(user_id, node.id, addr)
-        try:
-            role, text = "module", await asyncio.to_thread(self.reply, node, addr, list(conv.messages))
-        except TfError as e:
-            role, text = "error", str(e)
-        except Exception as e:  # noqa: BLE001 — 어떤 실패든 화면에 남기고 바쁨을 푼다
-            log.exception("모듈 대화 실패 %s %s", node.id, addr)
-            role, text = "error", f"답을 받지 못했어요: {e}"
-        with self._lock:
-            conv.messages.append({"role": role, "text": text, "at": time.time()})
-            del conv.messages[:-CHAT_KEEP]
-            conv.busy = False
-        await self.hub.broadcast({"type": "ui", "topics": [topic(node.id, addr)]}, user_ids={user_id})
-
-    def reply(self, node: Node, addr: str, messages: list[dict]) -> str:
-        info = load_info(self.cli, node, addr)  # 턴마다 다시 읽는다 — 모듈 설정이 바뀌면 다음 질문부터(docs/chat-core.md 갱신 정책)
-        h = module_harness(info)
-        prompt = self.prompt(node, addr, messages)
-        cmd = h.claude_argv(self.settings.claude_bin)
-        env = h.env()
-        if self.settings.claude_config_dir:
-            env["CLAUDE_CONFIG_DIR"] = self.settings.claude_config_dir
-        try:
-            p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=h.cwd, env=env,
-                               timeout=self.settings.tf_chat_timeout_seconds)
-        except subprocess.TimeoutExpired:
-            raise TfError("답이 너무 오래 걸려 멈췄어요") from None
-        except OSError as e:
-            raise TfError(f"claude를 실행하지 못했어요: {e.strerror or e}") from None
-        try:
-            out = json.loads(p.stdout)
-        except json.JSONDecodeError:
-            raise TfError((p.stderr.strip().splitlines() or [f"claude가 실패했어요(종료 코드 {p.returncode})"])[-1][:300]) from None
-        if out.get("is_error") or p.returncode != 0:
-            raise TfError(str(out.get("result") or f"claude가 실패했어요(종료 코드 {p.returncode})")[:500])
-        return mask(str(out.get("result") or "").strip() or "(빈 답)")[0]
-
-    def prompt(self, node: Node, addr: str, messages: list[dict]) -> str:
-        """맥락(이 모듈의 티켓, 대화에 나온 티켓) + 지난 대화 + 이번 질문."""
-        parts = ["# 맥락 (Moonlet 서버가 tf 읽기 명령으로 붙임 — 지금 시각 " + time.strftime("%Y-%m-%d %H:%M") + ")",
-                 self._module_context(node, addr)]
-        mentioned = list(dict.fromkeys(
-            m.group(0) for msg in messages if msg["role"] == "me" for m in TICKET_WORD.finditer(msg["text"])))[-3:]
-        for tid in mentioned:
-            parts.append(self._ticket_context(node, tid))
-        history = messages[:-1]
-        if history:
-            parts.append("# 지난 대화")
-            parts += [f"[{'집주인' if m['role'] == 'me' else '너' if m['role'] == 'module' else '오류'}] {m['text']}" for m in history]
-        parts += ["# 이번 질문", messages[-1]["text"]]
-        return "\n\n".join(p for p in parts if p)
-
-    def _module_context(self, node: Node, addr: str) -> str:
-        try:
-            board = self.cli.board(node)
-        except TfError as e:
-            return f"(보드를 읽지 못함: {e})"
-        m = next((x for x in board.get("modules") or [] if x.get("address") == addr), None)
-        if m is None:
-            return "(보드에 이 모듈이 없음)"
-        lines = [f"## 지금 맡은 티켓 ({addr})"]
-        for col, label in (("doing", "처리 중"), ("todo", "대기"), ("blocked", "하위 일 기다림")):
-            for t in m.get(col) or []:
-                lines.append(f"- [{label}] {t.get('id')} · {t.get('kind')} · {t.get('title')}"
-                             + (f" — 진행: {t['progress']}" if t.get("progress") else ""))
-        if len(lines) == 1:
-            lines.append("- 없음")
-        try:
-            closed = self.cli.tickets(node, addr, "closed", 10)["tickets"]
-        except TfError:
-            closed = m.get("closed") or []
-        lines.append("## 최근 끝낸 티켓")
-        for t in closed:
-            result = " ".join(str(t.get("result") or "").split())[:300]
-            lines.append(f"- {t.get('id')} · {t.get('status')} · {t.get('title')}" + (f" — 결과: {result}" if result else ""))
-        return mask("\n".join(lines))[0]
-
-    def _ticket_context(self, node: Node, tid: str) -> str:
-        try:
-            t = self.cli.show(node, tid)
-        except TfError as e:
-            return f"## 티켓 {tid}\n(읽지 못함: {e})"
-        body = t.get("body")
-        body = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
-        thread = [f"- {e.get('author')}: {' '.join(str(e.get('text') or '').split())[:500]}" for e in (t.get("thread") or [])[-12:]]
-        text = "\n".join([
-            f"## 티켓 {t.get('id', tid)} · {t.get('kind')} · {t.get('status')} · {t.get('from_addr')} → {t.get('to_addr')}",
-            f"제목: {t.get('title')}", "본문:", body[:3000],
-            "결과:", str(t.get("result") or "(없음)")[:3000],
-            "진행 스레드(최근):", *thread,
-        ])
-        return mask(text)[0]
+def _ticket_context(cli: TfCli, node: Node, tid: str) -> str:
+    try:
+        t = cli.show(node, tid)
+    except TfError as e:
+        return f"## 티켓 {tid}\n(읽지 못함: {e})"
+    body = t.get("body")
+    body = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+    thread = [f"- {e.get('author')}: {' '.join(str(e.get('text') or '').split())[:500]}" for e in (t.get("thread") or [])[-12:]]
+    text = "\n".join([
+        f"## 티켓 {t.get('id', tid)} · {t.get('kind')} · {t.get('status')} · {t.get('from_addr')} → {t.get('to_addr')}",
+        f"제목: {t.get('title')}", "본문:", body[:3000],
+        "결과:", str(t.get("result") or "(없음)")[:3000],
+        "진행 스레드(최근):", *thread,
+    ])
+    return mask(text)[0]
 
 
 # tf.TICKET_ID와 같은 꼴을 글 속에서. 한글 조사가 바로 붙어도(“UP-10은”) 잡게 \b 대신 영숫자 경계만 본다

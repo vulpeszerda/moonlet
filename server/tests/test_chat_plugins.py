@@ -10,13 +10,16 @@ from moonlet_server.tf import TfError
 from moonlet_server.tf_module import CHAT_NOTE, Doc, ModuleInfo, module_harness
 
 
-def test_griffin_is_the_only_plugin_and_declares_every_slot():
-    """등록한 플러그인은 griffin 하나 — 그리핀 화면이 지금 그리는 칸을 모두 쓴다(cc_view가 이 선언을 읽는다 — test_chat_slots)."""
-    assert list(cp.PLUGINS) == ["griffin"]
+def test_plugins_griffin_declares_every_slot_and_tf_module_only_its_own():
+    """griffin은 그리핀 화면이 그리는 칸을 모두 쓴다(cc_view가 이 선언을 읽는다 — test_chat_slots).
+    tf_module(3단계)은 UX-184 5절 표의 '있다' 칸만: 중지·대기열·세션 ⋮·줄 ⋮·밀어서 보관·보관함."""
+    assert list(cp.PLUGINS) == ["griffin", "tf_module"]
     g = cp.plugin("griffin")
     assert g.capabilities == frozenset(cp.SLOTS) and all(g.allows(s) for s in cp.SLOTS)
     assert cp.GRIFFIN == store.GRIFFIN  # 엔진의 "소속 줄이 없는 세션"과 같은 이름
-    assert cp.plugin("tf_module") is None  # 3단계에서 등록
+    t = cp.plugin("tf_module")
+    assert t.capabilities == {"input.stop", "input.queues", "session.menu", "row.menu", "row.swipe", "list.actions"}
+    assert t.place({"model": "opus"}) == "읽기만 해요 · opus" and t.place({"model": None}) == "읽기만 해요 · CLI 기본 모델"
     with pytest.raises(ValueError):
         cp.ChatPlugin("x", "x", frozenset({"input.attach", "input.camera"}))  # 모르는 칸은 선언하지 못한다
 
@@ -30,22 +33,18 @@ def test_module_harness_reuses_tf_prompt_model_home_and_is_read_only(tmp_path):
     h = module_harness(info(tmp_path))
     # tf가 실행 때 쓰는 것을 그대로(엔진 module show) — Moonlet이 프롬프트를 따로 짜지 않는다
     assert h.prompt == "엔진이 준 시스템 프롬프트 전문" + CHAT_NOTE and h.model == "opus" and h.cwd == tmp_path
-    # 읽기 전용: 읽기 도구 셋 · MCP·스킬·CLI 대화 기록 없음 · TF_* 환경을 물려주지 않음
-    assert (h.permission, h.tools, h.mcp, h.skills, h.persist) == ("read_only", ("Read", "Glob", "Grep"), (), False, False)
-    assert h.env({"TF_TICKET": "DV-1", "TF_HOME": "/x", "PATH": "/bin"}) == {"PATH": "/bin"}
-    argv = h.claude_argv("claude")
-    assert argv[argv.index("--tools") + 1] == "Read,Glob,Grep" and argv[argv.index("--permission-mode") + 1] == "dontAsk"
-    assert {"--restricted", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"} <= set(argv)
-    assert argv[argv.index("--model") + 1] == "opus"
+    # 읽기 전용: 읽기 도구 셋 · MCP·스킬 없음 · TF_* 환경을 물려주지 않음(엔진이 argv·env를 이 꼴로 고정한다 — test_ccengine_scope)
+    assert (h.permission, h.tools, h.mcp, h.skills, h.env_drop) == ("read_only", ("Read", "Glob", "Grep"), (), False, ("TF_",))
+    assert h.payload() == {"prompt": h.prompt, "model": "opus", "cwd": str(tmp_path), "tools": ["Read", "Glob", "Grep"]}
     # 다른 backend 모듈도 대화는 claude, 모델은 CLI 기본(실행 때 규칙과 같다)
-    assert "--model" not in module_harness(info(tmp_path, backend="codex")).claude_argv("claude")
+    assert module_harness(info(tmp_path, backend="codex")).payload()["model"] is None
     with pytest.raises(TfError):
         module_harness(info(None))
 
 
-def test_harness_argv_only_for_read_only():
-    """쓰기 하네스는 아직 엔진 _argv에 있다 — 읽기 전용이 아닌 꼴로 argv를 만들어 권한을 넓히지 못한다."""
+def test_harness_payload_only_for_read_only():
+    """그리핀 쓰기 하네스는 엔진 _argv에 있다 — 읽기 전용이 아닌 꼴을 엔진에 실어 권한을 넓히지 못한다."""
     base = dict(prompt="p", backend="claude", model=None, cwd=Path("/"), tools=("Read",))
-    for extra in ({"permission": "ask"}, {"mcp": ("/m.json",)}, {"skills": True}, {"persist": True}, {"backend": "codex"}):
+    for extra in ({"permission": "ask"}, {"mcp": ("/m.json",)}, {"skills": True}, {"backend": "codex"}):
         with pytest.raises(ValueError):
-            cp.Harness(**{**base, **extra}).claude_argv("claude")
+            cp.Harness(**{**base, **extra}).payload()

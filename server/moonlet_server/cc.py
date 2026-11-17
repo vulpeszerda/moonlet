@@ -36,6 +36,11 @@ def session_topic(sid: int | str) -> str:
     return f"{TOPIC}:s:{sid}"
 
 
+def scope_topic(scope: str) -> str:
+    """griffin 밖 소속(#571)의 대화 목록 주제 — 그 소속 세션의 이벤트가 오면 갱신한다(그리핀 목록 주제 admin.cc와 따로)."""
+    return f"{TOPIC}:scope:{scope}"
+
+
 # 앱 그리핀 저장소(GriffinData)가 드는 열린 세션 요약(DV-922 2단계). 목록 줄 글은 앱이 이 값으로 만든다(Kotlin GriffinRows —
 # cc_view.session_item·recent_item·ui.repo_counts와 같은 글). GET /api/cc/state와 웹소켓 cc 이벤트가 같은 꼴로 싣는다.
 SUMMARY_KEYS = ("id", "title", "repo_id", "repo_name", "backend", "status", "unread", "failed", "asks", "updated_at",
@@ -106,14 +111,17 @@ class EngineClient:
     def delete_repo(self, repo_id: int) -> None:
         self._req("DELETE", f"/v1/repos/{repo_id}")
 
-    def sessions(self, status: str | None = None, limit: int = 50, repo_id: int | None = None, backend: str | None = None) -> list[dict]:
+    def sessions(self, status: str | None = None, limit: int = 50, repo_id: int | None = None, backend: str | None = None,
+                 scope: str | None = None, target: str | None = None) -> list[dict]:
         """최근 것부터 limit개. 엔진은 한 번에 ENGINE_MAX개까지만 주므로 offset으로 나눠 받는다(AR-41 A — 200개 너머).
-        repo_id·backend로 엔진이 거른다. 이 인자를 모르는 옛 엔진은 무시하고 처음부터 주니, 겹친 id가 오면 거기서 멈춘다."""
+        repo_id·backend로 엔진이 거른다. 이 인자를 모르는 옛 엔진은 무시하고 처음부터 주니, 겹친 id가 오면 거기서 멈춘다.
+        scope·target: 그 소속·대상의 세션(#571). 없으면 엔진 기본 griffin."""
         out: list[dict] = []
         seen: set[int] = set()
         while len(out) < limit:
             ask = min(ENGINE_MAX, limit - len(out))
-            params = {"status": status, "limit": ask, "offset": len(out), "repo_id": repo_id, "backend": backend}
+            params = {"status": status, "limit": ask, "offset": len(out), "repo_id": repo_id, "backend": backend,
+                      "scope": scope, "target": target}
             chunk = self._req("GET", "/v1/sessions", params={k: v for k, v in params.items() if v})
             fresh = [s for s in chunk if s["id"] not in seen]
             seen.update(s["id"] for s in fresh)
@@ -178,8 +186,11 @@ class EngineClient:
             before = chunk[0]["seq"]
         return out
 
-    def send(self, sid: int, text: str, files: list[str] | None = None, cid: str | None = None) -> dict:
-        return self._req("POST", f"/v1/sessions/{sid}/messages", {"text": text, "files": files or [], **({"cid": cid} if cid else {})})
+    def send(self, sid: int, text: str, files: list[str] | None = None, cid: str | None = None,
+             harness: dict | None = None, context: str = "") -> dict:
+        """harness·context: griffin 밖 소속 세션(#571) — 이번 턴의 하네스와 질문 앞 맥락(대화 줄에는 글만)."""
+        extra = {**({"cid": cid} if cid else {}), **({"harness": harness, "context": context} if harness else {})}
+        return self._req("POST", f"/v1/sessions/{sid}/messages", {"text": text, "files": files or [], **extra})
 
     def upload(self, sid: int, name: str, mime: str, data: str) -> dict:
         """data: base64 그대로(image_picker 값). → {file_id, path, name}"""
@@ -417,6 +428,9 @@ class CcWatcher:
             self.pending.add(f"{TOPIC}:*")
         elif kind == "event":
             self.last = max(self.last or 0, int(msg.get("seq") or 0))
+            if msg.get("scope"):  # griffin 밖 소속(#571): 그 대화·그 소속 목록만 갱신 — 그리핀 목록·홈·뱃지·그리핀 알림에는 넣지 않는다
+                self.pending.update({session_topic(msg.get("session")), scope_topic(msg["scope"])})
+                return
             self.pending.update({TOPIC, session_topic(msg.get("session"))})
             if self.push is not None and (payload := notice_payload(msg)):
                 turn = msg.get("turn")

@@ -23,14 +23,14 @@ from moonlet_server.ui.compat import downgrade
 from moonlet_server.ui.registry import SCREENS
 from moonlet_server.ui.screens import cc as cc_screen
 
-from cc_fixtures import FakeEngine
+from cc_fixtures import TF_CHATS, TF_MODULE_TARGET, FakeEngine
 from studio_fixtures import make_character_set, make_set, make_shorts_set, make_video_set
 from test_api import OWNER, login
 from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "26"}
+UI = {"X-Moonlet-UI": "27"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 ENGINE_OFF = {"admin-cc-reconnecting"}  # 세션 엔진만 꺼진 채 그리는 장면
@@ -73,8 +73,7 @@ SNAPSHOTS = [
     ("tf-module-info", "tf/module/info", {"node": "tftf:/", "addr": "/DV"}),  # 모델 줄 → 바텀시트(-modelsheet, 종류별 모델 안내 포함)
     ("tf-module-info-viewonly", "tf/module/info", {"node": "tftf:/", "addr": "/AR"}),  # 엔진이 목록을 안 줌 → 보기만
     ("tf-module-doc", "tf/module/doc", {"node": "tftf:/", "addr": "/DV", "doc": "playbook"}),
-    ("tf-module-chat-empty", "tf/module/chat", {"node": "tftf:/", "addr": "/AU"}),
-    ("tf-module-chat", "tf/module/chat", {"node": "tftf:/", "addr": "/DV"}),
+    ("tf-module-chat-old-app", "tf/module/chat", {"node": "tftf:/", "addr": "/DV"}),  # 옛 앱: 업데이트 안내(#571 3단계)
     ("tf-ticket", "tf/ticket", {"node": "tftf:/", "t": "UP-10"}),
     ("tf-ticket-chat", "tf/ticket", {"node": "tftf:/", "t": "LEADER-470"}),  # 대화창 스레드 + PDF 첨부(LEADER-469)
     ("tf-ticket-thread", "tf/ticket", {"node": "tftf:/", "t": "LEADER-120"}),  # 엔진 줄·기다리는 티켓·리더 글·동작 링크(LEADER-492)
@@ -445,6 +444,14 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         if natives is not None and route in cc_view.PAGES:  # 작은 화면(DV-804) — GET /api/cc/page, 앱이 griffin/page/에서 그린다
             natives[f"page/{name}"] = client.get("/api/cc/page", params={"route": route, **params}, headers=owner).json() | {"route": route}
     client.app.state.cc.off = False
+    if natives is not None:  # tf 모듈 대화(#571 3단계, UX-184 A-1·A-2·A-3) — tf 스택의 그리핀 화면: 목록 · 새 대화 · 대화(쉼·답하는 중)
+        client.app.state.cc.scoped_ = list(TF_CHATS)
+        tfp = {"scope": "tf_module", "target": TF_MODULE_TARGET}
+        natives["list/tf-module-chat-list"] = client.get("/api/cc/list", params=tfp | {"v": cc_view.HOME_REPO_SHEET_VERSION}, headers=owner).json()
+        natives["new/tf-module-chat-new"] = client.get("/api/cc/new", params=tfp, headers=owner).json()
+        natives["tf-module-chat"] = client.get("/api/cc/sessions/32", headers=owner).json()
+        natives["tf-module-chat-running"] = client.get("/api/cc/sessions/31", headers=owner).json()
+        client.app.state.cc.scoped_ = []
     # admin-cc-queued에서 둘째 대기 글 [취소](LEADER-700): 남은 둘은 그대로, 거둔 글은 쓰던 글 뒤에 줄을 바꿔 입력창으로
     r = client.post("/api/ui/action", headers=owner | ui, json={"route": "admin.cc/session", "params": {"s": "5"},
                                                               "action": "cancel_waiting", "args": {"id": 2}, "form": {"msg": "쓰던 글"}})
@@ -483,13 +490,6 @@ MODULE_PLAYBOOK = """# DV 플레이북
 | moonlet-fix | PR·머지·반영·배포 끝 확인까지 | moonlet-fix |
 | ops `release_app` | 바로 배포 | app-release |
 """
-MODULE_ANSWER = """지금은 **DV-45**(한도 분류 고치기)를 처리하고 있어요. 테스트를 돌리는 단계예요.
-
-최근 끝낸 일은 이래요.
-- **DV-100**: Moonlet 서버 고침을 머지하고 운영 서버에 반영했어요.
-- **DV-99**: 앱 배포를 묶어 한 번에 올렸어요.
-
-더 알고 싶은 티켓 번호를 말해 주면 그 티켓의 본문과 결과를 보고 답할게요."""
 
 
 def fill_module(client, owner, bin_dir):
@@ -518,19 +518,6 @@ def fill_module(client, owner, bin_dir):
     (home / "agent.toml").write_text('allowed_tools = ["Bash(tf:*)", "Read"]\n[models]\nengine-issue = "sonnet"\nops = "sonnet"\n'
                                      'release-batch = "sonnet"\n')
     (home / "MODULE.md").write_text(MODULE_PLAYBOOK)
-    with client.app.state.db.open() as session:
-        owner_id = session.scalars(select(User.id).where(User.email == OWNER)).one()
-    conv = client.app.state.tf_chat.get(owner_id, "tftf:/", "/DV")
-    now = time.time()
-    conv.messages = [
-        {"role": "me", "text": "요즘 뭐 하고 있어?", "at": now - 600},
-        {"role": "module", "text": MODULE_ANSWER, "at": now - 580},
-        {"role": "me", "text": "DV-99는 왜 묶어서 배포했어?", "at": now - 300},
-        {"role": "module", "text": "연달아 머지된 PR이 셋이라서요. 배포마다 가족 기기에 업데이트 알림이 가니, 층 규칙대로 모아서 한 번에 올렸어요.",
-         "at": now - 280},
-        {"role": "me", "text": "다음 배포는 언제 해?", "at": now - 20},
-    ]
-    conv.busy = True
 
 
 class _Rendered:

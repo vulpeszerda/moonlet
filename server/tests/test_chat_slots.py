@@ -2,7 +2,7 @@
 
 - griffin 플러그인 + backend가 지금과 같은 칸을 낸다(보이는 변화 없음 — 화면 고정본은 test_ui_snapshot·test_cc_store·test_cc_view가 본다).
 - 선언에서 칸을 빼면 그 자리가 빈다(null·빈 목록·false). 3단계 tf 모듈 대화가 쓰는 길이다.
-- 소속을 받는 길은 아직 griffin만 연다.
+- 소속을 받는 길은 등록한 플러그인(griffin·tf_module)만 연다.
 """
 
 import cc_fixtures as fx
@@ -100,13 +100,23 @@ def test_without_link_slot(client, declare):
     assert archived and all([i["icon"] for i in r["menu"]] == ["edit", "unarchive"] for r in archived)
 
 
-def test_scoped_routes_open_griffin_only(client):
-    """소속을 받는 길(목록·세션 열기)은 griffin만 — 다른 소속은 엔진이 소속·하네스를 받는 3단계에서 연다."""
+def test_scoped_routes_open_known_plugins_only(client):
+    """소속을 받는 길(목록·세션 열기): griffin은 그리핀 길, tf_module은 tf 모듈 대화(test_tf_chat), 모르는 소속은 거절."""
     owner = login(client, OWNER)
     client.app.state.cc = FakeEngine()
     assert client.get("/api/cc/list", params={"r": 1, "scope": "griffin"}, headers=owner).status_code == 200
-    r = client.get("/api/cc/list", params={"scope": "tf_module", "target": "moonlet:/DV"}, headers=owner)
-    assert r.status_code == 400 and r.json()["detail"] == "아직 열 수 없는 대화 묶음이에요"
-    r = client.post("/api/cc/sessions", json={"repo_id": 1, "text": "안녕", "scope": "tf_module", "target": "moonlet:/DV"}, headers=owner)
-    assert r.status_code == 400 and r.json()["detail"] == "아직 열 수 없는 대화 묶음이에요"
+    for scope in ("nope", "image_gen"):
+        r = client.get("/api/cc/list", params={"scope": scope, "target": "x"}, headers=owner)
+        assert r.status_code == 400 and r.json()["detail"] == "아직 열 수 없는 대화 묶음이에요"
+        r = client.post("/api/cc/sessions", json={"repo_id": 1, "text": "안녕", "scope": scope}, headers=owner)
+        assert r.status_code == 400 and r.json()["detail"] == "아직 열 수 없는 대화 묶음이에요"
+    # tf_module은 그 대상 모듈을 볼 수 있어야 한다(tf 노드가 없는 이 시험 서버에서는 볼 수 없는 tf)
+    r = client.get("/api/cc/list", params={"scope": "tf_module", "target": "moonlet:/:/DV"}, headers=owner)
+    assert r.status_code == 400 and r.json()["detail"] == "볼 수 없는 tf예요"
     assert client.post("/api/cc/sessions", json={"repo_id": 1, "text": "안녕", "scope": "griffin"}, headers=owner).status_code == 200
+
+
+def test_tf_module_session_slots():
+    """tf 모듈 대화 세션(claude backend)도 플러그인 선언 그대로 — backend가 빼는 칸이 없다."""
+    s = {**fx.SESSIONS[0], "repo_id": 0, "scope": "tf_module", "target": "moonlet:/:/DV"}
+    assert cc_view.slots(s) == cp.TF_MODULE_SLOTS
