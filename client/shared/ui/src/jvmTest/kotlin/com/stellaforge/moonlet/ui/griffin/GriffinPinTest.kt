@@ -195,6 +195,16 @@ class GriffinPinTest {
             repeat(3) { scene.sendPointerEvent(PointerEventType.Scroll, mid, scrollDelta = Offset(0f, dy), timeMillis = t / 1_000_000L); frames(2) }
         }
 
+        /**
+         * 휠 스크롤이 끝날 때까지 프레임을 그린다. 데스크톱 휠 스크롤은 끝나는 때를 실제 시계로 정해, 프레임 수만 넘기면
+         * 기계가 바쁠 때 덜 끝난 휠이 뒤 단계(내용 축소 등)에 사용자 몸짓으로 섞인다(#664).
+         */
+        fun settleWheel() {
+            val until = System.nanoTime() + 5_000_000_000L
+            while (list.isScrollInProgress && System.nanoTime() < until) { Thread.sleep(16); frames(1) }
+            assertFalse(list.isScrollInProgress, "휠 스크롤이 5초 안에 끝나지 않았다")
+        }
+
         fun touch(type: PointerEventType, y: Float) {
             scene.sendPointerEvent(type, Offset(180f * D, y * D), timeMillis = t / 1_000_000L, type = PointerType.Touch)
             frames(1)
@@ -725,6 +735,7 @@ class GriffinPinTest {
             runBlocking { session.load() }
             s.frames(70)
             s.wheel(3f)
+            s.settleWheel() // 몸짓이 끝난 뒤의 축소만 본다 — 아직 도는 휠은 정말 사용자 입력이다
             s.frames(40)
             assertEquals(GriffinScrollMode.Reading, s.scroll.mode)
             repo.view = streaming(repo.view, 1)
