@@ -3,6 +3,7 @@ package com.stellaforge.moonlet.android
 import android.util.Log
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -28,8 +29,18 @@ class MoonletMessagingService : FirebaseMessagingService() {
         }
         if (message.data["type"] in NOT_MESSAGES) return
         // 이 콜백은 백그라운드 스레드에서 불리고, 반환하면 프로세스가 곧 정리될 수 있어 끝까지 기다린다.
+        // 중복 기록·목록 반영은 바로 끝나고, HTTP ack는 MessageCenter가 짧게 끊는다(#592).
         val fresh = runBlocking { app.core.messages.receivePush(message.data) }
         Log.i("Moonlet", "FCM 수신 id=${message.data["id"]} ${if (fresh == null) "(중복 → 무시)" else "(새 메시지)"}")
+    }
+
+    /**
+     * FCM이 쌓인 푸시를 버렸다(오래 꺼져 있었음 등, #592). 알림 상태를 서버에 맞춘다.
+     * 메시지는 서버가 ack 전까지 pending으로 두고 웹소켓이 붙으면 다시 보낸다.
+     */
+    override fun onDeletedMessages() {
+        Log.i("Moonlet", "FCM이 쌓인 푸시를 버림 → 알림 상태를 서버와 맞춤")
+        app.core.scope.launch { app.core.messages.noticeStates()?.let { app.notifier.sync(it) } }
     }
 
     /** FirebaseMessaging.register()의 결과이자 토큰 갱신 통지. */

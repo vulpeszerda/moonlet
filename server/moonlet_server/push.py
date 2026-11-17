@@ -13,6 +13,7 @@ import random
 import time
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from pathlib import Path
@@ -88,6 +89,62 @@ def fit_data(data: dict[str, str], field: str = "body") -> dict[str, str]:
         return data
     cut = data[field].encode()[:budget].decode(errors="ignore")
     return {**data, field: cut + "…"}
+
+
+@dataclass(frozen=True)
+class Policy:
+    """푸시 종류별 전송 정책(issue #592). 푸시는 깨우는 신호일 뿐 — 놓친 것은 앱이 시작·복귀 때 조회로 맞춘다."""
+
+    category: str
+    high: bool  # 사람에게 바로 보일 알림만 high. 조용한 푸시는 normal(표시 없는 high가 이어지면 FCM이 우선순위를 낮춘다)
+    ttl_seconds: int  # 이 뒤엔 FCM이 버린다. 없으면 4주까지 남는다
+
+
+# 종류 → (분류, high, TTL). 진행 스트림(그리핀 턴 진행 등)은 푸시로 보내지 않고 웹소켓으로만 간다.
+# collapse_key는 쓰지 않는다: 지금 푸시는 모두 서로 다른 사람 알림이거나 tag 하나를 지우는 것이라 합치면 하나를 잃는다.
+# 표시 여부는 앱이 정한다 — 앱을 쓰는 중이면 시스템 알림 대신 앱 안 목록에 둔다. 웹소켓 연결만으로는 억제하지 않는다.
+# | 종류 | 분류 | 우선순위 | TTL | 놓쳤을 때 |
+# | 메시지(type 없음) | message | high | 7일(웹소켓 다시 보내기 기간) | 다음 웹소켓 연결 때 다시 보낸다 |
+# | notice·tf_ask(질문·작업 완료) | notice | high | expires까지(최대 3일) | 늦게 와도 expires 뒤엔 띄우지 않는다 |
+# | notice_clear·tf_ask_clear(읽음·해결) | clear | normal | 1일 | 앱 시작·복귀·onDeletedMessages에 `GET /api/notices`로 맞춘다 |
+MESSAGE_TTL_SECONDS = 7 * 24 * 3600
+NOTICE_TTL_SECONDS = 3 * 24 * 3600
+CLEAR_TTL_SECONDS = 24 * 3600
+CLEAR_TYPES = {"notice_clear", "tf_ask_clear"}
+NOTICE_TYPES = {"notice", "tf_ask"}
+
+
+def policy(data: dict[str, str], now: float | None = None) -> Policy:
+    kind = data.get("type")
+    if kind in CLEAR_TYPES:
+        return Policy("clear", False, CLEAR_TTL_SECONDS)
+    if kind in NOTICE_TYPES:
+        ttl = NOTICE_TTL_SECONDS
+        try:  # 만들기 푸시는 expires(밀리초) 뒤엔 앱이 띄우지 않으니 FCM도 그때까지만 둔다
+            left = int(data["expires"]) / 1000 - (time.time() if now is None else now)
+            ttl = max(0, min(ttl, int(left)))
+        except (KeyError, ValueError):
+            pass
+        return Policy("notice", True, ttl)
+    return Policy("message", True, MESSAGE_TTL_SECONDS)
+
+
+def message_body(token: str, data: dict[str, str], rule: Policy) -> dict:
+    apns = {
+        # 조용한(content-available) 푸시는 APNs 규칙상 우선순위 5·background여야 한다
+        "headers": {"apns-priority": "10" if rule.high else "5", "apns-expiration": str(int(time.time()) + rule.ttl_seconds)},
+        "payload": {"aps": {"content-available": 1}},
+    }
+    if not rule.high:
+        apns["headers"]["apns-push-type"] = "background"
+    return {
+        "message": {
+            "token": token,
+            "data": data,
+            "android": {"priority": "high" if rule.high else "normal", "ttl": f"{rule.ttl_seconds}s"},
+            "apns": apns,
+        }
+    }
 
 
 def classify(status: int, text: str) -> PushResult:
@@ -183,14 +240,12 @@ class FcmPushSender:
         if problem:
             log.warning("FCM 보내기 전 검사 실패(%s): %s", data.get("type") or data.get("kind"), problem)
             return self._finish(PushResult.REQUEST_ERROR, 0)
-        body = {
-            "message": {
-                "token": token,
-                "data": data,
-                "android": {"priority": "high"},
-                "apns": {"headers": {"apns-priority": "10"}, "payload": {"aps": {"content-available": 1}}},
-            }
-        }
+        rule = policy(data)
+        if rule.ttl_seconds == 0:  # 이미 만료된 알림 — 보내도 앱이 띄우지 않는다
+            self.stats["expired"] += 1
+            return PushResult.SENT
+        self.stats[f"{rule.category}_{'high' if rule.high else 'normal'}"] += 1
+        body = message_body(token, data, rule)
         result, hint = await self._attempt(body)
         if result != PushResult.RETRYING:
             return self._finish(result, 0)
