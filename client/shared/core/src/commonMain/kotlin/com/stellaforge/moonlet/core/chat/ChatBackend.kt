@@ -24,6 +24,12 @@ interface ChatBackend {
     /** 대화 한 화면. [since]를 주면(앞서 받은 [GriffinView.seq]) 대화 줄은 바뀐 것만 온다. */
     suspend fun view(sid: Int, pages: Int, since: Int? = null): GriffinView
 
+    /**
+     * [since]와 함께 가진 줄의 지문([GriffinView.have])을 주면 지금 턴 줄도 같은 것은 [com.stellaforge.moonlet.core.griffin.ChatItem.same]으로 온다
+     * (SDUI 지문 방식, LEADER-880). 지문을 모르는 adapter는 [since]만으로.
+     */
+    suspend fun view(sid: Int, pages: Int, since: Int?, have: List<String>): GriffinView = view(sid, pages, since)
+
     /** 서버가 데이터에 실어 준 동작(op) 하나 — 카드 버튼·메뉴·대기 글 취소 등. */
     suspend fun op(sid: Int, name: String, args: JsonObject): OpResult
 

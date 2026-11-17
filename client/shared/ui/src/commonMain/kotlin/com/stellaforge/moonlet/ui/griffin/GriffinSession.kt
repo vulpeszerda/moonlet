@@ -338,7 +338,7 @@ internal class GriffinSession(
             // 기기에 둔 답 복사 줄에 참조 주소가 없으면(LEADER-754 앞 서버가 준 것) 한 번 전체로 받아 [인용]이 보이게 한다
             val noRefs = old?.items?.any { it.type == "copy" && it.text != null && it.url == null } == true
             val since = old?.seq?.takeIf { !wantFull && !noRefs && it > 0 && old.pages == pages && !old.offline }
-            val got = repo.view(sid, pages, since)
+            val got = if (since == null) repo.view(sid, pages, null) else repo.view(sid, pages, since, old?.have().orEmpty())
             val merged = got.mergedInto(old) ?: repo.view(sid, pages) // 앱에 없는 줄이 "같음"으로 왔다 — 전체로 맞춘다
             guesses.removeAll { id >= it.until } // 응답 뒤에 시작한 받기 — 서버가 그 동작을 이미 담았다
             showServer(merged)
