@@ -144,12 +144,19 @@ class GriffinListSwipeTest {
             return ((y0 * d).toInt() until (y1 * d).toInt().coerceAtMost(b.height)).sumOf { y -> (0 until x1 * d step 2).count { x -> b.getColor(x, y) == soft } }
         }
 
+        /**
+         * 손가락 이벤트 시각은 장면 시계([t])로 준다. 빼면 실제 시계가 쓰여, 기계가 바쁠 때 이벤트 사이가 벌어져
+         * 밀기 속도·판정이 달라지고 줄이 제자리로 돌아왔다(#651).
+         */
+        fun send(type: PointerEventType, at: Offset, buttons: PointerButtons? = null, button: PointerButton? = null) =
+            scene.sendPointerEvent(type, at, timeMillis = t / 1_000_000L, buttons = buttons, button = button)
+
         fun tap(xDp: Float, yDp: Float) {
             val at = Offset(xDp * d, yDp * d)
-            scene.sendPointerEvent(PointerEventType.Move, at)
-            scene.sendPointerEvent(PointerEventType.Press, at)
+            send(PointerEventType.Move, at)
+            send(PointerEventType.Press, at)
             frames(3)
-            scene.sendPointerEvent(PointerEventType.Release, at)
+            send(PointerEventType.Release, at)
             frames(20)
         }
 
@@ -157,18 +164,18 @@ class GriffinListSwipeTest {
         fun drag(yDp: Float, fromDp: Float, toDp: Float, release: Boolean = true, press: Boolean = true) {
             val y = yDp * d
             if (press) {
-                scene.sendPointerEvent(PointerEventType.Move, Offset(fromDp * d, y))
-                scene.sendPointerEvent(PointerEventType.Press, Offset(fromDp * d, y))
+                send(PointerEventType.Move, Offset(fromDp * d, y))
+                send(PointerEventType.Press, Offset(fromDp * d, y))
             }
-            repeat(20) { i -> scene.sendPointerEvent(PointerEventType.Move, Offset((fromDp + (toDp - fromDp) * (i + 1) / 20) * d, y)); frames(1) }
-            if (release) scene.sendPointerEvent(PointerEventType.Release, Offset(toDp * d, y))
+            repeat(20) { i -> send(PointerEventType.Move, Offset((fromDp + (toDp - fromDp) * (i + 1) / 20) * d, y)); frames(1) }
+            if (release) send(PointerEventType.Release, Offset(toDp * d, y))
         }
 
         fun rightClick(xDp: Float, yDp: Float) {
             val at = Offset(xDp * d, yDp * d)
-            scene.sendPointerEvent(PointerEventType.Move, at)
-            scene.sendPointerEvent(PointerEventType.Press, at, buttons = PointerButtons(isSecondaryPressed = true), button = PointerButton.Secondary)
-            scene.sendPointerEvent(PointerEventType.Release, at, buttons = PointerButtons(), button = PointerButton.Secondary)
+            send(PointerEventType.Move, at)
+            send(PointerEventType.Press, at, buttons = PointerButtons(isSecondaryPressed = true), button = PointerButton.Secondary)
+            send(PointerEventType.Release, at, buttons = PointerButtons(), button = PointerButton.Secondary)
             frames(25)
         }
 
@@ -220,7 +227,7 @@ class GriffinListSwipeTest {
             s.drag(y.getValue(target), PHONE_W / 2f, PHONE_W * 0.3f, release = false, press = false)
             s.frames(10)
             assertTrue(repo.calls.isEmpty(), "반을 넘겨도 손을 떼기 전(줄이 끝까지 나가기 전)에는 보관하지 않는다")
-            s.scene.sendPointerEvent(PointerEventType.Release, Offset(PHONE_W * 0.3f * s.d, y.getValue(target) * s.d))
+            s.send(PointerEventType.Release, Offset(PHONE_W * 0.3f * s.d, y.getValue(target) * s.d))
             repeat(48) { i -> s.frames(1); if (i % 2 == 0) s.save("phone-2-leaving-%02d".format(i)) }
             assertFalse(drawn.contentEquals(s.pixels()))
             assertEquals(listOf("archive:${swipeable.id}"), repo.calls, "확인 없이 바로 보관")
@@ -264,7 +271,7 @@ class GriffinListSwipeTest {
             s.drag(y, PHONE_W - 20f, PHONE_W / 2f, release = false)
             s.save("phone-5-running-held")
             assertEquals(0, s.softIn(y - 20, y + 20), "답을 만드는 중인 줄은 밀리지 않는다(뒤 면이 안 보인다)")
-            s.scene.sendPointerEvent(PointerEventType.Release, Offset(PHONE_W / 2f * s.d, y * s.d))
+            s.send(PointerEventType.Release, Offset(PHONE_W / 2f * s.d, y * s.d))
             s.frames(40)
             assertTrue(repo.calls.none { it.startsWith("archive") })
             assertTrue("s:${running.id}" in rowsY(list, s))
@@ -278,7 +285,7 @@ class GriffinListSwipeTest {
             s.drag(y, PHONE_W - 20f, PHONE_W / 2f, release = false)
             s.save("phone-6-archive-held")
             assertEquals(0, s.softIn(y - 20, y + 20), "보관함 줄은 밀리지 않는다")
-            s.scene.sendPointerEvent(PointerEventType.Release, Offset(PHONE_W / 2f * s.d, y * s.d))
+            s.send(PointerEventType.Release, Offset(PHONE_W / 2f * s.d, y * s.d))
             s.frames(40)
             assertTrue(arch.calls.isEmpty())
         }
