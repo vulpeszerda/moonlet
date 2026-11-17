@@ -864,13 +864,25 @@ private fun NewBody(
             onDispose { chrome.chatScreen = false }
         }
     }
-    var composerHeight by remember { mutableStateOf(0.dp) }
     val focus = LocalFocusManager.current
     val barInset = LocalBottomBarInset.current
     val spot = LocalSnackbar.current
     if (spot != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
     val sent = state.sent
-    Box(Modifier.fillMaxSize()) {
+    // 입력창을 먼저 재고 그 높이로 목록 아래 여백을 같은 측정 단계에서 정한다(대화 화면과 같다, issue #643)
+    ComposerLayout(
+        Modifier.fillMaxSize(),
+        composer = {
+            Column(
+                Modifier.fillMaxWidth()
+                    // 스낵바는 화면 틀(Shell)에 있어 같은 측정 단계에 못 든다 — 그쪽만 크기를 적어 알린다
+                    .onSizeChanged { size -> spot?.composerHeight = with(density) { size.height.toDp() } }
+                    .padding(bottom = composerBottom(barInset)),
+            ) {
+                NewComposer(d, state, open, perform, openSheet)
+            }
+        },
+    ) { composerHeight ->
         if (sent != null) SentRow(sent, composerHeight, open) else LazyColumn(
             Modifier.fillMaxSize().bleed(ScreenSide).dismissComposerOnTap(focus).testTag("griffin-new"),
             state = listState,
@@ -892,16 +904,6 @@ private fun NewBody(
             }
             d.model?.let { m -> item(key = MODEL) { Box(Modifier.padding(horizontal = Inset.PAGE)) { ModelLineCard(m, perform) } } }
             d.greeting?.let { g -> item(key = GREETING) { Box(Modifier.padding(horizontal = Inset.PAGE)) { GreetingView(g) } } }
-        }
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .onSizeChanged { size ->
-                    composerHeight = with(density) { size.height.toDp() }
-                    spot?.composerHeight = composerHeight
-                }
-                .padding(bottom = composerBottom(barInset)),
-        ) {
-            NewComposer(d, state, open, perform, openSheet)
         }
     }
 }

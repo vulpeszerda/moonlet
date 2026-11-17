@@ -124,6 +124,7 @@ import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Radius
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
+import com.stellaforge.moonlet.ui.griffin.ComposerLayout
 import com.stellaforge.moonlet.ui.griffin.GRIFFIN_NEW_ROUTE
 import com.stellaforge.moonlet.ui.griffin.GRIFFIN_SESSION_ROUTE
 import com.stellaforge.moonlet.ui.griffin.GriffinScreens
@@ -1252,9 +1253,50 @@ internal fun ServerScreenContent(
             stick?.keys = keys
             if (stick != null) LaunchedEffect(stick, screen.pin) { stick.onPin(screen.pin, keys.indexOf(screen.pin), liftPx) }
             // 맨 아래 입력창은 대화 위에 떠 있다(LEADER-523): 대화는 입력창 뒤까지 이어지고, 목록 끝·"맨 아래로"는 입력창 높이만큼 올린다.
-            var composerHeight by remember { mutableStateOf(0.dp) }
+            // 입력창을 먼저 재고 그 높이로 본문을 같은 측정 단계에서 잰다 — 한 프레임 늦게 따라오지 않는다(issue #643, 그리핀 대화와 같다)
             val focus = LocalFocusManager.current
-            Box(Modifier.fillMaxSize()) {
+            // 맨 아래 입력창(렌더러 8): 키보드가 올라오면 키보드 위, 아니면 떠 있는 탭 바 위(#181).
+            // 면·구분선 없이 대화 위에 떠 있다(LEADER-597).
+            // 입력창이 화면 아래에서 차지하는 높이를 화면 틀에 알려 스낵바가 그 위에 뜨게 한다(DV-444).
+            val spot = LocalSnackbar.current
+            val density = LocalDensity.current
+            if (spot != null && composer != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
+            // dock(렌더러 18, 그리핀 tf 진행 띠 — LEADER-587·590)은 입력창 바로 위에 떠 있는 둥근 버블이다. 대화는 버블 뒤로
+            // 그대로 흐르고(목록 높이는 줄지 않음), 대화 끝·"맨 아래로"는 버블까지 합친 높이 위에서 멈춰 마지막 메시지를 가리지 않는다.
+            // 보통 입력창(알약)은 뒤에 화면 바탕색으로 짙어지는 그라데이션을 깐다: 선 없이 떠 있으면서, 내비게이션 바 자리로
+            // 본문 글자가 비치지 않는다(LEADER-597). 그리핀 카드는 탭 바가 그 자리를 덮으니 그대로 둔다.
+            // 다만 대기 말풍선(렌더러 25)이 있으면 그 위 끝부터 바닥까지를 바탕색으로 덮는다 — 말풍선 사이·[지금 보내기]와 입력창 사이·
+            // 입력창 아래로 대화가 비쳐 보였다. 위 끝은 [QueueFade] 높이에 걸쳐 옅게 이어 대화에서 부드럽게 넘어간다(LEADER-690).
+            val bg = screen.bg?.let { MoonletTheme.colors.token(it) } ?: MoonletTheme.colors.bg
+            val fade = when {
+                screen.queue != null || screen.isChat -> Modifier.queueShade(screen.queue != null, bg)
+                else -> Modifier.background(Brush.verticalGradient(0f to bg.copy(alpha = 0f), ComposerFadeStop to bg))
+            }
+            ComposerLayout(Modifier.fillMaxSize(), composer = {
+                composer?.let {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            // 스낵바는 화면 틀(Shell)에 있어 같은 측정 단계에 못 든다 — 그쪽만 크기를 적어 알린다
+                            .onSizeChanged { size -> spot?.composerHeight = with(density) { size.height.toDp() } }
+                            .then(fade)
+                            .padding(bottom = composerBottom(barInset)),
+                    ) {
+                        // 답하는 중에 보낸 대기 말풍선(렌더러 25, LEADER-656)은 그 위에 — 대화 말풍선과 같은 모양으로 떠 있다.
+                        // 뒤는 위 [fade]가 바탕색으로 가리고, 위 여백은 옅어지는 자리라 그만큼 둔다.
+                        // 첫 말풍선이 생기면 묶음이 아래에서 펼쳐지고 마지막이 빠지면 접힌다 — 안의 말풍선은 서버 key로 하나씩(issue #603)
+                        QueueIn(screen.queue) {
+                            UiNode(it, scope, Modifier.fillMaxWidth().padding(top = QueueFadeTop).testTag("screen-queue"))
+                        }
+                        screen.dock?.let { DockBubble(it, scope) }
+                        // 맨 위부터 여는 화면(start_top)은 글을 보내면 맨 아래로 내려가 방금 단 글까지 따라간다(LEADER-596).
+                        // pin을 주는 화면(그리핀)은 보낸 뒤 오는 새 pin 줄을 맨 위에 붙인다(LEADER-643).
+                        ScreenComposer(it, scope, onSend = {
+                            stick?.arm(screen.pin)
+                            if (screen.startTop) stick?.let { s -> jumpScope.launch { s.jump() } }
+                        })
+                    }
+                }
+            }) { composerHeight ->
                 Box(Modifier.fillMaxSize().then(if (composer != null) Modifier.dismissComposerOnTap(focus) else Modifier)) {
                     // 목록은 화면 가로 끝까지 그리고, 화면 여백은 본문 한 덩이마다 준다 — 전폭 목록(list_group)만 여백 없이
                     // 끝까지 닿는다(LEADER-585). 넓은 화면도 칸 폭을 다 쓴다(DV-655).
@@ -1324,48 +1366,6 @@ internal fun ServerScreenContent(
                     // 거르기는 버튼 자리에서 펼쳐지고, 키보드가 그 자리를 넘으면 키보드 바로 위를 따라간다(searchBottom, DV-576)
                     searchNode?.let {
                         ScreenSearch(it, search, Modifier.align(Alignment.BottomStart).padding(bottom = searchBottom(barInset)))
-                    }
-                }
-                // 맨 아래 입력창(렌더러 8): 키보드가 올라오면 키보드 위, 아니면 떠 있는 탭 바 위(#181).
-                // 면·구분선 없이 대화 위에 떠 있다(LEADER-597).
-                // 입력창이 화면 아래에서 차지하는 높이를 화면 틀에 알려 스낵바가 그 위에 뜨게 한다(DV-444).
-                val spot = LocalSnackbar.current
-                val density = LocalDensity.current
-                if (spot != null && composer != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
-                // dock(렌더러 18, 그리핀 tf 진행 띠 — LEADER-587·590)은 입력창 바로 위에 떠 있는 둥근 버블이다. 대화는 버블 뒤로
-                // 그대로 흐르고(목록 높이는 줄지 않음), 대화 끝·"맨 아래로"는 버블까지 합친 높이 위에서 멈춰 마지막 메시지를 가리지 않는다.
-                // 보통 입력창(알약)은 뒤에 화면 바탕색으로 짙어지는 그라데이션을 깐다: 선 없이 떠 있으면서, 내비게이션 바 자리로
-                // 본문 글자가 비치지 않는다(LEADER-597). 그리핀 카드는 탭 바가 그 자리를 덮으니 그대로 둔다.
-                // 다만 대기 말풍선(렌더러 25)이 있으면 그 위 끝부터 바닥까지를 바탕색으로 덮는다 — 말풍선 사이·[지금 보내기]와 입력창 사이·
-                // 입력창 아래로 대화가 비쳐 보였다. 위 끝은 [QueueFade] 높이에 걸쳐 옅게 이어 대화에서 부드럽게 넘어간다(LEADER-690).
-                val bg = screen.bg?.let { MoonletTheme.colors.token(it) } ?: MoonletTheme.colors.bg
-                val fade = when {
-                    screen.queue != null || screen.isChat -> Modifier.queueShade(screen.queue != null, bg)
-                    else -> Modifier.background(Brush.verticalGradient(0f to bg.copy(alpha = 0f), ComposerFadeStop to bg))
-                }
-                composer?.let {
-                    Column(
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                            .onSizeChanged { size ->
-                                composerHeight = with(density) { size.height.toDp() }
-                                spot?.composerHeight = composerHeight
-                            }
-                            .then(fade)
-                            .padding(bottom = composerBottom(barInset)),
-                    ) {
-                        // 답하는 중에 보낸 대기 말풍선(렌더러 25, LEADER-656)은 그 위에 — 대화 말풍선과 같은 모양으로 떠 있다.
-                        // 뒤는 위 [fade]가 바탕색으로 가리고, 위 여백은 옅어지는 자리라 그만큼 둔다.
-                        // 첫 말풍선이 생기면 묶음이 아래에서 펼쳐지고 마지막이 빠지면 접힌다 — 안의 말풍선은 서버 key로 하나씩(issue #603)
-                        QueueIn(screen.queue) {
-                            UiNode(it, scope, Modifier.fillMaxWidth().padding(top = QueueFadeTop).testTag("screen-queue"))
-                        }
-                        screen.dock?.let { DockBubble(it, scope) }
-                        // 맨 위부터 여는 화면(start_top)은 글을 보내면 맨 아래로 내려가 방금 단 글까지 따라간다(LEADER-596).
-                        // pin을 주는 화면(그리핀)은 보낸 뒤 오는 새 pin 줄을 맨 위에 붙인다(LEADER-643).
-                        ScreenComposer(it, scope, onSend = {
-                            stick?.arm(screen.pin)
-                            if (screen.startTop) stick?.let { s -> jumpScope.launch { s.jump() } }
-                        })
                     }
                 }
             }
