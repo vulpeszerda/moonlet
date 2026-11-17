@@ -798,6 +798,41 @@ class GriffinPinTest {
         }
     }
 
+    // #613: 화면 밖에서 앞 줄 높이가 바뀌고 새 줄이 더해져도 답 참조 이동은 잰 위치로 가고, 뒤 스트리밍이 끌어내리지 않는다
+    @Test
+    fun answerJumpIntoAnOffscreenCurrentTurnUsesRemeasuredRows() {
+        val repo = Repo(before(30))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(40)
+            s.send(repo, "답 참조 질문")
+            repo.view = after(repo.view, "답 참조 질문")
+            repo.gate.complete(Unit)
+            s.frames(80)
+            repo.view = finished(repo.view, 10)
+            runBlocking { session.load() }
+            s.frames(40)
+            runBlocking { s.scroll.navigate(0, 0, animate = false) }
+            s.frames(30)
+            assertTrue(s.list.layoutInfo.visibleItemsInfo.none { it.key == s.scroll.turn!!.key })
+            repo.view = repo.view.copy(seq = repo.view.seq + 3, items = repo.view.items.map { if (it.key == "ev:93") it.copy(doc = paragraphs(80)) else it } +
+                listOf(ChatItem("ev:101", "user", text = "이어서 물은 질문"), ChatItem("ev:102", "answer", doc = paragraphs(10)), ChatItem("copy:103", "copy", text = "이어진 답")))
+            runBlocking { session.load() }
+            s.frames(20)
+            session.goToAnswer(103)
+            s.frames(80)
+            val y = s.topOf(setOf("ev:102"))
+            val bottom = s.list.layoutInfo.viewportEndOffset - s.list.layoutInfo.afterContentPadding - s.list.layoutInfo.viewportStartOffset
+            assertTrue(y in 0 until bottom, "참조한 답이 화면 안에 보여야 한다: y=$y bottom=$bottom")
+            assertEquals(GriffinScrollMode.Reading, s.scroll.mode)
+            repo.view = streaming(repo.view, 40)
+            runBlocking { session.load() }
+            s.frames(70)
+            assertEquals(GriffinScrollMode.Reading, s.scroll.mode, "이동 뒤 새 스트리밍이 하단 추종을 켜지 않는다")
+            assertEquals(y, s.topOf(setOf("ev:102")), "이동 뒤 새 스트리밍이 하단으로 끌고 가지 않는다")
+        }
+    }
+
     @Test
     fun reviewShrinkingDuringHeldDragDoesNotReenableFollowing() {
         val repo = Repo(before(8))
