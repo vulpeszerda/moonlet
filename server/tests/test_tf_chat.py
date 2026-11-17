@@ -134,6 +134,9 @@ def test_session_view_fills_only_module_slots_and_send_carries_harness(env):
     [send] = [x for x in e.calls if x[0] == "send"]
     assert send[1:5] == (31, "고마워", [], "m1")
     assert send[5]["harness"]["cwd"] == str(home) and "## 지금 맡은 티켓 (/DV)" in send[5]["context"]
+    # [중지]도 그리핀과 같은 길 — 응답 state가 이 소속의 칸(상태 글·칩 없음)으로 바뀐 상태를 싣는다(DV-1080)
+    r = client.post("/api/cc/sessions/31/op/stop", json={"args": {}}, headers=owner).json()
+    assert r["state"]["subtitle"] == v["subtitle"] and r["state"]["composer"]["tools"] is None
     # 그리핀 대화의 보내기는 그대로(하네스 없음)
     client.post("/api/cc/sessions/3/op/send", json={"args": {"text": "안녕"}}, headers=owner)
     assert [x for x in e.calls if x[0] == "send"][-1] == ("send", 3, "안녕", [])

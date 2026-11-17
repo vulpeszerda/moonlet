@@ -192,7 +192,8 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   `stick_bottom`(렌더러 8, 키보드·떠 있는 탭 바 위, 데스크톱·웹은 Enter 보내기 / Shift+Enter 줄바꿈). 렌더러 7 이하 앱에는 `compat.py`가
   composer를 본문 맨 위 카드로 낮추고 순서는 새것이 위.
 - 네이티브 대화 데이터(집주인 지시 LEADER-704, `cc_view.py`): `GET /api/cc/sessions/{sid}?pages=N`(대화 화면을 노드 없이 데이터로 — 줄·지금 턴·질문·
-  대기 글·진행 띠·입력창 칩, 글은 `markdown.doc()` 블록) · `POST /api/cc/sessions/{sid}/op/{name} {args}`(SDUI 대화 화면의 같은 액션 함수를 부른다).
+  대기 글·진행 띠·입력창 칩, 글은 `markdown.doc()` 블록) · `POST /api/cc/sessions/{sid}/op/{name} {args}`(SDUI 대화 화면의 같은 액션 함수를 부른다.
+  멈추기·답하기·칩 등은 응답 `state`에 대화 줄 밖의 바뀐 칸(`cc_view.head`)을 실어, 앱이 먼저 바꾼 화면을 맞추고 전체를 다시 받지 않는다 — DV-1080).
   갱신은 SDUI와 같은 웹소켓 `ui` 주제. 바뀐 것만 받기(DV-782): 응답의 `seq`를 `?since=`로 다시 물으면 `delta: true`와 함께
   대화 줄은 since에 걸친 마지막 턴과 tf 카드·시각 줄만 싣고 나머지는 `{"key","same":true}`(앱이 제 줄을 key로 꺼내 쓰고, 없는 key면 전체를 다시 받음).
   나머지 칸(지금 턴 `live`·질문·입력창 …)은 늘 전체다. Claude 답이 써지는 중간 글은 `live.doc` — 엔진이 0.5초마다 알려 그때마다 주제가 온다. 네이티브 화면이 있는 앱은 `admin.cc/session`을 SDUI로 받지 않고 이 데이터로 그리고, 옛 앱은 지금처럼

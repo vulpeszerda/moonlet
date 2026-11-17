@@ -590,12 +590,7 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
     with contextlib.suppress(EngineOff, EngineError):
         if not offline and s.get("unread") and engine.seen(sid):
             ctx.invalidate(ui.TOPIC)
-    label, tone = ("다시 연결 중", "idle") if offline else ui.state_of({**s, "asks": len(asks)})
-    plugin = chat_plugins.plugin(chat_plugins.scope_of(s))
-    if plugin and not offline and not asks and not s.get("answered") and s["status"] in plugin.status_words:
-        label = plugin.status_words[s["status"]]  # 소속 플러그인의 상태 글(tf 모듈 대화: 답하는 중·답 끝)
     closed = s["status"] == "closed"
-    where = {"worktree": f"worktree {s.get('branch') or ''}", "main": "main", "folder": "폴더"}.get(s.get("workspace"), "")
     stoppable = not offline and s["status"] in ("running", "queued")
     secret = ctx.app.state.settings.jwt_secret
     url = lambda path: file_link(secret, ctx.user.id, sid, path)  # noqa: E731
@@ -604,15 +599,6 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
     raw = events
     events = shown_events(events)
     c = slots(s)
-    who = None if ui.is_claude(s) else ui.AUTO_APPROVE.get(ui.backend_of(s), ui.backend_of(s))
-    place = " · ".join(x for x in (who, s.get("repo_name"), where) if x)
-    chat_s, shell_s = ui.is_chat(s), ui.is_shell(s)
-    if chat_s:
-        place = f"{s.get('model_name') or ui.short_model(s.get('model'))} · {ui.chat_usage(s)}"
-    # 앱 바 아래 줄의 맥락 글(backend·레포·작업 위치 — OpenRouter는 쓴 양). 그 칸이 없는 소속은 플러그인 글(없으면 상태만)
-    context_line = (ui.chat_usage(s) if chat_s else place) if "session.place" in c else plugin.place(s) if plugin and plugin.place else ""
-    if "session.place" not in c:
-        place = ""
     tf_on = "session.band" in c  # tf 연결(진행 띠·글 속 티켓 번호 링크)
     tf_info = ui.tf_states(ctx, events, links=tf_on)
     if not offline:
@@ -624,45 +610,85 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
     items = chat(events, url, tf_info=tf_info, regen=can_regen, sid=sid, open_asks=None if offline else {a["id"] for a in asks})
     delta = None if since is None or offline else changed_only(items, raw, since, more)
     last_user = next((e for e in reversed(events) if e.get("kind") == "user"), None)
-    queues = stoppable and "input.queues" in c and not (ui.is_claude(s) and live and live.get("answered"))
     if not offline:
-        tools = (model_tool(ctx, s) if "input.model" in c else None, branch_tool(ctx, s) if "input.branch" in c else None)
-        seen["native_tools"] = None if closed else [t for t in tools if t] or None
-    refresh = None
-    if live and not live.get("answered"):
-        refresh = ui.LIVE_REFRESH
-    if offline:
-        refresh = ui.RECONNECT_REFRESH
+        seen["native_tools"] = None if closed else native_tools(ctx, s, c)
+    top = head_data(s, live, asks, info.get("waiting"), offline, tf_info, seen.get("native_tools"))
+    place = place_of(s, c)[0]
     return {
         "v": VIEW_VERSION,
         "id": sid,
-        "title": s.get("title") or f"세션 {sid}",
-        "subtitle": " · ".join(x for x in (label, context_line) if x) or None,
-        "status": {"label": label, "tone": tone},
-        "closed": closed,
+        **top,
         "offline": offline,
         "reconnecting": ui.RECONNECTING if offline else None,
-        "stoppable": stoppable,
         "chips": chips_data(s) if "session.chips" in c else [],
         "more": more,
         "pages": pages,
         "seq": seq,
         **({"delta": True} if delta is not None else {}),
         "items": items if delta is None else delta,
-        "live": live_data(live, tf_info),
-        "asks": [ask_data(a) for a in asks],
-        "waiting": None if offline else waiting_data(info.get("waiting")),
         "band": band,
         "pin": f"ev:{last_user.get('seq')}" if last_user else None,
         "last_at": last_at(events),
-        "empty": None if items or live else {"title": ui.SHELL_HINT if shell_s else "무엇을 할까요?", "note": place or None},
+        "empty": None if items or live else {"title": ui.SHELL_HINT if ui.is_shell(s) else "무엇을 할까요?", "note": place or None},
+        "topics": topics,
+    }
+
+
+def native_tools(ctx: UiContext, s: dict, c: frozenset[str]) -> list[dict] | None:
+    """입력창 아랫줄 칩(모델·브랜치). 브랜치는 git 명령을 부르니 칩을 바꾸는 동작 뒤에만 다시 만든다(head)."""
+    tools = (model_tool(ctx, s) if "input.model" in c else None, branch_tool(ctx, s) if "input.branch" in c else None)
+    return [t for t in tools if t] or None
+
+
+def place_of(s: dict, c: frozenset[str]) -> tuple[str, str]:
+    """(빈 대화 안내 아래 글, 앱 바 아래 줄의 맥락 글) — backend·레포·작업 위치(OpenRouter는 쓴 양). 맥락 글 칸이 없는 소속은 플러그인 글(없으면 상태만)."""
+    plugin = chat_plugins.plugin(chat_plugins.scope_of(s))
+    where = {"worktree": f"worktree {s.get('branch') or ''}", "main": "main", "folder": "폴더"}.get(s.get("workspace"), "")
+    who = None if ui.is_claude(s) else ui.AUTO_APPROVE.get(ui.backend_of(s), ui.backend_of(s))
+    place = " · ".join(x for x in (who, s.get("repo_name"), where) if x)
+    chat_s = ui.is_chat(s)
+    if chat_s:
+        place = f"{s.get('model_name') or ui.short_model(s.get('model'))} · {ui.chat_usage(s)}"
+    if "session.place" not in c:
+        return "", plugin.place(s) if plugin and plugin.place else ""
+    return place, ui.chat_usage(s) if chat_s else place
+
+
+def head_data(s: dict, live: dict | None, asks: list[dict], waiting: dict | None, offline: bool, tf_info: dict | None,
+              tools: list[dict] | None) -> dict:
+    """대화 화면 데이터 중 대화 줄 밖의 칸 — 상단 바(제목·부제·상태) · 지금 턴 · 질문 · 대기열 · 입력창 · [⋮] · refresh.
+    대화 화면 데이터(view)와 동작 뒤 바뀐 상태(head, DV-1080)가 같은 함수로 만든다."""
+    label, tone = ("다시 연결 중", "idle") if offline else ui.state_of({**s, "asks": len(asks)})
+    plugin = chat_plugins.plugin(chat_plugins.scope_of(s))
+    if plugin and not offline and not asks and not s.get("answered") and s["status"] in plugin.status_words:
+        label = plugin.status_words[s["status"]]  # 소속 플러그인의 상태 글(tf 모듈 대화: 답하는 중·답 끝)
+    closed = s["status"] == "closed"
+    stoppable = not offline and s["status"] in ("running", "queued")
+    c = slots(s)
+    shell_s = ui.is_shell(s)
+    context_line = place_of(s, c)[1]
+    queues = stoppable and "input.queues" in c and not (ui.is_claude(s) and live and live.get("answered"))
+    refresh = None
+    if live and not live.get("answered"):
+        refresh = ui.LIVE_REFRESH
+    if offline:
+        refresh = ui.RECONNECT_REFRESH
+    return {
+        "title": s.get("title") or f"세션 {s['id']}",
+        "subtitle": " · ".join(x for x in (label, context_line) if x) or None,
+        "status": {"label": label, "tone": tone},
+        "closed": closed,
+        "stoppable": stoppable,
+        "live": live_data(live, tf_info),
+        "asks": [ask_data(a) for a in asks],
+        "waiting": None if offline else waiting_data(waiting),
         "composer": {
             "placeholder": "메시지를 대기열에 추가…" if queues else ui.SHELL_HINT if shell_s else "메시지를 적어요",
             # 선택지·허락 질문은 앱이 입력창을 답하기 모양으로 바꿔 머리 줄이 대신한다(issue #621). 그 밖(옛 작업 위치 질문)만 카드에서 답한다
             "hint": ui.ARCHIVED_HINT if closed else ui.ASK_HINT if any(a.get("kind") not in ANSWER_KINDS for a in asks) else None,
             "disabled": closed,
             "attach": None if closed or "input.attach" not in c else {"max": ui.MAX_FILES, "chunk": ui.CHUNK_BYTES},
-            "tools": seen.get("native_tools"),
+            "tools": tools,
             "plus": plus_items(s) if "input.plus" in c else [],
             "stop": stoppable and "input.stop" in c,
             # 보낸 글이 대기열로 간다 — 알파가 보내자마자 띄우는 말풍선을 대화가 아니라 대기열에 둔다(LEADER-730)
@@ -672,8 +698,26 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None) -> 
         },
         "menu": menu_items(s) if "session.menu" in c else [],
         "refresh": refresh,
-        "topics": topics,
     }
+
+
+def head(ctx: UiContext, sid: int, tools: bool = False) -> dict | None:
+    """동작 뒤 바뀐 상태(DV-1080, LEADER-799 4단계): 엔진 세션 하나만 다시 보고 대화 줄 밖의 칸(head_data)을 준다.
+    앱은 이것으로 상단 바·지금 턴·질문·입력창을 맞추고 화면 전체를 다시 받지 않는다 — 대화 줄은 세션 주제 알림 → since로 바뀐 줄만.
+    tools면 입력창 칩도 다시 만든다(모델·브랜치·strict를 바꾼 동작), 아니면 마지막 화면의 칩. 엔진에 못 닿으면 None(앱은 먼저 바꾼 그대로)."""
+    try:
+        info = ui._engine(ctx).session(sid)
+    except (EngineOff, EngineError):
+        return None
+    # 마지막 화면의 기억(엔진 재시작 사이 offline 화면 재료)에 새 세션 값을 얹는다. 기억이 없으면 대화 줄 없이 이번만 쓴다
+    seen = ui._recall(ctx, sid) or {"events": []}
+    seen["info"] = info
+    s, live, asks = info["session"], info.get("live"), info.get("asks") or []
+    c = slots(s)
+    if tools or "native_tools" not in seen:
+        seen["native_tools"] = None if s["status"] == "closed" else native_tools(ctx, s, c)
+    tf_info = ui.tf_states(ctx, shown_events(seen.get("events") or []), links="session.band" in c)
+    return head_data(s, live, asks, info.get("waiting"), False, tf_info, seen["native_tools"])
 
 
 # ── 목록(LEADER-724 4) ──
@@ -1576,6 +1620,10 @@ OPS = {"send", "stop", "send_now", "regen", "stop_job", "answer", "tf_answer", "
        "archive", "reopen", "upload", "tf_delegate"}
 # 대화 화면 액션이 아닌 세션 동작(DV-957) — run_op가 직접 한다
 OWN_OPS = {"rename", "cancel_waiting", "dismiss"}
+# 응답에 바뀐 상태(head — 상단 바·지금 턴·질문·입력창)를 싣는 동작(DV-1080). 앱은 먼저 바꾼 화면을 이것으로 맞추고 전체를 다시 받지 않는다
+STATE_OPS = {"stop", "answer", "dismiss", "options", "git", "strict", "stop_job", "send_now", "cancel_waiting"}
+# 그중 입력창 칩(모델·브랜치·strict)을 바꾸는 동작 — 칩도 다시 만든다
+TOOL_OPS = {"options", "git", "strict"}
 
 
 def _form(name: str, args: dict) -> dict:
@@ -1608,7 +1656,16 @@ def effects_data(effects) -> dict:
 
 
 def run_op(ctx: UiContext, name: str) -> dict:
-    """동작 하나. 거절은 UiError(라우터가 400으로). 대기 글 [취소]는 거둔 글을 돌려준다 — 입력창에 되돌리는 것은 앱이 한다."""
+    """동작 하나. 거절은 UiError(라우터가 400으로). STATE_OPS면 응답 state에 바뀐 상태(head, DV-1080) — 엔진에 못 닿으면 state 없음."""
+    out = _run_op(ctx, name)
+    if name in STATE_OPS:
+        if (state := head(ctx, ui._sid(ctx), tools=name in TOOL_OPS)) is not None:
+            out["state"] = state
+    return out
+
+
+def _run_op(ctx: UiContext, name: str) -> dict:
+    """대기 글 [취소]는 거둔 글을 돌려준다 — 입력창에 되돌리는 것은 앱이 한다."""
     if name == "cancel_waiting":
         ui._owner_only(ctx)
         try:
