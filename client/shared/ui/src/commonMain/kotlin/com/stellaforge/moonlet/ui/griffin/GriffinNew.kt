@@ -98,6 +98,8 @@ import com.stellaforge.moonlet.ui.sdui.type
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.components.BottomFade
+import com.stellaforge.moonlet.ui.components.BottomFadeAbove
 import com.stellaforge.moonlet.ui.theme.ReadingText
 import com.stellaforge.moonlet.ui.theme.Space
 import kotlin.math.roundToInt
@@ -882,12 +884,12 @@ private fun NewBody(
                 NewComposer(d, state, open, perform, openSheet)
             }
         },
-    ) { composerHeight ->
+    ) { composerHeight -> Box(Modifier.fillMaxSize()) {
         if (sent != null) SentRow(sent, composerHeight, open) else LazyColumn(
             Modifier.fillMaxSize().bleed(ScreenSide).dismissComposerOnTap(focus).testTag("griffin-new"),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(Space.MD), // SDUI 화면 줄 간격(rowGap)과 같다
-            contentPadding = insetPadding(LocalTopBarInset.current, ScreenEdge, composerHeight + 12.dp),
+            contentPadding = insetPadding(LocalTopBarInset.current, ScreenEdge, composerHeight + BottomFadeAbove),
         ) {
             // 레포 줄 → 레포 고르기 시트(LEADER-791, UX-162). 옛 서버는 레포 줄 대신 r 없는 링크의 레포 칩을 준다
             state.shownLine?.let { line -> item(key = REPO_LINE) { Box(Modifier.padding(horizontal = Inset.PAGE)) { RepoLineCard(line, openRepos) } } }
@@ -905,7 +907,9 @@ private fun NewBody(
             d.model?.let { m -> item(key = MODEL) { Box(Modifier.padding(horizontal = Inset.PAGE)) { ModelLineCard(m, perform) } } }
             d.greeting?.let { g -> item(key = GREETING) { Box(Modifier.padding(horizontal = Inset.PAGE)) { GreetingView(g) } } }
         }
-    }
+        // 입력창 뒤로 칩·인사가 바탕색에 옅어지며 들어간다(LEADER-862, 대화 화면과 같다)
+        BottomFade(MoonletTheme.colors.bg, barInset, composerHeight)
+    } }
 }
 
 /**
@@ -919,7 +923,7 @@ private fun SentRow(sent: PendingSend, composerHeight: Dp, open: (String) -> Uni
     Box(
         Modifier.fillMaxSize().bleed(ScreenSide).testTag("griffin-new")
             // 대화 화면 목록과 같은 안쪽 여백 — 다 올라간 자리가 대화 화면의 첫 줄 자리다
-            .padding(insetPadding(LocalTopBarInset.current, ScreenEdge, composerHeight + 12.dp)),
+            .padding(insetPadding(LocalTopBarInset.current, ScreenEdge, composerHeight + BottomFadeAbove)),
     ) {
         Box(Modifier.padding(horizontal = Inset.PAGE).layout { m, c ->
             val p = m.measure(c.copy(minHeight = 0))

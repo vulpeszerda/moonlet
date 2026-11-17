@@ -3,9 +3,6 @@ package com.stellaforge.moonlet.ui.sdui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -16,13 +13,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 
 /*
  * 갑자기 생기고 사라지던 것들의 전환(issue #603): 떠 있는 둥근 버튼([+ 새 세션]·"맨 아래로")과 입력창 위 대기 말풍선 묶음.
@@ -61,18 +54,5 @@ internal fun <T : Any> ColumnScope.QueueIn(value: T?, content: @Composable (T) -
     ) {
         @Suppress("UNCHECKED_CAST")
         (value ?: held[0] as T?)?.let { content(it) }
-    }
-}
-
-/**
- * 대기 말풍선이 있으면 입력창 칸 위 끝부터 바닥까지를 바탕색으로 덮는다(LEADER-690) — 위 끝은 [QueueFade] 높이에 걸쳐 옅게 잇는다.
- * 묶음([QueueIn])과 같은 빠르기로 짙어지고 옅어진다(issue #603 — 전엔 첫 말풍선과 함께 한 번에 생기고 없어졌다).
- */
-@Composable
-internal fun Modifier.queueShade(shown: Boolean, bg: Color): Modifier {
-    // fadeIn()·fadeOut() 기본 빠르기와 같다
-    val a by animateFloatAsState(if (shown) 1f else 0f, spring(stiffness = Spring.StiffnessMediumLow))
-    return drawBehind {
-        if (a > 0f) drawRect(Brush.verticalGradient(listOf(bg.copy(alpha = 0f), bg), startY = 0f, endY = QueueFade.toPx()), alpha = a)
     }
 }

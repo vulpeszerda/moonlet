@@ -67,8 +67,11 @@ import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.scrolledState
+import com.stellaforge.moonlet.ui.components.BottomFade
+import com.stellaforge.moonlet.ui.components.BottomFadeAbove
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingAction
+import com.stellaforge.moonlet.ui.components.FloatingHeight
 import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.SwipeRow
 import com.stellaforge.moonlet.ui.components.MoonletButton
@@ -653,8 +656,8 @@ private fun ListBody(
         LazyColumn(
             Modifier.fillMaxSize().testTag("griffin-list-rows"),
             state = listState,
-            // 아래 여백은 떠 있는 버튼([+ 새 세션]·[+ 레포 추가])에 마지막 줄이 가리지 않게(LEADER-755)
-            contentPadding = insetPadding(LocalTopBarInset.current, bottom = barInset + 88.dp),
+            // 아래 여백은 떠 있는 버튼([+ 새 세션]·[+ 레포 추가]) 위 끝 + fade 위 여백 — 맨 끝 줄이 가리지도 옅어지지도 않게(LEADER-755·862)
+            contentPadding = insetPadding(LocalTopBarInset.current, bottom = barInset + Space.LG + FloatingHeight + BottomFadeAbove),
         ) {
             // 줄 하나가 LazyColumn 줄 하나다(key r:·s:·w:) — 생기고 빠지고 자리를 옮길 때 그 줄만 움직인다(DV-877).
             // 12dp 간격은 묶음(안내 글·제목·줄 묶음·빈 화면) 사이에만 — 줄 사이에는 구분선뿐이다.
@@ -747,10 +750,13 @@ private fun ListBody(
                 }
             }
         }
+        // 떠 있는 버튼·거르기 칸(같은 자리·같은 높이)·탭 바 뒤로 줄이 바탕색에 옅어지며 들어간다 — 한 겹, 맨 위 것 기준(LEADER-862)
+        val fab = if (recentTab) d.recentFab else d.fab
+        BottomFade(c.bg, barInset, if (fab != null || searchable) searchBottom(barInset) + FloatingHeight else 0.dp)
         // 거르는 동안 [+ 새 세션]·[+ 새 대화]는 치우고 아래 칸만 둔다(SDUI 목록과 같다). [+ 레포 추가]는 레포 탭에서만(UX-154) — 칸이 없어 안 숨는다,
         // 최근 대화 탭은 [+ 새 대화](같은 자리 — LEADER-791. 옛 서버는 주지 않아 없다).
         // 치우고 돌릴 때는 SDUI 목록처럼 흐려지며 작아졌다가 돌아온다(issue #603) — 그림자 몫만큼 넓힌 판을 offset으로 되돌린다
-        (if (recentTab) d.recentFab else d.fab)?.let { f ->
+        fab?.let { f ->
             FloatingIn(!(searchable && search.open), Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset))
                 .offset(FAB_SHADOW, FAB_SHADOW)) { pad -> Fab(f, pad) { a -> whenShown { perform(a, null) }() } }
         }

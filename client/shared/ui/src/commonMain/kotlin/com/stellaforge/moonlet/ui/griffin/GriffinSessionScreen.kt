@@ -98,6 +98,8 @@ import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.components.BadgedIconButton
+import com.stellaforge.moonlet.ui.components.BottomFade
+import com.stellaforge.moonlet.ui.components.BottomFadeAbove
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.MoonletButton
@@ -115,10 +117,8 @@ import com.stellaforge.moonlet.ui.sdui.FAB_SHADOW
 import com.stellaforge.moonlet.ui.sdui.FILLER_KEY
 import com.stellaforge.moonlet.ui.sdui.FloatingIn
 import com.stellaforge.moonlet.ui.sdui.JumpToBottom
-import com.stellaforge.moonlet.ui.sdui.QueueFadeTop
 import com.stellaforge.moonlet.ui.sdui.QueueIn
 import com.stellaforge.moonlet.ui.sdui.SEARCH_ANIM_MS
-import com.stellaforge.moonlet.ui.sdui.queueShade
 import com.stellaforge.moonlet.ui.sdui.whenShown
 import com.stellaforge.moonlet.ui.sdui.SelectableText
 import com.stellaforge.moonlet.ui.sdui.SkeletonBody
@@ -371,10 +371,7 @@ private fun Conversation(
     val barInset = LocalBottomBarInset.current
     val spot = LocalSnackbar.current
     if (spot != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
-    // 대기 말풍선이 있으면 그 위 끝부터 바닥까지를 바탕색으로 덮는다(LEADER-690) — 그리핀 카드만 있으면 덮지 않는다.
-    // 덮개는 말풍선 묶음과 함께 짙어지고 옅어진다(issue #603)
     val waiting = v.waiting.orEmpty(queued)
-    val fade = Modifier.queueShade(waiting != null, c.bg)
     ComposerLayout(
         Modifier.fillMaxSize().onPreviewKeyEvent { screenKey(it, session) },
         composer = {
@@ -382,9 +379,9 @@ private fun Conversation(
                 Modifier.fillMaxWidth()
                     // 스낵바는 화면 틀(Shell)에 있어 같은 측정 단계에 못 든다 — 그쪽만 크기를 적어 알린다
                     .onSizeChanged { size -> spot?.composerHeight = with(density) { size.height.toDp() } }
-                    .then(fade).padding(bottom = composerBottom(barInset)),
+                    .padding(bottom = composerBottom(barInset)),
             ) {
-                QueueIn(waiting) { WaitingQueue(it, session, Modifier.fillMaxWidth().padding(top = QueueFadeTop)) }
+                QueueIn(waiting) { WaitingQueue(it, session, Modifier.fillMaxWidth()) }
                 v.reconnecting?.let { Dock(it) }
                 // 대기열로 가는 글은 대화에 새 줄이 생기지 않으니 맨 위 붙이기를 걸지 않는다(LEADER-730)
                 Composer(v, session, open, perform, openSheet) { if (!v.composer.queues) stick.arm(serverPin) }
@@ -396,7 +393,7 @@ private fun Conversation(
                 Modifier.fillMaxSize().bleed(ScreenSide).stickBottom(stick, listState).testTag("griffin-list"),
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(rowGap),
-                contentPadding = insetPadding(barTop, ScreenEdge, composerHeight + 12.dp),
+                contentPadding = insetPadding(barTop, ScreenEdge, composerHeight + BottomFadeAbove),
             ) {
                 if (v.closed) item(key = ARCHIVED) { Page { ArchivedCard(session) } }
                 if (v.chips.isNotEmpty()) item(key = CHIPS) {
@@ -439,6 +436,8 @@ private fun Conversation(
                 // 붙인 내 말이 답이 짧아도 맨 위에 머물게 목록 끝을 채우는 빈 칸
                 if (stick.pinned != null) item(key = FILLER_KEY) { Spacer(Modifier.height(with(density) { stick.filler.toDp() })) }
             }
+            // 카드 입력창(그 위 대기 말풍선·다시 연결 띠까지) 뒤로 대화가 바탕색에 옅어지며 들어간다 — 입력창 아래로 비치지 않는다(LEADER-862·690)
+            BottomFade(c.bg, barInset, composerHeight)
             // "맨 아래로"는 [+ 새 세션]과 같은 움직임으로 생기고 사라진다(issue #603, SDUI와 같다)
             FloatingIn(stick.jumpShown, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + Space.SM).offset(y = FAB_SHADOW)) { pad ->
                 JumpToBottom(onClick = whenShown { jump.launch { stick.jump(animate = true) } }, modifier = pad)

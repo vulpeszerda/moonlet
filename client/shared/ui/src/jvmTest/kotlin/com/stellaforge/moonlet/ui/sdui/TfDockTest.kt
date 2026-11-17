@@ -22,6 +22,8 @@ import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.core.ui.FoldStore
 import com.stellaforge.moonlet.core.ui.UiScreen
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.components.BottomFadeAbove
+import com.stellaforge.moonlet.ui.components.BottomFadeBand
 import com.stellaforge.moonlet.ui.theme.LightMoonletColors
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlinx.serialization.json.Json
@@ -159,7 +161,7 @@ class TfDockTest {
     }
 
     /**
-     * 버블은 대화 위에 떠 있다: 대화를 올리면 버블 둘레(입력창과의 틈·둥근 모서리)로 대화가 지나간다 — 예전 고정 칸은 그 자리를 바탕으로 덮었다.
+     * 버블은 대화 위에 떠 있다: 대화는 버블 위 끝 28dp 위에서부터 바탕색으로 옅어지며 버블 뒤로 들어가고, 버블 둘레·입력창 아래는 바탕색이다(LEADER-862).
      * 맨 아래에서 마지막 메시지(빨간 띠)는 버블 위에서 끝나고, 위로 올렸을 때 뜨는 '맨 아래로'는 버블 위에 있다(누르면 마지막 메시지로).
      */
     @Test
@@ -203,9 +205,10 @@ class TfDockTest {
             }
             val scrolled = Bitmap.makeFromImage(scrolledImage)
             assertEquals(bubbleTop, rows(scrolled, info).first(), "버블은 대화와 함께 움직이지 않는다")
-            var behind = 0
-            for (y in bubbleTop until HEIGHT * DENSITY) for (x in 0 until WIDTH * DENSITY step 3) if (atBottom.getColor(x, y) != scrolled.getColor(x, y)) behind++
-            assertTrue(behind > 0, "버블·입력창 둘레로 대화가 비친다(덮는 고정 칸이 아니다)")
+            fun changed(ys: IntRange) = ys.sumOf { y -> (0 until WIDTH * DENSITY step 3).count { x -> atBottom.getColor(x, y) != scrolled.getColor(x, y) } }
+            val solidFrom = bubbleTop + (BottomFadeBand - BottomFadeAbove).value.toInt() * DENSITY
+            assertEquals(0, changed(solidFrom until HEIGHT * DENSITY), "버블 위 끝 + 12dp 아래는 바탕색 — 버블 둘레·입력창 아래로 대화가 비치지 않는다(LEADER-862)")
+            assertTrue(changed(0 until bubbleTop - BottomFadeAbove.value.toInt() * DENSITY) > 0, "fade 위로는 대화가 그대로 움직인다(덮는 고정 칸이 아니다)")
 
             // '맨 아래로'(40dp)는 버블 위 끝에서 8dp 위 — 거기를 누르면 마지막 메시지로 돌아간다
             click(scene, WIDTH / 2f, bubbleTop / DENSITY.toFloat() - 8f - 20f)
