@@ -124,6 +124,34 @@ def test_screen_does_not_wait_for_background_fetch(repos, monkeypatch):
         time.sleep(0.05)
 
 
+def _wait_refreshed(q):
+    for _ in range(100):
+        if not q._refreshing:
+            break
+        time.sleep(0.05)
+
+
+def test_warm_fills_cache_so_first_open_does_not_fetch(repos, monkeypatch):
+    """issue #708: 서버가 켜질 때 뒤에서 캐시를 채워, 재시작 뒤 첫 열기가 git fetch를 기다리지 않는다."""
+    _, deploy = repos
+    q = ReleaseQueue(str(deploy))
+    q.warm()
+    _wait_refreshed(q)
+    assert q._cache is not None
+    calls = []
+    real = q._git
+    monkeypatch.setattr(q, "_git", lambda *a: calls.append(a[0]) or real(*a))
+    assert [c.subject for c in q.pending().changes][0] == "Android만 고침 (#5)" and calls == []
+    ReleaseQueue("").warm()  # 저장소가 없으면 아무 일도 하지 않는다
+
+
+def test_server_start_warms_release_queue(app_env):
+    client, *_ = app_env
+    q = client.app.state.release_queue
+    _wait_refreshed(q)
+    assert q._cache is not None
+
+
 def test_mac_and_windows_are_released_separately(repos):
     """LEADER-551: Windows 버전 파일을 만든 뒤로는 Mac 게시가 Windows 대기를 지우지 않고, 그 반대도 같다."""
     dev, deploy = repos

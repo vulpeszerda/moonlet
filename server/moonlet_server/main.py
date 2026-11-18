@@ -98,6 +98,7 @@ def create_app(
         app.state.cc_watcher = cc_watcher  # 서버 동작이 그리핀 목록을 바꾸면 다음 묶음에 cc 이벤트를(cc.touch, DV-922 2단계)
         if cc_watcher:
             cc_watcher.start()
+        app.state.release_queue.warm()  # 재시작 뒤 첫 '배포 상태' 열기가 git fetch를 기다리지 않게(issue #708)
         app.state.rc = RemoteControl(settings, db, app.state.hub)
         rc_local = None
         if settings.rc_local_port:

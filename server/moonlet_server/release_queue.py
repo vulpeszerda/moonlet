@@ -13,7 +13,7 @@ FETCH_SECONDS 안에는 다시 하지 않는다. fetch가 실패하면 마지막
 
 센 결과는 그 origin/main 커밋과 함께 캐시한다(issue #498 — 열 때마다 git을 여러 번 돌려 p95 5.5초였다).
 화면은 캐시만 읽고, FETCH_SECONDS가 지났으면 fetch·다시 세기를 뒤에서 띄운다(그 열기는 직전 목록, 다음 열기부터 새 목록).
-캐시가 없을 때(서버를 띄운 뒤 처음)와 '지금 배포'(pending(wait=True))만 그 자리에서 센다.
+서버가 켜질 때 뒤에서 한 번 채워 두고(warm, issue #708), 그 전에 열었을 때와 '지금 배포'(pending(wait=True))만 그 자리에서 센다.
 """
 
 import logging
@@ -112,6 +112,17 @@ class ReleaseQueue:
         if start:
             threading.Thread(target=self._refresh_in_background, daemon=True).start()
         return cached[1]
+
+    def warm(self) -> None:
+        """서버가 켜질 때 캐시를 뒤에서 한 번 채운다(issue #708 — 재시작 뒤 첫 열기가 fetch를 5~10초 기다렸다).
+        다 채우기 전에 열면 지금처럼 그 자리에서 센다(fetch는 한 번에 하나라 겹쳐 돌지 않는다)."""
+        if self.repo is None:
+            return
+        with self._lock:
+            if self._refreshing:
+                return
+            self._refreshing = True
+        threading.Thread(target=self._refresh_in_background, daemon=True).start()
 
     def _refresh_in_background(self) -> None:
         try:
