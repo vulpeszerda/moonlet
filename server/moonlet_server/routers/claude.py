@@ -27,9 +27,9 @@ class PendingOut(BaseModel):
 
 class QuotaLineOut(BaseModel):
     window: str  # five_hour · seven_day
-    label: str  # 그대로 보여 줄 글(예: "5시간 세션 38% 남음 · 15:20에 초기화")
+    label: str  # 그대로 보여 줄 글(예: "5시간 세션 62% 사용 · 15:20에 초기화")
     tone: str  # status 톤: live(여유)·human(주의)·blocked(한도)·idle(초기화됨)
-    remaining: int | None
+    remaining: int | None  # 남은 %(앱 모델이 받는 이름이라 그대로 둔다 — 화면 글은 label의 쓴 %)
     resets_at: datetime | None
 
 
@@ -45,7 +45,7 @@ class StatusOut(BaseModel):
     subscription: str | None
     error: str | None
     pending: PendingOut | None
-    # 남은 사용량 — tf 홈과 같은 계산(claude_quota). tf가 값을 안 주면 없음
+    # 사용량 — tf 홈과 같은 계산(claude_quota). tf가 값을 안 주면 없음
     quota: QuotaOut | None = None
 
 

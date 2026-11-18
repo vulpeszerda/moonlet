@@ -33,8 +33,8 @@ class KeepWordsTest {
             "미디어 스튜디오 (비공개)", // 전체 메뉴(catalog.py)
             "의견 필요", // tf 숫자 타일(tf.py)
             "주말에 할머니 댁 가기 전에 꽃집에 들러서 카네이션 화분 두 개 사고 포장해 달라고 하기", // 할 일(test_ui_snapshot.py)
-            "5시간 세션 34% 남음 · 15:20에 초기화", // Claude 남은 사용량(claude_quota, #207 "초 / 기화")
-            "5시간 세션 한도 — 15:20에 다시 시작", // Claude 남은 사용량(claude_quota, #207 "시 / 작")
+            "5시간 세션 66% 사용 · 15:20에 초기화", // Claude 사용량(claude_quota, #207 "초 / 기화")
+            "5시간 세션 한도 — 15:20에 다시 시작", // Claude 사용량(claude_quota, #207 "시 / 작")
         )
         for (text in texts) for (width in listOf(40, 60, 90, 130, 200)) {
             val shown = text.keepWords()

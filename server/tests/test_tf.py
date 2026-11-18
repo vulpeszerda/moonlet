@@ -201,10 +201,10 @@ def test_access_entry_moved_into_tf_screen(env):
 
 
 def claude_block(body):
-    """Claude 남은 사용량 묶음: (머리 글, [(줄 글, 톤)]). 없으면 None."""
+    """Claude 사용량 묶음: (머리 글, [(줄 글, 톤)]). 없으면 None."""
     for n in walk(body):
         kids = n.get("children") or []
-        if n.get("type") == "column" and kids and str(kids[0].get("text", "")).startswith("Claude 남은 사용량"):
+        if n.get("type") == "column" and kids and str(kids[0].get("text", "")).startswith("Claude 사용량"):
             return kids[0]["text"], [(r["children"][1]["text"], r["children"][0]["tone"]) for r in kids[1:]]
     return None
 
@@ -249,7 +249,7 @@ def test_claude_line_hidden_without_quota(env):
 
 
 def test_claude_line_usage_and_limit(env):
-    # 5시간 세션·이번 주를 따로, 사용률이 아니라 남은 %로, 초기화 시각과 함께(LEADER-402)
+    # 5시간 세션·이번 주를 따로, 쓴 %로(100 = 다 씀, LEADER-916), 초기화 시각과 함께(LEADER-402)
     client, bin_dir = env
     owner = login(client, OWNER)
     now = time.time()
@@ -259,10 +259,10 @@ def test_claude_line_usage_and_limit(env):
         {"type": "seven_day", "status": "allowed", "utilization": 0.3, "resets_at": weekly, "at": now - 180},
     ], "limited_until": None})
     head, lines = claude_block(body_now(client, owner))
-    assert head == "Claude 남은 사용량 · 3분 전 기준"
-    assert lines == [(f"5시간 세션 38% 남음 · {kst_hm(resets)}에 초기화", "human"),
-                     (f"이번 주 70% 남음 · {kst_hm(weekly)}에 초기화", "live")]
-    # 한도 중이면 남은 % 대신 다시 시작 시각(UX-20과 같은 문구). 주간 창은 그대로 보인다
+    assert head == "Claude 사용량 · 3분 전 기준"
+    assert lines == [(f"5시간 세션 62% 사용 · {kst_hm(resets)}에 초기화", "human"),
+                     (f"이번 주 30% 사용 · {kst_hm(weekly)}에 초기화", "live")]
+    # 한도 중이면 % 대신 다시 시작 시각(UX-20과 같은 문구). 주간 창은 그대로 보인다
     until = now + 3600
     write_quota(bin_dir, {"windows": [
         {"type": "five_hour", "status": "rejected", "utilization": None, "resets_at": until, "at": now - 60},
@@ -270,13 +270,13 @@ def test_claude_line_usage_and_limit(env):
     ], "limited_until": until})
     _, lines = claude_block(body_now(client, owner))
     assert lines == [(f"5시간 세션 한도 — {kst_hm(until)}에 다시 시작", "blocked"),
-                     (f"이번 주 15% 남음 · {kst_hm(weekly)}에 초기화", "blocked")]
+                     (f"이번 주 85% 사용 · {kst_hm(weekly)}에 초기화", "blocked")]
     # 계정 한도인데 rejected 창이 없으면 초기화 시각이 같은 창을 한도로
     write_quota(bin_dir, {"windows": [
         {"type": "five_hour", "status": "allowed", "utilization": 0.4, "resets_at": resets, "at": now},
         {"type": "seven_day", "status": "allowed_warning", "utilization": 0.99, "resets_at": weekly, "at": now},
     ], "limited_until": weekly})
-    assert claude_texts(client, owner) == [f"5시간 세션 60% 남음 · {kst_hm(resets)}에 초기화",
+    assert claude_texts(client, owner) == [f"5시간 세션 40% 사용 · {kst_hm(resets)}에 초기화",
                                            f"이번 주 한도 — {kst_hm(weekly)}에 다시 시작"]
     # 사용률이 안 오면 "여유" 대신 %가 빠졌다고 쓴다(LEADER-409). 2026-11-04 운영 tf 공용 파일 값: 두 창 모두 utilization null
     write_quota(bin_dir, {"windows": [
@@ -290,7 +290,7 @@ def test_claude_line_usage_and_limit(env):
 
 
 def test_claude_quota_tone_thresholds():
-    # 남은 % 50 이상 여유(live) · 20~50 주의(human) · 20 미만 한도 색(blocked)
+    # 쓴 % 50 이하 여유(live) · 51~80 주의(human) · 80 초과 한도 색(blocked) — 남은 % 기준(50/20)이던 때와 같은 색(LEADER-916)
     from moonlet_server.claude_quota import quota_lines
 
     now = time.time()
@@ -299,11 +299,12 @@ def test_claude_quota_tone_thresholds():
         q = quota_lines([{"claude_quota": {"windows": [
             {"type": "five_hour", "status": "allowed", "utilization": used, "resets_at": now + 60, "at": now}]}}], now)
         (line,) = q["lines"]
-        return line["remaining"], line["tone"]
+        return line["remaining"], line["tone"], line["label"].split(" · ")[0]
 
     assert [tone(u) for u in (0.0, 0.5, 0.51, 0.8, 0.81, 1.0)] == [
-        (100, "live"), (50, "live"), (49, "human"), (20, "human"), (19, "blocked"), (0, "blocked")]
-    assert tone(62) == (38, "human")  # 백분율로 와도 같다
+        (100, "live", "5시간 세션 0% 사용"), (50, "live", "5시간 세션 50% 사용"), (49, "human", "5시간 세션 51% 사용"),
+        (20, "human", "5시간 세션 80% 사용"), (19, "blocked", "5시간 세션 81% 사용"), (0, "blocked", "5시간 세션 100% 사용")]
+    assert tone(62) == (38, "human", "5시간 세션 62% 사용")  # 백분율로 와도 같다
     assert quota_lines([{"claude_quota": {"windows": [], "limited_until": None}}]) is None  # 값 없음 → 줄 없음
 
 
@@ -318,7 +319,7 @@ def test_claude_line_ignores_reset_windows(env):
         {"type": "seven_day", "status": "allowed_warning", "utilization": 0.89, "resets_at": weekly, "at": now - 12},
     ], "limited_until": None})
     assert claude_block(body_now(client, owner))[1] == [
-        ("5시간 세션 초기화됨", "idle"), (f"이번 주 11% 남음 · {kst_hm(weekly)}에 초기화", "blocked")]
+        ("5시간 세션 초기화됨", "idle"), (f"이번 주 89% 사용 · {kst_hm(weekly)}에 초기화", "blocked")]
     # 남은 창이 모두 지났으면 초기화됨
     write_quota(bin_dir, {"windows": [
         {"type": "five_hour", "status": "rejected", "utilization": None, "resets_at": now - 60, "at": now - 3600},
@@ -361,13 +362,13 @@ def test_claude_line_on_node_screen(env):
     [(at, (head, lines))] = found
     assert lines == [(f"5시간 세션 한도 — {kst_hm(now + 3600)}에 다시 시작", "blocked")]
     assert at == 1  # 상태 줄 바로 아래
-    assert head == "Claude 남은 사용량 · 3분 전 기준"
-    # 평소에는 남은 %
+    assert head == "Claude 사용량 · 3분 전 기준"
+    # 평소에는 쓴 %
     write_quota(bin_dir, {"windows": [
         {"type": "five_hour", "status": "allowed", "utilization": 0.62, "resets_at": now + 3600, "at": now},
     ], "limited_until": None})
     [(_, (_, lines))] = node_claude(owner)[0]
-    assert [label for label, _ in lines] == [f"5시간 세션 38% 남음 · {kst_hm(now + 3600)}에 초기화"]
+    assert [label for label, _ in lines] == [f"5시간 세션 62% 사용 · {kst_hm(now + 3600)}에 초기화"]
     # 보기 전용 하위 tf에도 같은 값(맥 한 대가 같은 계정, LEADER-662) — 집주인 아닌 사람에게는 없다
     [(_, (_, sub))] = node_claude(owner, "tftf:/DV")[0]
     assert sub == lines
@@ -397,8 +398,8 @@ def test_claude_status_api_has_same_quota_lines(env):
     ], "limited_until": None})
     quota = client.get("/api/claude/status", headers=owner).json()["quota"]
     assert [(l["window"], l["label"], l["tone"], l["remaining"]) for l in quota["lines"]] == [
-        ("five_hour", f"5시간 세션 10% 남음 · {kst_hm(now + 3600)}에 초기화", "blocked", 10),
-        ("seven_day", f"이번 주 80% 남음 · {kst_hm(now + 86400 * 3)}에 초기화", "live", 80),
+        ("five_hour", f"5시간 세션 90% 사용 · {kst_hm(now + 3600)}에 초기화", "blocked", 10),
+        ("seven_day", f"이번 주 20% 사용 · {kst_hm(now + 86400 * 3)}에 초기화", "live", 80),
     ]
     assert [l for l, _ in claude_block(body_now(client, owner))[1]] == [l["label"] for l in quota["lines"]]
     assert quota["at"] and quota["lines"][0]["resets_at"]
@@ -425,7 +426,7 @@ def test_claude_quota_from_account_usage(env, monkeypatch):
     monkeypatch.setattr(claude_quota, "oauth_usage", lambda: {
         "five_hour": {"utilization": 0.62, "resets_at": resets, "at": now},
         "seven_day": {"utilization": 0.9, "resets_at": weekly, "at": now}})
-    want = [f"5시간 세션 38% 남음 · {kst_hm(resets)}에 초기화", f"이번 주 10% 남음 · {kst_hm(weekly)}에 초기화"]
+    want = [f"5시간 세션 62% 사용 · {kst_hm(resets)}에 초기화", f"이번 주 90% 사용 · {kst_hm(weekly)}에 초기화"]
     assert claude_texts(client, owner) == want
     assert [l["label"] for l in client.get("/api/claude/status", headers=owner).json()["quota"]["lines"]] == want
 

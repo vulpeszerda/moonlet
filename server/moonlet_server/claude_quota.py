@@ -1,4 +1,4 @@
-"""Claude 계정 남은 사용량(AR-22, DV-262). tf board의 claude_quota 칸(tf issue #186)으로 창마다 한 줄을 만든다.
+"""Claude 계정 사용량(AR-22, DV-262 — 숫자는 쓴 %, 100 = 다 씀, LEADER-916). tf board의 claude_quota 칸(tf issue #186)으로 창마다 한 줄을 만든다.
 
 tf 홈(SDUI)과 전체메뉴 > Claude 화면(`/api/claude/status`)이 이 계산 하나를 같이 쓴다 — 글·색이 두 곳에서 같다.
 CLI는 평소 사용률을 안 주므로(DV-284) %는 맥에 로그인된 Claude 계정 토큰으로 사용량 조회(oauth/usage, Claude Code
@@ -26,8 +26,9 @@ _cache: dict = {"at": 0.0, "value": None}
 _cache_lock = threading.Lock()
 # 보여 줄 창과 이름. 이 순서로 줄을 만든다(LEADER-402: 이번 5시간 세션과 이번 주를 따로)
 WINDOWS = (("five_hour", "5시간 세션"), ("seven_day", "이번 주"))
-# 남은 %에 따른 색(기존 status 톤): 50% 이상 여유(live), 20% 이상 주의(human), 그 아래·한도는 한도(blocked)
-ROOMY, LOW = 50, 20
+# 쓴 %에 따른 색(기존 status 톤): 50% 이하 여유(live), 80% 이하 주의(human), 그 위·한도는 한도(blocked)
+# — 남은 % 기준(50/20)이던 때와 같은 상태면 같은 색(LEADER-916)
+ROOMY, FULL = 50, 80
 
 
 def hm(ts: float) -> str:
@@ -37,8 +38,8 @@ def hm(ts: float) -> str:
     return when.strftime("%H:%M") if days == 0 else when.strftime("내일 %H:%M") if days == 1 else when.strftime("%m/%d %H:%M")
 
 
-def tone_for(remaining: int) -> str:
-    return "live" if remaining >= ROOMY else "human" if remaining >= LOW else "blocked"
+def tone_for(used: int) -> str:
+    return "live" if used <= ROOMY else "human" if used <= FULL else "blocked"
 
 
 def _num(v) -> float | None:
@@ -63,10 +64,9 @@ def _line(key: str, name: str, w: dict, until: float | None, now: float) -> dict
         warn = w.get("status") == "allowed_warning"
         return {"window": key, "name": name, "remaining": None, "resets_at": resets, "tone": "human" if warn else "idle",
                 "label": f"{name} {'곧 한도 · ' if warn else ''}%를 아직 못 받음{tail}"}
-    pct = round(used * 100 if used <= 1 else used)  # 0~1 비율로 온다(설계), 백분율이 와도 그대로
-    remaining = max(0, min(100, 100 - pct))
-    return {"window": key, "name": name, "remaining": remaining, "resets_at": resets, "tone": tone_for(remaining),
-            "label": f"{name} {remaining}% 남음{tail}"}
+    pct = max(0, min(100, round(used * 100 if used <= 1 else used)))  # 0~1 비율로 온다(설계), 백분율이 와도 그대로
+    return {"window": key, "name": name, "remaining": 100 - pct, "resets_at": resets, "tone": tone_for(pct),
+            "label": f"{name} {pct}% 사용{tail}"}
 
 
 def _merge(windows: dict, usage: dict, now: float) -> dict:

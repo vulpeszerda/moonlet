@@ -81,9 +81,9 @@ def _ts(v) -> float | None:
 
 
 def window(name: str, used: float | None, resets_at: float | None, note: str | None = None) -> dict:
-    """막대 한 줄. used = 쓴 %(0~100). remaining = 남은 %(모르면 None — 그때는 note가 까닭)."""
-    remaining = None if used is None else max(0, min(100, 100 - round(used)))
-    return {"name": name, "remaining": remaining, "resets_at": resets_at, "note": note}
+    """막대 한 줄. used = 쓴 %(0~100, 100 = 다 씀 — LEADER-916. 모르면 None — 그때는 note가 까닭)."""
+    used = None if used is None else max(0, min(100, round(used)))
+    return {"name": name, "used": used, "resets_at": resets_at, "note": note}
 
 
 def quota(windows: list[dict] | None = None, fail: str | None = None) -> dict:

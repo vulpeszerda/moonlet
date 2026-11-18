@@ -1,7 +1,7 @@
 """AI 사용량(집주인 전용, admin.usage — 지시 LEADER-895·897, 시안 UX-236 안 A · 결정 LEADER-898).
 
-에이전트 카드마다 5시간 세션·이번 주 남은 % 막대와 초기화까지 남은 시간, 맨 아래 CLI 버전 줄([업데이트]).
-한도를 받는 길이 없는 OpenCode·grok는 마지막 카드에 버전 줄만. 숫자는 늘 "N% 남음"이다(LEADER-409).
+에이전트 카드마다 5시간 세션·이번 주 쓴 % 막대와 초기화까지 남은 시간, 맨 아래 CLI 버전 줄([업데이트]).
+한도를 받는 길이 없는 OpenCode·grok는 마지막 카드에 버전 줄만. 숫자는 늘 "N% 사용"이다(100 = 다 씀, LEADER-409·916).
 'Claude' 메뉴(admin.claude)를 대신한다(UP-262): Claude 로그인은 ⋮(UP-261 (나) — 로그인이 풀리면 Claude 카드에도 큰 버튼).
 렌더러 28 앱은 이 메뉴 스택 안의 앱 화면(admin.usage/claude)으로, 옛 앱은 'Claude' 메뉴로 연다.
 """
@@ -48,17 +48,17 @@ def reset_text(at: float, now: float) -> str:
     return f"{minutes}분 뒤 초기화 ({when:%H:%M})"
 
 
-def bar_color(remaining: int) -> str:
-    return "success" if remaining >= 50 else "warning" if remaining >= 20 else "danger"
+def bar_color(used: int) -> str:
+    return "success" if used <= 50 else "warning" if used <= 80 else "danger"
 
 
 def _window(w: dict, now: float) -> dict:
-    rem = w["remaining"]
-    value = text(f"{rem}% 남음", style="body_medium", font_weight="bold") if rem is not None \
+    used = w["used"]
+    value = text(f"{used}% 사용", style="body_medium", font_weight="bold") if used is not None \
         else text(w["note"] or "%를 아직 못 받음", style="body_medium", color="text_muted")
     return column(
         row(text(w["name"], style="body_medium"), value, arrange="space_between", align="center", width="fill"),
-        rem is not None and progress(rem / 100, variant="linear", color=bar_color(rem), width="fill"),
+        used is not None and progress(used / 100, variant="linear", color=bar_color(used), width="fill"),
         w["resets_at"] and w["resets_at"] > now and text(reset_text(w["resets_at"], now), style="body_small", color="text_muted"),
         spacing="xs",
     )

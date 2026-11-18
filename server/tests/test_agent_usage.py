@@ -129,14 +129,15 @@ def test_reset_text_within_hour_day_and_beyond():
     assert usage_screen.reset_text(now + 2 * 86400 + 19 * 3600 + 33 * 60, now) == "2일 19시간 뒤 초기화 (11/21 토 09:00)"
 
 
-def test_bar_color_by_remaining():
-    assert [usage_screen.bar_color(r) for r in (100, 50, 49, 20, 19, 0)] == ["success", "success", "warning", "warning", "danger", "danger"]
+def test_bar_color_by_used():
+    # 쓴 ≤50 초록 · 51~80 주황 · >80 빨강 — 남은 % 기준(50/20)이던 때와 같은 상태면 같은 색(LEADER-916)
+    assert [usage_screen.bar_color(u) for u in (0, 50, 51, 80, 81, 100)] == ["success", "success", "warning", "warning", "danger", "danger"]
 
 
 # ---- 한도 ----
 
 
-def test_codex_reads_token_and_turns_used_into_remaining(monkeypatch, tmp_path, caplog):
+def test_codex_reads_token_and_used_percent(monkeypatch, tmp_path, caplog):
     home = tmp_path / ".codex"
     home.mkdir()
     (home / "auth.json").write_text(json.dumps({"tokens": {"access_token": "secret-codex-token", "account_id": "acc-1"}}))
@@ -146,7 +147,7 @@ def test_codex_reads_token_and_turns_used_into_remaining(monkeypatch, tmp_path, 
     }})})
     q = au.codex(home)
     assert q["fail"] is None
-    assert [(w["name"], w["remaining"]) for w in q["windows"]] == [("5시간 세션", 100), ("이번 주", 36)]
+    assert [(w["name"], w["used"]) for w in q["windows"]] == [("5시간 세션", 0), ("이번 주", 64)]
     assert q["windows"][1]["resets_at"] == 1795000000
     assert seen[0][1]["ChatGPT-Account-Id"] == "acc-1"
     # 401 → 로그인 만료, 그 밖 → 받지 못함. 토큰은 로그에 없다
@@ -174,7 +175,7 @@ def test_kimi_expired_token_is_login_without_calling(monkeypatch, tmp_path):
         "limit_7d": {"used_ratio": 0.9, "reset_time": "2026-11-21T00:00:00Z"},
     }})})
     q = au.kimi(home)
-    assert [(w["name"], w["remaining"]) for w in q["windows"]] == [("5시간 세션", 75), ("이번 주", 10)]
+    assert [(w["name"], w["used"]) for w in q["windows"]] == [("5시간 세션", 25), ("이번 주", 90)]
     # 직접 본 적 없는 응답이라, 다른 모양이면 받지 못함(숫자를 지어내지 않는다)
     responses(monkeypatch, {au.KIMI_USAGE_URL: (200, {"usages": [{"scope": "5h", "used": 3}]})})
     assert au.kimi(home)["fail"] == au.OTHER
@@ -190,9 +191,9 @@ def test_claude_uses_same_numbers_as_tf_home(monkeypatch):
     })
     monkeypatch.setattr(claude_quota, "read_quota", lambda settings, cli: lines)
     q = au.claude(None, None, True)
-    # tf 홈 줄("5시간 세션 63% 남음 · …")과 같은 남은 %
-    assert [l["label"].split(" · ")[0] for l in lines["lines"]] == ["5시간 세션 63% 남음", "이번 주 50% 남음"]
-    assert [(w["name"], w["remaining"]) for w in q["windows"]] == [("5시간 세션", 63), ("이번 주", 50)]
+    # tf 홈 줄("5시간 세션 37% 사용 · …")과 같은 쓴 %
+    assert [l["label"].split(" · ")[0] for l in lines["lines"]] == ["5시간 세션 37% 사용", "이번 주 50% 사용"]
+    assert [(w["name"], w["used"]) for w in q["windows"]] == [("5시간 세션", 37), ("이번 주", 50)]
     assert au.claude(None, None, False)["fail"] == au.LOGIN
     monkeypatch.setattr(claude_quota, "read_quota", lambda settings, cli: None)
     assert au.claude(None, None, True)["fail"] == au.OTHER
@@ -243,12 +244,13 @@ def test_screen_cards_bars_and_versions(client, fake_clis, monkeypatch):
     cards = [n for n in data["body"] if n["type"] == "card"]
     assert [texts(c)[0] for c in cards] == ["Claude", "Codex", "Kimi Code", "한도 조회가 안 되는 에이전트"]
     claude, codex, kimi, rest = cards
-    assert texts(claude)[1:] == ["5시간 세션", "63% 남음", "2시간 13분 뒤 초기화 (" + texts(claude)[3][-6:],
-                                 "이번 주", "15% 남음", texts(claude)[6], "버전 2.1.281 · 새 버전 2.1.326"]
+    # 숫자·막대는 쓴 %(100 = 다 씀, 막대는 쓴 만큼 참 — LEADER-916)
+    assert texts(claude)[1:] == ["5시간 세션", "37% 사용", "2시간 13분 뒤 초기화 (" + texts(claude)[3][-6:],
+                                 "이번 주", "85% 사용", texts(claude)[6], "버전 2.1.281 · 새 버전 2.1.326"]
     assert texts(claude)[6].startswith("2일 19시간 뒤 초기화 (")
     bars = [n for n in walk(claude) if n.get("type") == "progress"]
-    assert [(b["value"], b["color"], b["variant"]) for b in bars] == [(0.63, "success", "linear"), (0.15, "danger", "linear")]
-    assert [b["value"] for b in walk(codex) if b.get("type") == "progress"] == [1.0, 0.36]
+    assert [(b["value"], b["color"], b["variant"]) for b in bars] == [(0.37, "success", "linear"), (0.85, "danger", "linear")]
+    assert [b["value"] for b in walk(codex) if b.get("type") == "progress"] == [0.0, 0.64]
     # 로그인이 멀쩡하면 Claude 카드에 로그인 버튼이 없다(⋮에만)
     assert not [b for b in walk(claude) if b.get("type") == "button" and b["label"] == "Claude 다시 로그인"]
     # Kimi 토큰 만료 — 오류 화면이 아니라 카드 안 한 줄
