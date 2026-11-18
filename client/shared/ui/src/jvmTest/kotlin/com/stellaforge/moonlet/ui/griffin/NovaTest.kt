@@ -61,6 +61,7 @@ import org.jetbrains.skia.Image
  * - 노바 새 대화·대화 앱 바: [←] [문양] 제목 / '그리핀 · 읽기만 해요'. 대화 [⋮]: 이전 대화 · 새 대화.
  * 데이터는 서버 응답 그대로(resources/griffin/nova-*.json — 서버 test_nova.test_nova_screen_fixtures_for_the_app이 쓴다).
  * 그림은 build/nova/, MOONLET_UI_SNAPSHOT_DIR이 있으면 <dir>/png/nova-*.png에도(라이트·다크, 360dp 폭).
+ * scripts/ui-snapshot.sh가 이 시험을 돌려 index.html에 싣는다: nova-new · nova-session · nova-session-menu-open(대화 위 [⋮] 시트) — DV-1226.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class NovaTest {
@@ -206,6 +207,22 @@ class NovaTest {
                 s.save("nova-session$dark")
                 assertEquals(novaView.title to "그리핀 · 읽기만 해요", bar.title to bar.subtitle)
                 assertSame(NovaGlyph, bar.titleIcon)
+            }
+            // 화면 점검용(DV-1226, UX-250): 대화 위에 [⋮]로 연 바텀시트가 뜬 모습 그대로
+            val openSession = GriffinSession(Repo(view = novaView), novaView.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+            val openBar = TopBarState()
+            Scene(PHONE_H, mode) {
+                Column {
+                    MoonletTopBar(openBar)
+                    CompositionLocalProvider(LocalTopBar provides openBar) {
+                        GriffinSessionScreen(openSession, emptyFlow(), remember { LazyListState() }, "", onBack = {}, onOpen = { _, _ -> },
+                            onOpenUrl = {}, onLeave = {}, live = false)
+                    }
+                }
+                GriffinSheetHost(GriffinSheet.Menu, novaView.title, novaView.menu, op = { _, _ -> }, open = {}, act = {})
+            }.use { s ->
+                s.frames(30)
+                s.save("nova-session-menu-open$dark")
             }
             // [⋮] 바텀시트: 이전 대화(이 메뉴 노바 목록) · 새 대화 — 둘 다 아이콘 있는 같은 꼴 줄
             val ran = mutableListOf<GriffinDo>()
