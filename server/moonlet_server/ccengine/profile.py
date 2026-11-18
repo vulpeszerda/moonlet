@@ -67,7 +67,9 @@ class AgentProfile:
         prompt = "\n\n".join(x for x in (h["prompt"].strip(), _read(TF_RULES, "tf 규칙 맥락") if tf else "") if x)
         model, effort = h["model"], None
         if self.switchable and s:
-            model, effort = s.get("model") or h["model"], s.get("effort") or None
+            # 하네스 기본 모델은 claude 모델 이름이라 claude 대화에만 기본으로 쓴다 — 다른 백엔드는 고르지 않았으면 CLI 기본(#733)
+            fallback = h["model"] if (s.get("backend") or "claude") == "claude" else None
+            model, effort = s.get("model") or fallback, s.get("effort") or None
         return replace(self, prompt=prompt, tools=tools, model=model, effort=effort, env=self.env if tf else ())
 
     def limit(self, scope: str, target: str) -> tuple[str, ...]:
@@ -81,6 +83,10 @@ class AgentProfile:
             return self.mcp
         return tuple(m for m in self.mcp if any(t.startswith(f"mcp__{m}__") for t in self.tools))
 
+    def mcp_tools(self) -> tuple[str, ...]:
+        """실은 도구 중 엔진 MCP 도구(`mcp__서버__도구`)만 — 다른 백엔드의 노바 턴은 CLI 내장 도구를 하나도 싣지 않는다(#733)."""
+        return tuple(t for t in self.tools if t.startswith("mcp__"))
+
 
 PROFILES: dict[str, AgentProfile] = {p.name: p for p in (
     # 그리핀: 집주인이 레포에서 일하는 쓰기 세션. 사용자 덮어쓰기(context·skills·plugins·mcp)를 모두 받는다(DV-436)
@@ -91,8 +97,10 @@ PROFILES: dict[str, AgentProfile] = {p.name: p for p in (
     # tf 모듈 대화(#571 3단계): 모듈 홈을 읽기만. 서버 하네스(모듈 프롬프트·모델·도구)로 돈다
     AgentProfile(TF_MODULE, tool_limit=READ_TOOLS),
     # 노바(LEADER-889): 메뉴별 도우미. 엔진 MCP moonlet_nova의 읽기 도구 + (그리핀 팩만, NOVA_TF_TARGETS) tf 창구 다섯(LEADER-934).
-    # 모델·노력은 대화에서 고른다(switchable). 백엔드는 도구 제한을 실행 전에 지킬 수 있는 claude 하나(docs/chat-core.md 노바 백엔드 표)
-    AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV),
+    # 모델·노력은 대화에서 고른다(switchable). 백엔드는 도구 제한을 실행 전에 지키는 꼴(백엔드마다 nova_argv)을 진짜 CLI로 잰 것만
+    # (docs/chat-core.md 노바 백엔드 표, Moonlet #733 — 셸·쓰기·밖 읽기·다른 MCP가 실행 전에 막힘)
+    AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV,
+                 backends=("claude", "codex", "grok", "kimi", "opencode")),
 )}
 
 

@@ -471,8 +471,8 @@ def model_tool(ctx: UiContext, s: dict) -> dict | None:
         return {"type": "model", "label": s.get("model_name") or ui.short_model(s.get("model")),
                 "do": go("admin.cc/models", b=ui.backend_of(s), s=s["id"])}
     b = next((x for x in ui._backends(ctx) if x["name"] == ui.backend_of(s)), {"name": ui.backend_of(s)})
-    if chat_plugins.scope_of(s) == nova_packs.NOVA:  # 노바: "기본" 줄이 노바 기본 모델(LEADER-934)
-        return model_sheet_data(s, nova_packs.choices(ui.model_choices(b)))
+    if chat_plugins.scope_of(s) == nova_packs.NOVA:  # 노바: Claude의 "기본" 줄이 노바 기본 모델(LEADER-934)
+        return model_sheet_data(s, nova_packs.choices(ui.model_choices(b), ui.backend_of(s)))
     return model_sheet_data(s, ui.model_choices(b))
 
 

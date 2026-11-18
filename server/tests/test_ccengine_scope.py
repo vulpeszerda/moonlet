@@ -87,7 +87,7 @@ def test_scoped_session_refuses_what_its_plugin_lacks(eng, home):
     assert refused("/v1/sessions", base) == "이 대화는 하네스를 함께 보내야 해요"  # 소속만 붙이고 그리핀 하네스로 돌지 않게
     assert "Read·Glob·Grep" in refused("/v1/sessions", {**base, "harness": harness(home, tools=("Read", "Bash"))})
     assert refused("/v1/sessions", {**base, "harness": {**harness(home), "cwd": str(home / "없음")}}) == "하네스의 실행 위치가 없는 폴더예요"
-    assert "Claude로만" in refused("/v1/sessions", {**base, "harness": harness(home), "backend": "codex"})
+    assert "Claude Code로만" in refused("/v1/sessions", {**base, "harness": harness(home), "backend": "codex"})  # tf 모듈 대화는 claude 하나
     sid = open_scoped(eng, home)["id"]
     eng.wait_idle(sid)
     assert refused(f"/v1/sessions/{sid}/messages", {"text": "이거 봐", "files": ["st_1-a.txt"]}) == "이 대화는 파일을 받지 않아요"

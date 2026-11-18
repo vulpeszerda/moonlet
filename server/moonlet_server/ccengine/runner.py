@@ -253,13 +253,11 @@ class Engine:
                     {"type": "command", "command": f"PYTHONPATH={pp} {py} -m moonlet_server.ccengine.hook stop", "timeout": 10},
                 ]}]},
         }
-        servers = mcp_servers()
+        servers = self.engine_servers(("moonlet", "moonlet_tf", NOVA_SERVER))
         self.settings_file.write_text(json.dumps(settings, ensure_ascii=False, indent=1))
         self.mcp_file.write_text(json.dumps({"mcpServers": {"moonlet": servers["moonlet"]}}, ensure_ascii=False, indent=1))
         self.tf_mcp_file.write_text(json.dumps({"mcpServers": {"moonlet_tf": servers["moonlet_tf"]}}, ensure_ascii=False, indent=1))
-        nova = {"command": sys.executable, "args": ["-m", "moonlet_server.ccengine.nova_mcp"],
-                "env": {"PYTHONPATH": str(SERVER_DIR), "MOONLET_NOVA_DB": str(self.cfg.data_dir / "engine.db")}}  # 경로만(비밀 아님)
-        self.nova_mcp_file.write_text(json.dumps({"mcpServers": {NOVA_SERVER: nova}}, ensure_ascii=False, indent=1))
+        self.nova_mcp_file.write_text(json.dumps({"mcpServers": {NOVA_SERVER: servers[NOVA_SERVER]}}, ensure_ascii=False, indent=1))
         for sid in self.store.recover():
             self.emit(sid, None, "notice", {"text": "엔진이 다시 시작돼 이 턴이 끊겼어요. 다음 메시지를 보내면 이어서 해요."})
         self._scheduler = self.loop.create_task(self._schedule_loop())
@@ -501,23 +499,29 @@ class Engine:
         """griffin 밖 소속 세션(#571 3단계): 레포 없이, 서버 플러그인이 준 하네스로 도는 claude 세션.
         소속과 하네스를 함께 받는다 — 소속만 붙이고 그리핀 하네스(승인 카드·MCP·스킬)로 도는 세션이 생기지 않게.
         첨부·worktree·tf 잇기는 받지 않는다(그 칸이 없는 소속, 화면만 숨기지 않고 여기서도 막는다).
-        model·effort: 대화에서 고르는 프로필(노바, LEADER-934)만 받는다 — 없으면 하네스 기본 모델. tf 모듈 대화는 하네스 모델 그대로."""
+        model·effort: 대화에서 고르는 프로필(노바, LEADER-934)만 받는다 — 없으면 하네스 기본 모델. tf 모듈 대화는 하네스 모델 그대로.
+        backend: 프로필 backends 안(노바 = 도구 제한을 실행 전에 지키는 것만, #733). 하네스 기본 모델은 claude 모델이라 claude만 기본으로 쓴다."""
         p = profile.of(scope)
-        if backend not in (p.backends or BACKENDS):
-            raise EngineError("bad_backend", "이 대화는 Claude로만 돌아요", 400)  # 하네스 소속 프로필은 지금 모두 claude 하나
+        allowed = p.backends or tuple(BACKENDS)
+        if backend not in allowed or backend not in BACKENDS:
+            raise EngineError("bad_backend", f"이 대화는 {'·'.join(BACKENDS[b].label for b in allowed if b in BACKENDS)}로만 돌아요", 400)
         if files or worktree or tf_root:
             raise EngineError("bad_option", "이 대화는 파일·worktree·tf 잇기를 받지 않아요", 400)
         if not text.strip():
             raise EngineError("empty", "메시지를 적어 주세요", 400)
         h = self._check_harness(harness, scope, target)
+        b = BACKENDS[backend]
         if p.switchable:
-            picked = BACKENDS["claude"].check(self, {"model": model or None, "effort": effort or None})
-            model, effort = picked["model"] or h["model"], picked["effort"] or None
+            for k, v in (("model", model), ("effort", effort)):
+                if v and k not in b.options:
+                    raise EngineError("bad_option", f"{b.label} 대화는 {k}를 받지 않아요", 400)
+            picked = b.check(self, {"model": model or None, "effort": effort or None})
+            model, effort = picked["model"] or (h["model"] if backend == "claude" else None), picked["effort"] or None
         else:
             model, effort = h["model"], None
         title = " ".join((title or text).split())[:TITLE_MAX]
         try:
-            s = self.store.add_session(0, title, model, effort, "claude", scope=scope, target=target,
+            s = self.store.add_session(0, title, model, effort, backend, scope=scope, target=target,
                                        command=(command[0], "open_session", command[1]) if command else None)
         except CommandTaken:
             return self.command_result(*command)
@@ -1236,6 +1240,15 @@ class Engine:
         values = {"MOONLET_CC_URL": f"http://127.0.0.1:{self.cfg.port}", "MOONLET_CC_HOOK_TOKEN": self.hook_token,
                   "MOONLET_CC_SESSION": str(sid), "MOONLET_CC_TURN": str(turn_id), **extra}
         return build_env(base, {k: values[k] for k in p.env})
+
+    def engine_servers(self, names: tuple[str, ...]) -> dict[str, dict]:
+        """엔진 MCP 서버 이름 → 띄울 꼴({command, args, env}). claude는 start()가 쓴 `--mcp-config` 파일로,
+        다른 백엔드는 각자 설정 꼴로 받는다(노바 턴은 프로필 servers()만 — #733)."""
+        out = mcp_servers(tuple(n for n in names if n != NOVA_SERVER))
+        if NOVA_SERVER in names:
+            out[NOVA_SERVER] = {"command": sys.executable, "args": ["-m", "moonlet_server.ccengine.nova_mcp"],
+                                "env": {"PYTHONPATH": str(SERVER_DIR), "MOONLET_NOVA_DB": str(self.cfg.data_dir / "engine.db")}}  # 경로만
+        return {n: out[n] for n in names}
 
     def _mcp_file(self, server: str) -> Path:
         """엔진 MCP 서버 하나의 `--mcp-config` 파일(start()가 쓴다)."""

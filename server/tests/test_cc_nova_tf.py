@@ -112,9 +112,10 @@ def test_nova_model_survives_next_message_and_tf_module_cannot_switch(eng, tmp_p
     eng.wait_idle(tid)
     r = eng.http.patch(f"/v1/sessions/{tid}", json={"model": "haiku"})
     assert r.status_code == 400 and "모델" in r.text
-    r = eng.http.post("/v1/sessions", json={"text": "x", "scope": "nova", "target": "admin.cc", "backend": "codex",
-                                            "harness": _h(home, NOVA_TF)})
-    assert r.status_code == 400 and "Claude" in r.text  # 노바 백엔드는 claude 하나
+    for b in ("openrouter", "bash"):  # 노바 백엔드는 도구 제한을 실행 전에 지키는 것만(#733 — 도구를 못 부르거나 셸뿐인 것은 없다)
+        r = eng.http.post("/v1/sessions", json={"text": "x", "scope": "nova", "target": "admin.cc", "backend": b,
+                                                "harness": _h(home, NOVA_TF)})
+        assert r.status_code == 400 and "Codex" in r.text, b
 
 
 def _tool(e, sid, op, args):

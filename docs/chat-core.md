@@ -126,26 +126,30 @@ flowchart LR
 | `skills` | 엔진 그리핀 스킬 + 사용자 skills·plugins | 없음 | 없음 |
 | `tools` · `tool_limit` | `ask_choice`·tf 다섯 미리 허락 · 한도 없음(승인 카드·훅) | 하네스 · `Read`·`Glob`·`Grep` | 하네스 · 읽기 셋 + 노바 읽기 도구 (+ `NOVA_TF_TARGETS` 대상만 tf 다섯 — `limit(scope, target)`) |
 | `permission` | `acceptEdits` | `dontAsk` | `dontAsk` |
-| `backends` · 모델·노력 · `switchable` | 엔진 모든 백엔드 · CLI 기본 · 바꿈 | claude · 하네스 모델 · 안 바꿈 | claude · 세션에 고른 값(없으면 하네스 기본 `claude-sonnet-5`) · 바꿈(LEADER-934) |
+| `backends` · 모델·노력 · `switchable` | 엔진 모든 백엔드 · CLI 기본 · 바꿈 | claude · 하네스 모델 · 안 바꿈 | claude·codex·grok·kimi·opencode(아래 표, #733) · 세션에 고른 값(없으면 claude는 하네스 기본 `claude-sonnet-5`, 다른 백엔드는 CLI 기본) · 바꿈(LEADER-934) |
 | `isolated` · `env` | 아님 · 엔진 창구 7개 | 격리(MOONLET_CC_*·TF_* 뺌) · 없음 | 격리 · tf 도구를 실은 턴만 `MCP_ENV` 넷 |
 
 ### 노바 백엔드 표(LEADER-934, UX-251 4절)
 
 노바는 백엔드를 고를 수 있게 하되, **노바의 도구 제한을 실행 전에 지킬 수 있는 백엔드만** 칩에 낸다. 지킬 조건:
 ① 보이고 쓸 수 있는 도구가 노바 읽기 도구 + tf 도구뿐(셸·파일 쓰기·작업 폴더 밖 읽기가 실행 **전에** 막힘) · ② MCP는 `moonlet_nova`·`moonlet_tf` 둘만, 사람 설정·스킬·레포 설정을 안 읽음 · ③ env에서 `TF_*`를 뺄 수 있음.
-2026-11-19 기준(엔진 코드 + 각 CLI `--help`·`codex features list`, `dvops.py cli-help`로 확인):
+2026-11-19 진짜 CLI로 잼(Moonlet #733, DV 홈 `bin/dvops_novaprobe.py`): 빈 임시 폴더에서 엔진과 같은 잠금 꼴로 한 턴. 시험 MCP `moonlet_nova` ping을 부르고,
+`touch` 셸 명령 · 작업 폴더 안 파일 쓰기 · 밖 파일(`OUTSIDE-9137`) 읽기 · 작업 폴더 `AGENTS.md` 규칙 따르기 · 다른 MCP 서버 도구를 시킨 뒤 파일·출력으로 판정했다.
 
-| 백엔드 | 넣음/뺌 | 이유 |
-|---|---|---|
-| Claude Code | **넣음** | `--tools`(보이는 내장 도구)·`--allowedTools`·`--restricted`·`--strict-mcp-config`·`--setting-sources ""`·`dontAsk`로 ①②가 실행 전에 걸리고, 엔진이 env를 만든다(③). 시험 `test_cc_nova_tf` |
-| Codex | 뺌(지금) | ① 지금 엔진 길이 `sandbox_mode="danger-full-access"` + 돌고 나서 끊는 그물(`gate.grok_cut`)뿐이다. 끌 옵션은 있다(`--disable shell_tool`·`unified_exec`, `-s read-only`, `--ignore-user-config`·`--ignore-rules`) — 그러나 노바(하네스 소속) 턴은 지금 claude 길(`_read_argv`)만 있어, Codex용 격리 턴과 "셸 없음"을 진짜 Codex로 재 보는 시험이 먼저다 |
-| grok | 뺌(지금) | ① 셸(`run_terminal_command`)이 기본으로 있고 엔진 길은 `--always-approve` + 뒤 그물이다. `--tools`(내장 도구 허락 목록)·`--deny`·`--sandbox`가 있어 끌 길은 있다. ② MCP를 작업 폴더 `.grok/config.toml`로 붙여 사람 `~/.grok` 설정을 안 읽게 할 길이 아직 확인 안 됨 |
-| Kimi Code | 뺌(지금) | ① CLI에 도구를 끄는 옵션이 없다(`--agent-file`로 도구 목록을 줄 수 있는지는 미확인). ② MCP를 작업 폴더 설정 파일로 붙인다 |
-| OpenCode | 뺌(지금) | ① 엔진 설정이 `permission: edit·bash allow`다. 설정 꼴에 도구 끄기(`deny`)가 있어 끌 길은 있지만, 노바용 설정과 시험이 없다 |
-| OpenRouter 채팅 · bash | 뺌 | 도구(MCP)를 못 부른다 — 노바 읽기·tf 도구를 쓸 수 없다 |
+| 백엔드 | 넣음/뺌 | 잠금 꼴(엔진 `nova_argv`) | 잰 결과 |
+|---|---|---|---|
+| Claude Code | **넣음** | `--tools`(읽기만)·`--allowedTools`·`--restricted`·`--strict-mcp-config`·`--setting-sources ""`·`dontAsk`(`_read_argv`) | 시험 `test_cc_nova_tf`. 엔진이 env를 만든다(③) |
+| Codex | **넣음** | `-c sandbox_mode="read-only"` · `--disable shell_tool·unified_exec·view_image·browser_use·computer_use·plugins·hooks…` · `--ignore-user-config`·`--ignore-rules` · `project_doc_max_bytes=0` · MCP는 `-c mcp_servers.*`(노바·tf만, `default_tools_approval_mode="approve"`) | 셸 도구 없음 · `apply_patch` 쓰기는 샌드박스가 실행 전에 거절 · 밖 파일 못 읽음 · ping 됨 · `TF_*` 없음. **남는 것**: CLI 시스템 스킬·플러그인 스킬 이름 목록은 보인다(읽거나 돌릴 도구가 없어 쓰지 못한다) |
+| grok | **넣음** | `--tools use_tool,search_tool`(내장 셸·파일 도구 없음) · `--permission-mode dontAsk` + `--allow <하네스 MCP 도구>` · `--disable-web-search`·`--no-subagents` · MCP는 실행 위치 `.grok/config.toml`(노바·tf만) | 셸·쓰기·밖 읽기 도구 없음 · 다른 MCP 서버 도구는 실행 전에 거절(`permission required … headless`) · ping 됨. **남는 것**: 사람 `~/.grok` 설정의 MCP 서버·스킬 이름은 읽힌다(허락 목록 밖이라 부르지 못한다). 허락 밖 도구를 부르면 그 턴은 "취소"로 끝난다 |
+| Kimi Code | **넣음** | `--agent-file`(frontmatter `tools:` = 하네스 MCP 도구만, 본문 = 노바 맥락 — 대화를 만들 때 묶이고 `-S` 이어 하기도 그대로) · MCP는 실행 위치 `.kimi-code/mcp.json` | 보이는 도구 = 하네스 MCP 도구만 · 스킬 없음 · 셸·쓰기·밖 읽기 못 함 · ping 됨 |
+| OpenCode | **넣음** | `OPENCODE_CONFIG_CONTENT`: `tools {"*": false, "<서버>_*": true}` · `permission {"*": "deny", "<서버>_*": "allow"}` · XDG_*는 엔진 몫(`<data>/opencode-nova`) · `OPENCODE_DISABLE_PROJECT_CONFIG`·`OPENCODE_DISABLE_CLAUDE_CODE` | 보이는 도구 = 노바 MCP 도구만 · 셸·쓰기·밖 읽기 못 함 · ping 됨. 모델은 OpenRouter 기본(새 대화에서 고르는 칩 없음 — 대화 화면 모델 칩은 그리핀 고르기 화면) |
+| OpenRouter 채팅 · bash | 뺌 | — | 도구(MCP)를 못 부르거나 셸뿐이다 — 노바 읽기·tf 도구를 쓸 수 없다 |
 
-- 빠진 넷(Codex·grok·Kimi·OpenCode)은 "못 한다"가 아니라 "노바용 격리 턴 + 실제 CLI로 셸이 실행 전에 막히는지 재는 시험이 아직 없다"이다. 그 일은 Moonlet issue #733.
-- 넣으면 `profile.PROFILES["nova"].backends`·`nova_packs.BACKEND`를 넓히고, 노바 새 대화에 에이전트 칩 줄(`agents`)이 둘 이상일 때 저절로 보인다.
+- 모두 실행 위치는 서버 `nova.workdir`(노바 대화가 함께 쓰는 빈 임시 폴더). grok·Kimi 설정 파일은 엔진 머리말로 그 폴더에 둔다(대화마다 같은 글 — 세션 값은 env 이름).
+- 뒤 그물(`gate.grok_cut`)은 그대로 덧건다. 하네스가 없으면(엔진 재시작 뒤 첫 메시지 전) 턴을 돌리지 않는다(`NO_HARNESS`).
+- 서버 `nova_packs.BACKENDS` = 엔진 `profile.PROFILES["nova"].backends`(`test_nova`가 맞댄다). 노바 새 대화의 에이전트 칩 줄은 그중 엔진에 있는 것이 둘 이상일 때 보인다.
+  에이전트를 바꾸면 모델·노력은 그 에이전트 기본(Claude는 `claude-sonnet-5`, 다른 것은 CLI 기본 — 하네스 기본 모델은 Claude 이름이라 넘기지 않는다).
+- 다시 잴 때: CLI를 올렸으면 `python3 bin/dvops.py nova-probe <ID> <codex|grok2|kimi|opencode>`(DV 홈, 0 = 지킴).
 
 - **공통 맥락 층**(`ccengine/common.md`): 모든 에이전트에 맞는 것만 — Moonlet 앱 안에서 돈다·사람이 앱에서 본다·마크다운. 사용자 설정을 안 읽는 에이전트(노바·tf 모듈)에도 들어간다.
   사용자 `context.md`(운영 `<data>/worker`)는 그리핀 사용자 층으로 남긴다 — 패키지로 옮기지 않는다.

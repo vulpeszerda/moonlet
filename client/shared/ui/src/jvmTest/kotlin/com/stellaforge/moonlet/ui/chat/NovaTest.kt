@@ -59,7 +59,8 @@ import org.jetbrains.skia.Image
  * - 그리핀 홈 앱 바 [⋮] 바로 왼쪽에 노바 버튼(UP-255) — 누르면 그리핀 노바 새 대화(scope nova · target admin.cc).
  * - 문양은 Amazon Nova 로고 그대로(LEADER-919): 라이트·다크 같은 색(테마로 물들이지 않음), 빛 효과 없음(UP-271 E0).
  * - 노바 새 대화·대화 앱 바: [←] [문양] 제목 / '그리핀'(UX-251 — 읽기 전용 글을 지움). 대화 [⋮]: 이전 대화 · 새 대화.
- * - 입력창 아랫줄 모델 칩(그리핀 부품 그대로, LEADER-934). 에이전트 칩 줄은 허락된 백엔드가 Claude 하나라 없다.
+ * - 입력창 아랫줄 모델 칩(그리핀 부품 그대로, LEADER-934). 새 대화 위에 에이전트 칩 줄 — 노바가 고를 수 있는 에이전트
+ *   (Claude·Codex·grok·Kimi Code·OpenCode — 도구 제한을 실행 전에 지키는 것만, Moonlet #733)가 둘 이상이라 그리핀 새 세션 칩 그대로 보인다.
  * 데이터는 서버 응답 그대로(resources/griffin/nova-*.json — 서버 test_nova.test_nova_screen_fixtures_for_the_app이 쓴다).
  * 그림은 build/nova/, MOONLET_UI_SNAPSHOT_DIR이 있으면 <dir>/png/nova-*.png에도(라이트·다크, 360dp 폭).
  * scripts/ui-snapshot.sh가 이 시험을 돌려 index.html에 싣는다: nova-new · nova-session · nova-session-menu-open(대화 위 [⋮] 시트) — DV-1226.
@@ -191,7 +192,9 @@ class NovaTest {
                 assertEquals(listOf(params), repo.asked)
                 assertEquals("노바" to "그리핀", newBar.title to newBar.subtitle)
                 assertSame(NovaGlyph, newBar.titleIcon, "앱 바 제목 앞에 노바 문양")
-                assertTrue(newState.data!!.repoLine == null && newState.data!!.agents.isEmpty(), "레포 줄 없음 · 에이전트 칩 줄 없음(Claude 하나)")
+                assertTrue(newState.data!!.repoLine == null, "레포 줄 없음")
+                assertEquals(listOf("claude", "codex", "grok", "kimi", "opencode"), newState.data!!.agents.map { it.id },
+                    "에이전트 칩 줄: 노바가 고를 수 있는 에이전트(#733)")
                 val chip = newState.data!!.composer.tools.orEmpty().single()
                 assertEquals("model" to "기본 · sonnet 5", chip.type to chip.label, "새 대화 아랫줄 모델 칩(그리핀 새 세션과 같은 부품)")
                 assertTrue(chip.choices.map { it.id } == listOf("claude-sonnet-5", "opus", "sonnet", "haiku"), "노바 기본 줄 + 그리핀 모델")

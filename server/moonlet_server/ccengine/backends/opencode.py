@@ -40,7 +40,24 @@ OPENCODE_NOTE = """## OpenCode 세션에서 다른 점
 - 이 대화는 처음 뜬 작업 폴더(레포 폴더의 지금 브랜치, 또는 집주인이 고른 worktree)에 묶여 있다. 작업 폴더를 옮기지 마라.
 - 레포 밖 폴더는 올린 파일·보낸 파일·스킬 폴더만 열린다. 비밀 폴더 `~/srv/moonlet/secrets`는 막혀 있고,
   건드리거나 tf 상태 폴더(`.taskforce`)에 쓰거나 셸로 `taskforce`·`tf`를 부르면 엔진이 그 턴을 바로 끊는다. tf 일은 tf 창구 도구로 한다."""
-ENGINE_SERVERS = ("moonlet_tf", "moonlet")  # 긴 이름 먼저 — `moonlet_tf_send`가 `moonlet` + `tf_send`로 읽히지 않게
+ENGINE_SERVERS = ("moonlet_nova", "moonlet_tf", "moonlet")  # 긴 이름 먼저 — `moonlet_tf_send`가 `moonlet` + `tf_send`로 읽히지 않게
+NOVA_OPENCODE_NOTE = """## OpenCode에서 도는 노바
+- 위 도구(`mcp__<서버>__<도구>`)는 이 대화에서 `<서버>_<도구>` 이름이다(예: `moonlet_nova_find_sessions`, `moonlet_tf_send`).
+- 그 밖의 도구(셸·파일·웹)는 꺼져 있다."""
+
+
+def nova_config(key_file: Path, rules_file: Path, mcp: dict) -> dict:
+    """노바 턴 설정(#733): 도구는 붙인 엔진 MCP 서버(mcp — 하네스가 도구를 실은 서버만) 것만 켜고 나머지(`*`)는 끈다.
+    권한도 그 서버 것만 allow, 나머지 deny(묻지 않고 거절). 맥락은 rules_file 하나(instructions).
+    2026-11-19 실측(opencode, bin/dvops_novaprobe.py — 같은 `<서버>_*` 꼴): 보이는 도구 = moonlet_nova_ping 하나 · 셸·쓰기·밖 읽기 못 함.
+    사람 설정은 XDG_*를 엔진 몫으로 돌리고, 프로젝트 설정·Claude Code 파일 읽기를 env로 끈다(OpenCodeBackend.nova_env)."""
+    return {
+        "$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled", "instructions": [str(rules_file)],
+        "provider": {"openrouter": {"options": {"apiKey": "{file:" + str(key_file) + "}"}}},
+        "tools": {"*": False, **{f"{n}_*": True for n in mcp}},
+        "permission": {"*": "deny", **{f"{n}_*": "allow" for n in mcp}},
+        "mcp": mcp,
+    }
 _STDOUT_LIMIT = 10 * 1024 * 1024
 
 
@@ -181,6 +198,24 @@ class OpenCodeBackend(GrokBackend):
             "MOONLET_CC_TOOL": str(worker.TOOL),
         })
 
+    # ── 노바 턴(#733) ──
+    nova_note = NOVA_OPENCODE_NOTE
+    # 프로젝트 설정(opencode.json·.opencode/)과 Claude Code 파일(~/.claude/CLAUDE.md·스킬)을 읽지 않는다
+    nova_env = {"OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_DISABLE_CLAUDE_CODE": "1"}
+
+    def nova_home(self, engine) -> Path:
+        return engine.cfg.data_dir / "opencode-nova"  # 그리핀 OpenCode 몫(스킬이 있는 곳)과 따로
+
+    def nova_env_for(self, engine, sid: int, cwd: str, p, env: dict) -> dict:
+        """노바 턴 env: 격리 env(_nova) + 설정 글·작업 폴더·엔진 몫 XDG. 맥락은 대화마다 파일 하나(tf 규칙이 대화마다 다를 수 있다)."""
+        home = self.nova_home(engine)
+        rules = home / "rules" / f"{sid}.md"
+        rules.parent.mkdir(parents=True, exist_ok=True)
+        rules.write_text(self.nova_rules(engine, p), encoding="utf-8")
+        config = nova_config(engine.cfg.openrouter_key_file, rules, mcp_config(engine.engine_servers(p.servers()), p.env))
+        return {**env, "PWD": cwd, "OPENCODE_CONFIG_CONTENT": json.dumps(config, ensure_ascii=False),
+                **{f"XDG_{k.upper()}_HOME": str(home / k) for k in ("data", "config", "cache", "state")}}
+
     async def _drive(self, engine, turn, s: dict, prompt: str, resume_id: str | None) -> str:
         """"done" | "abandoned" | "lost"(이어 갈 기록이 사라짐 — id가 있을 때만)."""
         from ..runner import _elapsed
@@ -188,7 +223,16 @@ class OpenCodeBackend(GrokBackend):
         model = self.model(engine, s)
         with contextlib.suppress(Exception):
             await self._catalog().catalog(engine, wait=3)  # 컨텍스트 창 크기(남은 %)용 — 못 받아도 턴은 돈다
-        await asyncio.to_thread(self.prepare, engine, s)
+        if engine.scoped(s):  # 노바 턴(#733): 하네스 실행 위치·잠근 설정
+            nova = self._nova(engine, turn, s)
+            if nova is None:
+                return "done"
+            p, workdir, env = nova
+            env = await asyncio.to_thread(self.nova_env_for, engine, sid, workdir, p, env)
+        else:
+            workdir = engine.workdir(s)
+            await asyncio.to_thread(self.prepare, engine, s)
+            env = self.env(engine, turn, s)
         argv = build_argv(cfg.opencode_bin, prompt, model, resume_id)
         if turn.abandoned:  # 띄우기 전에 멈춤(grok `_drive`와 같음)
             if not engine.closing:
@@ -196,7 +240,7 @@ class OpenCodeBackend(GrokBackend):
             return "abandoned"
         try:
             proc = await asyncio.create_subprocess_exec(
-                *argv, cwd=engine.workdir(s), env=self.env(engine, turn, s), start_new_session=True, limit=_STDOUT_LIMIT,
+                *argv, cwd=workdir, env=env, start_new_session=True, limit=_STDOUT_LIMIT,
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
         except OSError as e:
@@ -215,7 +259,7 @@ class OpenCodeBackend(GrokBackend):
         cost, context = 0.0, None
         usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}  # OpenRouter 채팅 턴과 같은 칸(화면 턴 끝 줄)
         protected = [str(p) for p in cfg.protected_dirs]
-        workdir, repo_path = engine.workdir(s), engine.tf.repo_path(s["id"])  # 셸 tf 그물이 겨눈 인스턴스를 가린다(LEADER-688)
+        repo_path = engine.tf.repo_path(s["id"])  # 셸 tf 그물이 겨눈 인스턴스를 가린다(LEADER-688)
 
         async def read_out():
             nonlocal cut, error, last, cost, context
