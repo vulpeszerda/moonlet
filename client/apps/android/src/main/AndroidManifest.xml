@@ -23,6 +23,10 @@
         <meta-data
             android:name="firebase_messaging_installation_id_enabled"
             android:value="true" />
+        <!-- Sentry는 MoonletApplication.onCreate에서 DSN이 있을 때만 켠다(LEADER-900). 라이브러리의 자동 시작은 끈다. -->
+        <meta-data
+            android:name="io.sentry.auto-init"
+            android:value="false" />
 
         <activity
             android:name=".MainActivity"

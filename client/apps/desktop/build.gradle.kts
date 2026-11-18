@@ -24,6 +24,7 @@ dependencies {
     implementation(libs.jna.platform)
     // Windows에서 OS 제목 표시줄을 없애고 끌기·스냅·창 버튼은 OS에 맡긴다(JetBrains Runtime에서만 동작, DV-658).
     implementation(libs.jbr.api)
+    implementation(libs.sentry.jvm)
     testImplementation(kotlin("test"))
 }
 
@@ -36,6 +37,12 @@ val localProps = Properties().apply {
 val versionProps = Properties().apply { file("version.properties").inputStream().use { load(it) } }
 val appVersionCode = providers.gradleProperty("moonlet.versionCode").orNull ?: versionProps.getProperty("versionCode")
 val appVersionName = providers.gradleProperty("moonlet.versionName").orNull ?: versionProps.getProperty("versionName")
+
+// 크래시 리포팅 Sentry(moonlet-desktop, LEADER-900). DSN은 git에 넣지 않는다:
+// -Pmoonlet.sentryDsn.desktop → 환경 변수 SENTRY_DSN_DESKTOP → client/local.properties 순으로 찾고, 없으면 Sentry 없이 돈다.
+val sentryDsn = providers.gradleProperty("moonlet.sentryDsn.desktop").orNull
+    ?: providers.environmentVariable("SENTRY_DSN_DESKTOP").orNull
+    ?: localProps.getProperty("moonlet.sentryDsn.desktop", "")
 
 /**
  * Moonlet 앱 아이콘을 그려 PNG(창·작업 표시줄)·ICO(Windows 설치본)·ICNS(macOS Dock)로 만든다(DV-687).
@@ -110,6 +117,8 @@ compose.desktop {
         mainClass = "com.stellaforge.moonlet.desktop.MainKt"
         jvmArgs += listOf(
             "-Dmoonlet.versionCode=$appVersionCode",
+            "-Dmoonlet.versionName=$appVersionName",
+            "-Dmoonlet.sentryDsn=$sentryDsn",
             // 패키지한 앱은 다른 맥에서도 돌아야 하므로 localhost가 아니라 공개 주소를 기본으로 심는다.
             "-Dmoonlet.apiBaseUrl=${providers.gradleProperty("moonlet.apiBaseUrl.desktop").get()}",
             "-Dmoonlet.lanApiBaseUrl=${providers.gradleProperty("moonlet.lanApiBaseUrl").getOrElse("")}",

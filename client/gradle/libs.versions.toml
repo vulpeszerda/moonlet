@@ -23,6 +23,7 @@ jna = "5.17.0"
 # Compose Desktop이 실행 때 이미 끌어오는 버전과 맞춘다(Windows 사용자 정의 제목 표시줄, DV-658).
 jbr-api = "1.9.0"
 media3 = "1.8.0"
+sentry = "8.64.0"
 
 android-compileSdk = "37"
 android-targetSdk = "36"
@@ -70,6 +71,8 @@ googleid = { module = "com.google.android.libraries.identity.googleid:googleid",
 wireguard-tunnel = { module = "com.wireguard.android:tunnel", version.ref = "wireguard-tunnel" }
 media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
 media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
+sentry-android = { module = "io.sentry:sentry-android", version.ref = "sentry" }
+sentry-jvm = { module = "io.sentry:sentry", version.ref = "sentry" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

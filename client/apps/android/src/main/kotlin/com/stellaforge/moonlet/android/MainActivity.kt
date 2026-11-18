@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import com.stellaforge.moonlet.core.ScreenLink
 import com.stellaforge.moonlet.ui.MoonletApp
+import io.sentry.Sentry
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 
@@ -50,6 +51,11 @@ class MainActivity : ComponentActivity() {
     /** 알림이 담아 온 화면(tf 의견 요청 → 티켓 화면)이나 moonlet:// 링크(그리핀 대화 moonlet://griffin/12 등, LEADER-661)의 화면을 연다. */
     private fun openLink(intent: Intent) {
         val core = (application as MoonletApplication).core
+        // 디버그 빌드에서만: Sentry 연동 확인용 시험 에러를 보낸다(LEADER-900, DSN을 준 빌드에서 android-shot으로 연다).
+        if (BuildConfig.DEBUG && intent.dataString == SENTRY_TEST_LINK) {
+            Sentry.captureException(IllegalStateException("Moonlet Sentry 시험 에러(디버그 빌드)"))
+            return
+        }
         ScreenLink.parse(intent.dataString.orEmpty())?.let {
             core.openRequests.value = it
             return
@@ -67,6 +73,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_MENU = "moonlet.menu"
         const val EXTRA_ROUTE = "moonlet.route"
         const val EXTRA_PARAMS = "moonlet.params"
+        const val SENTRY_TEST_LINK = "moonlet://debug/sentry-test"
     }
 
     override fun onDestroy() {

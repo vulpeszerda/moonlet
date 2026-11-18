@@ -25,6 +25,14 @@ android {
         buildConfigField("String", "LAN_API_BASE_URL", "\"${prop("moonlet.lanApiBaseUrl")}\"")
         buildConfigField("String", "TAILNET_API_BASE_URL", "\"${prop("moonlet.tailnetApiBaseUrl")}\"")
         buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"${prop("moonlet.googleServerClientId")}\"")
+        // 크래시 리포팅 Sentry(moonlet-android, LEADER-900). DSN은 git에 넣지 않는다:
+        // -Pmoonlet.sentryDsn.android → 환경 변수 SENTRY_DSN_ANDROID → client/local.properties 순으로 찾고, 없으면 Sentry 없이 빌드한다.
+        val sentryDsn = providers.gradleProperty("moonlet.sentryDsn.android").orNull
+            ?: providers.environmentVariable("SENTRY_DSN_ANDROID").orNull
+            ?: Properties().apply {
+                rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+            }.getProperty("moonlet.sentryDsn.android", "")
+        buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
     }
 
     flavorDimensions += "channel"
@@ -102,4 +110,5 @@ dependencies {
     implementation(libs.kotlinx.coroutines.play.services)
     // 해외 경유 VPN: wireguard-go 기반 사용자 공간 WireGuard(GoBackend)
     implementation(libs.wireguard.tunnel)
+    implementation(libs.sentry.android)
 }
