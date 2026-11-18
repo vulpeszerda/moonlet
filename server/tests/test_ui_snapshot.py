@@ -285,7 +285,7 @@ BOARD_FULL = {
         {**_ticket("LEADER-125", "/Leader", "Android 앱 배포해 줘", status="done"),
          "from": "@outer", "created_at": time.time() - 86400, "updated_at": time.time() - 80000},
     ],
-    # Claude 남은 사용량 두 줄(LEADER-402): 5시간 세션 주의(34% 남음) · 이번 주 여유(70% 남음)
+    # Claude 사용량 두 줄(LEADER-402, 쓴 % — LEADER-916): 5시간 세션 주의(66% 사용) · 이번 주 여유(30% 사용)
     "claude_quota": {"windows": [
         {"type": "five_hour", "status": "allowed", "utilization": 0.66, "resets_at": time.time() + 2 * 3600, "at": time.time() - 120},
         {"type": "seven_day", "status": "allowed", "utilization": 0.3, "resets_at": time.time() + 4 * 86400, "at": time.time() - 120},

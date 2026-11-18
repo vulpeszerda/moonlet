@@ -80,12 +80,12 @@ def test_success_gives_percent_lines(creds, api):
     ], "limited_until": None}}
     q = quota_lines([board], now, usage)
     assert [(l["label"].split(" · ")[0], l["tone"]) for l in q["lines"]] == [
-        ("5시간 세션 38% 남음", "human"), ("이번 주 70% 남음", "live")]  # 지난 주의 rejected는 남기지 않는다
+        ("5시간 세션 62% 사용", "human"), ("이번 주 30% 사용", "live")]  # 지난 주의 rejected는 남기지 않는다
     assert q["at"] == now
     # board 칸이 없는 옛 tf여도 조회 값이 있으면 그린다. 경계: 0%·100%·1%도 % 틀 안에서
     edge = claude_quota.parse_usage({"five_hour": {"utilization": 100.0, "resets_at": None},
                                      "seven_day": {"utilization": 1.0, "resets_at": None}}, now)
-    assert [l["label"] for l in quota_lines([], now, edge)["lines"]] == ["5시간 세션 0% 남음", "이번 주 99% 남음"]
+    assert [l["label"] for l in quota_lines([], now, edge)["lines"]] == ["5시간 세션 100% 사용", "이번 주 1% 사용"]
 
 
 def test_board_limit_still_wins(creds, api):

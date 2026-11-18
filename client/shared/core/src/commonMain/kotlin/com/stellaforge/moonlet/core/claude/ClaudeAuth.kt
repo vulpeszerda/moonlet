@@ -21,7 +21,7 @@ data class ClaudeAuthStatus(
     val subscription: String? = null,
     val error: String? = null,
     val pending: ClaudePendingLogin? = null,
-    /** 남은 사용량(5시간 세션·이번 주). 서버가 tf 홈과 같은 계산으로 글·톤까지 만들어 준다 — 앱은 그대로 그린다. */
+    /** 사용량(5시간 세션·이번 주). 서버가 tf 홈과 같은 계산으로 글·톤까지 만들어 준다 — 앱은 그대로 그린다. */
     val quota: ClaudeQuota? = null,
 )
 
@@ -32,7 +32,7 @@ data class ClaudeQuota(
     val at: String? = null,
 )
 
-/** [label] 예: "5시간 세션 38% 남음 · 15:20에 초기화". [tone]은 status 톤(live 여유·human 주의·blocked 한도·idle 초기화됨). */
+/** [label] 예: "5시간 세션 62% 사용 · 15:20에 초기화"(쓴 %, LEADER-916). [remaining]은 남은 %. [tone]은 status 톤(live 여유·human 주의·blocked 한도·idle 초기화됨). */
 @Serializable
 data class ClaudeQuotaLine(
     val window: String,

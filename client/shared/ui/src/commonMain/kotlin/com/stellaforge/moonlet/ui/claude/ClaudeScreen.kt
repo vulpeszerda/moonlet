@@ -155,13 +155,13 @@ private fun StatusCard(status: ClaudeAuthStatus) {
     }
 }
 
-/** 남은 사용량 두 줄(5시간 세션·이번 주, LEADER-402). 글·톤은 서버가 tf 홈과 같은 계산으로 준다. */
+/** 사용량 두 줄(5시간 세션·이번 주, LEADER-402 — 쓴 %, LEADER-916). 글·톤은 서버가 tf 홈과 같은 계산으로 준다. */
 @Composable
 internal fun QuotaCard(quota: ClaudeQuota) {
     if (quota.lines.isEmpty()) return
     MoonletCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("남은 사용량".keepWords(), style = MaterialTheme.typography.titleSmall)
+            Text("사용량".keepWords(), style = MaterialTheme.typography.titleSmall)
             quota.lines.forEach { line ->
                 val colors = MoonletTheme.colors.status(line.tone)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

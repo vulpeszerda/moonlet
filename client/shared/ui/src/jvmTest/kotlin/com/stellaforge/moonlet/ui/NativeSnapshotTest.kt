@@ -98,18 +98,18 @@ class NativeSnapshotTest {
             "native-member-dialog" to {
                 MemberDialog(me.user, roles, {}, {}, {}, {})
             },
-            // 전체메뉴 > Claude의 남은 사용량(LEADER-402): 여유·주의·한도 세 색. 글·톤은 서버(claude_quota)가 준다.
+            // 전체메뉴 > Claude의 사용량(LEADER-402, 쓴 % — LEADER-916): 여유·주의·한도 세 색. 글·톤은 서버(claude_quota)가 준다.
             // 앱처럼 회색 바탕(bg_grouped) 위 흰 카드로 그린다(#204).
             "native-claude-quota" to {
                 ScreenScaffold("Claude", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
                     Column(Modifier.padding(ScreenContentPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         QuotaCard(ClaudeQuota(listOf(
-                            ClaudeQuotaLine("five_hour", "5시간 세션 34% 남음 · 15:20에 초기화", "human", 34),
-                            ClaudeQuotaLine("seven_day", "이번 주 70% 남음 · 11/07 09:00에 초기화", "live", 70),
+                            ClaudeQuotaLine("five_hour", "5시간 세션 66% 사용 · 15:20에 초기화", "human", 34),
+                            ClaudeQuotaLine("seven_day", "이번 주 30% 사용 · 11/07 09:00에 초기화", "live", 70),
                         )))
                         QuotaCard(ClaudeQuota(listOf(
                             ClaudeQuotaLine("five_hour", "5시간 세션 한도 — 15:20에 다시 시작", "blocked", 0),
-                            ClaudeQuotaLine("seven_day", "이번 주 12% 남음 · 11/07 09:00에 초기화", "blocked", 12),
+                            ClaudeQuotaLine("seven_day", "이번 주 88% 사용 · 11/07 09:00에 초기화", "blocked", 12),
                         )))
                         QuotaCard(ClaudeQuota(listOf(
                             ClaudeQuotaLine("five_hour", "5시간 세션 초기화됨", "idle"),

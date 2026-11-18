@@ -538,13 +538,13 @@ _hm = claude_quota.hm
 
 
 def _claude_line(boards: list[dict]):
-    """Claude 계정 남은 사용량 — 5시간 세션·이번 주 두 줄(AR-22, LEADER-402). 계산은 claude_quota(전체메뉴 > Claude 화면과 같음).
+    """Claude 계정 사용량(쓴 %, LEADER-916) — 5시간 세션·이번 주 두 줄(AR-22, LEADER-402). 계산은 claude_quota(전체메뉴 > Claude 화면과 같음).
     %는 계정 토큰 조회(UP-177)에서, 그게 안 되면 board 값만으로. 둘 다 없으면 그리지 않는다."""
     quota = claude_quota.quota_lines(boards, usage=claude_quota.oauth_usage())
     if not quota:
         return None
     return column(
-        text("Claude 남은 사용량" + (f" · {_ago(quota['at'])} 기준" if quota["at"] else ""), style="label_small", color="text_faint"),
+        text("Claude 사용량" + (f" · {_ago(quota['at'])} 기준" if quota["at"] else ""), style="label_small", color="text_faint"),
         *[row(
             _dot(l["tone"]),
             # 글자가 커도 점 옆 칸 안에서 줄바꿈한다(wrap이면 글이 점 아래로 내려감 — 1.3배 스냅샷)
