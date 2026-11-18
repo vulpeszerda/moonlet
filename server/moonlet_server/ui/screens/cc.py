@@ -1038,8 +1038,12 @@ def new_tools(ctx: UiContext, repo: dict, d: dict, in_repo: list[dict]) -> list[
 
 @ui_action("admin.cc/new", "draft")
 def set_draft(ctx: UiContext):
-    """새 대화 칩에서 고른 것: 에이전트(chips backend) · model · effort · wt. 에이전트를 바꾸면 모델·노력·worktree는 처음으로."""
+    """새 대화 칩에서 고른 것: 에이전트(chips backend) · model · effort · wt. 에이전트를 바꾸면 모델·노력·worktree는 처음으로.
+    노바 새 대화(scope nova)는 레포가 없어 노바 draft로(LEADER-934)."""
     _owner_only(ctx)
+    if ctx.params.get("scope") == "nova":
+        from ... import nova  # 노바는 이 화면 모듈을 import한다 — 부를 때만
+        return nova.set_draft(ctx)
     rid = _rid(ctx)
     if rid is None:
         return [reload()]

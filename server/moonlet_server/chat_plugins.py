@@ -66,10 +66,11 @@ def tf_place(s: dict) -> str:
     return f"읽기만 해요 · {module_model(s.get('model'))}"
 
 
-# 노바(메뉴별 AI 도우미, LEADER-889 · UX-232): 칸은 tf 모듈 대화와 같다(중지·대기열·세션 ⋮·줄 ⋮·밀어서 보관·보관함).
-# 세션 ⋮는 이전 대화·새 대화(nova_packs.menu), 앱 바 아래 줄은 '<메뉴> · 읽기만 해요', 제목 앞에 노바 문양. 쉬는 상태 글은 비운다(아래 줄이 맥락 글만).
+# 노바(메뉴별 AI 도우미, LEADER-889 · UX-232): tf 모듈 대화 칸(중지·대기열·세션 ⋮·줄 ⋮·밀어서 보관·보관함) + 모델 칩·tf 진행 띠(LEADER-934 · UX-251).
+# 세션 ⋮는 이전 대화·새 대화(nova_packs.menu), 앱 바 아래 줄은 메뉴 이름, 제목 앞에 노바 문양. 쉬는 상태 글은 비운다(아래 줄이 맥락 글만).
+# 첨부·[+]·브랜치 칩·`!`는 그대로 없다.
 NOVA = nova_packs.NOVA
-NOVA_SLOTS = TF_MODULE_SLOTS
+NOVA_SLOTS = TF_MODULE_SLOTS | {"input.model", "session.band"}
 
 PLUGINS: dict[str, ChatPlugin] = {p.scope: p for p in (
     ChatPlugin(GRIFFIN, "그리핀", frozenset(SLOTS)),
@@ -97,6 +98,8 @@ class Harness:
     """세션 하나가 돌 환경. 턴마다 다시 만든다(갱신 정책: 바뀐 설정은 다음 턴부터) — 세션에 남기는 것은 소속·대상뿐.
 
     permission: "read_only"(보이는 도구·허용 도구 = tools, 묻는 권한은 모두 거절) — 지금 계약은 이것 하나다.
+    tools에 tf 창구(mcp__moonlet_tf__*)를 실을 수 있는 것은 엔진이 허락한 노바 대상(admin.cc)뿐이다 — tf 쓰기는 owner_said로 막는다(LEADER-934).
+    model은 기본값이다: 대화에서 모델을 고르는 소속(노바)은 엔진이 세션에 고른 모델·노력을 쓴다.
     3단계부터 griffin 밖 소속 세션은 엔진(ccengine)이 돈다: 서버는 [payload]를 메시지마다 싣고, 엔진이 읽기 전용 argv를 고정해 만든다
     (`runner._read_argv` — MCP·스킬·설정·훅 없음, 엔진 창구·TF_* env 없음, 대화는 CLI 세션으로 이어 간다).
     그리핀의 쓰기 하네스(승인 카드·MCP·스킬)는 엔진 `Engine._argv`에 그대로 있다."""

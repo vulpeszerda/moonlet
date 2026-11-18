@@ -16,7 +16,7 @@ import time
 from datetime import datetime
 from typing import Any
 
-from . import chat_plugins
+from . import chat_plugins, nova_packs
 from . import tf as tfcore
 from .cc import EngineError, EngineOff, file_link, session_summary, session_topic, shown_events
 from .ui import delta as fingerprint
@@ -471,6 +471,8 @@ def model_tool(ctx: UiContext, s: dict) -> dict | None:
         return {"type": "model", "label": s.get("model_name") or ui.short_model(s.get("model")),
                 "do": go("admin.cc/models", b=ui.backend_of(s), s=s["id"])}
     b = next((x for x in ui._backends(ctx) if x["name"] == ui.backend_of(s)), {"name": ui.backend_of(s)})
+    if chat_plugins.scope_of(s) == nova_packs.NOVA:  # 노바: "기본" 줄이 노바 기본 모델(LEADER-934)
+        return model_sheet_data(s, nova_packs.choices(ui.model_choices(b)))
     return model_sheet_data(s, ui.model_choices(b))
 
 

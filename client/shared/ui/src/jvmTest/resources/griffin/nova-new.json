@@ -1,15 +1,96 @@
 {
  "v": 1,
  "title": "노바",
- "subtitle": "그리핀 · 읽기만 해요",
+ "subtitle": "그리핀",
  "glyph": "nova",
+ "agents": [],
+ "agent": "claude",
+ "draft": true,
  "greeting": {
   "title": "노바에게 물어봐요",
   "icon": "chat",
-  "note": "그리핀 세션을 찾아보고 상태를 알려 줘요\n읽기만 해요 · 세션을 열거나 바꾸지 못해요"
+  "note": "그리핀 세션을 찾고, tf에 일을 맡기거나 소식을 읽어요\ntf에 보내거나 답하기 전엔 먼저 물어봐요"
  },
  "composer": {
-  "placeholder": "메시지를 적어요"
+  "placeholder": "메시지를 적어요",
+  "tools": [
+   {
+    "type": "model",
+    "label": "기본 · sonnet 5",
+    "model": "claude-sonnet-5",
+    "effort": "",
+    "choices": [
+     {
+      "id": "claude-sonnet-5",
+      "name": "기본 · sonnet 5",
+      "note": "노바 기본값",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     },
+     {
+      "id": "opus",
+      "name": "opus",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ],
+      "effort_default": "medium",
+      "note": "복잡한 작업과 일상 업무"
+     },
+     {
+      "id": "sonnet",
+      "name": "sonnet",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ],
+      "effort_default": "medium",
+      "note": "간단한 작업에 효율적"
+     },
+     {
+      "id": "haiku",
+      "name": "haiku",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ],
+      "effort_default": "medium",
+      "note": "가장 빠른 답"
+     }
+    ],
+    "efforts": {
+     "": "기본",
+     "low": "낮음",
+     "medium": "중간",
+     "high": "높음",
+     "xhigh": "매우 높음",
+     "max": "최대"
+    },
+    "effort_shown": "기본",
+    "effort_locked": null,
+    "effort_base": "모델마다 정해진 기본값",
+    "note": "첫 메시지부터 이 모델로 해요.",
+    "op": "draft"
+   }
+  ]
  },
  "start": {
   "scope": "nova",

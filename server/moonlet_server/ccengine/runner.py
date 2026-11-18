@@ -474,7 +474,8 @@ class Engine:
         if command and (done := self.command_result(*command)):
             return done
         if scope != GRIFFIN:
-            return self._open_scoped(text, title, files, tf_root, backend, worktree, command, scope, target, harness, context)
+            return self._open_scoped(text, title, files, tf_root, backend, worktree, command, scope, target, harness, context,
+                                     model, effort)
         top = await asyncio.to_thread(self.git_top_of, backend, repo_id)
         try:  # git을 보는 동안 같은 ID가 먼저 세션을 열었으면 기록 줄이 겹쳐 이 세션은 되돌려진다
             s = self._add_session(repo_id, text, model, effort, title, files, tf_root, backend, system_prompt, worktree, None, top,
@@ -495,20 +496,28 @@ class Engine:
         return self._begin(s, text, files, tf_root)
 
     def _open_scoped(self, text: str, title: str, files: list[str] | None, tf_root: str | None, backend: str, worktree: bool,
-                     command: tuple[str, str] | None, scope: str, target: str, harness: dict | None, context: str) -> dict:
-        """griffin 밖 소속 세션(#571 3단계): 레포 없이, 서버 플러그인이 준 읽기 전용 하네스로 도는 claude 세션.
+                     command: tuple[str, str] | None, scope: str, target: str, harness: dict | None, context: str,
+                     model: str | None = None, effort: str | None = None) -> dict:
+        """griffin 밖 소속 세션(#571 3단계): 레포 없이, 서버 플러그인이 준 하네스로 도는 claude 세션.
         소속과 하네스를 함께 받는다 — 소속만 붙이고 그리핀 하네스(승인 카드·MCP·스킬)로 도는 세션이 생기지 않게.
-        첨부·worktree·tf 잇기는 받지 않는다(그 칸이 없는 소속, 화면만 숨기지 않고 여기서도 막는다)."""
-        if backend not in (profile.of(scope).backends or BACKENDS):
+        첨부·worktree·tf 잇기는 받지 않는다(그 칸이 없는 소속, 화면만 숨기지 않고 여기서도 막는다).
+        model·effort: 대화에서 고르는 프로필(노바, LEADER-934)만 받는다 — 없으면 하네스 기본 모델. tf 모듈 대화는 하네스 모델 그대로."""
+        p = profile.of(scope)
+        if backend not in (p.backends or BACKENDS):
             raise EngineError("bad_backend", "이 대화는 Claude로만 돌아요", 400)  # 하네스 소속 프로필은 지금 모두 claude 하나
         if files or worktree or tf_root:
             raise EngineError("bad_option", "이 대화는 파일·worktree·tf 잇기를 받지 않아요", 400)
         if not text.strip():
             raise EngineError("empty", "메시지를 적어 주세요", 400)
-        h = self._check_harness(harness, scope)
+        h = self._check_harness(harness, scope, target)
+        if p.switchable:
+            picked = BACKENDS["claude"].check(self, {"model": model or None, "effort": effort or None})
+            model, effort = picked["model"] or h["model"], picked["effort"] or None
+        else:
+            model, effort = h["model"], None
         title = " ".join((title or text).split())[:TITLE_MAX]
         try:
-            s = self.store.add_session(0, title, h["model"], None, "claude", scope=scope, target=target,
+            s = self.store.add_session(0, title, model, effort, "claude", scope=scope, target=target,
                                        command=(command[0], "open_session", command[1]) if command else None)
         except CommandTaken:
             return self.command_result(*command)
@@ -517,13 +526,14 @@ class Engine:
         self.send_message(s["id"], text, context=context)
         return self.summary(self.store.session(s["id"]))
 
-    def _check_harness(self, h: dict | None, scope: str) -> dict:
-        """서버가 준 하네스를 그 소속 프로필의 한도로 검사한다: 도구는 프로필 tool_limit 안(tf_module = READ_TOOLS,
-        nova = READ_TOOLS + 노바 읽기 도구 NOVA_TOOLS), 실행 위치는 있는 절대 경로 폴더(배포 클론 밖)."""
+    def _check_harness(self, h: dict | None, scope: str, target: str = "") -> dict:
+        """서버가 준 하네스를 그 소속·대상 프로필의 한도로 검사한다: 도구는 profile.limit 안(tf_module = READ_TOOLS,
+        nova = READ_TOOLS + 노바 읽기 도구 NOVA_TOOLS, 그리고 노바 tf 대상(NOVA_TF_TARGETS — admin.cc)만 tf 도구 TF_TOOLS),
+        실행 위치는 있는 절대 경로 폴더(배포 클론 밖)."""
         if not h:
             raise EngineError("no_harness", "이 대화는 하네스를 함께 보내야 해요", 400)
         tools = [t for t in h.get("tools") or [] if t]
-        allowed = profile.of(scope).tool_limit or READ_TOOLS  # 하네스 소속은 늘 한도가 있다(없는 프로필이면 읽기 셋)
+        allowed = profile.of(scope).limit(scope, target)
         if not tools or any(t not in allowed for t in tools):
             raise EngineError("bad_harness", f"이 대화의 도구는 {'·'.join(allowed)} 안에서만 돼요", 400)
         cwd = Path(str(h.get("cwd") or ""))
@@ -647,9 +657,10 @@ class Engine:
             if any(e["data"].get("cid") == cid for e in self.store.events_of(sid, ("user",))):
                 return False
         if harness is not None:
-            h = self._check_harness(harness, s["scope"])
+            h = self._check_harness(harness, s["scope"], s["scope_target"])
             self.harnesses[sid] = h
-            if h["model"] != s["model"]:
+            # 대화에서 모델을 고르는 프로필(노바)은 세션에 고른 값이 앞선다 — 하네스 기본 모델로 덮지 않는다(LEADER-934)
+            if not profile.of(s["scope"]).switchable and h["model"] != s["model"]:
                 self.store.update_session(sid, model=h["model"])
         prompt = f"{context}\n\n# 이번 질문\n{text}" if context.strip() else text
         running = sid in self.tasks and not self.tasks[sid].done()
@@ -983,6 +994,8 @@ class Engine:
         s = self._session(sid)
         if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
+        if self.scoped(s) and not profile.of(s["scope"]).switchable:  # tf 모듈 대화는 모듈 agent.toml 모델 그대로
+            raise EngineError("bad_option", "이 대화는 모델을 바꿀 수 없어요", 400)
         b = BACKENDS[s["backend"]]
         for k in fields:
             if k not in b.options:
@@ -1194,8 +1207,9 @@ class Engine:
         읽기 전용 권한은 엔진이 고정한다: `--restricted`(명령 실행 도구를 빼고 파일 도구를 실행 위치 안으로) · 보이는 CLI 도구는 READ_TOOLS 안 ·
         묻는 권한은 모두 거절(dontAsk) · 격리(설정·스킬·슬래시 명령·훅을 읽지 않음, --strict-mcp-config). 맥락은 공통 층 + 하네스 프롬프트.
         대화는 그리핀처럼 `--name`/`--resume`으로 이어 간다(지난 대화를 글로 붙이지 않는다).
-        엔진 MCP는 프로필 mcp 중 하네스가 그 서버 도구를 실은 것만 붙인다(노바 = `moonlet_nova` — _check_harness가 nova 소속에만 허락)."""
-        p = profile.of(s.get("scope")).with_harness(h)
+        엔진 MCP는 프로필 mcp 중 하네스가 그 서버 도구를 실은 것만 붙인다(노바 = `moonlet_nova`, 그리핀 팩은 `moonlet_tf`도 —
+        _check_harness가 소속·대상으로 허락). 모델·노력은 대화에서 고르는 프로필(노바)이면 세션 값(LEADER-934)."""
+        p = profile.of(s.get("scope")).with_harness(h, s)
         builtin = [t for t in p.tools if t in READ_TOOLS]
         argv = [
             *shlex.split(self.cfg.claude_bin), "-p",
@@ -1209,6 +1223,8 @@ class Engine:
             argv += ["--mcp-config", str(self._mcp_file(m))]
         if p.model:
             argv += ["--model", p.model]
+        if p.effort:
+            argv += ["--effort", p.effort]
         return argv + (["--resume", s["claude_name"]] if resume else ["--name", s["claude_name"]])
 
     def _turn_env(self, p: profile.AgentProfile, sid: int, turn_id: int, extra: dict) -> dict:
@@ -1234,7 +1250,8 @@ class Engine:
                 self._end(turn, {"status": "error", "error": NO_HARNESS})
                 return "done"
             cwd, argv = h["cwd"], self._read_argv(s, h, resume)
-            env = self._turn_env(profile.of(s["scope"]), sid, turn.id, {})
+            # 창구 env(MCP_ENV 넷)는 tf 도구를 실은 노바 턴에만 — 격리 프로필이라 물려받은 MOONLET_CC_*·TF_*는 먼저 빠진다
+            env = self._turn_env(profile.of(s["scope"]).with_harness(h, s), sid, turn.id, {})
         else:
             repo = self.store.repo(s["repo_id"])
             cwd = s["worktree_path"] if s["workspace"] == "worktree" and s["worktree_path"] else repo["path"]

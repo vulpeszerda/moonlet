@@ -14,7 +14,9 @@ def test_plugins_griffin_declares_every_slot_and_tf_module_only_its_own():
     """griffin은 그리핀 화면이 그리는 칸을 모두 쓴다(cc_view가 이 선언을 읽는다 — test_chat_slots).
     tf_module(3단계)은 UX-184 5절 표의 '있다' 칸만: 중지·대기열·세션 ⋮·줄 ⋮·밀어서 보관·보관함."""
     assert list(cp.PLUGINS) == ["griffin", "tf_module", "nova"]
-    assert cp.plugin("nova").capabilities == cp.TF_MODULE_SLOTS  # 노바(LEADER-889, UX-232): tf 모듈 대화와 같은 칸
+    # 노바(LEADER-889, UX-232): tf 모듈 대화 칸 + 모델 칩·tf 진행 띠(LEADER-934, UX-251). 첨부·[+]·브랜치·`!`는 없다
+    assert cp.plugin("nova").capabilities == cp.TF_MODULE_SLOTS | {"input.model", "session.band"}
+    assert {"input.attach", "input.plus", "input.branch", "input.bang"}.isdisjoint(cp.plugin("nova").capabilities)
     g = cp.plugin("griffin")
     assert g.capabilities == frozenset(cp.SLOTS) and all(g.allows(s) for s in cp.SLOTS)
     assert cp.GRIFFIN == store.GRIFFIN  # 엔진의 "소속 줄이 없는 세션"과 같은 이름

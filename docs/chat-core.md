@@ -108,13 +108,31 @@ flowchart LR
 
 | 칸 | 그리핀 | tf_module | nova |
 |---|---|---|---|
-| 맥락 층(공통 → 프로필 → 사용자) | `common.md` → `worker/context.md` → 사용자 `context.md` | `common.md` → 하네스 프롬프트 | `common.md` → 하네스 프롬프트(팩) |
-| `mcp` · `user_mcp` | `moonlet`·`moonlet_tf` · 사용자 MCP·레포 `.mcp.json`도 | 없음 | `moonlet_nova`(그 도구를 실었을 때만) |
+| 맥락 층(공통 → 프로필 → 사용자) | `common.md` → `worker/context.md` → 사용자 `context.md` | `common.md` → 하네스 프롬프트 | `common.md` → 하네스 프롬프트(팩) + tf 도구를 실었으면 `tf_rules.md` |
+| `mcp` · `user_mcp` | `moonlet`·`moonlet_tf` · 사용자 MCP·레포 `.mcp.json`도 | 없음 | `moonlet_nova`·`moonlet_tf`(각각 그 도구를 실었을 때만) |
 | `skills` | 엔진 그리핀 스킬 + 사용자 skills·plugins | 없음 | 없음 |
-| `tools` · `tool_limit` | `ask_choice`·tf 다섯 미리 허락 · 한도 없음(승인 카드·훅) | 하네스 · `Read`·`Glob`·`Grep` | 하네스 · 읽기 셋 + 노바 읽기 도구 |
+| `tools` · `tool_limit` | `ask_choice`·tf 다섯 미리 허락 · 한도 없음(승인 카드·훅) | 하네스 · `Read`·`Glob`·`Grep` | 하네스 · 읽기 셋 + 노바 읽기 도구 (+ `NOVA_TF_TARGETS` 대상만 tf 다섯 — `limit(scope, target)`) |
 | `permission` | `acceptEdits` | `dontAsk` | `dontAsk` |
-| `backends` · 모델·노력 · `switchable` | 엔진 모든 백엔드 · CLI 기본 · 바꿈 | claude · 하네스 모델 · 안 바꿈 | claude · 하네스 모델 · 안 바꿈 |
-| `isolated` · `env` | 아님 · 엔진 창구 7개 | 격리(MOONLET_CC_*·TF_* 뺌) · 없음 | 격리 · 없음 |
+| `backends` · 모델·노력 · `switchable` | 엔진 모든 백엔드 · CLI 기본 · 바꿈 | claude · 하네스 모델 · 안 바꿈 | claude · 세션에 고른 값(없으면 하네스 기본 `claude-sonnet-5`) · 바꿈(LEADER-934) |
+| `isolated` · `env` | 아님 · 엔진 창구 7개 | 격리(MOONLET_CC_*·TF_* 뺌) · 없음 | 격리 · tf 도구를 실은 턴만 `MCP_ENV` 넷 |
+
+### 노바 백엔드 표(LEADER-934, UX-251 4절)
+
+노바는 백엔드를 고를 수 있게 하되, **노바의 도구 제한을 실행 전에 지킬 수 있는 백엔드만** 칩에 낸다. 지킬 조건:
+① 보이고 쓸 수 있는 도구가 노바 읽기 도구 + tf 도구뿐(셸·파일 쓰기·작업 폴더 밖 읽기가 실행 **전에** 막힘) · ② MCP는 `moonlet_nova`·`moonlet_tf` 둘만, 사람 설정·스킬·레포 설정을 안 읽음 · ③ env에서 `TF_*`를 뺄 수 있음.
+2026-11-19 기준(엔진 코드 + 각 CLI `--help`·`codex features list`, `dvops.py cli-help`로 확인):
+
+| 백엔드 | 넣음/뺌 | 이유 |
+|---|---|---|
+| Claude Code | **넣음** | `--tools`(보이는 내장 도구)·`--allowedTools`·`--restricted`·`--strict-mcp-config`·`--setting-sources ""`·`dontAsk`로 ①②가 실행 전에 걸리고, 엔진이 env를 만든다(③). 시험 `test_cc_nova_tf` |
+| Codex | 뺌(지금) | ① 지금 엔진 길이 `sandbox_mode="danger-full-access"` + 돌고 나서 끊는 그물(`gate.grok_cut`)뿐이다. 끌 옵션은 있다(`--disable shell_tool`·`unified_exec`, `-s read-only`, `--ignore-user-config`·`--ignore-rules`) — 그러나 노바(하네스 소속) 턴은 지금 claude 길(`_read_argv`)만 있어, Codex용 격리 턴과 "셸 없음"을 진짜 Codex로 재 보는 시험이 먼저다 |
+| grok | 뺌(지금) | ① 셸(`run_terminal_command`)이 기본으로 있고 엔진 길은 `--always-approve` + 뒤 그물이다. `--tools`(내장 도구 허락 목록)·`--deny`·`--sandbox`가 있어 끌 길은 있다. ② MCP를 작업 폴더 `.grok/config.toml`로 붙여 사람 `~/.grok` 설정을 안 읽게 할 길이 아직 확인 안 됨 |
+| Kimi Code | 뺌(지금) | ① CLI에 도구를 끄는 옵션이 없다(`--agent-file`로 도구 목록을 줄 수 있는지는 미확인). ② MCP를 작업 폴더 설정 파일로 붙인다 |
+| OpenCode | 뺌(지금) | ① 엔진 설정이 `permission: edit·bash allow`다. 설정 꼴에 도구 끄기(`deny`)가 있어 끌 길은 있지만, 노바용 설정과 시험이 없다 |
+| OpenRouter 채팅 · bash | 뺌 | 도구(MCP)를 못 부른다 — 노바 읽기·tf 도구를 쓸 수 없다 |
+
+- 빠진 넷(Codex·grok·Kimi·OpenCode)은 "못 한다"가 아니라 "노바용 격리 턴 + 실제 CLI로 셸이 실행 전에 막히는지 재는 시험이 아직 없다"이다. 그 일은 Moonlet issue로 따로 연다(PR 본문 참고).
+- 넣으면 `profile.PROFILES["nova"].backends`·`nova_packs.BACKEND`를 넓히고, 노바 새 대화에 에이전트 칩 줄(`agents`)이 둘 이상일 때 저절로 보인다.
 
 - **공통 맥락 층**(`ccengine/common.md`): 모든 에이전트에 맞는 것만 — Moonlet 앱 안에서 돈다·사람이 앱에서 본다·마크다운. 사용자 설정을 안 읽는 에이전트(노바·tf 모듈)에도 들어간다.
   사용자 `context.md`(운영 `<data>/worker`)는 그리핀 사용자 층으로 남긴다 — 패키지로 옮기지 않는다.
@@ -249,3 +267,7 @@ flowchart LR
 - 하네스 도구에 **엔진 읽기 MCP**(`moonlet_nova`, `ccengine/nova_mcp.py`)가 처음 들어왔다. 엔진은 nova 소속에만 이 이름들(`NOVA_TOOLS`)을 허락하고,
   `_read_argv`가 그 MCP 하나만 붙인다(내장 도구는 하네스가 고른 `READ_TOOLS`만 — 그리핀 팩은 없음). 그 밖의 읽기 전용 고정(`dontAsk`·설정·스킬·훅·`TF_*`/`MOONLET_CC_*` env 없음)은 그대로.
 - 서버는 엔진 코드를 import하지 않아 도구 이름을 `nova_packs.NOVA_READ_TOOLS`에 따로 적는다(`test_nova`가 엔진 이름과 맞댄다). 자세한 것은 `CLAUDE.md` "노바".
+- LEADER-934(UX-251): 칸에 `input.model`·`session.band`를 더했다(`NOVA_SLOTS`). 그리핀 팩 하네스 도구에 tf 창구 다섯(`nova_packs.TF_TOOLS`)이 들어간다 —
+  엔진이 (nova, `admin.cc`)에만 허락한다(`profile.NOVA_TF_TARGETS`, `_check_harness(h, scope, target)`·`/v1/hook/tf`의 `profile.tf_allowed`).
+  하네스의 `model`은 기본값이다: 노바 프로필은 `switchable`이라 엔진이 세션 열의 모델·노력을 쓰고, `_send_scoped`가 하네스 모델로 덮지 않는다.
+  tf 모듈 대화는 모델을 바꿀 수 없다(엔진 `set_options`가 거절).

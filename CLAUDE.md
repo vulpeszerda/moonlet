@@ -229,19 +229,34 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 ## 노바 — 메뉴별 AI 도우미 (집주인 지시 LEADER-889, 설계 UX-232)
 
-노바(Nova)는 메뉴마다 붙는 AI 도우미다. 그 메뉴 기능 자체를 말로 묻는다(구글 앱 곳곳의 제미나이 아이콘 같은 느낌). 1차는 그리핀 하나, 읽기 전용.
+노바(Nova)는 메뉴마다 붙는 AI 도우미다. 그 메뉴 기능 자체를 말로 묻는다(구글 앱 곳곳의 제미나이 아이콘 같은 느낌). 지금은 그리핀 하나다.
+그리핀 팩은 세션을 찾아 읽고, tf(moonlet tf·tftf)에 일을 보내고 소식을 읽는다(LEADER-934, 설계 UX-251 — 그리핀 세션과 같은 tf 능력·같은 확인 규칙).
 - **버튼은 메뉴가 직접 넣는다**: 공통 토글·설정이 없다. 메뉴 화면 앱 바 [⋮] 바로 왼쪽에 `NovaButton("<메뉴 키>", onOpen)`(`components/Nova.kt`, 그리핀 홈은 `GriffinList.kt`).
   누르면 늘 새 대화(`admin.cc/new?scope=nova&target=<메뉴 키>`). 대화는 **첫 메시지를 보낼 때** 생긴다 — 눌렀다 나가면 빈 대화가 안 쌓인다.
-- **화면은 그리핀 것을 그대로** 쓴다(공통 채팅 기반, `docs/chat-core.md`). 칸은 tf 모듈 대화와 같다(중지·대기열·세션 ⋮·줄 ⋮·밀어서 보관·보관함 — [+]·모델 칩·브랜치·tf 띠 없음).
-  앱 바 `[←] [노바 문양] 제목 / <메뉴> · 읽기만 해요`(서버 데이터 `glyph: "nova"`). 대화 [⋮]은 이전 대화(그 메뉴의 노바 대화 목록)·새 대화(`nova_packs.menu`).
+- **화면은 그리핀 것을 그대로** 쓴다(공통 채팅 기반, `docs/chat-core.md`). 칸(`chat_plugins.NOVA_SLOTS`)은 tf 모듈 대화 칸(중지·대기열·세션 ⋮·줄 ⋮·밀어서 보관·보관함)
+  + 모델 칩(`input.model`) + tf 진행 띠(`session.band` — 이 대화가 보낸 tf 지시가 있을 때만). 첨부·[+]·브랜치·`!`는 없다.
+  앱 바 `[←] [노바 문양] 제목 / <메뉴>`(서버 데이터 `glyph: "nova"`, 모델은 칩이 보여 준다). 대화 [⋮]은 이전 대화(그 메뉴의 노바 대화 목록)·새 대화(`nova_packs.menu`).
+- **고르는 것**: 모델·노력 — 새 대화 입력창 아랫줄 모델 칩(그리핀 새 세션 부품, 고른 것은 사람·메뉴마다 서버 draft에 6시간)과 대화 모델 칩(그리핀과 같은
+  `options`, 다음 턴부터). 목록은 그리핀 Claude Code 줄에서 "기본" 줄만 노바 기본 `claude-sonnet-5`로 바꾼 것(`nova_packs.choices`, ultracode 뺌).
+  엔진은 세션 열(`cc_sessions.model`·`effort`)의 값으로 돈다 — 메시지마다 싣는 하네스 모델은 고르지 않았을 때의 기본값일 뿐이다(`profile.AgentProfile.switchable`).
+  백엔드는 **Claude 하나**라 에이전트 칩 줄이 없다(둘 이상일 때만 보인다). 다른 백엔드를 뺀 이유는 `docs/chat-core.md` "노바 백엔드 표".
 - **소속**: 엔진 표 9 `cc_session_scopes`에 scope `nova`, target = 메뉴 키(`admin.cc`). `cc_sessions`는 바꾸지 않는다. 엔진 목록 기본이 griffin이라
   그리핀 홈·목록·찾기·뱃지·알림에 안 섞인다. 엔진 동시 실행 한도(`max_running`)는 그리핀·tf 모듈 대화와 나눠 쓰고, `/v1/health`의 도는 턴·업데이트 대기(`agent_updates.turns`)는 노바 턴도 센다.
 - **팩**(`server/moonlet_server/nova_packs.py` `PACKS`): 메뉴 하나 = 시스템 프롬프트 + 도구 묶음 + 안내 글. 팩 더하기 = 한 줄. 목록·새 대화·열기·턴마다 하네스는 `nova.py`
   (tf 모듈 대화의 `tf_chat.py`와 같은 꼴). 플러그인 등록은 `chat_plugins.PLUGINS`의 `nova`. 볼 수 있는 사람 = 그 메뉴를 볼 수 있는 사람(그리핀은 집주인만) — 열기·목록·보내기마다 서버가 다시 본다.
-- **그리핀 팩 도구(1차, 읽기만)**: 엔진 MCP `moonlet_nova`(`ccengine/nova_mcp.py`) — `find_sessions`(제목·레포·대화 글 찾기) · `read_session` · `session_status`(답하는 중·줄 섬·질문 대기·안 본 세션) · `list_schedules`.
-  엔진 DB를 SQLite 읽기 전용(`mode=ro`)으로 열고, 대상은 늘 griffin 소속(노바·tf 모듈 대화는 안 나온다). 엔진은 nova 소속 하네스에만 이 도구를 허락하고, 붙는 MCP는 이것 하나(`--strict-mcp-config`)·내장 도구 없음(`--tools ""`)·`dontAsk`.
-  막은 것: 파일 읽기·고치기 · 명령 실행 · tf 전송 · 세션 열기·보관 · 예약 등록(쓰기 팩은 2차). 모델은 Sonnet 5(`claude-sonnet-5`, Leader 결정).
-- 시험: `tests/test_nova.py`(서버·엔진·읽기 도구) · 앱 `NovaTest`(홈 버튼·문양 색·대비·대화 앱 바·[⋮]).
+- **그리핀 팩 도구**: 엔진 MCP `moonlet_nova`(`ccengine/nova_mcp.py`) — `find_sessions`(제목·레포·대화 글 찾기) · `read_session` · `session_status`(답하는 중·줄 섬·질문 대기·안 본 세션) · `list_schedules`.
+  엔진 DB를 SQLite 읽기 전용(`mode=ro`)으로 열고, 대상은 늘 griffin 소속(노바·tf 모듈 대화는 안 나온다).
+  + tf 창구 `moonlet_tf` 다섯(send·show·inbox·answer·cancel — 그리핀 세션과 같은 `tf_mcp.py`). 기본은 moonlet tf, tftf는 `instance="tftf"`.
+  send·answer는 초안을 대화에 보이고 집주인 확인 말(`owner_said`, 원문)이 있어야 나간다(LEADER-753·769, 확인 카드 없음). 경유는 `--via="노바 대화 N"`,
+  파일은 못 붙인다(엔진이 거절). 보고·결정은 그 노바 대화로 돌아온다(그리핀과 같은 깨우기 — 엔진을 다시 켠 뒤 메시지가 없어 하네스가 없으면 알림만 남긴다).
+  tf 규칙 맥락은 `ccengine/tf_rules.md`(tf 도구를 실은 턴에만 프로필 맥락 층에 붙는다).
+  막은 것: 파일 읽기·고치기 · 명령 실행 · 세션 열기·보관 · 예약 등록.
+- **권한 경계**(엔진이 판정 — 화면만 숨기지 않는다):
+  - `_check_harness(h, scope, target)`: 실을 수 있는 도구 = `READ_TOOLS` + (nova면 `NOVA_TOOLS`) + (**nova이고 target이 `profile.NOVA_TF_TARGETS` = `admin.cc`**일 때만 `TF_TOOLS`). 그 밖 노바 팩·tf 모듈 대화가 tf 도구를 실으면 `bad_harness`.
+  - 턴(`_read_argv`): 격리 그대로(`--strict-mcp-config`·`--setting-sources ""`·`--restricted`·`--disable-slash-commands`·`--tools`는 읽기 셋 안·`dontAsk`·훅·스킬 없음).
+    MCP는 `moonlet_nova` + (tf 도구를 실었을 때만) `moonlet_tf`. env는 tf 도구를 실은 턴에만 `MCP_ENV` 넷(`MOONLET_CC_URL·HOOK_TOKEN·SESSION·TURN`) — 물려받은 `TF_*`·나머지 `MOONLET_CC_*`는 늘 뺀다.
+  - `/v1/hook/tf`(`tflink.tool`): 부른 세션이 griffin이거나 (nova, admin.cc)일 때만(`profile.tf_allowed`). 그 밖 소속은 훅 토큰이 있어도 거절.
+- 시험: `tests/test_nova.py`(서버·엔진·읽기 도구) · `tests/test_cc_nova_tf.py`(tf 권한 경계·모델·노력·env) · 앱 `NovaTest`(홈 버튼·문양 색·대비·대화 앱 바·모델 칩·[⋮]).
 
 ## tf 모니터링 (`tf`)
 

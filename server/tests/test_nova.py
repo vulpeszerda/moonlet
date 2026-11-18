@@ -28,9 +28,13 @@ NOVA_TOOLS = list(nova_mcp.TOOLS)
 
 
 def test_server_pack_names_the_same_read_tools_as_the_engine():
-    """서버는 엔진 코드를 import하지 않아(test_cc.test_server_does_not_import_engine) 도구 이름을 따로 적는다 — 둘이 같아야 엔진이 받는다."""
+    """서버는 엔진 코드를 import하지 않아(test_cc.test_server_does_not_import_engine) 도구 이름을 따로 적는다 — 둘이 같아야 엔진이 받는다.
+    그리핀 팩은 읽기 도구 + tf 창구 다섯(LEADER-934 — 엔진이 nova·admin.cc에만 허락한다, test_cc_nova_tf)."""
+    from moonlet_server.ccengine import profile
     assert list(nova_packs.NOVA_READ_TOOLS) == NOVA_TOOLS
-    assert nova_packs.pack("admin.cc").tools == nova_packs.NOVA_READ_TOOLS
+    assert nova_packs.TF_TOOLS == profile.TF_TOOLS
+    assert nova_packs.pack("admin.cc").tools == nova_packs.NOVA_READ_TOOLS + nova_packs.TF_TOOLS
+    assert set(profile.NOVA_TF_TARGETS) <= set(nova_packs.PACKS)
 
 
 def _nova(sid, title, status, ago, target="admin.cc", **kw):
@@ -54,10 +58,22 @@ def test_list_new_and_start_open_nova_with_griffin_read_pack(env):
     client, _ = env
     owner = login(client, OWNER)
     e = engine(client, IDLE, RUNNING, ARCHIVED, fx.TF_CHAT_RUNNING)
-    # 새 대화(버튼을 누르면 늘 여기): 제목 '노바' · 문양 · 보내기만 · 소속을 실어 연다
+    # 새 대화(버튼을 누르면 늘 여기): 제목 '노바' · 문양 · 아래 줄 메뉴 이름만 · 입력창 아랫줄 모델 칩 · 소속을 실어 연다(UX-251)
     d = client.get("/api/cc/new", params=P, headers=owner).json()
-    assert (d["title"], d["subtitle"], d["glyph"], d["start"]) == ("노바", "그리핀 · 읽기만 해요", "nova", P)
-    assert d["composer"] == {"placeholder": "메시지를 적어요"} and d["greeting"]["title"] == "노바에게 물어봐요"
+    assert (d["title"], d["subtitle"], d["glyph"], d["start"]) == ("노바", "그리핀", "nova", P)
+    assert d["greeting"] == {"title": "노바에게 물어봐요", "icon": "chat",
+                             "note": "그리핀 세션을 찾고, tf에 일을 맡기거나 소식을 읽어요\ntf에 보내거나 답하기 전엔 먼저 물어봐요"}
+    assert (d["agents"], d["agent"], d["draft"]) == ([], "claude", True)  # 허락된 백엔드가 Claude 하나라 에이전트 칩 줄 없음
+    [chip] = d["composer"]["tools"]
+    assert (chip["type"], chip["model"], chip["effort"], chip["op"]) == ("model", "claude-sonnet-5", "", "draft")
+    assert [c["id"] for c in chip["choices"]] == ["claude-sonnet-5", "opus", "sonnet", "haiku"] and "max" in chip["efforts"]
+    assert {"attach", "plus"}.isdisjoint(d["composer"])  # 첨부·[+]는 그대로 없다
+    # 모델 칩에서 고르면(draft) 첫 메시지에 실린다
+    from test_cc import action
+    assert action(client, owner, "admin.cc/new", "draft", params=P, args={"model": "opus"}, form={"backend": "claude"}).status_code == 200
+    assert action(client, owner, "admin.cc/new", "draft", params=P, args={"effort": "high"}, form={"backend": "claude"}).status_code == 200
+    chip = client.get("/api/cc/new", params=P, headers=owner).json()["composer"]["tools"][0]
+    assert (chip["model"], chip["effort"]) == ("opus", "high")
     assert not [c for c in e.calls if c[0] == "create_session"], "새 대화 화면만 열어서는 대화가 생기지 않는다(첫 메시지 때)"
     # 이전 대화: 이 메뉴의 노바 대화만(tf 모듈 대화·그리핀 세션 없음)
     d = client.get("/api/cc/list", params=P, headers=owner).json()
@@ -69,17 +85,22 @@ def test_list_new_and_start_open_nova_with_griffin_read_pack(env):
     # 그리핀 홈·목록에는 노바 대화가 없다
     home = client.get("/api/cc/list", params={"v": 4}, headers=owner).json()
     assert not {41, 42, 43} & {s["id"] for s in home["sessions"]}
-    # 첫 메시지 → 엔진 세션: nova 소속 · 메뉴 키 target · 그리핀 팩 하네스(읽기 도구만, Sonnet 5)
-    r = client.post("/api/cc/sessions", json={"text": "버튼 색 얘기한 세션 찾아줘", "cid": "n1", **P}, headers=owner)
+    # 첫 메시지 → 엔진 세션: nova 소속 · 메뉴 키 target · 그리핀 팩 하네스(읽기 도구 + tf 창구, 기본 Sonnet 5) · 고른 모델·노력
+    r = client.post("/api/cc/sessions", json={"text": "버튼 색 얘기한 세션 찾아줘", "cid": "n1", "backend": "claude", **P}, headers=owner)
     assert r.status_code == 200, r.text
     [(_, repo_id, text, files, extra)] = [c for c in e.calls if c[0] == "create_session"]
     assert (repo_id, files, extra["scope"], extra["target"]) == (0, [], "nova", "admin.cc")
+    assert (extra["backend"], extra["model"], extra["effort"]) == ("claude", "opus", "high")
     h = extra["harness"]
-    assert (h["tools"], h["model"]) == (NOVA_TOOLS, "claude-sonnet-5") and Path(h["cwd"]).is_dir()
-    assert "너는 노바다" in h["prompt"] and "moonlet://griffin/" in h["prompt"]
-    # 없는 메뉴 · 파일 첨부는 거절
+    assert (h["tools"], h["model"]) == (NOVA_TOOLS + list(nova_packs.TF_TOOLS), "claude-sonnet-5") and Path(h["cwd"]).is_dir()
+    assert "너는 노바다" in h["prompt"] and "moonlet://griffin/" in h["prompt"] and "owner_said" in h["prompt"]
+    # 보냈으니 고른 것은 잊는다 — 다음 새 대화는 기본(Sonnet 5 · 기본 노력)
+    chip = client.get("/api/cc/new", params=P, headers=owner).json()["composer"]["tools"][0]
+    assert (chip["model"], chip["effort"]) == ("claude-sonnet-5", "")
+    # 없는 메뉴 · 파일 첨부 · Claude 밖 백엔드는 거절
     assert client.get("/api/cc/new", params={**P, "target": "admin.nope"}, headers=owner).status_code == 400
     assert client.post("/api/cc/sessions", json={"text": "이거", "files": ["st_1-a.png"], **P}, headers=owner).status_code == 400
+    assert client.post("/api/cc/sessions", json={"text": "이거", "backend": "codex", **P}, headers=owner).status_code == 400
 
 
 def test_family_member_cannot_open_or_list_nova(env):
@@ -100,20 +121,28 @@ def test_session_view_has_nova_bar_menu_and_send_carries_pack_harness(env):
     owner = login(client, OWNER)
     e = engine(client, IDLE, RUNNING)
     v = client.get("/api/cc/sessions/41", headers=owner).json()
-    # 앱 바: [문양] 대화 제목 / '그리핀 · 읽기만 해요'(쉬는 중엔 상태 글 없이), 답하는 중이면 앞에 상태
-    assert (v["title"], v["subtitle"], v["glyph"]) == ("버튼 색 얘기한 세션 찾아줘", "그리핀 · 읽기만 해요", "nova")
-    assert client.get("/api/cc/sessions/42", headers=owner).json()["subtitle"] == "답하는 중 · 그리핀 · 읽기만 해요"
+    # 앱 바: [문양] 대화 제목 / '그리핀'(쉬는 중엔 상태 글 없이), 답하는 중이면 앞에 상태 — 읽기 전용 글은 지웠다(UX-251)
+    assert (v["title"], v["subtitle"], v["glyph"]) == ("버튼 색 얘기한 세션 찾아줘", "그리핀", "nova")
+    assert client.get("/api/cc/sessions/42", headers=owner).json()["subtitle"] == "답하는 중 · 그리핀"
     # [⋮]: 이전 대화(이 메뉴 노바 목록) · 새 대화 — 둘 다 아이콘·안내 한 줄
     assert [(i["icon"], i["title"], i["do"]) for i in v["menu"]] == [
         ("history", "이전 대화", {"route": "admin.cc", "params": P}), ("add", "새 대화", {"route": "admin.cc/new", "params": P})]
     assert all(i["note"] for i in v["menu"])
-    # 입력창: 보내기·대기열·중지만 · 칩 줄·tf 띠 없음(tf 모듈 대화와 같은 칸)
+    # 입력창: 보내기·대기열·중지 + 아랫줄 모델 칩(그리핀 대화와 같은 칩, 다음 턴부터) · 첨부·[+]·`!`·칩 줄 없음.
+    # tf 띠는 이 대화가 보낸 tf 지시가 있을 때만(이 대화는 없다 — 칸은 열려 있다)
     c = v["composer"]
-    assert (c["attach"], c["tools"], c["plus"], c["bang"]) == (None, None, [], False) and v["chips"] == [] and v["band"] is None
+    assert (c["attach"], c["plus"], c["bang"]) == (None, [], False) and v["chips"] == [] and v["band"] is None
+    [chip] = c["tools"]
+    assert (chip["type"], chip["model"], "op" in chip) == ("model", "claude-sonnet-5", False)  # 고른 값은 대화의 options로
+    assert chip["choices"][0]["id"] == "claude-sonnet-5" and chip["label"]
     r = client.post("/api/cc/sessions/41/op/send", json={"args": {"text": "그 세션 대화도 읽어 줘", "cid": "m1"}}, headers=owner)
     assert r.status_code == 200, r.text
     [send] = [x for x in e.calls if x[0] == "send"]
-    assert send[1:5] == (41, "그 세션 대화도 읽어 줘", [], "m1") and send[5]["harness"]["tools"] == NOVA_TOOLS
+    assert send[1:5] == (41, "그 세션 대화도 읽어 줘", [], "m1") and send[5]["harness"]["tools"] == NOVA_TOOLS + list(nova_packs.TF_TOOLS)
+    # 모델 칩: 그리핀과 같은 options 명령
+    r = client.post("/api/cc/sessions/41/op/options", json={"args": {"model": "haiku", "effort": "low"}}, headers=owner)
+    assert r.status_code == 200, r.text
+    assert [x for x in e.calls if x[0] == "set_options"][-1][1:] == (41, {"model": "haiku", "effort": "low"})
     # 그리핀 대화 화면에는 문양·노바 메뉴가 없다
     g = client.get("/api/cc/sessions/3", headers=owner).json()
     assert "glyph" not in g and "history" not in [i["icon"] for i in g["menu"]]

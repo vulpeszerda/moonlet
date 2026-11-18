@@ -755,4 +755,4 @@ class FakeEngine:
         self._go("set_options", sid, fields)
         if fields.get("effort") not in (None, "", "low", "medium", "high", "xhigh", "max"):
             raise EngineError("bad_effort", "effort는 low·medium·high·xhigh·max 중 하나예요", 400)
-        return next(s for s in [*SESSIONS, CHAT_SESSION, OPENCODE_SESSION] if s["id"] == sid)
+        return next(s for s in [*SESSIONS, CHAT_SESSION, OPENCODE_SESSION, *getattr(self, "scoped_", [])] if s["id"] == sid)

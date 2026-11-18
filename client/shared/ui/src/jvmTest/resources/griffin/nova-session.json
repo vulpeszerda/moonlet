@@ -2,7 +2,7 @@
  "v": 1,
  "id": 41,
  "title": "버튼 색 얘기한 세션 찾아줘",
- "subtitle": "그리핀 · 읽기만 해요",
+ "subtitle": "그리핀",
  "status": {
   "label": "",
   "tone": "human"
@@ -17,7 +17,83 @@
   "hint": null,
   "disabled": false,
   "attach": null,
-  "tools": null,
+  "tools": [
+   {
+    "type": "model",
+    "label": "기본 · sonnet 5",
+    "model": "claude-sonnet-5",
+    "effort": "",
+    "choices": [
+     {
+      "id": "claude-sonnet-5",
+      "name": "기본 · sonnet 5",
+      "note": "노바 기본값",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     },
+     {
+      "id": "opus",
+      "name": "opus",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ],
+      "effort_default": "medium",
+      "note": "복잡한 작업과 일상 업무"
+     },
+     {
+      "id": "sonnet",
+      "name": "sonnet",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ],
+      "effort_default": "medium",
+      "note": "간단한 작업에 효율적"
+     },
+     {
+      "id": "haiku",
+      "name": "haiku",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ],
+      "effort_default": "medium",
+      "note": "가장 빠른 답"
+     }
+    ],
+    "efforts": {
+     "": "기본",
+     "low": "낮음",
+     "medium": "중간",
+     "high": "높음",
+     "xhigh": "매우 높음",
+     "max": "최대"
+    },
+    "effort_shown": "기본",
+    "effort_locked": null,
+    "effort_base": "모델마다 정해진 기본값",
+    "note": "고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요."
+   }
+  ],
   "plus": [],
   "stop": false,
   "queues": false,
