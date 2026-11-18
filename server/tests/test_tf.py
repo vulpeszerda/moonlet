@@ -360,7 +360,7 @@ def test_claude_line_on_node_screen(env):
     (found, body) = node_claude(owner)
     [(at, (head, lines))] = found
     assert lines == [(f"5시간 세션 한도 — {kst_hm(now + 3600)}에 다시 시작", "blocked")]
-    assert at == 1 and any(n.get("label") == "새 지시 보내기" for n in walk(body[2]))
+    assert at == 1  # 상태 줄 바로 아래
     assert head == "Claude 남은 사용량 · 3분 전 기준"
     # 평소에는 남은 %
     write_quota(bin_dir, {"windows": [
@@ -482,15 +482,15 @@ def test_invalid_ids_and_readonly_nodes_are_rejected(env):
     assert "새 지시" not in sub and "ack" not in sub
 
 
-def test_send_button_is_at_top_of_node_screen(env):
+def test_send_button_is_node_screen_fab(env):
     client, _ = env
     owner = login(client, OWNER)
-    body = screen(client, owner, "tf/node", node="tftf:/").json()["body"]
-    labels = [[n.get("label") for n in walk(line) if n.get("type") == "button"] for line in body]
-    at = [i for i, ls in enumerate(labels) if "새 지시 보내기" in ls]
-    assert at == [1]  # 엔진 상태 줄 바로 아래 한 번만 — 통계·목록보다 위
-    sub = screen(client, owner, "tf/node", node="tftf:/DV").json()["body"]
-    assert not any(n.get("label") == "새 지시 보내기" for n in walk(sub))
+    page = client.post("/api/ui/screen", json={"route": "tf/node", "params": {"node": "tftf:/"}}, headers=owner | CHAT_UI).json()
+    assert page["fab"]["label"] == "새 지시 보내기"
+    assert page["fab"]["action"] == {"type": "navigate", "route": "tf/send", "params": {"node": "tftf:/"}}
+    assert not any(n.get("label") == "새 지시 보내기" for n in walk(page["body"]))  # 본문에는 다시 두지 않는다
+    sub = client.post("/api/ui/screen", json={"route": "tf/node", "params": {"node": "tftf:/DV"}}, headers=owner | CHAT_UI).json()
+    assert "fab" not in sub and not any(n.get("label") == "새 지시 보내기" for n in walk(sub["body"]))
 
 
 def _section_titles(body):

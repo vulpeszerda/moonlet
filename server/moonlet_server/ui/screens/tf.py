@@ -705,8 +705,6 @@ def node_screen(ctx: UiContext) -> dict:
         # 멈춤이 한도 때문인지 보이게(issue #129). 맥 한 대의 모든 tf가 같은 계정이라 하위 tf에도 같은 값(LEADER-662).
         # Claude 계정은 집주인 것이라 집주인에게만(접근을 받은 가족은 안 본다)
         ctx.user.is_owner and keyed(_claude_line([board]), "claude"),
-        # 가장 자주 하는 일이라 스크롤 없이 보이게 상태 줄 바로 아래에 둔다(issue #43)
-        not readonly and keyed(button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send", width="fill"), "send"),
         keyed(_stats(node, board), "stats"),
         # 순서는 사람 기준(issue #139): 내가 답할 것 → 내가 읽을 것 → 내가 시킨 일 → 모듈 안
         not readonly and asks and keyed(_section("의견이 필요해요", len(asks), alert=True), "asks-head"),
@@ -743,6 +741,9 @@ def node_screen(ctx: UiContext) -> dict:
         ], key="children"),
         actions=_node_menu(ctx, node),
         topics=[f"tf:{node.id}"],
+        # 가장 자주 하는 일이라 스크롤과 상관없이 늘 보이게 떠 있는 버튼으로(issue #43 → 집주인 지시 fab)
+        # 렌더러 2 이하 앱에는 compat이 본문 맨 위로 낮추니 key를 붙여 둔다
+        fab=None if readonly else keyed(button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send"), "send"),
         bg=GROUPED,
     )
 
