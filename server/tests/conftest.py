@@ -25,6 +25,13 @@ def _no_real_vault(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_sentry(monkeypatch):
+    # server/.env(운영 server.env로의 symlink)에는 진짜 Sentry DSN이 있다. 시험이 일부러 낸 예외가 운영 Sentry에
+    # production으로 쌓이지 않게 DSN을 비운다(#717). env가 .env 파일보다 앞선다. 연동 시험은 test_crash_report.py가 따로 한다.
+    monkeypatch.setenv("MOONLET_SENTRY_DSN", "")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_release_repo(monkeypatch):
     # 기본값은 이 체크아웃이다. 시험이 진짜 GitHub에서 fetch하지 않게 끄고, test_release_queue.py만 임시 저장소를 준다.
     monkeypatch.setenv("MOONLET_RELEASE_REPO", "")
