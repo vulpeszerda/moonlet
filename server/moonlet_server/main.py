@@ -11,6 +11,7 @@ from .bootstrap import seed
 from .cc import CcWatcher, EngineClient
 from .claude_login import ClaudeLoginManager
 from .config import Settings, get_settings
+from .crash_report import init_sentry
 from .db import Database
 from .messaging import Messenger
 from .notices import NoticeBoard
@@ -61,6 +62,7 @@ def create_app(
     push_sender: PushSender | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    init_sentry(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
