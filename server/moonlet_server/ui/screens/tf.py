@@ -63,7 +63,8 @@ LONG_TEXT = 8  # 접어 둘 때 보여 줄 줄 수(한 줄짜리 글)
 MD_BLOCKS = 8  # 접어 둘 때 보여 줄 마크다운 블록 수
 RUN_REF = re.compile(r"\bR-\d+\b")
 # 화면에는 모듈 주소(/AU) 대신 한글 이름을 쓴다. 모듈 이름은 tf 모듈 설명(manifest summary)의 " — " 앞부분.
-SPECIAL_ADDRS = {"@up": "나", "@up:AU": "나(감사 직통)", "@outer": "나", "@engine": "엔진", "@timer": "정기 일정"}
+SPECIAL_ADDRS = {"@up": "나", "@up:AU": "나(감사 직통)", "@outer": "나", "@engine": "엔진", "@timer": "정기 일정",
+                 "@await": "자동 대기"}
 NAME_TTL = 300
 _NAMES: dict[str, tuple[float, dict[str, str]]] = {}  # 노드 → (저장 시각, 주소 → 이름)
 # 새 지시에 붙이는 사진·파일(moonlet #45). 앱이 base64로 올린다. 종류는 가리지 않는다(LEADER-469 — tf가 이름으로 형식을 정한다).
@@ -366,7 +367,8 @@ def _step_from(board: dict, members: list[tuple[dict, dict | None]], node: tf.No
     else:
         line = f"{who} 차례를 기다려요 · {_title_of(x)}"
     return {"text": line, "stalled": _stall(board, names, members, x, m, node), "human": False,
-            "working": x["status"] == "doing", "wake": wake, "fyi": fyi_only, "id": x["id"]}
+            "working": x["status"] == "doing", "wake": wake, "fyi": fyi_only, "id": x["id"], "to": x["to"],
+            "at": x.get("progress_at") or x.get("updated_at")}
 
 
 def _stall(board: dict, names: dict[str, str], members: list[tuple[dict, dict | None]], x: dict, m: dict | None,
@@ -1545,7 +1547,7 @@ def _thread_bubble(entry: dict, names: dict[str, str]):
 
 
 def _blocker_row(ctx: UiContext, node: tf.Node, b: dict, names: dict[str, str]):
-    """블로커 한 줄 — 제목·상태를 보여 주고 누르면 그 티켓으로."""
+    """블로커 한 줄 — 제목·상태를 보여 주고 누르면 그 티켓으로. 처리 중/대기는 알약이 말하니 메타에는 담당만(DV-1152)."""
     bid = str(b.get("blocker_id") or b.get("id") or "")
     try:
         info = _cli(ctx).show(node, bid)
@@ -1553,7 +1555,9 @@ def _blocker_row(ctx: UiContext, node: tf.Node, b: dict, names: dict[str, str]):
         info = {}
     status = info.get("status") or ("done" if b.get("resolved_at") else "todo")
     title = _ticket_title(info) if info else bid
-    when = f"{_ago(b['resolved_at'])}에 풀림" if b.get("resolved_at") else f"{_who(names, info.get('to_addr', ''))} 처리 대기"
+    ago = _ago(b.get("resolved_at"))
+    when = (("방금 끝남" if ago == "방금" else f"{ago}에 끝남") if b.get("resolved_at")
+            else f"{_who(names, info.get('to_addr', ''))} 담당")
     return _row_item(
         column(
             row(_status_pill(status), text(f"{bid} · {when}", style="label_small", color="on_surface_variant", max_lines=1), spacing="sm", align="center"),
@@ -1644,45 +1648,67 @@ def _attachment_nodes(ctx: UiContext, node: tf.Node, attachments: list[dict]) ->
     return out
 
 
-def _ticket_wait(ctx: UiContext, node: tf.Node, t: dict, waiting: list) -> dict:
-    """티켓 상세의 상태 알약과, 아직 todo면 왜 기다리는지 한 줄(issue #192, DV-368) — 흐름 줄(_step_from)과
-    같은 기준이라 서로 어긋나지 않는다. 블로커가 남은 todo는 회색 '하위 일 기다림', 사슬이 정말 멈췄을 때
-    (모듈 멈춤·엔진 꺼짐·사용량 한도, LEADER-879)만 빨강 '막힘'(LEADER-383). '처리 중'은 진행 카드가 이미 있어 이유
-    줄은 빼고 알약만 돌려준다. {"pill": 알약 노드, "text": 이유 한 줄 또는 None}"""
-    if t["status"] != "todo":
-        return {"pill": _status_pill(t["status"]), "text": None}
-    board = _tf(_cli(ctx).board, node)
-    entry = next((x for m in board["modules"] for k in OPEN + ("blocked",) for x in m[k] if x["id"] == t["id"]), None)
-    step = _step(board, entry, node) if entry else None
-    stalled = bool(step and step["stalled"])
-    pill = _pill("막힘", "blocked") if stalled else _status_pill("blocked" if waiting else "todo")
-    if not step:
-        return {"pill": pill, "text": None}
-    if stalled:
-        return {"pill": pill, "text": f"막힘: {step['stalled']}"}
-    # 차례인 티켓이 바로 아래 '기다리는 티켓' 카드에 이미 있으면 같은 말을 이름표 없이 되풀이할 뿐이라 뺀다(LEADER-496).
-    # 남길 때(사슬이 더 깊어 카드에 없는 티켓이 차례, 알림 대기)는 무엇을 말하는 줄인지 앞에 붙인다
-    if step["id"] in {b.get("blocker_id") for b in waiting} and not step.get("fyi"):
-        return {"pill": pill, "text": None}
-    return {"pill": pill, "text": ("대기 이유: " if step["id"] == t["id"] else f"지금 차례: {step['id']} · ") + step["text"]}
-
-
-def _now_card(t: dict, waiting: list):
-    """'지금 하는 일' 카드 — 모듈이 남긴 progress가 먼저. 없고 아직 안 끝난 블로커가 있으면 그 티켓을 기다린다는
-    자동 문구를 흐린 글씨와 '자동' 표시로(LEADER-583: progress 없이 하위 티켓만 기다리면 카드가 사라졌다). 둘 다 없으면 None."""
-    if t.get("progress"):
-        lines, label, color = [t["progress"]], f"지금 하는 일 · {_ago(t.get('progress_at'))}", None
-    elif waiting:
-        lines = [f"{b.get('blocker_id')} 처리 기다리는 중" for b in waiting]
-        label, color = "지금 하는 일 · 자동", "on_surface_variant"
+def _deeper_row(node: tf.Node, step: dict, names: dict[str, str]):
+    """상태 카드 끝 줄 — 기다리는 티켓보다 사슬 더 아래에서 지금 움직이는 곳(DV-368). 누르면 그 티켓으로.
+    자동 대기(@await)는 명령(`await: bash …`)이 사람에게 뜻이 없어 무엇을 하는지만 쓴다(DV-1152)."""
+    if step.get("to") == "@await":
+        when = _ago(step.get("at"))
+        line = "자동 대기 중 · 조건이 맞으면 저절로 이어져요" + (f" · {when}" if when else "")
     else:
-        return None
-    return row(
-        _dot("live" if color is None else "idle"),
-        column(*[text(x, style="body_medium", font_weight="medium", color=color) for x in lines],
-               text(label, style="label_small", color="on_surface_variant"), spacing="none", weight=1),
-        spacing="md", align="center", bg="accent_soft", radius="lg", padding=["md", "lg"], width="fill",
+        line = f"{step['id']} · {step['text']}"
+    return _row_item(
+        text(f"그 아래에서 지금: {line}", style="body_small", color="on_surface_variant", weight=1),
+        _chevron(),
+        click=navigate("tf/ticket", node=node.id, t=step["id"]),
     )
+
+
+def _state_card(ctx: UiContext, node: tf.Node, t: dict, names: dict[str, str], waiting: list, waiting_cards: list,
+                answerable: bool):
+    """티켓 상세의 '상태' 카드(LEADER-894, DV-1152): 상태 알약 + 한 문장 풀이, 그 아래 기다리는 티켓 줄과
+    사슬 더 아래에서 지금 움직이는 곳. 같은 블로커를 머리 알약·'지금 하는 일' 카드·대기 이유 줄·'기다리는 티켓' 묶음으로
+    네 번 말하던 것을 여기 한 번으로 모았다(LEADER-496). 판정은 흐름 줄(_step_from)과 같은 기준 — 블로커가 남은 todo는 회색
+    '하위 일 기다림', 사슬이 정말 멈췄을 때(모듈 멈춤·엔진 꺼짐·사용량 한도, LEADER-879)만 빨강 '막힘'(LEADER-383).
+    처리 중이면 progress가 '지금 하는 일'이다(LEADER-583)."""
+    who = _who(names, t["to_addr"])
+    # 아직 기다리는 블로커는 열린 티켓이면 어느 상태든 여기 한 곳에만 있다(스레드에는 카드가 없으니 빼면 화면에서 사라진다)
+    status, sub, color, below = t["status"], None, None, list(waiting_cards) if t["status"] in OPEN else []
+    if status not in OPEN:
+        when = _ago(t.get("updated_at"))
+        pill, say = _status_pill(status), "방금 끝났어요" if when == "방금" else f"{when}에 끝났어요" if when else "끝났어요"
+    elif t["to_addr"] in HUMAN_ADDRS:
+        pill, say = _pill("내 답 기다림", "human"), "맨 아래 답하기 칸에서 답해 주세요" if answerable else "사람의 답을 기다려요"
+    elif status == "doing":
+        when = _ago(t.get("progress_at") or t.get("started_at") or t.get("updated_at"))
+        pill = _status_pill("doing")
+        say = md.plain(t["progress"]) if t.get("progress") else f"{who}{_josa(who, '이')} 처리하고 있어요"
+        sub = "지금 하는 일" + (f" · {when}" if when else "")
+    else:
+        board = _tf(_cli(ctx).board, node)
+        entry = next((x for m in board["modules"] for k in OPEN + ("blocked",) for x in m[k] if x["id"] == t["id"]), None)
+        step = _step(board, entry, node) if entry else None
+        if step and step["stalled"]:
+            pill, say, color = _pill("막힘", "blocked"), step["stalled"], "status_blocked_text"
+        elif waiting:
+            pill = _status_pill("blocked")
+            if t.get("progress"):
+                when = _ago(t.get("progress_at"))
+                say, sub = md.plain(t["progress"]), f"{who} 메모" + (f" · {when}" if when else "")
+            else:
+                n = len(waiting)
+                say = ("아래 티켓이" if n == 1 else f"아래 티켓 {n}개가 모두") + f" 끝나면 {who}{_josa(who, '이')} 이어서 처리해요"
+        else:
+            pill, say = _status_pill("todo"), step["text"] if step else f"{who} 차례를 기다려요"
+        # 차례 티켓이 바로 위 블로커 줄에 이미 있으면 같은 말이라 뺀다(LEADER-496)
+        if waiting and step and step["id"] not in {b.get("blocker_id") for b in waiting} | {t["id"]}:
+            below.append(_deeper_row(node, step, names))
+    head = row(
+        pill,
+        column(text(say, style="body_medium", color=color),
+               sub and text(sub, style="label_small", color="on_surface_variant"), spacing="none", weight=1),
+        spacing="sm", align="top", width="fill", padding=["md", "md"],
+    )
+    return _group(head, *below)
 
 
 def _ticket_title(t: dict) -> str:
@@ -1791,9 +1817,11 @@ def ticket_screen(ctx: UiContext) -> dict:
     # 키보드가 올라오면 앱이 입력 바를 키보드 위로 올리고 마지막 글을 따라 내린다(Composer.kt StickToBottom).
     chat = ctx.client_version >= COMPOSER_RENDERER
     entry_node = _thread_bubble if chat else _thread_entry
-    # 블로커는 걸린 시각에 스레드 항목으로 끼운다(엔진의 "블로커 X가 걸려…" 기록은 이 항목이 대신한다).
+    # 아직 기다리는 블로커 카드는 상태 카드에만 — 스레드에는 엔진 원래 기록 한 줄을 그대로 둔다(같은 카드 두 번, DV-1152).
+    # 끝난 블로커는 걸린 시각에 '기다린 티켓' 카드로 끼운다(엔진의 "블로커 X가 걸려…" 기록은 이 항목이 대신한다).
     cards = [_blocker_row(ctx, node, b, names) for b in blockers]
-    placed = [(b, card, *_blocked_at(b, thread)) for b, card in zip(blockers, cards)]
+    waiting_cards = [card for b, card in zip(blockers, cards) if not b.get("resolved_at")]
+    placed = [(b, card, *_blocked_at(b, thread)) for b, card in zip(blockers, cards) if b.get("resolved_at")]
     replaced = {seq for *_, seq in placed if seq is not None}
     timeline = sorted(
         [(e["at"] if isinstance(e.get("at"), (int, float)) else 0.0, entry_node(e, names))
@@ -1824,7 +1852,6 @@ def ticket_screen(ctx: UiContext) -> dict:
 
     # 제목을 누르면 번호 복사(moonlet #156 — 줄마다 붙던 복사 버튼 대신). 제목 없는 옛 티켓은 보낸 이 줄에. copy를 모르는 옛 앱에는 click 없음
     copy_id = copy(tid, f"{tid} 복사했어요") if ctx.client_version >= COPY_RENDERER else None
-    wait = _ticket_wait(ctx, node, t, waiting) if is_open and t["to_addr"] not in HUMAN_ADDRS else {"pill": _status_pill(t["status"]), "text": None}
     # 드물게 쓰는 동작이라 작은 글자 버튼으로(LEADER-191). 대화창 모양에서는 스레드와 입력 바 사이가 아니라 티켓 정보 끝에
     griffin = _griffin_button(ctx, node, t)
     # 그리핀에서 이어 얘기하기(AR-32 4.6): 이 지시를 그 tf 폴더의 새 그리핀 대화로 잇는다(집주인 · 렌더러 12 · 루트 노드, LEADER-688)
@@ -1865,32 +1892,24 @@ def ticket_screen(ctx: UiContext) -> dict:
     return screen(
         tid,
         column(
-            row(_kind_pill(t["kind"]), wait["pill"],
-                _priority_pill(t["priority"]), spacing="xs", wrap=True),
+            # 상태 알약은 '상태' 카드로 옮겼다(DV-1152) — 머리에는 종류·우선순위만
+            row(_kind_pill(t["kind"]), _priority_pill(t["priority"]), spacing="xs", wrap=True),
             title and text(title, style="title_large" if len(title) <= 60 else "title_medium", font_weight="semibold",
                            max_lines=None if full else 3, click=copy_id),
             text(f"{_who(names, t['from_addr'])} → {_who(names, t['to_addr'])} · {_ago(t['created_at'])}", style="body_small", color="on_surface_variant",
                  click=None if title else copy_id),
             spacing="sm", padding=["none", "xs"],
         ),
-        is_open and _now_card(t, waiting),
-        # 대기 이유(issue #192, DV-368) — 전에는 상세에 '대기'·'막힘' 알약뿐이라 왜 기다리는지 전혀 안 보였다
-        wait["text"] and row(
-            _dot("idle"),
-            text(wait["text"], style="body_small", color="on_surface_variant", weight=1),
-            spacing="md", align="center", bg="surface", radius="lg", padding=["md", "lg"], width="fill",
-        ),
-        waiting and _section("기다리는 티켓", len(waiting), alert=True),
-        waiting and _group(*[card for b, card in zip(blockers, cards) if not b.get("resolved_at")]),
+        # 상태 → 결과 → 내용: 저마다 이름표를 달아 무엇을 말하는 묶음인지 구분한다(LEADER-894 — "기다리는 티켓하고 본문하고 뭐가 뭔지")
+        _section("상태"),
+        _state_card(ctx, node, t, names, waiting, waiting_cards, answerable),
+        # 끝난 티켓을 여는 이유가 결과라 상태 바로 아래
+        t.get("result") and _section("결과"),
+        t.get("result") and _group(column(*_value_nodes(t["result"], full), spacing="xs", padding=["md", "md"], width="fill")),
+        sections and _section("내용"),
         _group(*sections),
         files and _section("첨부", len(files)),
         files and _group(*_attachment_nodes(ctx, node, files)),
-        t.get("result") and column(
-            text("결과", style="label_medium", color="primary", font_weight="semibold"),
-            *_value_nodes(t["result"], full),
-            # 묶음 바탕(bg_grouped) 위에서 사라지지 않게 카드 면(#181)
-            spacing="xs", bg="surface", radius="lg", padding=["md", "md"], width="fill",
-        ),
         collapsible and button("전체 펼치기", call("expand"), variant="text"),
         rare,
         *thread_part,

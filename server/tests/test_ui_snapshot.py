@@ -79,8 +79,12 @@ SNAPSHOTS = [
     ("tf-ticket", "tf/ticket", {"node": "tftf:/", "t": "UP-10"}),
     ("tf-ticket-chat", "tf/ticket", {"node": "tftf:/", "t": "LEADER-470"}),  # 대화창 스레드 + PDF 첨부(LEADER-469)
     ("tf-ticket-thread", "tf/ticket", {"node": "tftf:/", "t": "LEADER-120"}),  # 엔진 줄·기다리는 티켓·리더 글·동작 링크(LEADER-492)
-    ("tf-ticket-waiting", "tf/ticket", {"node": "tftf:/", "t": "LEADER-578"}),  # progress 없음 → 자동 '지금 하는 일'(LEADER-583)
-    ("tf-ticket-waiting-progress", "tf/ticket", {"node": "tftf:/", "t": "LEADER-580"}),  # progress 있음 → 그 글(LEADER-583)
+    ("tf-ticket-waiting", "tf/ticket", {"node": "tftf:/", "t": "LEADER-578"}),  # progress 없음 → 상태 카드 "아래 티켓이 끝나면 …"(DV-1152)
+    ("tf-ticket-waiting-progress", "tf/ticket", {"node": "tftf:/", "t": "LEADER-580"}),  # progress 있음 → 그 글 + 메모(LEADER-583)
+    # 상태 카드(LEADER-894, DV-1152): 블로커 하나 + 사슬 더 아래 자동 대기 · 블로커 둘 · 끝남(결과)
+    ("tf-ticket-await", "tf/ticket", {"node": "tftf:/", "t": "LEADER-849"}),
+    ("tf-ticket-two-blockers", "tf/ticket", {"node": "tftf:/", "t": "LEADER-850"}),
+    ("tf-ticket-done", "tf/ticket", {"node": "tftf:/", "t": "LEADER-851"}),
     ("tf-past", "tf/past", {"node": "tftf:/"}),
     ("tf-flows", "tf/flows", {"node": "tftf:/"}),
     ("tf-log", "tf/log", {"node": "tftf:/", "run": "R-12"}),
@@ -354,6 +358,54 @@ SHOW_WAITING_PROGRESS = {**SHOW_WAITING, "id": "LEADER-580", "title": "그리핀
                          "body": "그리핀 세션 목록 검색이 대화 내용까지 찾게 하기",
                          "progress": "DV-9 결과 기다리는 중", "progress_at": _NOW - 300}
 
+# 집주인이 리디자인을 요청한 화면(LEADER-894, DV-1152) 실제 모양: LEADER-849가 DV-1036을 기다리고, DV-1036은 자동 대기
+# AW-181(`await: bash …`)을 기다린다 → 상태 카드에 블로커 줄 하나 + '그 아래에서 지금: 자동 대기 중'. 이 장면만 쓰는 board(AWAIT_BOARD)
+SHOW_AWAIT = {
+    "id": "LEADER-849", "from_addr": "/DV", "to_addr": "/Leader", "kind": "report", "priority": "P2", "status": "todo",
+    "title": "#592 남은 일: 실제 기기에서 푸시 도착·표시·깨움 횟수 확인 못 함",
+    "body": "#592(푸시 묶기)를 머지·배포했지만 실제 기기에서 푸시가 오는지·보이는지·몇 번 깨우는지는 확인하지 못했어요.\n\n"
+            "## 남은 일\n- 배포 뒤 서버 기록으로 종류별 도착(ack 비율·지연)을 전후 비교",
+    "data": {}, "result": None, "run_id": None, "progress": None, "progress_at": None, "created_at": _NOW - 23 * 3600,
+    "attachments": [], "blockers": [{"blocker_id": "DV-1036", "resolved_at": None, "outcome": None}],
+    "thread": [
+        {"seq": 1, "at": _NOW - 22 * 3600, "author": "@engine", "type": "system", "text": "/Leader가 꺼냄(todo → doing) — 실행 R-9300 시작"},
+        {"seq": 2, "at": _NOW - 22 * 3600 + 60, "author": "/Leader", "type": "note", "text": "DV-1036으로 배포 뒤 서버 기록 비교를 맡겼어요."},
+        {"seq": 3, "at": _NOW - 22 * 3600 + 90, "author": "@engine", "type": "system",
+         "text": "블로커 DV-1036가 걸려 내려놓음(doing → todo) — 그 티켓이 끝나면 다시 와요"},
+    ],
+}
+SHOW_DV1036 = {**SHOW_AWAIT, "id": "DV-1036", "from_addr": "/Leader", "to_addr": "/DV", "kind": "ops",
+               "title": "PR #661이 실린 Android 배포 뒤, 푸시 종류별 도착(ack 비율·지연)을 서버 기록으로 전후 비교",
+               "blockers": [{"blocker_id": "AW-181", "resolved_at": None, "outcome": None}]}
+SHOW_UX234 = {**SHOW_AWAIT, "id": "UX-234", "from_addr": "/Leader", "to_addr": "/UX", "kind": "ui-design", "status": "doing",
+              "title": "tf 티켓 상세 화면을 상태·기다리는 티켓·내용이 한눈에 구분되게 다시 설계", "blockers": []}
+# 블로커 둘(DV-1036 대기 · UX-234 처리 중) — "아래 티켓 2개가 모두 끝나면 …"
+SHOW_TWO_BLOCKERS = {**SHOW_AWAIT, "id": "LEADER-850",
+                     "blockers": [*SHOW_AWAIT["blockers"], {"blocker_id": "UX-234", "resolved_at": None, "outcome": None}]}
+# 끝난 티켓: 상태 카드 '완료 · N분 전에 끝났어요' 바로 아래 '결과'
+SHOW_DONE = {**SHOW_AWAIT, "id": "LEADER-851", "status": "done", "updated_at": _NOW - 40 * 60,
+             "result": "서버 기록으로 전후를 비교했어요.\n\n| 종류 | 전 ack | 뒤 ack |\n|---|---|---|\n| 메시지 | 91% | 97% |\n| 질문 | 88% | 96% |",
+             "blockers": [{"blocker_id": "DV-1036", "resolved_at": _NOW - 50 * 60, "outcome": "done"}]}
+
+
+def _with(modules, addr, col, *tickets):
+    return [{**m, col: [*m[col], *tickets]} if m["address"] == addr else m for m in modules]
+
+
+_await_modules = _with(BOARD_FULL["modules"], "/Leader", "blocked",
+                       {**_ticket("LEADER-849", "/Leader", SHOW_AWAIT["title"], status="todo", blocked_by=["DV-1036"]), "trace": "/:IW-1"},
+                       {**_ticket("LEADER-850", "/Leader", SHOW_AWAIT["title"], status="todo", blocked_by=["DV-1036", "UX-234"]),
+                        "trace": "/:IW-1"})
+_await_modules = _with(_await_modules, "/DV", "blocked",
+                       {**_ticket("DV-1036", "/DV", SHOW_DV1036["title"], status="todo", blocked_by=["AW-181"]), "trace": "/:IW-1"})
+# 자동 대기 티켓(받는 이 @await)은 실제 board에서 받은 모듈(DV) 열에 함께 온다고 보고, 33분 전에 다시 시작한 모양
+_await_modules = _with(_await_modules, "/DV", "doing",
+                       {**_ticket("AW-181", "@await", "await: bash work/dv1036-wait.sh 48"), "trace": "/:IW-1",
+                        "updated_at": _NOW - 33 * 60})
+_await_modules = _with(_await_modules, "/UX", "doing", {**_ticket("UX-234", "/UX", SHOW_UX234["title"], progress="시안 그리는 중"),
+                                                         "trace": "/:IW-1", "progress_at": _NOW - 5 * 60})
+AWAIT_BOARD = {**BOARD_FULL, "modules": _await_modules}
+SCENE_BOARDS = {"tf-ticket-await": AWAIT_BOARD, "tf-ticket-two-blockers": AWAIT_BOARD}
 
 # 그리핀 대화에서 답한 결정(AR-32 결정 카드의 "답함" 줄)
 SHOW_ANSWERED = {**SHOW_FULL, "id": "UP-9", "title": "알림 묶기 방식", "status": "done", "result": "채택 — 같은 종류는 묶어 주세요"}
@@ -381,10 +433,12 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                           "root level의 tf는 어디서든 부를 수 있으니 거기로 보내면 될 것 같아. 안 되면 이유를 알려 줘.", "files": []},
         {"id": 3, "text": "이 사진도 참고해", "files": ["thumb.png"]}], "now": True}
     client.app.state.settings.cc_tf_node = "tftf:/"  # 그리핀이 잇는 tf = 시험 tf(번호 링크·'이 지시를 낸 대화', AR-32)
-    (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW_FULL, "shows": {
+    fake_tf = {"board": BOARD_FULL, "show": SHOW_FULL, "shows": {
         "LEADER-470": SHOW_CHAT, "LEADER-120": SHOW_THREAD, "UP-9": SHOW_ANSWERED,
-        "LEADER-578": SHOW_WAITING, "LEADER-580": SHOW_WAITING_PROGRESS}, "rules": MODULE_RULES},
-                                                  ensure_ascii=False))
+        "LEADER-578": SHOW_WAITING, "LEADER-580": SHOW_WAITING_PROGRESS,
+        "LEADER-849": SHOW_AWAIT, "LEADER-850": SHOW_TWO_BLOCKERS, "LEADER-851": SHOW_DONE,
+        "DV-1036": SHOW_DV1036, "UX-234": SHOW_UX234}, "rules": MODULE_RULES}
+    (bin_dir / "data.json").write_text(json.dumps(fake_tf, ensure_ascii=False))
     owner = login(client, OWNER)
     fill_module(client, owner, bin_dir)
     client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
@@ -428,7 +482,12 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         client.app.state.cc.off = name in ENGINE_OFF
         if route == "admin.cc/new" and "b" in params:  # 링크의 b는 첫 열 때만 — 앞 장면이 남긴 그 레포 초안을 지워야 그 에이전트로 그려진다
             cc_screen._DRAFTS.clear()
+        if name in SCENE_BOARDS:  # 이 장면만 다른 board — 다른 tf 화면(흐름·모듈 목록)은 그대로 둔다
+            kept = (bin_dir / "data.json").read_text()
+            (bin_dir / "data.json").write_text(json.dumps({**json.loads(kept), "board": SCENE_BOARDS[name]}, ensure_ascii=False))
         out.append((name, _post(client, user | DEVICE.get(name, {}), route, params, ui)))
+        if name in SCENE_BOARDS:
+            (bin_dir / "data.json").write_text(kept)
         if natives is not None and route == "admin.cc/session":
             natives[name] = client.get(f"/api/cc/sessions/{params['s']}", headers=owner).json()
         if natives is not None and route in NATIVE_LISTS and (route != "admin.cc/repo" or params):

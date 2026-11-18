@@ -766,10 +766,11 @@ def test_ticket_detail_shows_wait_reason_for_standalone_todo(env):
         return texts(screen(client, owner, "tf/ticket", node="tftf:/", t=tid).json())
 
     # 알림(fyi)으로 와 쌓인 것 — 급하지 않은 알림이라는 것과, claude가 뜨는 다음 차례라는 것까지 보인다
-    # 무엇을 말하는 줄인지 앞에 붙인다(LEADER-496)
-    assert f"대기 이유: 구축에게 급하지 않은 알림으로 왔어요 · claude가 뜨는 다음 차례에 함께 · 늦어도 {_hm(soon)}" in wait_texts("DV-366")
+    # '상태' 카드의 풀이 줄로 — 무엇을 말하는 줄인지는 섹션 이름표가 정한다(LEADER-496, DV-1152)
+    got = wait_texts("DV-366")
+    assert got[got.index("상태") + 1] == f"구축에게 급하지 않은 알림으로 왔어요 · claude가 뜨는 다음 차례에 함께 · 늦어도 {_hm(soon)}"
     # 블로커·알림도 아닌 보통 todo — 제 차례를 기다리는 중이라는 것만이라도 보인다
-    assert "대기 이유: 구축 차례를 기다려요 · DV-367 제목" in wait_texts("DV-367")
+    assert "구축 차례를 기다려요 · DV-367 제목" in wait_texts("DV-367")
 
 
 def test_waiting_flows_sorted_by_wake_time_after_working(env):
@@ -881,22 +882,26 @@ def test_mine_pill_is_who_is_working(env):
         return _post(client, owner, "tf/ticket", {"node": "tftf:/", "t": "LEADER-382"}).json()
 
     def head_pills():
-        return [(n["label"], n["tone"]) for n in walk(head_page()["body"][0]) if n.get("type") == "status"]
+        return [(n["label"], n["tone"]) for n in walk(_state_card(head_page()["body"])) if n.get("type") == "status"]
+
+    def card_texts():
+        return texts({"body": [_state_card(head_page()["body"])]})
 
     assert ("하위 일 기다림", "idle") in head_pills() and not any(label == "막힘" for label, _ in head_pills())
-    # LEADER-496: 차례인 DV-236이 바로 아래 '기다리는 티켓' 카드에 있으니 같은 말을 되풀이하는 이유 줄은 없다
+    # LEADER-496: 차례인 DV-236이 상태 카드 안 기다리는 티켓 줄에 있으니 같은 말을 되풀이하는 줄은 없다
     assert not any("여백 고치는 중 · 1분 전" in s for s in texts(head_page()))
-    assert "DV-236 · 리더 처리 대기" in texts(head_page())
-    # 사슬이 더 깊어 카드에 없는 티켓(DV-237)이 차례면 남기고, 무엇을 말하는 줄인지 앞에 붙인다(DV-368)
+    assert "DV-236 · 리더 담당" in card_texts()
+    # 사슬이 더 깊어 카드에 없는 티켓(DV-237)이 차례면 '그 아래에서 지금' 줄로 남긴다(DV-368, DV-1152)
     data["board"]["modules"][1]["doing"] = [_tk("DV-237", "/DV", progress="여백 고치는 중", trace="/:LEADER-382")]
     data["board"]["modules"][1]["blocked"] = [_tk("DV-236", "/DV", "todo", blocked_by=["DV-237"], trace="/:LEADER-382")]
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
-    assert "지금 차례: DV-237 · 구축 처리 중 · 여백 고치는 중 · 1분 전" in texts(head_page())
-    # 블로커 쪽 모듈이 멈추면 그때만 빨강 막힘, 이유 줄도 "모듈이 멈춤"으로 바뀐다(카드에 있는 티켓이어도 남긴다)
+    assert "그 아래에서 지금: DV-237 · 구축 처리 중 · 여백 고치는 중 · 1분 전" in card_texts()
+    assert _ticket_targets(_state_card(head_page()["body"])) == ["DV-236", "DV-237"]
+    # 블로커 쪽 모듈이 멈추면 그때만 빨강 막힘, 풀이도 "모듈이 멈춤"으로 바뀐다(블로커 줄은 그대로)
     data["board"]["modules"][1]["paused"] = {"by": "@up", "reason": "점검"}
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     assert ("막힘", "blocked") in head_pills()
-    assert "막힘: 구축 모듈이 멈춤 — 점검" in texts(head_page())
+    assert "구축 모듈이 멈춤 — 점검" in card_texts() and "DV-236 · 리더 담당" in card_texts()
 
 
 def test_module_order_is_fixed_regardless_of_state(env):
@@ -1039,38 +1044,126 @@ def test_blockers_split_and_link(env):
         {"blocker_id": "DV-9", "resolved_at": None, "outcome": None},
     ]
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
-    page = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()
-    raw = json.dumps(page, ensure_ascii=False)
-    assert "blocker_id" not in json.dumps(texts(page), ensure_ascii=False)
-    # 위에는 아직 기다리는 것만, 풀린 블로커 묶음은 없다(스레드에 들어감)
-    assert "기다리는 티켓" in raw and "풀린 블로커" not in raw
-    targets = [n["params"]["t"] for n in walk(page["body"]) if n.get("type") == "navigate" and "t" in n.get("params", {})]
-    assert "DV-9" in targets and "AU-2" in targets
+    for page in (screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json(), _page(client, owner)):  # 옛 앱·지금 앱
+        raw = json.dumps(page, ensure_ascii=False)
+        assert "blocker_id" not in json.dumps(texts(page), ensure_ascii=False)
+        # 아직 기다리는 것은 상태 카드에만, 풀린 블로커는 스레드에만 — 따로 '기다리는 티켓' 섹션은 없다(DV-1152)
+        assert "기다리는 티켓" not in raw and "풀린 블로커" not in raw
+        assert _ticket_targets(_state_card(page["body"])) == ["DV-9"]
+        assert _ticket_targets(_thread_part(page["body"])) == ["AU-2"]
 
 
-def test_now_card_falls_back_to_waiting_blockers(env):
-    """LEADER-583: progress가 비어도 아직 기다리는 하위 티켓이 있으면 '지금 하는 일' 카드가 자동 문구로 나온다.
-    모듈이 남긴 progress가 있으면 그것이 먼저, 풀린 블로커는 자동 문구에 없다, 끝난 티켓에는 카드가 없다."""
+def _page(client, owner, t="UP-10"):
+    """지금 앱(렌더러 27)이 받는 티켓 상세 — 상태 알약이 badge로 낮춰지지 않는다."""
+    from test_ui_snapshot import _post
+
+    return _post(client, owner, "tf/ticket", {"node": "tftf:/", "t": t}).json()
+
+
+def _state_card(body):
+    """티켓 상세의 '상태' 섹션 머리 바로 아래 카드(DV-1152)."""
+    i = next(i for i, n in enumerate(body) if n.get("type") == "row" and any(x.get("text") == "상태" for x in n.get("children", [])))
+    return body[i + 1]
+
+
+def _section_titles(body):
+    return [c["text"] for n in body if n.get("type") == "row" for c in n.get("children", [])[:1]
+            if c.get("type") == "text" and c.get("style") == "title_medium"]
+
+
+def test_state_card_holds_waiting_blockers(env):
+    """LEADER-894(집주인: "진행중 상태와 그 아래는 뭔지 잘모르겠고, 기다리는 티켓하고 본문하고 뭐가 뭔지 잘 안들어옴"):
+    상태 알약·풀이·기다리는 티켓을 '상태' 카드 하나에, 본문은 '내용' 이름표 아래에. 같은 블로커를 한 번만 말한다(LEADER-496 —
+    옛 '지금 하는 일 · 자동' 카드·'지금 차례' 줄·'기다리는 티켓' 섹션·스레드 카드). progress가 있으면 그 글이 풀이에(LEADER-583)."""
     client, bin_dir = env
     owner = login(client, OWNER)
-    waiting = [{"blocker_id": "AU-2", "resolved_at": 1793183809.4, "outcome": "done"},
-               {"blocker_id": "DV-576", "resolved_at": None, "outcome": None},
-               {"blocker_id": "DV-577", "resolved_at": None, "outcome": None}]
-    # LEADER-578 모양: progress 없음 + 기다리는 하위 티켓 둘
-    _set_show(bin_dir, status="todo", progress=None, progress_at=None, blockers=waiting)
-    got = texts(screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json())
-    assert "지금 하는 일 · 자동" in got
-    assert "DV-576 처리 기다리는 중" in got and "DV-577 처리 기다리는 중" in got
-    assert "AU-2 처리 기다리는 중" not in got
-    # LEADER-580 모양: 모듈이 progress를 남김 → 그 글이 카드에, 자동 문구는 없다
-    _set_show(bin_dir, status="todo", progress="DV-576 결과 기다리는 중", progress_at=1793183809.4)
-    got = texts(screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json())
-    assert "DV-576 결과 기다리는 중" in got and "지금 하는 일 · 자동" not in got
-    assert any(x.startswith("지금 하는 일 · ") for x in got)
-    # 끝난 티켓은 카드 없음
-    _set_show(bin_dir, status="done", progress=None, progress_at=None)
-    got = texts(screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json())
-    assert not any(x.startswith("지금 하는 일") for x in got)
+    blockers = [{"blocker_id": "AU-2", "resolved_at": 1793183809.4, "outcome": "done"},
+                {"blocker_id": "DV-576", "resolved_at": None, "outcome": None},
+                {"blocker_id": "DV-577", "resolved_at": None, "outcome": None}]
+    # LEADER-578 모양: 리더에게 간 지시, progress 없음 + 기다리는 하위 티켓 둘. 엔진이 남긴 "블로커 … 걸려" 기록도 있다
+    _set_show(bin_dir, from_addr="@outer", to_addr="/Leader", status="todo", progress=None, progress_at=None, blockers=blockers,
+              thread=[{"seq": 1, "at": 1793183000.0, "author": "@engine", "type": "system",
+                       "text": "블로커 DV-576가 걸려 내려놓음(doing → todo) — 그 티켓이 끝나면 다시 와요"}])
+    body = _page(client, owner)["body"]
+    card = _state_card(body)
+    got = texts({"body": [card]})
+    assert [(n["label"], n["tone"]) for n in walk(card) if n.get("type") == "status"][0] == ("하위 일 기다림", "idle")
+    assert "아래 티켓 2개가 모두 끝나면 Leader가 이어서 처리해요" in got  # 시험 tf에는 모듈 이름표가 없다
+    # 같은 블로커 카드는 상태 카드 안 한 번 — 스레드에는 엔진 원래 기록 한 줄, 풀린 AU-2만 '기다린 티켓' 카드
+    assert _ticket_targets(body).count("DV-576") == 1 and _ticket_targets(card) == ["DV-576", "DV-577"]
+    thread = _thread_part(body)
+    assert _ticket_targets(thread) == ["AU-2"]
+    assert any("블로커 DV-576가 걸려" in x for x in texts({"body": thread}))
+    all_texts = texts({"body": body})
+    assert not any("지금 하는 일 · 자동" in x or "지금 차례:" in x or "기다리는 중" in x for x in all_texts)
+    assert "기다리는 티켓" not in _section_titles(body)
+    # 머리에는 상태 알약이 없고, 이름표는 상태 → 내용 순
+    assert not any(n.get("type") == "status" and n["label"] == "하위 일 기다림" for n in walk(body[0]))
+    assert _section_titles(body)[:2] == ["상태", "내용"]
+    # LEADER-580 모양: 모듈이 progress를 남김 → 그 글과 누가 남긴 메모인지
+    _set_show(bin_dir, progress="DV-576 결과 기다리는 중", progress_at=time.time() - 300)
+    got = texts({"body": [_state_card(_page(client, owner)["body"])]})
+    assert "DV-576 결과 기다리는 중" in got and "Leader 메모 · 5분 전" in got
+    # 블로커 하나면 "아래 티켓이"
+    _set_show(bin_dir, progress=None, progress_at=None, blockers=blockers[:2])
+    got = texts({"body": [_state_card(_page(client, owner)["body"])]})
+    assert "아래 티켓이 끝나면 Leader가 이어서 처리해요" in got
+    # 끝난 티켓: 블로커 줄 없이 끝난 상태, 결과는 바로 아래 '결과' 섹션
+    _set_show(bin_dir, status="done", result="고쳤어요", updated_at=time.time() - 120)
+    body = _page(client, owner)["body"]
+    card = _state_card(body)
+    assert [n["label"] for n in walk(card) if n.get("type") == "status"] == ["완료"] and not _ticket_targets(card)
+    assert "2분 전에 끝났어요" in texts({"body": [card]})
+    assert _section_titles(body)[:3] == ["상태", "결과", "내용"]
+
+
+def test_state_card_per_status(env):
+    """DV-1152 상태 카드 규칙: 처리 중은 progress가 '지금 하는 일'(LEADER-583), 사람 차례는 답하기 칸 안내, 블로커 없는 대기는 차례 글."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+
+    def card_texts():
+        return texts({"body": [_state_card(_page(client, owner)["body"])]})
+
+    def card_pills():
+        return [n["label"] for n in walk(_state_card(_page(client, owner)["body"])) if n.get("type") == "status"]
+
+    _set_show(bin_dir, to_addr="/DV", status="doing", progress="여백 고치는 중", progress_at=time.time() - 60, blockers=[])
+    assert card_pills() == ["처리 중"] and card_texts()[:2] == ["여백 고치는 중", "지금 하는 일 · 1분 전"]
+    _set_show(bin_dir, progress=None)
+    assert "구축이 처리하고 있어요" in card_texts()  # 받침 있는 이름은 '이'(_josa)
+    _set_show(bin_dir, to_addr="@up", from_addr="/Leader", kind="decision", status="todo")
+    assert card_pills() == ["내 답 기다림"] and card_texts() == ["맨 아래 답하기 칸에서 답해 주세요"]
+
+
+def test_await_blocker_deeper_line(env):
+    """사슬 더 아래 차례가 자동 대기(@await)면 명령 대신 무엇을 하는지만(DV-1152, LEADER-849 실제 모양:
+    LEADER-849 → DV-1036 → AW-181 `await: bash work/dv1036-wait.sh 48`). 흐름 줄 이름도 '자동 대기'."""
+    from test_ui_snapshot import _post
+
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["board"] = _mine_board(
+        [_mod("/Leader", "리더", blocked=[_tk("LEADER-849", "/Leader", "todo", blocked_by=["DV-1036"])]),
+         _mod("/DV", "구축·운영", blocked=[_tk("DV-1036", "/DV", "todo", blocked_by=["AW-181"], trace="/:LEADER-849")]),
+         _mod("@await", "", doing=[_tk("AW-181", "@await", title="await: bash work/dv1036-wait.sh 48", trace="/:LEADER-849")])],
+        [],
+    )
+    data["show"] = {**data["show"], "id": "LEADER-849", "from_addr": "/DV", "to_addr": "/Leader", "kind": "report", "status": "todo",
+                    "progress": None, "body": "본문", "blockers": [{"blocker_id": "DV-1036", "resolved_at": None, "outcome": None}]}
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    body = _post(client, owner, "tf/ticket", {"node": "tftf:/", "t": "LEADER-849"}).json()["body"]
+    card = _state_card(body)
+    got = texts({"body": [card]})
+    assert "아래 티켓이 끝나면 리더가 이어서 처리해요" in got
+    deeper = [x for x in got if x.startswith("그 아래에서 지금: ")]
+    assert deeper and deeper[0].startswith("그 아래에서 지금: 자동 대기 중 · 조건이 맞으면 저절로 이어져요")
+    assert not any("await: bash" in x or "@await" in x for x in texts({"body": body}))
+    assert _ticket_targets(card)[-1] == "AW-181"
+    # 흐름 줄도 주소 대신 '자동 대기'
+    node_body = _post(client, owner, "tf/node", {"node": "tftf:/"}).json()["body"]
+    assert any("자동 대기 처리 중" in x for x in texts({"body": node_body}))
 
 
 def _thread_part(body):
@@ -1101,12 +1194,13 @@ def test_blockers_sit_in_thread_at_blocked_time(env):
     body = screen(client, owner, "tf/ticket", node="tftf:/", t="UP-10").json()["body"]
     part = _thread_part(body)
     entries = part[0]["children"]
-    # 꺼냄 → UX-19(엔진 기록 대신) → 노트 → AU-2(풀린 때) → 다시 시작 → DV-9(맨 끝)
+    # 꺼냄 → UX-19(엔진 기록 대신) → 노트 → AU-2(풀린 때) → 다시 시작. 아직 기다리는 DV-9는 상태 카드에만(DV-1152)
     order = [(_ticket_targets(e) or [None])[0] or texts({"body": [e]})[-1] for e in entries]
-    assert order == ["구축이 꺼냄(대기 → 처리 중) — 실행 R-001067 시작", "UX-19", "UX-19가 끝나면 캡처한다.", "AU-2", "다시 시작", "DV-9"]
+    assert order == ["구축이 꺼냄(대기 → 처리 중) — 실행 R-001067 시작", "UX-19", "UX-19가 끝나면 캡처한다.", "AU-2", "다시 시작"]
     assert not any("블로커 UX-19가 걸려" in t for t in texts({"body": part}))  # 같은 일을 두 번 안 보인다
     # 누르면 같은 화면(tf/ticket)을 그 티켓으로 쌓아 연다 — 앱은 navigate마다 쌓고 뒤로가기로 하나씩 뺀다
-    assert _ticket_targets(entries) == ["UX-19", "AU-2", "DV-9"]
+    assert _ticket_targets(entries) == ["UX-19", "AU-2"]
+    assert _ticket_targets(_state_card(body)) == ["DV-9"]
 
 
 def test_rare_actions_are_small_buttons_at_bottom(env):
@@ -1185,13 +1279,14 @@ def test_chat_thread_items_share_one_left_line_in_time_order(env):
     ])
     entries = _thread_part(_chat_ticket(client, owner)["body"])[:4]  # 그 뒤는 답하기 칸
     heads = [e["children"][0]["text"] for e in entries]
-    assert [h.split(" · ")[0] for h in heads] == ["엔진", "엔진", "기다리는 티켓", "Leader"]  # 시험 tf에는 모듈 이름표가 없다
+    # 아직 기다리는 블로커는 스레드에 엔진 원래 기록 한 줄 — 카드는 상태 카드에만(DV-1152)
+    assert [h.split(" · ")[0] for h in heads] == ["엔진", "엔진", "엔진", "Leader"]  # 시험 tf에는 모듈 이름표가 없다
     times = [h.split(" · ")[1] for h in heads]
     assert times == sorted(times)
     for e in entries:
         assert e["type"] == "column" and e["align"] == "start" and e["padding"][3] == "none"
         assert e["children"][0]["style"] == "label_small"
-    assert _ticket_targets(entries[2]) == ["DV-455"]
+    assert not _ticket_targets(entries) and "블로커 DV-455가 걸려" in entries[2]["children"][1]["text"]
     assert not any(n.get("type") == "text" and n.get("align") == "center" for n in walk(entries))
 
 
