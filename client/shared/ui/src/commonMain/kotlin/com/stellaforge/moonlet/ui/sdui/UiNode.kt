@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -310,7 +311,10 @@ private fun UiRow(node: JsonObject, scope: RenderScope, modifier: Modifier) {
             node.objects("children").forEach { Child(it, scope) }
         }
     } else {
-        Row(modifier.common(node, scope), horizontalArrangement = arrangement, verticalAlignment = verticalAlignment(node.str("align"))) {
+        // 자식 중 height "fill"이 있으면 줄 높이를 자식 글 높이로 정해 준다(렌더러 29, LEADER-902 상태 카드 세로선).
+        // 스크롤 목록 안에서는 높이 제약이 무한이라, 없으면 fill인 자식(세로선)이 0dp가 됐다.
+        val fit = if (node.objects("children").any { it.str("height") == "fill" }) Modifier.height(IntrinsicSize.Min) else Modifier
+        Row(modifier.common(node, scope).then(fit), horizontalArrangement = arrangement, verticalAlignment = verticalAlignment(node.str("align"))) {
             node.objects("children").forEach { Child(it, scope) }
         }
     }

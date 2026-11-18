@@ -95,6 +95,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 칩 | 테두리 없는 알약(36dp) · 고른 칩 = `text` 면 + `bg` 글자 + ✓ · 안 고른 칩 = `track` 면 + `text` 글자 | tf 답하기·체크리스트·미디어 스튜디오·구성원·역할 | `chips` | `MoonletChip` |
 | 체크·스위치 | 네모·circle · 꺼진 스위치 손잡이·테두리 = `text_muted`(#528) | 체크리스트·홈·구성원 | `checkbox` · `switch` | `RoundCheck` · `MoonletSwitch` |
 | 접힌 줄 | 제목 + `>` · 누르면 펼침(렌더러 12) | 그리핀(도구 실행) | `disclosure` | `sdui/Sheet.kt` `UiDisclosure` |
+| 세로 단계(블로커 사슬) | 점 + 세로선 + 단계 글 · 이 티켓 = 속이 빈 점(`box` `text_muted` 테두리) · 가운데 = `idle` dot · 끝 = 상황 tone dot + "지금 여기" · 단계 사이 "↓ 이걸 기다려요" · 5단계부터 가운데 접음 · 다른 갈래는 맨 아래 접힌 줄 하나(LEADER-902) | tf 티켓 상세 상태 카드 | `row`/`column`/`status` dot/`disclosure` 조합 | (SDUI 노드 그대로 — 렌더러 29부터 선이 이어짐) |
 | 이어 받기 | 가운데 글 버튼 · 스크롤해 보이면 같은 화면 안에서 이어 받음, 받는 동안 작은 스피너(렌더러 21, AR-41) | 그리핀 대화 [이전 보기] · 세션 목록 [더 보기] | `load_more` | `sdui/LoadMore.kt` `UiLoadMore` |
 | 바텀시트 | 위 모서리 28dp · 라이트: `bg_grouped` 바탕 + 흰 카드 · 다크: 면 = `surface`(0dp) + 3dp 카드(안 원형 아이콘 면 `line_strong`, 구분선 `line_strong`) · 제목 + 닫기 · 안 명령을 누르면 닫고 실행(렌더러 12) | 그리핀(모델·[+]·세션 메뉴) | 명령 `sheet` | `sdui/Sheet.kt` |
 | 카드 입력창 | 두 줄 둥근 카드(윗줄 글, 아랫줄 [+] · 칩 · 보내기/중지)(렌더러 12) | 그리핀(SDUI 새 세션 · 네이티브 대화) | 화면 `composer` style="card" | `sdui/Composer.kt` `ChatComposer`(SDUI는 `CardComposer`가 감싼다) |
@@ -144,6 +145,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
   처리 중이거나 막 누른 직후(0.5초)에 다시 누르면 무시한다. 앱이 공용으로 하므로(`sdui/Press.kt`·`MoonletButton`) 서버 화면은 따로 할 일이 없다.
   위쪽 로딩은 화면을 처음 불러올 때·새로고침·시트 안 버튼(누르면 시트가 닫혀 누른 자리가 없음)·확인 창 뒤 실행에만 남는다.
 - 고른 상태(칩·하단 탭)는 파랑이 아니라 먹색 반전·채운 아이콘으로 보인다. 파랑(`accent`)은 주 버튼과 링크에만 쓴다(UP-165).
+- Row 안 `height: fill` = 그 줄 높이(렌더러 29 — 줄을 가장 높은 자식 글에 맞춰 잰다). 세로선처럼 옆 글 높이만큼 늘어나야 하는 것에 쓴다.
 
 ### 화면 이동 규칙 — 집주인 지시 LEADER-594
 "화면 안 링크는 지금 탭 스택에 쌓고, 탭을 바꾸는 것은 하단 탭(사이드바)과 메뉴 줄뿐이다." 뒤로(시스템 뒤로·앱 바 ←)는 늘 링크를 누른 그 화면으로 돌아온다.
