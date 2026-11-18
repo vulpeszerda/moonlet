@@ -54,6 +54,12 @@ GROK_NOTE = """## grok 세션에서 다른 점
 - 엔진이 도구 호출을 지켜본다. 비밀 폴더 `~/srv/moonlet/secrets`를 건드리거나, tf 상태 폴더(`.taskforce`)에 쓰거나,
   셸로 `taskforce`·`tf`를 부르면 그 턴을 바로 끊는다. tf 일은 tf 창구 도구로 한다."""
 CONFIG_HEAD = "# Moonlet 세션 엔진이 매 턴 다시 쓴다(DV-618). 고치지 말고 커밋하지 마라.\n"
+# 노바 턴(#733): 내장 도구는 MCP 부르기 둘만 싣고, 묻는 권한은 모두 거절(dontAsk) + 허락 목록(--allow)은 하네스의 MCP 도구만 —
+# 다른 MCP 서버(사람 ~/.grok 설정 것 포함) 도구는 실행 전에 거절된다(2026-11-19 실측 grok 1.0.89: 거절되면 그 턴은 취소로 끝난다).
+NOVA_BUILTIN = "use_tool,search_tool"
+NOVA_GROK_NOTE = """## grok에서 도는 노바
+- 위 도구(`mcp__<서버>__<도구>`)는 `use_tool`로 부른다 — tool_name은 `<서버>__<도구>`다(예: `moonlet_nova__find_sessions`). 못 찾으면 `search_tool`로.
+- 그 밖의 도구(셸·파일·다른 MCP 서버)는 막혀 있다. 부르면 이 답이 끊긴다."""
 MCP_TOOL_TIMEOUT = 700  # 선택지 카드는 집주인 답을 10분(ask_timeout)까지 기다린다
 _STDOUT_LIMIT = 10 * 1024 * 1024
 EXIT_GRACE = 5.0  # result 뒤 이만큼 안에 끝나면 보통 턴 — 답 끝 상태·푸시를 내지 않는다
@@ -203,6 +209,43 @@ class GrokBackend:
     def argv(self, engine, prompt: str, resume_id: str | None, s: dict | None = None) -> list[str]:
         return build_argv(engine.cfg.grok_bin, prompt, self.rules(engine), resume_id)
 
+    # ── 노바 턴(griffin 밖 소속 중 이 백엔드를 고른 대화, #733) — Codex·Kimi Code·OpenCode가 바꿔 쓴다 ──
+    nova_env: dict[str, str] = {}  # 노바 턴에만 더하는 env
+    nova_note = NOVA_GROK_NOTE
+
+    def nova_rules(self, engine, p) -> str:
+        """노바 맥락: 공통 층 + 하네스 프롬프트(+ tf 규칙) + 이 CLI에서 도구 부르는 법. 사용자 context.md·그리핀 스킬 안내는 없다."""
+        from .. import profile
+        return "\n\n".join(x for x in (profile.context(p, engine.cfg.worker), self.nova_note) if x)
+
+    def nova_prepare(self, engine, cwd: str, p) -> None:
+        """턴 전에 실행 위치(서버 nova.workdir — 노바 대화가 함께 쓰는 빈 임시 폴더)에 이 CLI가 읽는 엔진 MCP 설정을 둔다.
+        글은 서버 이름·명령뿐이고 세션 값은 env 이름(`${…}`)이라 대화마다 같다."""
+        servers = engine.engine_servers(p.servers())
+        write_owned(Path(cwd) / ".grok" / "config.toml", mcp_toml(servers, p.env))
+
+    def nova_argv(self, engine, prompt: str, resume_id: str | None, s: dict, p) -> list[str]:
+        argv = [*shlex.split(engine.cfg.grok_bin), f"--single={prompt}", "--output-format", "streaming-messages-json", "--trust",
+                "--permission-mode", "dontAsk", "--tools", NOVA_BUILTIN, "--disable-web-search", "--no-subagents", "--no-plan"]
+        for t in p.mcp_tools():
+            argv += ["--allow", t]
+        argv += ["--rules", self.nova_rules(engine, p)]
+        if p.model:
+            argv += ["--model", p.model]
+        return argv + (["--resume", resume_id] if resume_id else [])
+
+    def _nova(self, engine, turn, s: dict) -> tuple | None:
+        """노바 턴의 (프로필, 실행 위치, env) — 하네스가 없으면(엔진이 다시 켜진 뒤 첫 메시지 전) 턴을 끝내고 None."""
+        from .. import profile
+        from ..runner import NO_HARNESS
+        h = engine.harnesses.get(turn.session_id)
+        if h is None:
+            engine._end(turn, {"status": "error", "error": NO_HARNESS})
+            return None
+        p = profile.of(s["scope"]).with_harness(h, s)
+        # 격리 프로필 env(물려받은 MOONLET_CC_*·TF_* 뺌, 창구 env는 tf 도구를 실은 턴만) + 이 CLI에만 주는 것
+        return p, h["cwd"], {**engine._turn_env(p, turn.session_id, turn.id, {}), **self.nova_env}
+
     def translate(self, msg: dict, state: dict) -> list[dict]:
         """CLI 출력 한 줄 → claude stream-json 꼴 줄들. grok은 이미 그 꼴이다."""
         return [msg]
@@ -240,7 +283,7 @@ class GrokBackend:
         engine.turns[sid] = turn
         engine._state(sid, "running", turn.id)
         try:
-            place = await self._place(engine, s)
+            place = "" if engine.scoped(s) else await self._place(engine, s)  # 노바 턴은 레포·worktree가 없다(#733)
             if place:
                 await engine._make_worktree(sid, turn.id, always=self.label if place == "strict" else "")
                 s = engine._session(sid)
@@ -283,23 +326,32 @@ class GrokBackend:
         from ..runner import _elapsed, build_env
         from .. import worker
         sid, cfg = turn.session_id, engine.cfg
-        env = build_env(dict(os.environ), {  # 스킬(moonlet-files 등)이 엔진 훅 API에 닿는 값 — 보호 경로·tf는 엔진이 막는다
-            "MOONLET_CC_URL": f"http://127.0.0.1:{cfg.port}",
-            "MOONLET_CC_HOOK_TOKEN": engine.hook_token,
-            "MOONLET_CC_SESSION": str(sid),
-            "MOONLET_CC_TURN": str(turn.id),
-            "MOONLET_CC_TOOL": str(worker.TOOL),
-            **self.extra_env,
-        })
-        await asyncio.to_thread(self.prepare, engine, s)  # git 한 번(감추기) — 이벤트 루프를 막지 않게
-        argv = self.argv(engine, prompt, resume_id, s)
+        if engine.scoped(s):  # 노바 턴(#733): 하네스 실행 위치·격리 env·잠근 argv
+            nova = self._nova(engine, turn, s)
+            if nova is None:
+                return "done"
+            p, workdir, env = nova
+            await asyncio.to_thread(self.nova_prepare, engine, workdir, p)
+            argv = self.nova_argv(engine, prompt, resume_id, s, p)
+        else:
+            workdir = engine.workdir(s)
+            env = build_env(dict(os.environ), {  # 스킬(moonlet-files 등)이 엔진 훅 API에 닿는 값 — 보호 경로·tf는 엔진이 막는다
+                "MOONLET_CC_URL": f"http://127.0.0.1:{cfg.port}",
+                "MOONLET_CC_HOOK_TOKEN": engine.hook_token,
+                "MOONLET_CC_SESSION": str(sid),
+                "MOONLET_CC_TURN": str(turn.id),
+                "MOONLET_CC_TOOL": str(worker.TOOL),
+                **self.extra_env,
+            })
+            await asyncio.to_thread(self.prepare, engine, s)  # git 한 번(감추기) — 이벤트 루프를 막지 않게
+            argv = self.argv(engine, prompt, resume_id, s)
         if turn.abandoned:  # 띄우기 전에 멈춤(중지·멈추고 보내기) — 띄우면 멈출 프로세스 없이 답이 끝까지 돈다
             if not engine.closing:
                 engine.store.end_turn(turn.id, "stopped", abandoned=True)
             return "abandoned"
         try:
             proc = await asyncio.create_subprocess_exec(
-                *argv, cwd=engine.workdir(s), env=env, start_new_session=True, limit=_STDOUT_LIMIT,
+                *argv, cwd=workdir, env=env, start_new_session=True, limit=_STDOUT_LIMIT,
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
         except OSError as e:
@@ -316,7 +368,7 @@ class GrokBackend:
         err_task = asyncio.create_task(read_err())
         got_text, result, cut = False, None, None
         protected = [str(p) for p in cfg.protected_dirs]
-        workdir, repo_path = engine.workdir(s), engine.tf.repo_path(s["id"])  # 셸 tf 그물이 겨눈 인스턴스를 가린다(LEADER-688)
+        repo_path = engine.tf.repo_path(s["id"])  # 셸 tf 그물이 겨눈 인스턴스를 가린다(LEADER-688)
         state: dict = {}  # translate가 한 턴 동안 들고 있는 것
 
         async def read_out():

@@ -241,10 +241,11 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - **화면은 그리핀 것을 그대로** 쓴다(공통 채팅 기반, `docs/chat-core.md`). 칸(`chat_plugins.NOVA_SLOTS`)은 tf 모듈 대화 칸(중지·대기열·세션 ⋮·줄 ⋮·밀어서 보관·보관함)
   + 모델 칩(`input.model`) + tf 진행 띠(`session.band` — 이 대화가 보낸 tf 지시가 있을 때만). 첨부·[+]·브랜치·`!`는 없다.
   앱 바 `[←] [노바 문양] 제목 / <메뉴>`(서버 데이터 `glyph: "nova"`, 모델은 칩이 보여 준다). 대화 [⋮]은 이전 대화(그 메뉴의 노바 대화 목록)·새 대화(`nova_packs.menu`).
-- **고르는 것**: 모델·노력 — 새 대화 입력창 아랫줄 모델 칩(그리핀 새 세션 부품, 고른 것은 사람·메뉴마다 서버 draft에 6시간)과 대화 모델 칩(그리핀과 같은
-  `options`, 다음 턴부터). 목록은 그리핀 Claude Code 줄에서 "기본" 줄만 노바 기본 `claude-sonnet-5`로 바꾼 것(`nova_packs.choices`, ultracode 뺌).
-  엔진은 세션 열(`cc_sessions.model`·`effort`)의 값으로 돈다 — 메시지마다 싣는 하네스 모델은 고르지 않았을 때의 기본값일 뿐이다(`profile.AgentProfile.switchable`).
-  백엔드는 **Claude 하나**라 에이전트 칩 줄이 없다(둘 이상일 때만 보인다). 다른 백엔드를 뺀 이유는 `docs/chat-core.md` "노바 백엔드 표".
+- **고르는 것**: 에이전트·모델·노력 — 새 대화 위 에이전트 칩 줄(Claude·Codex·grok·Kimi Code·OpenCode, `nova_packs.BACKENDS` 중 엔진에 있는 것 — 그리핀 새 세션 칩 그대로),
+  입력창 아랫줄 모델 칩(그리핀 새 세션 부품, 고른 것은 사람·메뉴마다 서버 draft에 6시간)과 대화 모델 칩(그리핀과 같은 `options`, 다음 턴부터).
+  Claude 목록은 그리핀 Claude Code 줄에서 "기본" 줄만 노바 기본 `claude-sonnet-5`로 바꾼 것(`nova_packs.choices`, ultracode 뺌). 다른 에이전트는 그리핀 줄 그대로(고르지 않으면 CLI 기본).
+  엔진은 세션 열(`cc_sessions.backend`·`model`·`effort`)의 값으로 돈다 — 메시지마다 싣는 하네스 모델은 Claude를 고르지 않았을 때의 기본값일 뿐이다(`profile.AgentProfile.switchable`).
+  다른 에이전트도 노바 도구 제한(셸·쓰기·밖 읽기·다른 MCP 없음)을 **실행 전에** 지키는 잠금 꼴(백엔드마다 `nova_argv`)로만 돈다 — 꼴과 실측은 `docs/chat-core.md` "노바 백엔드 표"(#733).
 - **소속**: 엔진 표 9 `cc_session_scopes`에 scope `nova`, target = 메뉴 키(`admin.cc`). `cc_sessions`는 바꾸지 않는다. 엔진 목록 기본이 griffin이라
   그리핀 홈·목록·찾기·뱃지·알림에 안 섞인다. 엔진 동시 실행 한도(`max_running`)는 그리핀·tf 모듈 대화와 나눠 쓰고, `/v1/health`의 도는 턴·업데이트 대기(`agent_updates.turns`)는 노바 턴도 센다.
 - **팩**(`server/moonlet_server/nova_packs.py` `PACKS`): 메뉴 하나 = 시스템 프롬프트 + 도구 묶음 + 안내 글. 팩 더하기 = 한 줄. 목록·새 대화·열기·턴마다 하네스는 `nova.py`

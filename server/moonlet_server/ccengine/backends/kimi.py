@@ -26,7 +26,7 @@ import shlex
 import tomllib
 from pathlib import Path
 
-from .grok import MCP_TOOL_TIMEOUT, GrokBackend
+from .grok import MCP_TOOL_TIMEOUT, GrokBackend, write_owned
 
 LOST = "not found."
 KIMI_NOTE = """## Kimi Code 세션에서 다른 점
@@ -235,6 +235,29 @@ class KimiBackend(GrokBackend):
         if not resume_id:  # 안내를 넣을 칸이 없어 새 대화 첫 글 앞에
             prompt = f"{self.rules(engine)}\n\n---\n\n{prompt}"
         return build_argv(engine.cfg.kimi_bin, prompt, resume_id, (s or {}).get("model"))
+
+    # ── 노바 턴(#733) ──
+    # agent 파일(`--agent-file`)의 tools가 보이는·쓸 수 있는 도구 허락 목록이다(내장 셸·파일 도구, 다른 MCP 서버 도구, 스킬이 빠진다).
+    # 본문이 시스템 프롬프트를 통째로 바꾼다. 대화를 만들 때 묶이고, 이어 하기(-S)는 묶인 것을 그대로 쓴다(그때 --agent-file을 주면 CLI가 거절).
+    # 2026-11-19 실측(kimi-code 2.6.3, bin/dvops_novaprobe.py): 보이는 도구 = mcp__moonlet_nova__ping 하나 · 스킬 없음 · 셸·쓰기·밖 읽기 못 함.
+    nova_note = ""  # 도구 이름이 claude와 같다(mcp__서버__도구)
+    nova_env = {"KIMI_CODE_TRUST_WORKSPACE": "1"}  # 실행 위치의 엔진 MCP 설정을 읽게
+
+    def nova_prepare(self, engine, cwd: str, p) -> None:
+        write_owned(Path(cwd) / ".kimi-code" / "mcp.json", mcp_json(engine.engine_servers(p.servers())), JSON_HEAD)
+
+    def nova_agent_file(self, engine, sid: int, p) -> Path:
+        """그 대화의 agent 파일(엔진 데이터 폴더) — 새 대화 첫 턴마다 다시 쓴다."""
+        path = engine.cfg.data_dir / "kimi-nova" / f"{sid}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        body = self.nova_rules(engine, p) or "너는 노바다."
+        path.write_text(f"---\nname: moonlet-nova\ndescription: Moonlet 노바\ntools: {', '.join(p.mcp_tools())}\n---\n{body}\n",
+                        encoding="utf-8")
+        return path
+
+    def nova_argv(self, engine, prompt: str, resume_id: str | None, s: dict, p) -> list[str]:
+        argv = build_argv(engine.cfg.kimi_bin, prompt, resume_id, p.model)
+        return argv if resume_id else [*argv, "--agent-file", str(self.nova_agent_file(engine, s["id"], p))]
 
     def translate(self, msg: dict, state: dict) -> list[dict]:
         return translate(msg, state)

@@ -4,7 +4,7 @@
 - 팩 더하기 = 아래 `PACKS`에 한 줄. 버튼은 그 메뉴 화면이 직접 넣는다(앱 `NovaButton(menu)` — 공통 토글·설정 없음).
 - 그리핀 팩: 엔진 MCP `moonlet_nova`(ccengine/nova_mcp.py)의 읽기 도구 + tf 창구 `moonlet_tf` 다섯(LEADER-934 — 그리핀 세션과 같은 도구·
   같은 확인 규칙, 엔진이 이 대상에만 허락한다). 파일 수정·명령 실행·세션 열기·보관·예약 등록은 없다.
-- 모델·노력은 대화에서 고른다(새 대화·대화 입력창 모델 칩). MODEL은 기본값일 뿐이다.
+- 에이전트(BACKENDS)·모델·노력은 대화에서 고른다(새 대화 에이전트 칩·입력창 모델 칩). MODEL은 Claude의 기본값일 뿐이다.
 """
 
 from dataclasses import dataclass
@@ -15,7 +15,10 @@ NOVA_READ_TOOLS = tuple(f"mcp__moonlet_nova__{t}" for t in ("find_sessions", "re
 # 엔진 tf 창구 도구(ccengine/profile.TF_TOOLS와 같다 — test_nova가 맞댄다)
 TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer", "cancel"))
 MODEL = "claude-sonnet-5"  # 노바 기본 모델(Leader 결정, LEADER-889) — 대화에서 고르지 않았을 때
-BACKEND = "claude"  # 노바가 도는 에이전트 — 도구 제한을 실행 전에 지킬 수 있는 것만(docs/chat-core.md 노바 백엔드 표, LEADER-934)
+BACKEND = "claude"  # 노바 기본 에이전트(새 대화 첫 칩)
+# 노바가 도는 에이전트 — 도구 제한을 실행 전에 지키는 꼴을 진짜 CLI로 잰 것만(docs/chat-core.md 노바 백엔드 표, LEADER-934·#733).
+# 엔진 profile.PROFILES["nova"].backends와 같다(test_nova가 맞댄다). 엔진에 없는(설치 안 된) 것은 칩에서 빠진다
+BACKENDS = ("claude", "codex", "grok", "kimi", "opencode")
 TITLE = "노바"
 
 
@@ -60,11 +63,16 @@ def pack(menu: str | None) -> NovaPack | None:
     return PACKS.get(menu or "")
 
 
-def choices(griffin: list[dict] | None) -> list[dict] | None:
-    """노바 모델 칩이 고르게 할 모델: 그리핀 Claude Code 줄 그대로, 다만 "기본" 줄(CLI 기본)은 노바 기본 모델(MODEL)로 바꾼다 —
+def default_model(backend: str) -> str:
+    """고르지 않았을 때 넣는 모델: Claude는 노바 기본(MODEL), 다른 에이전트는 ""(그 CLI 기본 — MODEL은 Claude 모델 이름이다)."""
+    return MODEL if backend == "claude" else ""
+
+
+def choices(griffin: list[dict] | None, backend: str = "claude") -> list[dict] | None:
+    """노바 모델 칩이 고르게 할 모델: 그리핀 그 에이전트 줄 그대로. Claude는 "기본" 줄(CLI 기본)을 노바 기본 모델(MODEL)로 바꾼다 —
     고르지 않으면 지금까지처럼 MODEL로 돈다(UX-251 '고정값은 기본값으로만'). 노력 단계는 그리핀과 같되 ultracode(워크플로 지휘)는 뺀다 —
-    노바는 Workflow 도구를 싣지 못한다."""
-    if not griffin:
+    노바는 Workflow 도구를 싣지 못한다. 다른 에이전트는 그리핀 줄 그대로(#733)."""
+    if not griffin or backend != "claude":
         return griffin
     out = []
     for c in griffin:

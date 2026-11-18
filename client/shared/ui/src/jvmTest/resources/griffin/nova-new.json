@@ -3,7 +3,28 @@
  "title": "노바",
  "subtitle": "그리핀",
  "glyph": "nova",
- "agents": [],
+ "agents": [
+  {
+   "id": "claude",
+   "label": "Claude Code"
+  },
+  {
+   "id": "codex",
+   "label": "Codex"
+  },
+  {
+   "id": "grok",
+   "label": "grok"
+  },
+  {
+   "id": "kimi",
+   "label": "Kimi Code"
+  },
+  {
+   "id": "opencode",
+   "label": "OpenCode"
+  }
+ ],
  "agent": "claude",
  "draft": true,
  "greeting": {

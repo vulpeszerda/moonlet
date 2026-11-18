@@ -64,8 +64,12 @@ def draft(ctx: UiContext, p: nova_packs.NovaPack) -> dict:
 
 
 def set_draft(ctx: UiContext) -> list:
-    """새 대화 모델 칩에서 고른 model·effort(SDUI admin.cc/new draft — 소속 nova면 그리핀 set_draft가 여기로 넘긴다)."""
+    """새 대화 칩에서 고른 것: 에이전트(chips backend)·model·effort(SDUI admin.cc/new draft — 소속 nova면 그리핀 set_draft가 여기로 넘긴다).
+    에이전트를 바꾸면 모델·노력은 그 에이전트 기본으로(그리핀 새 세션과 같다)."""
     d = draft(ctx, resolve(ctx, ctx.params.get("target")))
+    backend = ctx.text("backend")
+    if backend and backend in nova_packs.BACKENDS and backend != d["b"]:
+        d.update(b=backend, model=nova_packs.default_model(backend), effort="")
     for k in ("model", "effort"):
         if ctx.arg(k) is not None:
             d[k] = str(ctx.arg(k))
@@ -73,12 +77,18 @@ def set_draft(ctx: UiContext) -> list:
     return [ui.reload()]
 
 
-def _model_tool(ctx: UiContext, d: dict) -> dict | None:
+def agents(ctx: UiContext) -> list[dict]:
+    """노바가 고를 수 있는 에이전트 중 엔진에 있는 것(엔진 표 순서가 아니라 nova_packs.BACKENDS 순서). 엔진이 꺼졌으면 Claude만."""
     try:
-        b = next((x for x in ui._backends(ctx) if x["name"] == nova_packs.BACKEND), ui.CLAUDE_BACKEND)
+        have = {b["name"]: b for b in ui._backends(ctx)}
     except EngineOff:
-        b = ui.CLAUDE_BACKEND
-    return view.model_sheet_data(d, nova_packs.choices(ui.model_choices(b)), note=view.NEW_MODEL_NOTE, act="draft")
+        have = {}
+    return [have[n] for n in nova_packs.BACKENDS if n in have] or [ui.CLAUDE_BACKEND]
+
+
+def _model_tool(d: dict, rows: list[dict]) -> dict | None:
+    b = next((x for x in rows if x["name"] == d["b"]), ui.CLAUDE_BACKEND)
+    return view.model_sheet_data(d, nova_packs.choices(ui.model_choices(b), b["name"]), note=view.NEW_MODEL_NOTE, act="draft")
 
 
 def harness_for(ctx: UiContext, s: dict, question: str) -> dict[str, Any]:
@@ -123,19 +133,23 @@ def sessions(ctx: UiContext, target: str | None, archive: bool = False, q: str =
 def new(ctx: UiContext, target: str | None) -> dict:
     """새 대화(늘 — 버튼을 누를 때마다): 빈 화면 안내 · 입력창(보내기 + 아랫줄 모델 칩). 대화는 첫 메시지를 보낼 때 생긴다(start) —
     버튼만 눌렀다 나가면 빈 대화가 쌓이지 않는다(Leader 결정). 예시 질문 칩은 그리핀 새 대화에 없는 부품이라 뺀다(UX-232 '없으면 빼도 됨').
-    에이전트 칩(agents)은 노바에 허락된 백엔드가 둘 이상일 때만 — 지금은 Claude 하나라 없다(UX-251, docs/chat-core.md 노바 백엔드 표)."""
+    에이전트 칩(agents)은 노바에 허락된 백엔드 중 엔진에 있는 것이 둘 이상일 때만(UX-251 — 그리핀 새 세션 칩 그대로, #733).
+    고르면 draft로 아랫줄 모델 칩이 그 에이전트 것으로 바뀐다."""
     p = resolve(ctx, target)
     d = draft(ctx, p)
+    rows = agents(ctx)
+    if d["b"] not in {b["name"] for b in rows}:  # 고른 에이전트가 엔진에서 빠졌으면 첫 것으로
+        d.update(b=rows[0]["name"], model=nova_packs.default_model(rows[0]["name"]), effort="")
     return {
         "v": view.VIEW_VERSION,
         "title": nova_packs.TITLE,
         "subtitle": nova_packs.place({"target": p.menu}),
         "glyph": "nova",
-        "agents": [],
-        "agent": nova_packs.BACKEND,
+        "agents": view._choices((b["name"], b["label"]) for b in rows) if len(rows) > 1 else [],
+        "agent": d["b"],
         "draft": True,
         "greeting": {"title": "노바에게 물어봐요", "icon": "chat", "note": f"{p.greeting}\n{nova_packs.NOTE}"},
-        "composer": {"placeholder": "메시지를 적어요", "tools": [t for t in (_model_tool(ctx, d),) if t] or None},
+        "composer": {"placeholder": "메시지를 적어요", "tools": [t for t in (_model_tool(d, rows),) if t] or None},
         "start": params(p),
         "topics": [TOPIC],
     }
@@ -149,14 +163,15 @@ def start(ctx: UiContext, body: dict) -> dict:
         raise UiError("물어볼 내용을 적어 주세요")
     if body.get("files"):
         raise UiError("이 대화는 파일을 받지 않아요")
-    backend = str(body.get("backend") or nova_packs.BACKEND)
-    if backend != nova_packs.BACKEND:
-        raise UiError("노바는 Claude로만 돌아요")
-    d = draft(ctx, p)  # 몸통에 모델·노력이 있으면 그것(앱 상태), 없으면 새 대화 모델 칩에서 고른 것
-    model = str(body.get("model") or d["model"] or nova_packs.MODEL)
-    effort = str(body.get("effort") or d["effort"] or "")
+    d = draft(ctx, p)  # 몸통에 에이전트·모델·노력이 있으면 그것(앱 상태), 없으면 새 대화 칩에서 고른 것
+    backend = str(body.get("backend") or d["b"] or nova_packs.BACKEND)
+    if backend not in nova_packs.BACKENDS:
+        raise UiError("노바가 고를 수 없는 에이전트예요")
+    same = backend == d["b"]  # draft 모델·노력은 그 draft 에이전트의 것 — 다른 에이전트로 보내면 기본으로
+    model = str(body.get("model") or (d["model"] if same else "") or nova_packs.default_model(backend))
+    effort = str(body.get("effort") or (d["effort"] if same else "") or "")
     extra: dict[str, Any] = {"scope": SCOPE, "target": p.menu, "harness": harness(p), "backend": backend,
-                             "model": model, **({"effort": effort} if effort else {})}
+                             **({"model": model} if model else {}), **({"effort": effort} if effort else {})}
     if cid := str(body.get("cid") or ""):
         extra["cid"] = view._command_key(ctx, cid)
     try:

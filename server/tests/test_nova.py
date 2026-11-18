@@ -63,7 +63,8 @@ def test_list_new_and_start_open_nova_with_griffin_read_pack(env):
     assert (d["title"], d["subtitle"], d["glyph"], d["start"]) == ("노바", "그리핀", "nova", P)
     assert d["greeting"] == {"title": "노바에게 물어봐요", "icon": "chat",
                              "note": "그리핀 세션을 찾고, tf에 일을 맡기거나 소식을 읽어요\ntf에 보내거나 답하기 전엔 먼저 물어봐요"}
-    assert (d["agents"], d["agent"], d["draft"]) == ([], "claude", True)  # 허락된 백엔드가 Claude 하나라 에이전트 칩 줄 없음
+    # 에이전트 칩 줄: 노바가 고를 수 있는(도구 제한을 실행 전에 지키는, #733) 에이전트 중 엔진에 있는 것 — 그리핀 새 세션 칩 그대로
+    assert [a["id"] for a in d["agents"]] == list(nova_packs.BACKENDS) and (d["agent"], d["draft"]) == ("claude", True)
     [chip] = d["composer"]["tools"]
     assert (chip["type"], chip["model"], chip["effort"], chip["op"]) == ("model", "claude-sonnet-5", "", "draft")
     assert [c["id"] for c in chip["choices"]] == ["claude-sonnet-5", "opus", "sonnet", "haiku"] and "max" in chip["efforts"]
@@ -97,10 +98,41 @@ def test_list_new_and_start_open_nova_with_griffin_read_pack(env):
     # 보냈으니 고른 것은 잊는다 — 다음 새 대화는 기본(Sonnet 5 · 기본 노력)
     chip = client.get("/api/cc/new", params=P, headers=owner).json()["composer"]["tools"][0]
     assert (chip["model"], chip["effort"]) == ("claude-sonnet-5", "")
-    # 없는 메뉴 · 파일 첨부 · Claude 밖 백엔드는 거절
+    # 없는 메뉴 · 파일 첨부 · 노바가 고를 수 없는 백엔드(OpenRouter 채팅·bash — 도구를 못 부르거나 셸뿐)는 거절
     assert client.get("/api/cc/new", params={**P, "target": "admin.nope"}, headers=owner).status_code == 400
     assert client.post("/api/cc/sessions", json={"text": "이거", "files": ["st_1-a.png"], **P}, headers=owner).status_code == 400
-    assert client.post("/api/cc/sessions", json={"text": "이거", "backend": "codex", **P}, headers=owner).status_code == 400
+    for b in ("openrouter", "bash"):
+        assert client.post("/api/cc/sessions", json={"text": "이거", "backend": b, **P}, headers=owner).status_code == 400
+
+
+def test_nova_agent_chip_switches_model_chip_and_opens_that_agent(env):
+    """에이전트 칩에서 Codex를 고르면(draft backend) 아랫줄 모델 칩이 Codex 목록으로, 모델은 Codex 기본("")으로 —
+    Claude 노바 기본 모델(claude-sonnet-5)을 Codex에 넘기지 않는다. 보내면 그 에이전트로 열린다(#733)."""
+    from test_cc import action
+    client, _ = env
+    owner = login(client, OWNER)
+    e = engine(client)
+    assert action(client, owner, "admin.cc/new", "draft", params=P, form={"backend": "codex"}).status_code == 200
+    d = client.get("/api/cc/new", params=P, headers=owner).json()
+    assert d["agent"] == "codex"
+    [chip] = d["composer"]["tools"]
+    assert chip["model"] == "" and chip["choices"][0]["id"] == "" and "claude-sonnet-5" not in [c["id"] for c in chip["choices"]]
+    r = client.post("/api/cc/sessions", json={"text": "세션 찾아줘", "backend": "codex", **P}, headers=owner)
+    assert r.status_code == 200, r.text
+    [(*_, extra)] = [c for c in e.calls if c[0] == "create_session"]
+    assert extra["backend"] == "codex" and "model" not in extra and "effort" not in extra
+    assert extra["harness"]["tools"] == NOVA_TOOLS + list(nova_packs.TF_TOOLS)
+    # grok(모델을 못 고름) — 모델 칩은 기본만 보여 주고, 보내면 모델 없이
+    assert action(client, owner, "admin.cc/new", "draft", params=P, form={"backend": "grok"}).status_code == 200
+    r = client.post("/api/cc/sessions", json={"text": "또", "backend": "grok", **P}, headers=owner)
+    assert r.status_code == 200, r.text
+    assert "model" not in [c for c in e.calls if c[0] == "create_session"][-1][-1]
+
+
+def test_server_nova_backends_match_the_engine_profile():
+    """서버 칩에 내는 노바 에이전트 = 엔진이 노바 대화에 받는 백엔드(엔진 profile.PROFILES['nova'].backends)."""
+    from moonlet_server.ccengine import profile
+    assert nova_packs.BACKENDS == profile.PROFILES["nova"].backends and nova_packs.BACKEND == nova_packs.BACKENDS[0]
 
 
 def test_family_member_cannot_open_or_list_nova(env):

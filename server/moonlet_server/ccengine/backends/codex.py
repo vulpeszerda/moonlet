@@ -29,6 +29,15 @@ CODEX_NOTE = """## Codex 세션에서 다른 점
 - 이 대화는 처음 뜬 작업 폴더(레포 폴더의 지금 브랜치, 또는 집주인이 고른 worktree)에 묶여 있다. 작업 폴더를 옮기지 마라.
 - 엔진이 도구 호출을 지켜본다. 비밀 폴더 `~/srv/moonlet/secrets`를 건드리거나, tf 상태 폴더(`.taskforce`)에 쓰거나,
   셸로 `taskforce`·`tf`를 부르면 그 턴을 바로 끊는다. tf 일은 tf 창구 도구로 한다."""
+# 노바 턴(#733): 셸(shell_tool·unified_exec)과 파일·밖을 보는 기능을 끄고, 샌드박스는 read-only(apply_patch 쓰기도 실행 전 거절),
+# 사람 설정·규칙·AGENTS.md는 안 읽는다. 엔진 MCP 도구는 묻지 않고 허락(approval_policy never에서도 MCP는 따로 승인이 필요하다).
+# 2026-11-19 실측(codex-cli, bin/dvops_novaprobe.py): 셸 없음 · 쓰기 거절 · 밖 파일 못 읽음 · MCP ping 됨 · TF_* 없음.
+# 남는 것: CLI 시스템 스킬·플러그인 스킬 이름 목록은 보인다(읽을 도구가 없어 쓰지는 못한다 — docs/chat-core.md 노바 백엔드 표).
+NOVA_OFF = ("shell_tool", "unified_exec", "view_image", "browser_use", "browser_use_external", "computer_use", "image_generation",
+            "apps", "plugins", "multi_agent", "hooks", "in_app_browser", "goals", "memories", "skill_search", "tool_suggest")
+NOVA_CODEX_NOTE = """## Codex에서 도는 노바
+- 위 도구(`mcp__<서버>__<도구>`)는 MCP 서버 `<서버>`의 같은 이름 도구다.
+- 셸·파일 쓰기·파일 읽기 도구는 없다. 그런 부탁은 할 수 없다고 말해라."""
 _SHELL_WRAP = re.compile(r"^(/bin/)?(zsh|bash|sh) -l?c ")
 FILE_KINDS = {"add": "Write", "update": "Edit"}  # 지움(delete)은 받을 파일이 없어 [받기]가 붙지 않는 이름으로
 
@@ -80,6 +89,30 @@ def build_argv(codex_bin: str, prompt: str, rules: str, resume_id: str | None, m
     if rules:
         argv += ["-c", f"developer_instructions={json.dumps(rules, ensure_ascii=False)}"]  # JSON 글은 TOML 글로도 읽힌다
     argv.append("--")  # `-`로 시작하는 글도 옵션으로 오인되지 않게
+    if resume_id:
+        argv.append(resume_id)
+    return [*argv, prompt]
+
+
+def nova_argv(codex_bin: str, prompt: str, rules: str, resume_id: str | None, servers: dict[str, dict], pass_env: tuple[str, ...],
+              model: str | None = None, effort: str | None = None) -> list[str]:
+    """노바 턴 한 번(#733): 잠근 꼴. `exec`와 `exec resume`가 함께 받는 옵션만(샌드박스는 `-s`가 아니라 `-c sandbox_mode` — resume에 `-s`가 없다)."""
+    argv = [*shlex.split(codex_bin), "exec"]
+    if resume_id:
+        argv.append("resume")
+    argv += ["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
+             "-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"', "-c", 'web_search="disabled"', "-c", "project_doc_max_bytes=0",
+             *[x for f in NOVA_OFF for x in ("--disable", f)], "--enable", "skip_host_skill_discovery",
+             *mcp_args(servers, pass_env)]
+    for name in servers:
+        argv += ["-c", f'mcp_servers.{name}.default_tools_approval_mode="approve"']
+    if model:
+        argv += ["-c", f"model={json.dumps(model)}"]
+    if effort:
+        argv += ["-c", f"model_reasoning_effort={json.dumps(effort)}"]
+    if rules:
+        argv += ["-c", f"developer_instructions={json.dumps(rules, ensure_ascii=False)}"]
+    argv.append("--")
     if resume_id:
         argv.append(resume_id)
     return [*argv, prompt]
@@ -206,6 +239,15 @@ class CodexBackend(GrokBackend):
         s = s or {}
         return build_argv(engine.cfg.codex_bin, prompt, self.rules(engine), resume_id, mcp_args(mcp_servers(), MCP_ENV),
                           s.get("model"), s.get("effort"))
+
+    nova_note = NOVA_CODEX_NOTE
+
+    def nova_prepare(self, engine, cwd: str, p) -> None:
+        pass  # MCP는 argv로 — 실행 위치에 아무것도 쓰지 않는다
+
+    def nova_argv(self, engine, prompt: str, resume_id: str | None, s: dict, p) -> list[str]:
+        return nova_argv(engine.cfg.codex_bin, prompt, self.nova_rules(engine, p), resume_id, engine.engine_servers(p.servers()), p.env,
+                         p.model, p.effort)
 
     def translate(self, msg: dict, state: dict) -> list[dict]:
         return translate(msg, state)

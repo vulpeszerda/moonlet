@@ -162,7 +162,8 @@ def test_profile_table():
     assert (t.mcp, t.tool_limit, t.permission, t.backends, t.isolated, t.env) == ((), runner.READ_TOOLS, "dontAsk", ("claude",), True, ())
     # 노바(LEADER-934): tf 서버·창구 env는 칸에 있되 tf 도구를 실은 턴(그리핀 팩)에만 붙는다. 모델·노력은 대화에서 고른다
     assert (n.mcp, n.tool_limit, n.isolated, n.env, n.switchable, n.backends) == (
-        ("moonlet_nova", "moonlet_tf"), runner.READ_TOOLS + runner.NOVA_TOOLS, True, runner.MCP_ENV, True, ("claude",))
+        ("moonlet_nova", "moonlet_tf"), runner.READ_TOOLS + runner.NOVA_TOOLS, True, runner.MCP_ENV, True,
+        ("claude", "codex", "grok", "kimi", "opencode"))  # 도구 제한을 실행 전에 지키는 꼴을 잰 것만(#733)
     assert not t.switchable
     assert profile.of("모르는 소속").tool_limit == runner.READ_TOOLS  # 모르는 소속도 읽기 전용
     # tf 도구 한도: 노바 그리핀 팩(admin.cc)만
