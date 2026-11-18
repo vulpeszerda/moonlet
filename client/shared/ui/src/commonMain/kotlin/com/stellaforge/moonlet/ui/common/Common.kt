@@ -2,6 +2,7 @@ package com.stellaforge.moonlet.ui.common
 
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
@@ -61,6 +62,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
@@ -123,6 +125,8 @@ class TopBarState {
     var subtitle by mutableStateOf<String?>(null)
     /** 제목 끝의 작은 표시(예: 그리핀 알파 대화 화면의 '알파', LEADER-723). 없으면 제목만. */
     var badge by mutableStateOf<String?>(null)
+    /** 제목 앞 24dp 문양(예: 노바 대화의 노바 문양, LEADER-889). 테마 색으로 물들이지 않고 그대로 그린다. 없으면 제목만. */
+    var titleIcon by mutableStateOf<ImageVector?>(null)
     var onBack by mutableStateOf<(() -> Unit)?>(null)
     var loading by mutableStateOf(false)
     var actions by mutableStateOf<(@Composable () -> Unit)?>(null)
@@ -383,16 +387,18 @@ fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBac
         title = {
             val title = state.title ?: fallbackTitle
             val subtitle = state.subtitle
-            if (title != null && subtitle != null) Column(Modifier.titleClick(state.onTitleClick)) {
-                BadgedTitle(state.badge) { m ->
-                    Text(title, m, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+            TitleIcon(state.titleIcon.takeIf { title != null }) {
+                if (title != null && subtitle != null) Column(Modifier.titleClick(state.onTitleClick)) {
+                    BadgedTitle(state.badge) { m ->
+                        Text(title, m, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(subtitle, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
                 }
-                Text(subtitle, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                else if (title != null) BadgedTitle(state.badge, Modifier.titleClick(state.onTitleClick)) { m ->
+                    Text(title, m, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                else Text("Moonlet", color = c.accent, fontWeight = FontWeight.Bold)
             }
-            else if (title != null) BadgedTitle(state.badge, Modifier.titleClick(state.onTitleClick)) { m ->
-                Text(title, m, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            else Text("Moonlet", color = c.accent, fontWeight = FontWeight.Bold)
         },
         navigationIcon = {
             (state.onBack ?: fallbackBack)?.let { back ->
@@ -434,6 +440,8 @@ fun ScreenScaffold(
     leading: (@Composable () -> Unit)? = null,
     /** 제목 끝의 작은 표시(예: '알파', LEADER-723). 제목이 길면 제목만 말줄임하고 표시는 늘 보인다. */
     badge: String? = null,
+    /** 제목 앞 24dp 문양(예: 노바, LEADER-889) — 물들이지 않고 그대로 그린다. 제목이 길어도 문양은 늘 보인다. */
+    titleIcon: ImageVector? = null,
     content: @Composable () -> Unit,
 ) {
     val topBar = LocalTopBar.current
@@ -454,6 +462,7 @@ fun ScreenScaffold(
                 topBar.title = null
                 topBar.subtitle = null
                 topBar.badge = null
+                topBar.titleIcon = null
                 topBar.actions = null
                 topBar.onTitleClick = null
                 topBar.loading = false
@@ -466,6 +475,7 @@ fun ScreenScaffold(
             topBar.loading = loading
             topBar.subtitle = subtitle
             topBar.badge = badge
+            topBar.titleIcon = titleIcon
             topBar.background = background
             topBar.scrolled = scrolled
         }
@@ -488,11 +498,15 @@ fun ScreenScaffold(
                 }
             }
             // 제목·부제는 폰 상단 바처럼 한 줄 말줄임 — 좁은 왼쪽 칸에서 긴 경로가 머리 줄을 늘리지 않게(UP-234)
-            Column(Modifier.weight(1f)) {
-                BadgedTitle(badge, Modifier.titleClick(onTitleClick)) { m ->
-                    Text(title, m, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall)
+            Box(Modifier.weight(1f)) {
+                TitleIcon(titleIcon) {
+                    Column {
+                        BadgedTitle(badge, Modifier.titleClick(onTitleClick)) { m ->
+                            Text(title, m, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall)
+                        }
+                        subtitle?.let { Text(it, color = MoonletTheme.colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) }
+                    }
                 }
-                subtitle?.let { Text(it, color = MoonletTheme.colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) }
             }
             if (loading) CircularProgressIndicator(Modifier.padding(8.dp).padding(end = 4.dp), strokeWidth = 2.dp)
             actions?.invoke()
@@ -566,6 +580,16 @@ private fun BadgedTitle(badge: String?, modifier: Modifier = Modifier, title: @C
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
         title(Modifier.weight(1f, fill = false))
         TextPill(badge, c.accentSoft, c.onAccentSoft, Modifier.testTag("title-badge"))
+    }
+}
+
+/** 제목 앞 24dp 문양 + 8dp 사이(노바, LEADER-889). [icon]이 없으면 제목만 — 높이·자리는 그대로다. 문양은 tint 없이 원래 색으로. */
+@Composable
+private fun TitleIcon(icon: ImageVector?, title: @Composable () -> Unit) {
+    if (icon == null) return title()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+        Image(icon, contentDescription = null, modifier = Modifier.size(24.dp).testTag("title-icon"))
+        title()
     }
 }
 

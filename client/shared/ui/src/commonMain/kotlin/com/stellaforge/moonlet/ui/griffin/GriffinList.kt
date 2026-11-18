@@ -73,6 +73,7 @@ import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingAction
 import com.stellaforge.moonlet.ui.components.FloatingHeight
 import com.stellaforge.moonlet.ui.components.ListRow
+import com.stellaforge.moonlet.ui.components.NovaButton
 import com.stellaforge.moonlet.ui.components.SwipeRow
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.ButtonVariant
@@ -532,8 +533,10 @@ internal fun GriffinListScreen(
                     Icon(MoonletIcons.named(a.icon) ?: MoonletIcons.ChevronRight, contentDescription = a.label)
                 }
             }
-            // 레포 목록은 입구를 [⋮] 하나에 모은다 — 엔진이 늘어도 상단 바 아이콘은 하나(LEADER-755)
+            // 레포 목록은 입구를 [⋮] 하나에 모은다 — 엔진이 늘어도 상단 바 아이콘은 하나(LEADER-755).
+            // 그 바로 왼쪽에 [노바](그리핀 노바 새 대화, LEADER-889 · UX-232 — 메뉴가 버튼을 직접 넣는다, 공통 토글 없음)
             if (!sessionList && d != null && !d.off) {
+                NovaButton(GRIFFIN_HOME_ROUTE, onOpen)
                 IconButton(onClick = { homeMenu = true }, modifier = Modifier.testTag("home-menu")) {
                     Icon(MoonletIcons.MoreVert, contentDescription = "그리핀 메뉴")
                 }

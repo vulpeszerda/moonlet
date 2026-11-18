@@ -28,13 +28,15 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from .. import cc, cc_view, tf_chat
+from .. import cc, cc_view, nova, tf_chat
 from ..deps import CurrentUser, SessionDep
 from ..models import User, UserStatus
 from ..ui import delta
 from ..ui.registry import UiError
 
 router = APIRouter(prefix="/api/cc", tags=["cc"])
+# 그리핀 메뉴 밖 소속(#571)의 목록·새 대화·열기: tf 모듈 대화(tf_chat) · 노바(nova, LEADER-889). 그 밖의 소속은 cc_view.only_griffin이 거절한다
+SCOPED = {tf_chat.SCOPE: tf_chat, nova.SCOPE: nova}
 # 브라우저가 열어 보여 줄 수 있는 것만 inline — 그 밖은 내려받기
 INLINE = ("image/", "text/", "application/pdf", "application/json")
 # 대화 데이터 have(쉼표로 이은 12자 지문) 길이 — SDUI have와 같은 줄 수(delta.HAVE_MAX)까지
@@ -122,8 +124,8 @@ async def session_list(user: CurrentUser, session: SessionDep, request: Request,
     ctx = cc_view.list_context(user, session, request.app, params, archive)
     request.state.usage = ("screen", ctx.route, "native")
     try:
-        if scope == tf_chat.SCOPE:
-            return await run_in_threadpool(tf_chat.sessions, ctx, target, archive, q)
+        if scope in SCOPED:
+            return await run_in_threadpool(SCOPED[scope].sessions, ctx, target, archive, q)
         cc_view.only_griffin(scope)
         if archive:
             return await run_in_threadpool(cc_view.archived, ctx, r, b, q)
@@ -148,8 +150,8 @@ async def new_session(user: CurrentUser, session: SessionDep, request: Request, 
     ctx = cc_view.new_context(user, session, request.app, params)
     request.state.usage = ("screen", cc_view.NEW_ROUTE, "native")
     try:
-        if scope == tf_chat.SCOPE:
-            return await run_in_threadpool(tf_chat.new, ctx, target)
+        if scope in SCOPED:
+            return await run_in_threadpool(SCOPED[scope].new, ctx, target)
         cc_view.only_griffin(scope)
         return await run_in_threadpool(cc_view.new_view, ctx, v >= cc_view.NEW_REPO_LINE_VERSION)
     except UiError as e:
@@ -254,7 +256,7 @@ async def start_session(body: StartRequest, user: CurrentUser, session: SessionD
     ctx = cc_view.new_context(user, session, request.app, {})
     request.state.usage = ("action", cc_view.NEW_ROUTE, "start")
     try:
-        start = tf_chat.start if body.scope == tf_chat.SCOPE else cc_view.start_session
+        start = SCOPED[body.scope].start if body.scope in SCOPED else cc_view.start_session
         out = await run_in_threadpool(start, ctx, body.model_dump())
     except UiError as e:
         raise HTTPException(getattr(e, "status", status.HTTP_400_BAD_REQUEST), str(e)) from None

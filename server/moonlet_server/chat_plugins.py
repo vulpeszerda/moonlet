@@ -6,11 +6,14 @@
   - 서버 안 등록형이다. 동적 로딩은 하지 않는다. 플러그인 더하기 = 아래 `PLUGINS`에 한 줄.
   - 2단계부터 그리핀 대화 화면 데이터(cc_view)가 이 선언을 읽는다(cc_view.slots).
   - 3단계에 `tf_module`(tf 모듈 대화)을 등록했다. 소속별 목록·새 대화·하네스는 `tf_chat`이 만든다.
+  - `nova`(메뉴별 AI 도우미 노바, LEADER-889)를 등록했다. 팩은 `nova_packs`, 목록·새 대화·하네스는 `nova`.
 """
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from . import nova_packs
 
 GRIFFIN = "griffin"  # ccengine store.GRIFFIN과 같은 값 — 소속 줄이 없는 세션
 TF_MODULE = "tf_module"  # tf 모듈 대화(3단계에서 등록). target = `<노드 id>:<모듈 주소>`
@@ -27,13 +30,16 @@ SLOTS = (
 @dataclass(frozen=True)
 class ChatPlugin:
     """place·status_words·row_words는 기능별 화면 몫의 글(docs/chat-core.md "책임 경계") — 앱 바 아래 줄의 맥락 글(session.place 칸이
-    없는 소속), 대화 상태 글(엔진 상태 → 글), 목록 줄 아래 줄 앞의 상태 글(목록 표시 → 글). 없으면 그리핀 글 그대로."""
+    없는 소속), 대화 상태 글(엔진 상태 → 글), 목록 줄 아래 줄 앞의 상태 글(목록 표시 → 글). 없으면 그리핀 글 그대로.
+    menu: 대화 [⋮] 줄(session.menu 칸) — 없으면 그리핀 세션 메뉴(cc_view.menu_items). glyph: 대화 앱 바 제목 앞 문양 이름(앱이 아는 것만 그린다)."""
     scope: str
     label: str
     capabilities: frozenset[str]
     place: Callable[[dict], str] | None = None
     status_words: Mapping[str, str] = field(default_factory=dict)
     row_words: Mapping[str, str] = field(default_factory=dict)
+    menu: Callable[[dict], list[dict]] | None = None
+    glyph: str | None = None
 
     def __post_init__(self):
         unknown = self.capabilities - set(SLOTS)
@@ -60,11 +66,20 @@ def tf_place(s: dict) -> str:
     return f"읽기만 해요 · {module_model(s.get('model'))}"
 
 
+# 노바(메뉴별 AI 도우미, LEADER-889 · UX-232): 칸은 tf 모듈 대화와 같다(중지·대기열·세션 ⋮·줄 ⋮·밀어서 보관·보관함).
+# 세션 ⋮는 이전 대화·새 대화(nova_packs.menu), 앱 바 아래 줄은 '<메뉴> · 읽기만 해요', 제목 앞에 노바 문양. 쉬는 상태 글은 비운다(아래 줄이 맥락 글만).
+NOVA = nova_packs.NOVA
+NOVA_SLOTS = TF_MODULE_SLOTS
+
 PLUGINS: dict[str, ChatPlugin] = {p.scope: p for p in (
     ChatPlugin(GRIFFIN, "그리핀", frozenset(SLOTS)),
     ChatPlugin(TF_MODULE, "tf 모듈 대화", TF_MODULE_SLOTS, place=tf_place,
                status_words={"running": "답하는 중", "queued": "기다리는 중", "idle": "답 끝"},
                row_words={"running": "답하는 중", "unread": "안 읽음", "error": "오류"}),
+    ChatPlugin(NOVA, "노바", NOVA_SLOTS, place=nova_packs.place,
+               status_words={"running": "답하는 중", "queued": "기다리는 중", "idle": ""},
+               row_words={"running": "답하는 중", "unread": "안 읽음", "error": "오류"},
+               menu=nova_packs.menu, glyph="nova"),
 )}
 
 

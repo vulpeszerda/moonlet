@@ -109,6 +109,7 @@ import com.stellaforge.moonlet.ui.components.StatusStyle
 import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.components.floatingEdge
 import com.stellaforge.moonlet.ui.components.floatingShadow
+import com.stellaforge.moonlet.ui.components.glyphNamed
 import com.stellaforge.moonlet.ui.components.showUndo
 import com.stellaforge.moonlet.ui.components.KeyedRows
 import com.stellaforge.moonlet.ui.sdui.AnswerChip
@@ -242,6 +243,7 @@ internal fun GriffinSessionScreen(
                 },
                 scrolled = v != null && listState.scrolledState(),
                 subtitle = v?.subtitle,
+                titleIcon = glyphNamed(v?.glyph), // 노바 대화: [←] [노바 문양] 제목(UX-232)
             ) {
                 when {
                     v == null -> if (session.error == null) Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(DEFAULT_SKELETON) }

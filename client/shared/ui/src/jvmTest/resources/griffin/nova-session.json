@@ -1,0 +1,157 @@
+{
+ "v": 1,
+ "id": 41,
+ "title": "버튼 색 얘기한 세션 찾아줘",
+ "subtitle": "그리핀 · 읽기만 해요",
+ "status": {
+  "label": "",
+  "tone": "human"
+ },
+ "closed": false,
+ "stoppable": false,
+ "live": null,
+ "asks": [],
+ "waiting": null,
+ "composer": {
+  "placeholder": "메시지를 적어요",
+  "hint": null,
+  "disabled": false,
+  "attach": null,
+  "tools": null,
+  "plus": [],
+  "stop": false,
+  "queues": false,
+  "bang": false
+ },
+ "menu": [
+  {
+   "icon": "history",
+   "title": "이전 대화",
+   "note": "이 메뉴에서 노바와 나눈 대화를 봐요",
+   "do": {
+    "route": "admin.cc",
+    "params": {
+     "scope": "nova",
+     "target": "admin.cc"
+    }
+   }
+  },
+  {
+   "icon": "add",
+   "title": "새 대화",
+   "note": "노바와 새로 이야기해요",
+   "do": {
+    "route": "admin.cc/new",
+    "params": {
+     "scope": "nova",
+     "target": "admin.cc"
+    }
+   }
+  }
+ ],
+ "glyph": "nova",
+ "refresh": null,
+ "offline": false,
+ "reconnecting": null,
+ "chips": [],
+ "more": false,
+ "pages": 1,
+ "seq": 6,
+ "items": [
+  {
+   "key": "time:1",
+   "type": "time",
+   "label": "오후 1:00",
+   "h": "time"
+  },
+  {
+   "key": "ev:1",
+   "type": "user",
+   "text": "버튼 색 얘기했던 세션 찾아줘",
+   "links": [],
+   "files": [],
+   "h": "b1b474478c9c"
+  },
+  {
+   "key": "tools:3",
+   "type": "tools",
+   "title": "실행됨 mcp__moonlet_nova__find_sessions 버튼 색",
+   "lines": [
+    {
+     "text": "▸ mcp__moonlet_nova__find_sessions 버튼 색",
+     "tone": "muted",
+     "url": null
+    }
+   ],
+   "h": "ef48b2927912"
+  },
+  {
+   "key": "ev:5",
+   "type": "answer",
+   "doc": [
+    {
+     "t": "p",
+     "runs": [
+      {
+       "text": "버튼 색 얘기는 두 세션에 있어요."
+      }
+     ],
+     "gap": "none"
+    },
+    {
+     "t": "li",
+     "marker": "•",
+     "level": 0,
+     "runs": [
+      {
+       "text": "앱 바 색 고치기",
+       "url": "moonlet://griffin/3"
+      },
+      {
+       "text": "에서 노바 버튼 그라데이션을 정했어요."
+      }
+     ],
+     "gap": "md"
+    },
+    {
+     "t": "li",
+     "marker": "•",
+     "level": 0,
+     "runs": [
+      {
+       "text": "체크리스트 정렬",
+       "url": "moonlet://griffin/7"
+      },
+      {
+       "text": "에서는 완료 버튼 색을 잠깐 얘기했어요."
+      }
+     ],
+     "gap": "md"
+    }
+   ],
+   "h": "83172dbc52a0"
+  },
+  {
+   "key": "copy:6",
+   "type": "copy",
+   "text": "버튼 색 얘기는 두 세션에 있어요.\n\n- [앱 바 색 고치기](moonlet://griffin/3)에서 노바 버튼 그라데이션을 정했어요.\n- [체크리스트 정렬](moonlet://griffin/7)에서는 완료 버튼 색을 잠깐 얘기했어요.",
+   "regen": false,
+   "url": "moonlet://griffin/41?m=6",
+   "label": "버튼 색 얘기는 두 세…",
+   "h": "fc8b0ab67b61"
+  },
+  {
+   "key": "ev:6",
+   "type": "line",
+   "text": "7초 · 컨텍스트 94% 남음",
+   "tone": "muted",
+   "h": "de2db1cbf6a0"
+  }
+ ],
+ "band": null,
+ "pin": "ev:1",
+ "empty": null,
+ "topics": [
+  "admin.cc:s:41"
+ ]
+}

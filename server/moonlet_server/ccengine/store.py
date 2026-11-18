@@ -240,6 +240,18 @@ class Store:
         self._depth = 0  # 잠금을 쥔 스레드의 트랜잭션 깊이
         self._migrate()
 
+    @classmethod
+    def read_only(cls, path: Path) -> "Store":
+        """읽기만 하는 연결(노바 읽기 도구 `nova_mcp`, LEADER-889). 표를 만들거나 바꾸지 않는다 — 엔진이 이미 연 DB를 SQLite 읽기 전용(mode=ro)으로 연다.
+        쓰기 메서드를 부르면 SQLite가 거절한다(attempt to write a readonly database)."""
+        self = cls.__new__(cls)
+        self._db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        self._lock = threading.RLock()
+        self.lock = self._lock
+        self._depth = 0
+        return self
+
     def _migrate(self) -> None:
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
         for i, sql in enumerate(_MIGRATIONS[version:], start=version + 1):

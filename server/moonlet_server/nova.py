@@ -1,0 +1,124 @@
+"""노바 대화(집주인 지시 LEADER-889, 설계 UX-232) — 메뉴별 AI 도우미의 목록·새 대화·열기·하네스.
+
+메뉴 화면 앱 바 [노바] → 새 대화(늘) → 첫 메시지를 보내면 대화가 생긴다 → 대화 [⋮] → 이전 대화(이 메뉴 노바 대화만) · 새 대화.
+  - 화면은 그리핀 것(cc_view 데이터 + 앱 그리핀 부품)을 그대로 쓴다. 칸은 chat_plugins.NOVA_SLOTS만 채운다(tf 모듈 대화와 같다).
+  - 세션은 세션 엔진의 nova 소속(target = 메뉴 키, 예 `admin.cc`)이다. 엔진 표 9(`cc_session_scopes`)만 쓴다 — `cc_sessions`는 그대로.
+    그리핀 홈·목록·찾기·뱃지·알림에는 섞이지 않는다(엔진 목록 기본 griffin, 이벤트 줄의 scope).
+  - 메시지마다 그 메뉴 팩(nova_packs)의 하네스를 다시 싣는다. 그리핀 팩은 엔진 MCP `moonlet_nova`의 읽기 도구뿐이다(쓰기는 2차).
+  - 볼 수 있는 사람: 그 메뉴를 볼 수 있는 사람. 그리핀은 집주인만이라 노바(admin.cc)도 집주인만 — 열기·목록·보내기 모두 여기서 막는다.
+"""
+
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from . import cc_view as view
+from . import nova_packs
+from .cc import EngineError, EngineOff, scope_topic, session_summary
+from .chat_plugins import Harness
+from .ui.registry import UiContext, UiError
+from .ui.screens import cc as ui
+
+SCOPE = nova_packs.NOVA
+TOPIC = scope_topic(SCOPE)
+
+
+def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
+    """메뉴 키 → 팩. 그 메뉴를 볼 수 있는 사람만(그리핀 = 집주인)."""
+    p = nova_packs.pack(target)
+    if p is None:
+        raise UiError("노바가 없는 메뉴예요")
+    if p.menu == view.LIST_ROUTE:
+        ui._owner_only(ctx)
+    return p
+
+
+def params(p: nova_packs.NovaPack) -> dict[str, str]:
+    return {"scope": SCOPE, "target": p.menu}
+
+
+def workdir() -> Path:
+    """노바 대화의 실행 위치 — 파일 도구가 없어 쓰지 않지만 엔진이 있는 폴더를 요구한다(배포 클론·운영 데이터 밖)."""
+    d = Path(tempfile.gettempdir()) / "moonlet-nova"
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def harness(p: nova_packs.NovaPack) -> dict:
+    return Harness(prompt=p.prompt, backend="claude", model=nova_packs.MODEL, cwd=workdir(), tools=p.tools).payload()
+
+
+def harness_for(ctx: UiContext, s: dict, question: str) -> dict[str, Any]:
+    """대화 화면 [보내기](SDUI admin.cc/session send) — 그 세션 메뉴 팩의 이번 질문 하네스(권한도 여기서 다시 본다)."""
+    return {"harness": harness(resolve(ctx, s.get("target")))}
+
+
+def _off(title: str) -> dict:
+    return {"v": view.VIEW_VERSION, "off": True, "title": title, "topics": [TOPIC], "refresh": ui.RECONNECT_REFRESH}
+
+
+def sessions(ctx: UiContext, target: str | None, archive: bool = False, q: str = "") -> dict:
+    """이전 대화(그 메뉴의 노바 대화만 — 그리핀 세션 목록과 같은 꼴) 또는 보관함.
+    앱 바: '이전 대화' / '노바 · <메뉴>' · 보관함 입구만 · [+ 새 대화]."""
+    p = resolve(ctx, target)
+    engine = ui._engine(ctx)
+    try:
+        rows = engine.sessions("closed" if archive else "open", ui.ARCHIVE_LIMIT, scope=SCOPE, target=p.menu)
+        q = q.strip()[:200]
+        hits = (engine.search(q, [s["id"] for s in rows]) or {}) if q and rows else {}
+    except EngineOff:
+        return _off("보관함" if archive else "이전 대화")
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    found = {**({"q": q, "hits": {str(k): v for k, v in hits.items()}} if q else {}), "topics": [TOPIC]}
+    if archive:
+        return {"v": view.VIEW_VERSION, "title": "보관함", "intro": "보관한 노바 대화예요. 열어서 보거나 [다시 시작]으로 이어 가요.",
+                "sessions": [{**view.session_item(s), "summary": session_summary(s)} for s in rows],
+                "empty": None if rows else {"title": "보관한 대화가 없어요", "icon": "archive"}, "actions": [], **found}
+    return {
+        "v": view.VIEW_VERSION,
+        "title": "이전 대화",
+        "subtitle": f"{nova_packs.TITLE} · {p.label}",
+        "sessions": [view.session_item(s) for s in rows],
+        "empty": None if rows else {"title": "노바와 나눈 대화가 없어요", "icon": "chat"},
+        "actions": [{"icon": "archive", "label": "보관함", "do": view.go(view.ARCHIVE_ROUTE, **params(p))}],
+        "fab": {"label": "새 대화", "icon": "add", "do": view.go(view.NEW_ROUTE, **params(p))},
+        **found,
+    }
+
+
+def new(ctx: UiContext, target: str | None) -> dict:
+    """새 대화(늘 — 버튼을 누를 때마다): 빈 화면 안내 · 보내기만 있는 입력창. 대화는 첫 메시지를 보낼 때 생긴다(start) —
+    버튼만 눌렀다 나가면 빈 대화가 쌓이지 않는다(Leader 결정). 예시 질문 칩은 그리핀 새 대화에 없는 부품이라 뺀다(UX-232 '없으면 빼도 됨')."""
+    p = resolve(ctx, target)
+    return {
+        "v": view.VIEW_VERSION,
+        "title": nova_packs.TITLE,
+        "subtitle": nova_packs.place({"target": p.menu}),
+        "glyph": "nova",
+        "greeting": {"title": "노바에게 물어봐요", "icon": "chat", "note": f"{p.greeting}\n읽기만 해요 · 세션을 열거나 바꾸지 못해요"},
+        "composer": {"placeholder": "메시지를 적어요"},
+        "start": params(p),
+        "topics": [TOPIC],
+    }
+
+
+def start(ctx: UiContext, body: dict) -> dict:
+    """POST /api/cc/sessions(scope=nova): 첫 질문과 함께 그 메뉴 노바 대화를 연다. 파일은 받지 않는다. 같은 cid는 같은 세션(#590)."""
+    p = resolve(ctx, body.get("target"))
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise UiError("물어볼 내용을 적어 주세요")
+    if body.get("files"):
+        raise UiError("이 대화는 파일을 받지 않아요")
+    extra: dict[str, Any] = {"scope": SCOPE, "target": p.menu, "harness": harness(p)}
+    if cid := str(body.get("cid") or ""):
+        extra["cid"] = view._command_key(ctx, cid)
+    try:
+        s = ui._engine(ctx).create_session(0, text, [], **extra)
+    except EngineOff:
+        raise view.CommandError("세션 엔진이 꺼져 있어요", 503) from None
+    except EngineError as e:
+        raise view.CommandError(e.detail, 409 if e.code == "command_conflict" else 400) from None
+    ctx.invalidate(TOPIC)
+    return {"session": {"id": s["id"]}, **({"again": True} if s.get("again") else {})}

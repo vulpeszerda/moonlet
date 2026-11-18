@@ -25,7 +25,7 @@ from sqlalchemy import select
 
 from . import agent_usage as au
 from .cc import EngineError, EngineOff
-from .chat_plugins import GRIFFIN, TF_MODULE
+from .chat_plugins import GRIFFIN, NOVA, TF_MODULE
 from .claude_quota import KST
 from .models import Device, User
 
@@ -110,10 +110,10 @@ class AgentUpdates:
         return rec
 
     def turns(self, key: str) -> int:
-        """그 backend로 도는 턴 수(그리핀 대화·tf 모듈 대화, running+queued). 엔진이 꺼져 있으면 0. 묻지 못하면 EngineError."""
+        """그 backend로 도는 턴 수(그리핀 대화·tf 모듈 대화·노바 대화, running+queued). 엔진이 꺼져 있으면 0. 묻지 못하면 EngineError."""
         try:
             return sum(len(self.engine.sessions(status=s, limit=50, backend=key, scope=scope))
-                       for s in ("running", "queued") for scope in (GRIFFIN, TF_MODULE))
+                       for s in ("running", "queued") for scope in (GRIFFIN, TF_MODULE, NOVA))
         except EngineOff:
             return 0
 

@@ -399,6 +399,17 @@ TF_CHAT_EVENTS = [  # 세션 32: 읽기 도구 줄 · 답 · 턴 끝(엔진 이�
                             "- 명세가 오면 /UX가 새 티켓으로 다시 보내요.\n- 그 전에는 제가 짐작해서 만들지 않아요."}, 32),
     _ev(8, "turn_end", {"status": "ok", "duration_ms": 9000, "context_tokens": 30000, "context_window": 200000}, 32),
 ]
+# 노바 대화(LEADER-889, UX-232): 세션 41 — 그리핀 팩 읽기 도구(MCP moonlet_nova) 줄 · 글 흐름 안의 세션 링크가 든 답
+NOVA_EVENTS = [
+    _ev(1, "user", {"text": "버튼 색 얘기했던 세션 찾아줘"}, 41),
+    _ev(2, "turn_start", {"model": "claude-sonnet-5", "claude_session_id": "u41", "asked": "claude-sonnet-5"}, 41),
+    _ev(3, "tool", {"id": "n1", "name": "mcp__moonlet_nova__find_sessions", "summary": "버튼 색"}, 41),
+    _ev(4, "tool_result", {"id": "n1", "ok": True, "summary": "found 2"}, 41),
+    _ev(5, "text", {"text": "버튼 색 얘기는 두 세션에 있어요.\n\n"
+                            "- [앱 바 색 고치기](moonlet://griffin/3)에서 노바 버튼 그라데이션을 정했어요.\n"
+                            "- [체크리스트 정렬](moonlet://griffin/7)에서는 완료 버튼 색을 잠깐 얘기했어요."}, 41),
+    _ev(6, "turn_end", {"status": "ok", "duration_ms": 7000, "context_tokens": 12000, "context_window": 200000}, 41),
+]
 
 CATALOG = [
     {"id": "anthropic/claude-sonnet-5", "name": "Anthropic: Claude Sonnet 5", "context_length": 200000, "vision": True},
@@ -632,6 +643,8 @@ class FakeEngine:
             return SHELL_EVENTS[-limit:]
         if sid == 32:
             return TF_CHAT_EVENTS[-limit:]
+        if sid == 41:
+            return NOVA_EVENTS[-limit:]
         if sid == 26:
             return ASK_DONE_EVENTS[-limit:]
         if sid == 5:

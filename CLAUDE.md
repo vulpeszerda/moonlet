@@ -227,6 +227,22 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - 시험: `tests/test_ccengine.py`(엔진을 빈 포트에 진짜 uvicorn으로 띄우고 가짜 claude `tests/fake_claude_cc.py`로) ·
   `tests/test_cc.py`(집주인 전용 · 엔진 꺼짐 · 진짜 엔진과 끝에서 끝까지). conftest가 운영 엔진(8793)에 닿지 않게 막는다.
 
+## 노바 — 메뉴별 AI 도우미 (집주인 지시 LEADER-889, 설계 UX-232)
+
+노바(Nova)는 메뉴마다 붙는 AI 도우미다. 그 메뉴 기능 자체를 말로 묻는다(구글 앱 곳곳의 제미나이 아이콘 같은 느낌). 1차는 그리핀 하나, 읽기 전용.
+- **버튼은 메뉴가 직접 넣는다**: 공통 토글·설정이 없다. 메뉴 화면 앱 바 [⋮] 바로 왼쪽에 `NovaButton("<메뉴 키>", onOpen)`(`components/Nova.kt`, 그리핀 홈은 `GriffinList.kt`).
+  누르면 늘 새 대화(`admin.cc/new?scope=nova&target=<메뉴 키>`). 대화는 **첫 메시지를 보낼 때** 생긴다 — 눌렀다 나가면 빈 대화가 안 쌓인다.
+- **화면은 그리핀 것을 그대로** 쓴다(공통 채팅 기반, `docs/chat-core.md`). 칸은 tf 모듈 대화와 같다(중지·대기열·세션 ⋮·줄 ⋮·밀어서 보관·보관함 — [+]·모델 칩·브랜치·tf 띠 없음).
+  앱 바 `[←] [노바 문양] 제목 / <메뉴> · 읽기만 해요`(서버 데이터 `glyph: "nova"`). 대화 [⋮]은 이전 대화(그 메뉴의 노바 대화 목록)·새 대화(`nova_packs.menu`).
+- **소속**: 엔진 표 9 `cc_session_scopes`에 scope `nova`, target = 메뉴 키(`admin.cc`). `cc_sessions`는 바꾸지 않는다. 엔진 목록 기본이 griffin이라
+  그리핀 홈·목록·찾기·뱃지·알림에 안 섞인다. 엔진 동시 실행 한도(`max_running`)는 그리핀·tf 모듈 대화와 나눠 쓰고, `/v1/health`의 도는 턴·업데이트 대기(`agent_updates.turns`)는 노바 턴도 센다.
+- **팩**(`server/moonlet_server/nova_packs.py` `PACKS`): 메뉴 하나 = 시스템 프롬프트 + 도구 묶음 + 안내 글. 팩 더하기 = 한 줄. 목록·새 대화·열기·턴마다 하네스는 `nova.py`
+  (tf 모듈 대화의 `tf_chat.py`와 같은 꼴). 플러그인 등록은 `chat_plugins.PLUGINS`의 `nova`. 볼 수 있는 사람 = 그 메뉴를 볼 수 있는 사람(그리핀은 집주인만) — 열기·목록·보내기마다 서버가 다시 본다.
+- **그리핀 팩 도구(1차, 읽기만)**: 엔진 MCP `moonlet_nova`(`ccengine/nova_mcp.py`) — `find_sessions`(제목·레포·대화 글 찾기) · `read_session` · `session_status`(답하는 중·줄 섬·질문 대기·안 본 세션) · `list_schedules`.
+  엔진 DB를 SQLite 읽기 전용(`mode=ro`)으로 열고, 대상은 늘 griffin 소속(노바·tf 모듈 대화는 안 나온다). 엔진은 nova 소속 하네스에만 이 도구를 허락하고, 붙는 MCP는 이것 하나(`--strict-mcp-config`)·내장 도구 없음(`--tools ""`)·`dontAsk`.
+  막은 것: 파일 읽기·고치기 · 명령 실행 · tf 전송 · 세션 열기·보관 · 예약 등록(쓰기 팩은 2차). 모델은 Sonnet 5(`claude-sonnet-5`, Leader 결정).
+- 시험: `tests/test_nova.py`(서버·엔진·읽기 도구) · 앱 `NovaTest`(홈 버튼·문양 색·대비·대화 앱 바·[⋮]).
+
 ## tf 모니터링 (`tf`)
 
 - 이 맥에서 도는 tf(taskforce, `vulpeszerda/taskforce-engine`) 인스턴스의 모듈 상태·티켓을 보고, 루트 tf의 사람 inbox(`@up`)를
