@@ -44,7 +44,8 @@ def test_scoped_session_runs_read_only_harness_in_module_home(eng, home, tmp_pat
     assert {"--restricted", "--strict-mcp-config", "--disable-slash-commands"} <= set(argv)
     assert argv[argv.index("--tools") + 1] == "Read,Glob,Grep" == argv[argv.index("--allowedTools") + 1]
     assert argv[argv.index("--permission-mode") + 1] == "dontAsk" and argv[argv.index("--setting-sources") + 1] == ""
-    assert argv[argv.index("--append-system-prompt") + 1].startswith("DV 플레이북 전문")
+    # 맥락 = 공통 층(에이전트 프로필, LEADER-935) + 하네스 프롬프트
+    assert argv[argv.index("--append-system-prompt") + 1].endswith("\n\nDV 플레이북 전문\n\n# 지금은 읽기 전용 대화다")
     assert argv[argv.index("--model") + 1] == "opus" and argv[argv.index("--name") + 1] == f"moonlet-{sid}"
     for flag in ("--settings", "--mcp-config", "--plugin-dir", "--permission-prompt-tool", "--add-dir"):
         assert flag not in argv  # 그리핀 하네스(승인 카드·MCP·스킬·훅)가 붙지 않는다

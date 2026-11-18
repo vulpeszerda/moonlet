@@ -72,11 +72,12 @@ def _snapshot(cfg, tmp: Path, monkeypatch) -> tuple[dict, list[str]]:  # noqa: F
     for name, scope, tools in (("tf_module", "tf_module", ("Read", "Glob", "Grep")), ("nova", "nova", nova_tools)):
         h = e._check_harness(_harness(home, tools), scope)
         out[f"{name}_harness"] = h
+        contexts.append(h["prompt"])  # 하네스 프롬프트도 맥락 글이다(앞 코드에선 그대로 argv 맥락이었다)
         for resume in (False, True):
-            argv = e._read_argv({"claude_name": "moonlet-9"}, h, resume)
+            argv = e._read_argv({"claude_name": "moonlet-9", "scope": scope}, h, resume)
             contexts.append(_ctx_of(argv))
             out[f"{name}_argv_{'resume' if resume else 'new'}"] = argv
-        out[f"{name}_no_model"] = e._read_argv({"claude_name": "moonlet-9"}, {**h, "model": None}, False)
+        out[f"{name}_no_model"] = e._read_argv({"claude_name": "moonlet-9", "scope": scope}, {**h, "model": None}, False)
 
     refused = {}
     for name, scope, tools in (("tf_bash", "tf_module", ("Read", "Bash")), ("tf_nova_tool", "tf_module", nova_tools),
@@ -102,7 +103,7 @@ def _snapshot(cfg, tmp: Path, monkeypatch) -> tuple[dict, list[str]]:  # noqa: F
     griffin("griffin_overlay", _sess())
     # 하네스 소속은 사용자 덮어쓰기를 받지 않는다(격리)
     h = e._check_harness(_harness(home, nova_tools), "nova")
-    argv = e._read_argv({"claude_name": "moonlet-9"}, h, False)
+    argv = e._read_argv({"claude_name": "moonlet-9", "scope": "nova"}, h, False)
     contexts.append(_ctx_of(argv))
     out["nova_with_user_overlay"] = argv
 
@@ -127,6 +128,40 @@ def test_profile_keeps_run_shape(cfg, tmp_path, monkeypatch):  # noqa: F811
     assert sorted(got) == sorted(want)
     for k in want:
         assert got[k] == want[k], k
+
+
+def test_context_layers(cfg, tmp_path):  # noqa: F811
+    """맥락 층: 공통 → 프로필 → 사용자. 그리핀(모든 백엔드)은 셋 다, 하네스 소속은 공통 + 하네스 프롬프트(사용자 층 없음)."""
+    from moonlet_server.ccengine import profile
+    e = _bare_engine(cfg)
+    common = profile.COMMON.read_text().strip()
+    package = (worker.PACKAGE_DIR / "context.md").read_text().strip()
+    assert common and "Moonlet" in common and "마크다운" in common
+    (cfg.worker).mkdir(parents=True, exist_ok=True)
+    (cfg.worker / "context.md").write_text("사용자 규칙 하나\n")
+    griffin = f"{common}\n\n{package}\n\n사용자 규칙 하나"
+    assert _ctx_of(e._argv(_sess(), False)) == griffin
+    assert _ctx_of(e._argv(_sess(workspace="folder"), False)) == f"{griffin}\n\n{runner.FOLDER_NOTE}"
+    for name in ("codex", "grok", "kimi", "opencode"):  # 그리핀의 다른 백엔드도 같은 층 + 그 백엔드 안내
+        assert BACKENDS[name].rules(e).startswith(griffin + "\n\n"), name
+    home = tmp_path / "home"
+    home.mkdir()
+    for scope, tools in (("tf_module", ("Read",)), ("nova", ("Read", *runner.NOVA_TOOLS))):
+        h = e._check_harness(_harness(home, tools, prompt="DV 플레이북\n"), scope)
+        assert _ctx_of(e._read_argv({"claude_name": "m", "scope": scope}, h, False)) == f"{common}\n\nDV 플레이북", scope
+    # 그리핀 안내는 공통 층과 겹치지 않는다(옮긴 문장이 두 번 들어가지 않게)
+    assert "마크다운" not in package and "그리핀" in package
+
+
+def test_profile_table():
+    """프로필 칸 값 — 결과·PR의 '누가 무엇을 받나' 표와 같다."""
+    from moonlet_server.ccengine import profile
+    g, t, n = (profile.PROFILES[k] for k in ("griffin", "tf_module", "nova"))
+    assert (g.mcp, g.user_mcp, g.skills, g.permission, g.backends, g.isolated) == (
+        ("moonlet", "moonlet_tf"), True, ("package", "user"), "acceptEdits", None, False)
+    assert (t.mcp, t.tool_limit, t.permission, t.backends, t.isolated, t.env) == ((), runner.READ_TOOLS, "dontAsk", ("claude",), True, ())
+    assert (n.mcp, n.tool_limit, n.isolated, n.env) == (("moonlet_nova",), runner.READ_TOOLS + runner.NOVA_TOOLS, True, ())
+    assert profile.of("모르는 소속").tool_limit == runner.READ_TOOLS  # 모르는 소속도 읽기 전용
 
 
 def test_env_names_per_profile(eng, repo, tmp_path, monkeypatch):  # noqa: F811

@@ -1331,7 +1331,8 @@ def test_argv_user_overlay_merges_and_hot_reloads(cfg, monkeypatch):
     assert (w / ".claude-plugin/plugin.json").is_file()
     assert _all(argv, "--mcp-config") == [str(e.mcp_file), str(e.tf_mcp_file), str(w / "mcp/a.json"), str(w / "mcp/b.json"), "/x/one.json", "/x/two.json"]
     ctx = _all(argv, "--append-system-prompt")[0]
-    assert ctx.startswith((worker.PACKAGE_DIR / "context.md").read_text().strip()) and ctx.endswith("\n\n사용자 규칙 하나")
+    # 공통 층(에이전트 프로필, LEADER-935) → 패키지 → 사용자
+    assert (worker.PACKAGE_DIR / "context.md").read_text().strip() + "\n\n사용자 규칙 하나" in ctx and ctx.endswith("\n\n사용자 규칙 하나")
     (w / "context.md").write_text("고친 규칙")
     assert _all(e._argv(_sess(), resume=True), "--append-system-prompt")[0].endswith("\n\n고친 규칙")  # 재시작 없이
 

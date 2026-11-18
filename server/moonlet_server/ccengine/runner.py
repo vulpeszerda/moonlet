@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import bang, cron, regen, worker, workspace
+from . import bang, cron, profile, regen, worker, workspace
 from . import files as filestore
 from .backends import BACKENDS, Backend
 from .config import EngineConfig
@@ -49,6 +49,7 @@ from .livetrace import LiveTrace
 from .nova_mcp import SERVER_NAME as NOVA_SERVER
 from .nova_mcp import TOOLS as NOVA_TOOLS
 from .parser import parse_line, tool_summary
+from .profile import MCP_ENV, NOVA, READ_TOOLS, TF_TOOLS  # noqa: F401  (backends·시험이 runner에서 읽는 이름)
 from .store import GRIFFIN, CommandTaken, Store
 from .tflink import TICKET, TfDesk
 from .workspace import _git_out, add_worktree, git_state, is_git_top, set_policy
@@ -113,23 +114,17 @@ def title_check_turn(n: int) -> bool:
 CHOICE_MAX, CHOICE_LEN = 10, 200
 UPLOAD_NOTE = "(Moonlet 안내) 집주인이 Moonlet 앱에서 파일을 올렸다. 아래 절대 경로에서 읽어라:"
 _STDOUT_LIMIT = 10 * 1024 * 1024
-TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer", "cancel"))
-# 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
-MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
-# griffin 밖 소속 세션(#571 3단계, docs/chat-core.md "하네스 계약")은 서버 플러그인이 준 하네스로 돈다. 권한은 엔진이 고정한다:
-# 보이는·허용 도구는 이 셋 안에서만, 묻는 권한은 모두 거절, 설정·MCP·스킬·훅 없음, 엔진 창구(MOONLET_CC_*)·tf(TF_*) env 없음.
-READ_TOOLS = ("Read", "Glob", "Grep")
-# 노바(LEADER-889)의 그리핀 읽기 도구 — 엔진 MCP `moonlet_nova`(nova_mcp.py, 엔진 DB 읽기 전용). nova 소속 하네스만 실을 수 있다
-NOVA = "nova"
-READ_ENV_DROP = ("TF_", "MOONLET_CC_")
+# griffin 밖 소속 세션(#571 3단계, docs/chat-core.md "하네스 계약")은 서버 플러그인이 준 하네스로 돈다. 권한·한도는 엔진이
+# 그 소속의 에이전트 프로필(profile.py — tf_module·nova)로 고정한다: 도구는 프로필 tool_limit 안, 묻는 권한은 모두 거절, 격리.
 NO_HARNESS = "모듈 설정을 받지 못해 답하지 못했어요. 다시 보내 주세요"
 
 
-def mcp_servers() -> dict[str, dict]:
-    """엔진 MCP 서버 둘: 승인·선택지(`moonlet`)와 tf 창구(`moonlet_tf`). claude는 `--mcp-config` 파일로,
+def mcp_servers(names: tuple[str, ...] = profile.PROFILES[profile.GRIFFIN].mcp) -> dict[str, dict]:
+    """엔진 MCP 서버(기본 = 그리핀 프로필의 둘: 승인·선택지 `moonlet`와 tf 창구 `moonlet_tf`). claude는 `--mcp-config` 파일로,
     grok·Codex·OpenCode는 각자 설정 꼴로 받는다(DV-618 — 모든 에이전트 세션이 같은 도구를 쓴다)."""
-    return {name: {"command": sys.executable, "args": ["-m", f"moonlet_server.ccengine.{mod}"], "env": {"PYTHONPATH": str(SERVER_DIR)}}
-            for name, mod in (("moonlet", "permission_mcp"), ("moonlet_tf", "tf_mcp"))}
+    mods = {"moonlet": "permission_mcp", "moonlet_tf": "tf_mcp"}
+    return {name: {"command": sys.executable, "args": ["-m", f"moonlet_server.ccengine.{mods[name]}"], "env": {"PYTHONPATH": str(SERVER_DIR)}}
+            for name in names}
 
 
 @dataclass
@@ -504,8 +499,8 @@ class Engine:
         """griffin 밖 소속 세션(#571 3단계): 레포 없이, 서버 플러그인이 준 읽기 전용 하네스로 도는 claude 세션.
         소속과 하네스를 함께 받는다 — 소속만 붙이고 그리핀 하네스(승인 카드·MCP·스킬)로 도는 세션이 생기지 않게.
         첨부·worktree·tf 잇기는 받지 않는다(그 칸이 없는 소속, 화면만 숨기지 않고 여기서도 막는다)."""
-        if backend != "claude":
-            raise EngineError("bad_backend", "이 대화는 Claude로만 돌아요", 400)
+        if backend not in (profile.of(scope).backends or BACKENDS):
+            raise EngineError("bad_backend", "이 대화는 Claude로만 돌아요", 400)  # 하네스 소속 프로필은 지금 모두 claude 하나
         if files or worktree or tf_root:
             raise EngineError("bad_option", "이 대화는 파일·worktree·tf 잇기를 받지 않아요", 400)
         if not text.strip():
@@ -523,12 +518,12 @@ class Engine:
         return self.summary(self.store.session(s["id"]))
 
     def _check_harness(self, h: dict | None, scope: str) -> dict:
-        """서버가 준 하네스를 읽기 전용 꼴로 검사한다: 도구는 READ_TOOLS 안(nova 소속은 노바 읽기 도구 NOVA_TOOLS도),
-        실행 위치는 있는 절대 경로 폴더(배포 클론 밖)."""
+        """서버가 준 하네스를 그 소속 프로필의 한도로 검사한다: 도구는 프로필 tool_limit 안(tf_module = READ_TOOLS,
+        nova = READ_TOOLS + 노바 읽기 도구 NOVA_TOOLS), 실행 위치는 있는 절대 경로 폴더(배포 클론 밖)."""
         if not h:
             raise EngineError("no_harness", "이 대화는 하네스를 함께 보내야 해요", 400)
         tools = [t for t in h.get("tools") or [] if t]
-        allowed = READ_TOOLS + (NOVA_TOOLS if scope == NOVA else ())
+        allowed = profile.of(scope).tool_limit or READ_TOOLS  # 하네스 소속은 늘 한도가 있다(없는 프로필이면 읽기 셋)
         if not tools or any(t not in allowed for t in tools):
             raise EngineError("bad_harness", f"이 대화의 도구는 {'·'.join(allowed)} 안에서만 돼요", 400)
         cwd = Path(str(h.get("cwd") or ""))
@@ -1157,15 +1152,17 @@ class Engine:
                 self._live(sid, force=True)
 
     def _argv(self, s: dict, resume: bool, fork: tuple[str, str] | None = None) -> list[str]:
-        """한 턴의 claude argv. 순서·덮어쓰기는 Ikran `ClaudeRunner.build_argv`와 같다(DV-436). 매 턴 부르므로 사용자 파일이 바로 반영된다."""
+        """한 턴의 claude argv — 그리핀 프로필(profile.py)을 읽는다. 순서·덮어쓰기는 Ikran `ClaudeRunner.build_argv`와 같다(DV-436).
+        매 턴 부르므로 사용자 파일이 바로 반영된다."""
+        p = profile.PROFILES[GRIFFIN]
         argv = [
             *shlex.split(self.cfg.claude_bin), "-p",
             "--output-format", "stream-json", "--input-format", "stream-json",
             "--verbose", "--include-partial-messages",
             "--replay-user-messages",  # stdin에 쓴 메시지를 집어 들 때 되울린다 — 답 끝에 바로 넣은 메시지의 답 세기(AR-35 4.4)
-            "--permission-mode", "acceptEdits",
+            "--permission-mode", p.permission,
         ]
-        allowed = ["mcp__moonlet__ask_choice", *TF_TOOLS]  # tf 보내기·답은 집주인이 대화에서 확인한 말(owner_said)이 있어야 나간다(LEADER-753·769)
+        allowed = list(p.tools)  # tf 보내기·답은 집주인이 대화에서 확인한 말(owner_said)이 있어야 나간다(LEADER-753·769)
         if s["model"]:
             argv += ["--model", s["model"]]
         if s["effort"]:
@@ -1176,14 +1173,14 @@ class Engine:
                 allowed.append("Workflow")
         argv += ["--allowedTools", ",".join(allowed), "--settings", str(self.settings_file)]
         w = self.cfg.worker
-        for d in worker.plugin_dirs(w):
+        for d in worker.plugin_dirs(w) if p.skills else []:
             argv += ["--plugin-dir", d]
-        configs = worker.mcp_configs(self.mcp_file, w)
-        configs.insert(1, str(self.tf_mcp_file))  # 엔진 것 둘(승인·tf)이 늘 앞
-        for m in configs:  # --strict-mcp-config 없음: 레포 .mcp.json도 함께 붙는다
+        engine_mcp = [str(self._mcp_file(m)) for m in p.servers()]  # 엔진 것(승인·tf)이 늘 앞
+        configs = engine_mcp + (worker.mcp_configs(self.mcp_file, w)[1:] if p.user_mcp else [])
+        for m in configs:  # --strict-mcp-config 없음(isolated 아님): 레포 .mcp.json도 함께 붙는다
             argv += ["--mcp-config", m]
         argv += ["--permission-prompt-tool", "mcp__moonlet__approve",  # 그 도구의 서버를 등록한 뒤에 지정한다
-                 "--append-system-prompt", worker.base_context(w) + (f"\n\n{FOLDER_NOTE}" if s.get("workspace") == "folder" else "")]
+                 "--append-system-prompt", profile.context(p, w) + (f"\n\n{FOLDER_NOTE}" if s.get("workspace") == "folder" else "")]
         if self.uploads_dir(s["id"]).is_dir():  # 올린 파일을 읽을 때 승인 카드가 뜨지 않게(작업 폴더 밖이라서)
             argv += ["--add-dir", str(self.uploads_dir(s["id"]))]
         if fork:  # [다시 받기]: 그 답까지만 이어 새 대화로 갈라 낸다(LEADER-641). 새 ID는 turn_start에서 이 세션에 잇는다
@@ -1193,43 +1190,55 @@ class Engine:
         return argv
 
     def _read_argv(self, s: dict, h: dict, resume: bool) -> list[str]:
-        """griffin 밖 소속 세션(#571 3단계)의 한 턴 argv — 서버가 준 하네스(프롬프트·모델·도구)에 읽기 전용 권한을 엔진이 고정해 붙인다:
-        `--restricted`(명령 실행 도구를 빼고 파일 도구를 실행 위치 안으로) · 보이는·허용 도구는 READ_TOOLS 안 · 묻는 권한은 모두 거절(dontAsk) ·
-        설정·MCP·스킬·슬래시 명령·훅을 읽지 않음. 대화는 그리핀처럼 `--name`/`--resume`으로 이어 간다(지난 대화를 글로 붙이지 않는다).
-        노바 읽기 도구(NOVA_TOOLS — _check_harness가 nova 소속에만 허락)가 있으면 엔진 MCP `moonlet_nova` 하나만 붙인다(--strict-mcp-config 그대로)."""
-        builtin = [t for t in h["tools"] if t in READ_TOOLS]
+        """griffin 밖 소속 세션(#571 3단계)의 한 턴 argv — 그 소속 프로필(profile.py)에 서버 하네스(프롬프트·모델·도구)를 채워 만든다.
+        읽기 전용 권한은 엔진이 고정한다: `--restricted`(명령 실행 도구를 빼고 파일 도구를 실행 위치 안으로) · 보이는 CLI 도구는 READ_TOOLS 안 ·
+        묻는 권한은 모두 거절(dontAsk) · 격리(설정·스킬·슬래시 명령·훅을 읽지 않음, --strict-mcp-config). 맥락은 공통 층 + 하네스 프롬프트.
+        대화는 그리핀처럼 `--name`/`--resume`으로 이어 간다(지난 대화를 글로 붙이지 않는다).
+        엔진 MCP는 프로필 mcp 중 하네스가 그 서버 도구를 실은 것만 붙인다(노바 = `moonlet_nova` — _check_harness가 nova 소속에만 허락)."""
+        p = profile.of(s.get("scope")).with_harness(h)
+        builtin = [t for t in p.tools if t in READ_TOOLS]
         argv = [
             *shlex.split(self.cfg.claude_bin), "-p",
             "--output-format", "stream-json", "--input-format", "stream-json",
             "--verbose", "--include-partial-messages", "--replay-user-messages",
-            "--restricted", "--tools", ",".join(builtin), "--allowedTools", ",".join(h["tools"]),
-            "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-            "--append-system-prompt", h["prompt"],
+            "--restricted", "--tools", ",".join(builtin), "--allowedTools", ",".join(p.tools),
+            "--permission-mode", p.permission, "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+            "--append-system-prompt", profile.context(p, self.cfg.worker),
         ]
-        if any(t in NOVA_TOOLS for t in h["tools"]):
-            argv += ["--mcp-config", str(self.nova_mcp_file)]
-        if h["model"]:
-            argv += ["--model", h["model"]]
+        for m in p.servers():
+            argv += ["--mcp-config", str(self._mcp_file(m))]
+        if p.model:
+            argv += ["--model", p.model]
         return argv + (["--resume", s["claude_name"]] if resume else ["--name", s["claude_name"]])
+
+    def _turn_env(self, p: profile.AgentProfile, sid: int, turn_id: int, extra: dict) -> dict:
+        """한 턴 env: 물려받은 env(CLAUDE*·ANTHROPIC* 뺌) + 프로필 env 칸의 엔진 창구 값만. 격리 프로필은 물려받은
+        엔진 창구(MOONLET_CC_*)·tf(TF_*) env를 먼저 뺀다 — 하네스 소속은 env 칸이 비어 하나도 받지 않는다."""
+        base = dict(os.environ)
+        if p.isolated:
+            base = {k: v for k, v in base.items() if not k.startswith(profile.ISOLATED_ENV_DROP)}
+        values = {"MOONLET_CC_URL": f"http://127.0.0.1:{self.cfg.port}", "MOONLET_CC_HOOK_TOKEN": self.hook_token,
+                  "MOONLET_CC_SESSION": str(sid), "MOONLET_CC_TURN": str(turn_id), **extra}
+        return build_env(base, {k: values[k] for k in p.env})
+
+    def _mcp_file(self, server: str) -> Path:
+        """엔진 MCP 서버 하나의 `--mcp-config` 파일(start()가 쓴다)."""
+        return {"moonlet": self.mcp_file, "moonlet_tf": self.tf_mcp_file, NOVA_SERVER: self.nova_mcp_file}[server]
 
     async def _drive(self, turn: Turn, prompt: str, resume: bool, may_retry: bool) -> str:
         sid = turn.session_id
         s = self._session(sid)
-        if self.scoped(s):  # 서버 플러그인의 읽기 전용 하네스 — 엔진 창구(MOONLET_CC_*)·tf(TF_*) env를 물려주지 않는다
+        if self.scoped(s):  # 서버 플러그인의 읽기 전용 하네스
             h = self.harnesses.get(sid)
             if h is None:
                 self._end(turn, {"status": "error", "error": NO_HARNESS})
                 return "done"
             cwd, argv = h["cwd"], self._read_argv(s, h, resume)
-            env = {k: v for k, v in build_env(dict(os.environ), {}).items() if not k.startswith(READ_ENV_DROP)}
+            env = self._turn_env(profile.of(s["scope"]), sid, turn.id, {})
         else:
             repo = self.store.repo(s["repo_id"])
             cwd = s["worktree_path"] if s["workspace"] == "worktree" and s["worktree_path"] else repo["path"]
-            env = build_env(dict(os.environ), {
-                "MOONLET_CC_URL": f"http://127.0.0.1:{self.cfg.port}",
-                "MOONLET_CC_HOOK_TOKEN": self.hook_token,
-                "MOONLET_CC_SESSION": str(sid),
-                "MOONLET_CC_TURN": str(turn.id),
+            env = self._turn_env(profile.PROFILES[GRIFFIN], sid, turn.id, {
                 "MOONLET_CC_PROTECTED": os.pathsep.join(str(p) for p in self.cfg.protected_dirs),
                 "MOONLET_CC_TOOL": str(worker.TOOL),  # 스킬이 부르는 CLI
                 # 훅이 셸 tf 지시를 막는 폴더: moonlet tf와 그 레포의 worktree만(LEADER-688 — 다른 인스턴스는 막지 않는다)
