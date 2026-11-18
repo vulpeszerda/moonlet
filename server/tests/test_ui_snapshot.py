@@ -33,7 +33,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "30"}
+UI = {"X-Moonlet-UI": "31"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 ENGINE_OFF = {"admin-cc-reconnecting"}  # 세션 엔진만 꺼진 채 그리는 장면
@@ -479,7 +479,7 @@ def _post(client, headers, route, params, ui=UI):
     return client.post("/api/ui/screen", json={"route": route, "params": params}, headers=headers | ui)
 
 
-# 알파가 네이티브 목록으로 그리는 route(앱 griffinListParams) — 데이터는 GET /api/cc/list, 앱 GriffinSnapshotTest가 griffin/list/에서 그린다
+# 알파가 네이티브 목록으로 그리는 route(앱 chatListParams) — 데이터는 GET /api/cc/list, 앱 ChatSnapshotTest가 griffin/list/에서 그린다
 # v는 지금 앱이 싣는 값(Griffin.kt LIST_VERSION·NEW_VERSION)과 같게 — 옛 v면 새 모양(최근 대화 [+ 새 대화]·레포 줄)이 그림에 안 나온다(DV-915)
 NATIVE_LISTS = ("admin.cc", "admin.cc/repo", "admin.cc/archive")
 
@@ -862,7 +862,7 @@ def test_snapshot_screens_render(env):
     assert natives["new/admin-cc-new"]["agents"] and natives["new/admin-cc-chat-new"]["model"]
     assert natives["page/admin-cc-close-dirty"]["close"]["worktree"] and natives["page/admin-cc-repos"]["repos"]["items"]
     if out:
-        # 네이티브 그리핀 대화·목록·새 세션 데이터(앱 GriffinSnapshotTest가 <이름>.native.phone.png로 그린다, LEADER-704·DV-804)
+        # 네이티브 그리핀 대화·목록·새 세션 데이터(앱 ChatSnapshotTest가 <이름>.native.phone.png로 그린다, LEADER-704·DV-804)
         (Path(out) / "griffin" / "list").mkdir(parents=True, exist_ok=True)
         (Path(out) / "griffin" / "new").mkdir(parents=True, exist_ok=True)
         (Path(out) / "griffin" / "page").mkdir(parents=True, exist_ok=True)
