@@ -465,6 +465,19 @@ def test_sessions_scope_lists_griffin_by_default(eng, repo):
     assert {s["id"] for s in st.sessions(None, 200, scope=None)} == {g, m1, m2}
 
 
+def test_sessions_status_filters_running_and_queued(eng, repo):
+    """LEADER-916: status=running·queued는 그 상태 세션만 — 전에는 open·closed 밖의 값을 무시해 모든 세션이 와서
+    업데이트 대기의 '도는 대화'가 limit(50)까지 부풀었다(운영 idle 118·closed 56일 때 102개)."""
+    st = eng.engine.store
+    ids = {k: st.add_session(repo["id"], k, None, None)["id"] for k in ("idle", "running", "queued", "closed")}
+    for k, sid in ids.items():
+        st.update_session(sid, status=k)
+    got = lambda s: {x["id"] for x in eng.get("/v1/sessions", params={"status": s, "limit": 200})}  # noqa: E731
+    assert got("running") == {ids["running"]} and got("queued") == {ids["queued"]}
+    assert got("idle") == {ids["idle"]} and got("closed") == {ids["closed"]}
+    assert got("open") == {ids["idle"], ids["running"], ids["queued"]}
+
+
 def test_store_migrates_existing_db_with_new_empty_table(tmp_path):
     """운영 DB(user_version 2)에 새 빈 표만 더한다 — 기존 세션 줄은 그대로이고 claude로 읽힌다(UP-76)."""
     import sqlite3

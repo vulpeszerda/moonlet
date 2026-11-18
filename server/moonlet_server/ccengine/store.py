@@ -352,8 +352,9 @@ class Store:
             args.append(target)
         if status == "open":
             conds.append("s.status!='closed'")
-        elif status == "closed":
-            conds.append("s.status='closed'")
+        elif status is not None:  # 그 상태 하나만(running·queued 등) — 전에는 거르지 않아 모든 세션이 왔다(LEADER-916)
+            conds.append("s.status=?")
+            args.append(status)
         if backend:
             conds.append("COALESCE(b.backend, 'claude')=?")
             args.append(backend)
