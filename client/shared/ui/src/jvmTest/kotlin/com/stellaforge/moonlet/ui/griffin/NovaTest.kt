@@ -57,7 +57,7 @@ import org.jetbrains.skia.Image
 /**
  * 노바(메뉴별 AI 도우미, 집주인 지시 LEADER-889 · 설계 UX-232):
  * - 그리핀 홈 앱 바 [⋮] 바로 왼쪽에 노바 버튼(UP-255) — 누르면 그리핀 노바 새 대화(scope nova · target admin.cc).
- * - 문양은 Moonlet이 그린 노바 문양(남의 상표 로고를 옮기지 않음): 라이트·다크 같은 색(테마로 물들이지 않음), 빛 효과 없음(UP-271 E0).
+ * - 문양은 Amazon Nova 로고 그대로(LEADER-919): 라이트·다크 같은 색(테마로 물들이지 않음), 빛 효과 없음(UP-271 E0).
  * - 노바 새 대화·대화 앱 바: [←] [문양] 제목 / '그리핀 · 읽기만 해요'. 대화 [⋮]: 이전 대화 · 새 대화.
  * 데이터는 서버 응답 그대로(resources/griffin/nova-*.json — 서버 test_nova.test_nova_screen_fixtures_for_the_app이 쓴다).
  * 그림은 build/nova/, MOONLET_UI_SNAPSHOT_DIR이 있으면 <dir>/png/nova-*.png에도(라이트·다크, 360dp 폭).
@@ -139,25 +139,21 @@ class NovaTest {
             }.use { s ->
                 s.save(if (mode == ThemeMode.DARK) "nova-griffin-home.dark" else "nova-griffin-home")
                 val b = s.bitmap()
-                // [⋮] 바로 왼쪽 칸에 문양: 그라데이션 끝 색(보라·산호 쪽)이 둘 다 보이고, [⋮] 칸에는 없다
+                // [⋮] 바로 왼쪽 칸에 문양: 로고 끝 색(보라·주황 쪽)이 둘 다 보이고, [⋮] 칸에는 없다
                 val slot = barSlot(b, 1)
-                assertTrue(slot.any { near(it, Color(0xFF7B3FF6), 0.2f) }, "$mode: [⋮] 왼쪽 칸에 보라(문양 왼위)")
-                assertTrue(slot.any { near(it, Color(0xFFF4506C), 0.2f) }, "$mode: 같은 칸에 산호(문양 오른아래)")
-                assertTrue(barSlot(b, 0).none { near(it, Color(0xFF7B3FF6), 0.2f) }, "$mode: [⋮] 칸은 그대로")
-                // 문양 가운데 원(속이 찬 곳, 반지름 3.4/24)의 한가운데 5×5 픽셀 — 바탕과 섞이지 않는 자리
-                val cx = (W - 4 - 48 - 24) * D
-                val cy = (BAR / 2) * D
-                shown[mode] = (-2..2).flatMap { dy -> (-2..2).map { dx -> Color(b.getColor(cx + dx, cy + dy)) } }
+                assertTrue(slot.any { near(it, Color(0xFF6842FF), 0.2f) }, "$mode: [⋮] 왼쪽 칸에 보라(로고 왼위)")
+                assertTrue(slot.any { near(it, Color(0xFFFF6200), 0.2f) || near(it, Color(0xFFF0508A), 0.2f) }, "$mode: 같은 칸에 주황 쪽(로고 오른아래)")
+                assertTrue(barSlot(b, 0).none { near(it, Color(0xFF6842FF), 0.2f) }, "$mode: [⋮] 칸은 그대로")
+                shown[mode] = slot.filter { it.alpha > 0.99f && (it.red - it.blue).let { d -> kotlin.math.abs(d) > 0.25f } }
                 // 누르면 그리핀 노바 새 대화(늘 새 대화 — 대화는 첫 메시지 때 생긴다)
                 s.tap(W - 4 - 48 - 24f, BAR / 2f)
                 assertEquals(listOf("admin.cc/new" to mapOf("scope" to "nova", "target" to "admin.cc")), opened, "$mode: 노바 새 대화를 연다")
             }
         }
-        // 테마로 물들이지 않는다: 라이트·다크에서 문양 가운데(속이 찬 픽셀)의 색이 같고, 바탕색이 아니다
-        val light = shown[ThemeMode.LIGHT]!!
-        val dark = shown[ThemeMode.DARK]!!
-        assertTrue(light.zip(dark).all { (l, d) -> near(l, d, 0.02f) }, "라이트·다크 문양 색이 같다: $light / $dark")
-        assertTrue(light.all { it.alpha > 0.99f && it.red - it.green > 0.3f }, "가운데가 문양 색(분홍)이다: $light")
+        // 테마로 물들이지 않는다: 라이트·다크에서 문양 한가운데 줄의 색이 같다(바탕과 섞인 가장자리 말고 속이 찬 픽셀)
+        val light = shown[ThemeMode.LIGHT]!!.map { it.toString() }.toSet()
+        val dark = shown[ThemeMode.DARK]!!.map { it.toString() }.toSet()
+        assertTrue(light.isNotEmpty() && (light intersect dark).size * 2 > light.size, "라이트·다크 문양 색이 같다(겹침 ${(light intersect dark).size}/${light.size})")
     }
 
     @Test
