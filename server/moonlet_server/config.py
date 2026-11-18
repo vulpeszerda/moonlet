@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     release_runner: str = str(SERVER_ROOT.parent / "scripts" / "release-now.sh")
     # 플랫폼별 배포 잠금 파일 폴더 — 배포 스크립트(scripts/release-lock.sh)와 같은 곳. 서버는 쥐어져 있는지만 본다.
     release_lock_dir: str = str(Path.home() / "srv" / "moonlet" / "locks")
+    # 서버 예외를 보낼 Sentry DSN(crash_report.py, LEADER-900). 비어 있으면 Sentry를 켜지 않는다. 레포에 쓰지 않는다.
+    sentry_dsn: str = ""
+    sentry_environment: str = "production"
 
     @property
     def vpn_dns_list(self) -> list[str]:
