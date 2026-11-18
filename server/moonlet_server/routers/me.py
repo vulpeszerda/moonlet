@@ -1,4 +1,6 @@
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Header
 
 from ..deps import CurrentUser, SettingsDep
 from ..schemas import MeOut
@@ -6,10 +8,13 @@ from ..views import me_out
 
 router = APIRouter(prefix="/api", tags=["me"])
 
+# 앱 렌더러 버전(SDUI와 같은 헤더). 메뉴 목록이 앱마다 다를 수 있다(views.shown_keys). 옛 앱은 안 보낸다.
+UiVersion = Annotated[int, Header(alias="X-Moonlet-UI")]
+
 
 @router.get("/me")
-def get_me(user: CurrentUser) -> MeOut:
-    return me_out(user)
+def get_me(user: CurrentUser, version: UiVersion = 0) -> MeOut:
+    return me_out(user, version)
 
 
 @router.get("/config")

@@ -15,6 +15,7 @@ import os
 import re
 import signal
 import struct
+import subprocess
 import sys
 import tempfile
 import termios
@@ -93,16 +94,16 @@ class ClaudeLoginManager:
             code, out = await self._run("auth", "status")
         except (OSError, asyncio.TimeoutError) as e:
             return ClaudeStatus(False, error=f"claude 실행 실패: {e}")
+        return _status_of(code, out)
+
+    def status_now(self) -> ClaudeStatus:
+        """status와 같은 `claude auth status`를 이 스레드에서(SDUI 화면 — AI 사용량 Claude 카드)."""
         try:
-            data = json.loads(out)
-        except json.JSONDecodeError:
-            return ClaudeStatus(False, error=f"상태를 읽지 못했습니다 (exit {code})")
-        return ClaudeStatus(
-            logged_in=bool(data.get("loggedIn")),
-            email=data.get("email"),
-            auth_method=data.get("authMethod"),
-            subscription=data.get("subscriptionType"),
-        )
+            done = subprocess.run([self.claude_bin, "auth", "status"], stdin=subprocess.DEVNULL, capture_output=True,
+                                  env=self._env(), timeout=20)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return ClaudeStatus(False, error=f"claude 실행 실패: {e}")
+        return _status_of(done.returncode, done.stdout.decode(errors="replace"))
 
     # ---- 로그인 ----
 
@@ -226,6 +227,19 @@ class ClaudeLoginManager:
         for fd in (p.master_fd, p.slave_fd):
             with contextlib.suppress(OSError):
                 os.close(fd)
+
+
+def _status_of(code: int, out: str) -> ClaudeStatus:
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return ClaudeStatus(False, error=f"상태를 읽지 못했습니다 (exit {code})")
+    return ClaudeStatus(
+        logged_in=bool(data.get("loggedIn")),
+        email=data.get("email"),
+        auth_method=data.get("authMethod"),
+        subscription=data.get("subscriptionType"),
+    )
 
 
 def _clean(raw: bytes | bytearray) -> str:

@@ -46,6 +46,9 @@ FEATURES: tuple[Feature, ...] = (
 OWNER_FEATURES: tuple[Feature, ...] = (
     # 미디어 스튜디오의 비공개(nsfw) 기록 — 집주인만. 같은 화면 함수를 studio와 함께 쓰고 트랙만 다르다.
     Feature("studio.private", "미디어 스튜디오 (비공개)", "media", 21, "image"),
+    # 에이전트마다 남은 한도·CLI 버전·업데이트(지시 LEADER-895·897). 화면 ui/screens/usage.py. 'Claude'를 대신한다(UP-262) —
+    # 'Claude'(맥 Claude Code 다시 로그인)는 렌더러 28 앱에서 이 메뉴 안 화면이 되고, 메뉴 목록에는 옛 앱에만 남는다(views.shown_keys).
+    Feature("admin.usage", "AI 사용량", "admin", 40, "info"),
     Feature("admin.claude", "Claude", "admin", 40, "info"),
     # 맥미니의 AI가 Windows PC를 조종하는 것(rc.py)의 상태·기록·[모두 끊기]. 서버 정의 화면(ui/screens/remote.py).
     Feature("admin.remote", "원격 조종", "device", 30, "computer"),

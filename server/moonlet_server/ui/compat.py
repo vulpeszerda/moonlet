@@ -51,6 +51,9 @@ QUEUE_RENDERER = 25
 # 렌더러 27: tf 메뉴 스택에서 그리핀 화면(목록·새 대화·대화 — admin.cc*)을 앱 화면으로 그린다(#571 3단계). 낮출 것은 없다 —
 # 모듈 화면 ⋮ "이 모듈과 대화하기"가 이 값 이상 앱에만 tf 모듈 대화 목록·새 대화를 연다. 26 이하 앱은 옛 tf/module/chat(업데이트 안내)으로.
 TF_CHAT_RENDERER = 27
+# 렌더러 28: 'AI 사용량'(admin.usage) 메뉴 스택에서 Claude 로그인을 앱 화면(admin.usage/claude)으로 연다(UP-262). 낮출 것은 없다 —
+# 이 값 이상 앱에는 메뉴 목록(/api/me·'전체')에서 'Claude'(admin.claude)를 빼고, 27 이하 앱에는 남겨 로그인 길을 둔다(views.shown_keys).
+USAGE_RENDERER = 28
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 
