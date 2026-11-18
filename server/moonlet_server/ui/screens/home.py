@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from ...catalog import ALL_FEATURES, GROUPS
 from ...messaging import IS_NOTICE
 from ...models import Message, User, UserStatus
-from ...views import granted_keys
+from ...views import granted_keys, shown_keys
 from ..nodes import avatar, button, card, column, count, icon, list_item, navigate, open_menu, row, screen, section, text
 from ..registry import UiContext, ui_screen
 from . import cc, checklist
@@ -164,7 +164,7 @@ def home(ctx: UiContext) -> dict:
 
 @ui_screen("home/all")
 def all_menus(ctx: UiContext) -> dict:
-    granted = granted_keys(ctx.user)
+    granted = shown_keys(ctx.user, ctx.client_version)  # /me 메뉴 목록과 같다(렌더러 28 앱에는 'Claude'가 없음)
     return screen(
         "전체",
         _me_row(ctx),

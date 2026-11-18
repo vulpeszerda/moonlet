@@ -4,10 +4,12 @@ MOONLET_UI_SNAPSHOT_DIR이 있으면 <dir>/json/<이름>.json에 응답을 그�
 앱 쪽 ScreenSnapshotTest가 이 JSON으로 폰 화면 그림을 만든다(scripts/ui-snapshot.sh).
 """
 
+import contextlib
 import json
 import os
 import time
 from pathlib import Path
+from unittest import mock
 
 from moonlet_server.ui.nodes import (
     avatar, button, card, checkbox, chips, column, count, empty_state, list_group, list_item, navigate, row, screen, section, sheet,
@@ -15,7 +17,8 @@ from moonlet_server.ui.nodes import (
 )
 from sqlalchemy import select
 
-from moonlet_server import cc_view, secret_store, tools
+from moonlet_server import agent_usage, cc_view, claude_quota, secret_store, tools
+from moonlet_server.claude_login import ClaudeLoginManager, ClaudeStatus
 from moonlet_server.models import StudioSet, User
 from moonlet_server.release_queue import Change, Queue, ReleaseQueue
 from moonlet_server.releases import ReleaseStore
@@ -30,7 +33,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "27"}
+UI = {"X-Moonlet-UI": "28"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 ENGINE_OFF = {"admin-cc-reconnecting"}  # 세션 엔진만 꺼진 채 그리는 장면
@@ -92,6 +95,9 @@ SNAPSHOTS = [
     ("tf-access", "tf/access", {}),
     ("tf-access-instance", "tf/access", {"instance": "tftf"}),  # tf 화면 상단 바에서 들어온 그 tf 체크만(LEADER-662)
     ("admin-remote", "admin.remote", {}),
+    # AI 사용량(UX-236 안 A): 지시 LEADER-895·897에 적힌 이 맥의 값 — Kimi 토큰 만료 · 로그인이 풀린 Claude(카드 큰 버튼, UP-261) + grok 업데이트 실패
+    ("admin-usage", "admin.usage", {}),
+    ("admin-usage-logout", "admin.usage", {}),
     # 비밀 토큰(AR-38, DV-535): 목록 · 추가 · 서버가 쓰는 값 수정(경고). 렌더러 12 앱은 추가·수정을 같은 내용의 바텀시트로 연다
     ("admin-secrets", "admin.secrets", {}),
     ("admin-secrets-add", "admin.secrets/edit", {}),
@@ -411,6 +417,32 @@ SCENE_BOARDS = {"tf-ticket-await": AWAIT_BOARD, "tf-ticket-two-blockers": AWAIT_
 SHOW_ANSWERED = {**SHOW_FULL, "id": "UP-9", "title": "알림 묶기 방식", "status": "done", "result": "채택 — 같은 종류는 묶어 주세요"}
 
 
+@contextlib.contextmanager
+def usage_fakes(logged_in: bool):
+    """AI 사용량 장면의 한도·버전(진짜 CLI·토큰 대신). 값은 지시 LEADER-895·897의 이 맥 실제 값(2026-11-18)."""
+    now = time.time()
+    claude_lines = claude_quota.quota_lines([], now=now, usage={
+        "five_hour": {"utilization": 0.37, "resets_at": now + 2 * 3600 + 13 * 60 + 30, "at": now},
+        "seven_day": {"utilization": 0.50, "resets_at": now + 2 * 86400 + 19 * 3600 + 30, "at": now}})
+    versions = {"claude": ("2.1.281", "2.1.326"), "codex": ("0.166.0", "0.169.1"), "kimi": ("2.5.2", "2.6.3"),
+                "opencode": ("1.19.5", "1.19.6"), "grok": ("1.0.50", None)}
+
+    def version(c):
+        cur, new = versions[c.key]
+        state = "unknown" if new is None else "new" if new != cur else "latest"
+        failed = None if logged_in or c.key != "grok" else "Checking for updates...\nerror: could not reach update server"
+        return {"key": c.key, "name": c.name, "current": cur, "latest": new, "state": state, "failed": failed}
+    with mock.patch.object(claude_quota, "read_quota", lambda settings, cli: claude_lines), \
+            mock.patch.object(ClaudeLoginManager, "status_now", lambda self: ClaudeStatus(logged_in)), \
+            mock.patch.object(agent_usage, "codex", lambda: agent_usage.quota([
+                agent_usage.window("5시간 세션", 0, now + 4 * 3600 + 51 * 60 + 30),
+                agent_usage.window("이번 주", 64, now + 5 * 86400 + 2 * 3600 + 30)])), \
+            mock.patch.object(agent_usage, "kimi", lambda: agent_usage.quota(fail=agent_usage.LOGIN)), \
+            mock.patch.object(agent_usage, "version", version):
+        agent_usage.forget()
+        yield
+
+
 def _post(client, headers, route, params, ui=UI):
     return client.post("/api/ui/screen", json={"route": route, "params": params}, headers=headers | ui)
 
@@ -485,7 +517,8 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         if name in SCENE_BOARDS:  # 이 장면만 다른 board — 다른 tf 화면(흐름·모듈 목록)은 그대로 둔다
             kept = (bin_dir / "data.json").read_text()
             (bin_dir / "data.json").write_text(json.dumps({**json.loads(kept), "board": SCENE_BOARDS[name]}, ensure_ascii=False))
-        out.append((name, _post(client, user | DEVICE.get(name, {}), route, params, ui)))
+        with usage_fakes(logged_in=name != "admin-usage-logout") if route == "admin.usage" else contextlib.nullcontext():
+            out.append((name, _post(client, user | DEVICE.get(name, {}), route, params, ui)))
         if name in SCENE_BOARDS:
             (bin_dir / "data.json").write_text(kept)
         if natives is not None and route == "admin.cc/session":
@@ -746,7 +779,7 @@ def model_sheet_screen(j: dict) -> dict:
     return {k: v for k, v in j.items() if k not in ("composer", "dock", "refresh")} | {"title": s["title"], "body": s["body"]}
 
 
-MENU_SHEETS = {"tf-module", "tf-node"}
+MENU_SHEETS = {"tf-module", "tf-node", "admin-usage"}
 # 본문 줄을 누르면 여는 바텀시트: 장면 → [(파일 뒤 이름, 시트 제목)]
 ROW_SHEETS = {"tf-module-info": [("modelsheet", "모델 · 노력"), ("agentsheet", "에이전트")],
               "tf-settings": [("modelsheet", "모델 · 노력")]}

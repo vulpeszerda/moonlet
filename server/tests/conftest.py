@@ -58,6 +58,25 @@ def _no_real_claude_usage(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_agent_clis(monkeypatch, tmp_path):
+    # 'AI 사용량'(agent_usage.py)은 이 맥의 진짜 CLI(brew·npm·grok)와 Codex·Kimi 로그인 토큰을 쓴다. 시험이 진짜 CLI를
+    # 업데이트하거나 토큰을 읽지 않게 모든 경로를 없는 임시 경로로 돌리고, `claude auth status`도 띄우지 않는다.
+    # 가짜 명령은 test_agent_usage.py가 이 경로에 직접 만든다.
+    from moonlet_server import agent_usage
+    from moonlet_server.claude_login import ClaudeLoginManager, ClaudeStatus
+
+    fake = tmp_path / "agent-clis"
+    for name, value in {"BREW": fake / "brew", "NPM": fake / "npm", "CLAUDE": fake / "claude", "GROK": fake / "grok"}.items():
+        monkeypatch.setattr(agent_usage, name, str(value))
+    for name in ("NPM_ROOT", "CODEX_HOME", "KIMI_HOME"):
+        monkeypatch.setattr(agent_usage, name, fake / name.lower())
+    monkeypatch.setattr(agent_usage, "http_get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("진짜 한도 조회")))
+    monkeypatch.setattr(ClaudeLoginManager, "status_now", lambda self: ClaudeStatus(True))
+    agent_usage.forget()
+    agent_usage._failed.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_title_check(monkeypatch):
     # 제목 점검 안내(LEADER-774)는 첫 턴 글 뒤에 제목을 실어 붙는다. 가짜 에이전트는 글의 낱말(#slow 등)로 시나리오를 고르고
     # 시험은 받은 글을 그대로 비교하니, 모든 시험에서 끄고 test_title_check_*만 켠다.

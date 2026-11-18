@@ -1,0 +1,176 @@
+"""AI 사용량(집주인 전용, admin.usage — 지시 LEADER-895·897, 시안 UX-236 안 A · 결정 LEADER-898).
+
+에이전트 카드마다 5시간 세션·이번 주 남은 % 막대와 초기화까지 남은 시간, 맨 아래 CLI 버전 줄([업데이트]).
+한도를 받는 길이 없는 OpenCode·grok는 마지막 카드에 버전 줄만. 숫자는 늘 "N% 남음"이다(LEADER-409).
+'Claude' 메뉴(admin.claude)를 대신한다(UP-262): Claude 로그인은 ⋮(UP-261 (나) — 로그인이 풀리면 Claude 카드에도 큰 버튼).
+렌더러 28 앱은 이 메뉴 스택 안의 앱 화면(admin.usage/claude)으로, 옛 앱은 'Claude' 메뉴로 연다.
+"""
+
+import time
+from datetime import datetime
+
+from ... import agent_usage as au
+from ...cc import EngineError, EngineOff
+from ...chat_plugins import GRIFFIN, TF_MODULE
+from ...claude_quota import KST
+from ..compat import USAGE_RENDERER
+from ..nodes import button, call, card, column, icon_button, icon_item, navigate, open_menu, progress, reload, row, screen, sheet, text, toast
+from ..registry import UiContext, UiError, ui_action, ui_screen
+
+ROUTE = "admin.usage"
+LOGIN_ROUTE = "admin.usage/claude"  # 앱 화면(Claude 로그인) — 서버 화면이 아니다
+QUOTA_CARDS = (("claude", "Claude"), ("codex", "Codex"), ("kimi", "Kimi Code"))
+VERSION_ONLY = ("opencode", "grok")
+WEEKDAYS = "월화수목금토일"
+# 받침 없는 끝 글자로 읽히는 이름(을/를 · 으로/로). 글자 끝이 영어라 소리로 정해 둔다
+OBJ = {"claude": "를", "codex": "를", "kimi": "를", "opencode": "를", "grok": "을"}
+TO = {"claude": "로", "codex": "로", "kimi": "로", "opencode": "로", "grok": "으로"}
+
+
+def _owner_only(ctx: UiContext) -> None:
+    if not ctx.user.is_owner:
+        raise UiError("집주인만 쓸 수 있습니다")
+
+
+def _ro(v: str) -> str:
+    """버전 숫자 뒤 '으로/로'(끝 숫자를 읽은 소리: 0 영·3 삼·6 육은 받침이 있다)."""
+    return "으로" if v and v[-1] in "036" else "로"
+
+
+def reset_text(at: float, now: float) -> str:
+    """"2시간 13분 뒤 초기화 (15:40)" · 하루 넘으면 "2일 19시간 뒤 초기화 (11/21 금 09:00)" · 1시간 안이면 "M분 뒤 초기화 (HH:MM)"."""
+    when = datetime.fromtimestamp(at, KST)
+    left = max(0, int(at - now) // 60)
+    days, hours, minutes = left // 1440, left % 1440 // 60, left % 60
+    if days:
+        return f"{days}일 {hours}시간 뒤 초기화 ({when:%m/%d} {WEEKDAYS[when.weekday()]} {when:%H:%M})"
+    if hours:
+        return f"{hours}시간 {minutes}분 뒤 초기화 ({when:%H:%M})"
+    return f"{minutes}분 뒤 초기화 ({when:%H:%M})"
+
+
+def bar_color(remaining: int) -> str:
+    return "success" if remaining >= 50 else "warning" if remaining >= 20 else "danger"
+
+
+def _window(w: dict, now: float) -> dict:
+    rem = w["remaining"]
+    value = text(f"{rem}% 남음", style="body_medium", font_weight="bold") if rem is not None \
+        else text(w["note"] or "%를 아직 못 받음", style="body_medium", color="text_muted")
+    return column(
+        row(text(w["name"], style="body_medium"), value, arrange="space_between", align="center", width="fill"),
+        rem is not None and progress(rem / 100, variant="linear", color=bar_color(rem), width="fill"),
+        w["resets_at"] and w["resets_at"] > now and text(reset_text(w["resets_at"], now), style="body_small", color="text_muted"),
+        spacing="xs",
+    )
+
+
+def _login(ctx: UiContext) -> dict:
+    """Claude 로그인 화면 — 렌더러 28 앱은 이 메뉴 스택 안의 앱 화면, 옛 앱은 'Claude' 메뉴."""
+    return navigate(LOGIN_ROUTE) if ctx.client_version >= USAGE_RENDERER else open_menu("admin.claude")
+
+
+def _quota_rows(ctx: UiContext, key: str, q: dict, now: float) -> list:
+    if q["fail"]:
+        expired = q["fail"] == au.LOGIN
+        return [
+            text("로그인 만료 — 한도를 받지 못함" if expired else "지금 한도를 받지 못함", style="body_medium", color="text_muted"),
+            expired and key == "claude" and button("Claude 다시 로그인", _login(ctx), variant="tonal", icon="key", width="fill"),
+        ]
+    return [_window(w, now) for w in q["windows"]] or [text("지금 한도를 받지 못함", style="body_medium", color="text_muted")]
+
+
+def version_label(v: dict, named: bool) -> str:
+    """"버전 2.1.281 · 새 버전 2.1.326" · "버전 2.1.326 · 최신" · "버전 1.0.50 · 최신 확인 안 됨". 이름이 앞에 붙는 줄(named)은 짧게: "1.19.5 · 새 1.19.6"."""
+    if v["state"] == "missing":
+        return "설치 안 됨"
+    tail = {"new": f"새 {v['latest']}" if named else f"새 버전 {v['latest']}", "latest": "최신"}.get(v["state"], "최신 확인 안 됨")
+    return f"{v['current']} · {tail}" if named else f"버전 {v['current']} · {tail}"
+
+
+def _version_rows(v: dict, named: bool) -> list:
+    """버전 줄: 왼쪽 글(4번 카드는 앞에 이름) · 오른쪽 [업데이트](새 버전이 있거나 최신을 모를 때). 마지막 업데이트가 실패했으면 출력 끝부분."""
+    label = version_label(v, named)
+    left = row(text(v["name"], style="body_medium"), text(label, style="body_small", color="text_muted"), spacing="sm", align="center") \
+        if named else text(label, style="body_small", color="text_muted")
+    target = v["latest"] or "최신 버전"
+    confirm = f"맥의 {v['name']}{OBJ[v['key']]} {target}{_ro(v['latest']) if v['latest'] else '으로'} 업데이트할까요?"
+    can = v["state"] in ("new", "unknown")
+    return [
+        row(left, can and button("업데이트", call("update", confirm=confirm, a=v["key"]), variant="text"),
+            arrange="space_between", align="center", width="fill"),
+        v["failed"] and text(v["failed"], style="body_small", color="danger"),
+    ]
+
+
+def _menu(ctx: UiContext) -> list:
+    """앱 바 오른쪽은 ⋮ 하나(UP-252): 새로고침 · Claude 다시 로그인."""
+    return [icon_button("more_vert", sheet("AI 사용량", card(
+        icon_item("새로고침", "refresh", action=call("refresh")),
+        icon_item("Claude 다시 로그인", "key", action=_login(ctx)),
+        padding="none", spacing="none",
+    )), description="AI 사용량 메뉴")]
+
+
+def _logged_in(ctx: UiContext):
+    manager = getattr(ctx.app.state, "claude_login", None) if ctx.app else None
+
+    def check() -> bool | None:
+        if manager is None:
+            return None
+        status = manager.status_now()
+        return None if status.error else status.logged_in
+    return check
+
+
+@ui_screen(ROUTE)
+def usage(ctx: UiContext) -> dict:
+    _owner_only(ctx)
+    state = ctx.app.state
+    data = au.read_all(state.settings, state.tf, _logged_in(ctx))
+    versions, now = data["versions"], time.time()
+    cards = [
+        card(text(title, style="title_medium"), *_quota_rows(ctx, key, data["quota"][key], now), *_version_rows(versions[key], named=False),
+             variant="filled", spacing="md")
+        for key, title in QUOTA_CARDS
+    ]
+    rest = card(text("한도 조회가 안 되는 에이전트", style="title_medium"),
+                *[n for key in VERSION_ONLY for n in _version_rows(versions[key], named=True)], variant="filled", spacing="md")
+    return screen("AI 사용량", *cards, rest, actions=_menu(ctx), bg="bg_grouped")
+
+
+@ui_action(ROUTE, "refresh")
+def refresh(ctx: UiContext) -> None:
+    _owner_only(ctx)
+    au.forget()
+
+
+def _turns_running(ctx: UiContext, key: str) -> bool:
+    """그 에이전트(엔진 backend)로 도는 그리핀 턴이 있나 — 그리핀 대화와 tf 모듈 대화 둘 다. 엔진이 꺼져 있으면 도는 턴도 없다."""
+    engine = ctx.app.state.cc
+    try:
+        return any(engine.sessions(status=s, limit=1, backend=key, scope=scope)
+                   for s in ("running", "queued") for scope in (GRIFFIN, TF_MODULE))
+    except EngineOff:
+        return False
+
+
+@ui_action(ROUTE, "update")
+def update(ctx: UiContext) -> list | None:
+    _owner_only(ctx)
+    c = au.CLI_BY_KEY.get(str(ctx.arg("a") or ""))
+    if c is None:
+        raise UiError("모르는 에이전트예요")
+    try:
+        busy = _turns_running(ctx, c.key)
+    except EngineError:
+        return [toast("그리핀에서 도는 대화를 확인하지 못했어요. 잠시 뒤 다시 눌러 주세요")]
+    if busy:
+        return [toast(f"{c.name}{TO[c.key]} 도는 대화가 끝난 뒤 다시 눌러 주세요")]
+    try:
+        ok, out = au.update(c)
+    except au.Busy:
+        return [toast("다른 업데이트가 끝난 뒤 다시 눌러 주세요")]
+    if not ok:
+        return None  # 같은 화면을 다시 그린다 — 그 카드에 출력 끝부분이 보인다
+    return [toast(f"{c.name} {out}{_ro(out)} 업데이트했어요" if out else f"{c.name} 업데이트했어요"), reload()]

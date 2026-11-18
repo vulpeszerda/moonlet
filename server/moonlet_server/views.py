@@ -6,6 +6,7 @@ from . import tf
 from .catalog import ALL_FEATURES, GROUP_TITLES, OWNER_FEATURES, TF_FEATURE
 from .models import User
 from .schemas import MenuOut, MeOut, RoleRef, UserOut
+from .ui.compat import USAGE_RENDERER
 from .ui.icons import ICON_PATHS, OUTLINED_ICON_PATHS
 
 
@@ -34,14 +35,24 @@ def granted_keys(user: User) -> set[str]:
     return granted
 
 
-def me_out(user: User) -> MeOut:
+def shown_keys(user: User, ui_version: int) -> set[str]:
+    """메뉴 목록에 그릴 키(/api/me·'전체'). 권한은 granted_keys 그대로다 — 'Claude'(admin.claude)는 'AI 사용량' 안 화면을 아는
+    앱(렌더러 USAGE_RENDERER)에서만 목록에서 빠진다(UP-262). 옛 앱에는 남겨 맥 Claude 로그인 길이 사라지지 않게 한다."""
+    keys = granted_keys(user)
+    if ui_version >= USAGE_RENDERER:
+        keys.discard("admin.claude")
+    return keys
+
+
+def me_out(user: User, ui_version: int = 0) -> MeOut:
     granted = granted_keys(user)
+    shown = shown_keys(user, ui_version)
     menus = [
         MenuOut(
             key=f.key, title=f.title, group=f.group, group_title=GROUP_TITLES[f.group], order=f.order, icon=f.icon, icon_path=ICON_PATHS[f.icon],
             icon_path_outlined=OUTLINED_ICON_PATHS.get(f.icon), pin=f.pin,
         )
         for f in ALL_FEATURES
-        if f.key in granted
+        if f.key in shown
     ]
     return MeOut(user=user_out(user), permissions=sorted(granted), menus=menus)

@@ -33,6 +33,8 @@ data class Menu(
         const val ADMIN_MEMBERS = "admin.members"
         const val ADMIN_ROLES = "admin.roles"
         const val ADMIN_CLAUDE = "admin.claude"
+        /** 'AI 사용량'(UP-262) — 'Claude' 로그인은 이 메뉴 스택 안의 앱 화면이다(렌더러 28). */
+        const val ADMIN_USAGE = "admin.usage"
         const val GRIFFIN = "admin.cc"
         const val MAX_PINS = 4
     }

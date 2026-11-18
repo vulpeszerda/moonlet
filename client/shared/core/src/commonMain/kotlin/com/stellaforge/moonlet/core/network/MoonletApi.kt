@@ -118,13 +118,20 @@ class MoonletApi(
     // ---- 인증 ----
     suspend fun serverConfig(): ServerConfig = call(HttpMethod.Get, "api/config", auth = false)
 
+    // 로그인 응답·/me의 메뉴 목록은 렌더러 버전에 따라 다르다(28부터 'Claude'는 'AI 사용량' 안 화면 — UP-262). 그래서 SDUI와 같은 헤더를 싣는다.
     internal suspend fun loginWithGoogle(idToken: String): LoginResponse =
-        call(HttpMethod.Post, "api/auth/google", auth = false) { setBody(GoogleLoginRequest(idToken)) }
+        call(HttpMethod.Post, "api/auth/google", auth = false) {
+            header(UI_VERSION_HEADER, UI_RENDERER_VERSION)
+            setBody(GoogleLoginRequest(idToken))
+        }
 
     internal suspend fun loginDev(email: String): LoginResponse =
-        call(HttpMethod.Post, "api/auth/dev", auth = false) { setBody(DevLoginRequest(email)) }
+        call(HttpMethod.Post, "api/auth/dev", auth = false) {
+            header(UI_VERSION_HEADER, UI_RENDERER_VERSION)
+            setBody(DevLoginRequest(email))
+        }
 
-    suspend fun me(): Me = call(HttpMethod.Get, "api/me")
+    suspend fun me(): Me = call(HttpMethod.Get, "api/me") { header(UI_VERSION_HEADER, UI_RENDERER_VERSION) }
 
     // ---- 서버 정의 화면(SDUI) ----
     internal suspend fun uiScreen(request: UiScreenRequest): UiScreen =

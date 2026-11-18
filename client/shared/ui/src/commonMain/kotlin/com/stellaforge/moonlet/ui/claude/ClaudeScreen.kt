@@ -69,16 +69,19 @@ internal class ClaudeViewModel(private val claude: ClaudeAuthRepository) : Scree
     }
 }
 
-/** 맥의 Claude Code 인증이 만료됐을 때 휴대폰에서 다시 로그인한다(Captain 전용 메뉴). */
+/**
+ * 맥의 Claude Code 인증이 만료됐을 때 휴대폰에서 다시 로그인한다(집주인 전용). 옛 서버의 'Claude' 메뉴와
+ * 'AI 사용량' 메뉴 스택 안 화면([ClaudeLoginKind] — 제목 "Claude 로그인", 뒤로 가면 'AI 사용량', UP-262)이 같이 쓴다.
+ */
 @Composable
-internal fun ClaudeScreen(core: MoonletCore) {
-    val vm = viewModel { ClaudeViewModel(core.claude) }
+internal fun ClaudeScreen(core: MoonletCore, title: String = "Claude", onBack: (() -> Unit)? = null, key: String? = null) {
+    val vm = viewModel(key = key) { ClaudeViewModel(core.claude) }
     val uriHandler = LocalUriHandler.current
     // 열 때마다 새로 받는다(인증 상태·사용량) — 새로고침 버튼이 없다(LEADER-600).
     LaunchedEffect(vm) { vm.load() }
 
     // 회색 바탕 + 흰 카드(moonlet #181 안 D, #204) — 상태색 글자가 흰 카드 위에서 대비 4.5:1을 넘는다.
-    ScreenScaffold("Claude", vm.loading, vm.error, background = MoonletTheme.colors.bgGrouped) {
+    ScreenScaffold(title, vm.loading, vm.error, onBack = onBack, background = MoonletTheme.colors.bgGrouped) {
         ClaudeContent(
             status = vm.status,
             notice = vm.notice,

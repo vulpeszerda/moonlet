@@ -65,8 +65,10 @@ import kotlinx.serialization.json.JsonObject
  *     옛 앱은 칸을 무시하고 지금처럼 칸 폭을 다 쓴다 — 서버가 낮출 것은 없다.
  * 27: tf 메뉴 스택에서 그리핀 화면(목록·새 대화·대화 — admin.cc*)을 앱 화면으로 그린다(#571 3단계 — tf 모듈 대화). 서버는 이 버전부터
  *     모듈 화면 ⋮ "이 모듈과 대화하기"로 그 모듈의 대화 목록·새 대화를 연다. 26 이하 앱은 옛 tf/module/chat(업데이트 안내)으로 간다.
+ * 28: 'AI 사용량'(admin.usage) 메뉴 스택에서 Claude 로그인(admin.usage/claude)을 앱 화면으로 그린다(UP-262). 앱은 이 버전을 /me·로그인에도
+ *     실어 보내고, 서버는 이 버전부터 메뉴 목록에서 'Claude'(admin.claude)를 뺀다. 27 이하 앱은 'Claude' 메뉴로 로그인한다.
  */
-const val UI_RENDERER_VERSION = 27
+const val UI_RENDERER_VERSION = 28
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
