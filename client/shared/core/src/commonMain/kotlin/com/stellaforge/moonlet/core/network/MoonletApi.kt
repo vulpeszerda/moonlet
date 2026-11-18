@@ -4,21 +4,21 @@ import com.stellaforge.moonlet.core.claude.ClaudeAuthStatus
 import com.stellaforge.moonlet.core.claude.ClaudeCodeRequest
 import com.stellaforge.moonlet.core.claude.ClaudeLoginResult
 import com.stellaforge.moonlet.core.claude.ClaudePendingLogin
-import com.stellaforge.moonlet.core.griffin.GriffinList
-import com.stellaforge.moonlet.core.griffin.GriffinNew
-import com.stellaforge.moonlet.core.griffin.GriffinPage
+import com.stellaforge.moonlet.core.chat.ChatList
+import com.stellaforge.moonlet.core.chat.ChatNew
+import com.stellaforge.moonlet.core.chat.ChatPage
 import com.stellaforge.moonlet.core.griffin.GriffinState
-import com.stellaforge.moonlet.core.griffin.RepoGit
-import com.stellaforge.moonlet.core.griffin.StartRequest
-import com.stellaforge.moonlet.core.griffin.Started
-import com.stellaforge.moonlet.core.griffin.SwitchRequest
-import com.stellaforge.moonlet.core.griffin.Toasted
-import com.stellaforge.moonlet.core.griffin.AddedRepo
-import com.stellaforge.moonlet.core.griffin.RepoRequest
-import com.stellaforge.moonlet.core.griffin.GriffinView
-import com.stellaforge.moonlet.core.griffin.OpRequest
-import com.stellaforge.moonlet.core.griffin.OpResult
-import com.stellaforge.moonlet.core.griffin.PageFormRequest
+import com.stellaforge.moonlet.core.chat.RepoGit
+import com.stellaforge.moonlet.core.chat.StartRequest
+import com.stellaforge.moonlet.core.chat.Started
+import com.stellaforge.moonlet.core.chat.SwitchRequest
+import com.stellaforge.moonlet.core.chat.Toasted
+import com.stellaforge.moonlet.core.chat.AddedRepo
+import com.stellaforge.moonlet.core.chat.RepoRequest
+import com.stellaforge.moonlet.core.chat.ChatView
+import com.stellaforge.moonlet.core.chat.OpRequest
+import com.stellaforge.moonlet.core.chat.OpResult
+import com.stellaforge.moonlet.core.chat.PageFormRequest
 import com.stellaforge.moonlet.core.messaging.AckRequest
 import com.stellaforge.moonlet.core.messaging.DeviceRegisterRequest
 import com.stellaforge.moonlet.core.messaging.InboxMessage
@@ -150,7 +150,7 @@ class MoonletApi(
 
     // ---- 그리핀 대화 데이터(네이티브 화면, LEADER-704) ----
     // have: 가진 줄의 지문(16진수 12자라 주소에 그대로 넣는다, LEADER-880)
-    internal suspend fun griffinSession(sid: Int, pages: Int, since: Int? = null, have: List<String> = emptyList()): GriffinView =
+    internal suspend fun griffinSession(sid: Int, pages: Int, since: Int? = null, have: List<String> = emptyList()): ChatView =
         call(HttpMethod.Get, "api/cc/sessions/$sid?pages=$pages" + (since?.let { "&since=$it" } ?: "") +
             (if (since != null && have.isNotEmpty()) "&have=" + have.joinToString(",") else ""))
 
@@ -158,13 +158,13 @@ class MoonletApi(
         call(HttpMethod.Post, "api/cc/sessions/$sid/op/$name") { setBody(request) }
 
     /** 알파 목록(LEADER-724 4): 비면 레포 목록, r·b면 세션 목록, q는 대화 내용 찾기. */
-    internal suspend fun griffinList(params: Map<String, String>): GriffinList =
+    internal suspend fun griffinList(params: Map<String, String>): ChatList =
         call(HttpMethod.Get, "api/cc/list" + params.entries.joinToString("&", prefix = if (params.isEmpty()) "" else "?") {
             "${it.key}=${it.value.encodeURLParameter()}"
         })
 
     /** 알파 새 세션 화면(DV-804): r·b·m·p·tf·title. */
-    internal suspend fun griffinNew(params: Map<String, String>): GriffinNew =
+    internal suspend fun griffinNew(params: Map<String, String>): ChatNew =
         call(HttpMethod.Get, "api/cc/new" + params.entries.joinToString("&", prefix = if (params.isEmpty()) "" else "?") {
             "${it.key}=${it.value.encodeURLParameter()}"
         })
@@ -185,13 +185,13 @@ class MoonletApi(
     internal suspend fun griffinDeleteRepo(rid: Int): Unit = call(HttpMethod.Delete, "api/cc/repos/$rid")
 
     /** 알파 작은 화면(DV-804): route + 그 화면 params. */
-    internal suspend fun griffinPage(query: Map<String, String>): GriffinPage =
+    internal suspend fun griffinPage(query: Map<String, String>): ChatPage =
         call(HttpMethod.Get, "api/cc/page" + query.entries.joinToString("&", prefix = "?") {
             "${it.key}=${it.value.encodeURLParameter()}"
         })
 
     /** 알파 작은 화면을 지금 칸 값으로 다시(DV-804 — 예약 폼의 칩). */
-    internal suspend fun griffinPageForm(request: PageFormRequest): GriffinPage =
+    internal suspend fun griffinPageForm(request: PageFormRequest): ChatPage =
         call(HttpMethod.Post, "api/cc/page") { setBody(request) }
 
     // ---- 관리자: 구성원 ----

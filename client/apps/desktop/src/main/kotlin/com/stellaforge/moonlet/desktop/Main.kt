@@ -25,7 +25,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.PlatformServices
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
-import com.stellaforge.moonlet.core.griffin.FileGriffinStore
+import com.stellaforge.moonlet.core.chat.FileChatStore
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
 import com.stellaforge.moonlet.ui.MoonletApp
 import java.io.File
@@ -56,7 +56,7 @@ fun main() {
             tailnetApiBaseUrls = System.getProperty("moonlet.tailnetApiBaseUrl").orEmpty().split(',').map { it.trim() }
                 .filter { it.isNotEmpty() && System.getenv("MOONLET_API_URL") == null },
             dedupStore = FileDedupStore(File(appDataDir(), "dedup.ring").path),
-            griffinStore = FileGriffinStore(File(appDataDir(), "griffin").path),
+            chatStore = FileChatStore(File(appDataDir(), "griffin").path),
             googleSignIn = if (clientId.isNotBlank()) LoopbackGoogleSignIn(clientId, clientSecret) else null,
             // 데스크톱은 FCM이 없다. 앱이 켜져 있는 동안 웹소켓으로 받고, 꺼져 있던 동안의 메시지는
             // 다시 연결될 때 서버가 미확인(pending) 메시지를 재전송한다.

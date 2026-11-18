@@ -2,8 +2,8 @@ package com.stellaforge.moonlet.ui.sdui
 
 import com.stellaforge.moonlet.core.network.MoonletApi
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
-import com.stellaforge.moonlet.ui.griffin.GriffinScreens
-import com.stellaforge.moonlet.ui.griffin.griffinSid
+import com.stellaforge.moonlet.ui.chat.ChatScreens
+import com.stellaforge.moonlet.ui.chat.chatSid
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -92,9 +92,9 @@ class RestoreStackTest {
 
         // 그리핀 메뉴는 앱 화면(대화) — 같은 세션 번호로 다시 연다(쓰던 글·스크롤은 세션 번호로 기기에 둔 캐시가 채운다)
         val griffin = withContext(Dispatchers.Main) {
-            ServerScreenViewModel(repo(), "admin.cc", screens = GriffinScreens, restored = after.take("admin.cc"))
+            ServerScreenViewModel(repo(), "admin.cc", screens = ChatScreens, restored = after.take("admin.cc"))
         }
-        assertEquals(5, griffin.current.griffinSid)
+        assertEquals(5, griffin.current.chatSid)
         delay(300)
         assertEquals(listOf("admin.cc", "admin.cc/session"), routes(griffin), "열리는 대화는 그대로 둔다")
         assertTrue(decodeLinks("망가진 글").isEmpty())
@@ -118,7 +118,7 @@ class RestoreStackTest {
         // 지워진 그리핀 대화(서버 400)도 목록으로 — 앱 화면도 열리는지 서버에 물어본다
         val griffin = withContext(Dispatchers.Main) {
             ServerScreenViewModel(
-                repo(), "admin.cc", screens = GriffinScreens,
+                repo(), "admin.cc", screens = ChatScreens,
                 restored = listOf("admin.cc/repo" to mapOf("r" to "1"), "admin.cc/session" to mapOf("s" to "404")),
             )
         }

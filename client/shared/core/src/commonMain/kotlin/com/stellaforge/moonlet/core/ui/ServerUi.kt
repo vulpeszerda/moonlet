@@ -71,8 +71,11 @@ import kotlinx.serialization.json.JsonObject
  *     상태 카드의 하위 티켓 사슬 세로선, LEADER-902). 28 이하 앱은 선만 안 보이고 점·"↓ 이걸 기다려요" 글은 그대로라 서버가 낮출 것은 없다.
  * 30: composer style="answer"(답하기 입력창 — label·question·choices 칩·[+] 그림·동영상·X dismiss, tf 결정 화면, LEADER-920 안 B).
  *     서버는 이 버전부터 tf 결정 화면의 본문 안 답하기 카드를 없애고 이 입력창을 쓴다. 29 이하 앱은 지금의 카드 그대로.
+ * 31: 공통 대화 경로 새 이름 `chat/…`(chat·chat/archive·chat/new·chat/session·chat/session/tickets·chat/rename·chat/close·chat/menu·
+ *     chat/options·chat/models)을 옛 `admin.cc/…`와 같은 앱 화면으로 받는다(LEADER-936 1단계, ui/chat ChatRoutes.kt CHAT_ROUTE_ALIASES).
+ *     서버는 이 버전부터 노바·tf 모듈 대화에 새 이름을 보낼 수 있다. 30 이하 앱에는 옛 이름을 보낸다.
  */
-const val UI_RENDERER_VERSION = 30
+const val UI_RENDERER_VERSION = 31
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

@@ -93,8 +93,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.stellaforge.moonlet.core.griffin.TextLink
-import com.stellaforge.moonlet.core.griffin.TextRun
+import com.stellaforge.moonlet.core.chat.TextLink
+import com.stellaforge.moonlet.core.chat.TextRun
 import com.stellaforge.moonlet.ui.components.Avatar
 import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.components.ButtonVariant

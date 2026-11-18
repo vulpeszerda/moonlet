@@ -22,11 +22,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import com.stellaforge.moonlet.core.chat.ChatDo
+import com.stellaforge.moonlet.core.chat.ChatRepository
+import com.stellaforge.moonlet.core.chat.RepoLine
 import com.stellaforge.moonlet.core.griffin.GriffinData
-import com.stellaforge.moonlet.core.griffin.GriffinDo
-import com.stellaforge.moonlet.core.griffin.GriffinRepository
-import com.stellaforge.moonlet.core.griffin.RepoLine
 import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.ui.chat.SheetCard
 import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletCard
@@ -56,7 +57,7 @@ internal fun interface RepoAdder {
 internal val LocalReposAction = staticCompositionLocalOf<RepoAdder?> { null }
 
 /** 그리핀 창구로 등록하고 [store]에 얹는 [RepoAdder]. */
-internal fun repoAdder(repo: GriffinRepository, store: GriffinData?) = RepoAdder { path, name ->
+internal fun repoAdder(repo: ChatRepository, store: GriffinData?) = RepoAdder { path, name ->
     val got = repo.addRepo(path, name)
     store?.addRepo(got.repo)
     got.toast to got.repo.id
@@ -66,7 +67,7 @@ internal fun repoAdder(repo: GriffinRepository, store: GriffinData?) = RepoAdder
  * 레포 추가를 여는 do인가(서버 cc_view.repo_add — [+ 레포 추가]·새 세션 [레포 추가]·예약 빈 화면 [레포 추가]).
  * 서버는 옛 앱도 받는 레포 관리 route(add=1)를 주고, 이 앱만 시트로 연다 — 옛 앱은 그대로 레포 관리 화면의 '레포 추가' 칸으로 간다.
  */
-internal fun GriffinDo.opensRepoAdd(): Boolean = route == GRIFFIN_REPOS_ROUTE && params["add"] == "1"
+internal fun ChatDo.opensRepoAdd(): Boolean = route == GRIFFIN_REPOS_ROUTE && params["add"] == "1"
 
 /** 레포 관리 화면 안내 글(서버 repos_page intro와 같다). */
 internal const val REPO_ADD_INTRO = "세션을 열 폴더를 등록해요. 홈 폴더 아래만 되고, ~/srv 아래(운영 배포 클론)는 안 돼요. " +

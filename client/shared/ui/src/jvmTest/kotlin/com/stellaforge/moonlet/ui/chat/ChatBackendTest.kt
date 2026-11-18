@@ -21,21 +21,17 @@ import com.stellaforge.moonlet.core.chat.ChatBackend
 import com.stellaforge.moonlet.core.chat.ChatFileRef
 import com.stellaforge.moonlet.core.chat.ChatMessage
 import com.stellaforge.moonlet.core.chat.ChatSpace
-import com.stellaforge.moonlet.core.griffin.ChatItem
-import com.stellaforge.moonlet.core.griffin.FileGriffinStore
-import com.stellaforge.moonlet.core.griffin.GriffinCache
-import com.stellaforge.moonlet.core.griffin.GriffinList
-import com.stellaforge.moonlet.core.griffin.GriffinRepository
-import com.stellaforge.moonlet.core.griffin.GriffinView
-import com.stellaforge.moonlet.core.griffin.OpResult
-import com.stellaforge.moonlet.core.griffin.StagedFile
+import com.stellaforge.moonlet.core.chat.ChatItem
+import com.stellaforge.moonlet.core.chat.FileChatStore
+import com.stellaforge.moonlet.core.chat.ChatCache
+import com.stellaforge.moonlet.core.chat.ChatList
+import com.stellaforge.moonlet.core.chat.ChatRepository
+import com.stellaforge.moonlet.core.chat.ChatView
+import com.stellaforge.moonlet.core.chat.OpResult
+import com.stellaforge.moonlet.core.chat.StagedFile
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
-import com.stellaforge.moonlet.ui.griffin.GriffinListScreen
-import com.stellaforge.moonlet.ui.griffin.GriffinListState
-import com.stellaforge.moonlet.ui.griffin.GriffinSession
-import com.stellaforge.moonlet.ui.griffin.GriffinSessionScreen
 import com.stellaforge.moonlet.ui.sdui.PickedImage
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import java.io.File
@@ -68,10 +64,10 @@ import org.jetbrains.skia.EncodedImageFormat
 class ChatBackendTest {
     private val out = File("build/chat-backend").apply { mkdirs() }
     private val view = Json { ignoreUnknownKeys = true }
-        .decodeFromString(GriffinView.serializer(), javaClass.getResource("/griffin/list-session.json")!!.readText())
+        .decodeFromString(ChatView.serializer(), javaClass.getResource("/griffin/list-session.json")!!.readText())
 
-    /** 그리핀이 아닌 기능의 최소 adapter(tf 모듈 대화를 흉내) — [GriffinRepository]가 아니다. 보내기·맡기기는 제 길로. */
-    private class TfChat(var conversation: GriffinView, val sessions: GriffinList = GriffinList(off = true)) : ChatBackend {
+    /** 그리핀이 아닌 기능의 최소 adapter(tf 모듈 대화를 흉내) — [ChatRepository]가 아니다. 보내기·맡기기는 제 길로. */
+    private class TfChat(var conversation: ChatView, val sessions: ChatList = ChatList(off = true)) : ChatBackend {
         override val space = TF
         val sent = mutableListOf<ChatMessage>()
         val uploads = mutableListOf<String>()
@@ -81,7 +77,7 @@ class ChatBackendTest {
         var failNext = false
         override suspend fun view(sid: Int, pages: Int, since: Int?) = conversation
         override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = OpResult().also { ops += name }
-        override suspend fun list(params: Map<String, String>, q: String): GriffinList {
+        override suspend fun list(params: Map<String, String>, q: String): ChatList {
             lists += params to q
             return if (q.isBlank()) sessions else sessions.copy(hits = mapOf(sessions.sessions.first().id.toString() to "찾은 대목"))
         }
@@ -98,7 +94,7 @@ class ChatBackendTest {
     }
 
     /** 그리핀 adapter — 서버 채팅 액션(op) 그대로. */
-    private class Griffin(val conversation: GriffinView) : GriffinRepository {
+    private class Griffin(val conversation: ChatView) : ChatRepository {
         val ops = mutableListOf<Pair<String, JsonObject>>()
         override suspend fun view(sid: Int, pages: Int, since: Int?) = conversation
         override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult {
@@ -107,10 +103,10 @@ class ChatBackendTest {
         }
     }
 
-    private fun session(backend: ChatBackend, cache: GriffinCache.Handle? = null) =
-        GriffinSession(backend, view.id, CoroutineScope(Dispatchers.Unconfined), cache = cache)
+    private fun session(backend: ChatBackend, cache: ChatCache.Handle? = null) =
+        ChatSession(backend, view.id, CoroutineScope(Dispatchers.Unconfined), cache = cache)
 
-    private suspend fun GriffinSession.waitUploaded() = withTimeout(5_000) { while (files.any { it.uploading }) delay(10) }
+    private suspend fun ChatSession.waitUploaded() = withTimeout(5_000) { while (files.any { it.uploading }) delay(10) }
 
     @Test
     fun otherFeatureAdapterDrivesTheSameConversationScreen() {
@@ -121,7 +117,7 @@ class ChatBackendTest {
             MoonletTheme(ThemeMode.LIGHT) {
                 CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
                     Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
-                        GriffinSessionScreen(talk, emptyFlow(), remember { LazyListState() }, "", onBack = null, onOpen = { _, _ -> },
+                        ChatSessionScreen(talk, emptyFlow(), remember { LazyListState() }, "", onBack = null, onOpen = { _, _ -> },
                             onOpenUrl = {}, onLeave = {}, live = false)
                     }
                 }
@@ -213,17 +209,17 @@ class ChatBackendTest {
     fun otherFeatureAdapterDrivesTheSameSessionList() {
         // 서버가 가짜 엔진으로 실제로 낸 세션 목록(레포 1)을 tf 모듈 대화 목록인 것처럼 — 그리핀 창구·저장소 없이 그린다
         val sessions = Json { ignoreUnknownKeys = true }
-            .decodeFromString(GriffinList.serializer(), javaClass.getResource("/griffin/list-repo1.json")!!.readText())
+            .decodeFromString(ChatList.serializer(), javaClass.getResource("/griffin/list-repo1.json")!!.readText())
         val tf = TfChat(view, sessions)
         val params = mapOf("scope" to "tf_module", "target" to "moonlet:/DV")
-        val list = GriffinListState(tf, params, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+        val list = ChatListState(tf, params, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
         assertEquals(listOf(params to ""), tf.lists, "목록은 그 adapter의 list로(거르기 그대로)")
         var t = 0L
         val scene = ImageComposeScene(W, H, Density(1f)) {
             MoonletTheme(ThemeMode.LIGHT) {
                 CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
                     Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
-                        GriffinListScreen(list, emptyFlow(), remember { LazyListState() }, null, onBack = null, onOpen = { _, _ -> }, live = false)
+                        ChatListScreen(list, emptyFlow(), remember { LazyListState() }, null, onBack = null, onOpen = { _, _ -> }, live = false)
                     }
                 }
             }
@@ -249,7 +245,7 @@ class ChatBackendTest {
     @Test
     fun sameSidInTwoFeaturesKeepsSeparateDrafts() = runBlocking {
         val dir = Files.createTempDirectory("chat-backend").toFile()
-        fun cache() = GriffinCache(FileGriffinStore(dir.path), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, gap = 0, reader = Dispatchers.Unconfined)
+        fun cache() = ChatCache(FileChatStore(dir.path), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, gap = 0, reader = Dispatchers.Unconfined)
             .apply { open("https://moonlet.test|1") }
         val cc = Griffin(view)
         val tf = TfChat(view)
