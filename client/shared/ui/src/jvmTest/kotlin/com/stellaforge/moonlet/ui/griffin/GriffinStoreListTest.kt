@@ -1,21 +1,24 @@
 package com.stellaforge.moonlet.ui.griffin
 
 import androidx.compose.ui.text.input.TextFieldValue
+import com.stellaforge.moonlet.core.chat.ChatDo
+import com.stellaforge.moonlet.core.chat.ChatList
+import com.stellaforge.moonlet.core.chat.ChatNew
+import com.stellaforge.moonlet.core.chat.ChatRepository
+import com.stellaforge.moonlet.core.chat.ChatView
+import com.stellaforge.moonlet.core.chat.OpResult
+import com.stellaforge.moonlet.core.chat.RepoGit
+import com.stellaforge.moonlet.core.chat.SessionRow
+import com.stellaforge.moonlet.core.chat.StartRequest
+import com.stellaforge.moonlet.core.chat.Undo
 import com.stellaforge.moonlet.core.griffin.GriffinData
-import com.stellaforge.moonlet.core.griffin.GriffinDo
-import com.stellaforge.moonlet.core.griffin.GriffinList
-import com.stellaforge.moonlet.core.griffin.GriffinNew
-import com.stellaforge.moonlet.core.griffin.GriffinRepository
 import com.stellaforge.moonlet.core.griffin.GriffinState
 import com.stellaforge.moonlet.core.griffin.GriffinSummary
-import com.stellaforge.moonlet.core.griffin.GriffinView
-import com.stellaforge.moonlet.core.griffin.OpResult
-import com.stellaforge.moonlet.core.griffin.RepoGit
-import com.stellaforge.moonlet.core.griffin.SessionRow
-import com.stellaforge.moonlet.core.griffin.StartRequest
-import com.stellaforge.moonlet.core.griffin.Undo
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
+import com.stellaforge.moonlet.ui.chat.ChatListState
+import com.stellaforge.moonlet.ui.chat.ChatNewState
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -24,7 +27,6 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlin.test.AfterTest
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -51,7 +53,7 @@ class GriffinStoreListTest {
     private val base = json.decodeFromJsonElement<GriffinState>(fixture["state"]!!)
 
     /** 가짜 서버: 저장소 데이터(state)·목록(list — 보관함만)·동작(op·start). [hold]면 동작 응답을 붙잡는다. */
-    private inner class Repo : GriffinRepository {
+    private inner class Repo : ChatRepository {
         var st = base
         var states = 0
         var lists = 0
@@ -59,13 +61,13 @@ class GriffinStoreListTest {
         var hold: CompletableDeferred<Unit>? = null
         var fail: String? = null
         var archived = listOf<SessionRow>()
-        override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = error("안 부름")
+        override suspend fun view(sid: Int, pages: Int, since: Int?): ChatView = error("안 부름")
         override suspend fun state(): GriffinState = st.also { states++ }
-        override suspend fun list(params: Map<String, String>, q: String): GriffinList {
+        override suspend fun list(params: Map<String, String>, q: String): ChatList {
             lists++
-            return GriffinList(title = "보관함", sessions = archived)
+            return ChatList(title = "보관함", sessions = archived)
         }
-        override suspend fun newSession(params: Map<String, String>): GriffinNew = error("옛 길을 부르면 안 된다")
+        override suspend fun newSession(params: Map<String, String>): ChatNew = error("옛 길을 부르면 안 된다")
         override suspend fun repoGit(rid: String) = RepoGit()
         override suspend fun start(request: StartRequest): Int = 77
         override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult {
@@ -73,7 +75,7 @@ class GriffinStoreListTest {
             hold?.await()
             fail?.let { throw ApiException(500, it) }
             return when (name) {
-                "archive" -> OpResult("보관했어요", Undo(action = GriffinDo(op = "reopen")))
+                "archive" -> OpResult("보관했어요", Undo(action = ChatDo(op = "reopen")))
                 else -> OpResult()
             }
         }
@@ -86,13 +88,13 @@ class GriffinStoreListTest {
     @AfterTest
     fun stop() = job.cancel()
 
-    /** 앱을 켠 뒤 저장소를 받아 둔 상태. 목록은 화면에 보이는 것처럼 [GriffinListState.run]을 돌린다(저장소가 바뀌면 다시 그림). */
-    private fun opened(repo: Repo): Pair<GriffinData, (Map<String, String>) -> GriffinListState> {
+    /** 앱을 켠 뒤 저장소를 받아 둔 상태. 목록은 화면에 보이는 것처럼 [ChatListState.run]을 돌린다(저장소가 바뀌면 다시 그림). */
+    private fun opened(repo: Repo): Pair<GriffinData, (Map<String, String>) -> ChatListState> {
         val store = GriffinData(repo, now = { now }).also { runBlocking { it.refresh() } }
-        return store to { params -> GriffinListState(repo, params, scope, store = store, now = { now }).also { st -> scope.launch { st.run(topics) } } }
+        return store to { params -> ChatListState(repo, params, scope, store = store, now = { now }).also { st -> scope.launch { st.run(topics) } } }
     }
 
-    private fun ids(st: GriffinListState) = st.rows(st.data!!).map { it.id }
+    private fun ids(st: ChatListState) = st.rows(st.data!!).map { it.id }
 
     @Test
     fun listsDrawFromTheStoreWithoutAskingTheServer() {
@@ -206,7 +208,7 @@ class GriffinStoreListTest {
         val (store, list) = opened(repo)
         val home = list(emptyMap())
         val repo1 = list(mapOf("r" to "1"))
-        val new = GriffinNewState(repo, mapOf("r" to "1"), scope, action = { _, _, _ -> emptyList() }, run = {}, store = store)
+        val new = ChatNewState(repo, mapOf("r" to "1"), scope, action = { _, _, _ -> emptyList() }, run = {}, store = store)
         new.text = TextFieldValue("목록 깜빡임 고쳐 줘\n둘째 줄")
         new.send()
         val row = assertNotNull(repo1.data!!.sessions.firstOrNull(), "세션 목록 맨 위")
@@ -255,7 +257,7 @@ class GriffinStoreListTest {
     fun newSessionRemembersThePicksPerRepoUntilSent() = runBlocking {
         val repo = Repo()
         val (store, _) = opened(repo)
-        fun open(r: String) = GriffinNewState(repo, mapOf("r" to r), scope, action = { _, _, _ -> emptyList() }, run = {}, store = store)
+        fun open(r: String) = ChatNewState(repo, mapOf("r" to r), scope, action = { _, _, _ -> emptyList() }, run = {}, store = store)
         val first = open("1")
         val agents = first.data!!.agents.map { it.id }
         assertEquals(agents.first(), first.shownAgent)

@@ -1,5 +1,9 @@
 package com.stellaforge.moonlet.core.griffin
 
+import com.stellaforge.moonlet.core.chat.ChatRepository
+import com.stellaforge.moonlet.core.chat.ChatView
+import com.stellaforge.moonlet.core.chat.OpResult
+import com.stellaforge.moonlet.core.chat.RepoChoice
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -24,10 +28,10 @@ class GriffinDataTest {
     private fun s(id: Int, status: String = "idle", unread: Boolean = false, title: String = "세션 $id", at: Double = 1000.0 - id) =
         GriffinSummary(id, title = title, repoId = 1, repoName = "moonlet", status = status, unread = unread, updatedAt = at)
 
-    private class Repo(var next: GriffinState) : GriffinRepository {
+    private class Repo(var next: GriffinState) : ChatRepository {
         var calls = 0
         var hold: CompletableDeferred<Unit>? = null
-        override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = error("안 부름")
+        override suspend fun view(sid: Int, pages: Int, since: Int?): ChatView = error("안 부름")
         override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = error("안 부름")
         override suspend fun state(): GriffinState {
             calls++

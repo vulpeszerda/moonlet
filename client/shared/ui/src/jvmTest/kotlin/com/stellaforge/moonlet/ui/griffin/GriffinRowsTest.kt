@@ -1,9 +1,9 @@
 package com.stellaforge.moonlet.ui.griffin
 
-import com.stellaforge.moonlet.core.griffin.GriffinDo
-import com.stellaforge.moonlet.core.griffin.GriffinList
+import com.stellaforge.moonlet.core.chat.ChatDo
+import com.stellaforge.moonlet.core.chat.ChatList
 import com.stellaforge.moonlet.core.griffin.GriffinState
-import com.stellaforge.moonlet.core.griffin.SheetItem
+import com.stellaforge.moonlet.core.chat.SheetItem
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -28,8 +28,8 @@ class GriffinRowsTest {
         val lists = part["lists"]!!.jsonArray
         for (case in lists) {
             val params = json.decodeFromJsonElement<Map<String, String>>(case.jsonObject["params"]!!)
-            val server = json.decodeFromJsonElement<GriffinList>(case.jsonObject["list"]!!)
-            assertEquals(server, griffinListFrom(st, params, now), "params=$params")
+            val server = json.decodeFromJsonElement<ChatList>(case.jsonObject["list"]!!)
+            assertEquals(server, chatListFrom(st, params, now), "params=$params")
         }
         return lists.size
     }
@@ -38,7 +38,7 @@ class GriffinRowsTest {
     fun appRowsAreTheServerRows() {
         assertEquals(7, check(fixture))
         // 줄 글 갈래가 고정본에 다 있다: 예약 실행 · backend · worktree · 채팅 비용 · 에러 · 안 읽음 · 진행 중 · 제목 없음 · 보관 수
-        val home = json.decodeFromJsonElement<GriffinList>(fixture["lists"]!!.jsonArray[0].jsonObject["list"]!!)
+        val home = json.decodeFromJsonElement<ChatList>(fixture["lists"]!!.jsonArray[0].jsonObject["list"]!!)
         val details = home.sessions.map { it.detail } + home.repos.map { it.detail }
         listOf("예약 실행", "grok", "worktree", "$0.012", "보관 1개", "OpenRouter 채팅").forEach { w -> assertTrue(details.any { w in it }, w) }
         assertTrue(home.sessions.map { it.state }.toSet() == setOf("running", "unread", "done", "error"))
@@ -54,7 +54,7 @@ class GriffinRowsTest {
     @Test
     fun homeSheetManageCardEndsWithTheArchiveForAllRepos() {
         // LEADER-885: '관리' 카드 끝에 통합 보관함 — 레포가 없어도 늘, r·b 없이 연다
-        val archive = SheetItem("archive", "보관함", "모든 레포에서 보관한 대화를 봐요", GriffinDo(route = "admin.cc/archive"))
+        val archive = SheetItem("archive", "보관함", "모든 레포에서 보관한 대화를 봐요", ChatDo(route = "admin.cc/archive"))
         for (part in listOf(fixture, fixture["empty"]!!.jsonObject)) {
             val home = griffinHome(json.decodeFromJsonElement<GriffinState>(part["state"]!!), now)
             assertEquals(archive, home.menu.last().last())

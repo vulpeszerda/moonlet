@@ -9,12 +9,12 @@ import com.stellaforge.moonlet.core.settings.AppearanceStore
 import com.stellaforge.moonlet.core.settings.GriffinAlphaStore
 import com.stellaforge.moonlet.core.claude.ClaudeAuthRepository
 import com.stellaforge.moonlet.core.data.AdminRepository
-import com.stellaforge.moonlet.core.griffin.GriffinApi
-import com.stellaforge.moonlet.core.griffin.GriffinCache
+import com.stellaforge.moonlet.core.chat.ChatApi
+import com.stellaforge.moonlet.core.chat.ChatCache
 import com.stellaforge.moonlet.core.griffin.GriffinData
-import com.stellaforge.moonlet.core.griffin.GriffinRepository
-import com.stellaforge.moonlet.core.griffin.GriffinStore
-import com.stellaforge.moonlet.core.griffin.SettingsGriffinStore
+import com.stellaforge.moonlet.core.chat.ChatRepository
+import com.stellaforge.moonlet.core.chat.ChatStore
+import com.stellaforge.moonlet.core.chat.SettingsChatStore
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.messaging.DedupStore
 import com.stellaforge.moonlet.core.messaging.DeliveryChannel
@@ -65,7 +65,7 @@ class PlatformServices(
     /** 메시지 중복 제거 링버퍼를 디스크(웹은 localStorage)에 남기는 곳. */
     val dedupStore: DedupStore,
     /** 그리핀 알파가 세션마다 마지막 대화·쓰던 글을 두는 곳(LEADER-724 3). 파일이 있는 기기는 파일로 넘긴다 — 데스크톱 기본 저장소는 값이 8KB까지다. */
-    val griffinStore: GriffinStore = SettingsGriffinStore(),
+    val chatStore: ChatStore = SettingsChatStore(),
     val googleSignIn: GoogleSignInProvider? = null,
     val pushTokens: PushTokenSource? = null,
     /** 인앱 업데이트 설치기. 지원하지 않는 플랫폼은 null. */
@@ -104,12 +104,12 @@ class MoonletCore(private val platform: PlatformServices) {
     val admin = AdminRepository(api)
     /** 서버 정의 화면(SDUI). */
     val ui = ServerUiRepository(api)
-    /** 그리핀 대화 데이터(네이티브 화면, LEADER-704). 갱신 알림은 [ui]의 invalidations를 같이 쓴다. */
-    val griffin: GriffinRepository = GriffinApi(api)
+    /** 공통 대화 데이터(네이티브 화면, LEADER-704 — 그리핀·tf 모듈 대화·노바가 함께 쓴다, LEADER-936). 갱신 알림은 [ui]의 invalidations를 같이 쓴다. */
+    val chat: ChatRepository = ChatApi(api)
     /** 그리핀 메모리 저장소(레포·에이전트, DV-924). 화면이 서버 화면 모양 대신 이것을 읽는다. */
-    val griffinData = GriffinData(griffin)
-    /** 그리핀 알파 세션마다 기기에 둔 마지막 대화·쓰던 글·스크롤 자리(LEADER-724 3). 로그아웃하면 지운다. */
-    val griffinCache = GriffinCache(platform.griffinStore, scope)
+    val griffinData = GriffinData(chat)
+    /** 대화 세션마다 기기에 둔 마지막 대화·쓰던 글·스크롤 자리(LEADER-724 3). 로그아웃하면 지운다. */
+    val chatCache = ChatCache(platform.chatStore, scope)
     val claude = ClaudeAuthRepository(api)
 
     val messages = MessageCenter(api, MessageDeduplicator(platform.dedupStore), device, session)
@@ -245,7 +245,7 @@ class MoonletCore(private val platform: PlatformServices) {
         userJob?.cancel()
         userJob = SupervisorJob(scope.coroutineContext[Job])
         // 그리핀 기기 기억의 주인 = 서버(공개 주소 — LAN·Tailscale은 같은 서버의 다른 길) + 사용자(#580)
-        griffinCache.open("${platform.apiBaseUrl}|${session.context.value.userId}")
+        chatCache.open("${platform.apiBaseUrl}|${session.context.value.userId}")
         // 앱이 살아 있는 동안 웹소켓은 항상 붙어 있게 한다.
         realtime.start(scope)
         launchForUser { messages.registerDevice(platform.pushTokens?.currentToken()) }
@@ -264,7 +264,7 @@ class MoonletCore(private val platform: PlatformServices) {
         realtime.stop()
         messages.clear()
         vpn.clear()
-        griffinCache.clear()
+        chatCache.clear()
         // 그리핀 저장소는 화면(메인 스레드)이 읽고 고친다
         withContext(Dispatchers.Main) { griffinData.clear() }
         vpn.disconnect()

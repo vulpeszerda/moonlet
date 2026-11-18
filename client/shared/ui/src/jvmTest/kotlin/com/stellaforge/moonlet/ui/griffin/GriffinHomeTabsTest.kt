@@ -15,12 +15,17 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import com.stellaforge.moonlet.core.griffin.GriffinList
-import com.stellaforge.moonlet.core.griffin.GriffinPage
-import com.stellaforge.moonlet.core.griffin.GriffinRepository
-import com.stellaforge.moonlet.core.griffin.GriffinView
-import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.chat.ChatList
+import com.stellaforge.moonlet.core.chat.ChatPage
+import com.stellaforge.moonlet.core.chat.ChatRepository
+import com.stellaforge.moonlet.core.chat.ChatView
+import com.stellaforge.moonlet.core.chat.OpResult
 import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.chat.ChatListScreen
+import com.stellaforge.moonlet.ui.chat.ChatListState
+import com.stellaforge.moonlet.ui.chat.HOME_RECENT
+import com.stellaforge.moonlet.ui.chat.HOME_REPOS
+import com.stellaforge.moonlet.ui.chat.orEmpty
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
@@ -55,27 +60,27 @@ import org.jetbrains.skia.Image
 class GriffinHomeTabsTest {
     private val out = File("build/griffin-home-tabs").apply { mkdirs() }
     private val json = Json { ignoreUnknownKeys = true }
-    private val home = json.decodeFromString(GriffinList.serializer(), javaClass.getResource("/griffin/list-home.json")!!.readText())
+    private val home = json.decodeFromString(ChatList.serializer(), javaClass.getResource("/griffin/list-home.json")!!.readText())
 
     /** [hits]: 서버가 대화 내용에서 찾은 것(물은 낱말 → 세션 번호 → 조각). */
-    private class Repo(var list: GriffinList, val hits: Map<String, Map<String, String>> = emptyMap()) : GriffinRepository {
+    private class Repo(var list: ChatList, val hits: Map<String, Map<String, String>> = emptyMap()) : ChatRepository {
         val ops = mutableListOf<Pair<Int, String>>()
         val asked = mutableListOf<Pair<Map<String, String>, String>>()
-        override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = error("안 부름")
+        override suspend fun view(sid: Int, pages: Int, since: Int?): ChatView = error("안 부름")
         override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult {
             ops += sid to name
             list = list.copy(sessions = list.sessions.filter { it.id != sid })
             return OpResult()
         }
-        override suspend fun list(params: Map<String, String>, q: String): GriffinList {
+        override suspend fun list(params: Map<String, String>, q: String): ChatList {
             if (q.isNotBlank()) asked += params to q
             return list.copy(hits = hits[q].orEmpty())
         }
-        override suspend fun page(route: String, params: Map<String, String>) = GriffinPage()
+        override suspend fun page(route: String, params: Map<String, String>) = ChatPage()
     }
 
-    private fun listState(data: GriffinList, repo: Repo = Repo(data)) =
-        GriffinListState(repo, emptyMap(), CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+    private fun listState(data: ChatList, repo: Repo = Repo(data)) =
+        ChatListState(repo, emptyMap(), CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
 
     private inner class Scene(w: Int, h: Int, mode: ThemeMode = ThemeMode.LIGHT, content: @Composable () -> Unit) : AutoCloseable {
         var soft = 0
@@ -108,14 +113,14 @@ class GriffinHomeTabsTest {
         override fun close() = scene.close()
     }
 
-    private fun phone(state: GriffinListState, mode: ThemeMode = ThemeMode.LIGHT, opened: MutableList<Pair<String, Map<String, String>>> = mutableListOf()) =
+    private fun phone(state: ChatListState, mode: ThemeMode = ThemeMode.LIGHT, opened: MutableList<Pair<String, Map<String, String>>> = mutableListOf()) =
         Scene(W, PHONE_H, mode) {
             val topBar = remember { TopBarState() }
             CompositionLocalProvider(LocalGriffinAlpha provides GriffinAlpha(false) {}) {
                 Column {
                     MoonletTopBar(topBar)
                     CompositionLocalProvider(LocalTopBar provides topBar) {
-                        GriffinListScreen(state, emptyFlow(), remember { LazyListState() }, title = null, onBack = null,
+                        ChatListScreen(state, emptyFlow(), remember { LazyListState() }, title = null, onBack = null,
                             onOpen = { r, p -> opened += r to p }, live = false)
                     }
                 }
@@ -163,7 +168,7 @@ class GriffinHomeTabsTest {
     }
 
     /** 왼쪽 아래를 아래에서 위로 눌러 본다 — 접힌 거르기 칸이 있으면 펴진다. */
-    private fun Scene.tapSearch(state: GriffinListState) {
+    private fun Scene.tapSearch(state: ChatListState) {
         var y = PHONE_H - 8f
         while (y > PHONE_H - 120f && !state.search.open) {
             tap(40f, y)
@@ -171,7 +176,7 @@ class GriffinHomeTabsTest {
         }
     }
 
-    private fun Scene.type(state: GriffinListState, q: String) {
+    private fun Scene.type(state: ChatListState, q: String) {
         state.search.open = true
         state.search.query = q
         frames()
@@ -274,7 +279,7 @@ class GriffinHomeTabsTest {
         val plain = Scene(DESK_W, DESK_H) {
             CompositionLocalProvider(LocalGriffinAlpha provides GriffinAlpha(false) {}) {
                 PaneStrip(listOf("list", "right")) { item, _ ->
-                    if (item == "list") GriffinListScreen(state, emptyFlow(), remember { LazyListState() }, title = null, onBack = null,
+                    if (item == "list") ChatListScreen(state, emptyFlow(), remember { LazyListState() }, title = null, onBack = null,
                         onOpen = { _, _ -> }, onFold = {}, live = false)
                 }
             }
@@ -282,7 +287,7 @@ class GriffinHomeTabsTest {
         Scene(DESK_W, DESK_H) {
             CompositionLocalProvider(LocalGriffinAlpha provides GriffinAlpha(false) {}) {
                 PaneStrip(listOf("list", "right")) { item, _ ->
-                    if (item == "list") GriffinListScreen(state, emptyFlow(), remember { LazyListState() }, title = null, onBack = null,
+                    if (item == "list") ChatListScreen(state, emptyFlow(), remember { LazyListState() }, title = null, onBack = null,
                         onOpen = { _, _ -> }, opened = "admin.cc/session" to mapOf("s" to "2"), onFold = {}, live = false)
                 }
             }

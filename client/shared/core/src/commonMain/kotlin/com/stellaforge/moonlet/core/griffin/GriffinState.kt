@@ -1,5 +1,7 @@
 package com.stellaforge.moonlet.core.griffin
 
+import com.stellaforge.moonlet.core.chat.ChatAgent
+import com.stellaforge.moonlet.core.chat.RepoChoice
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -19,7 +21,7 @@ data class GriffinState(
     val off: Boolean = false,
     val seq: Long = 0,
     val repos: List<RepoChoice> = emptyList(),
-    val backends: List<GriffinBackend> = emptyList(),
+    val backends: List<ChatAgent> = emptyList(),
     val sessions: List<GriffinSummary>? = null,
     val schedules: Boolean = false,
 )

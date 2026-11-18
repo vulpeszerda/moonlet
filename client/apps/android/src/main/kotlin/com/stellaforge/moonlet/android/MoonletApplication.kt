@@ -10,7 +10,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.firebase.messaging.FirebaseMessaging
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.PlatformServices
-import com.stellaforge.moonlet.core.griffin.FileGriffinStore
+import com.stellaforge.moonlet.core.chat.FileChatStore
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
 import com.stellaforge.moonlet.core.messaging.NoticeLedger
@@ -40,7 +40,7 @@ class MoonletApplication : Application() {
                 lanApiBaseUrls = BuildConfig.LAN_API_BASE_URL.split(',').map { it.trim() }.filter { it.isNotEmpty() },
                 tailnetApiBaseUrls = BuildConfig.TAILNET_API_BASE_URL.split(',').map { it.trim() }.filter { it.isNotEmpty() },
                 dedupStore = FileDedupStore(File(filesDir, "messaging/dedup.ring").path),
-                griffinStore = FileGriffinStore(File(filesDir, "griffin").path),
+                chatStore = FileChatStore(File(filesDir, "griffin").path),
                 googleSignIn = BuildConfig.GOOGLE_SERVER_CLIENT_ID.takeIf { it.isNotBlank() }?.let { clientId ->
                     CredentialManagerGoogleSignIn(clientId) { currentActivity.get() }
                 },

@@ -1,15 +1,20 @@
 package com.stellaforge.moonlet.ui.griffin
 
-import com.stellaforge.moonlet.core.griffin.GriffinDo
-import com.stellaforge.moonlet.core.griffin.GriffinList
+import com.stellaforge.moonlet.core.chat.ChatDo
+import com.stellaforge.moonlet.core.chat.ChatList
+import com.stellaforge.moonlet.core.chat.ListAction
+import com.stellaforge.moonlet.core.chat.ListEmpty
+import com.stellaforge.moonlet.core.chat.RepoChoice
+import com.stellaforge.moonlet.core.chat.RepoRow
+import com.stellaforge.moonlet.core.chat.SessionRow
+import com.stellaforge.moonlet.core.chat.SheetItem
 import com.stellaforge.moonlet.core.griffin.GriffinState
 import com.stellaforge.moonlet.core.griffin.GriffinSummary
-import com.stellaforge.moonlet.core.griffin.ListAction
-import com.stellaforge.moonlet.core.griffin.ListEmpty
-import com.stellaforge.moonlet.core.griffin.RepoChoice
-import com.stellaforge.moonlet.core.griffin.RepoRow
-import com.stellaforge.moonlet.core.griffin.SessionRow
-import com.stellaforge.moonlet.core.griffin.SheetItem
+import com.stellaforge.moonlet.ui.chat.CHAT_ARCHIVE_ROUTE
+import com.stellaforge.moonlet.ui.chat.CHAT_NEW_ROUTE
+import com.stellaforge.moonlet.ui.chat.CHAT_SESSION_ROUTE
+import com.stellaforge.moonlet.ui.chat.GRIFFIN_REPO_ROUTE
+import com.stellaforge.moonlet.ui.chat.orEmpty
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.max
@@ -32,9 +37,9 @@ private const val ARCHIVE_CONFIRM = "이 세션을 보관할까요? 돌던 턴�
 private const val HOME_NOTE = "레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 작업 브랜치·worktree는 입력창 브랜치 칩에서 정해요."
 
 private fun go(route: String, vararg params: Pair<String, Any?>) =
-    GriffinDo(route = route, params = params.filter { it.second != null }.associate { it.first to it.second.toString() })
+    ChatDo(route = route, params = params.filter { it.second != null }.associate { it.first to it.second.toString() })
 
-private fun off() = GriffinList(off = true, topics = listOf(TOPIC), refresh = RECONNECT_REFRESH)
+private fun off() = ChatList(off = true, topics = listOf(TOPIC), refresh = RECONNECT_REFRESH)
 
 private fun backendOf(s: GriffinSummary) = s.backend?.takeIf { it.isNotEmpty() } ?: "claude"
 
@@ -92,19 +97,19 @@ private fun sessionFilter(s: GriffinSummary) =
 private fun listMenu(s: GriffinSummary) = listOf(
     SheetItem("edit", "제목 바꾸기", "목록에 보이는 이름을 고쳐요", go("admin.cc/rename", "s" to s.id)),
     SheetItem("link", "대화 링크 복사", "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
-        GriffinDo(copy = "moonlet://griffin/${s.id}", message = "대화 링크를 복사했어요")),
+        ChatDo(copy = "moonlet://griffin/${s.id}", message = "대화 링크를 복사했어요")),
     SheetItem("archive", "보관하기", "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
-        if (!s.worktreePath.isNullOrEmpty()) go("admin.cc/close", "s" to s.id, "from" to "list") else GriffinDo(op = "archive", confirm = ARCHIVE_CONFIRM)),
+        if (!s.worktreePath.isNullOrEmpty()) go("admin.cc/close", "s" to s.id, "from" to "list") else ChatDo(op = "archive", confirm = ARCHIVE_CONFIRM)),
 )
 
 /** 서버 swipe_archive: 밀어서 보관 — 보관함·답을 만드는 중(running·queued)인 세션은 없음. */
 private fun listSwipe(s: GriffinSummary) =
-    if (s.status in setOf("closed", "running", "queued")) null else ListAction("archive", "보관", GriffinDo(op = "archive"))
+    if (s.status in setOf("closed", "running", "queued")) null else ListAction("archive", "보관", ChatDo(op = "archive"))
 
 /** 서버 cc_view.session_item. */
 internal fun sessionItem(s: GriffinSummary, now: Double) = SessionRow(
     id = s.id, title = titleOf(s), detail = sessionDetail(s, now), state = listState(s), filter = sessionFilter(s),
-    menu = listMenu(s), swipe = listSwipe(s), action = go(GRIFFIN_SESSION_ROUTE, "s" to s.id),
+    menu = listMenu(s), swipe = listSwipe(s), action = go(CHAT_SESSION_ROUTE, "s" to s.id),
 )
 
 /** 서버 repo_counts: 레포 줄 아래 줄(열린 세션 수 · 보관 수 · 마지막 활동)과 실행 중·질문 대기 수. */
@@ -117,14 +122,14 @@ private fun repoCounts(open: List<GriffinSummary>, closed: Int, now: Double): Tr
 
 /** 서버 repo_menu: 목록에서 빼기(레포 관리의 빼기와 같은 SDUI 액션·같은 확인 글). */
 private fun repoMenu(r: RepoChoice) = listOf(SheetItem("delete", "목록에서 빼기", "그리핀 목록에서만 빼요. 폴더 ${r.path}는 그대로예요",
-    GriffinDo(op = "delete", args = kotlinx.serialization.json.JsonObject(mapOf("id" to kotlinx.serialization.json.JsonPrimitive(r.id.toInt()))),
+    ChatDo(op = "delete", args = kotlinx.serialization.json.JsonObject(mapOf("id" to kotlinx.serialization.json.JsonPrimitive(r.id.toInt()))),
         confirm = "‘${r.name}’ 레포를 목록에서 뺄까요? 폴더는 그대로예요.")))
 
 /**
  * 홈(서버 cc_view.home, v=4 — [⋮] 시트·최근 대화 탭·레포 줄 [⋮]): 레포(최근에 일한 것이 위) · 최근 대화(7일 안에 활동한 열린 세션,
  * 아래 줄 앞에 레포 이름 — 레포 없는 대화는 엔진 이름) · [⋮] 시트 카드(레포 없는 대화 · 예약 작업·통합 보관함) · [+ 레포 추가] · [+ 새 대화].
  */
-internal fun griffinHome(st: GriffinState, now: Double): GriffinList {
+internal fun griffinHome(st: GriffinState, now: Double): ChatList {
     if (st.off) return off()
     val open = engineOrder(st.sessions.orEmpty())
     // 엔진 레포 순서(이름·id)에서 최근에 일한 것이 위로(서버 by_recent)
@@ -147,9 +152,9 @@ internal fun griffinHome(st: GriffinState, now: Double): GriffinList {
     // 관리 카드: 예약 작업(레포가 있을 때) → 통합 보관함(늘, LEADER-885 — r·b 없이 열면 모든 레포의 보관 세션)
     val manage = listOfNotNull(
         SheetItem("schedule", "예약 작업", "정해 둔 시각에 세션을 돌려요", go("admin.cc/schedules")).takeIf { st.schedules && repos.isNotEmpty() },
-        SheetItem("archive", "보관함", "모든 레포에서 보관한 대화를 봐요", go(GRIFFIN_ARCHIVE_ROUTE)),
+        SheetItem("archive", "보관함", "모든 레포에서 보관한 대화를 봐요", go(CHAT_ARCHIVE_ROUTE)),
     )
-    return GriffinList(
+    return ChatList(
         title = MENU_TITLE,
         repos = rows,
         sessions = recent,
@@ -158,18 +163,18 @@ internal fun griffinHome(st: GriffinState, now: Double): GriffinList {
         note = HOME_NOTE,
         menu = listOf(talk, manage).filter { it.isNotEmpty() },  // manage는 보관함 줄이 늘 있어 빠지지 않는다
         fab = ListAction("add", "레포 추가", go(GRIFFIN_REPOS_ROUTE, "add" to "1")),
-        recentFab = ListAction("add", "새 대화", go(GRIFFIN_NEW_ROUTE)),
+        recentFab = ListAction("add", "새 대화", go(CHAT_NEW_ROUTE)),
         topics = listOf(TOPIC),
     )
 }
 
 /** 세션 목록(서버 cc_view.sessions — q 없이): 레포 [rid] 또는 레포 없는 backend [b]의 열린 세션 · 상단 바 예약 작업·보관함 · [+ 새 세션]. */
-internal fun griffinSessions(st: GriffinState, rid: Int?, b: String?, now: Double): GriffinList {
+internal fun griffinSessions(st: GriffinState, rid: Int?, b: String?, now: Double): ChatList {
     if (st.off) return off()
     val open = engineOrder(st.sessions.orEmpty())
     val meta = b?.let { name -> st.backends.firstOrNull { it.name == name } }
     val repo = if (b == null) st.repos.firstOrNull { it.id == rid?.toString() } else null
-    if ((b != null && meta == null) || (b == null && repo == null)) return GriffinList(
+    if ((b != null && meta == null) || (b == null && repo == null)) return ChatList(
         title = if (b != null) "대화" else "레포",
         empty = if (b != null) ListEmpty("세션 엔진에 없는 종류예요", "chat") else ListEmpty("목록에서 뺀 레포예요", "folder"),
         topics = listOf(TOPIC),
@@ -178,21 +183,21 @@ internal fun griffinSessions(st: GriffinState, rid: Int?, b: String?, now: Doubl
     val where: Pair<String, Any?> = if (b != null) "b" to b else "r" to rid
     val actions = listOfNotNull(
         ListAction("schedule", "예약 작업", go("admin.cc/schedules", where)).takeIf { b == null && st.schedules },
-        ListAction("archive", "보관함", go(GRIFFIN_ARCHIVE_ROUTE, where)),
+        ListAction("archive", "보관함", go(CHAT_ARCHIVE_ROUTE, where)),
     )
-    return GriffinList(
+    return ChatList(
         title = meta?.label ?: repo!!.name,
         subtitle = if (b != null) null else repo!!.path,
         sessions = mine.map { sessionItem(it, now) },
         empty = if (mine.isNotEmpty()) null else if (b != null) ListEmpty("열린 대화가 없어요", "chat") else ListEmpty("열린 세션이 없어요", "terminal"),
         actions = actions,
-        fab = ListAction("add", if (b != null) "새 대화" else "새 세션", go(GRIFFIN_NEW_ROUTE, where)),
+        fab = ListAction("add", if (b != null) "새 대화" else "새 세션", go(CHAT_NEW_ROUTE, where)),
         topics = listOf(TOPIC),
     )
 }
 
-/** 목록 params(griffinListParams 결과 — 보관함은 빼고)로 저장소에서 목록을 만든다. */
-internal fun griffinListFrom(st: GriffinState, params: Map<String, String>, now: Double): GriffinList = when {
+/** 목록 params(chatListParams 결과 — 보관함은 빼고)로 저장소에서 목록을 만든다. */
+internal fun chatListFrom(st: GriffinState, params: Map<String, String>, now: Double): ChatList = when {
     params.isEmpty() -> griffinHome(st, now)
     "b" in params -> griffinSessions(st, null, params["b"], now)
     else -> griffinSessions(st, params["r"]?.toIntOrNull(), null, now)

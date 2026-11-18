@@ -10,8 +10,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -22,11 +22,14 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Density
 import com.russhwolf.settings.PropertiesSettings
-import com.stellaforge.moonlet.core.griffin.GriffinRepository
-import com.stellaforge.moonlet.core.griffin.GriffinView
-import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.chat.ChatRepository
+import com.stellaforge.moonlet.core.chat.ChatView
+import com.stellaforge.moonlet.core.chat.OpResult
 import com.stellaforge.moonlet.core.settings.GriffinAlphaStore
 import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.chat.ChatSession
+import com.stellaforge.moonlet.ui.chat.ChatSessionScreen
+import com.stellaforge.moonlet.ui.chat.SessionMenuSheet
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.TopBarState
@@ -58,7 +61,7 @@ import org.jetbrains.skia.Image
 class GriffinAlphaModeTest {
     private val out = File("build/griffin-alpha").apply { mkdirs() }
     private val view = Json { ignoreUnknownKeys = true }
-        .decodeFromString(GriffinView.serializer(), javaClass.getResource("/griffin/list-session.json")!!.readText())
+        .decodeFromString(ChatView.serializer(), javaClass.getResource("/griffin/list-session.json")!!.readText())
 
     @Test
     fun alphaModeIsOffByDefaultAndSurvivesRestart() {
@@ -100,7 +103,7 @@ class GriffinAlphaModeTest {
     @Test
     fun nativeSessionHasNoAlphaBadge() {
         val topBar = TopBarState()
-        val session = GriffinSession(FixedRepo(view), view.id, CoroutineScope(Dispatchers.Unconfined))
+        val session = ChatSession(FixedRepo(view), view.id, CoroutineScope(Dispatchers.Unconfined))
         runBlocking { session.load() }
         var badge: String? = "?"
         var pill = emptyList<Int>()
@@ -108,7 +111,7 @@ class GriffinAlphaModeTest {
             Column {
                 MoonletTopBar(topBar)
                 CompositionLocalProvider(LocalTopBar provides topBar) {
-                    GriffinSessionScreen(session, emptyFlow(), remember { LazyListState() }, "", onBack = {}, onOpen = { _, _ -> },
+                    ChatSessionScreen(session, emptyFlow(), remember { LazyListState() }, "", onBack = {}, onOpen = { _, _ -> },
                         onOpenUrl = {}, onLeave = {}, live = false)
                 }
             }
@@ -162,7 +165,7 @@ class GriffinAlphaModeTest {
         override fun close() = scene.close()
     }
 
-    private class FixedRepo(private val view: GriffinView) : GriffinRepository {
+    private class FixedRepo(private val view: ChatView) : ChatRepository {
         override suspend fun view(sid: Int, pages: Int, since: Int?) = view
         override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
     }

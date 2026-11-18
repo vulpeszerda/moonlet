@@ -199,6 +199,11 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   나머지 칸(지금 턴 `live`·질문·입력창 …)은 늘 전체다. Claude 답이 써지는 중간 글은 `live.doc` — 엔진이 0.5초마다 알려 그때마다 주제가 온다. 네이티브 화면이 있는 앱은 `admin.cc/session`을 SDUI로 받지 않고 이 데이터로 그리고, 옛 앱은 지금처럼
   SDUI 화면을 받는다(서버는 버전으로 가르지 않는다). 이용 기록은 같은 route에 detail `native`. `tests/test_cc_view.py`가 모든 대화 장면에서
   SDUI 화면의 줄 key·보이는 글이 데이터에 다 있는지 맞댄다 — SDUI 대화 화면을 고치면 데이터도 같이 고친다.
+- 앱 대화 부품(LEADER-936): 그리핀·tf 모듈 대화·노바가 함께 쓰는 것은 `shared/ui/.../chat/`·`shared/core/.../chat/`(세션 화면 `ChatSessionScreen`·상태 `ChatSession`,
+  목록 `ChatList*`, 새 대화 `ChatNew*`, 작은 화면 `ChatPage*`, 말풍선·타임라인 `ChatBubble`·`ChatItems`, 시트 `ChatSheets`, 화면 등록 `ChatScreens`,
+  데이터 `ChatView`·`ChatRepository`(`MoonletCore.chat`)·기기 기억 `ChatCache`). 그리핀만 쓰는 것은 `…/griffin/`: 홈 저장소 `GriffinData`·`GriffinState`,
+  목록 줄 만들기 `GriffinRows`, 레포 시트 `GriffinRepoSheets`, 알파 모드 `GriffinAlpha`. 화면 경로는 새 이름 `chat/…`도 옛 `admin.cc/…`와 같은 화면으로 받는다
+  (`ChatRoutes.kt` `CHAT_ROUTE_ALIASES`, 렌더러 31 — 레포·예약 화면은 그리핀 것이라 새 이름 없음). 딥링크는 `moonlet://griffin/<번호>` 그대로.
 - backend(AR-34 — 한 턴을 누가 도나: claude·openrouter, 엔진 `backends/`)는 엔진 `GET /v1/backends` 표에 있는 것만 화면에 보인다.
   레포 없는 openrouter는 레포 목록 맨 위 한 줄 → `admin.cc/repo?b=openrouter` 대화 목록 → `admin.cc/new?b=` 새 대화(모델 줄) →
   `admin.cc/models`(기본·최근 5개·찾기, 세션이면 PATCH). 답마다 모델 이름, 턴 끝 입력·출력 토큰·$, 부제·옵션에 세션 비용,
@@ -231,7 +236,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 노바(Nova)는 메뉴마다 붙는 AI 도우미다. 그 메뉴 기능 자체를 말로 묻는다(구글 앱 곳곳의 제미나이 아이콘 같은 느낌). 지금은 그리핀 하나다.
 그리핀 팩은 세션을 찾아 읽고, tf(moonlet tf·tftf)에 일을 보내고 소식을 읽는다(LEADER-934, 설계 UX-251 — 그리핀 세션과 같은 tf 능력·같은 확인 규칙).
-- **버튼은 메뉴가 직접 넣는다**: 공통 토글·설정이 없다. 메뉴 화면 앱 바 [⋮] 바로 왼쪽에 `NovaButton("<메뉴 키>", onOpen)`(`components/Nova.kt`, 그리핀 홈은 `GriffinList.kt`).
+- **버튼은 메뉴가 직접 넣는다**: 공통 토글·설정이 없다. 메뉴 화면 앱 바 [⋮] 바로 왼쪽에 `NovaButton("<메뉴 키>", onOpen)`(`components/Nova.kt`, 그리핀 홈은 `ChatList.kt`).
   누르면 늘 새 대화(`admin.cc/new?scope=nova&target=<메뉴 키>`). 대화는 **첫 메시지를 보낼 때** 생긴다 — 눌렀다 나가면 빈 대화가 안 쌓인다.
 - **화면은 그리핀 것을 그대로** 쓴다(공통 채팅 기반, `docs/chat-core.md`). 칸(`chat_plugins.NOVA_SLOTS`)은 tf 모듈 대화 칸(중지·대기열·세션 ⋮·줄 ⋮·밀어서 보관·보관함)
   + 모델 칩(`input.model`) + tf 진행 띠(`session.band` — 이 대화가 보낸 tf 지시가 있을 때만). 첨부·[+]·브랜치·`!`는 없다.

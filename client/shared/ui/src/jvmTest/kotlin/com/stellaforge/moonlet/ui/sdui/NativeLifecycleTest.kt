@@ -7,15 +7,15 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.stellaforge.moonlet.core.griffin.GriffinRepository
-import com.stellaforge.moonlet.core.griffin.GriffinView
-import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.chat.ChatRepository
+import com.stellaforge.moonlet.core.chat.ChatView
+import com.stellaforge.moonlet.core.chat.OpResult
 import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.network.MoonletApi
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.ui.AccountStores
-import com.stellaforge.moonlet.ui.griffin.GriffinNative
-import com.stellaforge.moonlet.ui.griffin.GriffinSession
+import com.stellaforge.moonlet.ui.chat.ChatNative
+import com.stellaforge.moonlet.ui.chat.ChatSession
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -55,11 +55,11 @@ class NativeLifecycleTest {
     })
 
     /** 받기는 끝나지 않고(취소될 때까지), 보내기는 [gate]가 열리면 끝나는 그리핀 데이터. */
-    private class Repo : GriffinRepository {
+    private class Repo : ChatRepository {
         val gate = CompletableDeferred<Unit>()
         var viewCancelled = false
         var sent = 0
-        override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = try {
+        override suspend fun view(sid: Int, pages: Int, since: Int?): ChatView = try {
             awaitCancellation()
         } finally {
             viewCancelled = true
@@ -80,7 +80,7 @@ class NativeLifecycleTest {
         val data = Repo()
         val (entry, lookup) = withContext(Dispatchers.Main) {
             val entry = vm.current
-            val s = GriffinSession(data, 3, entry.scope(vm.viewModelScope), work = vm.viewModelScope)
+            val s = ChatSession(data, 3, entry.scope(vm.viewModelScope), work = vm.viewModelScope)
             val lookup = entry.scope(vm.viewModelScope).launch { s.load() }
             s.text = TextFieldValue("README 읽어 줘")
             s.send()
@@ -137,7 +137,7 @@ class NativeLifecycleTest {
         }
         withContext(Dispatchers.Main) { vm.run(listOf(cmd("back"), cmd("navigate", "admin.cc/session", "s" to "5")), origin = newEntry) }
         until { vm.current.route == "admin.cc/session" }
-        assertEquals(GriffinNative.Session(5), new.replacedBy)
+        assertEquals(ChatNative.Session(5), new.replacedBy)
         assertEquals(null, list.replacedBy, "다른 화면은 건드리지 않는다 — 목록 줄은 계정 공통 저장소로(#581)")
         assertSame(newEntry, vm.current.replaced, "대화는 바꾼 화면을 안다 — 말풍선·초안을 이어 받는다")
         assertSame(new, vm.current.replaced?.native)

@@ -18,16 +18,21 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.russhwolf.settings.PropertiesSettings
-import com.stellaforge.moonlet.core.griffin.GriffinDo
-import com.stellaforge.moonlet.core.griffin.GriffinList
-import com.stellaforge.moonlet.core.griffin.GriffinPage
-import com.stellaforge.moonlet.core.griffin.GriffinRepository
-import com.stellaforge.moonlet.core.griffin.GriffinView
-import com.stellaforge.moonlet.core.griffin.OpResult
-import com.stellaforge.moonlet.core.griffin.RepoItem
-import com.stellaforge.moonlet.core.griffin.ReposPage
+import com.stellaforge.moonlet.core.chat.ChatList
+import com.stellaforge.moonlet.core.chat.ChatPage
+import com.stellaforge.moonlet.core.chat.ChatRepository
+import com.stellaforge.moonlet.core.chat.ChatView
+import com.stellaforge.moonlet.core.chat.OpResult
+import com.stellaforge.moonlet.core.chat.RepoItem
+import com.stellaforge.moonlet.core.chat.ReposPage
 import com.stellaforge.moonlet.core.settings.GriffinAlphaStore
 import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.chat.ChatListScreen
+import com.stellaforge.moonlet.ui.chat.ChatListState
+import com.stellaforge.moonlet.ui.chat.ChatPageScreen
+import com.stellaforge.moonlet.ui.chat.ChatPageState
+import com.stellaforge.moonlet.ui.chat.HOME_REPOS
+import com.stellaforge.moonlet.ui.chat.HomeMenuSheet
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
@@ -62,17 +67,17 @@ import org.jetbrains.skia.Image
 class GriffinHomeMenuTest {
     private val out = File("build/griffin-home-menu").apply { mkdirs() }
     private val json = Json { ignoreUnknownKeys = true }
-    private val home = json.decodeFromString(GriffinList.serializer(), javaClass.getResource("/griffin/list-home.json")!!.readText())
+    private val home = json.decodeFromString(ChatList.serializer(), javaClass.getResource("/griffin/list-home.json")!!.readText())
 
-    private class Repo(val list: GriffinList, val page: GriffinPage = GriffinPage()) : GriffinRepository {
-        override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = error("안 부름")
+    private class Repo(val list: ChatList, val page: ChatPage = ChatPage()) : ChatRepository {
+        override suspend fun view(sid: Int, pages: Int, since: Int?): ChatView = error("안 부름")
         override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
         override suspend fun list(params: Map<String, String>, q: String) = list
         override suspend fun page(route: String, params: Map<String, String>) = page
     }
 
-    private fun listState(data: GriffinList) =
-        GriffinListState(Repo(data), emptyMap(), CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+    private fun listState(data: ChatList) =
+        ChatListState(Repo(data), emptyMap(), CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
 
     private inner class Scene(w: Int, h: Int, mode: ThemeMode = ThemeMode.LIGHT, content: @Composable () -> Unit) : AutoCloseable {
         var accent = 0
@@ -107,7 +112,7 @@ class GriffinHomeMenuTest {
     }
 
     /** 시트를 위에서 아래로 눌러 본 차례: 연 화면(route·params)과 알파 줄("alpha"). 같은 줄을 여러 번 눌러도 한 번만 적는다. */
-    private fun sheetOrder(cards: List<List<com.stellaforge.moonlet.core.griffin.SheetItem>>, name: String): Pair<List<String>, Boolean> {
+    private fun sheetOrder(cards: List<List<com.stellaforge.moonlet.core.chat.SheetItem>>, name: String): Pair<List<String>, Boolean> {
         val store = GriffinAlphaStore(PropertiesSettings(Properties()))
         val log = mutableListOf<String>()
         var closed = false
@@ -183,7 +188,7 @@ class GriffinHomeMenuTest {
                     MoonletTopBar(topBar)
                     CompositionLocalProvider(LocalTopBar provides topBar) {
                         // [+ 레포 추가]는 레포 탭에만 있다(LEADER-776 — 두 탭은 GriffinHomeTabsTest)
-                        GriffinListScreen(listState(home).also { it.tab = HOME_REPOS }, emptyFlow(), remember { LazyListState() }, title = null,
+                        ChatListScreen(listState(home).also { it.tab = HOME_REPOS }, emptyFlow(), remember { LazyListState() }, title = null,
                             onBack = null, onOpen = { r, p -> opened += r to p }, live = false)
                     }
                 }
@@ -221,7 +226,7 @@ class GriffinHomeMenuTest {
         Scene(DESK_W, DESK_H) {
             CompositionLocalProvider(LocalGriffinAlpha provides GriffinAlpha(false) {}) {
                 PaneStrip(listOf("list", "right")) { item, _ ->
-                    if (item == "list") GriffinListScreen(listState(home), emptyFlow(), remember { LazyListState() }, title = null, onBack = null,
+                    if (item == "list") ChatListScreen(listState(home), emptyFlow(), remember { LazyListState() }, title = null, onBack = null,
                         onOpen = { r, p -> opened += r to p }, onFold = {}, live = false)
                 }
             }
@@ -244,14 +249,14 @@ class GriffinHomeMenuTest {
     /** [+ 레포 추가](add=1)로 연 레포 관리는 '레포 추가' 카드까지 내려가 '폴더 경로' 칸에 포커스한다. add 없이 열면 위에서 시작한다. */
     @Test
     fun repoAddOpensWithPathFieldInView() {
-        val many = GriffinPage(title = "레포 관리", repos = ReposPage(
+        val many = ChatPage(title = "레포 관리", repos = ReposPage(
             intro = "세션을 열 폴더를 등록해요. 홈 폴더 아래만 되고, ~/srv 아래(운영 배포 클론)는 안 돼요.",
             items = (1..9).map { RepoItem(it, "repo-$it", "/Users/stella/workspace/repo-$it") }))
         fun draw(params: Map<String, String>, name: String): Int {
-            val state = GriffinPageState(Repo(home, many), "admin.cc/repos", params, CoroutineScope(Dispatchers.Unconfined),
+            val state = ChatPageState(Repo(home, many), "admin.cc/repos", params, CoroutineScope(Dispatchers.Unconfined),
                 action = { _, _, _ -> emptyList() }, run = {}).also { runBlocking { it.load() } }
             return Scene(W, PHONE_H) {
-                GriffinPageScreen(state, emptyFlow(), remember { LazyListState() }, onBack = {}, live = false)
+                ChatPageScreen(state, emptyFlow(), remember { LazyListState() }, onBack = {}, live = false)
             }.use { s ->
                 s.frames(40)
                 s.save(name)

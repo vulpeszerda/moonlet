@@ -23,6 +23,7 @@
     (LEADER-935부터 그리핀·tf_module·nova가 받는 것은 엔진 안 에이전트 프로필 `ccengine/profile.py` 한 꼴로 모였다 — 아래 "에이전트 프로필".)
 - `server/moonlet_server/tf_module.py`의 `ModuleChat`: 서버가 claude를 직접 한 번씩 띄운다. 대화는 서버 메모리에만 있고(재시작하면 사라짐), 매 질문마다 지난 대화를 글로 붙인다. (3단계에서 엔진 세션으로 옮기고 걷었다.)
 - 화면: 그리핀은 `cc_view.py`(네이티브 화면 데이터)·`ui/screens/cc.py`(SDUI) + 앱 `core/griffin`·`ui/griffin`. 모듈 대화는 `ui/screens/tf.py`(SDUI) 따로.
+  (LEADER-936부터 앱 공통 대화 부품은 `core/chat`·`ui/chat`, 그리핀만 쓰는 것만 `core/griffin`·`ui/griffin` — 아래 "앱 파일 위치".)
 
 ## 책임 경계
 
@@ -55,6 +56,18 @@ flowchart TB
 | **공통 코어**(ccengine) | 세션 만들기·목록·이어 하기·보관 · 사건 저장 · 턴 실행·중지·대기열 · 실시간 사건 · 소속별 목록 | 기능별 프롬프트·도구 고르기, 화면 모양 |
 | **플러그인**(서버 안 등록형) | 소속 이름 · capability 선언 · 하네스 만들기 · 확장(메시지 추가 카드 등, 향후) | 저장·실행 흐름(코어 것을 쓴다) |
 | **기능별 화면** | 어느 메뉴에 붙나 · 앱 바 아래 줄 같은 맥락 글 | 타임라인·입력창·목록 줄 자체(공통 부품) |
+
+### 앱 파일 위치(LEADER-936 1단계)
+
+| 자리 | 앱 위치 | 들어 있는 것 |
+|---|---|---|
+| 공통 부품 | `shared/ui/.../chat/` | 세션 화면 `ChatSessionScreen`·상태 `ChatSession` · 목록 `ChatListScreen`·`ChatListState` · 새 대화 `ChatNewScreen`·`ChatNewState` · 작은 화면 `ChatPageScreen` · 말풍선·타임라인 `ChatBubble`·`ChatItems` · 찾기 `ChatFind` · 시트 `ChatSheets` · 화면 등록 `ChatScreens`·경로 `ChatRoutes` |
+| 공통 데이터 | `shared/core/.../chat/` | 화면 데이터 `ChatView`·`ChatList`·`ChatNew`·`ChatPage`·`ChatDo` · 서버 창구 `ChatRepository`·`ChatApi` · 기기 기억 `ChatCache` · 먼저 바꾼 줄 `ChatRowChanges` · 계약 `ChatBackend`·`ChatSpace` |
+| 그리핀 플러그인 | `shared/ui/.../griffin/` · `shared/core/.../griffin/` | 홈 저장소 `GriffinData`·`GriffinState`·`GriffinSummary` · 목록 줄 만들기 `GriffinRows` · 레포 시트 `GriffinRepoSheets` · 알파 모드 `GriffinAlpha` |
+
+화면 경로: 새 이름 `chat`·`chat/archive`·`chat/new`·`chat/session`·`chat/session/tickets`·`chat/rename`·`chat/close`·`chat/menu`·`chat/options`·`chat/models`를
+옛 `admin.cc/…`와 같은 화면으로 받는다(`CHAT_ROUTE_ALIASES`, 렌더러 31). 옛 이름·딥링크 `moonlet://griffin/<번호>`·알림 열기는 그대로 받는다.
+그리핀만 쓰는 화면(`admin.cc/repo`·`admin.cc/repos`·`admin.cc/schedule*`)은 새 이름이 없다.
 
 플러그인은 **서버 안 등록형**이다. `chat_plugins.PLUGINS`에 한 줄 더하면 된다. 동적 로딩·외부 배포는 하지 않는다(쓸 곳이 없다).
 

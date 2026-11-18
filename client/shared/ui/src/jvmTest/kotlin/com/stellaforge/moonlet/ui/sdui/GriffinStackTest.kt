@@ -4,10 +4,10 @@ import com.stellaforge.moonlet.core.ScreenLink
 import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.network.MoonletApi
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
-import com.stellaforge.moonlet.ui.griffin.GriffinScreens
-import com.stellaforge.moonlet.ui.griffin.griffinList
-import com.stellaforge.moonlet.ui.griffin.griffinNew
-import com.stellaforge.moonlet.ui.griffin.griffinSid
+import com.stellaforge.moonlet.ui.chat.ChatScreens
+import com.stellaforge.moonlet.ui.chat.chatList
+import com.stellaforge.moonlet.ui.chat.chatNew
+import com.stellaforge.moonlet.ui.chat.chatSid
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
@@ -55,11 +55,11 @@ class GriffinStackTest {
         try {
             val vm = withContext(Dispatchers.Main) { menuStack(repo(), Menu.GRIFFIN) }
             // 레포 목록도 네이티브(LEADER-724 4) — SDUI로 받지 않는다
-            assertNotNull(vm.current.griffinList)
+            assertNotNull(vm.current.chatList)
             val link = ScreenLink.parse("moonlet://griffin/3")!!
             withContext(Dispatchers.Main) { vm.open(link.route, link.params) }
             until { vm.stack.size == 2 }
-            assertEquals(3, vm.current.griffinSid)
+            assertEquals(3, vm.current.chatSid)
             assertNull(vm.current.screen)
             withContext(Dispatchers.Main) { vm.back() }
             until { vm.stack.size == 1 }
@@ -80,12 +80,12 @@ class GriffinStackTest {
             val vm = withContext(Dispatchers.Main) { menuStack(repo(), Menu.GRIFFIN) }
             withContext(Dispatchers.Main) { vm.open("admin.cc/repo", mapOf("r" to "1")) }
             until { vm.stack.size == 2 }
-            assertNotNull(vm.current.griffinList, "세션 목록도 네이티브")
+            assertNotNull(vm.current.chatList, "세션 목록도 네이티브")
             withContext(Dispatchers.Main) { vm.open("admin.cc/session", mapOf("s" to "3")) }
             until { vm.stack.size == 3 }
-            assertEquals(3, vm.current.griffinSid, "폰: 목록 → 대화로 쌓인다")
+            assertEquals(3, vm.current.chatSid, "폰: 목록 → 대화로 쌓인다")
             withContext(Dispatchers.Main) { vm.back() }
-            until { vm.stack.size == 2 && vm.current.griffinList != null }
+            until { vm.stack.size == 2 && vm.current.chatList != null }
             // 넓은 창: 목록 | 대화
             withContext(Dispatchers.Main) {
                 vm.open("admin.cc/session", mapOf("s" to "3"))
@@ -93,20 +93,20 @@ class GriffinStackTest {
             until { vm.stack.size == 3 }
             withContext(Dispatchers.Main) { vm.twoPane = true }
             val list = vm.left!!
-            assertNotNull(list.griffinList)
+            assertNotNull(list.chatList)
             withContext(Dispatchers.Main) { vm.open("admin.cc/session", mapOf("s" to "2"), origin = list) }
-            until { vm.current.griffinSid == 2 }
+            until { vm.current.chatSid == 2 }
             assertEquals(3, vm.stack.size, "왼쪽 목록이 연 대화는 오른쪽 칸을 바꾼다")
             assertTrue(vm.left === list)
             // 보관함도 네이티브 목록(DV-804) — SDUI로 받지 않는다
             withContext(Dispatchers.Main) { vm.open("admin.cc/archive", mapOf("r" to "1"), origin = list) }
             until { vm.current.route == "admin.cc/archive" }
-            assertEquals(mapOf("r" to "1", "archive" to "1"), vm.current.griffinList)
+            assertEquals(mapOf("r" to "1", "archive" to "1"), vm.current.chatList)
             assertEquals(emptyList(), asked.distinct())
             // 그리핀 밖 화면(tf 티켓)은 그리핀 스택에서도 SDUI
             withContext(Dispatchers.Main) { vm.open("tf/ticket", mapOf("t" to "DV-1")) }
             until { vm.current.route == "tf/ticket" && vm.current.screen != null }
-            assertNull(vm.current.griffinList)
+            assertNull(vm.current.chatList)
             assertEquals(listOf("tf/ticket"), asked.distinct())
         } finally {
             server.stop(0)
@@ -127,20 +127,20 @@ class GriffinStackTest {
     fun startingFromNewSessionSwapsInPlace() = runBlocking {
         try {
             for (alpha in listOf(true, false)) {
-                val vm = withContext(Dispatchers.Main) { ServerScreenViewModel(repo(), "admin.cc", screens = GriffinScreens.takeIf { alpha }) }
+                val vm = withContext(Dispatchers.Main) { ServerScreenViewModel(repo(), "admin.cc", screens = ChatScreens.takeIf { alpha }) }
                 withContext(Dispatchers.Main) { vm.open("admin.cc/repo", mapOf("r" to "1")) }
                 until { vm.stack.size == 2 && (alpha || vm.current.screen != null) }
                 val list = vm.current
                 withContext(Dispatchers.Main) { vm.open("admin.cc/new", mapOf("r" to "1")) }
                 until { vm.stack.size == 3 && (alpha || vm.current.screen != null) }
                 val new = vm.current
-                assertEquals(alpha, new.griffinNew)
+                assertEquals(alpha, new.chatNew)
                 withContext(Dispatchers.Main) { vm.run(listOf(cmd("back"), cmd("navigate", "admin.cc/session", "s" to "5")), origin = new) }
                 until { vm.current.route == "admin.cc/session" && (alpha || vm.current.screen != null) }
                 assertEquals(3, vm.stack.size, "alpha=$alpha: 목록 → 대화")
                 assertTrue(vm.stack[1] === list && new !in vm.stack, "alpha=$alpha: 새 세션 화면은 빠지고 그 자리에 대화")
                 assertTrue(vm.current.replaced === new, "alpha=$alpha: 그 자리에서 바꿈")
-                if (alpha) assertEquals(5, vm.current.griffinSid)
+                if (alpha) assertEquals(5, vm.current.chatSid)
                 // 새 세션이 아닌 화면의 [뒤로 · 열기]는 지금처럼 빼고 쌓는다
                 val session = vm.current
                 withContext(Dispatchers.Main) { vm.run(listOf(cmd("back"), cmd("navigate", "admin.cc/schedules", "r" to "1")), origin = session) }
@@ -164,7 +164,7 @@ class GriffinStackTest {
             until { tf.current.screen != null }
             withContext(Dispatchers.Main) { tf.open("admin.cc/session", mapOf("s" to "3", "scope" to "tf_module")) }
             until { tf.stack.size == 2 }
-            assertEquals(3, tf.current.griffinSid)
+            assertEquals(3, tf.current.chatSid)
             withContext(Dispatchers.Main) { tf.back() }
             until { tf.stack.size == 1 }
             assertEquals("tf", tf.current.route)
@@ -174,7 +174,7 @@ class GriffinStackTest {
             until { other.current.screen != null }
             withContext(Dispatchers.Main) { other.open("admin.cc/session", mapOf("s" to "3")) }
             until { other.stack.size == 2 && other.current.screen != null }
-            assertNull(other.current.griffinSid)
+            assertNull(other.current.chatSid)
             assertEquals(listOf("tf", "home", "admin.cc/session"), asked.distinct())
         } finally {
             server.stop(0)

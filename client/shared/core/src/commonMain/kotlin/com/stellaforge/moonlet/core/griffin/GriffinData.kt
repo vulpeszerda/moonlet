@@ -1,5 +1,8 @@
 package com.stellaforge.moonlet.core.griffin
 
+import com.stellaforge.moonlet.core.chat.ChatRepository
+import com.stellaforge.moonlet.core.chat.ChatRowChanges
+import com.stellaforge.moonlet.core.chat.RepoChoice
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.network.MoonletJson
 import kotlin.time.Clock
@@ -24,7 +27,7 @@ import kotlinx.serialization.json.JsonObject
  */
 @OptIn(ExperimentalTime::class)
 class GriffinData(
-    private val repo: GriffinRepository,
+    private val repo: ChatRepository,
     private val now: () -> Double = { Clock.System.now().toEpochMilliseconds() / 1000.0 },
 ) {
     private val _state = MutableStateFlow<GriffinState?>(null)
@@ -43,7 +46,7 @@ class GriffinData(
     private val changes = mutableListOf<Change>()
 
     /** 서버 목록을 그대로 받아 그리는 목록(보관함·옛 서버)의 먼저 바꾼 것(#581). */
-    val rows = GriffinRowChanges()
+    val rows = ChatRowChanges()
 
     /** 보관하기로 뺀 세션의 요약 — 되돌리기([reshow])가 다시 얹는다(마지막 활동 순이라 같은 자리). */
     private val hidden = mutableMapOf<Int, GriffinSummary>()

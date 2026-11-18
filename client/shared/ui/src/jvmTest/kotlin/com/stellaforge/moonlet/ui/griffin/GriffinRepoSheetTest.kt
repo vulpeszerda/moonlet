@@ -15,15 +15,22 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.chat.ChatList
+import com.stellaforge.moonlet.core.chat.ChatNew
+import com.stellaforge.moonlet.core.chat.ChatPage
+import com.stellaforge.moonlet.core.chat.ChatRepository
+import com.stellaforge.moonlet.core.chat.ChatView
+import com.stellaforge.moonlet.core.chat.OpResult
 import com.stellaforge.moonlet.core.griffin.GriffinData
-import com.stellaforge.moonlet.core.griffin.GriffinList
-import com.stellaforge.moonlet.core.griffin.GriffinNew
-import com.stellaforge.moonlet.core.griffin.GriffinPage
-import com.stellaforge.moonlet.core.griffin.GriffinRepository
-import com.stellaforge.moonlet.core.griffin.GriffinView
-import com.stellaforge.moonlet.core.griffin.OpResult
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.chat.ChatListEvent
+import com.stellaforge.moonlet.ui.chat.ChatListScreen
+import com.stellaforge.moonlet.ui.chat.ChatListState
+import com.stellaforge.moonlet.ui.chat.ChatNewScreen
+import com.stellaforge.moonlet.ui.chat.ChatNewState
+import com.stellaforge.moonlet.ui.chat.HOME_REPOS
+import com.stellaforge.moonlet.ui.chat.orEmpty
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
@@ -64,20 +71,20 @@ import org.jetbrains.skia.Image
 class GriffinRepoSheetTest {
     private val out = File("build/griffin-repo-sheet").apply { mkdirs() }
     private val json = Json { ignoreUnknownKeys = true }
-    private val home = json.decodeFromString(GriffinList.serializer(), javaClass.getResource("/griffin/list-home-v4.json")!!.readText())
-    private val newRecent = json.decodeFromString(GriffinNew.serializer(), javaClass.getResource("/griffin/new-recent.json")!!.readText())
+    private val home = json.decodeFromString(ChatList.serializer(), javaClass.getResource("/griffin/list-home-v4.json")!!.readText())
+    private val newRecent = json.decodeFromString(ChatNew.serializer(), javaClass.getResource("/griffin/new-recent.json")!!.readText())
 
-    private class Repo(var list: GriffinList, var new: GriffinNew? = null) : GriffinRepository {
+    private class Repo(var list: ChatList, var new: ChatNew? = null) : ChatRepository {
         val newParams = mutableListOf<Map<String, String>>()
         /** 있으면 목록 받기가 이것을 기다린다(서버 답 전 상태를 보려고). */
         var hold: CompletableDeferred<Unit>? = null
-        override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = error("안 부름")
+        override suspend fun view(sid: Int, pages: Int, since: Int?): ChatView = error("안 부름")
         override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
-        override suspend fun list(params: Map<String, String>, q: String): GriffinList {
+        override suspend fun list(params: Map<String, String>, q: String): ChatList {
             hold?.await()
             return list
         }
-        override suspend fun newSession(params: Map<String, String>): GriffinNew {
+        override suspend fun newSession(params: Map<String, String>): ChatNew {
             newParams += params
             val d = new!!
             val line = d.repoLine ?: return d
@@ -85,7 +92,7 @@ class GriffinRepoSheetTest {
             val picked = params["r"]?.let { r -> line.items.firstOrNull { it.id == r } } ?: return d
             return d.copy(repoLine = line.copy(id = picked.id, name = picked.name, path = picked.path))
         }
-        override suspend fun page(route: String, params: Map<String, String>) = GriffinPage()
+        override suspend fun page(route: String, params: Map<String, String>) = ChatPage()
 
         /** 레포 빼기(DELETE /api/cc/repos/{id}, DV-957) — 부른 레포를 적고, [deleteGate]가 있으면 그것을 기다린다. */
         val deletes = mutableListOf<Int>()
@@ -103,8 +110,8 @@ class GriffinRepoSheetTest {
         val action = RepoAdder { path, name -> calls += path to name; answer() }
     }
 
-    private fun listState(data: GriffinList, repo: Repo = Repo(data)) =
-        GriffinListState(repo, emptyMap(), CoroutineScope(Dispatchers.Unconfined), deleteRepo = repo::deleteRepo).also { runBlocking { it.load() } }
+    private fun listState(data: ChatList, repo: Repo = Repo(data)) =
+        ChatListState(repo, emptyMap(), CoroutineScope(Dispatchers.Unconfined), deleteRepo = repo::deleteRepo).also { runBlocking { it.load() } }
 
     private inner class Scene(w: Int, h: Int, mode: ThemeMode = ThemeMode.LIGHT, content: @Composable () -> Unit) : AutoCloseable {
         var danger = 0
@@ -151,14 +158,14 @@ class GriffinRepoSheetTest {
         override fun close() = scene.close()
     }
 
-    private fun phone(state: GriffinListState, actions: ReposAction?, opened: MutableList<Pair<String, Map<String, String>>> = mutableListOf()) =
+    private fun phone(state: ChatListState, actions: ReposAction?, opened: MutableList<Pair<String, Map<String, String>>> = mutableListOf()) =
         Scene(W, PHONE_H) {
             val topBar = remember { TopBarState() }
             CompositionLocalProvider(LocalGriffinAlpha provides GriffinAlpha(false) {}, LocalReposAction provides actions?.action) {
                 Column {
                     MoonletTopBar(topBar)
                     CompositionLocalProvider(LocalTopBar provides topBar) {
-                        GriffinListScreen(state, emptyFlow(), remember { LazyListState() }, title = null, onBack = null,
+                        ChatListScreen(state, emptyFlow(), remember { LazyListState() }, title = null, onBack = null,
                             onOpen = { r, p -> opened += r to p }, live = false)
                     }
                 }
@@ -238,7 +245,7 @@ class GriffinRepoSheetTest {
         val repo = Repo(home).also { it.deleteGate = gate }
         val state = listState(home, repo)
         val toasts = mutableListOf<String>()
-        CoroutineScope(Dispatchers.Unconfined).launch { state.events.collect { if (it is GriffinListEvent.Toast) toasts += it.message } }
+        CoroutineScope(Dispatchers.Unconfined).launch { state.events.collect { if (it is ChatListEvent.Toast) toasts += it.message } }
         val target = home.repos.last()
         state.dropRepo(target.id)
         assertFalse(state.repoRows(state.data!!).any { it.id == target.id })
@@ -288,14 +295,14 @@ class GriffinRepoSheetTest {
         assertTrue(line.items.size >= 2 && line.id == line.items.first().id, "기본 = 최근에 일한 레포(시트 맨 위)")
         val repo = Repo(home, newRecent)
         val actions = mutableListOf<Pair<String, Map<String, JsonElement>>>()
-        lateinit var state: GriffinNewState
-        state = GriffinNewState(repo, emptyMap(), CoroutineScope(Dispatchers.Unconfined),
+        lateinit var state: ChatNewState
+        state = ChatNewState(repo, emptyMap(), CoroutineScope(Dispatchers.Unconfined),
             action = { name, _, form -> actions += name to (form + ("params" to JsonPrimitive(state.params.toString()))); emptyList() },
             run = {}).also { runBlocking { it.load() } }
         assertEquals(line.id, state.params["r"], "r 없이 열면 받은 레포로 r을 붙인다 — draft·칩 동작이 그 레포를 안다")
         val other = line.items.first { it.id != line.id }
         Scene(W, PHONE_H) {
-            GriffinNewScreen(state, emptyFlow(), remember { LazyListState() }, onBack = {}, onOpenLink = {}, live = false)
+            ChatNewScreen(state, emptyFlow(), remember { LazyListState() }, onBack = {}, onOpenLink = {}, live = false)
         }.use { s ->
             s.frames(40)
             s.save("new-repo-line")
@@ -324,8 +331,8 @@ class GriffinRepoSheetTest {
         val homeRepo = Repo(home)
         val store = GriffinData(homeRepo)
         val scope = CoroutineScope(Dispatchers.Unconfined)
-        val homeState = GriffinListState(homeRepo, emptyMap(), scope, store = store).also { runBlocking { it.load() } }
-        val s = GriffinNewState(Repo(home, newRecent), emptyMap(), scope, action = { _, _, _ -> emptyList() }, run = {}, store = store)
+        val homeState = ChatListState(homeRepo, emptyMap(), scope, store = store).also { runBlocking { it.load() } }
+        val s = ChatNewState(Repo(home, newRecent), emptyMap(), scope, action = { _, _, _ -> emptyList() }, run = {}, store = store)
             .also { runBlocking { it.load() } }
         val row = assertNotNull(s.homeRow(77))
         assertEquals("${newRecent.repoLine!!.name} · 방금", row.detail, "최근 대화 줄처럼 아래 줄 앞에 레포 이름")
