@@ -25,3 +25,23 @@ def test_on_with_dsn_without_pii_or_traces(monkeypatch):
 
 def test_environment_defaults_to_production():
     assert Settings(_env_file=None).sentry_environment == "production"
+
+
+def test_tests_never_read_real_dsn(tmp_path, monkeypatch):
+    # #717: server/.env에 진짜 DSN이 있어도 시험 중에는 conftest가 비워 Sentry가 켜지지 않는다.
+    calls = _capture(monkeypatch)
+    env = tmp_path / ".env"
+    env.write_text("MOONLET_SENTRY_DSN=https://public@o0.ingest.us.sentry.io/0\n")
+    assert Settings(_env_file=env).sentry_dsn == ""
+    assert crash_report.init_sentry(Settings(_env_file=env)) is False
+    assert crash_report.init_sentry(Settings()) is False
+    assert calls == []
+
+
+def test_importing_app_leaves_sentry_off():
+    # #717: main.py는 import될 때 create_app()으로 Sentry를 켠다 — 시험을 모을 때 켜지면 모든 시험 예외가 운영으로 간다.
+    import sentry_sdk
+
+    import moonlet_server.main  # noqa: F401
+
+    assert not sentry_sdk.get_client().is_active()

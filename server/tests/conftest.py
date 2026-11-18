@@ -1,4 +1,11 @@
+import os
+
 import pytest
+
+# server/.env(운영 server.env로의 symlink)·비밀 저장소에는 진짜 Sentry DSN이 있다. 시험이 일부러 낸 예외가 운영 Sentry에
+# production으로 쌓이지 않게 DSN을 비운다(#717). fixture가 아니라 여기서 하는 까닭: main.py가 import될 때(시험을 모을 때)
+# `app = create_app()`로 Sentry를 켜서 fixture보다 먼저다. env가 .env·저장소보다 앞선다. 연동 시험은 test_crash_report.py.
+os.environ["MOONLET_SENTRY_DSN"] = ""
 
 
 @pytest.fixture(autouse=True)
