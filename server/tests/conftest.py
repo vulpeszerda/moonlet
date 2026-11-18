@@ -79,6 +79,8 @@ def _no_real_agent_clis(monkeypatch, tmp_path):
         monkeypatch.setattr(agent_usage, name, fake / name.lower())
     monkeypatch.setattr(agent_usage, "http_get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("진짜 한도 조회")))
     monkeypatch.setattr(ClaudeLoginManager, "status_now", lambda self: ClaudeStatus(True))
+    # 업데이트 대기 파일(agent_updates.py) 기본값은 releases_dir 옆(이 체크아웃의 server/data) — 시험마다 임시 파일로
+    monkeypatch.setenv("MOONLET_AGENT_UPDATE_FILE", str(tmp_path / "agent-updates.json"))
     agent_usage.forget()
     agent_usage._failed.clear()
 

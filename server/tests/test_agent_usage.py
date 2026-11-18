@@ -335,19 +335,181 @@ def test_update_failure_shows_output_tail_in_card(client, fake_clis, monkeypatch
     assert "error: could not reach update server" in [n["text"] for n in walk(rest) if n.get("color") == "danger"][-1]
 
 
-def test_update_is_blocked_while_that_agent_has_a_running_turn(client, fake_clis, monkeypatch):
+# ---- 업데이트 대기(LEADER-912, UX-238) ----
+
+
+class Turns:
+    """가짜 엔진 턴: backend → 도는 세션 수(running으로). 받은 질문을 남긴다."""
+
+    def __init__(self, monkeypatch, client, **busy):
+        self.busy, self.asked = busy, []
+        monkeypatch.setattr(client.app.state.cc, "sessions", self)
+
+    def __call__(self, **k):
+        self.asked.append(k)
+        return [{"id": i} for i in range(self.busy.get(k["backend"], 0))] if k["status"] == "running" and k["scope"] == "griffin" else []
+
+
+def version_line(card_node, key) -> tuple[list, list]:
+    """그 카드의 (버튼 [(글, 동작 이름)], 버전 줄 아래 한 줄 [(색, 글)])."""
+    buttons = [(b["label"], b["action"]["name"]) for b in walk(card_node) if b.get("type") == "button" and b["action"].get("args", {}).get("a") == key]
+    # 버전 글(" · ")·초기화 시각 글을 뺀 작은 글
+    lines = [(n["color"], n["text"]) for n in walk(card_node) if n.get("type") == "text" and n.get("style") == "body_small"
+             and " · " not in n["text"] and "초기화" not in n["text"]]
+    return buttons, lines
+
+
+def test_update_waits_while_turns_then_runs_when_they_end(client, fake_clis, monkeypatch):
     _with_quota(monkeypatch)
     owner = login(client, OWNER)
-    asked = []
-
-    def sessions(**k):
-        asked.append(k)
-        return [{"id": 7}] if k["backend"] == "kimi" and k["status"] == "running" else []
-    monkeypatch.setattr(client.app.state.cc, "sessions", sessions)
-    assert act(client, owner, "update", a="kimi") == [{"type": "toast", "message": "Kimi Code로 도는 대화가 끝난 뒤 다시 눌러 주세요"}]
+    q = client.app.state.agent_updates
+    turns = Turns(monkeypatch, client, codex=1)
+    assert act(client, owner, "update", a="codex") == [{"type": "toast", "message": "대화가 끝나면 자동으로 업데이트해요"}, {"type": "reload"}]
     assert not [c for c in calls(fake_clis) if c[:2] == ["npm", "install"]]
-    assert {(k["status"], k["scope"]) for k in asked} <= {("running", "griffin"), ("queued", "griffin"), ("running", "tf_module"),
-                                                          ("queued", "tf_module")}
-    assert act(client, owner, "update", a="grok")[0]["type"] == "render"  # 다른 에이전트는 막지 않는다(그 대신 grok 가짜는 실패)
+    assert {(k["status"], k["scope"]) for k in turns.asked} == {("running", "griffin"), ("queued", "griffin"),
+                                                                ("running", "tf_module"), ("queued", "tf_module")}
+    rec = q.get("codex")
+    assert rec["state"] == "waiting" and 1799 <= rec["until"] - time.time() <= 1800
+    codex = screen(client, owner)["body"][1]
+    until = datetime.fromtimestamp(rec["until"], usage_screen.KST).strftime("%H:%M")
+    assert version_line(codex, "codex") == ([("취소", "cancel_update")],
+                                            [("info", f"업데이트 대기 중 — 도는 대화 1개가 끝나면 자동으로 해요 ({until}까지)")])
+    assert "버전 0.166.0 · 새 버전 0.169.1" in texts(codex)  # 왼쪽 버전 글은 그대로
+    # 턴이 남아 있으면 확인해도 돌리지 않는다
+    assert q.tick() == []
+    assert not [c for c in calls(fake_clis) if c[:2] == ["npm", "install"]]
+    # 대화가 끝나면 다음 확인에서 돈다
+    turns.busy = {}
+    ((key, done),) = q.tick()
+    assert key == "codex" and done["state"] == "done" and done["new"] == "0.169.1"
+    assert ["npm", "install", "-g", "@openai/codex@latest"] in calls(fake_clis)
+    codex = screen(client, owner)["body"][1]
+    at = datetime.fromtimestamp(done["at"], usage_screen.KST).strftime("%H:%M")
+    assert "버전 0.169.1 · 최신" in texts(codex)
+    assert version_line(codex, "codex") == ([], [("text_muted", f"{at} 자동 업데이트함 (새 버전 0.169.1)")])
+    # 다음 요청(바로 돈 업데이트)은 지난 결과 줄을 지운다
+    act(client, owner, "update", a="codex")
+    assert q.get("codex") is None
+
+
+def test_grok_does_not_wait_and_unknown_agent_is_refused(client, fake_clis, monkeypatch):
+    _with_quota(monkeypatch)
+    owner = login(client, OWNER)
+    Turns(monkeypatch, client, grok=3)
+    assert act(client, owner, "update", a="grok")[0]["type"] == "render"  # 옛 파일이 남는 grok은 바로 돈다(가짜는 실패)
+    assert client.app.state.agent_updates.get("grok") is None
     with pytest.raises(AssertionError):
         act(client, owner, "update", a="nobody")
+    with pytest.raises(AssertionError):
+        act(client, owner, "cancel_update", a="nobody")
+
+
+def test_cancel_pending_update(client, fake_clis, monkeypatch):
+    _with_quota(monkeypatch)
+    owner = login(client, OWNER)
+    turns = Turns(monkeypatch, client, opencode=2)
+    act(client, owner, "update", a="opencode")
+    rest = screen(client, owner)["body"][3]
+    buttons, lines = version_line(rest, "opencode")
+    assert buttons == [("취소", "cancel_update")] and lines[0][1].startswith("업데이트 대기 중 — 도는 대화 2개가")
+    assert act(client, owner, "cancel_update", a="opencode") == [{"type": "toast", "message": "업데이트 대기를 취소했어요"}, {"type": "reload"}]
+    assert version_line(screen(client, owner)["body"][3], "opencode") == ([("업데이트", "update")], [])
+    turns.busy = {}
+    assert client.app.state.agent_updates.tick() == []
+    assert not [c for c in calls(fake_clis) if c[:2] == ["npm", "install"]]
+    # 대기 중이 아니면 취소할 것이 없다 — 다시 그리기만
+    assert act(client, owner, "cancel_update", a="opencode") == [{"type": "reload"}]
+
+
+def test_pending_update_gives_up_after_30_minutes(client, fake_clis, monkeypatch):
+    _with_quota(monkeypatch)
+    owner = login(client, OWNER)
+    q = client.app.state.agent_updates
+    now = [time.time()]
+    monkeypatch.setattr(q, "clock", lambda: now[0])
+    Turns(monkeypatch, client, claude=1)
+    act(client, owner, "update", a="claude")
+    now[0] += 29 * 60
+    assert q.tick() == []
+    now[0] += 61
+    ((key, rec),) = q.tick()
+    assert key == "claude" and rec["state"] == "expired"
+    assert not [c for c in calls(fake_clis) if c[:2] == ["brew", "upgrade"]]
+    claude = screen(client, owner)["body"][0]
+    assert version_line(claude, "claude") == ([("업데이트", "update")],
+                                              [("text_muted", "30분 동안 대화가 끝나지 않아 업데이트하지 않았어요 — 다시 눌러 주세요")])
+    # 하루가 지나면 끝난 줄은 사라진다
+    now[0] += 24 * 3600 + 1
+    assert q.get("claude") is None
+
+
+def test_auto_update_failure_line(client, fake_clis, monkeypatch):
+    _with_quota(monkeypatch)
+    owner = login(client, OWNER)
+    q = client.app.state.agent_updates
+    turns = Turns(monkeypatch, client, opencode=1)
+    act(client, owner, "update", a="opencode")
+    (fake_clis / "npm-fails").write_text("")
+    turns.busy = {}
+    ((_, rec),) = q.tick()
+    assert rec["state"] == "failed"
+    at = datetime.fromtimestamp(rec["at"], usage_screen.KST).strftime("%H:%M")
+    buttons, lines = version_line(screen(client, owner)["body"][3], "opencode")
+    assert buttons == [("업데이트", "update")]
+    ((color, line),) = lines  # 실패 출력은 한 번만(자동 업데이트 실패 줄 안에)
+    assert color == "danger" and line.startswith(f"{at} 자동 업데이트 실패\n") and line.endswith("npm error permission denied")
+
+
+def test_pending_survives_restart_and_running_becomes_cut(client, fake_clis, monkeypatch):
+    from moonlet_server.agent_updates import AgentUpdates
+
+    _with_quota(monkeypatch)
+    owner = login(client, OWNER)
+    q = client.app.state.agent_updates
+    Turns(monkeypatch, client, codex=1, kimi=1)
+    act(client, owner, "update", a="codex")
+    until = q.get("codex")["until"]
+    q._set("kimi", {"state": "running", "until": until})  # 업데이트를 돌리던 중 서버가 꺼졌다
+    again = AgentUpdates(q.path, client.app.state.cc)
+    assert again.get("codex") == {"state": "waiting", "until": until}  # 남은 기한으로 이어 기다린다
+    assert again.get("kimi")["state"] == "cut"
+    monkeypatch.setattr(client.app.state, "agent_updates", again)
+    kimi = screen(client, owner)["body"][2]
+    assert version_line(kimi, "kimi") == ([("업데이트", "update")],
+                                          [("danger", "서버가 다시 시작돼 업데이트가 끊겼어요 — 버전을 확인하고 다시 눌러 주세요")])
+    assert version_line(screen(client, owner)["body"][1], "codex")[0] == [("취소", "cancel_update")]
+    # 저장 파일이 깨졌으면 대기 없이 시작한다(화면은 평소대로)
+    q.path.write_text("{깨짐")
+    assert AgentUpdates(q.path, client.app.state.cc).get("codex") is None
+
+
+def test_running_line_and_owner_push(client, fake_clis, monkeypatch):
+    import asyncio
+
+    from moonlet_server.agent_updates import AgentUpdates, notice_payload
+
+    _with_quota(monkeypatch)
+    owner = login(client, OWNER)
+    q = client.app.state.agent_updates
+    Turns(monkeypatch, client)
+    q._set("codex", {"state": "running", "until": time.time() + 600})
+    assert version_line(screen(client, owner)["body"][1], "codex") == ([], [("info", "업데이트 중…")])
+    # 대기로 끝난 업데이트는 집주인 안드로이드 기기에만 알림 한 번(누르면 'AI 사용량')
+    assert client.put("/api/devices", json={"device_id": "android-0002", "platform": "android", "push_token": "own"},
+                      headers=owner).status_code == 204
+    client.post("/api/admin/members", json={"email": "mate@example.com", "role_key": "captain"}, headers=owner)
+    mate = login(client, "mate@example.com")
+    client.put("/api/devices", json={"device_id": "android-0003", "platform": "android", "push_token": "mate"}, headers=mate)
+    sent = []
+
+    class Push:
+        def submit(self, token, data, label=""):
+            sent.append((token, data))
+    at = time.time()
+    done = {"state": "done", "at": at, "new": "0.169.1"}
+    asyncio.run(AgentUpdates(q.path, client.app.state.cc, client.app.state.db, Push())._notify([("codex", done)]))
+    hm = datetime.fromtimestamp(at, usage_screen.KST).strftime("%H:%M")
+    assert sent == [("own", {"type": "notice", "title": f"Codex {hm} 자동 업데이트함 (새 버전 0.169.1)", "body": "",
+                             "menu": "admin.usage", "tag": "agent-update:codex"})]
+    assert notice_payload("kimi", {"state": "expired", "at": at})["body"] == "30분 동안 대화가 끝나지 않아 업데이트하지 않았어요 — 다시 눌러 주세요"
+    assert notice_payload("opencode", {"state": "failed", "at": at, "tail": "npm error"})["title"] == f"OpenCode {hm} 자동 업데이트 실패"

@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     ws_idle_timeout_seconds: float = 60.0
     # 인앱 업데이트용 앱 릴리스 보관 위치. 플랫폼별 하위 폴더에 APK와 latest.json을 둔다.
     releases_dir: str = str(SERVER_ROOT / "data" / "releases")
+    # 'AI 사용량' 업데이트 대기 요청 저장 파일(agent_updates.py). 비우면 releases_dir 옆 agent-updates.json.
+    agent_update_file: str = ""
     # VPN 터널 안에서 기기가 쓸 DNS(쉼표 구분). 노드를 거쳐 나가므로 해외 위치 기준으로 응답한다.
     vpn_dns: str = "1.1.1.1,1.0.0.1"
     vpn_mtu: int = 1280

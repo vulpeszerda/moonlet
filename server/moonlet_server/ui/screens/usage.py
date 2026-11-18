@@ -9,9 +9,9 @@
 import time
 from datetime import datetime
 
+from ... import agent_updates as upd
 from ... import agent_usage as au
-from ...cc import EngineError, EngineOff
-from ...chat_plugins import GRIFFIN, TF_MODULE
+from ...cc import EngineError
 from ...claude_quota import KST
 from ..compat import USAGE_RENDERER
 from ..nodes import button, call, card, column, icon_button, icon_item, navigate, open_menu, progress, reload, row, screen, sheet, text, toast
@@ -22,9 +22,8 @@ LOGIN_ROUTE = "admin.usage/claude"  # 앱 화면(Claude 로그인) — 서버 �
 QUOTA_CARDS = (("claude", "Claude"), ("codex", "Codex"), ("kimi", "Kimi Code"))
 VERSION_ONLY = ("opencode", "grok")
 WEEKDAYS = "월화수목금토일"
-# 받침 없는 끝 글자로 읽히는 이름(을/를 · 으로/로). 글자 끝이 영어라 소리로 정해 둔다
+# 받침 없는 끝 글자로 읽히는 이름(을/를). 글자 끝이 영어라 소리로 정해 둔다
 OBJ = {"claude": "를", "codex": "를", "kimi": "를", "opencode": "를", "grok": "을"}
-TO = {"claude": "로", "codex": "로", "kimi": "로", "opencode": "로", "grok": "으로"}
 
 
 def _owner_only(ctx: UiContext) -> None:
@@ -88,19 +87,60 @@ def version_label(v: dict, named: bool) -> str:
     return f"{v['current']} · {tail}" if named else f"버전 {v['current']} · {tail}"
 
 
-def _version_rows(v: dict, named: bool) -> list:
-    """버전 줄: 왼쪽 글(4번 카드는 앞에 이름) · 오른쪽 [업데이트](새 버전이 있거나 최신을 모를 때). 마지막 업데이트가 실패했으면 출력 끝부분."""
+def pending_line(rec: dict | None, turns: int | None) -> tuple[str, str] | None:
+    """대기 요청 줄(UX-238): (토큰, 글). turns = 지금 그 backend의 도는 턴 수(모르거나 0이면 수를 빼고 쓴다)."""
+    if rec is None:
+        return None
+    state = rec["state"]
+    if state == upd.WAITING:
+        many = f"도는 대화 {turns}개가" if turns else "도는 대화가"
+        return "info", f"업데이트 대기 중 — {many} 끝나면 자동으로 해요 ({upd.hhmm(rec['until'])}까지)"
+    if state == upd.RUNNING:
+        return "info", "업데이트 중…"
+    if state == upd.DONE:
+        return "text_muted", upd.done_text(rec)
+    if state == upd.FAILED:
+        return "danger", upd.failed_text(rec)
+    if state == upd.EXPIRED:
+        return "text_muted", upd.expired_text()
+    if state == upd.CUT:
+        return "danger", "서버가 다시 시작돼 업데이트가 끊겼어요 — 버전을 확인하고 다시 눌러 주세요"
+    return None
+
+
+def _version_rows(v: dict, named: bool, rec: dict | None = None, turns: int | None = None) -> list:
+    """버전 줄: 왼쪽 글(4번 카드는 앞에 이름) · 오른쪽 [업데이트](새 버전이 있거나 최신을 모를 때) 또는 대기 중이면 [취소].
+    아래 한 줄: 대기 요청의 상태(pending_line), 없으면 마지막 업데이트가 실패한 출력 끝부분."""
     label = version_label(v, named)
     left = row(text(v["name"], style="body_medium"), text(label, style="body_small", color="text_muted"), spacing="sm", align="center") \
         if named else text(label, style="body_small", color="text_muted")
     target = v["latest"] or "최신 버전"
     confirm = f"맥의 {v['name']}{OBJ[v['key']]} {target}{_ro(v['latest']) if v['latest'] else '으로'} 업데이트할까요?"
-    can = v["state"] in ("new", "unknown")
+    state = rec["state"] if rec else None
+    if state == upd.WAITING:
+        right = button("취소", call("cancel_update", a=v["key"]), variant="text")
+    elif state == upd.RUNNING:
+        right = None
+    else:
+        can = v["state"] in ("new", "unknown") or state in (upd.FAILED, upd.EXPIRED, upd.CUT)
+        right = can and button("업데이트", call("update", confirm=confirm, a=v["key"]), variant="text")
+    line = pending_line(rec, turns)
     return [
-        row(left, can and button("업데이트", call("update", confirm=confirm, a=v["key"]), variant="text"),
-            arrange="space_between", align="center", width="fill"),
-        v["failed"] and text(v["failed"], style="body_small", color="danger"),
+        row(left, right, arrange="space_between", align="center", width="fill"),
+        text(line[1], style="body_small", color=line[0]) if line else v["failed"] and text(v["failed"], style="body_small", color="danger"),
     ]
+
+
+def _pending(ctx: UiContext, key: str) -> tuple[dict | None, int | None]:
+    """그 에이전트의 대기 줄과(대기 중일 때만) 지금 도는 턴 수."""
+    q = ctx.app.state.agent_updates
+    rec = q.get(key)
+    if not rec or rec["state"] != upd.WAITING:
+        return rec, None
+    try:
+        return rec, q.turns(key)
+    except EngineError:
+        return rec, None
 
 
 def _menu(ctx: UiContext) -> list:
@@ -130,12 +170,13 @@ def usage(ctx: UiContext) -> dict:
     data = au.read_all(state.settings, state.tf, _logged_in(ctx))
     versions, now = data["versions"], time.time()
     cards = [
-        card(text(title, style="title_medium"), *_quota_rows(ctx, key, data["quota"][key], now), *_version_rows(versions[key], named=False),
-             variant="filled", spacing="md")
+        card(text(title, style="title_medium"), *_quota_rows(ctx, key, data["quota"][key], now),
+             *_version_rows(versions[key], False, *_pending(ctx, key)), variant="filled", spacing="md")
         for key, title in QUOTA_CARDS
     ]
     rest = card(text("한도 조회가 안 되는 에이전트", style="title_medium"),
-                *[n for key in VERSION_ONLY for n in _version_rows(versions[key], named=True)], variant="filled", spacing="md")
+                *[n for key in VERSION_ONLY for n in _version_rows(versions[key], True, *_pending(ctx, key))],
+                variant="filled", spacing="md")
     return screen("AI 사용량", *cards, rest, actions=_menu(ctx), bg="bg_grouped")
 
 
@@ -145,28 +186,29 @@ def refresh(ctx: UiContext) -> None:
     au.forget()
 
 
-def _turns_running(ctx: UiContext, key: str) -> bool:
-    """그 에이전트(엔진 backend)로 도는 그리핀 턴이 있나 — 그리핀 대화와 tf 모듈 대화 둘 다. 엔진이 꺼져 있으면 도는 턴도 없다."""
-    engine = ctx.app.state.cc
-    try:
-        return any(engine.sessions(status=s, limit=1, backend=key, scope=scope)
-                   for s in ("running", "queued") for scope in (GRIFFIN, TF_MODULE))
-    except EngineOff:
-        return False
+def _cli(ctx: UiContext) -> au.Cli:
+    c = au.CLI_BY_KEY.get(str(ctx.arg("a") or ""))
+    if c is None:
+        raise UiError("모르는 에이전트예요")
+    return c
 
 
 @ui_action(ROUTE, "update")
 def update(ctx: UiContext) -> list | None:
+    """그 에이전트(엔진 backend)로 도는 턴(그리핀 대화·tf 모듈 대화)이 있으면 대기 요청으로 받는다(LEADER-912, UX-238).
+    기다리지 않아도 되는 에이전트(grok — agent_updates.WAIT_FOR 밖)와 도는 턴이 없으면 바로 돌린다."""
     _owner_only(ctx)
-    c = au.CLI_BY_KEY.get(str(ctx.arg("a") or ""))
-    if c is None:
-        raise UiError("모르는 에이전트예요")
-    try:
-        busy = _turns_running(ctx, c.key)
-    except EngineError:
-        return [toast("그리핀에서 도는 대화를 확인하지 못했어요. 잠시 뒤 다시 눌러 주세요")]
-    if busy:
-        return [toast(f"{c.name}{TO[c.key]} 도는 대화가 끝난 뒤 다시 눌러 주세요")]
+    c = _cli(ctx)
+    q = ctx.app.state.agent_updates
+    if c.key in upd.WAIT_FOR:
+        try:
+            busy = q.turns(c.key)
+        except EngineError:
+            return [toast("그리핀에서 도는 대화를 확인하지 못했어요. 잠시 뒤 다시 눌러 주세요")]
+        if busy:
+            q.ask(c.key)
+            return [toast("대화가 끝나면 자동으로 업데이트해요"), reload()]
+    q.clear(c.key)
     try:
         ok, out = au.update(c)
     except au.Busy:
@@ -174,3 +216,13 @@ def update(ctx: UiContext) -> list | None:
     if not ok:
         return None  # 같은 화면을 다시 그린다 — 그 카드에 출력 끝부분이 보인다
     return [toast(f"{c.name} {out}{_ro(out)} 업데이트했어요" if out else f"{c.name} 업데이트했어요"), reload()]
+
+
+@ui_action(ROUTE, "cancel_update")
+def cancel_update(ctx: UiContext) -> list:
+    """대기 요청 취소 — 확인 창 없음. 이미 돌기 시작했으면 다시 그려 '업데이트 중…'을 보인다."""
+    _owner_only(ctx)
+    c = _cli(ctx)
+    if ctx.app.state.agent_updates.cancel(c.key):
+        return [toast("업데이트 대기를 취소했어요"), reload()]
+    return [reload()]
