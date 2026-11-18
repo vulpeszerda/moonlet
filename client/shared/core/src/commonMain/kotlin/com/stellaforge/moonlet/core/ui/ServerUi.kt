@@ -69,8 +69,10 @@ import kotlinx.serialization.json.JsonObject
  *     실어 보내고, 서버는 이 버전부터 메뉴 목록에서 'Claude'(admin.claude)를 뺀다. 27 이하 앱은 'Claude' 메뉴로 로그인한다.
  * 29: row 안 자식의 height "fill" = 그 줄 높이(줄을 IntrinsicSize.Min으로 재서 스크롤 목록 안에서도 0dp가 되지 않음 — tf 티켓 상세
  *     상태 카드의 하위 티켓 사슬 세로선, LEADER-902). 28 이하 앱은 선만 안 보이고 점·"↓ 이걸 기다려요" 글은 그대로라 서버가 낮출 것은 없다.
+ * 30: composer style="answer"(답하기 입력창 — label·question·choices 칩·[+] 그림·동영상·X dismiss, tf 결정 화면, LEADER-920 안 B).
+ *     서버는 이 버전부터 tf 결정 화면의 본문 안 답하기 카드를 없애고 이 입력창을 쓴다. 29 이하 앱은 지금의 카드 그대로.
  */
-const val UI_RENDERER_VERSION = 29
+const val UI_RENDERER_VERSION = 30
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

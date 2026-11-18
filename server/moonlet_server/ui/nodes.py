@@ -125,8 +125,12 @@ def search(placeholder: str, action: str | None = None) -> dict[str, Any]:
 def composer(id: str, send: Command, placeholder: str | None = None, disabled: bool = False, hint: str | None = None,
              attach: Node | None = None, style: str | None = None, tools: list[Node] | None = None,
              menu: list[Node] | None = None, stop: Command | None = None, autofocus: bool = False,
-             value: str | None = None) -> dict[str, Any]:
+             value: str | None = None, label: str | None = None, question: str | None = None,
+             choices: list[dict] | None = None, dismiss: Command | None = None) -> dict[str, Any]:
     """화면 맨 아래 고정 입력창(렌더러 8). 여러 줄 글 + 보내기 버튼. 데스크톱·웹은 Enter로도 보내고 Shift+Enter는 줄바꿈.
+    렌더러 30: style="answer" — 답하기 입력창(LEADER-920 안 B). label(머리 줄 "UP-10에 답하기") · question(굵은 질문, 두 줄까지) ·
+    choices([{label, recommended, send}] 칩 줄 — 누르면 그 send를 글·첨부와 함께) · dismiss(오른쪽 X — 보통 입력창으로 돌아가기).
+    send(↑)는 칩 없이 글·첨부만 보낸 답. attach는 [+](그림·동영상). 모르는 앱은 화면이 이 모양을 쓰지 않는다(서버가 고른다).
     글은 form[id]로 send 명령과 함께 간다. disabled면 입력을 막는다. hint: 입력창 위 작은 안내 한 줄.
     attach(렌더러 9): image_picker 노드 — 입력창 왼쪽 [붙이기] 버튼, 고른 파일은 form[attach.id]로 함께 간다.
     렌더러 8 이하에는 compat이 뺀다.
@@ -135,7 +139,8 @@ def composer(id: str, send: Command, placeholder: str | None = None, disabled: b
     렌더러 14: autofocus — 화면을 열면 입력 칸에 바로 포커스(키보드)를 준다. 첫 글을 쓰러 오는 화면만 켠다(AR-40).
     value: 입력창에 미리 채워 둘 글(렌더러 8부터 앱이 form[id]의 처음 값으로 쓴다)."""
     out = {"id": id, "send": send, "value": value or None, "placeholder": placeholder, "disabled": disabled or None, "hint": hint, "attach": attach,
-           "style": style, "tools": tools, "menu": menu, "stop": stop, "autofocus": autofocus or None}
+           "style": style, "tools": tools, "menu": menu, "stop": stop, "autofocus": autofocus or None,
+           "label": label, "question": question, "choices": choices, "dismiss": dismiss}
     return {k: v for k, v in out.items() if v is not None}
 
 

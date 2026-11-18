@@ -12,6 +12,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import com.stellaforge.moonlet.core.chat.ChatBackend
 import com.stellaforge.moonlet.core.chat.ChatFileRef
 import com.stellaforge.moonlet.core.chat.ChatMessage
+import com.stellaforge.moonlet.core.griffin.ChatItem
 import com.stellaforge.moonlet.core.griffin.ComposerSpec
 import com.stellaforge.moonlet.core.griffin.GriffinCache
 import com.stellaforge.moonlet.core.griffin.GriffinDo
@@ -41,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -281,6 +283,42 @@ internal class GriffinSession(
 
     /** 입력창에 붙인 파일(하나씩 맡기는 중이면 uploading). */
     val files get() = attachments.files
+
+    /**
+     * 결정 답하기 입력창에 붙인 그림·동영상(LEADER-920) — 대화에 보낼 파일과 따로, tf 답 자리에 맡긴다(op tf_upload).
+     * 결정 하나씩 답하므로 한 벌이다. 답하면 비운다.
+     */
+    private val tfAttachments = ChatAttachments(
+        scope,
+        upload = { file -> repo.op(sid, "tf_upload", buildJsonObject { put("file", file) }).file?.let {
+            buildJsonObject { put("file_id", JsonPrimitive(it.fileId)); put("name", JsonPrimitive(it.name)) }
+        } },
+        onFail = { name, e ->
+            onError(e)
+            _events.send(GriffinEvent.Toast("$name: ${e.message}"))
+        },
+    )
+    val tfFiles get() = tfAttachments.files
+    fun tfAttach(picked: List<PickedImage>, max: Int, chunk: Int?) = tfAttachments.pick(picked, max, chunk)
+    fun tfRemoveFile(index: Int) = tfAttachments.remove(index)
+
+    /** X로 닫은 결정 답하기 입력창(티켓 번호). 결정은 열린 채 — 대화 안 결정 기록을 누르면 다시 연다(LEADER-920). */
+    val tfClosed = mutableStateListOf<String>()
+
+    /**
+     * 결정에 답한다(LEADER-920): 칩이면 그 [choice], ↑면 서버가 준 free 답. 글(drafts["tfnote_<티켓>"])과 붙인 파일(맡긴 id)이 함께 간다.
+     * 다 올라가기 전에는 보내지 않는다. 답하면 글·파일을 비운다.
+     */
+    fun tfAnswer(item: ChatItem, choice: String) {
+        if (tfAttachments.files.any { it.uploading }) return
+        val key = "tfnote_${item.ticket}"
+        val files = tfAttachments.files.mapNotNull { f -> f.fileId?.let { buildJsonObject { put("file_id", JsonPrimitive(it)); put("name", JsonPrimitive(f.name)) } } }
+        val args = buildJsonObject {
+            put("node", JsonPrimitive(item.node)); put("ticket", JsonPrimitive(item.ticket)); put("choice", JsonPrimitive(choice))
+            put("note", JsonPrimitive(drafts[key].orEmpty())); put("files", JsonArray(files))
+        }
+        op("tf_answer", args) { drafts.remove(key); tfAttachments.take() }
+    }
 
     /** 보내는 중(보내기 자리가 로딩). */
     var sending by mutableStateOf(false)

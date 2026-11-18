@@ -1589,6 +1589,135 @@ def test_decision_with_options_uses_tf_choices(env):
     assert "- UP-10 | B: 크게 | " in applied(bin_dir)["stdin"]
 
 
+# ---- 답하기 입력창(LEADER-920 안 B — 칩·첨부를 맨 아래 입력창 하나로) ----
+
+V30 = {"X-Moonlet-UI": "30"}
+OPTIONS = [{"id": "A", "label": "작게", "effect": "이번 주 안"}, {"id": "B", "label": "크게", "effect": "다음 달", "recommended": True}]
+CHOICES = ["A: 작게", "B: 크게 (추천)", "기각", "보류", "다른 방향"]
+
+
+def _v30(client, owner, route, name=None, form=None, args=None, **params):
+    if name is None:
+        return client.post("/api/ui/screen", json={"route": route, "params": params}, headers=owner | V30).json()
+    body = {"route": route, "params": params, "action": name, "args": args or {}, "form": form or {}}
+    return client.post("/api/ui/action", json=body, headers=owner | V30)
+
+
+def _decision(bin_dir):
+    _set_show(bin_dir, title="노바 문양을 골라 주세요", body="둘 중 하나", data={"options": OPTIONS, "question": "어느 문양으로 할까요?"})
+    _set_inbox(bin_dir, "UP-10", choices=CHOICES)
+
+
+def test_answer_composer_holds_chips_and_body_has_no_buttons(env):
+    """집주인 안 B(UP-273): 답하는 곳은 맨 아래 입력창 하나 — 머리 "UP-10에 답하기" + 질문, 칩(선택지·기각·보류, 추천만 강조),
+    ↑ = 다른 방향, X = 보통 입력창. 본문에는 고르는 버튼·코멘트 칸·노란 큰 면이 없고 선택지는 표로. 내용이 상태보다 먼저(첫 화면)."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _decision(bin_dir)
+    page = _v30(client, owner, "tf/ticket", node="tftf:/", t="UP-10")
+    box = page["composer"]
+    assert box["style"] == "answer" and box["id"] == "note" and box["label"] == "UP-10에 답하기"
+    assert box["question"] == "어느 문양으로 할까요?"
+    assert [(c["label"], c.get("recommended")) for c in box["choices"]] == [
+        ("A: 작게", None), ("B: 크게", True), ("기각", None), ("보류", None)]  # 첫 번째라서 강조하지 않는다
+    assert [c["send"]["args"] for c in box["choices"]][1] == {"choice": "B: 크게 (추천)"}
+    assert box["send"]["args"] == {"free": "1"} and box["dismiss"]["name"] == "compose_plain"
+    assert box["placeholder"] == "덧붙일 말 · 다른 방향이면 여기에"
+    assert box["attach"]["max"] == 5 and box["attach"]["upload"] == "upload" and box["attach"]["accept"] == "media"
+    # 본문: 답 버튼·코멘트 칸·노란 면 없음, 선택지 표(추천 표시)
+    assert not _choice_rows(page) and not [n for n in walk(page["body"]) if n.get("type") == "text_field"]
+    assert "status_human_bg" not in json.dumps(page["body"])
+    t = texts(page)
+    assert t[t.index("선택지"):t.index("선택지") + 7] == ["선택지", "선택지", "무엇이 달라지나", "A: 작게", "이번 주 안", "B: 크게 · 추천", "다음 달"]
+    # 머리 줄 = "내 답 기다림" 알약 + 우선순위, 내용이 상태 카드보다 위
+    head = page["body"][0]["children"][0]["children"]
+    assert (head[0]["label"], head[0]["tone"], len(head)) == ("내 답 기다림", "human", 2) and "click" not in head[0]
+    assert t.index("노바 문양을 골라 주세요") < t.index("내용") < t.index("상태")
+
+    # X → 보통 입력창, 알약을 누르면 다시 답하기(결정은 열린 채)
+    plain = rendered(_v30(client, owner, "tf/ticket", "compose_plain", node="tftf:/", t="UP-10").json()["effects"])
+    assert plain["composer"]["placeholder"] == "스레드에 글 달기" and "style" not in plain["composer"]
+    pill = next(n for n in walk(plain["body"]) if n.get("type") == "status" and n.get("label") == "내 답 기다림")
+    assert pill["click"]["name"] == "compose_answer"
+    back_ = rendered(_v30(client, owner, "tf/ticket", "compose_answer", node="tftf:/", t="UP-10", plain="1").json()["effects"])
+    assert back_["composer"]["style"] == "answer"
+    assert not [c for c in calls(bin_dir) if "apply" in c["args"] or "answer" in c["args"]]
+
+    # 옛 앱(29)은 지금의 답하기 카드 그대로
+    old = client.post("/api/ui/screen", json={"route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-10"}},
+                      headers=owner | {"X-Moonlet-UI": "29"}).json()
+    assert _choice_rows(old) == CHOICES and old["composer"]["placeholder"] == "스레드에 글 달기"
+
+
+def test_answer_with_files_attaches_to_result(env, tmp_path, monkeypatch):
+    """모든 답에 그림·동영상(LEADER-920): 고르는 즉시 맡기고(큰 파일은 조각으로) 답할 때 id만. tf apply는 첨부를 못 받아서
+    결정의 답은 `ticket answer --attach`(결과 attachments에 붙는다), 보류는 `note --attach` 뒤 apply(열린 채)."""
+    monkeypatch.setenv("MOONLET_TF_STAGE", str(tmp_path / "stage"))
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _decision(bin_dir)
+    p = {"node": "tftf:/", "t": "UP-10"}
+
+    def up(name, data, **extra):
+        item = {"name": name, "mime": "image/png", "data": base64.b64encode(data).decode(), **extra}
+        r = _v30(client, owner, "tf/ticket", "upload", form={"files": [item]}, **p)
+        assert r.status_code == 200, r.text
+        (got,) = [e for e in r.json()["effects"] if e["type"] == "attached"]
+        return got
+
+    img = up("문양.png", PNG)
+    first = up("영상.mp4", b"abc", size=6)  # 두 조각으로
+    assert up("x", b"def", file_id=first["file_id"])["file_id"] == first["file_id"]
+    files = [{"file_id": img["file_id"], "name": "문양.png"}, {"file_id": first["file_id"], "name": "영상.mp4"}]
+
+    # 칩 없이 글·첨부만 ↑ = 다른 방향
+    r = _v30(client, owner, "tf/ticket", "answer", form={"note": "이 그림처럼", "files": files}, args={"free": "1"}, **p)
+    assert r.status_code == 200, r.text
+    assert "'다른 방향'로 답했어요(첨부 2개)" in r.json()["effects"][0]["message"]
+    (ans,) = [c["args"] for c in calls(bin_dir) if c["args"][:2] == ["ticket", "answer"]]
+    attach = [a.split("=", 1)[1] for a in ans if a.startswith("--attach=")]
+    assert [os.path.basename(a) for a in attach] == ["문양.png", "영상.mp4"] and ans[-2:] == ["UP-10", "다른 방향 — 이 그림처럼"]
+    assert (bin_dir / "sent-문양.png").read_bytes() == PNG and (bin_dir / "sent-영상.mp4").read_bytes() == b"abcdef"
+    assert not [c for c in calls(bin_dir) if "apply" in c["args"]]
+
+    # 추천 칩 + 첨부: "(추천)"을 뗀 선택이 결과 글
+    img2 = up("b.png", PNG)
+    _v30(client, owner, "tf/ticket", "answer", form={"note": "", "files": [img2]}, args={"choice": "B: 크게 (추천)"}, **p)
+    assert [c["args"] for c in calls(bin_dir) if c["args"][:2] == ["ticket", "answer"]][-1][-1] == "B: 크게"
+
+    # 보류 + 첨부: 스레드 note에 붙이고 apply(티켓은 열린 채 — 엔진 규칙)
+    img3 = up("c.png", PNG)
+    r = _v30(client, owner, "tf/ticket", "answer", form={"note": "더 볼게요", "files": [img3]}, args={"choice": "보류"}, **p)
+    assert r.status_code == 200, r.text
+    note_ = [c["args"] for c in calls(bin_dir) if c["args"][:2] == ["ticket", "note"]][-1]
+    assert any(a.startswith("--attach=") and a.endswith("c.png") for a in note_) and note_[-1] == "[보류] 답에 붙인 파일 — 더 볼게요"
+    assert "- UP-10 | 보류 | 더 볼게요" in applied(bin_dir)["stdin"]
+
+    # 글도 첨부도 없는 ↑, 올리는 중인 첨부, 너무 많은 첨부는 거절
+    r = _v30(client, owner, "tf/ticket", "answer", form={"note": ""}, args={"free": "1"}, **p)
+    assert r.status_code == 400 and "덧붙일 말" in r.json()["detail"]
+    r = _v30(client, owner, "tf/ticket", "answer", form={"note": "a", "files": [{"name": "x", "uploading": True}]}, args={"free": "1"}, **p)
+    assert r.status_code == 400 and "올리는 중" in r.json()["detail"]
+    r = _v30(client, owner, "tf/ticket", "answer", form={"note": "a", "files": [img] * 6}, args={"free": "1"}, **p)
+    assert r.status_code == 400 and "5개" in r.json()["detail"]
+    r = _v30(client, owner, "tf/ticket", "upload", form={"files": [{"name": "big.mp4", "data": "AA==", "size": 101 * 1024 * 1024}]}, **p)
+    assert r.status_code == 400 and "100MB" in r.json()["detail"]
+
+
+def test_answer_steps_match_engine_rules():
+    """첨부 붙은 답의 tf 명령(엔진 tflink.answer_steps와 같은 규칙)."""
+    from pathlib import Path
+
+    from moonlet_server.ccengine.tflink import answer_steps as engine_steps
+
+    f = [Path("/tmp/a.png")]
+    for kind, choice, note in (("decision", "B: 크게 (추천)", "x"), ("decision", "보류", ""), ("report", "후속 지시", "y")):
+        assert tf.answer_steps("UP-1", kind, choice, note, f) == engine_steps("UP-1", kind, choice, note, f)
+    assert tf.free_choice(["채택", "수정 채택", "기각", "보류"]) == "수정 채택"
+    assert tf.free_choice(["했어요", "결과 붙임", "못 해요", "보류"]) == "결과 붙임"
+    assert tf.free_choice(["확인"]) is None
+
+
 # ---- 첨부(moonlet #45, tf #143) ----
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
@@ -2165,6 +2294,27 @@ def test_decision_card_answers_tf_directly(env):
     page = _v(client, owner, "admin.cc/session", 12, s="8")
     assert not [n for n in walk(page["body"]) if n.get("type") == "button" and n.get("label") == "B: 크게"]
     assert any(t.startswith("답함") for t in texts(page))
+
+
+def test_native_griffin_answers_decision_from_composer_with_file(env, tmp_path, monkeypatch):
+    """네이티브 그리핀(LEADER-920 안 B): 대화 안 결정은 기록, 답은 맨 아래 답하기 입력창 — 데이터에 머리(label)·칩(추천만 강조)·↑ 답(free).
+    [+]로 붙인 그림은 tf 답 자리에 맡기고(tf_upload), 답(tf_answer)의 결과 첨부로 간다."""
+    monkeypatch.setenv("MOONLET_TF_STAGE", str(tmp_path / "stage"))
+    client, bin_dir, owner, ui = _griffin(env)
+    data = client.get("/api/cc/sessions/8", headers=owner).json()
+    (item,) = [x for x in data["items"] if x.get("type") == "tf_ask"]
+    assert item["label"] == "UP-10에 답하기" and item["free"] == "다른 방향" and item["max_files"] == 5
+    assert [(c["label"], c["recommended"]) for c in item["chips"]] == [
+        ("A: 작게", True), ("B: 크게", False), ("기각", False), ("보류", False)]
+    file = {"name": "문양.png", "mime": "image/png", "data": base64.b64encode(PNG).decode()}
+    r = client.post("/api/cc/sessions/8/op/tf_upload", json={"args": {"file": file}}, headers=owner)
+    assert r.status_code == 200, r.text
+    staged = r.json()["file"]
+    r = client.post("/api/cc/sessions/8/op/tf_answer", headers=owner, json={"args": {
+        "node": "tftf:/", "ticket": "UP-10", "choice": "다른 방향", "note": "", "files": [staged]}})
+    assert r.status_code == 200, r.text
+    (ans,) = [c["args"] for c in calls(bin_dir) if c["args"][:2] == ["ticket", "answer"]]
+    assert ans[-2:] == ["UP-10", "다른 방향 — 첨부 참고"] and (bin_dir / "sent-문양.png").read_bytes() == PNG
 
 
 def test_ticket_numbers_link_to_tf_only_on_renderer_12(env):

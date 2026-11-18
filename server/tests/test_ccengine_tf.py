@@ -216,6 +216,22 @@ def test_answer_with_owner_decision_applies(eng, repo, tmp_path):
     assert not [e for e in eng.events(sid) if e["kind"] in ("ask", "tf_ask")]  # 집주인에게 카드를 다시 누르게 하지 않는다
 
 
+def test_answer_with_files_attaches_to_result(eng, repo, tmp_path):
+    """LEADER-920(근거 UP-270 — 참고 그림 한 장으로 답하고 싶었다): answer 도구에 files를 주면 결정 결과에 첨부가 붙는다.
+    tf `apply`는 첨부를 못 받아서 결정의 답은 `ticket answer <티켓> "<선택> — <코멘트>" --attach=…`(결과 attachments)로 낸다."""
+    sid = _session(eng, repo)
+    up = eng.post(f"/v1/sessions/{sid}/files", {"name": "문양.png", "data": "aGVsbG8="})
+    err, out = _tf(eng, sid, "answer", {"ticket": "UP-5", "choice": "기각", "note": "이 그림처럼", "files": [up["file_id"]],
+                                        "owner_said": "이 그림으로 답해"})
+    assert not err and out == {**out, "ok": True, "answered": True, "files": 1}
+    assert not [c for c in tf_calls(tmp_path) if c[1] == "apply"]
+    (answer,) = [c for c in tf_calls(tmp_path) if c[1] == "answer"]
+    attach = [a.split("=", 1)[1] for a in answer if a.startswith("--attach=")]
+    assert len(attach) == 1 and attach[0].endswith("문양.png") and answer[-2:] == ["UP-5", "기각 — 이 그림처럼"]
+    err, out = _tf(eng, sid, "answer", {"ticket": "UP-5", "choice": "기각", "files": ["../../etc/passwd"], **OK})
+    assert err and "붙일 파일" in out["error"]
+
+
 def test_prefixed_ticket_ids_pass_send_and_show(eng, repo, tmp_path):
     """tf #326: 티켓 ID에 인스턴스 접두어(`moonlet.LEADER-1`)가 붙어도 받는다."""
     sid = _session(eng, repo)
@@ -442,7 +458,7 @@ def test_tool_schema_for_every_backend():
     from moonlet_server.ccengine import tf_mcp
     tools = {t["name"]: t for t in tf_mcp.handle({"id": 1, "method": "tools/list"}, {})["result"]["tools"]}
     assert tools["send"]["inputSchema"]["required"] == ["title", "body", "owner_said"]
-    assert set(tools["answer"]["inputSchema"]["properties"]) == {"ticket", "choice", "note", "owner_said", "instance"}
+    assert set(tools["answer"]["inputSchema"]["properties"]) == {"ticket", "choice", "note", "files", "owner_said", "instance"}
     assert "카드에서만" not in tools["answer"]["description"] and "[보내기]" not in tools["send"]["description"]
 
 

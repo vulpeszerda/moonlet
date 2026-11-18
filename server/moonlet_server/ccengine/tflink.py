@@ -75,6 +75,24 @@ def _owner_said(args: dict) -> str:
     return said[:OWNER_SAID]
 
 
+RECOMMENDED = " (추천)"
+
+
+def answer_steps(tid: str, kind: str, choice: str, note: str, paths: list[Path]) -> list[tuple[str, list[str], str | None]]:
+    """사람 답 하나 → tf 명령들 [(동작, 인자, stdin)]. 서버 tf.answer_steps와 같은 규칙(엔진은 서버 모듈을 import하지 않는다):
+    첨부가 없으면 `apply` 한 줄. 있으면 apply가 첨부를 못 받아서, 결정의 답(보류 말고)은 `answer --attach`(결과에 첨부),
+    보류·보고는 `note --attach`로 스레드에 붙인 뒤 `apply`(보류는 열린 채·보고 코멘트는 Leader 피드백 — 엔진 규칙 그대로)."""
+    line = f"결정 보드 답변\n- {tid} | {choice} | {note}\n"
+    if not paths:
+        return [("apply", ["--", "-"], line)]
+    refs = [f"--attach={p}" for p in paths]
+    if kind == "decision" and choice != "보류":
+        picked = choice[:-len(RECOMMENDED)] if choice.endswith(RECOMMENDED) else choice
+        return [("answer", [*refs, "--", tid, f"{picked} — {note}" if note else picked], None)]
+    return [("note", [*refs, "--", tid, f"[{choice}] 답에 붙인 파일" + (f" — {note}" if note else "")], None),
+            ("apply", ["--", "-"], line)]
+
+
 def _body_of(t: dict) -> str:
     b = t.get("body")
     if isinstance(b, dict):
@@ -293,15 +311,18 @@ class TfDesk:
         said = _owner_said(args)
         if "|" in choice or "|" in note:
             raise TfCallError("choice·note에는 '|'를 쓸 수 없다")
+        paths = self._files(sid, args.get("files") or [])
         n, item = await self._waiting(sid, tid, instance)
         choices = [str(c) for c in item.get("choices") or []]
         if choices and choice not in choices:
             raise TfCallError(f"choice는 이 결정의 선택지 중 하나다: {', '.join(choices)}")
         real = str(item["id"])
-        await self.run(n, "apply", "--", "-", via=f"그리핀 세션 {sid}", stdin=f"결정 보드 답변\n- {real} | {choice} | {note}\n")
+        for action, cmd, stdin in answer_steps(real, str(item.get("kind") or ""), choice, note, paths):
+            await self.run(n, action, *cmd, via=f"그리핀 세션 {sid}", stdin=stdin)
         await self._note(n, real, sid, f"집주인 결정(그리핀 대화 원문): {said}")
-        return {"ok": True, "answered": True, "ticket": real, "choice": choice, "instance": _instance(n),
-                "message": f"{_instance(n)} tf의 {real}에 '{choice}'로 답했다. 무엇으로 답했는지 집주인에게 짧게 알려라."}
+        return {"ok": True, "answered": True, "ticket": real, "choice": choice, "instance": _instance(n), "files": len(paths),
+                "message": f"{_instance(n)} tf의 {real}에 '{choice}'로 답했다" + (f"(첨부 {len(paths)}개)" if paths else "")
+                           + ". 무엇으로 답했는지 집주인에게 짧게 알려라."}
 
     def ask_card(self, sid: int, turn_id: int | None, item: dict, node: str = "") -> None:
         self.e.emit(sid, turn_id, "tf_ask", {

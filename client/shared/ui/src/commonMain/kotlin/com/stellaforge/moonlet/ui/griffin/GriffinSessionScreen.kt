@@ -111,7 +111,9 @@ import com.stellaforge.moonlet.ui.components.floatingEdge
 import com.stellaforge.moonlet.ui.components.floatingShadow
 import com.stellaforge.moonlet.ui.components.showUndo
 import com.stellaforge.moonlet.ui.components.KeyedRows
+import com.stellaforge.moonlet.ui.sdui.AnswerChip
 import com.stellaforge.moonlet.ui.sdui.AnswerComposer
+import com.stellaforge.moonlet.ui.sdui.DecisionComposer
 import com.stellaforge.moonlet.ui.sdui.ChatComposer
 import com.stellaforge.moonlet.ui.sdui.FAB_SHADOW
 import com.stellaforge.moonlet.ui.sdui.FILLER_KEY
@@ -756,7 +758,11 @@ private fun Composer(
     val spec = v.composer
     // 그리핀이 답을 기다리면 이 자리가 답하기 입력창(issue #621). 여럿이면 먼저 온 것부터 하나씩. 쓰던 글(session.text)은 그대로 남는다
     val asks = v.asks.filter { it.inComposer }
-    if (asks.isNotEmpty() && !spec.disabled) return AnswerBar(asks.first(), asks.size, session)
+    // 열린 tf 결정도 이 자리에서 답한다(LEADER-920 안 B). 그리핀 질문과 함께면 질문 먼저, 하나씩("질문 N개 중 1"). X로 닫은 결정은 빼고
+    val decisions = v.items.filter { it.inComposer && it.ticket !in session.tfClosed }.distinctBy { it.ticket }
+    val count = asks.size + decisions.size
+    if (asks.isNotEmpty() && !spec.disabled) return AnswerBar(asks.first(), count, session)
+    if (decisions.isNotEmpty() && !spec.disabled) return TfAnswerBar(decisions.first(), count, session)
     val attach = spec.attach
     val tiles = attach?.let { a -> rememberPlusTiles(a.max) { picked -> session.attach(picked, a.max, a.chunk) } }
     ChatComposer(
@@ -834,6 +840,34 @@ private fun AnswerBar(ask: AskCard, count: Int, session: GriffinSession) {
             ask.choices.forEach { MoonletButton(it, { answer(it) }, variant = ButtonVariant.OUTLINED, enabled = !loading) }
         }
     }
+}
+
+/**
+ * tf 결정 답하기 입력창(LEADER-920 안 B, [DecisionComposer]): 머리 "<번호>에 답하기"(질문이 여럿이면 "· 질문 N개 중 1") + 제목 · 칩 ·
+ * 글 칸 · [+] 그림·동영상(tf 답 자리에 맡김) · ↑ = 칩 없이 보낸 답(서버가 준 free, "다른 방향"). X = 보통 입력창(결정은 열린 채 —
+ * 대화 안 결정 기록을 누르면 다시).
+ */
+@Composable
+private fun TfAnswerBar(item: ChatItem, count: Int, session: GriffinSession) {
+    val key = "tfnote_${item.ticket}"
+    val loading = session.busy.keys.any { it.startsWith("tf_answer:") && item.ticket in it }
+    val head = item.label.ifEmpty { "${item.ticket}에 답하기" }
+    DecisionComposer(
+        label = if (count > 1) "$head · 질문 ${count}개 중 1" else head,
+        question = item.title.keepWords(),
+        onClose = { session.tfClosed.add(item.ticket) },
+        chips = item.chips.map { ch -> AnswerChip(ch.label, ch.recommended) { session.tfAnswer(item, ch.choice) } },
+        text = session.drafts[key].orEmpty(),
+        onText = { session.drafts[key] = it },
+        placeholder = if (item.free == "다른 방향") "덧붙일 말 · 다른 방향이면 여기에" else "덧붙일 말",
+        files = session.tfFiles,
+        onRemoveFile = session::tfRemoveFile,
+        onAdd = { picked -> session.tfAttach(picked, item.maxFiles.takeIf { it > 0 } ?: 5, item.chunk) },
+        max = item.maxFiles.takeIf { it > 0 } ?: 5,
+        onFree = item.free?.let { free -> { session.tfAnswer(item, free) } },
+        sending = loading,
+        modifier = Modifier.testTag("griffin-composer"),
+    )
 }
 
 /** 입력창 아래 안내 줄: `!`로 시작하는 글이면(LEADER-740) [BANG_HINT](키보드 기기는 `· Esc 중지`), 아니면 키보드 기기만 [SHORTCUTS]. */
