@@ -12,9 +12,9 @@ tf 메뉴 모듈 화면 ⋮ → "이 모듈과 대화하기" → 그 모듈의 �
 from dataclasses import dataclass
 from typing import Any
 
-from . import chat_plugins, tf, tf_module
+from . import chat_plugins, chat_routes, tf, tf_module
 from . import cc_view as view
-from .cc import EngineError, EngineOff, scope_topic, session_summary
+from .cc import EngineError, EngineOff, scope_topic, scope_topics, session_summary
 from .ui.registry import UiContext, UiError
 from .ui.screens import cc as ui
 from .ui.screens import tf as tf_ui
@@ -78,7 +78,7 @@ def entry(ctx: UiContext, node: tf.Node, addr: str) -> tuple[str, dict[str, str]
         any_ = ui._engine(ctx).sessions(None, 1, scope=SCOPE, target=params["target"])
     except (EngineOff, EngineError):
         any_ = True
-    return (view.LIST_ROUTE if any_ else view.NEW_ROUTE), params
+    return chat_routes.outgoing(view.LIST_ROUTE if any_ else view.NEW_ROUTE, ctx.client_version), params
 
 
 def _off(title: str) -> dict:
@@ -98,7 +98,7 @@ def sessions(ctx: UiContext, target: str | None, archive: bool = False, q: str =
         return _off("보관함" if archive else f"{m.name}{tf_ui._josa(m.name, '와')} 대화")
     except EngineError as e:
         raise UiError(e.detail) from None
-    # 주제는 이 소속 것만 — 그리핀 목록 주제(admin.cc)는 그리핀 턴마다 바뀌어 이 목록을 다시 받을 까닭이 없다(목록 동작 뒤에는 앱이 다시 받는다)
+    # 주제는 이 소속 것만(chat:scope:tf_module) — 그리핀 목록 주제(admin.cc)는 그리핀 턴마다 바뀌어 이 목록을 다시 받을 까닭이 없다(목록 동작 뒤에는 앱이 다시 받는다)
     found = {**({"q": q, "hits": {str(k): v for k, v in hits.items()}} if q else {}), "topics": [TOPIC]}
     if archive:
         return {"v": view.VIEW_VERSION, "title": "보관함",
@@ -152,5 +152,5 @@ def start(ctx: UiContext, body: dict) -> dict:
         raise view.CommandError("세션 엔진이 꺼져 있어요", 503) from None
     except EngineError as e:
         raise view.CommandError(e.detail, 409 if e.code == "command_conflict" else 400) from None
-    ctx.invalidate(TOPIC)
+    ctx.invalidate(*scope_topics(SCOPE))
     return {"session": {"id": s["id"]}, **({"again": True} if s.get("again") else {})}

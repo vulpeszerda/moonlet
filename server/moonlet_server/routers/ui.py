@@ -15,7 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, 
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, StringConstraints
 
-from .. import cc
+from .. import cc, chat_routes
 from ..catalog import FEATURES_BY_KEY, OWNER_FEATURES_BY_KEY, TF_FEATURE
 from ..deps import CurrentUser, SessionDep
 from ..releases import PLATFORMS
@@ -59,8 +59,14 @@ UiVersion = Annotated[int, Header(alias="X-Moonlet-UI")]
 
 
 def _resolve(body: ScreenRequest, request: Request) -> None:
-    """새 앱 안 주소의 경로(`griffin/12`)를 서버 화면 route·params로 푼다 — 새 주소를 모르는 옛 앱도 그 화면이 열린다(LEADER-661)."""
-    body.route, body.params = links.resolve(body.route, body.params, request.app.state.settings.cc_tf_node)
+    """새 앱 안 주소의 경로(`griffin/12`)를 서버 화면 route·params로 푼다 — 새 주소를 모르는 옛 앱도 그 화면이 열린다(LEADER-661).
+    공통 대화 화면의 새 이름(`chat/…`, LEADER-936)은 등록된 이름(`admin.cc/…`)으로 — 같은 화면·같은 권한·같은 이용 기록 이름."""
+    body.route, body.params = links.resolve(chat_routes.incoming(body.route), body.params, request.app.state.settings.cc_tf_node)
+
+
+def _scoped(ctx: UiContext) -> bool:
+    """노바·tf 모듈 대화 화면(소속 params)인가 — 그 화면이 내보내는 경로는 새 이름을 아는 앱에 새 이름으로(chat_routes.retarget)."""
+    return ctx.params.get("scope") in chat_routes.SCOPED
 
 
 def _context(body: ScreenRequest, user, session, request: Request, version: int) -> UiContext:
@@ -139,7 +145,11 @@ def get_screen(
     # 이용 기록 미들웨어가 이 요청을 `request` 대신 화면 열기로 남긴다(params 값은 남기지 않는다).
     request.state.usage = ("screen", body.route, None)
     started = time.perf_counter()
-    out = downgrade(_render(_context(body, user, session, request, version)), version)
+    ctx = _context(body, user, session, request, version)
+    out = _render(ctx)
+    if _scoped(ctx):
+        out = chat_routes.retarget(out, version)
+    out = downgrade(out, version)
     built = time.perf_counter() - started
     full, same = out, 0
     if version >= DELTA_RENDERER:
@@ -195,4 +205,6 @@ async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep
     if ctx.invalidated:
         await request.app.state.hub.broadcast({"type": "ui", "topics": sorted(ctx.invalidated)})
         cc.touch(request.app, ctx.invalidated)  # 그리핀 목록이 바뀌었으면 새 앱 저장소에 cc 이벤트로(DV-922 2단계)
+    if _scoped(ctx):
+        effects = chat_routes.retarget(effects, version)
     return {"effects": _mark_renders(downgrade_effects(effects, version), version)}

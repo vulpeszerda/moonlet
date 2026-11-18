@@ -69,6 +69,37 @@ flowchart TB
 옛 `admin.cc/…`와 같은 화면으로 받는다(`CHAT_ROUTE_ALIASES`, 렌더러 31). 옛 이름·딥링크 `moonlet://griffin/<번호>`·알림 열기는 그대로 받는다.
 그리핀만 쓰는 화면(`admin.cc/repo`·`admin.cc/repos`·`admin.cc/schedule*`)은 새 이름이 없다.
 
+### 경로·주제 이름(LEADER-936 2단계 — 서버)
+
+노바·tf 모듈 대화가 그리핀 경로·주제를 빌리지 않게, 서버가 공통 이름을 보낸다(`server/moonlet_server/chat_routes.py`).
+
+| 무엇 | 전 | 후 | 누구에게 |
+|---|---|---|---|
+| 노바·tf 모듈 대화가 내보내는 경로(목록 줄·[+ 새 대화]·보관함·대화 ⋮·모델·제목 바꾸기 …) | `admin.cc`·`admin.cc/…` | `chat`·`chat/…`(위 열 개) | 요청한 앱의 렌더러가 31 이상일 때만. 30 이하·헤더 없는 앱은 옛 이름 |
+| tf 모듈 화면 ⋮ "이 모듈과 대화하기" | `admin.cc`·`admin.cc/new` | `chat`·`chat/new` | 같음 |
+| 앱 노바 버튼(`NOVA_NEW_ROUTE`) | `admin.cc/new` | `chat/new` | 이 변경이 든 앱 |
+| 소속 목록 주제 | `admin.cc:scope:<소속>` | `chat:scope:<소속>` | 화면 데이터는 새 이름만. 알릴 때는 두 이름 다(`cc.scope_topics`) |
+
+- **받기**: 서버는 새 이름을 등록된 이름(`admin.cc/…`)으로 풀어 같은 화면·같은 권한으로 본다(`/api/ui/screen`·`/api/ui/action`·`/api/cc/page`).
+- **렌더러 번호**: 앱은 모든 요청에 `X-Moonlet-UI`를 싣는다(이 변경부터 — 그 전 앱은 `/api/cc/…`에 싣지 않아 옛 이름을 받는다).
+- **그리핀**: 자기 메뉴 키 이름(`admin.cc/…`)을 그대로 쓴다. 그리핀이 공통 대화 위의 플러그인 하나이기 때문이다.
+- **그대로 둔 것**: 대화 하나의 주제 `admin.cc:s:<번호>`(그리핀·노바·tf가 함께 쓰는 세션 번호 주제 — 바꿔도 하는 일이 같고 알림 경로·시험이 많이 묶여 있다),
+  노바 대상(target) = 메뉴 키 `admin.cc`(엔진 표 9에 저장된 값이라 바꾸면 운영 DB 데이터 변경), 딥링크 `moonlet://griffin/<번호>`·알림이 여는 `admin.cc/session`(그리핀 대화).
+- **이용 기록**: 서버 기록(`screen`·`action`)은 풀린 이름(`admin.cc/…`)으로 남아 집계가 끊기지 않는다. 앱이 보내는 기록(`screen_time`·`client_error`)의 화면 이름은
+  렌더러 31 이상 앱의 노바·tf 모듈 대화에서 `chat/…`가 된다 — 둘을 함께 세려면 `chat_routes.ALIASES`로 묶는다.
+- **별칭 걷기**: 옛 경로 이름은 그리핀이 계속 쓰므로 걷지 않는다. 노바·tf 모듈 대화의 옛 이름 보내기(30 이하 앱용)는 30 이하 앱이 이용 기록에서 사라지면 걷는다.
+  옛 주제 `admin.cc:scope:<소속>` 알림은 이 배포 다음 서버 배포 때 걷어도 된다(배포 전에 받은 화면이 한 번 다시 받으면 새 이름을 든다).
+
+### 이름 — 엔진은 `cc`를 그대로 둔다(Leader 결정, LEADER-936)
+
+`ccengine` = 공통 대화 엔진이다. 이름은 처음 그리핀(Claude Code)에서 시작한 흔적이다. 아래 이유로 바꾸지 않는다.
+- 엔진 표 이름(`cc_sessions` 등 `cc_*`): 바꾸면 기존 표 변경이라 사람 승인이 필요하다.
+- launchd 라벨 `com.stellaforge.moonlet.ccengine`: 운영 설정 변경이라 역시 승인이 필요하다.
+- 패키지 경로 `server/moonlet_server/ccengine/`: 배포 때 엔진 재시작 판정(UP-188)·DV `dvops.py server-deploy`가 이 경로로 엔진 변경을 가린다.
+- 엔진 HTTP `/v1/*`, 서버 창구 `/api/cc/…`도 그대로다. 얻는 것은 이름뿐이다.
+서버 모듈 `cc.py`·`cc_view.py`·`ui/screens/cc.py`·`routers/cc.py`도 같은 `cc`(엔진 이름)를 따른 것이라 파일 이름은 그대로 두었다 —
+`cc_view.py`는 공통 대화 화면 데이터와 그리핀만 쓰는 데이터(레포·예약)가 섞여 있어, 나누는 일은 다른 플러그인이 그리핀 데이터를 잘못 쓰는 일이 생기면 한다.
+
 플러그인은 **서버 안 등록형**이다. `chat_plugins.PLUGINS`에 한 줄 더하면 된다. 동적 로딩·외부 배포는 하지 않는다(쓸 곳이 없다).
 
 ## 세션 소속(scope)
@@ -80,7 +111,7 @@ flowchart TB
   - 그래서 그리핀 홈·최근 대화·질문 뱃지·세션 목록·tf 연결·옆 세션(peers)은 고치지 않아도 griffin 소속만 센다.
   - 엔진 상태(`/v1/health`의 도는 턴 수)는 소속과 상관없이 모두 센다 — 배포 때 "도는 턴 0" 확인이 다른 소속 대화를 놓치지 않는다.
 - 세션 만들기(`POST /v1/sessions`)는 griffin 밖 소속이면 소속과 하네스를 함께 받는다(3단계). 하네스 없이 소속만 오면 거절한다 — 소속만 붙이고 그리핀 하네스로 도는 세션이 생기면 화면 권한과 실행 권한이 어긋난다.
-- 이벤트 흐름(`/v1/events`)의 줄은 griffin 밖 소속이면 `scope`를 싣는다. 서버는 그 줄을 그리핀 목록 주제·그리핀 알림에 넣지 않고, 그 대화와 그 소속 목록(`admin.cc:scope:<소속>`)만 갱신한다.
+- 이벤트 흐름(`/v1/events`)의 줄은 griffin 밖 소속이면 `scope`를 싣는다. 서버는 그 줄을 그리핀 목록 주제·그리핀 알림에 넣지 않고, 그 대화와 그 소속 목록(`chat:scope:<소속>`, LEADER-936 전에는 `admin.cc:scope:<소속>`)만 갱신한다.
 
 ```mermaid
 flowchart LR

@@ -17,7 +17,7 @@ from typing import Any
 
 from . import cc_view as view
 from . import nova_packs
-from .cc import EngineError, EngineOff, scope_topic, session_summary
+from .cc import EngineError, EngineOff, scope_topic, scope_topics, session_summary
 from .chat_plugins import Harness
 from .ui.registry import UiContext, UiError
 from .ui.screens import cc as ui
@@ -181,5 +181,5 @@ def start(ctx: UiContext, body: dict) -> dict:
     except EngineError as e:
         raise view.CommandError(e.detail, 409 if e.code == "command_conflict" else 400) from None
     _DRAFTS.pop((ctx.user.id, p.menu), None)  # 보냈으니 고른 것은 잊는다(그리핀 start와 같다)
-    ctx.invalidate(TOPIC)
+    ctx.invalidate(*scope_topics(SCOPE))
     return {"session": {"id": s["id"]}, **({"again": True} if s.get("again") else {})}

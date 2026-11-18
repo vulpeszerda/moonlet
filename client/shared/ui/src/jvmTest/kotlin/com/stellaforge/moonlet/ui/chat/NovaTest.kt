@@ -150,7 +150,7 @@ class NovaTest {
                 shown[mode] = slot.filter { it.alpha > 0.99f && (it.red - it.blue).let { d -> kotlin.math.abs(d) > 0.25f } }
                 // 누르면 그리핀 노바 새 대화(늘 새 대화 — 대화는 첫 메시지 때 생긴다)
                 s.tap(W - 4 - 48 - 24f, BAR / 2f)
-                assertEquals(listOf("admin.cc/new" to mapOf("scope" to "nova", "target" to "admin.cc")), opened, "$mode: 노바 새 대화를 연다")
+                assertEquals(listOf("chat/new" to mapOf("scope" to "nova", "target" to "admin.cc")), opened, "$mode: 노바 새 대화를 연다(공통 이름, LEADER-936)")
             }
         }
         // 테마로 물들이지 않는다: 라이트·다크에서 문양 한가운데 줄의 색이 같다(바탕과 섞인 가장자리 말고 속이 찬 픽셀)

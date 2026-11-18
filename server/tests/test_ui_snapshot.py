@@ -552,30 +552,30 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         if name in SCENE_BOARDS:
             (bin_dir / "data.json").write_text(kept)
         if natives is not None and route == "admin.cc/session":
-            natives[name] = client.get(f"/api/cc/sessions/{params['s']}", headers=owner).json()
+            natives[name] = client.get(f"/api/cc/sessions/{params['s']}", headers=owner | ui).json()  # 앱은 모든 요청에 렌더러 번호를 싣는다
         if natives is not None and route in NATIVE_LISTS and (route != "admin.cc/repo" or params):
             where = {k: params[k] for k in ("r", "b") if k in params} | ({"archive": 1} if route == "admin.cc/archive" else {}) | {"v": cc_view.HOME_REPO_SHEET_VERSION}
-            natives[f"list/{name}"] = client.get("/api/cc/list", params=where, headers=owner).json()
+            natives[f"list/{name}"] = client.get("/api/cc/list", params=where, headers=owner | ui).json()
             if route != "admin.cc/archive":  # 같은 장면을 새 앱 길로(DV-928): 저장소 데이터로 앱이 줄 글을 만든다 — 앱이 griffin/store/에서 같은 그림으로 그린다
                 natives[f"store/{name}"] = {"now": time.time(), "params": {k: str(v) for k, v in where.items() if k in ("r", "b")},
                                             "state": client.get("/api/cc/state", headers=owner).json()}
         if natives is not None and route == "admin.cc/new":  # 새 세션(DV-804) — 데이터는 GET /api/cc/new, 앱이 griffin/new/에서 그린다
-            natives[f"new/{name}"] = client.get("/api/cc/new", params=params | {"v": cc_view.NEW_REPO_LINE_VERSION}, headers=owner).json()
+            natives[f"new/{name}"] = client.get("/api/cc/new", params=params | {"v": cc_view.NEW_REPO_LINE_VERSION}, headers=owner | ui).json()
             if "b" not in params:  # 같은 장면을 새 앱 길로(DV-924): 저장소 데이터 + 고른 레포 브랜치 칩 — 앱이 griffin/app/에서 그린다
                 state = client.get("/api/cc/state", headers=owner).json()
                 rid = params.get("r") or (state["repos"] or [{"id": None}])[0]["id"]
                 natives[f"app/{name}"] = {"params": params, "state": state,
                                           "git": rid and client.get(f"/api/cc/repos/{rid}/git", headers=owner).json()}
         if natives is not None and route in cc_view.PAGES:  # 작은 화면(DV-804) — GET /api/cc/page, 앱이 griffin/page/에서 그린다
-            natives[f"page/{name}"] = client.get("/api/cc/page", params={"route": route, **params}, headers=owner).json() | {"route": route}
+            natives[f"page/{name}"] = client.get("/api/cc/page", params={"route": route, **params}, headers=owner | ui).json() | {"route": route}
     client.app.state.cc.off = False
     if natives is not None:  # tf 모듈 대화(#571 3단계, UX-184 A-1·A-2·A-3) — tf 스택의 그리핀 화면: 목록 · 새 대화 · 대화(쉼·답하는 중)
         client.app.state.cc.scoped_ = list(TF_CHATS)
         tfp = {"scope": "tf_module", "target": TF_MODULE_TARGET}
-        natives["list/tf-module-chat-list"] = client.get("/api/cc/list", params=tfp | {"v": cc_view.HOME_REPO_SHEET_VERSION}, headers=owner).json()
-        natives["new/tf-module-chat-new"] = client.get("/api/cc/new", params=tfp, headers=owner).json()
-        natives["tf-module-chat"] = client.get("/api/cc/sessions/32", headers=owner).json()
-        natives["tf-module-chat-running"] = client.get("/api/cc/sessions/31", headers=owner).json()
+        natives["list/tf-module-chat-list"] = client.get("/api/cc/list", params=tfp | {"v": cc_view.HOME_REPO_SHEET_VERSION}, headers=owner | ui).json()
+        natives["new/tf-module-chat-new"] = client.get("/api/cc/new", params=tfp, headers=owner | ui).json()
+        natives["tf-module-chat"] = client.get("/api/cc/sessions/32", headers=owner | ui).json()
+        natives["tf-module-chat-running"] = client.get("/api/cc/sessions/31", headers=owner | ui).json()
         client.app.state.cc.scoped_ = []
     # admin-cc-queued에서 둘째 대기 글 [취소](LEADER-700): 남은 둘은 그대로, 거둔 글은 쓰던 글 뒤에 줄을 바꿔 입력창으로
     r = client.post("/api/ui/action", headers=owner | ui, json={"route": "admin.cc/session", "params": {"s": "5"},

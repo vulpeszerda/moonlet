@@ -118,33 +118,21 @@ class MoonletApi(
     // ---- 인증 ----
     suspend fun serverConfig(): ServerConfig = call(HttpMethod.Get, "api/config", auth = false)
 
-    // 로그인 응답·/me의 메뉴 목록은 렌더러 버전에 따라 다르다(28부터 'Claude'는 'AI 사용량' 안 화면 — UP-262). 그래서 SDUI와 같은 헤더를 싣는다.
+    // 로그인 응답·/me의 메뉴 목록은 렌더러 버전에 따라 다르다(28부터 'Claude'는 'AI 사용량' 안 화면 — UP-262). 렌더러 헤더는 request()가 모든 요청에 싣는다.
     internal suspend fun loginWithGoogle(idToken: String): LoginResponse =
-        call(HttpMethod.Post, "api/auth/google", auth = false) {
-            header(UI_VERSION_HEADER, UI_RENDERER_VERSION)
-            setBody(GoogleLoginRequest(idToken))
-        }
+        call(HttpMethod.Post, "api/auth/google", auth = false) { setBody(GoogleLoginRequest(idToken)) }
 
     internal suspend fun loginDev(email: String): LoginResponse =
-        call(HttpMethod.Post, "api/auth/dev", auth = false) {
-            header(UI_VERSION_HEADER, UI_RENDERER_VERSION)
-            setBody(DevLoginRequest(email))
-        }
+        call(HttpMethod.Post, "api/auth/dev", auth = false) { setBody(DevLoginRequest(email)) }
 
-    suspend fun me(): Me = call(HttpMethod.Get, "api/me") { header(UI_VERSION_HEADER, UI_RENDERER_VERSION) }
+    suspend fun me(): Me = call(HttpMethod.Get, "api/me")
 
     // ---- 서버 정의 화면(SDUI) ----
     internal suspend fun uiScreen(request: UiScreenRequest): UiScreen =
-        call(HttpMethod.Post, "api/ui/screen") {
-            header(UI_VERSION_HEADER, UI_RENDERER_VERSION)
-            setBody(request)
-        }
+        call(HttpMethod.Post, "api/ui/screen") { setBody(request) }
 
     internal suspend fun uiAction(request: UiActionRequest): UiActionResult =
-        call(HttpMethod.Post, "api/ui/action") {
-            header(UI_VERSION_HEADER, UI_RENDERER_VERSION)
-            setBody(request)
-        }
+        call(HttpMethod.Post, "api/ui/action") { setBody(request) }
 
     suspend fun menuBadges(): MenuBadges = call(HttpMethod.Get, "api/ui/badges")
 
@@ -310,6 +298,8 @@ class MoonletApi(
         contentType(ContentType.Application.Json)
         if (route.isLan(base)) timeout { connectTimeoutMillis = ServerRoute.LAN_CONNECT_TIMEOUT_MS }
         token?.let { bearerAuth(it) }
+        // 렌더러 번호는 모든 요청에 — SDUI·로그인·/me만이 아니라 대화 데이터(api/cc/…)도 이 번호로 경로 이름(chat/… 또는 admin.cc/…)을 고른다(LEADER-936)
+        header(UI_VERSION_HEADER, UI_RENDERER_VERSION)
         clientInfo?.let { header(CLIENT_HEADER, it) }
         releaseKey?.let { header(RELEASE_HEADER, it) }
         block()
