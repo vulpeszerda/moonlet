@@ -113,7 +113,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 토스트 | 기본·실행 취소 | 액션 결과 | 명령 `toast` | `UndoSnackbar` |
 | 드롭다운 메뉴 | — | 그리핀 대화·목록 우클릭 | — | `MoonletDropdownMenu` |
 | 노바 문양 `NovaGlyph` | 24dp · Amazon Nova 로고 그대로(LEADER-919 — LobeHub `@lobehub/icons-static-svg` `icons/nova-color.svg`의 패스·색) · 그라데이션 하나(오른아래 `#FF6200` → 0.399 `#E433FF` → 0.96 `#6842FF` 왼위, `NovaGradientStops`) · **테마로 물들이지 않음**(라이트·다크 같은 색, `Image`로 그린다) · 빛·반짝임 없음(UP-271 E0) · 앱 바 바탕 넷(라이트·다크 × 맨 위·스크롤됨)에서 로고 끝 색 3:1 이상(`NovaTest`) | 노바 버튼 · 노바 대화 앱 바 제목 앞(`ScreenScaffold(titleIcon=)`, 서버 데이터 `glyph: "nova"`) | — (서버 `glyph` 이름만) | `components/Nova.kt` `NovaGlyph`·`NovaMark` |
-| 노바 버튼 `NovaButton(menu, onOpen)` | 앱 바 아이콘 버튼(문양 24dp · 누름 48dp, 다른 앱 바 아이콘과 같은 상태 표현) · contentDescription "노바에게 묻기" · 누르면 늘 그 메뉴의 노바 새 대화(`admin.cc/new?scope=nova&target=<메뉴 키>`) · 노출 토글 없음 — 메뉴가 자기 앱 바 [⋮] 바로 왼쪽에 직접 넣는다(UP-255) | 그리핀 홈(`admin.cc`) | — | `components/Nova.kt` `NovaButton` |
+| 노바 버튼 `NovaButton(menu, onOpen)` | 앱 바 아이콘 버튼(문양 24dp · 누름 48dp, 다른 앱 바 아이콘과 같은 상태 표현) · contentDescription "노바에게 묻기" · 누르면 늘 그 메뉴의 노바 새 대화(`chat/new?scope=nova&target=<메뉴 키>`) · 노출 토글 없음 — 메뉴가 자기 앱 바 [⋮] 바로 왼쪽에 직접 넣는다(UP-255) | 그리핀 홈(`admin.cc`) | — | `components/Nova.kt` `NovaButton` |
 
 ### 층 나누기(바탕 · 카드 · 바) — moonlet #181, 집주인 결정 UP-166
 선 대신 바탕/카드 명암과 '띄움'으로 층을 나눈다.

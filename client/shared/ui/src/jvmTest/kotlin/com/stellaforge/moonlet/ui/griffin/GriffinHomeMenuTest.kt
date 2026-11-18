@@ -201,7 +201,7 @@ class GriffinHomeMenuTest {
             s.tap(W - 120f, BAR / 2f)
             assertTrue(opened.isEmpty() && s.pixels().contentEquals(plain), "상단 바 아이콘은 [노바] [⋮] 둘뿐")
             s.tap(W - 72f, BAR / 2f)
-            assertEquals(listOf("admin.cc/new" to mapOf("scope" to "nova", "target" to "admin.cc")), opened, "[⋮] 왼쪽은 노바")
+            assertEquals(listOf("chat/new" to mapOf("scope" to "nova", "target" to "admin.cc")), opened, "[⋮] 왼쪽은 노바")
             opened.clear()
             s.frames(60) // 노바 버튼 물결이 사라진 뒤 [⋮] 시트를 견준다
             // 오른쪽 아래 [+ 레포 추가] → 레포 관리(add=1)

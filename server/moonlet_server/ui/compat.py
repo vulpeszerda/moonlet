@@ -57,6 +57,9 @@ USAGE_RENDERER = 28
 # 렌더러 30: composer style="answer"(답하기 입력창 — 칩·질문·[+] 첨부·X, LEADER-920 안 B). 낮출 것은 없다 — tf 결정 화면이
 # 이 값 이상 앱에만 이 입력창을 쓰고, 29 이하 앱에는 지금의 본문 안 답하기 카드를 그린다.
 ANSWER_RENDERER = 30
+# 렌더러 31: 공통 대화 화면의 새 경로 이름 `chat/…`(LEADER-936). 낮출 것은 없다 — 노바·tf 모듈 대화가 이 값 이상 앱에만 새 이름을 보내고,
+# 30 이하 앱에는 옛 `admin.cc/…`를 보낸다(chat_routes.py). 서버는 두 이름을 모두 받는다.
+CHAT_NAMES_RENDERER = 31
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 

@@ -209,7 +209,7 @@ def test_watcher_and_busy_count_treat_nova_like_other_scoped_chats():
 
     w = cc.CcWatcher(Settings(_env_file=None), db=None, hub=None, push=_FakePush())
     w.handle({"type": "event", "seq": 1, "session": 41, "kind": "turn_end", "scope": "nova", "data": {"status": "ok", "result": "답"}})
-    assert w.pending == {cc.session_topic(41), cc.scope_topic("nova")} and w.notices == {}
+    assert w.pending == {cc.session_topic(41), *cc.scope_topics("nova")} and w.notices == {}
     seen = []
 
     class Eng:

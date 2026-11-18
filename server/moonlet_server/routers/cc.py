@@ -28,11 +28,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from .. import cc, cc_view, nova, tf_chat
+from .. import cc, cc_view, chat_plugins, chat_routes, nova, tf_chat
 from ..deps import CurrentUser, SessionDep
 from ..models import User, UserStatus
 from ..ui import delta
 from ..ui.registry import UiError
+from ..ui.screens import cc as ui
 
 router = APIRouter(prefix="/api/cc", tags=["cc"])
 # 그리핀 메뉴 밖 소속(#571)의 목록·새 대화·열기: tf 모듈 대화(tf_chat) · 노바(nova, LEADER-889). 그 밖의 소속은 cc_view.only_griffin이 거절한다
@@ -100,6 +101,34 @@ def _owner(user: User) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "집주인만 쓸 수 있습니다")
 
 
+def _renderer(request: Request) -> int:
+    """앱 렌더러 번호(X-Moonlet-UI). 이 길에 헤더를 싣지 않는 옛 앱은 1 — 옛 경로 이름을 받는다(LEADER-936)."""
+    try:
+        return int(request.headers.get("X-Moonlet-UI") or 1)
+    except ValueError:
+        return 1
+
+
+def _scoped_session(ctx, sid: int) -> bool:
+    """방금 그린(또는 앞서 그린) 대화가 노바·tf 모듈 대화인가 — 엔진을 다시 부르지 않고 그 화면이 기억한 세션 값으로 본다.
+    기억이 없으면 아니라고 본다(옛 이름을 보낸다 — 앱은 두 이름 모두 받는다)."""
+    info = (ui._recall(ctx, sid) or {}).get("info") or {}
+    return chat_plugins.scope_of(info.get("session") or {}) in chat_routes.SCOPED
+
+
+def _scoped_page(ctx) -> bool:
+    """작은 화면이 노바·tf 모듈 대화 것인가 — params의 소속, 또는 세션(s)이면 그 대화."""
+    if ctx.params.get("scope") in chat_routes.SCOPED:
+        return True
+    s = ctx.params.get("s", "")
+    return s.isdigit() and _scoped_session(ctx, int(s))
+
+
+def _names(out: Any, request: Request, scoped: bool) -> Any:
+    """노바·tf 모듈 대화 데이터 안의 경로를 새 이름을 아는 앱에 새 이름(chat/…)으로(chat_routes.retarget)."""
+    return chat_routes.retarget(out, _renderer(request)) if scoped else out
+
+
 async def _announce(request: Request, ctx) -> None:
     """화면·동작이 바꾼 주제(읽음 표시·세션 목록 등)를 웹소켓으로 알린다 — SDUI 라우터와 같이(routers/ui.py)."""
     for job in ctx.after:
@@ -125,7 +154,7 @@ async def session_list(user: CurrentUser, session: SessionDep, request: Request,
     request.state.usage = ("screen", ctx.route, "native")
     try:
         if scope in SCOPED:
-            return await run_in_threadpool(SCOPED[scope].sessions, ctx, target, archive, q)
+            return _names(await run_in_threadpool(SCOPED[scope].sessions, ctx, target, archive, q), request, True)
         cc_view.only_griffin(scope)
         if archive:
             return await run_in_threadpool(cc_view.archived, ctx, r, b, q)
@@ -151,7 +180,7 @@ async def new_session(user: CurrentUser, session: SessionDep, request: Request, 
     request.state.usage = ("screen", cc_view.NEW_ROUTE, "native")
     try:
         if scope in SCOPED:
-            return await run_in_threadpool(SCOPED[scope].new, ctx, target)
+            return _names(await run_in_threadpool(SCOPED[scope].new, ctx, target), request, True)
         cc_view.only_griffin(scope)
         return await run_in_threadpool(cc_view.new_view, ctx, v >= cc_view.NEW_REPO_LINE_VERSION)
     except UiError as e:
@@ -280,13 +309,14 @@ async def small_page(user: CurrentUser, session: SessionDep, request: Request, r
     """그리핀 알파의 작은 화면 데이터(DV-804, cc_view.PAGES — 제목 바꾸기·세션 보관·레포 관리·세션 메뉴).
     route 밖의 쿼리는 그 화면의 params다. 모르는 route는 404 — 앱은 SDUI로 그린다. 동작은 그 route의 SDUI 액션을 그대로 쓴다."""
     _owner(user)
+    route = chat_routes.incoming(route)  # 새 이름(chat/rename 등)도 같은 화면(LEADER-936)
     if route not in cc_view.PAGES:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "네이티브로 그리지 않는 화면이에요")
     params = {k: v for k, v in request.query_params.items() if k != "route"}
     ctx = cc_view.page_context(user, session, request.app, route, params)
     request.state.usage = ("screen", route, "native")
     try:
-        return await run_in_threadpool(cc_view.page_view, ctx)
+        return _names(await run_in_threadpool(cc_view.page_view, ctx), request, _scoped_page(ctx))
     except UiError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 
@@ -302,13 +332,14 @@ class PageForm(BaseModel):
 async def small_page_form(body: PageForm, user: CurrentUser, session: SessionDep, request: Request) -> dict:
     """작은 화면을 지금 칸 값(form)으로 다시 그린 데이터(DV-804 — 예약 폼의 칩을 고를 때, SDUI 액션 preview와 같다). 읽기만 한다."""
     _owner(user)
-    if body.route not in cc_view.PAGES:
+    route = chat_routes.incoming(body.route)
+    if route not in cc_view.PAGES:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "네이티브로 그리지 않는 화면이에요")
-    ctx = cc_view.page_context(user, session, request.app, body.route, body.params)
+    ctx = cc_view.page_context(user, session, request.app, route, body.params)
     ctx.form, ctx.args = body.form, body.args
-    request.state.usage = ("screen", body.route, "native")
+    request.state.usage = ("screen", route, "native")
     try:
-        return await run_in_threadpool(cc_view.page_view, ctx)
+        return _names(await run_in_threadpool(cc_view.page_view, ctx), request, _scoped_page(ctx))
     except UiError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 
@@ -330,7 +361,7 @@ async def session_view(sid: int, user: CurrentUser, session: SessionDep, request
     except UiError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
     await _announce(request, ctx)
-    return out
+    return _names(out, request, _scoped_session(ctx, sid))
 
 
 @router.post("/sessions/{sid}/op/{name}")
@@ -346,4 +377,4 @@ async def session_op(sid: int, name: str, body: OpRequest, user: CurrentUser, se
         session.rollback()
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
     await _announce(request, ctx)
-    return out
+    return _names(out, request, _scoped_session(ctx, sid))

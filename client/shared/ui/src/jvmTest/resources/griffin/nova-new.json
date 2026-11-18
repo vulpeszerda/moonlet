@@ -118,6 +118,6 @@
   "target": "admin.cc"
  },
  "topics": [
-  "admin.cc:scope:nova"
+  "chat:scope:nova"
  ]
 }

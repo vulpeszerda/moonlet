@@ -61,8 +61,8 @@ fun NovaMark(modifier: Modifier = Modifier, size: Dp = 24.dp) {
 /** 서버 화면 데이터의 문양 이름(`glyph`) → 앱 바 제목 앞 문양. 모르는 이름은 null(그리지 않는다). */
 fun glyphNamed(name: String?): ImageVector? = if (name == "nova") NovaGlyph else null
 
-/** 노바 새 대화를 여는 route(그리핀 새 대화 화면을 그대로 쓴다 — 소속 nova · 대상 = 메뉴 키). */
-const val NOVA_NEW_ROUTE = "admin.cc/new"
+/** 노바 새 대화를 여는 route(공통 새 대화 화면 `chat/new` — 소속 nova · 대상 = 메뉴 키). 그리핀 경로(admin.cc/new)를 빌리지 않는다(LEADER-936). */
+const val NOVA_NEW_ROUTE = "chat/new"
 
 /** 노바 새 대화의 params. */
 fun novaParams(menu: String): Map<String, String> = mapOf("scope" to "nova", "target" to menu)

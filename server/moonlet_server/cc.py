@@ -36,9 +36,19 @@ def session_topic(sid: int | str) -> str:
     return f"{TOPIC}:s:{sid}"
 
 
+CHAT_TOPIC = "chat"  # 공통 대화 주제 접두어(LEADER-936) — 그리핀 메뉴 키 admin.cc를 빌리지 않는다
+
+
 def scope_topic(scope: str) -> str:
-    """griffin 밖 소속(#571)의 대화 목록 주제 — 그 소속 세션의 이벤트가 오면 갱신한다(그리핀 목록 주제 admin.cc와 따로)."""
-    return f"{TOPIC}:scope:{scope}"
+    """griffin 밖 소속(#571)의 대화 목록 주제 — 그 소속 세션의 이벤트가 오면 갱신한다(그리핀 목록 주제 admin.cc와 따로).
+    화면 데이터는 이 이름만 싣는다. 앱은 받은 topics로 알림을 거르므로 옛 앱도 다음에 화면을 받으면 이 이름을 본다."""
+    return f"{CHAT_TOPIC}:scope:{scope}"
+
+
+def scope_topics(scope: str) -> tuple[str, str]:
+    """알릴 때는 새 이름과 옛 이름(`admin.cc:scope:<소속>`)을 함께 — 이 서버가 뜨기 전에 받아 둔 화면도 갱신되게.
+    그 화면은 한 번 다시 받으면 새 이름을 들고 있으니, 옛 이름은 이 배포 다음 서버 배포 때 걷어도 된다."""
+    return scope_topic(scope), f"{TOPIC}:scope:{scope}"
 
 
 # 앱 그리핀 저장소(GriffinData)가 드는 열린 세션 요약(DV-922 2단계). 목록 줄 글은 앱이 이 값으로 만든다(Kotlin GriffinRows —
@@ -434,7 +444,7 @@ class CcWatcher:
         elif kind == "event":
             self.last = max(self.last or 0, int(msg.get("seq") or 0))
             if msg.get("scope"):  # griffin 밖 소속(#571): 그 대화·그 소속 목록만 갱신 — 그리핀 목록·홈·뱃지·그리핀 알림에는 넣지 않는다
-                self.pending.update({session_topic(msg.get("session")), scope_topic(msg["scope"])})
+                self.pending.update({session_topic(msg.get("session")), *scope_topics(msg["scope"])})
                 return
             self.pending.update({TOPIC, session_topic(msg.get("session"))})
             if self.push is not None and (payload := notice_payload(msg)):
