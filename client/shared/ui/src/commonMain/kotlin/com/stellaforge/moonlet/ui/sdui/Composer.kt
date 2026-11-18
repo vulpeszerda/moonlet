@@ -1099,7 +1099,7 @@ internal const val VIDEO_HINT = "AI는 동영상을 못 봐요 — 볼 곳을 �
 /**
  * 결정 답하기 입력창(LEADER-920 안 B). SDUI composer style="answer"([SduiAnswerComposer] — tf 결정 화면)와 네이티브 그리핀(결정)이 같이 쓴다.
  * 위에서부터: 머리 줄(주 색 12sp 굵게 [label] + 굵은 14sp [question] 두 줄까지 · 오른쪽 32dp X = [onClose], 보통 입력창으로) ·
- * 칩 줄([chips] — 줄바꿈, 32dp, 13sp 굵게 주 색 글자, line 1dp 테두리, 추천만 accent_soft 바탕 + accent 테두리 + " · 추천") ·
+ * 칩 줄([chips] — 줄바꿈, 32dp, 13sp 굵게 주 색 글자, text_muted 1dp 테두리, 추천만 accent_soft 바탕 + accent 테두리 + " · 추천") ·
  * 붙인 파일 줄 · 동영상 안내 · [+](그림·동영상) 글 칸 ↑. ↑([onFree])는 글이나 첨부가 있으면 켜진다 — 칩 없이 보낸 답("다른 방향").
  * 바깥은 보통 입력창과 같은 떠 있는 둥근 면(라이트 흰색 · 다크 입력창 면) — 노란 면은 쓰지 않는다.
  * [onAdd]가 null이면 [+]가 없다. 고를 때 [max]개·동영상 [ANSWER_VIDEO_MAX]를 넘는 것은 받지 않고 이유를 한 줄 보인다.
@@ -1165,7 +1165,8 @@ internal fun DecisionComposer(
                     val pill = RoundedCornerShape(16.dp)
                     Box(Modifier.height(32.dp).clip(pill)
                         .background(if (ch.recommended) c.accentSoft else c.surfaceRaised)
-                        .border(1.dp, if (ch.recommended) c.accent else c.line, pill)
+                        // 보통 칩 테두리는 text_muted — line은 입력창 면 위 1.36:1(다크 1.08:1)이라 3:1을 못 넘음(UX 판정, DV-1211 note 16).
+                        .border(1.dp, if (ch.recommended) c.accent else c.textMuted, pill)
                         .clickable(enabled = !sending && !busy, onClick = ch.onClick)
                         .padding(horizontal = Space.MD).testTag(if (ch.recommended) "answer-chip-recommended" else "answer-chip"),
                         contentAlignment = Alignment.Center) {
