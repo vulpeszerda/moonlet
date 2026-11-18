@@ -36,3 +36,12 @@ def test_tests_never_read_real_dsn(tmp_path, monkeypatch):
     assert crash_report.init_sentry(Settings(_env_file=env)) is False
     assert crash_report.init_sentry(Settings()) is False
     assert calls == []
+
+
+def test_importing_app_leaves_sentry_off():
+    # #717: main.py는 import될 때 create_app()으로 Sentry를 켠다 — 시험을 모을 때 켜지면 모든 시험 예외가 운영으로 간다.
+    import sentry_sdk
+
+    import moonlet_server.main  # noqa: F401
+
+    assert not sentry_sdk.get_client().is_active()

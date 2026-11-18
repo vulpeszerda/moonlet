@@ -1,4 +1,11 @@
+import os
+
 import pytest
+
+# server/.env(운영 server.env로의 symlink)·비밀 저장소에는 진짜 Sentry DSN이 있다. 시험이 일부러 낸 예외가 운영 Sentry에
+# production으로 쌓이지 않게 DSN을 비운다(#717). fixture가 아니라 여기서 하는 까닭: main.py가 import될 때(시험을 모을 때)
+# `app = create_app()`로 Sentry를 켜서 fixture보다 먼저다. env가 .env·저장소보다 앞선다. 연동 시험은 test_crash_report.py.
+os.environ["MOONLET_SENTRY_DSN"] = ""
 
 
 @pytest.fixture(autouse=True)
@@ -22,13 +29,6 @@ def _no_real_cc_engine(monkeypatch, tmp_path):
 def _no_real_vault(monkeypatch, tmp_path):
     # 이 맥에는 진짜 비밀 토큰 저장소(~/.secrets/vault.json)가 있다. 시험이 읽거나 쓰지 않게 임시 폴더를 가리킨다.
     monkeypatch.setenv("SECRETS_VAULT_FILE", str(tmp_path / "secrets" / "vault.json"))
-
-
-@pytest.fixture(autouse=True)
-def _no_real_sentry(monkeypatch):
-    # server/.env(운영 server.env로의 symlink)에는 진짜 Sentry DSN이 있다. 시험이 일부러 낸 예외가 운영 Sentry에
-    # production으로 쌓이지 않게 DSN을 비운다(#717). env가 .env 파일보다 앞선다. 연동 시험은 test_crash_report.py가 따로 한다.
-    monkeypatch.setenv("MOONLET_SENTRY_DSN", "")
 
 
 @pytest.fixture(autouse=True)
