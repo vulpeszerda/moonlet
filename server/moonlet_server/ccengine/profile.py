@@ -28,8 +28,12 @@ from .nova_mcp import TOOLS as NOVA_TOOLS
 log = logging.getLogger(__name__)
 
 COMMON = Path(__file__).with_name("common.md")  # 공통 맥락 층 — 사용자 설정을 안 읽는 에이전트에도 들어간다
+TF_RULES = Path(__file__).with_name("tf_rules.md")  # tf 창구 규칙 층 — 하네스 소속이 tf 도구를 실었을 때만(노바 그리핀 팩, LEADER-934)
 GRIFFIN, TF_MODULE, NOVA = "griffin", "tf_module", "nova"  # 소속(store.GRIFFIN·서버 chat_plugins와 같은 값)
 TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer", "cancel"))
+TF_SERVER = "moonlet_tf"
+# tf 쓰기를 여는 노바 대상(메뉴 키). 여기 없는 노바 팩·tf 모듈 대화가 tf 도구를 실으면 엔진이 거절한다(LEADER-934 3절)
+NOVA_TF_TARGETS = frozenset({"admin.cc"})
 # 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
 MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
 READ_TOOLS = ("Read", "Glob", "Grep")  # 하네스 소속이 실을 수 있는 CLI 도구(읽기만)
@@ -54,9 +58,22 @@ class AgentProfile:
     isolated: bool = True
     env: tuple[str, ...] = ()
 
-    def with_harness(self, h: dict) -> "AgentProfile":
-        """서버 하네스(_check_harness를 거친 값)를 이번 턴 프로필에 채운다: 프로필 맥락 = 하네스 프롬프트, 도구, 모델."""
-        return replace(self, prompt=h["prompt"], tools=tuple(h["tools"]), model=h["model"])
+    def with_harness(self, h: dict, s: dict | None = None) -> "AgentProfile":
+        """서버 하네스(_check_harness를 거친 값)를 이번 턴 프로필에 채운다: 프로필 맥락 = 하네스 프롬프트(+ tf 도구를 실었으면 tf 규칙 층),
+        도구, 모델·노력. 대화에서 바꿀 수 있는 프로필(switchable — 노바)은 세션에 고른 모델·노력이 하네스 기본 모델보다 앞선다.
+        창구 env는 tf 도구를 실은 턴에만 넘긴다(tf_mcp가 훅 API에 닿는 값 — 안 실었으면 하나도 안 받는다)."""
+        tools = tuple(h["tools"])
+        tf = any(t in TF_TOOLS for t in tools)
+        prompt = "\n\n".join(x for x in (h["prompt"].strip(), _read(TF_RULES, "tf 규칙 맥락") if tf else "") if x)
+        model, effort = h["model"], None
+        if self.switchable and s:
+            model, effort = s.get("model") or h["model"], s.get("effort") or None
+        return replace(self, prompt=prompt, tools=tools, model=model, effort=effort, env=self.env if tf else ())
+
+    def limit(self, scope: str, target: str) -> tuple[str, ...]:
+        """이 소속·대상이 실을 수 있는 도구: 프로필 tool_limit(+ 노바 tf 대상이면 tf 도구). 하네스 소속은 늘 한도가 있다."""
+        base = self.tool_limit or READ_TOOLS
+        return base + TF_TOOLS if scope == NOVA and target in NOVA_TF_TARGETS else base
 
     def servers(self) -> tuple[str, ...]:
         """이번 턴에 붙일 엔진 MCP 서버. 하네스 소속(tool_limit 있음)은 실은 도구가 그 서버 것일 때만."""
@@ -73,9 +90,15 @@ PROFILES: dict[str, AgentProfile] = {p.name: p for p in (
                  env=(*MCP_ENV, "MOONLET_CC_PROTECTED", "MOONLET_CC_TOOL", "MOONLET_CC_TF_GUARD")),
     # tf 모듈 대화(#571 3단계): 모듈 홈을 읽기만. 서버 하네스(모듈 프롬프트·모델·도구)로 돈다
     AgentProfile(TF_MODULE, tool_limit=READ_TOOLS),
-    # 노바(LEADER-889): 메뉴별 도우미. 그리핀 팩은 엔진 MCP moonlet_nova의 읽기 도구
-    AgentProfile(NOVA, mcp=(NOVA_SERVER,), tool_limit=READ_TOOLS + NOVA_TOOLS),
+    # 노바(LEADER-889): 메뉴별 도우미. 엔진 MCP moonlet_nova의 읽기 도구 + (그리핀 팩만, NOVA_TF_TARGETS) tf 창구 다섯(LEADER-934).
+    # 모델·노력은 대화에서 고른다(switchable). 백엔드는 도구 제한을 실행 전에 지킬 수 있는 claude 하나(docs/chat-core.md 노바 백엔드 표)
+    AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV),
 )}
+
+
+def tf_allowed(scope: str | None, target: str | None) -> bool:
+    """tf 창구(`/v1/hook/tf`)를 쓸 수 있는 세션 소속: 그리핀 세션, 또는 tf를 연 노바 대상(LEADER-934 3절). 그 밖은 토큰이 있어도 거절."""
+    return (scope or GRIFFIN) == GRIFFIN or (scope == NOVA and (target or "") in NOVA_TF_TARGETS)
 
 
 def of(scope: str | None) -> AgentProfile:

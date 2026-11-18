@@ -58,7 +58,8 @@ import org.jetbrains.skia.Image
  * 노바(메뉴별 AI 도우미, 집주인 지시 LEADER-889 · 설계 UX-232):
  * - 그리핀 홈 앱 바 [⋮] 바로 왼쪽에 노바 버튼(UP-255) — 누르면 그리핀 노바 새 대화(scope nova · target admin.cc).
  * - 문양은 Amazon Nova 로고 그대로(LEADER-919): 라이트·다크 같은 색(테마로 물들이지 않음), 빛 효과 없음(UP-271 E0).
- * - 노바 새 대화·대화 앱 바: [←] [문양] 제목 / '그리핀 · 읽기만 해요'. 대화 [⋮]: 이전 대화 · 새 대화.
+ * - 노바 새 대화·대화 앱 바: [←] [문양] 제목 / '그리핀'(UX-251 — 읽기 전용 글을 지움). 대화 [⋮]: 이전 대화 · 새 대화.
+ * - 입력창 아랫줄 모델 칩(그리핀 부품 그대로, LEADER-934). 에이전트 칩 줄은 허락된 백엔드가 Claude 하나라 없다.
  * 데이터는 서버 응답 그대로(resources/griffin/nova-*.json — 서버 test_nova.test_nova_screen_fixtures_for_the_app이 쓴다).
  * 그림은 build/nova/, MOONLET_UI_SNAPSHOT_DIR이 있으면 <dir>/png/nova-*.png에도(라이트·다크, 360dp 폭).
  * scripts/ui-snapshot.sh가 이 시험을 돌려 index.html에 싣는다: nova-new · nova-session · nova-session-menu-open(대화 위 [⋮] 시트) — DV-1226.
@@ -173,7 +174,7 @@ class NovaTest {
         val params = mapOf("scope" to "nova", "target" to "admin.cc")
         for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
             val dark = if (mode == ThemeMode.DARK) ".dark" else ""
-            // 새 대화: [←] [문양] 노바 / 그리핀 · 읽기만 해요 — 서버 데이터로 그리고, 그리핀 저장소(레포 줄·에이전트 칩)로 그리지 않는다
+            // 새 대화: [←] [문양] 노바 / 그리핀 — 서버 데이터로 그리고, 그리핀 저장소(레포 줄)로 그리지 않는다. 아랫줄에 모델 칩
             val repo = Repo(new = novaNew)
             val newState = GriffinNewState(repo, params, CoroutineScope(Dispatchers.Unconfined), action = { _, _, _ -> emptyList() }, run = {},
                 store = GriffinData(repo)).also { runBlocking { it.load() } }
@@ -188,11 +189,14 @@ class NovaTest {
             }.use { s ->
                 s.save("nova-new$dark")
                 assertEquals(listOf(params), repo.asked)
-                assertEquals("노바" to "그리핀 · 읽기만 해요", newBar.title to newBar.subtitle)
+                assertEquals("노바" to "그리핀", newBar.title to newBar.subtitle)
                 assertSame(NovaGlyph, newBar.titleIcon, "앱 바 제목 앞에 노바 문양")
-                assertTrue(newState.data!!.repoLine == null && newState.data!!.agents.isEmpty(), "레포 줄·에이전트 칩 없음")
+                assertTrue(newState.data!!.repoLine == null && newState.data!!.agents.isEmpty(), "레포 줄 없음 · 에이전트 칩 줄 없음(Claude 하나)")
+                val chip = newState.data!!.composer.tools.orEmpty().single()
+                assertEquals("model" to "기본 · sonnet 5", chip.type to chip.label, "새 대화 아랫줄 모델 칩(그리핀 새 세션과 같은 부품)")
+                assertTrue(chip.choices.map { it.id } == listOf("claude-sonnet-5", "opus", "sonnet", "haiku"), "노바 기본 줄 + 그리핀 모델")
             }
-            // 대화: 제목 = 대화 제목 · 같은 문양 · 아래 줄 그리핀 · 읽기만 해요 · 답 안 세션 링크는 글 흐름 안
+            // 대화: 제목 = 대화 제목 · 같은 문양 · 아래 줄 그리핀 · 입력창 아랫줄 모델 칩 · 답 안 세션 링크는 글 흐름 안
             val session = GriffinSession(Repo(view = novaView), novaView.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
             val bar = TopBarState()
             Scene(PHONE_H, mode) {
@@ -205,8 +209,25 @@ class NovaTest {
                 }
             }.use { s ->
                 s.save("nova-session$dark")
-                assertEquals(novaView.title to "그리핀 · 읽기만 해요", bar.title to bar.subtitle)
+                assertEquals(novaView.title to "그리핀", bar.title to bar.subtitle)
                 assertSame(NovaGlyph, bar.titleIcon)
+                assertEquals(listOf("model"), novaView.composer.tools.orEmpty().map { it.type }, "대화 입력창 아랫줄 모델 칩(다음 턴부터)")
+            }
+            // 펼친 입력창(그리핀 대화와 같다 — 접힌 한 줄 카드에는 칩이 없고, 눌러 펼치면 아랫줄에 모델 칩, LEADER-934)
+            val focused = GriffinSession(Repo(view = novaView), novaView.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+            val focusBar = TopBarState()
+            Scene(PHONE_H, mode) {
+                Column {
+                    MoonletTopBar(focusBar)
+                    CompositionLocalProvider(LocalTopBar provides focusBar) {
+                        GriffinSessionScreen(focused, emptyFlow(), remember { LazyListState() }, "", onBack = {}, onOpen = { _, _ -> },
+                            onOpenUrl = {}, onLeave = {}, live = false)
+                    }
+                }
+            }.use { s ->
+                s.tap(W / 2f, PHONE_H - 60f) // 접힌 입력창 카드(맨 아래)를 누른다
+                s.frames(30)
+                s.save("nova-session-open$dark")
             }
             // 화면 점검용(DV-1226, UX-250): 대화 위에 [⋮]로 연 바텀시트가 뜬 모습 그대로
             val openSession = GriffinSession(Repo(view = novaView), novaView.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }

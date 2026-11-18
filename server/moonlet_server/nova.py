@@ -4,11 +4,14 @@
   - 화면은 그리핀 것(cc_view 데이터 + 앱 그리핀 부품)을 그대로 쓴다. 칸은 chat_plugins.NOVA_SLOTS만 채운다(tf 모듈 대화와 같다).
   - 세션은 세션 엔진의 nova 소속(target = 메뉴 키, 예 `admin.cc`)이다. 엔진 표 9(`cc_session_scopes`)만 쓴다 — `cc_sessions`는 그대로.
     그리핀 홈·목록·찾기·뱃지·알림에는 섞이지 않는다(엔진 목록 기본 griffin, 이벤트 줄의 scope).
-  - 메시지마다 그 메뉴 팩(nova_packs)의 하네스를 다시 싣는다. 그리핀 팩은 엔진 MCP `moonlet_nova`의 읽기 도구뿐이다(쓰기는 2차).
+  - 메시지마다 그 메뉴 팩(nova_packs)의 하네스를 다시 싣는다. 그리핀 팩은 엔진 MCP `moonlet_nova`의 읽기 도구 + tf 창구 다섯(LEADER-934).
+  - 모델·노력: 새 대화 입력창 모델 칩에서 고른 것(draft — 사람·메뉴마다 6시간 기억)을 첫 메시지에 싣고, 대화에서는 그리핀과 같은
+    모델 칩(options)으로 바꾼다. 엔진이 세션 값을 쓴다 — 하네스 모델(nova_packs.MODEL)은 고르지 않았을 때의 기본값이다.
   - 볼 수 있는 사람: 그 메뉴를 볼 수 있는 사람. 그리핀은 집주인만이라 노바(admin.cc)도 집주인만 — 열기·목록·보내기 모두 여기서 막는다.
 """
 
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +48,37 @@ def workdir() -> Path:
 
 
 def harness(p: nova_packs.NovaPack) -> dict:
-    return Harness(prompt=p.prompt, backend="claude", model=nova_packs.MODEL, cwd=workdir(), tools=p.tools).payload()
+    return Harness(prompt=p.prompt, backend=nova_packs.BACKEND, model=nova_packs.MODEL, cwd=workdir(), tools=p.tools).payload()
+
+
+# 새 대화 모델 칩에서 고르고 아직 보내지 않은 것(사람, 메뉴) → {"model", "effort", "at"}. 그리핀 새 대화 draft와 같은 6시간
+_DRAFTS: dict[tuple[int, str], dict] = {}
+
+
+def draft(ctx: UiContext, p: nova_packs.NovaPack) -> dict:
+    key = (ctx.user.id, p.menu)
+    d = _DRAFTS.get(key)
+    if d is None or time.time() - d["at"] > ui.DRAFT_TTL:
+        d = _DRAFTS[key] = {"b": nova_packs.BACKEND, "model": nova_packs.MODEL, "effort": "", "at": time.time()}
+    return d
+
+
+def set_draft(ctx: UiContext) -> list:
+    """새 대화 모델 칩에서 고른 model·effort(SDUI admin.cc/new draft — 소속 nova면 그리핀 set_draft가 여기로 넘긴다)."""
+    d = draft(ctx, resolve(ctx, ctx.params.get("target")))
+    for k in ("model", "effort"):
+        if ctx.arg(k) is not None:
+            d[k] = str(ctx.arg(k))
+    d["at"] = time.time()
+    return [ui.reload()]
+
+
+def _model_tool(ctx: UiContext, d: dict) -> dict | None:
+    try:
+        b = next((x for x in ui._backends(ctx) if x["name"] == nova_packs.BACKEND), ui.CLAUDE_BACKEND)
+    except EngineOff:
+        b = ui.CLAUDE_BACKEND
+    return view.model_sheet_data(d, nova_packs.choices(ui.model_choices(b)), note=view.NEW_MODEL_NOTE, act="draft")
 
 
 def harness_for(ctx: UiContext, s: dict, question: str) -> dict[str, Any]:
@@ -88,16 +121,21 @@ def sessions(ctx: UiContext, target: str | None, archive: bool = False, q: str =
 
 
 def new(ctx: UiContext, target: str | None) -> dict:
-    """새 대화(늘 — 버튼을 누를 때마다): 빈 화면 안내 · 보내기만 있는 입력창. 대화는 첫 메시지를 보낼 때 생긴다(start) —
-    버튼만 눌렀다 나가면 빈 대화가 쌓이지 않는다(Leader 결정). 예시 질문 칩은 그리핀 새 대화에 없는 부품이라 뺀다(UX-232 '없으면 빼도 됨')."""
+    """새 대화(늘 — 버튼을 누를 때마다): 빈 화면 안내 · 입력창(보내기 + 아랫줄 모델 칩). 대화는 첫 메시지를 보낼 때 생긴다(start) —
+    버튼만 눌렀다 나가면 빈 대화가 쌓이지 않는다(Leader 결정). 예시 질문 칩은 그리핀 새 대화에 없는 부품이라 뺀다(UX-232 '없으면 빼도 됨').
+    에이전트 칩(agents)은 노바에 허락된 백엔드가 둘 이상일 때만 — 지금은 Claude 하나라 없다(UX-251, docs/chat-core.md 노바 백엔드 표)."""
     p = resolve(ctx, target)
+    d = draft(ctx, p)
     return {
         "v": view.VIEW_VERSION,
         "title": nova_packs.TITLE,
         "subtitle": nova_packs.place({"target": p.menu}),
         "glyph": "nova",
-        "greeting": {"title": "노바에게 물어봐요", "icon": "chat", "note": f"{p.greeting}\n읽기만 해요 · 세션을 열거나 바꾸지 못해요"},
-        "composer": {"placeholder": "메시지를 적어요"},
+        "agents": [],
+        "agent": nova_packs.BACKEND,
+        "draft": True,
+        "greeting": {"title": "노바에게 물어봐요", "icon": "chat", "note": f"{p.greeting}\n{nova_packs.NOTE}"},
+        "composer": {"placeholder": "메시지를 적어요", "tools": [t for t in (_model_tool(ctx, d),) if t] or None},
         "start": params(p),
         "topics": [TOPIC],
     }
@@ -111,7 +149,14 @@ def start(ctx: UiContext, body: dict) -> dict:
         raise UiError("물어볼 내용을 적어 주세요")
     if body.get("files"):
         raise UiError("이 대화는 파일을 받지 않아요")
-    extra: dict[str, Any] = {"scope": SCOPE, "target": p.menu, "harness": harness(p)}
+    backend = str(body.get("backend") or nova_packs.BACKEND)
+    if backend != nova_packs.BACKEND:
+        raise UiError("노바는 Claude로만 돌아요")
+    d = draft(ctx, p)  # 몸통에 모델·노력이 있으면 그것(앱 상태), 없으면 새 대화 모델 칩에서 고른 것
+    model = str(body.get("model") or d["model"] or nova_packs.MODEL)
+    effort = str(body.get("effort") or d["effort"] or "")
+    extra: dict[str, Any] = {"scope": SCOPE, "target": p.menu, "harness": harness(p), "backend": backend,
+                             "model": model, **({"effort": effort} if effort else {})}
     if cid := str(body.get("cid") or ""):
         extra["cid"] = view._command_key(ctx, cid)
     try:
@@ -120,5 +165,6 @@ def start(ctx: UiContext, body: dict) -> dict:
         raise view.CommandError("세션 엔진이 꺼져 있어요", 503) from None
     except EngineError as e:
         raise view.CommandError(e.detail, 409 if e.code == "command_conflict" else 400) from None
+    _DRAFTS.pop((ctx.user.id, p.menu), None)  # 보냈으니 고른 것은 잊는다(그리핀 start와 같다)
     ctx.invalidate(TOPIC)
     return {"session": {"id": s["id"]}, **({"again": True} if s.get("again") else {})}

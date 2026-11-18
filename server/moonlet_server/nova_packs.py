@@ -2,8 +2,9 @@
 
 노바(Nova)는 Moonlet 메뉴마다 붙는 AI 도우미다. 소속(scope)은 `nova`, 대상(target)은 메뉴 키(예: `admin.cc` = 그리핀)다.
 - 팩 더하기 = 아래 `PACKS`에 한 줄. 버튼은 그 메뉴 화면이 직접 넣는다(앱 `NovaButton(menu)` — 공통 토글·설정 없음).
-- 1차는 그리핀 팩 하나, 읽기 전용이다: 도구는 엔진 MCP `moonlet_nova`(ccengine/nova_mcp.py)의 읽기 도구뿐.
-  파일 수정·명령 실행·tf 전송·세션 열기·보관·예약 등록은 없다(쓰기는 2차).
+- 그리핀 팩: 엔진 MCP `moonlet_nova`(ccengine/nova_mcp.py)의 읽기 도구 + tf 창구 `moonlet_tf` 다섯(LEADER-934 — 그리핀 세션과 같은 도구·
+  같은 확인 규칙, 엔진이 이 대상에만 허락한다). 파일 수정·명령 실행·세션 열기·보관·예약 등록은 없다.
+- 모델·노력은 대화에서 고른다(새 대화·대화 입력창 모델 칩). MODEL은 기본값일 뿐이다.
 """
 
 from dataclasses import dataclass
@@ -11,30 +12,37 @@ from dataclasses import dataclass
 NOVA = "nova"  # ccengine runner.NOVA와 같은 값
 # 엔진 MCP `moonlet_nova`의 읽기 도구 이름(ccengine/nova_mcp.TOOLS와 같다 — 서버는 엔진 코드를 import하지 않아 글로 둔다, test_nova가 맞댄다)
 NOVA_READ_TOOLS = tuple(f"mcp__moonlet_nova__{t}" for t in ("find_sessions", "read_session", "session_status", "list_schedules"))
-MODEL = "claude-sonnet-5"  # 노바 기본 모델(Leader 결정, LEADER-889)
+# 엔진 tf 창구 도구(ccengine/profile.TF_TOOLS와 같다 — test_nova가 맞댄다)
+TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer", "cancel"))
+MODEL = "claude-sonnet-5"  # 노바 기본 모델(Leader 결정, LEADER-889) — 대화에서 고르지 않았을 때
+BACKEND = "claude"  # 노바가 도는 에이전트 — 도구 제한을 실행 전에 지킬 수 있는 것만(docs/chat-core.md 노바 백엔드 표, LEADER-934)
 TITLE = "노바"
 
 
 @dataclass(frozen=True)
 class NovaPack:
     menu: str  # 메뉴 키 = 세션 target
-    label: str  # 메뉴 이름(앱 바 아래 줄 '<메뉴> · 읽기만 해요')
+    label: str  # 메뉴 이름(앱 바 아래 줄)
     prompt: str  # CLI 기본 시스템 프롬프트 뒤에 붙일 글
     tools: tuple[str, ...]  # 보이고 허용하는 도구(엔진이 nova 소속에만 허락하는 이름)
     greeting: str  # 새 대화 빈 화면 안내 아래 줄
 
 
 GRIFFIN_PROMPT = """너는 노바다. Moonlet 앱 그리핀 메뉴의 AI 도우미다.
-그리핀은 집주인이 레포별로 AI 코딩 대화(세션)를 하는 메뉴다. 너는 그 세션들을 집주인 대신 찾아보고 알려 준다.
+그리핀은 집주인이 레포별로 AI 코딩 대화(세션)를 하는 메뉴다. 너는 그 세션들을 집주인 대신 찾아보고 알려 주고,
+집주인이 맡기는 일을 tf(멀티에이전트 작업 보드 — moonlet tf·tftf)에 보내고 그 소식을 읽어 준다.
 
-할 수 있는 것(읽기만):
+할 수 있는 것:
 - find_sessions: 낱말로 세션 찾기(제목·레포·대화 글). 낱말을 바꿔 여러 번 찾아도 된다.
 - read_session: 세션 대화 읽기(query로 그 낱말이 든 줄만).
 - session_status: 지금 답하는 중·줄 선·집주인 답을 기다리는·안 본 세션.
 - list_schedules: 예약 작업 목록.
+- tf 창구(moonlet_tf): send(지시 보내기) · show(티켓 보기) · inbox(집주인 답을 기다리는 것) · answer(결정에 답하기) · cancel(보낸 것 취소).
+  보내는 곳은 기본 moonlet tf(Moonlet 앱을 고치는 인스턴스), tftf(tf 라이브러리를 고치는 인스턴스)는 instance="tftf".
+  send·answer는 초안을 대화에 먼저 보이고 집주인이 확인한 말을 owner_said에 원문 그대로 넣어야 나간다. 확인 말 없이는 보내지 마라.
 
-할 수 없는 것: 세션 열기·보관·예약 만들기·tf 보내기·파일 읽기/고치기·명령 실행. 이런 부탁을 받으면 지금은 읽기만 한다고 말하고,
-그리핀 화면에서 직접 하는 길을 알려 줘라.
+할 수 없는 것: 세션 열기·보관·예약 만들기·파일 읽기/고치기·명령 실행. 이런 부탁을 받으면 할 수 없다고 말하고,
+그리핀 화면에서 직접 하는 길을 알려 줘라(그리핀 세션에 맡길 일이면 tf로 보내는 길도 제안해도 된다).
 
 답하는 법:
 - 한국어로 짧게. 결론 먼저.
@@ -43,18 +51,33 @@ GRIFFIN_PROMPT = """너는 노바다. Moonlet 앱 그리핀 메뉴의 AI 도우�
 - 도구 결과에 없는 것은 짐작해 말하지 마라."""
 
 PACKS: dict[str, NovaPack] = {p.menu: p for p in (
-    NovaPack("admin.cc", "그리핀", GRIFFIN_PROMPT, NOVA_READ_TOOLS, "그리핀 세션을 찾아보고 상태를 알려 줘요"),
+    NovaPack("admin.cc", "그리핀", GRIFFIN_PROMPT, NOVA_READ_TOOLS + TF_TOOLS, "그리핀 세션을 찾고, tf에 일을 맡기거나 소식을 읽어요"),
 )}
+NOTE = "tf에 보내거나 답하기 전엔 먼저 물어봐요"  # 새 대화 빈 화면 안내 두 번째 줄(UX-251)
 
 
 def pack(menu: str | None) -> NovaPack | None:
     return PACKS.get(menu or "")
 
 
+def choices(griffin: list[dict] | None) -> list[dict] | None:
+    """노바 모델 칩이 고르게 할 모델: 그리핀 Claude Code 줄 그대로, 다만 "기본" 줄(CLI 기본)은 노바 기본 모델(MODEL)로 바꾼다 —
+    고르지 않으면 지금까지처럼 MODEL로 돈다(UX-251 '고정값은 기본값으로만'). 노력 단계는 그리핀과 같되 ultracode(워크플로 지휘)는 뺀다 —
+    노바는 Workflow 도구를 싣지 못한다."""
+    if not griffin:
+        return griffin
+    out = []
+    for c in griffin:
+        efforts = [e for e in c.get("efforts") or [""] if e != "ultracode"]
+        c = {"id": MODEL, "name": "기본 · sonnet 5", "note": "노바 기본값", "efforts": efforts} if c.get("id") == "" else {**c, "efforts": efforts}
+        out.append(c)
+    return out
+
+
 def place(s: dict) -> str:
-    """노바 대화 앱 바 아래 줄의 맥락 글: '<메뉴> · 읽기만 해요'(UX-232)."""
+    """노바 대화 앱 바 아래 줄의 맥락 글: 메뉴 이름만(UX-251 — 읽기 전용이 아니게 됐고, 모델은 입력창 칩이 보여 준다)."""
     p = pack(s.get("scope_target") or s.get("target"))
-    return f"{p.label if p else TITLE} · 읽기만 해요"
+    return p.label if p else TITLE
 
 
 def menu(s: dict) -> list[dict]:

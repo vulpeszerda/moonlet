@@ -10,6 +10,7 @@
   `POST /v1/sessions/{sid}/tf`로 넘기면 `notify()`가 알림 줄(`tf_notice`)을 남기고 깨우기 규칙(4.3)을 적용한다.
 - 깨우기: 첫 소식 뒤 2분, 직전 깨우기 뒤 10분까지 모아 한 턴. 세션당 하루 6번·전체 하루 20번. 깨우기 턴은 한 번에 하나.
   끝난 세션은 깨우지 않는다. 넘으면 `tf_unwoken`(서버가 푸시). 횟수는 `tf_wake` 이벤트를 센다(표를 더 두지 않는다).
+- 쓰는 곳: 그리핀 세션과 노바 그리핀 팩 대화(profile.tf_allowed, LEADER-934). 노바는 경유가 `노바 대화 N`이고 파일을 붙이지 않는다.
 tf 엔진은 바꾸지 않는다. 표준 라이브러리만 쓴다.
 """
 
@@ -21,6 +22,8 @@ import time
 import tomllib
 from datetime import datetime
 from pathlib import Path
+
+from . import profile
 
 log = logging.getLogger(__name__)
 
@@ -181,10 +184,26 @@ class TfDesk:
             raise TfCallError("tf 응답을 읽지 못했다") from None
 
     # ── 도구 (훅 토큰으로 tf_mcp.py가 부른다) ──
+    def _nova(self, sid: int) -> bool:
+        s = self.e.store.session(sid)
+        return bool(s) and s["scope"] == profile.NOVA
+
+    def _via(self, sid: int) -> str:
+        """tf 보드에 남는 경유 이름 — 사람 창구 이름으로 가되 어느 대화가 보냈는지(노바는 따로 구분, LEADER-934)."""
+        return f"노바 대화 {sid}" if self._nova(sid) else f"그리핀 세션 {sid}"
+
+    def _where(self, sid: int) -> str:
+        return "노바 대화" if self._nova(sid) else "그리핀 대화"
+
     async def tool(self, sid: int, turn_id: int, op: str, args: dict) -> dict:
         turn = self.e._live_turn(sid, turn_id)
         if not self.e.backend(sid).agent:  # 에이전트 세션(claude·grok·Codex·OpenCode)은 모두 쓴다(DV-618, 집주인 지시 LEADER-614)
             return {"ok": False, "error": "tf 창구는 에이전트 세션에서만 쓸 수 있다"}
+        s = self.e.store.session(sid)
+        if not s or not profile.tf_allowed(s["scope"], s["scope_target"]):  # 그리핀 세션·노바 그리핀 팩만(LEADER-934 3절)
+            return {"ok": False, "error": "이 대화는 tf 창구를 쓸 수 없다"}
+        if s["scope"] == profile.NOVA and args.get("files"):
+            return {"ok": False, "error": "노바 대화는 tf에 파일을 붙일 수 없다 — files 없이 보내라"}
         tid, instance = str(args.get("ticket") or ""), str(args.get("instance") or "")
         try:
             if op == "send":
@@ -234,13 +253,13 @@ class TfDesk:
         n = self.node(sid, str(args.get("instance") or ""))
         cmd =["send", *([f"--priority={priority}"] if priority else []), *([f"--refs={','.join(refs)}"] if refs else []),
                *[f"--attach={p}" for p in paths], "--", f"{title}\n\n{body}"]
-        res = await self.run(n, *cmd, via=f"그리핀 세션 {sid}")
+        res = await self.run(n, *cmd, via=self._via(sid))
         tid = str(res.get("id") or "")
         if not TICKET.match(tid):
             raise TfCallError("tf가 티켓 번호를 돌려주지 않았다")
         self.e.store.add_tf_link(sid, n["id"], tid, title, "send")
         self.e.emit(sid, turn.id, "tf_ticket", {"ticket": tid, "title": title, "node": n["id"]})
-        await self._note(n, tid, sid, f"집주인 확인(그리핀 대화 원문): {said}")
+        await self._note(n, tid, sid, f"집주인 확인({self._where(sid)} 원문): {said}")
         return {"ok": True, "sent": True, "ticket": tid, "instance": _instance(n),
                 "message": f"{_instance(n)} tf에 {tid}로 보냈다. 무엇을 보냈는지(번호·제목) 집주인에게 짧게 알려라. "
                            "보고·결정이 오면 이 대화로 알려 준다 — 기다리며 확인하지 마라."}
@@ -248,14 +267,14 @@ class TfDesk:
     async def _note(self, n: dict, tid: str, sid: int, text: str) -> None:
         """집주인 확인 원문을 티켓 스레드에 남긴다. 실패해도 보낸·답한 것은 그대로다(이미 tf에 들어갔다)."""
         try:
-            await self.run(n, "note", "--", tid, text, via=f"그리핀 세션 {sid}")
+            await self.run(n, "note", "--", tid, text, via=self._via(sid))
         except TfCallError as e:
             log.warning("tf note %s 실패: %s", tid, e)
 
     async def cancel(self, turn, tid: str, reason: str) -> dict:
         if not TICKET.fullmatch(tid):
             raise TfCallError("ticket은 LEADER-12 같은 tf 티켓 ID다")
-        res = await self.run(self._pick(turn.session_id, tid), "cancel", "--", tid, reason, via=f"그리핀 세션 {turn.session_id}")
+        res = await self.run(self._pick(turn.session_id, tid), "cancel", "--", tid, reason, via=self._via(turn.session_id))
         status = res.get("status")
         if status not in ("cancelled", "doing"):
             raise TfCallError(f"tf 취소 결과를 확인하지 못했다: {status}")
@@ -318,8 +337,8 @@ class TfDesk:
             raise TfCallError(f"choice는 이 결정의 선택지 중 하나다: {', '.join(choices)}")
         real = str(item["id"])
         for action, cmd, stdin in answer_steps(real, str(item.get("kind") or ""), choice, note, paths):
-            await self.run(n, action, *cmd, via=f"그리핀 세션 {sid}", stdin=stdin)
-        await self._note(n, real, sid, f"집주인 결정(그리핀 대화 원문): {said}")
+            await self.run(n, action, *cmd, via=self._via(sid), stdin=stdin)
+        await self._note(n, real, sid, f"집주인 결정({self._where(sid)} 원문): {said}")
         return {"ok": True, "answered": True, "ticket": real, "choice": choice, "instance": _instance(n), "files": len(paths),
                 "message": f"{_instance(n)} tf의 {real}에 '{choice}'로 답했다" + (f"(첨부 {len(paths)}개)" if paths else "")
                            + ". 무엇으로 답했는지 집주인에게 짧게 알려라."}
@@ -384,11 +403,14 @@ class TfDesk:
         why = None
         if s is None or s["status"] == "closed":
             why = "closed"
+        elif self.e.scoped(s) and s["id"] not in self.e.harnesses:
+            why = "no_harness"  # 엔진을 다시 켠 뒤 아직 메시지가 없는 노바 대화 — 하네스(도구·프롬프트)는 서버가 메시지마다 싣는다
         elif self.e.store.count_events("tf_wake", day, sid) >= self.cfg.wake_per_session \
                 or self.e.store.count_events("tf_wake", day) >= self.cfg.wake_total:
             why = "limit"
         if why:
-            text = "끝난 대화예요 — 알림만 남겼어요" if why == "closed" else "자동 요약 한도를 넘어 알림만 남겼어요"
+            text = {"closed": "끝난 대화예요 — 알림만 남겼어요",
+                    "no_harness": "알림만 남겼어요 — 메시지를 보내면 이 소식을 함께 봐요"}.get(why, "자동 요약 한도를 넘어 알림만 남겼어요")
             if s is not None:
                 self.e.emit(sid, None, "tf_unwoken", {"items": items, "reason": why, "text": text})
             return why
