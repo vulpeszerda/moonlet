@@ -1,12 +1,14 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse
 
+from .agent_updates import AgentUpdates
 from .bootstrap import seed
 from .cc import CcWatcher, EngineClient
 from .claude_login import ClaudeLoginManager
@@ -100,6 +102,10 @@ def create_app(
         app.state.cc_watcher = cc_watcher  # 서버 동작이 그리핀 목록을 바꾸면 다음 묶음에 cc 이벤트를(cc.touch, DV-922 2단계)
         if cc_watcher:
             cc_watcher.start()
+        app.state.agent_updates = AgentUpdates(
+            Path(settings.agent_update_file or Path(settings.releases_dir).parent / "agent-updates.json"),
+            app.state.cc, db, lane, notices)
+        app.state.agent_updates.start()
         app.state.release_queue.warm()  # 재시작 뒤 첫 '배포 상태' 열기가 git fetch를 기다리지 않게(issue #708)
         app.state.rc = RemoteControl(settings, db, app.state.hub)
         rc_local = None
@@ -116,6 +122,7 @@ def create_app(
             await studio_watcher.close()
         if cc_watcher:
             await cc_watcher.close()
+        await app.state.agent_updates.close()
         app.state.claude_login.close()
         await app.state.messenger.drain()
         try:
