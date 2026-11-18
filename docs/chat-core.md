@@ -131,7 +131,7 @@ flowchart LR
 | OpenCode | 뺌(지금) | ① 엔진 설정이 `permission: edit·bash allow`다. 설정 꼴에 도구 끄기(`deny`)가 있어 끌 길은 있지만, 노바용 설정과 시험이 없다 |
 | OpenRouter 채팅 · bash | 뺌 | 도구(MCP)를 못 부른다 — 노바 읽기·tf 도구를 쓸 수 없다 |
 
-- 빠진 넷(Codex·grok·Kimi·OpenCode)은 "못 한다"가 아니라 "노바용 격리 턴 + 실제 CLI로 셸이 실행 전에 막히는지 재는 시험이 아직 없다"이다. 그 일은 Moonlet issue로 따로 연다(PR 본문 참고).
+- 빠진 넷(Codex·grok·Kimi·OpenCode)은 "못 한다"가 아니라 "노바용 격리 턴 + 실제 CLI로 셸이 실행 전에 막히는지 재는 시험이 아직 없다"이다. 그 일은 Moonlet issue #733.
 - 넣으면 `profile.PROFILES["nova"].backends`·`nova_packs.BACKEND`를 넓히고, 노바 새 대화에 에이전트 칩 줄(`agents`)이 둘 이상일 때 저절로 보인다.
 
 - **공통 맥락 층**(`ccengine/common.md`): 모든 에이전트에 맞는 것만 — Moonlet 앱 안에서 돈다·사람이 앱에서 본다·마크다운. 사용자 설정을 안 읽는 에이전트(노바·tf 모듈)에도 들어간다.

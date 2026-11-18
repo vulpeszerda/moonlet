@@ -213,6 +213,22 @@ class NovaTest {
                 assertSame(NovaGlyph, bar.titleIcon)
                 assertEquals(listOf("model"), novaView.composer.tools.orEmpty().map { it.type }, "대화 입력창 아랫줄 모델 칩(다음 턴부터)")
             }
+            // 펼친 입력창(그리핀 대화와 같다 — 접힌 한 줄 카드에는 칩이 없고, 눌러 펼치면 아랫줄에 모델 칩, LEADER-934)
+            val focused = GriffinSession(Repo(view = novaView), novaView.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+            val focusBar = TopBarState()
+            Scene(PHONE_H, mode) {
+                Column {
+                    MoonletTopBar(focusBar)
+                    CompositionLocalProvider(LocalTopBar provides focusBar) {
+                        GriffinSessionScreen(focused, emptyFlow(), remember { LazyListState() }, "", onBack = {}, onOpen = { _, _ -> },
+                            onOpenUrl = {}, onLeave = {}, live = false)
+                    }
+                }
+            }.use { s ->
+                s.tap(W / 2f, PHONE_H - 60f) // 접힌 입력창 카드(맨 아래)를 누른다
+                s.frames(30)
+                s.save("nova-session-open$dark")
+            }
             // 화면 점검용(DV-1226, UX-250): 대화 위에 [⋮]로 연 바텀시트가 뜬 모습 그대로
             val openSession = GriffinSession(Repo(view = novaView), novaView.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
             val openBar = TopBarState()
