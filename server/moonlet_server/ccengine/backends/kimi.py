@@ -224,8 +224,8 @@ class KimiBackend(GrokBackend):
         return fields
 
     def rules(self, engine) -> str:
-        from .. import worker
-        return "\n\n".join(x for x in (worker.base_context(engine.cfg.worker), KIMI_NOTE) if x)
+        from .. import profile
+        return "\n\n".join(x for x in (profile.context(profile.PROFILES[profile.GRIFFIN], engine.cfg.worker), KIMI_NOTE) if x)
 
     def files(self, engine) -> dict[str, str]:
         from ..runner import mcp_servers

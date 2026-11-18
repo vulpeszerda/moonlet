@@ -1,7 +1,8 @@
 """그리핀 세션(`claude -p`)에 세션마다 넣는 것 — Ikran `ikran.worker`와 같은 틀(DV-436, LEADER-480).
 
 세션 안의 Claude는 자기가 Moonlet 앱 안에서 돈다는 것(창구·파일·선택지·git 규칙)을 모른다. 그래서 턴마다:
-- 컨텍스트(`--append-system-prompt`): 이 패키지의 `context.md`(늘) + 사용자 `<worker>/context.md`(있으면 뒤에).
+- 컨텍스트(`--append-system-prompt`): 공통 층 `ccengine/common.md` + 이 패키지의 `context.md`(늘) + 사용자 `<worker>/context.md`(있으면 뒤에).
+  쌓는 순서와 그리핀이 무엇을 받는지는 에이전트 프로필(`ccengine/profile.py`, LEADER-935)이 정한다.
 - 스킬(`--plugin-dir`): 이 패키지가 곧 플러그인(`.claude-plugin/plugin.json` + `skills/`).
   사용자 `<worker>/skills/`가 있으면 `<worker>` 자체가 두 번째 플러그인, `<worker>/plugins/*/`(manifest가 있는 것)는 각각 플러그인.
 - MCP(`--mcp-config` 여러 번): 엔진이 만든 moonlet 설정(늘 처음) + `<worker>/mcp/*.json` + `MOONLET_CC_MCP_CONFIG`(os.pathsep로 여럿).
@@ -23,19 +24,6 @@ log = logging.getLogger(__name__)
 PACKAGE_DIR = Path(__file__).resolve().parent
 TOOL = PACKAGE_DIR / "moonlet_cc.py"  # 스킬들이 부르는 CLI(세션 env `MOONLET_CC_TOOL`)
 USER_PLUGIN = {"name": "moonlet-user", "version": "0.1.0", "description": "그리핀 사용자 스킬(<worker>/skills)."}
-
-
-def base_context(worker: Path) -> str:
-    """패키지 context.md + 사용자 context.md. 사용자 파일이 없거나 비면 패키지 것만, 못 읽으면 경고하고 패키지 것만."""
-    parts = [(PACKAGE_DIR / "context.md").read_text(encoding="utf-8").strip()]
-    user = worker / "context.md"
-    try:
-        parts.append(user.read_text(encoding="utf-8").strip())
-    except FileNotFoundError:
-        pass
-    except OSError as e:
-        log.warning("그리핀 사용자 context.md를 못 읽음(%s): %s", user, e)
-    return "\n\n".join(p for p in parts if p)
 
 
 def plugin_dirs(worker: Path) -> list[str]:

@@ -139,8 +139,8 @@ class OpenCodeBackend(GrokBackend):
         return {}
 
     def rules(self, engine) -> str:
-        from .. import worker
-        return "\n\n".join(x for x in (worker.base_context(engine.cfg.worker), OPENCODE_NOTE) if x)
+        from .. import profile
+        return "\n\n".join(x for x in (profile.context(profile.PROFILES[profile.GRIFFIN], engine.cfg.worker), OPENCODE_NOTE) if x)
 
     def home(self, engine) -> Path:
         return engine.cfg.data_dir / "opencode"

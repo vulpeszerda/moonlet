@@ -179,8 +179,8 @@ class GrokBackend:
         pass  # worktree는 claude처럼 남긴다
 
     def rules(self, engine) -> str:
-        from .. import worker
-        return "\n\n".join(x for x in (worker.base_context(engine.cfg.worker), GROK_NOTE) if x)
+        from .. import profile
+        return "\n\n".join(x for x in (profile.context(profile.PROFILES[profile.GRIFFIN], engine.cfg.worker), GROK_NOTE) if x)
 
     # ── CLI마다 다른 곳(Codex·OpenCode backend가 바꿔 쓴다) ──
     skills_dir = ".grok/skills"  # 작업 폴더 안, 이 CLI가 스스로 찾는 스킬 자리

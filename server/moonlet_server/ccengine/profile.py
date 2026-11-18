@@ -1,0 +1,102 @@
+"""에이전트 프로필(집주인 지시 LEADER-935) — 에이전트 하나가 받는 설정 묶음(맥락·MCP·스킬·도구·실행 기본값·격리)을 한 꼴로.
+
+그리핀(`Engine._argv`·다른 백엔드)·노바·tf 모듈 대화(`Engine._read_argv`)는 아래 PROFILES의 값을 읽어 실행 꼴을 만든다.
+백엔드마다 argv를 만드는 코드는 그대로 두고, 무엇을 넣을지만 여기서 정한다.
+칸 이름·뜻은 agentport#9(에이전트 프로필 꼴)의 할 일 목록을 따른다 — 그쪽 꼴이 나오면 이것을 그쪽 것으로 옮긴다.
+
+| 칸 | 뜻 |
+|---|---|
+| context | 맥락 층. 공통(`common.md`) → 프로필(그리핀 `worker/context.md` · 하네스 소속은 서버가 준 프롬프트) → 사용자(`<worker>/context.md`, user_context일 때) |
+| mcp | 붙이는 엔진 MCP 서버 이름. 하네스 소속은 실은 도구가 그 서버 것일 때만 붙인다 |
+| user_mcp | 사용자 MCP(`<worker>/mcp/*.json`·`MOONLET_CC_MCP_CONFIG`·레포 `.mcp.json`)도 붙이나 |
+| skills | 스킬·플러그인 묶음: "package"(엔진 그리핀 스킬) · "user"(`<worker>/skills`·`plugins/*`) |
+| tools · tool_limit | 미리 허락한 도구 · 실을 수 있는 도구 한도(None = 한도 없음, 승인 카드·훅이 본다). 하네스 소속은 서버가 tools를 정하고 엔진이 한도로 판정한다 |
+| permission | 권한 모드(acceptEdits = 승인 카드로 묻기 · dontAsk = 묻는 권한 모두 거절) |
+| backends · model · effort · switchable | 고를 수 있는 백엔드(None = 엔진의 모든 백엔드, 첫째가 기본) · 모델·노력 기본값(None = CLI 기본) · 대화에서 바꿀 수 있나 |
+| isolated | 사람·프로젝트 설정(설정 파일·슬래시 명령·레포 .mcp.json)을 안 읽고, 물려받은 엔진 창구·tf env(MOONLET_CC_*·TF_*)를 뺀다 |
+| env | 엔진이 턴마다 넣어 주는 창구 env 이름 |
+"""
+
+import logging
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from . import worker
+from .nova_mcp import SERVER_NAME as NOVA_SERVER
+from .nova_mcp import TOOLS as NOVA_TOOLS
+
+log = logging.getLogger(__name__)
+
+COMMON = Path(__file__).with_name("common.md")  # 공통 맥락 층 — 사용자 설정을 안 읽는 에이전트에도 들어간다
+GRIFFIN, TF_MODULE, NOVA = "griffin", "tf_module", "nova"  # 소속(store.GRIFFIN·서버 chat_plugins와 같은 값)
+TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer", "cancel"))
+# 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
+MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
+READ_TOOLS = ("Read", "Glob", "Grep")  # 하네스 소속이 실을 수 있는 CLI 도구(읽기만)
+ISOLATED_ENV_DROP = ("TF_", "MOONLET_CC_")
+
+
+@dataclass(frozen=True)
+class AgentProfile:
+    name: str
+    prompt: str | Path = ""  # 프로필 맥락 층(Path면 그 파일). 하네스 소속은 턴마다 서버가 준 프롬프트로 채운다(with_harness)
+    user_context: bool = False
+    mcp: tuple[str, ...] = ()
+    user_mcp: bool = False
+    skills: tuple[str, ...] = ()
+    tools: tuple[str, ...] = ()
+    tool_limit: tuple[str, ...] | None = None
+    permission: str = "dontAsk"
+    backends: tuple[str, ...] | None = ("claude",)
+    model: str | None = None
+    effort: str | None = None
+    switchable: bool = False
+    isolated: bool = True
+    env: tuple[str, ...] = ()
+
+    def with_harness(self, h: dict) -> "AgentProfile":
+        """서버 하네스(_check_harness를 거친 값)를 이번 턴 프로필에 채운다: 프로필 맥락 = 하네스 프롬프트, 도구, 모델."""
+        return replace(self, prompt=h["prompt"], tools=tuple(h["tools"]), model=h["model"])
+
+    def servers(self) -> tuple[str, ...]:
+        """이번 턴에 붙일 엔진 MCP 서버. 하네스 소속(tool_limit 있음)은 실은 도구가 그 서버 것일 때만."""
+        if self.tool_limit is None:
+            return self.mcp
+        return tuple(m for m in self.mcp if any(t.startswith(f"mcp__{m}__") for t in self.tools))
+
+
+PROFILES: dict[str, AgentProfile] = {p.name: p for p in (
+    # 그리핀: 집주인이 레포에서 일하는 쓰기 세션. 사용자 덮어쓰기(context·skills·plugins·mcp)를 모두 받는다(DV-436)
+    AgentProfile(GRIFFIN, prompt=worker.PACKAGE_DIR / "context.md", user_context=True, mcp=("moonlet", "moonlet_tf"), user_mcp=True,
+                 skills=("package", "user"), tools=("mcp__moonlet__ask_choice", *TF_TOOLS), tool_limit=None,
+                 permission="acceptEdits", backends=None, switchable=True, isolated=False,
+                 env=(*MCP_ENV, "MOONLET_CC_PROTECTED", "MOONLET_CC_TOOL", "MOONLET_CC_TF_GUARD")),
+    # tf 모듈 대화(#571 3단계): 모듈 홈을 읽기만. 서버 하네스(모듈 프롬프트·모델·도구)로 돈다
+    AgentProfile(TF_MODULE, tool_limit=READ_TOOLS),
+    # 노바(LEADER-889): 메뉴별 도우미. 그리핀 팩은 엔진 MCP moonlet_nova의 읽기 도구
+    AgentProfile(NOVA, mcp=(NOVA_SERVER,), tool_limit=READ_TOOLS + NOVA_TOOLS),
+)}
+
+
+def of(scope: str | None) -> AgentProfile:
+    """소속의 프로필. 모르는 소속은 tf 모듈 대화와 같은 읽기 전용 꼴(엔진이 늘 읽기 전용으로 고정한다)."""
+    return PROFILES.get(scope or GRIFFIN) or replace(PROFILES[TF_MODULE], name=scope or TF_MODULE)
+
+
+def _read(path: Path, what: str) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
+    except OSError as e:
+        log.warning("%s을 못 읽음(%s): %s", what, path, e)
+        return ""
+
+
+def context(p: AgentProfile, worker_dir: Path) -> str:
+    """맥락 층을 앞에서부터 쌓는다: 공통 → 프로필 → 사용자. 빈 층은 건너뛴다. 매번 새로 읽어, 고치면 다음 턴부터 바뀐다."""
+    layers = [_read(COMMON, "공통 맥락"),
+              _read(p.prompt, "프로필 맥락") if isinstance(p.prompt, Path) else p.prompt.strip()]
+    if p.user_context:
+        layers.append(_read(worker_dir / "context.md", "그리핀 사용자 context.md"))
+    return "\n\n".join(x for x in layers if x)

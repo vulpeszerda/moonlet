@@ -20,6 +20,7 @@
 - `server/moonlet_server/cc.py`: Moonlet 서버가 별도 프로세스인 ccengine을 HTTP로 부르고, 사건 흐름(`/v1/events`)을 받아 화면 주제를 갱신한다.
 - `server/moonlet_server/ccengine/`: 세션·턴·사건 저장(`store.py`, 엔진 전용 `engine.db`), 턴 실행(`runner.py`), backend별 실행(`backends/`).
   - 그리핀 하네스는 `Engine._argv`에 묶여 있다: `worker.base_context`(그리핀 안내) · `worker.plugin_dirs`(스킬) · `worker.mcp_configs` + 엔진 MCP 둘(승인·tf 창구) · `--permission-prompt-tool`(승인 카드) · `--permission-mode acceptEdits`.
+    (LEADER-935부터 그리핀·tf_module·nova가 받는 것은 엔진 안 에이전트 프로필 `ccengine/profile.py` 한 꼴로 모였다 — 아래 "에이전트 프로필".)
 - `server/moonlet_server/tf_module.py`의 `ModuleChat`: 서버가 claude를 직접 한 번씩 띄운다. 대화는 서버 메모리에만 있고(재시작하면 사라짐), 매 질문마다 지난 대화를 글로 붙인다. (3단계에서 엔진 세션으로 옮기고 걷었다.)
 - 화면: 그리핀은 `cc_view.py`(네이티브 화면 데이터)·`ui/screens/cc.py`(SDUI) + 앱 `core/griffin`·`ui/griffin`. 모듈 대화는 `ui/screens/tf.py`(SDUI) 따로.
 
@@ -82,7 +83,7 @@ flowchart LR
 
 | 칸 | 뜻 | griffin(지금 `Engine._argv`) | tf_module(`module_harness`) |
 |---|---|---|---|
-| `prompt` | CLI 기본 프롬프트 뒤에 덧붙일 글 | `worker.base_context` | tf `module show`의 시스템 프롬프트 전문 + 읽기 전용 안내(`CHAT_NOTE`) |
+| `prompt` | CLI 기본 프롬프트 뒤에 덧붙일 글(엔진이 공통 맥락 층 `ccengine/common.md`를 앞에 붙인다) | 프로필 맥락 층(`worker/context.md` + 사용자 `context.md`) | tf `module show`의 시스템 프롬프트 전문 + 읽기 전용 안내(`CHAT_NOTE`) |
 | `backend`·`model` | 한 턴을 도는 CLI와 모델 | 세션에서 고른 것 | claude · 모듈 `agent.toml` model(backend가 claude일 때만, 아니면 CLI 기본) |
 | `cwd` | 실행 위치 | 레포 폴더 또는 worktree | 모듈 홈 |
 | `tools` | 보이고 허용하는 도구 | CLI 기본 + 승인 카드 | `Read`·`Glob`·`Grep` |
@@ -97,6 +98,27 @@ flowchart LR
   - griffin: `_argv`를 매 턴 부르므로 사용자 파일이 바로 반영된다(지금도 그렇다).
   - tf_module: 매 질문마다 `module show`·`rules`를 다시 읽는다. 모듈 프롬프트·모델이 바뀌면 다음 질문부터.
 - 설정 추적: 턴이 실제로 쓴 모델은 엔진이 `turn_start`·`model` 사건에 이미 남긴다. 3단계에서 tf_module 턴의 `turn_start`에 모듈 프롬프트의 짧은 해시를 함께 남겨, "이 답 뒤에 모듈 설정이 바뀜"을 타임라인 안내 줄로 보일 수 있게 한다.
+
+## 에이전트 프로필(엔진, LEADER-935)
+
+에이전트 하나가 받는 설정 묶음을 엔진 `ccengine/profile.py`의 `AgentProfile` 한 꼴로 둔다. 소속마다 하나(`PROFILES`).
+`Engine._argv`(그리핀, claude)·다른 백엔드의 `rules()`(그리핀, Codex·grok·Kimi·OpenCode)·`Engine._read_argv`(tf_module·nova)·턴 env(`_turn_env`)·하네스 검사(`_check_harness`)가 이 값을 읽는다.
+서버 하네스(위 표)는 하네스 소속의 **프로필 맥락·도구·모델**만 채우고, 한도·격리·MCP는 엔진 프로필이 정한다.
+칸 이름·뜻은 agentport#9(에이전트 프로필 꼴)를 따른다 — 그쪽 꼴이 나오면 옮긴다.
+
+| 칸 | 그리핀 | tf_module | nova |
+|---|---|---|---|
+| 맥락 층(공통 → 프로필 → 사용자) | `common.md` → `worker/context.md` → 사용자 `context.md` | `common.md` → 하네스 프롬프트 | `common.md` → 하네스 프롬프트(팩) |
+| `mcp` · `user_mcp` | `moonlet`·`moonlet_tf` · 사용자 MCP·레포 `.mcp.json`도 | 없음 | `moonlet_nova`(그 도구를 실었을 때만) |
+| `skills` | 엔진 그리핀 스킬 + 사용자 skills·plugins | 없음 | 없음 |
+| `tools` · `tool_limit` | `ask_choice`·tf 다섯 미리 허락 · 한도 없음(승인 카드·훅) | 하네스 · `Read`·`Glob`·`Grep` | 하네스 · 읽기 셋 + 노바 읽기 도구 |
+| `permission` | `acceptEdits` | `dontAsk` | `dontAsk` |
+| `backends` · 모델·노력 · `switchable` | 엔진 모든 백엔드 · CLI 기본 · 바꿈 | claude · 하네스 모델 · 안 바꿈 | claude · 하네스 모델 · 안 바꿈 |
+| `isolated` · `env` | 아님 · 엔진 창구 7개 | 격리(MOONLET_CC_*·TF_* 뺌) · 없음 | 격리 · 없음 |
+
+- **공통 맥락 층**(`ccengine/common.md`): 모든 에이전트에 맞는 것만 — Moonlet 앱 안에서 돈다·사람이 앱에서 본다·마크다운. 사용자 설정을 안 읽는 에이전트(노바·tf 모듈)에도 들어간다.
+  사용자 `context.md`(운영 `<data>/worker`)는 그리핀 사용자 층으로 남긴다 — 패키지로 옮기지 않는다.
+- 회귀 고정: `tests/test_cc_profile.py`가 프로필로 옮기기 전 값(`tests/profile_before.json`)과 argv·MCP·하네스 검사·env를 맞댄다.
 
 ## capability 계약
 
