@@ -19,6 +19,7 @@ import com.stellaforge.moonlet.android.update.PackageInstallerUpdater
 import com.stellaforge.moonlet.android.vpn.VpnForegroundService
 import com.stellaforge.moonlet.android.vpn.WireGuardVpnTunnel
 import com.wireguard.android.backend.GoBackend
+import io.sentry.android.core.SentryAndroid
 import kotlinx.coroutines.launch
 import java.io.File
 import java.lang.ref.WeakReference
@@ -63,6 +64,20 @@ class MoonletApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 크래시·처리 안 된 오류를 Sentry(moonlet-android)로 보낸다(LEADER-900). DSN을 넣지 않은 빌드(개발·시험)는 켜지 않는다.
+        // 아래 이용 기록 처리기보다 먼저 켜서, 앱이 꺼질 때 이용 기록 → Sentry → 시스템 처리기 순으로 넘어간다.
+        if (BuildConfig.SENTRY_DSN.isNotBlank()) {
+            SentryAndroid.init(this) { options ->
+                options.dsn = BuildConfig.SENTRY_DSN
+                options.release = "${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
+                options.environment = when {
+                    BuildConfig.DEBUG -> "debug"
+                    BuildConfig.ALPHA -> "alpha"
+                    else -> "production"
+                }
+                options.isSendDefaultPii = false
+            }
+        }
         // 앱이 꺼지는 오류는 이용 기록에 남긴 뒤(다음 실행 때 보냄) 원래 처리기로 넘긴다.
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->

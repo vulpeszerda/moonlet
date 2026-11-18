@@ -38,6 +38,12 @@ fun main() {
             JOptionPane.INFORMATION_MESSAGE)
         return
     }
+    initCrashReporting(
+        dsn = System.getProperty("moonlet.sentryDsn").orEmpty(),
+        versionName = System.getProperty("moonlet.versionName").orEmpty(),
+        versionCode = System.getProperty("moonlet.versionCode").orEmpty(),
+        packaged = System.getProperty("jpackage.app-path") != null,
+    )
     val clientId = System.getProperty("moonlet.googleClientId").orEmpty()
     val clientSecret = System.getProperty("moonlet.googleClientSecret").orEmpty()
     val core = MoonletCore(
