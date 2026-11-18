@@ -145,10 +145,15 @@ def tf_ask_item(d: dict, tf_info: dict) -> dict:
     word = ui.TF_KIND.get(d.get("kind"), "결정 요청")
     choices = [str(c) for c in d.get("choices") or []] or ["확인"]
     needs = [c for c in choices if c in tf_ui.NEEDS_COMMENT]
+    free = tfcore.free_choice(choices)
+    # 새 앱(LEADER-920 안 B): 대화 안 카드는 버튼 없는 기록, 답은 맨 아래 답하기 입력창 — label·chips·free·max_files로 그린다.
+    # choices·needs는 옛 앱(카드 안 버튼)용으로 그대로 둔다
     return {"type": "tf_ask", "head": f"{word} · {tid}", "ticket": tid, "node": node_id, "title": d.get("title") or tid,
             "question": ui.inline(d["question"]) if d.get("question") else None,
             "choices": choices, "answered": tf_info["answered"].get(tid),
             "needs": f"{'·'.join(needs)}{tf_ui._josa(needs[-1], '은')} 코멘트를 적어야 해요" if needs else None,
+            "label": f"{tid.split('.', 1)[-1]}에 답하기", "chips": tfcore.answer_chips(choices, free), "free": free,
+            "max_files": tfcore.ANSWER_MAX_FILES, "chunk": tfcore.ANSWER_CHUNK,
             "do": tf_ticket_do(node_id, tid)}
 
 
@@ -1631,7 +1636,7 @@ def page_view(ctx: UiContext) -> dict:
 # ── 동작 ──
 
 # 네이티브 화면이 부르는 동작 → SDUI 대화 화면의 같은 액션(같은 검사·같은 갱신 주제). 글·첨부·코멘트는 form으로 넘긴다.
-OPS = {"send", "stop", "send_now", "regen", "stop_job", "answer", "tf_answer", "tf_summarize", "options", "git", "strict",
+OPS = {"send", "stop", "send_now", "regen", "stop_job", "answer", "tf_answer", "tf_upload", "tf_summarize", "options", "git", "strict",
        "archive", "reopen", "upload", "tf_delegate"}
 # 대화 화면 액션이 아닌 세션 동작(DV-957) — run_op가 직접 한다
 OWN_OPS = {"rename", "cancel_waiting", "dismiss"}
@@ -1649,8 +1654,10 @@ def _form(name: str, args: dict) -> dict:
         return {ui.FILES: [args.get("file")]}
     if name == "answer" and args.get("free"):
         return {f"ask_{args.get('ask')}": args.get("text") or ""}
-    if name == "tf_answer":
-        return {f"tfnote_{args.get('ticket')}": args.get("note") or ""}
+    if name == "tf_answer":  # files: 답하기 입력창에 붙인 그림·동영상(tf_upload로 맡긴 id, LEADER-920)
+        return {f"tfnote_{args.get('ticket')}": args.get("note") or "", ui.TF_FILES: args.get("files") or []}
+    if name == "tf_upload":
+        return {ui.TF_FILES: [args.get("file")]}
     return {}
 
 

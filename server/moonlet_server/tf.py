@@ -273,8 +273,18 @@ class TfCli:
         return self.run(node, "logs", f"--stream={stream}", "--", node.path, run_id, parse=False)
 
     # 처리
-    def answer(self, node: Node, user: User, answers: list[tuple[str, str, str]]) -> list[dict]:
-        """(티켓, 선택, 코멘트)들. `apply`를 쓰는 이유: 보류는 코멘트만 남기고, 보고 코멘트는 Leader 피드백으로 가는 tf 규칙을 그대로 탄다."""
+    def answer(self, node: Node, user: User, answers: list[tuple[str, str, str]], attach: list[Path] = ()) -> list[dict]:
+        """(티켓, 선택, 코멘트)들. `apply`를 쓰는 이유: 보류는 코멘트만 남기고, 보고 코멘트는 Leader 피드백으로 가는 tf 규칙을 그대로 탄다.
+        attach: 답 하나(answers가 한 건)에 붙일 파일 — [answer_steps] 길로(apply는 첨부를 못 받는다)."""
+        if attach:
+            if len(answers) != 1:
+                raise TfError("첨부는 답 하나에만 붙일 수 있어요")
+            tid, choice, note = answers[0]
+            out: list[dict] = []
+            for action, args, stdin in answer_steps(tid, self.show(node, tid).get("kind") or "", choice, note, attach):
+                r = self.ticket(node, action, *args, user=user, stdin=stdin)
+                out = r if isinstance(r, list) else out or [{"id": tid, "choice": choice, "result": "처리"}]
+            return out
         lines = ["결정 보드 답변"]
         for tid, choice, note in answers:
             lines.append(f"- {_ticket(tid)} | {_one_line(choice)} | {_one_line(note)}")
@@ -330,6 +340,130 @@ def item_choices(item: dict) -> list[str]:
     if isinstance(item.get("choices"), list) and item["choices"]:
         return [str(c) for c in item["choices"]]
     return list(DECISION_CHOICES) if item.get("kind") == "decision" else ["확인"]
+
+
+RECOMMENDED = " (추천)"  # tf choices에서 추천 안 끝에 붙는 표시(tf humanboard._option_choice)
+# 칩 없이 글·첨부만 보낸 답이 고르는 선택지(LEADER-920 안 B "칩을 누르지 않고 ↑ = 다른 방향"). 앞에 있는 것부터, choices에 있는 것만.
+# 안이 있는 결정 = 다른 방향 · 사람 작업 = 결과 붙임 · 보고 = 후속 지시 · 안 없는 옛 결정 = 수정 채택
+FREE_CHOICES = ("다른 방향", "결과 붙임", "후속 지시", "수정 채택")
+NOTE_FIRST = ("보류",)  # 엔진 규칙상 티켓이 열린 채 남는 답 — 첨부는 결과가 아니라 스레드 note로
+
+
+def free_choice(choices: list[str]) -> str | None:
+    return next((c for c in FREE_CHOICES if c in choices), None)
+
+
+def answer_chips(choices: list[str], free: str | None = None) -> list[dict]:
+    """답하기 입력창의 칩(LEADER-920): 선택지 하나마다 {label, choice, recommended}. 글로 답하는 선택지([free_choice])는 칩이 아니라 ↑다."""
+    out = []
+    for c in choices:
+        if c == free:
+            continue
+        rec = c.endswith(RECOMMENDED)
+        out.append({"label": c[:-len(RECOMMENDED)] if rec else c, "choice": c, "recommended": rec})
+    return out
+
+
+def answer_steps(tid: str, kind: str, choice: str, note: str, attach: list[Path]) -> list[tuple[str, list[str], str | None]]:
+    """첨부가 붙은 사람 답 하나 → tf 명령들 [(동작, 인자, stdin)]. `apply`는 첨부를 못 받아서(taskforce-engine 이슈로 요청) 둘로 나눈다:
+    - 결정의 답(보류 말고): `answer <티켓> "<선택> — <코멘트>" --attach=…` — 엔진 humanboard.answer의 done과 같은 결과 글에 첨부가 붙는다
+      (담당 모듈은 블로커 결과의 attachments 해시로 `tf fetch`). 선택은 "B: 라벨 (추천)"이면 "(추천)"을 뗀다(humanboard.resolve와 같다).
+    - 보류(열린 채 남음)·보고(코멘트가 Leader 피드백으로 감): 엔진 규칙을 그대로 타게 `note --attach`로 스레드에 붙이고 `apply`."""
+    tid, choice, note = _ticket(tid), _one_line(choice), _one_line(note)
+    refs = [f"--attach={p}" for p in attach]
+    if kind == "decision" and choice not in NOTE_FIRST:
+        picked = choice[:-len(RECOMMENDED)] if choice.endswith(RECOMMENDED) else choice
+        return [("answer", [*refs, "--", tid, f"{picked} — {note}" if note else picked], None)]
+    return [("note", [*refs, "--", tid, f"[{choice}] 답에 붙인 파일" + (f" — {note}" if note else "")], None),
+            ("apply", ["--", "-"], f"결정 보드 답변\n- {tid} | {choice} | {note}\n")]
+
+
+# ---- 답에 붙일 파일 맡기기(LEADER-920) ----
+# 앱은 고르는 즉시 한 파일씩(큰 동영상은 조각으로) 맡기고, 답할 때 받은 id만 보낸다 — 한 요청에 base64로 다 실으면
+# Cloudflare 요청 한도(100MB)에 걸린다. tf가 답할 때 파일을 읽어 자기 저장소에 넣으므로, 여기는 잠깐 두는 자리다.
+ANSWER_MAX_FILES = 5
+ANSWER_FILE_MAX = 100 * 1024 * 1024  # 파일 하나(동영상 100MB, LEADER-920)
+ANSWER_CHUNK = 8 * 1024 * 1024  # 앱이 나눠 올리는 조각 하나
+STAGE_TTL = 24 * 3600
+FILE_ID = re.compile(r"^ta_[0-9a-f]{16}$")  # 맡긴 파일 하나 = 이 이름의 폴더 안에 원래 이름 그대로(tf가 그 이름으로 저장한다)
+
+
+def stage_dir() -> Path:
+    import tempfile
+
+    return Path(os.environ.get("MOONLET_TF_STAGE") or Path(tempfile.gettempdir()) / "moonlet-tf-answer")
+
+
+def stage(name: str, data: bytes, size: int | None = None) -> dict:
+    """답에 붙일 파일(또는 첫 조각)을 맡긴다 → {file_id, name}. 하루 지난 맡긴 파일은 지운다."""
+    import shutil
+
+    if not data:
+        raise TfError("빈 파일이에요")
+    if len(data) > ANSWER_FILE_MAX or (size or 0) > ANSWER_FILE_MAX:
+        raise TfError(f"파일 하나는 {ANSWER_FILE_MAX // 1024 // 1024}MB까지 붙일 수 있어요")
+    d = stage_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    old = time.time() - STAGE_TTL
+    for p in d.iterdir():
+        try:
+            if p.stat().st_mtime < old:
+                shutil.rmtree(p, ignore_errors=True)
+        except OSError:
+            pass
+    safe = re.sub(r"[^\w.\- ]+", "_", Path(name).name).strip(" .")[:80] or "file"
+    file_id = f"ta_{os.urandom(8).hex()}"
+    (d / file_id).mkdir()
+    (d / file_id / safe).write_bytes(data)
+    return {"file_id": file_id, "name": safe}
+
+
+def stage_append(file_id: str, data: bytes) -> dict:
+    path = staged(file_id)
+    if path.stat().st_size + len(data) > ANSWER_FILE_MAX:
+        path.unlink(missing_ok=True)
+        raise TfError(f"파일 하나는 {ANSWER_FILE_MAX // 1024 // 1024}MB까지 붙일 수 있어요")
+    with path.open("ab") as f:
+        f.write(data)
+    return {"file_id": file_id, "name": path.name}
+
+
+def staged(file_id: str) -> Path:
+    d = stage_dir() / str(file_id or "")
+    files = [p for p in d.iterdir() if p.is_file()] if FILE_ID.match(str(file_id or "")) and d.is_dir() else []
+    if len(files) != 1:
+        raise TfError("올린 파일을 찾지 못했어요. 다시 붙여 주세요")
+    return files[0]
+
+
+def staged_files(value) -> list[Path]:
+    """답하기 입력창 첨부 값 [{file_id, name, uploading?}] → 맡긴 파일 경로. 아직 올리는 중인 것이 있으면 거절."""
+    if not value:
+        return []
+    if not isinstance(value, list) or len(value) > ANSWER_MAX_FILES:
+        raise TfError(f"파일은 한 번에 {ANSWER_MAX_FILES}개까지 붙일 수 있어요")
+    if any(not isinstance(x, dict) or not x.get("file_id") for x in value):
+        raise TfError("파일을 올리는 중이에요. 다 올라간 뒤 보내 주세요")
+    return [staged(str(x["file_id"])) for x in value]
+
+
+def stage_item(item) -> dict:
+    """앱이 맡기는 파일 한 개(또는 조각): 첫 조각 {name, mime, size, data} · 다음 조각 {file_id, data}(data는 base64) → {file_id, name}."""
+    import base64
+    import binascii
+
+    if not isinstance(item, dict) or not item.get("data"):
+        raise TfError("파일을 읽지 못했어요")
+    if len(str(item["data"])) * 3 // 4 > ANSWER_CHUNK * 2:
+        raise TfError("한 번에 너무 큰 조각이에요 — 앱을 업데이트해 주세요")
+    try:
+        data = base64.b64decode(str(item["data"]), validate=True)
+    except (binascii.Error, ValueError):
+        raise TfError("파일을 읽지 못했어요") from None
+    if isinstance(item.get("file_id"), str) and item["file_id"]:
+        return stage_append(item["file_id"], data)
+    size = item.get("size") if isinstance(item.get("size"), int) else None
+    return stage(str(item.get("name") or "file")[:200], data, size)
 
 
 def is_report(item: dict) -> bool:

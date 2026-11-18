@@ -54,6 +54,9 @@ TF_CHAT_RENDERER = 27
 # 렌더러 28: 'AI 사용량'(admin.usage) 메뉴 스택에서 Claude 로그인을 앱 화면(admin.usage/claude)으로 연다(UP-262). 낮출 것은 없다 —
 # 이 값 이상 앱에는 메뉴 목록(/api/me·'전체')에서 'Claude'(admin.claude)를 빼고, 27 이하 앱에는 남겨 로그인 길을 둔다(views.shown_keys).
 USAGE_RENDERER = 28
+# 렌더러 30: composer style="answer"(답하기 입력창 — 칩·질문·[+] 첨부·X, LEADER-920 안 B). 낮출 것은 없다 — tf 결정 화면이
+# 이 값 이상 앱에만 이 입력창을 쓰고, 29 이하 앱에는 지금의 본문 안 답하기 카드를 그린다.
+ANSWER_RENDERER = 30
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 

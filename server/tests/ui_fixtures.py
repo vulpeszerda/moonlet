@@ -30,6 +30,11 @@ fail = os.path.join(here, "fail")
 if os.path.exists(fail):
     print(json.dumps({{"error": open(fail).read()}}), file=sys.stderr); sys.exit(1)
 pos = [a for a in args if not a.startswith("--")]
+# 붙인 파일(send·answer·note --attach)은 부르는 동안만 있으니 내용을 옮겨 둔다
+for a in args:
+    if a.startswith("--attach="):
+        p = a.split("=", 1)[1]
+        open(os.path.join(here, "sent-" + os.path.basename(p)), "wb").write(open(p, "rb").read())
 data = json.load(open(os.path.join(here, "data.json")))
 if pos[0] in ("ticket", "module") and pos[1] not in ("pause", "resume"):
     cmd = {{"list": "tickets", "show": "module" if pos[0] == "module" else "show"}}.get(pos[1], pos[1])
@@ -59,11 +64,6 @@ if pos[0] in ("ticket", "module") and pos[1] not in ("pause", "resume"):
         page = rows[start:start + limit]
         out = {{"tickets": page, "next": str(start + limit) if start + limit < len(rows) else None}}
     elif cmd == "send":
-        # 붙인 파일은 부르는 동안만 있으니 내용을 옮겨 둔다
-        for a in args:
-            if a.startswith("--attach="):
-                p = a.split("=", 1)[1]
-                open(os.path.join(here, "sent-" + os.path.basename(p)), "wb").write(open(p, "rb").read())
         out = {{"id": "LEADER-9"}}
     elif cmd == "attachment":
         out = data["attachments"][pos[-1]]

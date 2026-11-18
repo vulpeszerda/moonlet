@@ -1572,8 +1572,10 @@ def tf_ask_card(d: dict, tf_info: dict) -> dict:
             spacing="sm", align="center"),
         text(d.get("title") or tid, style="title_small", max_lines=2),
         d.get("question") and text(inline(d["question"]), style="body_small", color="text_muted", max_lines=8),
-        row(*[button(c, call("tf_answer", node=node_id, ticket=tid, choice=c), variant="filled" if i == 0 else "outlined")
-              for i, c in enumerate(choices)], spacing="sm", wrap=True),
+        # 첫 번째라서 채우지 않는다 — 추천 안만(LEADER-920)
+        row(*[button(c, call("tf_answer", node=node_id, ticket=tid, choice=c),
+                     variant="filled" if c.endswith(tfcore.RECOMMENDED) else "outlined")
+              for c in choices], spacing="sm", wrap=True),
         text_field(f"tfnote_{tid}", placeholder="코멘트(선택)", multiline=True),
         needs and text(f"{'·'.join(needs)}{tf_ui._josa(needs[-1], '은')} 코멘트를 적어야 해요", style="label_small",
                        color="text_muted"),
@@ -2627,21 +2629,39 @@ def tf_delegate(ctx: UiContext):
     return None
 
 
+TF_FILES = "tf_files"  # 답하기 입력창(결정)에 붙인 그림·동영상 — tf_upload로 맡긴 id(LEADER-920)
+
+
 @ui_action("admin.cc/session", "tf_answer")
 def tf_answer(ctx: UiContext):
-    """결정 카드 버튼 → tf에 바로 답한다(`human apply`, 집주인 이름 — tf 메뉴의 답하기와 같은 길). Claude 턴을 거치지 않는다."""
+    """결정 카드 버튼·답하기 입력창 → tf에 바로 답한다(`human apply`, 집주인 이름 — tf 메뉴의 답하기와 같은 길). Claude 턴을 거치지 않는다.
+    첨부(form tf_files)는 모든 답에 — tf 메뉴 답하기와 같은 [tfcore.answer_steps] 길(LEADER-920)."""
     _owner_only(ctx)
     tid, choice, node_id = str(ctx.arg("ticket") or ""), str(ctx.arg("choice") or ""), str(ctx.arg("node") or "")
     node = next((n for n in tf_ui._visible_nodes(ctx) if n.id == node_id), None)
     if node is None or not node.is_root or not tfcore.TICKET_ID.match(tid) or not choice:
         raise UiError("잘못된 요청입니다")
     note = ctx.text(f"tfnote_{tid}")
+    files = tf_ui._tf(tfcore.staged_files, ctx.form.get(TF_FILES))
     if choice in tf_ui.NEEDS_COMMENT and not note:
-        raise UiError(f"'{choice}'{tf_ui._josa(choice, '은')} 코멘트를 적어 주세요")
-    tf_ui._answered(tf_ui._tf(ctx.app.state.tf.answer, node, ctx.user, [(tid, choice, note)]))
+        if not files:
+            raise UiError(f"'{choice}'{tf_ui._josa(choice, '은')} 코멘트를 적어 주세요")
+        note = "첨부 참고"
+    tf_ui._answered(tf_ui._tf(ctx.app.state.tf.answer, node, ctx.user, [(tid, choice, note)], files))
     _TF_BOARDS.pop(node.id, None)  # 다시 그릴 때 "답함"으로
     ctx.invalidate("tf", f"tf:{node.id}", f"tf:{node.id}:{tid}")
-    return [toast(f"'{choice}'로 답했어요"), reload()]
+    return [toast(f"'{choice.removesuffix(tfcore.RECOMMENDED)}'로 답했어요" + (f"(첨부 {len(files)}개)" if files else "")), reload()]
+
+
+@ui_action("admin.cc/session", "tf_upload")
+def tf_upload(ctx: UiContext):
+    """답하기 입력창(결정) [+]가 고른 파일 하나(또는 조각)를 맡긴다 — 그리핀 엔진이 아니라 tf 답 자리에(tf 메뉴 답하기와 같은 곳)."""
+    _owner_only(ctx)
+    value = ctx.form.get(TF_FILES)
+    if not isinstance(value, list) or len(value) != 1:
+        raise UiError("파일을 읽지 못했어요")
+    got = tf_ui._tf(tfcore.stage_item, value[0])
+    return [{"type": "attached", "id": TF_FILES, "file_id": got["file_id"], "name": got["name"]}]
 
 
 @ui_action("admin.cc/session", "tf_summarize")

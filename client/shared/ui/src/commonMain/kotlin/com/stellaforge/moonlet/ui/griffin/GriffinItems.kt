@@ -435,7 +435,11 @@ internal fun PendingBubble(p: PendingSend, session: GriffinSession, open: OpenLi
     }
 }
 
-/** 결정 카드(AR-32 4.5): 답을 기다리면 선택지 버튼 + 코멘트 칸(눈에 띄는 tinted 카드), 답했으면 가벼운 tf 블록 "답함: …". */
+/**
+ * 결정 기록 카드(LEADER-920 안 B): 버튼·코멘트 칸 없이 번호 · 질문(제목) · 상태 한 줄 12sp. 답은 맨 아래 답하기 입력창에서([TfAnswerBar]).
+ * 열린 결정은 TINTED "아래 입력창에서 답해요" — X로 입력창을 닫았으면 이 카드를 눌러 다시 연다. 답했으면 가벼운 tf 블록 "답함: …".
+ * 옛 서버(칩을 주지 않음)는 지금까지의 카드 안 버튼 + 코멘트 칸.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TfAsk(item: ChatItem, session: GriffinSession) {
@@ -443,6 +447,21 @@ private fun TfAsk(item: ChatItem, session: GriffinSession) {
     val type = MaterialTheme.typography
     val openTicket: @Composable () -> Unit = { MoonletButton("tf에서 보기", { session.perform(item.action) }, variant = ButtonVariant.TEXT) }
     val answered = item.answered
+    if (answered == null && item.inComposer) {
+        val closed = item.ticket in session.tfClosed
+        MoonletCard(Modifier.fillMaxWidth().clickable(enabled = closed) { session.tfClosed.remove(item.ticket) }.testTag("tf-ask-record"),
+            CardVariant.TINTED) {
+            Column(Modifier.padding(start = Space.LG, end = Space.SM, top = Space.XS, bottom = Space.MD), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
+                    Text(item.head, style = type.labelSmall, color = c.textMuted, modifier = Modifier.weight(1f))
+                    openTicket()
+                }
+                Text(item.title.keepWords().found(), style = type.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (closed) TF_ASK_REOPEN else ASK_BELOW, style = type.labelMedium, color = c.textMuted)
+            }
+        }
+        return
+    }
     if (answered != null) {
         DisableSelection {
             TfBlock(null) {
@@ -467,13 +486,14 @@ private fun TfAsk(item: ChatItem, session: GriffinSession) {
             Text(item.title.keepWords(), style = type.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             item.question?.let { Text(it.keepWords(), style = type.bodySmall, color = c.textMuted, maxLines = 8, overflow = TextOverflow.Ellipsis) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
-                item.choices.forEachIndexed { i, choice ->
+                item.choices.forEach { choice ->
                     val args = buildJsonObject {
                         put("node", JsonPrimitive(item.node)); put("ticket", JsonPrimitive(item.ticket)); put("choice", JsonPrimitive(choice))
                         put("note", JsonPrimitive(session.drafts[noteKey].orEmpty()))
                     }
                     MoonletButton(choice, { session.op("tf_answer", args) { session.drafts.remove(noteKey) } },
-                        variant = if (i == 0) ButtonVariant.FILLED else ButtonVariant.OUTLINED,
+                        // 첫 번째라서가 아니라 추천 안만 채운다(LEADER-920)
+                        variant = if (choice.endsWith(" (추천)")) ButtonVariant.FILLED else ButtonVariant.OUTLINED,
                         loading = session.busy.keys.any { it.startsWith("tf_answer:") && item.ticket in it })
                 }
             }
@@ -594,6 +614,12 @@ internal fun LiveRows(live: LiveTurn, session: GriffinSession, open: OpenLink, c
 
 /** 열린 질문 기록 카드의 상태 줄 — 답은 맨 아래 답하기 입력창에서(issue #621). */
 internal const val ASK_BELOW = "아래 입력창에서 답해요"
+
+/** X로 닫은 결정 기록 카드의 상태 줄 — 누르면 맨 아래 답하기 입력창이 다시 열린다(LEADER-920). */
+internal const val TF_ASK_REOPEN = "눌러서 아래 입력창에서 답해요"
+
+/** 맨 아래 답하기 입력창에서 답하는 결정(LEADER-920) — 서버가 칩을 준 열린 결정. 옛 서버는 칩이 없어 카드 안 버튼으로. */
+internal val ChatItem.inComposer: Boolean get() = type == "tf_ask" && answered == null && (chips.isNotEmpty() || free != null)
 
 /** 맨 아래 답하기 입력창에서 답하는 질문(issue #621). 그 밖(옛 작업 위치 질문)은 대화 안 카드의 버튼으로. */
 internal val AskCard.inComposer: Boolean get() = kind == "choice" || kind == "permission"

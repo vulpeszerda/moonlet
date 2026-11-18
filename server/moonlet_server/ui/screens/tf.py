@@ -20,7 +20,8 @@ from sqlalchemy import select
 from ... import claude_quota, tf, tf_module
 from ...cc import EngineError, EngineOff
 from ...models import User, UserStatus
-from ..compat import ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER, LINK_RENDERER, SHEET_RENDERER, TF_CHAT_RENDERER
+from ..compat import (ANSWER_RENDERER, ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER, LINK_RENDERER, SHEET_RENDERER,
+                      TF_CHAT_RENDERER)
 from ..nodes import (
     FORM_WIDTH, back, badge, box, button, call, card, checkbox, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_button,
     icon_item, image, image_picker, keyed, list_item, navigate, open_menu, open_url, reload, row, screen, section, sheet, spacer, status, text,
@@ -1871,6 +1872,42 @@ def _choice_row(choice: str, options) -> dict:
     )
 
 
+def _options_table(options) -> list:
+    """결정 본문의 선택지 표(LEADER-920 안 B): "선택지 / 무엇이 달라지나", 추천 안은 굵게 + "· 추천". 고르는 버튼은 없다(답은 맨 아래 입력창)."""
+    opts = [o for o in options if isinstance(o, dict) and o.get("label")] if isinstance(options, list) else []
+    if not opts:
+        return []
+
+    def cell(v) -> str:
+        return " ".join(str(v or "").replace("|", "/").split())
+
+    lines = ["| 선택지 | 무엇이 달라지나 |", "|---|---|"]
+    for o in opts:
+        name = cell(f"{o['id']}: {o['label']}" if o.get("id") else o["label"])
+        lines.append(f"| {name}{' · 추천' if o.get('recommended') is True else ''} | {cell(o.get('effect')) or '—'} |")
+    return md.blocks("\n".join(lines))
+
+
+def _answer_composer(tid: str, t: dict, data: dict, choices: list[str]) -> dict:
+    """답하기 입력창(LEADER-920 안 B, composer style="answer"): 머리 "<번호>에 답하기" + 질문 · 칩(선택지 + 기각 + 보류, 추천만 강조) ·
+    글 칸 · [+] 그림·동영상 · ↑ = 칩 없이 글·첨부만 보낸 답("다른 방향" 등, [tf.free_choice]) · X = 보통 입력창으로(결정은 열린 채)."""
+    free = tf.free_choice(choices)
+    question = str(data.get("question") or "").strip() if isinstance(data.get("question"), str) else ""
+    return composer(
+        "note", call("answer", free="1"), style="answer",
+        label=f"{tid.split('.', 1)[-1]}에 답하기", question=md.plain(question.splitlines()[0]) if question else _title_of(t),
+        choices=[{"label": c["label"], "recommended": c["recommended"] or None, "send": call("answer", choice=c["choice"])}
+                 for c in tf.answer_chips(choices, free)],
+        placeholder="덧붙일 말 · 다른 방향이면 여기에" if free == "다른 방향" else "덧붙일 말",
+        attach=image_picker(ANSWER_FILES, label="그림·동영상 붙이기", max=tf.ANSWER_MAX_FILES, accept="media",
+                            upload="upload", chunk=tf.ANSWER_CHUNK),
+        dismiss=call("compose_plain"),
+    )
+
+
+ANSWER_FILES = "files"  # 답하기 입력창 첨부의 form 칸
+
+
 def _griffin_button(ctx: UiContext, node: tf.Node, t: dict):
     """'이 지시를 낸 대화'(AR-32 4.5): 이 티켓의 trace 뿌리가 그리핀 대화에 이어져 있으면 그 대화를 여는 버튼.
     집주인만(그리핀은 집주인 전용) · 렌더러 12 앱만(다른 메뉴의 화면까지 여는 open_menu route) · 엔진이 꺼져 있으면 없음.
@@ -1916,9 +1953,12 @@ def ticket_screen(ctx: UiContext) -> dict:
     legacy = not isinstance(raw_body, str) or _is_legacy_body(raw_body, data)
     title = _title_of(t)
     choices = _choices(ctx, node, t) if answerable else []
-    # 선택지 줄이 있는 답하기 칸이 data.options를 대신 보여 주므로 본문에서는 뺀다(moonlet #220)
-    choice_rows = answerable and (t["kind"] == "decision" or len(choices) > 1)
-    skip = "options" if choice_rows else None
+    # 렌더러 30 앱: 답하는 곳은 맨 아래 답하기 입력창 하나(LEADER-920 안 B). 본문에는 고르는 버튼이 없고, 선택지는 표로 본문에 둔다
+    answer_box = answerable and ctx.client_version >= ANSWER_RENDERER and (t["kind"] == "decision" or len(choices) > 1)
+    plain = answer_box and ctx.params.get("plain") == "1"  # X로 보통 입력창으로 돌아옴 — "내 답 기다림" 알약을 누르면 다시
+    # 선택지 줄이 있는 답하기 칸이 data.options를 대신 보여 주므로 본문에서는 뺀다(moonlet #220). 새 입력창은 칩만이라 표로 남긴다
+    choice_rows = answerable and not answer_box and (t["kind"] == "decision" or len(choices) > 1)
+    skip = "options" if choice_rows or answer_box else None
     if legacy:
         # 옛 형식: data의 항목들을 본문으로. 제목으로 쓴 첫 줄은 본문에서 빼고 나머지는 전부 보여 준다.
         body = dict(data)
@@ -1931,6 +1971,9 @@ def ticket_screen(ctx: UiContext) -> dict:
         # tf #105: 본문은 마크다운, data는 기계용이라 링크·번호처럼 사람이 볼 만한 것만 덧붙인다
         sections = [column(*_value_nodes(raw_body, full), spacing="xs", padding=["md", "md"], width="fill")] if raw_body.strip() else []
         sections += _body_nodes({k: v for k, v in data.items() if k in DATA_KEYS}, full, skip)
+    if answer_box and (table := _options_table(data.get("options"))):
+        sections.append(column(text(BODY_LABELS["options"], style="label_medium", color="primary", font_weight="semibold"), *table,
+                               spacing="xs", padding=["md", "md"], width="fill"))
     thread = t.get("thread") or []
     # 렌더러 8 앱은 메신저 대화창 모양(LEADER-469): 말풍선 스레드 + 맨 아래 고정 입력 바(composer), 열면 최근 글(맨 아래)부터.
     # 키보드가 올라오면 앱이 입력 바를 키보드 위로 올리고 마지막 글을 따라 내린다(Composer.kt StickToBottom).
@@ -1949,7 +1992,9 @@ def ticket_screen(ctx: UiContext) -> dict:
     # 옛 tf(#143 전)는 name·mime이 비어 있어 해시 앞부분과 열기 링크만 보인다(받기는 attachment 명령이 있는 tf만)
     files = [a for a in t.get("attachments") or [] if isinstance(a, dict) and a.get("hash")]
 
-    if t["kind"] == "decision" or len(choices) > 1:
+    if answer_box:
+        answer_card = None
+    elif t["kind"] == "decision" or len(choices) > 1:
         must = [c for c in choices if c in NEEDS_COMMENT]
         hint = "코멘트(선택)" + (f" — {'·'.join(must)}{_josa(must[-1], '은')} 꼭 적어 주세요" if must else "")
         # 선택지마다 한 줄, 누르면 바로 답(moonlet #220 — 칩 고르고 "답 보내기" 두 번 누르던 것을 한 번으로)
@@ -1989,7 +2034,8 @@ def ticket_screen(ctx: UiContext) -> dict:
         # 스레드가 화면의 주인공: 글 하나가 목록 한 줄(맨 아래 따라가기가 마지막 글 끝에 맞춘다), 답하기 칸은 질문처럼 맨 아래
         thread_part = [_section("진행 스레드", len(timeline)), *(entries or [empty_thread]), answer_card]
         tail, extra = [], {
-            "composer": None if readonly else composer("text", call("note"), placeholder="스레드에 글 달기"),
+            "composer": None if readonly else _answer_composer(tid, t, data, choices) if answer_box and not plain
+            else composer("text", call("note"), placeholder="스레드에 글 달기"),
             "stick_bottom": True,
             # 열면 맨 위(제목·본문)부터 — 글을 달거나 맨 아래까지 내리면 그때부터 따라간다(LEADER-596). 모르는 앱은 맨 아래부터
             "start_top": True,
@@ -2006,27 +2052,34 @@ def ticket_screen(ctx: UiContext) -> dict:
             ),
         ]
         rare, tail, extra = None, [rare], {}
+    # 답을 기다리는 결정(렌더러 30): 머리 줄이 "내 답 기다림" 알약 + 우선순위, 내용·첨부가 상태보다 먼저 — 첫 화면에 제목·결정 본문과
+    # 맨 아래 답하기 입력창이 함께 보이게(LEADER-920 안 B). 알약은 X로 닫은 답하기 입력창을 다시 연다.
+    head_pill = (_pill("내 답 기다림", "human") | ({"click": call("compose_answer")} if plain else {})) if answer_box else _kind_pill(t["kind"])
+    state = [_section("상태"), _state_card(ctx, node, t, names, waiting, answerable)]
+    content = [
+        sections and _section("내용"),
+        _group(*sections),
+        files and _section("첨부", len(files)),
+        files and _group(*_attachment_nodes(ctx, node, files)),
+    ]
     return screen(
         tid,
         column(
-            # 상태 알약은 '상태' 카드로 옮겼다(DV-1152) — 머리에는 종류·우선순위만
-            row(_kind_pill(t["kind"]), _priority_pill(t["priority"]), spacing="xs", wrap=True),
+            # 상태 알약은 '상태' 카드로 옮겼다(DV-1152) — 머리에는 종류·우선순위만(답을 기다리는 결정은 위 head_pill)
+            row(head_pill, _priority_pill(t["priority"]), spacing="xs", wrap=True),
             title and text(title, style="title_large" if len(title) <= 60 else "title_medium", font_weight="semibold",
                            max_lines=None if full else 3, click=copy_id),
             text(f"{_who(names, t['from_addr'])} → {_who(names, t['to_addr'])} · {_ago(t['created_at'])}", style="body_small", color="on_surface_variant",
                  click=None if title else copy_id),
             spacing="sm", padding=["none", "xs"],
         ),
+        *(content if answer_box else []),
         # 상태 → 결과 → 내용: 저마다 이름표를 달아 무엇을 말하는 묶음인지 구분한다(LEADER-894 — "기다리는 티켓하고 본문하고 뭐가 뭔지")
-        _section("상태"),
-        _state_card(ctx, node, t, names, waiting, answerable),
+        *state,
         # 끝난 티켓을 여는 이유가 결과라 상태 바로 아래
         t.get("result") and _section("결과"),
         t.get("result") and _group(column(*_value_nodes(t["result"], full), spacing="xs", padding=["md", "md"], width="fill")),
-        sections and _section("내용"),
-        _group(*sections),
-        files and _section("첨부", len(files)),
-        files and _group(*_attachment_nodes(ctx, node, files)),
+        *([] if answer_box else content),
         collapsible and button("전체 펼치기", call("expand"), variant="text"),
         rare,
         *thread_part,
@@ -2046,15 +2099,27 @@ def expand(ctx: UiContext) -> None:
 
 @ui_action("tf/ticket", "answer")
 def answer(ctx: UiContext) -> list:
+    """답하기. choice(칩·옛 카드) 또는 free=1(답하기 입력창 ↑ — 칩 없이 글·첨부만, "다른 방향" 등). 첨부(form files, 맡긴 id)는 모든 답에(LEADER-920)."""
     node = _writable(ctx)
+    tid = ctx.params.get("t", "")
     choice = ctx.text("choice") or str(ctx.arg("choice", "") or "")
+    files = _tf(tf.staged_files, ctx.form.get(ANSWER_FILES)) if isinstance(ctx.form.get(ANSWER_FILES), list) else []
+    note = ctx.text("note")
+    if not choice and ctx.arg("free"):
+        choice = tf.free_choice(_choices(ctx, node, {"id": tid})) or ""
+        if not choice:
+            raise UiError("이 티켓은 글로 답할 수 없어요 — 위 칩 중 하나를 골라 주세요")
+        if not note and not files:
+            raise UiError("덧붙일 말을 적거나 그림·동영상을 붙여 주세요")
     if not choice:
         raise UiError("답을 골라 주세요")
-    if choice in NEEDS_COMMENT and not ctx.text("note"):
-        raise UiError(f"'{choice}'{_josa(choice, '은')} 코멘트를 적어 주세요")
-    tid = ctx.params.get("t", "")
-    _answered(_tf(_cli(ctx).answer, node, ctx.user, [(tid, choice, ctx.text("note"))]))
+    if choice in NEEDS_COMMENT and not note:
+        if not files:
+            raise UiError(f"'{choice}'{_josa(choice, '은')} 코멘트를 적어 주세요")
+        note = "첨부 참고"  # 글 없이 그림만 보낸 다른 방향(tf는 코멘트가 있어야 받는다)
+    _answered(_tf(_cli(ctx).answer, node, ctx.user, [(tid, choice, note)], files))
     ctx.invalidate("tf", f"tf:{node.id}", f"tf:{node.id}:{tid}")
+    said = f"'{choice.removesuffix(tf.RECOMMENDED)}'로 답했어요" + (f"(첨부 {len(files)}개)" if files else "")
     # 남은 결정이 있으면 목록에 들르지 않고 바로 연다(moonlet #221). back() 뒤에 쌓아 뒤로 가면 목록으로 간다.
     # 순서는 tf/node 목록과 같은 inbox 순서. 못 읽으면 답은 이미 됐으니 지금처럼 목록으로만 돌아간다
     try:
@@ -2062,8 +2127,30 @@ def answer(ctx: UiContext) -> list:
     except Exception:
         left = []
     if not left:
-        return [toast(f"'{choice}'로 답했어요"), back()]
-    return [toast(f"'{choice}'로 답했어요 · 남은 결정 {len(left)}건"), back(), navigate("tf/ticket", node=node.id, t=left[0])]
+        return [toast(said), back()]
+    return [toast(f"{said} · 남은 결정 {len(left)}건"), back(), navigate("tf/ticket", node=node.id, t=left[0])]
+
+
+@ui_action("tf/ticket", "upload")
+def upload(ctx: UiContext) -> list:
+    """답하기 입력창 [+]가 고른 파일을 하나씩(큰 동영상은 조각으로) 맡긴다 → 명령 attached(앱이 그 자리에 id를 둔다)."""
+    _writable(ctx)
+    value = ctx.form.get(ANSWER_FILES)
+    if not isinstance(value, list) or len(value) != 1:
+        raise UiError("파일을 읽지 못했어요")
+    got = _tf(tf.stage_item, value[0])
+    return [{"type": "attached", "id": ANSWER_FILES, "file_id": got["file_id"], "name": got["name"]}]
+
+
+@ui_action("tf/ticket", "compose_plain")
+def compose_plain(ctx: UiContext) -> None:
+    """답하기 입력창 X — 보통 입력창("스레드에 글 달기")으로. 결정은 열린 채, "내 답 기다림" 알약을 누르면 다시 답하기."""
+    ctx.params["plain"] = "1"
+
+
+@ui_action("tf/ticket", "compose_answer")
+def compose_answer(ctx: UiContext) -> None:
+    ctx.params.pop("plain", None)
 
 
 @ui_action("tf/ticket", "griffin_continue")

@@ -65,6 +65,9 @@ _TOOLS = [
                 "ticket": {"type": "string"},
                 "choice": {"type": "string", "description": "답할 선택지(inbox·show의 choices 중 하나, 라벨 그대로)"},
                 "note": {"type": "string", "description": "답에 붙일 코멘트(기각·보류 이유 등). 한 줄로 들어간다"},
+                "files": {"type": "array", "items": {"type": "string"},
+                          "description": "답에 붙일 파일(참고 그림 등): 집주인이 이 대화에 올린 파일의 file_id, 또는 이 세션 레포·worktree 안 경로"
+                                         "(10개까지). 결정 티켓 결과의 attachments로 붙어 담당 모듈이 tf fetch로 연다"},
                 "owner_said": OWNER_SAID,
                 "instance": INSTANCE,
             },

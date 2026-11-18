@@ -111,12 +111,21 @@ data class ChatItem(
     val choices: List<String> = emptyList(),
     val answered: String? = null,
     val needs: String? = null,
+    /** tf_ask(LEADER-920 안 B): 맨 아래 답하기 입력창의 칩 · 칩 없이 글·첨부만 보낸 답([free], 없으면 ↑ 없음) · 첨부 한도·조각 크기. 옛 서버는 비움. */
+    val chips: List<TfChip> = emptyList(),
+    val free: String? = null,
+    @SerialName("max_files") val maxFiles: Int = 0,
+    val chunk: Int? = null,
     @SerialName("do") val action: GriffinDo? = null,
     /** 내 말 줄: 앱이 보낼 때 붙인 id(LEADER-775). 띄워 둔 말풍선을 이 줄로 맞춰 걷는다. */
     val cid: String? = null,
     /** 줄 내용의 지문(SDUI와 같은 방식, AR-41). 다시 물을 때 [GriffinView.have]로 보내면 같은 줄은 [same]으로 온다(LEADER-880). 옛 서버는 null. */
     val h: String? = null,
 )
+
+/** 결정 답하기 칩 하나: 보이는 글 · 보낼 답(tf 선택지 그대로) · 추천이면 강조(LEADER-920). */
+@Serializable
+data class TfChip(val label: String, val choice: String, val recommended: Boolean = false)
 
 @Serializable
 data class LiveStatus(val text: String = "", val tone: String = "live", val working: Boolean = false)

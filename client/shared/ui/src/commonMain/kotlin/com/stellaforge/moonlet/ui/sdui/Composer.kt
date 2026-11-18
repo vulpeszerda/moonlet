@@ -2,7 +2,13 @@ package com.stellaforge.moonlet.ui.sdui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -666,6 +672,7 @@ internal fun ScreenComposer(
     onSend: () -> Unit = {},
 ) {
     if (composer.str("style") == "card") return CardComposer(composer, scope, modifier, enterToSend, onSend)
+    if (composer.str("style") == "answer") return SduiAnswerComposer(composer, scope, modifier, onSend)
     val id = composer.str("id") ?: return
     val enabled = composer.bool("disabled") != true
     val value = scope.form[id]?.text.orEmpty()
@@ -1075,6 +1082,169 @@ internal fun AnswerComposer(
             }
         }
     }
+}
+
+/** 결정 답하기 입력창([DecisionComposer])의 칩 하나 — 누르면 그 선택지로 답한다(글·첨부도 함께). */
+internal class AnswerChip(val label: String, val recommended: Boolean, val onClick: () -> Unit)
+
+/** 답에 붙이는 동영상 한 개 한도(LEADER-920) — 넘으면 고를 때 막는다(서버도 같은 값으로 거절한다). */
+internal const val ANSWER_VIDEO_MAX = 100L * 1024 * 1024
+
+/** 칩이 이보다 많으면(약 세 줄 넘음) 칩 줄을 가로로 밀어 본다 — 입력창이 화면을 다 덮지 않게(LEADER-920 "약 230dp"). */
+private const val ChipsFlowMax = 7
+
+/** 동영상을 붙이면 글 칸 위에 붙는 안내(LEADER-920). */
+internal const val VIDEO_HINT = "AI는 동영상을 못 봐요 — 볼 곳을 한 줄 적어 주세요"
+
+/**
+ * 결정 답하기 입력창(LEADER-920 안 B). SDUI composer style="answer"([SduiAnswerComposer] — tf 결정 화면)와 네이티브 그리핀(결정)이 같이 쓴다.
+ * 위에서부터: 머리 줄(주 색 12sp 굵게 [label] + 굵은 14sp [question] 두 줄까지 · 오른쪽 32dp X = [onClose], 보통 입력창으로) ·
+ * 칩 줄([chips] — 줄바꿈, 32dp, 13sp 굵게 주 색 글자, line 1dp 테두리, 추천만 accent_soft 바탕 + accent 테두리 + " · 추천") ·
+ * 붙인 파일 줄 · 동영상 안내 · [+](그림·동영상) 글 칸 ↑. ↑([onFree])는 글이나 첨부가 있으면 켜진다 — 칩 없이 보낸 답("다른 방향").
+ * 바깥은 보통 입력창과 같은 떠 있는 둥근 면(라이트 흰색 · 다크 입력창 면) — 노란 면은 쓰지 않는다.
+ * [onAdd]가 null이면 [+]가 없다. 고를 때 [max]개·동영상 [ANSWER_VIDEO_MAX]를 넘는 것은 받지 않고 이유를 한 줄 보인다.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DecisionComposer(
+    label: String,
+    question: String,
+    onClose: () -> Unit,
+    chips: List<AnswerChip>,
+    text: String,
+    onText: (String) -> Unit,
+    placeholder: String,
+    files: List<ComposerFile>,
+    onRemoveFile: (Int) -> Unit,
+    onAdd: ((List<PickedImage>) -> Unit)?,
+    max: Int,
+    onFree: (() -> Unit)?,
+    sending: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val c = MoonletTheme.colors
+    val type = MaterialTheme.typography
+    val soft = c.text.copy(alpha = if (c.isDark) 0.10f else 0.06f)
+    val busy = files.any { it.uploading }
+    var refused by remember { mutableStateOf<String?>(null) }
+    val add: ((List<PickedImage>) -> Unit)? = onAdd?.let { take ->
+        { picked: List<PickedImage> ->
+            val big = picked.filter { it.mime.startsWith("video/") && (it.size ?: 0) > ANSWER_VIDEO_MAX }
+            val ok = (picked - big.toSet()).take((max - files.size).coerceAtLeast(0))
+            refused = when {
+                big.isNotEmpty() -> "동영상은 하나에 ${ANSWER_VIDEO_MAX / 1024 / 1024}MB까지 붙일 수 있어요"
+                ok.size < picked.size -> "한 번에 ${max}개까지 붙일 수 있어요"
+                else -> null
+            }
+            if (ok.isNotEmpty()) take(ok)
+        }
+    }
+    val room = files.size < max
+    val tiles = add?.let { a -> rememberPlusTiles(max, a).copy(files = null) } // 그림·동영상만(LEADER-920)
+    var plusOpen by remember { mutableStateOf(false) }
+    val canSend = onFree != null && !sending && !busy && (text.isNotBlank() || files.isNotEmpty())
+    val shape = RoundedCornerShape(CardRadius)
+    Column(modifier.fillMaxWidth().padding(top = Space.SM, bottom = Space.SM)) {
+        Surface(
+            Modifier.fillMaxWidth().floatingShadow(shape, c.isDark).testTag("composer-answer"),
+            shape = shape, color = c.surfaceRaised, contentColor = c.text, border = floatingEdge(c),
+        ) {
+            Column(Modifier.padding(start = Space.LG, top = Space.MD, end = Space.SM, bottom = Space.SM),
+                verticalArrangement = Arrangement.spacedBy(Space.SM)) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f).padding(top = Space.XS), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(label, style = type.labelMedium.copy(fontSize = 12.sp), color = c.accent, fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(question, style = type.titleSmall.copy(fontSize = 14.sp), fontWeight = FontWeight.Bold, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("composer-answer-question"))
+                    }
+                    RoundIconButton(MoonletIcons.Close, "보통 입력창으로", onClose, Modifier.testTag("composer-dismiss"),
+                        container = soft, content = c.text, size = 32.dp, iconSize = 18.dp)
+                }
+                val chip: @Composable (AnswerChip) -> Unit = { ch ->
+                    val pill = RoundedCornerShape(16.dp)
+                    Box(Modifier.height(32.dp).clip(pill)
+                        .background(if (ch.recommended) c.accentSoft else c.surfaceRaised)
+                        .border(1.dp, if (ch.recommended) c.accent else c.line, pill)
+                        .clickable(enabled = !sending && !busy, onClick = ch.onClick)
+                        .padding(horizontal = Space.MD).testTag(if (ch.recommended) "answer-chip-recommended" else "answer-chip"),
+                        contentAlignment = Alignment.Center) {
+                        Text(if (ch.recommended) "${ch.label} · 추천" else ch.label, style = type.labelLarge.copy(fontSize = 13.sp),
+                            fontWeight = FontWeight.SemiBold, color = c.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (chips.size > ChipsFlowMax) Row(Modifier.padding(end = Space.SM).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(Space.SM)) { chips.forEach { chip(it) } }
+                else FlowRow(Modifier.padding(end = Space.SM), horizontalArrangement = Arrangement.spacedBy(Space.SM),
+                    verticalArrangement = Arrangement.spacedBy(Space.SM)) { chips.forEach { chip(it) } }
+                AttachmentRow(files, onRemoveFile)
+                val note = refused ?: VIDEO_HINT.takeIf { files.any { it.mime.startsWith("video/") } }
+                note?.let {
+                    Text(it, style = type.labelSmall.copy(fontSize = 12.sp), color = if (refused != null) c.danger else c.textMuted,
+                        modifier = Modifier.testTag("composer-answer-note"))
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.XS)) {
+                    if (add != null) RoundButton(MoonletIcons.Add, "그림·동영상 붙이기", onClick = { plusOpen = true }, enabled = room && !sending,
+                        bg = soft, tint = if (room) c.text else c.textFaint, tag = "composer-plus")
+                    val textStyle = type.bodyLarge.copy(color = c.text)
+                    BasicTextField(text, onText, Modifier.weight(1f).align(Alignment.CenterVertically).padding(vertical = FieldPad)
+                        .testTag("composer-answer-field"),
+                        enabled = !sending, textStyle = textStyle, cursorBrush = SolidColor(c.accent), maxLines = 4,
+                        decorationBox = { inner ->
+                            Box {
+                                if (text.isEmpty()) Text(placeholder, style = textStyle, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                inner()
+                            }
+                        })
+                    if (onFree != null) {
+                        if (sending) RoundButton(null, "보내는 중", onClick = {}, bg = soft, tint = c.accent, tag = "composer-answer-send")
+                        else RoundButton(MoonletIcons.ArrowUp, "답 보내기", onClick = { if (canSend) onFree() }, enabled = canSend,
+                            bg = if (canSend) c.accent else soft, tint = if (canSend) c.onAccent else c.textFaint, tag = "composer-answer-send")
+                    }
+                }
+            }
+        }
+    }
+    if (plusOpen && tiles != null) {
+        val close = { plusOpen = false }
+        BottomSheet(close) {
+            SheetFrame("그림·동영상 붙이기", close) { PlusTilesGrid(tiles.closingWith(close)) }
+        }
+    }
+}
+
+/**
+ * 렌더러 30 composer style="answer"(LEADER-920 안 B — tf 결정 화면): [DecisionComposer]를 화면 정의로.
+ * 글은 form[id], 첨부는 form[attach.id](고르는 즉시 attach.upload로 맡김). 칩은 choices[i].send를, ↑는 send를 그 값들과 함께 부른다.
+ * X는 dismiss 명령(서버가 보통 입력창으로 다시 그린다).
+ */
+@Composable
+private fun SduiAnswerComposer(composer: JsonObject, scope: RenderScope, modifier: Modifier, onSend: () -> Unit) {
+    val id = composer.str("id") ?: return
+    val attach = composer.obj("attach")
+    val thumbs = remember { mutableStateMapOf<String, ByteArray>() }
+    val attached = attach?.let { pickedOf(it, scope) }.orEmpty()
+    val add = attach?.let { rememberAttach(it, scope, thumbs) }
+    val press = rememberPress(scope)
+    val send = composer.commands("send")
+    DecisionComposer(
+        label = composer.str("label").orEmpty(),
+        question = composer.str("question").orEmpty(),
+        onClose = { press.click(composer.commands("dismiss")) },
+        chips = composer.objects("choices").map { ch ->
+            AnswerChip(ch.str("label").orEmpty(), ch.bool("recommended") == true) { onSend(); press.click(ch.commands("send")) }
+        },
+        text = scope.form[id]?.text.orEmpty(),
+        onText = { scope.onEdit(id, JsonPrimitive(it)) },
+        placeholder = composer.str("placeholder").orEmpty(),
+        files = attachedFiles(attached, thumbs),
+        onRemoveFile = { i -> attach?.str("id")?.let { scope.onEdit(it, JsonArray(attached.filterIndexed { j, _ -> j != i })) } },
+        onAdd = add,
+        max = attach?.int("max") ?: 5,
+        onFree = if (send.isEmpty()) null else ({ onSend(); press.click(send) }),
+        sending = press.busy,
+        modifier = modifier,
+    )
 }
 
 /** 입력창 아랫줄 칩의 회색 면 — 카드가 정한다(다크·라이트마다 옅기가 달라서). 칩을 그리는 쪽은 이 색을 쓴다. */
