@@ -60,7 +60,7 @@ class PhoneTabsTest {
         // 데스크톱 사이드바는 폰 '전체'와 같은 묶음(집주인 지시 LEADER-650): 서버 순서 그대로, 묶음이 바뀌는 곳에 제목, 홈은 제목 없음
         fun m(key: String, group: String, title: String) = Menu(key, key, group, 0, groupTitle = title)
         val menus = listOf(m("home", "home", ""), m("tf", "work", "작업"), m("admin.cc", "work", "작업"),
-                           m("studio", "media", "미디어"), m("admin.claude", "admin", "관리"))
+                           m("studio", "media", "미디어"), m("admin.usage", "admin", "관리"))
         assertEquals(listOf(null, "작업", null, "미디어", "관리"), menus.indices.map { sidebarHeader(menus, it) })
     }
 

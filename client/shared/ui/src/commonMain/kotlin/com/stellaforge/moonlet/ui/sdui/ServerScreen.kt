@@ -128,6 +128,7 @@ import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import com.stellaforge.moonlet.ui.griffin.ComposerLayout
 import com.stellaforge.moonlet.ui.griffin.GRIFFIN_NEW_ROUTE
 import com.stellaforge.moonlet.ui.griffin.GRIFFIN_SESSION_ROUTE
+import com.stellaforge.moonlet.ui.claude.UsageScreens
 import com.stellaforge.moonlet.ui.griffin.GriffinScreens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -820,7 +821,8 @@ internal fun menuStack(
  * tf 메뉴에도 그리핀 화면을 등록한다(#571): tf 모듈 화면이 그리핀 목록·새 대화·대화를 그 스택에 쌓아 열고, 뒤로 가면 tf 화면으로 돌아온다.
  * tf 화면은 그리핀 route를 그 스택에서 열지 않는다(그리핀 대화 링크는 그리핀 메뉴로 옮겨 간다 — open_menu) — 지금 tf 화면은 그대로다.
  */
-private val MENU_SCREENS: Map<String, NativeScreens> = mapOf(Menu.GRIFFIN to GriffinScreens, TF_MENU to GriffinScreens)
+private val MENU_SCREENS: Map<String, NativeScreens> =
+    mapOf(Menu.GRIFFIN to GriffinScreens, TF_MENU to GriffinScreens, Menu.ADMIN_USAGE to UsageScreens) // AI 사용량 안 Claude 로그인(UP-262)
 
 /** tf 메뉴 키(서버 메뉴 "tf"). */
 private const val TF_MENU = "tf"
