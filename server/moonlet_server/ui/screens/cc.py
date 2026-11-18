@@ -2609,10 +2609,11 @@ def send(ctx: UiContext):
     extra = {"cid": cid} if cid else {}  # cid: 네이티브 앱만(LEADER-775)
     s = _call(_engine(ctx).session, sid)["session"]
     if (s.get("scope") or "griffin") != "griffin":  # 소속 세션(#571 3단계): 플러그인이 이번 턴의 하네스·맥락을 싣는다
-        from ... import tf_chat  # tf_chat이 이 화면 모듈을 쓴다(순환을 피해 여기서)
-        if s.get("scope") != tf_chat.SCOPE:
+        from ... import nova, tf_chat  # 이 화면 모듈을 쓴다(순환을 피해 여기서)
+        chats = {tf_chat.SCOPE: tf_chat, nova.SCOPE: nova}
+        if (chat := chats.get(s.get("scope"))) is None:
             raise UiError("아직 열 수 없는 대화 묶음이에요")
-        extra.update(tf_chat.harness_for(ctx, s, msg[:4000]))
+        extra.update(chat.harness_for(ctx, s, msg[:4000]))
     _call(_engine(ctx).send, sid, msg, files, **extra)
     return None  # 같은 화면을 다시 그려 입력 칸·첨부를 비운다
 

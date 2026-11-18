@@ -191,9 +191,14 @@ class GriffinHomeMenuTest {
         }.use { s ->
             s.save("phone-home")
             val plain = s.pixels()
-            // [⋮] 왼쪽 자리(옛 아이콘 자리)는 비었다: 눌러도 아무것도 열리지 않고 그림도 그대로
+            // 엔진 입구는 [⋮] 하나에 모은다(LEADER-755). 그 바로 왼쪽은 노바 버튼 하나뿐이다(집주인 결정 UP-255, LEADER-889 — NovaTest).
+            // 그보다 왼쪽(옛 아이콘 자리)은 비었다: 눌러도 아무것도 열리지 않고 그림도 그대로
+            s.tap(W - 120f, BAR / 2f)
+            assertTrue(opened.isEmpty() && s.pixels().contentEquals(plain), "상단 바 아이콘은 [노바] [⋮] 둘뿐")
             s.tap(W - 72f, BAR / 2f)
-            assertTrue(opened.isEmpty() && s.pixels().contentEquals(plain), "상단 바 아이콘은 [⋮] 하나뿐")
+            assertEquals(listOf("admin.cc/new" to mapOf("scope" to "nova", "target" to "admin.cc")), opened, "[⋮] 왼쪽은 노바")
+            opened.clear()
+            s.frames(60) // 노바 버튼 물결이 사라진 뒤 [⋮] 시트를 견준다
             // 오른쪽 아래 [+ 레포 추가] → 레포 관리(add=1)
             var y = PHONE_H - 8f
             while (opened.isEmpty() && y > PHONE_H - 120f) {

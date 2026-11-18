@@ -707,7 +707,10 @@ def head_data(s: dict, live: dict | None, asks: list[dict], waiting: dict | None
             # `!`로 시작하는 글은 셸 명령으로 바로 돈다(LEADER-740) — 입력창 아래 안내 줄을 바꿔 보인다. bash 세션은 글 자체가 명령이라 없다
             "bang": not closed and "input.bang" in c,
         },
-        "menu": menu_items(s) if "session.menu" in c else [],
+        # 소속 플러그인이 [⋮] 줄을 정하면 그것(노바: 이전 대화·새 대화), 아니면 그리핀 세션 메뉴
+        "menu": ((plugin.menu if plugin and plugin.menu else menu_items)(s)) if "session.menu" in c else [],
+        # 앱 바 제목 앞 문양(노바, UX-232) — 앱이 모르는 이름이면 그리지 않는다
+        **({"glyph": plugin.glyph} if plugin and plugin.glyph else {}),
         "refresh": refresh,
     }
 

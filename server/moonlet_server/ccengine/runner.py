@@ -46,6 +46,8 @@ from .config import EngineConfig
 from .errors import EngineError
 from .gate import needs_workspace_choice, tf_guards
 from .livetrace import LiveTrace
+from .nova_mcp import SERVER_NAME as NOVA_SERVER
+from .nova_mcp import TOOLS as NOVA_TOOLS
 from .parser import parse_line, tool_summary
 from .store import GRIFFIN, CommandTaken, Store
 from .tflink import TICKET, TfDesk
@@ -117,6 +119,8 @@ MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOO
 # griffin 밖 소속 세션(#571 3단계, docs/chat-core.md "하네스 계약")은 서버 플러그인이 준 하네스로 돈다. 권한은 엔진이 고정한다:
 # 보이는·허용 도구는 이 셋 안에서만, 묻는 권한은 모두 거절, 설정·MCP·스킬·훅 없음, 엔진 창구(MOONLET_CC_*)·tf(TF_*) env 없음.
 READ_TOOLS = ("Read", "Glob", "Grep")
+# 노바(LEADER-889)의 그리핀 읽기 도구 — 엔진 MCP `moonlet_nova`(nova_mcp.py, 엔진 DB 읽기 전용). nova 소속 하네스만 실을 수 있다
+NOVA = "nova"
 READ_ENV_DROP = ("TF_", "MOONLET_CC_")
 NO_HARNESS = "모듈 설정을 받지 못해 답하지 못했어요. 다시 보내 주세요"
 
@@ -230,6 +234,7 @@ class Engine:
         self.settings_file = cfg.data_dir / "hooks.json"
         self.mcp_file = cfg.data_dir / "mcp.json"
         self.tf_mcp_file = cfg.data_dir / "tf_mcp.json"  # moonlet_tf 서버(AR-32, LEADER-484) — 승인 서버와 따로
+        self.nova_mcp_file = cfg.data_dir / "nova_mcp.json"  # moonlet_nova 서버(노바 읽기 도구, LEADER-889) — nova 소속 대화에만
         self.tf = TfDesk(self)
         self.files = filestore.FileStore(cfg.data_dir)  # 올린·맡긴·보낸 파일 폴더(#574 4단계)
         self._spawned: collections.deque[float] = collections.deque()
@@ -257,6 +262,9 @@ class Engine:
         self.settings_file.write_text(json.dumps(settings, ensure_ascii=False, indent=1))
         self.mcp_file.write_text(json.dumps({"mcpServers": {"moonlet": servers["moonlet"]}}, ensure_ascii=False, indent=1))
         self.tf_mcp_file.write_text(json.dumps({"mcpServers": {"moonlet_tf": servers["moonlet_tf"]}}, ensure_ascii=False, indent=1))
+        nova = {"command": sys.executable, "args": ["-m", "moonlet_server.ccengine.nova_mcp"],
+                "env": {"PYTHONPATH": str(SERVER_DIR), "MOONLET_NOVA_DB": str(self.cfg.data_dir / "engine.db")}}  # 경로만(비밀 아님)
+        self.nova_mcp_file.write_text(json.dumps({"mcpServers": {NOVA_SERVER: nova}}, ensure_ascii=False, indent=1))
         for sid in self.store.recover():
             self.emit(sid, None, "notice", {"text": "엔진이 다시 시작돼 이 턴이 끊겼어요. 다음 메시지를 보내면 이어서 해요."})
         self._scheduler = self.loop.create_task(self._schedule_loop())
@@ -502,7 +510,7 @@ class Engine:
             raise EngineError("bad_option", "이 대화는 파일·worktree·tf 잇기를 받지 않아요", 400)
         if not text.strip():
             raise EngineError("empty", "메시지를 적어 주세요", 400)
-        h = self._check_harness(harness)
+        h = self._check_harness(harness, scope)
         title = " ".join((title or text).split())[:TITLE_MAX]
         try:
             s = self.store.add_session(0, title, h["model"], None, "claude", scope=scope, target=target,
@@ -514,13 +522,15 @@ class Engine:
         self.send_message(s["id"], text, context=context)
         return self.summary(self.store.session(s["id"]))
 
-    def _check_harness(self, h: dict | None) -> dict:
-        """서버가 준 하네스를 읽기 전용 꼴로 검사한다: 도구는 READ_TOOLS 안, 실행 위치는 있는 절대 경로 폴더(배포 클론 밖)."""
+    def _check_harness(self, h: dict | None, scope: str) -> dict:
+        """서버가 준 하네스를 읽기 전용 꼴로 검사한다: 도구는 READ_TOOLS 안(nova 소속은 노바 읽기 도구 NOVA_TOOLS도),
+        실행 위치는 있는 절대 경로 폴더(배포 클론 밖)."""
         if not h:
             raise EngineError("no_harness", "이 대화는 하네스를 함께 보내야 해요", 400)
         tools = [t for t in h.get("tools") or [] if t]
-        if not tools or any(t not in READ_TOOLS for t in tools):
-            raise EngineError("bad_harness", f"이 대화의 도구는 {'·'.join(READ_TOOLS)} 안에서만 돼요", 400)
+        allowed = READ_TOOLS + (NOVA_TOOLS if scope == NOVA else ())
+        if not tools or any(t not in allowed for t in tools):
+            raise EngineError("bad_harness", f"이 대화의 도구는 {'·'.join(allowed)} 안에서만 돼요", 400)
         cwd = Path(str(h.get("cwd") or ""))
         if not cwd.is_absolute() or not cwd.is_dir():
             raise EngineError("bad_harness", "하네스의 실행 위치가 없는 폴더예요", 400)
@@ -642,7 +652,7 @@ class Engine:
             if any(e["data"].get("cid") == cid for e in self.store.events_of(sid, ("user",))):
                 return False
         if harness is not None:
-            h = self._check_harness(harness)
+            h = self._check_harness(harness, s["scope"])
             self.harnesses[sid] = h
             if h["model"] != s["model"]:
                 self.store.update_session(sid, model=h["model"])
@@ -1185,15 +1195,19 @@ class Engine:
     def _read_argv(self, s: dict, h: dict, resume: bool) -> list[str]:
         """griffin 밖 소속 세션(#571 3단계)의 한 턴 argv — 서버가 준 하네스(프롬프트·모델·도구)에 읽기 전용 권한을 엔진이 고정해 붙인다:
         `--restricted`(명령 실행 도구를 빼고 파일 도구를 실행 위치 안으로) · 보이는·허용 도구는 READ_TOOLS 안 · 묻는 권한은 모두 거절(dontAsk) ·
-        설정·MCP·스킬·슬래시 명령·훅을 읽지 않음. 대화는 그리핀처럼 `--name`/`--resume`으로 이어 간다(지난 대화를 글로 붙이지 않는다)."""
+        설정·MCP·스킬·슬래시 명령·훅을 읽지 않음. 대화는 그리핀처럼 `--name`/`--resume`으로 이어 간다(지난 대화를 글로 붙이지 않는다).
+        노바 읽기 도구(NOVA_TOOLS — _check_harness가 nova 소속에만 허락)가 있으면 엔진 MCP `moonlet_nova` 하나만 붙인다(--strict-mcp-config 그대로)."""
+        builtin = [t for t in h["tools"] if t in READ_TOOLS]
         argv = [
             *shlex.split(self.cfg.claude_bin), "-p",
             "--output-format", "stream-json", "--input-format", "stream-json",
             "--verbose", "--include-partial-messages", "--replay-user-messages",
-            "--restricted", "--tools", ",".join(h["tools"]), "--allowedTools", ",".join(h["tools"]),
+            "--restricted", "--tools", ",".join(builtin), "--allowedTools", ",".join(h["tools"]),
             "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
             "--append-system-prompt", h["prompt"],
         ]
+        if any(t in NOVA_TOOLS for t in h["tools"]):
+            argv += ["--mcp-config", str(self.nova_mcp_file)]
         if h["model"]:
             argv += ["--model", h["model"]]
         return argv + (["--resume", s["claude_name"]] if resume else ["--name", s["claude_name"]])

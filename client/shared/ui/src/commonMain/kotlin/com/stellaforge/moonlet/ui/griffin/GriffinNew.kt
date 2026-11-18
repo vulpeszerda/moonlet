@@ -80,6 +80,7 @@ import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.MoonletChip
+import com.stellaforge.moonlet.ui.components.glyphNamed
 import com.stellaforge.moonlet.ui.components.SectionHeader
 import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.chat.ChatAttachments
@@ -812,6 +813,7 @@ internal fun GriffinNewScreen(
             leading = onFold?.let { fold -> { IconButton(onClick = fold) { Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기") } } },
             actions = onClose?.let { close -> { IconButton(onClick = close) { Icon(MoonletIcons.Close, contentDescription = "닫기") } } },
             subtitle = d?.subtitle,
+            titleIcon = glyphNamed(d?.glyph), // 노바 새 대화: [←] [노바 문양] 노바(UX-232)
         ) {
             when {
                 d == null -> if (state.error == null) Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(DEFAULT_SKELETON) }

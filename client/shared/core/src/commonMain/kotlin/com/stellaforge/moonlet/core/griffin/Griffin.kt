@@ -353,6 +353,8 @@ data class GriffinNew(
     val composer: ComposerSpec = ComposerSpec(),
     val start: JsonObject = JsonObject(emptyMap()),
     val topics: List<String> = emptyList(),
+    /** 앱 바 제목 앞 문양 이름(노바 새 대화 — "nova", LEADER-889). */
+    val glyph: String? = null,
 )
 
 /**
@@ -721,6 +723,8 @@ data class GriffinView(
     val menu: List<SheetItem> = emptyList(),
     val refresh: Int? = null,
     val topics: List<String> = emptyList(),
+    /** 앱 바 제목 앞 문양 이름(소속 플러그인 — 노바면 "nova", LEADER-889). 모르는 이름·없으면 그리지 않는다. */
+    val glyph: String? = null,
 ) {
     /**
      * 바뀐 것만 받은 데이터를 [old]의 줄로 채운 온전한 데이터(LEADER-724 1). 순서는 받은 것 그대로 — 빠진 줄은 앱에서도 빠진다.
@@ -739,7 +743,7 @@ data class GriffinView(
     /** 동작 응답의 바뀐 상태([GriffinHead])로 대화 줄 밖의 칸을 바꾼 것(DV-1080). 대화 줄·띠·seq는 그대로다. */
     fun withHead(h: GriffinHead): GriffinView = copy(
         title = h.title, subtitle = h.subtitle, status = h.status, closed = h.closed, stoppable = h.stoppable, live = h.live, asks = h.asks,
-        waiting = h.waiting, composer = h.composer, menu = h.menu, refresh = h.refresh,
+        waiting = h.waiting, composer = h.composer, menu = h.menu, refresh = h.refresh, glyph = h.glyph ?: glyph,
     )
 }
 
@@ -760,6 +764,7 @@ data class GriffinHead(
     val composer: ComposerSpec = ComposerSpec(),
     val menu: List<SheetItem> = emptyList(),
     val refresh: Int? = null,
+    val glyph: String? = null,
 )
 
 @Serializable

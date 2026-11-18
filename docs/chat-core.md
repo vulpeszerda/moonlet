@@ -220,3 +220,10 @@ flowchart LR
 - **앱**: 렌더러 27부터 모듈 화면 ⋮가 tf 스택에 그리핀 목록·새 대화를 연다. 26 이하 앱은 옛 `tf/module/chat`(업데이트 안내).
 - 서버 메모리의 옛 대화(`ModuleChat`)는 걷었다. 옮기지 않고 새로 시작한다.
 - 모듈 스킬은 대화에 싣지 않았다(읽기 전용 하네스에 필요한 값은 `module show`로 다 온다) — 위 "다시 볼 조건" 그대로.
+
+### 세 번째 플러그인 — 노바(LEADER-889, UX-232)
+
+- 소속 `nova`, 대상 = 메뉴 키(`admin.cc`). 칸은 tf 모듈 대화와 같다. 세션 ⋮·앱 바 문양은 플러그인 칸 `menu`·`glyph`로 낸다(`ChatPlugin`).
+- 하네스 도구에 **엔진 읽기 MCP**(`moonlet_nova`, `ccengine/nova_mcp.py`)가 처음 들어왔다. 엔진은 nova 소속에만 이 이름들(`NOVA_TOOLS`)을 허락하고,
+  `_read_argv`가 그 MCP 하나만 붙인다(내장 도구는 하네스가 고른 `READ_TOOLS`만 — 그리핀 팩은 없음). 그 밖의 읽기 전용 고정(`dontAsk`·설정·스킬·훅·`TF_*`/`MOONLET_CC_*` env 없음)은 그대로.
+- 서버는 엔진 코드를 import하지 않아 도구 이름을 `nova_packs.NOVA_READ_TOOLS`에 따로 적는다(`test_nova`가 엔진 이름과 맞댄다). 자세한 것은 `CLAUDE.md` "노바".

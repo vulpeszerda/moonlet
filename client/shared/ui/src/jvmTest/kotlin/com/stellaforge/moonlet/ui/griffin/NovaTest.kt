@@ -1,0 +1,236 @@
+package com.stellaforge.moonlet.ui.griffin
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.griffin.GriffinData
+import com.stellaforge.moonlet.core.griffin.GriffinDo
+import com.stellaforge.moonlet.core.griffin.GriffinList
+import com.stellaforge.moonlet.core.griffin.GriffinNew
+import com.stellaforge.moonlet.core.griffin.GriffinRepository
+import com.stellaforge.moonlet.core.griffin.GriffinState
+import com.stellaforge.moonlet.core.griffin.GriffinView
+import com.stellaforge.moonlet.core.griffin.OpResult
+import com.stellaforge.moonlet.core.griffin.RepoGit
+import com.stellaforge.moonlet.core.griffin.StartRequest
+import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.common.CoveringAlpha
+import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.MoonletTopBar
+import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.components.NovaGlyph
+import com.stellaforge.moonlet.ui.components.NovaGradientStops
+import com.stellaforge.moonlet.ui.theme.DarkMoonletColors
+import com.stellaforge.moonlet.ui.theme.LightMoonletColors
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+
+/**
+ * 노바(메뉴별 AI 도우미, 집주인 지시 LEADER-889 · 설계 UX-232):
+ * - 그리핀 홈 앱 바 [⋮] 바로 왼쪽에 노바 버튼(UP-255) — 누르면 그리핀 노바 새 대화(scope nova · target admin.cc).
+ * - 문양은 Amazon Nova 로고 그대로(LEADER-919): 라이트·다크 같은 색(테마로 물들이지 않음), 빛 효과 없음(UP-271 E0).
+ * - 노바 새 대화·대화 앱 바: [←] [문양] 제목 / '그리핀 · 읽기만 해요'. 대화 [⋮]: 이전 대화 · 새 대화.
+ * 데이터는 서버 응답 그대로(resources/griffin/nova-*.json — 서버 test_nova.test_nova_screen_fixtures_for_the_app이 쓴다).
+ * 그림은 build/nova/, MOONLET_UI_SNAPSHOT_DIR이 있으면 <dir>/png/nova-*.png에도(라이트·다크, 360dp 폭).
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+class NovaTest {
+    private val json = Json { ignoreUnknownKeys = true }
+    private fun res(name: String) = javaClass.getResource("/griffin/$name")!!.readText()
+    private val home = json.decodeFromString(GriffinList.serializer(), res("list-home.json"))
+    private val novaNew = json.decodeFromString(GriffinNew.serializer(), res("nova-new.json"))
+    private val novaView = json.decodeFromString(GriffinView.serializer(), res("nova-session.json"))
+    private val outs = listOfNotNull(File("build/nova"), System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let { File(it, "png") })
+        .onEach { it.mkdirs() }
+
+    private class Repo(val list: GriffinList? = null, val view: GriffinView? = null, val new: GriffinNew? = null) : GriffinRepository {
+        val asked = mutableListOf<Map<String, String>>()
+        override suspend fun view(sid: Int, pages: Int, since: Int?): GriffinView = view!!
+        override suspend fun op(sid: Int, name: String, args: JsonObject) = OpResult()
+        override suspend fun list(params: Map<String, String>, q: String) = list!!
+        override suspend fun newSession(params: Map<String, String>): GriffinNew = new!!.also { asked += params }
+        override suspend fun state() = GriffinState()
+        override suspend fun repoGit(rid: String): RepoGit = error("노바 대화에는 브랜치 칩이 없다")
+        override suspend fun start(request: StartRequest): Int = 41
+    }
+
+    private inner class Scene(h: Int, mode: ThemeMode, content: @Composable () -> Unit) : AutoCloseable {
+        private var t = 0L
+        val scene = ImageComposeScene(W * D, h * D, Density(D.toFloat())) {
+            MoonletTheme(mode, 1f) {
+                CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
+                    Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) { content() }
+                }
+            }
+        }
+
+        init { frames() }
+
+        fun frames(n: Int = 30) = repeat(n) { scene.render(t); t += 16_000_000L }
+        fun image(): Image = scene.render(t)
+        fun save(name: String) = image().encodeToData(EncodedImageFormat.PNG)!!.bytes.let { b -> outs.forEach { File(it, "$name.png").writeBytes(b) } }
+        fun bitmap(): Bitmap = Bitmap.makeFromImage(image())
+
+        fun tap(xDp: Float, yDp: Float) {
+            val at = Offset(xDp * D, yDp * D)
+            scene.sendPointerEvent(PointerEventType.Move, at)
+            scene.sendPointerEvent(PointerEventType.Press, at)
+            frames(3)
+            scene.sendPointerEvent(PointerEventType.Release, at)
+            frames(20)
+        }
+
+        override fun close() = scene.close()
+    }
+
+    /** 앱 바 아이콘 칸 하나(48dp 정사각형, 오른쪽 끝에서 [fromRight]번째 칸 — 0이 [⋮])의 픽셀. */
+    private fun barSlot(b: Bitmap, fromRight: Int): List<Color> {
+        val right = (W - 4 - 48 * fromRight) * D
+        return (8 * D until 56 * D).flatMap { y -> (right - 48 * D until right).map { x -> Color(b.getColor(x, y)) } }
+    }
+
+    private fun near(c: Color, target: Color, tol: Float = 0.12f) =
+        kotlin.math.abs(c.red - target.red) < tol && kotlin.math.abs(c.green - target.green) < tol && kotlin.math.abs(c.blue - target.blue) < tol
+
+    @Test
+    fun griffinHomeBarHasNovaLeftOfMenuThatOpensNovaNewChat() {
+        val shown = mutableMapOf<ThemeMode, List<Color>>()
+        for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+            val opened = mutableListOf<Pair<String, Map<String, String>>>()
+            val topBar = TopBarState()
+            val state = GriffinListState(Repo(list = home), emptyMap(), CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+            Scene(PHONE_H, mode) {
+                Column {
+                    MoonletTopBar(topBar)
+                    CompositionLocalProvider(LocalTopBar provides topBar) {
+                        GriffinListScreen(state, emptyFlow(), remember { LazyListState() }, title = null, onBack = null,
+                            onOpen = { r, p -> opened += r to p }, live = false)
+                    }
+                }
+            }.use { s ->
+                s.save(if (mode == ThemeMode.DARK) "nova-griffin-home.dark" else "nova-griffin-home")
+                val b = s.bitmap()
+                // [⋮] 바로 왼쪽 칸에 문양: 로고 끝 색(보라·주황 쪽)이 둘 다 보이고, [⋮] 칸에는 없다
+                val slot = barSlot(b, 1)
+                assertTrue(slot.any { near(it, Color(0xFF6842FF), 0.2f) }, "$mode: [⋮] 왼쪽 칸에 보라(로고 왼위)")
+                assertTrue(slot.any { near(it, Color(0xFFFF6200), 0.2f) || near(it, Color(0xFFF0508A), 0.2f) }, "$mode: 같은 칸에 주황 쪽(로고 오른아래)")
+                assertTrue(barSlot(b, 0).none { near(it, Color(0xFF6842FF), 0.2f) }, "$mode: [⋮] 칸은 그대로")
+                shown[mode] = slot.filter { it.alpha > 0.99f && (it.red - it.blue).let { d -> kotlin.math.abs(d) > 0.25f } }
+                // 누르면 그리핀 노바 새 대화(늘 새 대화 — 대화는 첫 메시지 때 생긴다)
+                s.tap(W - 4 - 48 - 24f, BAR / 2f)
+                assertEquals(listOf("admin.cc/new" to mapOf("scope" to "nova", "target" to "admin.cc")), opened, "$mode: 노바 새 대화를 연다")
+            }
+        }
+        // 테마로 물들이지 않는다: 라이트·다크에서 문양 한가운데 줄의 색이 같다(바탕과 섞인 가장자리 말고 속이 찬 픽셀)
+        val light = shown[ThemeMode.LIGHT]!!.map { it.toString() }.toSet()
+        val dark = shown[ThemeMode.DARK]!!.map { it.toString() }.toSet()
+        assertTrue(light.isNotEmpty() && (light intersect dark).size * 2 > light.size, "라이트·다크 문양 색이 같다(겹침 ${(light intersect dark).size}/${light.size})")
+    }
+
+    @Test
+    fun logoEndsKeepThreeToOneOnAppBarBackgrounds() {
+        // 앱 바 바탕: 맨 위(화면 바탕 bg) · 스크롤됨(92% surface가 bg 위에) — 라이트·다크
+        val bars = listOf(LightMoonletColors, DarkMoonletColors).flatMap { c -> listOf(c.bg, c.surface.copy(alpha = CoveringAlpha).compositeOver(c.bg)) }
+        for ((_, stop) in NovaGradientStops) for (bar in bars) {
+            val (hi, lo) = listOf(stop.luminance(), bar.luminance()).sortedDescending()
+            val ratio = (hi + 0.05f) / (lo + 0.05f)
+            assertTrue(ratio >= 3f, "로고 색 $stop · 바탕 $bar 대비 $ratio < 3:1")
+        }
+    }
+
+    @Test
+    fun novaNewChatAndSessionBarsCarryGlyphAndSessionMenuOpensPreviousAndNew() {
+        val params = mapOf("scope" to "nova", "target" to "admin.cc")
+        for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+            val dark = if (mode == ThemeMode.DARK) ".dark" else ""
+            // 새 대화: [←] [문양] 노바 / 그리핀 · 읽기만 해요 — 서버 데이터로 그리고, 그리핀 저장소(레포 줄·에이전트 칩)로 그리지 않는다
+            val repo = Repo(new = novaNew)
+            val newState = GriffinNewState(repo, params, CoroutineScope(Dispatchers.Unconfined), action = { _, _, _ -> emptyList() }, run = {},
+                store = GriffinData(repo)).also { runBlocking { it.load() } }
+            val newBar = TopBarState()
+            Scene(PHONE_H, mode) {
+                Column {
+                    MoonletTopBar(newBar)
+                    CompositionLocalProvider(LocalTopBar provides newBar) {
+                        GriffinNewScreen(newState, emptyFlow(), remember { LazyListState() }, onBack = {}, onOpenLink = {}, live = false)
+                    }
+                }
+            }.use { s ->
+                s.save("nova-new$dark")
+                assertEquals(listOf(params), repo.asked)
+                assertEquals("노바" to "그리핀 · 읽기만 해요", newBar.title to newBar.subtitle)
+                assertSame(NovaGlyph, newBar.titleIcon, "앱 바 제목 앞에 노바 문양")
+                assertTrue(newState.data!!.repoLine == null && newState.data!!.agents.isEmpty(), "레포 줄·에이전트 칩 없음")
+            }
+            // 대화: 제목 = 대화 제목 · 같은 문양 · 아래 줄 그리핀 · 읽기만 해요 · 답 안 세션 링크는 글 흐름 안
+            val session = GriffinSession(Repo(view = novaView), novaView.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+            val bar = TopBarState()
+            Scene(PHONE_H, mode) {
+                Column {
+                    MoonletTopBar(bar)
+                    CompositionLocalProvider(LocalTopBar provides bar) {
+                        GriffinSessionScreen(session, emptyFlow(), remember { LazyListState() }, "", onBack = {}, onOpen = { _, _ -> },
+                            onOpenUrl = {}, onLeave = {}, live = false)
+                    }
+                }
+            }.use { s ->
+                s.save("nova-session$dark")
+                assertEquals(novaView.title to "그리핀 · 읽기만 해요", bar.title to bar.subtitle)
+                assertSame(NovaGlyph, bar.titleIcon)
+            }
+            // [⋮] 바텀시트: 이전 대화(이 메뉴 노바 목록) · 새 대화 — 둘 다 아이콘 있는 같은 꼴 줄
+            val ran = mutableListOf<GriffinDo>()
+            Scene(SHEET_H, mode) { Column { SessionMenuSheet(novaView.title, novaView.menu, run = { ran += it }, close = {}) } }.use { s ->
+                s.save("nova-session-menu$dark")
+                var y = 70f
+                while (y < SHEET_H) {
+                    s.tap(120f, y)
+                    y += 8f
+                }
+            }
+            assertEquals(listOf("admin.cc" to params, "admin.cc/new" to params),
+                ran.map { it.route!! to it.params }.distinct(), "$mode: 위에서부터 이전 대화 · 새 대화")
+        }
+        assertEquals(listOf("history", "add"), novaView.menu.map { it.icon })
+        assertTrue(novaView.items.any { it.type == "answer" }, "실제 서버 대화 데이터(답 줄)")
+        assertEquals("nova", novaView.glyph)
+        assertEquals("admin.cc", (novaNew.start["target"])?.jsonPrimitive?.content)
+    }
+
+    private companion object {
+        const val W = 360
+        const val PHONE_H = 640
+        const val SHEET_H = 360
+        const val BAR = 64
+        const val D = 2
+    }
+}

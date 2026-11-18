@@ -1,0 +1,21 @@
+{
+ "v": 1,
+ "title": "노바",
+ "subtitle": "그리핀 · 읽기만 해요",
+ "glyph": "nova",
+ "greeting": {
+  "title": "노바에게 물어봐요",
+  "icon": "chat",
+  "note": "그리핀 세션을 찾아보고 상태를 알려 줘요\n읽기만 해요 · 세션을 열거나 바꾸지 못해요"
+ },
+ "composer": {
+  "placeholder": "메시지를 적어요"
+ },
+ "start": {
+  "scope": "nova",
+  "target": "admin.cc"
+ },
+ "topics": [
+  "admin.cc:scope:nova"
+ ]
+}

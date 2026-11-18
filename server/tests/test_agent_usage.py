@@ -369,7 +369,8 @@ def test_update_waits_while_turns_then_runs_when_they_end(client, fake_clis, mon
     assert act(client, owner, "update", a="codex") == [{"type": "toast", "message": "대화가 끝나면 자동으로 업데이트해요"}, {"type": "reload"}]
     assert not [c for c in calls(fake_clis) if c[:2] == ["npm", "install"]]
     assert {(k["status"], k["scope"]) for k in turns.asked} == {("running", "griffin"), ("queued", "griffin"),
-                                                                ("running", "tf_module"), ("queued", "tf_module")}
+                                                                ("running", "tf_module"), ("queued", "tf_module"),
+                                                                ("running", "nova"), ("queued", "nova")}  # 노바 대화도 센다(LEADER-889)
     rec = q.get("codex")
     assert rec["state"] == "waiting" and 1799 <= rec["until"] - time.time() <= 1800
     codex = screen(client, owner)["body"][1]
