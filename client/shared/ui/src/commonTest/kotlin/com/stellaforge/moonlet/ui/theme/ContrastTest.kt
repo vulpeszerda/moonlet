@@ -76,6 +76,9 @@ class ContrastTest {
         "text/track(고른 칩/안 고른 칩)" to (text to track),
         // 하단 탭(moonlet #180): 고른 칸 = text, 안 고른 칸 = text_muted, 바 = 떠 있는 알약 surface_raised(#181)
         "text/surface_raised(고른 탭)" to (text to surfaceRaised),
+        // 결정 답하기 입력창(LEADER-920 안 B) 칩 테두리 — 입력창 면 surface_raised 위. line은 1.36(다크 1.08)이라 못 쓴다(DV-1211 UX 판정).
+        "text_muted/surface_raised(답하기 칩 테두리)" to (textMuted to surfaceRaised),
+        "accent/surface_raised(추천 칩 테두리)" to (accent to surfaceRaised),
     )
 
     @Test
