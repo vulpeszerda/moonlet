@@ -888,20 +888,21 @@ def test_mine_pill_is_who_is_working(env):
         return texts({"body": [_state_card(head_page()["body"])]})
 
     assert ("하위 일 기다림", "idle") in head_pills() and not any(label == "막힘" for label, _ in head_pills())
-    # LEADER-496: 차례인 DV-236이 상태 카드 안 기다리는 티켓 줄에 있으니 같은 말을 되풀이하는 줄은 없다
-    assert not any("여백 고치는 중 · 1분 전" in s for s in texts(head_page()))
-    assert "DV-236 · 리더 담당" in card_texts()
-    # 사슬이 더 깊어 카드에 없는 티켓(DV-237)이 차례면 '그 아래에서 지금' 줄로 남긴다(DV-368, DV-1152)
+    # LEADER-496·902: 차례인 DV-236은 단계 목록의 '지금 여기' 한 번만 — progress도 그 단계에 한 번
+    assert sum("여백 고치는 중 · 1분 전" in s for s in texts(head_page())) == 1
+    assert "바로 아래 하위 일에서 구축이 움직이는 중이에요" in card_texts() and "DV-236 · 구축" in card_texts()
+    # 사슬이 더 깊으면(DV-237이 차례) 같은 세로선의 다음 단계로 — 따로 '그 아래에서 지금' 줄은 없다(LEADER-902)
     data["board"]["modules"][1]["doing"] = [_tk("DV-237", "/DV", progress="여백 고치는 중", trace="/:LEADER-382")]
     data["board"]["modules"][1]["blocked"] = [_tk("DV-236", "/DV", "todo", blocked_by=["DV-237"], trace="/:LEADER-382")]
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
-    assert "그 아래에서 지금: DV-237 · 구축 처리 중 · 여백 고치는 중 · 1분 전" in card_texts()
+    assert "하위 일 2단계 아래에서 구축이 움직이는 중이에요" in card_texts() and "여백 고치는 중 · 1분 전" in card_texts()
+    assert not any("그 아래에서 지금" in s for s in card_texts())
     assert _ticket_targets(_state_card(head_page()["body"])) == ["DV-236", "DV-237"]
-    # 블로커 쪽 모듈이 멈추면 그때만 빨강 막힘, 풀이도 "모듈이 멈춤"으로 바뀐다(블로커 줄은 그대로)
+    # 블로커 쪽 모듈이 멈추면 그때만 빨강 막힘, 풀이도 "모듈이 멈춤"으로 바뀐다(단계는 그대로)
     data["board"]["modules"][1]["paused"] = {"by": "@up", "reason": "점검"}
     (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     assert ("막힘", "blocked") in head_pills()
-    assert "구축 모듈이 멈춤 — 점검" in card_texts() and "DV-236 · 리더 담당" in card_texts()
+    assert "구축 모듈이 멈춤 — 점검" in card_texts() and "DV-236 · 구축" in card_texts()
 
 
 def test_module_order_is_fixed_regardless_of_state(env):
@@ -1088,8 +1089,10 @@ def test_state_card_holds_waiting_blockers(env):
     card = _state_card(body)
     got = texts({"body": [card]})
     assert [(n["label"], n["tone"]) for n in walk(card) if n.get("type") == "status"][0] == ("하위 일 기다림", "idle")
-    assert "아래 티켓 2개가 모두 끝나면 Leader가 이어서 처리해요" in got  # 시험 tf에는 모듈 이름표가 없다
-    # 같은 블로커 카드는 상태 카드 안 한 번 — 스레드에는 엔진 원래 기록 한 줄, 풀린 AU-2만 '기다린 티켓' 카드
+    # 이 티켓이 board에 없으면 [이 티켓, 첫 블로커]로 잇고 나머지는 '다른 갈래'(LEADER-902). 시험 tf에는 모듈 이름표가 없다
+    assert "바로 아래 하위 일에서 Leader 차례를 기다려요" in got
+    assert "↓ 이걸 기다려요 · 외 1건" in got and _disclosures(card) == ["다른 갈래 1건"]
+    # 같은 블로커는 상태 카드 안 한 번 — 스레드에는 엔진 원래 기록 한 줄, 풀린 AU-2만 '기다린 티켓' 카드
     assert _ticket_targets(body).count("DV-576") == 1 and _ticket_targets(card) == ["DV-576", "DV-577"]
     thread = _thread_part(body)
     assert _ticket_targets(thread) == ["AU-2"]
@@ -1100,14 +1103,14 @@ def test_state_card_holds_waiting_blockers(env):
     # 머리에는 상태 알약이 없고, 이름표는 상태 → 내용 순
     assert not any(n.get("type") == "status" and n["label"] == "하위 일 기다림" for n in walk(body[0]))
     assert _section_titles(body)[:2] == ["상태", "내용"]
-    # LEADER-580 모양: 모듈이 progress를 남김 → 그 글과 누가 남긴 메모인지
+    # LEADER-580 모양: 모듈이 progress를 남김 → 머리 풀이는 사슬 그대로, 메모는 '이 티켓' 단계에(LEADER-902)
     _set_show(bin_dir, progress="DV-576 결과 기다리는 중", progress_at=time.time() - 300)
     got = texts({"body": [_state_card(_page(client, owner)["body"])]})
-    assert "DV-576 결과 기다리는 중" in got and "Leader 메모 · 5분 전" in got
-    # 블로커 하나면 "아래 티켓이"
+    assert "Leader 메모 · DV-576 결과 기다리는 중 · 5분 전" in got and "바로 아래 하위 일에서 Leader 차례를 기다려요" in got
+    # 블로커 하나면 갈래 없음
     _set_show(bin_dir, progress=None, progress_at=None, blockers=blockers[:2])
-    got = texts({"body": [_state_card(_page(client, owner)["body"])]})
-    assert "아래 티켓이 끝나면 Leader가 이어서 처리해요" in got
+    card = _state_card(_page(client, owner)["body"])
+    assert "↓ 이걸 기다려요" in texts({"body": [card]}) and not _disclosures(card)
     # 끝난 티켓: 블로커 줄 없이 끝난 상태, 결과는 바로 아래 '결과' 섹션
     _set_show(bin_dir, status="done", result="고쳤어요", updated_at=time.time() - 120)
     body = _page(client, owner)["body"]
@@ -1136,34 +1139,146 @@ def test_state_card_per_status(env):
     assert card_pills() == ["내 답 기다림"] and card_texts() == ["맨 아래 답하기 칸에서 답해 주세요"]
 
 
-def test_await_blocker_deeper_line(env):
-    """사슬 더 아래 차례가 자동 대기(@await)면 명령 대신 무엇을 하는지만(DV-1152, LEADER-849 실제 모양:
-    LEADER-849 → DV-1036 → AW-181 `await: bash work/dv1036-wait.sh 48`). 흐름 줄 이름도 '자동 대기'."""
+def _chain_board(bin_dir, modules, show_id, blockers, **show):
+    """상태 카드 사슬 시험용 board와 이 티켓 show."""
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["board"] = _mine_board(modules, [])
+    data["show"] = {**data["show"], "id": show_id, "from_addr": "/DV", "to_addr": "/Leader", "kind": "report", "status": "todo",
+                    "progress": None, "body": "본문", "blockers": [{"blocker_id": b, "resolved_at": None, "outcome": None} for b in blockers],
+                    **show}
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+
+
+def _chain_page(client, owner, tid):
     from test_ui_snapshot import _post
 
+    return _post(client, owner, "tf/ticket", {"node": "tftf:/", "t": tid}).json()["body"]
+
+
+def _steps(card):
+    """단계 목록의 단계마다 첫 줄 글(앱이 그리는 것만 — disclosure fallback 빼고). 접힌 단계도 순서대로."""
+    out = []
+    for n in _drawn(card):
+        if n.get("type") == "row" and n.get("align") == "top" and n.get("children") and n["children"][0].get("width") == 20:
+            first = next(x for x in _drawn(n["children"][1]) if x.get("type") == "text")
+            out.append(first["text"])
+    return out
+
+
+def test_await_chain_is_one_line_of_steps(env):
+    """LEADER-902(시안 안 1): LEADER-849 → DV-1036 → AW-181 `await: bash …` 실제 모양 — 한 세로선 위 단계 [이 티켓, DV-1036, AW-181].
+    끝 단계에 '지금 여기', 자동 대기는 명령 대신 무엇을 하는지만(DV-1152). 카드 안 같은 번호는 한 번, '그 아래에서 지금' 줄은 없다."""
     client, bin_dir = env
     owner = login(client, OWNER)
-    data = json.loads((bin_dir / "data.json").read_text())
-    data["board"] = _mine_board(
-        [_mod("/Leader", "리더", blocked=[_tk("LEADER-849", "/Leader", "todo", blocked_by=["DV-1036"])]),
-         _mod("/DV", "구축·운영", blocked=[_tk("DV-1036", "/DV", "todo", blocked_by=["AW-181"], trace="/:LEADER-849")]),
-         _mod("@await", "", doing=[_tk("AW-181", "@await", title="await: bash work/dv1036-wait.sh 48", trace="/:LEADER-849")])],
-        [],
-    )
-    data["show"] = {**data["show"], "id": "LEADER-849", "from_addr": "/DV", "to_addr": "/Leader", "kind": "report", "status": "todo",
-                    "progress": None, "body": "본문", "blockers": [{"blocker_id": "DV-1036", "resolved_at": None, "outcome": None}]}
-    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
-    body = _post(client, owner, "tf/ticket", {"node": "tftf:/", "t": "LEADER-849"}).json()["body"]
+    _chain_board(bin_dir, [
+        _mod("/Leader", "리더", blocked=[_tk("LEADER-849", "/Leader", "todo", blocked_by=["DV-1036"])]),
+        _mod("/DV", "구축·운영", blocked=[_tk("DV-1036", "/DV", "todo", blocked_by=["AW-181"], trace="/:LEADER-849",
+                                           title="PR #661이 실린 Android 배포 뒤, 푸시 종류별 도착을 전후 비교")]),
+        _mod("@await", "", doing=[_tk("AW-181", "@await", title="await: bash work/dv1036-wait.sh 48", trace="/:LEADER-849", ago=33 * 60)])],
+        "LEADER-849", ["DV-1036"])
+    body = _chain_page(client, owner, "LEADER-849")
     card = _state_card(body)
     got = texts({"body": [card]})
-    assert "아래 티켓이 끝나면 리더가 이어서 처리해요" in got
-    deeper = [x for x in got if x.startswith("그 아래에서 지금: ")]
-    assert deeper and deeper[0].startswith("그 아래에서 지금: 자동 대기 중 · 조건이 맞으면 저절로 이어져요")
+    assert _steps(card) == ["이 티켓 · 리더", "DV-1036 · 구축·운영", "지금 여기 ·"]
+    assert "AW-181 · 자동 대기" in got and "자동 대기 중 · 조건이 맞으면 저절로 이어져요 · 33분 전" in got
+    assert "하위 일 2단계 아래에서 자동 대기가 움직이는 중이에요" in got
+    assert got.count("↓ 이걸 기다려요") == 2
+    assert not any("그 아래에서 지금" in x for x in got)
     assert not any("await: bash" in x or "@await" in x for x in texts({"body": body}))
-    assert _ticket_targets(card)[-1] == "AW-181"
+    assert _ticket_targets(card) == ["DV-1036", "AW-181"]  # 이 티켓 단계는 누를 곳이 없고, 번호마다 한 번
+    drawn_texts = [n["text"] for n in _drawn(card) if n.get("type") == "text"]
+    assert sum("DV-1036" in x for x in drawn_texts) == 1 and sum("AW-181" in x for x in drawn_texts) == 1
+    # 끝 단계 점은 처리 중(live), 가운데는 회색, 이 티켓은 속이 빈 점(box) — 끝 단계에는 선이 없다
+    assert [n["tone"] for n in _drawn(card) if n.get("type") == "status" and n.get("style") == "dot"] == ["idle", "live"]
+    assert sum(1 for n in _drawn(card) if n.get("bg") == "line_strong" and n.get("height") == "fill") == 2
+    assert not _disclosures(card)
     # 흐름 줄도 주소 대신 '자동 대기'
-    node_body = _post(client, owner, "tf/node", {"node": "tftf:/"}).json()["body"]
+    node_body = _chain_node(client, owner)
     assert any("자동 대기 처리 중" in x for x in texts({"body": node_body}))
+
+
+def _chain_node(client, owner):
+    from test_ui_snapshot import _post
+
+    return _post(client, owner, "tf/node", {"node": "tftf:/"}).json()["body"]
+
+
+def test_long_chain_folds_middle(env):
+    """단계 5개 이상이면 이 티켓 + 끝에서 두 단계만 펼치고 가운데를 '… N단계 더'로 접는다. 4개면 다 보인다(UX-237)."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+
+    def chain(ids):
+        tickets = [_tk(tid, "/DV", "todo", blocked_by=[nxt], trace="/:LEADER-1") for tid, nxt in zip(ids[1:-1], ids[2:])]
+        return [_mod("/Leader", "리더", blocked=[_tk("LEADER-1", "/Leader", "todo", blocked_by=[ids[1]])]),
+                _mod("/DV", "구축", blocked=tickets, doing=[_tk(ids[-1], "/DV", progress="고치는 중", trace="/:LEADER-1")])]
+
+    four = ["LEADER-1", "DV-1", "DV-2", "DV-3"]
+    _chain_board(bin_dir, chain(four), "LEADER-1", ["DV-1"])
+    card = _state_card(_chain_page(client, owner, "LEADER-1"))
+    assert _steps(card) == ["이 티켓 · 리더", "DV-1 · 구축", "DV-2 · 구축", "지금 여기 ·"] and not _disclosures(card)
+    assert "하위 일 3단계 아래에서 구축이 움직이는 중이에요" in texts({"body": [card]})
+    six = ["LEADER-1", "DV-1", "DV-2", "DV-3", "DV-4", "DV-5"]
+    _chain_board(bin_dir, chain(six), "LEADER-1", ["DV-1"])
+    card = _state_card(_chain_page(client, owner, "LEADER-1"))
+    assert _disclosures(card) == ["… 3단계 더"]
+    # 펼쳐 둔 단계: 이 티켓 · DV-4(지금 여기를 기다림) · 지금 여기(DV-5), 접힌 것 안에 DV-1~3
+    top = [c for c in card["children"][0]["children"][1]["children"]]
+    assert [c.get("type") for c in top] == ["row", "disclosure", "row", "row"]
+    assert _ticket_targets(card) == ["DV-1", "DV-2", "DV-3", "DV-4", "DV-5"]
+    assert "하위 일 5단계 아래에서 구축이 움직이는 중이에요" in texts({"body": [card]})
+
+
+def test_chain_branches_pick_step_leaf(env):
+    """갈래: 경로는 _step이 고른 잎 하나(사람 차례 → 최근 처리 중 → tf 순서 첫 잎)로만 잇고, 나머지는 '외 N건' + '다른 갈래 N건'."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    lead = _tk("LEADER-2", "/Leader", "todo", blocked_by=["DV-10", "UX-10"])
+
+    def board(dv10, ux10, extra=()):
+        return [_mod("/Leader", "리더", blocked=[lead]), _mod("/DV", "구축", **dv10), _mod("/UX", "화면", **ux10), *extra]
+
+    # 하나만 처리 중(UX-10) → 그 길
+    _chain_board(bin_dir, board({"todo": [_tk("DV-10", "/DV", "todo")]}, {"doing": [_tk("UX-10", "/UX", progress="시안 그리는 중")]}),
+                 "LEADER-2", ["DV-10", "UX-10"])
+    card = _state_card(_chain_page(client, owner, "LEADER-2"))
+    got = texts({"body": [card]})
+    assert _steps(card) == ["이 티켓 · 리더", "지금 여기 ·"] and "UX-10 · 화면" in got
+    assert "↓ 이걸 기다려요 · 외 1건" in got and _disclosures(card) == ["다른 갈래 1건"]
+    assert _ticket_targets(card) == ["UX-10", "DV-10"]  # 경로 한 번 + 다른 갈래 한 번
+    # 둘 다 처리 중 → progress가 더 최근인 것(_step과 같음)
+    _chain_board(bin_dir, board({"doing": [_tk("DV-10", "/DV", progress="고치는 중", ago=10)]},
+                                {"doing": [_tk("UX-10", "/UX", progress="시안", ago=600)]}), "LEADER-2", ["DV-10", "UX-10"])
+    assert _ticket_targets(_state_card(_chain_page(client, owner, "LEADER-2")))[0] == "DV-10"
+    # 아무도 처리 중이 아니면 tf 순서 첫 잎
+    _chain_board(bin_dir, board({"todo": [_tk("DV-10", "/DV", "todo")]}, {"todo": [_tk("UX-10", "/UX", "todo")]}),
+                 "LEADER-2", ["DV-10", "UX-10"])
+    card = _state_card(_chain_page(client, owner, "LEADER-2"))
+    assert _ticket_targets(card)[0] == "DV-10" and "바로 아래 하위 일에서 구축 차례를 기다려요" in texts({"body": [card]})
+    # 사람 차례 잎이 있으면 그것 — 깊은 갈래(DV-10 → UP-3)라도
+    modules = board({"blocked": [_tk("DV-10", "/DV", "todo", blocked_by=["UP-3"])]}, {"doing": [_tk("UX-10", "/UX", progress="시안")]})
+    _chain_board(bin_dir, modules, "LEADER-2", ["DV-10", "UX-10"])
+    data = json.loads((bin_dir / "data.json").read_text())
+    data["board"]["inbox"] = [{**_tk("UP-3", "@up", "todo", title="어느 쪽으로 할까요?"), "kind": "decision"}]
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    card = _state_card(_chain_page(client, owner, "LEADER-2"))
+    got = texts({"body": [card]})
+    assert _steps(card) == ["이 티켓 · 리더", "DV-10 · 구축", "지금 여기 ·"]
+    assert "하위 일 2단계 아래에서 내 답을 기다려요" in got and "UP-3 · 나" in got
+    assert [n["tone"] for n in _drawn(card) if n.get("type") == "status" and n.get("style") == "dot"] == ["idle", "human"]
+    assert "↓ 이걸 기다려요 · 외 1건" in got and _ticket_targets(card) == ["DV-10", "UP-3", "UX-10"]
+
+
+def test_no_chain_without_open_blockers(env):
+    """블로커 없음·처리 중·끝남이면 단계 목록 없이 PR #711 상태 카드 그대로."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _chain_board(bin_dir, [_mod("/Leader", "리더", todo=[_tk("LEADER-3", "/Leader", "todo")])], "LEADER-3", [])
+    for fields in ({}, {"status": "doing", "progress": "정리 중", "progress_at": time.time() - 60},
+                   {"status": "done", "updated_at": time.time() - 60}):
+        _set_show(bin_dir, **fields)
+        card = _state_card(_chain_page(client, owner, "LEADER-3"))
+        assert not _steps(card) and not _ticket_targets(card) and not any("↓" in x for x in texts({"body": [card]}))
 
 
 def _thread_part(body):
@@ -1172,8 +1287,24 @@ def _thread_part(body):
     return body[i + 1:]
 
 
+def _drawn(value):
+    """앱이 그리는 노드·명령만(disclosure의 fallback — 옛 앱용 같은 내용 — 은 빼고)."""
+    if isinstance(value, dict):
+        yield value
+        for k, v in value.items():
+            if k != "fallback":
+                yield from _drawn(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _drawn(v)
+
+
+def _disclosures(nodes):
+    return [n["title"] for n in _drawn(nodes) if n.get("type") == "disclosure"]
+
+
 def _ticket_targets(nodes):
-    return [n["params"]["t"] for n in walk(nodes) if n.get("type") == "navigate" and n.get("route") == "tf/ticket"]
+    return [n["params"]["t"] for n in _drawn(nodes) if n.get("type") == "navigate" and n.get("route") == "tf/ticket"]
 
 
 def test_blockers_sit_in_thread_at_blocked_time(env):

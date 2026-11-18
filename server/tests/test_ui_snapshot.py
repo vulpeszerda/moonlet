@@ -33,7 +33,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "28"}
+UI = {"X-Moonlet-UI": "29"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 ENGINE_OFF = {"admin-cc-reconnecting"}  # 세션 엔진만 꺼진 채 그리는 장면
@@ -82,11 +82,14 @@ SNAPSHOTS = [
     ("tf-ticket", "tf/ticket", {"node": "tftf:/", "t": "UP-10"}),
     ("tf-ticket-chat", "tf/ticket", {"node": "tftf:/", "t": "LEADER-470"}),  # 대화창 스레드 + PDF 첨부(LEADER-469)
     ("tf-ticket-thread", "tf/ticket", {"node": "tftf:/", "t": "LEADER-120"}),  # 엔진 줄·기다리는 티켓·리더 글·동작 링크(LEADER-492)
-    ("tf-ticket-waiting", "tf/ticket", {"node": "tftf:/", "t": "LEADER-578"}),  # progress 없음 → 상태 카드 "아래 티켓이 끝나면 …"(DV-1152)
-    ("tf-ticket-waiting-progress", "tf/ticket", {"node": "tftf:/", "t": "LEADER-580"}),  # progress 있음 → 그 글 + 메모(LEADER-583)
-    # 상태 카드(LEADER-894, DV-1152): 블로커 하나 + 사슬 더 아래 자동 대기 · 블로커 둘 · 끝남(결과)
+    ("tf-ticket-waiting", "tf/ticket", {"node": "tftf:/", "t": "LEADER-578"}),  # board에 없는 티켓 → [이 티켓, 블로커] 두 단계(LEADER-902)
+    ("tf-ticket-waiting-progress", "tf/ticket", {"node": "tftf:/", "t": "LEADER-580"}),  # progress 있음 → '이 티켓' 단계의 메모(LEADER-902)
+    # 상태 카드 단계(LEADER-894·902): 자동 대기까지 세 단계 · 갈래 둘 · 5단계(가운데 접힘) · 블로커 없는 대기 · 처리 중 · 끝남(결과)
     ("tf-ticket-await", "tf/ticket", {"node": "tftf:/", "t": "LEADER-849"}),
     ("tf-ticket-two-blockers", "tf/ticket", {"node": "tftf:/", "t": "LEADER-850"}),
+    ("tf-ticket-long-chain", "tf/ticket", {"node": "tftf:/", "t": "LEADER-852"}),
+    ("tf-ticket-idle", "tf/ticket", {"node": "tftf:/", "t": "LEADER-853"}),
+    ("tf-ticket-doing", "tf/ticket", {"node": "tftf:/", "t": "UX-234"}),
     ("tf-ticket-done", "tf/ticket", {"node": "tftf:/", "t": "LEADER-851"}),
     ("tf-past", "tf/past", {"node": "tftf:/"}),
     ("tf-flows", "tf/flows", {"node": "tftf:/"}),
@@ -364,8 +367,8 @@ SHOW_WAITING_PROGRESS = {**SHOW_WAITING, "id": "LEADER-580", "title": "그리핀
                          "body": "그리핀 세션 목록 검색이 대화 내용까지 찾게 하기",
                          "progress": "DV-9 결과 기다리는 중", "progress_at": _NOW - 300}
 
-# 집주인이 리디자인을 요청한 화면(LEADER-894, DV-1152) 실제 모양: LEADER-849가 DV-1036을 기다리고, DV-1036은 자동 대기
-# AW-181(`await: bash …`)을 기다린다 → 상태 카드에 블로커 줄 하나 + '그 아래에서 지금: 자동 대기 중'. 이 장면만 쓰는 board(AWAIT_BOARD)
+# 집주인이 리디자인을 요청한 화면(LEADER-894·902) 실제 모양: LEADER-849가 DV-1036을 기다리고, DV-1036은 자동 대기
+# AW-181(`await: bash …`)을 기다린다 → 상태 카드에 이 티켓 → DV-1036 → 지금 여기(AW-181) 세 단계. 이 장면들만 쓰는 board(AWAIT_BOARD)
 SHOW_AWAIT = {
     "id": "LEADER-849", "from_addr": "/DV", "to_addr": "/Leader", "kind": "report", "priority": "P2", "status": "todo",
     "title": "#592 남은 일: 실제 기기에서 푸시 도착·표시·깨움 횟수 확인 못 함",
@@ -385,7 +388,7 @@ SHOW_DV1036 = {**SHOW_AWAIT, "id": "DV-1036", "from_addr": "/Leader", "to_addr":
                "blockers": [{"blocker_id": "AW-181", "resolved_at": None, "outcome": None}]}
 SHOW_UX234 = {**SHOW_AWAIT, "id": "UX-234", "from_addr": "/Leader", "to_addr": "/UX", "kind": "ui-design", "status": "doing",
               "title": "tf 티켓 상세 화면을 상태·기다리는 티켓·내용이 한눈에 구분되게 다시 설계", "blockers": []}
-# 블로커 둘(DV-1036 대기 · UX-234 처리 중) — "아래 티켓 2개가 모두 끝나면 …"
+# 블로커 둘(DV-1036 대기 · UX-234 처리 중) — 처리 중인 UX-234 길을 잇고 DV-1036은 '다른 갈래'
 SHOW_TWO_BLOCKERS = {**SHOW_AWAIT, "id": "LEADER-850",
                      "blockers": [*SHOW_AWAIT["blockers"], {"blocker_id": "UX-234", "resolved_at": None, "outcome": None}]}
 # 끝난 티켓: 상태 카드 '완료 · N분 전에 끝났어요' 바로 아래 '결과'
@@ -394,24 +397,53 @@ SHOW_DONE = {**SHOW_AWAIT, "id": "LEADER-851", "status": "done", "updated_at": _
              "blockers": [{"blocker_id": "DV-1036", "resolved_at": _NOW - 50 * 60, "outcome": "done"}]}
 
 
+# 긴 사슬(LEADER-902, 5단계 → 가운데 접힘): LEADER-852 → DV-1040 → AR-30 → DV-1041 → AW-190(자동 대기)
+SHOW_LONG = {**SHOW_AWAIT, "id": "LEADER-852", "title": "그리핀 대화 목록을 tf 모듈별로 나눠 보이기",
+             "body": "그리핀 대화 목록을 tf 모듈별로 나눠 보이기", "progress": "DV-1040 결과 기다리는 중", "progress_at": _NOW - 3 * 3600,
+             "blockers": [{"blocker_id": "DV-1040", "resolved_at": None, "outcome": None}]}
+# 블로커 없는 대기: 리더 차례를 기다림
+SHOW_IDLE = {**SHOW_AWAIT, "id": "LEADER-853", "title": "주간 사용 기록 요약 보내기", "body": "주간 사용 기록 요약 보내기", "blockers": []}
+
+
 def _with(modules, addr, col, *tickets):
+    if not any(m["address"] == addr for m in modules):  # 모듈이 없는 board(시험 서버 BAND_BOARD)에는 새로
+        modules = [*modules, _module(addr, CHAIN_SUMMARIES.get(addr, addr.lstrip("/")))]
     return [{**m, col: [*m[col], *tickets]} if m["address"] == addr else m for m in modules]
 
 
-_await_modules = _with(BOARD_FULL["modules"], "/Leader", "blocked",
-                       {**_ticket("LEADER-849", "/Leader", SHOW_AWAIT["title"], status="todo", blocked_by=["DV-1036"]), "trace": "/:IW-1"},
-                       {**_ticket("LEADER-850", "/Leader", SHOW_AWAIT["title"], status="todo", blocked_by=["DV-1036", "UX-234"]),
-                        "trace": "/:IW-1"})
-_await_modules = _with(_await_modules, "/DV", "blocked",
-                       {**_ticket("DV-1036", "/DV", SHOW_DV1036["title"], status="todo", blocked_by=["AW-181"]), "trace": "/:IW-1"})
-# 자동 대기 티켓(받는 이 @await)은 실제 board에서 받은 모듈(DV) 열에 함께 온다고 보고, 33분 전에 다시 시작한 모양
-_await_modules = _with(_await_modules, "/DV", "doing",
-                       {**_ticket("AW-181", "@await", "await: bash work/dv1036-wait.sh 48"), "trace": "/:IW-1",
-                        "updated_at": _NOW - 33 * 60})
-_await_modules = _with(_await_modules, "/UX", "doing", {**_ticket("UX-234", "/UX", SHOW_UX234["title"], progress="시안 그리는 중"),
-                                                         "trace": "/:IW-1", "progress_at": _NOW - 5 * 60})
-AWAIT_BOARD = {**BOARD_FULL, "modules": _await_modules}
-SCENE_BOARDS = {"tf-ticket-await": AWAIT_BOARD, "tf-ticket-two-blockers": AWAIT_BOARD}
+def _chain_ticket(tid, to, title, status="todo", blocked_by=(), **extra):
+    return {**_ticket(tid, to, title, status=status, blocked_by=blocked_by), "trace": "/:IW-1", **extra}
+
+
+CHAIN_SUMMARIES = {"/Leader": "창구", "/DV": "구축", "/UX": "화면", "/AR": "설계"}
+# (모듈, 열, 티켓) — 상태 카드 사슬 장면들(LEADER-894·902). 시험 서버(scripts/android-shot-server.py)도 같은 것을 쓴다
+CHAIN_TICKETS = [
+    ("/Leader", "blocked", _chain_ticket("LEADER-849", "/Leader", SHOW_AWAIT["title"], blocked_by=["DV-1036"])),
+    ("/Leader", "blocked", _chain_ticket("LEADER-850", "/Leader", SHOW_AWAIT["title"], blocked_by=["DV-1036", "UX-234"])),
+    ("/Leader", "blocked", _chain_ticket("LEADER-852", "/Leader", SHOW_LONG["title"], blocked_by=["DV-1040"])),
+    ("/Leader", "todo", _chain_ticket("LEADER-853", "/Leader", SHOW_IDLE["title"])),
+    ("/DV", "blocked", _chain_ticket("DV-1036", "/DV", SHOW_DV1036["title"], blocked_by=["AW-181"])),
+    # 자동 대기 티켓(받는 이 @await)은 실제 board에서 받은 모듈(DV) 열에 함께 온다고 보고, 33분 전에 다시 시작한 모양
+    ("/DV", "doing", _chain_ticket("AW-181", "@await", "await: bash work/dv1036-wait.sh 48", status="doing", updated_at=_NOW - 33 * 60)),
+    ("/UX", "doing", _chain_ticket("UX-234", "/UX", SHOW_UX234["title"], status="doing", progress="시안 그리는 중",
+                                   progress_at=_NOW - 5 * 60)),
+    ("/DV", "blocked", _chain_ticket("DV-1040", "/DV", "그리핀 대화 목록 화면에 모듈별 묶음 넣기", blocked_by=["AR-30"])),
+    ("/AR", "blocked", _chain_ticket("AR-30", "/AR", "대화 목록을 모듈별로 나누는 서버 자료 설계", blocked_by=["DV-1041"])),
+    ("/DV", "blocked", _chain_ticket("DV-1041", "/DV", "엔진 대화 기록에 모듈 주소 칸 더하기 — 시험 끝나길 기다림", blocked_by=["AW-190"])),
+    ("/DV", "doing", _chain_ticket("AW-190", "@await", "await: bash work/dv1041-wait.sh", status="doing", updated_at=_NOW - 12 * 60)),
+]
+CHAIN_SHOWS = {"LEADER-849": SHOW_AWAIT, "LEADER-850": SHOW_TWO_BLOCKERS, "LEADER-851": SHOW_DONE, "LEADER-852": SHOW_LONG,
+               "LEADER-853": SHOW_IDLE, "DV-1036": SHOW_DV1036, "UX-234": SHOW_UX234}
+
+
+def with_chains(modules):
+    for addr, col, t in CHAIN_TICKETS:
+        modules = _with(modules, addr, col, t)
+    return modules
+
+
+AWAIT_BOARD = {**BOARD_FULL, "modules": with_chains(BOARD_FULL["modules"])}
+SCENE_BOARDS = {name: AWAIT_BOARD for name in ("tf-ticket-await", "tf-ticket-two-blockers", "tf-ticket-long-chain", "tf-ticket-idle")}
 
 # 그리핀 대화에서 답한 결정(AR-32 결정 카드의 "답함" 줄)
 SHOW_ANSWERED = {**SHOW_FULL, "id": "UP-9", "title": "알림 묶기 방식", "status": "done", "result": "채택 — 같은 종류는 묶어 주세요"}
@@ -467,9 +499,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
     client.app.state.settings.cc_tf_node = "tftf:/"  # 그리핀이 잇는 tf = 시험 tf(번호 링크·'이 지시를 낸 대화', AR-32)
     fake_tf = {"board": BOARD_FULL, "show": SHOW_FULL, "shows": {
         "LEADER-470": SHOW_CHAT, "LEADER-120": SHOW_THREAD, "UP-9": SHOW_ANSWERED,
-        "LEADER-578": SHOW_WAITING, "LEADER-580": SHOW_WAITING_PROGRESS,
-        "LEADER-849": SHOW_AWAIT, "LEADER-850": SHOW_TWO_BLOCKERS, "LEADER-851": SHOW_DONE,
-        "DV-1036": SHOW_DV1036, "UX-234": SHOW_UX234}, "rules": MODULE_RULES}
+        "LEADER-578": SHOW_WAITING, "LEADER-580": SHOW_WAITING_PROGRESS, **CHAIN_SHOWS}, "rules": MODULE_RULES}
     (bin_dir / "data.json").write_text(json.dumps(fake_tf, ensure_ascii=False))
     owner = login(client, OWNER)
     fill_module(client, owner, bin_dir)

@@ -26,6 +26,7 @@ import time  # noqa: E402
 import uvicorn  # noqa: E402
 from cc_fixtures import TF_LINKS, FakeEngine  # noqa: E402
 from test_tf import BAND_BOARD  # noqa: E402
+from test_ui_snapshot import CHAIN_SHOWS, SHOW_CHAT, with_chains  # noqa: E402
 from ui_fixtures import FAKE_CLI, SHOW  # noqa: E402
 
 from moonlet_server import claude_quota, main  # noqa: E402
@@ -91,12 +92,15 @@ TOOL_STEPS = [(1 + 2 * i + (k == "tool_result"), k, {"id": f"c{i}", "name": "Bas
 main.EngineClient = lambda settings: ShotEngine()
 # tf 노드는 서버 시험의 가짜 CLI(ui_fixtures.FAKE_CLI) 하나뿐 — 진짜 moonlet tf에 닿지 않는다.
 # 세션 8 대화에 tf 진행 버블(LEADER-590)이 뜨게 시험(test_progress_band_above_composer)과 같은 board·연결을 쓴다.
+# 티켓 상세 상태 카드 장면(LEADER-902: tf/moonlet.LEADER-849·850·852·853·851, UX-234)은 ui-snapshot과 같은 사슬 티켓을 더한다.
 tfbin = work / "tfbin"
 tfbin.mkdir(exist_ok=True)
 cli = tfbin / "taskforce"
 cli.write_text(FAKE_CLI.format(python=sys.executable))
 cli.chmod(0o755)
-(tfbin / "data.json").write_text(json.dumps({"board": BAND_BOARD, "show": SHOW}, ensure_ascii=False))
+board = {**BAND_BOARD, "modules": with_chains(BAND_BOARD["modules"])}
+(tfbin / "data.json").write_text(json.dumps({"board": board, "show": SHOW, "shows": {**CHAIN_SHOWS, "LEADER-470": SHOW_CHAT}},
+                                            ensure_ascii=False))
 (work / "tftf").mkdir(exist_ok=True)
 TF_LINKS.extend([{**TF_LINKS[0], "id": 30, "session_id": 8, "root": "LEADER-581", "title": "세션 목록 아이콘"},
                  {**TF_LINKS[0], "id": 31, "session_id": 8, "root": "LEADER-582", "title": "입력창 위 진행 띠"}])
