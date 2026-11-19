@@ -378,6 +378,8 @@ def _stall(board: dict, names: dict[str, str], members: list[tuple[dict, dict | 
     paused = next((mm for _, mm in members if mm and mm.get("paused")), None)
     if paused:
         return f"{_who(names, paused['address'])} 모듈이 멈춤 — {paused['paused'].get('reason') or '이유 없음'}"
+    if node is not None and node.paused:
+        return "tf가 멈춰 있어요"  # 인스턴스 멈춤(UX-243) — 엔진은 떠 있다
     if node is not None and not node.alive:
         return f"엔진이 꺼져 있어요 · 신호 {_ago(node.alive_at)}"
     # 차례 모듈이 일시 실패(종료 코드 75)로 쉬는 중이고 Claude 사용량 한도가 걸려 있으면 한도가 풀릴 때까지 못 띄운다
@@ -557,6 +559,44 @@ def _claude_line(boards: list[dict]):
     )
 
 
+# ---- 인스턴스 멈춤·다시 켜기(집주인 지시 LEADER-918, 화면 명세 UX-243, taskforce-engine#448) ----
+# 멈춘 동안 엔진 프로세스는 떠 있고(새 실행·정기점검·자동 업데이트만 쉰다), 다시 켜기는 서버가 그 노드의 tf CLI를 직접 부른다.
+# 그래서 moonlet 노드 자신(이 층의 Leader·DV)도 멈출 수 있다 — 확인 문구만 바꾼다.
+PAUSE_CONFIRM = "멈춘 동안 새 일·정기점검·자동 업데이트를 하지 않아요. 다시 켜면 밀린 tf 업데이트부터 해요"
+SELF_PAUSE_CONFIRM = ("멈춘 동안 새 일·정기점검·자동 업데이트를 하지 않아요. Moonlet을 고치는 Leader·DV도 함께 쉬어요. "
+                      "다시 켤 때는 이 화면의 [다시 켜기]를 눌러 주세요. 다시 켜면 밀린 tf 업데이트부터 해요")
+RESUMING_TEXT = "tf 업데이트부터 하고 있어요"
+ROLLED_BACK_TEXT = "다시 켤 때 tf 업데이트가 안 돼 이전 버전으로 되돌렸어요"
+
+
+def _can_toggle(ctx: UiContext, node: tf.Node) -> bool:
+    """멈추기·다시 켜기 버튼은 집주인과 루트 tf에만 — 접근을 받은 가족과 하위 tf는 표시만(UX-243)."""
+    return ctx.user.is_owner and node.is_root
+
+
+def _state_label(node: tf.Node) -> str:
+    return "멈춤" if node.paused else "켜는 중" if node.resuming else "실행 중" if node.alive else "꺼짐"
+
+
+def _paused_line(ctx: UiContext, node: tf.Node) -> str:
+    """'3시간 전부터 쉬는 중 · 점검·업데이트도 쉬어요' — 멈춘 시각은 `ticket summary`의 paused.at. 못 읽으면 시각만 뺀다."""
+    try:
+        info = _cli(ctx).summary(node).get("paused")
+    except (tf.TfError, AttributeError):
+        info = None
+    since = tf.iso_ts(info.get("at")) if isinstance(info, dict) else None
+    return (f"{_ago(since)}부터 쉬는 중" if since else "쉬는 중") + " · 점검·업데이트도 쉬어요"
+
+
+def _resume_failed(node: tf.Node):
+    err = tf.RESUME_FAILED.get(node.id)
+    return text(f"다시 켜지 못했어요: {err}", style="body_small", color="error") if err else None
+
+
+def _rolled_back(node: tf.Node):
+    return text(ROLLED_BACK_TEXT, style="body_small", color="on_surface_variant") if tf.rolled_back(node.id) else None
+
+
 @ui_screen("tf")
 def tf_home(ctx: UiContext) -> dict:
     roots = sorted((n for n in _visible_nodes(ctx) if n.is_root), key=lambda n: (not n.alive, n.id))
@@ -567,7 +607,19 @@ def tf_home(ctx: UiContext) -> dict:
         # 카드 안 자식 key(DV-934): 다시 받을 때 결정 요청 줄·진행 줄만 펼치고 접힌다. tf 카드가 여럿이어도 겹치지 않게 tf id를 앞에 붙인다
         def k(name: str, pre: str = f"{node.id}/") -> str:
             return pre + name
-        if alive:
+        if node.paused:
+            # 멈춘 tf는 '꺼짐' 카드처럼 짧게 — [새 지시 보내기] 자리에 [다시 켜기](UX-243)
+            body.append(keyed(text(_paused_line(ctx, node), style="body_small", color="on_surface_variant"), k("paused")))
+            if fail := _resume_failed(node):
+                body.append(keyed(fail, k("resume-failed")))
+            if _can_toggle(ctx, node):
+                body.append(keyed(button("다시 켜기", call("resume", node=node.id), variant="tonal", icon="play_arrow", width="fill"),
+                                  k("resume")))
+        elif node.resuming:
+            body.append(keyed(text(RESUMING_TEXT, style="body_small", color="on_surface_variant"), k("resuming")))
+        elif alive:
+            if rolled := _rolled_back(node):
+                body.append(keyed(rolled, k("rolled-back")))
             try:
                 board = _cli(ctx).board(node)
             except tf.TfError as e:
@@ -605,7 +657,7 @@ def tf_home(ctx: UiContext) -> dict:
             row(
                 _dot("live" if alive else "idle"),
                 text(node.instance, style="title_large", font_weight="semibold", weight=1),
-                text("실행 중" if alive else "꺼짐", style="label_medium", color="status_live_text" if alive else "text_muted"),
+                text(_state_label(node), style="label_medium", color="status_live_text" if alive else "text_muted"),
                 _chevron(),
                 spacing="sm", align="center", width="fill",
             ),
@@ -701,10 +753,14 @@ def node_screen(ctx: UiContext) -> dict:
         node.instance if node.is_root else f"{node.instance} {node.layer}",
         keyed(row(
             _dot("live" if node.alive else "idle"),
-            text(f"엔진 {'실행 중' if node.alive else '꺼짐'} · 신호 {_ago(node.alive_at)}" + (" · 보기 전용" if readonly else ""),
-                 style="body_medium", color="on_surface_variant"),
-            spacing="sm", align="center", padding=["none", "xs"],
+            text((f"멈춤 · {_paused_line(ctx, node)}" if node.paused
+                  else f"켜는 중 · {RESUMING_TEXT}" if node.resuming
+                  else f"엔진 {'실행 중' if node.alive else '꺼짐'} · 신호 {_ago(node.alive_at)}") + (" · 보기 전용" if readonly else ""),
+                 style="body_medium", color="on_surface_variant", weight=1),
+            spacing="sm", align="center", padding=["none", "xs"], width="fill",
         ), "status"),
+        node.paused and (fail := _resume_failed(node)) and keyed(fail, "resume-failed"),
+        node.alive and not node.resuming and (rolled := _rolled_back(node)) and keyed(rolled, "rolled-back"),
         # 멈춤이 한도 때문인지 보이게(issue #129). 맥 한 대의 모든 tf가 같은 계정이라 하위 tf에도 같은 값(LEADER-662).
         # Claude 계정은 집주인 것이라 집주인에게만(접근을 받은 가족은 안 본다)
         ctx.user.is_owner and keyed(_claude_line([board]), "claude"),
@@ -738,7 +794,7 @@ def node_screen(ctx: UiContext) -> dict:
         children and keyed(_section("하위 tf"), "children-head"),
         children and _group(*[
             keyed(_row_item(icon("account_tree", size="m", color="secondary"),
-                            column(text(c.layer, style="title_small"), text(f"{'실행 중' if c.alive else '꺼짐'} · 보기 전용", style="body_small", color="on_surface_variant"), spacing="none", weight=1),
+                            column(text(c.layer, style="title_small"), text(f"{_state_label(c)} · 보기 전용", style="body_small", color="on_surface_variant"), spacing="none", weight=1),
                             _chevron(), click=navigate("tf/node", node=c.id)), f"children/{c.id}")
             for c in children
         ], key="children"),
@@ -746,7 +802,10 @@ def node_screen(ctx: UiContext) -> dict:
         topics=[f"tf:{node.id}"],
         # 가장 자주 하는 일이라 스크롤과 상관없이 늘 보이게 떠 있는 버튼으로(issue #43 → 집주인 지시 fab)
         # 렌더러 2 이하 앱에는 compat이 본문 맨 위로 낮추니 key를 붙여 둔다
-        fab=None if readonly else keyed(button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send"), "send"),
+        # 멈춘 tf는 [다시 켜기]가 그 자리에(UX-243) — 집주인만, 접근을 받은 가족은 버튼 없이 머리 줄 표시만
+        fab=None if readonly else (
+            (keyed(button("다시 켜기", call("resume"), icon="play_arrow"), "resume") if _can_toggle(ctx, node) else None)
+            if node.paused else keyed(button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send"), "send")),
         bg=GROUPED,
     )
 
@@ -764,6 +823,10 @@ def _node_menu(ctx: UiContext, node: tf.Node) -> list | None:
         icon_item("접근 관리", "person", supporting="이 tf를 볼 수 있는 사람을 초대·관리해요", action=access),
         node.is_root and icon_item("전체 설정", "tune", supporting="모든 모듈의 에이전트·모델·노력을 한꺼번에 바꿔요",
                                    action=navigate("tf/settings", node=node.id)),
+        # 가끔 쓰는 동작이라 카드에 늘 두지 않고 ⋮ 안에(UX-243). 멈춘·켜는 중인 tf는 [다시 켜기]가 화면에 있으니 뺀다
+        _can_toggle(ctx, node) and node.alive and not node.resuming and icon_item(
+            "이 tf 멈추기", "pause", supporting="새 일·정기점검·자동 업데이트를 쉬어요",
+            action=call("pause", confirm=SELF_PAUSE_CONFIRM if node.id == ctx.app.state.settings.cc_tf_node else PAUSE_CONFIRM)),
         padding="none", spacing="none",
     ))
     return [icon_button("more_vert", menu, description="tf 메뉴")]
@@ -787,6 +850,53 @@ def ack_all(ctx: UiContext) -> list:
     n = _answered(_tf(_cli(ctx).answer, node, ctx.user, [(i, "확인", "") for i in ids]))
     ctx.invalidate("tf", f"tf:{node.id}")
     return [toast(f"보고 {n}건을 확인했어요"), reload()]
+
+
+def _toggle_node(ctx: UiContext, node_id: str) -> tf.Node:
+    node = next((n for n in _visible_nodes(ctx) if n.id == node_id), None)
+    if node is None:
+        raise UiError("볼 수 없는 tf예요")
+    if not node.is_root:
+        raise UiError("하위 tf는 보기만 할 수 있어요")
+    if not ctx.user.is_owner:
+        raise UiError("tf 멈추기·다시 켜기는 집주인만 할 수 있어요")
+    return node
+
+
+@ui_action("tf/node", "pause")
+def node_pause(ctx: UiContext) -> list:
+    node = _toggle_node(ctx, ctx.params.get("node", ""))
+    _tf(_cli(ctx).instance, node, ctx.user)
+    for d in (tf.RESUMING, tf.RESUME_FAILED, tf.ROLLED_BACK):
+        d.pop(node.id, None)
+    ctx.invalidate("tf", f"tf:{node.id}")
+    return [toast("멈췄어요"), reload()]
+
+
+def _resume(ctx: UiContext, node_id: str) -> list:
+    """다시 켜기 — 실패하면 화면에 빨간 '다시 켜지 못했어요: …'를 남기고 [다시 켜기]로 다시 시도하게 한다(UX-243)."""
+    node = _toggle_node(ctx, node_id)
+    try:
+        _cli(ctx).instance(node, ctx.user, resume=True)
+    except tf.TfError as e:
+        tf.RESUME_FAILED[node.id] = str(e)
+        ctx.invalidate("tf", f"tf:{node.id}")
+        return [toast("다시 켜지 못했어요"), reload()]
+    tf.RESUME_FAILED.pop(node.id, None)
+    tf.ROLLED_BACK.pop(node.id, None)
+    tf.RESUMING[node.id] = time.time()  # watch의 instance.resume_upgraded가 지운다
+    ctx.invalidate("tf", f"tf:{node.id}")
+    return [toast("다시 켰어요 · tf 업데이트부터 해요"), reload()]
+
+
+@ui_action("tf/node", "resume")
+def node_resume(ctx: UiContext) -> list:
+    return _resume(ctx, ctx.params.get("node", ""))
+
+
+@ui_action("tf", "resume")
+def home_resume(ctx: UiContext) -> list:
+    return _resume(ctx, str(ctx.arg("node", "")))
 
 
 # ---- 모듈 ----

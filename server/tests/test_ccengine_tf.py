@@ -509,3 +509,18 @@ def test_cancel_rejects_invalid_ticket(eng, repo, tmp_path):
     sid = _session(eng, repo)
     err, out = _tf(eng, sid, "cancel", {"ticket": "LEADER-77\n"})
     assert err and "ticket" in out["error"] and not tf_calls(tmp_path)
+
+
+def test_send_to_paused_tf_says_resume_needed(eng, repo, tmp_path, cfg):
+    """UX-243(집주인 지시 LEADER-918): 멈춘 tf(노드 목록 state = paused)에 보내면 받아 두기만 하니 '다시 켜야 처리돼요' 한 줄을 붙인다.
+    멈추지 않은 tf에는 붙이지 않는다. 그리핀은 멈추기·다시 켜기를 하지 않는다(그런 명령을 부르지 않음)."""
+    sid = _session(eng, repo)
+    args = {"title": "제목", "body": "본문", **OK}
+    err, out = _tf(eng, sid, "send", args)
+    assert not err and out["paused"] is False and "멈춰" not in out["message"]
+
+    nodes = Path(cfg.tf_nodes_file)
+    nodes.write_text(nodes.read_text().replace('id = "moonlet:/"\n', 'id = "moonlet:/"\nstate = "paused"\n', 1))
+    err, out = _tf(eng, sid, "send", args)
+    assert not err and out["paused"] is True and "moonlet tf가 멈춰 있어 다시 켜야 처리돼요" in out["message"]
+    assert not [c for c in tf_calls(tmp_path) if c[0] == "instance"]

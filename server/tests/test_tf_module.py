@@ -297,7 +297,7 @@ def set_calls(bin_dir, verb="set-model"):
 
 
 def test_node_menu_holds_access_and_settings(env):
-    """tf 화면 앱 바 오른쪽은 ⋮ 하나(UP-252): 접근 관리 · 전체 설정(루트만). 옛 앱은 👤 그대로, 가족에게는 없다."""
+    """tf 화면 앱 바 오른쪽은 ⋮ 하나(UP-252): 접근 관리 · 전체 설정 · 이 tf 멈추기(루트만, UX-243). 옛 앱은 👤 그대로, 가족에게는 없다."""
     client, _ = env
     owner = login(client, OWNER)
 
@@ -310,8 +310,8 @@ def test_node_menu_holds_access_and_settings(env):
     assert (more["path"], more["description"], more["action"]["type"], more["action"]["title"]) == (
         ICON_PATHS["more_vert"], "tf 메뉴", "sheet", "tftf")
     items = [n for n in walk(more["action"]["body"]) if n.get("type") == "list_item"]
-    assert [(n["headline"], n["action"]["route"], n["action"]["params"]) for n in items] == [
-        ("접근 관리", "tf/access", {"instance": "tftf"}), ("전체 설정", "tf/settings", {"node": "tftf:/"})]
+    assert [(n["headline"], n["action"].get("route") or n["action"]["name"], n["action"].get("params")) for n in items] == [
+        ("접근 관리", "tf/access", {"instance": "tftf"}), ("전체 설정", "tf/settings", {"node": "tftf:/"}), ("이 tf 멈추기", "pause", None)]
     [sub] = acts(owner, "tftf:/DV")  # 하위 tf는 보기 전용 — 접근 관리 한 줄만
     assert [n["headline"] for n in walk(sub["action"]["body"]) if n.get("type") == "list_item"] == ["접근 관리"]
     [old] = acts(owner, "tftf:/", {"X-Moonlet-UI": str(SHEET_RENDERER - 1)})
