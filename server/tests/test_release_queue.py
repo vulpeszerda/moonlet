@@ -249,8 +249,12 @@ def _sections(client, headers) -> dict[str, list]:
         elif cur is not None:
             cur.extend(_walk(n))
     out.pop("이 기기", None)
-    assert list(out) == ["Android", "데스크톱(Mac)", "데스크톱(Windows)"]
+    assert sorted(out) == sorted(["Android", "데스크톱(Mac)", "데스크톱(Windows)"])  # 순서는 test_busy_platforms_come_first
     return out
+
+
+def _order(client, headers) -> list[str]:
+    return list(_sections(client, headers))
 
 
 def _waiting(nodes):
@@ -379,6 +383,24 @@ def test_failed_and_stale_show_reason_and_retry(app_env):
     apk.write_bytes(b"x")
     store.publish("android", apk, version_code=3, version_name="0.1.3")
     assert store.status("android") is None
+
+
+def test_busy_platforms_come_first(app_env):
+    """issue #742: 실패·멈춤·배포 중인 플랫폼 묶음이 먼저, 그 뒤 평소(idle). 같은 무리 안은 Android → Mac → Windows."""
+    client, owner, family, _ = app_env
+    store = _store(client)
+    normal = ["Android", "데스크톱(Mac)", "데스크톱(Windows)"]
+    assert _order(client, owner) == normal  # 모두 평소면 지금 순서 그대로
+
+    store.set_status("windows", "failed", "1.0.38", "Windows 빌드 실패")
+    assert _order(client, owner) == ["데스크톱(Windows)", "Android", "데스크톱(Mac)"]
+    assert _order(client, family) == ["데스크톱(Windows)", "Android", "데스크톱(Mac)"]
+
+    store.set_status("desktop", "building", "1.0.39")  # 둘 이상이면 그 둘이 DEPLOY_LABELS 순서로 먼저
+    assert _order(client, owner) == ["데스크톱(Mac)", "데스크톱(Windows)", "Android"]
+
+    assert _flush(client, owner, "android").status_code == 200  # 눌러서 '시작함'(requested)도 먼저 무리
+    assert _order(client, owner) == normal
 
 
 def test_status_cli_writes_what_the_screen_reads(tmp_path, monkeypatch):

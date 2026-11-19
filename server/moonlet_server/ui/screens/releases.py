@@ -161,7 +161,7 @@ def _phase_row(phase: str, info) -> dict | None:
     return None
 
 
-def _platform(ctx: UiContext, platform: str, store: ReleaseStore, latest, mine: str | None, pending) -> list:
+def _platform(ctx: UiContext, platform: str, latest, mine: str | None, pending, phase: str, info) -> list:
     """한 플랫폼 묶음: 머리(마지막 게시 버전·시각) · 지금 단계 · 이 플랫폼에 아직 안 나간 변경 · 집주인 버튼."""
     label, q = DEPLOY_LABELS[platform], ctx.app.state.release_queue
     head = list_item(f"{label} {latest.version_name}" if latest else label,
@@ -170,7 +170,6 @@ def _platform(ctx: UiContext, platform: str, store: ReleaseStore, latest, mine: 
                      trailing=status("이 기기", "live", style="dot_text") if platform == mine else None,
                      action=navigate("home/releases/version", platform=platform, version=latest.version_name)
                      if latest and latest.notes.strip() else None)
-    phase, info = _phase(ctx, platform, store)
     out = [section(label), card(head, _phase_row(phase, info), padding="none", spacing="none")]
     if pending is None:
         if q.repo is not None:
@@ -204,7 +203,10 @@ def deploy(ctx: UiContext) -> dict:
     mine, device = this_device(ctx, latest)
     q = ctx.app.state.release_queue
     pending = q.pending() if q.repo is not None else None
-    body = [n for p in DEPLOY_LABELS for n in _platform(ctx, p, store, latest[p], mine, pending)]
+    # 실패·멈춤·배포 중인 플랫폼을 먼저(issue #742) — 같은 무리 안은 DEPLOY_LABELS 순서(안정 정렬). 단계는 한 번만 구한다.
+    phases = {p: _phase(ctx, p, store) for p in DEPLOY_LABELS}
+    order = sorted(DEPLOY_LABELS, key=lambda p: phases[p][0] == "idle")
+    body = [n for p in order for n in _platform(ctx, p, latest[p], mine, pending, *phases[p])]
     if pending is not None and not pending.fetched:
         body.append(text("GitHub에서 최신 목록을 받지 못해 서버가 마지막으로 아는 내용이에요", style="body_small", color="text_muted"))
     if pending is not None and pending.changes:
