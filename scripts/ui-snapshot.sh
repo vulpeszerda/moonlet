@@ -56,8 +56,8 @@ echo "==> 3/3 index.html"
         echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\">"
         echo "<img src=\"png/$name.x130.phone.png\" alt=\"$name 1.3배\"></div><figcaption>$name(네이티브)</figcaption></figure>"
     done
-    # 노바(NovaTest, DV-1226): 그리핀 홈 노바 버튼 · 새 대화 · 대화 · 대화 위 [⋮] 시트(이전 대화 · 새 대화)
-    for name in nova-griffin-home nova-new nova-session nova-session-menu-open; do
+    # 노바(NovaTest, DV-1226): 그리핀 홈 노바 버튼 · 새 대화 · 대화 · 대화 위 [⋮] 시트(이전 대화 · 새 대화) · 새 대화 위 [⋮] 시트(이전 대화, LEADER-952)
+    for name in nova-griffin-home nova-new nova-new-menu-open nova-session nova-session-menu-open; do
         echo "<figure><div class=\"row\"><img src=\"png/$name.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.png\" alt=\"$name 다크\"></div><figcaption>$name(노바)</figcaption></figure>"
     done
     # 폰 하단 막대(ShellSnapshotTest): 할 일 → 전체 → VPN → TF, 전체 끝까지·가족

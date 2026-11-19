@@ -151,6 +151,8 @@ def new(ctx: UiContext, target: str | None) -> dict:
         "greeting": {"title": "노바에게 물어봐요", "icon": "chat", "note": f"{p.greeting}\n{nova_packs.NOTE}"},
         "composer": {"placeholder": "메시지를 적어요", "tools": [t for t in (_model_tool(d, rows),) if t] or None},
         "start": params(p),
+        # 앱 바 [⋮] — 보내기 전에도 지난 대화로(LEADER-952 · UX-253). 이미 새 대화 화면이라 '새 대화' 줄은 뺀다.
+        "menu": [m for m in nova_packs.menu({"target": p.menu}) if m["icon"] == "history"],
         "topics": [TOPIC],
     }
 

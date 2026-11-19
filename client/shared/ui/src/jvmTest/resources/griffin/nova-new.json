@@ -117,6 +117,20 @@
   "scope": "nova",
   "target": "admin.cc"
  },
+ "menu": [
+  {
+   "icon": "history",
+   "title": "이전 대화",
+   "note": "이 메뉴에서 노바와 나눈 대화를 봐요",
+   "do": {
+    "route": "admin.cc",
+    "params": {
+     "scope": "nova",
+     "target": "admin.cc"
+    }
+   }
+  }
+ ],
  "topics": [
   "chat:scope:nova"
  ]

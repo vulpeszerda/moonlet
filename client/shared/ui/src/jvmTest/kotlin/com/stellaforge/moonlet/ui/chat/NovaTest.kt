@@ -63,7 +63,7 @@ import org.jetbrains.skia.Image
  *   (Claude·Codex·grok·Kimi Code·OpenCode — 도구 제한을 실행 전에 지키는 것만, Moonlet #733)가 둘 이상이라 그리핀 새 세션 칩 그대로 보인다.
  * 데이터는 서버 응답 그대로(resources/griffin/nova-*.json — 서버 test_nova.test_nova_screen_fixtures_for_the_app이 쓴다).
  * 그림은 build/nova/, MOONLET_UI_SNAPSHOT_DIR이 있으면 <dir>/png/nova-*.png에도(라이트·다크, 360dp 폭).
- * scripts/ui-snapshot.sh가 이 시험을 돌려 index.html에 싣는다: nova-new · nova-session · nova-session-menu-open(대화 위 [⋮] 시트) — DV-1226.
+ * scripts/ui-snapshot.sh가 이 시험을 돌려 index.html에 싣는다: nova-new · nova-new-menu-open(새 대화 위 [⋮] 시트 — 이전 대화 한 줄, LEADER-952) · nova-session · nova-session-menu-open(대화 위 [⋮] 시트) — DV-1226.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class NovaTest {
@@ -198,7 +198,34 @@ class NovaTest {
                 val chip = newState.data!!.composer.tools.orEmpty().single()
                 assertEquals("model" to "기본 · sonnet 5", chip.type to chip.label, "새 대화 아랫줄 모델 칩(그리핀 새 세션과 같은 부품)")
                 assertTrue(chip.choices.map { it.id } == listOf("claude-sonnet-5", "opus", "sonnet", "haiku"), "노바 기본 줄 + 그리핀 모델")
+                assertTrue(newBar.actions != null, "새 대화 앱 바 오른쪽에 [⋮](LEADER-952)")
             }
+            // 새 대화 [⋮] → '이전 대화' 한 줄 시트(LEADER-952 · UX-253): 앱 바 [⋮]를 실제로 누르고, 그 줄을 누르면 노바 이전 대화 목록으로
+            val navs = mutableListOf<JsonObject>()
+            val menuRepo = Repo(new = novaNew)
+            val menuState = ChatNewState(menuRepo, params, CoroutineScope(Dispatchers.Unconfined), action = { _, _, _ -> emptyList() },
+                run = { navs += it }, store = GriffinData(menuRepo)).also { runBlocking { it.load() } }
+            val menuBar = TopBarState()
+            Scene(PHONE_H, mode) {
+                Column {
+                    MoonletTopBar(menuBar)
+                    CompositionLocalProvider(LocalTopBar provides menuBar) {
+                        ChatNewScreen(menuState, emptyFlow(), remember { LazyListState() }, onBack = {}, onOpenLink = {}, live = false)
+                    }
+                }
+            }.use { s ->
+                s.tap(W - 4 - 24f, BAR / 2f) // 앱 바 맨 오른쪽 칸 = [⋮]
+                s.frames(30)
+                s.save("nova-new-menu-open$dark")
+                var y = PHONE_H - 8f
+                while (navs.isEmpty() && y > PHONE_H / 2f) {
+                    s.tap(120f, y)
+                    y -= 8f
+                }
+            }
+            assertEquals(listOf("navigate" to "admin.cc"), navs.map { it["type"]!!.jsonPrimitive.content to it["route"]!!.jsonPrimitive.content },
+                "$mode: 이전 대화 줄 → 노바 이전 대화 목록")
+            assertEquals(params, (navs.single()["params"] as JsonObject).mapValues { it.value.jsonPrimitive.content })
             // 대화: 제목 = 대화 제목 · 같은 문양 · 아래 줄 그리핀 · 입력창 아랫줄 모델 칩 · 답 안 세션 링크는 글 흐름 안
             val session = ChatSession(Repo(view = novaView), novaView.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
             val bar = TopBarState()
