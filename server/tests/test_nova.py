@@ -69,6 +69,11 @@ def test_list_new_and_start_open_nova_with_griffin_read_pack(env):
     assert (chip["type"], chip["model"], chip["effort"], chip["op"]) == ("model", "claude-sonnet-5", "", "draft")
     assert [c["id"] for c in chip["choices"]] == ["claude-sonnet-5", "opus", "sonnet", "haiku"] and "max" in chip["efforts"]
     assert {"attach", "plus"}.isdisjoint(d["composer"])  # 첨부·[+]는 그대로 없다
+    # 앱 바 [⋮]: 보내기 전에도 '이전 대화' 한 줄(새 대화 줄은 뺀다 — LEADER-952 · UX-253)
+    assert d["menu"] == [{"icon": "history", "title": "이전 대화", "note": "이 메뉴에서 노바와 나눈 대화를 봐요",
+                          "do": {"route": "admin.cc", "params": P}}]
+    # 그리핀 본 세션의 새 세션 화면에는 [⋮]가 없다(지금 모습 그대로)
+    assert "menu" not in client.get("/api/cc/new", headers=owner).json()
     # 모델 칩에서 고르면(draft) 첫 메시지에 실린다
     from test_cc import action
     assert action(client, owner, "admin.cc/new", "draft", params=P, args={"model": "opus"}, form={"backend": "claude"}).status_code == 200

@@ -817,7 +817,14 @@ internal fun ChatNewScreen(
             error = state.error,
             onBack = onBack,
             leading = onFold?.let { fold -> { IconButton(onClick = fold) { Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기") } } },
-            actions = onClose?.let { close -> { IconButton(onClick = close) { Icon(MoonletIcons.Close, contentDescription = "닫기") } } },
+            // 노바 새 대화 [⋮] → '이전 대화'(LEADER-952 · UX-253) — 대화 화면(ChatSessionScreen)과 같은 자리·아이콘. menu가 없으면(그리핀 새 세션) 그대로.
+            actions = if (d?.menu.isNullOrEmpty() || d?.off == true) onClose?.let { close -> { IconButton(onClick = close) { Icon(MoonletIcons.Close, contentDescription = "닫기") } } }
+            else { ->
+                IconButton(onClick = { sheet = ChatSheet.Menu }, modifier = Modifier.testTag("session-menu")) {
+                    Icon(MoonletIcons.MoreVert, contentDescription = "세션 메뉴")
+                }
+                onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } }
+            },
             subtitle = d?.subtitle,
             titleIcon = glyphNamed(d?.glyph), // 노바 새 대화: [←] [노바 문양] 노바(UX-232)
         ) {
@@ -835,7 +842,7 @@ internal fun ChatNewScreen(
                 else -> NewBody(d, state, listState, onOpenLink, perform, { repoSheet = true }) { sheet = it }
             }
         }
-        sheet?.let { s -> ChatSheetHost(s, "", emptyList(), { n, a -> state.call(n, a) }, { sheet = it }, perform) }
+        sheet?.let { s -> ChatSheetHost(s, d?.title.orEmpty(), d?.menu.orEmpty(),{ n, a -> state.call(n, a) }, { sheet = it }, perform) }
         state.shownLine?.takeIf { repoSheet }?.let { line -> RepoPickSheet(line, { repoSheet = false }, state::pickRepo) }
         if (addingRepo && reposAction != null) {
             RepoAddSheet(reposAction, onClose = { addingRepo = false }) { message, rid ->

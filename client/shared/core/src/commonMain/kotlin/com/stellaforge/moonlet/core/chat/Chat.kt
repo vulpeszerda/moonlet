@@ -355,6 +355,8 @@ data class ChatNew(
     val topics: List<String> = emptyList(),
     /** 앱 바 제목 앞 문양 이름(노바 새 대화 — "nova", LEADER-889). */
     val glyph: String? = null,
+    /** 앱 바 [⋮] 바텀시트 줄(노바 새 대화 — '이전 대화' 한 줄, LEADER-952 · UX-253). 비면 [⋮]를 그리지 않는다. */
+    val menu: List<SheetItem> = emptyList(),
 )
 
 /**
