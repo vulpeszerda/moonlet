@@ -18,6 +18,7 @@ from moonlet_server.ui.nodes import (
 from sqlalchemy import select
 
 from moonlet_server import agent_usage, cc_view, claude_quota, secret_store, tools
+from moonlet_server import tf as tf_mod
 from moonlet_server.claude_login import ClaudeLoginManager, ClaudeStatus
 from moonlet_server.models import StudioSet, User
 from moonlet_server.release_queue import Change, Queue, ReleaseQueue
@@ -71,6 +72,11 @@ SNAPSHOTS = [
     ("checklist-add", "checklist/add", {}),
     ("tf", "tf", {}),
     ("tf-node", "tf/node", {"node": "tftf:/"}),
+    # 인스턴스 멈춤(UX-243, NODE_SCENES): 멈춘 카드 · 멈춘 tf 화면 · 다시 켜기 실패 · 켜는 중(밀린 tf 업데이트)
+    ("tf-paused", "tf", {}),
+    ("tf-node-paused", "tf/node", {"node": "tftf:/"}),
+    ("tf-resume-failed", "tf", {}),
+    ("tf-resuming", "tf", {}),
     ("tf-module", "tf/module", {"node": "tftf:/", "addr": "/DV"}),
     # 모듈 상세(LEADER-733): 설정·프롬프트 · 글 하나(플레이북) · 대화(처음 연 모습 / 답 둘 + 셋째 질문을 기다리는 중)
     # 에이전트 줄 → 바텀시트(-agentsheet, 쓸 수 있는 칩만 · 못 쓰는 것은 회색 줄로 한 번 — issue #705) · 모델 · 노력 줄 → 바텀시트(-modelsheet, 종류별 모델 안내 포함)
@@ -475,6 +481,32 @@ def usage_fakes(logged_in: bool):
         yield
 
 
+NODE_SCENES = {"tf-paused": "paused", "tf-node-paused": "paused", "tf-resume-failed": "failed", "tf-resuming": "resuming"}
+
+
+@contextlib.contextmanager
+def node_scene(bin_dir, kind: str | None):
+    """이 장면만 첫 노드(tftf:/)를 멈춤·켜는 중·실패로 — 노드 목록 state(엔진이 쓰는 값)와 서버가 기억하는 값을 바꿨다 되돌린다."""
+    if kind is None:
+        yield
+        return
+    nodes = bin_dir.parent / "nodes.toml"
+    kept = nodes.read_text()
+    first, rest = kept.split("\n\n", 1)  # 첫 블록 = tftf:/ (ui_fixtures.env)
+    if kind in ("paused", "failed"):
+        nodes.write_text(first.replace('state = "running"', 'state = "paused"') + "\n\n" + rest)
+    if kind == "failed":
+        tf_mod.RESUME_FAILED["tftf:/"] = "tf가 제때 응답하지 않았어요"
+    if kind == "resuming":
+        tf_mod.RESUMING["tftf:/"] = time.time()
+    try:
+        yield
+    finally:
+        nodes.write_text(kept)
+        tf_mod.RESUME_FAILED.pop("tftf:/", None)
+        tf_mod.RESUMING.pop("tftf:/", None)
+
+
 def _post(client, headers, route, params, ui=UI):
     return client.post("/api/ui/screen", json={"route": route, "params": params}, headers=headers | ui)
 
@@ -499,7 +531,10 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
     client.app.state.settings.cc_tf_node = "tftf:/"  # 그리핀이 잇는 tf = 시험 tf(번호 링크·'이 지시를 낸 대화', AR-32)
     fake_tf = {"board": BOARD_FULL, "show": SHOW_FULL, "shows": {
         "LEADER-470": SHOW_CHAT, "LEADER-120": SHOW_THREAD, "UP-9": SHOW_ANSWERED,
-        "LEADER-578": SHOW_WAITING, "LEADER-580": SHOW_WAITING_PROGRESS, **CHAIN_SHOWS}, "rules": MODULE_RULES}
+        "LEADER-578": SHOW_WAITING, "LEADER-580": SHOW_WAITING_PROGRESS, **CHAIN_SHOWS}, "rules": MODULE_RULES,
+        # 인스턴스 멈춤 장면(NODE_SCENES)이 읽는 멈춘 시각 — 엔진 `ticket summary` 꼴(3시간 전, "+0900")
+        "summary": {"paused": {"by": "@outer", "reason": "[moonlet · owner] ",
+                               "at": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 3 * 3600))}}}
     (bin_dir / "data.json").write_text(json.dumps(fake_tf, ensure_ascii=False))
     owner = login(client, OWNER)
     fill_module(client, owner, bin_dir)
@@ -547,7 +582,8 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         if name in SCENE_BOARDS:  # 이 장면만 다른 board — 다른 tf 화면(흐름·모듈 목록)은 그대로 둔다
             kept = (bin_dir / "data.json").read_text()
             (bin_dir / "data.json").write_text(json.dumps({**json.loads(kept), "board": SCENE_BOARDS[name]}, ensure_ascii=False))
-        with usage_fakes(logged_in=name != "admin-usage-logout") if route == "admin.usage" else contextlib.nullcontext():
+        with usage_fakes(logged_in=name != "admin-usage-logout") if route == "admin.usage" else contextlib.nullcontext(), \
+                node_scene(bin_dir, NODE_SCENES.get(name)):
             out.append((name, _post(client, user | DEVICE.get(name, {}), route, params, ui)))
         if name in SCENE_BOARDS:
             (bin_dir / "data.json").write_text(kept)

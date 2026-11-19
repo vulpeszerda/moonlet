@@ -6,6 +6,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from sqlalchemy import select
 
 from moonlet_server import tf
@@ -732,7 +733,8 @@ def test_stall_causes_engine_off_and_quota():
     dv["backoff_until"] = "2026-11-18T01:00:59+0900"
     board = _mine_board([dv], [])
     members = [(dv["todo"][0], dv)]
-    on, off = SimpleNamespace(alive=True, alive_at=time.time()), SimpleNamespace(alive=False, alive_at=time.time() - 600)
+    on = SimpleNamespace(alive=True, paused=False, alive_at=time.time())
+    off = SimpleNamespace(alive=False, paused=False, alive_at=time.time() - 600)
     assert _step_from(board, members, on)["stalled"] is None  # 한도 값이 없으면 쉼은 엔진이 곧 다시 시도하는 정상 대기
     board["claude_quota"] = {"windows": {}, "limited_until": until}
     assert _step_from(board, members, on)["stalled"] == f"사용량 한도에 걸려 못 해요 · {_hm(until)}에 풀려요"
@@ -2849,3 +2851,192 @@ def test_copy_ticket_id_by_tapping_top_bar_title(env):
     assert data["actions"] == []  # 상단 바에 복사 아이콘을 다시 두지 않는다(#156)
     # 본문 제목 누르기(#156)도 그대로
     assert [n for n in walk(data["body"]) if n.get("click", {}).get("type") == "copy"]
+
+
+# ---- 인스턴스 멈춤·다시 켜기(집주인 지시 LEADER-918, 화면 명세 UX-243, taskforce-engine#448) ----
+
+
+@pytest.fixture
+def clean_instance_state():
+    for d in (tf.RESUMING, tf.RESUME_FAILED, tf.ROLLED_BACK):
+        d.clear()
+    yield
+    for d in (tf.RESUMING, tf.RESUME_FAILED, tf.ROLLED_BACK):
+        d.clear()
+
+
+def set_state(bin_dir, node_id, state):
+    """가짜 노드 목록에서 그 노드의 state만 바꾼다(엔진이 멈추기·다시 켜기 때 하는 일)."""
+    nodes = bin_dir.parent / "nodes.toml"
+    blocks = nodes.read_text().split("\n\n")
+    out = []
+    for b in blocks:
+        if f'id = "{node_id}"\n' in b:
+            b = "\n".join(f'state = "{state}"' if ln.startswith("state = ") else ln for ln in b.split("\n"))
+        out.append(b)
+    nodes.write_text("\n\n".join(out))
+
+
+def set_paused_at(bin_dir, hours_ago):
+    """`ticket summary`가 낼 paused(엔진은 ISO 시각을 "+0900" 꼴로 준다)."""
+    data = json.loads((bin_dir / "data.json").read_text())
+    at = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - hours_ago * 3600))
+    data["summary"] = {"paused": {"by": "@outer", "reason": "[moonlet · x] ", "at": at}}
+    (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+
+
+NEW_APP = {"X-Moonlet-UI": "31"}  # ⋮ 바텀시트·떠 있는 버튼을 그리는 앱
+
+
+def new_screen(client, headers, route, **params):
+    r = client.post("/api/ui/screen", json={"route": route, "params": params}, headers=headers | NEW_APP)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def home_card(client, headers, node="tftf:/"):
+    data = new_screen(client, headers, "tf")
+    (card,) = [n for n in walk(data["body"]) if n.get("type") == "card" and n["click"]["params"].get("node") == node]
+    return card
+
+
+def menu_items(client, headers, node):
+    acts = new_screen(client, headers, "tf/node", node=node)["actions"]
+    return {n["headline"]: n for n in walk(acts) if n.get("type") == "list_item"}
+
+
+def test_pause_from_node_menu_with_confirm(env, clean_instance_state):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    items = menu_items(client, owner, "tftf:/")
+    pause = items["이 tf 멈추기"]["action"]
+    assert pause["type"] == "call" and pause["name"] == "pause"
+    assert pause["confirm"] == "멈춘 동안 새 일·정기점검·자동 업데이트를 하지 않아요. 다시 켜면 밀린 tf 업데이트부터 해요"
+    assert "이 tf 멈추기" not in menu_items(client, owner, "tftf:/DV")  # 하위 tf는 보기 전용
+
+    r = action(client, owner, "tf/node", "pause", params={"node": "tftf:/"})
+    assert r.status_code == 200, r.text
+    args = calls(bin_dir)[-1]["args"]
+    assert args[:2] == ["instance", "pause"] and args[-2:] == ["--", str(bin_dir.parent / "tftf")]
+    assert any(a.startswith("--reason=[moonlet · ") for a in args)
+    assert any(e.get("message") == "멈췄어요" for e in r.json()["effects"])
+    # 하위 tf에는 엔진 명령을 부르지 않는다
+    assert action(client, owner, "tf/node", "pause", params={"node": "tftf:/DV"}).status_code == 400
+
+
+def test_moonlet_node_pause_warns_leader_and_dv_rest_too(env, clean_instance_state):
+    # moonlet 노드 자신: 엔진은 멈춘 동안에도 떠 있고(taskforce-engine#448) 다시 켜기는 서버가 CLI를 직접 부르니 버튼을 두고 문구만 바꾼다
+    client, _ = env
+    owner = login(client, OWNER)
+    client.app.state.settings.cc_tf_node = "tftf:/"
+    confirm = menu_items(client, owner, "tftf:/")["이 tf 멈추기"]["action"]["confirm"]
+    assert "Moonlet을 고치는 Leader·DV도 함께 쉬어요" in confirm and "[다시 켜기]" in confirm
+
+
+def test_paused_node_shows_resume_instead_of_send(env, clean_instance_state):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    set_state(bin_dir, "tftf:/", "paused")
+    set_state(bin_dir, "tftf:/DV", "paused")
+    set_paused_at(bin_dir, 3)
+
+    card = home_card(client, owner)
+    t = [n["text"] for n in walk(card["children"]) if n.get("type") == "text"]
+    assert "멈춤" in t and "3시간 전부터 쉬는 중 · 점검·업데이트도 쉬어요" in t
+    buttons = [n for n in walk(card["children"]) if n.get("type") == "button"]
+    assert [b["label"] for b in buttons] == ["다시 켜기"]
+    act = buttons[0]["action"]
+    assert act["type"] == "call" and act["name"] == "resume" and act["args"] == {"node": "tftf:/"} and not act.get("confirm")
+    assert [s for s in walk(card["children"]) if s.get("type") == "status"][0]["tone"] == "idle"
+
+    data = new_screen(client, owner, "tf/node", node="tftf:/")
+    assert "멈춤 · 3시간 전부터 쉬는 중 · 점검·업데이트도 쉬어요" in texts(data)
+    assert data["fab"]["label"] == "다시 켜기" and data["fab"]["action"]["name"] == "resume"
+    assert "이 tf 멈추기" not in menu_items(client, owner, "tftf:/")
+    assert "멈춤 · 보기 전용" in texts(data)  # 하위 tf 줄은 표시만
+    assert "멈춤 · 3시간 전부터 쉬는 중 · 점검·업데이트도 쉬어요 · 보기 전용" in texts(new_screen(client, owner, "tf/node", node="tftf:/DV"))
+
+    # 접근을 받은 가족은 표시만(버튼 없음)
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")
+    action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"}, form={f"{kid_id}:tftf": True})
+    kcard = home_card(client, kid)
+    assert not [n for n in walk(kcard["children"]) if n.get("type") == "button"]
+    assert "멈춤" in [n["text"] for n in walk(kcard["children"]) if n.get("type") == "text"]
+    assert new_screen(client, kid, "tf/node", node="tftf:/").get("fab") is None
+    assert action(client, kid, "tf", "resume", args={"node": "tftf:/"}).status_code == 400
+
+
+def test_resume_shows_updating_then_normal(env, clean_instance_state):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    set_state(bin_dir, "tftf:/", "paused")
+    r = action(client, owner, "tf", "resume", args={"node": "tftf:/"})
+    assert r.status_code == 200, r.text
+    assert calls(bin_dir)[-1]["args"][:2] == ["instance", "resume"]
+    assert any("tf 업데이트부터" in (e.get("message") or "") for e in r.json()["effects"])
+
+    set_state(bin_dir, "tftf:/", "running")  # 엔진이 바로 running으로 고친다 — 업데이트는 그 뒤 하트비트에서
+    card = home_card(client, owner)
+    t = [n["text"] for n in walk(card["children"]) if n.get("type") == "text"]
+    assert "켜는 중" in t and "tf 업데이트부터 하고 있어요" in t
+    assert not [n for n in walk(card["children"]) if n.get("type") == "button"]  # 버튼을 없앤다
+    assert "켜는 중 · tf 업데이트부터 하고 있어요" in texts(new_screen(client, owner, "tf/node", node="tftf:/"))
+
+    # watch 사건: 업데이트가 실패해 되돌렸으면 실행 중 카드에 한 줄, 업데이트를 끝내면 평소 카드
+    node = next(n for n in load_nodes(client.app.state.settings) if n.id == "tftf:/")
+    assert tf.instance_event(node.id, {"type": "engine.upgrade_failed", "rolled_back": True})
+    assert tf.instance_event(node.id, {"type": "instance.resume_upgraded", "restart": False})
+    assert not node.resuming
+    card = home_card(client, owner)
+    t = [n["text"] for n in walk(card["children"]) if n.get("type") == "text"]
+    assert "실행 중" in t and "다시 켤 때 tf 업데이트가 안 돼 이전 버전으로 되돌렸어요" in t
+    assert "새 지시 보내기" in [n["label"] for n in walk(card["children"]) if n.get("type") == "button"]
+    # 다시 멈추면 되돌림 줄은 지운다
+    assert tf.instance_event(node.id, {"type": "instance.paused"}) and not tf.rolled_back(node.id)
+
+
+def test_resume_failure_shows_reason_and_retry(env, clean_instance_state):
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    set_state(bin_dir, "tftf:/", "paused")
+    (bin_dir / "fail").write_text("인스턴스 다시 켜기는 사람만 해요")
+    r = action(client, owner, "tf/node", "resume", params={"node": "tftf:/"})
+    assert r.status_code == 200, r.text
+    assert any(e.get("message") == "다시 켜지 못했어요" for e in r.json()["effects"])
+    (bin_dir / "fail").unlink()
+    card = home_card(client, owner)
+    red = [n for n in walk(card["children"]) if n.get("type") == "text" and n.get("color") == "error"]
+    assert [n["text"] for n in red] == ["다시 켜지 못했어요: 인스턴스 다시 켜기는 사람만 해요"]
+    assert [n["label"] for n in walk(card["children"]) if n.get("type") == "button"] == ["다시 켜기"]
+    data = new_screen(client, owner, "tf/node", node="tftf:/")
+    assert "다시 켜지 못했어요: 인스턴스 다시 켜기는 사람만 해요" in texts(data) and data["fab"]["label"] == "다시 켜기"
+    # 다시 시도해 되면 실패 줄을 지운다
+    assert action(client, owner, "tf/node", "resume", params={"node": "tftf:/"}).status_code == 200
+    assert "tftf:/" not in tf.RESUME_FAILED
+
+
+def test_paused_node_is_up_but_not_alive(env, clean_instance_state):
+    # 엔진은 멈춘 동안에도 떠 있다: watch는 계속 붙이고(다시 켜기 사건을 받게), 홈 배지·Claude 사용량은 세지 않는다(UX-243 '그대로')
+    client, bin_dir = env
+    set_state(bin_dir, "tftf:/", "paused")
+    node = next(n for n in load_nodes(client.app.state.settings) if n.id == "tftf:/")
+    assert node.up and node.paused and not node.alive and not node.resuming
+    w = TfWatcher(client.app.state.settings, None, None)
+
+    async def go():
+        w._sync([node])
+        assert "tftf:/" in w.tasks
+        await w.close()
+    asyncio.run(go())
+    # 열린 흐름의 멈춤 까닭은 '엔진이 꺼져 있어요'가 아니라 'tf가 멈춰 있어요'
+    from moonlet_server.ui.screens import tf as tfs
+    x = {"id": "DV-1", "to": "/DV", "status": "todo"}
+    assert tfs._stall(BOARD, {}, [(x, None)], x, None, node) == "tf가 멈춰 있어요"
+
+
+def test_iso_ts_reads_engine_time():
+    from datetime import datetime, timezone
+    assert tf.iso_ts("2026-11-18T19:45:00+0900") == datetime(2026, 11, 18, 10, 45, tzinfo=timezone.utc).timestamp()
+    assert tf.iso_ts(None) is None and tf.iso_ts("x") is None

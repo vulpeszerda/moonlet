@@ -3,7 +3,8 @@
 tf를 import하지 않는다. 인스턴스마다 tf 버전이 다를 수 있으므로 노드 목록(`~/.config/taskforce/nodes.toml`, 엔진이 스스로
 등록)에 적힌 그 인스턴스의 `cli`(taskforce 실행 파일)를 subprocess로 불러 JSON을 받는다(tf issue #78·#79).
   - 읽기: `ticket board|show|list -- <path> …`, `module show -- <path> <모듈>`, `logs <path> <run>`
-  - 처리: `ticket apply|send|cancel|note --via=moonlet --user=<이메일> -- <path> …`, `module pause|resume -- <path> <모듈>`
+  - 처리: `ticket apply|send|cancel|note --via=moonlet --user=<이메일> -- <path> …`, `module pause|resume -- <path> <모듈>`,
+    `instance pause|resume -- <path>`(인스턴스 전체 멈춤, taskforce-engine#448 — 읽기는 노드 목록 state와 `ticket summary`)
   - 첨부: `ticket send --attach=<파일>`, `ticket attachment -- <path> <sha256:…>`(tf #143)
   명령은 "대상 → 동작 → 인스턴스" 순서다(taskforce-engine#384 둘째 단계, PR #389 — 옛 `human <path> …`·`tickets`·`pause`는 별칭).
   - 실시간: 노드마다 `watch <path> --since-seq N`을 띄워 두고, 사건을 SDUI 주제 갱신(`tf`, `tf:<노드>`, `tf:<노드>:<티켓>`)으로 넘긴다.
@@ -24,6 +25,7 @@ import threading
 import time
 import tomllib
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -80,9 +82,9 @@ class Node:
         return not self.parent
 
     @property
-    def alive(self) -> bool:
-        """tf의 기준과 같다: 실행 중 표시 + 최근 하트비트 3번 안 + pid 살아 있음."""
-        if self.state != "running" or time.time() - self.alive_at > self.beat * 3:
+    def up(self) -> bool:
+        """엔진 프로세스가 떠 있다 — 최근 하트비트 3번 안 + pid 살아 있음(state는 안 본다)."""
+        if self.state not in ("running", "paused") or time.time() - self.alive_at > self.beat * 3:
             return False
         try:
             os.kill(self.pid, 0)
@@ -91,6 +93,67 @@ class Node:
         except PermissionError:
             pass
         return True
+
+    @property
+    def alive(self) -> bool:
+        """일하는 중: running 표시 + 엔진이 떠 있음. 인스턴스 멈춤(paused)은 엔진이 떠 있어도 거짓이다
+        (홈 배지·Claude 사용량은 멈춘 tf를 세지 않는다 — UX-243)."""
+        return self.state == "running" and self.up
+
+    @property
+    def paused(self) -> bool:
+        """인스턴스 전체 멈춤(taskforce-engine#448) — 엔진은 떠 있고 새 실행·정기점검·자동 업데이트만 쉰다."""
+        return self.state == "paused" and self.up
+
+    @property
+    def resuming(self) -> bool:
+        """다시 켠 뒤 엔진이 밀린 tf 업데이트를 한 번 하는 중(그동안 새 실행도 쉰다). 엔진은 이 값을 노드 목록에 싣지 않아
+        다시 켜기 응답·watch 사건(instance.resumed → instance.resume_upgraded)으로 서버가 기억한다."""
+        at = RESUMING.get(self.id)
+        if at is not None and time.time() - at > RESUMING_MAX_SECONDS:
+            RESUMING.pop(self.id, None)  # 사건을 놓쳤으면(서버 재시작 등) 오래 붙들지 않는다
+            at = None
+        return at is not None and self.alive
+
+
+# 인스턴스 멈춤·다시 켜기 상태 중 엔진이 노드 목록에 싣지 않는 것(노드 id → 값, 서버 메모리 — 재시작하면 잊어도 된다)
+RESUMING: dict[str, float] = {}  # 다시 켠 시각
+RESUME_FAILED: dict[str, str] = {}  # 다시 켜기 실패 이유(다음 멈춤·다시 켜기 성공 때 지운다)
+ROLLED_BACK: dict[str, float] = {}  # 다시 켤 때 tf 업데이트가 실패해 이전 버전으로 되돌린 시각
+RESUMING_MAX_SECONDS = 1800
+ROLLED_BACK_SHOW_SECONDS = 86400
+
+
+def instance_event(node_id: str, event: dict) -> bool:
+    """watch 사건 하나로 위 상태를 고친다. 인스턴스 멈춤과 관련된 사건이면 참."""
+    typ = str(event.get("type") or "")
+    if typ == "instance.paused":
+        RESUMING.pop(node_id, None)
+        RESUME_FAILED.pop(node_id, None)
+        ROLLED_BACK.pop(node_id, None)
+    elif typ == "instance.resumed":
+        RESUMING[node_id] = time.time()
+        RESUME_FAILED.pop(node_id, None)
+        ROLLED_BACK.pop(node_id, None)
+    elif typ == "instance.resume_upgraded":
+        RESUMING.pop(node_id, None)
+    elif typ == "engine.upgrade_failed" and node_id in RESUMING and event.get("rolled_back"):
+        ROLLED_BACK[node_id] = time.time()
+    else:
+        return False
+    return True
+
+
+def rolled_back(node_id: str) -> bool:
+    return time.time() - ROLLED_BACK.get(node_id, 0) < ROLLED_BACK_SHOW_SECONDS
+
+
+def iso_ts(value) -> float | None:
+    """엔진이 주는 ISO 시각(멈춘 시각 등) → epoch. 못 읽으면 None."""
+    try:
+        return datetime.fromisoformat(str(value)).timestamp()
+    except (TypeError, ValueError):
+        return None
 
 
 def nodes_file(settings) -> Path:
@@ -331,6 +394,17 @@ class TfCli:
         return self.run(node, "module", "resume" if resume else "pause", f"--reason={why}", "--", node.path, module.lstrip("/"),
                         parse=False)
 
+    def summary(self, node: Node) -> dict:
+        """허브 카드용 요약 — 인스턴스가 멈춰 있으면 paused = {"by","reason","at"(ISO)}, 아니면 None(taskforce-engine#448)."""
+        return self.ticket(node, "summary")
+
+    def instance(self, node: Node, user: User, resume: bool = False, reason: str = "") -> Any:
+        """인스턴스 전체 멈추기·다시 켜기(`instance pause|resume -- <path>`, taskforce-engine#448). 엔진 프로세스는 멈춘 동안에도
+        떠 있고, 이 명령은 엔진 DB에 바로 쓰므로 moonlet 노드 자신이 멈춰 있어도 서버가 다시 켤 수 있다.
+        엔진 거절(이미 멈춤 등)은 TfError."""
+        why = f"[moonlet · {user.email}] {reason}".strip()
+        return self.run(node, "instance", "resume" if resume else "pause", f"--reason={why}", "--", node.path, parse=False)
+
 
 # 선택지는 tf가 inbox 항목마다 주는 choices를 그대로 쓴다(tf #131). 아래는 choices가 없는 옛 tf용 대체 목록.
 DECISION_CHOICES = ("채택", "수정 채택", "기각", "보류")
@@ -546,7 +620,7 @@ class TfWatcher:
             await asyncio.sleep(0.5)
 
     def _sync(self, nodes: list[Node]) -> None:
-        alive = {n.id: n for n in nodes if n.alive}
+        alive = {n.id: n for n in nodes if n.up}  # 멈춘 tf도 본다 — 다시 켜기·업데이트 사건을 받아야 한다
         for node_id in list(self.tasks):
             if node_id not in alive or self.tasks[node_id].done():
                 self.tasks.pop(node_id).cancel()
@@ -587,7 +661,7 @@ class TfWatcher:
         topics.add(f"tf:{node.id}")
         if event.get("ticket"):
             topics.add(f"tf:{node.id}:{event['ticket']}")
-        if str(event.get("type", "")).startswith(("ticket.", "engine.", "module.")):
+        if instance_event(node.id, event) or str(event.get("type", "")).startswith(("ticket.", "engine.", "module.")):
             topics.add("tf")
         if node.is_root and str(event.get("type", "")).startswith("ticket."):
             self.inbox_changed[node.id] = node

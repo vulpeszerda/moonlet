@@ -260,9 +260,14 @@ class TfDesk:
         self.e.store.add_tf_link(sid, n["id"], tid, title, "send")
         self.e.emit(sid, turn.id, "tf_ticket", {"ticket": tid, "title": title, "node": n["id"]})
         await self._note(n, tid, sid, f"집주인 확인({self._where(sid)} 원문): {said}")
-        return {"ok": True, "sent": True, "ticket": tid, "instance": _instance(n),
+        # 멈춘 tf(인스턴스 멈춤, taskforce-engine#448)는 지시를 받아 두기만 한다 — 집주인에게 한 줄 알린다(UX-243).
+        # 멈추기·다시 켜기는 그리핀이 하지 않는다(Moonlet tf 화면의 [다시 켜기])
+        paused = n.get("state") == "paused" or bool(res.get("notice"))
+        return {"ok": True, "sent": True, "ticket": tid, "instance": _instance(n), "paused": paused,
                 "message": f"{_instance(n)} tf에 {tid}로 보냈다. 무엇을 보냈는지(번호·제목) 집주인에게 짧게 알려라. "
-                           "보고·결정이 오면 이 대화로 알려 준다 — 기다리며 확인하지 마라."}
+                           + (f"{_instance(n)} tf가 멈춰 있어 다시 켜야 처리돼요 — 이 한 줄도 그대로 전하라"
+                              "(다시 켜기는 Moonlet tf 화면의 [다시 켜기], 그리핀은 켜지 않는다). " if paused else "")
+                           + "보고·결정이 오면 이 대화로 알려 준다 — 기다리며 확인하지 마라."}
 
     async def _note(self, n: dict, tid: str, sid: int, text: str) -> None:
         """집주인 확인 원문을 티켓 스레드에 남긴다. 실패해도 보낸·답한 것은 그대로다(이미 tf에 들어갔다)."""
