@@ -153,6 +153,49 @@ def test_context_layers(cfg, tmp_path):  # noqa: F811
     assert "마크다운" not in package and "그리핀" in package
 
 
+def test_owner_common_layer(cfg, tmp_path):  # noqa: F811
+    """집주인 공통 층(`<worker>/common.md`, LEADER-949): 패키지 공통 층 바로 뒤에 모든 프로필·모든 백엔드에 붙는다.
+    없거나 비면 건너뛰고, 고치면 다음 턴부터 바뀐다(매 턴 새로 읽음)."""
+    from moonlet_server.ccengine import profile
+    e = _bare_engine(cfg)
+    common = profile.COMMON.read_text().strip()
+    package = (worker.PACKAGE_DIR / "context.md").read_text().strip()
+    cfg.worker.mkdir(parents=True, exist_ok=True)
+    (cfg.worker / "context.md").write_text("사용자 규칙 하나\n")
+    home = tmp_path / "home"
+    home.mkdir()
+    owner = cfg.worker / "common.md"
+    nova_tools = ("Read", *runner.NOVA_TOOLS)
+
+    def contexts() -> dict[str, str]:
+        out = {"griffin": _ctx_of(e._argv(_sess(), False))}
+        for name in ("codex", "grok", "kimi", "opencode"):
+            out[f"griffin_{name}"] = BACKENDS[name].rules(e)
+        for scope, tools in (("tf_module", ("Read",)), ("nova", nova_tools)):
+            h = e._check_harness(_harness(home, tools, prompt="DV 플레이북\n"), scope)
+            out[scope] = _ctx_of(e._read_argv({"claude_name": "m", "scope": scope}, h, False))
+        h = e._check_harness(_harness(home, nova_tools, prompt="DV 플레이북\n"), "nova")
+        p = profile.of("nova").with_harness(h, {})
+        for name in ("codex", "grok", "kimi", "opencode"):  # 노바의 다른 백엔드
+            out[f"nova_{name}"] = BACKENDS[name].nova_rules(e, p)
+        return out
+
+    without = contexts()  # 파일 없음 → 층 없음
+    assert without["griffin"] == f"{common}\n\n{package}\n\n사용자 규칙 하나"
+    assert without["tf_module"] == without["nova"] == f"{common}\n\nDV 플레이북"
+    owner.write_text("  \n")  # 비어 있음 → 층 없음
+    assert contexts() == without
+    owner.write_text("존댓말로 답한다.\n")
+    with_owner = contexts()
+    for k, ctx in with_owner.items():  # 모든 프로필·백엔드: 패키지 공통 층 바로 뒤
+        assert ctx.startswith(f"{common}\n\n존댓말로 답한다.\n\n"), k
+        assert ctx == without[k].replace(f"{common}\n\n", f"{common}\n\n존댓말로 답한다.\n\n", 1), k
+    owner.write_text("반말로 답한다.\n")  # 고치면 다음 턴부터
+    assert all(c.startswith(f"{common}\n\n반말로 답한다.\n\n") and "존댓말" not in c for c in contexts().values())
+    owner.unlink()
+    assert contexts() == without
+
+
 def test_profile_table():
     """프로필 칸 값 — 결과·PR의 '누가 무엇을 받나' 표와 같다."""
     from moonlet_server.ccengine import profile

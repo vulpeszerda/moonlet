@@ -6,7 +6,7 @@
 
 | 칸 | 뜻 |
 |---|---|
-| context | 맥락 층. 공통(`common.md`) → 프로필(그리핀 `worker/context.md` · 하네스 소속은 서버가 준 프롬프트) → 사용자(`<worker>/context.md`, user_context일 때) |
+| context | 맥락 층. 공통(`common.md`) → 집주인 공통(`<worker>/common.md`, 모든 프로필, LEADER-949) → 프로필(그리핀 `worker/context.md` · 하네스 소속은 서버가 준 프롬프트) → 사용자(`<worker>/context.md`, user_context일 때) |
 | mcp | 붙이는 엔진 MCP 서버 이름. 하네스 소속은 실은 도구가 그 서버 것일 때만 붙인다 |
 | user_mcp | 사용자 MCP(`<worker>/mcp/*.json`·`MOONLET_CC_MCP_CONFIG`·레포 `.mcp.json`)도 붙이나 |
 | skills | 스킬·플러그인 묶음: "package"(엔진 그리핀 스킬) · "user"(`<worker>/skills`·`plugins/*`) |
@@ -28,6 +28,9 @@ from .nova_mcp import TOOLS as NOVA_TOOLS
 log = logging.getLogger(__name__)
 
 COMMON = Path(__file__).with_name("common.md")  # 공통 맥락 층 — 사용자 설정을 안 읽는 에이전트에도 들어간다
+# 집주인 공통 층 — 레포 밖 `<worker>/common.md`(운영 ~/srv/moonlet/data/cc/worker/common.md). 집주인 지침(말투 등)을 격리된
+# 노바·tf 모듈 대화까지 모든 프로필에 붙인다(LEADER-949). 내용은 레포에 두지 않는다
+OWNER_COMMON = "common.md"
 TF_RULES = Path(__file__).with_name("tf_rules.md")  # tf 창구 규칙 층 — 하네스 소속이 tf 도구를 실었을 때만(노바 그리핀 팩, LEADER-934)
 GRIFFIN, TF_MODULE, NOVA = "griffin", "tf_module", "nova"  # 소속(store.GRIFFIN·서버 chat_plugins와 같은 값)
 TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer", "cancel"))
@@ -125,8 +128,10 @@ def _read(path: Path, what: str) -> str:
 
 
 def context(p: AgentProfile, worker_dir: Path) -> str:
-    """맥락 층을 앞에서부터 쌓는다: 공통 → 프로필 → 사용자. 빈 층은 건너뛴다. 매번 새로 읽어, 고치면 다음 턴부터 바뀐다."""
+    """맥락 층을 앞에서부터 쌓는다: 공통 → 집주인 공통 → 프로필 → 사용자. 빈 층(파일 없음 포함)은 건너뛴다.
+    매번 새로 읽어, 고치면 다음 턴부터 바뀐다."""
     layers = [_read(COMMON, "공통 맥락"),
+              _read(worker_dir / OWNER_COMMON, "집주인 공통 맥락"),
               _read(p.prompt, "프로필 맥락") if isinstance(p.prompt, Path) else p.prompt.strip()]
     if p.user_context:
         layers.append(_read(worker_dir / "context.md", "그리핀 사용자 context.md"))
