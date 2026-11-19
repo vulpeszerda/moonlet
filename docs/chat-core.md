@@ -152,7 +152,7 @@ flowchart LR
 
 | 칸 | 그리핀 | tf_module | nova |
 |---|---|---|---|
-| 맥락 층(공통 → 프로필 → 사용자) | `common.md` → `worker/context.md` → 사용자 `context.md` | `common.md` → 하네스 프롬프트 | `common.md` → 하네스 프롬프트(팩) + tf 도구를 실었으면 `tf_rules.md` |
+| 맥락 층(공통 → 집주인 공통 → 프로필 → 사용자) | `common.md` → `<worker>/common.md` → `worker/context.md` → 사용자 `context.md` | `common.md` → `<worker>/common.md` → 하네스 프롬프트 | `common.md` → `<worker>/common.md` → 하네스 프롬프트(팩) + tf 도구를 실었으면 `tf_rules.md` |
 | `mcp` · `user_mcp` | `moonlet`·`moonlet_tf` · 사용자 MCP·레포 `.mcp.json`도 | 없음 | `moonlet_nova`·`moonlet_tf`(각각 그 도구를 실었을 때만) |
 | `skills` | 엔진 그리핀 스킬 + 사용자 skills·plugins | 없음 | 없음 |
 | `tools` · `tool_limit` | `ask_choice`·tf 다섯 미리 허락 · 한도 없음(승인 카드·훅) | 하네스 · `Read`·`Glob`·`Grep` | 하네스 · 읽기 셋 + 노바 읽기 도구 (+ `NOVA_TF_TARGETS` 대상만 tf 다섯 — `limit(scope, target)`) |
@@ -184,6 +184,10 @@ flowchart LR
 
 - **공통 맥락 층**(`ccengine/common.md`): 모든 에이전트에 맞는 것만 — Moonlet 앱 안에서 돈다·사람이 앱에서 본다·마크다운. 사용자 설정을 안 읽는 에이전트(노바·tf 모듈)에도 들어간다.
   사용자 `context.md`(운영 `<data>/worker`)는 그리핀 사용자 층으로 남긴다 — 패키지로 옮기지 않는다.
+- **집주인 공통 층**(`<worker>/common.md`, 운영 `~/srv/moonlet/data/cc/worker/common.md`, LEADER-949): 집주인 지침(말투 등)을 패키지 공통 층 바로 뒤에 **모든 프로필·모든 백엔드**에 붙인다.
+  노바·tf 모듈 대화는 격리(`--setting-sources ""`)라 `~/.claude/CLAUDE.md`를 안 읽기 때문이다. 레포 밖 운영 데이터 파일이라 내용은 커밋하지 않는다(집주인이 넣거나 확인한다).
+  없거나 비면 건너뛰고, 매 턴 새로 읽어 고치면 다음 턴부터 바뀐다(Kimi 그리핀은 첫 턴 글에 붙어 새 대화부터).
+  그리핀 Claude Code는 `~/.claude/CLAUDE.md`도 사용자 메모리로 읽어 같은 지침이 두 번 든다 — 이 층은 시스템 프롬프트 뒤(`--append-system-prompt`), CLAUDE.md는 CLI가 대화 맥락으로 붙인다. 둘을 같은 글로 맞춰 둔다.
 - 회귀 고정: `tests/test_cc_profile.py`가 프로필로 옮기기 전 값(`tests/profile_before.json`)과 argv·MCP·하네스 검사·env를 맞댄다.
 
 ## capability 계약

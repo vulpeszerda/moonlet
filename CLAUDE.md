@@ -259,6 +259,9 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   send·answer는 초안을 대화에 보이고 집주인 확인 말(`owner_said`, 원문)이 있어야 나간다(LEADER-753·769, 확인 카드 없음). 경유는 `--via="노바 대화 N"`,
   파일은 못 붙인다(엔진이 거절). 보고·결정은 그 노바 대화로 돌아온다(그리핀과 같은 깨우기 — 엔진을 다시 켠 뒤 메시지가 없어 하네스가 없으면 알림만 남긴다).
   tf 규칙 맥락은 `ccengine/tf_rules.md`(tf 도구를 실은 턴에만 프로필 맥락 층에 붙는다).
+- **집주인 공통 층**(LEADER-949): 노바는 격리라 `~/.claude/CLAUDE.md`를 안 읽는다. 그래서 집주인 지침(말투 등)은 레포 밖 `<worker>/common.md`
+  (운영 `~/srv/moonlet/data/cc/worker/common.md`)에 두고, 엔진이 패키지 `common.md` 바로 뒤에 그리핀·노바·tf 모듈 대화 모든 백엔드에 붙인다(`profile.context`).
+  없거나 비면 건너뛰고, 매 턴 새로 읽는다. 내용은 레포에 커밋하지 않는다 — 층 순서·위치는 `docs/chat-core.md` "에이전트 프로필".
   막은 것: 파일 읽기·고치기 · 명령 실행 · 세션 열기·보관 · 예약 등록.
 - **권한 경계**(엔진이 판정 — 화면만 숨기지 않는다):
   - `_check_harness(h, scope, target)`: 실을 수 있는 도구 = `READ_TOOLS` + (nova면 `NOVA_TOOLS`) + (**nova이고 target이 `profile.NOVA_TF_TARGETS` = `admin.cc`**일 때만 `TF_TOOLS`). 그 밖 노바 팩·tf 모듈 대화가 tf 도구를 실으면 `bad_harness`.
