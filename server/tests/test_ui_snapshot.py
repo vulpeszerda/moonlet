@@ -56,6 +56,41 @@ class WaitingQueue(ReleaseQueue):
             Change("b" * 40, "client: 집 Wi-Fi에서 맥미니에 바로 붙는 주소 고르기(ServerRoute) 추가 (AR-36) (#335)",
                    now - 95 * 60, ("windows",)),
         ])
+class RemoteFake:
+    """원격 조종 화면(admin.remote)의 기기·기록 — rc.devices()·rc.recent()가 내는 꼴 그대로(#745).
+    조종 가능한 Windows · 조종 상태를 안 보내는 기기(Mac 앱 — host 없음 → '기기 1a2b3c4d') · 꺼진 기기."""
+
+    def __init__(self, real):
+        self.real = real
+
+    def __getattr__(self, name):  # turn_off_all 등은 진짜로
+        return getattr(self.real, name)
+
+    @staticmethod
+    def devices():
+        base = {"supported": True, "enabled": False, "until": None, "screen": None, "monitors": None, "rc_version": 3,
+                "last_seen": "2026-11-19T12:04:00+00:00"}
+        return [
+            base | {"id": "0f9e8d7c-pc", "host": "STELLA-PC", "online": True, "enabled": True,
+                    "until": "2026-11-20T13:30:00+00:00", "screen": {"w": 1568, "h": 882}, "controllable": True, "reason": None},
+            base | {"id": "1a2b3c4d5e6f-mac", "host": "", "online": True, "supported": False, "rc_version": None,
+                    "controllable": False, "reason": "unsupported"},
+            base | {"id": "9a8b7c6d-laptop", "host": "STELLA-LAPTOP", "online": False, "supported": None,
+                    "controllable": False, "reason": "offline"},
+        ]
+
+    @staticmethod
+    def recent(limit=50):
+        command = "Get-ChildItem -Path C:\\Users\\stella\\Downloads -Recurse -Filter *.log | Sort-Object LastWriteTime -Descending | Select-Object -First 20"
+        return [
+            {"at": "2026-11-20T11:02:05+00:00", "op": "powershell", "args": {"command": command}, "exit_code": 0,
+             "host": "STELLA-PC", "actor": "claude", "ok": True, "ms": 1840},
+            {"at": "2026-11-20T11:01:40+00:00", "op": "click", "args": {"x": 812, "y": 455}, "host": "STELLA-PC",
+             "actor": "claude", "ok": False, "error": "timeout", "ms": 500},
+            {"at": "2026-11-20T11:01:12+00:00", "op": "shot", "args": {}, "host": "STELLA-PC", "actor": "claude", "ok": True, "ms": 320},
+        ]
+
+
 FAMILY = "family@example.com"  # crew(가족) 계정 — '전체' 화면에 메뉴가 알림·할 일 둘뿐이다
 SNAPSHOTS = [
     ("home", "home", {}),
@@ -552,7 +587,8 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
     item = next(n["action"]["params"]["id"] for n in walk(page) if n.get("type") == "list_item")
     studio_ids = fill_studio(client, owner, family, family_id)
     client.app.state.release_queue = WaitingQueue()
-    store = ReleaseStore(client.app.state.settings.releases_dir)
+    client.app.state.rc = RemoteFake(client.app.state.rc)  # 원격 조종 기기 3대·기록(#745)
+    store =ReleaseStore(client.app.state.settings.releases_dir)
     # 줄에서는 두 줄로 잘리는 긴 문구 — 버전 상세(LEADER-752)에서 전문이 보이는지 본다
     note = ("화면을 벗어나 취소된 요청이 네트워크 오류로 잘못 표시되던 문제를 고쳤어요. 그리핀 대화창에서 긴 답을 내려 읽을 때 "
             "입력창이 답을 가리지 않게 했고, 할 일 목록에서 끝낸 항목을 한 번에 지울 수 있어요. 배포 상태에서 버전 줄을 누르면 "

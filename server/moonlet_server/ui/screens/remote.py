@@ -20,8 +20,10 @@ STATES = {
     "disabled": ("허용 꺼짐", "idle"),
     "offline": ("꺼져 있음", "idle"),
     "not_owner": ("집주인 계정 아님", "blocked"),
-    "unsupported": ("앱 업데이트 필요", "blocked"),
+    # 조종 상태를 안 보내는 앱: 옛 Windows 앱이거나 Mac 앱(조종 기능 없음). 서버는 기기 OS를 몰라 둘 다에 맞는 말로(#745)
+    "unsupported": ("조종 안 됨", "blocked"),
 }
+UNSUPPORTED_HINT = "Windows 앱 최신 버전에서만 조종돼요"
 
 
 def _kst(value: str | None, fmt: str = "%m/%d %H:%M:%S") -> str:
@@ -41,7 +43,7 @@ def _owner_only(ctx: UiContext) -> None:
 
 def _device_row(device: dict) -> dict:
     label, tone = STATES[device["reason"]]
-    detail = []
+    detail = [UNSUPPORTED_HINT] if device["reason"] == "unsupported" else []
     if device["enabled"]:
         detail.append(f"{_kst(device['until'], '%m/%d %H:%M')}까지 허용" if device["until"] else "끌 때까지 허용")
     if screen_info := device.get("screen"):
