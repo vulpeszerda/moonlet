@@ -366,6 +366,21 @@ def test_rc_off_from_owner_screen(client):
     assert logs(client)[1]["op"] == "off"
 
 
+def test_owner_screen_unsupported_device_says_windows_only(client):
+    # 조종 상태를 안 보내는 기기(Mac 앱·옛 Windows 앱)는 '앱 업데이트 필요'가 아니라 '조종 안 됨' + Windows 안내(#745).
+    owner = login(client, OWNER)
+    ws, conn = connect(client, owner)
+    try:
+        screen = str(client.post("/api/ui/screen", json={"route": "admin.remote", "params": {}}, headers=owner).json())
+        assert "조종 안 됨" in screen and "Windows 앱 최신 버전에서만 조종돼요" in screen
+        assert "앱 업데이트 필요" not in screen and f"기기 {DEVICE[:8]}" in screen  # host가 없으니 기기 번호로
+        state(conn, enabled=False)  # 다른 상태에는 안내 줄이 없다
+        screen = str(client.post("/api/ui/screen", json={"route": "admin.remote", "params": {}}, headers=owner).json())
+        assert "허용 꺼짐" in screen and "Windows 앱 최신 버전에서만" not in screen
+    finally:
+        ws.__exit__(None, None, None)
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
