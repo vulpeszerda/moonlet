@@ -5,6 +5,7 @@ uv run python -m moonlet_server.release_cli android path/to/app.apk \
 """
 
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 
@@ -14,7 +15,8 @@ from sqlalchemy import select
 from .config import get_settings
 from .db import Database
 from .models import User
-from .releases import PLATFORMS, ReleaseStore
+from .release_queue import changes_between, last_release
+from .releases import PLATFORMS, Release, ReleaseStore
 from .security import issue_session_token
 
 
@@ -28,6 +30,27 @@ def _owner_token(settings) -> str:
     return issue_session_token(owner.id, settings.jwt_secret, ttl_days=1)
 
 
+def record_changes(store: ReleaseStore, repo: Path, release: Release) -> None:
+    """이 버전에 들어간 변경 = 마지막 게시(버전 파일 커밋) 뒤 빌드한 HEAD까지 — '배포 상태'의 아직 안 나간 변경과 같은 계산.
+    버전 파일은 게시 뒤에야 올리므로 HEAD에는 아직 앞 게시가 마지막이다. 못 세면 경고만 — 게시는 이미 끝났다(상세는 '기록 없음')."""
+    def git(*a: str) -> str:
+        p = subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, timeout=30)
+        if p.returncode != 0:
+            raise RuntimeError(p.stderr.strip()[:200])
+        return p.stdout
+    try:
+        head = git("rev-parse", "HEAD").strip()
+        base = last_release(git, release.platform, "HEAD")
+        if not base:
+            raise RuntimeError("앞 게시 커밋을 찾지 못함")
+        changes = [{"sha": c.sha, "subject": c.subject, "merged_at": c.merged_at}
+                   for c in changes_between(git, release.platform, base, head)]
+        store.record_changes(release.platform, release.version_code, release.version_name, head, changes)
+        print(f"들어간 변경 {len(changes)}개 기록")
+    except (OSError, subprocess.TimeoutExpired, RuntimeError) as e:
+        print(f"경고: 들어간 변경을 기록하지 못함(게시는 끝남): {e}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Moonlet 앱 릴리스 게시")
     parser.add_argument("platform", choices=sorted(PLATFORMS))
@@ -38,6 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mandatory", action="store_true")
     parser.add_argument("--no-announce", action="store_true", help="기기 알림을 보내지 않는다")
     parser.add_argument("--server", default="http://127.0.0.1:8790")
+    parser.add_argument("--repo", type=Path, help="빌드한 체크아웃 — 그 HEAD로 이 버전에 들어간 변경을 기록한다(LEADER-970)")
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -50,6 +74,8 @@ def main(argv: list[str] | None = None) -> int:
         mandatory=args.mandatory,
     )
     print(f"게시 완료: {release.platform} {release.version_name} ({release.version_code}) sha256={release.sha256[:12]}…")
+    if args.repo:
+        record_changes(ReleaseStore(settings.releases_dir), args.repo, release)
 
     if not args.no_announce:
         try:

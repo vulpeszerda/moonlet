@@ -66,7 +66,7 @@ fi
 echo "▶ 서버에 게시"
 STEP="서버 게시 실패"
 (cd "$ROOT/server" && uv run python -m moonlet_server.release_cli android "$APK" \
-    --version-code "$NEXT_CODE" --version-name "$VERSION_NAME" --notes "$NOTES" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"})
+    --version-code "$NEXT_CODE" --version-name "$VERSION_NAME" --notes "$NOTES" --repo "$ROOT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"})
 
 PUBLISHED=1
 # 게시에 성공했을 때만 버전 파일을 올린다.

@@ -19,7 +19,7 @@ from pathlib import Path
 from ... import release_lock
 from ...release_history import PAST_RELEASES
 from ...releases import PLATFORMS, DeployStatus, ReleaseStore
-from ..nodes import button, call, card, empty_state, list_item, navigate, screen, section, status, switch, text, text_field, toast
+from ..nodes import button, call, card, empty_state, icon, list_item, navigate, screen, section, status, switch, text, text_field, toast
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
@@ -46,7 +46,7 @@ def _rows(items: list[tuple[datetime, str, str, str, str]]) -> list:
     def flush():
         if lines:
             out.extend([section(f"{day.month}월 {day.day}일"),
-                        card(*[list_item(n, supporting=" · ".join(v),
+                        card(*[list_item(n, supporting=" · ".join(v), trailing=icon("chevron_right", color="text_muted"),
                                          action=navigate("home/releases/version", platform=first[0], version=first[1]))
                                for n, (first, v) in lines.items()], padding="none", spacing="none")])
     for at, platform, label, version, notes in items:
@@ -295,6 +295,28 @@ def version(ctx: UiContext) -> dict:
         card(*[list_item(f"{e[2]} {e[3]}", supporting=_when(e[0])) for e in together], padding="none", spacing="none"),
         section("바뀐 것"),
         card(text(notes, style="body_large")),
+        *_changes(ctx, platform, ver),
         topics=["home"],
         bg="bg_grouped",
     )
+
+
+def version_changes(ctx: UiContext, platform: str, ver: str) -> list[str] | None:
+    """연 버전 하나에 들어간 머지 제목(최신순). 게시 때 기록(changes.jsonl)이 먼저, 없으면 버전 파일 커밋 사이로 다시 센 것
+    (release_queue.past). 둘 다 없으면 None(기록 없음)."""
+    recorded = _store(ctx).changes(platform).get(ver)
+    if recorded is not None:
+        return [str(c.get("subject", "")) for c in sorted(recorded, key=lambda c: c.get("merged_at", 0), reverse=True)]
+    past = ctx.app.state.release_queue.past(platform).get(ver)
+    return None if past is None else [c.subject for c in past]
+
+
+def _changes(ctx: UiContext, platform: str, ver: str) -> list:
+    """한 줄 요약 아래 그 버전의 머지 제목 원문(LEADER-970). 자르지 않는다 — list_item(머리 2줄)이 아니라 text, 개수도 접지 않는다."""
+    subjects = version_changes(ctx, platform, ver)
+    if subjects:
+        return [section(f"들어간 변경 {len(subjects)}개"),
+                card(*[text(s, style="body_medium") for s in subjects], spacing="md")]
+    empty = ("이 버전에 새로 들어간 변경이 없어요" if subjects is not None
+             else "기록 없음 — 변경 목록을 남기기 전에 나온 버전이에요")
+    return [section("들어간 변경"), card(text(empty, style="body_medium", color="text_muted"))]

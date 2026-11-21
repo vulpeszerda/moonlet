@@ -163,7 +163,7 @@ publish() { # $1=릴리스 플랫폼 $2=파일 $3=versionCode $4=versionName, �
     local platform="$1" artifact="$2" code="$3" name="$4"
     shift 4
     (cd "$ROOT/server" && uv run python -m moonlet_server.release_cli "$platform" "$artifact" \
-        --version-code "$code" --version-name "$name" --notes "$NOTES" "$@")
+        --version-code "$code" --version-name "$name" --notes "$NOTES" --repo "$ROOT" "$@")
 }
 set_version() { # 게시에 성공한 OS의 버전 파일만 올린다. $1=파일 $2=code $3=name
     sed -i '' -e "s/^versionCode=.*/versionCode=$2/" -e "s/^versionName=.*/versionName=$3/" "$1"

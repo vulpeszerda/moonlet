@@ -230,8 +230,9 @@ def test_version_detail_shows_full_notes_and_versions_released_together(env):
     assert [r["headline"] for r in rows] == ["Android 0.1.78", "데스크톱 1.0.79"]  # 연 버전이 먼저
     assert all(r["supporting"].endswith(" 배포") and "월 " in r["supporting"] for r in rows)
     body = [n for n in _walk(data["body"]) if n.get("type") == "text"]
-    assert [(t["text"], t.get("max_lines")) for t in body] == [(LONG, None)]  # 자르지 않은 전문
-    assert [n["title"] for n in data["body"] if n.get("type") == "section"] == ["바뀐 것"]
+    # 자르지 않은 전문, 그 아래 들어간 변경(이 시험엔 저장소가 없어 기록 없음 — LEADER-970)
+    assert [(t["text"], t.get("max_lines")) for t in body] == [(LONG, None), ("기록 없음 — 변경 목록을 남기기 전에 나온 버전이에요", None)]
+    assert [n["title"] for n in data["body"] if n.get("type") == "section"] == ["바뀐 것", "들어간 변경"]
     # Windows 줄에서 들어와도 같은 데스크톱 기록(제목 '데스크톱 …')
     win = _screen(client, "home/releases/version", platform="windows", version="1.0.79").json()
     assert win["title"] == "데스크톱 1.0.79"

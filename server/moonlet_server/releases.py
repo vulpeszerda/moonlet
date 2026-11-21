@@ -4,6 +4,8 @@
   ├── <version_code>.apk|.dmg
   ├── latest.json   ← 가장 최근 게시본의 메타데이터
   ├── history.jsonl ← 게시할 때마다 한 줄씩 쌓이는 기록(릴리즈 노트 화면, moonlet tf LEADER-418)
+  ├── changes.jsonl ← 게시한 버전마다 그 버전에 들어간 머지(sha·제목·머지 시각) 한 줄(버전 상세, LEADER-970).
+                      history.jsonl과 따로 둔다 — 옛 줄을 고치지 않고 이 파일만 새로 쌓인다.
   └── status.json   ← 지금 배포 중이거나 마지막 배포가 실패했을 때만(배포 스크립트가 release_status로 남김,
                       '배포 상태' 화면 LEADER-551). 게시에 성공하면 지운다.
 """
@@ -81,6 +83,25 @@ class ReleaseStore:
         if latest and all(r.version_code != latest.version_code for r in rows):
             rows.append(latest)
         return rows
+
+    def changes(self, platform: str) -> dict[str, list[dict]]:
+        """versionName → 게시 때 기록한 들어간 변경([{sha, subject, merged_at}], 최신순). 기록이 없는 버전은 없다."""
+        path = self._dir(platform) / "changes.jsonl"
+        out: dict[str, list[dict]] = {}
+        for line in path.read_text().splitlines() if path.exists() else []:
+            try:
+                row = json.loads(line)
+                out[row["version_name"]] = list(row["changes"])
+            except (ValueError, KeyError, TypeError):
+                continue
+        return out
+
+    def record_changes(self, platform: str, version_code: int, version_name: str, head: str, changes: list[dict]) -> None:
+        target_dir = self._dir(platform)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        row = {"version_code": version_code, "version_name": version_name, "head": head, "changes": changes}
+        with (target_dir / "changes.jsonl").open("a") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     def status(self, platform: str) -> DeployStatus | None:
         path = self._dir(platform) / "status.json"
