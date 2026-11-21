@@ -120,6 +120,8 @@ class FilesSnapshotTest {
         val out = File(dir, "png").apply { mkdirs() }
         val phone: Map<String, @Composable () -> Unit> = mapOf(
             "files-home" to { Home() },
+            // 준비 안 된 기기(꺼짐·업데이트 필요): 머리 줄만 흐리게 + 알약
+            "files-home-off" to { Home(listOf(cards[2], cards[3], cards[1])) },
             "files-dir" to { Folder(dir(), prefs()) },
             "files-dir-grid" to { Folder(dir(), prefs(grid = true)) },
             "files-dir-select" to { Folder(dir(listOf("/Users/stella/Downloads/report.pdf", "/Users/stella/Downloads/메모.txt")), prefs(), selecting = true) },
@@ -141,11 +143,11 @@ class FilesSnapshotTest {
     }
 
     @Composable
-    private fun Home() {
+    private fun Home(shown: List<TargetCard> = cards) {
         val opened = FILES_DIR to mapOf("t" to "server", "p" to "/Users/stella/Downloads")
         ScreenScaffold("파일", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
-                items(cards) { DeviceCard(it, opened, {}, {}) }
+                items(shown) { DeviceCard(it, opened, {}, {}) }
             }
         }
     }

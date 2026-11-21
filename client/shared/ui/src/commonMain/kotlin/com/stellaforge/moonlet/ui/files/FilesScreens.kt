@@ -602,7 +602,14 @@ internal fun FolderBody(
                             ListRow(
                                 e.name,
                                 supporting = if (wide) null else e.supporting(),
-                                leading = { Picture(e, if (e.isImage) 40.dp else 24.dp) },
+                                // 고른 줄은 앞 아이콘 자리에 키 컬러 체크(바탕 accentSoft만으론 3:1이 안 남, 격자 FileTile과 같은 표시)
+                                leading = {
+                                    if (on) Box(Modifier.size(if (e.isImage) 40.dp else 24.dp), contentAlignment = Alignment.Center) {
+                                        Box(Modifier.size(24.dp).clip(RoundedCornerShape(12.dp)).background(c.accentFill), contentAlignment = Alignment.Center) {
+                                            Icon(MoonletIcons.Check, contentDescription = "선택됨", tint = c.onAccent, modifier = Modifier.size(16.dp))
+                                        }
+                                    } else Picture(e, if (e.isImage) 40.dp else 24.dp)
+                                },
                                 trailing = if (wide) ({
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(stampText(e.mtime), color = c.textMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(FileColumnDate))

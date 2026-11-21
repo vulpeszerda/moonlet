@@ -75,7 +75,7 @@ internal fun FileEntry.icon(): ImageVector = when {
     isImage -> MoonletIcons.Photo
     mime?.startsWith("video/") == true -> MoonletIcons.Video
     isText -> MoonletIcons.Description
-    else -> MoonletIcons.File
+    else -> MoonletIcons.FilePlain
 }
 
 /** 1.2MB 꼴(소수 한 자리, B는 정수). */
