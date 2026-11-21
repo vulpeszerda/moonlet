@@ -128,7 +128,15 @@ BODY="배포 상태 화면의 '지금 배포'로 $PLATFORM ${NEW_NAME}을 게시
 - 변경 내용: $NOTES
 - 운영 반영: 없음(버전 기록만)"
 URL="$(cd "$WORK" && gh pr create -R "$REPO" --base main --head "$BRANCH" --title "$TITLE" --body "$BODY")" || pr_failed "PR 만들기 실패"
-(cd "$WORK" && gh pr merge "$URL" -R "$REPO" --squash --delete-branch >/dev/null) || pr_failed "PR 머지 실패: $URL"
+# 머지하려는 순간 다른 PR이 main에 들어가면 GitHub가 "Base branch was modified"로 거절한다. 몇 초 뒤 다시 하면 된다.
+# 머지가 늦으면 그 사이 머지된 PR이 '이미 나간 것'으로 잘못 세지니(#753) 게시 직후 바로 몇 번 다시 시도한다.
+MERGE_WAIT="${MOONLET_RELEASE_MERGE_WAIT:-10}"
+for try in 1 2 3; do
+    (cd "$WORK" && gh pr merge "$URL" -R "$REPO" --squash --delete-branch >/dev/null) && break
+    [ "$try" -lt 3 ] || pr_failed "PR 머지 실패(3번 시도): $URL"
+    echo "… 버전 파일 PR 머지 실패 — ${MERGE_WAIT}초 뒤 다시($try/3)" >&2
+    sleep "$MERGE_WAIT"
+done
 git -C "$WORK" checkout -q -f -B main origin/main
 echo "✔ 끝. 버전 파일 PR $URL 머지"
 exit "$RC"

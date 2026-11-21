@@ -119,7 +119,7 @@ def release_env(tmp_path):
     (fakebin / "gh").chmod(0o755)
     home.mkdir()
     env = {**os.environ, "HOME": str(home), "PATH": f"{fakebin}:{os.environ['PATH']}", "GIT_TERMINAL_PROMPT": "0",
-           "MOONLET_RELEASE_LOCK_DIR": str(tmp_path / "locks"), "MOONLET_RELEASE_CHECKOUT": str(home / "work")}
+           "MOONLET_RELEASE_LOCK_DIR": str(tmp_path / "locks"), "MOONLET_RELEASE_CHECKOUT": str(home / "work"), "MOONLET_RELEASE_MERGE_WAIT": "0"}
     env.pop("MOONLET_RELEASE_LOCKED", None)
 
     def run(*args):
@@ -173,6 +173,33 @@ def test_release_now_passes_mandatory_and_owner_notes(release_env):
     assert r.returncode == 0, r.stderr
     assert (home / "called").read_text().splitlines()[:3] == ["0.1.6", "알림이 두 번 울리던 것을 고쳤어요", "--mandatory"]
     assert run("linux").returncode == 1
+
+
+FLAKY_GH = """#!/bin/sh
+# 가짜 gh: PR 만들기는 늘 되고, 머지는 앞 {fails}번 "Base branch was modified"로 실패한다(#753)
+echo "$*" >> "$HOME/gh-calls"
+case "$1 $2" in
+  "pr create") echo "https://github.com/o/r/pull/9" ;;
+  "pr merge")
+    n=$(grep -c '^pr merge' "$HOME/gh-calls")
+    [ "$n" -gt {fails} ] || {{ echo 'GraphQL: Base branch was modified. Review and try the merge again.' >&2; exit 1; }} ;;
+esac
+"""
+
+
+@pytest.mark.parametrize("fails, ok", [(2, True), (3, False)])
+def test_release_now_retries_version_pr_merge(release_env, tmp_path, fails, ok):
+    """버전 파일 PR 머지가 main이 움직여 거절돼도 몇 번 다시 시도한다(#753). 3번 다 안 되면 게시는 그대로 두고 경고만 남긴다."""
+    run, home, *_ = release_env
+    (tmp_path / "bin" / "gh").write_text(FLAKY_GH.format(fails=fails))
+    r = run("android")
+    assert r.returncode == 0, r.stdout + r.stderr
+    merges = [c for c in (home / "gh-calls").read_text().splitlines() if c.startswith("pr merge")]
+    assert len(merges) == 3
+    if ok:
+        assert "✔ 끝. 버전 파일 PR https://github.com/o/r/pull/9 머지" in r.stdout
+    else:
+        assert "PR 머지 실패(3번 시도)" in r.stderr
 
 
 @pytest.mark.parametrize("script", ["release-now.sh", "release-lock.sh"])
