@@ -22,7 +22,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -955,7 +957,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     fun Stack(target: UiEntry) {
         AnimatedContent(target, Modifier.fillMaxSize(), transitionSpec = {
             // 그 자리에서 바꾼 화면(새 세션 → 대화, LEADER-741)은 전환 없이 바꿔 그린다.
-            if (targetState.replaced === initialState) EnterTransition.None togetherWith ExitTransition.None
+            if (targetState.replaced === initialState) ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
             // 스택 위로 옮기면(새로 열기) 오른쪽에서, 빠지면 왼쪽에서 들어온다.
             else screenTransition(forward = initialState in vm.stack && vm.stack.indexOf(initialState) < vm.stack.indexOf(targetState))
         }) { shown -> Entry(shown, target) }
@@ -1139,31 +1141,44 @@ internal const val SCREEN_EXIT_MS = 160
 /**
  * 화면 전환(LEADER-532): 들어오는 화면은 240ms 동안 나타나며 폭의 1/12만큼 밀려 들어오고, 나가는 화면은 160ms 동안 사라지며 1/24만큼 반대로 밀린다.
  * [forward](새 화면을 쌓음)면 오른쪽에서, 뒤로 가면 왼쪽에서 들어온다. 크게 미는 대신 살짝만 밀어 세션을 바꿀 때 눈이 덜 흔들린다.
+ * 크기 애니메이션은 없다(sizeTransform = null) — 화면은 늘 칸을 꽉 채운다. 기본 SizeTransform은 전환 중 키보드로 칸이 줄면 그 높이를 늦게 따라가,
+ * 넘친 만큼의 절반을 부모가 위로 밀어 내용이 약 80dp 올라갔다 내려왔다(그리핀 새 대화, LEADER-974 · UX-268).
  */
 internal fun screenTransition(forward: Boolean): ContentTransform {
     val dir = if (forward) 1 else -1
     val ease = FastOutSlowInEasing
-    return (fadeIn(tween(SCREEN_ENTER_MS, easing = ease)) + slideInHorizontally(tween(SCREEN_ENTER_MS, easing = ease)) { dir * it / 12 }) togetherWith
-        (fadeOut(tween(SCREEN_EXIT_MS, easing = ease)) + slideOutHorizontally(tween(SCREEN_EXIT_MS, easing = ease)) { -dir * it / 24 })
+    return ContentTransform(
+        fadeIn(tween(SCREEN_ENTER_MS, easing = ease)) + slideInHorizontally(tween(SCREEN_ENTER_MS, easing = ease)) { dir * it / 12 },
+        fadeOut(tween(SCREEN_EXIT_MS, easing = ease)) + slideOutHorizontally(tween(SCREEN_EXIT_MS, easing = ease)) { -dir * it / 24 },
+        sizeTransform = null,
+    )
 }
 
 /**
  * 전환 중 사라지는 화면([leaving])은 화면 틀(상단 바·탭 바·스낵바·창 바탕)에 손대지 않게 떼어 놓는다.
  * 두 화면이 잠깐 함께 그려지는데, 그대로 두면 나가는 화면이 떠나며 상단 바 제목·대화 화면 표시를 지워 들어온 화면 것이 사라진다.
  * 상단 바는 빈 자리를 주어(없으면 본문 머리에 제목 줄이 생겨 모양이 바뀐다) 모양은 그대로 두고 쓰기만 버린다.
+ * 나가는 화면은 마지막 크기 그대로 위에 붙여 둔다 — 뒤로 가며 키보드가 함께 내려가도 입력창이 따로 내려가지 않고 화면과 함께 빠진다(UX-268 4).
  */
 @Composable
 internal fun LeavingScreen(leaving: Boolean, content: @Composable () -> Unit) {
     val idleBar = remember { TopBarState() }
     val topBar = LocalTopBar.current
+    val last = remember { arrayOfNulls<Constraints>(1) }
     // 같은 자리에서 값만 바꾼다 — 감싸는 모양이 바뀌면 나가는 화면이 새로 만들어져 번쩍인다.
-    CompositionLocalProvider(
-        LocalTopBar provides if (leaving) topBar?.let { idleBar } else topBar,
-        LocalChromeVisibility provides LocalChromeVisibility.current.takeUnless { leaving },
-        LocalSnackbar provides LocalSnackbar.current.takeUnless { leaving },
-        LocalFrameBackground provides LocalFrameBackground.current.takeUnless { leaving },
-        content = content,
-    )
+    Box(Modifier.layout { m, c ->
+        if (!leaving || last[0] == null) last[0] = c
+        val p = m.measure(last[0]!!)
+        layout(c.constrainWidth(p.width), c.constrainHeight(p.height)) { p.place(0, 0) }
+    }) {
+        CompositionLocalProvider(
+            LocalTopBar provides if (leaving) topBar?.let { idleBar } else topBar,
+            LocalChromeVisibility provides LocalChromeVisibility.current.takeUnless { leaving },
+            LocalSnackbar provides LocalSnackbar.current.takeUnless { leaving },
+            LocalFrameBackground provides LocalFrameBackground.current.takeUnless { leaving },
+            content = content,
+        )
+    }
 }
 
 /** 화면 JSON 한 장 → 화면. 실제 화면(ServerScreen)과 화면 스냅샷(ScreenSnapshotTest)이 같이 쓴다. */

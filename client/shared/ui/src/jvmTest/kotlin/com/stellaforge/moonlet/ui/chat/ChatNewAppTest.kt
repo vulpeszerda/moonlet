@@ -189,6 +189,35 @@ class ChatNewAppTest {
         assertEquals(1, repo.states, "고르기는 저장소를 다시 받지 않는다(홈이 미리 받은 한 번뿐)")
     }
 
+    /**
+     * UX-268 3: 같은 레포 새 대화를 다시 열면 git 응답을 기다리는 동안 그 레포의 지난 브랜치 글을 흐리게 — "브랜치" → "main"으로 폭이 튀지 않는다.
+     * 처음 받는 레포는 지금처럼 "브랜치", 다른 레포의 글은 쓰지 않는다(UX-173). 새 worktree를 골랐으면 그 레포의 새 worktree 글.
+     */
+    @Test
+    fun reopeningTheSameRepoWaitsWithItsLastBranch() {
+        val repo = Repo(state)
+        val store = GriffinData(repo).also { runBlocking { it.refresh() } }
+        fun open(r: String) = ChatNewState(repo, mapOf("r" to r), CoroutineScope(Dispatchers.Unconfined),
+            action = { _, _, _ -> emptyList() }, run = {}, store = store)
+        val first = open("1")
+        assertEquals("branch" to "브랜치", first.chips()[1], "처음 받는 레포")
+        repo.gits.last().second.complete(git("main"))
+        assertEquals("branch" to "main", first.chips()[1])
+
+        val again = open("1")
+        assertTrue(again.gitWaiting, "다시 받는 중 — 흐리게 막는다")
+        assertEquals("branch" to "main", again.chips()[1], "기다리는 동안 지난 브랜치 글")
+        again.pickRepo("2")
+        assertEquals("branch" to "브랜치", again.chips()[1], "다른 레포는 지난 글이 없어 브랜치 — moonlet의 main을 쓰지 않는다")
+        repo.gits.last().second.complete(git("dev"))
+        again.call("draft", JsonObject(mapOf("wt" to JsonPrimitive("1"))))
+        again.pickRepo("1")
+        assertEquals("branch" to "새 worktree", again.chips()[1], "새 worktree를 골랐으면 그 레포의 새 worktree 글")
+        repo.gits.last().second.complete(git("feature"))
+        assertEquals("branch" to "새 worktree", again.chips()[1])
+        assertEquals("feature", store.lastGit("1")?.tool?.label, "새 응답으로 지난 글을 바꾼다")
+    }
+
     /** 확인 3: 레포를 바꾸면 카드·에이전트·모델 칩은 바로(흐림·로딩 원 없음), 브랜치 칩만 "브랜치". 늦게 온 옛 git 응답은 버린다. */
     @Test
     fun aLateGitReplyForTheOldRepoIsDropped() {

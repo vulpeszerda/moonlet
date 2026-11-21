@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateContentSize
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameMillis
 import kotlinx.coroutines.launch
@@ -1472,16 +1473,21 @@ private fun ToolNode(node: JsonObject, scope: RenderScope, modifier: Modifier = 
  * 칩은 포커스를 받지 않는다 — 마우스로 누르면 clickable이 누르는 순간 포커스를 가져가, 입력 칸이 포커스를 잃고 카드가 접히며
  * 칩이 사라져 뗌이 칩에 닿지 않았다(시트가 안 열리고 입력창만 줄어듦, LEADER-697).
  * [enabled]가 아니면 MoonletChip 비활성과 같은 흐림(0.6)으로 못 누른다 — 자리·크기는 그대로(UX-172).
+ * 글이 바뀌어 폭이 달라지면 한 프레임에 튀지 않고 약 150ms 동안 이어서 바뀐다(UX-268 3, "브랜치" → "main").
  */
 @Composable
 internal fun ToolChip(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = LocalToolChipColor.current, contentColor = MoonletTheme.colors.text,
-        modifier = modifier.heightIn(min = 40.dp).alpha(if (enabled) 1f else 0.6f).focusProperties { canFocus = false }.testTag("composer-tool")) {
+        modifier = modifier.animateContentSize(tween(ToolChipResizeMillis)).heightIn(min = 40.dp).alpha(if (enabled) 1f else 0.6f)
+            .focusProperties { canFocus = false }.testTag("composer-tool")) {
         Box(Modifier.padding(horizontal = Space.LG), contentAlignment = Alignment.Center) {
             Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
+
+/** 칩 글이 바뀔 때 폭이 따라가는 시간(ms). */
+private const val ToolChipResizeMillis = 150
 
 /** 원형 아이콘 버튼(40dp) — 입력창 [+]·보내기·중지. [icon]이 없으면 그 자리에 로딩 원(보내는 중). */
 @Composable

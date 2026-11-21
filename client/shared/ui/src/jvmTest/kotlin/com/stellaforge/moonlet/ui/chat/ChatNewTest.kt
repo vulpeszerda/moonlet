@@ -1,7 +1,23 @@
 package com.stellaforge.moonlet.ui.chat
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.chat.Greeting
+import com.stellaforge.moonlet.ui.common.LocalKeyboardInsets
+import com.stellaforge.moonlet.ui.common.keyboardInsets
+import com.stellaforge.moonlet.ui.theme.DarkMoonletColors
+import com.stellaforge.moonlet.ui.theme.LightMoonletColors
+import org.jetbrains.skia.Bitmap
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
@@ -272,6 +288,46 @@ class ChatNewTest {
             scene.render(t * 1_000_000)
             tapChipRow()
             assertTrue(calls.actions.any { it.first == "draft" }, "받은 뒤엔 같은 자리를 누르면 칩이 눌린다(누른 자리가 맞다)")
+        } finally {
+            scene.close()
+        }
+    }
+
+    /**
+     * UX-268 2: 키보드가 떠 있는 동안 빈 화면 안내(아이콘·"무엇을 할까요?"·설명)를 흐려 지운다 — 줄어든 높이에선 입력창 밑에 반쯤 가렸다.
+     * 키보드가 내려가면 다시 보인다. 위 줄(에이전트 칩)은 움직이지 않는다. 안내 아이콘의 accent 픽셀 수로 본다(가운데 띠에 다른 accent는 없다).
+     */
+    @Test
+    fun greetingHidesWhileTheKeyboardIsUp() {
+        // 입력창 글이 비어 보내기 버튼이 accent가 아니다
+        val s = state(Repo(data.copy(greeting = Greeting("무엇을 할까요?", "첫 메시지를 보내면 세션이 열려요."),
+            composer = ComposerSpec(placeholder = "무엇을 할까요?"))), Calls()).also { runBlocking { it.load() } }
+        var keyboard by mutableStateOf(0)
+        val scene = ImageComposeScene(360, 780, Density(1f)) {
+            MoonletTheme {
+                CompositionLocalProvider(LocalKeyboardInsets provides WindowInsets(bottom = keyboard.dp)) {
+                    Box(Modifier.windowInsetsPadding(keyboardInsets)) {
+                        ChatNewScreen(s, emptyFlow(), remember { LazyListState() }, onBack = {}, onOpenLink = {}, live = false)
+                    }
+                }
+            }
+        }
+        val accent = DarkMoonletColors.accent.toArgb().let { listOf(it, LightMoonletColors.accent.toArgb()) }
+        fun icon(image: org.jetbrains.skia.Image): Int {
+            val b = Bitmap.makeFromImage(image)
+            // 가운데 띠만 센다 — 바로 키보드로 포커스를 받은 입력 칸의 커서(accent, 왼쪽)는 빼고
+            return (120 until 240).sumOf { x -> (0 until 780).count { y -> b.getColor(x, y) in accent } }
+        }
+        try {
+            var t = 0L
+            fun frames(n: Int): org.jetbrains.skia.Image { repeat(n - 1) { scene.render(t); t += 16_000_000L }; return scene.render(t).also { t += 16_000_000L } }
+            val shown = icon(frames(30))
+            assertTrue(shown > 100, "키보드 없음 — 안내 아이콘이 보인다: $shown")
+            keyboard = 300
+            val hidden = icon(frames(30))
+            assertEquals(0, hidden, "키보드가 떠 있으면 안내를 그리지 않는다")
+            keyboard = 0
+            assertEquals(shown, icon(frames(30)), "키보드를 내리면 다시 보인다")
         } finally {
             scene.close()
         }

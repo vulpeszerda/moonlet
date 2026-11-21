@@ -1,6 +1,11 @@
 package com.stellaforge.moonlet.ui.chat
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import com.stellaforge.moonlet.ui.common.keyboardInsets
+import com.stellaforge.moonlet.ui.sdui.SEARCH_ANIM_MS
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
@@ -366,6 +371,7 @@ internal class ChatNewState(
             if (seq != gitSeq) return@launch
             git = got
             gitWaiting = false
+            store.keepGit(rid, got)
         }
     }
 
@@ -455,9 +461,16 @@ internal class ChatNewState(
             action = open.copy(params = open.params + ("r" to r.id) + (if (model.isEmpty()) emptyMap() else mapOf("m" to model))))
     }
 
-    /** 브랜치 칩(UX-173): git 응답 전엔 같은 자리에 "브랜치"(새 worktree를 골랐으면 "새 worktree") — 화면이 흐리게 막는다. git이 아니면 없음. */
+    /**
+     * 브랜치 칩(UX-173): git 응답 전엔 같은 자리에 "브랜치"(새 worktree를 골랐으면 "새 worktree") — 화면이 흐리게 막는다. git이 아니면 없음.
+     * 이 앱 실행 중 같은 레포를 받은 적이 있으면 기다리는 동안 그 레포의 지난 글을 흐리게 — 대개 같은 글이라 칩 폭이 안 바뀐다(UX-268 3).
+     */
     private fun branchTool(b: ChatAgent?): ComposerTool? {
-        if (gitWaiting) return ComposerTool("branch", if (worktree) "새 worktree" else "브랜치")
+        if (gitWaiting) {
+            val last = gitFor?.let(store::lastGit)?.takeIf { it.git }
+            val label = if (worktree) last?.newLabel ?: "새 worktree" else last?.tool?.label ?: "브랜치"
+            return ComposerTool("branch", label)
+        }
         val g = git?.takeIf { it.git } ?: return null
         val tool = g.tool ?: return null
         // 에이전트 모두 같은 선택 — 기본은 레포 폴더 지금 브랜치(LEADER-623). 서버 new_tools_data의 worktree 줄과 같은 글
@@ -835,12 +848,14 @@ internal fun ChatNewScreen(
     // [레포 추가](레포 없음)는 화면 이동 없이 레포 추가 시트(LEADER-791)
     val perform: (ChatDo) -> Unit = { a -> if (a.opensRepoAdd() && reposAction != null) addingRepo = true else state.perform(a) { confirm = it } }
     LaunchedEffect(state) { state.toasts.collect { launch { snackbar.showSnackbar(it, withDismissAction = true) } } }
+    // 앱 바 [←]: 화면 빼기와 키보드 내림을 같은 프레임에 시작한다 — 나가는 화면은 마지막 크기로 남아 입력창이 따로 내려가지 않는다(UX-268 4)
+    val keyboard = LocalSoftwareKeyboardController.current
     ReadingText(true) {
         ScreenScaffold(
             title = d?.title ?: "",
             loading = state.loading || state.waiting,
             error = state.error,
-            onBack = onBack,
+            onBack = onBack?.let { back -> { keyboard?.hide(); back() } },
             leading = onFold?.let { fold -> { IconButton(onClick = fold) { Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기") } } },
             // 노바 새 대화 [⋮] → '이전 대화'(LEADER-952 · UX-253) — 대화 화면(ChatSessionScreen)과 같은 자리·아이콘. menu가 없으면(그리핀 새 세션) 그대로.
             actions = if (d?.menu.isNullOrEmpty() || d?.off == true) onClose?.let { close -> { IconButton(onClick = close) { Icon(MoonletIcons.Close, contentDescription = "닫기") } } }
@@ -911,6 +926,7 @@ private fun NewBody(
     val spot = LocalSnackbar.current
     if (spot != null) DisposableEffect(spot) { onDispose { spot.composerHeight = 0.dp } }
     val sent = state.sent
+    val greetingAlpha by animateFloatAsState(if (keyboardInsets.getBottom(density) > 0) 0f else 1f, tween(SEARCH_ANIM_MS), label = "greeting")
     // 입력창을 먼저 재고 그 높이로 목록 아래 여백을 같은 측정 단계에서 정한다(대화 화면과 같다, issue #643)
     ComposerLayout(
         Modifier.fillMaxSize(),
@@ -945,7 +961,11 @@ private fun NewBody(
                 Box(Modifier.padding(horizontal = Inset.PAGE)) { Chips(d.agents, state.shownAgent, state::pickAgent.takeIf { !state.waiting }) }
             }
             d.model?.let { m -> item(key = MODEL) { Box(Modifier.padding(horizontal = Inset.PAGE)) { ModelLineCard(m, perform) } } }
-            d.greeting?.let { g -> item(key = GREETING) { Box(Modifier.padding(horizontal = Inset.PAGE)) { GreetingView(g) } } }
+            // 키보드가 떠 있으면 안내를 흐려 지운다 — 줄어든 높이에선 입력창 밑에 반쯤 가리고, 제목은 입력 칸 자리표시 글과 같다(UX-268 2).
+            // 자리는 그대로 두어(마지막 줄) 위 줄들이 움직이지 않는다. 키보드 inset이 없는 데스크톱·웹은 늘 보인다
+            d.greeting?.let { g -> item(key = GREETING) {
+                Box(Modifier.padding(horizontal = Inset.PAGE).graphicsLayer { alpha = greetingAlpha }) { GreetingView(g) }
+            } }
         }
         // 입력창 뒤로 칩·인사가 바탕색에 옅어지며 들어간다(LEADER-862, 대화 화면과 같다)
         BottomFade(MoonletTheme.colors.bg, barInset, composerHeight)
