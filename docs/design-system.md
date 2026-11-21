@@ -114,6 +114,11 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 드롭다운 메뉴 | — | 그리핀 대화·목록 우클릭 | — | `MoonletDropdownMenu` |
 | 노바 문양 `NovaGlyph` | 24dp · Amazon Nova 로고 그대로(LEADER-919 — LobeHub `@lobehub/icons-static-svg` `icons/nova-color.svg`의 패스·색) · 그라데이션 하나(오른아래 `#FF6200` → 0.399 `#E433FF` → 0.96 `#6842FF` 왼위, `NovaGradientStops`) · **테마로 물들이지 않음**(라이트·다크 같은 색, `Image`로 그린다) · 빛·반짝임 없음(UP-271 E0) · 앱 바 바탕 넷(라이트·다크 × 맨 위·스크롤됨)에서 로고 끝 색 3:1 이상(`NovaTest`) | 노바 버튼 · 노바 대화 앱 바 제목 앞(`ScreenScaffold(titleIcon=)`, 서버 데이터 `glyph: "nova"`) | — (서버 `glyph` 이름만) | `components/Nova.kt` `NovaGlyph`·`NovaMark` |
 | 노바 버튼 `NovaButton(menu, onOpen)` | 앱 바 아이콘 버튼(문양 24dp · 누름 48dp, 다른 앱 바 아이콘과 같은 상태 표현) · contentDescription "노바에게 묻기" · 누르면 늘 그 메뉴의 노바 새 대화(`chat/new?scope=nova&target=<메뉴 키>`) · 노출 토글 없음 — 메뉴가 자기 앱 바 [⋮] 바로 왼쪽에 직접 넣는다(UP-255) | 그리핀 홈(`admin.cc`) | — | `components/Nova.kt` `NovaButton` |
+| 경로 표시줄 `PathBar` | `기기 이름 › … › 지금 폴더` 한 줄 · 경로 구분자(`/`·`\`)로 자름 · 가로로 밀림(처음엔 끝이 보임) · 지금 폴더 굵게 `text`, 앞 조각 `text_muted` · 앞 조각을 누르면 그 폴더로 · 위 고정이 아니라 본문 첫 줄(함께 스크롤, UP-252) | 파일 폴더 화면 | — (SDUI 노드 없음, 쓰는 화면이 생기면 더함) | `components/FileParts.kt` `PathBar` |
+| 파일 열 머리 `FileColumns` | 넓은 창 목록 위 [이름 · 수정일(120dp) · 크기(80dp)] · 누르면 그 열로 정렬, 다시 누르면 뒤집기 · 고른 열 굵게 + `accent` ▲(오름)/▼(내림) | 파일 폴더 화면(데스크톱 넓은 창) | — | `FileColumns` · 줄 끝 폭 `FileColumnDate`·`FileColumnSize` |
+| 파일 타일 `FileTile` | 104dp 정사각 `surface` 면(모서리 12dp, `line` 1dp 테두리) 안 썸네일/종류 아이콘 + 이름 12sp 두 줄 말줄임 · 고르면 `accent` 2dp 테두리 + 오른쪽 위 `accent_fill` 원 체크 · 360dp에서 3열 | 파일 격자 보기 | — | `FileTile` |
+| 전송 띠 `TransferDock` | 탭 바 위에 떠 있는 둥근 `surface_raised` 띠 "⬆ 올리는 중 2/5 · 38%" + 아래 얇은 진행 막대 · 누르면 전송 시트(파일마다 이름·진행 막대·"맥미니까지 100% → 기기까지 40%", 실패 줄은 눌러 이어 올리기, [모두 취소]) · 다 끝나면 "✓ N개 올렸어요" 3초 · 다크에서 띠와 탭 바(`nav`)·카드(`surface`)는 명도 차 ΔL* 5 이상(`FilesSnapshotTest` 스냅샷으로 잼) | 파일 화면 | — | `TransferDock` · 시트 줄 `files/FilesScreens.kt` `TransferRow` |
+| 선택 모드 앱 바 | 길게 누르기(데스크톱 ⌘/Ctrl·Shift 클릭)로 들어감 · 앱 바가 [✕ · "N개 선택" · 동작 아이콘 · ⋮]로 바뀜(위 고정은 앱 바 하나) · 고른 줄은 바탕 `accent_soft` + 앞 아이콘 자리에 `accent_fill` 원 체크(바탕만으론 3:1이 안 남) | 파일 폴더 화면 | — | `SelectionScaffold` |
 
 ### 층 나누기(바탕 · 카드 · 바) — moonlet #181, 집주인 결정 UP-166
 선 대신 바탕/카드 명암과 '띄움'으로 층을 나눈다.

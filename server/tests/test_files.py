@@ -368,6 +368,22 @@ def test_log(client, tmp_path, monkeypatch):
     assert "파일 기록 최근 3건" in str(screen)
 
 
+def test_mac_files_only_device_is_not_picked_for_screen_control(client):
+    owner = login(client, OWNER)
+    ws, conn = connect(client, owner, device_id="desktop-mac01")
+    try:
+        fs_state(conn, ops=FS_OPS, os_name="macos")  # macOS 앱: 파일 명령만
+        target = client.get("/api/files/targets", headers=owner).json()[1]
+        assert (target["ready"], target["os"]) == (True, "macos")
+        [device] = call(client, "GET", "/rc/devices").result(5).json()
+        assert (device["controllable"], device["reason"]) == (False, "files_only")
+        assert call(client, "POST", "/rc/devices/-/do", {"op": "shot"}).result(5).json()["error"] == "no_device"
+        screen = client.post("/api/ui/screen", json={"route": "admin.remote", "params": {}}, headers=owner).json()
+        assert "파일만 허용" in str(screen)
+    finally:
+        ws.__exit__(None, None, None)
+
+
 def test_ai_local_port_refuses_fs_ops(client):
     owner = login(client, OWNER)
     ws, conn = connect(client, owner)

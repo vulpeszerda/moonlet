@@ -128,6 +128,8 @@ class TopBarState {
     /** 제목 앞 24dp 문양(예: 노바 대화의 노바 문양, LEADER-889). 테마 색으로 물들이지 않고 그대로 그린다. 없으면 제목만. */
     var titleIcon by mutableStateOf<ImageVector?>(null)
     var onBack by mutableStateOf<(() -> Unit)?>(null)
+    /** 뒤로 버튼 자리의 아이콘(선택 모드 앱 바의 ✕ — [SelectionBar]). null이면 ←. */
+    var backIcon by mutableStateOf<ImageVector?>(null)
     var loading by mutableStateOf(false)
     var actions by mutableStateOf<(@Composable () -> Unit)?>(null)
     /** 제목을 누르면 할 일(예: tf 티켓 번호 복사, moonlet #163). 없으면 제목은 누를 수 없다. */
@@ -402,7 +404,8 @@ fun MoonletTopBar(state: TopBarState, fallbackTitle: String? = null, fallbackBac
         },
         navigationIcon = {
             (state.onBack ?: fallbackBack)?.let { back ->
-                IconButton(onClick = back) { Icon(MoonletIcons.Back, contentDescription = "뒤로") }
+                val icon = state.backIcon.takeIf { state.onBack != null }
+                IconButton(onClick = back) { Icon(icon ?: MoonletIcons.Back, contentDescription = if (icon != null) "선택 끝내기" else "뒤로") }
             }
         },
         actions = {
@@ -442,10 +445,13 @@ fun ScreenScaffold(
     badge: String? = null,
     /** 제목 앞 24dp 문양(예: 노바, LEADER-889) — 물들이지 않고 그대로 그린다. 제목이 길어도 문양은 늘 보인다. */
     titleIcon: ImageVector? = null,
+    /** 뒤로 버튼 자리 아이콘(선택 모드의 ✕). null이면 ←. */
+    backIcon: ImageVector? = null,
     content: @Composable () -> Unit,
 ) {
     val topBar = LocalTopBar.current
     if (topBar != null) {
+        SideEffect { topBar.backIcon = backIcon }
         // 상단 바에 제목·뒤로 가기·동작을 올린다(화면을 떠나면 원래대로).
         // 동작은 매번 새 람다라, 상단 바에는 늘 최신 것을 부르는 고정 람다를 둔다.
         val currentActions by rememberUpdatedState(actions)
@@ -463,6 +469,7 @@ fun ScreenScaffold(
                 topBar.subtitle = null
                 topBar.badge = null
                 topBar.titleIcon = null
+                topBar.backIcon = null
                 topBar.actions = null
                 topBar.onTitleClick = null
                 topBar.loading = false
@@ -494,7 +501,9 @@ fun ScreenScaffold(
                 // 아이콘을 본문 왼쪽 선에 맞춘다(IconButton 안쪽 여백만큼 당김).
                 Row(Modifier.offset(x = (-12).dp), verticalAlignment = Alignment.CenterVertically) {
                     leading?.invoke()
-                    if (onBack != null) IconButton(onClick = onBack) { Icon(MoonletIcons.Back, contentDescription = "뒤로") }
+                    if (onBack != null) IconButton(onClick = onBack) {
+                        Icon(backIcon ?: MoonletIcons.Back, contentDescription = if (backIcon != null) "선택 끝내기" else "뒤로")
+                    }
                 }
             }
             // 제목·부제는 폰 상단 바처럼 한 줄 말줄임 — 좁은 왼쪽 칸에서 긴 경로가 머리 줄을 늘리지 않게(UP-234)

@@ -65,6 +65,8 @@ fun main() {
             appInstaller = desktopUpdaterOrNull(),
             // 원격 조종(맥미니 AI가 이 화면을 보고 누름)은 Windows만. macOS는 화면 기록·손쉬운 사용 권한이 따로 필요해 뺀다.
             remoteControl = if (isWindows()) runCatching { RobotRemoteHost() }.getOrNull() else null,
+            // 파일 탐색기(AR-51): 맥·Windows 모두. 허용 스위치는 원격 조종과 같은 것을 쓴다(맥은 "파일만").
+            remoteFiles = runCatching { JvmFilesHost() }.getOrNull(),
         ),
     )
     // 처리 안 된 오류는 이용 기록에 남긴 뒤(다음 실행 때 보냄) 원래 처리기로 넘긴다.
@@ -80,7 +82,7 @@ fun main() {
         val windowState = rememberWindowState(width = 1100.dp, height = 720.dp)
         Window(
             onCloseRequest = ::exitApplication,
-            title = remoteStatus?.value?.let(::remoteLabel)?.let { "Moonlet — $it" } ?: "Moonlet",
+            title = remoteStatus?.value?.let { remoteLabel(it, remote.filesOnly) }?.let { "Moonlet — $it" } ?: "Moonlet",
             state = windowState,
             icon = MoonletAppIcon,
         ) {

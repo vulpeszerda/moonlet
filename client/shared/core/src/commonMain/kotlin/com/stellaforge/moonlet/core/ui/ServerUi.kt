@@ -74,8 +74,9 @@ import kotlinx.serialization.json.JsonObject
  * 31: 공통 대화 경로 새 이름 `chat/…`(chat·chat/archive·chat/new·chat/session·chat/session/tickets·chat/rename·chat/close·chat/menu·
  *     chat/options·chat/models)을 옛 `admin.cc/…`와 같은 앱 화면으로 받는다(LEADER-936 1단계, ui/chat ChatRoutes.kt CHAT_ROUTE_ALIASES).
  *     서버는 이 버전부터 노바·tf 모듈 대화에 새 이름을 보낼 수 있다. 30 이하 앱에는 옛 이름을 보낸다.
+ * 32: 네이티브 '파일' 화면(files, AR-51 — ui/files). 서버는 이 버전부터 메뉴 목록에 '파일'을 싣는다(views.shown_keys).
  */
-const val UI_RENDERER_VERSION = 31
+const val UI_RENDERER_VERSION = 32
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

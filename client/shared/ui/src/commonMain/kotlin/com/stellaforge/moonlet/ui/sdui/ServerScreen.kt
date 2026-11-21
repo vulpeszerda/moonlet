@@ -131,6 +131,8 @@ import com.stellaforge.moonlet.ui.chat.ChatScreens
 import com.stellaforge.moonlet.ui.chat.ComposerLayout
 import com.stellaforge.moonlet.ui.chat.chatRoute
 import com.stellaforge.moonlet.ui.claude.UsageScreens
+import com.stellaforge.moonlet.ui.files.FILES_MENU
+import com.stellaforge.moonlet.ui.files.FilesScreens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -823,7 +825,8 @@ internal fun menuStack(
  * tf 화면은 그리핀 route를 그 스택에서 열지 않는다(그리핀 대화 링크는 그리핀 메뉴로 옮겨 간다 — open_menu) — 지금 tf 화면은 그대로다.
  */
 private val MENU_SCREENS: Map<String, NativeScreens> =
-    mapOf(Menu.GRIFFIN to ChatScreens, TF_MENU to ChatScreens, Menu.ADMIN_USAGE to UsageScreens) // AI 사용량 안 Claude 로그인(UP-262)
+    mapOf(Menu.GRIFFIN to ChatScreens, TF_MENU to ChatScreens, Menu.ADMIN_USAGE to UsageScreens, // AI 사용량 안 Claude 로그인(UP-262)
+        FILES_MENU to FilesScreens) // 파일 탐색기 — 메뉴 전체가 앱 화면(AR-51, UX-262 안 B)
 
 /** tf 메뉴 키(서버 메뉴 "tf"). */
 private const val TF_MENU = "tf"

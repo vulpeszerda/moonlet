@@ -22,6 +22,8 @@ STATES = {
     "not_owner": ("집주인 계정 아님", "blocked"),
     # 조종 상태를 안 보내는 앱: 옛 Windows 앱이거나 Mac 앱(조종 기능 없음). 서버는 기기 OS를 몰라 둘 다에 맞는 말로(#745)
     "unsupported": ("조종 안 됨", "blocked"),
+    # 맥 데스크톱 앱: 허용을 켜면 파일 탐색기만 쓴다(화면 조종 없음, AR-51)
+    "files_only": ("파일만 허용", "live"),
 }
 UNSUPPORTED_HINT = "Windows 앱 최신 버전에서만 조종돼요"
 

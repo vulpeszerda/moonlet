@@ -32,8 +32,21 @@ import com.stellaforge.moonlet.core.remote.RemoteControlAgent
 import com.stellaforge.moonlet.core.remote.RemoteStatus
 import kotlinx.coroutines.delay
 
-/** 창 제목·메뉴에 붙이는 한 줄. 꺼져 있으면 null. */
-fun remoteLabel(status: RemoteStatus): String? = if (status.enabled) "원격 조종 허용됨" else null
+/** 창 제목·메뉴에 붙이는 한 줄. 꺼져 있으면 null. macOS(파일만, AR-51)는 "(파일만)". */
+fun remoteLabel(status: RemoteStatus, filesOnly: Boolean = false): String? =
+    if (status.enabled) (if (filesOnly) "원격 조종 허용됨(파일만)" else "원격 조종 허용됨") else null
+
+/** '조종 중' 띠의 마지막 명령 이름. 파일 명령은 사람 말로. */
+fun remoteOpLabel(op: String?): String = when (op) {
+    "fs_roots", "fs_list", "fs_stat" -> "폴더 보기"
+    "fs_preview" -> "미리보기"
+    "fs_mkdir" -> "새 폴더"
+    "fs_rename" -> "이름 바꾸기"
+    "fs_trash" -> "휴지통으로"
+    "fs_send" -> "받기"
+    "fs_recv" -> "올리기"
+    else -> op.orEmpty()
+}
 
 /** 창 메뉴 막대 "원격 조종". 켜는 것은 여기서만 한다(서버·AI는 끄기만). 켜면 끌 때까지 유지된다. */
 @Composable
@@ -41,9 +54,10 @@ fun FrameWindowScope.RemoteControlMenu(agent: RemoteControlAgent) {
     val status by agent.status.collectAsState()
     MenuBar {
         Menu("원격 조종") {
-            Item(remoteLabel(status) ?: "꺼짐 — 맥미니 AI가 이 PC를 조종할 수 없어요", enabled = false, onClick = {})
+            val off = if (agent.filesOnly) "꺼짐 — 다른 기기의 Moonlet이 이 맥의 파일을 볼 수 없어요" else "꺼짐 — 맥미니 AI가 이 PC를 조종할 수 없어요"
+            Item(remoteLabel(status, agent.filesOnly) ?: off, enabled = false, onClick = {})
             Separator()
-            Item("이 기기 원격 조종 허용", enabled = !status.enabled, onClick = agent::enable)
+            Item(if (agent.filesOnly) "원격 조종 허용(파일만)" else "이 기기 원격 조종 허용", enabled = !status.enabled, onClick = agent::enable)
             Separator()
             Item("원격 조종 끄기", enabled = status.enabled, onClick = agent::disable)
         }
@@ -83,7 +97,8 @@ fun RemoteControlIndicator(agent: RemoteControlAgent) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            BasicText("맥미니 AI가 조종 중 · 마지막: ${status.lastOp} (${ago}초 전)", style = WHITE)
+            val who = if (status.lastOp?.startsWith("fs_") == true) "맥미니에서 파일을 다루는 중" else "맥미니 AI가 조종 중"
+            BasicText("$who · 마지막: ${remoteOpLabel(status.lastOp)} (${ago}초 전)", style = WHITE)
             BasicText(
                 "끊기",
                 Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0x33FFFFFF)).clickable(onClick = agent::disable)

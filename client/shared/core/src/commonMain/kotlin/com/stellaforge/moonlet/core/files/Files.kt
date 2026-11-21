@@ -1,0 +1,121 @@
+package com.stellaforge.moonlet.core.files
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/*
+ * 파일 탐색기(`files`, 설계 AR-51) — 서버 `/api/files/…`의 모양. 맥미니(`target = "server"`)와 데스크톱 기기(기기 id)가 같은 모양이다.
+ * 실패는 [com.stellaforge.moonlet.core.network.ApiException]의 code(error)·message(detail 한국어 한 줄) — 화면은 message를 그대로 쓴다.
+ */
+
+const val SERVER_TARGET = "server"
+
+/** 파일을 볼 수 있는 곳 하나(맥미니·데스크톱 기기). 준비 안 됐으면 [reason](offline·disabled·needs_update·unsupported)과 [detail]. */
+@Serializable
+data class FileTarget(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val os: String? = null,
+    val online: Boolean = false,
+    val ready: Boolean = false,
+    val reason: String? = null,
+    val detail: String? = null,
+)
+
+@Serializable
+data class FileLink(val target: String = "", val kind: String = "other")
+
+/** 목록·정보의 항목 하나. [mtime]은 밀리초. 링크는 [kind] = "link" + [link]. */
+@Serializable
+data class FileEntry(
+    val name: String,
+    val path: String,
+    val kind: String,
+    val size: Long = 0,
+    val mtime: Long = 0,
+    val hidden: Boolean = false,
+    val mime: String? = null,
+    val link: FileLink? = null,
+    val readable: Boolean = true,
+    val writable: Boolean = true,
+) {
+    /** 들어갈 수 있는 것(폴더, 폴더를 가리키는 링크). */
+    val isDir: Boolean get() = kind == "dir" || (kind == "link" && link?.kind == "dir")
+}
+
+@Serializable
+data class FileRoot(val name: String, val path: String)
+
+/** `list?path=`(빈 값) — 시작 정보. [sep]로 경로를 자른다(맥 `/`, Windows `\`). */
+@Serializable
+data class FileRoots(val home: String, val roots: List<FileRoot> = emptyList(), val sep: String = "/", val os: String? = null)
+
+@Serializable
+data class FileList(
+    val path: String,
+    val parent: String? = null,
+    val entries: List<FileEntry> = emptyList(),
+    val total: Int = 0,
+    val truncated: Boolean = false,
+)
+
+@Serializable
+data class FileText(val text: String = "", val bytes: Long = 0, val truncated: Boolean = false, val encoding: String = "utf-8")
+
+@Serializable
+data class TrashFailure(val path: String = "", val code: String = "failed", val message: String = "")
+
+@Serializable
+data class TrashResult(val done: List<String> = emptyList(), val failed: List<TrashFailure> = emptyList())
+
+/** 전송 하나. [state]: receiving → (받기) ready · (맥미니 올리기) done · (기기 올리기) delivering → done. 실패면 failed·canceled. */
+@Serializable
+data class Xfer(
+    val id: String,
+    val target: String = "",
+    val dir: String = "down",
+    val path: String = "",
+    val name: String = "",
+    val size: Long = 0,
+    val state: String = "receiving",
+    val received: Long = 0,
+    val delivered: Long = 0,
+    val url: String? = null,
+    val error: String? = null,
+    val detail: String? = null,
+) {
+    val ended: Boolean get() = state in setOf("done", "failed", "canceled")
+}
+
+@Serializable
+internal data class XferBox(val xfer: Xfer, val chunk: Int? = null)
+
+@Serializable
+internal data class Received(val received: Long = 0, val state: String? = null)
+
+@Serializable
+internal data class PathBody(val path: String)
+
+@Serializable
+internal data class RenameBody(val path: String, val name: String)
+
+@Serializable
+internal data class TrashBody(val paths: List<String>)
+
+@Serializable
+internal data class UploadBody(
+    val dir: String,
+    val name: String,
+    val size: Long,
+    @SerialName("on_conflict") val onConflict: String = "fail",
+)
+
+@Serializable
+internal data class FinishError(val code: String, val message: String)
+
+@Serializable
+internal data class FinishBody(val ok: Boolean, val error: FinishError? = null, val path: String? = null)
+
+/** 서버 조각 크기(8MB). 업로드 시작 응답의 chunk가 기준이다. */
+const val FILE_CHUNK = 8 * 1024 * 1024

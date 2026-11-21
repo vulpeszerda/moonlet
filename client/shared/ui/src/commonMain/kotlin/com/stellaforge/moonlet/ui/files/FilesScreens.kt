@@ -1,0 +1,889 @@
+package com.stellaforge.moonlet.ui.files
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.stellaforge.moonlet.core.files.Conflict
+import com.stellaforge.moonlet.core.files.FileEntry
+import com.stellaforge.moonlet.core.files.FileRoots
+import com.stellaforge.moonlet.core.files.FileTarget
+import com.stellaforge.moonlet.core.files.FileText
+import com.stellaforge.moonlet.core.files.SERVER_TARGET
+import com.stellaforge.moonlet.core.files.TransferItem
+import com.stellaforge.moonlet.core.files.UploadSource
+import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.common.LocalSnackbar
+import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.LocalTopBarInset
+import com.stellaforge.moonlet.ui.common.ScreenScaffold
+import com.stellaforge.moonlet.ui.common.ScreenSide
+import com.stellaforge.moonlet.ui.common.insetPadding
+import com.stellaforge.moonlet.ui.components.ButtonVariant
+import com.stellaforge.moonlet.ui.components.CardVariant
+import com.stellaforge.moonlet.ui.components.EmptyState
+import com.stellaforge.moonlet.ui.components.FileColumnDate
+import com.stellaforge.moonlet.ui.components.FileColumnSize
+import com.stellaforge.moonlet.ui.components.FileColumns
+import com.stellaforge.moonlet.ui.components.FileTile
+import com.stellaforge.moonlet.ui.components.FileTileSize
+import com.stellaforge.moonlet.ui.components.FloatingAction
+import com.stellaforge.moonlet.ui.components.FloatingHeight
+import com.stellaforge.moonlet.ui.components.ListGroup
+import com.stellaforge.moonlet.ui.components.ListRow
+import com.stellaforge.moonlet.ui.components.MoonletButton
+import com.stellaforge.moonlet.ui.components.MoonletCard
+import com.stellaforge.moonlet.ui.components.MoonletChip
+import com.stellaforge.moonlet.ui.components.MoonletDropdownMenu
+import com.stellaforge.moonlet.ui.components.MoonletSwitch
+import com.stellaforge.moonlet.ui.components.PathBar
+import com.stellaforge.moonlet.ui.components.SORT_MTIME
+import com.stellaforge.moonlet.ui.components.SORT_NAME
+import com.stellaforge.moonlet.ui.components.SORT_SIZE
+import com.stellaforge.moonlet.ui.components.Segmented
+import com.stellaforge.moonlet.ui.components.SelectionScaffold
+import com.stellaforge.moonlet.ui.components.StatusIndicator
+import com.stellaforge.moonlet.ui.components.TransferDock
+import com.stellaforge.moonlet.ui.components.bleed
+import com.stellaforge.moonlet.ui.sdui.BottomSheet
+import com.stellaforge.moonlet.ui.sdui.LocalOpenedLink
+import com.stellaforge.moonlet.ui.sdui.NativeChrome
+import com.stellaforge.moonlet.ui.sdui.NativeHost
+import com.stellaforge.moonlet.ui.sdui.NativeKind
+import com.stellaforge.moonlet.ui.sdui.NativeScreen
+import com.stellaforge.moonlet.ui.sdui.NativeScreens
+import com.stellaforge.moonlet.ui.sdui.PickedImage
+import com.stellaforge.moonlet.ui.sdui.ScreenSearch
+import com.stellaforge.moonlet.ui.sdui.ScreenSearchState
+import com.stellaforge.moonlet.ui.sdui.SheetFrame
+import com.stellaforge.moonlet.ui.sdui.rememberImagePicker
+import com.stellaforge.moonlet.ui.sdui.searchBottom
+import com.stellaforge.moonlet.ui.theme.Inset
+import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Space
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/*
+ * '파일' 메뉴(집주인 지시 LEADER-965, 설계 AR-51, 화면 UX-262 안 B — UP-281).
+ * 첫 화면 = 기기마다 카드(위치 줄: 홈·다운로드·데스크톱·문서·드라이브). 넓은 창에서는 이 화면이 왼쪽 칸(사이드바)이 되고 줄을 누르면 오른쪽 칸에 폴더가 열린다.
+ * 폴더 = 경로 표시줄 + 목록(또는 격자) · 🔍 거르기 · [+] 올리기·새 폴더 · 길게 눌러 여러 개 고르기. 미리보기 = 그림·글·정보 + [받기].
+ * 전송은 앱 전체 하나(core.fileTransfers) — 파일 화면 아래 전송 띠(TransferDock)가 그린다.
+ */
+
+internal val FilesScreens = NativeScreens { route, _ ->
+    when (route) {
+        FILES_MENU -> HomeKind
+        FILES_DIR -> DirKind
+        FILES_VIEW -> ViewKind
+        else -> null
+    }
+}
+
+private object HomeKind : NativeKind {
+    override fun create(host: NativeHost): NativeScreen = HomeScreen(host)
+}
+
+private object DirKind : NativeKind {
+    override fun create(host: NativeHost): NativeScreen = DirScreen(host)
+}
+
+private object ViewKind : NativeKind {
+    override fun create(host: NativeHost): NativeScreen = ViewScreen(host)
+}
+
+/** 화면 사이에 넘기는 params: t 대상 · tn 대상 이름 · p 경로 · s 구분자 · r 기기 뿌리(경로 표시줄 맨 앞). */
+private fun dirParams(t: FileTarget, path: String, roots: FileRoots) =
+    mapOf("t" to t.id, "tn" to t.name, "p" to path, "s" to roots.sep, "r" to (roots.roots.firstOrNull()?.path ?: roots.sep))
+
+private val FILES_PREFS = FileViewPrefs()
+
+/** 기기마다 첫 화면 위치 줄(이름, 경로, 아이콘). */
+internal class Place(val name: String, val path: String, val drive: Boolean)
+
+internal class TargetCard(val target: FileTarget, val roots: FileRoots?, val places: List<Place>, val error: String?)
+
+// ---- 첫 화면 ----
+
+private class HomeScreen(private val host: NativeHost) : NativeScreen {
+    var cards by mutableStateOf<List<TargetCard>?>(null)
+    var error by mutableStateOf<String?>(null)
+    var loading by mutableStateOf(false)
+    var sheet by mutableStateOf<FileTarget?>(null)
+
+    fun load() {
+        host.scope.launch {
+            loading = true
+            try {
+                val targets = host.core.files.targets()
+                val few = targets.count { it.ready } <= 4
+                cards = coroutineScope { targets.map { t -> async { card(t, few) } }.awaitAll() }
+                error = null
+            } catch (e: ApiException) {
+                host.apiError(e)
+                error = e.message
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    private suspend fun card(t: FileTarget, few: Boolean): TargetCard {
+        if (!t.ready) return TargetCard(t, null, emptyList(), null)
+        return try {
+            val roots = host.core.files.roots(t.id)
+            // 홈·다운로드·데스크톱·문서는 홈 목록에 그 폴더가 있을 때만(UX 2-2). 기기가 4대를 넘으면 홈·다운로드·드라이브만
+            val names = runCatching { host.core.files.list(t.id, roots.home).entries.filter { it.isDir }.map { it.name }.toSet() }.getOrDefault(emptySet())
+            val wanted = if (few) listOf("Downloads" to "다운로드", "Desktop" to "데스크톱", "Documents" to "문서") else listOf("Downloads" to "다운로드")
+            val places = buildList {
+                add(Place("홈", roots.home, false))
+                wanted.filter { it.first in names }.forEach { (dir, label) -> add(Place(label, child(roots.home, dir, roots.sep), false)) }
+                roots.roots.forEach { add(Place(it.name, it.path, true)) }
+            }
+            TargetCard(t, roots, places, null)
+        } catch (e: ApiException) {
+            TargetCard(t, null, emptyList(), e.message)
+        }
+    }
+
+    @Composable
+    override fun Content(chrome: NativeChrome) {
+        LaunchedEffect(Unit) { if (cards == null) load() }
+        val c = MoonletTheme.colors
+        val opened = LocalOpenedLink.current
+        FilesFrame(host) {
+            ScreenScaffold(
+                title = "파일", loading = loading, error = error, onBack = chrome.onBack, background = c.bgGrouped,
+                actions = { chrome.onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } } },
+                scrolled = host.listState.firstVisibleItemIndex > 0 || host.listState.firstVisibleItemScrollOffset > 0,
+            ) {
+                val list = cards
+                LazyColumn(
+                    Modifier.fillMaxSize().testTag("files-home"),
+                    state = host.listState,
+                    contentPadding = insetPadding(LocalTopBarInset.current, bottom = LocalBottomBarInset.current + Space.LG + FloatingHeight),
+                    verticalArrangement = Arrangement.spacedBy(Space.MD),
+                ) {
+                    if (list != null) items(list, key = { it.target.id }) { card ->
+                        DeviceCard(card, opened, onPlace = { place ->
+                            host.open(FILES_DIR, dirParams(card.target, place.path, card.roots!!))
+                        }, onBlocked = { sheet = card.target })
+                    }
+                }
+            }
+        }
+        sheet?.let { t ->
+            val close = { sheet = null }
+            BottomSheet(close) {
+                SheetFrame(t.name, close) {
+                    Column(Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
+                        Text(t.detail ?: "이 기기는 지금 열 수 없어요", style = MaterialTheme.typography.bodyLarge, color = c.text)
+                        Text(reasonHint(t.reason, t.os), style = MaterialTheme.typography.bodyMedium, color = c.textMuted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DeviceCard(card: TargetCard, opened: Pair<String, Map<String, String>>?, onPlace: (Place) -> Unit, onBlocked: () -> Unit) {
+    val c = MoonletTheme.colors
+    val t = card.target
+    val os = when (t.os) { "macos" -> "macOS"; "windows" -> "Windows"; else -> null }
+    MoonletCard(Modifier.fillMaxWidth().testTag("device-${t.id}"), variant = CardVariant.ELEVATED) {
+        // 머리 = 기기 이름 + OS. 준비 안 된 기기는 머리만 흐리게(글자는 4.5:1 넘게 — text_muted) + 상태 알약, 누르면 이유
+        Row(
+            Modifier.fillMaxWidth().let { if (!t.ready) it.combinedClickable(onClick = onBlocked) else it }
+                .padding(horizontal = Inset.PAGE, vertical = Space.MD),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(MoonletIcons.Computer, contentDescription = null, tint = if (t.ready) c.accent else c.textMuted, modifier = Modifier.size(20.dp))
+            Column(Modifier.weight(1f).padding(start = Space.SM)) {
+                Text(t.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = if (t.ready) c.text else c.textMuted)
+                os?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted) }
+            }
+            if (!t.ready) StatusIndicator(reasonPill(t.reason), if (t.reason == "offline") "idle" else "blocked")
+        }
+        card.error?.let { Text(it, color = c.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.MD)) }
+        if (card.places.isNotEmpty()) {
+            HorizontalDivider(thickness = 0.5.dp, color = c.line)
+            ListGroup(card.places.map { place ->
+                @Composable {
+                    val selected = opened?.first == FILES_DIR && opened.second["t"] == t.id && opened.second["p"] == place.path
+                    ListRow(place.name, leading = { Icon(if (place.drive) MoonletIcons.Computer else placeIcon(place.name), contentDescription = null, modifier = Modifier.size(24.dp)) },
+                        modifier = (if (selected) Modifier.background(c.accentSoft) else Modifier).testTag("place-${t.id}-${place.name}"),
+                        onClick = { onPlace(place) })
+                }
+            })
+        }
+    }
+}
+
+private fun placeIcon(name: String) = when (name) {
+    "홈" -> MoonletIcons.Home
+    "다운로드" -> MoonletIcons.ArrowDown
+    "문서" -> MoonletIcons.Description
+    else -> MoonletIcons.Folder
+}
+
+// ---- 폴더 ----
+
+/** 폴더 화면 상태(화면 스택과 떼어 둬 시험에서 그대로 그린다). */
+internal open class DirState(val target: String, val targetName: String, val path: String, val sep: String, val root: String?) {
+    var entries by mutableStateOf<List<FileEntry>?>(null)
+    var total by mutableStateOf(0)
+    var truncated by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+    var loading by mutableStateOf(false)
+    val selected = mutableStateListOf<String>()
+    var anchor: String? = null
+    val search = ScreenSearchState()
+    val thumbs = mutableStateMapOf<String, ByteArray?>()
+    open fun load() {}
+    open suspend fun thumb(path: String): ByteArray? = null
+}
+
+private class DirScreen(val host: NativeHost) : NativeScreen,
+    DirState(host.link["t"].orEmpty(), host.link["tn"].orEmpty(), host.link["p"].orEmpty(), host.link["s"] ?: "/", host.link["r"]) {
+
+    override suspend fun thumb(path: String): ByteArray? = runCatching { host.core.files.thumb(target, path) }.getOrNull()
+
+    override fun load() {
+        host.scope.launch {
+            loading = true
+            try {
+                val l = host.core.files.list(target, path)
+                entries = l.entries
+                total = l.total
+                truncated = l.truncated
+                error = null
+            } catch (e: ApiException) {
+                host.apiError(e)
+                error = e.message
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    @Composable
+    override fun Content(chrome: NativeChrome) {
+        LaunchedEffect(Unit) { if (entries == null) load() }
+        LaunchedEffect(Unit) { host.core.fileTransfers.changed.collect { (t, d) -> if (t == target && d == path) load() } }
+        val c = MoonletTheme.colors
+        val prefs = FILES_PREFS
+        val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
+        var viewSheet by remember { mutableStateOf(false) }
+        var addSheet by remember { mutableStateOf(false) }
+        var menuFor by remember { mutableStateOf<FileEntry?>(null) }
+        var selMenu by remember { mutableStateOf(false) }
+        var renaming by remember { mutableStateOf<FileEntry?>(null) }
+        var mkdir by remember { mutableStateOf(false) }
+        var trashing by remember { mutableStateOf<List<FileEntry>?>(null) }
+        val shown = remember(entries, prefs.sort, prefs.desc, prefs.hidden, search.query) { prefs.arrange(entries.orEmpty(), search.query) }
+        val byPath = remember(entries) { entries.orEmpty().associateBy { it.path } }
+        val chosen = selected.mapNotNull { byPath[it] }
+        val wide = LocalTopBar.current == null
+        val name = path.trimEnd(sep.first()).substringAfterLast(sep.first()).ifEmpty { path }
+        val transfers = host.core.fileTransfers
+        val conflict = remember { mutableStateOf<ConflictAsk?>(null) }
+        val picker = rememberImagePicker(max = 50, anyFile = true) { picked ->
+            transfers.upload(target, targetName, path, picked.map { it.source() }) { file, rest ->
+                val ask = ConflictAsk(file, rest)
+                conflict.value = ask
+                ask.answer.await().also { conflict.value = null }
+            }
+        }
+        // 처음 폴더 화면을 열 때 한 번만(UX 2-5)
+        LaunchedEffect(Unit) {
+            if (!prefs.hintShown) {
+                prefs.hintShown()
+                snackbar.showSnackbar("길게 누르면 여러 개를 고를 수 있어요", withDismissAction = true)
+            }
+        }
+        fun open(e: FileEntry) {
+            if (e.isDir) host.push(FILES_DIR, mapOf("t" to target, "tn" to targetName, "p" to e.path, "s" to sep, "r" to (root ?: sep)))
+            else host.push(FILES_VIEW, mapOf("t" to target, "tn" to targetName, "p" to e.path, "s" to sep))
+        }
+        fun tap(e: FileEntry, toggle: Boolean = false, range: Boolean = false) {
+            when {
+                range && anchor != null -> {
+                    val keys = shown.map { it.path }
+                    val a = keys.indexOf(anchor)
+                    val b = keys.indexOf(e.path)
+                    if (a >= 0 && b >= 0) keys.subList(minOf(a, b), maxOf(a, b) + 1).forEach { if (it !in selected) selected += it }
+                }
+                toggle || selected.isNotEmpty() -> { if (e.path in selected) selected -= e.path else selected += e.path; anchor = e.path }
+                else -> open(e)
+            }
+        }
+        val body: @Composable () -> Unit = {
+            FolderBody(this, host.listState, shown, wide, prefs, onTap = ::tap, onLong = { e -> if (e.path !in selected) selected += e.path; anchor = e.path },
+                onMenu = { menuFor = it }, menuFor = menuFor, closeMenu = { menuFor = null },
+                download = { transfers.download(target, targetName, it) }, rename = { renaming = it }, trash = { trashing = listOf(it) },
+                onPath = { p -> host.push(FILES_DIR, mapOf("t" to target, "tn" to targetName, "p" to p, "s" to sep, "r" to (root ?: sep))) },
+                onAdd = { addSheet = true })
+        }
+        FilesFrame(host) {
+            if (selected.isNotEmpty()) SelectionScaffold(selected.size, onClear = { selected.clear() }, actions = {
+                IconButton(onClick = { chosen.filter { !it.isDir }.forEach { transfers.download(target, targetName, it) }; selected.clear() },
+                    modifier = Modifier.testTag("sel-download")) { Icon(MoonletIcons.ArrowDown, contentDescription = "받기") }
+                Box {
+                    IconButton(onClick = { selMenu = true }, modifier = Modifier.testTag("sel-menu")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기") }
+                    MoonletDropdownMenu(selMenu, onDismissRequest = { selMenu = false }) {
+                        DropdownMenuItem(text = { Text("이름 바꾸기") }, enabled = chosen.size == 1, onClick = { selMenu = false; renaming = chosen.firstOrNull() })
+                        DropdownMenuItem(text = { Text("모두 선택") }, onClick = { selMenu = false; shown.forEach { if (it.path !in selected) selected += it.path } })
+                        DropdownMenuItem(text = { Text("휴지통으로") }, onClick = { selMenu = false; trashing = chosen })
+                    }
+                }
+            }, content = body)
+            else ScreenScaffold(
+                title = name, loading = loading, error = error, onBack = chrome.onBack ?: chrome.onClose,
+                actions = { IconButton(onClick = { viewSheet = true }, modifier = Modifier.testTag("dir-menu")) { Icon(MoonletIcons.MoreVert, contentDescription = "보기") } },
+                scrolled = host.listState.firstVisibleItemIndex > 0,
+                content = body,
+            )
+        }
+        if (viewSheet) ViewSheet(prefs) { viewSheet = false }
+        if (addSheet) {
+            val close = { addSheet = false }
+            BottomSheet(close) {
+                SheetFrame("$name 에 더하기", close) {
+                    Column(Modifier.padding(bottom = Space.LG)) {
+                        if (picker != null) ListRow("파일 올리기(여러 개)", leading = { Icon(MoonletIcons.ArrowUp, contentDescription = null) },
+                            modifier = Modifier.testTag("add-upload"), onClick = { close(); picker() })
+                        ListRow("새 폴더", leading = { Icon(MoonletIcons.Folder, contentDescription = null) }, modifier = Modifier.testTag("add-folder"),
+                            onClick = { close(); mkdir = true })
+                    }
+                }
+            }
+        }
+        renaming?.let { e ->
+            NameDialog("이름 바꾸기", e.name, onDismiss = { renaming = null }) { new ->
+                renaming = null
+                host.scope.launch {
+                    try { host.core.files.rename(target, e.path, new); selected.clear(); load() }
+                    catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
+                }
+            }
+        }
+        if (mkdir) NameDialog("새 폴더", "새 폴더", onDismiss = { mkdir = false }) { new ->
+            mkdir = false
+            host.scope.launch {
+                try { host.core.files.mkdir(target, child(path, new, sep)); load() }
+                catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
+            }
+        }
+        trashing?.let { list ->
+            AlertDialog(
+                onDismissRequest = { trashing = null },
+                text = { Text("${list.size}개를 휴지통으로 옮길까요?") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        trashing = null
+                        host.scope.launch {
+                            try {
+                                val r = host.core.files.trash(target, list.map { it.path })
+                                selected.clear()
+                                load()
+                                r.failed.firstOrNull()?.let { snackbar.showSnackbar(it.message, withDismissAction = true) }
+                            } catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
+                        }
+                    }, Modifier.testTag("trash-confirm")) { Text("휴지통으로") }
+                },
+                dismissButton = { TextButton(onClick = { trashing = null }) { Text("취소") } },
+            )
+        }
+        conflict.value?.let { ConflictSheet(it) }
+    }
+}
+
+/** 같은 이름 충돌 물음(UX 2-8). 남은 파일 수 [rest]가 있으면 "남은 N개도 같게". */
+private class ConflictAsk(val name: String, val rest: Int) {
+    val answer = CompletableDeferred<Pair<Conflict, Boolean>>()
+}
+
+@Composable
+private fun ConflictSheet(ask: ConflictAsk) {
+    val c = MoonletTheme.colors
+    var all by remember { mutableStateOf(false) }
+    val pick = { k: Conflict -> ask.answer.complete(k to all); Unit }
+    BottomSheet({ pick(Conflict.SKIP) }) {
+        SheetFrame("같은 이름이 있어요: ${ask.name}", { pick(Conflict.SKIP) }) {
+            Column(Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
+                MoonletButton("둘 다 두기(이름 바꿈)", { pick(Conflict.RENAME) }, Modifier.fillMaxWidth().testTag("conflict-rename"))
+                MoonletButton("바꾸기 — 있던 파일은 휴지통", { pick(Conflict.REPLACE) }, Modifier.fillMaxWidth().testTag("conflict-replace"), variant = ButtonVariant.OUTLINED)
+                MoonletButton("건너뛰기", { pick(Conflict.SKIP) }, Modifier.fillMaxWidth(), variant = ButtonVariant.TEXT)
+                if (ask.rest > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(all, { all = it })
+                    Text("남은 ${ask.rest}개도 같게", color = c.text, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun FolderBody(
+    s: DirState,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    shown: List<FileEntry>,
+    wide: Boolean,
+    prefs: FileViewPrefs,
+    onTap: (FileEntry, Boolean, Boolean) -> Unit,
+    onLong: (FileEntry) -> Unit,
+    onMenu: (FileEntry) -> Unit,
+    menuFor: FileEntry?,
+    closeMenu: () -> Unit,
+    download: (FileEntry) -> Unit,
+    rename: (FileEntry) -> Unit,
+    trash: (FileEntry) -> Unit,
+    onPath: (String) -> Unit,
+    onAdd: () -> Unit,
+) {
+    val c = MoonletTheme.colors
+    val barInset = LocalBottomBarInset.current
+    val top = LocalTopBarInset.current
+    val bottom = barInset + Space.LG + FloatingHeight + Space.LG
+    val parts = pathParts(s.targetName, s.path, s.sep, s.root)
+    // 줄: 우클릭(데스크톱)은 메뉴, ⌘/Ctrl 클릭은 하나 더 고르기, Shift 클릭은 범위 — 그 밖은 열기(선택 중이면 고르기)
+    fun Modifier.pointer(e: FileEntry) = pointerInput(e.path) {
+        awaitPointerEventScope {
+            while (true) {
+                val ev = awaitPointerEvent()
+                if (ev.type != PointerEventType.Press) continue
+                val m = ev.keyboardModifiers
+                when {
+                    ev.buttons.isSecondaryPressed -> { onMenu(e); ev.changes.forEach { it.consume() } }
+                    m.isCtrlPressed || m.isMetaPressed -> { onTap(e, true, false); ev.changes.forEach { it.consume() } }
+                    m.isShiftPressed -> { onTap(e, false, true); ev.changes.forEach { it.consume() } }
+                }
+            }
+        }
+    }
+    @Composable
+    fun ContextMenu(e: FileEntry) {
+        MoonletDropdownMenu(menuFor?.path == e.path, onDismissRequest = closeMenu) {
+            if (!e.isDir) DropdownMenuItem(text = { Text("받기") }, onClick = { closeMenu(); download(e) })
+            DropdownMenuItem(text = { Text("이름 바꾸기") }, onClick = { closeMenu(); rename(e) })
+            DropdownMenuItem(text = { Text("휴지통으로") }, onClick = { closeMenu(); trash(e) })
+        }
+    }
+    @Composable
+    fun Picture(e: FileEntry, size: Dp) {
+        if (e.isImage) {
+            val bytes by produceState(s.thumbs[e.path], e.path) {
+                if (!s.thumbs.containsKey(e.path)) {
+                    s.thumbs[e.path] = null
+                    value = s.thumb(e.path)
+                    s.thumbs[e.path] = value
+                }
+            }
+            if (bytes != null) {
+                AsyncImage(bytes, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size).clip(RoundedCornerShape(if (size > 48.dp) 12.dp else 6.dp)))
+                return
+            }
+        }
+        Icon(e.icon(), contentDescription = null, tint = if (e.isDir) c.accent else c.textMuted, modifier = Modifier.size(if (size > 48.dp) 40.dp else 24.dp))
+    }
+    val headItems: @Composable () -> Unit = {
+        PathBar(parts, onPath, Modifier.padding(horizontal = Inset.PAGE - 6.dp))
+        if (wide && !prefs.grid) FileColumns(prefs.sort, prefs.desc, prefs::sortBy)
+    }
+    Box(Modifier.fillMaxSize().bleed(ScreenSide)) {
+        val list = s.entries
+        when {
+            list == null && s.error == null -> {}
+            s.error != null && list == null -> Column(Modifier.padding(insetPadding(top)).padding(Inset.PAGE)) {
+                EmptyState(s.error.orEmpty(), icon = MoonletIcons.Warning, error = true, button = { MoonletButton("다시", { s.load() }, variant = ButtonVariant.TONAL) })
+            }
+            prefs.grid -> LazyVerticalGrid(
+                GridCells.Adaptive(FileTileSize), Modifier.fillMaxSize().padding(horizontal = Inset.PAGE).testTag("files-grid"),
+                contentPadding = insetPadding(top, bottom = bottom),
+                horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalArrangement = Arrangement.spacedBy(Space.MD),
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }) { Column { headItems() } }
+                if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("빈 폴더예요", icon = MoonletIcons.Folder) }
+                items(shown, key = { it.path }) { e ->
+                    Box {
+                        FileTile(e.name, e.path in s.selected, onClick = { onTap(e, false, false) }, onLongClick = { onLong(e) },
+                            modifier = Modifier.pointer(e).testTag("tile-${e.name}")) { Picture(e, FileTileSize) }
+                        ContextMenu(e)
+                    }
+                }
+                if (s.truncated) item(span = { GridItemSpan(maxLineSpan) }) { TruncatedNote(s.total) }
+            }
+            else -> LazyColumn(
+                Modifier.fillMaxSize().testTag("files-list"),
+                state = listState,
+                contentPadding = insetPadding(top, bottom = bottom),
+            ) {
+                item(key = "#head") { Column { headItems() } }
+                if (shown.isEmpty()) item(key = "#empty") { Box(Modifier.padding(Inset.PAGE)) { EmptyState(if (s.search.query.isBlank()) "빈 폴더예요" else "‘${s.search.query.trim()}’에 맞는 것이 없어요", icon = MoonletIcons.Folder) } }
+                items(shown, key = { it.path }) { e ->
+                    val on = e.path in s.selected
+                    Box {
+                        Column {
+                            ListRow(
+                                e.name,
+                                supporting = if (wide) null else e.supporting(),
+                                // 고른 줄은 앞 아이콘 자리에 키 컬러 체크(바탕 accentSoft만으론 3:1이 안 남, 격자 FileTile과 같은 표시)
+                                leading = {
+                                    if (on) Box(Modifier.size(if (e.isImage) 40.dp else 24.dp), contentAlignment = Alignment.Center) {
+                                        Box(Modifier.size(24.dp).clip(RoundedCornerShape(12.dp)).background(c.accentFill), contentAlignment = Alignment.Center) {
+                                            Icon(MoonletIcons.Check, contentDescription = "선택됨", tint = c.onAccent, modifier = Modifier.size(16.dp))
+                                        }
+                                    } else Picture(e, if (e.isImage) 40.dp else 24.dp)
+                                },
+                                trailing = if (wide) ({
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(stampText(e.mtime), color = c.textMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(FileColumnDate))
+                                        Text(if (e.isDir) "" else sizeText(e.size), color = c.textMuted, style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.width(FileColumnSize), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                                    }
+                                }) else null,
+                                modifier = Modifier.background(if (on) c.accentSoft else c.bg.copy(alpha = 0f)).pointer(e)
+                                    .combinedClickable(onClick = { onTap(e, false, false) }, onLongClick = { onLong(e) }).testTag("row-${e.name}"),
+                            )
+                            HorizontalDivider(Modifier.padding(start = Inset.PAGE), thickness = 0.5.dp, color = c.line)
+                        }
+                        ContextMenu(e)
+                    }
+                }
+                if (s.truncated) item(key = "#more") { TruncatedNote(s.total) }
+            }
+        }
+        // 🔍 왼쪽 아래 거르기 · [+] 오른쪽 아래(UX 2-3)
+        ScreenSearch(SEARCH_SPEC, s.search, Modifier.align(Alignment.BottomStart).padding(horizontal = Inset.PAGE).padding(bottom = searchBottom(barInset)))
+        if (!s.search.open) FloatingAction("", onAdd, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset)).testTag("files-add"), icon = MoonletIcons.Add)
+    }
+}
+
+@Composable
+private fun TruncatedNote(total: Int) =
+    Text("5000개까지만 보여요(전체 ${total}개)", color = MoonletTheme.colors.textMuted, style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(Inset.PAGE).testTag("truncated"))
+
+private val SEARCH_SPEC = JsonObject(mapOf("placeholder" to JsonPrimitive("이 폴더에서 이름 거르기")))
+
+@Composable
+private fun ViewSheet(prefs: FileViewPrefs, close: () -> Unit) {
+    val c = MoonletTheme.colors
+    BottomSheet(close) {
+        SheetFrame("보기", close) {
+            Column(Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.LG), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+                Segmented(listOf("list" to "목록", "grid" to "격자"), if (prefs.grid) "grid" else "list", onSelect = { prefs.grid(it == "grid") },
+                    modifier = Modifier.fillMaxWidth().testTag("view-mode"))
+                Text("정렬", color = c.textMuted, style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                    listOf(SORT_NAME to "이름", SORT_SIZE to "크기", SORT_MTIME to "수정일").forEach { (k, label) ->
+                        val on = prefs.sort == k
+                        MoonletChip(on, { prefs.sortBy(k) }, if (on) "$label ${if (prefs.desc) "▼" else "▲"}" else label, Modifier.testTag("sort-$k"))
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("숨김 파일 보이기", color = c.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    MoonletSwitch(prefs.hidden, { prefs.hidden(it) }, Modifier.testTag("show-hidden"))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
+    var value by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(value, { value = it }, singleLine = true, modifier = Modifier.testTag("name-field")) },
+        confirmButton = { TextButton(onClick = { if (value.isNotBlank()) onOk(value.trim()) }, Modifier.testTag("name-ok")) { Text("확인") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+// ---- 미리보기 ----
+
+private class ViewScreen(private val host: NativeHost) : NativeScreen {
+    val target = host.link["t"].orEmpty()
+    val targetName = host.link["tn"].orEmpty()
+    val path = host.link["p"].orEmpty()
+    val sep = host.link["s"] ?: "/"
+    var entry by mutableStateOf<FileEntry?>(null)
+    var text by mutableStateOf<FileText?>(null)
+    var thumb by mutableStateOf<ByteArray?>(null)
+    var error by mutableStateOf<String?>(null)
+
+    fun load() {
+        host.scope.launch {
+            try {
+                val e = host.core.files.stat(target, path)
+                entry = e
+                when {
+                    e.isImage -> thumb = runCatching { host.core.files.thumb(target, path) }.getOrNull()
+                    e.isText -> text = runCatching { host.core.files.text(target, path) }.getOrNull()
+                }
+            } catch (x: ApiException) {
+                host.apiError(x)
+                error = x.message
+            }
+        }
+    }
+
+    @Composable
+    override fun Content(chrome: NativeChrome) {
+        LaunchedEffect(Unit) { if (entry == null) load() }
+        val c = MoonletTheme.colors
+        var menu by remember { mutableStateOf(false) }
+        var renaming by remember { mutableStateOf(false) }
+        var trashing by remember { mutableStateOf(false) }
+        val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
+        val name = entry?.name ?: path.substringAfterLast(sep.first())
+        FilesFrame(host) {
+            ScreenScaffold(
+                title = name, loading = entry == null && error == null, error = error, onBack = chrome.onBack ?: chrome.onClose,
+                actions = {
+                    Box {
+                        IconButton(onClick = { menu = true }, modifier = Modifier.testTag("view-menu")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기") }
+                        MoonletDropdownMenu(menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("이름 바꾸기") }, onClick = { menu = false; renaming = true })
+                            DropdownMenuItem(text = { Text("휴지통으로") }, onClick = { menu = false; trashing = true })
+                        }
+                    }
+                },
+            ) {
+                val e = entry
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(insetPadding(LocalTopBarInset.current,
+                    bottom = LocalBottomBarInset.current + Space.LG)), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+                    if (e != null) {
+                        val t = text
+                        val img = thumb
+                        when {
+                            img != null -> AsyncImage(img, contentDescription = e.name, contentScale = ContentScale.FillWidth,
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).testTag("preview-image"))
+                            t != null -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.surface).padding(Space.MD)) {
+                                SelectionContainer {
+                                    Text(t.text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = c.text,
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()).testTag("preview-text"))
+                                }
+                                if (t.truncated) Text("앞 64KB만 보여요", color = c.textMuted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = Space.SM))
+                            }
+                            else -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                                Icon(e.icon(), contentDescription = null, tint = c.textMuted, modifier = Modifier.size(72.dp))
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+                            Info("크기", sizeText(e.size))
+                            Info("수정일", stampText(e.mtime))
+                            Info("경로", "$targetName · ${e.path}")
+                        }
+                        MoonletButton("받기", { host.core.fileTransfers.download(target, targetName, e) }, Modifier.fillMaxWidth().testTag("preview-download"),
+                            icon = MoonletIcons.ArrowDown)
+                    }
+                }
+            }
+        }
+        if (renaming) NameDialog("이름 바꾸기", name, onDismiss = { renaming = false }) { new ->
+            renaming = false
+            host.scope.launch {
+                try { entry = host.core.files.rename(target, path, new); host.toast("이름을 바꿨어요") }
+                catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
+            }
+        }
+        if (trashing) AlertDialog(
+            onDismissRequest = { trashing = false },
+            text = { Text("1개를 휴지통으로 옮길까요?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    trashing = false
+                    host.scope.launch {
+                        try {
+                            val r = host.core.files.trash(target, listOf(path))
+                            r.failed.firstOrNull()?.let { snackbar.showSnackbar(it.message, withDismissAction = true) } ?: run { host.toast("휴지통으로 옮겼어요"); host.leave() }
+                        } catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
+                    }
+                }) { Text("휴지통으로") }
+            },
+            dismissButton = { TextButton(onClick = { trashing = false }) { Text("취소") } },
+        )
+    }
+}
+
+@Composable
+private fun Info(label: String, value: String) {
+    val c = MoonletTheme.colors
+    Row {
+        Text(label, color = c.textMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(64.dp))
+        Text(value, color = c.text, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+// ---- 공통: 전송 띠 ----
+
+/** 파일 화면 공통 틀 — 받기 링크를 브라우저로 열고, 아래에 전송 띠(TransferDock)를 띄운다. */
+@Composable
+private fun FilesFrame(host: NativeHost, content: @Composable () -> Unit) {
+    val uri = LocalUriHandler.current
+    val transfers = host.core.fileTransfers
+    LaunchedEffect(Unit) { transfers.opens.collect { runCatching { uri.openUri(it) } } }
+    Box(Modifier.fillMaxSize()) {
+        content()
+        Dock(host, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+@Composable
+private fun BoxScope.Dock(host: NativeHost, modifier: Modifier) {
+    val transfers = host.core.fileTransfers
+    val items by transfers.items.collectAsState()
+    var sheet by remember { mutableStateOf(false) }
+    if (items.isEmpty()) return
+    val active = items.filter { !it.ended }
+    val ups = items.filter { it.up }
+    val doneUps = ups.count { it.phase == "done" }
+    LaunchedEffect(active.isEmpty(), items.size) {
+        if (active.isEmpty() && items.none { it.phase == "failed" }) { delay(3_000); transfers.clearEnded() }
+    }
+    val total = active.sumOf { it.size }.coerceAtLeast(1)
+    val sent = active.sumOf { if (it.toDevice && it.phase == "delivering") (it.sent + it.delivered) / 2 else it.sent }
+    val label = when {
+        active.any { it.up } -> "⬆ 올리는 중 ${ups.count { it.ended } + 1}/${ups.size} · ${sent * 100 / total}%"
+        active.isNotEmpty() -> if (active.any { it.phase == "preparing" && it.target != SERVER_TARGET }) "⬇ 받기 준비 중 · ${sent * 100 / total}%" else "⬇ 받는 중"
+        items.any { it.phase == "failed" } -> "실패한 전송이 있어요 — 눌러서 보기"
+        ups.isNotEmpty() -> "✓ ${doneUps}개 올렸어요"
+        else -> "✓ 받기 링크를 열었어요"
+    }
+    TransferDock(label, if (active.isEmpty()) null else sent.toFloat() / total, { sheet = true },
+        modifier.padding(horizontal = Inset.PAGE).padding(bottom = LocalBottomBarInset.current + Space.SM + FloatingHeight + Space.SM))
+    if (sheet) {
+        val close = { sheet = false }
+        BottomSheet(close) {
+            SheetFrame("전송", close) {
+                Column(Modifier.padding(bottom = Space.LG)) {
+                    items.forEach { TransferRow(it) { transfers.retry(it.key) } }
+                    if (active.isNotEmpty()) TextButton(onClick = { transfers.cancelAll() }, Modifier.padding(horizontal = Inset.PAGE).testTag("cancel-all")) { Text("모두 취소") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TransferRow(item: TransferItem, retry: () -> Unit) {
+    val c = MoonletTheme.colors
+    val pct = { n: Long -> if (item.size <= 0) 100 else (n * 100 / item.size).toInt() }
+    val detail = when (item.phase) {
+        "failed" -> "${item.detail ?: "실패"} — 눌러서 이어 올리기".takeIf { item.up } ?: item.detail ?: "실패"
+        "canceled" -> item.detail ?: "취소됨"
+        "done" -> if (item.up) "다 올렸어요" else "받기 링크를 열었어요"
+        "preparing" -> if (item.target != SERVER_TARGET) "준비 중 · ${item.targetName}에서 맥미니까지 ${pct(item.sent)}%" else "준비 중"
+        else -> if (item.toDevice) "맥미니까지 ${pct(item.sent)}% → ${item.targetName}까지 ${pct(item.delivered)}%" else "${pct(item.sent)}%"
+    }
+    Column(Modifier.fillMaxWidth().let { if (item.phase == "failed" && item.up) it.combinedClickable(onClick = retry) else it }
+        .padding(horizontal = Inset.PAGE, vertical = Space.SM).testTag("transfer-${item.key}")) {
+        Text(item.name, color = c.text, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+        Text(detail, color = if (item.phase == "failed") c.danger else c.textMuted, style = MaterialTheme.typography.bodySmall)
+        if (!item.ended) LinearProgressIndicator(
+            progress = { (if (item.toDevice && item.phase == "delivering") (item.sent + item.delivered) / 2f else item.sent.toFloat()) / item.size.coerceAtLeast(1) },
+            modifier = Modifier.fillMaxWidth().padding(top = Space.XS).height(3.dp), color = c.accent, trackColor = c.track,
+        )
+    }
+}
+
+/** 고른 파일 → 올릴 원본. 끊겨 앞으로 되돌아가면 처음부터 다시 열어 건너뛴다(고르기 창 내용은 앞에서부터만 읽힌다). */
+private fun PickedImage.source(): UploadSource {
+    var chunks = open()
+    var at = 0L
+    val lock = kotlinx.coroutines.sync.Mutex()
+    return UploadSource(name, size ?: bytes().size.toLong()) { offset, max ->
+        lock.withLockSafe {
+            withContext(Dispatchers.Default) {
+                if (offset < at) { chunks.close(); chunks = open(); at = 0 }
+                while (at < offset) { val skip = chunks.next(minOf(max.toLong(), offset - at).toInt()) ?: break; at += skip.size }
+                val bytes = chunks.next(max) ?: ByteArray(0)
+                at += bytes.size
+                bytes
+            }
+        }
+    }
+}
+
+private suspend fun <T> kotlinx.coroutines.sync.Mutex.withLockSafe(block: suspend () -> T): T {
+    lock()
+    try { return block() } finally { unlock() }
+}
