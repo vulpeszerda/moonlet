@@ -19,6 +19,7 @@ from .files import FilesError, Transfers, tmp_dir_for
 from .files_local import LocalFiles
 from .files_remote import RemoteFiles
 from .messaging import Messenger
+from .news.scheduler import NewsScheduler
 from .notices import NoticeBoard
 from .push import FcmPushSender, NullPushSender, PushLane, PushSender
 from .rc import RemoteControl
@@ -94,6 +95,9 @@ def create_app(
         app.state.usage.start()
         usage_rollup = UsageRollup(settings, db)
         usage_rollup.start()
+        news = NewsScheduler(settings, db) if settings.news_watch else None
+        if news:
+            news.start()
         app.state.hub = ConnectionHub()
         app.state.messenger = Messenger(db, app.state.hub, push, settings.ws_ack_timeout_seconds)
         app.state.claude_login = ClaudeLoginManager(
@@ -154,6 +158,8 @@ def create_app(
         if isinstance(push, FcmPushSender):
             await push.aclose()
         await usage_rollup.close()
+        if news:
+            await news.close()
         app.state.usage.stop()
         db.engine.dispose()
 

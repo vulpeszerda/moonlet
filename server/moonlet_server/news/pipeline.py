@@ -1,0 +1,487 @@
+"""브리핑 회차 하나(설계 LEADER-987 2절 1~7단계).
+
+1 수집(규칙) → 2 같은 사건 묶기·관점 점수(AI, 관점마다 1번 병렬) → 3 객관 신호 보정(규칙) → 4 본문·og:image(규칙)
+→ 5 최종 순위(AI 1번) → 6 카드 글(AI, 새·업데이트 이슈만) → 7 스냅샷 저장.
+
+- AI가 한 번이라도 실패하면(구독 한도 포함) 회차는 `failed`로 남고 스냅샷을 쓰지 않는다 — 화면은 지난 스냅샷을 보인다.
+  2단계를 못 거친 기사는 `scored_at`이 비어 다음 회차가 다시 본다.
+- DB 쓰기는 이 스레드에서만 한다. 바깥 접속·AI 호출만 스레드 여럿으로 나란히 돈다.
+"""
+
+import json
+import logging
+import time
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
+
+from .ai import AiError
+from .fetch import FeedItem, clean_url, extract_page, google_news_title, is_ai_related, parse_anthropic, parse_feed
+from .models import NewsArticle, NewsIssue, NewsRun, NewsRunItem, NewsUserIssue
+
+log = logging.getLogger(__name__)
+
+BODY_OK = 200  # 이 글자 수 넘게 뽑혔으면 본문을 얻은 것
+CLUSTER_MAX_ARTICLES = 150
+CLUSTER_MAX_OPEN = 80
+WRITE_BATCH = 8
+BODY_KEEP_DAYS = 14
+RUN_KEEP_DAYS = 30
+
+SYSTEM = ("너는 한국 가족이 보는 뉴스 브리핑의 편집자다. 받은 JSON의 task대로 판단하고, 설명 없이 reply_shape와 같은 모양의 "
+          "JSON 하나만 답한다(reply_shape로 감싸지 않는다). 모든 사람용 글은 자연스러운 한국어로 쓴다.")
+
+
+def _unwrap(answer, key: str) -> list:
+    """답에서 key 목록을 꺼낸다. 모델이 지시 칸 이름으로 한 겹 감싸 보내도(실측: {"answer": {"groups": …}}) 받는다."""
+    for _ in range(2):
+        if not isinstance(answer, dict):
+            return []
+        if isinstance(answer.get(key), list):
+            return answer[key]
+        inner = [v for v in answer.values() if isinstance(v, dict)]
+        answer = inner[0] if len(answer) == 1 and inner else None
+    return []
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+
+
+def _clamp(v, lo, hi, default=0.0) -> float:
+    try:
+        return max(lo, min(hi, float(v)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _int(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def representative(articles: list[NewsArticle], trust: dict[str, float]) -> NewsArticle | None:
+    """대표 기사 — 본문을 얻은 기사 먼저(구글 뉴스 경유는 본문을 못 뽑는다, 설계 6절), 그다음 신뢰도·이미지·최신."""
+    usable = [a for a in articles if not a.signal_only] or articles
+    if not usable:
+        return None
+    return max(usable, key=lambda a: (len(a.body or "") >= BODY_OK, trust.get(a.source, 0.0), bool(a.image_url),
+                                      a.published_at or a.fetched_at))
+
+
+class Pipeline:
+    def __init__(self, db, cfg: dict, fetcher, ai, now: datetime | None = None):
+        self.db = db
+        self.cfg = cfg
+        self.fetcher = fetcher
+        self.ai = ai
+        self.now = now or utcnow()
+        self.sources = {s["id"]: s for s in cfg["sources"]}
+        self.trust = {s["id"]: _clamp(s.get("trust", 0), -0.5, 0.5) for s in cfg["sources"]}
+        self.stats: dict = {}
+        self.source_info: dict = {}
+        self.touched: dict[int, str] = {}  # 이 회차에 생기거나 진전된 이슈 → new · update
+
+    # ---- 회차 ----
+
+    def run(self, slot_at: datetime) -> NewsRun | None:
+        """slot_at 회차를 한 번 돈다. 이미 그 회차 기록이 있으면(다른 실행이 했음) None."""
+        with self.db.open() as s:
+            run = NewsRun(slot_at=slot_at, started_at=utcnow(), status="running")
+            s.add(run)
+            try:
+                s.commit()
+            except IntegrityError:
+                return None
+            run_id = run.id
+        t0 = time.monotonic()
+        status, error, kind = "ok", None, None
+        try:
+            with self.db.open() as s:
+                self.collect(s)
+                s.commit()  # 받은 기사는 남긴다 — 뒤 단계가 실패해도 다음 회차가 scored_at 빈 기사를 다시 본다(ETag 304여도)
+                self.cluster(s)
+                chosen = self.adjust(s)
+                self.pages(s, chosen)
+                ranked = self.rank(s, chosen)
+                self.write(s, ranked)
+                self.snapshot(s, run_id, ranked)
+                self.cleanup(s)
+                s.commit()
+        except AiError as e:
+            status, error, kind = "failed", str(e), e.kind
+            log.warning("브리핑 회차 %s 실패(%s): %s", slot_at, kind, e)
+        except Exception as e:  # 회차 하나가 서버를 멈추지 않게
+            status, error, kind = "failed", f"{type(e).__name__}: {e}", "bug"
+            log.exception("브리핑 회차 %s 실패", slot_at)
+        tally = getattr(self.ai, "tally", None)
+        with self.db.open() as s:
+            run = s.get(NewsRun, run_id)
+            run.status, run.error, run.error_kind = status, error, kind
+            run.finished_at = utcnow()
+            run.sources = self.source_info
+            run.stats = {**self.stats, "seconds": round(time.monotonic() - t0, 1)}
+            if tally is not None:
+                run.ai_calls, run.input_tokens, run.output_tokens = tally.calls, tally.input_tokens, tally.output_tokens
+                run.usage = tally.as_dict()
+            s.commit()
+            s.refresh(run)
+            s.expunge(run)
+        save = getattr(self.fetcher, "save", None)
+        if save:
+            save()
+        return run
+
+    # ---- 1 수집 ----
+
+    def _fetch_source(self, src: dict) -> tuple[list[FeedItem], dict]:
+        t0 = time.monotonic()
+        info = {"name": src["name"], "ok": False, "items": 0, "new": 0}
+        try:
+            r = self.fetcher.get(src["url"], conditional=True)
+            if r.status == 304:
+                info.update(ok=True, not_modified=True)
+                return [], info
+            if r.status >= 400:
+                raise RuntimeError(f"HTTP {r.status}")
+            items = parse_anthropic(r.content, src["url"]) if src.get("kind") == "anthropic" else parse_feed(r.content, r.url)
+            if src.get("filter") == "ai":
+                items = [i for i in items if is_ai_related(i)]
+            if src.get("signal_only"):
+                for i in items:
+                    i.title = google_news_title(i.title)[0]
+                    i.summary = ""
+            info.update(ok=True, items=len(items))
+            return items, info
+        except Exception as e:
+            info["error"] = f"{type(e).__name__}: {e}"[:300]
+            return [], info
+        finally:
+            info["ms"] = int((time.monotonic() - t0) * 1000)
+
+    def _previous_sources(self, s) -> dict:
+        prev = s.scalar(select(NewsRun.sources).where(NewsRun.status != "running", NewsRun.sources.is_not(None))
+                        .order_by(NewsRun.slot_at.desc()).limit(1))
+        return prev or {}
+
+    def collect(self, s) -> None:
+        enabled = [src for src in self.cfg["sources"] if src.get("enabled", True)]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(self._fetch_source, enabled))
+        prev = self._previous_sources(s)
+        stale = self.now - timedelta(hours=self.cfg["open_hours"])
+        cap = int(self.cfg.get("per_source_max", 30))
+        seen_urls: set[str] = set()
+        for src, (items, info) in zip(enabled, results):
+            streak = int((prev.get(src["id"]) or {}).get("fail_streak", 0))
+            info["fail_streak"] = 0 if info["ok"] else streak + 1
+            if info["fail_streak"] > 3:
+                info["warn"] = f"{info['fail_streak']}회차 이어 실패"
+            fresh = [i for i in items if i.published is None or i.published >= stale]
+            fresh.sort(key=lambda i: i.published or self.now, reverse=True)
+            urls = {}
+            for i in fresh[:cap]:
+                u = clean_url(i.url)
+                if u not in seen_urls:
+                    urls[u] = i
+            known = set(s.scalars(select(NewsArticle.url).where(NewsArticle.url.in_(list(urls))))) if urls else set()
+            for u, i in urls.items():
+                if u in known:
+                    continue
+                seen_urls.add(u)
+                s.add(NewsArticle(url=u[:2048], source=src["id"], perspective=src["perspective"], title=i.title[:1024],
+                                  summary=i.summary or None, published_at=i.published, fetched_at=self.now,
+                                  image_url=(i.image or None) and i.image[:2048], signal_only=bool(src.get("signal_only"))))
+                info["new"] += 1
+            self.source_info[src["id"]] = info
+        s.flush()
+        self.stats["collected"] = sum(i["new"] for i in self.source_info.values())
+        self.stats["sources_failed"] = sorted(k for k, v in self.source_info.items() if not v["ok"])
+
+    # ---- 2 같은 사건 묶기 + 관점 점수 ----
+
+    def _cluster_prompt(self, perspective: str, articles: list[NewsArticle], issues: list[NewsIssue]) -> str:
+        p = self.cfg["perspectives"][perspective]
+        return json.dumps({
+            "task": (f"'{p['label']}' 관점의 뉴스 편집. 새 기사들을 같은 사건끼리 묶고, 열린 이슈와 같은 사건이면 그 이슈 id에 붙여라. "
+                     "묶음마다 이 관점에서의 중요도를 아래 기준(anchor)으로 0~10점 매겨라. 이 관점과 무관하거나 제외 주제면 0점. "
+                     "기존 이슈에 붙인 묶음은 그 이슈에 의미 있는 새 진전인지(progress)와 바뀐 점 한 줄(change, 한국어)을 적어라. "
+                     "모든 기사 id는 정확히 한 묶음에만 넣어라."),
+            "anchor": p["anchor"],
+            "excluded_topics": self.cfg.get("excluded_topics", []),
+            "open_issues": [{"id": i.id, "title": i.title_ko or i.anchor_title, "last_change": i.changed_ko} for i in issues],
+            "articles": [{"id": a.id, "source": self.sources.get(a.source, {}).get("name", a.source), "title": a.title,
+                          "summary": (a.summary or "")[:240]} for a in articles],
+            "reply_shape": {"groups": [{"issue": "열린 이슈 id 또는 null(새 이슈)", "articles": ["기사 id"], "score": "0~10",
+                                   "progress": "true|false", "change": "바뀐 점 한 줄 또는 null"}]},
+        }, ensure_ascii=False)
+
+    def cluster(self, s) -> None:
+        open_since = self.now - timedelta(hours=self.cfg["open_hours"])
+        jobs = []
+        for perspective in self.cfg["perspectives"]:
+            articles = list(s.scalars(select(NewsArticle).where(
+                NewsArticle.perspective == perspective, NewsArticle.scored_at.is_(None),
+                NewsArticle.fetched_at >= open_since).order_by(NewsArticle.id.desc()).limit(CLUSTER_MAX_ARTICLES)))
+            if not articles:
+                continue
+            issues = list(s.scalars(select(NewsIssue).where(
+                NewsIssue.perspective == perspective, NewsIssue.last_article_at >= open_since)
+                .order_by(NewsIssue.score.desc()).limit(CLUSTER_MAX_OPEN)))
+            jobs.append((perspective, articles, issues, self._cluster_prompt(perspective, articles, issues)))
+        model = self.cfg["models"]["cluster"]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [pool.submit(self.ai.ask, "cluster", model, SYSTEM, prompt) for *_, prompt in jobs]
+            answers = [f.result() for f in futures]  # 하나라도 실패하면 AiError가 회차를 실패로
+        for (perspective, articles, issues, _), answer in zip(jobs, answers):
+            self._apply_groups(s, perspective, articles, issues, answer)
+        s.flush()
+
+    def _apply_groups(self, s, perspective, articles, issues, answer) -> None:
+        by_id = {a.id: a for a in articles}
+        open_issues = {i.id: i for i in issues}
+        groups = _unwrap(answer, "groups")
+        self.stats.setdefault("perspectives", {}).setdefault(perspective, {})["groups"] = len(groups)
+        for g in groups:
+            if not isinstance(g, dict):
+                continue
+            ids = [_int(i) for i in (g.get("articles") or []) if isinstance(g.get("articles"), list)]
+            arts = list({i: by_id[i] for i in ids if i in by_id and by_id[i].issue_id is None}.values())
+            score = _clamp(g.get("score"), 0, 10)
+            if not arts or score <= 0:
+                continue
+            issue = open_issues.get(_int(g.get("issue")))
+            if issue is not None:
+                progress = g.get("progress") in (True, "true")
+                issue.last_article_at = self.now
+                if progress:
+                    issue.version += 1
+                    issue.changed_ko = (str(g.get("change") or "").strip() or None)
+                    issue.last_progress_at = self.now
+                    issue.score = score
+                    self.touched[issue.id] = "update"
+                else:
+                    issue.score = max(issue.score, score)
+            else:
+                if all(a.signal_only for a in arts):  # 신호용 제목만으로는 이슈를 만들지 않는다
+                    continue
+                lead = max((a for a in arts if not a.signal_only), key=lambda a: (self.trust.get(a.source, 0.0), -a.id))
+                issue = NewsIssue(perspective=perspective, anchor_title=lead.title, score=score, version=1,
+                                  first_seen_at=self.now, last_progress_at=self.now, last_article_at=self.now)
+                s.add(issue)
+                s.flush()
+                open_issues[issue.id] = issue
+                self.touched[issue.id] = "new"
+            for a in arts:
+                a.issue_id = issue.id
+        for a in articles:
+            a.scored_at = self.now
+        st = self.stats.setdefault("perspectives", {}).setdefault(perspective, {})
+        st.update(articles=len(articles), dropped_articles=sum(1 for a in articles if a.issue_id is None),
+                  new_issues=sum(1 for i, k in self.touched.items() if k == "new" and open_issues.get(i)
+                                 and open_issues[i].perspective == perspective),
+                  updated_issues=sum(1 for i, k in self.touched.items() if k == "update" and i in open_issues))
+
+    # ---- 3 객관 신호 보정 ----
+
+    def adjust(self, s) -> list[tuple[NewsIssue, float]]:
+        open_since = self.now - timedelta(hours=self.cfg["open_hours"])
+        issues = list(s.scalars(select(NewsIssue).where(NewsIssue.last_article_at >= open_since)))
+        if not issues:
+            return []
+        arts = defaultdict(list)
+        for a in s.scalars(select(NewsArticle).where(NewsArticle.issue_id.in_([i.id for i in issues]))):
+            arts[a.issue_id].append(a)
+        recent = self.now - timedelta(hours=2)
+        scored: dict[str, list] = defaultdict(list)
+        for i in issues:
+            group = arts.get(i.id, [])
+            if not group:
+                continue
+            outlets = len({a.source for a in group})
+            i.outlet_count = outlets
+            real = [a for a in group if not a.signal_only] or group
+            trust = sum(self.trust.get(a.source, 0.0) for a in real) / len(real)
+            fresh = sum(1 for a in group if (a.published_at or a.fetched_at) >= recent)
+            surge = 0.5 if fresh >= 3 else 0.25 if fresh >= 2 else 0.0
+            value = i.score + min(1.5, 0.5 * (outlets - 1)) + trust + surge
+            if value >= self.cfg["min_score"]:
+                scored[i.perspective].append((i, round(value, 2)))
+        chosen = []
+        for perspective in self.cfg["perspectives"]:
+            rows = sorted(scored.get(perspective, []), key=lambda t: -t[1])
+            kept = rows[: self.cfg["per_perspective"]]
+            chosen += kept
+            st = self.stats.setdefault("perspectives", {}).setdefault(perspective, {})
+            st.update(open_issues=sum(1 for i in issues if i.perspective == perspective), passed=len(rows), kept=len(kept))
+        chosen.sort(key=lambda t: -t[1])
+        chosen = chosen[: self.cfg["total"]]
+        self.stats["candidates"] = len(chosen)
+        s.flush()
+        return chosen
+
+    # ---- 4 본문·이미지 ----
+
+    def _issue_articles(self, s, issue_ids) -> dict[int, list[NewsArticle]]:
+        out = defaultdict(list)
+        if issue_ids:
+            for a in s.scalars(select(NewsArticle).where(NewsArticle.issue_id.in_(list(issue_ids)))):
+                out[a.issue_id].append(a)
+        return out
+
+    def _fetch_page(self, url: str):
+        try:
+            r = self.fetcher.get(url)
+            if r.status >= 400:
+                return None
+            return extract_page(r.content, r.url)
+        except Exception:
+            return None
+
+    def pages(self, s, chosen) -> None:
+        arts = self._issue_articles(s, [i.id for i, _ in chosen])
+        todo: list[NewsArticle] = []
+        for issue, _ in chosen:
+            group = arts.get(issue.id, [])
+            if any(len(a.body or "") >= BODY_OK for a in group):
+                continue
+            tries = [a for a in group if not a.signal_only and not a.page_tried
+                     and not self.sources.get(a.source, {}).get("summary_only")]
+            tries.sort(key=lambda a: (self.trust.get(a.source, 0.0), a.published_at or a.fetched_at), reverse=True)
+            todo += tries[:2]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(lambda a: self._fetch_page(a.url), todo))
+        got = 0
+        for a, res in zip(todo, results):
+            a.page_tried = True
+            if res is None:
+                continue
+            image, body = res
+            a.image_url = a.image_url or ((image or None) and image[:2048])
+            if body:
+                a.body = body
+                got += len(body) >= BODY_OK
+        self.stats["pages"] = {"tried": len(todo), "body": got}
+        s.flush()
+
+    # ---- 5 최종 순위 ----
+
+    def rank(self, s, chosen) -> list[tuple[NewsIssue, float]]:
+        if not chosen:
+            return []
+        arts = self._issue_articles(s, [i.id for i, _ in chosen])
+        items = []
+        for issue, value in chosen:
+            rep = representative(arts.get(issue.id, []), self.trust)
+            items.append({"id": issue.id, "perspective": self.cfg["perspectives"][issue.perspective]["label"],
+                          "title": issue.title_ko or issue.anchor_title, "summary": ((rep and rep.summary) or "")[:200],
+                          "outlets": issue.outlet_count, "score": value})
+        prompt = json.dumps({
+            "task": ("여러 관점에서 뽑힌 뉴스 이슈들을 한 목록으로 보고, 지금 이 시점 한국 가족(경제·AI·안드로이드에 관심)에게의 "
+                     "'임팩트'를 1~100점으로 매겨라. 관점이 달라도 같은 사건이면 덜 중요한 쪽의 same_as에 다른 쪽 id를 적어라."),
+            "items": items,
+            "reply_shape": {"ranking": [{"id": "이슈 id", "impact": "1~100", "same_as": "같은 사건인 다른 이슈 id 또는 null"}]},
+        }, ensure_ascii=False)
+        answer = self.ai.ask("rank", self.cfg["models"]["rank"], SYSTEM, prompt)
+        given = {}
+        ranking = _unwrap(answer, "ranking")
+        self.stats["ranked_by_ai"] = len(ranking)
+        for r in ranking:
+            if isinstance(r, dict) and _int(r.get("id")) is not None:
+                given[_int(r["id"])] = r
+        by_id = {i.id: (i, v) for i, v in chosen}
+        impact = {iid: _clamp((given.get(iid) or {}).get("impact"), 1, 100, default=v * 10) for iid, (_, v) in by_id.items()}
+        merged = 0
+        for iid in list(by_id):
+            other = _int((given.get(iid) or {}).get("same_as"))
+            if other in by_id and other != iid and iid in impact and other in impact:
+                loser = iid if impact[iid] <= impact[other] else other
+                impact.pop(loser)
+                merged += 1
+        self.stats["merged_same_event"] = merged
+        return sorted(((by_id[iid][0], score) for iid, score in impact.items()), key=lambda t: -t[1])
+
+    # ---- 6 카드 글 ----
+
+    def write(self, s, ranked) -> None:
+        need = [i for i, _ in ranked if i.text_version < i.version]
+        if not need:
+            self.stats["written"] = 0
+            return
+        arts = self._issue_articles(s, [i.id for i in need])
+        batches = []
+        for k in range(0, len(need), WRITE_BATCH):
+            chunk = need[k:k + WRITE_BATCH]
+            items = []
+            for issue in chunk:
+                group = arts.get(issue.id, [])
+                rep = representative(group, self.trust)
+                update_ = bool(issue.title_ko) and issue.version > 1
+                group.sort(key=lambda a: (a is not rep, -self.trust.get(a.source, 0.0)))
+                items.append({
+                    "id": issue.id, "perspective": self.cfg["perspectives"][issue.perspective]["label"],
+                    "kind": "update" if update_ else "new",
+                    "articles": [{"source": self.sources.get(a.source, {}).get("name", a.source), "title": a.title,
+                                  "summary": (a.summary or "")[:300]} for a in group[:5]],
+                    "body": ((rep and rep.body) or "")[:2500],
+                    **({"previous": {"title": issue.title_ko, "summary": issue.summary_ko}, "change": issue.changed_ko}
+                       if update_ else {}),
+                })
+            batches.append(json.dumps({
+                "task": ("이슈마다 카드 글을 한국어로 써라. title: 한국어 제목(해외 기사는 번역, 40자 안), summary: 2~3줄 요약, "
+                         "why: 왜 중요한가 한두 문장, changed: kind가 update면 무엇이 바뀌었나 한 문장(아니면 null), "
+                         "questions: 이 기사로 노바와 이야기할 추천 질문 2~3개(짧게). 기사에 없는 사실을 지어내지 마라."),
+                "issues": items,
+                "reply_shape": {"cards": [{"id": "이슈 id", "title": "", "summary": "", "why": "", "changed": None,
+                                      "questions": [""]}]},
+            }, ensure_ascii=False))
+        model = self.cfg["models"]["write"]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            answers = [f.result() for f in [pool.submit(self.ai.ask, "write", model, SYSTEM, b) for b in batches]]
+        by_id = {i.id: i for i in need}
+        written = 0
+        for answer in answers:
+            for c in _unwrap(answer, "cards"):
+                issue = by_id.get(_int(c.get("id"))) if isinstance(c, dict) else None
+                if issue is None or not str(c.get("title") or "").strip():
+                    continue
+                issue.title_ko = str(c["title"]).strip()[:512]
+                issue.summary_ko = str(c.get("summary") or "").strip() or None
+                issue.why_ko = str(c.get("why") or "").strip() or None
+                if c.get("changed"):
+                    issue.changed_ko = str(c["changed"]).strip()
+                qs = [str(q).strip() for q in (c.get("questions") or []) if str(q).strip()]
+                issue.questions = qs[:3] or None
+                issue.text_version = issue.version
+                written += 1
+        self.stats["written"] = written
+        s.flush()
+
+    # ---- 7 스냅샷 ----
+
+    def snapshot(self, s, run_id: int, ranked) -> None:
+        counts = Counter()
+        for n, (issue, score) in enumerate(ranked, 1):
+            state = self.touched.get(issue.id, "same")
+            counts[state] += 1
+            s.add(NewsRunItem(run_id=run_id, issue_id=issue.id, rank=n, score=round(score, 1), perspective=issue.perspective,
+                              state=state, questions=issue.questions))
+        self.stats["items"] = len(ranked)
+        self.stats["states"] = dict(counts)
+        self.stats["by_perspective"] = dict(Counter(i.perspective for i, _ in ranked))
+
+    def cleanup(self, s) -> None:
+        """본문 14일 뒤 지움(♡ 이슈는 남김), 스냅샷 30일."""
+        liked = select(NewsUserIssue.issue_id).where(NewsUserIssue.liked.is_(True))
+        s.execute(update(NewsArticle).where(NewsArticle.fetched_at < self.now - timedelta(days=BODY_KEEP_DAYS),
+                                            NewsArticle.body.is_not(None),
+                                            (NewsArticle.issue_id.is_(None)) | (NewsArticle.issue_id.not_in(liked)))
+                  .values(body=None))
+        old = select(NewsRun.id).where(NewsRun.slot_at < self.now - timedelta(days=RUN_KEEP_DAYS))
+        s.execute(delete(NewsRunItem).where(NewsRunItem.run_id.in_(old)))
+        s.execute(delete(NewsRun).where(NewsRun.id.in_(old)))

@@ -23,6 +23,8 @@ def _no_real_cc_engine(monkeypatch, tmp_path):
     monkeypatch.setenv("MOONLET_CC_ENGINE_URL", "http://127.0.0.1:9")
     monkeypatch.setenv("MOONLET_CC_TOKEN_FILE", str(tmp_path / "no-cc-engine.token"))
     monkeypatch.setenv("MOONLET_CC_WATCH", "false")
+    # 브리핑 회차 작업은 진짜 뉴스 사이트와 claude(구독)를 부른다 — 시험에서는 띄우지 않는다(test_news.py가 가짜로 시험).
+    monkeypatch.setenv("MOONLET_NEWS_WATCH", "false")
 
 
 @pytest.fixture(autouse=True)

@@ -1,0 +1,403 @@
+"""브리핑 회차 파이프라인(LEADER-987 PR-1) — 가짜 뉴스 사이트·가짜 AI로 1~8단계를 본다. 진짜 확인은 test_news_live.py(-m live)."""
+
+import json
+import os
+import stat
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import inspect, select
+
+from moonlet_server.bootstrap import seed
+from moonlet_server.config import Settings
+from moonlet_server.db import Database
+from moonlet_server.models import User
+from moonlet_server.news import config as news_config
+from moonlet_server.news.ai import AiError, ClaudeCli, Tally, parse_json_answer
+from moonlet_server.news.feed import build_feed, mark_read
+from moonlet_server.news.fetch import Response, clean_url, extract_page, parse_anthropic, parse_feed
+from moonlet_server.news.models import NewsArticle, NewsIssue, NewsRun, NewsRunItem, NewsUserIssue, NewsUserPrefs
+from moonlet_server.news.pipeline import Pipeline
+from moonlet_server.news.scheduler import KST, NewsScheduler, due_slot, next_start
+
+T0 = datetime(2026, 11, 22, 21, 50)  # UTC = 23-06:50 KST(07:00 회차 시작)
+
+
+def rss(items) -> bytes:
+    body = "".join(
+        f"<item><title>{t}</title><link>{u}</link><description>{d}</description>"
+        f"<pubDate>Sun, 22 Nov 2026 21:00:00 GMT</pubDate></item>" for t, u, d in items)
+    return f'<?xml version="1.0"?><rss version="2.0"><channel><title>x</title>{body}</channel></rss>'.encode()
+
+
+def page(text: str, image: str = "https://img.example/a.jpg") -> bytes:
+    paras = "".join(f"<p>{text} 문단 {n}이 이어지며 충분히 긴 본문을 만든다.</p>" for n in range(12))
+    return (f'<html><head><meta property="og:image" content="{image}"></head><body><nav><p>메뉴 메뉴 메뉴 메뉴 메뉴 메뉴 메뉴</p>'
+            f"</nav><article>{paras}</article><script>var a = '<p>no</p>';</script></body></html>").encode()
+
+
+class FakeFetcher:
+    def __init__(self, pages: dict):
+        self.pages = pages
+        self.calls: list[str] = []
+        self.saved = 0
+
+    def get(self, url, conditional=False):
+        self.calls.append(url)
+        if url not in self.pages:
+            return Response(404, b"", {}, url)
+        v = self.pages[url]
+        if isinstance(v, Exception):
+            raise v
+        return Response(200, v, {}, url)
+
+    def save(self):
+        self.saved += 1
+
+
+class FakeAI:
+    """제목 첫 낱말이 사건 열쇠, SCORES로 점수. 제목에 '진전'이 있으면 기존 이슈의 새 진전."""
+
+    SCORES = {"금리": 9, "반도체": 7, "광고": 2, "Claude": 8, "Gemini": 6}
+
+    def __init__(self, fail: dict | None = None, wrap: bool = False):
+        self.tally = Tally()
+        self.fail = fail or {}
+        self.wrap = wrap
+        self.prompts: dict[str, list] = {"cluster": [], "rank": [], "write": []}
+
+    def ask(self, stage, model, system, prompt):
+        answer = self._ask(stage, model, system, prompt)
+        return {"answer": answer} if self.wrap else answer  # 실측: 모델이 지시 칸 이름으로 한 겹 감싸 보냈다
+
+    def _ask(self, stage, model, system, prompt):
+        data = json.loads(prompt)
+        self.prompts[stage].append(data)
+        self.tally.add(stage, {"input_tokens": 100, "output_tokens": 10, "cache_read_input_tokens": 5}, 3)
+        if stage in self.fail:
+            raise self.fail[stage]
+        if stage == "cluster":
+            groups: dict[str, dict] = {}
+            for a in data["articles"]:
+                key = a["title"].split()[0]
+                g = groups.setdefault(key, {"issue": None, "articles": [], "score": self.SCORES.get(key, 6),
+                                            "progress": False, "change": None})
+                g["articles"].append(a["id"])
+                for o in data["open_issues"]:
+                    if o["title"].startswith(key) or o["title"].startswith(f"카드 {key}"):
+                        g["issue"] = o["id"]
+                if "진전" in a["title"]:
+                    g["progress"], g["change"] = True, f"{key} 새 진전"
+            return {"groups": list(groups.values())}
+        if stage == "rank":
+            return {"ranking": [{"id": i["id"], "impact": int(i["score"] * 10), "same_as": None} for i in data["items"]]}
+        return {"cards": [{"id": i["id"], "title": f"카드 {i['articles'][0]['title']}", "summary": "요약", "why": "이유",
+                           "changed": "바뀜" if i["kind"] == "update" else None, "questions": ["질문1", "질문2"]}
+                          for i in data["issues"]]}
+
+
+def cfg_with(sources):
+    cfg = json.loads(json.dumps(news_config.DEFAULT_CONFIG))
+    cfg["sources"] = sources
+    return cfg
+
+
+SOURCES = [
+    {"id": "yna", "name": "연합", "perspective": "kr_econ", "url": "https://yna.test/rss", "trust": 0.5},
+    {"id": "mk", "name": "매경", "perspective": "kr_econ", "url": "https://mk.test/rss", "trust": 0.3},
+    {"id": "gn", "name": "한경(구글)", "perspective": "kr_econ", "url": "https://gn.test/rss", "trust": 0.3, "signal_only": True},
+    {"id": "hn", "name": "HN", "perspective": "ai", "url": "https://hn.test/rss", "filter": "ai"},
+    {"id": "dead", "name": "죽은 곳", "perspective": "android", "url": "https://dead.test/rss"},
+]
+
+
+def site(extra_yna=()):
+    return {
+        "https://yna.test/rss": rss([("금리 인상 결정", "https://yna.test/1?utm_source=rss", "한은 금리"),
+                                     ("반도체 수출 늘어", "https://yna.test/2", "수출"), *extra_yna]),
+        "https://mk.test/rss": rss([("금리 인상에 시장 출렁", "https://mk.test/9", "시장"),
+                                    ("광고 협찬 기사", "https://mk.test/ad", "광고")]),
+        "https://gn.test/rss": rss([("금리 올린 한은 - 한국경제", "https://news.google.com/x1", ""),
+                                    ("단독 소식 - 한국경제", "https://news.google.com/x2", "")]),
+        "https://hn.test/rss": rss([("Claude 5 released", "https://hn.test/c", "Anthropic model"),
+                                    ("Rust compiler tricks", "https://hn.test/r", "no")]),
+        "https://yna.test/1": page("금리 기사 본문"),
+        "https://yna.test/2": page("반도체 기사 본문"),
+        "https://hn.test/c": page("Claude body", "https://img.example/c.png"),
+    }
+
+
+@pytest.fixture
+def db(tmp_path):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'm.db'}", owner_email="owner@example.com",
+                        releases_dir=str(tmp_path / "data" / "releases"))
+    d = Database(settings.database_url)
+    d.create_all()
+    with d.open() as s:
+        seed(s, settings.owner_email)
+    d.settings = settings
+    return d
+
+
+def owner_id(db) -> int:
+    with db.open() as s:
+        return s.scalar(select(User.id))
+
+
+def test_new_tables_only(db):
+    names = set(inspect(db.engine).get_table_names())
+    assert {"news_articles", "news_issues", "news_runs", "news_run_items", "news_user_issue", "news_user_prefs"} <= names
+
+
+def test_round_end_to_end(db):
+    cfg = cfg_with(SOURCES)
+    fetcher, ai = FakeFetcher(site()), FakeAI()
+    run = Pipeline(db, cfg, fetcher, ai, now=T0).run(T0 + timedelta(minutes=10))
+    assert run.status == "ok", run.error
+    with db.open() as s:
+        urls = set(s.scalars(select(NewsArticle.url)))
+        issues = {i.anchor_title: i for i in s.scalars(select(NewsIssue))}
+        items = list(s.scalars(select(NewsRunItem).order_by(NewsRunItem.rank)))
+        rate = issues["금리 인상 결정"]
+        arts = list(s.scalars(select(NewsArticle).where(NewsArticle.issue_id == rate.id)))
+    # 1단계: 추적 꼬리를 떼고, HN은 AI 관련만, 죽은 출처는 실패로 남는다
+    assert "https://yna.test/1" in urls and "https://hn.test/r" not in urls
+    assert run.sources["dead"]["ok"] is False and run.sources["dead"]["fail_streak"] == 1
+    assert run.sources["yna"] == {**run.sources["yna"], "ok": True, "new": 2}
+    # 2단계: 같은 사건은 한 이슈(연합·매경·구글 신호), 신호용만 있는 사건은 이슈를 만들지 않는다
+    assert {a.source for a in arts} == {"yna", "mk", "gn"} and rate.outlet_count == 3
+    assert "단독 소식" not in " ".join(issues)
+    # 3단계: 광고(2점 + 보정)는 탈락선 5 밑 → 스냅샷에 없음
+    assert "광고 협찬 기사" in issues and all(i.issue_id != issues["광고 협찬 기사"].id for i in items)
+    # 4단계: 본문·og:image
+    rep = next(a for a in arts if a.source == "yna")
+    assert rep.image_url == "https://img.example/a.jpg" and len(rep.body) > 200 and "메뉴" not in rep.body
+    assert "news.google.com/x1" not in " ".join(fetcher.calls)  # 구글 뉴스 경유는 원문을 받지 않는다
+    # 5·6·7단계: 순위·카드 글·스냅샷
+    assert [i.state for i in items] == ["new"] * len(items) and items[0].issue_id == rate.id
+    assert rate.title_ko == "카드 금리 인상 결정" and rate.text_version == 1 and items[0].questions == ["질문1", "질문2"]
+    assert run.stats["by_perspective"] == {"kr_econ": 2, "ai": 1}
+    # 회차 기록에 호출 수·토큰(캐시 포함)
+    assert run.ai_calls == 4 and run.input_tokens == 4 * 105 and run.output_tokens == 40
+    assert set(run.usage) == {"cluster", "rank", "write"}
+    assert fetcher.saved == 1
+
+
+def test_wrapped_answers_are_read(db):
+    run = Pipeline(db, cfg_with(SOURCES), FakeFetcher(site()), FakeAI(wrap=True), now=T0).run(T0 + timedelta(minutes=10))
+    assert run.status == "ok" and run.stats["items"] == 3 and run.stats["written"] == 3 and run.stats["ranked_by_ai"] == 3
+
+
+def test_second_round_updates_issue_and_reuses_text(db):
+    cfg = cfg_with(SOURCES)
+    Pipeline(db, cfg, FakeFetcher(site()), FakeAI(), now=T0).run(T0 + timedelta(minutes=10))
+    later = T0 + timedelta(hours=4)
+    pages = site(extra_yna=[("금리 진전 추가 인상 시사", "https://yna.test/3", "진전")])
+    ai = FakeAI()
+    run = Pipeline(db, cfg, FakeFetcher(pages), ai, now=later).run(later + timedelta(minutes=10))
+    assert run.status == "ok", run.error
+    # 새 기사만 2단계로(이미 본 URL은 다시 넣지 않는다)
+    assert [a["title"] for p in ai.prompts["cluster"] for a in p["articles"]] == ["금리 진전 추가 인상 시사"]
+    with db.open() as s:
+        rate = s.scalar(select(NewsIssue).where(NewsIssue.anchor_title == "금리 인상 결정"))
+        items = {i.issue_id: i for i in s.scalars(select(NewsRunItem).where(NewsRunItem.run_id == run.id))}
+        assert s.scalar(select(NewsArticle.id).where(NewsArticle.url == "https://yna.test/1")) is not None
+        assert len(list(s.scalars(select(NewsArticle)))) == 8
+    assert rate.version == 2 and rate.changed_ko == "바뀜" and items[rate.id].state == "update"
+    # 카드 글은 진전된 이슈만 다시 쓴다
+    assert [i["id"] for p in ai.prompts["write"] for i in p["issues"]] == [rate.id]
+    assert {i.state for k, i in items.items() if k != rate.id} == {"same"}
+
+
+def test_limit_failure_keeps_last_snapshot_and_retries(db):
+    cfg = cfg_with(SOURCES)
+    uid = owner_id(db)
+    Pipeline(db, cfg, FakeFetcher(site()), FakeAI(), now=T0).run(T0 + timedelta(minutes=10))
+    later = T0 + timedelta(hours=4)
+    pages = site(extra_yna=[("Gemini 기사는 아니지만 새 소식", "https://yna.test/4", "새")])
+    failed = Pipeline(db, cfg, FakeFetcher(pages), FakeAI(fail={"cluster": AiError("You've hit your limit", "limit")}),
+                      now=later).run(later + timedelta(minutes=10))
+    assert failed.status == "failed" and failed.error_kind == "limit" and "limit" in failed.error
+    assert failed.ai_calls == 1  # 실패도 호출 수를 남긴다
+    with db.open() as s:
+        assert s.scalar(select(NewsRunItem.id).where(NewsRunItem.run_id == failed.id)) is None
+        kept = s.scalar(select(NewsArticle).where(NewsArticle.url == "https://yna.test/4"))
+        assert kept is not None and kept.scored_at is None  # 받은 기사는 남고 다음 회차가 다시 본다
+    feed = build_feed(db, uid, cfg)
+    assert feed["notice"] == "11:00 회차를 못 만들었어요" and feed["run"]["label"] == "07:00 기준" and feed["items"]
+    # 다음 회차: 같은 피드(ETag면 304)여도 남은 기사를 다시 묶는다
+    nxt = later + timedelta(hours=4)
+    ai = FakeAI()
+    ok = Pipeline(db, cfg, FakeFetcher(pages), ai, now=nxt).run(nxt + timedelta(minutes=10))
+    assert ok.status == "ok" and "Gemini 기사는 아니지만 새 소식" in [a["title"] for a in ai.prompts["cluster"][0]["articles"]]
+    assert build_feed(db, uid, cfg)["notice"] is None
+
+
+def test_bug_in_stage_fails_round_without_crash(db):
+    cfg = cfg_with(SOURCES)
+    run = Pipeline(db, cfg, FakeFetcher(site()), FakeAI(fail={"rank": ValueError("boom")}), now=T0).run(T0)
+    assert run.status == "failed" and run.error_kind == "bug"
+    assert Pipeline(db, cfg, FakeFetcher(site()), FakeAI(), now=T0).run(T0) is None  # 같은 회차는 한 번만
+
+
+def test_feed_per_person(db):
+    cfg = cfg_with(SOURCES)
+    uid = owner_id(db)
+    Pipeline(db, cfg, FakeFetcher(site()), FakeAI(), now=T0).run(T0 + timedelta(minutes=10))
+    feed = build_feed(db, uid, cfg)
+    titles = [c["title"] for c in feed["items"]]
+    assert titles[0] == "카드 금리 인상 결정" and feed["run"]["new"] == 3
+    first = feed["items"][0]
+    assert first["url"] == "https://yna.test/1" and first["image"] == "https://img.example/a.jpg" and first["outlets"] == 3
+    # 읽으면 '이미 본 소식'으로
+    mark_read(db, uid, first["issue_id"])
+    feed = build_feed(db, uid, cfg)
+    assert first["issue_id"] not in [c["issue_id"] for c in feed["items"]]
+    assert [c["issue_id"] for c in feed["seen"]] == [first["issue_id"]]
+    # 새 진전이면 '업데이트'로 다시
+    later = T0 + timedelta(hours=4)
+    pages = site(extra_yna=[("금리 진전 추가", "https://yna.test/3", "진전")])
+    Pipeline(db, cfg, FakeFetcher(pages), FakeAI(), now=later).run(later + timedelta(minutes=10))
+    feed = build_feed(db, uid, cfg)
+    again = next(c for c in feed["items"] if c["issue_id"] == first["issue_id"])
+    assert again["updated"] is True and again["state"] == "update" and not feed["seen"]
+    # 감쇠: 진전 없는 이슈는 한 회차 지나 ×0.85
+    semi = next(c for c in feed["items"] if c["title"] == "카드 반도체 수출 늘어")
+    with db.open() as s:
+        base = s.scalar(select(NewsRunItem.score).where(NewsRunItem.issue_id == semi["issue_id"]).order_by(NewsRunItem.id.desc()))
+    assert semi["score"] == pytest.approx(base * 0.85, abs=0.01)
+    # 관심 없음은 빠지고, 관점 가중치는 곱한다
+    with db.open() as s:
+        s.add(NewsUserIssue(user_id=uid, issue_id=semi["issue_id"], hidden=True))
+        s.add(NewsUserPrefs(user_id=uid, weights={"ai": 0.5}))
+        s.commit()
+    feed = build_feed(db, uid, cfg)
+    assert semi["issue_id"] not in [c["issue_id"] for c in feed["items"]]
+    claude = next(c for c in feed["items"] if c["perspective"] == "ai")
+    with db.open() as s:
+        base = s.scalar(select(NewsRunItem.score).where(NewsRunItem.issue_id == claude["issue_id"]).order_by(NewsRunItem.id.desc()))
+    assert claude["score"] == pytest.approx(base * 0.85 * 0.5, abs=0.01)
+
+
+def test_feed_empty_before_first_round(db):
+    assert build_feed(db, owner_id(db), cfg_with(SOURCES)) == {"run": None, "notice": None, "items": [], "seen": []}
+
+
+# ---- 주기 작업 ----
+
+def kst(h, m=0, day=23):
+    return datetime(2026, 11, day, h, m, tzinfo=KST)
+
+
+def test_due_slot_and_next_start():
+    cfg = news_config.DEFAULT_CONFIG
+    assert due_slot(kst(6, 49), cfg) is None
+    assert due_slot(kst(6, 50), cfg) == kst(7)
+    assert due_slot(kst(8, 0), cfg) == kst(7)  # 놓친 회차 60분 안 따라잡기
+    assert due_slot(kst(8, 1), cfg) is None
+    assert due_slot(kst(0, 0), cfg) == kst(23, day=22)  # 자정 넘김
+    assert due_slot(kst(0, 1), cfg) is None
+    assert next_start(kst(7, 30), cfg) == kst(10, 50)
+    assert next_start(kst(23, 30), cfg) == kst(6, 50, day=24)
+
+
+def test_scheduler_runs_due_slot_once(db, tmp_path):
+    calls = []
+
+    class P:
+        fetcher = FakeFetcher({})
+
+        def run(self, slot_at):
+            calls.append(slot_at)
+            with db.open() as s:
+                r = NewsRun(slot_at=slot_at, started_at=slot_at, status="ok")
+                s.add(r)
+                s.commit()
+                s.refresh(r)
+                s.expunge(r)
+            return r
+
+    sched = NewsScheduler(db.settings, db, pipeline_factory=lambda cfg: P())
+    assert sched.run_due(kst(6, 40)) is None and not calls
+    assert sched.run_due(kst(6, 55)).status == "ok"
+    assert sched.run_due(kst(7, 20)) is None  # 같은 회차는 다시 안 돈다
+    assert calls == [datetime(2026, 11, 22, 22, 0)]
+    # 기본 구성 파일을 data/news/config.json에 써 둔다
+    path = tmp_path / "data" / "news" / "config.json"
+    assert json.loads(path.read_text())["slots"] == [7, 11, 15, 19, 23]
+
+
+def test_config_fills_missing_keys(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"min_score": 6, "unknown": 1}))
+    cfg = news_config.load_config(path)
+    assert cfg["min_score"] == 6 and "unknown" not in cfg and cfg["slots"] == [7, 11, 15, 19, 23]
+    path.write_text("{broken")
+    assert news_config.load_config(path)["min_score"] == 5.0
+    ids = [s["id"] for s in news_config.DEFAULT_CONFIG["sources"]]
+    assert "mt" in ids and "hankyung" not in ids and len(ids) == len(set(ids))  # UP-283: 한경 → 머니투데이
+
+
+# ---- 바깥 접속 ----
+
+def test_parse_rss_atom_and_anthropic():
+    atom = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Android 17 beta</title>
+      <link rel="alternate" href="https://dev.test/a17"/><published>2026-11-22T10:00:00Z</published>
+      <summary type="html">&lt;p&gt;Big &lt;b&gt;news&lt;/b&gt;&lt;/p&gt;</summary></entry></feed>"""
+    [a] = parse_feed(atom)
+    assert (a.url, a.title, a.summary, a.published) == ("https://dev.test/a17", "Android 17 beta", "Big news",
+                                                         datetime(2026, 11, 22, 10, 0))
+    media = (b'<rss xmlns:media="http://search.yahoo.com/mrss/"><channel><item><title>T</title><link>https://x.test/1</link>'
+             b'<media:content url="https://img.test/1.jpg" medium="image"/></item></channel></rss>')
+    assert parse_feed(media)[0].image == "https://img.test/1.jpg"
+    html = (b'<a href="/news/claude-5" class="card"><h3>Introducing Claude 5</h3><p>x</p></a>'
+            b'<a href="/news/claude-5">Introducing Claude 5</a><a href="/news">News</a>')
+    assert [(i.url, i.title) for i in parse_anthropic(html)] == [("https://www.anthropic.com/news/claude-5", "Introducing Claude 5")]
+    assert clean_url("https://A.test/x?id=1&utm_source=r#top") == "https://a.test/x?id=1"
+
+
+def test_extract_page_without_article_tag():
+    doc = '<meta name="twitter:image" content="/i.png"><p>짧음</p><p>' + "본문 " * 50 + "</p>"
+    image, body = extract_page(doc.encode(), "https://site.test/a/b")
+    assert image == "https://site.test/i.png" and body.startswith("본문")
+
+
+# ---- Claude 구독 호출 ----
+
+def fake_claude(tmp_path, payload: dict, code: int = 0):
+    script = tmp_path / "claude"
+    log = tmp_path / "argv.json"
+    script.write_text(
+        "#!/usr/bin/env python3\nimport json, os, sys\n"
+        f"json.dump({{'argv': sys.argv[1:], 'stdin': sys.stdin.read(), 'key': os.environ.get('ANTHROPIC_API_KEY'),"
+        f" 'cwd': os.getcwd()}}, open({str(log)!r}, 'w'))\n"
+        f"print(json.dumps({payload!r}))\nsys.exit({code})\n")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return script, log
+
+
+def test_claude_cli_uses_subscription_without_tools(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-should-not-pass")
+    script, log = fake_claude(tmp_path, {"type": "result", "is_error": False, "result": '```json\n{"ok": 1}\n```',
+                                         "usage": {"input_tokens": 7, "output_tokens": 3, "cache_read_input_tokens": 90}})
+    cli = ClaudeCli(str(script))
+    assert cli.ask("rank", "sonnet", "시스템", "글") == {"ok": 1}
+    seen = json.loads(log.read_text())
+    argv = seen["argv"]
+    assert argv[:5] == ["-p", "--output-format", "json", "--model", "sonnet"]
+    assert argv[argv.index("--tools") + 1] == "" and "--no-session-persistence" in argv and "--strict-mcp-config" in argv
+    assert seen["stdin"] == "글" and seen["key"] is None and seen["cwd"] != os.getcwd()
+    assert (cli.tally.calls, cli.tally.input_tokens, cli.tally.output_tokens) == (1, 97, 3)
+
+
+def test_claude_cli_limit_error(tmp_path):
+    script, _ = fake_claude(tmp_path, {"type": "result", "is_error": True, "result": "Claude AI usage limit reached|1795300000"}, 1)
+    with pytest.raises(AiError) as e:
+        ClaudeCli(str(script)).ask("cluster", "haiku", "s", "p")
+    assert e.value.kind == "limit"
+
+
+def test_parse_json_answer():
+    assert parse_json_answer('앞말 {"a": [1]} 뒷말') == {"a": [1]}
+    with pytest.raises(AiError):
+        parse_json_answer("JSON 없음")
