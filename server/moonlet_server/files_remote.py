@@ -1,0 +1,156 @@
+"""파일 탐색기 — 데스크톱 기기 대상(`target=<기기 id>`): 원격 조종 `rc`의 파일 명령(`fs_*`, rc_version 4)으로 다룬다(설계 AR-51 3·4절).
+
+명령은 웹소켓으로, 파일 내용은 HTTP로:
+- 받기: `fs_send` → 기기가 조각을 `PUT /api/files/xfer/{id}?offset=`로 올림 → 다 오면 ready + 서명 링크.
+- 올리기: 앱이 조각을 올림 → 다 오면 `fs_recv` → 기기가 `GET /api/files/xfer/{id}/data`(Range)로 받아 쓰고 `POST …/finish`.
+기기용 길은 기기의 로그인 토큰(집주인) + xfer 토큰(rc 프레임으로만 보낸 값) 둘 다 본다(routers/files.py).
+"""
+
+from __future__ import annotations  # 메서드 이름 list가 클래스 안에서 내장 list를 가린다
+
+import asyncio
+import base64
+import re
+from typing import Any
+
+from .files import ERRORS, FilesError, Transfers, Xfer, check_name, check_path
+from .rc import RcError, RemoteControl
+
+
+def _error(e: RcError) -> FilesError:
+    """rc 실패 → 화면이 그대로 쓸 한국어 한 줄. 기기가 보낸 코드(not_found·permission·exists·no_trash …)도 같은 표로."""
+    if e.code in ERRORS and e.code not in ("bad_args", "failed"):
+        return FilesError(e.code)
+    return FilesError(e.code if e.code in ERRORS else "failed", e.detail or None)
+
+
+def join(dir: str, name: str) -> str:
+    sep = "\\" if "\\" in dir or re.match(r"^[A-Za-z]:", dir) else "/"
+    return dir.rstrip(sep) + sep + name
+
+
+class RemoteFiles:
+    kind = "desktop"
+
+    def __init__(self, rc: RemoteControl, transfers: Transfers):
+        self.rc = rc
+        self.transfers = transfers
+
+    async def _call(self, device_id: str, op: str, args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return await self.rc.call(device_id, op, args)
+        except RcError as e:
+            raise _error(e) from None
+
+    async def roots(self, device_id: str) -> dict[str, Any]:
+        return await self._call(device_id, "fs_roots", {})
+
+    async def list(self, device_id: str, path: str) -> dict[str, Any]:
+        return await self._call(device_id, "fs_list", {"path": check_path(path)})
+
+    async def stat(self, device_id: str, path: str) -> dict[str, Any]:
+        return await self._call(device_id, "fs_stat", {"path": check_path(path)})
+
+    async def preview(self, device_id: str, path: str, kind: str) -> dict[str, Any] | bytes:
+        data = await self._call(device_id, "fs_preview", {"path": check_path(path), "kind": kind})
+        if kind == "thumb":
+            try:
+                return base64.b64decode(data.get("jpeg_b64") or "")
+            except ValueError:
+                raise FilesError("failed", "기기가 보낸 그림이 올바르지 않아요") from None
+        try:
+            raw = base64.b64decode(data.get("text_b64") or "")
+        except ValueError:
+            raw = b""
+        return {"text": raw.decode("utf-8", errors="replace"), "bytes": data.get("bytes", len(raw)),
+                "truncated": bool(data.get("truncated")), "encoding": "utf-8"}
+
+    async def mkdir(self, device_id: str, path: str) -> dict[str, Any]:
+        return await self._call(device_id, "fs_mkdir", {"path": check_path(path)})
+
+    async def rename(self, device_id: str, path: str, name: str) -> dict[str, Any]:
+        return await self._call(device_id, "fs_rename", {"path": check_path(path), "name": check_name(name)})
+
+    async def trash(self, device_id: str, paths: list[str]) -> dict[str, Any]:
+        data = await self._call(device_id, "fs_trash", {"paths": paths})
+        failed = []
+        for f in data.get("failed") or []:
+            code = str(f.get("code") or "failed")
+            failed.append({"path": f.get("path"), "code": code,
+                           "message": ERRORS[code][1] if code in ERRORS and code != "failed" else str(f.get("message") or ERRORS["failed"][1])})
+        return {"done": list(data.get("done") or []), "failed": failed}
+
+    # ---- 전송 ----
+
+    async def download(self, user_id: int, device_id: str, path: str) -> Xfer:
+        check_path(path)
+        self.transfers.reserve(0, user_id, device_id)
+        name = re.split(r"[\\/]", path.rstrip("\\/"))[-1] or path
+        xfer = self.transfers.create(user_id=user_id, target=device_id, dir="down", path=path, name=name, size=0,
+                                     host=self.rc.host(device_id), sized=asyncio.Event())
+        try:
+            data = await self._call(device_id, "fs_send", {"path": path, "xfer": xfer.id, "token": xfer.token,
+                                                           "url": f"/api/files/xfer/{xfer.id}"})
+        except FilesError as e:
+            self.transfers.end(xfer, "failed", e.code, e.detail)
+            raise
+        size = data.get("size")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            self.transfers.end(xfer, "failed", "failed", "기기가 크기를 알려 주지 않았어요")
+            raise FilesError("failed", "기기가 크기를 알려 주지 않았어요")
+        try:
+            self.transfers.reserve(size, user_id, "server")  # 기기 수는 이미 셌다 — 크기·공간만 다시
+        except FilesError as e:
+            if e.code != "busy":
+                self.transfers.end(xfer, "failed", e.code, e.detail)
+                raise
+        xfer.size = size
+        xfer.name = str(data.get("name") or name)
+        xfer.sized.set()
+        if size == 0:
+            self.transfers.mark_ready(xfer)
+        return xfer
+
+    async def upload(self, user_id: int, device_id: str, dir: str, name: str, size: int, on_conflict: str) -> Xfer:
+        check_path(dir)
+        check_name(name)
+        final = join(dir, name)
+        # 폴더가 있는지·같은 이름이 있는지 먼저 기기에 묻는다(조각을 다 올린 뒤에야 알면 헛걸음).
+        folder = await self.stat(device_id, dir)
+        if folder.get("kind") not in ("dir", "link"):
+            raise FilesError("not_dir")
+        if on_conflict == "fail":
+            try:
+                await self.stat(device_id, final)
+                raise FilesError("exists")
+            except FilesError as e:
+                if e.code != "not_found":
+                    raise
+        self.transfers.reserve(size, user_id, device_id)
+        xfer = self.transfers.create(user_id=user_id, target=device_id, dir="up", path=final, name=name, size=size,
+                                     on_conflict=on_conflict, host=self.rc.host(device_id))
+        if size == 0:
+            await self.deliver(xfer)
+        return xfer
+
+    async def deliver(self, xfer: Xfer) -> None:
+        """올리기 조각을 다 받았다 → 기기에 fs_recv. 기기는 data를 받아 쓰고 finish로 끝을 알린다."""
+        xfer.state = "delivering"
+        try:
+            await self._call(xfer.target, "fs_recv", {"path": xfer.path, "xfer": xfer.id, "token": xfer.token,
+                                                      "url": f"/api/files/xfer/{xfer.id}/data", "size": xfer.size,
+                                                      "on_conflict": xfer.on_conflict})
+        except FilesError as e:
+            self.transfers.end(xfer, "failed", e.code, e.detail)
+
+    def finish(self, xfer: Xfer, ok: bool, error: dict[str, Any] | None, final: str | None) -> None:
+        if xfer.state != "delivering":
+            raise FilesError("bad_state")
+        if ok:
+            xfer.final = final or xfer.path
+            xfer.delivered = xfer.size
+            self.transfers.end(xfer, "done")
+        else:
+            code = str((error or {}).get("code") or "failed")
+            detail = ERRORS[code][1] if code in ERRORS and code != "failed" else str((error or {}).get("message") or ERRORS["failed"][1])
+            self.transfers.end(xfer, "failed", code, detail)

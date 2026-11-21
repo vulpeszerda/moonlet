@@ -50,6 +50,9 @@ OWNER_FEATURES: tuple[Feature, ...] = (
     # 'Claude'(맥 Claude Code 다시 로그인)는 렌더러 28 앱에서 이 메뉴 안 화면이 되고, 메뉴 목록에는 옛 앱에만 남는다(views.shown_keys).
     Feature("admin.usage", "AI 사용량", "admin", 40, "info"),
     Feature("admin.claude", "Claude", "admin", 40, "info"),
+    # 파일 탐색기(집주인 지시 LEADER-965, 설계 AR-51, 화면 UP-281 안 B): 맥미니·데스크톱 기기의 파일 보기·올리기·받기.
+    # 네이티브 화면(앱)이고 API는 routers/files.py. 그 화면을 아는 앱(렌더러 FILES_RENDERER)에만 메뉴에 보인다(views.shown_keys).
+    Feature("files", "파일", "device", 29, "folder"),
     # 맥미니의 AI가 Windows PC를 조종하는 것(rc.py)의 상태·기록·[모두 끊기]. 서버 정의 화면(ui/screens/remote.py).
     Feature("admin.remote", "원격 조종", "device", 30, "computer"),
     # 이 맥의 Claude Code 세션을 앱에서 연다(설계 AR-30). 화면 ui/screens/cc.py, 엔진은 따로 도는 ccengine(cc.py가 부른다).

@@ -129,6 +129,10 @@ def test_claude_is_owner_only_even_for_other_captains(client):
     assert client.post("/api/ui/screen", json=remote, headers=mate).status_code == 403
     assert client.post("/api/ui/action", json={**remote, "action": "off"}, headers=mate).status_code == 403
     assert client.post("/api/claude/login", headers=mate).status_code == 403
+    # 파일 탐색기(files, AR-51)도 집주인 전용 — 역할로 줄 수 없고, 다른 Captain도 API가 막는다.
+    assert "files" not in {p["key"] for p in client.get("/api/admin/permissions", headers=owner).json()}
+    assert client.patch("/api/admin/roles/crew", json={"permissions": ["home", "files"]}, headers=owner).status_code == 400
+    assert client.get("/api/files/targets", headers=mate).json()["error"] == "not_owner"
 
 
 def test_merge_credentials_only_when_file_is_newer():

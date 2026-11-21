@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from .agent_updates import AgentUpdates
 from .bootstrap import seed
@@ -15,6 +15,9 @@ from .claude_login import ClaudeLoginManager
 from .config import Settings, get_settings
 from .crash_report import init_sentry
 from .db import Database
+from .files import FilesError, Transfers, tmp_dir_for
+from .files_local import LocalFiles
+from .files_remote import RemoteFiles
 from .messaging import Messenger
 from .notices import NoticeBoard
 from .push import FcmPushSender, NullPushSender, PushLane, PushSender
@@ -22,7 +25,7 @@ from .rc import RemoteControl
 from .rc_local import LocalRcServer, ensure_token
 from .realtime import ConnectionHub
 from .release_queue import ReleaseQueue
-from .routers import admin, app_updates, auth, cc as cc_router, claude, features, me, messages, studio, tf as tf_router, ui, usage, vpn, ws
+from .routers import admin, app_updates, auth, cc as cc_router, claude, features, files as files_router, me, messages, studio, tf as tf_router, ui, usage, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier
 from .tf import TfCli, TfWatcher
 from .tools import StudioWatcher, ToolCli
@@ -35,6 +38,19 @@ logging.getLogger("moonlet_server").setLevel(logging.INFO)
 if not logging.getLogger().handlers:
     # 시각을 앞에 붙인다 — 없으면 앱 이벤트·엔진 로그와 맞춰 볼 수 없다(DV-480)
     logging.basicConfig(format="%(asctime)s %(levelname)s:     %(name)s %(message)s")
+
+
+class _HideFilePaths(logging.Filter):
+    """파일 탐색기 길(/api/files/…)의 쿼리(path=…·서명)를 접근 로그에서 뺀다 — 서버 로그 파일에는 경로를 쓰지 않는다(AR-51 6절)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and args[2].startswith("/api/files/"):
+            record.args = (*args[:2], args[2].split("?", 1)[0], *args[3:])
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_HideFilePaths())
 
 
 class UiGzip:
@@ -108,6 +124,11 @@ def create_app(
         app.state.agent_updates.start()
         app.state.release_queue.warm()  # 재시작 뒤 첫 '배포 상태' 열기가 git fetch를 기다리지 않게(issue #708)
         app.state.rc = RemoteControl(settings, db, app.state.hub)
+        # 파일 탐색기(AR-51): 임시 폴더는 releases_dir 옆 files-tmp/(server.env 새 줄 없음). 시작 때 비운다.
+        app.state.files = Transfers(tmp_dir_for(settings.releases_dir), db, settings.jwt_secret)
+        app.state.files.start()
+        app.state.files_local = LocalFiles(app.state.files)
+        app.state.files_remote = RemoteFiles(app.state.rc, app.state.files)
         rc_local = None
         if settings.rc_local_port:
             rc_local = LocalRcServer(app, settings.rc_local_port, ensure_token(settings.rc_token_file))
@@ -116,6 +137,7 @@ def create_app(
         yield
         if rc_local:
             await rc_local.stop()
+        await app.state.files.close()
         if tf_watcher:
             await tf_watcher.close()
         if studio_watcher:
@@ -149,9 +171,13 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, tf_router, studio, cc_router, usage, ws):
+    for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, tf_router, studio, cc_router, usage, files_router, ws):
         app.include_router(module.router)
     app.include_router(app_updates.public_router)
+
+    @app.exception_handler(FilesError)
+    async def files_error(_request, e: FilesError) -> JSONResponse:
+        return JSONResponse(e.body(), status_code=e.status)
 
     @app.get("/health")
     def health() -> dict:
