@@ -668,6 +668,16 @@ def place_of(s: dict, c: frozenset[str]) -> tuple[str, str]:
     return place, ui.chat_usage(s) if chat_s else place
 
 
+def suggestion_of(s: dict, asks: list[dict], offline: bool) -> str | None:
+    """입력창 흐린 글로 보일 추천(LEADER-973): Claude 세션 · 턴이 끝났고 새 턴·대기열이 없음 · 질문 없음 · 보관 아님일 때만.
+    추천은 엔진이 마지막 턴 뒤 받은 것(새 턴·보내기에 지움). 셸(bash) 세션은 Claude가 아니라 저절로 빠진다.
+    입력창이 비었나·붙인 파일이 없나는 앱이 본다."""
+    text = s.get("suggestion")
+    if not text or offline or asks or not ui.is_claude(s) or s["status"] in ("running", "queued", "closed") or s.get("pending"):
+        return None
+    return text
+
+
 def head_data(s: dict, live: dict | None, asks: list[dict], waiting: dict | None, offline: bool, tf_info: dict | None,
               tools: list[dict] | None) -> dict:
     """대화 화면 데이터 중 대화 줄 밖의 칸 — 상단 바(제목·부제·상태) · 지금 턴 · 질문 · 대기열 · 입력창 · [⋮] · refresh.
@@ -709,6 +719,8 @@ def head_data(s: dict, live: dict | None, asks: list[dict], waiting: dict | None
             "queues": bool(queues),
             # `!`로 시작하는 글은 셸 명령으로 바로 돈다(LEADER-740) — 입력창 아래 안내 줄을 바꿔 보인다. bash 세션은 글 자체가 명령이라 없다
             "bang": not closed and "input.bang" in c,
+            # 입력어 추천(LEADER-973·UX-267 A안): 빈 입력창의 흐린 글 — 이 글로 바로 보낼 수 있다
+            "suggestion": suggestion_of(s, asks, offline),
         },
         # 소속 플러그인이 [⋮] 줄을 정하면 그것(노바: 이전 대화·새 대화), 아니면 그리핀 세션 메뉴
         "menu": ((plugin.menu if plugin and plugin.menu else menu_items)(s)) if "session.menu" in c else [],

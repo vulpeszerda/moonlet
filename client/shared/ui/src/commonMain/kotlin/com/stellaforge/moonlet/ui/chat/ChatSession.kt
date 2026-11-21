@@ -182,6 +182,12 @@ internal class ChatSession(
 
     private val guesses = mutableListOf<Pressed>()
 
+    /** 이 기기에서 보낸 입력어 추천(LEADER-973). 서버가 지운 화면을 받기 전까지 같은 추천을 다시 보이지 않는다 — 보낸 뒤 빈 입력창에 또 떠 두 번 보내지 않게. */
+    private var spent by mutableStateOf<String?>(null)
+
+    /** 빈 입력창에 흐린 글로 보일 입력어 추천(UX-267 A안) — 보일 조건은 서버가 정한다. */
+    val suggestion: String? get() = view?.composer?.suggestion?.takeIf { it != spent }
+
     private fun reshow() {
         view = server?.let { s -> guesses.fold(s) { v, g -> g.change(v) } }
     }
@@ -210,6 +216,7 @@ internal class ChatSession(
             liveShown = 0
         }
         server = next
+        if (next?.composer?.suggestion == null) spent = null // 서버가 보낸 추천을 지웠다 — 다음 턴 추천은 다시 보인다
         reshow()
     }
 
@@ -604,6 +611,7 @@ internal class ChatSession(
         if (sending) return
         val body = text.text
         if (body.isBlank() && files.isEmpty()) return
+        if (body == suggestion) spent = body
         text = TextFieldValue("")
         val sent = attachments.take()
         val queued = view?.composer?.queues == true
