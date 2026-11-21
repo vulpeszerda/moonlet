@@ -131,6 +131,48 @@ class BottomFadeTest {
         }
     }
 
+    /**
+     * 탭 바 없이 열린(뒤로 가기로 들어간) SDUI 화면 — fab만 · fab + 거르기, 제스처 막대 24·48dp(DV-1427, LEADER-971 점검).
+     * 앱 Shell처럼 barInset = 제스처 막대 높이. 끝까지 내리면 마지막 줄 아래 끝이 버튼 위 끝보다 16dp 이상 위.
+     */
+    @Test
+    fun pushedSduiListEndClearsButtons() {
+        for (search in listOf(false, true)) for (safe in listOf(24, 48)) {
+            val rows = (1..30).joinToString(",") { """{"type":"box","bg":"warning","height":40,"width":"fill"}""" } +
+                """,{"type":"box","bg":"danger","height":24,"width":"fill"}"""
+            val searchJson = if (search) """"search":{"placeholder":"거르기","action":"search"},""" else ""
+            val screen = json.decodeFromString<UiScreen>(
+                """{"route":"admin.cc/repo","title":"목록",$searchJson"fab":{"type":"button","label":"새 세션","action":{"type":"navigate","route":"x"}},"body":[$rows]}""",
+            )
+            val scope = RenderScope(baseUrl = "", form = mutableStateMapOf<String, JsonElement>(), onCommands = {}, onEdit = { _, _ -> })
+            val list = LazyListState()
+            val scene = ImageComposeScene(WIDTH * DENSITY, HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
+                CompositionLocalProvider(com.stellaforge.moonlet.ui.common.LocalExtraInsets provides androidx.compose.foundation.layout.WindowInsets(bottom = safe.dp)) {
+                    MoonletTheme(ThemeMode.LIGHT, 1f) {
+                        CompositionLocalProvider(LocalBottomBarInset provides safe.dp) {
+                            Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg, contentColor = MoonletTheme.colors.text) {
+                                ServerScreenContent(screen, screen.title, scope, list, loading = false, error = null, onBack = {})
+                            }
+                        }
+                    }
+                }
+            }
+            try {
+                var t = 0L
+                repeat(20) { scene.render(t); t += FRAME }
+                kotlinx.coroutines.runBlocking { list.scrollToItem(list.layoutInfo.totalItemsCount - 1) }
+                repeat(10) { scene.render(t); t += FRAME }
+                val b = Bitmap.makeFromImage(scene.render(t))
+                val buttonTop = safe + 16 + 56  // searchBottom(탭 바 없음) = 제스처 막대 + 16dp, 버튼 56dp
+                val limit = (HEIGHT - buttonTop - 16) * DENSITY
+                val lastEnd = (0 until HEIGHT * DENSITY).last { y -> b.getColor(30 * DENSITY, y) == LightMoonletColors.danger.toArgb() } + 1
+                assertTrue(lastEnd <= limit, "search=$search safe=$safe: 마지막 줄 끝 ${lastEnd / DENSITY}dp ≤ 버튼 위 끝 − 16dp ${limit / DENSITY}dp")
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     private companion object {
         const val WIDTH = 360
         const val HEIGHT = 640
