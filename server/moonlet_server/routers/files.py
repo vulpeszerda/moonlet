@@ -1,0 +1,311 @@
+"""파일 탐색기 API(`files`, 설계 AR-51 2-1절) — 맥미니(`server`)와 데스크톱 기기(기기 id)를 같은 모양으로.
+
+모든 길은 로그인 토큰 + 집주인 검사. 로그인 헤더 없는 길은 서명 링크 `/api/files/dl` 하나(HMAC·10분·받을 때 집주인 재확인).
+기기가 부르는 길(받기 조각 PUT·올리기 data·finish)은 기기의 로그인 토큰(집주인) + xfer 토큰(`X-Moonlet-Xfer`)을 함께 본다.
+실패는 모두 `{"error": 코드, "detail": "한국어 한 줄"}`(files.FilesError) — 화면이 detail을 그대로 쓴다.
+"""
+
+import asyncio
+import hmac
+import re
+import time
+from collections.abc import AsyncIterator
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Header, Request
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
+
+from ..deps import CurrentUser, SessionDep
+from ..files import CHUNK, ERRORS, FilesError, Transfers, Xfer, check_link
+from ..models import User, UserStatus
+
+router = APIRouter(prefix="/api/files", tags=["files"])
+
+SERVER = "server"
+SIZED_WAIT = 15.0  # 기기 받기: fs_send 답이 늦게 처리될 때 첫 조각이 기다리는 시간
+READ_BLOCK = 1024 * 1024
+
+
+class PathBody(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+
+
+class RenameBody(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    name: str = Field(min_length=1, max_length=255)
+
+
+class TrashBody(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=100)
+
+
+class UploadBody(BaseModel):
+    dir: str = Field(min_length=1, max_length=4096)
+    name: str = Field(min_length=1, max_length=255)
+    size: int = Field(ge=0)
+    on_conflict: Literal["fail", "rename", "replace"] = "fail"
+
+
+class FinishBody(BaseModel):
+    ok: bool
+    error: dict | None = None
+    path: str | None = Field(default=None, max_length=4096)  # 기기가 실제로 쓴 경로(rename이면 바뀐 이름)
+
+
+XferToken = Annotated[str | None, Header(alias="X-Moonlet-Xfer")]
+
+
+def _owner(user: User) -> None:
+    if not user.is_owner:
+        raise FilesError("not_owner")
+
+
+def _transfers(request: Request) -> Transfers:
+    return request.app.state.files
+
+
+def _device(request: Request, target: str) -> str:
+    """기기 대상 확인 — 집주인 계정의 데스크톱 기기만."""
+    for d in request.app.state.rc.devices():
+        if d["id"] == target and d["reason"] != "not_owner":
+            return target
+    raise FilesError("not_found", "기기가 없어요")
+
+
+async def _do(request: Request, user: User, target: str, op: str, log: dict, local_call, remote_call):
+    """대상에 따라 맥미니·기기로 나눠 부르고, 결과와 상관없이 files_log에 한 줄."""
+    _owner(user)
+    started = time.monotonic()
+    transfers = _transfers(request)
+    host = "맥미니" if target == SERVER else ""
+    error = None
+    try:
+        if target == SERVER:
+            result = await local_call(request.app.state.files_local)
+        else:
+            device_id = _device(request, target)
+            host = request.app.state.rc.host(device_id)
+            result = await remote_call(request.app.state.files_remote, device_id)
+        if isinstance(result, dict):
+            if op == "list":
+                log.update(count=result.get("total"), truncated=result.get("truncated") or None)
+            elif op == "trash":
+                log.update(failed=len(result.get("failed") or []) or None)
+        return result
+    except FilesError as e:
+        error = e.code
+        raise
+    finally:
+        transfers.record({"op": op, "target": target, "host": host, **log, "ok": error is None, "error": error,
+                          "ms": int((time.monotonic() - started) * 1000)}, user_id=user.id)
+
+
+# ---- 대상 목록 ----
+
+@router.get("/targets")
+def targets(user: CurrentUser, request: Request) -> list[dict]:
+    """기기에 묻지 않고 서버가 아는 것만(빠르게). 준비 안 된 기기는 reason·detail(화면이 알약·이유로)."""
+    _owner(user)
+    out = [{"id": SERVER, "name": "맥미니", "kind": "server", "os": "macos", "online": True, "ready": True,
+            "reason": None, "detail": None}]
+    for d in request.app.state.rc.devices():
+        if d["reason"] == "not_owner":
+            continue
+        reason = d["reason"]
+        if reason is None and "fs_list" not in (d.get("ops") or ()):
+            reason = "needs_update"
+        out.append({"id": d["id"], "name": d["host"] or f"기기 {d['id'][:8]}", "kind": "desktop", "os": d.get("os"),
+                    "online": d["online"], "ready": reason is None, "reason": reason,
+                    "detail": ERRORS[reason][1] if reason else None})
+    return out
+
+
+# ---- 전송(대상 길보다 먼저 — /xfer/…가 /{target}/…에 잡히지 않게) ----
+
+@router.put("/xfer/{xfer_id}")
+async def put_chunk(xfer_id: str, offset: int, user: CurrentUser, request: Request, token: XferToken = None) -> dict:
+    _owner(user)
+    transfers = _transfers(request)
+    xfer = transfers.get(xfer_id, user.id)
+    if xfer.dir == "down":  # 받기 조각은 기기가 올린다 — xfer 토큰이 있어야 한다
+        _check_token(xfer, token)
+        if xfer.sized is not None and not xfer.sized.is_set():
+            try:
+                await asyncio.wait_for(xfer.sized.wait(), SIZED_WAIT)
+            except TimeoutError:
+                raise FilesError("bad_state") from None
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > CHUNK:
+        raise FilesError("too_large", f"조각은 {CHUNK}바이트까지예요", status=413)
+    data = await request.body()
+    received = await asyncio.to_thread(transfers.write_chunk, xfer, offset, data)
+    if transfers.complete_if_full(xfer):
+        await _complete(request, xfer)
+    return {"received": received, "state": xfer.state}
+
+
+async def _complete(request: Request, xfer: Xfer) -> None:
+    if xfer.dir == "down":
+        _transfers(request).mark_ready(xfer)
+    elif xfer.target == SERVER:
+        await request.app.state.files_local.finish_upload(xfer)
+    else:
+        await request.app.state.files_remote.deliver(xfer)
+
+
+@router.get("/xfer/{xfer_id}")
+def get_xfer(xfer_id: str, user: CurrentUser, request: Request) -> dict:
+    _owner(user)
+    transfers = _transfers(request)
+    return {"xfer": transfers.out(transfers.get(xfer_id, user.id))}
+
+
+@router.delete("/xfer/{xfer_id}")
+def cancel_xfer(xfer_id: str, user: CurrentUser, request: Request) -> dict:
+    _owner(user)
+    transfers = _transfers(request)
+    xfer = transfers.get(xfer_id, user.id)
+    if xfer.state in ("receiving", "delivering", "ready"):
+        transfers.end(xfer, "canceled")  # 받기 ready면 링크도 닫힌다(/dl은 ready만 준다)
+    return {"xfer": transfers.out(xfer)}
+
+
+@router.get("/xfer/{xfer_id}/data")
+async def xfer_data(xfer_id: str, user: CurrentUser, request: Request, token: XferToken = None,
+                    range_header: Annotated[str | None, Header(alias="Range")] = None) -> Response:
+    """올리기: 기기가 서버에 모인 파일을 받아 간다(Range로 이어받기). 내보낸 바이트를 delivered에 센다."""
+    _owner(user)
+    transfers = _transfers(request)
+    xfer = transfers.get(xfer_id, user.id)
+    _check_token(xfer, token)
+    if xfer.dir != "up" or xfer.state != "delivering" or xfer.tmp is None:
+        raise FilesError("bad_state")
+    start, end = 0, xfer.size - 1
+    status = 200
+    if range_header and (m := re.fullmatch(r"bytes=(\d+)-(\d*)", range_header.strip())):
+        start = int(m.group(1))
+        end = min(int(m.group(2)), xfer.size - 1) if m.group(2) else xfer.size - 1
+        status = 206
+        if start > end and xfer.size:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{xfer.size}"})
+    length = max(0, end - start + 1)
+    path = xfer.tmp
+
+    async def stream() -> AsyncIterator[bytes]:
+        position = start
+        with path.open("rb") as f:
+            f.seek(start)
+            while position <= end:
+                block = await asyncio.to_thread(f.read, min(READ_BLOCK, end - position + 1))
+                if not block:
+                    break
+                position += len(block)
+                xfer.delivered = max(xfer.delivered, position)
+                xfer.touched = transfers.clock()
+                yield block
+
+    headers = {"Content-Length": str(length), "Accept-Ranges": "bytes"}
+    if status == 206:
+        headers["Content-Range"] = f"bytes {start}-{end}/{xfer.size}"
+    return StreamingResponse(stream(), status_code=status, headers=headers, media_type="application/octet-stream")
+
+
+@router.post("/xfer/{xfer_id}/finish")
+def xfer_finish(xfer_id: str, body: FinishBody, user: CurrentUser, request: Request, token: XferToken = None) -> dict:
+    _owner(user)
+    transfers = _transfers(request)
+    xfer = transfers.get(xfer_id, user.id)
+    _check_token(xfer, token)
+    if xfer.dir != "up" or xfer.target == SERVER:
+        raise FilesError("bad_state")
+    request.app.state.files_remote.finish(xfer, body.ok, body.error, body.path)
+    return {"xfer": transfers.out(xfer)}
+
+
+def _check_token(xfer: Xfer, token: str | None) -> None:
+    if xfer.target == SERVER or not token or not hmac.compare_digest(token.encode(), xfer.token.encode()):
+        raise FilesError("bad_token")
+
+
+@router.get("/dl")
+def download_link(x: str, u: int, exp: int, sig: str, request: Request, session: SessionDep) -> FileResponse:
+    """서명 링크(로그인 헤더 없음 — 앱이 브라우저로 연다). 서명·만료 + 집주인 재확인. Range(이어받기)는 FileResponse가 받는다."""
+    transfers = _transfers(request)
+    if not check_link(request.app.state.settings.jwt_secret, u, x, exp, sig):
+        raise FilesError("bad_link")
+    user = session.get(User, u)
+    if user is None or user.status == UserStatus.DISABLED or not user.is_owner:
+        raise FilesError("not_owner")
+    xfer = transfers.items.get(x)
+    if xfer is None or xfer.user_id != u or xfer.state != "ready" or xfer.dir != "down":
+        raise FilesError("not_found", "받을 파일이 없어요(시간이 지났어요) — 다시 받기를 눌러요")
+    file = xfer.source or xfer.tmp
+    if file is None or not file.exists():
+        raise FilesError("not_found")
+    return FileResponse(file, filename=xfer.name, content_disposition_type="attachment")
+
+
+# ---- 대상(맥미니·기기) ----
+
+@router.get("/{target}/list")
+async def list_dir(target: str, user: CurrentUser, request: Request, path: str = "") -> dict:
+    if not path:
+        return await _do(request, user, target, "roots", {}, lambda f: f.roots(), lambda f, d: f.roots(d))
+    return await _do(request, user, target, "list", {"path": path},
+                     lambda f: f.list(path), lambda f, d: f.list(d, path))
+
+
+@router.get("/{target}/stat")
+async def stat(target: str, path: str, user: CurrentUser, request: Request) -> dict:
+    return await _do(request, user, target, "stat", {"path": path}, lambda f: f.stat(path), lambda f, d: f.stat(d, path))
+
+
+@router.get("/{target}/preview")
+async def preview(target: str, path: str, user: CurrentUser, request: Request, kind: Literal["text", "thumb"] = "text"):
+    result = await _do(request, user, target, "preview", {"path": path, "kind": kind},
+                       lambda f: f.preview(path, kind), lambda f, d: f.preview(d, path, kind))
+    if isinstance(result, bytes):
+        return Response(result, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
+    return result
+
+
+@router.post("/{target}/mkdir")
+async def mkdir(target: str, body: PathBody, user: CurrentUser, request: Request) -> dict:
+    return await _do(request, user, target, "mkdir", {"path": body.path},
+                     lambda f: f.mkdir(body.path), lambda f, d: f.mkdir(d, body.path))
+
+
+@router.post("/{target}/rename")
+async def rename(target: str, body: RenameBody, user: CurrentUser, request: Request) -> dict:
+    return await _do(request, user, target, "rename", {"path": body.path, "to": body.name},
+                     lambda f: f.rename(body.path, body.name), lambda f, d: f.rename(d, body.path, body.name))
+
+
+@router.post("/{target}/trash")
+async def trash(target: str, body: TrashBody, user: CurrentUser, request: Request) -> dict:
+    log = {"paths": body.paths[:20], "count": len(body.paths)}
+    return await _do(request, user, target, "trash", log, lambda f: f.trash(body.paths), lambda f, d: f.trash(d, body.paths))
+
+
+@router.post("/{target}/download")
+async def download(target: str, body: PathBody, user: CurrentUser, request: Request) -> dict:
+    """받기 시작. 맥미니는 바로 ready + url, 기기는 receiving(기기가 조각을 올리면 ready). 기록은 끝날 때 Transfers가."""
+    _owner(user)
+    if target == SERVER:
+        xfer = await request.app.state.files_local.download(user.id, body.path)
+    else:
+        xfer = await request.app.state.files_remote.download(user.id, _device(request, target), body.path)
+    return {"xfer": _transfers(request).out(xfer)}
+
+
+@router.post("/{target}/upload")
+async def upload(target: str, body: UploadBody, user: CurrentUser, request: Request) -> dict:
+    """올리기 시작. 앱은 받은 chunk 크기로 `PUT /api/files/xfer/{id}?offset=`를 순서대로 보낸다."""
+    _owner(user)
+    if target == SERVER:
+        xfer = await request.app.state.files_local.upload(user.id, body.dir, body.name, body.size, body.on_conflict)
+    else:
+        xfer = await request.app.state.files_remote.upload(user.id, _device(request, target), body.dir, body.name,
+                                                            body.size, body.on_conflict)
+    return {"xfer": _transfers(request).out(xfer), "chunk": CHUNK}

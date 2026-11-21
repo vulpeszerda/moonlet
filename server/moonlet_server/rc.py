@@ -40,6 +40,11 @@ V1_OPS = ("shot", "move", "click", "scroll", "type", "key")
 # 기기로 가는 명령. drag부터는 rc_version 2 앱만 안다.
 DEVICE_OPS = (*V1_OPS, "drag", "info", "windows", "focus", "copy", "powershell")
 OPS = (*DEVICE_OPS, "batch")
+# 파일 탐색기(files, 설계 AR-51 3절)의 기기 명령 — rc_version 4 앱만 안다. 파일 화면(files_remote.py)만 rc.call로 부른다.
+# OPS에 넣지 않아 AI 로컬 창구(rc_local /rc/do → run → validate)는 bad_op로 거절한다. 기록은 rc_log가 아니라 files_log.
+FS_OPS = ("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv")
+FS_TIMEOUTS = {"fs_list": 15.0, "fs_preview": 15.0, "fs_trash": 30.0}  # 나머지 10초
+FS_PATHS_MAX = 100
 BUTTONS = ("left", "right", "middle")
 MODS = ("ctrl", "shift", "alt", "win")
 BATCH_MAX = 50
@@ -150,6 +155,54 @@ def validate(op: str, args: dict[str, Any]) -> dict[str, Any]:
     raise RcError(400, "bad_op", f"모르는 명령입니다: {op} (가능: {', '.join(OPS)})")
 
 
+def validate_fs(op: str, args: dict[str, Any]) -> dict[str, Any]:
+    """파일 명령의 args 확인. 경로는 1~4096자 문자열, paths는 1~100개."""
+
+    def need_path(key: str) -> str:
+        value = args.get(key)
+        if not isinstance(value, str) or not 1 <= len(value) <= 4096 or "\0" in value:
+            raise RcError(400, "bad_args", f"{key}는 1~4096자 경로입니다")
+        return value
+
+    def need_str(key: str, high: int = 512) -> str:
+        value = args.get(key)
+        if not isinstance(value, str) or not 1 <= len(value) <= high:
+            raise RcError(400, "bad_args", f"{key}가 필요합니다")
+        return value
+
+    match op:
+        case "fs_roots":
+            return {}
+        case "fs_list":
+            return {"path": need_path("path"), "max": 5000}
+        case "fs_stat" | "fs_mkdir":
+            return {"path": need_path("path")}
+        case "fs_preview":
+            kind = args.get("kind")
+            if kind not in ("text", "thumb"):
+                raise RcError(400, "bad_args", "kind는 text|thumb입니다")
+            return {"path": need_path("path"), "kind": kind, "max_bytes": 65536, "max_side": 320}
+        case "fs_rename":
+            return {"path": need_path("path"), "name": need_str("name", 255)}
+        case "fs_trash":
+            paths = args.get("paths")
+            if not isinstance(paths, list) or not 1 <= len(paths) <= FS_PATHS_MAX \
+                    or any(not isinstance(p, str) or not 1 <= len(p) <= 4096 for p in paths):
+                raise RcError(400, "bad_args", f"paths는 1~{FS_PATHS_MAX}개 경로입니다")
+            return {"paths": paths}
+        case "fs_send":
+            return {"path": need_path("path"), "xfer": need_str("xfer"), "token": need_str("token"), "url": need_str("url")}
+        case "fs_recv":
+            size = args.get("size")
+            if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                raise RcError(400, "bad_args", "size는 0 이상 정수입니다")
+            if args.get("on_conflict") not in ("fail", "rename", "replace"):
+                raise RcError(400, "bad_args", "on_conflict는 fail|rename|replace입니다")
+            return {"path": need_path("path"), "xfer": need_str("xfer"), "token": need_str("token"), "url": need_str("url"),
+                    "size": size, "on_conflict": args["on_conflict"]}
+    raise RcError(400, "bad_op", f"모르는 파일 명령입니다: {op}")
+
+
 def validate_batch(args: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     """batch의 steps를 모두 미리 확인한다. 하나라도 틀리면 아무것도 보내지 않는다. shot·batch는 넣을 수 없다."""
     steps = args.get("steps")
@@ -212,7 +265,8 @@ class RemoteControl:
     # ---- 웹소켓 쪽(routers/ws.py) ----
 
     def on_state(self, connection: Connection, frame: dict[str, Any]) -> None:
-        state = {k: frame.get(k) for k in ("enabled", "until", "host", "screen", "monitors", "rc_version", "ops")}
+        # os(macos|windows)는 rc_version 4부터(파일 탐색기가 기기 OS를 보인다). 옛 앱은 없음.
+        state = {k: frame.get(k) for k in ("enabled", "until", "host", "screen", "monitors", "rc_version", "ops", "os")}
         state["enabled"] = frame.get("enabled") is True
         connection.rc_state = state
         self._last_state[connection.device_id] = state
@@ -258,6 +312,8 @@ class RemoteControl:
                     "screen": known.get("screen"),
                     "monitors": known.get("monitors"),
                     "rc_version": known.get("rc_version"),
+                    "os": known.get("os"),
+                    "ops": (state or {}).get("ops"),
                     "controllable": reason is None,
                     "reason": reason,
                     "last_seen": row.last_seen_at.replace(tzinfo=UTC).isoformat() if row else None,
@@ -364,8 +420,22 @@ class RemoteControl:
                 break
         return {"steps": results, "done": sum(r["ok"] for r in results), "total": len(steps)}
 
-    async def _send(self, device_id: str, op: str, args: dict[str, Any]) -> dict[str, Any]:
-        timeout = self.settings.rc_shot_timeout_seconds if op == "shot" else self.settings.rc_timeout_seconds
+    async def call(self, device_id: str, op: str, args: dict[str, Any]) -> dict[str, Any]:
+        """파일 명령 하나(files_remote.py만). run()과 같은 잠금·막힘·needs_update 검사를 거치고, rc_log에는 남기지 않는다
+        (기록은 files_log 하나 — 두 곳에 겹쳐 남기지 않는다). 기기 id로만 찾는다."""
+        if op not in FS_OPS:
+            raise RcError(400, "bad_op", f"파일 명령이 아닙니다: {op}")
+        # 기본 rc_timeout_seconds(10초)를 기준으로 op마다 10·15·30초. 설정을 줄이면(시험) 같은 비율로 준다.
+        timeout = FS_TIMEOUTS.get(op, 10.0) * self.settings.rc_timeout_seconds / 10.0
+        return await self._send(device_id, op, validate_fs(op, args), timeout)
+
+    def host(self, device_id: str) -> str:
+        connection = self.hub.get(device_id)
+        return ((connection.rc_state if connection else None) or self._last_state.get(device_id) or {}).get("host") or ""
+
+    async def _send(self, device_id: str, op: str, args: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
+        if timeout is None:
+            timeout = self.settings.rc_shot_timeout_seconds if op == "shot" else self.settings.rc_timeout_seconds
         if op == "powershell":
             # 기기가 제한 시간에 명령을 끝내고 결과를 보낼 여유를 더한다.
             timeout += args["timeout_s"]

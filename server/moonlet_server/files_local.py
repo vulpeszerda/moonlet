@@ -1,0 +1,300 @@
+"""파일 탐색기 — 맥미니 대상(`target="server"`): 서버가 자기 디스크를 직접 다룬다(설계 AR-51 2·4·6절).
+
+- 보기·받기는 디스크 전체. 쓰기(올리기·새 폴더·이름 바꾸기·휴지통)는 `~/srv/moonlet/` 안이면 `protected`
+  (도는 서버·DB·배포 클론을 실수로 휴지통에 넣으면 Moonlet 전체가 멈춘다). 검사는 realpath로 — 링크로 우회 못 한다.
+- 지우기는 휴지통만(`/usr/bin/trash`). 못 넣으면 `no_trash` — 영구 삭제 길은 없다.
+- 파일 일은 스레드에서(이벤트 루프를 막지 않게).
+"""
+
+from __future__ import annotations  # 메서드 이름 list가 클래스 안에서 내장 list를 가린다
+
+import asyncio
+import mimetypes
+import os
+import platform
+import shutil
+import stat as statmod
+import subprocess
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from .files import LIST_MAX, TEXT_MAX, THUMB_SIDE, FilesError, Transfers, Xfer, check_name, check_path, is_within, numbered
+
+PROTECTED = Path.home() / "srv" / "moonlet"
+TRASH_BIN = "/usr/bin/trash"
+SIPS = "/usr/bin/sips"
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".webp", ".bmp", ".tif", ".tiff"}
+UF_HIDDEN = getattr(statmod, "UF_HIDDEN", 0x8000)
+
+
+def system_trash(path: Path) -> None:
+    """macOS 휴지통(`/usr/bin/trash`, macOS 15부터 기본). 실패하면 예외 — 지우지 않는다."""
+    if not Path(TRASH_BIN).exists():
+        raise FilesError("no_trash")
+    result = subprocess.run([TRASH_BIN, str(path)], capture_output=True, timeout=60)
+    if result.returncode != 0:
+        raise FilesError("no_trash")
+
+
+def sips_thumb(path: Path, side: int) -> bytes:
+    """macOS `sips`로 긴 변 side px JPEG."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "t.jpg"
+        result = subprocess.run([SIPS, "-Z", str(side), "-s", "format", "jpeg", str(path), "--out", str(out)],
+                                capture_output=True, timeout=30)
+        if result.returncode != 0 or not out.exists():
+            raise FilesError("not_image")
+        return out.read_bytes()
+
+
+def entry(path: Path) -> dict[str, Any]:
+    """목록·stat 항목 하나(링크는 따라가지 않고 링크 자체 + 대상 종류)."""
+    st = path.lstat()
+    link = None
+    if statmod.S_ISLNK(st.st_mode):
+        kind = "link"
+        try:
+            target_st = path.stat()
+            link = {"target": os.readlink(path), "kind": "dir" if statmod.S_ISDIR(target_st.st_mode) else "file"}
+            size = target_st.st_size if statmod.S_ISREG(target_st.st_mode) else 0
+        except OSError:
+            link = {"target": os.readlink(path), "kind": "other"}
+            size = 0
+    elif statmod.S_ISDIR(st.st_mode):
+        kind, size = "dir", 0
+    elif statmod.S_ISREG(st.st_mode):
+        kind, size = "file", st.st_size
+    else:
+        kind, size = "other", 0
+    flags = getattr(st, "st_flags", 0)
+    name = path.name or str(path)
+    return {
+        "name": name,
+        "path": str(path),
+        "kind": kind,
+        "size": size,
+        "mtime": int(st.st_mtime * 1000),
+        "hidden": name.startswith(".") or bool(flags & UF_HIDDEN),
+        "mime": mimetypes.guess_type(name)[0] if kind != "dir" else None,
+        "link": link,
+        "readable": os.access(path, os.R_OK),
+        "writable": os.access(path, os.W_OK),
+    }
+
+
+def _oserror(e: OSError) -> FilesError:
+    if isinstance(e, FileNotFoundError):
+        return FilesError("not_found")
+    if isinstance(e, PermissionError):
+        return FilesError("permission")
+    if isinstance(e, FileExistsError):
+        return FilesError("exists")
+    if isinstance(e, NotADirectoryError):
+        return FilesError("not_dir")
+    return FilesError("failed", "파일을 다루다 실패했어요")
+
+
+class LocalFiles:
+    kind = "server"
+
+    def __init__(self, transfers: Transfers, protected: Path = PROTECTED,
+                 trash: Callable[[Path], None] = system_trash, thumb: Callable[[Path, int], bytes] = sips_thumb,
+                 home: Path | None = None):
+        self.transfers = transfers
+        self.protected = Path(os.path.realpath(protected))
+        self.trash_fn = trash
+        self.thumb_fn = thumb
+        self.home = home or Path.home()
+
+    @staticmethod
+    async def _run(fn, *args):
+        try:
+            return await asyncio.to_thread(fn, *args)
+        except OSError as e:
+            raise _oserror(e) from None
+
+    # ---- 보호 ----
+
+    def _guard(self, path: Path) -> None:
+        """쓰기 작업 전에. 링크·..로 우회하지 못하게 realpath로 본다(아직 없는 경로는 부모 기준)."""
+        real = Path(os.path.realpath(path))
+        if real == self.protected or is_within(real, self.protected):
+            raise FilesError("protected")
+
+    @staticmethod
+    def _abs(path: str) -> Path:
+        p = Path(check_path(path))
+        if not p.is_absolute():
+            raise FilesError("bad_args", "절대 경로여야 해요")
+        return p
+
+    # ---- 보기 ----
+
+    async def roots(self) -> dict[str, Any]:
+        def go():
+            roots = [{"name": "Macintosh HD", "path": "/"}]
+            volumes = Path("/Volumes")
+            if volumes.is_dir():
+                for v in sorted(volumes.iterdir()):
+                    try:
+                        if os.path.realpath(v) == "/":  # 'Macintosh HD' 링크
+                            continue
+                        if v.is_dir():
+                            roots.append({"name": v.name, "path": str(v)})
+                    except OSError:
+                        continue
+            return {"home": str(self.home), "roots": roots, "sep": "/", "os": "macos" if platform.system() == "Darwin" else platform.system().lower()}
+        return await self._run(go)
+
+    async def list(self, path: str) -> dict[str, Any]:
+        p = self._abs(path)
+
+        def go():
+            if not p.exists():
+                raise FilesError("not_found", "폴더가 없어요")
+            if not p.is_dir():
+                raise FilesError("not_dir")
+            names = sorted(os.listdir(p), key=lambda n: (n.casefold(), n))
+            entries = []
+            for n in names[:LIST_MAX]:
+                try:
+                    entries.append(entry(p / n))
+                except OSError:
+                    continue
+            return {"path": str(p), "parent": str(p.parent) if p.parent != p else None, "entries": entries,
+                    "total": len(names), "truncated": len(names) > LIST_MAX}
+        return await self._run(go)
+
+    async def stat(self, path: str) -> dict[str, Any]:
+        p = self._abs(path)
+        return await self._run(entry, p)
+
+    async def preview(self, path: str, kind: str) -> dict[str, Any] | bytes:
+        p = self._abs(path)
+
+        def go():
+            if not p.is_file():
+                raise FilesError("not_found") if not p.exists() else FilesError("is_dir", "폴더는 미리 볼 수 없어요")
+            if kind == "thumb":
+                if p.suffix.lower() not in IMAGE_EXT:
+                    raise FilesError("not_image")
+                return self.thumb_fn(p, THUMB_SIDE)
+            size = p.stat().st_size
+            with p.open("rb") as f:
+                raw = f.read(TEXT_MAX)
+            return {"text": raw.decode("utf-8", errors="replace"), "bytes": size, "truncated": size > TEXT_MAX, "encoding": "utf-8"}
+        return await self._run(go)
+
+    # ---- 쓰기 ----
+
+    async def mkdir(self, path: str) -> dict[str, Any]:
+        p = self._abs(path)
+        self._guard(p)
+
+        def go():
+            if p.exists() or p.is_symlink():
+                raise FilesError("exists")
+            p.mkdir()
+            return entry(p)
+        return await self._run(go)
+
+    async def rename(self, path: str, name: str) -> dict[str, Any]:
+        p = self._abs(path)
+        if p.parent == p:
+            raise FilesError("bad_args", "드라이브 이름은 바꿀 수 없어요")
+        new = p.with_name(check_name(name))
+        self._guard(p)
+        self._guard(new)
+
+        def go():
+            if not (p.exists() or p.is_symlink()):
+                raise FilesError("not_found")
+            if new.exists() or new.is_symlink():
+                raise FilesError("exists")
+            p.rename(new)
+            return entry(new)
+        return await self._run(go)
+
+    async def trash(self, paths: list[str]) -> dict[str, Any]:
+        done, failed = [], []
+        for raw in paths:
+            try:
+                p = self._abs(raw)
+                self._guard(p)
+                if not (p.exists() or p.is_symlink()):
+                    raise FilesError("not_found")
+                await self._run(self.trash_fn, p)
+                done.append(raw)
+            except FilesError as e:
+                failed.append({"path": raw, "code": e.code, "message": e.detail})
+        return {"done": done, "failed": failed}
+
+    # ---- 전송 ----
+
+    async def download(self, user_id: int, path: str) -> Xfer:
+        p = self._abs(path)
+
+        def go():
+            if not p.exists():
+                raise FilesError("not_found")
+            if p.is_dir():
+                raise FilesError("is_dir")
+            if not os.access(p, os.R_OK):
+                raise FilesError("permission", "이 파일을 읽을 권한이 없어요")
+            return p.stat().st_size
+        size = await self._run(go)
+        self.transfers.reserve(size, user_id, "server", needs_tmp=False)
+        xfer = self.transfers.create(user_id=user_id, target="server", dir="down", path=str(p), name=p.name, size=size,
+                                     source=p, host="맥미니")
+        xfer.received = size
+        self.transfers.mark_ready(xfer)
+        return xfer
+
+    async def upload(self, user_id: int, dir: str, name: str, size: int, on_conflict: str) -> Xfer:
+        d = self._abs(dir)
+        check_name(name)
+        self._guard(d / name)
+
+        def go():
+            if not d.is_dir():
+                raise FilesError("not_found", "폴더가 없어요")
+            if not os.access(d, os.W_OK):
+                raise FilesError("permission", "이 폴더에 쓸 권한이 없어요")
+            if on_conflict == "fail" and ((d / name).exists() or (d / name).is_symlink()):
+                raise FilesError("exists")
+        await self._run(go)
+        self.transfers.reserve(size, user_id, "server")
+        xfer = self.transfers.create(user_id=user_id, target="server", dir="up", path=str(d / name), name=name, size=size,
+                                     on_conflict=on_conflict, host="맥미니")
+        if size == 0:
+            await self.finish_upload(xfer)
+        return xfer
+
+    async def finish_upload(self, xfer: Xfer) -> None:
+        """조각을 다 받았다: 충돌을 다시 보고(그 사이 생겼을 수 있다) 제자리로 옮긴다."""
+        final = Path(xfer.path)
+
+        def go():
+            target = final
+            if target.exists() or target.is_symlink():
+                if xfer.on_conflict == "rename":
+                    n = 2
+                    while (target := final.with_name(numbered(final.name, n))).exists() or target.is_symlink():
+                        n += 1
+                elif xfer.on_conflict == "replace":
+                    self._guard(target)
+                    self.trash_fn(target)  # 있던 파일은 휴지통으로. 못 넣으면 no_trash로 실패(덮어쓰지 않는다)
+                else:
+                    raise FilesError("exists")
+            self._guard(target)
+            shutil.move(str(xfer.tmp), str(target))
+            return target
+        try:
+            target = await self._run(go)
+        except FilesError as e:
+            self.transfers.end(xfer, "failed", e.code, e.detail)
+            return
+        xfer.final = str(target)
+        self.transfers.end(xfer, "done")

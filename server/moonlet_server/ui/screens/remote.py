@@ -83,12 +83,43 @@ def _log_row(entry: dict) -> dict:
     )
 
 
+FILE_OPS = {"roots": "시작 위치", "list": "폴더 보기", "stat": "정보 보기", "preview": "미리보기", "mkdir": "새 폴더",
+            "rename": "이름 바꾸기", "trash": "휴지통으로", "download": "받기", "upload": "올리기"}
+
+
+def _size(n: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f}{unit}" if unit == "B" else f"{n:.1f}{unit}"
+        n /= 1024
+    return ""
+
+
+def _file_row(entry: dict) -> dict:
+    op = entry.get("op", "")
+    what = FILE_OPS.get(op, op)
+    path = entry.get("to") or entry.get("path") or ""
+    if op == "trash":
+        what += f" {entry.get('count', 0)}개"
+    elif path:
+        name = path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] or path
+        what += f" {name}"
+    if entry.get("bytes"):
+        what += f" ({_size(int(entry['bytes']))})"
+    where = entry.get("host") or str(entry.get("target", ""))[:8]
+    result = "성공" if entry.get("ok") else f"실패({entry.get('error')})"
+    if entry.get("state") == "canceled":
+        result = "취소"
+    return list_item(what, supporting=f"{_kst(entry.get('at'))} · {where} · {result} · {entry.get('ms', 0)}ms")
+
+
 @ui_screen("admin.remote")
 def remote(ctx: UiContext) -> dict:
     _owner_only(ctx)
     rc = ctx.app.state.rc
     devices = rc.devices()
     entries = rc.recent(LOG_ROWS)
+    file_entries = ctx.app.state.files.recent(LOG_ROWS)
     any_enabled = any(d["enabled"] for d in devices)
     return screen(
         "원격 조종",
@@ -113,6 +144,10 @@ def remote(ctx: UiContext) -> dict:
         section(f"최근 기록 {len(entries)}건"),
         entries and list_group(*[_log_row(e) for e in entries]),
         not entries and empty_state("history", "아직 기록이 없어요"),
+        # 파일 탐색기(files, AR-51)의 기록은 이 화면에만 둔다(UX-262). 원격 조종 기록(rc_log)과 겹치지 않는다.
+        section(f"파일 기록 최근 {len(file_entries)}건"),
+        file_entries and list_group(*[_file_row(e) for e in file_entries]),
+        not file_entries and empty_state("folder", "아직 파일 기록이 없어요"),
         # 기기 상태·조종 기록은 갱신 알림 없이 바뀌어, 앱이 이 화면을 스스로 다시 받는다 — 새로고침 버튼이 없다(LEADER-600).
         refresh=REFRESH,
     )

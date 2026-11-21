@@ -134,10 +134,23 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   한 기기에 한 명령씩(잠금), 결과가 안 오면 504/502 "결과를 모름"(다시 보내지 않음). 허용은 **기기에서만** 켠다 — 서버·AI는 끄기만(`rc_off`).
 - 명령: `shot` `move` `click` `scroll` `type` `key`(rc_version 1) + `drag` `info` `windows` `focus` `copy`(2, 앱이 `rc_state.ops`로 알림 —
   모르는 앱에는 보내지 않고 409 `needs_update`). `batch`는 서버가 풀어 단계마다 보내고 기록한다(기기는 모름, 실패하면 거기서 멈춤).
-  창 목록·앞으로·유휴 시간·보안 화면·소리 키는 데스크톱 `WindowsNative`(JNA user32). `powershell`(사람 결정 UP-94, UP-68을 뒤집음)은 데스크톱 `ShellRunner`가 `powershell.exe -NoProfile -NonInteractive -EncodedCommand`로 돌린다(제한 시간·출력 상한, 명령 원문·종료 코드 기록). 파일 주고받기는 넣지 않는다.
+  창 목록·앞으로·유휴 시간·보안 화면·소리 키는 데스크톱 `WindowsNative`(JNA user32). `powershell`(사람 결정 UP-94, UP-68을 뒤집음)은 데스크톱 `ShellRunner`가 `powershell.exe -NoProfile -NonInteractive -EncodedCommand`로 돌린다(제한 시간·출력 상한, 명령 원문·종료 코드 기록).
 - 모든 명령은 `Record` `rc_log`(최근 5000건)에 남는다. `type` 글자는 앞 200자, `secret`이면 글자 수만. 서버 로그 파일에는 args를 안 쓴다.
 - 관리 화면 `admin.remote`(SDUI, `ui/screens/remote.py`): `catalog.OWNER_FEATURES`라 집주인에게만 — 기기·허용 상태, 최근 기록 50건, [모두 끊기].
 - AI 쪽 창구는 CLI `scripts/moonlet-rc`와 스킬 `ops/claude-skills/moonlet-remote`. 시험: `tests/test_rc.py`(로컬 앱을 같은 이벤트 루프에서 부른다).
+- 파일 명령 `fs_roots` `fs_list` `fs_stat` `fs_preview` `fs_mkdir` `fs_rename` `fs_trash` `fs_send` `fs_recv`(rc_version 4, 집주인 지시 LEADER-965 — AR-16의 보류를 뒤집음)는
+  파일 탐색기(`files`)만 쓴다(`rc.call`). AI 로컬 창구(8792)에는 열지 않는다. 파일 내용은 웹소켓에 싣지 않는다(`/api/files/xfer`). macOS 데스크톱은 파일 명령만.
+
+## 파일 탐색기 (`files`, 설계 AR-51)
+
+- 맥미니(`target=server`, `files_local.py`)와 데스크톱 기기(`target=<기기 id>`, `files_remote.py` → rc `fs_*`)를
+  같은 `/api/files/{target}/…`로 보인다(`routers/files.py`). 집주인만(`OWNER_FEATURES`). 기기는 원격 조종 허용 스위치가 켜져 있어야 한다.
+  실패는 `{"error": 코드, "detail": "한국어 한 줄"}`(`files.ERRORS`) — 화면이 detail을 그대로 쓴다. 메뉴는 네이티브 화면을 아는 앱(렌더러 32, `FILES_RENDERER`)에만.
+- 큰 파일은 8MB 조각 `PUT /api/files/xfer/{id}?offset=`로 서버 `files-tmp/`(releases_dir 옆)에 모은 뒤 넘긴다. 받기는 10분 서명 링크 `/api/files/dl`(Range).
+  상태는 메모리만 — 재시작하면 도중 전송은 실패. 한도: 파일 10GB, 임시 합계 20GB, 빈 공간 10GB 유지.
+- 지우기는 휴지통만(맥미니 `/usr/bin/trash`, 기기 `moveToTrash`). 휴지통이 없는 곳은 `no_trash`로 거절 — 영구 삭제 길은 없다.
+  `~/srv/moonlet/` 안은 쓰기 작업을 막는다(`protected`).
+- 모든 작업은 Record `files_log`(최근 10000건, `admin.remote` 화면 '파일 기록'). 서버 로그 파일에는 경로를 쓰지 않는다(접근 로그의 쿼리도 뺀다).
 
 ## 그리핀 — Claude Code 세션 (`admin.cc`, 설계 AR-30)
 

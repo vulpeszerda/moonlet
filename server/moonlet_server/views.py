@@ -6,7 +6,7 @@ from . import tf
 from .catalog import ALL_FEATURES, GROUP_TITLES, OWNER_FEATURES, TF_FEATURE
 from .models import User
 from .schemas import MenuOut, MeOut, RoleRef, UserOut
-from .ui.compat import USAGE_RENDERER
+from .ui.compat import FILES_RENDERER, USAGE_RENDERER
 from .ui.icons import ICON_PATHS, OUTLINED_ICON_PATHS
 
 
@@ -41,6 +41,8 @@ def shown_keys(user: User, ui_version: int) -> set[str]:
     keys = granted_keys(user)
     if ui_version >= USAGE_RENDERER:
         keys.discard("admin.claude")
+    if ui_version < FILES_RENDERER:
+        keys.discard("files")  # 네이티브 '파일' 화면이 없는 옛 앱(AR-51)
     return keys
 
 
