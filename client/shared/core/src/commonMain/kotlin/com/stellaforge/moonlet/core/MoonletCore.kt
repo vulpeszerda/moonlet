@@ -33,6 +33,7 @@ import com.stellaforge.moonlet.core.remote.RemoteControlHost
 import com.stellaforge.moonlet.core.remote.RemoteFilesHost
 import com.stellaforge.moonlet.core.remote.RemoteTransfers
 import com.stellaforge.moonlet.core.files.ApiTransfers
+import com.stellaforge.moonlet.core.files.FileTransfers
 import com.stellaforge.moonlet.core.files.FilesRepository
 import com.stellaforge.moonlet.core.ui.FoldStore
 import com.stellaforge.moonlet.core.ui.LayoutStore
@@ -139,6 +140,8 @@ class MoonletCore(private val platform: PlatformServices) {
     /** 원격 조종. 허용은 이 기기에서만 켠다(데스크톱 창 메뉴). 호스트가 없는 플랫폼은 null. */
     /** 파일 탐색기 데이터(앱 화면용, AR-51). 집주인만 서버가 받아 준다. */
     val files = FilesRepository(api)
+    /** 파일 올리기·받기(앱 전체 하나 — 파일 화면을 떠나도 이어진다). */
+    val fileTransfers = FileTransfers(files, scope)
     val remote: RemoteControlAgent? = if (platform.remoteControl == null && platform.remoteFiles == null) null else
         RemoteControlAgent(
             platform.remoteControl, realtime::send, scope,

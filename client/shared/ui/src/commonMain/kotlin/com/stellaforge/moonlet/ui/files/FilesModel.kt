@@ -1,0 +1,146 @@
+package com.stellaforge.moonlet.ui.files
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.russhwolf.settings.Settings
+import com.stellaforge.moonlet.core.files.FileEntry
+import com.stellaforge.moonlet.ui.components.SORT_MTIME
+import com.stellaforge.moonlet.ui.components.SORT_NAME
+import com.stellaforge.moonlet.ui.components.SORT_SIZE
+import com.stellaforge.moonlet.ui.theme.MoonletIcons
+
+/** '파일' 메뉴(서버 catalog `files`, AR-51)와 그 안 화면 route. */
+internal const val FILES_MENU = "files"
+internal const val FILES_DIR = "files/dir"
+internal const val FILES_VIEW = "files/view"
+
+/** 보기 설정(⋮ 보기 시트, UX 2-4) — 기기에 남기고 모든 폴더가 같이 쓴다. */
+internal class FileViewPrefs(private val settings: Settings = Settings()) {
+    var grid by mutableStateOf(settings.getBoolean(K_GRID, false))
+        private set
+    var sort by mutableStateOf(settings.getString(K_SORT, SORT_NAME))
+        private set
+    var desc by mutableStateOf(settings.getBoolean(K_DESC, false))
+        private set
+    var hidden by mutableStateOf(settings.getBoolean(K_HIDDEN, false))
+        private set
+    /** "길게 누르면 여러 개를 고를 수 있어요"를 이미 보였나(처음 폴더 화면에서 한 번만). */
+    var hintShown by mutableStateOf(settings.getBoolean(K_HINT, false))
+        private set
+
+    fun grid(on: Boolean) { grid = on; settings.putBoolean(K_GRID, on) }
+    fun hidden(on: Boolean) { hidden = on; settings.putBoolean(K_HIDDEN, on) }
+    fun hintShown() { hintShown = true; settings.putBoolean(K_HINT, true) }
+
+    /** 같은 열을 다시 누르면 뒤집는다(열 머리·정렬 칩이 같은 값). */
+    fun sortBy(key: String) {
+        if (key == sort) desc = !desc else { sort = key; desc = key != SORT_NAME }
+        settings.putString(K_SORT, sort)
+        settings.putBoolean(K_DESC, desc)
+    }
+
+    /** 폴더 먼저, 그 안에서 고른 열 순서. 숨김 파일은 스위치가 켜졌을 때만. */
+    fun arrange(entries: List<FileEntry>, query: String): List<FileEntry> {
+        val words = query.trim().lowercase().split(' ').filter { it.isNotEmpty() }
+        val shown = entries.filter { (hidden || !it.hidden) && words.all { w -> w in it.name.lowercase() } }
+        val by: Comparator<FileEntry> = when (sort) {
+            SORT_SIZE -> compareBy { it.size }
+            SORT_MTIME -> compareBy { it.mtime }
+            else -> compareBy({ it.name.lowercase() }, { it.name })
+        }
+        return shown.sortedWith(compareBy<FileEntry> { !it.isDir }.then(if (desc) by.reversed() else by))
+    }
+
+    private companion object {
+        const val K_GRID = "moonlet.files.grid"
+        const val K_SORT = "moonlet.files.sort"
+        const val K_DESC = "moonlet.files.desc"
+        const val K_HIDDEN = "moonlet.files.hidden"
+        const val K_HINT = "moonlet.files.hint"
+    }
+}
+
+internal val IMAGE_EXT = setOf("jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "bmp", "tif", "tiff")
+private val TEXT_EXT = setOf("txt", "md", "log", "csv", "json", "xml", "yml", "yaml", "toml", "ini", "conf", "py", "kt", "kts", "js", "ts",
+    "html", "css", "sh", "ps1", "bat", "java", "c", "h", "cpp", "go", "rs", "sql", "properties", "gradle", "env")
+
+internal val FileEntry.ext: String get() = name.substringAfterLast('.', "").lowercase()
+internal val FileEntry.isImage: Boolean get() = !isDir && (ext in IMAGE_EXT || mime?.startsWith("image/") == true)
+internal val FileEntry.isText: Boolean get() = !isDir && (ext in TEXT_EXT || mime?.startsWith("text/") == true)
+
+internal fun FileEntry.icon(): ImageVector = when {
+    isDir -> MoonletIcons.Folder
+    isImage -> MoonletIcons.Photo
+    mime?.startsWith("video/") == true -> MoonletIcons.Video
+    isText -> MoonletIcons.Description
+    else -> MoonletIcons.File
+}
+
+/** 1.2MB 꼴(소수 한 자리, B는 정수). */
+internal fun sizeText(n: Long): String {
+    if (n < 1024) return "${n}B"
+    var v = n.toDouble()
+    for (unit in listOf("KB", "MB", "GB", "TB")) {
+        v /= 1024
+        if (v < 1024 || unit == "TB") return "${kotlin.math.round(v * 10).toLong() / 10.0}$unit".replace(".0$unit", unit)
+    }
+    return "${n}B"
+}
+
+/** 밀리초 → 한국 시각 "11/20 14:03"(가족이 한국에 있다 — 서버 화면도 KST). */
+internal fun stampText(ms: Long): String {
+    if (ms <= 0) return ""
+    val kst = ms / 1000 + 9 * 3600
+    val days = kst.floorDiv(86_400L)
+    val secs = kst.mod(86_400L)
+    // 1970-01-01부터 날 수 → 달·일(그레고리력, Howard Hinnant의 civil_from_days)
+    val z = days + 719_468
+    val era = z.floorDiv(146_097L)
+    val doe = z - era * 146_097
+    val yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    val doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    val mp = (5 * doy + 2) / 153
+    val d = doy - (153 * mp + 2) / 5 + 1
+    val m = if (mp < 10) mp + 3 else mp - 9
+    fun two(v: Long) = v.toString().padStart(2, '0')
+    return "${two(m)}/${two(d)} ${two(secs / 3600)}:${two(secs % 3600 / 60)}"
+}
+
+/** 목록 줄 부제: "1.2MB · 11/20 14:03"(폴더는 수정일만). */
+internal fun FileEntry.supporting(): String = if (isDir) stampText(mtime) else listOf(sizeText(size), stampText(mtime)).filter { it.isNotEmpty() }.joinToString(" · ")
+
+/** 경로를 [sep]로 잘라 (보일 이름, 그 경로) 조각들로. 맨 앞은 기기 이름(그 기기의 [root]). */
+internal fun pathParts(device: String, path: String, sep: String, root: String?): List<Pair<String, String>> {
+    val out = mutableListOf<Pair<String, String>>()
+    if (sep == "\\") {
+        val drive = path.substringBefore('\\') + "\\"  // "C:\"
+        out += "$device ${drive.removeSuffix("\\")}" to drive
+        var at = drive
+        path.removePrefix(drive).split('\\').filter { it.isNotEmpty() }.forEach { at = at.trimEnd('\\') + "\\" + it; out += it to at }
+    } else {
+        out += device to (root ?: "/")
+        var at = ""
+        path.split('/').filter { it.isNotEmpty() }.forEach { at += "/$it"; out += it to at }
+    }
+    return out
+}
+
+/** 폴더 [dir] 안의 [name] 경로. */
+internal fun child(dir: String, name: String, sep: String): String = dir.trimEnd(sep.first()) + sep + name
+
+/** 준비 안 된 기기의 알약 글과 할 일 한 줄(UX 2-2). */
+internal fun reasonPill(reason: String?): String = when (reason) {
+    "offline" -> "꺼져 있음"
+    "disabled" -> "허용 꺼짐"
+    "needs_update", "unsupported" -> "업데이트 필요"
+    else -> "준비 안 됨"
+}
+
+internal fun reasonHint(reason: String?, os: String?): String = when (reason) {
+    "offline" -> "그 기기를 켜고 Moonlet 앱을 열어요"
+    "disabled" -> if (os == "macos") "그 맥의 Moonlet 메뉴 막대 '원격 조종 허용(파일만)'에서 켜요"
+        else "그 PC의 Moonlet 창 메뉴 막대 '원격 조종 허용'에서 켜요"
+    else -> "그 기기에서 Moonlet 앱을 업데이트해요"
+}
