@@ -3,6 +3,7 @@ package com.stellaforge.moonlet.core.griffin
 import com.stellaforge.moonlet.core.chat.ChatRepository
 import com.stellaforge.moonlet.core.chat.ChatRowChanges
 import com.stellaforge.moonlet.core.chat.RepoChoice
+import com.stellaforge.moonlet.core.chat.RepoGit
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.network.MoonletJson
 import kotlin.time.Clock
@@ -265,6 +266,18 @@ class GriffinData(
     /** [p]가 null이면 잊는다. */
     fun keepPicks(rid: String, p: NewPicks?) {
         if (p == null) picks.remove(rid) else picks[rid] = p.copy(at = picks[rid]?.takeIf { now() - it.at <= PICKS_TTL }?.at ?: now())
+    }
+
+    /**
+     * 레포마다 마지막으로 받은 브랜치 칩 재료(레포 id → git 응답, UX-268 3). 새 세션 화면을 다시 열면 git 응답을 기다리는 동안
+     * 이 레포의 지난 브랜치 글을 흐리게 보여 칩 폭이 튀지 않게 한다. 다른 레포 것은 쓰지 않는다(UX-173). 앱을 껐다 켜면 잊는다.
+     */
+    private val gits = mutableMapOf<String, RepoGit>()
+
+    fun lastGit(rid: String): RepoGit? = gits[rid]
+
+    fun keepGit(rid: String, g: RepoGit) {
+        gits[rid] = g
     }
 
     companion object {
