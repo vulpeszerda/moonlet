@@ -800,7 +800,10 @@ private fun Composer(
         startOpen = session.composerOpen,
         onKey = { e, send -> composerKey(e, session, send) },
         // 키보드로 쓰는 기기(Enter로 보내는 데스크톱·웹)만 안내를 붙인다. 폰은 화면 키보드라 붙이지 않는다 — `!` 안내만 폰에도
-        footer = composerFooter(session.text.text, spec.bang, enterSends),
+        footer = composerFooter(session.text.text, spec.bang, enterSends,
+            suggest = session.suggestion != null && session.text.text.isEmpty() && session.files.isEmpty()),
+        // 입력어 추천(LEADER-973·UX-267 A안) — 보일 조건(Claude·턴 끝·대기열 없음)은 서버가, 빈 입력창인지는 입력창이 본다
+        suggestion = session.suggestion,
     )
 }
 
@@ -874,11 +877,14 @@ private fun TfAnswerBar(item: ChatItem, count: Int, session: ChatSession) {
 }
 
 /** 입력창 아래 안내 줄: `!`로 시작하는 글이면(LEADER-740) [BANG_HINT](키보드 기기는 `· Esc 중지`), 아니면 키보드 기기만 [SHORTCUTS]. */
-internal fun composerFooter(text: String, bang: Boolean, keyboard: Boolean): String? = when {
+internal fun composerFooter(text: String, bang: Boolean, keyboard: Boolean, suggest: Boolean = false): String? = when {
     bang && text.trimStart().startsWith("!") -> if (keyboard) "$BANG_HINT · Esc 중지" else BANG_HINT
+    keyboard && suggest -> "$SHORTCUTS$SUGGEST_HINT" // 입력어 추천이 보일 때만(UX-267)
     keyboard -> SHORTCUTS
     else -> null
 }
+
+internal const val SUGGEST_HINT = " · Tab 추천 넣기"
 
 internal const val BANG_HINT = "셸 명령으로 바로 실행해요"
 

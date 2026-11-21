@@ -31,7 +31,7 @@ class ContrastTest {
         "text_muted/bg" to (textMuted to bg),
         "text_muted/surface" to (textMuted to surface),
         // 떠 있는 탭 바(surface_raised)의 안 고른 탭 아이콘·이름, 카드 화면 묶음 바탕(bg_grouped) 위 앱 바 제목·섹션 머리(#181),
-        // 입력창 알약(surface_raised) 안 안내 글(#257 — text_faint는 3.0:1이라 글자에 못 쓴다)
+        // 입력창 알약(surface_raised) 안 안내 글(#257 — text_faint는 3.0:1이라 글자에 못 쓴다)·입력어 추천 흐린 글(LEADER-973·UX-267)
         "text_muted/surface_raised" to (textMuted to surfaceRaised),
         "text/bg_grouped" to (text to bgGrouped),
         "text_muted/bg_grouped" to (textMuted to bgGrouped),

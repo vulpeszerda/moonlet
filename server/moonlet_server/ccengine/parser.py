@@ -6,6 +6,7 @@
 `task`(하위 작업·워크플로의 시작·끝)도 저장하지 않는다 — 엔진이 답 뒤 남은 작업을 종류별로 기다리는 데만 쓴다(AR-35).
 `control`(엔진이 보낸 제어 요청의 응답 — 작업 하나 멈추기 `stop_task`)도 저장하지 않는다.
 `echo`(엔진이 stdin에 쓴 메시지의 되울림)도 저장하지 않는다 — 어느 result가 어느 메시지 몫인지 세는 데만 쓴다.
+`suggestion`(입력어 추천)도 저장하지 않는다 — 엔진이 세션의 마지막 추천으로 메모리에만 둔다.
 """
 
 import json
@@ -59,6 +60,9 @@ def parse_line(raw: str) -> list[tuple[str, dict]]:
         # task_type: local_bash(백그라운드 Bash·Monitor) · local_agent·remote_agent(서브에이전트) · local_workflow(워크플로)
         return [("task", {"id": str(msg["task_id"]), "done": task_done(msg), "type": msg.get("task_type"),
                           "tool_use_id": msg.get("tool_use_id"), "description": msg.get("description")})]
+    if t == "prompt_suggestion":  # `--prompt-suggestions`: 턴 끝 뒤 다음에 칠 법한 말 한 줄(LEADER-973) — 저장하지 않는다
+        text = msg.get("suggestion")
+        return [("suggestion", {"text": text.strip()})] if not sub and isinstance(text, str) and text.strip() else []
     if t == "control_response":
         r = msg.get("response") or {}
         return [("control", {"request_id": r.get("request_id"), "ok": r.get("subtype") != "error", "error": r.get("error")})]

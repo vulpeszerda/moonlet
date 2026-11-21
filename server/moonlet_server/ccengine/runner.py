@@ -79,6 +79,8 @@ def expects_echo(prompt: str) -> bool:
 
 SERVER_DIR = Path(__file__).resolve().parents[2]  # server/ — 훅·MCP 자식이 moonlet_server를 찾는 곳
 STRIPPED_ENV_PREFIXES = ("CLAUDE", "ANTHROPIC")
+# 턴 끝 뒤 "다음에 칠 법한 말" 한 줄(`prompt_suggestion`)을 받는다 — 입력창 흐린 글(LEADER-973·UX-267 A안). claude argv에만
+PROMPT_SUGGESTIONS = "--prompt-suggestions"
 RECOVER_NOTE = "(Moonlet 안내) 이전 턴이 엔진 재시작으로 끊겼다. 하던 일을 확인하고 이어서 해라."
 ECHO_LOST = "보낸 메시지가 처리됐는지 확인하지 못했어요 — 안 보이면 다시 보내 주세요"
 # [지금 보내기]가 도는 답을 멈추고 보내는 backend(바로 넣기 `live_input`이 없음, #595·UX-190)의 대기 말풍선 옆 글·실패 글
@@ -210,6 +212,8 @@ class Engine:
         self._waiting_id = 0
         self.bg_notes: dict[int, list[str]] = {}  # 프로세스를 끝내 멈춘 백그라운드 명령 — 다음 턴 앞에 한 번 알린다(메모리만)
         self.shell_notes: dict[int, list[str]] = {}  # `!` 명령 결과(bang.note) — 다음 에이전트 턴 앞에 한 번 붙인다(메모리만)
+        # 마지막 턴 뒤 claude가 보낸 입력어 추천(LEADER-973) — 보내기·새 턴에 지운다. 메모리만(엔진을 다시 켜면 없음)
+        self.suggestions: dict[int, str] = {}
         self.forks: dict[int, tuple[str, str]] = {}  # [다시 받기]: 다음 턴이 갈라 낼 (claude 대화 ID, 답 uuid)(LEADER-641, 메모리만)
         # griffin 밖 소속 세션의 하네스(#571 3단계) — 서버가 메시지마다 다시 싣는다(메모리만, 엔진을 다시 켜면 다음 메시지가 채운다)
         self.harnesses: dict[int, dict] = {}
@@ -422,6 +426,7 @@ class Engine:
             "title": s["title"], "status": s["status"], "workspace": s["workspace"], "worktree_path": s["worktree_path"],
             "branch": s["branch"], "model": s["model"], "effort": s["effort"], "last_line": line,
             "backend": s["backend"],
+            "suggestion": self.suggestions.get(s["id"]),  # 입력창 흐린 글 — 보일지는 서버 화면이 정한다(cc_view)
             "pending": len(self.pending.get(s["id"], [])) + len(self.waiting.get(s["id"], [])),
             "answered": bool(turn and turn.answered_at is not None), "jobs": len(turn.jobs) if turn else 0,
             # 세션 목록에 보일 것(DV-432): 답을 기다리는 질문 수 · 마지막 턴의 컨텍스트(남은 %는 서버 화면이 계산)
@@ -617,6 +622,7 @@ class Engine:
         s = self._session(sid)
         if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
+        self.suggestions.pop(sid, None)  # 보냈으니 앞 턴 추천은 끝 — 다음 턴 추천을 기다린다
         if self.scoped(s):
             return self._send_scoped(s, text, files, cid, harness, context)
         if cid:
@@ -1112,6 +1118,7 @@ class Engine:
         s = self._session(sid)
         turn = Turn(self.store.add_turn(sid), sid, shell=True)
         self.turns[sid] = turn
+        self.suggestions.pop(sid, None)
         self._state(sid, "running", turn.id)
         try:
             d = await bang.run(self, turn, cmd, self.workdir(s) or str(Path.home()), self.cfg.shell_timeout)
@@ -1138,6 +1145,7 @@ class Engine:
             prompt = "\n".join([*notes, "", prompt])
         turn = Turn(self.store.add_turn(sid), sid)
         self.turns[sid] = turn
+        self.suggestions.pop(sid, None)  # 새 턴 — 앞 턴 추천은 지운다(이 턴 뒤 추천이 다시 채운다)
         self._state(sid, "running", turn.id)
         resume = bool(s["started"])
         may_retry = bool(recover)
@@ -1177,6 +1185,7 @@ class Engine:
             "--output-format", "stream-json", "--input-format", "stream-json",
             "--verbose", "--include-partial-messages",
             "--replay-user-messages",  # stdin에 쓴 메시지를 집어 들 때 되울린다 — 답 끝에 바로 넣은 메시지의 답 세기(AR-35 4.4)
+            PROMPT_SUGGESTIONS,
             "--permission-mode", p.permission,
         ]
         allowed = list(p.tools)  # tf 보내기·답은 집주인이 대화에서 확인한 말(owner_said)이 있어야 나간다(LEADER-753·769)
@@ -1218,7 +1227,7 @@ class Engine:
         argv = [
             *shlex.split(self.cfg.claude_bin), "-p",
             "--output-format", "stream-json", "--input-format", "stream-json",
-            "--verbose", "--include-partial-messages", "--replay-user-messages",
+            "--verbose", "--include-partial-messages", "--replay-user-messages", PROMPT_SUGGESTIONS,
             "--restricted", "--tools", ",".join(builtin), "--allowedTools", ",".join(p.tools),
             "--permission-mode", p.permission, "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
             "--append-system-prompt", profile.context(p, self.cfg.worker),
@@ -1338,6 +1347,9 @@ class Engine:
                             turn.control_errors[data["request_id"]] = data["error"] or "거절됨"
                     elif kind == "echo":
                         turn.unechoed, turn.echo_wait = max(0, turn.unechoed - 1), None
+                    elif kind == "suggestion":  # 입력어 추천 — 대화 줄에 남기지 않고 마지막 하나만(LEADER-973)
+                        self.suggestions[sid] = data["text"]
+                        self._live(sid, force=True)
                     elif kind == "turn_end":
                         result = {**data, "context_tokens": turn.context_tokens}  # 워크플로가 끝나 다시 오면 그 result가 이긴다
                         turn.last_result = result

@@ -97,7 +97,8 @@
   "plus": [],
   "stop": false,
   "queues": false,
-  "bang": false
+  "bang": false,
+  "suggestion": null
  },
  "menu": [
   {

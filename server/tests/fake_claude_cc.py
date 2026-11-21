@@ -317,6 +317,12 @@ def main() -> int:
         emit(text(f"tf: {'오류 ' if res.get('isError') else ''}{res['content'][0]['text']}"))
         emit(result("tf"))
         return 0
+    if "#suggest" in prompt:  # 입력어 추천(`--prompt-suggestions`, LEADER-973): 실제 SDK 모양 — result 뒤 한 줄
+        emit(text("다 했어요"))
+        emit(result("다 했어요"))
+        if "--prompt-suggestions" in argv:
+            emit({"type": "prompt_suggestion", "suggestion": "  시험도 돌려 줘 ", "uuid": "sug-1", "session_id": SESSION})
+        return 0
     if "#secret" in prompt:
         hook = run_hook(argv, "Bash", {"command": "cat ~/srv/moonlet/secrets/cc-engine.token"})
         emit(text(f"훅: {hook['permissionDecision']}"))

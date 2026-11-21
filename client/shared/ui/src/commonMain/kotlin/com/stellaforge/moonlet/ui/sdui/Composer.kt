@@ -95,11 +95,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -131,6 +137,10 @@ internal expect val enterSends: Boolean
 
 /** Shift 없는 Enter — [enterSends] 기기에서 보내기. Shift+Enter는 그대로 줄바꿈. */
 internal fun isSendKey(event: KeyEvent): Boolean = event.key == Key.Enter && !event.isShiftPressed
+
+/** 꾸밈 키 없는 Tab — 입력어 추천 넣기(LEADER-973). Shift+Tab(포커스 뒤로)·⌘/Ctrl·Alt+Tab은 지금 그대로. */
+internal fun isPlainTab(event: KeyEvent): Boolean =
+    event.key == Key.Tab && !event.isShiftPressed && !event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed
 
 /**
  * 입력창 아래 여백 = 떠 있는 탭 바 높이([barInset], 스크롤로 숨으면 그만큼 줄어듦).
@@ -846,14 +856,22 @@ internal fun ChatComposer(
     footer: String? = null,
     /** 펼친 채로 시작한다(새 세션 화면에서 이어 받은 대화 입력창, LEADER-741). */
     startOpen: Boolean = false,
+    /**
+     * Claude 입력어 추천(LEADER-973·UX-267 A안). 빈 입력창(글·파일 없음)이면 안내 글 자리에 같은 모양으로 그리고, 보내기가 켜져 그 글로 바로 보낸다.
+     * 넣기: 폰은 포커스를 얻을 때 한 번 전체 골라진 채, 키보드 기기는 Tab(커서는 끝). null이면 지금 그대로(새 세션·SDUI 입력창).
+     */
+    suggestion: String? = null,
 ) {
     val value = text.text
     val busy = files.any { it.uploading }
     val empty = value.isBlank() && files.isEmpty()
-    val canSend = enabled && !empty && !busy
+    val shown = suggestion?.takeIf { enabled && it.isNotBlank() && value.isEmpty() && files.isEmpty() }
+    val canSend = enabled && (!empty || shown != null) && !busy
     val focusManager = LocalFocusManager.current
     val send = {
         if (canSend) {
+            // 빈 입력창의 추천은 입력창에 넣은 뒤 보통 보내기 길로 — 말풍선·대기열이 직접 친 글과 같다
+            if (empty && shown != null) onText(TextFieldValue(shown, TextRange(shown.length)))
             // 폰은 보내면 키보드를 내리고 입력창이 바닥으로 접힌다(Claude 앱, LEADER-643). Enter로 보내는 기기는 이어 쓰게 둔다
             if (!enterToSend) focusManager.clearFocus()
             onSend()
@@ -863,6 +881,11 @@ internal fun ChatComposer(
     var plusOpen by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val field = remember { FocusRequester() }
+    // 폰: 입력창이 포커스를 얻을 때 한 번 추천을 진짜 글로, 전체 골라진 채 넣는다 — 그냥 치면 통째로 바뀌고 한 번 누르면 고칠 자리(UX-267).
+    // 누른 자리에 커서를 두는 입력 칸 처리 뒤에 넣어야 고름이 남는다(그래서 다음 프레임의 효과로). 포커스가 있는 동안은 다시 넣지 않는다
+    if (!enterToSend) LaunchedEffect(focused) {
+        if (focused) shown?.let { onText(TextFieldValue(it, TextRange(0, it.length))) }
+    }
     // autofocus(렌더러 14, AR-40): 첫 글을 쓰러 오는 화면은 처음 그릴 때 한 번만 포커스·키보드. 같은 화면을 다시 받아도 다시 하지 않는다
     val keyboard = LocalSoftwareKeyboardController.current
     if (enabled && autofocus) LaunchedEffect(Unit) {
@@ -945,6 +968,11 @@ internal fun ChatComposer(
                                 .testTag("composer").focusRequester(field).onFocusChanged { focused = it.isFocused }
                                 .onPreviewKeyEvent {
                                     if (onKey?.invoke(it, send) == true) return@onPreviewKeyEvent true
+                                    // Tab = 추천 넣기(키보드 기기, 커서는 글 끝). 추천이 없으면 Tab은 지금 그대로
+                                    if (shown != null && enterToSend && isPlainTab(it)) {
+                                        if (it.type == KeyEventType.KeyDown) onText(TextFieldValue(shown, TextRange(shown.length)))
+                                        return@onPreviewKeyEvent true
+                                    }
                                     if (!enterToSend || !isSendKey(it)) return@onPreviewKeyEvent false
                                     if (it.type == KeyEventType.KeyDown) send()
                                     true
@@ -957,7 +985,11 @@ internal fun ChatComposer(
                             maxLines = if (expanded || open > 0f) 6 else 1,
                             decorationBox = { inner ->
                                 Box {
-                                    if (value.isEmpty()) placeholder?.let {
+                                    // 추천은 안내 글과 같은 자리·같은 모양 — 켜진 보내기가 "보낼 수 있는 추천"이라는 표시다(UX-267)
+                                    if (shown != null) {
+                                        Text(shown, style = textStyle, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.testTag("composer-suggestion").semantics { contentDescription = "추천: $shown" })
+                                    } else if (value.isEmpty()) placeholder?.let {
                                         Text(it, style = textStyle, color = if (enabled) c.textMuted else c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     inner()

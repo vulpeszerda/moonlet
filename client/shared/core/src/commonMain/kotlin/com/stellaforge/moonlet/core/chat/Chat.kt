@@ -301,6 +301,8 @@ data class ComposerSpec(
     val queues: Boolean = false,
     /** `!`로 시작하는 글을 셸 명령으로 바로 돌린다(bash 세션 밖의 열린 세션, LEADER-740) — 입력창 아래 안내 줄이 바뀐다. */
     val bang: Boolean = false,
+    /** Claude 입력어 추천(LEADER-973·UX-267 A안): 빈 입력창에 흐린 글로 보이고, 이 글로 바로 보낼 수 있다. 보일 조건은 서버가 정한다. */
+    val suggestion: String? = null,
 )
 
 @Serializable
