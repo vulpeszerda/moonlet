@@ -31,6 +31,17 @@ WRITE_BATCH = 8
 BODY_KEEP_DAYS = 14
 RUN_KEEP_DAYS = 30
 
+# 같은 사건의 뜻 — 첫 운영 회차(2026-11-22 07:00)에서 24묶음 중 6개가 '같은 주제'로 느슨하게 묶였다
+# (예: '[표] 외국환율고시표'+원화 강세 기사, 구리·엔비디아·앤트로픽 상장을 'AI 거품' 하나로). DV-1488
+CLUSTER_SAME_EVENT = [
+    "같은 사건 = 같은 하나의 일(누가·무엇을 했나/무엇이 일어났나가 같다). 같은 일을 다룬 해설·반응·후속 보도는 같은 사건이다.",
+    "주제·업종·회사·나라·흐름이 같을 뿐 일어난 일이 다르면 다른 사건이다. 예: 금리 전망과 성장률 전망, 기업 기부금과 배당, "
+    "구리값 하락과 엔비디아 조사는 각각 다른 묶음.",
+    "'AI 거품', '반도체 호황', '환율'처럼 여러 일을 꿰는 큰 흐름으로 묶지 않는다.",
+    "같은 사건인지 확실하지 않으면 나눈다. 기사 하나짜리 묶음도 괜찮다.",
+    "시세표·환율고시표·[표]·[포토]·일정·뉴스레터 모음처럼 사건을 다루지 않는 글은 다른 기사와 묶지 않는다.",
+]
+
 SYSTEM = ("너는 한국 가족이 보는 뉴스 브리핑의 편집자다. 받은 JSON의 task대로 판단하고, 설명 없이 reply_shape와 같은 모양의 "
           "JSON 하나만 답한다(reply_shape로 감싸지 않는다). 모든 사람용 글은 자연스러운 한국어로 쓴다.")
 
@@ -211,13 +222,16 @@ class Pipeline:
             "task": (f"'{p['label']}' 관점의 뉴스 편집. 새 기사들을 같은 사건끼리 묶고, 열린 이슈와 같은 사건이면 그 이슈 id에 붙여라. "
                      "묶음마다 이 관점에서의 중요도를 아래 기준(anchor)으로 0~10점 매겨라. 이 관점과 무관하거나 제외 주제면 0점. "
                      "기존 이슈에 붙인 묶음은 그 이슈에 의미 있는 새 진전인지(progress)와 바뀐 점 한 줄(change, 한국어)을 적어라. "
-                     "모든 기사 id는 정확히 한 묶음에만 넣어라."),
+                     "모든 기사 id는 정확히 한 묶음에만 넣어라. "
+                     "묶음마다 그 사건을 가장 잘 말하는 제목의 기사 id 하나를 lead로 골라라."),
+            "same_event": CLUSTER_SAME_EVENT,
             "anchor": p["anchor"],
             "excluded_topics": self.cfg.get("excluded_topics", []),
             "open_issues": [{"id": i.id, "title": i.title_ko or i.anchor_title, "last_change": i.changed_ko} for i in issues],
             "articles": [{"id": a.id, "source": self.sources.get(a.source, {}).get("name", a.source), "title": a.title,
                           "summary": (a.summary or "")[:240]} for a in articles],
-            "reply_shape": {"groups": [{"issue": "열린 이슈 id 또는 null(새 이슈)", "articles": ["기사 id"], "score": "0~10",
+            "reply_shape": {"groups": [{"issue": "열린 이슈 id 또는 null(새 이슈)", "articles": ["기사 id"],
+                                   "lead": "articles 중 대표 기사 id", "score": "0~10",
                                    "progress": "true|false", "change": "바뀐 점 한 줄 또는 null"}]},
         }, ensure_ascii=False)
 
@@ -270,7 +284,9 @@ class Pipeline:
             else:
                 if all(a.signal_only for a in arts):  # 신호용 제목만으로는 이슈를 만들지 않는다
                     continue
-                lead = max((a for a in arts if not a.signal_only), key=lambda a: (self.trust.get(a.source, 0.0), -a.id))
+                picked = by_id.get(_int(g.get("lead")))
+                lead = picked if picked in arts and not picked.signal_only else max(
+                    (a for a in arts if not a.signal_only), key=lambda a: (self.trust.get(a.source, 0.0), -a.id))
                 issue = NewsIssue(perspective=perspective, anchor_title=lead.title, score=score, version=1,
                                   first_seen_at=self.now, last_progress_at=self.now, last_article_at=self.now)
                 s.add(issue)
