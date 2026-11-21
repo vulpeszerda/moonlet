@@ -22,6 +22,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +49,61 @@ class Change:
     apps: tuple[str, ...]
 
 
+Git = Callable[..., str]
+
+
+def last_release(git: Git, platform: str, ref: str = "origin/main") -> str:
+    """ref에서 그 플랫폼을 마지막으로 게시한 커밋(없으면 ""). Windows 버전 파일은 Mac과 나눌 때(LEADER-551) 새로 생겼다 —
+    만든 커밋 말고는 아직 바뀐 적이 없으면, 나누기 전 두 OS가 함께 쓰던 Mac 버전 파일의 그 시점 마지막 게시를 쓴다."""
+    file = VERSION_FILES[platform]
+    if platform == "windows" and not git("log", "-1", "--format=%H", "--diff-filter=M", ref, "--", file).strip():
+        added = git("log", "-1", "--format=%H", "--diff-filter=A", ref, "--", file).strip()
+        return git("log", "-1", "--format=%H", added or ref, "--", MAC_FILE).strip()
+    return git("log", "-1", "--format=%H", ref, "--", file).strip()
+
+
+def changes_between(git: Git, platform: str, base: str, head: str) -> list[Change]:
+    """base 뒤 head까지 그 플랫폼 앱에 실리는 변경(최신순). '배포 상태'의 아직 안 나간 변경과 버전별 들어간 변경
+    (게시 때 기록 · 지난 버전 다시 계산, LEADER-970)이 모두 이것 하나로 센다 — 두 화면이 어긋나지 않게."""
+    out = git("log", "--format=%H%x00%ct%x00%s", f"{base}..{head}", "--", *_paths(platform))
+    rows = [line.split("\x00", 2) for line in out.splitlines()]
+    return [Change(sha, subject, float(ts), (platform,)) for sha, ts, subject in rows]
+
+
+def _version_commits(git: Git, file: str, ref: str, diff_filter: str = "") -> list[tuple[str, str]]:
+    """ref에서 그 버전 파일의 versionCode·versionName을 바꾼 커밋(최신순) → [(커밋, 그때 versionName)].
+    파일이 몇 줄뿐이라 앞뒤 줄을 넉넉히 받아, versionName이 그대로인 커밋(같은 이름 다시 게시)도 그 이름으로 센다."""
+    args = ["log", "--first-parent", "--format=%x00%H", "-p", "--unified=20"]
+    out = git(*args, *([f"--diff-filter={diff_filter}"] if diff_filter else []), ref, "--", file)
+    found = []
+    for block in out.split("\x00")[1:]:
+        sha, _, diff = block.partition("\n")
+        lines = diff.splitlines()
+        if not any(ln.startswith(("+versionCode=", "+versionName=")) for ln in lines):
+            continue
+        name = next((ln.split("=", 1)[1].strip() for ln in lines if ln.startswith(("+versionName=", " versionName="))), None)
+        if name:
+            found.append((sha.strip(), name))
+    return found
+
+
+def past_versions(git: Git, platform: str, ref: str = "origin/main",
+                  between: Callable[[str, str, str], list[Change]] | None = None) -> dict[str, list[Change]]:
+    """지난 버전마다 들어간 변경을 버전 파일(VERSION_FILES) 커밋 사이 범위로 다시 센다(LEADER-970).
+    맞출 수 없는 버전은 넣지 않는다: 가장 오래된 버전(앞 기준이 없음), 같은 versionName이 두 번 나온 버전.
+    Windows는 last_release와 같게, 나누기 전에는 Mac 버전 파일 커밋을 잇는다."""
+    file = VERSION_FILES[platform]
+    if platform == "windows":
+        added = git("log", "-1", "--format=%H", "--diff-filter=A", ref, "--", file).strip()
+        seq = _version_commits(git, file, ref, "M") + (_version_commits(git, MAC_FILE, added) if added else [])
+    else:
+        seq = _version_commits(git, file, ref)
+    names = [n for _, n in seq]
+    between = between or (lambda p, b, h: changes_between(git, p, b, h))
+    return {name: between(platform, seq[i + 1][0], sha)
+            for i, (sha, name) in enumerate(seq[:-1]) if names.count(name) == 1}
+
+
 @dataclass
 class Queue:
     changes: list[Change] = field(default_factory=list)
@@ -64,6 +120,8 @@ class ReleaseQueue:
         self._fetch_ok = True
         self._cache: tuple[str, Queue] | None = None  # (센 기준 origin/main 커밋, 결과)
         self._refreshing = False
+        self._ranges: dict[tuple[str, str, str], list[Change]] = {}  # past()가 센 (플랫폼, 앞 커밋, 이 커밋) → 변경
+        self._past: dict[str, tuple[float, dict[str, list[Change]]]] = {}  # 플랫폼 → (센 때의 _fetched_at, 결과)
         # 플랫폼마다 집주인이 '지금 배포'를 누른 (시각, 강제 업데이트) — 서버 메모리에만(재시작하면 잊는다)
         self.requested: dict[str, tuple[float, bool]] = {}
         # 집주인이 '강제 업데이트로 배포'를 켜 둔 플랫폼(기본은 꺼짐). 배포를 요청하면 다시 꺼진다.
@@ -89,13 +147,29 @@ class ReleaseQueue:
             return self._fetch_ok
 
     def last_release(self, platform: str) -> str:
-        """그 플랫폼을 마지막으로 게시한 커밋(없으면 ""). Windows 버전 파일은 Mac과 나눌 때(LEADER-551) 새로 생겼다 —
-        만든 커밋 말고는 아직 바뀐 적이 없으면, 나누기 전 두 OS가 함께 쓰던 Mac 버전 파일의 그 시점 마지막 게시를 쓴다."""
-        file = VERSION_FILES[platform]
-        if platform == "windows" and not self._git("log", "-1", "--format=%H", "--diff-filter=M", "origin/main", "--", file).strip():
-            added = self._git("log", "-1", "--format=%H", "--diff-filter=A", "origin/main", "--", file).strip()
-            return self._git("log", "-1", "--format=%H", added or "origin/main", "--", MAC_FILE).strip()
-        return self._git("log", "-1", "--format=%H", "origin/main", "--", file).strip()
+        return last_release(self._git, platform)
+
+    def past(self, platform: str) -> dict[str, list[Change]]:
+        """지난 버전 → 들어간 변경(past_versions, 마지막으로 fetch한 origin/main 기준). 저장소가 없거나 git이 실패하면 {}.
+        범위(앞 버전 커밋..이 버전 커밋)는 바뀌지 않으니 한 번 센 범위는 기억해, main이 움직여도 새 버전 몫만 센다."""
+        if self.repo is None:
+            return {}
+        cached = self._past.get(platform)
+        if cached and cached[0] == self._fetched_at:  # 마지막 fetch 뒤 그대로면 git을 다시 돌리지 않는다
+            return cached[1]
+        def between(p: str, base: str, head: str) -> list[Change]:
+            key = (p, base, head)
+            if key not in self._ranges:
+                self._ranges[key] = changes_between(self._git, p, base, head)
+            return self._ranges[key]
+        try:
+            stamp = self._fetched_at
+            result = past_versions(self._git, platform, between=between)
+            self._past[platform] = (stamp, result)
+            return result
+        except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError) as e:
+            log.warning("지난 버전 변경 목록을 읽지 못함(%s): %s", platform, e)
+            return {}
 
     def pending(self, wait: bool = False) -> Queue | None:
         """None이면 볼 수 없음(저장소 없음·git 실패). 커밋은 최신순, apps = 그 커밋이 아직 안 나간 플랫폼들
@@ -122,11 +196,14 @@ class ReleaseQueue:
             if self._refreshing:
                 return
             self._refreshing = True
-        threading.Thread(target=self._refresh_in_background, daemon=True).start()
+        threading.Thread(target=self._refresh_in_background, args=(True,), daemon=True).start()
 
-    def _refresh_in_background(self) -> None:
+    def _refresh_in_background(self, with_past: bool = False) -> None:
         try:
             self.refresh()
+            if with_past:  # 버전 상세의 지난 버전 범위도 미리 센다(처음 한 번은 버전 수만큼 git log)
+                for app in APPS:
+                    self.past(app)
         finally:
             self._refreshing = False
 
@@ -150,11 +227,9 @@ class ReleaseQueue:
             last = self.last_release(app)
             if not last:
                 continue
-            out = self._git("log", "--format=%H%x00%ct%x00%s", f"{last}..origin/main", "--", *_paths(app))
-            for line in out.splitlines():
-                sha, ts, subject = line.split("\x00", 2)
-                old = found.get(sha)
-                found[sha] = Change(sha, subject, float(ts), (old.apps if old else ()) + (app,))
+            for c in changes_between(self._git, app, last, "origin/main"):
+                old = found.get(c.sha)
+                found[c.sha] = Change(c.sha, c.subject, c.merged_at, (old.apps if old else ()) + (app,))
         return sorted(found.values(), key=lambda c: c.merged_at, reverse=True)
 
     @staticmethod

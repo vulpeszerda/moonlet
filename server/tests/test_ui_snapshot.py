@@ -56,6 +56,10 @@ class WaitingQueue(ReleaseQueue):
             Change("b" * 40, "client: 집 Wi-Fi에서 맥미니에 바로 붙는 주소 고르기(ServerRoute) 추가 (AR-36) (#335)",
                    now - 95 * 60, ("windows",)),
         ])
+
+    def past(self, platform):  # 지난 버전 다시 계산 없음 — 게시 기록이 없는 버전은 '기록 없음'(LEADER-970)
+        return {}
+
 class RemoteFake:
     """원격 조종 화면(admin.remote)의 기기·기록 — rc.devices()·rc.recent()가 내는 꼴 그대로(#745).
     조종 가능한 Windows · 조종 상태를 안 보내는 기기(Mac 앱 — host 없음 → '기기 1a2b3c4d') · 꺼진 기기."""
@@ -102,6 +106,7 @@ SNAPSHOTS = [
     ("deploy", "home/deploy", {}),  # 집주인: 배포를 기다리는 변경(WAITING) + '지금 배포'
     # 버전 상세(LEADER-752): 긴 문구 전문 + 같은 날 함께 낸 데스크톱 버전
     ("releases-version.family", "home/releases/version", {"platform": "android", "version": "0.1.36"}),
+    ("releases-version-none.family", "home/releases/version", {"platform": "desktop", "version": "1.0.37"}),  # 들어간 변경 기록 없음
     ("checklist", "checklist", {}),
     ("checklist-item", "checklist/item", {"id": ITEM}),
     ("checklist-add", "checklist/add", {}),
@@ -599,6 +604,14 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         apk = bin_dir / f"{platform}.bin"
         apk.write_bytes(b"x")
         store.publish(platform, apk, version_code=code, version_name=name, notes=notes)
+    # 버전 상세의 들어간 변경(LEADER-970): Android 0.1.36은 게시 때 기록(360dp에서 세 줄 넘는 실제 머지 제목 포함),
+    # 데스크톱 1.0.37은 기록 없음
+    store.record_changes("android", 37, "0.1.36", "c" * 40, [
+        {"sha": "d" * 40, "subject": "새 메뉴 '파일'(파일 탐색기) 클라이언트 — 기기 파일 명령과 파일 화면(AR-51·안 B) (#748)", "merged_at": 300.0},
+        {"sha": "e" * 40, "subject": "노바·tf 모듈 대화가 그리핀 경로·주제를 빌리지 않게 서버가 공통 이름 chat/…을 보낸다"
+                                     "(옛 이름은 계속 받음, LEADER-936 2단계) (#737)", "merged_at": 200.0},
+        {"sha": "f" * 40, "subject": "노바 새 대화 앱 바에 [⋮] '이전 대화'를 둔다 — 보내기 전에도 지난 대화로(LEADER-952 · UX-253) (#740)",
+         "merged_at": 100.0}])
     # 배포 상태(LEADER-551): Android는 다 나갔고, Mac은 대기, Windows는 마지막 배포가 실패
     store.set_status("windows", "failed", "1.0.38", "Windows 빌드 실패: https://github.com/vulpeszerda/moonlet/actions/runs/42230183841")
     # 비밀 토큰 저장소(임시 폴더, conftest): 앱에서 넣은 것 · 맥에서 넣은 것 · 짧은 값 · 서버가 쓰는 값. 값은 모두 가짜
