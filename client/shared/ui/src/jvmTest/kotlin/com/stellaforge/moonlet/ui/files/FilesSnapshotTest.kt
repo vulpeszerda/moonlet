@@ -2,6 +2,15 @@ package com.stellaforge.moonlet.ui.files
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import com.stellaforge.moonlet.ui.common.LocalExtraInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -131,6 +140,22 @@ class FilesSnapshotTest {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
             File(out, "$name.dark.phone.png").writeBytes(draw(ThemeMode.DARK, 360, 780, true, content))
         }
+        // 끝까지 내린 폴더(LEADER-971): 제스처 막대 24dp·탭 바 없음 — 마지막 줄이 🔍·[+] 위로 다 올라오고, 그 아래는 fade
+        val ended: Map<String, @Composable () -> Unit> = mapOf(
+            "files-dir-end" to { Folder(longDir(), prefs(), end = true) },
+            "files-dir-grid-end" to { Folder(longDir(), prefs(grid = true), end = true) },
+            "files-dir-end-dock" to { Docked { Folder(longDir(), prefs(), end = true) } },
+        )
+        for ((name, content) in ended) {
+            File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content, safe = 24.dp))
+            File(out, "$name.dark.phone.png").writeBytes(draw(ThemeMode.DARK, 360, 780, true, content, safe = 24.dp))
+        }
+        for (grid in listOf(false, true)) {
+            val tag = if (grid) "files-dir-grid-end" else "files-dir-end"
+            val c: @Composable () -> Unit = { Folder(longDir(), prefs(grid), end = true) }
+            File(out, "$tag.desktop.png").writeBytes(draw(ThemeMode.LIGHT, 1100, 720, false, c))
+            File(out, "$tag.dark.desktop.png").writeBytes(draw(ThemeMode.DARK, 1100, 720, false, c))
+        }
         // 넓은 창: 왼쪽 칸 = 기기·위치(첫 화면과 같은 묶음) · 오른쪽 칸 = 폴더 + 열 머리 정렬
         val wide: @Composable () -> Unit = {
             androidx.compose.foundation.layout.Row(Modifier.fillMaxSize()) {
@@ -152,11 +177,33 @@ class FilesSnapshotTest {
         }
     }
 
+    /** 폴더 하나에 줄이 화면을 넘게(끝까지 내리기 그림용). 이름 끝 숫자로 마지막 줄을 알아본다. */
+    private fun longDir() = DirState("server", "맥미니", "/Users/stella/workspace", "/", "/").also { s ->
+        s.entries = (1..30).map { FileEntry("폴더-%02d".format(it), "/Users/stella/workspace/$it", "dir", mtime = now - it * 3_600_000L) }
+        s.total = 30
+    }
+
+    /** 앱 FilesFrame처럼 전송 띠를 버튼 줄 바로 위에 띄우고 그 높이를 폴더 화면에 넘긴다. */
     @Composable
-    private fun Folder(s: DirState, p: FileViewPrefs, selecting: Boolean = false) {
+    private fun Docked(content: @Composable () -> Unit) {
+        var dock by remember { mutableStateOf(0.dp) }
+        val density = LocalDensity.current
+        Box(Modifier.fillMaxSize()) {
+            // 띠 높이를 잰 뒤에 목록을 그린다 — 처음부터 끝까지 내린 자리가 띠 위 여백을 반영하게
+            if (dock > 0.dp) CompositionLocalProvider(LocalFilesDock provides dock) { content() }
+            TransferDock("⬆ 올리는 중 1/2 · 38%", 0.38f, {}, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp)
+                .padding(bottom = filesFloatingTop(LocalBottomBarInset.current, 0.dp) + Space.SM)
+                .onSizeChanged { dock = with(density) { it.height.toDp() } })
+        }
+    }
+
+    @Composable
+    private fun Folder(s: DirState, p: FileViewPrefs, selecting: Boolean = false, end: Boolean = false) {
         val wide = LocalTopBar.current == null
+        val first = if (end) 10_000 else 0
         val body = @Composable {
-            FolderBody(s, rememberLazyListState(), p.arrange(s.entries.orEmpty(), ""), wide, p, { _, _, _ -> }, {}, {}, null, {}, {}, {}, {}, {}, {})
+            FolderBody(s, rememberLazyListState(first), p.arrange(s.entries.orEmpty(), ""), wide, p, { _, _, _ -> }, {}, {}, null, {}, {}, {}, {}, {}, {},
+                gridState = rememberLazyGridState(first))
         }
         if (selecting) SelectionScaffold(s.selected.size, onClear = {}, actions = {
             androidx.compose.material3.IconButton(onClick = {}) { androidx.compose.material3.Icon(MoonletIcons.ArrowDown, contentDescription = "받기") }
@@ -186,19 +233,25 @@ class FilesSnapshotTest {
         }
     }
 
-    private fun draw(mode: ThemeMode, w: Int, h: Int, phone: Boolean, content: @Composable () -> Unit): ByteArray {
+    /** [safe] = 제스처 막대 높이(앱 Shell처럼 탭 바 없는 화면은 barInset = 그 높이). */
+    private fun draw(mode: ThemeMode, w: Int, h: Int, phone: Boolean, content: @Composable () -> Unit, safe: Dp = 0.dp): ByteArray {
         val scene = ImageComposeScene(w * 2, h * 2, Density(2f)) {
-            MoonletTheme(mode, 1f) {
-                Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
-                    if (phone) {
-                        val bar = remember { TopBarState() }
-                        Box(Modifier.fillMaxSize()) {
-                            CompositionLocalProvider(LocalTopBar provides bar, LocalBottomBarInset provides 0.dp) {
-                                Box(Modifier.fillMaxSize().padding(top = 64.dp)) { content() }
+            CompositionLocalProvider(LocalExtraInsets provides WindowInsets(bottom = safe)) {
+                MoonletTheme(mode, 1f) {
+                    Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
+                        if (phone) {
+                            val bar = remember { TopBarState() }
+                            Box(Modifier.fillMaxSize()) {
+                                CompositionLocalProvider(LocalTopBar provides bar, LocalBottomBarInset provides safe) {
+                                    Box(Modifier.fillMaxSize().padding(top = 64.dp)) { content() }
+                                }
+                                MoonletTopBar(bar)
+                                // 제스처 막대 자리 표시(앱에선 OS가 그 위에 그린다)
+                                if (safe > 0.dp) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).width(108.dp).height(4.dp)
+                                    .background(MoonletTheme.colors.textMuted))
                             }
-                            MoonletTopBar(bar)
-                        }
-                    } else content()
+                        } else content()
+                    }
                 }
             }
         }

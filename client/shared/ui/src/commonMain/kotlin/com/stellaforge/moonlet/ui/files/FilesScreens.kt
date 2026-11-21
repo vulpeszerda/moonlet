@@ -40,7 +40,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -61,6 +64,8 @@ import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -83,6 +88,8 @@ import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.insetPadding
+import com.stellaforge.moonlet.ui.components.BottomFade
+import com.stellaforge.moonlet.ui.components.BottomFadeAbove
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.CardVariant
 import com.stellaforge.moonlet.ui.components.EmptyState
@@ -515,11 +522,15 @@ internal fun FolderBody(
     trash: (FileEntry) -> Unit,
     onPath: (String) -> Unit,
     onAdd: () -> Unit,
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
 ) {
     val c = MoonletTheme.colors
     val barInset = LocalBottomBarInset.current
     val top = LocalTopBarInset.current
-    val bottom = barInset + Space.LG + FloatingHeight + Space.LG
+    // 🔍·[+] 줄 위 끝(전송 띠가 보이면 띠 위 끝) — SDUI 화면(ServerScreen)과 같은 식. 목록 아래 여백은 그 위 [BottomFadeAbove]까지라
+    // 끝까지 내리면 마지막 줄이 버튼·제스처 막대에 가리지 않고 fade도 받지 않는다(LEADER-971).
+    val floatingTop = filesFloatingTop(barInset, LocalFilesDock.current)
+    val bottom = floatingTop + BottomFadeAbove
     val parts = pathParts(s.targetName, s.path, s.sep, s.root)
     // 줄: 우클릭(데스크톱)은 메뉴, ⌘/Ctrl 클릭은 하나 더 고르기, Shift 클릭은 범위 — 그 밖은 열기(선택 중이면 고르기)
     fun Modifier.pointer(e: FileEntry) = pointerInput(e.path) {
@@ -574,6 +585,7 @@ internal fun FolderBody(
             }
             prefs.grid -> LazyVerticalGrid(
                 GridCells.Adaptive(FileTileSize), Modifier.fillMaxSize().padding(horizontal = Inset.PAGE).testTag("files-grid"),
+                state = gridState,
                 contentPadding = insetPadding(top, bottom = bottom),
                 horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalArrangement = Arrangement.spacedBy(Space.MD),
             ) {
@@ -628,9 +640,12 @@ internal fun FolderBody(
                 if (s.truncated) item(key = "#more") { TruncatedNote(s.total) }
             }
         }
-        // 🔍 왼쪽 아래 거르기 · [+] 오른쪽 아래(UX 2-3)
+        // 본문이 떠 있는 버튼·제스처 막대 뒤로 바탕색에 옅어지며 들어간다(LEADER-862) — 목록 다음, 버튼보다 앞에 한 겹
+        BottomFade(c.bg, barInset, floatingTop)
+        // 🔍 왼쪽 아래 거르기 · [+] 오른쪽 아래(UX 2-3) — 둘 다 56dp 원, 같은 아래 끝(LEADER-971)
         ScreenSearch(SEARCH_SPEC, s.search, Modifier.align(Alignment.BottomStart).padding(horizontal = Inset.PAGE).padding(bottom = searchBottom(barInset)))
-        if (!s.search.open) FloatingAction("", onAdd, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset)).testTag("files-add"), icon = MoonletIcons.Add)
+        if (!s.search.open) FloatingAction("", onAdd, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset)).testTag("files-add"),
+            icon = MoonletIcons.Add, contentDescription = "올리기·새 폴더")
     }
 }
 
@@ -801,18 +816,33 @@ private fun FilesFrame(host: NativeHost, content: @Composable () -> Unit) {
     val uri = LocalUriHandler.current
     val transfers = host.core.fileTransfers
     LaunchedEffect(Unit) { transfers.opens.collect { runCatching { uri.openUri(it) } } }
+    var dock by remember { mutableStateOf(0.dp) }
     Box(Modifier.fillMaxSize()) {
-        content()
-        Dock(host, Modifier.align(Alignment.BottomCenter))
+        CompositionLocalProvider(LocalFilesDock provides dock) { content() }
+        Dock(host, Modifier.align(Alignment.BottomCenter)) { dock = it }
     }
 }
 
+/** 파일 화면 전송 띠(TransferDock) 높이 — 안 보이면 0. 폴더 화면이 목록 여백·fade를 띠 위까지 올린다(LEADER-971). */
+internal val LocalFilesDock = compositionLocalOf { 0.dp }
+
+/** 🔍·[+] 줄 위 끝(화면 아래에서) — 전송 띠가 보이면([dock] > 0) 띠 위 끝. 전송 띠는 버튼 줄 바로 위 [Space.SM]에 뜬다. */
 @Composable
-private fun BoxScope.Dock(host: NativeHost, modifier: Modifier) {
+internal fun filesFloatingTop(barInset: Dp, dock: Dp): Dp =
+    floatingTopOf(searchBottom(barInset), dock)
+
+/** [buttonsBottom] = 🔍·[+] 아래 끝(searchBottom). */
+internal fun floatingTopOf(buttonsBottom: Dp, dock: Dp): Dp =
+    buttonsBottom + FloatingHeight + if (dock > 0.dp) dock + Space.SM else 0.dp
+
+@Composable
+private fun BoxScope.Dock(host: NativeHost, modifier: Modifier, onHeight: (Dp) -> Unit) {
     val transfers = host.core.fileTransfers
     val items by transfers.items.collectAsState()
     var sheet by remember { mutableStateOf(false) }
     if (items.isEmpty()) return
+    val density = LocalDensity.current
+    DisposableEffect(Unit) { onDispose { onHeight(0.dp) } }
     val active = items.filter { !it.ended }
     val ups = items.filter { it.up }
     val doneUps = ups.count { it.phase == "done" }
@@ -829,7 +859,8 @@ private fun BoxScope.Dock(host: NativeHost, modifier: Modifier) {
         else -> "✓ 받기 링크를 열었어요"
     }
     TransferDock(label, if (active.isEmpty()) null else sent.toFloat() / total, { sheet = true },
-        modifier.padding(horizontal = Inset.PAGE).padding(bottom = LocalBottomBarInset.current + Space.SM + FloatingHeight + Space.SM))
+        modifier.padding(horizontal = Inset.PAGE).padding(bottom = filesFloatingTop(LocalBottomBarInset.current, 0.dp) + Space.SM)
+            .onSizeChanged { onHeight(with(density) { it.height.toDp() }) })
     if (sheet) {
         val close = { sheet = false }
         BottomSheet(close) {

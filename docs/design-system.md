@@ -87,7 +87,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 구분선 | 선·날짜 | 메시지 | `divider` | (Material 그대로) |
 | 빈 화면 | empty·error | 체크리스트·tf | `empty_state` | `EmptyState` |
 | 버튼 | filled·tonal·outlined·text·danger | 모든 곳 | `button` | `MoonletButton` |
-| 떠 있는 버튼 | — | 체크리스트 | 화면 `fab` | `FloatingAction` |
+| 떠 있는 버튼 | 글 있음(알약, 높이 56dp) · 아이콘만(56dp 원, 거르기 버튼과 같은 크기) | 체크리스트 · 파일 폴더(아이콘만) | 화면 `fab` | `FloatingAction` |
 | 배지 단 떠 있는 버튼 | 원형 떠 있는 버튼 + 오른쪽 위 숫자 배지, 누르면 드롭다운 목록(행 = `[상태] 번호 · 담당` `labelSmall` `text_muted` / 제목 `bodyMedium` 두 줄까지, LEADER-797) | 그리핀 대화(tf 진행) | — | `BadgedIconButton` |
 | 아이콘 버튼 | — | 모든 곳 | `icon_button` | (Material 그대로) |
 | 텍스트 입력 | — | 체크리스트·메시지 | `text_field` | (Material 그대로) |
