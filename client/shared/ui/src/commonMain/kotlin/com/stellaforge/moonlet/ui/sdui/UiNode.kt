@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -310,12 +313,71 @@ private fun UiRow(node: JsonObject, scope: RenderScope, modifier: Modifier) {
         ) {
             node.objects("children").forEach { Child(it, scope) }
         }
+    } else if (node.objects("children").any { it.str("height") == "fill" }) {
+        FillHeightRow(node, scope, modifier.common(node, scope), arrangement, verticalAlignment(node.str("align")))
     } else {
-        // 자식 중 height "fill"이 있으면 줄 높이를 자식 글 높이로 정해 준다(렌더러 29, LEADER-902 상태 카드 세로선).
-        // 스크롤 목록 안에서는 높이 제약이 무한이라, 없으면 fill인 자식(세로선)이 0dp가 됐다.
-        val fit = if (node.objects("children").any { it.str("height") == "fill" }) Modifier.height(IntrinsicSize.Min) else Modifier
-        Row(modifier.common(node, scope).then(fit), horizontalArrangement = arrangement, verticalAlignment = verticalAlignment(node.str("align"))) {
+        Row(modifier.common(node, scope), horizontalArrangement = arrangement, verticalAlignment = verticalAlignment(node.str("align"))) {
             node.objects("children").forEach { Child(it, scope) }
+        }
+    }
+}
+
+/**
+ * 자식 중 height "fill"이 있는 row(렌더러 29, LEADER-902 상태 카드 세로선): fill이 아닌 자식을 먼저 실제로 재고, 그 가장 큰 높이를
+ * fill인 자식(세로선)에 준다. 스크롤 목록 안에서는 높이 제약이 무한이라 그냥 Row면 fill인 자식이 0dp가 된다.
+ * 전에는 Row + height(IntrinsicSize.Min)이었는데, 알약이 둘째 줄로 내려가는 wrap row(FlowRow)의 추정 높이가 한 줄 몫이라
+ * 줄이 낮게 잡혀 글 칸 아랫부분이 잘렸다(DV-1424, 집주인 "지금진행 티켓 텍스트 하단 잘린다"). 추정 대신 실제로 재서 맞춘다.
+ * 자식마다 Box(propagateMinConstraints)로 싸서 weight 자식은 나눈 폭, fill 자식은 줄 높이를 그대로 받는다.
+ */
+@Composable
+private fun FillHeightRow(
+    node: JsonObject, scope: RenderScope, modifier: Modifier,
+    arrangement: Arrangement.Horizontal, align: Alignment.Vertical,
+) {
+    val kids = node.objects("children")
+    val fill = kids.map { it.str("height") == "fill" }
+    val weight = kids.map { it.float("weight")?.takeIf { w -> w > 0f } ?: 0f }
+    Layout(
+        content = { kids.forEach { Box(propagateMinConstraints = true) { UiNode(it, scope) } } },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val n = measurables.size
+        val gap = arrangement.spacing.roundToPx()
+        val maxW = constraints.maxWidth
+        val bounded = constraints.hasBoundedWidth
+        val widths = IntArray(n)
+        val placeables = arrayOfNulls<Placeable>(n)
+        var used = gap * (n - 1).coerceAtLeast(0)
+        // 1) 폭이 정해진 자식: fill 아님은 실제로 재고, fill은 고유 폭만(높이는 줄 높이가 정해진 뒤 잰다)
+        for (i in 0 until n) {
+            if (weight[i] > 0f) continue
+            val room = if (bounded) (maxW - used).coerceAtLeast(0) else Constraints.Infinity
+            if (fill[i]) {
+                widths[i] = measurables[i].maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(room)
+            } else {
+                placeables[i] = measurables[i].measure(Constraints(maxWidth = room)).also { widths[i] = it.width }
+            }
+            used += widths[i]
+        }
+        // 2) weight 자식: 남은 폭을 나눠 그 폭 그대로
+        val total = weight.sum()
+        val rest = if (bounded) (maxW - used).coerceAtLeast(0) else 0
+        for (i in 0 until n) {
+            if (weight[i] <= 0f) continue
+            widths[i] = (rest * weight[i] / total).toInt()
+            if (!fill[i]) placeables[i] = measurables[i].measure(Constraints.fixedWidth(widths[i]))
+        }
+        // 3) 줄 높이 = fill 아닌 자식의 실제 높이와 fill 자식이 제 안에 그리는 것(점 등)의 최소 높이 중 큰 것
+        var h = placeables.maxOfOrNull { it?.height ?: 0 } ?: 0
+        for (i in 0 until n) if (fill[i]) h = maxOf(h, measurables[i].minIntrinsicHeight(widths[i]))
+        h = h.coerceIn(constraints.minHeight, constraints.maxHeight)
+        for (i in 0 until n) if (fill[i]) placeables[i] = measurables[i].measure(Constraints.fixed(widths[i], h))
+        val sum = widths.sum() + gap * (n - 1).coerceAtLeast(0)
+        val w = if (bounded && (constraints.minWidth == maxW || total > 0f)) maxW else sum.coerceIn(constraints.minWidth, maxW)
+        val xs = IntArray(n)
+        with(arrangement) { arrange(w, widths, layoutDirection, xs) }
+        layout(w, h) {
+            for (i in 0 until n) placeables[i]!!.place(xs[i], align.align(placeables[i]!!.height, h))
         }
     }
 }

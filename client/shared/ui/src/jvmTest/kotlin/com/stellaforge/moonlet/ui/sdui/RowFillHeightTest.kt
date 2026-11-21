@@ -42,9 +42,39 @@ class RowFillHeightTest {
                {"type":"text","text":"↓ 이걸 기다려요","style":"label_small"}]}]}]}""",
     )
 
-    private fun render(): Bitmap {
+    /**
+     * 상태 카드 사슬의 '지금 여기' 단계(DV-1424, 집주인 "지금진행 티켓 텍스트 하단 잘린다"): 머리 줄이 wrap row라 알약이 둘째 줄로
+     * 내려가는 단계. [rail]이 true면 서버 `_rail`처럼 세로선 칸이 height fill, false면 같은 칸을 고정 높이로(줄 높이 = 글 칸의 제 높이).
+     */
+    private fun lastStep(rail: Boolean): UiScreen {
+        val railHeight = if (rail) "\"fill\"" else "10"
+        return json.decodeFromString(
+            """{"route":"tf/ticket","params":{},"title":"LEADER-969","body":[
+               {"type":"row","spacing":"md","align":"top","width":"fill","children":[
+                 {"type":"column","align":"center","width":20,"height":$railHeight,"children":[
+                   {"type":"column","padding":["xs","none","none","none"],"children":[{"type":"status","label":"","tone":"live","style":"dot"}]}]},
+                 {"type":"column","spacing":"xs","weight":1,"bg":"$BLUE","padding":["none","none","md","none"],"children":[
+                   {"type":"row","spacing":"xs","align":"center","wrap":true,"children":[
+                     {"type":"text","text":"지금 여기 ·","style":"label_small","font_weight":"semibold","max_lines":1},
+                     {"type":"text","text":"moonlet.AW-265 · 자동 대기","style":"label_small","max_lines":1},
+                     {"type":"status","label":"처리 중","tone":"live"}]},
+                   {"type":"text","text":"자동 대기 중 · 조건이 맞으면 저절로 이어져요 · 3분 전","style":"body_small","max_lines":2}]},
+                 {"type":"icon","name":"chevron_right","size":"m"}]}]}""",
+        )
+    }
+
+    @Test
+    fun wrappedHeadLineIsNotClipped() {
+        // 폭 260dp: 알약이 둘째 줄로 내려가는 폭(집주인 화면처럼)
+        val clipped = rows(render(lastStep(rail = true), 260), BLUE_ARGB)
+        val natural = rows(render(lastStep(rail = false), 260), BLUE_ARGB)
+        assertTrue(natural != null && clipped != null, "글 칸이 그려진다: $natural · $clipped")
+        assertEquals(natural.last - natural.first, clipped.last - clipped.first, "세로선이 있어도 글 칸은 제 높이 그대로(잘리지 않음)")
+    }
+
+    private fun render(screen: UiScreen = this.screen, width: Int = WIDTH): Bitmap {
         val scope = RenderScope(baseUrl = "", form = mutableStateMapOf<String, JsonElement>(), onCommands = {}, onEdit = { _, _ -> })
-        val scene = ImageComposeScene(WIDTH * DENSITY, HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
+        val scene = ImageComposeScene(width * DENSITY, HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
             MoonletTheme(ThemeMode.LIGHT, 1f) {
                 CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
                     Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg, contentColor = MoonletTheme.colors.text) {
