@@ -129,3 +129,33 @@ def test_recorder_buffer_is_bounded(tmp_path):
     for _ in range(BUFFER_LIMIT + 10):
         rec.add(source="server", name="request")
     assert len(rec._buffer) == BUFFER_LIMIT
+
+
+def test_recorder_keeps_rows_when_db_is_locked(tmp_path):
+    """issue #764: 다른 쓰기가 DB를 잡고 있어 flush가 실패해도 기록을 버리지 않고 다음 flush에 쓴다."""
+    import sqlite3
+
+    from sqlalchemy.exc import OperationalError
+
+    from moonlet_server.db import Database
+
+    real = Database(f"sqlite:///{tmp_path / 'u.db'}")
+    real.create_all()
+
+    class LockedOnce:
+        calls = 0
+
+        def open(self):
+            LockedOnce.calls += 1
+            if LockedOnce.calls == 1:
+                raise OperationalError("INSERT", {}, sqlite3.OperationalError("database is locked"))
+            return real.open()
+
+    rec = UsageRecorder(LockedOnce())
+    rec.add(source="server", name="request", target="/a")
+    rec.add(source="server", name="request", target="/b")
+    assert rec.flush() == 0
+    rec.add(source="server", name="request", target="/c")
+    assert rec.flush() == 3
+    with real.open() as s:
+        assert [r.target for r in s.scalars(select(UsageEvent).order_by(UsageEvent.id))] == ["/a", "/b", "/c"]

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import insert
+from sqlalchemy.exc import OperationalError
 
 from .models import UsageEvent
 from .security import InvalidToken, read_session_token
@@ -95,6 +96,17 @@ class UsageRecorder:
             with self.db.open() as session:
                 session.execute(insert(UsageEvent), rows)
                 session.commit()
+        except OperationalError as exc:
+            if "database is locked" not in str(exc):
+                log.exception("이용 기록 %d줄을 쓰지 못했습니다", len(rows))
+                return 0
+            # 다른 쓰기가 DB를 잠깐 잡고 있었다(issue #764). 버리지 않고 다음 flush에 다시 쓴다.
+            with self._lock:
+                keep = rows[: max(0, BUFFER_LIMIT - len(self._buffer))]
+                self._dropped += len(rows) - len(keep)
+                self._buffer = keep + self._buffer
+            log.warning("DB가 잠겨 이용 기록 %d줄을 다음에 다시 씁니다", len(keep))
+            return 0
         except Exception:
             log.exception("이용 기록 %d줄을 쓰지 못했습니다", len(rows))
             return 0
