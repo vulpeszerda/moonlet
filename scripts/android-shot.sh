@@ -13,6 +13,7 @@
 #                !hold:<n> = 첫 입력칸 줄의 화면 폭 n% 자리를 길게 누르기(붙여넣기 메뉴, DV-614)
 #     --ime      다 누른 뒤 화면의 첫 입력칸을 눌러 키보드를 열고 찍는다
 #     --dark     다크 모드로 찍는다
+#     --anim     애니메이션 배율을 끄지 않는다(기본은 0 — 화면 전환·키보드 움직임을 !rec로 녹화해 볼 때, LEADER-974)
 #     --no-build 이미 만든 APK(client/apps/android/build/outputs/apk/production/debug/)를 그대로 쓴다
 #   → <출력>/<이름>.png (1080×2400, AVD moonlet_pixel)
 #
@@ -24,10 +25,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-IME=0 DARK=0 BUILD=1
+IME=0 DARK=0 BUILD=1 ANIM=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --ime) IME=1 ;;
+        --anim) ANIM=1 ;;
         --dark) DARK=1 ;;
         --no-build) BUILD=0 ;;
         *) break ;;
@@ -124,9 +126,10 @@ until [ "$(a shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; 
     [ $SECONDS -lt $timeout_at ] && kill -0 "$EMU_PID" 2>/dev/null || { tail -20 "$TMP/emulator.log" >&2; echo "에뮬레이터 부팅 실패" >&2; exit 1; }
     sleep 3
 done
-a shell settings put global window_animation_scale 0
-a shell settings put global transition_animation_scale 0
-a shell settings put global animator_duration_scale 0
+SCALE="$([ "$ANIM" = 1 ] && echo 1 || echo 0)"
+a shell settings put global window_animation_scale "$SCALE"
+a shell settings put global transition_animation_scale "$SCALE"
+a shell settings put global animator_duration_scale "$SCALE"
 a shell cmd uimode night "$([ "$DARK" = 1 ] && echo yes || echo no)" >/dev/null
 
 echo "==> 4/5 설치·개발용 로그인($OWNER)"
