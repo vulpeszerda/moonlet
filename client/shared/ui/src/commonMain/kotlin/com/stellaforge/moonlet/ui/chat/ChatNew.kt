@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.chat.Attach
 import com.stellaforge.moonlet.core.chat.ChatAgent
+import com.stellaforge.moonlet.core.chat.ChatCache
 import com.stellaforge.moonlet.core.chat.ChatDo
 import com.stellaforge.moonlet.core.chat.ChatNew
 import com.stellaforge.moonlet.core.chat.ChatRepository
@@ -162,6 +163,8 @@ internal class ChatNewState(
     private val store: GriffinData = GriffinData(repo),
     /** 이미 누른 서버 동작(세션 열기·칩 동작·브랜치 바꾸기)의 수명(메뉴 스택) — 화면이 빠져도 응답까지 둔다. 조회·파일 맡기기는 [scope](화면 수명), #582. */
     private val work: CoroutineScope = scope,
+    /** 쓰던 글을 둘 기기 기억(LEADER-972). null이면 화면 스택에만(시험·로그인 전). */
+    private val cache: ChatCache.Handle? = null,
 ) {
     /**
      * 이 화면의 params(SDUI admin.cc/new와 같다 — 동작도 이 params로 부른다). 레포 줄(LEADER-791)에서 레포를 고르면 r이 바뀌고,
@@ -206,9 +209,31 @@ internal class ChatNewState(
     var loading by mutableStateOf(false)
         private set
 
-    /** 입력창 글. 처음 받을 때 서버가 채울 글(value)을 한 번 넣는다 — 그 뒤 다시 받아도 쓰던 글 그대로. */
-    var text by mutableStateOf(TextFieldValue(""))
+    /** 기기 기억에서 이 화면 글을 찾는 이름 — 소속(tf 모듈 대화 등)마다 따로, 그리핀 메뉴는 "". */
+    private val draftKey = params.filterKeys { it in SCOPE_PARAMS }.toSortedMap().values.joinToString("-")
+
+    private var typed by mutableStateOf(cache?.newDraft(draftKey).orEmpty().let { TextFieldValue(it, TextRange(it.length)) })
+
+    /**
+     * 입력창 글. 처음 받을 때 서버가 채울 글(value)을 한 번 넣는다 — 그 뒤 다시 받아도 쓰던 글 그대로.
+     * 글이 바뀌면 기기에 둔다 — 화면을 나가거나 앱을 껐다 켜도 이어 쓰게(LEADER-972). 보내서 비우면 지운다.
+     */
+    var text: TextFieldValue
+        get() = typed
+        set(value) {
+            val changed = value.text != typed.text
+            typed = value
+            if (changed) cache?.putNewDraft(draftKey, value.text)
+        }
     private var filled = false
+
+    init {
+        // 앱을 켜고 처음 연 화면이면 디스크의 글을 화면 밖에서 읽어 채운다 — 그새 사람이 쓰거나 링크가 채운 글은 두고
+        if (cache != null && cache.newDraft(draftKey) == null) scope.launch {
+            val d = cache.loadNewDraft(draftKey)
+            if (d.isNotEmpty() && typed.text.isEmpty()) typed = TextFieldValue(d, TextRange(d.length))
+        }
+    }
 
     /** 입력창에 붙인 파일 — 맡기는 곳만 이 화면의 SDUI upload 액션(대화 화면과 같은 공통 첨부 상태, #584). */
     private val attachments = ChatAttachments(

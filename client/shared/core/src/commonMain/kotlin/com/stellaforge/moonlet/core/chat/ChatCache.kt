@@ -113,8 +113,11 @@ class ChatCache(
     private val reader: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private sealed interface Job
-    /** [value]는 불변 값(ChatLocal·ChatView, null이면 지움) — JSON으로 바꾸는 것은 [writer]가 모은 뒤 이름마다 마지막 것만. */
-    private data class Put(val gen: Int, val name: String, val space: ChatSpace, val sid: Int, val value: Any?) : Job
+    /**
+     * [value]는 불변 값(ChatLocal·ChatView·새 대화 글 String, null이면 지움) — JSON으로 바꾸는 것은 [writer]가 모은 뒤 이름마다 마지막 것만.
+     * [sid]가 null이면(새 대화 화면 글) 최근 세션 목록에 들지 않는다.
+     */
+    private data class Put(val gen: Int, val name: String, val space: ChatSpace, val sid: Int?, val value: Any?) : Job
     private data object Clear : Job
     private data class Open(val gen: Int, val owner: String) : Job
     private data class Sync(val done: CompletableDeferred<Unit>) : Job
@@ -222,7 +225,35 @@ class ChatCache(
             return (local(sid) ?: ChatLocal()) to view(sid)
         }
 
-        private fun put(name: String, sid: Int, value: Any?) {
+        private fun newName(key: String) = space.prefix + NEW + key.lowercase().replace(KEY_CHARS, "_")
+
+        /**
+         * 새 대화 화면 입력창에 쓰던 글(LEADER-972). 세션이 아직 없으니 [key](소속 — 그리핀 메뉴는 "")마다 하나다.
+         * 메모리에 있으면 그 글(없다고 알면 ""), 메모리에 없으면 null — 디스크는 [loadNewDraft]가 본다.
+         */
+        fun newDraft(key: String = ""): String? = if (!now) null else memory[newName(key)]?.let { it as? String ?: "" }
+
+        /** 새 대화 화면 글을 둔다. 빈 글이면 지운다(보냈을 때 등). */
+        fun putNewDraft(key: String = "", text: String) {
+            put(newName(key), null, text.takeIf { it.isNotBlank() })
+        }
+
+        /** 새 대화 화면 글을 [reader]에서 디스크로부터 읽는다. 그 사이 이 실행이 쓴 것이 있으면 그것이 이긴다. */
+        suspend fun loadNewDraft(key: String = ""): String {
+            val s = store ?: return ""
+            if (!now) return ""
+            val name = newName(key)
+            if (name !in memory) {
+                if (gen != ready) idle()
+                if (!live) return ""
+                val d = withContext(reader) { read<String>(s, name) }
+                if (!live) return ""
+                if (name !in memory) remember(name, d)
+            }
+            return newDraft(key).orEmpty()
+        }
+
+        private fun put(name: String, sid: Int?, value: Any?) {
             if (!now) return
             remember(name, value)
             jobs.trySend(Put(gen, name, space, sid, value))
@@ -269,25 +300,41 @@ class ChatCache(
         if (now.isEmpty()) return
         now.associateBy { it.name }.values.forEach { store.write(it.name, encode(it.value)) }
         // 최근 목록은 기능·대상마다 따로 — 한 기능의 대화가 많아도 다른 기능의 기억을 밀어내지 않는다
-        now.groupBy { it.space }.forEach { (space, puts) ->
+        now.filter { it.sid != null }.groupBy { it.space }.forEach { (space, puts) ->
             val p = space.prefix
-            val recent = (puts.map { it.sid }.distinct().reversed() + recent(store, p)).distinct()
+            val recent = (puts.mapNotNull { it.sid }.distinct().reversed() + ids(store, p + INDEX)).distinct()
+            val kept = recent.take(keep)
+            // 밀려난 세션: 대화·자리는 지우되 쓰던 글이 있으면 글만 남긴다(LEADER-972) — 오래된 세션을 다시 열어도 이어 쓰게.
+            // 글만 남긴 세션은 따로 [DRAFT_KEEP]개까지(새로 밀려난 것이 앞), 그보다 오래된 것은 지운다. 다시 쓰면 최근 목록으로 돌아간다
+            val parked = mutableListOf<Int>()
             recent.drop(keep).forEach { sid ->
                 store.write(p + VIEW + sid, null)
-                store.write(p + LOCAL + sid, null)
+                val draft = read<ChatLocal>(store, p + LOCAL + sid)?.draft.orEmpty()
+                if (draft.isBlank()) store.write(p + LOCAL + sid, null)
+                else {
+                    store.write(p + LOCAL + sid, encode(ChatLocal(draft = draft)))
+                    parked += sid
+                }
             }
-            store.write(p + INDEX, recent.take(keep).joinToString(","))
+            val old = ids(store, p + DRAFTS)
+            val drafts = (parked + old).distinct().filter { it !in kept }
+            if (drafts != old) {
+                drafts.drop(DRAFT_KEEP).forEach { store.write(p + LOCAL + it, null) }
+                store.write(p + DRAFTS, drafts.take(DRAFT_KEEP).joinToString(",").ifEmpty { null })
+            }
+            store.write(p + INDEX, kept.joinToString(","))
         }
     }
 
     private fun encode(value: Any?): String? = when (value) {
         is ChatView -> MoonletJson.encodeToString(value)
         is ChatLocal -> MoonletJson.encodeToString(value)
+        is String -> MoonletJson.encodeToString(value)
         else -> null
     }
 
-    private fun recent(store: ChatStore, prefix: String): List<Int> =
-        store.read(prefix + INDEX).orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+    private fun ids(store: ChatStore, name: String): List<Int> =
+        store.read(name).orEmpty().split(',').mapNotNull { it.toIntOrNull() }
 
     companion object {
         /** 메모리에서 "기억 없음"을 아는 자리. */
@@ -303,6 +350,16 @@ class ChatCache(
         private const val VIEW = "view-"
         private const val LOCAL = "local-"
         private const val INDEX = "recent"
+
+        /** 최근 목록에서 밀려나 쓰던 글만 남은 세션들(LEADER-972). */
+        private const val DRAFTS = "drafts"
+
+        /** 쓰던 글만 남겨 두는 세션 수 — 글은 작아 웹에도 넉넉하다. 끝없이 쌓이지 않게 한도를 둔다. */
+        const val DRAFT_KEEP = 50
+
+        /** 새 대화 화면 글: [ChatSpace.prefix] + 이것 + 소속(그리핀 메뉴는 `cc.new-`). */
+        private const val NEW = "new-"
+        private val KEY_CHARS = Regex("[^a-z0-9_-]")
 
         /** 기기에 둔 기억의 주인(서버·사용자). */
         private const val OWNER = "owner"
