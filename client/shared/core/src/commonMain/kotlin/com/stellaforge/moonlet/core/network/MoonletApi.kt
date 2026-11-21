@@ -46,9 +46,29 @@ import com.stellaforge.moonlet.core.usage.UsageBatch
 import com.stellaforge.moonlet.core.usage.UsageEvent
 import com.stellaforge.moonlet.core.vpn.VpnPeerRequest
 import com.stellaforge.moonlet.core.vpn.VpnProfile
+import com.stellaforge.moonlet.core.files.FileEntry
+import com.stellaforge.moonlet.core.files.FileList
+import com.stellaforge.moonlet.core.files.FileRoots
+import com.stellaforge.moonlet.core.files.FileTarget
+import com.stellaforge.moonlet.core.files.FileText
+import com.stellaforge.moonlet.core.files.FinishBody
+import com.stellaforge.moonlet.core.files.FinishError
+import com.stellaforge.moonlet.core.files.PathBody
+import com.stellaforge.moonlet.core.files.Received
+import com.stellaforge.moonlet.core.files.RenameBody
+import com.stellaforge.moonlet.core.files.TrashBody
+import com.stellaforge.moonlet.core.files.TrashResult
+import com.stellaforge.moonlet.core.files.UploadBody
+import com.stellaforge.moonlet.core.files.Xfer
+import com.stellaforge.moonlet.core.files.XferBox
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.request.prepareRequest
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.content.ByteArrayContent
+import io.ktor.utils.io.readAvailable
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
@@ -73,6 +93,8 @@ import kotlinx.serialization.json.jsonObject
 private const val UI_VERSION_HEADER = "X-Moonlet-UI"
 private const val CLIENT_HEADER = "X-Moonlet-Client"
 private const val RELEASE_HEADER = "X-Moonlet-Release"
+/** 파일 탐색기: 기기가 부르는 전송 길에 싣는 xfer 토큰(서버가 rc 프레임으로만 준다, AR-51 4-5). */
+private const val XFER_HEADER = "X-Moonlet-Xfer"
 /** POST지만 읽기만 하는 요청 — LAN에서 실패하면 공개 주소로 한 번 다시 보내도 된다. */
 private val READ_ONLY_POSTS = setOf("api/ui/screen")
 /** 서버 재시작 중 Cloudflare Tunnel이 돌려주는 일시적 오류 — 읽기 요청만 잠깐 뒤 한 번 다시 보낸다(#499). */
@@ -84,8 +106,8 @@ internal val MoonletJson = Json {
     explicitNulls = false
 }
 
-/** 서버가 4xx/5xx로 응답했거나 연결에 실패한 경우. [message]는 서버의 detail을 그대로 쓴다. */
-class ApiException(val status: Int, override val message: String) : Exception(message) {
+/** 서버가 4xx/5xx로 응답했거나 연결에 실패한 경우. [message]는 서버의 detail을 그대로 쓴다. [code]는 응답의 error(파일 탐색기 등, 없으면 null). */
+class ApiException(val status: Int, override val message: String, val code: String? = null) : Exception(message) {
     val isUnauthorized: Boolean get() = status == 401
 }
 
@@ -245,14 +267,15 @@ class MoonletApi(
         method: HttpMethod,
         path: String,
         auth: Boolean = true,
+        json: Boolean = true,
         crossinline block: HttpRequestBuilder.() -> Unit = {},
     ): T {
         val token = if (auth) tokenProvider() else null
         val response = try {
-            send(method, path, token) { block() }.let { first ->
+            send(method, path, token, json) { block() }.let { first ->
                 if (first.status.value !in TRANSIENT_STATUSES || !isReadOnly(method, path)) return@let first
                 delay(TRANSIENT_RETRY_DELAY_MS)
-                send(method, path, token) { block() }
+                send(method, path, token, json) { block() }
             }
         } catch (e: CancellationException) {
             // 화면을 떠나 취소된 요청은 오류가 아니다 — 감싸면 '네트워크 오류'로 기록되고 코루틴도 멈추지 않는다(#214).
@@ -262,26 +285,125 @@ class MoonletApi(
         }
         if (!response.status.isSuccess()) {
             if (response.status.value == 401 && token != null) onUnauthorized(token)
-            throw ApiException(response.status.value, response.errorDetail())
+            throw response.apiError()
         }
         return if (T::class == Unit::class) Unit as T else response.body()
+    }
+
+    // ---- 파일 탐색기(files, 설계 AR-51) ----
+    internal suspend fun fileTargets(): List<FileTarget> = call(HttpMethod.Get, "api/files/targets")
+
+    internal suspend fun fileRoots(target: String): FileRoots = call(HttpMethod.Get, "${filesPath(target)}/list?path=")
+
+    internal suspend fun fileList(target: String, path: String): FileList =
+        call(HttpMethod.Get, "${filesPath(target)}/list?path=${path.encodeURLParameter()}")
+
+    internal suspend fun fileStat(target: String, path: String): FileEntry =
+        call(HttpMethod.Get, "${filesPath(target)}/stat?path=${path.encodeURLParameter()}")
+
+    internal suspend fun fileText(target: String, path: String): FileText =
+        call(HttpMethod.Get, "${filesPath(target)}/preview?kind=text&path=${path.encodeURLParameter()}")
+
+    /** 그림 미리보기(긴 변 320px JPEG 바이트). */
+    internal suspend fun fileThumb(target: String, path: String): ByteArray =
+        bytes("${filesPath(target)}/preview?kind=thumb&path=${path.encodeURLParameter()}")
+
+    internal suspend fun fileMkdir(target: String, path: String): FileEntry =
+        call(HttpMethod.Post, "${filesPath(target)}/mkdir") { setBody(PathBody(path)) }
+
+    internal suspend fun fileRename(target: String, path: String, name: String): FileEntry =
+        call(HttpMethod.Post, "${filesPath(target)}/rename") { setBody(RenameBody(path, name)) }
+
+    internal suspend fun fileTrash(target: String, paths: List<String>): TrashResult =
+        call(HttpMethod.Post, "${filesPath(target)}/trash") { setBody(TrashBody(paths)) }
+
+    internal suspend fun fileDownload(target: String, path: String): Xfer =
+        call<XferBox>(HttpMethod.Post, "${filesPath(target)}/download") { setBody(PathBody(path)) }.xfer
+
+    internal suspend fun fileUpload(target: String, dir: String, name: String, size: Long, onConflict: String): XferBox =
+        call(HttpMethod.Post, "${filesPath(target)}/upload") { setBody(UploadBody(dir, name, size, onConflict)) }
+
+    internal suspend fun xfer(id: String): Xfer = call<XferBox>(HttpMethod.Get, "api/files/xfer/${id.encodeURLParameter()}").xfer
+
+    internal suspend fun cancelXfer(id: String): Xfer = call<XferBox>(HttpMethod.Delete, "api/files/xfer/${id.encodeURLParameter()}").xfer
+
+    /** 조각 하나(앱의 올리기는 [xferToken] 없이, 기기의 받기는 서버가 rc로 준 토큰과 함께). 서버가 받은 끝 위치를 돌려준다. */
+    internal suspend fun putChunk(id: String, offset: Long, data: ByteArray, xferToken: String? = null): Long =
+        call<Received>(HttpMethod.Put, "api/files/xfer/${id.encodeURLParameter()}?offset=$offset", json = false) {
+            xferToken?.let { header(XFER_HEADER, it) }
+            setBody(ByteArrayContent(data, ContentType.Application.OctetStream))
+        }.received
+
+    /** 기기: 올리기 전송의 본문을 [from]부터 받아 [sink]로 흘린다(Range). 받은 바이트 수. */
+    internal suspend fun xferData(path: String, xferToken: String, from: Long, sink: suspend (ByteArray) -> Unit): Long {
+        val token = tokenProvider()
+        var got = 0L
+        client.prepareRequest(route.current.trimEnd('/') + "/" + path.trimStart('/')) {
+            method = HttpMethod.Get
+            token?.let { bearerAuth(it) }
+            header(XFER_HEADER, xferToken)
+            if (from > 0) header("Range", "bytes=$from-")
+            timeout { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS; socketTimeoutMillis = 60_000 }
+            clientInfo?.let { header(CLIENT_HEADER, it) }
+        }.execute { response ->
+            if (!response.status.isSuccess()) throw response.apiError()
+            val channel = response.bodyAsChannel()
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                val n = channel.readAvailable(buffer, 0, buffer.size)
+                if (n <= 0) break
+                sink(buffer.copyOf(n))
+                got += n
+            }
+        }
+        return got
+    }
+
+    internal suspend fun finishXfer(id: String, xferToken: String, ok: Boolean, code: String?, message: String?, path: String?): Unit =
+        call(HttpMethod.Post, "api/files/xfer/${id.encodeURLParameter()}/finish") {
+            header(XFER_HEADER, xferToken)
+            setBody(FinishBody(ok, code?.let { FinishError(it, message.orEmpty()) }, path))
+        }
+
+    /** 받기 링크처럼 서버가 준 상대 주소를 바깥 브라우저로 열 때 — 공개 주소 기준(브라우저는 앱의 주소 고르기를 모른다). */
+    fun publicUrl(relative: String): String = route.publicUrl.trimEnd('/') + "/" + relative.trimStart('/')
+
+    private fun filesPath(target: String) = "api/files/${target.encodeURLParameter()}"
+
+    private suspend fun bytes(path: String): ByteArray {
+        val token = tokenProvider()
+        val response = try {
+            send(HttpMethod.Get, path, token, json = false) {}
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw ApiException(0, "서버에 연결할 수 없습니다 (${e.message})")
+        }
+        if (!response.status.isSuccess()) throw response.apiError()
+        return response.body()
     }
 
     /**
      * LAN 주소에서 연결 오류가 나면 공개 주소로 내려온다. 읽기만 하는 요청만 공개 주소로 한 번 다시 보낸다 —
      * 나머지는 서버가 이미 처리했을 수 있어 두 번 실행되지 않게 오류 그대로 둔다(AR-36 5-2).
      */
-    private suspend fun send(method: HttpMethod, path: String, token: String?, block: HttpRequestBuilder.() -> Unit): HttpResponse {
+    private suspend fun send(
+        method: HttpMethod,
+        path: String,
+        token: String?,
+        json: Boolean = true,
+        block: HttpRequestBuilder.() -> Unit,
+    ): HttpResponse {
         val base = route.current
         return try {
-            request(base, method, path, token, block)
+            request(base, method, path, token, json, block)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!route.isLan(base)) throw e
             route.fallback(base)
             if (!isReadOnly(method, path)) throw e
-            request(route.publicUrl, method, path, token, block)
+            request(route.publicUrl, method, path, token, json, block)
         }
     }
 
@@ -292,10 +414,12 @@ class MoonletApi(
         method: HttpMethod,
         path: String,
         token: String?,
+        json: Boolean,
         block: HttpRequestBuilder.() -> Unit,
     ): HttpResponse = client.request(base.trimEnd('/') + "/" + path) {
         this.method = method
-        contentType(ContentType.Application.Json)
+        // 바이트 본문(파일 조각)은 본문이 자기 Content-Type을 갖는다
+        if (json) contentType(ContentType.Application.Json)
         if (route.isLan(base)) timeout { connectTimeoutMillis = ServerRoute.LAN_CONNECT_TIMEOUT_MS }
         token?.let { bearerAuth(it) }
         // 렌더러 번호는 모든 요청에 — SDUI·로그인·/me만이 아니라 대화 데이터(api/cc/…)도 이 번호로 경로 이름(chat/… 또는 admin.cc/…)을 고른다(LEADER-936)
@@ -305,9 +429,10 @@ class MoonletApi(
         block()
     }
 
-    private suspend fun HttpResponse.errorDetail(): String {
+    private suspend fun HttpResponse.apiError(): ApiException {
         val text = runCatching { bodyAsText() }.getOrDefault("")
-        val detail = runCatching { MoonletJson.parseToJsonElement(text).jsonObject["detail"] }.getOrNull()
-        return (detail as? JsonPrimitive)?.content ?: "요청 실패 (${status.value})"
+        val body = runCatching { MoonletJson.parseToJsonElement(text).jsonObject }.getOrNull()
+        val detail = (body?.get("detail") as? JsonPrimitive)?.content ?: "요청 실패 (${status.value})"
+        return ApiException(status.value, detail, (body?.get("error") as? JsonPrimitive)?.content)
     }
 }

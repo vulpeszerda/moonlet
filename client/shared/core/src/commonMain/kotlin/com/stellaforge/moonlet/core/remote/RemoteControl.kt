@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalTime::class)
+@file:OptIn(ExperimentalTime::class, ExperimentalEncodingApi::class)
 
 package com.stellaforge.moonlet.core.remote
 
@@ -25,6 +25,8 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -174,12 +176,26 @@ data class RemoteStatus(
  * 앱을 다시 켜도 허용은 남는다. 명령은 웹소켓 받기 루프와 다른 코루틴에서 돌아 캡처 중에도 pong을 받는다.
  */
 class RemoteControlAgent(
-    private val host: RemoteControlHost,
+    /** 화면 조종(Windows만). macOS 데스크톱은 null — 파일 명령만 한다(AR-51 3-2). */
+    private val host: RemoteControlHost?,
     private val send: suspend (String) -> Boolean,
     private val scope: CoroutineScope,
     private val settings: Settings = Settings(),
+    /** 파일 탐색기 명령(fs_*, 데스크톱 맥·Windows). 없으면 null. */
+    private val files: RemoteFilesHost? = null,
+    private val transfers: RemoteTransfers? = null,
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
+    init {
+        require(host != null || files != null) { "화면 조종이나 파일 명령 중 하나는 있어야 합니다" }
+    }
+
+    /** 이 기기가 아는 명령(rc_state ops) — 가진 것만 알린다. */
+    val ops: List<String> = (if (host != null) OPS else emptyList()) + (if (files != null) FS_OPS else emptyList())
+
+    /** 화면 조종 없이 파일만 다루는 기기(macOS). 창 메뉴 문구가 "(파일만)"이 된다. */
+    val filesOnly: Boolean get() = host == null
+
     private val _status = MutableStateFlow(load())
     val status: StateFlow<RemoteStatus> = _status.asStateFlow()
 
@@ -246,10 +262,103 @@ class RemoteControlAgent(
         }
         send(result.toString())
         // 해상도·배율이 바뀌었으면 서버 목록의 화면 크기도 고친다.
-        if (op == "shot" && runCatching { host.screen() }.getOrNull() != sentScreen) publishState()
+        if (op == "shot" && runCatching { host?.screen() }.getOrNull() != sentScreen) publishState()
     }
 
-    private suspend fun execute(op: String, args: JsonObject): JsonElement = when (op) {
+    private suspend fun execute(op: String, args: JsonObject): JsonElement {
+        if (op in FS_OPS) {
+            val files = files ?: throw RemoteError("bad_op", "모르는 명령: $op")
+            return executeFiles(files, op, args)
+        }
+        val host = host ?: throw RemoteError("bad_op", "이 기기는 화면 조종을 하지 않습니다: $op")
+        return executeScreen(host, op, args)
+    }
+
+    /** 파일 명령(AR-51 3-1). fs_send·fs_recv는 시작만 알리고 바로 돌려준다 — 전송은 [transfers]가 뒤에서. */
+    private suspend fun executeFiles(files: RemoteFilesHost, op: String, args: JsonObject): JsonElement = when (op) {
+        "fs_roots" -> {
+            val r = files.roots()
+            buildJsonObject {
+                put("home", r.home)
+                putJsonArray("roots") { r.roots.forEach { (name, path) -> add(buildJsonObject { put("name", name); put("path", path) }) } }
+                put("sep", r.sep)
+                put("os", r.os)
+            }
+        }
+        "fs_list" -> {
+            val l = files.list(args.str("path"), (args["max"]?.jsonPrimitive?.intOrNull ?: 5000).coerceIn(1, 5000))
+            buildJsonObject {
+                put("path", l.path)
+                put("parent", l.parent)
+                putJsonArray("entries") { l.entries.forEach { add(it.toJson()) } }
+                put("total", l.total)
+                put("truncated", l.truncated)
+            }
+        }
+        "fs_stat" -> files.stat(args.str("path")).toJson()
+        "fs_preview" -> when (args["kind"]?.jsonPrimitive?.contentOrNull) {
+            "thumb" -> {
+                val jpeg = files.thumb(args.str("path"), (args["max_side"]?.jsonPrimitive?.intOrNull ?: 320).coerceIn(16, 1024))
+                buildJsonObject { put("jpeg_b64", Base64.encode(jpeg)) }
+            }
+            else -> {
+                val (bytes, size) = files.readText(args.str("path"), (args["max_bytes"]?.jsonPrimitive?.intOrNull ?: 65536).coerceIn(1, 65536))
+                buildJsonObject {
+                    put("text_b64", Base64.encode(bytes))
+                    put("bytes", size)
+                    put("truncated", size > bytes.size)
+                }
+            }
+        }
+        "fs_mkdir" -> files.mkdir(args.str("path")).toJson()
+        "fs_rename" -> files.rename(args.str("path"), args.str("name")).toJson()
+        "fs_trash" -> {
+            val paths = runCatching { args["paths"]!!.jsonArray.map { it.jsonPrimitive.content } }.getOrNull()
+                ?: throw RemoteError("bad_args", "paths가 필요합니다")
+            val done = mutableListOf<String>()
+            val failed = mutableListOf<JsonObject>()
+            for (p in paths) {
+                try {
+                    files.trash(p)
+                    done += p
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    failed += buildJsonObject {
+                        put("path", p)
+                        put("code", (e as? RemoteError)?.code ?: "failed")
+                        put("message", e.message ?: "실패")
+                    }
+                }
+            }
+            buildJsonObject {
+                putJsonArray("done") { done.forEach { add(it) } }
+                putJsonArray("failed") { failed.forEach { add(it) } }
+            }
+        }
+        "fs_send" -> {
+            val path = args.str("path")
+            val entry = files.stat(path)
+            if (entry.kind == "dir" || entry.linkKind == "dir") throw RemoteError("is_dir", "폴더는 받을 수 없어요")
+            if (!entry.readable) throw RemoteError("permission", "이 파일을 읽을 권한이 없어요")
+            val transfers = transfers ?: throw RemoteError("failed", "전송을 할 수 없는 앱입니다")
+            transfers.send(args.str("xfer"), args.str("token"), path, entry.size)
+            buildJsonObject { put("size", entry.size); put("name", entry.name) }
+        }
+        "fs_recv" -> {
+            val transfers = transfers ?: throw RemoteError("failed", "전송을 할 수 없는 앱입니다")
+            val size = args["size"]?.jsonPrimitive?.longOrNull ?: throw RemoteError("bad_args", "size가 필요합니다")
+            transfers.recv(args.str("xfer"), args.str("token"), args.str("url"), args.str("path"), size,
+                args["on_conflict"]?.jsonPrimitive?.contentOrNull ?: "fail")
+            EMPTY
+        }
+        else -> throw RemoteError("bad_op", "모르는 명령: $op")
+    }
+
+    private fun JsonObject.str(key: String): String =
+        this[key]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() } ?: throw RemoteError("bad_args", "${key}가 필요합니다")
+
+    private suspend fun executeScreen(host: RemoteControlHost, op: String, args: JsonObject): JsonElement = when (op) {
         "shot" -> {
             val region = args["region"]?.let { r ->
                 val o = r.jsonObject
@@ -346,12 +455,13 @@ class RemoteControlAgent(
 
     private fun publishState() {
         val s = _status.value
-        val screen = runCatching { host.screen() }.getOrNull()
+        val screen = runCatching { host?.screen() }.getOrNull()
         sentScreen = screen
         val frame = buildJsonObject {
             put("type", "rc_state")
             put("enabled", s.enabled)
-            put("host", host.hostName)
+            put("host", host?.hostName ?: files?.hostName.orEmpty())
+            files?.let { put("os", it.os) }
             if (screen != null) {
                 putJsonObject("screen") {
                     put("w", screen.w)
@@ -362,8 +472,9 @@ class RemoteControlAgent(
                 }
                 put("monitors", screen.monitors)
             }
-            put("rc_version", 3)
-            putJsonArray("ops") { OPS.forEach { add(it) } }
+            // 4: 파일 명령(fs_*, AR-51). 파일이 없는 앱(화면만)은 3 그대로.
+            put("rc_version", if (files != null) 4 else 3)
+            putJsonArray("ops") { ops.forEach { add(it) } }
         }
         scope.launch { send(frame.toString()) }
     }
@@ -386,6 +497,8 @@ class RemoteControlAgent(
     companion object {
         /** 이 앱이 아는 명령. rc_state로 서버에 알린다 — 서버는 모르는 명령을 보내지 않고 "앱 업데이트 필요"로 돌려준다. */
         val OPS = listOf("shot", "move", "click", "drag", "scroll", "type", "key", "info", "windows", "focus", "copy", "powershell")
+        /** 파일 탐색기 명령(rc_version 4). 서버는 파일 화면만 이것을 보낸다(AI 창구에는 없다). */
+        val FS_OPS = listOf("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv")
         private val INPUT_OPS = setOf("move", "click", "drag", "scroll", "type", "key", "focus", "copy")
         private val MODS = setOf("ctrl", "shift", "alt", "win")
         const val COPY_MAX = 20_000

@@ -112,7 +112,7 @@ def targets(user: CurrentUser, request: Request) -> list[dict]:
     for d in request.app.state.rc.devices():
         if d["reason"] == "not_owner":
             continue
-        reason = d["reason"]
+        reason = None if d["reason"] == "files_only" else d["reason"]
         if reason is None and "fs_list" not in (d.get("ops") or ()):
             reason = "needs_update"
         out.append({"id": d["id"], "name": d["host"] or f"기기 {d['id'][:8]}", "kind": "desktop", "os": d.get("os"),

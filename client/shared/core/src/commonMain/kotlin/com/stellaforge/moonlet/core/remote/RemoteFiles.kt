@@ -1,0 +1,189 @@
+package com.stellaforge.moonlet.core.remote
+
+import com.stellaforge.moonlet.core.files.FILE_CHUNK
+import com.stellaforge.moonlet.core.network.ApiException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/*
+ * 파일 탐색기의 기기 쪽(설계 AR-51 3절): 서버가 rc `fs_*`로 이 기기의 파일을 보고·주고받는다.
+ * 명령은 웹소켓으로 오고, 파일 내용은 HTTP로 서버와 주고받는다([RemoteTransfers]) — 웹소켓 받기 루프를 막지 않게.
+ * 실제 파일 일은 플랫폼의 [RemoteFilesHost](데스크톱 맥·Windows, `java.nio.file`). Android·iOS·웹은 없다.
+ */
+
+/** 항목 하나(서버 `files_log`·목록과 같은 모양). [mtime]은 밀리초. */
+data class RemoteFileEntry(
+    val name: String,
+    val path: String,
+    val kind: String,
+    val size: Long,
+    val mtime: Long,
+    val hidden: Boolean,
+    val mime: String?,
+    val linkTarget: String? = null,
+    val linkKind: String? = null,
+    val readable: Boolean = true,
+    val writable: Boolean = true,
+)
+
+data class RemoteFileRoots(val home: String, val roots: List<Pair<String, String>>, val sep: String, val os: String)
+
+data class RemoteFileList(val path: String, val parent: String?, val entries: List<RemoteFileEntry>, val total: Int, val truncated: Boolean)
+
+/** 올리기 받는 쪽 — `<최종 이름>.moonlet-part`에 쓰고 [commit]에서 이름을 바꾼다. 실패하면 [abort]가 조각 파일을 지운다. */
+interface RemoteFileWriter {
+    suspend fun write(bytes: ByteArray)
+    /** 실제로 쓴 최종 경로(같은 이름이 있어 rename이면 바뀐 이름). */
+    suspend fun commit(): String
+    suspend fun abort()
+}
+
+/**
+ * 플랫폼이 구현하는 파일 일. 실패는 [RemoteError] — code는 서버 표(not_found·permission·exists·no_trash·not_dir·is_dir·not_image·bad_name)로.
+ * 지우기는 휴지통만 — 휴지통이 없는 곳(Windows 이동식·네트워크 드라이브 등)은 `no_trash`로 거절한다(영구 삭제 없음).
+ */
+interface RemoteFilesHost {
+    val hostName: String
+    /** "macos" | "windows". 서버 targets가 기기 OS를 보인다. */
+    val os: String
+    suspend fun roots(): RemoteFileRoots
+    suspend fun list(path: String, max: Int): RemoteFileList
+    suspend fun stat(path: String): RemoteFileEntry
+    /** 글 앞 [maxBytes]바이트와 전체 크기. */
+    suspend fun readText(path: String, maxBytes: Int): Pair<ByteArray, Long>
+    /** 그림을 긴 변 [maxSide]px JPEG로. 그림이 아니면 RemoteError("not_image"). */
+    suspend fun thumb(path: String, maxSide: Int): ByteArray
+    suspend fun mkdir(path: String): RemoteFileEntry
+    suspend fun rename(path: String, name: String): RemoteFileEntry
+    suspend fun trash(path: String)
+    /** 파일의 [offset]부터 최대 [max]바이트. 끝이면 빈 배열. */
+    suspend fun read(path: String, offset: Long, max: Int): ByteArray
+    /** 올리기 받는 쪽. [onConflict]: fail(있으면 exists) · rename("이름 (2).확장자") · replace(있던 파일은 휴지통 — 못 넣으면 no_trash). */
+    suspend fun openWrite(path: String, onConflict: String): RemoteFileWriter
+}
+
+/** 서버와의 파일 내용 HTTP. [MoonletApi]의 전송 길을 감싼다(시험에서는 가짜). */
+interface RemoteTransferApi {
+    suspend fun putChunk(xfer: String, token: String, offset: Long, data: ByteArray): Long
+    suspend fun received(xfer: String, token: String): Long?
+    suspend fun download(url: String, token: String, from: Long, sink: suspend (ByteArray) -> Unit): Long
+    suspend fun finish(xfer: String, token: String, ok: Boolean, code: String?, message: String?, path: String?)
+}
+
+/**
+ * 전송 담당(기기에서 동시 [PARALLEL]개). `fs_send`·`fs_recv`는 시작만 알리고 바로 답하고, 실제 전송은 여기서 뒤에서 돈다 —
+ * 몇 분 걸리는 전송이 화면 조종·목록 보기 명령을 막지 않는다. 끊기면 서버가 받은 곳(`received`)부터 이어 보낸다(1·4·15초 뒤 3번).
+ */
+class RemoteTransfers(
+    private val host: RemoteFilesHost,
+    private val api: RemoteTransferApi,
+    private val scope: CoroutineScope,
+    private val retryDelaysMs: List<Long> = listOf(1_000, 4_000, 15_000),
+    private val chunk: Int = FILE_CHUNK,
+    private val onActivity: (String) -> Unit = {},
+) {
+    private val slots = Semaphore(PARALLEL)
+
+    /** 받기: 이 기기 파일을 서버로 조각 올린다. */
+    fun send(xfer: String, token: String, path: String, size: Long) {
+        scope.launch {
+            slots.withPermit {
+                var offset = 0L
+                var failures = 0
+                while (offset < size) {
+                    try {
+                        val data = host.read(path, offset, chunk)
+                        if (data.isEmpty()) break
+                        offset = api.putChunk(xfer, token, offset, data)
+                        failures = 0
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        // 서버가 조각 순서를 고쳐 주면(409 offset) 그 자리부터. 전송이 끝났거나 취소됐으면(bad_state) 멈춘다.
+                        if ((e as? ApiException)?.code in STOP_CODES) return@withPermit
+                        if (failures >= retryDelaysMs.size) return@withPermit
+                        delay(retryDelaysMs[failures++])
+                        offset = runCatching { api.received(xfer, token) }.getOrNull() ?: offset
+                    }
+                }
+                onActivity("받기")
+            }
+        }
+    }
+
+    /** 올리기: 서버에 모인 파일을 받아 [path]에 쓴다. 끝나면 finish로 알린다. */
+    fun recv(xfer: String, token: String, url: String, path: String, size: Long, onConflict: String) {
+        scope.launch {
+            slots.withPermit {
+                val writer = try {
+                    host.openWrite(path, onConflict)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    report(xfer, token, e)
+                    return@withPermit
+                }
+                var got = 0L
+                var failures = 0
+                while (got < size || size == 0L) {
+                    try {
+                        // 쓴 만큼 센다 — 도중에 끊겨도 다음 시도는 쓴 곳부터(Range)
+                        api.download(url, token, got) { writer.write(it); got += it.size }
+                        if (size == 0L) break
+                        if (got < size) throw RemoteError("disconnected", "도중에 끊겼어요")
+                    } catch (e: CancellationException) {
+                        writer.abort()
+                        throw e
+                    } catch (e: Throwable) {
+                        if (failures >= retryDelaysMs.size || (e as? ApiException)?.code in STOP_CODES) {
+                            writer.abort()
+                            report(xfer, token, e)
+                            return@withPermit
+                        }
+                        delay(retryDelaysMs[failures++])
+                    }
+                }
+                try {
+                    val final = writer.commit()
+                    api.finish(xfer, token, true, null, null, final)
+                    onActivity("올리기")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    writer.abort()
+                    report(xfer, token, e)
+                }
+            }
+        }
+    }
+
+    private suspend fun report(xfer: String, token: String, e: Throwable) {
+        val code = (e as? RemoteError)?.code ?: (e as? ApiException)?.code ?: "failed"
+        runCatching { api.finish(xfer, token, false, code, e.message ?: "실패", null) }
+    }
+
+    companion object {
+        const val PARALLEL = 2
+        private val STOP_CODES = setOf("bad_state", "not_found", "bad_token", "not_owner")
+    }
+}
+
+internal fun RemoteFileEntry.toJson(): JsonObject = buildJsonObject {
+    put("name", name)
+    put("path", path)
+    put("kind", kind)
+    put("size", size)
+    put("mtime", mtime)
+    put("hidden", hidden)
+    mime?.let { put("mime", it) }
+    if (linkTarget != null) put("link", buildJsonObject { put("target", linkTarget); put("kind", linkKind ?: "other") })
+    put("readable", readable)
+    put("writable", writable)
+}

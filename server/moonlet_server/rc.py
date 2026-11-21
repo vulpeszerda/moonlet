@@ -301,6 +301,8 @@ class RemoteControl:
             state = connection.rc_state if connection else None
             known = state or self._last_state.get(device_id) or {}
             reason = self._blocker(connection, user_id in owner_ids)
+            if reason is None and state and state.get("ops") is not None and "shot" not in state["ops"]:
+                reason = "files_only"  # 화면 조종 없이 파일 명령만 아는 기기(macOS 데스크톱, AR-51) — AI가 고르지 않는다
             out.append(
                 {
                     "id": device_id,

@@ -30,6 +30,10 @@ import com.stellaforge.moonlet.core.realtime.RealtimeClient
 import com.stellaforge.moonlet.core.realtime.RealtimeCredentials
 import com.stellaforge.moonlet.core.remote.RemoteControlAgent
 import com.stellaforge.moonlet.core.remote.RemoteControlHost
+import com.stellaforge.moonlet.core.remote.RemoteFilesHost
+import com.stellaforge.moonlet.core.remote.RemoteTransfers
+import com.stellaforge.moonlet.core.files.ApiTransfers
+import com.stellaforge.moonlet.core.files.FilesRepository
 import com.stellaforge.moonlet.core.ui.FoldStore
 import com.stellaforge.moonlet.core.ui.LayoutStore
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
@@ -75,6 +79,8 @@ class PlatformServices(
     val sessionStore: SessionStore = SettingsSessionStore(),
     /** 원격 조종(맥미니 AI가 이 화면을 보고 누름). Windows 데스크톱만 넘긴다. 다른 플랫폼은 null. */
     val remoteControl: RemoteControlHost? = null,
+    /** 파일 탐색기의 기기 쪽(서버가 rc fs_*로 이 기기 파일을 다룸, AR-51). 데스크톱(맥·Windows)만 넘긴다. */
+    val remoteFiles: RemoteFilesHost? = null,
 )
 
 /**
@@ -131,7 +137,14 @@ class MoonletCore(private val platform: PlatformServices) {
         onConnectFailed = route::fallback,
     )
     /** 원격 조종. 허용은 이 기기에서만 켠다(데스크톱 창 메뉴). 호스트가 없는 플랫폼은 null. */
-    val remote: RemoteControlAgent? = platform.remoteControl?.let { RemoteControlAgent(it, realtime::send, scope) }
+    /** 파일 탐색기 데이터(앱 화면용, AR-51). 집주인만 서버가 받아 준다. */
+    val files = FilesRepository(api)
+    val remote: RemoteControlAgent? = if (platform.remoteControl == null && platform.remoteFiles == null) null else
+        RemoteControlAgent(
+            platform.remoteControl, realtime::send, scope,
+            files = platform.remoteFiles,
+            transfers = platform.remoteFiles?.let { RemoteTransfers(it, ApiTransfers(api), scope) },
+        )
     val updates = UpdateManager(
         api = api,
         installer = platform.appInstaller,

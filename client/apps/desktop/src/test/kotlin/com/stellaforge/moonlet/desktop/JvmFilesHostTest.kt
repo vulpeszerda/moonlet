@@ -1,0 +1,97 @@
+package com.stellaforge.moonlet.desktop
+
+import com.stellaforge.moonlet.core.remote.RemoteError
+import kotlinx.coroutines.runBlocking
+import java.awt.image.BufferedImage
+import java.nio.file.Files
+import java.nio.file.Path
+import javax.imageio.ImageIO
+import kotlin.io.path.createDirectory
+import kotlin.io.path.exists
+import kotlin.io.path.readBytes
+import kotlin.io.path.writeBytes
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** 파일 탐색기 기기 쪽(AR-51 PR-2a) — 실제 디스크(임시 폴더)로 목록·읽기·쓰기·충돌 처리. 휴지통·드라이브 종류는 운영 검증(11절)에서 본다. */
+class JvmFilesHostTest {
+    private val host = JvmFilesHost()
+    private val dir: Path = Files.createTempDirectory("moonlet-files")
+
+    @Test
+    fun listsSortedWithHiddenAndLinks() = runBlocking {
+        dir.resolve("b.txt").writeText("bb")
+        dir.resolve("A.png").writeBytes(byteArrayOf(1))
+        dir.resolve(".hidden").writeText("h")
+        dir.resolve("sub").createDirectory()
+        Files.createSymbolicLink(dir.resolve("link"), dir.resolve("sub"))
+        val list = host.list(dir.toString(), 3)
+        assertEquals(listOf(".hidden", "A.png", "b.txt"), list.entries.map { it.name })
+        assertEquals(5, list.total)
+        assertTrue(list.truncated)
+        val all = host.list(dir.toString(), 5000).entries.associateBy { it.name }
+        assertTrue(all.getValue(".hidden").hidden)
+        assertEquals("link" to "dir", all.getValue("link").kind to all.getValue("link").linkKind)
+        assertEquals(2L, all.getValue("b.txt").size)
+        assertEquals("not_found", assertFailsWith<RemoteError> { host.list(dir.resolve("none").toString(), 10) }.code)
+        assertEquals("not_dir", assertFailsWith<RemoteError> { host.list(dir.resolve("b.txt").toString(), 10) }.code)
+    }
+
+    @Test
+    fun readsInChunksAndText() = runBlocking {
+        val body = ByteArray(1000) { it.toByte() }
+        dir.resolve("data.bin").writeBytes(body)
+        val p = dir.resolve("data.bin").toString()
+        assertEquals(body.copyOfRange(0, 400).toList(), host.read(p, 0, 400).toList())
+        assertEquals(body.copyOfRange(800, 1000).toList(), host.read(p, 800, 400).toList())
+        assertEquals(0, host.read(p, 1000, 400).size)
+        val (text, size) = host.readText(p, 10)
+        assertEquals(10 to 1000L, text.size to size)
+    }
+
+    @Test
+    fun writesPartThenRenamesAndHandlesConflicts() = runBlocking {
+        val final = dir.resolve("report.pdf")
+        val w = host.openWrite(final.toString(), "fail")
+        w.write("ab".toByteArray())
+        assertTrue(dir.resolve("report.pdf.moonlet-part").exists() && !final.exists())  // 받는 동안은 .moonlet-part
+        w.write("cd".toByteArray())
+        assertEquals(final.toString(), w.commit())
+        assertEquals("abcd", String(final.readBytes()))
+        assertFalse(dir.resolve("report.pdf.moonlet-part").exists())
+
+        assertEquals("exists", assertFailsWith<RemoteError> { host.openWrite(final.toString(), "fail") }.code)
+        val again = host.openWrite(final.toString(), "rename")
+        again.write("x".toByteArray())
+        assertEquals(dir.resolve("report (2).pdf").toString(), again.commit())
+
+        val aborted = host.openWrite(dir.resolve("gone.bin").toString(), "fail")
+        aborted.write("zz".toByteArray())
+        aborted.abort()
+        assertFalse(dir.resolve("gone.bin.moonlet-part").exists() || dir.resolve("gone.bin").exists())  // 실패하면 조각을 지운다
+        assertEquals("bad_name", assertFailsWith<RemoteError> { host.openWrite(dir.resolve("x.moonlet-part").toString(), "fail") }.code)
+    }
+
+    @Test
+    fun mkdirRenameThumb() = runBlocking {
+        assertEquals("dir", host.mkdir(dir.resolve("새 폴더").toString()).kind)
+        assertEquals("exists", assertFailsWith<RemoteError> { host.mkdir(dir.resolve("새 폴더").toString()) }.code)
+        dir.resolve("a.txt").writeText("a")
+        dir.resolve("b.txt").writeText("b")
+        assertEquals("exists", assertFailsWith<RemoteError> { host.rename(dir.resolve("a.txt").toString(), "b.txt") }.code)
+        assertEquals("bad_name", assertFailsWith<RemoteError> { host.rename(dir.resolve("a.txt").toString(), "../c") }.code)
+        assertEquals("c.txt", host.rename(dir.resolve("a.txt").toString(), "c.txt").name)
+
+        val image = BufferedImage(800, 400, BufferedImage.TYPE_INT_RGB)
+        ImageIO.write(image, "png", dir.resolve("big.png").toFile())
+        val jpeg = ImageIO.read(host.thumb(dir.resolve("big.png").toString(), 320).inputStream())
+        assertEquals(320 to 160, jpeg.width to jpeg.height)  // 긴 변 320px
+        assertEquals("not_image", assertFailsWith<RemoteError> { host.thumb(dir.resolve("b.txt").toString(), 320) }.code)
+        assertEquals("report (2).pdf", JvmFilesHost.numbered("report.pdf", 2))
+        assertEquals(".bashrc (3)", JvmFilesHost.numbered(".bashrc", 3))
+    }
+}
