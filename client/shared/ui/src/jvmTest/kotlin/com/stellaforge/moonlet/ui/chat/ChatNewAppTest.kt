@@ -3,6 +3,8 @@ package com.stellaforge.moonlet.ui.chat
 import androidx.compose.ui.text.input.TextFieldValue
 import com.stellaforge.moonlet.core.chat.ComposerTool
 import com.stellaforge.moonlet.core.chat.ChatAgent
+import com.stellaforge.moonlet.core.chat.ChatCache
+import com.stellaforge.moonlet.core.chat.FileChatStore
 import com.stellaforge.moonlet.core.griffin.GriffinData
 import com.stellaforge.moonlet.core.chat.ChatDo
 import com.stellaforge.moonlet.core.chat.ChatNew
@@ -81,10 +83,39 @@ class ChatNewAppTest {
     }
 
     /** 앱을 켠 뒤 저장소를 이미 받아 둔 상태로 연다(홈이 미리 받음). */
-    private fun opened(repo: Repo, ran: Ran = Ran(), params: Map<String, String> = mapOf("r" to "1")): ChatNewState {
+    private fun opened(repo: Repo, ran: Ran = Ran(), params: Map<String, String> = mapOf("r" to "1"), cache: ChatCache.Handle? = null): ChatNewState {
         val store = GriffinData(repo).also { runBlocking { it.refresh() } }
         return ChatNewState(repo, params, CoroutineScope(Dispatchers.Unconfined),
-            action = { name, _, _ -> ran.actions += name; emptyList() }, run = { ran.effects += it }, store = store)
+            action = { name, _, _ -> ran.actions += name; emptyList() }, run = { ran.effects += it }, store = store, cache = cache)
+    }
+
+    /** 앱을 켤 때마다 새로 만드는 기기 기억(같은 폴더) — 쓰기를 기다리지 않는다. */
+    private fun cache(dir: java.io.File) =
+        ChatCache(FileChatStore(dir.path), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, gap = 0, reader = Dispatchers.Unconfined)
+            .apply { open("https://moonlet.test|1") }.handle()!!
+
+    /** LEADER-972: 새 대화 화면에 쓰던 글은 화면을 나가거나 앱을 껐다 켜도 입력창에 돌아오고, 보내면 지워진다. 소속(tf 모듈 대화)과 섞이지 않는다. */
+    @Test
+    fun newSessionDraftComesBackAfterRestartAndGoesAwayWhenSent() {
+        val dir = java.nio.file.Files.createTempDirectory("griffin-new-draft").toFile()
+        val repo = Repo(state)
+        opened(repo, cache = cache(dir)).text = TextFieldValue("새 대화에 쓰다 만 글")
+        // 앱을 껐다 켬: 메모리가 빈 새 기억 — 화면을 만들면 디스크에서 읽어 채운다
+        val again = opened(Repo(state), cache = cache(dir))
+        assertEquals("새 대화에 쓰다 만 글", again.text.text)
+        assertEquals("새 대화에 쓰다 만 글".length, again.text.selection.start, "커서는 글 끝")
+        // 같은 실행에서 다시 열면 메모리에서 바로
+        val c = cache(dir)
+        opened(Repo(state), cache = c).text = TextFieldValue("고쳐 쓴 글")
+        assertEquals("고쳐 쓴 글", opened(Repo(state), cache = c).text.text)
+        // 다른 소속의 새 대화 화면은 따로
+        assertEquals("", opened(Repo(state), params = mapOf("scope" to "tf", "target" to "DV"), cache = cache(dir)).text.text)
+        // 보내면 지운다
+        val sending = opened(repo, cache = cache(dir))
+        assertEquals("고쳐 쓴 글", sending.text.text)
+        sending.send()
+        assertEquals(1, repo.starts.size)
+        assertEquals("", opened(Repo(state), cache = cache(dir)).text.text, "보낸 글은 다시 돌아오지 않는다")
     }
 
     private fun ChatNewState.chips() = data?.composer?.tools.orEmpty().map { it.type to it.label }

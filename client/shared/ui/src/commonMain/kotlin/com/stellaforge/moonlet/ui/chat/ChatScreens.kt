@@ -153,6 +153,7 @@ private class NewScreen(private val host: NativeHost) : NativeScreen {
         onError = host::apiError,
         store = host.core.griffinData,
         work = host.work,
+        cache = host.core.chatCache.handle(host.core.chat.space),
     )
 
     /** 새 세션이 열려 대화로 바뀌었다 — 그 레포·backend의 세션 목록과 홈 최근 대화 탭에 서버보다 먼저 줄을 얹는다(UX-156, LEADER-791). */
