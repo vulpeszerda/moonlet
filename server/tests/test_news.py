@@ -188,6 +188,42 @@ def test_wrapped_answers_are_read(db):
     assert run.status == "ok" and run.stats["items"] == 3 and run.stats["written"] == 3 and run.stats["ranked_by_ai"] == 3
 
 
+class LeadAI(FakeAI):
+    """묶음마다 lead를 고른다 — 제목에 `lead_word`가 든 기사(없으면 lead 칸 없음)."""
+
+    def __init__(self, lead_word):
+        super().__init__()
+        self.lead_word = lead_word
+
+    def _ask(self, stage, model, system, prompt):
+        answer = super()._ask(stage, model, system, prompt)
+        if stage == "cluster":
+            titles = {a["id"]: a["title"] for a in json.loads(prompt)["articles"]}
+            for g in answer["groups"]:
+                g["lead"] = next((i for i in g["articles"] if self.lead_word in titles[i]), None)
+        return answer
+
+
+def test_cluster_prompt_defines_same_event(db):
+    ai = FakeAI()
+    Pipeline(db, cfg_with(SOURCES), FakeFetcher(site()), ai, now=T0).run(T0 + timedelta(minutes=10))
+    p = ai.prompts["cluster"][0]
+    assert any("확실하지 않으면 나눈다" in r for r in p["same_event"]) and "lead" in p["reply_shape"]["groups"][0]
+
+
+@pytest.mark.parametrize("word, anchor", [
+    ("시장", "금리 인상에 시장 출렁"),  # 모델이 고른 대표 기사(신뢰도가 낮아도)
+    ("올린 한은", "금리 인상 결정"),  # 신호용(구글 뉴스) 기사를 고르면 신뢰도 순으로
+    ("없는 말", "금리 인상 결정"),  # lead가 없으면 신뢰도 순으로
+])
+def test_issue_anchor_follows_lead(db, word, anchor):
+    run = Pipeline(db, cfg_with(SOURCES), FakeFetcher(site()), LeadAI(word), now=T0).run(T0 + timedelta(minutes=10))
+    assert run.status == "ok", run.error
+    with db.open() as s:
+        titles = set(s.scalars(select(NewsIssue.anchor_title).where(NewsIssue.perspective == "kr_econ")))
+    assert anchor in titles
+
+
 def test_second_round_updates_issue_and_reuses_text(db):
     cfg = cfg_with(SOURCES)
     Pipeline(db, cfg, FakeFetcher(site()), FakeAI(), now=T0).run(T0 + timedelta(minutes=10))
