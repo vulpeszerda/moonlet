@@ -3,18 +3,22 @@
 카드 데이터는 news/feed.py(8단계 사람별 반영)가 만든다. 이 파일은 그 값을 디스커버 꼴 카드로 그린다.
 - 1~5위 큰 카드(사진 위 · 제목 · 요약 · 더보기), 6위부터 작은 카드(글 왼쪽 · 88dp 사진 오른쪽). 관점 칩을 고르면 그 관점 안에서 다시 1~5위.
 - 칩·회차 고름은 화면 params(p · run)로 들고 다니고, 고르면 제자리에서 다시 그린다(화면을 쌓지 않는다).
-- 카드를 누르면 읽음으로 남기고 브라우저로 연다 — 다음에 열면 '이미 본 소식'에 접힌다(상세 화면은 ② PR-3·4).
+- 카드를 누르면 읽음으로 남기고 브라우저로 연다 — 다음에 열면 '이미 본 소식'에 접힌다.
+  렌더러 33 앱(② PR-3·4, UX-273)은 앱 안 기사 상세(news/article — 웹뷰 + 노바 바텀시트, 앱 네이티브 화면)로 간다.
+  카드 공유 자리도 33부터 기기 공유 시트(share), 카드가 1초 넘게 보이고 안 눌리면 지나침(seen → news_user_issue.skipped).
 - ♡·관심 없음·출처 덜 보기는 기록만 한다(점수 반영은 ④ PR-7).
 """
 
 import zlib
 from datetime import UTC, datetime, timedelta, timezone
+from urllib.parse import urlparse
 
+from ... import nova_packs
 from ...news import feed as news_feed
 from ...news.config import config_path, load_config
 from ..nodes import (
-    avatar, badge, box, call, card, chips, column, copy, disclosure, empty_state, icon, icon_button, icon_item, image, keyed,
-    list_item, navigate, open_url, reload, row, screen, sheet, text, toast,
+    avatar, badge, box, button, call, card, chips, column, copy, disclosure, empty_state, icon, icon_button, icon_item, image, keyed,
+    list_item, navigate, open_url, reload, row, screen, share, sheet, text, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
@@ -23,6 +27,9 @@ BIG = 5  # 큰 카드 수(관점 안 1~5위)
 # 칩 글은 짧게 — 다섯 칩이 360dp 한 줄에 들어가게(UX-272). 카드의 관점 줄은 구성 파일의 이름(국내경제 등) 그대로.
 CHIP_LABELS = {"kr_econ": "국내", "world_econ": "해외", "ai": "AI", "android": "안드로이드"}
 MIN_RENDERER = 21  # sheet·disclosure(12) · copy(5) · key(21)
+ARTICLE_RENDERER = 33  # 기사 상세 앱 화면(news/article) · 명령 share · 속성 seen(② PR-3·4)
+ARTICLE_ROUTE = "news/article"
+SEEN_MAX = 100  # 한 번에 받는 지나침 수
 
 
 def _cfg(ctx: UiContext) -> dict:
@@ -87,7 +94,10 @@ def _meta(c: dict, labels: dict, now: datetime, with_perspective: bool, with_sou
     return " · ".join(p for p in parts if p)
 
 
-def _read(c: dict) -> list:
+def _read(c: dict, detail: bool = False) -> list:
+    """카드 누름: 읽음 + (렌더러 33) 앱 안 기사 상세 / (옛 앱) 브라우저."""
+    if detail and c["url"]:
+        return [call("read", issue=c["issue_id"]), navigate(ARTICLE_ROUTE, id=c["issue_id"])]
     return [call("read", issue=c["issue_id"])] + ([open_url(c["url"])] if c["url"] else [])
 
 
@@ -109,8 +119,16 @@ def _more_sheet(c: dict) -> dict:
     ))
 
 
-def _bottom(c: dict, now: datetime) -> dict:
-    """카드 아랫줄: 출처 묶음 · ♡ · 링크 복사 · ⋮(UX-272 5절)."""
+def _share_button(c: dict, detail: bool):
+    if not c["url"]:
+        return None
+    if detail:  # 렌더러 33: 기기 공유 시트(UP-283 3 — ② 앱 업데이트 뒤부터)
+        return icon_button("share", share(c["url"], c["title"]), description="공유", color="text_muted")
+    return icon_button("link", copy(c["url"], "링크를 복사했어요"), description="링크 복사", color="text_muted")
+
+
+def _bottom(c: dict, now: datetime, detail: bool = False) -> dict:
+    """카드 아랫줄: 출처 묶음 · ♡ · 공유(옛 앱은 링크 복사) · ⋮(UX-272 5절)."""
     sources: list[tuple[str, str]] = []
     for a in c["articles"]:
         if a["source"] not in [s for s, _ in sources]:
@@ -130,7 +148,7 @@ def _bottom(c: dict, now: datetime) -> dict:
         outlets,
         icon_button("favorite" if liked else "favorite_border", call("like", issue=c["issue_id"], liked=not liked),
                     description="저장", color="text" if liked else "text_muted"),
-        c["url"] and icon_button("link", copy(c["url"], "링크를 복사했어요"), description="링크 복사", color="text_muted"),
+        _share_button(c, detail),
         icon_button("more_vert", _more_sheet(c), description="더 보기", color="text_muted"),
         height=48, padding=["none", "xs", "none", "lg"], align="center",
     )
@@ -151,7 +169,14 @@ def _meta_line(c: dict, meta: str):
     return row(up, line, spacing="xs", align="center") if up else line
 
 
-def big_card(c: dict, labels: dict, now: datetime, all_view: bool) -> dict:
+def _card_node(c: dict, children: tuple, detail: bool, track: bool = True) -> dict:
+    """카드 틀: 누르면 읽음 + 상세(또는 브라우저). 렌더러 33 피드는 seen(1초 넘게 보이면 지나침 후보)을 단다 — 저장한 기사 화면은 안 단다."""
+    node = card(*children, padding="none", spacing="none", click=_read(c, detail),
+                seen=str(c["issue_id"]) if detail and track else None)
+    return keyed(node, f"news-{c['issue_id']}")
+
+
+def big_card(c: dict, labels: dict, now: datetime, all_view: bool, detail: bool = False) -> dict:
     photo = c["image"] and box(
         image(c["image"], scale="crop", aspect=1.78, width="fill", description=c["title"]),
         c["source"] and box(badge(c["source"], color="surface"), padding="md"),
@@ -171,10 +196,10 @@ def big_card(c: dict, labels: dict, now: datetime, all_view: bool) -> dict:
         more,
         padding=["md", "lg", "none", "lg"], spacing="xs",
     )
-    return keyed(card(photo, body, _bottom(c, now), padding="none", spacing="none", click=_read(c)), f"news-{c['issue_id']}")
+    return _card_node(c, (photo, body, _bottom(c, now, detail)), detail)
 
 
-def small_card(c: dict, labels: dict, now: datetime, all_view: bool) -> dict:
+def small_card(c: dict, labels: dict, now: datetime, all_view: bool, detail: bool = False, track: bool = True) -> dict:
     meta = _meta(c, labels, now, all_view, with_source=not c["image"])
     words = column(
         _meta_line(c, meta),
@@ -184,7 +209,7 @@ def small_card(c: dict, labels: dict, now: datetime, all_view: bool) -> dict:
     )
     top = row(words, c["image"] and image(c["image"], scale="crop", width=88, height=88, radius="md", description=c["title"]),
               spacing="md", padding=["md", "lg", "none", "lg"], align="top")
-    return keyed(card(top, _bottom(c, now), padding="none", spacing="none", click=_read(c)), f"news-{c['issue_id']}")
+    return _card_node(c, (top, _bottom(c, now, detail)), detail, track)
 
 
 # ---- 화면 ----
@@ -259,11 +284,12 @@ def news(ctx: UiContext) -> dict:
     options = [("all", "전체")] + [(k, CHIP_LABELS.get(k, labels[k])) for k in cfg["perspectives"]]
     filt = chips("p", options, p, action=call("filter"))
     all_view = p == "all"
+    detail = ctx.client_version >= ARTICLE_RENDERER
     items = [c for c in data["items"] if all_view or c["perspective"] == p]
-    cards = [(big_card if i < BIG else small_card)(c, labels, now, all_view) for i, c in enumerate(items)]
+    cards = [(big_card if i < BIG else small_card)(c, labels, now, all_view, detail) for i, c in enumerate(items)]
     seen = [c for c in data["seen"] if all_view or c["perspective"] == p]
     seen_card = seen and card(disclosure(f"이미 본 소식 {len(seen)}개", *[
-        list_item(c["title"], supporting=" · ".join(x for x in (c["source"], labels.get(c["perspective"])) if x), action=_read(c))
+        list_item(c["title"], supporting=" · ".join(x for x in (c["source"], labels.get(c["perspective"])) if x), action=_read(c, detail))
         for c in seen]), padding="none")
     empty = not items and not seen and empty_state(
         "newspaper", f"이 회차엔 {labels[p]} 소식이 없어요" if p in labels else "이 회차엔 소식이 없어요")
@@ -277,7 +303,8 @@ def saved(ctx: UiContext) -> dict:
     cfg = _cfg(ctx)
     labels = _labels(cfg)
     now = _now()
-    cards = [small_card(c, labels, now, True) for c in news_feed.saved_cards(_db(ctx), ctx.user.id, cfg)]
+    detail = ctx.client_version >= ARTICLE_RENDERER
+    cards = [small_card(c, labels, now, True, detail, track=False) for c in news_feed.saved_cards(_db(ctx), ctx.user.id, cfg)]
     return screen("저장한 기사", *cards, not cards and empty_state("favorite", "♡를 누른 기사가 여기 모여요"), bg="bg_grouped",
                   topics=["news"])
 
@@ -352,3 +379,77 @@ def mute_source(ctx: UiContext) -> list:
 def unmute_source(ctx: UiContext) -> list:
     news_feed.set_muted(_db(ctx), ctx.user.id, str(ctx.arg("source") or ""), False)
     return []
+
+
+@ui_action("news", "seen")
+def seen(ctx: UiContext) -> list:
+    """지나침(렌더러 33 seen): 피드를 떠날 때 앱이 1초 넘게 보인 카드 번호를 모아 보낸다. 읽은 카드는 세지 않는다.
+    화면은 다시 그리지 않는다(떠난 화면이다) — 다음에 열 때 ×0.4(feed.SKIP)로 내려간다."""
+    raw = ctx.arg("ids") or []
+    ids = [int(x) for x in (raw if isinstance(raw, list) else [])[:SEEN_MAX] if str(x).isdigit()]
+    news_feed.mark_skipped(_db(ctx), ctx.user.id, ids)
+    return []
+
+
+# ---- 기사 상세(② PR-3·4, UX-273 안 A — 앱 네이티브 화면) ----
+
+
+def domain(url: str | None) -> str:
+    """앱 바 도메인(예 `cnbc.com`) — 앞의 www.는 뗀다."""
+    host = (urlparse(url or "").hostname or "").lower()
+    return host.removeprefix("www.")
+
+
+def _article(ctx: UiContext) -> dict:
+    try:
+        issue = int(ctx.params.get("id") or "")
+    except ValueError:
+        raise UiError("없는 기사예요") from None
+    a = news_feed.article(_db(ctx), _cfg(ctx), issue)
+    if a is None or not a["url"]:
+        raise UiError("없는 기사예요")
+    return a
+
+
+def _session(ctx: UiContext, target: str) -> int | None:
+    """이 기사 노바 대화(대상 news.article:<기사>:u<사람>)의 가장 최근 열린 대화 — 같은 기사를 다시 열면 이어 간다(설계 4절). 엔진이 꺼졌으면 None."""
+    from ...cc import EngineError, EngineOff
+    from . import cc as cc_ui
+    try:
+        rows = cc_ui._engine(ctx).sessions("open", 5, scope=nova_packs.NOVA, target=target)
+    except (EngineOff, EngineError):
+        return None
+    rows = sorted(rows, key=lambda s: s.get("updated_at") or 0, reverse=True)
+    return rows[0]["id"] if rows else None
+
+
+def article_data(ctx: UiContext) -> dict:
+    """기사 상세 화면 값(앱이 액션 article로 받는다): 도메인 · 한국어 제목 · 원제(해외만) · 원문 주소 · 출처 · 요약 · 추천 질문 2~3개 ·
+    노바(대화를 열 수 있나 — 노바 대화 길이 그리핀 권한이라 지금은 집주인만, 설계 1절) · 대상 · 이어 갈 대화 번호."""
+    a = _article(ctx)
+    original = a["original_title"] if _foreign(a["original_title"]) and a["original_title"] != a["title"] else None
+    nova = bool(ctx.user.is_owner)
+    target = nova_packs.article_target(a["issue_id"], ctx.user.id)
+    return {
+        "type": "article", "id": a["issue_id"], "domain": domain(a["url"]), "title": a["title"], "original_title": original,
+        "url": a["url"], "source": a["source"], "summary": a["summary"], "questions": [str(q) for q in (a["questions"] or [])][:3],
+        "nova": nova, "target": target, "session": _session(ctx, target) if nova else None,
+    }
+
+
+@ui_screen(ARTICLE_ROUTE)
+def article_screen(ctx: UiContext) -> dict:
+    """기사 상세를 모르는 앱(렌더러 32 이하 — 서버가 보내지 않지만 링크·되살리기로 올 수 있다)이 그리는 SDUI 화면: 제목·요약·[원문 열기].
+    렌더러 33 앱은 이 route를 앱 화면으로 그리고 값은 액션 article로 받는다(되살릴 때 열리는지만 이 화면으로 본다)."""
+    a = _article(ctx)
+    return screen(domain(a["url"]) or "기사", card(
+        text(a["title"], style="title_large", font_weight="bold"),
+        a["summary"] and text(a["summary"], style="body_medium", color="text_muted"),
+        button("원문 열기", open_url(a["url"]), icon="open_in_new"),
+        spacing="md",
+    ), bg="bg_grouped", topics=["news"])
+
+
+@ui_action(ARTICLE_ROUTE, "article")
+def article_action(ctx: UiContext) -> list:
+    return [article_data(ctx)]

@@ -12,6 +12,7 @@
 
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -27,13 +28,40 @@ TOPIC = scope_topic(SCOPE)
 
 
 def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
-    """메뉴 키 → 팩. 그 메뉴를 볼 수 있는 사람만(그리핀 = 집주인)."""
+    """메뉴 키 → 팩. 그 메뉴를 볼 수 있는 사람만(그리핀 = 집주인).
+    기사 토론(`news.article:<기사>:u<사람>`, ② PR-3·4)은 그 사람 본인만 — 노바 대화 길이 그리핀 권한이라 지금은 집주인만(설계 1절).
+    돌려주는 팩의 menu는 대상 전체, prompt는 그 기사 맥락을 붙인 것이다(메시지마다 다시 만든다)."""
     p = nova_packs.pack(target)
     if p is None:
         raise UiError("노바가 없는 메뉴예요")
+    if p.menu == nova_packs.ARTICLE:
+        ui._owner_only(ctx)
+        found = nova_packs.parse_article(target)
+        if found is None or found[1] != ctx.user.id:
+            raise UiError("노바가 없는 메뉴예요")
+        return replace(p, menu=str(target), prompt=f"{p.prompt}\n\n{_article_context(ctx, found[0])}")
     if p.menu == view.LIST_ROUTE:
         ui._owner_only(ctx)
     return p
+
+
+def _article_context(ctx: UiContext, issue_id: int) -> str:
+    """기사 토론 맥락(설계 4절 — 기사 본문은 서버가 프롬프트에 넣는다. 같은 이슈 다른 기사는 ③ PR-5)."""
+    from .news import feed as news_feed
+    from .news.config import config_path, load_config
+    a = news_feed.article(ctx.app.state.db, load_config(config_path(ctx.app.state.settings)), issue_id)
+    if a is None:
+        raise UiError("없는 기사예요")
+    lines = ["## 기사", f"- 제목: {a['title']}"]
+    if a["original_title"] and a["original_title"] != a["title"]:
+        lines.append(f"- 원제: {a['original_title']}")
+    lines += [f"- 출처: {a['source'] or ''}", f"- 주소: {a['url'] or ''}"]
+    for label, key in (("요약", "summary"), ("왜 중요한가", "why"), ("바뀐 점", "changed")):
+        if a.get(key):
+            lines.append(f"- {label}: {a[key]}")
+    if a["body"]:
+        lines += ["", "### 본문(앞부분)", a["body"]]
+    return "\n".join(lines)
 
 
 def params(p: nova_packs.NovaPack) -> dict[str, str]:

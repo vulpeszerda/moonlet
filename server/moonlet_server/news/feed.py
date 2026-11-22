@@ -150,8 +150,48 @@ def mark_read(db, user_id: int, issue_id: int, now: datetime | None = None) -> N
         st = s.get(NewsUserIssue, (user_id, issue_id)) or NewsUserIssue(user_id=user_id, issue_id=issue_id)
         st.read_at = now or _now()
         st.read_version = issue.version
+        st.skipped = 0  # 눌러 읽었으면 지나친 것이 아니다 — 다음 진전 때 ×0.4 없이 다시 보인다
         s.add(st)
         s.commit()
+
+
+def mark_skipped(db, user_id: int, issue_ids: list[int]) -> int:
+    """지나침(② PR-4, 렌더러 33 노드 seen): 카드가 1초 넘게 보였는데 누르지 않은 채 화면을 떠났다. 지나친 횟수를 1 올린다.
+    이미 읽은 판(읽음)은 세지 않는다. 없는 이슈는 건너뛴다. 센 수를 돌려준다."""
+    n = 0
+    with db.open() as s:
+        for issue_id in dict.fromkeys(issue_ids):
+            issue = s.get(NewsIssue, issue_id)
+            if issue is None:
+                continue
+            st = s.get(NewsUserIssue, (user_id, issue_id)) or NewsUserIssue(user_id=user_id, issue_id=issue_id, skipped=0)
+            if st.read_at and st.read_version >= issue.version:
+                continue
+            st.skipped = (st.skipped or 0) + 1
+            s.add(st)
+            n += 1
+        s.commit()
+    return n
+
+
+BODY_CHARS = 12000  # 노바 맥락에 넣는 기사 본문 앞부분(설계 4절 — 같은 이슈 다른 기사까지는 ③ PR-5)
+
+
+def article(db, cfg: dict, issue_id: int) -> dict | None:
+    """기사 상세(② PR-3·4) 한 장의 값: 피드 카드 값 + 원문 본문(대표 기사). 없는 이슈면 None."""
+    trust = {s["id"]: float(s.get("trust", 0)) for s in cfg["sources"]}
+    names = {s["id"]: s["name"] for s in cfg["sources"]}
+    with db.open() as s:
+        issue = s.get(NewsIssue, issue_id)
+        if issue is None:
+            return None
+        group = _articles(s, [issue_id]).get(issue_id, [])
+        q = s.scalars(select(NewsRunItem.questions).where(NewsRunItem.issue_id == issue_id, NewsRunItem.questions.is_not(None))
+                      .order_by(NewsRunItem.run_id.desc()).limit(1)).first()
+        card = _card(issue, group, None, trust, names, questions=q or issue.questions)
+        rep = representative(group, trust)
+        card["body"] = (rep.body or rep.summary or "")[:BODY_CHARS] if rep else ""
+    return card
 
 
 def set_liked(db, user_id: int, issue_id: int, liked: bool, now: datetime | None = None) -> bool:

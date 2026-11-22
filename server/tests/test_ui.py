@@ -47,8 +47,8 @@ def test_every_registered_screen_uses_only_known_types(client):
               "admin.cc/menu": {"s": "1"}, "admin.cc/close": {"s": "1"}, "admin.cc/rename": {"s": "1"}, "admin.cc/session/tickets": {"s": "1"},
               "admin.cc/schedule": {"id": "1"}, "home/releases/version": {"platform": "android", "version": "0.1.6"}}  # 옛 기록
     for route in SCREENS:
-        if route.startswith("tf/") or route.endswith(("/set", "/item", "/shorts/project", "/shorts/scene", "/character")):
-            continue  # tf 하위 화면·스튜디오 세트·장·쇼츠 프로젝트·씬은 노드·기록이 있어야 해서 test_tf.py·test_studio.py·스냅샷이 따로 검사한다
+        if route.startswith("tf/") or route.endswith(("/set", "/item", "/shorts/project", "/shorts/scene", "/character", "news/article")):
+            continue  # tf 하위 화면·스튜디오 세트·장·쇼츠 프로젝트·씬·브리핑 기사는 노드·기록이 있어야 해서 test_tf.py·test_studio.py·test_news_article.py·스냅샷이 따로 검사한다
         r = screen(client, owner, route, **params.get(route, {}))
         assert r.status_code == 200, (route, r.text)
         data = r.json()

@@ -136,6 +136,8 @@ SNAPSHOTS = [
     ("news", "news", {}),
     ("news-ai", "news", {"p": "ai"}),
     ("news-saved", "news/saved", {}),
+    # 기사 상세(② PR-3·4): 렌더러 33 앱은 앱 화면으로 그린다 — 이 SDUI 화면은 그것을 모르는 앱·되살리기 확인용(제목·요약·[원문 열기])
+    ("news-article", "news/article", {"id": "news-issue"}),
     ("checklist-add", "checklist/add", {}),
     ("tf", "tf", {}),
     ("tf-node", "tf/node", {"node": "tftf:/"}),
@@ -622,6 +624,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                                                if u["email"] == OWNER))
     for issue in news["issues"][2:4]:  # 저장한 기사 두 개
         action(client, owner, "news", "like", args={"issue": issue, "liked": True})
+    studio_ids["news-issue"] = str(news["issues"][0])  # 기사 상세 장면의 기사(해외 — 원제 있음)
     client.app.state.release_queue = WaitingQueue()
     client.app.state.rc = RemoteFake(client.app.state.rc)  # 원격 조종 기기 3대·기록(#745)
     client.app.state.files = FilesFake(client.app.state.files)  # 파일 기록 2건(#767)
