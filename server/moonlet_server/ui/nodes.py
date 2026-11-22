@@ -397,7 +397,8 @@ def chips(
     **mod: Any,
 ) -> Node:
     """선택 칩 묶음. options: [(값, 표시)], multi면 value는 리스트.
-    style="segmented"(렌더러 3): 하나만 고르는 분할 버튼(Segmented). 구버전은 칩으로 그린다."""
+    style="segmented"(렌더러 3): 하나만 고르는 분할 버튼(Segmented). 구버전은 칩으로 그린다.
+    style="scroll": 한 줄로 두고 넘치면 옆으로 민다(끝 흐림, UP-289). 모르는 앱은 지금처럼 줄바꿈 칩으로 그린다."""
     return _node("chips", id=id, options=[{"value": v, "label": l} for v, l in options], value=value, multi=multi, action=action, style=style, **mod)
 
 

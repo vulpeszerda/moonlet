@@ -75,6 +75,8 @@ def test_feed_layout(env):
         ("all", "전체 8"), ("kr_econ", "국내 2"), ("world_econ", "해외 2"), ("ai", "AI 2"), ("android", "안드로이드 2"),
         ("real_estate", "부동산")]
     assert chips_node["action"] == {"type": "call", "name": "filter", "args": {}}
+    # 관점이 늘어도 한 줄, 넘친 칩은 옆으로 밀기(UP-289 안 B)
+    assert chips_node["id"] == "p" and chips_node["style"] == "scroll"
     cards = _cards(page)
     assert len(cards) == len(ISSUES) - 1  # 하나는 이미 본 소식
     # 1~5위 큰 카드(제목 title_large), 6위부터 작은 카드(title_medium)
