@@ -172,6 +172,25 @@ def test_hook_refuses_out_of_range_and_changes_nothing(cfg, tmp_path, change):  
     assert (cfg.news_dir / "config.json").read_text() == before and _log(cfg) == []
 
 
+def test_hook_changes_real_estate_on_old_config(cfg, tmp_path):  # noqa: F811
+    """LEADER-999: 옛 운영 파일(부동산 없음)도 서버가 한 번 읽은 뒤면 노바가 부동산 weight·출처를 바꿀 수 있다."""
+    e = _engine(cfg, tmp_path)
+    path = cfg.news_dir / "config.json"
+    old = _cfg(cfg)
+    del old["perspectives"]["real_estate"]
+    old["sources"] = [s for s in old["sources"] if s["perspective"] != "real_estate"]
+    path.write_text(json.dumps(old, ensure_ascii=False))
+    sid = _session(e, said=("부동산 가중치 1.2로", "땅집고는 꺼 줘", "좋아 그렇게 해"))
+    args = {"changes": [{"field": "perspectives.real_estate.weight", "value": 1.2}], "owner_said": "좋아 그렇게 해"}
+    assert "없는 관점" in newsconf.update(e, sid, 1, "update_config", args)["error"]  # 서버가 읽기 전
+    server_config.load_config(path)  # 서버 회차·화면이 읽으면 빠진 기본 관점·출처를 덧붙여 둔다
+    args["changes"].append({"field": "sources.gn_ddangzipgo.enabled", "value": False})
+    assert newsconf.update(e, sid, 2, "update_config", args)["ok"] is True
+    c = server_config.load_config(path)
+    assert c["perspectives"]["real_estate"]["weight"] == 1.2
+    assert next(s for s in c["sources"] if s["id"] == "gn_ddangzipgo")["enabled"] is False
+
+
 def test_hook_without_config_file_refuses(cfg, tmp_path):  # noqa: F811
     e = _bare_engine(cfg)
     e._live_turn = lambda s, t: SimpleNamespace(session_id=s, id=t)

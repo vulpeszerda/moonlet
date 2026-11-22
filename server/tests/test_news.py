@@ -432,6 +432,33 @@ def test_config_fills_missing_keys(tmp_path):
     assert "mt" in ids and "hankyung" not in ids and len(ids) == len(set(ids))  # UP-283: 한경 → 머니투데이
 
 
+def test_old_config_gets_new_perspective_and_keeps_saved_values(tmp_path):
+    """LEADER-999: 4개 관점만 든 옛 운영 config.json에도 부동산 관점·출처가 생기고, 저장본의 값은 그대로다."""
+    d = news_config.DEFAULT_CONFIG
+    old_p = {k: dict(v) for k, v in d["perspectives"].items() if k != "real_estate"}
+    old_p["ai"].update(weight=1.3, anchor="노바가 바꾼 기준")
+    old_s = [dict(s) for s in d["sources"] if s["perspective"] != "real_estate" and s["id"] != "android_police"]
+    old_s[0]["enabled"] = False
+    old_s.append({"id": "theinfo", "name": "The Information", "perspective": "ai", "url": "https://x.example/rss",
+                  "kind": "rss", "trust": 0.3, "enabled": True})
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"perspectives": old_p, "sources": old_s, "min_score": 6}))
+    cfg = news_config.load_config(path)
+    assert list(cfg["perspectives"]) == list(news_config.PERSPECTIVES)
+    assert cfg["perspectives"]["real_estate"]["label"] == "부동산"
+    assert cfg["perspectives"]["ai"] == {"label": "AI", "weight": 1.3, "anchor": "노바가 바꾼 기준"}
+    assert cfg["sources"][: len(old_s)] == old_s and cfg["sources"][0]["enabled"] is False
+    added = [s["id"] for s in cfg["sources"][len(old_s):]]
+    assert "android_police" in added  # 저장본에 없던 기본 출처도 채운다
+    assert {s["id"] for s in d["sources"] if s["perspective"] == "real_estate"} <= set(added)
+    assert cfg["min_score"] == 6
+    # 채운 것은 파일에도 덧붙여 써 둔다(노바 구성 도구가 파일을 그대로 읽는다). 다시 읽어도 같고 더 붙지 않는다.
+    on_disk = json.loads(path.read_text())
+    assert "real_estate" in on_disk["perspectives"] and on_disk["perspectives"]["ai"]["weight"] == 1.3
+    before = path.read_text()
+    assert news_config.load_config(path) == cfg and path.read_text() == before
+
+
 # ---- 바깥 접속 ----
 
 def test_parse_rss_atom_and_anthropic():

@@ -14,7 +14,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-PERSPECTIVES = ("kr_econ", "world_econ", "ai", "android")
+PERSPECTIVES = ("kr_econ", "world_econ", "ai", "android", "real_estate")
 
 
 def _gnews(query: str, lang: str) -> str:
@@ -56,6 +56,14 @@ DEFAULT_CONFIG: dict = {
                       "중요한 API·도구 변화(Compose·Kotlin) / 6: 주요 앱·기능 업데이트, 보안 이슈 / 4: 루머·작은 기능 / 2: 할인·소소한 소식 / "
                       "0: 안드로이드와 무관",
         },
+        # LEADER-999: 집주인 "부동산 뉴스 섹션도 추가해줘". anchor·weight·출처는 제안값(집주인 확인은 Leader가 받는다).
+        "real_estate": {
+            "label": "부동산", "weight": 1.0,
+            "anchor": "10: 기준금리 결정·대출규제(DSR·LTV) 급변, 부동산 시장 충격(집값 급락·대형 PF 부실) / 8: 정부 핵심 "
+                      "부동산 정책(공급 대책·세제·재건축 규제), 신도시·GTX 등 대형 개발사업 / 6: 지역 시장 동향·통계(매매·전셋값, "
+                      "거래량, 청약 경쟁률, 미분양) / 4: 개별 단지·개별 거래·분양 소식 / 2: 홍보성·단신(분양 광고, 행사) / "
+                      "0: 부동산과 무관",
+        },
     },
     "sources": [
         # 국내 경제
@@ -89,6 +97,14 @@ DEFAULT_CONFIG: dict = {
         _src("android_authority", "Android Authority", "android", "https://www.androidauthority.com/feed/", 0.2),
         _src("9to5google", "9to5Google", "android", "https://9to5google.com/feed/", 0.2),
         _src("android_police", "Android Police", "android", "https://www.androidpolice.com/feed/", 0.1),
+        # 부동산(LEADER-999, 실측 2026-11-22 DV-1533)
+        _src("mk_realestate", "매일경제 부동산", "real_estate", "https://www.mk.co.kr/rss/50300009/", 0.3),
+        _src("hankyung_realestate", "한국경제 부동산", "real_estate", "https://www.hankyung.com/feed/realestate", 0.3),
+        _src("chosunbiz_realestate", "조선비즈 부동산", "real_estate",
+             "https://biz.chosun.com/arc/outboundfeeds/rss/category/real_estate/?outputType=xml", 0.2),
+        _src("herald_realestate", "헤럴드경제 부동산", "real_estate", "https://biz.heraldcorp.com/rss/google/realestate", 0.2),
+        _src("gn_ddangzipgo", "땅집고(구글 뉴스)", "real_estate", _gnews("site:realty.chosun.com", "ko"), 0.1,
+             signal_only=True),
     ],
     "excluded_topics": [],
     "min_score": 5.0,  # 보정 뒤 이 점수 미만은 탈락
@@ -117,7 +133,27 @@ def load_config(path: Path) -> dict:
         return cfg
     if isinstance(saved, dict):
         cfg.update({k: v for k, v in saved.items() if k in cfg})
+        if _fill_defaults(cfg):
+            save_config(path, cfg)
     return cfg
+
+
+def _fill_defaults(cfg: dict) -> bool:
+    """저장본에 없는 기본 관점(키)·기본 출처(id)를 채운다(LEADER-999: 새 관점이 옛 운영 파일에도 생기게). 채웠으면 True.
+    저장본에 있는 값(바꾼 weight·anchor, enabled=false로 끈 출처)은 그대로 둔다. 채운 것은 파일에도 덧붙여 써 둔다 —
+    노바 구성 도구(ccengine/newsconf)는 파일을 그대로 읽으므로, 파일에 있어야 새 관점·출처를 바꿀 수 있다."""
+    added = False
+    if isinstance(cfg.get("perspectives"), dict):
+        for k, v in DEFAULT_CONFIG["perspectives"].items():
+            if k not in cfg["perspectives"]:
+                cfg["perspectives"][k] = copy.deepcopy(v)
+                added = True
+    if isinstance(cfg.get("sources"), list):
+        have = {s.get("id") for s in cfg["sources"] if isinstance(s, dict)}
+        new = [copy.deepcopy(s) for s in DEFAULT_CONFIG["sources"] if s["id"] not in have]
+        cfg["sources"] += new
+        added = added or bool(new)
+    return added
 
 
 def save_config(path: Path, cfg: dict) -> None:

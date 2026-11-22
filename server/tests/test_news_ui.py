@@ -70,9 +70,11 @@ def test_feed_layout(env):
     assert _texts(head)[1] == "· 새로 7 · 업데이트 2" and _texts(head)[0].endswith(":00 기준")
     # 실패 줄: 마지막 회차가 실패하면
     assert _texts(notice) == [f"{_texts(notice)[0].split(' 회차')[0]} 회차를 못 만들었어요 · 지난 회차를 보여 드려요"]
-    # 관점 칩 다섯(짧은 글) + 안 읽은 새 소식 수(LEADER-1000), 키는 구성 파일 키. 국내 셋 중 하나는 이미 읽음
+    # 관점 칩 여섯(짧은 글) + 안 읽은 새 소식 수(LEADER-1000), 키는 구성 파일 키. 국내 셋 중 하나는 이미 읽음
+    # 부동산은 LEADER-999 — 이 회차엔 소식이 없어 수가 붙지 않는다
     assert [(o["value"], o["label"]) for o in chips_node["options"]] == [
-        ("all", "전체 8"), ("kr_econ", "국내 2"), ("world_econ", "해외 2"), ("ai", "AI 2"), ("android", "안드로이드 2")]
+        ("all", "전체 8"), ("kr_econ", "국내 2"), ("world_econ", "해외 2"), ("ai", "AI 2"), ("android", "안드로이드 2"),
+        ("real_estate", "부동산")]
     assert chips_node["action"] == {"type": "call", "name": "filter", "args": {}}
     cards = _cards(page)
     assert len(cards) == len(ISSUES) - 1  # 하나는 이미 본 소식
