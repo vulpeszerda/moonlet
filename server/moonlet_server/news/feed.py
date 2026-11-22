@@ -174,11 +174,22 @@ def mark_skipped(db, user_id: int, issue_ids: list[int]) -> int:
     return n
 
 
-BODY_CHARS = 12000  # 노바 맥락에 넣는 기사 본문 앞부분(설계 4절 — 같은 이슈 다른 기사까지는 ③ PR-5)
+BODY_CHARS = 12000  # 노바 맥락에 넣는 대표 기사 본문 앞부분(설계 4절)
+OTHER_MAX = 6  # 같은 이슈 다른 기사 — 최대 6개(설계 4절, ③ PR-5)
+OTHER_CHARS = 6000  # 그 기사마다 본문 앞 6천 자
+
+
+def _others(group: list[NewsArticle], rep: NewsArticle | None, names: dict) -> list[dict]:
+    """같은 이슈의 다른 기사(대표 기사 뺌) — 본문이 있는 것 먼저, 그 안에서 최신 순으로 최대 OTHER_MAX개. 글(본문·요약)이 없는 신호 기사는 뺀다."""
+    rows = sorted((a for a in group if a is not rep and (a.body or a.summary)),
+                  key=lambda a: a.published_at or a.fetched_at, reverse=True)
+    rows.sort(key=lambda a: not a.body)
+    return [{"source": names.get(a.source, a.source), "title": a.title, "url": a.url, "published_at": a.published_at,
+             "body": (a.body or a.summary or "")[:OTHER_CHARS]} for a in rows[:OTHER_MAX]]
 
 
 def article(db, cfg: dict, issue_id: int) -> dict | None:
-    """기사 상세(② PR-3·4) 한 장의 값: 피드 카드 값 + 원문 본문(대표 기사). 없는 이슈면 None."""
+    """기사 상세(② PR-3·4) 한 장의 값: 피드 카드 값 + 원문 본문(대표 기사) + 같은 이슈 다른 기사(others, ③ PR-5). 없는 이슈면 None."""
     trust = {s["id"]: float(s.get("trust", 0)) for s in cfg["sources"]}
     names = {s["id"]: s["name"] for s in cfg["sources"]}
     with db.open() as s:
@@ -191,7 +202,46 @@ def article(db, cfg: dict, issue_id: int) -> dict | None:
         card = _card(issue, group, None, trust, names, questions=q or issue.questions)
         rep = representative(group, trust)
         card["body"] = (rep.body or rep.summary or "")[:BODY_CHARS] if rep else ""
+        card["others"] = _others(group, rep, names)
     return card
+
+
+def run_summaries(db, limit: int = 3) -> list[dict]:
+    """브리핑 노바(구성 상의) 맥락: 끝난 회차 최근 순 — 시각·결과·오류·관점별 개수(받은 기사·탈락 기사·통과·남김·피드에 실림)·출처 실패."""
+    with db.open() as s:
+        runs = list(s.scalars(select(NewsRun).where(NewsRun.status != "running").order_by(NewsRun.slot_at.desc()).limit(limit)))
+    out = []
+    for r in runs:
+        st = r.stats or {}
+        shown = st.get("by_perspective") or {}
+        out.append({
+            "slot": r.slot_at.replace(tzinfo=UTC).astimezone(KST).strftime("%m/%d %H:00"), "status": r.status,
+            "error": r.error_kind and f"{r.error_kind}: {(r.error or '')[:200]}",
+            "perspectives": {p: {**{k: v for k, v in (v or {}).items() if k in (
+                "articles", "dropped_articles", "passed", "kept")}, "shown": shown.get(p, 0)}
+                for p, v in (st.get("perspectives") or {}).items()},
+            "sources_failed": [{"id": k, "error": str((v or {}).get("error") or "")[:120], "warn": (v or {}).get("warn")}
+                               for k, v in (r.sources or {}).items() if not (v or {}).get("ok", True)],
+        })
+    return out
+
+
+def feedback_summary(db) -> dict:
+    """브리핑 노바(구성 상의) 맥락: 모든 사람의 피드백을 관점별로 센 것(♡·관심 없음·지나침·읽음) + 출처 덜 보기(출처 → 사람 수)."""
+    by = defaultdict(lambda: {"liked": 0, "hidden": 0, "skipped": 0, "read": 0})
+    muted = defaultdict(int)
+    with db.open() as s:
+        for st, perspective in s.execute(select(NewsUserIssue, NewsIssue.perspective)
+                                         .join(NewsIssue, NewsIssue.id == NewsUserIssue.issue_id)):
+            row = by[perspective]
+            row["liked"] += bool(st.liked)
+            row["hidden"] += bool(st.hidden)
+            row["skipped"] += st.skipped or 0
+            row["read"] += st.read_at is not None
+        for prefs in s.scalars(select(NewsUserPrefs)):
+            for src in prefs.muted_sources or []:
+                muted[src] += 1
+    return {"perspectives": dict(by), "muted_sources": dict(muted)}
 
 
 def set_liked(db, user_id: int, issue_id: int, liked: bool, now: datetime | None = None) -> bool:
