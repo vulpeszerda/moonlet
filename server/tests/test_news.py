@@ -14,7 +14,7 @@ from moonlet_server.db import Database
 from moonlet_server.models import User
 from moonlet_server.news import config as news_config
 from moonlet_server.news.ai import AiError, ClaudeCli, Tally, parse_json_answer
-from moonlet_server.news.feed import build_feed, mark_read
+from moonlet_server.news.feed import build_feed, mark_read, mark_skipped, set_hidden, set_liked, set_muted
 from moonlet_server.news.fetch import Response, clean_url, extract_page, parse_anthropic, parse_feed
 from moonlet_server.news.models import NewsArticle, NewsIssue, NewsRun, NewsRunItem, NewsUserIssue, NewsUserPrefs
 from moonlet_server.news.pipeline import Pipeline
@@ -319,6 +319,58 @@ def test_feed_per_person(db):
     tuned["perspectives"]["ai"]["weight"] = 0.8
     again = next(c for c in build_feed(db, uid, tuned)["items"] if c["issue_id"] == claude["issue_id"])
     assert again["score"] == pytest.approx(base * 0.85 * 0.8 * 0.5, abs=0.01)
+
+
+def test_feedback_reorders_feed(db):
+    """④ PR-7: ♡·관심 없음·출처 덜 보기·지나침이 이 사람 피드 순서를 바꾼다. 다른 사람 피드는 그대로."""
+    cfg = cfg_with(SOURCES)
+    uid = owner_id(db)
+    Pipeline(db, cfg, FakeFetcher(site()), FakeAI(), now=T0).run(T0 + timedelta(minutes=10))
+    before = build_feed(db, uid, cfg)["items"]
+    score = {c["issue_id"]: c["score"] for c in before}
+    order = [c["title"] for c in before]
+    ai = next(c for c in before if c["perspective"] == "ai")
+    kr = [c for c in before if c["perspective"] == "kr_econ"]
+    # ♡: 그 관점 사람별 가중치 +0.05, 다시 눌러도 두 번 안 올림, 빼면 되돌림
+    assert set_liked(db, uid, ai["issue_id"], True) and set_liked(db, uid, ai["issue_id"], True)
+    with db.open() as s:
+        assert s.get(NewsUserPrefs, uid).weights == {"ai": 1.05}
+    liked = next(c for c in build_feed(db, uid, cfg)["items"] if c["issue_id"] == ai["issue_id"])
+    assert liked["score"] == pytest.approx(score[ai["issue_id"]] * 1.05, abs=0.01)
+    set_liked(db, uid, ai["issue_id"], False)
+    with db.open() as s:
+        assert s.get(NewsUserPrefs, uid).weights == {"ai": 1.0}
+    # 위아래 끝: 1.5를 넘지 않는다, 저장된 값이 범위 밖이어도 0.5~1.5로 읽는다
+    for _ in range(30):  # ♡ 30번(매번 ♡ 표시만 지워 새로 누른 것으로) → +1.5여도 1.5에서 멈춘다
+        set_liked(db, uid, ai["issue_id"], True)
+        with db.open() as s:
+            st = s.get(NewsUserIssue, (uid, ai["issue_id"]))
+            st.liked = False
+            s.commit()
+    with db.open() as s:
+        assert s.get(NewsUserPrefs, uid).weights == {"ai": 1.5}
+        s.get(NewsUserPrefs, uid).weights = {"ai": 9.0, "kr_econ": 0.01}
+        s.commit()
+    feed = {c["issue_id"]: c["score"] for c in build_feed(db, uid, cfg)["items"]}
+    assert feed[ai["issue_id"]] == pytest.approx(score[ai["issue_id"]] * 1.5, abs=0.01)
+    assert feed[kr[0]["issue_id"]] == pytest.approx(score[kr[0]["issue_id"]] * 0.5, abs=0.01)
+    with db.open() as s:
+        s.get(NewsUserPrefs, uid).weights = {}
+        s.commit()
+    # 지나침 ×0.4 · 출처 덜 보기 ×0.5(그 출처만 다룬 이슈) · 관심 없음 제외
+    top = before[0]
+    mark_skipped(db, uid, [top["issue_id"]])
+    set_muted(db, uid, "hn", True)
+    set_hidden(db, uid, kr[-1]["issue_id"], True)
+    set_liked(db, uid, ai["issue_id"], True)
+    after = build_feed(db, uid, cfg)["items"]
+    got = {c["issue_id"]: c["score"] for c in after}
+    assert kr[-1]["issue_id"] not in got
+    assert got[top["issue_id"]] == pytest.approx(score[top["issue_id"]] * 0.4, abs=0.01)
+    assert got[ai["issue_id"]] == pytest.approx(score[ai["issue_id"]] * 0.5 * 1.05, abs=0.01)
+    assert [c["title"] for c in after] != order and after[0]["issue_id"] != top["issue_id"]
+    # 다른 사람 피드는 그대로
+    assert [c["title"] for c in build_feed(db, uid + 1, cfg)["items"]] == order
 
 
 def test_feed_empty_before_first_round(db):
