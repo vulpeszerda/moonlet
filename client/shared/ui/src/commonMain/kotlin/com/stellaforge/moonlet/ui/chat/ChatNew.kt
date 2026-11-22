@@ -836,6 +836,8 @@ internal fun ChatNewScreen(
     onClose: (() -> Unit)? = null,
     onFold: (() -> Unit)? = null,
     live: Boolean = true,
+    /** 다른 화면 안에 끼워 넣을 때 머리 줄 대신 그릴 것(브리핑 기사 상세 노바 시트). null이면 화면 머리 줄. */
+    header: (@Composable () -> Unit)? = null,
 ) {
     if (live) RunWhileStarted(state) { state.run(invalidations) }
     val d = state.data
@@ -867,6 +869,7 @@ internal fun ChatNewScreen(
             },
             subtitle = d?.subtitle,
             titleIcon = glyphNamed(d?.glyph), // 노바 새 대화: [←] [노바 문양] 노바(UX-232)
+            header = header,
         ) {
             when {
                 d == null -> if (state.error == null) Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(DEFAULT_SKELETON) }

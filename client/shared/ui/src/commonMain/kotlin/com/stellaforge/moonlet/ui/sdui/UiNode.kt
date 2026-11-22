@@ -154,6 +154,8 @@ internal class RenderScope(
     val loadMore: ((JsonObject) -> Unit)? = null,
     /** 이어 받는 중인 load_more의 key — 그 줄은 스피너. */
     val moreLoading: () -> String? = { null },
+    /** 렌더러 33 seen: 1초 넘게 보인 노드의 seen 글을 화면에 모은다. null이면(시험·스냅샷·시트) 세지 않는다. */
+    val onSeen: ((String) -> Unit)? = null,
 )
 
 /**

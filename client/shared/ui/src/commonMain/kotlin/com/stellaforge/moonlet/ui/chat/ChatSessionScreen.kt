@@ -186,6 +186,8 @@ internal fun ChatSessionScreen(
     onClose: (() -> Unit)? = null,
     onFold: (() -> Unit)? = null,
     live: Boolean = true,
+    /** 다른 화면 안에 끼워 넣을 때 머리 줄 대신 그릴 것(브리핑 기사 상세 노바 시트 — 시트가 제 머리를 그린다). null이면 화면 머리 줄. */
+    header: (@Composable () -> Unit)? = null,
 ) {
     if (live) RunWhileStarted(session) { session.run(invalidations) }
     val v = session.view
@@ -245,6 +247,7 @@ internal fun ChatSessionScreen(
                 scrolled = v != null && listState.scrolledState(),
                 subtitle = v?.subtitle,
                 titleIcon = glyphNamed(v?.glyph), // 노바 대화: [←] [노바 문양] 제목(UX-232)
+                header = header,
             ) {
                 when {
                     v == null -> if (session.error == null) Box(Modifier.padding(ScreenContentPadding)) { SkeletonBody(DEFAULT_SKELETON) }

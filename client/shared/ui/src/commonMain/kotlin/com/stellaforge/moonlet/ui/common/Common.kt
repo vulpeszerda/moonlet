@@ -447,6 +447,11 @@ fun ScreenScaffold(
     titleIcon: ImageVector? = null,
     /** 뒤로 버튼 자리 아이콘(선택 모드의 ✕). null이면 ←. */
     backIcon: ImageVector? = null,
+    /**
+     * 상단 바가 없을 때 기본 머리 줄 대신 그릴 것 — 다른 화면 안에 끼워 넣은 화면(브리핑 기사 상세의 노바 바텀시트, UX-273)이
+     * 제 머리를 따로 그릴 때 빈 것을 준다. null이면 기본 머리 줄.
+     */
+    header: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val topBar = LocalTopBar.current
@@ -496,7 +501,8 @@ fun ScreenScaffold(
     // 본문은 스크롤 안쪽에 [ScreenContentPadding]을 준다.
     val bg = if (background != null) Modifier.background(background) else Modifier
     Column(Modifier.fillMaxSize().then(bg).padding(horizontal = ScreenSide), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (topBar == null) Row(Modifier.padding(top = ScreenEdge), verticalAlignment = Alignment.CenterVertically) {
+        if (topBar == null && header != null) header()
+        else if (topBar == null) Row(Modifier.padding(top = ScreenEdge), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null || leading != null) {
                 // 아이콘을 본문 왼쪽 선에 맞춘다(IconButton 안쪽 여백만큼 당김).
                 Row(Modifier.offset(x = (-12).dp), verticalAlignment = Alignment.CenterVertically) {

@@ -289,6 +289,9 @@ internal fun Modifier.common(
         clicked.pressing(press.busy)
     }
 
+    // 렌더러 33: 1초 넘게 보이면 화면 스택에 알린다(브리핑 지나침). 모으는 곳이 없으면(시험·시트) 건너뛴다
+    node.str("seen")?.let { id -> scope.onSeen?.let { report -> m = m.seenFor(id, report) } }
+
     if (includePadding) node.paddingValues()?.let { m = m.padding(it) }
     return m
 }

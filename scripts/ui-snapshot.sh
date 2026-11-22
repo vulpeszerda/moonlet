@@ -28,7 +28,7 @@ echo "==> 1/3 서버: 화면 JSON"
 (cd "$ROOT/server" && uv run pytest -q tests/test_ui_snapshot.py)
 
 echo "==> 2/3 앱 렌더러: PNG"
-(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*ListMarkTest' --tests '*KeyboardInsetTest' --tests '*ChatSnapshotTest' --tests '*NovaTest' --tests '*BottomFadeTest' --tests '*FilesSnapshotTest' --rerun)
+(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*ListMarkTest' --tests '*KeyboardInsetTest' --tests '*ChatSnapshotTest' --tests '*NovaTest' --tests '*BottomFadeTest' --tests '*FilesSnapshotTest' --tests '*ArticleTest' --rerun)
 
 echo "==> 3/3 index.html"
 {
@@ -66,6 +66,13 @@ echo "==> 3/3 index.html"
     done
     for name in files-wide.desktop files-wide.dark.desktop; do
         echo "<figure><img src=\"png/$name.png\" alt=\"$name\" style=\"width:auto;max-width:100%\"><figcaption>$name(파일 넓은 창)</figcaption></figure>"
+    done
+    # 브리핑 기사 상세(ArticleTest, LEADER-987 ② · UX-273 안 A): 접힘 · 반 · 전체 · 이어 가기 · 넓은 화면 · 데스크톱 · 관점 칩 한 줄(UP-288 칩 A)
+    for name in news-article-folded news-article-half news-article-full news-article-again news-article-family news-chips-one-line; do
+        echo "<figure><img src=\"png/$name.png\" alt=\"$name\"><figcaption>$name(브리핑)</figcaption></figure>"
+    done
+    for name in news-article-wide news-article-desktop; do
+        echo "<figure><img src=\"png/$name.png\" alt=\"$name\" style=\"width:auto;max-width:100%\"><figcaption>$name(브리핑 넓은 창)</figcaption></figure>"
     done
     # 폰 하단 막대(ShellSnapshotTest): 할 일 → 전체 → VPN → TF, 전체 끝까지·가족
     for name in shell-route shell-all; do
