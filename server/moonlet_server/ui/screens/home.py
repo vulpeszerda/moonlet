@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 from ...catalog import ALL_FEATURES, GROUPS
 from ...messaging import IS_NOTICE
+from ...news import feed as news_feed
 from ...models import Message, User, UserStatus
 from ...views import granted_keys, shown_keys
 from ..nodes import avatar, button, card, column, count, icon, list_item, navigate, open_menu, row, screen, section, text
@@ -83,6 +84,16 @@ def menu_counts(ctx: UiContext, granted: set[str], items=None) -> dict[str, int]
     return {k: n for k, n in out.items() if n}
 
 
+def quiet_counts(ctx: UiContext, granted: set[str]) -> dict[str, int]:
+    """메뉴 키 → '전체' 화면 줄·데스크톱 사이드바에만 붙이는 수(0은 뺀다). 폰 하단 막대 '전체' 칸에는 더하지 않는다.
+
+    브리핑 = 마지막 성공 회차의 안 읽은 새 소식 수(LEADER-1000·UX-278). 하루 5번 늘 새로 차서 막대 칸에 더하면 '할 일'이 묻힌다."""
+    out = {}
+    if "news" in granted:
+        out["news"] = sum(news_feed.new_counts(ctx.app.state.db, ctx.user.id).values())
+    return {k: n for k, n in out.items() if n}
+
+
 def _cc_asks(ctx: UiContext) -> int | None:
     """그리핀 목록 '답을 기다려요'의 그리핀 질문 수. tf 결정은 TF 뱃지가 세므로 뺀다. 엔진을 못 읽으면 None(뱃지만 뺀다)."""
     try:
@@ -114,7 +125,7 @@ def _menu_row(ctx: UiContext, feature, counts: dict[str, int]) -> dict:
 
 
 def _menus(ctx: UiContext, granted: set[str], items) -> list:
-    counts = menu_counts(ctx, granted, items)
+    counts = {**quiet_counts(ctx, granted), **menu_counts(ctx, granted, items)}
     out = []
     for group, title in GROUPS:  # 묶음·순서는 catalog 한 곳(데스크톱 사이드바와 같다). 권한 있는 메뉴가 없는 묶음은 숨긴다
         features = [f for f in ALL_FEATURES if f.group == group and f.key in granted and f.key != "home"]

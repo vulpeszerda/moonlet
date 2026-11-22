@@ -43,9 +43,12 @@ data class Menu(
 /** 폰 하단 막대에 둘 메뉴: pin 순, 최대 [Menu.MAX_PINS]개. 맨 끝 '전체' 칸은 앱이 붙인다. */
 fun List<Menu>.pinned(): List<Menu> = filter { it.pin != null }.sortedBy { it.pin }.take(Menu.MAX_PINS)
 
-/** GET /api/ui/badges — 메뉴 키 → 사람이 아직 할 것의 수(0은 없음). 어느 메뉴에 붙일지는 서버가 정한다. */
+/**
+ * GET /api/ui/badges — 메뉴 키 → 사람이 아직 할 것의 수(0은 없음). 어느 메뉴에 붙일지는 서버가 정한다.
+ * [quiet]는 사이드바에만 붙이고 폰 하단 막대 '전체' 합에는 더하지 않는 수(브리핑 안 읽은 새 소식, LEADER-1000).
+ */
 @Serializable
-data class MenuBadges(val badges: Map<String, Int> = emptyMap())
+data class MenuBadges(val badges: Map<String, Int> = emptyMap(), val quiet: Map<String, Int> = emptyMap())
 
 @Serializable
 data class RoleRef(val key: String, val name: String)

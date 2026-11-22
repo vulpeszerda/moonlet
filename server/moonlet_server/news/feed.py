@@ -116,6 +116,35 @@ def build_feed(db, user_id: int, cfg: dict, run_id: int | None = None) -> dict:
             "notice": notice, "items": items[:LIMIT], "seen": seen}
 
 
+def new_counts(db, user_id: int, run_id: int | None = None) -> dict[str, int]:
+    """관점 키 → 이 사람이 아직 안 읽은 새 소식 수(LEADER-1000, UX-278). 칩 글자·'전체' 브리핑 줄·사이드바 숫자가 쓴다.
+
+    회차(run_id, 없거나 성공 회차가 아니면 마지막 성공 회차)에서 state가 new·update인 소식 중 지금 판을 안 읽었고
+    (read_at 없음 또는 read_version < version) 관심 없음이 아닌 것. build_feed가 '안 읽은 카드'로 나누는 기준과 같다.
+    관점은 소식에 붙은 키 그대로 세므로 구성에 새 관점을 넣으면 코드 수정 없이 들어간다. 0인 관점은 없다."""
+    with db.open() as s:
+        picked = s.get(NewsRun, run_id) if run_id else None
+        if picked is None or picked.status != "ok":
+            picked = s.scalars(select(NewsRun).where(NewsRun.status == "ok").order_by(NewsRun.slot_at.desc()).limit(1)).first()
+        if picked is None:
+            return {}
+        rows = s.execute(
+            select(NewsIssue.perspective, NewsIssue.version, NewsUserIssue.read_at, NewsUserIssue.read_version, NewsUserIssue.hidden)
+            .join(NewsRunItem, NewsRunItem.issue_id == NewsIssue.id)
+            .outerjoin(NewsUserIssue, (NewsUserIssue.issue_id == NewsIssue.id) & (NewsUserIssue.user_id == user_id))
+            .where(NewsRunItem.run_id == picked.id, NewsRunItem.state.in_(("new", "update"))))
+        out = defaultdict(int)
+        for perspective, version, read_at, read_version, hidden in rows:
+            if not hidden and not (read_at and (read_version or 0) >= version):
+                out[perspective] += 1
+    return dict(out)
+
+
+def count_label(n: int) -> str:
+    """숫자 표기 — 100 이상은 99+(앱 CountBadge와 같은 규칙)."""
+    return "99+" if n > 99 else str(n)
+
+
 def recent_runs(db, limit: int = 10) -> list[dict]:
     """회차 고르기 시트 줄 — 끝난 회차(성공·실패) 최근 순."""
     with db.open() as s:

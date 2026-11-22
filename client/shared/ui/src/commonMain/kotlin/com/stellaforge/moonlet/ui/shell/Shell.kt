@@ -151,13 +151,14 @@ internal data class Tab(
  * 폰 하단 막대(메뉴 3안 UP-63): 맨 왼쪽 홈 + pin 순 메뉴 + 맨 끝 늘 '전체'(모든 메뉴 목록).
  * 홈 칸의 이름·아이콘은 서버 메뉴(home)를 그대로 쓴다. home 권한이 없으면 홈 칸은 없고 '전체'가 '나'를 연다(로그아웃은 늘 닿아야 한다).
  * 뱃지는 서버가 메뉴 키로 준 수([badges])를 그대로 쓰고, '전체'에는 막대에 없는 메뉴의 수를 더해 단다.
+ * [quiet]는 접힌 사이드바만 넘긴다(칸 자기 수로만, '전체' 합에는 안 더함 — LEADER-1000). 폰 하단 막대는 넘기지 않는다.
  */
-internal fun phoneTabs(me: Me, badges: Map<String, Int> = emptyMap()): List<Tab> {
+internal fun phoneTabs(me: Me, badges: Map<String, Int> = emptyMap(), quiet: Map<String, Int> = emptyMap()): List<Tab> {
     val home = me.menus.firstOrNull { it.key == Menu.HOME }
     val pinned = me.menus.pinned().take(MAX_TABS - 2)
     val onBar = pinned.map { it.key }.toSet() + Menu.HOME
     val rest = me.menus.filter { it.key !in onBar }.sumOf { badges[it.key] ?: 0 }
-    fun tab(m: Menu) = Tab(m.key, m.title, m.iconPath, badge = badges[m.key] ?: 0, iconPathOutlined = m.iconPathOutlined)
+    fun tab(m: Menu) = Tab(m.key, m.title, m.iconPath, badge = sidebarCount(m.key, badges, quiet), iconPathOutlined = m.iconPathOutlined)
     return listOfNotNull(home?.let(::tab)) + pinned.map(::tab) +
         Tab(if (home != null) ALL else ME, "전체", null, MoonletIcons.Menu, badge = rest)
 }
@@ -395,7 +396,11 @@ internal fun Shell(core: MoonletCore, me: Me) {
                     railed = !railed
                     core.layout.sidebarCollapsed = railed
                 }
-                WideFrame(sidebar = { Sidebar(me, selectedKey, railed, toggle, onSelect = tap) }, snackbar = snackbar) {
+                val badges by core.badges.collectAsState()
+                val quiet by core.quietBadges.collectAsState()
+                // 폰처럼 메뉴를 옮길 때마다 새로 받는다 — 브리핑에서 읽고 다른 메뉴로 가면 줄어든 수가 보인다(LEADER-1000).
+                LaunchedEffect(selectedKey) { core.refreshBadges() }
+                WideFrame(sidebar = { Sidebar(me, selectedKey, railed, toggle, badges, quiet, onSelect = tap) }, snackbar = snackbar) {
                     UpdateBanner(core.updates)
                     Destination(core, me, selectedKey, selected, onOpenMenu = open, onSignOut = signOut)
                 }
@@ -511,12 +516,21 @@ internal val SidebarWidth = 260.dp
 internal val SidebarRailWidth = 72.dp
 
 /**
- * 넓은 화면의 고정 사이드바. 숫자 알약은 두지 않는다(서버가 계산하는 값이라 — 폰 홈에서 본다).
+ * 넓은 화면의 고정 사이드바. 메뉴 줄 오른쪽 끝에 서버가 준 숫자 알약 — [badges](폰 하단 막대와 같은 수) 없으면
+ * [quiet](사이드바에만 붙이는 수, 브리핑 안 읽은 새 소식). 색은 폰 '전체' 화면 줄과 같다(LEADER-1000, UX-278).
  * [onToggle]이 있으면 맨 위 줄 오른쪽(접힘이면 그 자리 가운데)의 버튼으로 아이콘 줄([collapsed])로 접고 편다(LEADER-692).
  */
 @Composable
-internal fun Sidebar(me: Me, selectedKey: String, collapsed: Boolean = false, onToggle: (() -> Unit)? = null, onSelect: (String) -> Unit) {
-    if (collapsed) return SidebarRail(me, selectedKey, onToggle, onSelect)
+internal fun Sidebar(
+    me: Me,
+    selectedKey: String,
+    collapsed: Boolean = false,
+    onToggle: (() -> Unit)? = null,
+    badges: Map<String, Int> = emptyMap(),
+    quiet: Map<String, Int> = emptyMap(),
+    onSelect: (String) -> Unit,
+) {
+    if (collapsed) return SidebarRail(me, selectedKey, onToggle, badges, quiet, onSelect)
     val c = MoonletTheme.colors
     // 사이드바 색은 상태 표시줄·신호등 줄 밑까지 칠하고, 글은 그 아래로(DV-481).
     Column(
@@ -546,7 +560,7 @@ internal fun Sidebar(me: Me, selectedKey: String, collapsed: Boolean = false, on
                         modifier = Modifier.padding(start = Space.MD, top = Space.LG, bottom = Space.XS),
                     )
                 }
-                SidebarItem(menu.title, menu.key == selectedKey) { onSelect(menu.key) }
+                SidebarItem(menu.title, menu.key == selectedKey, sidebarCount(menu.key, badges, quiet), countTone(menu.key)) { onSelect(menu.key) }
             }
         }
         Row(
@@ -568,12 +582,20 @@ internal fun Sidebar(me: Me, selectedKey: String, collapsed: Boolean = false, on
  * 아이콘 줄로 접은 사이드바(LEADER-692 · 집주인 지시 LEADER-693): 맨 위 펼치기 버튼 + 폰 떠 있는 탭 바와 같은 칸만.
  * 칸 목록과 고른 칸은 탭 바와 같은 함수([phoneTabs]·[activeTab])로 정한다 — 탭 바 칸(서버 pin)이 바뀌면 이 줄도 따라 바뀐다.
  * 탭 바에 없는 메뉴(관리·VPN·나 등)를 보고 있으면 탭 바처럼 맨 끝 '전체' 칸이 고른 칸이다.
- * 아이콘에 마우스를 올리면 칸 이름이 툴팁으로 뜬다. 숫자 뱃지는 펼친 사이드바처럼 두지 않는다.
+ * 아이콘에 마우스를 올리면 칸 이름이 툴팁으로 뜬다. 숫자 뱃지는 탭 바처럼 아이콘 위에 — 칸의 수는 [badges] 없으면 [quiet],
+ * '전체' 칸은 탭 바와 같이 [badges]만 더한다(LEADER-1000).
  */
 @Composable
-private fun SidebarRail(me: Me, selectedKey: String, onToggle: (() -> Unit)?, onSelect: (String) -> Unit) {
+private fun SidebarRail(
+    me: Me,
+    selectedKey: String,
+    onToggle: (() -> Unit)?,
+    badges: Map<String, Int>,
+    quiet: Map<String, Int>,
+    onSelect: (String) -> Unit,
+) {
     val c = MoonletTheme.colors
-    val tabs = phoneTabs(me)
+    val tabs = phoneTabs(me, badges, quiet)
     val active = activeTab(tabs, selectedKey)
     Column(
         Modifier.fillMaxHeight().background(c.nav)
@@ -594,12 +616,14 @@ private fun SidebarRail(me: Me, selectedKey: String, onToggle: (() -> Unit)?, on
                 RailItem(tab.label, selected, { onSelect(tab.key) }) {
                     // 탭 바 칸과 같은 모양: 고르면 채운 아이콘, 아니면 윤곽
                     val path = if (selected) tab.iconPath else tab.iconPathOutlined ?: tab.iconPath
-                    Icon(
-                        tab.icon ?: rememberPathIcon(path) ?: MoonletIcons.Home,
-                        contentDescription = tab.label,
-                        tint = if (selected) c.onAccent else c.onNav,
-                        modifier = Modifier.size(IconSize.L),
-                    )
+                    BadgedBox(badge = { if (tab.badge > 0) CountBadge(tab.badge) }) {
+                        Icon(
+                            tab.icon ?: rememberPathIcon(path) ?: MoonletIcons.Home,
+                            contentDescription = tab.label,
+                            tint = if (selected) c.onAccent else c.onNav,
+                            modifier = Modifier.size(IconSize.L),
+                        )
+                    }
                 }
             }
         }
@@ -638,19 +662,32 @@ private fun RailItem(title: String, selected: Boolean, onClick: () -> Unit, icon
 internal fun sidebarHeader(menus: List<Menu>, i: Int): String? =
     menus[i].groupTitle.takeIf { it.isNotEmpty() && menus[i].group != menus.getOrNull(i - 1)?.group }
 
+/** 사이드바 메뉴 [key]의 숫자: 폰 하단 막대와 같은 수([badges]) 없으면 사이드바에만 붙이는 수([quiet]). 0이면 알약 없음. */
+internal fun sidebarCount(key: String, badges: Map<String, Int>, quiet: Map<String, Int>): Int = badges[key] ?: quiet[key] ?: 0
+
+/** 숫자 알약 색 — 폰 '전체' 화면 줄(서버 home._menu_row)과 같다: TF·그리핀은 사람 차례(노랑), 나머지는 개수(파랑). */
+internal fun countTone(key: String): String = if (key == "tf" || key == Menu.GRIFFIN) "human" else "accent"
+
 @Composable
-private fun SidebarItem(title: String, selected: Boolean, onClick: () -> Unit) {
+private fun SidebarItem(title: String, selected: Boolean, count: Int, tone: String, onClick: () -> Unit) {
     val c = MoonletTheme.colors
-    Text(
-        title,
-        style = MaterialTheme.typography.bodyLarge,
-        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        color = if (selected) c.onAccent else c.onNav,
-        maxLines = 1,
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        Modifier.fillMaxWidth()
             .padding(vertical = 1.dp)
             .background(if (selected) c.onNav.copy(alpha = 0.16f) else c.nav, RoundedCornerShape(Radius.MD))
             .clickable(onClick = onClick)
             .padding(horizontal = Space.MD, vertical = 10.dp),
-    )
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) c.onAccent else c.onNav,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (count > 0) CountBadge(count, tone, Modifier.padding(start = Space.SM))
+    }
 }

@@ -1,9 +1,13 @@
 """브리핑 피드 화면(LEADER-987 PR-2, UX-272 안 A) — 노드와 동작을 본다. 데이터는 news_fixtures.py."""
 
+from datetime import UTC, datetime, timedelta
+
 from sqlalchemy import select
 
 from moonlet_server.models import User
-from moonlet_server.news.models import NewsSaved, NewsUserIssue, NewsUserPrefs
+from moonlet_server.news import config as news_config
+from moonlet_server.news import feed as news_feed
+from moonlet_server.news.models import NewsIssue, NewsRun, NewsRunItem, NewsSaved, NewsUserIssue, NewsUserPrefs
 
 from news_fixtures import ISSUES, SEEN, fill_news
 from test_api import OWNER, login
@@ -66,9 +70,9 @@ def test_feed_layout(env):
     assert _texts(head)[1] == "· 새로 7 · 업데이트 2" and _texts(head)[0].endswith(":00 기준")
     # 실패 줄: 마지막 회차가 실패하면
     assert _texts(notice) == [f"{_texts(notice)[0].split(' 회차')[0]} 회차를 못 만들었어요 · 지난 회차를 보여 드려요"]
-    # 관점 칩 다섯(짧은 글), 키는 구성 파일 키
+    # 관점 칩 다섯(짧은 글) + 안 읽은 새 소식 수(LEADER-1000), 키는 구성 파일 키. 국내 셋 중 하나는 이미 읽음
     assert [(o["value"], o["label"]) for o in chips_node["options"]] == [
-        ("all", "전체"), ("kr_econ", "국내"), ("world_econ", "해외"), ("ai", "AI"), ("android", "안드로이드")]
+        ("all", "전체 8"), ("kr_econ", "국내 2"), ("world_econ", "해외 2"), ("ai", "AI 2"), ("android", "안드로이드 2")]
     assert chips_node["action"] == {"type": "call", "name": "filter", "args": {}}
     cards = _cards(page)
     assert len(cards) == len(ISSUES) - 1  # 하나는 이미 본 소식
@@ -232,3 +236,79 @@ def test_empty_before_first_run_and_old_app(env):
     assert [n["type"] for n in page["body"]] == ["empty_state"] and page["body"][0]["text"].startswith("첫 브리핑은 ")
     old = client.post("/api/ui/screen", json={"route": "news", "params": {}}, headers=owner | {"X-Moonlet-UI": "12"}).json()
     assert old["body"][0]["text"] == "앱을 업데이트하면 브리핑을 볼 수 있어요"
+
+
+def _add_run(db, uid, items, slot_hours=1):
+    """새 성공 회차 하나: items = [(관점, state, 판, 읽은 판 또는 None, 관심 없음)]. 이슈 id 목록을 돌려준다."""
+    now = datetime.now(UTC).replace(tzinfo=None).replace(minute=0, second=0, microsecond=0) + timedelta(hours=slot_hours)
+    ids = []
+    with db.open() as s:
+        run = NewsRun(slot_at=now, started_at=now, status="ok")
+        s.add(run)
+        s.flush()
+        for rank, (persp, state, version, read, hidden) in enumerate(items, 1):
+            issue = NewsIssue(perspective=persp, anchor_title=f"t{rank}", version=version, first_seen_at=now,
+                              last_progress_at=now, last_article_at=now)
+            s.add(issue)
+            s.flush()
+            s.add(NewsRunItem(run_id=run.id, issue_id=issue.id, rank=rank, score=10, perspective=persp, state=state))
+            if read is not None or hidden:
+                s.add(NewsUserIssue(user_id=uid, issue_id=issue.id, read_at=now if read is not None else None,
+                                    read_version=read or 0, hidden=hidden))
+            ids.append(issue.id)
+        s.commit()
+    return ids
+
+
+def test_new_counts_rule(env):
+    """LEADER-1000·UX-278 '신규' 정의: new·update 중 지금 판을 안 읽었고 관심 없음이 아닌 것. same은 세지 않는다."""
+    client, owner, db, uid, data = _setup(env)
+    ids = _add_run(db, uid, [
+        ("ai", "new", 1, None, False), ("ai", "new", 1, None, False), ("ai", "new", 1, 1, False),  # new 3, 하나 읽음
+        ("ai", "update", 3, 2, False),  # 읽었지만 판이 올라감 → 셈
+        ("ai", "same", 1, None, False), ("ai", "same", 1, None, False),  # 이어 온 소식 → 안 셈
+    ])
+    assert news_feed.new_counts(db, uid) == {"ai": 3}
+    assert news_feed.new_counts(db, uid + 1) == {"ai": 4}  # 사람마다(다른 사람은 읽은 것이 없다 — new 3 + update 1)
+    news_feed.set_hidden(db, uid, ids[0], True)
+    assert news_feed.new_counts(db, uid) == {"ai": 2}
+    news_feed.mark_read(db, uid, ids[3])
+    assert news_feed.new_counts(db, uid) == {"ai": 1}
+    # 지난 회차(fixture 회차)를 고르면 그 회차 기준, 실패 회차 번호면 마지막 성공 회차
+    assert sum(news_feed.new_counts(db, uid, data["run"]).values()) == 8
+    assert news_feed.new_counts(db, uid, data["failed"]) == {"ai": 1}
+    assert news_feed.new_counts(db, uid, data["older"]) == {}
+
+
+def test_chip_counts_follow_run_and_reads(env):
+    client, owner, db, uid, data = _setup(env)
+    labels = lambda page: [o["label"] for o in next(n for n in page["body"] if n and n.get("type") == "chips")["options"]]  # noqa: E731
+    first = _cards(_screen(client, owner))[0]["key"].removeprefix("news-")
+    _act(client, owner, "read", issue=int(first))  # 해외 1위를 읽으면 해외·전체가 1 준다
+    assert labels(_screen(client, owner)) == ["전체 7", "국내 2", "해외 1", "AI 2", "안드로이드 2"]
+    # 회차 고르기로 빈 지난 회차를 보면 숫자가 없다(0이면 안 붙는다)
+    assert labels(_screen(client, owner, run=str(data["older"]))) == ["전체", "국내", "해외", "AI", "안드로이드"]
+    # 99+ · 구성에 새 관점을 넣으면 코드 수정 없이 그 칩에도 숫자
+    settings = client.app.state.settings
+    cfg = news_config.load_config(news_config.config_path(settings))
+    cfg["perspectives"]["real_estate"] = {"label": "부동산", "weight": 1.0}
+    news_config.save_config(news_config.config_path(settings), cfg)
+    _add_run(db, uid, [("real_estate", "new", 1, None, False)] * 120)
+    assert labels(_screen(client, owner))[0] == "전체 99+" and labels(_screen(client, owner))[-1] == "부동산 99+"
+
+
+def test_menu_row_and_quiet_badge(env):
+    """'전체' 화면 브리핑 줄에 파랑 알약, /badges는 quiet에만 — 폰 하단 막대 '전체' 합에 안 더한다(UX-278)."""
+    client, owner, db, uid, data = _setup(env)
+    body = client.get("/api/ui/badges", headers=owner).json()
+    assert body["quiet"] == {"news": 8} and "news" not in body["badges"]
+    page = _screen(client, owner, "home/all")
+    row = next(n for n in walk(page) if n.get("type") == "list_item" and (n.get("action") or {}).get("key") == "news")
+    assert [(n["value"], n["tone"]) for n in walk(row["trailing"]) if n.get("type") == "count"] == [(8, "accent")]
+    assert row.get("supporting") is None
+    for issue in data["issues"]:
+        news_feed.mark_read(db, uid, issue)
+    assert "quiet" not in client.get("/api/ui/badges", headers=owner).json()  # 0이면 칸이 없다
+    row = next(n for n in walk(_screen(client, owner, "home/all")) if n.get("type") == "list_item"
+               and (n.get("action") or {}).get("key") == "news")
+    assert not any(n.get("type") == "count" for n in walk(row["trailing"]))
