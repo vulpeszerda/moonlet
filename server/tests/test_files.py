@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from moonlet_server import files as files_mod
 from moonlet_server.files import CHUNK, Transfers, check_link, sign_link
 from moonlet_server.main import create_app
+from moonlet_server.ui.screens import remote as remote_screen
 
 from test_api import OWNER, FakeGoogle, login
 from test_rc import DEVICE, _settings, answer, call, connect
@@ -365,7 +366,15 @@ def test_log(client, tmp_path, monkeypatch):
     assert len(logs(client)) == 3
 
     screen = client.post("/api/ui/screen", json={"route": "admin.remote", "params": {}}, headers={**owner, "X-Moonlet-UI": "31"}).json()
-    assert "파일 기록 최근 3건" in str(screen)
+    # 파일 기록은 [모두 끊기] 바로 아래 접힌 한 줄 — 건수·마지막 시각(최신 줄)이 제목에, 펼치면 목록(#767)
+    body = screen["body"]
+    at = next(i for i, n in enumerate(body) if n.get("type") == "button" and n.get("label") == "모두 끊기")
+    files_row, log_head = body[at + 1], body[at + 2]
+    latest = remote_screen._kst(logs(client)[0]["at"], "%m/%d %H:%M")
+    assert files_row["type"] == "disclosure" and files_row["title"] == f"파일 기록 최근 3건 · 마지막 {latest}"
+    assert files_row["remember"] == "remote.files"  # 15초마다 다시 받아도 펼친 상태 그대로
+    assert [k.get("variant") for k in files_row["children"]] == ["list"] and len(files_row["children"][0]["children"]) == 3
+    assert log_head["type"] == "section" and log_head["title"].startswith("최근 기록")
 
 
 def test_mac_files_only_device_is_not_picked_for_screen_control(client):
