@@ -5,7 +5,7 @@
 
 from datetime import UTC, datetime, timedelta, timezone
 
-from ..nodes import button, call, card, empty_state, list_group, list_item, reload, screen, section, status, text, toast
+from ..nodes import button, call, card, disclosure, empty_state, list_group, list_item, reload, screen, section, status, text, toast
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
@@ -143,13 +143,18 @@ def remote(ctx: UiContext) -> dict:
             icon="block",
             enabled=any_enabled,
         ),
+        # 파일 탐색기(files, AR-51)의 기록은 이 화면에만 둔다(UX-262). 원격 조종 기록(rc_log)과 겹치지 않는다.
+        # 조종 기록 50줄 뒤에 묻히지 않게 [모두 끊기] 바로 아래 접힌 한 줄로 둔다 — 건수·마지막 시각은 접힌 채 보인다(#767).
+        disclosure(
+            f"파일 기록 최근 {len(file_entries)}건 · 마지막 {_kst(file_entries[0].get('at'), '%m/%d %H:%M')}"
+            if file_entries else "파일 기록 0건",
+            file_entries and list_group(*[_file_row(e) for e in file_entries]),
+            not file_entries and empty_state("folder", "아직 파일 기록이 없어요"),
+            remember="remote.files",
+        ),
         section(f"최근 기록 {len(entries)}건"),
         entries and list_group(*[_log_row(e) for e in entries]),
         not entries and empty_state("history", "아직 기록이 없어요"),
-        # 파일 탐색기(files, AR-51)의 기록은 이 화면에만 둔다(UX-262). 원격 조종 기록(rc_log)과 겹치지 않는다.
-        section(f"파일 기록 최근 {len(file_entries)}건"),
-        file_entries and list_group(*[_file_row(e) for e in file_entries]),
-        not file_entries and empty_state("folder", "아직 파일 기록이 없어요"),
         # 기기 상태·조종 기록은 갱신 알림 없이 바뀌어, 앱이 이 화면을 스스로 다시 받는다 — 새로고침 버튼이 없다(LEADER-600).
         refresh=REFRESH,
     )

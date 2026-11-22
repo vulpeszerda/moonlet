@@ -93,6 +93,28 @@ class RemoteFake:
             {"at": "2026-11-20T11:01:40+00:00", "op": "click", "args": {"x": 812, "y": 455}, "host": "STELLA-PC",
              "actor": "claude", "ok": False, "error": "timeout", "ms": 500},
             {"at": "2026-11-20T11:01:12+00:00", "op": "shot", "args": {}, "host": "STELLA-PC", "actor": "claude", "ok": True, "ms": 320},
+        ] + [  # AI가 화면을 볼 때마다 한 줄씩 쌓여 운영에서는 50줄(LOG_ROWS)이 금방 찬다 — 그래도 파일 기록 줄이 첫 화면에(#767)
+            {"at": f"2026-11-20T10:{59 - i % 60:02d}:00+00:00", "op": "shot", "args": {}, "host": "STELLA-PC", "actor": "claude",
+             "ok": True, "ms": 300}
+            for i in range(min(limit, 50) - 3)
+        ]
+
+
+class FilesFake:
+    """원격 조종 화면의 파일 기록 — files.recent()가 내는 꼴 그대로(최신순, #767)."""
+
+    def __init__(self, real):
+        self.real = real
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+    @staticmethod
+    def recent(limit=50):
+        return [
+            {"at": "2026-11-22T01:01:00+00:00", "op": "trash", "count": 2, "host": "STELLA-PC", "ok": True, "ms": 210},
+            {"at": "2026-11-22T00:58:30+00:00", "op": "download", "path": "C:\\Users\\stella\\Downloads\\report.pdf",
+             "bytes": 1_843_200, "host": "STELLA-PC", "ok": True, "ms": 1320},
         ]
 
 
@@ -602,6 +624,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         action(client, owner, "news", "like", args={"issue": issue, "liked": True})
     client.app.state.release_queue = WaitingQueue()
     client.app.state.rc = RemoteFake(client.app.state.rc)  # 원격 조종 기기 3대·기록(#745)
+    client.app.state.files = FilesFake(client.app.state.files)  # 파일 기록 2건(#767)
     store =ReleaseStore(client.app.state.settings.releases_dir)
     # 줄에서는 두 줄로 잘리는 긴 문구 — 버전 상세(LEADER-752)에서 전문이 보이는지 본다
     note = ("화면을 벗어나 취소된 요청이 네트워크 오류로 잘못 표시되던 문제를 고쳤어요. 그리핀 대화창에서 긴 답을 내려 읽을 때 "
