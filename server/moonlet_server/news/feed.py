@@ -3,6 +3,7 @@
 - 읽음 제외: 읽은 판 이상이면 '이미 본 소식'으로 접는다. 새 진전(판이 오름)이면 '업데이트'로 다시 보인다.
 - 회차마다 감쇠 ×0.85(진전되면 다시 처음부터) · 지나침 ×0.4(②부터 기록) · 관점 가중치 곱 · 관심 없음 제외 ·
   덜 볼 출처만 다룬 이슈 ×0.5. 상위 최대 30개.
+- 관점 가중치 = 구성 기본 가중치 × 사람별 가중치(news_user_prefs.weights, 0.5~1.5). 사람별 가중치는 ♡가 조금씩 올린다(④ PR-7).
 - 마지막 회차가 실패했으면 머리 줄 "HH:00 회차를 못 만들었어요"(설계 3절, UP-284).
 - 회차 고르기(PR-2 8절): run_id를 주면 그 성공 회차의 스냅샷으로 계산한다(없으면 마지막 성공 회차).
 """
@@ -21,6 +22,8 @@ DECAY = 0.85
 SKIP = 0.4
 MUTED = 0.5
 LIMIT = 30
+LIKE_STEP = 0.05  # ♡ 하나가 그 관점 사람별 가중치를 올리는 양(④ PR-7) — 10번이면 1.5
+W_MIN, W_MAX = 0.5, 1.5
 
 
 def slot_label(slot_at: datetime) -> str:
@@ -93,7 +96,7 @@ def build_feed(db, user_id: int, cfg: dict, run_id: int | None = None) -> dict:
         # 마지막 진전 뒤 지난 성공 회차 수(이번 회차 포함) - 1 → 진전한 회차는 감쇠 없음
         runs_since = len(ok_slots) - bisect_right(ok_slots, issue.last_progress_at - timedelta(minutes=30))
         score = (item.score * DECAY ** max(0, runs_since - 1) * base.get(issue.perspective, 1.0)
-                 * float(weights.get(issue.perspective, 1.0)))
+                 * _weight(weights.get(issue.perspective, 1.0)))
         if st and st.skipped:
             score *= SKIP
         sources = {a.source for a in group if not a.signal_only}
@@ -247,12 +250,27 @@ def feedback_summary(db) -> dict:
     return {"perspectives": dict(by), "muted_sources": dict(muted)}
 
 
+def _weight(v) -> float:
+    """사람별 관점 가중치는 늘 0.5~1.5 안(설계 7절 PR-7)."""
+    return min(W_MAX, max(W_MIN, float(v)))
+
+
 def set_liked(db, user_id: int, issue_id: int, liked: bool, now: datetime | None = None) -> bool:
-    """♡ 저장·빼기. 이슈가 없으면 False."""
+    """♡ 저장·빼기. 이슈가 없으면 False.
+    ♡를 새로 누르면 그 관점의 사람별 가중치를 LIKE_STEP 올리고, 빼면 그만큼 내린다(0.5~1.5 안, ④ PR-7).
+    이미 ♡인 것을 또 ♡해도 두 번 올리지 않는다."""
     with db.open() as s:
-        if s.get(NewsIssue, issue_id) is None:
+        issue = s.get(NewsIssue, issue_id)
+        if issue is None:
             return False
         st = s.get(NewsUserIssue, (user_id, issue_id)) or NewsUserIssue(user_id=user_id, issue_id=issue_id)
+        if bool(st.liked) != liked:
+            prefs = s.get(NewsUserPrefs, user_id) or NewsUserPrefs(user_id=user_id)
+            weights = dict(prefs.weights or {})  # 새 dict로 바꿔 넣어야 JSON 칸 변경이 저장된다
+            now_w = float(weights.get(issue.perspective, 1.0))
+            weights[issue.perspective] = round(_weight(now_w + (LIKE_STEP if liked else -LIKE_STEP)), 2)
+            prefs.weights = weights
+            s.add(prefs)
         st.liked = liked
         s.add(st)
         saved = s.get(NewsSaved, (user_id, issue_id))
@@ -277,7 +295,7 @@ def set_hidden(db, user_id: int, issue_id: int, hidden: bool) -> bool:
 
 
 def set_muted(db, user_id: int, source: str, muted: bool) -> None:
-    """출처 덜 보기 기록(점수 반영은 build_feed의 ×0.5 — 사람별 조정은 ④ PR-7)."""
+    """출처 덜 보기 기록(점수 반영은 build_feed — 그 출처만 다룬 이슈 ×0.5)."""
     with db.open() as s:
         prefs = s.get(NewsUserPrefs, user_id) or NewsUserPrefs(user_id=user_id)
         now = [x for x in (prefs.muted_sources or []) if x != source]
