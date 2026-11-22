@@ -543,7 +543,8 @@ class Engine:
             raise EngineError("no_harness", "이 대화는 하네스를 함께 보내야 해요", 400)
         tools = [t for t in h.get("tools") or [] if t]
         allowed = profile.of(scope).limit(scope, target)
-        if not tools or any(t not in allowed for t in tools):
+        # 빈 목록 = 도구 없는 대화(브리핑 노바 팩, AR-52 4절 — 맥락은 서버가 프롬프트에 넣는다). 실은 도구만 한도로 본다(#772)
+        if any(t not in allowed for t in tools):
             raise EngineError("bad_harness", f"이 대화의 도구는 {'·'.join(allowed)} 안에서만 돼요", 400)
         cwd = Path(str(h.get("cwd") or ""))
         if not cwd.is_absolute() or not cwd.is_dir():
@@ -1228,7 +1229,8 @@ class Engine:
             *shlex.split(self.cfg.claude_bin), "-p",
             "--output-format", "stream-json", "--input-format", "stream-json",
             "--verbose", "--include-partial-messages", "--replay-user-messages", PROMPT_SUGGESTIONS,
-            "--restricted", "--tools", ",".join(builtin), "--allowedTools", ",".join(p.tools),
+            "--restricted", "--tools", ",".join(builtin),  # 빈 글 = 내장 도구 모두 끔(도구 없는 하네스, #772)
+            *(["--allowedTools", ",".join(p.tools)] if p.tools else []),
             "--permission-mode", p.permission, "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
             "--append-system-prompt", profile.context(p, self.cfg.worker),
         ]

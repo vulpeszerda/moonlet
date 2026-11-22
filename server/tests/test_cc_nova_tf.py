@@ -118,6 +118,23 @@ def test_nova_model_survives_next_message_and_tf_module_cannot_switch(eng, tmp_p
         assert r.status_code == 400 and "Codex" in r.text, b
 
 
+def test_nova_without_tools_opens_and_loads_no_tool(eng, tmp_path):  # noqa: F811
+    """도구 없는 노바 팩(브리핑 `news`·`news.article`, AR-52 4절)은 `tools: []`로 온다 — 대화가 열리고(#772 전엔 bad_harness 400),
+    CLI에는 내장 도구·MCP 서버·허용 도구가 하나도 실리지 않는다(`--tools ""` = 내장 도구 모두 끔). 한도 밖 도구는 여전히 거절."""
+    home = tmp_path / "home"
+    home.mkdir()
+    for target in ("news", "news.article"):
+        sid = eng.post("/v1/sessions", {"text": "이 기사 어때?", "scope": "nova", "target": target, "harness": _h(home, ())})["session"]["id"]
+        eng.wait_idle(sid)
+        assert eng.session(sid)["session"]["status"] != "closed"
+        argv = fake_calls(tmp_path)[-1]["argv"]
+        assert _all(argv, "--tools") == [""], target
+        assert _all(argv, "--mcp-config") == [] and "--allowedTools" not in argv, target
+        assert "--restricted" in argv and "--strict-mcp-config" in argv and _all(argv, "--permission-mode") == ["dontAsk"]
+    r = eng.http.post("/v1/sessions", json={"text": "x", "scope": "nova", "target": "news", "harness": _h(home, ("Bash",))})
+    assert r.status_code == 400 and "bad_harness" in r.text
+
+
 def _tool(e, sid, op, args):
     e._live_turn = lambda s, t: SimpleNamespace(session_id=s, id=t)
     return asyncio.run(e.tf.tool(sid, 1, op, args))
