@@ -19,7 +19,7 @@ from pathlib import Path
 from . import profile
 
 RECENT = 3  # owner_said를 찾는 최근 집주인 메시지 수(설계 4절)
-PERSPECTIVES = ("kr_econ", "world_econ", "ai", "android")
+PERSPECTIVES = ("kr_econ", "world_econ", "ai", "android", "real_estate")
 SOURCE_ID = re.compile(r"[a-z0-9_]{2,40}")
 MAX_CHANGES = 20
 

@@ -398,7 +398,7 @@ class Pipeline:
                           "title": issue.title_ko or issue.anchor_title, "summary": ((rep and rep.summary) or "")[:200],
                           "outlets": issue.outlet_count, "score": value})
         prompt = json.dumps({
-            "task": ("여러 관점에서 뽑힌 뉴스 이슈들을 한 목록으로 보고, 지금 이 시점 한국 가족(경제·AI·안드로이드에 관심)에게의 "
+            "task": ("여러 관점에서 뽑힌 뉴스 이슈들을 한 목록으로 보고, 지금 이 시점 한국 가족(경제·부동산·AI·안드로이드에 관심)에게의 "
                      "'임팩트'를 1~100점으로 매겨라. 관점이 달라도 같은 사건이면 덜 중요한 쪽의 same_as에 다른 쪽 id를 적어라."),
             "items": items,
             "reply_shape": {"ranking": [{"id": "이슈 id", "impact": "1~100", "same_as": "같은 사건인 다른 이슈 id 또는 null"}]},

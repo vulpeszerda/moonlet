@@ -26,7 +26,7 @@ from ..registry import UiContext, UiError, ui_action, ui_screen
 KST = timezone(timedelta(hours=9))
 BIG = 5  # 큰 카드 수(관점 안 1~5위)
 # 칩 글은 짧게 — 다섯 칩이 360dp 한 줄에 들어가게(UX-272). 카드의 관점 줄은 구성 파일의 이름(국내경제 등) 그대로.
-CHIP_LABELS = {"kr_econ": "국내", "world_econ": "해외", "ai": "AI", "android": "안드로이드"}
+CHIP_LABELS = {"kr_econ": "국내", "world_econ": "해외", "ai": "AI", "android": "안드로이드", "real_estate": "부동산"}
 MIN_RENDERER = 21  # sheet·disclosure(12) · copy(5) · key(21)
 ARTICLE_RENDERER = 33  # 기사 상세 앱 화면(news/article) · 명령 share · 속성 seen(② PR-3·4)
 ARTICLE_ROUTE = "news/article"

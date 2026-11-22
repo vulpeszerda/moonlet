@@ -26,7 +26,7 @@ _TOOLS = [
                        "sources.<출처 id>.enabled(켜짐 true/false) · sources.<출처 id>.trust(신뢰도 -0.5~0.5) · "
                        "sources.<출처 id>.perspective(관점) · sources.<출처 id>.url(주소) · "
                        "sources.<새 출처 id>(새 출처 더하기: 값 {name, perspective, url, trust?}, RSS 피드만). "
-                       "관점: kr_econ·world_econ·ai·android. 출처는 지우지 않고 enabled=false로 끈다.",
+                       "관점: kr_econ·world_econ·ai·android·real_estate(부동산). 출처는 지우지 않고 enabled=false로 끈다.",
         "inputSchema": {
             "type": "object",
             "properties": {
