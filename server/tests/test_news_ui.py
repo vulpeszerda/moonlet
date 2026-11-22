@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 
 from moonlet_server.models import User
-from moonlet_server.news import config as news_config
 from moonlet_server.news import feed as news_feed
 from moonlet_server.news.models import NewsIssue, NewsRun, NewsRunItem, NewsSaved, NewsUserIssue, NewsUserPrefs
 
@@ -287,14 +286,10 @@ def test_chip_counts_follow_run_and_reads(env):
     labels = lambda page: [o["label"] for o in next(n for n in page["body"] if n and n.get("type") == "chips")["options"]]  # noqa: E731
     first = _cards(_screen(client, owner))[0]["key"].removeprefix("news-")
     _act(client, owner, "read", issue=int(first))  # 해외 1위를 읽으면 해외·전체가 1 준다
-    assert labels(_screen(client, owner)) == ["전체 7", "국내 2", "해외 1", "AI 2", "안드로이드 2"]
+    assert labels(_screen(client, owner)) == ["전체 7", "국내 2", "해외 1", "AI 2", "안드로이드 2", "부동산"]
     # 회차 고르기로 빈 지난 회차를 보면 숫자가 없다(0이면 안 붙는다)
-    assert labels(_screen(client, owner, run=str(data["older"]))) == ["전체", "국내", "해외", "AI", "안드로이드"]
-    # 99+ · 구성에 새 관점을 넣으면 코드 수정 없이 그 칩에도 숫자
-    settings = client.app.state.settings
-    cfg = news_config.load_config(news_config.config_path(settings))
-    cfg["perspectives"]["real_estate"] = {"label": "부동산", "weight": 1.0}
-    news_config.save_config(news_config.config_path(settings), cfg)
+    assert labels(_screen(client, owner, run=str(data["older"]))) == ["전체", "국내", "해외", "AI", "안드로이드", "부동산"]
+    # 99+ — 부동산(LEADER-999) 칩에도 숫자
     _add_run(db, uid, [("real_estate", "new", 1, None, False)] * 120)
     assert labels(_screen(client, owner))[0] == "전체 99+" and labels(_screen(client, owner))[-1] == "부동산 99+"
 
