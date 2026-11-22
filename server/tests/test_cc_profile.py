@@ -82,7 +82,8 @@ def _snapshot(cfg, tmp: Path, monkeypatch) -> tuple[dict, list[str]]:  # noqa: F
     refused = {}
     for name, scope, tools in (("tf_bash", "tf_module", ("Read", "Bash")), ("tf_nova_tool", "tf_module", nova_tools),
                                ("tf_tf_tool", "tf_module", ("Read", runner.TF_TOOLS[0])),
-                               ("nova_tf_tool", "nova", ("Read", runner.TF_TOOLS[0])), ("nova_empty", "nova", ())):
+                               ("nova_tf_tool", "nova", ("Read", runner.TF_TOOLS[0]))):
+        # 빈 도구(nova_empty)는 #772부터 받는다 — test_cc_nova_tf.py의 도구 없는 하네스 시험이 본다
         try:
             e._check_harness(_harness(home, tools), scope)
             refused[name] = None
