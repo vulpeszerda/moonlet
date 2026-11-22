@@ -33,14 +33,17 @@ class SeenTest {
             }
         }
         try {
+            // seen의 delay는 장면의 프레임 시각이 아니라 실제 시간으로 흐른다 — 실제로 기다린다
             var t = 0L
-            fun advance(ms: Long) = repeat((ms / 16).toInt()) { scene.render(t); t += 16_000_000L }
-            advance(600)
+            fun frames() = repeat(5) { scene.render(t); t += 16_000_000L }
+            frames()
             assertEquals(emptyList(), seen, "1초가 안 됐다")
-            advance(600)
-            assertEquals(listOf("1"), seen, "1초 넘게 보인 첫 카드만")
-            advance(2000)
-            assertEquals(listOf("1"), seen, "한 번만 알린다")
+            Thread.sleep(1_500)
+            frames()
+            assertEquals(listOf("1"), synchronized(seen) { seen.toList() }, "1초 넘게 보인 첫 카드만")
+            Thread.sleep(1_200)
+            frames()
+            assertEquals(listOf("1"), synchronized(seen) { seen.toList() }, "한 번만 알린다")
         } finally {
             scene.close()
         }

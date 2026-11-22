@@ -8,7 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitView
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
-import platform.CoreGraphics.CGRectZero
+import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLRequest
 import platform.UIKit.UIScrollView
@@ -40,7 +40,7 @@ private object IosArticleWeb : ArticleWeb {
         val watch = remember { ScrollWatch { scrolled(it) } }
         UIKitView(
             factory = {
-                WKWebView(frame = CGRectZero.readValue(), configuration = WKWebViewConfiguration()).apply {
+                WKWebView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0), configuration = WKWebViewConfiguration()).apply {
                     scrollView.delegate = watch
                     NSURL.URLWithString(url)?.let { loadRequest(NSURLRequest.requestWithURL(it)) }
                 }

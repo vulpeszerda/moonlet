@@ -5,6 +5,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.uikit.LocalUIViewController
 import platform.Foundation.NSURL
 import platform.UIKit.UIActivityViewController
+import platform.UIKit.popoverPresentationController
 
 /** iOS: 시스템 공유 시트(UIActivityViewController). iPad는 팝오버라 앱 화면을 기준 뷰로 준다. */
 @Composable

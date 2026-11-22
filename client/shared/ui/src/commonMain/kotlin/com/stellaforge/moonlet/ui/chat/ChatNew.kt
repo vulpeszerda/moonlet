@@ -215,7 +215,7 @@ internal class ChatNewState(
         private set
 
     /** 기기 기억에서 이 화면 글을 찾는 이름 — 소속(tf 모듈 대화 등)마다 따로, 그리핀 메뉴는 "". */
-    private val draftKey = params.filterKeys { it in SCOPE_PARAMS }.toSortedMap().values.joinToString("-")
+    private val draftKey = params.filterKeys { it in SCOPE_PARAMS }.entries.sortedBy { it.key }.joinToString("-") { it.value }
 
     private var typed by mutableStateOf(cache?.newDraft(draftKey).orEmpty().let { TextFieldValue(it, TextRange(it.length)) })
 
