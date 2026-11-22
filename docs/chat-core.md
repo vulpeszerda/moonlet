@@ -153,12 +153,12 @@ flowchart LR
 | 칸 | 그리핀 | tf_module | nova |
 |---|---|---|---|
 | 맥락 층(공통 → 집주인 공통 → 프로필 → 사용자) | `common.md` → `<worker>/common.md` → `worker/context.md` → 사용자 `context.md` | `common.md` → `<worker>/common.md` → 하네스 프롬프트 | `common.md` → `<worker>/common.md` → 하네스 프롬프트(팩) + tf 도구를 실었으면 `tf_rules.md` |
-| `mcp` · `user_mcp` | `moonlet`·`moonlet_tf` · 사용자 MCP·레포 `.mcp.json`도 | 없음 | `moonlet_nova`·`moonlet_tf`(각각 그 도구를 실었을 때만) |
+| `mcp` · `user_mcp` | `moonlet`·`moonlet_tf` · 사용자 MCP·레포 `.mcp.json`도 | 없음 | `moonlet_nova`·`moonlet_tf`·`moonlet_news`(각각 그 도구를 실었을 때만) |
 | `skills` | 엔진 그리핀 스킬 + 사용자 skills·plugins | 없음 | 없음 |
-| `tools` · `tool_limit` | `ask_choice`·tf 다섯 미리 허락 · 한도 없음(승인 카드·훅) | 하네스 · `Read`·`Glob`·`Grep` | 하네스 · 읽기 셋 + 노바 읽기 도구 (+ `NOVA_TF_TARGETS` 대상만 tf 다섯 — `limit(scope, target)`) |
+| `tools` · `tool_limit` | `ask_choice`·tf 다섯 미리 허락 · 한도 없음(승인 카드·훅) | 하네스 · `Read`·`Glob`·`Grep` | 하네스 · 읽기 셋 + 노바 읽기 도구 (+ `NOVA_TF_TARGETS` 대상만 tf 다섯, `NOVA_NEWS_TARGETS`(`news`)만 구성 쓰기 — `limit(scope, target)`) |
 | `permission` | `acceptEdits` | `dontAsk` | `dontAsk` |
 | `backends` · 모델·노력 · `switchable` | 엔진 모든 백엔드 · CLI 기본 · 바꿈 | claude · 하네스 모델 · 안 바꿈 | claude·codex·grok·kimi·opencode(아래 표, #733) · 세션에 고른 값(없으면 claude는 하네스 기본 `claude-sonnet-5`, 다른 백엔드는 CLI 기본) · 바꿈(LEADER-934) |
-| `isolated` · `env` | 아님 · 엔진 창구 7개 | 격리(MOONLET_CC_*·TF_* 뺌) · 없음 | 격리 · tf 도구를 실은 턴만 `MCP_ENV` 넷 |
+| `isolated` · `env` | 아님 · 엔진 창구 7개 | 격리(MOONLET_CC_*·TF_* 뺌) · 없음 | 격리 · 창구 도구(tf·구성 쓰기)를 실은 턴만 `MCP_ENV` 넷 |
 
 ### 노바 백엔드 표(LEADER-934, UX-251 4절)
 
@@ -323,3 +323,7 @@ flowchart LR
   엔진이 (nova, `admin.cc`)에만 허락한다(`profile.NOVA_TF_TARGETS`, `_check_harness(h, scope, target)`·`/v1/hook/tf`의 `profile.tf_allowed`).
   하네스의 `model`은 기본값이다: 노바 프로필은 `switchable`이라 엔진이 세션 열의 모델·노력을 쓰고, `_send_scoped`가 하네스 모델로 덮지 않는다.
   tf 모듈 대화는 모델을 바꿀 수 없다(엔진 `set_options`가 거절).
+- 브리핑 ③ PR-6(설계 AR-52 4절): 두 번째 쓰기 도구 — 브리핑 구성 쓰기 `mcp__moonlet_news__update_config`(`ccengine/news_mcp.py` → 훅 `/v1/hook/news`, `ccengine/newsconf.py`).
+  엔진은 (nova, 정확히 `news`)에만 허락한다(`profile.NOVA_NEWS_TARGETS`·`news_allowed`). `news`는 `NOVA_TF_TARGETS`에도 들어 tf 창구 다섯을 함께 싣는다.
+  훅 검사: 세션이 (nova, `news`)인가 → `owner_said`가 그 세션 최근 `user` 이벤트 3개 안에 실제로 있나(한 글자 말은 메시지 전체일 때만) → 칸·값이 `newsconf` 범위 안인가.
+  통과하면 `<news_dir>/config.json`(운영 `~/srv/moonlet/data/news`, 엔진 설정 `news_dir`)을 원자적으로 바꿔 쓰고 `config-log.jsonl`에 한 줄. 서버는 집주인일 때만 이 팩을 싣는다.

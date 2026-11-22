@@ -71,6 +71,8 @@ class EngineConfig:
     codex_models: Path = HOME / ".codex/models_cache.json"
     # grok·Codex·OpenCode·Kimi가 쓰면 턴을 끊는 moonlet tf 상태 폴더(UP-193 B — tf 지시가 그리핀 창구의 집주인 확인(owner_said)을 건너뛰고 나가지 않게, LEADER-753·769)
     tf_state_dir: Path = HOME / "workspace/moonlet/.taskforce"
+    # 브리핑 구성 폴더(config.json·config-log.jsonl, 설계 AR-52 4절) — 서버 news/config.config_path와 같은 곳. 노바 구성 쓰기 훅만 쓴다
+    news_dir: Path = HOME / "srv/moonlet/data/news"
     # OpenCode 세션(UP-197, DV-470). npm 전역 설치(opencode-ai). 모델·키는 OpenRouter 채팅 것을 같이 쓴다.
     opencode_bin: str = "/opt/homebrew/bin/opencode"
     # Kimi Code 세션(DV-654). npm 전역 설치(@moonshot-ai/kimi-code) — Codex처럼 node도 절대 경로로. 로그인·모델 별칭은 ~/.kimi-code.
@@ -104,6 +106,7 @@ class EngineConfig:
         c.opencode_bin = os.environ.get("MOONLET_CC_OPENCODE_BIN") or c.opencode_bin
         c.kimi_bin = os.environ.get("MOONLET_CC_KIMI_BIN") or c.kimi_bin
         c.kimi_config = _path("MOONLET_CC_KIMI_CONFIG", c.kimi_config)
+        c.news_dir = _path("MOONLET_CC_NEWS_DIR", c.news_dir)
         return c
 
     @property

@@ -124,7 +124,7 @@ NO_HARNESS = "모듈 설정을 받지 못해 답하지 못했어요. 다시 보�
 def mcp_servers(names: tuple[str, ...] = profile.PROFILES[profile.GRIFFIN].mcp) -> dict[str, dict]:
     """엔진 MCP 서버(기본 = 그리핀 프로필의 둘: 승인·선택지 `moonlet`와 tf 창구 `moonlet_tf`). claude는 `--mcp-config` 파일로,
     grok·Codex·OpenCode는 각자 설정 꼴로 받는다(DV-618 — 모든 에이전트 세션이 같은 도구를 쓴다)."""
-    mods = {"moonlet": "permission_mcp", "moonlet_tf": "tf_mcp"}
+    mods = {"moonlet": "permission_mcp", "moonlet_tf": "tf_mcp", "moonlet_news": "news_mcp"}
     return {name: {"command": sys.executable, "args": ["-m", f"moonlet_server.ccengine.{mods[name]}"], "env": {"PYTHONPATH": str(SERVER_DIR)}}
             for name in names}
 
@@ -234,6 +234,7 @@ class Engine:
         self.mcp_file = cfg.data_dir / "mcp.json"
         self.tf_mcp_file = cfg.data_dir / "tf_mcp.json"  # moonlet_tf 서버(AR-32, LEADER-484) — 승인 서버와 따로
         self.nova_mcp_file = cfg.data_dir / "nova_mcp.json"  # moonlet_nova 서버(노바 읽기 도구, LEADER-889) — nova 소속 대화에만
+        self.news_mcp_file = cfg.data_dir / "news_mcp.json"  # moonlet_news 서버(브리핑 구성 쓰기, AR-52 4절) — 노바 브리핑 홈에만
         self.tf = TfDesk(self)
         self.files = filestore.FileStore(cfg.data_dir)  # 올린·맡긴·보낸 파일 폴더(#574 4단계)
         self._spawned: collections.deque[float] = collections.deque()
@@ -257,11 +258,10 @@ class Engine:
                     {"type": "command", "command": f"PYTHONPATH={pp} {py} -m moonlet_server.ccengine.hook stop", "timeout": 10},
                 ]}]},
         }
-        servers = self.engine_servers(("moonlet", "moonlet_tf", NOVA_SERVER))
+        servers = self.engine_servers(("moonlet", "moonlet_tf", NOVA_SERVER, "moonlet_news"))
         self.settings_file.write_text(json.dumps(settings, ensure_ascii=False, indent=1))
-        self.mcp_file.write_text(json.dumps({"mcpServers": {"moonlet": servers["moonlet"]}}, ensure_ascii=False, indent=1))
-        self.tf_mcp_file.write_text(json.dumps({"mcpServers": {"moonlet_tf": servers["moonlet_tf"]}}, ensure_ascii=False, indent=1))
-        self.nova_mcp_file.write_text(json.dumps({"mcpServers": {NOVA_SERVER: servers[NOVA_SERVER]}}, ensure_ascii=False, indent=1))
+        for name in servers:
+            self._mcp_file(name).write_text(json.dumps({"mcpServers": {name: servers[name]}}, ensure_ascii=False, indent=1))
         for sid in self.store.recover():
             self.emit(sid, None, "notice", {"text": "엔진이 다시 시작돼 이 턴이 끊겼어요. 다음 메시지를 보내면 이어서 해요."})
         self._scheduler = self.loop.create_task(self._schedule_loop())
@@ -537,7 +537,8 @@ class Engine:
 
     def _check_harness(self, h: dict | None, scope: str, target: str = "") -> dict:
         """서버가 준 하네스를 그 소속·대상 프로필의 한도로 검사한다: 도구는 profile.limit 안(tf_module = READ_TOOLS,
-        nova = READ_TOOLS + 노바 읽기 도구 NOVA_TOOLS, 그리고 노바 tf 대상(NOVA_TF_TARGETS — admin.cc)만 tf 도구 TF_TOOLS),
+        nova = READ_TOOLS + 노바 읽기 도구 NOVA_TOOLS, 그리고 노바 tf 대상(NOVA_TF_TARGETS — admin.cc·news)만 tf 도구 TF_TOOLS,
+        노바 브리핑 홈(NOVA_NEWS_TARGETS — 정확히 news)만 구성 쓰기 NEWS_TOOLS),
         실행 위치는 있는 절대 경로 폴더(배포 클론 밖)."""
         if not h:
             raise EngineError("no_harness", "이 대화는 하네스를 함께 보내야 해요", 400)
@@ -1263,7 +1264,8 @@ class Engine:
 
     def _mcp_file(self, server: str) -> Path:
         """엔진 MCP 서버 하나의 `--mcp-config` 파일(start()가 쓴다)."""
-        return {"moonlet": self.mcp_file, "moonlet_tf": self.tf_mcp_file, NOVA_SERVER: self.nova_mcp_file}[server]
+        return {"moonlet": self.mcp_file, "moonlet_tf": self.tf_mcp_file, NOVA_SERVER: self.nova_mcp_file,
+                "moonlet_news": self.news_mcp_file}[server]
 
     async def _drive(self, turn: Turn, prompt: str, resume: bool, may_retry: bool) -> str:
         sid = turn.session_id

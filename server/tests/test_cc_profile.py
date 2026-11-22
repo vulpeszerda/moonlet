@@ -206,7 +206,7 @@ def test_profile_table():
     assert (t.mcp, t.tool_limit, t.permission, t.backends, t.isolated, t.env) == ((), runner.READ_TOOLS, "dontAsk", ("claude",), True, ())
     # 노바(LEADER-934): tf 서버·창구 env는 칸에 있되 tf 도구를 실은 턴(그리핀 팩)에만 붙는다. 모델·노력은 대화에서 고른다
     assert (n.mcp, n.tool_limit, n.isolated, n.env, n.switchable, n.backends) == (
-        ("moonlet_nova", "moonlet_tf"), runner.READ_TOOLS + runner.NOVA_TOOLS, True, runner.MCP_ENV, True,
+        ("moonlet_nova", "moonlet_tf", "moonlet_news"), runner.READ_TOOLS + runner.NOVA_TOOLS, True, runner.MCP_ENV, True,
         ("claude", "codex", "grok", "kimi", "opencode"))  # 도구 제한을 실행 전에 지키는 꼴을 잰 것만(#733)
     assert not t.switchable
     assert profile.of("모르는 소속").tool_limit == runner.READ_TOOLS  # 모르는 소속도 읽기 전용
@@ -216,6 +216,12 @@ def test_profile_table():
     assert t.limit("tf_module", "admin.cc") == runner.READ_TOOLS
     assert [profile.tf_allowed(*x) for x in (("griffin", ""), (None, None), ("nova", "admin.cc"), ("nova", "home.photos"),
                                              ("tf_module", "moonlet:/DV"))] == [True, True, True, False, False]
+    # 브리핑 ③ PR-6: 브리핑 홈(news)은 tf 창구 + 구성 쓰기, 기사 토론은 그대로 읽기만
+    assert n.limit("nova", "news") == runner.READ_TOOLS + runner.NOVA_TOOLS + runner.TF_TOOLS + profile.NEWS_TOOLS
+    assert n.limit("nova", "news.article:1:u1") == runner.READ_TOOLS + runner.NOVA_TOOLS
+    assert [profile.news_allowed(*x) for x in (("nova", "news"), ("nova", "news.article:1:u1"), ("nova", "admin.cc"),
+                                               ("griffin", "news"), (None, None), ("tf_module", "news"))] == [
+        True, False, False, False, False, False]
 
 
 def test_env_names_per_profile(eng, repo, tmp_path, monkeypatch):  # noqa: F811
