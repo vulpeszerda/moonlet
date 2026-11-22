@@ -175,10 +175,18 @@ class MoonletCore(private val platform: PlatformServices) {
     /** 폰 하단 막대 숫자 뱃지(메뉴 키 → 수). 로그인·앞으로 올 때·화면을 옮길 때 새로 받는다(실시간 푸시는 없다). */
     val badges = MutableStateFlow<Map<String, Int>>(emptyMap())
 
+    /** 사이드바에만 붙이는 수(브리핑 안 읽은 새 소식 등, LEADER-1000). 폰 하단 막대는 쓰지 않는다. [badges]와 함께 받는다. */
+    val quietBadges = MutableStateFlow<Map<String, Int>>(emptyMap())
+
     fun refreshBadges() {
         // 옛 서버(엔드포인트 없음)나 네트워크 오류면 직전 값을 둔다 — 뱃지 때문에 화면이 깨지지 않게.
         // 받는 사이 로그인이 바뀌었으면 쓰지 않는다(#579).
-        launchForUser { session.forCurrentUser({ api.menuBadges() }) { badges.value = it.badges } }
+        launchForUser {
+            session.forCurrentUser({ api.menuBadges() }) {
+                badges.value = it.badges
+                quietBadges.value = it.quiet
+            }
+        }
     }
 
     /** 로그인한 사용자의 작업. 세션이 끝나면 함께 취소된다. 로그인하지 않았으면 돌리지 않는다. */
@@ -277,6 +285,7 @@ class MoonletCore(private val platform: PlatformServices) {
         userJob?.cancel()
         userJob = null
         badges.value = emptyMap()
+        quietBadges.value = emptyMap()
         realtime.stop()
         messages.clear()
         vpn.clear()

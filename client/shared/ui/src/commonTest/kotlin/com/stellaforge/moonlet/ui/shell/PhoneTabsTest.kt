@@ -100,6 +100,18 @@ class PhoneTabsTest {
     }
 
     @Test
+    fun quietCountsStayOffThePhoneAllTab() {
+        // LEADER-1000·UX-278: 브리핑 새 소식 수(quiet)는 사이드바에만 — '전체' 칸 합에 더하지 않는다. 칸 자기 수로는 쓴다(접힌 사이드바).
+        val quiet = mapOf("news" to 12, "tf" to 9)
+        val tabs = phoneTabs(me(home, chat, todo, vpn, tf), mapOf(Menu.VPN to 2), quiet)
+        assertEquals(listOf(0, 0, 0, 9, 2), tabs.map { it.badge })  // TF는 badges가 없어 quiet 9 · 전체 = VPN 2만(브리핑 12 안 더함)
+        assertEquals(12, sidebarCount("news", emptyMap(), quiet))
+        assertEquals(5, sidebarCount("tf", mapOf("tf" to 5), quiet))  // badges가 먼저
+        assertEquals(0, sidebarCount(Menu.VPN, emptyMap(), quiet))
+        assertEquals(listOf("human", "human", "accent", "accent"), listOf("tf", Menu.GRIFFIN, "news", Menu.CHECKLIST).map(::countTone))
+    }
+
+    @Test
     fun oldServerWithoutPinsKeepsHomeAndAll() {
         val old = me(Menu(Menu.HOME, "홈", "main", 0), Menu(Menu.MESSAGES, "메시지", "main", 5))
         assertEquals(listOf("홈", "전체"), phoneTabs(old).map { it.label })

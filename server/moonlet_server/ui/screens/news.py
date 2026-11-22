@@ -240,6 +240,10 @@ def _menu_sheet(ctx: UiContext) -> dict:
     return sheet("브리핑", card(icon_item("저장한 기사", "favorite", f"{n}개", navigate("news/saved"), more=True), padding="none"))
 
 
+def _with_count(label: str, n: int) -> str:
+    return f"{label} {news_feed.count_label(n)}" if n else label
+
+
 def _perspective(ctx: UiContext, cfg: dict) -> str:
     p = ctx.params.get("p", "all")
     return p if p in cfg["perspectives"] else "all"
@@ -290,7 +294,10 @@ def news(ctx: UiContext) -> dict:
         text(f"{data['notice']} · 지난 회차를 보여 드려요", style="body_small", color="text_muted"),
         spacing="xs", align="center",
     )
-    options = [("all", "전체")] + [(k, CHIP_LABELS.get(k, labels[k])) for k in cfg["perspectives"]]
+    # 칩 글자 끝에 보이는 회차의 안 읽은 새 소식 수(0이면 없음, LEADER-1000·UX-278)
+    fresh = news_feed.new_counts(_db(ctx), ctx.user.id, run["id"])
+    options = [("all", _with_count("전체", sum(fresh.values())))] + [
+        (k, _with_count(CHIP_LABELS.get(k, labels[k]), fresh.get(k, 0))) for k in cfg["perspectives"]]
     filt = chips("p", options, p, action=call("filter"))
     all_view = p == "all"
     detail = ctx.client_version >= ARTICLE_RENDERER

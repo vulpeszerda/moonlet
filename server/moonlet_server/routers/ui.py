@@ -165,12 +165,18 @@ def get_screen(
 
 @router.get("/badges")
 def get_badges(user: CurrentUser, session: SessionDep, request: Request) -> dict:
-    """폰 하단 막대 숫자 뱃지: {"badges": {메뉴 키: 수}}. 0인 메뉴는 없다.
+    """메뉴 숫자 뱃지: {"badges": {메뉴 키: 수}, "quiet": {메뉴 키: 수}}. 0인 메뉴는 없다. badges는 폰 하단 막대·사이드바, quiet는 사이드바만.
 
     메뉴 키로 주므로 다른 메뉴에 뱃지를 더할 때 서버(home.menu_counts)만 고치면 된다. 앱은 화면을 옮기거나 앞으로 올 때 다시 부른다.
     """
     ctx = UiContext(user=user, session=session, route="home", params={}, app=request.app)
-    return {"badges": home_screen.menu_counts(ctx, granted_keys(user))}
+    granted = granted_keys(user)
+    out = {"badges": home_screen.menu_counts(ctx, granted)}
+    # quiet: 데스크톱 사이드바(와 '전체' 줄)에만 붙이고 폰 하단 막대 '전체' 합에는 더하지 않는 수 — 브리핑 새 소식(LEADER-1000).
+    # 0뿐이면 칸을 뺀다. 옛 앱은 모르는 칸을 무시한다.
+    if quiet := home_screen.quiet_counts(ctx, granted):
+        out["quiet"] = quiet
+    return out
 
 
 @router.post("/action")
