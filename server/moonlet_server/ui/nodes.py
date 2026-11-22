@@ -354,8 +354,11 @@ def button(label: str, action: Command | list[Command], variant: str | None = No
     return _node("button", label=label, action=action, variant=variant, icon=icon_path(icon) if icon else None, enabled=enabled, **mod)
 
 
-def icon_button(name: str, action: Command | list[Command], description: str | None = None, color: str | None = None, **mod: Any) -> Node:
-    return _node("icon_button", path=icon_path(name), action=action, description=description, color=color, **mod)
+def icon_button(name: str, action: Command | list[Command], description: str | None = None, color: str | None = None,
+                glyph: str | None = None, **mod: Any) -> Node:
+    """glyph(렌더러 34 — compat.GLYPH_RENDERER): 앱이 아는 문양 이름("nova"). 아는 앱은 그 문양을 물들이지 않고 그리고(color 무시),
+    모르는 앱은 path(name 아이콘)를 그린다."""
+    return _node("icon_button", path=icon_path(name), action=action, description=description, color=color, glyph=glyph, **mod)
 
 
 def text_field(

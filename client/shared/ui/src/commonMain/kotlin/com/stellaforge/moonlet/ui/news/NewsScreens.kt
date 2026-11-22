@@ -70,6 +70,7 @@ import com.stellaforge.moonlet.ui.chat.ChatNewScreen
 import com.stellaforge.moonlet.ui.chat.ChatNewState
 import com.stellaforge.moonlet.ui.chat.ChatSession
 import com.stellaforge.moonlet.ui.chat.ChatSessionScreen
+import com.stellaforge.moonlet.ui.chat.chatNative
 import com.stellaforge.moonlet.ui.chat.chatRoute
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
@@ -127,8 +128,12 @@ import kotlinx.serialization.json.JsonPrimitive
 /** 기사 상세 route(서버 ui/screens/news.py ARTICLE_ROUTE). */
 internal const val NEWS_ARTICLE_ROUTE = "news/article"
 
-/** 브리핑 메뉴 스택에 등록하는 앱 화면(#582). 피드·저장한 기사는 SDUI 그대로다. */
-internal val NewsScreens = NativeScreens { route, _ -> if (route == NEWS_ARTICLE_ROUTE) ArticleKind else null }
+/**
+ * 브리핑 메뉴 스택에 등록하는 앱 화면(#582). 피드·저장한 기사는 SDUI 그대로다.
+ * 대화 화면(chat/new·chat/session·이전 대화 목록)도 그리핀·tf 스택과 같은 앱 화면으로 연다 — 브리핑 홈 앱 바 [노바](렌더러 34, ③ PR-5)가
+ * 이 스택에 `chat/new?scope=nova&target=news`를 쌓고, 뒤로 가면 브리핑으로 돌아온다. 브리핑 route는 [chatNative]가 null이라 그대로 SDUI다.
+ */
+internal val NewsScreens = NativeScreens { route, params -> if (route == NEWS_ARTICLE_ROUTE) ArticleKind else chatNative(route, params) }
 
 private object ArticleKind : NativeKind {
     override fun create(host: NativeHost): NativeScreen = ArticleScreen(host)

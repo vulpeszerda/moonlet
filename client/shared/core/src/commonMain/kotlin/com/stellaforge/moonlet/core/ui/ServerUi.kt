@@ -78,8 +78,11 @@ import kotlinx.serialization.json.JsonObject
  * 33: 브리핑 기사 상세 앱 화면(news/article — 웹뷰 + 노바 바텀시트, LEADER-987 ② · UX-273, ui/news) · 공통 속성 seen(1초 넘게 보인 노드를
  *     모아 화면을 떠날 때 그 화면 액션 seen {ids}로 한 번) · 명령 share(기기 공유 시트, 없으면 링크 복사 + 알림). 서버는 이 버전부터
  *     브리핑 카드를 상세로 보내고 공유 자리를 share로 둔다. 32 이하 앱은 브라우저 + 읽음, 링크 복사 그대로.
+ * 34: icon_button glyph(앱이 아는 문양 이름 — "nova"면 노바 문양을 물들이지 않고 24dp로, color 무시. 모르는 이름이면 path) ·
+ *     브리핑 메뉴 스택이 대화 화면(chat/new 등)을 앱 화면으로 연다(LEADER-987 ③ PR-5, UX-274). 서버는 이 버전부터 브리핑 홈 앱 바에
+ *     [노바](glyph="nova")를 싣는다. 33 이하 앱에는 버튼을 보내지 않는다.
  */
-const val UI_RENDERER_VERSION = 33
+const val UI_RENDERER_VERSION = 34
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

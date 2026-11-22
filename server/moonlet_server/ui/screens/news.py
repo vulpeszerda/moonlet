@@ -20,6 +20,7 @@ from ..nodes import (
     avatar, badge, box, button, call, card, chips, column, copy, disclosure, empty_state, icon, icon_button, icon_item, image, keyed,
     list_item, navigate, open_url, reload, row, screen, share, sheet, text, toast,
 )
+from ..compat import GLYPH_RENDERER
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
@@ -251,6 +252,14 @@ def _run_param(ctx: UiContext) -> int | None:
         return None
 
 
+def _nova_button(ctx: UiContext) -> list[dict]:
+    """앱 바 [노바] — [⋮] 바로 왼쪽(DS 노바 버튼, UP-255). 늘 새 대화 `chat/new?scope=nova&target=news`(③ PR-5, UX-274).
+    집주인만(노바 대화 길이 그리핀 권한 — 설계 1절)이고, 노바 문양을 그대로 그리는 렌더러 34 이상 앱에만(옛 앱엔 한 색 대체 그림을 보내지 않는다)."""
+    if not ctx.user.is_owner or ctx.client_version < GLYPH_RENDERER:
+        return []
+    return [icon_button("chat", navigate("chat/new", scope=nova_packs.NOVA, target=nova_packs.NEWS), description="노바에게 묻기", glyph="nova")]
+
+
 def _old_app() -> dict:
     return screen("브리핑", empty_state("newspaper", "앱을 업데이트하면 브리핑을 볼 수 있어요"), bg="bg_grouped")
 
@@ -264,7 +273,7 @@ def news(ctx: UiContext) -> dict:
     now = _now()
     p = _perspective(ctx, cfg)
     data = news_feed.build_feed(_db(ctx), ctx.user.id, cfg, _run_param(ctx))
-    actions = [icon_button("more_vert", _menu_sheet(ctx), description="메뉴")]
+    actions = [*_nova_button(ctx), icon_button("more_vert", _menu_sheet(ctx), description="메뉴")]
     run = data["run"]
     if run is None:
         return screen("브리핑", empty_state("newspaper", f"첫 브리핑은 {_next_slot(cfg, now)}에 나와요"), actions=actions, bg="bg_grouped")

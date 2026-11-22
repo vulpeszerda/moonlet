@@ -118,6 +118,8 @@ import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.MoonletChip
 import com.stellaforge.moonlet.ui.components.MoonletSwitch
 import com.stellaforge.moonlet.ui.components.TextPill
+import com.stellaforge.moonlet.ui.components.glyphNamed
+import androidx.compose.foundation.Image
 import com.stellaforge.moonlet.ui.theme.IconSize
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.LocalLinkUnderline
@@ -201,9 +203,12 @@ private fun UiNodeContent(node: JsonObject, scope: RenderScope, modifier: Modifi
         "button" -> UiButton(node, scope, modifier)
         "icon_button" -> {
             val press = rememberPress(scope)
+            // glyph(렌더러 34): 앱이 아는 문양(노바)은 물들이지 않고 그대로 24dp — 그리핀 NovaButton과 같은 모양(DS 노바 버튼). 모르는 이름이면 path
+            val glyph = glyphNamed(node.str("glyph"))
             IconButton(onClick = { press.click(node.commands("action")) }, modifier = modifier.common(node, scope)) {
                 val tint = uiColor(node.str("color")) ?: LocalContentColor.current
                 if (press.busy) CircularProgressIndicator(Modifier.size(20.dp), color = tint, strokeWidth = 2.dp)
+                else if (glyph != null) Image(glyph, contentDescription = node.str("description"), modifier = Modifier.size(24.dp))
                 else rememberPathIcon(node.str("path"))?.let { Icon(it, contentDescription = node.str("description"), tint = tint) }
             }
         }

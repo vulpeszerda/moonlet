@@ -40,16 +40,25 @@ def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
         if found is None or found[1] != ctx.user.id:
             raise UiError("노바가 없는 메뉴예요")
         return replace(p, menu=str(target), prompt=f"{p.prompt}\n\n{_article_context(ctx, found[0])}")
+    if p.menu == nova_packs.NEWS:
+        ui._owner_only(ctx)
+        if target != nova_packs.NEWS:  # `news:…` 같은 꼴은 받지 않는다 — 대상은 정확히 news(설계 4절, PR-6 쓰기 도구 경계)
+            raise UiError("노바가 없는 메뉴예요")
+        return replace(p, prompt=f"{p.prompt}\n\n{_news_context(ctx)}")
     if p.menu == view.LIST_ROUTE:
         ui._owner_only(ctx)
     return p
 
 
-def _article_context(ctx: UiContext, issue_id: int) -> str:
-    """기사 토론 맥락(설계 4절 — 기사 본문은 서버가 프롬프트에 넣는다. 같은 이슈 다른 기사는 ③ PR-5)."""
-    from .news import feed as news_feed
+def _news_cfg(ctx: UiContext) -> dict:
     from .news.config import config_path, load_config
-    a = news_feed.article(ctx.app.state.db, load_config(config_path(ctx.app.state.settings)), issue_id)
+    return load_config(config_path(ctx.app.state.settings))
+
+
+def _article_context(ctx: UiContext, issue_id: int) -> str:
+    """기사 토론 맥락(설계 4절 — 서버가 프롬프트에 넣는다): 이 기사(대표 기사 본문) + 같은 이슈 다른 기사 본문(최대 6개, 각 6천 자, ③ PR-5)."""
+    from .news import feed as news_feed
+    a = news_feed.article(ctx.app.state.db, _news_cfg(ctx), issue_id)
     if a is None:
         raise UiError("없는 기사예요")
     lines = ["## 기사", f"- 제목: {a['title']}"]
@@ -61,7 +70,31 @@ def _article_context(ctx: UiContext, issue_id: int) -> str:
             lines.append(f"- {label}: {a[key]}")
     if a["body"]:
         lines += ["", "### 본문(앞부분)", a["body"]]
+    if a["others"]:
+        lines += ["", "## 같은 소식의 다른 기사"]
+        for i, o in enumerate(a["others"], 1):
+            lines += ["", f"### {i}. {o['source']} — {o['title']}", f"- 주소: {o['url']}", o["body"]]
     return "\n".join(lines)
+
+
+def _news_context(ctx: UiContext) -> str:
+    """브리핑 구성 상의 맥락(설계 4절 — 서버가 프롬프트에 넣는다): 지금 구성(config.json) · 최근 3회차 요약 · 피드백 집계.
+    2만 토큰을 넘게 되면 읽기 도구로 옮긴다(설계 4절) — 지금은 구성 약 1만 자."""
+    import json
+    from .news import feed as news_feed
+    db = ctx.app.state.db
+
+    def dump(v) -> str:
+        return json.dumps(v, ensure_ascii=False, default=str)
+    runs = news_feed.run_summaries(db, 3)
+    return "\n".join([
+        "## 지금 구성(config.json)", dump(_news_cfg(ctx)), "",
+        "## 최근 회차(최근 순, 3회차) — perspectives: articles 받은 기사 · dropped_articles 묶지 못해 빠진 기사 · "
+        "passed 탈락선 통과 이슈 · kept 관점 상한 안에 남은 이슈 · shown 피드에 실린 수",
+        *([dump(r) for r in runs] or ["(아직 끝난 회차가 없어요)"]), "",
+        "## 피드백 집계(모든 사람, 지금까지) — 관점별 ♡ liked · 관심 없음 hidden · 지나침 skipped · 읽음 read, 출처 덜 보기 muted_sources(출처 → 사람 수)",
+        dump(news_feed.feedback_summary(db)),
+    ])
 
 
 def params(p: nova_packs.NovaPack) -> dict[str, str]:
