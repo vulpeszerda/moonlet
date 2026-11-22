@@ -212,7 +212,8 @@ def test_owner_home_is_today_and_family_and_all_is_every_menu(client):
     assert [n["title"] for n in nodes if n.get("type") == "section"] == ["작업", "미디어", "기기·연결", "관리", "앱"]
     # 맨 위 내 이름 줄 → 앱 '나' 화면, 그다음 묶음별 모든 메뉴(막대에서 빠진 알림·할 일도 여기서 연다 — UP-101)
     # 'AI 사용량'이 'Claude' 자리(UP-262). 'Claude'는 그 안 화면을 모르는 옛 앱(렌더러 27 이하 — 이 시험은 1)에만 남는다
-    keys = ["tf", "admin.cc", "messages", "checklist", "studio", "studio.private",
+    # '브리핑'(news, LEADER-987)은 미디어 묶음 끝
+    keys = ["tf", "admin.cc", "messages", "checklist", "studio", "studio.private", "news",
             "admin.remote", "vpn", "admin.usage", "admin.claude", "admin.secrets", "admin.members", "admin.roles"]
     assert _menu_keys(nodes) == ["me", *keys]
     # 데스크톱 사이드바는 /me의 메뉴 순서와 묶음 제목을 그대로 그린다 — '전체'와 같은 순서·묶음

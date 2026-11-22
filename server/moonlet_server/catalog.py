@@ -38,6 +38,8 @@ FEATURES: tuple[Feature, ...] = (
     Feature("vpn", "VPN", "device", 31, "open_in_new"),
     # AI 이미지(2단계부터 영상·쇼츠) 만들기 — 가족용 sfw 기록(tools.py, 설계 AR-19). 화면 ui/screens/studio.py.
     Feature("studio", "미디어 스튜디오", "media", 20, "image", pin=3),
+    # 하루 5회 임팩트 뉴스 피드(집주인 지시 LEADER-987, 설계 AR-52, 화면 UP-285 안 A). 화면 ui/screens/news.py. 막대 고정 없음.
+    Feature("news", "브리핑", "media", 22, "newspaper"),
     Feature("admin.members", "구성원", "admin", 42, "person"),
     Feature("admin.roles", "역할", "admin", 43, "star"),
 )
