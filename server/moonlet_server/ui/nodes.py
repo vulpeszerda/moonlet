@@ -32,6 +32,9 @@ composer style="card"·tools·menu·stop · image_picker upload(고르는 즉시
 화면이 24 이하 앱에는 같은 노드를 dock에 넣는다.
 렌더러 26: 화면 max_width(props로 — dp, 본문 줄을 이 폭까지만 쓰고 넓은 칸에서는 가운데에, LEADER-701). 폼 화면은 FORM_WIDTH를 준다.
 모르는 앱은 무시하고 지금처럼 칸 폭을 다 쓴다. 목록 화면은 주지 않는다(넓은 창 전폭, DV-655).
+렌더러 33(브리핑 ② PR-3·4, 설계 AR-52): 공통 속성 seen(글 — 노드가 1초 넘게 보이면 앱이 모아 두었다가 화면을 떠날 때 그 화면 액션
+`seen` {ids:[…]}으로 한 번 보낸다) · 명령 share(기기 공유 시트, 공유 시트가 없는 데스크톱·웹은 링크 복사 + 알림). 모르는 앱은 둘 다 무시하니
+화면은 ctx.client_version으로 공유 자리를 copy로 둔다.
 """
 
 from typing import Any
@@ -55,8 +58,9 @@ NODE_TYPES = frozenset(
 )
 # attached: 액션 결과로만 온다(렌더러 12 입력창이 한 파일을 맡긴 뒤 그 파일 자리에 id를 둔다).
 # search_hits: 액션 결과로만 온다(렌더러 16 화면 search action의 찾은 결과, DV-577).
+# article: 액션 결과로만 온다(렌더러 33 기사 상세 화면이 news/article 액션 article로 받는 기사 값).
 COMMAND_TYPES = frozenset({"call", "navigate", "back", "reload", "toast", "open_url", "open_menu", "copy", "render", "sheet", "attached",
-                           "search_hits"})
+                           "search_hits", "share", "article"})
 
 # ---- 토큰 이름(값은 앱 theme/에 있다. 렌더러 2용 숫자는 compat.py) ----
 SPACE = {"none": 0, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32}
@@ -444,6 +448,11 @@ def open_url(url: str) -> Command:
 def copy(text: str, message: str = "복사했어요") -> Command:
     """(렌더러 5) 글을 클립보드에 넣고 message를 짧게 띄운다."""
     return {"type": "copy", "text": text, "message": message}
+
+
+def share(url: str, title: str | None = None) -> Command:
+    """(렌더러 33) 기기 공유 시트로 url을 보낸다. 공유 시트가 없는 데스크톱·웹은 링크를 복사하고 "링크를 복사했어요"."""
+    return _node("share", url=url, title=title)
 
 
 def open_menu(key: str, route: str | None = None, **params) -> Command:

@@ -53,14 +53,40 @@ GRIFFIN_PROMPT = """너는 노바다. Moonlet 앱 그리핀 메뉴의 AI 도우�
 - 찾은 근거(맞은 글 조각)를 한 줄로 붙인다. 못 찾았으면 어떤 낱말로 찾았는지 말하고 다른 낱말을 제안해라.
 - 도구 결과에 없는 것은 짐작해 말하지 마라."""
 
+ARTICLE_PROMPT = """너는 노바다. Moonlet 앱 브리핑 메뉴의 AI 도우미다.
+집주인이 지금 읽고 있는 뉴스 기사 하나를 두고 함께 이야기한다. 아래 '기사'가 그 기사다(서버가 넣는다).
+
+답하는 법:
+- 한국어로 짧게. 결론 먼저.
+- 기사에 있는 것과 네가 아는 배경을 구분해 말한다. 기사에 없는 숫자·사실은 지어내지 마라.
+- 해외 기사는 한국(경제·산업·생활)에 무슨 뜻인지 한 줄 붙여 주면 좋다.
+- 도구는 없다. 다른 기사를 찾아 달라는 부탁에는 할 수 없다고 말해라."""
+
+# 기사 토론 대상 접두어(설계 AR-52 4절): 대상 `news.article:<이슈 번호>:u<사용자 번호>` — 사람마다 기사마다 대화 하나.
+ARTICLE = "news.article"
+
 PACKS: dict[str, NovaPack] = {p.menu: p for p in (
     NovaPack("admin.cc", "그리핀", GRIFFIN_PROMPT, NOVA_READ_TOOLS + TF_TOOLS, "그리핀 세션을 찾고, tf에 일을 맡기거나 소식을 읽어요"),
+    NovaPack(ARTICLE, "브리핑", ARTICLE_PROMPT, (), "이 기사에 대해 무엇이든 물어봐요"),
 )}
 NOTE = "tf에 보내거나 답하기 전엔 먼저 물어봐요"  # 새 대화 빈 화면 안내 두 번째 줄(UX-251)
 
 
 def pack(menu: str | None) -> NovaPack | None:
-    return PACKS.get(menu or "")
+    """대상 → 팩. `:`가 있으면 그 앞부분으로 찾는다(설계 4절 — `news.article:<기사>:u<사람>`)."""
+    return PACKS.get((menu or "").split(":", 1)[0])
+
+
+def article_target(issue_id: int, user_id: int) -> str:
+    return f"{ARTICLE}:{issue_id}:u{user_id}"
+
+
+def parse_article(target: str | None) -> tuple[int, int] | None:
+    """`news.article:<기사>:u<사람>` → (기사, 사람). 꼴이 틀리면 None."""
+    parts = (target or "").split(":")
+    if len(parts) != 3 or parts[0] != ARTICLE or not parts[1].isdigit() or not parts[2].startswith("u") or not parts[2][1:].isdigit():
+        return None
+    return int(parts[1]), int(parts[2][1:])
 
 
 def default_model(backend: str) -> str:
