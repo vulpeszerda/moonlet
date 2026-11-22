@@ -7,6 +7,16 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -597,22 +607,76 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
         )
         return
     }
-    FlowRow(modifier.common(node, scope), horizontalArrangement = horizontalArrangement(null, node.space("spacing") ?: 8f)) {
-        node.objects("options").forEach { option ->
-            val value = option.str("value") ?: return@forEach
+    val options = node.objects("options").mapNotNull { o -> o.str("value")?.let { it to (o.str("label") ?: it) } }
+    val arrangement = horizontalArrangement(null, node.space("spacing") ?: 8f)
+    fun pick(value: String, isSelected: Boolean) {
+        val next: JsonElement = if (multi) {
+            JsonArray((if (isSelected) selected - value else selected + value).map(::JsonPrimitive))
+        } else {
+            JsonPrimitive(value)
+        }
+        scope.onEdit(id, next)
+        scope.onCommands(node.commands("action"))
+    }
+    if (node.str("style") == "scroll") {
+        ScrollChipRow(options, selected, arrangement, modifier.common(node, scope), ::pick)
+        return
+    }
+    FlowRow(modifier.common(node, scope), horizontalArrangement = arrangement) {
+        options.forEach { (value, label) ->
+            val isSelected = value in selected
+            MoonletChip(selected = isSelected, onClick = { pick(value, isSelected) }, label = label)
+        }
+    }
+}
+
+/**
+ * chips style="scroll": 한 줄로 두고 넘친 칩은 옆으로 민다(집주인 결정 UP-289 안 B, UX-277).
+ * 줄은 본문 오른쪽 여백([Inset.PAGE]) 밖 화면 끝까지 이어지고, 끝까지 밀면 마지막 칩 뒤에 그 여백이 남는다.
+ * 밀어 볼 것이 남은 쪽 끝은 그리핀 입력창 도구 줄과 같은 [fadeEdges]로 흐리게. 고른 칩이 화면 밖이면 보이게 스크롤한다.
+ */
+@Composable
+private fun ScrollChipRow(
+    options: List<Pair<String, String>>,
+    selected: Set<String>,
+    arrangement: Arrangement.Horizontal,
+    modifier: Modifier,
+    onPick: (String, Boolean) -> Unit,
+) {
+    val state = rememberScrollState()
+    var viewport by remember { mutableIntStateOf(0) }
+    val spans = remember { mutableStateMapOf<String, IntRange>() }
+    val edge = with(LocalDensity.current) { Inset.PAGE.roundToPx() }
+    val chosen = selected.firstOrNull()
+    val span = chosen?.let { spans[it] }
+    LaunchedEffect(chosen, span, viewport) {
+        if (span == null || viewport == 0) return@LaunchedEffect
+        when {
+            span.last + edge > state.value + viewport -> state.scrollTo(span.last + edge - viewport)
+            span.first < state.value -> state.scrollTo(span.first)
+        }
+    }
+    Row(
+        modifier
+            .layout { m, c -> // 오른쪽 본문 여백만큼 넓혀 화면 끝까지
+                if (!c.hasBoundedWidth) return@layout m.measure(c).let { p -> layout(p.width, p.height) { p.place(0, 0) } }
+                val p = m.measure(c.copy(minWidth = c.minWidth + edge, maxWidth = c.maxWidth + edge))
+                layout(c.maxWidth, p.height) { p.place(0, 0) }
+            }
+            .onSizeChanged { viewport = it.width }
+            .fadeEdges(state.canScrollBackward, state.canScrollForward)
+            .horizontalScroll(state)
+            .padding(end = Inset.PAGE)
+            .testTag("chips-scroll"),
+        horizontalArrangement = arrangement,
+    ) {
+        options.forEach { (value, label) ->
             val isSelected = value in selected
             MoonletChip(
                 selected = isSelected,
-                onClick = {
-                    val next: JsonElement = if (multi) {
-                        JsonArray((if (isSelected) selected - value else selected + value).map(::JsonPrimitive))
-                    } else {
-                        JsonPrimitive(value)
-                    }
-                    scope.onEdit(id, next)
-                    scope.onCommands(node.commands("action"))
-                },
-                label = option.str("label") ?: value,
+                onClick = { onPick(value, isSelected) },
+                label = label,
+                modifier = Modifier.onPlaced { val x = it.positionInParent().x.toInt(); spans[value] = x..(x + it.size.width) },
             )
         }
     }

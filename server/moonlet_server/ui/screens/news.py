@@ -298,7 +298,8 @@ def news(ctx: UiContext) -> dict:
     fresh = news_feed.new_counts(_db(ctx), ctx.user.id, run["id"])
     options = [("all", _with_count("전체", sum(fresh.values())))] + [
         (k, _with_count(CHIP_LABELS.get(k, labels[k]), fresh.get(k, 0))) for k in cfg["perspectives"]]
-    filt = chips("p", options, p, action=call("filter"))
+    # 관점이 늘어도 한 줄, 넘친 칩은 옆으로 밀어 본다(집주인 결정 UP-289 안 B)
+    filt = chips("p", options, p, action=call("filter"), style="scroll")
     all_view = p == "all"
     detail = ctx.client_version >= ARTICLE_RENDERER
     items = [c for c in data["items"] if all_view or c["perspective"] == p]
