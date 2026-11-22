@@ -81,6 +81,8 @@ def build_feed(db, user_id: int, cfg: dict, run_id: int | None = None) -> dict:
         prefs = s.get(NewsUserPrefs, user_id)
         arts = _articles(s, ids)
     weights = (prefs.weights if prefs and prefs.weights else {})
+    # 관점 기본 가중치(구성 perspectives.<관점>.weight — 노바 구성 쓰기로 바꾼다, ③ PR-6) × 사람별 가중치
+    base = {k: float(v.get("weight", 1.0)) for k, v in cfg.get("perspectives", {}).items()}
     muted = set(prefs.muted_sources or []) if prefs else set()
     items, seen = [], []
     for item, issue in rows:
@@ -90,7 +92,8 @@ def build_feed(db, user_id: int, cfg: dict, run_id: int | None = None) -> dict:
         group = arts.get(issue.id, [])
         # 마지막 진전 뒤 지난 성공 회차 수(이번 회차 포함) - 1 → 진전한 회차는 감쇠 없음
         runs_since = len(ok_slots) - bisect_right(ok_slots, issue.last_progress_at - timedelta(minutes=30))
-        score = item.score * DECAY ** max(0, runs_since - 1) * float(weights.get(issue.perspective, 1.0))
+        score = (item.score * DECAY ** max(0, runs_since - 1) * base.get(issue.perspective, 1.0)
+                 * float(weights.get(issue.perspective, 1.0)))
         if st and st.skipped:
             score *= SKIP
         sources = {a.source for a in group if not a.signal_only}

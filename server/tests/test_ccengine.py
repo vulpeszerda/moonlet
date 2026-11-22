@@ -110,7 +110,7 @@ def cfg(tmp_path, monkeypatch):
     return EngineConfig(
         data_dir=tmp_path / "data/cc", token_file=tmp_path / "token", worktrees_dir=tmp_path / "worktrees",
         repo_root=tmp_path, forbidden_roots=[tmp_path / "srv"], claude_bin=f"{sys.executable} {FAKE}",
-        ask_timeout=10, ping_seconds=0.5,
+        ask_timeout=10, ping_seconds=0.5, news_dir=tmp_path / "data/news",  # 시험이 운영 브리핑 구성을 건드리지 않게
     )
 
 

@@ -14,6 +14,8 @@ NOVA = "nova"  # ccengine runner.NOVA와 같은 값
 NOVA_READ_TOOLS = tuple(f"mcp__moonlet_nova__{t}" for t in ("find_sessions", "read_session", "session_status", "list_schedules"))
 # 엔진 tf 창구 도구(ccengine/profile.TF_TOOLS와 같다 — test_nova가 맞댄다)
 TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer", "cancel"))
+# 엔진 브리핑 구성 쓰기 도구(ccengine/news_mcp.TOOLS와 같다 — test_nova가 맞댄다). 엔진은 대상 정확히 `news`에만 허락한다
+NEWS_TOOLS = ("mcp__moonlet_news__update_config",)
 MODEL = "claude-sonnet-5"  # 노바 기본 모델(Leader 결정, LEADER-889) — 대화에서 고르지 않았을 때
 BACKEND = "claude"  # 노바 기본 에이전트(새 대화 첫 칩)
 # 노바가 도는 에이전트 — 도구 제한을 실행 전에 지키는 꼴을 진짜 CLI로 잰 것만(docs/chat-core.md 노바 백엔드 표, LEADER-934·#733).
@@ -68,24 +70,28 @@ NEWS_PROMPT = """너는 노바다. Moonlet 앱 브리핑 메뉴의 AI 도우미�
 너는 집주인과 이 브리핑을 어떻게 꾸릴지(출처·관점별 점수 기준·가중치·회차 시각·제외 주제·탈락선·상한) 함께 정한다.
 아래 '지금 구성'·'최근 회차'·'피드백 집계'는 서버가 넣은 지금 상태다.
 
-지금은 구성을 바꿀 수 없다. 너는 바꿀 안을 초안으로 함께 짠다:
-- 무엇을(구성 칸 이름) · 지금 값 → 바꿀 값 · 왜(최근 회차·피드백 근거)를 짧은 목록으로 보인다.
-- 집주인이 "그렇게 해"라고 해도 지금은 반영할 길이 없다고 말하고, 정한 초안을 한 번 더 정리해 준다.
+구성을 바꾸는 순서(지켜라):
+1. 집주인 요청을 듣고 초안을 보인다: 무엇을(구성 칸) · 지금 값 → 바꿀 값 · 왜(최근 회차·피드백 근거)를 짧은 목록으로.
+2. 집주인이 확인하면("그렇게 해" 등) update_config를 부른다. changes에 칸과 새 값, owner_said에는 집주인이 확인한 말을 원문 그대로.
+   확인 말 없이 부르지 마라 — 엔진이 그 말이 최근 집주인 메시지에 실제로 있는지 맞대 보고 없으면 거절한다.
+3. 결과(바뀐 칸 전→후)를 짧게 알리고, 다음 회차부터 반영된다고 말한다. 거절되면 그 까닭을 그대로 전한다.
+구성 칸으로 안 되는 요청(새 기능·화면·코드 변경)은 tf 창구 send로 moonlet tf(Moonlet을 고치는 모듈 팀)에 개발 지시를 보낸다 —
+이것도 초안을 먼저 보이고 집주인이 확인한 말을 owner_said에 넣어야 나간다.
 
 답하는 법:
 - 한국어로 짧게. 결론 먼저.
 - 구성 칸은 사람 말로 풀어 쓴다(예: min_score → 탈락선). 출처는 이름으로 말한다.
-- 맥락에 없는 숫자·사실은 지어내지 마라. 모르면 모른다고 한다.
-- 도구는 없다."""
+- 맥락에 없는 숫자·사실은 지어내지 마라. 모르면 모른다고 한다."""
 
 # 기사 토론 대상 접두어(설계 AR-52 4절): 대상 `news.article:<이슈 번호>:u<사용자 번호>` — 사람마다 기사마다 대화 하나.
 ARTICLE = "news.article"
-# 브리핑 홈 노바 대상(설계 4절) — 구성 상의. 구성 쓰기 도구·tf 창구는 ③ PR-6(DV-1484)에서 연다 — 지금은 도구 없음.
+# 브리핑 홈 노바 대상(설계 4절) — 구성 상의와 구성 쓰기(NEWS_TOOLS) + tf 창구(③ PR-6). 엔진이 대상 정확히 `news`에만 허락하고,
+# 서버는 집주인일 때만 이 팩을 싣는다(nova.resolve — 브리핑 홈 노바는 집주인만).
 NEWS = "news"
 
 PACKS: dict[str, NovaPack] = {p.menu: p for p in (
     NovaPack("admin.cc", "그리핀", GRIFFIN_PROMPT, NOVA_READ_TOOLS + TF_TOOLS, "그리핀 세션을 찾고, tf에 일을 맡기거나 소식을 읽어요"),
-    NovaPack(NEWS, "브리핑", NEWS_PROMPT, (), "브리핑을 어떻게 꾸릴지 함께 정해요"),
+    NovaPack(NEWS, "브리핑", NEWS_PROMPT, NEWS_TOOLS + TF_TOOLS, "브리핑을 어떻게 꾸릴지 함께 정해요"),
     NovaPack(ARTICLE, "브리핑", ARTICLE_PROMPT, (), "이 기사에 대해 무엇이든 물어봐요"),
 )}
 NOTE = "tf에 보내거나 답하기 전엔 먼저 물어봐요"  # 새 대화 빈 화면 안내 두 번째 줄(UX-251)

@@ -35,6 +35,7 @@ def test_server_pack_names_the_same_read_tools_as_the_engine():
     assert nova_packs.TF_TOOLS == profile.TF_TOOLS
     assert nova_packs.pack("admin.cc").tools == nova_packs.NOVA_READ_TOOLS + nova_packs.TF_TOOLS
     assert set(profile.NOVA_TF_TARGETS) <= set(nova_packs.PACKS)
+    assert nova_packs.NEWS_TOOLS == profile.NEWS_TOOLS and set(profile.NOVA_NEWS_TARGETS) == {nova_packs.NEWS}
 
 
 def _nova(sid, title, status, ago, target="admin.cc", **kw):

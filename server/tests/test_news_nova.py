@@ -23,8 +23,11 @@ NOVA_BUTTON = {"type": "navigate", "route": "chat/new", "params": {"scope": "nov
 
 def test_two_packs_found_by_target_head():
     news = nova_packs.pack("news")
-    assert (news.menu, news.label, news.tools, news.greeting) == ("news", "브리핑", (), "브리핑을 어떻게 꾸릴지 함께 정해요")
-    assert "지금은 구성을 바꿀 수 없다" in news.prompt and "초안" in news.prompt
+    # ③ PR-6: 브리핑 홈 노바는 구성 쓰기 + tf 창구(엔진이 대상 정확히 news에만 허락)
+    assert (news.menu, news.label, news.tools, news.greeting) == (
+        "news", "브리핑", nova_packs.NEWS_TOOLS + nova_packs.TF_TOOLS, "브리핑을 어떻게 꾸릴지 함께 정해요")
+    assert "update_config" in news.prompt and "초안" in news.prompt and "owner_said" in news.prompt
+    assert nova_packs.pack("news.article:1:u1").tools == ()  # 기사 토론은 그대로 도구 없음
     assert nova_packs.pack("news.article:12:u3").menu == nova_packs.ARTICLE  # `:` 앞부분으로 — news 팩과 섞이지 않는다
     assert nova_packs.pack("news.articles") is None and nova_packs.pack("newsx") is None
     griffin = nova_packs.pack("admin.cc")  # 그리핀 팩 그대로
@@ -116,7 +119,7 @@ def test_news_pack_context_and_owner_only(env):
     assert d["greeting"]["note"].startswith("브리핑을 어떻게 꾸릴지 함께 정해요")
     h = _harness(client, owner, e, "news", "n1")
     p = h["prompt"]
-    assert h["tools"] == [] and p.startswith(nova_packs.NEWS_PROMPT)
+    assert h["tools"] == list(nova_packs.NEWS_TOOLS + nova_packs.TF_TOOLS) and p.startswith(nova_packs.NEWS_PROMPT)
     assert "## 지금 구성(config.json)" in p and "연합뉴스 경제" in p and '"min_score": 5.0' in p
     recent = p.split("## 최근 회차")[1].split("## 피드백 집계")[0]
     assert recent.count('"status"') == 3  # 최근 3회차(실패 회차 포함)
@@ -130,3 +133,8 @@ def test_news_pack_context_and_owner_only(env):
     client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
     family = login(client, FAMILY)
     assert client.get("/api/cc/new", params={"scope": "nova", "target": "news"}, headers=family).status_code == 403
+    # 가족은 쓰기 도구·tf 창구를 실은 하네스로 대화를 열지도 못한다(서버는 집주인일 때만 싣는다)
+    before = len(e.calls)
+    r = client.post("/api/cc/sessions", json={"text": "안녕", "cid": "f1", "backend": "claude", "scope": "nova", "target": "news"},
+                    headers=family)
+    assert r.status_code == 403 and len(e.calls) == before

@@ -314,6 +314,11 @@ def test_feed_per_person(db):
     with db.open() as s:
         base = s.scalar(select(NewsRunItem.score).where(NewsRunItem.issue_id == claude["issue_id"]).order_by(NewsRunItem.id.desc()))
     assert claude["score"] == pytest.approx(base * 0.85 * 0.5, abs=0.01)
+    # 관점 기본 가중치(구성 perspectives.ai.weight — 노바 구성 쓰기, ③ PR-6)도 곱한다: 기본 × 사람별
+    tuned = json.loads(json.dumps(cfg))
+    tuned["perspectives"]["ai"]["weight"] = 0.8
+    again = next(c for c in build_feed(db, uid, tuned)["items"] if c["issue_id"] == claude["issue_id"])
+    assert again["score"] == pytest.approx(base * 0.85 * 0.8 * 0.5, abs=0.01)
 
 
 def test_feed_empty_before_first_round(db):
