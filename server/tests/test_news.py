@@ -146,7 +146,8 @@ def owner_id(db) -> int:
 
 def test_new_tables_only(db):
     names = set(inspect(db.engine).get_table_names())
-    assert {"news_articles", "news_issues", "news_runs", "news_run_items", "news_user_issue", "news_user_prefs"} <= names
+    assert {"news_articles", "news_issues", "news_runs", "news_run_items", "news_user_issue", "news_user_prefs",
+            "news_saved"} <= names
 
 
 def test_round_end_to_end(db):

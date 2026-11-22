@@ -1,9 +1,10 @@
-"""브리핑 8단계 — 사람별 반영(설계 2절 8단계). 화면을 열 때 마지막 성공 스냅샷 위에서 계산한다. 화면은 PR-2가 붙인다.
+"""브리핑 8단계 — 사람별 반영(설계 2절 8단계). 화면을 열 때 성공 스냅샷 위에서 계산한다. 화면은 ui/screens/news.py(PR-2).
 
 - 읽음 제외: 읽은 판 이상이면 '이미 본 소식'으로 접는다. 새 진전(판이 오름)이면 '업데이트'로 다시 보인다.
 - 회차마다 감쇠 ×0.85(진전되면 다시 처음부터) · 지나침 ×0.4(②부터 기록) · 관점 가중치 곱 · 관심 없음 제외 ·
   덜 볼 출처만 다룬 이슈 ×0.5. 상위 최대 30개.
 - 마지막 회차가 실패했으면 머리 줄 "HH:00 회차를 못 만들었어요"(설계 3절, UP-284).
+- 회차 고르기(PR-2 8절): run_id를 주면 그 성공 회차의 스냅샷으로 계산한다(없으면 마지막 성공 회차).
 """
 
 from bisect import bisect_right
@@ -12,7 +13,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from .models import NewsArticle, NewsIssue, NewsRun, NewsRunItem, NewsUserIssue, NewsUserPrefs
+from .models import NewsArticle, NewsIssue, NewsRun, NewsRunItem, NewsSaved, NewsUserIssue, NewsUserPrefs
 from .pipeline import representative
 
 KST = timezone(timedelta(hours=9))
@@ -26,14 +27,48 @@ def slot_label(slot_at: datetime) -> str:
     return slot_at.replace(tzinfo=UTC).astimezone(KST).strftime("%H:00")
 
 
-def build_feed(db, user_id: int, cfg: dict) -> dict:
+def _now() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def _card(issue: NewsIssue, group: list[NewsArticle], st: NewsUserIssue | None, trust: dict, names: dict,
+          state: str | None = None, score: float = 0.0, questions=None) -> dict:
+    """카드 한 장의 값. articles = 같은 소식 시트 줄(대표 기사 먼저, 그다음 최신 순 — 제목만 있는 신호 기사도 싣는다)."""
+    rep = representative(group, trust)
+    others = sorted((a for a in group if a is not rep), key=lambda a: a.published_at or a.fetched_at, reverse=True)
+    articles = [{"source": a.source, "name": names.get(a.source, a.source), "title": a.title, "url": a.url,
+                 "published_at": a.published_at} for a in ([rep] if rep else []) + others]
+    return {
+        "issue_id": issue.id, "perspective": issue.perspective, "state": state, "score": round(score, 2),
+        "title": issue.title_ko or issue.anchor_title, "original_title": issue.anchor_title,
+        "summary": issue.summary_ko, "why": issue.why_ko, "changed": issue.changed_ko, "questions": questions,
+        "version": issue.version, "url": rep.url if rep else None, "image": next(
+            (a.image_url for a in ([rep] if rep else []) + group if a.image_url), None),
+        "source": names.get(rep.source, rep.source) if rep else None, "source_key": rep.source if rep else None,
+        "published_at": (rep.published_at or rep.fetched_at) if rep else None,
+        "outlets": issue.outlet_count, "articles": articles,
+        "liked": bool(st and st.liked), "updated": bool(st and st.read_at and issue.version > st.read_version),
+    }
+
+
+def _articles(s, ids) -> dict[int, list[NewsArticle]]:
+    arts = defaultdict(list)
+    if ids:
+        for a in s.scalars(select(NewsArticle).where(NewsArticle.issue_id.in_(ids))):
+            arts[a.issue_id].append(a)
+    return arts
+
+
+def build_feed(db, user_id: int, cfg: dict, run_id: int | None = None) -> dict:
     trust = {s["id"]: float(s.get("trust", 0)) for s in cfg["sources"]}
     names = {s["id"]: s["name"] for s in cfg["sources"]}
     with db.open() as s:
         last = s.scalars(select(NewsRun).where(NewsRun.status != "running").order_by(NewsRun.slot_at.desc()).limit(1)).first()
-        ok = s.scalars(select(NewsRun).where(NewsRun.status == "ok").order_by(NewsRun.slot_at.desc()).limit(1)).first()
+        latest = s.scalars(select(NewsRun).where(NewsRun.status == "ok").order_by(NewsRun.slot_at.desc()).limit(1)).first()
         notice = f"{slot_label(last.slot_at)} 회차를 못 만들었어요" if last and last.status == "failed" and (
-            ok is None or last.slot_at > ok.slot_at) else None
+            latest is None or last.slot_at > latest.slot_at) else None
+        picked = s.get(NewsRun, run_id) if run_id else None
+        ok = picked if picked is not None and picked.status == "ok" else latest
         if ok is None:
             return {"run": None, "notice": notice, "items": [], "seen": []}
         ok_slots = list(s.scalars(select(NewsRun.slot_at).where(NewsRun.status == "ok", NewsRun.slot_at <= ok.slot_at)
@@ -44,10 +79,7 @@ def build_feed(db, user_id: int, cfg: dict) -> dict:
         states = {u.issue_id: u for u in s.scalars(select(NewsUserIssue).where(
             NewsUserIssue.user_id == user_id, NewsUserIssue.issue_id.in_(ids)))} if ids else {}
         prefs = s.get(NewsUserPrefs, user_id)
-        arts = defaultdict(list)
-        if ids:
-            for a in s.scalars(select(NewsArticle).where(NewsArticle.issue_id.in_(ids))):
-                arts[a.issue_id].append(a)
+        arts = _articles(s, ids)
     weights = (prefs.weights if prefs and prefs.weights else {})
     muted = set(prefs.muted_sources or []) if prefs else set()
     items, seen = [], []
@@ -56,7 +88,6 @@ def build_feed(db, user_id: int, cfg: dict) -> dict:
         if st and st.hidden:
             continue
         group = arts.get(issue.id, [])
-        rep = representative(group, trust)
         # 마지막 진전 뒤 지난 성공 회차 수(이번 회차 포함) - 1 → 진전한 회차는 감쇠 없음
         runs_since = len(ok_slots) - bisect_right(ok_slots, issue.last_progress_at - timedelta(minutes=30))
         score = item.score * DECAY ** max(0, runs_since - 1) * float(weights.get(issue.perspective, 1.0))
@@ -65,15 +96,7 @@ def build_feed(db, user_id: int, cfg: dict) -> dict:
         sources = {a.source for a in group if not a.signal_only}
         if sources and sources <= muted:
             score *= MUTED
-        card = {
-            "issue_id": issue.id, "perspective": issue.perspective, "state": item.state, "score": round(score, 2),
-            "title": issue.title_ko or issue.anchor_title, "original_title": issue.anchor_title,
-            "summary": issue.summary_ko, "why": issue.why_ko, "changed": issue.changed_ko, "questions": item.questions,
-            "version": issue.version, "url": rep.url if rep else None, "image": next(
-                (a.image_url for a in ([rep] if rep else []) + group if a.image_url), None),
-            "source": names.get(rep.source, rep.source) if rep else None, "outlets": issue.outlet_count,
-            "liked": bool(st and st.liked), "updated": bool(st and st.read_at and issue.version > st.read_version),
-        }
+        card = _card(issue, group, st, trust, names, item.state, score, item.questions)
         if st and st.read_at and st.read_version >= issue.version:
             seen.append(card)
         else:
@@ -82,8 +105,40 @@ def build_feed(db, user_id: int, cfg: dict) -> dict:
     counts = defaultdict(int)
     for item, _ in rows:
         counts[item.state] += 1
-    return {"run": {"id": ok.id, "label": f"{slot_label(ok.slot_at)} 기준", "new": counts["new"], "update": counts["update"]},
+    return {"run": {"id": ok.id, "slot_at": ok.slot_at, "label": f"{slot_label(ok.slot_at)} 기준", "new": counts["new"],
+                    "update": counts["update"], "latest": latest is not None and ok.id == latest.id},
             "notice": notice, "items": items[:LIMIT], "seen": seen}
+
+
+def recent_runs(db, limit: int = 10) -> list[dict]:
+    """회차 고르기 시트 줄 — 끝난 회차(성공·실패) 최근 순."""
+    with db.open() as s:
+        runs = list(s.scalars(select(NewsRun).where(NewsRun.status != "running").order_by(NewsRun.slot_at.desc()).limit(limit)))
+        counts = defaultdict(lambda: defaultdict(int))
+        for run_id, state in s.execute(select(NewsRunItem.run_id, NewsRunItem.state).where(
+                NewsRunItem.run_id.in_([r.id for r in runs]))):
+            counts[run_id][state] += 1
+    return [{"id": r.id, "slot_at": r.slot_at, "status": r.status, "new": counts[r.id]["new"], "update": counts[r.id]["update"]}
+            for r in runs]
+
+
+def saved_cards(db, user_id: int, cfg: dict) -> list[dict]:
+    """저장한 기사(♡) — 저장한 시각 최근 순."""
+    trust = {s["id"]: float(s.get("trust", 0)) for s in cfg["sources"]}
+    names = {s["id"]: s["name"] for s in cfg["sources"]}
+    with db.open() as s:
+        rows = list(s.execute(select(NewsSaved, NewsIssue).join(NewsIssue, NewsIssue.id == NewsSaved.issue_id)
+                              .where(NewsSaved.user_id == user_id).order_by(NewsSaved.saved_at.desc())))
+        ids = [i.id for _, i in rows]
+        states = {u.issue_id: u for u in s.scalars(select(NewsUserIssue).where(
+            NewsUserIssue.user_id == user_id, NewsUserIssue.issue_id.in_(ids)))} if ids else {}
+        arts = _articles(s, ids)
+    return [_card(issue, arts.get(issue.id, []), states.get(issue.id), trust, names) for _, issue in rows]
+
+
+def saved_count(db, user_id: int) -> int:
+    with db.open() as s:
+        return len(list(s.scalars(select(NewsSaved.issue_id).where(NewsSaved.user_id == user_id))))
 
 
 def mark_read(db, user_id: int, issue_id: int, now: datetime | None = None) -> None:
@@ -93,7 +148,46 @@ def mark_read(db, user_id: int, issue_id: int, now: datetime | None = None) -> N
         if issue is None:
             return
         st = s.get(NewsUserIssue, (user_id, issue_id)) or NewsUserIssue(user_id=user_id, issue_id=issue_id)
-        st.read_at = now or datetime.now(UTC).replace(tzinfo=None)
+        st.read_at = now or _now()
         st.read_version = issue.version
         s.add(st)
+        s.commit()
+
+
+def set_liked(db, user_id: int, issue_id: int, liked: bool, now: datetime | None = None) -> bool:
+    """♡ 저장·빼기. 이슈가 없으면 False."""
+    with db.open() as s:
+        if s.get(NewsIssue, issue_id) is None:
+            return False
+        st = s.get(NewsUserIssue, (user_id, issue_id)) or NewsUserIssue(user_id=user_id, issue_id=issue_id)
+        st.liked = liked
+        s.add(st)
+        saved = s.get(NewsSaved, (user_id, issue_id))
+        if liked and saved is None:
+            s.add(NewsSaved(user_id=user_id, issue_id=issue_id, saved_at=now or _now()))
+        elif not liked and saved is not None:
+            s.delete(saved)
+        s.commit()
+        return True
+
+
+def set_hidden(db, user_id: int, issue_id: int, hidden: bool) -> bool:
+    """관심 없음 — 이 사람 피드에서 뺀다(되돌리기는 hidden=False)."""
+    with db.open() as s:
+        if s.get(NewsIssue, issue_id) is None:
+            return False
+        st = s.get(NewsUserIssue, (user_id, issue_id)) or NewsUserIssue(user_id=user_id, issue_id=issue_id)
+        st.hidden = hidden
+        s.add(st)
+        s.commit()
+        return True
+
+
+def set_muted(db, user_id: int, source: str, muted: bool) -> None:
+    """출처 덜 보기 기록(점수 반영은 build_feed의 ×0.5 — 사람별 조정은 ④ PR-7)."""
+    with db.open() as s:
+        prefs = s.get(NewsUserPrefs, user_id) or NewsUserPrefs(user_id=user_id)
+        now = [x for x in (prefs.muted_sources or []) if x != source]
+        prefs.muted_sources = now + [source] if muted else now
+        s.add(prefs)
         s.commit()

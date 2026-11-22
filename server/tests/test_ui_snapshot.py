@@ -28,6 +28,7 @@ from moonlet_server.ui.registry import SCREENS
 from moonlet_server.ui.screens import cc as cc_screen
 
 from cc_fixtures import TF_CHATS, TF_MODULE_TARGET, FakeEngine
+from news_fixtures import fill_news
 from studio_fixtures import make_character_set, make_set, make_shorts_set, make_video_set
 from test_api import OWNER, login
 from test_ui import action, walk
@@ -109,6 +110,10 @@ SNAPSHOTS = [
     ("releases-version-none.family", "home/releases/version", {"platform": "desktop", "version": "1.0.37"}),  # 들어간 변경 기록 없음
     ("checklist", "checklist", {}),
     ("checklist-item", "checklist/item", {"id": ITEM}),
+    # 브리핑(LEADER-987 PR-2, UX-272 안 A): 피드 홈(실패 줄·큰 카드 5·작은 카드·이미 본 소식) · AI 칩 · 저장한 기사
+    ("news", "news", {}),
+    ("news-ai", "news", {"p": "ai"}),
+    ("news-saved", "news/saved", {}),
     ("checklist-add", "checklist/add", {}),
     ("tf", "tf", {}),
     ("tf-node", "tf/node", {"node": "tftf:/"}),
@@ -591,6 +596,10 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
     page = _post(client, owner, "checklist", {}).json()
     item = next(n["action"]["params"]["id"] for n in walk(page) if n.get("type") == "list_item")
     studio_ids = fill_studio(client, owner, family, family_id)
+    news = fill_news(client.app.state.db, next(u["id"] for u in client.get("/api/admin/members", headers=owner).json()
+                                               if u["email"] == OWNER))
+    for issue in news["issues"][2:4]:  # 저장한 기사 두 개
+        action(client, owner, "news", "like", args={"issue": issue, "liked": True})
     client.app.state.release_queue = WaitingQueue()
     client.app.state.rc = RemoteFake(client.app.state.rc)  # 원격 조종 기기 3대·기록(#745)
     store =ReleaseStore(client.app.state.settings.releases_dir)

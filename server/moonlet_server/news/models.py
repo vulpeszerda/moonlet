@@ -1,4 +1,4 @@
-"""브리핑 새 표 6개(설계 LEADER-987 8절). 기존 표는 건드리지 않는다 — 재시작 때 빈 표만 생긴다(UP-76).
+"""브리핑 새 표 7개(설계 LEADER-987 8절 6개 + PR-2 저장한 기사 news_saved). 기존 표는 건드리지 않는다 — 재시작 때 빈 표만 생긴다(UP-76).
 
 시각은 모두 시간대 없는 UTC로 둔다(SQLite가 시간대를 버린다 — usage_events와 같다).
 """
@@ -94,6 +94,16 @@ class NewsUserIssue(Base):
     skipped: Mapped[int] = mapped_column(Integer, default=0)
     liked: Mapped[bool] = mapped_column(default=False)
     hidden: Mapped[bool] = mapped_column(default=False)  # 관심 없음
+
+
+class NewsSaved(Base):
+    """♡로 저장한 기사(PR-2 9절 '저장한 기사'는 저장한 시각 역순). news_user_issue.liked와 같은 때 쓴다 — 새 표라 재시작 때 빈 표만 생긴다(UP-76)."""
+
+    __tablename__ = "news_saved"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    issue_id: Mapped[int] = mapped_column(ForeignKey("news_issues.id", ondelete="CASCADE"), primary_key=True)
+    saved_at: Mapped[datetime]
 
 
 class NewsUserPrefs(Base):
