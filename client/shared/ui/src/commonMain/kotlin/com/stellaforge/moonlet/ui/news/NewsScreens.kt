@@ -1,0 +1,597 @@
+package com.stellaforge.moonlet.ui.news
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
+import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.ui.chat.CHAT_NEW_ROUTE
+import com.stellaforge.moonlet.ui.chat.CHAT_SESSION_ROUTE
+import com.stellaforge.moonlet.ui.chat.ChatNewScreen
+import com.stellaforge.moonlet.ui.chat.ChatNewState
+import com.stellaforge.moonlet.ui.chat.ChatSession
+import com.stellaforge.moonlet.ui.chat.ChatSessionScreen
+import com.stellaforge.moonlet.ui.chat.chatRoute
+import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
+import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
+import com.stellaforge.moonlet.ui.common.LocalSnackbar
+import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.LocalTopBarInset
+import com.stellaforge.moonlet.ui.common.NoTopBarInset
+import com.stellaforge.moonlet.ui.common.ScreenScaffold
+import com.stellaforge.moonlet.ui.common.ScreenSide
+import com.stellaforge.moonlet.ui.common.safeBottom
+import com.stellaforge.moonlet.ui.components.BottomFade
+import com.stellaforge.moonlet.ui.components.ButtonVariant
+import com.stellaforge.moonlet.ui.components.CardVariant
+import com.stellaforge.moonlet.ui.components.FloatingHeight
+import com.stellaforge.moonlet.ui.components.MoonletButton
+import com.stellaforge.moonlet.ui.components.MoonletCard
+import com.stellaforge.moonlet.ui.components.MoonletChip
+import com.stellaforge.moonlet.ui.components.bleed
+import com.stellaforge.moonlet.ui.sdui.NativeChrome
+import com.stellaforge.moonlet.ui.sdui.NativeHost
+import com.stellaforge.moonlet.ui.sdui.NativeKind
+import com.stellaforge.moonlet.ui.sdui.NativeScreen
+import com.stellaforge.moonlet.ui.sdui.NativeScreens
+import com.stellaforge.moonlet.ui.sdui.SHARE_COPIED
+import com.stellaforge.moonlet.ui.sdui.Sharer
+import com.stellaforge.moonlet.ui.sdui.TWO_PANE_MIN
+import com.stellaforge.moonlet.ui.sdui.bool
+import com.stellaforge.moonlet.ui.sdui.copyNotice
+import com.stellaforge.moonlet.ui.sdui.int
+import com.stellaforge.moonlet.ui.sdui.obj
+import com.stellaforge.moonlet.ui.sdui.rememberSharer
+import com.stellaforge.moonlet.ui.sdui.resolveBrowserUrl
+import com.stellaforge.moonlet.ui.sdui.str
+import com.stellaforge.moonlet.ui.sdui.text
+import com.stellaforge.moonlet.ui.sdui.type
+import com.stellaforge.moonlet.ui.theme.Inset
+import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Space
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/*
+ * 브리핑 기사 상세(집주인 지시 LEADER-987 ②, 설계 AR-52 5절, 화면 UX-273 안 A — UP-287).
+ * 폰: 앱 바(← 도메인 · ↗ 브라우저 · 공유) + 앱 바 아래 전부 웹뷰 + 바닥에 뜬 알약 "✦ 노바와 이 기사 이야기하기"와 그 위 추천 질문 칩.
+ *     알약·칩을 누르면 노바 바텀시트가 반 높이로, 끌면 앱 바 바로 아래까지, 아래로 끌거나 [⌄]·뒤로 가기로 접는다. 접어도 대화는 남는다.
+ * 넓은 화면(840dp 이상): 왼쪽 웹뷰 · 오른쪽 노바 패널 360dp(접기·알약 없음, 추천 칩은 줄 바꿈).
+ * 데스크톱·웹(웹뷰 없음): 원문은 브라우저로 열고 앱은 노바 패널만(머리 카드 + 추천 칩 + 대화).
+ * 노바 대화 대상은 `news.article:<기사>:u<사람>` — 같은 기사를 다시 열면 그 대화를 이어 간다(서버가 이어 갈 대화 번호를 준다).
+ */
+
+/** 기사 상세 route(서버 ui/screens/news.py ARTICLE_ROUTE). */
+internal const val NEWS_ARTICLE_ROUTE = "news/article"
+
+/** 브리핑 메뉴 스택에 등록하는 앱 화면(#582). 피드·저장한 기사는 SDUI 그대로다. */
+internal val NewsScreens = NativeScreens { route, _ -> if (route == NEWS_ARTICLE_ROUTE) ArticleKind else null }
+
+private object ArticleKind : NativeKind {
+    override fun create(host: NativeHost): NativeScreen = ArticleScreen(host)
+}
+
+/** 서버가 주는 기사 상세 값(액션 article의 결과 명령 article). */
+internal class ArticleInfo(
+    val id: Int,
+    val domain: String,
+    val title: String,
+    /** 해외 기사의 원제. 국내 기사는 null. */
+    val originalTitle: String?,
+    val url: String,
+    val source: String?,
+    val summary: String?,
+    val questions: List<String>,
+    /** 노바 대화를 열 수 있나(노바 대화 길이 그리핀 권한이라 지금은 집주인만, 설계 1절). */
+    val nova: Boolean,
+    val target: String?,
+    /** 이어 갈 대화 번호(이 기사로 나눈 노바 대화가 있으면). */
+    val session: Int?,
+)
+
+internal fun parseArticle(effects: List<JsonObject>): ArticleInfo? {
+    val a = effects.firstOrNull { it.type == "article" } ?: return null
+    return ArticleInfo(
+        id = a.int("id") ?: return null,
+        domain = a.str("domain").orEmpty(),
+        title = a.str("title").orEmpty(),
+        originalTitle = a.str("original_title"),
+        url = a.str("url") ?: return null,
+        source = a.str("source"),
+        summary = a.str("summary"),
+        questions = (a["questions"] as? JsonArray)?.mapNotNull { it.text }?.filter { it.isNotBlank() }.orEmpty(),
+        nova = a.bool("nova") == true,
+        target = a.str("target"),
+        session = a.int("session"),
+    )
+}
+
+/** 노바 시트 높이(UX-273 1절): 접힘(알약) · 반(화면 절반) · 전체(앱 바 바로 아래). */
+internal enum class SheetLevel { Folded, Half, Full }
+
+/** 아래로 끌어 손을 뗄 때 이보다 빠르면(dp/s) 한 단계 접는다 — 위로 빠르면 한 단계 올린다. */
+private const val FLING_DP = 600f
+
+/** 시트를 끌다 놓은 자리 [top](시트 위 끝 px)과 속도로 갈 높이: 빠르면 그 방향 한 단계, 아니면 가장 가까운 단계. */
+internal fun settleLevel(top: Float, velocity: Float, halfTop: Float, fullTop: Float, foldTop: Float, flingPx: Float, from: SheetLevel): SheetLevel {
+    if (velocity > flingPx) return if (from == SheetLevel.Full && top < halfTop) SheetLevel.Half else SheetLevel.Folded
+    if (velocity < -flingPx) return SheetLevel.Full
+    val spots = listOf(SheetLevel.Full to fullTop, SheetLevel.Half to halfTop, SheetLevel.Folded to foldTop)
+    return spots.minBy { kotlin.math.abs(it.second - top) }.first
+}
+
+/** 알약 글(UX-273 1절): 대화가 없으면 "노바와 이 기사 이야기하기", 있으면 "노바 대화 이어 가기 · N"(N = 주고받은 질문 수). */
+internal fun pillLabel(asked: Int): String = if (asked <= 0) "✦ 노바와 이 기사 이야기하기" else "✦ 노바 대화 이어 가기 · $asked"
+
+/**
+ * 기사 상세 화면 상태(화면 스택과 떼어 두어 시험에서 그대로 그린다). 대화는 [chat](열린 대화) 또는 [draft](첫 메시지 전 새 대화) 하나.
+ * 시트를 접어도 이 상태는 화면 스택의 이 화면에 붙어 남는다 — 다시 펴면 같은 대화.
+ */
+internal open class ArticleState {
+    var info by mutableStateOf<ArticleInfo?>(null)
+    var error by mutableStateOf<String?>(null)
+    var level by mutableStateOf(SheetLevel.Folded)
+    /** 사람이 기사를 아래로 스크롤해 추천 칩을 숨겼나(위로 올리면 다시 보인다). */
+    var chipsHidden by mutableStateOf(false)
+    var chat by mutableStateOf<ChatSession?>(null)
+    var draft by mutableStateOf<ChatNewState?>(null)
+
+    /** 주고받은 질문 수 — 대화의 내 말 줄 + 아직 서버 줄이 안 온 보낸 말풍선. */
+    open val asked: Int
+        get() {
+            val c = chat ?: return if (draft?.sent != null) 1 else 0
+            return (c.view?.items?.count { it.type == "user" } ?: 0) + c.pending.size
+        }
+
+    /** 추천 칩을 보일까: 질문이 있고 · 대화가 없고 · 시트가 접혀 있고 · 아래로 스크롤해 숨기지 않았을 때. */
+    val chipsShown: Boolean
+        get() = info?.questions?.isNotEmpty() == true && asked == 0 && level == SheetLevel.Folded && !chipsHidden
+
+    fun scrolled(dy: Float) {
+        if (dy > SCROLL_SLOP) chipsHidden = true else if (dy < -SCROLL_SLOP) chipsHidden = false
+    }
+
+    /** 추천 질문 하나를 보낸다(시트를 반 높이로 연다). */
+    open fun ask(question: String) {
+        level = SheetLevel.Half
+    }
+}
+
+/** 이보다 작은 스크롤 흔들림(px)은 칩을 숨기거나 보이지 않는다. */
+private const val SCROLL_SLOP = 4f
+
+private class ArticleScreen(private val host: NativeHost) : NativeScreen, ArticleState() {
+    private var browserOpened = false
+
+    fun load() {
+        host.scope.launch {
+            try {
+                val got = parseArticle(host.core.ui.action(NEWS_ARTICLE_ROUTE, host.link, "article", JsonObject(emptyMap()), emptyMap()).effects)
+                if (got == null) {
+                    error = "기사를 열지 못했어요"
+                    return@launch
+                }
+                info = got
+                error = null
+                if (got.nova && got.target != null && chat == null && draft == null) {
+                    got.session?.let(::open) ?: run { draft = newDraft(got.target) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                host.apiError(e)
+                error = e.message
+            }
+        }
+    }
+
+    /** 첫 메시지 전 새 대화 — 그리핀 새 대화 부품을 소속(노바 · 이 기사 대상)을 실어 그대로 쓴다. 세션이 열리면 [open]으로 바꾼다. */
+    private fun newDraft(target: String): ChatNewState {
+        val params = mapOf("scope" to "nova", "target" to target)
+        lateinit var state: ChatNewState
+        state = ChatNewState(
+            host.core.chat, params, host.scope,
+            action = { name, args, form -> host.core.ui.action(CHAT_NEW_ROUTE, state.params, name, args, form).effects },
+            run = { commands ->
+                // 세션이 열리면 서버(또는 앱 상태)가 [뒤로 · 그 대화 열기]를 준다 — 화면을 옮기지 않고 시트 안에서 대화로 바꾼다
+                val sid = commands.firstOrNull { it.type == "navigate" && it.str("route")?.let(::chatRoute) == CHAT_SESSION_ROUTE }
+                    ?.obj("params")?.let { (it["s"] ?: it["id"])?.text?.toIntOrNull() }
+                if (sid != null) open(sid, handoff = state)
+                host.run(commands.filter { it.type == "toast" })
+            },
+            onError = host::apiError,
+            store = host.core.griffinData,
+            work = host.work,
+            cache = host.core.chatCache.handle(host.core.chat.space),
+        )
+        return state
+    }
+
+    private fun open(sid: Int, handoff: ChatNewState? = null) {
+        val s = ChatSession(host.core.chat, sid, host.scope, host::apiError, host.core.chatCache.handle(host.core.chat.space), work = host.work,
+            connection = host.core.realtime.state)
+        handoff?.handoff()?.let(s::seed)
+        chat = s
+        draft = null
+        // 접힌 채로도 알약 글(이어 가기 · N)을 알게 한 번 받는다
+        host.scope.launch {
+            try {
+                s.load()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                host.apiError(e)
+            }
+        }
+    }
+
+    override fun ask(question: String) {
+        super.ask(question)
+        val d = draft ?: return
+        host.work.launch {
+            if (d.data == null) d.load()
+            d.text = androidx.compose.ui.text.input.TextFieldValue(question)
+            d.send()
+        }
+    }
+
+    @Composable
+    override fun Content(chrome: NativeChrome) {
+        LaunchedEffect(Unit) { if (info == null) load() }
+        val uri = LocalUriHandler.current
+        val web = platformArticleWeb
+        val a = info
+        // 웹뷰가 없는 기기(데스크톱·웹)는 원문을 브라우저로 한 번 연다 — 앱은 노바 패널(UX-273 2절)
+        LaunchedEffect(a?.url, web) {
+            if (a != null && web == null && !browserOpened) {
+                browserOpened = true
+                runCatching { uri.openUri(a.url) }
+            }
+        }
+        val chat = chat
+        val draft = draft
+        ArticleFrame(
+            state = this,
+            web = web,
+            onBack = chrome.onBack,
+            onClose = chrome.onClose,
+            openOriginal = { runCatching { uri.openUri(it) } },
+            conversation = { header -> Conversation(chat, draft, header) },
+        )
+    }
+
+    /** 시트·패널 안 대화: 열린 대화면 그리핀 대화 화면, 아니면 새 대화 입력창. 머리 줄은 시트가 그린다. */
+    @Composable
+    private fun Conversation(chat: ChatSession?, draft: ChatNewState?, header: @Composable () -> Unit) {
+        val uri = LocalUriHandler.current
+        val base = host.core.route.base.value
+        val browse: (String) -> Unit = { url -> runCatching { uri.openUri(resolveBrowserUrl(host.core.apiBaseUrl, host.core.route.current, url)) } }
+        when {
+            chat != null -> ChatSessionScreen(
+                session = chat, invalidations = host.core.ui.invalidations, listState = remember(chat) { androidx.compose.foundation.lazy.LazyListState() },
+                baseUrl = base, onBack = null, onOpen = host::push, onOpenUrl = browse, onLeave = { this.chat = null }, header = header,
+            )
+            draft != null -> ChatNewScreen(
+                state = draft, invalidations = host.core.ui.invalidations, listState = remember(draft) { androidx.compose.foundation.lazy.LazyListState() },
+                onBack = null, onOpenLink = browse, header = header,
+            )
+        }
+    }
+}
+
+/**
+ * 기사 상세 틀(화면 상태 [state]만으로 그린다 — 시험은 가짜 [web]·[conversation]으로 같은 틀을 그린다).
+ * [conversation]은 시트·패널 안 대화를 그린다. 받은 [header]를 그 화면 머리 줄 자리에 넘긴다(빈 것 — 머리는 시트가 그린다).
+ */
+@Composable
+internal fun ArticleFrame(
+    state: ArticleState,
+    web: ArticleWeb?,
+    onBack: (() -> Unit)?,
+    onClose: (() -> Unit)?,
+    openOriginal: (String) -> Unit,
+    conversation: @Composable (header: @Composable () -> Unit) -> Unit,
+    sharer: Sharer? = rememberSharer(),
+) {
+    val a = state.info
+    val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    // 기사 상세는 탭 바를 치운다(대화 화면과 같다) — 시트 안 대화가 다시 켜지 않게 시트 안에서는 이 칸을 비운다
+    LocalChromeVisibility.current?.let { chrome ->
+        DisposableEffect(chrome) {
+            chrome.chatScreen = true
+            onDispose { chrome.chatScreen = false }
+        }
+    }
+    val share: (ArticleInfo) -> Unit = { info ->
+        sharer?.share(info.url, info.title) ?: run {
+            clipboard.setText(AnnotatedString(info.url))
+            copyNotice(SHARE_COPIED)?.let { m -> scope.launch { snackbar.showSnackbar(m, withDismissAction = true) } }
+        }
+    }
+    ScreenScaffold(
+        title = a?.domain.orEmpty(),
+        loading = a == null && state.error == null,
+        error = state.error,
+        onBack = onBack,
+        actions = {
+            if (a != null) {
+                IconButton(onClick = { openOriginal(a.url) }, modifier = Modifier.testTag("article-browser")) {
+                    Icon(MoonletIcons.OpenInNew, contentDescription = "브라우저로 열기")
+                }
+                IconButton(onClick = { share(a) }, modifier = Modifier.testTag("article-share")) {
+                    Icon(MoonletIcons.Share, contentDescription = "공유")
+                }
+            }
+            onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } }
+        },
+    ) {
+        if (a == null) return@ScreenScaffold
+        // 크기는 배치 뒤에 받아 그린다 — BoxWithConstraints처럼 재는 중에 안을 구성하면, 시트 안 대화 목록이 재는 중에 맨 아래로 붙으려다 깨진다
+        val density = LocalDensity.current
+        var size by remember { mutableStateOf<androidx.compose.ui.unit.DpSize?>(null) }
+        Box(Modifier.fillMaxSize().bleed(ScreenSide).onSizeChanged { px -> size = with(density) { androidx.compose.ui.unit.DpSize(px.width.toDp(), px.height.toDp()) } }) {
+            val box = size ?: return@Box
+            val top = LocalTopBarInset.current()
+            when {
+                web == null -> NovaPanel(state, a, Modifier.fillMaxSize().padding(top = top), head = true, openOriginal = openOriginal, conversation = conversation)
+                box.width >= TWO_PANE_MIN -> Row(Modifier.fillMaxSize().padding(top = top)) {
+                    web.Content(a.url, state::scrolled, Modifier.weight(1f).fillMaxHeight())
+                    NovaPanel(state, a, Modifier.width(NOVA_PANEL).fillMaxHeight().border(0.5.dp, MoonletTheme.colors.line),
+                        head = false, openOriginal = openOriginal, conversation = conversation)
+                }
+                else -> PhoneArticle(state, a, web, top, box.height, conversation)
+            }
+        }
+    }
+}
+
+/** 넓은 화면·데스크톱 노바 패널 폭(UX-273 2절). */
+internal val NOVA_PANEL = 360.dp
+
+/** 알약 높이 = 떠 있는 버튼 높이(56dp, UX-273 1절). */
+private val PILL = FloatingHeight
+
+/** 추천 칩 줄 높이(칩 36dp가 든 48dp 누르는 칸). */
+private val CHIP_ROW = 48.dp
+
+@Composable
+private fun PhoneArticle(
+    state: ArticleState,
+    a: ArticleInfo,
+    web: ArticleWeb,
+    top: Dp,
+    height: Dp,
+    conversation: @Composable (header: @Composable () -> Unit) -> Unit,
+) {
+    val c = MoonletTheme.colors
+    val density = LocalDensity.current
+    val bottom = safeBottom
+    Box(Modifier.fillMaxSize()) {
+        web.Content(a.url, state::scrolled, Modifier.fillMaxSize().padding(top = top).testTag("article-web"))
+        if (!a.nova) return@Box
+        val folded = state.level == SheetLevel.Folded
+        val pillBottom = Space.LG + bottom
+        if (folded) {
+            // 칩·알약 뒤 바탕 fade(DS BottomFade) — 칩이 보이면 칩 줄 위까지, 숨으면 알약 위까지
+            val stackTop = pillBottom + PILL + if (state.chipsShown) Space.SM + CHIP_ROW else 0.dp
+            BottomFade(c.bg, 0.dp, stackTop)
+            AnimatedVisibility(state.chipsShown, Modifier.align(Alignment.BottomStart).padding(bottom = pillBottom + PILL + Space.SM - (CHIP_ROW - 36.dp) / 2),
+                enter = fadeIn(), exit = fadeOut()) {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Inset.PAGE).testTag("article-chips"),
+                    horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                    a.questions.forEach { q -> MoonletChip(false, { state.ask(q) }, q) }
+                }
+            }
+            Pill(pillLabel(state.asked), Modifier.align(Alignment.BottomCenter).padding(horizontal = Space.LG).padding(bottom = pillBottom)) {
+                state.level = SheetLevel.Half
+            }
+        }
+        // 시트: 위 끝 자리(px)를 움직여 반·전체·접힘 사이를 오간다. 웹뷰는 어둡게 덮지 않는다(UX-273 1절)
+        val total = with(density) { height.toPx() }
+        val fullTop = with(density) { top.toPx() }
+        val halfTop = total / 2f
+        val target = when (state.level) {
+            SheetLevel.Full -> fullTop
+            SheetLevel.Half -> halfTop
+            SheetLevel.Folded -> total
+        }
+        val offset = remember { Animatable(total) }
+        // 시트 높이는 움직이는 동안 바꾸지 않는다 — 올라갈 때는 먼저 늘리고, 내려갈 때는 다 내려간 뒤 줄인다(움직임마다 대화 목록을 다시 재지 않게).
+        // 시트 아래쪽이 잠깐 화면 밖에 있다가 함께 올라온다
+        var heightTop by remember { mutableStateOf(total) }
+        LaunchedEffect(target) {
+            if (target < heightTop) heightTop = target
+            offset.animateTo(target)
+            heightTop = target
+        }
+        val sheetTop = offset.value
+        val snap = rememberCoroutineScope()
+        if (sheetTop < total - 1f || !folded) {
+            val drag = rememberDraggableState { dy ->
+                heightTop = fullTop // 끄는 동안은 전체 높이로(손을 떼고 자리 잡으면 맞춘다)
+                snap.launch { offset.snapTo((offset.value + dy).coerceIn(fullTop, total)) }
+            }
+            val fling = with(density) { FLING_DP.dp.toPx() }
+            Column(
+                Modifier.offset { IntOffset(0, offset.value.toInt()) }.fillMaxWidth().height(with(density) { (total - heightTop).coerceAtLeast(0f).toDp() })
+                    .shadow(8.dp, SHEET_SHAPE).clip(SHEET_SHAPE).background(c.bg).testTag("article-sheet")
+                    // 입력창을 누르면 전체 높이로(UX-273 1절)
+                    .onFocusChanged { if (it.hasFocus && state.level == SheetLevel.Half) state.level = SheetLevel.Full },
+            ) {
+                Column(Modifier.fillMaxWidth().draggable(drag, Orientation.Vertical, onDragStopped = { v ->
+                    val next = settleLevel(offset.value, v, halfTop, fullTop, total, fling, state.level)
+                    if (next == state.level) {
+                        offset.animateTo(target)
+                        heightTop = target
+                    } else state.level = next
+                }).testTag("article-sheet-head")) {
+                    Box(Modifier.fillMaxWidth().padding(top = Space.SM), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(36.dp, 4.dp).clip(CircleShape).background(c.line))
+                    }
+                    SheetHead(a) { state.level = SheetLevel.Folded }
+                }
+                Box(Modifier.fillMaxWidth().weight(1f)) { Embedded { conversation {} } }
+            }
+        }
+        // 시트가 열려 있으면 뒤로 가기는 먼저 접는다(UX-273 1절)
+        NavigationBackHandler(
+            state = rememberNavigationEventState(NavigationEventInfo.None),
+            isBackEnabled = !folded,
+            onBackCompleted = { state.level = SheetLevel.Folded },
+        )
+    }
+}
+
+private val SHEET_SHAPE = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+
+/** 시트 머리: 한국어 제목(15sp 굵게) · 해외 기사만 "원제: …"(12sp 보조 글자) · [⌄ 접기](36dp). 넓은 화면 패널은 접기 없이([onFold] null). */
+@Composable
+private fun SheetHead(a: ArticleInfo, onFold: (() -> Unit)?) {
+    val c = MoonletTheme.colors
+    Row(Modifier.fillMaxWidth().padding(start = Inset.PAGE, end = Space.XS, top = Space.SM, bottom = Space.SM), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(a.title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("article-sheet-title"))
+            a.originalTitle?.let {
+                Text("원제: $it", color = c.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("article-original"))
+            }
+        }
+        if (onFold != null) IconButton(onClick = onFold, modifier = Modifier.size(36.dp).testTag("article-fold")) {
+            Icon(MoonletIcons.ExpandMore, contentDescription = "접기")
+        }
+    }
+}
+
+/** 떠 있는 알약(56dp, 둥근 끝, 먹색 반전 — 고른 칩과 같은 색). */
+@Composable
+private fun Pill(label: String, modifier: Modifier, onClick: () -> Unit) {
+    val c = MoonletTheme.colors
+    Box(modifier.fillMaxWidth().height(PILL).shadow(4.dp, CircleShape).clip(CircleShape).background(c.text).clickable(onClick = onClick).testTag("article-pill"),
+        contentAlignment = Alignment.Center) {
+        Text(label, color = c.bg, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+/**
+ * 넓은 화면·데스크톱 노바 패널: (데스크톱·웹) 머리 카드 → 추천 칩(줄 바꿈, 대화 전만) → 대화. 접기·알약은 없다.
+ * 노바를 못 여는 사람(집주인 아님)은 머리 카드만.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NovaPanel(
+    state: ArticleState,
+    a: ArticleInfo,
+    modifier: Modifier,
+    head: Boolean,
+    openOriginal: (String) -> Unit,
+    conversation: @Composable (header: @Composable () -> Unit) -> Unit,
+) {
+    val c = MoonletTheme.colors
+    Column(modifier.testTag("article-panel")) {
+        // 데스크톱·웹은 머리 카드(원문이 브라우저에 있어 앱에는 기사 요약을), 넓은 폰·태블릿은 웹뷰 옆이라 제목·원제만
+        if (head) HeadCard(a, openOriginal) else SheetHead(a, onFold = null)
+        if (a.nova && state.asked == 0 && a.questions.isNotEmpty()) {
+            FlowRow(Modifier.padding(horizontal = Inset.PAGE, vertical = Space.SM).testTag("article-chips"),
+                horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                a.questions.forEach { q -> MoonletChip(false, { state.ask(q) }, q) }
+            }
+        }
+        if (a.nova) Box(Modifier.fillMaxWidth().weight(1f).background(c.bg)) { Embedded { conversation {} } }
+    }
+}
+
+/** 데스크톱·웹 머리 카드: 한국어 제목 · 원제(해외만) · 출처 · 요약 2~3줄 · [원문 다시 열기]. */
+@Composable
+private fun HeadCard(a: ArticleInfo, openOriginal: (String) -> Unit) {
+    val c = MoonletTheme.colors
+    MoonletCard(Modifier.fillMaxWidth().padding(horizontal = Inset.PAGE, vertical = Space.MD).testTag("article-head"), variant = CardVariant.OUTLINED) {
+        Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+            Text(a.title, color = c.text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            a.originalTitle?.let { Text("원제: $it", color = c.textMuted, style = MaterialTheme.typography.labelMedium) }
+            a.source?.let { Text(it, color = c.textMuted, style = MaterialTheme.typography.labelMedium) }
+            a.summary?.let { Text(it, color = c.text, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+            MoonletButton("원문 다시 열기", { openOriginal(a.url) }, Modifier.padding(top = Space.SM), variant = ButtonVariant.TONAL, icon = MoonletIcons.OpenInNew)
+        }
+    }
+}
+
+/**
+ * 다른 화면 안에 끼워 넣는 대화 화면의 틀: 상단 바·탭 바가 없는 것으로 그리게 한다 — 대화 화면이 앱 상단 바 제목을 가져가지 않고,
+ * 탭 바 여백·탭 바 숨김을 다시 하지 않는다(기사 상세가 이미 숨겼다).
+ */
+@Composable
+private fun Embedded(content: @Composable () -> Unit) {
+    CompositionLocalProvider(
+        LocalTopBar provides null,
+        LocalTopBarInset provides NoTopBarInset,
+        LocalBottomBarInset provides 0.dp,
+        LocalChromeVisibility provides null,
+        content = content,
+    )
+}

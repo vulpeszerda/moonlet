@@ -92,7 +92,9 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 아이콘 버튼 | — | 모든 곳 | `icon_button` | (Material 그대로) |
 | 텍스트 입력 | — | 체크리스트·메시지 | `text_field` | (Material 그대로) |
 | 분할 버튼 | segmented | 나·미디어 스튜디오 | `chips` style="segmented" | `Segmented` |
-| 칩 | 테두리 없는 알약(36dp) · 고른 칩 = `text` 면 + `bg` 글자 + ✓ · 안 고른 칩 = `track` 면 + `text` 글자 | tf 답하기·체크리스트·미디어 스튜디오·구성원·역할 | `chips` | `MoonletChip` |
+| 칩 | 테두리 없는 알약(36dp) · 고른 칩 = `text` 면 + `bg` 글자 + ✓ · 안 고른 칩 = `track` 면 + `text` 글자 · 글자 양옆 안쪽 여백은 Material 기본보다 4dp씩 좁다(칩 하나 8dp 좁음 — 브리핑 관점 칩 다섯이 360dp 폰 한 줄에, UP-288 칩 A) · 누르는 칸은 높이 48dp(알약이 가운데), 폭은 알약 그대로 — 짧은 칩도 폰은 누를 때 48dp까지 넓혀 받는다 | tf 답하기·체크리스트·미디어 스튜디오·구성원·역할·브리핑 관점·기사 추천 질문 | `chips` | `MoonletChip` |
+| 알약(떠 있는 시작 버튼) | 화면 바닥에서 좌우·아래 16dp 띄운 높이 56dp 둥근 끝 면 · 먹색 반전(`text` 면 + `bg` 글자, titleSmall 굵게) · 옅은 그림자 · 뒤에 `BottomFade` | 브리핑 기사 상세("✦ 노바와 이 기사 이야기하기" / "✦ 노바 대화 이어 가기 · N") | — | `news/NewsScreens.kt` `Pill` |
+| 기사 상세(웹뷰 + 노바 시트) | 앱 바(← 도메인 · ↗ 브라우저로 열기 · 공유) + 앱 바 아래 전부 웹뷰 + 바닥 알약과 그 위 8dp 추천 질문 칩 한 줄(가로로 밀림, 아래로 스크롤하면 칩만 숨음, 대화가 있으면 없음) · 알약·칩 → 노바 시트 **반**(위 끝 = 화면 절반) → 끌면 **전체**(앱 바 바로 아래, 앱 바 버튼은 늘 보임) → 아래로 끌기·[⌄]·뒤로 가기로 **접힘**(알약). 시트 = `bg` 면 · 위 모서리 16dp · 손잡이 36×4dp · 머리(한국어 제목 15sp 굵게 + 해외만 "원제: …" 12sp `text_muted` + [⌄] 36dp) · 안은 노바 대화(`ChatSessionScreen`·새 대화 입력창 재사용) · 웹뷰를 어둡게 덮지 않음 · 입력창을 누르면 전체 · 높이는 움직이는 동안 바꾸지 않음(올라갈 때 먼저 늘리고 내려간 뒤 줄임). 넓은 화면(840dp 이상)은 왼쪽 웹뷰 + 오른쪽 노바 패널 360dp(접기·알약 없음, 칩 줄바꿈). 웹뷰가 없는 데스크톱·웹은 원문을 브라우저로 열고 패널만(머리 카드: 제목 · 원제 · 출처 · 요약 3줄 · [원문 다시 열기]) | 브리핑(`news/article`, LEADER-987 ② · UX-273 안 A — UP-287) | — (값은 액션 `article`의 결과 명령 `article`) | `news/NewsScreens.kt` `ArticleFrame` · 웹뷰 `news/ArticleWeb.kt`(expect/actual — Android WebView · iOS WKWebView · 데스크톱·웹 없음) |
 | 체크·스위치 | 네모·circle · 꺼진 스위치 손잡이·테두리 = `text_muted`(#528) | 체크리스트·홈·구성원 | `checkbox` · `switch` | `RoundCheck` · `MoonletSwitch` |
 | 접힌 줄 | 제목 + `>` · 누르면 펼침(렌더러 12) | 그리핀(도구 실행) | `disclosure` | `sdui/Sheet.kt` `UiDisclosure` |
 | 세로 단계(블로커 사슬) | 점 + 세로선 + 단계 글 · 이 티켓 = 속이 빈 점(`box` `text_muted` 테두리) · 가운데 = `idle` dot · 끝 = 상황 tone dot + "지금 여기" · 단계 사이 "↓ 이걸 기다려요" · 5단계부터 가운데 접음 · 다른 갈래는 맨 아래 접힌 줄 하나(LEADER-902) | tf 티켓 상세 상태 카드 | `row`/`column`/`status` dot/`disclosure` 조합 | (SDUI 노드 그대로 — 렌더러 29부터 선이 이어짐) |
@@ -110,6 +112,8 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 원형 아이콘 버튼 | 기본 · 떠 있음(테두리 + 그림자, '맨 아래로') | 카드 입력창 [+]·보내기·중지 · `stick_bottom` 화면 | (화면 `stick_bottom` · `composer`) | `RoundIconButton` |
 | 마크다운 표 | 머리 칸 굵게 · 줄마다 `line` 선 · `line` 테두리 · 넉넉한 칸 여백(rich) | 그리핀 답 | `markdown.blocks(rich=True)`가 `column`·`row`·`divider`로 | (SDUI 노드 그대로) |
 | 확인 대화상자 | — | 위험 동작 | 명령 `call.confirm` | (Material 그대로) |
+| 공유 | 기기 공유 시트(Android 공유 시트 · iOS `UIActivityViewController`) · 공유 시트가 없는 데스크톱·웹은 링크 복사 + 스낵바 "링크를 복사했어요"(렌더러 33) | 브리핑 카드 아랫줄 · 기사 상세 앱 바 | 명령 `share`(url, title) — 32 이하 앱에는 화면이 `copy`를 보낸다 | `sdui/Share.kt` `rememberSharer`(expect/actual) |
+| 보였음 알림 `seen` | 공통 속성(글). 노드 높이의 절반 넘게 1초 넘게 보이면 화면에 모아 두었다가, 화면을 떠날 때(다른 화면·탭·배경) 그 화면 액션 `seen` {ids}로 한 번 보낸다. 보는 중에는 보내지 않는다(서버가 그 자리에서 순서를 바꾸지 않게) · 같은 화면이 스택에 있는 동안 같은 노드는 한 번(렌더러 33, 모르는 앱은 무시) | 브리핑 피드 카드(지나침 — 눌러 읽은 카드는 서버가 세지 않음) | 노드 속성 `seen` | `sdui/Seen.kt` `seenFor` · `ServerScreenViewModel.flushSeen` |
 | 토스트 | 기본·실행 취소 | 액션 결과 | 명령 `toast` | `UndoSnackbar` |
 | 드롭다운 메뉴 | — | 그리핀 대화·목록 우클릭 | — | `MoonletDropdownMenu` |
 | 노바 문양 `NovaGlyph` | 24dp · Amazon Nova 로고 그대로(LEADER-919 — LobeHub `@lobehub/icons-static-svg` `icons/nova-color.svg`의 패스·색) · 그라데이션 하나(오른아래 `#FF6200` → 0.399 `#E433FF` → 0.96 `#6842FF` 왼위, `NovaGradientStops`) · **테마로 물들이지 않음**(라이트·다크 같은 색, `Image`로 그린다) · 빛·반짝임 없음(UP-271 E0) · 앱 바 바탕 넷(라이트·다크 × 맨 위·스크롤됨)에서 로고 끝 색 3:1 이상(`NovaTest`) | 노바 버튼 · 노바 대화 앱 바 제목 앞(`ScreenScaffold(titleIcon=)`, 서버 데이터 `glyph: "nova"`) | — (서버 `glyph` 이름만) | `components/Nova.kt` `NovaGlyph`·`NovaMark` |

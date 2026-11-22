@@ -135,6 +135,7 @@ import com.stellaforge.moonlet.ui.chat.chatRoute
 import com.stellaforge.moonlet.ui.claude.UsageScreens
 import com.stellaforge.moonlet.ui.files.FILES_MENU
 import com.stellaforge.moonlet.ui.files.FilesScreens
+import com.stellaforge.moonlet.ui.news.NewsScreens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -218,6 +219,12 @@ internal class UiEntry(
 
     /** 이어 받는 중인 load_more 노드의 key(렌더러 21). 그동안 그 줄은 스피너, 다른 load_more는 부르지 않는다. */
     var more by mutableStateOf<String?>(null)
+
+    /** 렌더러 33 seen: 1초 넘게 보였고 아직 서버에 안 보낸 노드의 seen 글. 화면을 떠날 때 한 번 보낸다([ServerScreenViewModel.flushSeen]). */
+    val seen = mutableSetOf<String>()
+
+    /** 이 화면에서 이미 보낸 seen — 화면이 스택에 있는 동안 같은 노드를 두 번 세지 않는다. */
+    val seenSent = mutableSetOf<String>()
 
     /** 앱이 직접 그리는 화면이면 그 종류(그리핀 메뉴 스택의 그리핀 화면 등, DV-804·LEADER-743). 앱이 모르는 route는 null — SDUI로 그린다. */
     val kind: NativeKind? = screens?.kind(route, params)
@@ -321,6 +328,9 @@ internal sealed interface UiEvent {
 
     /** 글을 클립보드에 넣고 [message]를 띄운다(렌더러 5, moonlet #145). */
     data class Copy(val text: String, val message: String?) : UiEvent
+
+    /** 기기 공유 시트로 [url]을 보낸다 — 없는 기기는 복사 + "링크를 복사했어요"(렌더러 33). */
+    data class Share(val url: String, val title: String?) : UiEvent
 }
 
 /** open_menu 명령 → 이벤트. 렌더러 12: route·params가 있으면 그 메뉴의 그 화면까지(그리핀 ↔ tf 티켓, AR-32). */
@@ -548,6 +558,27 @@ internal class ServerScreenViewModel(
     fun hidden() {
         visible.value = false
         wake.trySend(Unit) // 기다리던 주기를 깨워 숨은 것을 보게 한다
+        stack.forEach(::flushSeen)
+    }
+
+    /**
+     * 렌더러 33 seen: [entry]에 모인 '1초 넘게 보인 노드'를 그 화면 액션 seen {ids}로 한 번 보낸다 — 화면을 떠날 때(다른 화면·탭·배경).
+     * 보던 중에 보내면 서버가 그 자리에서 순서를 바꿀 수 있어 떠날 때만 보낸다. 결과 명령은 쓰지 않고, 실패해도 알리지 않는다(다음에 또 센다).
+     */
+    fun flushSeen(entry: UiEntry) {
+        val ids = (entry.seen - entry.seenSent).toList()
+        entry.seen.clear()
+        if (ids.isEmpty()) return
+        entry.seenSent += ids
+        val args = JsonObject(mapOf("ids" to JsonArray(ids.map(::JsonPrimitive))))
+        viewModelScope.launch {
+            try {
+                repo.action(entry.route, entry.params, "seen", args, emptyMap())
+            } catch (e: ApiException) {
+                entry.seenSent -= ids.toSet()
+                onError(entry.route, e)
+            }
+        }
     }
 
     /** 바깥에서 화면 하나를 연다 — 서버가 주는 navigate 명령과 같다. [origin]은 연 화면(두 칸의 왼쪽 목록이면 오른쪽 칸을 바꾼다). */
@@ -661,6 +692,7 @@ internal class ServerScreenViewModel(
                     if (link == null) _events.send(event) else if (!open(link.route, link.params)) return
                 }
                 "copy" -> command.str("text")?.let { _events.send(UiEvent.Copy(it, command.str("message"))) }
+                "share" -> command.str("url")?.let { _events.send(UiEvent.Share(it, command.str("title"))) }
                 "sheet" -> sheet = at to command
                 // 모르는 명령은 건너뛴다(새 명령을 서버가 먼저 써도 구버전 앱이 멈추지 않게).
             }
@@ -828,7 +860,11 @@ internal fun menuStack(
  */
 private val MENU_SCREENS: Map<String, NativeScreens> =
     mapOf(Menu.GRIFFIN to ChatScreens, TF_MENU to ChatScreens, Menu.ADMIN_USAGE to UsageScreens, // AI 사용량 안 Claude 로그인(UP-262)
-        FILES_MENU to FilesScreens) // 파일 탐색기 — 메뉴 전체가 앱 화면(AR-51, UX-262 안 B)
+        FILES_MENU to FilesScreens, // 파일 탐색기 — 메뉴 전체가 앱 화면(AR-51, UX-262 안 B)
+        NEWS_MENU to NewsScreens) // 브리핑 기사 상세(웹뷰 + 노바 시트, LEADER-987 ② · UX-273) — 피드는 SDUI
+
+/** 브리핑 메뉴 키(서버 catalog "news"). */
+private const val NEWS_MENU = "news"
 
 /** tf 메뉴 키(서버 메뉴 "tf"). */
 private const val TF_MENU = "tf"
@@ -880,6 +916,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     // 새 LocalClipboard는 ClipEntry를 플랫폼마다 따로 만들어야 해서, 글 한 줄 복사는 공용 코드 하나로 되는 옛 API로 둔다.
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    val sharer = rememberUpdatedState(rememberSharer())
     // 그림·영상은 지금 고른 주소(집 Wi-Fi면 LAN)로 받는다. 주소가 바뀌면 새로 만든다(AR-36).
     val base by core.route.base.collectAsState()
     // 머문 시간은 맨 위 화면의 route로 잰다(새 SDUI 화면을 만들어도 따로 할 일이 없다).
@@ -907,6 +944,10 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                     // Android 13+는 시스템이 복사 표시를 띄우니 Moonlet 스낵바는 뺀다(UP-155).
                     copyNotice(event.message)?.let { launch { snackbar.showSnackbar(it, withDismissAction = true) } }
                 }
+                is UiEvent.Share -> sharer.value?.share(event.url, event.title) ?: run {
+                    clipboard.setText(AnnotatedString(event.url))
+                    copyNotice(SHARE_COPIED)?.let { launch { snackbar.showSnackbar(it, withDismissAction = true) } }
+                }
             }
         }
     }
@@ -931,6 +972,8 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     fun Entry(shown: UiEntry, side: UiEntry?) {
         val shownScreen = shown.screen
         val leaving = shown !== side
+        // 렌더러 33 seen: 이 화면에서 떠나면(다른 화면을 열거나 뒤로) 모인 것을 보낸다
+        if (shown.kind == null) DisposableEffect(shown) { onDispose { vm.flushSeen(shown) } }
         LeavingScreen(leaving = leaving) {
             shown.native { shown.kind?.create(NativeHost(core, vm, shown)) }?.let { native ->
                 return@LeavingScreen native.Content(NativeChrome(
@@ -1069,6 +1112,7 @@ private fun rememberEntryScope(vm: ServerScreenViewModel, entry: UiEntry, base: 
             search = { action, q -> vm.search(entry, action, q) },
             loadMore = { node -> vm.loadMore(entry, node) },
             moreLoading = { entry.more },
+            onSeen = { id -> entry.seen += id },
         )
     }
 
