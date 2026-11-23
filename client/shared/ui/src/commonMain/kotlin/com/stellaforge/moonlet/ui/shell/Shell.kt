@@ -50,12 +50,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.stellaforge.moonlet.core.MoonletCore
@@ -118,6 +121,7 @@ import com.stellaforge.moonlet.ui.theme.Radius
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.ui.update.UpdateBanner
 import com.stellaforge.moonlet.ui.vpn.VpnScreen
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private val WideLayoutBreakpoint = 840.dp
@@ -465,6 +469,8 @@ private fun PhoneShell(
         isBackEnabled = backToAll != null && topBar.onBack == null,
         onBackCompleted = { onSelect(allKey) },
     )
+    // 그다음(탭 첫 화면): 바가 숨어 있으면 먼저 바를 보이고, 다 보인 뒤에야 앱이 나간다(DV-1639).
+    BarsBackHandler(chrome, inTab = inTab, hasBack = topBar.onBack != null)
 
     PhoneFrame(
         topBar = {
@@ -488,6 +494,56 @@ private fun PhoneShell(
             }
         }
     }
+}
+
+/**
+ * 폰 뒤로 가기의 '바 보이기' 단계가 켜지는가(DV-1639, 집주인 지시 LEADER-1017). 탭 첫 화면([inTab], 스택 맨 아래 — ![hasBack])이고
+ * 대화 화면이 아니며([chatScreen] — 탭 바를 치운 화면이라 탭 바가 엉뚱하게 나오면 안 됨), 바가 조금이라도 숨어 있을 때.
+ * 제스처 도중([gesture])에는 바가 다 나와도 꺼지지 않는다 — 취소·완료를 받아야 한다.
+ * 이 단계는 화면 안 핸들러(스택·시트)와 '전체'로 가기(![inTab]) 뒤, 앱 종료 앞이다.
+ */
+internal fun revealBarsOnBack(inTab: Boolean, hasBack: Boolean, chatScreen: Boolean, barsHidden: Boolean, gesture: Boolean): Boolean =
+    inTab && !hasBack && !chatScreen && (barsHidden || gesture)
+
+/**
+ * 탭 첫 화면에서 숨은 상단 바·탭 바를 뒤로 가기로 먼저 보인다(DV-1639). 뒤로 제스처(predictive back)를 끄는 동안 바가 손을 따라
+ * 나오고(숨김 = 시작 값 × (1 − 진행도)), 되돌리면 시작 값으로, 끝까지 하면(또는 버튼 뒤로) 다 보인다 — 앱은 안 나간다.
+ * 바가 다 보이면 꺼져, 한 번 더 뒤로 가면 지금처럼 앱이 나간다. 숨는 정도는 문턱(0 초과)만 읽어 스크롤마다 다시 구성하지 않는다(#601).
+ */
+@Composable
+internal fun BarsBackHandler(chrome: ChromeVisibility, inTab: Boolean, hasBack: Boolean) {
+    val state = rememberNavigationEventState(NavigationEventInfo.None)
+    val scope = rememberCoroutineScope()
+    // 제스처가 시작될 때의 숨김 정도. null이면 제스처 중이 아니다.
+    var start by remember { mutableStateOf<Float?>(null) }
+    var settling by remember { mutableStateOf<Job?>(null) }
+    val barsHidden by remember(chrome) { derivedStateOf { chrome.hidden > 0f } }
+    val settle: (Float) -> Unit = { target ->
+        settling?.cancel()
+        settling = scope.launch { chrome.animateTo(target) }
+    }
+    LaunchedEffect(state, chrome) {
+        snapshotFlow { state.transitionState }.collect { t ->
+            if (t is NavigationEventTransitionState.InProgress) {
+                settling?.cancel()
+                val s = start ?: chrome.hidden.also { start = it }
+                chrome.backProgress(s, t.latestEvent.progress)
+            }
+        }
+    }
+    NavigationBackHandler(
+        state = state,
+        isBackEnabled = revealBarsOnBack(inTab, hasBack, chrome.chatScreen, barsHidden, start != null),
+        onBackCancelled = {
+            val s = start
+            start = null
+            if (s != null) settle(s)
+        },
+        onBackCompleted = {
+            start = null
+            settle(0f)
+        },
+    )
 }
 
 /**

@@ -274,7 +274,7 @@ class ChromeVisibility(
                 backwardRun = 0f
             } else if (available.y > 0f) {
                 backwardRun += available.y
-                if (backwardRun > noiseFloorPx) hidden = (hidden - available.y / maxHidePx).coerceIn(0f, 1f)
+                if (backwardRun > noiseFloorPx) scrollTo((hidden - available.y / maxHidePx).coerceIn(0f, 1f))
             }
             return Offset.Zero
         }
@@ -283,7 +283,7 @@ class ChromeVisibility(
             if (consumed.y != 0f) scrollable = true
             // 목록이 끝에 닿아 남은 전진 양(available)도, 이 화면이 스크롤되는 화면이면 마저 숨기는 데 쓴다(DV-428).
             val forward = consumed.y + if (scrollable) available.y.coerceAtMost(0f) else 0f
-            if (forward < 0f) hidden = (hidden - forward / maxHidePx).coerceIn(0f, 1f)
+            if (forward < 0f) scrollTo((hidden - forward / maxHidePx).coerceIn(0f, 1f))
             return Offset.Zero
         }
 
@@ -301,6 +301,33 @@ class ChromeVisibility(
         hidden = 0f
         scrollable = false
     }
+
+    /** 스크롤이 숨김 정도를 바꾼 횟수. 뒤로 가기 애니메이션 도중 이것이 바뀌면 스크롤이 이긴다(DV-1639). */
+    private var scrolled = 0
+
+    private fun scrollTo(value: Float) {
+        if (value != hidden) scrolled++
+        hidden = value
+    }
+
+    /**
+     * 탭 첫 화면의 뒤로 제스처(predictive back)를 따라 바를 보인다: 숨김 = [start] × (1 − [progress])(DV-1639, 집주인 지시 LEADER-1017).
+     * 같은 화면이라 [scrollable]은 그대로 둔다([show]는 새 화면용).
+     */
+    fun backProgress(start: Float, progress: Float) {
+        hidden = (start * (1f - progress.coerceIn(0f, 1f))).coerceIn(0f, 1f)
+    }
+
+    /** 지금 값에서 [target]까지 짧게 움직인다(뒤로 제스처 취소 → 시작 값, 완료·버튼 → 0). 도중에 스크롤하면 스크롤이 이긴다. */
+    suspend fun animateTo(target: Float) {
+        val mark = scrolled
+        animate(hidden, target.coerceIn(0f, 1f), animationSpec = tween(ChromeSettleMillis)) { value, _ ->
+            if (scrolled == mark) hidden = value
+        }
+    }
+
+    /** 숨은 바를 짧게 애니메이션해 다 보인다(뒤로 가기 완료·버튼 뒤로). 스크롤 위치·[scrollable]은 건드리지 않는다. */
+    suspend fun animateShow() = animateTo(0f)
 }
 
 /**
