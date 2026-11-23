@@ -170,4 +170,33 @@ class ChromeVisibilityTest {
         chrome.connection.onPreScroll(pull, NestedScrollSource.Drag)
         assertEquals(0.5f, chrome.hidden, 0.0001f)
     }
+
+    @Test
+    fun backGestureRevealsInProportionToProgress() {
+        // DV-1639(집주인 지시 LEADER-1017): 탭 첫 화면의 뒤로 제스처를 끄는 만큼 바가 나온다 — 숨김 = 시작 값 × (1 − 진행도).
+        val full = ChromeVisibility(maxHidePx = 100f)
+        scroll(full, -100f)
+        full.backProgress(start = 1f, progress = 0.5f)
+        assertEquals(0.5f, full.hidden, 0.0001f)
+        full.backProgress(start = 1f, progress = 1f)
+        assertEquals(0f, full.hidden, 0.0001f, "끝까지 끌면 다 보인다")
+
+        val part = ChromeVisibility(maxHidePx = 100f)
+        scroll(part, -40f)
+        part.backProgress(start = 0.4f, progress = 0.5f)
+        assertEquals(0.2f, part.hidden, 0.0001f)
+        part.backProgress(start = 0.4f, progress = 0f)
+        assertEquals(0.4f, part.hidden, 0.0001f, "되돌리면 시작 값으로")
+    }
+
+    @Test
+    fun backGestureKeepsScreenScrollable() {
+        // 뒤로 가기로 바를 보이는 것은 같은 화면이라, show()와 달리 '스크롤되는 화면'임을 잊지 않는다 —
+        // 다시 밀면 목록 끝에서 남은 양으로도 마저 숨는다(DV-428).
+        val chrome = ChromeVisibility(maxHidePx = 100f)
+        scroll(chrome, -100f)
+        chrome.backProgress(start = 1f, progress = 1f)
+        scrollPastEnd(chrome, -40f, consumedY = 0f)
+        assertEquals(0.4f, chrome.hidden, 0.0001f)
+    }
 }
