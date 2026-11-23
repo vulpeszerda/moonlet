@@ -2057,7 +2057,6 @@ def ticket_screen(ctx: UiContext) -> dict:
     runs = list(dict.fromkeys([t["run_id"]] if t.get("run_id") else []) | dict.fromkeys(
         m for e in t.get("thread") or [] for m in RUN_REF.findall(str(e.get("text", "")))
     ))[-3:]
-    collapsible = not full and (_is_long(t.get("body")) or _is_long(_ticket_data(t)) or _is_long(t.get("result") or ""))
     data = _ticket_data(t)
     raw_body = t.get("body")
     legacy = not isinstance(raw_body, str) or _is_legacy_body(raw_body, data)
@@ -2065,6 +2064,9 @@ def ticket_screen(ctx: UiContext) -> dict:
     choices = _choices(ctx, node, t) if answerable else []
     # 렌더러 30 앱: 답하는 곳은 맨 아래 답하기 입력창 하나(LEADER-920 안 B). 본문에는 고르는 버튼이 없고, 선택지는 표로 본문에 둔다
     answer_box = answerable and ctx.client_version >= ANSWER_RENDERER and (t["kind"] == "decision" or len(choices) > 1)
+    # 답하기 입력창이 바닥에 고정돼 있으니 결정 본문은 접지 않는다 — 선택지 표·추천 근거가 잘리지 않게(moonlet #782)
+    full_body = full or (answer_box and not legacy)
+    collapsible = not full and ((not full_body and _is_long(raw_body)) or _is_long(data) or _is_long(t.get("result") or ""))
     plain = answer_box and ctx.params.get("plain") == "1"  # X로 보통 입력창으로 돌아옴 — "내 답 기다림" 알약을 누르면 다시
     # 선택지 줄이 있는 답하기 칸이 data.options를 대신 보여 주므로 본문에서는 뺀다(moonlet #220). 새 입력창은 칩만이라 표로 남긴다
     choice_rows = answerable and not answer_box and (t["kind"] == "decision" or len(choices) > 1)
@@ -2079,9 +2081,11 @@ def ticket_screen(ctx: UiContext) -> dict:
         sections = _body_nodes(body, full, skip)
     else:
         # tf #105: 본문은 마크다운, data는 기계용이라 링크·번호처럼 사람이 볼 만한 것만 덧붙인다
-        sections = [column(*_value_nodes(raw_body, full), spacing="xs", padding=["md", "md"], width="fill")] if raw_body.strip() else []
+        sections = [column(*_value_nodes(raw_body, full_body), spacing="xs", padding=["md", "md"], width="fill")] if raw_body.strip() else []
         sections += _body_nodes({k: v for k, v in data.items() if k in DATA_KEYS}, full, skip)
-    if answer_box and (table := _options_table(data.get("options"))):
+    # 본문에 이미 선택지 표가 있으면 data 표를 또 붙이지 않는다(moonlet #782 — 표는 한 번만, UP-273)
+    body_has_table = not legacy and any(b.get("t") == "table" for b in md.doc(raw_body))
+    if answer_box and not body_has_table and (table := _options_table(data.get("options"))):
         sections.append(column(text(BODY_LABELS["options"], style="label_medium", color="primary", font_weight="semibold"), *table,
                                spacing="xs", padding=["md", "md"], width="fill"))
     thread = t.get("thread") or []

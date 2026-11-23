@@ -13,6 +13,7 @@ from moonlet_server import tf
 from moonlet_server.models import NoticeLink
 from moonlet_server.notices import NoticeBoard
 from moonlet_server.tf import TfWatcher, load_nodes
+from moonlet_server.ui import markdown as md
 from moonlet_server.ui.nodes import COMMAND_TYPES, NODE_TYPES, SPACE
 
 from test_api import OWNER, login
@@ -1649,6 +1650,55 @@ def test_answer_composer_holds_chips_and_body_has_no_buttons(env):
     old = client.post("/api/ui/screen", json={"route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-10"}},
                       headers=owner | {"X-Moonlet-UI": "29"}).json()
     assert _choice_rows(old) == CHOICES and old["composer"]["placeholder"] == "스레드에 글 달기"
+
+
+LONG_DECISION = """노바 문양을 하나 골라 주세요. 앱 아이콘과 시작 화면에 같이 씁니다.
+
+## 배경
+지금 문양은 임시로 넣은 것이라 작은 화면에서 흐리게 보입니다.
+
+가족이 휴대폰 첫 화면에서 앱을 찾기 어렵다고 했습니다.
+
+## 문제
+- 작은 크기(48dp)에서 선이 뭉개집니다.
+- 어두운 배경에서 대비가 낮습니다.
+- 시작 화면과 아이콘 모양이 다릅니다.
+
+## 선택지
+| 안 | 좋은 점 | 아쉬운 점 |
+|---|---|---|
+| A: 작게 | 이번 주 안에 끝남 | 시작 화면은 그대로 |
+| B: 크게 | 아이콘·시작 화면이 맞음 | 다음 달까지 걸림 |
+
+## 추천
+- B: 크게 — 두 곳 모양이 같아야 찾기 쉽습니다.
+- 급하면 A 먼저 하고 B를 이어 해도 됩니다."""
+
+
+def test_decision_body_not_folded_and_options_table_once(env):
+    """moonlet #782: 답하기 입력창이 있는 결정은 본문을 접지 않고('전체 펼치기' 없음), 본문에 표가 있으면 data 선택지 표를 또 붙이지 않는다."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    assert len(md.blocks(LONG_DECISION)) > 8  # 예전에는 8블록에서 잘려 선택지 표·추천이 안 보였다
+    _set_show(bin_dir, title="노바 문양을 골라 주세요", body=LONG_DECISION, data={"options": OPTIONS, "question": "어느 문양으로 할까요?"})
+    _set_inbox(bin_dir, "UP-10", choices=CHOICES)
+    page = _v30(client, owner, "tf/ticket", node="tftf:/", t="UP-10")
+    body = json.dumps(page["body"], ensure_ascii=False)
+    assert "급하면 A 먼저 하고 B를 이어 해도 됩니다." in body and "좋은 점" in body  # 본문 표·맨 끝 추천 불릿까지 보인다
+    assert "전체 펼치기" not in labels(page["body"])
+    assert "무엇이 달라지나" not in body and body.count("A: 작게") == 1  # data 표는 안 붙음 — 표는 한 번만
+    assert page["composer"]["style"] == "answer" and len(page["composer"]["choices"]) == 4  # 답하기 입력창·칩은 그대로
+
+    # 본문에 표가 없는 결정은 지금처럼 data 선택지 표를 붙인다
+    _set_show(bin_dir, title="노바 문양을 골라 주세요", body="둘 중 하나\n\n## 추천\n- B가 낫습니다.", data={"options": OPTIONS, "question": "어느 문양으로 할까요?"})
+    t2 = texts(_v30(client, owner, "tf/ticket", node="tftf:/", t="UP-10"))
+    assert "무엇이 달라지나" in t2 and "B: 크게 · 추천" in t2
+
+    # 답하기 입력창이 없는 옛 앱(29)은 지금처럼 접는다
+    _set_show(bin_dir, title="노바 문양을 골라 주세요", body=LONG_DECISION, data={"options": OPTIONS, "question": "어느 문양으로 할까요?"})
+    old = client.post("/api/ui/screen", json={"route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-10"}},
+                      headers=owner | {"X-Moonlet-UI": "29"}).json()
+    assert "전체 펼치기" in labels(old["body"]) and "급하면 A 먼저" not in json.dumps(old["body"], ensure_ascii=False)
 
 
 def test_answer_with_files_attaches_to_result(env, tmp_path, monkeypatch):
