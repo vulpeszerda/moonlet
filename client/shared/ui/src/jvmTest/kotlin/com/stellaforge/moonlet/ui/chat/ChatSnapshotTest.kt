@@ -22,11 +22,15 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.chat.ChatItem
 import com.stellaforge.moonlet.core.chat.ChatList
 import com.stellaforge.moonlet.core.chat.ChatNew
 import com.stellaforge.moonlet.core.chat.ChatPage
 import com.stellaforge.moonlet.core.chat.ChatRepository
 import com.stellaforge.moonlet.core.chat.ChatView
+import com.stellaforge.moonlet.core.chat.DocBlock
+import com.stellaforge.moonlet.core.chat.LiveStatus
+import com.stellaforge.moonlet.core.chat.LiveTurn
 import com.stellaforge.moonlet.core.chat.OpResult
 import com.stellaforge.moonlet.core.chat.RepoGit
 import com.stellaforge.moonlet.core.griffin.GriffinData
@@ -49,6 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -127,6 +132,7 @@ class ChatSnapshotTest {
             File(out, "$name.repo-add.ime.native.phone.png").writeBytes(png(draw(adding, WIDTH, IME_HEIGHT)))
         }
         drawAppScenes(dir, out)
+        drawChatUiScene(out)
         // 새 세션(griffin/new/<이름>.json — 서버 GET /api/cc/new, DV-804): SDUI 그림 <이름>.phone.png 옆에
         for (file in File(dir, "griffin/new").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }) {
             val data = json.decodeFromString(ChatNew.serializer(), file.readText())
@@ -299,7 +305,33 @@ class ChatSnapshotTest {
         }
     }
 
+    /**
+     * 그리핀 대화 답 안 UI 블록(PR #792, 렌더러 35 — DV-1654·UX-294): 서버 markdown.doc()가 낸 고정본(resources/griffin/chat-ui-doc.json,
+     * 템플릿 stats·steps·card·actions·gallery)을 실제 대화 화면의 답으로 그린다.
+     *   griffin-chat-ui.native.phone.png · .native.dark.phone.png(폰 한 화면) · .native.tall.png · .native.dark.tall.png(답 전체)
+     *   griffin-chat-ui-live.native.phone.png(답이 흘러오는 중 — 끝에 아직 안 닫힌 블록 ui_wait 자리)
+     */
+    private fun drawChatUiScene(out: File) {
+        val fixture = json.parseToJsonElement(javaClass.getResource("/griffin/chat-ui-doc.json")!!.readText()).jsonObject
+        fun doc(key: String) = json.decodeFromJsonElement(ListSerializer(DocBlock.serializer()), fixture.getValue(key))
+        val user = ChatItem("ev:1", "user", text = CHAT_UI_ASK)
+        val done = ChatView(id = 1, title = "그리핀", items = listOf(user, ChatItem("ev:2", "answer", doc = doc("done"))))
+        val live = ChatView(id = 1, title = "그리핀", items = listOf(user), live = LiveTurn(doc = doc("live"), status = LiveStatus("답을 쓰는 중", working = true)))
+        fun screen(view: ChatView): @Composable () -> Unit = {
+            Phone { SessionScreen(remember { ChatSession(FixedRepo(view), view.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } } }) }
+        }
+        val name = "griffin-chat-ui"
+        File(out, "$name.native.phone.png").writeBytes(png(draw(screen(done), WIDTH, PHONE_HEIGHT)))
+        File(out, "$name.native.dark.phone.png").writeBytes(png(draw(screen(done), WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
+        File(out, "$name.native.tall.png").writeBytes(png(draw(screen(done), WIDTH, CHAT_UI_TALL)))
+        File(out, "$name.native.dark.tall.png").writeBytes(png(draw(screen(done), WIDTH, CHAT_UI_TALL, ThemeMode.DARK)))
+        File(out, "$name-live.native.phone.png").writeBytes(png(draw(screen(live), WIDTH, PHONE_HEIGHT)))
+    }
+
     private companion object {
+        const val CHAT_UI_ASK = "이번 주 이사 준비 정리해 줘"
+        /** 답 전체(템플릿 다섯 개)가 한 장에 들어가는 높이 — ChatUiTest.drawAt360(1500dp)에 상단 바·내 말·입력창을 더한 만큼. */
+        const val CHAT_UI_TALL = 1900
         const val WIDTH = 360
         const val PHONE_HEIGHT = 780
         const val TALL_HEIGHT = 1300

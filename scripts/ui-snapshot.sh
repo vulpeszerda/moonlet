@@ -51,6 +51,11 @@ echo "==> 3/3 index.html"
         name="$(basename "$f" .native.phone.png)"
         echo "<figure><img src=\"png/$(basename "$f")\" alt=\"$name\"><figcaption>$name(그리핀 네이티브)</figcaption></figure>"
     done
+    # 그리핀 대화 답 안 UI 블록(ChatSnapshotTest, PR #792 · DV-1654): 폰 라이트 · 다크 · 흘러오는 중(ui_wait 자리), 답 전체(라이트 · 다크)
+    name=griffin-chat-ui
+    echo "<figure><div class=\"row\"><img src=\"png/$name.native.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.native.dark.phone.png\" alt=\"$name 다크\">"
+    echo "<img src=\"png/$name-live.native.phone.png\" alt=\"$name 흘러오는 중\"></div><figcaption>$name(그리핀 대화 UI 블록)</figcaption></figure>"
+    echo "<figure><div class=\"row\"><img src=\"png/$name.native.tall.png\" alt=\"$name 답 전체\"><img src=\"png/$name.native.dark.tall.png\" alt=\"$name 답 전체 다크\"></div><figcaption>$name(답 전체)</figcaption></figure>"
     # 네이티브 화면('나'·메시지·구성원 편집 대화상자 — NativeSnapshotTest)
     for name in native-me native-messages native-member-dialog; do
         echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\">"
