@@ -46,9 +46,18 @@ def test_live_round(tmp_path):
     report = {
         "status": run.status, "error": run.error, "stats": run.stats, "ai_calls": run.ai_calls,
         "input_tokens": run.input_tokens, "output_tokens": run.output_tokens, "usage": run.usage,
+        "translate": (run.stats or {}).get("translate"),  # 해외 기사 번역(LEADER-1033): 수·시간·본문 못 가져온 출처
         "sources": {k: {x: v.get(x) for x in ("ok", "items", "new", "ms", "error")} for k, v in run.sources.items()},
         "top10": [{"rank": i.rank, "score": i.score, "perspective": i.perspective, "state": i.state,
                    "title": iss.title_ko, "original": iss.anchor_title, "outlets": iss.outlet_count} for i, iss in top],
     }
     print("NEWS-LIVE-REPORT " + json.dumps(report, ensure_ascii=False))
+    from moonlet_server.news.models import NewsArticle, NewsTranslation
+    from moonlet_server.news.translate import page
+    with db.open() as s:  # 번역본을 파일로 남겨 눈으로 본다(브라우저로 연다)
+        for t, a in s.execute(select(NewsTranslation, NewsArticle).join(NewsArticle, NewsArticle.id == NewsTranslation.article_id)):
+            if t.ok:
+                path = tmp_path / f"ko-{a.id}.html"
+                path.write_text(page(t.html, None))
+                print("NEWS-LIVE-KO", a.source, a.url, path, len(t.html))
     assert run.status == "ok", run.error

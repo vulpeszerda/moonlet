@@ -43,16 +43,36 @@ class PhoneTabsTest {
         assertEquals("tf", activeTab(tabs, "tf"))
     }
 
+    // 서버 catalog.py의 pin(그리핀=1·TF=2·브리핑=3·미디어=4)과 메뉴 order(TF 10 · 그리핀 11 · 미디어 20 · 브리핑 22)
+    private val tfMenu = menu("tf", "TF", 10, pin = 2, group = "work")
+    private val griffin = menu("admin.cc", "그리핀", 11, pin = 1, group = "work")
+    private val studio = menu("studio", "미디어 스튜디오", 20, pin = 4, group = "media")
+    private val news = menu("news", "브리핑", 22, pin = 3, group = "media")
+
     @Test
-    fun ownerBarIsHomeGriffinTfMediaAll() {
-        // 집주인 결정(2026-11-06, LEADER-463): 하단 탭은 [홈 · 그리핀 · TF · 미디어 · 전체].
-        // 서버 catalog.py의 pin(그리핀=1·TF=2·미디어=3)과 메뉴 order(TF 10 · 그리핀 11 · 미디어 20 — LEADER-650으로 다시 묶음)를 그대로 쓴다
-        // — order가 아니라 pin 순이다. 전체 메뉴 순서를 바꿔도 하단 탭은 그대로.
-        val tfMenu = menu("tf", "TF", 10, pin = 2, group = "work")
-        val griffin = menu("admin.cc", "그리핀", 11, pin = 1, group = "work")
-        val studio = menu("studio", "미디어 스튜디오", 20, pin = 3, group = "media")
-        val tabs = phoneTabs(me(home, tfMenu, griffin, studio, vpn))
-        assertEquals(listOf(Menu.HOME, "admin.cc", "tf", "studio", ALL), tabs.map { it.key })
+    fun ownerBarIsHomeGriffinTfBriefingAll() {
+        // 집주인 지시(2026-11-24, LEADER-1033 "이 메뉴를 미디어 스튜디오 대신 탭에서 보이게해", UX-298): 하단 탭은
+        // [홈 · 그리핀 · TF · 브리핑 · 전체] — 옛 결정 LEADER-463의 미디어 자리에 브리핑. 미디어는 '전체'에서 연다.
+        // order가 아니라 pin 순이다. 전체 메뉴 순서를 바꿔도 하단 탭은 그대로.
+        val tabs = phoneTabs(me(home, tfMenu, griffin, studio, news, vpn))
+        assertEquals(listOf(Menu.HOME, "admin.cc", "tf", "news", ALL), tabs.map { it.key })
+        assertEquals(ALL, activeTab(tabs, "studio"))
+    }
+
+    @Test
+    fun crewWithoutBriefingKeepsMediaOnTheBar() {
+        // 브리핑 권한이 없는 가족(Crew)은 지금처럼 [홈 · 미디어 스튜디오 · 전체](LEADER-1033 — studio pin=4가 그 사람의 첫 pin)
+        assertEquals(listOf(Menu.HOME, "studio", ALL), phoneTabs(me(home, studio, vpn)).map { it.key })
+    }
+
+    @Test
+    fun newMarkOnItsTabOnlyAndNotSummedIntoAll() {
+        // 브리핑 새 기사 "N"(결정 UP-299 A): 그 칸에만, '전체' 합에는 안 더한다. 같은 칸에 수가 있으면 수가 먼저(TabBadge).
+        val owner = me(home, tfMenu, griffin, studio, news, vpn)
+        val tabs = phoneTabs(owner, mapOf(Menu.VPN to 2), marks = setOf("news", "studio"))
+        assertEquals(listOf(false, false, false, true, false), tabs.map { it.mark })  // 미디어는 막대에 없어 '전체'에도 안 붙는다
+        assertEquals(listOf(0, 0, 0, 0, 2), tabs.map { it.badge })
+        assertEquals(listOf(false, false, false, false, false), phoneTabs(owner).map { it.mark })
     }
 
     @Test

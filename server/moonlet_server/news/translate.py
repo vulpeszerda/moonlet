@@ -6,7 +6,7 @@ news_translation에 남긴다. 기사마다 한 번만 한다 — 이미 있으�
 - 원문 페이지를 다시 받아 덩어리(소제목·문단·목록·인용·사진·사진 설명·표)로 나눈다. 못 받으면 저장된 본문(문단만)으로.
 - AI에는 글 조각만 번호로 보내고 번역을 번호로 받는다. HTML은 서버가 이스케이프해 직접 만든다(AI가 쓴 HTML을 그대로 싣지 않는다).
   사진은 원문 `img` 주소(http·https만) 그대로.
-- 읽기 화면(`GET /news/article/<기사>/ko?t=…`)은 화면 틀(DS 토큰 글자·여백·다크 모드)을 읽을 때 씌운다 — 틀을 고쳐도 다시 번역하지 않는다.
+- 읽기 화면(`GET /api/news/article/<기사>/ko?t=…`)은 화면 틀(DS 토큰 글자·여백·다크 모드)을 읽을 때 씌운다 — 틀을 고쳐도 다시 번역하지 않는다.
   웹뷰·브라우저는 앱 로그인 머리글을 못 보내므로, 앱이 받은 기사 값(article_data)에 그 사람·그 기사 전용 서명(t, 7일)을 붙인다.
   서명은 세션 토큰과 다른 열쇠로 만들어 API 로그인에는 못 쓴다.
 """
@@ -271,6 +271,8 @@ def translate_one(ai, model: str, article: NewsArticle, content: bytes | None) -
     if not segs:
         raise AiError("번역할 본문이 없음")
     answer = ai.ask("translate", model, SYSTEM, _prompt(article.title, segs))
+    if isinstance(answer, dict) and "segments" not in answer and len(answer) == 1 and isinstance(next(iter(answer.values())), dict):
+        answer = next(iter(answer.values()))  # 지시 칸 이름으로 한 겹 감싸 와도(pipeline._unwrap과 같은 실측)
     got = answer.get("segments") if isinstance(answer, dict) else None
     if isinstance(got, list):  # 번호 없이 목록으로 와도 차례로 받는다
         got = {str(i): v for i, v in enumerate(got, 1)}
@@ -288,8 +290,9 @@ def run_translations(db, ai, cfg: dict, fetcher, articles: list[int], now: datet
     model = (cfg.get("models") or {}).get("translate") or (cfg.get("models") or {}).get("write") or "sonnet"
     with db.open() as s:
         done = set(s.scalars(select(NewsTranslation.article_id).where(NewsTranslation.article_id.in_(articles)))) if articles else set()
-        todo = [a for a in (s.get(NewsArticle, i) for i in articles if i not in done) if a is not None and foreign(a.title)
-                and len(a.body or "") >= 200][:MAX_PER_RUN]
+        fresh = [a for a in (s.get(NewsArticle, i) for i in articles if i not in done) if a is not None and foreign(a.title)]
+        todo = [a for a in fresh if len(a.body or "") >= 200][:MAX_PER_RUN]
+        no_body = sorted({a.source for a in fresh if len(a.body or "") < 200})  # 유료벽 등 본문을 못 가져온 출처 — 원문 그대로 연다
         for a in todo:
             s.expunge(a)
 
@@ -311,7 +314,8 @@ def run_translations(db, ai, cfg: dict, fetcher, articles: list[int], now: datet
         except AiError as e:
             return a, None, e
 
-    stats = {"tried": len(todo), "ok": 0, "failed": 0, "limit": 0, "no_page": sum(1 for p in pages if p is None)}
+    stats = {"tried": len(todo), "ok": 0, "failed": 0, "limit": 0, "no_page": sum(1 for p in pages if p is None),
+             "no_body_sources": no_body}
     with ThreadPoolExecutor(max_workers=3) as pool:
         results = list(pool.map(work, zip(todo, pages)))
     with db.open() as s:
@@ -359,7 +363,7 @@ def read_link(secret: str, token: str, article_id: int) -> int | None:
 
 
 def reader_path(article_id: int, token: str) -> str:
-    return f"/news/article/{article_id}/ko?t={token}"
+    return f"/api/news/article/{article_id}/ko?t={token}"
 
 
 # 화면 틀: DS 토큰(Theme.kt) — 본문 16px · 줄 간격 1.6 · 좌우 16px, 다크 모드는 기기 설정 또는 앱이 준 theme.

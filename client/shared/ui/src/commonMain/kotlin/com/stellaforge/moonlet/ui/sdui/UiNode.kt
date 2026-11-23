@@ -249,7 +249,7 @@ private fun UiNodeContent(node: JsonObject, scope: RenderScope, modifier: Modifi
             },
             modifier.common(node, scope),
         )
-        "count" -> CountBadge(node.int("value") ?: 0, node.str("tone") ?: "accent", modifier.common(node, scope))
+        "count" -> CountBadge(node.int("value") ?: 0, node.str("tone") ?: "accent", modifier.common(node, scope), label = node.str("label"))
         "avatar" -> Avatar(
             node.str("name").orEmpty(),
             node.int("seed") ?: 0,

@@ -45,10 +45,15 @@ fun List<Menu>.pinned(): List<Menu> = filter { it.pin != null }.sortedBy { it.pi
 
 /**
  * GET /api/ui/badges — 메뉴 키 → 사람이 아직 할 것의 수(0은 없음). 어느 메뉴에 붙일지는 서버가 정한다.
- * [quiet]는 사이드바에만 붙이고 폰 하단 막대 '전체' 합에는 더하지 않는 수(브리핑 안 읽은 새 소식, LEADER-1000).
+ * [quiet]는 사이드바에만 붙이고 폰 하단 막대 '전체' 합에는 더하지 않는 수(LEADER-1000 — 지금 서버는 비워 보낸다).
+ * [new]는 숫자 대신 "N" 표시를 켤 메뉴 키(브리핑 새 기사, 집주인 지시 LEADER-1033 · 결정 UP-299 A). 같은 칸에 수가 있으면 수가 먼저.
  */
 @Serializable
-data class MenuBadges(val badges: Map<String, Int> = emptyMap(), val quiet: Map<String, Int> = emptyMap())
+data class MenuBadges(
+    val badges: Map<String, Int> = emptyMap(),
+    val quiet: Map<String, Int> = emptyMap(),
+    val new: List<String> = emptyList(),
+)
 
 @Serializable
 data class RoleRef(val key: String, val name: String)

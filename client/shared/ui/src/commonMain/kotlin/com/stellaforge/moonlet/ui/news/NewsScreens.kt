@@ -39,6 +39,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -70,6 +72,7 @@ import com.stellaforge.moonlet.ui.chat.ChatNewScreen
 import com.stellaforge.moonlet.ui.chat.ChatNewState
 import com.stellaforge.moonlet.ui.chat.ChatSession
 import com.stellaforge.moonlet.ui.chat.ChatSessionScreen
+import com.stellaforge.moonlet.ui.chat.SheetCard
 import com.stellaforge.moonlet.ui.chat.chatNative
 import com.stellaforge.moonlet.ui.chat.chatRoute
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
@@ -85,6 +88,7 @@ import com.stellaforge.moonlet.ui.components.BottomFade
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.CardVariant
 import com.stellaforge.moonlet.ui.components.FloatingHeight
+import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.MoonletChip
@@ -94,7 +98,9 @@ import com.stellaforge.moonlet.ui.sdui.NativeHost
 import com.stellaforge.moonlet.ui.sdui.NativeKind
 import com.stellaforge.moonlet.ui.sdui.NativeScreen
 import com.stellaforge.moonlet.ui.sdui.NativeScreens
+import com.stellaforge.moonlet.ui.sdui.BottomSheet
 import com.stellaforge.moonlet.ui.sdui.SHARE_COPIED
+import com.stellaforge.moonlet.ui.sdui.SheetFrame
 import com.stellaforge.moonlet.ui.sdui.Sharer
 import com.stellaforge.moonlet.ui.sdui.TWO_PANE_MIN
 import com.stellaforge.moonlet.ui.sdui.bool
@@ -103,6 +109,7 @@ import com.stellaforge.moonlet.ui.sdui.int
 import com.stellaforge.moonlet.ui.sdui.obj
 import com.stellaforge.moonlet.ui.sdui.rememberSharer
 import com.stellaforge.moonlet.ui.sdui.resolveBrowserUrl
+import com.stellaforge.moonlet.ui.sdui.resolveUrl
 import com.stellaforge.moonlet.ui.sdui.str
 import com.stellaforge.moonlet.ui.sdui.text
 import com.stellaforge.moonlet.ui.sdui.type
@@ -146,6 +153,7 @@ internal class ArticleInfo(
     val title: String,
     /** 해외 기사의 원제. 국내 기사는 null. */
     val originalTitle: String?,
+    /** 처음 여는 주소 — 해외 기사 번역본이 있으면 서버 번역 읽기 화면(LEADER-1033), 아니면 원문. */
     val url: String,
     val source: String?,
     val summary: String?,
@@ -155,16 +163,20 @@ internal class ArticleInfo(
     val target: String?,
     /** 이어 갈 대화 번호(이 기사로 나눈 노바 대화가 있으면). */
     val session: Int?,
+    /** 번역본을 보일 때의 원문 주소(⋮ "원문 보기"). 국내 기사·번역본이 없는 기사·옛 서버는 null. */
+    val originalUrl: String? = null,
 )
 
-internal fun parseArticle(effects: List<JsonObject>): ArticleInfo? {
+/** 서버가 주는 상대 주소(`/api/…` 번역 읽기 화면)는 [base](공개 서버 주소)로 푼다 — 웹뷰·브라우저가 그대로 연다. */
+internal fun parseArticle(effects: List<JsonObject>, base: String = ""): ArticleInfo? {
     val a = effects.firstOrNull { it.type == "article" } ?: return null
     return ArticleInfo(
         id = a.int("id") ?: return null,
         domain = a.str("domain").orEmpty(),
         title = a.str("title").orEmpty(),
         originalTitle = a.str("original_title"),
-        url = a.str("url") ?: return null,
+        url = a.str("url")?.let { resolveUrl(base, it) } ?: return null,
+        originalUrl = a.str("original_url")?.takeIf { it.isNotBlank() },
         source = a.str("source"),
         summary = a.str("summary"),
         questions = (a["questions"] as? JsonArray)?.mapNotNull { it.text }?.filter { it.isNotBlank() }.orEmpty(),
@@ -203,6 +215,10 @@ internal open class ArticleState {
     var chipsHidden by mutableStateOf(false)
     var chat by mutableStateOf<ChatSession?>(null)
     var draft by mutableStateOf<ChatNewState?>(null)
+    /** ⋮ "원문 보기"로 웹뷰를 원문으로 바꿨나(번역본이 있는 해외 기사만, LEADER-1033). */
+    var showOriginal by mutableStateOf(false)
+    /** 앱 바 ⋮ 시트가 열려 있나. */
+    var menuOpen by mutableStateOf(false)
 
     /** 주고받은 질문 수 — 대화의 내 말 줄 + 아직 서버 줄이 안 온 보낸 말풍선. */
     open val asked: Int
@@ -234,7 +250,8 @@ private class ArticleScreen(private val host: NativeHost) : NativeScreen, Articl
     fun load() {
         host.scope.launch {
             try {
-                val got = parseArticle(host.core.ui.action(NEWS_ARTICLE_ROUTE, host.link, "article", JsonObject(emptyMap()), emptyMap()).effects)
+                val got = parseArticle(host.core.ui.action(NEWS_ARTICLE_ROUTE, host.link, "article", JsonObject(emptyMap()), emptyMap()).effects,
+                    host.core.apiBaseUrl)
                 if (got == null) {
                     error = "기사를 열지 못했어요"
                     return@launch
@@ -374,8 +391,10 @@ internal fun ArticleFrame(
         }
     }
     val share: (ArticleInfo) -> Unit = { info ->
-        sharer?.share(info.url, info.title) ?: run {
-            clipboard.setText(AnnotatedString(info.url))
+        // 번역본 주소는 그 사람 전용 서명이 붙어 있어 나누지 않는다 — 원문 주소를 나눈다
+        val link = info.originalUrl ?: info.url
+        sharer?.share(link, info.title) ?: run {
+            clipboard.setText(AnnotatedString(link))
             copyNotice(SHARE_COPIED)?.let { m -> scope.launch { snackbar.showSnackbar(m, withDismissAction = true) } }
         }
     }
@@ -385,18 +404,23 @@ internal fun ArticleFrame(
         error = state.error,
         onBack = onBack,
         actions = {
+            // [공유][⋮] — 브라우저로 열기·원문 보기는 ⋮ 시트로(UX-298 그림 3)
             if (a != null) {
-                IconButton(onClick = { openOriginal(a.url) }, modifier = Modifier.testTag("article-browser")) {
-                    Icon(MoonletIcons.OpenInNew, contentDescription = "브라우저로 열기")
-                }
                 IconButton(onClick = { share(a) }, modifier = Modifier.testTag("article-share")) {
                     Icon(MoonletIcons.Share, contentDescription = "공유")
+                }
+                IconButton(onClick = { state.menuOpen = true }, modifier = Modifier.testTag("article-more")) {
+                    Icon(MoonletIcons.MoreVert, contentDescription = "메뉴")
                 }
             }
             onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } }
         },
     ) {
         if (a == null) return@ScreenScaffold
+        if (state.menuOpen) ArticleMenu(state, a, web != null, openOriginal)
+        // 웹뷰가 지금 보이는 주소: 번역본(다크면 다크 틀) 또는 ⋮로 바꾼 원문
+        val shown = shownUrl(a, state.showOriginal)
+        val webUrl = if (shown == a.url && a.originalUrl != null) withTheme(shown, MoonletTheme.colors.isDark) else shown
         // 크기는 배치 뒤에 받아 그린다 — BoxWithConstraints처럼 재는 중에 안을 구성하면, 시트 안 대화 목록이 재는 중에 맨 아래로 붙으려다 깨진다
         val density = LocalDensity.current
         var size by remember { mutableStateOf<androidx.compose.ui.unit.DpSize?>(null) }
@@ -406,11 +430,11 @@ internal fun ArticleFrame(
             when {
                 web == null -> NovaPanel(state, a, Modifier.fillMaxSize().padding(top = top), head = true, openOriginal = openOriginal, conversation = conversation)
                 box.width >= TWO_PANE_MIN -> Row(Modifier.fillMaxSize().padding(top = top)) {
-                    web.Content(a.url, state::scrolled, Modifier.weight(1f).fillMaxHeight())
+                    key(webUrl) { web.Content(webUrl, state::scrolled, Modifier.weight(1f).fillMaxHeight()) }
                     NovaPanel(state, a, Modifier.width(NOVA_PANEL).fillMaxHeight().border(0.5.dp, MoonletTheme.colors.line),
                         head = false, openOriginal = openOriginal, conversation = conversation)
                 }
-                else -> PhoneArticle(state, a, web, top, box.height, conversation)
+                else -> PhoneArticle(state, a, web, webUrl, top, box.height, conversation)
             }
         }
     }
@@ -430,6 +454,7 @@ private fun PhoneArticle(
     state: ArticleState,
     a: ArticleInfo,
     web: ArticleWeb,
+    url: String,
     top: Dp,
     height: Dp,
     conversation: @Composable (header: @Composable () -> Unit) -> Unit,
@@ -438,7 +463,8 @@ private fun PhoneArticle(
     val density = LocalDensity.current
     val bottom = safeBottom
     Box(Modifier.fillMaxSize()) {
-        web.Content(a.url, state::scrolled, Modifier.fillMaxSize().padding(top = top).testTag("article-web"))
+        // 주소가 바뀌면(⋮ 원문 보기 ↔ 번역본 보기) 웹뷰를 새로 연다
+        key(url) { web.Content(url, state::scrolled, Modifier.fillMaxSize().padding(top = top).testTag("article-web")) }
         if (!a.nova) return@Box
         val folded = state.level == SheetLevel.Folded
         val pillBottom = Space.LG + bottom
@@ -571,7 +597,48 @@ private fun NovaPanel(
     }
 }
 
-/** 데스크톱·웹 머리 카드: 한국어 제목 · 원제(해외만) · 출처 · 요약 2~3줄 · [원문 다시 열기]. */
+/** 웹뷰가 보일 주소: ⋮로 원문을 골랐고 원문 주소가 있으면 원문, 아니면 [ArticleInfo.url](번역본 또는 원문). */
+internal fun shownUrl(a: ArticleInfo, showOriginal: Boolean): String = a.originalUrl?.takeIf { showOriginal } ?: a.url
+
+/** 번역 읽기 화면은 앱 테마를 따른다(웹뷰는 기기 다크 설정을 늘 알지 못한다) — 서버가 theme=light|dark를 읽는다. */
+internal fun withTheme(url: String, dark: Boolean): String = url + (if ('?' in url) "&" else "?") + "theme=" + if (dark) "dark" else "light"
+
+/**
+ * 앱 바 ⋮ 시트(UX-298 그림 3, DS 바텀시트 + 목록 줄). 폰(웹뷰): 번역본이 있는 해외 기사면 "원문 보기 (영어)" ↔ "번역본 보기"(웹뷰를 바꿈) ·
+ * "브라우저로 열기"(지금 보이는 쪽). 국내 기사·번역본 없는 기사는 "브라우저로 열기"만.
+ * 데스크톱·웹(웹뷰 없음): "원문 열기"(번역본이 있을 때, 브라우저로 원문) · "브라우저로 열기"(처음 연 주소).
+ */
+@Composable
+private fun ArticleMenu(state: ArticleState, a: ArticleInfo, hasWeb: Boolean, openOriginal: (String) -> Unit) {
+    val close = { state.menuOpen = false }
+    val original = a.originalUrl
+    val now = if (hasWeb) shownUrl(a, state.showOriginal) else a.url
+    BottomSheet(close) {
+        SheetFrame(a.domain, close) {
+            SheetCard {
+                when {
+                    original != null && hasWeb && state.showOriginal ->
+                        MenuRow("번역본 보기", "한국어 번역본으로 바꿔요", MoonletIcons.Language, "article-menu-original", close) { state.showOriginal = false }
+                    original != null && hasWeb ->
+                        MenuRow("원문 보기 (영어)", "이 화면에서 원문으로 바꿔요", MoonletIcons.Language, "article-menu-original", close) { state.showOriginal = true }
+                    original != null ->
+                        MenuRow("원문 열기", "브라우저로 원문을 열어요", MoonletIcons.Language, "article-menu-original", close) { openOriginal(original) }
+                }
+                MenuRow("브라우저로 열기", if (original != null && hasWeb) "지금 보는 쪽을 브라우저로" else "기기 브라우저로 열어요",
+                    MoonletIcons.OpenInNew, "article-menu-browser", close) { openOriginal(now) }
+            }
+        }
+    }
+}
+
+/** ⋮ 시트 한 줄: 앞 아이콘 · 제목 · 부제. 누르면 시트를 닫고 [onClick]. */
+@Composable
+private fun MenuRow(title: String, note: String, icon: ImageVector, tag: String, close: () -> Unit, onClick: () -> Unit) = ListRow(
+    title, supporting = note, leading = { Icon(icon, contentDescription = null, tint = MoonletTheme.colors.text) },
+    onClick = { close(); onClick() }, modifier = Modifier.testTag(tag),
+)
+
+/** 데스크톱·웹 머리 카드: 한국어 제목 · 원제(해외만) · 출처 · 요약 2~3줄 · [번역본 다시 열기](해외 번역본) 또는 [원문 다시 열기]. */
 @Composable
 private fun HeadCard(a: ArticleInfo, openOriginal: (String) -> Unit) {
     val c = MoonletTheme.colors
@@ -581,7 +648,8 @@ private fun HeadCard(a: ArticleInfo, openOriginal: (String) -> Unit) {
             a.originalTitle?.let { Text("원제: $it", color = c.textMuted, style = MaterialTheme.typography.labelMedium) }
             a.source?.let { Text(it, color = c.textMuted, style = MaterialTheme.typography.labelMedium) }
             a.summary?.let { Text(it, color = c.text, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
-            MoonletButton("원문 다시 열기", { openOriginal(a.url) }, Modifier.padding(top = Space.SM), variant = ButtonVariant.TONAL, icon = MoonletIcons.OpenInNew)
+            MoonletButton(if (a.originalUrl != null) "번역본 다시 열기" else "원문 다시 열기", { openOriginal(a.url) },
+                Modifier.padding(top = Space.SM).testTag("article-reopen"), variant = ButtonVariant.TONAL, icon = MoonletIcons.OpenInNew)
         }
     }
 }

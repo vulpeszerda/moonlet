@@ -51,11 +51,12 @@ def _types(node):
     return [n.get("type") for n in walk(node)]
 
 
-def test_menu_is_in_media_group_without_pin(env):
+def test_menu_is_in_media_group_pinned_to_bar(env):
+    # 하단 막대 미디어 스튜디오 자리(집주인 지시 LEADER-1033 "이 메뉴를 미디어 스튜디오 대신 탭에서 보이게해", UX-298)
     client, owner, *_ = _setup(env)
     me = client.get("/api/me", headers=owner).json()
     news = next(f for f in me["menus"] if f["key"] == "news")
-    assert news["title"] == "브리핑" and news.get("pin") is None
+    assert news["title"] == "브리핑" and news["group"] == "media" and news.get("pin") == 3
 
 
 def test_feed_layout(env):
@@ -66,13 +67,14 @@ def test_feed_layout(env):
     head, notice, chips_node = page["body"][:3]
     # 머리 줄: 회차 시각 · 새로 N · 업데이트 N, 누르면 회차 고르기 시트
     assert head["type"] == "row" and head["height"] == 40 and head["click"]["type"] == "sheet"
-    assert _texts(head)[1] == "· 새로 7 · 업데이트 2" and _texts(head)[0].endswith(":00 기준")
+    assert _texts(head)[1] == "· 새로 6 · 업데이트 2" and _texts(head)[0].endswith(":00 기준")
     # 실패 줄: 마지막 회차가 실패하면
     assert _texts(notice) == [f"{_texts(notice)[0].split(' 회차')[0]} 회차를 못 만들었어요 · 지난 회차를 보여 드려요"]
     # 관점 칩 여섯(짧은 글) + 안 읽은 새 소식 수(LEADER-1000), 키는 구성 파일 키. 국내 셋 중 하나는 이미 읽음
     # 부동산은 LEADER-999 — 이 회차엔 소식이 없어 수가 붙지 않는다
+    # 칩 숫자 = 맨 위 새 기사(new) 수(LEADER-1033 — update·same은 세지 않는다)
     assert [(o["value"], o["label"]) for o in chips_node["options"]] == [
-        ("all", "전체 8"), ("kr_econ", "국내 2"), ("world_econ", "해외 2"), ("ai", "AI 2"), ("android", "안드로이드 2"),
+        ("all", "전체 6"), ("kr_econ", "국내 1"), ("world_econ", "해외 2"), ("ai", "AI 1"), ("android", "안드로이드 2"),
         ("real_estate", "부동산")]
     assert chips_node["action"] == {"type": "call", "name": "filter", "args": {}}
     # 관점이 늘어도 한 줄, 넘친 칩은 옆으로 밀기(UP-289 안 B)
@@ -82,6 +84,15 @@ def test_feed_layout(env):
     # 1~5위 큰 카드(제목 title_large), 6위부터 작은 카드(title_medium)
     styles = [next(n["style"] for n in walk(c) if n.get("type") == "text" and n.get("style", "").startswith("title_")) for c in cards]
     assert styles == ["title_large"] * 5 + ["title_medium"] * 3
+    # 새 기사 묶음(점수순)이 맨 위, 그 아래 나머지(점수순) — LEADER-1033, UX-298
+    order = [int(c["key"].removeprefix("news-")) for c in cards]
+    ids = data["issues"]
+    assert order == [ids[i] for i in (0, 2, 3, 4, 5, 7)] + [ids[1], ids[6]]
+    # 하일라이트: 새 기사만 옅은 파랑 카드(tinted) + 메타 줄 맨 앞 "새 소식"(흰 알약)
+    assert [c.get("variant") for c in cards] == ["tinted"] * 6 + [None] * 2
+    fresh_badges = [[n for n in walk(c) if n.get("type") == "badge" and n["text"] == "새 소식"] for c in cards]
+    assert [len(b) for b in fresh_badges] == [1] * 6 + [0] * 2
+    assert fresh_badges[0][0] == {"type": "badge", "text": "새 소식", "color": "surface"}
     # 이미 본 소식은 접힌 줄 하나
     seen = page["body"][-1]
     assert seen["type"] == "card" and seen["children"][0]["title"] == "이미 본 소식 1개"
@@ -137,8 +148,9 @@ def test_edge_cards(env):
 
     upd = by_title[ISSUES[1][1]]  # 한은 — 판이 올라 '업데이트'
     assert _texts(upd)[2] == f"바뀐 점: {ISSUES[1][7]}"  # 제목 바로 아래
-    meta = upd["children"][1]["children"][0]  # [사진, 글 묶음, 아랫줄] — 글 묶음 첫 줄 = 배지 + 관점 줄
-    assert meta["type"] == "row" and meta["children"][0] == {"type": "badge", "text": "업데이트", "color": "accent_soft"}
+    # 새 기사 묶음 아래로 내려가 작은 카드 — 메타 줄 = 배지 + 관점 줄
+    meta = next(n for n in walk(upd) if n.get("type") == "row" and (n.get("children") or [{}])[0].get("type") == "badge")
+    assert meta["children"][0] == {"type": "badge", "text": "업데이트", "color": "accent_soft"}
     assert not any(n.get("type") == "badge" and n["text"] == "업데이트" for n in walk(by_title[ISSUES[0][1]]))
 
     small_no_photo = by_title[ISSUES[7][1]]  # 6위 넘어 작은 카드, 사진 없음
@@ -169,7 +181,7 @@ def test_pick_run_sheet(env):
     client, owner, db, uid, data = _setup(env)
     page = _screen(client, owner)
     rows = page["body"][0]["click"]["body"][0]["children"]
-    assert [r["supporting"] for r in rows] == ["못 만들었어요", "새로 7 · 업데이트 2", "새로 0"]
+    assert [r["supporting"] for r in rows] == ["못 만들었어요", "새로 6 · 업데이트 2", "새로 0"]
     assert rows[0]["enabled"] is False and "action" not in rows[0]
     assert rows[1]["trailing"]["type"] == "icon" and "trailing" not in rows[2]
     effects = _act(client, owner, "pick_run", run=data["older"])
@@ -181,10 +193,17 @@ def test_pick_run_sheet(env):
 
 def test_read_moves_card_to_seen(env):
     client, owner, db, uid, data = _setup(env)
-    first = data["issues"][0]
+    first, upd = data["issues"][0], data["issues"][1]
+    # 새 기사는 읽어도 맨 위·하일라이트 그대로, 칩 숫자도 그대로(LEADER-1033)
     assert _act(client, owner, "read", issue=first) == []
     page = _screen(client, owner)
-    assert f"news-{first}" not in [c["key"] for c in _cards(page)]
+    cards = _cards(page)
+    assert cards[0]["key"] == f"news-{first}" and cards[0]["variant"] == "tinted"
+    assert next(n for n in page["body"] if n and n.get("type") == "chips")["options"][0]["label"] == "전체 6"
+    # 새 기사가 아니면(업데이트) 읽으면 '이미 본 소식'으로
+    _act(client, owner, "read", issue=upd)
+    page = _screen(client, owner)
+    assert f"news-{upd}" not in [c["key"] for c in _cards(page)]
     assert page["body"][-1]["children"][0]["title"] == "이미 본 소식 2개"
 
 
@@ -264,31 +283,58 @@ def _add_run(db, uid, items, slot_hours=1):
 
 
 def test_new_counts_rule(env):
-    """LEADER-1000·UX-278 '신규' 정의: new·update 중 지금 판을 안 읽었고 관심 없음이 아닌 것. same은 세지 않는다."""
+    """LEADER-1033·UX-298 '새 기사' 정의: 보이는 회차의 state new이고 관심 없음이 아닌 것. 읽어도 줄지 않고, update·same은 세지 않는다."""
     client, owner, db, uid, data = _setup(env)
     ids = _add_run(db, uid, [
-        ("ai", "new", 1, None, False), ("ai", "new", 1, None, False), ("ai", "new", 1, 1, False),  # new 3, 하나 읽음
-        ("ai", "update", 3, 2, False),  # 읽었지만 판이 올라감 → 셈
+        ("ai", "new", 1, None, False), ("ai", "new", 1, None, False), ("ai", "new", 1, 1, False),  # new 3, 하나 읽음 → 셋 다 셈
+        ("ai", "update", 3, None, False),  # 업데이트는 새 기사가 아니다
         ("ai", "same", 1, None, False), ("ai", "same", 1, None, False),  # 이어 온 소식 → 안 셈
     ])
     assert news_feed.new_counts(db, uid) == {"ai": 3}
-    assert news_feed.new_counts(db, uid + 1) == {"ai": 4}  # 사람마다(다른 사람은 읽은 것이 없다 — new 3 + update 1)
-    news_feed.set_hidden(db, uid, ids[0], True)
+    news_feed.mark_read(db, uid, ids[0])
+    assert news_feed.new_counts(db, uid) == {"ai": 3}  # 읽어도 그대로
+    news_feed.set_hidden(db, uid, ids[1], True)
     assert news_feed.new_counts(db, uid) == {"ai": 2}
-    news_feed.mark_read(db, uid, ids[3])
-    assert news_feed.new_counts(db, uid) == {"ai": 1}
+    assert news_feed.new_counts(db, uid + 1) == {"ai": 3}  # 관심 없음은 사람마다
+    # 피드: 맨 위 3개가 new(점수순), 하나를 읽어도 맨 위·접히지 않음
+    from moonlet_server.news.config import DEFAULT_CONFIG
+    feed = news_feed.build_feed(db, uid + 1, DEFAULT_CONFIG)
+    assert [c["state"] for c in feed["items"]] == ["new"] * 3 + ["update", "same", "same"] and not feed["seen"]
     # 지난 회차(fixture 회차)를 고르면 그 회차 기준, 실패 회차 번호면 마지막 성공 회차
-    assert sum(news_feed.new_counts(db, uid, data["run"]).values()) == 8
-    assert news_feed.new_counts(db, uid, data["failed"]) == {"ai": 1}
+    assert sum(news_feed.new_counts(db, uid, data["run"]).values()) == 6
+    assert news_feed.new_counts(db, uid, data["failed"]) == {"ai": 2}
     assert news_feed.new_counts(db, uid, data["older"]) == {}
+
+
+def test_new_mark_on_until_opened(env):
+    """메뉴 "N"(결정 UP-299 A): 마지막 성공 회차에 새 기사가 있고 그 회차 뒤로 브리핑을 안 열었으면 켜짐 — 열면 꺼지고, 다음 회차에 new가
+    있으면 다시 켜진다. 카드 읽기와는 상관없고, 회차를 골라 지난 회차를 볼 때는 끄지 않는다. new 0인 회차면 없다."""
+    client, owner, db, uid, data = _setup(env)
+    badges = lambda: client.get("/api/ui/badges", headers=owner).json()  # noqa: E731
+    body = badges()
+    assert body["new"] == ["news"] and "quiet" not in body and "news" not in body["badges"]  # 옛 숫자(quiet)는 뺐다
+    for issue in data["issues"]:
+        news_feed.mark_read(db, uid, issue)
+    assert badges()["new"] == ["news"]  # 읽기로는 안 꺼진다
+    _screen(client, owner, run=str(data["older"]))
+    assert badges()["new"] == ["news"]  # 지난 회차 보기로도 안 꺼진다
+    _screen(client, owner)
+    assert "new" not in badges()
+    _add_run(db, uid, [("ai", "same", 1, None, False)])  # new 0인 회차 → 없음
+    assert "new" not in badges()
+    _add_run(db, uid, [("ai", "new", 1, None, False)], slot_hours=2)  # 다음 회차에 new → 다시 켜짐
+    assert badges()["new"] == ["news"]
+    # 사람마다: 집주인이 열어도 다른 사람 표시는 그대로
+    _screen(client, owner)
+    assert news_feed.has_unopened(db, uid) is False and news_feed.has_unopened(db, uid + 1) is True
 
 
 def test_chip_counts_follow_run_and_reads(env):
     client, owner, db, uid, data = _setup(env)
     labels = lambda page: [o["label"] for o in next(n for n in page["body"] if n and n.get("type") == "chips")["options"]]  # noqa: E731
     first = _cards(_screen(client, owner))[0]["key"].removeprefix("news-")
-    _act(client, owner, "read", issue=int(first))  # 해외 1위를 읽으면 해외·전체가 1 준다
-    assert labels(_screen(client, owner)) == ["전체 7", "국내 2", "해외 1", "AI 2", "안드로이드 2", "부동산"]
+    _act(client, owner, "read", issue=int(first))  # 해외 1위(새 기사)를 읽어도 숫자는 그대로(LEADER-1033)
+    assert labels(_screen(client, owner)) == ["전체 6", "국내 1", "해외 2", "AI 1", "안드로이드 2", "부동산"]
     # 회차 고르기로 빈 지난 회차를 보면 숫자가 없다(0이면 안 붙는다)
     assert labels(_screen(client, owner, run=str(data["older"]))) == ["전체", "국내", "해외", "AI", "안드로이드", "부동산"]
     # 99+ — 부동산(LEADER-999) 칩에도 숫자
@@ -296,18 +342,17 @@ def test_chip_counts_follow_run_and_reads(env):
     assert labels(_screen(client, owner))[0] == "전체 99+" and labels(_screen(client, owner))[-1] == "부동산 99+"
 
 
-def test_menu_row_and_quiet_badge(env):
-    """'전체' 화면 브리핑 줄에 파랑 알약, /badges는 quiet에만 — 폰 하단 막대 '전체' 합에 안 더한다(UX-278)."""
+def test_menu_row_new_mark(env):
+    """'전체' 화면 브리핑 줄에 "N" 알약(count label, 렌더러 36) — 옛 렌더러에는 보내지 않는다(옛 앱은 label을 몰라 0을 그린다)."""
     client, owner, db, uid, data = _setup(env)
-    body = client.get("/api/ui/badges", headers=owner).json()
-    assert body["quiet"] == {"news": 8} and "news" not in body["badges"]
-    page = _screen(client, owner, "home/all")
-    row = next(n for n in walk(page) if n.get("type") == "list_item" and (n.get("action") or {}).get("key") == "news")
-    assert [(n["value"], n["tone"]) for n in walk(row["trailing"]) if n.get("type") == "count"] == [(8, "accent")]
-    assert row.get("supporting") is None
-    for issue in data["issues"]:
-        news_feed.mark_read(db, uid, issue)
-    assert "quiet" not in client.get("/api/ui/badges", headers=owner).json()  # 0이면 칸이 없다
-    row = next(n for n in walk(_screen(client, owner, "home/all")) if n.get("type") == "list_item"
-               and (n.get("action") or {}).get("key") == "news")
-    assert not any(n.get("type") == "count" for n in walk(row["trailing"]))
+
+    def row(ui):
+        page = client.post("/api/ui/screen", json={"route": "home/all", "params": {}}, headers=owner | {"X-Moonlet-UI": ui}).json()
+        return next(n for n in walk(page) if n.get("type") == "list_item" and (n.get("action") or {}).get("key") == "news")
+
+    assert [(n["value"], n["tone"], n.get("label")) for n in walk(row("36")["trailing"]) if n.get("type") == "count"] == [
+        (0, "accent", "N")]
+    assert not any(n.get("type") == "count" for n in walk(row("35")["trailing"]))
+    assert row("36").get("supporting") is None
+    _screen(client, owner)  # 브리핑을 열면 꺼진다
+    assert not any(n.get("type") == "count" for n in walk(row("36")["trailing"]))

@@ -132,6 +132,44 @@ def test_article_values(env):
     assert any(n.get("type") == "button" and n["action"]["type"] == "open_url" for n in walk(page["body"][0]))
 
 
+def test_article_translated_reader(env):
+    """해외 기사 번역본(LEADER-1033, 결정 UP-300 가): 번역본이 있으면 url = 번역 읽기 화면, original_url = 원문. 렌더러 36부터."""
+    from datetime import datetime
+
+    from moonlet_server.news.models import NewsArticle, NewsTranslation
+
+    client, owner, db, uid, data = _setup(env)
+    engine(client)
+    world, kr, oil = data["issues"][0], data["issues"][1], data["issues"][5]
+    with db.open() as s:
+        rep = s.scalar(select(NewsArticle).where(NewsArticle.issue_id == world, NewsArticle.source == "bbc_biz"))
+        s.add(NewsTranslation(article_id=rep.id, html="<h1>번역 제목</h1>\n<p>번역 문단</p>", ok=True, created_at=datetime(2026, 11, 24)))
+        rep_id, rep_url = rep.id, rep.url
+        s.commit()
+    ui36 = {"X-Moonlet-UI": "36"}
+    [a] = _act(client, owner, "article", route="news/article", params={"id": str(world)}, ui=ui36)
+    assert a["url"].startswith(f"/api/news/article/{rep_id}/ko?t=") and a["original_url"] == rep_url
+    assert a["domain"] == "news.example"  # 앱 바 제목은 원문 도메인 그대로
+    # 옛 앱(상대 주소를 못 푼다) · 국내 기사 · 번역본이 없는 해외 기사(유료벽 등)는 원문 그대로, original_url 없음
+    [old] = _act(client, owner, "article", route="news/article", params={"id": str(world)})
+    assert old["url"] == rep_url and old["original_url"] is None
+    for issue in (kr, oil):
+        [b] = _act(client, owner, "article", route="news/article", params={"id": str(issue)}, ui=ui36)
+        assert b["url"].startswith("https://news.example/") and b["original_url"] is None
+    # 읽기 화면: 주소의 서명으로 로그인 확인(웹뷰·브라우저는 앱 로그인 머리글을 못 보낸다)
+    r = client.get(a["url"])
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert "Claude가 번역했어요 · 원문은 ⋮에서" in r.text and "<p>번역 문단</p>" in r.text
+    assert "font:16px/1.6" in r.text and "prefers-color-scheme: dark" in r.text
+    assert "color-scheme:dark" in client.get(a["url"] + "&theme=dark").text
+    token = a["url"].split("?t=")[1]
+    assert client.get(f"/api/news/article/{rep_id}/ko").status_code == 401  # 서명 없음
+    assert client.get(f"/api/news/article/{rep_id + 1}/ko?t={token}").status_code == 401  # 다른 기사
+    assert client.get(f"/api/news/article/{rep_id}/ko?t=x{token}").status_code == 401  # 깨진 서명
+    # 서명은 API 로그인에 못 쓴다(세션 토큰과 다른 열쇠)
+    assert client.get("/api/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
 def test_domain():
     assert [domain(u) for u in ("https://www.cnbc.com/2026/x", "https://n.news.naver.com/a", None, "notaurl")] == [
         "cnbc.com", "n.news.naver.com", "", ""]
