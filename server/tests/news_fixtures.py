@@ -62,9 +62,11 @@ ISSUES = [
      "코스피 2,600선 회복… 외국인 사흘 만에 순매수",
      "외국인이 반도체주를 중심으로 사흘 만에 순매수로 돌아섰다.", None,
      [("yna_econ", True, False)],
-     "new", None, 55),
+     "same", None, 55),
 ]
-SEEN = 8  # 이 순번(0부터) 이슈는 집주인이 이미 읽었다 → '이미 본 소식'
+# 이 순번(0부터) 이슈는 집주인이 이미 읽었다 → '이미 본 소식'. 새 기사(new)는 읽어도 접지 않으므로(LEADER-1033) 지난 회차에서
+# 이어 온 소식(same)으로 둔다.
+SEEN = 8
 
 
 def fill_news(db, user_id: int, now: datetime | None = None) -> dict:

@@ -35,7 +35,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "35"}
+UI = {"X-Moonlet-UI": "36"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 ENGINE_OFF = {"admin-cc-reconnecting"}  # 세션 엔진만 꺼진 채 그리는 장면
@@ -1037,6 +1037,11 @@ def test_snapshot_screens_render(env):
         # 폰 하단 막대 그림(앱 ShellSnapshotTest)용: 집주인·가족의 /api/me(메뉴의 icon·pin)와 /api/ui/badges(숫자 뱃지)
         (Path(out) / "me").mkdir(exist_ok=True)
         client = env[0]
+        # 브리핑 "N"(LEADER-1033)이 막대에 보이게: 위 장면들이 브리핑을 열어 꺼진 표시를 되돌린다(아직 안 연 모습)
+        from moonlet_server.news.models import NewsUserOpen
+        with client.app.state.db.open() as s:
+            s.query(NewsUserOpen).delete()
+            s.commit()
         for who, email in (("owner", OWNER), ("family", FAMILY)):
             headers = login(client, email)
             for suffix, path in (("", "/api/me"), (".badges", "/api/ui/badges")):

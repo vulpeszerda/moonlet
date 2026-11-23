@@ -88,8 +88,12 @@ class ArticleTest {
 
     /** 웹뷰 대신 그리는 가짜 기사 페이지(시안처럼 회색 줄) — 스크롤 알림은 시험이 직접 부른다. */
     private object FakeWeb : ArticleWeb {
+        /** 마지막으로 연 주소(⋮ 원문 보기 ↔ 번역본 보기 시험). */
+        var opened: String? = null
+
         @Composable
         override fun Content(url: String, onScroll: (Float) -> Unit, modifier: Modifier) {
+            opened = url
             Column(modifier.background(MoonletTheme.colors.surface).padding(16.dp)) {
                 Text("Fed holds rates steady, signals two cuts in 2027", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MoonletTheme.colors.text)
                 Box(Modifier.padding(vertical = 12.dp).fillMaxWidth().height(180.dp).clip(RoundedCornerShape(4.dp)).background(MoonletTheme.colors.track))
@@ -182,6 +186,53 @@ class ArticleTest {
         assertNull(kr.session)
         assertFalse(kr.nova)
         assertNull(parseArticle(emptyList()))
+        assertNull(a.originalUrl, "original_url이 없는 옛 서버 응답")
+        // 해외 기사 번역본(LEADER-1033): url = 서버 번역 읽기 화면(상대 주소 → 공개 서버 주소로), original_url = 원문
+        val ko = parseArticle(listOf(Json.parseToJsonElement(
+            """{"type":"article","id":12,"url":"/api/news/article/5/ko?t=abc","original_url":"https://www.cnbc.com/a","nova":false}""").jsonObject),
+            "https://moonlet.example/")!!
+        assertEquals("https://moonlet.example/api/news/article/5/ko?t=abc", ko.url)
+        assertEquals("https://www.cnbc.com/a", ko.originalUrl)
+        assertEquals("https://www.cnbc.com/a", shownUrl(ko, showOriginal = true))
+        assertEquals(ko.url, shownUrl(ko, showOriginal = false))
+        assertEquals(kr.url, shownUrl(kr, showOriginal = true), "원문 주소가 없으면 늘 url")
+        assertEquals("https://moonlet.example/api/news/article/5/ko?t=abc&theme=dark", withTheme(ko.url, dark = true))
+        assertEquals("https://x.test/ko?theme=light", withTheme("https://x.test/ko", dark = false))
+    }
+
+    private val translated = ArticleInfo(
+        id = 12, domain = "cnbc.com", title = info.title, originalTitle = info.originalTitle,
+        url = "https://moonlet.example/api/news/article/5/ko?t=abc", source = "CNBC", summary = info.summary,
+        questions = info.questions, nova = true, target = info.target, session = null, originalUrl = info.url,
+    )
+
+    @Test
+    fun moreMenuSwitchesTranslationAndOriginal() {
+        // UX-298 그림 3: 앱 바 [공유][⋮] — ⋮ 시트 "원문 보기 (영어)"로 웹뷰가 원문, 다시 "번역본 보기"로 번역본
+        val state = TestState().also { it.info = translated }
+        Scene(W, PHONE_H) { Frame(state, FakeWeb, null) }.use { s ->
+            assertEquals("${translated.url}&theme=light", FakeWeb.opened, "처음엔 번역본(앱 테마로)")
+            s.tap(W - 24f, BAR / 2f)  // 앱 바 맨 오른쪽 ⋮
+            assertTrue(state.menuOpen, "⋮을 누르면 시트")
+            s.frames(30)
+            s.save("news-article-menu")
+            state.menuOpen = false
+            state.showOriginal = true  // 시트 "원문 보기 (영어)"가 하는 일
+            s.frames(10)
+            assertEquals(info.url, FakeWeb.opened, "원문으로 바뀐다")
+            state.showOriginal = false
+            s.frames(10)
+            assertEquals("${translated.url}&theme=light", FakeWeb.opened)
+        }
+        // 국내 기사(번역본 없음)도 ⋮ — 시트엔 "브라우저로 열기"만
+        val kr = TestState().also { it.info = ArticleInfo(3, "yna.co.kr", "국내 기사", null, "https://yna.co.kr/x", "연합", null, emptyList(), false, null, null) }
+        Scene(W, PHONE_H) { Frame(kr, FakeWeb, null) }.use { s ->
+            assertEquals("https://yna.co.kr/x", FakeWeb.opened)
+            s.tap(W - 24f, BAR / 2f)
+            assertTrue(kr.menuOpen)
+            s.frames(30)
+            s.save("news-article-menu-domestic")
+        }
     }
 
     @Test
@@ -266,6 +317,10 @@ class ArticleTest {
         val desk = TestState().also { it.info = info }
         Scene(1000, 700, wide = true) { Frame(desk, null, null, opened) }.use { s ->
             s.save("news-article-desktop")
+        }
+        // 데스크톱·웹 해외 번역본: 머리 카드 [번역본 다시 열기](LEADER-1033)
+        Scene(1000, 700, wide = true) { Frame(TestState().also { it.info = translated }, null, null, opened) }.use { s ->
+            s.save("news-article-desktop-translated")
         }
         // 노바를 못 여는 사람(집주인 아님): 폰은 웹뷰만(알약·칩 없음)
         val family = TestState().also { it.info = ArticleInfo(1, "yna.co.kr", "제목", null, "https://yna.co.kr/x", null, null, listOf("질문"), false, null, null) }

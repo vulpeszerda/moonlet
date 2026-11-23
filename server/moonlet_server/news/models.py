@@ -1,4 +1,5 @@
-"""브리핑 새 표 7개(설계 LEADER-987 8절 6개 + PR-2 저장한 기사 news_saved). 기존 표는 건드리지 않는다 — 재시작 때 빈 표만 생긴다(UP-76).
+"""브리핑 새 표 9개(설계 LEADER-987 8절 6개 + PR-2 저장한 기사 news_saved + LEADER-1033 news_user_open·news_translation).
+기존 표는 건드리지 않는다 — 재시작 때 빈 표만 생긴다(UP-76).
 
 시각은 모두 시간대 없는 UTC로 둔다(SQLite가 시간대를 버린다 — usage_events와 같다).
 """
@@ -104,6 +105,29 @@ class NewsSaved(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     issue_id: Mapped[int] = mapped_column(ForeignKey("news_issues.id", ondelete="CASCADE"), primary_key=True)
     saved_at: Mapped[datetime]
+
+
+class NewsUserOpen(Base):
+    """사람마다 브리핑(news 화면, 회차 고름 없이)을 마지막으로 열었을 때의 마지막 성공 회차 — 메뉴 "N" 표시를 끄는 기준
+    (집주인 지시 LEADER-1033, 결정 UP-299 A). 새 표라 재시작 때 빈 표만 생긴다(UP-76)."""
+
+    __tablename__ = "news_user_open"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    run_id: Mapped[int] = mapped_column(Integer)  # 회차는 30일 뒤 지워지므로 외래 키로 묶지 않는다
+    opened_at: Mapped[datetime]
+
+
+class NewsTranslation(Base):
+    """해외 기사(대표 기사) 한국어 번역 읽기 화면 HTML(집주인 지시 LEADER-1033, 결정 UP-300 가 — Claude 구독 번역).
+    기사마다 한 번만 번역한다. ok=False는 번역을 해 봤으나 못 쓴 것(다시 하지 않는다). 새 표라 재시작 때 빈 표만 생긴다(UP-76)."""
+
+    __tablename__ = "news_translation"
+
+    article_id: Mapped[int] = mapped_column(ForeignKey("news_articles.id", ondelete="CASCADE"), primary_key=True)
+    html: Mapped[str | None] = mapped_column(Text)  # 본문 조각(제목·문단·사진…), 화면 틀은 읽을 때 씌운다
+    ok: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime]
 
 
 class NewsUserPrefs(Base):

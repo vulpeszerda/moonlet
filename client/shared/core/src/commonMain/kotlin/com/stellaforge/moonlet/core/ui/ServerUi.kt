@@ -83,8 +83,11 @@ import kotlinx.serialization.json.JsonObject
  *     [노바](glyph="nova")를 싣는다. 33 이하 앱에는 버튼을 보내지 않는다.
  * 35: 대화 답 안 UI 블록(```moonlet-ui, UX-286 — 집주인 결정 UP-292·293). 네이티브 대화 DocView가 블록 ui(node)·ui_wait를 그린다.
  *     서버는 이 버전부터 SDUI 화면(tf 티켓 본문·결과·스레드)에 검사한 노드를 싣고, 34 이하 앱에는 대체 글을 보낸다(compat.CHAT_UI_RENDERER).
+ * 36: count label(숫자 대신 글자 — 브리핑 새 기사 "N", 집주인 지시 LEADER-1033 · 결정 UP-299 A) · 기사 상세 값의 상대 주소 url(서버의
+ *     번역 읽기 화면 `/api/…`)과 original_url(원문, ⋮ "원문 보기"). 서버는 이 버전부터 '전체' 화면 브리핑 줄에 "N"을, 해외 기사에 번역본
+ *     주소를 싣는다(compat.NEW_MARK_RENDERER). 35 이하 앱에는 둘 다 보내지 않는다.
  */
-const val UI_RENDERER_VERSION = 35
+const val UI_RENDERER_VERSION = 36
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

@@ -38,9 +38,11 @@ FEATURES: tuple[Feature, ...] = (
     Feature("checklist", "할 일", "work", 13, "task_alt"),
     Feature("vpn", "VPN", "device", 31, "open_in_new"),
     # AI 이미지(2단계부터 영상·쇼츠) 만들기 — 가족용 sfw 기록(tools.py, 설계 AR-19). 화면 ui/screens/studio.py.
-    Feature("studio", "미디어 스튜디오", "media", 20, "image", pin=3),
-    # 하루 5회 임팩트 뉴스 피드(집주인 지시 LEADER-987, 설계 AR-52, 화면 UP-285 안 A). 화면 ui/screens/news.py. 막대 고정 없음.
-    Feature("news", "브리핑", "media", 22, "newspaper"),
+    # 막대 pin=4 — 브리핑(pin=3) 뒤라, 브리핑 권한이 있는 집주인에게는 '전체'로 밀리고 브리핑이 없는 Crew는 지금처럼 막대에(LEADER-1033, UX-298).
+    Feature("studio", "미디어 스튜디오", "media", 20, "image", pin=4),
+    # 하루 5회 임팩트 뉴스 피드(집주인 지시 LEADER-987, 설계 AR-52, 화면 UP-285 안 A). 화면 ui/screens/news.py.
+    # 폰 하단 막대 pin=3 — 미디어 스튜디오 자리(집주인 지시 LEADER-1033, UX-298).
+    Feature("news", "브리핑", "media", 22, "newspaper", pin=3),
     # 부동산계산기.com API 41종(집주인 지시 LEADER-1031, 화면 UX-297 · 결정 LEADER-1032). 화면 ui/screens/calc.py. 막대 고정 없음.
     # 역할 권한 메뉴라 Captain만 자동으로 갖는다(UP-298 A) — Crew·Visitor 기본값·DEFAULT_ADDITIONS에는 넣지 않는다.
     # 가족에게는 집주인이 '역할' 화면 스위치로 연다(OWNER_FEATURES에 두면 그 스위치가 없다).

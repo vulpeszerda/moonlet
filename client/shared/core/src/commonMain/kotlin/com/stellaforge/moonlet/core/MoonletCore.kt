@@ -196,6 +196,9 @@ class MoonletCore(private val platform: PlatformServices) {
     /** 사이드바에만 붙이는 수(브리핑 안 읽은 새 소식 등, LEADER-1000). 폰 하단 막대는 쓰지 않는다. [badges]와 함께 받는다. */
     val quietBadges = MutableStateFlow<Map<String, Int>>(emptyMap())
 
+    /** 숫자 대신 "N" 표시를 켤 메뉴 키(브리핑 새 기사, LEADER-1033). 폰 하단 막대·사이드바가 쓴다. [badges]와 함께 받는다. */
+    val newMarks = MutableStateFlow<Set<String>>(emptySet())
+
     fun refreshBadges() {
         // 옛 서버(엔드포인트 없음)나 네트워크 오류면 직전 값을 둔다 — 뱃지 때문에 화면이 깨지지 않게.
         // 받는 사이 로그인이 바뀌었으면 쓰지 않는다(#579).
@@ -203,6 +206,7 @@ class MoonletCore(private val platform: PlatformServices) {
             session.forCurrentUser({ api.menuBadges() }) {
                 badges.value = it.badges
                 quietBadges.value = it.quiet
+                newMarks.value = it.new.toSet()
             }
         }
     }
@@ -304,6 +308,7 @@ class MoonletCore(private val platform: PlatformServices) {
         userJob = null
         badges.value = emptyMap()
         quietBadges.value = emptyMap()
+        newMarks.value = emptySet()
         realtime.stop()
         messages.clear()
         vpn.clear()

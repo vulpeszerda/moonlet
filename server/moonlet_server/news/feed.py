@@ -1,6 +1,7 @@
 """브리핑 8단계 — 사람별 반영(설계 2절 8단계). 화면을 열 때 성공 스냅샷 위에서 계산한다. 화면은 ui/screens/news.py(PR-2).
 
-- 읽음 제외: 읽은 판 이상이면 '이미 본 소식'으로 접는다. 새 진전(판이 오름)이면 '업데이트'로 다시 보인다.
+- 새 기사(보이는 회차의 state new) 묶음을 맨 위에 점수순으로 — 읽어도 접지 않고 다음 회차까지 그대로(LEADER-1033, UX-298).
+- 읽음 제외(새 기사 밖): 읽은 판 이상이면 '이미 본 소식'으로 접는다. 새 진전(판이 오름)이면 '업데이트'로 다시 보인다.
 - 회차마다 감쇠 ×0.85(진전되면 다시 처음부터) · 지나침 ×0.4(②부터 기록) · 관점 가중치 곱 · 관심 없음 제외 ·
   덜 볼 출처만 다룬 이슈 ×0.5. 상위 최대 30개.
 - 관점 가중치 = 구성 기본 가중치 × 사람별 가중치(news_user_prefs.weights, 0.5~1.5). 사람별 가중치는 ♡가 조금씩 올린다(④ PR-7).
@@ -14,7 +15,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from .models import NewsArticle, NewsIssue, NewsRun, NewsRunItem, NewsSaved, NewsUserIssue, NewsUserPrefs
+from .models import NewsArticle, NewsIssue, NewsRun, NewsRunItem, NewsSaved, NewsUserIssue, NewsUserOpen, NewsUserPrefs
 from .pipeline import representative
 
 KST = timezone(timedelta(hours=9))
@@ -87,7 +88,7 @@ def build_feed(db, user_id: int, cfg: dict, run_id: int | None = None) -> dict:
     # 관점 기본 가중치(구성 perspectives.<관점>.weight — 노바 구성 쓰기로 바꾼다, ③ PR-6) × 사람별 가중치
     base = {k: float(v.get("weight", 1.0)) for k, v in cfg.get("perspectives", {}).items()}
     muted = set(prefs.muted_sources or []) if prefs else set()
-    items, seen = [], []
+    fresh, items, seen = [], [], []
     for item, issue in rows:
         st = states.get(issue.id)
         if st and st.hidden:
@@ -103,11 +104,15 @@ def build_feed(db, user_id: int, cfg: dict, run_id: int | None = None) -> dict:
         if sources and sources <= muted:
             score *= MUTED
         card = _card(issue, group, st, trust, names, item.state, score, item.questions)
-        if st and st.read_at and st.read_version >= issue.version:
+        if item.state == "new":  # 새 기사는 읽어도 접지 않고 다음 회차까지 맨 위에(LEADER-1033)
+            fresh.append(card)
+        elif st and st.read_at and st.read_version >= issue.version:
             seen.append(card)
         else:
             items.append(card)
+    fresh.sort(key=lambda c: -c["score"])
     items.sort(key=lambda c: -c["score"])
+    items = fresh + items  # LIMIT은 새 기사 묶음부터 채운다
     counts = defaultdict(int)
     for item, _ in rows:
         counts[item.state] += 1
@@ -116,28 +121,62 @@ def build_feed(db, user_id: int, cfg: dict, run_id: int | None = None) -> dict:
             "notice": notice, "items": items[:LIMIT], "seen": seen}
 
 
-def new_counts(db, user_id: int, run_id: int | None = None) -> dict[str, int]:
-    """관점 키 → 이 사람이 아직 안 읽은 새 소식 수(LEADER-1000, UX-278). 칩 글자·'전체' 브리핑 줄·사이드바 숫자가 쓴다.
+def _latest_ok(s) -> NewsRun | None:
+    return s.scalars(select(NewsRun).where(NewsRun.status == "ok").order_by(NewsRun.slot_at.desc()).limit(1)).first()
 
-    회차(run_id, 없거나 성공 회차가 아니면 마지막 성공 회차)에서 state가 new·update인 소식 중 지금 판을 안 읽었고
-    (read_at 없음 또는 read_version < version) 관심 없음이 아닌 것. build_feed가 '안 읽은 카드'로 나누는 기준과 같다.
+
+def _fresh_counts(s, user_id: int, run: NewsRun) -> dict[str, int]:
+    rows = s.execute(
+        select(NewsIssue.perspective, NewsUserIssue.hidden)
+        .join(NewsRunItem, NewsRunItem.issue_id == NewsIssue.id)
+        .outerjoin(NewsUserIssue, (NewsUserIssue.issue_id == NewsIssue.id) & (NewsUserIssue.user_id == user_id))
+        .where(NewsRunItem.run_id == run.id, NewsRunItem.state == "new"))
+    out = defaultdict(int)
+    for perspective, hidden in rows:
+        if not hidden:
+            out[perspective] += 1
+    return dict(out)
+
+
+def new_counts(db, user_id: int, run_id: int | None = None) -> dict[str, int]:
+    """관점 키 → 피드 맨 위에 하일라이트되는 새 기사 수(LEADER-1033, UX-298). 칩 글자가 쓴다.
+
+    회차(run_id, 없거나 성공 회차가 아니면 마지막 성공 회차)에서 state가 new이고 관심 없음이 아닌 것 — build_feed가 맨 위
+    묶음으로 올리는 기준과 같다. 읽어도 줄지 않고 다음 회차에 바뀐다. update(업데이트)는 새 기사가 아니다.
     관점은 소식에 붙은 키 그대로 세므로 구성에 새 관점을 넣으면 코드 수정 없이 들어간다. 0인 관점은 없다."""
     with db.open() as s:
         picked = s.get(NewsRun, run_id) if run_id else None
         if picked is None or picked.status != "ok":
-            picked = s.scalars(select(NewsRun).where(NewsRun.status == "ok").order_by(NewsRun.slot_at.desc()).limit(1)).first()
-        if picked is None:
-            return {}
-        rows = s.execute(
-            select(NewsIssue.perspective, NewsIssue.version, NewsUserIssue.read_at, NewsUserIssue.read_version, NewsUserIssue.hidden)
-            .join(NewsRunItem, NewsRunItem.issue_id == NewsIssue.id)
-            .outerjoin(NewsUserIssue, (NewsUserIssue.issue_id == NewsIssue.id) & (NewsUserIssue.user_id == user_id))
-            .where(NewsRunItem.run_id == picked.id, NewsRunItem.state.in_(("new", "update"))))
-        out = defaultdict(int)
-        for perspective, version, read_at, read_version, hidden in rows:
-            if not hidden and not (read_at and (read_version or 0) >= version):
-                out[perspective] += 1
-    return dict(out)
+            picked = _latest_ok(s)
+        return _fresh_counts(s, user_id, picked) if picked is not None else {}
+
+
+def has_unopened(db, user_id: int) -> bool:
+    """메뉴 "N" 표시(LEADER-1033, 결정 UP-299 A): 마지막 성공 회차에 새 기사가 하나 이상 있고, 이 사람이 그 회차가 나온 뒤
+    브리핑(news, 회차 고름 없이)을 아직 안 열었으면 True. 카드 읽기·지나침과는 상관없다."""
+    with db.open() as s:
+        latest = _latest_ok(s)
+        if latest is None:
+            return False
+        opened = s.get(NewsUserOpen, user_id)
+        if opened is not None and opened.run_id == latest.id:
+            return False
+        return bool(_fresh_counts(s, user_id, latest))
+
+
+def mark_opened(db, user_id: int, now: datetime | None = None) -> None:
+    """브리핑을 열었다 — 이 사람의 '마지막으로 본 회차'를 마지막 성공 회차로 적는다(메뉴 "N"이 꺼진다)."""
+    with db.open() as s:
+        latest = _latest_ok(s)
+        if latest is None:
+            return
+        row = s.get(NewsUserOpen, user_id)
+        if row is not None and row.run_id == latest.id:
+            return
+        row = row or NewsUserOpen(user_id=user_id)
+        row.run_id, row.opened_at = latest.id, now or _now()
+        s.add(row)
+        s.commit()
 
 
 def count_label(n: int) -> str:
@@ -237,6 +276,7 @@ def article(db, cfg: dict, issue_id: int) -> dict | None:
         card = _card(issue, group, None, trust, names, questions=q or issue.questions)
         rep = representative(group, trust)
         card["body"] = (rep.body or rep.summary or "")[:BODY_CHARS] if rep else ""
+        card["article_id"] = rep.id if rep else None  # 번역본(news_translation)을 찾는 대표 기사
         card["others"] = _others(group, rep, names)
     return card
 

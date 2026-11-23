@@ -64,7 +64,7 @@ class FakeAI:
         self.tally = Tally()
         self.fail = fail or {}
         self.wrap = wrap
-        self.prompts: dict[str, list] = {"cluster": [], "rank": [], "write": []}
+        self.prompts: dict[str, list] = {"cluster": [], "rank": [], "write": [], "translate": []}
 
     def ask(self, stage, model, system, prompt):
         answer = self._ask(stage, model, system, prompt)
@@ -89,6 +89,8 @@ class FakeAI:
                 if "진전" in a["title"]:
                     g["progress"], g["change"] = True, f"{key} 새 진전"
             return {"groups": list(groups.values())}
+        if stage == "translate":  # 해외 기사 번역(LEADER-1033): 조각마다 "번역:" + 원문
+            return {"title": f"번역 {data['title']}", "segments": {k: f"번역:{v}" for k, v in data["segments"].items()}}
         if stage == "rank":
             return {"ranking": [{"id": i["id"], "impact": int(i["score"] * 10), "same_as": None} for i in data["items"]]}
         return {"cards": [{"id": i["id"], "title": f"카드 {i['articles'][0]['title']}", "summary": "요약", "why": "이유",
@@ -178,10 +180,78 @@ def test_round_end_to_end(db):
     assert [i.state for i in items] == ["new"] * len(items) and items[0].issue_id == rate.id
     assert rate.title_ko == "카드 금리 인상 결정" and rate.text_version == 1 and items[0].questions == ["질문1", "질문2"]
     assert run.stats["by_perspective"] == {"kr_econ": 2, "ai": 1}
-    # 회차 기록에 호출 수·토큰(캐시 포함)
-    assert run.ai_calls == 4 and run.input_tokens == 4 * 105 and run.output_tokens == 40
-    assert set(run.usage) == {"cluster", "rank", "write"}
+    # 회차 기록에 호출 수·토큰(캐시 포함) — 해외 기사(Claude 5) 번역 1번 포함(LEADER-1033)
+    assert run.ai_calls == 5 and run.input_tokens == 5 * 105 and run.output_tokens == 50
+    assert set(run.usage) == {"cluster", "rank", "write", "translate"}
+    assert run.stats["translate"] == {**run.stats["translate"], "tried": 1, "ok": 1, "failed": 0, "no_page": 0}
     assert fetcher.saved == 1
+
+
+def test_foreign_articles_translated_once(db):
+    """해외 기사(원제에 한글 없음)만 Claude 구독으로 한 번 번역해 news_translation에 남긴다(LEADER-1033, 결정 UP-300 가)."""
+    from moonlet_server.news.models import NewsTranslation
+    from moonlet_server.news.translate import translation
+
+    cfg = cfg_with(SOURCES)
+    ai = FakeAI()
+    Pipeline(db, cfg, FakeFetcher(site()), ai, now=T0).run(T0 + timedelta(minutes=10))
+    with db.open() as s:
+        rows = list(s.scalars(select(NewsTranslation)))
+        claude = s.scalar(select(NewsArticle).where(NewsArticle.url == "https://hn.test/c"))
+    assert [r.article_id for r in rows] == [claude.id] and rows[0].ok  # 국내 기사(금리·반도체)는 번역하지 않는다
+    html = translation(db, claude.id)
+    assert html.startswith("<h1>번역 Claude 5 released</h1>")
+    assert "번역:Claude body 문단 0" in html and "메뉴" not in html and "no</p>" not in html  # nav·script는 뺀다
+    assert '<img src="https://img.example/c.png"' in html  # og:image를 맨 위 사진으로
+    sent = ai.prompts["translate"][0]
+    assert sent["title"] == "Claude 5 released" and len(sent["segments"]) == 12
+    # 다음 회차: 이미 번역한 기사는 다시 번역하지 않는다
+    later = T0 + timedelta(hours=4)
+    ai2 = FakeAI()
+    run = Pipeline(db, cfg, FakeFetcher(site()), ai2, now=later).run(later + timedelta(minutes=10))
+    assert ai2.prompts["translate"] == [] and "translate" not in (run.usage or {})
+
+
+def test_translation_limit_is_retried_and_failure_is_not(db):
+    """구독 한도면 기록하지 않아 다음 회차가 다시 하고, 다른 실패는 ok=False로 남겨 다시 하지 않는다. 회차는 성공 그대로."""
+    from moonlet_server.news.models import NewsTranslation
+
+    cfg = cfg_with(SOURCES)
+    run = Pipeline(db, cfg, FakeFetcher(site()), FakeAI(fail={"translate": AiError("한도", "limit")}), now=T0).run(T0 + timedelta(minutes=10))
+    assert run.status == "ok" and run.stats["translate"]["limit"] == 1 and run.stats["translate"]["deferred"] is True
+    with db.open() as s:
+        assert not list(s.scalars(select(NewsTranslation)))
+    later = T0 + timedelta(hours=4)
+    run = Pipeline(db, cfg, FakeFetcher(site()), FakeAI(fail={"translate": AiError("깨짐")}), now=later).run(later + timedelta(minutes=10))
+    assert run.status == "ok" and run.stats["translate"]["failed"] == 1
+    with db.open() as s:
+        assert [r.ok for r in s.scalars(select(NewsTranslation))] == [False]
+    again = T0 + timedelta(hours=8)
+    ai = FakeAI()
+    Pipeline(db, cfg, FakeFetcher(site()), ai, now=again).run(again + timedelta(minutes=10))
+    assert ai.prompts["translate"] == []
+
+
+def test_translate_page_blocks_and_escape():
+    """원문 덩어리: 소제목·문단·목록·인용·사진·사진 설명·표. 글은 모두 이스케이프(AI가 HTML을 넣어도 글자로)."""
+    from moonlet_server.news.translate import _segments, page_blocks, render
+
+    long = "This paragraph is long enough to keep as a real article paragraph."
+    doc = (f"<html><body><nav><p>{long} nav</p></nav><article><h2>Markets fall</h2><p>{long} one</p>"
+           f"<ul><li>first point</li><li>second point</li></ul><blockquote><p>{long} quote</p></blockquote>"
+           f'<figure><img src="/i/a.jpg" width="800"><figcaption>Photo caption</figcaption></figure>'
+           f'<img src="/i/pixel.gif" width="1"><img src="javascript:alert(1)">'
+           f"<table><tr><th>Year</th><th>Sales</th></tr><tr><td>2025</td><td>$3bn</td></tr></table>"
+           f"<p>{long} two</p><p>{long} three</p><p>{long} four</p></article><script>x()</script></body></html>").encode()
+    blocks = page_blocks(doc, "https://site.test/a/b")
+    kinds = [k for k, _ in blocks]
+    assert kinds == ["h2", "p", "li", "li", "q", "img", "cap", "table", "p", "p", "p"]
+    assert blocks[5] == ("img", "https://site.test/i/a.jpg") and blocks[7] == ("table", [["Year", "Sales"], ["2025", "$3bn"]])
+    segs, shaped, cut = _segments(blocks)
+    ko = {n: f"<b>{v}</b>" for n, v in segs.items()}
+    out = render("제목 <script>", shaped, ko, segs, "https://site.test/i/a.jpg", cut)
+    assert "<script>" not in out and "&lt;b&gt;" in out and "<h1>제목 &lt;script&gt;</h1>" in out
+    assert out.count("<img") == 1 and "<ul>" in out and "<blockquote>" in out and "<table>" in out and not cut
 
 
 def test_wrapped_answers_are_read(db):
@@ -286,11 +356,10 @@ def test_feed_per_person(db):
     assert titles[0] == "카드 금리 인상 결정" and feed["run"]["new"] == 3
     first = feed["items"][0]
     assert first["url"] == "https://yna.test/1" and first["image"] == "https://img.example/a.jpg" and first["outlets"] == 3
-    # 읽으면 '이미 본 소식'으로
+    # 새 기사(이 회차 new)는 읽어도 접지 않고 맨 위 그대로(LEADER-1033, UX-298)
     mark_read(db, uid, first["issue_id"])
     feed = build_feed(db, uid, cfg)
-    assert first["issue_id"] not in [c["issue_id"] for c in feed["items"]]
-    assert [c["issue_id"] for c in feed["seen"]] == [first["issue_id"]]
+    assert feed["items"][0]["issue_id"] == first["issue_id"] and not feed["seen"]
     # 새 진전이면 '업데이트'로 다시
     later = T0 + timedelta(hours=4)
     pages = site(extra_yna=[("금리 진전 추가", "https://yna.test/3", "진전")])
@@ -303,14 +372,20 @@ def test_feed_per_person(db):
     with db.open() as s:
         base = s.scalar(select(NewsRunItem.score).where(NewsRunItem.issue_id == semi["issue_id"]).order_by(NewsRunItem.id.desc()))
     assert semi["score"] == pytest.approx(base * 0.85, abs=0.01)
+    # 새 기사가 아닌(지난 회차에서 이어 온 same) 소식은 읽으면 '이미 본 소식'으로
+    assert semi["state"] == "same"
+    mark_read(db, uid, semi["issue_id"])
+    feed = build_feed(db, uid, cfg)
+    assert semi["issue_id"] not in [c["issue_id"] for c in feed["items"]]
+    assert [c["issue_id"] for c in feed["seen"]] == [semi["issue_id"]]
     # 관심 없음은 빠지고, 관점 가중치는 곱한다
+    set_hidden(db, uid, semi["issue_id"], True)
     with db.open() as s:
-        s.add(NewsUserIssue(user_id=uid, issue_id=semi["issue_id"], hidden=True))
         s.add(NewsUserPrefs(user_id=uid, weights={"ai": 0.5}))
         s.commit()
     feed = build_feed(db, uid, cfg)
-    assert semi["issue_id"] not in [c["issue_id"] for c in feed["items"]]
-    claude = next(c for c in feed["items"] if c["perspective"] == "ai")
+    assert semi["issue_id"] not in [c["issue_id"] for c in feed["items"] + feed["seen"]]
+    claude =next(c for c in feed["items"] if c["perspective"] == "ai")
     with db.open() as s:
         base = s.scalar(select(NewsRunItem.score).where(NewsRunItem.issue_id == claude["issue_id"]).order_by(NewsRunItem.id.desc()))
     assert claude["score"] == pytest.approx(base * 0.85 * 0.5, abs=0.01)
