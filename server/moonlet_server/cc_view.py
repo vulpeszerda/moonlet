@@ -88,8 +88,9 @@ def linked(blocks: list[dict], tf_info: dict | None) -> list[dict]:
     return blocks
 
 
-def answer_doc(value: str, tf_info: dict | None = None) -> list[dict]:
-    return linked(doc(value or ""), tf_info)
+def answer_doc(value: str, tf_info: dict | None = None, live: bool = False) -> list[dict]:
+    """live: 지금 흘러오는 답 — 안 닫힌 ```moonlet-ui 블록은 ui_wait(그리는 중)로(UX-286)."""
+    return linked(doc(value or "", live=live), tf_info)
 
 
 # ── 대화 줄 ──
@@ -378,7 +379,7 @@ def live_data(live: dict | None, tf_info: dict | None = None) -> dict | None:
         st = {"text": live.get("status") or "생각하는 중…", "tone": "live", "working": True}
     jobs = [{"id": j["id"], "label": f"⚙ {j.get('label', '')} · {ui.JOB_WORDS.get(j.get('kind'), '작업')} · {j.get('elapsed', '')}"}
             for j in live.get("jobs") or [] if j.get("id")] if live.get("answered") else []
-    return {"doc": answer_doc(live["text"], tf_info) if live.get("text") else [], "todos": todos(live.get("todos") or []),
+    return {"doc": answer_doc(live["text"], tf_info, live=not live.get("answered")) if live.get("text") else [], "todos": todos(live.get("todos") or []),
             "status": st, "jobs": jobs}
 
 

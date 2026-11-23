@@ -1203,9 +1203,10 @@ def archived_card() -> dict:
     )
 
 
-def _answer(value: str, spans: bool = False, rich: bool = False) -> dict:
-    """Claude 답 본문. rich(렌더러 11): 글자 꾸밈·블록 간격을 서버가 정한다(간격은 블록 padding, 바깥은 spacing none)."""
-    return column(*blocks(value, link_spans=spans, rich=rich), spacing="none" if rich else "xs", width="fill")
+def _answer(value: str, spans: bool = False, rich: bool = False, live: bool = False) -> dict:
+    """Claude 답 본문. rich(렌더러 11): 글자 꾸밈·블록 간격을 서버가 정한다(간격은 블록 padding, 바깥은 spacing none).
+    live: 지금 흘러오는 답 — 안 닫힌 ```moonlet-ui 블록은 '그리는 중…'(UX-286)."""
+    return column(*blocks(value, link_spans=spans, rich=rich, live=live), spacing="none" if rich else "xs", width="fill")
 
 
 def live_card(live: dict | None, stoppable: bool = False, spans: bool = False, rich: bool = False) -> dict | None:
@@ -1216,7 +1217,7 @@ def live_card(live: dict | None, stoppable: bool = False, spans: bool = False, r
     answered = bool(live.get("answered"))
     label, tone = ("연결 복구 중", "idle") if live.get("offline") else ("답 끝", "idle") if answered else ("실행 중", "live")
     return card(
-        live.get("text") and _answer(live["text"], spans, rich),
+        live.get("text") and _answer(live["text"], spans, rich, live=not answered),
         *todo_nodes(live.get("todos") or []),
         row(status(label, tone, style="dot_text"),
             text(live.get("status") or "", style="label_small", color="text_muted", weight=1),
@@ -1247,7 +1248,7 @@ def live_now(live: dict | None) -> list[dict]:
            else status(live.get("status") or "답 끝", "idle", style="dot_text") if live.get("answered")
            else status(live.get("status") or "생각하는 중…", "live", style="working"))
     return [n for n in (
-        live.get("text") and _answer(live["text"], True, True),
+        live.get("text") and _answer(live["text"], True, True, live=not live.get("answered")),
         *todo_nodes(live.get("todos") or []),
         now,
         *job_rows(live),

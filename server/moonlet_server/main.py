@@ -30,6 +30,7 @@ from .routers import admin, app_updates, auth, cc as cc_router, claude, features
 from .security import GoogleIdTokenVerifier, GoogleVerifier
 from .tf import TfCli, TfWatcher
 from .tools import StudioWatcher, ToolCli
+from .ui import chat_ui
 from .usage import UsageMiddleware, UsageRecorder
 from .usage_rollup import UsageRollup
 
@@ -93,6 +94,7 @@ def create_app(
         app.state.db = db
         app.state.usage = UsageRecorder(db)
         app.state.usage.start()
+        chat_ui.set_recorder(app.state.usage)  # 대화 안 UI 블록 이용 기록(UX-286)
         usage_rollup = UsageRollup(settings, db)
         usage_rollup.start()
         news = NewsScheduler(settings, db) if settings.news_watch else None
