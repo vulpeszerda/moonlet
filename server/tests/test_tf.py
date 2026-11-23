@@ -1095,7 +1095,7 @@ def test_state_card_holds_waiting_blockers(env):
     assert [(n["label"], n["tone"]) for n in walk(card) if n.get("type") == "status"][0] == ("하위 일 기다림", "idle")
     # 이 티켓이 board에 없으면 [이 티켓, 첫 블로커]로 잇고 나머지는 '다른 갈래'(LEADER-902). 시험 tf에는 모듈 이름표가 없다
     assert "바로 아래 하위 일에서 Leader 차례를 기다려요" in got
-    assert "↓ 이걸 기다려요 · 외 1건" in got and _disclosures(card) == ["다른 갈래 1건"]
+    assert _no_relation(got) and _disclosures(card) == ["다른 갈래 1건"]
     # 같은 블로커는 상태 카드 안 한 번 — 스레드에는 엔진 원래 기록 한 줄, 풀린 AU-2만 '기다린 티켓' 카드
     assert _ticket_targets(body).count("DV-576") == 1 and _ticket_targets(card) == ["DV-576", "DV-577"]
     thread = _thread_part(body)
@@ -1114,7 +1114,7 @@ def test_state_card_holds_waiting_blockers(env):
     # 블로커 하나면 갈래 없음
     _set_show(bin_dir, progress=None, progress_at=None, blockers=blockers[:2])
     card = _state_card(_page(client, owner)["body"])
-    assert "↓ 이걸 기다려요" in texts({"body": [card]}) and not _disclosures(card)
+    assert _no_relation(texts({"body": [card]})) and not _disclosures(card)
     # 끝난 티켓: 블로커 줄 없이 끝난 상태, 결과는 바로 아래 '결과' 섹션
     _set_show(bin_dir, status="done", result="고쳤어요", updated_at=time.time() - 120)
     body = _page(client, owner)["body"]
@@ -1141,6 +1141,11 @@ def test_state_card_per_status(env):
     assert "구축이 처리하고 있어요" in card_texts()  # 받침 있는 이름은 '이'(_josa)
     _set_show(bin_dir, to_addr="@up", from_addr="/Leader", kind="decision", status="todo")
     assert card_pills() == ["내 답 기다림"] and card_texts() == ["맨 아래 답하기 칸에서 답해 주세요"]
+
+
+def _no_relation(got):
+    """단계 사이 고정 글("↓ 이걸 기다려요 · 외 N건")은 뺐다(LEADER-1013)."""
+    return not any("이걸 기다려요" in x or "외 1건" in x for x in got)
 
 
 def _chain_board(bin_dir, modules, show_id, blockers, **show):
@@ -1186,7 +1191,7 @@ def test_await_chain_is_one_line_of_steps(env):
     assert _steps(card) == ["이 티켓 · 리더", "DV-1036 · 구축·운영", "지금 여기 ·"]
     assert "AW-181 · 자동 대기" in got and "자동 대기 중 · 조건이 맞으면 저절로 이어져요 · 33분 전" in got
     assert "하위 일 2단계 아래에서 자동 대기가 움직이는 중이에요" in got
-    assert got.count("↓ 이걸 기다려요") == 2
+    assert _no_relation(got)
     assert not any("그 아래에서 지금" in x for x in got)
     assert not any("await: bash" in x or "@await" in x for x in texts({"body": body}))
     assert _ticket_targets(card) == ["DV-1036", "AW-181"]  # 이 티켓 단계는 누를 곳이 없고, 번호마다 한 번
@@ -1234,7 +1239,7 @@ def test_long_chain_folds_middle(env):
 
 
 def test_chain_branches_pick_step_leaf(env):
-    """갈래: 경로는 _step이 고른 잎 하나(사람 차례 → 최근 처리 중 → tf 순서 첫 잎)로만 잇고, 나머지는 '외 N건' + '다른 갈래 N건'."""
+    """갈래: 경로는 _step이 고른 잎 하나(사람 차례 → 최근 처리 중 → tf 순서 첫 잎)로만 잇고, 나머지는 맨 아래 '다른 갈래 N건'."""
     client, bin_dir = env
     owner = login(client, OWNER)
     lead = _tk("LEADER-2", "/Leader", "todo", blocked_by=["DV-10", "UX-10"])
@@ -1248,7 +1253,7 @@ def test_chain_branches_pick_step_leaf(env):
     card = _state_card(_chain_page(client, owner, "LEADER-2"))
     got = texts({"body": [card]})
     assert _steps(card) == ["이 티켓 · 리더", "지금 여기 ·"] and "UX-10 · 화면" in got
-    assert "↓ 이걸 기다려요 · 외 1건" in got and _disclosures(card) == ["다른 갈래 1건"]
+    assert _no_relation(got) and _disclosures(card) == ["다른 갈래 1건"]
     assert _ticket_targets(card) == ["UX-10", "DV-10"]  # 경로 한 번 + 다른 갈래 한 번
     # 둘 다 처리 중 → progress가 더 최근인 것(_step과 같음)
     _chain_board(bin_dir, board({"doing": [_tk("DV-10", "/DV", progress="고치는 중", ago=10)]},
@@ -1270,7 +1275,7 @@ def test_chain_branches_pick_step_leaf(env):
     assert _steps(card) == ["이 티켓 · 리더", "DV-10 · 구축", "지금 여기 ·"]
     assert "하위 일 2단계 아래에서 내 답을 기다려요" in got and "UP-3 · 나" in got
     assert [n["tone"] for n in _drawn(card) if n.get("type") == "status" and n.get("style") == "dot"] == ["idle", "human"]
-    assert "↓ 이걸 기다려요 · 외 1건" in got and _ticket_targets(card) == ["DV-10", "UP-3", "UX-10"]
+    assert _no_relation(got) and _ticket_targets(card) == ["DV-10", "UP-3", "UX-10"]
 
 
 def test_no_chain_without_open_blockers(env):
