@@ -20,7 +20,7 @@ from typing import Any
 
 from .compat import COLORS_V2
 from .icons import ICON_PATHS
-from .nodes import ICON_SIZE, RADIUS, SPACE, TONES, Node, box, button, card, column, icon, image, open_url, row, status, text
+from .nodes import ICON_SIZE, RADIUS, SPACE, TONES, Node, box, button, card, column, icon, image, open_url, row, spacer, status, text
 
 FENCE = "moonlet-ui"
 MAX_BYTES = 16 * 1024
@@ -95,8 +95,14 @@ FILE_PREFIXES = ("/api/cc/file?", "/api/files/", "/api/tf/attachment?", "/api/st
 TEMPLATES = ("card", "stats", "steps", "actions", "gallery")
 TONE_COLORS = {"accent": ("accent", "accent_soft"), "success": ("success", "status_live_bg"), "warning": ("warning", "warning_bg"),
                "danger": ("danger", "status_blocked_bg"), "info": ("info", "accent_soft")}
-GALLERY_TILE = 104  # 360dp 폭에서 한 줄 3장(간격 sm)
-STATS_TILE = 160  # 360dp 폭에서 한 줄 2칸
+# 한 줄 칸 수 — 칸 폭은 고정하지 않고 남는 폭을 나눈다(weight). 본문이 좁은 tf 티켓(304dp)에서도 2칸·3장(issue #797, UX-286).
+STATS_PER_ROW = 2
+GALLERY_PER_ROW = 3
+# 글자 상한 = 304dp 본문 한 칸에 보이는 길이(issue #797: label_medium 한글 약 11dp, 칸 안쪽 124dp, 사진 칸 약 96dp × 2줄)
+STATS_LABEL = 10  # label·note
+STATS_VALUE = 8
+STATS_UNIT = 4
+GALLERY_CAPTION = 16
 
 _FIX_COLOR = "accent·danger·text_muted 등 색 이름"
 
@@ -478,19 +484,19 @@ class _Checker:
         cells = []
         for i, x in enumerate(self.items(data, "items", path, 2, 4)):
             p = f"{path}.items[{i}]"
-            label = self.need(x, "label", p, 20)
-            value = self.need(x, "value", p, 12)
-            unit = self.opt(x, "unit", p, 8)
-            note = self.opt(x, "note", p, 20)
+            label = self.need(x, "label", p, STATS_LABEL)
+            value = self.need(x, "value", p, STATS_VALUE)
+            unit = self.opt(x, "unit", p, STATS_UNIT)
+            note = self.opt(x, "note", p, STATS_LABEL)
             fg, _ = self.tone(x.get("tone"), f"{p}.tone")
             cells.append(card(
                 text(label, style="label_medium", color="text_muted", max_lines=1),
                 row(text(value, style="headline_small", font_weight="bold", color=fg),
                     unit and text(unit, style="body_medium", color="text_muted"), spacing="xs", align="bottom"),
                 note and text(note, style="label_small", color=fg or "text_muted", max_lines=1),
-                variant="tinted", spacing="xs", padding="md", width=STATS_TILE,
+                variant="tinted", spacing="xs", padding="md", weight=1,
             ))
-        return column(self.title(data, path), row(*cells, spacing="sm", wrap=True, width="fill"), spacing="sm", width="fill")
+        return column(self.title(data, path), *_grid(cells, STATS_PER_ROW), spacing="sm", width="fill")
 
     def t_steps(self, data: dict, path: str) -> Node:
         items = self.items(data, "items", path, 1, 8)
@@ -543,16 +549,28 @@ class _Checker:
             if not image_ok(url):
                 self.err(f"{p}.url", f"{_short(url)}는 쓸 수 없는 이미지 주소", "https:// 또는 Moonlet 파일 주소(뺌)")
                 continue
-            caption = self.opt(x, "caption", p, 40)
+            caption = self.opt(x, "caption", p, GALLERY_CAPTION)
             # 누르면 원본을 연다(기존 명령 open_url — 앱 안 큰 사진 보기 명령은 아직 없다, UX-286 확인 사항).
             # Moonlet 파일 주소는 로그인 머리글이 있어야 열려 브라우저로 못 여니 누름 없이 그린다.
-            pic = image(url, scale="crop", aspect=1, radius="sm", bg="track", description=caption, width=GALLERY_TILE,  # bg = 받는 동안 자리
-                        click=open_url(url) if url.startswith("https://") else None)
-            tiles.append(column(pic, text(caption, style="label_small", color="text_muted", max_lines=1), spacing="xs",
-                                width=GALLERY_TILE) if caption else pic)
+            click = open_url(url) if url.startswith("https://") else None
+            if caption:
+                pic = image(url, scale="crop", aspect=1, radius="sm", bg="track", description=caption, width="fill", click=click)
+                tiles.append(column(pic, text(caption, style="label_small", color="text_muted", max_lines=2), spacing="xs", weight=1))
+            else:  # bg = 받는 동안 자리
+                tiles.append(image(url, scale="crop", aspect=1, radius="sm", bg="track", weight=1, click=click))
         if not tiles:
             raise _Bad(f"{path}.images: 쓸 수 있는 사진이 없음 — https:// 주소로")
-        return column(self.title(data, path), row(*tiles, spacing="sm", wrap=True, width="fill"), spacing="sm", width="fill")
+        return column(self.title(data, path), *_grid(tiles, GALLERY_PER_ROW), spacing="sm", width="fill")
+
+
+def _grid(cells: list[Node], per_row: int) -> list[Node]:
+    """칸을 per_row개씩 끊어 가로 줄로 — 칸마다 weight=1이라 남는 폭을 똑같이 나눈다. 모자란 마지막 줄은 빈 칸(spacer)으로 같은 폭을 지킨다."""
+    rows = []
+    for i in range(0, len(cells), per_row):
+        part = cells[i:i + per_row]
+        part += [spacer("none", weight=1) for _ in range(per_row - len(part))]
+        rows.append(row(*part, spacing="sm", width="fill"))
+    return rows
 
 
 def _walk(node: Any):
@@ -595,10 +613,12 @@ def _alt(node: Any) -> list[list[dict]]:
     if kind == "image":
         url = node.get("url", "")
         return [[{"text": node.get("description") or "사진", **({"url": url} if url.startswith("https://") else {})}]]
-    lines = [ln for c in node.get("children") or [] for ln in _alt(c)]
+    kids = [_alt(c) for c in node.get("children") or []]
+    lines = [ln for k in kids for ln in k]
     if kind == "disclosure" and node.get("title"):
         lines = [[{"text": node["title"], "bold": True}], *lines]
-    if kind == "row" and not node.get("wrap") and lines:
+    # 가로 한 줄은 자식이 모두 한 줄일 때만 잇는다 — 여러 줄 칸(stats 칸·설명 붙은 사진)을 나란히 둔 줄은 칸마다 줄을 둔다(issue #797)
+    if kind == "row" and not node.get("wrap") and lines and all(len(k) <= 1 for k in kids):
         joined: list[dict] = []
         for ln in lines:
             if joined:

@@ -72,6 +72,20 @@ class ChatUiTest {
         }
     }
 
+    /**
+     * tf 티켓 본문·결과 폭(304dp = 360 − 화면 여백 16×2 − 묶음 안쪽 md 12×2, screens/tf.py) — issue #797:
+     * stats 4칸이 2×2, gallery 8장이 3·3·2로, 상한 길이 그대로의 label(10자)·caption(16자)이 잘리지 않고 보여야 한다.
+     */
+    @Test
+    fun drawAt304() {
+        val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let { File(it, "png").apply { mkdirs() } }
+        for ((name, mode) in listOf("native-chat-ui.w304" to ThemeMode.LIGHT, "native-chat-ui.w304.dark" to ThemeMode.DARK)) {
+            val png = draw(mode, 1500, horizontal = 28) { DocView(done, {}, { _, _ -> }) }
+            File(out, "$name.phone.png").writeBytes(png)
+            dir?.let { File(it, "$name.phone.png").writeBytes(png) }
+        }
+    }
+
     // ── 누르기: 블록 하나를 왼쪽 위에 그리고 첫 버튼·사진 자리(20dp, 20dp)를 누른다 ──
 
     private fun block(node: String) = DocBlock("ui", node = json.parseToJsonElement(node).jsonObject)
@@ -141,12 +155,12 @@ class ChatUiTest {
         }
     }
 
-    private fun draw(mode: ThemeMode, heightDp: Int, content: @Composable () -> Unit): ByteArray {
+    private fun draw(mode: ThemeMode, heightDp: Int, horizontal: Int = 16, content: @Composable () -> Unit): ByteArray {
         val scene = ImageComposeScene(360 * 2, heightDp * 2, Density(2f)) {
             MoonletTheme(mode, 1f) {
                 Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
-                    // 대화 답은 화면 좌우 16dp 안에 그려진다
-                    Box(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) { content() }
+                    // 대화 답은 화면 좌우 16dp 안에 그려진다(tf 티켓 본문은 28dp)
+                    Box(Modifier.padding(horizontal = horizontal.dp, vertical = 16.dp)) { content() }
                 }
             }
         }

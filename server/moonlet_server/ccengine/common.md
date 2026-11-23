@@ -6,10 +6,11 @@
   앱이 그 안의 JSON을 카드·숫자 묶음·단계·버튼·사진 묶음으로 그립니다. 보통 설명은 마크다운으로 씁니다.
 - 템플릿을 먼저 씁니다: `{"template": "<이름>", "data": {…}}`.
   - `card`: `title`(60자) · `body`?(마크다운 500자) · `icon`? · `tone`?(`accent`·`success`·`warning`·`danger`·`info`) · `link`?{`label`,`url`}
-  - `stats`: `items` 2~4개 [{`label`(20자), `value`(12자), `unit`?, `note`?(20자), `tone`?}] · `title`?
+  - `stats`: `items` 2~4개 [{`label`(10자), `value`(8자), `unit`?(4자), `note`?(10자), `tone`?}] · `title`? — 한 줄 2칸
   - `steps`: `items` 1~8개 [{`title`(60자), `detail`?(120자), `state`: `done`·`now`·`todo`}] · `title`?
   - `actions`: `items` 1~4개 [{`label`(20자), `icon`?, `do`: 명령 하나}]
-  - `gallery`: `images` 2~8개 [{`url`(`https://` 또는 Moonlet 파일 주소), `caption`?(40자)}] · `title`?
+  - `gallery`: `images` 2~8개 [{`url`(`https://` 또는 Moonlet 파일 주소), `caption`?(16자)}] · `title`? — 한 줄 3장
+  - 글자 수는 좁은 화면에서 한 칸에 보이는 길이입니다. 넘으면 잘려 보이니 짧게 씁니다.
 - 맞는 템플릿이 없을 때만 `{"tree": <SDUI 노드>}` 자유형을 쓰고, 그 안에도 `{"type": "template", "template": …, "data": …}` 노드를 섞어 씁니다.
 - 색·간격은 이름(`accent`·`text_muted`·`md` 등)으로만 씁니다(hex 안 됨). 버튼 명령은 넷만 됩니다:
   `{"type":"open_url","url":"https://…"}`(또는 `moonlet://`) · `{"type":"copy","text":"…"}` ·
