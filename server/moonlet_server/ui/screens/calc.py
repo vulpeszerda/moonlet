@@ -120,8 +120,11 @@ def _shown(c: Calc, f: Field | Items, st: dict, item: dict | None = None, item_o
     g = _lookup(c, name, item_of)
     if g is None:
         return False
-    src = item if item_of and any(x.name == name for x in item_of.fields) else st
-    return _value(g, src) in allowed
+    inner = bool(item_of) and any(x.name == name for x in item_of.fields)
+    # 조건 칸 자신이 숨었으면 이 칸도 숨는다(예: 추정소득 '신고 대상'이 숨으면 '연 카드사용액'도).
+    if not (_shown(c, g, st, item, item_of) if inner else _shown(c, g, st)):
+        return False
+    return _value(g, item if inner else st) in allowed
 
 
 def _filled(v: Any) -> bool:
@@ -161,8 +164,8 @@ def to_params(c: Calc, st: dict) -> dict:
             for g in f.fields:
                 out[g.name] = [_value(g, it) for it in items]
             has = any(_filled(_value(g, it)) for g in f.fields for it in items)
-        else:  # floors
-            out[f.name] = [[str(x) for x in it.get("_floors") or [] if _filled(x)] for it in items]
+        else:  # floors — 화면은 1층부터 적고, API는 최상층부터(마지막 값이 1층) 받는다
+            out[f.name] = [[str(x) for x in reversed(it.get("_floors") or []) if _filled(x)] for it in items]
             has = any(out[f.name])
         if f.flag and has:
             out[f.flag] = True

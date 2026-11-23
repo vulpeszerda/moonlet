@@ -304,6 +304,75 @@ def test_loan_adjust_list_add_remove_and_multi_table_result(client):
     assert res["body"][0]["text"] == "30,000만원 · 연 이자율 4.2% · 원금균등 · 360개월"
 
 
+def test_all_41_built_and_listed(client):
+    """2단계: 목록의 41종이 모두 폼이 있다(UX-297 0절)."""
+    listed = [s for _, calcs in SECTIONS for s, _ in calcs]
+    assert len(listed) == 41 and set(listed) == set(FORMS) == set(SPEC)
+    rows = [n for n in walk(screen(client, login(client, OWNER), "calc").json()["body"]) if n.get("type") == "list_item"]
+    assert len(rows) == 41
+
+
+def _calc_sent(client, owner, slug, form):
+    with fake_realcalc() as sent:
+        r = action(client, owner, "calc/form", "calc", params={"slug": slug}, form=form)
+    assert r.json()["effects"][0]["type"] == "navigate", r.text
+    return sent[0][1]
+
+
+def test_condition_field_hidden_hides_dependents(client):
+    """조건 칸 자신이 숨으면 그 칸에 달린 칸도 숨고 보내지 않는다(추정소득: 인정소득이면 신고 대상·카드사용액 없음)."""
+    owner = login(client, OWNER)
+    page = screen(client, owner, "calc/form", slug="income").json()
+    assert _field(page, "reportType") is None and _field(page, "creditCardAmt") is None
+    assert _field(page, "monthPaymentAmt")["label"] == "월 납부액 (만원)"
+    # 원 단위 칸(월 납부액)은 만원으로 받아 ×10,000
+    body = _calc_sent(client, owner, "income", {"incomeType": "admit", "admitType": "pension", "monthPaymentAmt": "20",
+                                                "creditCardAmt": "999"})
+    assert body == {"incomeType": "admit", "admitType": "pension", "monthPaymentAmt": 200000}
+    page = rendered(action(client, owner, "calc/form", "preview", params={"slug": "income"},
+                           form={"incomeType": "report"}).json()["effects"])
+    assert _field(page, "monthPaymentAmt") is None and _field(page, "creditCardAmt") is not None
+    assert _field(page, "etcIncomeAmt") is None
+
+
+def test_capacity_floors_sent_top_floor_first(client):
+    """건폐율: 화면은 1층부터 적고 API에는 최상층부터(마지막이 1층). [＋ 층 더하기]는 그 건물에 칸 하나."""
+    owner = login(client, OWNER)
+    form = {"ground": "500", "buildings.0.floor.0": "250", "buildings.0.floor.1": "200"}
+    page = rendered(action(client, owner, "calc/form", "item_add", params={"slug": "capacity"}, args={"list": "buildings", "i": 0},
+                           form=form).json()["effects"])
+    assert _field(page, "buildings.0.floor.2")["label"] == "3층 면적 (㎡)" and _field(page, "buildings.0.floor.0")["value"] == "250"
+    body = _calc_sent(client, owner, "capacity", form | {"buildings.0.floor.2": "200", "buildings.1.floor.0": "50"})
+    assert body == {"ground": 500, "buildings": [[200, 200, 250], [50]]}
+
+
+def test_deemedrent_lists_and_inherit_zero_start_lists(client):
+    owner = login(client, OWNER)
+    body = _calc_sent(client, owner, "deemedrent", {"deposits.0.deposit": "50000", "deposits.1.deposit": "30000", "rate": "3.1",
+                                                    "realEstateType": "house"})
+    assert body == {"deposit": [50000, 30000], "rate": 3.1, "realEstateType": "house"}
+    page = screen(client, owner, "calc/form", slug="inherit").json()
+    adds = [n["label"] for n in page["body"] if n["type"] == "button" and n["label"].startswith("＋")]
+    assert adds == ["＋ 미성년 상속인 더하기", "＋ 장애인 상속인 더하기"] and not [n for n in page["body"] if n["type"] == "card"]
+    body = _calc_sent(client, owner, "inherit", {"amount": "120000", "spouse": "Y", "disabledList.0.sex": "F",
+                                                 "disabledList.0.age": "40"})
+    assert body == {"amount": 120000, "spouse": "Y", "disabledList": [{"sex": "F", "age": 40}]}
+
+
+def test_newdti_loan_type_sheet_and_defaults(client):
+    """고르기 7개 이상(대출 종류 11개)은 줄 하나 → 시트. 기본 켜짐 스위치를 끄면 N을 보낸다(양도세 기본공제)."""
+    owner = login(client, OWNER)
+    page = screen(client, owner, "calc/form", slug="newdti").json()
+    row_ = next(n for n in walk(page["body"]) if n.get("type") == "list_item" and n.get("overline") == "대출 종류")
+    assert row_["headline"] == "주택담보대출" and row_["action"]["type"] == "sheet"
+    body = _calc_sent(client, owner, "newdti", {"yIncome": "7000", "loan.0.amountTotal": "30000", "loan.0.periodTotal": "360",
+                                                "loan.0.rate": "4.2"})
+    assert body["loan"] == [{"loanType": "mortgage", "repayType": "pSame", "amountTotal": 30000, "periodTotal": 360, "rate": 4.2}]
+    body = _calc_sent(client, owner, "transfer", {"buyAmt": "70000", "sellAmt": "95000", "buyDate": "20200115",
+                                                  "sellDate": "20260628", "baseDeduct": False})
+    assert body["baseDeduct"] == "N" and body["realEstateType"] == "house"
+
+
 def test_unknown_calculator(client):
     owner = login(client, OWNER)
     assert screen(client, owner, "calc/form", slug="nope").status_code == 400
