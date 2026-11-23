@@ -83,7 +83,9 @@ def test_gallery_eight_square_tiles_open_original():
 def test_gallery_accepts_moonlet_file_address_but_not_http():
     r = chat_ui.check(json.dumps({"template": "gallery", "data": {"images": [
         {"url": "/api/cc/file?s=1&n=a.png"}, {"url": "http://x.com/a.jpg"}, {"url": "https://x.com/b.jpg"}]}}))
-    assert [i["url"] for i in walk(r.node) if i.get("type") == "image"] == ["/api/cc/file?s=1&n=a.png", "https://x.com/b.jpg"]
+    imgs = [i for i in walk(r.node) if i.get("type") == "image"]
+    assert [i["url"] for i in imgs] == ["/api/cc/file?s=1&n=a.png", "https://x.com/b.jpg"]
+    assert "click" not in imgs[0] and imgs[1]["click"]["type"] == "open_url"  # 파일 주소는 로그인이 있어야 열려 누름 없음
     assert any("images[1].url" in e for e in r.errors)
 
 

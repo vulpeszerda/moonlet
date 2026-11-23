@@ -544,8 +544,10 @@ class _Checker:
                 self.err(f"{p}.url", f"{_short(url)}는 쓸 수 없는 이미지 주소", "https:// 또는 Moonlet 파일 주소(뺌)")
                 continue
             caption = self.opt(x, "caption", p, 40)
-            # 누르면 원본을 연다(기존 명령 open_url — 앱 안 큰 사진 보기 명령은 아직 없다, UX-286 확인 사항)
-            pic = image(url, scale="crop", aspect=1, radius="sm", description=caption, width=GALLERY_TILE, click=open_url(url))
+            # 누르면 원본을 연다(기존 명령 open_url — 앱 안 큰 사진 보기 명령은 아직 없다, UX-286 확인 사항).
+            # Moonlet 파일 주소는 로그인 머리글이 있어야 열려 브라우저로 못 여니 누름 없이 그린다.
+            pic = image(url, scale="crop", aspect=1, radius="sm", description=caption, width=GALLERY_TILE,
+                        click=open_url(url) if url.startswith("https://") else None)
             tiles.append(column(pic, text(caption, style="label_small", color="text_muted", max_lines=1), spacing="xs",
                                 width=GALLERY_TILE) if caption else pic)
         if not tiles:
