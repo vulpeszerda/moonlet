@@ -99,7 +99,7 @@ def test_argv_models_and_mcp_shape(tmp_path):
     text = kb.mcp_json(mcp_servers())
     assert text.startswith(kb.JSON_HEAD)
     m = json.loads(text)["mcpServers"]
-    assert set(m) == {"moonlet", "moonlet_tf"} and m["moonlet_tf"]["args"] == ["-m", "moonlet_server.ccengine.tf_mcp"]
+    assert set(m) == {"moonlet", "moonlet_tf", "moonlet_ui"} and m["moonlet_tf"]["args"] == ["-m", "moonlet_server.ccengine.tf_mcp"]
     assert m["moonlet"]["toolTimeoutMs"] >= 650_000 and "PYTHONPATH" in m["moonlet"]["env"]
 
 
@@ -211,7 +211,7 @@ def test_first_turn_then_resume_by_session_id(keng, krepo, tmp_path):
         assert Path(c["cwd"]).resolve() == Path(wd).resolve() and c["stdin_closed"]
         assert "--auto" not in c["argv"] and not [k for k in c["env"] if k.startswith(("CLAUDE", "ANTHROPIC"))]
         assert c["env"]["KIMI_CODE_TRUST_WORKSPACE"] == "1" and c["env"]["MOONLET_CC_SESSION"] == str(sid)
-    assert set(json.loads((Path(wd) / ".kimi-code/mcp.json").read_text())["mcpServers"]) == {"moonlet", "moonlet_tf"}
+    assert set(json.loads((Path(wd) / ".kimi-code/mcp.json").read_text())["mcpServers"]) == {"moonlet", "moonlet_tf", "moonlet_ui"}
     assert (Path(wd) / ".kimi-code/skills/griffin-tf/SKILL.md").is_file()
     assert subprocess.run(["git", "-C", wd, "status", "--porcelain"], capture_output=True, text=True).stdout == ""
 

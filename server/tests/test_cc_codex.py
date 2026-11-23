@@ -96,7 +96,7 @@ def test_mcp_args_parse_as_toml():
     assert args[::2] == ["-c"] * (len(args) // 2)
     doc = tomllib.loads("\n".join(a for a in args[1::2]))  # 점 경로 줄들을 그대로 한 TOML로
     srv = doc["mcp_servers"]
-    assert set(srv) == {"moonlet", "moonlet_tf"} and srv["moonlet_tf"]["args"] == ["-m", "moonlet_server.ccengine.tf_mcp"]
+    assert set(srv) == {"moonlet", "moonlet_tf", "moonlet_ui"} and srv["moonlet_tf"]["args"] == ["-m", "moonlet_server.ccengine.tf_mcp"]
     assert srv["moonlet"]["env_vars"] == list(MCP_ENV) and "PYTHONPATH" in srv["moonlet"]["env"]
     assert srv["moonlet"]["tool_timeout_sec"] >= 650
     assert not any("MOONLET_CC_HOOK_TOKEN=" in a or "Bearer" in a for a in args)

@@ -42,13 +42,16 @@ def test_scoped_session_runs_read_only_harness_in_module_home(eng, home, tmp_pat
     assert call["cwd"] == str(home.resolve())
     # 읽기 전용: 명령 실행 도구 없음 · 읽기 셋만 · 묻는 권한 거절 · 설정·MCP·스킬·슬래시 명령·훅 없음
     assert {"--restricted", "--strict-mcp-config", "--disable-slash-commands"} <= set(argv)
-    assert argv[argv.index("--tools") + 1] == "Read,Glob,Grep" == argv[argv.index("--allowedTools") + 1]
+    assert argv[argv.index("--tools") + 1] == "Read,Glob,Grep"
+    assert argv[argv.index("--allowedTools") + 1] == "Read,Glob,Grep,mcp__moonlet_ui__check_ui"  # + 답 꾸미기 검사(읽기만, LEADER-1014)
     assert argv[argv.index("--permission-mode") + 1] == "dontAsk" and argv[argv.index("--setting-sources") + 1] == ""
     # 맥락 = 공통 층(에이전트 프로필, LEADER-935) + 하네스 프롬프트
     assert argv[argv.index("--append-system-prompt") + 1].endswith("\n\nDV 플레이북 전문\n\n# 지금은 읽기 전용 대화다")
     assert argv[argv.index("--model") + 1] == "opus" and argv[argv.index("--name") + 1] == f"moonlet-{sid}"
-    for flag in ("--settings", "--mcp-config", "--plugin-dir", "--permission-prompt-tool", "--add-dir"):
-        assert flag not in argv  # 그리핀 하네스(승인 카드·MCP·스킬·훅)가 붙지 않는다
+    # MCP는 답 꾸미기 검사 서버 하나만(엔진 창구 없음)
+    assert [argv[i + 1] for i, a in enumerate(argv) if a == "--mcp-config"] == [str(eng.cfg.data_dir / "ui_mcp.json")]
+    for flag in ("--settings", "--plugin-dir", "--permission-prompt-tool", "--add-dir"):
+        assert flag not in argv  # 그리핀 하네스(승인 카드·스킬·훅)가 붙지 않는다
     assert not [k for k in call["env"] if k.startswith(("MOONLET_CC_", "TF_"))]  # 엔진 창구·tf 창구 env 없음
     # 맥락은 질문 앞에 붙어 claude에게만 간다(제목 점검 안내도 없다 — 스킬이 없는 소속). 대화 줄에는 집주인 글만
     assert call["prompt"] == "# 맥락\n- DV-45 처리 중\n\n# 이번 질문\n요즘 뭐 해?"

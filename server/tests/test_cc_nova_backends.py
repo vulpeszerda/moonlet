@@ -21,6 +21,7 @@ from test_ccengine import EngineRunner, _bare_engine, cfg  # noqa: F401  (fixtur
 
 NOVA_TF = (*runner.NOVA_TOOLS, *runner.TF_TOOLS)
 READ_ONLY = tuple(runner.NOVA_TOOLS)
+UI = profile.UI_TOOLS  # 답 꾸미기 검사(읽기만) — 엔진이 모든 하네스 턴에 더한다(LEADER-1014)
 
 
 def _h(home, tools):
@@ -56,8 +57,8 @@ def test_claude_harness_model_is_not_handed_to_other_agents(e, home):
     assert _p(e, home, NOVA_TF, "codex").model is None
     p =_p(e, home, NOVA_TF, "codex", "gpt-6-luna", "high")
     assert (p.model, p.effort) == ("gpt-6-luna", "high")
-    assert p.mcp_tools() == NOVA_TF and p.servers() == ("moonlet_nova", "moonlet_tf")
-    assert _p(e, home, READ_ONLY, "grok").servers() == ("moonlet_nova",)
+    assert p.mcp_tools() == NOVA_TF + UI and p.servers() == ("moonlet_nova", "moonlet_tf", "moonlet_ui")
+    assert _p(e, home, READ_ONLY, "grok").servers() == ("moonlet_nova", "moonlet_ui")
 
 
 def test_codex_nova_argv_locks_shell_write_and_user_config(e, home):
@@ -70,9 +71,9 @@ def test_codex_nova_argv_locks_shell_write_and_user_config(e, home):
     assert 'sandbox_mode="read-only"' in conf and 'approval_policy="never"' in conf and "project_doc_max_bytes=0" in conf
     assert not [c for c in conf if "danger-full-access" in c]  # 그리핀 세션 꼴(샌드박스 끔)이 아니다
     assert {"shell_tool", "unified_exec", "view_image", "plugins", "hooks"} <= set(_all(argv, "--disable"))
-    # MCP: 노바·tf 둘만, 묻지 않고 허락 · 훅 API 값은 env 이름만(창구 env 넷)
+    # MCP: 노바·tf·답 꾸미기 검사만, 묻지 않고 허락 · 훅 API 값은 env 이름만(창구 env 넷)
     servers = {c.split(".")[1] for c in conf if c.startswith("mcp_servers.")}
-    assert servers == {"moonlet_nova", "moonlet_tf"}
+    assert servers == {"moonlet_nova", "moonlet_tf", "moonlet_ui"}
     assert 'mcp_servers.moonlet_nova.default_tools_approval_mode="approve"' in conf
     assert f"mcp_servers.moonlet_tf.env_vars={json.dumps(list(runner.MCP_ENV))}" in conf
     assert 'model="gpt-6-luna"' in conf and 'model_reasoning_effort="high"' in conf
@@ -93,7 +94,7 @@ def test_grok_nova_argv_denies_everything_but_harness_mcp_tools(e, home):
     argv = b.nova_argv(e, "안녕", None, {"id": 9}, p)
     assert "--always-approve" not in argv and _all(argv, "--permission-mode") == ["dontAsk"]
     assert _all(argv, "--tools") == ["use_tool,search_tool"]  # 내장 셸·파일 도구는 목록에 없다
-    assert _all(argv, "--allow") == list(READ_ONLY)  # 다른 MCP 서버(사람 ~/.grok 설정 것) 도구는 실행 전에 거절
+    assert _all(argv, "--allow") == list(READ_ONLY + UI)  # 다른 MCP 서버(사람 ~/.grok 설정 것) 도구는 실행 전에 거절
     for flag in ("--disable-web-search", "--no-subagents", "--trust"):
         assert flag in argv
     assert "--model" not in argv and "use_tool" in _all(argv, "--rules")[0]
@@ -110,11 +111,11 @@ def test_kimi_nova_agent_file_lists_only_harness_tools(e, home):
     b = BACKENDS["kimi"]
     b.nova_prepare(e, str(home), p)
     mcp = json.loads((home / ".kimi-code" / "mcp.json").read_text())["mcpServers"]
-    assert set(mcp) == {"moonlet_nova", "moonlet_tf"}
+    assert set(mcp) == {"moonlet_nova", "moonlet_tf", "moonlet_ui"}
     argv = b.nova_argv(e, "안녕", None, {"id": 7}, p)
     agent = Path(_all(argv, "--agent-file")[0])
     text = agent.read_text()
-    assert text.startswith("---\nname: moonlet-nova\n") and f"tools: {', '.join(NOVA_TF)}\n" in text
+    assert text.startswith("---\nname: moonlet-nova\n") and f"tools: {', '.join(NOVA_TF + UI)}\n" in text
     assert "너는 노바다." in text and _all(argv, "-m") == ["kimi-k3"]
     # 이어 하기는 대화에 묶인 agent를 그대로(--agent-file을 함께 주면 CLI가 거절한다)
     again = b.nova_argv(e, "또", "session_x", {"id": 7}, p)
@@ -127,9 +128,9 @@ def test_opencode_nova_config_turns_off_every_tool_but_engine_mcp(e, home):
     b = BACKENDS["opencode"]
     env = b.nova_env_for(e, 5, str(home), p, {"PATH": "/usr/bin"})
     conf = json.loads(env["OPENCODE_CONFIG_CONTENT"])
-    assert conf["tools"] == {"*": False, "moonlet_nova_*": True, "moonlet_tf_*": True}
-    assert conf["permission"] == {"*": "deny", "moonlet_nova_*": "allow", "moonlet_tf_*": "allow"}
-    assert set(conf["mcp"]) == {"moonlet_nova", "moonlet_tf"}
+    assert conf["tools"] == {"*": False, "moonlet_nova_*": True, "moonlet_tf_*": True, "moonlet_ui_*": True}
+    assert conf["permission"] == {"*": "deny", "moonlet_nova_*": "allow", "moonlet_tf_*": "allow", "moonlet_ui_*": "allow"}
+    assert set(conf["mcp"]) == {"moonlet_nova", "moonlet_tf", "moonlet_ui"}
     rules = Path(conf["instructions"][0]).read_text()
     assert "너는 노바다." in rules and "OpenCode에서 도는 노바" in rules
     assert env["PWD"] == str(home) and env["XDG_CONFIG_HOME"].endswith("opencode-nova/config")

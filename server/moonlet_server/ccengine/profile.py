@@ -26,6 +26,8 @@ from .news_mcp import SERVER_NAME as NEWS_SERVER
 from .news_mcp import TOOLS as NEWS_TOOLS
 from .nova_mcp import SERVER_NAME as NOVA_SERVER
 from .nova_mcp import TOOLS as NOVA_TOOLS
+from .ui_mcp import SERVER_NAME as UI_SERVER
+from .ui_mcp import TOOLS as UI_TOOLS
 
 log = logging.getLogger(__name__)
 
@@ -70,8 +72,10 @@ class AgentProfile:
     def with_harness(self, h: dict, s: dict | None = None) -> "AgentProfile":
         """서버 하네스(_check_harness를 거친 값)를 이번 턴 프로필에 채운다: 프로필 맥락 = 하네스 프롬프트(+ tf 도구를 실었으면 tf 규칙 층),
         도구, 모델·노력. 대화에서 바꿀 수 있는 프로필(switchable — 노바)은 세션에 고른 모델·노력이 하네스 기본 모델보다 앞선다.
-        창구 env는 창구 도구(tf·브리핑 구성 쓰기)를 실은 턴에만 넘긴다(tf_mcp·news_mcp가 훅 API에 닿는 값 — 안 실었으면 하나도 안 받는다)."""
-        tools = tuple(h["tools"])
+        창구 env는 창구 도구(tf·브리핑 구성 쓰기)를 실은 턴에만 넘긴다(tf_mcp·news_mcp가 훅 API에 닿는 값 — 안 실었으면 하나도 안 받는다).
+        답 꾸미기 검사 `check_ui`(UI_TOOLS, 읽기만)는 서버가 보내지 않아도 엔진이 늘 더한다(LEADER-1014) — 서버 하네스를 바꾸지 않아
+        서버·엔진 재시작 순서가 어긋나도 하네스 검사가 거절하지 않는다."""
+        tools = tuple(h["tools"]) + tuple(t for t in UI_TOOLS if t not in h["tools"])
         tf = any(t in TF_TOOLS for t in tools)
         desk = any(t in ENGINE_TOOLS for t in tools)
         prompt = "\n\n".join(x for x in (h["prompt"].strip(), _read(TF_RULES, "tf 규칙 맥락") if tf else "") if x)
@@ -105,17 +109,17 @@ class AgentProfile:
 
 PROFILES: dict[str, AgentProfile] = {p.name: p for p in (
     # 그리핀: 집주인이 레포에서 일하는 쓰기 세션. 사용자 덮어쓰기(context·skills·plugins·mcp)를 모두 받는다(DV-436)
-    AgentProfile(GRIFFIN, prompt=worker.PACKAGE_DIR / "context.md", user_context=True, mcp=("moonlet", "moonlet_tf"), user_mcp=True,
-                 skills=("package", "user"), tools=("mcp__moonlet__ask_choice", *TF_TOOLS), tool_limit=None,
+    AgentProfile(GRIFFIN, prompt=worker.PACKAGE_DIR / "context.md", user_context=True, mcp=("moonlet", "moonlet_tf", UI_SERVER),
+                 user_mcp=True, skills=("package", "user"), tools=("mcp__moonlet__ask_choice", *TF_TOOLS, *UI_TOOLS), tool_limit=None,
                  permission="acceptEdits", backends=None, switchable=True, isolated=False,
                  env=(*MCP_ENV, "MOONLET_CC_PROTECTED", "MOONLET_CC_TOOL", "MOONLET_CC_TF_GUARD")),
     # tf 모듈 대화(#571 3단계): 모듈 홈을 읽기만. 서버 하네스(모듈 프롬프트·모델·도구)로 돈다
-    AgentProfile(TF_MODULE, tool_limit=READ_TOOLS),
+    AgentProfile(TF_MODULE, mcp=(UI_SERVER,), tool_limit=READ_TOOLS),
     # 노바(LEADER-889): 메뉴별 도우미. 엔진 MCP moonlet_nova의 읽기 도구 + (그리핀 팩만, NOVA_TF_TARGETS) tf 창구 다섯(LEADER-934).
     # 모델·노력은 대화에서 고른다(switchable). 백엔드는 도구 제한을 실행 전에 지키는 꼴(백엔드마다 nova_argv)을 진짜 CLI로 잰 것만
     # (docs/chat-core.md 노바 백엔드 표, Moonlet #733 — 셸·쓰기·밖 읽기·다른 MCP가 실행 전에 막힘)
     # 브리핑 홈(NOVA_NEWS_TARGETS)만 구성 쓰기 `moonlet_news`(설계 AR-52 4절)
-    AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER, NEWS_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV,
+    AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER, NEWS_SERVER, UI_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV,
                  backends=("claude", "codex", "grok", "kimi", "opencode")),
 )}
 
