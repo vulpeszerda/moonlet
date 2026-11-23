@@ -124,7 +124,7 @@ class ShellSnapshotTest {
         val under: UiScreen? = null,
     )
 
-    private class Who(val me: Me, val badges: Map<String, Int>, val quiet: Map<String, Int> = emptyMap())
+    private class Who(val me: Me, val badges: Map<String, Int>, val quiet: Map<String, Int> = emptyMap(), val marks: Set<String> = emptySet())
 
     @Test
     fun drawPhoneBar() {
@@ -342,7 +342,7 @@ class ShellSnapshotTest {
     private fun who(dir: File, who: String): Who? {
         val me = File(dir, "me/$who.json").takeIf { it.exists() }?.let { json.decodeFromString<Me>(it.readText()) } ?: return null
         val badges = File(dir, "me/$who.badges.json").takeIf { it.exists() }?.let { json.decodeFromString<MenuBadges>(it.readText()) }
-        return Who(me, badges?.badges.orEmpty(), badges?.quiet.orEmpty())
+        return Who(me, badges?.badges.orEmpty(), badges?.quiet.orEmpty(), badges?.new.orEmpty().toSet())
     }
 
     private fun screen(dir: File, name: String): UiScreen = json.decodeFromString(File(dir, "json/$name.json").readText())
@@ -369,7 +369,7 @@ class ShellSnapshotTest {
     @Composable
     private fun Phone(shot: Shot) {
         val c = MoonletTheme.colors
-        val tabs = phoneTabs(shot.who.me, shot.who.badges)
+        val tabs = phoneTabs(shot.who.me, shot.who.badges, marks = shot.who.marks)
         val active = activeTab(tabs, shot.selected)
         val stacked = active != shot.selected
         val topBar = remember { TopBarState() }
@@ -414,7 +414,7 @@ class ShellSnapshotTest {
     private fun Wide(shot: Shot) {
         val snackbar = remember { SnackbarSpot() }
         ShowSnack(shot, snackbar)
-        WideFrame(sidebar = { Sidebar(shot.who.me, shot.selected, shot.rail, onToggle = {}, badges = shot.who.badges, quiet = shot.who.quiet) {} }, snackbar = snackbar) {
+        WideFrame(sidebar = { Sidebar(shot.who.me, shot.selected, shot.rail, onToggle = {}, badges = shot.who.badges, quiet = shot.who.quiet, marks = shot.who.marks) {} }, snackbar = snackbar) {
             val list = shot.screen!!
             val detail = shot.detail
             // 앱 ServerScreen과 같은 판단: 본문 칸이 TWO_PANE_MIN 이상이면 두 칸(열린 상세가 있을 때)
