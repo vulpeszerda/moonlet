@@ -81,8 +81,10 @@ import kotlinx.serialization.json.JsonObject
  * 34: icon_button glyph(앱이 아는 문양 이름 — "nova"면 노바 문양을 물들이지 않고 24dp로, color 무시. 모르는 이름이면 path) ·
  *     브리핑 메뉴 스택이 대화 화면(chat/new 등)을 앱 화면으로 연다(LEADER-987 ③ PR-5, UX-274). 서버는 이 버전부터 브리핑 홈 앱 바에
  *     [노바](glyph="nova")를 싣는다. 33 이하 앱에는 버튼을 보내지 않는다.
+ * 35: 대화 답 안 UI 블록(```moonlet-ui, UX-286 — 집주인 결정 UP-292·293). 네이티브 대화 DocView가 블록 ui(node)·ui_wait를 그린다.
+ *     서버는 이 버전부터 SDUI 화면(tf 티켓 본문·결과·스레드)에 검사한 노드를 싣고, 34 이하 앱에는 대체 글을 보낸다(compat.CHAT_UI_RENDERER).
  */
-const val UI_RENDERER_VERSION = 34
+const val UI_RENDERER_VERSION = 35
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

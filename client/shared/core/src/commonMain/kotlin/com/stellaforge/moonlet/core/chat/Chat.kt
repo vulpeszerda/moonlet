@@ -45,8 +45,9 @@ data class TextRun(
 )
 
 /**
- * 마크다운 블록(서버 markdown.doc): [t] = p · h(level) · li(marker, level) · sub(indent dp) · code(text, copy) · quote · table(head, rows) · rule.
- * [gap]은 블록 위 간격 토큰 이름(none·sm·md·xl) — 규칙은 서버가 정한다.
+ * 마크다운 블록(서버 markdown.doc): [t] = p · h(level) · li(marker, level) · sub(indent dp) · code(text, copy) · quote · table(head, rows) · rule ·
+ * ui(node — 서버 chat_ui가 검사한 SDUI 노드, runs = 대체 글) · ui_wait(흘러오는 중 아직 안 닫힌 UI 블록, 렌더러 35 — UX-286).
+ * [gap]은 블록 위 간격 토큰 이름(none·sm·md·xl) — 규칙은 서버가 정한다. 모르는 블록은 runs로 그린다(옛 앱).
  */
 @Serializable
 data class DocBlock(
@@ -60,6 +61,7 @@ data class DocBlock(
     val copy: String? = null,
     val head: List<List<TextRun>> = emptyList(),
     val rows: List<List<List<TextRun>>> = emptyList(),
+    val node: JsonObject? = null,
 )
 
 @Serializable

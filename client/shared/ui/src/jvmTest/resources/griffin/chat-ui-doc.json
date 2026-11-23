@@ -1,0 +1,1311 @@
+{
+ "done": [
+  {
+   "t": "p",
+   "runs": [
+    {
+     "text": "이번 주 집안일을 정리했어요. "
+    },
+    {
+     "text": "숫자 먼저",
+     "bold": true
+    },
+    {
+     "text": " 보세요."
+    }
+   ],
+   "gap": "none"
+  },
+  {
+   "t": "ui",
+   "node": {
+    "type": "column",
+    "children": [
+     {
+      "type": "text",
+      "text": "이번 주",
+      "style": "title_small",
+      "font_weight": "semibold"
+     },
+     {
+      "type": "row",
+      "children": [
+       {
+        "type": "card",
+        "children": [
+         {
+          "type": "text",
+          "text": "방문",
+          "style": "label_medium",
+          "color": "text_muted",
+          "max_lines": 1
+         },
+         {
+          "type": "row",
+          "children": [
+           {
+            "type": "text",
+            "text": "12",
+            "style": "headline_small",
+            "font_weight": "bold"
+           },
+           {
+            "type": "text",
+            "text": "회",
+            "style": "body_medium",
+            "color": "text_muted"
+           }
+          ],
+          "spacing": "xs",
+          "align": "bottom"
+         }
+        ],
+        "variant": "tinted",
+        "spacing": "xs",
+        "padding": "md",
+        "width": 160
+       },
+       {
+        "type": "card",
+        "children": [
+         {
+          "type": "text",
+          "text": "사진",
+          "style": "label_medium",
+          "color": "text_muted",
+          "max_lines": 1
+         },
+         {
+          "type": "row",
+          "children": [
+           {
+            "type": "text",
+            "text": "48",
+            "style": "headline_small",
+            "color": "success",
+            "font_weight": "bold"
+           }
+          ],
+          "spacing": "xs",
+          "align": "bottom"
+         }
+        ],
+        "variant": "tinted",
+        "spacing": "xs",
+        "padding": "md",
+        "width": 160
+       },
+       {
+        "type": "card",
+        "children": [
+         {
+          "type": "text",
+          "text": "일정",
+          "style": "label_medium",
+          "color": "text_muted",
+          "max_lines": 1
+         },
+         {
+          "type": "row",
+          "children": [
+           {
+            "type": "text",
+            "text": "3",
+            "style": "headline_small",
+            "font_weight": "bold"
+           }
+          ],
+          "spacing": "xs",
+          "align": "bottom"
+         },
+         {
+          "type": "text",
+          "text": "내일 1건",
+          "style": "label_small",
+          "color": "text_muted",
+          "max_lines": 1
+         }
+        ],
+        "variant": "tinted",
+        "spacing": "xs",
+        "padding": "md",
+        "width": 160
+       },
+       {
+        "type": "card",
+        "children": [
+         {
+          "type": "text",
+          "text": "남은 일",
+          "style": "label_medium",
+          "color": "text_muted",
+          "max_lines": 1
+         },
+         {
+          "type": "row",
+          "children": [
+           {
+            "type": "text",
+            "text": "2",
+            "style": "headline_small",
+            "color": "warning",
+            "font_weight": "bold"
+           }
+          ],
+          "spacing": "xs",
+          "align": "bottom"
+         }
+        ],
+        "variant": "tinted",
+        "spacing": "xs",
+        "padding": "md",
+        "width": 160
+       }
+      ],
+      "spacing": "sm",
+      "wrap": true,
+      "width": "fill"
+     }
+    ],
+    "spacing": "sm",
+    "width": "fill"
+   },
+   "runs": [
+    {
+     "text": "이번 주\n방문\n12 회\n사진\n48\n일정\n3\n내일 1건\n남은 일\n2"
+    }
+   ],
+   "gap": "md"
+  },
+  {
+   "t": "ui",
+   "node": {
+    "type": "column",
+    "children": [
+     {
+      "type": "text",
+      "text": "이사 준비",
+      "style": "title_small",
+      "font_weight": "semibold"
+     },
+     {
+      "type": "row",
+      "children": [
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "column",
+          "children": [
+           {
+            "type": "status",
+            "label": "",
+            "tone": "done",
+            "style": "dot"
+           }
+          ],
+          "padding": [
+           "xs",
+           "none",
+           "none",
+           "none"
+          ]
+         },
+         {
+          "type": "column",
+          "children": [],
+          "width": 2,
+          "height": "fill",
+          "bg": "line_strong"
+         }
+        ],
+        "align": "center",
+        "width": 20,
+        "height": "fill"
+       },
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "text",
+          "text": "짐 싸기",
+          "style": "body_medium"
+         }
+        ],
+        "spacing": "xs",
+        "weight": 1,
+        "padding": [
+         "none",
+         "none",
+         "md",
+         "none"
+        ]
+       }
+      ],
+      "spacing": "md",
+      "align": "top",
+      "width": "fill"
+     },
+     {
+      "type": "row",
+      "children": [
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "column",
+          "children": [
+           {
+            "type": "status",
+            "label": "",
+            "tone": "live",
+            "style": "dot"
+           }
+          ],
+          "padding": [
+           "xs",
+           "none",
+           "none",
+           "none"
+          ]
+         },
+         {
+          "type": "column",
+          "children": [],
+          "width": 2,
+          "height": "fill",
+          "bg": "line_strong"
+         }
+        ],
+        "align": "center",
+        "width": 20,
+        "height": "fill"
+       },
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "text",
+          "text": "트럭 부르기",
+          "style": "body_medium",
+          "font_weight": "bold"
+         },
+         {
+          "type": "text",
+          "text": "오전 9시",
+          "style": "body_small",
+          "color": "text_muted"
+         }
+        ],
+        "spacing": "xs",
+        "weight": 1,
+        "padding": [
+         "none",
+         "none",
+         "md",
+         "none"
+        ]
+       }
+      ],
+      "spacing": "md",
+      "align": "top",
+      "width": "fill"
+     },
+     {
+      "type": "row",
+      "children": [
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "column",
+          "children": [
+           {
+            "type": "box",
+            "children": [],
+            "width": 10,
+            "height": 10,
+            "radius": "full",
+            "border": "text_muted"
+           }
+          ],
+          "padding": [
+           "xs",
+           "none",
+           "none",
+           "none"
+          ]
+         }
+        ],
+        "align": "center",
+        "width": 20,
+        "height": "fill"
+       },
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "text",
+          "text": "청소",
+          "style": "body_medium",
+          "color": "text_muted"
+         }
+        ],
+        "spacing": "xs",
+        "weight": 1,
+        "padding": [
+         "none",
+         "none",
+         "md",
+         "none"
+        ]
+       }
+      ],
+      "spacing": "md",
+      "align": "top",
+      "width": "fill"
+     }
+    ],
+    "spacing": "none",
+    "width": "fill"
+   },
+   "runs": [
+    {
+     "text": "이사 준비\n짐 싸기\n트럭 부르기 오전 9시\n청소"
+    }
+   ],
+   "gap": "md"
+  },
+  {
+   "t": "p",
+   "runs": [
+    {
+     "text": "자세한 건 아래 카드와 버튼으로요."
+    }
+   ],
+   "gap": "md"
+  },
+  {
+   "t": "ui",
+   "node": {
+    "type": "card",
+    "children": [
+     {
+      "type": "row",
+      "children": [
+       {
+        "type": "row",
+        "children": [
+         {
+          "type": "icon",
+          "name": "info",
+          "path": "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM13,17h-2v-6h2v6zM13,9h-2V7h2v2z",
+          "size": "m",
+          "color": "info"
+         }
+        ],
+        "bg": "accent_soft",
+        "radius": "full",
+        "padding": "sm"
+       },
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "text",
+          "text": "택배 도착",
+          "style": "title_medium",
+          "font_weight": "bold"
+         },
+         {
+          "type": "text",
+          "text": "현관 앞에 있어요",
+          "style": "body_medium",
+          "runs": [
+           {
+            "text": "현관",
+            "bold": true
+           },
+           {
+            "text": " 앞에 있어요"
+           }
+          ]
+         },
+         {
+          "type": "button",
+          "label": "조회",
+          "action": {
+           "type": "open_url",
+           "url": "https://example.com/t"
+          },
+          "variant": "text",
+          "icon": "M19,19H5V5h7V3H5c-1.11,0 -2,0.9 -2,2v14c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2v-7h-2v7zM14,3v2h3.59l-9.83,9.83 1.41,1.41L19,6.41V10h2V3h-7z"
+         }
+        ],
+        "spacing": "xs",
+        "weight": 1
+       }
+      ],
+      "spacing": "md",
+      "align": "top",
+      "width": "fill"
+     }
+    ],
+    "variant": "filled",
+    "width": "fill"
+   },
+   "runs": [
+    {
+     "text": "택배 도착 "
+    },
+    {
+     "text": "현관",
+     "bold": true
+    },
+    {
+     "text": " 앞에 있어요 "
+    },
+    {
+     "text": "조회",
+     "url": "https://example.com/t"
+    }
+   ],
+   "gap": "md"
+  },
+  {
+   "t": "ui",
+   "node": {
+    "type": "row",
+    "children": [
+     {
+      "type": "button",
+      "label": "지도 열기",
+      "action": {
+       "type": "open_url",
+       "url": "https://maps.example.com"
+      },
+      "variant": "tonal",
+      "icon": "M19,19H5V5h7V3H5c-1.11,0 -2,0.9 -2,2v14c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2v-7h-2v7zM14,3v2h3.59l-9.83,9.83 1.41,1.41L19,6.41V10h2V3h-7z"
+     },
+     {
+      "type": "button",
+      "label": "주소 복사",
+      "action": {
+       "type": "copy",
+       "text": "서울시 어딘가 1",
+       "message": "복사했어요"
+      },
+      "variant": "outlined"
+     },
+     {
+      "type": "button",
+      "label": "대화 #12",
+      "action": {
+       "type": "navigate",
+       "route": "griffin/12",
+       "params": {}
+      },
+      "variant": "outlined"
+     }
+    ],
+    "spacing": "sm",
+    "wrap": true,
+    "width": "fill"
+   },
+   "runs": [
+    {
+     "text": "지도 열기",
+     "url": "https://maps.example.com"
+    },
+    {
+     "text": "\n주소 복사\n대화 #12"
+    }
+   ],
+   "gap": "md"
+  },
+  {
+   "t": "ui",
+   "node": {
+    "type": "column",
+    "children": [
+     {
+      "type": "text",
+      "text": "주말",
+      "style": "title_small",
+      "font_weight": "semibold"
+     },
+     {
+      "type": "row",
+      "children": [
+       {
+        "type": "image",
+        "url": "https://example.com/0.jpg",
+        "scale": "crop",
+        "aspect": 1,
+        "radius": "sm",
+        "bg": "track",
+        "width": 104,
+        "click": {
+         "type": "open_url",
+         "url": "https://example.com/0.jpg"
+        }
+       },
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "image",
+          "url": "https://example.com/1.jpg",
+          "scale": "crop",
+          "aspect": 1,
+          "description": "사진 1",
+          "radius": "sm",
+          "bg": "track",
+          "width": 104,
+          "click": {
+           "type": "open_url",
+           "url": "https://example.com/1.jpg"
+          }
+         },
+         {
+          "type": "text",
+          "text": "사진 1",
+          "style": "label_small",
+          "color": "text_muted",
+          "max_lines": 1
+         }
+        ],
+        "spacing": "xs",
+        "width": 104
+       },
+       {
+        "type": "image",
+        "url": "https://example.com/2.jpg",
+        "scale": "crop",
+        "aspect": 1,
+        "radius": "sm",
+        "bg": "track",
+        "width": 104,
+        "click": {
+         "type": "open_url",
+         "url": "https://example.com/2.jpg"
+        }
+       },
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "image",
+          "url": "https://example.com/3.jpg",
+          "scale": "crop",
+          "aspect": 1,
+          "description": "사진 3",
+          "radius": "sm",
+          "bg": "track",
+          "width": 104,
+          "click": {
+           "type": "open_url",
+           "url": "https://example.com/3.jpg"
+          }
+         },
+         {
+          "type": "text",
+          "text": "사진 3",
+          "style": "label_small",
+          "color": "text_muted",
+          "max_lines": 1
+         }
+        ],
+        "spacing": "xs",
+        "width": 104
+       },
+       {
+        "type": "image",
+        "url": "https://example.com/4.jpg",
+        "scale": "crop",
+        "aspect": 1,
+        "radius": "sm",
+        "bg": "track",
+        "width": 104,
+        "click": {
+         "type": "open_url",
+         "url": "https://example.com/4.jpg"
+        }
+       },
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "image",
+          "url": "https://example.com/5.jpg",
+          "scale": "crop",
+          "aspect": 1,
+          "description": "사진 5",
+          "radius": "sm",
+          "bg": "track",
+          "width": 104,
+          "click": {
+           "type": "open_url",
+           "url": "https://example.com/5.jpg"
+          }
+         },
+         {
+          "type": "text",
+          "text": "사진 5",
+          "style": "label_small",
+          "color": "text_muted",
+          "max_lines": 1
+         }
+        ],
+        "spacing": "xs",
+        "width": 104
+       },
+       {
+        "type": "image",
+        "url": "https://example.com/6.jpg",
+        "scale": "crop",
+        "aspect": 1,
+        "radius": "sm",
+        "bg": "track",
+        "width": 104,
+        "click": {
+         "type": "open_url",
+         "url": "https://example.com/6.jpg"
+        }
+       },
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "image",
+          "url": "https://example.com/7.jpg",
+          "scale": "crop",
+          "aspect": 1,
+          "description": "사진 7",
+          "radius": "sm",
+          "bg": "track",
+          "width": 104,
+          "click": {
+           "type": "open_url",
+           "url": "https://example.com/7.jpg"
+          }
+         },
+         {
+          "type": "text",
+          "text": "사진 7",
+          "style": "label_small",
+          "color": "text_muted",
+          "max_lines": 1
+         }
+        ],
+        "spacing": "xs",
+        "width": 104
+       }
+      ],
+      "spacing": "sm",
+      "wrap": true,
+      "width": "fill"
+     }
+    ],
+    "spacing": "sm",
+    "width": "fill"
+   },
+   "runs": [
+    {
+     "text": "주말\n"
+    },
+    {
+     "text": "사진",
+     "url": "https://example.com/0.jpg"
+    },
+    {
+     "text": "\n"
+    },
+    {
+     "text": "사진 1",
+     "url": "https://example.com/1.jpg"
+    },
+    {
+     "text": "\n사진 1\n"
+    },
+    {
+     "text": "사진",
+     "url": "https://example.com/2.jpg"
+    },
+    {
+     "text": "\n"
+    },
+    {
+     "text": "사진 3",
+     "url": "https://example.com/3.jpg"
+    },
+    {
+     "text": "\n사진 3\n"
+    },
+    {
+     "text": "사진",
+     "url": "https://example.com/4.jpg"
+    },
+    {
+     "text": "\n"
+    },
+    {
+     "text": "사진 5",
+     "url": "https://example.com/5.jpg"
+    },
+    {
+     "text": "\n사진 5\n"
+    },
+    {
+     "text": "사진",
+     "url": "https://example.com/6.jpg"
+    },
+    {
+     "text": "\n"
+    },
+    {
+     "text": "사진 7",
+     "url": "https://example.com/7.jpg"
+    },
+    {
+     "text": "\n사진 7"
+    }
+   ],
+   "gap": "md"
+  }
+ ],
+ "live": [
+  {
+   "t": "p",
+   "runs": [
+    {
+     "text": "이번 주 집안일을 정리했어요. "
+    },
+    {
+     "text": "숫자 먼저",
+     "bold": true
+    },
+    {
+     "text": " 보세요."
+    }
+   ],
+   "gap": "none"
+  },
+  {
+   "t": "ui",
+   "node": {
+    "type": "column",
+    "children": [
+     {
+      "type": "text",
+      "text": "이번 주",
+      "style": "title_small",
+      "font_weight": "semibold"
+     },
+     {
+      "type": "row",
+      "children": [
+       {
+        "type": "card",
+        "children": [
+         {
+          "type": "text",
+          "text": "방문",
+          "style": "label_medium",
+          "color": "text_muted",
+          "max_lines": 1
+         },
+         {
+          "type": "row",
+          "children": [
+           {
+            "type": "text",
+            "text": "12",
+            "style": "headline_small",
+            "font_weight": "bold"
+           },
+           {
+            "type": "text",
+            "text": "회",
+            "style": "body_medium",
+            "color": "text_muted"
+           }
+          ],
+          "spacing": "xs",
+          "align": "bottom"
+         }
+        ],
+        "variant": "tinted",
+        "spacing": "xs",
+        "padding": "md",
+        "width": 160
+       },
+       {
+        "type": "card",
+        "children": [
+         {
+          "type": "text",
+          "text": "사진",
+          "style": "label_medium",
+          "color": "text_muted",
+          "max_lines": 1
+         },
+         {
+          "type": "row",
+          "children": [
+           {
+            "type": "text",
+            "text": "48",
+            "style": "headline_small",
+            "color": "success",
+            "font_weight": "bold"
+           }
+          ],
+          "spacing": "xs",
+          "align": "bottom"
+         }
+        ],
+        "variant": "tinted",
+        "spacing": "xs",
+        "padding": "md",
+        "width": 160
+       },
+       {
+        "type": "card",
+        "children": [
+         {
+          "type": "text",
+          "text": "일정",
+          "style": "label_medium",
+          "color": "text_muted",
+          "max_lines": 1
+         },
+         {
+          "type": "row",
+          "children": [
+           {
+            "type": "text",
+            "text": "3",
+            "style": "headline_small",
+            "font_weight": "bold"
+           }
+          ],
+          "spacing": "xs",
+          "align": "bottom"
+         },
+         {
+          "type": "text",
+          "text": "내일 1건",
+          "style": "label_small",
+          "color": "text_muted",
+          "max_lines": 1
+         }
+        ],
+        "variant": "tinted",
+        "spacing": "xs",
+        "padding": "md",
+        "width": 160
+       },
+       {
+        "type": "card",
+        "children": [
+         {
+          "type": "text",
+          "text": "남은 일",
+          "style": "label_medium",
+          "color": "text_muted",
+          "max_lines": 1
+         },
+         {
+          "type": "row",
+          "children": [
+           {
+            "type": "text",
+            "text": "2",
+            "style": "headline_small",
+            "color": "warning",
+            "font_weight": "bold"
+           }
+          ],
+          "spacing": "xs",
+          "align": "bottom"
+         }
+        ],
+        "variant": "tinted",
+        "spacing": "xs",
+        "padding": "md",
+        "width": 160
+       }
+      ],
+      "spacing": "sm",
+      "wrap": true,
+      "width": "fill"
+     }
+    ],
+    "spacing": "sm",
+    "width": "fill"
+   },
+   "runs": [
+    {
+     "text": "이번 주\n방문\n12 회\n사진\n48\n일정\n3\n내일 1건\n남은 일\n2"
+    }
+   ],
+   "gap": "md"
+  },
+  {
+   "t": "ui",
+   "node": {
+    "type": "column",
+    "children": [
+     {
+      "type": "text",
+      "text": "이사 준비",
+      "style": "title_small",
+      "font_weight": "semibold"
+     },
+     {
+      "type": "row",
+      "children": [
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "column",
+          "children": [
+           {
+            "type": "status",
+            "label": "",
+            "tone": "done",
+            "style": "dot"
+           }
+          ],
+          "padding": [
+           "xs",
+           "none",
+           "none",
+           "none"
+          ]
+         },
+         {
+          "type": "column",
+          "children": [],
+          "width": 2,
+          "height": "fill",
+          "bg": "line_strong"
+         }
+        ],
+        "align": "center",
+        "width": 20,
+        "height": "fill"
+       },
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "text",
+          "text": "짐 싸기",
+          "style": "body_medium"
+         }
+        ],
+        "spacing": "xs",
+        "weight": 1,
+        "padding": [
+         "none",
+         "none",
+         "md",
+         "none"
+        ]
+       }
+      ],
+      "spacing": "md",
+      "align": "top",
+      "width": "fill"
+     },
+     {
+      "type": "row",
+      "children": [
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "column",
+          "children": [
+           {
+            "type": "status",
+            "label": "",
+            "tone": "live",
+            "style": "dot"
+           }
+          ],
+          "padding": [
+           "xs",
+           "none",
+           "none",
+           "none"
+          ]
+         },
+         {
+          "type": "column",
+          "children": [],
+          "width": 2,
+          "height": "fill",
+          "bg": "line_strong"
+         }
+        ],
+        "align": "center",
+        "width": 20,
+        "height": "fill"
+       },
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "text",
+          "text": "트럭 부르기",
+          "style": "body_medium",
+          "font_weight": "bold"
+         },
+         {
+          "type": "text",
+          "text": "오전 9시",
+          "style": "body_small",
+          "color": "text_muted"
+         }
+        ],
+        "spacing": "xs",
+        "weight": 1,
+        "padding": [
+         "none",
+         "none",
+         "md",
+         "none"
+        ]
+       }
+      ],
+      "spacing": "md",
+      "align": "top",
+      "width": "fill"
+     },
+     {
+      "type": "row",
+      "children": [
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "column",
+          "children": [
+           {
+            "type": "box",
+            "children": [],
+            "width": 10,
+            "height": 10,
+            "radius": "full",
+            "border": "text_muted"
+           }
+          ],
+          "padding": [
+           "xs",
+           "none",
+           "none",
+           "none"
+          ]
+         }
+        ],
+        "align": "center",
+        "width": 20,
+        "height": "fill"
+       },
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "text",
+          "text": "청소",
+          "style": "body_medium",
+          "color": "text_muted"
+         }
+        ],
+        "spacing": "xs",
+        "weight": 1,
+        "padding": [
+         "none",
+         "none",
+         "md",
+         "none"
+        ]
+       }
+      ],
+      "spacing": "md",
+      "align": "top",
+      "width": "fill"
+     }
+    ],
+    "spacing": "none",
+    "width": "fill"
+   },
+   "runs": [
+    {
+     "text": "이사 준비\n짐 싸기\n트럭 부르기 오전 9시\n청소"
+    }
+   ],
+   "gap": "md"
+  },
+  {
+   "t": "p",
+   "runs": [
+    {
+     "text": "자세한 건 아래 카드와 버튼으로요."
+    }
+   ],
+   "gap": "md"
+  },
+  {
+   "t": "ui",
+   "node": {
+    "type": "card",
+    "children": [
+     {
+      "type": "row",
+      "children": [
+       {
+        "type": "row",
+        "children": [
+         {
+          "type": "icon",
+          "name": "info",
+          "path": "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM13,17h-2v-6h2v6zM13,9h-2V7h2v2z",
+          "size": "m",
+          "color": "info"
+         }
+        ],
+        "bg": "accent_soft",
+        "radius": "full",
+        "padding": "sm"
+       },
+       {
+        "type": "column",
+        "children": [
+         {
+          "type": "text",
+          "text": "택배 도착",
+          "style": "title_medium",
+          "font_weight": "bold"
+         },
+         {
+          "type": "text",
+          "text": "현관 앞에 있어요",
+          "style": "body_medium",
+          "runs": [
+           {
+            "text": "현관",
+            "bold": true
+           },
+           {
+            "text": " 앞에 있어요"
+           }
+          ]
+         },
+         {
+          "type": "button",
+          "label": "조회",
+          "action": {
+           "type": "open_url",
+           "url": "https://example.com/t"
+          },
+          "variant": "text",
+          "icon": "M19,19H5V5h7V3H5c-1.11,0 -2,0.9 -2,2v14c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2v-7h-2v7zM14,3v2h3.59l-9.83,9.83 1.41,1.41L19,6.41V10h2V3h-7z"
+         }
+        ],
+        "spacing": "xs",
+        "weight": 1
+       }
+      ],
+      "spacing": "md",
+      "align": "top",
+      "width": "fill"
+     }
+    ],
+    "variant": "filled",
+    "width": "fill"
+   },
+   "runs": [
+    {
+     "text": "택배 도착 "
+    },
+    {
+     "text": "현관",
+     "bold": true
+    },
+    {
+     "text": " 앞에 있어요 "
+    },
+    {
+     "text": "조회",
+     "url": "https://example.com/t"
+    }
+   ],
+   "gap": "md"
+  },
+  {
+   "t": "ui",
+   "node": {
+    "type": "row",
+    "children": [
+     {
+      "type": "button",
+      "label": "지도 열기",
+      "action": {
+       "type": "open_url",
+       "url": "https://maps.example.com"
+      },
+      "variant": "tonal",
+      "icon": "M19,19H5V5h7V3H5c-1.11,0 -2,0.9 -2,2v14c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2v-7h-2v7zM14,3v2h3.59l-9.83,9.83 1.41,1.41L19,6.41V10h2V3h-7z"
+     },
+     {
+      "type": "button",
+      "label": "주소 복사",
+      "action": {
+       "type": "copy",
+       "text": "서울시 어딘가 1",
+       "message": "복사했어요"
+      },
+      "variant": "outlined"
+     },
+     {
+      "type": "button",
+      "label": "대화 #12",
+      "action": {
+       "type": "navigate",
+       "route": "griffin/12",
+       "params": {}
+      },
+      "variant": "outlined"
+     }
+    ],
+    "spacing": "sm",
+    "wrap": true,
+    "width": "fill"
+   },
+   "runs": [
+    {
+     "text": "지도 열기",
+     "url": "https://maps.example.com"
+    },
+    {
+     "text": "\n주소 복사\n대화 #12"
+    }
+   ],
+   "gap": "md"
+  },
+  {
+   "t": "ui_wait",
+   "runs": [
+    {
+     "text": "그리는 중…"
+    }
+   ],
+   "gap": "md"
+  }
+ ]
+}
