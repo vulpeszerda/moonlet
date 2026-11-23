@@ -143,6 +143,7 @@ SNAPSHOTS = [
     # 여러 표 — 상환표는 접힘, 펼친 모습은 <이름>-open). 결과는 API 실제 응답(calc_fixtures, API를 부르지 않음)
     ("calc", "calc", {}),
     ("calc-form-acquisition", "calc/form", {"slug": "acquisition"}),
+    ("calc-form-holding", "calc/form", {"slug": "holding"}),
     ("calc-result-acquisition", "calc/result", {"slug": "acquisition"}),
     ("calc-result-loan", "calc/result", {"slug": "loan"}),
     ("tf", "tf", {}),
@@ -716,6 +717,9 @@ CALC_EXAMPLES = {  # 부동산계산기.com 문서 예시 요청(DV-1666)을 화
                     "conArea": True, "firstOfLife": True, "areaType": "85"},
     "loan": {"amount": "30000", "rate": "4.2", "repayType": "pSame", "period": "360", "delay": "0", "adjust.0.serial": "24",
              "adjust.0.prerepayType": "part", "adjust.0.repayAmt": "1000", "adjust.0.newRate": "4.7"},
+    # 보유세 물건 2개(UX-297 5절 calc-form-holding) — 계산 화면은 마지막 입력으로 채워진다
+    "holding": {"property.0.amount": "120000", "property.0.cityArea": True, "property.1.amount": "45000",
+                "property.1.cityArea": False, "oneHouse": False, "oldone": True, "age": "62", "longone": False},
 }
 
 
