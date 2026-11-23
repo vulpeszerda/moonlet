@@ -15,5 +15,8 @@
 - 색·간격은 이름(`accent`·`text_muted`·`md` 등)으로만 씁니다(hex 안 됨). 버튼 명령은 넷만 됩니다:
   `{"type":"open_url","url":"https://…"}`(또는 `moonlet://`) · `{"type":"copy","text":"…"}` ·
   `{"type":"navigate","route":"griffin/<번호>"}`(또는 `tf/<티켓 번호>`) · `{"type":"sheet","title":"…","body":[노드…]}`.
-- 블록을 넣기 전에 `mcp__moonlet_ui__check_ui` 도구에 블록 JSON을 넣어 검사하고, 오류가 나오면 알려 준 경로·고칠 값대로 고쳐서 넣습니다.
-- 블록 앞뒤에 요점 한 줄을 글로 씁니다. 옛 앱에서는 블록이 글로만 보입니다. 답 하나에 블록은 5개까지입니다.
+- 가로 줄(`row`)에 나란히 둔 카드는 높이가 저절로 맞춰집니다.
+- 진행률은 `{"type":"row","align":"center","spacing":"sm","children":[{"type":"progress","value":0.8,"weight":1},{"type":"text","text":"80%","style":"label_medium","color":"text_muted"}]}`처럼 글을 옆에 붙입니다.
+- 블록을 넣기 전에 `mcp__moonlet_ui__check_ui` 도구에 블록 JSON(`block`)을 넣어 검사하고, 오류가 나오면 알려 준 경로·고칠 값대로 고쳐서 넣습니다.
+  답을 다 쓴 뒤 `answer`에 답 전체를 넣어 한 번 검사하면 블록 개수까지 봅니다.
+- 블록 앞뒤에 요점 한 줄을 글로 씁니다. 옛 앱에서는 블록이 글로만 보입니다. 답 하나에 블록은 5개까지입니다(넘친 블록은 원문으로 보입니다).
