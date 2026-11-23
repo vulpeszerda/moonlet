@@ -1831,10 +1831,6 @@ def _chain_part(ctx: UiContext, node: tf.Node, t: dict, names: dict[str, str], w
     def who_of(x: dict) -> str:
         return _who(names, x.get("to", ""))
 
-    def relation(i: int):
-        more = len(branches[i])
-        return text("↓ 이걸 기다려요" + (f" · 외 {more}건" if more else ""), style="label_small", color="text_muted")
-
     def head_line(x: dict, here: bool):
         pill = _pill("내 답 기다림", "human") if x.get("to") in HUMAN_ADDRS else _status_pill(x.get("status") or "todo")
         return row(
@@ -1865,8 +1861,7 @@ def _chain_part(ctx: UiContext, node: tf.Node, t: dict, names: dict[str, str], w
                 content.append(line and text(line + (f" · {when}" if when else ""), style="body_small", color="on_surface_variant", max_lines=2))
                 content.append(stalled and text(stalled, style="body_small", color="status_blocked_text", max_lines=2))
             dot = _dot(tone) if is_last else _dot("idle")
-        if not is_last:
-            content.append(relation(i))
+        # 단계 사이 고정 글("↓ 이걸 기다려요 · 외 N건")은 늘 같아 뜻이 없어 뺐다(LEADER-1013) — 다른 갈래는 맨 아래 접힌 줄에
         rows.append(row(
             _rail(dot, is_last),
             column(*content, spacing="xs", weight=1, padding=["none", "none", "md", "none"]),
