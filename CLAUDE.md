@@ -337,6 +337,8 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   만들고(하루 = 한국 시간), `latest.md`(최근 7일 + 그 앞 7일 대비, 60줄 안, "눈여겨볼 것" 최대 5줄)를 다시 쓰고, 30일 지난 원본을 지운다.
   위치는 `releases_dir`의 부모 아래 `usage/`(운영 `~/srv/moonlet/data/usage/`, 설정 추가 없음). moonlet tf 모듈은 `latest.md`만 읽는다.
   손으로: `uv run python -m moonlet_server.usage_cli summary [--date 2026-10-30]`.
+  방문 수(`Period.visits`)는 서버 화면 열기(`screen`, detail 없음·`native`)와 앱 머문 시간(`screen_time`, 연 시각 = 떠난 시각 - 머문 시간)을 함께 모아
+  같은 사람·같은 화면 10분 안 다시 열기를 한 번으로 센다 — 옛 앱·새 앱, SDUI·네이티브 화면이 같은 방식이 된다. `screen` 중 재료 받기(detail `state`·`git`)는 방문이 아니다(DV-1597).
 - 시험: `tests/test_usage.py`(버퍼는 `app.state.usage.flush()`로 바로 비운다) · `tests/test_usage_rollup.py`(`run_once(day)`를 직접 부른다).
 
 ## 인앱 업데이트 (Android)

@@ -31,6 +31,7 @@ MAX_LINES = 60
 # "눈여겨볼 것" 규칙
 MAX_NOTABLE = 5
 REVISIT_MINUTES = 10  # 같은 사람이 같은 화면을 이 안에 다시 연 것(웹소켓 재연결·실시간 갱신)은 방문 한 번
+VISIT_DETAILS = {None, "native"}  # 서버 `screen` 줄 중 화면 열기인 것: SDUI 화면(None)·앱이 그리는 화면의 데이터(native). state·git은 재료 받기
 SLOW_P95_MS = 2000
 SLOW_MIN_SAMPLES = 5
 SHORT_STAY_MS = 5000
@@ -64,23 +65,35 @@ class Period:
     rows: list[UsageEvent]
     roles: dict[int, str]  # 사람 ID → 역할 키
 
+    def _opens(self) -> list[tuple[int | None, str, datetime]]:
+        """화면을 연 시각들 (사람, 화면, 시각). 서버 화면 열기(`screen`)와 앱이 떠날 때 남긴 머문 시간(`screen_time`, 연 시각 = 떠난 시각 - 머문 시간)을
+        함께 쓴다 — 옛 앱(서버 화면)·새 앱(앱이 그림) 어느 쪽이 연 주든 같은 방식이 되게(DV-1597). 서버 `screen` 줄 중 데이터만 받는 것
+        (detail `state`·`git` — 새 대화 화면 재료를 미리·따로 받는 것, 사람이 화면을 열지 않아도 남는다)은 방문이 아니라 뺀다."""
+        out = []
+        for r in self.rows:
+            if not r.target:
+                continue
+            if r.name == "screen" and (r.status or 0) < 400 and r.detail in VISIT_DETAILS:
+                out.append((r.user_id, r.target, r.at))
+            elif r.name == "screen_time":
+                out.append((r.user_id, r.target, r.at - timedelta(milliseconds=r.ms or 0)))
+        return out
+
     def visits(self) -> Counter:
-        """화면별 방문 수. 서버 `screen` 줄을 10분 안 다시 열기를 빼고 세고, 서버 화면이 아닌 것(네이티브)은 `screen_time`으로 센다."""
-        server: Counter = Counter()
+        """화면별 방문 수. 같은 사람이 같은 화면을 10분 안에 다시 연 것(서버 기록과 앱 기록이 한 번 열기에 둘 다 남는 것 포함)은 한 번으로 센다."""
+        out: Counter = Counter()
         last: dict[tuple, datetime] = {}
-        for r in sorted((r for r in self.rows if r.name == "screen" and (r.status or 0) < 400), key=lambda r: r.at):
-            key = (r.user_id, r.target)
-            if key not in last or r.at - last[key] > timedelta(minutes=REVISIT_MINUTES):
-                server[r.target] += 1
-            last[key] = r.at
-        native = Counter(r.target for r in self.rows if r.name == "screen_time" and r.target and r.target not in server)
-        return server + native
+        for user, target, at in sorted(self._opens(), key=lambda o: o[2]):
+            key = (user, target)
+            if key not in last or at - last[key] > timedelta(minutes=REVISIT_MINUTES):
+                out[target] += 1
+            last[key] = at
+        return out
 
     def screen_people(self) -> dict[str, int]:
         people: dict[str, set] = defaultdict(set)
-        for r in self.rows:
-            if r.name in ("screen", "screen_time") and r.target:
-                people[r.target].add(r.user_id)
+        for user, target, _ in self._opens():
+            people[target].add(user)
         return {k: len(v) for k, v in people.items()}
 
     def stays(self) -> dict[str, list[int]]:
