@@ -153,9 +153,13 @@ flowchart LR
 | 칸 | 그리핀 | tf_module | nova |
 |---|---|---|---|
 | 맥락 층(공통 → 집주인 공통 → 프로필 → 사용자) | `common.md` → `<worker>/common.md` → `worker/context.md` → 사용자 `context.md` | `common.md` → `<worker>/common.md` → 하네스 프롬프트 | `common.md` → `<worker>/common.md` → 하네스 프롬프트(팩) + tf 도구를 실었으면 `tf_rules.md` |
-| `mcp` · `user_mcp` | `moonlet`·`moonlet_tf` · 사용자 MCP·레포 `.mcp.json`도 | 없음 | `moonlet_nova`·`moonlet_tf`·`moonlet_news`(각각 그 도구를 실었을 때만) |
+| `mcp` · `user_mcp` | `moonlet`·`moonlet_tf`·`moonlet_ui` · 사용자 MCP·레포 `.mcp.json`도 | `moonlet_ui` | `moonlet_nova`·`moonlet_tf`·`moonlet_news`(각각 그 도구를 실었을 때만) · `moonlet_ui` |
 | `skills` | 엔진 그리핀 스킬 + 사용자 skills·plugins | 없음 | 없음 |
-| `tools` · `tool_limit` | `ask_choice`·tf 다섯 미리 허락 · 한도 없음(승인 카드·훅) | 하네스 · `Read`·`Glob`·`Grep` | 하네스 · 읽기 셋 + 노바 읽기 도구 (+ `NOVA_TF_TARGETS` 대상만 tf 다섯, `NOVA_NEWS_TARGETS`(`news`)만 구성 쓰기 — `limit(scope, target)`) |
+| `tools` · `tool_limit` | `ask_choice`·tf 다섯·`check_ui` 미리 허락 · 한도 없음(승인 카드·훅) | 하네스 + `check_ui` · `Read`·`Glob`·`Grep` | 하네스 + `check_ui` · 읽기 셋 + 노바 읽기 도구 (+ `NOVA_TF_TARGETS` 대상만 tf 다섯, `NOVA_NEWS_TARGETS`(`news`)만 구성 쓰기 — `limit(scope, target)`) |
+
+답 꾸미기 검사 `mcp__moonlet_ui__check_ui`(`ccengine/ui_mcp.py`, LEADER-1014)는 ```` ```moonlet-ui ```` 블록을 앱에 그릴 때와 같은 함수(`ui/chat_ui.check`)로 미리 검사한다.
+읽기만 하고 창구 env를 받지 않는다. 하네스 소속은 서버가 보내지 않아도 엔진이 `with_harness`에서 더한다(서버·엔진 재시작 순서와 상관없이 하네스 검사가 거절하지 않게).
+안내는 공통 맥락 층 `common.md` "## 답 꾸미기"(모든 소속).
 | `permission` | `acceptEdits` | `dontAsk` | `dontAsk` |
 | `backends` · 모델·노력 · `switchable` | 엔진 모든 백엔드 · CLI 기본 · 바꿈 | claude · 하네스 모델 · 안 바꿈 | claude·codex·grok·kimi·opencode(아래 표, #733) · 세션에 고른 값(없으면 claude는 하네스 기본 `claude-sonnet-5`, 다른 백엔드는 CLI 기본) · 바꿈(LEADER-934) |
 | `isolated` · `env` | 아님 · 엔진 창구 7개 | 격리(MOONLET_CC_*·TF_* 뺌) · 없음 | 격리 · 창구 도구(tf·구성 쓰기)를 실은 턴만 `MCP_ENV` 넷 |

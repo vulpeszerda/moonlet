@@ -242,11 +242,14 @@ def test_engine_gives_nova_only_its_read_mcp(eng, tmp_path):  # noqa: F811
     eng.wait_idle(sid)
     [call] = fake_calls(tmp_path)
     argv = call["argv"]
-    # 내장 도구는 하나도 없고(파일·명령 없음), 허용 도구는 노바 읽기 도구뿐 · MCP는 moonlet_nova 하나(--strict-mcp-config)
-    assert argv[argv.index("--tools") + 1] == "" and argv[argv.index("--allowedTools") + 1] == ",".join(NOVA_TOOLS)
-    assert "--strict-mcp-config" in argv and argv.count("--mcp-config") == 1
+    # 내장 도구는 하나도 없고(파일·명령 없음), 허용 도구는 노바 읽기 도구 + 답 꾸미기 검사(읽기만, LEADER-1014)
+    # MCP는 moonlet_nova와 moonlet_ui 둘(--strict-mcp-config)
+    ui = "mcp__moonlet_ui__check_ui"
+    assert argv[argv.index("--tools") + 1] == "" and argv[argv.index("--allowedTools") + 1] == ",".join((*NOVA_TOOLS, ui))
+    assert "--strict-mcp-config" in argv and argv.count("--mcp-config") == 2
     conf = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text())["mcpServers"]
     assert list(conf) == ["moonlet_nova"] and conf["moonlet_nova"]["env"]["MOONLET_NOVA_DB"].endswith("engine.db")
+    assert list(json.loads(Path([argv[i + 1] for i, a in enumerate(argv) if a == "--mcp-config"][1]).read_text())["mcpServers"]) == ["moonlet_ui"]
     assert argv[argv.index("--permission-mode") + 1] == "dontAsk" and "--permission-prompt-tool" not in argv
     assert not [k for k in call["env"] if k.startswith(("MOONLET_CC_", "TF_"))]
     assert sid not in [s["id"] for s in eng.get("/v1/sessions")]  # 그리핀 목록에 없다

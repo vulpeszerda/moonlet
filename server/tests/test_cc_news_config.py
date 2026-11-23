@@ -56,16 +56,16 @@ def test_news_turn_argv_adds_news_server_keeps_isolation(cfg, tmp_path):  # noqa
     home.mkdir()
     h = e._check_harness(_h(home, NEWS_PACK), "nova", "news")
     argv = e._read_argv({"claude_name": "moonlet-9", "scope": "nova", "model": None, "effort": None}, h, False)
-    assert _all(argv, "--mcp-config") == [str(e.tf_mcp_file), str(e.news_mcp_file)]
+    assert _all(argv, "--mcp-config") == [str(e.tf_mcp_file), str(e.news_mcp_file), str(e.ui_mcp_file)]
     for flag in ("--strict-mcp-config", "--restricted", "--disable-slash-commands"):
         assert flag in argv
     assert _all(argv, "--tools") == [""] and _all(argv, "--permission-mode") == ["dontAsk"]
-    assert _all(argv, "--allowedTools") == [",".join(NEWS_PACK)]
+    assert _all(argv, "--allowedTools") == [",".join(NEWS_PACK + profile.UI_TOOLS)]
     p = profile.of("nova").with_harness(h, {})
     assert p.env == runner.MCP_ENV  # 창구 env를 받는다(훅 API에 닿아야 한다)
-    # 도구 없는 기사 토론 하네스 꼴(읽기만)은 창구 env·서버를 받지 않는다
+    # 도구 없는 기사 토론 하네스 꼴(읽기만)은 창구 env·창구 서버를 받지 않는다(답 꾸미기 검사만 — 읽기만, LEADER-1014)
     read = profile.of("nova").with_harness(e._check_harness(_h(home, ("Read",)), "nova", "news.article:1:u1"), {})
-    assert (read.env, read.servers()) == ((), ())
+    assert (read.env, read.servers()) == ((), ("moonlet_ui",))
     servers = e.engine_servers(("moonlet_news",))
     assert servers["moonlet_news"]["args"] == ["-m", "moonlet_server.ccengine.news_mcp"]
 

@@ -19,6 +19,7 @@ from test_ccengine import EngineRunner, cfg, eng, fake_calls, repo  # noqa: F401
 from test_ccengine import _bare_engine
 
 NOVA_TF = ("Read", *runner.NOVA_TOOLS, *runner.TF_TOOLS)
+UI = profile.UI_TOOLS  # 답 꾸미기 검사 — 엔진이 모든 하네스 턴에 더한다(LEADER-1014)
 
 
 def _h(home, tools, model="claude-sonnet-5"):
@@ -52,12 +53,12 @@ def test_nova_tf_turn_argv_keeps_isolation_and_adds_tf_server(cfg, tmp_path):  #
     h = e._check_harness(_h(home, NOVA_TF), "nova", "admin.cc")
     s = {"claude_name": "moonlet-9", "scope": "nova", "model": "opus", "effort": "high"}
     argv = e._read_argv(s, h, False)
-    assert _all(argv, "--mcp-config") == [str(e.nova_mcp_file), str(e.tf_mcp_file)]
+    assert _all(argv, "--mcp-config") == [str(e.nova_mcp_file), str(e.tf_mcp_file), str(e.ui_mcp_file)]
     for flag in ("--strict-mcp-config", "--restricted", "--disable-slash-commands"):
         assert flag in argv
     assert _all(argv, "--setting-sources") == [""] and _all(argv, "--permission-mode") == ["dontAsk"]
     assert _all(argv, "--tools") == ["Read"]  # 보이는 CLI 도구는 읽기만 — 셸·쓰기는 실행 전에 없다
-    assert _all(argv, "--allowedTools") == [",".join(NOVA_TF)]
+    assert _all(argv, "--allowedTools") == [",".join(NOVA_TF + UI)]
     assert (_all(argv, "--model"), _all(argv, "--effort")) == (["opus"], ["high"])  # 세션에 고른 값
     ctx = argv[argv.index("--append-system-prompt") + 1]
     assert "너는 노바다." in ctx and "owner_said" in ctx and 'instance="tftf"' in ctx  # tf 규칙 층
@@ -67,7 +68,7 @@ def test_nova_tf_turn_argv_keeps_isolation_and_adds_tf_server(cfg, tmp_path):  #
     assert (_all(plain, "--model"), _all(plain, "--effort")) == (["claude-sonnet-5"], [])
     # tf 도구를 안 실은 노바 턴은 전과 같다(tf 서버·규칙 없음)
     read = e._read_argv(s, e._check_harness(_h(home, ("Read", *runner.NOVA_TOOLS)), "nova", "admin.cc"), False)
-    assert _all(read, "--mcp-config") == [str(e.nova_mcp_file)]
+    assert _all(read, "--mcp-config") == [str(e.nova_mcp_file), str(e.ui_mcp_file)]
     assert "owner_said" not in read[read.index("--append-system-prompt") + 1]
 
 
@@ -120,7 +121,7 @@ def test_nova_model_survives_next_message_and_tf_module_cannot_switch(eng, tmp_p
 
 def test_nova_without_tools_opens_and_loads_no_tool(eng, tmp_path):  # noqa: F811
     """도구 없는 노바 팩(브리핑 `news`·`news.article`, AR-52 4절)은 `tools: []`로 온다 — 대화가 열리고(#772 전엔 bad_harness 400),
-    CLI에는 내장 도구·MCP 서버·허용 도구가 하나도 실리지 않는다(`--tools ""` = 내장 도구 모두 끔). 한도 밖 도구는 여전히 거절."""
+    CLI에는 내장 도구가 하나도 실리지 않는다(`--tools ""` = 내장 도구 모두 끔). MCP는 엔진이 더하는 답 꾸미기 검사(읽기만)뿐. 한도 밖 도구는 여전히 거절."""
     home = tmp_path / "home"
     home.mkdir()
     for target in ("news", "news.article"):
@@ -129,7 +130,7 @@ def test_nova_without_tools_opens_and_loads_no_tool(eng, tmp_path):  # noqa: F81
         assert eng.session(sid)["session"]["status"] != "closed"
         argv = fake_calls(tmp_path)[-1]["argv"]
         assert _all(argv, "--tools") == [""], target
-        assert _all(argv, "--mcp-config") == [] and "--allowedTools" not in argv, target
+        assert _all(argv, "--mcp-config") == [str(eng.cfg.data_dir / "ui_mcp.json")] and _all(argv, "--allowedTools") == list(UI), target
         assert "--restricted" in argv and "--strict-mcp-config" in argv and _all(argv, "--permission-mode") == ["dontAsk"]
     r = eng.http.post("/v1/sessions", json={"text": "x", "scope": "nova", "target": "news", "harness": _h(home, ("Bash",))})
     assert r.status_code == 400 and "bad_harness" in r.text
