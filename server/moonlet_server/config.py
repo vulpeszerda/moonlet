@@ -89,6 +89,8 @@ class Settings(BaseSettings):
     # 서버 예외를 보낼 Sentry DSN(crash_report.py, LEADER-900). 비어 있으면 Sentry를 켜지 않는다. 레포에 쓰지 않는다.
     sentry_dsn: str = ""
     sentry_environment: str = "production"
+    # 부동산계산기 API(calcapi.fran.kr) 키(realcalc.py, LEADER-1031). 비밀 저장소 MOONLET_REALCALC_API_KEY가 채운다. 비면 계산을 부르지 않는다.
+    realcalc_api_key: str = ""
 
     @property
     def vpn_dns_list(self) -> list[str]:
