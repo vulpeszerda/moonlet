@@ -10,6 +10,7 @@
 #                !type:<글> = 포커스된 칸에 치기 · !copyall = 칸 글 전체 복사 · !clear = 칸 비우기 · !wait:<n> = n초 기다리기
 #                !rec:<n> = 그 자리부터 n초 화면 녹화 → <이름>.mp4(애니메이션 확인, LEADER-681)
 #                !xy:<x>:<y> = 그 좌표(1080×2400 화면 픽셀) 누르기 — 덤프에 안 잡히는 바텀시트 안 칩
+#                !swipe:<x1>:<y1>:<x2>:<y2>:<ms> = 그 좌표로 끌기(바텀시트 머리를 위·아래로, DV-1566)
 #                !hold:<n> = 첫 입력칸 줄의 화면 폭 n% 자리를 길게 누르기(붙여넣기 메뉴, DV-614)
 #     --ime      다 누른 뒤 화면의 첫 입력칸을 눌러 키보드를 열고 찍는다
 #     --dark     다크 모드로 찍는다
@@ -91,6 +92,7 @@ wait_xy() {  # 나타날 때까지 최대 $2초
     echo "화면에서 '$1'을(를) 못 찾음" >&2
     a exec-out screencap -p > "$OUT/_not-found.png" || true
     a exec-out uiautomator dump /dev/tty > "$OUT/_not-found.xml" 2>/dev/null || true  # 화면 요소 글을 보고 누를 글자를 고친다
+    a exec-out logcat -d -b main,system,crash,events > "$OUT/_crash.txt" 2>/dev/null || true  # 앱이 튕기거나 꺼져 홈으로 갔으면 그 원인 — 장면 시작부터(DV-1566)
     return 1
 }
 tap() { local xy; xy="$(wait_xy "$1" "${2:-30}")"; a shell input tap $xy; }
@@ -131,6 +133,8 @@ a shell settings put global window_animation_scale "$SCALE"
 a shell settings put global transition_animation_scale "$SCALE"
 a shell settings put global animator_duration_scale "$SCALE"
 a shell cmd uimode night "$([ "$DARK" = 1 ] && echo yes || echo no)" >/dev/null
+# 부팅 1~2분 뒤 Play 스토어가 WebView를 자동 업데이트하며 WebView를 쓰는 앱(기사 화면)을 강제 종료한다 — 찍는 동안 끈다(-read-only라 AVD에는 안 남음, DV-1566)
+a shell pm disable-user --user 0 com.android.vending >/dev/null 2>&1 || true
 
 echo "==> 4/5 설치·개발용 로그인($OWNER)"
 # AVD에 서명이 다른 배포본이 깔려 있을 수 있다 — -read-only라 지워도 AVD에는 남지 않는다
@@ -159,6 +163,7 @@ for spec in "$@"; do
     route="${rest%%@*}"
     taps=""
     [ "$rest" != "$route" ] && taps="${rest#*@}"
+    a logcat -c 2>/dev/null || true  # 못 찾을 때 남길 로그를 이 장면 것만으로(DV-1566)
     a shell am start -W -a android.intent.action.VIEW -d "\"moonlet://$route\"" "$PKG" >/dev/null
     sleep 3
     if [ -n "$taps" ]; then
@@ -169,6 +174,7 @@ for spec in "$@"; do
                 '!up') a shell input swipe 540 800 540 2000 250; sleep 2 ;;  # 손가락을 아래로 = 위의 옛 내용으로(AR-41 이어 받기 확인)
                 '!down') a shell input swipe 540 2000 540 800 250; sleep 2 ;;  # 손가락을 위로 = 아래 내용으로(긴 폼 아래 칩 누르기, LEADER-701)
                 '!xy:'*) t="${t#!xy:}"; a shell input tap "${t%%:*}" "${t#*:}"; sleep 2 ;;  # 좌표 누르기 — 바텀시트는 따로 뜬 창이라 uiautomator 덤프에 안 잡힌다(DV-757)
+                '!swipe:'*) IFS=':' read -r -a sw <<< "${t#!swipe:}"; a shell input swipe "${sw[@]}"; sleep 2 ;;  # x1:y1:x2:y2:ms 끌기(바텀시트 머리 끌기, DV-1566)
                 '!shot:'*) a exec-out screencap -p > "$OUT/$name-${t#!shot:}.png"; echo "$OUT/$name-${t#!shot:}.png" ;;
                 '!type:'*) a shell input text "${t#!type:}"; sleep 1 ;;  # 포커스된 칸에 글 치기(ASCII)
                 '!wait:'*) sleep "${t#!wait:}" ;;  # n초 기다리기(답이 흘러 들어오는 중을 찍기, LEADER-643)

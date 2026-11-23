@@ -1,4 +1,5 @@
 """android-shot.sh가 띄우는 시험 서버: 개발용 로그인을 켜고, 그리핀 화면은 가짜 세션 엔진(server/tests/cc_fixtures.py)으로.
+브리핑은 server/tests/news_fixtures.py 회차, 기사 노바 대화는 가짜 엔진이 대상별로 기억한다(DV-1566).
 
   cd server && uv run python ../scripts/android-shot-server.py <작업 폴더> <포트> <집주인 이메일>
 
@@ -24,14 +25,20 @@ import json  # noqa: E402
 import time  # noqa: E402
 
 import uvicorn  # noqa: E402
+import cc_fixtures  # noqa: E402
 from cc_fixtures import TF_LINKS, FakeEngine  # noqa: E402
+from news_fixtures import fill_news  # noqa: E402
 from test_tf import BAND_BOARD  # noqa: E402
 from test_ui_snapshot import CHAIN_SHOWS, SHOW_CHAT, with_chains  # noqa: E402
 from ui_fixtures import FAKE_CLI, SHOW  # noqa: E402
 
 from moonlet_server import claude_quota, main  # noqa: E402
 from moonlet_server.cc import session_topic  # noqa: E402
+from moonlet_server.bootstrap import seed  # noqa: E402
 from moonlet_server.config import Settings  # noqa: E402
+from moonlet_server.db import Database  # noqa: E402
+from moonlet_server.models import User  # noqa: E402
+from moonlet_server.news.models import NewsIssue  # noqa: E402
 
 claude_quota.oauth_usage = lambda: None  # 이 맥의 진짜 Claude 로그인(키체인)을 읽지 않게
 
@@ -89,7 +96,61 @@ TOOL_STEPS = [(1 + 2 * i + (k == "tool_result"), k, {"id": f"c{i}", "name": "Bas
               for i in range(4) for k in ("tool", "tool_result")]
 
 
-main.EngineClient = lambda settings: ShotEngine()
+# 브리핑 기사 노바(DV-1566): 첫 질문으로 대화를 열면 엔진처럼 대상(news.article:<기사>:u<사람>)으로 목록에 남아, 같은 기사를 다시 열면
+# 서버가 그 대화를 이어 갈 번호로 준다. 답은 NOVA_STEP초마다 한 문단씩 흐르고, 다 오면 쉬는 대화(내 말·답·턴 끝)가 된다.
+NOVA_ANSWER = ["연준이 금리를 그대로 두면 국내 은행도 대출 금리를 서둘러 내리기 어려워요.",
+               "변동금리 대출이라면 다음 금리 조정 때 지금과 비슷한 이자가 나올 가능성이 커요.",
+               "다만 한은이 따로 움직일 수 있으니 1월 금통위 결과를 함께 보면 좋아요."]
+NOVA_STEP = 2.0
+
+
+class ShotNovaEngine(ShotEngine):
+    nova: dict = {}  # 세션 번호 → 연 질문(요청마다 새 엔진이라 클래스에 둔다)
+
+    def create_session(self, repo_id, text, files=None, **extra):
+        if extra.get("scope") != "nova":
+            return super().create_session(repo_id, text, files, **extra)
+        self._go("create_session", repo_id, text, files or [], extra)
+        cid = extra.get("cid")
+        if cid in self.commands:
+            return {**self.scoped_[-1], "again": True}
+        sid = 900 + len(self.nova)
+        now = time.time()
+        self.scoped_.append({**cc_fixtures.SESSIONS[0], "id": sid, "repo_id": 0, "title": text[:40], "status": "idle",
+                             "scope": "nova", "target": extra.get("target"), "backend": extra.get("backend") or "claude",
+                             "created_at": now, "updated_at": now})
+        self.nova[sid] = text
+        self.sent[sid] = (text, now)
+        if cid:
+            self.commands[cid] = sid
+        return self.scoped_[-1]
+
+    def _nova_done(self, sid):
+        return time.time() - self.sent[sid][1] >= len(NOVA_ANSWER) * NOVA_STEP
+
+    def events(self, sid, limit=30):
+        if sid not in self.nova:
+            return super().events(sid, limit)
+        text, at = self.sent[sid]
+        evs = [{"seq": 1, "session": sid, "turn": 1, "kind": "user", "at": at, "data": {"text": text}}]
+        if self._nova_done(sid):
+            evs += [{"seq": 2, "session": sid, "turn": 1, "kind": "text", "at": at + 6, "data": {"text": "\n\n".join(NOVA_ANSWER)}},
+                    {"seq": 3, "session": sid, "turn": 1, "kind": "turn_end", "at": at + 6,
+                     "data": {"status": "ok", "cost_usd": 0.01, "duration_ms": 6000, "num_turns": 1}}]
+        return evs[-limit:]
+
+    def session(self, sid):
+        if sid not in self.nova:
+            return super().session(sid)
+        out = FakeEngine.session(self, sid)
+        if self._nova_done(sid):
+            return out
+        n = int((time.time() - self.sent[sid][1]) / NOVA_STEP)
+        return {**out, "session": {**out["session"], "status": "running"},
+                "live": {"text": "\n\n".join(NOVA_ANSWER[:n]), "status": "생각하는 중…" if n == 0 else "답 쓰는 중", "todos": []}}
+
+
+main.EngineClient = lambda settings: ShotNovaEngine()
 # tf 노드는 서버 시험의 가짜 CLI(ui_fixtures.FAKE_CLI) 하나뿐 — 진짜 moonlet tf에 닿지 않는다.
 # 세션 8 대화에 tf 진행 버블(LEADER-590)이 뜨게 시험(test_progress_band_above_composer)과 같은 board·연결을 쓴다.
 # 티켓 상세 상태 카드 장면(LEADER-902: tf/moonlet.LEADER-849·850·852·853·851, UX-234)은 ui-snapshot과 같은 사슬 티켓을 더한다.
@@ -112,7 +173,20 @@ settings = Settings(
     database_url=f"sqlite:///{work / 'test.db'}", releases_dir=str(work / "releases"),
     tf_nodes_file=str(nodes), tf_watch=False, studio_tools="", studio_watch=False, cc_watch=False, release_repo="",
     cc_tf_node="tftf:/",
+    news_watch=False,  # 진짜 브리핑 회차(출처 가져오기·claude 호출)를 돌리지 않는다
 )
+# 브리핑 시험 데이터(DV-1566): 서버 시험·ui-snapshot과 같은 회차(news_fixtures). 새 DB라 첫 기사(해외, 연준) 번호는 1 —
+# 노바 시트 녹화는 moonlet://news/article?id=1. 그 기사에 추천 질문을 단다(칩을 누르면 시트가 반 높이로 열리고 질문이 간다).
+news_db = Database(settings.database_url)
+news_db.create_all()
+with news_db.open() as s:
+    seed(s, owner)
+    owner_id = s.query(User).filter(User.email == owner).one().id
+news = fill_news(news_db, owner_id)
+with news_db.open() as s:
+    s.get(NewsIssue, news["issues"][0]).questions = ["내 대출 금리엔 어떤 영향이 있어?", "환율은 어떻게 될까?"]
+    s.commit()
+print("브리핑 기사:", news["issues"][:3], flush=True)
 app = main.create_app(settings)
 
 
