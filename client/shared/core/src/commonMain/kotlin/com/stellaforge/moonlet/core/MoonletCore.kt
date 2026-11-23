@@ -31,6 +31,9 @@ import com.stellaforge.moonlet.core.realtime.RealtimeCredentials
 import com.stellaforge.moonlet.core.remote.RemoteControlAgent
 import com.stellaforge.moonlet.core.remote.RemoteControlHost
 import com.stellaforge.moonlet.core.remote.RemoteFilesHost
+import com.stellaforge.moonlet.core.screen.ScreenShare
+import com.stellaforge.moonlet.core.ui.UI_RENDERER_VERSION
+import kotlinx.serialization.json.JsonPrimitive
 import com.stellaforge.moonlet.core.remote.RemoteTransfers
 import com.stellaforge.moonlet.core.files.ApiTransfers
 import com.stellaforge.moonlet.core.files.FileTransfers
@@ -120,7 +123,7 @@ class MoonletCore(private val platform: PlatformServices) {
     val claude = ClaudeAuthRepository(api)
 
     val messages = MessageCenter(api, MessageDeduplicator(platform.dedupStore), device, session)
-    val realtime = RealtimeClient(
+    val realtime: RealtimeClient = RealtimeClient(
         baseUrl = { route.current },
         credentials = {
             platform.sessionStore.readToken()?.let { RealtimeCredentials(it, device.deviceId, platform.platform.wire) }
@@ -132,10 +135,25 @@ class MoonletCore(private val platform: PlatformServices) {
         // 그리핀 저장소는 화면(메인 스레드)이 읽고 고치므로 이벤트도 메인에서 얹는다(DV-928)
         onGriffin = { frame -> scope.launch(Dispatchers.Main) { griffinData.receive(frame) } },
         onRemoteCommand = { remote?.onFrame(it) },
+        onScreenRequest = { screen.onRequest(it) },
         // 다시 붙으면 그리핀 저장소도 다시 받는다 — 끊긴 동안 놓친 cc 이벤트를 메운다
-        onReady = { remote?.onConnected(); scope.launch(Dispatchers.Main) { griffinData.receive(null) } },
+        onReady = { remote?.onConnected(); screen.onConnected(); scope.launch(Dispatchers.Main) { griffinData.receive(null) } },
         beforeFirstConnect = route::awaitFirstProbe,
         onConnectFailed = route::fallback,
+    )
+    /**
+     * 그리핀 화면 보기(LEADER-1029): 보이는 화면을 서버에 알리고, 그리핀으로 넘어가기 직전·서버가 달라고 할 때 찍어 보낸다.
+     * 집주인 계정으로 로그인했을 때만 보낸다 — 가족 다른 사람 기기는 찍지도 보내지도 않는다(화면 틀도 집주인일 때만 찍는 법을 건넨다).
+     */
+    val screen: ScreenShare = ScreenShare(
+        sendText = { realtime.send(it) },
+        scope = scope,
+        enabled = { (session.state.value as? SessionState.SignedIn)?.me?.user?.isOwner == true },
+        base = mapOf(
+            "platform" to JsonPrimitive(platform.platform.wire),
+            "app_version" to JsonPrimitive(platform.appInstaller?.currentVersionCode?.toString().orEmpty()),
+            "ui_version" to JsonPrimitive(UI_RENDERER_VERSION),
+        ),
     )
     /** 원격 조종. 허용은 이 기기에서만 켠다(데스크톱 창 메뉴). 호스트가 없는 플랫폼은 null. */
     /** 파일 탐색기 데이터(앱 화면용, AR-51). 집주인만 서버가 받아 준다. */
@@ -304,6 +322,7 @@ class MoonletCore(private val platform: PlatformServices) {
     fun onForeground() {
         scope.launch { route.probe() }
         realtime.reconnectNow()
+        screen.onForeground()
         if (session.state.value is SessionState.SignedIn) {
             scope.launch { updates.check() }
             refreshBadges()

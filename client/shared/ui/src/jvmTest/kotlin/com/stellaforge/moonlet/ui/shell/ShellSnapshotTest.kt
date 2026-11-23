@@ -239,6 +239,53 @@ class ShellSnapshotTest {
      * 가짜 시스템 바를 넣은 판(LEADER-521, 화면 틀 변경 뒤 동작 점검 UP-195): 홈·할 일·TF·그리핀 대화를 상단 바 숨김 0·50·100%로,
      * 그리핀 대화는 키보드 열림도. 화면 틀(상단 바·탭 바·입력창)이 상태 표시줄·내비게이션 바와 어떻게 만나는지 본다.
      */
+    /**
+     * 그리핀 화면 보기(LEADER-1029): 실제 서버 화면으로 '할 일'(폰)·'tf 티켓 두 칸'(넓은 창)을 보다가 그리핀 대화로 넘어간다.
+     * grab-<이름>-sent.png = 앱이 서버에 보내는 직전 화면 사진(레이어에서 찍어 줄인 것), grab-<이름>-shown.png = 그때 화면에 보이는 그리핀.
+     */
+    @Test
+    fun drawScreenGrab() {
+        val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let(::File) ?: return
+        val owner = who(dir, "owner") ?: return
+        val out = File(dir, "png").apply { mkdirs() }
+        val pairs = listOf(
+            Shot("grab-todo", owner, Menu.CHECKLIST, screen(dir, "checklist")) to Shot("grab-cc", owner, Menu.GRIFFIN, screen(dir, "admin-cc-session")),
+            Shot("grab-wide-tf", owner, "tf", screen(dir, "tf"), wide = true, wideWidth = 1440, wideHeight = 900, detail = screen(dir, "tf-ticket")) to
+                Shot("grab-wide-cc", owner, Menu.GRIFFIN, screen(dir, "admin-cc"), wide = true, wideWidth = 1440, wideHeight = 900, detail = screen(dir, "admin-cc-session")),
+        )
+        for ((before, griffin) in pairs) {
+            var shot by mutableStateOf(before)
+            var grab: ScreenGrab? = null
+            var entered = 0
+            val width = if (before.wide) before.wideWidth else WIDTH
+            val height = if (before.wide) before.wideHeight else HEIGHT
+            val scene = ImageComposeScene(width * DENSITY, height * DENSITY, Density(DENSITY.toFloat())) {
+                val layer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+                val g = remember(layer) { ScreenGrab(layer, griffin = { shot.selected == Menu.GRIFFIN }, onEnterGriffin = { entered++ }) }
+                grab = g
+                Box(with(g) { Modifier.fillMaxSize().grab() }) {
+                    MoonletTheme(ThemeMode.LIGHT, 1f) {
+                        androidx.compose.runtime.key(shot.name) { if (shot.wide) Wide(shot) else WithBars(shot) { Phone(shot) } }
+                    }
+                }
+            }
+            try {
+                var frame = 0L
+                repeat(SETTLE_FRAMES) { scene.render(frame++ * FRAME_NANOS) }
+                shot = griffin
+                var shown = scene.render(frame++ * FRAME_NANOS)
+                repeat(SETTLE_FRAMES) { shown = scene.render(frame++ * FRAME_NANOS) }
+                check(entered == 1) { "그리핀으로 넘어가는 프레임을 못 알아챔($entered)" }
+                val sent = checkNotNull(runBlocking { grab!!.capture() }) { "못 찍음" }
+                File(out, "${before.name}-sent.png").writeBytes(sent.png)
+                File(out, "${before.name}-shown.png").writeBytes(png(shown))
+                println("${before.name}: 보낸 사진 ${sent.w}x${sent.h} ${sent.png.size}바이트")
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     private fun edgeShots(dir: File, owner: Who): List<Shot> {
         val shots = mutableListOf<Shot>()
         for ((name, menu, json) in listOf(

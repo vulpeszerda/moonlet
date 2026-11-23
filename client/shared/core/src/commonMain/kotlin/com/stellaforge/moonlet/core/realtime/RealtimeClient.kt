@@ -57,6 +57,8 @@ class RealtimeClient(
     private val onGriffin: (JsonObject) -> Unit = {},
     /** 원격 조종 rc·rc_off 프레임(core/remote). 받기 루프를 막지 않게 바로 돌아와야 한다. */
     private val onRemoteCommand: (JsonObject) -> Unit = {},
+    /** 그리핀 화면 보기 찍기 요청 screen_req(core/screen, LEADER-1029). 받기 루프를 막지 않게 바로 돌아와야 한다. */
+    private val onScreenRequest: (JsonObject) -> Unit = {},
     /** ready를 받을 때마다(연결마다). */
     private val onReady: () -> Unit = {},
     /** 처음 붙기 전에 한 번 기다릴 것(주소 고르기의 첫 확인). */
@@ -205,6 +207,7 @@ class RealtimeClient(
                         }
                         "cc" -> onGriffin(obj)
                         "rc", "rc_off" -> onRemoteCommand(obj)
+                        "screen_req" -> onScreenRequest(obj)
                     }
                 }
             } finally {

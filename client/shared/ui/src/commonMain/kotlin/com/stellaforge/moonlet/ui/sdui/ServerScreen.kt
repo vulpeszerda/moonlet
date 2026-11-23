@@ -362,6 +362,12 @@ internal class MenuStacks(restored: Map<String, List<Pair<String, Map<String, St
 
     fun take(key: String): List<Pair<String, Map<String, String>>> = pending.remove(key).orEmpty()
 
+    /** 메뉴마다 쌓인 화면(아래 → 위). 그리핀 화면 보기가 화면 정보로 보낸다(LEADER-1029). 상태로 읽혀 쌓이면 다시 센다. */
+    fun entries(): Map<String, List<UiEntry>> = stacks.mapValues { it.value.stack.toList() }
+
+    /** [key] 메뉴의 맨 위 화면. */
+    fun top(key: String): UiEntry? = stacks[key]?.stack?.lastOrNull()
+
     fun toRoot(key: String) {
         stacks[key]?.toRoot()
     }
