@@ -70,17 +70,35 @@ def _scoped(ctx: UiContext) -> bool:
 
 
 def _context(body: ScreenRequest, user, session, request: Request, version: int) -> UiContext:
-    feature = SDUI_FEATURES.get(body.route.split("/", 1)[0])
+    platform, code, _ = parse_client_header(request.headers.get("X-Moonlet-Client"))
+    release = request.headers.get("X-Moonlet-Release")
+    return _new_context(body.route, dict(body.params), user, session, request.app, version, platform, code,
+                        release if release in PLATFORMS else None)
+
+
+def _new_context(route: str, params: dict[str, str], user, session, app, version: int,
+                 platform: str | None = None, code: int | None = None, release: str | None = None) -> UiContext:
+    feature = SDUI_FEATURES.get(route.split("/", 1)[0])
     if feature is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "없는 화면입니다")
     if feature.key not in granted_keys(user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "권한이 없습니다")
-    platform, code, _ = parse_client_header(request.headers.get("X-Moonlet-Client"))
-    release = request.headers.get("X-Moonlet-Release")
     return UiContext(
-        user=user, session=session, route=body.route, params=dict(body.params), client_version=version, app=request.app,
-        device_platform=platform, device_version_code=code, release_platform=release if release in PLATFORMS else None,
+        user=user, session=session, route=route, params=params, client_version=version, app=app,
+        device_platform=platform, device_version_code=code, release_platform=release,
     )
+
+
+def render_for(app, user, session, route: str, params: dict[str, str], version: int, platform: str | None = None) -> dict[str, Any]:
+    """그리핀 화면 보기(screen.py, LEADER-1029): 앱이 보고한 route·params의 화면을 그 사람 권한으로 다시 만든다.
+    앱이 받은 것과 같은 꼴(낮추기까지, 지문·same 없이 통째). 알림 지우기·이용 기록은 하지 않는다 — 사람이 연 것이 아니다."""
+    body = ScreenRequest(route=route, params=params)
+    body.route, body.params = links.resolve(chat_routes.incoming(body.route), body.params, app.state.settings.cc_tf_node)
+    ctx = _new_context(body.route, dict(body.params), user, session, app, version, platform)
+    out = _render(ctx)
+    if _scoped(ctx):
+        out = chat_routes.retarget(out, version)
+    return downgrade(out, version)
 
 
 def _placeholder(ctx: UiContext) -> dict:

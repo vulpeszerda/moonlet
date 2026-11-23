@@ -9,6 +9,7 @@
   notify <내용> [--title 제목]                           집주인 앱에 알림(moonlet-notify)
   sessions list · sessions read <세션 번호> [--limit N | --answer M]   다른 세션 읽기(moonlet-sessions)
   rename <제목>                                         이 세션 제목 바꾸기(moonlet-rename)
+  screen [-d 기기] [--live | --last] · screen devices   집주인 앱 화면 사진 + 화면 정보(moonlet-screen)
 """
 
 import argparse
@@ -74,6 +75,12 @@ def main(argv: list[str]) -> int:
     nt = sub.add_parser("notify")
     nt.add_argument("text")
     nt.add_argument("--title", default="")
+    sn = sub.add_parser("screen")
+    sn.add_argument("what", nargs="?", choices=["devices"], help="devices: 화면을 볼 수 있는 기기 목록")
+    sn.add_argument("-d", "--device", default="", help="기기 id·앞 4자 이상·호스트 이름·플랫폼(android 등). 비우면 가장 최근에 쓴 기기")
+    when = sn.add_mutually_exclusive_group()
+    when.add_argument("--live", action="store_const", const="live", dest="mode", help="지금 화면을 찍는다")
+    when.add_argument("--last", action="store_const", const="last", dest="mode", help="그리핀으로 넘어오기 직전에 보관한 화면")
     args = p.parse_args(argv)
 
     if args.cmd == "send-file":
@@ -92,6 +99,8 @@ def main(argv: list[str]) -> int:
         out = post("/v1/hook/notify", {"text": args.text, "title": args.title})
     elif args.cmd == "rename":
         out = post("/v1/hook/rename", {"title": args.title})
+    elif args.cmd == "screen":
+        out = post("/v1/hook/screen", {"op": args.what or "get", "device": args.device, "mode": args.mode or "auto"})
     else:
         out = post("/v1/hook/sessions", {"op": args.op, "id": getattr(args, "id", None), "limit": getattr(args, "limit", 20),
                                          "answer": getattr(args, "answer", None)})
