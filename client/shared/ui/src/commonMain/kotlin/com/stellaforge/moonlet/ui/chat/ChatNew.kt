@@ -882,7 +882,8 @@ internal fun ChatNewScreen(
                         { MoonletButton(need.label, { perform(a) }) }
                     })
                 }
-                else -> NewBody(d, state, listState, onOpenLink, perform, { repoSheet = true }) { sheet = it }
+                // 끼워 넣은 화면(노바 시트)은 키보드를 먼저 띄우지 않는다 — 띄우면 시트가 반 높이를 건너뛰고 전체로 간다(UX-273 1절, DV-1566)
+                else -> NewBody(d, state, listState, onOpenLink, perform, { repoSheet = true }, autofocus = header == null) { sheet = it }
             }
         }
         sheet?.let { s -> ChatSheetHost(s, d?.title.orEmpty(), d?.menu.orEmpty(),{ n, a -> state.call(n, a) }, { sheet = it }, perform) }
@@ -914,6 +915,7 @@ private fun NewBody(
     open: (String) -> Unit,
     perform: (ChatDo) -> Unit,
     openRepos: () -> Unit,
+    autofocus: Boolean,
     openSheet: (ChatSheet) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -940,7 +942,7 @@ private fun NewBody(
                     .onSizeChanged { size -> spot?.composerHeight = with(density) { size.height.toDp() } }
                     .padding(bottom = composerBottom(barInset)),
             ) {
-                NewComposer(d, state, open, perform, openSheet)
+                NewComposer(d, state, open, perform, openSheet, autofocus)
             }
         },
     ) { composerHeight -> Box(Modifier.fillMaxSize()) {
@@ -1019,7 +1021,7 @@ internal fun ModelLineCard(m: ModelLine, perform: (ChatDo) -> Unit) {
 
 /** 맨 아래 입력창 — 대화 화면과 같은 부품([ChatComposer]): 칩은 모델·브랜치 바텀시트, [+]는 사진·파일 타일 + 예약으로. */
 @Composable
-private fun NewComposer(d: ChatNew, state: ChatNewState, open: (String) -> Unit, perform: (ChatDo) -> Unit, openSheet: (ChatSheet) -> Unit) {
+private fun NewComposer(d: ChatNew, state: ChatNewState, open: (String) -> Unit, perform: (ChatDo) -> Unit, openSheet: (ChatSheet) -> Unit, autofocus: Boolean) {
     val spec = d.composer
     val attach = spec.attach
     val tiles = attach?.let { a -> rememberPlusTiles(a.max) { picked -> state.attach(picked, a.max, a.chunk) } }
@@ -1053,8 +1055,8 @@ private fun NewComposer(d: ChatNew, state: ChatNewState, open: (String) -> Unit,
         onStop = null,
         onOpenLink = open,
         modifier = Modifier.testTag("griffin-composer").onFocusChanged { state.focused = it.hasFocus },
-        // 첫 지시를 쓰러 오는 화면이라 바로 키보드를(AR-40, SDUI와 같다)
-        autofocus = true,
+        // 첫 지시를 쓰러 오는 화면이라 바로 키보드를(AR-40, SDUI와 같다). 노바 시트 안은 빼고
+        autofocus = autofocus,
         // 대화 화면 입력창 아래 단축키 안내 줄만큼 빈 줄 — 세션이 열려 안내가 생겨도 입력창이 제자리다(LEADER-741)
         footer = if (enterSends) "" else null,
     )

@@ -92,6 +92,7 @@ wait_xy() {  # 나타날 때까지 최대 $2초
     echo "화면에서 '$1'을(를) 못 찾음" >&2
     a exec-out screencap -p > "$OUT/_not-found.png" || true
     a exec-out uiautomator dump /dev/tty > "$OUT/_not-found.xml" 2>/dev/null || true  # 화면 요소 글을 보고 누를 글자를 고친다
+    a exec-out logcat -d -b main,system,crash,events > "$OUT/_crash.txt" 2>/dev/null || true  # 앱이 튕기거나 꺼져 홈으로 갔으면 그 원인 — 장면 시작부터(DV-1566)
     return 1
 }
 tap() { local xy; xy="$(wait_xy "$1" "${2:-30}")"; a shell input tap $xy; }
@@ -132,6 +133,8 @@ a shell settings put global window_animation_scale "$SCALE"
 a shell settings put global transition_animation_scale "$SCALE"
 a shell settings put global animator_duration_scale "$SCALE"
 a shell cmd uimode night "$([ "$DARK" = 1 ] && echo yes || echo no)" >/dev/null
+# 부팅 1~2분 뒤 Play 스토어가 WebView를 자동 업데이트하며 WebView를 쓰는 앱(기사 화면)을 강제 종료한다 — 찍는 동안 끈다(-read-only라 AVD에는 안 남음, DV-1566)
+a shell pm disable-user --user 0 com.android.vending >/dev/null 2>&1 || true
 
 echo "==> 4/5 설치·개발용 로그인($OWNER)"
 # AVD에 서명이 다른 배포본이 깔려 있을 수 있다 — -read-only라 지워도 AVD에는 남지 않는다
@@ -160,6 +163,7 @@ for spec in "$@"; do
     route="${rest%%@*}"
     taps=""
     [ "$rest" != "$route" ] && taps="${rest#*@}"
+    a logcat -c 2>/dev/null || true  # 못 찾을 때 남길 로그를 이 장면 것만으로(DV-1566)
     a shell am start -W -a android.intent.action.VIEW -d "\"moonlet://$route\"" "$PKG" >/dev/null
     sleep 3
     if [ -n "$taps" ]; then
