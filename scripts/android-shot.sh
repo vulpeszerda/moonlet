@@ -10,6 +10,7 @@
 #                !type:<글> = 포커스된 칸에 치기 · !copyall = 칸 글 전체 복사 · !clear = 칸 비우기 · !wait:<n> = n초 기다리기
 #                !rec:<n> = 그 자리부터 n초 화면 녹화 → <이름>.mp4(애니메이션 확인, LEADER-681)
 #                !xy:<x>:<y> = 그 좌표(1080×2400 화면 픽셀) 누르기 — 덤프에 안 잡히는 바텀시트 안 칩
+#                !swipe:<x1>:<y1>:<x2>:<y2>:<ms> = 그 좌표로 끌기(바텀시트 머리를 위·아래로, DV-1566)
 #                !hold:<n> = 첫 입력칸 줄의 화면 폭 n% 자리를 길게 누르기(붙여넣기 메뉴, DV-614)
 #     --ime      다 누른 뒤 화면의 첫 입력칸을 눌러 키보드를 열고 찍는다
 #     --dark     다크 모드로 찍는다
@@ -168,7 +169,8 @@ for spec in "$@"; do
                 '!back') a shell input keyevent KEYCODE_BACK; sleep 2 ;;
                 '!up') a shell input swipe 540 800 540 2000 250; sleep 2 ;;  # 손가락을 아래로 = 위의 옛 내용으로(AR-41 이어 받기 확인)
                 '!down') a shell input swipe 540 2000 540 800 250; sleep 2 ;;  # 손가락을 위로 = 아래 내용으로(긴 폼 아래 칩 누르기, LEADER-701)
-                '!xy:'*) t="${t#!xy:}"; a shell input tap "${t%%:*}" "${t#*:}"; sleep 2 ;;  # 좌표 누르기 — 바텀시트는 따로 뜬 창이라 uiautomator 덤프에 안 잡힌다(DV-757)
+                '!xy:'*) t="${t#!xy:}"; a shell input tap "${t%%:*}" "${t#*:}"; sleep 2 ;;
+                '!swipe:'*) IFS=':' read -r -a sw <<< "${t#!swipe:}"; a shell input swipe "${sw[@]}"; sleep 2 ;;  # x1:y1:x2:y2:ms 끌기(바텀시트 머리 끌기, DV-1566)  # 좌표 누르기 — 바텀시트는 따로 뜬 창이라 uiautomator 덤프에 안 잡힌다(DV-757)
                 '!shot:'*) a exec-out screencap -p > "$OUT/$name-${t#!shot:}.png"; echo "$OUT/$name-${t#!shot:}.png" ;;
                 '!type:'*) a shell input text "${t#!type:}"; sleep 1 ;;  # 포커스된 칸에 글 치기(ASCII)
                 '!wait:'*) sleep "${t#!wait:}" ;;  # n초 기다리기(답이 흘러 들어오는 중을 찍기, LEADER-643)
