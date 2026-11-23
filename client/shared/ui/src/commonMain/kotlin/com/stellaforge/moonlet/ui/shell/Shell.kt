@@ -391,8 +391,11 @@ internal fun Shell(core: MoonletCore, me: Me) {
         selectedKey = it
     }
 
+    // 그리핀 화면 보기(LEADER-1029): 집주인 계정이면 화면 틀 전체를 레이어로 그려 두고 찍는다. 아니면 null — 그리기는 지금 그대로.
+    val grab = rememberScreenGrab(core, me, selectedKey, menuStacks)
+
     CompositionLocalProvider(LocalMenuStacks provides menuStacks) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize().let { m -> grab?.run { m.grab() } ?: m }) {
             if (maxWidth >= WideLayoutBreakpoint) {
                 // 사이드바를 아이콘 줄로 접은 것은 기기에 남겨 앱을 다시 켜도 그대로(LEADER-692).
                 var railed by remember { mutableStateOf(core.layout.sidebarCollapsed) }
