@@ -9,7 +9,7 @@
 import json
 import sys
 
-from ..ui import chat_ui
+from ..ui import chat_ui, markdown
 from .permission_mcp import _text
 
 SERVER_NAME = "moonlet_ui"
@@ -20,10 +20,12 @@ _TOOLS = [{
     "name": TOOL_NAME,
     "description": "답에 넣을 ```moonlet-ui 블록의 JSON(울타리 ``` 안쪽 글)을 앱이 그리는 규칙으로 미리 검사한다. "
                    "통과하면 그대로 넣고, 오류가 나오면 '경로: 무엇이 틀림 — 고칠 값'대로 고쳐 다시 검사한다. "
-                   "맨 위는 {\"template\": card|stats|steps|actions|gallery, \"data\": …} 또는 {\"tree\": 노드}.",
+                   "맨 위는 {\"template\": card|stats|steps|actions|gallery, \"data\": …} 또는 {\"tree\": 노드}. "
+                   f"block과 answer 중 하나를 준다. 답을 다 쓴 뒤 answer에 답 전체를 넣어 한 번 검사하면 블록 개수(답 하나에 {chat_ui.MAX_BLOCKS}개까지)까지 봅니다.",
     "inputSchema": {"type": "object", "properties": {
-        "block": {"type": "string", "description": "블록 JSON 글(울타리 없이)"},
-    }, "required": ["block"]},
+        "block": {"type": "string", "description": "블록 JSON 글(울타리 없이) 하나"},
+        "answer": {"type": "string", "description": "답 마크다운 전체(```moonlet-ui 울타리 포함) — 블록마다 검사하고 개수도 본다"},
+    }},
 }]
 
 
@@ -32,14 +34,56 @@ def check(block) -> tuple[str, bool]:
     if isinstance(block, (dict, list)):
         block = json.dumps(block, ensure_ascii=False)
     if not isinstance(block, str) or not block.strip():
-        return "block에 ```moonlet-ui 블록의 JSON 글을 주세요", True
+        return "block에 ```moonlet-ui 블록의 JSON 글을, 또는 answer에 답 전체를 주세요", True
     r = chat_ui.check(block)
     if r.node is None:
         return "\n".join(["그려지지 않음 — 블록 전체가 원래 코드 블록(원문)으로 보입니다. 고칠 것:", *(f"- {e}" for e in r.errors)]), True
-    shape = f"템플릿 {r.shape}" if r.shape != "free" else "자유형"
+    shape = _shape(r)
     if r.errors:
         return "\n".join([f"일부만 그려짐({shape}) — 아래 부분은 빠지거나 원문 글로 보입니다. 고칠 것:", *(f"- {e}" for e in r.errors)]), True
     return f"통과({shape}) — 이대로 ```moonlet-ui 블록에 넣으면 앱에 그려집니다.", False
+
+
+def _shape(r: chat_ui.Result) -> str:
+    return f"템플릿 {r.shape}" if r.shape != "free" else "자유형"
+
+
+def check_answer(answer: str) -> tuple[str, bool]:
+    """답 전체 — 그릴 때와 같은 울타리 읽기(markdown.ui_sources)로 블록을 꺼내 블록마다 검사하고, 개수 상한도 본다(DV-1662)."""
+    sources = markdown.ui_sources(answer)
+    if not sources:
+        return "moonlet-ui 블록이 없음", False
+    n, cap = len(sources), chat_ui.MAX_BLOCKS
+    out, bad = [], n > cap
+    if n > cap:
+        over = "·".join(str(k) for k in range(cap + 1, n + 1))
+        out.append(f"블록 {n}개 중 {cap}개만 그려집니다 — 답 하나에 {cap}개까지. {over}번은 원문 코드 블록으로 보입니다"
+                   f"(앱에 \"{chat_ui.OVERFLOW_NOTE}\" 안내가 붙음 — 블록을 합치거나 글로 쓰세요).")
+    else:
+        out.append(f"블록 {n}개 — 답 하나에 {cap}개까지라 모두 그려집니다.")
+    for k, src in enumerate(sources, 1):
+        if k > cap:
+            out.append(f"- {k}번: 넘친 블록 — 원문 코드 블록으로 보임")
+            continue
+        r = chat_ui.check(src)
+        if r.node is None:
+            head, what = f"- {k}번", "그려지지 않음(원문 코드 블록)"
+        else:
+            head, what = f"- {k}번({_shape(r)})", "일부만 그려짐"
+        if r.node is not None and not r.errors:
+            out.append(f"{head}: 통과")
+            continue
+        bad = True
+        out.append(f"{head}: {what} — {r.errors[0]}")
+        out.extend(f"  - {e}" for e in r.errors[1:])
+    return "\n".join(out), bad
+
+
+def call(args: dict) -> tuple[str, bool]:
+    answer = args.get("answer")
+    if isinstance(answer, str) and answer.strip():
+        return check_answer(answer)
+    return check(args.get("block"))
 
 
 def handle(req: dict) -> dict | None:
@@ -56,7 +100,7 @@ def handle(req: dict) -> dict | None:
         params = req.get("params") or {}
         if params.get("name") != TOOL_NAME:
             return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "unknown tool"}}
-        result = _text(*check((params.get("arguments") or {}).get("block")))
+        result = _text(*call(params.get("arguments") or {}))
     elif method == "ping":
         result = {}
     else:

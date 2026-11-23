@@ -238,7 +238,7 @@ def test_doc_broken_block_stays_code_and_sixth_block_is_code():
     out = markdown.doc(block("{oops"))
     assert out[0]["t"] == "code" and out[0]["text"] == "{oops"
     many = "\n\n".join(block(CARD) for _ in range(6))
-    assert [b["t"] for b in markdown.doc(many)] == ["ui"] * 5 + ["code"]
+    assert [b["t"] for b in markdown.doc(many)] == ["ui"] * 5 + ["ui", "code"]  # 6번째 위 안내(DV-1662) + 원문
 
 
 def test_streaming_open_block_waits():
@@ -318,18 +318,134 @@ APP_ANSWER = "\n\n".join([
     block(ACTIONS),
     block(GALLERY),
 ])
+# 집주인 시험(세션 268)에서 나온 두 모양(DV-1662): (가) 자유형 가로 줄 안 카드 둘 — 한쪽 설명이 두 줄 · (나) 진행 막대 + 퍼센트 글 작은 카드
+CARD_ROW = {"tree": {"type": "row", "spacing": "sm", "children": [
+    {"type": "card", "variant": "tinted", "weight": 1, "padding": "md", "spacing": "xs", "children": [
+        {"type": "text", "text": "세탁기", "style": "title_small", "font_weight": "semibold"},
+        {"type": "text", "text": "오늘 저녁", "style": "body_small", "color": "text_muted"}]},
+    {"type": "card", "variant": "tinted", "weight": 1, "padding": "md", "spacing": "xs", "children": [
+        {"type": "text", "text": "건조기", "style": "title_small", "font_weight": "semibold"},
+        {"type": "text", "text": "내일 아침까지 말려서 개어 둬요", "style": "body_small", "color": "text_muted"}]}]}}
+PROGRESS_CARD = {"tree": {"type": "card", "variant": "tinted", "padding": "md", "spacing": "sm", "children": [
+    {"type": "text", "text": "이사 준비", "style": "label_medium", "color": "text_muted"},
+    {"type": "row", "align": "center", "spacing": "sm", "children": [
+        {"type": "progress", "value": 0.8, "weight": 1},
+        {"type": "text", "text": "80%", "style": "label_medium", "color": "text_muted"}]}]}}
+# 블록 6개 — 6번째(actions)는 답 하나 상한(5개)을 넘어 원문 코드 블록으로 보인다
+APP_MORE = "\n\n".join([
+    "세탁·이사 진행을 보여 드릴게요.",
+    block(CARD_ROW),
+    block(PROGRESS_CARD),
+    block({"template": "stats", "data": STATS["data"]}),
+    block(STEPS),
+    block(CARD),
+    block(ACTIONS),
+])
 
 
 def test_app_fixture_doc_with_five_templates():
     """앱 스냅샷·시험(ChatUiTest.kt)이 그리는 답 — 서버 doc()가 실제로 내는 블록이다. 템플릿 모양이 바뀌면 여기서 걸린다:
     고정본을 지우고 이 시험을 다시 돌려 새로 쓰고, 앱 시험도 맞춘다. 흘러오는 중(ui_wait) 한 장면도 함께."""
     streaming = APP_ANSWER[:APP_ANSWER.rindex("```moonlet-ui")] + "```moonlet-ui\n{\"templ"  # 마지막(gallery) 블록이 오는 중
-    out = {"done": markdown.doc(APP_ANSWER), "live": markdown.doc(streaming, live=True)}
+    out = {"done": markdown.doc(APP_ANSWER), "live": markdown.doc(streaming, live=True), "more": markdown.doc(APP_MORE)}
     assert [b["t"] for b in out["done"]] == ["p", "ui", "ui", "p", "ui", "ui", "ui"]
     assert out["live"][-1]["t"] == "ui_wait"
+    assert [b["t"] for b in out["more"]] == ["p", "ui", "ui", "ui", "ui", "ui", "ui", "code"]  # 6번째 위 안내 + 원문
     if not APP_DOC.exists():
         APP_DOC.write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n")
     assert json.loads(APP_DOC.read_text()) == out
+
+
+# ── 넘친 블록 안내 · check_ui 답 전체 · 가로 줄 카드 높이 (DV-1662, UX-296) ──
+
+def test_overflow_note_once_above_first_extra_block():
+    value = "\n\n".join(block(STEPS) for _ in range(7))
+    out = markdown.doc(value)
+    assert [b["t"] for b in out] == ["ui"] * 5 + ["ui", "code", "code"]
+    note = out[5]
+    assert note["node"] == {"type": "text", "text": chat_ui.OVERFLOW_NOTE, "style": "label_medium", "color": "text_muted"}
+    assert note["runs"] == [{"text": chat_ui.OVERFLOW_NOTE}] and "5개까지" in chat_ui.OVERFLOW_NOTE
+    assert note["gap"] == "md" and out[6]["gap"] == "xs" and out[7]["gap"] == "md"
+    assert sum(b["t"] == "ui" and b["runs"][0]["text"] == chat_ui.OVERFLOW_NOTE for b in out) == 1
+    # 깨진 블록(상한 안)은 안내 없이 원문만
+    broken = markdown.doc(block("{\"template\": "))
+    assert [b["t"] for b in broken] == ["code"]
+
+
+def test_overflow_live_block_has_no_wait():
+    five = "\n\n".join(block(STEPS) for _ in range(5))
+    sixth = markdown.doc(five + "\n\n```moonlet-ui\n{\"templ", live=True)
+    assert [b["t"] for b in sixth][-2:] == ["ui", "code"] and sixth[-2]["runs"][0]["text"] == chat_ui.OVERFLOW_NOTE
+    assert all(b["t"] != "ui_wait" for b in sixth)
+    fifth = markdown.doc("\n\n".join(block(STEPS) for _ in range(4)) + "\n\n```moonlet-ui\n{\"templ", live=True)
+    assert fifth[-1]["t"] == "ui_wait"  # 상한 안의 흘러오는 블록은 그대로 '그리는 중'
+
+
+def test_overflow_note_in_blocks_and_old_app_text():
+    value = "\n\n".join(block(STEPS) for _ in range(6))
+    nodes = markdown.blocks(value, rich=True)
+    notes = [n for n in walk(nodes) if n.get("type") == "text" and n.get("text") == chat_ui.OVERFLOW_NOTE]
+    assert notes and notes[0]["style"] == "label_medium"
+    old = compat.downgrade({"type": "column", "children": nodes}, 34)
+    assert chat_ui.OVERFLOW_NOTE in json.dumps(old, ensure_ascii=False)
+
+
+def test_ui_sources_reads_same_fences_as_parse():
+    value = "글\n\n```sh\n$ ls\n```\n\n" + block(STEPS) + "\n\n| a |\n|---|\n| 1 |\n\n> 인용\n\n" + block(CARD) + "\n\n```moonlet-ui\n{\"x\""
+    got = markdown.ui_sources(value)
+    assert [json.loads(s)["template"] for s in got[:2]] == ["steps", "card"] and got[2] == "{\"x\""
+    assert sum(b["t"] in ("ui", "code") for b in markdown.doc(value)) == 4  # sh + 3
+
+
+def test_check_ui_answer_counts_and_checks_each_block():
+    from moonlet_server.ccengine import ui_mcp
+
+    bad = {"tree": {"type": "row", "children": [{"type": "text", "text": "a", "bg": "#FF0000"}]}}
+    answer = "\n\n".join(["요점", block({"template": "stats", "data": STATS["data"]}), block(bad), *(block(STEPS) for _ in range(5))])
+    msg, err = ui_mcp.call({"answer": answer})
+    lines = msg.split("\n")
+    assert err and lines[0].startswith("블록 7개 중 5개만 그려집니다 — 답 하나에 5개까지. 6·7번은 원문 코드 블록으로 보입니다")
+    assert lines[1] == "- 1번(템플릿 stats): 통과"
+    assert lines[2].startswith("- 2번(자유형): 일부만 그려짐 — tree.children[0].bg: \"#FF0000\"은 색 이름이 아님 — accent·danger·text_muted")
+    assert lines[6].startswith("- 6번: 넘친 블록") and lines[7].startswith("- 7번: 넘친 블록")
+    ok, err = ui_mcp.call({"answer": "요점\n\n" + block(STEPS)})
+    assert not err and "- 1번(템플릿 steps): 통과" in ok
+    assert ui_mcp.call({"answer": "블록 없는 답"}) == ("moonlet-ui 블록이 없음", False)
+    broken, err = ui_mcp.call({"answer": block("{\"template\": ")})
+    assert err and "- 1번: 그려지지 않음(원문 코드 블록) — 블록: JSON이 깨짐" in broken
+    # block 하나는 지금처럼
+    one, err = ui_mcp.call({"block": json.dumps(STEPS, ensure_ascii=False)})
+    assert not err and one.startswith("통과(템플릿 steps)")
+    assert ui_mcp.call({})[1] is True
+    schema = ui_mcp._TOOLS[0]["inputSchema"]
+    assert set(schema["properties"]) == {"block", "answer"} and "required" not in schema
+    assert "answer" in ui_mcp._TOOLS[0]["description"]
+
+
+def card_node(txt: str, **extra) -> dict:
+    return {"type": "card", "children": [{"type": "text", "text": txt}], **extra}
+
+
+def test_cards_in_row_fill_height():
+    r = chat_ui.check(json.dumps(CARD_ROW, ensure_ascii=False))
+    assert r.errors == [] and [c["height"] for c in r.node["children"]] == ["fill", "fill"]
+    # wrap 줄·카드 하나 줄은 안 붙임, 직접 준 height는 그대로
+    for tree in ({"type": "row", "wrap": True, "children": [card_node("a"), card_node("b")]},
+                 {"type": "row", "children": [card_node("a"), {"type": "text", "text": "b"}]}):
+        r = chat_ui.check(json.dumps({"tree": tree}))
+        assert all("height" not in c for c in r.node["children"]), tree
+    r = chat_ui.check(json.dumps({"tree": {"type": "row", "children": [card_node("a", height=80), card_node("b")]}}))
+    assert [c["height"] for c in r.node["children"]] == [80, "fill"]
+    # 템플릿 card를 펼친 칸도 카드다
+    tpl = {"type": "template", "template": "card", "data": {"title": "t"}}
+    r = chat_ui.check(json.dumps({"tree": {"type": "row", "children": [tpl, card_node("b", weight=1)]}}, ensure_ascii=False))
+    assert [c["height"] for c in r.node["children"]] == ["fill", "fill"]
+
+
+def test_stats_cells_fill_height():
+    r = chat_ui.check(json.dumps({"template": "stats", "data": STATS["data"]}, ensure_ascii=False))
+    cells = [c for x in grid_rows(r.node) for c in x["children"]]
+    assert all(c["height"] == "fill" for c in cells)
 
 
 # ── 이용 기록 ──

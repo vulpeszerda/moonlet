@@ -30,6 +30,8 @@ MAX_TEXT = 2000
 MAX_IMAGES = 8
 MAX_BUTTONS = 6
 MAX_BLOCKS = 5  # 답 하나에 — 넘는 블록은 원래 코드 블록으로(markdown.doc)
+# 처음 넘친 블록 바로 위에 한 번 보이는 안내(markdown._parse) — 아무 말 없이 원문이 나오면 고장처럼 보였다(DV-1662, 집주인 세션 268)
+OVERFLOW_NOTE = f"UI 블록은 답 하나에 {MAX_BLOCKS}개까지예요. 여기부터는 넘친 블록이라 원문으로 보여요."
 MAX_SIZE_DP = 400
 
 # call 명령으로 부를 수 있는 서버 액션(등록된 것만). 쓸 곳이 생기면 더한다 — 지금은 비어 있다(UX-286).
@@ -229,6 +231,8 @@ class _Checker:
             out["path"] = ICON_PATHS[out["name"]]
             if kind == "icon_button":
                 out.pop("name")
+        if kind == "row":
+            fill_cards(out)
         if kind == "disclosure":
             out.setdefault("children", [])
             out["fallback"] = column(*out["children"], spacing="none")  # 모르는 앱은 펼친 내용(nodes.disclosure와 같게)
@@ -494,7 +498,8 @@ class _Checker:
                 row(text(value, style="headline_small", font_weight="bold", color=fg),
                     unit and text(unit, style="body_medium", color="text_muted"), spacing="xs", align="bottom"),
                 note and text(note, style="label_small", color=fg or "text_muted", max_lines=1),
-                variant="tinted", spacing="xs", padding="md", weight=1,
+                # height fill: note 있는 칸과 없는 칸이 같은 줄에서 같은 높이(DV-1662)
+                variant="tinted", spacing="xs", padding="md", weight=1, height="fill",
             ))
         return column(self.title(data, path), *_grid(cells, STATS_PER_ROW), spacing="sm", width="fill")
 
@@ -561,6 +566,17 @@ class _Checker:
         if not tiles:
             raise _Bad(f"{path}.images: 쓸 수 있는 사진이 없음 — https:// 주소로")
         return column(self.title(data, path), *_grid(tiles, GALLERY_PER_ROW), spacing="sm", width="fill")
+
+
+def fill_cards(node: Node) -> None:
+    """가로 한 줄(wrap 아님)에 카드가 둘 이상이면 높이를 안 준 카드에 height "fill" — 줄에서 가장 긴 카드 높이로 맞춘다.
+    앱은 렌더러 29부터 row 안 fill 칸을 그 줄 높이로 그린다(UiNode.kt FillHeightRow). 새 속성 없이 서버만으로(DV-1662, UX-296)."""
+    if node.get("wrap"):
+        return
+    cards = [c for c in node.get("children") or [] if isinstance(c, dict) and c.get("type") == "card"]
+    if len(cards) >= 2:
+        for c in cards:
+            c.setdefault("height", "fill")
 
 
 def _grid(cells: list[Node], per_row: int) -> list[Node]:

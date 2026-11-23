@@ -56,6 +56,8 @@ echo "==> 3/3 index.html"
     echo "<figure><div class=\"row\"><img src=\"png/$name.native.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.native.dark.phone.png\" alt=\"$name 다크\">"
     echo "<img src=\"png/$name-live.native.phone.png\" alt=\"$name 흘러오는 중\"></div><figcaption>$name(그리핀 대화 UI 블록)</figcaption></figure>"
     echo "<figure><div class=\"row\"><img src=\"png/$name.native.tall.png\" alt=\"$name 답 전체\"><img src=\"png/$name.native.dark.tall.png\" alt=\"$name 답 전체 다크\"></div><figcaption>$name(답 전체)</figcaption></figure>"
+    # 카드 둘 줄 · 진행 막대 카드 · 블록 6개(넘친 블록 안내) — DV-1662
+    echo "<figure><div class=\"row\"><img src=\"png/$name-more.native.tall.png\" alt=\"$name-more 답 전체\"><img src=\"png/$name-more.native.dark.tall.png\" alt=\"$name-more 답 전체 다크\"></div><figcaption>$name-more(카드 높이·진행 막대·넘친 블록)</figcaption></figure>"
     # 네이티브 화면('나'·메시지·구성원 편집 대화상자 — NativeSnapshotTest)
     for name in native-me native-messages native-member-dialog; do
         echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\">"

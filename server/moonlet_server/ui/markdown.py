@@ -347,6 +347,34 @@ def doc(value: str, live: bool = False) -> list[dict]:
     return [{k: v for k, v in b.items() if k not in _PRIVATE} for b in _parse(value, live)]
 
 
+def _fence(lines: list[str], i: int) -> tuple[str, list[str], bool, int] | None:
+    """i번째 줄이 ``` 울타리면 (언어, 안쪽 줄들, 닫혔나, 다음 줄 번호). 아니면 None — _parse와 ui_sources가 함께 쓴다."""
+    stripped = lines[i].strip()
+    if not stripped.startswith("```"):
+        return None
+    code = []
+    i += 1
+    while i < len(lines) and not lines[i].strip().startswith("```"):
+        code.append(lines[i])
+        i += 1
+    return stripped[3:].strip(), code, i < len(lines), i + 1
+
+
+def ui_sources(value: str) -> list[str]:
+    """답 마크다운 → ```moonlet-ui 블록 원문(JSON 글)을 순서대로. 그릴 때(_parse)와 같은 울타리 읽기 — check_ui 답 전체 검사(DV-1662).
+    _parse에서 여러 줄을 한꺼번에 먹는 것은 울타리·표(|)·인용(>) 뿐이고, 표·인용 줄은 ```로 시작하지 않아 줄마다 울타리만 보면 같다."""
+    lines = value.replace("\r\n", "\n").split("\n")
+    out, i = [], 0
+    while i < len(lines):
+        if fence := _fence(lines, i):
+            lang, code, _, i = fence
+            if lang == chat_ui.FENCE:
+                out.append("\n".join(code))
+        else:
+            i += 1
+    return out
+
+
 def _parse(value: str, live: bool = False) -> list[dict]:
     """doc()·blocks()가 함께 쓰는 해석기. 블록마다 원문 칸(_PRIVATE)을 함께 싣는다 — blocks()의 옛 모양(기호만 걷어 낸 글·링크 버튼)용."""
     lines = value.replace("\r\n", "\n").split("\n")
@@ -390,29 +418,30 @@ def _parse(value: str, live: bool = False) -> list[dict]:
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
-        if stripped.startswith("```"):
+        if fence := _fence(lines, i):
             flush_para(); flush_item()
-            code = []
-            i += 1
-            while i < len(lines) and not lines[i].strip().startswith("```"):
-                code.append(lines[i])
-                i += 1
-            closed = i < len(lines)
-            lang = stripped[3:].strip()
-            i += 1
+            lang, code, closed, i = fence
             if lang == chat_ui.FENCE:
                 ui_count += 1
-                if live and not closed:  # 아직 흘러오는 블록 — 닫히면 실제 UI로 바뀐다
+                over = ui_count > chat_ui.MAX_BLOCKS
+                if live and not closed and not over:  # 아직 흘러오는 블록 — 닫히면 실제 UI로 바뀐다
                     emit({"t": "ui_wait", "runs": [{"text": "그리는 중…"}]})
                     continue
-                if ui_count <= chat_ui.MAX_BLOCKS:
+                if not over:
                     source = "\n".join(code)
                     res = chat_ui.check(source)
                     if res.node is not None:
                         chat_ui.record(source, res)
                         emit({"t": "ui", "node": res.node, "runs": res.runs})
                         continue
-                # 깨진 블록·답 하나에 넘친 블록은 원래 코드 블록(원문) 그대로
+                    # 깨진 블록은 원래 코드 블록(원문) 그대로 — check_ui가 미리 잡는다
+                elif ui_count == chat_ui.MAX_BLOCKS + 1:
+                    # 처음 넘친 블록 바로 위에 한 번 이유(DV-1662). 흘러오는 중에도 ui_wait 없이 처음부터 원문으로(그리는 중이라 했다가 바뀌지 않게)
+                    note = chat_ui.OVERFLOW_NOTE
+                    emit({"t": "ui", "node": text(note, style="label_medium", color="text_muted"), "runs": [{"text": note}]})
+                    emit({"t": "code", "text": "\n".join(code), "copy": code_copy_text(lang, code)})
+                    out[-1]["gap"] = "xs"  # 안내와 한 덩어리로 읽히게
+                    continue
             emit({"t": "code", "text": "\n".join(code), "copy": code_copy_text(lang, code)})
             continue
         if stripped.startswith("|") and i + 1 < len(lines) and _TABLE_SEP.match(lines[i + 1]):

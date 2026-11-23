@@ -310,6 +310,7 @@ class ChatSnapshotTest {
      * 템플릿 stats·steps·card·actions·gallery)을 실제 대화 화면의 답으로 그린다.
      *   griffin-chat-ui.native.phone.png · .native.dark.phone.png(폰 한 화면) · .native.tall.png · .native.dark.tall.png(답 전체)
      *   griffin-chat-ui-live.native.phone.png(답이 흘러오는 중 — 끝에 아직 안 닫힌 블록 ui_wait 자리)
+     *   griffin-chat-ui-more.native.{phone,dark.phone,tall,dark.tall}.png(고정본 "more" — 카드 둘 줄·진행 막대 카드·넘친 블록 안내, DV-1662)
      */
     private fun drawChatUiScene(out: File) {
         val fixture = json.parseToJsonElement(javaClass.getResource("/griffin/chat-ui-doc.json")!!.readText()).jsonObject
@@ -326,6 +327,12 @@ class ChatSnapshotTest {
         File(out, "$name.native.tall.png").writeBytes(png(draw(screen(done), WIDTH, CHAT_UI_TALL)))
         File(out, "$name.native.dark.tall.png").writeBytes(png(draw(screen(done), WIDTH, CHAT_UI_TALL, ThemeMode.DARK)))
         File(out, "$name-live.native.phone.png").writeBytes(png(draw(screen(live), WIDTH, PHONE_HEIGHT)))
+        // DV-1662: 가로 줄 안 카드 둘(높이 맞춤) · 진행 막대 + "80%" 카드 · 블록 6개(넘친 6번째 위 안내 한 줄)
+        val more = ChatView(id = 1, title = "그리핀", items = listOf(user, ChatItem("ev:2", "answer", doc = doc("more"))))
+        File(out, "$name-more.native.phone.png").writeBytes(png(draw(screen(more), WIDTH, PHONE_HEIGHT)))
+        File(out, "$name-more.native.dark.phone.png").writeBytes(png(draw(screen(more), WIDTH, PHONE_HEIGHT, ThemeMode.DARK)))
+        File(out, "$name-more.native.tall.png").writeBytes(png(draw(screen(more), WIDTH, CHAT_UI_TALL)))
+        File(out, "$name-more.native.dark.tall.png").writeBytes(png(draw(screen(more), WIDTH, CHAT_UI_TALL, ThemeMode.DARK)))
     }
 
     private companion object {
