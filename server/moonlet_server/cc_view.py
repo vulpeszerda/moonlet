@@ -1388,7 +1388,7 @@ def repos_page(ctx: UiContext) -> dict:
     except EngineOff:
         return _off("레포 관리", [ui.TOPIC])
     return {"v": VIEW_VERSION, "title": "레포 관리", "topics": [ui.TOPIC], "repos": {
-        "intro": "세션을 열 폴더를 등록해요. 홈 폴더 아래만 되고, ~/srv 아래(운영 배포 클론)는 안 돼요. "
+        "intro": "세션을 열 폴더를 등록해요. 홈 폴더 아래만 되고 ~/로 시작해 적어도 돼요. ~/srv 아래(운영 배포 클론)는 안 돼요. "
                  "git 레포가 아닌 폴더는 worktree 없이 그 폴더에 바로 써요.",
         "items": [{"id": r["id"], "name": r["name"], "detail": r["path"] if r.get("git", True) else f"{r['path']} · git 없음",
                    "delete": op("delete", f"‘{r['name']}’ 레포를 목록에서 뺄까요? 폴더는 그대로예요.", id=r["id"])} for r in items],

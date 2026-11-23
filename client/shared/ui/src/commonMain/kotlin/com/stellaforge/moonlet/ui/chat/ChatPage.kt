@@ -761,7 +761,7 @@ private fun ReposBody(r: ReposPage, state: ChatPageState, perform: (ChatDo) -> U
                 Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
                     OutlinedTextField(state.fields["path"].orEmpty(), { state.fields["path"] = it },
                         Modifier.fillMaxWidth().focusRequester(path).testTag("repos-path"),
-                        label = { Text("폴더 경로") }, placeholder = { Text("/Users/stella/workspace/moonlet") }, singleLine = true)
+                        label = { Text("폴더 경로") }, placeholder = { Text("~/workspace/moonlet") }, singleLine = true)
                     OutlinedTextField(state.fields["name"].orEmpty(), { state.fields["name"] = it }, Modifier.fillMaxWidth(),
                         label = { Text("이름(비우면 폴더 이름)") }, singleLine = true)
                     MoonletButton("추가", { state.call("add") }, icon = MoonletIcons.named("add"), loading = state.busy[state.key("add")] == true)
