@@ -414,6 +414,15 @@ def test_repo_rules(eng, tmp_path):
     assert eng.http.delete(f"/v1/repos/{added['id']}").status_code == 204
 
 
+def test_repo_tilde_path(eng, tmp_path, monkeypatch):
+    """~/로 시작하는 경로는 홈 폴더로 풀어 풀린 절대 경로로 저장한다(집주인 지시 LEADER-1016)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    good = git_repo(tmp_path / "work/tilde")
+    added = eng.post("/v1/repos", {"path": "~/work/tilde"})
+    assert added["path"] == str(good.resolve()) and added["name"] == "tilde"
+    assert eng.http.post("/v1/repos", json={"path": "~/work/tilde"}).status_code == 409
+
+
 def test_backends_seam(eng, repo, tmp_path):
     """AR-34 PR-1: backend 표 · 없는 backend는 400 · 표에 줄이 없는 옛 세션은 claude로 돈다."""
     names = [b["name"] for b in eng.get("/v1/backends")]
