@@ -4,6 +4,8 @@
   GET  /rc/devices                → [기기…]
   POST /rc/devices/{ref}/do       {"op","args","secret","actor"} → {"ok":true,"data":{…}}
   GET  /rc/log?n=20               → [기록…] (최근 것부터)
+  GET  /screen/devices            → [화면을 볼 수 있는 집주인 기기…] (최근에 쓴 것부터, screen.py)
+  POST /screen/get                {"device","mode"} → {"ok":true,"data":{사진 base64 + 화면 정보}}
 실패는 {"error": 코드, "detail": 한국어 한 줄}. 인증은 토큰 파일 값을 `Authorization: Bearer`로.
 """
 
@@ -49,6 +51,11 @@ class DoRequest(BaseModel):
     actor: str = Field(default="ai", max_length=64)
 
 
+class ScreenGetRequest(BaseModel):
+    device: str = Field(default="", max_length=128)  # 비우면 가장 최근에 쓴 기기
+    mode: str = Field(default="auto", max_length=8)  # auto | live | last
+
+
 def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
     app = FastAPI(title="Moonlet 원격 조종(로컬)", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -77,6 +84,19 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
     @app.get("/rc/log")
     def recent(n: int = 20) -> list[dict]:
         return rc().recent(n)
+
+    # 그리핀 화면 보기(screen.py, LEADER-1029) — 세션 엔진 훅(ccengine/screen.py)이 부른다
+    @app.get("/screen/devices")
+    def screen_devices() -> list[dict]:
+        return public_app.state.screen.devices()
+
+    @app.post("/screen/get")
+    async def screen_get(body: ScreenGetRequest):
+        try:
+            data = await public_app.state.screen.get(body.device, body.mode)
+        except RcError as e:
+            return JSONResponse({"error": e.code, "detail": e.detail}, status_code=e.status)
+        return {"ok": True, "data": data}
 
     return app
 

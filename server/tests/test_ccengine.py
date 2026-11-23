@@ -1313,8 +1313,8 @@ def test_argv_default_order_and_context(cfg, monkeypatch):
     assert "그리핀" in ctx and "mcp__moonlet__ask_choice" in ctx and "moonlet-files" in ctx  # CHOICE_NOTE가 옮겨 옴
     assert (worker.PACKAGE_DIR / ".claude-plugin/plugin.json").is_file()
     skills = sorted(p.parent.name for p in (worker.PACKAGE_DIR / "skills").glob("*/SKILL.md"))
-    assert skills == ["griffin-tf", "moonlet-files", "moonlet-notify", "moonlet-rename", "moonlet-schedule", "moonlet-sessions",
-                      "moonlet-spawn"]
+    assert skills == ["griffin-tf", "moonlet-files", "moonlet-notify", "moonlet-rename", "moonlet-schedule", "moonlet-screen",
+                      "moonlet-sessions", "moonlet-spawn"]
     assert "mcp__moonlet_tf__" in ctx and "taskforce" in ctx  # 셸 대신 tf 도구(AR-32)
     assert _all(e._argv(_sess(), resume=True), "--resume") == ["moonlet-1"]
 

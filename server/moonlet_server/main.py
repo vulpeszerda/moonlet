@@ -24,6 +24,7 @@ from .notices import NoticeBoard
 from .push import FcmPushSender, NullPushSender, PushLane, PushSender
 from .rc import RemoteControl
 from .rc_local import LocalRcServer, ensure_token
+from .screen import ScreenView
 from .realtime import ConnectionHub
 from .release_queue import ReleaseQueue
 from .routers import admin, app_updates, auth, cc as cc_router, claude, features, files as files_router, me, messages, studio, tf as tf_router, ui, usage, vpn, ws
@@ -130,6 +131,7 @@ def create_app(
         app.state.agent_updates.start()
         app.state.release_queue.warm()  # 재시작 뒤 첫 '배포 상태' 열기가 git fetch를 기다리지 않게(issue #708)
         app.state.rc = RemoteControl(settings, db, app.state.hub)
+        app.state.screen = ScreenView(db, app.state.hub, app)  # 그리핀 화면 보기(LEADER-1029) — 사진은 메모리에만
         # 파일 탐색기(AR-51): 임시 폴더는 releases_dir 옆 files-tmp/(server.env 새 줄 없음). 시작 때 비운다.
         app.state.files = Transfers(tmp_dir_for(settings.releases_dir), db, settings.jwt_secret)
         app.state.files.start()

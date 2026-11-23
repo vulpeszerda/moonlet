@@ -41,6 +41,7 @@ from pathlib import Path
 
 from . import bang, cron, profile, regen, worker, workspace
 from . import files as filestore
+from . import screen as screenlink
 from .backends import BACKENDS, Backend
 from .config import EngineConfig
 from .errors import EngineError
@@ -1624,6 +1625,8 @@ class Engine:
         turn = self._askable(sid, turn_id)
         if turn is None:
             return {"behavior": "deny", "message": "지금 Moonlet 앱에 물을 수 없어 거부했다."}
+        if tool_name == "Read" and screenlink.own_shot(screenlink.screens_dir(self.cfg.data_dir), sid, tool_input.get("file_path")):
+            return {"behavior": "allow"}  # moonlet-screen이 이 세션에 둔 화면 사진 — 작업 폴더 밖이라 묻게 되지만 묻지 않는다
         rule = always_rule(tool_name, tool_input)
         if rule in json.loads(self.store.session(sid)["always_rules"] or "[]"):
             return {"behavior": "allow"}
@@ -1707,6 +1710,21 @@ class Engine:
         self.emit(sid, turn.id, "notice", {"text": f"집주인 앱에 알림을 보냈어요: {title + ' — ' if title else ''}{text}",
                                            "push": {"title": title, "body": text}})
         return {"ok": True, "to": "집주인 안드로이드 기기", "opens": f"이 세션(#{sid})"}
+
+    async def screen(self, sid: int, turn_id: int, op: str, device: str = "", mode: str = "auto") -> dict:
+        """moonlet-screen(LEADER-1029): 집주인 기기의 Moonlet 화면 사진 + 화면 정보를 서버에서 받아 파일로 둔다(ccengine/screen.py).
+        그리핀 세션만 — 노바·모듈 대화(소속 세션)는 거절한다."""
+        self._live_turn(sid, turn_id)
+        if self.scoped(self._session(sid)):
+            raise EngineError("griffin_only", "화면 보기는 그리핀 세션에서만 쓸 수 있어요", 403)
+        url, token = self.cfg.rc_url, self.cfg.rc_token_file
+        if op == "devices":
+            return await asyncio.to_thread(screenlink.devices, url, token)
+        if mode not in ("auto", "live", "last"):
+            raise EngineError("bad_args", "mode는 auto|live|last예요", 400)
+        out = await asyncio.to_thread(screenlink.fetch, url, token, screenlink.screens_dir(self.cfg.data_dir), sid, device, mode)
+        screenlink.schedule_delete([out["image"], out["info"]])
+        return out
 
     def schedule_op(self, sid: int, turn_id: int, op: str, body: dict) -> dict:
         """moonlet-schedule: add·list·remove. 예약은 부른 세션의 레포에 묶이고, 그 세션의 backend·model·effort를 이어받는다(#464)."""

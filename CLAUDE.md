@@ -138,6 +138,8 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - 모든 명령은 `Record` `rc_log`(최근 5000건)에 남는다. `type` 글자는 앞 200자, `secret`이면 글자 수만. 서버 로그 파일에는 args를 안 쓴다.
 - 관리 화면 `admin.remote`(SDUI, `ui/screens/remote.py`): `catalog.OWNER_FEATURES`라 집주인에게만 — 기기·허용 상태, 최근 기록 50건, [모두 끊기].
 - AI 쪽 창구는 CLI `scripts/moonlet-rc`와 스킬 `ops/claude-skills/moonlet-remote`. 시험: `tests/test_rc.py`(로컬 앱을 같은 이벤트 루프에서 부른다).
+- 같은 로컬 창구의 `/screen/*`는 그리핀 화면 보기(`screen.py`, LEADER-1029): 집주인 기기가 웹소켓으로 올린 화면 사진(메모리 10분)·화면 정보를
+  세션 엔진(`ccengine/screen.py`, 훅 `/v1/hook/screen`)이 받아 그리핀 스킬 `moonlet-screen`에 파일로 준다. 프레임 형식은 `screen.py` 머리말. 시험: `tests/test_screen.py`·`tests/test_ccengine_screen.py`.
 - 파일 명령 `fs_roots` `fs_list` `fs_stat` `fs_preview` `fs_mkdir` `fs_rename` `fs_trash` `fs_send` `fs_recv`(rc_version 4, 집주인 지시 LEADER-965 — AR-16의 보류를 뒤집음)는
   파일 탐색기(`files`)만 쓴다(`rc.call`). AI 로컬 창구(8792)에는 열지 않는다. 파일 내용은 웹소켓에 싣지 않는다(`/api/files/xfer`). macOS 데스크톱은 파일 명령만.
 

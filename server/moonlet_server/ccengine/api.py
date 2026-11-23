@@ -188,6 +188,8 @@ class SkillIn(BaseModel):
     id: int | None = None
     limit: int = 20
     answer: int | None = None  # moonlet-sessions read: 인용한 답 하나(m, LEADER-762)
+    device: str = Field(default="", max_length=128)  # moonlet-screen: 기기(비우면 가장 최근에 쓴 기기, LEADER-1029)
+    mode: str = Field(default="auto", max_length=8)  # moonlet-screen: auto | live | last
 
 
 class ScheduleIn(BaseModel):
@@ -617,5 +619,9 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.post("/v1/hook/sessions")
     async def hook_sessions(request: Request, body: SkillIn):
         return eng(request).peers(body.session, body.turn, body.op, body.id, body.limit, body.answer)
+
+    @app.post("/v1/hook/screen")
+    async def hook_screen(request: Request, body: SkillIn):
+        return await eng(request).screen(body.session, body.turn, body.op, body.device, body.mode)
 
     return app

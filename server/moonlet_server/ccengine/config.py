@@ -78,6 +78,10 @@ class EngineConfig:
     # Kimi Code 세션(DV-654). npm 전역 설치(@moonshot-ai/kimi-code) — Codex처럼 node도 절대 경로로. 로그인·모델 별칭은 ~/.kimi-code.
     kimi_bin: str = "/opt/homebrew/bin/node /opt/homebrew/bin/kimi"
     kimi_config: Path = HOME / ".kimi-code/config.toml"  # 모델 칩이 읽는 모델 별칭([models.*]) — 키는 읽지 않는다
+    # 그리핀 화면 보기(moonlet-screen, LEADER-1029): Moonlet 서버 로컬 창구(rc_local.py)와 그 토큰. moonlet-rc와 같은 값.
+    # 토큰은 엔진만 읽는다 — 세션은 비밀 폴더를 못 읽는다(protected_dirs).
+    rc_url: str = "http://127.0.0.1:8792"
+    rc_token_file: Path = HOME / "srv/moonlet/secrets/rc-local.token"
 
     @classmethod
     def from_env(cls) -> "EngineConfig":
@@ -107,6 +111,8 @@ class EngineConfig:
         c.kimi_bin = os.environ.get("MOONLET_CC_KIMI_BIN") or c.kimi_bin
         c.kimi_config = _path("MOONLET_CC_KIMI_CONFIG", c.kimi_config)
         c.news_dir = _path("MOONLET_CC_NEWS_DIR", c.news_dir)
+        c.rc_url = os.environ.get("MOONLET_CC_RC_URL") or c.rc_url
+        c.rc_token_file = _path("MOONLET_CC_RC_TOKEN_FILE", c.rc_token_file)
         return c
 
     @property
