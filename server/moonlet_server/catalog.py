@@ -23,6 +23,7 @@ GROUPS: tuple[tuple[str, str], ...] = (
     ("home", ""),
     ("work", "작업"),
     ("media", "미디어"),
+    ("life", "생활"),  # 부동산 계산기(집주인 결정 UP-297 A — '미디어'와 '기기·연결' 사이 새 묶음)
     ("device", "기기·연결"),
     ("admin", "관리"),
     # '실험실'(lab, UP-231)은 그리핀 알파가 기본 그리핀으로 올라가며 비어 뺐다(LEADER-743). 다음 실험 메뉴가 생기면 다시 넣는다.
@@ -40,6 +41,10 @@ FEATURES: tuple[Feature, ...] = (
     Feature("studio", "미디어 스튜디오", "media", 20, "image", pin=3),
     # 하루 5회 임팩트 뉴스 피드(집주인 지시 LEADER-987, 설계 AR-52, 화면 UP-285 안 A). 화면 ui/screens/news.py. 막대 고정 없음.
     Feature("news", "브리핑", "media", 22, "newspaper"),
+    # 부동산계산기.com API 41종(집주인 지시 LEADER-1031, 화면 UX-297 · 결정 LEADER-1032). 화면 ui/screens/calc.py. 막대 고정 없음.
+    # 역할 권한 메뉴라 Captain만 자동으로 갖는다(UP-298 A) — Crew·Visitor 기본값·DEFAULT_ADDITIONS에는 넣지 않는다.
+    # 가족에게는 집주인이 '역할' 화면 스위치로 연다(OWNER_FEATURES에 두면 그 스위치가 없다).
+    Feature("calc", "부동산 계산기", "life", 25, "calculate"),
     Feature("admin.members", "구성원", "admin", 42, "person"),
     Feature("admin.roles", "역할", "admin", 43, "star"),
 )

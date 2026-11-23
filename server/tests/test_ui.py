@@ -45,7 +45,8 @@ def test_every_registered_screen_uses_only_known_types(client):
     )
     params = {"checklist/item": {"id": item_id}, "admin.cc/session": {"s": "1"}, "admin.cc/options": {"s": "1"},
               "admin.cc/menu": {"s": "1"}, "admin.cc/close": {"s": "1"}, "admin.cc/rename": {"s": "1"}, "admin.cc/session/tickets": {"s": "1"},
-              "admin.cc/schedule": {"id": "1"}, "home/releases/version": {"platform": "android", "version": "0.1.6"}}  # 옛 기록
+              "admin.cc/schedule": {"id": "1"}, "home/releases/version": {"platform": "android", "version": "0.1.6"},  # 옛 기록
+              "calc/form": {"slug": "acquisition"}, "calc/result": {"slug": "acquisition"}}
     for route in SCREENS:
         if route.startswith("tf/") or route.endswith(("/set", "/item", "/shorts/project", "/shorts/scene", "/character", "news/article")):
             continue  # tf 하위 화면·스튜디오 세트·장·쇼츠 프로젝트·씬·브리핑 기사는 노드·기록이 있어야 해서 test_tf.py·test_studio.py·test_news_article.py·스냅샷이 따로 검사한다
@@ -209,17 +210,18 @@ def test_owner_home_is_today_and_family_and_all_is_every_menu(client):
     nodes = list(walk(data["body"]))
     # 묶음은 사용 빈도·비슷한 것끼리(집주인 지시 LEADER-650, DV-659)
     # '실험실'·'그리핀 알파'는 그리핀이 네이티브판으로 올라가며 뺐다(LEADER-743)
-    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["작업", "미디어", "기기·연결", "관리", "앱"]
+    # '생활'(부동산 계산기)은 미디어와 기기·연결 사이 새 묶음(UP-297 A)
+    assert [n["title"] for n in nodes if n.get("type") == "section"] == ["작업", "미디어", "생활", "기기·연결", "관리", "앱"]
     # 맨 위 내 이름 줄 → 앱 '나' 화면, 그다음 묶음별 모든 메뉴(막대에서 빠진 알림·할 일도 여기서 연다 — UP-101)
     # 'AI 사용량'이 'Claude' 자리(UP-262). 'Claude'는 그 안 화면을 모르는 옛 앱(렌더러 27 이하 — 이 시험은 1)에만 남는다
     # '브리핑'(news, LEADER-987)은 미디어 묶음 끝
-    keys = ["tf", "admin.cc", "messages", "checklist", "studio", "studio.private", "news",
+    keys = ["tf", "admin.cc", "messages", "checklist", "studio", "studio.private", "news", "calc",
             "admin.remote", "vpn", "admin.usage", "admin.claude", "admin.secrets", "admin.members", "admin.roles"]
     assert _menu_keys(nodes) == ["me", *keys]
     # 데스크톱 사이드바는 /me의 메뉴 순서와 묶음 제목을 그대로 그린다 — '전체'와 같은 순서·묶음
     menus = client.get("/api/me", headers=owner).json()["menus"]
     assert [m["key"] for m in menus] == ["home", *keys]
-    assert list(dict.fromkeys(m["group_title"] for m in menus)) == ["", "작업", "미디어", "기기·연결", "관리"]
+    assert list(dict.fromkeys(m["group_title"] for m in menus)) == ["", "작업", "미디어", "생활", "기기·연결", "관리"]
     menu = {n["headline"]: n for n in nodes if n.get("type") == "list_item"}
     assert menu["할 일"]["leading"]["name"] == "task_alt"
     assert {"type": "count", "value": 1, "tone": "accent"} in list(walk(menu["할 일"]["trailing"]))

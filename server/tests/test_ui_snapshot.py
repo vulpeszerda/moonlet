@@ -139,6 +139,12 @@ SNAPSHOTS = [
     # 기사 상세(② PR-3·4): 렌더러 33 앱은 앱 화면으로 그린다 — 이 SDUI 화면은 그것을 모르는 앱·되살리기 확인용(제목·요약·[원문 열기])
     ("news-article", "news/article", {"id": "news-issue"}),
     ("checklist-add", "checklist/add", {}),
+    # 부동산 계산기(LEADER-1031, UX-297 · 결정 LEADER-1032): 목록 · 계산 화면(문서 예시 값을 넣고 계산한 뒤 ←) · 결과(공통 표 /
+    # 여러 표 — 상환표는 접힘, 펼친 모습은 <이름>-open). 결과는 API 실제 응답(calc_fixtures, API를 부르지 않음)
+    ("calc", "calc", {}),
+    ("calc-form-acquisition", "calc/form", {"slug": "acquisition"}),
+    ("calc-result-acquisition", "calc/result", {"slug": "acquisition"}),
+    ("calc-result-loan", "calc/result", {"slug": "loan"}),
     ("tf", "tf", {}),
     ("tf-node", "tf/node", {"node": "tftf:/"}),
     # 인스턴스 멈춤(UX-243, NODE_SCENES): 멈춘 카드 · 멈춘 tf 화면 · 다시 켜기 실패 · 켜는 중(밀린 tf 업데이트)
@@ -655,6 +661,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                                      ("WEATHER_API_KEY", "short", "홈 날씨 카드", OWNER),
                                      ("MOONLET_JWT_SECRET", "fake-jwt-secret-0000000000e5f6", "로그인 서명 키", "mac-cli")):
         secret_store.put(name, value, desc, actor)
+    fill_calc(client, owner)
 
     out = []
     for name, route, params in SNAPSHOTS:
@@ -702,6 +709,34 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                                                               "action": "cancel_waiting", "args": {"id": 2}, "form": {"msg": "쓰던 글"}})
     out.append(("admin-cc-queued-cancel", _Rendered(r)))
     return out
+
+
+CALC_EXAMPLES = {  # 부동산계산기.com 문서 예시 요청(DV-1666)을 화면 폼 값으로(금액은 만원)
+    "acquisition": {"how": "buy", "amount": "85000", "standardPrice": "62000", "own": "one", "realEstateType": "house",
+                    "conArea": True, "firstOfLife": True, "areaType": "85"},
+    "loan": {"amount": "30000", "rate": "4.2", "repayType": "pSame", "period": "360", "delay": "0", "adjust.0.serial": "24",
+             "adjust.0.prerepayType": "part", "adjust.0.repayAmt": "1000", "adjust.0.newRate": "4.7"},
+}
+
+
+def fill_calc(client, owner):
+    """부동산 계산기 결과 장면: 예시 값으로 [계산하기](가짜 API — 실제 응답 파일)를 눌러 둔다."""
+    from calc_fixtures import fake_realcalc
+
+    with fake_realcalc():
+        for slug, form in CALC_EXAMPLES.items():
+            r = action(client, owner, "calc/form", "calc", params={"slug": slug}, form=form)
+            assert r.json()["effects"][0]["type"] == "navigate", r.text
+
+
+def calc_opened(page: dict) -> dict:
+    """결과 화면의 접힌 열 표('360줄 펼쳐 보기')를 펼친 모습 — 펼친 줄 모양을 그림으로 본다."""
+    def open_(n):
+        if isinstance(n, dict) and n.get("type") == "disclosure" and n["title"].endswith("펼쳐 보기"):
+            return n["fallback"]
+        return n
+
+    return {**page, "body": [open_(n) for n in page["body"]]}
 
 
 # 모듈 상세 장면(LEADER-733): 실제 moonlet tf DV 홈의 글을 줄인 것
@@ -966,6 +1001,8 @@ def test_snapshot_screens_render(env):
             assert row_sheet_screen(r.json(), title)["body"], (name, title)  # 그 줄이 시트를 연다
         if out:
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
+            if name == "calc-result-loan":  # 상환표 펼친 모습(UX-297 5절)
+                (Path(out) / "json" / f"{name}-open.json").write_text(json.dumps(calc_opened(r.json()), ensure_ascii=False, indent=1))
             if r.json().get("dock", {}).get("type") == "disclosure":  # 접힌 진행 띠(LEADER-590): 누른 뒤 모습
                 (Path(out) / "json" / f"{name}-open.json").write_text(json.dumps(dock_opened(r.json()), ensure_ascii=False, indent=1))
             if name in MODEL_SHEETS:  # 입력창 모델 칩을 누른 바텀시트(LEADER-708 — 기본 줄·노력 줄)를 화면 한 장으로
