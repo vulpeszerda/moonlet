@@ -8,7 +8,7 @@ from moonlet_server.bootstrap import seed
 from moonlet_server.config import Settings
 from moonlet_server.db import Database
 from moonlet_server.models import UsageEvent, User
-from moonlet_server.usage_rollup import KST, UsageRollup, usage_dir
+from moonlet_server.usage_rollup import KST, Period, UsageRollup, usage_dir
 
 DAY = date(2026, 10, 30)
 
@@ -47,8 +47,8 @@ def test_daily_summary_counts_visits_errors_and_cleans_old_rows(env):
     for i in range(6):
         add(db, at=at(DAY, 12, i), name="request", target="/api/vpn/peer", detail="POST", user_id=owner,
             status=500 if i < 2 else 200, ms=3000)
-    for _ in range(5):
-        add(db, at=at(DAY, 13), source="app", name="screen_time", target="vpn", user_id=owner, ms=1200,
+    for i in range(5):
+        add(db, at=at(DAY, 13, i * 11), source="app", name="screen_time", target="vpn", user_id=owner, ms=1200,
             device_id="d1", platform="android", app_version=11)
     add(db, at=at(DAY, 14), source="app", name="client_error", target="tf/node", detail="network:SocketTimeoutException",
         user_id=owner, device_id="d2", platform="android", app_version=10)
@@ -60,7 +60,7 @@ def test_daily_summary_counts_visits_errors_and_cleans_old_rows(env):
     assert out / "daily" / "2026-10-30.md" in written and out / "latest.md" in written
     text = (out / "daily" / "2026-10-30.md").read_text()
     assert "| checklist | 2 | 1 |" in text
-    assert "| vpn | 5 | 1 |" in text  # 네이티브 화면은 머문 시간 기록으로 센다
+    assert "| vpn | 5 | 1 |" in text  # 네이티브 화면은 머문 시간 기록으로 센다(11분 간격이라 모두 따로)
     assert "| checklist/add save | 2 | 50% |" in text
     assert "서버 500 POST /api/vpn/peer 2회 새" in text
     assert "새 오류: Android `client_error network:SocketTimeoutException` tf/node 1회(전날 0)" in text
@@ -79,6 +79,29 @@ def test_daily_summary_counts_visits_errors_and_cleans_old_rows(env):
     with db.open() as s:  # 31일 전 줄만 지워졌다
         assert s.scalar(select(func.count()).select_from(UsageEvent).where(UsageEvent.target == "/api/me")) == 0
         assert s.scalar(select(func.count()).select_from(UsageEvent)) == 17
+
+
+def _ev(minute: int, name: str, detail: str | None = None, ms: int | None = None, target: str = "admin.cc/new") -> UsageEvent:
+    return UsageEvent(at=at(DAY, 10) + timedelta(minutes=minute), source="app" if name == "screen_time" else "server",
+                      name=name, user_id=1, target=target, detail=detail, status=None if name == "screen_time" else 200, ms=ms)
+
+
+def test_visits_count_the_same_way_for_old_and_new_apps():
+    """옛 앱(서버 화면 + 떠날 때 기록)이 연 주와 새 앱(앱이 그림 + 재료 받기 state·git)이 연 주의 방문 수가 같다(DV-1597).
+    10분 안 다시 열기는 앱 기록도 묶고, 재료 받기(state·git)는 방문이 아니다."""
+    # 세 번 열기: 0분(30초 머묾), 3분(10분 안 다시 열기), 40분
+    old_app = [_ev(0, "screen"), _ev(0, "screen_time", ms=30_000), _ev(3, "screen"), _ev(4, "screen_time", ms=60_000),
+               _ev(40, "screen"), _ev(41, "screen_time", ms=60_000)]
+    new_app = [_ev(0, "screen", "native"), _ev(0, "screen_time", ms=30_000), _ev(4, "screen_time", ms=60_000),
+               _ev(41, "screen_time", ms=60_000)]
+    new_app += [_ev(m, "screen", "state") for m in range(0, 120, 7)] + [_ev(20, "screen", "git"), _ev(90, "screen", "git")]
+    # 서버 기록이 한 줄이라도 있으면 앱 기록을 버리던 옛 셈이 갈리던 경우: 앱이 그리는 목록에 옛 앱 한 번 + 새 앱 두 번
+    mixed = [_ev(0, "screen", target="admin.cc"), _ev(30, "screen_time", ms=5_000, target="admin.cc"),
+             _ev(60, "screen_time", ms=5_000, target="admin.cc")]
+    assert Period(old_app, {}).visits()["admin.cc/new"] == 2
+    assert Period(new_app, {}).visits()["admin.cc/new"] == 2
+    assert Period(new_app, {}).screen_people() == {"admin.cc/new": 1}
+    assert Period(mixed, {}).visits()["admin.cc"] == 3
 
 
 def test_network_error_on_new_version_is_not_new(env):
