@@ -72,7 +72,7 @@ internal fun answerKeys(items: List<ChatItem>, copyKey: String): List<String> {
     return items.subList(start, end + 1).map { it.key }
 }
 
-/** 답 글(블록)을 복사·인용할 맨글로. 블록마다 한 줄, 목록은 표시를 앞에, 표는 칸을 " | "로. */
+/** 답 글(블록)을 복사·인용·찾기할 맨글로. 블록마다 한 줄, 목록은 표시를 앞에, 표는 칸을 " | "로. UI 블록(ui)은 대체 글(runs). */
 internal fun List<DocBlock>.plainText(): String {
     fun List<TextRun>.s() = joinToString("") { it.text }
     return mapNotNull { b ->
@@ -80,7 +80,7 @@ internal fun List<DocBlock>.plainText(): String {
             "code" -> b.text
             "li" -> "  ".repeat((b.level - 1).coerceAtLeast(0)) + "${b.marker} ${b.runs.s()}"
             "table" -> (listOf(b.head) + b.rows).joinToString("\n") { r -> r.joinToString(" | ") { it.s() } }
-            "rule" -> null
+            "rule", "ui_wait" -> null
             else -> b.runs.s()
         }
     }.joinToString("\n")

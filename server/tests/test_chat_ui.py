@@ -1,6 +1,7 @@
 """대화 답 안 UI 블록(```moonlet-ui) — 검사기·템플릿 다섯 개·doc()/blocks()·옛 앱 대체 글·이용 기록(UX-286, 집주인 결정 UP-292·293)."""
 
 import json
+from pathlib import Path
 
 from moonlet_server.ui import chat_ui, compat, markdown
 from moonlet_server.ui.nodes import NODE_TYPES, screen
@@ -260,6 +261,30 @@ def test_tf_ticket_screen_draws_ui_for_renderer35_and_text_for_older(env):
     alt = [n for n in walk(old["body"]) if n.get("type") == "text" and n.get("text", "").startswith("이사 준비")]
     assert alt and "트럭 부르기" in alt[0]["text"]
     assert "moonlet-ui" not in json.dumps(new, ensure_ascii=False)  # 원문 코드 블록으로 새지 않는다
+
+
+APP_DOC = Path(__file__).parents[2] / "client/shared/ui/src/jvmTest/resources/griffin/chat-ui-doc.json"
+APP_ANSWER = "\n\n".join([
+    "이번 주 집안일을 정리했어요. **숫자 먼저** 보세요.",
+    block({"template": "stats", "data": STATS["data"]}),
+    block(STEPS),
+    "자세한 건 아래 카드와 버튼으로요.",
+    block(CARD),
+    block(ACTIONS),
+    block(GALLERY),
+])
+
+
+def test_app_fixture_doc_with_five_templates():
+    """앱 스냅샷·시험(ChatUiTest.kt)이 그리는 답 — 서버 doc()가 실제로 내는 블록이다. 템플릿 모양이 바뀌면 여기서 걸린다:
+    고정본을 지우고 이 시험을 다시 돌려 새로 쓰고, 앱 시험도 맞춘다. 흘러오는 중(ui_wait) 한 장면도 함께."""
+    streaming = APP_ANSWER[:APP_ANSWER.rindex("```moonlet-ui")] + "```moonlet-ui\n{\"templ"  # 마지막(gallery) 블록이 오는 중
+    out = {"done": markdown.doc(APP_ANSWER), "live": markdown.doc(streaming, live=True)}
+    assert [b["t"] for b in out["done"]] == ["p", "ui", "ui", "p", "ui", "ui", "ui"]
+    assert out["live"][-1]["t"] == "ui_wait"
+    if not APP_DOC.exists():
+        APP_DOC.write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n")
+    assert json.loads(APP_DOC.read_text()) == out
 
 
 # ── 이용 기록 ──

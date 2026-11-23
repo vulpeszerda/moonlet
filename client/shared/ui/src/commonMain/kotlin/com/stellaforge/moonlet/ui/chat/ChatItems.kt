@@ -192,6 +192,9 @@ private fun DocBlockView(b: DocBlock, open: OpenLink, onCopy: (String, String) -
             }
         }
         "rule" -> HorizontalDivider(top)
+        // 대화 안 UI 블록(렌더러 35, UX-286): 서버가 검사한 노드를 SDUI 렌더러로. 노드가 없으면 대체 글(runs)
+        "ui" -> b.node?.let { ChatUiBlock(it, open, onCopy, top) } ?: RunsText(b.runs, body, open, top)
+        "ui_wait" -> ChatUiWait(top)
         else -> RunsText(b.runs, body, open, top)
     }
 }
@@ -506,13 +509,16 @@ private fun TfAsk(item: ChatItem, session: ChatSession) {
 
 /**
  * 블록 하나의 글자 수(흘려 보일 때 세는 단위). 가로줄과 표는 한 글자로 센다 — 표는 통째로 드러나니,
- * 안의 글자를 세면 표가 다 보인 뒤에도 그만큼 다음 글이 멈춘다(DV-1101).
+ * 안의 글자를 세면 표가 다 보인 뒤에도 그만큼 다음 글이 멈춘다(DV-1101). UI 블록(ui·ui_wait)도 통째로 드러나니 한 글자.
  */
 private fun DocBlock.size(): Int = when (t) {
     "code" -> text.length
-    "table", "rule" -> 1
+    in WHOLE -> 1
     else -> runs.sumOf { it.text.length }
 }
+
+/** 흘려 보일 때 자르지 않고 통째로 드러내는 블록. */
+private val WHOLE = setOf("table", "rule", "ui", "ui_wait")
 
 private fun List<TextRun>.take(n: Int): List<TextRun> {
     var left = n
@@ -546,7 +552,7 @@ internal fun List<DocBlock>.firstChars(n: Int, starts: IntArray = starts()): Lis
     }
     if (lo == 0) return emptyList()
     val b = this[lo - 1]
-    if (starts[lo] <= n || b.t == "table" || b.t == "rule") return if (lo == size) this else subList(0, lo)
+    if (starts[lo] <= n || b.t in WHOLE) return if (lo == size) this else subList(0, lo)
     val left = n - starts[lo - 1]
     return subList(0, lo - 1) + if (b.t == "code") b.copy(text = b.text.take(left)) else b.copy(runs = b.runs.take(left))
 }
