@@ -284,11 +284,13 @@ def status(label: str, tone: str, style: str = "pill", **mod: Any) -> Node:
     return _node("status", label=label, tone=tone, style=style, **mod)
 
 
-def count(value: int, tone: str = "accent", **mod: Any) -> Node:
-    """숫자 배지(렌더러 3, CountBadge). tone: accent(안 읽음·남은 것)|human(사람 차례)."""
+def count(value: int, tone: str = "accent", label: str | None = None, **mod: Any) -> Node:
+    """숫자 배지(렌더러 3, CountBadge). tone: accent(안 읽음·남은 것)|human(사람 차례).
+    label(렌더러 36 — compat.NEW_MARK_RENDERER): 숫자 대신 그릴 글자(브리핑 새 기사 "N", LEADER-1033). 모르는 앱은 value를 그리므로
+    label을 쓰는 화면은 36 미만 앱에 이 노드를 보내지 않는다."""
     if tone not in TONES["count"]:
         raise ValueError(f"모르는 숫자 tone: {tone}")
-    return _node("count", value=value, tone=tone, **mod)
+    return _node("count", value=value, tone=tone, label=label, **mod)
 
 
 def avatar(name: str, seed: int, size: str = "m", **mod: Any) -> Node:

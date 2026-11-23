@@ -15,6 +15,7 @@ from ...messaging import IS_NOTICE
 from ...news import feed as news_feed
 from ...models import Message, User, UserStatus
 from ...views import granted_keys, shown_keys
+from ..compat import NEW_MARK_RENDERER
 from ..nodes import avatar, button, card, column, count, icon, list_item, navigate, open_menu, row, screen, section, text
 from ..registry import UiContext, ui_screen
 from . import cc, checklist
@@ -87,11 +88,16 @@ def menu_counts(ctx: UiContext, granted: set[str], items=None) -> dict[str, int]
 def quiet_counts(ctx: UiContext, granted: set[str]) -> dict[str, int]:
     """메뉴 키 → '전체' 화면 줄·데스크톱 사이드바에만 붙이는 수(0은 뺀다). 폰 하단 막대 '전체' 칸에는 더하지 않는다.
 
-    브리핑 = 마지막 성공 회차의 안 읽은 새 소식 수(LEADER-1000·UX-278). 하루 5번 늘 새로 차서 막대 칸에 더하면 '할 일'이 묻힌다."""
-    out = {}
-    if "news" in granted:
-        out["news"] = sum(news_feed.new_counts(ctx.app.state.db, ctx.user.id).values())
-    return {k: n for k, n in out.items() if n}
+    지금 붙이는 메뉴는 없다 — 브리핑(LEADER-1000)은 숫자 대신 "N" 표시로 바뀌어 new_marks로 갔다(LEADER-1033). 옛 앱이 줄지 않는
+    옛 숫자를 띄우지 않게 여기서 뺐다. 칸(GET /badges quiet)은 앱이 읽으므로 둔다."""
+    return {}
+
+
+def new_marks(ctx: UiContext, granted: set[str]) -> list[str]:
+    """숫자 대신 "N" 표시를 켤 메뉴 키(집주인 지시 LEADER-1033, 결정 UP-299 A). 폰 하단 막대·사이드바·'전체' 화면 줄이 쓴다.
+
+    브리핑 = 마지막 성공 회차에 새 기사가 있고 그 회차 뒤로 브리핑을 아직 안 열었을 때(news_feed.has_unopened)."""
+    return ["news"] if "news" in granted and news_feed.has_unopened(ctx.app.state.db, ctx.user.id) else []
 
 
 def _cc_asks(ctx: UiContext) -> int | None:
@@ -102,9 +108,11 @@ def _cc_asks(ctx: UiContext) -> int | None:
         return None
 
 
-def _menu_row(ctx: UiContext, feature, counts: dict[str, int]) -> dict:
+def _menu_row(ctx: UiContext, feature, counts: dict[str, int], marks: frozenset[str] = frozenset()) -> dict:
     supporting, badge = None, None
     n = counts.get(feature.key)
+    if not n and feature.key in marks:  # 숫자가 있으면 숫자가 먼저(UX-298)
+        badge = count(0, tone="accent", label="N")
     if feature.key == "messages":
         n = _recent_count(ctx)
         supporting = f"최근 하루 {n}개" if n else "최근 하루 동안 없어요"
@@ -126,11 +134,13 @@ def _menu_row(ctx: UiContext, feature, counts: dict[str, int]) -> dict:
 
 def _menus(ctx: UiContext, granted: set[str], items) -> list:
     counts = {**quiet_counts(ctx, granted), **menu_counts(ctx, granted, items)}
+    # "N" 알약은 count label을 아는 앱(렌더러 36)에만 — 옛 앱은 label을 몰라 0을 그린다
+    marks = frozenset(new_marks(ctx, granted)) if ctx.client_version >= NEW_MARK_RENDERER else frozenset()
     out = []
     for group, title in GROUPS:  # 묶음·순서는 catalog 한 곳(데스크톱 사이드바와 같다). 권한 있는 메뉴가 없는 묶음은 숨긴다
         features = [f for f in ALL_FEATURES if f.group == group and f.key in granted and f.key != "home"]
         if features:
-            out += [section(title), card(*[_menu_row(ctx, f, counts) for f in features], padding="none", spacing="none")]
+            out += [section(title), card(*[_menu_row(ctx, f, counts, marks) for f in features], padding="none", spacing="none")]
     return out
 
 

@@ -3,7 +3,9 @@
 카드 데이터는 news/feed.py(8단계 사람별 반영)가 만든다. 이 파일은 그 값을 디스커버 꼴 카드로 그린다.
 - 1~5위 큰 카드(사진 위 · 제목 · 요약 · 더보기), 6위부터 작은 카드(글 왼쪽 · 88dp 사진 오른쪽). 관점 칩을 고르면 그 관점 안에서 다시 1~5위.
 - 칩·회차 고름은 화면 params(p · run)로 들고 다니고, 고르면 제자리에서 다시 그린다(화면을 쌓지 않는다).
-- 카드를 누르면 읽음으로 남기고 브라우저로 연다 — 다음에 열면 '이미 본 소식'에 접힌다.
+- 보이는 회차의 새 기사는 맨 위에 옅은 파랑 카드 + "새 소식"으로 — 읽어도 다음 회차까지 그대로(LEADER-1033, UX-298).
+  브리핑을 열면(회차 고름 없이) 메뉴 "N" 표시가 꺼진다(news_user_open).
+- 카드를 누르면 읽음으로 남기고 브라우저로 연다 — 새 기사가 아니면 다음에 열 때 '이미 본 소식'에 접힌다.
   렌더러 33 앱(② PR-3·4, UX-273)은 앱 안 기사 상세(news/article — 웹뷰 + 노바 바텀시트, 앱 네이티브 화면)로 간다.
   카드 공유 자리도 33부터 기기 공유 시트(share), 카드가 1초 넘게 보이고 안 눌리면 지나침(seen → news_user_issue.skipped).
 - ♡·관심 없음·출처 덜 보기는 기록만 한다(점수 반영은 ④ PR-7).
@@ -15,12 +17,13 @@ from urllib.parse import urlparse
 
 from ... import nova_packs
 from ...news import feed as news_feed
+from ...news import translate as news_translate
 from ...news.config import config_path, load_config
 from ..nodes import (
     avatar, badge, box, button, call, card, chips, column, copy, disclosure, empty_state, icon, icon_button, icon_item, image, keyed,
     list_item, navigate, open_url, reload, row, screen, share, sheet, text, toast,
 )
-from ..compat import GLYPH_RENDERER
+from ..compat import GLYPH_RENDERER, NEW_MARK_RENDERER
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
@@ -164,15 +167,22 @@ def _changed(c: dict):
         f"바뀐 점: {c['changed']}", style="body_small", color="text_muted", max_lines=2)
 
 
+def _fresh(c: dict) -> bool:
+    """피드 맨 위 새 기사(보이는 회차의 state new, LEADER-1033). 저장한 기사 화면 카드는 state가 없어 늘 아니다."""
+    return c["state"] == "new"
+
+
 def _meta_line(c: dict, meta: str):
-    up = _update_badge(c)
+    # 새 기사는 메타 줄 맨 앞 "새 소식"(업데이트 표시와 같은 자리, UX-298) — 옅은 파랑 카드 위라 흰 알약
+    up = (_fresh(c) and badge("새 소식", color="surface")) or _update_badge(c)
     line = text(meta, style="label_medium", color="text_muted", max_lines=1)
     return row(up, line, spacing="xs", align="center") if up else line
 
 
 def _card_node(c: dict, children: tuple, detail: bool, track: bool = True) -> dict:
-    """카드 틀: 누르면 읽음 + 상세(또는 브라우저). 렌더러 33 피드는 seen(1초 넘게 보이면 지나침 후보)을 단다 — 저장한 기사 화면은 안 단다."""
-    node = card(*children, padding="none", spacing="none", click=_read(c, detail),
+    """카드 틀: 누르면 읽음 + 상세(또는 브라우저). 렌더러 33 피드는 seen(1초 넘게 보이면 지나침 후보)을 단다 — 저장한 기사 화면은 안 단다.
+    새 기사는 옅은 파랑 카드(variant tinted = accent_soft, 띄움은 다른 카드와 같다 — UX-298)."""
+    node = card(*children, variant="tinted" if _fresh(c) else None, padding="none", spacing="none", click=_read(c, detail),
                 seen=str(c["issue_id"]) if detail and track else None)
     return keyed(node, f"news-{c['issue_id']}")
 
@@ -276,7 +286,10 @@ def news(ctx: UiContext) -> dict:
     labels = _labels(cfg)
     now = _now()
     p = _perspective(ctx, cfg)
-    data = news_feed.build_feed(_db(ctx), ctx.user.id, cfg, _run_param(ctx))
+    picked_run = _run_param(ctx)
+    data = news_feed.build_feed(_db(ctx), ctx.user.id, cfg, picked_run)
+    if picked_run is None:  # 브리핑을 열었다 → 메뉴 "N"을 끈다(회차를 골라 지난 회차를 볼 때는 아니다, LEADER-1033)
+        news_feed.mark_opened(_db(ctx), ctx.user.id)
     actions = [*_nova_button(ctx), icon_button("more_vert", _menu_sheet(ctx), description="메뉴")]
     run = data["run"]
     if run is None:
@@ -294,7 +307,7 @@ def news(ctx: UiContext) -> dict:
         text(f"{data['notice']} · 지난 회차를 보여 드려요", style="body_small", color="text_muted"),
         spacing="xs", align="center",
     )
-    # 칩 글자 끝에 보이는 회차의 안 읽은 새 소식 수(0이면 없음, LEADER-1000·UX-278)
+    # 칩 글자 끝에 보이는 회차의 새 기사(맨 위 하일라이트) 수 — 읽어도 줄지 않는다(0이면 없음, LEADER-1033·UX-298)
     fresh = news_feed.new_counts(_db(ctx), ctx.user.id, run["id"])
     options = [("all", _with_count("전체", sum(fresh.values())))] + [
         (k, _with_count(CHIP_LABELS.get(k, labels[k]), fresh.get(k, 0))) for k in cfg["perspectives"]]
@@ -447,11 +460,27 @@ def article_data(ctx: UiContext) -> dict:
     original = a["original_title"] if _foreign(a["original_title"]) and a["original_title"] != a["title"] else None
     nova = bool(ctx.user.is_owner)
     target = nova_packs.article_target(a["issue_id"], ctx.user.id)
+    url, original_url = a["url"], None
+    ko = _translated_path(ctx, a)
+    if ko:  # 해외 기사 번역본(LEADER-1033): url = 번역 읽기 화면, original_url = 원문(⋮ "원문 보기")
+        url, original_url = ko, a["url"]
     return {
         "type": "article", "id": a["issue_id"], "domain": domain(a["url"]), "title": a["title"], "original_title": original,
-        "url": a["url"], "source": a["source"], "summary": a["summary"], "questions": [str(q) for q in (a["questions"] or [])][:3],
+        "url": url, "original_url": original_url, "source": a["source"], "summary": a["summary"],
+        "questions": [str(q) for q in (a["questions"] or [])][:3],
         "nova": nova, "target": target, "session": _session(ctx, target) if nova else None,
     }
+
+
+def _translated_path(ctx: UiContext, a: dict) -> str | None:
+    """번역본 읽기 화면 주소(서버 기준 상대 주소 — 앱이 지금 붙은 서버 주소로 푼다). 번역본이 없으면(유료벽·실패·아직 전) None.
+    상대 주소를 푸는 앱(렌더러 36)에만 — 옛 앱은 이 값을 웹뷰에 그대로 넣어 못 여니 원문 그대로 둔다."""
+    if ctx.client_version < NEW_MARK_RENDERER or not a.get("article_id") or not _foreign(a["original_title"]):
+        return None
+    if news_translate.translation(_db(ctx), a["article_id"]) is None:
+        return None
+    token = news_translate.link_token(ctx.app.state.settings.jwt_secret, ctx.user.id, a["article_id"])
+    return news_translate.reader_path(a["article_id"], token)
 
 
 @ui_screen(ARTICLE_ROUTE)

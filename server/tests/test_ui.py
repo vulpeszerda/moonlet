@@ -273,10 +273,13 @@ def test_me_menus_carry_icon_and_pin(client):
     # 그 뒤 생긴 그리핀(UP-189)을 집주인 지시로 더하고(LEADER-455 "그리핀 왜 탭에 안뜨냐"),
     # 순서를 집주인 지시로 바꿈(LEADER-463 "하단 탭 순서는 홈/그리핀/tf/미디어/전체메뉴 순이야").
     # 홈·전체 칸은 앱이 늘 붙이고, 가운데는 pin 순서다. 알림·할 일은 막대에서 빠지고 홈·'전체' 화면에서 연다.
-    assert {k: m["pin"] for k, m in menus.items() if m["pin"]} == {"admin.cc": 1, "tf": 2, "studio": 3}
+    # 미디어 자리에 브리핑(집주인 지시 LEADER-1033 "이 메뉴를 미디어 스튜디오 대신 탭에서 보이게해", UX-298):
+    # 앱은 권한 있는 pin 중 앞 3개만 막대에 올리므로 집주인 막대는 [홈 · 그리핀 · TF · 브리핑 · 전체], 미디어는 '전체'로.
+    assert {k: m["pin"] for k, m in menus.items() if m["pin"]} == {"admin.cc": 1, "tf": 2, "news": 3, "studio": 4}
+    assert [k for k, m in sorted(menus.items(), key=lambda kv: kv[1]["pin"] or 99) if m["pin"]][:3] == ["admin.cc", "tf", "news"]
     assert menus["vpn"]["pin"] is None and menus["studio.private"]["pin"] is None
     assert (menus["studio"]["title"], menus["studio"]["icon"]) == ("미디어 스튜디오", "image")
-    # 가족(crew): 받은 tf가 없으면 [홈 · 미디어 · 전체] — 그리핀은 집주인 전용이라 오르지 않는다. studio 권한이 없는 visitor는 미디어 칸도 없다.
+    # 가족(crew): 받은 tf·브리핑 권한이 없으면 [홈 · 미디어 · 전체] 그대로 — 그리핀은 집주인 전용이라 오르지 않는다. studio 권한이 없는 visitor는 미디어 칸도 없다.
     family = _invite(client, owner, "kid@example.com")
     assert [m["key"] for m in client.get("/api/me", headers=family).json()["menus"] if m["pin"]] == ["studio"]
     client.post("/api/admin/members", json={"email": "guest@example.com", "role_key": "visitor"}, headers=owner)
@@ -301,8 +304,9 @@ def test_catalog_icons_exist_and_pins_are_unique():
 
     on_bar = [f.icon for f in ALL_FEATURES if f.pin is not None or f.key == "home"]
     assert all(OUTLINED_ICON_PATHS.get(i) not in (None, ICON_PATHS[i]) for i in on_bar)
-    # 앱 막대는 홈·전체 포함 5칸(Shell.kt MAX_TABS)이라 가운데 pin 메뉴는 3개까지만 다 보인다.
-    assert len(pins) == len(set(pins)) <= 3
+    # 앱 막대는 홈·전체 포함 5칸(Shell.kt MAX_TABS)이라 권한 있는 pin 메뉴 중 앞 3개만 막대에 오른다.
+    # 4번째(미디어 스튜디오)는 브리핑 권한이 없는 사람(Crew)에게만 막대에 오른다(LEADER-1033).
+    assert len(pins) == len(set(pins)) <= 4
 
 
 def test_home_renderer2_gets_lowered_nodes(client):

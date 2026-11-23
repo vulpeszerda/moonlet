@@ -183,7 +183,8 @@ def get_screen(
 
 @router.get("/badges")
 def get_badges(user: CurrentUser, session: SessionDep, request: Request) -> dict:
-    """메뉴 숫자 뱃지: {"badges": {메뉴 키: 수}, "quiet": {메뉴 키: 수}}. 0인 메뉴는 없다. badges는 폰 하단 막대·사이드바, quiet는 사이드바만.
+    """메뉴 숫자 뱃지: {"badges": {메뉴 키: 수}, "quiet": {메뉴 키: 수}, "new": [메뉴 키]}. 0인 메뉴는 없다.
+    badges는 폰 하단 막대·사이드바, quiet는 사이드바만, new는 숫자 대신 "N"(막대·사이드바, 숫자가 있으면 숫자가 먼저).
 
     메뉴 키로 주므로 다른 메뉴에 뱃지를 더할 때 서버(home.menu_counts)만 고치면 된다. 앱은 화면을 옮기거나 앞으로 올 때 다시 부른다.
     """
@@ -194,6 +195,9 @@ def get_badges(user: CurrentUser, session: SessionDep, request: Request) -> dict
     # 0뿐이면 칸을 뺀다. 옛 앱은 모르는 칸을 무시한다.
     if quiet := home_screen.quiet_counts(ctx, granted):
         out["quiet"] = quiet
+    # new: 숫자 대신 "N" 표시를 켤 메뉴 키(브리핑 새 기사, LEADER-1033 · 결정 UP-299 A). 비면 칸을 뺀다. 옛 앱은 무시한다.
+    if new := home_screen.new_marks(ctx, granted):
+        out["new"] = new
     return out
 
 

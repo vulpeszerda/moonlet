@@ -70,6 +70,9 @@ GLYPH_RENDERER = 34
 # 그 묶음의 CHAT_UI_ALT 칸에 대체 글 노드를 싣는다. 이 값 미만 앱에는 downgrade가 묶음을 대체 글로 바꾸고, 이 값 이상 앱에는 칸만 뺀다.
 CHAT_UI_RENDERER = 35
 CHAT_UI_ALT = "chat_ui_alt"
+# 렌더러 36: count label(숫자 대신 글자 — 브리핑 새 기사 "N", LEADER-1033·UX-298 결정 UP-299 A). 낮출 것은 없다 — 이 값 미만 앱에는
+# '전체' 화면 브리핑 줄이 "N" 알약을 빼고 보낸다(옛 앱은 label을 몰라 value를 그린다).
+NEW_MARK_RENDERER = 36
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 

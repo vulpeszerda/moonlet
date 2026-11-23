@@ -1,7 +1,8 @@
 """브리핑 회차 하나(설계 LEADER-987 2절 1~7단계).
 
 1 수집(규칙) → 2 같은 사건 묶기·관점 점수(AI, 관점마다 1번 병렬) → 3 객관 신호 보정(규칙) → 4 본문·og:image(규칙)
-→ 5 최종 순위(AI 1번) → 6 카드 글(AI, 새·업데이트 이슈만) → 7 스냅샷 저장.
+→ 5 최종 순위(AI 1번) → 6 카드 글(AI, 새·업데이트 이슈만) → 7 스냅샷 저장
+→ (회차를 성공으로 적은 뒤) 8 해외 기사 한국어 번역(AI, 기사마다 한 번 — news/translate.py, LEADER-1033).
 
 - AI가 한 번이라도 실패하면(구독 한도 포함) 회차는 `failed`로 남고 스냅샷을 쓰지 않는다 — 화면은 지난 스냅샷을 보인다.
   2단계를 못 거친 기사는 `scored_at`이 비어 다음 회차가 다시 본다.
@@ -21,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from .ai import AiError
 from .fetch import FeedItem, clean_url, extract_page, google_news_title, is_ai_related, parse_anthropic, parse_feed
 from .models import NewsArticle, NewsIssue, NewsRun, NewsRunItem, NewsUserIssue
+from .translate import foreign, run_translations
 
 log = logging.getLogger(__name__)
 
@@ -112,6 +114,7 @@ class Pipeline:
             run_id = run.id
         t0 = time.monotonic()
         status, error, kind = "ok", None, None
+        reps: list[int] = []
         try:
             with self.db.open() as s:
                 self.collect(s)
@@ -123,6 +126,7 @@ class Pipeline:
                 self.write(s, ranked)
                 self.snapshot(s, run_id, ranked)
                 self.cleanup(s)
+                reps = self._reps(s, ranked)
                 s.commit()
         except AiError as e:
             status, error, kind = "failed", str(e), e.kind
@@ -143,10 +147,42 @@ class Pipeline:
             s.commit()
             s.refresh(run)
             s.expunge(run)
+        if status == "ok" and reps:
+            run = self._translate(run_id, reps, tally) or run
         save = getattr(self.fetcher, "save", None)
         if save:
             save()
         return run
+
+    # ---- 8 해외 기사 번역(LEADER-1033, 결정 UP-300 가) — 회차를 성공으로 적은 뒤에 돈다(피드는 먼저 보인다) ----
+
+    def _reps(self, s, ranked) -> list[int]:
+        """스냅샷 순서대로 이슈마다 대표 기사 id(피드 위쪽 기사가 먼저 번역되게)."""
+        arts = self._issue_articles(s, [i.id for i, _ in ranked])
+        out = []
+        for issue, _ in ranked:
+            rep = representative(arts.get(issue.id, []), self.trust)
+            if rep is not None and foreign(issue.anchor_title):
+                out.append(rep.id)
+        return out
+
+    def _translate(self, run_id: int, reps: list[int], tally) -> NewsRun | None:
+        """번역 결과(수·걸린 시간·토큰)를 회차 기록 stats.translate·usage에 더한다. 번역이 실패해도 회차는 성공 그대로."""
+        try:
+            got = run_translations(self.db, self.ai, self.cfg, self.fetcher, reps, utcnow())
+        except Exception:  # 번역이 회차 결과를 바꾸지 않게
+            log.exception("브리핑 번역 단계 실패(회차 %s)", run_id)
+            return None
+        with self.db.open() as s:
+            run = s.get(NewsRun, run_id)
+            run.stats = {**(run.stats or {}), "translate": got}
+            if tally is not None:
+                run.ai_calls, run.input_tokens, run.output_tokens = tally.calls, tally.input_tokens, tally.output_tokens
+                run.usage = tally.as_dict()
+            s.commit()
+            s.refresh(run)
+            s.expunge(run)
+            return run
 
     # ---- 1 수집 ----
 

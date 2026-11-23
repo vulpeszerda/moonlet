@@ -27,7 +27,7 @@ from .rc_local import LocalRcServer, ensure_token
 from .screen import ScreenView
 from .realtime import ConnectionHub
 from .release_queue import ReleaseQueue
-from .routers import admin, app_updates, auth, cc as cc_router, claude, features, files as files_router, me, messages, studio, tf as tf_router, ui, usage, vpn, ws
+from .routers import admin, app_updates, auth, cc as cc_router, claude, features, files as files_router, me, messages, news as news_router, studio, tf as tf_router, ui, usage, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier
 from .tf import TfCli, TfWatcher
 from .tools import StudioWatcher, ToolCli
@@ -181,7 +181,7 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, tf_router, studio, cc_router, usage, files_router, ws):
+    for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, tf_router, studio, cc_router, usage, files_router, news_router, ws):
         app.include_router(module.router)
     app.include_router(app_updates.public_router)
 
