@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +20,7 @@ import com.stellaforge.moonlet.core.update.UpdateState
 import com.stellaforge.moonlet.ui.components.CardVariant
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletCard
+import com.stellaforge.moonlet.ui.components.MoonletLinearProgress
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.ui.theme.keepWords
@@ -72,7 +72,7 @@ internal fun UpdateBannerContent(
                 }
             }
             (state as? UpdateState.Downloading)?.let {
-                LinearProgressIndicator(progress = { it.progress }, modifier = Modifier.fillMaxWidth())
+                MoonletLinearProgress(it.progress, Modifier.fillMaxWidth())
             }
         }
     }

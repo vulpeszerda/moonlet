@@ -83,7 +83,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 아바타 | s·m·l | 홈·메시지·나 | `avatar` | `Avatar` |
 | 상태 표시 | dot·dot_text·pill × 5 tone | tf·나(연결) | `status` | `StatusIndicator` |
 | 숫자 배지 | accent·human | 홈 | `count` | `CountBadge` |
-| 진행 표시 | 막대·고리 · 아이콘 크기 고리(`size`, 선 굵기 = 크기의 1/10 — 아이콘 자리에 두는 스피너, 렌더러 17) | 홈 · 그리핀 세션 목록(진행 중) | `progress` | (Material 그대로) |
+| 진행 표시 | 막대·고리 · 아이콘 크기 고리(`size`, 선 굵기 = 크기의 1/10 — 아이콘 자리에 두는 스피너, 렌더러 17) | 홈 · 그리핀 세션 목록(진행 중) | `progress` | 값 있는 막대는 틈·끝 점 없이 `track` 위 한 줄(4dp, 끝 둥글게) — `MoonletLinearProgress`(업데이트 띠·파일 올리기도 같은 함수). 값 없는 막대·고리는 Material 그대로 |
 | 구분선 | 선·날짜 | 메시지 | `divider` | (Material 그대로) |
 | 빈 화면 | empty·error | 체크리스트·tf | `empty_state` | `EmptyState` |
 | 버튼 | filled·tonal·outlined·text·danger | 모든 곳 | `button` | `MoonletButton` |

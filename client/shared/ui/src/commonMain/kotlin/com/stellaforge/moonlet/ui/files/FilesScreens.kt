@@ -33,7 +33,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
@@ -109,6 +108,7 @@ import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.MoonletChip
 import com.stellaforge.moonlet.ui.components.MoonletDropdownMenu
+import com.stellaforge.moonlet.ui.components.MoonletLinearProgress
 import com.stellaforge.moonlet.ui.components.MoonletSwitch
 import com.stellaforge.moonlet.ui.components.PathBar
 import com.stellaforge.moonlet.ui.components.SORT_MTIME
@@ -911,9 +911,9 @@ internal fun TransferRow(item: TransferItem, retry: () -> Unit) {
         .padding(horizontal = Inset.PAGE, vertical = Space.SM).testTag("transfer-${item.key}")) {
         Text(item.name, color = c.text, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
         Text(detail, color = if (item.phase == "failed") c.danger else c.textMuted, style = MaterialTheme.typography.bodySmall)
-        if (!item.ended) LinearProgressIndicator(
-            progress = { (if (item.toDevice && item.phase == "delivering") (item.sent + item.delivered) / 2f else item.sent.toFloat()) / item.size.coerceAtLeast(1) },
-            modifier = Modifier.fillMaxWidth().padding(top = Space.XS).height(3.dp), color = c.accent, trackColor = c.track,
+        if (!item.ended) MoonletLinearProgress(
+            (if (item.toDevice && item.phase == "delivering") (item.sent + item.delivered) / 2f else item.sent.toFloat()) / item.size.coerceAtLeast(1),
+            Modifier.fillMaxWidth().padding(top = Space.XS), c.accent,
         )
     }
 }
