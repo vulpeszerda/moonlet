@@ -391,7 +391,8 @@ def test_repo_rules(eng, tmp_path):
     srv = git_repo(tmp_path / "srv/moonlet/app")
     r = eng.http.post("/v1/repos", json={"path": str(srv)})
     assert r.status_code == 400 and r.json()["error"] == "forbidden"
-    assert eng.http.post("/v1/repos", json={"path": "relative/path"}).json()["error"] == "bad_path"
+    rel = eng.http.post("/v1/repos", json={"path": "relative/path"}).json()
+    assert rel["error"] == "bad_path" and rel["detail"] == "/나 ~/로 시작하는 경로로 적어 주세요"  # ~/도 된다고 알린다(LEADER-1016)
     assert eng.http.post("/v1/repos", json={"path": str(tmp_path / "nope")}).json()["error"] == "bad_path"
     # git이 아닌 폴더·레포 안 하위 폴더도 등록한다(LEADER-559) — 목록의 git 칸으로 구별
     plain = tmp_path / "plain"

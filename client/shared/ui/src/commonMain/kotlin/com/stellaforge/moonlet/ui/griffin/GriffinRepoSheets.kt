@@ -70,7 +70,7 @@ internal fun repoAdder(repo: ChatRepository, store: GriffinData?) = RepoAdder { 
 internal fun ChatDo.opensRepoAdd(): Boolean = route == GRIFFIN_REPOS_ROUTE && params["add"] == "1"
 
 /** 레포 관리 화면 안내 글(서버 repos_page intro와 같다). */
-internal const val REPO_ADD_INTRO = "세션을 열 폴더를 등록해요. 홈 폴더 아래만 되고, ~/srv 아래(운영 배포 클론)는 안 돼요. " +
+internal const val REPO_ADD_INTRO = "세션을 열 폴더를 등록해요. 홈 폴더 아래만 되고 ~/로 시작해 적어도 돼요. ~/srv 아래(운영 배포 클론)는 안 돼요. " +
     "git 레포가 아닌 폴더는 worktree 없이 그 폴더에 바로 써요."
 
 /**
@@ -116,7 +116,7 @@ internal fun RepoAddSheet(action: RepoAdder, onClose: () -> Unit, onAdded: (Stri
                 Column(Modifier.padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
                     OutlinedTextField(path, { path = it; error = null },
                         Modifier.fillMaxWidth().focusRequester(focus).testTag("repos-path"),
-                        label = { Text("폴더 경로") }, placeholder = { Text("/Users/stella/workspace/moonlet") }, singleLine = true,
+                        label = { Text("폴더 경로") }, placeholder = { Text("~/workspace/moonlet") }, singleLine = true,
                         isError = error != null, supportingText = error?.let { e -> { Text(e, modifier = Modifier.testTag("repos-error")) } })
                     OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth().testTag("repos-name"),
                         label = { Text("이름(비우면 폴더 이름)") }, singleLine = true)

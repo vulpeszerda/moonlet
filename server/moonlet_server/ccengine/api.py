@@ -228,12 +228,12 @@ def _err(code: str, detail: str, status: int) -> JSONResponse:
 
 
 def validate_repo(cfg: EngineConfig, raw: str) -> Path:
-    """절대 경로 · 있는 폴더 · repo_root 아래 · forbidden_roots(~/srv) 밖.
+    """절대 경로(~/는 홈으로 풂) · 있는 폴더 · repo_root 아래 · forbidden_roots(~/srv) 밖.
     git 레포가 아니어도 된다(LEADER-559) — 그 폴더 세션은 worktree 없이 폴더에 바로 쓴다(runner.is_git_top).
     git 레포 안의 하위 폴더도 그런 폴더로 본다(worktree는 레포 맨 위에서만 만든다)."""
     p = Path(raw).expanduser()
     if not p.is_absolute():
-        raise EngineError("bad_path", "절대 경로로 적어 주세요")
+        raise EngineError("bad_path", "/나 ~/로 시작하는 경로로 적어 주세요")
     real = p.resolve()
     if not real.is_dir():
         raise EngineError("bad_path", "그런 폴더가 없어요")

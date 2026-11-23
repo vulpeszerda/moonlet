@@ -250,7 +250,7 @@ class GriffinHomeMenuTest {
     @Test
     fun repoAddOpensWithPathFieldInView() {
         val many = ChatPage(title = "레포 관리", repos = ReposPage(
-            intro = "세션을 열 폴더를 등록해요. 홈 폴더 아래만 되고, ~/srv 아래(운영 배포 클론)는 안 돼요.",
+            intro = "세션을 열 폴더를 등록해요. 홈 폴더 아래만 되고 ~/로 시작해 적어도 돼요. ~/srv 아래(운영 배포 클론)는 안 돼요.",
             items = (1..9).map { RepoItem(it, "repo-$it", "/Users/stella/workspace/repo-$it") }))
         fun draw(params: Map<String, String>, name: String): Int {
             val state = ChatPageState(Repo(home, many), "admin.cc/repos", params, CoroutineScope(Dispatchers.Unconfined),

@@ -798,7 +798,7 @@ def repos(ctx: UiContext) -> dict:
         return engine_off("레포 관리", [TOPIC])
     return screen(
         "레포 관리",
-        text("세션을 열 폴더를 등록해요. 홈 폴더 아래만 되고, ~/srv 아래(운영 배포 클론)는 안 돼요. "
+        text("세션을 열 폴더를 등록해요. 홈 폴더 아래만 되고 ~/로 시작해 적어도 돼요. ~/srv 아래(운영 배포 클론)는 안 돼요. "
              "git 레포가 아닌 폴더는 worktree 없이 그 폴더에 바로 써요.",
              style="body_small", color="text_muted"),
         items and list_group(*[
@@ -810,7 +810,7 @@ def repos(ctx: UiContext) -> dict:
         not items and empty_state("description", "등록한 레포가 없어요"),
         section("레포 추가"),
         card(
-            text_field("path", label="폴더 경로", placeholder="/Users/stella/workspace/moonlet"),
+            text_field("path", label="폴더 경로", placeholder="~/workspace/moonlet"),
             text_field("name", label="이름(비우면 폴더 이름)"),
             button("추가", call("add"), icon="add"),
         ),
