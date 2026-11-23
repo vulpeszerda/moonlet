@@ -18,13 +18,17 @@ def types(node) -> list[str]:
     return [n["type"] for n in walk(node) if "type" in n]
 
 
+# 상한 길이 그대로의 글을 하나씩 섞는다(issue #797 — label·note 10자, caption 16자가 304dp 본문 한 칸에 보이는지 스냅샷으로 본다)
+LONG_LABEL = "이번 달 남은 예산"  # 10자
+LONG_NOTE = "내일 오전 중 1건"  # 10자
+LONG_CAPTION = "바닷가 산책길에서 본 저녁노을"  # 16자
 STATS = {"template": "stats", "title": None, "data": {"title": "이번 주", "items": [
     {"label": "방문", "value": "12", "unit": "회"}, {"label": "사진", "value": "48", "tone": "success"},
-    {"label": "일정", "value": "3", "note": "내일 1건"}, {"label": "남은 일", "value": "2", "tone": "warning"}]}}
+    {"label": "일정", "value": "3", "note": LONG_NOTE}, {"label": LONG_LABEL, "value": "2", "unit": "만원", "tone": "warning"}]}}
 STEPS = {"template": "steps", "data": {"title": "이사 준비", "items": [
     {"title": "짐 싸기", "state": "done"}, {"title": "트럭 부르기", "detail": "오전 9시", "state": "now"}, {"title": "청소", "state": "todo"}]}}
 GALLERY = {"template": "gallery", "data": {"title": "주말", "images": [
-    {"url": f"https://example.com/{i}.jpg", "caption": f"사진 {i}" if i % 2 else None} for i in range(8)]}}
+    {"url": f"https://example.com/{i}.jpg", "caption": LONG_CAPTION if i == 1 else f"사진 {i}" if i % 2 else None} for i in range(8)]}}
 CARD = {"template": "card", "data": {"title": "택배 도착", "body": "**현관** 앞에 있어요", "icon": "info", "tone": "info",
                                      "link": {"label": "조회", "url": "https://example.com/t"}}}
 ACTIONS = {"template": "actions", "data": {"items": [
@@ -46,14 +50,56 @@ def test_five_templates_expand_to_existing_nodes_only():
         assert r.runs and all(p["text"] for p in r.runs)
 
 
-def test_stats_four_cells_wrap_two_per_line():
+def grid_rows(node) -> list[dict]:
+    """템플릿 맨 위 column의 가로 줄들(제목 글 다음)."""
+    return [c for c in node["children"] if c["type"] == "row"]
+
+
+def test_stats_two_cells_per_line_share_width():
+    """칸 폭을 고정하지 않고 줄마다 2칸이 남는 폭을 반씩 나눈다 — 304dp tf 본문에서도 2×2(issue #797)."""
     r = chat_ui.check(json.dumps({"template": "stats", "data": STATS["data"]}, ensure_ascii=False))
-    grid = next(n for n in walk(r.node) if n.get("type") == "row" and n.get("wrap"))
-    cells = grid["children"]
-    assert len(cells) == 4 and all(c["type"] == "card" and c["variant"] == "tinted" and c["width"] == 160 for c in cells)
+    rows = grid_rows(r.node)
+    assert len(rows) == 2 and all(not x.get("wrap") and x["width"] == "fill" and x["spacing"] == "sm" for x in rows)
+    cells = [c for x in rows for c in x["children"]]
+    assert len(cells) == 4 and all(c["type"] == "card" and c["variant"] == "tinted" and c["weight"] == 1 and "width" not in c
+                                   for c in cells)
     value = next(n for n in walk(cells[1]) if n.get("style") == "headline_small")
     assert value["text"] == "48" and value["font_weight"] == "bold" and value["color"] == "success"
-    assert "방문" in "".join(p["text"] for p in r.runs) and "12 회" in "".join(p["text"] for p in r.runs)
+    alt = "".join(p["text"] for p in r.runs)
+    assert alt.split("\n")[:4] == ["이번 주", "방문", "12 회", "사진"]  # 옛 앱 대체 글: 칸마다 줄(두 칸을 한 줄로 잇지 않는다)
+
+
+def test_stats_odd_last_line_keeps_same_width():
+    r = chat_ui.check(json.dumps({"template": "stats", "data": {"items": STATS["data"]["items"][:3]}}, ensure_ascii=False))
+    last = grid_rows(r.node)[-1]["children"]
+    assert [c["type"] for c in last] == ["card", "spacer"] and last[1]["weight"] == 1 and last[1]["size"] == "none"
+
+
+def test_gallery_three_per_line_square_tiles():
+    """8장 → 3·3·2, 사진(또는 사진+설명 column)마다 weight=1, 모자란 자리는 빈 칸. 정사각 유지(issue #797)."""
+    r = chat_ui.check(json.dumps(GALLERY, ensure_ascii=False))
+    rows = grid_rows(r.node)
+    assert [len([c for c in x["children"] if c["type"] != "spacer"]) for x in rows] == [3, 3, 2]
+    assert all(len(x["children"]) == 3 and all(c["weight"] == 1 for c in x["children"]) for x in rows)
+    with_caption = rows[0]["children"][1]
+    assert with_caption["type"] == "column" and with_caption["children"][0]["width"] == "fill"
+    cap = with_caption["children"][1]
+    assert cap["text"] == LONG_CAPTION and cap["max_lines"] == 2
+
+
+def test_text_limits_match_visible_length():
+    """상한 = 좁은 본문 한 칸에 보이는 길이. 넘으면 경로·고칠 값과 함께 오류(모델이 check_ui로 보고 줄인다)."""
+    items = [{"label": LONG_LABEL + "요", "value": "123456789", "unit": "12345", "note": LONG_NOTE + "요"},
+             {"label": LONG_LABEL, "value": "12345678", "unit": "1234", "note": LONG_NOTE}]
+    r = chat_ui.check(json.dumps({"template": "stats", "data": {"items": items}}, ensure_ascii=False))
+    assert r.errors == ["data.items[0].label: 11자는 너무 김 — 10자까지(뒤를 자름)",
+                        "data.items[0].value: 9자는 너무 김 — 8자까지(뒤를 자름)",
+                        "data.items[0].unit: 5자는 너무 김 — 4자까지(뒤를 자름)",
+                        "data.items[0].note: 11자는 너무 김 — 10자까지(뒤를 자름)"]
+    g = chat_ui.check(json.dumps({"template": "gallery", "data": {"images": [
+        {"url": "https://a.b/1.jpg", "caption": LONG_CAPTION + "요"}, {"url": "https://a.b/2.jpg", "caption": LONG_CAPTION}]}},
+        ensure_ascii=False))
+    assert g.errors == ["data.images[0].caption: 17자는 너무 김 — 16자까지(뒤를 자름)"]
 
 
 def test_steps_draw_like_tf_vertical_steps():
@@ -77,8 +123,7 @@ def test_actions_first_tonal_rest_outlined():
 def test_gallery_eight_square_tiles_open_original():
     r = chat_ui.check(json.dumps(GALLERY, ensure_ascii=False))
     imgs = [n for n in walk(r.node) if n.get("type") == "image"]
-    assert len(imgs) == 8 and all(i["aspect"] == 1 and i["width"] == 104 and i["click"]["type"] == "open_url" for i in imgs)
-    assert next(n for n in walk(r.node) if n.get("type") == "row")["spacing"] == "sm"
+    assert len(imgs) == 8 and all(i["aspect"] == 1 and i["click"]["type"] == "open_url" for i in imgs)
 
 
 def test_gallery_accepts_moonlet_file_address_but_not_http():
