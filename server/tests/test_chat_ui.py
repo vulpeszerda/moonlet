@@ -1,0 +1,290 @@
+"""대화 답 안 UI 블록(```moonlet-ui) — 검사기·템플릿 다섯 개·doc()/blocks()·옛 앱 대체 글·이용 기록(UX-286, 집주인 결정 UP-292·293)."""
+
+import json
+
+from moonlet_server.ui import chat_ui, compat, markdown
+from moonlet_server.ui.nodes import NODE_TYPES, screen
+
+from test_ui import walk
+from ui_fixtures import env  # noqa: F401  (fixture 재사용)
+
+
+def block(value) -> str:
+    return "```moonlet-ui\n" + (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)) + "\n```"
+
+
+def types(node) -> list[str]:
+    return [n["type"] for n in walk(node) if "type" in n]
+
+
+STATS = {"template": "stats", "title": None, "data": {"title": "이번 주", "items": [
+    {"label": "방문", "value": "12", "unit": "회"}, {"label": "사진", "value": "48", "tone": "success"},
+    {"label": "일정", "value": "3", "note": "내일 1건"}, {"label": "남은 일", "value": "2", "tone": "warning"}]}}
+STEPS = {"template": "steps", "data": {"title": "이사 준비", "items": [
+    {"title": "짐 싸기", "state": "done"}, {"title": "트럭 부르기", "detail": "오전 9시", "state": "now"}, {"title": "청소", "state": "todo"}]}}
+GALLERY = {"template": "gallery", "data": {"title": "주말", "images": [
+    {"url": f"https://example.com/{i}.jpg", "caption": f"사진 {i}" if i % 2 else None} for i in range(8)]}}
+CARD = {"template": "card", "data": {"title": "택배 도착", "body": "**현관** 앞에 있어요", "icon": "info", "tone": "info",
+                                     "link": {"label": "조회", "url": "https://example.com/t"}}}
+ACTIONS = {"template": "actions", "data": {"items": [
+    {"label": "지도 열기", "icon": "open_in_new", "do": {"type": "open_url", "url": "https://maps.example.com"}},
+    {"label": "주소 복사", "do": {"type": "copy", "text": "서울시 어딘가 1"}},
+    {"label": "대화 #12", "do": {"type": "navigate", "route": "griffin/12"}}]}}
+
+
+# ── 템플릿 다섯 개 펼침 ──
+
+def test_five_templates_expand_to_existing_nodes_only():
+    for value in (CARD, STATS, STEPS, ACTIONS, GALLERY):
+        value = {k: v for k, v in value.items() if v is not None}
+        r = chat_ui.check(json.dumps(value, ensure_ascii=False))
+        assert r.node is not None, (value["template"], r.errors)
+        assert r.errors == [], (value["template"], r.errors)
+        assert set(types(r.node)) <= NODE_TYPES | {"open_url", "copy", "navigate"}, value["template"]
+        assert r.shape == value["template"] and r.summary == ""
+        assert r.runs and all(p["text"] for p in r.runs)
+
+
+def test_stats_four_cells_wrap_two_per_line():
+    r = chat_ui.check(json.dumps({"template": "stats", "data": STATS["data"]}, ensure_ascii=False))
+    grid = next(n for n in walk(r.node) if n.get("type") == "row" and n.get("wrap"))
+    cells = grid["children"]
+    assert len(cells) == 4 and all(c["type"] == "card" and c["variant"] == "tinted" and c["width"] == 160 for c in cells)
+    value = next(n for n in walk(cells[1]) if n.get("style") == "headline_small")
+    assert value["text"] == "48" and value["font_weight"] == "bold" and value["color"] == "success"
+    assert "방문" in "".join(p["text"] for p in r.runs) and "12 회" in "".join(p["text"] for p in r.runs)
+
+
+def test_steps_draw_like_tf_vertical_steps():
+    r = chat_ui.check(json.dumps(STEPS, ensure_ascii=False))
+    dots = [n for n in walk(r.node) if n.get("type") == "status"]
+    assert [d["tone"] for d in dots] == ["done", "live"]  # todo는 빈 원(box)
+    now = next(n for n in walk(r.node) if n.get("text") == "트럭 부르기")
+    assert now["font_weight"] == "bold"
+    lines = [n for n in walk(r.node) if n.get("bg") == "line_strong"]
+    assert len(lines) == 2  # 끝 단계는 선 없음
+
+
+def test_actions_first_tonal_rest_outlined():
+    r = chat_ui.check(json.dumps(ACTIONS, ensure_ascii=False))
+    buttons = [n for n in walk(r.node) if n.get("type") == "button"]
+    assert [b["variant"] for b in buttons] == ["tonal", "outlined", "outlined"]
+    assert buttons[2]["action"] == {"type": "navigate", "route": "griffin/12", "params": {}}
+    assert {"text": "지도 열기", "url": "https://maps.example.com"} in r.runs
+
+
+def test_gallery_eight_square_tiles_open_original():
+    r = chat_ui.check(json.dumps(GALLERY, ensure_ascii=False))
+    imgs = [n for n in walk(r.node) if n.get("type") == "image"]
+    assert len(imgs) == 8 and all(i["aspect"] == 1 and i["width"] == 104 and i["click"]["type"] == "open_url" for i in imgs)
+    assert next(n for n in walk(r.node) if n.get("type") == "row")["spacing"] == "sm"
+
+
+def test_gallery_accepts_moonlet_file_address_but_not_http():
+    r = chat_ui.check(json.dumps({"template": "gallery", "data": {"images": [
+        {"url": "/api/cc/file?s=1&n=a.png"}, {"url": "http://x.com/a.jpg"}, {"url": "https://x.com/b.jpg"}]}}))
+    assert [i["url"] for i in walk(r.node) if i.get("type") == "image"] == ["/api/cc/file?s=1&n=a.png", "https://x.com/b.jpg"]
+    assert any("images[1].url" in e for e in r.errors)
+
+
+# ── 자유형 · 거부 · 부분 대체 ──
+
+def test_free_tree_with_template_inside():
+    tree = {"tree": {"type": "column", "spacing": "sm", "children": [
+        {"type": "text", "text": "요약", "style": "title_small"},
+        {"type": "template", "template": "steps", "data": STEPS["data"]}]}}
+    r = chat_ui.check(json.dumps(tree, ensure_ascii=False))
+    assert r.errors == [] and r.shape == "free" and r.summary.startswith("column,text,column")
+    assert "요약" in r.runs[0]["text"]
+
+
+def test_hex_color_is_dropped_with_path_and_fix():
+    tree = {"tree": {"type": "column", "children": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"},
+                                                     {"type": "text", "text": "c", "color": "#ff0000"}]}}
+    r = chat_ui.check(json.dumps(tree))
+    assert r.errors == ['tree.children[2].color: "#ff0000"은 색 이름이 아님 — accent·danger·text_muted 등 색 이름']
+    assert "color" not in r.node["children"][2] and r.node["children"][2]["text"] == "c"
+
+
+def test_bad_tokens_are_dropped():
+    tree = {"tree": {"type": "card", "padding": 12, "radius": "huge", "spacing": "md", "children": [
+        {"type": "text", "text": "x", "style": "display_large", "width": 999},
+        {"type": "icon", "name": "check", "size": "m"}]}}
+    r = chat_ui.check(json.dumps(tree))
+    assert r.node["spacing"] == "md" and "padding" not in r.node and "radius" not in r.node
+    t = r.node["children"][0]
+    assert "style" not in t and "width" not in t
+    assert any("display_*" in e for e in r.errors)
+    assert r.node["children"][1]["path"]  # 아이콘 이름 → 경로
+
+
+def test_blocked_node_and_command_fall_back_only_that_branch():
+    tree = {"tree": {"type": "column", "children": [
+        {"type": "text", "text": "남는 글"},
+        {"type": "text_field", "id": "x"},
+        {"type": "button", "label": "지우기", "action": {"type": "call", "name": "delete"}},
+        {"type": "button", "label": "뒤로", "action": {"type": "back"}},
+        {"type": "nope"}]}}
+    r = chat_ui.check(json.dumps(tree))
+    kids = r.node["children"]
+    assert kids[0] == {"type": "text", "text": "남는 글"}
+    for k in kids[1:]:  # 틀린 가지는 원문 글
+        assert k["type"] == "text" and k["font"] == "mono" and k["text"].startswith("{")
+    assert len(r.errors) == 4
+    assert any("text_field" in e for e in r.errors) and any("등록되지 않은" in e for e in r.errors)
+
+
+def test_commands_allowed_and_conditions():
+    def btn(cmd):
+        return chat_ui.check(json.dumps({"tree": {"type": "button", "label": "b", "action": cmd}}))
+
+    assert btn({"type": "open_url", "url": "https://a.b"}).node["type"] == "button"
+    assert btn({"type": "open_url", "url": "moonlet://griffin/3"}).node["type"] == "button"
+    assert btn({"type": "open_url", "url": "javascript:alert(1)"}).node is None  # 맨 위 노드가 틀리면 블록 전체가 원문
+    assert btn({"type": "copy", "text": "x" * 2001}).node is None
+    assert btn({"type": "navigate", "route": "tf/moonlet.LEADER-1"}).node is not None
+    assert btn({"type": "navigate", "route": "admin.members"}).node is None
+    sheet = btn({"type": "sheet", "title": "자세히", "body": [{"type": "text", "text": "안", "color": "#000"}]})
+    assert sheet.node["action"]["body"][0] == {"type": "text", "text": "안"} and sheet.errors
+    for t in ("back", "reload", "toast", "render", "share", "open_menu"):
+        assert btn({"type": t}).node is None, t
+
+
+def test_broken_json_or_top_level_shape_returns_none():
+    assert chat_ui.check("{not json").node is None
+    assert "JSON이 깨짐" in chat_ui.check("{not json").errors[0]
+    assert chat_ui.check("[1, 2]").node is None
+    assert chat_ui.check('{"template": "chart", "data": {}}').node is None
+
+
+def test_limits():
+    assert chat_ui.check(json.dumps({"tree": {"type": "text", "text": "x" * 17000}})).node is None  # 16KB
+    deep = {"type": "text", "text": "끝"}
+    for _ in range(9):
+        deep = {"type": "column", "children": [deep]}
+    r = chat_ui.check(json.dumps({"tree": deep}))
+    assert any("깊이" in e for e in r.errors)
+    many = {"tree": {"type": "column", "children": [{"type": "divider"}] * 250}}
+    r = chat_ui.check(json.dumps(many))
+    assert len(r.node["children"]) == 199 and any("200개" in e for e in r.errors)
+    imgs = {"tree": {"type": "row", "children": [{"type": "image", "url": f"https://a.b/{i}"} for i in range(10)]}}
+    r = chat_ui.check(json.dumps(imgs))
+    assert sum(1 for n in r.node["children"] if n["type"] == "image") == 8
+    btns = {"tree": {"type": "row", "children": [{"type": "button", "label": "b", "action": {"type": "copy", "text": "c"}}] * 8}}
+    r = chat_ui.check(json.dumps(btns))
+    assert sum(1 for n in r.node["children"] if n["type"] == "button") == 6
+    r = chat_ui.check(json.dumps({"tree": {"type": "text", "text": "가" * 2500}}))
+    assert len(r.node["text"]) == 2000 and r.errors
+
+
+# ── doc() · blocks() ──
+
+def test_doc_ui_block_and_private_fields_not_sent():
+    out = markdown.doc("요점 한 줄\n\n" + block(STEPS) + "\n\n끝")
+    assert [b["t"] for b in out] == ["p", "ui", "p"]
+    assert out[1]["gap"] == "md" and out[1]["node"]["type"] == "column" and out[1]["runs"]
+    assert not any(k in b for b in out for k in markdown._PRIVATE)
+
+
+def test_doc_broken_block_stays_code_and_sixth_block_is_code():
+    out = markdown.doc(block("{oops"))
+    assert out[0]["t"] == "code" and out[0]["text"] == "{oops"
+    many = "\n\n".join(block(CARD) for _ in range(6))
+    assert [b["t"] for b in markdown.doc(many)] == ["ui"] * 5 + ["code"]
+
+
+def test_streaming_open_block_waits():
+    half = "답\n\n```moonlet-ui\n{\"template\": \"stats\", \"da"
+    assert [b["t"] for b in markdown.doc(half, live=True)] == ["p", "ui_wait"]
+    assert markdown.doc(half, live=True)[1]["runs"] == [{"text": "그리는 중…"}]
+    assert markdown.doc(half)[1]["t"] == "code"  # 끝난 답에서 안 닫힌 블록은 원문
+    done = half + "ta\": " + json.dumps(STATS["data"], ensure_ascii=False) + "}\n```"
+    assert [b["t"] for b in markdown.doc(done, live=True)] == ["p", "ui"]
+    nodes = markdown.blocks(half, rich=True, live=True)
+    assert nodes[-1]["text"] == "그리는 중…"
+
+
+def test_blocks_wrap_ui_with_fallback_and_compat_swaps_for_old_apps():
+    for rich in (False, True):
+        nodes = markdown.blocks("앞\n\n" + block(CARD), rich=rich)
+        wrapper = nodes[-1]
+        assert wrapper["children"][0]["type"] == "card" and compat.CHAT_UI_ALT in wrapper
+        s = screen("t", *nodes)
+        old = compat.downgrade(s, 34)
+        assert compat.CHAT_UI_ALT not in json.dumps(old) and '"card"' not in json.dumps(old)
+        alt = old["body"][-1]
+        assert alt["type"] == "text" and alt["text"].startswith("택배 도착")
+        new = compat.downgrade(s, 35)
+        assert compat.CHAT_UI_ALT not in json.dumps(new) and new["body"][-1]["children"][0]["type"] == "card"
+        if rich:
+            assert wrapper["padding"][0] == "md" and alt["padding"][0] == "md"
+
+
+def test_compat_effects_sheet_inside_and_unchanged_screen_is_same_object():
+    nodes = markdown.blocks(block(ACTIONS))
+    effects = [{"type": "sheet", "title": "s", "body": nodes}]
+    assert compat.downgrade_effects(effects, 30)[0]["body"][0]["type"] == "text"
+    plain = screen("t", *markdown.blocks("그냥 글"))
+    assert compat.downgrade(plain, 34) is plain
+
+
+def test_blocks_keep_old_shapes_for_plain_markdown():
+    value = "# 제목\n\n- 하나 https://a.b\n  - 둘\n\n| a | b |\n|---|---|\n| 1 |\n\n> 인용\n\n---\n\n```sh\n$ ls\n```"
+    for rich in (False, True):
+        nodes = markdown.blocks(value, rich=rich)
+        assert compat.CHAT_UI_ALT not in json.dumps(nodes)
+    plain = markdown.blocks(value)
+    assert plain[0]["style"] == "title_medium" and plain[0]["text"] == "제목"
+    assert any(n.get("type") == "row" and n.get("wrap") for n in plain)  # 링크 버튼 줄(렌더러 10 미만)
+
+
+def test_tf_ticket_screen_draws_ui_for_renderer35_and_text_for_older(env):
+    from test_api import OWNER, login
+    from test_tf import _set_show
+
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    _set_show(bin_dir, kind="directive", title="진행 보고", body="요점: 둘째 단계예요\n\n" + block(STEPS), data={})
+
+    def page(v):
+        r = client.post("/api/ui/screen", json={"route": "tf/ticket", "params": {"node": "tftf:/", "t": "UP-10"}},
+                        headers=owner | {"X-Moonlet-UI": str(v)})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    new, old = page(35), page(34)
+    assert compat.CHAT_UI_ALT not in json.dumps(new) and compat.CHAT_UI_ALT not in json.dumps(old)
+    assert any(n.get("type") == "status" and n.get("tone") == "live" and n.get("style") == "dot" for n in walk(new["body"]))
+    alt = [n for n in walk(old["body"]) if n.get("type") == "text" and n.get("text", "").startswith("이사 준비")]
+    assert alt and "트럭 부르기" in alt[0]["text"]
+    assert "moonlet-ui" not in json.dumps(new, ensure_ascii=False)  # 원문 코드 블록으로 새지 않는다
+
+
+# ── 이용 기록 ──
+
+class FakeRecorder:
+    def __init__(self):
+        self.rows = []
+
+    def add(self, **row):
+        self.rows.append(row)
+
+
+def test_usage_one_row_per_block_in_existing_table_columns():
+    rec = FakeRecorder()
+    chat_ui.set_recorder(rec)
+    try:
+        value = block(STEPS) + "\n\n" + block({"tree": {"type": "row", "children": [{"type": "text", "text": "a", "color": "#fff"}]}})
+        markdown.doc(value)
+        markdown.doc(value)  # 다시 그려도 같은 블록은 한 번
+        markdown.blocks(value)
+    finally:
+        chat_ui.set_recorder(None)
+    assert rec.rows == [
+        {"source": "server", "name": "chat_ui", "target": "steps", "detail": None, "status": 200},
+        {"source": "server", "name": "chat_ui", "target": "free", "detail": "row,text", "status": 422},
+    ]
+    from moonlet_server.models import UsageEvent
+
+    cols = set(UsageEvent.__table__.columns.keys())
+    assert all(set(r) <= cols for r in rec.rows)  # 기존 표 그대로(새 칸 없음)

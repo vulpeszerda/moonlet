@@ -12,7 +12,9 @@ from typing import Any
 
 from urllib.parse import parse_qsl, urlparse
 
+from . import chat_ui
 from . import links as app_links
+from .compat import CHAT_UI_ALT
 from .nodes import SPACE, Node, button, column, copy, divider, icon, navigate, open_url, row, text
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
@@ -218,40 +220,31 @@ def code_copy_text(lang: str, code: list[str]) -> str | None:
     return body
 
 
-def blocks(value: str, link_spans: bool = False, rich: bool = False) -> list[Node]:
-    """마크다운 → 노드 목록. link_spans(렌더러 10 앱만): 링크를 블록 아래 버튼 대신 글 안에서 색으로 칠하고 누르게 한다.
+def blocks(value: str, link_spans: bool = False, rich: bool = False, live: bool = False) -> list[Node]:
+    """마크다운 → 노드 목록. 읽기는 doc()와 같은 해석기(_parse) — 여기서는 그 블록을 SDUI 노드로 바꾸기만 한다(UX-286).
+    link_spans(렌더러 10 앱만): 링크를 블록 아래 버튼 대신 글 안에서 색으로 칠하고 누르게 한다.
     rich(렌더러 11 앱만, DV-411): 글자 꾸밈(굵게·기울임·인라인 코드·링크)을 runs로 싣고, 블록 위 간격을 padding에 넣는다
     — 돌려받은 노드는 spacing="none" 세로 배치에 쌓는다. 글은 body_large(답을 읽는 화면이라 한 단계 크게).
-    고정폭 글꼴(코드 블록 font="mono")은 모르는 앱이 무시하므로 늘 싣는다."""
-    lines = value.replace("\r\n", "\n").split("\n")
+    고정폭 글꼴(코드 블록 font="mono")은 모르는 앱이 무시하므로 늘 싣는다.
+    UI 블록(```moonlet-ui)은 검사를 거친 노드를 세로 묶음에 싸고 CHAT_UI_ALT에 대체 글을 실는다 — 렌더러 35 미만 앱에는
+    compat.downgrade가 대체 글로 바꾼다."""
     out: list[Node] = []
-    para: list[str] = []
     body_style = "body_large" if rich else "body_medium"
-    prev: str | None = None  # rich: 바로 앞 블록 종류(heading·item·그 밖)
+    g = "none"  # rich: 지금 블록 위 간격(_parse가 정함)
 
     def gap(kind: str) -> str:
-        if prev is None:
-            return "none"
-        if prev == "heading":
-            return _GAP_AFTER_HEADING
-        if kind == "heading":
-            return _GAP_HEADING
-        if kind == "item" and prev == "item":
-            return _GAP_LIST
-        return _GAP
+        return g
 
     def para_text(source: str, **props: Any) -> Node:
         return rich_text(source, **props) if rich else text(inline(source), **props)
 
     def emit(node: Node, source: str = "", indent: float = 0, target: Node | None = None, kind: str = "block"):
-        nonlocal prev
         if rich:
             if node.get("bg") or node.get("border") or node.get("type") == "divider":
                 node = column(node, width="fill", padding=[gap(kind), "none", "none", "none"])  # 면 있는 블록은 바깥에서 띄운다
             else:
                 pad = node.get("padding") or ["none", "none", "none", "none"]
                 node["padding"] = [gap(kind), *pad[1:]]
-            prev = kind
             out.append(node)
             return  # 링크는 runs의 url로 글 안에서 누른다
         out.append(node)
@@ -262,72 +255,46 @@ def blocks(value: str, link_spans: bool = False, rich: bool = False) -> list[Nod
         elif buttons := link_buttons(source, indent):
             out.append(buttons)
 
-    item: dict | None = None  # 열려 있는 목록 항목 {"level","marker","lines"}
-
-    def flush_para():
-        nonlocal para
-        if para:
-            emit(para_text("\n".join(para), style=body_style), "\n".join(para))
-            para = []
-
-    def flush_item():
-        nonlocal item
-        if item:
-            body = para_text("\n".join(item["lines"]), style=body_style, weight=1)
+    for b in _parse(value, live):
+        g = b["gap"]
+        t = b["t"]
+        if t == "p":
+            emit(para_text(b["src"], style=body_style), b["src"])
+        elif t == "li":
+            body = para_text(b["src"], style=body_style, weight=1)
             # rich(DV-430): 표시는 본문과 같은 글자 크기·위 맞춤이라 첫 줄 기준선에 맞는다. 점은 굵게(작아 보이지 않게),
             # 색은 본문보다 옅은 on_surface_variant(Discord처럼 — 파란 점이 글보다 눈에 띄던 것을 줄임).
-            marker = (text(item["marker"], style=body_style, color="on_surface_variant", font_weight="bold",
-                           width=20 if item["marker"] == "•" else 24) if rich else
-                      text(item["marker"], style=body_style, color="primary", width=18 if item["marker"] == "•" else 24))
+            marker = (text(b["marker"], style=body_style, color="on_surface_variant", font_weight="bold",
+                           width=20 if b["marker"] == "•" else 24) if rich else
+                      text(b["marker"], style=body_style, color="primary", width=18 if b["marker"] == "•" else 24))
             emit(row(
                 marker,
                 body,
-                spacing="xs", width="fill", padding=_indent(16 * item["level"]),
-            ), "\n".join(item["lines"]), 16 * item["level"] + 16, body, kind="item")
-            item = None
-
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        stripped = line.strip()
-
-        if stripped.startswith("```"):
-            flush_para(); flush_item()
-            code = []
-            i += 1
-            while i < len(lines) and not lines[i].strip().startswith("```"):
-                code.append(lines[i])
-                i += 1
+                spacing="xs", width="fill", padding=_indent(16 * b["level"]),
+            ), b["src"], 16 * b["level"] + 16, body, kind="item")
+        elif t == "sub":
+            # 하위 항목보다 덜 들여쓴 줄 = 바깥 항목에 딸린 문장. 그 항목 글자 줄에 맞춰 따로 그린다.
+            emit(para_text(b["src"], style=body_style, padding=_indent(b["indent"])), b["src"], b["indent"], kind="item")
+        elif t == "code":
             if rich:  # 인라인 코드(본문의 0.85배 ≈ 14)와 같은 크기, 얇은 테두리(Discord처럼 — DV-430)
-                body = text("\n".join(code), style="body_medium", font="mono")
-                if (copied := code_copy_text(stripped[3:].strip(), code)) is not None:  # 오른쪽 위 복사(LEADER-561)
+                body = text(b["text"], style="body_medium", font="mono")
+                if (copied := b["copy"]) is not None:  # 오른쪽 위 복사(LEADER-561)
                     body = row(column(body, weight=1),
                                icon("content_copy", size="m", color="text_muted", description="코드 복사",
                                     click=copy(copied, "코드를 복사했어요")),
                                spacing="sm", align="top", width="fill")
-                block = column(body, bg="surface_container_highest",
-                               radius="sm", border="line", padding="md", width="fill")
-                emit(block)
+                emit(column(body, bg="surface_container_highest", radius="sm", border="line", padding="md", width="fill"))
             else:
-                out.append(column(text("\n".join(code), style="body_small", font="mono"), bg="surface_container_highest",
+                out.append(column(text(b["text"], style="body_small", font="mono"), bg="surface_container_highest",
                                   radius="sm", padding="sm", width="fill"))
-            i += 1
-            continue
-
-        if stripped.startswith("|") and i + 1 < len(lines) and _TABLE_SEP.match(lines[i + 1]):
-            flush_para(); flush_item()
-            header = _cells(line)
-            rows = []
-            i += 2
-            while i < len(lines) and lines[i].strip().startswith("|"):
-                rows.append(_cells(lines[i]))
-                i += 1
+        elif t == "table":
+            header, rows = b["head_src"], b["rows_src"]
             if rich:  # Claude 앱처럼(DV-455): 머리 칸은 바탕 없이 굵게, 칸 글은 본문 한 단계 아래(14), 줄마다 선, 넉넉한 칸 여백
                 cells = [row(*[para_text(c, style="body_medium", font_weight="bold", weight=1) for c in header],
                              spacing="md", width="fill", padding=["md", "md"])]
                 for r in rows:
                     cells.append(divider(color="line"))
-                    cells.append(row(*[para_text(c, style="body_medium", weight=1) for c in (r + [""] * len(header))[:len(header)]],
+                    cells.append(row(*[para_text(c, style="body_medium", weight=1) for c in r],
                                      spacing="md", width="fill", padding=["md", "md"]))
                 emit(column(*cells, spacing="none", radius="sm", border="line", width="fill"),
                      "\n".join(" ".join(r) for r in [header, *rows]))
@@ -335,70 +302,55 @@ def blocks(value: str, link_spans: bool = False, rich: bool = False) -> list[Nod
             table = [row(*[para_text(c, style="label_medium", font_weight="semibold", weight=1) for c in header],
                          spacing="sm", width="fill", padding=["sm", "sm"], bg="surface_container_high")]
             for r in rows:
-                table.append(row(*[para_text(c, style="body_small", weight=1) for c in (r + [""] * len(header))[:len(header)]],
+                table.append(row(*[para_text(c, style="body_small", weight=1) for c in r],
                                  spacing="sm", width="fill", padding=["sm", "sm"]))
             emit(column(*table, spacing="none", radius="sm", border="line", width="fill"),
-                 "\n".join(" ".join(r) for r in [header, *rows]))
-            continue
-
-        if not stripped:
-            flush_para(); flush_item()
-        elif _RULE.match(line):
-            flush_para(); flush_item()
+                 "\n".join(" ".join(r) for r in [header, *b["raw_rows"]]))
+        elif t == "rule":
             if rich:
                 emit(divider())
             else:
                 out.append(divider())
-        elif m := _HEADING.match(stripped):
-            flush_para(); flush_item()
-            level = len(m.group(1))
+        elif t == "h":
             if rich:  # 제목은 본문보다 크고 굵게: # headline_small(24), ## title_large(22), ### 아래 title_medium
                 # (그리핀 대화 앱은 본문 17·title_medium 19로 그린다 — ReadingText). 굵기는 Claude 앱처럼 모두 bold(DV-455).
-                emit(para_text(m.group(2), style=("headline_small", "title_large", "title_medium")[min(level, 3) - 1],
+                emit(para_text(b["src"], style=("headline_small", "title_large", "title_medium")[b["level"] - 1],
                                font_weight="bold"), kind="heading")
             else:
-                emit(text(inline(m.group(2)), style="title_medium" if level <= 2 else "title_small", font_weight="semibold",
-                          padding=["xs", "none", "none", "none"]), m.group(2))
-        elif m := _BULLET.match(line):
-            flush_para(); flush_item()
-            lead = len(m.group(1).expandtabs(4))
-            item = {"level": lead // 2, "marker": "•", "lines": [m.group(2)], "body": lead + 2}
-        elif m := _ORDERED.match(line):
-            flush_para(); flush_item()
-            lead = len(m.group(1).expandtabs(4))
-            item = {"level": lead // 2, "marker": f"{m.group(2)}.", "lines": [m.group(3)], "body": lead + len(m.group(2)) + 2}
-        elif stripped.startswith(">"):
-            flush_para(); flush_item()
-            quote = []
-            while i < len(lines) and lines[i].strip().startswith(">"):
-                quote.append(lines[i].strip()[1:].lstrip())
-                i += 1
-            body = para_text("\n".join(quote), style=body_style, color="on_surface_variant")
-            emit(column(body, bg="surface_container_high", radius="sm", padding=["sm", "md"], width="fill"), "\n".join(quote), target=body)
-            continue
-        elif item is not None and line[:1] in (" ", "\t"):
-            indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
-            if indent >= item["body"]:
-                item["lines"].append(stripped)  # 목록 항목의 이어지는 줄
-            else:
-                # 하위 항목보다 덜 들여쓴 줄 = 바깥 항목에 딸린 문장. 그 항목 글자 줄에 맞춰 따로 그린다.
-                flush_item()
-                pad = 16 * max(indent // 2 - 1, 0) + 28
-                emit(para_text(stripped, style=body_style, padding=_indent(pad)), stripped, pad, kind="item")
-        else:
-            flush_item()
-            para.append(stripped)
-        i += 1
-    flush_para(); flush_item()
+                emit(text(inline(b["src"]), style="title_medium" if b["lv"] <= 2 else "title_small", font_weight="semibold",
+                          padding=["xs", "none", "none", "none"]), b["src"])
+        elif t == "quote":
+            body = para_text(b["src"], style=body_style, color="on_surface_variant")
+            emit(column(body, bg="surface_container_high", radius="sm", padding=["sm", "md"], width="fill"), b["src"], target=body)
+        elif t == "ui":
+            parts = b["runs"]
+            alt = text("".join(p["text"] for p in parts), style=body_style, runs=parts if any(len(p) > 1 for p in parts) else None)
+            node = column(b["node"], width="fill", **{CHAT_UI_ALT: alt})
+            if rich:
+                node["padding"] = [g, "none", "none", "none"]
+            out.append(node)
+        elif t == "ui_wait":
+            emit(text("그리는 중…", style=body_style, color="text_muted"))
     return out
 
 
-def doc(value: str) -> list[dict]:
-    """마크다운 → 블록 데이터(네이티브 그리핀 대화, LEADER-704). 노드가 아니라 문서 구조라 앱이 제 컴포넌트로 그린다.
-    읽는 규칙·블록 위 간격은 blocks(rich=True)와 같다 — 블록마다 gap(간격 토큰)을 실어 앱이 따로 셈하지 않게 한다.
+_PRIVATE = ("src", "lv", "head_src", "rows_src", "raw_rows")  # _parse가 blocks()에 넘기는 원문 칸 — 앱에는 보내지 않는다
+
+
+def doc(value: str, live: bool = False) -> list[dict]:
+    """마크다운 → 블록 데이터(네이티브 대화 — 그리핀·tf 모듈 대화·노바, LEADER-704). 노드가 아니라 문서 구조라 앱이 제 컴포넌트로 그린다.
+    읽는 규칙·블록 위 간격은 blocks()와 같은 해석기(_parse) — 블록마다 gap(간격 토큰)을 실어 앱이 따로 셈하지 않게 한다.
       p {runs} · h {level 1~3, runs} · li {marker, level, runs} · sub {indent dp, runs}(항목에 딸린 덜 들여쓴 문장) ·
-      code {text, copy(복사할 글 또는 None)} · quote {runs} · table {head:[runs], rows:[[runs]]} · rule"""
+      code {text, copy(복사할 글 또는 None)} · quote {runs} · table {head:[runs], rows:[[runs]]} · rule ·
+      ui {node(검사를 거친 SDUI 노드), runs(옛 앱·찾기·복사용 대체 글)} · ui_wait {runs}(스트리밍 중 아직 안 닫힌 UI 블록, UX-286).
+    모르는 블록은 앱이 runs로 그린다(옛 앱). live: 지금 흘러오는 답(안 닫힌 ```moonlet-ui는 ui_wait)."""
+    return [{k: v for k, v in b.items() if k not in _PRIVATE} for b in _parse(value, live)]
+
+
+def _parse(value: str, live: bool = False) -> list[dict]:
+    """doc()·blocks()가 함께 쓰는 해석기. 블록마다 원문 칸(_PRIVATE)을 함께 싣는다 — blocks()의 옛 모양(기호만 걷어 낸 글·링크 버튼)용."""
     lines = value.replace("\r\n", "\n").split("\n")
+    ui_count = 0
     out: list[dict] = []
     para: list[str] = []
     prev: str | None = None
@@ -423,13 +375,15 @@ def doc(value: str) -> list[dict]:
     def flush_para():
         nonlocal para
         if para:
-            emit({"t": "p", "runs": runs("\n".join(para))})
+            src = "\n".join(para)
+            emit({"t": "p", "runs": runs(src), "src": src})
             para = []
 
     def flush_item():
         nonlocal item
         if item:
-            emit({"t": "li", "marker": item["marker"], "level": item["level"], "runs": runs("\n".join(item["lines"]))}, "item")
+            src = "\n".join(item["lines"])
+            emit({"t": "li", "marker": item["marker"], "level": item["level"], "runs": runs(src), "src": src}, "item")
             item = None
 
     i = 0
@@ -443,8 +397,23 @@ def doc(value: str) -> list[dict]:
             while i < len(lines) and not lines[i].strip().startswith("```"):
                 code.append(lines[i])
                 i += 1
-            emit({"t": "code", "text": "\n".join(code), "copy": code_copy_text(stripped[3:].strip(), code)})
+            closed = i < len(lines)
+            lang = stripped[3:].strip()
             i += 1
+            if lang == chat_ui.FENCE:
+                ui_count += 1
+                if live and not closed:  # 아직 흘러오는 블록 — 닫히면 실제 UI로 바뀐다
+                    emit({"t": "ui_wait", "runs": [{"text": "그리는 중…"}]})
+                    continue
+                if ui_count <= chat_ui.MAX_BLOCKS:
+                    source = "\n".join(code)
+                    res = chat_ui.check(source)
+                    if res.node is not None:
+                        chat_ui.record(source, res)
+                        emit({"t": "ui", "node": res.node, "runs": res.runs})
+                        continue
+                # 깨진 블록·답 하나에 넘친 블록은 원래 코드 블록(원문) 그대로
+            emit({"t": "code", "text": "\n".join(code), "copy": code_copy_text(lang, code)})
             continue
         if stripped.startswith("|") and i + 1 < len(lines) and _TABLE_SEP.match(lines[i + 1]):
             flush_para(); flush_item()
@@ -454,8 +423,9 @@ def doc(value: str) -> list[dict]:
             while i < len(lines) and lines[i].strip().startswith("|"):
                 rows.append(_cells(lines[i]))
                 i += 1
-            emit({"t": "table", "head": [runs(c) for c in header],
-                  "rows": [[runs(c) for c in (r + [""] * len(header))[:len(header)]] for r in rows]})
+            padded = [(r + [""] * len(header))[:len(header)] for r in rows]
+            emit({"t": "table", "head": [runs(c) for c in header], "rows": [[runs(c) for c in r] for r in padded],
+                  "head_src": header, "rows_src": padded, "raw_rows": rows})
             continue
         if not stripped:
             flush_para(); flush_item()
@@ -464,7 +434,8 @@ def doc(value: str) -> list[dict]:
             emit({"t": "rule"})
         elif m := _HEADING.match(stripped):
             flush_para(); flush_item()
-            emit({"t": "h", "level": min(len(m.group(1)), 3), "runs": runs(m.group(2))}, "heading")
+            emit({"t": "h", "level": min(len(m.group(1)), 3), "runs": runs(m.group(2)), "src": m.group(2), "lv": len(m.group(1))},
+                 "heading")
         elif m := _BULLET.match(line):
             flush_para(); flush_item()
             lead = len(m.group(1).expandtabs(4))
@@ -479,15 +450,15 @@ def doc(value: str) -> list[dict]:
             while i < len(lines) and lines[i].strip().startswith(">"):
                 quote.append(lines[i].strip()[1:].lstrip())
                 i += 1
-            emit({"t": "quote", "runs": runs("\n".join(quote))})
+            emit({"t": "quote", "runs": runs("\n".join(quote)), "src": "\n".join(quote)})
             continue
         elif item is not None and line[:1] in (" ", "\t"):
             indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
             if indent >= item["body"]:
-                item["lines"].append(stripped)
+                item["lines"].append(stripped)  # 목록 항목의 이어지는 줄
             else:
                 flush_item()
-                emit({"t": "sub", "indent": 16 * max(indent // 2 - 1, 0) + 28, "runs": runs(stripped)}, "item")
+                emit({"t": "sub", "indent": 16 * max(indent // 2 - 1, 0) + 28, "runs": runs(stripped), "src": stripped}, "item")
         else:
             flush_item()
             para.append(stripped)

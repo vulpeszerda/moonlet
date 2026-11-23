@@ -66,6 +66,10 @@ FILES_RENDERER = 32
 # 렌더러 34: icon_button glyph(앱이 아는 문양 — "nova"는 노바 문양을 물들이지 않고 그린다) · 브리핑 스택이 대화 화면을 앱 화면으로 연다
 # (LEADER-987 ③ PR-5, UX-274). 낮출 것은 없다 — 이 값 미만 앱에는 브리핑 홈이 [노바] 버튼을 빼고 보낸다(한 색 대체 그림을 쓰지 않는다).
 GLYPH_RENDERER = 34
+# 렌더러 35: 대화 답 안 UI 블록(```moonlet-ui, UX-286 — 집주인 결정 UP-292·293). 마크다운 blocks()가 검사를 거친 노드를 세로 묶음에 싸고
+# 그 묶음의 CHAT_UI_ALT 칸에 대체 글 노드를 싣는다. 이 값 미만 앱에는 downgrade가 묶음을 대체 글로 바꾸고, 이 값 이상 앱에는 칸만 뺀다.
+CHAT_UI_RENDERER = 35
+CHAT_UI_ALT = "chat_ui_alt"
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 
@@ -93,7 +97,8 @@ COUNT_BG = {"accent": "primary", "human": "tertiary"}
 
 def downgrade(screen: dict[str, Any], client_version: int) -> dict[str, Any]:
     """화면 하나. 렌더러 8 이하에는 composer의 첨부 칸(attach)을 빼고, 7 이하에는 composer가 본문 맨 위 카드가 되고,
-    2 이하에는 fab이 본문 맨 위의 같은 버튼이 된다."""
+    2 이하에는 fab이 본문 맨 위의 같은 버튼이 된다. 대화 안 UI 블록은 렌더러 35 미만에 대체 글로(_chat_ui)."""
+    screen = _chat_ui(screen, client_version < CHAT_UI_RENDERER)
     if client_version < ATTACH_RENDERER and (screen.get("composer") or {}).get("attach"):
         screen = {**screen, "composer": {k: v for k, v in screen["composer"].items() if k != "attach"}}
     if client_version < COMPOSER_RENDERER and "composer" in screen:
@@ -110,10 +115,30 @@ def downgrade(screen: dict[str, Any], client_version: int) -> dict[str, Any]:
 
 
 def downgrade_effects(effects: list[dict[str, Any]], client_version: int) -> list[dict[str, Any]]:
-    """액션 결과. render 안의 화면만 낮춘다(toast action 등 모르는 속성은 구버전이 무시한다)."""
+    """액션 결과. render 안의 화면만 낮춘다(toast action 등 모르는 속성은 구버전이 무시한다). 대화 안 UI 블록은 시트 안도 함께(_chat_ui)."""
+    effects = _chat_ui(effects, client_version < CHAT_UI_RENDERER)
     if client_version >= ATTACH_RENDERER:
         return effects
     return [{**e, "screen": downgrade(e["screen"], client_version)} if e.get("type") == "render" else e for e in effects]
+
+
+def _chat_ui(value: Any, old: bool) -> Any:
+    """CHAT_UI_ALT 칸이 있는 묶음 → old면 그 대체 글(묶음의 위 간격은 그대로), 아니면 칸만 뺀 묶음. 바뀐 것이 없으면 같은 객체."""
+    if isinstance(value, list):
+        new = [_chat_ui(v, old) for v in value]
+        return value if all(a is b for a, b in zip(new, value)) else new
+    if not isinstance(value, dict):
+        return value
+    if CHAT_UI_ALT in value:
+        if old:
+            alt = dict(value[CHAT_UI_ALT])
+            if "padding" in value:
+                alt["padding"] = value["padding"]
+            return alt
+        value = {k: v for k, v in value.items() if k != CHAT_UI_ALT}
+        return {k: _chat_ui(v, old) for k, v in value.items()}
+    new = {k: _chat_ui(v, old) for k, v in value.items()}
+    return value if all(new[k] is value[k] for k in value) else new
 
 
 def _lower_composer(screen: dict[str, Any]) -> dict[str, Any]:
