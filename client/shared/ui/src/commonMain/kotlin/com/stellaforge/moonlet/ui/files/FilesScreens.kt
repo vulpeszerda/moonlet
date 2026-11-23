@@ -63,7 +63,10 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -368,6 +371,8 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         val name = path.trimEnd(sep.first()).substringAfterLast(sep.first()).ifEmpty { path }
         val transfers = host.core.fileTransfers
         val conflict = remember { mutableStateOf<ConflictAsk?>(null) }
+        val clipboard = LocalClipboardManager.current
+        fun copyPaths(paths: List<String>) = copyPathsTo(clipboard, paths)?.let { host.toast(it) }
         val picker = rememberImagePicker(max = 50, anyFile = true) { picked ->
             transfers.upload(target, targetName, path, picked.map { it.source() }) { file, rest ->
                 val ask = ConflictAsk(file, rest)
@@ -403,7 +408,7 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
                 onMenu = { menuFor = it }, menuFor = menuFor, closeMenu = { menuFor = null },
                 download = { transfers.download(target, targetName, it) }, rename = { renaming = it }, trash = { trashing = listOf(it) },
                 onPath = { p -> host.push(FILES_DIR, mapOf("t" to target, "tn" to targetName, "p" to p, "s" to sep, "r" to (root ?: sep))) },
-                onAdd = { addSheet = true })
+                onAdd = { addSheet = true }, copyPath = { copyPaths(listOf(it.path)) })
         }
         FilesFrame(host) {
             if (selected.isNotEmpty()) SelectionScaffold(selected.size, onClear = { selected.clear() }, actions = {
@@ -412,6 +417,8 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
                 Box {
                     IconButton(onClick = { selMenu = true }, modifier = Modifier.testTag("sel-menu")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기") }
                     MoonletDropdownMenu(selMenu, onDismissRequest = { selMenu = false }) {
+                        DropdownMenuItem(text = { Text("경로 복사") }, modifier = Modifier.testTag("sel-copy-path"),
+                            onClick = { selMenu = false; copyPaths(chosen.map { it.path }); selected.clear() })
                         DropdownMenuItem(text = { Text("이름 바꾸기") }, enabled = chosen.size == 1, onClick = { selMenu = false; renaming = chosen.firstOrNull() })
                         DropdownMenuItem(text = { Text("모두 선택") }, onClick = { selMenu = false; shown.forEach { if (it.path !in selected) selected += it.path } })
                         DropdownMenuItem(text = { Text("휴지통으로") }, onClick = { selMenu = false; trashing = chosen })
@@ -479,6 +486,16 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
     }
 }
 
+/**
+ * [경로 복사](집주인 지시 LEADER-1016): 그 기기에서의 절대 경로를 고른 순서대로 줄바꿈으로 이어 클립보드에 넣고,
+ * 띄울 짧은 알림 글을 돌려준다(경로가 없으면 null — 아무것도 안 함).
+ */
+internal fun copyPathsTo(clipboard: ClipboardManager, paths: List<String>): String? {
+    if (paths.isEmpty()) return null
+    clipboard.setText(AnnotatedString(paths.joinToString("\n")))
+    return if (paths.size == 1) "경로를 복사했어요" else "경로 ${paths.size}개를 복사했어요"
+}
+
 /** 같은 이름 충돌 물음(UX 2-8). 남은 파일 수 [rest]가 있으면 "남은 N개도 같게". */
 private class ConflictAsk(val name: String, val rest: Int) {
     val answer = CompletableDeferred<Pair<Conflict, Boolean>>()
@@ -522,6 +539,7 @@ internal fun FolderBody(
     trash: (FileEntry) -> Unit,
     onPath: (String) -> Unit,
     onAdd: () -> Unit,
+    copyPath: (FileEntry) -> Unit = {},
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
 ) {
     val c = MoonletTheme.colors
@@ -551,6 +569,7 @@ internal fun FolderBody(
     fun ContextMenu(e: FileEntry) {
         MoonletDropdownMenu(menuFor?.path == e.path, onDismissRequest = closeMenu) {
             if (!e.isDir) DropdownMenuItem(text = { Text("받기") }, onClick = { closeMenu(); download(e) })
+            DropdownMenuItem(text = { Text("경로 복사") }, onClick = { closeMenu(); copyPath(e) }, modifier = Modifier.testTag("menu-copy-path"))
             DropdownMenuItem(text = { Text("이름 바꾸기") }, onClick = { closeMenu(); rename(e) })
             DropdownMenuItem(text = { Text("휴지통으로") }, onClick = { closeMenu(); trash(e) })
         }
@@ -728,6 +747,7 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
         var renaming by remember { mutableStateOf(false) }
         var trashing by remember { mutableStateOf(false) }
         val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
+        val clipboard = LocalClipboardManager.current
         val name = entry?.name ?: path.substringAfterLast(sep.first())
         FilesFrame(host) {
             ScreenScaffold(
@@ -736,6 +756,8 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                     Box {
                         IconButton(onClick = { menu = true }, modifier = Modifier.testTag("view-menu")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기") }
                         MoonletDropdownMenu(menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("경로 복사") }, modifier = Modifier.testTag("view-copy-path"),
+                                onClick = { menu = false; copyPathsTo(clipboard, listOf(entry?.path ?: path))?.let { host.toast(it) } })
                             DropdownMenuItem(text = { Text("이름 바꾸기") }, onClick = { menu = false; renaming = true })
                             DropdownMenuItem(text = { Text("휴지통으로") }, onClick = { menu = false; trashing = true })
                         }

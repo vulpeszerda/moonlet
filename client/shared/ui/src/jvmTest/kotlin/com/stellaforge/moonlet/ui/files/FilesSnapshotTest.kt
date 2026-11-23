@@ -163,6 +163,11 @@ class FilesSnapshotTest {
                 Box(Modifier.weight(1f).fillMaxSize()) { Folder(dir(), prefs()) }
             }
         }
+        // 우클릭 메뉴(LEADER-1016): 파일 = 받기·경로 복사·이름 바꾸기·휴지통으로, 폴더 = 받기 없이 같은 순서
+        for ((tag, e) in listOf("files-dir-menu-file" to entries[3], "files-dir-menu-dir" to entries[0])) {
+            val c: @Composable () -> Unit = { Folder(dir(), prefs(), menu = e) }
+            File(out, "$tag.desktop.png").writeBytes(draw(ThemeMode.LIGHT, 1100, 720, false, c))
+        }
         File(out, "files-wide.desktop.png").writeBytes(draw(ThemeMode.LIGHT, 1100, 720, false, wide))
         File(out, "files-wide.dark.desktop.png").writeBytes(draw(ThemeMode.DARK, 1100, 720, false, wide))
     }
@@ -198,11 +203,11 @@ class FilesSnapshotTest {
     }
 
     @Composable
-    private fun Folder(s: DirState, p: FileViewPrefs, selecting: Boolean = false, end: Boolean = false) {
+    private fun Folder(s: DirState, p: FileViewPrefs, selecting: Boolean = false, end: Boolean = false, menu: FileEntry? = null) {
         val wide = LocalTopBar.current == null
         val first = if (end) 10_000 else 0
         val body = @Composable {
-            FolderBody(s, rememberLazyListState(first), p.arrange(s.entries.orEmpty(), ""), wide, p, { _, _, _ -> }, {}, {}, null, {}, {}, {}, {}, {}, {},
+            FolderBody(s, rememberLazyListState(first), p.arrange(s.entries.orEmpty(), ""), wide, p, { _, _, _ -> }, {}, {}, menu, {}, {}, {}, {}, {}, {},
                 gridState = rememberLazyGridState(first))
         }
         if (selecting) SelectionScaffold(s.selected.size, onClear = {}, actions = {
