@@ -126,6 +126,7 @@ import com.stellaforge.moonlet.ui.components.LocalListRowSide
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.MoonletChip
+import com.stellaforge.moonlet.ui.components.MoonletLinearProgress
 import com.stellaforge.moonlet.ui.components.MoonletSwitch
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.components.glyphNamed
@@ -732,7 +733,8 @@ private fun UiProgress(node: JsonObject, scope: RenderScope, modifier: Modifier)
     } else {
         val m = modifier.common(node, scope, fillWidthByDefault = true)
         val color = uiColor(node.str("color")) ?: ProgressIndicatorDefaults.linearColor
-        if (value != null) LinearProgressIndicator(progress = { value }, modifier = m, color = color)
+        // 값 있는 막대는 틈·끝 점 없이 track 위 한 줄(DV-1662) — 렌더러 번호는 그대로(새 속성 없음)
+        if (value != null) MoonletLinearProgress(value, m, color)
         else LinearProgressIndicator(m, color = color)
     }
 }
