@@ -334,7 +334,10 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - **개인정보**: 사람 ID(숫자)·기기·경로 틀·route·동작 이름·상태·ms·예외 클래스 이름만. 실제 경로·쿼리·SDUI params·입력한 글·
   메시지·예외 메시지·IP는 남기지 않는다. 글자 칸은 `[A-Za-z0-9._/:{}-]` 64자까지만 받는다. `/privacy` 문구에 적혀 있다.
 - 요약·정리(`usage_rollup.py`): `UsageRollup`이 lifespan에서 돌며 기동 5분 뒤부터 한 시간마다 빠진 날의 `daily/<날>.md·json`을
-  만들고(하루 = 한국 시간), `latest.md`(최근 7일 + 그 앞 7일 대비, 60줄 안, "눈여겨볼 것" 최대 5줄)를 다시 쓰고, 30일 지난 원본을 지운다.
+  만들고(하루 = 한국 시간), `latest.md`(최근 7일 + 그 앞 7일 대비, 80줄 안, "눈여겨볼 것" 최대 5줄)를 다시 쓰고, 30일 지난 원본을 지운다.
+  `latest.md`의 `## 쓰는 모양`(집주인 지시 LEADER-1012)은 오류가 아니라 쓰는 모양 신호 넷을 신호마다 3줄까지 싣는다 — 안 쓰는 기능(지난 28일엔
+  썼는데 7일 0회, 28일 내내 0회 메뉴) · 못 끝낸 흐름(`FLOWS` 화면을 열고 끝 동작 없이 떠남, 실패 뒤 10분 안에 성공 못 함) ·
+  반복(같은 동작 30초 간격 안으로 3번 이상) · 오가기(A → B → A, B에 10초 안). Leader는 이 단락으로 /UX 점검할 화면을 고른다.
   위치는 `releases_dir`의 부모 아래 `usage/`(운영 `~/srv/moonlet/data/usage/`, 설정 추가 없음). moonlet tf 모듈은 `latest.md`만 읽는다.
   손으로: `uv run python -m moonlet_server.usage_cli summary [--date 2026-10-30]`.
   방문 수(`Period.visits`)는 서버 화면 열기(`screen`, detail 없음·`native`)와 앱 머문 시간(`screen_time`, 연 시각 = 떠난 시각 - 머문 시간)을 함께 모아
