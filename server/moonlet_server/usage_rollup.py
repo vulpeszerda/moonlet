@@ -2,7 +2,7 @@
 
 한 시간마다 깨어 (1) 빠진 날의 하루 요약 `daily/<날>.md·json`을 만들고 (2) `latest.md`(최근 7일 + 그 앞 7일 대비)를 다시 쓰고
 (3) 30일 지난 `usage_events` 줄을 지운다. 위치는 `releases_dir`의 부모 아래 `usage/`(운영: `~/srv/moonlet/data/usage/`).
-moonlet tf 모듈은 원본 대신 `latest.md` 하나만 읽는다 — 60줄 안, 사람 이름 없이 역할 단위로.
+moonlet tf 모듈은 원본 대신 `latest.md` 하나만 읽는다 — 80줄 안(그중 `## 쓰는 모양`은 지난 7일에만), 사람 이름 없이 역할 단위로.
 하루는 한국 시간 기준이다. 기동 직후 5분은 쉬어서 시험·짧게 뜨는 앱은 요약을 만들지 않는다.
 """
 
@@ -27,7 +27,7 @@ KST = timezone(timedelta(hours=9))
 KEEP_DAYS = 30
 START_DELAY_SECONDS = 300.0
 INTERVAL_SECONDS = 3600.0
-MAX_LINES = 60
+MAX_LINES = 80  # "쓰는 모양"(많아야 14줄)을 더해 60 → 80(DV-1631)
 # "눈여겨볼 것" 규칙
 MAX_NOTABLE = 5
 REVISIT_MINUTES = 10  # 같은 사람이 같은 화면을 이 안에 다시 연 것(웹소켓 재연결·실시간 갱신)은 방문 한 번
@@ -41,6 +41,17 @@ GROWTH_FACTOR = 2
 GROWTH_MIN_COUNT = 5
 BURST_GAP = timedelta(seconds=60)  # 이 안으로 이어지면 같은 끊김의 재시도 — 타임아웃으로 간격이 벌어져도 끊김 1번(DV-612·#607)
 SLOW_SKIP_TARGETS = {"/api/cc/file"}  # 내려받기가 끝날 때까지 재는 스트리밍 — 느린 게 아니라 크게 받은 것(#607)
+# "쓰는 모양" 규칙(집주인 지시 LEADER-1012, DV-1631) — 지난 7일 latest.md에만 싣는다
+SHAPE_TOP = 3  # 신호마다 많아야 이만큼
+# 연 뒤 이 동작을 해야 끝인 화면. 열기만 해도 쓰임이 되는 화면(tf/ticket — 결정 아닌 티켓도 연다, home/deploy — 상태만 본다)은
+# 기록이 결정 티켓인지·올릴 것이 있었는지를 안 남겨 넣지 않는다 — 대신 "실패 뒤 다시 못 함"으로 막힌 것을 본다
+FLOWS = {"admin.cc/new": "start"}
+FLOW_GRACE = timedelta(seconds=5)  # 끝 동작 기록이 다음 화면 열기보다 조금 늦게 남는 것
+REPEAT_GAP = timedelta(seconds=30)
+REPEAT_MIN = 3
+BOUNCE_STAY = timedelta(seconds=10)
+BOUNCE_LINK = timedelta(seconds=3)  # 앞 화면을 떠난 때와 다음 화면을 연 때가 이 안이면 잇달아 연 것(screen-leaves와 같은 3초)
+SHAPE_MIN = 2  # 반복·오가기는 이만큼은 돼야 싣는다(한 번은 우연)
 
 SERVER_TARGETS = {"screen": "POST /api/ui/screen", "action": "POST /api/ui/action"}
 PLATFORM_LABEL = {"android": "Android", "ios": "iOS", "desktop": "데스크톱", "web": "웹"}
@@ -79,15 +90,87 @@ class Period:
                 out.append((r.user_id, r.target, r.at - timedelta(milliseconds=r.ms or 0)))
         return out
 
-    def visits(self) -> Counter:
-        """화면별 방문 수. 같은 사람이 같은 화면을 10분 안에 다시 연 것(서버 기록과 앱 기록이 한 번 열기에 둘 다 남는 것 포함)은 한 번으로 센다."""
-        out: Counter = Counter()
+    def _visit_list(self) -> list[tuple[int | None, str, datetime]]:
+        """방문(사람, 화면, 연 시각). 같은 사람이 같은 화면을 10분 안에 다시 연 것(서버 기록과 앱 기록이 한 번 열기에 둘 다 남는 것 포함)은 한 번."""
+        out = []
         last: dict[tuple, datetime] = {}
         for user, target, at in sorted(self._opens(), key=lambda o: o[2]):
             key = (user, target)
             if key not in last or at - last[key] > timedelta(minutes=REVISIT_MINUTES):
-                out[target] += 1
+                out.append((user, target, at))
             last[key] = at
+        return out
+
+    def visits(self) -> Counter:
+        """화면별 방문 수(`_visit_list`)."""
+        return Counter(target for _, target, _ in self._visit_list())
+
+    def _stays_by_device(self) -> dict[str | None, list[tuple[datetime, datetime, str, int | None]]]:
+        """기기마다 앱이 화면을 떠날 때 남긴 줄(`screen_time`)을 연 차례로: (연 시각, 떠난 시각, 화면, 사람).
+        쓰는 모양(흐름·오가기)은 이것만 본다 — 서버 `screen` 줄은 실시간 갱신·두 칸 화면의 목록 다시 받기로도 남아 화면을 오간 차례가 아니다."""
+        out: dict[str | None, list] = defaultdict(list)
+        for r in self.rows:
+            if r.name == "screen_time" and r.target:
+                out[r.device_id].append((r.at - timedelta(milliseconds=r.ms or 0), r.at, r.target, r.user_id))
+        for v in out.values():
+            v.sort()
+        return out
+
+    def unfinished(self) -> dict[str, tuple[int, int]]:
+        """끝 동작이 정해진 화면(FLOWS) → (연 번수, 끝 동작 없이 떠난 번수). 연 때(-5초)부터 떠난 때(+5초) 사이에 같은 사람의 끝 동작이 있으면 끝냄
+        (`dvops.py screen-leaves`의 '대화 시작'과 같은 셈)."""
+        ends: dict[tuple, list[datetime]] = defaultdict(list)
+        for r in self.rows:
+            if r.name == "action" and FLOWS.get(r.target) == r.detail and (r.status or 0) < 400:
+                ends[(r.user_id, r.target)].append(r.at)
+        out: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+        for stays in self._stays_by_device().values():
+            for opened, left, target, user in stays:
+                if target in FLOWS:
+                    v = out[target]
+                    v[0] += 1
+                    v[1] += not any(opened - FLOW_GRACE <= t <= left + FLOW_GRACE for t in ends[(user, target)])
+        return {k: (a, b) for k, (a, b) in out.items()}
+
+    def failed_unrecovered(self) -> Counter:
+        """'route 동작' → 실패(400 이상) 뒤 같은 사람이 10분 안에 같은 동작을 성공하지 못한 수 — 해 보다가 막혀 그만둔 것."""
+        tries: dict[tuple, list[tuple[datetime, bool]]] = defaultdict(list)
+        for r in self.rows:
+            if r.name == "action":
+                tries[(r.user_id, f"{r.target} {r.detail or '-'}")].append((r.at, (r.status or 0) >= 400))
+        out: Counter = Counter()
+        for (_, key), items in tries.items():
+            items.sort()
+            for i, (t, failed) in enumerate(items):
+                if failed and not any(not f and t < u <= t + timedelta(minutes=REVISIT_MINUTES) for u, f in items[i + 1:]):
+                    out[key] += 1
+        return out
+
+    def repeats(self) -> Counter:
+        """'route 동작' → 같은 사람이 같은 동작을 REPEAT_GAP 간격 안으로 REPEAT_MIN번 넘게 잇달아 한 덩어리 수."""
+        times: dict[tuple, list[datetime]] = defaultdict(list)
+        for r in self.rows:
+            if r.name == "action":
+                times[(r.user_id, f"{r.target} {r.detail or '-'}")].append(r.at)
+        out: Counter = Counter()
+        for (_, key), ts in times.items():
+            ts.sort()
+            run = 1
+            for a, b in zip(ts, ts[1:]):
+                run = run + 1 if b - a <= REPEAT_GAP else 1
+                if run == REPEAT_MIN:
+                    out[key] += 1
+        return out
+
+    def bounces(self) -> Counter:
+        """'A → B' → 같은 기기에서 A를 떠나 B를 열고 BOUNCE_STAY 안에 B를 떠나 다시 A를 연 수(들어갔다 바로 나옴 — 찾는 게 없어 오가는 것).
+        잇달아 연 것만 본다: 앞 화면을 떠나고 BOUNCE_LINK 안에 다음 화면을 열었을 때."""
+        out: Counter = Counter()
+        for stays in self._stays_by_device().values():
+            for (_, a_left, a, _), (b_open, b_left, b, _), (c_open, _, c, _) in zip(stays, stays[1:], stays[2:]):
+                if (a == c != b and b_left - b_open <= BOUNCE_STAY
+                        and abs(b_open - a_left) <= BOUNCE_LINK and abs(c_open - b_left) <= BOUNCE_LINK):
+                    out[f"{a} → {b} → {a}"] += 1
         return out
 
     def screen_people(self) -> dict[str, int]:
@@ -189,7 +272,48 @@ def _change(cur: int, prev: int) -> str:
     return f"{(cur - prev) * 100 // prev:+d}%"
 
 
-def summarize(cur: Period, prev: Period, *, title: str, prev_label: str, check_menus: bool) -> tuple[str, dict]:
+def _top(counter: Counter, prev: Counter, text) -> list[str]:
+    return [f"- {text(k, n)}(지난주 {prev[k]})" for k, n in counter.most_common() if n >= SHAPE_MIN][:SHAPE_TOP]
+
+
+def shape_lines(cur: Period, prev: Period, month: Period) -> list[str]:
+    """`## 쓰는 모양` 단락: 안 쓰는 기능 · 끝까지 못 간 흐름 · 같은 동작 반복 · 오가는 경로(신호마다 많아야 SHAPE_TOP줄).
+    month는 지난 28일(cur 포함) — 예전엔 쓰다 지난 7일 안 쓴 것을 가르려고."""
+    out = ["## 쓰는 모양 (오류가 아니라 손이 가거나 막히는 곳 · 화면은 틀 이름이라 같은 틀의 다른 항목일 수 있음)"]
+    if not cur.rows:
+        return out + ["기록 없음", ""]
+    visits, month_visits = cur.visits(), month.visits()
+    menus28: Counter = Counter()
+    for k, n in month_visits.items():
+        menus28[k.split("/", 1)[0]] += n
+    # 버튼(동작) 단위는 세지 않는다 — 앱이 그리는 화면으로 옮긴 버튼은 서버 `action` 줄을 안 남겨, 옮긴 것이 '안 씀'으로 보인다(DV-1631)
+    dropped = [(menus28[f.key], f"메뉴 {f.key}({f.title})") for f in ALL_FEATURES if menus28[f.key] and not _menu_used(f.key, visits)]
+    never = [f.key for f in ALL_FEATURES if not menus28[f.key]]
+    room = SHAPE_TOP - bool(never)
+    lines = [f"- 안 쓰는 기능: {what} — 지난 7일 0회, 지난 28일 {n}회" for n, what in sorted(dropped, key=lambda d: (-d[0], d[1]))[:room]]
+    if never:
+        lines.append(f"- 안 쓰는 기능: 28일 동안 아무도 안 연 메뉴 {', '.join(never)}")
+    out += lines or ["- 안 쓰는 기능: 없음"]
+
+    lines = []
+    prev_flows = prev.unfinished()
+    for k, (n, left) in sorted(cur.unfinished().items()):
+        pn, pleft = prev_flows.get(k, (0, 0))
+        before = f"{pleft * 100 // pn}%" if pn else "-"
+        lines.append(f"- 못 끝낸 흐름: {k} 열고 {FLOWS[k]} 없이 떠남 {left}/{n}번({left * 100 // n}%, 지난주 {before})")
+    lines += _top(cur.failed_unrecovered(), prev.failed_unrecovered(),
+                  lambda k, n: f"못 끝낸 흐름: {k} 실패 뒤 10분 안에 다시 성공 못 함 {n}번")
+    out += lines[:SHAPE_TOP] or ["- 못 끝낸 흐름: 없음"]
+
+    out += _top(cur.repeats(), prev.repeats(),
+                lambda k, n: f"반복: {k} 30초 간격 안으로 {REPEAT_MIN}번 이상 잇달아 {n}번") or ["- 반복: 없음"]
+    out += _top(cur.bounces(), prev.bounces(),
+                lambda k, n: f"오가기: {k} 가운데 화면에 10초 안 머물고 돌아옴 {n}번") or ["- 오가기: 없음"]
+    return out + [""]
+
+
+def summarize(cur: Period, prev: Period, *, title: str, prev_label: str, check_menus: bool,
+              shape: list[str] | None = None) -> tuple[str, dict]:
     """마크다운 요약과 같은 내용의 숫자(JSON용)."""
     visits, prev_visits = cur.visits(), prev.visits()
     people, stays = cur.screen_people(), cur.stays()
@@ -220,7 +344,7 @@ def summarize(cur: Period, prev: Period, *, title: str, prev_label: str, check_m
     device_text = " / ".join(f"{PLATFORM_LABEL.get(k, k)} {v}" for k, v in sorted(platforms.items())) or "알 수 없음"
     lines = [f"# {title}", "", "## 눈여겨볼 것", *([f"- {n}" for n in notable] or ["특이 사항 없음"]), "", "## 사람·기기",
              f"쓰는 사람 {sum(roles.values())}명({role_text or '-'}) · 기기 {device_text}"
-             + (f" · 옛 버전 기기 {len(old)}({', '.join(old)})" if old else ""), ""]
+             + (f" · 옛 버전 기기 {len(old)}({', '.join(old)})" if old else ""), "", *(shape or [])]
 
     lines += ["## 화면 Top 10 (방문 · 사람 수 · 대비 · 평균 머문 시간)", "| 화면 | 방문 | 사람 | 대비 | 머문 시간 |", "|---|---|---|---|---|"]
     for k, n in visits.most_common(10):
@@ -286,9 +410,9 @@ class UsageRollup:
 
     def write_latest(self, last_day: date) -> Path:
         start = last_day - timedelta(days=6)
-        text, _ = summarize(self._period(start, 7), self._period(start - timedelta(days=7), 7),
-                            title=f"Moonlet 이용 요약 — {start} ~ {last_day} (지난 7일 대비)", prev_label="지난주",
-                            check_menus=True)
+        cur, prev = self._period(start, 7), self._period(start - timedelta(days=7), 7)
+        text, _ = summarize(cur, prev, title=f"Moonlet 이용 요약 — {start} ~ {last_day} (지난 7일 대비)", prev_label="지난주",
+                            check_menus=True, shape=shape_lines(cur, prev, self._period(last_day - timedelta(days=27), 28)))
         self.dir.mkdir(parents=True, exist_ok=True)
         path = self.dir / "latest.md"
         path.write_text(text)

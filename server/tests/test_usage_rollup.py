@@ -75,7 +75,7 @@ def test_daily_summary_counts_visits_errors_and_cleans_old_rows(env):
 
     latest = (out / "latest.md").read_text()
     assert latest.startswith("# Moonlet 이용 요약 — 2026-10-24 ~ 2026-10-30 (지난 7일 대비)")
-    assert len(latest.splitlines()) <= 60
+    assert len(latest.splitlines()) <= 80
     with db.open() as s:  # 31일 전 줄만 지워졌다
         assert s.scalar(select(func.count()).select_from(UsageEvent).where(UsageEvent.target == "/api/me")) == 0
         assert s.scalar(select(func.count()).select_from(UsageEvent)) == 17
@@ -102,6 +102,53 @@ def test_visits_count_the_same_way_for_old_and_new_apps():
     assert Period(new_app, {}).visits()["admin.cc/new"] == 2
     assert Period(new_app, {}).screen_people() == {"admin.cc/new": 1}
     assert Period(mixed, {}).visits()["admin.cc"] == 3
+
+
+def _stay(day: date, sec: int, target: str, ms: int, device: str = "d1") -> dict:
+    """앱이 화면을 떠날 때 남기는 줄 — sec는 그날 10시부터 떠난 초."""
+    return dict(at=at(day, 10) + timedelta(seconds=sec), source="app", name="screen_time", target=target, ms=ms,
+                user_id=1, device_id=device, platform="android", app_version=80)
+
+
+def _act(day: date, sec: int, target: str, detail: str, status: int = 200) -> dict:
+    return dict(at=at(day, 10) + timedelta(seconds=sec), name="action", target=target, detail=detail, user_id=1, status=status, ms=10)
+
+
+def test_latest_has_usage_shape_section(env):
+    """`## 쓰는 모양`(LEADER-1012): 안 쓰는 메뉴 · 끝 동작 없이 떠남 · 실패 뒤 못 함 · 30초 안 3번 반복 · A → B → A(B에 10초 안)."""
+    settings, db, owner = env
+    old = DAY - timedelta(days=20)  # 지난 28일 안, 7일 밖
+    rows = [_stay(old, 60, "checklist", 30_000), _stay(old, 1800, "checklist", 30_000, device="d2")]
+    # 새 대화 화면 세 번: 첫째만 start(앱이 떠나기 조금 전), 둘째·셋째는 그냥 떠남
+    rows += [_stay(DAY, 30, "admin.cc/new", 20_000), _act(DAY, 28, "admin.cc/new", "start"),
+             _stay(DAY, 100, "admin.cc/new", 5_000), _stay(DAY, 2000, "admin.cc/new", 5_000)]
+    # 지난주 같은 화면 한 번, 그냥 떠남
+    rows += [_stay(DAY - timedelta(days=7), 30, "admin.cc/new", 5_000)]
+    # 목록 ↔ 상세: 상세에 3초만 있다가 목록으로(두 번), 상세에 오래 있다 온 것은 안 셈
+    rows += [_stay(DAY, 3000, "tf", 4_000), _stay(DAY, 3004, "tf/ticket", 3_000), _stay(DAY, 3010, "tf", 5_000),
+             _stay(DAY, 3014, "tf/ticket", 3_000), _stay(DAY, 3020, "tf", 5_000),
+             _stay(DAY, 3100, "tf/ticket", 60_000), _stay(DAY, 3110, "tf", 9_000)]
+    # 답하기: 10초 간격 3번(반복 1덩어리, 둘째 덩어리 2번은 안 셈) · 실패 두 번 뒤 성공 못 함
+    rows += [_act(DAY, 4000 + 10 * i, "tf/ticket", "answer", status=400) for i in range(3)]
+    rows += [_act(DAY, 5000 + 10 * i, "tf/ticket", "answer", status=400) for i in range(2)]
+    rows += [_act(DAY, 6000 + 10 * i, "news", "filter") for i in range(3)] + [_act(DAY, 7000 + 10 * i, "news", "filter") for i in range(4)]
+    for r in rows:
+        add(db, **r)
+
+    UsageRollup(settings, db).run_once(DAY)
+
+    latest = (usage_dir(settings) / "latest.md").read_text()
+    shape = latest.split("## 쓰는 모양")[1].split("\n\n")[0].splitlines()[1:]
+    assert "- 안 쓰는 기능: 메뉴 checklist(할 일) — 지난 7일 0회, 지난 28일 2회" in shape
+    assert any(s.startswith("- 안 쓰는 기능: 28일 동안 아무도 안 연 메뉴 ") and "home" in s for s in shape)
+    assert "- 못 끝낸 흐름: admin.cc/new 열고 start 없이 떠남 2/3번(66%, 지난주 100%)" in shape
+    assert "- 못 끝낸 흐름: tf/ticket answer 실패 뒤 10분 안에 다시 성공 못 함 5번(지난주 0)" in shape
+    assert "- 반복: news filter 30초 간격 안으로 3번 이상 잇달아 2번(지난주 0)" in shape
+    assert "- 반복: tf/ticket answer 30초 간격 안으로 3번 이상 잇달아 1번(지난주 0)" not in shape  # SHAPE_MIN(2) 아래
+    assert "- 오가기: tf → tf/ticket → tf 가운데 화면에 10초 안 머물고 돌아옴 2번(지난주 0)" in shape
+    assert sum(s.startswith("- 안 쓰는 기능") for s in shape) <= 3
+    assert len(latest.splitlines()) <= 80
+    assert "## 쓰는 모양" not in (usage_dir(settings) / "daily" / f"{DAY}.md").read_text()  # 하루 요약에는 안 싣는다
 
 
 def test_network_error_on_new_version_is_not_new(env):
