@@ -29,7 +29,8 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from ..device_owner import change_owner
 from ..models import Device, User, UserStatus, utcnow
 from ..realtime import ACCOUNT_CHANGED, EXPIRED, LOGGED_OUT, REVOKED
-from ..security import InvalidToken, read_session_claims, token_fits_user
+from ..security import InvalidToken, SessionClaims, read_session_claims, token_fits_user
+from ..sessions import session_alive
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -38,8 +39,8 @@ AUTH_TIMEOUT_SECONDS = 10
 PLATFORMS = {"android", "ios", "desktop", "web"}
 
 
-def _authenticate(app, frame: dict) -> tuple[int, str, float, str] | None:
-    """(사용자, 기기, 토큰 만료, 기기 platform). platform은 DB 값이다 — 원격 조종 자격을 프레임 값으로 정하지 않는다(issue #821)."""
+def _authenticate(app, frame: dict) -> tuple[SessionClaims, str, str] | None:
+    """(토큰 claim, 기기, 기기 platform). platform은 DB 값이다 — 원격 조종 자격을 프레임 값으로 정하지 않는다(issue #821)."""
     if frame.get("type") != "auth":
         return None
     device_id = str(frame.get("device_id") or "")
@@ -50,10 +51,12 @@ def _authenticate(app, frame: dict) -> tuple[int, str, float, str] | None:
         claims = read_session_claims(str(frame.get("token") or ""), app.state.settings.jwt_secret)
     except InvalidToken:
         return None
-    user_id, expires_at = claims.user_id, claims.expires_at
+    user_id = claims.user_id
     with app.state.db.open() as session:
         user = session.get(User, user_id)
         if user is None or user.status == UserStatus.DISABLED or not token_fits_user(claims, user.created_at):
+            return None
+        if not session_alive(session, claims):  # 로그아웃·모든 기기 로그아웃으로 끊긴 토큰(issue #822)
             return None
         device = session.get(Device, device_id)
         changed = False
@@ -68,14 +71,15 @@ def _authenticate(app, frame: dict) -> tuple[int, str, float, str] | None:
         session.commit()
     if changed:
         app.state.rc.forget(device_id)
-    return user_id, device_id, expires_at, platform
+    return claims, device_id, platform
 
 
-def _revoked(app, user_id: int, device_id: str) -> tuple[int, str] | None:
-    """연결 중에 계정·기기 주인이 바뀌었으면 끊을 이유."""
+def _revoked(app, claims: SessionClaims, device_id: str) -> tuple[int, str] | None:
+    """연결 중에 계정·기기 주인이 바뀌었거나 토큰이 끊겼으면 끊을 이유."""
+    user_id = claims.user_id
     with app.state.db.open() as session:
         user = session.get(User, user_id)
-        if user is None or user.status == UserStatus.DISABLED:
+        if user is None or user.status == UserStatus.DISABLED or not session_alive(session, claims):
             return REVOKED
         device = session.get(Device, device_id)
         if device is None:
@@ -98,7 +102,8 @@ async def realtime(websocket: WebSocket) -> None:
     if auth is None:
         await _close(websocket, 4401, "unauthorized")
         return
-    user_id, device_id, expires_at, platform = auth
+    claims, device_id, platform = auth
+    user_id, expires_at = claims.user_id, claims.expires_at
 
     hub = app.state.hub
     messenger = app.state.messenger
@@ -125,7 +130,7 @@ async def realtime(websocket: WebSocket) -> None:
             match frame.get("type"):
                 case "ping":
                     # 앱은 20초마다 ping한다 — 그때 계정·기기 주인을 다시 본다(관리 화면을 거치지 않은 변경도 잡는다)
-                    if (revoked := _revoked(app, user_id, device_id)) is not None:
+                    if (revoked := _revoked(app, claims, device_id)) is not None:
                         why = revoked
                         break
                     await connection.send({"type": "pong"})

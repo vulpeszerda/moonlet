@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from .config import Settings
 from .messaging import Messenger
 from .models import User, UserStatus
-from .security import GoogleVerifier, InvalidToken, read_session_claims, token_fits_user
+from .security import GoogleVerifier, InvalidToken, SessionClaims, read_session_claims, token_fits_user
+from .sessions import session_alive
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -34,21 +35,29 @@ MessengerDep = Annotated[Messenger, Depends(get_messenger)]
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
-def get_current_user(
-    session: SessionDep,
+def get_current_claims(
     settings: SettingsDep,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-) -> User:
+) -> SessionClaims:
     if credentials is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "로그인이 필요합니다")
     try:
-        claims = read_session_claims(credentials.credentials, settings.jwt_secret)
+        return read_session_claims(credentials.credentials, settings.jwt_secret)
     except InvalidToken:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "세션이 만료되었거나 올바르지 않습니다")
+
+
+CurrentClaims = Annotated[SessionClaims, Depends(get_current_claims)]
+
+
+def get_current_user(session: SessionDep, claims: CurrentClaims) -> User:
     user = session.get(User, claims.user_id)
     # 비활성화된 계정은 토큰이 남아 있어도 즉시 차단된다. 지운 계정의 토큰은 같은 id의 새 계정으로 통하지 않는다(issue #817).
     if user is None or user.status == UserStatus.DISABLED or not token_fits_user(claims, user.created_at):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "사용할 수 없는 계정입니다")
+    # 로그아웃했거나 '모든 기기 로그아웃'으로 끊긴 토큰(issue #822)
+    if not session_alive(session, claims):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "세션이 만료되었거나 올바르지 않습니다")
     return user
 
 

@@ -5,10 +5,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from ..device_owner import change_owner
-from ..deps import CurrentUser, MessengerDep, SessionDep, require_permission
+from ..deps import CurrentClaims, CurrentUser, MessengerDep, SessionDep, require_permission
 from ..messaging import IS_NOTICE, message_payload
 from ..models import Device, Message, User
 from ..realtime import ACCOUNT_CHANGED, LOGGED_OUT, revoke_ws
+from ..sessions import end_session
 
 router = APIRouter(prefix="/api", tags=["messages"])
 
@@ -52,12 +53,20 @@ def register_device(body: DeviceRegisterRequest, user: CurrentUser, session: Ses
 
 
 @router.delete("/devices/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
-def unregister_device(device_id: str, user: CurrentUser, session: SessionDep, request: Request) -> Response:
-    """로그아웃 시 호출. 이후 이 기기로는 푸시가 가지 않는다."""
+def unregister_device(
+    device_id: str, user: CurrentUser, claims: CurrentClaims, session: SessionDep, request: Request
+) -> Response:
+    """로그아웃 시 호출. 이후 이 기기로는 푸시가 가지 않고, 이 요청을 보낸 토큰도 더 통하지 않는다(issue #822).
+
+    앱(SessionManager.signOut)은 로그아웃할 때만 이것을 부르고, 그 뒤 저장한 토큰을 지운다. 같은 사람의 다른 기기 토큰은 그대로다.
+    """
+    end_session(session, claims)
     device = session.get(Device, device_id)
-    if device is not None and device.user_id == user.id:
+    owned = device is not None and device.user_id == user.id
+    if owned:
         session.delete(device)
-        session.commit()
+    session.commit()
+    if owned:
         revoke_ws(request, LOGGED_OUT, device_id=device_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
