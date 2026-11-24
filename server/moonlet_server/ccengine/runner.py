@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import bang, cron, profile, regen, worker, workspace
+from . import bang, cron, profile, regen, sandbox, worker, workspace
 from . import files as filestore
 from . import screen as screenlink
 from .backends import BACKENDS, Backend
@@ -1299,7 +1299,8 @@ class Engine:
                 # 훅이 셸 tf 지시를 막는 폴더: moonlet tf와 그 레포의 worktree만(LEADER-688 — 다른 인스턴스는 막지 않는다)
                 "MOONLET_CC_TF_GUARD": os.pathsep.join(tf_guards(str(self.cfg.tf_state_dir.parent), repo["path"], cwd)),
             })
-            argv = self._argv(s, resume, turn.fork)
+            # OS 수준 제한(issue #819): 엔진 토큰·DB 읽기, 엔진 코드·데이터 쓰기를 커널이 막는다 — 훅 그물이 못 잡는 길까지
+            argv = sandbox.wrap(self._argv(s, resume, turn.fork), self.cfg)
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv, cwd=cwd, env=env, start_new_session=True, limit=_STDOUT_LIMIT,

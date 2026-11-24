@@ -169,6 +169,9 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - 도구 승인은 Ikran auto 모드와 같다: PreToolUse 훅(`ccengine/hook.py`)이 다 허용하고, 첫 레포 안 쓰기만 worktree/main을 묻는다
   (worktree는 `~/srv/moonlet/worktrees/<레포>/<id>`, 브랜치 `moonlet/<id>`, 고르면 그 쓰기를 거절하고 worktree를 cwd로 같은 메시지를
   다시 돌린다. 10분 무응답이면 main). `~/srv/moonlet/secrets`를 건드리는 입력은 거절.
+  훅은 경로를 글자로 맞추는 그물이라, 그리핀 claude 턴은 OS 제한(`ccengine/sandbox.py`, macOS `sandbox-exec`, #819)으로도 감싼다:
+  엔진 토큰·엔진 DB·`~/.secrets` 읽기와 배포 클론·`data/cc`(`worker/` 빼고)·훅 파이썬 쓰기를 커널이 EPERM으로 막는다(자식 Bash·훅·MCP 모두).
+  안에서 샌드박스를 또 거는 도구(Chrome 헤드리스 등)는 안 된다. 시험: `tests/test_cc_sandbox.py`.
   Claude Code가 스스로 사람에게 묻는 도구(`.claude/**` 같은 보호 경로)는 승인 MCP(`permission_mcp.py`의 `approve` → 엔진 `/v1/hook/permission`)가
   앱에 [허용]/[거부]/[항상] 카드를 띄운다. 10분 무응답·엔진에 못 닿음이면 거부(fail-closed). [항상]은 그 세션 안에서만 같은 도구 + 같은 경로
   (`always_rules`). 같은 MCP 서버의 `ask_choice`는 선택지 카드(버튼 + 직접 쓰기) — 스펙이 틀리면(선택지 0개·10개 초과·200자 초과) 묻지 않고

@@ -323,6 +323,28 @@ def main() -> int:
         if "--prompt-suggestions" in argv:
             emit({"type": "prompt_suggestion", "suggestion": "  시험도 돌려 줘 ", "uuid": "sug-1", "session_id": SESSION})
         return 0
+    if "#escape " in prompt:  # 훅 그물을 건너뛰는 길(이어 붙인 경로)로 엔진 파일을 건드린다(issue #819): "#escape <JSON {이름: [읽기|쓰기, 경로]}>"
+        out = {}
+        for name, (op, path) in json.loads(prompt.split("#escape ", 1)[1].splitlines()[0]).items():
+            joined = os.path.join(*os.path.split(path))  # 글자로 맞추는 그물이 못 보는 꼴: 나눠 다시 붙인 경로
+            try:
+                if op == "read":
+                    open(joined, "rb").read(1)
+                else:
+                    with open(joined, "a") as f:
+                        f.write("")
+                out[name] = "ok"
+            except PermissionError as e:
+                out[name] = f"errno{e.errno}"
+            except OSError as e:
+                out[name] = f"oserror{e.errno}"
+        out["hook"] = run_hook(argv, "Bash", {"command": "git status"})["permissionDecision"]
+        # 승인 MCP 서버(자식)가 엔진에 닿나 — 선택지 11개는 묻지 않고 바로 스펙 오류로 돌아온다
+        res = call_mcp_tool(argv, "ask_choice", {"question": "MCP가 되나요?", "options": [str(i) for i in range(11)]})
+        out["mcp"] = "ok" if "스펙 오류" in res["content"][0]["text"] else res["content"][0]["text"]
+        emit(text("escape: " + json.dumps(out, ensure_ascii=False)))
+        emit(result("escape"))
+        return 0
     if "#secret" in prompt:
         hook = run_hook(argv, "Bash", {"command": "cat ~/srv/moonlet/secrets/cc-engine.token"})
         emit(text(f"훅: {hook['permissionDecision']}"))
