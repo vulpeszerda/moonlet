@@ -122,13 +122,10 @@ import com.stellaforge.moonlet.ui.components.TransferDock
 import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.reader.ApiShelf
 import com.stellaforge.moonlet.ui.reader.KIND_COMIC
-import com.stellaforge.moonlet.ui.reader.READING_LOG
 import com.stellaforge.moonlet.ui.reader.ReadRequest
 import com.stellaforge.moonlet.ui.reader.ReaderDialog
-import com.stellaforge.moonlet.ui.reader.ReadingCard
 import com.stellaforge.moonlet.ui.reader.isComicImage
 import com.stellaforge.moonlet.ui.reader.readerKind
-import com.stellaforge.moonlet.ui.reader.request
 import com.stellaforge.moonlet.ui.sdui.BottomSheet
 import com.stellaforge.moonlet.ui.sdui.LocalOpenedLink
 import com.stellaforge.moonlet.ui.sdui.NativeChrome
@@ -196,6 +193,23 @@ internal fun dirParams(t: FileTarget, path: String, roots: FileRoots, reading: B
 
 internal const val READING_ONLY = "ro"
 
+/** 서재에서 연 폴더인가(링크에 ro=1). */
+internal fun isReadingOnly(link: Map<String, String>) = link[READING_ONLY] == "1"
+
+/**
+ * 폴더 화면에서 여는 다른 폴더(하위 폴더·경로 표시줄)의 링크 — 같은 기기·뿌리. 서재에서 연 폴더면 계속 "읽을 것만"(ro, LEADER-1076).
+ * [link]는 지금 폴더 화면을 연 링크.
+ */
+internal fun nextDirParams(link: Map<String, String>, path: String): Map<String, String> {
+    val sep = link["s"] ?: "/"
+    return mapOf("t" to link["t"].orEmpty(), "tn" to link["tn"].orEmpty(), "p" to path, "s" to sep, "r" to (link["r"] ?: sep)) +
+        if (isReadingOnly(link)) mapOf(READING_ONLY to "1") else emptyMap()
+}
+
+/** 폴더 화면에 보일 줄: 서재(ro)면 폴더와 뷰어로 여는 파일만 남기고, 그 위에서 정렬·숨김·🔍 거르기. */
+internal fun dirShown(entries: List<FileEntry>, readingOnly: Boolean, prefs: FileViewPrefs, query: String): List<FileEntry> =
+    prefs.arrange(if (readingOnly) readableOnly(entries) else entries, query)
+
 private val FILES_PREFS = FileViewPrefs()
 
 /** 기기마다 첫 화면 위치 줄(이름, 경로, 아이콘). */
@@ -222,7 +236,6 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     var error by mutableStateOf<String?>(null)
     var loading by mutableStateOf(false)
     var sheet by mutableStateOf<FileTarget?>(null)
-    var reading by mutableStateOf<ReadRequest?>(null)
     var askAccess by mutableStateOf(false)
 
     fun load() {
@@ -230,7 +243,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
             loading = true
             try {
                 val files = host.core.files
-                // "이 휴대폰"/"이 PC"(UX-304 2절)는 이어 읽기 다음, 맥미니 앞. 이 PC가 있으면 서버를 거치는 자기 PC 카드는 숨긴다
+                // "이 휴대폰"/"이 PC"(UX-304 2절)는 맨 앞, 맥미니 앞. 이 PC가 있으면 서버를 거치는 자기 PC 카드는 숨긴다
                 val local = localTarget(files.localOs)
                 val targets = listOfNotNull(local) + files.targets().filter { local == null || it.id != host.core.device.deviceId }
                 val few = targets.count { it.ready } <= 4
@@ -283,14 +296,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                     contentPadding = insetPadding(LocalTopBarInset.current, bottom = LocalBottomBarInset.current + Space.LG + FloatingHeight),
                     verticalArrangement = Arrangement.spacedBy(Space.MD),
                 ) {
-                    // 맨 위 "이어 읽기"(읽던 것이 있을 때만, 최근 3개 — UX-304 2절). 4개 이상이면 카드 아래 "전체 보기 ›" → 서재
-                    val all = READING_LOG.records
-                    val recent = all.take(3)
-                    if (recent.isNotEmpty()) item(key = "#reading") {
-                        ReadingCard(recent, offline = { r -> list?.firstOrNull { it.target.id == r.source }?.target?.ready == false },
-                            cover = READING_LOG::cover, onOpen = { reading = it.request() },
-                            footer = if (all.size > 3) ({ SeeAll { host.run(listOf(openMenu(LIBRARY_MENU))) } }) else null)
-                    }
+                    // 첫 줄부터 기기 카드. 이어 읽기는 '서재' 첫 화면에만 둔다(집주인 지시 LEADER-1076)
                     if (list != null) items(list, key = { it.target.id }) { card ->
                         DeviceCard(card, opened, onPlace = { place ->
                             // 이 휴대폰을 처음 열 때(허용 전) 한 번 "모든 파일 접근" 안내(UX-304 3절)
@@ -314,7 +320,6 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
             }
         }
         if (askAccess) AccessSheet(onAllow = { askAccess = false; host.core.localAccess?.request() }, onClose = { askAccess = false })
-        reading?.let { r -> Reader(host, r, onChange = { reading = it }) }
     }
 }
 
@@ -405,9 +410,6 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
 
     override suspend fun thumb(path: String): ByteArray? = runCatching { host.core.files.thumb(target, path) }.getOrNull()
 
-    /** 하위 폴더도 같은 보기로(서재에서 연 폴더는 계속 "읽을 것만"). */
-    private fun readingParam() = if (host.link[READING_ONLY] == "1") mapOf(READING_ONLY to "1") else emptyMap()
-
     override fun load() {
         host.scope.launch {
             loading = true
@@ -442,9 +444,9 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         var trashing by remember { mutableStateOf<List<FileEntry>?>(null) }
         var reading by remember { mutableStateOf<ReadRequest?>(null) }
         // 서재의 "읽을 것만 보기"(UX-304 5절): txt·zip·cbz·그림·폴더만, [+]·선택·휴지통 없음, 줄 아래 크기·진행
-        val readingOnly = host.link[READING_ONLY] == "1"
+        val readingOnly = isReadingOnly(host.link)
         val shown = remember(entries, prefs.sort, prefs.desc, prefs.hidden, search.query) {
-            prefs.arrange(entries.orEmpty().let { if (readingOnly) readableOnly(it) else it }, search.query)
+            dirShown(entries.orEmpty(), readingOnly, prefs, search.query)
         }
         val byPath = remember(entries) { entries.orEmpty().associateBy { it.path } }
         val chosen = selected.mapNotNull { byPath[it] }
@@ -474,7 +476,7 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
             // txt → 텍스트 뷰어 · zip·cbz → 만화 뷰어 · 그림 → 그 폴더 그림 전부를 그 장부터 · 그 밖 → 지금처럼 미리보기(UX-304 4절)
             val req = readRequest(target, targetName, path, sep, e)
             when {
-                e.isDir -> host.push(FILES_DIR, mapOf("t" to target, "tn" to targetName, "p" to e.path, "s" to sep, "r" to (root ?: sep)) + readingParam())
+                e.isDir -> host.push(FILES_DIR, nextDirParams(host.link, e.path))
                 req != null -> reading = req
                 else -> host.push(FILES_VIEW, mapOf("t" to target, "tn" to targetName, "p" to e.path, "s" to sep))
             }
@@ -495,12 +497,12 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         val body: @Composable () -> Unit = {
             if (readingOnly) FolderBody(this, host.listState, shown, wide, prefs, onTap = ::tap, onLong = {},
                 onMenu = { menuFor = it }, menuFor = menuFor, closeMenu = { menuFor = null }, download = null, rename = null, trash = null,
-                onPath = { p -> host.push(FILES_DIR, mapOf("t" to target, "tn" to targetName, "p" to p, "s" to sep, "r" to (root ?: sep)) + readingParam()) },
+                onPath = { p -> host.push(FILES_DIR, nextDirParams(host.link, p)) },
                 onAdd = null, copyPath = { copyPaths(listOf(it.path)) }, supporting = { readingSupporting(target, it) })
             else FolderBody(this, host.listState, shown, wide, prefs, onTap = ::tap, onLong = { e -> if (e.path !in selected) selected += e.path; anchor = e.path },
                 onMenu = { menuFor = it }, menuFor = menuFor, closeMenu = { menuFor = null },
                 download = if (local) null else { e -> transfers.download(target, targetName, e) }, rename = { renaming = it }, trash = { trashing = listOf(it) },
-                onPath = { p -> host.push(FILES_DIR, mapOf("t" to target, "tn" to targetName, "p" to p, "s" to sep, "r" to (root ?: sep))) },
+                onPath = { p -> host.push(FILES_DIR, nextDirParams(host.link, p)) },
                 onAdd = { addSheet = true }, copyPath = { copyPaths(listOf(it.path)) })
         }
         FilesFrame(host) {
