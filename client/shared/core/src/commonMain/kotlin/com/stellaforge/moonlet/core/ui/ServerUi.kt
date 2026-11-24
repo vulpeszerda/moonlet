@@ -88,8 +88,10 @@ import kotlinx.serialization.json.JsonObject
  *     주소를 싣는다(compat.NEW_MARK_RENDERER). 35 이하 앱에는 둘 다 보내지 않는다.
  * 37: 네이티브 '서재' 화면(library — 텍스트·만화 뷰어, LEADER-1054·UX-304). 서버는 이 버전부터 메뉴 목록에 '서재'를 싣는다
  *     (compat.LIBRARY_RENDERER). 36 이하 앱에는 보내지 않는다(그릴 화면이 없다).
+ * 38: 명령 stock_key(enroll·sign — Android가 지문 뒤의 열쇠로 주식 주문 하나에 서명, AR-57). 서버 액션의 결과로 왔고 그 화면 route가
+ *     stock·stock/…일 때만 실행한다. 서버는 37 이하 앱과 Android가 아닌 앱에 보내지 않는다.
  */
-const val UI_RENDERER_VERSION = 37
+const val UI_RENDERER_VERSION = 38
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

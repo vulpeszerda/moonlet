@@ -45,9 +45,7 @@ class MoonletApplication : Application() {
                 tailnetApiBaseUrls = BuildConfig.TAILNET_API_BASE_URL.split(',').map { it.trim() }.filter { it.isNotEmpty() },
                 dedupStore = FileDedupStore(File(filesDir, "messaging/dedup.ring").path),
                 chatStore = FileChatStore(File(filesDir, "griffin").path),
-                googleSignIn = BuildConfig.GOOGLE_SERVER_CLIENT_ID.takeIf { it.isNotBlank() }?.let { clientId ->
-                    CredentialManagerGoogleSignIn(clientId) { currentActivity.get() }
-                },
+                googleSignIn = googleSignIn,
                 // FCM 토큰은 MoonletMessagingService.onRegistered로 비동기로 들어와 여기에 저장된다.
                 pushTokens = { pushTokenStore.token },
                 // 알파는 별도 패키지다. 정식 APK 업데이트를 제안하거나 설치하지 않는다.
@@ -59,8 +57,16 @@ class MoonletApplication : Application() {
                 // '파일'·뷰어의 "이 휴대폰"(UX-304): 서버를 거치지 않고 내장 저장소를 읽는다. 처음 열 때 "모든 파일 접근" 안내
                 localFiles = AndroidFilesHost(),
                 localAccess = AndroidFileAccess(this) { currentActivity.get() },
+                // 주식 주문 본인 확인: 지문 뒤의 Keystore 열쇠로 서명(AR-57)
+                approvals = AndroidApprovalKey({ currentActivity.get() }, googleSignIn?.let { g -> { nonce -> g.requestIdToken(nonce) } }),
             ),
         )
+    }
+
+    private val googleSignIn by lazy {
+        BuildConfig.GOOGLE_SERVER_CLIENT_ID.takeIf { it.isNotBlank() }?.let { clientId ->
+            CredentialManagerGoogleSignIn(clientId) { currentActivity.get() }
+        }
     }
 
     val isInForeground: Boolean
