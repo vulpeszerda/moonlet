@@ -21,9 +21,11 @@ from typing import Any
 
 from ... import realcalc
 from ...calc_forms import FORMS, SECTIONS, Calc, Field, Items
+from ...nova_packs import NOVA
+from ..compat import GLYPH_RENDERER
 from ..nodes import (
-    FORM_WIDTH, button, call, card, chips, column, disclosure, empty_state, icon, list_group, list_item, navigate, row, screen,
-    section, sheet, switch, text, text_field, toast,
+    FORM_WIDTH, button, call, card, chips, column, disclosure, empty_state, icon, icon_button, list_group, list_item, navigate, row,
+    screen, section, sheet, switch, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
@@ -267,7 +269,8 @@ def form_screen(ctx: UiContext, c: Calc, st: dict) -> dict:
         else:
             rest.append(f)
     more = rest and disclosure(_detail("세부 조건", rest), *[n for f in rest for n in _field(f, f.name, st, triggers)]) or None
-    return screen(c.title, *base, more, button("계산하기", call("calc", slug=c.slug), width="fill"), source(), max_width=FORM_WIDTH)
+    return screen(c.title, *base, more, button("계산하기", call("calc", slug=c.slug), width="fill"), source(), max_width=FORM_WIDTH,
+                  actions=_nova_button(ctx, nova_target(c)))
 
 
 def _fmt(f: Field, v: Any) -> str | None:
@@ -342,10 +345,12 @@ def _table(t: dict) -> list[dict]:
 
 def result_screen(ctx: UiContext, c: Calc) -> dict:
     title = f"{c.title} 결과"
+    nova = _nova_button(ctx, nova_target(c))
     with _LOCK:
         kept = _RESULTS.get((ctx.user.id, c.slug))
     if kept is None:
-        return screen(title, empty_state("info", "결과가 없어요. ←로 돌아가 [계산하기]를 다시 눌러 주세요"), source(), max_width=FORM_WIDTH)
+        return screen(title, empty_state("info", "결과가 없어요. ←로 돌아가 [계산하기]를 다시 눌러 주세요"), source(), max_width=FORM_WIDTH,
+                      actions=nova)
     res: realcalc.Result = kept["result"]
     body: list[dict | None] = [kept["summary"] and text(kept["summary"], style="body_medium", color="text_muted")]
     for t in res.tables:
@@ -353,7 +358,7 @@ def result_screen(ctx: UiContext, c: Calc) -> dict:
     basis = _rich(res.basis, style="body_medium")
     body.append(basis and disclosure("계산 근거", basis))
     body.append(source())
-    return screen(title, *body, max_width=FORM_WIDTH)
+    return screen(title, *body, max_width=FORM_WIDTH, actions=nova)
 
 
 def list_screen(ctx: UiContext) -> dict:
@@ -363,7 +368,196 @@ def list_screen(ctx: UiContext) -> dict:
                 for slug, name in calcs if slug in FORMS]
         if rows:
             body += [section(title), list_group(*rows)]
-    return screen("부동산 계산기", *body)
+    return screen("부동산 계산기", *body, actions=_nova_button(ctx, NOVA_MENU))
+
+
+# ---- 노바(집주인 지시 LEADER-1047, 화면 UX-302) ----------------------------------
+# 세 화면 앱 바 [노바] → 계산기 노바 대화. 노바의 계산 도구 셋(엔진 MCP `moonlet_calc` → 엔진 훅 → 서버 로컬 창구 `/calc/*`)은
+# 아래 catalog·describe·nova_calculate를 부른다 — 손 계산과 같은 길(같은 API 키·한도, 같은 _FORMS·_RESULTS).
+
+NOVA_MENU = "calc"  # 노바 대상: 메뉴 전체 `calc`, 계산기에서 연 대화 `calc:<slug>`(nova_packs.CALC와 같은 값)
+
+
+def _nova_button(ctx: UiContext, target: str) -> list[dict] | None:
+    """앱 바 [노바](DS 노바 버튼, 브리핑 홈 news._nova_button과 같은 꼴) — 늘 새 대화. 집주인만, 노바 문양을 그리는 렌더러 34 이상만
+    (옛 앱엔 한 색 대체 그림을 보내지 않는다). ⋮가 없는 화면이라 앱 바 맨 오른쪽."""
+    if not ctx.user.is_owner or ctx.client_version < GLYPH_RENDERER:
+        return None
+    return [icon_button("chat", navigate("chat/new", scope=NOVA, target=target), description="노바에게 묻기", glyph="nova")]
+
+
+def nova_target(c: Calc) -> str:
+    return f"{NOVA_MENU}:{c.slug}"
+
+
+def catalog() -> list[dict]:
+    """list_calcs: 묶음·slug·이름(목록 화면 순서 그대로)."""
+    return [{"section": title, "slug": slug, "name": name} for title, calcs in SECTIONS for slug, name in calcs if slug in FORMS]
+
+
+def _required(c: Calc) -> set[str]:
+    """API가 조건 없이 늘 필수로 받는 칸 이름(realcalc_spec — 목록 안 칸은 '<목록>.<칸>')."""
+    from ...realcalc_spec import SPEC
+    out: set[str] = set()
+    for p in SPEC.get(c.slug, {}).get("params", []):
+        if p.get("required"):
+            out.add(p["name"])
+        for f in p.get("fields") or []:
+            if f.get("required"):
+                out.add(f"{p['name']}.{f['name']}")
+    return out
+
+
+def _describe_field(f: Field, required: bool) -> dict:
+    d: dict[str, Any] = {"name": f.name, "label": f.label, "kind": f.kind}
+    if f.kind == "money":
+        d["unit"] = f.unit or "만원"
+    elif f.unit:
+        d["unit"] = f.unit
+    if required:
+        d["required"] = True
+    if f.kind == "pick":
+        d["options"] = [{"value": v, "label": label} for v, label in f.opts]
+        d["default"] = f.default
+    elif f.kind == "yn":
+        d["default"] = f.default == "Y"
+    elif f.default:
+        d["default"] = f.default
+    if f.example:
+        d["example"] = f.example
+    if f.help:
+        d["help"] = f.help
+    if f.when:
+        d["shown_when"] = {"field": f.when[0], "is": list(f.when[1])}
+    if not f.base:
+        d["detail"] = True  # 화면 '세부 조건' 안 칸 — 집주인이 말하지 않으면 기본값으로
+    return d
+
+
+def describe(slug: str) -> dict:
+    """describe_calc: 칸마다 이름·라벨·종류·단위·필수·기본값·선택지·보이는 조건·도움말, 목록 칸의 꼴과 최소 개수."""
+    c = FORMS.get(slug)
+    if c is None:
+        raise UiError("없는 계산기예요")
+    req = _required(c)
+    fields: list[dict] = []
+    for f in c.fields:
+        if isinstance(f, Field):
+            fields.append(_describe_field(f, f.name in req))
+            continue
+        lst: dict[str, Any] = {"name": f.name, "kind": "list", "noun": f.noun, "min": f.min,
+                               "item_fields": [_describe_field(g, f"{f.name}.{g.name}" in req or (f.kind == "lists" and g.name in req))
+                                               for g in f.fields]}
+        if f.kind == "floors":
+            lst["floors"] = {"label": f.floor.label if f.floor else "층 면적", "unit": f.floor.unit if f.floor else None,
+                             "how": "항목마다 \"_floors\": [1층, 2층, …] 값 목록(1층부터)"}
+        if f.name in req:
+            lst["required"] = True
+        if f.when:
+            lst["shown_when"] = {"field": f.when[0], "is": list(f.when[1])}
+        fields.append(lst)
+    return {"slug": c.slug, "name": c.title, "fields": fields,
+            "values_shape": "calculate의 values = {칸 이름: 값, 목록 이름: [{항목 칸 이름: 값}, …]}. money·num은 숫자(만원·단위 그대로), "
+                            "pick은 options의 value, yn은 true/false, date는 \"YYYYMMDD\". 안 준 칸은 기본값, shown_when이 안 맞는 칸은 버린다."}
+
+
+def _clean(c: Calc, values: Any) -> dict:
+    """노바가 준 값 → 화면 폼과 같은 상태(_parse 결과 꼴). 모르는 칸은 거절(노바가 이름을 고치게), yn의 "Y"/"N"은 참/거짓으로."""
+    if not isinstance(values, dict):
+        raise UiError("values는 {칸 이름: 값} 꼴이어야 해요")
+    top = {f.name: f for f in c.fields}
+
+    def one(f: Field, v: Any) -> Any:
+        if f.kind == "yn" and isinstance(v, str) and v.upper() in ("Y", "N"):
+            return v.upper() == "Y"
+        if isinstance(v, (dict, list)):
+            raise UiError(f"{f.label} 값 꼴이 틀렸어요 — 글·숫자·참거짓 하나")
+        return v
+
+    st: dict[str, Any] = {}
+    unknown = [k for k in values if k not in top]
+    if unknown:
+        raise UiError(f"모르는 칸: {', '.join(map(str, unknown))} — describe_calc의 칸 이름으로 주세요")
+    for k, v in values.items():
+        f = top[k]
+        if isinstance(f, Field):
+            st[k] = one(f, v)
+            continue
+        if not isinstance(v, list) or not all(isinstance(x, dict) for x in v):
+            raise UiError(f"{f.noun} 목록({k})은 [{{칸 이름: 값}}, …] 꼴이어야 해요")
+        inner = {g.name: g for g in f.fields}
+        items = []
+        for x in v:
+            it: dict[str, Any] = {}
+            for name, iv in x.items():
+                if name == "_floors" and f.kind == "floors" and isinstance(iv, list):
+                    it["_floors"] = [str(y) for y in iv]
+                elif name in inner:
+                    it[name] = one(inner[name], iv)
+                else:
+                    raise UiError(f"{f.noun} 목록({k})에 모르는 칸: {name}")
+            items.append(it)
+        st[k] = items
+    return st
+
+
+def _plain_table(t: dict) -> dict:
+    """노바에게 줄 표: HTML을 뗀 글. 열 표(상환표 등)는 앞 12줄만."""
+    out: dict[str, Any] = {"title": t.get("title")}
+    if t.get("rows"):
+        out["rows"] = [{"label": realcalc.html_text(r.get("label")).strip(), "value": r.get("value") or "",
+                        **({"note": n} if (n := realcalc.html_text(r.get("note")).strip()) else {}),
+                        **({"strong": True} if r.get("strong") else {})} for r in t["rows"]]
+    elif t.get("columns"):
+        cells = t.get("cells") or []
+        out |= {"columns": t["columns"], "cells": cells[:12], **({"more_rows": len(cells) - 12} if len(cells) > 12 else {})}
+    return out
+
+
+def _keep(user_id: int, c: Calc, st: dict, res: realcalc.Result) -> str:
+    s = summary(c, st)
+    with _LOCK:
+        _RESULTS[(user_id, c.slug)] = {"result": res, "summary": s, "at": time.time()}
+    return s
+
+
+async def nova_calculate(user_id: int, slug: str, values: Any) -> dict:
+    """calculate: 손 계산([계산하기])과 같은 길 — 입력을 그 사람의 _FORMS에 들고, 보이는 칸만 API로, 성공하면 _RESULTS에.
+    그래서 [결과 자세히 보기]는 다시 계산하지 않고, [계산 화면에서 고치기]는 노바가 넣은 값으로 채워진 폼을 연다."""
+    c = FORMS.get(slug)
+    if c is None:
+        raise UiError("없는 계산기예요")
+    st = _clean(c, values)
+    with _LOCK:
+        _FORMS[(user_id, c.slug)] = st
+    res = await realcalc.calculate(c.slug, to_params(c, st))
+    if not res.ok:
+        return {"ok": False, "error": res.message or realcalc.MSG_UNAVAILABLE}
+    return {"ok": True, "slug": c.slug, "name": c.title, "summary": _keep(user_id, c, st, res),
+            "tables": [_plain_table(t) for t in res.tables], "basis": realcalc.html_text(res.basis).strip()[:3000],
+            "open_result": {"route": "calc/result", "params": {"slug": c.slug}},
+            "open_form": {"route": "calc/form", "params": {"slug": c.slug}},
+            "source": {"name": SOURCE_NAME, "url": SOURCE_URL}}
+
+
+def nova_context(user_id: int, slug: str) -> str:
+    """`calc:<slug>` 노바 대화 맥락(메시지마다 다시): 지금 연 계산기 · 마지막으로 넣은 값 · 마지막 결과 요약(있을 때만)."""
+    import json
+    c = FORMS[slug]
+    with _LOCK:
+        kept = _FORMS.get((user_id, slug))
+        res = _RESULTS.get((user_id, slug))
+    out = ["## 지금 연 계산기", f"- slug: {c.slug} · 이름: {c.title}"]
+    if kept:
+        out += ["", "## 이 계산기에 마지막으로 넣은 값(집주인이 화면에서 넣었거나 노바가 계산한 것 — 쓸 때는 대화에 밝혀라)",
+                json.dumps(kept, ensure_ascii=False)]
+    if res:
+        out += ["", "## 마지막 결과 요약", f"- 조건: {res['summary']}"]
+        for t in res["result"].tables:
+            strong = [r for r in t.get("rows") or [] if r.get("strong")][:4]
+            if strong:
+                out.append(f"- {t.get('title') or '결과'}: " + " · ".join(f"{realcalc.html_text(r['label']).strip()} {r['value']}" for r in strong))
+    return "\n".join(out)
 
 
 # ---- 화면·액션 --------------------------------------------------------------
@@ -443,6 +637,5 @@ def calculate(ctx: UiContext):
     res = asyncio.run(realcalc.calculate(c.slug, to_params(c, st)))
     if not res.ok:
         return [toast(res.message or realcalc.MSG_UNAVAILABLE)]
-    with _LOCK:
-        _RESULTS[(ctx.user.id, c.slug)] = {"result": res, "summary": summary(c, st), "at": time.time()}
+    _keep(ctx.user.id, c, st, res)
     return [navigate("calc/result", slug=c.slug)]

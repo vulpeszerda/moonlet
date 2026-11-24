@@ -21,7 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import VERSION, newsconf
+from . import VERSION, calcdesk, newsconf
 from .backends import BACKENDS
 from .backends import view as backends_view
 from .config import EngineConfig
@@ -594,6 +594,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     async def hook_news(request: Request, body: TfHookIn):
         """브리핑 구성 쓰기(news_mcp.py → newsconf.py, 설계 AR-52 4절) — 노바 브리핑 홈 대화만."""
         return newsconf.update(eng(request), body.session, body.turn, body.op, body.args)
+
+    @app.post("/v1/hook/calc")
+    async def hook_calc(request: Request, body: TfHookIn):
+        """부동산 계산기 도구(calc_mcp.py → calcdesk.py → 서버 로컬 창구 /calc/*, LEADER-1047) — 노바 계산기 대화만."""
+        return await calcdesk.call(eng(request), body.session, body.turn, body.op, body.args)
 
     # ── 그리핀 스킬 (훅 토큰, DV-436) ──
     @app.post("/v1/hook/file")
