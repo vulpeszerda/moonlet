@@ -13,7 +13,8 @@ class Base(DeclarativeBase):
 def make_engine(url: str) -> Engine:
     if url.startswith("sqlite:///"):
         Path(url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
-    engine = create_engine(url, connect_args={"check_same_thread": False})
+    # hide_parameters: 오류 문구에 넣으려던 값이 실려 로그·Sentry로 나가지 않게(DV-1788)
+    engine = create_engine(url, connect_args={"check_same_thread": False}, hide_parameters=True)
 
     @event.listens_for(engine, "connect")
     def _enable_foreign_keys(dbapi_conn, _):
