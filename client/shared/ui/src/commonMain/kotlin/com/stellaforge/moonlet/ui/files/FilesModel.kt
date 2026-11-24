@@ -44,11 +44,14 @@ internal class FileViewPrefs(private val settings: Settings = Settings()) {
     /** 폴더 먼저, 그 안에서 고른 열 순서. 숨김 파일은 스위치가 켜졌을 때만. */
     fun arrange(entries: List<FileEntry>, query: String): List<FileEntry> {
         val words = query.trim().lowercase().split(' ').filter { it.isNotEmpty() }
-        val shown = entries.filter { (hidden || !it.hidden) && words.all { w -> w in it.name.lowercase() } }
+        // 거르기는 원래 이름·보이는 이름 어느 쪽에 들어 있어도, 이름 정렬은 보이는 이름 순서(LEADER-1077)
+        val shown = entries.filter { e ->
+            (hidden || !e.hidden) && words.all { w -> w in e.name.lowercase() || w in displayName(e.name).lowercase() }
+        }
         val by: Comparator<FileEntry> = when (sort) {
             SORT_SIZE -> compareBy { it.size }
             SORT_MTIME -> compareBy { it.mtime }
-            else -> compareBy({ it.name.lowercase() }, { it.name })
+            else -> compareBy({ displayName(it.name).lowercase() }, { it.name })
         }
         return shown.sortedWith(compareBy<FileEntry> { !it.isDir }.then(if (desc) by.reversed() else by))
     }

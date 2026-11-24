@@ -135,6 +135,8 @@ class FilesSnapshotTest {
             "files-dir-grid" to { Folder(dir(), prefs(grid = true)) },
             "files-dir-select" to { Folder(dir(listOf("/Users/stella/Downloads/report.pdf", "/Users/stella/Downloads/메모.txt")), prefs(), selecting = true) },
             "files-transfers" to { Transfers() },
+            // 퍼센트 인코딩 이름(LEADER-1077): 줄·경로 표시줄이 풀린 한글로, 이름 정렬도 보이는 이름 순서
+            "files-dir-encoded" to { Folder(encodedDir(), prefs()) },
         )
         for ((name, content) in phone) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
@@ -180,6 +182,35 @@ class FilesSnapshotTest {
                 items(shown) { DeviceCard(it, opened, {}, {}) }
             }
         }
+    }
+
+    /** 다운로드 폴더 안 퍼센트 인코딩된 이름들(집주인 캡처, LEADER-1077) + 보통 이름·그대로 둘 이름. */
+    private val encodedPath = "/Users/stella/Downloads/%5B%EA%B0%80%EC%A1%B1%EC%95%A0+%EB%B2%88%EC%99%B8"
+    private val encodedEntries = listOf(
+        "%5B%EA%B0%80%EC%A1%B1%EC%95%A0+%EB%B2%88%EC%99%B8+2%5D" to "dir",
+        "%EB%82%A8%ED%8E%B8%EC%9D%84+%EC%9C%84%ED%95%B4.txt" to "file",
+        "%EA%B0%80%EC%A1%B1%EC%95%A0+1%EA%B6%8C.zip" to "file",
+        "메모.txt" to "file",
+        "C++ 입문.txt" to "file",
+        "100% 완료.txt" to "file",
+    ).map { (n, k) -> FileEntry(n, "$encodedPath/$n", k, size = 52_000, mtime = now) }
+
+    private fun encodedDir() = DirState("server", "맥미니", encodedPath, "/", "/").also { s ->
+        s.entries = encodedEntries
+        s.total = encodedEntries.size
+    }
+
+    @Test
+    fun encodedNamesSortAndFilterByShownName() {
+        val p = prefs()
+        // 보이는 이름 순서: 폴더 먼저, 그다음 "100%…" "C++…" "가족애…" "남편을…" "메모"
+        assertEquals(listOf("[가족애 번외 2]", "100% 완료.txt", "C++ 입문.txt", "가족애 1권.zip", "남편을 위해.txt", "메모.txt"),
+            p.arrange(encodedEntries, "").map { displayName(it.name) })
+        // 한글로 찾아도, 원래 이름 조각으로 찾아도 걸린다
+        assertEquals(listOf("남편을 위해.txt"), p.arrange(encodedEntries, "남편").map { displayName(it.name) })
+        assertEquals(listOf("%EB%82%A8%ED%8E%B8%EC%9D%84+%EC%9C%84%ED%95%B4.txt"), p.arrange(encodedEntries, "%EB%82%A8").map { it.name })
+        // 실제 이름·경로는 그대로(열기·이름 바꾸기는 이 값으로)
+        assertEquals("$encodedPath/%EB%82%A8%ED%8E%B8%EC%9D%84+%EC%9C%84%ED%95%B4.txt", p.arrange(encodedEntries, "남편").single().path)
     }
 
     /** 폴더 하나에 줄이 화면을 넘게(끝까지 내리기 그림용). 이름 끝 숫자로 마지막 줄을 알아본다. */
