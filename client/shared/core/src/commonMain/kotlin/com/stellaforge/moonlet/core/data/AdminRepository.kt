@@ -22,6 +22,8 @@ class AdminRepository(private val api: MoonletApi) {
 
     suspend fun remove(member: Member) = api.removeMember(member.id)
 
+    suspend fun logoutAll(member: Member) = api.logoutAll(member.id)
+
     suspend fun permissions(): List<Permission> = api.permissions()
 
     suspend fun roles(): List<Role> = api.roles()

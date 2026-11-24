@@ -24,10 +24,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.stellaforge.moonlet.core.MoonletCore
@@ -43,11 +49,13 @@ import com.stellaforge.moonlet.ui.components.MoonletSwitch
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.common.LocalSnackbar
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenViewModel
 import com.stellaforge.moonlet.ui.common.scrolledState
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import kotlinx.coroutines.launch
 
 internal class MembersViewModel(
     private val repo: AdminRepository,
@@ -76,6 +84,15 @@ internal class MembersViewModel(
         repo.remove(member)
         members = members - member
     }
+
+    /** 그 사람의 모든 기기 로그아웃(#822). 상태·역할은 안 바뀌어 목록을 다시 받지 않는다. */
+    fun logoutAll(member: Member, onDone: () -> Unit) = launch {
+        repo.logoutAll(member)
+        onDone()
+    }
+
+    /** 내 모든 기기 로그아웃 — 이 기기도 곧바로 로그인 화면으로(401을 기다리지 않는다). */
+    fun logoutSelf(me: Member) = launch { session.signOutEverywhere { repo.logoutAll(me) } }
 
     private fun mutate(block: suspend () -> Member) = launch {
         val updated = block()
@@ -107,11 +124,17 @@ internal fun MembersScreen(core: MoonletCore, me: Me) {
             inviting = false
         })
     }
+    // 확인 창을 거친 '모든 기기 로그아웃' 대상(#822). 누르면 확인 창부터 — 바로 끊지 않는다.
+    var confirmLogout by remember { mutableStateOf<Member?>(null) }
+    val snackbar = LocalSnackbar.current?.host
+    val scope = rememberCoroutineScope()
     editing?.let { target ->
         // 목록이 갱신되면 최신 값으로 다이얼로그를 그린다.
         val current = vm.members.firstOrNull { it.id == target.id }
         if (current == null) {
             editing = null
+        } else if (current.id == me.user.id) {
+            SelfDialog(member = current, onDismiss = { editing = null }, onLogoutAll = { confirmLogout = current })
         } else {
             MemberDialog(
                 member = current,
@@ -123,12 +146,46 @@ internal fun MembersScreen(core: MoonletCore, me: Me) {
                     vm.remove(current)
                     editing = null
                 },
+                onLogoutAll = if (canLogoutAll(current, me.user)) ({ confirmLogout = current }) else null,
             )
         }
     }
+    confirmLogout?.let { target ->
+        val self = target.id == me.user.id
+        LogoutAllConfirmDialog(
+            member = target,
+            self = self,
+            onDismiss = { confirmLogout = null },
+            onConfirm = {
+                confirmLogout = null
+                editing = null
+                if (self) {
+                    vm.logoutSelf(target)
+                } else {
+                    vm.logoutAll(target) {
+                        scope.launch { snackbar?.showSnackbar("${target.label}님의 모든 기기를 로그아웃했어요", withDismissAction = true) }
+                    }
+                }
+            },
+        )
+    }
 }
 
-/** 구성원 목록 화면(상태 없음 — 스냅샷에서도 그린다). 집주인·나는 편집할 수 없다. */
+/**
+ * 남에게 '모든 기기 로그아웃'을 보일지(#822) — 서버 `logout_member_everywhere`와 같은 규칙:
+ * 집주인 계정은 집주인만, Captain 계정은 Captain만(그 밖은 403이라 줄을 숨긴다).
+ */
+internal fun canLogoutAll(member: Member, me: Member): Boolean {
+    if (member.id == me.id) return true
+    if (member.isOwner && !me.isOwner) return false
+    if (member.role.key == CAPTAIN_ROLE && me.role.key != CAPTAIN_ROLE) return false
+    return true
+}
+
+/** 서버 catalog.CAPTAIN. */
+private const val CAPTAIN_ROLE = "captain"
+
+/** 구성원 목록 화면(상태 없음 — 스냅샷에서도 그린다). 남인 집주인은 못 누른다. 내 줄은 '내 대화상자'(로그아웃만, #822). */
 @Composable
 internal fun MembersContent(
     members: List<Member>,
@@ -150,9 +207,9 @@ internal fun MembersContent(
     ) {
         LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = ScreenContentPadding) {
             items(members, key = { it.id }) { member ->
-                val editable = !member.isOwner && member.id != meId
+                val clickable = member.id == meId || !member.isOwner
                 // 줄 key + animateItem(UX-161): 초대·빼기 때 그 줄만 나타나고 사라지며 나머지는 밀린다
-                Box(Modifier.animateItem()) { MemberRow(member, onClick = if (editable) ({ onEdit(member) }) else null) }
+                Box(Modifier.animateItem()) { MemberRow(member, onClick = if (clickable) ({ onEdit(member) }) else null) }
             }
         }
     }
@@ -231,6 +288,8 @@ internal fun MemberDialog(
     onRole: (String) -> Unit,
     onEnabled: (Boolean) -> Unit,
     onRemove: () -> Unit,
+    /** null이면 '모든 기기 로그아웃' 줄을 숨긴다(권한 없음 — 서버가 403을 줄 대상, #822). */
+    onLogoutAll: (() -> Unit)? = null,
 ) {
     var confirmRemove by remember { mutableStateOf(false) }
     AlertDialog(
@@ -245,6 +304,7 @@ internal fun MemberDialog(
                     Text("사용 허용", Modifier.weight(1f))
                     MoonletSwitch(checked = member.status != UserStatus.DISABLED, onCheckedChange = onEnabled)
                 }
+                if (onLogoutAll != null) LogoutAllRow(member, onLogoutAll)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
@@ -254,6 +314,66 @@ internal fun MemberDialog(
             }
         },
         containerColor = dialogContainer(),
+    )
+}
+
+/** 내 줄을 눌렀을 때(#822). 서버가 자기 역할·상태 변경을 막으므로 로그아웃 줄만 보인다. */
+@Composable
+internal fun SelfDialog(member: Member, onDismiss: () -> Unit, onLogoutAll: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(member.label) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(member.email, style = MaterialTheme.typography.bodySmall)
+                LogoutAllRow(member, onLogoutAll)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
+        containerColor = dialogContainer(),
+    )
+}
+
+/** '모든 기기 로그아웃' 줄. 위험 동작이라 채운 버튼 없이 빨간 글자 버튼. 초대됨(로그인 전)이면 흐리게. */
+@Composable
+private fun LogoutAllRow(member: Member, onClick: () -> Unit) {
+    val invited = member.status == UserStatus.INVITED
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("모든 기기 로그아웃")
+            Text(
+                if (invited) "아직 로그인한 기기가 없어요" else "기기를 잃어버렸을 때 써요",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        TextButton(onClick = onClick, enabled = !invited) {
+            // enabled=false면 TextButton이 글자색을 흐린 색으로 바꾸도록 색은 켜졌을 때만 준다
+            Text("로그아웃", color = if (invited) Color.Unspecified else MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+/** 누른 뒤 확인 창(#822) — 지금 기기도 끊기는지 알려야 해서 글자만 바꾸지 않고 창을 띄운다. */
+@Composable
+internal fun LogoutAllConfirmDialog(member: Member, self: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (self) "내 모든 기기를 로그아웃할까요?" else "${member.label}님의 모든 기기를 로그아웃할까요?") },
+        text = {
+            if (self) {
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("지금 쓰는 이 기기도") }
+                        append(" 로그아웃돼요. 다른 기기도 모두 로그아웃되고, 다시 Google로 로그인하면 그대로 쓸 수 있어요.")
+                    },
+                )
+            } else {
+                Text("휴대폰·컴퓨터 등 로그인한 모든 기기에서 바로 로그아웃돼요. 계정과 역할은 그대로라, 다시 로그인하면 계속 쓸 수 있어요.")
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("로그아웃", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )
 }
 

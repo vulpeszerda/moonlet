@@ -215,6 +215,9 @@ class MoonletApi(
 
     suspend fun removeMember(id: Int): Unit = call(HttpMethod.Delete, "api/admin/members/$id")
 
+    /** 이 사람의 모든 기기 로그아웃(#822) — 성공 204. 자기 자신이면 지금 이 기기 토큰도 끊긴다. */
+    suspend fun logoutAll(id: Int): Unit = call(HttpMethod.Post, "api/admin/members/$id/logout-all")
+
     // ---- 관리자: 역할 ----
     suspend fun permissions(): List<Permission> = call(HttpMethod.Get, "api/admin/permissions")
 

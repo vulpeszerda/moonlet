@@ -25,7 +25,9 @@ import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Member
 import com.stellaforge.moonlet.core.model.Role
 import com.stellaforge.moonlet.core.model.RoleRef
+import com.stellaforge.moonlet.ui.admin.LogoutAllConfirmDialog
 import com.stellaforge.moonlet.ui.admin.MemberDialog
+import com.stellaforge.moonlet.ui.admin.SelfDialog
 import com.stellaforge.moonlet.core.model.UserStatus
 import com.stellaforge.moonlet.core.realtime.ConnectionState
 import com.stellaforge.moonlet.core.settings.TextScale
@@ -96,8 +98,15 @@ class NativeSnapshotTest {
             },
             // 구성원 편집 대화상자: 안 고른 역할 칩이 대화상자 바탕과 구별되는지(moonlet #190)
             "native-member-dialog" to {
-                MemberDialog(me.user, roles, {}, {}, {}, {})
+                MemberDialog(me.user, roles, {}, {}, {}, {}, onLogoutAll = {})
             },
+            // 모든 기기 로그아웃(#822): 초대됨은 줄이 흐림 · 내 대화상자(로그아웃만) · 확인 창 둘(남·나).
+            "native-member-invited-dialog" to {
+                MemberDialog(members[2], roles, {}, {}, {}, {}, onLogoutAll = {})
+            },
+            "native-member-self-dialog" to { SelfDialog(me.user, {}, {}) },
+            "native-member-logout-confirm" to { LogoutAllConfirmDialog(me.user, self = false, {}, {}) },
+            "native-member-logout-self-confirm" to { LogoutAllConfirmDialog(me.user, self = true, {}, {}) },
             // 전체메뉴 > Claude의 사용량(LEADER-402, 쓴 % — LEADER-916): 여유·주의·한도 세 색. 글·톤은 서버(claude_quota)가 준다.
             // 앱처럼 회색 바탕(bg_grouped) 위 흰 카드로 그린다(#204).
             "native-claude-quota" to {
