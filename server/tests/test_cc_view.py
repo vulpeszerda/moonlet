@@ -1254,14 +1254,19 @@ def test_new_action_routes_announce(client):
     hub = client.app.state.hub
     orig = hub.broadcast
 
-    async def spy(msg):
+    async def spy(msg, user_ids=None):
         sent.append(msg)
-        await orig(msg)
+        await orig(msg, user_ids=user_ids)
     hub.broadcast = spy
     try:
-        do(client, owner, 3, "rename", title="b")
-        client.post("/api/cc/repos", json={"path": "/Users/stella/workspace/z"}, headers=owner)
-        client.delete("/api/cc/repos/1", headers=owner)
+        # ui 알림은 붙어 있는 기기 중 권한 있는 사람에게만 간다(issue #831) — 집주인 기기를 붙여 둔다
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"type": "auth", "token": owner["Authorization"].removeprefix("Bearer "),
+                          "device_id": "device-cc-announce", "platform": "web"})
+            assert ws.receive_json()["type"] == "ready"
+            do(client, owner, 3, "rename", title="b")
+            client.post("/api/cc/repos", json={"path": "/Users/stella/workspace/z"}, headers=owner)
+            client.delete("/api/cc/repos/1", headers=owner)
     finally:
         hub.broadcast = orig
     assert [m["topics"] for m in sent if m.get("type") == "ui"] == [["admin.cc", "admin.cc:s:3"], ["admin.cc"], ["admin.cc"]]

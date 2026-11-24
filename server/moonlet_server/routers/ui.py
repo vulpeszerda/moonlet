@@ -21,7 +21,7 @@ from ..deps import CurrentUser, SessionDep
 from ..releases import PLATFORMS
 from ..usage import parse_client_header
 from ..ui import screens  # noqa: F401  (화면·액션 등록)
-from ..ui import delta, links
+from ..ui import audience, delta, links
 from ..ui.compat import DELTA_RENDERER, downgrade, downgrade_effects
 from ..ui.nodes import render, screen, text
 from ..ui.registry import ACTIONS, SCREENS, UiContext, UiError
@@ -231,7 +231,7 @@ async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep
     for job in ctx.after:
         await job()
     if ctx.invalidated:
-        await request.app.state.hub.broadcast({"type": "ui", "topics": sorted(ctx.invalidated)})
+        await audience.announce(request.app, ctx.invalidated, ctx.feature)  # 그 주제의 권한이 있는 사람에게만(issue #831)
         cc.touch(request.app, ctx.invalidated)  # 그리핀 목록이 바뀌었으면 새 앱 저장소에 cc 이벤트로(DV-922 2단계)
     if _scoped(ctx):
         effects = chat_routes.retarget(effects, version)
