@@ -46,6 +46,10 @@ WORKFLOW=windows-desktop.yml
 version_check() { (cd "$ROOT/server" && uv run python -m moonlet_server.release_status "$1" check --version-code "$2"); }
 if [ "$BUILD_MAC" = 1 ]; then version_check desktop "$MAC_CODE"; fi
 if [ "$BUILD_WIN" = 1 ]; then version_check windows "$WIN_CODE"; fi
+# 게시 때 업데이트 파일에 서명한다(issue #826). 키가 없거나 앱에 든 공개 키와 짝이 아니면 10분 넘는 빌드 전에 멈춘다.
+(cd "$ROOT/server" && uv run python -m moonlet_server.release_signing check \
+        "$DIR/src/main/kotlin/com/stellaforge/moonlet/desktop/DesktopUpdater.kt" >/dev/null) \
+    || { echo "✘ 데스크톱 업데이트 서명 키를 확인하지 못해 배포하지 않습니다(release_signing check)" >&2; exit 1; }
 
 # '배포 상태' 화면(LEADER-551)에 OS마다 배포 중·실패와 이유를 남긴다. 기록이 안 돼도 배포는 계속한다.
 # 게시에 성공한 OS는 release_cli가 기록을 지운다. 게시하지 못하고 끝난 OS는 끝날 때 실패로 남긴다.

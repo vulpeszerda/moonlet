@@ -20,6 +20,8 @@ data class AppRelease(
     val notes: String,
     val mandatory: Boolean,
     @SerialName("download_path") val downloadPath: String,
+    /** 데스크톱만: 오프라인 키로 만든 Ed25519 서명(base64, issue #826). 데스크톱 설치기가 앱에 든 공개 키로 확인한다. */
+    val signature: String = "",
 )
 
 /** 다운로드 요청에 필요한 값. 설치기는 이 값으로 직접 받아서(대용량 스트리밍) 검증·설치한다. */

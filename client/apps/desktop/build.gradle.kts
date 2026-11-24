@@ -132,7 +132,8 @@ compose.desktop {
             packageName = "Moonlet"
             packageVersion = appVersionName
             // jdk.unsupported: JNA(원격 조종 창 기능)가 쓸 수 있다 — 없어도 앱은 뜨고 그 기능만 "unsupported"가 된다.
-            modules("jdk.httpserver", "java.net.http", "jdk.unsupported")
+            // jdk.crypto.ec: 업데이트 서명(Ed25519) 확인(issue #826). JDK 21은 Ed25519가 이 모듈(SunEC)에 있다 — 빠지면 모든 업데이트가 거절된다.
+            modules("jdk.httpserver", "java.net.http", "jdk.unsupported", "jdk.crypto.ec")
             macOS {
                 bundleID = "com.stellaforge.moonlet.desktop"
                 iconFile.set(moonletIcons.map { it.outputDir.file("moonlet.icns").get() })
