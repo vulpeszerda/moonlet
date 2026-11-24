@@ -150,8 +150,9 @@ class _EmbeddedServer(uvicorn.Server):
 class LocalRcServer:
     def __init__(self, public_app: FastAPI, port: int, token: str):
         self.port = port
+        # access_log=False를 주지 않는다 — uvicorn이 프로세스 전체가 쓰는 `uvicorn.access` 로거를 비워 바깥 서버의 요청 줄까지 사라진다(#886)
         config = uvicorn.Config(
-            create_rc_local_app(public_app, token), host="127.0.0.1", port=port, lifespan="off", log_config=None, access_log=False
+            create_rc_local_app(public_app, token), host="127.0.0.1", port=port, lifespan="off", log_config=None
         )
         self._server = _EmbeddedServer(config)
         self._task: asyncio.Task | None = None
