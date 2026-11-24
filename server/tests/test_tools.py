@@ -248,6 +248,7 @@ def test_file_link_rules(studio, tmp_path):
     assert r.headers["cache-control"] == "private, max-age=3600"
     assert r.headers["x-content-type-options"] == "nosniff" and r.headers["referrer-policy"] == "no-referrer"
     assert r.headers["content-disposition"].startswith("inline")
+    assert r.headers["content-security-policy"] == "sandbox"  # cc·tf 파일 받기와 같은 머리(#823)
 
     # 서명을 바꾸거나, 남의 이름으로 쓰거나, 만료되면 거절
     assert client.get(url.replace("sig=", "sig=0")).status_code == 403

@@ -1069,6 +1069,43 @@ def test_opencode_new_chip_and_session_screen(client):
     assert any(n.get("label") == "모델 바꾸기" and n["action"]["route"] == "admin.cc/models" for n in walk(old) if n.get("type") == "button")
 
 
+def test_file_download_headers_sandbox_html_svg(client, monkeypatch):
+    """#823: 세션이 쓴 HTML·SVG를 [받기]로 열어도 스크립트가 돌지 않게 CSP sandbox. 미리보기·받기 방식(inline/attachment)은 그대로."""
+    import httpx
+
+    from moonlet_server.routers import cc as cc_router
+
+    login(client, OWNER)
+    with open(client.app.state.cc.token_file, "w") as f:
+        f.write("x" * 32)
+    real = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, stream=httpx.ByteStream(b"<svg onload=alert(1)>")))
+    monkeypatch.setattr(cc_router.httpx, "AsyncClient", lambda **kw: real(transport=transport, **kw))
+    secret = client.app.state.settings.jwt_secret
+    with client.app.state.db.open() as db:
+        owner_id = db.scalars(select(User.id).where(User.email == OWNER)).one()
+
+    def get(path):
+        r = client.get(file_link(secret, owner_id, 3, path))
+        assert r.status_code == 200, r.text
+        return r.headers
+
+    for path, mime, disposition, csp in [
+        ("/r/report.html", "text/html", "inline", "sandbox"),
+        ("/r/logo.svg", "image/svg+xml", "inline", "sandbox"),
+        ("/r/out.txt", "text/plain", "inline", "sandbox"),
+        ("/r/shot.png", "image/png", "inline", "sandbox"),
+        ("/r/data.json", "application/json", "inline", "sandbox"),
+        ("/r/doc.pdf", "application/pdf", "inline", None),  # 브라우저 PDF 보기는 sandbox 문서에서 안 열린다
+        ("/r/app.zip", "application/zip", "attachment", "sandbox"),
+    ]:
+        h = get(path)
+        assert h["content-type"].startswith(mime), path
+        assert h["content-disposition"].startswith(disposition), path
+        assert h.get("content-security-policy") == csp, path
+        assert h["x-content-type-options"] == "nosniff" and h["referrer-policy"] == "no-referrer", path
+
+
 def test_file_link_expiry_and_signature():
     secret = "s" * 40
     url = file_link(secret, 1, 3, "/r/out.txt", now=1000.0)
