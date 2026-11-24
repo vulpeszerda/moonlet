@@ -27,7 +27,7 @@ def cfg(tmp_path):
 
 def make_engine(cfg, monkeypatch) -> Engine:
     e = Engine(cfg, Store(cfg.data_dir / "engine.db"), "hook-token")
-    monkeypatch.setattr(e, "send_message", lambda sid, text, files=None, cid=None: True)  # 턴은 돌리지 않는다
+    monkeypatch.setattr(e, "send_message", lambda sid, text, files=None, cid=None, origin="": True)  # 턴은 돌리지 않는다
     return e
 
 

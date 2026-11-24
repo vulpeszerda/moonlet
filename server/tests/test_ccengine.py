@@ -1415,7 +1415,8 @@ def test_skill_spawn_and_read_sessions(eng, repo, tmp_path):
     code, out = _cc(eng, sid, "sessions list")
     assert code == 0 and {x["id"] for x in out["sessions"]} >= {sid, new}
     code, out = _cc(eng, sid, f"sessions read {new} --limit 5")
-    assert [m["who"] for m in out["messages"]] == ["집주인", "Claude"] and out["messages"][1]["text"] == "받은 글: #text 곁가지 일"
+    # spawn이 연 세션의 첫 글은 집주인 말이 아니다(#820)
+    assert [m["who"] for m in out["messages"]] == ["새 세션 요청(Claude)", "Claude"] and out["messages"][1]["text"] == "받은 글: #text 곁가지 일"
     eng.engine._spawned.extend([time.monotonic()] * 10)
     code, out = _cc(eng, sid, "spawn --prompt 또")
     assert code == 1 and out["error"] == "rate_limited"

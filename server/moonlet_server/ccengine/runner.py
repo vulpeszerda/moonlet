@@ -103,6 +103,8 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultracode")
 SPAWN_PER_MIN = 10  # moonlet-spawn: 1분에 새 세션 몇 개까지(엔진 전체)
 SCHEDULE_BACKENDS = [n for n, b in BACKENDS.items() if b.pick == "repo" and b.agent]  # 예약이 열 수 있는 에이전트(LEADER-701)
 PEER_TEXT = 4000  # moonlet-sessions read: 글 하나 자르는 길이
+# 집주인이 쓰지 않은 `user` 줄(#820)의 origin → moonlet-sessions read의 who(그 밖은 "집주인")
+ORIGIN_WHO = {"spawn": "새 세션 요청(Claude)", "schedule": "예약"}
 TITLE_MAX = 40  # 세션 제목(새 세션·제목 바꾸기)
 # 제목 점검(LEADER-774): 첫 턴과 5의 배수 턴에 이 안내를 글 뒤에 붙인다. 집주인이 앱에서 제목을 고친 세션은 붙이지 않는다
 TITLE_EVERY = 5
@@ -465,7 +467,7 @@ class Engine:
     def create_session(self, repo_id: int, text: str, model: str | None, effort: str | None, title: str = "",
                        files: list[str] | None = None, tf_root: str | None = None, backend: str = "claude",
                        system_prompt: str | None = None, schedule_run: tuple[int, bool] | None = None,
-                       git_top: bool | None = None) -> dict:
+                       git_top: bool | None = None, origin: str = "") -> dict:
         """files: stage()가 돌려준 맡긴 파일 id — 글 없이 파일만으로도 시작한다(DV-432).
         tf_root: tf 티켓에서 '이어 얘기하기'로 열 때 그 지시를 이 세션에 잇는다(AR-32 4.6, origin='continue').
         backend: 한 턴을 누가 도나(AR-34). tf 연결은 에이전트 세션 모두(DV-618 — 전에는 claude만, AR-34 4.8).
@@ -475,13 +477,13 @@ class Engine:
             git_top = self.git_top_of(backend, repo_id)
         s = self._add_session(repo_id, text, model, effort, title, files, tf_root, backend, system_prompt, False,
                               schedule_run, git_top)
-        return self._begin(s, text, files, tf_root)
+        return self._begin(s, text, files, tf_root, origin)
 
     async def open_session(self, repo_id: int, text: str, model: str | None, effort: str | None, title: str = "",
                            files: list[str] | None = None, tf_root: str | None = None, backend: str = "claude",
                            system_prompt: str | None = None, worktree: bool = False,
                            command: tuple[str, str] | None = None, scope: str = GRIFFIN, target: str = "",
-                           harness: dict | None = None, context: str = "") -> dict:
+                           harness: dict | None = None, context: str = "", origin: str = "") -> dict:
         """앱의 새 대화(POST /v1/sessions): create_session과 같되 git(맨 위인가·새 worktree)은 worker에서 돌려
         그동안 health·스트림이 멈추지 않는다(#574 4단계). worktree를 못 만들면 세션을 지우지 않고 레포 폴더에서(DV-608).
         command: (요청 ID, 내용 해시) — 같은 ID로 이미 연 세션이 있으면 새로 열지 않고 그 세션에 again을 붙여 돌려준다(#590).
@@ -508,7 +510,7 @@ class Engine:
                 where = f"worktree `{dest}`(브랜치 `{branch}`)"
                 note = f"{where}에서 시작해요" if b.name == "claude" else f"{b.label} 세션은 전용 작업 폴더에서 돌아요: {where}"
                 self.emit(s["id"], None, "notice", {"text": note, "worktree": str(dest)})
-        return self._begin(s, text, files, tf_root)
+        return self._begin(s, text, files, tf_root, origin)
 
     def _open_scoped(self, text: str, title: str, files: list[str] | None, tf_root: str | None, backend: str, worktree: bool,
                      command: tuple[str, str] | None, scope: str, target: str, harness: dict | None, context: str,
@@ -619,16 +621,18 @@ class Engine:
             self.store.update_session(s["id"], workspace="folder")  # 묻지도 worktree를 만들지도 않는다(LEADER-559)
         return s
 
-    def _begin(self, s: dict, text: str, files: list[str] | None, tf_root: str | None) -> dict:
-        """tf 지시를 잇고 첫 메시지를 보낸다 → 요약."""
+    def _begin(self, s: dict, text: str, files: list[str] | None, tf_root: str | None, origin: str = "") -> dict:
+        """tf 지시를 잇고 첫 메시지를 보낸다 → 요약. origin: 집주인이 쓰지 않은 첫 메시지(spawn·schedule, #820)."""
         if tf_root:
             self.store.add_tf_link(s["id"], self.tf.node_id(s["id"]), tf_root, s["title"], "continue")  # 세션 레포의 tf(LEADER-688)
-        self.send_message(s["id"], text, files)
+        self.send_message(s["id"], text, files, origin=origin)
         return self.summary(self.store.session(s["id"]))
 
     def send_message(self, sid: int, text: str, files: list[str] | None = None, cid: str | None = None,
-                     harness: dict | None = None, context: str = "") -> bool:
+                     harness: dict | None = None, context: str = "", origin: str = "") -> bool:
         """files: upload()가 돌려준 file_id. claude 턴에는 글 뒤에 그 절대 경로를 붙여 알린다(P3).
+        origin: 집주인이 쓰지 않은 메시지(spawn·schedule이 연 세션의 첫 프롬프트) — 대화 줄 `user`에 `origin`을 남겨
+        집주인 원문(owner_said 검사, #820)으로 치지 않는다. 앱 화면은 그대로다.
         cid: 앱이 만든 메시지 id(LEADER-775). 응답을 잃은 앱이 같은 cid로 다시 보내면 또 넣지 않고 앞의 결과를 돌려준다.
         대화 줄·대기 글에 함께 실어 앱이 띄워 둔 말풍선과 맞춘다.
         harness·context: griffin 밖 소속 세션(#571 3단계)만 — 이번 턴부터 쓸 하네스와, 질문 앞에 붙일 맥락(대화 줄에는 글만 남는다).
@@ -652,7 +656,8 @@ class Engine:
         prompt = cmd if cmd is not None else BACKENDS[s["backend"]].message(agent_refs(sid, text), paths)
         running = sid in self.tasks and not self.tasks[sid].done()
         busy = running and (cmd is not None or self._answered_turn(sid, prompt) is None)
-        data = {"text": text, "queued": busy, **({"shell": True} if cmd is not None else {}), **({"cid": cid} if cid else {})}
+        data = {"text": text, "queued": busy, **({"shell": True} if cmd is not None else {}), **({"cid": cid} if cid else {}),
+                **({"origin": origin} if origin else {})}
         if paths:
             data["files"] = [{"name": p.name.split("-", 1)[-1], "path": str(p)} for p in paths]
         if busy:  # 대화에 끼우지 않고 대기 말풍선으로(LEADER-656) — 턴이 끝나면 _release가 대화에 넣는다
@@ -1685,6 +1690,12 @@ class Engine:
         self.emit(sid, turn.id, "file", {"name": shown, "path": str(dest)})
         return {"ok": True, "name": shown, "path": str(dest)}
 
+    def hook_call(self, sid: int, turn_id: int | None, op: str, data: dict) -> None:
+        """영향이 큰 훅 호출(새 세션·예약·알림·다른 세션 읽기)의 기록(#820): 엔진 로그 한 줄 + 그 세션의 `hook_call` 이벤트.
+        `hook_call`은 대화 화면에 그리지 않는다(기록만) — 집주인에게 보이는 줄은 각 호출의 기존 `notice`다."""
+        log.info("훅 호출 세션 %s 턴 %s: %s %s", sid, turn_id, op, json.dumps(data, ensure_ascii=False)[:500])
+        self.emit(sid, turn_id, "hook_call", {"op": op, **data})
+
     async def spawn(self, sid: int, turn_id: int, prompt: str, title: str = "") -> dict:
         """moonlet-spawn: 같은 레포·같은 backend·model·effort로 새 세션을 열고 prompt로 돌린다(#466 — 전에는 늘 claude).
         엔진 전체 1분에 SPAWN_PER_MIN개."""
@@ -1698,7 +1709,8 @@ class Engine:
             raise EngineError("rate_limited", f"새 세션은 1분에 {SPAWN_PER_MIN}개까지예요. 잠시 뒤 다시 하세요", 429)
         self._spawned.append(now)
         s = self._session(sid)
-        new = await self.open_session(s["repo_id"], prompt, s["model"], s["effort"], title, backend=s["backend"])
+        new = await self.open_session(s["repo_id"], prompt, s["model"], s["effort"], title, backend=s["backend"], origin="spawn")
+        self.hook_call(sid, turn.id, "spawn", {"session": new["id"], "title": new["title"]})
         self.emit(sid, turn.id, "notice", {"text": f"새 세션 #{new['id']}을 열었어요: {new['title']}", "spawned": new["id"]})
         return {"ok": True, "session": {"id": new["id"], "title": new["title"]}}
 
@@ -1717,6 +1729,7 @@ class Engine:
         title, text = " ".join(title.split())[:60], text.strip()[:1000]
         if not text:
             raise EngineError("empty", "알림 내용을 주세요", 400)
+        self.hook_call(sid, turn.id, "notify", {"title": title, "text": text})
         self.emit(sid, turn.id, "notice", {"text": f"집주인 앱에 알림을 보냈어요: {title + ' — ' if title else ''}{text}",
                                            "push": {"title": title, "body": text}})
         return {"ok": True, "to": "집주인 안드로이드 기기", "opens": f"이 세션(#{sid})"}
@@ -1763,6 +1776,7 @@ class Engine:
             else:  # 전처럼 이 세션 그대로(#464)
                 agent = (s["backend"], s["model"], s["effort"])
             sc = _schedule_view(self.store.add_schedule(s["repo_id"], name, expr, prompt, agent[1], agent[2], sid, once_at, agent[0]))
+            self.hook_call(sid, turn.id, "schedule_add", {"schedule": sc["id"], "name": name, "when": sc["when"], "prompt": prompt[:300]})
             self.emit(sid, turn.id, "notice", {"text": f"예약 #{sc['id']} 등록: {name} · {sc['when']} · 다음 {sc['next_run'] or '없음'}"})
             return {"ok": True, "schedule": sc}
         if op == "remove":
@@ -1770,6 +1784,7 @@ class Engine:
             if sc is None or sc["repo_id"] != s["repo_id"]:
                 raise EngineError("not_found", "이 레포에 그런 예약이 없어요", 404)
             self.store.delete_schedule(sc["id"])
+            self.hook_call(sid, turn.id, "schedule_remove", {"schedule": sc["id"], "name": sc["name"]})
             self.emit(sid, turn.id, "notice", {"text": f"예약 #{sc['id']} 삭제: {sc['name']}"})
             return {"ok": True}
         raise EngineError("bad_op", "op는 add·list·remove 중 하나예요", 400)
@@ -1780,9 +1795,11 @@ class Engine:
         self._live_turn(sid, turn_id)
         if op == "list":
             keep = ("id", "repo_name", "title", "status", "workspace", "branch", "last_line", "updated_at")
+            self.hook_call(sid, turn_id, "sessions_list", {})
             return {"ok": True, "sessions": [{k: x[k] for k in keep} for x in self.summaries(self.store.sessions(None, 30))]}
         if op == "read":
             s = self._session(int(peer or 0))
+            self.hook_call(sid, turn_id, "sessions_read", {"session": s["id"], **({"answer": answer} if answer is not None else {})})
             if answer is not None:
                 text = self.answer_text(s["id"], answer)
                 if not text:
@@ -1790,7 +1807,8 @@ class Engine:
                 return {"ok": True, "session": {"id": s["id"], "title": s["title"], "status": s["status"]},
                         "answer": {"m": answer, "text": text}}
             evs = [e for e in self.store.session_events(s["id"], None, 200) if e["kind"] in ("user", "text")]
-            msgs = [{"seq": e["seq"], "who": "집주인" if e["kind"] == "user" else "Claude", "at": e["at"],
+            msgs = [{"seq": e["seq"], "at": e["at"],
+                     "who": ORIGIN_WHO.get(e["data"].get("origin"), "집주인") if e["kind"] == "user" else "Claude",
                      "text": (e["data"].get("text") or "")[:PEER_TEXT]} for e in evs[-max(1, min(limit, 50)):]]
             return {"ok": True, "session": {"id": s["id"], "title": s["title"], "status": s["status"]}, "messages": msgs}
         raise EngineError("bad_op", "op는 list·read 중 하나예요", 400)
@@ -1848,7 +1866,8 @@ class Engine:
 
     def _open_scheduled(self, sc: dict, manual: bool, git_top: bool | None = None) -> int:
         return self.create_session(sc["repo_id"], sc["prompt"], sc["model"], sc["effort"], f"⏰ {sc['name']}",
-                                   backend=sc["backend"], schedule_run=(sc["id"], manual), git_top=git_top)["id"]
+                                   backend=sc["backend"], schedule_run=(sc["id"], manual), git_top=git_top,
+                                   origin="schedule")["id"]
 
     # ── 앱 예약 화면(DV-544, 서버 토큰) — 스킬(schedule_op)과 같은 표를 쓴다 ──
     def _schedule(self, schedule_id: int) -> dict:
