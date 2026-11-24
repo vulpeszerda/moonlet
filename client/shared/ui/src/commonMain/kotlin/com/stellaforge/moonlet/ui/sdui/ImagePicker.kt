@@ -351,7 +351,7 @@ internal fun AttachmentRow(items: List<ComposerFile>, onRemove: (Int) -> Unit, m
                     if (item.uploading && image && bytes != null) {
                         CircularProgressIndicator(Modifier.align(Alignment.Center).size(20.dp), color = c.accent, strokeWidth = 2.dp)
                     }
-                    Box(Modifier.align(Alignment.TopEnd).padding(2.dp).size(20.dp).background(c.bg.copy(alpha = 0.8f), CircleShape)
+                    Box(Modifier.align(Alignment.TopEnd).padding(2.dp).size(20.dp).clip(CircleShape).background(c.bg.copy(alpha = 0.8f))
                         .clickable { remove(i) }.testTag("attachment-remove"), contentAlignment = Alignment.Center) {
                         Icon(MoonletIcons.Close, contentDescription = "빼기", tint = c.text, modifier = Modifier.size(14.dp))
                     }

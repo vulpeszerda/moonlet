@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -258,9 +259,18 @@ private fun Stat(label: String, value: String) {
 @Composable
 private fun LocationRow(node: VpnNode, selected: Boolean, active: Boolean, onClick: () -> Unit) {
     val container = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
+    // 누르기는 Card onClick으로 — 리플이 카드 모서리를 따른다(#813). 꺼진 칸도 색은 지금 그대로(Material disabled 색을 쓰지 않음)
+    val content = contentColorFor(container)
     Card(
-        Modifier.fillMaxWidth().clickable(enabled = node.online, onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = container),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        enabled = node.online,
+        colors = CardDefaults.cardColors(
+            containerColor = container,
+            contentColor = content,
+            disabledContainerColor = container,
+            disabledContentColor = content,
+        ),
     ) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             TextPill(node.country, MoonletTheme.colors.statusIdleBg)

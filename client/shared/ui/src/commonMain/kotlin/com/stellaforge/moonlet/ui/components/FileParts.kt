@@ -113,7 +113,8 @@ fun FileTile(
 ) {
     val c = MoonletTheme.colors
     val shape = RoundedCornerShape(12.dp)
-    Column(modifier.width(FileTileSize).combinedClickable(onClick = onClick, onLongClick = onLongClick), horizontalAlignment = Alignment.CenterHorizontally) {
+    // 칸 전체(썸네일+이름)를 썸네일과 같은 모서리로 잘라 눌림 면이 둥글게(#813)
+    Column(modifier.width(FileTileSize).clip(shape).combinedClickable(onClick = onClick, onLongClick = onLongClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(FileTileSize).clip(shape).background(c.surface)
                 .border(if (selected) 2.dp else 1.dp, if (selected) c.accent else c.line, shape),

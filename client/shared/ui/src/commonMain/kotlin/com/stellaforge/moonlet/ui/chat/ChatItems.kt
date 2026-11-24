@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -176,7 +177,10 @@ private fun DocBlockView(b: DocBlock, open: OpenLink, onCopy: (String, String) -
                 b.copy?.let { copied ->
                     DisableSelection {
                         Icon(MoonletIcons.Copy, contentDescription = "코드 복사", tint = c.textMuted,
-                            modifier = Modifier.size(IconSize.M).clickable { onCopy(copied, "코드를 복사했어요") }.testTag("code-copy"))
+                            // RowIcon처럼 둥근 누름 면(#813). 둘레 Space.XS만큼 바깥으로 넘쳐 그려, 자리·크기는 그대로다
+                            modifier = Modifier.size(IconSize.M).wrapContentSize(unbounded = true)
+                                .clip(RoundedCornerShape(Radius.SM)).clickable { onCopy(copied, "코드를 복사했어요") }
+                                .padding(Space.XS).size(IconSize.M).testTag("code-copy"))
                     }
                 }
             }
@@ -223,7 +227,7 @@ internal fun Fold(
     Column(modifier.fillMaxWidth()) {
         DisableSelection {
             Row(
-                Modifier.then(if (head != null) Modifier.fillMaxWidth() else Modifier).clickable(onClick = onToggle)
+                Modifier.then(if (head != null) Modifier.fillMaxWidth() else Modifier).clip(RoundedCornerShape(Radius.SM)).clickable(onClick = onToggle)
                     .padding(vertical = Space.XS).testTag("disclosure"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -455,8 +459,9 @@ private fun TfAsk(item: ChatItem, session: ChatSession) {
     val answered = item.answered
     if (answered == null && item.inComposer) {
         val closed = item.ticket in session.tfClosed
-        MoonletCard(Modifier.fillMaxWidth().clickable(enabled = closed) { session.tfClosed.remove(item.ticket) }.testTag("tf-ask-record"),
-            CardVariant.TINTED) {
+        // 누르기는 카드 onClick으로 — 리플이 카드 모서리를 따른다(#813). 입력창이 열려 있으면 누를 것이 없다
+        MoonletCard(Modifier.fillMaxWidth().testTag("tf-ask-record"), CardVariant.TINTED,
+            onClick = if (closed) { { session.tfClosed.remove(item.ticket); Unit } } else null) {
             Column(Modifier.padding(start = Space.LG, end = Space.SM, top = Space.XS, bottom = Space.MD), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
                     Text(item.head, style = type.labelSmall, color = c.textMuted, modifier = Modifier.weight(1f))
