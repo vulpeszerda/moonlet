@@ -17,6 +17,8 @@ work.mkdir(parents=True, exist_ok=True)
 os.environ["SECRETS_VAULT_FILE"] = str(work / "vault.json")
 os.environ["MOONLET_CC_ENGINE_URL"] = "http://127.0.0.1:9"
 os.environ["MOONLET_CC_TOKEN_FILE"] = str(work / "no-cc-engine.token")
+# `from moonlet_server import main`이 환경 설정으로 모듈 app을 만들며 서명 키를 검사한다(issue #818) — conftest와 같은 시험용 값(issue #862)
+os.environ.setdefault("MOONLET_JWT_SECRET", "test-only-signing-key-0123456789abcdef")
 SERVER = Path(__file__).resolve().parent.parent / "server"
 sys.path[:0] = [str(SERVER), str(SERVER / "tests")]
 
