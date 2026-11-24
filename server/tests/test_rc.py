@@ -114,6 +114,26 @@ def test_round_trip(client):
     assert shot["bytes"] > 3000 and "image_b64" not in str(shot)
 
 
+def test_log_keeps_origin_apart_from_actor(client):
+    """#834: actor는 부른 쪽이 고른 표시 이름일 뿐 — 출처(세션·PID)는 origin 칸에 따로, 정한 칸만 짧게 남는다."""
+    ws, conn = connect(client, login(client, OWNER))
+    try:
+        state(conn)
+        origin = {"cc_session": "42", "cc_turn": "7", "pid": 1234, "ppid": 1, "cwd": "/x" * 300, "token": "몰래"}
+        pending = do(client, "key", args={"combo": "enter"}, actor="집주인", origin=origin)
+        frame = conn.receive_json()
+        conn.send_json({"type": "rc_result", "id": frame["id"], "ok": True, "data": {}})
+        assert pending.result(5).status_code == 200
+        # batch 실패 기록에도 출처가 남는다
+        assert do(client, "batch", args={"steps": []}, origin={"cc_session": "42"}).result(5).status_code != 200
+    finally:
+        ws.__exit__(None, None, None)
+    bad_batch, key = logs(client)[:2]
+    assert key["actor"] == "집주인"
+    assert key["origin"] == {"cc_session": "42", "cc_turn": "7", "pid": "1234", "ppid": "1", "cwd": ("/x" * 300)[:200]}
+    assert (bad_batch["op"], bad_batch["origin"]) == ("batch", {"cc_session": "42"})
+
+
 def test_bad_op_and_args_are_rejected_before_sending(client):
     ws, conn = connect(client, login(client, OWNER))
     try:

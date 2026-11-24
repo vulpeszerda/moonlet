@@ -3,6 +3,7 @@ import base64
 import json
 import logging
 import os
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -448,6 +449,33 @@ def test_answer_and_bulk_ack_go_through_apply_with_via(env):
     assert r.status_code == 200, r.text
     stdin = calls(bin_dir)[-1]["stdin"]
     assert "- UP-7 | 확인 | " in stdin and "- UP-8 | 확인 | " in stdin and "UP-10" not in stdin
+
+
+def _engine_parse(stdin: str) -> list[tuple[str, str, str]]:
+    """tf 엔진이 apply stdin을 읽는 것과 같은 줄 규칙(taskforce humanboard._LINE을 옮겨 둠 — 서버는 tf를 import하지 않는다)."""
+    line = re.compile(r"^\s*-\s*((?:[A-Za-z0-9_-]+\.)?[A-Z][A-Z0-9]*-\d+)\s*\|\s*([^|]*?)\s*\|\s*(.*)$")
+    return [m.groups() for m in map(line.match, stdin.splitlines()) if m]
+
+
+def test_answer_with_pipe_in_comment_reaches_tf_intact(env):
+    """#834: 코멘트의 `|`·줄바꿈류가 apply 줄의 칸을 밀지 않는다 — 가짜 taskforce가 받은 stdin을 엔진 규칙으로 읽어 본다."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    note = "A | B 둘 다 | 아니고\n다음 줄 여기까지"
+    r = action(client, owner, "tf/ticket", "answer", params={"node": "tftf:/", "t": "UP-10"},
+               form={"choice": "수정 채택", "note": note})
+    assert r.status_code == 200, r.text
+    assert _engine_parse(applied(bin_dir)["stdin"]) == [("UP-10", "수정 채택", "A | B 둘 다 | 아니고 다음 줄 여기까지")]
+
+
+def test_apply_line_sends_option_id_when_label_has_pipe():
+    from moonlet_server.ccengine.tflink import apply_line
+
+    for build in (tf._apply_line, apply_line):
+        assert _engine_parse(build("UP-3", "B: 앱 | 서버 (추천)", "x|y")) == [("UP-3", "B", "x|y")]
+        assert _engine_parse(build("UP-3", "기각", "")) == [("UP-3", "기각", "")]
+    with pytest.raises(tf.TfError):
+        tf._apply_line("UP-3", "채택|기각", "")
 
 
 def test_positional_text_cannot_become_option(env):

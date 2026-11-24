@@ -94,13 +94,26 @@ def _owner_said(store, sid: int, args: dict) -> str:
 
 
 RECOMMENDED = " (추천)"
+_OPTION_ID = re.compile(r"^([A-Za-z0-9]+): ")
+
+
+def apply_line(tid: str, choice: str, note: str) -> str:
+    """apply 답 줄 — 서버 tf._apply_line과 같은 규칙(#834). 엔진 humanboard._LINE은 코멘트 칸을 줄 끝까지 받아 `|`가 그대로 가고,
+    선택 칸은 `|`를 못 받으니 안 라벨에 `|`가 있으면 안 id만 보낸다. 줄바꿈류는 공백으로."""
+    choice = _one_line(choice)
+    if "|" in choice:
+        m = _OPTION_ID.match(choice)
+        if not m:
+            raise TfCallError("choice에 '|'가 있어 보낼 수 없다")
+        choice = m.group(1)
+    return f"- {tid} | {choice} | {_one_line(note)}"
 
 
 def answer_steps(tid: str, kind: str, choice: str, note: str, paths: list[Path]) -> list[tuple[str, list[str], str | None]]:
     """사람 답 하나 → tf 명령들 [(동작, 인자, stdin)]. 서버 tf.answer_steps와 같은 규칙(엔진은 서버 모듈을 import하지 않는다):
     첨부가 없으면 `apply` 한 줄. 있으면 apply가 첨부를 못 받아서, 결정의 답(보류 말고)은 `answer --attach`(결과에 첨부),
     보류·보고는 `note --attach`로 스레드에 붙인 뒤 `apply`(보류는 열린 채·보고 코멘트는 Leader 피드백 — 엔진 규칙 그대로)."""
-    line = f"결정 보드 답변\n- {tid} | {choice} | {note}\n"
+    line = f"결정 보드 답변\n{apply_line(tid, choice, note)}\n"
     if not paths:
         return [("apply", ["--", "-"], line)]
     refs = [f"--attach={p}" for p in paths]
@@ -348,8 +361,6 @@ class TfDesk:
         sid = turn.session_id
         choice, note = _one_line(args.get("choice")), _one_line(args.get("note"))
         said = _owner_said(self.e.store, sid, args)
-        if "|" in choice or "|" in note:
-            raise TfCallError("choice·note에는 '|'를 쓸 수 없다")
         paths = self._files(sid, args.get("files") or [])
         n, item = await self._waiting(sid, tid, instance)
         choices = [str(c) for c in item.get("choices") or []]

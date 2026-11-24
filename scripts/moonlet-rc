@@ -92,9 +92,17 @@ def _request(method: str, path: str, body: dict | None = None, timeout: float = 
         raise RcFailed(f"Moonlet 서버 로컬 창구에 연결 못 함({url}): {e.reason} — 서버에서 원격 조종이 꺼져 있을 수 있음") from None
 
 
+def _origin() -> dict:
+    """서버 기록(rc_log)에 actor와 따로 남길 요청 출처(#834) — 그리핀 턴이면 세션 엔진이 넣어 준 세션·턴 번호."""
+    origin = {"pid": os.getpid(), "ppid": os.getppid(), "cwd": os.getcwd(),
+              "cc_session": os.environ.get("MOONLET_CC_SESSION"), "cc_turn": os.environ.get("MOONLET_CC_TURN")}
+    return {k: v for k, v in origin.items() if v not in (None, "")}
+
+
 def _do(args: argparse.Namespace, op: str, op_args: dict, secret: bool = False) -> dict:
     device = urllib.parse.quote(args.device or "-", safe="")
-    result = _request("POST", f"/rc/devices/{device}/do", {"op": op, "args": op_args, "secret": secret, "actor": args.actor})
+    result = _request("POST", f"/rc/devices/{device}/do",
+                      {"op": op, "args": op_args, "secret": secret, "actor": args.actor, "origin": _origin()})
     return result.get("data") or {}
 
 
@@ -305,7 +313,11 @@ def cmd_batch(args: argparse.Namespace) -> None:
 def cmd_log(args: argparse.Namespace) -> None:
     for e in reversed(_request("GET", f"/rc/log?n={args.n}")):
         result = "ok" if e.get("ok") else f"실패({e.get('error')})"
-        print(f"{e.get('at')}\t{e.get('host') or e.get('device_id', '')[:8]}\t{e.get('actor')}\t{e.get('op')}\t"
+        origin = e.get("origin") or {}
+        who = e.get("actor") or ""
+        if origin:
+            who += "(" + " ".join(f"{k}={origin[k]}" for k in ("cc_session", "cc_turn", "pid") if k in origin) + ")"
+        print(f"{e.get('at')}\t{e.get('host') or e.get('device_id', '')[:8]}\t{who}\t{e.get('op')}\t"
               f"{json.dumps(e.get('args') or {}, ensure_ascii=False)}\t{result}\t{e.get('ms')}ms")
 
 
