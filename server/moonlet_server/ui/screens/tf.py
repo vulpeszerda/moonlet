@@ -547,7 +547,7 @@ def _claude_line(boards: list[dict]):
     if not quota:
         return None
     return column(
-        text("Claude 사용량" + (f" · {_ago(quota['at'])} 기준" if quota["at"] else ""), style="label_small", color="text_faint"),
+        text("Claude 사용량" + (f" · {_ago(quota['at'])} 기준" if quota["at"] else ""), style="label_small", color="text_muted"),
         *[row(
             _dot(l["tone"]),
             # 글자가 커도 점 옆 칸 안에서 줄바꿈한다(wrap이면 글이 점 아래로 내려감 — 1.3배 스냅샷)

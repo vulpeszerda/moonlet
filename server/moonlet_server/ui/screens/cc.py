@@ -1969,7 +1969,7 @@ def time_label(at: float, now: float | None = None) -> str:
 
 
 def time_divider(at: float, now: float | None = None) -> dict:
-    return row(divider(weight=1), text(time_label(at, now), style="label_small", color="text_faint"),
+    return row(divider(weight=1), text(time_label(at, now), style="label_small", color="text_muted"),
                divider(weight=1), spacing="md", align="center", padding=["md", "none"])
 
 
