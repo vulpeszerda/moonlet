@@ -1,6 +1,8 @@
 package com.stellaforge.moonlet.core
 
 import com.russhwolf.settings.Settings
+import com.stellaforge.moonlet.core.approval.ApprovalKey
+import com.stellaforge.moonlet.core.approval.Approvals
 import com.stellaforge.moonlet.core.auth.GoogleSignInProvider
 import com.stellaforge.moonlet.core.auth.SessionManager
 import com.stellaforge.moonlet.core.auth.SessionState
@@ -93,6 +95,8 @@ class PlatformServices(
     val localFiles: RemoteFilesHost? = null,
     /** [localFiles]를 읽기 전에 받아야 하는 허용(Android). 필요 없으면 null. */
     val localAccess: com.stellaforge.moonlet.core.files.LocalFileAccess? = null,
+    /** 지문 뒤의 열쇠로 주식 주문에 서명(AR-57). Android만 넘긴다. */
+    val approvals: ApprovalKey? = null,
 )
 
 /**
@@ -121,6 +125,8 @@ class MoonletCore(private val platform: PlatformServices) {
     val session = SessionManager(api, platform.sessionStore, platform.googleSignIn, scope)
     /** 이용 기록(앱 시작·머문 시간·앱 오류). 우리 서버로만 보낸다 — 설계 AR-17. */
     val usage = UsageTracker(api::usageEvents, scope, canSend = { session.state.value is SessionState.SignedIn })
+    /** 서버 명령 stock_key — 지문 뒤의 열쇠로 서명(AR-57). */
+    val approvals = Approvals(platform.approvals) { session.context.value }
     val admin = AdminRepository(api)
     /** 서버 정의 화면(SDUI). */
     val ui = ServerUiRepository(api)
@@ -263,7 +269,7 @@ class MoonletCore(private val platform: PlatformServices) {
             }
         }
         // 로그아웃 때만, 토큰이 아직 유효할 때 하는 네트워크 정리. 실패해도 아래 로컬 정리는 한다.
-        session.beforeSignOut = { messages.unregisterDevice() }
+        session.beforeSignOut = { approvals.signingOut { messages.unregisterDevice() } }
         // 로그아웃·만료·계정 비활성화 모두 지나는 로컬 정리(#579)
         session.onSessionEnded = ::onSignedOut
         // 로그인마다(같은 사람이 다시 로그인해도 새 세대) 사용자 범위 작업을 새로 시작한다. 정리와 같은 잠금 안에서 불린다.

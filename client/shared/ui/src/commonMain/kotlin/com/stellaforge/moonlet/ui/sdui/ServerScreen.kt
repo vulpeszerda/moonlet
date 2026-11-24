@@ -93,6 +93,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.ScreenLink
+import com.stellaforge.moonlet.core.approval.Approvals
 import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
@@ -424,6 +425,8 @@ internal class ServerScreenViewModel(
     private val screens: NativeScreens? = null,
     /** 프로세스가 다시 만들어지기 전 첫 화면 위에 쌓여 있던 화면들의 링크([MenuStacks.Saver], #596). 바로 쌓고 [reopen]으로 아직 열리는지 본다. */
     restored: List<Pair<String, Map<String, String>>> = emptyList(),
+    /** 명령 stock_key를 실행할 곳(렌더러 38). 없으면 그 명령을 건너뛴다. */
+    private val approvals: Approvals? = null,
     /** 요청 실패를 이용 기록에 남긴다(route, 오류). */
     private val onError: (String, ApiException) -> Unit = { _, _ -> },
 ) : ViewModel() {
@@ -673,8 +676,9 @@ internal class ServerScreenViewModel(
     /**
      * [origin]은 명령을 낸 화면이다 — 두 칸에서는 맨 위 화면이 아니라 왼쪽 목록일 수 있다(DV-655).
      * 화면을 연 뒤의 명령은 연 화면에 한다(한 칸일 때 맨 위 화면에 하던 것과 같다).
+     * [answered]는 이 명령들이 그 화면의 서버 액션 응답일 때 그 화면([call]만 준다). 화면 노드·시트·토스트·확인 창 뒤의 명령은 [run]으로 와서 null이다.
      */
-    private suspend fun execute(commands: List<JsonObject>, quiet: Boolean = false, origin: UiEntry = current) {
+    private suspend fun execute(commands: List<JsonObject>, quiet: Boolean = false, origin: UiEntry = current, answered: UiEntry? = null) {
         var at = origin
         var swap = false
         suspend fun open(route: String, params: Map<String, String>): Boolean =
@@ -717,6 +721,7 @@ internal class ServerScreenViewModel(
                 "copy" -> command.str("text")?.let { _events.send(UiEvent.Copy(it, command.str("message"))) }
                 "share" -> command.str("url")?.let { _events.send(UiEvent.Share(it, command.str("title"))) }
                 "sheet" -> sheet = at to command
+                "stock_key" -> if (at === answered && isStockRoute(at.route)) stockKey(command, quiet, at)
                 // 모르는 명령은 건너뛴다(새 명령을 서버가 먼저 써도 구버전 앱이 멈추지 않게).
             }
         }
@@ -789,7 +794,9 @@ internal class ServerScreenViewModel(
     }
 
     /** 서버 액션을 호출하고 돌아온 명령을 실행한다. 실패하면 알림만 띄우고 false. [quiet]면 위쪽 로딩을 켜지 않는다. */
-    private suspend fun call(command: JsonObject, quiet: Boolean = false, origin: UiEntry = current): Boolean {
+    private suspend fun call(
+        command: JsonObject, quiet: Boolean = false, origin: UiEntry = current, form: Map<String, JsonElement> = origin.form.toMap(),
+    ): Boolean {
         val name = command.str("name") ?: return true
         val entry = origin
         val args = command.obj("args") ?: JsonObject(emptyMap())
@@ -798,7 +805,7 @@ internal class ServerScreenViewModel(
         calling[key] = quiet
         if (!quiet) loading = true
         val result = try {
-            repo.action(entry.route, entry.params, name, args, entry.form.toMap())
+            repo.action(entry.route, entry.params, name, args, form)
         } catch (e: ApiException) {
             onError(entry.route, e)
             _events.send(UiEvent.Toast(e.message))
@@ -809,8 +816,23 @@ internal class ServerScreenViewModel(
         }
         // 호출하는 동안 다른 화면으로 옮겨 갔으면(그 화면이 안 보이면) 결과를 엉뚱한 화면에 덮어쓰지 않는다.
         if (!isShown(entry)) return true
-        execute(result.effects, quiet, entry)
+        execute(result.effects, quiet, entry, answered = entry)
         return true
+    }
+
+    /**
+     * 명령 stock_key(렌더러 38, AR-57): 지문 뒤의 열쇠로 서명해 그 화면의 액션 next로 보낸다. 폼은 싣지 않는다.
+     * 사람이 취소했거나 지문 창이 이미 떠 있으면, 기다리는 동안 화면을 떠났으면 보내지 않는다. 액션은 다시 보내지 않고,
+     * 응답을 못 받으면 화면을 새로 받아 실제 상태를 보인다.
+     */
+    private suspend fun stockKey(command: JsonObject, quiet: Boolean, entry: UiEntry) {
+        val next = command.str("next") ?: return
+        if (!isShown(entry)) return
+        val answer = approvals?.run(command) ?: return
+        if (!isShown(entry) || !visible.value) return
+        val args = JsonObject(command.obj("carry").orEmpty() + answer)
+        val send = JsonObject(mapOf("type" to JsonPrimitive("call"), "name" to JsonPrimitive(next), "args" to args))
+        if (!call(send, quiet, entry, form = emptyMap())) fetch(entry, keepEdits = true, quiet = true)
     }
 
     /**
@@ -873,8 +895,12 @@ internal class ServerScreenViewModel(
 internal fun menuStack(
     repo: ServerUiRepository, key: String,
     restored: List<Pair<String, Map<String, String>>> = emptyList(),
+    approvals: Approvals? = null,
     onError: (String, ApiException) -> Unit = { _, _ -> },
-) =ServerScreenViewModel(repo, key, screens = MENU_SCREENS[key], onError = onError, restored = restored)
+) = ServerScreenViewModel(repo, key, screens = MENU_SCREENS[key], onError = onError, restored = restored, approvals = approvals)
+
+/** 명령 stock_key를 실행해도 되는 화면인가(주식 메뉴와 그 하위). */
+private fun isStockRoute(route: String): Boolean = route == "stock" || route.startsWith("stock/")
 
 /**
  * 메뉴 키 → 그 메뉴 스택에 등록한 앱 화면(#582). 새 기능의 앱 화면은 여기 한 줄로 등록한다 — 화면 틀은 그 안을 모른다.
@@ -940,7 +966,9 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     val menuStacks = LocalMenuStacks.current
     // 스택을 처음 만들 때만(앱을 새로 켰거나 Android가 프로세스를 끝냈다 다시 만듦) 저장해 둔 하위 화면을 되살린다(#596)
     val vm = viewModel(key = "sdui:${menu.key}") {
-        menuStack(core.ui, menu.key, onError = core.usage::apiError, restored = menuStacks?.take(menu.key).orEmpty())
+        menuStack(
+            core.ui, menu.key, onError = core.usage::apiError, restored = menuStacks?.take(menu.key).orEmpty(), approvals = core.approvals,
+        )
     }
     remember(vm, menuStacks) { menuStacks?.register(menu.key, vm) }
     val entry = vm.current

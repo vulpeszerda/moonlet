@@ -54,7 +54,9 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   화면 칸 `composer`(맨 아래 고정 입력창)·`stick_bottom`(렌더러 8)도 7 이하 앱에는 compat이 본문 맨 위 카드로 낮춘다.
   `start_top`(stick_bottom 화면을 맨 위부터 열고, 글을 보내거나 맨 아래까지 내리면 따라가기 시작 — tf 티켓 상세, LEADER-596)은 모르는 앱이 무시한다.
   `composer.attach`·`image_picker accept="any"`(렌더러 9, 일반 파일)는 8 이하 앱에 compat이 첨부 칸을 뺀다.
-  명령: call(서버 액션, confirm 가능)·navigate·back·reload·toast·open_url·open_menu·copy(렌더러 5, 글을 클립보드에)·render(액션 결과 전용).
+  명령: call(서버 액션, confirm 가능)·navigate·back·reload·toast·open_url·open_menu·copy(렌더러 5, 글을 클립보드에)·render(액션 결과 전용)·
+  stock_key(렌더러 38, AR-57 — Android가 지문 뒤의 Keystore 열쇠로 주식 주문 하나에 서명. `stock…` 화면의 액션 결과로 왔을 때만 실행,
+  `core/approval/Approvals.kt`. 서명할 글의 고정 예시 `client/shared/core/src/jvmTest/resources/stock-approval-v1.json`을 앱·서버 시험이 함께 쓴다).
 - 액션 반환: `None` → 같은 화면을 다시 그려 render(폼 초기화), 화면 dict → render, 리스트 → 명령 그대로.
   `ctx.invalidate(topic…)` → 웹소켓 `{"type":"ui","topics"}` 브로드캐스트 → 그 topic을 보고 있는 기기가 다시 불러온다
   (화면 기본 topic = 메뉴 키). 웹소켓 재연결 시 앱이 열린 화면을 전부 다시 불러온다(놓친 알림 보정).

@@ -1,0 +1,27 @@
+{
+  "about": "주식 주문 서명할 글의 고정 예시(AR-57 2·8절). 앱(ApprovalsTest)과 서버(지문-1)가 같은 파일로 시험한다. 글 = 줄 8개를 \\n으로 이은 것, 끝 줄바꿈 없음, UTF-8.",
+  "cases": [
+    {
+      "name": "order",
+      "user_id": 7,
+      "command": {
+        "type": "stock_key", "op": "sign", "purpose": "order", "ref": "42",
+        "digest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "expires_ms": 1795545600000, "key_id": 3,
+        "title": "매수 주문 확인", "text": "삼성전자 10주 매수\n지정가 70,000원",
+        "next": "approve_send", "carry": {"id": 42}
+      },
+      "message": "moonlet-stock/v1\norder\n7\n3\n42\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n1795545600000\n2176db829fa1366a579f5adcecb5db0da1c1c1dc1cd3cc294214a3dcc04c84f1"
+    },
+    {
+      "name": "enroll",
+      "user_id": 7,
+      "command": {
+        "type": "stock_key", "op": "enroll", "nonce": "bm9uY2UtZXhhbXBsZQ", "expires_ms": 1795545600000,
+        "title": "이 휴대폰 등록", "text": "주문용 휴대폰으로 등록해요",
+        "next": "enroll_finish", "carry": {}
+      },
+      "message": "moonlet-stock/v1\nenroll\n7\n-\nbm9uY2UtZXhhbXBsZQ\n-\n1795545600000\n5e05698011f1b340ecfc72512a1c2c58c5d3a38b89a1ffd15b75d646e060df82"
+    }
+  ]
+}

@@ -21,10 +21,15 @@ class CredentialManagerGoogleSignIn(
     private val activity: () -> Activity?,
 ) : GoogleSignInProvider {
 
-    override suspend fun requestIdToken(): GoogleSignInResult {
+    override suspend fun requestIdToken(): GoogleSignInResult = request(nonce = null)
+
+    /** 서버가 준 1회용 값을 넣은 토큰 — 주문용 휴대폰 등록의 다시 로그인(AR-57). 로그인 상태는 바꾸지 않는다. */
+    suspend fun requestIdToken(nonce: String): GoogleSignInResult = request(nonce)
+
+    private suspend fun request(nonce: String?): GoogleSignInResult {
         val activity = activity() ?: return GoogleSignInResult.Failure("화면이 준비되지 않았습니다")
         val request = GetCredentialRequest.Builder()
-            .addCredentialOption(GetSignInWithGoogleOption.Builder(serverClientId).build())
+            .addCredentialOption(GetSignInWithGoogleOption.Builder(serverClientId).apply { nonce?.let(::setNonce) }.build())
             .build()
         return try {
             val credential = CredentialManager.create(activity).getCredential(activity, request).credential

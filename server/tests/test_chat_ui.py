@@ -194,7 +194,7 @@ def test_commands_allowed_and_conditions():
     assert btn({"type": "navigate", "route": "admin.members"}).node is None
     sheet = btn({"type": "sheet", "title": "자세히", "body": [{"type": "text", "text": "안", "color": "#000"}]})
     assert sheet.node["action"]["body"][0] == {"type": "text", "text": "안"} and sheet.errors
-    for t in ("back", "reload", "toast", "render", "share", "open_menu"):
+    for t in ("back", "reload", "toast", "render", "share", "open_menu", "stock_key"):  # stock_key: 주문 서명은 주식 화면의 액션 응답으로만(AR-57)
         assert btn({"type": t}).node is None, t
 
 
