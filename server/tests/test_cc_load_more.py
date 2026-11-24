@@ -3,6 +3,10 @@
 렌더러 21 앱은 같은 화면 안에서 params만 바꿔 이어 받는다(화면을 쌓지 않음). 20 이하 앱은 지금 동작 그대로(대화는 navigate 버튼, 목록은 200개 한 번에).
 """
 
+import time
+from types import SimpleNamespace
+
+from moonlet_server import cc as cc_mod
 from moonlet_server.ui import delta
 from moonlet_server.ui.nodes import NODE_TYPES
 
@@ -25,7 +29,9 @@ def _owner(client, n_events=95, n_closed=120):
     fake = client.app.state.cc = FakeEngine()
     events = [_ev(i, "user" if i % 5 == 1 else "text", {"text": f"말 {i}"}, 2) for i in range(1, n_events + 1)]
     fake.events = lambda sid, limit=30: events[-limit:]
-    closed = [{**SESSIONS[0], "id": 1000 + i, "status": "closed", "title": f"보관 {i}", "updated_at": NOW - i}
+    # 줄 아래 '마지막 활동'은 지금 시각 기준 상대 표시(elapsed_label)라, NOW - i초면 나란히 돌 때 두 요청 사이에
+    # 한 줄이 '방금'→'1분 전'으로 넘어가 지문(h)이 바뀐다(issue #857). '3일 전' 한가운데에 두어 시험 중 안 바뀌게 한다.
+    closed = [{**SESSIONS[0], "id": 1000 + i, "status": "closed", "title": f"보관 {i}", "updated_at": NOW - 3.5 * 86400 - i}
               for i in range(n_closed)]
     real = fake.sessions
 
@@ -93,7 +99,7 @@ def _rows(page, group):
     return [c for n in page["body"] if n.get("key") == group for c in n["children"]]
 
 
-def test_archive_pages_past_first_page(client):
+def test_archive_pages_past_first_page(client, monkeypatch):
     owner = _owner(client)
     first = _screen(client, owner, "admin.cc/archive", {})
     assert len(_rows(first, "archive")) == 50 and _more(first)["params"] == {"pages": "2"}
@@ -101,6 +107,9 @@ def test_archive_pages_past_first_page(client):
     assert len(_rows(last, "archive")) == 120 and _more(last) is None
     # 이어 받은 응답: 이미 가진 50줄은 same, 새 줄만 내용째
     have = {n["key"]: n["h"] for n in delta._walk(first["body"]) if "key" in n}
+    # 두 요청 사이에 시간이 흘러도(나란히 돌 때 몇십 초) 같은 줄은 same이어야 한다(issue #857)
+    later = time.time() + 90
+    monkeypatch.setattr(cc_mod, "time", SimpleNamespace(time=lambda: later))
     nxt = _screen(client, owner, "admin.cc/archive", {"pages": "2"}, have=have)
     kids = _rows(nxt, "archive")
     assert len(kids) == 100 and sum(k["type"] == "same" for k in kids) == 50
