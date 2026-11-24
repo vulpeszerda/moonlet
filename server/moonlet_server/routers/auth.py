@@ -1,6 +1,7 @@
+import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 
 from ..deps import SessionDep, SettingsDep, get_google_verifier
@@ -11,6 +12,7 @@ from ..views import me_out
 from .me import UiVersion
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+log = logging.getLogger(__name__)
 
 
 def _login(session, settings, identity: GoogleIdentity, version: int = 0) -> LoginResponse:
@@ -27,7 +29,27 @@ def _login(session, settings, identity: GoogleIdentity, version: int = 0) -> Log
     return LoginResponse(access_token=token, me=me_out(user, version))
 
 
-@router.post("/google")
+def client_ip(request: Request) -> str:
+    """요청을 보낸 기기 주소. 공개 경로는 Cloudflare가 Cf-Connecting-Ip를, LAN 경로는 Caddy가 X-Forwarded-For를 단다.
+
+    LAN 기기가 꾸민 Cf-Connecting-Ip는 Caddy가 지우고(ops/caddy/Caddyfile), X-Forwarded-For 끝 값은 Caddy가 본 주소다.
+    """
+    cf = request.headers.get("cf-connecting-ip")
+    if cf:
+        return cf.strip()
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        return xff.split(",")[-1].strip()
+    return request.client.host if request.client else "?"
+
+
+def limit_login(request: Request) -> None:
+    """로그인 시도는 IP별로 1분 30번까지(issue #830)."""
+    if not request.app.state.login_limiter.allow(client_ip(request)):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "로그인 시도가 너무 많아요. 잠시 뒤 다시 해 주세요")
+
+
+@router.post("/google", dependencies=[Depends(limit_login)])
 def login_with_google(
     body: GoogleLoginRequest,
     session: SessionDep,
@@ -38,11 +60,13 @@ def login_with_google(
     try:
         identity = verifier.verify(body.id_token)
     except InvalidToken as e:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, f"Google 토큰 검증 실패: {e}")
+        # 라이브러리 예외 문구는 로그에만 — 응답은 고정 문구(issue #830)
+        log.info("Google 토큰 검증 실패: %s", e)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Google 토큰 검증 실패")
     return _login(session, settings, identity, version)
 
 
-@router.post("/dev")
+@router.post("/dev", dependencies=[Depends(limit_login)])
 def login_dev(body: DevLoginRequest, session: SessionDep, settings: SettingsDep, version: UiVersion = 0) -> LoginResponse:
     """OAuth 클라이언트 없이 개발할 때 쓰는 이메일 로그인. MOONLET_DEV_AUTH=true일 때만 열린다."""
     if not settings.dev_auth:

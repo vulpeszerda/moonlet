@@ -15,6 +15,11 @@ lan.moonlet.stella-forge.com:8443, lan-a.moonlet.stella-forge.com:8443, ts.moonl
 		dns cloudflare {env.CF_API_TOKEN}
 		resolvers 1.1.1.1
 	}
+	# 공개 경로(Cloudflare)와 같은 본문 상한 100MB — 넘으면 서버까지 가기 전에 413(issue #830).
+	# 업로드 조각은 20MB, 옛 앱 base64 업로드도 이 안에 든다.
+	request_body {
+		max_size 100MB
+	}
 	# Moonlet 서버(8790)만 넘긴다. 다른 127.0.0.1 전용 포트는 넘기지 않는다.
 	reverse_proxy 127.0.0.1:8790 {
 		# LAN 기기가 이 헤더를 꾸며 VPN 노드 주소 판단(server/moonlet_server/routers/vpn.py)을 속이지 못하게
