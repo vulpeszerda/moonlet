@@ -18,6 +18,7 @@ from .db import Database
 from .files import FilesError, Transfers, tmp_dir_for
 from .files_local import LocalFiles
 from .files_remote import RemoteFiles
+from .harden import SecurityHeaders, private_log_fds, private_paths, sqlite_dir
 from .messaging import Messenger
 from .news.scheduler import NewsScheduler
 from .notices import NoticeBoard
@@ -43,17 +44,18 @@ if not logging.getLogger().handlers:
     logging.basicConfig(format="%(asctime)s %(levelname)s:     %(name)s %(message)s")
 
 
-class _HideFilePaths(logging.Filter):
-    """파일 탐색기 길(/api/files/…)의 쿼리(path=…·서명)를 접근 로그에서 뺀다 — 서버 로그 파일에는 경로를 쓰지 않는다(AR-51 6절)."""
+class _HideQuery(logging.Filter):
+    """접근 로그에서 모든 길의 쿼리 문자열을 뺀다 — 파일 탐색기 경로(path=…, AR-51 6절)·첨부 서명 링크(u=…&sig=…, issue #832)가
+    로그 파일에 남지 않게. 요청 모양은 UsageMiddleware가 따로 남긴다."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
-        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and args[2].startswith("/api/files/"):
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and "?" in args[2]:
             record.args = (*args[:2], args[2].split("?", 1)[0], *args[3:])
         return True
 
 
-logging.getLogger("uvicorn.access").addFilter(_HideFilePaths())
+logging.getLogger("uvicorn.access").addFilter(_HideQuery())
 
 
 class UiGzip:
@@ -90,6 +92,10 @@ def create_app(
     async def lifespan(app: FastAPI):
         db = Database(settings.database_url)
         db.create_all()
+        # 운영 DB·엔진 데이터(data/cc)·로그 파일을 주인만 읽게(0700/0600, issue #832). 하위 폴더 안은 건드리지 않는다.
+        if data_dir := sqlite_dir(settings.database_url):
+            private_paths(data_dir, data_dir / "cc")
+        private_log_fds()
         with db.open() as session:
             seed(session, settings.owner_email)
         push = push_sender or _make_push_sender(settings)
@@ -168,7 +174,9 @@ def create_app(
         app.state.usage.stop()
         db.engine.dispose()
 
-    app = FastAPI(title="Moonlet", version="0.1.0", lifespan=lifespan)
+    # API 문서(/docs·/redoc·/openapi.json)는 개발 설정(dev_auth)에서만 연다 — 운영에서 인증 없이 API 지도가 보이지 않게(issue #832)
+    docs = {} if settings.dev_auth else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    app = FastAPI(title="Moonlet", version="0.1.0", lifespan=lifespan, **docs)
     app.state.settings = settings
     app.state.release_queue = ReleaseQueue(settings.release_repo)
     app.state.google_verifier = google_verifier or GoogleIdTokenVerifier(settings.google_client_id_list)
@@ -182,6 +190,7 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(SecurityHeaders)  # 가장 바깥 — CORS 사전 요청 응답에도 붙는다(issue #832)
     for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, tf_router, studio, cc_router, usage, files_router, news_router, ws):
         app.include_router(module.router)
     app.include_router(app_updates.public_router)
