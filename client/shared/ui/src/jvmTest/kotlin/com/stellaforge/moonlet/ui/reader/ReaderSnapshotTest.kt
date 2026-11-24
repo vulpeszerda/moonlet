@@ -145,7 +145,6 @@ class ReaderSnapshotTest {
             "reader-comic" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(), "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache() }) },
             "reader-comic-bars" to { ComicReader("원피스 01권.cbz", pages, cbz.copy(pos = 1), comicPrefs(), "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache() }, initialBars = true) },
             "reader-comic-rtl-bars" to { ComicReader("원피스 01권.cbz", pages, cbz.copy(pos = 1, rtl = true), comicPrefs(), "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache() }, initialBars = true) },
-            "reader-comic-last" to { ComicReader("원피스 01권.cbz", pages, cbz.copy(pos = 4), comicPrefs(), "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache() }) },
             "reader-comic-vertical" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(vertical = true), null, {}, {}, {}, {}, cache = remember { cache() }) },
             "reader-comic-view" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(vertical = true), null, {}, {}, {}, {}, cache = remember { cache() }, initialSheet = true) },
             "files-home-reading" to { FilesHome() },
@@ -154,6 +153,16 @@ class ReaderSnapshotTest {
             File(out, "$name.phone.png").writeBytes(png(scene(360, 780, ThemeMode.LIGHT, content)))
             if (name in setOf("reader-text-bars", "reader-comic-bars", "files-home-reading", "reader-text-view"))
                 File(out, "$name.dark.phone.png").writeBytes(png(scene(360, 780, ThemeMode.DARK, content)))
+        }
+        // 마지막 장에서 한 번 더 넘기면 "마지막 장이에요 / 다음: …" 카드(열 때는 마지막 장까지만 가므로 눌러서 넘긴다)
+        scene(360, 780) {
+            ComicReader("원피스 01권.cbz", pages, cbz.copy(pos = 3), comicPrefs(), "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache() })
+        }.let { scene ->
+            frames(scene)
+            tap(scene, Offset(330f, 400f))
+            Thread.sleep(400)
+            frames(scene, 40)
+            File(out, "reader-comic-last.phone.png").writeBytes(png(scene))
         }
         // 넓은 창: 뷰어가 창 전체를 덮고 본문 폭은 720dp까지 가운데
         File(out, "reader-text-wide.desktop.png").writeBytes(png(scene(1100, 720, ThemeMode.LIGHT, text("paper", bars = true))))

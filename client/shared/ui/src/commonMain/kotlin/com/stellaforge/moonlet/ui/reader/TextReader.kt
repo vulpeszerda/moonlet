@@ -20,9 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -158,7 +156,7 @@ internal fun TextReader(
             verticalAlignment = Alignment.CenterVertically) {
             val muted = if (contrastRatio(fg, bg) > 7) fg.copy(alpha = 0.72f) else fg
             Text(name, style = type.labelSmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text("${shownPct}% ·${stampText(now()).substringAfter(' ')}", style = type.labelSmall, color = muted)
+            Text("${shownPct}% · ${stampText(now()).substringAfter(' ').trim()}", style = type.labelSmall, color = muted)
         }
     }
 
@@ -267,7 +265,8 @@ private fun ViewSheet(prefs: TextPrefs, close: () -> Unit) {
     val type = MaterialTheme.typography
     BottomSheet(close) {
         SheetFrame("보기 설정", close) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Space.LG).testTag("text-view-sheet"),
+            // 스크롤은 BottomSheet가 한다(안에서 또 스크롤하면 높이가 무한이라 죽는다)
+            Column(Modifier.padding(bottom = Space.LG).testTag("text-view-sheet"),
                 verticalArrangement = Arrangement.spacedBy(Space.MD)) {
                 Label("넘기기")
                 Segmented(listOf("page" to "쪽 넘김", "scroll" to "스크롤"), if (prefs.scroll) "scroll" else "page", { prefs.scroll(it == "scroll") },

@@ -83,7 +83,7 @@ private fun ReadingRow(r: ReadingRecord, off: Boolean, cover: ByteArray?, onOpen
         Box(Modifier.alpha(if (off) 0.5f else 1f)) { Cover(r, cover) }
         Column(Modifier.weight(1f).padding(start = Space.MD)) {
             Text(r.name, style = type.bodyMedium, color = if (off) c.textMuted else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(r.supporting(now), style = type.labelSmall, color = c.textMuted, maxLines = 1)
+            Text(r.supporting(now), style = type.labelSmall, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             MoonletLinearProgress(r.progress, Modifier.fillMaxWidth().padding(top = Space.XS).height(4.dp).alpha(if (off) 0.5f else 1f), c.accent)
         }
         if (off) StatusIndicator("꺼져 있음", "idle", modifier = Modifier.padding(start = Space.SM))
