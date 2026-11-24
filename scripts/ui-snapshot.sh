@@ -77,8 +77,8 @@ echo "==> 3/3 index.html"
     for name in files-wide.desktop files-wide.dark.desktop; do
         echo "<figure><img src=\"png/$name.png\" alt=\"$name\" style=\"width:auto;max-width:100%\"><figcaption>$name(파일 넓은 창)</figcaption></figure>"
     done
-    # 이어 읽기·서재·뷰어(ReaderSnapshotTest, PR #859·#869): 파일 첫 화면 카드 · 서재 · 텍스트·만화 뷰어(다크는 있는 것만)
-    for name in files-home-reading files-home-reading-all files-access-sheet library-home library-home-empty-web library-dir \
+    # 서재·뷰어(ReaderSnapshotTest, PR #859·#869): 파일 첫 화면(이어 읽기 없음, LEADER-1076) · 서재 · 텍스트·만화 뷰어(다크는 있는 것만)
+    for name in files-home files-access-sheet library-home library-home-empty-web library-dir \
         reader-text-white reader-text-paper reader-text-dark reader-text-black reader-text-bars reader-text-scroll reader-text-view reader-text-more \
         reader-comic reader-comic-bars reader-comic-rtl-bars reader-comic-vertical reader-comic-view reader-comic-last; do
         echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\">"

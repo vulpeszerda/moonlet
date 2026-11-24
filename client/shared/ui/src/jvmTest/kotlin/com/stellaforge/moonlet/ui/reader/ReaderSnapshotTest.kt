@@ -34,7 +34,6 @@ import com.stellaforge.moonlet.ui.files.DropOverlay
 import com.stellaforge.moonlet.ui.files.FileViewPrefs
 import com.stellaforge.moonlet.ui.files.FolderBody
 import com.stellaforge.moonlet.ui.files.LibraryBody
-import com.stellaforge.moonlet.ui.files.SeeAll
 import com.stellaforge.moonlet.ui.files.readableOnly
 import com.stellaforge.moonlet.ui.files.readingSupporting
 import com.stellaforge.moonlet.core.settings.ThemeMode
@@ -180,16 +179,15 @@ class ReaderSnapshotTest {
             "reader-comic-rtl-bars" to { ComicReader("원피스 01권.cbz", pages, cbz.copy(pos = 1, rtl = true), comicPrefs(), "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache() }, initialBars = true) },
             "reader-comic-vertical" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(vertical = true), null, {}, {}, {}, {}, cache = remember { cache() }) },
             "reader-comic-view" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(vertical = true), null, {}, {}, {}, {}, cache = remember { cache() }, initialSheet = true) },
-            "files-home-reading" to { FilesHome() },
+            "files-home" to { FilesHome() },
             "files-access-sheet" to { FilesHome(); AccessSheet({}, {}) },
-            "files-home-reading-all" to { FilesHome(all = true) },
             "library-home" to { Library(libraryRecords(), sources()) },
             "library-home-empty-web" to { Library(emptyList(), sources().drop(1), dropHint = true) },
             "library-dir" to { LibraryDir() },
         )
         for ((name, content) in shots) {
             File(out, "$name.phone.png").writeBytes(png(scene(360, 780, ThemeMode.LIGHT, content)))
-            if (name in setOf("reader-text-bars", "reader-comic-bars", "files-home-reading", "reader-text-view", "library-home"))
+            if (name in setOf("reader-text-bars", "reader-comic-bars", "files-home", "reader-text-view", "library-home"))
                 File(out, "$name.dark.phone.png").writeBytes(png(scene(360, 780, ThemeMode.DARK, content)))
         }
         // 마지막 장에서 한 번 더 넘기면 "마지막 장이에요 / 다음: …" 카드(열 때는 마지막 장까지만 가므로 눌러서 넘긴다)
@@ -264,24 +262,17 @@ class ReaderSnapshotTest {
         }
     }
 
-    /** '파일' 첫 화면: 맨 위 이어 읽기(최근 3개) → 맥미니 카드(홈·다운로드가 360×780 첫 화면 안) → PC 카드. */
+    /** '파일' 첫 화면: 이어 읽기 카드 없이(LEADER-1076) 첫 줄부터 이 휴대폰 → 맥미니 → PC 카드. */
     @Composable
-    private fun FilesHome(all: Boolean = false) {
+    private fun FilesHome() {
         val mini = FileTarget("server", "맥미니", "server", "macos", online = true, ready = true)
         val laptop = FileTarget("lap-1", "STELLA-LAPTOP", "desktop", "windows", online = false, ready = false, reason = "offline")
         val roots = FileRoots("/Users/stella", listOf(FileRoot("Macintosh HD", "/")), "/", "macos")
         val places = listOf(Place("홈", "/Users/stella", false), Place("다운로드", "/Users/stella/Downloads", false), Place("데스크톱", "/Users/stella/Desktop", false),
             Place("문서", "/Users/stella/Documents", false), Place("Macintosh HD", "/", true))
-        val recs = listOf(
-            txt.copy(pos = novel.length * 34 / 100, openedAt = now - 86_400_000L),
-            cbz.copy(pos = 2, total = 180, openedAt = now - 3 * 86_400_000L),
-            ReadingRecord("lap-1", "STELLA-LAPTOP", "C:\\만화\\나루토", 0, "나루토", KIND_COMIC, "\\", pos = 179, total = 180, openedAt = now - 9 * 86_400_000L),
-        )
         ScreenScaffold("파일", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
-                // 4개 이상이면 카드 아래 "전체 보기 ›"(서재로)
-                item { ReadingCard(recs, offline = { it.source == "lap-1" }, cover = { null }, onOpen = {}, now = now, footer = if (all) ({ SeeAll {} }) else null) }
-                // 이 휴대폰(다운로드·문서·내장 저장소) — 이어 읽기 3줄 + 이 휴대폰 3줄에서도 맥미니 홈·다운로드가 첫 화면 안(UX-304 2절)
+                // 이 휴대폰(다운로드·문서·내장 저장소) → 맥미니 → PC(UX-304 2절)
                 val phone = localTarget("android")!!
                 val phoneCard = TargetCard(phone, FileRoots("/storage/emulated/0", emptyList(), "/", "android"), androidPlaces("/storage/emulated/0"), null)
                 items(listOf(phoneCard, TargetCard(mini, roots, places, null), TargetCard(laptop, null, emptyList(), null))) {

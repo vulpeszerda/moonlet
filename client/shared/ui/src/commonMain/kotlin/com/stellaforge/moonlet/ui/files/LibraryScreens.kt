@@ -1,8 +1,6 @@
 package com.stellaforge.moonlet.ui.files
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.files.FileEntry
+import com.stellaforge.moonlet.core.files.FileRoots
 import com.stellaforge.moonlet.core.files.FileTarget
 import com.stellaforge.moonlet.core.files.LOCAL_TARGET
 import com.stellaforge.moonlet.core.network.ApiException
@@ -74,8 +73,6 @@ import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 
 /*
  * '서재' 메뉴(집주인 지시 LEADER-1054, 화면 UX-304 안 B — 결정 UP-303 "둘 다").
@@ -99,8 +96,8 @@ private object LibraryKind : NativeKind {
     override fun create(host: NativeHost): NativeScreen = LibraryScreen(host)
 }
 
-/** 다른 메뉴를 여는 명령(서버 open_menu와 같다). */
-internal fun openMenu(key: String) = JsonObject(mapOf("type" to JsonPrimitive("open_menu"), "key" to JsonPrimitive(key)))
+/** 서재 출처 줄이 여는 폴더(그 기기 홈)의 링크 — 늘 "읽을 것만 보기"(ro). */
+internal fun sourceParams(t: FileTarget, roots: FileRoots) = dirParams(t, roots.home, roots, reading = true)
 
 /** "읽을 것만 보기": 폴더와 뷰어로 여는 파일(txt·zip·cbz·그림)만. */
 internal fun readableOnly(entries: List<FileEntry>): List<FileEntry> = entries.filter { it.isDir || readerKind(it) != null }
@@ -111,18 +108,6 @@ internal fun readingSupporting(target: String, e: FileEntry, log: ReadingLog = R
     val progress = r?.let { if (it.done) "다 읽음" else "${it.percent}%" }
     return if (e.isDir) progress else listOfNotNull(sizeText(e.size), progress).joinToString(" · ")
 }
-
-/** '파일' 이어 읽기 카드 아래 "전체 보기 ›"(4개 이상일 때 — 서재로). */
-@Composable
-internal fun SeeAll(onClick: () -> Unit) {
-    val c = MoonletTheme.colors
-    HorizontalDivider(thickness = 0.5.dp, color = c.line)
-    Text("전체 보기 ›", style = MaterialTheme.typography.labelLarge, color = c.accent,
-        modifier = Modifier.fillMaxWidth().combinedClickableCompat(onClick).padding(horizontal = Inset.PAGE, vertical = Space.MD).testTag("reading-all"))
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-private fun Modifier.combinedClickableCompat(onClick: () -> Unit) = combinedClickable(onClick = onClick)
 
 private class LibraryScreen(private val host: NativeHost) : NativeScreen {
     var sources by mutableStateOf<List<FileTarget>?>(null)
@@ -160,7 +145,7 @@ private class LibraryScreen(private val host: NativeHost) : NativeScreen {
         host.scope.launch {
             try {
                 val roots = host.core.files.roots(t.id)
-                host.open(FILES_DIR, dirParams(t, roots.home, roots, reading = true))
+                host.open(FILES_DIR, sourceParams(t, roots))
             } catch (e: ApiException) {
                 host.apiError(e)
                 host.toast(e.message)
