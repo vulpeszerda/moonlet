@@ -129,11 +129,35 @@ data class ChatItem(
 @Serializable
 data class TfChip(val label: String, val choice: String, val recommended: Boolean = false)
 
+/**
+ * 지금 턴의 상태 줄. [tpl]·[elapsed]가 오면(DV-1706) 앱이 받은 때부터 제 시계로 초를 더해 [tpl]의 `{t}`를 채워 1초마다 다시 그린다
+ * ([ticked]). 옛 서버는 둘 다 null — [text]를 그대로(이벤트가 올 때만 바뀐다).
+ */
 @Serializable
-data class LiveStatus(val text: String = "", val tone: String = "live", val working: Boolean = false)
+data class LiveStatus(
+    val text: String = "",
+    val tone: String = "live",
+    val working: Boolean = false,
+    val tpl: String? = null,
+    val elapsed: Int? = null,
+)
 
+/** 답 끝 뒤 백그라운드 작업 줄. [tpl]·[elapsed]는 [LiveStatus]와 같다. */
 @Serializable
-data class LiveJob(val id: String, val label: String = "")
+data class LiveJob(val id: String, val label: String = "", val tpl: String? = null, val elapsed: Int? = null)
+
+/** [tpl]의 경과 자리. 서버 ccengine `ELAPSED_SLOT`과 같다. */
+const val ELAPSED_SLOT = "{t}"
+
+/** 경과 초를 서버(ccengine `_elapsed`)와 같은 꼴로: 59초 · 1분 0초 · 12분 5초. */
+fun elapsedText(sec: Long): String = if (sec >= 60) "${sec / 60}분 ${sec % 60}초" else "${sec}초"
+
+/**
+ * 받은 뒤 [plus]초가 지났을 때 보일 글. [tpl]·[elapsed]가 없거나 자리가 없으면(옛 서버) [text] 그대로.
+ */
+fun ticked(text: String, tpl: String?, elapsed: Int?, plus: Long): String =
+    if (tpl == null || elapsed == null || ELAPSED_SLOT !in tpl) text
+    else tpl.replaceFirst(ELAPSED_SLOT, elapsedText(elapsed + plus))
 
 /** 지금 도는 턴: 답 글 · 작업 목록 · 상태 · 답 끝이면 백그라운드 작업 줄. */
 @Serializable

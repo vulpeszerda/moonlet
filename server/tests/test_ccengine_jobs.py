@@ -62,6 +62,7 @@ def test_t1_answered_with_background_bash(eng, repo, monkeypatch):
     live = s["live"]
     assert live["status"] == "답 끝 · 백그라운드 작업 1개 실행 중"
     assert [(j["kind"], j["label"]) for j in live["jobs"]] == [("bash", "find / -name codex")]
+    assert isinstance(live["jobs"][0]["elapsed_s"], int) and "status_tpl" not in live  # 답 끝 줄에는 경과가 없다(DV-1706)
     assert s["session"]["status"] == "running" and s["session"]["answered"] is True and s["session"]["jobs"] == 1
     assert eng.get("/v1/health")["background"] == 1
     ans = [e for e in eng.events(sid) if e["kind"] == "answered"]

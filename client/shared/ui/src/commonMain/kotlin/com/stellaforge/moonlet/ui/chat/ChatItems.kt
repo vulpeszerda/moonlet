@@ -68,6 +68,9 @@ import com.stellaforge.moonlet.core.chat.LiveTurn
 import com.stellaforge.moonlet.core.chat.StateDot
 import com.stellaforge.moonlet.core.chat.TextRun
 import com.stellaforge.moonlet.core.chat.Todo
+import com.stellaforge.moonlet.core.chat.ticked
+import kotlin.time.TimeSource
+import kotlinx.coroutines.delay
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.CardVariant
 import com.stellaforge.moonlet.ui.components.MoonletButton
@@ -598,6 +601,25 @@ internal fun streamed(doc: List<DocBlock>, from: Int? = null, onShown: ((Int) ->
     return if (shown >= total) doc else remember(doc, shown) { doc.firstChars(shown, starts) }
 }
 
+/**
+ * 경과가 1초마다 오르는 글(DV-1706): 서버가 준 [elapsed]초에 받은 뒤 지난 초를 제 시계(단조 시계)로 더해 [tpl]을 채운다.
+ * 서버 시계와 맞출 필요가 없다. 새 데이터가 오면 그 값에서 다시 센다. [tpl]이 없으면(옛 서버) [text] 그대로.
+ */
+@Composable
+internal fun ticking(text: String, tpl: String?, elapsed: Int?): String {
+    if (tpl == null || elapsed == null) return text
+    var plus by remember(tpl, elapsed) { mutableStateOf(0L) }
+    LaunchedEffect(tpl, elapsed) {
+        val mark = TimeSource.Monotonic.markNow()
+        while (true) {
+            val ms = mark.elapsedNow().inWholeMilliseconds
+            plus = ms / 1000
+            delay(1000 - ms % 1000)
+        }
+    }
+    return ticked(text, tpl, elapsed, plus)
+}
+
 /** 지금 턴(SDUI live_now): 바탕 없는 답 글 → 작업 목록 → 움직이는 점 + 짧은 상태(또는 멈춘 상태 줄) → 답 끝이면 작업 줄 [멈추기]. */
 @Composable
 internal fun LiveRows(live: LiveTurn, session: ChatSession, open: OpenLink, copy: (String, String) -> Unit) {
@@ -605,11 +627,12 @@ internal fun LiveRows(live: LiveTurn, session: ChatSession, open: OpenLink, copy
         val doc = streamed(live.doc) { session.liveShown = it }
         if (doc.isNotEmpty()) DocView(doc, open, copy)
         if (live.todos.isNotEmpty()) TodoList(live.todos, 12.dp)
-        if (live.status.working) WorkingStatus(live.status.text)
-        else StatusIndicator(live.status.text, live.status.tone, StatusStyle.DOT_TEXT)
+        val st = live.status
+        if (st.working) WorkingStatus(ticking(st.text, st.tpl, st.elapsed))
+        else StatusIndicator(ticking(st.text, st.tpl, st.elapsed), st.tone, StatusStyle.DOT_TEXT)
         live.jobs.forEach { j ->
             Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
-                SmallLine(j.label, maxLines = 2, modifier = Modifier.weight(1f))
+                SmallLine(ticking(j.label, j.tpl, j.elapsed), maxLines = 2, modifier = Modifier.weight(1f))
                 val args = buildJsonObject { put("job", JsonPrimitive(j.id)) }
                 MoonletButton("멈추기", { session.op("stop_job", args) }, variant = ButtonVariant.TEXT,
                     loading = session.busy[session.busyKey("stop_job", args)] == true)
