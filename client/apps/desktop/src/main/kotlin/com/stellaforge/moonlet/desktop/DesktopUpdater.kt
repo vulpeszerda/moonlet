@@ -9,7 +9,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
+import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
@@ -29,21 +33,74 @@ fun desktopUpdaterOrNull(): AppInstaller? {
 }
 
 /**
- * 공통 흐름: 다운로드·검증 → 설치 스크립트 실행 → 잠시 뒤 앱 종료(스크립트가 종료를 기다렸다가 설치·재실행).
+ * 업데이트 서명 공개 키(Ed25519 32바이트, base64, issue #826). 짝인 비밀 키는 집주인 맥의 비밀 저장소에만 있고
+ * (`MOONLET_UPDATE_SIGNING_KEY`, 서버 `release_signing.py`), 게시할 때 "플랫폼·버전·해시"에 서명한다.
+ * 서버나 releases/가 뚫려도 이 키 없이는 설치될 manifest를 만들 수 없다.
+ * 바꾸면 이 값을 가진 앱은 새 키로 서명한 업데이트를 받지 못한다 — 키를 바꿀 때는 옛 키로 서명한 다리 버전을 먼저 낸다.
+ * 배포 스크립트가 게시 전에 저장소의 키와 이 값이 같은지 본다(`release_signing check`).
+ */
+internal const val UPDATE_PUBLIC_KEY = ""
+
+private const val SIGNED_PREFIX = "moonlet-update/v1"
+
+/** 서명한 글. 서버 `release_signing.signed_message`와 글자 그대로 같아야 한다. */
+internal fun signedMessage(platformKey: String, versionCode: Int, sha256: String): ByteArray =
+    "$SIGNED_PREFIX\n$platformKey\n$versionCode\n${sha256.lowercase()}".encodeToByteArray()
+
+// Ed25519 공개 키의 X.509(SubjectPublicKeyInfo) 머리 — 뒤에 32바이트 키가 붙는다(RFC 8410).
+private val ED25519_SPKI_PREFIX = byteArrayOf(0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00)
+
+/**
+ * 설치해도 되는 릴리스인지 본다. 되면 null, 아니면 사용자에게 보여 줄 실패 메시지.
+ * 서명(플랫폼·버전·해시)이 이 앱의 공개 키로 맞고, 버전이 지금보다 높아야 한다 — 서명된 옛 버전으로 되돌리는 것도 막는다.
+ */
+internal fun releaseRejection(release: AppRelease, platformKey: String, currentVersionCode: Int, publicKey: String): String? {
+    if (release.versionCode <= currentVersionCode) return "지금 버전보다 높은 업데이트가 아니에요"
+    if (release.signature.isBlank()) return "업데이트 파일에 서명이 없어 설치하지 않았어요"
+    val ok = runCatching {
+        val raw = Base64.getDecoder().decode(publicKey)
+        require(raw.size == 32)
+        val key = KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(ED25519_SPKI_PREFIX + raw))
+        Signature.getInstance("Ed25519").run {
+            initVerify(key)
+            update(signedMessage(platformKey, release.versionCode, release.sha256))
+            verify(Base64.getDecoder().decode(release.signature))
+        }
+    }.getOrDefault(false)
+    return if (ok) null else "업데이트 파일의 서명이 맞지 않아 설치하지 않았어요"
+}
+
+/**
+ * 공통 흐름: 서명 확인 → 다운로드·해시 검증 → 설치 스크립트 실행 → 잠시 뒤 앱 종료(스크립트가 종료를 기다렸다가 설치·재실행).
  * 서버 릴리스 플랫폼 키는 macOS가 "desktop"(먼저 생겨서), Windows가 "windows"다.
  */
-private abstract class ScriptedUpdater(override val currentVersionCode: Int) : AppInstaller {
+internal abstract class ScriptedUpdater(
+    override val currentVersionCode: Int,
+    private val publicKey: String = UPDATE_PUBLIC_KEY,
+) : AppInstaller {
     protected abstract val cacheDir: File
     protected abstract val extension: String
 
     /** 설치 스크립트를 띄운다. 막혀 있으면 사용자에게 보여 줄 실패 메시지를 돌려준다. */
     protected abstract fun launchInstaller(installer: File): String?
 
+    /** 설치 스크립트가 앱이 끝나길 기다린다. 화면에 '설치 중'이 잠깐 보이도록 한 박자 쉬고 종료한다. */
+    protected open fun exitForInstall() {
+        thread(isDaemon = true) {
+            Thread.sleep(800)
+            exitProcess(0)
+        }
+    }
+
     override suspend fun downloadAndInstall(
         release: AppRelease,
         download: UpdateDownload,
         onProgress: (Float) -> Unit,
     ): InstallResult = withContext(Dispatchers.IO) {
+        // 받기 전에 본다 — 서명이 틀린 파일은 디스크에도 두지 않는다(issue #826).
+        releaseRejection(release, platformKey, currentVersionCode, publicKey)?.let {
+            return@withContext InstallResult.Failed(it)
+        }
         val file = try {
             downloadVerified(release, download, onProgress)
         } catch (e: Exception) {
@@ -55,11 +112,7 @@ private abstract class ScriptedUpdater(override val currentVersionCode: Int) : A
             e.message ?: "설치를 시작하지 못했습니다"
         }
         if (failure != null) return@withContext InstallResult.Failed(failure)
-        // 화면에 '설치 중'이 잠깐 보이도록 한 박자 쉬고 종료한다.
-        thread(isDaemon = true) {
-            Thread.sleep(800)
-            exitProcess(0)
-        }
+        exitForInstall()
         InstallResult.Started
     }
 

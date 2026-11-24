@@ -385,6 +385,18 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   (로그인 토큰, SHA-256 검증) → 앱 종료를 기다리는 설치 스크립트 → Windows는 `msiexec /i … /passive` 후 `Moonlet.exe` 재실행
   (`%LOCALAPPDATA%\Moonlet\updates\install.cmd`, 로그 `msiexec.log`), macOS는 DMG의 `.app`을 `ditto`로 교체(실패 시 롤백) 후
   재실행(`~/Library/Caches/Moonlet/updates`).
+- **업데이트 서명**(issue #826): 해시는 같은 서버가 주므로 그것만으로는 서버·`releases/`가 뚫렸을 때 막지 못한다. 그래서
+  `release_cli`가 desktop·windows 게시 때 Ed25519 비밀 키로 `moonlet-update/v1\n<플랫폼>\n<versionCode>\n<sha256>`에 서명해
+  `latest.json`의 `signature`에 넣고, 앱은 `DesktopUpdater.kt`의 `UPDATE_PUBLIC_KEY`로 서명이 맞고 versionCode가 지금보다 높을 때만
+  받는다(아니면 `InstallResult.Failed`). Android는 OS가 서명 키를 확인하므로 서명하지 않는다.
+  - 비밀 키: 맥 비밀 저장소 `MOONLET_UPDATE_SIGNING_KEY`(UP-214·219). 서버 프로세스·`server.env`·`releases/`에는 없다.
+    처음 한 번 `uv run python -m moonlet_server.release_signing keygen`(공개 키만 찍힘, 이미 있으면 거절) → 찍힌 값을 `UPDATE_PUBLIC_KEY`에.
+  - `release-desktop.sh`는 빌드 전에 `release_signing check <DesktopUpdater.kt>`로 저장소 키가 앱 공개 키와 짝인지 보고, 아니면 멈춘다.
+  - 전환: 옛 앱은 `signature`를 모르는 칸으로 무시하고 해시만 봐서 그대로 새 앱으로 업데이트된다. 서명을 넣는 앱이 나가는 첫 배포부터
+    모든 데스크톱 게시가 서명되므로 "서명 없는 게시본 + 새 앱" 기간은 없다. 공개 키 없이(빈 값) 나간 앱은 모든 업데이트를 거절하니,
+    키를 만들고 공개 키를 넣기 전에는 데스크톱을 배포하지 않는다(`check`가 막는다).
+  - **키를 잃거나 바꾸면** 깔린 앱은 자동 업데이트를 못 받는다(다시 받기: `/download/windows`·`/download/desktop`). 바꿀 때는
+    새 공개 키를 넣은 앱을 옛 키로 서명해 먼저 내고, 그다음부터 새 키로 서명한다.
 - 앱의 API 주소·versionCode는 JVM 옵션으로 박힌다(`moonlet.apiBaseUrl.desktop`, `-Dmoonlet.versionCode`). Desktop OAuth 값은
   로컬은 `client/local.properties`, Actions는 저장소 시크릿 `MOONLET_DESKTOP_CLIENT_ID/SECRET`. 이 맥은 Homebrew JDK뿐이라
   `compose.desktop.packaging.checkJdkVendor=false`.

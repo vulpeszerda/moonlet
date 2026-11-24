@@ -24,6 +24,8 @@ class ReleaseOut(BaseModel):
     mandatory: bool
     published_at: str
     download_path: str
+    # 데스크톱만: 오프라인 키로 만든 서명(issue #826). 앱이 자기 공개 키로 확인한다 — 서버는 만들 수도 고칠 수도 없다.
+    signature: str = ""
 
 
 def _store(request: Request) -> ReleaseStore:
@@ -40,6 +42,7 @@ def _out(release: Release) -> ReleaseOut:
         mandatory=release.mandatory,
         published_at=release.published_at,
         download_path=f"/api/app/{release.platform}/download/{release.version_code}",
+        signature=release.signature,
     )
 
 

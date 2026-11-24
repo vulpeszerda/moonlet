@@ -13,6 +13,7 @@
 import hashlib
 import json
 import shutil
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,6 +39,8 @@ class Release:
     notes: str
     mandatory: bool
     published_at: str
+    # 데스크톱(desktop·windows)만: "플랫폼·버전·해시"에 대한 Ed25519 서명(base64, release_signing). 옛 게시본은 "".
+    signature: str = ""
 
     @property
     def filename(self) -> str:
@@ -137,7 +140,9 @@ class ReleaseStore:
         version_name: str,
         notes: str = "",
         mandatory: bool = False,
+        signer: Callable[[str, int, str], str] | None = None,
     ) -> Release:
+        """signer(platform, version_code, sha256) → 서명. 주면 latest.json·history.jsonl에 함께 남긴다."""
         current = self.latest(platform)
         if current and version_code <= current.version_code:
             raise ValueError(f"versionCode {version_code}는 현재 최신({current.version_code})보다 커야 합니다")
@@ -145,15 +150,17 @@ class ReleaseStore:
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / f"{version_code}{PLATFORMS[platform][0]}"
         shutil.copyfile(artifact, target)
+        sha256 = hashlib.sha256(target.read_bytes()).hexdigest()
         release = Release(
             platform=platform,
             version_code=version_code,
             version_name=version_name,
-            sha256=hashlib.sha256(target.read_bytes()).hexdigest(),
+            sha256=sha256,
             size=target.stat().st_size,
             notes=notes,
             mandatory=mandatory,
             published_at=datetime.now(UTC).isoformat(timespec="seconds"),
+            signature=signer(platform, version_code, sha256) if signer else "",
         )
         # 원자적으로 교체해 읽는 쪽이 반쯤 쓰인 파일을 보지 않게 한다.
         tmp = target_dir / "latest.json.tmp"

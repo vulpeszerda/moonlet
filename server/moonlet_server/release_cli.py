@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx
 from sqlalchemy import select
 
+from . import release_signing, secret_store
 from .config import get_settings
 from .db import Database
 from .models import User
@@ -65,6 +66,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     settings = get_settings()
+    signer = None
+    if args.platform in release_signing.SIGNED_PLATFORMS:
+        # 키를 먼저 꺼낸다 — 없으면 파일을 올리기 전에 멈춘다(서명 없는 게시본은 새 데스크톱 앱이 설치하지 않는다, issue #826).
+        try:
+            key = release_signing.load_key()
+        except (release_signing.SigningError, secret_store.SecretError) as e:
+            print(f"✘ {e}", file=sys.stderr)
+            return 1
+        signer = lambda platform, code, sha256: release_signing.sign(key, platform, code, sha256)  # noqa: E731
     release = ReleaseStore(settings.releases_dir).publish(
         args.platform,
         args.artifact,
@@ -72,8 +82,10 @@ def main(argv: list[str] | None = None) -> int:
         version_name=args.version_name,
         notes=args.notes,
         mandatory=args.mandatory,
+        signer=signer,
     )
-    print(f"게시 완료: {release.platform} {release.version_name} ({release.version_code}) sha256={release.sha256[:12]}…")
+    signed = " 서명함" if release.signature else ""
+    print(f"게시 완료: {release.platform} {release.version_name} ({release.version_code}) sha256={release.sha256[:12]}…{signed}")
     if args.repo:
         record_changes(ReleaseStore(settings.releases_dir), args.repo, release)
 

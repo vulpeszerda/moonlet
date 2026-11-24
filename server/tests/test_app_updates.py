@@ -1,4 +1,5 @@
 import hashlib
+import json
 from datetime import datetime
 
 import pytest
@@ -42,6 +43,19 @@ def fake_apk(tmp_path, content: bytes):
     path = tmp_path / "app.apk"
     path.write_bytes(content)
     return path
+
+
+def test_latest_carries_signature_and_old_manifest_reads_empty(env):
+    # 데스크톱 서명(issue #826): 게시 때 붙인 서명을 그대로 내려 준다. 서명 칸이 없는 옛 latest.json도 읽힌다.
+    client, store, tmp = env
+    headers = login(client, OWNER)
+    store.publish("windows", fake_apk(tmp, b"w"), version_code=2, version_name="1.0.1", signer=lambda p, c, h: f"sig:{p}:{c}")
+    assert client.get("/api/app/windows/latest", headers=headers).json()["signature"] == "sig:windows:2"
+    manifest = store.root / "windows" / "latest.json"
+    old = json.loads(manifest.read_text())
+    del old["signature"]
+    manifest.write_text(json.dumps(old))
+    assert client.get("/api/app/windows/latest", headers=headers).json()["signature"] == ""
 
 
 def test_no_release_yet(env):
