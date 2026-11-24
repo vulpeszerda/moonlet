@@ -164,6 +164,22 @@ def test_server_values_warn_before_change_or_delete(client):
     assert edit.count("가족이 로그아웃") >= 3  # 경고 카드 · 저장 확인 · 지우기 확인
 
 
+def test_short_jwt_secret_is_refused_but_change_still_works(client):
+    """issue #818: 짧은 서명 키로는 서버가 다음 재시작 때 안 뜨므로 저장 전에 막는다. 긴 값으로 바꾸기·설명만 바꾸기는 그대로."""
+    owner = login(client, OWNER)
+    good = "vault-signing-key-0123456789abcdef"
+    store.put("MOONLET_JWT_SECRET", good, "로그인 서명 키", "mac-cli")
+    r = act(client, owner, "save", form={"value": "too-short-key"}, args={"n": "MOONLET_JWT_SECRET"})
+    assert "32바이트" in r.text and store.get("MOONLET_JWT_SECRET") == good
+    rotated = "rotated-signing-key-0123456789abcdef0123"
+    assert act(client, owner, "save", form={"value": rotated}, args={"n": "MOONLET_JWT_SECRET"}).status_code == 200
+    assert store.get("MOONLET_JWT_SECRET") == rotated
+    assert act(client, owner, "save", form={"value": "", "description": "새 설명"}, args={"n": "MOONLET_JWT_SECRET"}).status_code == 200
+    assert store.get("MOONLET_JWT_SECRET") == rotated
+    # 다른 이름의 짧은 값은 그대로 저장된다
+    assert act(client, owner, "save", form={"name": "OTHER_TOKEN", "value": "abc"}).status_code == 200
+
+
 def test_family_has_no_menu_and_no_api(client):
     owner = login(client, OWNER)
     assert "admin.secrets" in {m["key"] for m in client.get("/api/me", headers=owner).json()["menus"]}
