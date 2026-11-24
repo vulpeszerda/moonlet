@@ -135,6 +135,8 @@ import com.stellaforge.moonlet.ui.chat.ComposerLayout
 import com.stellaforge.moonlet.ui.chat.chatRoute
 import com.stellaforge.moonlet.ui.claude.UsageScreens
 import com.stellaforge.moonlet.ui.files.FILES_MENU
+import com.stellaforge.moonlet.ui.files.LIBRARY_MENU
+import com.stellaforge.moonlet.ui.files.LibraryScreens
 import com.stellaforge.moonlet.ui.files.FilesScreens
 import com.stellaforge.moonlet.ui.news.NewsScreens
 import kotlinx.coroutines.CoroutineScope
@@ -882,6 +884,7 @@ internal fun menuStack(
 internal val MENU_SCREENS: Map<String, NativeScreens> =
     mapOf(Menu.GRIFFIN to ChatScreens, TF_MENU to ChatScreens, Menu.ADMIN_USAGE to UsageScreens, // AI 사용량 안 Claude 로그인(UP-262)
         FILES_MENU to FilesScreens, // 파일 탐색기 — 메뉴 전체가 앱 화면(AR-51, UX-262 안 B)
+        LIBRARY_MENU to LibraryScreens, // 서재 — 텍스트·만화 뷰어 입구(LEADER-1054, UX-304 안 B). 폴더·미리보기는 '파일' 화면을 그대로
         NEWS_MENU to NewsScreens, // 브리핑 기사 상세(웹뷰 + 노바 시트, LEADER-987 ② · UX-273) — 피드는 SDUI
         CALC_MENU to ChatScreens) // 계산기 [노바] → 노바 새 대화·대화(LEADER-1051) — 계산기 화면(calc·calc/form·calc/result)은 SDUI
 

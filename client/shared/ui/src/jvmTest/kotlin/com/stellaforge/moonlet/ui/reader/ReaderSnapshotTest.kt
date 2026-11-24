@@ -23,9 +23,20 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.russhwolf.settings.PropertiesSettings
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.stellaforge.moonlet.core.files.FileEntry
 import com.stellaforge.moonlet.core.files.FileRoot
 import com.stellaforge.moonlet.core.files.FileRoots
 import com.stellaforge.moonlet.core.files.FileTarget
+import com.stellaforge.moonlet.core.files.LOCAL_TARGET
+import com.stellaforge.moonlet.ui.files.DirState
+import com.stellaforge.moonlet.ui.files.DropOverlay
+import com.stellaforge.moonlet.ui.files.FileViewPrefs
+import com.stellaforge.moonlet.ui.files.FolderBody
+import com.stellaforge.moonlet.ui.files.LibraryBody
+import com.stellaforge.moonlet.ui.files.SeeAll
+import com.stellaforge.moonlet.ui.files.readableOnly
+import com.stellaforge.moonlet.ui.files.readingSupporting
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
@@ -126,6 +137,25 @@ class ReaderSnapshotTest {
         }
     }
 
+    @Test
+    fun librarySourceRowOpensThatSource() {
+        var opened: FileTarget? = null
+        val scene = scene(360, 780) {
+            ScreenScaffold("서재", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
+                LibraryBody(emptyList(), sources(), dropHint = false, onOpen = {}, onLong = {}, onSource = { if (opened == null) opened = it }, now = now)
+            }
+        }
+        try {
+            frames(scene)
+            // 위에서부터 눌러 내려가 처음 맞는 줄 = 첫 출처(이 휴대폰)
+            var y = 0f
+            while (opened == null && y < 780f) { tap(scene, Offset(180f, y)); y += 8f }
+            assertEquals(LOCAL_TARGET, opened?.id)
+        } finally {
+            scene.close()
+        }
+    }
+
     // ---- 스냅샷 ----
 
     @Test
@@ -152,10 +182,14 @@ class ReaderSnapshotTest {
             "reader-comic-view" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(vertical = true), null, {}, {}, {}, {}, cache = remember { cache() }, initialSheet = true) },
             "files-home-reading" to { FilesHome() },
             "files-access-sheet" to { FilesHome(); AccessSheet({}, {}) },
+            "files-home-reading-all" to { FilesHome(all = true) },
+            "library-home" to { Library(libraryRecords(), sources()) },
+            "library-home-empty-web" to { Library(emptyList(), sources().drop(1), dropHint = true) },
+            "library-dir" to { LibraryDir() },
         )
         for ((name, content) in shots) {
             File(out, "$name.phone.png").writeBytes(png(scene(360, 780, ThemeMode.LIGHT, content)))
-            if (name in setOf("reader-text-bars", "reader-comic-bars", "files-home-reading", "reader-text-view"))
+            if (name in setOf("reader-text-bars", "reader-comic-bars", "files-home-reading", "reader-text-view", "library-home"))
                 File(out, "$name.dark.phone.png").writeBytes(png(scene(360, 780, ThemeMode.DARK, content)))
         }
         // 마지막 장에서 한 번 더 넘기면 "마지막 장이에요 / 다음: …" 카드(열 때는 마지막 장까지만 가므로 눌러서 넘긴다)
@@ -171,11 +205,68 @@ class ReaderSnapshotTest {
         // 넓은 창: 뷰어가 창 전체를 덮고 본문 폭은 720dp까지 가운데
         File(out, "reader-text-wide.desktop.png").writeBytes(png(scene(1100, 720, ThemeMode.LIGHT, text("paper", bars = true))))
         File(out, "reader-comic-wide.desktop.png").writeBytes(png(scene(1100, 720, ThemeMode.LIGHT, shots.getValue("reader-comic-bars"))))
+        // 데스크톱 서재 홈에 파일을 끌고 올라왔을 때: 점선 테두리 + "놓으면 열어요"(UX-304 6절)
+        val desktopSources = sources().let { s -> listOf(localTarget("macos")!!) + s.drop(1) }
+        File(out, "library-drop.desktop.png").writeBytes(png(scene(1100, 720, ThemeMode.LIGHT) {
+            Box(Modifier.fillMaxSize()) { Library(libraryRecords(), desktopSources); DropOverlay() }
+        }))
+        File(out, "library-drop.dark.desktop.png").writeBytes(png(scene(1100, 720, ThemeMode.DARK) {
+            Box(Modifier.fillMaxSize()) { Library(libraryRecords(), desktopSources); DropOverlay() }
+        }))
+    }
+
+    private fun sources() = listOf(
+        localTarget("android")!!,
+        FileTarget("server", "맥미니", "server", "macos", online = true, ready = true),
+        FileTarget("pc-1", "STELLA-PC", "desktop", "windows", online = true, ready = true),
+        FileTarget("lap-1", "STELLA-LAPTOP", "desktop", "windows", online = false, ready = false, reason = "offline"),
+    )
+
+    /** 서재 이어 읽기 = 전부, 최근 순, "다 읽음"도. */
+    private fun libraryRecords() = listOf(
+        txt.copy(pos = novel.length * 34 / 100, openedAt = now - 86_400_000L),
+        cbz.copy(source = LOCAL_TARGET, sourceName = "이 휴대폰", pos = 11, total = 180, openedAt = now - 2 * 86_400_000L),
+        ReadingRecord("pc-1", "STELLA-PC", "C:\\사진\\여행 2025", 0, "여행 2025", KIND_COMIC, "\\", pos = 39, total = 96, openedAt = now - 4 * 86_400_000L),
+        txt.copy(path = "/Users/stella/책/해리포터 3.txt", name = "해리포터 3.txt", finished = true, openedAt = now - 12 * 86_400_000L),
+        ReadingRecord("lap-1", "STELLA-LAPTOP", "C:\\만화\\나루토 01.cbz", 30_000_000, "나루토 01.cbz", KIND_COMIC, "\\", pos = 3, total = 200, openedAt = now - 20 * 86_400_000L),
+    )
+
+    @Composable
+    private fun Library(records: List<ReadingRecord>, sources: List<FileTarget>, dropHint: Boolean = false) {
+        ScreenScaffold("서재", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
+            LibraryBody(records, sources, dropHint, onOpen = {}, onLong = {}, onSource = {}, cover = { null }, now = now)
+        }
+    }
+
+    /** 서재에서 연 맥미니 폴더 — 읽을 것만(pdf·mp4 안 보임), [+] 없음, 줄 아래 크기·진행. */
+    @Composable
+    private fun LibraryDir() {
+        val log = remember {
+            ReadingLog(PropertiesSettings(Properties())) { now }.also {
+                it.touch(ReadingRecord("server", "맥미니", "/Users/stella/만화/원피스 01권.cbz", 48_000_000, "원피스 01권.cbz", KIND_COMIC, pos = 179, total = 180))
+                it.touch(ReadingRecord("server", "맥미니", "/Users/stella/만화/삼국지 1권.txt", 2_100_000, "삼국지 1권.txt", KIND_TEXT, pos = 34, total = 100))
+            }
+        }
+        val all = listOf(
+            FileEntry("원피스", "/Users/stella/만화/원피스", "dir"),
+            FileEntry("원피스 01권.cbz", "/Users/stella/만화/원피스 01권.cbz", "file", 48_000_000),
+            FileEntry("원피스 02권.cbz", "/Users/stella/만화/원피스 02권.cbz", "file", 51_000_000),
+            FileEntry("원피스 03권.zip", "/Users/stella/만화/원피스 03권.zip", "file", 47_000_000),
+            FileEntry("삼국지 1권.txt", "/Users/stella/만화/삼국지 1권.txt", "file", 2_100_000),
+            FileEntry("견적서.pdf", "/Users/stella/만화/견적서.pdf", "file", 300_000),
+            FileEntry("영상.mp4", "/Users/stella/만화/영상.mp4", "file", 90_000_000),
+        )
+        val s = remember { DirState("server", "맥미니", "/Users/stella/만화", "/", "/").also { it.entries = all } }
+        val p = remember { FileViewPrefs(PropertiesSettings(Properties())) }
+        ScreenScaffold("만화", loading = false, error = null) {
+            FolderBody(s, rememberLazyListState(), p.arrange(readableOnly(all), ""), false, p, { _, _, _ -> }, {}, {}, null, {}, null, null, null, {}, null,
+                supporting = { readingSupporting("server", it, log) })
+        }
     }
 
     /** '파일' 첫 화면: 맨 위 이어 읽기(최근 3개) → 맥미니 카드(홈·다운로드가 360×780 첫 화면 안) → PC 카드. */
     @Composable
-    private fun FilesHome() {
+    private fun FilesHome(all: Boolean = false) {
         val mini = FileTarget("server", "맥미니", "server", "macos", online = true, ready = true)
         val laptop = FileTarget("lap-1", "STELLA-LAPTOP", "desktop", "windows", online = false, ready = false, reason = "offline")
         val roots = FileRoots("/Users/stella", listOf(FileRoot("Macintosh HD", "/")), "/", "macos")
@@ -188,7 +279,8 @@ class ReaderSnapshotTest {
         )
         ScreenScaffold("파일", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
-                item { ReadingCard(recs, offline = { it.source == "lap-1" }, cover = { null }, onOpen = {}, now = now) }
+                // 4개 이상이면 카드 아래 "전체 보기 ›"(서재로)
+                item { ReadingCard(recs, offline = { it.source == "lap-1" }, cover = { null }, onOpen = {}, now = now, footer = if (all) ({ SeeAll {} }) else null) }
                 // 이 휴대폰(다운로드·문서·내장 저장소) — 이어 읽기 3줄 + 이 휴대폰 3줄에서도 맥미니 홈·다운로드가 첫 화면 안(UX-304 2절)
                 val phone = localTarget("android")!!
                 val phoneCard = TargetCard(phone, FileRoots("/storage/emulated/0", emptyList(), "/", "android"), androidPlaces("/storage/emulated/0"), null)
