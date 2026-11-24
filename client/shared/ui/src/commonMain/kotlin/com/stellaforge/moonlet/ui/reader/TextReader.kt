@@ -1,0 +1,394 @@
+package com.stellaforge.moonlet.ui.reader
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.stellaforge.moonlet.ui.chat.ChatFind
+import com.stellaforge.moonlet.ui.chat.FindBar
+import com.stellaforge.moonlet.ui.chat.findWord
+import com.stellaforge.moonlet.ui.chat.markWord
+import com.stellaforge.moonlet.ui.components.ButtonVariant
+import com.stellaforge.moonlet.ui.components.ListRow
+import com.stellaforge.moonlet.ui.components.MoonletButton
+import com.stellaforge.moonlet.ui.components.Segmented
+import com.stellaforge.moonlet.ui.files.stampText
+import com.stellaforge.moonlet.ui.sdui.BottomSheet
+import com.stellaforge.moonlet.ui.sdui.SheetFrame
+import com.stellaforge.moonlet.ui.theme.Inset
+import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.ReaderColors
+import com.stellaforge.moonlet.ui.theme.Space
+import com.stellaforge.moonlet.ui.theme.contrastRatio
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/*
+ * 텍스트 뷰어(UX-304 4절). 본문이 화면 전체, 위 고정 영역 없음, 맨 아래 한 줄(24dp)에 파일 이름 · "34% · 14:03".
+ * 쪽 넘김: 왼쪽 1/3·오른쪽으로 밀기 = 이전, 오른쪽 1/3·왼쪽으로 밀기 = 다음, 가운데 = 막대. 스크롤: 위아래로 밀기, 가운데 누르기 = 막대.
+ * 막대 = 위 앱 바(← · 이름 · 🔍 · 🔖 · ⋮) + 아래(회차 · % · 쪽 / 진행 막대 · [Aa 보기 설정]).
+ */
+
+/** 시험·첫 그림용으로 처음 띄울 시트. */
+internal enum class TextSheet { VIEW, MORE, ENCODING }
+
+@Composable
+internal fun TextReader(
+    name: String,
+    text: String,
+    encoding: String,
+    autoEncoding: String,
+    record: ReadingRecord,
+    prefs: TextPrefs,
+    onRecord: (ReadingRecord) -> Unit,
+    onEncoding: (String?) -> Unit,
+    onInfo: () -> Unit,
+    onClose: () -> Unit,
+    initialBars: Boolean = false,
+    initialSheet: TextSheet? = null,
+    now: () -> Long = ::epochMillis,
+) {
+    val c = MoonletTheme.colors
+    val type = MaterialTheme.typography
+    val (fg, bg) = prefs.colors
+    var bars by remember { mutableStateOf(initialBars || initialSheet != null) }
+    var sheet by remember { mutableStateOf(initialSheet) }
+    var pos by remember(text) { mutableStateOf(record.pos.coerceIn(0, text.length)) }
+    val trail = remember(text) { ArrayList<Int>() }
+    var rec by remember(record.key) { mutableStateOf(record) }
+    var shownPct by remember { mutableStateOf(0) }
+    val find = remember { ChatFind() }
+    val word = findWord(find.query)
+    val hits = remember(text, word) { findOffsets(text, word).map { it.toString() } }
+    val heads = remember(text) { chapterHeads(text) }
+    val measurer = rememberTextMeasurer(cacheSize = 8)
+    val density = LocalDensity.current
+    val style = TextStyle(color = fg, fontSize = prefs.size.sp, lineHeight = (prefs.size * prefs.line).sp, fontFamily = prefs.family)
+    val scope = rememberCoroutineScope()
+
+    fun save(change: (ReadingRecord) -> ReadingRecord) {
+        rec = change(rec)
+        onRecord(rec)
+    }
+
+    Box(Modifier.fillMaxSize().background(bg).testTag("text-reader")) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = STATUS_HEIGHT)) {
+            val wPx = with(density) { (minOf(maxWidth, BODY_MAX) - Space.XL * 2).roundToPx() }
+            val hPx = with(density) { (maxHeight - Space.LG * 2).roundToPx() }
+            val pager = remember(text, wPx, hPx, style) { TextPager(text, measurer, style, wPx, hPx) }
+            // 글씨·창 크기가 바뀌면 같은 글자가 든 쪽으로 맞춘다
+            LaunchedEffect(pager) { trail.clear(); if (!prefs.scroll) pos = pager.pageContaining(pos) }
+            val end = remember(pager, pos) { if (prefs.scroll) pos else pager.pageEnd(pos) }
+            // 찾은 자리를 고르면 그 쪽으로
+            LaunchedEffect(find.at) { find.at?.toIntOrNull()?.let { trail.clear(); pos = if (prefs.scroll) it else pager.pageContaining(it) } }
+            LaunchedEffect(word) { if (word.isNotEmpty()) find.at = hits.firstOrNull { it.toInt() >= pos } ?: hits.firstOrNull() }
+            // 읽는 자리를 기록(손을 멈추고 0.4초 뒤에)
+            LaunchedEffect(pos, end) {
+                delay(400)
+                val last = !prefs.scroll && end >= text.length
+                save { it.copy(pos = pos, total = text.length, finished = it.finished || last) }
+            }
+            val ui = TextUi(pos, end, text.length, heads, now)
+            androidx.compose.runtime.SideEffect { shownPct = ui.pct }
+            if (prefs.scroll) ScrollBody(text, style, pos, onPos = { pos = it }, onBars = { bars = !bars }, word = word)
+            // 넘겨 온 쪽 처음을 기억해 두고 뒤로 가면 그 자리로(되짚어 재면 줄바꿈이 몇 글자 어긋날 수 있다)
+            else PageBody(text.substring(pos, end).trimEnd('\n'), style, word,
+                onPrev = { if (pos > 0) pos = trail.removeLastOrNull()?.takeIf { it < pos } ?: pager.pageStartBefore(pos) },
+                onNext = { if (end < text.length) { trail += pos; pos = end } },
+                onBars = { bars = !bars })
+            if (bars) Bars(name, ui, rec, prefs, find, hits, onClose = onClose, onSearch = { find.open = true; find.focusAsks++ },
+                onBookmark = {
+                    val inPage = rec.bookmarks.filter { it in pos until maxOf(end, pos + 1) }
+                    save { r -> r.copy(bookmarks = if (inPage.isNotEmpty()) r.bookmarks - inPage.toSet() else (r.bookmarks + pos).sorted()) }
+                },
+                onMore = { sheet = TextSheet.MORE }, onView = { sheet = TextSheet.VIEW },
+                onSeek = { f -> trail.clear(); pos = (f * text.length).toInt().let { if (prefs.scroll) pager.paragraphStart(it) else pager.pageContaining(it) } })
+            if (find.open) FindBar(find, hits, Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + Space.SM).padding(horizontal = Space.MD)
+                .widthIn(max = BODY_MAX), placeholder = "이 글에서 찾기")
+        }
+        // 맨 아래 한 줄: 파일 이름 · "34% · 14:03"
+        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(STATUS_HEIGHT).padding(horizontal = Inset.PAGE).testTag("text-status"),
+            verticalAlignment = Alignment.CenterVertically) {
+            val muted = if (contrastRatio(fg, bg) > 7) fg.copy(alpha = 0.72f) else fg
+            Text(name, style = type.labelSmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("${shownPct}% · ${stampText(now()).substringAfter(' ').trim()}", style = type.labelSmall, color = muted)
+        }
+    }
+
+    when (sheet) {
+        TextSheet.VIEW -> ViewSheet(prefs) { sheet = null }
+        TextSheet.MORE -> MoreSheet(rec, text, heads, encoding, autoEncoding,
+            onJump = { b -> trail.clear(); pos = b; sheet = null; bars = false },
+            onEncoding = { sheet = TextSheet.ENCODING }, onInfo = { sheet = null; onInfo() }) { sheet = null }
+        TextSheet.ENCODING -> EncodingSheet(encoding, autoEncoding, rec.enc == null, onPick = { e ->
+            sheet = null
+            save { it.copy(enc = e) }
+            onEncoding(e)
+            scope.launch { pos = 0 }
+        }) { sheet = null }
+        null -> {}
+    }
+}
+
+/** 막대 아래쪽 글: "제1회 · 34%" + "1,204 / 3,540". 쪽 수는 이 쪽 글자 수로 어림한다(글 전체를 재지 않는다). */
+private class TextUi(val pos: Int, val end: Int, val length: Int, val heads: List<Pair<Int, String>>, val now: () -> Long) {
+    val pct: Int get() = if (length == 0) 100 else (end.coerceAtLeast(pos) * 100L / length).toInt()
+    val perPage: Int get() = (end - pos).coerceAtLeast(1)
+    val page: Int get() = pos / perPage + 1
+    val pages: Int get() = maxOf(page, (length + perPage - 1) / perPage)
+    val head: String get() = listOfNotNull(chapterAt(heads, pos), "$pct%").joinToString(" · ")
+}
+
+@Composable
+private fun PageBody(page: String, style: TextStyle, word: String, onPrev: () -> Unit, onNext: () -> Unit, onBars: () -> Unit) {
+    var drag by remember { mutableStateOf(0f) }
+    val swipe = with(LocalDensity.current) { 48.dp.toPx() }
+    Box(
+        Modifier.fillMaxSize()
+            .pointerInputTaps(onPrev, onNext, onBars)
+            .pointerInputSwipe({ drag = 0f }, { drag += it }) { if (drag > swipe) onPrev() else if (drag < -swipe) onNext() }
+            .testTag("text-page"),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Box(Modifier.widthIn(max = BODY_MAX).fillMaxSize().padding(horizontal = Space.XL, vertical = Space.LG).clipToBounds()) {
+            Text(page.marked(word), style = style)
+        }
+    }
+}
+
+@Composable
+private fun ScrollBody(text: String, style: TextStyle, pos: Int, onPos: (Int) -> Unit, onBars: () -> Unit, word: String) {
+    val lines = remember(text) { text.split('\n') }
+    val starts = remember(text) { IntArray(lines.size).also { var at = 0; lines.forEachIndexed { i, l -> it[i] = at; at += l.length + 1 } } }
+    // 자리 p가 든 줄(시작 ≤ p인 마지막 줄). IntArray.binarySearch는 공용(common) 표준 라이브러리에 없다(wasm 컴파일).
+    fun indexOf(p: Int): Int {
+        var lo = 0; var hi = starts.size - 1; var ans = 0
+        while (lo <= hi) { val mid = (lo + hi) ushr 1; if (starts[mid] <= p) { ans = mid; lo = mid + 1 } else hi = mid - 1 }
+        return ans.coerceIn(0, (lines.size - 1).coerceAtLeast(0))
+    }
+    val list = rememberLazyListState(indexOf(pos))
+    // 바깥(찾기·진행 막대)에서 자리를 옮기면 그 줄로
+    LaunchedEffect(pos) { val i = indexOf(pos); if (i != list.firstVisibleItemIndex) list.scrollToItem(i) }
+    LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex }.collect { if (starts.isNotEmpty()) onPos(starts[it]) } }
+    Box(Modifier.fillMaxSize().pointerInputTaps(null, null, onBars), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(Modifier.widthIn(max = BODY_MAX).fillMaxSize().testTag("text-scroll"), state = list,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = Space.XL, vertical = Space.LG)) {
+            itemsIndexed(lines) { _, line -> Text(line.marked(word), style = style) }
+        }
+    }
+}
+
+@Composable
+private fun String.marked(word: String): AnnotatedString =
+    if (word.isEmpty()) AnnotatedString(this) else remember(this, word) { markWord(AnnotatedString(this), word, SpanStyle(background = ReaderColors.FIND)) }
+
+@Composable
+private fun Bars(
+    name: String, ui: TextUi, rec: ReadingRecord, prefs: TextPrefs, find: ChatFind, hits: List<String>,
+    onClose: () -> Unit, onSearch: () -> Unit, onBookmark: () -> Unit, onMore: () -> Unit, onView: () -> Unit, onSeek: (Float) -> Unit,
+) {
+    val c = MoonletTheme.colors
+    val type = MaterialTheme.typography
+    val marked = rec.bookmarks.any { it in ui.pos until maxOf(ui.end, ui.pos + 1) }
+    Box(Modifier.fillMaxSize()) {
+        // 위: 앱 바 하나
+        Row(Modifier.fillMaxWidth().height(BAR_HEIGHT).background(c.bg).padding(horizontal = Space.XS).testTag("text-topbar"),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose, modifier = Modifier.testTag("reader-back")) { Icon(MoonletIcons.Back, contentDescription = "닫기", tint = c.text) }
+            Text(name, style = type.titleMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            IconButton(onClick = onSearch, modifier = Modifier.testTag("reader-find")) { Icon(MoonletIcons.Search, contentDescription = "찾기", tint = c.text) }
+            IconButton(onClick = onBookmark, modifier = Modifier.testTag("reader-bookmark")) {
+                Icon(if (marked) MoonletIcons.Bookmark else MoonletIcons.BookmarkBorder, contentDescription = if (marked) "책갈피 빼기" else "책갈피",
+                    tint = if (marked) c.accent else c.text)
+            }
+            IconButton(onClick = onMore, modifier = Modifier.testTag("reader-more")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기", tint = c.text) }
+        }
+        // 아래: 회차·% · 쪽 / 진행 막대 / [Aa 보기 설정]
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(c.bg).padding(horizontal = Inset.PAGE, vertical = Space.SM)
+            .testTag("text-bottombar")) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(ui.head, style = type.labelMedium, color = c.text, modifier = Modifier.weight(1f), maxLines = 1)
+                Text("${grouped(ui.page)} / ${grouped(ui.pages)}", style = type.labelMedium, color = c.textMuted)
+            }
+            var drag by remember { mutableStateOf<Float?>(null) }
+            Slider(drag ?: (if (ui.length == 0) 0f else ui.pos.toFloat() / ui.length), { drag = it },
+                onValueChangeFinished = { drag?.let(onSeek); drag = null }, modifier = Modifier.fillMaxWidth().testTag("text-seek"),
+                colors = SliderDefaults.colors(thumbColor = c.accent, activeTrackColor = c.accent, inactiveTrackColor = c.track))
+            MoonletButton("Aa 보기 설정", onView, Modifier.fillMaxWidth().height(44.dp).testTag("text-view"), variant = ButtonVariant.TONAL)
+        }
+    }
+}
+
+@Composable
+private fun ViewSheet(prefs: TextPrefs, close: () -> Unit) {
+    val c = MoonletTheme.colors
+    val type = MaterialTheme.typography
+    BottomSheet(close) {
+        SheetFrame("보기 설정", close) {
+            // 스크롤은 BottomSheet가 한다(안에서 또 스크롤하면 높이가 무한이라 죽는다)
+            Column(Modifier.padding(bottom = Space.LG).testTag("text-view-sheet"),
+                verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+                Label("넘기기")
+                Segmented(listOf("page" to "쪽 넘김", "scroll" to "스크롤"), if (prefs.scroll) "scroll" else "page", { prefs.scroll(it == "scroll") },
+                    Modifier.fillMaxWidth().testTag("view-flow"))
+                Label("글꼴")
+                Segmented(listOf(TextPrefs.FONT_DEFAULT to "기본", TextPrefs.FONT_SERIF to "명조", TextPrefs.FONT_MONO to "고정폭"), prefs.font,
+                    prefs::font, Modifier.fillMaxWidth().testTag("view-font"))
+                Label("글자 크기")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.MD)) {
+                    MoonletButton("가−", { prefs.size(prefs.size - 2) }, Modifier.testTag("size-down"), variant = ButtonVariant.OUTLINED)
+                    Text("${prefs.size}", style = type.titleMedium, color = c.text, modifier = Modifier.testTag("size-value"))
+                    MoonletButton("가+", { prefs.size(prefs.size + 2) }, Modifier.testTag("size-up"), variant = ButtonVariant.OUTLINED)
+                }
+                Label("줄 간격")
+                Segmented(TextPrefs.LINES.map { (v, l) -> v.toString() to "$l $v" }, prefs.line.toString(), { prefs.line(it.toFloat()) },
+                    Modifier.fillMaxWidth().testTag("view-line"))
+                Label("색")
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                    (ReaderColors.THEMES.map { Triple(it.key, it.label, it.text to it.bg) } + Triple("custom", "직접", prefs.colors)).forEach { (key, label, pair) ->
+                        val on = prefs.theme == key
+                        Column(Modifier.weight(1f).clickable { prefs.theme(key) }.testTag("theme-$key"), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.size(40.dp).background(pair.second, CircleShape).border(if (on) 2.dp else 1.dp, if (on) c.accent else c.line, CircleShape),
+                                contentAlignment = Alignment.Center) { Text("가", color = pair.first, style = type.labelLarge) }
+                            Text(label, style = type.labelSmall, color = if (on) c.text else c.textMuted, modifier = Modifier.padding(top = Space.XS))
+                        }
+                    }
+                }
+                if (prefs.theme == "custom") {
+                    Swatches("바탕", prefs.customBg, prefs::customBg)
+                    Swatches("글자", prefs.customText, prefs::customText)
+                    val (fg, bg) = prefs.colors
+                    if (contrastRatio(fg, bg) < 4.5) Text("글자가 잘 안 보일 수 있어요", style = type.bodyMedium, color = c.warning,
+                        modifier = Modifier.testTag("contrast-warning"))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Swatches(label: String, selected: Int, onPick: (Int) -> Unit) {
+    val c = MoonletTheme.colors
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.XS)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = c.textMuted, modifier = Modifier.widthIn(min = 32.dp))
+        ReaderColors.CUSTOM.forEachIndexed { i, color ->
+            Box(Modifier.size(28.dp).clip(CircleShape).background(color, CircleShape).border(if (i == selected) 2.dp else 1.dp, if (i == selected) c.accent else c.line, CircleShape)
+                .clickable { onPick(i) }.testTag("swatch-$label-$i"))
+        }
+    }
+}
+
+@Composable
+private fun Label(text: String) = Text(text, style = MaterialTheme.typography.labelLarge, color = MoonletTheme.colors.textMuted)
+
+@Composable
+private fun MoreSheet(
+    rec: ReadingRecord, text: String, heads: List<Pair<Int, String>>, encoding: String, autoEncoding: String,
+    onJump: (Int) -> Unit, onEncoding: () -> Unit, onInfo: () -> Unit, close: () -> Unit,
+) {
+    val c = MoonletTheme.colors
+    BottomSheet(close) {
+        SheetFrame("더 보기", close) {
+            Column(Modifier.padding(bottom = Space.LG).testTag("text-more-sheet")) {
+                Text("책갈피", style = MaterialTheme.typography.labelLarge, color = c.textMuted, modifier = Modifier.padding(vertical = Space.XS))
+                if (rec.bookmarks.isEmpty()) Text("아직 없어요 — 막대의 🔖로 이 쪽을 표시해요", style = MaterialTheme.typography.bodyMedium, color = c.textMuted,
+                    modifier = Modifier.padding(vertical = Space.SM))
+                rec.bookmarks.forEach { b ->
+                    val pct = if (text.isEmpty()) 0 else (b * 100L / text.length).toInt()
+                    ListRow(listOfNotNull(chapterAt(heads, b), "$pct%").joinToString(" · "),
+                        supporting = text.substring(b.coerceAtMost(text.length), minOf(text.length, b + 40)).replace('\n', ' '),
+                        leading = { Icon(MoonletIcons.Bookmark, contentDescription = null, tint = c.accent) },
+                        modifier = Modifier.testTag("bookmark-$b"), onClick = { onJump(b) })
+                }
+                val auto = if (rec.enc == null) "자동: " else ""
+                ListRow("글자 인코딩 ($auto${encodingLabel(encoding)})", trailing = { Icon(MoonletIcons.ChevronRight, contentDescription = null) },
+                    modifier = Modifier.testTag("more-encoding"), onClick = onEncoding)
+                ListRow("파일 정보", trailing = { Icon(MoonletIcons.ChevronRight, contentDescription = null) }, modifier = Modifier.testTag("more-info"), onClick = onInfo)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EncodingSheet(encoding: String, autoEncoding: String, auto: Boolean, onPick: (String?) -> Unit, close: () -> Unit) {
+    val c = MoonletTheme.colors
+    BottomSheet(close) {
+        SheetFrame("글자 인코딩", close) {
+            Column(Modifier.padding(bottom = Space.LG)) {
+                listOf(null to "자동(${encodingLabel(autoEncoding)})", ENC_UTF8 to "UTF-8", ENC_CP949 to "CP949(EUC-KR)").forEach { (e, label) ->
+                    val on = if (e == null) auto else !auto && encoding == e
+                    ListRow(label, trailing = if (on) ({ Icon(MoonletIcons.Check, contentDescription = "고름", tint = c.accent) }) else null,
+                        modifier = Modifier.testTag("enc-${e ?: "auto"}"), onClick = { onPick(e) })
+                }
+            }
+        }
+    }
+}
+
+/** 누르는 칸: 왼쪽 1/3 [onPrev] · 오른쪽 1/3 [onNext] · 가운데 [onBars]. 앞뒤가 null이면 어디를 눌러도 가운데만(스크롤 — 가운데 누르기 = 막대). */
+internal fun Modifier.pointerInputTaps(onPrev: (() -> Unit)?, onNext: (() -> Unit)?, onBars: () -> Unit): Modifier =
+    pointerInput(onPrev, onNext, onBars) {
+        detectTapGestures { o ->
+            val third = size.width / 3f
+            when {
+                onPrev != null && o.x < third -> onPrev()
+                onNext != null && o.x > third * 2 -> onNext()
+                onPrev == null || (o.x >= third && o.x <= third * 2) -> onBars()
+            }
+        }
+    }
+
+private fun Modifier.pointerInputSwipe(onStart: () -> Unit, onDrag: (Float) -> Unit, onEnd: () -> Unit): Modifier =
+    pointerInput(Unit) {
+        detectHorizontalDragGestures(onDragStart = { onStart() }, onDragEnd = onEnd, onHorizontalDrag = { ch, d -> ch.consume(); onDrag(d) })
+    }
+
+private val STATUS_HEIGHT = 24.dp
+private val BAR_HEIGHT = 64.dp
+private val BODY_MAX = 720.dp
