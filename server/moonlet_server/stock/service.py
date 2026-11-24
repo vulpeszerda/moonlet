@@ -110,6 +110,7 @@ class StockService:
         self._sleep = sleep
         self._write = threading.Lock()  # 등록·삭제를 한 줄로(ver가 겹치지 않게). 토스를 부르는 동안은 쥐지 않는다
         self._listing = threading.Lock()
+        self._empty: dict[str, date] = {}  # 빈 응답을 준 시장 → 받은 한국 날짜. 줄이 없어 표에는 안 남는다(_listing을 쥐고 쓴다)
         self.orders_desk = Orders(self, db, now_ms)  # 주문 엔진. orders()는 토스의 주문 목록 조회다
 
     def close(self) -> None:
@@ -325,17 +326,18 @@ class StockService:
             return 0
         try:
             done = 0
-            for market in self._stale_markets():
-                if done:
+            for i, market in enumerate(self._stale_markets()):
+                if i:
                     self._sleep(LISTING_PACE_SECONDS)
                 rows = self._market_rows(market, self._get(user_id, "/api/v1/stocks/all", {"market": market}))
-                done += 1
-                if not rows:
-                    continue  # 빈 응답으로 앞 목록을 지우지 않는다
+                if not rows:  # 앞 목록을 지우지 않고, 오늘은 다시 묻지 않는다
+                    self._empty[market] = (_now() + KST).date()
+                    continue
                 with self._db.open() as s:
                     s.execute(delete(StockListing).where(StockListing.market == market))
                     s.execute(insert(StockListing), rows)
                     s.commit()
+                done += 1
             return done
         finally:
             self._listing.release()
@@ -344,7 +346,8 @@ class StockService:
         today = (_now() + KST).date()
         with self._db.open() as s:
             fetched = dict(s.execute(select(StockListing.market, StockListing.fetched_at).distinct()).all())
-        return [m for m in MARKETS if m not in fetched or (fetched[m] + KST).date() != today]
+        days = {m: (at + KST).date() for m, at in fetched.items()}
+        return [m for m in MARKETS if today not in (days.get(m), self._empty.get(m))]
 
     @staticmethod
     def _market_rows(market: str, body: Any) -> list[dict[str, Any]]:

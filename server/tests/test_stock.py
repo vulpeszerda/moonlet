@@ -5,7 +5,7 @@ import json
 import logging
 import sqlite3
 import threading
-from datetime import date, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -591,27 +591,28 @@ def listings(toss):
     return data
 
 
-def test_listing_once_a_day_and_search(client, make, toss, me):  # noqa: F811
+def test_listing_once_a_day_and_search(client, make, toss, me, monkeypatch):  # noqa: F811
+    clock = [datetime(2026, 11, 25, 3)]  # UTC. 한국은 12시
+    monkeypatch.setattr(stock_pkg.service, "_now", lambda: clock[0])
     pauses = []
     svc = make(sleep=pauses.append)
     listings(toss)
     assert code(svc.refresh_listings, me) == "not_registered" and toss.seen == []
     svc.register(me, ID, SECRET)
-    assert svc.refresh_listings(me) == 7 and len(pauses) == 6
+    assert svc.refresh_listings(me) == 2 and len(pauses) == 6  # 일곱 시장을 묻고 줄이 온 둘만 바꿨다
     assert {r.symbol for r in rows(client, StockListing)} == {"005930", "0101N0", "AAPL"}
     assert [x["symbol"] for x in svc.search(me, "삼성")] == ["005930", "0101N0"]
     assert [x["symbol"] for x in svc.search(me, "aapl")] == ["AAPL"]
     assert svc.search(me, "%") == [] and svc.search(me, "  ") == []
     toss.seen.clear()
-    svc.refresh_listings(me)  # 같은 날 — 받은 시장은 다시 묻지 않는다
-    assert not {"KOSPI", "NASDAQ"} & {r.url.params["market"] for r in toss.seen}
-    with client.app.state.db.open() as s:
-        s.execute(update(StockListing).values(fetched_at=rows(client, StockListing)[0].fetched_at - timedelta(days=2)))
-        s.commit()
-    toss.seen.clear()
+    clock[0] = datetime(2026, 11, 25, 14, 59)  # 같은 한국 날짜 — 빈 응답을 준 시장(#881)도 다시 묻지 않는다
+    assert svc.refresh_listings(me) == 0 and toss.seen == []
+    clock[0] = datetime(2026, 11, 25, 15)  # 한국은 다음 날 — 모두 다시 묻는다
     toss.override["/api/v1/stocks/all"] = httpx.Response(200, json={"result": []})
-    svc.refresh_listings(me)
-    assert len(toss.seen) == 7 and len(rows(client, StockListing)) == 3  # 빈 응답으로 지우지 않는다
+    assert svc.refresh_listings(me) == 0
+    assert len(toss.gets("/api/v1/stocks/all")) == 7 and len(rows(client, StockListing)) == 3  # 빈 응답으로 지우지 않는다
+    toss.seen.clear()
+    assert svc.refresh_listings(me) == 0 and toss.seen == []  # 앞 목록이 있는 시장의 빈 응답도 그날은 끝이다
 
 
 def test_listing_keeps_what_it_got(client, make, toss, me):  # noqa: F811
