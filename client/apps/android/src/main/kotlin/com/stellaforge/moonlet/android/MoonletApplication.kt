@@ -16,6 +16,8 @@ import com.stellaforge.moonlet.core.chat.FileChatStore
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
 import com.stellaforge.moonlet.core.messaging.NoticeLedger
+import com.stellaforge.moonlet.android.files.AndroidFileAccess
+import com.stellaforge.moonlet.android.files.AndroidFilesHost
 import com.stellaforge.moonlet.android.update.InstallResultReceiver
 import com.stellaforge.moonlet.android.update.PackageInstallerUpdater
 import com.stellaforge.moonlet.android.vpn.VpnForegroundService
@@ -54,6 +56,9 @@ class MoonletApplication : Application() {
                 // 토큰은 Keystore로 감싸고, 토큰·기기 ID는 백업에서 뺀 파일에 둔다 — 복원된 새 폰은 다시 로그인한다(#828)
                 sessionStore = SecureSessionStore(KeystoreTokenVault(this)),
                 deviceSettings = SharedPreferencesSettings(KeystoreTokenVault.securePrefs(this)),
+                // '파일'·뷰어의 "이 휴대폰"(UX-304): 서버를 거치지 않고 내장 저장소를 읽는다. 처음 열 때 "모든 파일 접근" 안내
+                localFiles = AndroidFilesHost(),
+                localAccess = AndroidFileAccess(this) { currentActivity.get() },
             ),
         )
     }

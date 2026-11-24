@@ -2,6 +2,9 @@ package com.stellaforge.moonlet.core.files
 
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.network.MoonletApi
+import com.stellaforge.moonlet.core.remote.RemoteError
+import com.stellaforge.moonlet.core.remote.RemoteFileEntry
+import com.stellaforge.moonlet.core.remote.RemoteFilesHost
 import com.stellaforge.moonlet.core.remote.RemoteTransferApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -10,16 +13,54 @@ import kotlinx.coroutines.delay
  * 파일 탐색기(앱 화면 쪽) — 서버 `/api/files/…`를 부른다(설계 AR-51). 실패는 [ApiException](message = 서버 detail 한국어 한 줄).
  * 올리기는 서버가 준 조각 크기(8MB)로 순서대로 보내고, 끊기면 서버가 받은 곳(`received`)부터 이어 보낸다(1·4·15초 뒤 3번).
  */
-class FilesRepository internal constructor(private val api: MoonletApi) {
+class FilesRepository internal constructor(private val api: MoonletApi, private val local: RemoteFilesHost? = null) {
+    /** 이 기기 파일을 바로 읽을 수 있나("이 휴대폰"/"이 PC" 카드, UX-304). */
+    val hasLocal: Boolean get() = local != null
+    /** 이 기기의 OS("android"·"macos"·"windows"). 없으면 null. */
+    val localOs: String? get() = local?.os
+
     suspend fun targets(): List<FileTarget> = api.fileTargets()
-    suspend fun roots(target: String): FileRoots = api.fileRoots(target)
-    suspend fun list(target: String, path: String): FileList = api.fileList(target, path)
-    suspend fun stat(target: String, path: String): FileEntry = api.fileStat(target, path)
-    suspend fun text(target: String, path: String): FileText = api.fileText(target, path)
-    suspend fun thumb(target: String, path: String): ByteArray = api.fileThumb(target, path)
-    suspend fun mkdir(target: String, path: String): FileEntry = api.fileMkdir(target, path)
-    suspend fun rename(target: String, path: String, name: String): FileEntry = api.fileRename(target, path, name)
-    suspend fun trash(target: String, paths: List<String>): TrashResult = api.fileTrash(target, paths)
+    suspend fun roots(target: String): FileRoots =
+        if (target == LOCAL_TARGET) onLocal {r -> r.roots().let { FileRoots(it.home, it.roots.map { (n, p) -> FileRoot(n, p) }, it.sep, it.os) } }
+        else api.fileRoots(target)
+    suspend fun list(target: String, path: String): FileList =
+        if (target == LOCAL_TARGET) onLocal {r -> r.list(path, LOCAL_MAX).let { FileList(it.path, it.parent, it.entries.map { e -> e.toEntry() }, it.total, it.truncated) } }
+        else api.fileList(target, path)
+    suspend fun stat(target: String, path: String): FileEntry =
+        if (target == LOCAL_TARGET) onLocal {it.stat(path).toEntry() } else api.fileStat(target, path)
+    suspend fun text(target: String, path: String): FileText =
+        if (target == LOCAL_TARGET) onLocal {r -> r.readText(path, LOCAL_TEXT).let { (b, total) -> FileText(b.decodeToString(), total, total > b.size) } }
+        else api.fileText(target, path)
+    suspend fun thumb(target: String, path: String): ByteArray =
+        if (target == LOCAL_TARGET) onLocal {it.thumb(path, LOCAL_THUMB) } else api.fileThumb(target, path)
+    suspend fun mkdir(target: String, path: String): FileEntry =
+        if (target == LOCAL_TARGET) onLocal {it.mkdir(path).toEntry() } else api.fileMkdir(target, path)
+    suspend fun rename(target: String, path: String, name: String): FileEntry =
+        if (target == LOCAL_TARGET) onLocal {it.rename(path, name).toEntry() } else api.fileRename(target, path, name)
+    suspend fun trash(target: String, paths: List<String>): TrashResult {
+        if (target != LOCAL_TARGET) return api.fileTrash(target, paths)
+        val done = mutableListOf<String>()
+        val failed = mutableListOf<TrashFailure>()
+        for (p in paths) {
+            try { onLocal {it.trash(p) }; done += p } catch (e: ApiException) { failed += TrashFailure(p, e.code ?: "failed", e.message) }
+        }
+        return TrashResult(done, failed)
+    }
+
+    /** 이 기기 파일의 [from]부터 최대 [len]바이트(뷰어). 끝이면 빈 배열. */
+    suspend fun readLocal(path: String, from: Long, len: Int): ByteArray = onLocal {it.read(path, from, len) }
+
+    /** 이 기기 파일 일 — 실패([RemoteError])는 화면이 쓰는 [ApiException](message 한국어 한 줄)으로 바꾼다. */
+    private suspend fun <T> onLocal(block: suspend (RemoteFilesHost) -> T): T {
+        val host = local ?: throw ApiException(0, "이 기기 파일은 열 수 없어요", "unsupported")
+        return try {
+            block(host)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RemoteError) {
+            throw ApiException(0, e.message ?: "파일을 다루다 실패했어요", e.code)
+        }
+    }
     suspend fun download(target: String, path: String): Xfer = api.fileDownload(target, path)
     suspend fun xfer(id: String): Xfer = api.xfer(id)
     suspend fun cancel(id: String): Xfer = api.cancelXfer(id)
@@ -71,8 +112,17 @@ class FilesRepository internal constructor(private val api: MoonletApi) {
 
     private companion object {
         val STOP = setOf("bad_state", "not_found", "too_large", "no_space", "not_owner", "exists", "protected", "permission")
+        /** 서버 목록·글·작은 그림과 같은 한도. */
+        const val LOCAL_MAX = 2000
+        const val LOCAL_TEXT = 64 * 1024
+        const val LOCAL_THUMB = 1024
     }
 }
+
+private fun RemoteFileEntry.toEntry() = FileEntry(
+    name, path, kind, size, mtime, hidden, mime,
+    linkTarget?.let { FileLink(it, linkKind ?: "other") }, readable, writable,
+)
 
 /** 기기 쪽 전송([com.stellaforge.moonlet.core.remote.RemoteTransfers])의 서버 길. */
 internal class ApiTransfers(private val api: MoonletApi) : RemoteTransferApi {

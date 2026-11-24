@@ -2,6 +2,7 @@ package com.stellaforge.moonlet.ui.reader
 
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.files.FileEntry
+import com.stellaforge.moonlet.core.files.LOCAL_TARGET
 import com.stellaforge.moonlet.core.files.Xfer
 import com.stellaforge.moonlet.core.network.ApiException
 import kotlinx.coroutines.delay
@@ -82,12 +83,18 @@ internal interface Shelf {
     suspend fun list(source: String, path: String): List<FileEntry>
 }
 
-/** 서버 `/api/files`로 읽는 [Shelf](맥미니·PC). */
+/** 서버 `/api/files`로 읽는 [Shelf](맥미니·PC). "이 기기"([LOCAL_TARGET])는 서버를 거치지 않고 바로 읽는다. */
 internal class ApiShelf(private val core: MoonletCore) : Shelf {
     override suspend fun open(source: String, path: String, size: Long, onWait: (Float) -> Unit): RandomRead =
-        XferRead(core, source, path, size, onWait).also { it.prepare() }
+        if (source == LOCAL_TARGET) LocalRead(core, path, size)
+        else XferRead(core, source, path, size, onWait).also { it.prepare() }
 
     override suspend fun list(source: String, path: String): List<FileEntry> = core.files.list(source, path).entries
+}
+
+private class LocalRead(private val core: MoonletCore, private val path: String, override val size: Long) : RandomRead {
+    override suspend fun read(from: Long, len: Int): ByteArray =
+        if (len <= 0 || from >= size) ByteArray(0) else core.files.readLocal(path, from, len)
 }
 
 private class XferRead(
