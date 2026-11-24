@@ -324,7 +324,8 @@ internal fun ChatRow(item: ChatItem, session: ChatSession, open: OpenLink, copy:
         "time" -> Row(Modifier.fillMaxWidth().padding(vertical = Space.MD), horizontalArrangement = Arrangement.spacedBy(Space.MD),
             verticalAlignment = Alignment.CenterVertically) {
             HorizontalDivider(Modifier.weight(1f), color = c.line)
-            Text(item.label, style = type.labelSmall, color = c.textFaint)
+            // 시간 구분 글은 정보라 text_muted(4.5:1 넘음). text_faint는 글자에 쓰지 않는다(moonlet #872).
+            Text(item.label, style = type.labelSmall, color = c.textMuted)
             HorizontalDivider(Modifier.weight(1f), color = c.line)
         }
         "user" -> Column(Modifier.fillMaxWidth().padding(start = Space.XXL), horizontalAlignment = Alignment.End) {

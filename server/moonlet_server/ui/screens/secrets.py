@@ -83,7 +83,7 @@ def _row(ctx: UiContext, e: dict) -> dict:
         e["name"],
         supporting=" · ".join(s for s in sup if s),
         leading=icon_badge("key"),
-        trailing=text(e["mask"], style="label_medium", color="text_faint", font="mono"),
+        trailing=text(e["mask"], style="label_medium", color="text_muted", font="mono"),
         action=_open_edit(ctx, e),
         swipe=swipe_action("지우기", "delete", _delete_call(e)),
     )
