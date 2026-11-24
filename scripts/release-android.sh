@@ -78,7 +78,9 @@ else
     GOOGLE_SERVICES="$ROOT/client/apps/android/google-services.json"
     FIREBASE_APP_ID="$(grep -m1 '"mobilesdk_app_id"' "$GOOGLE_SERVICES" | sed -E 's/.*: *"([^"]+)".*/\1/')"
     FIREBASE_SA="$HOME/srv/moonlet/secrets/firebase-service-account.json"
-    FIREBASE_CMD=(npx -y firebase-tools@latest appdistribution:distribute "$APK" \
+    # 버전을 고정한다(#827): 이 명령은 서비스 계정 키와 함께 돌아, @latest면 새로 올라온 패키지가 그대로 키를 쥔다.
+    # 15.37.0은 지금까지 배포에서 실제로 써 온 버전(npx 캐시)이다. 올릴 때는 이 줄을 바꿔 PR로.
+    FIREBASE_CMD=(npx -y firebase-tools@15.37.0 appdistribution:distribute "$APK" \
         --app "$FIREBASE_APP_ID" --project moonlet-909ac \
         --testers teksu.lee@gmail.com --release-notes "$NOTES")
     echo "▶ Firebase App Distribution에 배포(서버보다 빠른 길)"

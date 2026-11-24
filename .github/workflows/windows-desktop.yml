@@ -1,5 +1,10 @@
 # Windows 데스크톱 MSI 빌드. MSI는 Windows에서만 만들 수 있어 이 러너에서 빌드하고,
 # 맥의 scripts/release-desktop.sh가 실행·대기·다운로드한 뒤 Moonlet 서버에 게시한다.
+#
+# 공급망 고정(#827):
+# - action은 태그가 아니라 40자 커밋 SHA로 고정한다(태그는 옮겨질 수 있다). 뒤 주석이 그 SHA의 버전 태그다.
+# - 쓰기 권한은 워크플로 전체가 아니라 이 job에만 준다. checkout은 토큰을 .git/config에 남기지 않는다.
+# - 입력값은 셸 글에 바로 넣지 않고 env로 넘겨 숫자 꼴인지 먼저 검사한다.
 name: windows-desktop
 run-name: windows ${{ inputs.version_name }} (${{ inputs.version_code }})
 
@@ -13,24 +18,36 @@ on:
         description: versionName (MSI 버전, 1.x 이상)
         required: true
 
-permissions:
-  contents: write  # MSI를 임시 draft 릴리스에 올린다(아래)
+permissions: {}
 
 jobs:
   msi:
     runs-on: windows-latest
     timeout-minutes: 45
+    permissions:
+      contents: write  # MSI를 임시 draft 릴리스에 올린다(아래)
+    env:
+      VERSION_CODE: ${{ inputs.version_code }}
+      VERSION_NAME: ${{ inputs.version_name }}
     steps:
-      - uses: actions/checkout@v4
+      - name: 입력값 검사
+        shell: bash
+        run: |
+          [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] || { echo "version_code는 숫자만: $VERSION_CODE" >&2; exit 1; }
+          [[ "$VERSION_NAME" =~ ^[0-9.]+$ ]] || { echo "version_name은 숫자와 점만: $VERSION_NAME" >&2; exit 1; }
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # JetBrains Runtime(JBR)으로 빌드·묶는다. 일반 Java와 달리 OS 제목 표시줄을 없애도 끌기·스냅·창 버튼을 OS가 그대로 맡는
       # 사용자 정의 제목 표시줄 기능이 있다(DV-658). MSI에 묶이는 Java가 이것이 된다.
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: jetbrains
           java-version: "21"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       # Desktop OAuth 클라이언트 값과 Sentry DSN(배포물에 들어가는 공개 성격의 값)은 git에 없으니 저장소 시크릿에서 만든다.
       # Sentry DSN 시크릿이 없으면 빈 값이 들어가 Sentry 없이 빌드된다(LEADER-900).
@@ -47,18 +64,22 @@ jobs:
         working-directory: client
         run: >
           ./gradlew :apps:desktop:packageMsi --no-configuration-cache
-          -Pmoonlet.versionCode=${{ inputs.version_code }}
-          -Pmoonlet.versionName=${{ inputs.version_name }}
+          "-Pmoonlet.versionCode=$VERSION_CODE"
+          "-Pmoonlet.versionName=$VERSION_NAME"
 
       # Actions artifact는 쓰지 않는다: 저장 한도(무료 플랜 몇백 MB)가 MSI 몇 개면 차고, 지워도 GitHub가 사용량을
       # 6~12시간마다만 다시 계산해 그동안 업로드가 막혔다(DV-473·479·514). 릴리스 자산은 그 한도에 들지 않는다.
       # 공개되지 않는 draft 릴리스(태그 msi-<run id>, git 태그는 안 생김)에 올리고, release-desktop.sh가 받은 뒤 지운다.
+      # gh는 GH_TOKEN으로 인증하니 checkout이 토큰을 남기지 않아도 된다.
       - name: MSI를 draft 릴리스에 올리기
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
         run: >
-          gh release create "msi-${{ github.run_id }}" client/apps/desktop/build/compose/binaries/main/msi/*.msi
-          --draft --target "${{ github.sha }}"
-          --title "windows ${{ inputs.version_name }} (${{ inputs.version_code }}) 빌드"
+          gh release create "msi-$RUN_ID" client/apps/desktop/build/compose/binaries/main/msi/*.msi
+          --draft --target "$SHA"
+          --title "windows $VERSION_NAME ($VERSION_CODE) 빌드"
           --notes "release-desktop.sh가 받아 Moonlet 서버에 게시한 뒤 지우는 임시 draft"
