@@ -542,13 +542,11 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
             }
         }
         renaming?.let { e ->
-            // 처음 값 = 보이는 이름(인코딩 이름이면 "확인" 한 번으로 한글 이름이 된다, UX-312 5절). 원래 이름과 같으면 안 바꾼다
-            NameDialog("이름 바꾸기", displayName(e.name), onDismiss = { renaming = null }) { new ->
-                renaming = null
-                renameTo(e.name, new)?.let { to -> host.scope.launch {
+            RenameDialog(e.name, onClose = { renaming = null }) { to ->
+                host.scope.launch {
                     try { host.core.files.rename(target, e.path, to); selected.clear(); load() }
                     catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
-                } }
+                }
             }
         }
         if (mkdir) NameDialog("새 폴더", "새 폴더", onDismiss = { mkdir = false }) { new ->
@@ -811,6 +809,15 @@ private fun ViewSheet(prefs: FileViewPrefs, close: () -> Unit) {
     }
 }
 
+/** 이름 바꾸기 창: 처음 값 = 보이는 이름(인코딩 이름이면 "확인" 한 번으로 한글 이름이 된다, UX-312 5절). [raw]와 다를 때만 [onRename]. */
+@Composable
+internal fun RenameDialog(raw: String, onClose: () -> Unit, onRename: (String) -> Unit) {
+    NameDialog("이름 바꾸기", displayName(raw), onDismiss = onClose) { typed ->
+        onClose()
+        renameTo(raw, typed)?.let(onRename)
+    }
+}
+
 @Composable
 private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
     var value by remember { mutableStateOf(initial) }
@@ -908,12 +915,11 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                 }
             }
         }
-        if (renaming) NameDialog("이름 바꾸기", displayName(name), onDismiss = { renaming = false }) { new ->
-            renaming = false
-            renameTo(name, new)?.let { to -> host.scope.launch {
+        if (renaming) RenameDialog(name, onClose = { renaming = false }) { to ->
+            host.scope.launch {
                 try { entry = host.core.files.rename(target, path, to); host.toast("이름을 바꿨어요") }
                 catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
-            } }
+            }
         }
         if (trashing) AlertDialog(
             onDismissRequest = { trashing = false },
