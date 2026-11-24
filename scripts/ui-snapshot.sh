@@ -28,7 +28,7 @@ echo "==> 1/3 서버: 화면 JSON"
 (cd "$ROOT/server" && uv run pytest -q tests/test_ui_snapshot.py)
 
 echo "==> 2/3 앱 렌더러: PNG"
-(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*ListMarkTest' --tests '*KeyboardInsetTest' --tests '*ChatSnapshotTest' --tests '*NovaTest' --tests '*BottomFadeTest' --tests '*FilesSnapshotTest' --tests '*ArticleTest' --tests '*ChatUiTest' --rerun)
+(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*ListMarkTest' --tests '*KeyboardInsetTest' --tests '*ChatSnapshotTest' --tests '*NovaTest' --tests '*BottomFadeTest' --tests '*FilesSnapshotTest' --tests '*ReaderSnapshotTest' --tests '*ArticleTest' --tests '*ChatUiTest' --rerun)
 
 echo "==> 3/3 index.html"
 {
@@ -71,11 +71,22 @@ echo "==> 3/3 index.html"
         echo "<figure><div class=\"row\"><img src=\"png/$name.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.png\" alt=\"$name 다크\"></div><figcaption>$name(노바)</figcaption></figure>"
     done
     # 파일 탐색기(FilesSnapshotTest, AR-51·UX-262 안 B): 첫 화면 · 폴더 목록·격자 · 선택 모드 · 전송 · 넓은 창
-    for name in files-home files-home-off files-dirfiles-dir-grid files-dir-select files-transfers; do
+    for name in files-home files-home-off files-dir files-dir-grid files-dir-select files-transfers; do
         echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\"></div><figcaption>$name(파일)</figcaption></figure>"
     done
     for name in files-wide.desktop files-wide.dark.desktop; do
         echo "<figure><img src=\"png/$name.png\" alt=\"$name\" style=\"width:auto;max-width:100%\"><figcaption>$name(파일 넓은 창)</figcaption></figure>"
+    done
+    # 이어 읽기·서재·뷰어(ReaderSnapshotTest, PR #859·#869): 파일 첫 화면 카드 · 서재 · 텍스트·만화 뷰어(다크는 있는 것만)
+    for name in files-home-reading files-home-reading-all files-access-sheet library-home library-home-empty-web library-dir \
+        reader-text-white reader-text-paper reader-text-dark reader-text-black reader-text-bars reader-text-scroll reader-text-view reader-text-more \
+        reader-comic reader-comic-bars reader-comic-rtl-bars reader-comic-vertical reader-comic-view reader-comic-last; do
+        echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\">"
+        if [ -f "$OUT/png/$name.dark.phone.png" ]; then echo "<img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\">"; fi
+        echo "</div><figcaption>$name(서재·뷰어)</figcaption></figure>"
+    done
+    for name in reader-text-wide.desktop reader-comic-wide.desktop library-drop.desktop library-drop.dark.desktop; do
+        echo "<figure><img src=\"png/$name.png\" alt=\"$name\" style=\"width:auto;max-width:100%\"><figcaption>$name(서재·뷰어 넓은 창)</figcaption></figure>"
     done
     # 브리핑 기사 상세(ArticleTest, LEADER-987 ② · UX-273 안 A): 접힘 · 반 · 전체 · 이어 가기 · 넓은 화면 · 데스크톱 · 관점 칩 한 줄(UP-288 칩 A)
     for name in news-article-folded news-article-half news-article-full news-article-again news-article-family news-chips-one-line; do
