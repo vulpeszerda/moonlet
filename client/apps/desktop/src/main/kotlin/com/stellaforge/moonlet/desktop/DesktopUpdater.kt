@@ -39,7 +39,7 @@ fun desktopUpdaterOrNull(): AppInstaller? {
  * 바꾸면 이 값을 가진 앱은 새 키로 서명한 업데이트를 받지 못한다 — 키를 바꿀 때는 옛 키로 서명한 다리 버전을 먼저 낸다.
  * 배포 스크립트가 게시 전에 저장소의 키와 이 값이 같은지 본다(`release_signing check`).
  */
-internal const val UPDATE_PUBLIC_KEY = ""
+internal const val UPDATE_PUBLIC_KEY = "R9IY5DxNeGnSqo7szmAutSziWR3HEPHGBfC4ehjkbZI="
 
 private const val SIGNED_PREFIX = "moonlet-update/v1"
 
