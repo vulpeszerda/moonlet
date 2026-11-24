@@ -98,13 +98,28 @@ Hotspot Shield처럼 위치를 골라 원탭으로 연결하는 VPN을 직접 �
 # 1) Moonlet 서버(맥)에서 노드 등록 → 토큰이 한 번만 출력된다
 cd server && uv run python -m moonlet_server.vpn_cli add tokyo-1 --name 도쿄 --country JP
 
-# 2) 해외 VPS(Ubuntu 22.04+/Debian 12+)에 ops/vpn-node/를 복사하고 root로
-MOONLET_URL=https://moonlet.stella-forge.com NODE_TOKEN=<토큰> ./install.sh
+# 2) 해외 VPS(Ubuntu 22.04+/Debian 12+)에 ops/vpn-node/를 복사하고 root로 실행 → 토큰을 물으면 붙여 넣는다
+#    (토큰을 명령줄에 쓰면 셸 기록에 남는다. 파일로 줄 때는 NODE_TOKEN_FILE=<파일>)
+MOONLET_URL=https://moonlet.stella-forge.com ./install.sh
 #    클라우드 방화벽(보안 그룹)에서 UDP 51820 인바운드 허용
 
 # 3) 확인
 uv run python -m moonlet_server.vpn_cli list     # 온라인이면 앱 위치 목록에 바로 나온다
 ```
+
+노드는 기기 트래픽을 인터넷으로만 내보낸다. 터널에서 노드 자신(sshd 등)과 내부망·클라우드 메타데이터
+(`169.254.0.0/16`·`10/8`·`172.16/12`·`192.168/16`·`100.64/10`·`fe80::/10`·`fc00::/7`)로 가는 것은 막는다(#833).
+설치 스크립트는 `MOONLET_URL`(https만)·`WG_PORT`(숫자)·`ENDPOINT_HOST`(영문·숫자·`.:-`)를 검사하고,
+에이전트는 http 서버 주소면 멈춘다(로컬 Docker 검증만 `MOONLET_ALLOW_HTTP=1`).
+
+### 이미 돌고 있는 노드에 새 보안 규칙 적용 (집주인 승인 뒤)
+
+1. 새 `ops/vpn-node/`를 노드에 복사한다.
+2. root로 처음 설치 때와 같은 값으로 다시 실행한다: `MOONLET_URL=… [WG_PORT=…] [ENDPOINT_HOST=…] ./install.sh`.
+   토큰을 물으면 엔터만 누른다 — 이미 설치된 `/etc/moonlet-vpn/agent.env`의 토큰을 그대로 쓴다. 노드 키도 그대로다.
+3. 스크립트가 `wg-quick@wg0`를 다시 띄우므로 붙어 있던 기기 연결이 몇 초 끊기고, 에이전트가 5초 안에 peer를 다시 채운다.
+4. 확인: `iptables -S FORWARD | head`에 `-i wg0 -d 169.254.0.0/16 -j DROP`이 `-i wg0 -j ACCEPT`보다 위에 있고,
+   `vpn_cli list`가 온라인이며, 기기에서 일반 웹은 되고 `curl -m 5 http://169.254.169.254/`는 실패한다.
 
 ## Claude Code 재로그인
 

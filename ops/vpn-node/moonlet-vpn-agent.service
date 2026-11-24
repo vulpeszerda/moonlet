@@ -9,6 +9,11 @@ EnvironmentFile=/etc/moonlet-vpn/agent.env
 ExecStart=/usr/bin/python3 /usr/local/lib/moonlet-vpn/agent.py
 Restart=always
 RestartSec=5
+# 에이전트는 서버로 HTTPS를 부르고 `wg set`으로 peer만 바꾼다. 그 밖의 권한은 뺀다(#833).
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
 
 [Install]
 WantedBy=multi-user.target

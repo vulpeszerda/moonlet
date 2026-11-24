@@ -20,8 +20,9 @@ from .models import VpnNode, utcnow
 def _print_token(node: VpnNode, token: str, url: str) -> None:
     print(f"노드 토큰(다시 볼 수 없으니 지금 복사하세요): {token}")
     print()
-    print("노드(Ubuntu/Debian VPS)에 ops/vpn-node/를 복사한 뒤 root로 실행:")
-    print(f"  MOONLET_URL={url} NODE_TOKEN={token} WG_PORT={node.endpoint_port} ./install.sh")
+    print("노드(Ubuntu/Debian VPS)에 ops/vpn-node/를 복사한 뒤 root로 실행하고, 토큰을 물으면 위 값을 붙여 넣으세요:")
+    # 토큰을 명령줄에 넣으면 셸 기록에 남으므로 명령에는 쓰지 않는다(#833).
+    print(f"  MOONLET_URL={url} WG_PORT={node.endpoint_port} ./install.sh")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -88,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
             token = vpn.new_node_token()
             node.token_hash = vpn.hash_token(token)
             session.commit()
-            print("토큰을 바꿨습니다. 노드의 /etc/moonlet-vpn/agent.env NODE_TOKEN도 바꾸고 에이전트를 재시작하세요.")
+            print("토큰을 바꿨습니다. 노드의 /etc/moonlet-vpn/agent.env NODE_TOKEN 줄을 고친 뒤 에이전트를 재시작하세요(systemctl restart moonlet-vpn-agent).")
             _print_token(node, token, args.url)
         elif args.command in ("enable", "disable"):
             node.enabled = args.command == "enable"

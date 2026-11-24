@@ -11,6 +11,7 @@ Moonlet 서버에서 이 노드에 있어야 할 peer 목록을 5초마다 가�
   WG_IFACE        WireGuard 인터페이스 (기본 wg0)
   WG_PORT         WireGuard UDP 포트 (기본 51820, 앱에 알려 줄 값)
   ENDPOINT_HOST   앱이 접속할 이 노드의 주소. 비우면 공인 IPv4를 스스로 알아낸다.
+  MOONLET_ALLOW_HTTP  1이면 http:// 서버 주소도 받는다(로컬 Docker 검증용). 운영 노드에는 두지 않는다.
 """
 
 import json
@@ -131,10 +132,18 @@ def run() -> None:
         time.sleep(backoff)
 
 
+def url_allowed(url: str, allow_http: bool) -> bool:
+    """노드 토큰이 평문으로 나가지 않게 https만 받는다(#833). 로컬 검증만 http 예외."""
+    return url.startswith("https://") or (allow_http and url.startswith("http://"))
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if not URL or not TOKEN:
         log.error("MOONLET_URL과 NODE_TOKEN이 필요합니다")
+        return 2
+    if not url_allowed(URL, os.environ.get("MOONLET_ALLOW_HTTP") == "1"):
+        log.error("MOONLET_URL은 https://여야 합니다(로컬 검증만 MOONLET_ALLOW_HTTP=1)")
         return 2
     run()
     return 0
