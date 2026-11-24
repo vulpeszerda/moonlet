@@ -5,6 +5,7 @@ import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.PlatformServices
 import com.stellaforge.moonlet.core.auth.GoogleSignInProvider
 import com.stellaforge.moonlet.core.auth.GoogleSignInResult
+import com.stellaforge.moonlet.core.auth.SecureSessionStore
 import com.stellaforge.moonlet.core.chat.FileChatStore
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
@@ -51,6 +52,8 @@ fun MainViewController(apiBaseUrl: String, googleSignIn: IosGoogleSignIn?): UIVi
             googleSignIn = googleSignIn?.let(::IosGoogleSignInAdapter),
             // TODO: APNs 키를 Firebase에 등록한 뒤 FCM 토큰 공급자 연결 (Apple Developer 계정 필요)
             pushTokens = null,
+            // 세션 토큰은 Keychain(이 기기만)에. 옛 NSUserDefaults 값은 처음 실행할 때 옮긴다(#828)
+            sessionStore = SecureSessionStore(KeychainTokenVault()),
         ),
     ).also { sharedCore = it }
     return ComposeUIViewController { MoonletApp(core) }

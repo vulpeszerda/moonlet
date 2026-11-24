@@ -1,5 +1,6 @@
 package com.stellaforge.moonlet.core
 
+import com.russhwolf.settings.Settings
 import com.stellaforge.moonlet.core.auth.GoogleSignInProvider
 import com.stellaforge.moonlet.core.auth.SessionManager
 import com.stellaforge.moonlet.core.auth.SessionState
@@ -80,7 +81,10 @@ class PlatformServices(
     val appInstaller: AppInstaller? = null,
     /** 해외 경유 VPN 터널. 지원하지 않는 플랫폼은 null(메뉴는 보이되 안내만 한다). */
     val vpnTunnel: VpnTunnel? = null,
+    /** 세션 토큰. 보안 저장소가 있는 플랫폼은 [com.stellaforge.moonlet.core.auth.SecureSessionStore]로 넘긴다(#828). */
     val sessionStore: SessionStore = SettingsSessionStore(),
+    /** 기기 ID를 둘 곳. null이면 기본 저장소. Android는 백업에서 뺀 저장소를 넘긴다 — 옛 값은 기본 저장소에서 옮긴다(#828). */
+    val deviceSettings: Settings? = null,
     /** 원격 조종(맥미니 AI가 이 화면을 보고 누름). Windows 데스크톱만 넘긴다. 다른 플랫폼은 null. */
     val remoteControl: RemoteControlHost? = null,
     /** 파일 탐색기의 기기 쪽(서버가 rc fs_*로 이 기기 파일을 다룸, AR-51). 데스크톱(맥·Windows)만 넘긴다. */
@@ -101,7 +105,9 @@ class MoonletCore(private val platform: PlatformServices) {
     /** 지금 쓸 서버 주소(집 Wi-Fi면 LAN). 앱 안에서 그림·영상 같은 상대 주소를 열 때 쓴다. */
     val route = ServerRoute(platform.apiBaseUrl, platform.lanApiBaseUrls, platform.tailnetApiBaseUrls, onProbe = ::trackProbe)
 
-    val device = DeviceIdentity(platform.platform)
+    val device = platform.deviceSettings
+        ?.let { DeviceIdentity(platform.platform, it, legacy = Settings()) }
+        ?: DeviceIdentity(platform.platform)
     val api = MoonletApi(
         route,
         tokenProvider = platform.sessionStore::readToken,
