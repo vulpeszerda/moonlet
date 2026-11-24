@@ -160,17 +160,37 @@ def test_ping_rechecks_device_owner(client, auth, kid):
         ws.__exit__(None, None, None)
 
 
-def test_expired_token_closes_connection(client, auth):
+def token_expiring_in(client, auth, seconds):
     now = datetime.now(UTC)
-    token = jwt.encode({"sub": str(auth["user_id"]), "iat": now, "exp": now + timedelta(seconds=1)},
+    token = jwt.encode({"sub": str(auth["user_id"]), "iat": now,"exp": now + timedelta(seconds=seconds)},
                        client.app.state.settings.jwt_secret, algorithm=JWT_ALGORITHM)
-    short = {**auth, "token": token}
+    return {**auth, "token": token}
+
+
+def test_expired_token_closes_connection(client, auth, monkeypatch):
+    """연결 중 토큰이 만료되면 서버가 4401로 끊는다.
+
+    시계를 흉내 낸다(issue #848): 토큰은 60초 남았지만(인증은 진짜 시계로 통과) 연결 고리의 시계를 59.7초 앞당겨
+    고리 입장에서는 곧 만료된다. 부하로 연결이 늦어져도 인증에서 거절되지 않고, 끊김은 idle(60초)이 아니라 만료로 온다.
+    """
+    import moonlet_server.routers.ws as ws_router
+
+    real_time = time.time
+    monkeypatch.setattr(ws_router, "time", type("Clock", (), {"time": staticmethod(lambda: real_time() + 59.7)}))
+    long = token_expiring_in(client, auth, 60)
     register(client, auth)
-    ws, conn = open_ws(client, short)
+    ws, conn = open_ws(client, long)
     try:
         started = time.monotonic()
         assert close_code(conn) == 4401
-        assert time.monotonic() - started < 3
+        assert time.monotonic() - started < 30  # idle(60초)·진짜 만료(60초)보다 훨씬 빠르다
     finally:
         ws.__exit__(None, None, None)
-    assert connect_rejected(client, short) == 4401
+    assert connect_rejected(client, token_expiring_in(client, auth, -1)) == 4401  # 만료된 토큰으로는 다시 못 붙는다
+
+
+def test_failed_open_ws_closes_connection(client, auth):
+    """open_ws가 실패해도 연결을 닫는다 — 안 닫으면 이 시험 끝(TestClient 정리)에서 pytest가 멈춘다(issue #848)."""
+    register(client, auth)
+    with pytest.raises(WebSocketDisconnect):
+        open_ws(client, token_expiring_in(client, auth, -1))

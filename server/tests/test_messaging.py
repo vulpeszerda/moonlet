@@ -89,8 +89,13 @@ def send(client, auth, body="hello", kind="app_update"):
 def open_ws(client, auth, device_id=DEVICE):
     ws = client.websocket_connect("/ws")
     conn = ws.__enter__()
-    conn.send_json({"type": "auth", "token": auth["token"], "device_id": device_id, "platform": "android"})
-    assert conn.receive_json() == {"type": "ready"}
+    try:
+        conn.send_json({"type": "auth", "token": auth["token"], "device_id": device_id, "platform": "android"})
+        assert conn.receive_json() == {"type": "ready"}
+    except BaseException:
+        # 붙기에 실패해도 연결을 닫는다 — 열린 채 두면 TestClient가 끝날 때 기다리다 pytest 전체가 멈춘다(issue #848)
+        ws.__exit__(None, None, None)
+        raise
     return ws, conn
 
 
