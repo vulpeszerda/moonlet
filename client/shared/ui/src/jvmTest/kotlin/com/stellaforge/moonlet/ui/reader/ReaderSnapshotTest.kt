@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -37,6 +39,7 @@ import com.stellaforge.moonlet.ui.files.LibraryBody
 import com.stellaforge.moonlet.ui.files.readableOnly
 import com.stellaforge.moonlet.ui.files.readingSupporting
 import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
@@ -48,6 +51,7 @@ import com.stellaforge.moonlet.ui.files.localTarget
 import com.stellaforge.moonlet.ui.files.FILES_DIR
 import com.stellaforge.moonlet.ui.files.Place
 import com.stellaforge.moonlet.ui.files.TargetCard
+import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 import org.jetbrains.skia.EncodedImageFormat
@@ -179,15 +183,16 @@ class ReaderSnapshotTest {
             "reader-comic-rtl-bars" to { ComicReader("원피스 01권.cbz", pages, cbz.copy(pos = 1, rtl = true), comicPrefs(), "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache() }, initialBars = true) },
             "reader-comic-vertical" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(vertical = true), null, {}, {}, {}, {}, cache = remember { cache() }) },
             "reader-comic-view" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(vertical = true), null, {}, {}, {}, {}, cache = remember { cache() }, initialSheet = true) },
-            "files-home" to { FilesHome() },
-            "files-access-sheet" to { FilesHome(); AccessSheet({}, {}) },
-            "library-home" to { Library(libraryRecords(), sources()) },
-            "library-home-empty-web" to { Library(emptyList(), sources().drop(1), dropHint = true) },
-            "library-dir" to { LibraryDir() },
+            // 이름 files-home은 FilesSnapshotTest가 쓴다(같은 이름이면 하나가 덮인다)
+            "files-home-phone" to { Framed { FilesHome() } },
+            "files-access-sheet" to { Framed { FilesHome(); AccessSheet({}, {}) } },
+            "library-home" to { Framed { Library(libraryRecords(), sources()) } },
+            "library-home-empty-web" to { Framed { Library(emptyList(), sources().drop(1), dropHint = true) } },
+            "library-dir" to { Framed { LibraryDir() } },
         )
         for ((name, content) in shots) {
             File(out, "$name.phone.png").writeBytes(png(scene(360, 780, ThemeMode.LIGHT, content)))
-            if (name in setOf("reader-text-bars", "reader-comic-bars", "files-home", "reader-text-view", "library-home"))
+            if (name in setOf("reader-text-bars", "reader-comic-bars", "files-home-phone", "reader-text-view", "library-home"))
                 File(out, "$name.dark.phone.png").writeBytes(png(scene(360, 780, ThemeMode.DARK, content)))
         }
         // 마지막 장에서 한 번 더 넘기면 "마지막 장이에요 / 다음: …" 카드(열 때는 마지막 장까지만 가므로 눌러서 넘긴다)
@@ -205,12 +210,14 @@ class ReaderSnapshotTest {
         File(out, "reader-comic-wide.desktop.png").writeBytes(png(scene(1100, 720, ThemeMode.LIGHT, shots.getValue("reader-comic-bars"))))
         // 데스크톱 서재 홈에 파일을 끌고 올라왔을 때: 점선 테두리 + "놓으면 열어요"(UX-304 6절)
         val desktopSources = sources().let { s -> listOf(localTarget("macos")!!) + s.drop(1) }
-        File(out, "library-drop.desktop.png").writeBytes(png(scene(1100, 720, ThemeMode.LIGHT) {
-            Box(Modifier.fillMaxSize()) { Library(libraryRecords(), desktopSources); DropOverlay() }
-        }))
-        File(out, "library-drop.dark.desktop.png").writeBytes(png(scene(1100, 720, ThemeMode.DARK) {
-            Box(Modifier.fillMaxSize()) { Library(libraryRecords(), desktopSources); DropOverlay() }
-        }))
+        // 넓은 창은 셸 앱 바 없이 화면이 제목 줄을 직접 그린다(LocalTopBar = null)
+        val drop: @Composable () -> Unit = {
+            CompositionLocalProvider(LocalTopBar provides null) {
+                Box(Modifier.fillMaxSize()) { Library(libraryRecords(), desktopSources); DropOverlay() }
+            }
+        }
+        File(out, "library-drop.desktop.png").writeBytes(png(scene(1100, 720, ThemeMode.LIGHT, drop)))
+        File(out, "library-drop.dark.desktop.png").writeBytes(png(scene(1100, 720, ThemeMode.DARK, drop)))
     }
 
     private fun sources() = listOf(
@@ -225,7 +232,8 @@ class ReaderSnapshotTest {
         txt.copy(pos = novel.length * 34 / 100, openedAt = now - 86_400_000L),
         cbz.copy(source = LOCAL_TARGET, sourceName = "이 휴대폰", pos = 11, total = 180, openedAt = now - 2 * 86_400_000L),
         ReadingRecord("pc-1", "STELLA-PC", "C:\\사진\\여행 2025", 0, "여행 2025", KIND_COMIC, "\\", pos = 39, total = 96, openedAt = now - 4 * 86_400_000L),
-        txt.copy(path = "/Users/stella/책/해리포터 3.txt", name = "해리포터 3.txt", finished = true, openedAt = now - 12 * 86_400_000L),
+        // 퍼센트 인코딩 이름(LEADER-1077) → "남편을 위해.txt"로 보인다
+        txt.copy(path = "/Users/stella/책/%EB%82%A8%ED%8E%B8%EC%9D%84+%EC%9C%84%ED%95%B4.txt", name = "%EB%82%A8%ED%8E%B8%EC%9D%84+%EC%9C%84%ED%95%B4.txt", finished = true, openedAt = now - 12 * 86_400_000L),
         ReadingRecord("lap-1", "STELLA-LAPTOP", "C:\\만화\\나루토 01.cbz", 30_000_000, "나루토 01.cbz", KIND_COMIC, "\\", pos = 3, total = 200, openedAt = now - 20 * 86_400_000L),
     )
 
@@ -256,7 +264,9 @@ class ReaderSnapshotTest {
         )
         val s = remember { DirState("server", "맥미니", "/Users/stella/만화", "/", "/").also { it.entries = all } }
         val p = remember { FileViewPrefs(PropertiesSettings(Properties())) }
-        ScreenScaffold("만화", loading = false, error = null) {
+        ScreenScaffold("만화", loading = false, error = null, onBack = {}, actions = {
+            IconButton(onClick = {}) { Icon(MoonletIcons.MoreVert, contentDescription = "보기") }
+        }) {
             FolderBody(s, rememberLazyListState(), p.arrange(readableOnly(all), ""), false, p, { _, _, _ -> }, {}, {}, null, {}, null, null, null, {}, null,
                 supporting = { readingSupporting("server", it, log) })
         }
@@ -279,6 +289,18 @@ class ReaderSnapshotTest {
                     DeviceCard(it, FILES_DIR to emptyMap(), {}, {})
                 }
             }
+        }
+    }
+
+    /** 폰 앱 틀(FilesSnapshotTest와 같음): 앱 바를 그리고 본문은 그 아래부터. 뷰어는 화면을 다 덮으니 쓰지 않는다. */
+    @Composable
+    private fun Framed(content: @Composable () -> Unit) {
+        val bar = remember { TopBarState() }
+        Box(Modifier.fillMaxSize()) {
+            CompositionLocalProvider(LocalTopBar provides bar, LocalBottomBarInset provides 0.dp) {
+                Box(Modifier.fillMaxSize().padding(top = 64.dp)) { content() }
+            }
+            MoonletTopBar(bar)
         }
     }
 
