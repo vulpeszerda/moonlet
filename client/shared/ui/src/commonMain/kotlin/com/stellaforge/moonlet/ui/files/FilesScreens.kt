@@ -79,6 +79,7 @@ import com.stellaforge.moonlet.core.files.FileEntry
 import com.stellaforge.moonlet.core.files.FileRoots
 import com.stellaforge.moonlet.core.files.FileTarget
 import com.stellaforge.moonlet.core.files.FileText
+import com.stellaforge.moonlet.core.files.LOCAL_TARGET
 import com.stellaforge.moonlet.core.files.SERVER_TARGET
 import com.stellaforge.moonlet.core.files.TransferItem
 import com.stellaforge.moonlet.core.files.UploadSource
@@ -195,6 +196,18 @@ internal class Place(val name: String, val path: String, val drive: Boolean)
 
 internal class TargetCard(val target: FileTarget, val roots: FileRoots?, val places: List<Place>, val error: String?)
 
+/** 이 기기 카드의 대상(서버 목록에는 없다). 이 기기 파일을 못 읽는 플랫폼(웹)이면 null. */
+internal fun localTarget(os: String?): FileTarget? = os?.let {
+    FileTarget(LOCAL_TARGET, if (it == "android") "이 휴대폰" else "이 PC", "local", it, online = true, ready = true)
+}
+
+/** Android 이 휴대폰의 위치 줄(다운로드·문서·내장 저장소). */
+internal fun androidPlaces(home: String) = listOf(
+    Place("다운로드", child(home, "Download", "/"), false),
+    Place("문서", child(home, "Documents", "/"), false),
+    Place("내장 저장소", home, false),
+)
+
 // ---- 첫 화면 ----
 
 private class HomeScreen(private val host: NativeHost) : NativeScreen {
@@ -203,12 +216,16 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     var loading by mutableStateOf(false)
     var sheet by mutableStateOf<FileTarget?>(null)
     var reading by mutableStateOf<ReadRequest?>(null)
+    var askAccess by mutableStateOf(false)
 
     fun load() {
         host.scope.launch {
             loading = true
             try {
-                val targets = host.core.files.targets()
+                val files = host.core.files
+                // "이 휴대폰"/"이 PC"(UX-304 2절)는 이어 읽기 다음, 맥미니 앞. 이 PC가 있으면 서버를 거치는 자기 PC 카드는 숨긴다
+                val local = localTarget(files.localOs)
+                val targets = listOfNotNull(local) + files.targets().filter { local == null || it.id != host.core.device.deviceId }
                 val few = targets.count { it.ready } <= 4
                 cards = coroutineScope { targets.map { t -> async { card(t, few) } }.awaitAll() }
                 error = null
@@ -225,6 +242,8 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
         if (!t.ready) return TargetCard(t, null, emptyList(), null)
         return try {
             val roots = host.core.files.roots(t.id)
+            // 이 휴대폰 = 다운로드·문서·내장 저장소(UX-304 2절). 허용 전에는 목록을 못 읽으니 있는지 보지 않는다
+            if (t.os == "android") return TargetCard(t, roots, androidPlaces(roots.home), null)
             // 홈·다운로드·데스크톱·문서는 홈 목록에 그 폴더가 있을 때만(UX 2-2). 기기가 4대를 넘으면 홈·다운로드·드라이브만
             val names = runCatching { host.core.files.list(t.id, roots.home).entries.filter { it.isDir }.map { it.name }.toSet() }.getOrDefault(emptySet())
             val wanted = if (few) listOf("Downloads" to "다운로드", "Desktop" to "데스크톱", "Documents" to "문서") else listOf("Downloads" to "다운로드")
@@ -265,7 +284,10 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                     }
                     if (list != null) items(list, key = { it.target.id }) { card ->
                         DeviceCard(card, opened, onPlace = { place ->
-                            host.open(FILES_DIR, dirParams(card.target, place.path, card.roots!!))
+                            // 이 휴대폰을 처음 열 때(허용 전) 한 번 "모든 파일 접근" 안내(UX-304 3절)
+                            val access = host.core.localAccess
+                            if (card.target.id == LOCAL_TARGET && access != null && !access.granted) askAccess = true
+                            else host.open(FILES_DIR, dirParams(card.target, place.path, card.roots!!))
                         }, onBlocked = { sheet = card.target })
                     }
                 }
@@ -282,7 +304,23 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                 }
             }
         }
+        if (askAccess) AccessSheet(onAllow = { askAccess = false; host.core.localAccess?.request() }, onClose = { askAccess = false })
         reading?.let { r -> Reader(host, r, onChange = { reading = it }) }
+    }
+}
+
+/** Android "모든 파일 접근" 안내. [허용하러 가기]는 설정 화면을 연다 — 돌아와 다시 누르면 열린다. */
+@Composable
+internal fun AccessSheet(onAllow: () -> Unit, onClose: () -> Unit) {
+    val c = MoonletTheme.colors
+    BottomSheet(onClose) {
+        SheetFrame("이 휴대폰 파일 열기", onClose) {
+            Column(Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
+                Text("다운로드·문서 폴더의 책과 그림을 열려면 '모든 파일 접근'을 한 번 허용해 주세요.", style = MaterialTheme.typography.bodyLarge, color = c.text)
+                Text("설정에서 Moonlet을 켜고 돌아오면 돼요. 파일은 이 휴대폰 안에서만 읽어요.", style = MaterialTheme.typography.bodyMedium, color = c.textMuted)
+                MoonletButton("허용하러 가기", onAllow, Modifier.fillMaxWidth().testTag("access-allow"))
+            }
+        }
     }
 }
 
@@ -397,6 +435,8 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         val wide = LocalTopBar.current == null
         val name = path.trimEnd(sep.first()).substringAfterLast(sep.first()).ifEmpty { path }
         val transfers = host.core.fileTransfers
+        // 이 기기 폴더: 받기·올리기 없음(서버를 거치지 않는다). 새 폴더·이름 바꾸기·휴지통은 그대로
+        val local = target == LOCAL_TARGET
         val conflict = remember { mutableStateOf<ConflictAsk?>(null) }
         val clipboard = LocalClipboardManager.current
         fun copyPaths(paths: List<String>) = copyPathsTo(clipboard, paths)?.let { host.toast(it) }
@@ -438,13 +478,13 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         val body: @Composable () -> Unit = {
             FolderBody(this, host.listState, shown, wide, prefs, onTap = ::tap, onLong = { e -> if (e.path !in selected) selected += e.path; anchor = e.path },
                 onMenu = { menuFor = it }, menuFor = menuFor, closeMenu = { menuFor = null },
-                download = { transfers.download(target, targetName, it) }, rename = { renaming = it }, trash = { trashing = listOf(it) },
+                download = if (local) null else { e -> transfers.download(target, targetName, e) }, rename = { renaming = it }, trash = { trashing = listOf(it) },
                 onPath = { p -> host.push(FILES_DIR, mapOf("t" to target, "tn" to targetName, "p" to p, "s" to sep, "r" to (root ?: sep))) },
                 onAdd = { addSheet = true }, copyPath = { copyPaths(listOf(it.path)) })
         }
         FilesFrame(host) {
             if (selected.isNotEmpty()) SelectionScaffold(selected.size, onClear = { selected.clear() }, actions = {
-                IconButton(onClick = { chosen.filter { !it.isDir }.forEach { transfers.download(target, targetName, it) }; selected.clear() },
+                if (!local) IconButton(onClick = { chosen.filter { !it.isDir }.forEach { transfers.download(target, targetName, it) }; selected.clear() },
                     modifier = Modifier.testTag("sel-download")) { Icon(MoonletIcons.ArrowDown, contentDescription = "받기") }
                 Box {
                     IconButton(onClick = { selMenu = true }, modifier = Modifier.testTag("sel-menu")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기") }
@@ -470,7 +510,7 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
             BottomSheet(close) {
                 SheetFrame("$name 에 더하기", close) {
                     Column(Modifier.padding(bottom = Space.LG)) {
-                        if (picker != null) ListRow("파일 올리기(여러 개)", leading = { Icon(MoonletIcons.ArrowUp, contentDescription = null) },
+                        if (picker != null && !local) ListRow("파일 올리기(여러 개)", leading = { Icon(MoonletIcons.ArrowUp, contentDescription = null) },
                             modifier = Modifier.testTag("add-upload"), onClick = { close(); picker() })
                         ListRow("새 폴더", leading = { Icon(MoonletIcons.Folder, contentDescription = null) }, modifier = Modifier.testTag("add-folder"),
                             onClick = { close(); mkdir = true })
@@ -577,7 +617,8 @@ internal fun FolderBody(
     onMenu: (FileEntry) -> Unit,
     menuFor: FileEntry?,
     closeMenu: () -> Unit,
-    download: (FileEntry) -> Unit,
+    /** null이면 받기 없음(이 기기 폴더 — 이미 이 기기에 있다). */
+    download: ((FileEntry) -> Unit)?,
     rename: (FileEntry) -> Unit,
     trash: (FileEntry) -> Unit,
     onPath: (String) -> Unit,
@@ -611,7 +652,7 @@ internal fun FolderBody(
     @Composable
     fun ContextMenu(e: FileEntry) {
         MoonletDropdownMenu(menuFor?.path == e.path, onDismissRequest = closeMenu) {
-            if (!e.isDir) DropdownMenuItem(text = { Text("받기") }, onClick = { closeMenu(); download(e) })
+            if (!e.isDir && download != null) DropdownMenuItem(text = { Text("받기") }, onClick = { closeMenu(); download(e) })
             DropdownMenuItem(text = { Text("경로 복사") }, onClick = { closeMenu(); copyPath(e) }, modifier = Modifier.testTag("menu-copy-path"))
             DropdownMenuItem(text = { Text("이름 바꾸기") }, onClick = { closeMenu(); rename(e) })
             DropdownMenuItem(text = { Text("휴지통으로") }, onClick = { closeMenu(); trash(e) })
@@ -832,8 +873,9 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                             Info("수정일", stampText(e.mtime))
                             Info("경로", "$targetName · ${e.path}")
                         }
-                        MoonletButton("받기", { host.core.fileTransfers.download(target, targetName, e) }, Modifier.fillMaxWidth().testTag("preview-download"),
-                            icon = MoonletIcons.ArrowDown)
+                        // 이 기기 파일은 이미 여기 있다 — 받기 없음
+                        if (target != LOCAL_TARGET) MoonletButton("받기", { host.core.fileTransfers.download(target, targetName, e) },
+                            Modifier.fillMaxWidth().testTag("preview-download"), icon = MoonletIcons.ArrowDown)
                     }
                 }
             }

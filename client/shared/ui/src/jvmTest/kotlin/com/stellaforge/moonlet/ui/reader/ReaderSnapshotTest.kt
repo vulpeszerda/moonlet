@@ -31,7 +31,10 @@ import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.files.AccessSheet
 import com.stellaforge.moonlet.ui.files.DeviceCard
+import com.stellaforge.moonlet.ui.files.androidPlaces
+import com.stellaforge.moonlet.ui.files.localTarget
 import com.stellaforge.moonlet.ui.files.FILES_DIR
 import com.stellaforge.moonlet.ui.files.Place
 import com.stellaforge.moonlet.ui.files.TargetCard
@@ -148,6 +151,7 @@ class ReaderSnapshotTest {
             "reader-comic-vertical" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(vertical = true), null, {}, {}, {}, {}, cache = remember { cache() }) },
             "reader-comic-view" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(vertical = true), null, {}, {}, {}, {}, cache = remember { cache() }, initialSheet = true) },
             "files-home-reading" to { FilesHome() },
+            "files-access-sheet" to { FilesHome(); AccessSheet({}, {}) },
         )
         for ((name, content) in shots) {
             File(out, "$name.phone.png").writeBytes(png(scene(360, 780, ThemeMode.LIGHT, content)))
@@ -185,7 +189,10 @@ class ReaderSnapshotTest {
         ScreenScaffold("파일", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
                 item { ReadingCard(recs, offline = { it.source == "lap-1" }, cover = { null }, onOpen = {}, now = now) }
-                items(listOf(TargetCard(mini, roots, places, null), TargetCard(laptop, null, emptyList(), null))) {
+                // 이 휴대폰(다운로드·문서·내장 저장소) — 이어 읽기 3줄 + 이 휴대폰 3줄에서도 맥미니 홈·다운로드가 첫 화면 안(UX-304 2절)
+                val phone = localTarget("android")!!
+                val phoneCard = TargetCard(phone, FileRoots("/storage/emulated/0", emptyList(), "/", "android"), androidPlaces("/storage/emulated/0"), null)
+                items(listOf(phoneCard, TargetCard(mini, roots, places, null), TargetCard(laptop, null, emptyList(), null))) {
                     DeviceCard(it, FILES_DIR to emptyMap(), {}, {})
                 }
             }

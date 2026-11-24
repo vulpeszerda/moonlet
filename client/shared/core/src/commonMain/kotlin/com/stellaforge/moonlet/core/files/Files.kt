@@ -10,6 +10,18 @@ import kotlinx.serialization.Serializable
 
 const val SERVER_TARGET = "server"
 
+/** 이 기기(서버를 거치지 않고 이 앱이 바로 읽는 파일, UX-304 3절). 서버 대상 id(기기 id·"server")와 겹치지 않는다. */
+const val LOCAL_TARGET = "local"
+
+/**
+ * 이 기기 파일을 읽는 데 필요한 허용(Android "모든 파일 접근"). 허용이 필요 없는 플랫폼(데스크톱)은 null.
+ * [request]는 설정 화면을 연다 — 돌아온 뒤 [granted]를 다시 본다.
+ */
+interface LocalFileAccess {
+    val granted: Boolean
+    fun request()
+}
+
 /** 파일을 볼 수 있는 곳 하나(맥미니·데스크톱 기기). 준비 안 됐으면 [reason](offline·disabled·needs_update·unsupported)과 [detail]. */
 @Serializable
 data class FileTarget(

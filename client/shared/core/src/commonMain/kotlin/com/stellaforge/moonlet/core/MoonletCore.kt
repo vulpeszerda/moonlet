@@ -89,6 +89,10 @@ class PlatformServices(
     val remoteControl: RemoteControlHost? = null,
     /** 파일 탐색기의 기기 쪽(서버가 rc fs_*로 이 기기 파일을 다룸, AR-51). 데스크톱(맥·Windows)만 넘긴다. */
     val remoteFiles: RemoteFilesHost? = null,
+    /** '파일'·뷰어의 "이 휴대폰"/"이 PC" — 서버를 거치지 않고 이 기기 파일을 바로 읽는다(UX-304). Android·데스크톱만. */
+    val localFiles: RemoteFilesHost? = null,
+    /** [localFiles]를 읽기 전에 받아야 하는 허용(Android). 필요 없으면 null. */
+    val localAccess: com.stellaforge.moonlet.core.files.LocalFileAccess? = null,
 )
 
 /**
@@ -163,7 +167,10 @@ class MoonletCore(private val platform: PlatformServices) {
     )
     /** 원격 조종. 허용은 이 기기에서만 켠다(데스크톱 창 메뉴). 호스트가 없는 플랫폼은 null. */
     /** 파일 탐색기 데이터(앱 화면용, AR-51). 집주인만 서버가 받아 준다. */
-    val files = FilesRepository(api)
+    val files = FilesRepository(api, platform.localFiles)
+
+    /** 이 기기 파일 허용(Android). null이면 허용이 필요 없다. */
+    val localAccess get() = platform.localAccess
     /** 파일 올리기·받기(앱 전체 하나 — 파일 화면을 떠나도 이어진다). */
     val fileTransfers = FileTransfers(files, scope)
     val remote: RemoteControlAgent? = if (platform.remoteControl == null && platform.remoteFiles == null) null else

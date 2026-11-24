@@ -48,6 +48,7 @@ fun main() {
     )
     val clientId = System.getProperty("moonlet.googleClientId").orEmpty()
     val clientSecret = System.getProperty("moonlet.googleClientSecret").orEmpty()
+    val files = runCatching { JvmFilesHost() }.getOrNull()
     val core = MoonletCore(
         PlatformServices(
             platform = ClientPlatform.Desktop,
@@ -68,7 +69,9 @@ fun main() {
             // 원격 조종(맥미니 AI가 이 화면을 보고 누름)은 Windows만. macOS는 화면 기록·손쉬운 사용 권한이 따로 필요해 뺀다.
             remoteControl = if (isWindows()) runCatching { RobotRemoteHost() }.getOrNull() else null,
             // 파일 탐색기(AR-51): 맥·Windows 모두. 허용 스위치는 원격 조종과 같은 것을 쓴다(맥은 "파일만").
-            remoteFiles = runCatching { JvmFilesHost() }.getOrNull(),
+            remoteFiles = files,
+            // '파일'·뷰어의 "이 PC"(UX-304): 같은 파일 일을 서버를 거치지 않고 바로 쓴다. 허용 스위치와 상관없다(이 PC 사람이 이 PC 파일을 본다)
+            localFiles = files,
             // 세션 토큰은 OS 자격 증명 저장소(Windows DPAPI·macOS 키체인)에. 안 되는 OS·실패면 옛 Java Preferences(#828)
             sessionStore = osTokenVault(appDataDir())?.let(::SecureSessionStore) ?: SettingsSessionStore(),
         ),

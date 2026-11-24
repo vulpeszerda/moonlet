@@ -1,0 +1,175 @@
+package com.stellaforge.moonlet.android.files
+
+import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import android.webkit.MimeTypeMap
+import com.stellaforge.moonlet.core.files.LocalFileAccess
+import com.stellaforge.moonlet.core.remote.RemoteError
+import com.stellaforge.moonlet.core.remote.RemoteFileEntry
+import com.stellaforge.moonlet.core.remote.RemoteFileList
+import com.stellaforge.moonlet.core.remote.RemoteFileRoots
+import com.stellaforge.moonlet.core.remote.RemoteFileWriter
+import com.stellaforge.moonlet.core.remote.RemoteFilesHost
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+
+/**
+ * '파일'·뷰어의 "이 휴대폰"(UX-304 3절) — 내장 저장소를 `java.io.File`로 바로 읽는다(서버를 거치지 않음).
+ * "모든 파일 접근"([AndroidFileAccess])을 받아야 다운로드·문서의 txt·zip이 보인다.
+ * 지우기는 휴지통이 없어 `no_trash`로 거절한다(영구 삭제 없음 — 파일 탐색기 규칙과 같다). 올리기는 없다.
+ */
+class AndroidFilesHost : RemoteFilesHost {
+    override val hostName: String = Build.MODEL ?: "휴대폰"
+    override val os: String = "android"
+
+    private val home: File get() = Environment.getExternalStorageDirectory()
+
+    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) {
+        try {
+            block()
+        } catch (e: RemoteError) {
+            throw e
+        } catch (e: SecurityException) {
+            throw RemoteError("permission", "이 폴더를 열 권한이 없어요")
+        } catch (e: IOException) {
+            throw RemoteError("failed", e.message ?: "파일을 다루다 실패했어요")
+        }
+    }
+
+    private fun file(raw: String): File {
+        val f = File(raw)
+        if (!f.isAbsolute) throw RemoteError("bad_args", "절대 경로여야 해요")
+        return f
+    }
+
+    override suspend fun roots(): RemoteFileRoots = io { RemoteFileRoots(home.path, emptyList(), "/", os) }
+
+    override suspend fun list(path: String, max: Int): RemoteFileList = io {
+        val dir = file(path)
+        if (!dir.exists()) throw RemoteError("not_found", "폴더가 없어요")
+        if (!dir.isDirectory) throw RemoteError("not_dir", "폴더가 아니에요")
+        // 허용이 없으면 listFiles가 null — 권한 문제로 알린다
+        val children = (dir.listFiles() ?: throw RemoteError("permission", "이 폴더를 열 권한이 없어요"))
+            .sortedWith(compareBy<File>({ it.name.lowercase() }, { it.name }))
+        RemoteFileList(dir.path, dir.parent, children.take(max).map(::entry), children.size, children.size > max)
+    }
+
+    override suspend fun stat(path: String): RemoteFileEntry = io {
+        val f = file(path)
+        if (!f.exists()) throw RemoteError("not_found", "파일이 없어요")
+        entry(f)
+    }
+
+    private fun entry(f: File): RemoteFileEntry {
+        val dir = f.isDirectory
+        val ext = f.name.substringAfterLast('.', "").lowercase()
+        return RemoteFileEntry(
+            name = f.name,
+            path = f.path,
+            kind = if (dir) "dir" else if (f.isFile) "file" else "other",
+            size = if (dir) 0 else f.length(),
+            mtime = f.lastModified(),
+            hidden = f.name.startsWith("."),
+            mime = if (dir) null else MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext),
+            readable = f.canRead(),
+            writable = f.canWrite(),
+        )
+    }
+
+    override suspend fun readText(path: String, maxBytes: Int): Pair<ByteArray, Long> = io {
+        val f = file(path)
+        RandomAccessFile(f, "r").use { r ->
+            val buf = ByteArray(minOf(maxBytes.toLong(), r.length()).toInt())
+            r.readFully(buf)
+            buf to r.length()
+        }
+    }
+
+    override suspend fun thumb(path: String, maxSide: Int): ByteArray = io {
+        val f = file(path)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, bounds)
+        if (bounds.outWidth <= 0) throw RemoteError("not_image", "그림이 아니에요")
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
+        val bitmap = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: throw RemoteError("not_image", "그림이 아니에요")
+        ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it); bitmap.recycle() }.toByteArray()
+    }
+
+    override suspend fun mkdir(path: String): RemoteFileEntry = io {
+        val f = file(path)
+        if (f.exists()) throw RemoteError("exists", "같은 이름이 이미 있어요")
+        if (!f.mkdir()) throw RemoteError("permission", "폴더를 만들 수 없어요")
+        entry(f)
+    }
+
+    override suspend fun rename(path: String, name: String): RemoteFileEntry = io {
+        if (name.isBlank() || '/' in name) throw RemoteError("bad_name", "이름이 올바르지 않아요")
+        val f = file(path)
+        val to = File(f.parentFile, name)
+        if (to.exists()) throw RemoteError("exists", "같은 이름이 이미 있어요")
+        if (!f.renameTo(to)) throw RemoteError("permission", "이름을 바꿀 수 없어요")
+        entry(to)
+    }
+
+    override suspend fun trash(path: String) {
+        throw RemoteError("no_trash", "휴대폰에는 휴지통이 없어 지우지 않아요")
+    }
+
+    override suspend fun read(path: String, offset: Long, max: Int): ByteArray = io {
+        RandomAccessFile(file(path), "r").use { r ->
+            if (offset >= r.length()) return@use ByteArray(0)
+            val buf = ByteArray(minOf(max.toLong(), r.length() - offset).toInt())
+            r.seek(offset)
+            r.readFully(buf)
+            buf
+        }
+    }
+
+    override suspend fun openWrite(path: String, onConflict: String): RemoteFileWriter =
+        throw RemoteError("permission", "이 휴대폰으로 올리기는 없어요")
+}
+
+/** "모든 파일 접근"(Android 11+) · 저장소 읽기(10 이하). [request]는 설정 화면(또는 권한 창)을 연다. */
+class AndroidFileAccess(private val context: Context, private val activity: () -> Activity?) : LocalFileAccess {
+    override val granted: Boolean
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager()
+        else context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+
+    override fun request() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            activity()?.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), REQUEST_CODE)
+            return
+        }
+        val app = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+        try {
+            start(app)
+        } catch (e: ActivityNotFoundException) {
+            start(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        }
+    }
+
+    private fun start(intent: Intent) {
+        val a = activity()
+        if (a != null) a.startActivity(intent) else context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private companion object {
+        const val REQUEST_CODE = 4107
+    }
+}
