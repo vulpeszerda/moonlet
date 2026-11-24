@@ -87,6 +87,10 @@ async def file(u: int, s: int, p: str, exp: int, sig: str, request: Request, ses
         "Referrer-Policy": "no-referrer",
         "Cache-Control": "private, no-store",
     }
+    # 세션이 쓴 HTML·SVG를 inline으로 열어도 스크립트·폼이 우리 출처에서 돌지 않게(#823, tf.py와 같은 머리).
+    # PDF만 뺀다 — 브라우저 PDF 보기가 sandbox 문서에서는 열리지 않아 미리보기가 깨진다.
+    if not mime.startswith("application/pdf"):
+        headers["Content-Security-Policy"] = "sandbox"
     if length := r.headers.get("content-length"):
         headers["Content-Length"] = length
     return StreamingResponse(r.aiter_raw(), media_type=mime, headers=headers, background=BackgroundTask(close))

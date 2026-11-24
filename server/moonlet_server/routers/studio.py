@@ -48,6 +48,7 @@ async def file(u: int, s: int, i: str, v: str, exp: int, sig: str, request: Requ
         headers={
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "sandbox",  # 지금은 png·mp4·jpeg뿐이지만 cc·tf 파일 받기와 같은 머리(#823)
             # 비공개 기록은 기기 디스크 캐시에도 남기지 않는다(앱 Coil이 이 머리를 따른다).
             "Cache-Control": "private, no-store" if private else "private, max-age=3600",
         },
