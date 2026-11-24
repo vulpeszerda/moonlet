@@ -1,3 +1,7 @@
+import re
+import threading
+import time
+from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -49,6 +53,31 @@ def token_fits_user(claims: SessionClaims, created_at: datetime) -> bool:
     return claims.issued_at >= int(at.timestamp())
 
 
+class LoginRateLimiter:
+    """IP별 로그인 시도 횟수 제한(issue #830) — 창(window_s) 안에 limit번까지. 가족 몇 명의 정상 로그인에는 걸리지 않을 만큼 느슨하게."""
+
+    def __init__(self, limit: int = 30, window_s: float = 60.0, clock=time.monotonic):
+        self._limit = limit
+        self._window = window_s
+        self._clock = clock
+        self._hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        now = self._clock()
+        with self._lock:
+            # 오래된 IP를 지워 표가 끝없이 커지지 않게
+            if len(self._hits) > 10_000:
+                self._hits = {k: q for k, q in self._hits.items() if q and q[-1] > now - self._window}
+            q = self._hits.setdefault(key, deque())
+            while q and q[0] <= now - self._window:
+                q.popleft()
+            if len(q) >= self._limit:
+                return False
+            q.append(now)
+            return True
+
+
 @dataclass(frozen=True)
 class GoogleIdentity:
     email: str
@@ -60,16 +89,61 @@ class GoogleVerifier(Protocol):
     def verify(self, token: str) -> GoogleIdentity: ...
 
 
+CERTS_DEFAULT_TTL = 3600.0  # Cache-Control max-age가 없을 때 Google 인증서를 다시 받는 간격(초)
+_MAX_AGE = re.compile(r"max-age=(\d+)")
+# JWT 모양: base64url 세 조각. Google ID 토큰은 1~2KB라 8KB면 넉넉하다(issue #830).
+_JWT_SHAPE = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
+MAX_ID_TOKEN_LEN = 8192
+
+
+class CachingCertsRequest:
+    """google-auth의 Request를 감싸 GET 응답(Google 공개 인증서)을 캐시한다(issue #830).
+
+    검증할 때마다 인증서를 HTTPS로 받으면, 로그인 안 한 요청만으로 워커가 바깥 요청에 묶인다.
+    캐시 기간은 응답의 Cache-Control max-age를 따르고, 없으면 1시간. 200이 아닌 응답은 캐시하지 않는다.
+    """
+
+    def __init__(self, inner=None, clock=time.monotonic):
+        self._inner = inner or google_requests.Request()
+        self._clock = clock
+        self._cache: dict[str, tuple[float, object]] = {}
+        self._lock = threading.Lock()
+
+    def __call__(self, url, method="GET", body=None, headers=None, timeout=None, **kwargs):
+        if method != "GET" or body is not None:
+            return self._inner(url, method=method, body=body, headers=headers, timeout=timeout, **kwargs)
+        now = self._clock()
+        with self._lock:
+            hit = self._cache.get(url)
+            if hit and hit[0] > now:
+                return hit[1]
+        response = self._inner(url, method=method, body=body, headers=headers, timeout=timeout, **kwargs)
+        if getattr(response, "status", None) == 200:
+            ttl = CERTS_DEFAULT_TTL
+            headers = getattr(response, "headers", None) or {}
+            cache_control = next((str(v) for k, v in headers.items() if k.lower() == "cache-control"), "")
+            m = _MAX_AGE.search(cache_control.lower())
+            if m:
+                ttl = float(m.group(1))
+            if ttl > 0:
+                with self._lock:
+                    self._cache[url] = (now + ttl, response)
+        return response
+
+
 class GoogleIdTokenVerifier:
     """Google ID 토큰의 서명·만료·발급자·aud를 검증한다."""
 
-    def __init__(self, client_ids: list[str]):
+    def __init__(self, client_ids: list[str], request=None):
         self._client_ids = client_ids
-        self._request = google_requests.Request()
+        self._request = request or CachingCertsRequest()
 
     def verify(self, token: str) -> GoogleIdentity:
         if not self._client_ids:
             raise InvalidToken("MOONLET_GOOGLE_CLIENT_IDS가 설정되지 않았습니다")
+        # JWT 모양이 아니면 인증서를 받으러 가기 전에 거절한다(issue #830).
+        if len(token) > MAX_ID_TOKEN_LEN or not _JWT_SHAPE.fullmatch(token):
+            raise InvalidToken("JWT 모양이 아닙니다")
         try:
             claims = google_id_token.verify_oauth2_token(token, self._request, audience=self._client_ids)
         except ValueError as e:

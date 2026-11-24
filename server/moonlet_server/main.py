@@ -29,7 +29,7 @@ from .screen import ScreenView
 from .realtime import ConnectionHub
 from .release_queue import ReleaseQueue
 from .routers import admin, app_updates, auth, cc as cc_router, claude, features, files as files_router, me, messages, news as news_router, studio, tf as tf_router, ui, usage, vpn, ws
-from .security import GoogleIdTokenVerifier, GoogleVerifier
+from .security import GoogleIdTokenVerifier, GoogleVerifier, LoginRateLimiter
 from .tf import TfCli, TfWatcher
 from .tools import StudioWatcher, ToolCli
 from .ui import chat_ui
@@ -180,6 +180,7 @@ def create_app(
     app.state.settings = settings
     app.state.release_queue = ReleaseQueue(settings.release_repo)
     app.state.google_verifier = google_verifier or GoogleIdTokenVerifier(settings.google_client_id_list)
+    app.state.login_limiter = LoginRateLimiter()
 
     # 이용 기록은 CORS 안쪽에 둬서 브라우저 사전 요청(OPTIONS)은 남기지 않는다.
     app.add_middleware(UiGzip)
