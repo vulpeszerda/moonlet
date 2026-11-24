@@ -28,7 +28,7 @@ echo "==> 1/3 서버: 화면 JSON"
 (cd "$ROOT/server" && uv run pytest -q tests/test_ui_snapshot.py)
 
 echo "==> 2/3 앱 렌더러: PNG"
-(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*ListMarkTest' --tests '*KeyboardInsetTest' --tests '*ChatSnapshotTest' --tests '*NovaTest' --tests '*BottomFadeTest' --tests '*FilesSnapshotTest' --tests '*ArticleTest' --rerun)
+(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*ListMarkTest' --tests '*KeyboardInsetTest' --tests '*ChatSnapshotTest' --tests '*NovaTest' --tests '*BottomFadeTest' --tests '*FilesSnapshotTest' --tests '*ArticleTest' --tests '*ChatUiTest' --rerun)
 
 echo "==> 3/3 index.html"
 {
@@ -58,6 +58,9 @@ echo "==> 3/3 index.html"
     echo "<figure><div class=\"row\"><img src=\"png/$name.native.tall.png\" alt=\"$name 답 전체\"><img src=\"png/$name.native.dark.tall.png\" alt=\"$name 답 전체 다크\"></div><figcaption>$name(답 전체)</figcaption></figure>"
     # 카드 둘 줄 · 진행 막대 카드 · 블록 6개(넘친 블록 안내) — DV-1662
     echo "<figure><div class=\"row\"><img src=\"png/$name-more.native.tall.png\" alt=\"$name-more 답 전체\"><img src=\"png/$name-more.native.dark.tall.png\" alt=\"$name-more 답 전체 다크\"></div><figcaption>$name-more(카드 높이·진행 막대·넘친 블록)</figcaption></figure>"
+    # tf 티켓 본문 폭(304dp)의 대화 UI 블록(ChatUiTest.drawAt304, issue #797 · UX-301): 라이트 · 다크
+    name=native-chat-ui.w304
+    echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\"></div><figcaption>$name(tf 티켓 폭 304dp UI 블록)</figcaption></figure>"
     # 네이티브 화면('나'·메시지·구성원 편집 대화상자 — NativeSnapshotTest)
     for name in native-me native-messages native-member-dialog; do
         echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\">"
