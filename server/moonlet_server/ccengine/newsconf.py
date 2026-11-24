@@ -149,13 +149,16 @@ def _norm(s) -> str:
     return " ".join(str(s or "").split())
 
 
-def said_recently(store, sid: int, said: str) -> bool:
-    """owner_said가 그 세션 최근 집주인 메시지 RECENT개 중 하나에 실제로 들어 있나(공백은 하나로 보고 맞댄다).
-    한 글자 말("응")은 메시지 전체가 그 말일 때만 — 아무 메시지에나 들어 있는 글자로 확인을 지어내지 못하게."""
+def said_recently(store, sid: int, said: str, recent: int | None = RECENT) -> bool:
+    """owner_said가 그 세션 최근 집주인 메시지 recent개(None이면 전부) 중 하나에 실제로 들어 있나(공백은 하나로 보고 맞댄다).
+    한 글자 말("응")은 메시지 전체가 그 말일 때만 — 아무 메시지에나 들어 있는 글자로 확인을 지어내지 못하게.
+    spawn·예약이 연 세션의 첫 프롬프트(`user` 줄의 `origin`, #820)는 집주인 원문이 아니라 세지 않는다.
+    깨우기 글은 `user` 줄을 만들지 않아 처음부터 들지 않는다."""
     said = _norm(said)
     if not said:
         return False
-    texts = [_norm(e["data"].get("text")) for e in store.events_of(sid, ("user",))[-RECENT:]]
+    owner = [e for e in store.events_of(sid, ("user",)) if not e["data"].get("origin")]
+    texts = [_norm(e["data"].get("text")) for e in (owner if recent is None else owner[-recent:])]
     return any(said == t or (len(said) >= 2 and said in t) for t in texts)
 
 

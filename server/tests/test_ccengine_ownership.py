@@ -167,7 +167,7 @@ def test_scheduled_sessions_use_git_checked_off_loop(cfg, tmp_path, monkeypatch,
     """예약 루프는 git(레포 맨 위인가)을 worker에서 미리 보고 그 값으로 세션을 연다 — 루프에서 git을 부르지 않는다."""
     from datetime import datetime
     e = Engine(cfg, Store(cfg.data_dir / "engine.db"), "hook-token")
-    monkeypatch.setattr(e, "send_message", lambda sid, text, files=None, cid=None: True)
+    monkeypatch.setattr(e, "send_message", lambda sid, text, files=None, cid=None, origin="": True)
     path = tmp_path / "work/demo"
     path.mkdir(parents=True)
     r = e.store.add_repo("demo", str(path))
