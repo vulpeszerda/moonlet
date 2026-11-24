@@ -311,17 +311,18 @@ def test_answer_with_owner_decision_applies(eng, repo, tmp_path):
     owner_said가 없거나 선택지에 없는 답이면 내지 않는다. 번호 접두어(`moonlet.UP-5`)도 받는다."""
     sid = _session(eng, repo)
     for bad, word in (({"choice": "기각"}, "owner_said"), ({"choice": "몰라", **OK}, "채택, 기각"),
-                      ({"choice": "기각", "note": "a | b", **OK}, "|"), ({"ticket": "UP-6", "choice": "기각", **OK}, "기다리는 티켓이 아니다")):
+                      ({"ticket": "UP-6", "choice": "기각", **OK}, "기다리는 티켓이 아니다")):
         err, out = _tf(eng, sid, "answer", {"ticket": "UP-5", **bad})
         assert err and word in out["error"], (bad, out)
     assert not tf_stdin(tmp_path)
 
-    err, out = _tf(eng, sid, "answer", {"ticket": "moonlet.UP-5", "choice": "기각", "note": "지금은 안 한다\n다음 주에",
+    # #834: 코멘트의 `|`는 거절하지 않고 그대로 간다(엔진 apply는 코멘트 칸을 줄 끝까지 받는다)
+    err, out = _tf(eng, sid, "answer", {"ticket": "moonlet.UP-5", "choice": "기각", "note": "지금은 | 안 한다\n다음 주에",
                                         "owner_said": "이거 기각해"})
     assert not err and out == {**out, "ok": True, "answered": True, "ticket": "UP-5", "choice": "기각", "instance": "moonlet"}
     (apply,) = [c for c in tf_calls(tmp_path) if c[1] == "apply"]
     assert apply == ["ticket", "apply", f"--via=그리핀 세션 {sid}", "--", str(tmp_path / "moonlet-tf"), "-"]
-    assert tf_stdin(tmp_path) == ["결정 보드 답변\n- UP-5 | 기각 | 지금은 안 한다 다음 주에\n"]  # TfCli.answer와 같은 꼴
+    assert tf_stdin(tmp_path) == ["결정 보드 답변\n- UP-5 | 기각 | 지금은 | 안 한다 다음 주에\n"]  # TfCli.answer와 같은 꼴
     (note,) = [c for c in tf_calls(tmp_path) if c[1] == "note"]
     assert note[-2:] == ["UP-5", "집주인 결정(그리핀 대화 원문): 이거 기각해"]
     assert not [e for e in eng.events(sid) if e["kind"] in ("ask", "tf_ask")]  # 집주인에게 카드를 다시 누르게 하지 않는다

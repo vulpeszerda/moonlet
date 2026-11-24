@@ -357,7 +357,7 @@ class TfCli:
             return out
         lines = ["결정 보드 답변"]
         for tid, choice, note in answers:
-            lines.append(f"- {_ticket(tid)} | {_one_line(choice)} | {_one_line(note)}")
+            lines.append(_apply_line(tid, choice, note))
         return self.ticket(node, "apply", "--", "-", user=user, stdin="\n".join(lines) + "\n")
 
     def send(self, node: Node, user: User, text: str, priority: str, refs: list[str], attach: list[Path] = ()) -> dict:
@@ -456,7 +456,7 @@ def answer_steps(tid: str, kind: str, choice: str, note: str, attach: list[Path]
         picked = choice[:-len(RECOMMENDED)] if choice.endswith(RECOMMENDED) else choice
         return [("answer", [*refs, "--", tid, f"{picked} — {note}" if note else picked], None)]
     return [("note", [*refs, "--", tid, f"[{choice}] 답에 붙인 파일" + (f" — {note}" if note else "")], None),
-            ("apply", ["--", "-"], f"결정 보드 답변\n- {tid} | {choice} | {note}\n")]
+            ("apply", ["--", "-"], f"결정 보드 답변\n{_apply_line(tid, choice, note)}\n")]
 
 
 # ---- 답에 붙일 파일 맡기기(LEADER-920) ----
@@ -561,7 +561,23 @@ def _ticket(tid: str) -> str:
 
 
 def _one_line(value: str) -> str:
+    # str.split()은 엔진 apply가 줄로 나누는 문자(\n·\r· ·\x1c 등, str.splitlines)를 모두 공백으로 본다
     return " ".join((value or "").split())
+
+
+_OPTION_ID = re.compile(r"^([A-Za-z0-9]+): ")
+
+
+def _apply_line(tid: str, choice: str, note: str) -> str:
+    """apply 답 줄 `- <티켓> | <선택> | <코멘트>`(#834). 엔진(humanboard._LINE)은 코멘트 칸을 줄 끝까지 받아 `|`가 그대로 가지만,
+    선택 칸은 `|`를 못 받는다(줄이 말없이 버려진다). 안 라벨에 `|`가 있으면 엔진이 함께 받는 안 id("B")만 보낸다."""
+    choice = _one_line(choice)
+    if "|" in choice:
+        m = _OPTION_ID.match(choice)
+        if not m:
+            raise TfError("선택지에 '|'가 있어 보낼 수 없어요")
+        choice = m.group(1)
+    return f"- {_ticket(tid)} | {choice} | {_one_line(note)}"
 
 
 def _error_text(stderr: str) -> str:

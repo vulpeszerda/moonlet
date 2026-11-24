@@ -78,10 +78,21 @@ def test_click_key_scroll_send_ops(local):
     assert run(local, "key", "ctrl+l").returncode == 0
     assert run(local, "scroll", "5", "6", "-3").returncode == 0
     click, key, scroll = FakeLocal.calls
+    origin = click.pop("origin")
     assert click == {"path": "/rc/devices/STELLA-PC/do", "op": "click", "args": {"x": 10, "y": 20, "button": "right", "count": 2},
                      "secret": False, "actor": "claude"}
+    assert origin["pid"] > 0 and "cc_session" not in origin  # 그리핀 턴 밖이면 세션 칸은 없다
     assert key["path"] == "/rc/devices/-/do" and key["args"] == {"combo": "ctrl+l"}
     assert scroll["args"] == {"x": 5, "y": 6, "dy": -3}
+
+
+def test_origin_comes_from_env_not_actor(local):
+    """#834: 기록의 출처는 --actor(고른 이름)와 따로, 부른 프로세스 env(그리핀 세션·턴)에서 온다."""
+    r = run({**local, "MOONLET_CC_SESSION": "42", "MOONLET_CC_TURN": "7"}, "--actor", "누구든", "key", "enter")
+    assert r.returncode == 0, r.stderr
+    call = FakeLocal.calls[-1]
+    assert call["actor"] == "누구든"
+    assert (call["origin"]["cc_session"], call["origin"]["cc_turn"]) == ("42", "7") and call["origin"]["pid"] > 0
 
 
 def test_new_input_options(local):

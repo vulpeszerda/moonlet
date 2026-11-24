@@ -45,6 +45,18 @@ OPS = (*DEVICE_OPS, "batch")
 FS_OPS = ("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv")
 FS_TIMEOUTS = {"fs_list": 15.0, "fs_preview": 15.0, "fs_trash": 30.0}  # 나머지 10초
 FS_PATHS_MAX = 100
+# 기록에 남길 요청 출처(#834). 부른 쪽(scripts/moonlet-rc)이 자기 env·PID에서 채운다 — actor(표시 이름)와 따로.
+# 그리핀 턴이면 세션 엔진이 넣어 준 MOONLET_CC_SESSION·MOONLET_CC_TURN이 들어온다. 정한 칸만, 짧게 남긴다.
+ORIGIN_KEYS = ("cc_session", "cc_turn", "pid", "ppid", "cwd")
+ORIGIN_VALUE_MAX = 200
+
+
+def clean_origin(origin: Any) -> dict[str, str]:
+    if not isinstance(origin, dict):
+        return {}
+    return {k: str(origin[k])[:ORIGIN_VALUE_MAX] for k in ORIGIN_KEYS if origin.get(k) not in (None, "")}
+
+
 BUTTONS = ("left", "right", "middle")
 MODS = ("ctrl", "shift", "alt", "win")
 BATCH_MAX = 50
@@ -362,10 +374,13 @@ class RemoteControl:
 
     # ---- 명령 ----
 
-    async def run(self, ref: str, op: str, args: dict[str, Any], secret: bool = False, actor: str = "ai") -> dict[str, Any]:
-        """명령 하나를 보내고 결과 data를 돌려준다. 실패하면 RcError. 결과와 상관없이 기록한다."""
+    async def run(self, ref: str, op: str, args: dict[str, Any], secret: bool = False, actor: str = "ai",
+                  origin: dict[str, str] | None = None) -> dict[str, Any]:
+        """명령 하나를 보내고 결과 data를 돌려준다. 실패하면 RcError. 결과와 상관없이 기록한다.
+        actor는 부른 쪽이 고른 표시 이름일 뿐이다. 누가 불렀는지는 origin(부른 프로세스의 env·PID — [clean_origin])으로 따로 남긴다(#834)."""
+        origin = clean_origin(origin)
         if op == "batch":
-            return await self._batch(ref, args, secret, actor)
+            return await self._batch(ref, args, secret, actor, origin)
         started = time.monotonic()
         device_id, host, error, data = ref, "", "error", None
         try:
@@ -384,6 +399,7 @@ class RemoteControl:
             entry = {
                 "at": datetime.now(UTC).isoformat(timespec="seconds"),
                 "actor": actor[:64],
+                "origin": origin,
                 "device_id": device_id,
                 "host": host,
                 "op": op,
@@ -405,12 +421,13 @@ class RemoteControl:
             log.info("원격 조종 %s device=%s ok=%s %sms", op, device_id, entry["ok"], ms)
             self._record(entry)
 
-    async def _batch(self, ref: str, args: dict[str, Any], secret: bool, actor: str) -> dict[str, Any]:
+    async def _batch(self, ref: str, args: dict[str, Any], secret: bool, actor: str, origin: dict[str, str]) -> dict[str, Any]:
         """steps를 차례로 run한다(단계마다 기록). 실패하면 거기서 멈추고 그때까지의 결과를 돌려준다 — 뒤 단계는 보내지 않는다."""
         try:
             steps = validate_batch(args)
         except RcError as e:
-            self._record({"at": datetime.now(UTC).isoformat(timespec="seconds"), "actor": actor[:64], "device_id": ref, "host": "",
+            self._record({"at": datetime.now(UTC).isoformat(timespec="seconds"), "actor": actor[:64], "origin": origin,
+                          "device_id": ref, "host": "",
                           "op": "batch", "args": {"steps": len(args.get("steps") or [])}, "ok": False, "error": e.code, "ms": 0})
             raise
         results: list[dict[str, Any]] = []
@@ -420,7 +437,7 @@ class RemoteControl:
                 results.append({"op": op, "ok": True})
                 continue
             try:
-                results.append({"op": op, "ok": True, "data": await self.run(ref, op, step_args, secret, actor)})
+                results.append({"op": op, "ok": True, "data": await self.run(ref, op, step_args, secret, actor, origin)})
             except RcError as e:
                 results.append({"op": op, "ok": False, "error": e.code, "detail": e.detail})
                 break

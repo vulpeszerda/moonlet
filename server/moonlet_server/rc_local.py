@@ -2,7 +2,7 @@
 
 공개 앱(8790, Cloudflare Tunnel)에는 /rc/*가 없다. 연결 목록(ConnectionHub)이 메모리에 있어 같은 프로세스여야 한다.
   GET  /rc/devices                → [기기…]
-  POST /rc/devices/{ref}/do       {"op","args","secret","actor"} → {"ok":true,"data":{…}}
+  POST /rc/devices/{ref}/do       {"op","args","secret","actor","origin"} → {"ok":true,"data":{…}}
   GET  /rc/log?n=20               → [기록…] (최근 것부터)
   GET  /screen/devices            → [화면을 볼 수 있는 집주인 기기…] (최근에 쓴 것부터, screen.py)
   POST /screen/get                {"device","mode"} → {"ok":true,"data":{사진 base64 + 화면 정보}}
@@ -48,7 +48,8 @@ class DoRequest(BaseModel):
     op: str = Field(min_length=1, max_length=16)
     args: dict[str, Any] = {}
     secret: bool = False
-    actor: str = Field(default="ai", max_length=64)
+    actor: str = Field(default="ai", max_length=64)  # 표시 이름일 뿐(부른 쪽이 고름)
+    origin: dict[str, Any] = Field(default_factory=dict, max_length=8)  # 요청 출처 — rc.clean_origin이 정한 칸만 남김(#834)
 
 
 class ScreenGetRequest(BaseModel):
@@ -76,7 +77,8 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
     @app.post("/rc/devices/{ref}/do")
     async def do(ref: str, body: DoRequest):
         try:
-            data = await rc().run("" if ref == "-" else ref, body.op, body.args, secret=body.secret, actor=body.actor)
+            data = await rc().run("" if ref == "-" else ref, body.op, body.args, secret=body.secret, actor=body.actor,
+                                   origin=body.origin)
         except RcError as e:
             return JSONResponse({"error": e.code, "detail": e.detail}, status_code=e.status)
         return {"ok": True, "data": data}
