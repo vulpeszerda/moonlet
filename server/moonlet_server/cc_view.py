@@ -367,6 +367,17 @@ def changed_only(items: list[dict], events: list[dict], since: int, more: bool,
 
 # ── 지금 턴 · 질문 · 대기 ──
 
+ELAPSED_SLOT = "{t}"  # 엔진 status_tpl과 같은 자리 표시(ccengine.runner.ELAPSED_SLOT)
+
+
+def _tick(tpl: str | None, sec) -> dict:
+    """앱이 1초마다 경과를 다시 그릴 재료(DV-1706): 자리 표시가 든 글 · 이 데이터를 만든 때의 경과 초.
+    앱은 받은 때부터 제 시계로 초를 더해 tpl의 {t}를 채운다. 옛 엔진(값 없음)이면 비운다 — 앱은 text를 그대로 그린다."""
+    if not tpl or ELAPSED_SLOT not in tpl or not isinstance(sec, int):
+        return {}
+    return {"tpl": tpl, "elapsed": sec}
+
+
 def live_data(live: dict | None, tf_info: dict | None = None) -> dict | None:
     """지금 턴(SDUI live_now와 같은 값): 답 글 · 작업 목록 · 상태(움직이는 점 = working) · 답 끝이면 작업 줄."""
     if not live:
@@ -376,9 +387,13 @@ def live_data(live: dict | None, tf_info: dict | None = None) -> dict | None:
     elif live.get("answered"):
         st = {"text": live.get("status") or "답 끝", "tone": "idle", "working": False}
     else:
-        st = {"text": live.get("status") or "생각하는 중…", "tone": "live", "working": True}
-    jobs = [{"id": j["id"], "label": f"⚙ {j.get('label', '')} · {ui.JOB_WORDS.get(j.get('kind'), '작업')} · {j.get('elapsed', '')}"}
-            for j in live.get("jobs") or [] if j.get("id")] if live.get("answered") else []
+        st = {"text": live.get("status") or "생각하는 중…", "tone": "live", "working": True,
+              **_tick(live.get("status_tpl"), live.get("elapsed_s"))}
+
+    def job(j: dict) -> dict:
+        head = f"⚙ {j.get('label', '')} · {ui.JOB_WORDS.get(j.get('kind'), '작업')} · "
+        return {"id": j["id"], "label": head + j.get("elapsed", ""), **_tick(head + ELAPSED_SLOT, j.get("elapsed_s"))}
+    jobs = [job(j) for j in live.get("jobs") or [] if j.get("id")] if live.get("answered") else []
     return {"doc": answer_doc(live["text"], tf_info, live=not live.get("answered")) if live.get("text") else [], "todos": todos(live.get("todos") or []),
             "status": st, "jobs": jobs}
 

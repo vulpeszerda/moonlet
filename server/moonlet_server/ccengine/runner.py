@@ -196,6 +196,9 @@ def build_env(base: dict, extra: dict) -> dict:
     return env
 
 
+ELAPSED_SLOT = "{t}"  # status_tpl에서 경과 시간이 들어갈 자리(DV-1706) — 앱이 _elapsed와 같은 꼴로 채운다
+
+
 def _elapsed(sec: float) -> str:
     sec = int(sec)
     return f"{sec // 60}분 {sec % 60}초" if sec >= 60 else f"{sec}초"
@@ -388,7 +391,11 @@ class Engine:
         if t is None:
             return None
         now = time.time()
-        jobs = [{"id": j.id, "kind": j.kind, "label": j.label, "elapsed": _elapsed(now - j.started)} for j in t.jobs.values()]
+        # elapsed_s: 이 프레임을 만든 때의 경과 초 — 앱이 받은 뒤 제 시계로 1초마다 더해 그린다(DV-1706, 시계 차이 없음).
+        # 글(elapsed·status)은 옛 앱이 그대로 그린다.
+        jobs = [{"id": j.id, "kind": j.kind, "label": j.label, "elapsed": _elapsed(now - j.started),
+                 "elapsed_s": int(now - j.started)} for j in t.jobs.values()]
+        tick = {}
         if t.shell:
             status = bang.LIVE_STATUS
         elif t.answered_at is not None:
@@ -397,11 +404,13 @@ class Engine:
             # 집주인 확인을 기다리는 동안·답을 쓰는 동안은 '생각 중'과 갈라 보인다(DV-480: 확인 카드 대기도 '생각 중'처럼 보였다)
             what = ("확인 기다리는 중" if self.store.open_asks(sid) else f"도구 {t.tool}" if t.tool
                     else "답 쓰는 중" if t.text else "생각 중")
-            parts = [what, _elapsed(now - t.started)]
+            parts = [what, ELAPSED_SLOT]
             if t.subagents:
                 parts.append(f"하위 작업 {t.subagents}")
-            status = " · ".join(parts)
-        return {"text": t.text, "todos": t.todos, "status": status, "answered": t.answered_at is not None, "jobs": jobs}
+            tpl = " · ".join(parts)
+            status = tpl.replace(ELAPSED_SLOT, _elapsed(now - t.started), 1)
+            tick = {"status_tpl": tpl, "elapsed_s": int(now - t.started)}
+        return {"text": t.text, "todos": t.todos, "status": status, **tick, "answered": t.answered_at is not None, "jobs": jobs}
 
     def summary(self, s: dict) -> dict:
         return self.summaries([s])[0]

@@ -23,6 +23,7 @@ import com.stellaforge.moonlet.core.chat.LiveStatus
 import com.stellaforge.moonlet.core.chat.LiveTurn
 import com.stellaforge.moonlet.core.chat.OpResult
 import com.stellaforge.moonlet.core.chat.TextRun
+import com.stellaforge.moonlet.core.chat.ticked
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
@@ -51,6 +52,47 @@ class ChatLiveTest {
     private val out = File("build/griffin-live").apply { mkdirs() }
 
     private fun doc(text: String) = listOf(DocBlock(runs = listOf(TextRun(text))))
+
+    /** DV-1706: 경과 꼴은 서버 `_elapsed`와 같고, 옛 서버(tpl 없음)면 받은 글 그대로. */
+    @Test
+    fun tickedFormatsLikeServer() {
+        assertEquals("생각 중 · 12초", ticked("생각 중 · 10초", "생각 중 · {t}", 10, 2))
+        assertEquals("도구 Bash · 1분 0초 · 하위 작업 1", ticked("", "도구 Bash · {t} · 하위 작업 1", 59, 1))
+        assertEquals("⚙ find · 명령 · 12분 5초", ticked("", "⚙ find · 명령 · {t}", 725, 0))
+        assertEquals("생각 중 · 3초", ticked("생각 중 · 3초", null, null, 9), "옛 서버")
+        assertEquals("답 끝", ticked("답 끝", "답 끝", 3, 9), "자리 없는 글은 그대로")
+    }
+
+    /** DV-1706: 새 데이터가 안 와도 상태 줄·작업 줄의 경과가 1초마다 오른다(실제 시계로 2초 남짓 기다려 본다). */
+    @Test
+    fun elapsedRisesEverySecondWithoutNewData() {
+        var live by mutableStateOf(LiveStatus("생각 중 · 5초", working = true, tpl = "생각 중 · {t}", elapsed = 5))
+        val seen = mutableListOf<String>()
+        val scene = ImageComposeScene(100, 100, Density(1f)) { seen += ticking(live.text, live.tpl, live.elapsed) }
+        try {
+            scene.render(0)
+            assertEquals("생각 중 · 5초", seen.last())
+            val start = System.nanoTime()
+            val shown = mutableListOf<Pair<Long, String>>() // (실제 지난 ms, 보인 글)
+            var i = 0L
+            while (System.nanoTime() - start < 3_300_000_000L) {
+                Thread.sleep(100); scene.render(++i * 100_000_000L)
+                shown += (System.nanoTime() - start) / 1_000_000 to seen.last()
+            }
+            val texts = shown.map { it.second }.distinct()
+            assertEquals((5..texts.size + 4).map { "생각 중 · ${it}초" }, texts, "한 초씩 빠짐없이 오른다: $shown")
+            assertTrue(texts.size >= 4, "3.3초 동안 5→8초까지: $shown")
+            shown.forEach { (ms, s) -> // 렌더 사이 지연(0.2초 남짓)을 빼면 실제 지난 초와 맞는다
+                val sec = s.removePrefix("생각 중 · ").removeSuffix("초").toLong() - 5
+                assertTrue(sec in (ms - 400) / 1000..(ms + 400) / 1000, "${ms}ms에 $s")
+            }
+            live = LiveStatus("도구 Bash · 20초", working = true, tpl = "도구 Bash · {t}", elapsed = 20) // 새 데이터 — 그 값에서 다시 센다
+            scene.render(++i * 100_000_000L)
+            assertEquals("도구 Bash · 20초", seen.last())
+        } finally {
+            scene.close()
+        }
+    }
 
     @Test
     fun newCharactersFlowInUntilTheNextUpdate() {

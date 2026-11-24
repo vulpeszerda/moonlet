@@ -715,6 +715,9 @@ def test_coalesce(eng, repo, tmp_path, monkeypatch):
     assert eng.post(f"/v1/sessions/{sid}/messages", {"text": "둘"}) == {"queued": True}
     live = eng.wait(lambda: eng.session(sid)["live"], what="live")
     assert live["status"].split(" · ")[0] in ("생각 중", "답 쓰는 중")  # 글 조각이 오기 시작하면 답 쓰는 중(DV-480)
+    # 앱이 1초마다 경과를 다시 그릴 재료(DV-1706): 자리 표시를 채우면 status와 같다
+    assert "{t}" in live["status_tpl"] and isinstance(live["elapsed_s"], int)
+    assert live["status_tpl"].replace("{t}", f"{live['elapsed_s']}초") == live["status"]
     # 답하는 중에 보낸 글은 대화에 끼지 않고 대기 말풍선으로(LEADER-656) — 도는 claude라 [지금 보내기]가 된다
     w = eng.session(sid)["waiting"]
     assert [i["text"] for i in w["items"]] == ["하나", "둘"] and w["now"] is True

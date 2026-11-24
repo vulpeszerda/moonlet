@@ -1265,3 +1265,18 @@ def test_new_action_routes_announce(client):
     finally:
         hub.broadcast = orig
     assert [m["topics"] for m in sent if m.get("type") == "ui"] == [["admin.cc", "admin.cc:s:3"], ["admin.cc"], ["admin.cc"]]
+
+
+def test_live_tick():
+    """지금 턴의 경과가 1초마다 오르게(DV-1706): 엔진이 준 자리 표시 글·경과 초를 상태·작업 줄에 싣는다.
+    글(text·label)은 옛 앱이 그대로 그리게 남기고, 옛 엔진(값 없음)이면 싣지 않는다."""
+    live = {**fx.LIVE, "status_tpl": "도구 Bash · {t} · 하위 작업 1", "elapsed_s": 72}
+    st = cc_view.live_data(live)["status"]
+    assert st == {"text": "도구 Bash · 1분 12초 · 하위 작업 1", "tone": "live", "working": True,
+                  "tpl": "도구 Bash · {t} · 하위 작업 1", "elapsed": 72}
+    assert "tpl" not in cc_view.live_data(fx.LIVE)["status"]  # 옛 엔진
+    bg = {**fx.BG_LIVE, "jobs": [{**fx.BG_LIVE["jobs"][0], "elapsed_s": 250}]}
+    assert cc_view.live_data(bg)["jobs"] == [{"id": "b7x2", "label": "⚙ find / -name codex 2>/dev/null · 명령 · 4분 10초",
+                                              "tpl": "⚙ find / -name codex 2>/dev/null · 명령 · {t}", "elapsed": 250}]
+    assert "tpl" not in cc_view.live_data(fx.BG_LIVE)["jobs"][0]
+    assert "tpl" not in cc_view.live_data({**fx.BG_LIVE, "status_tpl": "x {t}", "elapsed_s": 3})["status"]  # 답 끝 줄은 멈춘 줄
