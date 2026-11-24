@@ -214,6 +214,13 @@ def set_instances(session: Session, user_id: int, instances: set[str]) -> None:
     session.commit()
 
 
+def drop_access(session: Session, user_id: int) -> None:
+    """구성원을 지울 때 그 사람의 tf 권한 줄도 지운다(issue #817). commit은 부르는 쪽이 한다."""
+    for r in session.scalars(select(Record).where(Record.collection == ACCESS_COLLECTION)):
+        if r.data.get("user_id") == user_id:
+            session.delete(r)
+
+
 def users_for_instance(session: Session, instance: str) -> set[int]:
     """그 인스턴스 갱신을 받을 사용자(집주인 + 받은 사람)."""
     ids = set(session.scalars(select(User.id).where(User.is_owner.is_(True))))

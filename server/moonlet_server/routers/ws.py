@@ -28,7 +28,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from ..models import Device, User, UserStatus, utcnow
 from ..realtime import ACCOUNT_CHANGED, EXPIRED, LOGGED_OUT, REVOKED
-from ..security import InvalidToken, read_session_claims
+from ..security import InvalidToken, read_session_claims, token_fits_user
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -45,12 +45,13 @@ def _authenticate(app, frame: dict) -> tuple[int, str, float] | None:
     if not 8 <= len(device_id) <= 64 or platform not in PLATFORMS:
         return None
     try:
-        user_id, expires_at = read_session_claims(str(frame.get("token") or ""), app.state.settings.jwt_secret)
+        claims = read_session_claims(str(frame.get("token") or ""), app.state.settings.jwt_secret)
     except InvalidToken:
         return None
+    user_id, expires_at = claims.user_id, claims.expires_at
     with app.state.db.open() as session:
         user = session.get(User, user_id)
-        if user is None or user.status == UserStatus.DISABLED:
+        if user is None or user.status == UserStatus.DISABLED or not token_fits_user(claims, user.created_at):
             return None
         device = session.get(Device, device_id)
         if device is None:
