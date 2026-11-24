@@ -3,7 +3,7 @@ from enum import StrEnum
 
 from typing import Any
 
-from sqlalchemy import JSON, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import JSON, ForeignKey, Index, String, UniqueConstraint, event, func, insert, select
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -59,6 +59,36 @@ class User(Base):
     last_login_at: Mapped[datetime | None]
 
     role: Mapped[Role] = relationship(lazy="joined")
+
+
+class RetiredUserId(Base):
+    """지운 구성원의 id. 새 구성원에게 다시 주지 않으려고 남긴다(issue #817).
+
+    users 표는 AUTOINCREMENT 없이 만들어져, SQLite가 가장 큰 id를 지우면 그 id를 다음 사람에게 다시 준다.
+    그러면 지운 사람의 옛 토큰·서명 링크·Record 속 user id가 새 사람 것이 된다.
+    기존 users 표를 다시 만들지 않으려고(운영 DB 기존 표 변경) 새 표에 둔다(UP-76).
+    """
+
+    __tablename__ = "retired_user_ids"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    retired_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+@event.listens_for(User, "before_insert")
+def _fresh_user_id(_mapper, connection, target: User) -> None:
+    """새 구성원 id = 지금 있는 id와 지운 id를 통틀어 가장 큰 것 + 1."""
+    if target.id is None:
+        top = max(
+            connection.scalar(select(func.max(User.id))) or 0,
+            connection.scalar(select(func.max(RetiredUserId.id))) or 0,
+        )
+        target.id = top + 1
+
+
+@event.listens_for(User, "after_delete")
+def _retire_user_id(_mapper, connection, target: User) -> None:
+    connection.execute(insert(RetiredUserId).values(id=target.id, retired_at=utcnow()))
 
 
 class Device(Base):

@@ -16,6 +16,7 @@ from ..schemas import (
     RoleUpdateRequest,
     UserOut,
 )
+from ..tf import drop_access
 from ..views import user_out
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -111,6 +112,8 @@ def update_member(
 def remove_member(user_id: int, actor: MembersAdmin, session: SessionDep, request: Request) -> Response:
     target = _get_member(session, user_id)
     _guard_target(actor, target)
+    # 기기·VPN peer·미전달 메시지는 외래 키 CASCADE로 함께 지워진다. id는 retired_user_ids에 남아 다시 쓰이지 않는다(issue #817).
+    drop_access(session, target.id)
     session.delete(target)
     session.commit()
     revoke_ws(request, REVOKED, user_id=user_id)
