@@ -177,17 +177,24 @@ private object HomeKind : NativeKind {
     override fun create(host: NativeHost): NativeScreen = HomeScreen(host)
 }
 
-private object DirKind : NativeKind {
+/** 폴더·미리보기 화면 — '서재' 메뉴 스택(LibraryScreens)도 같은 화면을 쓴다(UX-304 5절, 두 번째 목록을 만들지 않는다). */
+internal object DirKind : NativeKind {
     override fun create(host: NativeHost): NativeScreen = DirScreen(host)
 }
 
-private object ViewKind : NativeKind {
+internal object ViewKind : NativeKind {
     override fun create(host: NativeHost): NativeScreen = ViewScreen(host)
 }
 
-/** 화면 사이에 넘기는 params: t 대상 · tn 대상 이름 · p 경로 · s 구분자 · r 기기 뿌리(경로 표시줄 맨 앞). */
-private fun dirParams(t: FileTarget, path: String, roots: FileRoots) =
-    mapOf("t" to t.id, "tn" to t.name, "p" to path, "s" to roots.sep, "r" to (roots.roots.firstOrNull()?.path ?: roots.sep))
+/**
+ * 화면 사이에 넘기는 params: t 대상 · tn 대상 이름 · p 경로 · s 구분자 · r 기기 뿌리(경로 표시줄 맨 앞)
+ * · ro "1"이면 "읽을 것만 보기"(서재 — txt·zip·cbz·그림·폴더만, [+]·선택·휴지통 없음).
+ */
+internal fun dirParams(t: FileTarget, path: String, roots: FileRoots, reading: Boolean = false) =
+    mapOf("t" to t.id, "tn" to t.name, "p" to path, "s" to roots.sep, "r" to (roots.roots.firstOrNull()?.path ?: roots.sep)) +
+        if (reading) mapOf(READING_ONLY to "1") else emptyMap()
+
+internal const val READING_ONLY = "ro"
 
 private val FILES_PREFS = FileViewPrefs()
 
@@ -276,11 +283,13 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                     contentPadding = insetPadding(LocalTopBarInset.current, bottom = LocalBottomBarInset.current + Space.LG + FloatingHeight),
                     verticalArrangement = Arrangement.spacedBy(Space.MD),
                 ) {
-                    // 맨 위 "이어 읽기"(읽던 것이 있을 때만, 최근 3개 — UX-304 2절)
-                    val recent = READING_LOG.records.take(3)
+                    // 맨 위 "이어 읽기"(읽던 것이 있을 때만, 최근 3개 — UX-304 2절). 4개 이상이면 카드 아래 "전체 보기 ›" → 서재
+                    val all = READING_LOG.records
+                    val recent = all.take(3)
                     if (recent.isNotEmpty()) item(key = "#reading") {
                         ReadingCard(recent, offline = { r -> list?.firstOrNull { it.target.id == r.source }?.target?.ready == false },
-                            cover = READING_LOG::cover, onOpen = { reading = it.request() })
+                            cover = READING_LOG::cover, onOpen = { reading = it.request() },
+                            footer = if (all.size > 3) ({ SeeAll { host.run(listOf(openMenu(LIBRARY_MENU))) } }) else null)
                     }
                     if (list != null) items(list, key = { it.target.id }) { card ->
                         DeviceCard(card, opened, onPlace = { place ->
@@ -326,7 +335,7 @@ internal fun AccessSheet(onAllow: () -> Unit, onClose: () -> Unit) {
 
 /** 뷰어 한 벌을 이 화면 위에 띄운다. "파일 정보"는 뷰어를 닫고 지금의 미리보기 화면(fs_preview)을 연다(UX-304 3절). */
 @Composable
-private fun Reader(host: NativeHost, r: ReadRequest, onChange: (ReadRequest?) -> Unit) {
+internal fun Reader(host: NativeHost, r: ReadRequest, onChange: (ReadRequest?) -> Unit) {
     val shelf = remember(host) { ApiShelf(host.core) }
     ReaderDialog(r, shelf,
         onInfo = { f -> onChange(null); host.push(FILES_VIEW, mapOf("t" to f.source, "tn" to f.sourceName, "p" to f.path, "s" to f.sep)) },
@@ -396,6 +405,9 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
 
     override suspend fun thumb(path: String): ByteArray? = runCatching { host.core.files.thumb(target, path) }.getOrNull()
 
+    /** 하위 폴더도 같은 보기로(서재에서 연 폴더는 계속 "읽을 것만"). */
+    private fun readingParam() = if (host.link[READING_ONLY] == "1") mapOf(READING_ONLY to "1") else emptyMap()
+
     override fun load() {
         host.scope.launch {
             loading = true
@@ -429,7 +441,11 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         var mkdir by remember { mutableStateOf(false) }
         var trashing by remember { mutableStateOf<List<FileEntry>?>(null) }
         var reading by remember { mutableStateOf<ReadRequest?>(null) }
-        val shown = remember(entries, prefs.sort, prefs.desc, prefs.hidden, search.query) { prefs.arrange(entries.orEmpty(), search.query) }
+        // 서재의 "읽을 것만 보기"(UX-304 5절): txt·zip·cbz·그림·폴더만, [+]·선택·휴지통 없음, 줄 아래 크기·진행
+        val readingOnly = host.link[READING_ONLY] == "1"
+        val shown = remember(entries, prefs.sort, prefs.desc, prefs.hidden, search.query) {
+            prefs.arrange(entries.orEmpty().let { if (readingOnly) readableOnly(it) else it }, search.query)
+        }
         val byPath = remember(entries) { entries.orEmpty().associateBy { it.path } }
         val chosen = selected.mapNotNull { byPath[it] }
         val wide = LocalTopBar.current == null
@@ -449,7 +465,7 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         }
         // 처음 폴더 화면을 열 때 한 번만(UX 2-5)
         LaunchedEffect(Unit) {
-            if (!prefs.hintShown) {
+            if (!prefs.hintShown && !readingOnly) {
                 prefs.hintShown()
                 snackbar.showSnackbar("길게 누르면 여러 개를 고를 수 있어요", withDismissAction = true)
             }
@@ -458,13 +474,14 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
             // txt → 텍스트 뷰어 · zip·cbz → 만화 뷰어 · 그림 → 그 폴더 그림 전부를 그 장부터 · 그 밖 → 지금처럼 미리보기(UX-304 4절)
             val req = readRequest(target, targetName, path, sep, e)
             when {
-                e.isDir -> host.push(FILES_DIR, mapOf("t" to target, "tn" to targetName, "p" to e.path, "s" to sep, "r" to (root ?: sep)))
+                e.isDir -> host.push(FILES_DIR, mapOf("t" to target, "tn" to targetName, "p" to e.path, "s" to sep, "r" to (root ?: sep)) + readingParam())
                 req != null -> reading = req
                 else -> host.push(FILES_VIEW, mapOf("t" to target, "tn" to targetName, "p" to e.path, "s" to sep))
             }
         }
         fun tap(e: FileEntry, toggle: Boolean = false, range: Boolean = false) {
             when {
+                readingOnly -> open(e)
                 range && anchor != null -> {
                     val keys = shown.map { it.path }
                     val a = keys.indexOf(anchor)
@@ -476,7 +493,11 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
             }
         }
         val body: @Composable () -> Unit = {
-            FolderBody(this, host.listState, shown, wide, prefs, onTap = ::tap, onLong = { e -> if (e.path !in selected) selected += e.path; anchor = e.path },
+            if (readingOnly) FolderBody(this, host.listState, shown, wide, prefs, onTap = ::tap, onLong = {},
+                onMenu = { menuFor = it }, menuFor = menuFor, closeMenu = { menuFor = null }, download = null, rename = null, trash = null,
+                onPath = { p -> host.push(FILES_DIR, mapOf("t" to target, "tn" to targetName, "p" to p, "s" to sep, "r" to (root ?: sep)) + readingParam()) },
+                onAdd = null, copyPath = { copyPaths(listOf(it.path)) }, supporting = { readingSupporting(target, it) })
+            else FolderBody(this, host.listState, shown, wide, prefs, onTap = ::tap, onLong = { e -> if (e.path !in selected) selected += e.path; anchor = e.path },
                 onMenu = { menuFor = it }, menuFor = menuFor, closeMenu = { menuFor = null },
                 download = if (local) null else { e -> transfers.download(target, targetName, e) }, rename = { renaming = it }, trash = { trashing = listOf(it) },
                 onPath = { p -> host.push(FILES_DIR, mapOf("t" to target, "tn" to targetName, "p" to p, "s" to sep, "r" to (root ?: sep))) },
@@ -619,11 +640,15 @@ internal fun FolderBody(
     closeMenu: () -> Unit,
     /** null이면 받기 없음(이 기기 폴더 — 이미 이 기기에 있다). */
     download: ((FileEntry) -> Unit)?,
-    rename: (FileEntry) -> Unit,
-    trash: (FileEntry) -> Unit,
+    /** null이면 이름 바꾸기·휴지통 없음(서재 "읽을 것만 보기"). */
+    rename: ((FileEntry) -> Unit)?,
+    trash: ((FileEntry) -> Unit)?,
     onPath: (String) -> Unit,
-    onAdd: () -> Unit,
+    /** null이면 [+] 없음(서재). */
+    onAdd: (() -> Unit)?,
     copyPath: (FileEntry) -> Unit = {},
+    /** 줄 아래 글(서재 = 크기·진행, 돌려준 값이 null이면 줄 없음). 이 칸이 null이면 지금의 크기·수정일. */
+    supporting: ((FileEntry) -> String?)? = null,
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
 ) {
     val c = MoonletTheme.colors
@@ -654,8 +679,8 @@ internal fun FolderBody(
         MoonletDropdownMenu(menuFor?.path == e.path, onDismissRequest = closeMenu) {
             if (!e.isDir && download != null) DropdownMenuItem(text = { Text("받기") }, onClick = { closeMenu(); download(e) })
             DropdownMenuItem(text = { Text("경로 복사") }, onClick = { closeMenu(); copyPath(e) }, modifier = Modifier.testTag("menu-copy-path"))
-            DropdownMenuItem(text = { Text("이름 바꾸기") }, onClick = { closeMenu(); rename(e) })
-            DropdownMenuItem(text = { Text("휴지통으로") }, onClick = { closeMenu(); trash(e) })
+            rename?.let { f -> DropdownMenuItem(text = { Text("이름 바꾸기") }, onClick = { closeMenu(); f(e) }) }
+            trash?.let { f -> DropdownMenuItem(text = { Text("휴지통으로") }, onClick = { closeMenu(); f(e) }) }
         }
     }
     @Composable
@@ -716,7 +741,7 @@ internal fun FolderBody(
                         Column {
                             ListRow(
                                 e.name,
-                                supporting = if (wide) null else e.supporting(),
+                                supporting = if (supporting != null) supporting(e) else if (wide) null else e.supporting(),
                                 // 고른 줄은 앞 아이콘 자리에 키 컬러 체크(바탕 accentSoft만으론 3:1이 안 남, 격자 FileTile과 같은 표시)
                                 leading = {
                                     if (on) Box(Modifier.size(if (e.isImage) 40.dp else 24.dp), contentAlignment = Alignment.Center) {
@@ -747,7 +772,7 @@ internal fun FolderBody(
         BottomFade(c.bg, barInset, floatingTop)
         // 🔍 왼쪽 아래 거르기 · [+] 오른쪽 아래(UX 2-3) — 둘 다 56dp 원, 같은 아래 끝(LEADER-971)
         ScreenSearch(SEARCH_SPEC, s.search, Modifier.align(Alignment.BottomStart).padding(horizontal = Inset.PAGE).padding(bottom = searchBottom(barInset)))
-        if (!s.search.open) FloatingAction("", onAdd, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset)).testTag("files-add"),
+        if (!s.search.open && onAdd != null) FloatingAction("", onAdd, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset)).testTag("files-add"),
             icon = MoonletIcons.Add, contentDescription = "올리기·새 폴더")
     }
 }

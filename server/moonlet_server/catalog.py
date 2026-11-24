@@ -59,6 +59,9 @@ OWNER_FEATURES: tuple[Feature, ...] = (
     # 'Claude'(맥 Claude Code 다시 로그인)는 렌더러 28 앱에서 이 메뉴 안 화면이 되고, 메뉴 목록에는 옛 앱에만 남는다(views.shown_keys).
     Feature("admin.usage", "AI 사용량", "admin", 40, "info"),
     Feature("admin.claude", "Claude", "admin", 40, "info"),
+    # 텍스트·만화 뷰어의 '서재'(집주인 지시 LEADER-1054, 화면 UX-304 안 B — 결정 UP-303 "둘 다"). 네이티브 화면(앱)이고
+    # 파일은 '파일'과 같은 /api/files로 읽는다. 그 화면을 아는 앱(렌더러 LIBRARY_RENDERER)에만 메뉴에 보인다(views.shown_keys).
+    Feature("library", "서재", "media", 23, "menu_book"),
     # 파일 탐색기(집주인 지시 LEADER-965, 설계 AR-51, 화면 UP-281 안 B): 맥미니·데스크톱 기기의 파일 보기·올리기·받기.
     # 네이티브 화면(앱)이고 API는 routers/files.py. 그 화면을 아는 앱(렌더러 FILES_RENDERER)에만 메뉴에 보인다(views.shown_keys).
     Feature("files", "파일", "device", 29, "folder"),

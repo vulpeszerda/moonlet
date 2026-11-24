@@ -414,3 +414,18 @@ def test_menu_only_for_apps_with_files_screen(client):
     assert new.index("files") == new.index("admin.remote") - 1  # '기기·연결' 묶음 맨 앞
     menu = {m["key"]: m for m in client.get("/api/me", headers={**owner, "X-Moonlet-UI": "32"}).json()["menus"]}["files"]
     assert (menu["title"], menu["group"], menu["icon"], menu["pin"]) == ("파일", "device", "folder", None)
+
+
+def test_library_menu_for_owner_apps_with_library_screen(client):
+    """'서재'(UX-304 안 B): 집주인만, 그 화면을 아는 앱(렌더러 37)에만, 묶음 '미디어'의 브리핑 다음. 막대 고정 없음."""
+    owner = login(client, OWNER)
+    keys = lambda v: [m["key"] for m in client.get("/api/me", headers={**owner, "X-Moonlet-UI": str(v)}).json()["menus"]]
+    assert "library" not in keys(36)
+    new = keys(37)
+    assert new.index("library") == new.index("news") + 1
+    menu = {m["key"]: m for m in client.get("/api/me", headers={**owner, "X-Moonlet-UI": "37"}).json()["menus"]}["library"]
+    assert (menu["title"], menu["group"], menu["icon"], menu["pin"]) == ("서재", "media", "menu_book", None)
+    assert menu["icon_path"].startswith("M21,5")
+    # 역할 권한이 아니다 — 가족 역할에 켤 수 없다(가족에게 열려면 따로 결정)
+    assert "library" not in {p["key"] for p in client.get("/api/admin/permissions", headers=owner).json()}
+    assert client.patch("/api/admin/roles/crew", json={"permissions": ["home", "library"]}, headers=owner).status_code == 400
