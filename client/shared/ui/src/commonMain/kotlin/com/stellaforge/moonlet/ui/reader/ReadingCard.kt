@@ -31,6 +31,7 @@ import com.stellaforge.moonlet.ui.components.CardVariant
 import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.MoonletLinearProgress
 import com.stellaforge.moonlet.ui.components.StatusIndicator
+import com.stellaforge.moonlet.ui.files.displayName
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -82,7 +83,7 @@ private fun ReadingRow(r: ReadingRecord, off: Boolean, cover: ByteArray?, onOpen
     ) {
         Box(Modifier.alpha(if (off) 0.5f else 1f)) { Cover(r, cover) }
         Column(Modifier.weight(1f).padding(start = Space.MD)) {
-            Text(r.name, style = type.bodyMedium, color = if (off) c.textMuted else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(displayName(r.name), style = type.bodyMedium, color = if (off) c.textMuted else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(r.supporting(now), style = type.labelSmall, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             MoonletLinearProgress(r.progress, Modifier.fillMaxWidth().padding(top = Space.XS).height(4.dp).alpha(if (off) 0.5f else 1f), c.accent)
         }

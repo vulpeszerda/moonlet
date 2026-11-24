@@ -451,7 +451,7 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         val byPath = remember(entries) { entries.orEmpty().associateBy { it.path } }
         val chosen = selected.mapNotNull { byPath[it] }
         val wide = LocalTopBar.current == null
-        val name = path.trimEnd(sep.first()).substringAfterLast(sep.first()).ifEmpty { path }
+        val name = displayName(path.trimEnd(sep.first()).substringAfterLast(sep.first()).ifEmpty { path })
         val transfers = host.core.fileTransfers
         // 이 기기 폴더: 받기·올리기 없음(서버를 거치지 않는다). 새 폴더·이름 바꾸기·휴지통은 그대로
         val local = target == LOCAL_TARGET
@@ -542,10 +542,9 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
             }
         }
         renaming?.let { e ->
-            NameDialog("이름 바꾸기", e.name, onDismiss = { renaming = null }) { new ->
-                renaming = null
+            RenameDialog(e.name, onClose = { renaming = null }) { to ->
                 host.scope.launch {
-                    try { host.core.files.rename(target, e.path, new); selected.clear(); load() }
+                    try { host.core.files.rename(target, e.path, to); selected.clear(); load() }
                     catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
                 }
             }
@@ -613,7 +612,7 @@ private fun ConflictSheet(ask: ConflictAsk) {
     var all by remember { mutableStateOf(false) }
     val pick = { k: Conflict -> ask.answer.complete(k to all); Unit }
     BottomSheet({ pick(Conflict.SKIP) }) {
-        SheetFrame("같은 이름이 있어요: ${ask.name}", { pick(Conflict.SKIP) }) {
+        SheetFrame("같은 이름이 있어요: ${displayName(ask.name)}", { pick(Conflict.SKIP) }) {
             Column(Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
                 MoonletButton("둘 다 두기(이름 바꿈)", { pick(Conflict.RENAME) }, Modifier.fillMaxWidth().testTag("conflict-rename"))
                 MoonletButton("바꾸기 — 있던 파일은 휴지통", { pick(Conflict.REPLACE) }, Modifier.fillMaxWidth().testTag("conflict-replace"), variant = ButtonVariant.OUTLINED)
@@ -660,7 +659,7 @@ internal fun FolderBody(
     // 끝까지 내리면 마지막 줄이 버튼·제스처 막대에 가리지 않고 fade도 받지 않는다(LEADER-971).
     val floatingTop = filesFloatingTop(barInset, LocalFilesDock.current)
     val bottom = floatingTop + BottomFadeAbove
-    val parts = pathParts(s.targetName, s.path, s.sep, s.root)
+    val parts = pathParts(s.targetName, s.path, s.sep, s.root).mapIndexed { i, (label, p) -> (if (i == 0) label else displayName(label)) to p }
     // 줄: 우클릭(데스크톱)은 메뉴, ⌘/Ctrl 클릭은 하나 더 고르기, Shift 클릭은 범위 — 그 밖은 열기(선택 중이면 고르기)
     fun Modifier.pointer(e: FileEntry) = pointerInput(e.path) {
         awaitPointerEventScope {
@@ -723,7 +722,7 @@ internal fun FolderBody(
                 if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("빈 폴더예요", icon = MoonletIcons.Folder) }
                 items(shown, key = { it.path }) { e ->
                     Box {
-                        FileTile(e.name, e.path in s.selected, onClick = { onTap(e, false, false) }, onLongClick = { onLong(e) },
+                        FileTile(displayName(e.name), e.path in s.selected, onClick = { onTap(e, false, false) }, onLongClick = { onLong(e) },
                             modifier = Modifier.pointer(e).testTag("tile-${e.name}")) { Picture(e, FileTileSize) }
                         ContextMenu(e)
                     }
@@ -742,7 +741,7 @@ internal fun FolderBody(
                     Box {
                         Column {
                             ListRow(
-                                e.name,
+                                displayName(e.name),
                                 supporting = if (supporting != null) supporting(e) else if (wide) null else e.supporting(),
                                 // 고른 줄은 앞 아이콘 자리에 키 컬러 체크(바탕 accentSoft만으론 3:1이 안 남, 격자 FileTile과 같은 표시)
                                 leading = {
@@ -810,6 +809,15 @@ private fun ViewSheet(prefs: FileViewPrefs, close: () -> Unit) {
     }
 }
 
+/** 이름 바꾸기 창: 처음 값 = 보이는 이름(인코딩 이름이면 "확인" 한 번으로 한글 이름이 된다, UX-312 5절). [raw]와 다를 때만 [onRename]. */
+@Composable
+internal fun RenameDialog(raw: String, onClose: () -> Unit, onRename: (String) -> Unit) {
+    NameDialog("이름 바꾸기", displayName(raw), onDismiss = onClose) { typed ->
+        onClose()
+        renameTo(raw, typed)?.let(onRename)
+    }
+}
+
 @Composable
 private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
     var value by remember { mutableStateOf(initial) }
@@ -862,7 +870,7 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
         val name = entry?.name ?: path.substringAfterLast(sep.first())
         FilesFrame(host) {
             ScreenScaffold(
-                title = name, loading = entry == null && error == null, error = error, onBack = chrome.onBack ?: chrome.onClose,
+                title = displayName(name), loading = entry == null && error == null, error = error, onBack = chrome.onBack ?: chrome.onClose,
                 actions = {
                     Box {
                         IconButton(onClick = { menu = true }, modifier = Modifier.testTag("view-menu")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기") }
@@ -882,7 +890,7 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                         val t = text
                         val img = thumb
                         when {
-                            img != null -> AsyncImage(img, contentDescription = e.name, contentScale = ContentScale.FillWidth,
+                            img != null -> AsyncImage(img, contentDescription = displayName(e.name), contentScale = ContentScale.FillWidth,
                                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).testTag("preview-image"))
                             t != null -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.surface).padding(Space.MD)) {
                                 SelectionContainer {
@@ -907,10 +915,9 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                 }
             }
         }
-        if (renaming) NameDialog("이름 바꾸기", name, onDismiss = { renaming = false }) { new ->
-            renaming = false
+        if (renaming) RenameDialog(name, onClose = { renaming = false }) { to ->
             host.scope.launch {
-                try { entry = host.core.files.rename(target, path, new); host.toast("이름을 바꿨어요") }
+                try { entry = host.core.files.rename(target, path, to); host.toast("이름을 바꿨어요") }
                 catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
             }
         }
@@ -1021,7 +1028,7 @@ internal fun TransferRow(item: TransferItem, retry: () -> Unit) {
     }
     Column(Modifier.fillMaxWidth().let { if (item.phase == "failed" && item.up) it.combinedClickable(onClick = retry) else it }
         .padding(horizontal = Inset.PAGE, vertical = Space.SM).testTag("transfer-${item.key}")) {
-        Text(item.name, color = c.text, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+        Text(displayName(item.name), color = c.text, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
         Text(detail, color = if (item.phase == "failed") c.danger else c.textMuted, style = MaterialTheme.typography.bodySmall)
         if (!item.ended) MoonletLinearProgress(
             (if (item.toDevice && item.phase == "delivering") (item.sent + item.delivered) / 2f else item.sent.toFloat()) / item.size.coerceAtLeast(1),

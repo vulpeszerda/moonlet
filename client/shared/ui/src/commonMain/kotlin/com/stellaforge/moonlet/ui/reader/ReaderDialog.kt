@@ -29,6 +29,7 @@ import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletLinearProgress
+import com.stellaforge.moonlet.ui.files.displayName
 import com.stellaforge.moonlet.ui.shell.encodePng
 import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
@@ -134,14 +135,14 @@ internal fun ReaderSession(
         is Opened.TextBook -> {
             val enc = record.enc ?: o.auto
             val text = remember(o, enc) { decodeText(o.bytes, enc) }
-            TextReader(req.name, text, enc, o.auto, record, TEXT_PREFS, onRecord = ::keep, onEncoding = { e -> keep(record.copy(enc = e, pos = 0)) },
+            TextReader(displayName(req.name), text, enc, o.auto, record, TEXT_PREFS, onRecord = ::keep, onEncoding = { e -> keep(record.copy(enc = e, pos = 0)) },
                 onInfo = { onInfo(req) }, onClose = onClose)
         }
-        is Opened.Comic -> ComicReader(req.name, o.pages, record.copy(pos = o.start), COMIC_PREFS, next = o.next?.name,
+        is Opened.Comic -> ComicReader(displayName(req.name), o.pages, record.copy(pos = o.start), COMIC_PREFS, next = o.next?.name?.let(::displayName),
             onNext = { o.next?.let(onOpen) }, onRecord = ::keep, onClose = onClose,
             onInfo = { i -> onInfo(if (req.folder) req.copy(path = com.stellaforge.moonlet.ui.files.child(req.path, o.pages.names[i], req.sep), folder = false) else req) },
             onCover = { bmp -> if (keepRecord && log.cover(req.key) == null) encodePng(bmp, 144)?.let { log.putCover(req.key, it.png) } })
-        null -> Loading(req.name, wait, error, onRetry = { tries++ }, onClose = onClose)
+        null -> Loading(displayName(req.name), wait, error, onRetry = { tries++ }, onClose = onClose)
     }
 }
 

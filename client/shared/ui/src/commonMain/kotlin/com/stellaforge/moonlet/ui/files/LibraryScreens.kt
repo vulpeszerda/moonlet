@@ -184,7 +184,7 @@ private class LibraryScreen(private val host: NativeHost) : NativeScreen {
         removing?.let { r ->
             val close = { removing = null }
             BottomSheet(close) {
-                SheetFrame(r.name, close) {
+                SheetFrame(displayName(r.name), close) {
                     Column(Modifier.padding(bottom = Space.LG)) {
                         ListRow("목록에서 빼기", supporting = "파일은 그대로 있어요", leading = { Icon(MoonletIcons.Close, contentDescription = null) },
                             modifier = Modifier.testTag("reading-remove"), onClick = { READING_LOG.remove(r.key); close() })
