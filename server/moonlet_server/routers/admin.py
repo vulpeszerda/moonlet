@@ -7,6 +7,7 @@ from ..catalog import CAPTAIN, FEATURE_KEYS, FEATURES
 from ..deps import SessionDep, require_permission
 from ..models import Role, RolePermission, User, UserStatus
 from ..realtime import REVOKED, revoke_ws
+from ..sessions import end_all_sessions
 from ..schemas import (
     InviteRequest,
     MemberUpdateRequest,
@@ -117,6 +118,25 @@ def remove_member(user_id: int, actor: MembersAdmin, session: SessionDep, reques
     session.delete(target)
     session.commit()
     revoke_ws(request, REVOKED, user_id=user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/members/{user_id}/logout-all", status_code=status.HTTP_204_NO_CONTENT)
+def logout_member_everywhere(user_id: int, actor: MembersAdmin, session: SessionDep, request: Request) -> Response:
+    """이 사람의 모든 기기를 로그아웃한다(issue #822). 지금까지 나온 토큰이 모두 끊기고 열린 웹소켓도 끊긴다.
+
+    계정 상태·역할·기기 기록은 바꾸지 않는다 — 그 사람은 다시 로그인하면 그대로 쓴다.
+    잃어버린 기기에 대비해 자기 자신에게도 쓸 수 있다. 집주인 계정은 집주인만, Captain 계정은 Captain만.
+    """
+    target = _get_member(session, user_id)
+    if target.id != actor.id:
+        if target.is_owner and not actor.is_owner:
+            raise _forbid("집주인 계정은 집주인만 로그아웃시킬 수 있습니다")
+        if target.role_key == CAPTAIN and actor.role_key != CAPTAIN:
+            raise _forbid("Captain 계정은 Captain만 변경할 수 있습니다")
+    end_all_sessions(session, target.id)
+    session.commit()
+    revoke_ws(request, REVOKED, user_id=target.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

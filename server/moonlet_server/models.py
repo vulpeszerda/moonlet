@@ -75,6 +75,33 @@ class RetiredUserId(Base):
     retired_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class SessionCut(Base):
+    """'모든 기기 로그아웃'(issue #822): 이 사람의 토큰 중 not_before(epoch 초)보다 먼저 나온 것은 받지 않는다.
+
+    issue가 말한 token_version과 같은 일을 한다 — 버전 대신 끊은 시각을 두고 토큰에 처음부터 있는 iat와 비교한다.
+    그래서 새 claim이 필요 없고 행이 없는 사람(=지금 모두)의 토큰은 그대로 통한다.
+    기존 users 표에 열을 더하지 않으려고(운영 DB 기존 표 변경) 새 표에 둔다(UP-76).
+    """
+
+    __tablename__ = "session_cuts"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    not_before: Mapped[int]
+
+
+class RevokedSession(Base):
+    """로그아웃한 기기 하나의 토큰(issue #822). 토큰은 (사람, iat)로 가린다 — 지금 나간 토큰에도 처음부터 있는 값이다.
+
+    expires_at이 지나면 토큰이 어차피 안 통하므로 행을 지운다(새로 넣을 때 함께 치운다).
+    """
+
+    __tablename__ = "revoked_sessions"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    issued_at: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    expires_at: Mapped[int] = mapped_column(index=True)
+
+
 @event.listens_for(User, "before_insert")
 def _fresh_user_id(_mapper, connection, target: User) -> None:
     """새 구성원 id = 지금 있는 id와 지운 id를 통틀어 가장 큰 것 + 1."""
