@@ -92,6 +92,22 @@ class UiEntryTest {
     }
 
     @Test
+    fun onlyWebAndMailSchemesOpenOutside() {
+        // #829: open_url에 file:·UNC·intent: 같은 주소가 와도 바깥에서 열지 않는다. 상대 주소는 resolveBrowserUrl로 푼 뒤라 https가 된다.
+        val opened = mutableListOf<String>()
+        val handler = object : androidx.compose.ui.platform.UriHandler {
+            override fun openUri(uri: String) { opened += uri }
+        }
+        val public = "https://moonlet.example"
+        val allowed = listOf("https://github.com/a", "http://lan.example/x", "HTTPS://Up.example", "mailto:a@b.example",
+            resolveBrowserUrl(public, "", "/api/cc/file?sig=x"))
+        val blocked = listOf("file:///C:/Windows/System32/calc.exe", "file://host/share", "\\\\host\\share\\a.lnk",
+            "intent://x#Intent;scheme=http;end", "javascript:alert(1)", "smb://host/share", "//cdn.example/x", "")
+        for (url in allowed + blocked) handler.openBrowsable(url)
+        assertEquals(allowed, opened)
+    }
+
+    @Test
     fun normalBrowserLinksKeepTheirDestination() {
         val public = "https://moonlet.example"
         val lan = "https://lan.moonlet.example:8443"
