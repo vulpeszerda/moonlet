@@ -3,6 +3,7 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from . import secret_store
@@ -97,6 +98,9 @@ class Settings(BaseSettings):
     sentry_environment: str = "production"
     # 부동산계산기 API(calcapi.fran.kr) 키(realcalc.py, LEADER-1031). 비밀 저장소 MOONLET_REALCALC_API_KEY가 채운다. 비면 계산을 부르지 않는다.
     realcalc_api_key: str = ""
+    # 사람마다 등록한 증권 키를 잠그는 열쇠(stock/crypto.py, LEADER-1081, UP-310 A) — urlsafe base64 32바이트. 비밀 저장소
+    # MOONLET_STOCK_KEY가 채운다. 비면 등록·조회를 거절한다. 바꾸거나 지우면 등록된 증권 키를 풀 수 없다.
+    stock_key: str = Field(default="", repr=False)
 
     @property
     def vpn_dns_list(self) -> list[str]:

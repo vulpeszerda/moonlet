@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Moonlet family app API server"
 requires-python = ">=3.12"
 dependencies = [
+    "cryptography>=50.0.2",
     "email-validator>=2.3.0",
     "fastapi>=0.143.1",
     "google-auth>=2.62.0",

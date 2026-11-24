@@ -9,6 +9,8 @@ os.environ["MOONLET_SENTRY_DSN"] = ""
 # 서버는 공개된 기본 서명 키로는 시작하지 않는다(issue #818). 시험이 모을 때 import되는 `app = create_app()`은 시험용 키로 띄운다.
 # 환경 값이 저장소보다 앞서므로(config._vault_settings) 시험이 진짜 서명 키를 읽지도 않는다. 시험만의 예외다.
 os.environ.setdefault("MOONLET_JWT_SECRET", "test-only-signing-key-0123456789abcdef")
+# 증권 키를 잠그는 진짜 열쇠도 시험이 읽지 않게 비운다(LEADER-1081). 주식 시험은 자기 열쇠를 넣는다.
+os.environ["MOONLET_STOCK_KEY"] = ""
 
 
 @pytest.fixture(autouse=True)

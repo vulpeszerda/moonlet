@@ -30,6 +30,7 @@ from .realtime import ConnectionHub
 from .release_queue import ReleaseQueue
 from .routers import admin, app_updates, auth, cc as cc_router, claude, features, files as files_router, me, messages, news as news_router, studio, tf as tf_router, ui, usage, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier, LoginRateLimiter
+from .stock import StockService
 from .tf import TfCli, TfWatcher
 from .tools import StudioWatcher, ToolCli
 from .ui import chat_ui
@@ -108,6 +109,7 @@ def create_app(
         news = NewsScheduler(settings, db) if settings.news_watch else None
         if news:
             news.start()
+        app.state.stock = StockService(settings, db)  # 주식(LEADER-1081) — 메뉴는 아직 없다
         app.state.hub = ConnectionHub()
         app.state.messenger = Messenger(db, app.state.hub, push, settings.ws_ack_timeout_seconds)
         app.state.claude_login = ClaudeLoginManager(
@@ -172,6 +174,7 @@ def create_app(
         if news:
             await news.close()
         app.state.usage.stop()
+        app.state.stock.close()
         db.engine.dispose()
 
     # API 문서(/docs·/redoc·/openapi.json)는 개발 설정(dev_auth)에서만 연다 — 운영에서 인증 없이 API 지도가 보이지 않게(issue #832)
@@ -214,6 +217,7 @@ def create_app(
             "앱을 더 낫게 고치기 위해 앱 사용 기록(어느 화면·기능을 언제 썼는지, 오류)을 집주인의 서버에 30일 동안 보관하며, "
             "바깥 서비스로 보내지 않습니다. "
             "미디어 스튜디오에서 만든 그림은 집주인의 컴퓨터에 저장되고, 서버에는 그 기록의 소유·공유 상태만 남깁니다. "
+            "주식 기능에 본인이 등록한 토스증권 키는 암호화해 집주인의 서버에 저장하고, 본인이 쓰는 주식 기능을 위해서만 토스증권에 보냅니다. "
             "삭제를 원하면 집주인에게 요청하세요.",
         )
 
