@@ -209,3 +209,29 @@ def test_server_reads_jwt_secret_from_vault():
     finally:
         config.get_settings.cache_clear()
         os.environ.pop("MOONLET_JWT_SECRET", None)
+
+
+def test_vault_secrets_do_not_leak_to_child_env(monkeypatch):
+    """issue #824: vault의 서버 비밀을 Settings로만 읽고 os.environ에 넣지 않는다 — 서버가 띄우는 자식(tf·스튜디오 도구·
+    claude)이 env를 찍어도 비밀이 없다. 환경에 이미 있는 값이 vault보다 앞서는 순서는 그대로."""
+    import subprocess
+    import sys
+
+    from moonlet_server import config
+
+    store.put("MOONLET_JWT_SECRET", "vault-signing-key-0123456789abcdef", "로그인 서명 키", "mac-cli")
+    store.put("MOONLET_REALCALC_API_KEY", "vault-realcalc-key-0123", "부동산계산기", "mac-cli")
+    store.put("MOONLET_NOT_A_FIELD", "vault-other-0123456789", "서버 칸 아님", "mac-cli")
+    monkeypatch.delenv("MOONLET_JWT_SECRET", raising=False)
+    monkeypatch.setenv("MOONLET_REALCALC_API_KEY", "env-wins")
+    config.get_settings.cache_clear()
+    try:
+        settings = config.get_settings()
+        assert settings.jwt_secret == "vault-signing-key-0123456789abcdef"
+        assert settings.realcalc_api_key == "env-wins"
+        assert "MOONLET_JWT_SECRET" not in os.environ and "MOONLET_NOT_A_FIELD" not in os.environ
+        printed = subprocess.run([sys.executable, "-c", "import os; print(dict(os.environ))"],
+                                 capture_output=True, text=True, check=True).stdout
+        assert "vault-signing-key" not in printed and "vault-other" not in printed and "vault-realcalc" not in printed
+    finally:
+        config.get_settings.cache_clear()

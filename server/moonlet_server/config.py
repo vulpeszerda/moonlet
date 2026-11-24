@@ -138,14 +138,17 @@ def check_startup(settings: Settings) -> None:
         raise UnsafeSettings("서버 시작 거부: " + "; ".join(problems))
 
 
-def _apply_vault_env() -> None:
-    """비밀 토큰 저장소(~/.secrets/vault.json, DV-535)의 MOONLET_ 값을 프로세스 환경에 채운다(이미 있는 값은 안 덮음).
-    서버 비밀 키(JWT_SECRET 등)를 server.env 대신 vault에 두는 자리(UP-219 답 B, DV-559)."""
-    for name, value in secret_store.values(secret_store.SERVER_PREFIX).items():
-        os.environ.setdefault(name, value)
+def _vault_settings() -> dict[str, str]:
+    """비밀 토큰 저장소(~/.secrets/vault.json, DV-535)의 MOONLET_ 값 중 Settings 칸에 드는 것(칸 이름 → 값).
+    서버 비밀 키(JWT_SECRET 등)를 server.env 대신 vault에 두는 자리(UP-219 답 B, DV-559).
+    우선순위는 그대로: 프로세스 환경 > vault > server.env > 기본값 — 환경에 이미 있는 이름은 넘기지 않는다.
+    os.environ에는 넣지 않는다 — 넣으면 서버가 띄우는 모든 자식 프로세스(tf·스튜디오 도구·claude)가 물려받는다(issue #824)."""
+    prefix = secret_store.SERVER_PREFIX
+    return {name[len(prefix):].lower(): value
+            for name, value in secret_store.values(prefix).items()
+            if name not in os.environ and name[len(prefix):].lower() in Settings.model_fields}
 
 
 @lru_cache
 def get_settings() -> Settings:
-    _apply_vault_env()
-    return Settings()
+    return Settings(**_vault_settings())
