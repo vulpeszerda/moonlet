@@ -49,7 +49,8 @@ def test_ws_with_other_users_device_id_gets_no_pending_and_drops_peer(client, au
     assert owner_of(client) == kid["user_id"]  # 계정 바꾸기 기능은 그대로
     assert not peer_exists(client)  # A의 VPN peer는 B에게 넘어가지 않는다
     assert delivery(client, pending)[1] == "pending"  # A의 미전달은 분리돼 남는다
-    assert any("기기 주인이 바뀜(ws)" in r.getMessage() for r in caplog.records)
+    # ERROR라야 Sentry로 간다(issue #850)
+    assert any("기기 주인이 바뀜(ws)" in r.getMessage() and r.levelno == logging.ERROR for r in caplog.records)
 
     # A가 그 기기로 돌아오면 A의 pending은 그대로 받는다
     register(client, auth, push_token=None)
@@ -102,7 +103,7 @@ def test_connection_platform_comes_from_db_not_frame(client, auth):
 
 
 def test_other_user_replacing_live_connection_is_logged(client, auth, kid, caplog):
-    """다른 계정이 같은 device_id로 붙어 앞 연결을 밀어내면 경고로 남긴다."""
+    """다른 계정이 같은 device_id로 붙어 앞 연결을 밀어내면 ERROR로 남긴다(Sentry로 가게, issue #850)."""
     register(client, auth)
     ws_a, conn_a = open_ws(client, auth)
     caplog.set_level(logging.WARNING)
@@ -114,4 +115,5 @@ def test_other_user_replacing_live_connection_is_logged(client, auth, kid, caplo
             ws_b.__exit__(None, None, None)
     finally:
         ws_a.__exit__(None, None, None)
-    assert any("다른 계정이 기기의 웹소켓을 밀어냄" in r.getMessage() for r in caplog.records)
+    assert any("다른 계정이 기기의 웹소켓을 밀어냄" in r.getMessage() and r.levelno == logging.ERROR
+               for r in caplog.records)

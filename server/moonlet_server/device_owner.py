@@ -27,6 +27,7 @@ def change_owner(session, device: Device, user_id: int, via: str) -> int | None:
         session.delete(peer)
     device.user_id = user_id
     device.push_token = None
-    log.warning("기기 주인이 바뀜(%s) device=%s user %s → %s, VPN peer %s",
-                via, device.id, previous, user_id, "지움" if peer is not None else "없음")
+    # ERROR라야 Sentry 이벤트가 된다(crash_report: 기본 연동은 ERROR부터) — 일어나면 집주인에게 다시 묻는다(UP-306, issue #850)
+    log.error("기기 주인이 바뀜(%s) device=%s user %s → %s, VPN peer %s",
+              via, device.id, previous, user_id, "지움" if peer is not None else "없음")
     return previous
