@@ -10,6 +10,8 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.firebase.messaging.FirebaseMessaging
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.PlatformServices
+import com.stellaforge.moonlet.core.auth.SecureSessionStore
+import com.russhwolf.settings.SharedPreferencesSettings
 import com.stellaforge.moonlet.core.chat.FileChatStore
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
@@ -49,6 +51,9 @@ class MoonletApplication : Application() {
                 // 알파는 별도 패키지다. 정식 APK 업데이트를 제안하거나 설치하지 않는다.
                 appInstaller = if (BuildConfig.ALPHA) null else PackageInstallerUpdater(this),
                 vpnTunnel = vpnTunnel,
+                // 토큰은 Keystore로 감싸고, 토큰·기기 ID는 백업에서 뺀 파일에 둔다 — 복원된 새 폰은 다시 로그인한다(#828)
+                sessionStore = SecureSessionStore(KeystoreTokenVault(this)),
+                deviceSettings = SharedPreferencesSettings(KeystoreTokenVault.securePrefs(this)),
             ),
         )
     }

@@ -24,6 +24,8 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.PlatformServices
+import com.stellaforge.moonlet.core.auth.SecureSessionStore
+import com.stellaforge.moonlet.core.auth.SettingsSessionStore
 import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.chat.FileChatStore
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
@@ -67,6 +69,8 @@ fun main() {
             remoteControl = if (isWindows()) runCatching { RobotRemoteHost() }.getOrNull() else null,
             // 파일 탐색기(AR-51): 맥·Windows 모두. 허용 스위치는 원격 조종과 같은 것을 쓴다(맥은 "파일만").
             remoteFiles = runCatching { JvmFilesHost() }.getOrNull(),
+            // 세션 토큰은 OS 자격 증명 저장소(Windows DPAPI·macOS 키체인)에. 안 되는 OS·실패면 옛 Java Preferences(#828)
+            sessionStore = osTokenVault(appDataDir())?.let(::SecureSessionStore) ?: SettingsSessionStore(),
         ),
     )
     // 처리 안 된 오류는 이용 기록에 남긴 뒤(다음 실행 때 보냄) 원래 처리기로 넘긴다.

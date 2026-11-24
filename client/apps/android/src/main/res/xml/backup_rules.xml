@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 이하 자동 백업(#828): 세션 토큰·기기 ID가 든 moonlet_secure만 뺀다. 나머지는 지금처럼 백업한다.
+     파일 이름은 KeystoreTokenVault.SECURE_PREFS와 같아야 한다. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="moonlet_secure.xml" />
+</full-backup-content>

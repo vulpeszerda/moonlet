@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 이상 클라우드 백업·기기 이전(#828): 세션 토큰·기기 ID가 든 moonlet_secure만 뺀다. 나머지는 지금처럼 옮긴다.
+     파일 이름은 KeystoreTokenVault.SECURE_PREFS와 같아야 한다. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="moonlet_secure.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="moonlet_secure.xml" />
+    </device-transfer>
+</data-extraction-rules>

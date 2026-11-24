@@ -56,3 +56,42 @@ class SettingsSessionStore(private val settings: Settings = Settings()) : Sessio
         const val KEY = "moonlet.session_token"
     }
 }
+
+/**
+ * 플랫폼 보안 저장소(Android Keystore·iOS Keychain·OS 자격 증명 저장소)에 토큰을 두고, 안 되면 [legacy]로 돌아간다(#828).
+ * - [secure]는 못 읽거나 못 쓰면 예외를 던진다. 그때만 [legacy](옛 기본 저장소)를 쓴다.
+ * - 옛 자리([legacy])에 토큰이 있으면 처음 만들 때 [secure]로 옮기고 옛 자리에서 지운다 — 업데이트해도 다시 로그인하지 않는다.
+ * - 요청마다 읽히므로([MoonletApi] tokenProvider) 값은 메모리에 두고, 보안 저장소는 만들 때 한 번만 읽는다.
+ *   만들 때 읽어 두어야 여러 스레드가 동시에 처음 읽다 옮기기가 엇갈리지 않는다.
+ */
+class SecureSessionStore(
+    private val secure: SessionStore,
+    private val legacy: SessionStore = SettingsSessionStore(),
+) : SessionStore {
+    @kotlin.concurrent.Volatile
+    private var token: String? = load()
+
+    private fun load(): String? {
+        val stored = runCatching { secure.readToken() }.getOrNull()
+        if (stored != null) return stored
+        val old = legacy.readToken() ?: return null
+        if (runCatching { secure.writeToken(old) }.isSuccess) legacy.writeToken(null)
+        return old
+    }
+
+    override fun readToken(): String? = token
+
+    override fun writeToken(token: String?) {
+        this.token = token
+        if (token == null) {
+            runCatching { secure.writeToken(null) }
+            legacy.writeToken(null)
+        } else if (runCatching { secure.writeToken(token) }.isSuccess) {
+            legacy.writeToken(null)
+        } else {
+            // 보안 저장소에 옛 토큰이 남아 있으면 다음 실행에 그쪽을 먼저 읽으니 지운다
+            runCatching { secure.writeToken(null) }
+            legacy.writeToken(token)
+        }
+    }
+}

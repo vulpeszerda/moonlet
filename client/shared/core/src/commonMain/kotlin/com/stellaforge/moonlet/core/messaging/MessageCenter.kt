@@ -22,9 +22,15 @@ fun interface PushTokenSource {
 }
 
 /** 이 설치를 식별하는 기기 ID. 처음 실행할 때 만들어 저장해 두고 계속 쓴다. */
-class DeviceIdentity(val platform: ClientPlatform, settings: Settings = Settings()) {
+/**
+ * @param settings 기기 ID를 두는 곳. Android는 백업에서 뺀 저장소를 넘긴다 — 복원된 폰이 같은 ID로 서로 밀어내지 않게(#828).
+ * @param legacy 옛 자리. [settings]에 없고 여기 있으면 옮기고 지운다(업데이트해도 같은 기기로 남는다).
+ */
+class DeviceIdentity(val platform: ClientPlatform, settings: Settings = Settings(), legacy: Settings? = null) {
     @OptIn(ExperimentalUuidApi::class)
-    val deviceId: String = settings.getStringOrNull(KEY) ?: Uuid.random().toString().also { settings.putString(KEY, it) }
+    val deviceId: String = settings.getStringOrNull(KEY)
+        ?: legacy?.getStringOrNull(KEY)?.also { settings.putString(KEY, it); legacy.remove(KEY) }
+        ?: Uuid.random().toString().also { settings.putString(KEY, it) }
 
     private companion object {
         const val KEY = "moonlet.device_id"
