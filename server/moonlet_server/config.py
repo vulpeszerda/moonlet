@@ -1,3 +1,4 @@
+import logging
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -7,6 +8,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from . import secret_store
 
 SERVER_ROOT = Path(__file__).resolve().parent.parent
+# 레포에 공개된 개발용 서명 키. 운영(dev_auth 꺼짐)에서 이 값이나 짧은 키로는 시작하지 않는다(issue #818).
+DEV_JWT_SECRET = "dev-only-insecure-secret-change-me-please"
+MIN_JWT_SECRET_BYTES = 32
+
+log = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -19,7 +25,7 @@ class Settings(BaseSettings):
     # 집주인(최초 Captain) 계정. 서버 시작 시 이 이메일이 Captain으로 보장된다.
     owner_email: str = ""
     # 세션 토큰(JWT) 서명 키. 운영에서는 비밀 토큰 저장소(MOONLET_JWT_SECRET, "서버가 씀")에 긴 랜덤 값으로 둔다(DV-559).
-    jwt_secret: str = "dev-only-insecure-secret-change-me-please"
+    jwt_secret: str = DEV_JWT_SECRET
     jwt_ttl_days: int = 30
     # Google ID 토큰의 aud로 허용할 OAuth 클라이언트 ID들(쉼표 구분: android,ios,web,desktop).
     google_client_ids: str = ""
@@ -103,6 +109,33 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+class UnsafeSettings(RuntimeError):
+    """이 설정으로는 서버를 띄우면 안 된다(fail-closed, issue #818)."""
+
+
+def startup_problems(settings: Settings) -> list[str]:
+    """서버를 띄우면 안 되는 설정 문제들(값은 담지 않는다 — 로그에 그대로 남는다).
+    - 운영(dev_auth 꺼짐)인데 서명 키가 공개된 기본값·빈 값·32바이트 미만: 누구나 집주인 토큰을 만들 수 있다.
+    - dev_auth가 켜졌는데 Google 클라이언트 ID가 채워짐: 운영 설정에서 이메일만으로 로그인되는 길이 열린다."""
+    problems = []
+    if not settings.dev_auth:
+        if settings.jwt_secret == DEV_JWT_SECRET:
+            problems.append("MOONLET_JWT_SECRET이 없어 레포에 공개된 개발용 기본값을 쓰게 됨")
+        elif len(settings.jwt_secret.encode()) < MIN_JWT_SECRET_BYTES:
+            problems.append(f"MOONLET_JWT_SECRET이 {MIN_JWT_SECRET_BYTES}바이트보다 짧음")
+    elif settings.google_client_id_list:
+        problems.append("MOONLET_DEV_AUTH=true인데 MOONLET_GOOGLE_CLIENT_IDS가 채워져 있음(운영 설정에 개발용 로그인)")
+    return problems
+
+
+def check_startup(settings: Settings) -> None:
+    problems = startup_problems(settings)
+    if problems:
+        for p in problems:
+            log.error("서버 시작 거부: %s", p)
+        raise UnsafeSettings("서버 시작 거부: " + "; ".join(problems))
 
 
 def _apply_vault_env() -> None:

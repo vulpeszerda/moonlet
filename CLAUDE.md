@@ -414,8 +414,10 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
   등록하고 `client/apps/android/src/alpha/google-services.json`에 설정을 둔다. 설정이 없으면 알파는 FCM 등록 없이 실행된다.
 
 - 에뮬레이터: AVD `moonlet_pixel`(Play 포함 이미지). 운영 서버는 개발용 로그인이 꺼져 있으므로 에뮬레이터 테스트는
-  **별도 서버 인스턴스**로 한다: `MOONLET_DEV_AUTH=true MOONLET_DATABASE_URL=sqlite:////tmp/x/test.db
+  **별도 서버 인스턴스**로 한다: `MOONLET_DEV_AUTH=true MOONLET_GOOGLE_CLIENT_IDS= MOONLET_JWT_SECRET=dev-only-local-0123456789abcdef0123 MOONLET_DATABASE_URL=sqlite:////tmp/x/test.db
   MOONLET_RELEASES_DIR=/tmp/x/releases uv run uvicorn moonlet_server.main:app --port 8791` +
+  (`server/.env`가 운영 설정이라 Google 클라이언트 ID를 비우고 서명 키를 따로 줘야 한다. 개발용 로그인이 켜진 채 운영 Google ID가 보이면
+  서버가 시작을 거부하고, 운영 서명 키를 쓰면 이 서버가 만든 토큰이 운영에서도 통한다 — issue #818) +
   APK는 `-Pmoonlet.apiBaseUrl.android=http://10.0.2.2:8791 -Pmoonlet.lanApiBaseUrl= -Pmoonlet.tailnetApiBaseUrl=`(LAN·Tailscale 주소를 꺼야 운영으로 새지 않음, 필요하면 `-Pmoonlet.versionCode=N`).
   **운영 서버에서 `MOONLET_DEV_AUTH`를 켜지 말 것**(공개 주소라 이메일만으로 집주인 로그인 가능해짐).
 - **실제 에뮬레이터 화면 찍기**: `scripts/android-shot.sh [--ime] [--dark] [--no-build] <출력 폴더> <이름>=<화면>[@<누를 것>,…] …`

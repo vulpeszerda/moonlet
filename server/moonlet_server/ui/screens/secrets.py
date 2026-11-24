@@ -8,6 +8,7 @@ MOONLET_로 시작하는 이름은 Moonlet 서버·배포가 쓰는 값이라 �
 from datetime import UTC, datetime, timedelta, timezone
 
 from ... import secret_store as store
+from ...config import MIN_JWT_SECRET_BYTES
 from ..compat import SHEET_RENDERER
 from ..nodes import (
     FORM_WIDTH, back, button, call, card, empty_state, icon_badge, list_item, navigate, reload, screen, section, sheet, swipe_action,
@@ -17,6 +18,7 @@ from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
 LOG_ROWS = 20
+JWT_SECRET_NAME = "MOONLET_JWT_SECRET"
 OPS = {"add": "추가", "update": "바꿈", "delete": "지움"}
 SERVER_WARNING = "Moonlet 서버·배포가 쓰는 값이에요. 잘못 바꾸거나 지우면 서버가 안 뜨거나 가족이 로그아웃될 수 있어요."
 
@@ -133,8 +135,12 @@ def _done(ctx: UiContext, message: str) -> list:
 def save(ctx: UiContext) -> list:
     _owner_only(ctx)
     name = ctx.arg("n") or ctx.text("name")
+    value = str(ctx.form.get("value") or "").strip() or None
+    if name == JWT_SECRET_NAME and value is not None and len(value.encode()) < MIN_JWT_SECRET_BYTES:
+        # 짧은 서명 키로는 서버가 다음 재시작 때 뜨지 않는다(config.check_startup, issue #818) — 저장 전에 막는다.
+        raise UiError(f"{JWT_SECRET_NAME}은 {MIN_JWT_SECRET_BYTES}바이트 이상이어야 해요(짧으면 서버가 다음 재시작 때 안 떠요)")
     try:
-        op = store.put(name, str(ctx.form.get("value") or "").strip() or None, ctx.form.get("description"), ctx.user.email)
+        op = store.put(name, value, ctx.form.get("description"), ctx.user.email)
     except store.SecretError as e:
         raise UiError(str(e)) from None
     return _done(ctx, f"{name} {'추가했어요' if op == 'add' else '저장했어요'}")

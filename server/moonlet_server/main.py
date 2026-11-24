@@ -12,7 +12,7 @@ from .agent_updates import AgentUpdates
 from .bootstrap import seed
 from .cc import CcWatcher, EngineClient
 from .claude_login import ClaudeLoginManager
-from .config import Settings, get_settings
+from .config import Settings, check_startup, get_settings
 from .crash_report import init_sentry
 from .db import Database
 from .files import FilesError, Transfers, tmp_dir_for
@@ -83,6 +83,7 @@ def create_app(
     push_sender: PushSender | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    check_startup(settings)  # 공개된 서명 키·운영 설정의 개발용 로그인으로는 뜨지 않는다(issue #818)
     init_sentry(settings)
 
     @asynccontextmanager
