@@ -945,6 +945,8 @@ def new_chat(ctx: UiContext, b: dict) -> dict:
 @ui_screen("admin.cc/new")
 def new_session(ctx: UiContext) -> dict:
     _owner_only(ctx)
+    if ctx.params.get("scope") == "nova":  # 앱 바 [노바](브리핑·계산기)를 SDUI로 연 앱 — 레포 고르기가 아니라 노바 새 대화(LEADER-1051)
+        return nova_new(ctx)
     try:
         items = _engine(ctx).repos()
         backends = _backends(ctx)
@@ -993,6 +995,22 @@ def new_session(ctx: UiContext) -> dict:
                           autofocus=True),  # 첫 지시를 쓰러 오는 화면이라 바로 키보드를(AR-40)
         subtitle=repo and repo["name"],
         topics=[TOPIC],
+    )
+
+
+def nova_new(ctx: UiContext) -> dict:
+    """노바 새 대화의 SDUI 꼴 — 그 메뉴 스택에 노바 앱 화면이 등록되지 않은 앱(계산기, LEADER-1051)이 `chat/new?scope=nova`를 SDUI로 열 때.
+    앱 화면(`/api/cc/new` → nova.new)과 같은 제목·부제·안내 · 입력창만. 모델 칩은 앱 화면에만(보내면 노바 기본 모델)."""
+    from ... import nova, nova_packs  # 노바는 이 화면 모듈을 import한다 — 부를 때만
+    p = nova.resolve(ctx, ctx.params.get("target"))
+    start_ = call("start", **nova.params(p))
+    return screen(
+        nova_packs.TITLE,
+        greeting("노바에게 물어봐요", nova_packs.greeting(p), "chat"),
+        composer=composer("text", start_, placeholder="메시지를 적어요", style="card" if ctx.client_version >= SHEET_RENDERER else None,
+                          autofocus=True),
+        subtitle=nova_packs.place({"target": p.menu}),
+        topics=[nova.TOPIC],
     )
 
 
@@ -1076,6 +1094,10 @@ def switch_repo(ctx: UiContext):
 def start(ctx: UiContext):
     _owner_only(ctx)
     msg = ctx.text("text")
+    if ctx.arg("scope") == "nova":  # SDUI 노바 새 대화(nova_new): 앱 화면과 같은 길로 연다(팩·권한·draft는 nova.start)
+        from ... import nova
+        s = nova.start(ctx, {"target": ctx.arg("target"), "text": msg})["session"]
+        return [back(), navigate("admin.cc/session", s=s["id"])]
     backend = str(ctx.arg("b") or ctx.text("backend") or "claude")
     extra = {} if backend == "claude" else {"backend": backend}
     if ctx.arg("m"):  # 레포 없는 backend(openrouter): 레포 대신 모델
