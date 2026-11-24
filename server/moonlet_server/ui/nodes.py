@@ -59,8 +59,9 @@ NODE_TYPES = frozenset(
 # attached: 액션 결과로만 온다(렌더러 12 입력창이 한 파일을 맡긴 뒤 그 파일 자리에 id를 둔다).
 # search_hits: 액션 결과로만 온다(렌더러 16 화면 search action의 찾은 결과, DV-577).
 # article: 액션 결과로만 온다(렌더러 33 기사 상세 화면이 news/article 액션 article로 받는 기사 값).
+# stock_key: `stock…` 화면의 액션 결과로만 온다(렌더러 38, AR-57 — 만드는 곳은 ui/screens/stock.py 하나). 화면 노드·대화 블록에 넣지 않는다.
 COMMAND_TYPES = frozenset({"call", "navigate", "back", "reload", "toast", "open_url", "open_menu", "copy", "render", "sheet", "attached",
-                           "search_hits", "share", "article"})
+                           "search_hits", "share", "article", "stock_key"})
 
 # ---- 토큰 이름(값은 앱 theme/에 있다. 렌더러 2용 숫자는 compat.py) ----
 SPACE = {"none": 0, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32}

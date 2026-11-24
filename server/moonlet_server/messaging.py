@@ -88,16 +88,23 @@ class Messenger:
         kind: str = "message",
         sender_id: int | None = None,
         platforms: set[str] | None = None,
+        exclude_device: str | None = None,
+        link: dict[str, str] | None = None,
     ) -> Message:
-        """메시지를 저장하고 사용자의 기기로 전달을 시작한다. platforms를 주면 그 플랫폼 기기에만 보낸다."""
+        """메시지를 저장하고 사용자의 기기로 전달을 시작한다. platforms를 주면 그 플랫폼 기기에만, exclude_device를 주면 그 기기는 빼고 보낸다.
+        link(menu·route·params)를 주면 누를 때 그 화면을 연다(record_notice와 같다)."""
         with self._db.open() as session:
             message = Message(
                 id=str(uuid.uuid4()), user_id=user_id, sender_id=sender_id, kind=kind, title=title, body=body
             )
+            if link is not None:
+                message.link = MessageLink(menu=link["menu"], route=link["route"], params=link["params"])
             session.add(message)
             query = select(Device.id).where(Device.user_id == user_id)
             if platforms is not None:
                 query = query.where(Device.platform.in_(platforms))
+            if exclude_device is not None:
+                query = query.where(Device.id != exclude_device)
             device_ids = list(session.scalars(query))
             for device_id in device_ids:
                 session.add(Delivery(message_id=message.id, device_id=device_id))

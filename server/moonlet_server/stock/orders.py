@@ -179,6 +179,12 @@ class Orders:
             out = [self._order(r) for r in s.scalars(q.order_by(StockOrder.id.desc()).limit(max(1, min(limit, 100))))]
         return [o for o in out if status in (None, o.status)]
 
+    def waiting(self, user_id: int) -> list[Order]:
+        """확인을 기다리는 내 주문(휴대폰 주식 화면의 줄, 집주인 결정 UP-318 B). 초안은 사람에 묶여 PC에서 적은 것도 나온다."""
+        with self._db.open() as s:
+            return [self._order(r) for r in s.scalars(select(StockOrder).where(
+                StockOrder.user_id == user_id, StockOrder.status == "waiting", StockOrder.expires_ms > self._now()).order_by(StockOrder.id.desc()))]
+
     def _order(self, r: StockOrder) -> Order:
         view = as_dict(json.loads(r.view))
         status = "expired" if r.status == "waiting" and r.expires_ms <= self._now() else r.status

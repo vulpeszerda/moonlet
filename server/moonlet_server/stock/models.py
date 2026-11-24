@@ -65,6 +65,29 @@ class StockOrder(Base):
     detail: Mapped[str | None] = mapped_column(Text)  # 거절에 딸린 값(다시 열리는 때·호가 단위) JSON
 
 
+class StockApprover(Base):
+    """주문을 확인할 수 있는 휴대폰 하나(AR-57 6절). 비밀 열쇠는 휴대폰 칩 밖으로 나오지 않고 여기에는 공개 열쇠만 있다.
+
+    mac이 맞는 행만 쓴다 — DB 파일에 자기 공개 열쇠를 끼워 넣어도 소용없다. device_id에 외래 키를 걸지 않는 것은 다른 가족이
+    같은 기기 번호로 등록하면 devices의 주인이 바뀌어 이 행이 엉뚱하게 지워질 수 있어서다.
+    """
+
+    __tablename__ = "stock_approvers"
+    __table_args__ = (
+        UniqueConstraint("user_id", "device_id"),
+        {"sqlite_autoincrement": True},  # 지운 번호를 다시 쓰지 않는다(서명이 번호에 묶인다)
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    device_id: Mapped[str] = mapped_column(String(64))
+    label: Mapped[str] = mapped_column(String(40))
+    public_key: Mapped[bytes] = mapped_column(LargeBinary)
+    mac: Mapped[bytes] = mapped_column(LargeBinary)
+    created_ms: Mapped[int] = mapped_column(BigInteger)
+    used_ms: Mapped[int | None] = mapped_column(BigInteger)
+
+
 class StockListing(Base):
     """종목 이름 검색용 전체 목록. 시장마다 하루 한 번 통째로 바꿔 넣는다. 누구의 것도 아닌 공개 정보다."""
 

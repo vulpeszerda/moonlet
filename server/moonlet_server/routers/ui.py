@@ -70,14 +70,15 @@ def _scoped(ctx: UiContext) -> bool:
 
 
 def _context(body: ScreenRequest, user, session, request: Request, version: int) -> UiContext:
-    platform, code, _ = parse_client_header(request.headers.get("X-Moonlet-Client"))
+    platform, code, device = parse_client_header(request.headers.get("X-Moonlet-Client"))
     release = request.headers.get("X-Moonlet-Release")
     return _new_context(body.route, dict(body.params), user, session, request.app, version, platform, code,
-                        release if release in PLATFORMS else None)
+                        release if release in PLATFORMS else None, device)
 
 
 def _new_context(route: str, params: dict[str, str], user, session, app, version: int,
-                 platform: str | None = None, code: int | None = None, release: str | None = None) -> UiContext:
+                 platform: str | None = None, code: int | None = None, release: str | None = None,
+                 device: str | None = None) -> UiContext:
     feature = SDUI_FEATURES.get(route.split("/", 1)[0])
     if feature is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "없는 화면입니다")
@@ -85,7 +86,7 @@ def _new_context(route: str, params: dict[str, str], user, session, app, version
         raise HTTPException(status.HTTP_403_FORBIDDEN, "권한이 없습니다")
     return UiContext(
         user=user, session=session, route=route, params=params, client_version=version, app=app,
-        device_platform=platform, device_version_code=code, release_platform=release,
+        device_platform=platform, device_version_code=code, release_platform=release, device_id=device,
     )
 
 

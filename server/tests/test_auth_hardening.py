@@ -66,7 +66,7 @@ class FakeRequest:
         return FakeResponse(json.dumps({KID: PEM_CERT}).encode(), self._status, self._headers)
 
 
-def _id_token(email="owner@example.com") -> str:
+def _id_token(email="owner@example.com", **extra) -> str:
     now = int(time.time())
     claims = {
         "iss": "https://accounts.google.com",
@@ -77,7 +77,7 @@ def _id_token(email="owner@example.com") -> str:
         "name": "Owner",
         "iat": now,
         "exp": now + 600,
-    }
+    } | extra
     return jwt.encode(claims, PEM_KEY, algorithm="RS256", headers={"kid": KID})
 
 
@@ -96,6 +96,17 @@ def test_verify_twice_fetches_certs_once():
     assert verifier.verify(token).email == "owner@example.com"
     assert verifier.verify(token).email == "owner@example.com"
     assert inner.calls == 1
+
+
+def test_claims_are_checked_the_same_way():
+    """주문용 휴대폰 등록이 보는 값 전체(AR-57 4절) — 서명·aud가 틀린 토큰의 값은 돌려주지 않는다."""
+    verifier = GoogleIdTokenVerifier([AUD], CachingCertsRequest(FakeRequest()))
+    claims = verifier.claims(_id_token(nonce="n-1", azp="android-client"))
+    assert (claims["nonce"], claims["azp"], claims["aud"], claims["email_verified"]) == ("n-1", "android-client", AUD, True)
+    with pytest.raises(InvalidToken):
+        verifier.claims(_id_token(aud="someone-else"))
+    with pytest.raises(InvalidToken):
+        verifier.claims("not-a-jwt")
 
 
 def test_cache_follows_max_age_then_default_ttl():

@@ -56,7 +56,8 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   `composer.attach`·`image_picker accept="any"`(렌더러 9, 일반 파일)는 8 이하 앱에 compat이 첨부 칸을 뺀다.
   명령: call(서버 액션, confirm 가능)·navigate·back·reload·toast·open_url·open_menu·copy(렌더러 5, 글을 클립보드에)·render(액션 결과 전용)·
   stock_key(렌더러 38, AR-57 — Android가 지문 뒤의 Keystore 열쇠로 주식 주문 하나에 서명. `stock…` 화면의 액션 결과로 왔을 때만 실행,
-  `core/approval/Approvals.kt`. 서명할 글의 고정 예시 `client/shared/core/src/jvmTest/resources/stock-approval-v1.json`을 앱·서버 시험이 함께 쓴다).
+  `core/approval/Approvals.kt`. 서명할 글의 고정 예시 `client/shared/core/src/jvmTest/resources/stock-approval-v1.json`을 앱·서버 시험이 함께 쓴다.
+  서버는 `ui/screens/stock.py`가 명령을 만들고 `stock/approvers.py`(등록·서명 검사)·`stock/attest.py`(칩 증명)가 확인한다. 검사를 끄는 설정은 두지 않는다).
 - 액션 반환: `None` → 같은 화면을 다시 그려 render(폼 초기화), 화면 dict → render, 리스트 → 명령 그대로.
   `ctx.invalidate(topic…)` → 웹소켓 `{"type":"ui","topics"}` 브로드캐스트 → 그 topic을 보고 있는 기기가 다시 불러온다
   (화면 기본 topic = 메뉴 키). 웹소켓 재연결 시 앱이 열린 화면을 전부 다시 불러온다(놓친 알림 보정).

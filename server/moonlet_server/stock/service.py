@@ -21,7 +21,8 @@ from sqlalchemy.exc import IntegrityError
 from ..config import Settings
 from ..db import Database
 from ..models import User, UserStatus
-from . import errors
+from . import attest, errors
+from .approvers import Phones
 from .crypto import load_kek, seal, unseal
 from .errors import StockError
 from .models import StockCredential, StockListing
@@ -102,7 +103,8 @@ def _one_of(value: str, allowed: tuple[str, ...]) -> str:
 class StockService:
     def __init__(self, settings: Settings, db: Database, transport: httpx.BaseTransport | None = None,
                  tokens: Tokens | None = None, sleep: Callable[[float], None] = time.sleep,
-                 now_ms: Callable[[], int] = lambda: int(time.time() * 1000)):
+                 now_ms: Callable[[], int] = lambda: int(time.time() * 1000),
+                 verify: Callable[[list[str], bytes], attest.Attested] = attest.verify):
         self._settings = settings  # 열쇠는 쓸 때마다 꺼낸다(Settings의 repr에는 안 나온다)
         self._db = db
         self._toss = TossApi(transport)
@@ -112,6 +114,7 @@ class StockService:
         self._listing = threading.Lock()
         self._empty: dict[str, date] = {}  # 빈 응답을 준 시장 → 받은 한국 날짜. 줄이 없어 표에는 안 남는다(_listing을 쥐고 쓴다)
         self.orders_desk = Orders(self, db, now_ms)  # 주문 엔진. orders()는 토스의 주문 목록 조회다
+        self.phones = Phones(settings, db, now_ms, verify)  # 주문용 휴대폰과 지문 서명 검사기(phones.approver)
 
     def close(self) -> None:
         self._toss.close()

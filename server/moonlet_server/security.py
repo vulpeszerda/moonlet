@@ -4,7 +4,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import Any, Protocol
 
 import jwt
 from google.auth.transport import requests as google_requests
@@ -88,6 +88,8 @@ class GoogleIdentity:
 class GoogleVerifier(Protocol):
     def verify(self, token: str) -> GoogleIdentity: ...
 
+    def claims(self, token: str) -> dict[str, Any]: ...
+
 
 CERTS_DEFAULT_TTL = 3600.0  # Cache-Control max-age가 없을 때 Google 인증서를 다시 받는 간격(초)
 _MAX_AGE = re.compile(r"max-age=(\d+)")
@@ -138,16 +140,20 @@ class GoogleIdTokenVerifier:
         self._client_ids = client_ids
         self._request = request or CachingCertsRequest()
 
-    def verify(self, token: str) -> GoogleIdentity:
+    def claims(self, token: str) -> dict[str, Any]:
+        """서명·만료·발급자·aud가 맞는 토큰의 값 전체. 틀리면 InvalidToken."""
         if not self._client_ids:
             raise InvalidToken("MOONLET_GOOGLE_CLIENT_IDS가 설정되지 않았습니다")
         # JWT 모양이 아니면 인증서를 받으러 가기 전에 거절한다(issue #830).
         if len(token) > MAX_ID_TOKEN_LEN or not _JWT_SHAPE.fullmatch(token):
             raise InvalidToken("JWT 모양이 아닙니다")
         try:
-            claims = google_id_token.verify_oauth2_token(token, self._request, audience=self._client_ids)
+            return dict(google_id_token.verify_oauth2_token(token, self._request, audience=self._client_ids))
         except ValueError as e:
             raise InvalidToken(str(e)) from e
+
+    def verify(self, token: str) -> GoogleIdentity:
+        claims = self.claims(token)
         if not claims.get("email_verified"):
             raise InvalidToken("이메일이 인증되지 않은 Google 계정입니다")
         return GoogleIdentity(

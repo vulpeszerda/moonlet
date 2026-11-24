@@ -10,6 +10,7 @@ from ..messaging import IS_NOTICE, message_payload
 from ..models import Device, Message, User
 from ..realtime import ACCOUNT_CHANGED, LOGGED_OUT, revoke_ws
 from ..sessions import end_session
+from ..stock.approvers import forget_device
 
 router = APIRouter(prefix="/api", tags=["messages"])
 
@@ -65,6 +66,7 @@ def unregister_device(
     owned = device is not None and device.user_id == user.id
     if owned:
         session.delete(device)
+    forget_device(session, user.id, device_id)  # 주문용 휴대폰 등록도 — 내 것만(AR-57 11절)
     session.commit()
     if owned:
         revoke_ws(request, LOGGED_OUT, device_id=device_id)

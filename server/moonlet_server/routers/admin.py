@@ -18,6 +18,7 @@ from ..schemas import (
     UserOut,
 )
 from ..stock import StockError
+from ..stock.approvers import forget_user
 from ..tf import drop_access
 from ..views import user_out
 
@@ -143,6 +144,8 @@ def logout_member_everywhere(user_id: int, actor: MembersAdmin, session: Session
         if target.role_key == CAPTAIN and actor.role_key != CAPTAIN:
             raise _forbid("Captain 계정은 Captain만 변경할 수 있습니다")
     end_all_sessions(session, target.id)
+    forget_user(session, target.id)  # 주문용 휴대폰 등록도 모두 푼다(AR-57 11절)
+    request.app.state.stock.phones.forget_once(target.id)
     session.commit()
     revoke_ws(request, REVOKED, user_id=target.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

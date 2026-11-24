@@ -43,6 +43,8 @@ class UiContext:
     device_platform: str | None = None
     device_version_code: int | None = None
     release_platform: str | None = None
+    # 앱 설치 번호(X-Moonlet-Client 세 번째 칸). 헤더는 꾸밀 수 있어 본인 증거로 쓰지 않는다(주식 지문 확인은 서명을 함께 본다).
+    device_id: str | None = None
     app: Any = None
     invalidated: set[str] = field(default_factory=set)
     # 액션이 끝난 뒤 이벤트 루프에서 할 일(웹소켓으로 보내기 등). 액션은 스레드에서 돈다.
