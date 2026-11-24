@@ -1,4 +1,4 @@
-"""주문의 본인 확인 자리(AR-57 14절). 여기에는 거절하는 검사기만 있다 — 지문 서명을 보는 검사기는 다음 PR이 넣는다.
+"""주문의 본인 확인 자리(AR-57 14절)와 휴대폰이 서명하는 글. 지문 서명을 보는 검사기(KeyApprover)는 approvers.py에 있다.
 
 통과시키는 설정·스위치는 없다. 검사기를 넘기지 않은 확인은 늘 거절된다.
 """
@@ -69,6 +69,20 @@ def order_digest(order: StockOrder) -> str:
     }
     text = json.dumps(frozen, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def signed_message(purpose: str, user_id: int, key_id: int | None, ref: str, digest: str | None, expires_ms: int, text: str) -> bytes:
+    """휴대폰이 서명하는 글(AR-57 2절, 앱 ApprovalRequest.message와 같다 — 고정 예시 stock-approval-v1.json).
+
+    purpose: order | cancel | test | enroll. 등록은 열쇠 번호가 아직 없고, 시험·등록은 digest가 없다.
+    """
+    lines = ("moonlet-stock/v1", purpose, str(user_id), "-" if key_id is None else str(key_id), ref, digest or "-", str(expires_ms),
+             hashlib.sha256(text.encode()).hexdigest())
+    return "\n".join(lines).encode()
+
+
+def order_purpose(order: StockOrder) -> str:
+    return "cancel" if order.kind == "cancel" else "order"
 
 
 def plain(d: Decimal) -> str:

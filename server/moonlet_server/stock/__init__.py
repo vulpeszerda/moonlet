@@ -6,11 +6,13 @@
 - 키·토큰·계좌는 예외 글·로그·화면에 넣지 않는다. 예외 글과 ERROR 로그는 Sentry로 나간다(crash_report.py).
 - 노바 팩·rc_local 길을 만들지 않는다.
 - 주문은 orders.py의 confirm() 하나로만 나간다. 본인 확인 검사기를 넘기지 않으면 늘 거절한다(approval.py).
+- 본인 확인은 등록한 Android 휴대폰의 지문 서명이다(approvers.py·attest.py, AR-57). 검사를 끄는 설정은 없다.
 """
 
 from .approval import ApprovalError, Origin
+from .approvers import KeyApprover, Phone, Phones
 from .errors import StockError
 from .orders import Order, Orders
 from .service import Registered, StockService
 
-__all__ = ["ApprovalError", "Order", "Orders", "Origin", "Registered", "StockError", "StockService"]
+__all__ = ["ApprovalError", "KeyApprover", "Order", "Orders", "Origin", "Phone", "Phones", "Registered", "StockError", "StockService"]
