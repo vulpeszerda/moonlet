@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -205,7 +206,12 @@ private fun PageBody(page: String, style: TextStyle, word: String, onPrev: () ->
 private fun ScrollBody(text: String, style: TextStyle, pos: Int, onPos: (Int) -> Unit, onBars: () -> Unit, word: String) {
     val lines = remember(text) { text.split('\n') }
     val starts = remember(text) { IntArray(lines.size).also { var at = 0; lines.forEachIndexed { i, l -> it[i] = at; at += l.length + 1 } } }
-    fun indexOf(p: Int): Int { var i = starts.binarySearch(p); if (i < 0) i = -i - 2; return i.coerceIn(0, (lines.size - 1).coerceAtLeast(0)) }
+    // 자리 p가 든 줄(시작 ≤ p인 마지막 줄). IntArray.binarySearch는 공용(common) 표준 라이브러리에 없다(wasm 컴파일).
+    fun indexOf(p: Int): Int {
+        var lo = 0; var hi = starts.size - 1; var ans = 0
+        while (lo <= hi) { val mid = (lo + hi) ushr 1; if (starts[mid] <= p) { ans = mid; lo = mid + 1 } else hi = mid - 1 }
+        return ans.coerceIn(0, (lines.size - 1).coerceAtLeast(0))
+    }
     val list = rememberLazyListState(indexOf(pos))
     // 바깥(찾기·진행 막대)에서 자리를 옮기면 그 줄로
     LaunchedEffect(pos) { val i = indexOf(pos); if (i != list.firstVisibleItemIndex) list.scrollToItem(i) }
@@ -312,7 +318,7 @@ private fun Swatches(label: String, selected: Int, onPick: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.XS)) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = c.textMuted, modifier = Modifier.widthIn(min = 32.dp))
         ReaderColors.CUSTOM.forEachIndexed { i, color ->
-            Box(Modifier.size(28.dp).background(color, CircleShape).border(if (i == selected) 2.dp else 1.dp, if (i == selected) c.accent else c.line, CircleShape)
+            Box(Modifier.size(28.dp).clip(CircleShape).background(color, CircleShape).border(if (i == selected) 2.dp else 1.dp, if (i == selected) c.accent else c.line, CircleShape)
                 .clickable { onPick(i) }.testTag("swatch-$label-$i"))
         }
     }
