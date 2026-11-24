@@ -113,19 +113,32 @@ class SessionManager(
     /** 부른 화면이 사라져도 끝까지 간다(앱 범위). */
     suspend fun signOut() {
         scope.async {
-            val context = _context.value
-            if (context.userId != null) {
-                // 네트워크 정리가 실패하거나 멈춰도 로컬 정리는 한다
-                try {
-                    withTimeoutOrNull(NETWORK_CLEANUP_MS) { beforeSignOut() }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // 무시 — 아래에서 로컬 정리
-                }
-            }
+            cleanupNetwork()
             end(error = null, onlyToken = null)
         }.await()
+    }
+
+    /**
+     * 서버에서 내 모든 기기를 끊고([revoke]) 이 기기도 로그아웃한다(#822). [revoke]가 실패하면 로그인 그대로 두고 예외를 넘긴다.
+     * 기기 등록 해제를 먼저 한다 — 끊긴 뒤에는 그 요청이 401이 되어 '세션 만료' 안내가 뜬다.
+     * 끊긴 웹소켓(4401)이 먼저 '세션 만료'로 끝냈어도 마지막 [end]가 안내 없이 로그인 화면으로 덮는다.
+     */
+    suspend fun signOutEverywhere(revoke: suspend () -> Unit) {
+        scope.async { cleanupNetwork() }.await()
+        revoke()
+        scope.async { end(error = null, onlyToken = null) }.await()
+    }
+
+    /** 로그아웃 직전 네트워크 정리. 실패하거나 멈춰도 넘어간다 — 로컬 정리는 부르는 쪽이 한다. */
+    private suspend fun cleanupNetwork() {
+        if (_context.value.userId == null) return
+        try {
+            withTimeoutOrNull(NETWORK_CLEANUP_MS) { beforeSignOut() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 무시
+        }
     }
 
     private suspend fun expire(token: String) {

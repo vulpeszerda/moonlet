@@ -143,6 +143,37 @@ class SessionManagerTest {
         assertFalse(applied)
     }
 
+    @Test
+    fun signOutEverywhereUnregistersFirstAndEndsWithoutExpiredMessage() = runBlocking {
+        // 내 모든 기기 로그아웃(#822): 기기 등록 해제는 토큰이 살아 있을 때 먼저, 끊긴 뒤 401('세션 만료')이 먼저 와도 안내 없이 로그인 화면
+        server.login("t1", userId = 1)
+        session.signInDev("a@x")
+        val order = mutableListOf<String>()
+        session.beforeSignOut = { order += "unregister" }
+        server.reply("/api/admin/members/1/logout-all", 200, "")
+        server.reply("/api/me", 401)
+        session.signOutEverywhere {
+            api.logoutAll(1)
+            order += "revoke"
+            runCatching { api.me() } // 끊긴 토큰 — 웹소켓 4401처럼 '세션 만료'로 먼저 끝낸다
+        }
+        awaitSignedOut()
+        assertEquals(listOf("unregister", "revoke"), order)
+        assertNull(store.readToken())
+        assertNull((session.state.value as SessionState.SignedOut).error)
+    }
+
+    @Test
+    fun signOutEverywhereKeepsSessionWhenRevokeFails() = runBlocking {
+        server.login("t1", userId = 1)
+        session.signInDev("a@x")
+        server.reply("/api/admin/members/1/logout-all", 403, """{"detail":"권한 없음"}""")
+        assertTrue(runCatching { session.signOutEverywhere { api.logoutAll(1) } }.isFailure)
+        assertEquals("t1", store.readToken())
+        assertIs<SessionState.SignedIn>(session.state.value)
+        assertEquals(0, ended.get())
+    }
+
     private suspend fun awaitSignedOut() = withTimeout(5_000) {
         while (session.state.value !is SessionState.SignedOut) kotlinx.coroutines.delay(10)
     }
