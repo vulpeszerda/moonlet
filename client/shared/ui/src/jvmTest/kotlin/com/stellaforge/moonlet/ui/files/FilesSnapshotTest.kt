@@ -135,7 +135,7 @@ class FilesSnapshotTest {
             "files-dir-grid" to { Folder(dir(), prefs(grid = true)) },
             "files-dir-select" to { Folder(dir(listOf("/Users/stella/Downloads/report.pdf", "/Users/stella/Downloads/메모.txt")), prefs(), selecting = true) },
             "files-transfers" to { Transfers() },
-            // 퍼센트 인코딩 이름(LEADER-1077): 줄·경로 표시줄이 풀린 한글로, 이름 정렬도 보이는 이름 순서
+            // 퍼센트 인코딩 이름(LEADER-1077): 앱 바 제목·줄·경로 표시줄이 풀린 한글로, 이름 정렬도 보이는 이름 순서
             "files-dir-encoded" to { Folder(encodedDir(), prefs()) },
         )
         for ((name, content) in phone) {
@@ -245,7 +245,7 @@ class FilesSnapshotTest {
             androidx.compose.material3.IconButton(onClick = {}) { androidx.compose.material3.Icon(MoonletIcons.ArrowDown, contentDescription = "받기") }
             androidx.compose.material3.IconButton(onClick = {}) { androidx.compose.material3.Icon(MoonletIcons.MoreVert, contentDescription = "더 보기") }
         }, content = body)
-        else ScreenScaffold("Downloads", loading = false, error = null, onBack = {}, actions = {
+        else ScreenScaffold(displayName(s.path.substringAfterLast('/')), loading = false, error = null, onBack = {}, actions = {
             androidx.compose.material3.IconButton(onClick = {}) { androidx.compose.material3.Icon(MoonletIcons.MoreVert, contentDescription = "보기") }
         }, content = body)
     }
