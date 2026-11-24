@@ -31,7 +31,7 @@ from starlette.background import BackgroundTask
 from .. import cc, cc_view, chat_plugins, chat_routes, nova, tf_chat
 from ..deps import CurrentUser, SessionDep
 from ..models import User, UserStatus
-from ..ui import delta
+from ..ui import audience, delta
 from ..ui.registry import UiError
 from ..ui.screens import cc as ui
 
@@ -138,7 +138,7 @@ async def _announce(request: Request, ctx) -> None:
     for job in ctx.after:
         await job()
     if ctx.invalidated:
-        await request.app.state.hub.broadcast({"type": "ui", "topics": sorted(ctx.invalidated)})
+        await audience.announce(request.app, ctx.invalidated, ctx.feature)  # 그 주제의 권한이 있는 사람에게만(issue #831)
         cc.touch(request.app, ctx.invalidated)
 
 
