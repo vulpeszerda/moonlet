@@ -323,6 +323,8 @@ def inbox_rows(open_: list[dict]) -> list[dict]:
 @ui_screen("admin.cc")
 def repos_home(ctx: UiContext) -> dict:
     _owner_only(ctx)
+    if ctx.params.get("scope") == "nova":  # 노바 [⋮] '이전 대화'(nova_packs.menu)를 SDUI로 연 앱 — 그 메뉴 노바 대화만(LEADER-1056)
+        return nova_list(ctx)
     try:
         items = _engine(ctx).repos()
         open_ = _engine(ctx).sessions("open", ARCHIVE_LIMIT)
@@ -375,6 +377,18 @@ def menu_command(s: dict, version: int, from_session: bool = False) -> dict:
         extra = {"from": "session"} if from_session else {}
         return navigate("admin.cc/menu", s=s["id"], **extra)
     return sheet(s.get("title") or f"세션 {s['id']}", card(*session_menu_items(s, sid_arg=not from_session), padding="none", spacing="none"))
+
+
+def nova_menu(s: dict, version: int, title: str, new: bool = True) -> dict:
+    """노바 대화 [⋮] — 앱 화면과 같은 줄(nova_packs.menu: 이전 대화 · 새 대화, LEADER-1056). 새 대화 화면에서는 '새 대화' 줄을 뺀다(nova.new와 같다).
+    시트를 모르는 앱(렌더러 12 아래)은 이전 대화로 바로 간다."""
+    from ... import nova_packs
+    items = [m for m in nova_packs.menu(s) if new or m["icon"] == "history"]
+    go = [navigate(m["do"]["route"], **m["do"]["params"]) for m in items]
+    if version < SHEET_RENDERER:
+        return go[0]
+    return sheet(title, card(*[icon_item(m["title"], m["icon"], supporting=m["note"], action=g) for m, g in zip(items, go)],
+                             padding="none", spacing="none"))
 
 
 def session_menu_items(s: dict, sid_arg: bool = False) -> list[dict]:
@@ -602,6 +616,8 @@ def repo_sessions(ctx: UiContext) -> dict:
 @ui_screen("admin.cc/archive")
 def archive(ctx: UiContext) -> dict:
     _owner_only(ctx)
+    if ctx.params.get("scope") == "nova":  # 노바 이전 대화의 [보관함] — 그 메뉴 노바 대화만(LEADER-1056)
+        return nova_list(ctx, archive=True)
     rid, b = _rid(ctx), ctx.params.get("b")
     try:
         closed = [s for s in _engine(ctx).sessions("closed", list_limit(ctx), repo_id=rid if not b else None, backend=b)
@@ -623,14 +639,50 @@ def archive(ctx: UiContext) -> dict:
     )
 
 
+def _nova_rows(ctx: UiContext, status: str) -> list[dict]:
+    """그 메뉴(target)의 노바 대화만 — 엔진이 scope·target으로 거른다. 그리핀 세션은 섞이지 않는다(LEADER-1056)."""
+    from ... import nova  # 노바는 이 화면 모듈을 import한다 — 부를 때만
+    return _engine(ctx).sessions(status, list_limit(ctx), scope=nova.SCOPE, target=nova.resolve(ctx, ctx.params.get("target")).menu)
+
+
+def nova_list(ctx: UiContext, archive: bool = False) -> dict:
+    """노바 이전 대화·보관함의 SDUI 꼴(앱 화면 nova.sessions와 같은 제목·부제·[보관함]·[+ 새 대화]) — 노바 앱 화면이 없는 메뉴 스택(계산기)에서.
+    줄은 그리핀 세션 줄(session_row)을 그대로 쓴다. 누르면 admin.cc/session — 소속 nova면 [⋮]가 노바 메뉴다."""
+    from ... import nova, nova_packs
+    p = nova.resolve(ctx, ctx.params.get("target"))
+    title, v = "보관함" if archive else "이전 대화", ctx.client_version
+    try:
+        rows = _nova_rows(ctx, "closed" if archive else "open")
+    except EngineOff:
+        return engine_off(title, [nova.TOPIC])
+    except EngineError as e:
+        raise UiError(e.detail) from None
+    rows_ = rows and list_group(*[session_row(s, v) for s in rows], key="archive" if archive else "open")
+    if archive:
+        return screen(title, text("보관한 노바 대화예요. 열어서 보거나 [다시 시작]으로 이어 가요.", style="body_small", color="text_muted"),
+                      rows_, list_more(ctx, rows), not rows and empty_state("archive", "보관한 대화가 없어요"),
+                      search=SEARCH, topics=[nova.TOPIC])
+    return screen(
+        title, rows_, list_more(ctx, rows), not rows and empty_state("chat", "노바와 나눈 대화가 없어요"),
+        actions=[icon_button("archive", navigate("admin.cc/archive", **nova.params(p)), description="보관함")],
+        fab=button("새 대화", navigate("admin.cc/new", **nova.params(p)), icon="add"),
+        search=SEARCH,
+        subtitle=f"{nova_packs.TITLE} · {p.label}",
+        topics=[nova.TOPIC],
+    )
+
+
 def _listed(ctx: UiContext) -> list[dict]:
     """찾기 액션이 볼 세션 — 그 화면이 그리는 목록과 같다(레포·대화 화면은 열린 세션, 보관함은 보관한 세션)."""
     rid, b = _rid(ctx), ctx.params.get("b")
     status = "closed" if ctx.route == "admin.cc/archive" else "open"
+    if ctx.params.get("scope") == "nova":
+        return _call(_nova_rows, ctx, status)
     return [s for s in _call(_engine(ctx).sessions, status, list_limit(ctx), repo_id=rid if not b else None, backend=b)
             if in_list(s, rid, b)]
 
 
+@ui_action("admin.cc", "search")  # 노바 이전 대화(scope nova)의 찾기 칸 — 그리핀 첫 화면엔 찾기 칸이 없다
 @ui_action("admin.cc/repo", "search")
 @ui_action("admin.cc/archive", "search")
 def search_sessions(ctx: UiContext):
@@ -744,6 +796,7 @@ def _archive(ctx: UiContext, worktree: str = "keep") -> dict:
     return toast(f"보관했어요{note}", action={"label": "되돌리기", "command": call("reopen", s=sid)})
 
 
+@ui_action("admin.cc", "archive")  # 노바 이전 대화(scope nova) 줄의 밀어 보관·[⋮] 보관
 @ui_action("admin.cc/repo", "archive")  # 렌더러 12 목록의 [⋮] 바텀시트 — 목록에 그대로 남는다
 def archive_in_list(ctx: UiContext):
     _owner_only(ctx)
@@ -1010,6 +1063,9 @@ def nova_new(ctx: UiContext) -> dict:
         composer=composer("text", start_, placeholder="메시지를 적어요", style="card" if ctx.client_version >= SHEET_RENDERER else None,
                           autofocus=True),
         subtitle=nova_packs.place({"target": p.menu}),
+        # 앱 바 [⋮] — 보내기 전에도 지난 대화로(앱 화면 nova.new와 같다, LEADER-1056). 이미 새 대화라 '새 대화' 줄은 뺀다.
+        actions=[icon_button("more_vert", nova_menu({"target": p.menu}, ctx.client_version, nova_packs.TITLE, new=False),
+                             description="세션 메뉴")],  # 앱 화면 [⋮]와 같은 설명(ChatNew.kt)
         topics=[nova.TOPIC],
     )
 
@@ -2618,7 +2674,9 @@ def session_screen(ctx: UiContext) -> dict:
         s.get("title") or f"세션 {sid}",
         *body,
         empty_node,
-        actions=[icon_button("more_vert", menu_command(s, v, from_session=True), description="세션 메뉴")],
+        # 소속 nova는 앱 화면과 같은 노바 메뉴(이전 대화 · 새 대화 — chat_plugins nova menu=, LEADER-1056)
+        actions=[icon_button("more_vert", nova_menu(s, v, s.get("title") or f"세션 {sid}") if s.get("scope") == "nova"
+                             else menu_command(s, v, from_session=True), description="세션 메뉴")],
         topics=topics,
         **extra,
         composer=box,
