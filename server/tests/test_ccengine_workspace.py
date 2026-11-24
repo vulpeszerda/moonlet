@@ -134,3 +134,46 @@ def test_readable_and_sendable(tmp_path, repo):
     assert dest.exists() and fs.outbox_slot(5, "a.txt") != dest  # 같은 이름도 자리가 겹치지 않는다
     files.copy_out(repo / "a.txt", dest)
     assert dest.read_text() == "a"
+
+
+def test_secret_files_in_repo_are_refused(tmp_path, repo):
+    """#825: 레포 안이어도 비밀 폴더·비밀 파일 이름은 받기·보내기 모두 거부, 일반 결과 파일·견본·올린 파일은 그대로."""
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    secrets = ["vault/v.json", "demo/.secrets/x", "demo/.ssh/config", "demo/server/.env", "demo/.env.local",
+               "demo/server.env", "demo/release.jks", "demo/k.keystore", "demo/id_ed25519", "demo/a.pem",
+               "demo/client/local.properties"]
+    for rel in secrets:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("s")
+    ok = ["out/report.html", ".env.example", "identity.py", "id_card.png", "docs/env.md"]
+    for rel in ok:
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("o")
+    for rel in secrets:
+        with pytest.raises(EngineError) as e:
+            files.readable([repo, vault], str(repo), str(tmp_path / rel), [vault])
+        assert e.value.code == "forbidden", rel
+        with pytest.raises(EngineError) as e:
+            files.sendable(str(tmp_path / rel), [vault])
+        assert e.value.code == "forbidden", rel
+    for rel in ok:
+        assert files.readable([repo], str(repo), rel, [vault]) == (repo / rel).resolve()
+        assert files.sendable(str(repo / rel), [vault]) == (repo / rel).resolve()
+    up = tmp_path / "uploads"  # 집주인이 올린 파일(1-.env)은 이름 검사 없이 다시 받는다
+    up.mkdir()
+    (up / "1-.env").write_text("u")
+    assert files.readable([repo, up], str(repo), str(up / "1-.env"), [vault], [up]) == (up / "1-.env").resolve()
+
+
+def test_repo_refusal(tmp_path):
+    """#825: 홈 자체·그 위·~/srv 아래·비밀 폴더는 레포로 못 쓴다. 홈 아래 일반 폴더는 된다."""
+    home, srv, vault = tmp_path / "home", tmp_path / "home/srv", tmp_path / "home/.secrets"
+    for d in (home / "work/app", srv / "app", vault, home / "work/app/.ssh"):
+        d.mkdir(parents=True, exist_ok=True)
+    def why(p):
+        return files.repo_refusal(p.resolve(), home, [srv], [vault])
+    assert why(home / "work/app") is None
+    assert "홈 폴더" in why(home) and "홈 폴더" in why(tmp_path)
+    assert "배포 클론" in why(srv / "app")
+    assert "비밀" in why(vault) and "비밀" in why(home / "work/app/.ssh")

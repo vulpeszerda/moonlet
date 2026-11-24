@@ -990,9 +990,14 @@ class Engine:
         repo = self.store.repo(s["repo_id"]) or {}
         if self.scoped(s):  # 소속 세션(#571): 레포 대신 하네스 실행 위치(모듈 홈) — 대화가 읽은 파일을 집주인이 연다
             repo = {"path": (self.harnesses.get(sid) or {}).get("cwd")}
-        roots = [Path(r) for r in (repo.get("path"), s["worktree_path"]) if r] + [self.uploads_dir(sid), self.outbox_dir(sid)]
+        # 홈 자체·~/srv·비밀 폴더를 레포로 쓰는 세션(#825 전에 등록됐거나 하네스 위치)은 그 레포 안 파일을 주지 않는다
+        own = repo.get("path")
+        if own and filestore.repo_refusal(Path(own).resolve(), self.cfg.repo_root, self.cfg.forbidden_roots, self.cfg.protected_dirs):
+            own = None
+        trusted = [self.uploads_dir(sid), self.outbox_dir(sid)]
+        roots = [Path(r) for r in (own, s["worktree_path"]) if r] + trusted
         base = s["worktree_path"] if s["workspace"] == "worktree" and s["worktree_path"] else repo.get("path") or "/"
-        return filestore.readable(roots, base, raw)
+        return filestore.readable(roots, base, raw, self.cfg.protected_dirs, trusted)
 
     def rename(self, sid: int, title: str, by: str) -> dict:
         """제목 바꾸기(LEADER-581) — 앱 [⋮] '제목 바꾸기'와 세션 워커 스킬 moonlet-rename이 같이 쓴다.

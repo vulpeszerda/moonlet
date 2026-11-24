@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, Field
 
 from . import VERSION, calcdesk, newsconf
+from . import files as filestore
 from .backends import BACKENDS
 from .backends import view as backends_view
 from .config import EngineConfig
@@ -239,12 +240,13 @@ def validate_repo(cfg: EngineConfig, raw: str) -> Path:
     real = p.resolve()
     if not real.is_dir():
         raise EngineError("bad_path", "그런 폴더가 없어요")
-    for root in cfg.forbidden_roots:
-        if real == root.resolve() or root.resolve() in real.parents:
-            raise EngineError("forbidden", f"{root} 아래 폴더는 등록할 수 없어요(배포 클론 보호)")
     root = cfg.repo_root.resolve()
-    if real != root and root not in real.parents:
+    if root not in real.parents and real != root:
         raise EngineError("forbidden", f"{cfg.repo_root} 아래 폴더만 등록할 수 있어요")
+    # 홈(repo_root) 자체·~/srv 아래·비밀 폴더는 거부(#825) — 홈을 레포로 두면 vault·ssh 키가 [받기]·tf 첨부로 나갈 수 있다
+    why = filestore.repo_refusal(real, cfg.repo_root, cfg.forbidden_roots, cfg.protected_dirs)
+    if why:
+        raise EngineError("forbidden", why)
     return real
 
 

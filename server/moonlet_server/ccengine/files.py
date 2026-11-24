@@ -98,14 +98,53 @@ class FileStore:
         return dest
 
 
-def readable(roots: list[Path], base: str, raw: str) -> Path:
-    """받을 파일(GET .../file): roots 안의 파일만, FILE_MAX까지. 상대 경로는 base(작업 폴더) 기준. .git 안은 주지 않는다."""
+# 비밀이 드는 폴더·파일 이름(#825) — 레포 안에 있어도 [받기]·tf 첨부·moonlet-files로 내보내지 않는다.
+SECRET_DIRS = {".git", ".secrets", ".ssh", ".gnupg"}
+_SECRET_NAME = re.compile(
+    r"^(\.env(\..+)?|.+\.env|local\.properties|id_(rsa|dsa|ecdsa|ed25519)(_sk)?)$"
+    r"|\.(jks|keystore|p12|pfx|pem|key)$",
+    re.IGNORECASE,
+)
+_ENV_TEMPLATE = re.compile(r"^\.env\.(example|sample|template)$", re.IGNORECASE)  # 커밋된 견본은 비밀이 아니다
+
+
+def _under(real: Path, dirs) -> bool:
+    return any(real == d.resolve() or d.resolve() in real.parents for d in dirs)
+
+
+def secret_path(real: Path, protected=()) -> bool:
+    """real(resolve한 경로)이 비밀 폴더(protected_dirs·SECRET_DIRS) 안이거나 비밀 파일 이름이면 True."""
+    if _under(real, protected) or any(part in SECRET_DIRS for part in real.parts):
+        return True
+    return bool(_SECRET_NAME.search(real.name)) and not _ENV_TEMPLATE.match(real.name)
+
+
+def repo_refusal(real: Path, home: Path, forbidden=(), protected=()) -> str | None:
+    """레포(작업 폴더)로 쓰면 안 되는 폴더면 그 이유(#825): 홈 폴더 자체·그 위 · forbidden_roots(~/srv) 아래 · 비밀 폴더 안.
+    홈을 통째로 레포로 두면 vault·ssh 키가 그 레포의 '안쪽 파일'이 된다."""
+    home = home.resolve()
+    if real == home or real in home.parents:
+        return "홈 폴더 자체나 그 위 폴더는 등록할 수 없어요. 그 아래 작업 폴더를 골라 주세요"
+    for root in forbidden:
+        if _under(real, [root]):
+            return f"{root} 아래 폴더는 등록할 수 없어요(배포 클론 보호)"
+    if secret_path(real, protected):
+        return "비밀 폴더는 등록할 수 없어요"
+    return None
+
+
+def readable(roots: list[Path], base: str, raw: str, protected=(), trusted=()) -> Path:
+    """받을 파일(GET .../file·tf 첨부): roots 안의 파일만, FILE_MAX까지. 상대 경로는 base(작업 폴더) 기준.
+    .git·비밀 폴더(protected·SECRET_DIRS) 안과 비밀 파일 이름(.env·*.jks·id_rsa 등)은 주지 않는다(#825).
+    trusted(집주인이 올린 파일·보낼 때 이미 검사한 outbox 복사본) 안은 이름 검사를 하지 않는다."""
     p = Path(raw).expanduser()
     if not p.is_absolute():
         p = Path(base) / p
     real = p.resolve()
-    if not any(real == r.resolve() or r.resolve() in real.parents for r in roots) or ".git" in real.parts:
+    if not _under(real, roots):
         raise EngineError("forbidden", "이 세션의 레포·worktree·올린 파일만 받을 수 있어요", 403)
+    if not _under(real, trusted) and secret_path(real, protected):
+        raise EngineError("forbidden", "비밀 폴더나 .git 안 파일, 비밀 파일(.env·키)은 받을 수 없어요", 403)
     if not real.is_file():
         raise EngineError("not_found", "그런 파일이 없어요", 404)
     if real.stat().st_size > FILE_MAX:
@@ -119,8 +158,8 @@ def sendable(raw: str, protected: list[Path]) -> Path:
     if not p.is_absolute():
         raise EngineError("bad_path", "절대 경로로 주세요", 400)
     real = p.resolve()
-    if ".git" in real.parts or any(real == d.resolve() or d.resolve() in real.parents for d in protected):
-        raise EngineError("forbidden", "비밀 폴더나 .git 안 파일은 보낼 수 없어요", 403)
+    if secret_path(real, protected):
+        raise EngineError("forbidden", "비밀 폴더나 .git 안 파일, 비밀 파일(.env·키)은 보낼 수 없어요", 403)
     if not real.is_file():
         raise EngineError("not_found", "그런 파일이 없어요", 404)
     if real.stat().st_size > FILE_MAX:
