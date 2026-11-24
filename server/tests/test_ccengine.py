@@ -391,6 +391,11 @@ def test_repo_rules(eng, tmp_path):
     srv = git_repo(tmp_path / "srv/moonlet/app")
     r = eng.http.post("/v1/repos", json={"path": str(srv)})
     assert r.status_code == 400 and r.json()["error"] == "forbidden"
+    # #825: 홈(repo_root) 자체와 비밀 폴더는 등록하지 않는다
+    (tmp_path / ".secrets").mkdir()
+    for bad in (tmp_path, tmp_path / ".secrets"):
+        r = eng.http.post("/v1/repos", json={"path": str(bad)})
+        assert r.status_code == 400 and r.json()["error"] == "forbidden", bad
     rel = eng.http.post("/v1/repos", json={"path": "relative/path"}).json()
     assert rel["error"] == "bad_path" and rel["detail"] == "/나 ~/로 시작하는 경로로 적어 주세요"  # ~/도 된다고 알린다(LEADER-1016)
     assert eng.http.post("/v1/repos", json={"path": str(tmp_path / "nope")}).json()["error"] == "bad_path"
@@ -602,7 +607,12 @@ def test_upload_send_and_read_file(eng, repo, tmp_path):
     assert get_file(write["path"]).content == b"HELLO"
     assert get_file("out.txt").content == b"HELLO"  # 상대 경로는 작업 폴더 기준
     assert get_file(up["path"]).content == b"hello"
-    for bad, code in [(str(tmp_path / "token"), 403), ("../../token", 403), (".git/config", 403), ("nope.txt", 404)]:
+    # #825: 레포 안이어도 비밀 폴더·비밀 파일 이름은 [받기]가 안 된다(일반 결과 파일 out.txt는 위처럼 그대로)
+    for rel in (".secrets/x", "server/.env", "release.jks"):
+        (Path(repo["path"]) / rel).parent.mkdir(parents=True, exist_ok=True)
+        (Path(repo["path"]) / rel).write_text("s")
+    for bad, code in [(str(tmp_path / "token"), 403), ("../../token", 403), (".git/config", 403), ("nope.txt", 404),
+                      (".secrets/x", 403), ("server/.env", 403), ("release.jks", 403)]:
         r = get_file(bad)
         assert r.status_code == code, (bad, r.text)
     assert eng.http.post(f"/v1/sessions/{sid}/files", json={"name": "x", "data": "!!"}).status_code == 400

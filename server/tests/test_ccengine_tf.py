@@ -205,9 +205,21 @@ def test_send_rejects_bad_input_without_card(eng, repo, tmp_path):
     sid = _session(eng, repo)
     err, out = _tf(eng, sid, "send", {"title": "제목", "body": "본문", "files": ["../../etc/passwd"], **OK})
     assert err and "붙일 파일" in out["error"]
+    # #825: 레포 안 비밀 폴더(.secrets/x)·비밀 파일(.env)은 tf 첨부도 거부, 일반 결과 파일은 그대로 붙는다
+    (Path(repo["path"]) / ".secrets").mkdir()
+    (Path(repo["path"]) / ".secrets/x").write_text("s")
+    (Path(repo["path"]) / ".env").write_text("s")
+    (Path(repo["path"]) / "result.html").write_text("r")
+    for bad in (".secrets/x", ".env"):
+        err, out = _tf(eng, sid, "send", {"title": "제목", "body": "본문", "files": [bad], **OK})
+        assert err and "붙일 파일" in out["error"] and "비밀" in out["error"], (bad, out)
     err, out = _tf(eng, sid, "send", {"title": "", "body": "본문", **OK})
     assert err and "title" in out["error"]
     assert not [e for e in eng.events(sid) if e["kind"] == "ask"] and not tf_calls(tmp_path)
+    err, out = _tf(eng, sid, "send", {"title": "제목", "body": "본문", "files": ["result.html"], **OK})
+    assert not err and out["sent"], out
+    (call,) = [c for c in tf_calls(tmp_path) if "send" in c]
+    assert [a for a in call if a.startswith("--attach=")] == [f"--attach={(Path(repo['path']) / 'result.html').resolve()}"]
 
 
 def test_session_repo_picks_its_tf_instance(eng, repo, tmp_path):
