@@ -864,13 +864,24 @@ internal fun menuStack(
  * tf 메뉴에도 그리핀 화면을 등록한다(#571): tf 모듈 화면이 그리핀 목록·새 대화·대화를 그 스택에 쌓아 열고, 뒤로 가면 tf 화면으로 돌아온다.
  * tf 화면은 그리핀 route를 그 스택에서 열지 않는다(그리핀 대화 링크는 그리핀 메뉴로 옮겨 간다 — open_menu) — 지금 tf 화면은 그대로다.
  */
-private val MENU_SCREENS: Map<String, NativeScreens> =
+internal val MENU_SCREENS: Map<String, NativeScreens> =
     mapOf(Menu.GRIFFIN to ChatScreens, TF_MENU to ChatScreens, Menu.ADMIN_USAGE to UsageScreens, // AI 사용량 안 Claude 로그인(UP-262)
         FILES_MENU to FilesScreens, // 파일 탐색기 — 메뉴 전체가 앱 화면(AR-51, UX-262 안 B)
-        NEWS_MENU to NewsScreens) // 브리핑 기사 상세(웹뷰 + 노바 시트, LEADER-987 ② · UX-273) — 피드는 SDUI
+        NEWS_MENU to NewsScreens, // 브리핑 기사 상세(웹뷰 + 노바 시트, LEADER-987 ② · UX-273) — 피드는 SDUI
+        CALC_MENU to ChatScreens) // 계산기 [노바] → 노바 새 대화·대화(LEADER-1051) — 계산기 화면(calc·calc/form·calc/result)은 SDUI
+
+/**
+ * 서버가 앱 바 [노바](`chat/new?scope=nova`)를 다는 메뉴(서버 `ui/screens/news.py`·`calc.py` `_nova_button`).
+ * 여기 있는 메뉴는 [MENU_SCREENS]에 노바 대화 앱 화면이 등록돼 있어야 한다 — 빠지면 SDUI 그리핀 새 세션(레포 고르기)이 뜬다(LEADER-1051).
+ * 서버에 노바 버튼 메뉴를 더하면 여기에도 더한다(`NovaMenuScreensTest`).
+ */
+internal val NOVA_BUTTON_MENUS = setOf(NEWS_MENU, CALC_MENU)
 
 /** 브리핑 메뉴 키(서버 catalog "news"). */
 private const val NEWS_MENU = "news"
+
+/** 부동산 계산기 메뉴 키(서버 catalog "calc"). */
+private const val CALC_MENU = "calc"
 
 /** tf 메뉴 키(서버 메뉴 "tf"). */
 private const val TF_MENU = "tf"
