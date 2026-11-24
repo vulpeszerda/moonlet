@@ -311,16 +311,20 @@ def test_people_never_share_key_account_or_token(client, svc, toss, me, auth):  
     assert code(svc.holdings, b) == "not_registered" and svc.holdings(me)["client"] == ID
 
 
-def test_folder_has_no_fallback_and_no_order_call():
+def test_folder_has_no_fallback_and_one_order_call():
     files = {p.name: p.read_text() for p in PKG.glob("*.py")}
     assert "import_owner.py" in files and len(files) > 5
     for name, text in files.items():
         if name != "import_owner.py":
             for word in ("os.environ", "getenv", "TOSSCTL_", ".toss-invest", "TOSSINVEST", "expanduser", "Path.home", "import_owner import"):
                 assert word not in text, (name, word)
-        for word in ("clientOrderId", "/cancel", "/modify", "conditional-orders", ".post(", ".put(", ".delete("):
+        for word in ("/modify", "conditional-orders", "orderAmount", ".post(", ".put(", ".delete("):
             assert word not in text.replace("self._tokens.put(", ""), (name, word)
-    assert files["toss.py"].count('"POST"') == 1 and '_send("POST", _TOKEN_PATH' in files["toss.py"]
+        if name != "toss.py":
+            for word in ('"POST"', "/cancel", "_order_post", "_toss.order(", "_toss.cancel("):
+                assert word not in (text.replace("_toss.order(", "", 1).replace("_toss.cancel(", "", 1) if name == "service.py" else text), (name, word)
+        assert text.count(".send_once(") == (1 if name == "orders.py" else 0), name  # 발송을 부르는 자리는 하나
+    assert files["toss.py"].count('"POST"') == 2 and '_send("POST", _TOKEN_PATH' in files["toss.py"]
 
 
 def test_only_get_queries_are_sent(svc, toss, me):
@@ -502,7 +506,7 @@ def test_member_deleted_during_check_is_not_saved(client, svc, toss, me, auth): 
 def test_new_tables_only(client, tmp_path):  # noqa: F811
     with sqlite3.connect(tmp_path / "test.db") as db:
         names = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
-    assert {"stock_credentials", "stock_listings"} <= names and "stock_pins" not in names
+    assert {"stock_credentials", "stock_listings", "stock_orders"} <= names and "stock_pins" not in names
     assert rows(client) == [] and rows(client, StockListing) == []
 
 

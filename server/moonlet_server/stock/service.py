@@ -25,7 +25,8 @@ from . import errors
 from .crypto import load_kek, seal, unseal
 from .errors import StockError
 from .models import StockCredential, StockListing
-from .toss import TossApi, as_dict, as_list
+from .orders import Orders
+from .toss import Sent, TossApi, as_dict, as_list
 from .tokens import Tokens
 
 log = logging.getLogger(__name__)
@@ -100,7 +101,8 @@ def _one_of(value: str, allowed: tuple[str, ...]) -> str:
 
 class StockService:
     def __init__(self, settings: Settings, db: Database, transport: httpx.BaseTransport | None = None,
-                 tokens: Tokens | None = None, sleep: Callable[[float], None] = time.sleep):
+                 tokens: Tokens | None = None, sleep: Callable[[float], None] = time.sleep,
+                 now_ms: Callable[[], int] = lambda: int(time.time() * 1000)):
         self._settings = settings  # 열쇠는 쓸 때마다 꺼낸다(Settings의 repr에는 안 나온다)
         self._db = db
         self._toss = TossApi(transport)
@@ -108,6 +110,7 @@ class StockService:
         self._sleep = sleep
         self._write = threading.Lock()  # 등록·삭제를 한 줄로(ver가 겹치지 않게). 토스를 부르는 동안은 쥐지 않는다
         self._listing = threading.Lock()
+        self.orders_desk = Orders(self, db, now_ms)  # 주문 엔진. orders()는 토스의 주문 목록 조회다
 
     def close(self) -> None:
         self._toss.close()
@@ -119,13 +122,19 @@ class StockService:
         with self._db.open() as s:
             return s.scalar(select(StockCredential.updated_at).where(StockCredential.user_id == user_id))
 
-    def register(self, user_id: int, client_id: str, client_secret: str, account_seq: int | None = None) -> Registered:
-        """등록·교체. 계좌 조회로 검증한 뒤에만 저장한다. 실패하면 앞 키를 그대로 둔다."""
+    def register(self, user_id: int, client_id: str, client_secret: str, account_seq: int | None = None,
+                 accept_unknown: bool = False) -> Registered:
+        """등록·교체. 계좌 조회로 검증한 뒤에만 저장한다. 실패하면 앞 키를 그대로 둔다.
+
+        기다리던 주문 초안은 취소된다. 보내는 중인 주문이 있으면 거절, 확인 필요 주문이 있으면 accept_unknown일 때만 바꾼다.
+        """
         kek = load_kek(self._settings.stock_key)
         client_id, client_secret = client_id.strip(), client_secret.strip()
         if not _KEY_VALUE.fullmatch(client_id) or not _KEY_VALUE.fullmatch(client_secret):
             raise StockError("bad_key", errors.MSG_BAD_KEY)
         self._check_user(user_id)
+        with self._db.open() as s:  # 새 토큰이 보내는 중인 주문의 토큰을 끊지 않게 먼저 본다(커밋하지 않아 초안은 그대로다)
+            self.orders_desk.hold(s, user_id, accept_unknown)
         self._tokens.allow(user_id)
         token, ttl = self._toss.issue_token(client_id, client_secret)
         accounts = _account_list(self._toss.get("/api/v1/accounts", token))
@@ -139,6 +148,7 @@ class StockService:
             raise StockError("account_gone", errors.MSG_ACCOUNT_GONE)
         with self._write, self._db.open() as s:
             self._check_user(user_id)  # 검증하는 사이 지워지거나 정지됐을 수 있다
+            self.orders_desk.hold(s, user_id, accept_unknown)
             row = s.get(StockCredential, user_id)
             ver = max(int(time.time()), row.ver + 1 if row else 0)
             nonce, ct = seal(kek, user_id, ver, client_id, client_secret)
@@ -156,17 +166,19 @@ class StockService:
             self._tokens.put(user_id, ver, token, ttl)
         return Registered(True, accounts)
 
-    def remove(self, user_id: int) -> bool:
-        """키를 지운다. 돌려주는 것: 지운 것이 있었나."""
+    def remove(self, user_id: int, accept_unknown: bool = False) -> bool:
+        """키를 지운다(주문이 남았을 때는 register와 같다). 돌려주는 것: 지운 것이 있었나."""
         with self._write, self._db.open() as s:
+            self.orders_desk.hold(s, user_id, accept_unknown)
             gone = s.execute(delete(StockCredential).where(StockCredential.user_id == user_id)).rowcount > 0
             s.commit()
             self._tokens.forget(user_id, issues=False)
         return gone
 
     def forget(self, user_id: int) -> None:
-        """구성원 삭제·정지 뒤 메모리에서 그 사람의 토큰을 없앤다. 암호문은 삭제면 CASCADE로 사라지고 정지면 남는다."""
+        """구성원 삭제·정지 뒤 메모리에서 그 사람의 토큰을 없애고 기다리던 초안을 취소한다. 암호문은 삭제면 CASCADE로 사라지고 정지면 남는다."""
         self._tokens.forget(user_id)
+        self.orders_desk.drop_waiting(user_id)
 
     def _check_user(self, user_id: int) -> None:
         with self._db.open() as s:
@@ -189,22 +201,46 @@ class StockService:
         client_id, client_secret = unseal(kek, user_id, row.ver, row.kek_id, row.nonce, row.ct)
         return _Credential(row.ver, row.account_seq, client_id, client_secret)
 
+    # ---- 주문 엔진(orders.py)이 쓰는 자리 ----
+
+    def order_key(self, user_id: int) -> tuple[int, int]:
+        """지금 키의 (ver, account_seq). 쓸 수 있는 키가 아니면 StockError."""
+        cred = self._credential(user_id)
+        return cred.ver, cred.account_seq
+
+    def send_once(self, user_id: int, ver: int, account_seq: int, body: str, client_order_id: str | None,
+                  orig_order_id: str | None) -> Sent:
+        """주문·취소를 한 번 보낸다. Orders.confirm만 부른다. 토큰까지 막히면 안 나감이고, 401이어도 다시 보내지 않는다."""
+        try:
+            cred = self._credential(user_id)
+            if (cred.ver, cred.account_seq) != (ver, account_seq):
+                return Sent("not_sent", "key_changed")
+            token = self._token(user_id, cred)
+        except StockError as e:
+            return Sent("not_sent", e.code, e.status)
+        if orig_order_id is not None:
+            sent = self._toss.cancel(token, account_seq, body, orig_order_id)
+        else:
+            sent = self._toss.order(token, account_seq, body, client_order_id)
+        if sent.status == 401:
+            self._tokens.drop(user_id, ver, token)  # 다음 조회가 새로 받는다
+        return sent
+
     # ---- 조회 ----
 
-    def _get(self, user_id: int, path: str, params: dict[str, Any] | None = None, account: bool = False) -> Any:
-        cred = self._credential(user_id)
-        seq = cred.account_seq if account else None
-
+    def _token(self, user_id: int, cred: _Credential) -> str:
         def issue() -> tuple[str, float]:
             out = self._toss.issue_token(cred.client_id, cred.client_secret)
             if self._active_ver(user_id) != cred.ver:  # 받는 사이 지움·교체·정지 — 메모리에 남기지 않는다
                 raise StockError("key_changed", errors.MSG_CHANGED)
             return out
 
-        def token() -> str:
-            return self._tokens.get(user_id, cred.ver, issue)
+        return self._tokens.get(user_id, cred.ver, issue)
 
-        used = token()
+    def _get(self, user_id: int, path: str, params: dict[str, Any] | None = None, account: bool = False) -> Any:
+        cred = self._credential(user_id)
+        seq = cred.account_seq if account else None
+        used = self._token(user_id, cred)
         try:
             return self._toss.get(path, used, params, seq)
         except StockError as e:
@@ -213,7 +249,7 @@ class StockService:
             self._tokens.drop(user_id, cred.ver, used)
             if e.code not in _RENEW:
                 raise
-        used = token()
+        used = self._token(user_id, cred)
         try:
             return self._toss.get(path, used, params, seq)
         except StockError as e:
@@ -268,6 +304,13 @@ class StockService:
             params |= {"cursor": cursor, "limit": max(1, min(int(limit), 100))}
         out = as_dict(self._get(user_id, "/api/v1/orders", params, account=True))
         return {"orders": as_list(out.get("orders")), "nextCursor": out.get("nextCursor"), "hasNext": out.get("hasNext") is True}
+
+    def order(self, user_id: int, toss_order_id: str) -> dict[str, Any]:
+        """주문 하나. 번호는 토스가 준 것이고 꼴은 부르는 쪽(Orders)이 본다."""
+        return as_dict(self._get(user_id, f"/api/v1/orders/{toss_order_id}", account=True))
+
+    def price_limits(self, user_id: int, symbol: str) -> dict[str, Any]:
+        return as_dict(self._get(user_id, "/api/v1/price-limits", {"symbol": _symbol(symbol)}))
 
     # ---- 종목 이름 검색 ----
 
