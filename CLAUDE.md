@@ -97,8 +97,10 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   노드 목록을 받는다. 주소는 기기당 하나라 위치를 바꿔도 재등록이 없다. 노드 에이전트는 노드 토큰(해시만 저장)으로
   `POST /agent/hello`(노드 공개키·접속 주소), `GET /agent/peers`(5초 폴링)를 부른다. 활성 계정 + `vpn` 권한인 기기만
   peer 목록에 들어가므로 권한 회수·비활성화·로그아웃 시 5초 안에 노드에서 빠진다. 노드는 30초 안에 폴링했으면 온라인.
-- 노드(`ops/vpn-node`): `install.sh`(Ubuntu/Debian, root) → `wg-quick@wg0`(주소·NAT·기기 간 차단·MSS 클램프) +
-  `moonlet-vpn-agent`(stdlib만, 실제 `wg show`와 비교해 차이만 반영). 노드에는 WireGuard UDP 포트 외 인바운드가 필요 없다.
+- 노드(`ops/vpn-node`): `install.sh`(Ubuntu/Debian, root, 입력값 검사·토큰은 입력/파일) → `wg-quick@wg0`(주소·NAT·기기 간 차단·
+  터널→노드 자신(INPUT)·내부망/IMDS(FORWARD) 차단·MSS 클램프, #833) +
+  `moonlet-vpn-agent`(stdlib만, https만·systemd 샌드박스, 실제 `wg show`와 비교해 차이만 반영). 노드에는 WireGuard UDP 포트 외 인바운드가 필요 없다.
+  규칙 순서·짝(PostUp↔PostDown)은 `server/tests/test_vpn_node_scripts.py`가 지킨다.
   주소 대역은 `vpn.py`의 SUBNET과 `render-wg-conf.sh`를 같이 바꿔야 한다.
 - 클라이언트: core `VpnManager`(위치 선택 저장, 연결 시마다 peer 재등록, 핸드셰이크 3분 끊기면 재확인 → 403이면 터널 내림,
   권한 빠지면 내림, 로그아웃 시 내림) + 플랫폼 `VpnTunnel`(`PlatformServices.vpnTunnel`, 없으면 화면이 "Android만 지원" 안내).
@@ -428,7 +430,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
   **레이아웃·키보드·여백(inset)을 바꾸는 PR은 이 스크립트로 바뀐 화면을 키보드를 연 채 찍어 PR에 싣는다.** JVM 그림(`scripts/ui-snapshot.sh`)은
   키보드 높이를 흉내 낼 뿐이라 실제와 다를 수 있다(LEADER-589: 키보드 여백이 두 번 들어간 버그를 JVM 시험이 못 잡음).
 - VPN 로컬 검증: `ops/vpn-node/Dockerfile`로 노드 컨테이너(Colima VM에 커널 WireGuard 있음, `ENDPOINT_HOST=10.0.2.2`,
-  `MOONLET_URL=http://host.docker.internal:8791`). **Colima는 UDP 포트를 호스트로 넘기지 않으므로** 에뮬레이터 테스트에는
+  `MOONLET_URL=http://host.docker.internal:8791`, http라 `MOONLET_ALLOW_HTTP=1`). **Colima는 UDP 포트를 호스트로 넘기지 않으므로** 에뮬레이터 테스트에는
   호스트 UDP 51820 ↔ TCP ↔ 컨테이너 UDP 중계가 필요했다(2026-10 검증: 핸드셰이크·NAT·7시간 상주·알림 끊기 확인).
 
 ## 운영 환경
