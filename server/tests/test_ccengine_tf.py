@@ -201,6 +201,40 @@ def test_wake_prompt_marks_ticket_titles_as_external():
     assert text.startswith("(Moonlet 안내) 이 대화에서 tf에 맡긴 일")
 
 
+def test_peer_reads_leave_one_muted_line_per_turn(eng, repo, monkeypatch):
+    """#820 후속(UX-307): 다른 세션 목록·읽기는 회색 안내 줄을 남긴다. 같은 턴 안에서 같은 줄은 한 번만,
+    자기 세션 읽기·실패한 호출은 줄 없음. `hook_call` 기록은 부를 때마다 그대로 남는다. 다음 턴엔 다시 남는다."""
+    from moonlet_server import cc_view
+
+    sid = _session(eng, repo)
+    b = _session(eng, repo, "#text 비 세션")
+    c = _session(eng, repo, "#text 씨 세션")
+    monkeypatch.setattr(eng.engine, "_live_turn", lambda s, t: SimpleNamespace(id=t, session_id=s))
+    title = {x: eng.engine._session(x)["title"][:40] for x in (b, c)}
+
+    def call(turn, **body):
+        r = eng.http.post("/v1/hook/sessions", json={"session": sid, "turn": turn, **body}, headers={"Authorization": f"Bearer {HOOK}"})
+        return r.status_code
+
+    def notices():
+        return [e for e in eng.events(sid) if e["kind"] == "notice" and e["data"].get("text", "").startswith(("다른 세션", "세션 #"))]
+
+    for body in ({"op": "list"}, {"op": "list"}, {"op": "read", "id": b}, {"op": "read", "id": b}, {"op": "read", "id": c},
+                 {"op": "read", "id": sid}, {"op": "read", "id": b, "answer": 10**9}, {"op": "read", "id": b, "answer": 10**9}):
+        assert call(1, **body) == 200
+    assert call(1, op="read", id=c, answer=0) == 404  # 없는 답 — 줄 없음
+    assert call(1, op="read", id=99999) == 404  # 없는 세션 — 줄 없음
+    got = notices()
+    assert [e["data"]["text"] for e in got] == ["다른 세션 목록을 봤어요", f"세션 #{b} 대화를 읽었어요: {title[b]}",
+                                                f"세션 #{c} 대화를 읽었어요: {title[c]}", f"세션 #{b}의 답 하나를 읽었어요: {title[b]}"]
+    assert [e["data"].get("peer") for e in got] == [None, b, c, b] and not any("push" in e["data"] for e in got)
+    assert len([e for e in eng.events(sid) if e["kind"] == "hook_call"]) == 9  # 기록은 매번(없는 세션 1번만 빠짐)
+    assert cc_view.line_item(got[1], None, None) == {"type": "line", "text": f"세션 #{b} 대화를 읽었어요: {title[b]}", "tone": "muted"}
+
+    assert call(2, op="list") == 200  # 다음 턴에는 다시 한 줄
+    assert [e["data"]["text"] for e in notices()][4:] == ["다른 세션 목록을 봤어요"]
+
+
 def test_send_rejects_bad_input_without_card(eng, repo, tmp_path):
     sid = _session(eng, repo)
     err, out = _tf(eng, sid, "send", {"title": "제목", "body": "본문", "files": ["../../etc/passwd"], **OK})

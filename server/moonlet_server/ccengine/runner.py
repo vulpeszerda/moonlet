@@ -246,6 +246,7 @@ class Engine:
         self.tf = TfDesk(self)
         self.files = filestore.FileStore(cfg.data_dir)  # 올린·맡긴·보낸 파일 폴더(#574 4단계)
         self._spawned: collections.deque[float] = collections.deque()
+        self._peer_lines: dict[int, tuple[int | None, set]] = {}  # 세션 → (턴, 그 턴에 남긴 '다른 세션 읽기' 줄 키) — 턴당 한 번(UX-307)
         self._scheduler: asyncio.Task | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
 
@@ -1701,6 +1702,18 @@ class Engine:
         log.info("훅 호출 세션 %s 턴 %s: %s %s", sid, turn_id, op, json.dumps(data, ensure_ascii=False)[:500])
         self.emit(sid, turn_id, "hook_call", {"op": op, **data})
 
+    def _peer_notice(self, sid: int, turn_id: int | None, key: tuple, text: str, data: dict) -> None:
+        """다른 세션 목록·읽기(#820 후속, UX-307): 집주인이 언제 어느 세션을 읽었는지 보이게 회색 안내 줄 하나.
+        같은 턴 안에서 같은 키(list · (대화, 세션) · (답, 세션))는 한 번만 — 다음 턴에 다시 부르면 다시 남는다."""
+        turn, seen = self._peer_lines.get(sid, (None, set()))
+        if turn != turn_id:
+            turn, seen = turn_id, set()
+            self._peer_lines[sid] = (turn, seen)
+        if key in seen:
+            return
+        seen.add(key)
+        self.emit(sid, turn_id, "notice", {"text": text, **data})
+
     async def spawn(self, sid: int, turn_id: int, prompt: str, title: str = "") -> dict:
         """moonlet-spawn: 같은 레포·같은 backend·model·effort로 새 세션을 열고 prompt로 돌린다(#466 — 전에는 늘 claude).
         엔진 전체 1분에 SPAWN_PER_MIN개."""
@@ -1801,16 +1814,23 @@ class Engine:
         if op == "list":
             keep = ("id", "repo_name", "title", "status", "workspace", "branch", "last_line", "updated_at")
             self.hook_call(sid, turn_id, "sessions_list", {})
-            return {"ok": True, "sessions": [{k: x[k] for k in keep} for x in self.summaries(self.store.sessions(None, 30))]}
+            out = {"ok": True, "sessions": [{k: x[k] for k in keep} for x in self.summaries(self.store.sessions(None, 30))]}
+            self._peer_notice(sid, turn_id, ("list",), "다른 세션 목록을 봤어요", {})
+            return out
         if op == "read":
             s = self._session(int(peer or 0))
             self.hook_call(sid, turn_id, "sessions_read", {"session": s["id"], **({"answer": answer} if answer is not None else {})})
+            title = (s["title"] or "")[:40]
             if answer is not None:
                 text = self.answer_text(s["id"], answer)
                 if not text:
                     raise EngineError("not_found", "그 답이 없어요(지워졌거나 다시 받기로 바뀜)", 404)
+                if s["id"] != sid:
+                    self._peer_notice(sid, turn_id, ("answer", s["id"]), f"세션 #{s['id']}의 답 하나를 읽었어요: {title}", {"peer": s["id"]})
                 return {"ok": True, "session": {"id": s["id"], "title": s["title"], "status": s["status"]},
                         "answer": {"m": answer, "text": text}}
+            if s["id"] != sid:  # 자기 세션 읽기는 경계를 넘지 않아 줄을 남기지 않는다(UX-307)
+                self._peer_notice(sid, turn_id, ("read", s["id"]), f"세션 #{s['id']} 대화를 읽었어요: {title}", {"peer": s["id"]})
             evs = [e for e in self.store.session_events(s["id"], None, 200) if e["kind"] in ("user", "text")]
             msgs = [{"seq": e["seq"], "at": e["at"],
                      "who": ORIGIN_WHO.get(e["data"].get("origin"), "집주인") if e["kind"] == "user" else "Claude",
