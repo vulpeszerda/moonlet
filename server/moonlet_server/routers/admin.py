@@ -17,6 +17,7 @@ from ..schemas import (
     RoleUpdateRequest,
     UserOut,
 )
+from ..stock import StockError
 from ..tf import drop_access
 from ..views import user_out
 
@@ -115,6 +116,11 @@ def remove_member(user_id: int, actor: MembersAdmin, session: SessionDep, reques
     target = _get_member(session, user_id)
     _guard_target(actor, target)
     # 기기·VPN peer·미전달 메시지·증권 키는 외래 키 CASCADE로 함께 지워진다. id는 retired_user_ids에 남아 다시 쓰이지 않는다(issue #817).
+    try:  # 주식 주문을 보내는 중이면 잠깐 막는다 — 결과를 적을 곳이 사라진다(AR-56 4절)
+        request.app.state.stock.orders_desk.hold(session, target.id, accept_unknown=True)
+    except StockError as e:
+        session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, e.message) from None
     drop_access(session, target.id)
     session.delete(target)
     session.commit()

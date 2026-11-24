@@ -19,6 +19,76 @@ MSG_CHANGED = "증권 키가 바뀌었어요. 다시 해 주세요"
 MSG_USER = "쓸 수 없는 계정이에요"
 MSG_INPUT = "입력을 확인해 주세요"
 
+# 주문(AR-56 6·8절)
+MSG_NO_ORDER = "없는 주문이에요"
+MSG_ORDER_CHANGED = "주문 내용이 바뀌었어요. 다시 확인해 주세요"
+MSG_BUSY = "지금은 처리하지 못했어요. 주문은 보내지 않았어요. 다시 해 주세요"
+MSG_QUANTITY = "1주 단위로만 주문할 수 있어요"
+MSG_PRICE = "가격을 확인해 주세요"
+MSG_NO_STOCK = "종목을 찾지 못했어요"
+MSG_CURRENCY = "이 종목의 통화를 알 수 없어 주문할 수 없어요"
+MSG_LIMIT = "가격이 오늘의 상한가·하한가를 벗어났어요"
+MSG_POWER = "주문 가능 금액이 부족해요"
+MSG_SELLABLE = "팔 수 있는 수량이 부족해요"
+MSG_HIGH_VALUE = "1억원 이상 주문이에요. 금액을 확인했다고 표시해 주세요"
+MSG_NO_AMOUNT = "주문 금액을 계산하지 못해 보낼 수 없어요. 잠시 뒤 다시 해 주세요"
+MSG_PENDING = "같은 종목의 앞선 주문 결과를 먼저 확인해 주세요"
+MSG_NOT_OPEN = "취소할 수 없는 주문이에요"
+MSG_CANCEL_PENDING = "이 주문의 앞선 취소가 아직 끝나지 않았어요"
+MSG_SENDING = "보내는 중인 주문이 있어요. 잠시 뒤 다시 해 주세요"
+MSG_UNKNOWN_LEFT = "결과를 확인하지 못한 주문이 남아 있어요. 키를 바꾸면 대조할 수 없게 돼요"
+MSG_NOT_UNKNOWN = "확인이 필요한 주문이 아니에요"
+MSG_NOT_CANDIDATE = "고른 주문을 찾지 못했어요. 다시 골라 주세요"
+MSG_UNKNOWN = "토스증권이 받았는지 확인하지 못했어요. 다시 보내지 않았어요. 주문 목록을 확인해 주세요"
+MSG_NOT_SENT = "토스증권에 보내지 못했어요. 주문은 나가지 않았어요"
+MSG_ORDER_REFUSED = "토스증권이 주문을 거절했어요"
+MSG_APPROVAL = "본인 확인을 하지 못해 보내지 않았어요"
+
+APPROVAL_MESSAGES = {
+    "not_configured": "아직 주문을 보낼 수 없어요. 본인 확인 기능이 준비되지 않았어요",
+    "remote_control": "원격 조종이 켜진 기기에서는 주문할 수 없어요",
+}
+
+# 토스가 주문을 거절한 이유(스펙 v1.2.28의 코드). 없는 코드는 MSG_ORDER_REFUSED
+ORDER_MESSAGES = {
+    "insufficient-buying-power": MSG_POWER,
+    "order-hours-closed": "지금은 주문을 받지 않는 시간이에요",
+    "stock-restricted": "지금 주문이 제한된 종목이에요",
+    "price-out-of-range": "가격이 허용 범위를 벗어났어요",
+    "order-type-not-allowed": "지금은 쓸 수 없는 주문 방식이에요",
+    "prerequisite-required": "토스증권에서 약관 동의나 교육 같은 사전 절차를 먼저 마쳐 주세요",
+    "market-not-supported-for-stock": "이 시장에서 거래할 수 없는 종목이에요",
+    "investor-exchange-not-integrated": "토스증권에서 거래소 설정을 통합(SOR)으로 바꿔 주세요",
+    "account-restricted": "계좌 상태 때문에 주문할 수 없어요",
+    "max-order-amount-exceeded": "한 번에 주문할 수 있는 금액을 넘었어요",
+    "opposite-pending-order-exists": "같은 종목에 반대 방향의 주문이 기다리고 있어요",
+    "confirm-high-value-required": MSG_HIGH_VALUE,
+    "already-filled": "이미 체결된 주문이에요",
+    "already-canceled": "이미 취소된 주문이에요",
+    "already-modified": "이미 정정된 주문이에요",
+    "already-rejected": "이미 거부된 주문이에요",
+    "cancel-restricted": MSG_NOT_OPEN,
+}
+
+ORDER_WARNINGS = {
+    "limits_unknown": "오늘의 상한가·하한가를 확인하지 못했어요",
+    "power_short": "주문 가능 금액보다 커서 거절될 수 있어요",
+    "market_closed": "지금은 장이 열리지 않은 시간이에요",
+    "calendar_unknown": "장이 열려 있는지 확인하지 못했어요",
+}
+
+
+def order_message(status: str, code: str | None, http_status: int | None) -> str:
+    """끝난 주문에 보일 한 줄. 보일 것이 없으면 빈 글자."""
+    if status == "unknown":
+        return MSG_UNKNOWN
+    if status == "not_sent":
+        return MSG_NOT_SENT
+    if status != "rejected":
+        return ""
+    return ORDER_MESSAGES.get(code or "") or (toss_error(http_status, code or "").message if http_status in (401, 429) or code == "access_denied" else MSG_ORDER_REFUSED)
+
+
 # 토스 오류 코드는 소문자와 -·_만이다. 숫자·대문자가 섞인 글(키·토큰 꼴)은 코드로 받지 않는다.
 _CODE = re.compile(r"[a-z][a-z_-]{1,59}")
 

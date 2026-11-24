@@ -110,6 +110,7 @@ def create_app(
         if news:
             news.start()
         app.state.stock = StockService(settings, db)  # 주식(LEADER-1081) — 메뉴는 아직 없다
+        app.state.stock.orders_desk.recover()  # 보내다 꺼진 주문은 확인 필요로. 다시 보내지 않는다
         app.state.hub = ConnectionHub()
         app.state.messenger = Messenger(db, app.state.hub, push, settings.ws_ack_timeout_seconds)
         app.state.claude_login = ClaudeLoginManager(
