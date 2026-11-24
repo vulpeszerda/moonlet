@@ -1,19 +1,24 @@
 """원격 조종(rc.py · rc_local.py): 가짜 Windows 기기(웹소켓) ↔ 로컬 창구 ↔ 기록."""
 
 import base64
+import logging
 import os
 import socket
 import stat
+import threading
+import time
 import urllib.error
 import urllib.request
 
 import httpx
 import pytest
+import uvicorn
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from moonlet_server.config import Settings
 from moonlet_server.main import create_app
-from moonlet_server.rc_local import create_rc_local_app
+from moonlet_server.rc_local import LocalRcServer, create_rc_local_app
 
 from test_api import OWNER, FakeGoogle, login
 
@@ -432,3 +437,45 @@ def test_local_port_is_loopback_only_and_off_by_default(tmp_path):
         assert c.app.state.settings.rc_local_port == port
     with pytest.raises(OSError):  # 서버가 멈추면 로컬 창구도 닫힌다
         socket.create_connection(("127.0.0.1", port), timeout=1).close()
+
+
+def test_local_server_keeps_outer_access_log(monkeypatch):
+    # #886: 로컬 창구를 만들어도 바깥 서버(진짜 uvicorn)의 요청 줄이 남고, 쿼리는 그대로 지워진다(#832).
+    class Lines(logging.Handler):
+        def __init__(self):
+            super().__init__()
+            self.lines = []
+
+        def emit(self, record):
+            self.lines.append(record.getMessage())
+
+    seen = Lines()
+    access = logging.getLogger("uvicorn.access")  # 운영의 uvicorn 기본 설정과 같은 모양: 자기 handler, propagate 없음
+    monkeypatch.setattr(access, "handlers", [seen])
+    monkeypatch.setattr(access, "propagate", False)
+    monkeypatch.setattr(access, "disabled", False)
+    level = access.level
+    access.setLevel(logging.INFO)
+
+    LocalRcServer(FastAPI(), _free_port(), "t" * 32)
+
+    outer_app = FastAPI()
+    outer_app.get("/api/tf/attachment")(lambda: {})
+    port = _free_port()
+    outer = uvicorn.Server(uvicorn.Config(outer_app, host="127.0.0.1", port=port, lifespan="off", log_config=None))
+    thread = threading.Thread(target=outer.run, daemon=True)
+    thread.start()
+    try:
+        until = time.monotonic() + 10
+        while not outer.started and time.monotonic() < until:
+            time.sleep(0.02)
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/tf/attachment?u=abc&sig=testsig886", timeout=5) as r:
+            assert r.status == 200
+    finally:
+        outer.should_exit = True
+        thread.join(10)
+        access.setLevel(level)
+
+    lines = [line for line in seen.lines if "/api/tf/attachment" in line]
+    assert len(lines) == 1
+    assert "?" not in lines[0] and "testsig886" not in lines[0]
