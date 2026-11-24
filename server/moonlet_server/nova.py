@@ -45,6 +45,17 @@ def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
         if target != nova_packs.NEWS:  # `news:…` 같은 꼴은 받지 않는다 — 대상은 정확히 news(설계 4절, PR-6 쓰기 도구 경계)
             raise UiError("노바가 없는 메뉴예요")
         return replace(p, prompt=f"{p.prompt}\n\n{_news_context(ctx)}")
+    if p.menu == nova_packs.CALC:
+        # 부동산 계산기(LEADER-1047, UX-302): 집주인만. 대상은 `calc` 또는 `calc:<있는 계산기>` — `calc:x:y` 같은 꼴은 받지 않는다
+        from .calc_forms import FORMS
+        from .ui.screens import calc as calc_ui
+        ui._owner_only(ctx)
+        if target == nova_packs.CALC:
+            return p
+        slug = str(target).removeprefix(f"{nova_packs.CALC}:")
+        if not str(target).startswith(f"{nova_packs.CALC}:") or slug not in FORMS:
+            raise UiError("노바가 없는 메뉴예요")
+        return replace(p, menu=str(target), prompt=f"{p.prompt}\n\n{calc_ui.nova_context(ctx.user.id, slug)}")
     if p.menu == view.LIST_ROUTE:
         ui._owner_only(ctx)
     return p
@@ -209,7 +220,7 @@ def new(ctx: UiContext, target: str | None) -> dict:
         "agents": view._choices((b["name"], b["label"]) for b in rows) if len(rows) > 1 else [],
         "agent": d["b"],
         "draft": True,
-        "greeting": {"title": "노바에게 물어봐요", "icon": "chat", "note": f"{p.greeting}\n{nova_packs.NOTE}"},
+        "greeting": {"title": "노바에게 물어봐요", "icon": "chat", "note": nova_packs.greeting(p)},
         "composer": {"placeholder": "메시지를 적어요", "tools": [t for t in (_model_tool(d, rows),) if t] or None},
         "start": params(p),
         # 앱 바 [⋮] — 보내기 전에도 지난 대화로(LEADER-952 · UX-253). 이미 새 대화 화면이라 '새 대화' 줄은 뺀다.

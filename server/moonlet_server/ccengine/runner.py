@@ -125,7 +125,7 @@ NO_HARNESS = "모듈 설정을 받지 못해 답하지 못했어요. 다시 보�
 def mcp_servers(names: tuple[str, ...] = profile.PROFILES[profile.GRIFFIN].mcp) -> dict[str, dict]:
     """엔진 MCP 서버(기본 = 그리핀 프로필의 둘: 승인·선택지 `moonlet`와 tf 창구 `moonlet_tf`). claude는 `--mcp-config` 파일로,
     grok·Codex·OpenCode는 각자 설정 꼴로 받는다(DV-618 — 모든 에이전트 세션이 같은 도구를 쓴다)."""
-    mods = {"moonlet": "permission_mcp", "moonlet_tf": "tf_mcp", "moonlet_news": "news_mcp", "moonlet_ui": "ui_mcp"}
+    mods = {"moonlet": "permission_mcp", "moonlet_tf": "tf_mcp", "moonlet_news": "news_mcp", "moonlet_calc": "calc_mcp", "moonlet_ui": "ui_mcp"}
     return {name: {"command": sys.executable, "args": ["-m", f"moonlet_server.ccengine.{mods[name]}"], "env": {"PYTHONPATH": str(SERVER_DIR)}}
             for name in names}
 
@@ -236,6 +236,7 @@ class Engine:
         self.tf_mcp_file = cfg.data_dir / "tf_mcp.json"  # moonlet_tf 서버(AR-32, LEADER-484) — 승인 서버와 따로
         self.nova_mcp_file = cfg.data_dir / "nova_mcp.json"  # moonlet_nova 서버(노바 읽기 도구, LEADER-889) — nova 소속 대화에만
         self.news_mcp_file = cfg.data_dir / "news_mcp.json"  # moonlet_news 서버(브리핑 구성 쓰기, AR-52 4절) — 노바 브리핑 홈에만
+        self.calc_mcp_file = cfg.data_dir / "calc_mcp.json"  # moonlet_calc 서버(부동산 계산기, LEADER-1047) — 노바 계산기 대상에만
         self.ui_mcp_file = cfg.data_dir / "ui_mcp.json"  # moonlet_ui 서버(답 꾸미기 검사 check_ui, LEADER-1014) — 모든 소속
         self.tf = TfDesk(self)
         self.files = filestore.FileStore(cfg.data_dir)  # 올린·맡긴·보낸 파일 폴더(#574 4단계)
@@ -260,7 +261,7 @@ class Engine:
                     {"type": "command", "command": f"PYTHONPATH={pp} {py} -m moonlet_server.ccengine.hook stop", "timeout": 10},
                 ]}]},
         }
-        servers = self.engine_servers(("moonlet", "moonlet_tf", NOVA_SERVER, "moonlet_news", "moonlet_ui"))
+        servers = self.engine_servers(("moonlet", "moonlet_tf", NOVA_SERVER, "moonlet_news", "moonlet_calc", "moonlet_ui"))
         self.settings_file.write_text(json.dumps(settings, ensure_ascii=False, indent=1))
         for name in servers:
             self._mcp_file(name).write_text(json.dumps({"mcpServers": {name: servers[name]}}, ensure_ascii=False, indent=1))
@@ -1267,7 +1268,7 @@ class Engine:
     def _mcp_file(self, server: str) -> Path:
         """엔진 MCP 서버 하나의 `--mcp-config` 파일(start()가 쓴다)."""
         return {"moonlet": self.mcp_file, "moonlet_tf": self.tf_mcp_file, NOVA_SERVER: self.nova_mcp_file,
-                "moonlet_news": self.news_mcp_file, "moonlet_ui": self.ui_mcp_file}[server]
+                "moonlet_news": self.news_mcp_file, "moonlet_calc": self.calc_mcp_file, "moonlet_ui": self.ui_mcp_file}[server]
 
     async def _drive(self, turn: Turn, prompt: str, resume: bool, may_retry: bool) -> str:
         sid = turn.session_id

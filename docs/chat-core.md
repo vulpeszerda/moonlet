@@ -153,7 +153,7 @@ flowchart LR
 | 칸 | 그리핀 | tf_module | nova |
 |---|---|---|---|
 | 맥락 층(공통 → 집주인 공통 → 프로필 → 사용자) | `common.md` → `<worker>/common.md` → `worker/context.md` → 사용자 `context.md` | `common.md` → `<worker>/common.md` → 하네스 프롬프트 | `common.md` → `<worker>/common.md` → 하네스 프롬프트(팩) + tf 도구를 실었으면 `tf_rules.md` |
-| `mcp` · `user_mcp` | `moonlet`·`moonlet_tf`·`moonlet_ui` · 사용자 MCP·레포 `.mcp.json`도 | `moonlet_ui` | `moonlet_nova`·`moonlet_tf`·`moonlet_news`(각각 그 도구를 실었을 때만) · `moonlet_ui` |
+| `mcp` · `user_mcp` | `moonlet`·`moonlet_tf`·`moonlet_ui` · 사용자 MCP·레포 `.mcp.json`도 | `moonlet_ui` | `moonlet_nova`·`moonlet_tf`·`moonlet_news`·`moonlet_calc`(각각 그 도구를 실었을 때만) · `moonlet_ui` |
 | `skills` | 엔진 그리핀 스킬 + 사용자 skills·plugins | 없음 | 없음 |
 | `tools` · `tool_limit` | `ask_choice`·tf 다섯·`check_ui` 미리 허락 · 한도 없음(승인 카드·훅) | 하네스 + `check_ui` · `Read`·`Glob`·`Grep` | 하네스 + `check_ui` · 읽기 셋 + 노바 읽기 도구 (+ `NOVA_TF_TARGETS` 대상만 tf 다섯, `NOVA_NEWS_TARGETS`(`news`)만 구성 쓰기 — `limit(scope, target)`) |
 
@@ -331,3 +331,7 @@ flowchart LR
   엔진은 (nova, 정확히 `news`)에만 허락한다(`profile.NOVA_NEWS_TARGETS`·`news_allowed`). `news`는 `NOVA_TF_TARGETS`에도 들어 tf 창구 다섯을 함께 싣는다.
   훅 검사: 세션이 (nova, `news`)인가 → `owner_said`가 그 세션 최근 `user` 이벤트 3개 안에 실제로 있나(한 글자 말은 메시지 전체일 때만) → 칸·값이 `newsconf` 범위 안인가.
   통과하면 `<news_dir>/config.json`(운영 `~/srv/moonlet/data/news`, 엔진 설정 `news_dir`)을 원자적으로 바꿔 쓰고 `config-log.jsonl`에 한 줄. 서버는 집주인일 때만 이 팩을 싣는다.
+- 부동산 계산기(LEADER-1047, UX-302): 공통 계산 도구 셋 `mcp__moonlet_calc__{list_calcs,describe_calc,calculate}`(`ccengine/calc_mcp.py` → 훅 `/v1/hook/calc`,
+  `ccengine/calcdesk.py` → 서버 로컬 창구 `rc_local.py` `/calc/*` → `ui/screens/calc.py`의 `catalog`·`describe`·`nova_calculate`).
+  엔진은 (nova, `calc`·`calc:<slug>`)에만 허락한다(`profile.calc_allowed`). 계산 API는 엔진이 부르지 않는다 — 서버가 손 계산과 같은 길(같은 키·한도)로 부르고,
+  그 집주인의 입력·결과(`_FORMS`·`_RESULTS`)에 남겨 대화 안 [결과 자세히 보기]·[계산 화면에서 고치기](`calc/result`·`calc/form` navigate)가 다시 계산하지 않는다.

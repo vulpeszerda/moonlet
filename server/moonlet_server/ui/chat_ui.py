@@ -95,6 +95,10 @@ ENUMS: dict[tuple[str, str], tuple[str, ...]] = {
 # 이미지 주소: https와 Moonlet 파일 주소(서버가 내주는 상대 주소)만
 FILE_PREFIXES = ("/api/cc/file?", "/api/files/", "/api/tf/attachment?", "/api/studio/file?")
 TEMPLATES = ("card", "stats", "steps", "actions", "gallery")
+# 대화 안 navigate가 열 수 있는 화면. 부동산 계산기 결과·계산 화면(노바 계산 답의 버튼, UX-302)은 집주인만 열리는 화면이라
+# 어느 대화에서 열어도 권한 경계는 화면이 지킨다
+NAVIGATE_ROUTES = ("admin.cc/session", "tf/ticket", "calc/result", "calc/form")
+NAVIGATE_HINT = "griffin/<번호> · tf/<티켓 번호> · calc/result·calc/form(params slug)"
 TONE_COLORS = {"accent": ("accent", "accent_soft"), "success": ("success", "status_live_bg"), "warning": ("warning", "warning_bg"),
                "danger": ("danger", "status_blocked_bg"), "info": ("info", "accent_soft")}
 # 한 줄 칸 수 — 칸 폭은 고정하지 않고 남는 폭을 나눈다(weight). 본문이 좁은 tf 티켓(304dp)에서도 2칸·3장(issue #797, UX-286).
@@ -381,11 +385,11 @@ class _Checker:
 
             route, params = v.get("route"), v.get("params") or {}
             if not isinstance(route, str) or not isinstance(params, dict):
-                raise _Bad(f"{p}.route: 화면 이름이 아님 — griffin/<번호> 또는 tf/<티켓 번호>")
+                raise _Bad(f"{p}.route: 화면 이름이 아님 — {NAVIGATE_HINT}")
             params = {str(k): str(x) for k, x in params.items()}
             resolved, _ = links.resolve(route, params, "")
-            if resolved not in ("admin.cc/session", "tf/ticket"):
-                raise _Bad(f"{p}.route: {_short(route)}는 열 수 없는 화면 — griffin/<번호> 또는 tf/<티켓 번호>")
+            if resolved not in NAVIGATE_ROUTES:
+                raise _Bad(f"{p}.route: {_short(route)}는 열 수 없는 화면 — {NAVIGATE_HINT}")
             return {"type": "navigate", "route": route, "params": params}
         if kind == "sheet":
             title = self.string(v.get("title") or "", f"{p}.title", 60)

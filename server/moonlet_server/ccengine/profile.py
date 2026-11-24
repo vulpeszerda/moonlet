@@ -22,6 +22,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import worker
+from .calc_mcp import SERVER_NAME as CALC_SERVER
+from .calc_mcp import TOOLS as CALC_TOOLS
 from .news_mcp import SERVER_NAME as NEWS_SERVER
 from .news_mcp import TOOLS as NEWS_TOOLS
 from .nova_mcp import SERVER_NAME as NOVA_SERVER
@@ -44,7 +46,9 @@ NOVA_TF_TARGETS = frozenset({"admin.cc", "news"})
 # 브리핑 구성 쓰기(NEWS_TOOLS, news_mcp.py)를 여는 노바 대상 — 정확히 `news`(브리핑 홈)만(설계 AR-52 4절, ③ PR-6).
 # 기사 토론(`news.article:…`)·그리핀 팩·tf 모듈 대화가 실으면 엔진이 거절한다
 NOVA_NEWS_TARGETS = frozenset({"news"})
-ENGINE_TOOLS = TF_TOOLS + NEWS_TOOLS  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
+# 부동산 계산기 도구(CALC_TOOLS, calc_mcp.py)를 여는 노바 대상 — `calc`(메뉴 전체)와 `calc:<slug>`(그 계산기에서 연 대화)만(LEADER-1047)
+NOVA_CALC = "calc"
+ENGINE_TOOLS = TF_TOOLS + NEWS_TOOLS + CALC_TOOLS  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
 # 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
 MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
 READ_TOOLS = ("Read", "Glob", "Grep")  # 하네스 소속이 실을 수 있는 CLI 도구(읽기만)
@@ -94,6 +98,8 @@ class AgentProfile:
             out += TF_TOOLS
         if news_allowed(scope, target):
             out += NEWS_TOOLS
+        if calc_allowed(scope, target):
+            out += CALC_TOOLS
         return out
 
     def servers(self) -> tuple[str, ...]:
@@ -118,8 +124,8 @@ PROFILES: dict[str, AgentProfile] = {p.name: p for p in (
     # 노바(LEADER-889): 메뉴별 도우미. 엔진 MCP moonlet_nova의 읽기 도구 + (그리핀 팩만, NOVA_TF_TARGETS) tf 창구 다섯(LEADER-934).
     # 모델·노력은 대화에서 고른다(switchable). 백엔드는 도구 제한을 실행 전에 지키는 꼴(백엔드마다 nova_argv)을 진짜 CLI로 잰 것만
     # (docs/chat-core.md 노바 백엔드 표, Moonlet #733 — 셸·쓰기·밖 읽기·다른 MCP가 실행 전에 막힘)
-    # 브리핑 홈(NOVA_NEWS_TARGETS)만 구성 쓰기 `moonlet_news`(설계 AR-52 4절)
-    AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER, NEWS_SERVER, UI_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV,
+    # 브리핑 홈(NOVA_NEWS_TARGETS)만 구성 쓰기 `moonlet_news`(설계 AR-52 4절), 계산기 대상(calc_allowed)만 계산 `moonlet_calc`(LEADER-1047)
+    AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER, NEWS_SERVER, CALC_SERVER, UI_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV,
                  backends=("claude", "codex", "grok", "kimi", "opencode")),
 )}
 
@@ -132,6 +138,18 @@ def tf_allowed(scope: str | None, target: str | None) -> bool:
 def news_allowed(scope: str | None, target: str | None) -> bool:
     """브리핑 구성 쓰기(`/v1/hook/news`)를 쓸 수 있는 세션: 노바 브리핑 홈 대상(정확히 `news`)만. 그리핀 세션도 안 된다."""
     return scope == NOVA and (target or "") in NOVA_NEWS_TARGETS
+
+
+def calc_allowed(scope: str | None, target: str | None) -> bool:
+    """부동산 계산기 도구(`/v1/hook/calc`)를 쓸 수 있는 세션: 노바 계산기 대상(`calc`·`calc:<slug>`)만. 그리핀 세션도 안 된다.
+    slug가 있는 계산기인지는 서버(nova.resolve)가 본다 — 엔진은 꼴만(`calc:` 뒤에 `:`가 더 있으면 안 됨)."""
+    t = target or ""
+    if scope != NOVA:
+        return False
+    if t == NOVA_CALC:
+        return True
+    slug = t.removeprefix(f"{NOVA_CALC}:")
+    return t.startswith(f"{NOVA_CALC}:") and bool(slug) and ":" not in slug
 
 
 def of(scope: str | None) -> AgentProfile:

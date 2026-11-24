@@ -98,7 +98,40 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
             return JSONResponse({"error": e.code, "detail": e.detail}, status_code=e.status)
         return {"ok": True, "data": data}
 
+    # 부동산 계산기 노바 도구(LEADER-1047, UX-302) — 엔진 훅 `/v1/hook/calc`(ccengine/calcdesk.py)가 부른다.
+    # 손 계산과 같은 길(같은 API 키·한도, 같은 _FORMS·_RESULTS)을 타게 계산은 이 서버 프로세스에서 한다. 노바 계산기 대화는 집주인만이라 집주인 몫으로 든다
+    @app.post("/calc/{op}")
+    async def calc(op: str, body: CalcRequest):
+        from .ui.registry import UiError
+        from .ui.screens import calc as calc_ui
+        try:
+            if op == "list":
+                return {"ok": True, "data": {"calcs": calc_ui.catalog()}}
+            if op == "describe":
+                return {"ok": True, "data": calc_ui.describe(body.slug)}
+            if op == "calculate":
+                owner = _owner_id(public_app)
+                if owner is None:
+                    return JSONResponse({"error": "no_owner", "detail": "집주인 계정이 없어요"}, status_code=409)
+                return {"ok": True, "data": await calc_ui.nova_calculate(owner, body.slug, body.values)}
+        except UiError as e:
+            return {"ok": True, "data": {"ok": False, "error": str(e)}}
+        return JSONResponse({"error": "bad_op", "detail": "op는 list·describe·calculate예요"}, status_code=404)
+
     return app
+
+
+class CalcRequest(BaseModel):
+    slug: str = Field(default="", max_length=40)
+    values: dict[str, Any] = {}
+
+
+def _owner_id(public_app: FastAPI) -> int | None:
+    from sqlalchemy import select
+
+    from .models import User
+    with public_app.state.db.open() as session:
+        return session.scalar(select(User.id).where(User.is_owner.is_(True)).order_by(User.id).limit(1))
 
 
 class _EmbeddedServer(uvicorn.Server):
