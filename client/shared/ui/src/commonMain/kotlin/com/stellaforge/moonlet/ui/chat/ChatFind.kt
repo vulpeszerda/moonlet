@@ -157,7 +157,7 @@ internal fun String.found(): AnnotatedString = AnnotatedString(this).found()
  * 사라지는 중에 다시 열면 그대로 이어 글칸으로 간다.
  */
 @Composable
-internal fun FindBar(find: ChatFind, hits: List<String>, modifier: Modifier = Modifier) {
+internal fun FindBar(find: ChatFind, hits: List<String>, modifier: Modifier = Modifier, placeholder: String = "대화에서 찾기") {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
     val shape = RoundedCornerShape(Radius.LG)
@@ -204,7 +204,7 @@ internal fun FindBar(find: ChatFind, hits: List<String>, modifier: Modifier = Mo
                 keyboardActions = KeyboardActions(onSearch = { go { find.step(hits, -1) } }),
                 decorationBox = { inner ->
                     Box {
-                        if (find.query.isEmpty()) Text("대화에서 찾기", style = textStyle, color = c.textMuted, maxLines = 1)
+                        if (find.query.isEmpty()) Text(placeholder, style = textStyle, color = c.textMuted, maxLines = 1)
                         inner()
                     }
                 },

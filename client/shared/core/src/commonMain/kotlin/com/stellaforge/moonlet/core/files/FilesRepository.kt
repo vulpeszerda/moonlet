@@ -24,6 +24,10 @@ class FilesRepository internal constructor(private val api: MoonletApi) {
     suspend fun xfer(id: String): Xfer = api.xfer(id)
     suspend fun cancel(id: String): Xfer = api.cancelXfer(id)
 
+    /** 받기 링크(state ready의 [Xfer.url])에서 [from]부터 최대 [len]바이트(뷰어, DV-1719). */
+    suspend fun range(xfer: Xfer, from: Long, len: Int): ByteArray =
+        api.rangeBytes(xfer.url ?: throw ApiException(0, "받기 링크가 아직 없어요", "not_ready"), from, len)
+
     /** 받기 링크(서명, 10분)를 바깥 브라우저로 열 주소. */
     fun openUrl(xfer: Xfer): String? = xfer.url?.let(api::publicUrl)
 

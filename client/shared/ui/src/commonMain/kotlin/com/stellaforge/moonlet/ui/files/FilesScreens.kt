@@ -119,6 +119,15 @@ import com.stellaforge.moonlet.ui.components.SelectionScaffold
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.components.TransferDock
 import com.stellaforge.moonlet.ui.components.bleed
+import com.stellaforge.moonlet.ui.reader.ApiShelf
+import com.stellaforge.moonlet.ui.reader.KIND_COMIC
+import com.stellaforge.moonlet.ui.reader.READING_LOG
+import com.stellaforge.moonlet.ui.reader.ReadRequest
+import com.stellaforge.moonlet.ui.reader.ReaderDialog
+import com.stellaforge.moonlet.ui.reader.ReadingCard
+import com.stellaforge.moonlet.ui.reader.isComicImage
+import com.stellaforge.moonlet.ui.reader.readerKind
+import com.stellaforge.moonlet.ui.reader.request
 import com.stellaforge.moonlet.ui.sdui.BottomSheet
 import com.stellaforge.moonlet.ui.sdui.LocalOpenedLink
 import com.stellaforge.moonlet.ui.sdui.NativeChrome
@@ -193,6 +202,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     var error by mutableStateOf<String?>(null)
     var loading by mutableStateOf(false)
     var sheet by mutableStateOf<FileTarget?>(null)
+    var reading by mutableStateOf<ReadRequest?>(null)
 
     fun load() {
         host.scope.launch {
@@ -247,6 +257,12 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                     contentPadding = insetPadding(LocalTopBarInset.current, bottom = LocalBottomBarInset.current + Space.LG + FloatingHeight),
                     verticalArrangement = Arrangement.spacedBy(Space.MD),
                 ) {
+                    // 맨 위 "이어 읽기"(읽던 것이 있을 때만, 최근 3개 — UX-304 2절)
+                    val recent = READING_LOG.records.take(3)
+                    if (recent.isNotEmpty()) item(key = "#reading") {
+                        ReadingCard(recent, offline = { r -> list?.firstOrNull { it.target.id == r.source }?.target?.ready == false },
+                            cover = READING_LOG::cover, onOpen = { reading = it.request() })
+                    }
                     if (list != null) items(list, key = { it.target.id }) { card ->
                         DeviceCard(card, opened, onPlace = { place ->
                             host.open(FILES_DIR, dirParams(card.target, place.path, card.roots!!))
@@ -266,7 +282,17 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                 }
             }
         }
+        reading?.let { r -> Reader(host, r, onChange = { reading = it }) }
     }
+}
+
+/** 뷰어 한 벌을 이 화면 위에 띄운다. "파일 정보"는 뷰어를 닫고 지금의 미리보기 화면(fs_preview)을 연다(UX-304 3절). */
+@Composable
+private fun Reader(host: NativeHost, r: ReadRequest, onChange: (ReadRequest?) -> Unit) {
+    val shelf = remember(host) { ApiShelf(host.core) }
+    ReaderDialog(r, shelf,
+        onInfo = { f -> onChange(null); host.push(FILES_VIEW, mapOf("t" to f.source, "tn" to f.sourceName, "p" to f.path, "s" to f.sep)) },
+        onOpen = { onChange(it) }, onClose = { onChange(null) })
 }
 
 @Composable
@@ -364,6 +390,7 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         var renaming by remember { mutableStateOf<FileEntry?>(null) }
         var mkdir by remember { mutableStateOf(false) }
         var trashing by remember { mutableStateOf<List<FileEntry>?>(null) }
+        var reading by remember { mutableStateOf<ReadRequest?>(null) }
         val shown = remember(entries, prefs.sort, prefs.desc, prefs.hidden, search.query) { prefs.arrange(entries.orEmpty(), search.query) }
         val byPath = remember(entries) { entries.orEmpty().associateBy { it.path } }
         val chosen = selected.mapNotNull { byPath[it] }
@@ -388,8 +415,13 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
             }
         }
         fun open(e: FileEntry) {
-            if (e.isDir) host.push(FILES_DIR, mapOf("t" to target, "tn" to targetName, "p" to e.path, "s" to sep, "r" to (root ?: sep)))
-            else host.push(FILES_VIEW, mapOf("t" to target, "tn" to targetName, "p" to e.path, "s" to sep))
+            // txt → 텍스트 뷰어 · zip·cbz → 만화 뷰어 · 그림 → 그 폴더 그림 전부를 그 장부터 · 그 밖 → 지금처럼 미리보기(UX-304 4절)
+            val req = readRequest(target, targetName, path, sep, e)
+            when {
+                e.isDir -> host.push(FILES_DIR, mapOf("t" to target, "tn" to targetName, "p" to e.path, "s" to sep, "r" to (root ?: sep)))
+                req != null -> reading = req
+                else -> host.push(FILES_VIEW, mapOf("t" to target, "tn" to targetName, "p" to e.path, "s" to sep))
+            }
         }
         fun tap(e: FileEntry, toggle: Boolean = false, range: Boolean = false) {
             when {
@@ -483,7 +515,18 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
             )
         }
         conflict.value?.let { ConflictSheet(it) }
+        reading?.let { r -> Reader(host, r, onChange = { reading = it }) }
     }
+}
+
+/** 폴더 [dir]에서 [e]를 누르면 열 뷰어 요청(뷰어로 안 여는 파일이면 null). 그림은 그 폴더 그림 전부를 그 장부터. */
+internal fun readRequest(target: String, targetName: String, dir: String, sep: String, e: FileEntry): ReadRequest? {
+    val kind = readerKind(e) ?: return null
+    if (isComicImage(e.name)) {
+        val folder = dir.trimEnd(sep.first()).substringAfterLast(sep.first()).ifEmpty { dir }
+        return ReadRequest(target, targetName, dir, folder, 0, sep, KIND_COMIC, folder = true, start = e.name)
+    }
+    return ReadRequest(target, targetName, e.path, e.name, e.size, sep, kind)
 }
 
 /**

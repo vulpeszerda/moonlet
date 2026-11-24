@@ -1,0 +1,223 @@
+package com.stellaforge.moonlet.ui.reader
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.russhwolf.settings.PropertiesSettings
+import com.stellaforge.moonlet.core.files.FileRoot
+import com.stellaforge.moonlet.core.files.FileRoots
+import com.stellaforge.moonlet.core.files.FileTarget
+import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.MoonletTopBar
+import com.stellaforge.moonlet.ui.common.ScreenScaffold
+import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.files.DeviceCard
+import com.stellaforge.moonlet.ui.files.FILES_DIR
+import com.stellaforge.moonlet.ui.files.Place
+import com.stellaforge.moonlet.ui.files.TargetCard
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Space
+import org.jetbrains.skia.EncodedImageFormat
+import java.io.File
+import java.util.Properties
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * 텍스트·만화 뷰어(UX-304 4·5절)와 '파일' 첫 화면 "이어 읽기"(2절) — 누르기 시험 + 스냅샷(MOONLET_UI_SNAPSHOT_DIR이 있을 때만 PNG).
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+class ReaderSnapshotTest {
+    private val now = 1_795_200_000_000L
+    private val novel = (1..30).joinToString("\n") { i ->
+        "제${i}회\n" + "그는 오래된 골목을 지나 강가로 걸었다. 바람이 차가웠고, 멀리서 종소리가 들렸다. 어제의 약속을 떠올리며 발걸음을 재촉했다.\n".repeat(12)
+    }
+    private val txt = ReadingRecord("server", "맥미니", "/Users/stella/책/달빛 소설.txt", 2_100_000, "달빛 소설.txt", KIND_TEXT, pos = 0, total = novel.length)
+    private val cbz = ReadingRecord("server", "맥미니", "/Users/stella/만화/원피스 01권.cbz", 48_000_000, "원피스 01권.cbz", KIND_COMIC, pos = 0, total = 4)
+
+    private fun textPrefs(theme: String = "white", scroll: Boolean = false) =
+        TextPrefs(PropertiesSettings(Properties())).also { it.theme(theme); it.scroll(scroll) }
+
+    private fun comicPrefs(vertical: Boolean = false) = ComicPrefs(PropertiesSettings(Properties())).also { it.vertical(vertical) }
+
+    private fun page(i: Int, w: Int = 600, h: Int = 900): ImageBitmap {
+        val bmp = ImageBitmap(w, h)
+        val canvas = Canvas(bmp)
+        canvas.drawRect(Rect(0f, 0f, w.toFloat(), h.toFloat()), Paint().apply { color = Color.White })
+        canvas.drawRect(Rect(40f, 40f, w - 40f, h / 2f), Paint().apply { color = Color(0xFF3B6EA5 + i * 0x101010) })
+        canvas.drawRect(Rect(40f, h / 2f + 20f, w / 2f, h - 40f), Paint().apply { color = Color(0xFF444444) })
+        return bmp
+    }
+
+    private val pages = ComicPages(listOf("1.jpg", "2.jpg", "3.jpg", "4.jpg")) { error("시험은 미리 그린 장만") }
+    private fun cache() = PageCache(pages, (0..3).associateWith { page(it) })
+
+    // ---- 누르기 ----
+
+    @Test
+    fun textTapsTurnPagesAndCenterShowsBars() {
+        var saved: ReadingRecord? = null
+        var closed = 0
+        val scene = scene(360, 780) {
+            TextReader("달빛 소설.txt", novel, ENC_UTF8, ENC_UTF8, txt, textPrefs(), onRecord = { saved = it }, onEncoding = {}, onInfo = {},
+                onClose = { closed++ }, now = { now })
+        }
+        try {
+            frames(scene)
+            tap(scene, Offset(330f, 400f))      // 오른쪽 1/3 = 다음 쪽
+            settle(scene)
+            val first = saved!!.pos
+            assertTrue(first > 0, "다음 쪽 자리 $first")
+            tap(scene, Offset(30f, 400f))       // 왼쪽 1/3 = 이전 쪽
+            settle(scene)
+            assertEquals(0, saved!!.pos)
+            tap(scene, Offset(180f, 400f))      // 가운데 = 막대 → 앱 바 [←]가 보인다
+            frames(scene)
+            tap(scene, Offset(24f, 32f))
+            frames(scene)
+            assertEquals(1, closed)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun comicRightToLeftReversesTapZones() {
+        for (rtl in listOf(false, true)) {
+            var saved: ReadingRecord? = null
+            val scene = scene(360, 780) {
+                ComicReader("원피스 01권.cbz", pages, cbz.copy(rtl = rtl), comicPrefs(), next = "원피스 02권.cbz", onNext = {},
+                    onRecord = { saved = it }, onInfo = {}, onClose = {}, cache = remember { cache() })
+            }
+            try {
+                frames(scene)
+                // 왼쪽→오른쪽: 오른쪽 칸 = 다음 · 오른쪽→왼쪽: 왼쪽 칸 = 다음
+                tap(scene, Offset(if (rtl) 30f else 330f, 400f))
+                Thread.sleep(400) // 두 번 누르기(확대)를 기다린 뒤에야 한 번 누르기로 친다
+                frames(scene, 40)
+                assertEquals(1, saved?.pos, "rtl=$rtl")
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    // ---- 스냅샷 ----
+
+    @Test
+    fun drawReaders() {
+        val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let(::File) ?: return
+        val out = File(dir, "png").apply { mkdirs() }
+        fun text(theme: String, bars: Boolean = false, sheet: TextSheet? = null, scroll: Boolean = false): @Composable () -> Unit = {
+            TextReader("달빛 소설.txt", novel, ENC_CP949, ENC_CP949, txt.copy(pos = novel.indexOf("제3회"), bookmarks = listOf(novel.indexOf("제3회"))),
+                textPrefs(theme, scroll), {}, {}, {}, {}, initialBars = bars, initialSheet = sheet, now = { now })
+        }
+        val shots: Map<String, @Composable () -> Unit> = mapOf(
+            "reader-text-white" to text("white"),
+            "reader-text-paper" to text("paper"),
+            "reader-text-dark" to text("dark"),
+            "reader-text-black" to text("black"),
+            "reader-text-bars" to text("paper", bars = true),
+            "reader-text-scroll" to text("white", scroll = true),
+            "reader-text-view" to text("white", sheet = TextSheet.VIEW),
+            "reader-text-more" to text("white", sheet = TextSheet.MORE),
+            "reader-comic" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(), "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache() }) },
+            "reader-comic-bars" to { ComicReader("원피스 01권.cbz", pages, cbz.copy(pos = 1), comicPrefs(), "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache() }, initialBars = true) },
+            "reader-comic-rtl-bars" to { ComicReader("원피스 01권.cbz", pages, cbz.copy(pos = 1, rtl = true), comicPrefs(), "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache() }, initialBars = true) },
+            "reader-comic-last" to { ComicReader("원피스 01권.cbz", pages, cbz.copy(pos = 4), comicPrefs(), "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache() }) },
+            "reader-comic-vertical" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(vertical = true), null, {}, {}, {}, {}, cache = remember { cache() }) },
+            "reader-comic-view" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(vertical = true), null, {}, {}, {}, {}, cache = remember { cache() }, initialSheet = true) },
+            "files-home-reading" to { FilesHome() },
+        )
+        for ((name, content) in shots) {
+            File(out, "$name.phone.png").writeBytes(png(scene(360, 780, ThemeMode.LIGHT, content)))
+            if (name in setOf("reader-text-bars", "reader-comic-bars", "files-home-reading", "reader-text-view"))
+                File(out, "$name.dark.phone.png").writeBytes(png(scene(360, 780, ThemeMode.DARK, content)))
+        }
+        // 넓은 창: 뷰어가 창 전체를 덮고 본문 폭은 720dp까지 가운데
+        File(out, "reader-text-wide.desktop.png").writeBytes(png(scene(1100, 720, ThemeMode.LIGHT, text("paper", bars = true))))
+        File(out, "reader-comic-wide.desktop.png").writeBytes(png(scene(1100, 720, ThemeMode.LIGHT, shots.getValue("reader-comic-bars"))))
+    }
+
+    /** '파일' 첫 화면: 맨 위 이어 읽기(최근 3개) → 맥미니 카드(홈·다운로드가 360×780 첫 화면 안) → PC 카드. */
+    @Composable
+    private fun FilesHome() {
+        val mini = FileTarget("server", "맥미니", "server", "macos", online = true, ready = true)
+        val laptop = FileTarget("lap-1", "STELLA-LAPTOP", "desktop", "windows", online = false, ready = false, reason = "offline")
+        val roots = FileRoots("/Users/stella", listOf(FileRoot("Macintosh HD", "/")), "/", "macos")
+        val places = listOf(Place("홈", "/Users/stella", false), Place("다운로드", "/Users/stella/Downloads", false), Place("데스크톱", "/Users/stella/Desktop", false),
+            Place("문서", "/Users/stella/Documents", false), Place("Macintosh HD", "/", true))
+        val recs = listOf(
+            txt.copy(pos = novel.length * 34 / 100, openedAt = now - 86_400_000L),
+            cbz.copy(pos = 2, total = 180, openedAt = now - 3 * 86_400_000L),
+            ReadingRecord("lap-1", "STELLA-LAPTOP", "C:\\만화\\나루토", 0, "나루토", KIND_COMIC, "\\", pos = 179, total = 180, openedAt = now - 9 * 86_400_000L),
+        )
+        ScreenScaffold("파일", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
+            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+                item { ReadingCard(recs, offline = { it.source == "lap-1" }, cover = { null }, onOpen = {}, now = now) }
+                items(listOf(TargetCard(mini, roots, places, null), TargetCard(laptop, null, emptyList(), null))) {
+                    DeviceCard(it, FILES_DIR to emptyMap(), {}, {})
+                }
+            }
+        }
+    }
+
+    private fun scene(w: Int, h: Int, mode: ThemeMode = ThemeMode.LIGHT, content: @Composable () -> Unit): ImageComposeScene =
+        ImageComposeScene(w * 2, h * 2, Density(2f)) {
+            MoonletTheme(mode, 1f) {
+                Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
+                    val bar = remember { TopBarState() }
+                    Box(Modifier.fillMaxSize()) {
+                        CompositionLocalProvider(LocalTopBar provides bar) { Box(Modifier.fillMaxSize().padding(top = 0.dp)) { content() } }
+                    }
+                }
+            }
+        }
+
+    private var clock = 0L
+
+    private fun frames(scene: ImageComposeScene, n: Int = 4) = repeat(n) { clock += 16_000_000L; scene.render(clock) }
+
+    /** 자리 기록은 손을 멈추고 0.4초 뒤에 남는다. */
+    private fun settle(scene: ImageComposeScene) { frames(scene); Thread.sleep(600); frames(scene) }
+
+    private fun tap(scene: ImageComposeScene, at: Offset) {
+        val p = Offset(at.x * 2, at.y * 2)
+        val t = clock / 1_000_000
+        scene.sendPointerEvent(PointerEventType.Move, p, timeMillis = t)
+        scene.sendPointerEvent(PointerEventType.Press, p, timeMillis = t + 5)
+        frames(scene, 1)
+        scene.sendPointerEvent(PointerEventType.Release, p, timeMillis = t + 40)
+        frames(scene, 1)
+    }
+
+    private fun png(scene: ImageComposeScene): ByteArray = try {
+        frames(scene, 3)
+        Thread.sleep(200)
+        frames(scene, 3)
+        scene.render(clock + 1_000_000_000L).encodeToData(EncodedImageFormat.PNG)!!.bytes
+    } finally {
+        scene.close()
+    }
+}

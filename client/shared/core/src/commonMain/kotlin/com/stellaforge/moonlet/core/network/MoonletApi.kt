@@ -373,6 +373,32 @@ class MoonletApi(
 
     private fun filesPath(target: String) = "api/files/${target.encodeURLParameter()}"
 
+    /**
+     * 받기 링크([Xfer.url], 서버가 준 상대 주소)의 [from]부터 최대 [len]바이트(Range — 뷰어가 묶음의 한 장만 읽는다, DV-1719).
+     * 끝을 넘으면 있는 만큼(끝 뒤면 빈 배열). 링크가 서명을 실어 로그인 헤더는 없다.
+     */
+    internal suspend fun rangeBytes(url: String, from: Long, len: Int): ByteArray {
+        val response = try {
+            send(HttpMethod.Get, url.trimStart('/'), null, json = false) {
+                header("Range", "bytes=$from-${from + len - 1}")
+                timeout { requestTimeoutMillis = 120_000; socketTimeoutMillis = 60_000 }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw ApiException(0, "서버에 연결할 수 없습니다 (${e.message})")
+        }
+        if (response.status.value == 416) return ByteArray(0)
+        if (!response.status.isSuccess()) throw response.apiError()
+        val body: ByteArray = response.body()
+        // Range를 모르는 응답(200 전체)이면 그 자리만 잘라 준다
+        if (response.status.value != 206 && (from > 0 || body.size > len)) {
+            val start = from.coerceAtMost(body.size.toLong()).toInt()
+            return body.copyOfRange(start, minOf(body.size.toLong(), from + len).toInt())
+        }
+        return body
+    }
+
     private suspend fun bytes(path: String): ByteArray {
         val token = tokenProvider()
         val response = try {
