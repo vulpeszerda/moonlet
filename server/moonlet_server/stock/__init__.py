@@ -1,0 +1,13 @@
+"""주식 메뉴의 서버 쪽(집주인 지시 LEADER-1081, 설계 AR-56) — 사람마다 자기 토스증권 키를 암호화해 두고 자기 것만 조회한다.
+
+- 모든 함수는 user_id를 첫 인자로 받고, 부르는 쪽은 로그인한 사람의 id만 넘긴다. 남의 것을 여는 길은 없다.
+- 키가 없으면 "등록하세요"로 끝난다. 다른 곳(실행 환경·맥의 키 파일)에서 대신 가져오지 않는다.
+  예외는 한 번짜리 집주인 등록 명령 import_owner.py 하나다.
+- 키·토큰·계좌는 예외 글·로그·화면에 넣지 않는다. 예외 글과 ERROR 로그는 Sentry로 나간다(crash_report.py).
+- 노바 팩·rc_local 길을 만들지 않는다.
+"""
+
+from .errors import StockError
+from .service import Registered, StockService
+
+__all__ = ["Registered", "StockError", "StockService"]

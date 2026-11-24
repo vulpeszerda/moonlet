@@ -106,6 +106,7 @@ def update_member(
     session.refresh(target)
     if target.status == UserStatus.DISABLED:
         revoke_ws(request, REVOKED, user_id=target.id)  # 붙어 있던 기기로 더 보내지 않는다(issue #588)
+        request.app.state.stock.forget(target.id)  # 증권 토큰은 메모리에서 지운다. 암호문은 다시 켤 때 이어 쓰게 둔다(AR-56)
     return user_out(target)
 
 
@@ -113,11 +114,12 @@ def update_member(
 def remove_member(user_id: int, actor: MembersAdmin, session: SessionDep, request: Request) -> Response:
     target = _get_member(session, user_id)
     _guard_target(actor, target)
-    # 기기·VPN peer·미전달 메시지는 외래 키 CASCADE로 함께 지워진다. id는 retired_user_ids에 남아 다시 쓰이지 않는다(issue #817).
+    # 기기·VPN peer·미전달 메시지·증권 키는 외래 키 CASCADE로 함께 지워진다. id는 retired_user_ids에 남아 다시 쓰이지 않는다(issue #817).
     drop_access(session, target.id)
     session.delete(target)
     session.commit()
     revoke_ws(request, REVOKED, user_id=user_id)
+    request.app.state.stock.forget(user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
