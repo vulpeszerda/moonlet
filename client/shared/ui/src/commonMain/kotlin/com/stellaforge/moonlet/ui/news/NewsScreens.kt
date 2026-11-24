@@ -107,6 +107,7 @@ import com.stellaforge.moonlet.ui.sdui.bool
 import com.stellaforge.moonlet.ui.sdui.copyNotice
 import com.stellaforge.moonlet.ui.sdui.int
 import com.stellaforge.moonlet.ui.sdui.obj
+import com.stellaforge.moonlet.ui.sdui.openBrowsable
 import com.stellaforge.moonlet.ui.sdui.rememberSharer
 import com.stellaforge.moonlet.ui.sdui.resolveBrowserUrl
 import com.stellaforge.moonlet.ui.sdui.resolveUrl
@@ -330,7 +331,7 @@ private class ArticleScreen(private val host: NativeHost) : NativeScreen, Articl
         LaunchedEffect(a?.url, web) {
             if (a != null && web == null && !browserOpened) {
                 browserOpened = true
-                runCatching { uri.openUri(a.url) }
+                uri.openBrowsable(a.url)
             }
         }
         val chat = chat
@@ -340,7 +341,7 @@ private class ArticleScreen(private val host: NativeHost) : NativeScreen, Articl
             web = web,
             onBack = chrome.onBack,
             onClose = chrome.onClose,
-            openOriginal = { runCatching { uri.openUri(it) } },
+            openOriginal = { uri.openBrowsable(it) },
             conversation = { header -> Conversation(chat, draft, header) },
         )
     }
@@ -350,7 +351,7 @@ private class ArticleScreen(private val host: NativeHost) : NativeScreen, Articl
     private fun Conversation(chat: ChatSession?, draft: ChatNewState?, header: @Composable () -> Unit) {
         val uri = LocalUriHandler.current
         val base = host.core.route.base.value
-        val browse: (String) -> Unit = { url -> runCatching { uri.openUri(resolveBrowserUrl(host.core.apiBaseUrl, host.core.route.current, url)) } }
+        val browse: (String) -> Unit = { url -> uri.openBrowsable(resolveBrowserUrl(host.core.apiBaseUrl, host.core.route.current, url)) }
         when {
             chat != null -> ChatSessionScreen(
                 session = chat, invalidations = host.core.ui.invalidations, listState = remember(chat) { androidx.compose.foundation.lazy.LazyListState() },

@@ -47,6 +47,11 @@
                 <data android:scheme="moonlet" />
             </intent-filter>
         </activity>
+        <!-- 알림 전용 진입점(#829): 알림이 화면 extra(menu·route·params)를 실어 여는 비공개 이름. MainActivity는 이 이름으로 온 extra만 믿는다. -->
+        <activity-alias
+            android:name=".NotificationEntry"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
 
         <service
             android:name=".MoonletMessagingService"

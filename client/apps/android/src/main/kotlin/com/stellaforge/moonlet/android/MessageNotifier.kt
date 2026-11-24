@@ -55,11 +55,7 @@ class MessageNotifier(private val context: Context, private val ledger: NoticeLe
     suspend fun showTfAsk(data: Map<String, String>, display: Boolean) {
         val ticket = data["ticket"] ?: return
         if (!ledger.admit(NoticeLedger.key(NoticeLedger.TF_ASK, ticket), data.rev, data.expires) || !display) return
-        val intent = Intent(context, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(MainActivity.EXTRA_MENU, data["menu"])
-            .putExtra(MainActivity.EXTRA_ROUTE, data["route"])
-            .putExtra(MainActivity.EXTRA_PARAMS, data["params"])
+        val intent = MainActivity.notificationIntent(context, data["menu"], data["route"], data["params"])
         // 티켓마다 따로 둬야 앞 알림의 화면 경로로 덮이지 않는다.
         val open = PendingIntent.getActivity(
             context, ticket.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -86,11 +82,7 @@ class MessageNotifier(private val context: Context, private val ledger: NoticeLe
         val title = data["title"] ?: return
         val tag = NoticeLedger.key("notice", data["tag"] ?: title)
         if (!ledger.admit(tag, data.rev, data.expires) || !display) return
-        val intent = Intent(context, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(MainActivity.EXTRA_MENU, data["menu"])
-            .putExtra(MainActivity.EXTRA_ROUTE, data["route"])
-            .putExtra(MainActivity.EXTRA_PARAMS, data["params"])
+        val intent = MainActivity.notificationIntent(context, data["menu"], data["route"], data["params"])
         val open = PendingIntent.getActivity(
             context, tag.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )

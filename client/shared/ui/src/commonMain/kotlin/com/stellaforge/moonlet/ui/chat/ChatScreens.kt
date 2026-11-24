@@ -22,6 +22,7 @@ import com.stellaforge.moonlet.ui.sdui.NativeKind
 import com.stellaforge.moonlet.ui.sdui.NativeScreen
 import com.stellaforge.moonlet.ui.sdui.NativeScreens
 import com.stellaforge.moonlet.ui.sdui.UiEntry
+import com.stellaforge.moonlet.ui.sdui.openBrowsable
 import com.stellaforge.moonlet.ui.sdui.resolveBrowserUrl
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -80,7 +81,7 @@ private fun ChatFrame(host: NativeHost, content: @Composable () -> Unit) {
 @Composable
 private fun browser(core: MoonletCore): (String) -> Unit {
     val uriHandler = LocalUriHandler.current
-    return { url -> runCatching { uriHandler.openUri(resolveBrowserUrl(core.apiBaseUrl, core.route.current, url)) } }
+    return { url -> uriHandler.openBrowsable(resolveBrowserUrl(core.apiBaseUrl, core.route.current, url)) }
 }
 
 /**

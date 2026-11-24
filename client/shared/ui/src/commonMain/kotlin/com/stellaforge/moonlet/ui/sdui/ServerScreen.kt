@@ -78,6 +78,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
@@ -193,6 +194,20 @@ internal fun resolveUrl(baseUrl: String, url: String): String =
 internal fun resolveBrowserUrl(publicBase: String, currentBase: String, url: String): String {
     val file = url.substringBefore('?').substringBefore('#') in setOf("/api/cc/file", "/api/tf/attachment", "/api/studio/file")
     return resolveUrl(if (file) currentBase.ifBlank { publicBase } else publicBase, url)
+}
+
+/** 바깥(브라우저·메일 앱)으로 여는 주소의 스킴 허용 목록(#829). `file:`·UNC(`\\host`)·`intent:` 같은 것은 열지 않는다. */
+private val BROWSER_SCHEMES = setOf("http", "https", "mailto")
+
+/** [url](이미 서버 주소로 푼 절대 주소)을 바깥에서 열어도 되나. 앱 안 링크(moonlet://)와 상대 주소는 부르는 쪽이 먼저 따로 처리한다. */
+internal fun isBrowsable(url: String): Boolean {
+    val scheme = url.substringBefore(':', "")
+    return scheme.lowercase() in BROWSER_SCHEMES
+}
+
+/** 허용 목록([isBrowsable])에 드는 주소만 바깥에서 연다. 아니면 조용히 무시한다(#829). */
+internal fun UriHandler.openBrowsable(url: String) {
+    if (isBrowsable(url)) runCatching { openUri(url) }
 }
 
 /**
@@ -954,7 +969,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                     else if (snackbar.showUndo(event.message, label)) vm.run(commands)
                 }
                 // 앱 안 화면 링크(moonlet://)·route가 있는 open_menu는 지금 스택에 쌓아 여기 오지 않는다(execute, LEADER-594).
-                is UiEvent.OpenUrl -> runCatching { uriHandler.openUri(resolveBrowserUrl(core.apiBaseUrl, core.route.current, event.url)) }
+                is UiEvent.OpenUrl -> uriHandler.openBrowsable(resolveBrowserUrl(core.apiBaseUrl, core.route.current, event.url))
                 is UiEvent.OpenMenu -> onOpenMenu(event.key)
                 is UiEvent.Copy -> {
                     clipboard.setText(AnnotatedString(event.text))

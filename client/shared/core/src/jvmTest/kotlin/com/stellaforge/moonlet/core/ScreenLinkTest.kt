@@ -35,4 +35,13 @@ class ScreenLinkTest {
         assertNull(ScreenLink.parse("/api/cc/file?p=x"))
         assertNull(ScreenLink.parse("moonlet://"))
     }
+
+    @Test
+    fun outsideLinkDropsGriffinPrefillButKeepsScreen() {
+        // #829: 다른 앱이 연 moonlet://admin.cc/new?r=1&p=<숨은 지시> — 화면(레포 1의 새 세션)은 열되 입력창은 비운다
+        val link = ScreenLink.parse("moonlet://admin.cc/new?r=1&p=rm%20-rf&tf=LEADER-1&title=x")!!.fromOutside()
+        assertEquals(ScreenLink("admin.cc", "admin.cc/new", mapOf("r" to "1")), link)
+        assertEquals(mapOf("s" to "12"), ScreenLink.parse("moonlet://griffin/12")!!.fromOutside().params)  // 대화 링크는 그대로
+        assertEquals(mapOf("p" to "tech"), ScreenLink.parse("moonlet://news?p=tech")!!.fromOutside().params)  // 다른 메뉴의 p는 그대로
+    }
 }

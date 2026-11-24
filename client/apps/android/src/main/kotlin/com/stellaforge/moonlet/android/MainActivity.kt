@@ -1,6 +1,7 @@
 package com.stellaforge.moonlet.android
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
@@ -56,10 +57,13 @@ class MainActivity : ComponentActivity() {
             Sentry.captureException(IllegalStateException("Moonlet Sentry 시험 에러(디버그 빌드)"))
             return
         }
+        // 이 액티비티는 공개(exported)라 data 링크는 늘 앱 밖에서 온다 — 미리 채우기 값은 뺀다(#829). 앱 안 링크는 인텐트를 거치지 않는다.
         ScreenLink.parse(intent.dataString.orEmpty())?.let {
-            core.openRequests.value = it
+            core.openRequests.value = it.fromOutside()
             return
         }
+        // 화면 extra는 알림이 비공개 진입점(NOTIFICATION_ENTRY, exported=false)으로 보낸 것만 믿는다(#829). 다른 앱이 MainActivity로 직접 보낸 extra는 버린다.
+        if (intent.component?.className != NOTIFICATION_ENTRY) return
         val menu = intent.getStringExtra(EXTRA_MENU) ?: return
         val route = intent.getStringExtra(EXTRA_ROUTE) ?: return
         val params = runCatching {
@@ -74,6 +78,17 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_ROUTE = "moonlet.route"
         const val EXTRA_PARAMS = "moonlet.params"
         const val SENTRY_TEST_LINK = "moonlet://debug/sentry-test"
+
+        /** 알림 전용 진입점 — 매니페스트의 비공개 activity-alias(MainActivity를 가리킴). 다른 앱은 이 이름으로 열 수 없다(#829). */
+        const val NOTIFICATION_ENTRY = "com.stellaforge.moonlet.android.NotificationEntry"
+
+        /** 알림을 누르면 열 인텐트: 비공개 진입점으로 화면(menu·route·params)을 싣는다. */
+        fun notificationIntent(context: Context, menu: String?, route: String?, params: String?): Intent =
+            Intent().setClassName(context, NOTIFICATION_ENTRY)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(EXTRA_MENU, menu)
+                .putExtra(EXTRA_ROUTE, route)
+                .putExtra(EXTRA_PARAMS, params)
     }
 
     override fun onDestroy() {
