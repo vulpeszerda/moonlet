@@ -6,12 +6,14 @@ import sys
 
 import uvicorn
 
+from ..harden import private_log_fds
 from .api import create_engine_app, ensure_token
 from .config import EngineConfig
 
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    private_log_fds()  # launchd 로그 파일(moonlet-ccengine.log)을 주인만 읽게(issue #832)
     cfg = EngineConfig.from_env()
     token = ensure_token(cfg.token_file)
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

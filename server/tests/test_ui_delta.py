@@ -128,7 +128,9 @@ def test_ui_responses_are_gzipped(client):
                     headers=owner | V21 | {"Accept-Encoding": "gzip"})
     assert r.headers.get("content-encoding") == "gzip" and r.json()["title"]
     # 다른 경로는 그대로(설치 파일·세션 파일 받기는 Range·길이가 그대로여야 한다)
-    assert "content-encoding" not in client.get("/openapi.json", headers={"Accept-Encoding": "gzip"}).headers
+    # (운영 설정에서는 /openapi.json이 꺼져 있어 1KB 넘는 다른 길을 시험용으로 붙인다, issue #832)
+    client.app.get("/big")(lambda: {"x": "a" * 4096})
+    assert "content-encoding" not in client.get("/big", headers={"Accept-Encoding": "gzip"}).headers
 
 
 class _Paged(EngineClient):
