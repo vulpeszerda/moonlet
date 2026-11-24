@@ -272,6 +272,10 @@ class RemoteControl:
         self._last_state[connection.device_id] = state
         log.info("원격 조종 상태 device=%s enabled=%s until=%s", connection.device_id, state["enabled"], state["until"])
 
+    def forget(self, device_id: str) -> None:
+        """기기 주인이 바뀌면 앞 주인 때의 마지막 rc_state를 버린다(issue #821) — 새 주인 연결이 다시 보낸다."""
+        self._last_state.pop(device_id, None)
+
     def on_result(self, connection: Connection, frame: dict[str, Any], size: int) -> None:
         entry = self._pending.get((connection.device_id, str(frame.get("id"))))
         if entry is None or entry[0] is not connection or entry[1].done():

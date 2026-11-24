@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from ..device_owner import change_owner
 from ..deps import CurrentUser, MessengerDep, SessionDep, require_permission
 from ..messaging import IS_NOTICE, message_payload
 from ..models import Device, Message, User
@@ -33,13 +34,18 @@ def register_device(body: DeviceRegisterRequest, user: CurrentUser, session: Ses
         ):
             other.push_token = None
     device = session.get(Device, body.device_id)
+    changed = False
     if device is None:
         device = Device(id=body.device_id, user_id=user.id, platform=body.platform)
         session.add(device)
-    device.user_id = user.id  # 같은 설치에서 다른 계정으로 로그인한 경우
+    else:
+        # 같은 설치에서 다른 계정으로 로그인한 경우 — 앞 계정의 미전달·VPN peer는 넘기지 않는다(issue #821)
+        changed = change_owner(session, device, user.id, via="devices") is not None
     device.platform = body.platform
     device.push_token = body.push_token
     session.commit()
+    if changed:
+        request.app.state.rc.forget(body.device_id)
     # 이 기기에 아직 앞 계정으로 붙은 웹소켓이 있으면 끊는다(issue #588)
     revoke_ws(request, ACCOUNT_CHANGED, device_id=body.device_id, keep_user=user.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

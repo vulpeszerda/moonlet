@@ -26,6 +26,7 @@ import time
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from ..device_owner import change_owner
 from ..models import Device, User, UserStatus, utcnow
 from ..realtime import ACCOUNT_CHANGED, EXPIRED, LOGGED_OUT, REVOKED
 from ..security import InvalidToken, read_session_claims, token_fits_user
@@ -37,7 +38,8 @@ AUTH_TIMEOUT_SECONDS = 10
 PLATFORMS = {"android", "ios", "desktop", "web"}
 
 
-def _authenticate(app, frame: dict) -> tuple[int, str, float] | None:
+def _authenticate(app, frame: dict) -> tuple[int, str, float, str] | None:
+    """(사용자, 기기, 토큰 만료, 기기 platform). platform은 DB 값이다 — 원격 조종 자격을 프레임 값으로 정하지 않는다(issue #821)."""
     if frame.get("type") != "auth":
         return None
     device_id = str(frame.get("device_id") or "")
@@ -54,15 +56,19 @@ def _authenticate(app, frame: dict) -> tuple[int, str, float] | None:
         if user is None or user.status == UserStatus.DISABLED or not token_fits_user(claims, user.created_at):
             return None
         device = session.get(Device, device_id)
+        changed = False
         if device is None:
             device = Device(id=device_id, user_id=user_id, platform=platform)
             session.add(device)
-        elif device.user_id != user_id:
-            device.user_id = user_id
-            device.push_token = None
+        else:
+            # 다른 계정의 기기로 붙음(같은 설치에서 계정 바꾸기) — 앞 계정의 미전달·VPN peer는 넘기지 않는다(issue #821)
+            changed = change_owner(session, device, user_id, via="ws") is not None
         device.last_seen_at = utcnow()
+        platform = device.platform
         session.commit()
-    return user_id, device_id, expires_at
+    if changed:
+        app.state.rc.forget(device_id)
+    return user_id, device_id, expires_at, platform
 
 
 def _revoked(app, user_id: int, device_id: str) -> tuple[int, str] | None:
@@ -92,11 +98,11 @@ async def realtime(websocket: WebSocket) -> None:
     if auth is None:
         await _close(websocket, 4401, "unauthorized")
         return
-    user_id, device_id, expires_at = auth
+    user_id, device_id, expires_at, platform = auth
 
     hub = app.state.hub
     messenger = app.state.messenger
-    connection = hub.connect(websocket, device_id, user_id, str(frame.get("platform")))
+    connection = hub.connect(websocket, device_id, user_id, platform)
     await hub.register(connection)
     log.info("웹소켓 연결 user=%s device=%s", user_id, device_id)
     why = (1000, "bye")

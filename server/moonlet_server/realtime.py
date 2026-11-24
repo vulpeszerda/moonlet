@@ -185,7 +185,12 @@ class ConnectionHub:
         self._connections[connection.device_id] = connection
         if previous is not None:
             # 같은 기기가 다시 붙으면 이전 연결은 버린다. 같은 기기 ID로 앱 둘이 번갈아 붙으면 이 줄이 되풀이된다(DV-480).
-            log.info("같은 기기의 이전 웹소켓을 끊음(replaced) device=%s", connection.device_id)
+            if previous.user_id != connection.user_id:
+                # 다른 계정이 같은 device_id로 붙어 앞 계정 연결을 밀어냄 — 계정 바꾸기거나 device_id 도용(issue #821)
+                log.warning("다른 계정이 기기의 웹소켓을 밀어냄 device=%s user %s → %s",
+                            connection.device_id, previous.user_id, connection.user_id)
+            else:
+                log.info("같은 기기의 이전 웹소켓을 끊음(replaced) device=%s", connection.device_id)
             self._release(previous)
             await previous._close(4000, "replaced")
 
