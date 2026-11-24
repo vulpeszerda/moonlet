@@ -187,8 +187,9 @@ class ConnectionHub:
             # 같은 기기가 다시 붙으면 이전 연결은 버린다. 같은 기기 ID로 앱 둘이 번갈아 붙으면 이 줄이 되풀이된다(DV-480).
             if previous.user_id != connection.user_id:
                 # 다른 계정이 같은 device_id로 붙어 앞 계정 연결을 밀어냄 — 계정 바꾸기거나 device_id 도용(issue #821)
-                log.warning("다른 계정이 기기의 웹소켓을 밀어냄 device=%s user %s → %s",
-                            connection.device_id, previous.user_id, connection.user_id)
+                # ERROR라야 Sentry 이벤트가 된다 — 일어나면 집주인에게 다시 묻는다(UP-306, issue #850)
+                log.error("다른 계정이 기기의 웹소켓을 밀어냄 device=%s user %s → %s",
+                          connection.device_id, previous.user_id, connection.user_id)
             else:
                 log.info("같은 기기의 이전 웹소켓을 끊음(replaced) device=%s", connection.device_id)
             self._release(previous)
