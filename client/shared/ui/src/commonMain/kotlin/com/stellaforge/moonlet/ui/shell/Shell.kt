@@ -646,8 +646,9 @@ internal fun Sidebar(
             }
         }
         Row(
-            Modifier.clickable { onSelect(ME) }
-                .background(if (selectedKey == ME) c.onNav.copy(alpha = 0.16f) else c.nav, RoundedCornerShape(Radius.MD))
+            Modifier.clip(RoundedCornerShape(Radius.MD))
+                .background(if (selectedKey == ME) c.onNav.copy(alpha = 0.16f) else c.nav)
+                .clickable { onSelect(ME) }
                 .padding(Space.MD),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -752,12 +753,13 @@ internal fun sidebarCount(key: String, badges: Map<String, Int>, quiet: Map<Stri
 internal fun countTone(key: String): String = if (key == "tf" || key == Menu.GRIFFIN) "human" else "accent"
 
 @Composable
-private fun SidebarItem(title: String, selected: Boolean, count: Int, tone: String, mark: Boolean, onClick: () -> Unit) {
+internal fun SidebarItem(title: String, selected: Boolean, count: Int, tone: String, mark: Boolean, onClick: () -> Unit) {
     val c = MoonletTheme.colors
     Row(
         Modifier.fillMaxWidth()
             .padding(vertical = 1.dp)
-            .background(if (selected) c.onNav.copy(alpha = 0.16f) else c.nav, RoundedCornerShape(Radius.MD))
+            .clip(RoundedCornerShape(Radius.MD))
+            .background(if (selected) c.onNav.copy(alpha = 0.16f) else c.nav)
             .clickable(onClick = onClick)
             .padding(horizontal = Space.MD, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

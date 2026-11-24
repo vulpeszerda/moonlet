@@ -571,7 +571,9 @@ private fun UiToggle(node: JsonObject, scope: RenderScope, modifier: Modifier) {
         return
     }
     Row(
-        modifier.clickable { onChange(!checked) }.common(node, scope, fillWidthByDefault = isSwitch),
+        // common()과 같은 순서 — 크기 → 모양(radius면 clip)·배경 → 클릭 → 안쪽 여백. 리플이 모서리를 따른다(#813)
+        modifier.common(node, scope, fillWidthByDefault = isSwitch, includePadding = false).clickable { onChange(!checked) }
+            .then(node.paddingValues()?.let { Modifier.padding(it) } ?: Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isSwitch) {

@@ -10,6 +10,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
@@ -25,7 +26,8 @@ import com.stellaforge.moonlet.ui.theme.TouchTarget
 fun RoundCheck(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val c = MoonletTheme.colors
     Box(
-        modifier.size(TouchTarget).toggleable(checked, role = Role.Checkbox, onValueChange = onCheckedChange),
+        // Material 체크박스처럼 48dp 동그라미 리플(#813)
+        modifier.size(TouchTarget).clip(CircleShape).toggleable(checked, role = Role.Checkbox, onValueChange = onCheckedChange),
         contentAlignment = Alignment.Center,
     ) {
         val circle = Modifier.size(28.dp)

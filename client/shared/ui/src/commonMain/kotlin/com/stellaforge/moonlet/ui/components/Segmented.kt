@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -34,7 +35,8 @@ fun Segmented(options: List<Pair<String, String>>, selected: String?, onSelect: 
             Box(
                 Modifier.weight(1f)
                     .heightIn(min = TouchTarget - 6.dp)
-                    .background(if (on) c.surfaceRaised else Color.Transparent, RoundedCornerShape(Radius.MD - 3.dp))
+                    .clip(RoundedCornerShape(Radius.MD - 3.dp))
+                    .background(if (on) c.surfaceRaised else Color.Transparent)
                     .clickable(role = Role.Tab) { onSelect(value) }
                     .padding(horizontal = Space.SM),
                 contentAlignment = Alignment.Center,

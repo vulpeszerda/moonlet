@@ -44,6 +44,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -58,6 +59,7 @@ import com.stellaforge.moonlet.ui.components.LocalScreenBackground
 import com.stellaforge.moonlet.ui.theme.LocalMoonletColors
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Radius
 import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.serialization.json.JsonObject
 
@@ -232,7 +234,7 @@ internal fun UiDisclosure(node: JsonObject, scope: RenderScope, modifier: Modifi
         DisableSelection {
             Row(
                 Modifier.then(if (head != null) Modifier.fillMaxWidth().heightIn(min = DisclosureHeadHeight) else Modifier)
-                    .clickable { open = !open; if (name != null) folds?.put(name, open) }.padding(vertical = Space.XS).testTag("disclosure"),
+                    .clip(RoundedCornerShape(Radius.SM)).clickable { open = !open; if (name != null) folds?.put(name, open) }.padding(vertical = Space.XS).testTag("disclosure"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (head != null) {

@@ -54,6 +54,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -85,6 +87,7 @@ import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletColors
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.Radius
 import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.coroutines.launch
 
@@ -635,5 +638,6 @@ private fun TitleIcon(icon: ImageVector?, title: @Composable () -> Unit) {
     }
 }
 
-/** 제목 누르기. 크기·여백은 그대로 두고 누르는 동작만 더한다(상단 바 높이가 바뀌지 않게). */
-private fun Modifier.titleClick(onClick: (() -> Unit)?): Modifier = if (onClick != null) clickable(onClick = onClick) else this
+/** 제목 누르기. 크기·여백은 그대로 두고 누르는 동작만 더한다(상단 바 높이가 바뀌지 않게). 눌림 면은 둥글게(#813). */
+private fun Modifier.titleClick(onClick: (() -> Unit)?): Modifier =
+    if (onClick != null) clip(RoundedCornerShape(Radius.SM)).clickable(onClick = onClick) else this
