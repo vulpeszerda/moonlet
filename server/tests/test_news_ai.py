@@ -21,7 +21,7 @@ from moonlet_server.news import feed as news_feed
 from moonlet_server.news.ai import AiError, ClaudeCli, CodexCli, GrokCli, KimiCli, NewsAi, OpenRouter, Tally, cause
 from moonlet_server.news.config import DEFAULT_CONFIG, load_config, save_config
 from moonlet_server.news.models import NewsRun, NewsTranslation
-from moonlet_server.news.pipeline import Pipeline
+from moonlet_server.news.pipeline import Pipeline, _unwrap
 from moonlet_server.news.scheduler import NewsScheduler
 from moonlet_server.ui.screens import news_ai as screen_ai
 
@@ -364,6 +364,19 @@ def test_failed_round_keeps_agent_and_cause(db):  # noqa: F811
     assert (run.status, run.error_kind) == ("failed", "limit") and run.stats["fail"] == {"agent": "codex", "why": "limit"}
     assert run.stats["ai"]["cluster"]["agent"] == "codex" and "resets_at" not in run.stats  # 풀리는 시각은 Claude만 — 다시 만들지 않는다
     assert news_feed.fail_text(run) == "Codex 한도로 못 만들었어요"
+
+
+@pytest.mark.parametrize("answer, got", [
+    ({"groups": [{"lead": 1}]}, [{"lead": 1}]),
+    ({"answer": {"groups": [{"lead": 1}]}}, [{"lead": 1}]),
+    ([{"lead": 1}, {"lead": 2}], [{"lead": 1}, {"lead": 2}]),  # OpenRouter deepseek 실측: 감싸지 않은 목록
+    ([{"lead": 1}], [{"lead": 1}]),
+    ([{"groups": [{"lead": 1}]}], [{"lead": 1}]),
+    ({"reply_shape": [{"lead": 1}]}, [{"lead": 1}]),
+    ({"groups": None}, []), ("글", []), (None, []),
+])
+def test_answer_shapes(answer, got):
+    assert _unwrap(answer, "groups") == got
 
 
 def test_answer_that_is_not_json_names_the_agent():

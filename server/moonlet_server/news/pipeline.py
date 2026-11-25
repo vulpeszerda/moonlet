@@ -57,13 +57,16 @@ SYSTEM = ("너는 한국 가족이 보는 뉴스 브리핑의 편집자다. 받�
 
 
 def _unwrap(answer, key: str) -> list:
-    """답에서 key 목록을 꺼낸다. 모델이 지시 칸 이름으로 한 겹 감싸 보내도(실측: {"answer": {"groups": …}}) 받는다."""
-    for _ in range(2):
+    """답에서 key 목록을 꺼낸다. 모델이 지시 칸 이름으로 한 겹 감싸 보내도(실측: {"answer": {"groups": …}}), 감싸지 않고 목록만 보내도
+    (실측: OpenRouter deepseek [{"articles": …}, …], DV-2021) 받는다."""
+    for _ in range(3):
+        if isinstance(answer, list):
+            return answer[0][key] if len(answer) == 1 and isinstance(answer[0], dict) and isinstance(answer[0].get(key), list) else answer
         if not isinstance(answer, dict):
             return []
         if isinstance(answer.get(key), list):
             return answer[key]
-        inner = [v for v in answer.values() if isinstance(v, dict)]
+        inner = [v for v in answer.values() if isinstance(v, (dict, list))]
         answer = inner[0] if len(answer) == 1 and inner else None
     return []
 
