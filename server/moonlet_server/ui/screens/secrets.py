@@ -11,13 +11,14 @@ from ... import secret_store as store
 from ...config import MIN_JWT_SECRET_BYTES
 from ..compat import SHEET_RENDERER
 from ..nodes import (
-    FORM_WIDTH, back, button, call, card, empty_state, icon_badge, list_item, navigate, reload, screen, section, sheet, swipe_action,
+    FORM_WIDTH, back, button, call, card, empty_state, icon_badge, list_item, navigate, render, screen, section, sheet, swipe_action,
     text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
 LOG_ROWS = 20
+NEW = "+"  # 토큰 추가 시트 — 토큰 이름(영어 대문자로 시작)과 겹치지 않는다
 JWT_SECRET_NAME = "MOONLET_JWT_SECRET"
 OPS = {"add": "추가", "update": "바꿈", "delete": "지움"}
 SERVER_WARNING = "Moonlet 서버·배포가 쓰는 값이에요. 잘못 바꾸거나 지우면 서버가 안 뜨거나 가족이 로그아웃될 수 있어요."
@@ -40,26 +41,38 @@ def _who(actor: str) -> str:
     return "맥" if actor == "mac-cli" else "앱"
 
 
-def _edit_body(entry: dict | None) -> list:
+def _field(ctx: UiContext, name: str, key: str | None) -> str:
+    """입력 칸 id. 목록 화면(바텀시트)은 앱이 화면 하나의 폼에 모든 시트의 칸을 모으므로 토큰마다 다르게 둔다(추가는 NEW, DV-1833).
+    수정 화면(admin.secrets/edit)은 토큰 하나뿐이라 그대로다."""
+    return name if "/" in ctx.route else f"{name}:{key or NEW}"
+
+
+def _save_call(ctx: UiContext, key: str | None, confirm: str | None = None) -> dict:
+    """시트의 저장은 어느 시트인지(k)를 함께 보낸다 — k가 없으면 칸 id가 같던 옛 시트다(save)."""
+    args = ({"n": key} if key else {}) if "/" in ctx.route else {"k": key or NEW}
+    return call("save", confirm=confirm, **args)
+
+
+def _edit_body(ctx: UiContext, entry: dict | None) -> list:
     """추가(entry 없음)·수정 폼. 값 칸은 늘 비어 있다 — 비워 두면 값은 그대로."""
     if entry is None:
         return [
-            text_field("name", label="이름", placeholder="OPENAI_API_KEY"),
+            text_field(_field(ctx, "name", None), label="이름", placeholder="OPENAI_API_KEY"),
             text("영어 대문자·숫자·밑줄(환경 변수 이름처럼)", style="label_small", color="text_muted"),
-            text_field("description", label="설명", placeholder="어디에 쓰는 값인지"),
-            text_field("value", label="값", keyboard="password"),
+            text_field(_field(ctx, "description", None), label="설명", placeholder="어디에 쓰는 값인지"),
+            text_field(_field(ctx, "value", None), label="값", keyboard="password"),
             text("저장하면 맥미니로만 가요. 앱에는 끝 4자만 남아요.", style="label_small", color="text_muted"),
-            button("저장", call("save"), width="fill"),
+            button("저장", _save_call(ctx, None), width="fill"),
         ]
     name = entry["name"]
     warn = entry["server"] and SERVER_WARNING
     return [
         warn and card(text(warn, style="body_small", color="danger")),
-        text_field("description", label="설명", value=entry["description"]),
-        text_field("value", label="새 값", keyboard="password"),
+        text_field(_field(ctx, "description", name), label="설명", value=entry["description"]),
+        text_field(_field(ctx, "value", name), label="새 값", keyboard="password"),
         text(f"비워 두면 지금 값({entry['mask']}) 그대로예요.", style="label_small", color="text_muted"),
         text(f"마지막 수정 {_kst(entry['updated_at'])} · {_who(entry['updated_by'])}", style="label_small", color="text_muted"),
-        button("저장", call("save", n=name, confirm=f"{name}을 바꿀까요? {SERVER_WARNING}" if warn else None), width="fill"),
+        button("저장", _save_call(ctx, name, confirm=f"{name}을 바꿀까요? {SERVER_WARNING}" if warn else None), width="fill"),
         button("지우기", _delete_call(entry), variant="danger", width="fill"),
     ]
 
@@ -70,11 +83,12 @@ def _delete_call(entry: dict) -> dict:
                 confirm=f"{entry['name']}을 지울까요? 이 값을 쓰는 스크립트는 다음 실행부터 값을 못 꺼내요. 되돌릴 수 없어요.{extra}")
 
 
-def _open_edit(ctx: UiContext, entry: dict | None) -> dict:
+def _open_edit(ctx: UiContext, entry: dict | None) -> dict | list:
     title = entry["name"] if entry else "토큰 추가"
     if ctx.client_version < SHEET_RENDERER:
         return navigate("admin.secrets/edit", **({"n": entry["name"]} if entry else {}))
-    return sheet(title, *_edit_body(entry))
+    # 시트를 닫아도 앱의 폼에는 적던 값이 남는다 — 열기 전에 화면을 새로 받아(fresh) 폼을 비운다(버린 비밀 값이 나중에 저장되지 않게).
+    return [call("fresh"), sheet(title, *_edit_body(ctx, entry))]
 
 
 def _row(ctx: UiContext, e: dict) -> dict:
@@ -122,25 +136,42 @@ def edit(ctx: UiContext) -> dict:
     entry = next((e for e in store.entries() if e["name"] == name), None) if name else None
     if name and entry is None:
         raise UiError("없는 토큰이에요")
-    return screen(entry["name"] if entry else "토큰 추가", card(*_edit_body(entry)), bg="bg_grouped", max_width=FORM_WIDTH)
+    return screen(entry["name"] if entry else "토큰 추가", card(*_edit_body(ctx, entry)), bg="bg_grouped", max_width=FORM_WIDTH)
+
+
+@ui_action("admin.secrets", "fresh")
+def fresh(ctx: UiContext) -> None:
+    """화면을 다시 그려 폼을 비운다(시트를 열기 전)."""
+    _owner_only(ctx)
 
 
 def _done(ctx: UiContext, message: str) -> list:
     ctx.invalidate("admin.secrets")
-    return [toast(message), back() if "/" in ctx.route else reload()]
+    if "/" in ctx.route:
+        return [toast(message), back()]
+    # reload는 고치던 칸(방금 저장한 비밀 값)을 남긴다 — render로 폼을 새로 채운다.
+    return [toast(message), render({**secrets(ctx), "route": ctx.route, "params": ctx.params, "actions": [], "topics": [ctx.feature]})]
 
 
 @ui_action("admin.secrets", "save")
 @ui_action("admin.secrets/edit", "save")
 def save(ctx: UiContext) -> list:
     _owner_only(ctx)
-    name = ctx.arg("n") or ctx.text("name")
-    value = str(ctx.form.get("value") or "").strip() or None
+    if "/" in ctx.route:
+        key = ctx.arg("n")
+    else:
+        key = ctx.arg("k")
+        # 옛 시트(칸 id가 토큰마다 같던 때)의 값은 어느 토큰에 적은 것인지 알 수 없다 — 조용히 버리지 않고 알린다.
+        if not key or f"value:{key}" not in ctx.form:
+            raise UiError("화면이 오래돼서 저장하지 않았어요. 비밀 토큰 화면을 다시 열어 주세요")
+        key = None if key == NEW else key
+    name = key or ctx.text(_field(ctx, "name", None))
+    value = ctx.text(_field(ctx, "value", key)) or None
     if name == JWT_SECRET_NAME and value is not None and len(value.encode()) < MIN_JWT_SECRET_BYTES:
         # 짧은 서명 키로는 서버가 다음 재시작 때 뜨지 않는다(config.check_startup, issue #818) — 저장 전에 막는다.
         raise UiError(f"{JWT_SECRET_NAME}은 {MIN_JWT_SECRET_BYTES}바이트 이상이어야 해요(짧으면 서버가 다음 재시작 때 안 떠요)")
     try:
-        op = store.put(name, value, ctx.form.get("description"), ctx.user.email)
+        op = store.put(name, value, ctx.form.get(_field(ctx, "description", key)), ctx.user.email)
     except store.SecretError as e:
         raise UiError(str(e)) from None
     return _done(ctx, f"{name} {'추가했어요' if op == 'add' else '저장했어요'}")

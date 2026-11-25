@@ -58,8 +58,8 @@ def test_secret_save_failure_sends_no_body_or_locals(sent, monkeypatch, tmp_path
     with TestClient(app, raise_server_exceptions=False) as client:
         headers = login(client, OWNER) | {"X-Moonlet-UI": "13"}
         r = client.post("/api/ui/action?note=" + FAKE, headers=headers, json={
-            "route": "admin.secrets", "params": {}, "action": "save", "args": {},
-            "form": {"name": "OPENAI_API_KEY", "value": FAKE}})
+            "route": "admin.secrets", "params": {}, "action": "save", "args": {"k": "+"},
+            "form": {"name:+": "OPENAI_API_KEY", "value:+": FAKE}})
     assert r.status_code == 500
     event, dumped = _only(sent)
     # 조사에 쓸 것(길·오류·스택)은 남는다
