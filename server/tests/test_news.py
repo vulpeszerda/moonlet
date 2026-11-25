@@ -2,7 +2,9 @@
 
 import json
 import os
+import sqlite3
 import stat
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -424,6 +426,52 @@ def test_cleanup_keeps_cards_and_drops_old_bodies(db):
             assert [bool(s.get(NewsArticle, i).body) for i in ids] == bodies
     with db.open() as s:
         assert s.get(NewsRun, old.id) is not None and len(list(s.scalars(select(NewsRunItem.id).where(NewsRunItem.run_id == old.id)))) == items
+
+
+def test_db_is_not_locked_while_waiting(db, tmp_path):
+    """바깥 접속·AI를 기다리는 동안 다른 연결이 곧바로 쓸 수 있다(issue #908 — 회차마다 몇 분씩 앱의 쓰기가 막혔다)."""
+    waits: list[str] = []
+    one = threading.Lock()  # 나란히 도는 AI·접속 스레드끼리 서로의 확인에 걸리지 않게
+
+    def write_now(where):
+        with one:
+            other = sqlite3.connect(tmp_path / "m.db", timeout=0)
+            try:
+                other.execute("BEGIN IMMEDIATE")  # 다른 쓰기가 열려 있으면 바로 database is locked
+                other.rollback()
+            finally:
+                other.close()
+            waits.append(where)
+
+    class Ai(FakeAI):
+        def _ask(self, stage, *args):
+            write_now(stage)
+            return super()._ask(stage, *args)
+
+    class Fetcher(FakeFetcher):
+        def get(self, url, conditional=False):
+            write_now("feed" if conditional else "page")
+            return super().get(url, conditional)
+
+    cfg = cfg_with(SOURCES)
+    run = Pipeline(db, cfg, Fetcher(site()), Ai(), now=T0).run(T0 + timedelta(minutes=10))
+    assert run.status == "ok", run.error
+    assert set(waits) == {"feed", "cluster", "page", "rank", "write", "translate"}
+    # 새 이슈·진전된 이슈·새 본문이 섞인 다음 회차도
+    later = T0 + timedelta(hours=4)
+    pages = site(extra_yna=[("금리 진전 추가 인상 시사", "https://yna.test/3", "진전"), ("Gemini 새 소식", "https://yna.test/4", "새")])
+    pages["https://yna.test/4"] = page("새 소식 본문")
+    waits.clear()
+    run = Pipeline(db, cfg, Fetcher(pages), Ai(), now=later).run(later + timedelta(minutes=10))
+    assert run.status == "ok", run.error
+    assert {"cluster", "page", "rank", "write"} <= set(waits)
+    with db.open() as s:
+        issues = {i.anchor_title: i for i in s.scalars(select(NewsIssue))}
+        items = {i.issue_id: i.state for i in s.scalars(select(NewsRunItem).where(NewsRunItem.run_id == run.id))}
+        new = issues["Gemini 새 소식"]
+        art = s.scalar(select(NewsArticle).where(NewsArticle.url == "https://yna.test/4"))
+    assert items[new.id] == "new" and items[issues["금리 인상 결정"].id] == "update"
+    assert art.issue_id == new.id and len(art.body) > 200 and new.title_ko == "카드 Gemini 새 소식" and new.text_version == 1
 
 
 def test_bug_in_stage_fails_round_without_crash(db):

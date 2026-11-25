@@ -10,6 +10,8 @@
 - 이슈의 종류(자리를 주는 순서이자 스냅샷 state): new 어느 성공 회차에도 실린 적 없음 · update 마지막으로 실린 회차 뒤에 진전 · same 나머지.
   새 소식에 자리를 먼저 준다(집주인 결정 UP-330 A).
 - DB 쓰기는 이 스레드에서만 한다. 바깥 접속·AI 호출만 스레드 여럿으로 나란히 돈다.
+- 2~6단계는 DB에 쓰지 않고 메모리에서만 바꾼다(no_autoflush). SQLite는 쓰기를 한 번에 하나만 받아, 쓰기를 시작해 두고
+  AI를 기다리면 그 몇 분 동안 앱의 다른 쓰기가 모두 `database is locked`로 실패한다(issue #908). 7단계에서 한 번에 쓴다.
 """
 
 import json
@@ -103,6 +105,9 @@ class Pipeline:
         self.source_info: dict = {}
         self.touched: dict[int, str] = {}  # 이 회차에 생기거나 진전된 이슈 → new · update
         self.kinds: dict[int, str] = {}  # 이 회차 후보 이슈 → 종류(KINDS)
+        self.new_issues: list[NewsIssue] = []  # 이 회차에 생긴 이슈(아직 DB에 없다 — 7단계에서 넣는다)
+        self.scored: list[NewsArticle] = []  # 이 회차에 묶은 기사(issue_id가 아직 메모리에만 있다)
+        self.next_issue_id = 1
 
     # ---- 회차 ----
 
@@ -133,11 +138,13 @@ class Pipeline:
             with self.db.open() as s:
                 self.collect(s)
                 s.commit()  # 받은 기사는 남긴다 — 뒤 단계가 실패해도 다음 회차가 scored_at 빈 기사를 다시 본다(ETag 304여도)
-                self.cluster(s)
-                chosen = self.adjust(s, slot_at)
-                self.pages(s, chosen)
-                ranked = self.rank(s, chosen)
-                self.write(s, ranked)
+                with s.no_autoflush:  # 여기서는 쓰기(flush)를 하지 않는다 — AI·접속을 기다리는 동안 DB를 잠그지 않게(#908)
+                    self.cluster(s)
+                    chosen = self.adjust(s, slot_at)
+                    self.pages(s, chosen)
+                    ranked = self.rank(s, chosen)
+                    self.write(s, ranked)
+                s.bulk_save_objects(self.new_issues)  # 기사·스냅샷이 가리키는(외래 키) 이슈를 먼저 넣는다
                 self.snapshot(s, run_id, ranked)
                 self.cleanup(s)
                 reps = self._reps(s, ranked)
@@ -304,11 +311,13 @@ class Pipeline:
         with ThreadPoolExecutor(max_workers=4) as pool:
             futures = [pool.submit(self.ai.ask, "cluster", model, SYSTEM, prompt) for *_, prompt in jobs]
             answers = [f.result() for f in futures]  # 하나라도 실패하면 AiError가 회차를 실패로
+        # 이슈를 만드는 것은 이 파이프라인뿐이라 id를 미리 매긴다(DB에 넣지 않고도 이슈를 가리키게)
+        self.next_issue_id = (s.scalar(select(func.max(NewsIssue.id))) or 0) + 1
         for (perspective, articles, issues, _), answer in zip(jobs, answers):
-            self._apply_groups(s, perspective, articles, issues, answer)
-        s.flush()
+            self._apply_groups(perspective, articles, issues, answer)
+            self.scored += articles
 
-    def _apply_groups(self, s, perspective, articles, issues, answer) -> None:
+    def _apply_groups(self, perspective, articles, issues, answer) -> None:
         by_id = {a.id: a for a in articles}
         open_issues = {i.id: i for i in issues}
         groups = _unwrap(answer, "groups")
@@ -339,10 +348,11 @@ class Pipeline:
                 picked = by_id.get(_int(g.get("lead")))
                 lead = picked if picked in arts and not picked.signal_only else max(
                     (a for a in arts if not a.signal_only), key=lambda a: (self.trust.get(a.source, 0.0), -a.id))
-                issue = NewsIssue(perspective=perspective, anchor_title=lead.title, score=score, version=1,
+                issue = NewsIssue(id=self.next_issue_id, perspective=perspective, anchor_title=lead.title, score=score, version=1,
+                                  text_version=0, outlet_count=1,
                                   first_seen_at=self.now, last_progress_at=self.now, last_article_at=self.now)
-                s.add(issue)
-                s.flush()
+                self.next_issue_id += 1
+                self.new_issues.append(issue)
                 open_issues[issue.id] = issue
                 self.touched[issue.id] = "new"
             for a in arts:
@@ -367,12 +377,10 @@ class Pipeline:
 
     def adjust(self, s, slot_at: datetime) -> list[tuple[NewsIssue, float]]:
         open_since = self.now - timedelta(hours=self.cfg["open_hours"])
-        issues = list(s.scalars(select(NewsIssue).where(NewsIssue.last_article_at >= open_since)))
+        issues = list(s.scalars(select(NewsIssue).where(NewsIssue.last_article_at >= open_since))) + self.new_issues
         if not issues:
             return []
-        arts = defaultdict(list)
-        for a in s.scalars(select(NewsArticle).where(NewsArticle.issue_id.in_([i.id for i in issues]))):
-            arts[a.issue_id].append(a)
+        arts = self._issue_articles(s, [i.id for i in issues])
         recent = self.now - timedelta(hours=2)
         scored: dict[str, list] = defaultdict(list)
         for i in issues:
@@ -403,15 +411,17 @@ class Pipeline:
         chosen.sort(key=order)
         chosen = chosen[: self.cfg["total"]]
         self.stats["candidates"] = len(chosen)
-        s.flush()
         return chosen
 
     # ---- 4 본문·이미지 ----
 
     def _issue_articles(self, s, issue_ids) -> dict[int, list[NewsArticle]]:
-        out = defaultdict(list)
-        if issue_ids:
-            for a in s.scalars(select(NewsArticle).where(NewsArticle.issue_id.in_(list(issue_ids)))):
+        """이슈마다 기사(id 순). 이번에 묶은 기사는 아직 DB에 이슈가 안 적혀 있으니 메모리에서 더한다."""
+        out, ids = defaultdict(list), set(issue_ids)
+        if ids:
+            found = {a.id: a for a in s.scalars(select(NewsArticle).where(NewsArticle.issue_id.in_(ids)))}
+            found.update((a.id, a) for a in self.scored if a.issue_id in ids)
+            for _, a in sorted(found.items()):
                 out[a.issue_id].append(a)
         return out
 
@@ -448,7 +458,6 @@ class Pipeline:
                 a.body = body
                 got += len(body) >= BODY_OK
         self.stats["pages"] = {"tried": len(todo), "body": got}
-        s.flush()
 
     # ---- 5 최종 순위 ----
 
@@ -542,7 +551,6 @@ class Pipeline:
                 issue.text_version = issue.version
                 written += 1
         self.stats["written"] = written
-        s.flush()
 
     # ---- 7 스냅샷 ----
 
