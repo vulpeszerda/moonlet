@@ -326,6 +326,8 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   주제·링크에 세트 폴더 이름(프롬프트 조각)을 쓰지 않는다. 비공개 갱신은 집주인 기기에만.
 - 완료 푸시: 앱에서 낸 작업(`show`의 `requested_by: moonlet:<사람>`)이 끝나면 낸 사람의 안드로이드에만 범용 알림 `type=notice`
   (title·body·menu·route·params·tag). nsfw는 "비공개 작업 완료"만, 실패는 푸시 안 함. 보낸 작업은 `Record` `studio_notified`.
+- GPU 디스패처 멈춤(`gpu_watch.py`, DV-1843): 서버가 1분마다 `~/.local/share/media-gpu/dispatcher.json`의 heartbeat만 보고, 5분 넘게 멈추면
+  집주인에게만 앱 알림 한 번, 풀리면 한 번. 알린 사건은 `releases_dir` 옆 `gpu-watch.json`.
 - 파일: `GET /api/studio/file`(서명 링크, sfw 2시간·nsfw 10분, URL에 경로 없음, 받을 때 권한·숨김 다시 확인, nsfw는 `no-store`).
 - 시험은 가짜 도구(`tests/fake_media_tool.py`, `tests/test_tools.py`). `tests/conftest.py`가 다른 시험이 진짜 도구를 부르지 않게 막는다.
 

@@ -19,6 +19,7 @@ def _no_real_media_tools(monkeypatch):
     # 끄고, 미디어 도구 시험(test_tools.py)만 가짜 도구를 넣는다.
     monkeypatch.setenv("MOONLET_STUDIO_TOOLS", "")
     monkeypatch.setenv("MOONLET_STUDIO_WATCH", "false")
+    monkeypatch.setenv("MOONLET_GPU_WATCH", "false")  # 이 맥의 진짜 디스패처 파일을 보지 않게(test_gpu_watch.py가 가짜 파일로)
 
 
 @pytest.fixture(autouse=True)
