@@ -268,6 +268,35 @@ def test_blocks_wrap_ui_with_fallback_and_compat_swaps_for_old_apps():
             assert wrapper["padding"][0] == "md" and alt["padding"][0] == "md"
 
 
+def _ui_pads(value: str) -> list[list[str]]:
+    """rich=False(tf 티켓 글)에서 UI 블록을 싸는 묶음들의 padding [위, 오른쪽, 아래, 왼쪽]."""
+    return [n["padding"] for n in markdown.blocks(value) if compat.CHAT_UI_ALT in n]
+
+
+def test_plain_blocks_space_ui_12dp_above_and_below():
+    """바깥 spacing xs(4) + padding sm(8) = 12(UX-326). 이어진 블록 사이는 앞 블록의 아래 padding이 맡는다."""
+    chart = block({"template": "chart", "data": {"kind": "line", "title": "기온", "unit": "도", "labels": ["월", "화"],
+                                                 "series": [{"values": [1, 2]}]}})
+    none, below = ["none"] * 4, ["none", "none", "sm", "none"]
+    for ui in (chart, block(CARD), block(STEPS)):
+        assert _ui_pads(ui) == [none]
+        assert _ui_pads("\n\n".join([ui, ui, ui])) == [below, below, none]
+        assert _ui_pads(f"글\n\n{ui}\n\n글") == [["sm", "none", "sm", "none"]]
+        for before in ("- 하나", "| a |\n|---|\n| 1 |", "```\nls\n```", "> 인용", "---"):
+            assert _ui_pads(f"{before}\n\n{ui}") == [["sm", "none", "none", "none"]], before
+        assert _ui_pads(f"## 제목\n\n{ui}") == [["xs", "none", "none", "none"]]
+        assert _ui_pads(f"글\n\n## 제목\n\n{ui}\n\n글") == [["xs", "none", "sm", "none"]]
+        assert _ui_pads(f"{ui}\n\n## 제목") == [below]
+    # 넘침 안내(6번째 위)는 바로 아래 원문과 4 그대로 붙는다
+    assert _ui_pads("\n\n".join([chart] * 6)) == [below] * 5 + [none]
+    # 노드 수는 그대로(접은 본문이 노드 수로 자른다) · UI 블록이 없는 글에는 빈 padding이 생기지 않는다
+    assert len(markdown.blocks(f"글\n\n{chart}\n\n{chart}\n\n글")) == 4
+    assert "padding" not in markdown.blocks("글\n\n글")[0]
+    # 옛 앱 대체 글에도 같은 padding
+    old = compat.downgrade(screen("t", *markdown.blocks(f"글\n\n{chart}\n\n글")), 34)
+    assert old["body"][1]["type"] == "text" and old["body"][1]["padding"] == ["sm", "none", "sm", "none"]
+
+
 def test_compat_effects_sheet_inside_and_unchanged_screen_is_same_object():
     nodes = markdown.blocks(block(ACTIONS))
     effects = [{"type": "sheet", "title": "s", "body": nodes}]

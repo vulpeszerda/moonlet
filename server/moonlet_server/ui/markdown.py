@@ -255,7 +255,8 @@ def blocks(value: str, link_spans: bool = False, rich: bool = False, live: bool 
         elif buttons := link_buttons(source, indent):
             out.append(buttons)
 
-    for b in _parse(value, live):
+    parsed = _parse(value, live)
+    for i, b in enumerate(parsed):
         g = b["gap"]
         t = b["t"]
         if t == "p":
@@ -328,6 +329,11 @@ def blocks(value: str, link_spans: bool = False, rich: bool = False, live: bool 
             node = column(b["node"], width="fill", **{CHAT_UI_ALT: alt})
             if rich:
                 node["padding"] = [g, "none", "none", "none"]
+            else:  # 바깥 spacing="xs"(4)에 더해 위아래 12 — 차트 제목이 위 차트에 붙어 보이지 않게(UX-326)
+                prev, nxt = parsed[i - 1] if i else None, parsed[i + 1] if i + 1 < len(parsed) else None
+                top = "none" if prev is None or prev["t"] == "ui" else "xs" if g == _GAP_AFTER_HEADING else "sm"
+                bottom = "none" if nxt is None or nxt["gap"] == "xs" else "sm"  # xs = 넘침 안내와 한 덩어리인 원문
+                node["padding"] = [top, "none", bottom, "none"]
             out.append(node)
         elif t == "ui_wait":
             emit(text("그리는 중…", style=body_style, color="text_muted"))
