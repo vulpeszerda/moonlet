@@ -170,6 +170,29 @@ def test_home_big_amounts_become_three_lines(svc, toss, page):
     assert card["children"][2]["type"] == "row" and len(card["children"][2]["children"]) == 3
 
 
+def test_ten_letter_values_wrap_by_cell(svc, toss, page):
+    """10~11자 값이 있으면 칸이 글 폭만큼 쓰고 칸째 다음 줄로(#920) — 홈 요약과 종목 '내 보유'가 같다. 9자 이하는 같은 폭 세 칸."""
+    def facts(route, **params):
+        card = next(n for n in page(route, **params)["body"] if n["type"] == "card")["children"]
+        return card[2] if route == "stock" else card[1]
+
+    def check(f, wrap):
+        assert f["type"] == "row" and len(f["children"]) == 3 and f["width"] == "fill"
+        assert (f.get("wrap"), f["spacing"], f.get("align")) == ((True, "md", None) if wrap else (None, "sm", "top"))
+        assert [c.get("weight") for c in f["children"]] == ([None] * 3 if wrap else [1] * 3)
+
+    for held, wrap in ((HOLDINGS, False), (SIX, True)):
+        toss.held = held
+        check(facts("stock"), wrap)
+        check(facts("stock/item", symbol="000001"), wrap)
+    toss.held = HOLDINGS
+    for power, wrap in (("9999999", False), ("28400000", True), ("123456789", True)):  # 9 · 10 · 11자
+        toss.power["KRW"] = power
+        check(facts("stock"), wrap)
+    toss.power["KRW"] = "1234567890"  # 13자는 세 줄
+    assert facts("stock")["type"] == "column"
+
+
 def test_home_without_holdings_shows_money(svc, toss, page):
     toss.held = EMPTY
     toss.power["USD"] = "0"

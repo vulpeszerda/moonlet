@@ -44,7 +44,8 @@ DEVICE = {"deploy.family": {"X-Moonlet-Client": "android/36/snapshot", "X-Moonle
           "deploy": {"X-Moonlet-Client": "desktop/38/snapshot", "X-Moonlet-Release": "desktop"}}
 STOCK_OTHER = {"X-Moonlet-Client": "android/117/phone-0009"}  # 아직 등록하지 않은 휴대폰
 STOCK_PC = {"X-Moonlet-Client": "desktop/38/desktop-0001"}
-STOCK_HELD = {"stock-big": BIG, "stock-empty": EMPTY, "stock-six": SIX, "stock-item-big": MILLIONS}  # 이 장면만 다른 보유
+STOCK_HELD = {"stock-big": BIG, "stock-empty": EMPTY, "stock-six": SIX, "stock-item-big": MILLIONS, "stock-item-six": SIX}  # 이 장면만 다른 보유
+STOCK_POWER = {"stock-power": "28400000"}  # 이 장면만 다른 살 수 있는 돈(원) — 10자 값(#920)
 STOCK_WAITING = {"stock-wait1": ("pc",), "stock-wait3": ("pc", "alfa", "pccancel"), "stock-wait3-pc": ("pc", "alfa", "pccancel")}  # 홈의 기다리는 줄
 
 
@@ -169,11 +170,13 @@ SNAPSHOTS = [
     ("stock", "stock", {}),
     ("stock-big", "stock", {}),
     ("stock-six", "stock", {}),
+    ("stock-power", "stock", {}),
     ("stock-empty", "stock", {}),
     ("stock-nokey", "stock", {}),
     ("stock-find", "stock/find", {}),
     ("stock-item", "stock/item", {"symbol": "000001"}),
     ("stock-item-big", "stock/item", {"symbol": "000001"}),
+    ("stock-item-six", "stock/item", {"symbol": "000001"}),
     ("stock-item-fraction", "stock/item", {"symbol": "BETA"}),
     ("stock-order", "stock/order", {"symbol": "000001", "side": "sell"}),
     ("stock-order-enroll", "stock/order", {"symbol": "000002", "side": "buy"}),
@@ -742,6 +745,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                 mock.patch.object(client.app.state.stock.phones, "phones", lambda *a: []) if name == "stock-order-nophone-pc" else contextlib.nullcontext(), \
                 mock.patch.object(client.app.state.stock, "registered_at", lambda u: None) if name == "stock-nokey" else contextlib.nullcontext():
             broker.held = STOCK_HELD.get(name, HOLDINGS)
+            broker.power["KRW"] = STOCK_POWER.get(name, "1240000")
             device = stock_device(name) if route.split("/")[0] == "stock" else DEVICE.get(name, {})
             out.append((name, _post(client, user | device, route, params, ui)))
         if name in SCENE_BOARDS:
