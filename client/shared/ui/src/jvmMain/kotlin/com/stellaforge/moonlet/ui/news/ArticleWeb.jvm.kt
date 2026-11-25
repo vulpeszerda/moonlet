@@ -104,6 +104,8 @@ internal fun mayNavigate(url: String): Boolean = webHost(url) != null || url.sta
 internal const val START_SCRIPT = """
 (function () {
   if (window.__mlStart) return; window.__mlStart = true;
+  var touch = function (e) { if (e.isTrusted) window.__mlTouched = true; };
+  ['mousedown', 'keydown'].forEach(function (t) { window.addEventListener(t, touch, true); });
   window.open = function (u) { if (u) location.href = u; return null; };
   document.addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a[target]') : null;
@@ -119,10 +121,13 @@ internal const val START_SCRIPT = """
 })();
 """
 
-/** 새 문서를 알려 주지 않아 되풀이해 본다: [준비, 주소, 문서 시작 시각, 스크롤, 응답 코드, 사람이 눌렀나, 지난 기록 수, 뒤로 온 문서인가]. */
+/**
+ * 새 문서를 알려 주지 않아 되풀이해 본다: [준비, 주소, 문서 시작 시각, 스크롤, 응답 코드, 사람이 눌렀나, 지난 기록 수, 뒤로 온 문서인가].
+ * 사람이 눌렀나는 [START_SCRIPT]가 남긴 표시로 본다 — WKWebView는 스크립트를 돌리기만 해도 userActivation이 참이 된다.
+ */
 internal const val WATCH = "(function(){try{var n=performance.getEntriesByType('navigation')[0]||{};" +
     "return JSON.stringify([document.readyState,location.href,performance.timeOrigin,Math.round(window.scrollY||0),n.responseStatus||0," +
-    "!!(navigator.userActivation&&navigator.userActivation.hasBeenActive),history.length,n.type==='back_forward'])}catch(e){return ''}})()"
+    "window.__mlTouched===true,history.length,n.type==='back_forward'])}catch(e){return ''}})()"
 
 internal class Seen(
     val ready: String, val url: String, val origin: Double, val y: Int, val status: Int, val active: Boolean, val entries: Int, val returned: Boolean,
