@@ -141,6 +141,7 @@ internal fun SheetBody(command: JsonObject, scope: RenderScope) {
 @Composable
 internal fun BottomSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val c = MoonletTheme.colors
+    com.stellaforge.moonlet.ui.common.CoversWeb()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),

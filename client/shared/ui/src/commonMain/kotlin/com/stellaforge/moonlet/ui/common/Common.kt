@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -343,6 +344,9 @@ class SnackbarSpot {
 
     /** 맨 아래 입력창(대화 화면)이 화면 아래에서 차지하는 높이. 입력창이 없으면 0. */
     var composerHeight by mutableStateOf(0.dp)
+
+    /** 지금 뜬 스낵바가 화면 아래에서 차지하는 높이. 없으면 0 — 데스크톱 웹뷰가 그만큼 줄어 스낵바를 가리지 않는다(LEADER-1101). */
+    var shownHeight by mutableStateOf(0.dp)
 }
 
 val LocalSnackbar = staticCompositionLocalOf<SnackbarSpot?> { null }
@@ -358,7 +362,10 @@ fun snackbarBottom(barInset: Dp, hidden: Float, composerHeight: Dp): Dp = maxOf(
 fun FrameSnackbar(spot: SnackbarSpot, bottom: Dp, modifier: Modifier = Modifier) {
     val raised = overlaySurfaceColor()
     val edge = floatingEdge(MoonletTheme.colors)
-    SnackbarHost(spot.host, modifier.padding(bottom = bottom).padding(16.dp).widthIn(max = SnackbarMaxWidth).fillMaxWidth()) { data ->
+    val density = LocalDensity.current
+    val height = Modifier.onSizeChanged { px -> spot.shownHeight = with(density) { if (spot.host.currentSnackbarData == null) 0.dp else px.height.toDp() } }
+    androidx.compose.runtime.LaunchedEffect(spot.host.currentSnackbarData) { if (spot.host.currentSnackbarData == null) spot.shownHeight = 0.dp }
+    SnackbarHost(spot.host, modifier.then(height).padding(bottom = bottom).padding(16.dp).widthIn(max = SnackbarMaxWidth).fillMaxWidth()) { data ->
         if (raised == null) Snackbar(data)
         else Snackbar(data, Modifier.snackbarEdge(edge, SnackbarDefaults.shape), containerColor = raised)
     }

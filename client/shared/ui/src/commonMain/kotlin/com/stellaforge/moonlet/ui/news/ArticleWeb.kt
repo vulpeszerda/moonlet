@@ -21,6 +21,9 @@ internal interface ArticleWeb {
     /** 원문 페이지에 번역을 끼울 수 있나([ArticlePage.run]이 스크립트를 돌린다). iOS는 보류(LEADER-800)라 거짓. */
     val injects: Boolean
 
+    /** 웹뷰가 늘 Compose 위에 그려지나(데스크톱) — 겹쳐 그릴 수 없으니 위에 뜨는 것이 있으면 비키고, 폰 배치(알약·시트)를 쓰지 않는다. */
+    val onTop: Boolean get() = false
+
     /**
      * [page]의 주소를 연다. 사람이 페이지를 스크롤할 때마다 [onScroll]에 세로로 움직인 양(아래로 +, 위로 −, px)을 알린다 — 추천 질문 칩 숨기기.
      * 새 창 링크는 같은 웹뷰에서, 파일 받기는 [onDownload]로(브라우저), http·https가 아닌 주소는 막는다.
@@ -29,7 +32,10 @@ internal interface ArticleWeb {
     fun Content(page: ArticlePage, onScroll: (Float) -> Unit, onDownload: (String) -> Unit, modifier: Modifier)
 }
 
-/** 이 기기의 웹뷰(Android WebView · iOS WKWebView). 데스크톱·웹은 null — 원문은 브라우저(웹은 새 탭)로 연다. */
+/**
+ * 이 기기의 웹뷰(Android WebView · iOS WKWebView · 데스크톱 시스템 웹뷰 — macOS WKWebView·Windows WebView2, 결정 UP-337 가).
+ * 없으면(웹, 데스크톱에서 못 만듦) null — 원문은 브라우저(웹은 새 탭)로 연다.
+ */
 internal expect val platformArticleWeb: ArticleWeb?
 
 /** 플랫폼 웹뷰가 [ArticlePage]에 붙이는 손잡이. */

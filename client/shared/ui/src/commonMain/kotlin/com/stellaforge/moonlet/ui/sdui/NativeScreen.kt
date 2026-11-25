@@ -16,6 +16,9 @@ import kotlinx.serialization.json.JsonPrimitive
 internal interface NativeKind {
     /** 이 화면의 상태를 만든다. 화면 틀이 그 화면을 처음 그릴 때 한 번 — 그 뒤는 화면 스택의 그 화면에 붙어 탭을 옮겨도 남는다. */
     fun create(host: NativeHost): NativeScreen
+
+    /** 두 칸에서 왼쪽 칸 접기를 제 기억([com.stellaforge.moonlet.ui.news.ArticleLayout])으로 정하는 화면인가 — 데스크톱 기사 화면(LEADER-1101). */
+    val ownsFold: Boolean get() = false
 }
 
 /** 메뉴 스택 하나에 등록한 앱 화면들: route·params → 종류. 모르면 null(SDUI). */
