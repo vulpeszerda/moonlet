@@ -74,7 +74,7 @@ def ends(oeng, sid):
 
 def test_argv_and_config_shape(tmp_path):
     """argv: run · json · openrouter/<모델> · 이어 하기만 --session · 글은 `--` 뒤(`-`로 시작해도 옵션이 아님).
-    설정: 키는 {file:경로}만 · 비밀 폴더 deny(읽기·바깥 폴더 둘 다) · 열 폴더만 allow · 나머지 바깥은 ask(헤드리스는 거절)."""
+    설정: 키는 {file:경로}만 · 비밀 폴더 deny(읽기·바깥 폴더 둘 다) · 열 폴더만 allow · 나머지 바깥도 deny(#915)."""
     assert ob.build_argv("/x/opencode", "-v 안녕", "deepseek/deepseek-chat", None) == [
         "/x/opencode", "run", "--format", "json", "-m", "openrouter/deepseek/deepseek-chat", "--", "-v 안녕"]
     assert ob.build_argv("oc", "p", "m/x", "ses_1")[-4:] == ["--session", "ses_1", "--", "p"]
@@ -84,7 +84,9 @@ def test_argv_and_config_shape(tmp_path):
     assert c["instructions"] == [str(tmp_path / "rules.md")] and c["autoupdate"] is False and c["share"] == "disabled"
     p = c["permission"]
     assert p["edit"] == p["bash"] == "allow"
-    assert p["external_directory"] == {"*": "ask", "/up/1/**": "allow", secrets: "deny", f"{secrets}/**": "deny"}
+    assert "ask" not in json.dumps(p)  # ask는 헤드리스에서 거절과 함께 턴을 답 없이 끝낸다(#915)
+    assert p["moonlet_approve"] == "deny"
+    assert p["external_directory"] == {"*": "deny", "/up/1/**": "allow", secrets: "deny", f"{secrets}/**": "deny"}
     assert list(p["external_directory"])[0] == "*"  # 뒤 규칙이 이긴다 — 넓은 것이 맨 앞
     assert p["read"] == {"*": "allow", secrets: "deny", f"{secrets}/**": "deny"}
     assert "mcp" not in c

@@ -6,7 +6,8 @@ grok backend와 같은 틀이라 그것을 물려받는다(한 턴 흐름·작�
 - 설정은 env `OPENCODE_CONFIG_CONTENT` 하나로 준다. 키는 `{file:<openrouter_key_file>}`로 경로만 가리킨다(엔진은 키를 읽지 않는다).
   데이터·캐시는 `<data_dir>/opencode/` 아래(XDG_*) — 사람의 `~/.local/share/opencode`와 섞이지 않는다.
 - 권한: 파일 고치기·셸은 묻지 않고 허용(UP-199 A — grok처럼 자동 승인). 레포 밖 폴더는 업로드·보낸 파일·스킬 폴더만 허용하고
-  나머지는 `ask`(헤드리스는 묻지 않고 거절한다). 비밀 폴더는 `deny`. 그 위에 grok과 같은 "지켜보다 끊기"(`gate.grok_cut`)를 건다.
+  나머지와 비밀 폴더는 `deny`. `ask`로 두면 헤드리스가 거절하면서 턴까지 답 없이 끝낸다(`deny`는 도구 실패로만 돌아와
+  모델이 이어서 답한다 — #915 실측 1.19.5). 승인 카드 도구(`moonlet_approve`)는 눌러도 OpenCode 권한이 안 바뀌어 감춘다. 그 위에 grok과 같은 "지켜보다 끊기"(`gate.grok_cut`)를 건다.
 - 와이어(실측 1.19.5): 줄마다 JSON `{type, sessionID, part}` — `step_start` · `text`(조각이 아니라 한 덩이) · `tool_use`(끝난 뒤 한 번,
   입력·출력·상태가 함께) · `step_finish`(토큰·비용) · `error`. 글자 단위 스트리밍은 없다(메시지 단위).
 - 이어 하기: 첫 줄의 sessionID를 `claude_session_id` 칸에 적고 다음 턴 `--session`. 없는 id면 종료 1 + stderr `Session not found`.
@@ -38,7 +39,8 @@ OPENCODE_NOTE = """## OpenCode 세션에서 다른 점
   이 세션에서 `<서버>_<도구>` 이름이다(예: `moonlet_ask_choice`, `moonlet_tf_send`).
 - 그리핀 스킬은 OpenCode 스킬로 들어 있다(`skill` 도구).
 - 이 대화는 처음 뜬 작업 폴더(레포 폴더의 지금 브랜치, 또는 집주인이 고른 worktree)에 묶여 있다. 작업 폴더를 옮기지 마라.
-- 레포 밖 폴더는 올린 파일·보낸 파일·스킬 폴더만 열린다. 비밀 폴더 `~/srv/moonlet/secrets`는 막혀 있고,
+- 레포 밖 폴더는 올린 파일·보낸 파일·스킬 폴더만 열린다. 막힌 파일을 셸·복사로 돌아 읽으려 하지 말고, 보내면 되는 일이면
+  moonlet-files로 보내고 아니면 무엇이 막혔는지 글로 답한다. 비밀 폴더 `~/srv/moonlet/secrets`는 막혀 있고,
   건드리거나 tf 상태 폴더(`.taskforce`)에 쓰거나 셸로 `taskforce`·`tf`를 부르면 엔진이 그 턴을 바로 끊는다. tf 일은 tf 창구 도구로 한다."""
 ENGINE_SERVERS = ("moonlet_nova", "moonlet_news", "moonlet_calc", "moonlet_tf", "moonlet")  # 긴 이름 먼저 — `moonlet_tf_send`가 `moonlet` + `tf_send`로 읽히지 않게
 NOVA_OPENCODE_NOTE = """## OpenCode에서 도는 노바
@@ -111,7 +113,7 @@ def mcp_config(servers: dict[str, dict], pass_env: tuple[str, ...]) -> dict:
 
 
 def build_config(key_file: Path, rules_file: Path, open_dirs: list[str], protected: list[str], mcp: dict | None = None) -> dict:
-    outside = {"*": "ask", **{f"{d}/**": "allow" for d in open_dirs}}
+    outside = {"*": "deny", **{f"{d}/**": "allow" for d in open_dirs}}
     for p in protected:
         outside[p] = outside[f"{p}/**"] = "deny"
     return {
@@ -121,7 +123,7 @@ def build_config(key_file: Path, rules_file: Path, open_dirs: list[str], protect
         "instructions": [str(rules_file)],
         "provider": {"openrouter": {"options": {"apiKey": "{file:" + str(key_file) + "}"}}},
         "permission": {
-            "edit": "allow", "bash": "allow", "webfetch": "allow",
+            "edit": "allow", "bash": "allow", "webfetch": "allow", "moonlet_approve": "deny",
             "external_directory": outside,
             "read": {"*": "allow", **{k: "deny" for p in protected for k in (p, f"{p}/**")}},
         },
