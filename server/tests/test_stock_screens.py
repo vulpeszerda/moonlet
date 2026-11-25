@@ -1,5 +1,6 @@
 """주식 화면(LEADER-1081, UX-314, DV-1818). 가짜 토스 서버로만 돈다."""
 
+import asyncio
 import json
 import sqlite3
 from types import SimpleNamespace
@@ -913,6 +914,40 @@ def test_new_drafts_are_told(svc, toss, phone, desk, clock, tap, told, me):
     tap("stock/device", "release", id=phone)
     tap("stock/key", "remove")
     assert told == [mine] * 6
+
+
+@pytest.mark.parametrize("state,again", [({}, 1), ({"status": "accepted", "sent_ms": NOW}, 0), ({"status": "canceled", "code": "discarded"}, 0)])
+def test_end_of_two_minutes_is_told_once_if_still_waiting(client, svc, desk, clock, told, me, monkeypatch, state, again):  # noqa: F811
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+        clock[0] += int(seconds * 1000)
+
+    o = desk.draft(me, "buy", "000001", 3, price="78000", made_on="desktop")
+    ctx = SimpleNamespace(app=client.app, user=SimpleNamespace(id=me), after=[])
+    stock_ui._tell(ctx, o)
+    assert len(ctx.after) == 2  # 지금 한 번 + 기한에 한 번
+    if state:
+        set_order(client.app, o.id, **state)
+        stock_ui._tell(ctx, desk.get(me, o.id))
+        assert len(ctx.after) == 3  # 기다리는 것이 아니면 기한을 세지 않는다
+    monkeypatch.setattr(stock_ui, "asyncio", SimpleNamespace(sleep=sleep, to_thread=asyncio.to_thread))
+    asyncio.run(stock_ui._end_teller(svc, me, o, stock_ui._teller(ctx, "stock"))())
+    assert waits == [120.3] and told == [("ui", ("stock",), {me})] * again
+
+
+def test_every_new_draft_waits_for_its_end(svc, toss, phone, desk, clock, tap, told, me, monkeypatch):
+    toss.add_mock()
+    ends, real = [], stock_ui._end_teller
+    monkeypatch.setattr(stock_ui, "_end_teller", lambda s, user_id, o, tell: ends.append((user_id, o.id)) or real(s, user_id, o, tell))
+    tap("stock/order", "draft", BUY, {"type": "LIMIT", "qty": "3", "price": "78000"}, platform="desktop")
+    tap("stock/orders/one", "cancel", {"id": "TOSS-OPEN"}, platform="desktop")
+    [c, o] = desk.waiting(me)
+    tap("stock/confirm", "discard", id=c.id)
+    clock[0] += 120_000
+    tap("stock/confirm", "again", {"id": str(o.id)}, platform="desktop", id=o.id)
+    assert ends == [(me, o.id), (me, c.id), (me, desk.waiting(me)[0].id)]
 
 
 def test_confirm_screen_listens_to_sending(svc, desk, page, me):

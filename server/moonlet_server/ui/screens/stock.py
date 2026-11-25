@@ -218,9 +218,37 @@ def _teller(ctx: UiContext, topic: str):
     return job
 
 
-def _tell(ctx: UiContext) -> None:
-    """본인의 다른 화면·기기만 다시 받게 한다."""
-    ctx.after.append(_teller(ctx, HOME))
+def _tell(ctx: UiContext, draft: Order | None = None) -> None:
+    """본인의 다른 화면·기기만 다시 받게 한다. 새 초안(draft)이면 2분이 끝나는 때에도 한 번 — 지난 줄이 홈에 남지 않게."""
+    tell = _teller(ctx, HOME)
+    ctx.after.append(tell)
+    if draft is None or draft.status != "waiting":
+        return
+    end = _end_teller(_stock(ctx), ctx.user.id, draft, tell)
+
+    async def job() -> None:
+        task = asyncio.create_task(end())
+        _TASKS.add(task)
+        task.add_done_callback(_TASKS.discard)
+
+    ctx.after.append(job)
+
+
+def _end_teller(stock, user_id: int, draft: Order, tell):
+    """기한이 지날 때까지 기다렸다 그대로 남아 있으면 알린다. 그 사이 보냈거나 버렸으면 조용하다.
+    앱의 refresh만으로는 모자란다 — 다른 알림이 오면 처음부터 다시 재고, 링크로 바로 연 화면에서는 안 잴 수 있다."""
+
+    async def end() -> None:
+        await asyncio.sleep(max(0, draft.expires_ms - stock.now_ms()) / 1000 + 0.3)
+        try:
+            over = (await asyncio.to_thread(stock.orders_desk.get, user_id, draft.id)).status == "expired"
+        except Exception as e:  # 그 사이 지워진 주문·사람
+            log.info("stock: 기한 알림을 건너뜀 %s", type(e).__name__)
+            return
+        if over:
+            await tell()
+
+    return end
 
 
 def _tell_sending(ctx: UiContext):
@@ -737,7 +765,7 @@ def draft(ctx: UiContext):
         ctx.form = {}
         return _order_screen(ctx, e.message)
     _FORMS.put(key, st | {"high_for": None})
-    _tell(ctx)
+    _tell(ctx, o)
     return [navigate(CONFIRM, id=o.id, via=VIA)]
 
 
@@ -974,7 +1002,7 @@ def approve_send(ctx: UiContext) -> list[Command]:
                                       stock.phones.approver, on_sending=_tell_sending(ctx))
     if order.id != order_id:
         _NEXT.put((ctx.user.id, order_id), (order.id, "moved"))
-    _tell(ctx)
+    _tell(ctx, order)
     return [reload()]
 
 
@@ -1007,7 +1035,7 @@ def again(ctx: UiContext) -> list[Command]:
         new = desk.draft(me, o.kind, o.symbol, o.quantity, o.order_type, o.price, high_value_ok=o.view.get("high") is True,
                          made_on=ctx.device_platform)
     _NEXT.put((me, order_id), (new.id, "again"))
-    _tell(ctx)
+    _tell(ctx, new)
     return [reload()]
 
 
@@ -1084,7 +1112,7 @@ def cancel(ctx: UiContext) -> list[Command]:
     if code := _no_draft(ctx):
         raise UiError(stock_errors.APPROVAL_MESSAGES[code])
     o = _stock(ctx).orders_desk.draft_cancel(ctx.user.id, ctx.params.get("id", ""), made_on=ctx.device_platform)
-    _tell(ctx)
+    _tell(ctx, o)
     return [navigate(CONFIRM, id=o.id, via=VIA)]
 
 
