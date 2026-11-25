@@ -10,6 +10,7 @@
   브리핑을 열면(회차 고름 없이) 메뉴 "N" 표시가 꺼진다(news_user_open).
 - 카드를 누르면 읽음으로 남기고 브라우저로 연다 — 읽은 카드는 제자리에서 제목이 흐려지고 "읽음"이 붙는다.
   렌더러 33 앱(② PR-3·4, UX-273)은 앱 안 기사 상세(news/article — 웹뷰 + 노바 바텀시트, 앱 네이티브 화면)로 간다.
+  "같은 소식 N곳" 줄도 33부터 그 기사(a)를 기사 상세로 연다(LEADER-1101).
   카드 공유 자리도 33부터 기기 공유 시트(share), 카드가 1초 넘게 보이고 안 눌리면 지나침(seen → news_user_issue.skipped).
 - ♡·관심 없음·출처 덜 보기는 기록만 한다(점수 반영은 ④ PR-7).
 """
@@ -27,7 +28,7 @@ from ..nodes import (
     avatar, badge, box, button, call, card, chips, column, copy, empty_state, icon, icon_button, icon_item, image, keyed,
     list_item, load_more, navigate, open_url, reload, row, screen, share, sheet, text, toast,
 )
-from ..compat import GLYPH_RENDERER, NEW_MARK_RENDERER
+from ..compat import GLYPH_RENDERER, NEW_MARK_RENDERER, SEGMENTS_RENDERER
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
@@ -37,6 +38,7 @@ CHIP_LABELS = {"kr_econ": "국내", "world_econ": "해외", "ai": "AI", "android
 MIN_RENDERER = 21  # sheet(12) · copy(5) · key·load_more(21)
 ARTICLE_RENDERER = 33  # 기사 상세 앱 화면(news/article) · 명령 share · 속성 seen(② PR-3·4)
 ARTICLE_ROUTE = "news/article"
+URL_MAX = 2048  # 노바 대화 속 링크(u) 주소 길이 — news_articles.url과 같다
 SEEN_MAX = 300  # 한 번에 받는 지나침 수
 
 
@@ -120,10 +122,14 @@ def _read(c: dict, detail: bool = False) -> list:
     return [call("read", issue=c["issue_id"])] + ([open_url(c["url"])] if c["url"] else [])
 
 
-def _same_story_sheet(c: dict, now: datetime) -> dict:
+def _same_story_sheet(c: dict, now: datetime, detail: bool = False) -> dict:
+    """같은 소식 줄: 읽음 + (렌더러 33) 앱 안 기사 상세 — 그 줄의 기사를 a로 싣는다(LEADER-1101) / (옛 앱) 브라우저."""
+    def opened(a: dict) -> dict:
+        return navigate(ARTICLE_ROUTE, id=c["issue_id"], a=a["id"]) if detail else open_url(a["url"])
+
     rows = [list_item(a["title"], supporting=" · ".join(p for p in (a["name"], _ago(a["published_at"], now)) if p),
                       leading=avatar(a["name"], _seed(a["source"]), size="s"),
-                      action=[call("read", issue=c["issue_id"]), open_url(a["url"])])
+                      action=[call("read", issue=c["issue_id"]), opened(a)])
             for a in c["articles"]]
     return sheet(f"같은 소식 {max(c['outlets'], len({a['source'] for a in c['articles']}))}곳", card(*rows, padding="none"))
 
@@ -161,7 +167,7 @@ def _bottom(c: dict, now: datetime, detail: bool = False) -> dict:
         rest = max(0, c["outlets"] - len(shown))
         outlets = row(*[avatar(n, _seed(k), size="s") for k, n in shown],
                       rest and text(f"+{rest}", style="label_medium", color="text_muted"),
-                      spacing="xs", align="center", weight=1, click=_same_story_sheet(c, now))
+                      spacing="xs", align="center", weight=1, click=_same_story_sheet(c, now, detail))
     liked = c["liked"]
     return row(
         outlets,
@@ -480,14 +486,38 @@ def domain(url: str | None) -> str:
     return host.removeprefix("www.")
 
 
+def _link(ctx: UiContext) -> dict | None:
+    """u=<주소>: 노바 대화 속 웹 링크를 앱 안에서 연다(집주인 결정 UP-339). http·https만. 브리핑이 아는 기사면 그 기사 값(번역)도."""
+    url = (ctx.params.get("u") or "").strip()
+    if not url:
+        return None
+    try:
+        parts = urlparse(url)
+        ok = parts.scheme in ("http", "https") and bool(parts.hostname) and len(url) <= URL_MAX
+    except ValueError:
+        ok = False
+    if not ok:
+        raise UiError("열 수 없는 주소예요")
+    found = news_feed.one_article(_db(ctx), url=url)
+    return {"article_id": found and found["id"], "title": found["title"] if found else domain(url), "url": url}
+
+
 def _article(ctx: UiContext) -> dict:
+    """이슈의 대표 기사 값. a=<기사>면 같은 이슈의 그 기사 주소·원제·출처로 바꾼다(이슈의 제목·요약·추천 질문·노바 대상은 그대로)."""
     try:
         issue = int(ctx.params.get("id") or "")
+        picked = int(ctx.params["a"]) if ctx.params.get("a") else None
     except ValueError:
         raise UiError("없는 기사예요") from None
     a = news_feed.article(_db(ctx), _cfg(ctx), issue)
     if a is None or not a["url"]:
         raise UiError("없는 기사예요")
+    if picked is not None and picked != a["article_id"]:
+        one = news_feed.one_article(_db(ctx), article_id=picked, issue_id=issue)
+        if one is None:
+            raise UiError("없는 기사예요")
+        name = next((x["name"] for x in a["articles"] if x["id"] == picked), None)
+        a = {**a, "article_id": one["id"], "url": one["url"], "original_title": one["title"], "source": name}
     return a
 
 
@@ -505,27 +535,33 @@ def _session(ctx: UiContext, target: str) -> int | None:
 
 def article_data(ctx: UiContext) -> dict:
     """기사 상세 화면 값(앱이 액션 article로 받는다): 도메인 · 한국어 제목 · 원제(해외만) · 원문 주소 · 출처 · 요약 · 추천 질문 2~3개 ·
-    노바(대화를 열 수 있나 — 노바 대화 길이 그리핀 권한이라 지금은 집주인만, 설계 1절) · 대상 · 이어 갈 대화 번호."""
-    a = _article(ctx)
-    original = a["original_title"] if _foreign(a["original_title"]) and a["original_title"] != a["title"] else None
-    nova = bool(ctx.user.is_owner)
-    target = nova_packs.article_target(a["issue_id"], ctx.user.id)
-    url, original_url = a["url"], None
-    ko = _translated_path(ctx, a)
-    if ko:  # 해외 기사 번역본(LEADER-1033): url = 번역 읽기 화면, original_url = 원문(⋮ "원문 보기")
-        url, original_url = ko, a["url"]
-    return {
-        "type": "article", "id": a["issue_id"], "domain": domain(a["url"]), "title": a["title"], "original_title": original,
-        "url": url, "original_url": original_url, "source": a["source"], "summary": a["summary"],
-        "questions": [str(q) for q in (a["questions"] or [])][:3],
+    노바(대화를 열 수 있나 — 노바 대화 길이 그리핀 권한이라 지금은 집주인만, 설계 1절) · 대상 · 이어 갈 대화 번호 ·
+    원문 자리에 끼울 번역 짝(segments, 렌더러 40). 노바 대화 속 링크(u)는 이슈가 없어 id·노바가 없다."""
+    link = _link(ctx)
+    a = link or _article(ctx)
+    foreign = _foreign(a["title"] if link else a["original_title"])
+    original = a["original_title"] if not link and foreign and a["original_title"] != a["title"] else None
+    nova = bool(ctx.user.is_owner) and not link
+    target = None if link else nova_packs.article_target(a["issue_id"], ctx.user.id)
+    ko = _translated_path(ctx, a) if foreign else None
+    out = {
+        "type": "article", "domain": domain(a["url"]), "title": a["title"], "original_title": original,
+        # 해외 기사 번역본(LEADER-1033): url = 번역 읽기 화면, original_url = 원문(⋮ "원문 보기")
+        "url": ko or a["url"], "original_url": a["url"] if ko else None, "source": a.get("source"), "summary": a.get("summary"),
+        "questions": [str(q) for q in (a.get("questions") or [])][:3],
         "nova": nova, "target": target, "session": _session(ctx, target) if nova else None,
     }
+    if not link:
+        out["id"] = a["issue_id"]
+    if ko and ctx.client_version >= SEGMENTS_RENDERER:
+        out["segments"] = news_translate.translated_pairs(_db(ctx), a["article_id"])
+    return out
 
 
 def _translated_path(ctx: UiContext, a: dict) -> str | None:
     """번역본 읽기 화면 주소(서버 기준 상대 주소 — 앱이 지금 붙은 서버 주소로 푼다). 번역본이 없으면(유료벽·실패·아직 전) None.
     상대 주소를 푸는 앱(렌더러 36)에만 — 옛 앱은 이 값을 웹뷰에 그대로 넣어 못 여니 원문 그대로 둔다."""
-    if ctx.client_version < NEW_MARK_RENDERER or not a.get("article_id") or not _foreign(a["original_title"]):
+    if ctx.client_version < NEW_MARK_RENDERER or not a.get("article_id"):
         return None
     if news_translate.translation(_db(ctx), a["article_id"]) is None:
         return None
@@ -537,10 +573,10 @@ def _translated_path(ctx: UiContext, a: dict) -> str | None:
 def article_screen(ctx: UiContext) -> dict:
     """기사 상세를 모르는 앱(렌더러 32 이하 — 서버가 보내지 않지만 링크·되살리기로 올 수 있다)이 그리는 SDUI 화면: 제목·요약·[원문 열기].
     렌더러 33 앱은 이 route를 앱 화면으로 그리고 값은 액션 article로 받는다(되살릴 때 열리는지만 이 화면으로 본다)."""
-    a = _article(ctx)
+    a = _link(ctx) or _article(ctx)
     return screen(domain(a["url"]) or "기사", card(
         text(a["title"], style="title_large", font_weight="bold"),
-        a["summary"] and text(a["summary"], style="body_medium", color="text_muted"),
+        a.get("summary") and text(a["summary"], style="body_medium", color="text_muted"),
         button("원문 열기", open_url(a["url"]), icon="open_in_new"),
         spacing="md",
     ), bg="bg_grouped", topics=["news"])

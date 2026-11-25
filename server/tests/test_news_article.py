@@ -171,6 +171,110 @@ def test_article_translated_reader(env):
     assert client.get("/api/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
 
 
+def test_reader_is_the_only_framable_path(env):
+    """번역 읽기 화면만 Moonlet 웹(CORS 허용 주소)이 끼울 수 있다 — 거절 응답·다른 경로는 DENY 그대로(LEADER-1101)."""
+    from datetime import datetime
+
+    from moonlet_server.news.models import NewsArticle, NewsTranslation
+
+    client, owner, db, uid, data = _setup(env)
+    engine(client)
+    with db.open() as s:
+        rep = s.scalar(select(NewsArticle).where(NewsArticle.issue_id == data["issues"][0], NewsArticle.source == "bbc_biz"))
+        s.add(NewsTranslation(article_id=rep.id, html="<p>번역</p>", ok=True, created_at=datetime(2026, 11, 26)))
+        s.commit()
+    [a] = _act(client, owner, "article", route="news/article", params={"id": str(data["issues"][0])}, ui={"X-Moonlet-UI": "36"})
+    h = client.get(a["url"]).headers
+    origins = " ".join(client.app.state.settings.cors_origin_list)
+    assert "x-frame-options" not in h and h["content-security-policy"] == f"frame-ancestors {origins}"
+    for path in (a["url"].split("?")[0], "/health", "/api/me", "/api/news/article/1"):
+        assert client.get(path).headers["x-frame-options"] == "DENY", path
+
+
+def test_article_segments_from_renderer_40(env):
+    """원문 자리에 끼울 짝(segments)은 렌더러 40부터. 다른 값은 옛 앱과 똑같다. 짝 표가 생기기 전 번역은 빈 목록(읽기 화면)."""
+    from datetime import datetime
+
+    from moonlet_server.news.models import NewsArticle, NewsTranslation, NewsTranslationPairs
+
+    client, owner, db, uid, data = _setup(env)
+    engine(client)
+    world, kr = data["issues"][0], data["issues"][1]
+    at = datetime(2026, 11, 26)
+    with db.open() as s:
+        rep = s.scalar(select(NewsArticle).where(NewsArticle.issue_id == world, NewsArticle.source == "bbc_biz"))
+        s.add(NewsTranslation(article_id=rep.id, html="<p>번역</p>", ok=True, created_at=at))
+        rep_id = rep.id
+        s.commit()
+
+    def get(ui, issue=world):
+        [a] = _act(client, owner, "article", route="news/article", params={"id": str(issue)}, ui={"X-Moonlet-UI": ui})
+        return {**a, "url": a["url"].split("?t=")[0]}  # 서명은 부를 때마다 시각이 다르다
+
+    assert get("40")["segments"] == []
+    with db.open() as s:
+        s.add(NewsTranslationPairs(article_id=rep_id, pairs=[{"h": "1a", "ko": "번역"}], created_at=at))
+        s.commit()
+    old, new = get("39"), get("40")
+    assert "segments" not in old and new.pop("segments") == [{"h": "1a", "ko": "번역"}] and new == old
+    assert "segments" not in get("40", kr)  # 국내 기사
+
+
+def test_article_picks_one_of_the_same_story(env):
+    """a = 같은 소식의 그 기사: 주소·출처가 바뀌고 이슈 제목·노바 대상은 그대로. 다른 이슈의 기사·꼴이 틀린 값은 거절."""
+    from moonlet_server.news.models import NewsArticle
+
+    client, owner, db, uid, data = _setup(env)
+    engine(client)
+    world, kr = data["issues"][0], data["issues"][1]
+    with db.open() as s:
+        group = list(s.scalars(select(NewsArticle).where(NewsArticle.issue_id == world)))
+        other = next(a for a in group if a.source != "bbc_biz")
+        foreign_issue = s.scalar(select(NewsArticle.id).where(NewsArticle.issue_id == kr))
+        oid, ourl = other.id, other.url
+    [rep] = _act(client, owner, "article", route="news/article", params={"id": str(world)})
+    [a] = _act(client, owner, "article", route="news/article", params={"id": str(world), "a": str(oid)})
+    assert a["url"] == ourl and a["source"] != rep["source"]
+    assert (a["id"], a["title"], a["target"], a["questions"]) == (rep["id"], rep["title"], rep["target"], rep["questions"])
+    for bad in (str(foreign_issue), "999999", "x"):
+        _act(client, owner, "article", route="news/article", params={"id": str(world), "a": bad}, status=400)
+    # 같은 소식 시트의 줄: 렌더러 33은 앱 안, 옛 앱은 브라우저
+    def rows(ui):
+        card = next(c for c in _cards(_screen(client, owner, ui=ui)) if c["key"] == f"news-{world}")
+        sheet = next(n["click"] for n in card["children"][-1]["children"] if n.get("click"))
+        return [n["action"] for n in walk(sheet) if isinstance(n, dict) and n.get("type") == "list_item"]
+    assert {"type": "navigate", "route": "news/article", "params": {"id": str(world), "a": str(oid)}} in [r[1] for r in rows(NEW)]
+    assert all(r[1]["type"] == "open_url" for r in rows(OLD))
+
+
+def test_article_link_from_nova(env):
+    """u = 노바 대화 속 웹 링크(UP-339): http·https만, 이슈·노바 칸 없음. 브리핑이 아는 해외 기사면 번역도 함께."""
+    from datetime import datetime
+
+    from moonlet_server.news.models import NewsArticle, NewsTranslation
+
+    client, owner, db, uid, data = _setup(env)
+    engine(client)
+    ui40 = {"X-Moonlet-UI": "40"}
+
+    def get(u, status=200):
+        return _act(client, owner, "article", route="news/article", params={"u": u}, ui=ui40, status=status)
+
+    [a] = get("https://www.example.org/x?y=1")
+    assert "id" not in a and (a["url"], a["domain"], a["original_url"]) == ("https://www.example.org/x?y=1", "example.org", None)
+    assert a["nova"] is False and a["target"] is None and a["session"] is None and "segments" not in a
+    for bad in ("javascript:alert(1)", "file:///etc/passwd", "moonlet://news", "https://", "http://[", "https://e.org/" + "x" * 2100):
+        get(bad, status=400)
+    with db.open() as s:
+        rep = s.scalar(select(NewsArticle).where(NewsArticle.issue_id == data["issues"][0], NewsArticle.source == "bbc_biz"))
+        s.add(NewsTranslation(article_id=rep.id, html="<p>번역</p>", ok=True, created_at=datetime(2026, 11, 26)))
+        rep_id, rep_url = rep.id, rep.url
+        s.commit()
+    [k] = get(rep_url)
+    assert k["url"].startswith(f"/api/news/article/{rep_id}/ko?t=") and k["original_url"] == rep_url and k["segments"] == []
+    assert _screen(client, owner, ui=OLD, route="news/article", u="https://e.org/x")["title"] == "e.org"
+
+
 def test_domain():
     assert [domain(u) for u in ("https://www.cnbc.com/2026/x", "https://n.news.naver.com/a", None, "notaurl")] == [
         "cnbc.com", "n.news.naver.com", "", ""]

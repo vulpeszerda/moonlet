@@ -82,6 +82,9 @@ STOCK_KEY_RENDERER = 38
 # 렌더러 39: 노드 chart(차트 일곱 종류)·canvas(좌표로 그리는 그림), LEADER-1092·UX-317. 낮출 것은 없다 — 35~38 앱은 노드의 fallback(대체 글)을
 # 그리고, 34 이하 앱의 대화 블록은 아래 _chat_ui가 대체 글로 바꾼다. 색 chart_1~6은 이 두 노드 안에서만 쓴다(COLORS_V2에 넣지 않는다).
 FIGURE_RENDERER = 39
+# 렌더러 40: 기사 상세가 원문 페이지 자리에 번역을 끼운다(LEADER-1101·UX-321, 결정 UP-337). 낮출 것은 없다 — 액션 article의 segments를
+# 이 값 이상 앱에만 싣는다(옛 앱은 지금처럼 url = 번역 읽기 화면).
+SEGMENTS_RENDERER = 40
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 

@@ -6,6 +6,7 @@ news_translation에 남긴다. 기사마다 한 번만 한다 — 이미 있으�
 - 원문 페이지를 다시 받아 덩어리(소제목·문단·목록·인용·사진·사진 설명·표)로 나눈다. 못 받으면 저장된 본문(문단만)으로.
 - AI에는 글 조각만 번호로 보내고 번역을 번호로 받는다. HTML은 서버가 이스케이프해 직접 만든다(AI가 쓴 HTML을 그대로 싣지 않는다).
   사진은 원문 `img` 주소(http·https만) 그대로.
+- 조각마다 원문 해시와 번역의 짝도 남긴다(news_translation_pairs, segments.py) — 앱이 원문 페이지 자리에 번역을 끼운다(LEADER-1101).
 - 읽기 화면(`GET /api/news/article/<기사>/ko?t=…`)은 화면 틀(DS 토큰 글자·여백·다크 모드)을 읽을 때 씌운다 — 틀을 고쳐도 다시 번역하지 않는다.
   웹뷰·브라우저는 앱 로그인 머리글을 못 보내므로, 앱이 받은 기사 값(article_data)에 그 사람·그 기사 전용 서명(t, 7일)을 붙인다.
   서명은 세션 토큰과 다른 열쇠로 만들어 API 로그인에는 못 쓴다.
@@ -23,8 +24,9 @@ from urllib.parse import urljoin
 import jwt
 from sqlalchemy import select
 
+from . import segments
 from .ai import AiError
-from .models import NewsArticle, NewsTranslation
+from .models import NewsArticle, NewsTranslation, NewsTranslationPairs
 
 log = logging.getLogger(__name__)
 
@@ -262,8 +264,8 @@ def render(title: str, blocks, segs_ko: dict[str, str], segs: dict[str, str], he
     return "\n".join(out)
 
 
-def translate_one(ai, model: str, article: NewsArticle, content: bytes | None) -> str:
-    """기사 하나를 번역해 본문 조각 HTML을 돌려준다. 옮길 글이 없거나 답이 비면 AiError."""
+def translate_one(ai, model: str, article: NewsArticle, content: bytes | None) -> tuple[str, list[dict]]:
+    """기사 하나를 번역해 본문 조각 HTML과 원문 자리에 끼울 짝(segments.pairs)을 돌려준다. 옮길 글이 없거나 답이 비면 AiError."""
     blocks = page_blocks(content, article.url) if content else []
     if sum(len(v) for k, v in blocks if isinstance(v, str) and k != "img") < 300:
         blocks = body_blocks(article.body or "")
@@ -280,7 +282,8 @@ def translate_one(ai, model: str, article: NewsArticle, content: bytes | None) -
     if len([n for n in segs if n in got]) < max(1, len(segs) // 2):
         raise AiError(f"번역 답이 모자람({len(got)}/{len(segs)})")
     title = str((answer or {}).get("title") or "").strip() or article.title
-    return render(title, shaped, got, segs, article.image_url, cut)
+    return (render(title, shaped, got, segs, article.image_url, cut),
+            segments.pairs(article.title, segments.page_title(content), title, shaped, segs, got))
 
 
 def run_translations(db, ai, cfg: dict, fetcher, articles: list[int], now: datetime) -> dict:
@@ -319,7 +322,8 @@ def run_translations(db, ai, cfg: dict, fetcher, articles: list[int], now: datet
     with ThreadPoolExecutor(max_workers=3) as pool:
         results = list(pool.map(work, zip(todo, pages)))
     with db.open() as s:
-        for a, body, err in results:
+        for a, made, err in results:
+            body, pairs = made or (None, [])
             if err is not None and err.kind == "limit":
                 limited = True
                 stats["limit"] += 1
@@ -327,6 +331,8 @@ def run_translations(db, ai, cfg: dict, fetcher, articles: list[int], now: datet
             if err is not None:
                 log.warning("브리핑 번역 실패(기사 %s): %s", a.id, err)
             s.merge(NewsTranslation(article_id=a.id, html=body, ok=body is not None, created_at=now))
+            if pairs:
+                s.merge(NewsTranslationPairs(article_id=a.id, pairs=pairs, created_at=now))
             stats["ok" if body is not None else "failed"] += 1
         s.commit()
     stats["seconds"] = round(time.monotonic() - t0, 1)
@@ -340,6 +346,13 @@ def translation(db, article_id: int) -> str | None:
     with db.open() as s:
         row = s.get(NewsTranslation, article_id)
         return row.html if row is not None and row.ok and row.html else None
+
+
+def translated_pairs(db, article_id: int) -> list[dict]:
+    """원문 자리에 끼울 짝(이 표가 생기기 전에 번역한 기사는 빈 목록)."""
+    with db.open() as s:
+        row = s.get(NewsTranslationPairs, article_id)
+        return list(row.pairs or []) if row is not None else []
 
 
 # ---- 읽기 화면 주소 ----

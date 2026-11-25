@@ -1,4 +1,5 @@
-"""브리핑 새 표 9개(설계 LEADER-987 8절 6개 + PR-2 저장한 기사 news_saved + LEADER-1033 news_user_open·news_translation).
+"""브리핑 새 표 10개(설계 LEADER-987 8절 6개 + PR-2 저장한 기사 news_saved + LEADER-1033 news_user_open·news_translation
++ LEADER-1101 news_translation_pairs).
 기존 표는 건드리지 않는다 — 재시작 때 빈 표만 생긴다(UP-76).
 
 시각은 모두 시간대 없는 UTC로 둔다(SQLite가 시간대를 버린다 — usage_events와 같다).
@@ -127,6 +128,17 @@ class NewsTranslation(Base):
     article_id: Mapped[int] = mapped_column(ForeignKey("news_articles.id", ondelete="CASCADE"), primary_key=True)
     html: Mapped[str | None] = mapped_column(Text)  # 본문 조각(제목·문단·사진…), 화면 틀은 읽을 때 씌운다
     ok: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime]
+
+
+class NewsTranslationPairs(Base):
+    """번역 조각의 짝 — 앱이 원문 페이지 글 자리에 번역을 끼운다(집주인 지시 LEADER-1101, 결정 UP-337). 원문 글은 남기지 않고 해시만
+    (news/segments.py). 이 표가 생기기 전에 번역한 기사는 줄이 없어 읽기 화면으로 나온다. 새 표라 재시작 때 빈 표만 생긴다(UP-76)."""
+
+    __tablename__ = "news_translation_pairs"
+
+    article_id: Mapped[int] = mapped_column(ForeignKey("news_articles.id", ondelete="CASCADE"), primary_key=True)
+    pairs: Mapped[list] = mapped_column(JSON)  # [{h: 원문 해시, ko: 번역, head?: 제목·소제목만}]
     created_at: Mapped[datetime]
 
 
