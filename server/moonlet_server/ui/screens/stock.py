@@ -416,8 +416,9 @@ def _amount(h: Any, path: str, currency: str) -> Decimal | None:
 
 
 def _cells(*cells: tuple[str, str, str, str]) -> Node:
-    """(이름, 값, 색, %) 세 칸. 값 하나라도 11자를 넘으면 이름 왼쪽·값 오른쪽 세 줄. %는 늘 둘째 줄."""
-    wide = any(len(v) > 11 for _, v, _, _ in cells)
+    """(이름, 값, 색, %) 세 칸. 가장 긴 값이 10~11자면 글 폭만큼 쓰고 모자라면 칸째 다음 줄(#920), 11자를 넘으면 이름 왼쪽·값 오른쪽 세 줄. %는 늘 둘째 줄."""
+    longest = max(len(v) for _, v, _, _ in cells)
+    wide = longest > 11
 
     def value(v: str, color: str, pct: str) -> list[Node]:
         kw = {"align": "end"} if wide else {}
@@ -426,8 +427,10 @@ def _cells(*cells: tuple[str, str, str, str]) -> Node:
     if wide:
         return column(*[row(text(name, style="label_medium", color="text_muted", weight=1), column(*value(v, c, pct), spacing="none", align="end"),
                             align="top", width="fill") for name, v, c, pct in cells], spacing="xs", width="fill")
-    return row(*[column(text(name, style="label_medium", color="text_muted"), *value(v, c, pct), spacing="none", weight=1) for name, v, c, pct in cells],
-               spacing="sm", align="top", width="fill")
+    wrap = longest > 9
+    return row(*[column(text(name, style="label_medium", color="text_muted"), *value(v, c, pct), spacing="none", weight=None if wrap else 1)
+                 for name, v, c, pct in cells],
+               **({"spacing": "md", "wrap": True} if wrap else {"spacing": "sm", "align": "top"}), width="fill")
 
 
 def _facts(total: Any, rate: Any, today: Any, room: Any, currency: str) -> Node:
