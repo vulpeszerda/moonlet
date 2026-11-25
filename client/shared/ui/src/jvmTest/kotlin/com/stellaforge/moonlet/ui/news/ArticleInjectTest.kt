@@ -77,6 +77,10 @@ class ArticleInjectTest {
         p.started("https://www.a.example/1") // 준비되기 전 다시 보내기(리다이렉트)는 옮겨 간 것이 아니다
         assertEquals(0, p.depth)
         p.finished()
+        p.started("https://www.a.example/1?again") // 준비된 뒤라도 사이트가 저절로 옮겨 보낸 것(bbc.co.uk → bbc.com)은 세지 않는다
+        assertEquals(0, p.depth)
+        p.finished()
+        p.clicked()
         p.started("https://www.a.example/2")
         assertEquals(1, p.depth)
         assertFalse(p.ready)
@@ -140,6 +144,8 @@ class ArticleInjectTest {
         val js = injectScript(listOf(KoPair("1a", "따옴표 \" 와 </script> 그리고   줄", true)))
         assertFalse("__PAIRS__" in js || "__MAX__" in js || " " in js)
         assertTrue("JSON.parse(\"" in js && ".textContent" !in js && "innerHTML" !in js)
+        assertTrue(samePage("https://www.bbc.com/news/1?x", "https://www.bbc.co.uk/news/1") && samePage("https://m.cnbc.com/b", "https://www.cnbc.com/a"))
+        assertFalse(samePage("https://consent.example/x", "https://news.example/a") || samePage("https://evil.example/", "https://news.example/") || samePage("about:blank", "https://news.example/a"))
         assertEquals(listOf("cnbc.com", "cnbc.com", "e.org", null, null), listOf("https://www.cnbc.com/a", "http://m.cnbc.com:80/a", "https://u@e.org?x", "file:///a", "data:x").map(::webHost))
     }
 }

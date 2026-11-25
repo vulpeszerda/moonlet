@@ -100,14 +100,11 @@ private val INJECT = """
     if (location.origin + location.pathname !== path || applies >= __MAX__) return;
     var found = candidates();
     if (!found.length) return;
-    applies++;
     if (!region || !region.isConnected) region = findRegion(found);
-    found.forEach(function (c) {
-      var inside = region ? region.contains(c.el) : false;
-      if (!inside && c.el.tagName !== 'H1') return;
-      put(c.el, c.p.ko);
-      done.set(c.el, c.p);
-    });
+    var todo = found.filter(function (c) { return (region && region.contains(c.el)) || c.el.tagName === 'H1'; });
+    if (!todo.length) return;
+    applies++;
+    todo.forEach(function (c) { put(c.el, c.p.ko); done.set(c.el, c.p); });
   }
   function shown(el) {
     if (!el.isConnected || !el.getClientRects().length) return false;
@@ -115,14 +112,15 @@ private val INJECT = """
     return s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05;
   }
   function covered() {
+    // 화면을 격자(5×10)로 찍어 떠 있는 창(fixed·sticky)이 덮은 자리를 센다 — 3할 넘게 덮으면 동의·구독 창으로 본다(머리 줄·작은 띠는 1~2할)
     var w = innerWidth, h = innerHeight, hits = 0;
-    [[.5, .3], [.5, .5], [.5, .7], [.25, .5], [.75, .5]].forEach(function (p) {
-      for (var e = document.elementFromPoint(w * p[0], h * p[1]); e && e !== document.body; e = e.parentElement) {
+    for (var i = 0; i < 50; i++) {
+      for (var e = document.elementFromPoint(w * (i % 5 + .5) / 5, h * (Math.floor(i / 5) + .5) / 10); e && e !== document.body; e = e.parentElement) {
         var pos = getComputedStyle(e).position;
         if ((pos === 'fixed' || pos === 'sticky') && !(region && (e.contains(region) || region.contains(e)))) { hits++; break; }
       }
-    });
-    if (hits >= 3) return 1;
+    }
+    if (hits > 15) return 1;
     var root = document.scrollingElement || document.documentElement;
     var lock = getComputedStyle(document.documentElement).overflowY === 'hidden' || getComputedStyle(document.body).overflowY === 'hidden' ||
       getComputedStyle(document.body).position === 'fixed';
@@ -179,6 +177,13 @@ internal fun parseReport(raw: String?): InjectReport? {
 internal fun parseProbe(raw: String?): Pair<String, String>? {
     val a = runCatching { Json.parseToJsonElement(raw ?: return null) as? JsonArray }.getOrNull() ?: return null
     return runCatching { a[0].jsonPrimitive.content to a[1].jsonPrimitive.content }.getOrNull()
+}
+
+/** [url]이 [start] 기사 페이지인가 — 호스트나 경로가 같다(사이트가 bbc.co.uk → bbc.com처럼 저절로 옮겨 보내기도 한다). */
+internal fun samePage(url: String, start: String): Boolean {
+    fun path(u: String) = u.substringAfter("://").substringBefore('?').substringBefore('#').substringAfter('/', "").trimEnd('/')
+    val host = webHost(url) ?: return false
+    return host == webHost(start) || path(url).let { it.isNotEmpty() && it == path(start) }
 }
 
 /** 주소의 호스트(www.·m.·amp. 뗀 소문자). http·https가 아니면 null. */

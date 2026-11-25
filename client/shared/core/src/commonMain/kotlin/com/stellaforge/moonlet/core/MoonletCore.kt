@@ -364,9 +364,13 @@ data class ScreenLink(val menu: String, val route: String, val params: Map<Strin
     /**
      * 앱 밖(다른 앱·웹 링크)에서 들어온 링크로 쓸 때: 그리핀 입력창을 미리 채우는 값(p 첫 메시지·tf·title)을 뺀다(#829).
      * 숨은 지시가 채워진 채 [보내기]를 누르게 하는 길을 막는다. 화면은 그대로 연다. 앱 안 링크·알림은 이것을 거치지 않는다.
+     * 기사 화면의 아무 주소 열기(u, LEADER-1101)도 앱 안 노바 대화에서만 쓴다 — 다른 앱이 Moonlet 안에 제 페이지를 띄우지 못하게 뺀다.
      */
-    fun fromOutside(): ScreenLink =
-        if (menu != PREFILL_MENU) this else copy(params = params - PREFILL_KEYS)
+    fun fromOutside(): ScreenLink = when {
+        menu == PREFILL_MENU -> copy(params = params - PREFILL_KEYS)
+        route == ARTICLE_ROUTE -> copy(params = params - "u")
+        else -> this
+    }
 
     companion object {
         const val SCHEME = "moonlet://"
@@ -374,6 +378,7 @@ data class ScreenLink(val menu: String, val route: String, val params: Map<Strin
         /** 미리 채우기 값을 받는 화면은 그리핀(admin.cc/new·admin.cc/schedule/edit)뿐이다. 다른 메뉴의 p(뉴스 관점 등)는 그대로. */
         private const val PREFILL_MENU = "admin.cc"
         private val PREFILL_KEYS = setOf("p", "tf", "title")
+        private const val ARTICLE_ROUTE = "news/article"
 
         /** 경로형 주소(LEADER-661) — 그리핀 대화 `griffin/12`, tf 티켓 `tf/moonlet.LEADER-646`·`tf/LEADER-646`. */
         private val GRIFFIN = Regex("""griffin/(\d+)""")

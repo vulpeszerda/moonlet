@@ -77,7 +77,6 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
         private set
 
     private var turn by mutableStateOf(0) // 새 문서가 시작될 때마다 오른다
-    private var everReady = false
     private var opening = false
     private var goingBack = false
 
@@ -90,7 +89,6 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
         depth = 0
         report = null
         scrolled = false
-        everReady = false
         opening = false
         goingBack = false
         turn++
@@ -100,9 +98,14 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
         if (handle === h) handle = null
     }
 
-    /** 새 문서가 시작됐다. 옮겨 간 것이면 참(플랫폼이 되돌아갈 자리를 기억한다). */
+    /** 사람이 페이지 안 링크를 눌렀다 — 다음 [started]가 옮겨 간 것이다. */
+    fun clicked() {
+        opening = true
+    }
+
+    /** 새 문서가 시작됐다. 사람이 옮겨 간 것이면 참(플랫폼이 되돌아갈 자리를 기억한다) — 사이트가 저절로 옮겨 보낸 것은 세지 않는다. */
     fun started(next: String): Boolean {
-        val moved = !goingBack && (opening || everReady) && next != url
+        val moved = !goingBack && opening && next != url
         goingBack = false
         opening = false
         if (moved) depth++
@@ -118,14 +121,12 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
 
     fun finished() {
         if (!failed) ready = true
-        everReady = true
         loaded = true
     }
 
     fun fail() {
         failed = true
         ready = true
-        everReady = true
     }
 
     fun moved(dy: Float) {
@@ -163,10 +164,9 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
             val probe = parseProbe(h.ask(PROBE))
             if (probe != null && probe.first != "loading" && webHost(probe.second) != null) {
                 ready = true
-                everReady = true
             } else delay(PROBE_MS)
         }
-        if (failed || pairs.isEmpty() || depth > 0 || webHost(url) != webHost(start)) return@collectLatest
+        if (failed || pairs.isEmpty() || depth > 0 || !samePage(url, start)) return@collectLatest
         h.ask(injectScript(pairs))
         delay(SETTLE_MS)
         measure(h)

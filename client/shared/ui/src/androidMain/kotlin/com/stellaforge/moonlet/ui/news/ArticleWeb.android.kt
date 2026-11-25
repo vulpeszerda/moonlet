@@ -87,7 +87,11 @@ private object AndroidArticleWeb : ArticleWeb {
 }
 
 private class Client(private val page: ArticlePage, private val handle: AndroidHandle) : WebViewClient() {
-    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = webHost(request.url.toString()) == null
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val web = webHost(request.url.toString()) != null
+        if (web && request.isForMainFrame && request.hasGesture() && !request.isRedirect) page.clicked()
+        return !web
+    }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = handle.started(page.started(url))
 

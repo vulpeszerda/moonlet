@@ -42,6 +42,8 @@ class ScreenLinkTest {
         val link = ScreenLink.parse("moonlet://admin.cc/new?r=1&p=rm%20-rf&tf=LEADER-1&title=x")!!.fromOutside()
         assertEquals(ScreenLink("admin.cc", "admin.cc/new", mapOf("r" to "1")), link)
         assertEquals(mapOf("s" to "12"), ScreenLink.parse("moonlet://griffin/12")!!.fromOutside().params)  // 대화 링크는 그대로
+        // LEADER-1101: 다른 앱이 Moonlet 안에 아무 페이지나 띄우지 못하게 u를 뺀다. 기사 번호는 그대로
+        assertEquals(mapOf("id" to "3"), ScreenLink.parse("moonlet://news/article?id=3&u=https://e.org")!!.fromOutside().params)
         assertEquals(mapOf("p" to "tech"), ScreenLink.parse("moonlet://news?p=tech")!!.fromOutside().params)  // 다른 메뉴의 p는 그대로
     }
 }
