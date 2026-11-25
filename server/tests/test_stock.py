@@ -684,6 +684,6 @@ def test_import_owner_missing_file(client, toss, me, tmp_path, capsys):  # noqa:
 
 def test_privacy_mentions_stock_key(client):  # noqa: F811
     page = client.get("/privacy").text
-    for words in ("토스증권 키는 암호화해", "종목·매수/매도/취소·수량·가격(금액)·시각·결과를 집주인의 서버에 저장",
+    for words in ("토스증권 키는 암호화해", "종목·매수/매도/취소·수량·가격(금액)·시각·결과와 주문을 적은 기기의 종류(PC·웹·휴대폰)를 집주인의 서버에 저장",
                   "모델 이름·앱 설치 번호·공개 열쇠와 확인값·등록 시각·마지막 사용 시각", "지문은 서버에 오지 않습니다"):
         assert words in page

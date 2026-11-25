@@ -7,6 +7,7 @@ import logging
 import re
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,7 +16,7 @@ import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import insert, select, update
-from stock_fixtures import clear_memory
+from stock_fixtures import clear_memory, set_order
 from test_messaging import DEVICE, OWNER, auth, client, open_ws, push, register, wait_until  # noqa: F401
 from test_stock import B, ID, ID2, KEK, OTHER_KEK, SECRET, SECRET2, code, make, me  # noqa: F401
 from test_stock_attest import Maker, description
@@ -296,6 +297,67 @@ def test_price_move_opens_the_new_draft(act, toss, enrolled, desk, me):  # noqa:
     assert command(act("stock/confirm", "approve_send", c["carry"] | {"ok": phone.sign(c)})) == {"type": "reload"} and toss.sent() == []
     [new] = desk.waiting(me)
     assert new.id != o.id and stock_ui._NEXT.get((me, o.id)) == (new.id, "moved")  # 같은 화면이 새 확인으로 바뀐다
+
+
+def test_price_move_keeps_where_it_was_written(act, toss, enrolled, desk, me):  # noqa: F811
+    """새 확인은 앞 초안의 적은 곳을 물려받고 앞 번호를 얼린다. 여러 번 움직여도 이어진다(DV-1824)."""
+    phone, a = enrolled(), desk.draft(me, "buy", "005930", 10, "MARKET", made_on="desktop")
+    for o, price in ((a, "80000"), (None, "90000")):
+        o = o or desk.waiting(me)[0]
+        c = command(act("stock/confirm", "approve_begin", {"id": o.id, "digest": o.digest}))
+        toss.last["005930"] = price
+        command(act("stock/confirm", "approve_send", c["carry"] | {"ok": phone.sign(c)}))
+    [last] = desk.waiting(me)
+    mid = desk.moved_to(me, a.id)
+    assert (mid.view["moved_from"], mid.view["made_on"]) == (a.id, "desktop") and desk.moved_to(me, mid.id).id == last.id and desk.moved_to(me, last.id) is None
+    assert last.view["made_on"] == "desktop" and toss.sent() == []
+
+
+def test_sending_is_told_to_my_confirm_screens_before_the_answer(client, act, toss, enrolled, buy, desk, monkeypatch, me):  # noqa: F811
+    phone, o, told = enrolled(), buy(), []
+
+    async def broadcast(payload, user_ids=None):
+        told.append((payload["topics"], user_ids, desk.get(me, o.id).status))
+
+    monkeypatch.setattr(client.app.state.hub, "broadcast", broadcast)
+    real = toss.answer
+
+    def slow(r):
+        end = time.monotonic() + 5
+        while not told and time.monotonic() < end:
+            time.sleep(0.01)
+        return real(r)
+
+    toss.answer = slow
+    c = command(act("stock/confirm", "approve_begin", {"id": o.id, "digest": o.digest}))
+    command(act("stock/confirm", "approve_send", c["carry"] | {"ok": phone.sign(c)}))
+    assert told == [(["stock/confirm"], {me}, "sending"), (["stock"], {me}, "accepted")] and len(toss.sent()) == 1
+
+
+def test_failing_to_tell_does_not_change_the_sending(client, svc, toss, enrolled, buy, me):  # noqa: F811
+    phone, o = enrolled(), buy()
+
+    def broken():
+        raise RuntimeError("x")
+
+    with client.app.state.db.open() as s:
+        at = Origin(me, "android", PHONE, client.app.state.hub)
+        done = svc.orders_desk.confirm(s, me, o.id, o.digest, phone.sign(sign_command(o, phone)), at, svc.phones.approver, on_sending=broken)
+    assert done.status == "accepted" and len(toss.sent()) == 1
+
+
+@pytest.mark.parametrize("made", ["desktop", "web", "ios", "android", None])
+def test_where_it_was_written_is_signed(client, toss, enrolled, confirm, desk, me, made):  # noqa: F811
+    """적은 곳을 바꾼 행은 거절, 그대로면 나간다(적은 곳이 없는 앞 초안도)."""
+    phone = enrolled()
+    for tamper in (True, False):
+        o = desk.draft(me, "buy", "005930", 10, price="70000", made_on=made)
+        if tamper:
+            set_order(client.app, o.id, view=json.dumps(o.view | {"made_on": "web" if made != "web" else "desktop"}, ensure_ascii=False, separators=(",", ":")))
+            assert code(confirm, o, phone.sign(sign_command(o, phone))) == "changed" and toss.sent() == []
+            desk.discard(me, o.id)
+        else:
+            assert confirm(o, phone.sign(sign_command(o, phone))).status == "accepted" and len(toss.sent()) == 1
 
 
 # ---- 어느 자리에서 눌렀나 ----

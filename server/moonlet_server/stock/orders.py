@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 DRAFT_MS = 120_000
+MADE_ON = ("android", "desktop", "web", "ios")  # 적은 곳(앱이 보낸 기기 종류 — 알려 주는 글일 뿐 보안 검사가 아니다)
 PRICE_MOVE = Decimal("0.02")  # 시장가는 누를 때 현재가가 이보다 더 다르면 새 확인을 만든다
 _ORDER_ID = re.compile(r"[A-Za-z0-9_=\-]{1,200}")
 # 끝난 주문. PARTIAL_FILLED는 진행 중에도 나와 여기 넣지 않는다. 모르는 값은 토스가 판단하게 둔다
@@ -81,10 +83,11 @@ class Orders:
     # ---- 초안 ----
 
     def draft(self, user_id: int, kind: str, symbol: str, quantity: Any, order_type: str = "LIMIT", price: Any = None,
-              high_value_ok: bool = False) -> Order:
+              high_value_ok: bool = False, made_on: str | None = None, moved_from: int | None = None) -> Order:
         """매수·매도 초안. 검산을 지나면 보낼 본문과 보일 값을 얼려 2분 동안 기다린다(waiting). 값을 바꾸면 새 초안이다.
 
         원화 환산 1억원 이상이면 high_value_ok(따로 표시함)여야 얼린다 — 아니면 StockError("high_value").
+        made_on은 적은 기기 종류, moved_from은 시장가가 움직여 이것이 대신하는 앞 초안의 번호(_recheck만 준다).
         """
         ver, seq = self._stock.order_key(user_id)
         asked = checks.parse(kind, symbol, quantity, order_type, price)
@@ -104,9 +107,10 @@ class Orders:
                 "high": high, "warnings": list(checked.warnings),
                 # 확인 화면이 토스에 다시 묻지 않고 보일 값. digest에 들어가므로 만들 때 넣는다
                 "session": checked.session, "room": plain(checked.room), "account": self._stock.account_kind(user_id)}
+        view |= _made(made_on) | ({"moved_from": moved_from} if moved_from is not None else {})
         return self._insert(user_id, kind, seq, ver, body, view, asked.symbol, client_order_id=client_order_id)
 
-    def draft_cancel(self, user_id: int, toss_order_id: str) -> Order:
+    def draft_cancel(self, user_id: int, toss_order_id: str, made_on: str | None = None) -> Order:
         """취소 초안. 원주문을 조회해 얼린다. 같은 주문의 기다리던 취소 초안은 이것으로 바뀐다."""
         if not isinstance(toss_order_id, str) or not _ORDER_ID.fullmatch(toss_order_id):
             raise StockError("no_order", errors.MSG_NO_ORDER)
@@ -121,7 +125,7 @@ class Orders:
                 "session": session, "account": self._stock.account_kind(user_id), "ordered_at": str(o.get("orderedAt") or "")[:40],
                 "side": str(o.get("side") or "")[:16], "orderType": str(o.get("orderType") or "")[:16],
                 "quantity": str(o.get("quantity") or "")[:30], "price": str(o["price"])[:30] if o.get("price") else None,
-                "unfilled": plain(left), "warnings": []}
+                "unfilled": plain(left), "warnings": []} | _made(made_on)
         return self._insert(user_id, "cancel", seq, ver, {}, view, o["symbol"], orig_order_id=toss_order_id)
 
     def look(self, user_id: int, toss_order_id: Any) -> dict[str, Any]:
@@ -205,6 +209,14 @@ class Orders:
             return [self._order(r) for r in s.scalars(select(StockOrder).where(
                 StockOrder.user_id == user_id, StockOrder.status == "waiting", StockOrder.expires_ms > self._now()).order_by(StockOrder.id.desc()))]
 
+    def moved_to(self, user_id: int, order_id: int) -> Order | None:
+        """시장가가 움직여 order_id를 대신한 새 초안. 없으면 None."""
+        with self._db.open() as s:
+            old = self._own(s, user_id, order_id)
+            rows = s.scalars(select(StockOrder).where(StockOrder.user_id == user_id, StockOrder.id > order_id, StockOrder.symbol == old.symbol,
+                                                      StockOrder.kind == old.kind).order_by(StockOrder.id))
+            return next((self._order(r) for r in rows if as_dict(json.loads(r.view)).get("moved_from") == order_id), None)
+
     def _order(self, r: StockOrder) -> Order:
         view = as_dict(json.loads(r.view))
         what = view if r.kind == "cancel" else as_dict(json.loads(r.body))
@@ -225,11 +237,12 @@ class Orders:
     # ---- 확인과 발송 ----
 
     def confirm(self, session: Session, user_id: int, order_id: int, digest: str, proof: dict[str, Any], origin: Origin,
-                approver: Approver | None = DENY_ALL) -> Order:
+                approver: Approver | None = DENY_ALL, on_sending: Callable[[], None] | None = None) -> Order:
         """본인이 확인한 초안 하나를 토스에 한 번 보낸다. 둘째 확인부터는 아무것도 하지 않고 지금 상태만 돌린다.
 
         session은 이 안에서 되돌리고 커밋한다 — 부르는 쪽은 저장하지 않은 변경을 두지 않는다.
         시장가의 현재가가 2% 넘게 움직였으면 이 초안을 버리고 새 초안(다른 id, waiting)을 돌린다.
+        on_sending은 sending으로 커밋한 뒤 보내기 직전에 한 번 부른다(화면 알림). 실패해도 보내기에 영향이 없고, 기다리지 않아야 한다.
         """
         row = self._own(session, user_id, order_id)
         if not _same(digest, order_digest(row)):
@@ -273,6 +286,11 @@ class Orders:
             session.rollback()
             return self._why_not(user_id, order_id)
 
+        if on_sending is not None:
+            try:
+                on_sending()
+            except Exception as e:
+                log.warning("stock order: 보내기 시작을 알리지 못함 %s", type(e).__name__)
         # 여기서부터 한 번 보내고 끝이다. 어떤 결과든 다시 보내지 않는다
         try:
             sent = self._stock.send_once(user_id, ver, seq, content, client_order_id, orig)
@@ -314,7 +332,8 @@ class Orders:
                     s.commit()
                 if mine != 1:  # 다른 확인이 먼저 처리했다
                     return self.get(user_id, order_id)
-                return self.draft(user_id, kind, body["symbol"], body["quantity"], body["orderType"])
+                # 적은 곳은 물려받는다(지문을 댄 휴대폰이 아니다). 앞 번호만 아는 화면(PC)이 moved_from으로 이것을 찾는다
+                return self.draft(user_id, kind, body["symbol"], body["quantity"], body["orderType"], made_on=view.get("made_on"), moved_from=order_id)
         if now.krw >= checks.HIGH_VALUE_KRW and body.get("confirmHighValueOrder") is not True:
             raise StockError("high_value", errors.MSG_HIGH_VALUE)
         return None
@@ -435,6 +454,10 @@ class Orders:
         if n:
             log.warning("stock order: 보내다 꺼진 주문 %s건을 확인 필요로 바꿈", n)
         return n
+
+
+def _made(made_on: Any) -> dict[str, str]:
+    return {"made_on": made_on} if made_on in MADE_ON else {}
 
 
 def _same(a: Any, b: str) -> bool:

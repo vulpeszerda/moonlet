@@ -1,6 +1,6 @@
 """주식(집주인 지시 LEADER-1081, 화면 UX-314 · 설계 AR-56·57). 전부 SDUI — 앱 배포 없이 서버만.
 
-  stock             홈 — 확인 필요 · 장 · 요약 카드(UP-313) · 진행 중 주문 · 보유
+  stock             홈 — 확인 필요 · 확인을 기다리는 주문(UP-318 B · UP-320 A) · 장 · 요약 카드(UP-313) · 진행 중 주문 · 보유
   stock/find        종목 찾기(받아 둔 목록에서만 — 토스를 부르지 않는다)
   stock/item        종목(symbol) — 시세 · 내 보유 · [매도][매수]
   stock/order       주문 입력(symbol, side). 수량·가격은 params로 받지 않고 서버가 사람·종목·방향마다 마지막 것을 메모리에 든다
@@ -10,6 +10,7 @@
   stock/key         증권 키, stock/key/edit 등록·교체
   stock/device      주문용 휴대폰 등록·시험·해제
 
+- 적기는 어느 기기에서나, 확인(지문)은 등록한 Android 휴대폰에서만(UP-318 B). PC·웹·iOS의 stock/confirm은 휴대폰을 기다린다 — 보내는 단추가 없다.
 - 화면 함수는 부작용이 없다(DB를 바꾸지 않고 토스에는 조회만). 종목 목록 받기(refresh_listings)는 액션 뒤 배경에서만 부른다.
 - 명령 stock_key는 여기서만 만들고 **액션 결과로만** 내려간다(AR-57 8절). 앱은 지문을 받은 뒤 그 명령의 next 액션을
   args = carry + {"ok"} 또는 {"error"}로 부른다.
@@ -22,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -29,6 +31,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
+
+from anyio import from_thread
 
 from ...stock import ApprovalError, Order, Origin, StockError
 from ...stock import errors as stock_errors
@@ -50,6 +54,7 @@ HOME, ITEM, ORDER, CONFIRM = "stock", "stock/item", "stock/order", "stock/confir
 ORDERS, ONE, UNKNOWN = "stock/orders", "stock/orders/one", "stock/unknown"
 KEY, KEY_EDIT, DEVICE, FIND = "stock/key", "stock/key/edit", "stock/device", "stock/find"
 BG = "bg_grouped"
+VIA = "input"  # stock/confirm의 params via — 입력·주문 화면에서 왔다(← 가 그리로 간다)
 
 # 지문 창의 제목과 글. 글은 해시로 서명에 들어간다 — 등록 글은 앱과 함께 쓰는 고정 예시(stock-approval-v1.json)와 같다
 ENROLL_TITLE, ENROLL_TEXT = "이 휴대폰 등록", "주문용 휴대폰으로 등록해요"
@@ -61,7 +66,8 @@ REPEAT_STATUS = ("accepted", "unknown")
 # 검산에서 걸린 이유 — 값을 고쳐야 하므로 보내기 단추를 흐리게 둔다. 그 밖(연결 실패 등)은 다시 누를 수 있다
 BLOCKING = {"power", "sellable", "limit", "currency", "no_amount", "high_value", "no_stock", "bad_price", "pending", "key_changed", "not_open"}
 # 카드가 아니라 오류로 답하는 이유(화면이 이미 그 상태를 보이거나, 화면이 낡았다)
-HARD = {"platform", "update", "remote_control", "no_order", "changed"}
+HARD = {"platform", "update", "remote_control", "no_phone", "no_order", "changed"}
+NO_PHONE_HOW = "Android 휴대폰의 Moonlet › 주식 › ⋮ › 주문용 휴대폰"
 NEED_ENROLL = {"changed", "missing", "not_enrolled"}
 NO_RETRY = {"os_old", "no_hardware", "device", "dev"}  # 다시 눌러도 달라지지 않는 이유 — 단추를 빼 둔다
 
@@ -132,6 +138,26 @@ def device_state(ctx: UiContext) -> str:
     return "ready" if any(p.here for p in _stock(ctx).phones.phones(ctx.user.id, ctx.device_id)) else "not_enrolled"
 
 
+def _away(ctx: UiContext) -> bool:
+    """데스크톱·웹·iOS — 적을 수는 있고 확인은 휴대폰에서 한다."""
+    return ctx.device_platform != "android"
+
+
+def _has_phone(ctx: UiContext) -> bool:
+    return bool(_stock(ctx).phones.phones(ctx.user.id))
+
+
+def _no_draft(ctx: UiContext) -> str | None:
+    """이 기기에서 초안을 만들 수 없는 까닭. 만들 수 있으면 None."""
+    if _away(ctx):
+        return None if _has_phone(ctx) else "no_phone"
+    return None if (state := device_state(ctx)) == "ready" else state
+
+
+def _no_again(ctx: UiContext) -> str | None:
+    return _no_draft(ctx) if _away(ctx) else blocked(ctx)
+
+
 def _place(ctx: UiContext) -> tuple:
     return (ctx.user.id, "device", ctx.device_id or "")
 
@@ -141,14 +167,16 @@ def _notice(key: tuple) -> tuple[str, str] | None:
     return (kept[0], kept[1]) if kept and time.monotonic() - kept[2] < NOTICE_SECONDS else None  # kept[2] = 든 때
 
 
-def _guarded(fn):
-    """막힌 기기를 거절하고, 주식 오류는 그 화면의 카드로(HARD는 오류로) 보인다."""
+def _guarded(fn=None, refuse=blocked):
+    """막힌 기기(refuse)를 거절하고, 주식 오류는 그 화면의 카드로(HARD는 오류로) 보인다."""
+    if fn is None:
+        return functools.partial(_guarded, refuse=refuse)
 
     @functools.wraps(fn)
     def run(ctx: UiContext):
         key = (ctx.user.id, "confirm", str(ctx.arg("id"))) if ctx.route == CONFIRM else _place(ctx)
         try:
-            if code := blocked(ctx):
+            if code := refuse(ctx):
                 raise ApprovalError(code)
             out = fn(ctx)
         except StockError as e:
@@ -178,17 +206,32 @@ def _plain(fn):
     return run
 
 
-def _tell(ctx: UiContext) -> None:
-    """본인의 다른 화면·기기만 다시 받게 한다."""
+def _teller(ctx: UiContext, topic: str):
     hub, user_id = ctx.app.state.hub, ctx.user.id
 
     async def job() -> None:
         try:  # 알림이 실패해도 액션 결과(주문이 나갔나)는 그대로 돌려준다
-            await hub.broadcast({"type": "ui", "topics": [HOME]}, user_ids={user_id})
+            await hub.broadcast({"type": "ui", "topics": [topic]}, user_ids={user_id})
         except Exception as e:
             log.warning("stock: 갱신 알림을 보내지 못함 %s", type(e).__name__)
 
-    ctx.after.append(job)
+    return job
+
+
+def _tell(ctx: UiContext) -> None:
+    """본인의 다른 화면·기기만 다시 받게 한다."""
+    ctx.after.append(_teller(ctx, HOME))
+
+
+def _tell_sending(ctx: UiContext):
+    """보내기 직전에 액션 스레드에서 부를 것(기다리지 않는다). 확인 화면에만 알린다 — 곧 결과 알림이 또 가므로
+    홈까지 알리면 1초 안에 토스 계좌 조회가 두 번 나가 막힐 수 있다."""
+    try:
+        loop = from_thread.run_sync(asyncio.get_running_loop)
+    except RuntimeError:  # 이벤트 루프가 부른 스레드가 아니다 — 알림 없이 보낸다(화면은 10초마다 다시 본다)
+        return None
+    job = _teller(ctx, CONFIRM)
+    return lambda: asyncio.run_coroutine_threadsafe(job(), loop)
 
 
 def _refresh_listings(ctx: UiContext) -> None:
@@ -255,6 +298,23 @@ def _warn(*lines: str | None) -> Node | None:
 def _human(title: str, *lines: str, click: Command | None = None) -> Node:
     return card(text(title, style="title_small", font_weight="bold", color="status_human_text"),
                 *[text(x, style="body_medium", color="status_human_text") for x in lines], color="status_human_bg", spacing="xs", click=click)
+
+
+def _tint(title: str, *lines: str, more: Node | None = None) -> Node:
+    return card(text(title, style="title_small", font_weight="bold", color="on_accent_soft"),
+                *[text(x, style="body_medium", color="on_accent_soft") for x in lines], more, variant="tinted")
+
+
+def _enroll_card(action: Command) -> Node:
+    return _tint("주문하려면 이 휴대폰을 등록해 주세요", "처음 한 번만 해요. 구글 계정 고르기 + 지문.", more=button("등록하기", action))
+
+
+def _no_phone_card() -> Node:
+    return _tint(stock_errors.APPROVAL_MESSAGES["no_phone"], NO_PHONE_HOW)
+
+
+def _no_phone_line() -> Node:
+    return _muted(f"{stock_errors.APPROVAL_MESSAGES['no_phone']} · {NO_PHONE_HOW}")
 
 
 def _rows(*pairs: tuple[str, str]) -> Node:
@@ -368,6 +428,26 @@ def _unknown_card(orders: list[Order]) -> Node | None:
     return _human(f"확인 필요 {len(orders)}건 ›", *lines, click=to)
 
 
+def _waiting_row(o: Order) -> Node:
+    amount = None
+    if o.kind != "cancel":
+        money = t.money(o.view.get("amount"), str(o.view.get("currency") or ""))
+        amount = f"예상 약 {money}" if o.order_type == "MARKET" else money
+    second = " · ".join(x for x in (amount, t.made_on(o.view.get("made_on"))) if x)
+    until = f"{t.clock(t.at_ms(o.expires_ms))}까지"
+    return list_item(_order_title(o, True), supporting=f"{second}\n{until}" if second else until, trailing=_chevron(), action=navigate(CONFIRM, id=o.id))
+
+
+def _waiting_block(ctx: UiContext) -> tuple[list[Node], dict[str, int]]:
+    """확인을 기다리는 주문 묶음과 화면 칸 refresh(먼저 끝나는 것이 빠질 때 한 번 다시 받는다). DB만 읽는다."""
+    orders = sorted(_stock(ctx).orders_desk.waiting(ctx.user.id), key=lambda o: (o.expires_ms, o.id))
+    if not orders:
+        return [], {}
+    title = "확인을 기다리는 주문" + (f" {len(orders)}건" if len(orders) > 1 else "")
+    left = math.ceil((orders[0].expires_ms - _stock(ctx).now_ms()) / 1000)
+    return [section(title), card(*[_waiting_row(o) for o in orders], padding="none", spacing="none")], {"refresh": max(0, left) + 1}
+
+
 def _toss_row(o: dict[str, Any], name: str, now: datetime, short: bool = False) -> Node:
     """진행 중 토스 주문 한 줄."""
     at = t.at_text(o.get("orderedAt"))
@@ -399,13 +479,14 @@ def home(ctx: UiContext) -> dict:
                 kr=lambda: checks.session_now(stock, me, "KRW", now), us=lambda: checks.session_now(stock, me, "USD", now),
                 open=lambda: stock.orders(me, "OPEN")["orders"])
     unknown = _unknown_card(stock.orders_desk.recent(me, 100, "unknown"))
+    waiting, props = _waiting_block(ctx)
     h = got["h"]
     if all(isinstance(got[k], StockError) for k in ("h", "krw", "usd")):
-        return screen("주식", unknown, _failed(ctx, h), actions=_menu(), bg=BG)
+        return screen("주식", unknown, *waiting, _failed(ctx, h), actions=_menu(), bg=BG, **props)
     items = [x for x in _ok(h, {"items": []})["items"] if x.get("symbol")]
     if not isinstance(h, StockError):
         _HELD.put((me,), [(x["symbol"], str(x.get("name") or x["symbol"]), x.get("marketCountry")) for x in items])
-    body: list[Node | None] = [unknown, _muted(f"{t.market(_ok(got['kr']), 'KRW')}\n{t.market(_ok(got['us']), 'USD')}")]
+    body: list[Node | None] = [unknown, *waiting, _muted(f"{t.market(_ok(got['kr']), 'KRW')}\n{t.market(_ok(got['us']), 'USD')}")]
     usd_room = dec(_ok(got["usd"], {}).get("cashBuyingPower"))
     block = _money_block(h, got["krw"], "KRW")
     if isinstance(h, StockError) or _amount(h, "marketValue.amount", "USD") or usd_room is None or usd_room > 0:
@@ -428,7 +509,7 @@ def home(ctx: UiContext) -> dict:
         if rows := [_held_row(x) for x in items if pick(x.get("marketCountry"))]:
             body += [section(f"{title} {len(rows)}종목"), card(*rows, padding="none", spacing="none")]
     body.append(_muted(f"{t.clock(now)} 기준", "body_small"))
-    return screen("주식", *body, actions=_menu(), bg=BG)
+    return screen("주식", *body, actions=_menu(), bg=BG, **props)
 
 
 @ui_action(HOME, "open_find")
@@ -565,10 +646,11 @@ def _order_screen(ctx: UiContext, error: str | None = None) -> dict:
     stock, me = _stock(ctx), ctx.user.id
     symbol, side = _order_at(ctx)
     word = "매수" if side == "buy" else "매도"
-    state = device_state(ctx)
+    state, away = device_state(ctx), _away(ctx)
+    has_phone = away and _has_phone(ctx)
     name = stock.names(me, [symbol]).get(symbol, symbol)
     title = f"{name} {word}"
-    if state == "platform":
+    if state == "platform" and not away:  # 앱 설치 번호를 보내지 않는 휴대폰
         return screen(title, empty_state("info", stock_errors.APPROVAL_MESSAGES["platform"],
                                          button=button("등록된 휴대폰 보기", navigate(DEVICE), variant="outlined")), bg=BG, max_width=FORM_WIDTH)
     st = _order_form(ctx)
@@ -586,10 +668,10 @@ def _order_screen(ctx: UiContext, error: str | None = None) -> dict:
     market = st["type"] == "MARKET"
     pending = next((o for o in stock.orders_desk.recent(me, 100, "unknown") if o.kind == side and o.symbol == symbol), None)
     body: list[Node | None] = []
+    if away and not has_phone:
+        body.append(_no_phone_card())
     if state == "not_enrolled":
-        body.append(card(text("주문하려면 이 휴대폰을 등록해 주세요", style="title_small", font_weight="bold", color="on_accent_soft"),
-                         text("처음 한 번만 해요. 구글 계정 고르기 + 지문.", style="body_medium", color="on_accent_soft"),
-                         button("등록하기", call("to_device")), variant="tinted"))
+        body.append(_enroll_card(call("to_device")))
     body += [_muted(f"지금 {t.money(last, cur)} · {room}"),
              chips("type", [("LIMIT", "지정가"), ("MARKET", "시장가")], st["type"], action=call("preview"), style="segmented"),
              text_field("qty", label="수량 (주)", value=st["qty"], keyboard="number")]
@@ -607,11 +689,11 @@ def _order_screen(ctx: UiContext, error: str | None = None) -> dict:
     if state == "update":
         body.append(_muted(stock_errors.APPROVAL_MESSAGES["update"]))
     else:
-        ready = state == "ready" and pending is None
-        body.append(button("확인 화면 보기", call("draft"), enabled=None if ready else False, width="fill"))
+        ready = (has_phone if away else state == "ready") and pending is None
+        body.append(button("휴대폰에서 확인하기" if away else "확인 화면 보기", call("draft"), enabled=None if ready else False, width="fill"))
         if state == "remote_control":
             body.append(_muted(stock_errors.APPROVAL_MESSAGES["remote_control"]))
-    body.append(_muted("여기서는 주문이 나가지 않아요."))
+    body.append(_muted("휴대폰에서 지문을 대야 주문이 나가요." if away else "여기서는 주문이 나가지 않아요."))
     return screen(title, *body, bg=BG, max_width=FORM_WIDTH)
 
 
@@ -640,21 +722,23 @@ def draft(ctx: UiContext):
     """초안을 만든다(주문은 나가지 않는다). 막히면 같은 화면에 이유를 보이고 쓴 값은 남긴다."""
     symbol, side = _order_at(ctx)
     st = _order_form(ctx)
-    if (code := device_state(ctx)) != "ready":
+    if code := _no_draft(ctx):
         raise UiError(stock_errors.APPROVAL_MESSAGES[code])
     market = st["type"] == "MARKET"
     asked = (st["type"], st["qty"], "" if market else st["price"])
     agreed = ctx.form.get("high") is True and st["high_for"] == asked
     key = (ctx.user.id, symbol, side)
     try:
-        o = _stock(ctx).orders_desk.draft(ctx.user.id, side, symbol, st["qty"], st["type"], None if market else st["price"], high_value_ok=agreed)
+        o = _stock(ctx).orders_desk.draft(ctx.user.id, side, symbol, st["qty"], st["type"], None if market else st["price"], high_value_ok=agreed,
+                                          made_on=ctx.device_platform)
     except StockError as e:
         high = e.code == "high_value"
         _FORMS.put(key, st | {"high_for": asked if high else None})
         ctx.form = {}
         return _order_screen(ctx, e.message)
     _FORMS.put(key, st | {"high_for": None})
-    return [navigate(CONFIRM, id=o.id)]
+    _tell(ctx)
+    return [navigate(CONFIRM, id=o.id, via=VIA)]
 
 
 # ---- 주문 확인 -----------------------------------------------------------------
@@ -681,7 +765,7 @@ def _as_of(o: Order) -> str:
     return t.clock(at) if at else ""
 
 
-def _order_card(o: Order, badge: str, tone: str, full: bool, sent: bool) -> Node:
+def _order_card(o: Order, badge: str, tone: str, full: bool, sent: bool, made: str = "") -> Node:
     cur = str(o.view.get("currency") or "")
     cells: list[tuple[str, str]] = []
     base = None
@@ -702,7 +786,8 @@ def _order_card(o: Order, badge: str, tone: str, full: bool, sent: bool) -> Node
         extra = _muted(f"안 채워진 {_order_count(o)}를 취소해요")
     if sent and o.sent_ms:
         extra = _muted(f"{t.clock(t.at_ms(o.sent_ms))}에 보냄")
-    return card(status(badge, tone), text(_order_title(o, full), style="headline_small", font_weight="bold"), _muted(price), base, extra,
+    pill = row(status(badge, tone), status(made, "idle"), spacing="sm", wrap=True) if made else status(badge, tone)
+    return card(pill, text(_order_title(o, full), style="headline_small", font_weight="bold"), _muted(price), base, extra,
                 row(*[column(text(n, style="label_medium", color="text_muted"), text(v, style="title_medium"),
                              spacing="none", weight=1) for n, v in cells], spacing="sm", align="top", width="fill"))
 
@@ -747,20 +832,62 @@ def _notice_card(note: tuple[str, str] | None, enroll: bool = True) -> Node | No
 
 
 def _follow(ctx: UiContext, order_id: int) -> tuple[Order, str | None]:
-    """이 화면이 보일 주문 — 시장가가 움직였거나 다시 만들었으면 이어진 새 확인."""
-    why = None
-    for _ in range(20):
-        nxt = _NEXT.get((ctx.user.id, order_id))
-        if nxt is None:
-            break
-        order_id, why = nxt
-    return _stock(ctx).orders_desk.get(ctx.user.id, order_id), why
+    """이 화면이 보일 주문 — 시장가가 움직였거나 다시 만들었으면 이어진 새 확인(번호는 늘 커진다)."""
+    desk, me, why = _stock(ctx).orders_desk, ctx.user.id, None
+    while True:
+        o = desk.get(me, order_id)
+        if nxt := _NEXT.get((me, order_id)):
+            order_id, why = nxt
+        elif o.code == "price_moved" and (new := desk.moved_to(me, order_id)):
+            order_id, why = new.id, "moved"
+        else:
+            return o, why
 
 
-def _moved_to(ctx: UiContext, o: Order) -> Order | None:
-    """이어진 새 확인을 잊었을 때(서버를 다시 켬) 찾는다 — 앞 확인이 살아 있던 동안 같은 것으로 만든 것."""
-    return next((x for x in _stock(ctx).orders_desk.recent(ctx.user.id, 100) if x.id > o.id and (x.kind, x.symbol, x.quantity, x.order_type) == (
-        o.kind, o.symbol, o.quantity, o.order_type) and o.created_ms <= x.created_ms <= o.expires_ms + 30_000), None)
+def _retry(ctx: UiContext, o: Order) -> Command:
+    """다시 입력하러 가는 길. 입력 화면에서 온 것이 아니면(홈의 기다리는 줄) 입력 화면을 연다."""
+    if ctx.route == UNKNOWN or ctx.params.get("via") == VIA:
+        return back()
+    return navigate(ONE, id=o.orig_order_id or "") if o.kind == "cancel" else navigate(ORDER, symbol=o.symbol, side=o.kind)
+
+
+def _made_here(ctx: UiContext, o: Order) -> bool:
+    return bool(o.view.get("made_on")) and o.view["made_on"] == ctx.device_platform
+
+
+def _making(ctx: UiContext, o: Order) -> bool:
+    """시장가가 움직여 버려진 확인의 새 확인이 아직 생길 수 있나(_follow가 못 찾은 뒤에 본다)."""
+    return o.code == "price_moved" and o.expires_ms > _stock(ctx).now_ms()
+
+
+def _waiting_body(ctx: UiContext, o: Order, why: str | None, note: tuple[str, str] | None) -> list[Node | None]:
+    """확인을 기다리는 주문. 보내는 단추는 Android 휴대폰에만 있다."""
+    state, away, here, cancel_kind = device_state(ctx), _away(ctx), _made_here(ctx, o), o.kind == "cancel"
+    until = t.clock(t.at_ms(o.expires_ms))
+    top = None
+    if state == "not_enrolled":
+        top = _enroll_card(navigate(DEVICE))
+    elif not away and state != "ready":
+        top = _tint(stock_errors.APPROVAL_MESSAGES[state])
+    if note and (note[0] == state or away and note[0] in stock_errors.APPROVAL_MESSAGES):
+        note = None  # 위 카드와 같은 말이거나, 그 휴대폰에서만 뜻이 있는 말
+    body: list[Node | None] = [
+        _warn("가격이 2% 넘게 움직여 새 확인을 만들었어요. 앞 확인은 나가지 않았어요") if why == "moved" else None, top,
+        _order_card(o, _word(o), "idle", False, False, t.made_on(o.view.get("made_on"))), _order_rows(o, _now(ctx)),
+        _warn("1억원 이상 주문이에요 · 금액 확인함" if o.view.get("high") else None, *o.warnings, _repeat(ctx, o)),
+        _notice_card(note, enroll=top is None)]
+    if not away:
+        body += [_muted(f"{until}까지 보낼 수 있어요. 지문을 대면 1건만 나가요."),
+                 _muted("취소하면 토스에 새 주문으로 남아요.") if cancel_kind else None,
+                 None if here else _muted("내가 적은 주문이 아니면 버려 주세요."),
+                 _send_button(o, state == "ready" and not (note and note[0] in BLOCKING))]
+    elif not _has_phone(ctx):
+        body.append(_no_phone_card())
+    elif why == "moved":
+        body.append(_tint("휴대폰에서 지문을 다시 대 주세요", f"{until}까지"))
+    else:
+        body.append(_tint("휴대폰에서 지문을 대 주세요", "Moonlet › 주식 › 확인을 기다리는 주문", f"{until}까지 보낼 수 있어요. 그 뒤에는 나가지 않아요."))
+    return [*body, button("고치기" if here and not cancel_kind else "버리기", call("discard", id=o.id), variant="text", width="fill")]
 
 
 def _send_button(o: Order, enabled: bool) -> Node:
@@ -769,30 +896,25 @@ def _send_button(o: Order, enabled: bool) -> Node:
 
 
 def _confirm_body(ctx: UiContext, o: Order, why: str | None) -> list[Node | None]:
-    now = _now(ctx)
-    word = _word(o)
+    word, away = _word(o), _away(ctx)
     note = _notice((ctx.user.id, "confirm", str(o.id)))
-    again = button("다시 입력하기", back(), variant="outlined", width="fill")
+    again = button("다시 입력하기", _retry(ctx, o), variant="outlined", width="fill")
     history = button("주문 내역 보기", navigate(ORDERS), variant="outlined", width="fill")
 
     def head(badge: str = word, tone: str = "idle", full: bool = False, sent: bool = False) -> Node:
         return _order_card(o, badge, tone, full, sent)
 
     if o.status == "waiting":
-        state = device_state(ctx)
-        refused = note is not None and note[0] in BLOCKING
-        high = "1억원 이상 주문이에요 · 금액 확인함" if o.view.get("high") else None
-        wait = None if note or state == "ready" else _notice_card((state, stock_errors.APPROVAL_MESSAGES[state]))
-        return [why == "moved" and _warn("가격이 2% 넘게 움직여 새 확인을 만들었어요. 앞 확인은 나가지 않았어요") or None,
-                head(), _order_rows(o, now), _warn(high, *o.warnings, _repeat(ctx, o)), _notice_card(note), wait,
-                _muted(f"{t.clock(t.at_ms(o.expires_ms))}까지 보낼 수 있어요. 지문을 대면 1건만 나가요."),
-                _muted("취소하면 토스에 새 주문으로 남아요.") if o.kind == "cancel" else None,
-                _send_button(o, state == "ready" and not refused),
-                button("고치기", call("discard", id=o.id), variant="text", width="fill") if o.kind != "cancel" else None]
+        return _waiting_body(ctx, o, why, note)
     if o.status == "expired":
+        can = not away or _has_phone(ctx)
         return [head(), _stop("2분이 지났어요. 가격이 바뀌었을 수 있어 다시 만들어 주세요. 주문은 나가지 않았어요"),
                 _notice_card(note if note and note[0] != "expired" else None),
-                _send_button(o, False), button("다시 확인 만들기", call("again", id=o.id), variant="outlined", width="fill")]
+                None if away else _send_button(o, False),
+                button("다시 확인 만들기", call("again", id=o.id), variant="outlined", enabled=None if can else False, width="fill"),
+                None if can else _no_phone_line()]
+    if o.status == "sending" and away:
+        return [head("보내는 중", "live", full=True), _muted("휴대폰에서 지문을 댔어요. 토스증권의 답을 기다리고 있어요. 주문은 한 번만 나가요")]
     if o.status == "sending":
         return [head("보내는 중", "live", full=True), _muted("토스증권의 답을 기다리고 있어요. 이 화면을 떠나도 주문은 한 번만 나가요")]
     if o.status == "accepted":
@@ -805,11 +927,11 @@ def _confirm_body(ctx: UiContext, o: Order, why: str | None) -> list[Node | None
                 button("확인하러 가기", navigate(UNKNOWN, id=o.id), width="fill")]
     if o.status == "closed":
         return [head("확인함", "idle", True, True), _muted("본인이 확인한 주문이에요"), history]
+    if o.code == "price_moved" and away:
+        if _making(ctx, o):
+            return [head(), _muted("가격이 2% 넘게 움직여 앞 확인은 나가지 않았어요. 새 확인을 만들고 있어요.")]
+        return [head(), _muted("가격이 2% 넘게 움직여 앞 확인은 나가지 않았어요. 다시 적어 주세요."), again]
     if o.code == "price_moved":
-        new = _moved_to(ctx, o)
-        if new is not None:
-            return [head(), _muted("가격이 2% 넘게 움직여 새 확인을 만들었어요. 앞 확인은 나가지 않았어요"),
-                    button("새 확인 보기", navigate(CONFIRM, id=new.id), variant="outlined", width="fill")]
         return [head(), _muted("가격이 2% 넘게 움직였어요. 이 확인은 나가지 않았어요"), _notice_card(note), again]
     gone = "증권 키가 바뀌어 이 확인은 버렸어요. 주문은 나가지 않았어요" if o.code == "withdrawn" else "이 확인은 버렸어요. 주문은 나가지 않았어요"
     return [head(), _muted(gone), again]
@@ -822,8 +944,8 @@ def confirm_screen(ctx: UiContext) -> dict:
         o, why = _follow(ctx, _int_param(ctx, "id"))
     except StockError as e:
         raise UiError(e.message) from None
-    return screen("주문 확인", *_confirm_body(ctx, o, why), bg=BG, max_width=FORM_WIDTH,
-                  **({"refresh": 10} if o.status in ("waiting", "sending") else {}))
+    look_again = o.status in ("waiting", "sending") or _away(ctx) and _making(ctx, o)
+    return screen("주문 확인", *_confirm_body(ctx, o, why), topics=[HOME, CONFIRM], bg=BG, max_width=FORM_WIDTH, **({"refresh": 10} if look_again else {}))
 
 
 @ui_action(CONFIRM, "approve_begin")
@@ -849,7 +971,7 @@ def approve_send(ctx: UiContext) -> list[Command]:
     """지문 서명과 함께 확인 → 한 번 발송. 시장가가 움직여 새 초안이 생겼으면 같은 화면이 새 확인으로 바뀐다(지문은 다시)."""
     stock, order_id = _stock(ctx), ctx.int_arg("id")
     order = stock.orders_desk.confirm(ctx.session, ctx.user.id, order_id, ctx.arg("digest"), _answer(ctx), _origin(ctx),
-                                      stock.phones.approver)
+                                      stock.phones.approver, on_sending=_tell_sending(ctx))
     if order.id != order_id:
         _NEXT.put((ctx.user.id, order_id), (order.id, "moved"))
     _tell(ctx)
@@ -859,13 +981,20 @@ def approve_send(ctx: UiContext) -> list[Command]:
 @ui_action(CONFIRM, "discard")
 @_plain
 def discard(ctx: UiContext) -> list[Command]:
-    _stock(ctx).orders_desk.discard(ctx.user.id, ctx.int_arg("id"))
+    """[고치기](여기서 적은 매수·매도)는 적은 값이 남은 입력으로, [버리기]는 주식 홈으로. 주문은 나가지 않는다."""
+    o = _stock(ctx).orders_desk.discard(ctx.user.id, ctx.int_arg("id"))
     _tell(ctx)
-    return [back()]
+    if o.code != "discarded":  # 그 사이 보냈거나 끝났다 — 지금 상태를 보인다
+        return [reload()]
+    from_input = ctx.params.get("via") == VIA
+    if o.kind != "cancel" and _made_here(ctx, o):
+        _FORMS.put((ctx.user.id, o.symbol, o.kind), {"type": o.order_type, "qty": o.quantity, "price": o.price or "", "high_for": None})
+        return [back()] if from_input else [back(), navigate(ORDER, symbol=o.symbol, side=o.kind)]
+    return [toast("버렸어요. 주문은 나가지 않았어요"), back(), *([navigate(HOME)] if from_input else [])]
 
 
 @ui_action(CONFIRM, "again")
-@_guarded
+@_guarded(refuse=_no_again)
 def again(ctx: UiContext) -> list[Command]:
     """지난 초안과 같은 값으로 새 초안(새로 검산한다). 같은 화면이 새 확인으로 바뀐다."""
     desk, me, order_id = _stock(ctx).orders_desk, ctx.user.id, ctx.int_arg("id")
@@ -873,10 +1002,12 @@ def again(ctx: UiContext) -> list[Command]:
     if o.status != "expired" or _NEXT.get((me, order_id)):
         return [reload()]
     if o.kind == "cancel":
-        new = desk.draft_cancel(me, o.orig_order_id)
+        new = desk.draft_cancel(me, o.orig_order_id, made_on=ctx.device_platform)
     else:
-        new = desk.draft(me, o.kind, o.symbol, o.quantity, o.order_type, o.price, high_value_ok=o.view.get("high") is True)
+        new = desk.draft(me, o.kind, o.symbol, o.quantity, o.order_type, o.price, high_value_ok=o.view.get("high") is True,
+                         made_on=ctx.device_platform)
     _NEXT.put((me, order_id), (new.id, "again"))
+    _tell(ctx)
     return [reload()]
 
 
@@ -930,15 +1061,15 @@ def one_screen(ctx: UiContext) -> dict:
     body: list[Node | None] = [_rows(("상태", t.order_state(o)), ("주문", f"{t.order_price(o)} · {t.count(o.get('quantity'))}"),
                                      ("채워진 수량", f"{t.count(t.filled(o)).removesuffix('주')} / {t.count(o.get('quantity'))}"),
                                      ("낸 시각", t.when(t.at_text(o.get("orderedAt")), now)))]
-    state = device_state(ctx)
+    state, can = device_state(ctx), _no_draft(ctx) is None
     ended = o.get("status") in t.ENDED or o.get("status") == "PENDING_CANCEL"
     if state == "not_enrolled" and not ended:
-        body.append(card(text("주문하려면 이 휴대폰을 등록해 주세요", style="title_small", font_weight="bold", color="on_accent_soft"),
-                         text("처음 한 번만 해요. 구글 계정 고르기 + 지문.", style="body_medium", color="on_accent_soft"),
-                         button("등록하기", navigate(DEVICE)), variant="tinted"))
-    body.append(button("주문 취소", call("cancel"), variant="danger", enabled=None if state == "ready" and not ended else False, width="fill"))
+        body.append(_enroll_card(navigate(DEVICE)))
+    body.append(button("주문 취소", call("cancel"), variant="danger", enabled=None if can and not ended else False, width="fill"))
     if ended:
         body.append(_muted("이미 끝난 주문이라 취소할 수 없어요." if o.get("status") in t.ENDED else "취소를 기다리는 주문이에요.", "body_small"))
+    elif _away(ctx):
+        body.append(_muted("휴대폰에서 지문을 대야 취소돼요.", "body_small") if can else _no_phone_line())
     elif state == "ready":
         body.append(_muted("누르면 확인 화면이 열려요. 지문을 대야 취소가 나가요.", "body_small"))
     elif state != "not_enrolled":
@@ -950,9 +1081,11 @@ def one_screen(ctx: UiContext) -> dict:
 @_plain
 def cancel(ctx: UiContext) -> list[Command]:
     """취소 초안을 만든다(취소는 나가지 않는다) → 같은 '주문 확인'과 지문."""
-    if (code := device_state(ctx)) != "ready":
+    if code := _no_draft(ctx):
         raise UiError(stock_errors.APPROVAL_MESSAGES[code])
-    return [navigate(CONFIRM, id=_stock(ctx).orders_desk.draft_cancel(ctx.user.id, ctx.params.get("id", "")).id)]
+    o = _stock(ctx).orders_desk.draft_cancel(ctx.user.id, ctx.params.get("id", ""), made_on=ctx.device_platform)
+    _tell(ctx)
+    return [navigate(CONFIRM, id=o.id, via=VIA)]
 
 
 # ---- 확인 필요 풀기 ---------------------------------------------------------------
