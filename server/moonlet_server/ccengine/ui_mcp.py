@@ -40,7 +40,7 @@ def check(block) -> tuple[str, bool]:
         return "\n".join(["그려지지 않음 — 블록 전체가 원래 코드 블록(원문)으로 보입니다. 고칠 것:", *(f"- {e}" for e in r.errors)]), True
     shape = _shape(r)
     if r.errors:
-        return "\n".join([f"일부만 그려짐({shape}) — 아래 부분은 빠지거나 원문 글로 보입니다. 고칠 것:", *(f"- {e}" for e in r.errors)]), True
+        return "\n".join([f"일부만 그려짐({shape}) — 아래 부분은 빠지거나 원문 글로 보이거나 읽기 어렵습니다. 고칠 것:", *(f"- {e}" for e in r.errors)]), True
     return f"통과({shape}) — 이대로 ```moonlet-ui 블록에 넣으면 앱에 그려집니다.", False
 
 

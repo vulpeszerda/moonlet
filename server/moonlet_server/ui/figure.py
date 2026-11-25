@@ -40,6 +40,8 @@ DESC, DRAW_TEXT, LABEL = 200, 40, 12
 DRAW_STYLES = {"label_small": 12, "label_medium": 12, "label_large": 14, "body_small": 12, "body_medium": 14, "body_large": 16,
                "title_small": 14, "title_medium": 16}  # 글자 크기(sp) — 글이 그림 밖으로 나가는지 어림할 때만 쓴다
 NARROW = 304  # 어림하는 폭(dp) — 가장 좁은 tf 티켓 본문
+COVER_ALPHA, COVER_PART = 0.5, 0.25  # 글이 덮임: 이 진하기 이상으로 채운 뒤 도형이 글 칸의 이만큼 이상
+TEXT_OVERLAP = 4  # 글끼리 겹침(dp): 가로·세로 모두 이만큼 이상 — 글 폭 어림이 흔들리는 폭은 넘긴다
 
 Err = Callable[..., None]  # err(경로, 무엇이 틀림, 고칠 값)
 
@@ -231,14 +233,15 @@ def check_canvas(data: dict, path: str, err: Err, command: Callable[[Any, str], 
         err(f"{path}.draw", f"{len(rows)}개는 많음 — {MAX_DRAW}개까지(뒤를 뺌)")
         rows = rows[:MAX_DRAW]
     d = _Draw(w, h, err, command)
-    draw = []
+    drawn = []
     for i, r in enumerate(rows):
         p = f"{path}.draw[{i}]"
         try:
-            draw.append(d.op(r, p))
+            drawn.append((i, d.op(r, p)))
         except _Skip as e:
             err(str(e.args[0]), f"{e.args[1]} — 이 명령만 뺌", *e.args[2:])
-    out: Node = {"type": "canvas", "size": [w, h], "desc": desc, "draw": draw}
+    d.unreadable(drawn, path)
+    out: Node = {"type": "canvas", "size": [w, h], "desc": desc, "draw": [o for _, o in drawn]}
     out["fallback"] = _fallback(out)
     return out
 
@@ -247,6 +250,7 @@ class _Draw:
     def __init__(self, w: float, h: float, err: Err, command: Callable[[Any, str], dict]):
         self.w, self.h, self.err, self.command = w, h, err, command
         self.limit = 10 * max(w, h)
+        self.scale = NARROW / w
         self.texts = self.pieces = self.clicks = 0
 
     def num(self, v: Any, path: str, limit: float | None = None) -> float | int:
@@ -357,15 +361,51 @@ class _Draw:
                 out[k] = v
             else:
                 self.err(f"{path}.{k}", f"{_show(v)}는 쓸 수 없는 값", "·".join(allowed))
-        # 폭 304dp로 어림해 글이 그림 밖으로 나가면 알려 준다(그리기는 한다 — 넘친 곳은 잘린다)
-        scale = NARROW / self.w
-        fs = DRAW_STYLES[out.get("style", "label_small")]
-        wide = sum(fs * (1.0 if unicodedata.east_asian_width(c) in "WF" else 0.58) for c in t)
-        left = out["x"] * scale - {"center": wide / 2, "end": wide}.get(out.get("anchor", "start"), 0)
-        mid = out["y"] * scale
-        if left < -1 or left + wide > NARROW + 1 or mid - fs / 2 < -1 or mid + fs / 2 > self.h * scale + 1:
+        # 글이 그림 밖으로 나가면 알려 준다(그리기는 한다 — 넘친 곳은 잘린다)
+        left, top, right, bottom = self.box(out)
+        if left < -1 or right > NARROW + 1 or top < -1 or bottom > self.h * self.scale + 1:
             self.err(f"{path}.text", f"{_show(t)} 글이 그림 밖으로 나감", "자리를 옮기거나 짧게")
         return out
+
+    def box(self, o: dict) -> tuple[float, float, float, float]:
+        """글 칸(왼·위·오른·아래 dp) — 폭 304dp·글자 크기로 어림한다."""
+        fs = DRAW_STYLES[o.get("style", "label_small")]
+        wide = sum(fs * (1.0 if unicodedata.east_asian_width(c) in "WF" else 0.58) for c in o["text"])
+        left = o["x"] * self.scale - {"center": wide / 2, "end": wide}.get(o.get("anchor", "start"), 0)
+        top = o["y"] * self.scale - fs / 2
+        return left, top, left + wide, top + fs
+
+    def unreadable(self, drawn: list[tuple[int, dict]], path: str) -> None:
+        """뒤 도형에 덮인 글·서로 겹친 글을 알린다(그림은 그대로 — moonlet.UX-327). drawn = (모델이 쓴 draw 번호, 명령)."""
+        solid = [(i, o) for i, o in drawn if o["op"] in ("rect", "circle") and "fill" in o and o.get("alpha", 1) >= COVER_ALPHA]
+        texts = [(i, o, self.box(o)) for i, o in drawn if o["op"] == "text"]
+        for k, (i, t, b) in enumerate(texts):
+            at = f"{path}.draw[{i}].text"
+            over = next(((j, o) for j, o in solid if j > i and self.covered(b, o) >= COVER_PART), None)
+            if over:
+                self.err(at, f"{_show(t['text'])} 글이 뒤에 그린 {over[1]['op']}(draw[{over[0]}])에 덮임", "글을 다른 자리로 — 도형 안 글이면 도형 뒤에 쓰기")
+            for j, t2, b2 in texts[:k]:
+                dx, dy = min(b[2], b2[2]) - max(b[0], b2[0]), min(b[3], b2[3]) - max(b[1], b2[1])
+                if dx >= TEXT_OVERLAP and dy >= TEXT_OVERLAP:
+                    gap = math.ceil(round(dy / self.scale, 2))
+                    self.err(at, f"{_show(t['text'])} 글이 {_show(t2['text'])} 글(draw[{j}])과 겹침", f"세로로 {gap}칸 이상 떼거나 짧게")
+                    break
+
+    def covered(self, b: tuple[float, float, float, float], o: dict) -> float:
+        """글 칸 가운데 도형이 덮은 몫(0~1)."""
+        left, top, right, bottom = b
+        rect = o["op"] == "rect"
+        x, y, w, h = (o["x"], o["y"], o["w"], o["h"]) if rect else (o["cx"] - o["r"], o["cy"] - o["r"], 2 * o["r"], 2 * o["r"])
+        s = self.scale
+        dx, dy = min(right, (x + w) * s) - max(left, x * s), min(bottom, (y + h) * s) - max(top, y * s)
+        if dx <= 0 or dy <= 0:
+            return 0
+        if rect:
+            return dx * dy / ((right - left) * (bottom - top))
+        cx, cy, r2 = o["cx"] * s, o["cy"] * s, (o["r"] * s) ** 2
+        xs = [left + (right - left) * i / 4 - cx for i in range(5)]
+        ys = [top + (bottom - top) * i / 2 - cy for i in range(3)]
+        return sum(px * px + py * py <= r2 for px in xs for py in ys) / 15
 
     def points(self, v: Any, path: str) -> list:
         if not isinstance(v, list) or len(v) < 2:
