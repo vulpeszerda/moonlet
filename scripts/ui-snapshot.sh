@@ -28,7 +28,7 @@ echo "==> 1/3 서버: 화면 JSON"
 (cd "$ROOT/server" && uv run pytest -q tests/test_ui_snapshot.py)
 
 echo "==> 2/3 앱 렌더러: PNG"
-(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*ListMarkTest' --tests '*KeyboardInsetTest' --tests '*ChatSnapshotTest' --tests '*NovaTest' --tests '*BottomFadeTest' --tests '*FilesSnapshotTest' --tests '*ReaderSnapshotTest' --tests '*ArticleTest' --tests '*ChatUiTest' --rerun)
+(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*ListMarkTest' --tests '*KeyboardInsetTest' --tests '*ChatSnapshotTest' --tests '*NovaTest' --tests '*BottomFadeTest' --tests '*FilesSnapshotTest' --tests '*ReaderSnapshotTest' --tests '*ArticleTest' --tests '*ChatUiTest' --tests '*FigureTest' --rerun)
 
 echo "==> 3/3 index.html"
 {
@@ -61,6 +61,12 @@ echo "==> 3/3 index.html"
     # tf 티켓 본문 폭(304dp)의 대화 UI 블록(ChatUiTest.drawAt304, issue #797 · UX-301): 라이트 · 다크
     name=native-chat-ui.w304
     echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\"></div><figcaption>$name(tf 티켓 폭 304dp UI 블록)</figcaption></figure>"
+    # 차트 일곱 종류·좌표 그림(FigureTest.drawEverywhere, UX-317): 폭 240·304·360·560dp와 글자 1.3배(240·304) — 라이트 · 다크
+    echo "<figure><div class=\"row\">"
+    for name in native-figures.w240 native-figures.w304 native-figures.w360 native-figures.w560 native-figures.w240.x130 native-figures.w304.x130; do
+        echo "<img src=\"png/$name.tall.png\" alt=\"$name 라이트\" style=\"width:auto;height:2000px\"><img src=\"png/$name.dark.tall.png\" alt=\"$name 다크\" style=\"width:auto;height:2000px\">"
+    done
+    echo "</div><figcaption>native-figures(차트·그림, 폭 240·304·360·560 · 글자 1.3배)</figcaption></figure>"
     # 네이티브 화면('나'·메시지·구성원 편집 대화상자 — NativeSnapshotTest)
     for name in native-me native-messages native-member-dialog; do
         echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\">"
