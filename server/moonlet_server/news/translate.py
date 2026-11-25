@@ -1,6 +1,6 @@
 """해외 기사 한국어 번역 읽기 화면(집주인 지시 LEADER-1033 "외국 뉴스의 경우 번역된 html로 보여주도록해", 결정 UP-300 가, UX-298 4절).
 
-회차가 끝난 뒤(피드는 먼저 보인다) 피드에 오른 해외 기사(원제에 한글이 없음)의 대표 기사를 Claude 구독으로 번역해
+회차가 끝난 뒤(피드는 먼저 보인다) 피드에 오른 해외 기사(원제에 한글이 없음)의 대표 기사를 집주인이 고른 AI(기본 Claude 구독)로 번역해
 news_translation에 남긴다. 기사마다 한 번만 한다 — 이미 있으면(실패 기록 포함) 다시 하지 않는다.
 
 - 원문 페이지를 다시 받아 덩어리(소제목·문단·목록·인용·사진·사진 설명·표)로 나눈다. 못 받으면 저장된 본문(문단만)으로.
@@ -25,7 +25,7 @@ import jwt
 from sqlalchemy import select
 
 from . import segments
-from .ai import AiError
+from .ai import NOT_THE_ARTICLE, AiError
 from .models import NewsArticle, NewsTranslation, NewsTranslationPairs
 
 log = logging.getLogger(__name__)
@@ -264,7 +264,7 @@ def render(title: str, blocks, segs_ko: dict[str, str], segs: dict[str, str], he
     return "\n".join(out)
 
 
-def translate_one(ai, model: str, article: NewsArticle, content: bytes | None) -> tuple[str, list[dict]]:
+def translate_one(ai, article: NewsArticle, content: bytes | None) -> tuple[str, list[dict]]:
     """기사 하나를 번역해 본문 조각 HTML과 원문 자리에 끼울 짝(segments.pairs)을 돌려준다. 옮길 글이 없거나 답이 비면 AiError."""
     blocks = page_blocks(content, article.url) if content else []
     if sum(len(v) for k, v in blocks if isinstance(v, str) and k != "img") < 300:
@@ -272,7 +272,7 @@ def translate_one(ai, model: str, article: NewsArticle, content: bytes | None) -
     segs, shaped, cut = _segments(blocks)
     if not segs:
         raise AiError("번역할 본문이 없음")
-    answer = ai.ask("translate", model, SYSTEM, _prompt(article.title, segs))
+    answer = ai.ask("translate", SYSTEM, _prompt(article.title, segs))
     if isinstance(answer, dict) and "segments" not in answer and len(answer) == 1 and isinstance(next(iter(answer.values())), dict):
         answer = next(iter(answer.values()))  # 지시 칸 이름으로 한 겹 감싸 와도(pipeline._unwrap과 같은 실측)
     got = answer.get("segments") if isinstance(answer, dict) else None
@@ -286,11 +286,10 @@ def translate_one(ai, model: str, article: NewsArticle, content: bytes | None) -
             segments.pairs(article.title, segments.page_title(content), title, shaped, segs, got))
 
 
-def run_translations(db, ai, cfg: dict, fetcher, articles: list[int], now: datetime) -> dict:
+def run_translations(db, ai, fetcher, articles: list[int], now: datetime) -> dict:
     """[articles](대표 기사 id, 피드 위쪽부터) 중 번역본이 없는 해외 기사를 MAX_PER_RUN개까지 번역해 저장한다. 회차 기록에 남길 값을 돌려준다.
-    구독 한도에 걸리면 남은 것은 다음 회차로 미룬다(기록하지 않는다). 다른 실패는 ok=False로 남겨 다시 하지 않는다."""
+    기사 탓이 아닌 실패(구독 한도·못 쓰는 모델·잔액·로그인)면 남은 것은 다음 회차로 미룬다(기록하지 않는다). 다른 실패는 ok=False로 남겨 다시 하지 않는다."""
     t0 = time.monotonic()
-    model = (cfg.get("models") or {}).get("translate") or (cfg.get("models") or {}).get("write") or "sonnet"
     with db.open() as s:
         done = set(s.scalars(select(NewsTranslation.article_id).where(NewsTranslation.article_id.in_(articles)))) if articles else set()
         fresh = [a for a in (s.get(NewsArticle, i) for i in articles if i not in done) if a is not None and foreign(a.title)]
@@ -313,7 +312,7 @@ def run_translations(db, ai, cfg: dict, fetcher, articles: list[int], now: datet
     def work(pair):
         a, content = pair
         try:
-            return a, translate_one(ai, model, a, content), None
+            return a, translate_one(ai, a, content), None
         except AiError as e:
             return a, None, e
 
@@ -324,7 +323,7 @@ def run_translations(db, ai, cfg: dict, fetcher, articles: list[int], now: datet
     with db.open() as s:
         for a, made, err in results:
             body, pairs = made or (None, [])
-            if err is not None and err.kind == "limit":
+            if err is not None and err.why in NOT_THE_ARTICLE:
                 limited = True
                 stats["limit"] += 1
                 continue
@@ -409,5 +408,5 @@ def page(body: str, theme: str | None) -> str:
     return ("<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"referrer\" content=\"no-referrer\">"
             f"<title>번역본</title><style>{style}</style></head><body><main>"
-            "<div class=\"note\">Claude가 번역했어요 · 원문은 ⋮에서</div>\n"
+            "<div class=\"note\">AI가 번역했어요 · 원문은 ⋮에서</div>\n"
             f"{body}</main></body></html>")

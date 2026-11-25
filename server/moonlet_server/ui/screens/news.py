@@ -285,9 +285,8 @@ def _run_sheet(ctx: UiContext, current: int | None, now: datetime) -> dict:
     rows = []
     for r in news_feed.recent_runs(_db(ctx), ctx.user.id):
         ok = r["status"] == "ok"
-        failed = "Claude 한도로 못 만들었어요" if r["limit"] else "못 만들었어요"
         rows.append(list_item(
-            run_label(r["slot_at"], now), supporting=_counts(r["new"], r["update"], r["found"]) if ok else failed,
+            run_label(r["slot_at"], now), supporting=_counts(r["new"], r["update"], r["found"]) if ok else r["failed"],
             trailing=r["id"] == current and icon("check", color="accent") or None,
             action=ok and call("pick_run", run=r["id"]) or None, enabled=None if ok else False,
             color=None if ok else "text_muted",
@@ -297,7 +296,11 @@ def _run_sheet(ctx: UiContext, current: int | None, now: datetime) -> dict:
 
 def _menu_sheet(ctx: UiContext) -> dict:
     n = news_feed.saved_count(_db(ctx), ctx.user.id)
-    return sheet("브리핑", card(icon_item("저장한 기사", "favorite", f"{n}개", navigate("news/saved"), more=True), padding="none"))
+    pick_ai = None
+    if ctx.user.is_owner:  # 기사 모음 AI 고르기(LEADER-1101 6) — 집주인만
+        from . import news_ai
+        pick_ai = icon_item("기사 모음 AI", "tune", news_ai.menu_line(ctx), navigate(news_ai.ROUTE), more=True)
+    return sheet("브리핑", card(icon_item("저장한 기사", "favorite", f"{n}개", navigate("news/saved"), more=True), pick_ai, padding="none"))
 
 
 def _with_count(label: str, n: int) -> str:

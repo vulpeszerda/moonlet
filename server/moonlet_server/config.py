@@ -84,8 +84,21 @@ class Settings(BaseSettings):
     cc_engine_url: str = "http://127.0.0.1:8793"
     cc_token_file: str = str(Path.home() / "srv" / "moonlet" / "secrets" / "cc-engine.token")
     cc_watch: bool = True
-    # 브리핑 회차 작업(news/scheduler.py, LEADER-987): 하루 5번 뉴스를 받아 Claude 구독(claude_bin)으로 고른다. 시험은 끈다.
+    # 브리핑 회차 작업(news/scheduler.py, LEADER-987): 정해진 시각마다 뉴스를 받아 집주인이 고른 에이전트(기본 Claude 구독, claude_bin)로
+    # 고른다(news/ai.py). 시험은 끈다.
     news_watch: bool = True
+    # 기사 모음에 고를 수 있는 다른 에이전트(LEADER-1101 6). 값은 세션 엔진(ccengine/config.py)과 같다 — 서버는 엔진을 import하지 않는다.
+    # npm 전역 설치본은 `#!/usr/bin/env node` 스크립트라 node도 절대 경로로. 로그인은 이 맥 사용자 것(~/.codex·~/.kimi-code·~/.grok).
+    news_codex_bin: str = "/opt/homebrew/bin/node /opt/homebrew/bin/codex"
+    news_kimi_bin: str = "/opt/homebrew/bin/node /opt/homebrew/bin/kimi"
+    news_kimi_config: str = str(Path.home() / ".kimi-code" / "config.toml")  # 모델마다 받는 노력([models] 칸만 읽는다)
+    news_kimi_sessions: str = str(Path.home() / ".kimi-code" / "sessions")
+    news_grok_bin: str = str(Path.home() / ".local" / "bin" / "grok")
+    news_grok_sessions: str = str(Path.home() / ".grok" / "sessions")
+    # OpenRouter 키는 부를 때마다 이 파일에서 읽는다(값을 두지 않는다).
+    news_openrouter_key_file: str = str(Path.home() / "srv" / "moonlet" / "secrets" / "openrouter.key")
+    news_openrouter_url: str = "https://openrouter.ai/api/v1"
+    news_openrouter_model: str = "deepseek/deepseek-chat"  # 모델 "기본"
     # 그리핀이 tf 지시를 보내는 노드(엔진 MOONLET_CC_TF_NODE와 같게, AR-32). 이 노드의 사람 앞 티켓을 연결된 대화로 돌려보낸다.
     cc_tf_node: str = "moonlet:/"
     # '배포 상태' 화면의 배포 대기 변경(LEADER-533): 이 git 클론(운영은 배포 클론)의 origin/main을 fetch해

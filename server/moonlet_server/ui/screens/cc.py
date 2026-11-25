@@ -2468,9 +2468,20 @@ def models_screen(ctx: UiContext) -> dict:
         return engine_off("모델 고르기", [TOPIC])
     except (EngineError, ValueError):
         raise UiError("모델 목록을 받지 못했어요") from None
-    found = data.get("models") or []
     return screen(
         "모델 고르기",
+        *model_list_nodes(data, q, current),
+        text("‘이미지’가 붙은 모델만 사진을 봐요. " + ("고르면 첫 메시지부터 이 모델로 해요." if ctx.params.get("r") else "고르면 다음 턴부터 바뀌어요."),
+             style="body_small", color="text_muted"),
+        topics=[TOPIC],
+    )
+
+
+def model_list_nodes(data: dict, q: str, current: str) -> list:
+    """OpenRouter 모델 고르기의 본문(찾기 칸 · 기본 · 최근 · 찾은 것) — 브리핑 기사 모음 AI(news/ai/models)도 같이 쓴다.
+    그 화면은 액션 search(찾기 칸 q)·pick(args model)을 둔다."""
+    found = data.get("models") or []
+    return [
         row(text_field("q", value=q, placeholder="이름이나 id로 찾기(예: gpt, claude, llama)", weight=1),
             button("찾기", call("search"), variant="tonal", icon="search"), spacing="sm", align="center"),
         section("기본"),
@@ -2481,10 +2492,7 @@ def models_screen(ctx: UiContext) -> dict:
         found and list_group(*[model_item(m, current) for m in found]),
         not found and empty_state("search", "찾은 모델이 없어요" if data.get("catalog") else "모델 목록을 아직 받지 못했어요"),
         len(found) >= MODEL_LIMIT and text(f"앞 {MODEL_LIMIT}개만 보여요 · 더 좁혀 찾아 주세요", style="label_small", color="text_muted"),
-        text("‘이미지’가 붙은 모델만 사진을 봐요. " + ("고르면 첫 메시지부터 이 모델로 해요." if ctx.params.get("r") else "고르면 다음 턴부터 바뀌어요."),
-             style="body_small", color="text_muted"),
-        topics=[TOPIC],
-    )
+    ]
 
 
 @ui_action("admin.cc/models", "search")

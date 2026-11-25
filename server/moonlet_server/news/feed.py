@@ -8,7 +8,7 @@
 - 점수 = 그 회차 스냅샷 점수 × 관점 가중치(구성 기본 × 사람별 news_user_prefs.weights 0.5~1.5, ♡가 조금씩 올린다) ×
   덜 볼 출처만 다룬 이슈 0.5. 지나침(skipped)은 기록만 하고 순서에 쓰지 않는다.
 - 읽은 카드도 제자리에 남는다(읽음 = 읽은 판이 지금 글의 판 이상). 관심 없음은 뺀다. 한 쪽 LIMIT장씩 이어 본다.
-- 마지막 회차가 실패했으면 안내 줄 "HH:00 회차를 못 만들었어요"(설계 3절, UP-284), 한도면 다시 만들 시각까지(scheduler.retry_at).
+- 마지막 회차가 실패했으면 안내 줄 "HH:00 회차를 못 만들었어요"(설계 3절, UP-284) — AI 탓이면 에이전트와 까닭까지(fail_text), 한도면 다시 만들 시각까지(scheduler.retry_at).
 """
 
 from collections import Counter, defaultdict
@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 
+from .ai_choice import AGENTS
 from .models import NewsArticle, NewsIssue, NewsRun, NewsRunItem, NewsSaved, NewsUserIssue, NewsUserOpen, NewsUserPrefs
 from .pipeline import BODY_OK, representative
 from .scheduler import last_run, limit_resets_at, retry_at
@@ -118,15 +119,26 @@ def _kind_counts(s, user_id: int | None, run_ids: list[int]) -> dict[int, dict[s
                      for k in ("new", "update")} for run_id in run_ids}
 
 
+FAIL_WORDS = {"limit": "{} 한도로 ", "timeout": "{} 시간 초과로 ", "model": "{}에서 못 쓰는 모델이라 ", "credit": "{} 잔액이 모자라 ",
+              "login": "{} 로그인이 안 돼 ", "error": "{} 오류로 "}
+
+
+def fail_text(run: NewsRun) -> str:
+    """실패한 회차의 까닭 한마디(안내 줄·회차 시트·기사 모음 AI 화면이 같이 쓴다). 에이전트·까닭만 — 오류 원문은 보이지 않는다.
+    까닭을 안 적은 옛 회차의 한도는 Claude, 코드 오류·재시작은 "못 만들었어요"."""
+    fail = (run.stats or {}).get("fail") or ({"agent": "claude", "why": "limit"} if run.error_kind == "limit" else {})
+    name = {**AGENTS, "claude": "Claude"}.get(fail.get("agent"))
+    return (FAIL_WORDS.get(fail.get("why"), "").format(name) if name else "") + "못 만들었어요"
+
+
 def _notice(s, cfg: dict, last: NewsRun | None, latest: NewsRun | None, now: datetime) -> str | None:
     """실패 안내 줄: 마지막으로 끝난 회차가 실패했을 때만."""
     if last is None or last.status != "failed" or (latest is not None and last.slot_at < latest.slot_at):
         return None
-    why = "Claude 한도로 " if last.error_kind == "limit" else ""
     # 더 늦은 회차가 도는 중이면 다시 만들지 않는다(마지막 회차만 다시 만든다)
     again = retry_at(last_run(s), now.replace(tzinfo=UTC), cfg)
     tail = f"{limit_resets_at(last).astimezone(KST):%H:%M}쯤 다시 만들어요" if again else "지난 회차를 보여 드려요"
-    return f"{slot_label(last.slot_at)} 회차를 {why}못 만들었어요 · {tail}"
+    return f"{slot_label(last.slot_at)} 회차를 {fail_text(last)} · {tail}"
 
 
 def build_feed(db, user_id: int, cfg: dict, run_id: int | None = None, perspective: str | None = None, pages: int = 1,
@@ -269,7 +281,7 @@ def recent_runs(db, user_id: int, limit: int = 10) -> list[dict]:
     with db.open() as s:
         runs = list(s.scalars(select(NewsRun).where(NewsRun.status != "running").order_by(NewsRun.slot_at.desc()).limit(limit)))
         counts = _kind_counts(s, user_id, [r.id for r in runs])
-    return [{"id": r.id, "slot_at": r.slot_at, "status": r.status, "limit": r.error_kind == "limit", "found": found_issues(r),
+    return [{"id": r.id, "slot_at": r.slot_at, "status": r.status, "failed": fail_text(r) if r.status != "ok" else None, "found": found_issues(r),
              **{k: v.total() for k, v in counts[r.id].items()}} for r in runs]
 
 
@@ -371,7 +383,8 @@ def one_article(db, *, article_id: int | None = None, issue_id: int | None = Non
 
 
 def run_summaries(db, limit: int = 3) -> list[dict]:
-    """브리핑 노바(구성 상의) 맥락: 끝난 회차 최근 순 — 시각·결과·오류·관점별 개수(받은 기사·탈락 기사·찾은 새 이슈·통과·남김·실림·실린 새 소식)·출처 실패."""
+    """브리핑 노바(구성 상의) 맥락: 끝난 회차 최근 순 — 시각·결과·오류·관점별 개수(받은 기사·탈락 기사·찾은 새 이슈·통과·남김·실림·실린 새 소식)·출처 실패·
+    단계마다 쓴 AI(에이전트·모델·노력, 안 적은 옛 회차는 None)와 OpenRouter 요금."""
     with db.open() as s:
         runs = list(s.scalars(select(NewsRun).where(NewsRun.status != "running").order_by(NewsRun.slot_at.desc()).limit(limit)))
         counts = _kind_counts(s, None, [r.id for r in runs])
@@ -382,6 +395,7 @@ def run_summaries(db, limit: int = 3) -> list[dict]:
         out.append({
             "slot": r.slot_at.replace(tzinfo=UTC).astimezone(KST).strftime("%m/%d %H:00"), "status": r.status,
             "error": r.error_kind and f"{r.error_kind}: {(r.error or '')[:200]}",
+            "ai": st.get("ai"), "ai_cost_usd": st.get("ai_cost_usd"),
             "perspectives": {p: {**{k: v for k, v in (v or {}).items() if k in (
                 "articles", "dropped_articles", "new_issues", "passed", "kept")}, "shown": shown.get(p, 0),
                 "new_shown": counts[r.id]["new"][p]}

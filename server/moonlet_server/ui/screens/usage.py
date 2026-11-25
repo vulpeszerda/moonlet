@@ -13,6 +13,7 @@ from ... import agent_updates as upd
 from ... import agent_usage as au
 from ...cc import EngineError
 from ...claude_quota import KST
+from ...news import ai_choice
 from ..compat import USAGE_RENDERER
 from ..nodes import button, call, card, column, icon_button, icon_item, navigate, open_menu, progress, reload, row, screen, sheet, text, toast
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -163,19 +164,32 @@ def _logged_in(ctx: UiContext):
     return check
 
 
+def _news_line(used: dict[str, list[str]], agent: str, named: bool = False):
+    """브리핑 기사 모음(LEADER-1101 6)이 지금 이 에이전트를 쓰면 한 줄 — 일부 단계만이면 그 단계 이름까지. named: 앞에 에이전트 이름."""
+    stages = used.get(agent)
+    if not stages:
+        return None
+    line = "브리핑 기사 모음에 쓰는 중"
+    if len(stages) < len(ai_choice.STAGES):
+        line += " · " + ", ".join(ai_choice.STAGES[s] for s in stages)
+    return text(f"{ai_choice.AGENTS[agent]} · {line}" if named else line, style="body_small", color="text_muted")
+
+
 @ui_screen(ROUTE)
 def usage(ctx: UiContext) -> dict:
     _owner_only(ctx)
     state = ctx.app.state
     data = au.read_all(state.settings, state.tf, _logged_in(ctx))
     versions, now = data["versions"], time.time()
+    used = ai_choice.in_use(ai_choice.load(ai_choice.ai_path(state.settings)))
     cards = [
-        card(text(title, style="title_medium"), *_quota_rows(ctx, key, data["quota"][key], now),
+        card(text(title, style="title_medium"), *_quota_rows(ctx, key, data["quota"][key], now), _news_line(used, key),
              *_version_rows(versions[key], False, *_pending(ctx, key)), variant="filled", spacing="md")
         for key, title in QUOTA_CARDS
     ]
     rest = card(text("한도 조회가 안 되는 에이전트", style="title_medium"),
                 *[n for key in VERSION_ONLY for n in _version_rows(versions[key], True, *_pending(ctx, key))],
+                _news_line(used, "grok", named=True), _news_line(used, "openrouter", named=True),
                 variant="filled", spacing="md")
     return screen("AI 사용량", *cards, rest, actions=_menu(ctx), bg="bg_grouped")
 

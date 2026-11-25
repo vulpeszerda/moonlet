@@ -31,6 +31,12 @@ def _no_real_cc_engine(monkeypatch, tmp_path):
     monkeypatch.setenv("MOONLET_CC_WATCH", "false")
     # 브리핑 회차 작업은 진짜 뉴스 사이트와 claude(구독)를 부른다 — 시험에서는 띄우지 않는다(test_news.py가 가짜로 시험).
     monkeypatch.setenv("MOONLET_NEWS_WATCH", "false")
+    # 기사 모음에 고르는 다른 에이전트(LEADER-1101 6)의 진짜 CLI·기록 폴더·키 파일도 쓰지 않게(test_news_ai.py가 가짜로 시험).
+    for name in ("CODEX_BIN", "KIMI_BIN", "KIMI_CONFIG", "KIMI_SESSIONS", "GROK_BIN", "GROK_SESSIONS", "OPENROUTER_KEY_FILE"):
+        monkeypatch.setenv(f"MOONLET_NEWS_{name}", str(tmp_path / "news-agents" / name.lower()))
+    monkeypatch.setenv("MOONLET_NEWS_OPENROUTER_URL", "http://127.0.0.1:9")
+    from moonlet_server.ui.screens import news_ai
+    news_ai._grok.clear()
 
 
 @pytest.fixture(autouse=True)

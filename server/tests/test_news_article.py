@@ -160,7 +160,7 @@ def test_article_translated_reader(env):
     # 읽기 화면: 주소의 서명으로 로그인 확인(웹뷰·브라우저는 앱 로그인 머리글을 못 보낸다)
     r = client.get(a["url"])
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
-    assert "Claude가 번역했어요 · 원문은 ⋮에서" in r.text and "<p>번역 문단</p>" in r.text
+    assert "AI가 번역했어요 · 원문은 ⋮에서" in r.text and "<p>번역 문단</p>" in r.text
     assert "font:16px/1.6" in r.text and "prefers-color-scheme: dark" in r.text
     assert "color-scheme:dark" in client.get(a["url"] + "&theme=dark").text
     token = a["url"].split("?t=")[1]
