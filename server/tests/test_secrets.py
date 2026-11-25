@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -64,6 +65,13 @@ def sheet_args(page, title) -> dict:
     [sheet] = [n for n in walk(page) if n.get("type") == "sheet" and n["title"] == title]
     [args] = [n["args"] for n in walk(sheet) if n.get("type") == "call" and n["name"] == "save"]
     return args
+
+
+def strings(node) -> list[str]:
+    if isinstance(node, str):
+        return [node]
+    children = node.values() if isinstance(node, dict) else node if isinstance(node, list) else []
+    return [s for v in children for s in strings(v)]
 
 
 def save(client, headers, title, **typed):
@@ -280,6 +288,18 @@ def test_mac_cli_change_shows_on_screen(client):
     assert cli("set", "FROM_MAC_TOKEN", stdin="mac-side-value-1234").returncode == 0
     body = json.dumps(screen(client, owner).json(), ensure_ascii=False)
     assert "FROM_MAC_TOKEN" in body and "••••1234" in body and "맥" in body
+
+
+@pytest.mark.parametrize("actor, who, log_who", [
+    (OWNER, "앱", "앱"), ("mac-cli", "맥", "맥(CLI)"), ("dvops:DV-559", "맥", "맥"), ("release-signing", "맥", "맥"), ("", "맥", "맥")])
+def test_who_changed_it_is_app_only_for_login_email(client, actor, who, log_who):
+    """issue #891: 맥의 운영 스크립트가 한 일이 목록 줄·수정 시트·최근 기록에서 '앱'으로 보이지 않는다."""
+    owner = login(client, OWNER)
+    store.put("SOME_TOKEN", VALUE, None, actor)
+    # 시각 뒤에 붙는 누가 글자만 모은다: 목록 줄 supporting, 시트의 '마지막 수정', 최근 기록 supporting
+    texts = [t for t in strings(screen(client, owner).json()) if re.search(r"\d\d/\d\d \d\d:\d\d · ", t)]
+    assert [t.split(" · ")[1] for t in texts if t.startswith("마지막 수정")] == [who]
+    assert sorted(t.split(" · ")[1] for t in texts if not t.startswith("마지막 수정")) == sorted([who, log_who])
 
 
 def test_server_values_warn_before_change_or_delete(client):
