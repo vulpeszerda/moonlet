@@ -128,10 +128,10 @@ def test_link_skills(tmp_path):
     import shutil
     shutil.rmtree(gone)
     assert worker.link_skills([str(a), str(b)], dest) == ["alpha"] and not (dest / "gone").is_symlink()
-    # 실제 그리핀 스킬 여덟 — griffin-tf도 들어간다(전에는 grok에서 뺐다). moonlet-notify·moonlet-screen도 Codex 세션이 같은 자리로 받는다(DV-697·LEADER-1029)
+    # 실제 그리핀 스킬 아홉 — griffin-tf도 들어간다(전에는 grok에서 뺐다). moonlet-notify·moonlet-screen도 Codex 세션이 같은 자리로 받는다(DV-697·LEADER-1029)
     real = tmp_path / "real"
     assert worker.link_skills(worker.plugin_dirs(tmp_path / "worker"), real) == [
-        "griffin-tf", "moonlet-files", "moonlet-notify", "moonlet-rename", "moonlet-schedule", "moonlet-screen", "moonlet-sessions",
+        "griffin-tf", "moonlet-files", "moonlet-image", "moonlet-notify", "moonlet-rename", "moonlet-schedule", "moonlet-screen", "moonlet-sessions",
         "moonlet-spawn"]
 
 
