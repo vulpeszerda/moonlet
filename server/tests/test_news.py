@@ -334,7 +334,7 @@ def test_limit_failure_keeps_last_snapshot_and_retries(db):
         kept = s.scalar(select(NewsArticle).where(NewsArticle.url == "https://yna.test/4"))
         assert kept is not None and kept.scored_at is None  # 받은 기사는 남고 다음 회차가 다시 본다
     feed = build_feed(db, uid, cfg)
-    assert feed["notice"] == "11:00 회차를 못 만들었어요" and feed["run"]["label"] == "07:00 기준" and feed["items"]
+    assert feed["notice"] == "11:00 회차를 Claude 한도로 못 만들었어요 · 지난 회차를 보여 드려요" and feed["run"]["label"] == "07:00 기준" and feed["items"]
     # 다음 회차: 같은 피드(ETag면 304)여도 남은 기사를 다시 묶는다
     nxt = later + timedelta(hours=4)
     ai = FakeAI()
@@ -491,48 +491,160 @@ def test_feed_per_person(db):
     assert titles[0] == "카드 금리 인상 결정" and feed["run"]["new"] == 3
     first = feed["items"][0]
     assert first["url"] == "https://yna.test/1" and first["image"] == "https://img.example/a.jpg" and first["outlets"] == 3
-    # 새 기사(이 회차 new)는 읽어도 접지 않고 맨 위 그대로(LEADER-1033, UX-298)
+    # 읽은 카드는 제자리(LEADER-1101)
     mark_read(db, uid, first["issue_id"])
     feed = build_feed(db, uid, cfg)
-    assert feed["items"][0]["issue_id"] == first["issue_id"] and not feed["seen"]
-    # 새 진전이면 '업데이트'로 다시
+    assert feed["items"][0]["issue_id"] == first["issue_id"] and feed["items"][0]["read"] and not feed["items"][1]["read"]
+    # 새 진전이면 '업데이트'로 맨 위 묶음에 — 옛 자리에서는 빠진다(같은 소식은 한 번만)
     later = T0 + timedelta(hours=4)
     pages = site(extra_yna=[("금리 진전 추가", "https://yna.test/3", "진전")])
-    Pipeline(db, cfg, FakeFetcher(pages), FakeAI(), now=later).run(later + timedelta(minutes=10))
+    run2 = Pipeline(db, cfg, FakeFetcher(pages), FakeAI(), now=later).run(later + timedelta(minutes=10))
     feed = build_feed(db, uid, cfg)
-    again = next(c for c in feed["items"] if c["issue_id"] == first["issue_id"])
-    assert again["updated"] is True and again["state"] == "update" and not feed["seen"]
-    # 감쇠: 진전 없는 이슈는 한 회차 지나 ×0.85
+    ids = [c["issue_id"] for c in feed["items"]]
+    assert len(ids) == len(set(ids)) == 3
+    again = feed["items"][0]
+    assert again["issue_id"] == first["issue_id"] and again["updated"] and not again["read"] and again["state"] == "update"
+    assert again["run_id"] == run2.id and (feed["run"]["new"], feed["run"]["update"]) == (0, 1)
+    # 진전 없는 이슈는 처음 실린 회차 묶음에, 그 회차 점수 그대로(회차 감쇠 없음)
     semi = next(c for c in feed["items"] if c["title"] == "카드 반도체 수출 늘어")
     with db.open() as s:
-        base = s.scalar(select(NewsRunItem.score).where(NewsRunItem.issue_id == semi["issue_id"]).order_by(NewsRunItem.id.desc()))
-    assert semi["score"] == pytest.approx(base * 0.85, abs=0.01)
-    # 새 기사가 아닌(지난 회차에서 이어 온 same) 소식은 읽으면 '이미 본 소식'으로
-    assert semi["state"] == "same"
-    mark_read(db, uid, semi["issue_id"])
-    feed = build_feed(db, uid, cfg)
-    assert semi["issue_id"] not in [c["issue_id"] for c in feed["items"]]
-    assert [c["issue_id"] for c in feed["seen"]] == [semi["issue_id"]]
+        base = s.scalar(select(NewsRunItem.score).where(NewsRunItem.issue_id == semi["issue_id"], NewsRunItem.run_id == semi["run_id"]))
+    assert semi["state"] == "new" and semi["run_id"] != run2.id and semi["score"] == pytest.approx(base, abs=0.01)
+    assert feed["groups"][semi["run_id"]]["new"] == 3  # 그 회차에 처음 실린 수(업데이트로 올라간 것도 센다)
+    # 지난 회차를 고르면 그 회차까지만 보고 정한다
+    old = build_feed(db, uid, cfg, semi["run_id"])
+    assert [c["issue_id"] for c in old["items"]][0] == first["issue_id"] and {c["state"] for c in old["items"]} == {"new"}
     # 관심 없음은 빠지고, 관점 가중치는 곱한다
     set_hidden(db, uid, semi["issue_id"], True)
     with db.open() as s:
         s.add(NewsUserPrefs(user_id=uid, weights={"ai": 0.5}))
         s.commit()
     feed = build_feed(db, uid, cfg)
-    assert semi["issue_id"] not in [c["issue_id"] for c in feed["items"] + feed["seen"]]
-    claude =next(c for c in feed["items"] if c["perspective"] == "ai")
+    assert semi["issue_id"] not in [c["issue_id"] for c in feed["items"]] and feed["groups"][semi["run_id"]]["new"] == 2
+    claude = next(c for c in feed["items"] if c["perspective"] == "ai")
     with db.open() as s:
-        base = s.scalar(select(NewsRunItem.score).where(NewsRunItem.issue_id == claude["issue_id"]).order_by(NewsRunItem.id.desc()))
-    assert claude["score"] == pytest.approx(base * 0.85 * 0.5, abs=0.01)
+        base = s.scalar(select(NewsRunItem.score).where(NewsRunItem.issue_id == claude["issue_id"], NewsRunItem.run_id == claude["run_id"]))
+    assert claude["score"] == pytest.approx(base * 0.5, abs=0.01)
     # 관점 기본 가중치(구성 perspectives.ai.weight — 노바 구성 쓰기, ③ PR-6)도 곱한다: 기본 × 사람별
     tuned = json.loads(json.dumps(cfg))
     tuned["perspectives"]["ai"]["weight"] = 0.8
     again = next(c for c in build_feed(db, uid, tuned)["items"] if c["issue_id"] == claude["issue_id"])
-    assert again["score"] == pytest.approx(base * 0.85 * 0.8 * 0.5, abs=0.01)
+    assert again["score"] == pytest.approx(base * 0.8 * 0.5, abs=0.01)
+
+
+def _feed_run(s, slot, items, status="ok"):
+    """성공 회차 하나: items = [(이슈 또는 None(새로 만듦), state, 점수[, 관점])]. (회차, 이슈들)"""
+    run = NewsRun(slot_at=slot, started_at=slot, status=status)
+    s.add(run)
+    s.flush()
+    out = []
+    for n, (issue, state, score, *p) in enumerate(items, 1):
+        if issue is None:
+            issue = NewsIssue(perspective=p[0] if p else "ai", anchor_title=f"{slot:%d%H}-{n}", version=1, text_version=1, first_seen_at=slot,
+                              last_progress_at=slot, last_article_at=slot)
+            s.add(issue)
+            s.flush()
+        s.add(NewsRunItem(run_id=run.id, issue_id=issue.id, rank=n, score=score, perspective=issue.perspective, state=state))
+        out.append(issue)
+    s.flush()
+    return run, out
+
+
+def test_feed_groups_and_order(db):
+    """묶음은 회차 최근 순, 맨 위는 새 소식 → 업데이트, 지난 묶음은 점수순. 옛 state(처음 실렸는데 same)도 그 회차의 새 소식이다."""
+    cfg, uid = cfg_with(SOURCES), owner_id(db)
+    with db.open() as s:
+        r1, (a, b, c) = _feed_run(s, T0, [(None, "new", 50), (None, "same", 90), (None, "update", 70)])  # 옛 기록: 처음인데 same·update
+        _feed_run(s, T0 + timedelta(hours=1), [(None, "new", 99)], status="failed")  # 실패 회차는 묶음이 아니다
+        r2, (_, _, d) = _feed_run(s, T0 + timedelta(hours=4), [(a, "update", 95), (b, "same", 90), (None, "new", 60)])
+        r3, (_, _, e, f) = _feed_run(s, T0 + timedelta(hours=8), [(a, "same", 99), (b, "update", 80), (None, "new", 40), (None, "new", 45)])
+        ids = {n: i.id for n, i in zip("abcdef", (a, b, c, d, e, f))}
+        runs = r1.id, r2.id, r3.id
+        s.commit()
+    feed = build_feed(db, uid, cfg)
+    got = [(c["issue_id"], c["run_id"], c["state"]) for c in feed["items"]]
+    assert got == [(ids["f"], runs[2], "new"), (ids["e"], runs[2], "new"), (ids["b"], runs[2], "update"),
+                   (ids["a"], runs[1], "update"), (ids["d"], runs[1], "new"), (ids["c"], runs[0], "new")]
+    assert (feed["run"]["new"], feed["run"]["update"]) == (2, 1) and not feed["more"]
+    assert {k: v["new"] for k, v in feed["groups"].items()} == {runs[2]: 2, runs[1]: 1, runs[0]: 3}
+    # 지난 회차를 고르면 그 회차까지만: a는 업데이트된 두 번째 회차, b는 처음 실린 첫 회차
+    feed = build_feed(db, uid, cfg, runs[1])
+    assert [(c["issue_id"], c["state"]) for c in feed["items"]] == [(ids["d"], "new"), (ids["a"], "update"), (ids["b"], "new"), (ids["c"], "new")]
+    # 지나침은 순서에 쓰지 않는다
+    mark_skipped(db, uid, [ids["f"]])
+    assert build_feed(db, uid, cfg)["items"][0]["issue_id"] == ids["f"]
+
+
+def test_read_follows_text_version(db):
+    """진전했지만 글이 아직 그대로(version만 오름)면 읽음 그대로, 글이 새로 쓰이면 업데이트. 옛 글을 읽은 것은 새 글의 읽음이 아니다."""
+    cfg, uid = cfg_with(SOURCES), owner_id(db)
+    with db.open() as s:
+        _, (i,) = _feed_run(s, T0, [(None, "new", 50)])
+        issue = i.id
+        s.get(NewsIssue, issue).version = 2
+        s.commit()
+    mark_read(db, uid, issue)
+    [c] = build_feed(db, uid, cfg)["items"]
+    assert c["read"] and not c["updated"] and mark_skipped(db, uid, [issue]) == 0
+    with db.open() as s:
+        s.get(NewsIssue, issue).text_version = 2
+        s.commit()
+    [c] = build_feed(db, uid, cfg)["items"]
+    assert not c["read"] and c["updated"]
+
+
+def test_feed_pages_have_no_gaps_or_repeats(db):
+    """쪽 경계: 1쪽·2쪽…은 늘 같은 순서의 앞부분이고 빠지거나 겹치는 카드가 없다. 관점을 고르면 지난 묶음까지 거른다."""
+    cfg, uid = cfg_with(SOURCES), owner_id(db)
+    with db.open() as s:
+        before = []
+        for r in range(25):
+            old = [(i, "same", 10) for i in before[:2]] + [(i, "update", 10) for i in before[2:3]]
+            _, issues = _feed_run(s, T0 + timedelta(hours=4 * r), old + [(None, "new", n, "ai" if n % 3 else "kr_econ") for n in range(7)])
+            before = issues[len(old):]
+        long_lived = NewsIssue(perspective="ai", anchor_title="오래", version=1, text_version=1, first_seen_at=T0 - timedelta(days=30),
+                               last_progress_at=T0, last_article_at=T0)  # 아주 오래전에 생겨 이제 처음 실린 이슈
+        s.add(long_lived)
+        s.flush()
+        top, _ = _feed_run(s, T0 + timedelta(hours=100), [(long_lived, "same", 5)])
+        s.commit()
+        total, first = 25 * 7 + 1, long_lived.id
+    whole = [c["issue_id"] for c in build_feed(db, uid, cfg, pages=99)["items"]]
+    assert len(whole) == len(set(whole)) == total and whole[0] == first
+    for pages in range(1, 8):
+        feed = build_feed(db, uid, cfg, pages=pages)
+        assert [c["issue_id"] for c in feed["items"]] == whole[:pages * 30] and feed["more"] is (pages * 30 < total)
+    econ = build_feed(db, uid, cfg, perspective="kr_econ", pages=99)["items"]
+    assert len(econ) == 25 * 3 and [c["issue_id"] for c in econ] == [
+        c["issue_id"] for c in build_feed(db, uid, cfg, pages=99)["items"] if c["perspective"] == "kr_econ"]
+    assert build_feed(db, uid, cfg, perspective="android")["items"] == []
+    # 딱 30장이면 더 없다
+    with db.open() as s:
+        s.query(NewsRunItem).delete()
+        s.query(NewsRun).delete()
+        _feed_run(s, T0, [(None, "new", n) for n in range(30)])
+        s.commit()
+    feed = build_feed(db, uid, cfg)
+    assert len(feed["items"]) == 30 and not feed["more"]
+
+
+def test_notice_says_when_it_will_be_made(db):
+    cfg, uid = cfg_with(SOURCES), owner_id(db)
+    with db.open() as s:
+        _feed_run(s, utc(kst(7)), [(None, "new", 50)])
+        s.commit()
+    rid = _limited(db, kst(11), kst(13, 30))
+    note = lambda h, m: build_feed(db, uid, cfg, now=utc(kst(h, m)))["notice"]  # noqa: E731
+    assert note(11, 5) == "11:00 회차를 Claude 한도로 못 만들었어요 · 13:30쯤 다시 만들어요"
+    assert note(14, 40) == "11:00 회차를 Claude 한도로 못 만들었어요 · 지난 회차를 보여 드려요"  # 이제 다음 회차에 맡긴다
+    with db.open() as s:
+        s.get(NewsRun, rid).error_kind = "bug"
+        s.commit()
+    assert note(11, 5) == "11:00 회차를 못 만들었어요 · 지난 회차를 보여 드려요"
 
 
 def test_feedback_reorders_feed(db):
-    """④ PR-7: ♡·관심 없음·출처 덜 보기·지나침이 이 사람 피드 순서를 바꾼다. 다른 사람 피드는 그대로."""
+    """④ PR-7: ♡·관심 없음·출처 덜 보기가 이 사람 피드 순서를 바꾼다(지나침은 아님, LEADER-1101). 다른 사람 피드는 그대로."""
     cfg = cfg_with(SOURCES)
     uid = owner_id(db)
     Pipeline(db, cfg, FakeFetcher(site()), FakeAI(), now=T0).run(T0 + timedelta(minutes=10))
@@ -567,7 +679,7 @@ def test_feedback_reorders_feed(db):
     with db.open() as s:
         s.get(NewsUserPrefs, uid).weights = {}
         s.commit()
-    # 지나침 ×0.4 · 출처 덜 보기 ×0.5(그 출처만 다룬 이슈) · 관심 없음 제외
+    # 출처 덜 보기 ×0.5(그 출처만 다룬 이슈) · 관심 없음 제외. 지나침은 점수를 바꾸지 않는다
     top = before[0]
     mark_skipped(db, uid, [top["issue_id"]])
     set_muted(db, uid, "hn", True)
@@ -576,15 +688,15 @@ def test_feedback_reorders_feed(db):
     after = build_feed(db, uid, cfg)["items"]
     got = {c["issue_id"]: c["score"] for c in after}
     assert kr[-1]["issue_id"] not in got
-    assert got[top["issue_id"]] == pytest.approx(score[top["issue_id"]] * 0.4, abs=0.01)
+    assert got[top["issue_id"]] == pytest.approx(score[top["issue_id"]], abs=0.01)
     assert got[ai["issue_id"]] == pytest.approx(score[ai["issue_id"]] * 0.5 * 1.05, abs=0.01)
-    assert [c["title"] for c in after] != order and after[0]["issue_id"] != top["issue_id"]
+    assert [c["title"] for c in after] != order and after[0]["issue_id"] == top["issue_id"]
     # 다른 사람 피드는 그대로
     assert [c["title"] for c in build_feed(db, uid + 1, cfg)["items"]] == order
 
 
 def test_feed_empty_before_first_round(db):
-    assert build_feed(db, owner_id(db), cfg_with(SOURCES)) == {"run": None, "notice": None, "items": [], "seen": []}
+    assert build_feed(db, owner_id(db), cfg_with(SOURCES)) == {"run": None, "notice": None, "items": [], "groups": {}, "more": False, "fresh": {}}
 
 
 # ---- 주기 작업 ----
