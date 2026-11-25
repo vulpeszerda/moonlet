@@ -93,12 +93,12 @@ def _open_edit(ctx: UiContext, entry: dict | None) -> dict | list:
 
 
 def _row(ctx: UiContext, e: dict) -> dict:
-    sup = [e["description"], f"{_kst(e['updated_at'])} · {_who(e['updated_by'])}", e["server"] and "서버가 씀"]
+    # 보조 글은 두 줄까지라 잘려도 되는 것(날짜·주체)을 뒤에 둔다. 오른쪽 글(trailing)은 이름 폭을 줄여 두지 않는다(issue #892).
+    sup = [e["server"] and "서버가 씀", e["mask"], e["description"], f"{_kst(e['updated_at'])} · {_who(e['updated_by'])}"]
     return list_item(
         e["name"],
         supporting=" · ".join(s for s in sup if s),
         leading=icon_badge("key"),
-        trailing=text(e["mask"], style="label_medium", color="text_muted", font="mono"),
         action=_open_edit(ctx, e),
         swipe=swipe_action("지우기", "delete", _delete_call(e)),
     )

@@ -313,10 +313,31 @@ def test_who_changed_it_is_app_only_for_login_email(client, actor, who, log_who)
     """issue #891: 맥의 운영 스크립트가 한 일이 목록 줄·수정 시트·최근 기록에서 '앱'으로 보이지 않는다."""
     owner = login(client, OWNER)
     store.put("SOME_TOKEN", VALUE, None, actor)
-    # 시각 뒤에 붙는 누가 글자만 모은다: 목록 줄 supporting, 시트의 '마지막 수정', 최근 기록 supporting
+    # 시각 뒤(글의 끝)에 붙는 누가 글자만 모은다: 목록 줄 supporting, 시트의 '마지막 수정', 최근 기록 supporting
     texts = [t for t in strings(screen(client, owner).json()) if re.search(r"\d\d/\d\d \d\d:\d\d · ", t)]
-    assert [t.split(" · ")[1] for t in texts if t.startswith("마지막 수정")] == [who]
-    assert sorted(t.split(" · ")[1] for t in texts if not t.startswith("마지막 수정")) == sorted([who, log_who])
+    assert [t.split(" · ")[-1] for t in texts if t.startswith("마지막 수정")] == [who]
+    assert sorted(t.split(" · ")[-1] for t in texts if not t.startswith("마지막 수정")) == sorted([who, log_who])
+
+
+def test_row_puts_server_mark_and_mask_first_without_trailing(client):
+    """issue #892: 오른쪽 글이 이름 폭을 줄이지 않고, 보조 글이 두 줄에서 잘려도 '서버가 씀'·끝 4자가 남는다."""
+    owner = login(client, OWNER)
+    store.put("MOONLET_UPDATE_SIGNING_KEY", "fake-update-sign-0000000000a7b8", "긴 설명 " * 30, "mac-cli")
+    store.put("GITHUB_TOKEN", "fake-github-000000c3d4", "issue 감시", "mac-cli")
+    store.put("NO_DESCRIPTION", "short", None, "mac-cli")
+    rows = {n["headline"]: n for n in _nodes(screen(client, owner).json(), "list_item") if n.get("leading")}
+    assert not any(n.get("trailing") for n in rows.values())
+    assert rows["MOONLET_UPDATE_SIGNING_KEY"]["supporting"].startswith("서버가 씀 · ••••a7b8 · 긴 설명")
+    assert re.fullmatch(r"••••c3d4 · issue 감시 · \d\d/\d\d \d\d:\d\d · 맥", rows["GITHUB_TOKEN"]["supporting"])
+    assert re.fullmatch(r"•••• · \d\d/\d\d \d\d:\d\d · 맥", rows["NO_DESCRIPTION"]["supporting"])
+
+
+def _nodes(node, kind) -> list[dict]:
+    if isinstance(node, list):
+        return [n for v in node for n in _nodes(v, kind)]
+    if not isinstance(node, dict):
+        return []
+    return ([node] if node.get("type") == kind else []) + [n for v in node.values() for n in _nodes(v, kind)]
 
 
 def test_server_values_warn_before_change_or_delete(client):

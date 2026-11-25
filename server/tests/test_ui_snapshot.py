@@ -706,11 +706,16 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
          "merged_at": 100.0}])
     # 배포 상태(LEADER-551): Android는 다 나갔고, Mac은 대기, Windows는 마지막 배포가 실패
     store.set_status("windows", "failed", "1.0.38", "Windows 빌드 실패: https://github.com/vulpeszerda/moonlet/actions/runs/42230183841")
-    # 비밀 토큰 저장소(임시 폴더, conftest): 앱에서 넣은 것 · 맥에서 넣은 것 · 짧은 값 · 운영 스크립트가 넣은 서버 값. 값은 모두 가짜
+    # 비밀 토큰 저장소(임시 폴더, conftest): 앱에서 넣은 것 · 맥에서 넣은 것 · 짧은 값 · 운영 스크립트가 넣은 서버 값.
+    # 긴 이름과 100자 넘는 설명(서버 값)도 하나씩 — 글자를 키워도 이름과 '서버가 씀'이 보이는지 본다(issue #892). 값은 모두 가짜
     for name, value, desc, actor in (("OPENAI_API_KEY", "fake-openai-000000a1b2", "이미지 생성 도구", OWNER),
                                      ("GITHUB_TOKEN", "fake-github-000000c3d4", "issue 감시 스크립트", "mac-cli"),
                                      ("WEATHER_API_KEY", "short", "홈 날씨 카드", OWNER),
-                                     ("MOONLET_JWT_SECRET", "fake-jwt-secret-0000000000e5f6", "로그인 서명 키", "dvops:DV-559")):
+                                     ("MOONLET_JWT_SECRET", "fake-jwt-secret-0000000000e5f6", "로그인 서명 키", "dvops:DV-559"),
+                                     ("MOONLET_UPDATE_SIGNING_KEY", "fake-update-sign-0000000000a7b8", "데스크톱 업데이트 서명 열쇠", "release-signing"),
+                                     ("MOONLET_REALCALC_API_KEY", "fake-realcalc-0000000000c9d0",
+                                      "부동산 계산 화면이 공공 데이터 사이트에서 아파트 실거래가를 받아 올 때 쓰는 인증 열쇠. 하루 호출 한도가 있고 2년마다 "
+                                      "사이트에서 다시 받아 여기에 넣어야 하며, 값이 틀리면 실거래가 칸만 비고 나머지 계산은 그대로 된다", "mac-cli")):
         secret_store.put(name, value, desc, actor)
     fill_calc(client, owner)
     owner_id = next(u["id"] for u in client.get("/api/admin/members", headers=owner).json() if u["email"] == OWNER)
