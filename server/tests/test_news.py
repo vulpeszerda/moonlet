@@ -891,7 +891,7 @@ def test_interrupted_round_after_restart(db, minute, again):
             assert ran is None and run.status == "failed" and run.error_kind == "restart"
     assert sched.run_due(kst(7, 0) + timedelta(minutes=minute)) is None  # 두 번 돌지 않는다
     feed = build_feed(db, owner_id(db), cfg)
-    assert feed["notice"] == (None if again else "07:00 회차를 못 만들었어요")
+    assert feed["notice"] == (None if again else "07:00 회차를 못 만들었어요 · 지난 회차를 보여 드려요")
 
 
 def test_start_closes_interrupted_round(db, monkeypatch):
