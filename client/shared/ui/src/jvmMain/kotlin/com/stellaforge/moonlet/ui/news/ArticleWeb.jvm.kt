@@ -66,6 +66,8 @@ object DesktopWeb {
     private fun mark(dir: File) = File(dir.parentFile, dir.name + ".clear")
 }
 
+private val MAC = System.getProperty("os.name").orEmpty().startsWith("Mac")
+
 private object JvmArticleWeb : ArticleWeb {
     override val injects = true
     override val onTop = true
@@ -87,9 +89,10 @@ private object JvmArticleWeb : ArticleWeb {
                 page.detach(web)
             }
         }
-        // macOS는 웹뷰에 초점이 있어도 키를 앱 화면에도 넘긴다 — 페이지에 붙여 넣은 것이 노바 입력창에도 들어가지 않게 앱 쪽 초점을 놓는다
+        // macOS는 웹뷰에 초점이 있어도 키를 앱 화면에도 넘긴다 — 페이지에 붙여 넣은 것이 노바 입력창에도 들어가지 않게 앱 쪽 초점을 놓는다.
+        // Windows에서 놓으면 웹뷰가 막 받은 초점까지 앱으로 되가져와 페이지에 글자를 칠 수 없다(DV-2006)
         val focus = LocalFocusManager.current
-        LaunchedEffect(web) { web.watch({ scrolled(it) }, { focus.clearFocus(force = true) }) }
+        LaunchedEffect(web) { web.watch({ scrolled(it) }, { if (MAC) focus.clearFocus(force = true) }) }
         SwingPanel(background = MoonletTheme.colors.bg, factory = { web.panel }, modifier = modifier)
     }
 }
