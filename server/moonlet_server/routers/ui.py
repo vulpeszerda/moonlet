@@ -21,7 +21,7 @@ from ..deps import CurrentUser, SessionDep
 from ..releases import PLATFORMS
 from ..usage import parse_client_header
 from ..ui import screens  # noqa: F401  (화면·액션 등록)
-from ..ui import audience, delta, links
+from ..ui import audience, delta, figure, links
 from ..ui.compat import DELTA_RENDERER, downgrade, downgrade_effects
 from ..ui.nodes import render, screen, text
 from ..ui.registry import ACTIONS, SCREENS, UiContext, UiError
@@ -114,7 +114,7 @@ def _placeholder(ctx: UiContext) -> dict:
 
 def _finish(ctx: UiContext, out: dict[str, Any]) -> dict[str, Any]:
     return delta.dedupe({
-        **out,
+        **figure.place_screen(out),  # 차트·그림의 바탕 규칙(UX-317)
         "route": ctx.route,
         "params": ctx.params,
         "actions": out.get("actions") or [],
@@ -226,7 +226,7 @@ async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep
     elif isinstance(result, dict):
         effects = [render(_finish(ctx, result))]
     else:
-        effects = result
+        effects = figure.place(result)  # 시트·render 안 차트·그림
 
     # 액션은 스레드에서 돌아 웹소켓으로 바로 못 보낸다. 미뤄 둔 일(ctx.after)을 여기서 한다.
     for job in ctx.after:

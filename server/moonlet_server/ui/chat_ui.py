@@ -6,6 +6,8 @@
     {"template": "<card|stats|steps|actions|gallery>", "data": {…}}   템플릿 — 기존 노드·토큰으로만 펼친다(새 앱 컴포넌트 없음)
     {"tree": <노드>}                                                  자유형 — 안에 {"type":"template","template","data"}를 섞을 수 있다
 
+템플릿·노드 chart·canvas(렌더러 39)는 ui/figure.py가 검사한다.
+
 실패 처리: JSON이 깨졌거나 맨 위 꼴이 틀림 → node None(원래 코드 블록으로) · 노드 하나가 틀림(모르는 타입·막힌 명령) → 그 가지만 원문 글 ·
 속성 하나가 틀림 → 그 속성만 뺀다. 오류는 `경로: 무엇이 틀림 — 고칠 값` 꼴.
 대체 글(alt, 글 조각 runs): 옛 앱·찾기·복사가 쓰는 글 — 펼친 노드의 글을 이은 것.
@@ -13,14 +15,18 @@
 
 import hashlib
 import json
+import logging
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import figure
 from .compat import COLORS_V2
 from .icons import ICON_PATHS
 from .nodes import ICON_SIZE, RADIUS, SPACE, TONES, Node, box, button, card, column, icon, image, open_url, row, spacer, status, text
+
+log = logging.getLogger(__name__)
 
 FENCE = "moonlet-ui"
 MAX_BYTES = 16 * 1024
@@ -69,7 +75,11 @@ PROPS: dict[str, frozenset[str]] = {k: frozenset(v) for k, v in {
     "count": {"value", "tone"},
     "section": {"title"},
     "disclosure": {"title", "children", "head"},
+    "chart": figure.CHART_PROPS,
+    "canvas": figure.CANVAS_PROPS,
 }.items()}
+FIGURES = ("chart", "canvas")
+FIGURE_COMMON = ("weight", "width")  # 차트·그림이 받는 공통 속성 — 면(bg 등)은 바탕 규칙이, 높이는 앱이 정한다
 BLOCKED = frozenset({"text_field", "switch", "checkbox", "chips", "image_picker", "video", "load_more"})
 REQUIRED = {"image": ("url",), "button": ("label", "action"), "icon": ("name",), "icon_button": ("name", "action"),
             "list_item": ("headline",), "status": ("tone",), "count": ("value",), "section": ("title",), "disclosure": ("title",)}
@@ -94,7 +104,7 @@ ENUMS: dict[tuple[str, str], tuple[str, ...]] = {
 }
 # 이미지 주소: https와 Moonlet 파일 주소(서버가 내주는 상대 주소)만
 FILE_PREFIXES = ("/api/cc/file?", "/api/files/", "/api/tf/attachment?", "/api/studio/file?")
-TEMPLATES = ("card", "stats", "steps", "actions", "gallery")
+TEMPLATES = ("card", "stats", "steps", "actions", "gallery", *FIGURES)
 # 대화 안 navigate가 열 수 있는 화면. 부동산 계산기 결과·계산 화면(노바 계산 답의 버튼, UX-302)은 집주인만 열리는 화면이라
 # 어느 대화에서 열어도 권한 경계는 화면이 지킨다
 NAVIGATE_ROUTES = ("admin.cc/session", "tf/ticket", "calc/result", "calc/form")
@@ -152,6 +162,7 @@ class _Checker:
         self.images = 0
         self.buttons = 0
         self.full = False
+        self.depth = 1  # 지금 템플릿의 깊이(actions가 여는 시트 안 노드가 이어 센다)
 
     def err(self, path: str, what: str, fix: str = "") -> None:
         self.errors.append(f"{path}: {what}" + (f" — {fix}" if fix else ""))
@@ -197,8 +208,12 @@ class _Checker:
         if not isinstance(value, dict):
             raise _Bad(f"{path}: 노드가 아님 — {{\"type\": …}} 꼴로")
         kind = value.get("type")
+        if not isinstance(kind, str):
+            raise _Bad(f"{path}.type: {_short(kind)}는 모르는 노드 — {'·'.join(PROPS)} 또는 template")
         if kind == "template":
-            return self.template(value.get("template"), value.get("data"), path)
+            return self.template(value.get("template"), value.get("data"), path, depth)
+        if kind in FIGURES:
+            return self.figure_node(kind, value, path, depth)
         if kind in BLOCKED:
             raise _Bad(f"{path}.type: \"{kind}\"는 대화 안에서 못 씀 — 읽기용 노드만(입력·영상·이어 받기 노드는 막힘)")
         if kind not in PROPS:
@@ -241,6 +256,24 @@ class _Checker:
             out.setdefault("children", [])
             out["fallback"] = column(*out["children"], spacing="none")  # 모르는 앱은 펼친 내용(nodes.disclosure와 같게)
         return out
+
+    # ── 차트·그림(figure.py) ──
+
+    def figure_node(self, kind: str, value: dict, path: str, depth: int) -> Node:
+        out = self.figure(kind, {k: v for k, v in value.items() if k != "type" and k not in FIGURE_COMMON}, path, depth)
+        for key in FIGURE_COMMON:
+            if key in value and (got := self.prop(kind, key, value[key], f"{path}.{key}", depth)) is not None:
+                out[key] = got
+        return out
+
+    def figure(self, kind: str, data: dict, path: str, depth: int) -> Node:
+        self.nodes += 1  # 노드 하나로 센다(누르기 시트 안 노드는 command가 센다)
+        try:
+            if kind == "chart":
+                return figure.check_chart(data, path, self.err)
+            return figure.check_canvas(data, path, self.err, lambda v, p: self.command(v, p, depth))
+        except figure.Bad as e:
+            raise _Bad(str(e)) from None
 
     def prop(self, kind: str, key: str, v: Any, p: str, depth: int) -> Any:
         if key == "children":
@@ -406,11 +439,14 @@ class _Checker:
 
     # ── 템플릿 ──
 
-    def template(self, name: Any, data: Any, path: str) -> Node:
+    def template(self, name: Any, data: Any, path: str, depth: int = 1) -> Node:
         if name not in TEMPLATES:
             raise _Bad(f"{path}.template: {_short(name)}는 모르는 템플릿 — {'·'.join(TEMPLATES)}")
         if not isinstance(data, dict):
             raise _Bad(f"{path}.data: 템플릿 값이 없음 — {{…}} 꼴로")
+        if name in FIGURES:
+            return self.figure(name, data, f"{path}.data", depth)
+        self.depth = depth
         node = getattr(self, f"t_{name}")(data, f"{path}.data")
         n, imgs, btns = _tally(node)
         self.nodes += n
@@ -536,13 +572,13 @@ class _Checker:
         return column(self.title(data, path), *rows, spacing="none", width="fill")
 
     def t_actions(self, data: dict, path: str) -> Node:
-        buttons = []
+        buttons, depth = [], self.depth
         for i, x in enumerate(self.items(data, "items", path, 1, 4)):
             p = f"{path}.items[{i}]"
             label = self.need(x, "label", p, 20)
             if "do" not in x:
                 raise _Bad(f"{p}.do: 누르면 할 명령이 없음 — open_url·copy·navigate·sheet 하나")
-            do = self.command(x["do"], f"{p}.do", 1)
+            do = self.command(x["do"], f"{p}.do", depth)
             ic = x.get("icon")
             if ic is not None and ic not in ICON_PATHS:
                 self.err(f"{p}.icon", f"{_short(ic)}는 모르는 아이콘", f"{'·'.join(list(ICON_PATHS)[:12])} 등")
@@ -633,6 +669,8 @@ def _alt(node: Any) -> list[list[dict]]:
     if kind == "image":
         url = node.get("url", "")
         return [[{"text": node.get("description") or "사진", **({"url": url} if url.startswith("https://") else {})}]]
+    if kind in FIGURES:
+        return figure.alt_lines(node)
     kids = [_alt(c) for c in node.get("children") or []]
     lines = [ln for k in kids for ln in k]
     if kind == "disclosure" and node.get("title"):
@@ -664,14 +702,31 @@ def alt_runs(node: Node) -> list[dict]:
 
 
 def check(source: str) -> Result:
-    """블록 원문(JSON 글) → Result. node가 None이면 블록 전체를 원래 코드 블록으로 보인다."""
-    size = len(source.encode())
+    """블록 원문(JSON 글) → Result. node가 None이면 블록 전체를 원래 코드 블록으로 보인다.
+    무엇이 와도 예외를 내지 않는다 — 모델이 쓴 블록 하나 때문에 대화 화면이 안 열리면 안 된다."""
+    try:
+        return _check(source)
+    except RecursionError:
+        return Result(None, errors=["블록: 묶음이 너무 깊음 — 겹친 괄호를 줄이세요"])
+    except Exception:  # 원문은 로그에 남기지 않는다
+        log.exception("chat_ui 검사 실패")
+        return Result(None, errors=["블록: 읽을 수 없는 값이 있음 — 값의 꼴을 보세요"])
+
+
+def _check(source: str) -> Result:
+    size = len(source.encode(errors="replace"))
     if size > MAX_BYTES:
         return Result(None, errors=[f"블록: {size}바이트는 너무 큼 — {MAX_BYTES // 1024}KB까지"])
     try:
         value = json.loads(source)
-    except ValueError as e:
+    except json.JSONDecodeError as e:
         return Result(None, errors=[f"블록: JSON이 깨짐({e.msg}, {e.lineno}줄 {e.colno}칸) — 따옴표·쉼표·괄호를 보세요"])
+    except ValueError:  # 자릿수가 너무 많은 정수
+        return Result(None, errors=["블록: 숫자가 너무 김 — 1조 이하로"])
+    try:
+        json.dumps(value, ensure_ascii=False).encode()
+    except UnicodeEncodeError:  # 짝 없는 대리 글자 — 이대로 실으면 응답을 못 보낸다
+        return Result(None, errors=["블록: 깨진 글자(\\ud800 등)가 있음 — 빼세요"])
     c = _Checker()
     if isinstance(value, dict) and "tree" in value and "template" not in value:
         extra = [k for k in value if k != "tree"]
@@ -697,7 +752,7 @@ def check(source: str) -> Result:
         return Result(None, errors=["블록: 맨 위 꼴이 틀림 — {\"template\": …, \"data\": …} 또는 {\"tree\": …}"])
     c.errors = [e.lstrip(".") for e in c.errors]
     summary = ",".join(n["type"] for n in _walk(node)) if shape == "free" else ""  # 자유형 모양 요약 = 노드 타입 순서
-    return Result(node, alt_runs(node), c.errors, shape, summary[:64])
+    return Result(figure.place(node), alt_runs(node), c.errors, shape, summary[:64])
 
 
 # ── 이용 기록(설계 AR-17 표 usage_events 그대로 — name "chat_ui", target 템플릿 이름 또는 free, detail 노드 타입 순서) ──
