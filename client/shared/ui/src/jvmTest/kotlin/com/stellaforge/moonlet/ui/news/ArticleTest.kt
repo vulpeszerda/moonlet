@@ -88,12 +88,15 @@ class ArticleTest {
 
     /** 웹뷰 대신 그리는 가짜 기사 페이지(시안처럼 회색 줄) — 스크롤 알림은 시험이 직접 부른다. */
     private object FakeWeb : ArticleWeb {
-        /** 마지막으로 연 주소(⋮ 원문 보기 ↔ 번역본 보기 시험). */
+        override val injects = true
+
+        /** 마지막으로 연 주소(⋮로 모습을 바꾸는 시험). */
         var opened: String? = null
 
         @Composable
-        override fun Content(url: String, onScroll: (Float) -> Unit, modifier: Modifier) {
-            opened = url
+        override fun Content(page: ArticlePage, onScroll: (Float) -> Unit, onDownload: (String) -> Unit, modifier: Modifier) {
+            opened = page.start
+            androidx.compose.runtime.LaunchedEffect(page) { page.finished() }
             Column(modifier.background(MoonletTheme.colors.surface).padding(16.dp)) {
                 Text("Fed holds rates steady, signals two cuts in 2027", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MoonletTheme.colors.text)
                 Box(Modifier.padding(vertical = 12.dp).fillMaxWidth().height(180.dp).clip(RoundedCornerShape(4.dp)).background(MoonletTheme.colors.track))
@@ -193,9 +196,16 @@ class ArticleTest {
             "https://moonlet.example/")!!
         assertEquals("https://moonlet.example/api/news/article/5/ko?t=abc", ko.url)
         assertEquals("https://www.cnbc.com/a", ko.originalUrl)
-        assertEquals("https://www.cnbc.com/a", shownUrl(ko, showOriginal = true))
-        assertEquals(ko.url, shownUrl(ko, showOriginal = false))
-        assertEquals(kr.url, shownUrl(kr, showOriginal = true), "원문 주소가 없으면 늘 url")
+        assertEquals(listOf("https://www.cnbc.com/a", "https://www.cnbc.com/a", ko.url),
+            listOf(ArticleLook.Inject, ArticleLook.Original, ArticleLook.Reader).map { lookUrl(ko, it) })
+        assertEquals(kr.url, lookUrl(kr, ArticleLook.Original), "원문 주소가 없으면 늘 url")
+        assertTrue(ko.pairs.isEmpty(), "짝이 없는 옛 번역")
+        // 노바 대화 속 링크(u): id가 없다 · 짝은 글이 빈 것·꼴이 틀린 것을 버린다
+        val link = parseArticle(listOf(Json.parseToJsonElement(
+            """{"type":"article","domain":"e.org","title":"e.org","url":"https://e.org/x","nova":false,"target":null,
+               "segments":[{"h":"1a","ko":"가"},{"h":"2b","ko":"나","head":true},{"h":"","ko":"다"},{"h":"3c"},"x"]}""").jsonObject))!!
+        assertNull(link.id)
+        assertEquals(listOf("1a" to false, "2b" to true), link.pairs.map { it.h to it.head })
         assertEquals("https://moonlet.example/api/news/article/5/ko?t=abc&theme=dark", withTheme(ko.url, dark = true))
         assertEquals("https://x.test/ko?theme=light", withTheme("https://x.test/ko", dark = false))
     }
@@ -217,10 +227,10 @@ class ArticleTest {
             s.frames(30)
             s.save("news-article-menu")
             state.menuOpen = false
-            state.showOriginal = true  // 시트 "원문 보기 (영어)"가 하는 일
+            state.choose(ArticleLook.Original)  // 시트 "원문 보기 (영어)"가 하는 일
             s.frames(10)
             assertEquals(info.url, FakeWeb.opened, "원문으로 바뀐다")
-            state.showOriginal = false
+            state.choose(ArticleLook.Reader)
             s.frames(10)
             assertEquals("${translated.url}&theme=light", FakeWeb.opened)
         }

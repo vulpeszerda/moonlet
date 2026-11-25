@@ -32,7 +32,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -87,6 +89,7 @@ import com.stellaforge.moonlet.ui.common.safeBottom
 import com.stellaforge.moonlet.ui.components.BottomFade
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.CardVariant
+import com.stellaforge.moonlet.ui.components.EmptyState
 import com.stellaforge.moonlet.ui.components.FloatingHeight
 import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.MoonletButton
@@ -126,7 +129,10 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /*
  * 브리핑 기사 상세(집주인 지시 LEADER-987 ②, 설계 AR-52 5절, 화면 UX-273 안 A — UP-287).
- * 폰: 앱 바(← 도메인 · ↗ 브라우저 · 공유) + 앱 바 아래 전부 웹뷰 + 바닥에 뜬 알약 "✦ 노바와 이 기사 이야기하기"와 그 위 추천 질문 칩.
+ * 해외 기사(번역 있음)는 원문 페이지를 열어 글 자리에 저장된 Claude 번역을 끼운다(LEADER-1101, UX-321 — ArticleInject.kt). 덜 들어가거나 동의 창이
+ * 덮으면 읽기 화면(서버가 다시 만든 번역본)으로 바꾼다. 앱 바 둘째 줄이 지금 모습을, ⋮이 다른 모습을 보인다([ArticleLook]).
+ * ←(뒤로 가기)는 페이지 안 링크·노바 링크로 옮겨 갔으면 이전 페이지로, 그다음이 화면 닫기다. 폰에서 시트가 열려 있으면 시트부터 접는다(UX-273).
+ * 폰: 앱 바(← 도메인 · 공유 · ⋮) + 앱 바 아래 전부 웹뷰 + 바닥에 뜬 알약 "✦ 노바와 이 기사 이야기하기"와 그 위 추천 질문 칩.
  *     알약·칩을 누르면 노바 바텀시트가 반 높이로, 끌면 앱 바 바로 아래까지, 아래로 끌거나 [⌄]·뒤로 가기로 접는다. 접어도 대화는 남는다.
  * 넓은 화면(840dp 이상): 왼쪽 웹뷰 · 오른쪽 노바 패널 360dp(접기·알약 없음, 추천 칩은 줄 바꿈).
  * 데스크톱·웹(웹뷰 없음): 원문은 브라우저로 열고 앱은 노바 패널만(머리 카드 + 추천 칩 + 대화).
@@ -135,6 +141,9 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /** 기사 상세 route(서버 ui/screens/news.py ARTICLE_ROUTE). */
 internal const val NEWS_ARTICLE_ROUTE = "news/article"
+
+/** 노바 대화 속 링크를 앱 안 기사 화면(u)으로 여나: 브리핑 메뉴 스택의 http·https 링크만(LEADER-1101, 결정 UP-339). 그리핀·tf 대화는 브라우저. */
+internal fun opensInApp(menu: String, url: String, web: Boolean): Boolean = web && menu == "news" && webHost(url) != null
 
 /**
  * 브리핑 메뉴 스택에 등록하는 앱 화면(#582). 피드·저장한 기사는 SDUI 그대로다.
@@ -149,7 +158,8 @@ private object ArticleKind : NativeKind {
 
 /** 서버가 주는 기사 상세 값(액션 article의 결과 명령 article). */
 internal class ArticleInfo(
-    val id: Int,
+    /** 이슈 번호. 노바 대화 속 링크(u)로 연 페이지는 null. */
+    val id: Int?,
     val domain: String,
     val title: String,
     /** 해외 기사의 원제. 국내 기사는 null. */
@@ -166,13 +176,18 @@ internal class ArticleInfo(
     val session: Int?,
     /** 번역본을 보일 때의 원문 주소(⋮ "원문 보기"). 국내 기사·번역본이 없는 기사·옛 서버는 null. */
     val originalUrl: String? = null,
+    /** 원문 페이지 자리에 끼울 번역 짝(렌더러 40, LEADER-1101). 짝이 생기기 전에 번역한 기사는 비어 있어 읽기 화면으로 나온다. */
+    val pairs: List<KoPair> = emptyList(),
 )
+
+/** 해외 기사의 세 모습(UX-321 3절): 원문 자리 번역 · 읽기 화면(서버가 다시 만든 번역본) · 원문. 번역이 없는 기사는 늘 [Original]. */
+internal enum class ArticleLook { Inject, Reader, Original }
 
 /** 서버가 주는 상대 주소(`/api/…` 번역 읽기 화면)는 [base](공개 서버 주소)로 푼다 — 웹뷰·브라우저가 그대로 연다. */
 internal fun parseArticle(effects: List<JsonObject>, base: String = ""): ArticleInfo? {
     val a = effects.firstOrNull { it.type == "article" } ?: return null
     return ArticleInfo(
-        id = a.int("id") ?: return null,
+        id = a.int("id"),
         domain = a.str("domain").orEmpty(),
         title = a.str("title").orEmpty(),
         originalTitle = a.str("original_title"),
@@ -184,6 +199,7 @@ internal fun parseArticle(effects: List<JsonObject>, base: String = ""): Article
         nova = a.bool("nova") == true,
         target = a.str("target"),
         session = a.int("session"),
+        pairs = parsePairs(a["segments"] as? JsonArray),
     )
 }
 
@@ -216,8 +232,53 @@ internal open class ArticleState {
     var chipsHidden by mutableStateOf(false)
     var chat by mutableStateOf<ChatSession?>(null)
     var draft by mutableStateOf<ChatNewState?>(null)
-    /** ⋮ "원문 보기"로 웹뷰를 원문으로 바꿨나(번역본이 있는 해외 기사만, LEADER-1033). */
-    var showOriginal by mutableStateOf(false)
+    /** ⋮에서 사람이 고른 모습 — 저절로 바꾸지 않는다(UX-321 3절). */
+    var chosen by mutableStateOf<ArticleLook?>(null)
+    /** 번역이 다 들어가지 않아 저절로 읽기 화면이 되었나. */
+    var fellBack by mutableStateOf(false)
+    /** 지금 웹뷰 한 장(모습·주소가 바뀌면 새로). */
+    var page by mutableStateOf<ArticlePage?>(null)
+        private set
+    private var pageKey: Any? = null
+
+    /** 지금 모습. [injects] = 이 기기가 번역을 끼울 수 있나. */
+    fun look(a: ArticleInfo, injects: Boolean): ArticleLook = when {
+        a.originalUrl == null -> ArticleLook.Original
+        chosen != null -> chosen!!
+        fellBack || !injects || a.pairs.isEmpty() -> ArticleLook.Reader
+        else -> ArticleLook.Inject
+    }
+
+    fun choose(look: ArticleLook) {
+        chosen = look
+        fellBack = false
+    }
+
+    /** [look]의 웹뷰 상태 — 모습이나 주소가 그대로면 같은 것을 준다. */
+    fun pageFor(a: ArticleInfo, look: ArticleLook, dark: Boolean): ArticlePage {
+        val url = lookUrl(a, look).let { if (look == ArticleLook.Reader) withTheme(it, dark) else it }
+        val key = look to url
+        page?.let { if (pageKey == key) return it }
+        pageKey = key
+        return ArticlePage(url, if (look == ArticleLook.Inject) a.pairs else emptyList()).also { page = it }
+    }
+
+    /** 잰 값이 실패일 때: 아직 안 읽었으면 읽기 화면으로 바꾸고 거짓, 이미 읽고 있으면 그대로 두고 참(스낵바로 알린다). */
+    fun judge(page: ArticlePage, look: ArticleLook): Boolean {
+        val r = page.report ?: return false
+        if (look != ArticleLook.Inject || chosen != null || !r.failed || page.depth > 0) return false
+        if (page.scrolled) return true
+        fellBack = true
+        return false
+    }
+
+    /** 노바 대화 속 웹 링크를 같은 웹뷰에서 연다(폰은 시트를 접고). 웹뷰가 없거나 웹 주소가 아니면 거짓(브라우저로). */
+    fun openLink(url: String): Boolean {
+        if (page?.open(url) != true) return false
+        level = SheetLevel.Folded
+        return true
+    }
+
     /** 앱 바 ⋮ 시트가 열려 있나. */
     var menuOpen by mutableStateOf(false)
 
@@ -351,7 +412,10 @@ private class ArticleScreen(private val host: NativeHost) : NativeScreen, Articl
     private fun Conversation(chat: ChatSession?, draft: ChatNewState?, header: @Composable () -> Unit) {
         val uri = LocalUriHandler.current
         val base = host.core.route.base.value
-        val browse: (String) -> Unit = { url -> uri.openBrowsable(resolveBrowserUrl(host.core.apiBaseUrl, host.core.route.current, url)) }
+        // 웹 링크는 기사 자리의 같은 웹뷰에서(UP-339), 서버 파일·메일·웹뷰가 없는 기기는 브라우저로
+        val browse: (String) -> Unit = { url ->
+            if (!openLink(url)) uri.openBrowsable(resolveBrowserUrl(host.core.apiBaseUrl, host.core.route.current, url))
+        }
         when {
             chat != null -> ChatSessionScreen(
                 session = chat, invalidations = host.core.ui.invalidations, listState = remember(chat) { androidx.compose.foundation.lazy.LazyListState() },
@@ -399,11 +463,42 @@ internal fun ArticleFrame(
             copyNotice(SHARE_COPIED)?.let { m -> scope.launch { snackbar.showSnackbar(m, withDismissAction = true) } }
         }
     }
+    val look = a?.let { state.look(it, web?.injects == true) }
+    val page = if (a != null && web != null) state.pageFor(a, look!!, MoonletTheme.colors.isDark) else null
+    val away = (page?.depth ?: 0) > 0
+    if (page != null && look != null) {
+        LaunchedEffect(page) { page.run() }
+        // 번역이 덜 들어갔거나 동의 창이 덮으면 읽기 화면으로 — 이미 읽고 있으면 바꾸지 않고 알린다(UX-321 3절 흐름 4·5)
+        var told by remember(page) { mutableStateOf(false) }
+        LaunchedEffect(page, page.report) {
+            if (state.judge(page, look) && !told) {
+                told = true
+                scope.launch {
+                    if (snackbar.showSnackbar("번역이 다 들어가지 않았어요", actionLabel = "읽기 화면", withDismissAction = true) == SnackbarResult.ActionPerformed)
+                        state.choose(ArticleLook.Reader)
+                }
+            }
+        }
+        // 페이지를 못 열면(403·인터넷 끊김) 읽기 화면이 있으면 그리로
+        LaunchedEffect(page, page.failed) {
+            if (page.failed && page.depth == 0 && a.originalUrl != null && look != ArticleLook.Reader) {
+                state.chosen = null
+                state.fellBack = true
+            }
+        }
+        // 페이지 안에서 옮겨 갔으면 뒤로 가기는 먼저 이전 페이지로
+        NavigationBackHandler(
+            state = rememberNavigationEventState(NavigationEventInfo.None),
+            isBackEnabled = away,
+            onBackCompleted = { page.back() },
+        )
+    }
     ScreenScaffold(
-        title = a?.domain.orEmpty(),
+        title = if (away && page != null) webHost(page.url) ?: a?.domain.orEmpty() else a?.domain.orEmpty(),
+        subtitle = if (a == null || away || web == null) null else lookLabel(a, look),
         loading = a == null && state.error == null,
         error = state.error,
-        onBack = onBack,
+        onBack = if (away && page != null) ({ page.back() }) else onBack,
         actions = {
             // [공유][⋮] — 브라우저로 열기·원문 보기는 ⋮ 시트로(UX-298 그림 3)
             if (a != null) {
@@ -418,10 +513,7 @@ internal fun ArticleFrame(
         },
     ) {
         if (a == null) return@ScreenScaffold
-        if (state.menuOpen) ArticleMenu(state, a, web != null, openOriginal)
-        // 웹뷰가 지금 보이는 주소: 번역본(다크면 다크 틀) 또는 ⋮로 바꾼 원문
-        val shown = shownUrl(a, state.showOriginal)
-        val webUrl = if (shown == a.url && a.originalUrl != null) withTheme(shown, MoonletTheme.colors.isDark) else shown
+        if (state.menuOpen) ArticleMenu(state, a, web, openOriginal)
         // 크기는 배치 뒤에 받아 그린다 — BoxWithConstraints처럼 재는 중에 안을 구성하면, 시트 안 대화 목록이 재는 중에 맨 아래로 붙으려다 깨진다
         val density = LocalDensity.current
         var size by remember { mutableStateOf<androidx.compose.ui.unit.DpSize?>(null) }
@@ -429,14 +521,42 @@ internal fun ArticleFrame(
             val box = size ?: return@Box
             val top = LocalTopBarInset.current()
             when {
-                web == null -> NovaPanel(state, a, Modifier.fillMaxSize().padding(top = top), head = true, openOriginal = openOriginal, conversation = conversation)
-                box.width >= TWO_PANE_MIN -> Row(Modifier.fillMaxSize().padding(top = top)) {
-                    key(webUrl) { web.Content(webUrl, state::scrolled, Modifier.weight(1f).fillMaxHeight()) }
+                web == null || page == null -> NovaPanel(state, a, Modifier.fillMaxSize().padding(top = top), head = true, openOriginal = openOriginal, conversation = conversation)
+                box.width >= TWO_PANE_MIN && a.nova -> Row(Modifier.fillMaxSize().padding(top = top)) {
+                    WebArea(state, web, page, openOriginal, Modifier.weight(1f).fillMaxHeight())
                     NovaPanel(state, a, Modifier.width(NOVA_PANEL).fillMaxHeight().border(0.5.dp, MoonletTheme.colors.line),
                         head = false, openOriginal = openOriginal, conversation = conversation)
                 }
-                else -> PhoneArticle(state, a, web, webUrl, top, box.height, conversation)
+                else -> PhoneArticle(state, a, web, page, openOriginal, top, box.height, conversation)
             }
+        }
+    }
+}
+
+/** 앱 바 둘째 줄(UX-321 3절). 번역이 없는 기사는 없다. */
+internal fun lookLabel(a: ArticleInfo, look: ArticleLook?): String? = when {
+    a.originalUrl == null -> null
+    look == ArticleLook.Inject -> "Claude 번역"
+    look == ArticleLook.Reader -> "Claude 번역 · 읽기 화면"
+    else -> "원문 (영어)"
+}
+
+/** 웹뷰 자리: 글이 준비될 때까지 로딩, 못 열면 오류 화면(UX-321 3절 흐름 1·7). */
+@Composable
+private fun WebArea(state: ArticleState, web: ArticleWeb, page: ArticlePage, openOriginal: (String) -> Unit, modifier: Modifier) {
+    val c = MoonletTheme.colors
+    Box(modifier) {
+        // 모습·주소가 바뀌면 웹뷰를 새로 연다
+        key(page) { web.Content(page, state::scrolled, openOriginal, Modifier.fillMaxSize().testTag("article-web")) }
+        if (page.failed) Box(Modifier.fillMaxSize().background(c.bg).testTag("article-failed"), contentAlignment = Alignment.Center) {
+            EmptyState("기사를 열지 못했어요", error = true) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                    MoonletButton("다시 열기", { page.reload() }, variant = ButtonVariant.TONAL)
+                    MoonletButton("브라우저로 열기", { openOriginal(page.url) }, variant = ButtonVariant.TONAL, icon = MoonletIcons.OpenInNew)
+                }
+            }
+        } else if (!page.ready) Box(Modifier.fillMaxSize().background(c.bg).testTag("article-loading"), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
         }
     }
 }
@@ -455,7 +575,8 @@ private fun PhoneArticle(
     state: ArticleState,
     a: ArticleInfo,
     web: ArticleWeb,
-    url: String,
+    page: ArticlePage,
+    openOriginal: (String) -> Unit,
     top: Dp,
     height: Dp,
     conversation: @Composable (header: @Composable () -> Unit) -> Unit,
@@ -464,8 +585,7 @@ private fun PhoneArticle(
     val density = LocalDensity.current
     val bottom = safeBottom
     Box(Modifier.fillMaxSize()) {
-        // 주소가 바뀌면(⋮ 원문 보기 ↔ 번역본 보기) 웹뷰를 새로 연다
-        key(url) { web.Content(url, state::scrolled, Modifier.fillMaxSize().padding(top = top).testTag("article-web")) }
+        WebArea(state, web, page, openOriginal, Modifier.fillMaxSize().padding(top = top))
         if (!a.nova) return@Box
         val folded = state.level == SheetLevel.Folded
         val pillBottom = Space.LG + bottom
@@ -598,34 +718,48 @@ private fun NovaPanel(
     }
 }
 
-/** 웹뷰가 보일 주소: ⋮로 원문을 골랐고 원문 주소가 있으면 원문, 아니면 [ArticleInfo.url](번역본 또는 원문). */
-internal fun shownUrl(a: ArticleInfo, showOriginal: Boolean): String = a.originalUrl?.takeIf { showOriginal } ?: a.url
+/** 그 모습이 여는 주소: 읽기 화면이면 [ArticleInfo.url](번역본), 아니면 원문(번역본이 없는 기사는 늘 url). */
+internal fun lookUrl(a: ArticleInfo, look: ArticleLook): String = if (look == ArticleLook.Reader) a.url else a.originalUrl ?: a.url
 
 /** 번역 읽기 화면은 앱 테마를 따른다(웹뷰는 기기 다크 설정을 늘 알지 못한다) — 서버가 theme=light|dark를 읽는다. */
 internal fun withTheme(url: String, dark: Boolean): String = url + (if ('?' in url) "&" else "?") + "theme=" + if (dark) "dark" else "light"
 
 /**
- * 앱 바 ⋮ 시트(UX-298 그림 3, DS 바텀시트 + 목록 줄). 폰(웹뷰): 번역본이 있는 해외 기사면 "원문 보기 (영어)" ↔ "번역본 보기"(웹뷰를 바꿈) ·
- * "브라우저로 열기"(지금 보이는 쪽). 국내 기사·번역본 없는 기사는 "브라우저로 열기"만.
- * 데스크톱·웹(웹뷰 없음): "원문 열기"(번역본이 있을 때, 브라우저로 원문) · "브라우저로 열기"(처음 연 주소).
+ * ⋮ 시트에서 고를 수 있는 모습(UX-321 3절 표, 위에서부터). 번역이 없는 기사·링크로 옮겨 간 페이지([away])는 비어 있다.
+ * 끼울 짝이 없거나(옛 번역) 이 기기가 못 끼우면 [ArticleLook.Inject] 줄이 없다.
+ */
+internal fun menuLooks(a: ArticleInfo, look: ArticleLook, injects: Boolean, away: Boolean): List<ArticleLook> {
+    if (a.originalUrl == null || away) return emptyList()
+    val inject = ArticleLook.Inject.takeIf { injects && a.pairs.isNotEmpty() }
+    return listOfNotNull(inject, ArticleLook.Reader, ArticleLook.Original).filter { it != look }
+}
+
+/**
+ * 앱 바 ⋮ 시트(DS 바텀시트 + 목록 줄): 다른 모습([menuLooks]) · "브라우저로 열기"(지금 보는 쪽).
+ * 웹뷰가 없는 기기: "원문 열기"(번역본이 있을 때, 브라우저로 원문) · "브라우저로 열기"(처음 연 주소).
  */
 @Composable
-private fun ArticleMenu(state: ArticleState, a: ArticleInfo, hasWeb: Boolean, openOriginal: (String) -> Unit) {
+private fun ArticleMenu(state: ArticleState, a: ArticleInfo, web: ArticleWeb?, openOriginal: (String) -> Unit) {
     val close = { state.menuOpen = false }
     val original = a.originalUrl
-    val now = if (hasWeb) shownUrl(a, state.showOriginal) else a.url
+    val look = state.look(a, web?.injects == true)
+    val page = state.page
+    val away = (page?.depth ?: 0) > 0
+    val now = if (away) page!!.url else if (web != null) lookUrl(a, look) else a.url
     BottomSheet(close) {
-        SheetFrame(a.domain, close) {
+        SheetFrame(if (away) webHost(now) ?: a.domain else a.domain, close) {
             SheetCard {
-                when {
-                    original != null && hasWeb && state.showOriginal ->
-                        MenuRow("번역본 보기", "한국어 번역본으로 바꿔요", MoonletIcons.Language, "article-menu-original", close) { state.showOriginal = false }
-                    original != null && hasWeb ->
-                        MenuRow("원문 보기 (영어)", "이 화면에서 원문으로 바꿔요", MoonletIcons.Language, "article-menu-original", close) { state.showOriginal = true }
-                    original != null ->
-                        MenuRow("원문 열기", "브라우저로 원문을 열어요", MoonletIcons.Language, "article-menu-original", close) { openOriginal(original) }
+                if (web != null) menuLooks(a, look, web.injects, away).forEach { l ->
+                    val pick = { state.choose(l) }
+                    when (l) {
+                        ArticleLook.Inject -> MenuRow("원문 페이지에서 번역 보기", "이 화면에서 번역을 넣은 원문으로 바꿔요", MoonletIcons.Language, "article-menu-inject", close, pick)
+                        ArticleLook.Reader -> MenuRow("읽기 화면으로 보기", "이 화면에서 번역 글만 모아 보여요", MoonletIcons.Language, "article-menu-reader", close, pick)
+                        ArticleLook.Original -> MenuRow("원문 보기 (영어)", "이 화면에서 원문으로 바꿔요", MoonletIcons.Language, "article-menu-original", close, pick)
+                    }
+                } else if (original != null) {
+                    MenuRow("원문 열기", "브라우저로 원문을 열어요", MoonletIcons.Language, "article-menu-original", close) { openOriginal(original) }
                 }
-                MenuRow("브라우저로 열기", if (original != null && hasWeb) "지금 보는 쪽을 브라우저로" else "기기 브라우저로 열어요",
+                MenuRow("브라우저로 열기", if (original != null && web != null) "지금 보는 쪽을 브라우저로" else "기기 브라우저로 열어요",
                     MoonletIcons.OpenInNew, "article-menu-browser", close) { openOriginal(now) }
             }
         }
