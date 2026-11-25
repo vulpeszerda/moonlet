@@ -1,11 +1,10 @@
 """그리핀 입력어 추천(집주인 지시 LEADER-973, UX-267 A안): Claude Code `--prompt-suggestions`의 `prompt_suggestion` 한 줄을
 엔진이 세션의 마지막 추천으로 두고(새 턴·보내기에 지움), 서버 화면이 보일 때만 입력창 `composer.suggestion`에 싣는다.
 
-CLI 2.1.331부터 추천이 result 0.7초쯤 뒤에 온다. stdin이 먼저 닫히면 오지 않는다(#895 실측) — 가짜 claude의 `#suggest`가 그대로 따른다.
+지금 CLI(2.1.327)는 추천을 보내지 않는다(DV-1428 실측) — 그래서 가짜 claude의 `#suggest`(실제 SDK 모양 한 줄)로 본다.
 """
 
 import json
-import time
 
 from moonlet_server import cc_view
 from moonlet_server.ccengine import parser
@@ -53,80 +52,6 @@ def test_engine_keeps_last_suggestion_until_next_turn(eng, repo, tmp_path):  # n
     eng.post(f"/v1/sessions/{sid}/messages", {"text": "#suggest 한 번 더"})
     eng.wait_idle(sid)
     assert eng.session(sid)["session"]["suggestion"] == "시험도 돌려 줘"
-
-
-def _start(eng, repo, text):  # noqa: F811
-    return eng.post("/v1/sessions", {"repo_id": repo["id"], "text": text})["session"]["id"]
-
-
-def _waiting_suggestion(eng, sid):  # noqa: F811
-    """답은 나왔고 추천을 기다리는 턴이 될 때까지."""
-    eng.wait(lambda: (t := eng.engine.turns.get(sid)) and t.suggest_timer, what="추천 기다림")
-
-
-def _turn_ends(eng, sid):  # noqa: F811
-    return [e["data"] for e in eng.events(sid) if e["kind"] == "turn_end"]
-
-
-def test_no_suggestion_closes_after_grace(eng, repo):  # noqa: F811
-    """추천이 안 오면 suggest_grace 뒤 닫는다(#895) — 기다리는 동안은 도는 중, 상한을 넘기지 않는다."""
-    eng.engine.cfg.suggest_grace = 1.0
-    sid = _start(eng, repo, "#suggest:none 고쳐 줘")
-    _waiting_suggestion(eng, sid)
-    began = time.time()
-    assert eng.session(sid)["session"]["status"] == "running"
-    eng.wait_idle(sid)
-    assert 0.5 < time.time() - began < 2.5
-    assert eng.session(sid)["session"]["suggestion"] is None
-    assert [d["status"] for d in _turn_ends(eng, sid)] == ["ok"]
-
-
-def test_error_result_closes_at_once(eng, repo):  # noqa: F811
-    eng.engine.cfg.suggest_grace = 30
-    sid = _start(eng, repo, "#suggest:error 고쳐 줘")
-    eng.wait_idle(sid, 10)
-    assert [d["status"] for d in _turn_ends(eng, sid)] == ["error"]
-
-
-def test_send_now_while_waiting_suggestion_keeps_stdin(eng, repo, tmp_path):  # noqa: F811
-    """추천을 기다리는 사이 [지금 보내기]: 앞 답 몫의 닫기가 새 답을 끊지 않고 같은 턴이 잇는다."""
-    eng.engine.cfg.suggest_grace = 1.0
-    sid = _start(eng, repo, "#suggest:none 고쳐 줘")
-    _waiting_suggestion(eng, sid)
-    eng.post(f"/v1/sessions/{sid}/messages", {"text": "이것도"})
-    assert eng.post(f"/v1/sessions/{sid}/waiting/now") == {"ok": True}
-    eng.wait_idle(sid)
-    assert [d["result"] for d in _turn_ends(eng, sid)] == ["이어서 답했어요"]
-    assert len(fake_calls(tmp_path)) == 1
-
-
-def test_new_job_while_waiting_suggestion_keeps_stdin(eng, repo):  # noqa: F811
-    """추천을 기다리는 사이 새 작업이 생기면 닫지 않고 답 끝으로 두어 그 작업까지 읽는다."""
-    eng.engine.cfg.suggest_grace = 0.6
-    sid = _start(eng, repo, "#suggest:job 고쳐 줘")
-    eng.wait(lambda: (eng.session(sid)["live"] or {}).get("answered"), what="답 끝")
-    eng.wait_idle(sid)
-    assert [d["result"] for d in _turn_ends(eng, sid)] == ["늦은 작업이 끝났어요"]
-
-
-def test_stop_while_waiting_suggestion(eng, repo):  # noqa: F811
-    eng.engine.cfg.suggest_grace = 30
-    sid = _start(eng, repo, "#suggest:none 고쳐 줘")
-    _waiting_suggestion(eng, sid)
-    eng.post(f"/v1/sessions/{sid}/stop")
-    eng.wait_idle(sid, 10)
-    assert "중지했어요" in [e["data"].get("text") for e in eng.events(sid) if e["kind"] == "notice"]
-
-
-def test_waiting_message_skips_suggestion(eng, repo, tmp_path, monkeypatch):  # noqa: F811
-    """이어서 보낼 메시지가 이미 기다리면 추천을 기다리지 않고 바로 닫아 다음 턴으로 간다."""
-    eng.engine.cfg.suggest_grace = 30
-    monkeypatch.setenv("MOONLET_FAKE_CC_SUGGEST_AFTER", "1.5")
-    sid = _start(eng, repo, "#suggest:none 고쳐 줘")
-    eng.wait(lambda: eng.session(sid)["session"]["status"] == "running", what="running")
-    eng.post(f"/v1/sessions/{sid}/messages", {"text": "다음 것"})
-    eng.wait_idle(sid, 15)
-    assert [c["prompt"].splitlines()[0] for c in fake_calls(tmp_path)] == ["#suggest:none 고쳐 줘", "다음 것"]
 
 
 BASE = {"id": 3, "status": "idle", "backend": "claude", "pending": 0, "suggestion": "시험도 돌려 줘"}
