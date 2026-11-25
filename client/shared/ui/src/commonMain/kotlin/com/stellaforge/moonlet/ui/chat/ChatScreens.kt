@@ -22,6 +22,9 @@ import com.stellaforge.moonlet.ui.sdui.NativeKind
 import com.stellaforge.moonlet.ui.sdui.NativeScreen
 import com.stellaforge.moonlet.ui.sdui.NativeScreens
 import com.stellaforge.moonlet.ui.sdui.UiEntry
+import com.stellaforge.moonlet.ui.news.NEWS_ARTICLE_ROUTE
+import com.stellaforge.moonlet.ui.news.opensInApp
+import com.stellaforge.moonlet.ui.news.platformArticleWeb
 import com.stellaforge.moonlet.ui.sdui.openBrowsable
 import com.stellaforge.moonlet.ui.sdui.resolveBrowserUrl
 import kotlinx.serialization.json.JsonObject
@@ -77,11 +80,18 @@ private fun ChatFrame(host: NativeHost, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalGriffinAlpha provides shown, LocalReposAction provides reposAction, content = content)
 }
 
-/** 글 안 링크를 브라우저로(파일은 지금 고른 LAN·Tailscale 길로). */
+/**
+ * 글 안 링크를 브라우저로(파일은 지금 고른 LAN·Tailscale 길로). 브리핑 메뉴의 노바 대화 속 웹 링크만 앱 안 기사 화면으로 쌓는다(LEADER-1101, 결정 UP-339) —
+ * 페이지를 앱 안에서 다 다루는 웹뷰가 있는 기기에서.
+ */
 @Composable
-private fun browser(core: MoonletCore): (String) -> Unit {
+private fun browser(host: NativeHost): (String) -> Unit {
+    val core = host.core
     val uriHandler = LocalUriHandler.current
-    return { url -> uriHandler.openBrowsable(resolveBrowserUrl(core.apiBaseUrl, core.route.current, url)) }
+    return { url ->
+        if (opensInApp(host.menu, url, platformArticleWeb?.injects == true)) host.push(NEWS_ARTICLE_ROUTE, mapOf("u" to url))
+        else uriHandler.openBrowsable(resolveBrowserUrl(core.apiBaseUrl, core.route.current, url))
+    }
 }
 
 /**
@@ -105,7 +115,7 @@ private class SessionScreen(private val host: NativeHost, sid: Int) : NativeScre
             baseUrl = base,
             onBack = chrome.onBack,
             onOpen = host::push,
-            onOpenUrl = browser(host.core),
+            onOpenUrl = browser(host),
             onLeave = host::leave,
             onClose = chrome.onClose,
             onFold = chrome.onFold,
@@ -165,7 +175,7 @@ private class NewScreen(private val host: NativeHost) : NativeScreen {
 
     @Composable
     override fun Content(chrome: NativeChrome) = ChatFrame(host) {
-        val browse = browser(host.core)
+        val browse = browser(host)
         ChatNewScreen(
             state = state,
             invalidations = host.core.ui.invalidations,

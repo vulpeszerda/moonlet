@@ -32,9 +32,12 @@ private class ScrollWatch(var onScroll: (Float) -> Unit) : NSObject(), UIScrollV
 }
 
 private object IosArticleWeb : ArticleWeb {
+    /** 번역 끼우기는 보류(Xcode 없음, LEADER-800) — 손잡이를 붙이지 않아 노바 링크도 지금처럼 브라우저로 연다. */
+    override val injects = false
+
     @OptIn(ExperimentalForeignApi::class)
     @Composable
-    override fun Content(url: String, onScroll: (Float) -> Unit, modifier: Modifier) {
+    override fun Content(page: ArticlePage, onScroll: (Float) -> Unit, onDownload: (String) -> Unit, modifier: Modifier) {
         val scrolled by rememberUpdatedState(onScroll)
         // delegate는 약한 참조라 화면이 붙들고 있어야 한다
         val watch = remember { ScrollWatch { scrolled(it) } }
@@ -42,7 +45,8 @@ private object IosArticleWeb : ArticleWeb {
             factory = {
                 WKWebView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0), configuration = WKWebViewConfiguration()).apply {
                     scrollView.delegate = watch
-                    NSURL.URLWithString(url)?.let { loadRequest(NSURLRequest.requestWithURL(it)) }
+                    NSURL.URLWithString(page.start)?.let { loadRequest(NSURLRequest.requestWithURL(it)) }
+                    page.finished()
                 }
             },
             modifier = modifier,

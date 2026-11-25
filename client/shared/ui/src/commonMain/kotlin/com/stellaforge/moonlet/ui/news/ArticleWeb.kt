@@ -1,20 +1,201 @@
 package com.stellaforge.moonlet.ui.news
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.runtime.snapshotFlow
 
 /**
  * 앱 안 웹뷰(브리핑 기사 상세, 설계 AR-52 5절 · UX-273 1절): 원문 페이지를 그 자리에 그린다.
  * 기사 상세 화면은 이것 하나만 부르고 플랫폼을 가르지 않는다 — 웹뷰가 없는 플랫폼은 [platformArticleWeb]이 null이다.
  */
 internal interface ArticleWeb {
-    /** [url]을 연다. 사람이 페이지를 스크롤할 때마다 [onScroll]에 세로로 움직인 양(아래로 +, 위로 −, px)을 알린다 — 추천 질문 칩 숨기기. */
+    /** 원문 페이지에 번역을 끼울 수 있나([ArticlePage.run]이 스크립트를 돌린다). iOS는 보류(LEADER-800)라 거짓. */
+    val injects: Boolean
+
+    /**
+     * [page]의 주소를 연다. 사람이 페이지를 스크롤할 때마다 [onScroll]에 세로로 움직인 양(아래로 +, 위로 −, px)을 알린다 — 추천 질문 칩 숨기기.
+     * 새 창 링크는 같은 웹뷰에서, 파일 받기는 [onDownload]로(브라우저), http·https가 아닌 주소는 막는다.
+     */
     @Composable
-    fun Content(url: String, onScroll: (Float) -> Unit, modifier: Modifier)
+    fun Content(page: ArticlePage, onScroll: (Float) -> Unit, onDownload: (String) -> Unit, modifier: Modifier)
+}
+
+/** 이 기기의 웹뷰(Android WebView · iOS WKWebView). 데스크톱·웹은 null — 원문은 브라우저(웹은 새 탭)로 연다. */
+internal expect val platformArticleWeb: ArticleWeb?
+
+/** 플랫폼 웹뷰가 [ArticlePage]에 붙이는 손잡이. */
+internal interface WebHandle {
+    fun load(url: String)
+
+    /** 옮겨 가기 전 페이지로(읽던 자리). */
+    fun back()
+
+    /** [script]를 페이지에서 돌려 글로 된 답을 [result]로. 못 돌리면 null. */
+    fun eval(script: String, result: (String?) -> Unit)
 }
 
 /**
- * 이 기기의 웹뷰(Android WebView · iOS WKWebView). 데스크톱·웹은 null — 원문은 브라우저(웹은 새 탭)로 열고
- * 앱은 같은 화면을 노바 패널만으로 그린다(UX-273 2절, UP-283 "데스크톱·웹 상세: 원문은 브라우저, 노바는 앱 패널").
+ * 웹뷰 한 장의 상태: 처음 주소 [start] · 준비·실패 · 페이지 안에서 옮겨 간 수 · 번역 끼우기([pairs]가 있으면).
+ * 플랫폼은 [attach]·[started]·[finished]·[fail]·[moved]만 부르고, 나머지 흐름([run])은 여기 한 곳이다.
  */
-internal expect val platformArticleWeb: ArticleWeb?
+@Stable
+internal class ArticlePage(val start: String, private val pairs: List<KoPair> = emptyList()) {
+    var handle by mutableStateOf<WebHandle?>(null)
+        private set
+
+    /** 지금 보이는 주소. */
+    var url by mutableStateOf(start)
+        private set
+
+    /** 글이 준비됐나(DOMContentLoaded) — 그 전에는 로딩을 보인다. */
+    var ready by mutableStateOf(false)
+        private set
+    var loaded by mutableStateOf(false)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+
+    /** 페이지 안 링크나 노바 링크로 옮겨 간 수 — 0보다 크면 ←가 이전 페이지로 간다. */
+    var depth by mutableStateOf(0)
+        private set
+
+    /** 끼운 결과(잴 때마다 새 값). */
+    var report by mutableStateOf<InjectReport?>(null)
+        private set
+
+    /** 사람이 이 페이지를 스크롤했나. */
+    var scrolled = false
+        private set
+
+    private var turn by mutableStateOf(0) // 새 문서가 시작될 때마다 오른다
+    private var everReady = false
+    private var opening = false
+    private var goingBack = false
+
+    fun attach(h: WebHandle) {
+        handle = h
+        url = start
+        ready = false
+        loaded = false
+        failed = false
+        depth = 0
+        report = null
+        scrolled = false
+        everReady = false
+        opening = false
+        goingBack = false
+        turn++
+    }
+
+    fun detach(h: WebHandle) {
+        if (handle === h) handle = null
+    }
+
+    /** 새 문서가 시작됐다. 옮겨 간 것이면 참(플랫폼이 되돌아갈 자리를 기억한다). */
+    fun started(next: String): Boolean {
+        val moved = !goingBack && (opening || everReady) && next != url
+        goingBack = false
+        opening = false
+        if (moved) depth++
+        url = next
+        ready = false
+        loaded = false
+        failed = false
+        report = null
+        scrolled = false
+        turn++
+        return moved
+    }
+
+    fun finished() {
+        if (!failed) ready = true
+        everReady = true
+        loaded = true
+    }
+
+    fun fail() {
+        failed = true
+        ready = true
+        everReady = true
+    }
+
+    fun moved(dy: Float) {
+        if (kotlin.math.abs(dy) > 4f && ready) scrolled = true
+    }
+
+    /** 노바 대화 속 링크를 이 웹뷰에서 연다. */
+    fun open(next: String): Boolean {
+        val h = handle ?: return false
+        if (webHost(next) == null) return false
+        opening = true
+        h.load(next)
+        return true
+    }
+
+    fun reload() {
+        val h = handle ?: return
+        failed = false
+        ready = false
+        h.load(url)
+    }
+
+    fun back() {
+        if (depth <= 0) return
+        depth--
+        goingBack = true
+        failed = false
+        handle?.back()
+    }
+
+    /** 글이 준비되기를 기다렸다가 번역을 끼우고, 3초 뒤와 다 열린 뒤에 잰다. 화면에 있는 동안 돈다. */
+    suspend fun run() = snapshotFlow { handle to turn }.collectLatest { (h, _) ->
+        if (h == null) return@collectLatest
+        while (!ready) {
+            val probe = parseProbe(h.ask(PROBE))
+            if (probe != null && probe.first != "loading" && webHost(probe.second) != null) {
+                ready = true
+                everReady = true
+            } else delay(PROBE_MS)
+        }
+        if (failed || pairs.isEmpty() || depth > 0 || webHost(url) != webHost(start)) return@collectLatest
+        h.ask(injectScript(pairs))
+        delay(SETTLE_MS)
+        measure(h)
+        withTimeoutOrNull(LOAD_MS) { snapshotFlow { loaded }.first { it } }
+        delay(AFTER_LOAD_MS)
+        measure(h)
+    }
+
+    private suspend fun measure(h: WebHandle) {
+        take(parseReport(h.ask(REPORT)) ?: InjectReport(pairs.sumOf { it.ko.length }, 0, 0, 0, 0))
+    }
+
+    /** 잰 값을 받는다. */
+    fun take(r: InjectReport) {
+        if (r.y > 0) scrolled = true
+        report = r
+    }
+
+    private suspend fun WebHandle.ask(script: String): String? {
+        val got = CompletableDeferred<String?>()
+        eval(script) { got.complete(it) }
+        return withTimeoutOrNull(ASK_MS) { got.await() }
+    }
+
+    private companion object {
+        const val PROBE_MS = 120L
+        const val SETTLE_MS = 3000L
+        const val LOAD_MS = 15000L
+        const val AFTER_LOAD_MS = 700L
+        const val ASK_MS = 4000L
+    }
+}
