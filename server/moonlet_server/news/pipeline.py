@@ -6,6 +6,9 @@
 
 - AI가 한 번이라도 실패하면(구독 한도 포함) 회차는 `failed`로 남고 스냅샷을 쓰지 않는다 — 화면은 지난 스냅샷을 보인다.
   2단계를 못 거친 기사는 `scored_at`이 비어 다음 회차가 다시 본다.
+- 구독 한도로 실패했고 풀리는 시각을 알면 `stats.resets_at`(UTC)에 남긴다 — 스케줄러가 그 뒤 같은 줄로 한 번 다시 돈다(`stats.retry`).
+- 이슈의 종류(자리를 주는 순서이자 스냅샷 state): new 어느 성공 회차에도 실린 적 없음 · update 마지막으로 실린 회차 뒤에 진전 · same 나머지.
+  새 소식에 자리를 먼저 준다(집주인 결정 UP-330 A).
 - DB 쓰기는 이 스레드에서만 한다. 바깥 접속·AI 호출만 스레드 여럿으로 나란히 돈다.
 """
 
@@ -16,7 +19,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from .ai import AiError
@@ -31,7 +34,7 @@ CLUSTER_MAX_ARTICLES = 150
 CLUSTER_MAX_OPEN = 80
 WRITE_BATCH = 8
 BODY_KEEP_DAYS = 14
-RUN_KEEP_DAYS = 30
+KINDS = ("new", "update", "same")  # 자리를 주는 순서
 
 # 같은 사건의 뜻 — 첫 운영 회차(2026-11-22 07:00)에서 24묶음 중 6개가 '같은 주제'로 느슨하게 묶였다
 # (예: '[표] 외국환율고시표'+원화 강세 기사, 구리·엔비디아·앤트로픽 상장을 'AI 거품' 하나로). DV-1488
@@ -99,28 +102,39 @@ class Pipeline:
         self.stats: dict = {}
         self.source_info: dict = {}
         self.touched: dict[int, str] = {}  # 이 회차에 생기거나 진전된 이슈 → new · update
+        self.kinds: dict[int, str] = {}  # 이 회차 후보 이슈 → 종류(KINDS)
 
     # ---- 회차 ----
 
-    def run(self, slot_at: datetime) -> NewsRun | None:
-        """slot_at 회차를 한 번 돈다. 이미 그 회차 기록이 있으면(다른 실행이 했음) None."""
+    def run(self, slot_at: datetime, retry: bool = False) -> NewsRun | None:
+        """slot_at 회차를 한 번 돈다. 이미 그 회차 기록이 있으면(다른 실행이 했음) None.
+        retry: 실패로 남은 그 회차를 같은 줄로 다시 돈다 — 돌기 전에 stats.retry를 적어, 도중에 서버가 꺼져도 두 번 다시 돌지 않는다.
+        started_at은 이 회차의 now다 — 이슈 진전 시각(last_progress_at)과 같은 시계여야 종류 판정이 맞는다."""
         with self.db.open() as s:
-            run = NewsRun(slot_at=slot_at, started_at=utcnow(), status="running")
-            s.add(run)
+            if retry:
+                run = s.scalar(select(NewsRun).where(NewsRun.slot_at == slot_at, NewsRun.status == "failed"))
+                if run is None:
+                    return None
+                run.stats = {**(run.stats or {}), "retry": {"at": self.now.isoformat(), "first_error": run.error}}
+                run.finished_at = run.error = run.error_kind = None
+            else:
+                run = NewsRun(slot_at=slot_at)
+                s.add(run)
+            run.started_at, run.status = self.now, "running"
             try:
                 s.commit()
             except IntegrityError:
                 return None
             run_id = run.id
         t0 = time.monotonic()
-        status, error, kind = "ok", None, None
+        status, error, kind, resets_at = "ok", None, None, None
         reps: list[int] = []
         try:
             with self.db.open() as s:
                 self.collect(s)
                 s.commit()  # 받은 기사는 남긴다 — 뒤 단계가 실패해도 다음 회차가 scored_at 빈 기사를 다시 본다(ETag 304여도)
                 self.cluster(s)
-                chosen = self.adjust(s)
+                chosen = self.adjust(s, slot_at)
                 self.pages(s, chosen)
                 ranked = self.rank(s, chosen)
                 self.write(s, ranked)
@@ -129,7 +143,7 @@ class Pipeline:
                 reps = self._reps(s, ranked)
                 s.commit()
         except AiError as e:
-            status, error, kind = "failed", str(e), e.kind
+            status, error, kind, resets_at = "failed", str(e), e.kind, e.resets_at
             log.warning("브리핑 회차 %s 실패(%s): %s", slot_at, kind, e)
         except Exception as e:  # 회차 하나가 서버를 멈추지 않게
             status, error, kind = "failed", f"{type(e).__name__}: {e}", "bug"
@@ -140,7 +154,9 @@ class Pipeline:
             run.status, run.error, run.error_kind = status, error, kind
             run.finished_at = utcnow()
             run.sources = self.source_info
-            run.stats = {**self.stats, "seconds": round(time.monotonic() - t0, 1)}
+            run.stats = {**self.stats, "seconds": round(time.monotonic() - t0, 1),
+                         **({"retry": run.stats["retry"]} if (run.stats or {}).get("retry") else {}),
+                         **({"resets_at": resets_at.isoformat()} if resets_at else {})}
             if tally is not None:
                 run.ai_calls, run.input_tokens, run.output_tokens = tally.calls, tally.input_tokens, tally.output_tokens
                 run.usage = tally.as_dict()
@@ -341,7 +357,15 @@ class Pipeline:
 
     # ---- 3 객관 신호 보정 ----
 
-    def adjust(self, s) -> list[tuple[NewsIssue, float]]:
+    def _kind(self, s, issues: list[NewsIssue], slot_at: datetime) -> dict[int, str]:
+        """이슈마다 종류 — 이 회차 앞 성공 회차의 스냅샷으로 정한다(생긴 회차가 아니라 실린 회차가 기준)."""
+        shown = dict(s.execute(select(NewsRunItem.issue_id, func.max(NewsRun.started_at))
+                               .join(NewsRun, NewsRun.id == NewsRunItem.run_id)
+                               .where(NewsRun.status == "ok", NewsRun.slot_at < slot_at, NewsRunItem.issue_id.in_([i.id for i in issues]))
+                               .group_by(NewsRunItem.issue_id)).all())
+        return {i.id: "new" if i.id not in shown else "update" if i.last_progress_at > shown[i.id] else "same" for i in issues}
+
+    def adjust(self, s, slot_at: datetime) -> list[tuple[NewsIssue, float]]:
         open_since = self.now - timedelta(hours=self.cfg["open_hours"])
         issues = list(s.scalars(select(NewsIssue).where(NewsIssue.last_article_at >= open_since)))
         if not issues:
@@ -364,14 +388,19 @@ class Pipeline:
             value = i.score + min(1.5, 0.5 * (outlets - 1)) + trust + surge
             if value >= self.cfg["min_score"]:
                 scored[i.perspective].append((i, round(value, 2)))
+        self.kinds = self._kind(s, issues, slot_at)
+
+        def order(t):  # 새 소식 → 업데이트 → 나머지, 그 안에서 점수순(UP-330 A)
+            return KINDS.index(self.kinds[t[0].id]), -t[1]
+
         chosen = []
         for perspective in self.cfg["perspectives"]:
-            rows = sorted(scored.get(perspective, []), key=lambda t: -t[1])
+            rows = sorted(scored.get(perspective, []), key=order)
             kept = rows[: self.cfg["per_perspective"]]
             chosen += kept
             st = self.stats.setdefault("perspectives", {}).setdefault(perspective, {})
             st.update(open_issues=sum(1 for i in issues if i.perspective == perspective), passed=len(rows), kept=len(kept))
-        chosen.sort(key=lambda t: -t[1])
+        chosen.sort(key=order)
         chosen = chosen[: self.cfg["total"]]
         self.stats["candidates"] = len(chosen)
         s.flush()
@@ -486,7 +515,8 @@ class Pipeline:
                 })
             batches.append(json.dumps({
                 "task": ("이슈마다 카드 글을 한국어로 써라. title: 한국어 제목(해외 기사는 번역, 40자 안), summary: 2~3줄 요약, "
-                         "why: 왜 중요한가 한두 문장, changed: kind가 update면 무엇이 바뀌었나 한 문장(아니면 null), "
+                         "why: 이 소식이 독자(경제·부동산·AI·안드로이드에 관심 있는 한국 가족)의 생활·돈·일에 어떤 영향을 주는지 한 문장, 40자 안, 해요체. "
+                         "summary를 되풀이하지 말고, '왜 중요:'를 붙이지 말고, 기사에 없는 사실을 지어내지 마라, changed: kind가 update면 무엇이 바뀌었나 한 문장(아니면 null), "
                          "questions: 이 기사로 노바와 이야기할 추천 질문 2~3개(짧게). 기사에 없는 사실을 지어내지 마라."),
                 "issues": items,
                 "reply_shape": {"cards": [{"id": "이슈 id", "title": "", "summary": "", "why": "", "changed": None,
@@ -519,7 +549,7 @@ class Pipeline:
     def snapshot(self, s, run_id: int, ranked) -> None:
         counts = Counter()
         for n, (issue, score) in enumerate(ranked, 1):
-            state = self.touched.get(issue.id, "same")
+            state = self.kinds[issue.id]
             counts[state] += 1
             s.add(NewsRunItem(run_id=run_id, issue_id=issue.id, rank=n, score=round(score, 1), perspective=issue.perspective,
                               state=state, questions=issue.questions))
@@ -528,12 +558,9 @@ class Pipeline:
         self.stats["by_perspective"] = dict(Counter(i.perspective for i, _ in ranked))
 
     def cleanup(self, s) -> None:
-        """본문 14일 뒤 지움(♡ 이슈는 남김), 스냅샷 30일."""
+        """본문 14일 뒤 지움(♡ 이슈는 남김). 카드(스냅샷)는 지우지 않는다 — 지난 소식을 이어 본다(집주인 결정 UP-331 B)."""
         liked = select(NewsUserIssue.issue_id).where(NewsUserIssue.liked.is_(True))
         s.execute(update(NewsArticle).where(NewsArticle.fetched_at < self.now - timedelta(days=BODY_KEEP_DAYS),
                                             NewsArticle.body.is_not(None),
                                             (NewsArticle.issue_id.is_(None)) | (NewsArticle.issue_id.not_in(liked)))
                   .values(body=None))
-        old = select(NewsRun.id).where(NewsRun.slot_at < self.now - timedelta(days=RUN_KEEP_DAYS))
-        s.execute(delete(NewsRunItem).where(NewsRunItem.run_id.in_(old)))
-        s.execute(delete(NewsRun).where(NewsRun.id.in_(old)))
