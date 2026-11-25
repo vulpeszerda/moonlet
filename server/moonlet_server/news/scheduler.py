@@ -1,9 +1,11 @@
 """브리핑 주기 작업(설계 3절) — usage_rollup처럼 서버와 함께 돈다(엔진 예약은 레포 안 그리핀 세션을 열어 맞지 않다).
 
 회차 기준 시각(07·11·15·19·23시 KST, 구성 `slots`)의 10분 전에 시작한다. 서버가 꺼져 놓쳤으면 켜질 때 마지막 회차가
-60분 안이면 한 번 따라잡는다. 한 회차는 한 번만 돈다(`news_runs.slot_at` 유일) — 실패한 회차는 다음 회차에 맡긴다.
-예외 하나(LEADER-1101): 마지막 회차가 구독 한도로 실패했고 풀리는 시각(`stats.resets_at`)을 알면, 그 시각 2분 뒤 같은 줄로 한 번만 다시 돈다
-(다음 회차 시작까지 30분이 안 남았으면 안 한다). 루프 하나에서 차례로 돌아 회차끼리 겹치지 않는다.
+60분 안이면 한 번 따라잡는다. 한 회차는 한 번만 돈다(`news_runs.slot_at` 유일) — 실패한 회차는 다음 회차에 맡긴다. 예외 둘:
+- 한도(LEADER-1101):마지막 회차가 구독 한도로 실패했고 풀리는 시각(`stats.resets_at`)을 알면, 그 시각 2분 뒤 같은 줄로 한 번만 다시 돈다
+  (다음 회차 시작까지 30분이 안 남았으면 안 한다).
+- 재시작(#901): 회차 도중 서버가 꺼져 running으로 남은 기록은 켜질 때 실패(`restart`)로 적고, 따라잡기 시간 안이면 같은 줄로 다시 돈다.
+둘 다 루프 하나에서 차례로 돌아 회차끼리 겹치지 않는다. 한도로 다시 만들다 끊겨도 `stats.retry`는 남아 한도 다시 만들기는 한 번뿐이다.
 """
 
 import asyncio
@@ -16,7 +18,7 @@ from .ai import ClaudeCli
 from .config import config_path, load_config
 from .fetch import HttpFetcher
 from .models import NewsRun
-from .pipeline import Pipeline
+from .pipeline import INTERRUPTED, Pipeline
 
 log = logging.getLogger(__name__)
 
@@ -95,15 +97,25 @@ class NewsScheduler:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
 
+    def close_interrupted(self) -> None:
+        """켜질 때 한 번: running으로 남은 기록은 앞 프로세스가 끊긴 것이다 → 실패로 적는다. 따라잡기 안이면 run_due가 다시 돈다."""
+        with self.db.open() as s:
+            for run in s.scalars(select(NewsRun).where(NewsRun.status == "running")):
+                run.status, run.error, run.error_kind = "failed", "회차 도중 서버가 재시작됐습니다", INTERRUPTED
+                run.finished_at = _naive(datetime.now(UTC))
+                log.warning("브리핑 회차 %s: 서버 재시작으로 끊겼습니다", run.slot_at)
+            s.commit()
+
     def run_due(self, now: datetime | None = None) -> NewsRun | None:
-        """돌 회차가 있고 아직 기록이 없으면 한 번 돈다(따라잡기 포함)."""
+        """돌 회차가 있고 아직 기록이 없으면(또는 재시작으로 끊겼으면) 한 번 돈다(따라잡기 포함)."""
         now = now or datetime.now(KST)
         cfg = load_config(self.path)
         slot = due_slot(now, cfg)
         if slot is None:
             return None
         with self.db.open() as s:
-            if s.scalar(select(NewsRun.id).where(NewsRun.slot_at == _naive(slot))):
+            done = s.scalar(select(NewsRun).where(NewsRun.slot_at == _naive(slot)))
+            if done is not None and done.error_kind != INTERRUPTED:
                 return None
         return self._run(cfg, _naive(slot))
 
@@ -143,6 +155,10 @@ class NewsScheduler:
 
     async def _loop(self) -> None:
         await asyncio.sleep(START_DELAY_SECONDS)
+        try:
+            await asyncio.to_thread(self.close_interrupted)
+        except Exception:
+            log.exception("끊긴 브리핑 회차를 정리하지 못했습니다")
         while True:
             try:
                 await asyncio.to_thread(self.run_due)

@@ -21,7 +21,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from .ai import AiError
@@ -37,6 +37,7 @@ CLUSTER_MAX_OPEN = 80
 WRITE_BATCH = 8
 BODY_KEEP_DAYS = 14
 KINDS = ("new", "update", "same")  # 자리를 주는 순서
+INTERRUPTED = "restart"  # error_kind: 회차 도중 서버가 재시작돼 끊김 — 이 실패만 따라잡기 안에서 다시 돈다(#901)
 
 # 같은 사건의 뜻 — 첫 운영 회차(2026-11-22 07:00)에서 24묶음 중 6개가 '같은 주제'로 느슨하게 묶였다
 # (예: '[표] 외국환율고시표'+원화 강세 기사, 구리·엔비디아·앤트로픽 상장을 'AI 거품' 하나로). DV-1488
@@ -113,7 +114,8 @@ class Pipeline:
 
     def run(self, slot_at: datetime, retry: bool = False) -> NewsRun | None:
         """slot_at 회차를 한 번 돈다. 이미 그 회차 기록이 있으면(다른 실행이 했음) None.
-        retry: 실패로 남은 그 회차를 같은 줄로 다시 돈다 — 돌기 전에 stats.retry를 적어, 도중에 서버가 꺼져도 두 번 다시 돌지 않는다.
+        retry: 실패로 남은 그 회차를 같은 줄로 다시 돈다 — 돌기 전에 stats.retry를 적어, 도중에 서버가 꺼져도 한도 다시 만들기는 한 번뿐이다.
+        서버 재시작으로 끊긴 기록(INTERRUPTED)도 같은 줄로 다시 돈다(#901) — stats는 두어 retry 표시가 남는다.
         started_at은 이 회차의 now다 — 이슈 진전 시각(last_progress_at)과 같은 시계여야 종류 판정이 맞는다."""
         with self.db.open() as s:
             if retry:
@@ -121,10 +123,14 @@ class Pipeline:
                 if run is None:
                     return None
                 run.stats = {**(run.stats or {}), "retry": {"at": self.now.isoformat(), "first_error": run.error}}
-                run.finished_at = run.error = run.error_kind = None
             else:
-                run = NewsRun(slot_at=slot_at)
-                s.add(run)
+                run = s.scalar(select(NewsRun).where(NewsRun.slot_at == slot_at, NewsRun.error_kind == INTERRUPTED))
+                if run is None:
+                    run = NewsRun(slot_at=slot_at)
+                    s.add(run)
+                else:  # 스냅샷을 쓰고 성공을 적기 직전에 끊겼으면 남은 스냅샷이 있다
+                    s.execute(delete(NewsRunItem).where(NewsRunItem.run_id == run.id))
+            run.finished_at = run.error = run.error_kind = None
             run.started_at, run.status = self.now, "running"
             try:
                 s.commit()
