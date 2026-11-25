@@ -36,6 +36,15 @@ def test_guide_command_shapes_pass():
     assert not r.get("isError"), r["content"][0]["text"]
 
 
+def test_guide_figure_examples_pass():
+    """common.md의 차트·그림 예시가 오류 없이 통과한다(LEADER-1092)."""
+    lines = [ln.strip().strip("`") for ln in profile.COMMON.read_text().splitlines() if ln.strip().startswith('`{"template":')]
+    assert [json.loads(ln)["template"] for ln in lines] == ["chart", "canvas"]
+    for ln in lines:
+        r = _call(ln)
+        assert not r.get("isError"), r["content"][0]["text"]
+
+
 def test_object_input_is_checked_like_text():
     r = _call({"template": "card", "data": {"title": "택배 도착"}})
     assert not r.get("isError")

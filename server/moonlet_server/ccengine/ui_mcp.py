@@ -20,7 +20,7 @@ _TOOLS = [{
     "name": TOOL_NAME,
     "description": "답에 넣을 ```moonlet-ui 블록의 JSON(울타리 ``` 안쪽 글)을 앱이 그리는 규칙으로 미리 검사한다. "
                    "통과하면 그대로 넣고, 오류가 나오면 '경로: 무엇이 틀림 — 고칠 값'대로 고쳐 다시 검사한다. "
-                   "맨 위는 {\"template\": card|stats|steps|actions|gallery, \"data\": …} 또는 {\"tree\": 노드}. "
+                   "맨 위는 {\"template\": card|stats|steps|actions|gallery|chart|canvas, \"data\": …} 또는 {\"tree\": 노드}. "
                    f"block과 answer 중 하나를 준다. 답을 다 쓴 뒤 answer에 답 전체를 넣어 한 번 검사하면 블록 개수(답 하나에 {chat_ui.MAX_BLOCKS}개까지)까지 봅니다.",
     "inputSchema": {"type": "object", "properties": {
         "block": {"type": "string", "description": "블록 JSON 글(울타리 없이) 하나"},
