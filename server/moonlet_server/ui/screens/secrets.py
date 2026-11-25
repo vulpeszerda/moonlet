@@ -167,6 +167,9 @@ def save(ctx: UiContext) -> list:
             raise UiError("화면이 오래돼서 저장하지 않았어요. 비밀 토큰 화면을 다시 열어 주세요")
         key = None if key == NEW else key
     name = key or ctx.text(_field(ctx, "name", None))
+    if not key and store.get(name) is not None:
+        # put은 있는 이름이면 바꾸기다 — 추가로는 되찾을 수 없는 값을 덮지 않고, 서버 값의 바꾸기 경고도 지나치지 않는다(DV-1852).
+        raise UiError("이미 있는 이름이에요. 목록에서 눌러 바꿔 주세요")
     value = ctx.text(_field(ctx, "value", key)) or None
     if name == JWT_SECRET_NAME and value is not None and len(value.encode()) < MIN_JWT_SECRET_BYTES:
         # 짧은 서명 키로는 서버가 다음 재시작 때 뜨지 않는다(config.check_startup, issue #818) — 저장 전에 막는다.

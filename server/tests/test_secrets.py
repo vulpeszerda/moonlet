@@ -283,6 +283,23 @@ def test_edit_screen_of_old_apps_still_saves(client):
         "AAA_TOKEN": ("aaa-value-111111", "A 설명"), "ZZZ_TOKEN": ("zzz-value-000000", "Z 설명"), "NEW_TOKEN": ("new-value-000000", "새")}
 
 
+@pytest.mark.parametrize("name", ["AAA_TOKEN", "MOONLET_JWT_SECRET"])
+@pytest.mark.parametrize("value", ["overwrite-value-0123456789abcdef012345", ""])
+def test_adding_an_existing_name_is_refused(client, name, value):
+    """DV-1852: 추가로 있는 이름을 적으면 값·설명·수정 시각·감사 기록이 그대로다(시트·옛 앱 화면 모두)."""
+    owner = login(client, OWNER)
+    two_tokens()
+    store.put("MOONLET_JWT_SECRET", "vault-signing-key-0123456789abcdef", "로그인 서명 키", "mac-cli")
+    before = store.vault_path().read_bytes(), store.audit_path().read_bytes()
+    for typed in (name, f" {name} "):  # 앞뒤 공백은 저장할 때 뗀다
+        sheet = save(client, owner, "토큰 추가", name=typed, description="", value=value)
+        edit = act(client, owner, "save", form={"name": typed, "description": "", "value": value},
+                   route="admin.secrets/edit", ui={"X-Moonlet-UI": "11"})
+        for r in (sheet, edit):
+            assert r.status_code == 400 and r.json()["detail"] == "이미 있는 이름이에요. 목록에서 눌러 바꿔 주세요"
+    assert (store.vault_path().read_bytes(), store.audit_path().read_bytes()) == before
+
+
 def test_mac_cli_change_shows_on_screen(client):
     owner = login(client, OWNER)
     assert cli("set", "FROM_MAC_TOKEN", stdin="mac-side-value-1234").returncode == 0
