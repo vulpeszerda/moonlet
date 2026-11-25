@@ -188,7 +188,7 @@ internal fun UiNode(node: JsonObject, scope: RenderScope, modifier: Modifier = M
 /** 눌러서 무언가를 하는 노드: 누르는 명령이 있거나 그 자체가 입력·버튼이다. 이 노드 안의 글은 고르지 않는다. */
 private val JsonObject.pressable: Boolean
     get() = type in PRESS_TYPES || commands("click").isNotEmpty() || commands("long_click").isNotEmpty() ||
-        (type == "list_item" && commands("action").isNotEmpty())
+        (type == "list_item" && commands("action").isNotEmpty()) || pressableFigure
 
 private val PRESS_TYPES = setOf("button", "icon_button", "text_field", "switch", "checkbox", "chips", "image_picker", "video")
 
@@ -260,6 +260,8 @@ private fun UiNodeContent(node: JsonObject, scope: RenderScope, modifier: Modifi
             },
             modifier.common(node, scope),
         )
+        "chart" -> UiChart(node, scope, modifier) // 렌더러 39(LEADER-1092)
+        "canvas" -> UiCanvas(node, scope, modifier) // 렌더러 39
         "section" -> SectionHeader(node.str("title").orEmpty(), modifier.common(node, scope))
         "empty_state" -> EmptyState(
             node.str("text").orEmpty(),

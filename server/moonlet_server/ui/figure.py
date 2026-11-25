@@ -85,8 +85,8 @@ def _extra(data: dict, allowed: tuple[str, ...], path: str, err: Err, what: str)
 
 
 def fmt(v: float | int) -> str:
-    """천 단위 쉼표, 소수는 둘째 자리까지."""
-    s = f"{v:,.2f}" if isinstance(v, float) else f"{v:,}"
+    """천 단위 쉼표, 소수는 둘째 자리까지(아주 작은 값은 여섯째 자리까지)."""
+    s = f"{v:,.{6 if abs(v) < 0.01 else 2}f}" if isinstance(v, float) else f"{v:,}"
     if "." in s:
         s = s.rstrip("0").rstrip(".")
     return "0" if s == "-0" else s
