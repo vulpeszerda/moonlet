@@ -310,13 +310,14 @@ def _muted(value: str, style: str = "body_medium", **kw: Any) -> Node:
     return text(value, style=style, color="text_muted", **kw)
 
 
-def _tone_card(lines: list[str | None], mark: str, color: str, bg: str, *more: Node | None, **kw: Any) -> Node | None:
+def _tone_card(lines: list[str | None], mark: str, color: str, bg: str) -> Node | None:
     shown = [x for x in lines if x]
-    return card(*[text(f"{mark} {x}".strip(), style="body_medium", color=color) for x in shown], *more, color=bg, spacing="xs", **kw) if shown else None
+    return card(*[text(f"{mark} {x}".strip(), style="body_medium", color=color) for x in shown], color=bg, spacing="xs") if shown else None
 
 
-def _stop(*lines: str | None, more: Node | None = None) -> Node | None:
-    return _tone_card(list(lines), "■", "danger", "status_blocked_bg", more)
+def _stop(*lines: str | None) -> Node | None:
+    """막음 카드. 단추는 안에 두지 않고 카드 아래에 둔다(accent 글자가 이 바탕에서 4.5:1에 못 미친다, #890)."""
+    return _tone_card(list(lines), "■", "danger", "status_blocked_bg")
 
 
 def _warn(*lines: str | None) -> Node | None:
@@ -414,10 +415,8 @@ def _amount(h: Any, path: str, currency: str) -> Decimal | None:
     return dec(v)
 
 
-def _facts(total: Any, rate: Any, today: Any, room: Any, currency: str) -> Node:
-    """요약 세 칸(총 손익 · 오늘 · 살 수 있는 돈). 값 하나라도 11자를 넘으면 세 줄. 총 손익의 %는 늘 둘째 줄."""
-    cells = [("총 손익", t.signed(total, currency), t.tint(total), t.percent(rate)), ("오늘", t.signed(today, currency), t.tint(today), ""),
-             ("살 수 있는 돈", t.number(room, currency), "text" if room is not None else "text_muted", "")]
+def _cells(*cells: tuple[str, str, str, str]) -> Node:
+    """(이름, 값, 색, %) 세 칸. 값 하나라도 11자를 넘으면 이름 왼쪽·값 오른쪽 세 줄. %는 늘 둘째 줄."""
     wide = any(len(v) > 11 for _, v, _, _ in cells)
 
     def value(v: str, color: str, pct: str) -> list[Node]:
@@ -429,6 +428,12 @@ def _facts(total: Any, rate: Any, today: Any, room: Any, currency: str) -> Node:
                             align="top", width="fill") for name, v, c, pct in cells], spacing="xs", width="fill")
     return row(*[column(text(name, style="label_medium", color="text_muted"), *value(v, c, pct), spacing="none", weight=1) for name, v, c, pct in cells],
                spacing="sm", align="top", width="fill")
+
+
+def _facts(total: Any, rate: Any, today: Any, room: Any, currency: str) -> Node:
+    """홈 요약 — 총 손익 · 오늘 · 살 수 있는 돈."""
+    return _cells(("총 손익", t.signed(total, currency), t.tint(total), t.percent(rate)), ("오늘", t.signed(today, currency), t.tint(today), ""),
+                  ("살 수 있는 돈", t.number(room, currency), "text" if room is not None else "text_muted", ""))
 
 
 def _money_block(h: Any, power: Any, currency: str) -> list[Node]:
@@ -627,11 +632,9 @@ def item_screen(ctx: UiContext) -> dict:
     qty = dec(mine.get("quantity")) if mine else None
     if mine:
         pnl = as_dict(mine.get("profitLoss"))
-        cells = [("수량", t.count(qty), "text", ""), ("평균", t.number(mine.get("averagePurchasePrice"), cur), "text", ""),
-                 ("손익", t.signed(pnl.get("amount"), cur), t.tint(pnl.get("amount")), t.percent(pnl.get("rate")))]
-        body.append(card(text("내 보유", style="title_medium"), row(*[column(
-            text(n, style="label_medium", color="text_muted"), text(v, style="body_medium", color=c), pct and text(pct, style="body_medium", color=c) or None,
-            spacing="none", weight=1) for n, v, c, pct in cells], spacing="sm", align="top", width="fill")))
+        body.append(card(text("내 보유", style="title_medium"), _cells(
+            ("수량", t.count(qty), "text", ""), ("평균", t.number(mine.get("averagePurchasePrice"), cur), "text", ""),
+            ("손익", t.signed(pnl.get("amount"), cur), t.tint(pnl.get("amount")), t.percent(pnl.get("rate"))))))
     elif isinstance(got["h"], StockError):
         body.append(card(text("내 보유", style="title_medium"), _muted(t.NOT_GOT)))
     unsure = isinstance(got["h"], StockError)
@@ -712,7 +715,7 @@ def _order_screen(ctx: UiContext, error: str | None = None) -> dict:
         amount = f"{'약 ' if market else ''}{t.money(n * p, cur)} 주문이 맞아요" if n is not None and p is not None else "1억원 이상 주문이 맞아요"
         body += [_warn("1억원 이상 주문이에요."), checkbox("high", False, label=amount)]
     if pending:
-        body.append(_stop(stock_errors.MSG_PENDING, more=button("확인하러 가기", navigate(UNKNOWN, id=pending.id), variant="text")))
+        body += [_stop(stock_errors.MSG_PENDING), button("확인하러 가기", navigate(UNKNOWN, id=pending.id), variant="outlined", width="fill")]
     body.append(_stop(error))
     if state == "update":
         body.append(_muted(stock_errors.APPROVAL_MESSAGES["update"]))
@@ -852,11 +855,12 @@ def _detail_lines(ctx: UiContext, o: Order) -> list[str]:
     return out
 
 
-def _notice_card(note: tuple[str, str] | None, enroll: bool = True) -> Node | None:
+def _notice_card(note: tuple[str, str] | None, enroll: bool = True) -> list[Node | None]:
+    """막힘·실패 카드와 (등록이 풀렸으면) 그 아래 등록 단추."""
     if note is None:
-        return None
-    more = button("이 휴대폰 등록하기", navigate(DEVICE), variant="text") if enroll and note[0] in NEED_ENROLL else None
-    return _stop(note[1], more=more)
+        return []
+    more = button("이 휴대폰 등록하기", navigate(DEVICE), variant="outlined", width="fill") if enroll and note[0] in NEED_ENROLL else None
+    return [_stop(note[1]), more]
 
 
 def _follow(ctx: UiContext, order_id: int) -> tuple[Order, str | None]:
@@ -903,7 +907,7 @@ def _waiting_body(ctx: UiContext, o: Order, why: str | None, note: tuple[str, st
         _warn("가격이 2% 넘게 움직여 새 확인을 만들었어요. 앞 확인은 나가지 않았어요") if why == "moved" else None, top,
         _order_card(o, _word(o), "idle", False, False, t.made_on(o.view.get("made_on"))), _order_rows(o, _now(ctx)),
         _warn("1억원 이상 주문이에요 · 금액 확인함" if o.view.get("high") else None, *o.warnings, _repeat(ctx, o)),
-        _notice_card(note, enroll=top is None)]
+        *_notice_card(note, enroll=top is None)]
     if not away:
         body += [_muted(f"{until}까지 보낼 수 있어요. 지문을 대면 1건만 나가요."),
                  _muted("취소하면 토스에 새 주문으로 남아요.") if cancel_kind else None,
@@ -937,7 +941,7 @@ def _confirm_body(ctx: UiContext, o: Order, why: str | None) -> list[Node | None
     if o.status == "expired":
         can = not away or _has_phone(ctx)
         return [head(), _stop("2분이 지났어요. 가격이 바뀌었을 수 있어 다시 만들어 주세요. 주문은 나가지 않았어요"),
-                _notice_card(note if note and note[0] != "expired" else None),
+                *_notice_card(note if note and note[0] != "expired" else None),
                 None if away else _send_button(o, False),
                 button("다시 확인 만들기", call("again", id=o.id), variant="outlined", enabled=None if can else False, width="fill"),
                 None if can else _no_phone_line()]
@@ -960,7 +964,7 @@ def _confirm_body(ctx: UiContext, o: Order, why: str | None) -> list[Node | None
             return [head(), _muted("가격이 2% 넘게 움직여 앞 확인은 나가지 않았어요. 새 확인을 만들고 있어요.")]
         return [head(), _muted("가격이 2% 넘게 움직여 앞 확인은 나가지 않았어요. 다시 적어 주세요."), again]
     if o.code == "price_moved":
-        return [head(), _muted("가격이 2% 넘게 움직였어요. 이 확인은 나가지 않았어요"), _notice_card(note), again]
+        return [head(), _muted("가격이 2% 넘게 움직였어요. 이 확인은 나가지 않았어요"), *_notice_card(note), again]
     gone = "증권 키가 바뀌어 이 확인은 버렸어요. 주문은 나가지 않았어요" if o.code == "withdrawn" else "이 확인은 버렸어요. 주문은 나가지 않았어요"
     return [head(), _muted(gone), again]
 
@@ -1309,7 +1313,7 @@ def device_screen(ctx: UiContext) -> dict:
         note = (state, stock_errors.APPROVAL_MESSAGES[state])
     if here:
         mine = card(status("등록됨", "live"), text(f"이 휴대폰 · {here.label}", style="title_medium"), _muted(_phone_dates(here, now)),
-                    _notice_card(note, enroll=False),
+                    *_notice_card(note, enroll=False),
                     row(button("지문 시험", call("test_begin"), variant="outlined", enabled=None if state == "ready" else False, weight=1),
                         _release_button(here, "danger", weight=1), spacing="sm", width="fill"))
     else:
@@ -1317,7 +1321,7 @@ def device_screen(ctx: UiContext) -> dict:
         label = "이 휴대폰 등록하기" if code is None or code in NEED_ENROLL or code == "locked" else "다시 해 보기"
         mine = card(status("등록 안 됨", "idle"), text("이 휴대폰", style="title_medium"),
                     _muted("등록하면 이 휴대폰의 지문으로 주문할 수 있어요. 구글 계정을 한 번 고르고 지문을 한 번 대요. 주문은 나가지 않아요."),
-                    _notice_card(note, enroll=False),
+                    *_notice_card(note, enroll=False),
                     None if code in NO_RETRY or state != "not_enrolled" else button(label, call("enroll_begin"), width="fill"))
     body = [mine, None if here else _muted("지문은 이 휴대폰 밖으로 나가지 않아요. 휴대폰 잠금 번호로는 주문할 수 없어요.", "body_small")]
     if others:

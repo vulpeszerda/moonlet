@@ -29,7 +29,7 @@ from moonlet_server.ui.screens import cc as cc_screen
 
 from cc_fixtures import TF_CHATS, TF_MODULE_TARGET, FakeEngine
 from news_fixtures import fill_news
-from stock_fixtures import BIG, CONFIRM_SCENES, EMPTY, HOLDINGS, PHONE_HEADERS, fill_stock
+from stock_fixtures import BIG, CONFIRM_SCENES, EMPTY, HOLDINGS, MILLIONS, PHONE_HEADERS, SIX, fill_stock
 from studio_fixtures import make_character_set, make_set, make_shorts_set, make_video_set
 from test_api import OWNER, login
 from test_ui import action, walk
@@ -44,7 +44,7 @@ DEVICE = {"deploy.family": {"X-Moonlet-Client": "android/36/snapshot", "X-Moonle
           "deploy": {"X-Moonlet-Client": "desktop/38/snapshot", "X-Moonlet-Release": "desktop"}}
 STOCK_OTHER = {"X-Moonlet-Client": "android/117/phone-0009"}  # 아직 등록하지 않은 휴대폰
 STOCK_PC = {"X-Moonlet-Client": "desktop/38/desktop-0001"}
-STOCK_HELD = {"stock-big": BIG, "stock-empty": EMPTY}  # 이 장면만 다른 보유
+STOCK_HELD = {"stock-big": BIG, "stock-empty": EMPTY, "stock-six": SIX, "stock-item-big": MILLIONS}  # 이 장면만 다른 보유
 STOCK_WAITING = {"stock-wait1": ("pc",), "stock-wait3": ("pc", "alfa", "pccancel"), "stock-wait3-pc": ("pc", "alfa", "pccancel")}  # 홈의 기다리는 줄
 
 
@@ -168,10 +168,12 @@ SNAPSHOTS = [
     # 확인 필요 · 증권 키 · 주문용 휴대폰(등록됨 · 등록 전 · PC). 값은 모두 가짜(stock_fixtures)
     ("stock", "stock", {}),
     ("stock-big", "stock", {}),
+    ("stock-six", "stock", {}),
     ("stock-empty", "stock", {}),
     ("stock-nokey", "stock", {}),
     ("stock-find", "stock/find", {}),
     ("stock-item", "stock/item", {"symbol": "000001"}),
+    ("stock-item-big", "stock/item", {"symbol": "000001"}),
     ("stock-item-fraction", "stock/item", {"symbol": "BETA"}),
     ("stock-order", "stock/order", {"symbol": "000001", "side": "sell"}),
     ("stock-order-enroll", "stock/order", {"symbol": "000002", "side": "buy"}),
@@ -188,6 +190,7 @@ SNAPSHOTS = [
     ("stock-confirm-frompc-none", "stock/confirm", {"id": "{stock-pc}"}),
     ("stock-confirm-frompchigh", "stock/confirm", {"id": "{stock-pchigh}"}),
     *((f"stock-confirm-{s}", "stock/confirm", {"id": f"{{stock-{s}}}"}) for s in CONFIRM_SCENES),
+    ("stock-confirm-lostkey-enroll", "stock/confirm", {"id": "{stock-lostkey}"}),
     ("stock-orders", "stock/orders", {}),
     ("stock-orders-one", "stock/orders/one", {"id": "TOSS-OPEN"}),
     ("stock-unknown", "stock/unknown", {"id": "{stock-unknown}"}),
@@ -1076,6 +1079,7 @@ def test_snapshot_screens_render(env):
     if out:
         (Path(out) / "json").mkdir(parents=True, exist_ok=True)
     natives: dict = {}
+    blocked = 0
     for name, r in render_snapshots(env, natives=natives):
         assert r.status_code == 200, (name, r.text)
         # composer(렌더러 8)를 쓰지 않는 화면은 렌더러 7 앱에도 그대로 간다 — compat 낮추기가 다른 화면을 바꾸지 않는다(설계 12절)
@@ -1085,6 +1089,10 @@ def test_snapshot_screens_render(env):
         if r.json().get("bg") != "bg_grouped":
             assert not list_cards(r.json()["body"]), (name, "목록은 nodes.list_group으로")
         assert not shared_inputs(r.json()), (name, "시트마다 입력 칸 id를 다르게 — 같으면 다른 시트에 적은 값이 섞인다(DV-1833)")
+        if r.json()["route"].split("/")[0] == "stock":  # 막음 카드 바탕에서 단추 글자(accent)는 4.5:1에 못 미친다(#890)
+            stops = [n for n in walk(r.json()["body"]) if n.get("color") == "status_blocked_bg"]
+            assert not [x for x in walk(stops) if x.get("type") == "button"], (name, "단추는 막음 카드 아래에")
+            blocked += len(stops)
         for _, title in ROW_SHEETS.get(name, ()):
             assert row_sheet_screen(r.json(), title)["body"], (name, title)  # 그 줄이 시트를 연다
         if out:
@@ -1100,6 +1108,7 @@ def test_snapshot_screens_render(env):
             for suffix, title in ROW_SHEETS.get(name, ()):  # 본문 줄을 누른 바텀시트(LEADER-733·883 — 고르기)를 화면 한 장으로
                 (Path(out) / "json" / f"{name}-{suffix}.json").write_text(
                     json.dumps(row_sheet_screen(r.json(), title), ensure_ascii=False, indent=1))
+    assert blocked >= 4
     assert natives and all("items" in v or v.get("off") for k, v in natives.items() if not k.startswith(("list/", "new/", "page/", "app/", "store/")))
     assert natives["store/admin-cc"]["state"]["sessions"]
     assert natives["app/admin-cc-new"]["state"]["repos"] and natives["app/admin-cc-new"]["git"]["git"]

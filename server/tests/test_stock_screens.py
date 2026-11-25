@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from stock_fixtures import (
-    BIG, EMPTY, HOLDINGS, NOW, PHONE, ScreenBroker, add_listings, add_phone, clear_memory, holding, make_stock, overview, set_order,
+    BIG, EMPTY, HOLDINGS, MILLIONS, NOW, PHONE, SIX, ScreenBroker, add_listings, add_phone, clear_memory, holding, make_stock, overview, set_order,
 )
 from test_messaging import auth, client, push  # noqa: F401
 from test_stock import B, ID, ID2, SECRET, SECRET2, me  # noqa: F401
@@ -306,6 +306,23 @@ def test_item(svc, toss, page):
     assert buy["action"] == {"type": "navigate", "route": "stock/order", "params": {"symbol": "000001", "side": "buy"}}
 
 
+def test_item_big_amounts_become_three_lines(svc, toss, page):
+    """홈 요약과 같은 규칙(#890) — 11자를 넘으면 이름 왼쪽·값 오른쪽 세 줄, %는 손익 아래 줄."""
+    mine = lambda symbol: next(n for n in page("stock/item", symbol=symbol)["body"] if n["type"] == "card")["children"]  # noqa: E731
+    toss.held = MILLIONS
+    title, facts = mine("000001")
+    assert title["text"] == "내 보유" and facts["type"] == "column"
+    assert [[r["children"][0]["text"], *(v["text"] for v in r["children"][1]["children"])] for r in facts["children"]] == [
+        ["수량", "1,200주"], ["평균", "68,212"], ["손익", "▲ +12,345,678", "+15.1%"]]
+    assert {(v["align"], v["color"]) for v in facts["children"][2]["children"][1]["children"]} == {("end", "danger")}
+    toss.held = BIG
+    assert mine("000009")[1]["type"] == "column"
+    for held, pnl in ((HOLDINGS, "▲ +87,600"), (SIX, "▲ +123,456")):
+        toss.held = held
+        facts = mine("000001")[1]
+        assert facts["type"] == "row" and [v["text"] for v in facts["children"][2]["children"]][:2] == ["손익", pnl]
+
+
 def test_item_below_one_share_cannot_be_sold(svc, toss, page):
     p = page("stock/item", symbol="BETA")
     assert find_button(p, "매도")["enabled"] is False and "enabled" not in find_button(p, "매수")
@@ -372,7 +389,9 @@ def test_unknown_order_blocks_the_same_side_on_the_input(client, svc, phone, des
     set_order(client.app, o.id, status="unknown", sent_ms=NOW)
     p = page("stock/order", **BUY)
     assert errors.MSG_PENDING in shown(p) and find_button(p, "확인 화면 보기")["enabled"] is False
-    assert find_button(p, "확인하러 가기")["action"]["params"] == {"id": str(o.id)}
+    i = next(i for i, n in enumerate(p["body"]) if n.get("color") == "status_blocked_bg")  # 카드 · 단추 · 확인 화면 보기
+    assert [n["label"] for n in p["body"][i + 1:i + 3]] == ["확인하러 가기", "확인 화면 보기"]
+    assert p["body"][i + 1] | {"variant": "outlined", "width": "fill"} == p["body"][i + 1] and p["body"][i + 1]["action"]["params"] == {"id": str(o.id)}
     assert "enabled" not in find_button(page("stock/order", symbol="000001", side="sell"), "확인 화면 보기")
 
 
@@ -1114,6 +1133,17 @@ def test_lost_key_on_confirm_leads_to_enrolling(svc, phone, desk, page, tap, me)
     assert "휴대폰에 지문이 더해져 등록이 풀렸어요. 다시 등록해 주세요." in shown(p) and find_button(p, "지문으로 매수 1건 보내기")["enabled"] is False
     assert p["body"][0]["variant"] == "tinted" and find_button(p, "등록하기")["action"]["route"] == "stock/device" and find_button(p, "이 휴대폰 등록하기") is None
     assert desk.get(me, o.id).status == "waiting"
+
+
+@pytest.mark.parametrize("state", [{"status": "expired"}, {"status": "canceled", "code": "price_moved"}])
+def test_enroll_button_is_below_the_blocked_card(client, svc, phone, desk, page, me, state):  # noqa: F811
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    set_order(client.app, o.id, **state)
+    stock_ui._NOTICES.put((me, "confirm", str(o.id)), ("changed", errors.APPROVAL_MESSAGES["changed"], float("inf")))
+    body = page("stock/confirm", id=o.id, device="phone-0009")["body"]
+    i = next(i for i, n in enumerate(body) if n.get("color") == "status_blocked_bg" and errors.APPROVAL_MESSAGES["changed"] in n["children"][0]["text"])
+    more = body[i + 1]
+    assert (more["label"], more["variant"], more["width"], more["action"]["route"]) == ("이 휴대폰 등록하기", "outlined", "fill", "stock/device")
 
 
 def test_calendar_uses_the_answer(svc, toss, page):

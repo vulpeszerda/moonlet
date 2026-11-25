@@ -7,6 +7,7 @@ import httpx
 from sqlalchemy import insert, update
 
 from moonlet_server.stock import StockService
+from moonlet_server.stock.errors import APPROVAL_MESSAGES
 from moonlet_server.stock.models import StockApprover, StockListing, StockOrder
 from moonlet_server.ui.screens import stock as stock_ui
 
@@ -42,6 +43,10 @@ HOLDINGS = overview([
 BIG = overview([holding("000009", "사아중공업", "KR", "6000", "193500", "214125", "1284750000", "123456700", "0.1063")],
                ("1161293300", "1284750000", "123456700", "-2140000"))
 EMPTY = overview([])
+MILLIONS = overview([holding("000001", "가나전자", "KR", "1200", "68211.935", "78500", "94200000", "12345678", "0.1508")],
+                    ("81854322", "94200000", "12345678", "1440000"))  # 손익 8자리(#890)
+SIX = overview([holding("000001", "가나전자", "KR", "12", "68212", "78500", "942000", "123456", "0.1508")],
+               ("818544", "942000", "123456", "14400"))  # 손익 6자리 — 홈 세 칸이 버티는지 잰다(#890)
 
 
 class ScreenBroker(FakeBroker):
@@ -164,6 +169,9 @@ def fill_stock(app, user_id):
         ids[name] = buy(kind="sell" if name == "moved" else "buy", symbol="000002" if name == "moved" else "000004", quantity=4 if name == "moved" else 2, price="78000").id
         set_order(app, ids[name], **kw)
     buy(kind="sell", symbol="000002", quantity=4, made_on="desktop", moved_from=ids["moved"])
+    ids["lostkey"] = buy(made_on="android").id  # 기다리는 새 등록이 풀림(#890)
+    set_order(app, ids["lostkey"], status="expired")
+    stock_ui._NOTICES.put((user_id, "confirm", str(ids["lostkey"])), ("changed", APPROVAL_MESSAGES["changed"], float("inf")))
     ids["unknown"] = buy().id
     set_order(app, ids["unknown"], status="unknown", code="no_answer", **sent)
     broker.add_mock("TOSS-LIKE", quantity="3", price="78000", status="PENDING", orderedAt="2026-11-25T14:33:08+09:00")
