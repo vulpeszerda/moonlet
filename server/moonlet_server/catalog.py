@@ -47,6 +47,9 @@ FEATURES: tuple[Feature, ...] = (
     # 역할 권한 메뉴라 Captain만 자동으로 갖는다(UP-298 A) — Crew·Visitor 기본값·DEFAULT_ADDITIONS에는 넣지 않는다.
     # 가족에게는 집주인이 '역할' 화면 스위치로 연다(OWNER_FEATURES에 두면 그 스위치가 없다).
     Feature("calc", "부동산 계산기", "life", 25, "calculate"),
+    # 자기 토스증권 키로 보고 주문하는 주식(집주인 지시 LEADER-1081, 화면 UX-314). 화면 ui/screens/stock.py. 막대 고정 없음.
+    # 역할 권한 그대로(UP-315) — Captain만 자동으로 갖고 Crew·Visitor 기본값·DEFAULT_ADDITIONS에는 넣지 않는다.
+    Feature("stock", "주식", "life", 26, "trending_up"),
     Feature("admin.members", "구성원", "admin", 42, "person"),
     Feature("admin.roles", "역할", "admin", 43, "star"),
 )
