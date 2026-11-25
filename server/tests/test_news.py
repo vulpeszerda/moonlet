@@ -7,6 +7,7 @@ import sqlite3
 import stat
 import threading
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import inspect, select
@@ -907,7 +908,7 @@ def test_start_closes_interrupted_round(db, monkeypatch):
         done = asyncio.Event()
         loop = asyncio.get_running_loop()
 
-        def run_due():
+        def run_due(now):
             with db.open() as s:
                 seen.append(s.scalar(select(NewsRun.status)))
             loop.call_soon_threadsafe(done.set)
@@ -919,6 +920,41 @@ def test_start_closes_interrupted_round(db, monkeypatch):
 
     asyncio.run(go())
     assert seen == ["failed"]
+
+
+@pytest.mark.parametrize("limited, at", [(False, kst(10, 50)), (True, kst(11, 32))])
+def test_loop_woken_just_before_start_is_not_late(db, monkeypatch, limited, at):
+    """#926: 예정 시각 바로 앞에서 깨어도(시각을 볼 때마다 20ms가 흐름) 회차·다시 만들기가 5분을 건너뛰지 않는다."""
+    if limited:
+        _limited(db, kst(11), kst(11, 30))
+    clock, started = [at - timedelta(milliseconds=30)], []
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            clock[0] += timedelta(milliseconds=20)
+            return clock[0] - timedelta(milliseconds=20)
+
+    class Stop(Exception):
+        pass
+
+    async def sleep(seconds):
+        if started:
+            raise Stop
+        clock[0] += timedelta(seconds=seconds)
+
+    def factory(cfg):
+        started.append(clock[0])
+        raise RuntimeError("시작한 시각만 본다")
+
+    clock[0] -= timedelta(seconds=60)  # 기동 직후 쉬는 1분
+    monkeypatch.setattr("moonlet_server.news.scheduler.datetime", Clock)
+    monkeypatch.setattr("moonlet_server.news.scheduler.asyncio", SimpleNamespace(sleep=sleep, to_thread=asyncio.to_thread))
+    sched = NewsScheduler(db.settings, db, pipeline_factory=factory)
+    sched.close_interrupted = lambda: None  # 시계를 건드리지 않게
+    with pytest.raises(Stop):
+        asyncio.run(sched._loop())
+    assert at <= started[0] <= at + timedelta(seconds=2)
 
 
 def _killed(db, sched, run):
