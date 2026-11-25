@@ -37,8 +37,9 @@ def _kst(value: str) -> str:
     return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(KST).strftime("%m/%d %H:%M")
 
 
-def _who(actor: str) -> str:
-    return "맥" if actor == "mac-cli" else "앱"
+def _who(actor: str | None) -> str:
+    """앱에서 저장하면 로그인 이메일이 남는다. 그 밖(secret 명령·운영 스크립트·서명 열쇠 만들기)은 모두 이 맥에서 한 일이다."""
+    return "앱" if "@" in (actor or "") else "맥"
 
 
 def _field(ctx: UiContext, name: str, key: str | None) -> str:
@@ -104,7 +105,7 @@ def _row(ctx: UiContext, e: dict) -> dict:
 
 
 def _log_row(entry: dict) -> dict:
-    who = "맥(CLI)" if entry.get("actor") == "mac-cli" else "앱"
+    who = "맥(CLI)" if entry.get("actor") == "mac-cli" else _who(entry.get("actor"))
     return list_item(f"{entry.get('name', '')} {OPS.get(entry.get('op'), entry.get('op', ''))}",
                      supporting=f"{_kst(entry.get('at', ''))} · {who}")
 

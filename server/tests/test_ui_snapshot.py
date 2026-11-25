@@ -687,11 +687,11 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
          "merged_at": 100.0}])
     # 배포 상태(LEADER-551): Android는 다 나갔고, Mac은 대기, Windows는 마지막 배포가 실패
     store.set_status("windows", "failed", "1.0.38", "Windows 빌드 실패: https://github.com/vulpeszerda/moonlet/actions/runs/42230183841")
-    # 비밀 토큰 저장소(임시 폴더, conftest): 앱에서 넣은 것 · 맥에서 넣은 것 · 짧은 값 · 서버가 쓰는 값. 값은 모두 가짜
+    # 비밀 토큰 저장소(임시 폴더, conftest): 앱에서 넣은 것 · 맥에서 넣은 것 · 짧은 값 · 운영 스크립트가 넣은 서버 값. 값은 모두 가짜
     for name, value, desc, actor in (("OPENAI_API_KEY", "fake-openai-000000a1b2", "이미지 생성 도구", OWNER),
                                      ("GITHUB_TOKEN", "fake-github-000000c3d4", "issue 감시 스크립트", "mac-cli"),
                                      ("WEATHER_API_KEY", "short", "홈 날씨 카드", OWNER),
-                                     ("MOONLET_JWT_SECRET", "fake-jwt-secret-0000000000e5f6", "로그인 서명 키", "mac-cli")):
+                                     ("MOONLET_JWT_SECRET", "fake-jwt-secret-0000000000e5f6", "로그인 서명 키", "dvops:DV-559")):
         secret_store.put(name, value, desc, actor)
     fill_calc(client, owner)
     owner_id = next(u["id"] for u in client.get("/api/admin/members", headers=owner).json() if u["email"] == OWNER)
