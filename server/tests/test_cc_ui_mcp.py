@@ -60,7 +60,7 @@ def test_object_input_is_checked_like_text():
 def test_reports_path_and_fix_same_as_renderer():
     block = json.dumps({"tree": {"type": "column", "children": [{"type": "text", "text": "a"}, {"type": "text", "text": "b", "color": "#ff0000"}]}})
     r = _call(block)
-    assert r["isError"] and r["content"][0]["text"].startswith("일부만 그려짐(자유형)")
+    assert r["isError"] and r["content"][0]["text"].startswith("일부만 그려짐(자유형) — 아래 부분은 빠지거나 원문 글로 보이거나 읽기 어렵습니다. 고칠 것:")
     for e in chat_ui.check(block).errors:  # 그릴 때와 같은 오류 글
         assert e in r["content"][0]["text"]
     assert "tree.children[1].color" in r["content"][0]["text"]

@@ -1,0 +1,53 @@
+질문: 안방 가구 배치 그림(canvas) 하나 그려 줘. 벽걸이 TV 아래 서랍장, 그 옆에 방문과 문 열리는 자리, 화장대, 붙박이장 세 칸, 퀸 침대와 협탁 두 개, 베란다 문, 에어컨, 가습기까지 이름을 다 적고, 문에서 침대까지 지나다니는 길도 표시해 줘. 답에 그림만 넣어 줘.
+답:
+방 배치도를 그려서 검사부터 해볼게요.
+도구: mcp__moonlet_ui__check_ui 
+답:
+닫힌장 제목 글자가 그림 밖으로 나가서 자리를 안으로 옮겨 다시 검사할게요.
+도구: mcp__moonlet_ui__check_ui 
+도구: mcp__moonlet_ui__check_ui 
+답:
+검사를 통과했으니 바로 그림만 넣어드릴게요.
+
+```moonlet-ui
+{"template":"canvas","data":{"size":[160,110],"desc":"안방 배치: 위쪽 벽 TV와 서랍장, 좌측 상단 방문과 열리는 방향, 좌측 화장대, 우측 붙박이장 3칸, 중앙 퀸침대와 협탁 2개, 우상단 에어컨, 침대 옆 가습기, 하단 베란다문, 문에서 침대까지 이동경로 표시","draw":[
+{"op":"line","x1":5,"y1":5,"x2":155,"y2":5,"stroke":"line_strong","width":2},
+{"op":"line","x1":5,"y1":5,"x2":5,"y2":15,"stroke":"line_strong","width":2},
+{"op":"line","x1":5,"y1":30,"x2":5,"y2":100,"stroke":"line_strong","width":2},
+{"op":"line","x1":155,"y1":5,"x2":155,"y2":100,"stroke":"line_strong","width":2},
+{"op":"line","x1":5,"y1":100,"x2":60,"y2":100,"stroke":"line_strong","width":2},
+{"op":"line","x1":100,"y1":100,"x2":155,"y2":100,"stroke":"line_strong","width":2},
+{"op":"line","x1":5,"y1":30,"x2":20,"y2":30,"stroke":"text_muted","width":1.5},
+{"op":"arc","cx":5,"cy":30,"r":15,"from":0,"to":90,"stroke":"text_muted","width":1.5},
+{"op":"text","x":16,"y":22,"text":"방문(열림)","anchor":"center"},
+{"op":"rect","x":55,"y":6,"w":50,"h":4,"fill":"text_muted","stroke":"text_muted"},
+{"op":"text","x":80,"y":8,"text":"TV","anchor":"center","color":"paper"},
+{"op":"rect","x":55,"y":11,"w":50,"h":14,"stroke":"chart_1"},
+{"op":"text","x":80,"y":18,"text":"서랍장","anchor":"center"},
+{"op":"rect","x":141,"y":5,"w":14,"h":55,"stroke":"chart_3"},
+{"op":"line","x1":141,"y1":23,"x2":155,"y2":23,"stroke":"chart_3","width":1},
+{"op":"line","x1":141,"y1":42,"x2":155,"y2":42,"stroke":"chart_3","width":1},
+{"op":"text","x":148,"y":10,"text":"옷장","anchor":"center"},
+{"op":"text","x":148,"y":17,"text":"1칸","anchor":"center"},
+{"op":"text","x":148,"y":32,"text":"2칸","anchor":"center"},
+{"op":"text","x":148,"y":50,"text":"3칸","anchor":"center"},
+{"op":"rect","x":8,"y":38,"w":10,"h":18,"stroke":"chart_4"},
+{"op":"text","x":13,"y":47,"text":"화장대","anchor":"center"},
+{"op":"rect","x":118,"y":6,"w":20,"h":5,"fill":"text_muted","stroke":"text_muted"},
+{"op":"text","x":128,"y":8.5,"text":"에어컨","anchor":"center","color":"paper"},
+{"op":"rect","x":55,"y":65,"w":50,"h":30,"stroke":"chart_5"},
+{"op":"text","x":80,"y":80,"text":"퀸침대","anchor":"center"},
+{"op":"rect","x":43,"y":70,"w":10,"h":12,"stroke":"chart_5"},
+{"op":"text","x":48,"y":76,"text":"협탁","anchor":"center"},
+{"op":"rect","x":107,"y":70,"w":10,"h":12,"stroke":"chart_5"},
+{"op":"text","x":112,"y":76,"text":"협탁","anchor":"center"},
+{"op":"circle","cx":38,"cy":88,"r":3,"stroke":"chart_6"},
+{"op":"text","x":38,"y":96,"text":"가습기","anchor":"center"},
+{"op":"line","x1":60,"y1":100,"x2":100,"y2":100,"stroke":"chart_2","width":3},
+{"op":"text","x":80,"y":105,"text":"베란다","anchor":"center"},
+{"op":"path","d":"M15,35 L45,55 L70,68","stroke":"chart_2","width":2},
+{"op":"text","x":30,"y":48,"text":"이동경로","anchor":"center"}
+]}}
+```
+턴 끝: ok  148832ms
+세션 306 지움(행 1, 턴 [1107])

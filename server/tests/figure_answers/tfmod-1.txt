@@ -1,0 +1,35 @@
+질문: 거실 배치를 그림(canvas) 하나로 그려 줘. 가로 4m 세로 3.5m이고, 북쪽 벽에 TV와 TV장, 공기청정기가 있고 바로 옆이 문 자리야. 동쪽 벽에 책장과 스탠드, 가운데 러그 위에 낮은 탁자, 남쪽에 3인 소파와 양옆 협탁 두 개가 있어. 물건 이름을 모두 적어 줘. 답에 그림만 넣어 줘.
+답:
+거실 배치를 그림으로 그려드릴게요.
+도구: mcp__moonlet_ui__check_ui 
+답:
+```moonlet-ui
+{"template":"canvas","data":{"size":[80,70],"desc":"거실 평면도(4m x 3.5m). 북쪽 벽: TV, TV장, 공기청정기, 그 옆 문. 동쪽 벽: 책장, 스탠드. 가운데 러그 위 낮은 탁자. 남쪽 벽: 3인 소파, 양옆 협탁 두 개.","draw":[
+{"op":"rect","x":0,"y":0,"w":80,"h":70,"stroke":"line_strong"},
+{"op":"rect","x":14,"y":6,"w":24,"h":8,"fill":"chart_2","stroke":"chart_2"},
+{"op":"text","x":26,"y":10,"text":"TV장","anchor":"center"},
+{"op":"rect","x":18,"y":1,"w":16,"h":4,"fill":"text_muted","stroke":"text_muted"},
+{"op":"text","x":26,"y":3,"text":"TV","anchor":"center","color":"paper"},
+{"op":"rect","x":40,"y":5,"w":9,"h":11,"fill":"chart_3","stroke":"chart_3"},
+{"op":"text","x":44.5,"y":10.5,"text":"공청기","anchor":"center"},
+{"op":"arc","cx":51,"cy":0,"r":15,"from":90,"to":180,"stroke":"line"},
+{"op":"line","x1":51,"y1":0,"x2":51,"y2":15,"stroke":"line"},
+{"op":"text","x":58,"y":10,"text":"문","anchor":"start"},
+{"op":"rect","x":70,"y":18,"w":8,"h":20,"fill":"chart_4","stroke":"chart_4"},
+{"op":"text","x":74,"y":28,"text":"책장","anchor":"center"},
+{"op":"circle","cx":74,"cy":44,"r":4,"stroke":"chart_5"},
+{"op":"text","x":74,"y":52,"text":"스탠드","anchor":"center"},
+{"op":"rect","x":20,"y":28,"w":38,"h":22,"stroke":"track"},
+{"op":"text","x":24,"y":32,"text":"러그","anchor":"start","color":"text_muted"},
+{"op":"rect","x":31,"y":35,"w":16,"h":10,"fill":"chart_1","stroke":"chart_1"},
+{"op":"text","x":39,"y":40,"text":"탁자","anchor":"center"},
+{"op":"rect","x":15,"y":56,"w":45,"h":11,"fill":"chart_6","stroke":"chart_6"},
+{"op":"text","x":37,"y":61,"text":"소파","anchor":"center"},
+{"op":"rect","x":2,"y":56,"w":10,"h":11,"fill":"chart_2","stroke":"chart_2"},
+{"op":"text","x":7,"y":61,"text":"협탁","anchor":"center"},
+{"op":"rect","x":63,"y":56,"w":10,"h":11,"fill":"chart_2","stroke":"chart_2"},
+{"op":"text","x":68,"y":61,"text":"협탁","anchor":"center"}
+]}}
+```
+턴 끝: ok  53529ms
+세션 305 지움(행 1, 턴 [1105])

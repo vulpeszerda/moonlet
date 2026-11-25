@@ -1,6 +1,7 @@
 """차트(chart)·좌표 그림(canvas) 노드 — 검사·한도·대체 글·바탕 규칙(집주인 지시 LEADER-1092, UX-317, 결정 UP-322~325)."""
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -253,6 +254,71 @@ def test_text_outside_is_reported_at_304dp():
     r, _ = one({"op": "text", "x": 95, "y": 50, "text": "그림 밖으로 나가는 긴 글"})
     assert "나감" in r.errors[0]
     assert one({"op": "text", "x": 50, "y": 50, "text": "가운데", "anchor": "center"})[0].errors == []
+
+
+# ── 덮인 글·겹친 글(moonlet.UX-327) — 실제 모델이 그린 그림 여섯 ──
+
+ANSWERS = Path(__file__).parent / "figure_answers"
+
+
+@pytest.mark.parametrize("name,want", [
+    ("tfmod", ["data.draw[2].text: \"문 자리\" 글이 뒤에 그린 rect(draw[3])에 덮임 — 글을 다른 자리로 — 도형 안 글이면 도형 뒤에 쓰기"]),
+    ("tfmod-2", ["data.draw[35].text: \"이동경로\" 글이 \"화장대\" 글(draw[21])과 겹침 — 세로로 6칸 이상 떼거나 짧게"]),
+    ("tfmod-1", []), ("griffin-1", []), ("griffin-2", []), ("griffin-3", []),
+])
+def test_unreadable_text_in_real_answers(name, want):
+    [src] = markdown.ui_sources((ANSWERS / f"{name}.txt").read_text())
+    r = chat_ui.check(src)
+    assert r.errors == want
+    assert len(r.node["draw"]) == len(json.loads(src)["data"]["draw"])  # 알리기만 하고 빼지 않는다
+
+
+NAME = {"op": "text", "x": 152, "y": 50, "text": "가나", "anchor": "center"}  # 304칸 = 304dp: 가로 140~164, 세로 44~56
+WALL = {"op": "rect", "x": 130, "y": 30, "w": 60, "h": 40}
+
+
+def drawn(*ops) -> list[str]:
+    return check("canvas", {"size": [304, 200], "desc": "d", "draw": list(ops)}).errors
+
+
+def test_text_covered_by_later_shape():
+    for fill in ("text", "paper", "track", "line"):  # 채우기 색은 가리지 않는다
+        assert drawn(NAME, {**WALL, "fill": fill}) == ["data.draw[0].text: \"가나\" 글이 뒤에 그린 rect(draw[1])에 덮임 — 글을 다른 자리로 — 도형 안 글이면 도형 뒤에 쓰기"]
+        assert drawn({**WALL, "fill": fill}, NAME) == []  # 글이 뒤에 오면 읽힌다
+    for ok in ({**WALL, "fill": "chart_1"}, {**WALL, "fill": "text", "alpha": 0.49}, {**WALL, "stroke": "text"}, {**WALL, "fill": "text", "w": 15.9},
+               {"op": "circle", "cx": 152, "cy": 90, "r": 34.5, "fill": "text"}, {"op": "arc", "cx": 152, "cy": 50, "r": 40, "from": 0, "to": 360, "fill": "text"},
+               {"op": "poly", "points": [[130, 30], [190, 30], [190, 70], [130, 70]], "close": True, "fill": "text"},
+               {"op": "path", "d": "M130 30H190V70H130Z", "fill": "text"}, {"op": "line", "x1": 130, "y1": 50, "x2": 190, "y2": 50, "width": 12}):
+        assert drawn(NAME, ok) == [], ok
+    for bad in ({**WALL, "fill": "chart_1", "alpha": 0.5}, {**WALL, "fill": "text", "w": 16}, {"op": "circle", "cx": 152, "cy": 50, "r": 12, "fill": "track"}):
+        assert len(drawn(NAME, bad)) == 1, bad
+    assert len(drawn(NAME, {**WALL, "fill": "text"}, {**WALL, "fill": "track"})) == 1  # 처음 것 하나만
+    assert "rect(draw[2])" in drawn(NAME, {"op": "spline"}, {**WALL, "fill": "text"})[1]  # 뺀 명령이 있어도 모델이 쓴 번호
+
+
+def test_texts_overlapping_each_other():
+    def at(dx, dy, **more):
+        return {**NAME, "x": 152 + dx, "y": 50 + dy, "text": "다라", **more}
+    assert drawn(NAME, at(20, 8)) == ["data.draw[1].text: \"다라\" 글이 \"가나\" 글(draw[0])과 겹침 — 세로로 4칸 이상 떼거나 짧게"]
+    for ok in (at(20.5, 0), at(0, 8.5), at(0, 12)):  # 가로나 세로가 4dp 미만
+        assert drawn(NAME, ok) == [], ok
+    assert len(drawn(NAME, at(1, 0), at(2, 0))) == 2  # 글마다 처음 것 하나, 쌍은 한 번만
+    assert "글(draw[2])" in drawn({"op": "spline"}, {**WALL, "stroke": "text"}, NAME, at(0, 0))[1]
+
+
+def test_builder_does_not_complain_and_biggest_figure_is_fast():
+    assert len(canvas(size=[304, 200], desc="d", draw=[NAME, {**WALL, "fill": "text"}, NAME])["draw"]) == 3
+    # 글 칸 40개 모두에 원 110개가 걸리지만 1/4을 못 덮어 끝까지 훑는다
+    texts = [{"op": "text", "x": i % 3, "y": 100 + i % 4, "text": "가나다라마바사아자차카타파하" + "가나다라마바사아자차"} for i in range(40)]
+    dots = [{"op": "circle", "cx": 152, "cy": 100, "r": 1 + i / 100, "fill": "text"} for i in range(110)]
+    data = {"size": [304, 200], "desc": "d", "draw": texts + dots}
+    times = []
+    for _ in range(5):
+        t0 = time.perf_counter()
+        figure.check_canvas(data, "data", lambda *a: None, lambda v, p: v)
+        times.append(time.perf_counter() - t0)
+    print(f"글 40·도형 110 그림 검사 {min(times) * 1000:.1f}ms")
+    assert min(times) < 0.1
 
 
 # ── 멈추지 않는다 ──
