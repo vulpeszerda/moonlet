@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     # 도구마다 `watch`를 띄워 기록 상태·화면을 실시간 갱신할지. 도구 준비 여부는 studio_scan_seconds마다 다시 본다.
     studio_watch: bool = True
     studio_scan_seconds: float = 15.0
+    # GPU 디스패처(미디어 도구의 GPU 작업을 줄 세우는 상시 프로세스)가 멈추면 집주인에게 알린다(gpu_watch.py). 시험은 끈다.
+    gpu_watch: bool = True
     # 원격 조종(rc.py) 로컬 창구 포트. 0이면 기능 꺼짐. 켜면 127.0.0.1에만 연다(공개 포트·Tunnel에는 없다).
     rc_local_port: int = 0
     # 로컬 창구 토큰 파일. 없으면 서버가 만든다(0600). 맥미니의 CLI(scripts/moonlet-rc)가 같은 파일을 읽는다.

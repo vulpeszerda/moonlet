@@ -18,6 +18,7 @@ from .db import Database
 from .files import FilesError, Transfers, tmp_dir_for
 from .files_local import LocalFiles
 from .files_remote import RemoteFiles
+from .gpu_watch import GpuWatch
 from .harden import SecurityHeaders, private_log_fds, private_paths, sqlite_dir
 from .messaging import Messenger
 from .news.scheduler import NewsScheduler
@@ -139,6 +140,11 @@ def create_app(
             Path(settings.agent_update_file or Path(settings.releases_dir).parent / "agent-updates.json"),
             app.state.cc, db, lane, notices)
         app.state.agent_updates.start()
+        gpu_watch = None
+        if settings.gpu_watch:  # GPU 디스패처가 멈추면 집주인에게(DV-1843). 알린 사건은 releases_dir 옆 gpu-watch.json
+            gpu_watch = GpuWatch(Path.home() / ".local" / "share" / "media-gpu", Path.home() / ".config" / "media-gpu",
+                                 Path(settings.releases_dir).parent / "gpu-watch.json", db, app.state.messenger)
+            gpu_watch.start()
         app.state.release_queue.warm()  # 재시작 뒤 첫 '배포 상태' 열기가 git fetch를 기다리지 않게(issue #708)
         app.state.rc = RemoteControl(settings, db, app.state.hub)
         app.state.screen = ScreenView(db, app.state.hub, app)  # 그리핀 화면 보기(LEADER-1029) — 사진은 메모리에만
@@ -163,6 +169,8 @@ def create_app(
         if cc_watcher:
             await cc_watcher.close()
         await app.state.agent_updates.close()
+        if gpu_watch:
+            await gpu_watch.close()
         app.state.claude_login.close()
         await app.state.messenger.drain()
         try:
