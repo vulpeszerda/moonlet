@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.window.WindowDraggableArea
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +31,7 @@ import com.stellaforge.moonlet.core.messaging.ClientPlatform
 import com.stellaforge.moonlet.core.chat.FileChatStore
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
 import com.stellaforge.moonlet.ui.MoonletApp
+import com.stellaforge.moonlet.ui.news.DesktopWeb
 import java.io.File
 import javax.swing.JOptionPane
 
@@ -46,6 +48,8 @@ fun main() {
         versionCode = System.getProperty("moonlet.versionCode").orEmpty(),
         packaged = System.getProperty("jpackage.app-path") != null,
     )
+    // 브리핑 기사를 앱 안에서 여는 웹뷰(LEADER-1101). 쿠키·저장소는 Windows는 앱 데이터 폴더, macOS는 번들 ID별 시스템 저장소에 남는다.
+    if (isMac() || isWindows()) runCatching { DesktopWeb.start(File(appDataDir(), "webview"), if (isMac()) macWebStores() else emptyList()) }
     val clientId = System.getProperty("moonlet.googleClientId").orEmpty()
     val clientSecret = System.getProperty("moonlet.googleClientSecret").orEmpty()
     val files = runCatching { JvmFilesHost() }.getOrNull()
@@ -74,6 +78,7 @@ fun main() {
             localFiles = files,
             // 세션 토큰은 OS 자격 증명 저장소(Windows DPAPI·macOS 키체인)에. 안 되는 OS·실패면 옛 Java Preferences(#828)
             sessionStore = osTokenVault(appDataDir())?.let(::SecureSessionStore) ?: SettingsSessionStore(),
+            clearWebData = DesktopWeb::clear,
         ),
     )
     // 처리 안 된 오류는 이용 기록에 남긴 뒤(다음 실행 때 보냄) 원래 처리기로 넘긴다.
@@ -110,6 +115,7 @@ fun main() {
                     window.rootPane.putClientProperty("apple.awt.transparentTitleBar", true)
                     window.rootPane.putClientProperty("apple.awt.windowTitleVisible", false)
                 }
+                LaunchedEffect(Unit) { MacEditKeys.install() }
                 Box(Modifier.fillMaxSize()) {
                     MoonletApp(core, extraInsets = WindowInsets(top = MacTitleBarHeight))
                     // 그 줄도 Compose 화면이 덮어 마우스를 가져가므로 OS가 창을 끌지 못했다(DV-655). 그 줄을 끌 자리로 둔다 —
@@ -129,6 +135,14 @@ fun main() {
 private fun isWindows(): Boolean = "win" in System.getProperty("os.name").lowercase()
 
 private fun isMac(): Boolean = "mac" in System.getProperty("os.name").lowercase()
+
+/** 패키지한 앱의 WKWebView 쿠키·저장소 자리(번들 ID별). 로그아웃한 뒤 다음에 켤 때 지운다. 패키지하지 않은 실행은 남의 자리를 건드리지 않게 없다. */
+private fun macWebStores(): List<File> {
+    if (System.getProperty("jpackage.app-path") == null) return emptyList()
+    val id = "com.stellaforge.moonlet.desktop"
+    val lib = File(System.getProperty("user.home"), "Library")
+    return listOf(File(lib, "WebKit/$id"), File(lib, "HTTPStorages/$id"), File(lib, "HTTPStorages/$id.binarycookies"))
+}
 
 /** macOS 제목 표시줄(신호등 버튼 줄) 높이. 투명하게 한 뒤 앱 글·버튼이 이 아래에서 시작한다. */
 private val MacTitleBarHeight = 28.dp

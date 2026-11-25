@@ -89,6 +89,7 @@ internal fun List<DocBlock>.plainText(): String {
 /** 사진 크게 보기: 화면 가득 어두운 바탕 위에 맞춰 그린다. 두 손가락으로 벌려 키우고(1~5배) 끌어 옮긴다, 두 번 누르면 2.5배 ↔ 원래. [원본]은 브라우저로. */
 @Composable
 internal fun ImageViewer(url: String, name: String, onOriginal: () -> Unit, onDismiss: () -> Unit) {
+    com.stellaforge.moonlet.ui.common.CoversWeb()
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         var scale by remember { mutableStateOf(1f) }
         var offset by remember { mutableStateOf(Offset.Zero) }

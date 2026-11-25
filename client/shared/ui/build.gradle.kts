@@ -50,6 +50,10 @@ kotlin {
             implementation(libs.media3.exoplayer)
             implementation(libs.media3.ui)
         }
+        // 브리핑 기사의 데스크톱 시스템 웹뷰(macOS WKWebView · Windows WebView2, MIT — LEADER-1101, 결정 UP-337 가)
+        jvmMain.dependencies {
+            implementation(libs.wrywebview)
+        }
         commonTest.dependencies {
             implementation(kotlin("test"))
         }

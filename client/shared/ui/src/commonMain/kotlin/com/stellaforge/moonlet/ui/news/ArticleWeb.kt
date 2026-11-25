@@ -21,6 +21,12 @@ internal interface ArticleWeb {
     /** 원문 페이지에 번역을 끼울 수 있나([ArticlePage.run]이 스크립트를 돌린다). iOS는 보류(LEADER-800)라 거짓. */
     val injects: Boolean
 
+    /** 웹뷰가 늘 Compose 위에 그려지나(데스크톱) — 겹쳐 그릴 수 없으니 위에 뜨는 것이 있으면 비키고, 폰 배치(알약·시트)를 쓰지 않는다. */
+    val onTop: Boolean get() = false
+
+    /** Moonlet 서버의 번역 읽기 화면만 열 수 있나(웹) — 번역이 없는 기사와 링크는 새 탭. */
+    val readerOnly: Boolean get() = false
+
     /**
      * [page]의 주소를 연다. 사람이 페이지를 스크롤할 때마다 [onScroll]에 세로로 움직인 양(아래로 +, 위로 −, px)을 알린다 — 추천 질문 칩 숨기기.
      * 새 창 링크는 같은 웹뷰에서, 파일 받기는 [onDownload]로(브라우저), http·https가 아닌 주소는 막는다.
@@ -29,7 +35,10 @@ internal interface ArticleWeb {
     fun Content(page: ArticlePage, onScroll: (Float) -> Unit, onDownload: (String) -> Unit, modifier: Modifier)
 }
 
-/** 이 기기의 웹뷰(Android WebView · iOS WKWebView). 데스크톱·웹은 null — 원문은 브라우저(웹은 새 탭)로 연다. */
+/**
+ * 이 기기의 웹뷰(Android WebView · iOS WKWebView · 데스크톱 시스템 웹뷰 — macOS WKWebView·Windows WebView2, 결정 UP-337 가).
+ * 웹은 읽기 화면만([ArticleWeb.readerOnly]). 못 만들면 null — 원문은 브라우저(웹은 새 탭)로 연다.
+ */
 internal expect val platformArticleWeb: ArticleWeb?
 
 /** 플랫폼 웹뷰가 [ArticlePage]에 붙이는 손잡이. */
@@ -76,11 +85,22 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
     var scrolled = false
         private set
 
+    /** 데스크톱: 웹뷰가 위에 뜬 것에 자리를 비켜 1dp로 줄어 있나 — 그동안은 글이 안 보이니 재지 않는다. */
+    var aside by mutableStateOf(false)
+
+    /** 데스크톱: 마지막으로 본 스크롤 자리 — 창 폭이 바뀌어 웹뷰가 새로 만들어지면 여기로 되돌린다. */
+    var lastY = 0
+
     private var turn by mutableStateOf(0) // 새 문서가 시작될 때마다 오른다
     private var opening = false
     private var goingBack = false
 
+    /** 한 번이라도 웹뷰가 붙었나. */
+    var opened = false
+        private set
+
     fun attach(h: WebHandle) {
+        opened = true
         handle = h
         url = start
         ready = false
@@ -94,6 +114,18 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
         turn++
     }
 
+    /** 같은 화면에서 웹뷰만 새로 만들어졌다(데스크톱) — 옮겨 간 페이지를 그대로 이어 본다. */
+    fun reattach(h: WebHandle) {
+        handle = h
+        ready = false
+        loaded = false
+        failed = false
+        report = null
+        opening = false
+        goingBack = false
+        turn++
+    }
+
     fun detach(h: WebHandle) {
         if (handle === h) handle = null
     }
@@ -101,6 +133,12 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
     /** 사람이 페이지 안 링크를 눌렀다 — 다음 [started]가 옮겨 간 것이다. */
     fun clicked() {
         opening = true
+    }
+
+    /** 앱의 ←가 아니라 웹뷰 안에서(마우스 뒤로 단추) 이전 페이지로 갔다 — 다음 [started]가 그것이다. */
+    fun wentBack() {
+        if (depth > 0) depth--
+        goingBack = true
     }
 
     /** 새 문서가 시작됐다. 사람이 옮겨 간 것이면 참(플랫폼이 되돌아갈 자리를 기억한다) — 사이트가 저절로 옮겨 보낸 것은 세지 않는다. */
@@ -176,6 +214,10 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
     }
 
     private suspend fun measure(h: WebHandle) {
+        while (aside) { // 비켜 있는 동안 재면 글이 없는 것으로 나온다 — 돌아와 자리 잡은 뒤에 잰다
+            snapshotFlow { aside }.first { !it }
+            delay(AFTER_LOAD_MS)
+        }
         take(parseReport(h.ask(REPORT)) ?: InjectReport(pairs.sumOf { it.ko.length }, 0, 0, 0, 0))
     }
 

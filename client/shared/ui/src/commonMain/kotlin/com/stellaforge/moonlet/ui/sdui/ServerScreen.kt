@@ -46,7 +46,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
@@ -98,9 +97,14 @@ import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.ui.UiScreen
+import com.stellaforge.moonlet.ui.news.ArticleLayout
+import com.stellaforge.moonlet.ui.news.LocalArticleArea
+import com.stellaforge.moonlet.ui.news.LocalArticleLayout
+import com.stellaforge.moonlet.ui.common.AlertDialog
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalFrameBackground
+import com.stellaforge.moonlet.ui.common.LocalPaneMoving
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.LocalTopBarInset
@@ -1070,6 +1074,10 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         }) { shown -> Entry(shown, target) }
     }
 
+    // 데스크톱 기사 화면의 칸(피드 접힘·노바, LEADER-1101) — 기기에 남은 기억에서 시작한다
+    val articleLayout = remember(core) { ArticleLayout(core.layout) }
+    val ownFold = vm.current.kind?.ownsFold == true
+
     /**
      * 넓은 창 띠([PaneStrip]) 위 화면 하나. 머리 줄 버튼은 칸 역할로 정한다([paneHeader], LEADER-696).
      * 창 밖으로 나가는 칸([PaneRole.Off])은 머리 줄을 마지막 모양 그대로 두고(움직이는 동안 버튼이 깜빡이지 않게) 누름만 무시한다.
@@ -1087,11 +1095,12 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                     // 왼쪽 칸의 ←: 맨 위를 닫아 창이 한 칸 왼쪽으로(B | C → A | B)
                     PaneBack.Pop -> ({ if (vm.left === shown) vm.back() })
                     // 접혀서 한 칸인 화면의 ←: 숨은 왼쪽 칸을 다시 편다(B → A | B)
-                    PaneBack.Unfold -> ({ if (shown === vm.current) vm.leftCollapsed = false })
+                    // (데스크톱 기사 화면은 접기를 제 기억으로 정한다 — 다른 화면의 접힘을 바꾸지 않는다, LEADER-1101)
+                    PaneBack.Unfold -> ({ if (shown === vm.current) { if (ownFold) articleLayout.openFeed() else vm.leftCollapsed = false } })
                     null -> null
                 },
                 onClose = if (header.close) ({ if (shown === vm.current) vm.toRoot() }) else null,
-                onFold = if (header.fold) ({ if (shown === vm.current) vm.leftCollapsed = true }) else null,
+                onFold = if (header.fold) ({ if (shown === vm.current) { if (ownFold) articleLayout.foldFeed() else vm.leftCollapsed = true } }) else null,
             )
             shown.native { shown.kind?.create(NativeHost(core, vm, shown)) }?.let { native -> return@LeavingScreen native.Content(chrome) }
             ServerScreenContent(
@@ -1111,6 +1120,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        val area = maxWidth
         // 넓은 창(상단 바 없는 넓은 틀 + 본문 칸이 TWO_PANE_MIN 이상)은 두 칸(DV-655). 폰·좁은 창은 지금처럼 한 칸 쌓기.
         val twoPane = LocalTopBar.current == null && maxWidth >= TWO_PANE_MIN
         SideEffect { vm.twoPane = twoPane }
@@ -1121,7 +1131,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
             val frame = LocalFrameBackground.current
             PaneStrip(
                 vm.stack,
-                folded = vm.leftCollapsed,
+                folded = if (ownFold) !articleLayout.plan(area, clampListPane(listWidth, area)).feed else vm.leftCollapsed,
                 listWidth = listWidth,
                 onResize = { listWidth = it },
                 onResizeDone = { core.layout.listPaneWidth = listWidth.value },
@@ -1131,10 +1141,12 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                 CompositionLocalProvider(
                     LocalFrameBackground provides frame.takeIf { role != PaneRole.Left },
                     LocalOpenedLink provides vm.current.link.takeIf { role == PaneRole.Left },
+                    LocalArticleLayout provides articleLayout,
+                    LocalArticleArea provides area,
                 ) { StripEntry(shown, role) }
             }
         } else {
-            Stack(entry)
+            CompositionLocalProvider(LocalArticleLayout provides articleLayout, LocalArticleArea provides area) { Stack(entry) }
         }
         if (frameSnackbar == null) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth())
     }
@@ -1284,6 +1296,7 @@ internal fun LeavingScreen(leaving: Boolean, content: @Composable () -> Unit) {
             LocalChromeVisibility provides LocalChromeVisibility.current.takeUnless { leaving },
             LocalSnackbar provides LocalSnackbar.current.takeUnless { leaving },
             LocalFrameBackground provides LocalFrameBackground.current.takeUnless { leaving },
+            LocalPaneMoving provides (LocalPaneMoving.current || leaving),
             content = content,
         )
     }

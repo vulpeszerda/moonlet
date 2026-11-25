@@ -59,6 +59,11 @@ class MoonletApplication : Application() {
                 localAccess = AndroidFileAccess(this) { currentActivity.get() },
                 // 주식 주문 본인 확인: 지문 뒤의 Keystore 열쇠로 서명(AR-57)
                 approvals = AndroidApprovalKey({ currentActivity.get() }, googleSignIn?.let { g -> { nonce -> g.requestIdToken(nonce) } }),
+                // 브리핑 기사 웹뷰의 쿠키·저장소(LEADER-1101)
+                clearWebData = {
+                    android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                    android.webkit.WebStorage.getInstance().deleteAllData()
+                },
             ),
         )
     }

@@ -20,8 +20,28 @@ class LayoutStore(private val settings: Settings = Settings()) {
             runCatching { if (value == null) settings.remove(LIST_PANE) else settings.putFloat(LIST_PANE, value) }
         }
 
+    /** 데스크톱 기사 화면의 칸(LEADER-1101): 피드를 폈나(처음은 접힘) · 노바를 폈나(처음은 폄) · 노바 칸 폭(dp, 바꾸기 전이면 null). */
+    var articleFeedOpen: Boolean
+        get() = runCatching { settings.getBoolean(ARTICLE_FEED, false) }.getOrDefault(false)
+        set(value) {
+            runCatching { settings.putBoolean(ARTICLE_FEED, value) }
+        }
+    var articleNovaOpen: Boolean
+        get() = runCatching { settings.getBoolean(ARTICLE_NOVA, true) }.getOrDefault(true)
+        set(value) {
+            runCatching { settings.putBoolean(ARTICLE_NOVA, value) }
+        }
+    var articleNovaWidth: Float?
+        get() = runCatching { settings.getFloatOrNull(ARTICLE_NOVA_WIDTH) }.getOrNull()
+        set(value) {
+            runCatching { if (value == null) settings.remove(ARTICLE_NOVA_WIDTH) else settings.putFloat(ARTICLE_NOVA_WIDTH, value) }
+        }
+
     private companion object {
         const val SIDEBAR = "moonlet.layout.sidebarCollapsed"
         const val LIST_PANE = "moonlet.layout.listPaneWidth"
+        const val ARTICLE_FEED = "moonlet.layout.articleFeedOpen"
+        const val ARTICLE_NOVA = "moonlet.layout.articleNovaOpen"
+        const val ARTICLE_NOVA_WIDTH = "moonlet.layout.articleNovaWidth"
     }
 }

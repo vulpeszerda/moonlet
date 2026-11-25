@@ -97,6 +97,8 @@ class PlatformServices(
     val localAccess: com.stellaforge.moonlet.core.files.LocalFileAccess? = null,
     /** 지문 뒤의 열쇠로 주식 주문에 서명(AR-57). Android만 넘긴다. */
     val approvals: ApprovalKey? = null,
+    /** 로그아웃할 때 앱 안 웹뷰(브리핑 기사, LEADER-1101)의 쿠키·저장소를 지운다. 메인 스레드에서 부른다. */
+    val clearWebData: () -> Unit = {},
 )
 
 /**
@@ -333,7 +335,10 @@ class MoonletCore(private val platform: PlatformServices) {
         vpn.clear()
         chatCache.clear()
         // 그리핀 저장소는 화면(메인 스레드)이 읽고 고친다
-        withContext(Dispatchers.Main) { griffinData.clear() }
+        withContext(Dispatchers.Main) {
+            griffinData.clear()
+            runCatching { platform.clearWebData() }
+        }
         vpn.disconnect()
     }
 

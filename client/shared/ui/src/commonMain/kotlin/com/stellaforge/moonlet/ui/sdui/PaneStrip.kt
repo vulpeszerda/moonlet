@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.ui.common.LocalPaneMoving
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlinx.coroutines.launch
 
@@ -187,7 +189,11 @@ internal fun <T : Any> PaneStrip(
                             if (p.x.value > 0.5f) drawRect(line, Offset(-PANE_LINE.toPx(), 0f), Size(PANE_LINE.toPx(), size.height))
                         }
                         .clipToBounds(),
-                ) { pane(item, role) }
+                ) {
+                    // 움직이는 동안(경계를 끄는 동안도)은 칸 안 웹뷰가 비킨다(LEADER-1101)
+                    val moving by remember(p) { derivedStateOf { p.x.isRunning || p.width.isRunning || p.alpha.isRunning } }
+                    CompositionLocalProvider(LocalPaneMoving provides (moving || dragging || role == PaneRole.Off)) { pane(item, role) }
+                }
             }
         }
 

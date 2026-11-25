@@ -7,7 +7,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
@@ -33,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -40,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -52,7 +58,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.rememberUpdatedState
+import com.stellaforge.moonlet.ui.common.LocalPaneMoving
+import com.stellaforge.moonlet.ui.common.WebCover
+import com.stellaforge.moonlet.ui.components.NovaGlyph
+import com.stellaforge.moonlet.ui.sdui.resizeHorizontalCursor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -129,13 +145,14 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /*
  * 브리핑 기사 상세(집주인 지시 LEADER-987 ②, 설계 AR-52 5절, 화면 UX-273 안 A — UP-287).
- * 해외 기사(번역 있음)는 원문 페이지를 열어 글 자리에 저장된 Claude 번역을 끼운다(LEADER-1101, UX-321 — ArticleInject.kt). 덜 들어가거나 동의 창이
+ * 해외 기사(번역 있음)는 원문 페이지를 열어 글 자리에 저장된 AI 번역을 끼운다(LEADER-1101, UX-321 — ArticleInject.kt). 덜 들어가거나 동의 창이
  * 덮으면 읽기 화면(서버가 다시 만든 번역본)으로 바꾼다. 앱 바 둘째 줄이 지금 모습을, ⋮이 다른 모습을 보인다([ArticleLook]).
  * ←(뒤로 가기)는 페이지 안 링크·노바 링크로 옮겨 갔으면 이전 페이지로, 그다음이 화면 닫기다. 폰에서 시트가 열려 있으면 시트부터 접는다(UX-273).
  * 폰: 앱 바(← 도메인 · 공유 · ⋮) + 앱 바 아래 전부 웹뷰 + 바닥에 뜬 알약 "✦ 노바와 이 기사 이야기하기"와 그 위 추천 질문 칩.
  *     알약·칩을 누르면 노바 바텀시트가 반 높이로, 끌면 앱 바 바로 아래까지, 아래로 끌거나 [⌄]·뒤로 가기로 접는다. 접어도 대화는 남는다.
  * 넓은 화면(840dp 이상): 왼쪽 웹뷰 · 오른쪽 노바 패널 360dp(접기·알약 없음, 추천 칩은 줄 바꿈).
- * 데스크톱·웹(웹뷰 없음): 원문은 브라우저로 열고 앱은 노바 패널만(머리 카드 + 추천 칩 + 대화).
+ * 데스크톱(시스템 웹뷰, LEADER-1101 · UX-321 2절): 왼쪽 기사 · 오른쪽 노바(폭·접힘을 기기에 기억 — ArticleLayout.kt). 좁으면 [노바]가 기사 자리를 바꾼다.
+ * 웹: 번역 읽기 화면만 앱 안. 웹뷰가 없으면 원문은 브라우저로 열고 앱은 노바 패널만(머리 카드 + 추천 칩 + 대화).
  * 노바 대화 대상은 `news.article:<기사>:u<사람>` — 같은 기사를 다시 열면 그 대화를 이어 간다(서버가 이어 갈 대화 번호를 준다).
  */
 
@@ -150,10 +167,12 @@ internal fun opensInApp(menu: String, url: String, web: Boolean): Boolean = web 
  * 대화 화면(chat/new·chat/session·이전 대화 목록)도 그리핀·tf 스택과 같은 앱 화면으로 연다 — 브리핑 홈 앱 바 [노바](렌더러 34, ③ PR-5)가
  * 이 스택에 `chat/new?scope=nova&target=news`를 쌓고, 뒤로 가면 브리핑으로 돌아온다. 브리핑 route는 [chatNative]가 null이라 그대로 SDUI다.
  */
-internal val NewsScreens = NativeScreens { route, params -> if (route == NEWS_ARTICLE_ROUTE) ArticleKind else chatNative(route, params) }
+internal val NewsScreens = NativeScreens { route, params -> if (route == NEWS_ARTICLE_ROUTE) ArticleKind("u" !in params) else chatNative(route, params) }
 
-private object ArticleKind : NativeKind {
+/** [article]이 거짓이면 노바 대화 속 링크(u)로 연 페이지 — 대화가 왼쪽에 있으니 왼쪽 칸을 접지 않는다. */
+private class ArticleKind(private val article: Boolean) : NativeKind {
     override fun create(host: NativeHost): NativeScreen = ArticleScreen(host)
+    override val ownsFold: Boolean get() = article && platformArticleWeb?.let { it.onTop && !it.readerOnly } == true
 }
 
 /** 서버가 주는 기사 상세 값(액션 article의 결과 명령 article). */
@@ -276,8 +295,12 @@ internal open class ArticleState {
     fun openLink(url: String): Boolean {
         if (page?.open(url) != true) return false
         level = SheetLevel.Folded
+        novaCover = false
         return true
     }
+
+    /** 데스크톱 좁은 창: 노바가 기사 자리를 덮고 있나(기사와 나란히 들 자리가 없을 때 [노바]). */
+    var novaCover by mutableStateOf(false)
 
     /** 앱 바 ⋮ 시트가 열려 있나. */
     var menuOpen by mutableStateOf(false)
@@ -386,9 +409,9 @@ private class ArticleScreen(private val host: NativeHost) : NativeScreen, Articl
     override fun Content(chrome: NativeChrome) {
         LaunchedEffect(Unit) { if (info == null) load() }
         val uri = LocalUriHandler.current
-        val web = platformArticleWeb
         val a = info
-        // 웹뷰가 없는 기기(데스크톱·웹)는 원문을 브라우저로 한 번 연다 — 앱은 노바 패널(UX-273 2절)
+        val web = platformArticleWeb?.takeIf { a == null || it.opens(a) }
+        // 웹뷰가 없는 기기(데스크톱에서 못 만듦, 웹은 번역이 없는 기사)는 원문을 브라우저로 한 번 연다 — 앱은 노바 패널(UX-273 2절)
         LaunchedEffect(a?.url, web) {
             if (a != null && web == null && !browserOpened) {
                 browserOpened = true
@@ -402,6 +425,7 @@ private class ArticleScreen(private val host: NativeHost) : NativeScreen, Articl
             web = web,
             onBack = chrome.onBack,
             onClose = chrome.onClose,
+            onFold = chrome.onFold,
             openOriginal = { uri.openBrowsable(it) },
             conversation = { header -> Conversation(chat, draft, header) },
         )
@@ -442,8 +466,19 @@ internal fun ArticleFrame(
     openOriginal: (String) -> Unit,
     conversation: @Composable (header: @Composable () -> Unit) -> Unit,
     sharer: Sharer? = rememberSharer(),
+    onFold: (() -> Unit)? = null,
 ) {
     val a = state.info
+    // 데스크톱(웹뷰가 늘 위): 기사 + 노바 칸, 좁으면 [노바]가 기사 자리를 바꾼다(UX-321 2절)
+    val desk = LocalArticleLayout.current?.takeIf { web?.onTop == true }
+    // 웹(읽기 화면만)은 피드를 저절로 접지 않으니 제 칸 안에서만 나란히 들 자리를 본다
+    val wholeArea = LocalArticleArea.current
+    var size by remember { mutableStateOf<androidx.compose.ui.unit.DpSize?>(null) }
+    val area = if (web?.readerOnly == true) size?.width ?: 0.dp else wholeArea
+    if (desk != null && a != null) LaunchedEffect(desk, a.nova) { desk.novaAllowed = a.nova }
+    val novaSide = if (desk != null && a?.nova == true) size?.width?.let { desk.sideNova(it) } else null
+    if (novaSide != null) LaunchedEffect(Unit) { state.novaCover = false }
+    val covered = desk != null && a?.nova == true && novaSide == null && state.novaCover
     val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -474,7 +509,7 @@ internal fun ArticleFrame(
             if (state.judge(page, look) && !told) {
                 told = true
                 scope.launch {
-                    if (snackbar.showSnackbar("번역이 다 들어가지 않았어요", actionLabel = "읽기 화면", withDismissAction = true) == SnackbarResult.ActionPerformed)
+                    if (snackbar.showSnackbar("번역이 다 들어가지 않았어요", actionLabel = "읽기 화면", withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed)
                         state.choose(ArticleLook.Reader)
                 }
             }
@@ -489,17 +524,34 @@ internal fun ArticleFrame(
         // 페이지 안에서 옮겨 갔으면 뒤로 가기는 먼저 이전 페이지로
         NavigationBackHandler(
             state = rememberNavigationEventState(NavigationEventInfo.None),
-            isBackEnabled = away,
-            onBackCompleted = { page.back() },
+            isBackEnabled = away || covered,
+            onBackCompleted = { if (away) page.back() else state.novaCover = false },
         )
     }
     ScreenScaffold(
         title = if (away && page != null) webHost(page.url) ?: a?.domain.orEmpty() else a?.domain.orEmpty(),
         subtitle = if (a == null || away || web == null) null else lookLabel(a, look),
-        loading = a == null && state.error == null,
+        // 데스크톱은 웹뷰 위에 로딩을 겹칠 수 없어 머리 줄에 보인다
+        loading = (a == null && state.error == null) || (desk != null && page?.ready == false && !page.failed),
         error = state.error,
-        onBack = if (away && page != null) ({ page.back() }) else onBack,
+        // ← 순서(UX-321 2절): 옮겨 간 페이지 → 기사 자리를 덮은 노바 → 지금 화면의 뒤로(접힌 피드 펴기 · 닫기)
+        onBack = if (away && page != null) ({ page.back() }) else if (covered) ({ state.novaCover = false }) else onBack,
+        leading = onFold?.let { fold -> { IconButton(onClick = fold) { Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기") } } },
         actions = {
+            if (a?.nova == true && desk != null) {
+                // 폰 틀에서는 앱 바가 이 버튼을 그린다 — 앞 폭의 값을 붙들지 않게 지금 폭을 여기서 읽는다
+                val side = size?.width?.let { desk.sideNova(it) } != null
+                IconButton(
+                    onClick = {
+                        when {
+                            side -> desk.toggleNova(shown = true)
+                            desk.novaFits(area) -> desk.toggleNova(shown = false) // 펴면 모자란 만큼 피드가 저절로 접힌다
+                            else -> state.novaCover = !state.novaCover
+                        }
+                    },
+                    modifier = Modifier.testTag("article-nova"),
+                ) { Image(NovaGlyph, contentDescription = if (side || state.novaCover) "노바 칸 접기" else "노바 칸 펴기", modifier = Modifier.size(24.dp)) }
+            }
             // [공유][⋮] — 브라우저로 열기·원문 보기는 ⋮ 시트로(UX-298 그림 3)
             if (a != null) {
                 IconButton(onClick = { share(a) }, modifier = Modifier.testTag("article-share")) {
@@ -516,12 +568,14 @@ internal fun ArticleFrame(
         if (state.menuOpen) ArticleMenu(state, a, web, openOriginal)
         // 크기는 배치 뒤에 받아 그린다 — BoxWithConstraints처럼 재는 중에 안을 구성하면, 시트 안 대화 목록이 재는 중에 맨 아래로 붙으려다 깨진다
         val density = LocalDensity.current
-        var size by remember { mutableStateOf<androidx.compose.ui.unit.DpSize?>(null) }
         Box(Modifier.fillMaxSize().bleed(ScreenSide).onSizeChanged { px -> size = with(density) { androidx.compose.ui.unit.DpSize(px.width.toDp(), px.height.toDp()) } }) {
             val box = size ?: return@Box
             val top = LocalTopBarInset.current()
             when {
                 web == null || page == null -> NovaPanel(state, a, Modifier.fillMaxSize().padding(top = top), head = true, openOriginal = openOriginal, conversation = conversation)
+                desk != null -> DeskArticle(state, a, web, page, desk, novaSide, covered, box.width, openOriginal, conversation)
+                // 웹뷰가 늘 위인 기기는 알약·시트가 가려지므로 폰 배치를 쓰지 않는다
+                web.onTop ->WebArea(state, web, page, openOriginal, Modifier.fillMaxSize().padding(top = top))
                 box.width >= TWO_PANE_MIN && a.nova -> Row(Modifier.fillMaxSize().padding(top = top)) {
                     WebArea(state, web, page, openOriginal, Modifier.weight(1f).fillMaxHeight())
                     NovaPanel(state, a, Modifier.width(NOVA_PANEL).fillMaxHeight().border(0.5.dp, MoonletTheme.colors.line),
@@ -533,21 +587,33 @@ internal fun ArticleFrame(
     }
 }
 
+/** 이 웹뷰로 이 기사를 앱 안에서 여나 — 읽기 화면만 되는 웹은 번역이 있는 해외 기사만. */
+internal fun ArticleWeb.opens(a: ArticleInfo): Boolean = !readerOnly || a.originalUrl != null
+
 /** 앱 바 둘째 줄(UX-321 3절). 번역이 없는 기사는 없다. */
 internal fun lookLabel(a: ArticleInfo, look: ArticleLook?): String? = when {
     a.originalUrl == null -> null
-    look == ArticleLook.Inject -> "Claude 번역"
-    look == ArticleLook.Reader -> "Claude 번역 · 읽기 화면"
+    look == ArticleLook.Inject -> "AI 번역" // 어느 에이전트가 번역했는지 기사마다 남지 않는다(UX-322, DV-2021)
+    look == ArticleLook.Reader -> "AI 번역 · 읽기 화면"
     else -> "원문 (영어)"
 }
 
 /** 웹뷰 자리: 글이 준비될 때까지 로딩, 못 열면 오류 화면(UX-321 3절 흐름 1·7). */
 @Composable
-private fun WebArea(state: ArticleState, web: ArticleWeb, page: ArticlePage, openOriginal: (String) -> Unit, modifier: Modifier) {
+private fun WebArea(state: ArticleState, web: ArticleWeb, page: ArticlePage, openOriginal: (String) -> Unit, modifier: Modifier, hidden: Boolean = false) {
     val c = MoonletTheme.colors
-    Box(modifier) {
+    // 웹뷰가 늘 위인 기기: 위에 뜨는 것(시트·대화 상자·메뉴)이 있거나 칸이 움직이는 동안 1dp로 비킨다 — 다시 열지 않아 읽던 자리가 남는다.
+    // 스낵바는 그 높이만큼만 아래를 줄인다(UX-321 5절)
+    val aside = web.onTop && (hidden || WebCover.covered || LocalPaneMoving.current || page.failed)
+    val snack = if (web.onTop) LocalSnackbar.current?.shownHeight ?: 0.dp else 0.dp
+    SideEffect { page.aside = aside }
+    Box(modifier.background(c.bg)) {
         // 모습·주소가 바뀌면 웹뷰를 새로 연다
-        key(page) { web.Content(page, state::scrolled, openOriginal, Modifier.fillMaxSize().testTag("article-web")) }
+        key(page) {
+            web.Content(page, state::scrolled, openOriginal,
+                (if (aside) Modifier.size(1.dp) else Modifier.fillMaxSize().padding(bottom = snack)).testTag("article-web"))
+        }
+        if (web.onTop && !page.failed) return@Box
         if (page.failed) Box(Modifier.fillMaxSize().background(c.bg).testTag("article-failed"), contentAlignment = Alignment.Center) {
             EmptyState("기사를 열지 못했어요", error = true) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
@@ -560,6 +626,57 @@ private fun WebArea(state: ArticleState, web: ArticleWeb, page: ArticlePage, ope
         }
     }
 }
+
+/**
+ * 데스크톱 기사(UX-321 2절, 결정 UP-338 A): 왼쪽 기사 · 오른쪽 노바([novaSide], 경계를 끌어 폭을 바꾼다). 나란히 들 자리가 없으면
+ * [covered]일 때 노바가 기사 자리를 통째로 덮는다 — 웹뷰는 1dp로 남아 있어 돌아오면 읽던 자리 그대로다.
+ */
+@Composable
+private fun DeskArticle(
+    state: ArticleState,
+    a: ArticleInfo,
+    web: ArticleWeb,
+    page: ArticlePage,
+    layout: ArticleLayout,
+    novaSide: Dp?,
+    covered: Boolean,
+    room: Dp,
+    openOriginal: (String) -> Unit,
+    conversation: @Composable (header: @Composable () -> Unit) -> Unit,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    // 좁은 창(폰 틀)은 앱 바가 본문 위에 떠 있어 그 높이만큼 내린다
+    Row(Modifier.fillMaxSize().padding(top = if (LocalTopBar.current == null) Space.SM else LocalTopBarInset.current())) {
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            WebArea(state, web, page, openOriginal, Modifier.fillMaxSize(), hidden = covered || dragging)
+            if (covered) NovaPanel(state, a, Modifier.fillMaxSize().background(MoonletTheme.colors.bg), head = false, openOriginal = openOriginal, conversation = conversation)
+        }
+        if (novaSide != null) Box(Modifier.width(novaSide).fillMaxHeight()) {
+            NovaPanel(state, a, Modifier.fillMaxSize().border(0.5.dp, MoonletTheme.colors.line), head = false, openOriginal = openOriginal, conversation = conversation)
+            // 폭 손잡이는 노바 칸 안쪽 — 웹뷰 위에서는 마우스를 못 받는다
+            val start by rememberUpdatedState(novaSide)
+            Box(Modifier.width(NOVA_HANDLE).fillMaxHeight().pointerHoverIcon(resizeHorizontalCursor)
+                .pointerInput(layout, room) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        var w = start
+                        dragging = true
+                        drag(down.id) { change ->
+                            w -= change.positionChange().x.toDp()
+                            layout.resizeNova(w, room)
+                            change.consume()
+                        }
+                        dragging = false
+                        layout.resized()
+                    }
+                }
+                .semantics { contentDescription = "노바 칸 폭 조절" })
+        }
+    }
+}
+
+/** 노바 칸 폭 손잡이(칸 왼쪽 안쪽)의 폭. */
+private val NOVA_HANDLE = 8.dp
 
 /** 넓은 화면·데스크톱 노바 패널 폭(UX-273 2절). */
 internal val NOVA_PANEL = 360.dp
@@ -749,7 +866,7 @@ private fun ArticleMenu(state: ArticleState, a: ArticleInfo, web: ArticleWeb?, o
     BottomSheet(close) {
         SheetFrame(if (away) webHost(now) ?: a.domain else a.domain, close) {
             SheetCard {
-                if (web != null) menuLooks(a, look, web.injects, away).forEach { l ->
+                if (web != null && !web.readerOnly) menuLooks(a, look, web.injects, away).forEach { l ->
                     val pick = { state.choose(l) }
                     when (l) {
                         ArticleLook.Inject -> MenuRow("원문 페이지에서 번역 보기", "이 화면에서 번역을 넣은 원문으로 바꿔요", MoonletIcons.Language, "article-menu-inject", close, pick)

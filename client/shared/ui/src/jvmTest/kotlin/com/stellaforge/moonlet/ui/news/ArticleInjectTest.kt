@@ -32,7 +32,7 @@ class ArticleInjectTest {
         assertEquals(ArticleLook.Reader, s.look(a, injects = false), "못 끼우는 기기")
         assertEquals(ArticleLook.Reader, s.look(info(pairs = emptyList()), injects = true), "짝이 없는 옛 번역")
         assertEquals(ArticleLook.Original, s.look(info(original = null), injects = true), "국내 기사·번역 없음")
-        assertEquals(listOf("Claude 번역", "Claude 번역 · 읽기 화면", "원문 (영어)"), ArticleLook.entries.map { lookLabel(a, it) })
+        assertEquals(listOf("AI 번역", "AI 번역 · 읽기 화면","원문 (영어)"), ArticleLook.entries.map { lookLabel(a, it) })
         assertNull(lookLabel(info(original = null), ArticleLook.Original))
     }
 

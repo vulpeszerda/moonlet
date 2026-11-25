@@ -68,6 +68,7 @@ internal fun ReaderDialog(
     log: ReadingLog = READING_LOG,
     keepRecord: Boolean = true,
 ) {
+    com.stellaforge.moonlet.ui.common.CoversWeb()
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         ReaderSession(req, shelf, onInfo, onOpen, onClose, log, keepRecord)
     }

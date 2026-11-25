@@ -56,6 +56,7 @@ object Elevation {
 @Composable
 fun MoonletDropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val c = MoonletTheme.colors
+    if (expanded) com.stellaforge.moonlet.ui.common.CoversWeb()
     DropdownMenu(
         expanded, onDismissRequest, modifier,
         containerColor = if (c.isDark) MaterialTheme.colorScheme.surface else MenuDefaults.containerColor,
