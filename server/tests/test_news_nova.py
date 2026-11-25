@@ -107,7 +107,7 @@ def test_news_pack_context_and_owner_only(env):
     e = engine(client)
     with db.open() as s:
         run = s.get(NewsRun, data["run"])
-        run.stats = {"perspectives": {"ai": {"articles": 31, "dropped_articles": 4, "passed": 9, "kept": 9, "groups": 12}},
+        run.stats = {"perspectives": {"ai": {"articles": 31, "dropped_articles": 4, "new_issues": 5, "passed": 9, "kept": 9, "groups": 12}},
                      "by_perspective": {"ai": 7}}
         run.sources = {"hn": {"ok": True, "items": 30}, "anthropic": {"ok": False, "error": "HTTP 503", "fail_streak": 4,
                                                                       "warn": "4회차 이어 실패"}}
@@ -124,7 +124,9 @@ def test_news_pack_context_and_owner_only(env):
     recent = p.split("## 최근 회차")[1].split("## 피드백 집계")[0]
     assert recent.count('"status"') == 3  # 최근 3회차(실패 회차 포함)
     assert '"status": "failed"' in recent and "limit: You've hit your limit" in recent
-    assert '"ai": {"articles": 31, "dropped_articles": 4, "passed": 9, "kept": 9, "shown": 7}' in recent and "groups" not in recent
+    # 찾은 새 이슈 수와 실제 실린 새 소식 수(LEADER-1101 "현재 집계에서 확인할 수 없다")
+    assert ('"ai": {"articles": 31, "dropped_articles": 4, "new_issues": 5, "passed": 9, "kept": 9, "shown": 7, "new_shown": 1}' in recent
+            and "groups" not in recent)
     assert '"id": "anthropic", "error": "HTTP 503", "warn": "4회차 이어 실패"' in recent and '"hn"' not in recent
     fb = p.split("## 피드백 집계")[1]
     assert '"ai": {"liked": 1, "hidden": 0, "skipped": 2, "read": 0}' in fb and '"muted_sources": {"mt": 1}' in fb

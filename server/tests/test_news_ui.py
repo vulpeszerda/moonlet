@@ -8,7 +8,7 @@ from moonlet_server.models import User
 from moonlet_server.news import feed as news_feed
 from moonlet_server.news.models import NewsIssue, NewsRun, NewsRunItem, NewsSaved, NewsUserIssue, NewsUserPrefs
 
-from news_fixtures import ISSUES, SEEN, fill_news
+from news_fixtures import ISSUES, SEEN, fill_history, fill_news
 from test_api import OWNER, login
 from test_ui import walk
 from test_ui_design_tokens import _violations
@@ -43,6 +43,18 @@ def _cards(page):
     return [n for n in page["body"] if n.get("type") == "card" and str(n.get("key", "")).startswith("news-")]
 
 
+def _heads(page):
+    return [n for n in page["body"] if str(n.get("key", "")).startswith("group-")]
+
+
+def _title(card):
+    return next(n for n in walk(card) if n.get("type") == "text" and n.get("style", "").startswith("title_"))
+
+
+def _why(card):
+    return [n for n in walk(card) if n.get("type") == "text" and n["text"].startswith("왜 중요: ")]
+
+
 def _texts(node):
     return [n["text"] for n in walk(node) if n.get("type") == "text"]
 
@@ -65,11 +77,12 @@ def test_feed_layout(env):
     assert page["title"] == "브리핑" and page["bg"] == "bg_grouped"
     assert not _violations(page), _violations(page)
     head, notice, chips_node = page["body"][:3]
-    # 머리 줄: 회차 시각 · 새로 N · 업데이트 N, 누르면 회차 고르기 시트
+    # 머리 줄: 회차 시각 · 새 소식 N · 업데이트 N, 누르면 회차 고르기 시트
     assert head["type"] == "row" and head["height"] == 40 and head["click"]["type"] == "sheet"
-    assert _texts(head)[1] == "· 새로 6 · 업데이트 2" and _texts(head)[0].endswith(":00 기준")
-    # 실패 줄: 마지막 회차가 실패하면
-    assert _texts(notice) == [f"{_texts(notice)[0].split(' 회차')[0]} 회차를 못 만들었어요 · 지난 회차를 보여 드려요"]
+    assert _texts(head)[1] == "· 새 소식 6 · 업데이트 2" and _texts(head)[0].endswith(":00 기준")
+    # 실패 줄: 마지막 회차가 한도로 실패하면. 길면 두 줄로 내려가게 남은 폭을 다 쓴다(한 줄로 자르지 않음)
+    assert _texts(notice) == [f"{_texts(notice)[0].split(' 회차')[0]} 회차를 Claude 한도로 못 만들었어요 · 지난 회차를 보여 드려요"]
+    assert notice["children"][1]["weight"] == 1 and "max_lines" not in notice["children"][1]
     # 관점 칩 여섯(짧은 글) + 안 읽은 새 소식 수(LEADER-1000), 키는 구성 파일 키. 국내 셋 중 하나는 이미 읽음
     # 부동산은 LEADER-999 — 이 회차엔 소식이 없어 수가 붙지 않는다
     # 칩 숫자 = 맨 위 새 기사(new) 수(LEADER-1033 — update·same은 세지 않는다)
@@ -80,23 +93,28 @@ def test_feed_layout(env):
     # 관점이 늘어도 한 줄, 넘친 칩은 옆으로 밀기(UP-289 안 B)
     assert chips_node["id"] == "p" and chips_node["style"] == "scroll"
     cards = _cards(page)
-    assert len(cards) == len(ISSUES) - 1  # 하나는 이미 본 소식
-    # 1~5위 큰 카드(제목 title_large), 6위부터 작은 카드(title_medium)
-    styles = [next(n["style"] for n in walk(c) if n.get("type") == "text" and n.get("style", "").startswith("title_")) for c in cards]
-    assert styles == ["title_large"] * 5 + ["title_medium"] * 3
-    # 새 기사 묶음(점수순)이 맨 위, 그 아래 나머지(점수순) — LEADER-1033, UX-298
+    assert len(cards) == len(ISSUES)
+    # 맨 위 묶음 1~5번째 큰 카드(제목 title_large), 그 뒤와 지난 묶음은 작은 카드(title_medium)
+    styles = [_title(c)["style"] for c in cards]
+    assert styles == ["title_large"] * 5 + ["title_medium"] * 4
+    # 맨 위 묶음: 새 소식(점수순) → 업데이트(점수순), 그 아래 지난 묶음 — LEADER-1101
     order = [int(c["key"].removeprefix("news-")) for c in cards]
     ids = data["issues"]
-    assert order == [ids[i] for i in (0, 2, 3, 4, 5, 7)] + [ids[1], ids[6]]
-    # 하일라이트: 새 기사만 옅은 파랑 카드(tinted) + 메타 줄 맨 앞 "새 소식"(흰 알약)
-    assert [c.get("variant") for c in cards] == ["tinted"] * 6 + [None] * 2
+    assert order == [ids[i] for i in (0, 2, 3, 4, 5, 7)] + [ids[1], ids[6]] + [ids[SEEN]]
+    # 하일라이트: 맨 위 묶음 새 소식만 옅은 파랑 카드(tinted) + 메타 줄 맨 앞 "새 소식"(흰 알약)
+    assert [c.get("variant") for c in cards] == ["tinted"] * 6 + [None] * 3
     fresh_badges = [[n for n in walk(c) if n.get("type") == "badge" and n["text"] == "새 소식"] for c in cards]
-    assert [len(b) for b in fresh_badges] == [1] * 6 + [0] * 2
+    assert [len(b) for b in fresh_badges] == [1] * 6 + [0] * 3
     assert fresh_badges[0][0] == {"type": "badge", "text": "새 소식", "color": "surface"}
-    # 이미 본 소식은 접힌 줄 하나
-    seen = page["body"][-1]
-    assert seen["type"] == "card" and seen["children"][0]["title"] == "이미 본 소식 1개"
-    assert seen["children"][0]["children"][0]["headline"] == ISSUES[SEEN][1]
+    # 읽은 카드는 제자리 — 제목만 흐리고 메타 줄 끝 "읽음"(바탕은 그대로)
+    read = [i for i, c in enumerate(cards) if _title(c).get("color") == "text_muted"]
+    assert read == [3, 8] and [i for i, c in enumerate(cards) if any(t.endswith(" · 읽음") for t in _texts(c))] == read
+    # 지난 묶음 머리: 새 소식 수는 그 회차에 처음 실린 셋(둘은 업데이트로 위로 올라갔다). 맨 위 묶음은 머리가 없다
+    [group] = _heads(page)
+    at = page["body"].index(group)
+    assert page["body"][at + 1] is cards[8] and group["key"] == f"group-{data['older']}" and group["padding"][0] == "md"
+    assert _texts(group)[0].split()[-1].endswith(":00") and _texts(group)[1] == "새 소식 3"
+    assert "load_more" not in [n["type"] for n in page["body"]]
 
 
 def test_big_card_parts(env):
@@ -114,9 +132,10 @@ def test_big_card_parts(env):
     texts = _texts(words)
     assert texts[0].startswith("해외경제 · ") and texts[0].endswith("전")  # '전체'에서는 관점 + 시간
     assert texts[1] == ISSUES[0][1]
-    # 더보기 = 왜 중요한가 + 해외 기사 원제
-    more = next(n for n in walk(words) if n.get("type") == "disclosure")
-    assert more["title"] == "더보기" and [n["text"] for n in more["children"]] == [ISSUES[0][4], f"원제: {ISSUES[0][2]}"]
+    # 왜 중요 한 줄: 제목 아래, 요약 위, 옛 두 문장 글은 첫 문장만(UP-328 A). [더보기]는 없다
+    assert texts[2] == "왜 중요: 변동금리 대출 이자가 당분간 내려가지 않고 달러로 사는 물건 값도 올라요." and texts[3] == ISSUES[0][3]
+    assert _why(first)[0] == {"type": "text", "text": texts[2], "style": "body_medium", "font_weight": "semibold", "max_lines": 3}
+    assert "disclosure" not in _types(first)
     # 아랫줄: 출처 셋 + "+1"(4곳) · ♡ · 링크 복사 · ⋮
     outlets, heart, link, more_btn = bottom["children"]
     assert bottom["height"] == 48
@@ -144,7 +163,7 @@ def test_edge_cards(env):
     bottom = one["children"][-1]
     assert _types(bottom["children"][0]).count("avatar") == 1 and "click" not in bottom["children"][0]
     assert not any(t.startswith("+") for t in _texts(bottom))
-    assert not any(n.get("type") == "disclosure" for n in walk(one))  # why 없음 → 더보기 없음
+    assert not _why(one)  # why 없음 → 줄 없음
 
     upd = by_title[ISSUES[1][1]]  # 한은 — 판이 올라 '업데이트'
     assert _texts(upd)[2] == f"바뀐 점: {ISSUES[1][7]}"  # 제목 바로 아래
@@ -159,6 +178,10 @@ def test_edge_cards(env):
     small_photo = next(c for c in cards.values() if c["children"][0]["type"] == "row" and len(c["children"][0]["children"]) == 2)
     pic = small_photo["children"][0]["children"][1]
     assert (pic["width"], pic["height"], pic["radius"]) == (88, 88, "md")
+    # 작은 카드의 왜 중요 줄은 제목·사진 줄 아래 전체 폭(사진 옆 칸이 아니다)
+    small = by_title[ISSUES[6][1]]
+    assert small["children"][0]["type"] == "row" and not _why(small["children"][0])
+    assert small["children"][1]["text"].startswith("왜 중요: 회사에서") and small["children"][1]["max_lines"] == 3
 
 
 def test_filter_redraws_in_place_and_reranks(env):
@@ -172,39 +195,89 @@ def test_filter_redraws_in_place_and_reranks(env):
     # 관점 안에서 다시 1위가 큰 카드, 관점 줄은 시간만
     assert _texts(cards[0])[0].startswith("Anthropic · ") and "AI ·" not in _texts(cards[0])[0]
     assert next(n for n in walk(cards[0]) if n.get("style", "").startswith("title_"))["style"] == "title_large"
-    # 고른 관점에 소식이 없으면 빈 화면(카드가 없는 앞 회차)
-    page = _screen(client, owner, p="ai", run=str(data["older"]))
-    assert any(n.get("type") == "empty_state" and n["text"] == "이 회차엔 AI 소식이 없어요" for n in page["body"])
+    # 고른 관점에 카드가 하나도 없을 때만 빈 화면
+    page = _screen(client, owner, p="real_estate")
+    assert any(n.get("type") == "empty_state" and n["text"] == "아직 부동산 소식이 없어요" for n in page["body"])
+    # 칩을 바꾸면 첫 쪽부터
+    page = _act(client, owner, "filter", params={"p": "ai", "pages": "3"}, form={"p": "all"})[0]["screen"]
+    assert page["params"] == {"p": "all"}
 
 
 def test_pick_run_sheet(env):
     client, owner, db, uid, data = _setup(env)
     page = _screen(client, owner)
     rows = page["body"][0]["click"]["body"][0]["children"]
-    assert [r["supporting"] for r in rows] == ["못 만들었어요", "새로 6 · 업데이트 2", "새로 0"]
+    assert [r["supporting"] for r in rows] == ["Claude 한도로 못 만들었어요", "새 소식 6 · 업데이트 2", "새 소식 3"]
     assert rows[0]["enabled"] is False and "action" not in rows[0]
     assert rows[1]["trailing"]["type"] == "icon" and "trailing" not in rows[2]
-    effects = _act(client, owner, "pick_run", run=data["older"])
+    # 고르면 그 회차부터 아래로 이어 본다 — 첫 쪽부터
+    effects = _act(client, owner, "pick_run", params={"pages": "2"}, run=data["older"])
     page = effects[0]["screen"]
     assert page["params"] == {"run": str(data["older"])}
-    assert not _cards(page) and any(n.get("type") == "empty_state" for n in page["body"])
+    assert {c["key"] for c in _cards(page)} == {f"news-{data['issues'][i]}" for i in (1, 6, SEEN)} and not _heads(page)
     assert not any("못 만들었어요" in t for t in _texts(page))  # 지난 회차를 고르면 실패 줄은 없다
+    # 찾은 새 이슈 수는 기록이 있는 회차만
+    with db.open() as s:
+        s.get(NewsRun, data["run"]).stats = {"perspectives": {"ai": {"new_issues": 80}, "kr_econ": {"new_issues": 7}}}
+        s.get(NewsRun, data["failed"]).error_kind = "bug"
+        s.commit()
+    rows = _screen(client, owner)["body"][0]["click"]["body"][0]["children"]
+    assert [r["supporting"] for r in rows] == ["못 만들었어요", "새 소식 6 · 업데이트 2 · 찾은 새 이슈 87", "새 소식 3"]
 
 
-def test_read_moves_card_to_seen(env):
+def test_read_card_stays_in_place(env):
     client, owner, db, uid, data = _setup(env)
     first, upd = data["issues"][0], data["issues"][1]
-    # 새 기사는 읽어도 맨 위·하일라이트 그대로, 칩 숫자도 그대로(LEADER-1033)
+    before = [c["key"] for c in _cards(_screen(client, owner))]
+    # 새 소식은 읽어도 맨 위·하일라이트 그대로, 칩 숫자도 그대로(LEADER-1033). 업데이트도 제자리(LEADER-1101)
     assert _act(client, owner, "read", issue=first) == []
-    page = _screen(client, owner)
-    cards = _cards(page)
-    assert cards[0]["key"] == f"news-{first}" and cards[0]["variant"] == "tinted"
-    assert next(n for n in page["body"] if n and n.get("type") == "chips")["options"][0]["label"] == "전체 6"
-    # 새 기사가 아니면(업데이트) 읽으면 '이미 본 소식'으로
     _act(client, owner, "read", issue=upd)
     page = _screen(client, owner)
-    assert f"news-{upd}" not in [c["key"] for c in _cards(page)]
-    assert page["body"][-1]["children"][0]["title"] == "이미 본 소식 2개"
+    cards = {c["key"]: c for c in _cards(page)}
+    assert list(cards) == before
+    assert cards[f"news-{first}"]["variant"] == "tinted" and _title(cards[f"news-{first}"])["color"] == "text_muted"
+    assert next(n for n in page["body"] if n and n.get("type") == "chips")["options"][0]["label"] == "전체 6"
+    assert any(t.endswith(" · 읽음") for t in _texts(cards[f"news-{upd}"]))
+
+
+def test_past_groups_and_load_more(env):
+    """지난 회차 묶음이 머리 줄과 함께 이어지고, 30장씩 같은 화면 안에서 더 잇는다(빠지거나 겹치는 카드 없음)."""
+    client, owner, db, uid, data = _setup(env)
+    runs = fill_history(db, uid)
+    total = len(ISSUES) + 6 * len(runs)
+    page = _screen(client, owner)
+    assert not _violations(page), _violations(page)
+    first = [c["key"] for c in _cards(page)]
+    assert len(first) == 30 and [h["key"] for h in _heads(page)] == [f"group-{r}" for r in [data["older"], *runs[:4]]]
+    more = page["body"][-1]
+    assert (more["type"], more["key"], more["params"], more["label"]) == ("load_more", "more", {"pages": "2"}, "지난 소식 더 보기")
+    assert more["fallback"]["type"] == "button" and more["fallback"]["action"]["params"] == {"pages": "2"}
+    second = [c["key"] for c in _cards(_screen(client, owner, pages="2"))]
+    assert len(second) == total and len(set(second)) == total and second[:30] == first
+    assert _screen(client, owner, pages="2")["body"][-1]["type"] != "load_more"
+    # 큰 카드·옅은 파랑은 맨 위 묶음만
+    page = _screen(client, owner, pages="2")
+    past = _cards(page)[8:]
+    assert all(_title(c)["style"] == "title_medium" and "variant" not in c for c in past)
+    # 칩을 고르면 지난 묶음까지 거르고, 머리 수도 그 관점. 보일 카드가 없는 회차는 머리도 없다
+    page = _screen(client, owner, p="real_estate")
+    assert len(_cards(page)) == len(runs) and [h["key"] for h in _heads(page)] == [f"group-{r}" for r in runs]
+    assert {_texts(h)[1] for h in _heads(page)} == {"새 소식 1"}
+    # 관심 없음은 빠지고 머리 수도 준다
+    _act(client, owner, "hide", issue=int(past[1]["key"].removeprefix("news-")))
+    assert _texts(_heads(_screen(client, owner))[1])[1] == "새 소식 5"
+    # 저장한 기사: 왜 중요 줄은 달고 읽음 표시는 달지 않는다
+    read = int(past[1]["key"].removeprefix("news-"))
+    _act(client, owner, "like", issue=read, liked=True)
+    [card] = _cards(_screen(client, owner, "news/saved"))
+    assert _why(card) and "color" not in _title(card) and not any("읽음" in t for t in _texts(card))
+
+
+def test_group_label():
+    from moonlet_server.ui.screens.news import group_label
+    now = datetime(2026, 11, 25, 3, 0)  # 25일 12:00 KST
+    assert [group_label(t, now) for t in (datetime(2026, 11, 24, 22), datetime(2026, 11, 24, 14), datetime(2026, 11, 20, 14))] == [
+        "오늘 07:00", "어제 23:00", "11/20 23:00"]
 
 
 def test_like_hide_mute_and_saved(env):
@@ -261,19 +334,23 @@ def test_empty_before_first_run_and_old_app(env):
 
 
 def _add_run(db, uid, items, slot_hours=1):
-    """새 성공 회차 하나: items = [(관점, state, 판, 읽은 판 또는 None, 관심 없음)]. 이슈 id 목록을 돌려준다."""
+    """새 성공 회차 하나: items = [(관점, state, 판, 읽은 판 또는 None, 관심 없음)]. 이슈 id 목록을 돌려준다.
+    update·same 이슈는 앞선 회차(20시간 전)에도 실어 둔다 — 새 소식은 처음 실린 회차로 정한다(LEADER-1101)."""
     now = datetime.now(UTC).replace(tzinfo=None).replace(minute=0, second=0, microsecond=0) + timedelta(hours=slot_hours)
     ids = []
     with db.open() as s:
         run = NewsRun(slot_at=now, started_at=now, status="ok")
-        s.add(run)
+        past = NewsRun(slot_at=now - timedelta(hours=20), started_at=now - timedelta(hours=20), status="ok")
+        s.add_all([run, past])
         s.flush()
         for rank, (persp, state, version, read, hidden) in enumerate(items, 1):
-            issue = NewsIssue(perspective=persp, anchor_title=f"t{rank}", version=version, first_seen_at=now,
-                              last_progress_at=now, last_article_at=now)
+            issue = NewsIssue(perspective=persp, anchor_title=f"t{rank}", version=version, text_version=version,
+                              first_seen_at=now - timedelta(hours=20), last_progress_at=now, last_article_at=now)
             s.add(issue)
             s.flush()
             s.add(NewsRunItem(run_id=run.id, issue_id=issue.id, rank=rank, score=10, perspective=persp, state=state))
+            if state != "new":
+                s.add(NewsRunItem(run_id=past.id, issue_id=issue.id, rank=rank, score=10, perspective=persp, state="new"))
             if read is not None or hidden:
                 s.add(NewsUserIssue(user_id=uid, issue_id=issue.id, read_at=now if read is not None else None,
                                     read_version=read or 0, hidden=hidden))
@@ -283,7 +360,7 @@ def _add_run(db, uid, items, slot_hours=1):
 
 
 def test_new_counts_rule(env):
-    """LEADER-1033·UX-298 '새 기사' 정의: 보이는 회차의 state new이고 관심 없음이 아닌 것. 읽어도 줄지 않고, update·same은 세지 않는다."""
+    """'새 기사' 정의(LEADER-1033·1101): 보이는 회차에 처음 실렸고 관심 없음이 아닌 것. 읽어도 줄지 않고, 앞서 실린 것은 세지 않는다."""
     client, owner, db, uid, data = _setup(env)
     ids = _add_run(db, uid, [
         ("ai", "new", 1, None, False), ("ai", "new", 1, None, False), ("ai", "new", 1, 1, False),  # new 3, 하나 읽음 → 셋 다 셈
@@ -299,11 +376,11 @@ def test_new_counts_rule(env):
     # 피드: 맨 위 3개가 new(점수순), 하나를 읽어도 맨 위·접히지 않음
     from moonlet_server.news.config import DEFAULT_CONFIG
     feed = news_feed.build_feed(db, uid + 1, DEFAULT_CONFIG)
-    assert [c["state"] for c in feed["items"]] == ["new"] * 3 + ["update", "same", "same"] and not feed["seen"]
+    assert [c["state"] for c in feed["items"]][:4] == ["new"] * 3 + ["update"] and feed["fresh"] == {"ai": 3}
     # 지난 회차(fixture 회차)를 고르면 그 회차 기준, 실패 회차 번호면 마지막 성공 회차
     assert sum(news_feed.new_counts(db, uid, data["run"]).values()) == 6
     assert news_feed.new_counts(db, uid, data["failed"]) == {"ai": 2}
-    assert news_feed.new_counts(db, uid, data["older"]) == {}
+    assert news_feed.new_counts(db, uid, data["older"]) == {"kr_econ": 2, "ai": 1}
 
 
 def test_new_mark_on_until_opened(env):
@@ -335,8 +412,8 @@ def test_chip_counts_follow_run_and_reads(env):
     first = _cards(_screen(client, owner))[0]["key"].removeprefix("news-")
     _act(client, owner, "read", issue=int(first))  # 해외 1위(새 기사)를 읽어도 숫자는 그대로(LEADER-1033)
     assert labels(_screen(client, owner)) == ["전체 6", "국내 1", "해외 2", "AI 1", "안드로이드 2", "부동산"]
-    # 회차 고르기로 빈 지난 회차를 보면 숫자가 없다(0이면 안 붙는다)
-    assert labels(_screen(client, owner, run=str(data["older"]))) == ["전체", "국내", "해외", "AI", "안드로이드", "부동산"]
+    # 회차 고르기로 지난 회차를 보면 그 회차의 수(0이면 안 붙는다)
+    assert labels(_screen(client, owner, run=str(data["older"]))) == ["전체 3", "국내 2", "해외", "AI 1", "안드로이드", "부동산"]
     # 99+ — 부동산(LEADER-999) 칩에도 숫자
     _add_run(db, uid, [("real_estate", "new", 1, None, False)] * 120)
     assert labels(_screen(client, owner))[0] == "전체 99+" and labels(_screen(client, owner))[-1] == "부동산 99+"

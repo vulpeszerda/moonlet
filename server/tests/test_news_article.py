@@ -7,6 +7,7 @@ from moonlet_server import nova_packs
 from moonlet_server.models import User
 from moonlet_server.news import feed
 from moonlet_server.news.models import NewsUserIssue
+from moonlet_server.ui.screens import news as news_ui
 from moonlet_server.ui.screens.news import domain
 
 from news_fixtures import ISSUES, SEEN, fill_news
@@ -67,9 +68,8 @@ def test_new_app_card_opens_article_and_shares(env):
     share = _bottom_buttons(first)[1]
     assert share["description"] == "공유" and share["action"]["type"] == "share"
     assert share["action"]["url"].startswith("https://news.example/") and share["action"]["title"] == ISSUES[0][1]
-    # 이미 본 소식 줄도 상세로
-    seen_rows = page["body"][-1]["children"][0]["children"]
-    assert seen_rows[0]["action"][1]["route"] == "news/article"
+    # 지난 묶음의 읽은 카드도 상세로
+    assert cards[-1]["key"] == f"news-{data['issues'][SEEN]}" and cards[-1]["click"][1]["route"] == "news/article"
     # 저장한 기사 화면은 상세로 가지만 지나침은 세지 않는다
     _act(client, owner, "like", issue=issue, liked=True)
     saved = _cards(_screen(client, owner, route="news/saved"))
@@ -92,9 +92,10 @@ def test_seen_counts_skips_but_not_read_cards(env):
     with db.open() as s:
         assert s.get(NewsUserIssue, (uid, unread)).skipped == 1  # 같은 번호가 두 번 와도 한 번
         assert s.get(NewsUserIssue, (uid, read)).skipped == 0  # 읽은 카드는 세지 않는다
-    # 지나친 카드는 다음에 열면 뒤로(×0.4)
-    before = [c["key"] for c in _cards(_screen(client, owner))]
-    assert before.index(f"news-{unread}") > 0
+    # 지나침은 순서를 바꾸지 않는다(LEADER-1101)
+    assert _cards(_screen(client, owner))[0]["key"] == f"news-{unread}"
+    # 한 번에 300개까지 받는다(피드가 길어진다)
+    assert news_ui.SEEN_MAX == 300
     # 눌러 읽으면 지나침은 지운다
     feed.mark_read(db, uid, unread)
     with db.open() as s:
