@@ -40,8 +40,6 @@ class EngineConfig:
     shell_timeout: float = 10 * 60
     # 답 끝에 바로 넣은 메시지의 되울림을 result 뒤 기다리는 시간(AR-35 4.4, Ikran과 같음)
     echo_grace: float = 60.0
-    # 끝난 답 뒤 입력어 추천 줄을 기다리는 상한(#895). 추천은 result 뒤 0.65~0.78초에 왔다(CLI 2.1.331 실측)
-    suggest_grace: float = 3.0
     ask_timeout: float = 10 * 60
     ping_seconds: float = 15.0
     # tf 창구(AR-32): 그리핀에서 지시를 보낼 moonlet tf 노드. 노드 목록은 tf 엔진이 쓰는 nodes.toml에서 찾는다.
