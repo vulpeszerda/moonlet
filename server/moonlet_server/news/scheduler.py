@@ -160,13 +160,14 @@ class NewsScheduler:
         except Exception:
             log.exception("끊긴 브리핑 회차를 정리하지 못했습니다")
         while True:
+            now = datetime.now(KST)  # 한 바퀴는 같은 시각으로 본다 — 예정 직전에 깨어 "아직"이라 본 뒤 그 시각이 지나도 다음 깰 시각에서 빠지지 않게(#926)
             try:
-                await asyncio.to_thread(self.run_due)
-                await asyncio.to_thread(self.run_retry)
+                await asyncio.to_thread(self.run_due, now)
+                await asyncio.to_thread(self.run_retry, now)
             except Exception:
                 log.exception("브리핑 회차 작업에 실패했습니다")
             try:
-                wait = (await asyncio.to_thread(self.next_wake) - datetime.now(KST)).total_seconds()
+                wait = (await asyncio.to_thread(self.next_wake, now) - datetime.now(KST)).total_seconds()
             except Exception:
                 log.exception("브리핑 다음 회차 시각을 정하지 못했습니다")
                 wait = MAX_SLEEP_SECONDS
