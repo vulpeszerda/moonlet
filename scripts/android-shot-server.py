@@ -30,6 +30,8 @@ import uvicorn  # noqa: E402
 import cc_fixtures  # noqa: E402
 from cc_fixtures import TF_LINKS, FakeEngine  # noqa: E402
 from news_fixtures import fill_news  # noqa: E402
+import test_figure as figs  # noqa: E402
+from test_chat_ui import block  # noqa: E402
 from test_tf import BAND_BOARD  # noqa: E402
 from test_ui_snapshot import CHAIN_SHOWS, SHOW_CHAT, with_chains  # noqa: E402
 from ui_fixtures import FAKE_CLI, SHOW  # noqa: E402
@@ -48,6 +50,16 @@ claude_quota.oauth_usage = lambda: None  # 이 맥의 진짜 Claude 로그인(�
 # 그 턴의 답은 몇 초에 걸쳐 한 문단씩 늘어난다(진짜 엔진처럼 보낸 글은 바로 user 이벤트, 답은 지금 턴 live.text).
 ANSWER = [f"{i}번째 문단이에요. 답이 이 아래로 차례로 채워지고, 화면은 방금 보낸 내 말을 맨 위에 둔 채 따라 내려가지 않아요." for i in range(1, 13)]
 STEP = 2.0  # 초마다 한 문단
+
+# 차트·그림(LEADER-1092): 그리핀 대화 40(griffin/40)과 tf 티켓 LEADER-1092(tf/LEADER-1092 — 본문·결과). 답 하나에 블록 다섯까지라 둘로 나눈다
+FIGURE_SID = 40
+_figs = [block({"template": "chart", "data": d}) for d in (*figs.SEVEN, figs.EMPTY)]
+_dots = {"size": [304, 70],"desc": "붙어 있는 작은 점 둘과 네모 하나", "draw": [  # 작은 도형 누르기
+    {"op": kind, **at, "fill": color, "label": name, "click": {"type": "sheet", "title": name, "body": [{"type": "text", "text": f"{name} 시트"}]}}
+    for kind, at, color, name in (("circle", {"cx": 60, "cy": 30, "r": 5}, "chart_1", "왼쪽 점"), ("circle", {"cx": 76, "cy": 30, "r": 5}, "chart_2", "오른쪽 점"),
+                                  ("rect", {"x": 220, "y": 24, "w": 12, "h": 12}, "chart_3", "작은 네모"))]}
+FIGURES = ["\n\n".join([block({"template": "canvas", "data": figs.ROOM}), *_figs[:4]]),
+           "\n\n".join([*_figs[4:], block({"template": "canvas", "data": _dots})])]
 
 
 class ShotEngine(FakeEngine):
@@ -68,6 +80,9 @@ class ShotEngine(FakeEngine):
         return {"queued": False}
 
     def events(self, sid, limit=30):
+        if sid == FIGURE_SID and sid not in self.sent:
+            return [{"seq": i, "session": sid, "turn": i, "kind": "text", "at": time.time() - 60 + i, "data": {"text": t}}
+                    for i, t in enumerate(FIGURES, 1)][-limit:]
         evs = super().events(sid, limit)
         if sid in self.sent:
             text, at = self.sent[sid]
@@ -78,7 +93,9 @@ class ShotEngine(FakeEngine):
         return evs[-limit:]
 
     def session(self, sid):
-        out = super().session(sid)
+        out = super().session(6 if sid == FIGURE_SID else sid)
+        if sid == FIGURE_SID:
+            out = {**out, "session": {**out["session"], "id": sid, "title": "차트와 그림"}}
         if sid in self.sent:
             text, at = self.sent[sid]
             gone = time.time() - at
@@ -161,8 +178,9 @@ tfbin.mkdir(exist_ok=True)
 cli = tfbin / "taskforce"
 cli.write_text(FAKE_CLI.format(python=sys.executable))
 cli.chmod(0o755)
+FIGURE_SHOW = {**SHOW_CHAT, "id": "LEADER-1092", "title": "차트와 그림", "body": FIGURES[0], "attachments": [], "thread": []}
 board = {**BAND_BOARD, "modules": with_chains(BAND_BOARD["modules"])}
-(tfbin / "data.json").write_text(json.dumps({"board": board, "show": SHOW, "shows": {**CHAIN_SHOWS, "LEADER-470": SHOW_CHAT}},
+(tfbin / "data.json").write_text(json.dumps({"board": board, "show": SHOW, "shows": {**CHAIN_SHOWS, "LEADER-470": SHOW_CHAT, "LEADER-1092": FIGURE_SHOW}},
                                             ensure_ascii=False))
 (work / "tftf").mkdir(exist_ok=True)
 TF_LINKS.extend([{**TF_LINKS[0], "id": 30, "session_id": 8, "root": "LEADER-581", "title": "세션 목록 아이콘"},

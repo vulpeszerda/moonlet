@@ -37,6 +37,8 @@ data class MoonletColors(
     val statusIdle: Color, val statusIdleText: Color, val statusIdleBg: Color,
     val statusDone: Color, val statusDoneText: Color, val statusDoneBg: Color,
     val avatars: List<Color>,
+    /** chart_1~6 — 차트·그림 안에서만 쓴다(글자로는 4.5:1이 안 된다). 순서를 바꾸지 않는다: 원에서 초록이 노랑·주황과 이웃하지 않게(UP-324). */
+    val chart: List<Color>,
 ) {
     /** 서버 화면의 색 이름 → 색. 모르는 이름이면 null(호출하는 쪽이 Material 이름을 찾는다). */
     fun token(name: String): Color? = when (name) {
@@ -73,6 +75,7 @@ data class MoonletColors(
                     else -> null
                 }
             }
+            name.startsWith("chart_") -> name.removePrefix("chart_").toIntOrNull()?.let { chart.getOrNull(it - 1) }
             name.startsWith("avatar_") -> name.removePrefix("avatar_").toIntOrNull()?.let { avatars.getOrNull(it - 1) }
             else -> null
         }
@@ -100,13 +103,16 @@ data class MoonletColors(
             "success", "warning", "warning_bg", "danger", "info",
             "status_human_fill", "on_status_human",
         ) + listOf("live", "human", "blocked", "idle", "done").flatMap { listOf("status_$it", "status_${it}_text", "status_${it}_bg") } +
-            (1..4).map { "avatar_$it" }
+            (1..4).map { "avatar_$it" } + (1..6).map { "chart_$it" }
     }
 }
 
 data class StatusColors(val dot: Color, val text: Color, val bg: Color)
 
 private val FamilyColors = listOf(Color(0xFFB5482F), Color(0xFF2F6DA8), Color(0xFF7550B8), Color(0xFF1F7A70))
+
+/** 보라·초록·분홍·노랑·청록·주황(집주인 결정 UP-324) — 라이트·다크 같은 값. */
+private val ChartColors = listOf(0xFF9085E9, 0xFF0CA30C, 0xFFD55181, 0xFFC98500, 0xFF199E70, 0xFFD95926).map { Color(it) }
 
 val LightMoonletColors = MoonletColors(
     isDark = false,
@@ -124,6 +130,7 @@ val LightMoonletColors = MoonletColors(
     statusIdle = Color(0xFF8C959F), statusIdleText = Color(0xFF59636E), statusIdleBg = Color(0xFFEFF2F5),
     statusDone = Color(0xFF1F8A8A), statusDoneText = Color(0xFF17706F), statusDoneBg = Color(0xFFE0F3F3),
     avatars = FamilyColors,
+    chart = ChartColors,
 )
 
 val DarkMoonletColors = MoonletColors(
@@ -143,6 +150,7 @@ val DarkMoonletColors = MoonletColors(
     statusIdle = Color(0xFF6E7681), statusIdleText = Color(0xFF9198A1), statusIdleBg = Color(0xFF21262D),
     statusDone = Color(0xFF9AE6F0), statusDoneText = Color(0xFF9AE6F0), statusDoneBg = Color(0xFF1F4A55),
     avatars = FamilyColors,
+    chart = ChartColors,
 )
 
 /** 글 안 링크(text runs·links)에 밑줄을 긋는가. 색은 늘 accent — 읽는 글 화면([ReadingText])만 참. */

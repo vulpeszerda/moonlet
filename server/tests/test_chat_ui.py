@@ -202,7 +202,7 @@ def test_broken_json_or_top_level_shape_returns_none():
     assert chat_ui.check("{not json").node is None
     assert "JSON이 깨짐" in chat_ui.check("{not json").errors[0]
     assert chat_ui.check("[1, 2]").node is None
-    assert chat_ui.check('{"template": "chart", "data": {}}').node is None
+    assert chat_ui.check('{"template": "graph", "data": {}}').node is None
 
 
 def test_limits():

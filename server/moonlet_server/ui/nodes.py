@@ -35,6 +35,8 @@ composer style="card"·tools·menu·stop · image_picker upload(고르는 즉시
 렌더러 33(브리핑 ② PR-3·4, 설계 AR-52): 공통 속성 seen(글 — 노드가 1초 넘게 보이면 앱이 모아 두었다가 화면을 떠날 때 그 화면 액션
 `seen` {ids:[…]}으로 한 번 보낸다) · 명령 share(기기 공유 시트, 공유 시트가 없는 데스크톱·웹은 링크 복사 + 알림). 모르는 앱은 둘 다 무시하니
 화면은 ctx.client_version으로 공유 자리를 copy로 둔다.
+렌더러 39(LEADER-1092, UX-317): 노드 chart(차트 일곱 종류)·canvas(좌표로 그리는 그림). 검사·대체 글·바탕 규칙은 ui/figure.py.
+모르는 앱은 fallback(대체 글)을 그린다.
 """
 
 from typing import Any
@@ -54,6 +56,7 @@ NODE_TYPES = frozenset(
         "video",  # 렌더러 4 — 모르는 앱·재생기 없는 기기는 fallback(포스터 + 브라우저 재생)
         "disclosure",  # 렌더러 12 — 모르는 앱은 fallback(펼친 내용)
         "load_more",  # 렌더러 21 — 모르는 앱은 fallback(지금의 [이전 보기]·[더 보기] 버튼)
+        "chart", "canvas",  # 렌더러 39 — 모르는 앱은 fallback(대체 글)
     }
 )
 # attached: 액션 결과로만 온다(렌더러 12 입력창이 한 파일을 맡긴 뒤 그 파일 자리에 id를 둔다).
@@ -309,6 +312,35 @@ def progress(value: float | None = None, variant: str | None = None, color: str 
     """value(0~1)가 없으면 계속 도는 표시. variant: linear|circular.
     size(렌더러 17, circular만): 아이콘 크기 토큰 — 아이콘 자리에 두는 얇은 작은 스피너. 16 이하 앱은 size를 무시해 큰 고리가 된다."""
     return _node("progress", value=value, variant=variant, color=color, size=size, **mod)
+
+
+def _ignore(path: str, what: str, fix: str = "") -> None:
+    """빌더는 값 하나가 틀려도 검사가 뺀 대로 그린다(데이터 화면이 값 하나로 안 열리지 않게)."""
+
+
+def chart(kind: str, labels: list[str], series: list[dict[str, Any]], title: str | None = None, unit: str | None = None,
+          stacked: bool | None = None, **mod: Any) -> Node:
+    """차트(렌더러 39). kind: line|area|bar|hbar|pie|donut, series: [{"name"?, "values": [숫자|None], "color"?}]. stacked는 bar만.
+    한도·색 이름은 ui/figure.py — 대화 블록 chart와 같은 검사를 거친다. 그릴 수 없는 값이면 ValueError."""
+    from . import figure
+
+    data = {"kind": kind, "labels": labels, "series": series, "title": title, "unit": unit, "stacked": stacked}
+    try:
+        return {**figure.check_chart({k: v for k, v in data.items() if v is not None}, "chart", _ignore), **mod}
+    except figure.Bad as e:
+        raise ValueError(str(e)) from None
+
+
+def canvas(size: list[float], desc: str, draw: list[dict[str, Any]], **mod: Any) -> Node:
+    """좌표로 그리는 그림(렌더러 39). desc는 그린 것을 모두 적은 글(옛 앱·복사·화면 읽기가 이 글만 본다). draw의 op 일곱·한도는 ui/figure.py.
+    도형의 click은 대화와 같은 네 가지(open_url·copy·navigate·sheet)만 — 틀린 명령은 뺀다."""
+    from . import chat_ui, figure
+
+    command = chat_ui._Checker().command
+    try:
+        return {**figure.check_canvas({"size": size, "desc": desc, "draw": draw}, "canvas", _ignore, lambda v, p: command(v, p, 1)), **mod}
+    except figure.Bad as e:
+        raise ValueError(str(e)) from None
 
 
 def list_item(

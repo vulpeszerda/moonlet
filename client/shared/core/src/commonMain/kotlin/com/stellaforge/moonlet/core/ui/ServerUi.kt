@@ -90,8 +90,10 @@ import kotlinx.serialization.json.JsonObject
  *     (compat.LIBRARY_RENDERER). 36 이하 앱에는 보내지 않는다(그릴 화면이 없다).
  * 38: 명령 stock_key(enroll·sign — Android가 지문 뒤의 열쇠로 주식 주문 하나에 서명, AR-57). 서버 액션의 결과로 왔고 그 화면 route가
  *     stock·stock/…일 때만 실행한다. 서버는 37 이하 앱과 Android가 아닌 앱에 보내지 않는다.
+ * 39: 노드 chart(차트 일곱 종류 — 선·영역·막대·누적 막대·가로 막대·원·도넛)·canvas(좌표로 그리는 그림), LEADER-1092·UX-317(결정 UP-322~325).
+ *     35~38 앱은 노드의 fallback(대체 글)을 그리고, 34 이하 앱의 대화 블록은 서버가 대체 글로 보낸다 — 서버가 낮출 것은 없다.
  */
-const val UI_RENDERER_VERSION = 38
+const val UI_RENDERER_VERSION = 39
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

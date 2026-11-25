@@ -21,6 +21,7 @@ Moonlet 화면은 이 문서의 **토큰**(색·글자·간격·모서리·아�
 | 뜻 | `success` · `warning` · `warning_bg` · `danger` · `info` | 성공 · 주의(P1 알약 글자) · 주의 바탕 · 위험 · 안내 |
 | 상태 | `status_{live,human,blocked,idle,done}` · `…_text` · `…_bg` · `status_human_fill` · `on_status_human` | 점 · 알약 글자 · 알약 바탕 · 사람 차례 채운 면 · 그 위 글자 |
 | 사람 | `avatar_1` ~ `avatar_4` | 아바타 바탕(사용자 id % 4) |
+| 차트 | `chart_1` 보라 `#9085E9` · `chart_2` 초록 `#0CA30C` · `chart_3` 분홍 `#D55181` · `chart_4` 노랑 `#C98500` · `chart_5` 청록 `#199E70` · `chart_6` 주황 `#D95926` | 차트·그림 안에서만(글자·바탕 색으로 안 씀, 라이트·다크 같은 값, UP-324). 순서를 바꾸지 않는다. 흰 면(다크는 `bg`·`surface`·`surface_raised`)에만 놓고 그 밖의 면이면 카드 안에(서버 `ui/figure.py` `place`) |
 
 Material 이름(`primary`·`on_surface_variant`·`error_container` …)도 계속 읽는다. 새 화면은 위 이름을 쓴다.
 
@@ -84,6 +85,8 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 상태 표시 | dot·dot_text·pill × 5 tone | tf·나(연결) | `status` | `StatusIndicator` |
 | 숫자 배지 | accent·human · **"N" 글자**(숫자 대신 새 소식 표시 — 같은 크기·모양, 바탕 `accent_fill`·글자 `on_accent`, 같은 칸에 수가 있으면 수가 먼저. 브리핑 메뉴, LEADER-1033 · UP-299 A) | 홈 · 하단 막대 · 사이드바 · '전체' | `count` (`label`, 렌더러 36) | `CountBadge`(`label`) · `NewMarkBadge` |
 | 진행 표시 | 막대·고리 · 아이콘 크기 고리(`size`, 선 굵기 = 크기의 1/10 — 아이콘 자리에 두는 스피너, 렌더러 17) | 홈 · 그리핀 세션 목록(진행 중) | `progress` | 값 있는 막대는 틈·끝 점 없이 `track` 위 한 줄(4dp, 끝 둥글게) — `MoonletLinearProgress`(업데이트 띠·파일 올리기도 같은 함수). 값 없는 막대·고리는 Material 그대로 |
+| 차트 | 선·영역·막대·누적 막대·가로 막대·원·도넛 · 제목 → 값 줄(이름표 + 이름 + 값, 오른쪽 "고른 x · 단위") → 그림 → x 이름 · 누르면 그 x의 값이 값 줄에(말풍선·끌기 없음) · **색만으로 구별하지 않는다**: 선·영역은 계열마다 점 모양 여섯(동그라미·네모·세모·마름모·역세모·빈 고리), 막대·원은 이름표 순서 = 그림 순서 · 값이 없으면 "보여 줄 값이 없어요" · 폭은 부모를 다 쓰고 560dp까지(LEADER-1092·UX-317, UP-322~325) | 대화 답 · SDUI 화면 | `chart` = `nodes.chart`(렌더러 39, 모르는 앱은 `fallback` 대체 글) | `components/Chart.kt` `MoonletChart` · 계산 `ChartMath.kt` |
+| 그림 | 좌표로 그리는 그림(선·네모·원·호·다각형·경로·글), 가로를 화면 폭에 맞춰 늘림(글 크기·선 굵기는 그대로) · 도형마다 누르기(점을 품은 것 중 나중 것, 없으면 48dp 안에서 가운데가 가까운 것) · 누를 도형이 있으면 아래 "누르기: 책상 · 소파" 줄(LEADER-1092, UP-322·325) | 대화 답 · SDUI 화면 | `canvas` = `nodes.canvas`(렌더러 39, 모르는 앱은 `fallback`) | `components/Drawing.kt` `MoonletDrawing` |
 | 구분선 | 선·날짜 | 메시지 | `divider` | (Material 그대로) |
 | 빈 화면 | empty·error | 체크리스트·tf | `empty_state` | `EmptyState` |
 | 버튼 | filled·tonal·outlined·text·danger | 모든 곳 | `button` | `MoonletButton` |

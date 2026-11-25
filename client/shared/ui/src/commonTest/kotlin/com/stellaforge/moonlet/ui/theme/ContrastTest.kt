@@ -161,6 +161,46 @@ class ContrastTest {
         assertTrue(failures.isEmpty(), "다크 겹친 면 명도 차 부족(기준 ΔL* 5): $failures")
     }
 
+    // 차트 색(UP-324) — 그림 짝 3:1. 회색 묶음 바탕(#F6F8FA)에서는 노랑·보라가 못 미쳐 서버가 카드에 담는다(ui/figure.py place).
+    @Test
+    fun chartColorsReachThreeOnEveryFace() {
+        themes.forEach { (theme, c) ->
+            val sheetCard = if (c.isDark) c.materialScheme().surfaceColorAtElevation(Elevation.SHEET_CARD) else c.surface
+            for ((name, face) in listOf("bg" to c.bg, "surface" to c.surface, "surface_raised" to c.surfaceRaised, "시트 카드" to sheetCard)) c.chart.forEachIndexed { i, color ->
+                val r = contrast(color, face)
+                assertTrue(r >= 3.0, "$theme chart_${i + 1}/$name = $r")
+            }
+        }
+        assertTrue(contrast(LightMoonletColors.chart[3], LightMoonletColors.bgGrouped) < 3.0, "바탕 규칙의 까닭(회색 바탕 노랑)이 사라졌다")
+    }
+
+    // 색 순서 고정: 원에서 이웃(1-2 … 6-1)이 보통 눈에 갈리고(ΔE76 15 이상), 녹색약·적색약에서 거의 같아지는 초록(2)과 노랑(4)·주황(6)은 이웃하지 않는다.
+    @Test
+    fun chartOrderKeepsNeighborsApart() {
+        assertEquals(listOf("#9085E9", "#0CA30C", "#D55181", "#C98500", "#199E70", "#D95926"), LightMoonletColors.chart.map(::hex))
+        assertEquals(LightMoonletColors.chart, DarkMoonletColors.chart)
+        val chart = LightMoonletColors.chart
+        for (i in chart.indices) {
+            val d = deltaE(chart[i], chart[(i + 1) % chart.size])
+            assertTrue(d >= 15, "chart_${i + 1} 이웃 ΔE $d")
+        }
+    }
+
+    private fun deltaE(a: Color, b: Color): Double {
+        fun lab(c: Color): DoubleArray {
+            fun lin(v: Float): Double = if (v <= 0.04045f) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
+            fun f(t: Double): Double = if (t > 0.008856) t.pow(1.0 / 3) else 7.787 * t + 16.0 / 116
+            val (r, g, bl) = listOf(lin(c.red), lin(c.green), lin(c.blue))
+            val x = f((0.4124 * r + 0.3576 * g + 0.1805 * bl) / 0.95047)
+            val y = f(0.2126 * r + 0.7152 * g + 0.0722 * bl)
+            val z = f((0.0193 * r + 0.1192 * g + 0.9505 * bl) / 1.08883)
+            return doubleArrayOf(116 * y - 16, 500 * (x - y), 200 * (y - z))
+        }
+        val p = lab(a)
+        val q = lab(b)
+        return (0..2).sumOf { (p[it] - q[it]).pow(2) }.pow(0.5)
+    }
+
     private fun lStar(c: Color): Double {
         val y = luminance(c)
         return if (y > 0.008856) 116 * y.pow(1.0 / 3) - 16 else 903.3 * y
