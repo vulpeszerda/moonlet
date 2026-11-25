@@ -41,6 +41,39 @@ def act(client, headers, action, form=None, args=None, route="admin.secrets", ui
                        headers=headers | ui)
 
 
+def inputs(node) -> list[tuple[str, str]]:
+    """앱 collectInputs처럼 화면 전체(시트 안까지)의 글 입력 칸 (id, 값) — 겹치는 id도 그대로."""
+    if isinstance(node, list):
+        return [i for v in node for i in inputs(v)]
+    if not isinstance(node, dict):
+        return []
+    here = [(node["id"], node["value"])] if node.get("type") == "text_field" else []
+    return here + [i for v in node.values() for i in inputs(v)]
+
+
+def sheet_args(page, title) -> dict:
+    """제목이 title인 시트의 [저장] 명령 인자."""
+    def walk(node):
+        if isinstance(node, dict):
+            yield node
+            for v in node.values():
+                yield from walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from walk(v)
+    [sheet] = [n for n in walk(page) if n.get("type") == "sheet" and n["title"] == title]
+    [args] = [n["args"] for n in walk(sheet) if n.get("type") == "call" and n["name"] == "save"]
+    return args
+
+
+def save(client, headers, title, **typed):
+    """시트 하나에 typed({name·description·value})를 적고 [저장] — 앱처럼 화면의 모든 칸을 함께 보낸다."""
+    page = screen(client, headers).json()
+    args = sheet_args(page, title)
+    form = dict(inputs(page)) | {f"{k}:{args['k']}": v for k, v in typed.items()}
+    return act(client, headers, "save", form=form, args=args)
+
+
 def cli(*args, stdin="", env_file=None, extra_env=None):
     env = {k: v for k, v in os.environ.items() if k != "MOONLET_CC_SESSION"}  # 그리핀 안에서 pytest를 돌려도 같은 결과
     env |= {"SECRETS_VAULT_FILE": str(env_file or store.vault_path()), **(extra_env or {})}
@@ -119,8 +152,9 @@ def test_cli_get_refuses_server_values_in_griffin_session():
 def test_owner_adds_edits_deletes_and_value_never_comes_back(client, caplog):
     owner = login(client, OWNER)
     caplog.set_level(logging.DEBUG)
-    r = act(client, owner, "save", form={"name": "OPENAI_API_KEY", "description": "이미지 생성", "value": VALUE})
+    r = save(client, owner, "토큰 추가", name="OPENAI_API_KEY", description="이미지 생성", value=VALUE)
     assert r.status_code == 200, r.text
+    assert VALUE not in r.text
     assert store.get("OPENAI_API_KEY") == VALUE and store.entries()[0]["updated_by"] == OWNER
     page = screen(client, owner).json()
     body = json.dumps(page, ensure_ascii=False)
@@ -133,7 +167,7 @@ def test_owner_adds_edits_deletes_and_value_never_comes_back(client, caplog):
     edit = screen(client, owner, "admin.secrets/edit", {"n": "OPENAI_API_KEY"}).json()
     assert VALUE not in json.dumps(edit, ensure_ascii=False)
     # 값 칸을 비우고 저장 → 설명만 바뀜
-    r = act(client, owner, "save", form={"description": "새 설명", "value": ""}, args={"n": "OPENAI_API_KEY"})
+    r = save(client, owner, "OPENAI_API_KEY", description="새 설명")
     assert r.status_code == 200 and store.get("OPENAI_API_KEY") == VALUE
     assert store.entries()[0]["description"] == "새 설명"
     assert VALUE not in json.dumps(r.json(), ensure_ascii=False)
@@ -144,8 +178,101 @@ def test_owner_adds_edits_deletes_and_value_never_comes_back(client, caplog):
 
 def test_bad_name_is_shown_as_error(client):
     owner = login(client, OWNER)
-    r = act(client, owner, "save", form={"name": "bad-name", "value": VALUE})
+    r = save(client, owner, "토큰 추가", name="bad-name", value=VALUE)
     assert r.status_code == 400 and "대문자" in r.json()["detail"] and VALUE not in r.text
+
+
+def two_tokens():
+    store.put("AAA_TOKEN", "aaa-value-000000", "A 설명", "mac-cli")
+    store.put("ZZZ_TOKEN", "zzz-value-000000", "Z 설명", "mac-cli")
+
+
+def vault() -> dict:
+    return {e["name"]: (store.get(e["name"]), e["description"]) for e in store.entries()}
+
+
+def test_sheets_do_not_share_input_ids(client):
+    """DV-1833: 앱은 화면 하나의 폼에 모든 시트의 칸을 id로 모은다 — 겹치면 다른 토큰의 설명·값이 저장된다."""
+    owner = login(client, OWNER)
+    two_tokens()
+    page = screen(client, owner).json()
+    ids = [i for i, _ in inputs(page)]
+    assert len(ids) == len(set(ids)) == 3 + 2 * 2
+    form = dict(inputs(page))
+    assert {form["name:+"], form["description:+"], form["value:+"]} == {""}  # 추가 시트는 빈칸
+    assert form["description:AAA_TOKEN"] == "A 설명" and form["value:AAA_TOKEN"] == ""
+
+
+def test_saving_one_sheet_never_uses_what_is_typed_in_another(client):
+    owner = login(client, OWNER)
+    two_tokens()
+    page = screen(client, owner).json()
+    # A 시트와 추가 시트에 적어 둔 채 Z를 저장한다
+    form = dict(inputs(page)) | {"value:AAA_TOKEN": VALUE, "description:AAA_TOKEN": "버린 설명", "name:+": "NEW_TOKEN", "value:+": VALUE}
+    r = act(client, owner, "save", form=form | {"description:ZZZ_TOKEN": "새 Z"}, args=sheet_args(page, "ZZZ_TOKEN"))
+    assert r.status_code == 200, r.text
+    assert vault() == {"AAA_TOKEN": ("aaa-value-000000", "A 설명"), "ZZZ_TOKEN": ("zzz-value-000000", "새 Z")}
+    # A의 값만 바꿔도 설명은 A 것 그대로
+    assert save(client, owner, "AAA_TOKEN", value="aaa-value-111111").status_code == 200
+    # 추가도 추가 시트의 칸만
+    assert save(client, owner, "토큰 추가", name="NEW_TOKEN", value="new-value-000000").status_code == 200
+    assert vault() == {"AAA_TOKEN": ("aaa-value-111111", "A 설명"), "ZZZ_TOKEN": ("zzz-value-000000", "새 Z"),
+                       "NEW_TOKEN": ("new-value-000000", "")}
+
+
+def test_form_is_reset_before_a_sheet_opens_and_after_saving(client):
+    """앱은 시트를 닫거나 저장한 뒤 reload로는 적던 칸을 지킨다 — render라야 비밀 값이 폼에서 빠진다."""
+    owner = login(client, OWNER)
+    two_tokens()
+    page = screen(client, owner).json()
+    opens = [a for a in _actions(page) if any(c.get("type") == "sheet" for c in a)]
+    assert len(opens) == 3 and all([c["type"] for c in a] == ["call", "sheet"] and a[0]["name"] == "fresh" for a in opens)
+    typed = dict(inputs(page)) | {"value:AAA_TOKEN": VALUE}
+    [fresh] = act(client, owner, "fresh", form=typed).json()["effects"]
+    assert fresh == {"type": "render", "screen": page}
+    for name, args in (("save", sheet_args(page, "AAA_TOKEN")), ("delete", {"n": "ZZZ_TOKEN"})):
+        r = act(client, owner, name, form=typed, args=args)
+        toast, shown = r.json()["effects"]
+        assert toast["type"] == "toast" and VALUE not in r.text
+        assert shown == {"type": "render", "screen": screen(client, owner).json()}
+
+
+def _actions(node) -> list[list[dict]]:
+    if isinstance(node, list):
+        return [a for v in node for a in _actions(v)]
+    if not isinstance(node, dict):
+        return []
+    a = node.get("action")
+    return ([a if isinstance(a, list) else [a]] if a else []) + [x for v in node.values() for x in _actions(v)]
+
+
+def test_save_from_a_sheet_drawn_before_this_change_is_refused(client):
+    owner = login(client, OWNER)
+    two_tokens()
+    before = vault()
+    old = {"name": "NEW_TOKEN", "description": "Z 설명", "value": VALUE}
+    fresh = dict(inputs(screen(client, owner).json()))
+    # 옛 칸만 왔을 때 · 옛 시트를 연 채 화면만 새로 받아 새 칸(빈값)도 함께 왔을 때
+    for form in (old, old | fresh):
+        for args in ({}, {"n": "AAA_TOKEN"}):
+            r = act(client, owner, "save", form=form, args=args)
+            assert r.status_code == 400 and "다시 열어" in r.json()["detail"] and VALUE not in r.text
+    assert act(client, owner, "save", form=old, args={"k": "AAA_TOKEN"}).status_code == 400
+    assert vault() == before
+
+
+def test_edit_screen_of_old_apps_still_saves(client):
+    owner = login(client, OWNER)
+    two_tokens()
+    edit = screen(client, owner, "admin.secrets/edit", {"n": "AAA_TOKEN"}, ui={"X-Moonlet-UI": "11"}).json()
+    assert dict(inputs(edit)) == {"description": "A 설명", "value": ""}
+    r = act(client, owner, "save", form=dict(inputs(edit)) | {"value": "aaa-value-111111"}, args={"n": "AAA_TOKEN"},
+            route="admin.secrets/edit", ui={"X-Moonlet-UI": "11"})
+    assert [e["type"] for e in r.json()["effects"]] == ["toast", "back"]
+    r = act(client, owner, "save", form={"name": "NEW_TOKEN", "description": "새", "value": "new-value-000000"},
+            route="admin.secrets/edit", ui={"X-Moonlet-UI": "11"})
+    assert r.status_code == 200 and vault() == {
+        "AAA_TOKEN": ("aaa-value-111111", "A 설명"), "ZZZ_TOKEN": ("zzz-value-000000", "Z 설명"), "NEW_TOKEN": ("new-value-000000", "새")}
 
 
 def test_mac_cli_change_shows_on_screen(client):
@@ -169,15 +296,15 @@ def test_short_jwt_secret_is_refused_but_change_still_works(client):
     owner = login(client, OWNER)
     good = "vault-signing-key-0123456789abcdef"
     store.put("MOONLET_JWT_SECRET", good, "로그인 서명 키", "mac-cli")
-    r = act(client, owner, "save", form={"value": "too-short-key"}, args={"n": "MOONLET_JWT_SECRET"})
+    r = save(client, owner, "MOONLET_JWT_SECRET", value="too-short-key")
     assert "32바이트" in r.text and store.get("MOONLET_JWT_SECRET") == good
     rotated = "rotated-signing-key-0123456789abcdef0123"
-    assert act(client, owner, "save", form={"value": rotated}, args={"n": "MOONLET_JWT_SECRET"}).status_code == 200
+    assert save(client, owner, "MOONLET_JWT_SECRET", value=rotated).status_code == 200
     assert store.get("MOONLET_JWT_SECRET") == rotated
-    assert act(client, owner, "save", form={"value": "", "description": "새 설명"}, args={"n": "MOONLET_JWT_SECRET"}).status_code == 200
+    assert save(client, owner, "MOONLET_JWT_SECRET", description="새 설명").status_code == 200
     assert store.get("MOONLET_JWT_SECRET") == rotated
     # 다른 이름의 짧은 값은 그대로 저장된다
-    assert act(client, owner, "save", form={"name": "OTHER_TOKEN", "value": "abc"}).status_code == 200
+    assert save(client, owner, "토큰 추가", name="OTHER_TOKEN", value="abc").status_code == 200
 
 
 def test_family_has_no_menu_and_no_api(client):
@@ -192,7 +319,8 @@ def test_family_has_no_menu_and_no_api(client):
         assert "admin.secrets" not in {m["key"] for m in client.get("/api/me", headers=other).json()["menus"]}
         assert screen(client, other).status_code == 403
         assert screen(client, other, "admin.secrets/edit").status_code == 403
-        assert act(client, other, "save", form={"name": "EVIL_TOKEN", "value": "x" * 20}).status_code == 403
+        assert act(client, other, "save", form={"name:+": "EVIL_TOKEN", "value:+": "x" * 20}, args={"k": "+"}).status_code == 403
+        assert act(client, other, "fresh").status_code == 403
         assert act(client, other, "delete", args={"n": "OPENAI_API_KEY"}).status_code == 403
     assert store.get("OPENAI_API_KEY") == VALUE and store.get("EVIL_TOKEN") is None
 

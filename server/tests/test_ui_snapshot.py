@@ -1025,6 +1025,26 @@ def menu_sheet_screen(j: dict) -> dict:
     return {k: v for k, v in j.items() if k not in ("composer", "dock", "refresh", "actions")} | {"title": s["title"], "body": s["body"]}
 
 
+INPUTS = {"text_field", "switch", "checkbox", "chips", "image_picker"}  # 앱 ServerScreen INPUT_TYPES
+
+
+def shared_inputs(value, place: str = "화면", found: dict | None = None) -> set[str]:
+    """화면 JSON에서 둘 이상의 자리(화면 본문·서로 다른 시트)에 같은 id로 있는 입력 칸. 앱은 시트 안 칸까지 화면 폼 하나에 id로 모은다."""
+    found = {} if found is None else found
+    if isinstance(value, list):
+        for v in value:
+            shared_inputs(v, place, found)
+    elif isinstance(value, dict):
+        if value.get("type") == "sheet":
+            place = f"{place} > {value['title']}"
+        if value.get("type") in INPUTS:
+            found.setdefault(value["id"], set()).add(place)
+        for k, v in value.items():
+            if k != "fallback":  # 옛 앱용 펼친 사본
+                shared_inputs(v, place, found)
+    return {i for i, places in found.items() if len(places) > 1}
+
+
 def test_snapshot_screens_render(env):
     out = os.environ.get("MOONLET_UI_SNAPSHOT_DIR")
     if out:
@@ -1038,6 +1058,7 @@ def test_snapshot_screens_render(env):
         # 목록만 있는 흰 바탕 화면의 목록은 카드가 아니라 전폭 목록 list_group(LEADER-585). 카드 목록은 묶음 바탕(UP-166)·바텀시트만.
         if r.json().get("bg") != "bg_grouped":
             assert not list_cards(r.json()["body"]), (name, "목록은 nodes.list_group으로")
+        assert not shared_inputs(r.json()), (name, "시트마다 입력 칸 id를 다르게 — 같으면 다른 시트에 적은 값이 섞인다(DV-1833)")
         for _, title in ROW_SHEETS.get(name, ()):
             assert row_sheet_screen(r.json(), title)["body"], (name, title)  # 그 줄이 시트를 연다
         if out:
