@@ -100,13 +100,20 @@ internal fun isFileUrl(url: String): Boolean =
 /** 웹뷰가 옮겨 갈 수 있는 주소: http·https, 빈 문서(about:)·블롭(동영상 등 안쪽 틀). 파일·앱 스킴은 막는다. */
 internal fun mayNavigate(url: String): Boolean = webHost(url) != null || url.startsWith("about:") || url.startsWith("blob:http")
 
-/** 문서가 시작될 때: 새 창 링크는 같은 웹뷰에서, 위치·카메라·마이크·알림 요청은 거절. 앱을 부르는 길은 두지 않는다. */
+/**
+ * 문서가 시작될 때: 새 창 링크는 같은 웹뷰에서, 위치·카메라·마이크·알림 요청은 거절. 앱을 부르는 길은 두지 않는다.
+ * 사람이 링크·단추를 누른 때가 아닌 window.open(저절로 뜨는 광고 창)은 막는다 — 읽던 기사가 광고로 바뀌었다.
+ */
 internal const val START_SCRIPT = """
 (function () {
   if (window.__mlStart) return; window.__mlStart = true;
+  var at = 0;
   var touch = function (e) { if (e.isTrusted) window.__mlTouched = true; };
   ['mousedown', 'keydown'].forEach(function (t) { window.addEventListener(t, touch, true); });
-  window.open = function (u) { if (u) location.href = u; return null; };
+  window.addEventListener('click', function (e) {
+    if (e.isTrusted && e.target && e.target.closest && e.target.closest('a,button,[role=button],[role=link]')) at = Date.now();
+  }, true);
+  window.open = function (u) { if (u && Date.now() - at < 1000) location.href = u; return null; };
   document.addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a[target]') : null;
     if (a && a.target && a.target !== '_self' && a.target !== '_top' && a.target !== '_parent') a.target = '_self';
