@@ -64,7 +64,7 @@ class NewsRun(Base):
     error: Mapped[str | None] = mapped_column(Text)
     error_kind: Mapped[str | None] = mapped_column(String(16))  # limit(구독 한도) · ai · fetch · bug
     sources: Mapped[dict | None] = mapped_column(JSON)  # 출처 id → {ok, items, new, ms, error, fail_streak}
-    stats: Mapped[dict | None] = mapped_column(JSON)  # 관점별 개수·탈락 등
+    stats: Mapped[dict | None] = mapped_column(JSON)  # 관점별 개수·탈락, 한도면 resets_at(풀리는 시각 UTC), 다시 만들었으면 retry
     ai_calls: Mapped[int] = mapped_column(Integer, default=0)
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)  # 캐시 읽기·쓰기 포함
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
@@ -81,7 +81,7 @@ class NewsRunItem(Base):
     rank: Mapped[int] = mapped_column(Integer)
     score: Mapped[float] = mapped_column(Float)  # 5단계 임팩트 1~100
     perspective: Mapped[str] = mapped_column(String(16))
-    state: Mapped[str] = mapped_column(String(8))  # new · update · same
+    state: Mapped[str] = mapped_column(String(8))  # new(처음 실림) · update(실린 뒤 진전) · same
     questions: Mapped[list | None] = mapped_column(JSON)
 
 
@@ -114,7 +114,7 @@ class NewsUserOpen(Base):
     __tablename__ = "news_user_open"
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    run_id: Mapped[int] = mapped_column(Integer)  # 회차는 30일 뒤 지워지므로 외래 키로 묶지 않는다
+    run_id: Mapped[int] = mapped_column(Integer)  # 마지막으로 본 회차(외래 키로 묶지 않는다)
     opened_at: Mapped[datetime]
 
 

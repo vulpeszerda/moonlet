@@ -340,6 +340,92 @@ def test_limit_failure_keeps_last_snapshot_and_retries(db):
     assert build_feed(db, uid, cfg)["notice"] is None
 
 
+class ScoreAI(FakeAI):
+    """제목 첫 낱말마다 점수를 준다(자리 순서 시험)."""
+
+    def __init__(self, scores):
+        super().__init__()
+        self.SCORES = scores
+
+
+def _rounds(db, cfg, steps):
+    """steps = [(T0 뒤 시간, 연합 기사 제목들, 점수)] — 회차를 차례로 돌고 회차마다 {카드 원제: state}."""
+    out = []
+    for hours, titles, scores in steps:
+        now = T0 + timedelta(hours=hours)
+        pages = {"https://yna.test/rss": rss([(t, f"https://yna.test/{hours}-{n}", "x") for n, t in enumerate(titles)])}
+        run = Pipeline(db, cfg, FakeFetcher(pages), ScoreAI(scores), now=now).run(now + timedelta(minutes=10))
+        assert run.status == "ok", run.error
+        with db.open() as s:
+            out.append({i.anchor_title.split()[0]: item.state for item, i in s.execute(
+                select(NewsRunItem, NewsIssue).join(NewsIssue, NewsIssue.id == NewsRunItem.issue_id)
+                .where(NewsRunItem.run_id == run.id).order_by(NewsRunItem.rank))})
+    return out
+
+
+def test_new_issues_take_seats_first(db):
+    """UP-330 A: 자리는 새 소식 → 업데이트 → 나머지, 그 안에서 점수순. 기준점은 그대로."""
+    cfg = cfg_with(SOURCES[:1])
+    cfg["per_perspective"] = 3
+    first, second, third = _rounds(db, cfg, [
+        (0, ["가 하나", "나 하나", "다 하나", "라 하나"], {"가": 9, "나": 8, "다": 7, "라": 6}),
+        (2, ["마 새것", "바 새것"], {"마": 6, "바": 5}),
+        (4, ["다 진전 있음", "사 새것", "아 낮음"], {"다": 7, "사": 6, "아": 2}),
+    ])
+    assert first == {"가": "new", "나": "new", "다": "new"}  # 라는 자리에서 밀렸다
+    # 밀렸던 라(6점)도 어느 회차에도 실린 적이 없으니 새 소식 — 점수 높은 옛 가·나·다보다 먼저 앉는다
+    assert second == {"라": "new", "마": "new", "바": "new"}
+    assert third == {"사": "new", "다": "update", "가": "same"}  # 아는 기준점 5 밑
+
+
+def test_total_cut_uses_same_order(db):
+    cfg = cfg_with(SOURCES[:1] + [{"id": "bbc", "name": "BBC", "perspective": "world_econ", "url": "https://bbc.test/rss"}])
+    cfg["total"] = 2
+    Pipeline(db, cfg, FakeFetcher({"https://yna.test/rss": rss([("가 하나", "https://yna.test/1", "x"), ("나 하나", "https://yna.test/2", "x")])}),
+             ScoreAI({"가": 9, "나": 9}), now=T0).run(T0 + timedelta(minutes=10))
+    later = T0 + timedelta(hours=2)
+    run = Pipeline(db, cfg, FakeFetcher({"https://bbc.test/rss": rss([("다 새것", "https://bbc.test/1", "x")])}),
+                   ScoreAI({"다": 6}), now=later).run(later + timedelta(minutes=10))
+    with db.open() as s:
+        got = {i.anchor_title: item.state for item, i in s.execute(select(NewsRunItem, NewsIssue).join(
+            NewsIssue, NewsIssue.id == NewsRunItem.issue_id).where(NewsRunItem.run_id == run.id))}
+    assert len(got) == 2 and got["다 새것"] == "new" and run.stats["states"] == {"new": 1, "same": 1}
+
+
+def test_kind_follows_last_shown_round(db):
+    """진전했지만 밀렸던 소식은 다음에 실릴 때 업데이트, 그 뒤 진전이 없으면 same."""
+    cfg = cfg_with(SOURCES[:1])
+    cfg["per_perspective"] = 1
+    got = _rounds(db, cfg, [
+        (0, ["가 하나"], {"가": 6}),
+        (2, ["가 진전", "나 새것"], {"가": 6, "나": 9}),  # 나가 자리를 차지 — 가의 진전은 밀렸다
+        (4, [], {}),
+        (6, [], {}),
+    ])
+    assert got == [{"가": "new"}, {"나": "new"}, {"가": "update"}, {"나": "same"}]
+
+
+def test_cleanup_keeps_cards_and_drops_old_bodies(db):
+    """UP-331 B: 31일 된 스냅샷은 남기고, 15일 된 본문은 지운다(♡ 본문은 남긴다)."""
+    cfg = cfg_with(SOURCES)
+    uid = owner_id(db)
+    old = Pipeline(db, cfg, FakeFetcher(site()), FakeAI(), now=T0).run(T0 + timedelta(minutes=10))
+    with db.open() as s:
+        items = len(list(s.scalars(select(NewsRunItem.id))))
+        liked, other = (s.scalar(select(NewsArticle).where(NewsArticle.url == u)) for u in ("https://yna.test/1", "https://yna.test/2"))
+        assert liked.body and other.body
+        ids = liked.id, other.id
+        liked_issue = liked.issue_id
+    set_liked(db, uid, liked_issue, True)
+    for days, bodies in ((13, [True, True]), (15, [True, False]), (31, [True, False])):
+        now = T0 + timedelta(days=days)
+        assert Pipeline(db, cfg, FakeFetcher({}), FakeAI(), now=now).run(now).status == "ok"
+        with db.open() as s:
+            assert [bool(s.get(NewsArticle, i).body) for i in ids] == bodies
+    with db.open() as s:
+        assert s.get(NewsRun, old.id) is not None and len(list(s.scalars(select(NewsRunItem.id).where(NewsRunItem.run_id == old.id)))) == items
+
+
 def test_bug_in_stage_fails_round_without_crash(db):
     cfg = cfg_with(SOURCES)
     run = Pipeline(db, cfg, FakeFetcher(site()), FakeAI(fail={"rank": ValueError("boom")}), now=T0).run(T0)
@@ -494,6 +580,125 @@ def test_scheduler_runs_due_slot_once(db, tmp_path):
     # 기본 구성 파일을 data/news/config.json에 써 둔다
     path = tmp_path / "data" / "news" / "config.json"
     assert json.loads(path.read_text())["slots"] == [7, 11, 15, 19, 23]
+
+
+def utc(dt):
+    return dt.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _limited(db, slot, resets, stats=None, kind="limit"):
+    """한도로 못 만든 회차 하나(slot·resets는 KST)."""
+    with db.open() as s:
+        run = NewsRun(slot_at=utc(slot), started_at=utc(slot), status="failed", error="cluster: 한도", error_kind=kind,
+                      stats={**({"resets_at": utc(resets).isoformat()} if resets else {}), **(stats or {})})
+        s.add(run)
+        s.commit()
+        return run.id
+
+
+def _retrier(db, ai=None):
+    cfg = cfg_with(SOURCES)
+    made = []
+
+    def factory(c):
+        made.append(Pipeline(db, cfg, FakeFetcher(site()), ai or FakeAI(), now=utc(kst(11, 32))))
+        return made[-1]
+    return NewsScheduler(db.settings, db, pipeline_factory=factory), made
+
+
+def test_limited_round_is_made_again_once(db):
+    """한도가 풀리고 2분 뒤 같은 줄로 한 번만. 재시작(새 스케줄러) 뒤에도 다시 하지 않는다."""
+    rid = _limited(db, kst(11), kst(11, 30))
+    sched, made = _retrier(db)
+    assert sched.next_wake(kst(11, 10)) == kst(11, 32)
+    assert sched.run_retry(kst(11, 31)) is None and not made
+    run = sched.run_retry(kst(11, 32))
+    assert run.id == rid and run.status == "ok" and run.error is None and run.error_kind is None and run.ai_calls > 0
+    assert run.stats["retry"]["first_error"] == "cluster: 한도" and run.stats["items"] == 3 and "resets_at" not in run.stats
+    assert sched.run_retry(kst(11, 33)) is None and _retrier(db)[0].run_retry(kst(11, 34)) is None
+    with db.open() as s:
+        assert len(list(s.scalars(select(NewsRun.id)))) == 1
+
+
+def test_limited_again_waits_for_next_round(db):
+    _limited(db, kst(11), kst(11, 30))
+    sched, made = _retrier(db, FakeAI(fail={"cluster": AiError("또 한도", "limit", utc(kst(12, 30)))}))
+    run = sched.run_retry(kst(11, 40))
+    assert run.status == "failed" and run.error_kind == "limit" and run.stats["retry"] and run.stats["resets_at"] == utc(kst(12, 30)).isoformat()
+    assert sched.run_retry(kst(12, 40)) is None and len(made) == 1
+
+
+def test_retry_mark_survives_a_crash(db):
+    """다시 만들기 도중 서버가 꺼져도 표시가 남아 두 번 다시 돌지 않는다."""
+    rid = _limited(db, kst(11), kst(11, 30))
+    sched, made = _retrier(db)
+
+    class Dead(Pipeline):
+        def collect(self, s):
+            raise SystemExit
+    sched.pipeline_factory = lambda c: Dead(db, cfg_with(SOURCES), FakeFetcher(site()), FakeAI())
+    with pytest.raises(SystemExit):
+        sched.run_retry(kst(11, 40))
+    with db.open() as s:
+        assert s.get(NewsRun, rid).stats["retry"]
+    assert _retrier(db)[0].run_retry(kst(11, 41)) is None
+
+
+@pytest.mark.parametrize("resets, now, again", [
+    (kst(14, 18), kst(14, 20), True),  # 15시 회차는 14:50 시작 — 딱 30분 남음
+    (kst(14, 19), kst(14, 21), False),  # 29분 남음 → 다음 회차에
+    (kst(11, 30), kst(14, 21), False),  # 서버가 늦게 깸
+    (kst(16, 0), kst(16, 2), False),  # 다음 회차(15시)가 이미 지났다
+    (None, kst(12, 0), False),  # 풀리는 시각을 모름
+])
+def test_retry_needs_room_before_next_round(db, resets, now, again):
+    _limited(db, kst(11), resets)
+    sched, made = _retrier(db)
+    assert (sched.run_retry(now) is not None) is again and len(made) == int(again)
+
+
+def test_retry_only_last_failed_round(db):
+    first, last = _limited(db, kst(7), kst(11, 30)), _limited(db, kst(11), kst(11, 30))
+    sched, made = _retrier(db)
+    assert sched.run_retry(kst(11, 32)).id == last and sched.run_retry(kst(11, 33)) is None
+    with db.open() as s:
+        assert s.get(NewsRun, first).status == "failed"
+
+
+@pytest.mark.parametrize("later", ["ok", "bug", "running"])
+def test_no_retry_when_a_later_round_exists(db, later):
+    _limited(db, kst(7), kst(11, 30))
+    with db.open() as s:
+        s.add(NewsRun(slot_at=utc(kst(11)), started_at=utc(kst(11)), status="failed" if later == "bug" else later,
+                      error_kind="bug" if later == "bug" else None))
+        s.commit()
+    sched, made = _retrier(db)
+    assert sched.run_retry(kst(11, 32)) is None and not made
+
+
+@pytest.mark.parametrize("text, now, want", [
+    # 운영 기록(DV-1854, news_runs 15·21)
+    ("cluster: You've hit your 5-hour limit · resets 5:30pm (Asia/Seoul)", kst(14, 50, 24), kst(17, 30, 24)),
+    ("cluster: You've hit your 5-hour limit · resets 1:30pm (Asia/Seoul) · out of usage credits", kst(10, 55, 25), kst(13, 30, 25)),
+    ("You've hit your weekly limit · resets Nov 29 at 7pm (Asia/Seoul)", kst(10, 0, 25), kst(19, 0, 29)),
+    ("You've hit your weekly limit · resets Jan 2 at 7pm (Asia/Seoul)", datetime(2026, 12, 30, 10, tzinfo=KST), datetime(2027, 1, 2, 19, tzinfo=KST)),
+    ("You've hit your 5-hour limit · resets 12:30am (Asia/Seoul)", kst(22, 50, 24), kst(0, 30, 25)),  # 자정 넘김
+    ("You've hit your 5-hour limit · resets 12:10pm (Asia/Seoul)", kst(10, 50, 24), kst(12, 10, 24)),
+    ("You've hit your 5-hour limit · resets 1:30pm (Asia/Seoul)", kst(13, 31, 24), kst(13, 30, 24)),  # 막 풀렸다
+    ("You've hit your limit", kst(10), None),
+    ("Claude AI usage limit reached|1795300000", kst(10), None),
+    ("resets 1:30pm (Mars/Base)", kst(10), None),
+])
+def test_claude_limit_reset_time(text, now, want):
+    assert ClaudeCli.resets_at(text, now) == (want and utc(want))
+
+
+def test_claude_cli_limit_error_carries_reset(tmp_path):
+    script, _ = fake_claude(tmp_path, {"type": "result", "is_error": True,
+                                       "result": "You've hit your session limit · resets 1:30pm (Asia/Seoul) · out of usage credits"}, 1)
+    with pytest.raises(AiError) as e:
+        ClaudeCli(str(script)).ask("cluster", "haiku", "s", "p")
+    assert e.value.kind == "limit" and e.value.resets_at.strftime("%H:%M") == "04:30"
 
 
 def test_config_fills_missing_keys(tmp_path):
