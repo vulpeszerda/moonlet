@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
+import androidx.compose.ui.platform.LocalFocusManager
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import io.github.kdroidfilter.webview.wry.Rgba
 import io.github.kdroidfilter.webview.wry.WryWebViewPanel
@@ -86,7 +87,9 @@ private object JvmArticleWeb : ArticleWeb {
                 page.detach(web)
             }
         }
-        LaunchedEffect(web) { web.watch { scrolled(it) } }
+        // macOS는 웹뷰에 초점이 있어도 키를 앱 화면에도 넘긴다 — 페이지에 붙여 넣은 것이 노바 입력창에도 들어가지 않게 앱 쪽 초점을 놓는다
+        val focus = LocalFocusManager.current
+        LaunchedEffect(web) { web.watch({ scrolled(it) }, { focus.clearFocus(force = true) }) }
         SwingPanel(background = MoonletTheme.colors.bg, factory = { web.panel }, modifier = modifier)
     }
 }
@@ -129,15 +132,16 @@ internal const val START_SCRIPT = """
 """
 
 /**
- * 새 문서를 알려 주지 않아 되풀이해 본다: [준비, 주소, 문서 시작 시각, 스크롤, 응답 코드, 사람이 눌렀나, 지난 기록 수, 뒤로 온 문서인가].
+ * 새 문서를 알려 주지 않아 되풀이해 본다: [준비, 주소, 문서 시작 시각, 스크롤, 응답 코드, 사람이 눌렀나, 지난 기록 수, 뒤로 온 문서인가, 초점].
  * 사람이 눌렀나는 [START_SCRIPT]가 남긴 표시로 본다 — WKWebView는 스크립트를 돌리기만 해도 userActivation이 참이 된다.
  */
 internal const val WATCH = "(function(){try{var n=performance.getEntriesByType('navigation')[0]||{};" +
     "return JSON.stringify([document.readyState,location.href,performance.timeOrigin,Math.round(window.scrollY||0),n.responseStatus||0," +
-    "window.__mlTouched===true,history.length,n.type==='back_forward'])}catch(e){return ''}})()"
+    "window.__mlTouched===true,history.length,n.type==='back_forward',document.hasFocus()])}catch(e){return ''}})()"
 
 internal class Seen(
     val ready: String, val url: String, val origin: Double, val y: Int, val status: Int, val active: Boolean, val entries: Int, val returned: Boolean,
+    val focus: Boolean = false,
 )
 
 internal fun parseSeen(raw: String?): Seen? = runCatching {
@@ -145,7 +149,7 @@ internal fun parseSeen(raw: String?): Seen? = runCatching {
     fun n(i: Int) = a[i].jsonPrimitive.doubleOrNull ?: 0.0
     fun b(i: Int) = a[i].jsonPrimitive.booleanOrNull == true
     Seen(a[0].jsonPrimitive.content, a[1].jsonPrimitive.content, n(2), n(3).toInt().coerceIn(0, 100_000_000), n(4).toInt(), b(5),
-        n(6).toInt().coerceIn(1, 1000), b(7)) // 처음 문서는 아직 0으로 보일 때가 있다
+        n(6).toInt().coerceIn(1, 1000), b(7), a.getOrNull(8)?.jsonPrimitive?.booleanOrNull == true) // 처음 문서는 아직 0으로 보일 때가 있다
 }.getOrNull()
 
 /**
@@ -227,7 +231,7 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
 
     override fun eval(script: String, result: (String?) -> Unit) = panel.evaluateJavaScript(script) { result(unwrap(it)) }
 
-    suspend fun watch(onScroll: (Float) -> Unit) {
+    suspend fun watch(onScroll: (Float) -> Unit, onFocus: () -> Unit) {
         // 웹뷰가 안 만들어지면 브라우저 + 노바 패널로 돌아간다(UX-321 5절)
         withTimeoutOrNull(CREATE_MS) { while (!panel.isReady()) delay(50) } ?: run {
             DesktopWeb.broken = true
@@ -246,6 +250,7 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
             val now = System.currentTimeMillis()
             val seen = parseSeen(ask(WATCH))?.takeIf { webHost(it.url) != null || it.url.startsWith("chrome-error:") }
             val before = last
+            if (seen?.focus == true && before?.focus != true) onFocus()
             when {
                 seen == null -> if (before == null && now - since > OPEN_MS && !page.failed) page.fail()
                 webHost(seen.url) == null -> if (!page.failed) page.fail()
