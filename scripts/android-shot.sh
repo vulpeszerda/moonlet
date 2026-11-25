@@ -11,6 +11,7 @@
 #                !rec:<n> = 그 자리부터 n초 화면 녹화 → <이름>.mp4(애니메이션 확인, LEADER-681)
 #                !xy:<x>:<y> = 그 좌표(1080×2400 화면 픽셀) 누르기 — 덤프에 안 잡히는 바텀시트 안 칩
 #                !swipe:<x1>:<y1>:<x2>:<y2>:<ms> = 그 좌표로 끌기(바텀시트 머리를 위·아래로, DV-1566)
+#                !font:<배율> · !dpi:<밀도> = 기기 글자 크기·화면 폭(dp) 바꾸기(그다음 장면에도 남는다)
 #                !hold:<n> = 첫 입력칸 줄의 화면 폭 n% 자리를 길게 누르기(붙여넣기 메뉴, DV-614)
 #     --ime      다 누른 뒤 화면의 첫 입력칸을 눌러 키보드를 열고 찍는다
 #     --dark     다크 모드로 찍는다
@@ -177,6 +178,8 @@ for spec in "$@"; do
                 '!swipe:'*) IFS=':' read -r -a sw <<< "${t#!swipe:}"; a shell input swipe "${sw[@]}"; sleep 2 ;;  # x1:y1:x2:y2:ms 끌기(바텀시트 머리 끌기, DV-1566)
                 '!shot:'*) a exec-out screencap -p > "$OUT/$name-${t#!shot:}.png"; echo "$OUT/$name-${t#!shot:}.png" ;;
                 '!type:'*) a shell input text "${t#!type:}"; sleep 1 ;;  # 포커스된 칸에 글 치기(ASCII)
+                '!font:'*) a shell settings put system font_scale "${t#!font:}"; sleep 3 ;;  # 기기 글자 크기(1.3 = 130%, LEADER-1092)
+                '!dpi:'*) a shell wm density "${t#!dpi:}"; sleep 4 ;;  # 화면 폭 바꾸기: 1080px ÷ (n/160) — 480이면 360dp, 720이면 240dp(LEADER-1092)
                 '!wait:'*) sleep "${t#!wait:}" ;;  # n초 기다리기(답이 흘러 들어오는 중을 찍기, LEADER-643)
                 '!rec:'*)  # 지금부터 n초 화면 녹화 → <이름>.mp4(스크롤 애니메이션 확인, LEADER-681)
                     a shell screenrecord --time-limit "${t#!rec:}" /sdcard/shot-rec.mp4 & REC=$!; sleep 1 ;;

@@ -200,12 +200,12 @@ private fun ValueRow(data: ChartData, at: Int?, face: Color) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Space.MD), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (names) data.series.forEachIndexed { i, s ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SeriesMark(data.kind, i, s.color, face)
-                    s.name?.let { Text(it, Modifier.weight(1f, fill = false), style = style, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.align(Alignment.CenterVertically)) { SeriesMark(data.kind, i, s.color, face) }
+                    s.name?.let { Text(it, Modifier.weight(1f, fill = false).alignByBaseline(), style = style, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     if (at != null) {
                         val min = remember(s, density, style) { room(s.values.map(::valueText)) }
-                        Text(valueText(s.values.getOrNull(at)), Modifier.widthIn(min = min), style = style, color = c.text, maxLines = 1)
+                        Text(valueText(s.values.getOrNull(at)), Modifier.alignByBaseline().widthIn(min = min), style = style, color = c.text, maxLines = 1)
                     }
                 }
             }
@@ -214,11 +214,12 @@ private fun ValueRow(data: ChartData, at: Int?, face: Color) {
         Row(Modifier.widthIn(max = 140.dp)) {
             if (x != null) {
                 val min = remember(data, density, style) { room(data.labels).coerceAtMost(88.dp) }
-                Box(Modifier.weight(1f, fill = false).widthIn(min = min), contentAlignment = Alignment.CenterEnd) {
+                // 한글과 로마자("8월 · kWh")는 줄 상자가 달라 글 밑줄에 맞춘다
+                Box(Modifier.weight(1f, fill = false).alignByBaseline().widthIn(min = min), contentAlignment = Alignment.CenterEnd) {
                     Text(x, style = style, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (unit != null) Text(if (x != null) " · $unit" else unit, style = style, color = c.textMuted, maxLines = 1)
+            if (unit != null) Text(if (x != null) " · $unit" else unit, Modifier.alignByBaseline(), style = style, color = c.textMuted, maxLines = 1)
         }
     }
 }
@@ -318,7 +319,7 @@ private fun PlotChart(data: ChartData, picked: Int, face: Color, onPick: (Int) -
         val px = x(picked)
         // 누적 막대는 조각 틈으로 세로선이 비치지 않게 막대 자리를 비운다
         val stack = if (data.stacked) listOf(y(data.series.sumOf { it.values[picked] ?: 0.0 })..plot.bottom) else emptyList()
-        for ((a, b) in linePieces(plot.top, plot.bottom, stack + holes.filter { px > it.left - 1 && px < it.right + 1 }.map { it.top..it.bottom })) {
+        for ((a, b) in linePieces(plot.top, plot.bottom, stack + holes.filter { px > it.left - 1 && px < it.right + 1 }.map { it.top - 2.dp.toPx()..it.bottom + 2.dp.toPx() })) {
             drawLine(c.textMuted, Offset(px, a), Offset(px, b), 1.dp.toPx())
         }
         val zero = y(0.0.coerceIn(lo, hi))
