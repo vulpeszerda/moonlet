@@ -64,6 +64,12 @@ class Order:
     code: str | None
     message: str
     detail: dict[str, Any]
+    # 보낼 본문(취소는 원주문의 얼린 값)에서 꺼낸 것
+    side: str  # BUY | SELL
+    order_type: str
+    quantity: str
+    price: str | None
+    orig_order_id: str | None
 
 
 class Orders:
@@ -95,7 +101,9 @@ class Orders:
             body["confirmHighValueOrder"] = True
         view = {"name": checked.name, "currency": checked.currency, "amount": plain(checked.amount), "krw": plain(checked.krw),
                 "last": plain(checked.last) if checked.last is not None else None, "as_of": checked.as_of,
-                "high": high, "warnings": list(checked.warnings)}
+                "high": high, "warnings": list(checked.warnings),
+                # 확인 화면이 토스에 다시 묻지 않고 보일 값. digest에 들어가므로 만들 때 넣는다
+                "session": checked.session, "room": plain(checked.room), "account": self._stock.account_kind(user_id)}
         return self._insert(user_id, kind, seq, ver, body, view, asked.symbol, client_order_id=client_order_id)
 
     def draft_cancel(self, user_id: int, toss_order_id: str) -> Order:
@@ -107,11 +115,23 @@ class Orders:
         left = unfilled(o)
         if left is None or (o.get("orderType") == "LIMIT" and dec(o.get("price")) is None):  # 지문 창에 보일 값이 없다
             raise StockError("bad_response", errors.MSG_UNAVAILABLE)
-        view = {"name": self._name(user_id, o["symbol"]), "currency": str(o.get("currency") or "")[:8], "symbol": o["symbol"],
+        currency = str(o.get("currency") or "")[:8]
+        session = checks.session_now(self._stock, user_id, currency, datetime.fromtimestamp(self._now() / 1000, UTC)) if currency in ("KRW", "USD") else None
+        view = {"name": self._name(user_id, o["symbol"]), "currency": currency, "symbol": o["symbol"],
+                "session": session, "account": self._stock.account_kind(user_id), "ordered_at": str(o.get("orderedAt") or "")[:40],
                 "side": str(o.get("side") or "")[:16], "orderType": str(o.get("orderType") or "")[:16],
                 "quantity": str(o.get("quantity") or "")[:30], "price": str(o["price"])[:30] if o.get("price") else None,
                 "unfilled": plain(left), "warnings": []}
         return self._insert(user_id, "cancel", seq, ver, {}, view, o["symbol"], orig_order_id=toss_order_id)
+
+    def look(self, user_id: int, toss_order_id: Any) -> dict[str, Any]:
+        """토스 주문 하나를 본다(끝난 것도)."""
+        if not isinstance(toss_order_id, str) or not _ORDER_ID.fullmatch(toss_order_id):
+            raise StockError("no_order", errors.MSG_NO_ORDER)
+        o = self._stock.order(user_id, toss_order_id)
+        if o.get("orderId") != toss_order_id:
+            raise StockError("bad_response", errors.MSG_UNAVAILABLE)
+        return o
 
     def _open_order(self, user_id: int, toss_order_id: str) -> dict[str, Any]:
         o = self._stock.order(user_id, toss_order_id)
@@ -187,10 +207,12 @@ class Orders:
 
     def _order(self, r: StockOrder) -> Order:
         view = as_dict(json.loads(r.view))
+        what = view if r.kind == "cancel" else as_dict(json.loads(r.body))
         status = "expired" if r.status == "waiting" and r.expires_ms <= self._now() else r.status
         return Order(r.id, r.kind, status, r.digest, r.expires_ms, r.created_ms, r.sent_ms, r.symbol, view, approval_title(r), approval_text(r),
                      tuple(errors.ORDER_WARNINGS.get(w, w) for w in view.get("warnings") or ()), r.toss_order_id, r.code,
-                     errors.order_message(status, r.code, r.http_status), as_dict(json.loads(r.detail)) if r.detail else {})
+                     errors.order_message(status, r.code, r.http_status), as_dict(json.loads(r.detail)) if r.detail else {},
+                     str(what.get("side") or ""), str(what.get("orderType") or ""), str(what.get("quantity") or ""), what.get("price"), r.orig_order_id)
 
     @staticmethod
     def _own(s: Session, user_id: int, order_id: int) -> StockOrder:

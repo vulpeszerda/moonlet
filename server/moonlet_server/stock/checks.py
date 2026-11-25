@@ -46,6 +46,8 @@ class Checked:
     last: Decimal | None  # 시장가가 기준으로 삼은 현재가
     as_of: str
     warnings: tuple[str, ...]
+    room: Decimal  # 매수는 살 수 있는 돈, 매도는 팔 수 있는 수량
+    session: list[str] | bool | None  # session_now의 값(확인 화면에 보일 것)
 
 
 def parse(kind: str, symbol: str, quantity: Any, order_type: str, price: Any) -> Asked:
@@ -96,8 +98,8 @@ def _limits(stock: StockService, user_id: int, symbol: str) -> tuple[Decimal | N
     return dec(out.get("upperLimitPrice")), dec(out.get("lowerLimitPrice"))
 
 
-def _open_now(stock: StockService, user_id: int, currency: str, now: datetime) -> bool | None:
-    """지금이 응답의 어느 구간 안인가. 모르면 None. 미국은 한국 날짜를 넣는다 — 앞 거래일의 새벽 구간은 previousBusinessDay에 있다."""
+def session_now(stock: StockService, user_id: int, currency: str, now: datetime) -> list[str] | bool | None:
+    """지금 열린 구간 [이름, 끝나는 때]. 닫혔으면 False, 모르면 None. 미국은 한국 날짜를 넣는다 — 앞 거래일의 새벽 구간은 previousBusinessDay에 있다."""
     try:
         out = stock.market_calendar(user_id, "KR") if currency == "KRW" else stock.market_calendar(user_id, "US", _kst_date(now))
     except StockError:
@@ -110,8 +112,9 @@ def _open_now(stock: StockService, user_id: int, currency: str, now: datetime) -
         for name in ("dayMarket", "preMarket", "regularMarket", "afterMarket"):
             s = as_dict(sessions.get(name))
             try:
-                if datetime.fromisoformat(s["startTime"]) <= now < datetime.fromisoformat(s["endTime"]):
-                    return True
+                end = datetime.fromisoformat(s["endTime"])
+                if datetime.fromisoformat(s["startTime"]) <= now < end:
+                    return [name, end.isoformat()]
             except (KeyError, TypeError, ValueError):
                 continue
     return False if seen else None
@@ -173,20 +176,21 @@ def check(stock: StockService, user_id: int, asked: Asked, now_ms: int) -> Check
         krw = amount * rate
 
     if asked.kind == "buy":
-        if amount > _power(stock, user_id, currency):
+        room = _power(stock, user_id, currency)
+        if amount > room:
             # 달러는 자동 환전이 되는지 문서에 없고, 시장가는 금액이 예상일 뿐이라 알리기만 한다
             if currency == "KRW" and asked.price is not None:
                 raise StockError("power", errors.MSG_POWER)
             warnings.append("power_short")
     else:
-        sellable = dec(stock.sellable_quantity(user_id, asked.symbol).get("sellableQuantity"))
-        if sellable is None:
+        room = dec(stock.sellable_quantity(user_id, asked.symbol).get("sellableQuantity"))
+        if room is None:
             raise StockError("bad_response", errors.MSG_UNAVAILABLE)
-        if sellable < asked.quantity:
+        if room < asked.quantity:
             raise StockError("sellable", errors.MSG_SELLABLE)
 
-    is_open = _open_now(stock, user_id, currency, now)
-    if is_open is not True:
-        warnings.append("calendar_unknown" if is_open is None else "market_closed")
+    session = session_now(stock, user_id, currency, now)
+    if not session:
+        warnings.append("calendar_unknown" if session is None else "market_closed")
     name = str(info.get("name") or asked.symbol)[:100]
-    return Checked(name, currency, amount, krw, last, as_of, tuple(warnings))
+    return Checked(name, currency, amount, krw, last, as_of, tuple(warnings), room, session)

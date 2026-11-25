@@ -109,7 +109,7 @@ def create_app(
         news = NewsScheduler(settings, db) if settings.news_watch else None
         if news:
             news.start()
-        app.state.stock = StockService(settings, db)  # 주식(LEADER-1081) — 메뉴는 아직 없다
+        app.state.stock = StockService(settings, db)  # 주식(LEADER-1081)
         app.state.stock.orders_desk.recover()  # 보내다 꺼진 주문은 확인 필요로. 다시 보내지 않는다
         app.state.hub = ConnectionHub()
         app.state.messenger = Messenger(db, app.state.hub, push, settings.ws_ack_timeout_seconds)
@@ -219,6 +219,10 @@ def create_app(
             "바깥 서비스로 보내지 않습니다. "
             "미디어 스튜디오에서 만든 그림은 집주인의 컴퓨터에 저장되고, 서버에는 그 기록의 소유·공유 상태만 남깁니다. "
             "주식 기능에 본인이 등록한 토스증권 키는 암호화해 집주인의 서버에 저장하고, 본인이 쓰는 주식 기능을 위해서만 토스증권에 보냅니다. "
+            "주식 주문을 낼 때마다(확인만 만들고 보내지 않은 것도) 종목·매수/매도/취소·수량·가격(금액)·시각·결과를 집주인의 서버에 저장하고, "
+            "주문은 본인이 쓰는 주식 기능을 위해서만 토스증권에 보냅니다. 주문 기록은 구성원에서 삭제될 때 함께 지워집니다. "
+            "주문용으로 등록한 휴대폰은 모델 이름·앱 설치 번호·공개 열쇠와 확인값·등록 시각·마지막 사용 시각을 저장하며, "
+            "해제하거나 그 휴대폰에서 로그아웃하면 지워집니다. 지문은 서버에 오지 않습니다. "
             "삭제를 원하면 집주인에게 요청하세요.",
         )
 

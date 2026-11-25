@@ -15,6 +15,7 @@ import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import insert, select, update
+from stock_fixtures import clear_memory
 from test_messaging import DEVICE, OWNER, auth, client, open_ws, push, register, wait_until  # noqa: F401
 from test_stock import B, ID, ID2, KEK, OTHER_KEK, SECRET, SECRET2, code, make, me  # noqa: F401
 from test_stock_attest import Maker, description
@@ -22,7 +23,6 @@ from test_stock_orders import NOW, FakeBroker, clock, desk, poke, row, toss  # n
 from test_user_id_reuse import invite, remove
 from test_ws_lifetime import login
 
-from moonlet_server.catalog import Feature
 from moonlet_server.models import Message, User
 from moonlet_server.routers import ui as ui_router
 from moonlet_server.security import GoogleIdentity
@@ -99,11 +99,10 @@ def desk(svc):  # noqa: F811
 
 @pytest.fixture
 def menu(monkeypatch):
-    """시험에서만 주식 메뉴를 켠다. allowed에 있는 사람만 권한이 있다."""
+    """allowed에 있는 사람만 주식 권한이 있다(역할을 바꾸지 않고)."""
     allowed: set[int] = set()
     real = ui_router.granted_keys
-    monkeypatch.setitem(ui_router.SDUI_FEATURES, "stock", Feature("stock", "주식", "life", 26, "calculate"))
-    monkeypatch.setattr(ui_router, "granted_keys", lambda user: real(user) | ({"stock"} if user.id in allowed else set()))
+    monkeypatch.setattr(ui_router, "granted_keys", lambda user: real(user) - {"stock"} | ({"stock"} if user.id in allowed else set()))
     return allowed
 
 
@@ -119,14 +118,24 @@ def act(client, auth, menu, me):  # noqa: F811
 
 
 def command(r):
+    """토스트를 뺀 명령 하나."""
     assert r.status_code == 200, r.text
-    [c] = r.json()["effects"]
+    [c] = [e for e in r.json()["effects"] if e["type"] != "toast"]
     return c
 
 
 def why(r):
+    """거절 이유의 코드. 화면이 카드로 보일 것은 들어 둔 이유 + reload, 나머지는 400."""
+    if r.status_code == 200:
+        assert r.json()["effects"] == [{"type": "reload"}]
+        return list(stock_ui._NOTICES._d.values())[-1][0]
     assert r.status_code == 400, r.text
     return next((k for k, v in errors.APPROVAL_MESSAGES.items() if v == r.json()["detail"]), r.json()["detail"])
+
+
+@pytest.fixture(autouse=True)
+def _fresh():
+    clear_memory()
 
 
 @pytest.fixture
@@ -284,8 +293,9 @@ def test_price_move_opens_the_new_draft(act, toss, enrolled, desk, me):  # noqa:
     phone, o = enrolled(), desk.draft(me, "buy", "005930", 10, "MARKET")
     c = command(act("stock/confirm", "approve_begin", {"id": o.id, "digest": o.digest}))
     toss.last["005930"] = "80000"
-    r = command(act("stock/confirm", "approve_send", c["carry"] | {"ok": phone.sign(c)}))
-    assert r["type"] == "navigate" and r["route"] == "stock/confirm" and r["params"]["id"] != str(o.id) and toss.sent() == []
+    assert command(act("stock/confirm", "approve_send", c["carry"] | {"ok": phone.sign(c)})) == {"type": "reload"} and toss.sent() == []
+    [new] = desk.waiting(me)
+    assert new.id != o.id and stock_ui._NEXT.get((me, o.id)) == (new.id, "moved")  # 같은 화면이 새 확인으로 바뀐다
 
 
 # ---- 어느 자리에서 눌렀나 ----
@@ -444,7 +454,8 @@ def test_login_token_alone_cannot_enroll(client, act, svc, me):  # noqa: F811
 def test_google_sign_in_must_be_fresh_mine_and_from_android(client, act, svc, me, google, caplog):  # noqa: F811
     phone = FakePhone(me)
     c = command(act("stock/device", "enroll_begin"))
-    assert refused(act, phone, "enroll_finish", client, {"ok": phone.enroll(c, **google)}) == "google"
+    want = "google_account" if set(google) <= {"email", "email_verified"} else "google"  # 계정만 다르면 어느 계정인지 알려 준다
+    assert refused(act, phone, "enroll_finish", client, {"ok": phone.enroll(c, **google)}) == want
 
 
 def test_broken_google_token_is_refused_quietly(client, act, svc, me, caplog):  # noqa: F811
@@ -523,15 +534,6 @@ def test_without_permission_or_login_nothing_opens(client, auth, act, menu, svc,
     assert act("stock/device", "enroll_begin", who={"headers": {}}).status_code == 401
 
 
-def test_menu_is_still_off(client, auth, svc):  # noqa: F811
-    """시험에서 켜지 않으면 어떤 주소로도 닿지 않는다."""
-    headers = auth["headers"] | {"X-Moonlet-UI": "38", "X-Moonlet-Client": f"android/117/{PHONE}"}
-    for route, name in (("stock/device", "enroll_begin"), ("stock/device", "release"), ("stock/confirm", "approve_send")):
-        body = {"route": route, "params": {}, "action": name, "args": {}, "form": {}}
-        assert client.post("/api/ui/action", json=body, headers=headers).status_code == 404
-    assert client.post("/api/ui/screen", json={"route": "stock", "params": {}}, headers=headers).status_code == 404
-
-
 # ---- 알림 ----
 
 
@@ -545,7 +547,7 @@ def test_notice_goes_only_to_my_other_devices(client, auth, menu, act, svc, push
     ws, conn = open_ws(client, auth, "desktop-0001")
     try:
         command(act("stock/device", "enroll_finish", {"ok": phone.enroll(c)}))
-        got = conn.receive_json()
+        got = next(m for m in iter(conn.receive_json, None) if m["type"] == "msg")  # 그 앞에 화면 갱신(ui)이 올 수 있다
     finally:
         ws.__exit__(None, None, None)
     assert (got["type"], got["kind"], got["title"], got["menu"], got["route"]) == ("msg", "stock", "주문용 휴대폰이 등록됐어요", "stock", "stock/device")
@@ -722,8 +724,9 @@ def test_after_a_price_move_only_the_new_draft_waits(act, toss, enrolled, desk, 
     phone, o = enrolled(), desk.draft(me, "buy", "005930", 10, "MARKET")
     c = command(act("stock/confirm", "approve_begin", {"id": o.id, "digest": o.digest}))
     toss.last["005930"] = "80000"
-    r = command(act("stock/confirm", "approve_send", c["carry"] | {"ok": phone.sign(c)}))
-    assert [str(w.id) for w in desk.waiting(me)] == [r["params"]["id"]] != [str(o.id)] and toss.sent() == []
+    command(act("stock/confirm", "approve_send", c["carry"] | {"ok": phone.sign(c)}))
+    [w] = desk.waiting(me)
+    assert w.id == stock_ui._NEXT.get((me, o.id))[0] != o.id and toss.sent() == []
 
 
 # ---- 지울 때(11절 표) ----

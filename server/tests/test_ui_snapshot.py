@@ -29,6 +29,7 @@ from moonlet_server.ui.screens import cc as cc_screen
 
 from cc_fixtures import TF_CHATS, TF_MODULE_TARGET, FakeEngine
 from news_fixtures import fill_news
+from stock_fixtures import BIG, CONFIRM_SCENES, EMPTY, HOLDINGS, PHONE_HEADERS, fill_stock
 from studio_fixtures import make_character_set, make_set, make_shorts_set, make_video_set
 from test_api import OWNER, login
 from test_ui import action, walk
@@ -41,6 +42,14 @@ ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 ENGINE_OFF = {"admin-cc-reconnecting"}  # 세션 엔진만 꺼진 채 그리는 장면
 DEVICE = {"deploy.family": {"X-Moonlet-Client": "android/36/snapshot", "X-Moonlet-Release": "android"},  # 그 화면을 연 기기
           "deploy": {"X-Moonlet-Client": "desktop/38/snapshot", "X-Moonlet-Release": "desktop"}}
+STOCK_OTHER = {"X-Moonlet-Client": "android/117/phone-0009"}  # 아직 등록하지 않은 휴대폰
+STOCK_PC = {"X-Moonlet-Client": "desktop/38/desktop-0001"}
+STOCK_HELD = {"stock-big": BIG, "stock-empty": EMPTY}  # 이 장면만 다른 보유
+
+
+def stock_device(name: str) -> dict:
+    """주식 장면을 연 기기: 등록한 휴대폰이 기본."""
+    return STOCK_PC if name.endswith("-pc") else STOCK_OTHER if name.endswith(("-enroll", "-none")) else PHONE_HEADERS
 
 
 class WaitingQueue(ReleaseQueue):
@@ -146,6 +155,28 @@ SNAPSHOTS = [
     ("calc-form-holding", "calc/form", {"slug": "holding"}),
     ("calc-result-acquisition", "calc/result", {"slug": "acquisition"}),
     ("calc-result-loan", "calc/result", {"slug": "loan"}),
+    # 주식(LEADER-1081, UX-314): 홈(보통 · 큰 금액 · 보유 없음 · 키 없음) · 찾기 · 종목(보통 · 1주 미만) · 입력(보통 · 등록 전 · PC) · 확인은 상태마다 · 내역 ·
+    # 확인 필요 · 증권 키 · 주문용 휴대폰(등록됨 · 등록 전 · PC). 값은 모두 가짜(stock_fixtures)
+    ("stock", "stock", {}),
+    ("stock-big", "stock", {}),
+    ("stock-empty", "stock", {}),
+    ("stock-nokey", "stock", {}),
+    ("stock-find", "stock/find", {}),
+    ("stock-item", "stock/item", {"symbol": "000001"}),
+    ("stock-item-fraction", "stock/item", {"symbol": "BETA"}),
+    ("stock-order", "stock/order", {"symbol": "000001", "side": "sell"}),
+    ("stock-order-enroll", "stock/order", {"symbol": "000002", "side": "buy"}),
+    ("stock-order-pending", "stock/order", {"symbol": "000001", "side": "buy"}),
+    ("stock-order-pc", "stock/order", {"symbol": "000001", "side": "buy"}),
+    *((f"stock-confirm-{s}", "stock/confirm", {"id": f"{{stock-{s}}}"}) for s in CONFIRM_SCENES),
+    ("stock-orders", "stock/orders", {}),
+    ("stock-orders-one", "stock/orders/one", {"id": "TOSS-OPEN"}),
+    ("stock-unknown", "stock/unknown", {"id": "{stock-unknown}"}),
+    ("stock-key", "stock/key", {}),
+    ("stock-key-edit", "stock/key/edit", {}),
+    ("stock-device", "stock/device", {}),
+    ("stock-device-none", "stock/device", {}),
+    ("stock-device-pc", "stock/device", {}),
     ("tf", "tf", {}),
     ("tf-node", "tf/node", {"node": "tftf:/"}),
     # 인스턴스 멈춤(UX-243, NODE_SCENES): 멈춘 카드 · 멈춘 tf 화면 · 다시 켜기 실패 · 켜는 중(밀린 tf 업데이트)
@@ -663,6 +694,9 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                                      ("MOONLET_JWT_SECRET", "fake-jwt-secret-0000000000e5f6", "로그인 서명 키", "mac-cli")):
         secret_store.put(name, value, desc, actor)
     fill_calc(client, owner)
+    owner_id = next(u["id"] for u in client.get("/api/admin/members", headers=owner).json() if u["email"] == OWNER)
+    stock_ids, broker = fill_stock(client.app, owner_id)
+    studio_ids |= stock_ids
 
     out = []
     for name, route, params in SNAPSHOTS:
@@ -675,8 +709,11 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
             kept = (bin_dir / "data.json").read_text()
             (bin_dir / "data.json").write_text(json.dumps({**json.loads(kept), "board": SCENE_BOARDS[name]}, ensure_ascii=False))
         with usage_fakes(logged_in=name != "admin-usage-logout") if route == "admin.usage" else contextlib.nullcontext(), \
-                node_scene(bin_dir, NODE_SCENES.get(name)):
-            out.append((name, _post(client, user | DEVICE.get(name, {}), route, params, ui)))
+                node_scene(bin_dir, NODE_SCENES.get(name)), \
+                mock.patch.object(client.app.state.stock, "registered_at", lambda u: None) if name == "stock-nokey" else contextlib.nullcontext():
+            broker.held = STOCK_HELD.get(name, HOLDINGS)
+            device = stock_device(name) if route.split("/")[0] == "stock" else DEVICE.get(name, {})
+            out.append((name, _post(client, user | device, route, params, ui)))
         if name in SCENE_BOARDS:
             (bin_dir / "data.json").write_text(kept)
         if natives is not None and route == "admin.cc/session":
@@ -968,7 +1005,7 @@ def model_sheet_screen(j: dict) -> dict:
     return {k: v for k, v in j.items() if k not in ("composer", "dock", "refresh")} | {"title": s["title"], "body": s["body"]}
 
 
-MENU_SHEETS = {"tf-module", "tf-node", "admin-usage"}
+MENU_SHEETS = {"stock", "tf-module", "tf-node", "admin-usage"}
 # 본문 줄을 누르면 여는 바텀시트: 장면 → [(파일 뒤 이름, 시트 제목)]
 ROW_SHEETS = {"tf-module-info": [("modelsheet", "모델 · 노력"), ("agentsheet", "에이전트")],
               "tf-settings": [("modelsheet", "모델 · 노력")]}

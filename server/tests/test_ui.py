@@ -48,7 +48,7 @@ def test_every_registered_screen_uses_only_known_types(client):
               "admin.cc/schedule": {"id": "1"}, "home/releases/version": {"platform": "android", "version": "0.1.6"},  # 옛 기록
               "calc/form": {"slug": "acquisition"}, "calc/result": {"slug": "acquisition"}}
     for route in SCREENS:
-        if route.startswith("tf/") or route.endswith(("/set", "/item", "/shorts/project", "/shorts/scene", "/character", "news/article")):
+        if route == "stock/confirm" or route.startswith("tf/") or route.endswith(("/set", "/item", "/shorts/project", "/shorts/scene", "/character", "news/article")):
             continue  # tf 하위 화면·스튜디오 세트·장·쇼츠 프로젝트·씬·브리핑 기사는 노드·기록이 있어야 해서 test_tf.py·test_studio.py·test_news_article.py·스냅샷이 따로 검사한다
         r = screen(client, owner, route, **params.get(route, {}))
         assert r.status_code == 200, (route, r.text)
@@ -215,7 +215,7 @@ def test_owner_home_is_today_and_family_and_all_is_every_menu(client):
     # 맨 위 내 이름 줄 → 앱 '나' 화면, 그다음 묶음별 모든 메뉴(막대에서 빠진 알림·할 일도 여기서 연다 — UP-101)
     # 'AI 사용량'이 'Claude' 자리(UP-262). 'Claude'는 그 안 화면을 모르는 옛 앱(렌더러 27 이하 — 이 시험은 1)에만 남는다
     # '브리핑'(news, LEADER-987)은 미디어 묶음 끝
-    keys = ["tf", "admin.cc", "messages", "checklist", "studio", "studio.private", "news", "calc",
+    keys = ["tf", "admin.cc", "messages", "checklist", "studio", "studio.private", "news", "calc", "stock",
             "admin.remote", "vpn", "admin.usage", "admin.claude", "admin.secrets", "admin.members", "admin.roles"]
     assert _menu_keys(nodes) == ["me", *keys]
     # 데스크톱 사이드바는 /me의 메뉴 순서와 묶음 제목을 그대로 그린다 — '전체'와 같은 순서·묶음

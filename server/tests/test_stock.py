@@ -335,7 +335,7 @@ def test_only_get_queries_are_sent(svc, toss, me):
 
 
 def test_menu_nova_and_chat_do_not_reach_stock():
-    assert not [k for k in FEATURE_KEYS if "stock" in k]  # 메뉴는 PR-3이 켠다
+    assert [k for k in FEATURE_KEYS if "stock" in k] == ["stock"]
     assert not [x for x in (*PACKS, *CHAT_UI_ACTIONS, *NAVIGATE_ROUTES) if "stock" in x]
     assert "stock" not in (PKG.parent / "rc_local.py").read_text()
 
@@ -683,4 +683,7 @@ def test_import_owner_missing_file(client, toss, me, tmp_path, capsys):  # noqa:
 
 
 def test_privacy_mentions_stock_key(client):  # noqa: F811
-    assert "토스증권 키는 암호화해" in client.get("/privacy").text
+    page = client.get("/privacy").text
+    for words in ("토스증권 키는 암호화해", "종목·매수/매도/취소·수량·가격(금액)·시각·결과를 집주인의 서버에 저장",
+                  "모델 이름·앱 설치 번호·공개 열쇠와 확인값·등록 시각·마지막 사용 시각", "지문은 서버에 오지 않습니다"):
+        assert words in page

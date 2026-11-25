@@ -14,7 +14,7 @@ from moonlet_server.ui.nodes import (
 )
 
 from test_ui import walk
-from test_ui_snapshot import render_snapshots
+from test_ui_snapshot import SNAPSHOTS, render_snapshots
 from ui_fixtures import env  # noqa: F401  (fixture 재사용)
 
 V3 = {"X-Moonlet-UI": "3"}
@@ -54,6 +54,7 @@ def test_card_screens_use_grouped_background(env):
                    "tf-ticket-await", "tf-ticket-two-blockers", "tf-ticket-long-chain", "tf-ticket-idle", "tf-ticket-doing", "tf-ticket-done", "tf-past", "tf-access", "tf-access-instance",
                "admin-secrets", "admin-secrets-add", "admin-secrets-edit", "admin-usage", "admin-usage-logout",
                "news", "news-ai", "news-saved", "news-article"}
+    grouped |= {name for name, route, _ in SNAPSHOTS if route.split("/")[0] == "stock"}
     bgs = {name: r.json().get("bg") for name, r in render_snapshots(env, V3)}
     assert {name for name, bg in bgs.items() if bg == "bg_grouped"} == grouped
     assert {bg for name, bg in bgs.items() if name not in grouped} == {None}
