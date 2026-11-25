@@ -138,7 +138,7 @@ internal fun unwrap(raw: String): String? =
 
 private class JvmWeb(private val page: ArticlePage, private val download: (String) -> Unit) : WebHandle {
     val panel = WryWebViewPanel(
-        initialUrl = page.start, dataDirectory = DesktopWeb.dataDir!!.path, initScript = START_SCRIPT,
+        initialUrl = if (page.depth > 0) page.url else page.start, dataDirectory = DesktopWeb.dataDir!!.path, initScript = START_SCRIPT,
         backgroundColor = Rgba(255u, 255u, 255u, 255u), transparent = false, focused = false, bridgeLogger = {},
     ).apply {
         // 듣는 곳이 없으면 모든 이동을 막는다(DV-1855)
@@ -155,7 +155,8 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
 
     override fun load(url: String) = panel.loadUrl(url)
 
-    override fun back() = panel.goBack()
+    /** 웹뷰가 새로 만들어져 지난 기록이 없으면 처음 주소로. */
+    override fun back() = if (panel.canGoBack()) panel.goBack() else panel.loadUrl(page.start)
 
     override fun eval(script: String, result: (String?) -> Unit) = panel.evaluateJavaScript(script) { result(unwrap(it)) }
 
@@ -165,7 +166,9 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
             DesktopWeb.broken = true
             return
         }
-        page.attach(this)
+        // 창 폭이 두 칸 ↔ 한 칸으로 바뀌면 화면 틀이 바뀌어 웹뷰가 새로 만들어진다 — 보던 페이지의 읽던 자리로 되돌린다
+        var restore = page.lastY
+        if (page.opened) page.reattach(this) else page.attach(this)
         var last: Seen? = null
         var since = System.currentTimeMillis()
         while (true) {
@@ -197,6 +200,10 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
                 }
             }
             if (seen?.ready == "complete" && !page.loaded) page.finished()
+            if (restore > 0 && page.ready && seen != null) {
+                if (seen.y == 0) eval("(function(){window.scrollTo(0,$restore);return 'ok'})()") {}
+                if (page.loaded) restore = 0
+            } else if (restore == 0 && seen != null) page.lastY = seen.y
             delay(if (page.ready) SLOW_MS else FAST_MS)
         }
     }

@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -143,7 +144,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /*
  * 브리핑 기사 상세(집주인 지시 LEADER-987 ②, 설계 AR-52 5절, 화면 UX-273 안 A — UP-287).
- * 해외 기사(번역 있음)는 원문 페이지를 열어 글 자리에 저장된 Claude 번역을 끼운다(LEADER-1101, UX-321 — ArticleInject.kt). 덜 들어가거나 동의 창이
+ * 해외 기사(번역 있음)는 원문 페이지를 열어 글 자리에 저장된 AI 번역을 끼운다(LEADER-1101, UX-321 — ArticleInject.kt). 덜 들어가거나 동의 창이
  * 덮으면 읽기 화면(서버가 다시 만든 번역본)으로 바꾼다. 앱 바 둘째 줄이 지금 모습을, ⋮이 다른 모습을 보인다([ArticleLook]).
  * ←(뒤로 가기)는 페이지 안 링크·노바 링크로 옮겨 갔으면 이전 페이지로, 그다음이 화면 닫기다. 폰에서 시트가 열려 있으면 시트부터 접는다(UX-273).
  * 폰: 앱 바(← 도메인 · 공유 · ⋮) + 앱 바 아래 전부 웹뷰 + 바닥에 뜬 알약 "✦ 노바와 이 기사 이야기하기"와 그 위 추천 질문 칩.
@@ -468,7 +469,7 @@ internal fun ArticleFrame(
 ) {
     val a = state.info
     // 데스크톱(웹뷰가 늘 위): 기사 + 노바 칸, 좁으면 [노바]가 기사 자리를 바꾼다(UX-321 2절)
-    val desk = LocalArticleLayout.current?.takeIf { web?.onTop == true && LocalTopBar.current == null }
+    val desk = LocalArticleLayout.current?.takeIf { web?.onTop == true }
     // 웹(읽기 화면만)은 피드를 저절로 접지 않으니 제 칸 안에서만 나란히 들 자리를 본다
     val wholeArea = LocalArticleArea.current
     var size by remember { mutableStateOf<androidx.compose.ui.unit.DpSize?>(null) }
@@ -568,8 +569,8 @@ internal fun ArticleFrame(
             when {
                 web == null || page == null -> NovaPanel(state, a, Modifier.fillMaxSize().padding(top = top), head = true, openOriginal = openOriginal, conversation = conversation)
                 desk != null -> DeskArticle(state, a, web, page, desk, novaSide, covered, box.width, openOriginal, conversation)
-                // 웹뷰가 늘 위인 기기는 알약·시트가 가려지므로 폰 배치를 쓰지 않는다(좁은 데스크톱 창의 폰 틀)
-                web.onTop -> WebArea(state, web, page, openOriginal, Modifier.fillMaxSize().padding(top = top))
+                // 웹뷰가 늘 위인 기기는 알약·시트가 가려지므로 폰 배치를 쓰지 않는다
+                web.onTop ->WebArea(state, web, page, openOriginal, Modifier.fillMaxSize().padding(top = top))
                 box.width >= TWO_PANE_MIN && a.nova -> Row(Modifier.fillMaxSize().padding(top = top)) {
                     WebArea(state, web, page, openOriginal, Modifier.weight(1f).fillMaxHeight())
                     NovaPanel(state, a, Modifier.width(NOVA_PANEL).fillMaxHeight().border(0.5.dp, MoonletTheme.colors.line),
@@ -587,8 +588,8 @@ internal fun ArticleWeb.opens(a: ArticleInfo): Boolean = !readerOnly || a.origin
 /** 앱 바 둘째 줄(UX-321 3절). 번역이 없는 기사는 없다. */
 internal fun lookLabel(a: ArticleInfo, look: ArticleLook?): String? = when {
     a.originalUrl == null -> null
-    look == ArticleLook.Inject -> "Claude 번역"
-    look == ArticleLook.Reader -> "Claude 번역 · 읽기 화면"
+    look == ArticleLook.Inject -> "AI 번역" // 어느 에이전트가 번역했는지 기사마다 남지 않는다(UX-322, DV-2021)
+    look == ArticleLook.Reader -> "AI 번역 · 읽기 화면"
     else -> "원문 (영어)"
 }
 
@@ -600,6 +601,7 @@ private fun WebArea(state: ArticleState, web: ArticleWeb, page: ArticlePage, ope
     // 스낵바는 그 높이만큼만 아래를 줄인다(UX-321 5절)
     val aside = web.onTop && (hidden || WebCover.covered || LocalPaneMoving.current || page.failed)
     val snack = if (web.onTop) LocalSnackbar.current?.shownHeight ?: 0.dp else 0.dp
+    SideEffect { page.aside = aside }
     Box(modifier.background(c.bg)) {
         // 모습·주소가 바뀌면 웹뷰를 새로 연다
         key(page) {
@@ -638,7 +640,8 @@ private fun DeskArticle(
     conversation: @Composable (header: @Composable () -> Unit) -> Unit,
 ) {
     var dragging by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxSize().padding(top = Space.SM)) {
+    // 좁은 창(폰 틀)은 앱 바가 본문 위에 떠 있어 그 높이만큼 내린다
+    Row(Modifier.fillMaxSize().padding(top = if (LocalTopBar.current == null) Space.SM else LocalTopBarInset.current())) {
         Box(Modifier.weight(1f).fillMaxHeight()) {
             WebArea(state, web, page, openOriginal, Modifier.fillMaxSize(), hidden = covered || dragging)
             if (covered) NovaPanel(state, a, Modifier.fillMaxSize().background(MoonletTheme.colors.bg), head = false, openOriginal = openOriginal, conversation = conversation)

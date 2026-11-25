@@ -1146,7 +1146,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
                 ) { StripEntry(shown, role) }
             }
         } else {
-            CompositionLocalProvider(LocalArticleLayout provides articleLayout.takeIf { LocalTopBar.current == null }, LocalArticleArea provides area) { Stack(entry) }
+            CompositionLocalProvider(LocalArticleLayout provides articleLayout, LocalArticleArea provides area) { Stack(entry) }
         }
         if (frameSnackbar == null) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth())
     }

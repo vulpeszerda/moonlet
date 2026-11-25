@@ -85,11 +85,22 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
     var scrolled = false
         private set
 
+    /** 데스크톱: 웹뷰가 위에 뜬 것에 자리를 비켜 1dp로 줄어 있나 — 그동안은 글이 안 보이니 재지 않는다. */
+    var aside by mutableStateOf(false)
+
+    /** 데스크톱: 마지막으로 본 스크롤 자리 — 창 폭이 바뀌어 웹뷰가 새로 만들어지면 여기로 되돌린다. */
+    var lastY = 0
+
     private var turn by mutableStateOf(0) // 새 문서가 시작될 때마다 오른다
     private var opening = false
     private var goingBack = false
 
+    /** 한 번이라도 웹뷰가 붙었나. */
+    var opened = false
+        private set
+
     fun attach(h: WebHandle) {
+        opened = true
         handle = h
         url = start
         ready = false
@@ -98,6 +109,18 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
         depth = 0
         report = null
         scrolled = false
+        opening = false
+        goingBack = false
+        turn++
+    }
+
+    /** 같은 화면에서 웹뷰만 새로 만들어졌다(데스크톱) — 옮겨 간 페이지를 그대로 이어 본다. */
+    fun reattach(h: WebHandle) {
+        handle = h
+        ready = false
+        loaded = false
+        failed = false
+        report = null
         opening = false
         goingBack = false
         turn++
@@ -185,6 +208,10 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
     }
 
     private suspend fun measure(h: WebHandle) {
+        while (aside) { // 비켜 있는 동안 재면 글이 없는 것으로 나온다 — 돌아와 자리 잡은 뒤에 잰다
+            snapshotFlow { aside }.first { !it }
+            delay(AFTER_LOAD_MS)
+        }
         take(parseReport(h.ask(REPORT)) ?: InjectReport(pairs.sumOf { it.ko.length }, 0, 0, 0, 0))
     }
 
