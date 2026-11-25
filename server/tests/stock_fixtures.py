@@ -3,6 +3,7 @@
 import json
 from datetime import UTC, datetime
 
+import httpx
 from sqlalchemy import insert, update
 
 from moonlet_server.stock import StockService
@@ -60,7 +61,7 @@ class ScreenBroker(FakeBroker):
         p = "/api/v1/"
         self.override[p + "holdings"] = lambda r: result(self.held)
         self.override[p + "candles"] = lambda r: result({"candles": [{"timestamp": "2026-11-25T00:00:00+09:00", "closePrice": self.last.get(r.url.params["symbol"])},
-                                                                     {"timestamp": "2026-11-24T00:00:00+09:00", "closePrice": "77300"}]})
+                                                                     {"timestamp": "2026-11-24T00:00:00+09:00", "closePrice": {"BETA": "405.2", "ALFA": "188.3"}.get(r.url.params["symbol"], "77300")}]})
         self.override[p + "prices"] = lambda r: result([{"symbol": s, "lastPrice": self.last[s], "currency": self.currency[s],
                                                          "timestamp": "2026-11-25T14:31:00+09:00"} for s in r.url.params["symbols"].split(",") if s in self.last])
         self.override[p + "orders"] = self.order_list
@@ -161,6 +162,7 @@ def fill_stock(app, user_id):
     broker.add_mock("TOSS-LIKE", quantity="3", price="78000", status="PENDING", orderedAt="2026-11-25T14:33:08+09:00")
     broker.power["KRW"] = "1240000"
     broker.us = {"today": {"date": "2026-11-25", "dayMarket": session("25T09:00:00", "25T16:50:00")}}
+    broker.override["/cdn-cgi/trace"] = lambda r: httpx.Response(200, text="ip=203.0.113.10\n")
     stock_ui._FINDS.put((user_id,), "가나")
     stock_ui._FORMS.put((user_id, "000001", "buy"), {"type": "LIMIT", "qty": "3", "price": "78000", "high_for": None})
     return {f"{{stock-{k}}}": str(v) for k, v in ids.items()}, broker

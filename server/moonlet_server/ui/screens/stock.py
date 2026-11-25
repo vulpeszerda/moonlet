@@ -257,8 +257,8 @@ def _human(title: str, *lines: str, click: Command | None = None) -> Node:
                 *[text(x, style="body_medium", color="status_human_text") for x in lines], color="status_human_bg", spacing="xs", click=click)
 
 
-def _rows(*pairs: tuple[str, str | Node]) -> Node:
-    return card(*[list_item(name, trailing=text(v, style="body_large", font_weight="semibold", align="end") if isinstance(v, str) else v)
+def _rows(*pairs: tuple[str, str]) -> Node:
+    return card(*[list_item(name, trailing=text(v, style="body_large", font_weight="semibold", color="text", align="end"))
                   for name, v in pairs], padding="none", spacing="none")
 
 
@@ -384,7 +384,7 @@ def _held_row(x: dict[str, Any]) -> Node:
     cur, pnl = str(x.get("currency") or ""), as_dict(x.get("profitLoss"))
     amount = as_dict(x.get("marketValue")).get("amount")
     return list_item(str(x.get("name") or x.get("symbol")), supporting=f"{t.count(x.get('quantity'))} · 평균 {t.number(x.get('averagePurchasePrice'), cur)}",
-                     trailing=column(text(t.money(amount, cur), style="body_large", font_weight="semibold", align="end"),
+                     trailing=column(text(t.money(amount, cur), style="body_large", font_weight="semibold", color="text", align="end"),
                                      text(t.with_percent(pnl.get("amount"), pnl.get("rate"), cur), style="body_medium", color=t.tint(pnl.get("amount")),
                                           align="end"), spacing="none", align="end"),
                      action=navigate(ITEM, symbol=x.get("symbol") or ""))
@@ -683,7 +683,8 @@ def _as_of(o: Order) -> str:
 
 def _order_card(o: Order, badge: str, tone: str, full: bool, sent: bool) -> Node:
     cur = str(o.view.get("currency") or "")
-    cells: list[tuple[str, str, str | None]] = []
+    cells: list[tuple[str, str]] = []
+    base = None
     if o.order_type == "MARKET":
         price = "시장가 — 체결 가격이 정해지지 않아요"
     else:
@@ -691,23 +692,24 @@ def _order_card(o: Order, badge: str, tone: str, full: bool, sent: bool) -> Node
     if o.kind != "cancel":
         amount = t.money(o.view.get("amount"), cur)
         if o.order_type == "MARKET":
-            cells += [("예상 금액", f"약 {amount}", None), ("기준", t.money(o.view.get("last"), cur), _as_of(o))]
+            cells.append(("예상 금액", f"약 {amount}"))
+            base = _muted(" · ".join(x for x in (f"기준 {t.money(o.view.get('last'), cur)}", _as_of(o)) if x))
         else:
-            cells.append(("주문 금액", amount, None))
-    cells.append(("계좌", t.account(o.view.get("account")), None))
+            cells.append(("주문 금액", amount))
+    cells.append(("계좌", t.account(o.view.get("account"))))
     extra = None
     if o.kind == "cancel" and not full:
         extra = _muted(f"안 채워진 {_order_count(o)}를 취소해요")
     if sent and o.sent_ms:
         extra = _muted(f"{t.clock(t.at_ms(o.sent_ms))}에 보냄")
-    return card(status(badge, tone), text(_order_title(o, full), style="headline_small", font_weight="bold"), _muted(price), extra,
-                row(*[column(text(n, style="label_medium", color="text_muted"), text(v, style="title_medium"), more and _muted(more) or None,
-                             spacing="none", weight=1) for n, v, more in cells], spacing="sm", align="top", width="fill"))
+    return card(status(badge, tone), text(_order_title(o, full), style="headline_small", font_weight="bold"), _muted(price), base, extra,
+                row(*[column(text(n, style="label_medium", color="text_muted"), text(v, style="title_medium"),
+                             spacing="none", weight=1) for n, v in cells], spacing="sm", align="top", width="fill"))
 
 
 def _order_rows(o: Order, now: datetime) -> Node:
     cur, view = str(o.view.get("currency") or ""), o.view
-    pairs: list[tuple[str, str]] = [("장", t.market(view.get("session"), cur))]
+    pairs: list[tuple[str, str]] = [("장", t.market(view.get("session"), cur, short=True))]
     if o.kind == "buy":
         pairs.append(("살 수 있는 돈", t.money(view.get("room"), cur)))
     elif o.kind == "sell":

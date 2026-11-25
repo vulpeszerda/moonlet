@@ -109,13 +109,13 @@ def when(at: datetime | None, now: datetime) -> str:
 # ---- 장 ----
 
 
-def market(session: Any, currency: str) -> str:
+def market(session: Any, currency: str, short: bool = False) -> str:
     """checks.session_now의 값 → "국내 정규장 · 오후 3:30까지"."""
     country = {"KRW": "국내", "USD": "미국"}.get(currency, "장")
     if isinstance(session, (list, tuple)) and len(session) == 2:
         end = at_text(session[1])
         return f"{country} {SESSIONS.get(session[0], '장')}" + (f" · {clock(end)}까지" if end else "")
-    return f"{country} · {NOT_GOT}" if session is None else f"{country} · 지금은 장이 열리지 않은 시간이에요"
+    return f"{country} · {NOT_GOT}" if session is None else f"{country} · {'닫혀 있음' if short else '지금은 장이 열리지 않은 시간이에요'}"
 
 
 # ---- 토스 주문 ----

@@ -438,7 +438,7 @@ def test_waiting_shows_everything(svc, toss, phone, desk, page, me):
 
 def test_waiting_sell_market_and_cancel(svc, toss, phone, desk, page, me):
     p = page("stock/confirm", id=desk.draft(me, "sell", "000001", 3, "MARKET").id)
-    for x in ("매도", "시장가 — 체결 가격이 정해지지 않아요", "예상 금액", "약 235,500원", "기준", "78,500원", "오후 2:31", "팔 수 있는 수량", "12주"):
+    for x in ("매도", "시장가 — 체결 가격이 정해지지 않아요", "예상 금액", "약 235,500원", "기준 78,500원 · 오후 2:31", "팔 수 있는 수량", "12주"):
         assert x in shown(p), x
     toss.add_mock()
     p = page("stock/confirm", id=desk.draft_cancel(me, "TOSS-OPEN").id)
