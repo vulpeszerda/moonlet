@@ -783,6 +783,7 @@ internal class ServerScreenViewModel(
                     // 빨리 왔으면 여기서 쌓는다. 뼈대 동안 뒤로 갔으면 이미 빠졌으니 버린다.
                     if (current !== from || opening !== entry) return@coroutineScope false
                     place()
+                    wake.trySend(Unit) // load가 깨웠을 때는 아직 앞 화면이었다 — 쌓은 화면의 refresh로 다시 잰다(#894)
                 }
                 // 그 자리에서 바꿨으면 이제 빠진 화면을 끝낸다(못 열면 되돌려야 해서 여기까지 둔다). 넘겨줄 것(말풍선·초안)은 상태에 남아 대화가 처음 그릴 때 꺼내 간다
                 entry.replaced?.takeIf { it !in stack }?.dispose()
