@@ -19,15 +19,16 @@ import kotlin.test.assertEquals
  * - 화면이 refresh(초)를 주면 알림이 없어도 다시 받는다.
  */
 class InvalidationRefreshTest {
-    private class FakeServer(private val slowMs: Long, private val refresh: Int?) {
+    /** [childRefresh]는 첫 화면이 아닌 화면(route `child`)의 refresh. */
+    private class FakeServer(private val slowMs: Long, private val refresh: Int?, private val childRefresh: Int? = refresh) {
         val fetches = AtomicInteger(0)
         val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             executor = java.util.concurrent.Executors.newCachedThreadPool()
             createContext("/api/ui/screen") { ex ->
-                ex.requestBody.readBytes()
+                val child = "\"child\"" in ex.requestBody.readBytes().decodeToString()
                 val n = fetches.incrementAndGet()
                 if (n == 2) Thread.sleep(slowMs) // 알림으로 다시 받는 첫 번째가 느리다(느린 휴대폰 회선)
-                val more = refresh?.let { ""","refresh":$it""" }.orEmpty()
+                val more = (if (child) childRefresh else refresh)?.let { ""","refresh":$it""" }.orEmpty()
                 val body = """{"route":"admin.cc/session","title":"t","topics":["admin.cc:28"],"body":[{"type":"text","text":"$n"}]$more}"""
                 val bytes = body.encodeToByteArray()
                 ex.responseHeaders.add("Content-Type", "application/json")
@@ -72,6 +73,21 @@ class InvalidationRefreshTest {
             val vm = withContext(Dispatchers.Main) { ServerScreenViewModel(ServerUiRepository(fake.api), "admin.cc/session") }
             until { vm.current.screen != null }
             until { fake.fetches.get() >= 3 } // 알림 없이 1초마다
+        } finally {
+            fake.server.stop(0)
+        }
+    }
+
+    /** 응답이 바로 와서 받은 뒤에 쌓은 화면도 그 화면의 refresh로 다시 받는다 — 앞 화면에 refresh가 없어도(#894). */
+    @Test
+    fun refreshCountsOnScreenOpenedWithFastResponse() = runBlocking {
+        val fake = FakeServer(slowMs = 0, refresh = null, childRefresh = 1)
+        try {
+            val vm = withContext(Dispatchers.Main) { ServerScreenViewModel(ServerUiRepository(fake.api), "admin.cc/session") }
+            until { vm.current.screen != null }
+            withContext(Dispatchers.Main) { vm.open("child", emptyMap()) }
+            until { vm.stack.size == 2 && vm.current.screen != null }
+            until { fake.fetches.get() >= 4 } // 첫 화면 1 + 연 화면 1 + 알림 없이 1초마다
         } finally {
             fake.server.stop(0)
         }
