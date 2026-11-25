@@ -132,7 +132,8 @@ internal fun parseSeen(raw: String?): Seen? = runCatching {
     val a = Json.parseToJsonElement(raw ?: return null) as JsonArray
     fun n(i: Int) = a[i].jsonPrimitive.doubleOrNull ?: 0.0
     fun b(i: Int) = a[i].jsonPrimitive.booleanOrNull == true
-    Seen(a[0].jsonPrimitive.content, a[1].jsonPrimitive.content, n(2), n(3).toInt().coerceIn(0, 100_000_000), n(4).toInt(), b(5), n(6).toInt().coerceIn(0, 1000), b(7))
+    Seen(a[0].jsonPrimitive.content, a[1].jsonPrimitive.content, n(2), n(3).toInt().coerceIn(0, 100_000_000), n(4).toInt(), b(5),
+        n(6).toInt().coerceIn(1, 1000), b(7)) // 처음 문서는 아직 0으로 보일 때가 있다
 }.getOrNull()
 
 /**
