@@ -169,6 +169,41 @@ def background_jobs(prompt: str) -> int:
     return 0
 
 
+def suggestion(argv, prompt: str) -> int:
+    """입력어 추천(`--prompt-suggestions`, LEADER-973): 실제 CLI 2.1.331처럼(#895 실측) result 0.7초 뒤 한 줄, stdin이 먼저 닫히면
+    추천 없이 끝난다. 추천을 낸 뒤에도 stdin이 닫힐 때까지 남는다. `#suggest:none`은 추천을 안 내고, `#suggest:error`는 에러 result,
+    `#suggest:job`은 추천 전에 작업을 띄워 1초 뒤 끝낸다. 되울린 user 줄에는 추천 없이 답한다. 답 앞에 MOONLET_FAKE_CC_SUGGEST_AFTER초를 쉰다."""
+    time.sleep(float(os.environ.get("MOONLET_FAKE_CC_SUGGEST_AFTER") or 0))
+    emit(text("다 했어요"))
+    emit(result("다 했어요", error="#suggest:error" in prompt))
+    end = time.time()
+    due = end + 0.7 if "--prompt-suggestions" in argv and "#suggest:" not in prompt else float("inf")
+    job_start, job_end = (end + 0.2, end + 1.2) if "#suggest:job" in prompt else (float("inf"), float("inf"))
+    for raw in stdin_lines(0.05):
+        if raw == "":
+            return 0
+        if raw is not None and json.loads(raw).get("type") == "user":
+            due = float("inf")
+            emit({**json.loads(raw), "isReplay": True})
+            time.sleep(1.5)  # 앞 답 몫의 닫기(시험에서 1초)보다 오래 걸리는 답
+            ready, _, _ = select.select([0], [], [], 0)
+            said = "이어서 답했어요" if not ready else "stdin이 먼저 닫혔어요"
+            emit(text(said))
+            emit(result(said))
+        if time.time() >= due:
+            due = float("inf")
+            emit({"type": "prompt_suggestion", "suggestion": "  시험도 돌려 줘 ", "uuid": "sug-1", "session_id": SESSION})
+        if time.time() >= job_start:
+            job_start = float("inf")
+            emit({"type": "system", "subtype": "task_started", "task_id": "late1", "description": "늦은 작업", "task_type": "local_workflow"})
+        if time.time() >= job_end:
+            job_end = float("inf")
+            emit({"type": "system", "subtype": "task_notification", "task_id": "late1", "status": "completed"})
+            emit(text("늦은 작업이 끝났어요"))
+            emit(result("늦은 작업이 끝났어요"))
+    return 0
+
+
 def main() -> int:
     argv = sys.argv[1:]
     line = sys.stdin.readline()
@@ -317,12 +352,8 @@ def main() -> int:
         emit(text(f"tf: {'오류 ' if res.get('isError') else ''}{res['content'][0]['text']}"))
         emit(result("tf"))
         return 0
-    if "#suggest" in prompt:  # 입력어 추천(`--prompt-suggestions`, LEADER-973): 실제 SDK 모양 — result 뒤 한 줄
-        emit(text("다 했어요"))
-        emit(result("다 했어요"))
-        if "--prompt-suggestions" in argv:
-            emit({"type": "prompt_suggestion", "suggestion": "  시험도 돌려 줘 ", "uuid": "sug-1", "session_id": SESSION})
-        return 0
+    if "#suggest" in prompt:
+        return suggestion(argv, prompt)
     if "#secret" in prompt:
         hook = run_hook(argv, "Bash", {"command": "cat ~/srv/moonlet/secrets/cc-engine.token"})
         emit(text(f"훅: {hook['permissionDecision']}"))

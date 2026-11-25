@@ -156,6 +156,7 @@ class Turn:
     unechoed: int = 0
     echo_wait: float | None = None  # unechoed가 남은 채 result가 온 때 — echo_grace 지나면 되울림을 포기한다
     last_result: dict | None = None  # 마지막 result(되울림을 포기할 때 "답 끝"으로 넘길 답)
+    suggest_timer: asyncio.TimerHandle | None = None  # 끝난 답 뒤 입력어 추천을 기다리는 중 — 추천이 오거나 이 때가 되면 stdin을 닫는다(#895)
     stream_task: asyncio.Task | None = None  # HTTP 스트림으로 도는 backend(openrouter)의 받기 — 중지가 이것을 닫는다
     fork: tuple[str, str] | None = None  # [다시 받기]로 갈라 낼 (claude 대화 ID, 답 uuid) — 첫 실행에만(LEADER-641)
     effort: str | None = None  # 훅이 알려 준 이 턴의 실제 effort 단계 — 턴마다 한 번만 남긴다(LEADER-705)
@@ -1326,7 +1327,7 @@ class Engine:
         turn.unechoed, turn.echo_wait = (1 if expects_echo(prompt) else 0), None  # 첫 메시지도 되울림을 센다(Ikran)
         line = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}}
         # stdin은 열어 둔다: claude는 stdin이 닫히면 result 뒤에 끝나 백그라운드 워크플로도 같이 끊긴다.
-        # 남은 하위 작업이 없고 쓴 메시지가 모두 되울린 result가 오면 그때 닫아 끝나게 한다(Ikran 워크플로 기다리기).
+        # 남은 하위 작업이 없고 쓴 메시지가 모두 되울린 result가 오면 그때(입력어 추천을 잠깐 기다린 뒤 — `_settle`) 닫아 끝나게 한다(Ikran 워크플로 기다리기).
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
             proc.stdin.write((json.dumps(line, ensure_ascii=False) + "\n").encode())
             await proc.stdin.drain()
@@ -1368,6 +1369,8 @@ class Engine:
                                 self.emit(sid, turn.id, "notice", {"text": f"{job.what}이 {job.why} 멈췄어요", "job": job.id})
                         elif data["id"] not in turn.jobs:
                             turn.jobs[data["id"]] = job_of(data, turn.tool_labels)
+                            if self._cancel_suggest(turn):  # 추천을 기다리는데 새 작업이 생겼다 — 닫지 않고 "답 끝"으로(#895)
+                                self._answered(turn, turn.last_result or {})
                         self._live(sid, force=turn.answered_at is not None)
                     elif kind == "control":
                         if not data["ok"]:
@@ -1375,15 +1378,18 @@ class Engine:
                     elif kind == "echo":
                         turn.unechoed, turn.echo_wait = max(0, turn.unechoed - 1), None
                     elif kind == "suggestion":  # 입력어 추천 — 대화 줄에 남기지 않고 마지막 하나만(LEADER-973)
-                        self.suggestions[sid] = data["text"]
-                        self._live(sid, force=True)
+                        if not turn.unechoed:  # 그 사이 바로 넣은 메시지가 있으면 앞 답의 추천이라 버린다
+                            self.suggestions[sid] = data["text"]
+                            self._live(sid, force=True)
+                        if self._cancel_suggest(turn):
+                            proc.stdin.close()
                     elif kind == "turn_end":
                         result = {**data, "context_tokens": turn.context_tokens}  # 워크플로가 끝나 다시 오면 그 result가 이긴다
                         turn.last_result = result
                         if turn.unechoed:  # 바로 넣은 메시지가 아직 안 집혔다 — 이 result는 그 앞의 몫(4.4)
                             turn.echo_wait = turn.echo_wait or time.time()
                         else:
-                            self._settle(turn, result)
+                            self._settle(turn, result, suggest=result.get("status") != "error")
                     else:
                         if kind == "turn_start":
                             fields = {"started": 1, "claude_session_id": data.get("claude_session_id")}
@@ -1414,6 +1420,7 @@ class Engine:
             await self._kill(turn)
         finally:
             watch.cancel()
+            self._cancel_suggest(turn)
         code = await proc.wait()
         with contextlib.suppress(Exception):
             await asyncio.wait_for(err_task, 2)
@@ -1471,18 +1478,35 @@ class Engine:
         except (BrokenPipeError, ConnectionResetError):
             return False
         turn.unechoed += 1
+        self._cancel_suggest(turn)  # 앞 답 몫의 닫기가 새 답을 끊지 않게 — 새 답의 result가 다시 정리한다(#895)
         if turn.answered_at is not None:
             turn.answered_at = None
             turn.text, turn.tool = "", None
         self._live(turn.session_id, force=True)
         return True
 
-    def _settle(self, turn: Turn, result: dict) -> None:
-        """쓴 메시지가 모두 답을 받은 result: 남은 작업이 없으면 stdin을 닫아 끝나게, 있으면 "답 끝"."""
-        if not turn.jobs:
-            turn.proc.stdin.close()
-        else:
+    def _settle(self, turn: Turn, result: dict, suggest: bool = False) -> None:
+        """쓴 메시지가 모두 답을 받은 result: 남은 작업이 없으면 stdin을 닫아 끝나게, 있으면 "답 끝".
+        suggest면 닫기 전에 입력어 추천 줄을 suggest_grace까지 기다린다 — claude는 result 뒤 추천을 만들고, stdin이 닫히면
+        추천 없이 끝난다(#895). 이어서 보낼 메시지가 이미 기다리면 추천이 쓸모없어 바로 닫는다."""
+        self._cancel_suggest(turn)
+        if turn.jobs:
             self._answered(turn, result)
+        elif suggest and not self.waiting.get(turn.session_id) and not self.pending.get(turn.session_id):
+            turn.suggest_timer = asyncio.get_running_loop().call_later(self.cfg.suggest_grace, self._suggest_over, turn)
+        else:
+            turn.proc.stdin.close()
+
+    def _cancel_suggest(self, turn: Turn) -> bool:
+        """추천 기다리기를 그만둔다(stdin은 그대로). 기다리던 중이었으면 True."""
+        timer, turn.suggest_timer = turn.suggest_timer, None
+        if timer is not None:
+            timer.cancel()
+        return timer is not None
+
+    def _suggest_over(self, turn: Turn) -> None:
+        turn.suggest_timer = None
+        turn.proc.stdin.close()
 
     def _answered(self, turn: Turn, result: dict) -> None:
         """result가 왔는데 작업이 남았다 → "답 끝". 집주인이 보는 "답이 끝났다"는 `answered` 이벤트 하나(푸시도 이것)."""
