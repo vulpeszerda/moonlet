@@ -3,7 +3,7 @@
   stock             홈 — 확인 필요 · 확인을 기다리는 주문(UP-318 B · UP-320 A) · 장 · 요약 카드(UP-313) · 진행 중 주문 · 보유
   stock/find        종목 찾기(받아 둔 목록에서만 — 토스를 부르지 않는다)
   stock/item        종목(symbol) — 시세 · 내 보유 · [매도][매수]
-  stock/order       주문 입력(symbol, side). 수량·가격은 params로 받지 않고 서버가 사람·종목·방향마다 마지막 것을 메모리에 든다
+  stock/order       주문 입력(symbol, side). 수량·가격은 params로 받지 않고 서버가 사람·종목·방향마다 마지막 것을 메모리에 든다(보냈거나 버리면 지운다)
   stock/confirm     주문 확인(id) — 얼린 초안을 그대로 그린다. 상태에 따라 같은 화면이 바뀐다. 다시 보내는 단추는 어디에도 없다
   stock/orders      주문 내역, stock/orders/one 주문 하나(id = 토스 주문 번호 — 화면에 보이지 않는다)
   stock/unknown     확인 필요 풀기(id)
@@ -673,6 +673,14 @@ def _order_form(ctx: UiContext) -> dict[str, Any]:
     return kept
 
 
+def _forget(ctx: UiContext, o: Order) -> None:
+    """끝난 매수·매도의 값을 다음 주문의 칸에 남기지 않는다. 그 사이 다른 값을 적기 시작했으면 그 값은 둔다."""
+    key = (ctx.user.id, o.symbol, o.kind)
+    kept = _FORMS.get(key)
+    if kept and kept["type"] == o.order_type and dec(kept["qty"]) == dec(o.quantity) and (o.order_type == "MARKET" or dec(kept["price"]) == dec(o.price)):
+        _FORMS.drop(key)
+
+
 def _order_screen(ctx: UiContext, error: str | None = None) -> dict:
     stock, me = _stock(ctx), ctx.user.id
     symbol, side = _order_at(ctx)
@@ -1006,6 +1014,8 @@ def approve_send(ctx: UiContext) -> list[Command]:
                                       stock.phones.approver, on_sending=_tell_sending(ctx))
     if order.id != order_id:
         _NEXT.put((ctx.user.id, order_id), (order.id, "moved"))
+    if order.status in REPEAT_STATUS:
+        _forget(ctx, order)
     _tell(ctx, order)
     return [reload()]
 
@@ -1022,6 +1032,7 @@ def discard(ctx: UiContext) -> list[Command]:
     if o.kind != "cancel" and _made_here(ctx, o):
         _FORMS.put((ctx.user.id, o.symbol, o.kind), {"type": o.order_type, "qty": o.quantity, "price": o.price or "", "high_for": None})
         return [back()] if from_input else [back(), navigate(ORDER, symbol=o.symbol, side=o.kind)]
+    _forget(ctx, o)
     return [toast("버렸어요. 주문은 나가지 않았어요"), back(), *([navigate(HOME)] if from_input else [])]
 
 

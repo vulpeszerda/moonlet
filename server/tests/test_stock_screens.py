@@ -12,7 +12,7 @@ from stock_fixtures import (
 )
 from test_messaging import auth, client, push  # noqa: F401
 from test_stock import B, ID, ID2, SECRET, SECRET2, me  # noqa: F401
-from test_stock_orders import boom, error, session
+from test_stock_orders import Yes, boom, error, session
 from test_stock_phone import act, menu  # noqa: F401
 from test_ui import walk
 from test_user_id_reuse import invite
@@ -868,6 +868,100 @@ def test_throw_away_goes_home(svc, toss, phone, desk, tap, me, made, kind):
     assert tap("stock/confirm", "discard", {"id": str(o.id)}, id=o.id) == [said, {"type": "back"}] and desk.get(me, o.id).code == "discarded"
     o = make()
     assert tap("stock/confirm", "discard", {"id": str(o.id), "via": "input"}, id=o.id) == [said, {"type": "back"}, {"type": "navigate", "route": "stock", "params": {}}]
+
+
+# ---- 끝난 주문의 값은 다음 주문에 나오지 않는다(LEADER-1109, DV-1869) ----
+
+SIDES = ["buy", "sell"]
+LIMIT, MARKET = {"type": "LIMIT", "qty": "3", "price": "78,000"}, {"type": "MARKET", "qty": "3"}
+
+
+@pytest.fixture
+def write(svc, phone, desk, tap, me):
+    """입력 화면에서 적어 초안을 만든다. (params, 초안)."""
+    def go(side="buy", form=LIMIT, platform="desktop", symbol="000001"):
+        at = {"symbol": symbol, "side": side}
+        tap("stock/order", "draft", at, form, platform=platform)
+        return at, desk.waiting(me)[0]
+
+    return go
+
+
+@pytest.fixture
+def fields(page):
+    """새로 연 입력 화면의 칸(휴대폰·PC가 같다). 종류·수량(·가격)."""
+    def go(at):
+        got = []
+        for platform in ("android", "desktop"):
+            nodes = [n for n in walk(page("stock/order", platform=platform, **at)["body"]) if n.get("id") in ("type", "qty", "price")]
+            got.append([n.get("value", n.get("selected")) for n in nodes])
+        assert got[0] == got[1]
+        return got[0]
+
+    return go
+
+
+@pytest.fixture
+def send(svc, phone, tap, desk, me, monkeypatch):
+    monkeypatch.setattr(svc.phones.approver, "check", Yes(key=phone).check)
+
+    def go(o):
+        assert tap("stock/confirm", "approve_send", {"id": str(o.id)}, id=o.id, digest=o.digest, ok={"key_id": phone, "sig": "AAAA"}) == [{"type": "reload"}]
+        return desk.get(me, o.id)
+
+    return go
+
+
+@pytest.mark.parametrize("platform", ["desktop", "android"])
+@pytest.mark.parametrize("form", [LIMIT, MARKET], ids=["limit", "market"])
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("answer,status", [(None, "accepted"), (boom(httpx.ReadTimeout), "unknown")], ids=["accepted", "unknown"])
+def test_sent_values_are_gone(toss, write, send, fields, side, form, platform, answer, status):
+    toss.answer = answer or toss.answer
+    other, _ = write("sell" if side == "buy" else "buy", LIMIT | {"qty": "2"})
+    at, o = write(side, form, platform)
+    assert send(o).status == status and fields(at) == ["LIMIT", "", ""]
+    assert fields(other) == ["LIMIT", "2", "78000"] and fields(at | {"symbol": "000002"}) == ["LIMIT", "", ""]  # 다른 방향은 그대로
+
+
+@pytest.mark.parametrize("form", [LIMIT, MARKET], ids=["limit", "market"])
+@pytest.mark.parametrize("side", SIDES)
+def test_thrown_away_values_are_gone(write, fields, tap, side, form):
+    at, o = write(side, form)
+    tap("stock/confirm", "discard", {"id": str(o.id)}, id=o.id)  # PC에서 적고 휴대폰에서 버린다
+    assert fields(at) == ["LIMIT", "", ""]
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_values_to_write_again_stay(toss, clock, write, send, fields, tap, side):
+    toss.sellable = "100"
+    at, o = write(side)
+    tap("stock/confirm", "discard", {"id": str(o.id), "via": "input"}, platform="desktop", id=o.id)  # [고치기]
+    assert fields(at) == ["LIMIT", "3", "78000"]
+    at, o = write(side)
+    clock[0] += 120_000
+    assert send(o).status == "expired" and fields(at) == ["LIMIT", "3", "78000"]  # 2분 지남
+    at, o = write(side)
+    toss.answer = lambda r: error(422, "tick")
+    assert send(o).status == "rejected" and fields(at) == ["LIMIT", "3", "78000"]  # 접수 안 됨
+    at, o = write(side)
+    toss.power["KRW"], toss.sellable, n = "0", "0", len(toss.sent())
+    assert send(o).status == "waiting" and len(toss.sent()) == n and fields(at) == ["LIMIT", "3", "78000"]  # 검산에서 막힘
+    toss.power["KRW"], toss.sellable = "1240000", "100"
+    at, o = write(side, MARKET)
+    toss.last["000001"] = "81000"
+    assert send(o).code == "price_moved" and fields(at)[:2] == ["MARKET", "3"] and len(toss.sent()) == n  # 시장가 2% 움직임
+
+
+@pytest.mark.parametrize("how", ["send", "discard"])
+@pytest.mark.parametrize("new", [{"qty": "5"}, {"price": "77000"}, {"type": "MARKET"}], ids=["qty", "price", "type"])
+def test_the_next_order_being_written_stays(write, send, fields, tap, how, new):
+    """휴대폰으로 보내거나 버리는 사이 PC에서 같은 종목·방향의 다음 주문을 적기 시작했다."""
+    at, o = write()
+    tap("stock/order", "preview", at, LIMIT | new, platform="desktop")
+    before = fields(at)
+    send(o) if how == "send" else tap("stock/confirm", "discard", {"id": str(o.id)}, id=o.id)
+    assert fields(at) == before != ["LIMIT", "", ""]
 
 
 def test_discard_after_it_was_sent_tells_the_truth(client, svc, phone, desk, tap, me):  # noqa: F811
