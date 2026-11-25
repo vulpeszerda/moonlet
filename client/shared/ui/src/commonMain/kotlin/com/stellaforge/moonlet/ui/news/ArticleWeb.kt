@@ -24,6 +24,9 @@ internal interface ArticleWeb {
     /** 웹뷰가 늘 Compose 위에 그려지나(데스크톱) — 겹쳐 그릴 수 없으니 위에 뜨는 것이 있으면 비키고, 폰 배치(알약·시트)를 쓰지 않는다. */
     val onTop: Boolean get() = false
 
+    /** Moonlet 서버의 번역 읽기 화면만 열 수 있나(웹) — 번역이 없는 기사와 링크는 새 탭. */
+    val readerOnly: Boolean get() = false
+
     /**
      * [page]의 주소를 연다. 사람이 페이지를 스크롤할 때마다 [onScroll]에 세로로 움직인 양(아래로 +, 위로 −, px)을 알린다 — 추천 질문 칩 숨기기.
      * 새 창 링크는 같은 웹뷰에서, 파일 받기는 [onDownload]로(브라우저), http·https가 아닌 주소는 막는다.
@@ -34,7 +37,7 @@ internal interface ArticleWeb {
 
 /**
  * 이 기기의 웹뷰(Android WebView · iOS WKWebView · 데스크톱 시스템 웹뷰 — macOS WKWebView·Windows WebView2, 결정 UP-337 가).
- * 없으면(웹, 데스크톱에서 못 만듦) null — 원문은 브라우저(웹은 새 탭)로 연다.
+ * 웹은 읽기 화면만([ArticleWeb.readerOnly]). 못 만들면 null — 원문은 브라우저(웹은 새 탭)로 연다.
  */
 internal expect val platformArticleWeb: ArticleWeb?
 

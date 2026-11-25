@@ -149,7 +149,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * 폰: 앱 바(← 도메인 · 공유 · ⋮) + 앱 바 아래 전부 웹뷰 + 바닥에 뜬 알약 "✦ 노바와 이 기사 이야기하기"와 그 위 추천 질문 칩.
  *     알약·칩을 누르면 노바 바텀시트가 반 높이로, 끌면 앱 바 바로 아래까지, 아래로 끌거나 [⌄]·뒤로 가기로 접는다. 접어도 대화는 남는다.
  * 넓은 화면(840dp 이상): 왼쪽 웹뷰 · 오른쪽 노바 패널 360dp(접기·알약 없음, 추천 칩은 줄 바꿈).
- * 데스크톱·웹(웹뷰 없음): 원문은 브라우저로 열고 앱은 노바 패널만(머리 카드 + 추천 칩 + 대화).
+ * 데스크톱(시스템 웹뷰, LEADER-1101 · UX-321 2절): 왼쪽 기사 · 오른쪽 노바(폭·접힘을 기기에 기억 — ArticleLayout.kt). 좁으면 [노바]가 기사 자리를 바꾼다.
+ * 웹: 번역 읽기 화면만 앱 안. 웹뷰가 없으면 원문은 브라우저로 열고 앱은 노바 패널만(머리 카드 + 추천 칩 + 대화).
  * 노바 대화 대상은 `news.article:<기사>:u<사람>` — 같은 기사를 다시 열면 그 대화를 이어 간다(서버가 이어 갈 대화 번호를 준다).
  */
 
@@ -169,7 +170,7 @@ internal val NewsScreens = NativeScreens { route, params -> if (route == NEWS_AR
 /** [article]이 거짓이면 노바 대화 속 링크(u)로 연 페이지 — 대화가 왼쪽에 있으니 왼쪽 칸을 접지 않는다. */
 private class ArticleKind(private val article: Boolean) : NativeKind {
     override fun create(host: NativeHost): NativeScreen = ArticleScreen(host)
-    override val ownsFold: Boolean get() = article && platformArticleWeb?.onTop == true
+    override val ownsFold: Boolean get() = article && platformArticleWeb?.let { it.onTop && !it.readerOnly } == true
 }
 
 /** 서버가 주는 기사 상세 값(액션 article의 결과 명령 article). */
@@ -406,9 +407,9 @@ private class ArticleScreen(private val host: NativeHost) : NativeScreen, Articl
     override fun Content(chrome: NativeChrome) {
         LaunchedEffect(Unit) { if (info == null) load() }
         val uri = LocalUriHandler.current
-        val web = platformArticleWeb
         val a = info
-        // 웹뷰가 없는 기기(데스크톱·웹)는 원문을 브라우저로 한 번 연다 — 앱은 노바 패널(UX-273 2절)
+        val web = platformArticleWeb?.takeIf { a == null || it.opens(a) }
+        // 웹뷰가 없는 기기(데스크톱에서 못 만듦, 웹은 번역이 없는 기사)는 원문을 브라우저로 한 번 연다 — 앱은 노바 패널(UX-273 2절)
         LaunchedEffect(a?.url, web) {
             if (a != null && web == null && !browserOpened) {
                 browserOpened = true
@@ -468,8 +469,10 @@ internal fun ArticleFrame(
     val a = state.info
     // 데스크톱(웹뷰가 늘 위): 기사 + 노바 칸, 좁으면 [노바]가 기사 자리를 바꾼다(UX-321 2절)
     val desk = LocalArticleLayout.current?.takeIf { web?.onTop == true && LocalTopBar.current == null }
-    val area = LocalArticleArea.current
+    // 웹(읽기 화면만)은 피드를 저절로 접지 않으니 제 칸 안에서만 나란히 들 자리를 본다
+    val wholeArea = LocalArticleArea.current
     var size by remember { mutableStateOf<androidx.compose.ui.unit.DpSize?>(null) }
+    val area = if (web?.readerOnly == true) size?.width ?: 0.dp else wholeArea
     if (desk != null && a != null) LaunchedEffect(desk, a.nova) { desk.novaAllowed = a.nova }
     val novaSide = if (desk != null && a?.nova == true) size?.width?.let { desk.sideNova(it) } else null
     if (novaSide != null) LaunchedEffect(Unit) { state.novaCover = false }
@@ -577,6 +580,9 @@ internal fun ArticleFrame(
         }
     }
 }
+
+/** 이 웹뷰로 이 기사를 앱 안에서 여나 — 읽기 화면만 되는 웹은 번역이 있는 해외 기사만. */
+internal fun ArticleWeb.opens(a: ArticleInfo): Boolean = !readerOnly || a.originalUrl != null
 
 /** 앱 바 둘째 줄(UX-321 3절). 번역이 없는 기사는 없다. */
 internal fun lookLabel(a: ArticleInfo, look: ArticleLook?): String? = when {
@@ -852,7 +858,7 @@ private fun ArticleMenu(state: ArticleState, a: ArticleInfo, web: ArticleWeb?, o
     BottomSheet(close) {
         SheetFrame(if (away) webHost(now) ?: a.domain else a.domain, close) {
             SheetCard {
-                if (web != null) menuLooks(a, look, web.injects, away).forEach { l ->
+                if (web != null && !web.readerOnly) menuLooks(a, look, web.injects, away).forEach { l ->
                     val pick = { state.choose(l) }
                     when (l) {
                         ArticleLook.Inject -> MenuRow("원문 페이지에서 번역 보기", "이 화면에서 번역을 넣은 원문으로 바꿔요", MoonletIcons.Language, "article-menu-inject", close, pick)
