@@ -1,0 +1,714 @@
+"""주식 화면(LEADER-1081, UX-314, DV-1818). 가짜 토스 서버로만 돈다."""
+
+import json
+import sqlite3
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from stock_fixtures import (
+    BIG, EMPTY, HOLDINGS, NOW, PHONE, ScreenBroker, add_listings, add_phone, clear_memory, holding, make_stock, overview, set_order,
+)
+from test_messaging import auth, client, push  # noqa: F401
+from test_stock import B, ID, ID2, SECRET, SECRET2, me  # noqa: F401
+from test_stock_orders import boom, error, session
+from test_stock_phone import act, menu  # noqa: F401
+from test_ui import walk
+from test_user_id_reuse import invite
+from test_ws_lifetime import login
+
+from moonlet_server.stock import errors
+from moonlet_server.ui.chat_ui import CHAT_UI_ACTIONS
+from moonlet_server.ui.registry import ACTIONS, SCREENS
+from moonlet_server.ui.screens import stock as stock_ui
+from moonlet_server.ui.screens import stock_text as t
+
+ROUTES = {r for r in SCREENS if r == "stock" or r.startswith("stock/")}
+
+
+@pytest.fixture(autouse=True)
+def _fresh():
+    clear_memory()
+
+
+@pytest.fixture
+def toss():
+    return ScreenBroker()
+
+
+@pytest.fixture
+def clock():
+    return [NOW]
+
+
+@pytest.fixture
+def svc(client, toss, clock, me):  # noqa: F811
+    s = make_stock(client.app, toss, clock)
+    s.register(me, ID, SECRET)
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def desk(svc):
+    return svc.orders_desk
+
+
+@pytest.fixture
+def phone(client, svc, me):  # noqa: F811
+    return add_phone(client.app, me)
+
+
+@pytest.fixture
+def page(client, auth):  # noqa: F811
+    def go(route, who=auth, platform="android", version=38, device=PHONE, code=200, **params):
+        headers = who["headers"] | {"X-Moonlet-UI": str(version), "X-Moonlet-Client": f"{platform}/117/{device}"}
+        r = client.post("/api/ui/screen", json={"route": route, "params": {k: str(v) for k, v in params.items()}}, headers=headers)
+        assert r.status_code == code, r.text
+        return r.json()
+
+    return go
+
+
+@pytest.fixture
+def tap(client, auth):  # noqa: F811
+    def go(route, name, params=None, form=None, code=200, who=auth, platform="android", version=38, **args):
+        headers = who["headers"] | {"X-Moonlet-UI": str(version), "X-Moonlet-Client": f"{platform}/117/{PHONE}"}
+        body = {"route": route, "params": params or {}, "action": name, "args": args, "form": form or {}}
+        r = client.post("/api/ui/action", json=body, headers=headers)
+        assert r.status_code == code, r.text
+        return r.json().get("effects", r.json())
+
+    return go
+
+
+def shown(p):
+    """화면에 보이는 글 모두."""
+    out = []
+    for n in walk([p["body"], p.get("actions") or []]):
+        out += [n[k] for k in ("text", "headline", "supporting", "label", "title") if isinstance(n.get(k), str)]
+    return "\n".join(out)
+
+
+def find_button(p, label):
+    return next((n for n in walk(p["body"]) if n.get("type") == "button" and n["label"] == label), None)
+
+
+def colors(p, value):
+    return {n.get("color") for n in walk(p["body"]) if n.get("type") == "text" and n.get("text") == value}
+
+
+def rendered(effects):
+    [e] = [e for e in effects if e["type"] == "render"]
+    return e["screen"]
+
+
+# ---- 글자 ----
+
+
+@pytest.mark.parametrize("value,cur,want", [("75100", "KRW", "▲ +75,100"), ("-38000", "KRW", "▼ −38,000"), ("0", "KRW", "0"), (None, "KRW", "못 받음"),
+                                            ("20.31", "USD", "▲ +20.31"), ("-1.42", "USD", "▼ −1.42"), ("0.4", "KRW", "0")])
+def test_profit_text(value, cur, want):
+    assert t.signed(value, cur) == want
+
+
+def test_number_text():
+    assert (t.money("2759500", "KRW"), t.money("712.1", "USD"), t.money("0.1234", "USD"), t.money(None, "KRW")) == ("2,759,500원", "$712.10", "$0.1234", "못 받음")
+    assert (t.count("12"), t.count("0.3527"), t.count("1200"), t.count("100.0")) == ("12주", "0.3527주", "1,200주", "100주")
+    assert (t.percent("0.028"), t.percent("-0.0629"), t.percent("0"), t.percent(None)) == ("+2.8%", "−6.3%", "0.0%", "")
+    assert (t.tint("1"), t.tint("-1"), t.tint("0"), t.tint(None)) == ("danger", "info", "text_muted", "text_muted")
+
+
+@pytest.mark.parametrize("status,filled,want", [
+    ("PENDING", "0", "안 채워짐"), ("PENDING", "1", "일부 채워짐(3주 중 1주)"), ("PARTIAL_FILLED", "1", "일부 채워짐(3주 중 1주)"), ("FILLED", "3", "채워짐"),
+    ("CANCELED", "0", "취소됨"), ("CANCELED", "2", "2주 채워진 뒤 취소"), ("REJECTED", "0", "거부됨"), ("REJECTED", "1", "거부됨(1주 채워짐)"),
+    ("REPLACED", "0", "고쳐서 다시 낸 주문"), ("CANCEL_REJECTED", "0", "취소가 안 됐어요"), ("REPLACE_REJECTED", "0", "고치기가 안 됐어요"),
+    ("SOMETHING_NEW", "0", "상태를 모르겠어요(토스 앱에서 확인)"), (None, None, "상태를 모르겠어요(토스 앱에서 확인)")])
+def test_order_state_text(status, filled, want):
+    assert t.order_state({"status": status, "quantity": "3", "execution": {"filledQuantity": filled}}) == want
+
+
+# ---- 홈 ----
+
+
+def test_home_without_key_is_only_the_empty_state(client, page, me):  # noqa: F811
+    s = make_stock(client.app, ScreenBroker(), [NOW])
+    p = page("stock")
+    assert [n["type"] for n in p["body"]] == ["empty_state"] and p["actions"] == []  # ⋮도 없다
+    assert p["body"][0]["button"]["action"]["route"] == "stock/key/edit"
+    for route in ("stock/find", "stock/orders", "stock/key"):
+        assert page(route)["body"][0]["type"] == "empty_state"
+    s.close()
+
+
+def test_home_order_values_and_colors(svc, toss, page):
+    toss.add_mock()
+    p = page("stock")
+    text_ = shown(p)
+    order = ["국내 정규장 · 오후 3:30까지\n미국 데이마켓 · 오후 4:50까지", "2,759,500원", "$712.12", "진행 중 주문", "가나전자 매수 2주", "종목 찾기",
+             "국내 3종목", "미국 2종목", "오후 2:31 기준"]
+    assert [text_.index(x) for x in order] == sorted(text_.index(x) for x in order)
+    for x in ("▲ +75,100", "+2.8%", "▲ +20.31", "+2.9%", "▼ −1.42", "1,240,000", "$356.20", "12주 · 평균 71,200", "0.3527주 · 평균 $410.00",
+              "▲ +87,600 (+10.3%)", "▼ −2.79 (−1.9%)", "77,000원 · 오후 1:12 · 안 채워짐"):
+        assert x in text_, x
+    assert colors(p, "▲ +75,100") == colors(p, "+2.8%") == {"danger"} and colors(p, "▼ −1.42") == colors(p, "▼ −38,000 (−6.3%)") == {"info"}
+    sheet = p["actions"][0]["action"]
+    assert [n["headline"] for n in walk(sheet["body"]) if n.get("type") == "list_item"] == ["주문 내역", "주문용 휴대폰", "증권 키"]
+    assert p["bg"] == "bg_grouped" and "refresh" not in p  # 스스로 새로 받지 않는다(계좌 조회 초당 1번)
+    assert "휴대폰을 등록" not in text_  # 홈에는 등록 줄이 없다(UP-319 A)
+
+
+def test_home_big_amounts_become_three_lines(svc, toss, page):
+    toss.held = BIG
+    p = page("stock")
+    card = next(n for n in p["body"] if n["type"] == "card")
+    facts = card["children"][2]
+    assert facts["type"] == "column" and len(facts["children"]) == 3 and "▲ +123,456,700" in shown(p)
+    toss.held = HOLDINGS
+    card = next(n for n in page("stock")["body"] if n["type"] == "card")
+    assert card["children"][2]["type"] == "row" and len(card["children"][2]["children"]) == 3
+
+
+def test_home_without_holdings_shows_money(svc, toss, page):
+    toss.held = EMPTY
+    toss.power["USD"] = "0"
+    text_ = shown(page("stock"))
+    assert "가진 주식이 없어요." in text_ and "1,240,000" in text_ and "달러" not in text_ and "못 받음" not in text_
+
+
+def test_home_shows_only_what_failed(svc, toss, page):
+    toss.override["/api/v1/buying-power"] = lambda r: httpx.Response(500)
+    toss.override["/api/v1/market-calendar/US"] = lambda r: httpx.Response(500)
+    text_ = shown(page("stock"))
+    assert "2,759,500원" in text_ and "미국 · 못 받음" in text_ and text_.count("못 받음") == 3
+    toss.override["/api/v1/holdings"] = lambda r: httpx.Response(500)
+    p = page("stock")
+    assert p["body"][0]["type"] == "empty_state" and p["body"][0]["text"] == errors.MSG_UNAVAILABLE and p["actions"]
+
+
+@pytest.mark.parametrize("answer,message,label", [
+    (lambda r: error(403, "access_denied"), errors.MSG_IP, "다시 보기"), (lambda r: error(401, "invalid_client"), errors.MSG_BAD_KEY, "새 키로 바꾸기"),
+    (lambda r: error(503, "maintenance"), errors.MSG_MAINTENANCE, None), (lambda r: error(429, "x-limit"), errors.MSG_RATE, None)])
+def test_home_when_toss_refuses(svc, toss, page, answer, message, label):
+    for path in ("holdings", "buying-power"):
+        toss.override["/api/v1/" + path] = answer
+    p = page("stock")
+    state = next(n for n in walk(p["body"]) if n.get("type") == "empty_state")
+    assert state["text"] == message and (state.get("button") or {}).get("label") == label
+    assert ("서버 주소" in shown(p)) == (message == errors.MSG_IP)
+
+
+def test_home_unknown_orders_come_first(client, svc, toss, desk, page, me):  # noqa: F811
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    set_order(client.app, o.id, status="unknown", sent_ms=NOW)
+    p = page("stock")
+    assert p["body"][0]["color"] == "status_human_bg" and p["body"][0]["click"]["params"] == {"id": str(o.id)}
+    assert "확인 필요 1건 ›" in shown(p) and "풀 때까지 이 종목 매수를 새로 낼 수 없어요(매도는 될 수 있어요)" in shown(p)
+
+
+# ---- 부작용 없음 · 권한 ----
+
+
+def every_screen(client, toss, desk, me):  # noqa: F811
+    """주식 화면마다 그릴 params."""
+    toss.add_mock()
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    u = desk.draft(me, "sell", "000001", 3, price="78000")
+    set_order(client.app, u.id, status="unknown", sent_ms=NOW)
+    out = [("stock", {}), ("stock/find", {}), ("stock/item", {"symbol": "000001"}), ("stock/order", {"symbol": "000001", "side": "buy"}),
+           ("stock/order", {"symbol": "000001", "side": "sell"}), ("stock/confirm", {"id": o.id}), ("stock/orders", {}), ("stock/orders/one", {"id": "TOSS-OPEN"}),
+           ("stock/unknown", {"id": u.id}), ("stock/key", {}), ("stock/key/edit", {}), ("stock/device", {})]
+    assert {r for r, _ in out} == ROUTES
+    return out
+
+
+def test_drawing_every_screen_changes_nothing(client, svc, toss, desk, phone, page, tmp_path, me):  # noqa: F811
+    stock_ui._FINDS.put((me,), "가나")
+    screens = every_screen(client, toss, desk, me)
+    dump = lambda: [x for x in sqlite3.connect(tmp_path / "test.db").iterdump() if "stock_" in x]  # noqa: E731
+    before, posts = dump(), [r for r in toss.seen if r.method != "GET"]
+    for route, params in screens:
+        for kw in ({}, {"platform": "desktop"}, {"version": 37}):
+            page(route, **kw, **params)
+    assert dump() == before and [r for r in toss.seen if r.method != "GET"] == posts
+    assert not toss.gets("/api/v1/stocks/all")  # 종목 목록 받기도 그리는 길에 없다
+
+
+def test_confirm_screen_never_asks_toss(svc, toss, desk, phone, page, me):
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    toss.seen.clear()
+    page("stock/confirm", id=o.id)
+    page("stock/find")
+    assert toss.seen == []
+
+
+def test_without_the_role_every_screen_and_action_is_403(client, svc, toss, desk, auth, page, tap, me):  # noqa: F811
+    invite(client, auth, B)
+    who = login(client, B)
+    for route, params in every_screen(client, toss, desk, me):
+        page(route, who=who, code=403, **params)
+    for route, name in ACTIONS:
+        if route in ROUTES:
+            tap(route, name, who=who, code=403)
+    menus = [m["key"] for m in client.get("/api/me", headers=who["headers"]).json()["menus"]]
+    assert "stock" not in menus and "stock" in [m["key"] for m in client.get("/api/me", headers=auth["headers"]).json()["menus"]]
+
+
+def test_other_persons_orders_are_not_shown(client, svc, toss, desk, auth, menu, page, tap, me):  # noqa: F811
+    b = invite(client, auth, B)
+    menu.update({me, b})
+    who = login(client, B)
+    svc.register(b, ID2, SECRET2)
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    for route in ("stock/confirm", "stock/unknown"):
+        assert page(route, who=who, code=400, id=o.id)["detail"] == errors.MSG_NO_ORDER
+    tap("stock/confirm", "discard", who=who, code=400, id=o.id)
+    tap("stock/unknown", "close", who=who, code=400, id=o.id)
+    assert desk.get(me, o.id).status == "waiting"
+
+
+def test_stock_key_command_is_never_in_a_screen(client, svc, toss, desk, phone, page, me):  # noqa: F811
+    for route, params in every_screen(client, toss, desk, me):
+        assert not [n for n in walk(page(route, **params)) if n.get("type") == "stock_key"], route
+    assert not [a for a in CHAT_UI_ACTIONS if "stock" in str(a)]
+
+
+# ---- 찾기 · 종목 ----
+
+
+def test_find_uses_the_saved_list_only(client, svc, toss, page, tap, me):  # noqa: F811
+    toss.seen.clear()
+    assert "종목 목록을 받는 중이에요" in shown(rendered(tap("stock/find", "find", form={"q": "가나"})))
+    add_listings(client.app)
+    p = rendered(tap("stock/find", "find", form={"q": "가나"}))
+    assert "찾은 종목 2개" in shown(p) and "000001 · 국내" in shown(p)
+    assert "영문 이름은 찾을 수 없어요" in shown(rendered(tap("stock/find", "find", form={"q": "Gamma"})))
+    page("stock")  # 홈이 본 보유가 '가진 종목'이 된다
+    assert "가진 종목" in shown(page("stock/find")) and "다라바이오" in shown(page("stock/find"))
+
+
+def test_opening_find_gets_the_list_in_the_background(svc, tap, monkeypatch, me):
+    import threading
+    done = threading.Event()
+    monkeypatch.setattr(svc, "refresh_listings", lambda user_id: user_id == me and done.set())
+    assert tap("stock", "open_find") == [{"type": "navigate", "route": "stock/find", "params": {}}]
+    assert done.wait(5)
+
+
+def test_item(svc, toss, page):
+    p = page("stock/item", symbol="000001")
+    text_ = shown(p)
+    for x in ("000001 · 국내 · 원화", "78,500원", "▲ +1,200 (+1.6%)", "하한가 54,600 · 상한가 101,400", "토스 앱과 조금 다를 수 있어요", "12주", "71,200", "+10.3%"):
+        assert x in text_, x
+    sell, buy = find_button(p, "매도"), find_button(p, "매수")
+    assert sell["weight"] == buy["weight"] == 1 and sell["variant"] == "outlined" and "enabled" not in sell
+    assert buy["action"] == {"type": "navigate", "route": "stock/order", "params": {"symbol": "000001", "side": "buy"}}
+
+
+def test_item_below_one_share_cannot_be_sold(svc, toss, page):
+    p = page("stock/item", symbol="BETA")
+    assert find_button(p, "매도")["enabled"] is False and "enabled" not in find_button(p, "매수")
+    assert "앱에서는 1주 단위만 사고팔 수 있어요. 소수점 주식은 토스증권 앱에서 팔아 주세요." in shown(p)
+    toss.held = overview([holding("BETA", "베타", "US", "2.3527", "410", "402.1", "946.02", "-18.6", "-0.0193")])
+    toss.sellable = "2.3527"
+    assert "enabled" not in find_button(page("stock/item", symbol="BETA"), "매도")
+    assert "앱에서 팔 수 있는 수량 2주(소수점 0.3527주는 토스 앱에서)" in shown(page("stock/order", symbol="BETA", side="sell"))
+
+
+def test_item_unknown_or_bad_symbol(svc, page):
+    assert page("stock/item", symbol="NOPE")["body"][0]["text"] == errors.MSG_NO_STOCK
+    page("stock/item", symbol="A,B", code=400)
+
+
+# ---- 주문 입력 ----
+
+BUY = {"symbol": "000001", "side": "buy"}
+
+
+def test_order_input_keeps_values_and_hides_price_for_market(svc, phone, page, tap):
+    p = rendered(tap("stock/order", "preview", BUY, {"type": "MARKET", "qty": "3", "price": "78,000"}))
+    assert [n["id"] for n in walk(p["body"]) if n.get("type") == "text_field"] == ["qty"]
+    p = page("stock/order", **BUY)
+    assert next(n for n in walk(p["body"]) if n.get("id") == "qty")["value"] == "3"
+    p = rendered(tap("stock/order", "preview", BUY, {"type": "LIMIT", "qty": "3", "price": "78,000"}))
+    assert next(n for n in walk(p["body"]) if n.get("id") == "price")["value"] == "78000"
+    assert "1주 단위로만 적을 수 있어요." in shown(p) and "여기서는 주문이 나가지 않아요." in shown(p) and "살 수 있는 돈 1,240,000원" in shown(p)
+    assert page("stock/order", symbol="000002", side="buy") and "78000" not in json.dumps(page("stock/order", symbol="000002", side="buy"))
+
+
+@pytest.mark.parametrize("form,message", [({"qty": "0.5"}, errors.MSG_QUANTITY), ({"qty": ""}, errors.MSG_QUANTITY), ({"qty": "3", "price": "x"}, errors.MSG_PRICE),
+                                          ({"qty": "3", "price": "999999"}, errors.MSG_LIMIT), ({"qty": "30"}, errors.MSG_POWER)])
+def test_blocked_draft_stays_on_the_input(svc, toss, phone, desk, tap, me, form, message):
+    form = {"type": "LIMIT", "qty": "3", "price": "78000"} | form
+    p = rendered(tap("stock/order", "draft", BUY, form))
+    card = next(n for n in walk(p["body"]) if n.get("color") == "status_blocked_bg")
+    assert card["children"][0]["text"] == f"■ {message}" and card["children"][0]["color"] == "danger"
+    assert next(n for n in walk(p["body"]) if n.get("id") == "qty")["value"] == form["qty"] and desk.recent(me) == [] and toss.sent() == []
+
+
+def test_draft_opens_the_confirm_screen(svc, toss, phone, desk, tap, me):
+    [c] = tap("stock/order", "draft", BUY, {"type": "LIMIT", "qty": "3", "price": "78,000"})
+    [o] = desk.recent(me)
+    assert c == {"type": "navigate", "route": "stock/confirm", "params": {"id": str(o.id)}} and toss.sent() == []
+    assert "qty" not in c["params"]
+
+
+def test_high_value_needs_a_check_for_these_values(svc, toss, phone, desk, tap, page, me):
+    toss.power["KRW"] = "900000000"
+    form = {"type": "LIMIT", "qty": "1100", "price": "100000"}
+    p = rendered(tap("stock/order", "draft", BUY, form))
+    assert "110,000,000원 주문이 맞아요" in shown(p) and errors.MSG_HIGH_VALUE in shown(p) and desk.recent(me) == []
+    p = rendered(tap("stock/order", "draft", BUY, form | {"qty": "1200", "high": True}))  # 값을 바꾸면 그 값으로 다시 묻는다
+    assert "120,000,000원 주문이 맞아요" in shown(p) and desk.recent(me) == []
+    rendered(tap("stock/order", "draft", BUY, form | {"qty": "1200", "high": "yes"}))
+    tap("stock/order", "draft", BUY, form | {"qty": "1200", "high": True})
+    [o] = desk.recent(me)
+    assert o.view["high"] and "▲ 1억원 이상 주문이에요 · 금액 확인함" in shown(page("stock/confirm", id=o.id))
+
+
+def test_unknown_order_blocks_the_same_side_on_the_input(client, svc, phone, desk, page, me):  # noqa: F811
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    set_order(client.app, o.id, status="unknown", sent_ms=NOW)
+    p = page("stock/order", **BUY)
+    assert errors.MSG_PENDING in shown(p) and find_button(p, "확인 화면 보기")["enabled"] is False
+    assert find_button(p, "확인하러 가기")["action"]["params"] == {"id": str(o.id)}
+    assert "enabled" not in find_button(page("stock/order", symbol="000001", side="sell"), "확인 화면 보기")
+
+
+# ---- 기기 갈래 ----
+
+
+def test_not_enrolled_phone_meets_enrolling_on_the_input(svc, page, tap):
+    p = page("stock/order", **BUY)
+    assert p["body"][0]["variant"] == "tinted" and "주문하려면 이 휴대폰을 등록해 주세요" in shown(p)
+    assert find_button(p, "확인 화면 보기")["enabled"] is False and "여기서는 주문이 나가지 않아요." in shown(p)
+    assert tap("stock/order", "to_device", BUY, {"type": "LIMIT", "qty": "7", "price": "78000"})[0]["route"] == "stock/device"
+    assert next(n for n in walk(page("stock/order", **BUY)["body"]) if n.get("id") == "qty")["value"] == "7"  # 돌아오면 남아 있다
+    tap("stock/order", "draft", BUY, {"type": "LIMIT", "qty": "7", "price": "78000"}, code=400)
+
+
+def test_old_app_sees_update_instead_of_the_button(svc, toss, page, tap):
+    toss.add_mock()
+    p = page("stock/order", version=37, **BUY)
+    assert find_button(p, "확인 화면 보기") is None and "주문하려면 앱을 업데이트해 주세요." in shown(p)
+    p = page("stock/orders/one", version=37, id="TOSS-OPEN")
+    assert find_button(p, "주문 취소")["enabled"] is False and "업데이트" in shown(p)
+    tap("stock/order", "draft", BUY, {"qty": "1", "price": "78000"}, version=37, code=400)
+
+
+@pytest.mark.parametrize("platform", ["desktop", "web", "ios"])
+def test_other_platforms_look_but_do_not_order(svc, toss, phone, desk, page, tap, me, platform):
+    toss.add_mock()
+    p = page("stock/order", platform=platform, **BUY)
+    assert p["body"][0]["text"] == errors.APPROVAL_MESSAGES["platform"] and p["body"][0]["button"]["label"] == "등록된 휴대폰 보기"
+    p = page("stock/orders/one", platform=platform, id="TOSS-OPEN")
+    assert find_button(p, "주문 취소")["enabled"] is False and errors.APPROVAL_MESSAGES["platform"] in shown(p)
+    tap("stock/order", "draft", BUY, {"qty": "1", "price": "78000"}, platform=platform, code=400)
+    tap("stock/orders/one", "cancel", {"id": "TOSS-OPEN"}, platform=platform, code=400)
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    assert find_button(page("stock/confirm", platform=platform, id=o.id), "지문으로 매수 1건 보내기")["enabled"] is False
+    p = page("stock/device", platform=platform)
+    assert "등록된 휴대폰" in shown(p) and find_button(p, "해제") and find_button(p, "이 휴대폰 등록하기") is None
+    for route in ("stock", "stock/key", "stock/key/edit", "stock/orders"):
+        page(route, platform=platform)
+
+
+def test_remote_controlled_phone(client, svc, phone, page, monkeypatch, me):  # noqa: F811
+    monkeypatch.setitem(client.app.state.hub._connections, PHONE, SimpleNamespace(user_id=me, rc_state={"enabled": True}))
+    for route, params in (("stock/order", BUY), ("stock/device", {})):
+        assert errors.APPROVAL_MESSAGES["remote_control"] in shown(page(route, **params))
+    assert find_button(page("stock/order", **BUY), "확인 화면 보기")["enabled"] is False
+
+
+# ---- 주문 확인: 상태마다 ----
+
+
+def test_waiting_shows_everything(svc, toss, phone, desk, page, me):
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    toss.seen.clear()
+    p = page("stock/confirm", id=o.id)
+    for x in ("매수", "가나전자 3주", "지정가 78,000원", "주문 금액", "234,000원", "종합매매", "국내 정규장 · 오후 3:30까지", "살 수 있는 돈", "1,240,000원",
+              "오후 2:33까지 보낼 수 있어요. 지문을 대면 1건만 나가요."):
+        assert x in shown(p), x
+    assert p["title"] == "주문 확인" and p["refresh"] == 10 and toss.seen == []
+    send = find_button(p, "지문으로 매수 1건 보내기")
+    assert send["action"] == {"type": "call", "name": "approve_begin", "args": {"id": o.id, "digest": o.digest}} and "enabled" not in send
+    assert find_button(p, "고치기")["variant"] == "text"
+
+
+def test_waiting_sell_market_and_cancel(svc, toss, phone, desk, page, me):
+    p = page("stock/confirm", id=desk.draft(me, "sell", "000001", 3, "MARKET").id)
+    for x in ("매도", "시장가 — 체결 가격이 정해지지 않아요", "예상 금액", "약 235,500원", "기준", "78,500원", "오후 2:31", "팔 수 있는 수량", "12주"):
+        assert x in shown(p), x
+    toss.add_mock()
+    p = page("stock/confirm", id=desk.draft_cancel(me, "TOSS-OPEN").id)
+    for x in ("취소", "가나전자 매수 2주", "지정가 77,000원", "안 채워진 수량", "낸 시각", "오늘 오후 1:12", "종합매매", "국내 정규장 · 오후 3:30까지", "새 주문으로 남아요"):
+        assert x in shown(p), x
+    assert find_button(p, "지문으로 취소 1건 보내기")["variant"] == "danger" and find_button(p, "고치기") is None
+
+
+def test_account_kind_is_asked_once_and_never_blocks(svc, toss, desk, me):
+    assert desk.draft(me, "buy", "000001", 1, price="78000").view["account"] == "BROKERAGE" and len(toss.gets("/api/v1/accounts")) == 1  # 등록 때 한 번
+    svc._kinds.clear()
+    toss.override["/api/v1/accounts"] = lambda r: httpx.Response(500)
+    assert desk.draft(me, "buy", "000001", 1, price="78000").view["account"] == ""
+
+
+def test_frozen_values_are_in_the_digest(client, svc, desk, me):  # noqa: F811
+    from moonlet_server.stock.approval import order_digest
+    from test_stock_orders import row
+    r = row(client, desk.draft(me, "buy", "000001", 3, price="78000").id)
+    view = json.loads(r.view)
+    assert view["room"] == "1240000" and view["session"] == ["regularMarket", "2026-11-25T15:30:00+09:00"]
+    r.view = json.dumps(view | {"room": "9"})
+    assert order_digest(r) != r.digest
+
+
+def test_warnings_and_repeat(client, svc, toss, phone, desk, page, me):  # noqa: F811
+    toss.kr = {"today": {"date": "2026-11-25"}}
+    prev = desk.draft(me, "buy", "000001", 1, price="78000")
+    set_order(client.app, prev.id, status="accepted", sent_ms=NOW - 9 * 60_000)
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    p = page("stock/confirm", id=o.id)
+    card = next(n for n in walk(p["body"]) if n.get("color") == "warning_bg")
+    assert [c["text"] for c in card["children"]] == ["▲ 지금은 장이 열리지 않은 시간이에요", "▲ 10분 안에 같은 종목 매수를 한 번 보냈어요(오후 2:22, 1주)."]
+    assert {c["color"] for c in card["children"]} == {"warning"} and "enabled" not in find_button(p, "지문으로 매수 1건 보내기")
+    set_order(client.app, prev.id, sent_ms=NOW - 11 * 60_000)
+    assert "10분 안에" not in shown(page("stock/confirm", id=o.id))
+    set_order(client.app, prev.id, sent_ms=NOW, kind="sell")
+    assert "10분 안에" not in shown(page("stock/confirm", id=o.id))
+
+
+def test_recheck_block_dims_the_button(svc, phone, desk, page, me):
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    stock_ui._NOTICES.put((me, "confirm", str(o.id)), ("power", errors.MSG_POWER, float("inf")))
+    p = page("stock/confirm", id=o.id)
+    assert f"■ {errors.MSG_POWER}" in shown(p) and find_button(p, "지문으로 매수 1건 보내기")["enabled"] is False and find_button(p, "고치기")
+    stock_ui._NOTICES.put((me, "confirm", str(o.id)), ("network", errors.MSG_UNAVAILABLE, float("inf")))
+    assert "enabled" not in find_button(page("stock/confirm", id=o.id), "지문으로 매수 1건 보내기")
+
+
+RESULTS = [
+    ({"status": "sending"}, "보내는 중", "live", ["이 화면을 떠나도 주문은 한 번만 나가요"], []),
+    ({"status": "accepted"}, "접수됨", "live", ["체결은 주문 내역에서 봐요"], ["주문 내역 보기"]),
+    ({"status": "rejected", "code": "order-hours-closed", "detail": '{"retryAfterAt":"2026-11-26T09:00:00+09:00"}'}, "접수 안 됨", "blocked",
+     [errors.ORDER_MESSAGES["order-hours-closed"], "11월 26일 오전 9:00부터 낼 수 있어요.", "주문은 들어가지 않았어요"], ["다시 입력하기"]),
+    ({"status": "rejected", "code": "tick", "detail": '{"nearestPrices":["78000","78100"]}'}, "접수 안 됨", "blocked",
+     [errors.MSG_ORDER_REFUSED, "가까운 가격: 78,000원 · 78,100원", "주문은 들어가지 않았어요"], ["다시 입력하기"]),
+    ({"status": "not_sent", "code": "network"}, "접수 안 됨", "blocked", [errors.MSG_NOT_SENT], ["다시 입력하기"]),
+    ({"status": "unknown", "code": "no_answer"}, "확인 필요", "human", ["다시 보내면 두 번 나갈 수 있어 막아 뒀어요"], ["확인하러 가기"]),
+    ({"status": "closed"}, "확인함", "idle", ["본인이 확인한 주문이에요"], ["주문 내역 보기"]),
+    ({"status": "canceled", "code": "discarded"}, "매수", "idle", ["이 확인은 버렸어요. 주문은 나가지 않았어요"], ["다시 입력하기"]),
+    ({"status": "canceled", "code": "replaced"}, "매수", "idle", ["이 확인은 버렸어요. 주문은 나가지 않았어요"], ["다시 입력하기"]),
+    ({"status": "canceled", "code": "withdrawn"}, "매수", "idle", ["증권 키가 바뀌어"], ["다시 입력하기"]),
+    ({"status": "canceled", "code": "price_moved"}, "매수", "idle", ["가격이 2% 넘게 움직였어요"], ["다시 입력하기"]),
+]
+
+
+@pytest.mark.parametrize("state,badge,tone,texts,buttons", RESULTS, ids=lambda v: v.get("code") or v.get("status") if isinstance(v, dict) else None)
+def test_every_status_row(client, svc, phone, desk, page, me, state, badge, tone, texts, buttons):  # noqa: F811
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    set_order(client.app, o.id, **({"sent_ms": NOW} if state["status"] not in ("canceled",) else {}), **state)
+    p = page("stock/confirm", id=o.id)
+    pill = next(n for n in walk(p["body"]) if n.get("type") == "status")
+    assert (pill["label"], pill["tone"], p["title"]) == (badge, tone, "주문 확인")
+    for x in texts:
+        assert x in shown(p), x
+    assert [n["label"] for n in walk(p["body"]) if n.get("type") == "button"] == buttons  # 다시 보내는 단추는 어디에도 없다
+    assert p.get("refresh") == (10 if state["status"] == "sending" else None)
+
+
+def test_expired_can_be_made_again_in_place(svc, toss, phone, desk, clock, page, tap, me):
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    clock[0] += 120_000
+    p = page("stock/confirm", id=o.id)
+    assert "2분이 지났어요." in shown(p) and find_button(p, "지문으로 매수 1건 보내기")["enabled"] is False and "refresh" not in p
+    assert tap("stock/confirm", "again", {"id": str(o.id)}, id=o.id) == [{"type": "reload"}]
+    [new] = desk.waiting(me)
+    assert (new.quantity, new.price, new.order_type) == ("3", "78000", "LIMIT") and toss.sent() == []
+    p = page("stock/confirm", id=o.id)
+    assert find_button(p, "지문으로 매수 1건 보내기")["action"]["args"]["id"] == new.id and "움직여" not in shown(p)
+    tap("stock/confirm", "again", {"id": str(o.id)}, id=o.id)
+    assert len(desk.waiting(me)) == 1  # 두 번 눌러도 하나
+
+
+def test_price_moved_shows_the_new_draft_in_place(client, svc, phone, desk, page, me):  # noqa: F811
+    old, new = (desk.draft(me, "sell", "000001", 3, "MARKET") for _ in range(2))
+    set_order(client.app, old.id, status="canceled", code="price_moved")
+    stock_ui._NEXT.put((me, old.id), (new.id, "moved"))
+    p = page("stock/confirm", id=old.id)
+    assert "가격이 2% 넘게 움직여 새 확인을 만들었어요. 앞 확인은 나가지 않았어요" in shown(p)
+    assert find_button(p, "지문으로 매도 1건 보내기")["action"]["args"]["id"] == new.id
+    stock_ui._NEXT.clear()  # 서버를 다시 켠 뒤
+    p = page("stock/confirm", id=old.id)
+    assert find_button(p, "새 확인 보기")["action"]["params"] == {"id": str(new.id)}
+
+
+def test_discard_goes_back(svc, desk, tap, me):
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    assert tap("stock/confirm", "discard", id=o.id) == [{"type": "back"}] and desk.get(me, o.id).code == "discarded"
+
+
+def test_changes_are_told_to_my_devices_only(client, svc, desk, tap, monkeypatch, me):  # noqa: F811
+    told = []
+
+    async def broadcast(payload, user_ids=None):
+        told.append((payload["type"], user_ids))
+
+    monkeypatch.setattr(client.app.state.hub, "broadcast", broadcast)
+    tap("stock/confirm", "discard", id=desk.draft(me, "buy", "000001", 3, price="78000").id)
+    assert told == [("ui", {me})]
+
+
+# ---- 내역 · 취소 · 확인 필요 ----
+
+
+def test_orders_and_one(svc, toss, phone, desk, page, tap, me):
+    toss.add_mock()
+    toss.add_mock("DONE", status="FILLED", execution={"filledQuantity": "2"})
+    toss.add_mock("CUT", status="CANCELED", quantity="5", orderedAt="2026-11-24T10:05:00+09:00", execution={"filledQuantity": "2"})
+    p = page("stock/orders")
+    for x in ("진행 중", "끝난 주문", "채워짐", "2주 채워진 뒤 취소", "11월 24일 오전 10:05", "토스 앱에서 낸 주문 중 일부는"):
+        assert x in shown(p), x
+    p = page("stock/orders/one", id="TOSS-OPEN")
+    for x in ("안 채워짐", "지정가 77,000원 · 2주", "0 / 2주", "오늘 오후 1:12"):
+        assert x in json.dumps(p, ensure_ascii=False), x
+    assert find_button(p, "주문 취소")["variant"] == "danger" and "TOSS-OPEN" not in shown(p)
+    p = page("stock/orders/one", id="DONE")
+    assert find_button(p, "주문 취소")["enabled"] is False and "이미 끝난 주문" in shown(p)
+    [c] = tap("stock/orders/one", "cancel", {"id": "TOSS-OPEN"})
+    assert c["route"] == "stock/confirm" and desk.recent(me)[0].kind == "cancel" and toss.sent() == []
+    page("stock/orders/one", id="bad id!", code=400)
+
+
+def test_unknown_is_resolved_by_choosing(client, svc, toss, phone, desk, page, tap, me):  # noqa: F811
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    set_order(client.app, o.id, status="unknown", sent_ms=NOW)
+    for n, sec in (("LIKE-1", "08"), ("LIKE-2", "41")):
+        toss.add_mock(n, quantity="3", price="78000", orderedAt=f"2026-11-25T14:31:{sec}+09:00")
+    where = {"id": str(o.id)}
+    p = page("stock/unknown", id=o.id)
+    assert find_button(p, "고른 주문이 맞아요")["enabled"] is False and "지정가 · 오후 2:31:08 · 안 채워짐" in shown(p) and "LIKE-1" not in shown(p)
+    p = rendered(tap("stock/unknown", "pick", where, pick="LIKE-2"))
+    assert [n["name"] for n in walk(p["body"]) if n.get("type") == "icon"] == ["circle", "dot"]
+    yes = find_button(p, "고른 주문이 맞아요")
+    assert "enabled" not in yes and yes["action"]["confirm"] and find_button(p, "없어요 · 토스 앱에서 확인했어요")["action"]["confirm"]
+    assert [e["type"] for e in tap("stock/unknown", "match", where, **yes["action"]["args"])] == ["toast", "back"]
+    got = desk.get(me, o.id)
+    assert (got.status, got.toss_order_id) == ("accepted", "LIKE-2") and toss.sent() == []
+
+
+def test_unknown_can_be_closed_and_cancel_has_no_choice(client, svc, toss, phone, desk, page, tap, me):  # noqa: F811
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    set_order(client.app, o.id, status="unknown", sent_ms=NOW)
+    assert "토스에 비슷한 주문이 없어요." in shown(page("stock/unknown", id=o.id))
+    tap("stock/unknown", "match", {"id": str(o.id)}, code=400, id=o.id, pick="")
+    tap("stock/unknown", "close", {"id": str(o.id)}, id=o.id)
+    assert desk.get(me, o.id).status == "closed" and "본인이 확인한" in shown(page("stock/unknown", id=o.id))
+    toss.add_mock()
+    c = desk.draft_cancel(me, "TOSS-OPEN")
+    set_order(client.app, c.id, status="unknown", sent_ms=NOW)
+    p = page("stock/unknown", id=c.id)
+    assert [n["label"] for n in walk(p["body"]) if n.get("type") == "button"] == ["토스 앱에서 확인했어요"]
+    assert not [n for n in walk(p["body"]) if n.get("type") == "icon"] and "안 채워짐" in shown(p)
+    toss.override["/api/v1/orders/TOSS-OPEN"] = lambda r: httpx.Response(500)
+    assert errors.MSG_UNAVAILABLE in shown(page("stock/unknown", id=c.id))
+
+
+# ---- 증권 키 ----
+
+
+def test_key_form_never_fills_values_back(client, page, tap, me):  # noqa: F811
+    broker = ScreenBroker()
+    s = make_stock(client.app, broker, [NOW])
+    p = page("stock/key/edit")
+    fields = [n for n in walk(p["body"]) if n.get("type") == "text_field"]
+    assert [(f["keyboard"], f["value"]) for f in fields] == [("password", "")] * 2 and [n["label"] for n in walk(p["body"]) if n.get("type") == "button"] == ["확인하고 등록"]
+    assert "집주인에게 서버 주소를 물어봐 주세요." in shown(p) and "관리자는 기술적으로 키를 풀 수 있어요." in shown(p)
+    effects = tap("stock/key/edit", "save", form={"client_id": ID, "client_secret": "s_wrong-value-123"})
+    p = rendered(effects)
+    assert f"■ {errors.MSG_BAD_KEY}" in shown(p) and not [f for f in walk(p["body"]) if f.get("type") == "text_field" and f["value"]]
+    assert "s_wrong-value-123" not in json.dumps(effects) and ID not in json.dumps(effects) and s.registered_at(me) is None
+    effects = tap("stock/key/edit", "save", form={"client_id": ID, "client_secret": SECRET})
+    assert [e["type"] for e in effects] == ["toast", "back"] and SECRET not in json.dumps(effects)
+    p = page("stock/key")
+    assert "등록됨" in shown(p) and "종합매매 계좌 1개" in shown(p) and "쓰는 중" in shown(p)
+    assert find_button(p, "키 지우기")["variant"] == "danger" and find_button(p, "키 지우기")["action"]["confirm"]
+    assert [e["type"] for e in tap("stock/key", "remove")] == ["toast", "reload"] and s.registered_at(me) is None
+    s.close()
+
+
+def test_public_address_is_shown_to_copy(svc, toss, page):
+    toss.override["/cdn-cgi/trace"] = lambda r: httpx.Response(200, text="fl=1\nip=203.0.113.10\nts=1\n")
+    p = page("stock/key/edit")
+    item = next(n for n in walk(p["body"]) if n.get("headline") == "203.0.113.10")
+    assert item["trailing"]["action"]["text"] == "203.0.113.10"
+    toss.override["/cdn-cgi/trace"] = boom(httpx.ConnectError)
+    assert svc.public_ip() == "203.0.113.10"  # 10분 기억
+    svc._ip = None
+    assert svc.public_ip() is None
+
+
+def test_several_accounts_are_chosen(client, toss, clock, tap, page, me):  # noqa: F811
+    s = make_stock(client.app, toss, clock)
+    toss.accounts[ID].append({"accountNo": "55556666777", "accountSeq": 8, "accountType": "PENSION_SAVINGS"})
+    form = {"client_id": ID, "client_secret": SECRET}
+    p = rendered(tap("stock/key/edit", "save", form=form))
+    chip = next(n for n in walk(p["body"]) if n.get("type") == "chips")
+    assert [(o["value"], o["label"]) for o in chip["options"]] == [("7", "종합매매 · 끝 2109"), ("8", "연금저축 · 끝 6777")]
+    assert "계좌를 고르고 키를 다시 적어 주세요" in shown(p) and s.registered_at(me) is None
+    tap("stock/key/edit", "save", form=form | {"account": "8"})
+    assert s.order_key(me)[1] == 8 and "연금저축 계좌 1개" in shown(page("stock/key"))
+    s.close()
+
+
+def test_unknown_order_is_asked_before_changing_the_key(client, svc, desk, tap, me):  # noqa: F811
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    set_order(client.app, o.id, status="unknown", sent_ms=NOW)
+    form = {"client_id": ID2, "client_secret": SECRET2}
+    [c] = tap("stock/key/edit", "save", form=form)
+    assert c["type"] == "call" and c["name"] == "save" and c["confirm"].startswith(errors.MSG_UNKNOWN_LEFT) and SECRET2 not in json.dumps(c)
+    tap("stock/key/edit", "save", form=form, **c["args"])
+    assert svc.order_key(me)[1] == 9
+    [c] = tap("stock/key", "remove")
+    tap("stock/key", "remove", **c["args"])
+    assert svc.registered_at(me) is None
+
+
+# ---- 주문용 휴대폰 ----
+
+
+def test_device_screen_before_and_after(client, svc, page, me):  # noqa: F811
+    p = page("stock/device")
+    assert "등록 안 됨" in shown(p) and "구글 계정을 한 번 고르고 지문을 한 번 대요." in shown(p) and find_button(p, "이 휴대폰 등록하기")["action"]["name"] == "enroll_begin"
+    add_phone(client.app, me)
+    add_phone(client.app, me, "phone-0002", "가짜폰 B2", None)
+    p = page("stock/device")
+    for x in ("등록됨", "이 휴대폰 · 가짜폰 A1", "등록 2026. 11. 24 · 마지막 사용 오늘 오후 2:33", "내 다른 휴대폰", "가짜폰 B2", "지문 없이 돼요"):
+        assert x in shown(p), x
+    assert find_button(p, "해제")["variant"] == "danger" and find_button(p, "해제")["action"]["confirm"] and find_button(p, "지문 시험")["variant"] == "outlined"
+
+
+@pytest.mark.parametrize("code,label", [("none_enrolled", "다시 해 보기"), ("google", "다시 해 보기"), ("unavailable", "다시 해 보기"), ("locked", "이 휴대폰 등록하기"),
+                                        ("changed", "이 휴대폰 등록하기"), ("missing", "이 휴대폰 등록하기"), ("os_old", None), ("no_hardware", None)])
+def test_device_reasons_share_one_card(svc, page, tap, code, label):
+    assert tap("stock/device", "enroll_finish", error=code) == [{"type": "reload"}]
+    p = page("stock/device")
+    cards = [n for n in walk(p["body"]) if n.get("color") == "status_blocked_bg"]
+    assert len(cards) == 1 and cards[0]["children"][0]["text"] == f"■ {errors.APPROVAL_MESSAGES[code]}"
+    assert [n["label"] for n in walk(p["body"]) if n.get("type") == "button"] == ([label] if label else [])
+    assert "등록 안 됨" in shown(p) and "구글 계정을 한 번 고르고" in shown(p)
+
+
+def test_lost_key_on_confirm_leads_to_enrolling(svc, phone, desk, page, tap, me):
+    o = desk.draft(me, "buy", "000001", 3, price="78000")
+    tap("stock/confirm", "approve_send", {"id": str(o.id)}, id=o.id, digest=o.digest, error="changed")
+    p = page("stock/confirm", id=o.id)
+    assert "휴대폰에 지문이 더해져 등록이 풀렸어요. 다시 등록해 주세요." in shown(p) and find_button(p, "지문으로 매수 1건 보내기")["enabled"] is False
+    assert find_button(p, "이 휴대폰 등록하기")["action"]["route"] == "stock/device" and desk.get(me, o.id).status == "waiting"
+
+
+def test_calendar_uses_the_answer(svc, toss, page):
+    toss.kr = {"today": {"date": "2026-11-25", "integrated": {"afterMarket": session("25T14:00:00", "25T20:00:00")}}}
+    toss.us = {"today": {"date": "2026-11-25"}}
+    assert "국내 애프터마켓 · 오후 8:00까지\n미국 · 지금은 장이 열리지 않은 시간이에요" in shown(page("stock"))

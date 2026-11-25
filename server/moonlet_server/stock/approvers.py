@@ -213,8 +213,8 @@ class Phones:
             "azp": isinstance(azp, str) and bool(azp) and isinstance(aud, str) and azp != aud,
         }
         log.info("stock enroll google %s", " ".join(f"{k}={v}" for k, v in checks.items()))
-        if not all(checks.values()):
-            raise ApprovalError("google")
+        if not all(checks.values()):  # 계정만 다르면 어느 계정을 골라야 하는지 알려 준다
+            raise ApprovalError("google_account" if [k for k, v in checks.items() if not v] == ["email"] else "google")
 
     def _email(self, user_id: int) -> str:
         with self._db.open() as s:

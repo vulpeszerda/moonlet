@@ -36,6 +36,8 @@ MARKETS = ("KOSPI", "KOSDAQ", "KR_ETC", "NASDAQ", "NYSE", "AMEX", "US_ETC")
 MAX_SYMBOLS = 200
 LISTING_PACE_SECONDS = 1.1  # 종목 목록의 초당 횟수를 몰라 시장 사이를 띄운다
 KST = timedelta(hours=9)
+PUBLIC_IP_URL = "https://www.cloudflare.com/cdn-cgi/trace"
+PUBLIC_IP_SECONDS = 600
 # 국내는 6자리지만 영문이 섞이고(0101N0) 미국은 .·-도 쓴다 — 숫자만으로 막지 않는다
 _SYMBOL = re.compile(r"[A-Za-z0-9.\-]{1,20}")
 _KEY_VALUE = re.compile(r"[\x21-\x7e]{1,512}")
@@ -112,12 +114,33 @@ class StockService:
         self._sleep = sleep
         self._write = threading.Lock()  # 등록·삭제를 한 줄로(ver가 겹치지 않게). 토스를 부르는 동안은 쥐지 않는다
         self._listing = threading.Lock()
+        self._kinds: dict[int, tuple[int, int, str]] = {}  # 사람 → (ver, account_seq, 계좌 종류). 계좌 조회는 초당 1번뿐이라 키마다 한 번만
+        self._ip: tuple[float, str] | None = None
+        self._ip_client = httpx.Client(timeout=3.0, trust_env=False, follow_redirects=False,
+                                       transport=transport or httpx.HTTPTransport(local_address="0.0.0.0"))  # IPv4로만
         self._empty: dict[str, date] = {}  # 빈 응답을 준 시장 → 받은 한국 날짜. 줄이 없어 표에는 안 남는다(_listing을 쥐고 쓴다)
+        self.now_ms = now_ms
         self.orders_desk = Orders(self, db, now_ms)  # 주문 엔진. orders()는 토스의 주문 목록 조회다
         self.phones = Phones(settings, db, now_ms, verify)  # 주문용 휴대폰과 지문 서명 검사기(phones.approver)
 
     def close(self) -> None:
         self._toss.close()
+        self._ip_client.close()
+
+    def public_ip(self) -> str | None:
+        """이 서버가 밖으로 나가는 IPv4 주소(토스 허용 IP 칸에 적을 값). 못 얻으면 None. 사람에 관한 값은 보내지 않는다."""
+        now = time.monotonic()
+        if self._ip and now - self._ip[0] < PUBLIC_IP_SECONDS:
+            return self._ip[1]
+        try:
+            r = self._ip_client.get(PUBLIC_IP_URL)
+            found = re.search(r"^ip=([0-9]{1,3}(?:\.[0-9]{1,3}){3})$", r.text, re.M) if r.is_success else None
+        except httpx.HTTPError:
+            found = None
+        if found is None:
+            return None
+        self._ip = (now, found.group(1))
+        return found.group(1)
 
     # ---- 키 등록·교체·삭제 ----
 
@@ -168,6 +191,7 @@ class StockService:
                 raise StockError("key_changed", errors.MSG_CHANGED) from None
             self._tokens.forget(user_id, issues=False)
             self._tokens.put(user_id, ver, token, ttl)
+            self._kinds[user_id] = (ver, account_seq, next(a.kind for a in accounts if a.seq == account_seq))
         return Registered(True, accounts)
 
     def remove(self, user_id: int, accept_unknown: bool = False) -> bool:
@@ -263,6 +287,18 @@ class StockService:
 
     def accounts(self, user_id: int) -> list[Account]:
         return _account_list(self._get(user_id, "/api/v1/accounts"))
+
+    def account_kind(self, user_id: int) -> str:
+        """쓰는 계좌의 종류(BROKERAGE 등). 못 받으면 빈 글자 — 이것 때문에 주문을 막지 않는다."""
+        key = self.order_key(user_id)
+        if (kept := self._kinds.get(user_id)) and kept[:2] == key:
+            return kept[2]
+        try:
+            kind = next((a.kind for a in self.accounts(user_id) if a.seq == key[1]), "")
+        except StockError:
+            return ""
+        self._kinds[user_id] = (*key, kind)
+        return kind
 
     def holdings(self, user_id: int) -> dict[str, Any]:
         """보유·손익 요약과 items. 빈 응답이면 items는 빈 목록이다."""
@@ -361,6 +397,22 @@ class StockService:
                 rows[symbol] = {"market": market, "symbol": symbol, "name": name[:200],
                                 "security_type": str(x.get("securityType") or "")[:32], "fetched_at": now}
         return list(rows.values())
+
+    def has_listings(self) -> bool:
+        with self._db.open() as s:
+            return s.scalar(select(StockListing.symbol).limit(1)) is not None
+
+    def names(self, user_id: int, symbols: Iterable[str]) -> dict[str, str]:
+        """종목 이름(토스 주문에는 없다). 받아 둔 목록에서, 없는 것만 종목 정보로 묻는다. 끝내 모르면 코드."""
+        wanted = {s for s in symbols if isinstance(s, str) and _SYMBOL.fullmatch(s)}
+        with self._db.open() as s:
+            out = dict(s.execute(select(StockListing.symbol, StockListing.name).where(StockListing.symbol.in_(wanted))).all())
+        if missing := sorted(wanted - set(out))[:MAX_SYMBOLS]:
+            try:
+                out |= {x["symbol"]: str(x["name"])[:100] for x in self.stocks(user_id, missing) if x.get("symbol") in missing and x.get("name")}
+            except StockError:
+                pass
+        return {s: out.get(s, s) for s in wanted}
 
     def search(self, user_id: int, text: str, limit: int = 20) -> list[dict[str, str]]:
         """이름·코드 일부로 저장된 목록에서 찾는다(토스를 부르지 않음). 코드가 같은 것, 앞이 같은 것, 짧은 이름 차례."""
