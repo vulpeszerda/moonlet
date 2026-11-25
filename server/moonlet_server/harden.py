@@ -1,7 +1,8 @@
 """서버가 뜰 때 하는 가벼운 보안 손질(issue #832) — 기능은 그대로 두고 노출만 줄인다.
 
 - `SecurityHeaders`: 모든 HTTP 응답에 nosniff·X-Frame-Options·Referrer-Policy를, https로 온 요청에는 HSTS를 붙인다.
-  응답이 이미 붙인 같은 이름의 헤더(파일 응답 등)는 덮어쓰지 않는다.
+  응답이 이미 붙인 같은 이름의 헤더(파일 응답 등)는 덮어쓰지 않는다. 응답이 CSP frame-ancestors로 끼울 수 있는 곳을 직접 정했으면
+  X-Frame-Options를 붙이지 않는다(붙이면 DENY가 함께 걸린다) — 브리핑 번역 읽기 화면(routers/news.py) 한 곳이다(LEADER-1101).
 - `private_paths`: DB·엔진 데이터 폴더와 그 바로 안 파일에서 그룹·남의 권한을 뗀다(0755→0700, 0644→0600).
   하위 폴더 안까지 내려가지 않는다 — 폴더가 0700이면 그 안은 남이 닿지 못한다.
 - `private_log_fds`: 표준 출력·오류가 일반 파일(launchd 로그)이면 그 파일을 0600으로.
@@ -44,6 +45,8 @@ class SecurityHeaders:
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers") or ())
                 have = {k.lower() for k, _ in headers}
+                if any(k.lower() == b"content-security-policy" and b"frame-ancestors" in v for k, v in headers):
+                    have.add(b"x-frame-options")
                 headers += [(k, v) for k, v in extra if k not in have]
                 message = {**message, "headers": headers}
             await send(message)

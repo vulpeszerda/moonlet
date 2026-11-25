@@ -47,7 +47,7 @@ def _card(issue: NewsIssue, group: list, st: NewsUserIssue | None, trust: dict, 
     """카드 한 장의 값. articles = 같은 소식 시트 줄(대표 기사 먼저, 그다음 최신 순 — 제목만 있는 신호 기사도 싣는다)."""
     rep = representative(group, trust)
     others = sorted((a for a in group if a is not rep), key=lambda a: a.published_at or a.fetched_at, reverse=True)
-    articles = [{"source": a.source, "name": names.get(a.source, a.source), "title": a.title, "url": a.url,
+    articles = [{"id": a.id, "source": a.source, "name": names.get(a.source, a.source), "title": a.title, "url": a.url,
                  "published_at": a.published_at} for a in ([rep] if rep else []) + others]
     return {
         "issue_id": issue.id, "perspective": issue.perspective, "state": state, "score": round(score, 2),
@@ -356,6 +356,18 @@ def article(db, cfg: dict, issue_id: int) -> dict | None:
         card["article_id"] = rep.id if rep else None  # 번역본(news_translation)을 찾는 대표 기사
         card["others"] = _others(group, rep, names)
     return card
+
+
+def one_article(db, *, article_id: int | None = None, issue_id: int | None = None, url: str | None = None) -> dict | None:
+    """기사 하나의 {id, title, url}: 그 이슈([issue_id])에 든 기사 번호, 또는 주소가 똑같은 기사. 없으면 None."""
+    with db.open() as s:
+        if article_id is not None:
+            a = s.get(NewsArticle, article_id)
+            if a is None or issue_id is None or a.issue_id != issue_id:
+                return None
+        else:
+            a = s.scalar(select(NewsArticle).where(NewsArticle.url == url))
+        return {"id": a.id, "title": a.title, "url": a.url} if a is not None else None
 
 
 def run_summaries(db, limit: int = 3) -> list[dict]:

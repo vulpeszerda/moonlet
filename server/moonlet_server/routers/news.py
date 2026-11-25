@@ -25,5 +25,7 @@ def translated(article_id: int, request: Request, session: SessionDep, settings:
     body = translate.translation(request.app.state.db, article_id)
     if body is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "번역본이 없어요")
+    # Moonlet 웹만 기사 칸에 끼운다(LEADER-1101) — 다른 경로는 X-Frame-Options DENY 그대로(harden.py)
+    frames = " ".join(settings.cors_origin_list) or "'none'"
     return HTMLResponse(translate.page(body, theme if theme in ("light", "dark") else None),
-                        headers={"Cache-Control": "private, max-age=3600"})
+                        headers={"Cache-Control": "private, max-age=3600", "Content-Security-Policy": f"frame-ancestors {frames}"})
