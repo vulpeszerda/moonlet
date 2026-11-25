@@ -14,7 +14,9 @@
     `{"template":"chart","data":{"kind":"line","title":"우리집 에너지","unit":"kWh","labels":["6월","7월","8월"],"series":[{"name":"전기","values":[260,330,312]},{"name":"가스","values":[60,50,48]}]}}`
   - `canvas`(좌표로 그리는 그림): `size` [가로,세로](비율 0.2~5) · `desc`(꼭, 200자 — 그린 것을 모두 적는다. 옛 앱·복사·화면 읽기는 이 글만 본다) · `draw` 150개까지 [{`op`, …}] — `line`(x1 y1 x2 y2) · `rect`(x y w h r?) · `circle`(cx cy r) · `arc`(cx cy r from to, 0 = 12시·시계 방향, pie?) · `poly`(points, close?) · `path`(d — M L H V C Q Z) · `text`(x y text, anchor? style? color?). 공통 `fill`·`stroke`·`width`·`alpha`. 글을 얹는 면에는 `alpha`를 주지 않는다. 도형에 `label`(12자)+`click`(아래 명령)을 달면 누를 수 있다
     `{"template":"canvas","data":{"size":[100,64],"desc":"방 배치: 왼쪽 위 소파, 그 아래 둥근 탁자","draw":[{"op":"rect","x":6,"y":6,"w":43,"h":15,"r":3,"fill":"chart_1","stroke":"chart_1"},{"op":"text","x":27,"y":14,"text":"소파","anchor":"center"},{"op":"circle","cx":27,"cy":42,"r":10,"stroke":"text_muted"}]}}`
-  - 차트·그림 색은 `chart_1`~`chart_6`·`success`·`warning`·`danger`(그림은 `text`·`text_muted`·`line`·`line_strong`·`track`·`paper`도)만. 차트·그림은 다른 템플릿 안에 넣지 않습니다.
+  - 차트 색, 그림의 채우기·선 색은 `chart_1`~`chart_6`·`success`·`warning`·`danger`(그림은 `text`·`text_muted`·`line`·`line_strong`·`track`·`paper`도)만. `paper` 채우기·선은 문 자리처럼 지우는 데 씁니다.
+  - 그림 글 `color`는 비워 둡니다(기본 `text`). 칠한 면 위 글은 늘 이 기본색입니다(차트 색 면은 25%로 옅게 칠해집니다). 다만 짙은 면(`fill`이 `text`·`text_muted`) 위 글만 `paper`로 씁니다 — 다른 면·바탕에서 `paper` 글은 안 보입니다. `text_muted`·`success`·`warning`·`danger` 글은 아무것도 칠하지 않은 바탕에만 씁니다.
+  - 차트·그림은 다른 템플릿 안에 넣지 않습니다.
   - 글자 수는 좁은 화면에서 한 칸에 보이는 길이입니다. 넘으면 잘려 보이니 짧게 씁니다.
 - 맞는 템플릿이 없을 때만 `{"tree": <SDUI 노드>}` 자유형을 쓰고, 그 안에도 `{"type": "template", "template": …, "data": …}` 노드를 섞어 씁니다.
 - 색·간격은 이름(`accent`·`text_muted`·`md` 등)으로만 씁니다(hex 안 됨). 버튼 명령은 넷만 됩니다:

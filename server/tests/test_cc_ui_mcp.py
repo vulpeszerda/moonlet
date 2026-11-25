@@ -2,11 +2,12 @@
 
 import json
 import os
+import re
 import subprocess
 
 from moonlet_server.ccengine import profile
 from moonlet_server.ccengine.ui_mcp import TOOLS, handle
-from moonlet_server.ui import chat_ui
+from moonlet_server.ui import chat_ui, figure
 
 
 def _call(block) -> dict:
@@ -43,6 +44,12 @@ def test_guide_figure_examples_pass():
     for ln in lines:
         r = _call(ln)
         assert not r.get("isError"), r["content"][0]["text"]
+
+
+def test_guide_figure_text_colors_match_checker():
+    """common.md가 글 색으로 알려 주는 이름 = 검사기가 받는 글 색(LEADER-1092). 채우기 줄과 글 줄이 섞이면 paper 글이 안 보인다."""
+    line = next(ln for ln in profile.COMMON.read_text().splitlines() if ln.strip().startswith("- 그림 글 `color`"))
+    assert set(re.findall(r"`(\w+)`", line)) - {"color", "fill"} == figure.DRAW_TEXT_COLORS
 
 
 def test_object_input_is_checked_like_text():
