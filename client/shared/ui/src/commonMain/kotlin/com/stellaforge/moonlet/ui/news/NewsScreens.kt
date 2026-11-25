@@ -37,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -508,7 +509,7 @@ internal fun ArticleFrame(
             if (state.judge(page, look) && !told) {
                 told = true
                 scope.launch {
-                    if (snackbar.showSnackbar("번역이 다 들어가지 않았어요", actionLabel = "읽기 화면", withDismissAction = true) == SnackbarResult.ActionPerformed)
+                    if (snackbar.showSnackbar("번역이 다 들어가지 않았어요", actionLabel = "읽기 화면", withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed)
                         state.choose(ArticleLook.Reader)
                 }
             }
@@ -537,16 +538,20 @@ internal fun ArticleFrame(
         onBack = if (away && page != null) ({ page.back() }) else if (covered) ({ state.novaCover = false }) else onBack,
         leading = onFold?.let { fold -> { IconButton(onClick = fold) { Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기") } } },
         actions = {
-            if (a?.nova == true && desk != null) IconButton(
-                onClick = {
-                    when {
-                        novaSide != null -> desk.toggleNova(shown = true)
-                        desk.novaFits(area) -> desk.toggleNova(shown = false) // 펴면 모자란 만큼 피드가 저절로 접힌다
-                        else -> state.novaCover = !state.novaCover
-                    }
-                },
-                modifier = Modifier.testTag("article-nova"),
-            ) { Image(NovaGlyph, contentDescription = if (novaSide != null || covered) "노바 칸 접기" else "노바 칸 펴기", modifier = Modifier.size(24.dp)) }
+            if (a?.nova == true && desk != null) {
+                // 폰 틀에서는 앱 바가 이 버튼을 그린다 — 앞 폭의 값을 붙들지 않게 지금 폭을 여기서 읽는다
+                val side = size?.width?.let { desk.sideNova(it) } != null
+                IconButton(
+                    onClick = {
+                        when {
+                            side -> desk.toggleNova(shown = true)
+                            desk.novaFits(area) -> desk.toggleNova(shown = false) // 펴면 모자란 만큼 피드가 저절로 접힌다
+                            else -> state.novaCover = !state.novaCover
+                        }
+                    },
+                    modifier = Modifier.testTag("article-nova"),
+                ) { Image(NovaGlyph, contentDescription = if (side || state.novaCover) "노바 칸 접기" else "노바 칸 펴기", modifier = Modifier.size(24.dp)) }
+            }
             // [공유][⋮] — 브라우저로 열기·원문 보기는 ⋮ 시트로(UX-298 그림 3)
             if (a != null) {
                 IconButton(onClick = { share(a) }, modifier = Modifier.testTag("article-share")) {

@@ -135,6 +135,12 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
         opening = true
     }
 
+    /** 앱의 ←가 아니라 웹뷰 안에서(마우스 뒤로 단추) 이전 페이지로 갔다 — 다음 [started]가 그것이다. */
+    fun wentBack() {
+        if (depth > 0) depth--
+        goingBack = true
+    }
+
     /** 새 문서가 시작됐다. 사람이 옮겨 간 것이면 참(플랫폼이 되돌아갈 자리를 기억한다) — 사이트가 저절로 옮겨 보낸 것은 세지 않는다. */
     fun started(next: String): Boolean {
         val moved = !goingBack && opening && next != url

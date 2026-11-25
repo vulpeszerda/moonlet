@@ -119,18 +119,50 @@ internal const val START_SCRIPT = """
 })();
 """
 
-/** 새 문서를 알려 주지 않아 되풀이해 본다: [준비, 주소, 문서 시작 시각, 스크롤, 응답 코드, 사람이 눌렀나]. */
+/** 새 문서를 알려 주지 않아 되풀이해 본다: [준비, 주소, 문서 시작 시각, 스크롤, 응답 코드, 사람이 눌렀나, 지난 기록 수, 뒤로 온 문서인가]. */
 internal const val WATCH = "(function(){try{var n=performance.getEntriesByType('navigation')[0]||{};" +
     "return JSON.stringify([document.readyState,location.href,performance.timeOrigin,Math.round(window.scrollY||0),n.responseStatus||0," +
-    "!!(navigator.userActivation&&navigator.userActivation.hasBeenActive)])}catch(e){return ''}})()"
+    "!!(navigator.userActivation&&navigator.userActivation.hasBeenActive),history.length,n.type==='back_forward'])}catch(e){return ''}})()"
 
-internal class Seen(val ready: String, val url: String, val origin: Double, val y: Int, val status: Int, val active: Boolean)
+internal class Seen(
+    val ready: String, val url: String, val origin: Double, val y: Int, val status: Int, val active: Boolean, val entries: Int, val returned: Boolean,
+)
 
 internal fun parseSeen(raw: String?): Seen? = runCatching {
     val a = Json.parseToJsonElement(raw ?: return null) as JsonArray
     fun n(i: Int) = a[i].jsonPrimitive.doubleOrNull ?: 0.0
-    Seen(a[0].jsonPrimitive.content, a[1].jsonPrimitive.content, n(2), n(3).toInt().coerceIn(0, 100_000_000), n(4).toInt(), a[5].jsonPrimitive.booleanOrNull == true)
+    fun b(i: Int) = a[i].jsonPrimitive.booleanOrNull == true
+    Seen(a[0].jsonPrimitive.content, a[1].jsonPrimitive.content, n(2), n(3).toInt().coerceIn(0, 100_000_000), n(4).toInt(), b(5), n(6).toInt().coerceIn(0, 1000), b(7))
 }.getOrNull()
+
+/**
+ * 새 문서가 어떻게 왔나를 가린다: 앱의 ←(appBack)·마우스 뒤로 = [Move.Back], 사람이 옮겨 감·노바 링크(appOpen) = [Move.Forward], 사이트가 저절로 옮김·처음 = [Move.Same].
+ * 사이트가 저절로 옮긴 것(bbc.co.uk → bbc.com)은 지난 기록을 바꿔치기해 수가 늘지 않는다.
+ */
+internal class Trail {
+    enum class Move { Same, Forward, Back }
+
+    private val origins = ArrayList<Double>()
+
+    fun next(before: Seen?, now: Seen, appBack: Boolean, appOpen: Boolean): Move {
+        if (before == null) return Move.Same
+        val seen = origins.lastIndexOf(now.origin)
+        return when {
+            appBack || !appOpen && origins.isNotEmpty() && (now.returned || seen >= 0) -> {
+                val keep = if (seen >= 0) seen else origins.size - 1
+                while (origins.size > maxOf(keep, 0)) origins.removeAt(origins.lastIndex)
+                Move.Back
+            }
+            appOpen || before.entries < now.entries || before.active -> {
+                origins.add(before.origin)
+                Move.Forward
+            }
+            else -> Move.Same
+        }
+    }
+
+    val depth: Int get() = origins.size
+}
 
 /** 웹뷰가 준 답은 JSON 글로 한 겹 싸여 온다(안 싸인 것도 받는다). */
 internal fun unwrap(raw: String): String? =
@@ -153,10 +185,27 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
         }
     }
 
-    override fun load(url: String) = panel.loadUrl(url)
+    override fun load(url: String) {
+        appOpen = url != last?.url // 같은 주소면 다시 열기
+        panel.loadUrl(url)
+    }
 
-    /** 웹뷰가 새로 만들어져 지난 기록이 없으면 처음 주소로. */
-    override fun back() = if (panel.canGoBack()) panel.goBack() else panel.loadUrl(page.start)
+    private val trail = Trail()
+    private var appBack = false
+    private var appOpen = false
+    private var last: Seen? = null
+    private var firstEntries = 0 // 지금 문서에 처음 왔을 때의 지난 기록 수
+
+    /** 이전 문서로 — 그 문서 안에서 늘어난 기록(앵커·pushState)은 한 번에 건너뛴다. 웹뷰가 새로 만들어져 지난 기록이 없으면 처음 주소로. */
+    override fun back() {
+        appBack = true
+        val inside = ((last?.entries ?: 0) - firstEntries).coerceIn(0, 20)
+        when {
+            trail.depth == 0 -> panel.loadUrl(page.start)
+            inside > 0 -> eval("(function(){history.go(${-inside - 1});return 'ok'})()") {}
+            else -> panel.goBack()
+        }
+    }
 
     override fun eval(script: String, result: (String?) -> Unit) = panel.evaluateJavaScript(script) { result(unwrap(it)) }
 
@@ -169,7 +218,6 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
         // 창 폭이 두 칸 ↔ 한 칸으로 바뀌면 화면 틀이 바뀌어 웹뷰가 새로 만들어진다 — 보던 페이지의 읽던 자리로 되돌린다
         var restore = page.lastY
         if (page.opened) page.reattach(this) else page.attach(this)
-        var last: Seen? = null
         var since = System.currentTimeMillis()
         while (true) {
             if (!panel.isReady()) { // 화면에서 빠졌다 다시 들면 웹뷰가 새로 만들어진다
@@ -183,11 +231,15 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
                 seen == null -> if (before == null && now - since > OPEN_MS && !page.failed) page.fail()
                 webHost(seen.url) == null -> if (!page.failed) page.fail()
                 before == null || before.origin != seen.origin -> {
-                    // 사람이 눌렀거나 오래 읽던 문서에서 바뀐 것만 옮겨 간 것으로 센다 — 사이트가 저절로 옮겨 보내는 것이 있다(bbc.co.uk → bbc.com)
-                    if (before != null && (before.active || now - since > READ_MS)) page.clicked()
+                    val move = trail.next(before, seen, appBack, appOpen)
+                    if (move == Trail.Move.Forward) page.clicked()
+                    if (move == Trail.Move.Back && !appBack) page.wentBack()
+                    appBack = false
+                    appOpen = false
                     page.started(seen.url)
                     since = now
                     last = seen
+                    firstEntries = seen.entries
                     if (seen.status >= 400) page.fail()
                 }
                 else -> {
@@ -217,7 +269,6 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
     private companion object {
         const val CREATE_MS = 10_000L
         const val OPEN_MS = 15_000L
-        const val READ_MS = 2_000L
         const val ASK_MS = 3_000L
         const val FAST_MS = 120L
         const val SLOW_MS = 400L

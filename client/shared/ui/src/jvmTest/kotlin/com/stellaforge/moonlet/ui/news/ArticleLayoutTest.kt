@@ -84,13 +84,38 @@ class ArticleLayoutTest {
     }
 
     @Test
+    fun tellsHowANewDocumentCame() {
+        fun doc(origin: Double, entries: Int, active: Boolean = false, returned: Boolean = false) =
+            Seen("complete", "https://a.example/$origin", origin, 0, 200, active, entries, returned)
+        val t = Trail()
+        val a = doc(1.0, 1)
+        assertEquals(Trail.Move.Same, t.next(null, a, appBack = false, appOpen = false))
+        // 사이트가 저절로 옮긴 것(bbc.co.uk → bbc.com)은 기록 수가 그대로라 옮겨 간 것이 아니다 — 늦게 옮겨도
+        val b = doc(2.0, 1)
+        assertEquals(Trail.Move.Same, t.next(a, b, appBack = false, appOpen = false))
+        // 링크를 누르면 기록이 는다
+        val c = doc(3.0, 2)
+        assertEquals(Trail.Move.Forward, t.next(b, c, appBack = false, appOpen = false))
+        // 노바 링크
+        val d = doc(4.0, 3)
+        assertEquals(Trail.Move.Forward, t.next(c, d, appBack = false, appOpen = true))
+        assertEquals(2, t.depth)
+        // 앱의 ←: 앞 문서가 되살아나거나(같은 시작 시각) 다시 열린다
+        assertEquals(Trail.Move.Back, t.next(d, c, appBack = true, appOpen = false))
+        assertEquals(Trail.Move.Back, t.next(c, doc(9.0, 3, returned = true), appBack = false, appOpen = false), "마우스 뒤로")
+        assertEquals(0, t.depth)
+        // 뒤로 간 뒤 다른 링크: 기록 수는 그대로여도 사람이 눌렀다
+        assertEquals(Trail.Move.Forward, t.next(doc(9.0, 3, active = true), doc(10.0, 2), appBack = false, appOpen = false))
+    }
+
+    @Test
     fun webViewValuesAreChecked() {
         assertTrue(mayNavigate("https://a.example/x") && mayNavigate("about:blank"))
         assertFalse(mayNavigate("file:///etc/passwd") || mayNavigate("moonlet://tf") || mayNavigate("javascript:1") || mayNavigate("data:text/html,x"))
         assertTrue(isFileUrl("https://a.example/f/report.PDF?x=1") && isFileUrl("https://a.example/a.zip#k"))
         assertFalse(isFileUrl("https://a.example/2026/11/story.html") || isFileUrl("https://a.example/") || isFileUrl("https://a.example/v1.5/post"))
-        val s = parseSeen("""["complete","https://a.example/x",1764100000000.5,120,200,true]""")!!
-        assertEquals(listOf("complete", "https://a.example/x", 120, 200, true), listOf(s.ready, s.url, s.y, s.status, s.active))
+        val s = parseSeen("""["complete","https://a.example/x",1764100000000.5,120,200,true,3,false]""")!!
+        assertEquals(listOf("complete", "https://a.example/x", 120, 200, true, 3, false), listOf(s.ready, s.url, s.y, s.status, s.active, s.entries, s.returned))
         assertNull(parseSeen("{}"))
         assertNull(parseSeen(null))
         assertEquals("[\"a\"]", unwrap("\"[\\\"a\\\"]\""))
