@@ -62,7 +62,7 @@ class NewsRun(Base):
     finished_at: Mapped[datetime | None]
     status: Mapped[str] = mapped_column(String(16))  # running · ok · failed
     error: Mapped[str | None] = mapped_column(Text)
-    error_kind: Mapped[str | None] = mapped_column(String(16))  # limit(구독 한도) · ai · fetch · bug
+    error_kind: Mapped[str | None] = mapped_column(String(16))  # limit(구독 한도) · ai · fetch · bug · restart(서버 재시작으로 끊김)
     sources: Mapped[dict | None] = mapped_column(JSON)  # 출처 id → {ok, items, new, ms, error, fail_streak}
     stats: Mapped[dict | None] = mapped_column(JSON)  # 관점별 개수·탈락, 한도면 resets_at(풀리는 시각 UTC), 다시 만들었으면 retry
     ai_calls: Mapped[int] = mapped_column(Integer, default=0)

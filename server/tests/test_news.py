@@ -1,5 +1,6 @@
 """브리핑 회차 파이프라인(LEADER-987 PR-1) — 가짜 뉴스 사이트·가짜 AI로 1~8단계를 본다. 진짜 확인은 test_news_live.py(-m live)."""
 
+import asyncio
 import json
 import os
 import sqlite3
@@ -747,6 +748,125 @@ def test_claude_cli_limit_error_carries_reset(tmp_path):
     with pytest.raises(AiError) as e:
         ClaudeCli(str(script)).ask("cluster", "haiku", "s", "p")
     assert e.value.kind == "limit" and e.value.resets_at.strftime("%H:%M") == "04:30"
+
+
+@pytest.mark.parametrize("minute, again", [(0, True), (59, True), (61, False)])
+def test_interrupted_round_after_restart(db, minute, again):
+    """#901: 회차 도중 서버가 재시작됐다 — 스케줄러 시작 때 따라잡기(60분) 안이면 같은 줄로 다시 돌고, 지났으면 실패로 남는다."""
+    cfg = cfg_with(SOURCES)
+    slot = datetime(2026, 11, 22, 22, 0)  # UTC = 23일 07:00 KST
+    Pipeline(db, cfg, FakeFetcher(site()), FakeAI(), now=T0 - timedelta(hours=8)).run(slot - timedelta(hours=8))
+    with db.open() as s:
+        run = NewsRun(slot_at=slot, started_at=T0, status="running")
+        s.add(run)
+        s.flush()
+        issue = s.scalar(select(NewsIssue.id))
+        s.add(NewsRunItem(run_id=run.id, issue_id=issue, rank=1, score=1, perspective="ai", state="new"))  # 성공 적기 직전에 끊김
+        s.commit()
+        run_id = run.id
+    sched = NewsScheduler(db.settings, db, pipeline_factory=lambda c: Pipeline(
+        db, cfg, FakeFetcher(site([("Gemini 새 소식", "https://yna.test/4", "새")])), FakeAI(), now=slot))
+    assert sched.run_due(kst(7, 0) + timedelta(minutes=minute)) is None  # 이 프로세스가 도는 중인 회차는 건드리지 않는다
+    sched.close_interrupted()
+    ran = sched.run_due(kst(7, 0) + timedelta(minutes=minute))
+    with db.open() as s:
+        run = s.get(NewsRun, run_id)
+        assert run.finished_at is not None
+        if again:
+            assert ran.id == run_id and run.status == "ok" and run.error is None and run.error_kind is None
+            assert s.scalar(select(NewsArticle).where(NewsArticle.url == "https://yna.test/4")).issue_id
+        else:
+            assert ran is None and run.status == "failed" and run.error_kind == "restart"
+    assert sched.run_due(kst(7, 0) + timedelta(minutes=minute)) is None  # 두 번 돌지 않는다
+    feed = build_feed(db, owner_id(db), cfg)
+    assert feed["notice"] == (None if again else "07:00 회차를 못 만들었어요")
+
+
+def test_start_closes_interrupted_round(db, monkeypatch):
+    """#901: start()가 끊긴 회차 정리를 먼저 하고 나서 회차를 돈다."""
+    monkeypatch.setattr("moonlet_server.news.scheduler.START_DELAY_SECONDS", 0)
+    with db.open() as s:
+        s.add(NewsRun(slot_at=datetime(2026, 1, 1), started_at=datetime(2026, 1, 1), status="running"))
+        s.commit()
+    seen = []
+
+    async def go():
+        sched = NewsScheduler(db.settings, db)
+        done = asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        def run_due():
+            with db.open() as s:
+                seen.append(s.scalar(select(NewsRun.status)))
+            loop.call_soon_threadsafe(done.set)
+
+        sched.run_due = run_due
+        sched.start()
+        await asyncio.wait_for(done.wait(), 5)
+        await sched.close()
+
+    asyncio.run(go())
+    assert seen == ["failed"]
+
+
+def _killed(db, sched, run):
+    """run()을 부르다 서버가 꺼진 것처럼 멈춘다 → running 줄이 남는다."""
+    class Dead(Pipeline):
+        def collect(self, s):
+            raise SystemExit
+    factory = sched.pipeline_factory
+    sched.pipeline_factory = lambda c: Dead(db, cfg_with(SOURCES), FakeFetcher(site()), FakeAI(), now=utc(kst(11, 32)))
+    with pytest.raises(SystemExit):
+        run()
+    sched.pipeline_factory = factory
+
+
+@pytest.mark.parametrize("now, again", [(kst(11, 50), True), (kst(12, 1), False)])
+def test_limit_retry_cut_by_restart(db, now, again):
+    """#901 × LEADER-1101: 한도로 다시 만들던 중 재시작 — 따라잡기 안이면 재시작 다시 만들기만 한 번 돌고, stats.retry는 남는다."""
+    rid = _limited(db, kst(11), kst(11, 30))
+    sched, made = _retrier(db)
+    _killed(db, sched, lambda: sched.run_retry(kst(11, 40)))
+    assert sched.run_due(kst(11, 41)) is None and sched.run_retry(kst(11, 41)) is None and not made  # 도는 중인 회차는 그대로
+    sched, made = _retrier(db)  # 재시작
+    sched.close_interrupted()
+    with db.open() as s:
+        run = s.get(NewsRun, rid)
+        assert (run.status, run.error_kind) == ("failed", "restart") and run.stats["retry"]["first_error"] == "cluster: 한도"
+    ran = sched.run_due(now)
+    assert sched.run_retry(now) is None and sched.run_due(now) is None and len(made) == int(again)  # 겹쳐 돌지 않는다
+    with db.open() as s:
+        run = s.get(NewsRun, rid)
+        assert run.status == ("ok" if again else "failed") and run.stats["retry"]["first_error"] == "cluster: 한도"
+        assert bool(ran) is again and len(list(s.scalars(select(NewsRun.id)))) == 1
+
+
+def test_limit_retry_stays_once_after_restart_round_hits_limit(db):
+    """다시 만들던 중 끊긴 회차를 다시 돌다 또 한도 — 한도 다시 만들기는 이미 한 번 썼으니 더 하지 않는다."""
+    rid = _limited(db, kst(11), kst(11, 30))
+    sched, _ = _retrier(db)
+    _killed(db, sched, lambda: sched.run_retry(kst(11, 40)))
+    sched, made = _retrier(db, FakeAI(fail={"cluster": AiError("또 한도", "limit", utc(kst(12, 30)))}))
+    sched.close_interrupted()
+    run = sched.run_due(kst(11, 50))
+    assert run.id == rid and run.error_kind == "limit" and run.stats["retry"]
+    assert sched.run_retry(kst(12, 40)) is None and len(made) == 1
+
+
+def test_restart_round_hits_limit_then_retries_once(db):
+    """처음 회차가 끊겨 다시 돌다 한도 — 풀린 뒤 한도 다시 만들기를 한 번 한다(같은 줄)."""
+    sched, _ = _retrier(db)
+    _killed(db, sched, lambda: sched.run_due(kst(10, 52)))
+    sched, made = _retrier(db, FakeAI(fail={"cluster": AiError("한도", "limit", utc(kst(12, 30)))}))
+    sched.close_interrupted()
+    run = sched.run_due(kst(11, 0))
+    assert run.error_kind == "limit" and not run.stats.get("retry") and sched.run_due(kst(11, 5)) is None
+    sched, made = _retrier(db)
+    sched.close_interrupted()  # 한도 실패 줄은 건드리지 않는다
+    assert sched.run_retry(kst(12, 31)) is None
+    again = sched.run_retry(kst(12, 32))
+    assert again.id == run.id and again.status == "ok" and again.stats["retry"] and len(made) == 1
+    assert sched.run_retry(kst(12, 33)) is None
 
 
 def test_config_fills_missing_keys(tmp_path):
