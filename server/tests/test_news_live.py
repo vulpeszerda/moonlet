@@ -1,17 +1,20 @@
-"""브리핑 회차 진짜 한 번(`pytest -m live tests/test_news_live.py -s`) — 진짜 출처 24곳과 진짜 claude(구독)로, 임시 DB에.
+"""브리핑 회차 진짜 한 번(`pytest -m live tests/test_news_live.py -s`) — 진짜 출처와 진짜 AI로, 임시 DB에.
 
-운영 DB·구성 파일은 건드리지 않는다. 결과 요약(관점별 개수·상위 10개·출처별 성공·실패·시간·토큰)을 찍는다.
+AI는 환경 변수로 고른다(없으면 Claude 구독, LEADER-1101 6): NEWS_LIVE_AGENT(claude·codex·kimi·grok·openrouter) · NEWS_LIVE_MODEL · NEWS_LIVE_EFFORT.
+운영 DB·구성 파일(config.json·ai.json)은 건드리지 않는다. 결과 요약(관점별 개수·상위 10개·출처별 성공·실패·시간·토큰)을 찍는다.
 """
 
 import json
+import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
 
-from moonlet_server.config import get_settings
+from moonlet_server.config import Settings
 from moonlet_server.db import Database
-from moonlet_server.news.ai import ClaudeCli
+from moonlet_server.news import ai_choice
+from moonlet_server.news.ai import NewsAi
 from moonlet_server.news.config import DEFAULT_CONFIG
 from moonlet_server.news.fetch import HttpFetcher
 from moonlet_server.news.models import NewsIssue, NewsRunItem
@@ -19,18 +22,21 @@ from moonlet_server.news.pipeline import Pipeline
 
 
 @pytest.mark.live
-def test_live_round(tmp_path):
+def test_live_round(tmp_path, monkeypatch):
+    for name in [k for k in os.environ if k.startswith("MOONLET_NEWS_")]:  # conftest가 돌려 둔 가짜 경로를 되돌린다
+        monkeypatch.delenv(name)
     db = Database(f"sqlite:///{tmp_path / 'news.db'}")
     db.create_all()
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
-    settings = get_settings()
     now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
     fetcher = HttpFetcher(tmp_path / "etags.json")
-    ai = ClaudeCli(settings.claude_bin, settings.claude_config_dir)
+    agent = os.environ.get("NEWS_LIVE_AGENT", "claude")
+    value = {**ai_choice.fresh(agent), **{k: os.environ[f"NEWS_LIVE_{k.upper()}"] for k in ("model", "effort") if os.environ.get(f"NEWS_LIVE_{k.upper()}")}}
+    ai = NewsAi.build(Settings(_env_file=None), ai_choice.resolve_all({"all": value, "stages": {}}, cfg["models"]))
     real_ask = ai.ask
 
-    def ask(stage, model, system, prompt):  # 답 모양만 찍는다(묶음 수·첫 묶음)
-        answer = real_ask(stage, model, system, prompt)
+    def ask(stage, system, prompt):  # 답 모양만 찍는다(묶음 수·첫 묶음)
+        answer = real_ask(stage, system, prompt)
         groups = answer.get("groups") if isinstance(answer, dict) else None
         print("NEWS-LIVE-ANSWER", stage, json.loads(prompt).get("task", "")[:12], type(answer).__name__,
               list(answer)[:5] if isinstance(answer, dict) else None, len(groups or []),

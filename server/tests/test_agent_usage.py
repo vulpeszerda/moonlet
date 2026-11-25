@@ -246,7 +246,7 @@ def test_screen_cards_bars_and_versions(client, fake_clis, monkeypatch):
     claude, codex, kimi, rest = cards
     # 숫자·막대는 쓴 %(100 = 다 씀, 막대는 쓴 만큼 참 — LEADER-916)
     assert texts(claude)[1:] == ["5시간 세션", "37% 사용", "2시간 13분 뒤 초기화 (" + texts(claude)[3][-6:],
-                                 "이번 주", "85% 사용", texts(claude)[6], "버전 2.1.281 · 새 버전 2.1.326"]
+                                 "이번 주", "85% 사용", texts(claude)[6], "브리핑 기사 모음에 쓰는 중", "버전 2.1.281 · 새 버전 2.1.326"]
     assert texts(claude)[6].startswith("2일 19시간 뒤 초기화 (")
     bars = [n for n in walk(claude) if n.get("type") == "progress"]
     assert [(b["value"], b["color"], b["variant"]) for b in bars] == [(0.37, "success", "linear"), (0.85, "danger", "linear")]
@@ -357,7 +357,7 @@ def version_line(card_node, key) -> tuple[list, list]:
     buttons = [(b["label"], b["action"]["name"]) for b in walk(card_node) if b.get("type") == "button" and b["action"].get("args", {}).get("a") == key]
     # 버전 글(" · ")·초기화 시각 글을 뺀 작은 글
     lines = [(n["color"], n["text"]) for n in walk(card_node) if n.get("type") == "text" and n.get("style") == "body_small"
-             and " · " not in n["text"] and "초기화" not in n["text"]]
+             and " · " not in n["text"] and "초기화" not in n["text"] and "브리핑" not in n["text"]]
     return buttons, lines
 
 

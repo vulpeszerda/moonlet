@@ -39,7 +39,43 @@ from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 UI = {"X-Moonlet-UI": "39"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
-ENGINE_OFF = {"admin-cc-reconnecting"}  # 세션 엔진만 꺼진 채 그리는 장면
+LONG_MODEL = "nousresearch/hermes-4-llama-3.1-405b-instruct-extended-preview"
+# 장면 → (ai.json, 마지막 실패 회차의 까닭). 장면이 끝나면 되돌린다
+NEWS_AI = {
+    "news-pick-mix": ({"all": {"agent": "codex", "model": "gpt-6.1-sol", "effort": ""}, "stages": {
+        "cluster": {"agent": "claude", "model": "", "effort": "low"}, "write": {"agent": "openrouter", "model": LONG_MODEL, "effort": ""},
+        "translate": {"agent": "kimi", "model": "kimi-code/kimi-for-coding-highspeed", "effort": ""}}}, {"agent": "grok", "why": "timeout"}),
+    "news-pick-off": ({"all": {"agent": "codex", "model": "gpt-6-luna", "effort": "low"}, "stages": {}}, None),
+    "news-pick-models": ({"all": {"agent": "openrouter", "model": "", "effort": ""}, "stages": {}}, None),
+    "news-pick-fail": ({"all": {"agent": "openrouter", "model": LONG_MODEL, "effort": ""}, "stages": {
+        "rank": {"agent": "grok", "model": "", "effort": "low"}}}, {"agent": "kimi", "why": "model"}),
+}
+
+
+@contextlib.contextmanager
+def news_ai_scene(client, scene, run_id):
+    """기사 모음 AI 장면: ai.json을 쓰고 마지막 실패 회차의 까닭을 바꿨다가 되돌린다."""
+    if scene is None:
+        yield
+        return
+    from moonlet_server.news import ai_choice
+    from moonlet_server.news.models import NewsRun
+    conf, fail = scene
+    path = ai_choice.ai_path(client.app.state.settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(conf))
+
+    def put(stats):
+        with client.app.state.db.open() as s:
+            s.get(NewsRun, run_id).stats = stats
+            s.commit()
+    put({"fail": fail} if fail else None)
+    yield
+    put(None)
+    path.unlink()
+
+
+ENGINE_OFF = {"news-pick-off", "admin-cc-reconnecting"}  # 세션 엔진만 꺼진 채 그리는 장면
 DEVICE = {"deploy.family": {"X-Moonlet-Client": "android/36/snapshot", "X-Moonlet-Release": "android"},  # 그 화면을 연 기기
           "deploy": {"X-Moonlet-Client": "desktop/38/snapshot", "X-Moonlet-Release": "desktop"}}
 STOCK_OTHER = {"X-Moonlet-Client": "android/117/phone-0009"}  # 아직 등록하지 않은 휴대폰
@@ -155,6 +191,13 @@ SNAPSHOTS = [
     ("news", "news", {}),
     ("news-ai", "news", {"p": "ai"}),
     ("news-saved", "news/saved", {}),
+    # 기사 모음 AI(LEADER-1101 6, UX-322): 모두 기본(지난 회차는 Claude 한도 실패) · 전체 Codex + 단계마다 다르게(긴 모델 이름) ·
+    # 엔진 꺼짐 · OpenRouter 모델 고르기 · 긴 까닭의 실패 줄. 값·실패 까닭은 NEWS_AI
+    ("news-pick", "news/ai", {}),
+    ("news-pick-mix", "news/ai", {}),
+    ("news-pick-off", "news/ai", {}),
+    ("news-pick-models", "news/ai/models", {}),
+    ("news-pick-fail", "news", {}),
     # 기사 상세(② PR-3·4): 렌더러 33 앱은 앱 화면으로 그린다 — 이 SDUI 화면은 그것을 모르는 앱·되살리기 확인용(제목·요약·[원문 열기])
     ("news-article", "news/article", {"id": "news-issue"}),
     ("checklist-add", "checklist/add", {}),
@@ -741,6 +784,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
             (bin_dir / "data.json").write_text(json.dumps({**json.loads(kept), "board": SCENE_BOARDS[name]}, ensure_ascii=False))
         with usage_fakes(logged_in=name != "admin-usage-logout") if route == "admin.usage" else contextlib.nullcontext(), \
                 node_scene(bin_dir, NODE_SCENES.get(name)), \
+                news_ai_scene(client, NEWS_AI.get(name), news["failed"]), \
                 stock_scene(client.app, name, stock_ids), \
                 mock.patch.object(client.app.state.stock.phones, "phones", lambda *a: []) if name == "stock-order-nophone-pc" else contextlib.nullcontext(), \
                 mock.patch.object(client.app.state.stock, "registered_at", lambda u: None) if name == "stock-nokey" else contextlib.nullcontext():
@@ -1039,10 +1083,12 @@ def model_sheet_screen(j: dict) -> dict:
     return {k: v for k, v in j.items() if k not in ("composer", "dock", "refresh")} | {"title": s["title"], "body": s["body"]}
 
 
-MENU_SHEETS = {"stock", "tf-module", "tf-node", "admin-usage"}
+MENU_SHEETS = {"stock", "tf-module", "tf-node", "admin-usage", "news", "news-pick-fail"}
 # 본문 줄을 누르면 여는 바텀시트: 장면 → [(파일 뒤 이름, 시트 제목)]
 ROW_SHEETS = {"tf-module-info": [("modelsheet", "모델 · 노력"), ("agentsheet", "에이전트")],
-              "tf-settings": [("modelsheet", "모델 · 노력")]}
+              "tf-settings": [("modelsheet", "모델 · 노력")],
+              "news-pick": [("agentsheet", "에이전트"), ("modelsheet", "모델"), ("effortsheet", "노력(생각 깊이)"), ("stagesheet", "순위")],
+              "news-pick-mix": [("modelsheet", "모델"), ("effortsheet", "노력(생각 깊이)"), ("stagesheet", "카드 글")]}
 
 
 def row_sheet_screen(j: dict, title: str) -> dict:

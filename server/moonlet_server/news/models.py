@@ -65,7 +65,7 @@ class NewsRun(Base):
     error: Mapped[str | None] = mapped_column(Text)
     error_kind: Mapped[str | None] = mapped_column(String(16))  # limit(구독 한도) · ai · fetch · bug · restart(서버 재시작으로 끊김)
     sources: Mapped[dict | None] = mapped_column(JSON)  # 출처 id → {ok, items, new, ms, error, fail_streak}
-    stats: Mapped[dict | None] = mapped_column(JSON)  # 관점별 개수·탈락, 한도면 resets_at(풀리는 시각 UTC), 다시 만들었으면 retry
+    stats: Mapped[dict | None] = mapped_column(JSON)  # 관점별 개수·탈락, 한도면 resets_at(풀리는 시각 UTC), 다시 만들었으면 retry, 쓴 AI는 ai·ai_cost_usd, AI 탓 실패는 fail
     ai_calls: Mapped[int] = mapped_column(Integer, default=0)
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)  # 캐시 읽기·쓰기 포함
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
@@ -120,7 +120,7 @@ class NewsUserOpen(Base):
 
 
 class NewsTranslation(Base):
-    """해외 기사(대표 기사) 한국어 번역 읽기 화면 HTML(집주인 지시 LEADER-1033, 결정 UP-300 가 — Claude 구독 번역).
+    """해외 기사(대표 기사) 한국어 번역 읽기 화면 HTML(집주인 지시 LEADER-1033, 결정 UP-300 가 — 집주인이 고른 AI, 기본 Claude 구독).
     기사마다 한 번만 번역한다. ok=False는 번역을 해 봤으나 못 쓴 것(다시 하지 않는다). 새 표라 재시작 때 빈 표만 생긴다(UP-76)."""
 
     __tablename__ = "news_translation"

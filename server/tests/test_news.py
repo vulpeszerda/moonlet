@@ -70,11 +70,11 @@ class FakeAI:
         self.wrap = wrap
         self.prompts: dict[str, list] = {"cluster": [], "rank": [], "write": [], "translate": []}
 
-    def ask(self, stage, model, system, prompt):
-        answer = self._ask(stage, model, system, prompt)
+    def ask(self, stage, system, prompt):
+        answer = self._ask(stage, system, prompt)
         return {"answer": answer} if self.wrap else answer  # 실측: 모델이 지시 칸 이름으로 한 겹 감싸 보냈다
 
-    def _ask(self, stage, model, system, prompt):
+    def _ask(self, stage, system, prompt):
         data = json.loads(prompt)
         self.prompts[stage].append(data)
         self.tally.add(stage, {"input_tokens": 100, "output_tokens": 10, "cache_read_input_tokens": 5}, 3)
@@ -270,8 +270,8 @@ class LeadAI(FakeAI):
         super().__init__()
         self.lead_word = lead_word
 
-    def _ask(self, stage, model, system, prompt):
-        answer = super()._ask(stage, model, system, prompt)
+    def _ask(self, stage, system, prompt):
+        answer = super()._ask(stage, system, prompt)
         if stage == "cluster":
             titles = {a["id"]: a["title"] for a in json.loads(prompt)["articles"]}
             for g in answer["groups"]:

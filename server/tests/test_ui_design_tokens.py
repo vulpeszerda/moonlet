@@ -53,7 +53,7 @@ def test_card_screens_use_grouped_background(env):
     grouped = {"home", "home.family", "all", "all.family", "releases.family", "releases-version.family", "releases-version-none.family", "deploy.family", "deploy", "tf", "tf-node", "tf-paused", "tf-node-paused", "tf-resume-failed", "tf-resuming", "tf-module", "tf-module-info", "tf-module-info-viewonly", "tf-settings", "tf-module-doc", "tf-module-chat-old-app", "tf-ticket", "tf-ticket-chat", "tf-ticket-thread", "tf-ticket-waiting", "tf-ticket-waiting-progress",
                    "tf-ticket-await", "tf-ticket-two-blockers", "tf-ticket-long-chain", "tf-ticket-idle", "tf-ticket-doing", "tf-ticket-done", "tf-past", "tf-access", "tf-access-instance",
                "admin-secrets", "admin-secrets-add", "admin-secrets-edit", "admin-usage", "admin-usage-logout",
-               "news", "news-ai", "news-saved", "news-article"}
+               "news", "news-ai", "news-saved", "news-article", "news-pick", "news-pick-mix", "news-pick-off", "news-pick-fail"}
     grouped |= {name for name, route, _ in SNAPSHOTS if route.split("/")[0] == "stock"}
     bgs = {name: r.json().get("bg") for name, r in render_snapshots(env, V3)}
     assert {name for name, bg in bgs.items() if bg == "bg_grouped"} == grouped

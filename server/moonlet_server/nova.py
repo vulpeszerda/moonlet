@@ -102,7 +102,9 @@ def _news_context(ctx: UiContext) -> str:
         "## 지금 구성(config.json)", dump(_news_cfg(ctx)), "",
         "## 최근 회차(최근 순, 3회차) — perspectives: articles 받은 기사 · dropped_articles 묶지 못해 빠진 기사 · "
         "new_issues 찾은 새 이슈 · passed 탈락선 통과 이슈 · kept 관점 상한 안에 남은 이슈(새 소식 → 업데이트 → 나머지 순, 그 안에서 점수순) · "
-        "shown 회차에 실린 수 · new_shown 그중 처음 실린 새 소식",
+        "shown 회차에 실린 수 · new_shown 그중 처음 실린 새 소식. "
+        "ai: 단계(cluster 묶기·점수 · rank 순위 · write 카드 글 · translate 번역)마다 쓴 에이전트·모델·노력(빈 글 = 기본, null = 안 적은 옛 회차) · "
+        "ai_cost_usd OpenRouter 요금",
         *([dump(r) for r in runs] or ["(아직 끝난 회차가 없어요)"]), "",
         "## 피드백 집계(모든 사람, 지금까지) — 관점별 ♡ liked · 관심 없음 hidden · 지나침 skipped · 읽음 read, 출처 덜 보기 muted_sources(출처 → 사람 수)",
         dump(news_feed.feedback_summary(db)),

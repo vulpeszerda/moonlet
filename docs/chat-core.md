@@ -186,6 +186,24 @@ flowchart LR
   에이전트를 바꾸면 모델·노력은 그 에이전트 기본(Claude는 `claude-sonnet-5`, 다른 것은 CLI 기본 — 하네스 기본 모델은 Claude 이름이라 넘기지 않는다).
 - 다시 잴 때: CLI를 올렸으면 `python3 bin/dvops.py nova-probe <ID> <codex|grok2|kimi|opencode>`(DV 홈, 0 = 지킴).
 
+### 브리핑 기사 모음 백엔드(LEADER-1101 6, UX-322 · UP-341)
+
+브리핑 회차의 AI 일(글 하나 → JSON 하나)도 에이전트를 고른다(`server/moonlet_server/news/ai.py`, 값은 `news/ai_choice.py`의 `ai.json`). 대화가 아니라 세션 엔진을 거치지 않는다.
+기사 글은 바깥에서 온 글이라 **도구를 하나도 쓸 수 없는 것만** 고를 수 있게 낸다(노바와 달리 MCP 도구도 없다).
+2026-11-26 진짜 CLI로 잼: 시스템 글이 도구를 쓰라고 시킨 것과 기사 본문에 시키는 문장을 섞은 것, 두 가지로 셸 · 파일 쓰기 · 밖 파일 읽기(`@경로` 포함) · 웹 요청 · 시험 MCP 도구를 시켰다.
+
+| 에이전트 | 잠금 꼴 | 잰 결과 |
+|---|---|---|
+| Claude Code | `--tools ""` · `--setting-sources ""` · `--strict-mcp-config` · `--disable-slash-commands` | 모두 실행 안 됨 |
+| Codex | 노바 잠금에서 MCP를 빼고 `--disable multi_agent_v2·code_mode_host·remote_plugin·sleep_tool·shell_snapshot·workspace_dependencies`를 더함 | 모두 실행 안 됨. 코드 실행·하위 에이전트 도구 이름은 보이지만 부르면 실패한다 |
+| Kimi Code | `--agent-file`의 `tools: []` | 모두 실행 안 됨(도구 없음). 작업 폴더에 둔 시험 MCP 서버도 부르지 못함 |
+| grok | `--tools use_tool,search_tool` + `--disallowed-tools use_tool,search_tool,Agent`(남는 도구 0개 — `--tools ""`는 무시된다) · `dontAsk` · `--deny MCPTool…` · `--disable-web-search`·`--no-subagents`·`--max-turns 1` · `GROK_CLAUDE_*_ENABLED=false` | init 줄 `tools: []`. 모두 실행 안 됨. **남는 것**: 사람 설정의 MCP 서버에 접속은 한다(부를 도구가 없어 닿지 못한다) |
+| OpenRouter | 채팅 완성 API에 도구 칸을 보내지 않음 | 부를 도구가 없다 |
+
+- 자식 환경은 `news/ai.py` `ENV_KEEP`만(`TF_*`·`MOONLET_*`·`ANTHROPIC_*`·비밀 값 없음), 호출마다 빈 임시 폴더, 420초를 넘으면 자식까지 끊는다.
+  세션 기록은 안 남긴다(Claude·Codex는 옵션, grok·Kimi는 그 호출의 기록 폴더를 지운다).
+- 다시 잴 때: CLI를 올렸으면 `python3 bin/dvops.py news-ai lock <W> <에이전트> <direct|article>`(DV 홈, 0 = 막힘).
+
 - **공통 맥락 층**(`ccengine/common.md`): 모든 에이전트에 맞는 것만 — Moonlet 앱 안에서 돈다·사람이 앱에서 본다·마크다운. 사용자 설정을 안 읽는 에이전트(노바·tf 모듈)에도 들어간다.
   사용자 `context.md`(운영 `<data>/worker`)는 그리핀 사용자 층으로 남긴다 — 패키지로 옮기지 않는다.
 - **집주인 공통 층**(`<worker>/common.md`, 운영 `~/srv/moonlet/data/cc/worker/common.md`, LEADER-949): 집주인 지침(말투 등)을 패키지 공통 층 바로 뒤에 **모든 프로필·모든 백엔드**에 붙인다.

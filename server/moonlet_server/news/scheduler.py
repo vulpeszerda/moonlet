@@ -2,7 +2,7 @@
 
 회차 기준 시각(07·11·15·19·23시 KST, 구성 `slots`)의 10분 전에 시작한다. 서버가 꺼져 놓쳤으면 켜질 때 마지막 회차가
 60분 안이면 한 번 따라잡는다. 한 회차는 한 번만 돈다(`news_runs.slot_at` 유일) — 실패한 회차는 다음 회차에 맡긴다. 예외 둘:
-- 한도(LEADER-1101):마지막 회차가 구독 한도로 실패했고 풀리는 시각(`stats.resets_at`)을 알면, 그 시각 2분 뒤 같은 줄로 한 번만 다시 돈다
+- 한도(LEADER-1101, Claude만 — 다른 에이전트는 풀리는 시각을 읽지 않는다): 마지막 회차가 구독 한도로 실패했고 풀리는 시각(`stats.resets_at`)을 알면, 그 시각 2분 뒤 같은 줄로 한 번만 다시 돈다
   (다음 회차 시작까지 30분이 안 남았으면 안 한다).
 - 재시작(#901): 회차 도중 서버가 꺼져 running으로 남은 기록은 켜질 때 실패(`restart`)로 적고, 따라잡기 시간 안이면 같은 줄로 다시 돈다.
 둘 다 루프 하나에서 차례로 돌아 회차끼리 겹치지 않는다. 한도로 다시 만들다 끊겨도 `stats.retry`는 남아 한도 다시 만들기는 한 번뿐이다.
@@ -14,7 +14,8 @@ from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from .ai import ClaudeCli
+from . import ai_choice
+from .ai import NewsAi
 from .config import config_path, load_config
 from .fetch import HttpFetcher
 from .models import NewsRun
@@ -86,8 +87,9 @@ class NewsScheduler:
 
     def _pipeline(self, cfg: dict) -> Pipeline:
         fetcher = HttpFetcher(self.path.parent / "etags.json")
-        ai = ClaudeCli(self.settings.claude_bin, self.settings.claude_config_dir)
-        return Pipeline(self.db, cfg, fetcher, ai)
+        # 집주인이 고른 AI는 회차마다 시작할 때 한 번 읽는다(다시 만들기도 그때 값으로) — 도중에 바꿔도 이 회차는 번역까지 그대로
+        choices = ai_choice.resolve_all(ai_choice.load(ai_choice.ai_path(self.settings)), cfg.get("models"))
+        return Pipeline(self.db, cfg, fetcher, NewsAi.build(self.settings, choices))
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._loop())

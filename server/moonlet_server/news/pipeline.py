@@ -6,6 +6,8 @@
 
 - AI가 한 번이라도 실패하면(구독 한도 포함) 회차는 `failed`로 남고 스냅샷을 쓰지 않는다 — 화면은 지난 스냅샷을 보인다.
   2단계를 못 거친 기사는 `scored_at`이 비어 다음 회차가 다시 본다.
+- 단계마다 무엇으로 부를지는 AI 쪽이 안다(news/ai.NewsAi — 집주인이 고른 에이전트·모델·노력). 쓴 것은 `stats.ai`·`stats.ai_cost_usd`,
+  AI 탓 실패는 `stats.fail`({agent, why})에 남긴다.
 - 구독 한도로 실패했고 풀리는 시각을 알면 `stats.resets_at`(UTC)에 남긴다 — 스케줄러가 그 뒤 같은 줄로 한 번 다시 돈다(`stats.retry`).
 - 이슈의 종류(자리를 주는 순서이자 스냅샷 state): new 어느 성공 회차에도 실린 적 없음 · update 마지막으로 실린 회차 뒤에 진전 · same 나머지.
   새 소식에 자리를 먼저 준다(집주인 결정 UP-330 A).
@@ -55,13 +57,16 @@ SYSTEM = ("너는 한국 가족이 보는 뉴스 브리핑의 편집자다. 받�
 
 
 def _unwrap(answer, key: str) -> list:
-    """답에서 key 목록을 꺼낸다. 모델이 지시 칸 이름으로 한 겹 감싸 보내도(실측: {"answer": {"groups": …}}) 받는다."""
-    for _ in range(2):
+    """답에서 key 목록을 꺼낸다. 모델이 지시 칸 이름으로 한 겹 감싸 보내도(실측: {"answer": {"groups": …}}), 감싸지 않고 목록만 보내도
+    (실측: OpenRouter deepseek [{"articles": …}, …], DV-2021) 받는다."""
+    for _ in range(3):
+        if isinstance(answer, list):
+            return answer[0][key] if len(answer) == 1 and isinstance(answer[0], dict) and isinstance(answer[0].get(key), list) else answer
         if not isinstance(answer, dict):
             return []
         if isinstance(answer.get(key), list):
             return answer[key]
-        inner = [v for v in answer.values() if isinstance(v, dict)]
+        inner = [v for v in answer.values() if isinstance(v, (dict, list))]
         answer = inner[0] if len(answer) == 1 and inner else None
     return []
 
@@ -138,7 +143,7 @@ class Pipeline:
                 return None
             run_id = run.id
         t0 = time.monotonic()
-        status, error, kind, resets_at = "ok", None, None, None
+        status, error, kind, resets_at, fail = "ok", None, None, None, None
         reps: list[int] = []
         try:
             with self.db.open() as s:
@@ -157,6 +162,7 @@ class Pipeline:
                 s.commit()
         except AiError as e:
             status, error, kind, resets_at = "failed", str(e), e.kind, e.resets_at
+            fail = e.agent and {"agent": e.agent, "why": e.why}
             log.warning("브리핑 회차 %s 실패(%s): %s", slot_at, kind, e)
         except Exception as e:  # 회차 하나가 서버를 멈추지 않게
             status, error, kind = "failed", f"{type(e).__name__}: {e}", "bug"
@@ -169,7 +175,8 @@ class Pipeline:
             run.sources = self.source_info
             run.stats = {**self.stats, "seconds": round(time.monotonic() - t0, 1),
                          **({"retry": run.stats["retry"]} if (run.stats or {}).get("retry") else {}),
-                         **({"resets_at": resets_at.isoformat()} if resets_at else {})}
+                         **({"resets_at": resets_at.isoformat()} if resets_at else {}), **({"fail": fail} if fail else {}),
+                         **(tally.stats() if tally is not None else {})}
             if tally is not None:
                 run.ai_calls, run.input_tokens, run.output_tokens = tally.calls, tally.input_tokens, tally.output_tokens
                 run.usage = tally.as_dict()
@@ -198,13 +205,13 @@ class Pipeline:
     def _translate(self, run_id: int, reps: list[int], tally) -> NewsRun | None:
         """번역 결과(수·걸린 시간·토큰)를 회차 기록 stats.translate·usage에 더한다. 번역이 실패해도 회차는 성공 그대로."""
         try:
-            got = run_translations(self.db, self.ai, self.cfg, self.fetcher, reps, utcnow())
+            got = run_translations(self.db, self.ai, self.fetcher, reps, utcnow())
         except Exception:  # 번역이 회차 결과를 바꾸지 않게
             log.exception("브리핑 번역 단계 실패(회차 %s)", run_id)
             return None
         with self.db.open() as s:
             run = s.get(NewsRun, run_id)
-            run.stats = {**(run.stats or {}), "translate": got}
+            run.stats = {**(run.stats or {}), "translate": got, **(tally.stats() if tally is not None else {})}
             if tally is not None:
                 run.ai_calls, run.input_tokens, run.output_tokens = tally.calls, tally.input_tokens, tally.output_tokens
                 run.usage = tally.as_dict()
@@ -313,9 +320,8 @@ class Pipeline:
                 NewsIssue.perspective == perspective, NewsIssue.last_article_at >= open_since)
                 .order_by(NewsIssue.score.desc()).limit(CLUSTER_MAX_OPEN)))
             jobs.append((perspective, articles, issues, self._cluster_prompt(perspective, articles, issues)))
-        model = self.cfg["models"]["cluster"]
         with ThreadPoolExecutor(max_workers=4) as pool:
-            futures = [pool.submit(self.ai.ask, "cluster", model, SYSTEM, prompt) for *_, prompt in jobs]
+            futures = [pool.submit(self.ai.ask, "cluster", SYSTEM, prompt) for *_, prompt in jobs]
             answers = [f.result() for f in futures]  # 하나라도 실패하면 AiError가 회차를 실패로
         # 이슈를 만드는 것은 이 파이프라인뿐이라 id를 미리 매긴다(DB에 넣지 않고도 이슈를 가리키게)
         self.next_issue_id = (s.scalar(select(func.max(NewsIssue.id))) or 0) + 1
@@ -483,7 +489,7 @@ class Pipeline:
             "items": items,
             "reply_shape": {"ranking": [{"id": "이슈 id", "impact": "1~100", "same_as": "같은 사건인 다른 이슈 id 또는 null"}]},
         }, ensure_ascii=False)
-        answer = self.ai.ask("rank", self.cfg["models"]["rank"], SYSTEM, prompt)
+        answer = self.ai.ask("rank", SYSTEM, prompt)
         given = {}
         ranking = _unwrap(answer, "ranking")
         self.stats["ranked_by_ai"] = len(ranking)
@@ -537,9 +543,8 @@ class Pipeline:
                 "reply_shape": {"cards": [{"id": "이슈 id", "title": "", "summary": "", "why": "", "changed": None,
                                       "questions": [""]}]},
             }, ensure_ascii=False))
-        model = self.cfg["models"]["write"]
         with ThreadPoolExecutor(max_workers=3) as pool:
-            answers = [f.result() for f in [pool.submit(self.ai.ask, "write", model, SYSTEM, b) for b in batches]]
+            answers = [f.result() for f in [pool.submit(self.ai.ask, "write", SYSTEM, b) for b in batches]]
         by_id = {i.id: i for i in need}
         written = 0
         for answer in answers:

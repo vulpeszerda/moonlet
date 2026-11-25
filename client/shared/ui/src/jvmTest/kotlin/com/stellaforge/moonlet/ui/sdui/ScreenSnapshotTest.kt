@@ -88,6 +88,12 @@ class ScreenSnapshotTest {
             File(out, "$name.skeleton.phone.png").writeBytes(png(draw(null, PHONE_HEIGHT, skeleton = skeletonOf(screen))))
             // 예약 작업 화면·폭을 준 폼 화면(max_width, 렌더러 26)은 데스크톱 폭으로도(LEADER-701 — 폰·데스크톱 둘 다 보고 고친다): <이름>.desktop.png
             if (name.startsWith("admin-cc-schedule") || screen.maxWidth != null) File(out, "$name.desktop.png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, widthDp = DESKTOP_WIDTH)))
+            // 브리핑 ⋮ 시트와 기사 모음 AI(UX-322): 화면·시트 본문을 데스크톱 폭으로, 라이트·다크
+            if (name.startsWith("news-pick") || name == "news-menusheet") {
+                for ((suffix, mode) in listOf("dark." to ThemeMode.DARK, "" to ThemeMode.LIGHT)) {
+                    File(out, "$name.${suffix}desktop.png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, mode, widthDp = DESKTOP_WIDTH)))
+                }
+            }
             drawGriffin(out, name, screen, element)
             drawSearch(out, name, screen, element)
         }
