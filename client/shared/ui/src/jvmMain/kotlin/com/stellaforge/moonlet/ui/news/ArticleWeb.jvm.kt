@@ -148,26 +148,31 @@ internal fun parseSeen(raw: String?): Seen? = runCatching {
 internal class Trail {
     enum class Move { Same, Forward, Back }
 
-    private val origins = ArrayList<Double>()
+    private val docs = ArrayList<Seen>()
+
+    /** 방금 돌아온 문서에서 읽던 자리. */
+    var y = 0
+        private set
 
     fun next(before: Seen?, now: Seen, appBack: Boolean, appOpen: Boolean): Move {
         if (before == null) return Move.Same
-        val seen = origins.lastIndexOf(now.origin)
+        val seen = docs.indexOfLast { it.origin == now.origin }
         return when {
-            appBack || !appOpen && origins.isNotEmpty() && (now.returned || seen >= 0) -> {
-                val keep = if (seen >= 0) seen else origins.size - 1
-                while (origins.size > maxOf(keep, 0)) origins.removeAt(origins.lastIndex)
+            appBack || !appOpen && docs.isNotEmpty() && (now.returned || seen >= 0) -> {
+                y = 0
+                val keep = if (seen >= 0) seen else docs.size - 1
+                while (docs.size > maxOf(keep, 0)) y = docs.removeAt(docs.lastIndex).y
                 Move.Back
             }
             appOpen || before.entries < now.entries || before.active -> {
-                origins.add(before.origin)
+                docs.add(before)
                 Move.Forward
             }
             else -> Move.Same
         }
     }
 
-    val depth: Int get() = origins.size
+    val depth: Int get() = docs.size
 }
 
 /** 웹뷰가 준 답은 JSON 글로 한 겹 싸여 온다(안 싸인 것도 받는다). */
@@ -223,6 +228,7 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
         }
         // 창 폭이 두 칸 ↔ 한 칸으로 바뀌면 화면 틀이 바뀌어 웹뷰가 새로 만들어진다 — 보던 페이지의 읽던 자리로 되돌린다
         var restore = page.lastY
+        var at = 0
         if (page.opened) page.reattach(this) else page.attach(this)
         var since = System.currentTimeMillis()
         while (true) {
@@ -240,6 +246,10 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
                     val move = trail.next(before, seen, appBack, appOpen)
                     if (move == Trail.Move.Forward) page.clicked()
                     if (move == Trail.Move.Back && !appBack) page.wentBack()
+                    if (move != Trail.Move.Same) {
+                        restore = if (move == Trail.Move.Back) trail.y else 0
+                        at = seen.y
+                    }
                     appBack = false
                     appOpen = false
                     page.started(seen.url)
@@ -259,8 +269,10 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
             }
             if (seen?.ready == "complete" && !page.loaded) page.finished()
             if (restore > 0 && page.ready && seen != null) {
-                if (seen.y == 0) eval("(function(){window.scrollTo(0,$restore);return 'ok'})()") {}
-                if (page.loaded) restore = 0
+                // 글이 덜 열려 짧으면 갈 수 있는 데까지 가고 다시 해 본다. 사람이 움직였으면 그만둔다
+                if (seen.y == 0 || seen.y == at) at = ask("(function(){window.scrollTo(0,$restore);return ''+Math.round(window.scrollY)})()")?.toIntOrNull() ?: at
+                else restore = 0
+                if (page.loaded && (at == restore || now - since > RESTORE_MS)) restore = 0
             } else if (restore == 0 && seen != null) page.lastY = seen.y
             delay(if (page.ready) SLOW_MS else FAST_MS)
         }
@@ -277,6 +289,7 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
         const val OPEN_MS = 15_000L
         const val ASK_MS = 3_000L
         const val FAST_MS = 120L
-        const val SLOW_MS = 400L
+        const val SLOW_MS = 250L
+        const val RESTORE_MS = 8_000L
     }
 }
