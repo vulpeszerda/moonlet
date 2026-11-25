@@ -45,6 +45,15 @@ DEVICE = {"deploy.family": {"X-Moonlet-Client": "android/36/snapshot", "X-Moonle
 STOCK_OTHER = {"X-Moonlet-Client": "android/117/phone-0009"}  # 아직 등록하지 않은 휴대폰
 STOCK_PC = {"X-Moonlet-Client": "desktop/38/desktop-0001"}
 STOCK_HELD = {"stock-big": BIG, "stock-empty": EMPTY}  # 이 장면만 다른 보유
+STOCK_WAITING = {"stock-wait1": ("pc",), "stock-wait3": ("pc", "alfa", "pccancel"), "stock-wait3-pc": ("pc", "alfa", "pccancel")}  # 홈의 기다리는 줄
+
+
+def stock_scene(app, name: str, ids: dict[str, str]):
+    """주식 홈에 보일 기다리는 주문만 골라 준다(다른 확인 장면의 초안이 섞이지 않게)."""
+    desk = app.state.stock.orders_desk
+    real = desk.waiting
+    want = {int(ids[f"{{stock-{x}}}"]) for x in STOCK_WAITING.get(name, ())}
+    return mock.patch.object(desk, "waiting", lambda user_id: [o for o in real(user_id) if o.id in want])
 
 
 def stock_device(name: str) -> dict:
@@ -167,7 +176,17 @@ SNAPSHOTS = [
     ("stock-order", "stock/order", {"symbol": "000001", "side": "sell"}),
     ("stock-order-enroll", "stock/order", {"symbol": "000002", "side": "buy"}),
     ("stock-order-pending", "stock/order", {"symbol": "000001", "side": "buy"}),
-    ("stock-order-pc", "stock/order", {"symbol": "000001", "side": "buy"}),
+    # PC에서 적고 휴대폰에서 확인(DV-1824): 홈의 기다리는 줄 1·3건 · PC 입력(등록한 휴대폰 있음·없음) · PC 기다림·결과 · 휴대폰에서 본 PC 주문
+    ("stock-wait1", "stock", {}),
+    ("stock-wait3", "stock", {}),
+    ("stock-wait3-pc", "stock", {}),
+    ("stock-order-pc", "stock/order", {"symbol": "000004", "side": "buy"}),
+    ("stock-order-nophone-pc", "stock/order", {"symbol": "000004", "side": "buy"}),
+    ("stock-orders-one-pc", "stock/orders/one", {"id": "TOSS-OPEN"}),
+    *((f"stock-confirm-{s}-pc", "stock/confirm", {"id": f"{{stock-{s}}}"}) for s in ("pc", "pccancel", "pchigh", "market", "moved", "expired", "sending", "accepted")),
+    ("stock-confirm-frompc", "stock/confirm", {"id": "{stock-pc}"}),
+    ("stock-confirm-frompc-none", "stock/confirm", {"id": "{stock-pc}"}),
+    ("stock-confirm-frompchigh", "stock/confirm", {"id": "{stock-pchigh}"}),
     *((f"stock-confirm-{s}", "stock/confirm", {"id": f"{{stock-{s}}}"}) for s in CONFIRM_SCENES),
     ("stock-orders", "stock/orders", {}),
     ("stock-orders-one", "stock/orders/one", {"id": "TOSS-OPEN"}),
@@ -710,6 +729,8 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
             (bin_dir / "data.json").write_text(json.dumps({**json.loads(kept), "board": SCENE_BOARDS[name]}, ensure_ascii=False))
         with usage_fakes(logged_in=name != "admin-usage-logout") if route == "admin.usage" else contextlib.nullcontext(), \
                 node_scene(bin_dir, NODE_SCENES.get(name)), \
+                stock_scene(client.app, name, stock_ids), \
+                mock.patch.object(client.app.state.stock.phones, "phones", lambda *a: []) if name == "stock-order-nophone-pc" else contextlib.nullcontext(), \
                 mock.patch.object(client.app.state.stock, "registered_at", lambda u: None) if name == "stock-nokey" else contextlib.nullcontext():
             broker.held = STOCK_HELD.get(name, HOLDINGS)
             device = stock_device(name) if route.split("/")[0] == "stock" else DEVICE.get(name, {})

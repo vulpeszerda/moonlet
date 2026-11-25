@@ -50,6 +50,7 @@ APPROVAL_MESSAGES = {
     "remote_control": "원격 조종이 켜진 기기에서는 주문할 수 없어요.",
     "platform": "주문은 등록한 Android 휴대폰에서 할 수 있어요.",
     "update": "주문하려면 앱을 업데이트해 주세요.",
+    "no_phone": "주문하려면 휴대폰을 먼저 등록해 주세요",
     "not_enrolled": "이 휴대폰은 주문용으로 등록돼 있지 않아요",
     "signature": "지문 서명이 맞지 않아 보내지 않았어요. 다시 해 주세요",
     "expired": "시간이 지났어요. 다시 해 주세요",

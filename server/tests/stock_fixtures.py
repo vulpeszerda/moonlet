@@ -140,12 +140,19 @@ def fill_stock(app, user_id):
     desk = stock.orders_desk
     buy = lambda **kw: desk.draft(user_id, kw.pop("kind", "buy"), kw.pop("symbol", "000001"), kw.pop("quantity", 3),  # noqa: E731
                                   **({"price": "78000"} | kw))
-    ids = {"waiting": buy().id, "stopped": buy(quantity=15).id, "market": buy(kind="sell", order_type="MARKET", price=None).id,
-           "cancel": desk.draft_cancel(user_id, "TOSS-OPEN").id}
+    ids = {"waiting": buy(made_on="android").id, "stopped": buy(quantity=15, made_on="android").id,
+           "market": buy(kind="sell", order_type="MARKET", price=None, made_on="android").id,
+           "cancel": desk.draft_cancel(user_id, "TOSS-OPEN", made_on="android").id,
+           # PC에서 적은 것(DV-1824)
+           "pc": buy(made_on="desktop").id, "alfa": buy(kind="sell", symbol="ALFA", quantity=1, order_type="MARKET", price=None, made_on="android").id}
+    broker.add_mock("TOSS-BANK", symbol="000004", price="41000")
+    ids["pccancel"] = desk.draft_cancel(user_id, "TOSS-BANK", made_on="desktop").id
+    del broker.orders["TOSS-BANK"]
     stock_ui._NOTICES.put((user_id, "confirm", str(ids["stopped"])), ("power", "주문 가능 금액이 부족해요", float("inf")))
     broker.power["KRW"] = "900000000"
     broker.us = {"today": {"date": "2026-11-25"}}
-    ids["warned"] = buy(symbol="ALFA", quantity=1, price="190").id
+    ids["warned"] = buy(symbol="ALFA", quantity=1, price="190", made_on="android").id
+    ids["pchigh"] = buy(symbol="000001", quantity=1100, price="100000", high_value_ok=True, made_on="desktop").id
     sent = {"sent_ms": NOW + 120_000}
     for name, kw in {
         "expired": {"status": "expired"}, "sending": {"status": "sending", **sent}, "accepted": {"status": "accepted", **sent},
@@ -156,7 +163,7 @@ def fill_stock(app, user_id):
     }.items():
         ids[name] = buy(kind="sell" if name == "moved" else "buy", symbol="000002" if name == "moved" else "000004", quantity=4 if name == "moved" else 2, price="78000").id
         set_order(app, ids[name], **kw)
-    buy(kind="sell", symbol="000002", quantity=4)
+    buy(kind="sell", symbol="000002", quantity=4, made_on="desktop", moved_from=ids["moved"])
     ids["unknown"] = buy().id
     set_order(app, ids["unknown"], status="unknown", code="no_answer", **sent)
     broker.add_mock("TOSS-LIKE", quantity="3", price="78000", status="PENDING", orderedAt="2026-11-25T14:33:08+09:00")
@@ -165,4 +172,5 @@ def fill_stock(app, user_id):
     broker.override["/cdn-cgi/trace"] = lambda r: httpx.Response(200, text="ip=203.0.113.10\n")
     stock_ui._FINDS.put((user_id,), "가나")
     stock_ui._FORMS.put((user_id, "000001", "buy"), {"type": "LIMIT", "qty": "3", "price": "78000", "high_for": None})
+    stock_ui._FORMS.put((user_id, "000004", "buy"), {"type": "LIMIT", "qty": "3", "price": "41000", "high_for": None})
     return {f"{{stock-{k}}}": str(v) for k, v in ids.items()}, broker

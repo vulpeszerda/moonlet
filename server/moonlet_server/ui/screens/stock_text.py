@@ -15,6 +15,7 @@ MINUS = "−"  # U+2212
 SIDES = {"BUY": "매수", "SELL": "매도"}
 SESSIONS = {"dayMarket": "데이마켓", "preMarket": "프리마켓", "regularMarket": "정규장", "afterMarket": "애프터마켓"}
 ACCOUNTS = {"BROKERAGE": "종합매매", "OVERSEAS_DERIVATIVES": "해외파생", "PENSION_SAVINGS": "연금저축", "RESHORING_INVESTMENT": "RIA"}
+MADE_ON = {"desktop": "PC에서 적음", "web": "웹에서 적음", "android": "휴대폰에서 적음", "ios": "아이폰에서 적음"}
 ENDED = {"FILLED", "CANCELED", "REJECTED", "REPLACED", "CANCEL_REJECTED", "REPLACE_REJECTED"}
 
 
@@ -148,6 +149,11 @@ def order_price(o: dict[str, Any]) -> str:
 
 def order_left(o: dict[str, Any]) -> str:
     return count(unfilled(o))
+
+
+def made_on(value: Any) -> str:
+    """적은 곳. 없거나 모르는 값이면 빈 글자."""
+    return MADE_ON.get(str(value or ""), "")
 
 
 def side(value: Any) -> str:
