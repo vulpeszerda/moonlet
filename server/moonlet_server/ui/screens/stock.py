@@ -647,7 +647,8 @@ def _share_card(items: list[dict[str, Any]], rate: Decimal | None) -> Node | Non
     if len(vals) < 2:
         return None
     return card(text("보유 비중", style="title_medium"),
-                chart("donut", [n for n, _ in vals], [{"name": "평가액", "values": [int(v) for _, v in vals]}], unit="원"))
+                # 만원·소수 한 자리(#941): 값 글이 짧아 이름 칸이 넓어진다. 5천 원 아래도 0이 되지 않는다
+                chart("donut", [n for n, _ in vals], [{"name": "평가액", "values": [float((Decimal(v) / 10000).quantize(Decimal("0.1"), ROUND_HALF_UP)) for _, v in vals]}], unit="만원"))
 
 
 def _refresh_sectors(ctx: UiContext) -> None:
