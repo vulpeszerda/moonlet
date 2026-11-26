@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from stock_fixtures import (
-    BIG, EMPTY, HOLDINGS, MILLIONS, NOW, PHONE, SIX, ScreenBroker, add_listings, add_phone, clear_memory, holding, make_stock, overview, set_order,
+    BIG, EMPTY, HOLDINGS, LONG, MILLIONS, NOW, PHONE, SIX, ScreenBroker, add_listings, add_phone, clear_memory, holding, make_stock, overview, set_order,
 )
 from test_messaging import auth, client, push  # noqa: F401
 from test_stock import B, ID, ID2, SECRET, SECRET2, me  # noqa: F401
@@ -162,12 +162,21 @@ def test_home_order_values_and_colors(svc, toss, page):
     assert "코스닥" in shown({"body": [index]})
     donut = next(n for n in walk(p["body"]) if n.get("type") == "chart")
     assert donut["kind"] == "donut" and donut["labels"] == ["마바금융", "가나전자", "알파", "다라바이오", "베타"]  # 큰 순
-    assert donut["series"][0]["values"] == [1255500, 942000, 798420, 562000, 198548]
+    # 만원·소수 한 자리(#941) — 값 글이 짧아 이름 칸이 넓다
+    assert donut["series"][0]["values"] == [125.6, 94.2, 79.8, 56.2, 19.9] and donut["unit"] == "만원"
     search, *_, more = p["actions"]  # [돋보기][노바][⋮] — ⋮은 맨 오른쪽(LEADER-1141)
     assert (search["description"], search["action"]["name"]) == ("종목 찾기", "open_find")
     assert [n["headline"] for n in walk(more["action"]["body"]) if n.get("type") == "list_item"] == ["시장", "거래내역", "주문 내역", "주문용 휴대폰", "증권 키"]
     assert p["bg"] == "bg_grouped" and "refresh" not in p  # 스스로 새로 받지 않는다(계좌 조회 초당 1번)
     assert "휴대폰을 등록" not in text_  # 홈에는 등록 줄이 없다(UP-319 A)
+
+
+def test_home_share_donut_long_names_and_small_value(svc, toss, page):
+    """긴 이름(8자)도 그대로 보내고, 5천 원 아래 보유도 0이 아닌 조각으로 남는다(#941)."""
+    toss.held = LONG
+    donut = next(n for n in walk(page("stock")["body"]) if n.get("type") == "chart")
+    assert donut["labels"] == ["삼성바이오로직스", "가나전자", "에스케이하이닉스", "사아중공업"]
+    assert donut["series"][0]["values"] == [162.4, 94.2, 53.0, 0.4] and donut["unit"] == "만원"
 
 
 def test_home_big_amounts_stay_one_line_each(svc, toss, page):

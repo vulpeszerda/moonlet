@@ -29,7 +29,7 @@ from moonlet_server.ui.screens import cc as cc_screen
 
 from cc_fixtures import TF_CHATS, TF_MODULE_TARGET, FakeEngine
 from news_fixtures import fill_history, fill_news
-from stock_fixtures import BIG, CONFIRM_SCENES, EMPTY, HOLDINGS, MILLIONS, PHONE_HEADERS, SIX, fill_stock
+from stock_fixtures import BIG, CONFIRM_SCENES, EMPTY, HOLDINGS, LONG, MILLIONS, PHONE_HEADERS, SIX, fill_stock
 from studio_fixtures import make_character_set, make_set, make_shorts_set, make_video_set
 from test_api import OWNER, login
 from test_ui import action, walk
@@ -80,7 +80,7 @@ DEVICE = {"deploy.family": {"X-Moonlet-Client": "android/36/snapshot", "X-Moonle
           "deploy": {"X-Moonlet-Client": "desktop/38/snapshot", "X-Moonlet-Release": "desktop"}}
 STOCK_OTHER = {"X-Moonlet-Client": "android/117/phone-0009"}  # 아직 등록하지 않은 휴대폰
 STOCK_PC = {"X-Moonlet-Client": "desktop/38/desktop-0001"}
-STOCK_HELD = {"stock-big": BIG, "stock-empty": EMPTY, "stock-six": SIX, "stock-item-big": MILLIONS, "stock-item-six": SIX}  # 이 장면만 다른 보유
+STOCK_HELD = {"stock-big": BIG, "stock-empty": EMPTY, "stock-six": SIX, "stock-long": LONG, "stock-item-big": MILLIONS, "stock-item-six": SIX}  # 이 장면만 다른 보유
 STOCK_POWER = {"stock-power": "28400000"}  # 이 장면만 다른 살 수 있는 돈(원) — 10자 값(#920)
 # 홈의 기다리는 줄. wait1·wait3-pc에는 노바가 적은 초안(두 번째 줄 "노바가 적음", UX-334)
 STOCK_WAITING = {"stock-wait1": ("nova",), "stock-wait3": ("pc", "alfa", "pccancel"), "stock-wait3-pc": ("pc", "nova", "pccancel"),
@@ -226,6 +226,7 @@ SNAPSHOTS = [
     ("stock-r33", "stock", {}),
     ("stock-big", "stock", {}),
     ("stock-six", "stock", {}),
+    ("stock-long", "stock", {}),
     ("stock-power", "stock", {}),
     ("stock-empty", "stock", {}),
     ("stock-nokey", "stock", {}),
