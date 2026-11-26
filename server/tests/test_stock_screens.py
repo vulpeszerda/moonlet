@@ -240,7 +240,8 @@ def every_screen(client, toss, desk, me):  # noqa: F811
     o = desk.draft(me, "buy", "000001", 3, price="78000")
     u = desk.draft(me, "sell", "000001", 3, price="78000")
     set_order(client.app, u.id, status="unknown", sent_ms=NOW)
-    out = [("stock", {}), ("stock/find", {}), ("stock/item", {"symbol": "000001"}), ("stock/order", {"symbol": "000001", "side": "buy"}),
+    m = client.app.state.stock.mandates.draft(me, "000001", "sell", "10", "70000", None, "3", "800000", "2026-12-31", "12월까지 팔아")  # 노바 위임장(DV-2436)
+    out = [("stock", {}), ("stock/mandate", {"id": m.id}), ("stock/find", {}), ("stock/item", {"symbol": "000001"}), ("stock/order", {"symbol": "000001", "side": "buy"}),
            ("stock/order", {"symbol": "000001", "side": "sell"}), ("stock/confirm", {"id": o.id}), ("stock/orders", {}), ("stock/orders/one", {"id": "TOSS-OPEN"}),
            ("stock/unknown", {"id": u.id}), ("stock/key", {}), ("stock/key/edit", {}), ("stock/device", {}),
            ("stock/market", {}), ("stock/sector", {"id": "10", "name": "전기·전자"}), ("stock/history", {})]
@@ -291,6 +292,12 @@ def test_other_persons_orders_are_not_shown(client, svc, toss, desk, auth, menu,
     tap("stock/confirm", "discard", who=who, code=400, id=o.id)
     tap("stock/unknown", "close", who=who, code=400, id=o.id)
     assert desk.get(me, o.id).status == "waiting"
+    # 노바 위임장도 남의 것은 안 보이고 철회·서명도 못 한다(DV-2436)
+    m = svc.mandates.draft(me, "000001", "sell", "10", "70000", None, "3", "800000", "2026-12-31", "12월까지 팔아")
+    assert page("stock/mandate", who=who, code=400, id=m.id)["detail"] == errors.MSG_NO_MANDATE
+    tap("stock/mandate", "end", who=who, code=400, id=m.id)
+    assert tap("stock/mandate", "sign_begin", who=who, version=42, id=m.id, digest=m.digest) == [{"type": "reload"}]  # 서명 명령이 안 내려간다
+    assert svc.mandates.get(me, m.id).status == "draft"
 
 
 def test_stock_key_command_is_never_in_a_screen(client, svc, toss, desk, phone, page, me):  # noqa: F811

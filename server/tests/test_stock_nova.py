@@ -88,8 +88,9 @@ def test_stock_pack_names_engine_tools_and_greeting():
     assert nova_packs.greeting(p) == GREETING
     for need in ("초안만", "지문", "주문했어요", "check_ui", '"route": "stock/confirm"', "지어내지", "1억원"):
         assert need in nova_packs.STOCK_PROMPT, need
-    # 보내기·취소 도구는 없다 — 읽기 여섯 + 초안 하나
-    assert [t.rsplit("__", 1)[1] for t in p.tools] == ["find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "draft_order"]
+    # 보내기·취소·서명 도구는 없다 — 읽기 여섯 + 초안 하나 + 위임장 초안 하나(2단계, DV-2436)
+    assert [t.rsplit("__", 1)[1] for t in p.tools] == ["find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "draft_order",
+                                                        "draft_mandate"]
 
 
 def test_other_packs_keep_their_tools_and_greeting():
@@ -242,9 +243,10 @@ def test_nova_cannot_confirm_without_signature(client, svc, toss, desk, me):  # 
     files["rc_local /stock"] = local.split('@app.post("/stock/{op}")')[1].split("return app")[0]
     for name, text in files.items():
         text = text.replace('"stock/confirm"', "")  # 확인 화면 링크(여는 것만) 글자는 뺀다
-        for word in ("confirm", "send_once", "approve", "approver", "_toss", "desk.discard", "draft_cancel", "stock_key", "Origin("):
+        for word in ("confirm", "send_once", "approve", "approver", "_toss", "desk.discard", "draft_cancel", "stock_key", "Origin(",
+                     "sign_begin", "sign_finish", "mandates.end", "claim", "place("):
             assert word not in text, (name, word)
-    assert stock_mcp.OPS == ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "draft_order")
+    assert stock_mcp.OPS == ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "draft_order", "draft_mandate")
     d = _local(client, "draft_order", symbol="000001", side="buy", quantity="2", order_type="LIMIT", price="78100")
     for op in ("confirm", "approve_begin", "approve_send", "send", "cancel"):
         assert _local(client, op, symbol="000001") == {"ok": False, "error": "모르는 주식 도구다"}, op
@@ -262,7 +264,7 @@ def test_chat_block_may_open_stock_confirm_and_item_only():
         bad = chat_ui.check('{"template": "actions", "data": {"items": [{"label": "x", "do": {"type": "navigate", "route": "%s"}}]}}' % route)
         assert bad.node is None or bad.errors, route
     assert not [a for a in chat_ui.CHAT_UI_ACTIONS if "stock" in a]
-    assert [r for r in chat_ui.NAVIGATE_ROUTES if r.startswith("stock")] == ["stock/confirm", "stock/item"]
+    assert [r for r in chat_ui.NAVIGATE_ROUTES if r.startswith("stock")] == ["stock/confirm", "stock/item", "stock/mandate"]
 
 
 # ---- 엔진 ---------------------------------------------------------------------

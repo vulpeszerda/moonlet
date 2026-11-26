@@ -154,6 +154,19 @@ def draft_order(stock, user_id: int, symbol: str, side: str, quantity: Any, orde
             "note": "초안만 만들었다. 집주인이 확인 화면에서 지문을 대야 나간다. 2분이 지나면 없어진다."}
 
 
+def mandate_view(m) -> dict[str, Any]:
+    return {"id": m.id, "status": m.status, "text": m.text, "sign_by": t.at_ms(m.sign_by_ms).isoformat(timespec="minutes"),
+            "used": m.used, "sold": m.sold, "today_count": m.today_count, "last_note": m.last_note}
+
+
+def draft_mandate(stock, user_id: int, a: dict[str, Any]) -> dict[str, Any]:
+    """위임장 초안만(서명 대기). 서명·고치기·넓히기는 이 파일에 없다 — 서명은 앱 stock/mandate 화면 + 지문에서만."""
+    m = stock.mandates.draft(user_id, str(a.get("symbol") or ""), a.get("sides"), a.get("max_quantity"), a.get("price_min"), a.get("price_max"),
+                             a.get("day_count"), a.get("day_amount"), a.get("until"), a.get("owner_said"))
+    return {**mandate_view(m), "open": {"route": "stock/mandate", "params": {"id": m.id}},
+            "note": "초안만 만들었다. 집주인이 위임장 화면에서 지문으로 서명해야 시작한다. 24시간 안에 서명하지 않으면 버려진다."}
+
+
 def run(stock, user_id: int, op: str, a: dict[str, Any]) -> dict[str, Any]:
     """로컬 창구 /stock/<op>의 본체. 주식 오류는 {ok: False, error}(노바가 그 글을 전한다)."""
     try:
@@ -163,6 +176,8 @@ def run(stock, user_id: int, op: str, a: dict[str, Any]) -> dict[str, Any]:
             return market_status(stock, user_id)
         if op == "holdings":
             return holdings(stock, user_id)
+        if op == "draft_mandate":
+            return draft_mandate(stock, user_id, a)
         if op == "orders":
             return orders(stock, user_id, str(a.get("status") or ""), a.get("symbol"))
         symbol = str(a.get("symbol") or "")
@@ -200,6 +215,15 @@ async def announce(app, user_id: int, order_id: int) -> None:
     task.add_done_callback(ui._TASKS.discard)
 
 
+async def tell_home(app, user_id: int) -> None:
+    """새 위임장 초안을 집주인 기기의 주식 홈에 알린다(서명 대기 줄)."""
+    from . import stock as ui
+    try:
+        await app.state.hub.broadcast({"type": "ui", "topics": [ui.HOME]}, user_ids={user_id})
+    except Exception as e:
+        ui.log.warning("stock nova: 갱신 알림을 보내지 못함 %s", type(e).__name__)
+
+
 def _dump(v: Any) -> str:
     return json.dumps(v, ensure_ascii=False, default=str)
 
@@ -214,6 +238,8 @@ def context(stock, user_id: int, symbol: str | None = None) -> str:
         out += ["", "## 내 보유 요약", f"못 받음: {e.message}"]
     if waiting := stock.orders_desk.waiting(user_id):
         out += ["", "## 확인을 기다리는 초안", _dump([_draft_view(o) for o in waiting])]
+    if mandates := stock.mandates.mine(user_id):
+        out += ["", "## 내 위임장(서명 대기·진행 중)", _dump([mandate_view(m) for m in mandates])]
     if symbol:
         try:
             q = quote(stock, user_id, symbol)

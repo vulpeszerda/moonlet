@@ -36,7 +36,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "41"}
+UI = {"X-Moonlet-UI": "42"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 LONG_MODEL = "nousresearch/hermes-4-llama-3.1-405b-instruct-extended-preview"
@@ -83,7 +83,11 @@ STOCK_PC = {"X-Moonlet-Client": "desktop/38/desktop-0001"}
 STOCK_HELD = {"stock-big": BIG, "stock-empty": EMPTY, "stock-six": SIX, "stock-item-big": MILLIONS, "stock-item-six": SIX}  # 이 장면만 다른 보유
 STOCK_POWER = {"stock-power": "28400000"}  # 이 장면만 다른 살 수 있는 돈(원) — 10자 값(#920)
 # 홈의 기다리는 줄. wait1·wait3-pc에는 노바가 적은 초안(두 번째 줄 "노바가 적음", UX-334)
-STOCK_WAITING = {"stock-wait1": ("nova",), "stock-wait3": ("pc", "alfa", "pccancel"), "stock-wait3-pc": ("pc", "nova", "pccancel")}
+STOCK_WAITING = {"stock-wait1": ("nova",), "stock-wait3": ("pc", "alfa", "pccancel"), "stock-wait3-pc": ("pc", "nova", "pccancel"),
+                 "stock-mandate-home-both": ("nova",)}
+# 홈·주문 내역에 보일 노바 위임장(UX-334 2단계). 그 밖의 장면엔 없다 — 앞선 주식 장면 그림이 그대로다
+STOCK_MANDATES = {"stock-mandate-home-draft": ("m-draft",), "stock-mandate-home-active": ("m-active",),
+                  "stock-mandate-home-both": ("m-draft", "m-active"), "stock-mandate-orders": ("m-done",)}
 OLD_UI = {"stock-r33": {"X-Moonlet-UI": "33"},  # 노바 문양을 못 그리는 옛 앱 — 주식 홈 앱 바에 노바가 없다(⋮만)
           "stock-item-r40": {"X-Moonlet-UI": "40"}}  # info(파랑) 선을 모르는 앱 — 내린 선이 chart_1(UP-346 (가) compat)
 
@@ -93,7 +97,12 @@ def stock_scene(app, name: str, ids: dict[str, str]):
     desk = app.state.stock.orders_desk
     real = desk.waiting
     want = {int(ids[f"{{stock-{x}}}"]) for x in STOCK_WAITING.get(name, ())}
-    return mock.patch.object(desk, "waiting", lambda user_id: [o for o in real(user_id) if o.id in want])
+    md = app.state.stock.mandates
+    mine, kept = md.mine, {int(ids[f"{{stock-{x}}}"]) for x in STOCK_MANDATES.get(name, ())}
+    stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch.object(desk, "waiting", lambda user_id: [o for o in real(user_id) if o.id in want]))
+    stack.enter_context(mock.patch.object(md, "mine", lambda user_id, *a, **kw: [m for m in mine(user_id, *a, **kw) if m.id in kept]))
+    return stack
 
 
 def stock_device(name: str) -> dict:
@@ -247,6 +256,16 @@ SNAPSHOTS = [
     ("stock-order-nophone-pc", "stock/order", {"symbol": "000004", "side": "buy"}),
     ("stock-orders-one-pc", "stock/orders/one", {"id": "TOSS-OPEN"}),
     *((f"stock-confirm-{s}-pc", "stock/confirm", {"id": f"{{stock-{s}}}"}) for s in ("pc", "pccancel", "pchigh", "market", "moved", "expired", "sending", "accepted")),
+    # 노바 전략 위임장(UX-334 2단계): 홈(서명 대기 / 진행 중 / 둘 다) · 위임장 세 상태 · PC 서명 대기 · 주문 내역의 끝난 위임장
+    ("stock-mandate-home-draft", "stock", {}),
+    ("stock-mandate-home-active", "stock", {}),
+    ("stock-mandate-home-both", "stock", {}),
+    ("stock-mandate-draft", "stock/mandate", {"id": "{stock-m-draft}"}),
+    ("stock-mandate-draft-pc", "stock/mandate", {"id": "{stock-m-draft}"}),
+    ("stock-mandate-active", "stock/mandate", {"id": "{stock-m-active}"}),
+    ("stock-mandate-active-pc", "stock/mandate", {"id": "{stock-m-active}"}),
+    ("stock-mandate-done", "stock/mandate", {"id": "{stock-m-done}"}),
+    ("stock-mandate-orders", "stock/orders", {}),
     ("stock-confirm-nova", "stock/confirm", {"id": "{stock-nova}"}),  # 노바가 적은 초안(UX-334) — 휴대폰·PC
     ("stock-confirm-nova-pc", "stock/confirm", {"id": "{stock-nova}"}),
     ("stock-confirm-frompc", "stock/confirm", {"id": "{stock-pc}"}),

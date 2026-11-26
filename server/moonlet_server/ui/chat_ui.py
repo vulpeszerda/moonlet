@@ -107,9 +107,11 @@ FILE_PREFIXES = ("/api/cc/file?", "/api/files/", "/api/tf/attachment?", "/api/st
 TEMPLATES = ("card", "stats", "steps", "actions", "gallery", *FIGURES)
 # 대화 안 navigate가 열 수 있는 화면. 부동산 계산기 결과·계산 화면(노바 계산 답의 버튼, UX-302)은 집주인만 열리는 화면이라
 # 어느 대화에서 열어도 권한 경계는 화면이 지킨다. 주식은 확인 화면·종목 화면 둘만(노바 주식 답의 버튼, UX-334) — 둘 다 여는 것만으로는
-# 아무 일도 없고(확인 화면은 DB만 읽는다), 본인 초안·본인 키로만 그린다. 주문을 보내는 것은 그 화면의 지문 단추뿐이다
-NAVIGATE_ROUTES = ("admin.cc/session", "tf/ticket", "calc/result", "calc/form", "stock/confirm", "stock/item")
-NAVIGATE_HINT = "griffin/<번호> · tf/<티켓 번호> · calc/result·calc/form(params slug) · stock/confirm(params id)·stock/item(params symbol)"
+# 아무 일도 없고(확인 화면은 DB만 읽는다), 본인 초안·본인 키로만 그린다. 주문을 보내는 것은 그 화면의 지문 단추뿐이다.
+# 위임장 화면(stock/mandate, UX-334 2단계)도 같다 — 여는 것만으로는 아무 일도 없고, 서명은 그 화면의 지문 단추뿐이다
+NAVIGATE_ROUTES = ("admin.cc/session", "tf/ticket", "calc/result", "calc/form", "stock/confirm", "stock/item", "stock/mandate")
+NAVIGATE_HINT = ("griffin/<번호> · tf/<티켓 번호> · calc/result·calc/form(params slug) · stock/confirm(params id)·stock/item(params symbol)"
+                 "·stock/mandate(params id)")
 TONE_COLORS = {"accent": ("accent", "accent_soft"), "success": ("success", "status_live_bg"), "warning": ("warning", "warning_bg"),
                "danger": ("danger", "status_blocked_bg"), "info": ("info", "accent_soft")}
 # 한 줄 칸 수 — 칸 폭은 고정하지 않고 남는 폭을 나눈다(weight). 본문이 좁은 tf 티켓(304dp)에서도 2칸·3장(issue #797, UX-286).

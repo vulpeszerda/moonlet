@@ -13,7 +13,7 @@ import sys
 from .permission_mcp import _post, _text
 
 SERVER_NAME = "moonlet_stock"
-OPS = ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "draft_order")
+OPS = ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "draft_order", "draft_mandate")
 TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in OPS)
 
 _SYMBOL = {"type": "string", "description": "종목 코드(국내 6자리 예 005930, 미국 티커 예 AAPL). 모르면 find_stock"}
@@ -42,6 +42,20 @@ _TOOLS = [
          "order_type": {"type": "string", "enum": ["LIMIT", "MARKET"], "description": "LIMIT 지정가(price 필수) · MARKET 시장가"},
          "price": {"type": "string", "description": "지정가(주당, 원 또는 달러). 시장가면 비운다"},
      }, "required": ["symbol", "side", "quantity", "order_type"]}},
+    {"name": "draft_mandate", "description": "전략 위임장 초안을 만든다(서명 대기 — 아직 아무 주문도 나가지 않는다). 집주인이 위임장 화면에서 지문으로 서명해야 "
+                                             "진행 중이 되고, 그 뒤 서버가 장중 30분마다 너를 깨워 이 한도 안에서만 주문한다. 서명된 위임장은 고치거나 넓힐 수 없다 — "
+                                             "바꾸려면 새 초안. 국내 종목만. 24시간 안에 서명하지 않으면 버려진다. 결과: id(위임장 번호 — stock/mandate 링크에 쓴다)·서명할 글.",
+     "inputSchema": {"type": "object", "properties": {
+         "symbol": _SYMBOL,
+         "sides": {"type": "string", "enum": ["sell", "both"], "description": "sell 매도만 · both 매수·매도"},
+         "max_quantity": {"type": "integer", "minimum": 1, "description": "합계 최대 주 수"},
+         "price_min": {"type": "string", "description": "주당 하한(원, 정수). 매도·매수매도 모두 필수"},
+         "price_max": {"type": "string", "description": "주당 상한(원, 정수). both면 필수, sell이면 선택"},
+         "day_count": {"type": "integer", "minimum": 1, "description": "하루 최대 주문 건수"},
+         "day_amount": {"type": "string", "description": "하루 최대 주문 금액(원, 정수)"},
+         "until": {"type": "string", "description": "만료일 YYYY-MM-DD(그날 15:30 KST까지, 1년 안)"},
+         "owner_said": {"type": "string", "description": "집주인이 맡긴 말 원문 그대로"},
+     }, "required": ["symbol", "sides", "max_quantity", "price_min", "day_count", "day_amount", "until", "owner_said"]}},
 ]
 
 

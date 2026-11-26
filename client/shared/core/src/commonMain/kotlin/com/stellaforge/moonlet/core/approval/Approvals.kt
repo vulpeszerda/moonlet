@@ -48,7 +48,8 @@ class ApprovalRequest(
         const val ENROLL = "enroll"
         const val TEST = "test"
         private const val NONE = "-"
-        private val ORDERS = setOf("order", "cancel")
+        /** digest가 있는 서명. mandate = 노바 전략 위임장(렌더러 42, LEADER-1141) — 서버가 위임장 글 전체 해시를 digest로 준다. */
+        private val ORDERS = setOf("order", "cancel", "mandate")
         private val DIGEST = Regex("[0-9a-f]{64}")
 
         /** 서버 명령 `stock_key` → 서명할 것. 모양이 틀리면 null(서명하지 않는다). */
