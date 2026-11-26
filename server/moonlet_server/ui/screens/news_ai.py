@@ -145,11 +145,15 @@ def effort_label(effort: str) -> str:
 
 
 def menu_line(ctx: UiContext) -> str:
-    """⋮ 줄: "Claude Code · 모델 기본 · 노력 기본 · 단계 1개 따로". 엔진에 묻지 않는다(피드가 느려지지 않게)."""
+    """⋮ 줄: "Claude Code · 노력 기본 · 단계 1개 따로 · 모델 기본". 엔진에 묻지 않는다(피드가 느려지지 않게).
+    길이가 들쭉날쭉한 모델 이름을 맨 끝에 둬, 두 줄에서 잘려도 노력·단계는 보이게 한다(DV-2166). OpenRouter엔 노력이 없다."""
     conf = _load(ctx)
     v, n = conf["all"], len(conf["stages"])
-    return (f"{ai_choice.AGENTS[v['agent']]} · 모델 {cc_ui.short_model(v['model']) or '기본'} · 노력 {effort_label(v['effort'])}"
-            + (f" · 단계 {n}개 따로" if n else ""))
+    parts = [ai_choice.AGENTS[v["agent"]],
+             None if v["agent"] == "openrouter" else f"노력 {effort_label(v['effort'])}",
+             f"단계 {n}개 따로" if n else None,
+             f"모델 {cc_ui.short_model(v['model']) or '기본'}"]
+    return " · ".join(x for x in parts if x)
 
 
 def _stage_line(conf: dict, stage: str, models: dict) -> str:
