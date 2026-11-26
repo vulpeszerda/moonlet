@@ -102,8 +102,8 @@ def _avg(m: Mandate) -> str | None:
 
 
 def draft_rows(ctx: UiContext) -> list[Node]:
-    """홈 "확인을 기다리는 주문" 줄에 함께 넣을 서명 대기 위임장(한 줄씩)."""
-    return [list_item(f"노바 위임장 · {headline(m)}", supporting=f"{t.made_on('nova')} · {_date(m.ends_ms)}까지", trailing=row(status("서명 대기", "done"), s._chevron(),
+    """홈 "확인을 기다리는 주문" 줄에 함께 넣을 서명 대기 위임장(한 줄씩). "노바 위임장"은 둘째 줄로 — 칩과 함께 첫 줄이 360dp에서 한 줄에 들게."""
+    return [list_item(headline(m), supporting=f"노바 위임장 · {_date(m.ends_ms)}까지", trailing=row(status("서명 대기", "done"), s._chevron(),
                       spacing="xs", align="center"), action=navigate(ROUTE, id=m.id)) for m in s._stock(ctx).mandates.mine(ctx.user.id, ("draft",))]
 
 
@@ -141,6 +141,14 @@ def _orders(m: Mandate, now: datetime, title: str) -> list[Node | None]:
     return [section(title), card(*[_order_row(o, now) for o in reversed(m.orders)], padding="none", spacing="none")]
 
 
+def _limits(m: Mandate) -> Node:
+    """"노바가 할 수 있는 것" 카드: 왼쪽 이름·오른쪽 값. 사람 말은 길어서 이름 아래 줄에(이름이 두 줄로 꺾이지 않게)."""
+    pairs = (("종목·수량", f"{m.name} · 합계 최대 {m.max_quantity:,}주"), ("방향", SIDES[m.sides]), ("가격", _price(m)), ("하루 최대", _day(m)),
+             ("기간", _until(m)))
+    rows = [list_item(name, trailing=text(v, style="body_large", font_weight="semibold", color="text", align="end")) for name, v in pairs]
+    return card(*rows, list_item("사람 말", supporting=f"“{m.said}”"), padding="none", spacing="none")
+
+
 def _draft_body(ctx: UiContext, m: Mandate) -> list[Node | None]:
     away, state = s._away(ctx), _blocked(ctx) if not s._away(ctx) else None
     if state is None and not away:
@@ -149,8 +157,7 @@ def _draft_body(ctx: UiContext, m: Mandate) -> list[Node | None]:
     body: list[Node | None] = [
         _head(m, f"{t.made_on('nova')} · {t.clock(t.at_ms(m.created_ms))}"),
         section("노바가 할 수 있는 것"),
-        s._rows(("종목·수량", f"{m.name} · 합계 최대 {m.max_quantity:,}주"), ("방향", SIDES[m.sides]), ("가격", _price(m)), ("하루 최대", _day(m)),
-                ("기간", _until(m)), ("사람 말", f"“{m.said}”")),
+        _limits(m),
         s._muted("노바는 이 안에서만 주문하고, 위임장을 고치거나 넓히지 못해요.", "body_small"),
         s._muted("체결마다 알림이 오고, 언제든 이 화면에서 철회할 수 있어요.", "body_small"),
         *s._notice_card(note if note and note[0] != state else None, enroll=state != "not_enrolled"),

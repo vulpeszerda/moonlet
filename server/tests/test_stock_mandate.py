@@ -457,10 +457,12 @@ def test_home_rows_for_draft_and_active(svc, client, page, me, phone):  # noqa: 
     _draft(svc, me)
     home = page("stock", version=V)
     text_ = shown(home)
-    assert "노바 위임장 · 가나전자 매도 최대 10주" in text_ and "서명 대기" in text_ and "노바 위임" not in text_.replace("노바 위임장", "")
+    assert "가나전자 매도 최대 10주" in text_ and "노바 위임장 · 12월 31일까지" in text_ and "서명 대기" in text_
+    assert "노바 위임" not in text_.replace("노바 위임장", "")  # 진행 중이 없으면 칸이 없다
     _signed(client, svc, me, phone)
     text_ = shown(page("stock", version=V))
-    order = ["확인을 기다리는 주문", "노바 위임장 · 가나전자 매도 최대 10주", "노바 위임", "가나전자 매도 · 0/10주 팖", "오늘 0/3건 · 12월 31일까지", "총자산"]
+    order = ["확인을 기다리는 주문", "가나전자 매도 최대 10주", "노바 위임장 · 12월 31일까지", "노바 위임\n", "가나전자 매도 · 0/10주 팖", "오늘 0/3건 · 12월 31일까지",
+             "총자산"]
     assert [text_.index(x) for x in order] == sorted(text_.index(x) for x in order)
 
 
