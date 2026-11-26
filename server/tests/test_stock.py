@@ -340,7 +340,7 @@ def test_menu_nova_and_chat_reach_stock_only_by_the_draft_path():
     assert [k for k in FEATURE_KEYS if "stock" in k] == ["stock"]
     assert [x for x in PACKS if "stock" in x] == ["stock"]
     assert not [x for x in CHAT_UI_ACTIONS if "stock" in x]
-    assert [x for x in NAVIGATE_ROUTES if "stock" in x] == ["stock/confirm", "stock/item"]
+    assert [x for x in NAVIGATE_ROUTES if "stock" in x] == ["stock/confirm", "stock/item", "stock/mandate"]  # 위임장 화면(UX-334 2단계)
     local = (PKG.parent / "rc_local.py").read_text()
     assert local.count('@app.post("/stock/') == 1 and "confirm" not in local and "send_once" not in local
 

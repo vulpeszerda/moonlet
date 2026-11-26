@@ -31,7 +31,9 @@ from .realtime import ConnectionHub
 from .release_queue import ReleaseQueue
 from .routers import admin, app_updates, auth, cc as cc_router, claude, features, files as files_router, me, messages, news as news_router, studio, tf as tf_router, ui, usage, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier, LoginRateLimiter
+from . import nova_packs
 from .stock import StockService
+from .stock.mandate_runner import MandateRunner, claude_ask
 from .tf import TfCli, TfWatcher
 from .tools import StudioWatcher, ToolCli
 from .ui import chat_ui
@@ -114,6 +116,10 @@ def create_app(
         app.state.stock.orders_desk.recover()  # 보내다 꺼진 주문은 확인 필요로. 다시 보내지 않는다
         app.state.hub = ConnectionHub()
         app.state.messenger = Messenger(db, app.state.hub, push, settings.ws_ack_timeout_seconds)
+        # 노바 전략 위임장 실행기(LEADER-1141, UP-352 안 1) — KRX 정규장 30분마다 진행 중 위임장의 노바를 한 턴. 위임장이 없으면 DB만 본다
+        mandate_runner = app.state.mandate_runner = MandateRunner(app.state.stock, app.state.hub, app.state.messenger,
+                                                                  claude_ask(settings, nova_packs.MODEL))
+        mandate_runner.start()
         app.state.claude_login = ClaudeLoginManager(
             settings.claude_bin, settings.claude_config_dir, settings.claude_login_ttl_seconds
         )
@@ -161,6 +167,7 @@ def create_app(
         yield
         if rc_local:
             await rc_local.stop()
+        await mandate_runner.close()
         await app.state.files.close()
         if tf_watcher:
             await tf_watcher.close()

@@ -3,7 +3,8 @@
 노바 주식 대화의 도구(stock_mcp.py)가 부른다. 엔진은
   ① 세션이 노바 주식 대상(profile.stock_allowed — 소속 nova, 대상 `stock`·`stock:<종목 코드>`)인지 보고
   ② Moonlet 서버 로컬 창구(`rc_local.py`의 `/stock/*`, 127.0.0.1 + 로컬 토큰 — 계산기 calcdesk.py와 같은 길)에 대신 묻는다.
-토스는 엔진이 따로 부르지 않는다. 주문을 보내는 op는 없다 — draft_order는 초안만(확정은 앱 확인 화면 + 지문).
+토스는 엔진이 따로 부르지 않는다. 주문을 보내는 op는 없다 — draft_order는 초안만(확정은 앱 확인 화면 + 지문),
+draft_mandate도 위임장 초안만(서명은 앱 위임장 화면 + 지문, 실행은 서버 실행기 → 검사기).
 """
 
 import asyncio
@@ -13,7 +14,9 @@ from . import screen as link
 from .errors import EngineError
 from .stock_mcp import OPS
 
-_KEYS = {"text": 50, "symbol": 20, "side": 4, "order_type": 6, "price": 30, "status": 6}
+_KEYS = {"text": 50, "symbol": 20, "side": 4, "order_type": 6, "price": 30, "status": 6,
+         # 위임장 초안(draft_mandate) — 서명·고치기·넓히기 op는 없다
+         "sides": 4, "max_quantity": 12, "price_min": 30, "price_max": 30, "day_count": 12, "day_amount": 30, "until": 10, "owner_said": 500}
 
 
 async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:

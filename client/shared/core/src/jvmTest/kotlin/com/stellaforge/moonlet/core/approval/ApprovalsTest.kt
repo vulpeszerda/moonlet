@@ -89,6 +89,15 @@ class ApprovalsTest {
     }
 
     @Test
+    fun mandateIsSignedOnlyWithDigest() {
+        // 노바 전략 위임장(렌더러 42, LEADER-1141): 주문처럼 digest가 있어야 서명한다. 글에는 purpose가 그대로 들어가 주문 서명과 섞이지 않는다
+        val mandate = JsonObject(command("order") + ("purpose" to JsonPrimitive("mandate")))
+        val request = assertNotNull(ApprovalRequest.of(mandate, 7))
+        assertEquals("mandate", request.message(::sha256).decodeToString().lines()[1])
+        assertEquals(null, ApprovalRequest.of(JsonObject(mandate + ("digest" to JsonPrimitive("-"))), 7))
+    }
+
+    @Test
     fun resultsBecomeServerAnswers() = runBlocking {
         val order = command("order")
         assertEquals(

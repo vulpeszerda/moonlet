@@ -29,6 +29,7 @@ from .approvers import Phones
 from .crypto import load_kek, seal, unseal
 from .errors import StockError
 from .info import StockInfo
+from .mandates import Mandates
 from .models import StockCredential, StockListing
 from .orders import Orders
 from .toss import Sent, TossApi, as_dict, as_list
@@ -194,6 +195,7 @@ class StockService:
         self.now_ms = now_ms
         self.orders_desk = Orders(self, db, now_ms)  # 주문 엔진. orders()는 토스의 주문 목록 조회다
         self.phones = Phones(settings, db, now_ms, verify)  # 주문용 휴대폰과 지문 서명 검사기(phones.approver)
+        self.mandates = Mandates(self, db, now_ms)  # 노바 전략 위임장과 그 검사기(mandates.approver, LEADER-1141)
 
     def close(self) -> None:
         self._toss.close()

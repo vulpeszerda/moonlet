@@ -96,8 +96,10 @@ import kotlinx.serialization.json.JsonObject
  *     서버는 이 버전부터 segments를 싣는다(compat.SEGMENTS_RENDERER). 39 이하 앱은 지금처럼 url(번역 읽기 화면)을 연다.
  * 41: 화면 차트(chart)의 계열 색 info(파랑 — 주식 내림 선, UP-346 (가)). 서버는 40 이하 앱에 info 선을 chart_1로 보낸다
  *     (compat.INFO_LINE_RENDERER). 대화 안 UI 블록의 차트 색은 그대로다(UP-324).
+ * 42: 명령 stock_key sign의 purpose "mandate"(노바 전략 위임장 서명, LEADER-1141·UX-334 2단계). 41 이하 앱은 그 purpose를 거절하므로
+ *     서버가 위임장 화면에 지문 단추 대신 "앱을 업데이트해 주세요"를 보인다(compat.MANDATE_RENDERER).
  */
-const val UI_RENDERER_VERSION = 41
+const val UI_RENDERER_VERSION = 42
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

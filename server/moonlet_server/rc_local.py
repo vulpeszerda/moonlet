@@ -132,6 +132,8 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
         data = await asyncio.to_thread(stock_nova.run, public_app.state.stock, owner, op, args)
         if op == "draft_order" and isinstance(data.get("id"), int):
             await stock_nova.announce(public_app, owner, data["id"])
+        if op == "draft_mandate" and isinstance(data.get("id"), int):
+            await stock_nova.tell_home(public_app, owner)
         return {"ok": True, "data": data}
 
     return app
@@ -145,6 +147,15 @@ class StockRequest(BaseModel):
     order_type: str | None = Field(default=None, max_length=6)
     price: str | None = Field(default=None, max_length=30)
     status: str | None = Field(default=None, max_length=6)
+    # 위임장 초안(draft_mandate)
+    sides: str | None = Field(default=None, max_length=4)
+    max_quantity: str | None = Field(default=None, max_length=12)
+    price_min: str | None = Field(default=None, max_length=30)
+    price_max: str | None = Field(default=None, max_length=30)
+    day_count: str | None = Field(default=None, max_length=12)
+    day_amount: str | None = Field(default=None, max_length=30)
+    until: str | None = Field(default=None, max_length=10)
+    owner_said: str | None = Field(default=None, max_length=500)
 
 
 class CalcRequest(BaseModel):

@@ -88,6 +88,60 @@ class StockApprover(Base):
     used_ms: Mapped[int | None] = mapped_column(BigInteger)
 
 
+class StockMandate(Base):
+    """노바 전략 위임장 하나(집주인 지시 LEADER-1141, 명세 UX-334 2단계). 한도 칸은 만들 때 얼리고 그 뒤 고치지 않는다 —
+    서명할 글(mandates.mandate_text)이 이 칸들로만 만들어지고, 검사기가 주문마다 다시 만들어 서명과 맞댄다.
+
+    draft(서명 대기) → active(진행 중) → ended(end_reason: expired · revoked · done · discarded · lapsed)
+    """
+
+    __tablename__ = "stock_mandates"
+    __table_args__ = ({"sqlite_autoincrement": True},)  # 지운 번호를 다시 쓰지 않는다(서명이 번호에 묶인다)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # ---- 얼린 칸(서명할 글에 들어간다) ----
+    symbol: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(100))
+    sides: Mapped[str] = mapped_column(String(8))  # sell(매도만) | both(매수·매도)
+    max_quantity: Mapped[int] = mapped_column(BigInteger)  # 합계 최대 주 수
+    price_min: Mapped[str | None] = mapped_column(String(30))  # 주당 하한(원). 없으면 None
+    price_max: Mapped[str | None] = mapped_column(String(30))
+    day_count: Mapped[int] = mapped_column(BigInteger)
+    day_amount: Mapped[str] = mapped_column(String(30))  # 하루 최대 금액(원)
+    starts_ms: Mapped[int] = mapped_column(BigInteger)
+    ends_ms: Mapped[int] = mapped_column(BigInteger)
+    said: Mapped[str] = mapped_column(Text)  # 사람 말 원문
+    sign_by_ms: Mapped[int] = mapped_column(BigInteger)  # 이때까지 서명하지 않으면 저절로 버려진다(24시간)
+    # ---- 상태·서명 ----
+    status: Mapped[str] = mapped_column(String(8), index=True)
+    end_reason: Mapped[str | None] = mapped_column(String(16))
+    created_ms: Mapped[int] = mapped_column(BigInteger)
+    signed_ms: Mapped[int | None] = mapped_column(BigInteger)
+    ended_ms: Mapped[int | None] = mapped_column(BigInteger)
+    approver_id: Mapped[int | None]  # 서명한 휴대폰 열쇠 번호(stock_approvers.id). 외래 키 없음 — 해제되면 검사기가 거절한다
+    sig: Mapped[str | None] = mapped_column(String(200))
+    last_slot: Mapped[str | None] = mapped_column(String(20))  # 실행기가 마지막으로 깨운 30분 칸(KST "2026-11-27T09:30")
+    last_note: Mapped[str | None] = mapped_column(Text)  # 마지막 판단 한 줄(쉼 이유·검사기 거절)
+
+
+class StockMandateOrder(Base):
+    """위임장으로 낸 주문 하나(stock_orders 한 줄에 잇는다). 검사기가 누적·하루 한도를 셀 때 쓴다."""
+
+    __tablename__ = "stock_mandate_orders"
+
+    order_id: Mapped[int] = mapped_column(ForeignKey("stock_orders.id", ondelete="CASCADE"), primary_key=True, autoincrement=False)
+    mandate_id: Mapped[int] = mapped_column(ForeignKey("stock_mandates.id", ondelete="CASCADE"), index=True)
+    side: Mapped[str] = mapped_column(String(8))  # buy | sell | cancel
+    quantity: Mapped[int] = mapped_column(BigInteger)
+    price: Mapped[str] = mapped_column(String(30))
+    reason: Mapped[str] = mapped_column(Text, default="")  # 노바가 적은 이유 한 줄
+    created_ms: Mapped[int] = mapped_column(BigInteger)
+    filled: Mapped[str] = mapped_column(String(30), default="0")  # 체결된 수량(토스 조회로 채운다)
+    avg_price: Mapped[str | None] = mapped_column(String(30))
+    closed: Mapped[bool] = mapped_column(default=False)  # 토스 주문이 끝났다(다 체결·취소·만료)
+
+
 class StockListing(Base):
     """종목 이름 검색용 전체 목록. 시장마다 하루 한 번 통째로 바꿔 넣는다. 누구의 것도 아닌 공개 정보다."""
 

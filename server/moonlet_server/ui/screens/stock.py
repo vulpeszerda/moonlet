@@ -6,6 +6,7 @@
   stock/item        종목(symbol) — 시세 · 유의사항 · 가격 차트(기간 칩) · [매도][매수] · 내 보유 · 호가·체결 · 투자자 동향 · 종목 정보·뉴스·공시
   stock/order       주문 입력(symbol, side) · 예상 수수료. 수량·가격은 params로 받지 않고 서버가 사람·종목·방향마다 마지막 것을 메모리에 든다(보냈거나 버리면 지운다)
   stock/market · stock/sector · stock/history   시장 · 섹터 · 거래내역(stock_market.py)
+  stock/mandate     노바 전략 위임장(id) — 서명 대기·진행 중·끝남(stock_mandate.py, LEADER-1141·UX-334 2단계)
   stock/confirm     주문 확인(id) — 얼린 초안을 그대로 그린다. 상태에 따라 같은 화면이 바뀐다. 다시 보내는 단추는 어디에도 없다
   stock/orders      주문 내역, stock/orders/one 주문 하나(id = 토스 주문 번호 — 화면에 보이지 않는다)
   stock/unknown     확인 필요 풀기(id)
@@ -475,13 +476,17 @@ def _waiting_row(o: Order) -> Node:
 
 
 def _waiting_block(ctx: UiContext) -> tuple[list[Node], dict[str, int]]:
-    """확인을 기다리는 주문 묶음과 화면 칸 refresh(먼저 끝나는 것이 빠질 때 한 번 다시 받는다). DB만 읽는다."""
+    """확인을 기다리는 주문 묶음과 화면 칸 refresh(먼저 끝나는 것이 빠질 때 한 번 다시 받는다). DB만 읽는다.
+    서명 대기 노바 위임장도 같은 줄에 한 줄씩(UX-334 2단계, UP-344 안 A) — 위임장은 24시간이라 refresh에 넣지 않는다."""
+    from .stock_mandate import draft_rows
     orders = sorted(_stock(ctx).orders_desk.waiting(ctx.user.id), key=lambda o: (o.expires_ms, o.id))
-    if not orders:
+    mandates = draft_rows(ctx)
+    if not orders and not mandates:
         return [], {}
-    title = "확인을 기다리는 주문" + (f" {len(orders)}건" if len(orders) > 1 else "")
-    left = math.ceil((orders[0].expires_ms - _stock(ctx).now_ms()) / 1000)
-    return [section(title), card(*[_waiting_row(o) for o in orders], padding="none", spacing="none")], {"refresh": max(0, left) + 1}
+    n = len(orders) + len(mandates)
+    title = "확인을 기다리는 주문" + (f" {n}건" if n > 1 else "")
+    props = {"refresh": max(0, math.ceil((orders[0].expires_ms - _stock(ctx).now_ms()) / 1000)) + 1} if orders else {}
+    return [section(title), card(*mandates, *[_waiting_row(o) for o in orders], padding="none", spacing="none")], props
 
 
 def _toss_row(o: dict[str, Any], name: str, now: datetime, short: bool = False) -> Node:
@@ -520,15 +525,17 @@ def home(ctx: UiContext) -> dict:
     waiting, props = _waiting_block(ctx)
     h = got["h"]
     if all(isinstance(got[k], StockError) for k in ("h", "krw", "usd")):
-        return screen("주식", unknown, *waiting, _failed(ctx, h), actions=_home_actions(ctx), bg=BG, **props)
+        from .stock_mandate import active_block  # 토스를 못 봐도 위임 철회 길은 남긴다
+        return screen("주식", unknown, *waiting, *active_block(ctx), _failed(ctx, h), actions=_home_actions(ctx), bg=BG, **props)
     items = [x for x in _ok(h, {"items": []})["items"] if x.get("symbol")]
     if not isinstance(h, StockError):
         _HELD.put((me,), [(x["symbol"], str(x.get("name") or x["symbol"]), x.get("marketCountry")) for x in items])
     rate = _fx(got["fx"])
     usd_room = dec(_ok(got["usd"], {}).get("cashBuyingPower"))
     show_usd = isinstance(h, StockError) or bool(_amount(h, "marketValue.amount", "USD")) or usd_room is None or usd_room > 0
-    # 순서(UX-335 1절): 확인 필요 · 기다리는 주문 · (UX-334 2단계 "노바 위임" 자리) · 요약 · 지수 · 보유 · 비중 · 진행 중 주문 · 기준 시각
-    body: list[Node | None] = [unknown, *waiting, _summary_card(h, got["krw"], got["usd"], rate, show_usd),
+    # 순서(UX-335 1절): 확인 필요 · 기다리는 주문 · 노바 위임(UX-334 2단계, 진행 중이 있을 때만) · 요약 · 지수 · 보유 · 비중 · 진행 중 주문 · 기준 시각
+    from .stock_mandate import active_block
+    body: list[Node | None] = [unknown, *waiting, *active_block(ctx), _summary_card(h, got["krw"], got["usd"], rate, show_usd),
                                _index_card(got["idx"], rate, _fx(got["fx_ago"]), _ok(got["kr"]), _ok(got["us"]))]
     shares = _shares(items, rate)
     if isinstance(h, StockError):
@@ -1393,6 +1400,8 @@ def orders_screen(ctx: UiContext) -> dict:
                  if opened else _muted(t.NOT_GOT)]
     if closed or isinstance(got["closed"], StockError):
         body += [section("끝난 주문"), card(*[_done_row(o, names, now) for o in closed], padding="none", spacing="none") if closed else _muted(t.NOT_GOT)]
+    from .stock_mandate import ended_block  # 끝난 노바 위임장(UX-334 2단계 — "⋮ › 주문 내역에 남아요")
+    body += ended_block(ctx)
     if not (opened or closed or unknown) and not any(isinstance(v, StockError) for v in got.values()):
         body.append(empty_state("history", "주문이 아직 없어요."))
     body.append(_muted("토스 앱에서 낸 주문 중 일부는 여기에 나오지 않아요.", "body_small"))

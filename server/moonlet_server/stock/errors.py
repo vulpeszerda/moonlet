@@ -66,7 +66,29 @@ APPROVAL_MESSAGES = {
     "changed": "휴대폰에 지문이 더해져 등록이 풀렸어요. 다시 등록해 주세요.",
     "missing": "이 휴대폰의 등록이 해제됐어요. 다시 등록해 주세요.",
     "unavailable": "지금은 확인하지 못했어요. 잠시 뒤 다시 해 주세요.",
+    # 위임장 검사기(stock/mandates.py, LEADER-1141) — 노바가 낸 주문이 서명한 위임장 밖이다
+    "mandate": "위임장을 확인하지 못해 보내지 않았어요",
+    "mandate_key": "위임장에 서명한 휴대폰 등록이 풀려 보내지 않았어요. 새 위임장에 다시 서명해 주세요",
+    "mandate_signature": "위임장 서명이 글과 맞지 않아 보내지 않았어요",
+    "mandate_ended": "끝난 위임장이라 보내지 않았어요",
+    "mandate_order": "이 위임장으로 낸 주문이 아니라 취소하지 않았어요",
+    "mandate_side": "위임장에 없는 방향이라 보내지 않았어요",
+    "mandate_symbol": "위임장에 없는 종목이라 보내지 않았어요",
+    "mandate_price": "위임장의 가격 범위 밖이라 보내지 않았어요",
+    "mandate_quantity": "위임장의 합계 수량을 넘어 보내지 않았어요",
+    "mandate_day_count": "오늘 낼 수 있는 건수를 다 써서 보내지 않았어요",
+    "mandate_day_amount": "오늘 낼 수 있는 금액을 넘어 보내지 않았어요",
 }
+
+# 위임장 초안(노바 대화 도구 draft_mandate)
+MSG_NO_MANDATE = "없는 위임장이에요"
+MSG_MANDATE_NOT_DRAFT = "서명을 기다리는 위임장이 아니에요"
+MSG_MANDATE_SIDES = "방향은 sell(매도만) 또는 both(매수·매도)예요"
+MSG_MANDATE_DAY = "하루 최대 건수·금액을 확인해 주세요(1 이상, 금액은 원)"
+MSG_MANDATE_PRICE = "가격 범위를 확인해 주세요 — 매도엔 하한, 매수·매도엔 하한과 상한이 있어야 해요(원, 하한 ≤ 상한)"
+MSG_MANDATE_SAID = "집주인이 한 말 원문(owner_said)을 넣어 주세요"
+MSG_MANDATE_UNTIL = "만료일을 확인해 주세요(YYYY-MM-DD, 오늘부터 1년 안)"
+MSG_MANDATE_KRW = "위임장은 국내 종목만 돼요(KRX 정규장에만 실행해요)"
 
 # 토스가 주문을 거절한 이유(스펙 v1.2.28의 코드). 없는 코드는 MSG_ORDER_REFUSED
 ORDER_MESSAGES = {

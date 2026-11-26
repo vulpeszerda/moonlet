@@ -88,6 +88,9 @@ SEGMENTS_RENDERER = 40
 # 렌더러 41: 화면 차트의 계열 색 info(파랑 — 주식 내림 선, UP-346 (가)). 이 값 미만 앱은 info를 몰라 순서 색으로 그리므로
 # 화면이 chart_1(보라)을 골라 보낸다(line_color). 대화 블록 차트는 info를 받지 않는다(UP-324).
 INFO_LINE_RENDERER = 41
+# 렌더러 42: 명령 stock_key sign의 purpose "mandate"(노바 전략 위임장 서명, LEADER-1141·UX-334 2단계). 낮출 것은 없다 — 41 이하 앱은
+# 그 purpose를 거절하므로(서명하지 않음) 서버가 위임장 화면의 지문 단추 대신 "앱을 업데이트해 주세요"를 보인다(ui/screens/stock_mandate.py).
+MANDATE_RENDERER = 42
 
 
 def line_color(color: str, client_version: int) -> str:

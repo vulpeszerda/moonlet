@@ -5,13 +5,14 @@ import json
 import math
 import zipfile
 from datetime import UTC, datetime, timedelta, timezone
+from decimal import Decimal
 
 import httpx
 from sqlalchemy import insert, update
 
 from moonlet_server.stock import StockService
 from moonlet_server.stock.errors import APPROVAL_MESSAGES
-from moonlet_server.stock.models import StockApprover, StockListing, StockOrder
+from moonlet_server.stock.models import StockApprover, StockListing, StockMandate, StockOrder
 from moonlet_server.ui.screens import stock as stock_ui
 from moonlet_server.ui.screens import stock_market
 
@@ -362,4 +363,30 @@ def fill_stock(app, user_id):
     stock_ui._FINDS.put((user_id,), "가나")
     stock_ui._FORMS.put((user_id, "000001", "buy"), {"type": "LIMIT", "qty": "3", "price": "78000", "high_for": None})
     stock_ui._FORMS.put((user_id, "000004", "buy"), {"type": "LIMIT", "qty": "3", "price": "41000", "high_for": None})
+    ids |= add_mandates(app, user_id, stock)
     return {f"{{stock-{k}}}": str(v) for k, v in ids.items()}, broker
+
+
+MANDATE_SAID = "12월까지 모두 적절한 시점에 매도해"
+
+
+def add_mandates(app, user_id, stock) -> dict[str, int]:
+    """노바 위임장 장면(UX-334 2단계): 서명 대기 · 진행 중(체결 1건·미체결 1건) · 끝남(다 팖). 서명 값은 화면이 보지 않아 자리만 채운다."""
+    md, desk = stock.mandates, stock.orders_desk
+    new = lambda qty="10": md.draft(user_id, "000001", "sell", qty, "70000", None, "3", "800000", "2026-12-31", MANDATE_SAID)  # noqa: E731
+    draft, active, done = new(), new(), new("4")
+    with app.state.db.open() as s:
+        s.execute(update(StockMandate).where(StockMandate.id.in_([active.id, done.id]))
+                  .values(status="active", approver_id=1, sig="x", signed_ms=NOW - 3_600_000, last_note="오후 2:30 쉼 — 호가가 얇아 다음 칸에 다시 봄"))
+        s.commit()
+    for mid, qty, price, filled, avg, reason, toss_id in (
+            (active.id, 2, "72100", "2", "72100", "", "TOSS-N1"), (active.id, 2, "72500", "0", None, "장 초반 강세에 절반 분할", "TOSS-N2"),
+            (done.id, 4, "72800", "4", "72800", "남은 기간이 짧아 한 번에", "TOSS-N3")):
+        o = desk.draft(user_id, "sell", "000001", qty, "LIMIT", price, made_on="nova")
+        set_order(app, o.id, status="accepted", toss_order_id=toss_id, sent_ms=NOW - 3_600_000)  # 확인 화면의 "10분 안에 같은 종목" 줄에 안 걸리게
+        md.link(o.id, mid, "sell", qty, price, reason)
+        md.filled(o.id, Decimal(filled), Decimal(avg) if avg else None, filled == str(qty))
+    with app.state.db.open() as s:
+        s.execute(update(StockMandate).where(StockMandate.id == done.id).values(status="ended", end_reason="done", ended_ms=NOW))
+        s.commit()
+    return {"m-draft": draft.id, "m-active": active.id, "m-done": done.id}
