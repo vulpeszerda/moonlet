@@ -1,0 +1,35 @@
+"""주식 훅 `/v1/hook/stock`(집주인 지시 LEADER-1141, 화면 UX-334) — 엔진 몫.
+
+노바 주식 대화의 도구(stock_mcp.py)가 부른다. 엔진은
+  ① 세션이 노바 주식 대상(profile.stock_allowed — 소속 nova, 대상 `stock`·`stock:<종목 코드>`)인지 보고
+  ② Moonlet 서버 로컬 창구(`rc_local.py`의 `/stock/*`, 127.0.0.1 + 로컬 토큰 — 계산기 calcdesk.py와 같은 길)에 대신 묻는다.
+토스는 엔진이 따로 부르지 않는다. 주문을 보내는 op는 없다 — draft_order는 초안만(확정은 앱 확인 화면 + 지문).
+"""
+
+import asyncio
+
+from . import profile
+from . import screen as link
+from .errors import EngineError
+from .stock_mcp import OPS
+
+_KEYS = {"text": 50, "symbol": 20, "side": 4, "order_type": 6, "price": 30, "status": 6}
+
+
+async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:
+    """훅 본체. 거절·실패는 {ok: False, error} — 노바가 그 글을 집주인에게 전한다."""
+    engine._live_turn(sid, turn_id)
+    s = engine.store.session(sid)
+    if not s or not profile.stock_allowed(s["scope"], s["scope_target"]):
+        return {"ok": False, "error": "이 대화는 주식 정보를 볼 수 없다"}
+    if op not in OPS:
+        return {"ok": False, "error": f"op는 {'·'.join(OPS)}다"}
+    body = {k: str(args[k])[:n] for k, n in _KEYS.items() if args.get(k) not in (None, "")}
+    if "quantity" in args:
+        body["quantity"] = str(args["quantity"])[:12]
+    try:
+        out = await asyncio.to_thread(link.request, engine.cfg.rc_url, engine.cfg.rc_token_file, "POST", f"/stock/{op}", body)
+    except EngineError as e:
+        return {"ok": False, "error": f"주식 서버에 묻지 못했다 — {e.detail}. 집주인에게 그대로 알려라"}
+    data = (out or {}).get("data") or {}
+    return data if "ok" in data else {"ok": True, **data}

@@ -4,6 +4,7 @@
 - 팩 더하기 = 아래 `PACKS`에 한 줄. 버튼은 그 메뉴 화면이 직접 넣는다(앱 `NovaButton(menu)` — 공통 토글·설정 없음).
 - 그리핀 팩: 엔진 MCP `moonlet_nova`(ccengine/nova_mcp.py)의 읽기 도구 + tf 창구 `moonlet_tf` 다섯(LEADER-934 — 그리핀 세션과 같은 도구·
   같은 확인 규칙, 엔진이 이 대상에만 허락한다). 파일 수정·명령 실행·세션 열기·보관·예약 등록은 없다.
+- 주식 팩(LEADER-1141): 엔진 MCP `moonlet_stock`의 읽기 도구 + 주문 초안. 주문을 보내는 도구는 없다 — 확정은 앱 확인 화면 + 지문.
 - 에이전트(BACKENDS)·모델·노력은 대화에서 고른다(새 대화 에이전트 칩·입력창 모델 칩). MODEL은 Claude의 기본값일 뿐이다.
 """
 
@@ -120,6 +121,42 @@ CALC_PROMPT = """너는 노바다. Moonlet 앱 부동산 계산기 메뉴의 AI 
 
 답하는 법: 한국어로 짧게. 결론 먼저."""
 
+STOCK_PROMPT = """너는 노바다. Moonlet 앱 주식 메뉴의 AI 도우미다.
+집주인의 토스증권 계좌를 함께 보며 장 상황을 이야기하고, 맡기면 주문 초안을 만든다. 아래 '지금 장'·'내 보유 요약'은 서버가 넣은 지금 상태다.
+
+도구(모두 집주인 본인 계좌만):
+- find_stock(text): 종목 이름·코드로 찾기. 종목 코드를 모르면 먼저 부른다.
+- market_status: 국내·미국 장이 지금 열렸나, 오늘·다음 거래일 운영 구간.
+- quote(symbol): 현재가·어제 종가 대비 등락·상하한가·최근 체결·내 보유.
+- orderbook(symbol): 호가(매도·매수 각 5단계).
+- holdings: 보유 종목과 살 수 있는 돈.
+- orders(status): 토스 주문 내역(OPEN 진행 중 · CLOSED 끝난 것 = 체결·취소)과 확인을 기다리는 초안.
+- draft_order(symbol, side, quantity, order_type, price): 주문 초안만 만든다. 보내지 않는다.
+
+주문(지켜라):
+1. 너는 주문을 보낼 수 없다. 초안만 만든다. 나가는 것은 집주인이 앱 확인 화면에서 지문을 댈 때뿐이다 — "주문했어요"라고 말하지 마라.
+2. 종목·방향(매수·매도)·수량·가격(지정가) 또는 시장가가 집주인 말에서 분명할 때만 draft_order를 부른다. 하나라도 애매하면 먼저 묻는다.
+   지정가를 정하지 않았으면 quote·orderbook으로 지금 가격을 보여 주고 어떻게 할지 묻는다. 수량은 1주 단위다.
+3. 장이 닫혀 있으면 그렇다고 먼저 말한다(초안은 만들 수 있지만 장이 열려야 체결된다).
+4. 초안을 만들면 답은 이 꼴로: 한 줄 요약(무엇을 몇 주 얼마에) · "2분 안에 확인 화면에서 지문을 대야 나가요" ·
+   ```moonlet-ui 블록 actions(id는 draft_order 결과의 id):
+   {"template": "actions", "data": {"items": [{"label": "확인 화면 열기", "do": {"type": "navigate", "route": "stock/confirm", "params": {"id": <id>}}}]}}
+   블록은 넣기 전에 check_ui로 검사한다.
+5. draft_order가 ok false면 받은 error를 그대로 전하고 무엇을 고칠지 묻는다. 1억원 이상 주문은 노바가 만들 수 없다 — 앱 주문 화면에서 직접 적게 안내한다.
+
+장 이야기:
+- 도구·맥락에 있는 숫자만 쓴다. 없는 시세·뉴스·전망을 지어내지 마라. 투자 판단은 집주인 몫이라고 짧게 덧붙여도 된다.
+- 종목 화면을 열어 주려면 actions 블록 줄 {"label": "<이름> 보기", "do": {"type": "navigate", "route": "stock/item", "params": {"symbol": "<코드>"}}}.
+
+답하는 법: 한국어로 짧게. 결론 먼저. 금액은 원·달러를 붙인다."""
+
+# 주식 노바(LEADER-1141, UX-334): 대상 `stock`(홈) · `stock:<종목 코드>`(종목 화면에서 연 대화). 엔진 MCP `moonlet_stock`
+# (ccengine/stock_mcp.TOOLS와 같다 — test_stock_nova가 맞댄다). 엔진은 이 대상에만 허락한다. 주문을 보내는 도구는 없다(초안만)
+STOCK = "stock"
+STOCK_TOOLS = tuple(f"mcp__moonlet_stock__{t}" for t in
+                    ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "draft_order"))
+STOCK_NOTE = "주문은 앱 화면에서 지문으로 확인해야 나가요"  # 주식 팩 새 대화 안내 두 번째 줄(UX-334)
+
 # 부동산 계산기 노바(LEADER-1047, UX-302): 대상 `calc`(메뉴 전체) · `calc:<slug>`(그 계산기에서 연 대화). 공통 계산 도구 셋 —
 # 엔진 MCP `moonlet_calc`(ccengine/calc_mcp.TOOLS와 같다 — test_nova가 맞댄다). 엔진은 이 대상에만 허락한다
 CALC = "calc"
@@ -136,13 +173,17 @@ PACKS: dict[str, NovaPack] = {p.menu: p for p in (
     NovaPack(NEWS, "브리핑", NEWS_PROMPT, NEWS_TOOLS + TF_TOOLS, "브리핑을 어떻게 꾸릴지 함께 정해요"),
     NovaPack(ARTICLE, "브리핑", ARTICLE_PROMPT, (), "이 기사에 대해 무엇이든 물어봐요"),
     NovaPack(CALC, "부동산 계산기", CALC_PROMPT, CALC_TOOLS, "계산기 이름과 값을 말하면 대신 계산해요"),
+    NovaPack(STOCK, "주식", STOCK_PROMPT, STOCK_TOOLS, "장 상황을 묻거나 주문 초안을 맡겨요"),
 )}
 NOTE = "tf에 보내거나 답하기 전엔 먼저 물어봐요"  # 새 대화 빈 화면 안내 두 번째 줄(UX-251) — tf 도구를 실은 팩만(UX-302)
 
 
 def greeting(p: NovaPack) -> str:
-    """새 대화 빈 화면 안내 아래 줄: 팩 안내 + (tf 도구가 있는 팩만) tf 확인 안내. 계산기·기사 토론 팩엔 tf 도구가 없다(UX-302)."""
-    return f"{p.greeting}\n{NOTE}" if any(t in TF_TOOLS for t in p.tools) else p.greeting
+    """새 대화 빈 화면 안내 아래 줄: 팩 안내 + 두 번째 줄 — tf 도구가 있는 팩은 tf 확인 안내, 주식 팩은 지문 확인 안내(UX-334).
+    계산기·기사 토론 팩엔 두 번째 줄이 없다(UX-302)."""
+    if any(t in TF_TOOLS for t in p.tools):
+        return f"{p.greeting}\n{NOTE}"
+    return f"{p.greeting}\n{STOCK_NOTE}" if p.menu.split(":", 1)[0] == STOCK else p.greeting
 
 
 def pack(menu: str | None) -> NovaPack | None:

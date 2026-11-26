@@ -120,7 +120,31 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
             return {"ok": True, "data": {"ok": False, "error": str(e)}}
         return JSONResponse({"error": "bad_op", "detail": "op는 list·describe·calculate예요"}, status_code=404)
 
+    # 주식 노바 도구(LEADER-1141, UX-334) — 엔진 훅 `/v1/hook/stock`(ccengine/stockdesk.py)이 부른다. 조회는 주식 화면과 같은 service 함수,
+    # 주문은 초안만(ui/screens/stock_nova.py). 노바 주식 대화는 집주인만이라 집주인 몫으로 든다. 토스는 동기라 스레드에서
+    @app.post("/stock/{op}")
+    async def stock(op: str, body: StockRequest):
+        from .ui.screens import stock_nova
+        owner = _owner_id(public_app)
+        if owner is None:
+            return JSONResponse({"error": "no_owner", "detail": "집주인 계정이 없어요"}, status_code=409)
+        args = body.model_dump(exclude_none=True)
+        data = await asyncio.to_thread(stock_nova.run, public_app.state.stock, owner, op, args)
+        if op == "draft_order" and isinstance(data.get("id"), int):
+            await stock_nova.announce(public_app, owner, data["id"])
+        return {"ok": True, "data": data}
+
     return app
+
+
+class StockRequest(BaseModel):
+    text: str | None = Field(default=None, max_length=50)
+    symbol: str | None = Field(default=None, max_length=20)
+    side: str | None = Field(default=None, max_length=4)
+    quantity: str | None = Field(default=None, max_length=12)
+    order_type: str | None = Field(default=None, max_length=6)
+    price: str | None = Field(default=None, max_length=30)
+    status: str | None = Field(default=None, max_length=6)
 
 
 class CalcRequest(BaseModel):

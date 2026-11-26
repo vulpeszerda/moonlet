@@ -1,0 +1,96 @@
+"""주식 MCP 서버 `moonlet_stock`(집주인 지시 LEADER-1141, 화면 UX-334) — 노바 주식 대화의 도구: 읽기 여섯 + 주문 초안 하나.
+
+부동산 계산기(`calc_mcp.py`)와 같은 꼴의 얇은 중계다: 엔진 `/v1/hook/stock`(stockdesk.py)이 세션 대상을 보고
+Moonlet 서버 로컬 창구(`rc_local.py`의 `/stock/*`)에 묻는다. 조회는 서버가 주식 화면과 같은 함수(stock/service.py)로 한다.
+엔진은 이 도구를 노바 주식 대상(`stock`·`stock:<종목 코드>`)에만 허락한다(profile.stock_allowed).
+주문을 보내는 도구는 없다 — draft_order는 '확인을 기다리는 주문' 초안만 만들고, 나가는 것은 집주인이 앱 확인 화면에서 지문을 댈 때뿐이다.
+"""
+
+import json
+import os
+import sys
+
+from .permission_mcp import _post, _text
+
+SERVER_NAME = "moonlet_stock"
+OPS = ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "draft_order")
+TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in OPS)
+
+_SYMBOL = {"type": "string", "description": "종목 코드(국내 6자리 예 005930, 미국 티커 예 AAPL). 모르면 find_stock"}
+_TOOLS = [
+    {"name": "find_stock", "description": "종목 이름·코드 일부로 찾는다(받아 둔 목록에서). 결과: symbol·name·market. 영문 이름은 못 찾는다.",
+     "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
+    {"name": "market_status", "description": "국내·미국 장이 지금 열렸는지, 오늘 장 운영 구간(휴장이면 휴장), 다음 장. 장 상황을 말하기 전에 본다.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "quote", "description": "종목 하나의 시세: 이름·현재가·어제 종가 대비 등락·상하한가(국내)·통화, 최근 체결(최대 10건), 내 보유(있으면).",
+     "inputSchema": {"type": "object", "properties": {"symbol": _SYMBOL}, "required": ["symbol"]}},
+    {"name": "orderbook", "description": "종목 하나의 호가: 매도(asks, 낮은 가격순)·매수(bids, 높은 가격순) 가격과 잔량 각 5단계.",
+     "inputSchema": {"type": "object", "properties": {"symbol": _SYMBOL}, "required": ["symbol"]}},
+    {"name": "holdings", "description": "내 보유 종목(수량·평균가·평가금·손익)과 살 수 있는 돈(원화·달러). 계좌 번호는 없다.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "orders", "description": "내 토스 주문 내역. status OPEN = 진행 중(미체결), CLOSED = 끝난 주문(체결·취소, 주문 1건 1행 · 평균 체결가). "
+                                      "+ 확인을 기다리는 초안(waiting).",
+     "inputSchema": {"type": "object", "properties": {"status": {"type": "string", "enum": ["OPEN", "CLOSED"]},
+                                                      "symbol": {"type": "string", "description": "이 종목만(선택)"}}, "required": ["status"]}},
+    {"name": "draft_order", "description": "매수·매도 주문 초안을 만든다(보내지 않는다). 집주인 앱의 '확인을 기다리는 주문'에 2분 동안 뜨고, "
+                                           "집주인이 확인 화면에서 지문을 대야 나간다. 검산(살 수 있는 돈·팔 수 있는 수량·호가 단위·상하한가)에 걸리면 ok false와 error. "
+                                           "결과: id(초안 번호 — 확인 화면 링크에 쓴다)·요약·만료 시각.",
+     "inputSchema": {"type": "object", "properties": {
+         "symbol": _SYMBOL,
+         "side": {"type": "string", "enum": ["buy", "sell"]},
+         "quantity": {"type": "integer", "minimum": 1, "description": "주 수(1주 단위)"},
+         "order_type": {"type": "string", "enum": ["LIMIT", "MARKET"], "description": "LIMIT 지정가(price 필수) · MARKET 시장가"},
+         "price": {"type": "string", "description": "지정가(주당, 원 또는 달러). 시장가면 비운다"},
+     }, "required": ["symbol", "side", "quantity", "order_type"]}},
+]
+
+
+def call(op: str, args: dict, env: dict) -> tuple[str, bool]:
+    try:
+        resp = _post("/v1/hook/stock", {"op": op, "args": args}, env)
+    except ValueError as e:
+        return f"주식 도구 오류: {e}", True
+    except OSError:
+        return "세션 엔진에 닿지 않아 주식 정보를 볼 수 없다. 집주인에게 그대로 알려라.", True
+    return json.dumps(resp, ensure_ascii=False), not resp.get("ok", False)
+
+
+def handle(req: dict, env: dict | None = None) -> dict | None:
+    if "id" not in req:
+        return None
+    env = dict(os.environ) if env is None else env
+    rid, method = req["id"], req.get("method")
+    if method == "initialize":
+        version = (req.get("params") or {}).get("protocolVersion") or "2024-11-05"
+        result = {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": {"name": SERVER_NAME, "version": "1"}}
+    elif method == "tools/list":
+        result = {"tools": _TOOLS}
+    elif method == "tools/call":
+        params = req.get("params") or {}
+        if params.get("name") not in OPS:
+            return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "unknown tool"}}
+        result = _text(*call(params["name"], params.get("arguments") or {}, env))
+    elif method == "ping":
+        result = {}
+    else:
+        return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"method not found: {method}"}}
+    return {"jsonrpc": "2.0", "id": rid, "result": result}
+
+
+def main() -> None:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except ValueError:
+            continue
+        resp = handle(req) if isinstance(req, dict) else None
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

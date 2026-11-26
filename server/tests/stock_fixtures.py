@@ -149,7 +149,8 @@ def fill_stock(app, user_id):
            "market": buy(kind="sell", order_type="MARKET", price=None, made_on="android").id,
            "cancel": desk.draft_cancel(user_id, "TOSS-OPEN", made_on="android").id,
            # PC에서 적은 것(DV-1824)
-           "pc": buy(made_on="desktop").id, "alfa": buy(kind="sell", symbol="ALFA", quantity=1, order_type="MARKET", price=None, made_on="android").id}
+           "pc": buy(made_on="desktop").id, "nova": buy(quantity=2, price="78100", made_on="nova").id,  # 노바가 적은 초안(LEADER-1141)
+           "alfa": buy(kind="sell", symbol="ALFA", quantity=1, order_type="MARKET", price=None, made_on="android").id}
     broker.add_mock("TOSS-BANK", symbol="000004", price="41000")
     ids["pccancel"] = desk.draft_cancel(user_id, "TOSS-BANK", made_on="desktop").id
     del broker.orders["TOSS-BANK"]

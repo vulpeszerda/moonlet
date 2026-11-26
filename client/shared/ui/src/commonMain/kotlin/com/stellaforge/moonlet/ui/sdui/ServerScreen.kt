@@ -917,20 +917,24 @@ internal val MENU_SCREENS: Map<String, NativeScreens> =
         FILES_MENU to FilesScreens, // 파일 탐색기 — 메뉴 전체가 앱 화면(AR-51, UX-262 안 B)
         LIBRARY_MENU to LibraryScreens, // 서재 — 텍스트·만화 뷰어 입구(LEADER-1054, UX-304 안 B). 폴더·미리보기는 '파일' 화면을 그대로
         NEWS_MENU to NewsScreens, // 브리핑 기사 상세(웹뷰 + 노바 시트, LEADER-987 ② · UX-273) — 피드는 SDUI
-        CALC_MENU to ChatScreens) // 계산기 [노바] → 노바 새 대화·대화(LEADER-1051) — 계산기 화면(calc·calc/form·calc/result)은 SDUI
+        CALC_MENU to ChatScreens, // 계산기 [노바] → 노바 새 대화·대화(LEADER-1051) — 계산기 화면(calc·calc/form·calc/result)은 SDUI
+        STOCK_MENU to ChatScreens) // 주식 [노바] → 노바 새 대화·대화(LEADER-1141, UX-334) — 주식 화면(stock·stock/…)은 SDUI 그대로
 
 /**
- * 서버가 앱 바 [노바](`chat/new?scope=nova`)를 다는 메뉴(서버 `ui/screens/news.py`·`calc.py` `_nova_button`).
+ * 서버가 앱 바 [노바](`chat/new?scope=nova`)를 다는 메뉴(서버 `ui/screens/news.py`·`calc.py`·`stock.py` `_nova_button`).
  * 여기 있는 메뉴는 [MENU_SCREENS]에 노바 대화 앱 화면이 등록돼 있어야 한다 — 빠지면 SDUI 그리핀 새 세션(레포 고르기)이 뜬다(LEADER-1051).
  * 서버에 노바 버튼 메뉴를 더하면 여기에도 더한다(`NovaMenuScreensTest`).
  */
-internal val NOVA_BUTTON_MENUS = setOf(NEWS_MENU, CALC_MENU)
+internal val NOVA_BUTTON_MENUS = setOf(NEWS_MENU, CALC_MENU, STOCK_MENU)
 
 /** 브리핑 메뉴 키(서버 catalog "news"). */
 private const val NEWS_MENU = "news"
 
 /** 부동산 계산기 메뉴 키(서버 catalog "calc"). */
 private const val CALC_MENU = "calc"
+
+/** 주식 메뉴 키(서버 catalog "stock"). */
+private const val STOCK_MENU = "stock"
 
 /** tf 메뉴 키(서버 메뉴 "tf"). */
 private const val TF_MENU = "tf"

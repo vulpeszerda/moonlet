@@ -334,10 +334,15 @@ def test_only_get_queries_are_sent(svc, toss, me):
     assert {r.url.host for r in toss.seen} == {"openapi.tossinvest.com"}
 
 
-def test_menu_nova_and_chat_do_not_reach_stock():
+def test_menu_nova_and_chat_reach_stock_only_by_the_draft_path():
+    """경계(LEADER-1141이 AR-56 '노바 팩을 만들지 않는다'를 바꿈): 노바는 주식 팩 하나, 대화 링크는 확인·종목 화면 둘, 서버 동작(call)은 없다.
+    로컬 창구의 주식 길은 /stock/{op} 하나이고 확인·발송을 부르지 않는다(자세한 것은 test_stock_nova)."""
     assert [k for k in FEATURE_KEYS if "stock" in k] == ["stock"]
-    assert not [x for x in (*PACKS, *CHAT_UI_ACTIONS, *NAVIGATE_ROUTES) if "stock" in x]
-    assert "stock" not in (PKG.parent / "rc_local.py").read_text()
+    assert [x for x in PACKS if "stock" in x] == ["stock"]
+    assert not [x for x in CHAT_UI_ACTIONS if "stock" in x]
+    assert [x for x in NAVIGATE_ROUTES if "stock" in x] == ["stock/confirm", "stock/item"]
+    local = (PKG.parent / "rc_local.py").read_text()
+    assert local.count('@app.post("/stock/') == 1 and "confirm" not in local and "send_once" not in local
 
 
 def test_client_ignores_proxy_and_redirects(svc):

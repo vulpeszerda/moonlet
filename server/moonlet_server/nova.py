@@ -56,9 +56,35 @@ def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
         if not str(target).startswith(f"{nova_packs.CALC}:") or slug not in FORMS:
             raise UiError("노바가 없는 메뉴예요")
         return replace(p, menu=str(target), prompt=f"{p.prompt}\n\n{calc_ui.nova_context(ctx.user.id, slug)}")
+    if p.menu == nova_packs.STOCK:
+        # 주식(LEADER-1141, UX-334): 집주인만(도구가 집주인 계좌를 본다). 대상은 `stock` 또는 `stock:<종목 코드>`.
+        # 맥락(장·보유 — 토스 조회)은 여기서 붙이지 않는다 — 새 대화·목록 화면도 resolve를 부른다. 보낼 때만 _prompted가 붙인다
+        ui._owner_only(ctx)
+        if _stock_code(target) is False:
+            raise UiError("노바가 없는 메뉴예요")
+        return replace(p, menu=str(target))
     if p.menu == view.LIST_ROUTE:
         ui._owner_only(ctx)
     return p
+
+
+def _stock_code(target: str | None) -> str | None | bool:
+    """주식 대상의 종목 코드: `stock` → None, `stock:<코드>` → 코드, 꼴이 틀리면 False."""
+    from .stock.service import _SYMBOL
+    t = str(target or "")
+    if t == nova_packs.STOCK:
+        return None
+    code = t.removeprefix(f"{nova_packs.STOCK}:")
+    return code if t.startswith(f"{nova_packs.STOCK}:") and _SYMBOL.fullmatch(code) else False
+
+
+def _prompted(ctx: UiContext, p: nova_packs.NovaPack) -> nova_packs.NovaPack:
+    """보낼 때만 붙이는 맥락(토스를 부른다): 주식 팩 = 지금 장 · 내 보유 요약 · 기다리는 초안 · (종목에서 열었으면) 그 종목 시세·내 보유."""
+    if nova_packs.pack(p.menu) is not nova_packs.PACKS[nova_packs.STOCK]:
+        return p
+    from .ui.screens import stock_nova
+    code = _stock_code(p.menu)
+    return replace(p, prompt=f"{p.prompt}\n\n{stock_nova.context(ctx.app.state.stock, ctx.user.id, code or None)}")
 
 
 def _news_cfg(ctx: UiContext) -> dict:
@@ -168,7 +194,7 @@ def _model_tool(d: dict, rows: list[dict]) -> dict | None:
 
 def harness_for(ctx: UiContext, s: dict, question: str) -> dict[str, Any]:
     """대화 화면 [보내기](SDUI admin.cc/session send) — 그 세션 메뉴 팩의 이번 질문 하네스(권한도 여기서 다시 본다)."""
-    return {"harness": harness(resolve(ctx, s.get("target")))}
+    return {"harness": harness(_prompted(ctx, resolve(ctx, s.get("target"))))}
 
 
 def _off(title: str) -> dict:
@@ -247,7 +273,7 @@ def start(ctx: UiContext, body: dict) -> dict:
     same = backend == d["b"]  # draft 모델·노력은 그 draft 에이전트의 것 — 다른 에이전트로 보내면 기본으로
     model = str(body.get("model") or (d["model"] if same else "") or nova_packs.default_model(backend))
     effort = str(body.get("effort") or (d["effort"] if same else "") or "")
-    extra: dict[str, Any] = {"scope": SCOPE, "target": p.menu, "harness": harness(p), "backend": backend,
+    extra: dict[str, Any] = {"scope": SCOPE, "target": p.menu, "harness": harness(_prompted(ctx, p)), "backend": backend,
                              **({"model": model} if model else {}), **({"effort": effort} if effort else {})}
     if cid := str(body.get("cid") or ""):
         extra["cid"] = view._command_key(ctx, cid)

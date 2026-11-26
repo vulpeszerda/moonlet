@@ -40,7 +40,8 @@ from ...stock import checks
 from ...stock.approvers import KEY_LOST, Once, app_error
 from ...stock.calc import dec, previous_close, profit_rate
 from ...stock.toss import as_dict
-from ..compat import STOCK_KEY_RENDERER
+from ...nova_packs import NOVA, STOCK
+from ..compat import GLYPH_RENDERER, STOCK_KEY_RENDERER
 from ..nodes import (
     FORM_WIDTH, Command, Node, back, button, call, card, checkbox, chips, column, copy, divider, empty_state, icon, icon_button, icon_item,
     list_item, navigate, reload, row, screen, section, sheet, status, text, text_field, toast,
@@ -401,6 +402,14 @@ def _ip_card(ctx: UiContext) -> Node:
 # ---- 홈 --------------------------------------------------------------------
 
 
+def _nova_button(ctx: UiContext, target: str = STOCK) -> list[Node]:
+    """앱 바 [노바](LEADER-1141, UX-334 — calc._nova_button과 같은 꼴) — 늘 새 대화. 홈은 `stock`, 종목은 `stock:<코드>`.
+    집주인만(노바 주식 대화는 집주인 계좌를 본다), 노바 문양을 그리는 렌더러 34 이상만. 그 밖의 주식 화면(입력·확인 중)엔 달지 않는다."""
+    if not ctx.user.is_owner or ctx.client_version < GLYPH_RENDERER:
+        return []
+    return [icon_button("chat", navigate("chat/new", scope=NOVA, target=target), description="노바에게 묻기", glyph="nova")]
+
+
 def _menu() -> list[Node]:
     return [icon_button("more_vert", sheet("주식", card(
         icon_item("주문 내역", "history", action=navigate(ORDERS), more=True),
@@ -518,7 +527,7 @@ def home(ctx: UiContext) -> dict:
     waiting, props = _waiting_block(ctx)
     h = got["h"]
     if all(isinstance(got[k], StockError) for k in ("h", "krw", "usd")):
-        return screen("주식", unknown, *waiting, _failed(ctx, h), actions=_menu(), bg=BG, **props)
+        return screen("주식", unknown, *waiting, _failed(ctx, h), actions=[*_nova_button(ctx), *_menu()], bg=BG, **props)
     items = [x for x in _ok(h, {"items": []})["items"] if x.get("symbol")]
     if not isinstance(h, StockError):
         _HELD.put((me,), [(x["symbol"], str(x.get("name") or x["symbol"]), x.get("marketCountry")) for x in items])
@@ -545,7 +554,7 @@ def home(ctx: UiContext) -> dict:
         if rows := [_held_row(x) for x in items if pick(x.get("marketCountry"))]:
             body += [section(f"{title} {len(rows)}종목"), card(*rows, padding="none", spacing="none")]
     body.append(_muted(f"{t.clock(now)} 기준", "body_small"))
-    return screen("주식", *body, actions=_menu(), bg=BG, **props)
+    return screen("주식", *body, actions=[*_nova_button(ctx), *_menu()], bg=BG, **props)
 
 
 @ui_action(HOME, "open_find")
@@ -648,7 +657,7 @@ def item_screen(ctx: UiContext) -> dict:
         body.append(_muted("앱에서는 1주 단위만 사고팔 수 있어요. 소수점 주식은 토스증권 앱에서 팔아 주세요." if qty else "가진 주식이 없어 팔 수 없어요."))
     if opened := _ok(got["open"], []):
         body += [section("진행 중 주문"), card(*[_toss_row(o, name, now, short=True) for o in opened], padding="none", spacing="none")]
-    return screen(name, *body, bg=BG)
+    return screen(name, *body, bg=BG, actions=_nova_button(ctx, f"{STOCK}:{symbol}") or None)
 
 
 # ---- 주문 입력 -----------------------------------------------------------------
@@ -922,7 +931,8 @@ def _waiting_body(ctx: UiContext, o: Order, why: str | None, note: tuple[str, st
     if not away:
         body += [_muted(f"{until}까지 보낼 수 있어요. 지문을 대면 1건만 나가요."),
                  _muted("취소하면 토스에 새 주문으로 남아요.") if cancel_kind else None,
-                 None if here else _muted("내가 적은 주문이 아니면 버려 주세요."),
+                 None if here else _muted("노바가 적은 초안이에요. 맞지 않으면 버려 주세요." if o.view.get("made_on") == "nova"
+                                          else "내가 적은 주문이 아니면 버려 주세요."),
                  _send_button(o, state == "ready" and not (note and note[0] in BLOCKING))]
     elif not _has_phone(ctx):
         body.append(_no_phone_card())
