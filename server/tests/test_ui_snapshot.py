@@ -82,7 +82,9 @@ STOCK_OTHER = {"X-Moonlet-Client": "android/117/phone-0009"}  # 아직 등록하
 STOCK_PC = {"X-Moonlet-Client": "desktop/38/desktop-0001"}
 STOCK_HELD = {"stock-big": BIG, "stock-empty": EMPTY, "stock-six": SIX, "stock-item-big": MILLIONS, "stock-item-six": SIX}  # 이 장면만 다른 보유
 STOCK_POWER = {"stock-power": "28400000"}  # 이 장면만 다른 살 수 있는 돈(원) — 10자 값(#920)
-STOCK_WAITING = {"stock-wait1": ("pc",), "stock-wait3": ("pc", "alfa", "pccancel"), "stock-wait3-pc": ("pc", "alfa", "pccancel")}  # 홈의 기다리는 줄
+# 홈의 기다리는 줄. wait1·wait3-pc에는 노바가 적은 초안(두 번째 줄 "노바가 적음", UX-334)
+STOCK_WAITING = {"stock-wait1": ("nova",), "stock-wait3": ("pc", "alfa", "pccancel"), "stock-wait3-pc": ("pc", "nova", "pccancel")}
+OLD_UI = {"stock-r33": {"X-Moonlet-UI": "33"}}  # 노바 문양을 못 그리는 옛 앱 — 주식 홈 앱 바에 노바가 없다(⋮만)
 
 
 def stock_scene(app, name: str, ids: dict[str, str]):
@@ -211,6 +213,7 @@ SNAPSHOTS = [
     # 주식(LEADER-1081, UX-314): 홈(보통 · 큰 금액 · 보유 없음 · 키 없음) · 찾기 · 종목(보통 · 1주 미만) · 입력(보통 · 등록 전 · PC) · 확인은 상태마다 · 내역 ·
     # 확인 필요 · 증권 키 · 주문용 휴대폰(등록됨 · 등록 전 · PC). 값은 모두 가짜(stock_fixtures)
     ("stock", "stock", {}),
+    ("stock-r33", "stock", {}),
     ("stock-big", "stock", {}),
     ("stock-six", "stock", {}),
     ("stock-power", "stock", {}),
@@ -232,6 +235,8 @@ SNAPSHOTS = [
     ("stock-order-nophone-pc", "stock/order", {"symbol": "000004", "side": "buy"}),
     ("stock-orders-one-pc", "stock/orders/one", {"id": "TOSS-OPEN"}),
     *((f"stock-confirm-{s}-pc", "stock/confirm", {"id": f"{{stock-{s}}}"}) for s in ("pc", "pccancel", "pchigh", "market", "moved", "expired", "sending", "accepted")),
+    ("stock-confirm-nova", "stock/confirm", {"id": "{stock-nova}"}),  # 노바가 적은 초안(UX-334) — 휴대폰·PC
+    ("stock-confirm-nova-pc", "stock/confirm", {"id": "{stock-nova}"}),
     ("stock-confirm-frompc", "stock/confirm", {"id": "{stock-pc}"}),
     ("stock-confirm-frompc-none", "stock/confirm", {"id": "{stock-pc}"}),
     ("stock-confirm-frompchigh", "stock/confirm", {"id": "{stock-pchigh}"}),
@@ -791,7 +796,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
             broker.held = STOCK_HELD.get(name, HOLDINGS)
             broker.power["KRW"] = STOCK_POWER.get(name, "1240000")
             device = stock_device(name) if route.split("/")[0] == "stock" else DEVICE.get(name, {})
-            out.append((name, _post(client, user | device, route, params, ui)))
+            out.append((name, _post(client, user | device, route, params, OLD_UI.get(name, ui))))
         if name in SCENE_BOARDS:
             (bin_dir / "data.json").write_text(kept)
         if natives is not None and route == "admin.cc/session":

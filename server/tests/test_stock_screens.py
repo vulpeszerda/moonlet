@@ -153,7 +153,7 @@ def test_home_order_values_and_colors(svc, toss, page):
               "▲ +87,600 (+10.3%)", "▼ −2.79 (−1.9%)", "77,000원 · 오후 1:12 · 안 채워짐"):
         assert x in text_, x
     assert colors(p, "▲ +75,100") == colors(p, "+2.8%") == {"danger"} and colors(p, "▼ −1.42") == colors(p, "▼ −38,000 (−6.3%)") == {"info"}
-    sheet = p["actions"][0]["action"]
+    sheet = p["actions"][-1]["action"]  # [노바][⋮] — ⋮은 맨 오른쪽(LEADER-1141)
     assert [n["headline"] for n in walk(sheet["body"]) if n.get("type") == "list_item"] == ["주문 내역", "주문용 휴대폰", "증권 키"]
     assert p["bg"] == "bg_grouped" and "refresh" not in p  # 스스로 새로 받지 않는다(계좌 조회 초당 1번)
     assert "휴대폰을 등록" not in text_  # 홈에는 등록 줄이 없다(UP-319 A)

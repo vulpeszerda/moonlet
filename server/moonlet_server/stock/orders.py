@@ -36,7 +36,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 DRAFT_MS = 120_000
-MADE_ON = ("android", "desktop", "web", "ios")  # 적은 곳(앱이 보낸 기기 종류 — 알려 주는 글일 뿐 보안 검사가 아니다)
+# 적은 곳(앱이 보낸 기기 종류, 또는 노바 대화 "nova" — LEADER-1141). 알려 주는 글일 뿐 보안 검사가 아니다
+MADE_ON = ("android", "desktop", "web", "ios", "nova")
 PRICE_MOVE = Decimal("0.02")  # 시장가는 누를 때 현재가가 이보다 더 다르면 새 확인을 만든다
 _ORDER_ID = re.compile(r"[A-Za-z0-9_=\-]{1,200}")
 # 끝난 주문. PARTIAL_FILLED는 진행 중에도 나와 여기 넣지 않는다. 모르는 값은 토스가 판단하게 둔다

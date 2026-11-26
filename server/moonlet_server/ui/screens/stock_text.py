@@ -15,7 +15,7 @@ MINUS = "−"  # U+2212
 SIDES = {"BUY": "매수", "SELL": "매도"}
 SESSIONS = {"dayMarket": "데이마켓", "preMarket": "프리마켓", "regularMarket": "정규장", "afterMarket": "애프터마켓"}
 ACCOUNTS = {"BROKERAGE": "종합매매", "OVERSEAS_DERIVATIVES": "해외파생", "PENSION_SAVINGS": "연금저축", "RESHORING_INVESTMENT": "RIA"}
-MADE_ON = {"desktop": "PC에서 적음", "web": "웹에서 적음", "android": "휴대폰에서 적음", "ios": "아이폰에서 적음"}
+MADE_ON = {"desktop": "PC에서 적음", "web": "웹에서 적음", "android": "휴대폰에서 적음", "ios": "아이폰에서 적음", "nova": "노바가 적음"}
 ENDED = {"FILLED", "CANCELED", "REJECTED", "REPLACED", "CANCEL_REJECTED", "REPLACE_REJECTED"}
 
 

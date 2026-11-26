@@ -1,0 +1,338 @@
+"""주식 노바 1단계(집주인 지시 LEADER-1141, 화면 UX-334): 홈·종목 앱 바 [노바] · 주식 팩 · 읽기 도구 · 장 맥락 · 한 건 주문 초안.
+
+- 노바는 초안만 만든다 — 서명(지문) 없이 주문을 확정하는 길이 없다(글자·동작 둘 다로 본다).
+- 주식 도구는 노바 주식 대상(`stock`·`stock:<코드>`)에만 실린다. 다른 팩(그리핀·브리핑·기사·계산기)의 도구는 전과 같다.
+- 도구 결과·대화 맥락에 키·토큰·계좌 번호·계좌 순번이 없다.
+가짜 토스 서버(ScreenBroker)로만 돈다 — 진짜 토스에 닿지 않는다.
+"""
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from stock_fixtures import add_listings, add_phone, holding, overview
+from test_ccengine import cfg  # noqa: F401  (fixture 재사용)
+from test_ccengine import _bare_engine
+from test_messaging import auth, client, push  # noqa: F401
+from test_nova import engine
+from test_rc import call as local_call
+from test_stock import ACCOUNT_NO, ID, SECRET, B, me  # noqa: F401
+from test_stock_orders import result
+from test_stock_screens import _fresh, clock, desk, page, shown, svc, tap, toss  # noqa: F401
+from test_ui import walk
+from test_user_id_reuse import invite
+from test_ws_lifetime import login
+
+import moonlet_server.rc_local as rc_local_mod
+from moonlet_server import nova_packs
+from moonlet_server.ccengine import nova_mcp, profile, stock_mcp, stockdesk
+from moonlet_server.ccengine.errors import EngineError
+from moonlet_server.ui import chat_ui
+from moonlet_server.ui.screens import stock as stock_ui
+from moonlet_server.ui.screens import stock_nova
+
+SERVER = Path(nova_packs.__file__).parent
+GREETING = "장 상황을 묻거나 주문 초안을 맡겨요\n주문은 앱 화면에서 지문으로 확인해야 나가요"
+# 다른 팩의 도구 — 이 PR 전과 같아야 한다(주식 도구가 섞이지 않는다)
+BEFORE = {
+    "admin.cc": nova_packs.NOVA_READ_TOOLS + nova_packs.TF_TOOLS,
+    "news": ("mcp__moonlet_news__update_config", *nova_packs.TF_TOOLS),
+    "news.article": (),
+    "calc": ("mcp__moonlet_calc__list_calcs", "mcp__moonlet_calc__describe_calc", "mcp__moonlet_calc__calculate"),
+}
+SECRETS = (ACCOUNT_NO, ID, SECRET, "FAKE-token", "accountSeq", "accountNo", '"account"', '"client"')
+
+
+@pytest.fixture
+def book(toss):  # noqa: F811
+    """호가·최근 체결(서비스에 새로 더한 조회)과 계좌 칸을 섞은 보유 — 걸러지는지 본다."""
+    toss.override["/api/v1/orderbook"] = lambda r: result({"currency": "KRW", "timestamp": "2026-11-25T14:31:00+09:00", "account": "7",
+                                                           "asks": [{"price": str(78500 + 100 * i), "volume": "10"} for i in range(8)],
+                                                           "bids": [{"price": str(78400 - 100 * i), "volume": "20"} for i in range(8)]})
+    toss.override["/api/v1/trades"] = lambda r: result([{"price": "78500", "volume": "3", "timestamp": "2026-11-25T14:30:59+09:00", "currency": "KRW",
+                                                         "accountNo": ACCOUNT_NO}] * int(r.url.params["count"]))
+    held = overview([holding("000001", "가나전자", "KR", "12", "71200", "78500", "942000", "87600", "0.1025")], ("854400", "942000", "87600", "12300"))
+    held["items"][0] |= {"accountNo": ACCOUNT_NO, "accountSeq": 7}
+    toss.held = held | {"accountNo": ACCOUNT_NO}
+    return toss
+
+
+def _local(client, op, **body):  # noqa: F811
+    r = local_call(client, "POST", f"/stock/{op}", body).result(10)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["ok"] is True
+    return out["data"]
+
+
+def _no_secret(blob):
+    text = blob if isinstance(blob, str) else json.dumps(blob, ensure_ascii=False)
+    for word in SECRETS:
+        assert word not in text, word
+
+
+def _nova(p):
+    return [n for n in p.get("actions") or [] if n.get("glyph") == "nova"]
+
+
+# ---- 팩 ----------------------------------------------------------------------
+
+
+def test_stock_pack_names_engine_tools_and_greeting():
+    p = nova_packs.pack("stock")
+    assert (p.menu, p.label) == ("stock", "주식")
+    assert p.tools == nova_packs.STOCK_TOOLS == profile.STOCK_TOOLS == stock_mcp.TOOLS  # 서버 글 = 엔진 도구 이름
+    assert nova_packs.pack("stock:000001") is p
+    assert nova_packs.greeting(p) == GREETING
+    for need in ("초안만", "지문", "주문했어요", "check_ui", '"route": "stock/confirm"', "지어내지", "1억원"):
+        assert need in nova_packs.STOCK_PROMPT, need
+    # 보내기·취소 도구는 없다 — 읽기 여섯 + 초안 하나
+    assert [t.rsplit("__", 1)[1] for t in p.tools] == ["find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "draft_order"]
+
+
+def test_other_packs_keep_their_tools_and_greeting():
+    for menu, tools in BEFORE.items():
+        p = nova_packs.pack(menu)
+        assert p.tools == tools, menu
+        assert not [t for t in p.tools if "stock" in t], menu
+        assert nova_packs.STOCK_NOTE not in nova_packs.greeting(p), menu
+    assert nova_packs.greeting(nova_packs.pack("calc")) == "계산기 이름과 값을 말하면 대신 계산해요"
+
+
+# ---- 앱 바 [노바] --------------------------------------------------------------
+
+
+def test_nova_button_on_home_and_item_only(client, svc, toss, desk, page, me):  # noqa: F811
+    add_phone(client.app, me)
+    home = page("stock")
+    [b] = _nova(home)
+    assert [a.get("description") for a in home["actions"]] == ["노바에게 묻기", "주식 메뉴"]  # 노바가 ⋮ 왼쪽
+    assert (b["description"], b["action"]["route"], b["action"]["params"]) == ("노바에게 묻기", "chat/new", {"scope": "nova", "target": "stock"})
+    item = page("stock/item", symbol="000001")
+    [b] = _nova(item)
+    assert b["action"]["params"]["target"] == "stock:000001"
+    # PC·웹도 같은 서버 화면이라 붙는다
+    assert _nova(page("stock", platform="desktop")) and _nova(page("stock/item", platform="web", symbol="000001"))
+    # 옛 렌더러(노바 문양을 못 그림)엔 없다 — 홈은 ⋮ 그대로
+    old = page("stock", version=33)
+    assert [a.get("description") for a in old["actions"]] == ["주식 메뉴"] and not page("stock/item", version=33, symbol="000001").get("actions")
+    # 입력·확인 중인 화면엔 달지 않는다
+    o = desk.draft(me, "buy", "000001", 2, price="78000", made_on="nova")
+    for route, params in (("stock/order", {"symbol": "000001", "side": "buy"}), ("stock/confirm", {"id": o.id}), ("stock/orders", {}),
+                          ("stock/key", {}), ("stock/key/edit", {}), ("stock/device", {}), ("stock/find", {})):
+        assert not [n for n in walk([page(route, **params)]) if n.get("glyph") == "nova"], route
+
+
+def test_nova_button_hidden_for_non_owner():
+    ctx = SimpleNamespace(user=SimpleNamespace(is_owner=False), client_version=40)
+    assert stock_ui._nova_button(ctx) == []
+    assert stock_ui._nova_button(SimpleNamespace(user=SimpleNamespace(is_owner=True), client_version=40))
+
+
+# ---- 새 대화·맥락 -------------------------------------------------------------
+
+
+def _harness(client, auth, e, target, cid):  # noqa: F811
+    r = client.post("/api/cc/sessions", json={"text": "지금 장 어때?", "cid": cid, "backend": "claude", "scope": "nova", "target": target},
+                    headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    return [c for c in e.calls if c[0] == "create_session"][-1][4]["harness"]
+
+
+def test_new_chat_and_context_per_message(client, auth, svc, book, desk, me):  # noqa: F811
+    e = engine(client)
+    before = len(book.seen)
+    for target in ("stock", "stock:000001"):
+        d = client.get("/api/cc/new", params={"scope": "nova", "target": target}, headers=auth["headers"]).json()
+        assert (d["title"], d["subtitle"], d["glyph"], d["start"]) == ("노바", "주식", "nova", {"scope": "nova", "target": target})
+        assert d["greeting"]["note"] == GREETING
+    assert len(book.seen) == before  # 새 대화 화면은 토스를 부르지 않는다(맥락은 보낼 때만)
+    for bad in ("stock:", "stock:a:b", "stockx", "stock:가나"):
+        r = client.get("/api/cc/new", params={"scope": "nova", "target": bad}, headers=auth["headers"])
+        assert r.status_code == 400 and "노바가 없는 메뉴예요" in r.text, bad
+    desk.draft(me, "buy", "000001", 2, price="78000", made_on="nova")
+    h = _harness(client, auth, e, "stock", "s1")
+    assert h["tools"] == list(nova_packs.STOCK_TOOLS)
+    p = h["prompt"]
+    assert p.startswith(nova_packs.STOCK_PROMPT)
+    ctx = json.loads(p.split("## 지금 장(market_status와 같다)\n")[1].split("\n")[0])
+    assert ctx["korea"]["open"] is True and ctx["korea"]["session"] == "정규장" and ctx["korea"]["today"]["sessions"]["정규장"]
+    assert "가나전자" in p.split("## 내 보유 요약")[1] and "## 확인을 기다리는 초안" in p and "## 지금 연 종목" not in p
+    item = _harness(client, auth, e, "stock:000001", "s2")["prompt"]
+    q = json.loads(item.split("## 지금 연 종목(집주인이 이 종목 화면에서 노바를 열었다)\n")[1])
+    assert (q["last"], q["previous_close"], q["mine"]["quantity"], q["upper_limit"]) == ("78500", "77300", "12", "101400")
+    _no_secret(p)
+    _no_secret(item)
+
+
+def test_family_cannot_open_stock_nova(client, auth, svc):  # noqa: F811
+    invite(client, auth, B)
+    crew = login(client, B)
+    engine(client)
+    assert client.get("/api/cc/new", params={"scope": "nova", "target": "stock"}, headers=crew["headers"]).status_code in (400, 403)
+
+
+# ---- 도구(서버 로컬 창구 /stock/*) --------------------------------------------
+
+
+def test_read_tools_call_screen_functions_and_hide_account(client, svc, book, desk, me):  # noqa: F811
+    add_listings(client.app)
+    found = _local(client, "find_stock", text="가나")["found"]
+    assert [x["symbol"] for x in found] == ["000001", "000003"]
+    m = _local(client, "market_status")
+    assert m["korea"]["open"] is True and m["us"]["open"] is True and m["now"].startswith("2026-11-25T14:31")
+    q = _local(client, "quote", symbol="000001")
+    assert (q["name"], q["last"], q["change"], q["currency"]) == ("가나전자", "78500", "1200", "KRW")
+    assert len(q["recent_trades"]) == stock_nova.TRADES and q["recent_trades"][0] == {"price": "78500", "volume": "3", "timestamp": "2026-11-25T14:30:59+09:00"}
+    b = _local(client, "orderbook", symbol="000001")
+    assert len(b["asks"]) == len(b["bids"]) == 5 and b["asks"][0] == {"price": "78500", "volume": "10"}
+    h = _local(client, "holdings")
+    assert h["items"][0]["symbol"] == "000001" and h["buying_power_krw"] == "1240000"
+    book.add_mock()
+    o = _local(client, "orders", status="OPEN")
+    assert [x["orderId"] for x in o["orders"]] == ["TOSS-OPEN"] and o["waiting_drafts"] == []
+    assert _local(client, "quote", symbol="NOPE") == {"ok": False, "error": "없는 종목이다. find_stock으로 코드를 찾아라"}
+    assert _local(client, "orders", status="ALL")["ok"] is False
+    for out in (found, m, q, b, h, o):
+        _no_secret(out)
+    # 조회 경로는 주식 화면과 같은 GET뿐 — 주문·취소 POST가 없다
+    assert {r.method for r in book.seen if r.url.path.startswith("/api/")} == {"GET"}
+    assert {"/api/v1/orderbook", "/api/v1/trades"} <= {r.url.path for r in book.seen}
+
+
+def test_draft_order_only_waits_for_fingerprint(client, svc, toss, desk, page, me, monkeypatch):  # noqa: F811
+    told = []
+
+    async def broadcast(msg, user_ids=None):
+        told.append((msg, user_ids))
+    monkeypatch.setattr(client.app.state.hub, "broadcast", broadcast)
+    add_phone(client.app, me)
+    d = _local(client, "draft_order", symbol="000001", side="buy", quantity="2", order_type="LIMIT", price="78100")
+    assert d["status"] == "waiting" and d["made_on"] == "nova" and d["open"] == {"route": "stock/confirm", "params": {"id": d["id"]}}
+    assert told == [({"type": "ui", "topics": ["stock"]}, {me})]  # 집주인 기기의 주식 홈을 다시 그리게
+    o = desk.get(me, d["id"])
+    assert (o.status, o.side, o.quantity, o.price, o.view["made_on"]) == ("waiting", "BUY", "2", "78100", "nova")
+    assert toss.sent() == []  # 토스에는 아무것도 안 나갔다
+    # 홈 '확인을 기다리는 주문' 줄: 두 번째 줄 '노바가 적음'
+    home = shown(page("stock"))
+    assert "확인을 기다리는 주문" in home and "노바가 적음" in home
+    # 확인 화면(휴대폰): 안내 줄만 노바용, '버리기'(이 기기에서 적은 것이 아니다), 지문 단추 그대로
+    phone = page("stock/confirm", id=d["id"])
+    text = shown(phone)
+    assert "노바가 적은 초안이에요. 맞지 않으면 버려 주세요." in text and "내가 적은 주문이 아니면" not in text
+    labels = [n["label"] for n in walk(phone["body"]) if n.get("type") == "button"]
+    assert "버리기" in labels and "고치기" not in labels and "지문으로 매수 1건 보내기" in labels
+    # PC: 휴대폰을 기다린다 — 보내는 단추가 없다
+    pc = page("stock/confirm", platform="desktop", device="desktop-0001", id=d["id"])
+    assert "휴대폰에서 지문을 대 주세요" in shown(pc) and not [n for n in walk(pc["body"]) if n.get("label", "").startswith("지문으로")]
+    # 검산에 걸리면 초안을 만들지 않고 안내 글
+    bad = _local(client, "draft_order", symbol="000001", side="buy", quantity="0", order_type="LIMIT", price="78100")
+    assert bad["ok"] is False and bad["error"]
+    big = _local(client, "draft_order", symbol="000001", side="buy", quantity="2000", order_type="LIMIT", price="78100")
+    assert big["ok"] is False
+    assert len(desk.waiting(me)) == 1 and toss.sent() == []
+
+
+def test_nova_cannot_confirm_without_signature(client, svc, toss, desk, me):  # noqa: F811
+    """노바 쪽 길(MCP → 엔진 훅 → 로컬 창구 → stock_nova)에는 확인·발송·취소를 부르는 자리가 없다. 있는 op로도 주문이 나가지 않는다."""
+    files = {p: p.read_text() for p in (SERVER / "ccengine" / "stock_mcp.py", SERVER / "ccengine" / "stockdesk.py", SERVER / "ui" / "screens" / "stock_nova.py")}
+    local = Path(rc_local_mod.__file__).read_text()
+    files["rc_local /stock"] = local.split('@app.post("/stock/{op}")')[1].split("return app")[0]
+    for name, text in files.items():
+        text = text.replace('"stock/confirm"', "")  # 확인 화면 링크(여는 것만) 글자는 뺀다
+        for word in ("confirm", "send_once", "approve", "approver", "_toss", "desk.discard", "draft_cancel", "stock_key", "Origin("):
+            assert word not in text, (name, word)
+    assert stock_mcp.OPS == ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "draft_order")
+    d = _local(client, "draft_order", symbol="000001", side="buy", quantity="2", order_type="LIMIT", price="78100")
+    for op in ("confirm", "approve_begin", "approve_send", "send", "cancel"):
+        assert _local(client, op, symbol="000001") == {"ok": False, "error": "모르는 주식 도구다"}, op
+    assert desk.get(me, d["id"]).status == "waiting" and toss.sent() == []
+    # 확인 화면 링크는 여는 것만으로 아무 일도 없다(화면이 DB만 읽는다)
+    assert desk.get(me, d["id"]).status == "waiting"
+
+
+def test_chat_block_may_open_stock_confirm_and_item_only():
+    ok = chat_ui.check('{"template": "actions", "data": {"items": ['
+                       '{"label": "확인 화면 열기", "do": {"type": "navigate", "route": "stock/confirm", "params": {"id": 12}}},'
+                       '{"label": "가나전자 보기", "do": {"type": "navigate", "route": "stock/item", "params": {"symbol": "000001"}}}]}}')
+    assert ok.errors == [] and "stock/confirm" in str(ok.node) and "stock/item" in str(ok.node)
+    for route in ("stock", "stock/order", "stock/key", "stock/device", "stock/orders", "stock/unknown"):
+        bad = chat_ui.check('{"template": "actions", "data": {"items": [{"label": "x", "do": {"type": "navigate", "route": "%s"}}]}}' % route)
+        assert bad.node is None or bad.errors, route
+    assert not [a for a in chat_ui.CHAT_UI_ACTIONS if "stock" in a]
+    assert [r for r in chat_ui.NAVIGATE_ROUTES if r.startswith("stock")] == ["stock/confirm", "stock/item"]
+
+
+# ---- 엔진 ---------------------------------------------------------------------
+
+
+def _h(home, tools):
+    return {"prompt": "너는 노바다.", "model": "claude-sonnet-5", "cwd": str(home), "tools": list(tools)}
+
+
+def test_engine_allows_stock_tools_only_for_stock_targets(cfg, tmp_path):  # noqa: F811
+    e = _bare_engine(cfg)
+    home = tmp_path / "home"
+    home.mkdir()
+    for target in ("stock", "stock:000001", "stock:BRK.B"):
+        assert e._check_harness(_h(home, profile.STOCK_TOOLS), "nova", target)["tools"] == list(profile.STOCK_TOOLS)
+    for scope, target in (("nova", "admin.cc"), ("nova", "news"), ("nova", "news.article:1:u1"), ("nova", "calc"), ("nova", "calc:loan"),
+                          ("nova", "stock:a:b"), ("nova", "stock:"), ("nova", "stockx"), ("griffin", "stock"), ("tf_module", "stock")):
+        with pytest.raises(EngineError) as err:
+            e._check_harness(_h(home, profile.STOCK_TOOLS[:1]), scope, target)
+        assert err.value.code == "bad_harness", (scope, target)
+        assert not [t for t in profile.of(scope).limit(scope, target) if "stock" in t], (scope, target)
+    # 다른 노바 대상의 한도는 전과 같다
+    n = profile.of("nova")
+    assert n.limit("nova", "calc:loan") == profile.READ_TOOLS + nova_mcp.TOOLS + profile.CALC_TOOLS
+    assert n.limit("nova", "stock") == profile.READ_TOOLS + nova_mcp.TOOLS + profile.STOCK_TOOLS
+    # 주식 대화도 셸·쓰기·tf·계산 도구는 못 싣는다
+    for bad in ("Bash", "Write", *profile.TF_TOOLS[:1], *profile.CALC_TOOLS[:1]):
+        with pytest.raises(EngineError):
+            e._check_harness(_h(home, (*profile.STOCK_TOOLS, bad)), "nova", "stock")
+    p = n.with_harness(e._check_harness(_h(home, profile.STOCK_TOOLS), "nova", "stock:000001"), {})
+    assert p.servers() == ("moonlet_stock", "moonlet_ui") and p.env == profile.MCP_ENV
+    assert e.engine_servers(("moonlet_stock",))["moonlet_stock"]["args"] == ["-m", "moonlet_server.ccengine.stock_mcp"]
+
+
+def test_hook_forwards_to_server_local_window_only_for_stock_sessions(cfg, monkeypatch):  # noqa: F811
+    e = _bare_engine(cfg)
+    e._live_turn = lambda s, t: SimpleNamespace(session_id=s, id=t)
+    calls = []
+
+    def request(url, token_file, method, path, body=None):
+        calls.append((method, path, body))
+        return {"ok": True, "data": {"id": 3, "status": "waiting"} if path == "/stock/draft_order" else {"found": []}}
+
+    monkeypatch.setattr(stockdesk.link, "request", request)
+    sid = e.store.add_session(0, "노바", "claude-sonnet-5", None, "claude", scope="nova", target="stock:000001")["id"]
+    got = asyncio.run(stockdesk.call(e, sid, 1, "draft_order", {"symbol": "000001", "side": "buy", "quantity": 2, "order_type": "LIMIT",
+                                                                "price": "78100", "account": "7"}))
+    assert got == {"ok": True, "id": 3, "status": "waiting"}
+    assert calls == [("POST", "/stock/draft_order", {"symbol": "000001", "side": "buy", "order_type": "LIMIT", "price": "78100", "quantity": "2"})]
+    assert asyncio.run(stockdesk.call(e, sid, 1, "confirm", {}))["ok"] is False and len(calls) == 1
+    n = len(calls)
+    for scope, target in (("griffin", ""), ("nova", "news"), ("nova", "admin.cc"), ("nova", "calc")):
+        other = e.store.add_session(0, "x", "claude-sonnet-5", None, "claude", scope=scope, target=target)["id"]
+        assert asyncio.run(stockdesk.call(e, other, 1, "holdings", {})) == {"ok": False, "error": "이 대화는 주식 정보를 볼 수 없다"}
+    assert len(calls) == n
+
+
+def test_mcp_server_relays_tools(monkeypatch):
+    seen = []
+    monkeypatch.setattr(stock_mcp, "_post", lambda path, body, env: seen.append((path, body)) or {"ok": True, "found": []})
+    listed = stock_mcp.handle({"id": 1, "method": "tools/list"}, {})["result"]["tools"]
+    assert tuple(t["name"] for t in listed) == stock_mcp.OPS
+    out = stock_mcp.handle({"id": 2, "method": "tools/call", "params": {"name": "find_stock", "arguments": {"text": "가나"}}}, {})
+    assert seen == [("/v1/hook/stock", {"op": "find_stock", "args": {"text": "가나"}})] and "isError" not in out["result"]
+    assert stock_mcp.handle({"id": 3, "method": "tools/call", "params": {"name": "confirm"}}, {})["error"]["code"] == -32602
+
+
+def test_service_new_queries_are_get_only(client, svc, book, me):  # noqa: F811
+    svc.orderbook(me, "000001")
+    svc.trades(me, "000001", 99)
+    got = [r for r in book.seen if r.url.path in ("/api/v1/orderbook", "/api/v1/trades")]
+    assert [r.method for r in got] == ["GET", "GET"] and got[1].url.params["count"] == "50"
+    assert got[0].headers.get("x-tossinvest-account") is None  # 시세 조회 — 계좌 머리말을 싣지 않는다

@@ -29,7 +29,7 @@ def test_every_nova_button_menu_is_registered_in_app():
     """서버 화면 파일(메뉴 키 = 파일 이름) 중 노바 버튼을 다는 것 = 앱이 노바 대화 앱 화면을 등록한 메뉴."""
     with_button = {f.stem for f in (SERVER / "moonlet_server/ui/screens").glob("*.py")
                    if re.search(r'navigate\("chat/new", scope=', f.read_text())}
-    assert with_button == {"news", "calc"}
+    assert with_button == {"news", "calc", "stock"}
     src = CLIENT_SCREEN.read_text()
     (menus,) = re.findall(r"NOVA_BUTTON_MENUS = setOf\(([^)]*)\)", src)
     keys = {re.search(rf'const val {name.strip()} = "([^"]+)"', src).group(1) for name in menus.split(",")}

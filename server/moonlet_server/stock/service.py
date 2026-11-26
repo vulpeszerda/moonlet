@@ -315,6 +315,15 @@ class StockService:
     def prices(self, user_id: int, symbols: Iterable[str]) -> list[dict[str, Any]]:
         return as_list(self._get(user_id, "/api/v1/prices", {"symbols": _symbols(symbols)}))
 
+    def orderbook(self, user_id: int, symbol: str) -> dict[str, Any]:
+        """호가 {currency, timestamp, asks(낮은 가격순), bids(높은 가격순)} — 각 줄 {price, volume}. 국내는 KRX·NXT 통합 호가."""
+        out = as_dict(self._get(user_id, "/api/v1/orderbook", {"symbol": _symbol(symbol)}))
+        return out | {"asks": as_list(out.get("asks")), "bids": as_list(out.get("bids"))}
+
+    def trades(self, user_id: int, symbol: str, count: int = 10) -> list[dict[str, Any]]:
+        """그 종목의 당일 최근 체결(시장 전체, 최대 50건) — 각 줄 {price, volume, timestamp, currency}. 내 체결은 orders(CLOSED)다."""
+        return as_list(self._get(user_id, "/api/v1/trades", {"symbol": _symbol(symbol), "count": max(1, min(int(count), 50))}))
+
     def daily_candles(self, user_id: int, symbol: str, count: int = 100) -> list[dict[str, Any]]:
         """일봉, 최신이 먼저. 첫 봉이 오늘이 아닐 수 있다 — 하루 등락은 봉 날짜를 보고 센다(calc.previous_close)."""
         params = {"symbol": _symbol(symbol), "interval": "1d", "count": max(1, min(int(count), 200))}
