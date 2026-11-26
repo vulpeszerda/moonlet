@@ -40,8 +40,9 @@ private const val MAX_CLICKS = 12
 private const val MAX_POLY = 100
 private const val REST = "기타"
 private val CHART_COLORS = (1..6).map { "chart_$it" }
-private val SERIES_COLORS = CHART_COLORS.toSet() + setOf("success", "warning", "danger")
-private val DRAW_COLORS = SERIES_COLORS + setOf("text", "text_muted", "line", "line_strong", "track", "paper")
+// info(렌더러 41): 주식 내림 선 파랑(UP-346 (가)). 서버는 화면 차트에만 싣고, 대화 블록 차트·canvas에는 보내지 않는다
+private val SERIES_COLORS = CHART_COLORS.toSet() + setOf("success", "warning", "danger", "info")
+private val DRAW_COLORS = CHART_COLORS.toSet() + setOf("success", "warning", "danger") + setOf("text", "text_muted", "line", "line_strong", "track", "paper")
 private val DRAW_STYLES = setOf("label_small", "label_medium", "label_large", "body_small", "body_medium", "body_large", "title_small", "title_medium")
 private val FACES = setOf("bg", "surface", "surface_raised")
 

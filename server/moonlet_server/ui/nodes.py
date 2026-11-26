@@ -326,7 +326,7 @@ def chart(kind: str, labels: list[str], series: list[dict[str, Any]], title: str
 
     data = {"kind": kind, "labels": labels, "series": series, "title": title, "unit": unit, "stacked": stacked}
     try:
-        return {**figure.check_chart({k: v for k, v in data.items() if v is not None}, "chart", _ignore), **mod}
+        return {**figure.check_chart({k: v for k, v in data.items() if v is not None}, "chart", _ignore, figure.SCREEN_SERIES_COLORS), **mod}
     except figure.Bad as e:
         raise ValueError(str(e)) from None
 

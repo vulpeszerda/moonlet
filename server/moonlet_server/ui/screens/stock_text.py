@@ -57,18 +57,69 @@ def signed(value: Any, currency: str) -> str:
     return "0" if d == 0 else f"▲ +{d:,f}" if d > 0 else f"▼ {MINUS}{-d:,f}"
 
 
-def percent(rate: Any) -> str:
-    """0.028 → "+2.8%". 못 읽으면 빈 글자."""
+def percent(rate: Any, places: int = 1) -> str:
+    """0.028 → "+2.8%"(places=2면 "+2.80%"). 못 읽으면 빈 글자."""
     d = dec(rate)
     if d is None:
         return ""
-    d = _round(d * 100, 1)
+    d = _round(d * 100, places)
     return f"{'+' if d > 0 else MINUS if d < 0 else ''}{abs(d):,f}%"
 
 
-def with_percent(value: Any, rate: Any, currency: str) -> str:
-    pct = percent(rate)
+def arrow_percent(rate: Any) -> str:
+    """등락률: "▲ 0.45%" · "▼ 1.20%" · "0.00%". 못 읽으면 못 받음."""
+    d = dec(rate)
+    if d is None:
+        return NOT_GOT
+    s = f"{abs(_round(d * 100, 2)):,f}%"
+    return f"▲ {s}" if d > 0 else f"▼ {s}" if d < 0 else s
+
+
+def with_percent(value: Any, rate: Any, currency: str, places: int = 1) -> str:
+    pct = percent(rate, places)
     return f"{signed(value, currency)} ({pct})" if pct and dec(value) else signed(value, currency)
+
+
+def plain(value: Any, places: int = 2) -> str:
+    """지수·환율 값: "2,612.34"."""
+    d = dec(value)
+    return NOT_GOT if d is None else f"{_round(d, places):,f}"
+
+
+def big(value: Any, currency: str, sign: bool = False) -> str:
+    """큰 금액을 억·조로: "1,240억" · "79.1조" · "949억 달러". sign이면 +·− 를 붙인다."""
+    d = dec(value)
+    if d is None:
+        return NOT_GOT
+    a = abs(d)
+    s = f"{_round(a / Decimal(10) ** 12, 1):,f}조" if a >= Decimal(10) ** 12 else f"{_round(a / Decimal(10) ** 8, 0):,f}억"
+    if currency == "USD":
+        s += " 달러"
+    mark = "+" if sign and d > 0 else MINUS if d < 0 else ""
+    return mark + s
+
+
+def ago(at: datetime | None, now: datetime) -> str:
+    """"12분 전" · "3시간 전" · "2일 전". 모르면 빈 글자."""
+    if at is None:
+        return ""
+    s = (now - at).total_seconds()
+    return "방금" if s < 60 else f"{int(s // 60)}분 전" if s < 3600 else f"{int(s // 3600)}시간 전" if s < 86400 else f"{int(s // 86400)}일 전"
+
+
+def seconds(at: datetime) -> str:
+    """체결 시각 "2:31:05"(12시간, 오전·오후 없이)."""
+    return f"{at.hour % 12 or 12}:{at.minute:02d}:{at.second:02d}"
+
+
+WARNINGS = {"LIQUIDATION_TRADING": "정리매매 종목이에요(상장폐지 절차 중)", "OVERHEATED": "단기과열 종목이에요",
+            "INVESTMENT_WARNING": "투자경고 종목이에요", "INVESTMENT_RISK": "투자위험 종목이에요",
+            "VI_STATIC_AND_DYNAMIC": "변동성 완화장치(VI)가 걸려 있어요", "VI_STATIC": "변동성 완화장치(VI)가 걸려 있어요",
+            "VI_DYNAMIC": "변동성 완화장치(VI)가 걸려 있어요", "STOCK_WARRANTS": "신주인수권 종목이에요"}
+
+
+def warning(kind: Any) -> str:
+    return WARNINGS.get(str(kind), "매수 유의 종목이에요")
 
 
 def tint(value: Any) -> str:

@@ -116,6 +116,9 @@ class Settings(BaseSettings):
     # 사람마다 등록한 증권 키를 잠그는 열쇠(stock/crypto.py, LEADER-1081, UP-310 A) — urlsafe base64 32바이트. 비밀 저장소
     # MOONLET_STOCK_KEY가 채운다. 비면 등록·조회를 거절한다. 바꾸거나 지우면 등록된 증권 키를 풀 수 없다.
     stock_key: str = Field(default="", repr=False)
+    # 금감원 DART 오픈API 인증키(stock/info.py — 주식 종목 공시·국내 분기 실적, LEADER-1142·UP-351). 비면 비밀 저장소의
+    # DART_API_KEY(Leader가 정한 이름)를 10분마다 다시 읽는다. 둘 다 없으면 공시·국내 실적 줄만 숨긴다.
+    dart_api_key: str = Field(default="", repr=False)
 
     @property
     def vpn_dns_list(self) -> list[str]:

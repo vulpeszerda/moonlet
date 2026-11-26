@@ -146,36 +146,42 @@ def test_home_order_values_and_colors(svc, toss, page):
     toss.add_mock()
     p = page("stock")
     text_ = shown(p)
-    order = ["국내 정규장 · 오후 3:30까지\n미국 데이마켓 · 오후 4:50까지", "2,759,500원", "$712.12", "진행 중 주문", "가나전자 매수 2주", "종목 찾기",
-             "국내 3종목", "미국 2종목", "오후 2:31 기준"]
+    # UX-335 1절: 요약 → 지수 칸 → 보유 먼저 → 비중 도넛 → 진행 중 주문(아래로 내림) → 기준 시각
+    order = ["총자산 · 원화로 환산", "3,756,468원", "원화 2,759,500원 · 살 수 있는 돈 1,240,000", "달러 $712.12 · 살 수 있는 돈 $356.20", "코스피", "원/달러",
+             "국내 정규장 · 오후 3:30까지 · 미국 데이마켓 · 오후 4:50까지", "시장 ›", "국내 3종목", "미국 2종목", "보유 비중", "진행 중 주문", "가나전자 매수 2주",
+             "오후 2:31 기준"]
     assert [text_.index(x) for x in order] == sorted(text_.index(x) for x in order)
-    for x in ("▲ +75,100", "+2.8%", "▲ +20.31", "+2.9%", "▼ −1.42", "1,240,000", "$356.20", "12주 · 평균 71,200", "0.3527주 · 평균 $410.00",
-              "▲ +87,600 (+10.3%)", "▼ −2.79 (−1.9%)", "77,000원 · 오후 1:12 · 안 채워짐"):
+    # 총자산 = 원화 + 달러 × 1,400 · 오늘 % = 오늘 ÷ 어제 총자산 · 총 손익 % = 손익 ÷ 원금(모두 원화 환산)
+    for x in ("▲ +10,312 오늘 (+0.28%)", "총 손익 ▲ +103,534 (+2.8%)", "2,612.34", "▲ 0.45%", "743.21", "▼ 0.49%", "1,400.00", "12주 · 평균 71,200 · 비중 25%",
+              "0.3527주 · 평균 $410.00 · 비중 5%", "▲ +87,600 (+10.3%)", "▼ −2.79 (−1.9%)", "77,000원 · 오후 1:12 · 안 채워짐"):
         assert x in text_, x
-    assert colors(p, "▲ +75,100") == colors(p, "+2.8%") == {"danger"} and colors(p, "▼ −1.42") == colors(p, "▼ −38,000 (−6.3%)") == {"info"}
-    sheet = p["actions"][-1]["action"]  # [노바][⋮] — ⋮은 맨 오른쪽(LEADER-1141)
-    assert [n["headline"] for n in walk(sheet["body"]) if n.get("type") == "list_item"] == ["주문 내역", "주문용 휴대폰", "증권 키"]
+    assert "종목 찾기" not in [n.get("label") for n in walk(p["body"])]  # 본문 단추는 앱 바 돋보기로(UX-335 1절)
+    assert colors(p, "▲ +10,312 오늘 (+0.28%)") == colors(p, "▲ 0.45%") == {"danger"}
+    assert colors(p, "▼ 0.49%") == colors(p, "▼ −38,000 (−6.3%)") == {"info"}
+    index = next(n for n in p["body"] if n.get("click", {}).get("route") == "stock/market")  # 지수 칸을 누르면 시장
+    assert "코스닥" in shown({"body": [index]})
+    donut = next(n for n in walk(p["body"]) if n.get("type") == "chart")
+    assert donut["kind"] == "donut" and donut["labels"] == ["마바금융", "가나전자", "알파", "다라바이오", "베타"]  # 큰 순
+    assert donut["series"][0]["values"] == [1255500, 942000, 798420, 562000, 198548]
+    search, *_, more = p["actions"]  # [돋보기][노바][⋮] — ⋮은 맨 오른쪽(LEADER-1141)
+    assert (search["description"], search["action"]["name"]) == ("종목 찾기", "open_find")
+    assert [n["headline"] for n in walk(more["action"]["body"]) if n.get("type") == "list_item"] == ["시장", "거래내역", "주문 내역", "주문용 휴대폰", "증권 키"]
     assert p["bg"] == "bg_grouped" and "refresh" not in p  # 스스로 새로 받지 않는다(계좌 조회 초당 1번)
     assert "휴대폰을 등록" not in text_  # 홈에는 등록 줄이 없다(UP-319 A)
 
 
-def test_home_big_amounts_become_three_lines(svc, toss, page):
+def test_home_big_amounts_stay_one_line_each(svc, toss, page):
+    """요약 카드는 줄마다 한 값이라 큰 금액도 칸이 넘치지 않는다(#890의 세 칸 대신, UX-335 1-4). 달러가 없으면 '총자산'."""
     toss.held = BIG
     p = page("stock")
-    card = next(n for n in p["body"] if n["type"] == "card")
-    facts = card["children"][2]
-    assert facts["type"] == "column" and len(facts["children"]) == 3 and "▲ +123,456,700" in shown(p)
-    toss.held = HOLDINGS
-    card = next(n for n in page("stock")["body"] if n["type"] == "card")
-    assert card["children"][2]["type"] == "row" and len(card["children"][2]["children"]) == 3
+    summary = p["body"][0]["children"]
+    assert [n.get("text") for n in summary[:4]] == ["총자산", "1,284,750,000원", "▼ −2,140,000 오늘 (−0.17%)", "총 손익 ▲ +123,456,700 (+10.6%)"]
+    assert [n.get("style") for n in summary[:4]] == ["label_medium", "headline_small", "body_medium", "body_small"]
+    assert not any(n.get("type") == "chart" for n in walk(p["body"]))  # 1종목이면 비중 도넛 없음
 
 
 def test_ten_letter_values_wrap_by_cell(svc, toss, page):
-    """10~11자 값이 있으면 칸이 글 폭만큼 쓰고 칸째 다음 줄로(#920) — 홈 요약과 종목 '내 보유'가 같다. 9자 이하는 같은 폭 세 칸."""
-    def facts(route, **params):
-        card = next(n for n in page(route, **params)["body"] if n["type"] == "card")["children"]
-        return card[2] if route == "stock" else card[1]
-
+    """10~11자 값이 있으면 칸이 글 폭만큼 쓰고 칸째 다음 줄로(#920) — 종목 '내 보유'. 9자 이하는 같은 폭 세 칸."""
     def check(f, wrap):
         assert f["type"] == "row" and len(f["children"]) == 3 and f["width"] == "fill"
         assert (f.get("wrap"), f["spacing"], f.get("align")) == ((True, "md", None) if wrap else (None, "sm", "top"))
@@ -183,21 +189,16 @@ def test_ten_letter_values_wrap_by_cell(svc, toss, page):
 
     for held, wrap in ((HOLDINGS, False), (SIX, True)):
         toss.held = held
-        check(facts("stock"), wrap)
-        check(facts("stock/item", symbol="000001"), wrap)
-    toss.held = HOLDINGS
-    for power, wrap in (("9999999", False), ("28400000", True), ("123456789", True)):  # 9 · 10 · 11자
-        toss.power["KRW"] = power
-        check(facts("stock"), wrap)
-    toss.power["KRW"] = "1234567890"  # 13자는 세 줄
-    assert facts("stock")["type"] == "column"
+        check(mine_card(page("stock/item", symbol="000001"))[1], wrap)
 
 
 def test_home_without_holdings_shows_money(svc, toss, page):
     toss.held = EMPTY
     toss.power["USD"] = "0"
-    text_ = shown(page("stock"))
-    assert "가진 주식이 없어요." in text_ and "1,240,000" in text_ and "달러" not in text_ and "못 받음" not in text_
+    p = page("stock")
+    text_ = shown(p)
+    assert "가진 주식이 없어요." in text_ and "1,240,000" in text_ and "달러 $" not in text_ and "못 받음" not in text_
+    assert not any(n.get("type") == "chart" for n in walk(p["body"]))  # 도넛 없음
 
 
 def test_home_shows_only_what_failed(svc, toss, page):
@@ -241,7 +242,8 @@ def every_screen(client, toss, desk, me):  # noqa: F811
     set_order(client.app, u.id, status="unknown", sent_ms=NOW)
     out = [("stock", {}), ("stock/find", {}), ("stock/item", {"symbol": "000001"}), ("stock/order", {"symbol": "000001", "side": "buy"}),
            ("stock/order", {"symbol": "000001", "side": "sell"}), ("stock/confirm", {"id": o.id}), ("stock/orders", {}), ("stock/orders/one", {"id": "TOSS-OPEN"}),
-           ("stock/unknown", {"id": u.id}), ("stock/key", {}), ("stock/key/edit", {}), ("stock/device", {})]
+           ("stock/unknown", {"id": u.id}), ("stock/key", {}), ("stock/key/edit", {}), ("stock/device", {}),
+           ("stock/market", {}), ("stock/sector", {"id": "10", "name": "전기·전자"}), ("stock/history", {})]
     assert {r for r, _ in out} == ROUTES
     return out
 
@@ -322,16 +324,22 @@ def test_opening_find_gets_the_list_in_the_background(svc, tap, monkeypatch, me)
 def test_item(svc, toss, page):
     p = page("stock/item", symbol="000001")
     text_ = shown(p)
-    for x in ("000001 · 국내 · 원화", "78,500원", "▲ +1,200 (+1.6%)", "하한가 54,600 · 상한가 101,400", "토스 앱과 조금 다를 수 있어요", "12주", "71,200", "+10.3%"):
+    for x in ("000001 · 국내 · 원화", "78,500원", "▲ +1,200 (+1.6%)", "하한가 · 상한가\n54,600 · 101,400", "토스 앱과 조금 다를 수 있어요", "12주", "71,200",
+              "+10.3%"):
         assert x in text_, x
     sell, buy = find_button(p, "매도"), find_button(p, "매수")
     assert sell["weight"] == buy["weight"] == 1 and sell["variant"] == "outlined" and "enabled" not in sell
     assert buy["action"] == {"type": "navigate", "route": "stock/order", "params": {"symbol": "000001", "side": "buy"}}
 
 
+def mine_card(p):
+    """종목 화면의 '내 보유' 카드 안."""
+    return next(n for n in p["body"] if n["type"] == "card" and n["children"][0].get("text") == "내 보유")["children"]
+
+
 def test_item_big_amounts_become_three_lines(svc, toss, page):
     """홈 요약과 같은 규칙(#890) — 11자를 넘으면 이름 왼쪽·값 오른쪽 세 줄, %는 손익 아래 줄."""
-    mine = lambda symbol: next(n for n in page("stock/item", symbol=symbol)["body"] if n["type"] == "card")["children"]  # noqa: E731
+    mine = lambda symbol: mine_card(page("stock/item", symbol=symbol))  # noqa: E731
     toss.held = MILLIONS
     title, facts = mine("000001")
     assert title["text"] == "내 보유" and facts["type"] == "column"
@@ -637,7 +645,7 @@ def test_home_three_waiting_orders_soonest_first_under_the_unknown_card(client, 
     set_order(client.app, u.id, status="unknown", sent_ms=NOW)
     p = page("stock")
     assert p["body"][0]["color"] == "status_human_bg" and p["body"][1]["title"] == "확인을 기다리는 주문 3건" and p["refresh"] == 61
-    assert p["body"][3]["text"].startswith("국내 정규장")  # 장 두 줄은 그 아래
+    assert p["body"][3]["children"][0]["text"] == "총자산 · 원화로 환산"  # 요약 카드는 그 아래(UX-335 1절)
     assert [(r["headline"], r["supporting"]) for r in waiting_rows(p)[1]] == [
         ("가나전자 매수 3주", "234,000원 · PC에서 적음\n오후 2:33까지"), ("알파 매도 1주", "예상 약 $190.10 · 휴대폰에서 적음\n오후 2:33까지"),
         ("마바금융 매수 2주 취소", "PC에서 적음\n오후 2:34까지")]
@@ -1266,4 +1274,4 @@ def test_enroll_button_is_below_the_blocked_card(client, svc, phone, desk, page,
 def test_calendar_uses_the_answer(svc, toss, page):
     toss.kr = {"today": {"date": "2026-11-25", "integrated": {"afterMarket": session("25T14:00:00", "25T20:00:00")}}}
     toss.us = {"today": {"date": "2026-11-25"}}
-    assert "국내 애프터마켓 · 오후 8:00까지\n미국 · 지금은 장이 열리지 않은 시간이에요" in shown(page("stock"))
+    assert "국내 애프터마켓 · 오후 8:00까지 · 미국 · 닫혀 있음" in shown(page("stock"))  # 지수 칸 아래 한 줄(UX-335 1-5)

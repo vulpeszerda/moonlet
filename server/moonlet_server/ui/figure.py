@@ -17,6 +17,8 @@ KINDS = ("line", "area", "bar", "hbar", "pie", "donut")
 ROUND = ("pie", "donut")
 CHART_COLORS = tuple(f"chart_{i}" for i in range(1, 7))
 SERIES_COLORS = frozenset(CHART_COLORS) | {"success", "warning", "danger"}
+# 일반 화면 빌더(nodes.chart)만 info(파랑)를 더 받는다 — 주식 내림 선(UP-346 (가), 렌더러 41). 대화 블록 차트 색은 그대로(UP-324)
+SCREEN_SERIES_COLORS = SERIES_COLORS | {"info"}
 # 그림: 채우기·선 / 글(차트 색은 글자로 4.5:1이 안 되어 글에는 안 받는다)
 DRAW_COLORS = SERIES_COLORS | {"text", "text_muted", "line", "line_strong", "track", "paper"}
 DRAW_TEXT_COLORS = frozenset({"text", "text_muted", "success", "warning", "danger", "paper"})
@@ -99,7 +101,7 @@ def fmt(v: float | int) -> str:
 CHART_PROPS = ("kind", "stacked", "title", "unit", "labels", "series")
 
 
-def check_chart(data: dict, path: str, err: Err) -> Node:
+def check_chart(data: dict, path: str, err: Err, colors: frozenset = SERIES_COLORS) -> Node:
     kind = data.get("kind")
     if not isinstance(kind, str) or kind not in KINDS:
         raise Bad(f"{path}.kind: {_show(kind)}는 모르는 차트 — {'·'.join(KINDS)}")
@@ -129,7 +131,7 @@ def check_chart(data: dict, path: str, err: Err) -> Node:
         err(f"{path}.series", "원·도넛은 첫 묶음만 그림(뒤를 뺌)" if kind in ROUND else f"{len(rows)}개는 많음 — {MAX_SERIES}개까지(뒤를 뺌)")
         rows = rows[:top]
     refuse = kind in ROUND or out.get("stacked")  # 음수를 그릴 수 없는 모양
-    series = [_series(r, i, len(rows), labels, kind, f"{path}.series[{i}]", err, refuse) for i, r in enumerate(rows)]
+    series = [_series(r, i, len(rows), labels, kind, f"{path}.series[{i}]", err, refuse, colors) for i, r in enumerate(rows)]
     if kind in ROUND:
         labels, series = _slices(labels, series)
     elif len(labels) > MAX_POINTS[kind]:
@@ -143,7 +145,8 @@ def check_chart(data: dict, path: str, err: Err) -> Node:
     return out
 
 
-def _series(value: Any, i: int, count: int, labels: list[str], kind: str, path: str, err: Err, refuse: bool) -> dict:
+def _series(value: Any, i: int, count: int, labels: list[str], kind: str, path: str, err: Err, refuse: bool,
+            colors: frozenset = SERIES_COLORS) -> dict:
     if not isinstance(value, dict):
         raise Bad(f"{path}: 값 묶음이 아님 — {{\"name\": …, \"values\": [숫자, …]}}")
     _extra(value, ("name", "values", "color"), path, err, "series")
@@ -156,7 +159,7 @@ def _series(value: Any, i: int, count: int, labels: list[str], kind: str, path: 
     if (color := value.get("color")) is not None:
         if kind in ROUND:
             err(f"{path}.color", "원·도넛은 조각 순서대로 칠함 — 뺌")
-        elif isinstance(color, str) and color in SERIES_COLORS:
+        elif isinstance(color, str) and color in colors:
             out["color"] = color
         else:
             err(f"{path}.color", f"{_show(color)}은 쓸 수 없는 색", "chart_1~chart_6·success·warning·danger")

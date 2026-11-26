@@ -108,7 +108,7 @@ def test_nova_button_on_home_and_item_only(client, svc, toss, desk, page, me):  
     add_phone(client.app, me)
     home = page("stock")
     [b] = _nova(home)
-    assert [a.get("description") for a in home["actions"]] == ["노바에게 묻기", "주식 메뉴"]  # 노바가 ⋮ 왼쪽
+    assert [a.get("description") for a in home["actions"]] == ["종목 찾기", "노바에게 묻기", "주식 메뉴"]  # 노바가 ⋮ 왼쪽, 돋보기는 그 앞(UX-335)
     assert (b["description"], b["action"]["route"], b["action"]["params"]) == ("노바에게 묻기", "chat/new", {"scope": "nova", "target": "stock"})
     item = page("stock/item", symbol="000001")
     [b] = _nova(item)
@@ -117,7 +117,7 @@ def test_nova_button_on_home_and_item_only(client, svc, toss, desk, page, me):  
     assert _nova(page("stock", platform="desktop")) and _nova(page("stock/item", platform="web", symbol="000001"))
     # 옛 렌더러(노바 문양을 못 그림)엔 없다 — 홈은 ⋮ 그대로
     old = page("stock", version=33)
-    assert [a.get("description") for a in old["actions"]] == ["주식 메뉴"] and not page("stock/item", version=33, symbol="000001").get("actions")
+    assert [a.get("description") for a in old["actions"]] == ["종목 찾기", "주식 메뉴"] and not page("stock/item", version=33, symbol="000001").get("actions")
     # 입력·확인 중인 화면엔 달지 않는다
     o = desk.draft(me, "buy", "000001", 2, price="78000", made_on="nova")
     for route, params in (("stock/order", {"symbol": "000001", "side": "buy"}), ("stock/confirm", {"id": o.id}), ("stock/orders", {}),

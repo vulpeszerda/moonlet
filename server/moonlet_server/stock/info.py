@@ -1,0 +1,318 @@
+"""종목 보충 자료 — 토스 밖 공개 자료원(집주인 결정 UP-347 "모두", 화면 UX-335 5절). 화면과 노바가 같은 함수를 쓴다.
+
+  뉴스   구글 뉴스 검색 RSS(브리핑의 피드 읽기 news/fetch.py를 쓴다) — 종목 이름으로 최근 기사. 비밀 값 없음. 30분 든다.
+  DART   금융감독원 전자공시 오픈API — 국내 종목 최근 공시·분기 실적. 키 DART_API_KEY(비밀 저장소, UP-351)가 없으면 빈 값.
+  SEC    미국 증권거래위원회 EDGAR XBRL — 미국 종목 분기 실적. 비밀 값 없음.
+
+- 사람에 관한 값은 보내지 않는다: 머리말 User-Agent는 연락처 없는 앱 이름뿐이다(SEC는 연락처 없이도 답함, 2026-11-26 실측).
+- 실패하면 빈 값(None·[])을 돌린다 — 화면은 그 줄만 숨긴다. 키·주소의 글자는 로그에 남기지 않는다(httpx 예외 글을 쓰지 않는다).
+- 키는 10분마다 다시 읽는다 — 집주인이 키를 넣으면 서버를 다시 켜지 않아도 보인다.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import logging
+import re
+import threading
+import time
+import zipfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+from urllib.parse import quote
+from xml.etree import ElementTree
+
+import httpx
+
+from .. import secret_store
+from ..news.fetch import google_news_title, parse_feed
+
+log = logging.getLogger(__name__)
+
+USER_AGENT = "MoonletStock/1.0 (family stock reader)"
+TIMEOUT_SECONDS = 10.0
+NEWS_SECONDS = 1800
+FILING_SECONDS = 86_400
+KEY_SECONDS = 600
+DART = "https://opendart.fss.or.kr/api"
+DART_VIEW = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo="
+SEC_TICKERS = "https://www.sec.gov/files/company_tickers.json"
+SEC_CONCEPT = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik:010d}/us-gaap/{tag}.json"
+# DART 정기보고서 코드 → 분기 이름. 사업보고서(11011)의 손익은 1년 치라 "연간"
+REPORTS = {"11013": "1분기", "11012": "2분기", "11014": "3분기", "11011": "연간"}
+# 매출 개념은 회사마다 다르다 — 가장 최근 분기를 가진 것을 쓴다
+SEC_REVENUE = ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet")
+SEC_OPERATING, SEC_NET = "OperatingIncomeLoss", "NetIncomeLoss"
+_FRAME = re.compile(r"CY(\d{4})Q([1-4])")
+_STOCK_CODE = re.compile(r"[0-9A-Z]{6}")
+_TICKER = re.compile(r"[A-Z0-9.\-]{1,10}")
+_RCEPT = re.compile(r"[0-9]{14}")
+MEMO_CAP = 1000
+
+
+@dataclass(frozen=True)
+class Article:
+    title: str
+    press: str
+    url: str
+    published: datetime | None  # UTC(시각대 없음)
+
+
+@dataclass(frozen=True)
+class Filing:
+    title: str
+    day: date
+    url: str
+
+
+@dataclass(frozen=True)
+class Earnings:
+    """분기(또는 연간) 실적 한 줄. 값은 (이번, 1년 전 같은 때) — 못 읽은 칸은 None. 통화 KRW·USD."""
+
+    label: str
+    currency: str
+    revenue: tuple[Decimal | None, Decimal | None]
+    operating: tuple[Decimal | None, Decimal | None]
+    net: tuple[Decimal | None, Decimal | None]
+
+
+def _number(value: Any) -> Decimal | None:
+    s = str(value if value is not None else "").replace(",", "").strip()
+    if not re.fullmatch(r"-?[0-9]{1,20}(\.[0-9]{1,6})?", s):
+        return None
+    return Decimal(s)
+
+
+class StockInfo:
+    def __init__(self, settings, transport: httpx.BaseTransport | None = None, now: Callable[[], datetime] | None = None,
+                 vault: Callable[[str], str | None] = secret_store.get):
+        self._settings = settings
+        self._client = httpx.Client(timeout=TIMEOUT_SECONDS, trust_env=False, follow_redirects=True, transport=transport,
+                                    headers={"User-Agent": USER_AGENT})
+        self._now = now or (lambda: datetime.now(UTC))
+        self._vault = vault
+        self._memo: dict[tuple, tuple[float, Any]] = {}
+        self._lock = threading.Lock()
+        self._key: tuple[float, str] | None = None
+
+    def close(self) -> None:
+        self._client.close()
+
+    # ---- 공통 ----
+
+    def _kept(self, key: tuple, seconds: float, fn: Callable[[], Any]) -> Any:
+        """든 값(실패해서 빈 값이어도 든다 — 막힌 자료원을 화면마다 다시 부르지 않게. 빈 값은 1/6만 든다)."""
+        now = time.monotonic()
+        with self._lock:
+            hit = self._memo.get(key)
+            if hit and hit[0] > now:
+                return hit[1]
+        value = fn()
+        with self._lock:
+            self._memo[key] = (now + (seconds if value else seconds / 6), value)
+            if len(self._memo) > MEMO_CAP:
+                for k in [k for k, (until, _) in self._memo.items() if until <= now] or list(self._memo)[: MEMO_CAP // 4]:
+                    self._memo.pop(k, None)
+        return value
+
+    def _fetch(self, what: str, url: str, params: dict[str, Any] | None = None) -> bytes | None:
+        try:
+            r = self._client.get(url, params=params)
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as e:
+            log.info("stock info %s: 연결 실패 %s", what, type(e).__name__)
+            return None
+        if not r.is_success:
+            log.info("stock info %s: HTTP %s", what, r.status_code)
+            return None
+        return r.content
+
+    def _json(self, what: str, url: str, params: dict[str, Any] | None = None) -> Any:
+        body = self._fetch(what, url, params)
+        try:
+            return json.loads(body) if body is not None else None
+        except ValueError:
+            log.info("stock info %s: JSON 아님", what)
+            return None
+
+    # ---- 뉴스(구글 뉴스 검색 RSS) ----
+
+    def news(self, name: str, count: int = 3) -> list[Article]:
+        """종목 이름으로 찾은 최근 7일 기사, 새 것부터. 이름이 짧거나 없으면 빈 것."""
+        name = " ".join(str(name or "").split())[:40]
+        if len(name) < 2:
+            return []
+        return self._kept(("news", name), NEWS_SECONDS, lambda: self._news(name))[:count]
+
+    def _news(self, name: str) -> list[Article]:
+        q = quote(f'"{name}" when:7d')
+        body = self._fetch("news", f"https://news.google.com/rss/search?q={q}&hl=ko&gl=KR&ceid=KR:ko")
+        if body is None:
+            return []
+        try:
+            items = parse_feed(body)
+        except ElementTree.ParseError:
+            log.info("stock info news: 피드 아님")
+            return []
+        out = []
+        for it in items:
+            title, press = google_news_title(it.title)
+            if it.url.startswith("https://"):
+                out.append(Article(title[:200], press[:40], it.url, it.published))
+        out.sort(key=lambda a: a.published or datetime.min, reverse=True)
+        return out[:10]
+
+    # ---- DART ----
+
+    def dart_key(self) -> str:
+        """DART 인증키 — Settings(MOONLET_DART_API_KEY) 또는 비밀 저장소 DART_API_KEY(Leader가 정한 이름). 없으면 빈 글자."""
+        if self._settings.dart_api_key:
+            return self._settings.dart_api_key
+        now = time.monotonic()
+        if self._key is None or now - self._key[0] > KEY_SECONDS:
+            try:
+                value = self._vault("DART_API_KEY") or self._vault("MOONLET_DART_API_KEY") or ""
+            except Exception as e:  # 저장소 파일이 깨졌어도 화면은 그린다
+                log.warning("stock info dart: 키를 읽지 못함 %s", type(e).__name__)
+                value = ""
+            self._key = (now, value.strip())
+        return self._key[1]
+
+    def _corp_codes(self, key: str) -> dict[str, str]:
+        """종목 코드(6자리) → DART 고유번호(8자리). 전체 목록 zip(약 3MB)을 하루 한 번 받는다."""
+
+        def get() -> dict[str, str]:
+            body = self._fetch("dart corpCode", f"{DART}/corpCode.xml", {"crtfc_key": key})
+            if body is None:
+                return {}
+            try:
+                with zipfile.ZipFile(io.BytesIO(body)) as z:
+                    root = ElementTree.fromstring(z.read(z.namelist()[0]))
+            except (zipfile.BadZipFile, ElementTree.ParseError, IndexError, KeyError):
+                log.info("stock info dart corpCode: zip·XML 아님")  # 키가 틀리면 zip 대신 오류 XML이 온다
+                return {}
+            out = {}
+            for el in root.iter("list"):
+                stock, corp = (el.findtext("stock_code") or "").strip(), (el.findtext("corp_code") or "").strip()
+                if _STOCK_CODE.fullmatch(stock) and re.fullmatch(r"[0-9]{8}", corp):
+                    out[stock] = corp
+            return out
+
+        return self._kept(("dart-corp",), FILING_SECONDS, get)
+
+    def _dart(self, what: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        out = self._json(f"dart {what}", f"{DART}/{what}.json", params)
+        if not isinstance(out, dict):
+            return []
+        if out.get("status") != "000":
+            if out.get("status") != "013":  # 013 = 조회된 자료 없음
+                log.info("stock info dart %s: status %s", what, out.get("status"))
+            return []
+        return [x for x in out.get("list") or [] if isinstance(x, dict)]
+
+    def filings(self, symbol: str, count: int = 3) -> list[Filing]:
+        """국내 종목의 최근 90일 공시, 새 것부터. 키가 없거나 모르는 종목이면 빈 것."""
+        key = self.dart_key()
+        if not key or not _STOCK_CODE.fullmatch(symbol or ""):
+            return []
+        return self._kept(("dart-list", symbol), FILING_SECONDS / 4, lambda: self._filings(key, symbol))[:count]
+
+    def _filings(self, key: str, symbol: str) -> list[Filing]:
+        corp = self._corp_codes(key).get(symbol)
+        if corp is None:
+            return []
+        since = (self._now() + timedelta(hours=9) - timedelta(days=90)).strftime("%Y%m%d")
+        out = []
+        for x in self._dart("list", {"crtfc_key": key, "corp_code": corp, "bgn_de": since, "page_count": 10}):
+            no, title = str(x.get("rcept_no") or ""), " ".join(str(x.get("report_nm") or "").split())
+            try:
+                day = datetime.strptime(str(x.get("rcept_dt") or ""), "%Y%m%d").date()
+            except ValueError:
+                continue
+            if _RCEPT.fullmatch(no) and title:
+                out.append(Filing(title[:120], day, DART_VIEW + no))
+        out.sort(key=lambda f: f.day, reverse=True)
+        return out
+
+    def kr_earnings(self, symbol: str) -> Earnings | None:
+        """국내 종목의 가장 최근 정기보고서 손익(연결 우선) — 매출·영업이익·순이익과 1년 전 같은 때. 키가 없으면 None."""
+        key = self.dart_key()
+        if not key or not _STOCK_CODE.fullmatch(symbol or ""):
+            return None
+        return self._kept(("dart-earn", symbol), FILING_SECONDS, lambda: self._kr_earnings(key, symbol))
+
+    def _kr_earnings(self, key: str, symbol: str) -> Earnings | None:
+        corp = self._corp_codes(key).get(symbol)
+        if corp is None:
+            return None
+        year = (self._now() + timedelta(hours=9)).year
+        tries = [(year, "11014"), (year, "11012"), (year, "11013"), (year - 1, "11011"), (year - 1, "11014")]
+        for y, code in tries[:4]:
+            rows = self._dart("fnlttSinglAcnt", {"crtfc_key": key, "corp_code": corp, "bsns_year": str(y), "reprt_code": code})
+            if not rows:
+                continue
+            fs = "CFS" if any(r.get("fs_div") == "CFS" for r in rows) else "OFS"
+            income = [r for r in rows if r.get("fs_div") == fs and r.get("sj_div") in ("IS", "CIS")]
+
+            def pick(*names: str) -> tuple[Decimal | None, Decimal | None]:
+                row = next((r for n in names for r in income if str(r.get("account_nm") or "").replace(" ", "").startswith(n)), None)
+                return (_number(row.get("thstrm_amount")), _number(row.get("frmtrm_amount"))) if row else (None, None)
+
+            found = Earnings(f"{y}년 {REPORTS[code]}", "KRW", pick("매출액", "수익(매출액)", "영업수익"), pick("영업이익"),
+                             pick("당기순이익", "분기순이익", "반기순이익"))
+            if any(v[0] is not None for v in (found.revenue, found.operating, found.net)):
+                return found
+        return None
+
+    # ---- SEC EDGAR ----
+
+    def _ciks(self) -> dict[str, int]:
+        def get() -> dict[str, int]:
+            out = self._json("sec tickers", SEC_TICKERS)
+            rows = out.values() if isinstance(out, dict) else []
+            return {str(r["ticker"]).upper(): r["cik_str"] for r in rows
+                    if isinstance(r, dict) and isinstance(r.get("cik_str"), int) and isinstance(r.get("ticker"), str)}
+
+        return self._kept(("sec-ciks",), FILING_SECONDS, get)
+
+    def _quarters(self, cik: int, tag: str) -> dict[tuple[int, int], Decimal]:
+        """XBRL 개념 하나의 달력 분기 값 {(해, 분기): 값} — frame CYyyyyQn(3개월)만."""
+        out = self._json("sec concept", SEC_CONCEPT.format(cik=cik, tag=tag))
+        rows = ((out or {}).get("units") or {}).get("USD") if isinstance(out, dict) else None
+        found = {}
+        for r in rows if isinstance(rows, list) else []:
+            m = _FRAME.fullmatch(str(r.get("frame") or "")) if isinstance(r, dict) else None
+            v = _number(r.get("val")) if m else None
+            if m and v is not None:
+                found[(int(m.group(1)), int(m.group(2)))] = v
+        return found
+
+    def us_earnings(self, ticker: str) -> Earnings | None:
+        """미국 종목의 가장 최근 달력 분기 매출·영업이익·순이익과 1년 전 같은 분기(달러). 모르면 None."""
+        ticker = str(ticker or "").upper()
+        if not _TICKER.fullmatch(ticker):
+            return None
+        return self._kept(("sec-earn", ticker), FILING_SECONDS, lambda: self._us_earnings(ticker))
+
+    def _us_earnings(self, ticker: str) -> Earnings | None:
+        cik = self._ciks().get(ticker) or self._ciks().get(ticker.replace(".", "-"))
+        if cik is None:
+            return None
+        revenue: dict[tuple[int, int], Decimal] = {}
+        for tag in SEC_REVENUE:
+            got = self._quarters(cik, tag)
+            if got and (not revenue or max(got) > max(revenue)):
+                revenue = got
+        operating, net = self._quarters(cik, SEC_OPERATING), self._quarters(cik, SEC_NET)
+        latest = max((max(d) for d in (revenue, net) if d), default=None)
+        if latest is None:
+            return None
+        ago = (latest[0] - 1, latest[1])
+
+        def pair(d: dict) -> tuple[Decimal | None, Decimal | None]:
+            return d.get(latest), d.get(ago)
+
+        return Earnings(f"{latest[0]}년 {latest[1]}분기", "USD", pair(revenue), pair(operating), pair(net))
