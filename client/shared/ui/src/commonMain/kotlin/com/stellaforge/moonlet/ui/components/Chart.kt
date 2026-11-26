@@ -530,14 +530,15 @@ private fun RoundChart(data: ChartData) {
         val loose = cs.copy(minWidth = 0, minHeight = 0)
         val pie = ms[0].measure(loose)
         val gap = Space.LG.roundToPx()
-        // 폭이 280dp보다 좁으면(큰 글자는 그만큼 넓어야) 목록은 원 아래로
-        if (cs.maxWidth >= (280.dp * maxOf(1f, fontScale)).roundToPx()) {
-            val list = ms[1].measure(loose.copy(maxWidth = (cs.maxWidth - pie.width - gap).coerceAtLeast(0)))
+        // 폭이 280dp보다 좁거나(큰 글자는 그만큼 넓어야) 목록 줄 하나라도 원 옆에서 한 줄에 안 들어가면 목록은 원 아래로(#943)
+        val side = (cs.maxWidth - pie.width - gap).coerceAtLeast(0)
+        if (cs.maxWidth >= (280.dp * maxOf(1f, fontScale)).roundToPx() && ms[1].maxIntrinsicWidth(Constraints.Infinity) <= side) {
+            val list = ms[1].measure(loose.copy(maxWidth = side))
             val h = maxOf(pie.height, list.height)
             layout(cs.maxWidth, h) { pie.place(0, (h - pie.height) / 2); list.place(pie.width + gap, (h - list.height) / 2) }
         } else {
             val list = ms[1].measure(loose)
-            layout(cs.maxWidth, pie.height + gap + list.height) { pie.place(0, 0); list.place(0, pie.height + gap) }
+            layout(cs.maxWidth, pie.height + gap + list.height) { pie.place((cs.maxWidth - pie.width) / 2, 0); list.place(0, pie.height + gap) }
         }
     }
 }
