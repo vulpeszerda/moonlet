@@ -85,6 +85,14 @@ FIGURE_RENDERER = 39
 # 렌더러 40: 기사 상세가 원문 페이지 자리에 번역을 끼운다(LEADER-1101·UX-321, 결정 UP-337). 낮출 것은 없다 — 액션 article의 segments를
 # 이 값 이상 앱에만 싣는다(옛 앱은 지금처럼 url = 번역 읽기 화면).
 SEGMENTS_RENDERER = 40
+# 렌더러 41: 화면 차트의 계열 색 info(파랑 — 주식 내림 선, UP-346 (가)). 이 값 미만 앱은 info를 몰라 순서 색으로 그리므로
+# 화면이 chart_1(보라)을 골라 보낸다(line_color). 대화 블록 차트는 info를 받지 않는다(UP-324).
+INFO_LINE_RENDERER = 41
+
+
+def line_color(color: str, client_version: int) -> str:
+    """화면 차트 선 색 — 41 미만 앱에는 info 대신 chart_1."""
+    return "chart_1" if color == "info" and client_version < INFO_LINE_RENDERER else color
 # 앱 렌더러 4(video 노드, AR-20)에 맞춰 올리지 않는다: video는 fallback을 실어 보내 렌더러 3 앱도 그린다.
 # 여기를 4로 올리면 렌더러 3 앱이 옛 색·간격으로 낮춘 화면을 받는다.
 

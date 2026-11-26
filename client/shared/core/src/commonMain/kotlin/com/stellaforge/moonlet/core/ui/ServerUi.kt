@@ -94,8 +94,10 @@ import kotlinx.serialization.json.JsonObject
  *     35~38 앱은 노드의 fallback(대체 글)을 그리고, 34 이하 앱의 대화 블록은 서버가 대체 글로 보낸다 — 서버가 낮출 것은 없다.
  * 40: 기사 상세가 원문 페이지 자리에 번역을 끼운다(액션 article의 segments) · 노바 대화 속 링크를 앱 안에서(u), LEADER-1101·UX-321.
  *     서버는 이 버전부터 segments를 싣는다(compat.SEGMENTS_RENDERER). 39 이하 앱은 지금처럼 url(번역 읽기 화면)을 연다.
+ * 41: 화면 차트(chart)의 계열 색 info(파랑 — 주식 내림 선, UP-346 (가)). 서버는 40 이하 앱에 info 선을 chart_1로 보낸다
+ *     (compat.INFO_LINE_RENDERER). 대화 안 UI 블록의 차트 색은 그대로다(UP-324).
  */
-const val UI_RENDERER_VERSION = 40
+const val UI_RENDERER_VERSION = 41
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

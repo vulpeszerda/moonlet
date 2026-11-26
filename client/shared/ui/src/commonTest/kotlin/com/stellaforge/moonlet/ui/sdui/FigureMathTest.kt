@@ -120,6 +120,9 @@ class FigureMathTest {
         // 색: 정해진 이름만. accent·hex는 순서 색으로
         val colored = assertNotNull(chartData(node("""{"kind":"line","labels":["a"],"series":[{"name":"x","values":[1],"color":"accent"},{"name":"y","values":[1],"color":"danger"}]}"""), c))
         assertEquals(listOf(c.chart[0], c.danger), colored.series.map { it.color })
+        // 렌더러 41: info(주식 내림 선 파랑, UP-346)
+        val down = assertNotNull(chartData(node("""{"kind":"line","labels":["a"],"series":[{"values":[1],"color":"info"}]}"""), c))
+        assertEquals(listOf(c.info), down.series.map { it.color })
         assertEquals(ChartKind.entries.size, ChartKind.entries.mapNotNull { ChartKind.of(it.name.lowercase()) }.size)
     }
 

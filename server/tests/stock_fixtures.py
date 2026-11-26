@@ -1,7 +1,10 @@
 """주식 화면 시험·스냅샷용 가짜 토스 — 종목·숫자·시각은 모두 시안(UX-314)의 가짜 값이다. 진짜 토스에 닿지 않는다."""
 
+import io
 import json
-from datetime import UTC, datetime
+import math
+import zipfile
+from datetime import UTC, datetime, timedelta, timezone
 
 import httpx
 from sqlalchemy import insert, update
@@ -10,9 +13,10 @@ from moonlet_server.stock import StockService
 from moonlet_server.stock.errors import APPROVAL_MESSAGES
 from moonlet_server.stock.models import StockApprover, StockListing, StockOrder
 from moonlet_server.ui.screens import stock as stock_ui
+from moonlet_server.ui.screens import stock_market
 
 from test_stock import ID, KEK, SECRET
-from test_stock_orders import FakeBroker, result, session
+from test_stock_orders import FakeBroker, error, result, session
 
 NOW = int(datetime(2026, 11, 25, 5, 31, tzinfo=UTC).timestamp() * 1000)  # 한국 오후 2:31
 PHONE = "phone-0001"
@@ -49,27 +53,200 @@ SIX = overview([holding("000001", "가나전자", "KR", "12", "68212", "78500", 
                ("818544", "942000", "123456", "14400"))  # 손익 6자리 — 홈 세 칸이 버티는지 잰다(#890)
 
 
+KR_EXTRA = {"000005": ("사자화학", "52300"), "000006": ("아차소재", "18950"), "000007": ("카타소프트", "134500"), "000008": ("파하자동차", "231000"),
+            "000010": ("가가식품", "9870"), "000011": ("나나에너지", "64200"), "000012": ("다다통신", "38100")}
+PREV = {"BETA": "405.2", "ALFA": "188.3", "000002": "113900", "000004": "41500", "000009": "211500", "000005": "50100", "000006": "19800",
+        "000007": "127900", "000008": "229000", "000010": "9500", "000011": "66000", "000012": "37800"}  # 11-24 종가(없으면 77300)
+KST_ = timezone(timedelta(hours=9))
+
+
+def _minutes(last: float, before: float, start: datetime, n: int, wave: float = 0.004) -> list[tuple[datetime, float]]:
+    """start부터 n분 — 어제 종가(before)에서 시작해 last로 끝나는 물결 모양(가짜)."""
+    out = []
+    for i in range(n):
+        f = i / max(1, n - 1)
+        out.append((start + timedelta(minutes=i + 1), before + (last - before) * f + before * wave * math.sin(f * 9) * (1 - f)))
+    out[-1] = (out[-1][0], last)
+    return out
+
+
+def _page(rows: list[dict], params) -> dict:
+    """최신이 먼저인 봉 목록을 count·before로 자른다(토스와 같은 쪽 넘김)."""
+    before = params.get("before")
+    if before:
+        rows = [r for r in rows if r["timestamp"] <= before]
+    count = int(params.get("count") or 100)
+    page, rest = rows[:count], rows[count:]
+    return {"candles": page, "nextBefore": rest[0]["timestamp"] if rest else None}
+
+
+def _rss(name: str) -> bytes:
+    items = [("2026-11-25T04:50:00", f"{name}, 4분기 수주 늘어 주가 반등", "가나일보"), ("2026-11-25T02:10:00", f"외국인 사흘째 {name} 순매수", "다라경제"),
+             ("2026-11-24T23:30:00", f"{name} 신제품 공개…증권가 목표가 올려", "마바뉴스")]
+    body = "".join(f"<item><title>{t} - {p}</title><link>https://news.example.com/{i}</link>"
+                   f"<pubDate>{datetime.fromisoformat(d).replace(tzinfo=UTC).strftime('%a, %d %b %Y %H:%M:%S GMT')}</pubDate></item>"
+                   for i, (d, t, p) in enumerate(items))
+    return f'<?xml version="1.0"?><rss version="2.0"><channel><title>x</title>{body}</channel></rss>'.encode()
+
+
+def _corp_zip() -> bytes:
+    xml = "<result>" + "".join(f"<list><corp_code>{c}</corp_code><corp_name>{n}</corp_name><stock_code>{s}</stock_code></list>"
+                               for s, c, n in (("000001", "00000001", "가나전자"), ("000002", "00000002", "다라바이오"))) + "</result>"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("CORPCODE.xml", xml)
+    return buf.getvalue()
+
+
 class ScreenBroker(FakeBroker):
     def __init__(self):
         super().__init__()
         self.held = HOLDINGS
         self.last |= {"000001": "78500", "000002": "112400", "000004": "41850", "000009": "214000", "ALFA": "190.1", "BETA": "402.1"}
-        for s in ("000001", "000002", "000004", "000009"):
+        self.last |= {s: v for s, (_, v) in KR_EXTRA.items()}
+        for s in ("000001", "000002", "000004", "000009", *KR_EXTRA):
             self.currency[s], self.market[s] = "KRW", "KOSPI"
         for s in ("ALFA", "BETA"):
             self.currency[s], self.market[s] = "USD", "NASDAQ"
         self.names = {"000001": "가나전자", "000002": "다라바이오", "000004": "마바금융", "000009": "사아중공업", "ALFA": "알파", "BETA": "베타"}
+        self.names |= {s: n for s, (n, _) in KR_EXTRA.items()}
+        self.market_fakes()
         self.limits = {"upperLimitPrice": "101400", "lowerLimitPrice": "54600", "currency": "KRW"}
         self.power = {"KRW": "1240000", "USD": "356.2"}
         self.sellable = "12"
         self.us = {"today": {"date": "2026-11-25", "dayMarket": session("25T09:00:00", "25T16:50:00")}}
         p = "/api/v1/"
         self.override[p + "holdings"] = lambda r: result(self.held)
-        self.override[p + "candles"] = lambda r: result({"candles": [{"timestamp": "2026-11-25T00:00:00+09:00", "closePrice": self.last.get(r.url.params["symbol"])},
-                                                                     {"timestamp": "2026-11-24T00:00:00+09:00", "closePrice": {"BETA": "405.2", "ALFA": "188.3"}.get(r.url.params["symbol"], "77300")}]})
+        self.override[p + "candles"] = self.candles
         self.override[p + "prices"] = lambda r: result([{"symbol": s, "lastPrice": self.last[s], "currency": self.currency[s],
                                                          "timestamp": "2026-11-25T14:31:00+09:00"} for s in r.url.params["symbols"].split(",") if s in self.last])
         self.override[p + "orders"] = self.order_list
+
+    def candles(self, r):
+        """일봉: 11-25 = 지금 값, 11-24 = PREV(없으면 77300), 그 앞은 가짜 물결. 1분봉: 오늘 9:00 ~ 2:31(한국)."""
+        sym, params = r.url.params["symbol"], r.url.params
+        last, before = float(self.last.get(sym, 0) or 0), float(PREV.get(sym, "77300"))
+        if params.get("interval") == "1m":
+            rows = [{"timestamp": at.isoformat(), "closePrice": f"{v:.2f}"} for at, v in
+                    _minutes(last, before, datetime(2026, 11, 25, 9, 0, tzinfo=KST_), 331)]
+            rows += [{"timestamp": "2026-11-24T15:30:00+09:00", "closePrice": f"{before:.2f}"}]  # 어제 끝 봉 — 빈틈에서 끊겨야 한다
+            return result(_page(list(reversed(rows[:-1])) + rows[-1:], params))
+        days = [{"timestamp": "2026-11-25T00:00:00+09:00", "closePrice": self.last.get(sym)},
+                {"timestamp": "2026-11-24T00:00:00+09:00", "closePrice": PREV.get(sym, "77300")}]
+        for i in range(2, 200):
+            d = datetime(2026, 11, 24) - timedelta(days=i - 1)
+            days.append({"timestamp": f"{d.date().isoformat()}T00:00:00+09:00",
+                         "closePrice": f"{before * (1 - 0.0012 * (i - 1) + 0.03 * math.sin(i / 7)):.2f}"})
+        return result(_page(days, params))
+
+    def market_fakes(self):
+        """시장·종목 정보 화면용 가짜(UX-335 시안의 숫자). 이름·숫자는 모두 지어낸 것이다."""
+        p = "/api/v1/"
+        idx = {"KOSPI": ("2612.34", "2600.58"), "KOSDAQ": ("743.21", "746.90")}
+        self.override[p + "market-indicators/prices"] = lambda r: result([{"symbol": s, "lastPrice": idx[s][0], "timestamp": "2026-11-25T14:31:00+09:00"}
+                                                                          for s in r.url.params["symbols"].split(",") if s in idx])
+        for s, (now_, was) in idx.items():
+            def ind(r, now_=float(now_), was=float(was)):
+                if r.url.params.get("interval") == "1m":
+                    rows = [{"timestamp": at.isoformat(), "closePrice": f"{v:.2f}"} for at, v in
+                            _minutes(now_, was, datetime(2026, 11, 25, 9, 0, tzinfo=KST_), 331, 0.003)]
+                    return result(_page(list(reversed(rows)), r.url.params))
+                return result({"candles": [{"timestamp": "2026-11-25T00:00:00+09:00", "closePrice": f"{now_:.2f}"},
+                                           {"timestamp": "2026-11-24T00:00:00+09:00", "closePrice": f"{was:.2f}"}], "nextBefore": None})
+            self.override[p + f"market-indicators/{s}/candles"] = ind
+            self.override[p + f"market-indicators/{s}/investor-trading"] = lambda r: result({"records": [{
+                "date": "2026-11-25", "updatedAt": "2026-11-25T14:30:00+09:00",
+                "individual": {"buyAmount": "5000000000000", "sellAmount": "5124000000000"},
+                "foreigner": {"buyAmount": "3098000000000", "sellAmount": "3000000000000"},
+                "institution": {"buyAmount": "2026000000000", "sellAmount": "2000000000000"}}], "nextUntil": None})
+        self.override[p + "orderbook"] = self.book
+        self.override[p + "trades"] = lambda r: result([{"price": self.last.get(r.url.params["symbol"]), "volume": v, "timestamp": f"2026-11-25T14:31:0{i}+09:00"}
+                                                        for i, v in ((5, "12"), (3, "3"), (1, "40"))][: int(r.url.params.get("count", 10))])
+        for s in self.last:
+            self.override[p + f"stocks/{s}/warnings"] = (lambda r: result([{"warningType": "INVESTMENT_WARNING", "exchange": "KRX", "startDate": "2026-11-24",
+                                                                             "endDate": None}])) if s == "000002" else (lambda r: result([]))
+            self.override[p + f"stocks/{s}/investor-trading"] = self.trend if self.currency.get(s) == "KRW" else \
+                (lambda r: error(400, "unsupported-market"))
+        self.override[p + "rankings"] = self.ranks
+        self.override[p + "rankings/investor-trading"] = lambda r: result({
+            who: {"rankedAt": "2026-11-25T14:30:00+09:00", "netBuyRankings": [{"rank": i + 1, "symbol": s, "currency": "KRW", "netBuyAmount": a}
+                                                                               for i, (s, a) in enumerate(rows)], "netSellRankings": []}
+            for who, rows in (("foreigner", (("000001", "98000000000"), ("000007", "41200000000"), ("000005", "18300000000"))),
+                              ("institution", (("000008", "52100000000"), ("000001", "26000000000"), ("000011", "9800000000"))),
+                              ("individual", (("000002", "12000000000"),)))})
+        sectors = [("10", "전기·전자"), ("20", "금융"), ("30", "바이오"), ("40", "화학"), ("50", "자동차")]
+        members = {"10": ("000001", "000007", "000012"), "20": ("000004",), "30": ("000002", "000006"), "40": ("000005", "000011"), "50": ("000008", "000009")}
+        self.override[p + "sectors"] = lambda r: result({"sectors": [{"sectorId": i, "name": n, "depth": 0, "parentSectorId": None} for i, n in sectors]})
+        self.override[p + "sectors/rankings"] = lambda r: result({"rankings": [
+            {"rank": k + 1, "sectorId": i, "name": n, "changeRate": c, "currency": "KRW"}
+            for k, ((i, n), c) in enumerate(zip(sectors, ("0.0312", "0.0188", "0.0094", "-0.0041", "-0.0122")))]})
+        for i, _ in sectors:
+            self.override[p + f"sectors/{i}/stocks"] = lambda r, i=i: result({"stocks": [
+                {"symbol": s, "name": self.names[s], "currency": "KRW", "marketCapitalization": "1000000000000"} for s in members[i]]
+                if r.url.params.get("marketCountry") == "KR" else []})
+        self.override[p + "transactions"] = self.history
+        self.override[p + "commissions"] = lambda r: result([{"marketCountry": "KR", "commissionRate": "0.00015"},
+                                                             {"marketCountry": "US", "commissionRate": "0.001"}])
+        # 토스 밖(stock/info.py) — 구글 뉴스 RSS · DART · SEC
+        self.override["/rss/search"] = lambda r: httpx.Response(200, content=_rss(r.url.params["q"].split('"')[1]))
+        self.override["/api/corpCode.xml"] = lambda r: httpx.Response(200, content=_corp_zip())
+        self.override["/api/list.json"] = lambda r: httpx.Response(200, json={"status": "000", "list": [
+            {"rcept_no": "20261114000123", "report_nm": "분기보고서 (2026.09)", "rcept_dt": "20261114"},
+            {"rcept_no": "20261030000456", "report_nm": "[기재정정]단일판매ㆍ공급계약체결", "rcept_dt": "20261030"},
+            {"rcept_no": "20261021000789", "report_nm": "기업설명회(IR)개최(안내공시)", "rcept_dt": "20261021"}]})
+        self.override["/api/fnlttSinglAcnt.json"] = lambda r: httpx.Response(200, json={"status": "000", "list": [
+            {"fs_div": "CFS", "sj_div": "IS", "account_nm": n, "thstrm_amount": a, "frmtrm_amount": b}
+            for n, a, b in (("매출액", "312,400,000,000", "287,100,000,000"), ("영업이익", "28,700,000,000", "31,200,000,000"),
+                            ("당기순이익", "21,300,000,000", "19,800,000,000"))]} if r.url.params["reprt_code"] == "11014" else {"status": "013"})
+        self.override["/files/company_tickers.json"] = lambda r: httpx.Response(200, json={"0": {"cik_str": 1111, "ticker": "ALFA", "title": "Alfa"}})
+        for tag, rows in (("RevenueFromContractWithCustomerExcludingAssessedTax", (("CY2026Q3", 9420000000), ("CY2025Q3", 8800000000))),
+                          ("OperatingIncomeLoss", (("CY2026Q3", 2210000000), ("CY2025Q3", 2350000000))),
+                          ("NetIncomeLoss", (("CY2026Q3", 1830000000), ("CY2025Q3", 1700000000)))):
+            self.override[f"/api/xbrl/companyconcept/CIK0000001111/us-gaap/{tag}.json"] = lambda r, rows=rows: httpx.Response(
+                200, json={"units": {"USD": [{"frame": f, "val": v} for f, v in rows]}})
+
+    def book(self, r):
+        last = float(self.last.get(r.url.params["symbol"], 0) or 0)
+        tick = 100 if last >= 50000 else 0.05 if last < 1000 else 10
+        vols = ("1204", "860", "2310", "540", "1780")
+        return result({"currency": self.currency.get(r.url.params["symbol"], "KRW"), "timestamp": "2026-11-25T14:31:05+09:00",
+                       "asks": [{"price": f"{last + tick * (i + 1):g}", "volume": v} for i, v in enumerate(vols)],
+                       "bids": [{"price": f"{last - tick * i:g}", "volume": v} for i, v in enumerate(reversed(vols))]})
+
+    def trend(self, r):
+        days = ("2026-11-25", "2026-11-24", "2026-11-21", "2026-11-20", "2026-11-19")
+        net = ((None, "42100", "-38900"), ("-120500", "88200", "31400"), ("35200", "-61800", "24100"), ("-8100", "15300", "-9600"), ("51000", "-47200", "-2300"))
+        return result({"records": [{"date": d, "updatedAt": f"{d}T14:30:00+09:00", "individual": {"netBuyVolume": a} if a else None,
+                                    "foreigner": {"netBuyVolume": b}, "institution": {"netBuyVolume": c}} for d, (a, b, c) in zip(days, net)],
+                       "nextUntil": None})
+
+    def ranks(self, r):
+        kr = r.url.params["marketCountry"] == "KR"
+        pool = [s for s in self.last if (self.currency.get(s) == "KRW") == kr]
+        kind = r.url.params["type"]
+
+        def rate(s):
+            was = float(PREV.get(s, "77300"))
+            return (float(self.last[s]) - was) / was
+
+        pool.sort(key=lambda s: -rate(s) if kind == "TOP_GAINERS" else rate(s) if kind == "TOP_LOSERS" else -float(self.last[s]))
+        return result({"rankedAt": "2026-11-25T14:30:00+09:00", "rankings": [
+            {"rank": i + 1, "symbol": s, "currency": self.currency[s], "price": {"lastPrice": self.last[s], "basePrice": "0", "changeRate": f"{rate(s):.4f}"}}
+            for i, s in enumerate(pool[: int(r.url.params.get("count", 100))])]})
+
+    def history(self, r):
+        rows = [{"transactionType": "BUY", "symbol": "000001", "quantity": "2", "currency": "KRW", "netAmount": "157023", "commission": "23", "tax": "0",
+                 "settled": False, "settlementDate": "2026-11-27", "transactionTime": None},
+                {"transactionType": "DIVIDEND", "symbol": "000004", "currency": "KRW", "netAmount": "12690", "commission": "0", "tax": "2310",
+                 "settled": True, "settlementDate": "2026-11-25", "transactionTime": "2026-11-25T13:15:00+09:00"},
+                {"transactionType": "SELL", "symbol": "000002", "quantity": "1", "currency": "KRW", "netAmount": "112383", "commission": "17", "tax": "0",
+                 "settled": True, "settlementDate": "2026-11-24", "transactionTime": "2026-11-24T10:02:00+09:00"},
+                {"transactionType": "DEPOSIT", "currency": "KRW", "netAmount": "500000", "commission": "0", "tax": "0", "settled": True,
+                 "settlementDate": "2026-11-24", "transactionTime": "2026-11-24T09:01:00+09:00"},
+                {"transactionType": "EXCHANGE_IN", "currency": "USD", "netAmount": "200", "commission": "0", "tax": "0", "settled": True,
+                 "settlementDate": "2026-11-21", "transactionTime": "2026-11-21T16:40:00+09:00"}]
+        first = r.url.params.get("cursor") is None
+        return result({"transactions": rows[:3] if first else rows[3:], "nextCursor": "PAGE-2" if first else None, "hasNext": first})
 
     def order_list(self, r):
         if r.method == "POST":
@@ -88,7 +265,8 @@ class ScreenBroker(FakeBroker):
 
 
 def clear_memory():
-    for memo in (stock_ui._FORMS, stock_ui._FINDS, stock_ui._HELD, stock_ui._PICKS, stock_ui._NOTICES, stock_ui._NEXT):
+    for memo in (stock_ui._FORMS, stock_ui._FINDS, stock_ui._HELD, stock_ui._PICKS, stock_ui._NOTICES, stock_ui._NEXT, stock_ui._PERIODS,
+                 stock_market._PICKS, stock_market._PAGES):
         memo.clear()
 
 
@@ -134,7 +312,9 @@ def fill_stock(app, user_id):
     clear_memory()
     clock, broker = [NOW], ScreenBroker()
     stock = make_stock(app, broker, clock)
+    stock.info._settings = stock.info._settings.model_copy(update={"dart_api_key": "fake-dart-0000"})  # 공시·국내 실적 줄이 보이는 모습(가짜 DART)
     stock.register(user_id, ID, SECRET)
+    stock.refresh_sector_map(user_id)  # 종목 첫 줄·종목 정보의 섹터(배경 작업을 미리)
     add_listings(app)
     add_phone(app, user_id)
     add_phone(app, user_id, "phone-0002", "가짜폰 B2", NOW - 26 * 86_400_000)

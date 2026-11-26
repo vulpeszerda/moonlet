@@ -36,7 +36,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "40"}
+UI = {"X-Moonlet-UI": "41"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 LONG_MODEL = "nousresearch/hermes-4-llama-3.1-405b-instruct-extended-preview"
@@ -84,7 +84,8 @@ STOCK_HELD = {"stock-big": BIG, "stock-empty": EMPTY, "stock-six": SIX, "stock-i
 STOCK_POWER = {"stock-power": "28400000"}  # 이 장면만 다른 살 수 있는 돈(원) — 10자 값(#920)
 # 홈의 기다리는 줄. wait1·wait3-pc에는 노바가 적은 초안(두 번째 줄 "노바가 적음", UX-334)
 STOCK_WAITING = {"stock-wait1": ("nova",), "stock-wait3": ("pc", "alfa", "pccancel"), "stock-wait3-pc": ("pc", "nova", "pccancel")}
-OLD_UI = {"stock-r33": {"X-Moonlet-UI": "33"}}  # 노바 문양을 못 그리는 옛 앱 — 주식 홈 앱 바에 노바가 없다(⋮만)
+OLD_UI = {"stock-r33": {"X-Moonlet-UI": "33"},  # 노바 문양을 못 그리는 옛 앱 — 주식 홈 앱 바에 노바가 없다(⋮만)
+          "stock-item-r40": {"X-Moonlet-UI": "40"}}  # info(파랑) 선을 모르는 앱 — 내린 선이 chart_1(UP-346 (가) compat)
 
 
 def stock_scene(app, name: str, ids: dict[str, str]):
@@ -224,6 +225,17 @@ SNAPSHOTS = [
     ("stock-item-big", "stock/item", {"symbol": "000001"}),
     ("stock-item-six", "stock/item", {"symbol": "000001"}),
     ("stock-item-fraction", "stock/item", {"symbol": "BETA"}),
+    # 메뉴 개편(LEADER-1142·UX-335): 내린 종목(파랑 선·유의 카드) · 옛 앱(렌더러 40 — 파랑 대신 chart_1) · 미국(투자자 칸 없음·SEC 실적) · 1년 · PC
+    ("stock-item-down", "stock/item", {"symbol": "000002"}),
+    ("stock-item-r40", "stock/item", {"symbol": "000002"}),
+    ("stock-item-us", "stock/item", {"symbol": "ALFA"}),
+    ("stock-item-1y", "stock/item", {"symbol": "000001", "period": "1y"}),
+    ("stock-item-pc", "stock/item", {"symbol": "000001"}),
+    ("stock-home-pc", "stock", {}),
+    ("stock-market", "stock/market", {}),
+    ("stock-market-pc", "stock/market", {}),
+    ("stock-sector", "stock/sector", {"id": "10", "country": "KR", "name": "전기·전자"}),
+    ("stock-history", "stock/history", {}),
     ("stock-order", "stock/order", {"symbol": "000001", "side": "sell"}),
     ("stock-order-enroll", "stock/order", {"symbol": "000002", "side": "buy"}),
     ("stock-order-pending", "stock/order", {"symbol": "000001", "side": "buy"}),

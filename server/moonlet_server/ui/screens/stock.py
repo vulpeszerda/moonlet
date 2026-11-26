@@ -1,9 +1,11 @@
 """주식(집주인 지시 LEADER-1081, 화면 UX-314 · 설계 AR-56·57). 전부 SDUI — 앱 배포 없이 서버만.
 
-  stock             홈 — 확인 필요 · 확인을 기다리는 주문(UP-318 B · UP-320 A) · 장 · 요약 카드(UP-313) · 진행 중 주문 · 보유
+  stock             홈 — 확인 필요 · 확인을 기다리는 주문(UP-318 B · UP-320 A) · 요약 카드 · 지수 칸 · 보유(비중) · 보유 비중 도넛 · 진행 중 주문
+                    (메뉴 개편 LEADER-1142·UX-335, 결정 UP-345 A·UP-346 (가)·UP-347 모두·UP-348 (가))
   stock/find        종목 찾기(받아 둔 목록에서만 — 토스를 부르지 않는다)
-  stock/item        종목(symbol) — 시세 · 내 보유 · [매도][매수]
-  stock/order       주문 입력(symbol, side). 수량·가격은 params로 받지 않고 서버가 사람·종목·방향마다 마지막 것을 메모리에 든다(보냈거나 버리면 지운다)
+  stock/item        종목(symbol) — 시세 · 유의사항 · 가격 차트(기간 칩) · [매도][매수] · 내 보유 · 호가·체결 · 투자자 동향 · 종목 정보·뉴스·공시
+  stock/order       주문 입력(symbol, side) · 예상 수수료. 수량·가격은 params로 받지 않고 서버가 사람·종목·방향마다 마지막 것을 메모리에 든다(보냈거나 버리면 지운다)
+  stock/market · stock/sector · stock/history   시장 · 섹터 · 거래내역(stock_market.py)
   stock/confirm     주문 확인(id) — 얼린 초안을 그대로 그린다. 상태에 따라 같은 화면이 바뀐다. 다시 보내는 단추는 어디에도 없다
   stock/orders      주문 내역, stock/orders/one 주문 하나(id = 토스 주문 번호 — 화면에 보이지 않는다)
   stock/unknown     확인 필요 풀기(id)
@@ -27,8 +29,8 @@ import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
-from decimal import Decimal
+from datetime import UTC, datetime, timedelta
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -41,10 +43,10 @@ from ...stock.approvers import KEY_LOST, Once, app_error
 from ...stock.calc import dec, previous_close, profit_rate
 from ...stock.toss import as_dict
 from ...nova_packs import NOVA, STOCK
-from ..compat import GLYPH_RENDERER, STOCK_KEY_RENDERER
+from ..compat import GLYPH_RENDERER, STOCK_KEY_RENDERER, line_color
 from ..nodes import (
-    FORM_WIDTH, Command, Node, back, button, call, card, checkbox, chips, column, copy, divider, empty_state, icon, icon_button, icon_item,
-    list_item, navigate, reload, row, screen, section, sheet, status, text, text_field, toast,
+    FORM_WIDTH, Command, Node, back, button, call, card, chart, checkbox, chips, column, copy, divider, empty_state, icon, icon_button, icon_item,
+    list_item, navigate, open_url, progress, reload, row, screen, section, sheet, status, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 from . import stock_text as t
@@ -54,7 +56,11 @@ log = logging.getLogger(__name__)
 HOME, ITEM, ORDER, CONFIRM = "stock", "stock/item", "stock/order", "stock/confirm"
 ORDERS, ONE, UNKNOWN = "stock/orders", "stock/orders/one", "stock/unknown"
 KEY, KEY_EDIT, DEVICE, FIND = "stock/key", "stock/key/edit", "stock/device", "stock/find"
+MARKET, SECTOR, HISTORY = "stock/market", "stock/sector", "stock/history"  # stock_market.py
 BG = "bg_grouped"
+PERIODS = (("1d", "1일"), ("1mo", "1개월"), ("3mo", "3개월"), ("1y", "1년"))  # 종목 차트 기간(UX-335 2-5 — 1주는 뺌)
+DAILY_COUNT = {"1mo": 22, "3mo": 66, "1y": 200}
+CHART_POINTS = 60  # figure.MAX_POINTS["line"]
 VIA = "input"  # stock/confirm의 params via — 입력·주문 화면에서 왔다(← 가 그리로 간다)
 
 # 지문 창의 제목과 글. 글은 해시로 서명에 들어간다 — 등록 글은 앱과 함께 쓰는 고정 예시(stock-approval-v1.json)와 같다
@@ -105,6 +111,7 @@ _HELD = _Memo()  # (사람,) → 홈이 마지막으로 본 보유 [(코드, 이
 _PICKS = _Memo()  # (사람, 주문) → 고른 토스 주문 번호
 _NOTICES = _Memo()  # (사람, "confirm", 주문) 또는 (사람, "device", 기기) → (코드, 글, 시각)
 _NEXT = _Memo()  # (사람, 주문) → (이어진 새 주문, "moved" | "again") — 같은 화면이 새 확인으로 바뀐다
+_PERIODS = _Memo()  # (사람, 종목) → 고른 차트 기간(PERIODS) — 다시 그려도(갱신 알림) 남게
 _TASKS: set[asyncio.Task] = set()
 
 
@@ -412,6 +419,8 @@ def _nova_button(ctx: UiContext, target: str = STOCK) -> list[Node]:
 
 def _menu() -> list[Node]:
     return [icon_button("more_vert", sheet("주식", card(
+        icon_item("시장", "trending_up", action=navigate(MARKET), more=True),  # UP-348 (가): 시장은 홈 지수 칸과 여기서
+        icon_item("거래내역", "description", action=navigate(HISTORY), more=True),
         icon_item("주문 내역", "history", action=navigate(ORDERS), more=True),
         icon_item("주문용 휴대폰", "person", action=navigate(DEVICE), more=True),
         icon_item("증권 키", "key", action=navigate(KEY), more=True), padding="none", spacing="none")), description="주식 메뉴")]
@@ -440,24 +449,6 @@ def _cells(*cells: tuple[str, str, str, str]) -> Node:
     return row(*[column(text(name, style="label_medium", color="text_muted"), *value(v, c, pct), spacing="none", weight=None if wrap else 1)
                  for name, v, c, pct in cells],
                **({"spacing": "md", "wrap": True} if wrap else {"spacing": "sm", "align": "top"}), width="fill")
-
-
-def _facts(total: Any, rate: Any, today: Any, room: Any, currency: str) -> Node:
-    """홈 요약 — 총 손익 · 오늘 · 살 수 있는 돈."""
-    return _cells(("총 손익", t.signed(total, currency), t.tint(total), t.percent(rate)), ("오늘", t.signed(today, currency), t.tint(today), ""),
-                  ("살 수 있는 돈", t.number(room, currency), "text" if room is not None else "text_muted", ""))
-
-
-def _money_block(h: Any, power: Any, currency: str) -> list[Node]:
-    value = _amount(h, "marketValue.amount", currency)
-    if value is None and not isinstance(h, StockError):
-        value = Decimal(0)
-    room = dec(_ok(power, {}).get("cashBuyingPower"))
-    empty = value == 0
-    return [_muted({"KRW": "원화", "USD": "달러"}[currency]),
-            text(t.money(value, currency), style="headline_small", font_weight="bold"),
-            _facts(Decimal(0) if empty else _amount(h, "profitLoss.amount", currency), None if empty else profit_rate(_ok(h, {}), currency),
-                   Decimal(0) if empty else _amount(h, "dailyProfitLoss.amount", currency), room, currency)]
 
 
 def _unknown_card(orders: list[Order]) -> Node | None:
@@ -505,10 +496,11 @@ def _price_short(o: dict[str, Any]) -> str:
     return "시장가" if o.get("orderType") == "MARKET" else t.money(o.get("price"), str(o.get("currency") or ""))
 
 
-def _held_row(x: dict[str, Any]) -> Node:
+def _held_row(x: dict[str, Any], share: Decimal | None = None) -> Node:
     cur, pnl = str(x.get("currency") or ""), as_dict(x.get("profitLoss"))
     amount = as_dict(x.get("marketValue")).get("amount")
-    return list_item(str(x.get("name") or x.get("symbol")), supporting=f"{t.count(x.get('quantity'))} · 평균 {t.number(x.get('averagePurchasePrice'), cur)}",
+    weight = f" · 비중 {(share * 100).quantize(Decimal(1), ROUND_HALF_UP)}%" if share is not None else ""
+    return list_item(str(x.get("name") or x.get("symbol")), supporting=f"{t.count(x.get('quantity'))} · 평균 {t.number(x.get('averagePurchasePrice'), cur)}{weight}",
                      trailing=column(text(t.money(amount, cur), style="body_large", font_weight="semibold", color="text", align="end"),
                                      text(t.with_percent(pnl.get("amount"), pnl.get("rate"), cur), style="body_medium", color=t.tint(pnl.get("amount")),
                                           align="end"), spacing="none", align="end"),
@@ -522,21 +514,31 @@ def home(ctx: UiContext) -> dict:
     now = _now(ctx)
     got = _grab(h=lambda: stock.holdings(me), krw=lambda: stock.buying_power(me, "KRW"), usd=lambda: stock.buying_power(me, "USD"),
                 kr=lambda: checks.session_now(stock, me, "KRW", now), us=lambda: checks.session_now(stock, me, "USD", now),
-                open=lambda: stock.orders(me, "OPEN")["orders"])
+                open=lambda: stock.orders(me, "OPEN")["orders"], idx=lambda: stock.indices(me), fx=lambda: stock.exchange_rate(me),
+                fx_ago=lambda: stock.exchange_rate(me, now - timedelta(days=1)))
     unknown = _unknown_card(stock.orders_desk.recent(me, 100, "unknown"))
     waiting, props = _waiting_block(ctx)
     h = got["h"]
     if all(isinstance(got[k], StockError) for k in ("h", "krw", "usd")):
-        return screen("주식", unknown, *waiting, _failed(ctx, h), actions=[*_nova_button(ctx), *_menu()], bg=BG, **props)
+        return screen("주식", unknown, *waiting, _failed(ctx, h), actions=_home_actions(ctx), bg=BG, **props)
     items = [x for x in _ok(h, {"items": []})["items"] if x.get("symbol")]
     if not isinstance(h, StockError):
         _HELD.put((me,), [(x["symbol"], str(x.get("name") or x["symbol"]), x.get("marketCountry")) for x in items])
-    body: list[Node | None] = [unknown, *waiting, _muted(f"{t.market(_ok(got['kr']), 'KRW')}\n{t.market(_ok(got['us']), 'USD')}")]
+    rate = _fx(got["fx"])
     usd_room = dec(_ok(got["usd"], {}).get("cashBuyingPower"))
-    block = _money_block(h, got["krw"], "KRW")
-    if isinstance(h, StockError) or _amount(h, "marketValue.amount", "USD") or usd_room is None or usd_room > 0:
-        block += [divider(), *_money_block(h, got["usd"], "USD")]
-    body.append(card(*block))
+    show_usd = isinstance(h, StockError) or bool(_amount(h, "marketValue.amount", "USD")) or usd_room is None or usd_room > 0
+    # 순서(UX-335 1절): 확인 필요 · 기다리는 주문 · (UX-334 2단계 "노바 위임" 자리) · 요약 · 지수 · 보유 · 비중 · 진행 중 주문 · 기준 시각
+    body: list[Node | None] = [unknown, *waiting, _summary_card(h, got["krw"], got["usd"], rate, show_usd),
+                               _index_card(got["idx"], rate, _fx(got["fx_ago"]), _ok(got["kr"]), _ok(got["us"]))]
+    shares = _shares(items, rate)
+    if isinstance(h, StockError):
+        body += [section("보유"), _muted(t.NOT_GOT)]
+    elif not items:
+        body.append(_muted("가진 주식이 없어요."))
+    for title, pick in (("국내", lambda c: c == "KR"), ("미국", lambda c: c == "US"), ("그 밖", lambda c: c not in ("KR", "US"))):
+        if rows := [_held_row(x, shares.get(x["symbol"])) for x in items if pick(x.get("marketCountry"))]:
+            body += [section(f"{title} {len(rows)}종목"), card(*rows, padding="none", spacing="none")]
+    body.append(_share_card(items, rate) if shares else None)
     opened = _ok(got["open"], [])
     if opened:
         names = {x["symbol"]: str(x.get("name") or x["symbol"]) for x in items}
@@ -545,16 +547,120 @@ def home(ctx: UiContext) -> dict:
                                           padding="none", spacing="none")]
     elif isinstance(got["open"], StockError):
         body += [section("진행 중 주문"), _muted(t.NOT_GOT)]
-    body.append(button("종목 찾기", call("open_find"), variant="outlined", icon="add", width="fill"))
-    if isinstance(h, StockError):
-        body += [section("보유"), _muted(t.NOT_GOT)]
-    elif not items:
-        body.append(_muted("가진 주식이 없어요."))
-    for title, pick in (("국내", lambda c: c == "KR"), ("미국", lambda c: c == "US"), ("그 밖", lambda c: c not in ("KR", "US"))):
-        if rows := [_held_row(x) for x in items if pick(x.get("marketCountry"))]:
-            body += [section(f"{title} {len(rows)}종목"), card(*rows, padding="none", spacing="none")]
     body.append(_muted(f"{t.clock(now)} 기준", "body_small"))
-    return screen("주식", *body, actions=[*_nova_button(ctx), *_menu()], bg=BG, **props)
+    _refresh_sectors(ctx)
+    return screen("주식", *body, actions=_home_actions(ctx), bg=BG, **props)
+
+
+def _home_actions(ctx: UiContext) -> list[Node]:
+    """앱 바: 돋보기(종목 찾기 — 본문 단추를 옮김) · 노바 · ⋮(UX-335 1절)."""
+    return [icon_button("search", call("open_find"), description="종목 찾기"), *_nova_button(ctx), *_menu()]
+
+
+def _fx(got: Any) -> Decimal | None:
+    """1달러의 원화 — 매매기준율, 없으면 매수 환율. 못 받으면 None."""
+    r = _ok(got, {})
+    return dec(r.get("midRate")) or dec(r.get("rate")) or None
+
+
+def _krw_value(x: dict[str, Any], rate: Decimal | None) -> Decimal | None:
+    """보유 한 줄의 원화 환산 평가액. 달러인데 환율이 없거나 모르는 통화면 None."""
+    amount = dec(as_dict(x.get("marketValue")).get("amount"))
+    cur = x.get("currency")
+    if amount is None or cur not in ("KRW", "USD") or cur == "USD" and not rate:
+        return None
+    return amount if cur == "KRW" else amount * rate
+
+
+def _shares(items: list[dict[str, Any]], rate: Decimal | None) -> dict[str, Decimal]:
+    """종목 → 비중(원화 환산 평가액 ÷ 그 합). 하나라도 환산할 수 없으면 빈 것 — 틀린 비중을 보이지 않는다."""
+    values = {x["symbol"]: _krw_value(x, rate) for x in items}
+    total = sum((v for v in values.values() if v), Decimal(0))
+    if not items or None in values.values() or total <= 0:
+        return {}
+    return {s: v / total for s, v in values.items()}
+
+
+def _summary_card(h: Any, krw_power: Any, usd_power: Any, rate: Decimal | None, show_usd: bool) -> Node:
+    """요약 카드(UX-335 1-4): 총자산(원화 + 달러×환율) · 오늘 · 총 손익 · 원화·달러 줄. 환율이 없으면 원화만."""
+    lines: list[Node | None] = []
+    if isinstance(h, StockError):
+        lines += [_muted("총자산", "label_medium"), text(t.NOT_GOT, style="headline_small", font_weight="bold")]
+    else:
+        usd = _amount(h, "marketValue.amount", "USD")
+        both = bool(usd) and rate is not None
+
+        def total(path: str) -> Decimal:
+            won, dollar = _amount(h, path, "KRW") or Decimal(0), _amount(h, path, "USD") or Decimal(0)
+            return won + dollar * rate if both else won
+
+        value, today, pnl, cost = total("marketValue.amount"), total("dailyProfitLoss.amount"), total("profitLoss.amount"), total("totalPurchaseAmount")
+        before = value - today
+        day_pct = t.percent(today / before, 2) if before and today else ""
+        lines += [_muted("총자산 · 원화로 환산" if both else "원화" if usd else "총자산", "label_medium"),
+                  text(t.money(value, "KRW"), style="headline_small", font_weight="bold"),
+                  text(f"{t.signed(today, 'KRW')} 오늘" + (f" ({day_pct})" if day_pct else ""), style="body_medium", color=t.tint(today)),
+                  text(f"총 손익 {t.with_percent(pnl, pnl / cost if cost else None, 'KRW')}", style="body_small", color=t.tint(pnl))]
+    lines.append(divider())
+    lines.append(_money_line(h, krw_power, "KRW"))
+    if show_usd:
+        lines.append(_money_line(h, usd_power, "USD"))
+    return card(*lines, spacing="xs")
+
+
+def _money_line(h: Any, power: Any, currency: str) -> Node:
+    value = _amount(h, "marketValue.amount", currency)
+    if value is None and not isinstance(h, StockError):
+        value = Decimal(0)
+    room = dec(_ok(power, {}).get("cashBuyingPower"))
+    word = {"KRW": "원화", "USD": "달러"}[currency]
+    return text(f"{word} {t.money(value, currency)} · 살 수 있는 돈 {t.number(room, currency)}", style="body_medium", color="text")
+
+
+def _change(last: Decimal | None, before: Decimal | None) -> Decimal | None:
+    return (last - before) / before if last is not None and before else None
+
+
+def _index_card(indices: Any, fx: Decimal | None, fx_ago: Decimal | None, kr: Any, us: Any) -> Node:
+    """지수 칸(UX-335 1-5): 코스피 · 코스닥 · 원/달러 세 칸 + 장 상태 한 줄 · "시장 ›". 누르면 시장 화면."""
+    cells = [(x["name"], x.get("last"), _change(x.get("last"), x.get("previous"))) for x in _ok(indices, [])] or \
+        [("코스피", None, None), ("코스닥", None, None)]
+    cells.append(("원/달러", fx, _change(fx, fx_ago)))
+    row_ = row(*[column(text(name, style="label_medium", color="text_muted"), text(t.plain(v), style="body_large", font_weight="semibold", color="text"),
+                        text(t.arrow_percent(r) if r is not None else " ", style="body_medium", color=t.tint(r)), spacing="none", weight=1)
+                 for name, v, r in cells], spacing="sm", align="top", width="fill")
+    foot = row(text(f"{t.market(kr, 'KRW', short=True)} · {t.market(us, 'USD', short=True)}", style="body_small", color="text_muted", weight=1),
+               text("시장 ›", style="body_small", color="accent"), spacing="sm", align="center", width="fill")
+    return card(row_, foot, spacing="sm", click=navigate(MARKET))
+
+
+def _share_card(items: list[dict[str, Any]], rate: Decimal | None) -> Node | None:
+    """보유 비중 도넛(UX-335 1-7) — 원화 환산 평가액 큰 순, 여섯을 넘으면 '기타'(figure가 합친다). 1종목 이하면 없음."""
+    vals = sorted(((str(x.get("name") or x["symbol"]), v) for x in items if (v := _krw_value(x, rate)) is not None and v > 0), key=lambda p: -p[1])
+    if len(vals) < 2:
+        return None
+    return card(text("보유 비중", style="title_medium"),
+                chart("donut", [n for n, _ in vals], [{"name": "평가액", "values": [int(v) for _, v in vals]}], unit="원"))
+
+
+def _refresh_sectors(ctx: UiContext) -> None:
+    """종목 → 섹터 표를 응답 뒤 배경에서 받는다(하루 한 번 — 종목 화면 첫 줄의 섹터 이름). 이미 받았으면 아무 일도 없다."""
+    stock, user_id = _stock(ctx), ctx.user.id
+
+    def run() -> None:
+        try:
+            stock.refresh_sector_map(user_id)
+        except StockError as e:
+            log.info("stock sectors: 받지 못함 code=%s", e.code)
+        except Exception as e:
+            log.warning("stock sectors: 받다 멈춤 %s", type(e).__name__)
+
+    async def job() -> None:
+        task = asyncio.create_task(asyncio.to_thread(run))
+        _TASKS.add(task)
+        task.add_done_callback(_TASKS.discard)
+
+    ctx.after.append(job)
 
 
 @ui_action(HOME, "open_find")
@@ -615,8 +721,11 @@ def _trade_date(at: datetime, currency: str):
 def item_screen(ctx: UiContext) -> dict:
     stock, me, symbol = _stock(ctx), ctx.user.id, ctx.params.get("symbol", "")
     now = _now(ctx)
+    period = _period(ctx, symbol)
     got = _grab(info=lambda: stock.stocks(me, [symbol]), price=lambda: stock.prices(me, [symbol]), candles=lambda: stock.daily_candles(me, symbol, 5),
-                limits=lambda: stock.price_limits(me, symbol), h=lambda: stock.holdings(me), open=lambda: stock.orders(me, "OPEN", symbol)["orders"])
+                limits=lambda: stock.price_limits(me, symbol), h=lambda: stock.holdings(me), open=lambda: stock.orders(me, "OPEN", symbol)["orders"],
+                warn=lambda: stock.warnings(me, symbol), book=lambda: stock.orderbook(me, symbol), trades=lambda: stock.trades(me, symbol, 3),
+                kr=lambda: checks.session_now(stock, me, "KRW", now), us=lambda: checks.session_now(stock, me, "USD", now))
     if isinstance(got["info"], StockError):
         if got["info"].code == "bad_symbol":
             raise got["info"]
@@ -625,39 +734,209 @@ def item_screen(ctx: UiContext) -> dict:
     if info is None:
         return screen("종목", empty_state("search", stock_errors.MSG_NO_STOCK), bg=BG)
     cur, name = str(info.get("currency") or ""), str(info.get("name") or symbol)
+    korean = _country(info.get("market")) == "국내"
+    more = _grab(chart=lambda: _chart_points(stock, me, symbol, period, cur),  # 통화를 알아야 날짜(시각대)를 센다 — 둘째 묶음
+                 investors=lambda: stock.investor_trading(me, symbol, 5) if korean else [],
+                 extra=lambda: _extra_info(stock, symbol, name, korean))
     price = next((p for p in _ok(got["price"], []) if p.get("symbol") == symbol), {})
     last, at = dec(price.get("lastPrice")), t.at_text(price.get("timestamp"))
-    body: list[Node | None] = [_muted(f"{symbol} · {_country(info.get('market'))} · {'달러' if cur == 'USD' else '원화'}"),
-                               text(t.money(last, cur), style="headline_small", font_weight="bold")]
+    sector = stock.sector_of(symbol)
+    head = f"{symbol} · {_country(info.get('market'))} · {'달러' if cur == 'USD' else '원화'}" + (f" · {sector[1]}" if sector else "")
+    body: list[Node | None] = [_muted(head), text(t.money(last, cur), style="headline_small", font_weight="bold")]
     was = previous_close(_ok(got["candles"], []), _trade_date(at or now, cur))
     if last is not None:
         diff = last - was if was else None
         body.append(row(text(t.with_percent(diff, diff / was if was else None, cur), style="body_medium", color=t.tint(diff)),
                         _muted(f"오늘 · {t.clock(at or now)} 기준"), spacing="sm", wrap=True))
-    limits = _ok(got["limits"], {})
-    low, high = dec(limits.get("lowerLimitPrice")), dec(limits.get("upperLimitPrice"))
-    if cur == "KRW" and (low is not None or high is not None):
-        body.append(_muted(f"하한가 {t.number(low, cur)} · 상한가 {t.number(high, cur)}"))
-    if was:
-        body.append(_muted("오늘 변동은 어제 종가로 계산해 토스 앱과 조금 다를 수 있어요.", "body_small"))
+    body.append(_warn(*dict.fromkeys(t.warning(w.get("warningType")) for w in _ok(got["warn"], []))))
+    body.append(_chart_card(ctx, more["chart"], period, was, cur))
     mine = next((x for x in _ok(got["h"], {"items": []})["items"] if x.get("symbol") == symbol), None)
     qty = dec(mine.get("quantity")) if mine else None
-    if mine:
-        pnl = as_dict(mine.get("profitLoss"))
-        body.append(card(text("내 보유", style="title_medium"), _cells(
-            ("수량", t.count(qty), "text", ""), ("평균", t.number(mine.get("averagePurchasePrice"), cur), "text", ""),
-            ("손익", t.signed(pnl.get("amount"), cur), t.tint(pnl.get("amount")), t.percent(pnl.get("rate"))))))
-    elif isinstance(got["h"], StockError):
-        body.append(card(text("내 보유", style="title_medium"), _muted(t.NOT_GOT)))
     unsure = isinstance(got["h"], StockError)
     can_sell = unsure or (qty is not None and qty >= 1)
     body.append(row(button("매도", navigate(ORDER, symbol=symbol, side="sell"), variant="outlined", enabled=None if can_sell else False, weight=1),
                     button("매수", navigate(ORDER, symbol=symbol, side="buy"), weight=1), spacing="sm", width="fill"))
     if not can_sell:
         body.append(_muted("앱에서는 1주 단위만 사고팔 수 있어요. 소수점 주식은 토스증권 앱에서 팔아 주세요." if qty else "가진 주식이 없어 팔 수 없어요."))
+    if mine:
+        pnl = as_dict(mine.get("profitLoss"))
+        body.append(card(text("내 보유", style="title_medium"), _cells(
+            ("수량", t.count(qty), "text", ""), ("평균", t.number(mine.get("averagePurchasePrice"), cur), "text", ""),
+            ("손익", t.signed(pnl.get("amount"), cur), t.tint(pnl.get("amount")), t.percent(pnl.get("rate"))))))
+    elif unsure:
+        body.append(card(text("내 보유", style="title_medium"), _muted(t.NOT_GOT)))
     if opened := _ok(got["open"], []):
         body += [section("진행 중 주문"), card(*[_toss_row(o, name, now, short=True) for o in opened], padding="none", spacing="none")]
+    body += _book_section(got["book"], got["trades"], got["kr" if cur == "KRW" else "us"], last, was, cur)
+    if korean:
+        body += _investor_section(more["investors"], now)
+    body += _info_sections(symbol, cur, sector, _ok(got["limits"], {}), _ok(more["extra"], {}), now, was)
+    _refresh_sectors(ctx)
     return screen(name, *body, bg=BG, actions=_nova_button(ctx, f"{STOCK}:{symbol}") or None)
+
+
+@ui_action(ITEM, "period")
+@_plain
+def pick_period(ctx: UiContext) -> dict:
+    """기간 칩 — 고른 기간을 들고 같은 화면을 다시 그린다(본문과 함께 스크롤, UX-335 2-5)."""
+    symbol = ctx.params.get("symbol", "")
+    if (p := ctx.form.get("period")) in dict(PERIODS):
+        _PERIODS.put((ctx.user.id, symbol), p)
+    return item_screen(ctx)
+
+
+def _period(ctx: UiContext, symbol: str) -> str:
+    p = ctx.params.get("period") or _PERIODS.get((ctx.user.id, symbol), "1d")
+    return p if p in dict(PERIODS) else "1d"
+
+
+def _thin(rows: list, most: int = CHART_POINTS) -> list:
+    """점이 많으면 고르게 줄인다 — 처음과 마지막 점은 꼭 남긴다."""
+    if len(rows) <= most:
+        return rows
+    step = (len(rows) - 1) / (most - 1)
+    return [rows[round(i * step)] for i in range(most)]
+
+
+def _chart_points(stock, me: int, symbol: str, period: str, currency: str, indicator: bool = False) -> list[tuple[str, float]]:
+    """(이름, 종가) 오래된 것부터. 1일 = 마지막 거래일 1분봉, 나머지 = 일봉(1개월 22 · 3개월 66 · 1년 200개)."""
+    if period == "1d":
+        rows = stock.day_minutes(me, symbol, indicator=indicator)
+    else:
+        rows = (stock.indicator_candles if indicator else stock.candles)(me, symbol, "1d", DAILY_COUNT[period])["candles"]
+    out = []
+    for c in reversed(rows):
+        v, at = dec(c.get("closePrice")), t.at_text(c.get("timestamp"))  # at_text = 한국 시각
+        if v is None or at is None:
+            continue
+        day = str(c.get("timestamp"))[:10]  # 일봉 날짜는 봉에 적힌 날짜 그대로(calc.previous_close와 같게)
+        out.append((f"{at.hour}:{at.minute:02d}" if period == "1d" else f"{int(day[5:7])}/{int(day[8:10])}", float(v)))
+    return _thin(out)
+
+
+def _line(ctx: UiContext, points: list[tuple[str, float]], title: str | None = None) -> Node:
+    """한 선 차트 — 처음보다 끝이 오르면 빨강(danger), 내리면 파랑(info, 렌더러 41 — 옛 앱은 chart_1), 같으면 순서 색(UP-346 (가))."""
+    first, last = points[0][1], points[-1][1]
+    color = "danger" if last > first else line_color("info", ctx.client_version) if last < first else None
+    return chart("line", [n for n, _ in points], [{"name": title or "가격", "values": [v for _, v in points], **({"color": color} if color else {})}])
+
+
+def _chart_card(ctx: UiContext, points: Any, period: str, was: Decimal | None, currency: str) -> Node:
+    """가격 차트 카드(UX-335 2-5): 선 · 기간 칩 1일·1개월·3개월·1년 · 캡션(1일은 어제 종가, 1년은 '최근 200거래일')."""
+    chip = chips("period", list(PERIODS), period, action=call("period"), style="segmented")
+    if isinstance(points, StockError) or not points:
+        return card(_muted(t.NOT_GOT if isinstance(points, StockError) else "차트에 보일 값이 아직 없어요"), chip, spacing="sm")
+    note = {"1d": f"어제 종가 {t.number(was, currency)}" if was else None, "1y": "최근 200거래일"}.get(period)
+    return card(_line(ctx, points), chip, _muted(note, "body_small") if note else None, spacing="sm")
+
+
+def _book_rows(rows: list[dict[str, Any]], color: str, top: Decimal, currency: str) -> list[Node]:
+    out = []
+    for r in rows:
+        vol = dec(r.get("volume")) or Decimal(0)
+        out.append(row(text(t.number(r.get("price"), currency), style="body_medium", color=color, width=96),
+                       progress(float(vol / top) if top else 0.0, variant="linear", color=color, weight=1),
+                       text(f"{vol.normalize():,f}", style="body_small", color="text_muted", align="end", width=72),
+                       spacing="sm", align="center", width="fill"))
+    return out
+
+
+def _book_section(book: Any, trades: Any, session: Any, last: Decimal | None, was: Decimal | None, currency: str) -> list[Node | None]:
+    """호가 · 최근 체결(UX-335 2-9): 매도 5단(위, 파랑) · 현재가 줄 · 매수 5단(아래, 빨강) · 잔량 막대 · 최근 체결 3건. 장이 닫혔으면 한 줄."""
+    out: list[Node | None] = [section("호가 · 최근 체결")]
+    b = _ok(book, {})
+    asks, bids = list(b.get("asks") or [])[:5], list(b.get("bids") or [])[:5]
+    if session is False or (not isinstance(book, StockError) and not asks and not bids):
+        return [*out, card(_muted("장이 닫혀 호가가 없어요"))]
+    if isinstance(book, StockError):
+        return [*out, card(_muted(t.NOT_GOT))]
+    top = max((dec(r.get("volume")) or Decimal(0) for r in asks + bids), default=Decimal(0))
+    diff = last - was if last is not None and was else None
+    now_row = row(text("현재가", style="label_medium", color="text_muted", width=96), text(t.number(last, currency), style="body_medium", font_weight="semibold",
+                                                                                       color=t.tint(diff), weight=1),
+                  spacing="sm", align="center", width="fill", bg="track", radius="sm", padding="xs")
+    lines = [*_book_rows(list(reversed(asks)), "info", top, currency), now_row, *_book_rows(bids, "danger", top, currency)]
+    done = [f"{t.seconds(at)} {t.number(x.get('price'), currency)} · {t.count(x.get('volume'))}" for x in _ok(trades, [])[:3]
+            if (at := t.at_text(x.get("timestamp")))]
+    return [*out, card(*lines, _muted("최근 체결  " + " / ".join(done), "body_small") if done else None, spacing="xs")]
+
+
+def _investor_section(records: Any, now: datetime) -> list[Node | None]:
+    """누가 사고팔았나(UX-335 2-10, 국내만): 최근 5일 개인·외국인·기관 순매수(주) 막대. 오늘 잠정치면 '오늘*'."""
+    out: list[Node | None] = [section("누가 사고팔았나 · 최근 5일 순매수(주)")]
+    rows = list(reversed(_ok(records, [])[:5]))
+    if not rows:
+        return [*out, card(_muted(t.NOT_GOT if isinstance(records, StockError) else "아직 기록이 없어요"))]
+    today = now.astimezone(checks.KST).date().isoformat()
+    labels, guessed = [], False
+    for r in rows:
+        day = str(r.get("date") or "")[:10]
+        rough = day == today and as_dict(r.get("individual")).get("netBuyVolume") is None
+        guessed = guessed or rough
+        labels.append(("오늘*" if rough else "오늘") if day == today else f"{int(day[5:7])}/{int(day[8:10])}" if len(day) == 10 else day)
+
+    def vals(who: str) -> list[int | None]:
+        return [int(v) if (v := dec(as_dict(r.get(who)).get("netBuyVolume"))) is not None else None for r in rows]
+
+    bars = chart("bar", labels, [{"name": "개인", "values": vals("individual"), "color": "chart_1"},
+                                 {"name": "외국인", "values": vals("foreigner"), "color": "chart_2"},
+                                 {"name": "기관", "values": vals("institution"), "color": "chart_3"}], unit="주")
+    return [*out, card(bars, _muted("* 장중 잠정치 — 개인은 저녁에 채워져요", "body_small") if guessed else None, spacing="sm")]
+
+
+def _extra_info(stock, symbol: str, name: str, korean: bool) -> dict[str, Any]:
+    """토스 밖 보충 자료(UP-347) — 뉴스 · (국내) DART 공시·실적 · (미국) SEC 실적. 셋을 나란히, 실패한 것은 빈 값."""
+    info = stock.info
+
+    def safe(fn):
+        try:
+            return fn()
+        except Exception as e:  # 바깥 자료원 하나가 화면을 막지 않게
+            log.warning("stock info: %s", type(e).__name__)
+            return None
+
+    jobs = {"news": lambda: info.news(name), "filings": (lambda: info.filings(symbol)) if korean else (lambda: []),
+            "earnings": (lambda: info.kr_earnings(symbol)) if korean else (lambda: info.us_earnings(symbol))}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return dict(zip(jobs, pool.map(lambda f: safe(f), jobs.values())))
+
+
+def _earnings_lines(e) -> list[Node]:
+    """분기 실적 한 줄(UX-335 5절) — "3분기 실적 · 1년 전 같은 때보다" + 매출·영업이익·순이익(오르면 빨강·내리면 파랑)."""
+    parts = []
+    for word, (now_, ago_) in (("매출", e.revenue), ("영업이익", e.operating), ("순이익", e.net)):
+        if now_ is None:
+            continue
+        pct = t.percent((now_ - ago_) / abs(ago_)) if ago_ else ""
+        parts.append(text(f"{word} {t.big(now_, e.currency)}" + (f" ({pct})" if pct else ""), style="body_medium",
+                          color=t.tint(now_ - ago_) if ago_ is not None else "text"))
+    return [_muted(f"{e.label} 실적 · 괄호는 1년 전 같은 때보다", "body_small"), row(*parts, spacing="md", wrap=True, width="fill")] if parts else []
+
+
+def _info_sections(symbol: str, cur: str, sector: tuple[str, str] | None, limits: dict, extra: dict, now: datetime,
+                   was: Decimal | None) -> list[Node | None]:
+    """종목 정보(UX-335 2-11): 섹터 · 하한가·상한가 · 분기 실적 · 뉴스 3건 · 공시 3건 · 어제 종가 안내. 없는 줄은 숨긴다."""
+    rows: list[Node | None] = []
+    if sector:
+        rows.append(list_item("섹터", trailing=row(text(sector[1], style="body_large", color="text"), _chevron(), spacing="xs", align="center"),
+                              action=navigate(SECTOR, id=sector[0], country="US" if cur == "USD" else "KR", name=sector[1])))
+    low, high = dec(limits.get("lowerLimitPrice")), dec(limits.get("upperLimitPrice"))
+    if cur == "KRW" and (low is not None or high is not None):
+        rows.append(list_item("하한가 · 상한가", trailing=text(f"{t.number(low, cur)} · {t.number(high, cur)}", style="body_large", color="text", align="end")))
+    if extra.get("earnings") and (lines := _earnings_lines(extra["earnings"])):
+        rows.append(column(*lines, spacing="xs", padding="md", width="fill"))
+    out: list[Node | None] = [section("종목 정보"), card(*rows, padding="none", spacing="none")] if rows else []
+    now_utc = now.astimezone(UTC).replace(tzinfo=None)
+    if news := (extra.get("news") or [])[:3]:
+        out += [section("뉴스"), card(*[list_item(a.title, supporting=" · ".join(x for x in (a.press, t.ago(a.published, now_utc)) if x) or None,
+                                                  trailing=icon("open_in_new", color="text_muted"), action=open_url(a.url)) for a in news],
+                                       padding="none", spacing="none")]
+    if filings := (extra.get("filings") or [])[:3]:
+        out += [section("공시"), card(*[list_item(f.title, supporting=f"{f.day.month}월 {f.day.day}일", trailing=icon("open_in_new", color="text_muted"),
+                                                  action=open_url(f.url)) for f in filings], padding="none", spacing="none")]
+    if was:
+        out.append(_muted("오늘 변동은 어제 종가로 계산해 토스 앱과 조금 다를 수 있어요.", "body_small"))
+    return out
 
 
 # ---- 주문 입력 -----------------------------------------------------------------
@@ -705,7 +984,8 @@ def _order_screen(ctx: UiContext, error: str | None = None) -> dict:
         return screen(title, empty_state("info", stock_errors.APPROVAL_MESSAGES["platform"],
                                          button=button("등록된 휴대폰 보기", navigate(DEVICE), variant="outlined")), bg=BG, max_width=FORM_WIDTH)
     st = _order_form(ctx)
-    got = _grab(price=lambda: stock.prices(me, [symbol]), h=lambda: stock.sellable_quantity(me, symbol) if side == "sell" else None)
+    got = _grab(price=lambda: stock.prices(me, [symbol]), h=lambda: stock.sellable_quantity(me, symbol) if side == "sell" else None,
+                fee=lambda: stock.commission_rates(me))
     price = next((p for p in _ok(got["price"], []) if p.get("symbol") == symbol), {})
     cur, last = str(price.get("currency") or ""), dec(price.get("lastPrice"))
     if side == "buy":
@@ -729,6 +1009,8 @@ def _order_screen(ctx: UiContext, error: str | None = None) -> dict:
     if not market:
         body.append(text_field("price", label=f"가격 ({'달러' if cur == 'USD' else '원'})", value=st["price"], keyboard="number"))
     body.append(_muted("1주 단위로만 적을 수 있어요.", "body_small"))
+    n, p = dec(st["qty"]), last if market else dec(st["price"])
+    body += _cost_card(n * p if n is not None and p is not None and n > 0 and p > 0 else None, cur, side, _ok(got["fee"], {}), market)
     asked = (st["type"], st["qty"], "" if market else st["price"])
     if st["high_for"] == asked:  # 1억원 이상 — 이 값 그대로일 때만. 값을 바꾸면 다시 묻는다
         n, p = dec(st["qty"]), last if market else dec(st["price"])
@@ -746,6 +1028,23 @@ def _order_screen(ctx: UiContext, error: str | None = None) -> dict:
             body.append(_muted(stock_errors.APPROVAL_MESSAGES["remote_control"]))
     body.append(_muted("휴대폰에서 지문을 대야 주문이 나가요." if away else "여기서는 주문이 나가지 않아요."))
     return screen(title, *body, bg=BG, max_width=FORM_WIDTH)
+
+
+def _cost_card(amount: Decimal | None, currency: str, side: str, rates: dict[str, Decimal], rough: bool) -> list[Node | None]:
+    """예상 수수료(UX-335 4절): 주문 금액 · 예상 수수료 · 예상 총액(매도는 예상 받는 돈). 수수료율을 못 받았으면 빈 것(지금 그대로)."""
+    rate = rates.get("US" if currency == "USD" else "KR")
+    if amount is None or rate is None or currency not in ("KRW", "USD"):
+        return []
+    fee = (amount * rate).quantize(Decimal(1), ROUND_DOWN) if currency == "KRW" else (amount * rate).quantize(Decimal("0.01"), ROUND_HALF_UP)
+    total = amount + fee if side == "buy" else amount - fee
+    about = "약 " if rough else ""
+
+    def line(name: str, value: str, bold: bool = False) -> Node:
+        return list_item(name, trailing=text(value, style="body_large", font_weight="bold" if bold else "semibold", color="text", align="end"))
+
+    rows = card(line("예상 주문 금액" if rough else "주문 금액", about + t.money(amount, currency)), line("예상 수수료", f"약 {t.money(fee, currency)}"),
+                divider(), line("예상 총액" if side == "buy" else "예상 받는 돈", about + t.money(total, currency), bold=True), padding="none", spacing="none")
+    return [rows, _muted("팔 때 내는 세금은 빼지 않았어요.", "body_small") if side != "buy" else None]
 
 
 @ui_screen(ORDER)
@@ -926,6 +1225,9 @@ def _waiting_body(ctx: UiContext, o: Order, why: str | None, note: tuple[str, st
     body: list[Node | None] = [
         _warn("가격이 2% 넘게 움직여 새 확인을 만들었어요. 앞 확인은 나가지 않았어요") if why == "moved" else None, top,
         _order_card(o, _word(o), "idle", False, False, t.made_on(o.view.get("made_on"))), _order_rows(o, _now(ctx)),
+        # 예상 수수료(UX-335 4절) — 확인 화면은 DB만 읽으므로 입력 화면이 받아 둔 수수료율만 쓴다(없으면 줄 없음)
+        *(_cost_card(dec(o.view.get("amount")), str(o.view.get("currency") or ""), o.kind, _stock(ctx).commission_rates(ctx.user.id, cached_only=True),
+                     o.order_type == "MARKET") if o.kind in ("buy", "sell") else []),
         _warn("1억원 이상 주문이에요 · 금액 확인함" if o.view.get("high") else None, *o.warnings, _repeat(ctx, o)),
         *_notice_card(note, enroll=top is None)]
     if not away:
