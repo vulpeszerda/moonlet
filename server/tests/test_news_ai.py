@@ -464,12 +464,16 @@ def test_menu_line_owner_only_without_engine(env):  # noqa: F811
     client, owner, path, *_ = _ai_env(env)
     client.app.state.cc.off = True  # 엔진이 꺼져도, 엔진에 묻지 않고 그린다
     saved, pick = _menu(client, owner)
-    assert pick["headline"] == "기사 모음 AI" and pick["supporting"] == "Claude Code · 모델 기본 · 노력 기본"
+    assert pick["headline"] == "기사 모음 AI" and pick["supporting"] == "Claude Code · 노력 기본 · 모델 기본"
     assert pick["action"] == {"type": "navigate", "route": "news/ai", "params": {}}
     assert not path.exists()
     ai_choice.update(path, None, {"agent": "codex", "model": "gpt-6-luna", "effort": "low"})
     ai_choice.update(path, "cluster", ai_choice.fresh("claude"))
-    assert _menu(client, owner)[1]["supporting"] == "Codex · 모델 gpt-6-luna · 노력 낮음 · 단계 1개 따로"
+    assert _menu(client, owner)[1]["supporting"] == "Codex · 노력 낮음 · 단계 1개 따로 · 모델 gpt-6-luna"
+    # 긴 모델 이름은 맨 끝 — 두 줄에서 잘려도 단계는 보인다. OpenRouter엔 노력이 없다(DV-2166)
+    ai_choice.update(path, None, {"agent": "openrouter", "model": "nousresearch/hermes-4-llama-3.1-405b-instruct-extended-preview", "effort": ""})
+    line = _menu(client, owner)[1]["supporting"]
+    assert line.startswith("OpenRouter · 단계 1개 따로 · 모델 hermes-4-llama") and "노력" not in line
     assert client.app.state.cc.calls == [] if hasattr(client.app.state.cc, "calls") else True
 
 
