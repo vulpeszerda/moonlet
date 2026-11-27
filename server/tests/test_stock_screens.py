@@ -155,8 +155,8 @@ def test_home_order_values_and_colors(svc, toss, page):
              "오후 2:31 기준"]
     assert [text_.index(x) for x in order] == sorted(text_.index(x) for x in order)
     # 총자산 = 원화 + 달러 × 1,400 · 오늘 % = 오늘 ÷ 어제 총자산 · 총 손익 % = 손익 ÷ 원금(모두 원화 환산)
-    for x in ("▲ +10,312 오늘 (+0.28%)", "총 손익 ▲ +103,534 (+2.8%)", "2,612.34", "▲ 0.45%", "743.21", "▼ 0.49%", "1,400.00", "12주 · 평균 71,200 · 비중 25%",
-              "0.3527주 · 평균 $410.00 · 비중 5%", "▲ +87,600 (+10.3%)", "▼ −2.79 (−1.9%)", "77,000원 · 오후 1:12 · 안 채워짐"):
+    for x in ("▲ +10,312 오늘 (+0.28%)", "총 손익 ▲ +103,534 (+2.8%)", "2,612.34", "▲ 0.45%", "743.21", "▼ 0.49%", "1,400.00", "12주 · 평균 71,200 · 비중 25%",
+              "0.3527주 · 평균 $410.00 · 비중 5%", "41,000 · 비중 34%", "▲ +87,600 (+10.3%)", "▼ −2.79 (−1.9%)", "77,000원 · 오후 1:12 · 안 채워짐"):
         assert x in text_, x
     assert "종목 찾기" not in [n.get("label") for n in walk(p["body"])]  # 본문 단추는 앱 바 돋보기로(UX-335 1절)
     assert colors(p, "▲ +10,312 오늘 (+0.28%)") == colors(p, "▲ 0.45%") == {"danger"}
@@ -181,6 +181,44 @@ def test_home_share_donut_long_names_and_small_value(svc, toss, page):
     assert donut["labels"] == ["삼성바이오로직스", "가나전자", "에스케이하이닉스", "사아중공업"]
     assert donut["series"][0]["values"] == [162.4, 94.2, 53.0, 0.4] and donut["unit"] == "만원"
 
+
+def chart_percents(values):
+    """앱 ChartMath.chartPercents를 그대로 옮긴 것 — 도넛에 앱이 적는 % 글."""
+    import math
+    total = sum(v for v in values if v > 0)
+    exact = [v / total * 100 if v > 0 else 0.0 for v in values]
+    whole = [math.floor(e + 1e-9) for e in exact]
+    for i in sorted((i for i in range(len(exact)) if exact[i] > 0), key=lambda i: -(exact[i] - whole[i]))[:100 - sum(whole)]:
+        whole[i] += 1
+    return ["1% 미만" if exact[i] > 0 and whole[i] == 0 else f"{whole[i]}%" for i in range(len(values))]
+
+
+def row_weights(p):
+    """보유 종목 줄 이름 → '비중' 뒤 글."""
+    return {n["headline"]: n["supporting"].split("비중 ")[1] for n in walk(p["body"]) if n.get("type") == "list_item" and "비중" in (n.get("supporting") or "")}
+
+
+@pytest.mark.parametrize("held,want", [
+    (LONG, {"삼성바이오로직스": "53%", "가나전자": "30%", "에스케이하이닉스": "17%", "사아중공업": "1% 미만"}),
+    (HOLDINGS, {"마바금융": "34%", "가나전자": "25%", "알파": "21%", "다라바이오": "15%", "베타": "5%"}),
+])
+def test_row_weight_matches_donut(svc, toss, page, held, want):
+    """보유 줄 비중 = 도넛 %(최대 나머지 방식, 합 100) · 작은 종목은 '1% 미만' · '비중'과 숫자는 안 갈리는 띄어쓰기(#953)."""
+    toss.held = held
+    p = page("stock")
+    donut = next(n for n in walk(p["body"]) if n.get("type") == "chart")
+    assert dict(zip(donut["labels"], chart_percents(donut["series"][0]["values"]))) == want == row_weights(p)
+    assert sum(int(v.rstrip("%")) for v in want.values() if v != "1% 미만") == 100
+    assert "비중 " not in shown(p)  # 보통 띄어쓰기로 갈리지 않는다
+
+
+def test_row_weight_with_rest_slice():
+    """일곱 종목이면 도넛은 큰 다섯 + '기타' — 큰 다섯은 조각 %와 같고, 나머지 둘은 '기타' %를 나눠 가진다(#953)."""
+    items = [holding(f"{i:06d}", f"종목{i}", "KR", "1", "1", "1", str(v), "0", "0") for i, v in enumerate([400000, 250000, 150000, 90000, 60000, 35000, 15000])]
+    got = stock_ui._shares(items, None)
+    slices = chart_percents([40.0, 25.0, 15.0, 9.0, 6.0, 5.0])  # 큰 다섯 + 기타(3.5 + 1.5)
+    assert [got[f"{i:06d}"] for i in range(5)] == slices[:5]
+    assert [got["000005"], got["000006"]] == ["4%", "1%"] and slices[5] == "5%"
 
 def test_home_big_amounts_stay_one_line_each(svc, toss, page):
     """요약 카드는 줄마다 한 값이라 큰 금액도 칸이 넘치지 않는다(#890의 세 칸 대신, UX-335 1-4). 달러가 없으면 '총자산'."""
