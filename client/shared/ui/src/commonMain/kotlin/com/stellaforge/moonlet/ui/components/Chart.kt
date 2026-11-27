@@ -160,12 +160,19 @@ fun MoonletChart(data: ChartData, face: Color, alt: String, modifier: Modifier =
         },
         verticalArrangement = Arrangement.spacedBy(Space.SM),
     ) {
-        data.title?.let { Text(it, style = type.titleSmall, fontWeight = FontWeight.Bold, color = c.text) }
+        // 값 줄에 이름표 없이 단위만 남으면(가로 막대 계열 하나·원·도넛) 그 줄을 그리지 않고 단위를 제목 줄 오른쪽 끝에 둔다(LEADER-1161·UX-344)
+        val unitBesideTitle = data.title != null && data.unit != null && !empty && !xy && (data.kind.round || data.series.size <= 1)
+        data.title?.let { title ->
+            if (unitBesideTitle) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                Text(title, Modifier.weight(1f).alignByBaseline(), style = type.titleSmall, fontWeight = FontWeight.Bold, color = c.text)
+                Text(data.unit!!, Modifier.alignByBaseline(), style = type.labelSmall, color = c.textMuted, maxLines = 1)
+            } else Text(title, style = type.titleSmall, fontWeight = FontWeight.Bold, color = c.text)
+        }
         if (empty) {
             Text(CHART_EMPTY, style = type.bodyMedium, color = c.textMuted)
             return@Column
         }
-        ValueRow(data, if (xy) at else null, face)
+        if (!unitBesideTitle) ValueRow(data, if (xy) at else null, face)
         when {
             data.kind.round -> RoundChart(data)
             data.kind == ChartKind.HBAR -> HBarChart(data)
@@ -331,7 +338,8 @@ private fun PlotChart(data: ChartData, picked: Int, face: Color, onPick: (Int) -
         values.forEachIndexed { k, (_, t) -> drawText(t, c.text, holes[k].topLeft) }
 
         // x 이름
-        val room = minOf(maxOf(slot - 4.dp.toPx(), 48.dp.toPx()), plot.width / 3 - 4.dp.toPx())
+        // 이름 하나는 그림 폭의 1/3까지(xLabelRoom), 어느 이름을 보일지는 xLabelPlan
+        val room = xLabelRoom(plot.width, 4.dp.toPx())
         val texts = data.labels.mapIndexed { i, l ->
             measurer.one(l, if (i == picked) style.copy(fontWeight = FontWeight.Bold) else style, if (data.labels.size == 1) plot.width else room)
         }
@@ -494,6 +502,7 @@ private fun RoundChart(data: ChartData) {
     val type = MaterialTheme.typography
     val values = data.series.first().values.map { it ?: 0.0 }
     val total = values.sum()
+    val percents = remember(values) { chartPercents(values) }
     fun color(i: Int): Color = data.sliceColors.getOrNull(i) ?: c.textMuted
     Layout(content = {
         Box(Modifier.size(PIE), contentAlignment = Alignment.Center) {
@@ -522,7 +531,7 @@ private fun RoundChart(data: ChartData) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SeriesMark(data.kind, i, color(i), Color.Transparent)
                     Text(name, Modifier.weight(1f), style = type.labelSmall, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text("${chartNumber(values[i])} · ${chartPercent(values[i], total)}", style = type.labelSmall, color = c.text, maxLines = 1)
+                    Text("${chartNumber(values[i])} · ${percents[i]}", style = type.labelSmall, color = c.text, maxLines = 1)
                 }
             }
         }

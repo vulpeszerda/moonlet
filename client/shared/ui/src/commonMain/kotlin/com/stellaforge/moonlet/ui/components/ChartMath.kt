@@ -62,33 +62,53 @@ internal fun chartTicks(min: Double, max: Double, zero: Boolean): List<Double> {
 
 private val STEPS = doubleArrayOf(1.0, 2.0, 5.0)
 
-/** 원·도넛 조각의 "42%". 0보다 크고 1%보다 작으면 "1% 미만". */
-internal fun chartPercent(v: Double, total: Double): String {
-    if (total <= 0) return "0%"
-    val p = v / total * 100
-    return if (p > 0 && p < 0.5) "1% 미만" else "${p.roundToInt()}%"
+/**
+ * 원·도넛 조각들의 "42%" — 최대 나머지 방식이라 합이 늘 100%(LEADER-1161·UX-344). 0보다 큰 조각마다 내림한 %를 주고,
+ * 남은 %를 소수 나머지가 큰 조각부터 1씩 준다(같으면 앞 조각 먼저). 0보다 크지만 0%를 받으면 "1% 미만", 0 이하는 "0%".
+ */
+internal fun chartPercents(values: List<Double>): List<String> {
+    val total = values.sumOf { if (it.isFinite() && it > 0) it else 0.0 }
+    if (total <= 0 || !total.isFinite()) return values.map { "0%" }
+    val exact = values.map { if (it.isFinite() && it > 0) it / total * 100 else 0.0 }
+    val whole = exact.map { floor(it + 1e-9).toInt() }.toMutableList()
+    val left = 100 - whole.sum()
+    exact.indices.filter { exact[it] > 0 }.sortedByDescending { exact[it] - whole[it] }.take(left.coerceAtLeast(0)).forEach { whole[it]++ }
+    return exact.indices.map { if (exact[it] > 0 && whole[it] == 0) "1% 미만" else "${whole[it]}%" }
 }
 
+/** x 이름 하나의 최대 폭: 그림 폭의 1/3 − 틈. 칸 폭에 묶지 않는다(점이 많으면 "24일 2…"로 잘렸다, LEADER-1161). */
+internal fun xLabelRoom(plotWidth: Float, gap: Float): Float = plotWidth / 3 - gap
+
 /**
- * x 이름을 어디에 그릴까: 번호 → 왼쪽 x. 처음·마지막·고른 것은 늘 보이고(고른 것이 끝과 겹치면 안쪽으로 민다),
- * 나머지는 같은 간격으로 건너뛰며 겹치지 않는 것만. [widths]는 이미 줄임표로 줄인 글 폭(칸 폭의 1/3 이하).
+ * x 이름을 어디에 그릴까: 번호 → 왼쪽 x(LEADER-1161·UX-344). 처음·마지막은 늘 보인다. 가운데는 고른 간격으로 —
+ * 최소 간격 s = ceil((가장 넓은 이름 + [gap]) / 칸), 칸 수 m = (n−1)/s, 이름 round(k·(n−1)/m). 끝 이름이 칸 밖으로 못 나가
+ * 안쪽으로 밀려 이웃과 겹치면 m을 하나씩 줄인다(빼서 간격이 들쭉날쭉해지지 않게). 고른 것은 늘 보이고(끝과 겹치면 안쪽으로 민다)
+ * 그와 겹치는 가운데 이름만 잠시 숨긴다. [widths]는 이미 줄임표로 줄인 글 폭(그림 폭의 1/3 이하).
  */
 internal fun xLabelPlan(left: Float, width: Float, slot: Float, widths: List<Float>, picked: Int, gap: Float): Map<Int, Float> {
     val n = widths.size
     if (n == 0 || slot <= 0f) return emptyMap()
     fun at(i: Int): Float = (left + slot * (i + 0.5f) - widths[i] / 2).coerceIn(left, maxOf(left, width - widths[i]))
-    val out = linkedMapOf(0 to at(0))
-    if (n > 1) out[n - 1] = at(n - 1)
+    fun apart(i: Int, x: Float, j: Int, x2: Float) = x + widths[i] + gap <= x2 || x2 + widths[j] + gap <= x
+    val ends = linkedMapOf(0 to at(0))
+    if (n > 1) ends[n - 1] = at(n - 1)
+    val s = ceil((widths.max() + gap) / slot).toInt().coerceAtLeast(1)
+    var middle: List<Int> = emptyList()
+    for (m in maxOf(1, (n - 1) / s) downTo 2) {
+        val idx = (1 until m).map { k -> ((2L * k * (n - 1) + m) / (2L * m)).toInt() }
+        val all = ends.keys + idx
+        if (all.withIndex().all { (a, i) -> all.withIndex().all { (b, j) -> a == b || apart(i, at(i), j, at(j)) } }) { middle = idx; break }
+    }
+    val out = LinkedHashMap(ends)
     if (picked in 1 until n - 1) {
         val from = out.getValue(0) + widths[0] + gap
         val to = out.getValue(n - 1) - gap - widths[picked]
         out[picked] = if (to < from) from else at(picked).coerceIn(from, to)
     }
-    val stride = ceil((widths.max() + gap) / slot).toInt().coerceAtLeast(1)
-    for (i in stride until n step stride) {
+    for (i in middle) {
         if (i in out) continue
         val x = at(i)
-        if (out.all { (j, left2) -> x + widths[i] + gap <= left2 || left2 + widths[j] + gap <= x }) out[i] = x
+        if (out.all { (j, x2) -> apart(i, x, j, x2) }) out[i] = x
     }
     return out
 }

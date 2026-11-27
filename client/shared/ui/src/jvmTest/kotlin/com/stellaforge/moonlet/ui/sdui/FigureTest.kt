@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.settings.ThemeMode
@@ -53,6 +54,7 @@ class FigureTest {
     private val charts = fixture.getValue("charts").jsonArray.map { it.jsonObject }
     private val room = fixture.getValue("room").jsonObject
     private val line = charts[0]
+    private val DENSE_FROM = 9 // 여기부터 server tests/test_figure.py DENSE(LEADER-1161)
 
     private fun scope(ran: MutableList<String> = mutableListOf()) = RenderScope(
         baseUrl = "https://m.example", form = mutableStateMapOf(),
@@ -63,16 +65,18 @@ class FigureTest {
     @Test
     fun drawEverywhere() {
         val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let { File(it, "png").apply { mkdirs() } }
-        for ((w, scale) in listOf(240 to 1f, 304 to 1f, 360 to 1f, 560 to 1f, 304 to 1.3f, 240 to 1.3f)) for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+        // tall: 모든 노드 · dense: 집주인 폰에서 문제가 보인 모양만(LEADER-1161 — 전/후 비교용)
+        val sets = listOf(Triple("tall", charts + room, 5600), Triple("dense", charts.drop(DENSE_FROM), 3400))
+        for ((set, nodes, h) in sets) for ((w, scale) in listOf(240 to 1f, 304 to 1f, 360 to 1f, 560 to 1f, 304 to 1.3f, 240 to 1.3f)) for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
             val s = scope()
-            val scene = ImageComposeScene((w + 32) * 2, 2900 * 2, Density(2f)) {
+            val scene = ImageComposeScene((w + 32) * 2, h * 2, Density(2f)) {
                 MoonletTheme(mode, scale) {
                     Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) { (charts + room).forEach { UiNode(it, s) } }
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) { nodes.forEach { UiNode(it, s) } }
                     }
                 }
             }
-            val name = "native-figures.w$w" + (if (scale > 1) ".x130" else "") + (if (mode == ThemeMode.DARK) ".dark" else "") + ".tall.png"
+            val name = "native-figures.w$w" + (if (scale > 1) ".x130" else "") + (if (mode == ThemeMode.DARK) ".dark" else "") + ".$set.png"
             val png = try { scene.render(0); scene.render(16_000_000L).encodeToData(EncodedImageFormat.PNG)!!.bytes } finally { scene.close() }
             File(out, name).writeBytes(png)
             dir?.let { File(it, name).writeBytes(png) }
@@ -110,6 +114,30 @@ class FigureTest {
             val unknown = JsonObject(n + ("type" to JsonPrimitive("chart_of_the_future")))
             val fallback = n.getValue("fallback").jsonObject
             assertContentEquals(frame(360, 300) { UiNode(fallback, s) }, frame(360, 300) { UiNode(unknown, s) })
+        }
+    }
+
+    /**
+     * 가로 막대(계열 하나)·원·도넛에 제목이 있으면 단위는 제목 줄 오른쪽 끝에 있고 단위만 있는 줄이 없다(LEADER-1161·UX-344):
+     * 단위를 빼도 높이가 같다. 제목이 없으면 단위 한 줄이 그대로 남는다(더 높다).
+     */
+    @Test
+    fun unitSitsInTheTitleRow() {
+        fun height(n: JsonObject): Int {
+            var h = -1
+            val s = scope()
+            val scene = ImageComposeScene(304, 1200, Density(1f)) {
+                MoonletTheme { Box(Modifier.onGloballyPositioned { h = it.size.height }) { UiNode(n, s) } }
+            }
+            try { scene.render(0); scene.render(16_000_000L) } finally { scene.close() }
+            return h
+        }
+        for (n in listOf(charts[DENSE_FROM + 3], charts[DENSE_FROM + 4], charts[DENSE_FROM + 5], charts[4], charts[2])) {
+            val kind = n.getValue("kind").jsonPrimitive.content
+            assertTrue("unit" in n && "title" in n, kind)
+            assertEquals(height(JsonObject(n - "unit")), height(n), "$kind: 단위가 제목 줄에 있어 높이가 같다")
+            val bare = JsonObject(n - "title")
+            assertTrue(height(bare) > height(JsonObject(bare - "unit")), "$kind: 제목이 없으면 단위 한 줄이 남는다")
         }
     }
 
@@ -226,7 +254,7 @@ class FigureTest {
 
     @Test
     fun fixtureIsTheServerOne() {
-        assertEquals(listOf("line", "bar", "pie", "bar", "hbar", "area", "donut", "line", "line"), charts.map { it.getValue("kind").jsonPrimitive.content })
+        assertEquals(listOf("line", "bar", "pie", "bar", "hbar", "area", "donut", "line", "line", "line", "area", "bar", "hbar", "pie", "donut", "pie"), charts.map { it.getValue("kind").jsonPrimitive.content })
         assertEquals(14, (room.getValue("draw") as JsonArray).size)
         assertTrue(room.pressableFigure && !line.pressableFigure)
     }
