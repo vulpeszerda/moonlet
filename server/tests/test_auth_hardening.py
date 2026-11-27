@@ -159,6 +159,34 @@ def test_wrong_signature_still_rejected():
         verifier.verify(token)
 
 
+@pytest.mark.parametrize("ahead", [4, 9])
+def test_server_clock_slightly_behind_is_accepted(ahead):
+    """서버 시계가 몇 초 늦어 발급 시각(iat)이 미래로 보여도 받는다(LEADER-1166 — 4초 늦어 401)."""
+    verifier = GoogleIdTokenVerifier([AUD], CachingCertsRequest(FakeRequest()))
+    now = int(time.time())
+    assert verifier.verify(_id_token(iat=now + ahead, exp=now + ahead + 3600)).email == "owner@example.com"
+
+
+def test_clock_skew_beyond_allowance_is_rejected():
+    verifier = GoogleIdTokenVerifier([AUD], CachingCertsRequest(FakeRequest()))
+    now = int(time.time())
+    with pytest.raises(InvalidToken, match="too early"):
+        verifier.verify(_id_token(iat=now + 60, exp=now + 3660))
+    with pytest.raises(InvalidToken, match="expired"):
+        verifier.verify(_id_token(iat=now - 3660, exp=now - 60))
+
+
+def test_too_early_token_logs_clock_warning(client, caplog):
+    """FakeGoogle은 "Token used too early"를 낸다 — 로그는 warning으로 "서버 시계 확인", 응답 문구는 그대로."""
+    from moonlet_server.routers import auth as auth_router
+
+    with caplog.at_level("INFO", logger=auth_router.log.name):
+        r = client.post("/api/auth/google", json={"id_token": "forged"})
+    assert r.status_code == 401
+    assert r.json()["detail"] == "Google 토큰 검증 실패"
+    assert any(rec.levelname == "WARNING" and "서버 시계 확인" in rec.getMessage() for rec in caplog.records)
+
+
 def test_rate_limiter_window():
     clock = Clock()
     lim = LoginRateLimiter(limit=3, window_s=60, clock=clock)
