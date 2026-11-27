@@ -121,7 +121,7 @@ class Orders:
         if left is None or (o.get("orderType") == "LIMIT" and dec(o.get("price")) is None):  # 지문 창에 보일 값이 없다
             raise StockError("bad_response", errors.MSG_UNAVAILABLE)
         currency = str(o.get("currency") or "")[:8]
-        session = checks.session_now(self._stock, user_id, currency, datetime.fromtimestamp(self._now() / 1000, UTC)) if currency in ("KRW", "USD") else None
+        session = checks.session_now(self._stock, user_id, currency, datetime.fromtimestamp(self._now() / 1000, UTC), fresh=True) if currency in ("KRW", "USD") else None
         view = {"name": self._name(user_id, o["symbol"]), "currency": currency, "symbol": o["symbol"],
                 "session": session, "account": self._stock.account_kind(user_id), "ordered_at": str(o.get("orderedAt") or "")[:40],
                 "side": str(o.get("side") or "")[:16], "orderType": str(o.get("orderType") or "")[:16],

@@ -3,6 +3,8 @@
 import asyncio
 import json
 import sqlite3
+import threading
+import time
 from types import SimpleNamespace
 
 import httpx
@@ -23,6 +25,7 @@ from moonlet_server.ui.chat_ui import CHAT_UI_ACTIONS
 from moonlet_server.ui.registry import ACTIONS, SCREENS
 from moonlet_server.ui.screens import stock as stock_ui
 from moonlet_server.ui.screens import stock_text as t
+from moonlet_server.ui.screens.stock_nova import market_status
 
 ROUTES = {r for r in SCREENS if r == "stock" or r.startswith("stock/")}
 
@@ -218,6 +221,35 @@ def test_home_shows_only_what_failed(svc, toss, page):
     toss.override["/api/v1/holdings"] = lambda r: httpx.Response(500)
     p = page("stock")
     assert p["body"][0]["type"] == "empty_state" and p["body"][0]["text"] == errors.MSG_UNAVAILABLE and p["actions"]
+
+
+def test_home_calls_calendar_and_fx_one_at_a_time_and_keeps_them(svc, toss, page, me):  # noqa: F811
+    """issue #949: 장 운영 구간·환율은 나란히 부르면 429가 잦았다 — 홈 한 번에 차례로, 다시 열면 든 값(노바 market_status도)."""
+    paths = ("market-calendar/KR", "market-calendar/US", "exchange-rate")
+    lock, busy, most = threading.Lock(), [0], [0]
+
+    def watch(old):
+        def go(r):
+            with lock:
+                busy[0] += 1
+                most[0] = max(most[0], busy[0])
+            time.sleep(0.05)
+            try:
+                return old(r)
+            finally:
+                with lock:
+                    busy[0] -= 1
+        return go
+
+    for path in paths:
+        toss.override["/api/v1/" + path] = watch(toss.override["/api/v1/" + path])
+    calls = lambda: [r.url.path.removeprefix("/api/v1/") for r in toss.seen if r.url.path.removeprefix("/api/v1/") in paths]  # noqa: E731
+    text_ = shown(page("stock"))
+    assert "못 받음" not in text_ and most[0] == 1
+    assert sorted(calls()) == ["exchange-rate", "exchange-rate", "market-calendar/KR", "market-calendar/US"]  # 지금·하루 전 환율
+    page("stock")
+    market_status(svc, me)
+    assert len(calls()) == 4
 
 
 @pytest.mark.parametrize("answer,message,label", [

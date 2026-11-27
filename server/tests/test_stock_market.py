@@ -92,6 +92,7 @@ def test_orderbook_ten_levels_and_trades(svc, toss, page):
     assert text_.index("79,000") < text_.index("현재가") < text_.index("78,100")  # 매도 5단(높은 가격이 위) → 현재가 → 매수 5단
     assert "최근 체결  2:31:05 78,500 · 12주 / 2:31:03 78,500 · 3주 / 2:31:01 78,500 · 40주" in text_
     toss.kr = {"today": {"date": "2026-11-25", "integrated": {}}}
+    svc._memo.clear()  # 장 운영 구간은 화면에서 든다(issue #949)
     closed = page("stock/item", symbol="000001")
     assert "장이 닫혀 호가가 없어요" in shown(closed) and not nodes(closed, "progress")
 
