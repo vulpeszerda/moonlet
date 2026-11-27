@@ -49,6 +49,16 @@ def limit_login(request: Request) -> None:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "로그인 시도가 너무 많아요. 잠시 뒤 다시 해 주세요")
 
 
+# InvalidToken.reason → (상태 코드, 화면 문구). 가족이 할 일을 한 줄로 알려 준다(DV-2915, UX 명세).
+GOOGLE_LOGIN_ERRORS: dict[str, tuple[int, str]] = {
+    "clock": (status.HTTP_401_UNAUTHORIZED, "로그인 시각이 서버와 맞지 않아요. 다시 해 주세요. 계속되면 관리자에게 알려 주세요"),
+    "config": (status.HTTP_401_UNAUTHORIZED, "이 기기의 Google 로그인 설정이 서버와 맞지 않아요. 관리자에게 알려 주세요"),
+    "unreachable": (status.HTTP_503_SERVICE_UNAVAILABLE, "Google 서버에 연결하지 못했어요. 잠시 뒤 다시 해 주세요"),
+    "unverified_email": (status.HTTP_401_UNAUTHORIZED, "이메일 인증을 마치지 않은 Google 계정이에요. 다른 계정으로 로그인해 주세요"),
+    "other": (status.HTTP_401_UNAUTHORIZED, "Google 로그인 정보를 확인하지 못했어요. 다시 해 주세요. 계속되면 관리자에게 알려 주세요"),
+}
+
+
 @router.post("/google", dependencies=[Depends(limit_login)])
 def login_with_google(
     body: GoogleLoginRequest,
@@ -60,13 +70,14 @@ def login_with_google(
     try:
         identity = verifier.verify(body.id_token)
     except InvalidToken as e:
-        # 라이브러리 예외 문구는 로그에만 — 응답은 고정 문구(issue #830)
+        # 라이브러리 예외 문구(시각·client ID 등)는 로그에만 — 응답은 갈래별 고정 문구(issue #830, DV-2915)
         if "too early" in str(e):
             # 발급 시각이 서버 시계보다 앞 — 서버 시계가 늦다(LEADER-1166)
             log.warning("Google 토큰 검증 실패(서버 시계 확인): %s", e)
         else:
-            log.info("Google 토큰 검증 실패: %s", e)
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Google 토큰 검증 실패")
+            log.info("Google 토큰 검증 실패(%s): %s", e.reason, e)
+        code, detail = GOOGLE_LOGIN_ERRORS.get(e.reason, GOOGLE_LOGIN_ERRORS["other"])
+        raise HTTPException(code, detail)
     return _login(session, settings, identity, version)
 
 
