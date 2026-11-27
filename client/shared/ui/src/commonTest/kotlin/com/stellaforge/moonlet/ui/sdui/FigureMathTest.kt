@@ -7,7 +7,7 @@ import com.stellaforge.moonlet.ui.components.DrawItem
 import com.stellaforge.moonlet.ui.components.DrawShape
 import com.stellaforge.moonlet.ui.components.barSizes
 import com.stellaforge.moonlet.ui.components.chartNumber
-import com.stellaforge.moonlet.ui.components.chartPercent
+import com.stellaforge.moonlet.ui.components.chartPercents
 import com.stellaforge.moonlet.ui.components.chartShort
 import com.stellaforge.moonlet.ui.components.chartTickLabels
 import com.stellaforge.moonlet.ui.components.chartTicks
@@ -16,6 +16,7 @@ import com.stellaforge.moonlet.ui.components.linePieces
 import com.stellaforge.moonlet.ui.components.plotTicks
 import com.stellaforge.moonlet.ui.components.runsOf
 import com.stellaforge.moonlet.ui.components.xLabelPlan
+import com.stellaforge.moonlet.ui.components.xLabelRoom
 import com.stellaforge.moonlet.ui.theme.LightMoonletColors
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -38,7 +39,58 @@ class FigureMathTest {
         assertEquals(listOf("0", "1,234,567", "-0.5", "312", "0.004", "9,004.5"), listOf(0.0, 1234567.0, -0.5, 312.0, 0.004, 9004.5).map { chartNumber(it) })
         assertEquals(listOf("9,999", "1만", "1.25만", "-3만", "1억", "12.5억"), listOf(9999.0, 10000.0, 12500.0, -30000.0, 1e8, 1.25e9).map { chartShort(it) })
         assertEquals("0", chartNumber(-0.0000001))
-        assertEquals(listOf("42%", "0%", "1% 미만", "100%"), listOf(chartPercent(63.0, 150.0), chartPercent(0.0, 5.0), chartPercent(0.1, 100.0), chartPercent(5.0, 5.0)))
+        assertEquals(listOf("42%", "0%", "58%"), chartPercents(listOf(63.0, 0.0, 87.0)))
+        assertEquals(listOf("100%"), chartPercents(listOf(5.0)))
+        assertEquals(listOf("0%", "0%"), chartPercents(listOf(0.0, 0.0)))
+    }
+
+    /** 원·도넛 % 합은 늘 100(LEADER-1161 — 집주인 폰에서 101%·99%), 따로 반올림한 값과 1 넘게 다르지 않다. */
+    @Test
+    fun percentsAddUpTo100() {
+        fun ints(p: List<String>) = p.map { if (it == "1% 미만") 0 else it.removeSuffix("%").toInt() }
+        assertEquals(listOf("58%", "30%", "3%", "3%", "2%", "4%"), chartPercents(listOf(553.0, 289.0, 29.0, 25.0, 16.0, 35.0)))
+        assertEquals(listOf("55%", "23%", "7%", "5%", "3%", "7%"), chartPercents(listOf(2008.0, 830.0, 253.0, 162.0, 120.0, 258.0)))
+        assertEquals(listOf("99%", "1%", "1% 미만"), chartPercents(listOf(990.0, 7.0, 3.0)))
+        assertEquals(listOf("34%", "33%", "33%"), chartPercents(listOf(1.0, 1.0, 1.0))) // 나머지가 같으면 앞 조각 먼저
+        val rnd = kotlin.random.Random(1161)
+        repeat(3000) {
+            val v = List(rnd.nextInt(1, 7)) { if (rnd.nextInt(5) == 0) 0.0 else rnd.nextDouble(0.01, 5000.0) }
+            val p = chartPercents(v)
+            if (v.sum() > 0) assertEquals(100, ints(p).sum(), "$v → $p")
+            v.forEachIndexed { i, x ->
+                val alone = (x / v.sum() * 100).let { if (it.isFinite()) kotlin.math.round(it).toInt() else 0 }
+                assertTrue(kotlin.math.abs(ints(p)[i] - alone) <= 1, "$v → $p")
+                if (x == 0.0) assertEquals("0%", p[i])
+            }
+        }
+    }
+
+    /**
+     * 집주인 폰에서 문제가 된 두 모양(LEADER-1161): 점 59개 "24일 23시"(약 52dp)·점 24개 "0시"~"23시"(굵은 "23시" 약 22dp).
+     * 처음·마지막이 보이고, 4dp 넘게 떨어지고, 간격이 고르고(이웃 번호 차이가 많아야 1 다름), 그림 폭/3보다 짧은 이름은 안 준다.
+     */
+    @Test
+    fun denseXLabelsAreEvenAndWhole() {
+        val left = 34f
+        val shapes = listOf(List(59) { 52f }, List(24) { h -> if (h == 23) 22f else if (h < 10) 16f else 20f })
+        for (width in listOf(304f, 360f)) for (widths in shapes) {
+            val n = widths.size
+            val plot = width - left
+            assertTrue(widths.all { it <= xLabelRoom(plot, 4f) }, "이름이 줄지 않는다: $width")
+            val plan = xLabelPlan(left, width, plot / n, widths, n - 1, 4f)
+            val shown = plan.keys.sorted()
+            assertTrue(0 in plan && n - 1 in plan, "$width $shown")
+            assertTrue(shown.size >= 4, "이름 4개 이상: $width $shown")
+            val spans = shown.map { plan.getValue(it) to plan.getValue(it) + widths[it] }
+            assertTrue(spans.zipWithNext().all { (a, b) -> a.second + 4f <= b.first + 0.01f }, "4dp 틈: $width $spans")
+            val steps = shown.zipWithNext { a, b -> b - a }
+            assertTrue(steps.max() - steps.min() <= 1, "고른 간격: $width $shown")
+        }
+        // 24개·304dp: 명세 계산 0·3·7·10·13·16·20·23 — "21시" 자리에 큰 틈이 없다
+        assertEquals(listOf(0, 3, 7, 10, 13, 16, 20, 23), xLabelPlan(left, 304f, 270f / 24, shapes[1], 23, 4f).keys.sorted())
+        // 고른 것이 가운데면 그와 겹치는 가운데 이름만 숨기고 처음·마지막은 남는다
+        val mid = xLabelPlan(left, 304f, 270f / 59, shapes[0], 20, 4f)
+        assertTrue(0 in mid && 58 in mid && 20 in mid, "${mid.keys}")
     }
 
     @Test

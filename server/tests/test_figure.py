@@ -45,6 +45,24 @@ ROOM = {"size": [304, 195],
             {"op": "text", "x": 242, "y": 48, "text": "책상", "anchor": "center"},
             {"op": "path", "d": "M240 130 C200 120 180 110 116 106", "stroke": "chart_3"}]}
 SEVEN = [LINE, BAR, PIE, STACK, HBAR, AREA, DONUT]
+# 그리핀이 집주인 폰에 띄워 문제가 보인 모양(LEADER-1161·UX-344): 점이 많은 선·영역, 긴 이름, 이름 12개 가로 막대, 조각 6개 원·도넛, 1% 미만 조각
+HOURS = [f"{d}일 {h}시" for d in (24, 25, 26) for h in range(24)][:59]
+DENSE = [
+    {"kind": "line", "title": "시간별 요청 수", "unit": "회", "labels": HOURS, "series": [{"values": [20 + (i * 37) % 41 for i in range(59)]}]},
+    {"kind": "area", "title": "시간별 전력", "unit": "kWh", "labels": [f"{h}시" for h in range(24)],
+     "series": [{"values": [0.4 + ((h * 7) % 10) / 10 for h in range(24)]}]},
+    {"kind": "bar", "title": "기기별 사용 시간", "unit": "시간", "series": [{"values": [12, 9, 7, 5, 3, 2]}],
+     "labels": ["거실 스마트 텔레비전 본체 화면", "안방 공기청정기 필터 자동 모드", "주방 식기세척기 표준 세척 코스", "작은방 제습기 연속 운전 모드",
+                "현관 보안 카메라 녹화기 저장", "베란다 세탁기 건조 겸용 코스"]},
+    {"kind": "hbar", "title": "많이 쓴 기능", "unit": "회", "labels": ["그리핀", "브리핑", "체크리스트", "파일", "뉴스", "메시지", "날씨", "가계부", "사진",
+                                                                   "일정", "VPN", "설정"],
+     "series": [{"values": [184, 116, 74, 60, 52, 41, 33, 27, 20, 14, 9, 4]}]},
+    {"kind": "pie", "title": "도구별 호출", "unit": "회", "labels": ["Bash", "Read", "Edit", "Grep", "Write", "기타"],
+     "series": [{"values": [553, 289, 29, 25, 16, 35]}]},
+    {"kind": "donut", "title": "모델별 토큰", "unit": "만", "labels": ["Opus", "Sonnet", "Haiku", "캐시 읽기", "캐시 쓰기", "기타"],
+     "series": [{"values": [2008, 830, 253, 162, 120, 258]}]},
+    {"kind": "pie", "title": "답한 사람", "unit": "번", "labels": ["집주인", "가족", "손님"], "series": [{"values": [990, 7, 3]}]},
+]
 
 
 def check(template: str, data) -> chat_ui.Result:
@@ -468,7 +486,8 @@ APP_FIGURES = Path(__file__).parents[2] / "client/shared/ui/src/jvmTest/resource
 
 def test_app_fixture_figures():
     """앱 시험(FigureTest.kt)이 그리는 노드 — 서버 검사가 실제로 내는 것. 모양이 바뀌면 고정본을 지우고 이 시험을 다시 돌려 새로 쓴다."""
-    out = {"charts": [check("chart", d).node for d in (*SEVEN, SIX, EMPTY)], "room": check("canvas", ROOM).node}
+    assert all(check("chart", d).errors == [] for d in DENSE)
+    out = {"charts": [check("chart", d).node for d in (*SEVEN, SIX, EMPTY, *DENSE)], "room": check("canvas", ROOM).node}
     if not APP_FIGURES.exists():
         APP_FIGURES.write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n")
     assert json.loads(APP_FIGURES.read_text()) == out
