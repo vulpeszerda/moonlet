@@ -96,6 +96,9 @@ _MAX_AGE = re.compile(r"max-age=(\d+)")
 # JWT 모양: base64url 세 조각. Google ID 토큰은 1~2KB라 8KB면 넉넉하다(issue #830).
 _JWT_SHAPE = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 MAX_ID_TOKEN_LEN = 8192
+# 서버 시계가 이만큼 어긋나도 막 발급된 토큰을 받는다(LEADER-1166 — 맥미니 시계 4초 늦어 "Token used too early" 401).
+# 토큰 수명(1시간)에 비해 만료 뒤 더 받아 주는 시간이 10초뿐이라 위험이 작다.
+CLOCK_SKEW_SECONDS = 10
 
 
 class CachingCertsRequest:
@@ -148,7 +151,11 @@ class GoogleIdTokenVerifier:
         if len(token) > MAX_ID_TOKEN_LEN or not _JWT_SHAPE.fullmatch(token):
             raise InvalidToken("JWT 모양이 아닙니다")
         try:
-            return dict(google_id_token.verify_oauth2_token(token, self._request, audience=self._client_ids))
+            return dict(
+                google_id_token.verify_oauth2_token(
+                    token, self._request, audience=self._client_ids, clock_skew_in_seconds=CLOCK_SKEW_SECONDS
+                )
+            )
         except ValueError as e:
             raise InvalidToken(str(e)) from e
 

@@ -61,7 +61,11 @@ def login_with_google(
         identity = verifier.verify(body.id_token)
     except InvalidToken as e:
         # 라이브러리 예외 문구는 로그에만 — 응답은 고정 문구(issue #830)
-        log.info("Google 토큰 검증 실패: %s", e)
+        if "too early" in str(e):
+            # 발급 시각이 서버 시계보다 앞 — 서버 시계가 늦다(LEADER-1166)
+            log.warning("Google 토큰 검증 실패(서버 시계 확인): %s", e)
+        else:
+            log.info("Google 토큰 검증 실패: %s", e)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Google 토큰 검증 실패")
     return _login(session, settings, identity, version)
 
