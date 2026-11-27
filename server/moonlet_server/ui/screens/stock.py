@@ -301,7 +301,24 @@ def _grab(**jobs) -> dict[str, Any]:
             return e
 
     with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-        return dict(zip(jobs, pool.map(one, jobs.values())))
+        out = dict(zip(jobs, pool.map(one, jobs.values())))
+    return out | out.pop("in_turn", {})
+
+
+def _in_turn(**jobs) -> Any:
+    """_grab의 in_turn 칸: 이 조회들은 차례로 부른다(값은 _grab 결과에 펼쳐진다).
+    장 운영 구간·환율은 토스 한도가 문서에 없고 나란히 부르면 429가 잦았다(issue #949)."""
+
+    def run() -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for name, fn in jobs.items():
+            try:
+                out[name] = fn()
+            except StockError as e:
+                out[name] = e
+        return out
+
+    return run
 
 
 def _ok(value: Any, default: Any = None) -> Any:
@@ -518,9 +535,9 @@ def home(ctx: UiContext) -> dict:
     stock, me = _stock(ctx), ctx.user.id
     now = _now(ctx)
     got = _grab(h=lambda: stock.holdings(me), krw=lambda: stock.buying_power(me, "KRW"), usd=lambda: stock.buying_power(me, "USD"),
-                kr=lambda: checks.session_now(stock, me, "KRW", now), us=lambda: checks.session_now(stock, me, "USD", now),
-                open=lambda: stock.orders(me, "OPEN")["orders"], idx=lambda: stock.indices(me), fx=lambda: stock.exchange_rate(me),
-                fx_ago=lambda: stock.exchange_rate(me, now - timedelta(days=1)))
+                open=lambda: stock.orders(me, "OPEN")["orders"], idx=lambda: stock.indices(me),
+                in_turn=_in_turn(kr=lambda: checks.session_now(stock, me, "KRW", now), us=lambda: checks.session_now(stock, me, "USD", now),
+                                 fx=lambda: stock.exchange_rate(me), fx_ago=lambda: stock.exchange_rate(me, now - timedelta(days=1))))
     unknown = _unknown_card(stock.orders_desk.recent(me, 100, "unknown"))
     waiting, props = _waiting_block(ctx)
     h = got["h"]
@@ -733,7 +750,7 @@ def item_screen(ctx: UiContext) -> dict:
     got = _grab(info=lambda: stock.stocks(me, [symbol]), price=lambda: stock.prices(me, [symbol]), candles=lambda: stock.daily_candles(me, symbol, 5),
                 limits=lambda: stock.price_limits(me, symbol), h=lambda: stock.holdings(me), open=lambda: stock.orders(me, "OPEN", symbol)["orders"],
                 warn=lambda: stock.warnings(me, symbol), book=lambda: stock.orderbook(me, symbol), trades=lambda: stock.trades(me, symbol, 3),
-                kr=lambda: checks.session_now(stock, me, "KRW", now), us=lambda: checks.session_now(stock, me, "USD", now))
+                in_turn=_in_turn(kr=lambda: checks.session_now(stock, me, "KRW", now), us=lambda: checks.session_now(stock, me, "USD", now)))
     if isinstance(got["info"], StockError):
         if got["info"].code == "bad_symbol":
             raise got["info"]

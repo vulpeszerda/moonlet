@@ -556,6 +556,22 @@ def test_query_paths_params_and_account_header(svc, toss, me):
     ]
 
 
+def test_calendar_and_fx_are_kept_briefly(svc, toss, me):
+    """issue #949: 장 운영 구간·지금 환율은 홈마다 새로 부르다 429가 잦았다 — 짧게 들어 두 번째는 토스에 안 간다."""
+    svc.register(me, ID, SECRET)
+    toss.seen.clear()
+    for _ in range(2):
+        svc.market_calendar(me, "KR")
+        svc.market_calendar(me, "US", date(2026, 11, 24))
+        svc.exchange_rate(me)
+    svc.market_calendar(me, "US", date(2026, 11, 25))  # 다른 날은 따로
+    got = [r.url.path.removeprefix("/api/v1/") for r in toss.seen]
+    assert got == ["market-calendar/KR", "market-calendar/US", "exchange-rate", "market-calendar/US"]
+    svc._memo.clear()
+    svc.exchange_rate(me)
+    assert len(toss.seen) == 5
+
+
 def test_bad_query_input_never_leaves(svc, toss, me):
     svc.register(me, ID, SECRET)
     toss.seen.clear()

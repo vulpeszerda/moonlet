@@ -54,6 +54,9 @@ QUOTE_SECONDS = 15  # 지수 현재가·순위
 CHART_SECONDS = 30  # 봉
 TREND_SECONDS = 30  # 유의사항·투자자 동향·섹터
 DAY_SECONDS = 86_400  # 섹터 분류·수수료율
+# 장 운영 구간·지금 환율은 한도가 문서에 없고 홈마다 부르면 429가 잦았다(issue #949). 장 구간은 시각이 든 값이라 들어도 판정이 맞는다
+CALENDAR_SECONDS = 300
+FX_SECONDS = 60  # 토스 환율은 1분마다 바뀐다
 MEMO_CAP = 2000
 DAY_PAGES = 3  # 하루 1분봉을 받는 쪽 수(200개씩)
 DAY_GAP = timedelta(minutes=60)  # 1분봉 사이가 이보다 벌어지면 다른 거래 구간(밤·주말)
@@ -404,21 +407,30 @@ class StockService:
         params = {"symbol": _symbol(symbol), "interval": "1d", "count": max(1, min(int(count), 200))}
         return as_list(as_dict(self._get(user_id, "/api/v1/candles", params)).get("candles"))
 
-    def market_calendar(self, user_id: int, country: str, day: date | None = None) -> dict[str, Any]:
-        """장 운영 구간. 미국은 현지 날짜(day)를 꼭 넣는다 — 안 넣으면 오늘이 어느 날인지 문서에 없다."""
+    def market_calendar(self, user_id: int, country: str, day: date | None = None, fresh: bool = False) -> dict[str, Any]:
+        """장 운영 구간. 미국은 현지 날짜(day)를 꼭 넣는다 — 안 넣으면 오늘이 어느 날인지 문서에 없다.
+        화면·노바는 CALENDAR_SECONDS 동안 든 값을 쓴다(issue #949). 주문 검사는 fresh로 늘 새로 본다."""
         _one_of(country, ("KR", "US"))
         if country == "US" and day is None:
             raise StockError("bad_input", errors.MSG_INPUT)
         params = {"date": day.isoformat() if day else None}
-        return as_dict(self._get(user_id, f"/api/v1/market-calendar/{country}", params))
+        get = lambda: self._get(user_id, f"/api/v1/market-calendar/{country}", params)  # noqa: E731
+        if fresh:
+            return as_dict(get())
+        # 날짜를 안 넣은 국내도 한국 날짜로 나눠 든다 — 자정을 넘겨 어제 달력을 쓰지 않게
+        on = day or (datetime.fromtimestamp(self.now_ms() / 1000, UTC) + KST).date()
+        return as_dict(self._kept(("calendar", country, params["date"], on), CALENDAR_SECONDS, get, user_id))
 
-    def exchange_rate(self, user_id: int, at: datetime | None = None) -> dict[str, Any]:
+    def exchange_rate(self, user_id: int, at: datetime | None = None, fresh: bool = False) -> dict[str, Any]:
         """1달러의 원화 참고 환율 {rate, midRate(매매기준율), rateChangeType…}(1분마다 바뀜, 실제 거래 환율과 다를 수 있음).
-        at을 주면 그때의 환율(분 단위로 맞춰 든다 — 홈의 원/달러 등락이 하루 전 값을 쓴다)."""
+        at을 주면 그때의 환율(분 단위로 맞춰 든다 — 홈의 원/달러 등락이 하루 전 값을 쓴다).
+        지금 환율은 FX_SECONDS 동안 든다(issue #949). 주문 검사는 fresh로 늘 새로 본다."""
         params = {"baseCurrency": "USD", "quoteCurrency": "KRW",
                   "dateTime": at.astimezone(UTC).replace(second=0, microsecond=0).isoformat().replace("+00:00", "Z") if at else None}
-        if at is None:
+        if at is None and fresh:
             return as_dict(self._get(user_id, "/api/v1/exchange-rate", params))
+        if at is None:
+            return as_dict(self._kept(("fx", None), FX_SECONDS, lambda: self._get(user_id, "/api/v1/exchange-rate", params), user_id))
         return as_dict(self._kept(("fx", params["dateTime"]), DAY_SECONDS / 24, lambda: self._get(user_id, "/api/v1/exchange-rate", params), user_id))
 
     def stocks(self, user_id: int, symbols: Iterable[str]) -> list[dict[str, Any]]:

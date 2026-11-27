@@ -98,10 +98,12 @@ def _limits(stock: StockService, user_id: int, symbol: str) -> tuple[Decimal | N
     return dec(out.get("upperLimitPrice")), dec(out.get("lowerLimitPrice"))
 
 
-def session_now(stock: StockService, user_id: int, currency: str, now: datetime) -> list[str] | bool | None:
-    """지금 열린 구간 [이름, 끝나는 때]. 닫혔으면 False, 모르면 None. 미국은 한국 날짜를 넣는다 — 앞 거래일의 새벽 구간은 previousBusinessDay에 있다."""
+def session_now(stock: StockService, user_id: int, currency: str, now: datetime, fresh: bool = False) -> list[str] | bool | None:
+    """지금 열린 구간 [이름, 끝나는 때]. 닫혔으면 False, 모르면 None. 미국은 한국 날짜를 넣는다 — 앞 거래일의 새벽 구간은 previousBusinessDay에 있다.
+    fresh면 든 달력 없이 토스에 새로 묻는다(주문 검사)."""
     try:
-        out = stock.market_calendar(user_id, "KR") if currency == "KRW" else stock.market_calendar(user_id, "US", _kst_date(now))
+        out = (stock.market_calendar(user_id, "KR", fresh=fresh) if currency == "KRW"
+               else stock.market_calendar(user_id, "US", _kst_date(now), fresh=fresh))
     except StockError:
         return None
     seen = False
@@ -169,7 +171,7 @@ def check(stock: StockService, user_id: int, asked: Asked, now_ms: int) -> Check
             raise StockError("no_amount", errors.MSG_NO_AMOUNT)
         krw = upper * asked.quantity
     elif currency == "USD":
-        out = stock.exchange_rate(user_id)
+        out = stock.exchange_rate(user_id, fresh=True)
         rate = _positive(out.get("rate"))
         if rate is None or (out.get("baseCurrency"), out.get("quoteCurrency")) != ("USD", "KRW"):
             raise StockError("no_amount", errors.MSG_NO_AMOUNT)
@@ -189,7 +191,7 @@ def check(stock: StockService, user_id: int, asked: Asked, now_ms: int) -> Check
         if room < asked.quantity:
             raise StockError("sellable", errors.MSG_SELLABLE)
 
-    session = session_now(stock, user_id, currency, now)
+    session = session_now(stock, user_id, currency, now, fresh=True)
     if not session:
         warnings.append("calendar_unknown" if session is None else "market_closed")
     name = str(info.get("name") or asked.symbol)[:100]
