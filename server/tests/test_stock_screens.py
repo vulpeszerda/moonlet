@@ -207,7 +207,9 @@ def test_row_weight_matches_donut(svc, toss, page, held, want):
     toss.held = held
     p = page("stock")
     donut = next(n for n in walk(p["body"]) if n.get("type") == "chart")
-    assert dict(zip(donut["labels"], chart_percents(donut["series"][0]["values"]))) == want == row_weights(p)
+    rows = row_weights(p)
+    assert dict(zip(donut["labels"], chart_percents(donut["series"][0]["values"]))) == want == {k: v.replace(" ", " ") for k, v in rows.items()}
+    assert not any(" " in v for v in rows.values())  # '1% 미만' 안도 안 갈리는 띄어쓰기
     assert sum(int(v.rstrip("%")) for v in want.values() if v != "1% 미만") == 100
     assert "비중 " not in shown(p)  # 보통 띄어쓰기로 갈리지 않는다
 

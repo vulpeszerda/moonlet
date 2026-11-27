@@ -524,6 +524,7 @@ def _held_row(x: dict[str, Any], share: str | None = None) -> Node:
     amount = as_dict(x.get("marketValue")).get("amount")
     # '비중'과 숫자 사이는 줄이 안 갈리는 띄어쓰기(U+00A0) — 넘치면 '비중 53%'가 통째로 다음 줄로(#953)
     weight = f" · 비중 {share}" if share is not None else ""
+    weight = weight.replace("% 미만", "% 미만")  # '1% 미만'도 통째로 넘어가게(#953 360dp 스냅샷에서 '1%' / '미만'으로 갈림)
     return list_item(str(x.get("name") or x.get("symbol")), supporting=f"{t.count(x.get('quantity'))} · 평균 {t.number(x.get('averagePurchasePrice'), cur)}{weight}",
                      trailing=column(text(t.money(amount, cur), style="body_large", font_weight="semibold", color="text", align="end"),
                                      text(t.with_percent(pnl.get("amount"), pnl.get("rate"), cur), style="body_medium", color=t.tint(pnl.get("amount")),
