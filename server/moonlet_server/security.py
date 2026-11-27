@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 import jwt
+from google.auth import exceptions as google_exceptions
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
 
@@ -14,7 +15,23 @@ JWT_ALGORITHM = "HS256"
 
 
 class InvalidToken(Exception):
-    pass
+    """토큰을 믿을 수 없음. reason은 Google 로그인 화면 문구를 고르는 갈래다(DV-2915).
+
+    clock(시각 안 맞음) · config(서버 설정) · unreachable(Google 인증서 못 받음) · unverified_email · other
+    """
+
+    def __init__(self, message: str = "", reason: str = "other"):
+        super().__init__(message)
+        self.reason = reason
+
+
+def _google_error_reason(message: str) -> str:
+    """google-auth 예외 문구로 갈래를 고른다. 문구가 바뀌면 'other'로 떨어질 뿐이다."""
+    if message.startswith(("Token used too early", "Token expired")):
+        return "clock"
+    if message.startswith("Token has wrong audience"):
+        return "config"
+    return "other"
 
 
 def issue_session_token(user_id: int, secret: str, ttl_days: int) -> str:
@@ -146,7 +163,7 @@ class GoogleIdTokenVerifier:
     def claims(self, token: str) -> dict[str, Any]:
         """서명·만료·발급자·aud가 맞는 토큰의 값 전체. 틀리면 InvalidToken."""
         if not self._client_ids:
-            raise InvalidToken("MOONLET_GOOGLE_CLIENT_IDS가 설정되지 않았습니다")
+            raise InvalidToken("MOONLET_GOOGLE_CLIENT_IDS가 설정되지 않았습니다", reason="config")
         # JWT 모양이 아니면 인증서를 받으러 가기 전에 거절한다(issue #830).
         if len(token) > MAX_ID_TOKEN_LEN or not _JWT_SHAPE.fullmatch(token):
             raise InvalidToken("JWT 모양이 아닙니다")
@@ -156,13 +173,17 @@ class GoogleIdTokenVerifier:
                     token, self._request, audience=self._client_ids, clock_skew_in_seconds=CLOCK_SKEW_SECONDS
                 )
             )
-        except ValueError as e:
-            raise InvalidToken(str(e)) from e
+        except google_exceptions.TransportError as e:
+            # 인증서를 받지 못함 — 토큰 탓이 아니다(DV-2915, 전에는 500).
+            raise InvalidToken(str(e), reason="unreachable") from e
+        except (ValueError, google_exceptions.GoogleAuthError) as e:
+            # 발급자 오류는 ValueError가 아닌 GoogleAuthError다(전에는 500).
+            raise InvalidToken(str(e), reason=_google_error_reason(str(e))) from e
 
     def verify(self, token: str) -> GoogleIdentity:
         claims = self.claims(token)
         if not claims.get("email_verified"):
-            raise InvalidToken("이메일이 인증되지 않은 Google 계정입니다")
+            raise InvalidToken("이메일이 인증되지 않은 Google 계정입니다", reason="unverified_email")
         return GoogleIdentity(
             email=claims["email"].lower(),
             name=claims.get("name"),
