@@ -62,6 +62,7 @@ BG = "bg_grouped"
 PERIODS = (("1d", "1일"), ("1mo", "1개월"), ("3mo", "3개월"), ("1y", "1년"))  # 종목 차트 기간(UX-335 2-5 — 1주는 뺌)
 DAILY_COUNT = {"1mo": 22, "3mo": 66, "1y": 200}
 CHART_POINTS = 60  # figure.MAX_POINTS["line"]
+_MAX_SLICES = 6  # 앱 Figures.MAX_SLICES — 도넛이 이보다 많으면 큰 다섯 + '기타'
 VIA = "input"  # stock/confirm의 params via — 입력·주문 화면에서 왔다(← 가 그리로 간다)
 
 # 지문 창의 제목과 글. 글은 해시로 서명에 들어간다 — 등록 글은 앱과 함께 쓰는 고정 예시(stock-approval-v1.json)와 같다
@@ -518,10 +519,12 @@ def _price_short(o: dict[str, Any]) -> str:
     return "시장가" if o.get("orderType") == "MARKET" else t.money(o.get("price"), str(o.get("currency") or ""))
 
 
-def _held_row(x: dict[str, Any], share: Decimal | None = None) -> Node:
+def _held_row(x: dict[str, Any], share: str | None = None) -> Node:
     cur, pnl = str(x.get("currency") or ""), as_dict(x.get("profitLoss"))
     amount = as_dict(x.get("marketValue")).get("amount")
-    weight = f" · 비중 {(share * 100).quantize(Decimal(1), ROUND_HALF_UP)}%" if share is not None else ""
+    # '비중'과 숫자 사이는 줄이 안 갈리는 띄어쓰기(U+00A0) — 넘치면 '비중 53%'가 통째로 다음 줄로(#953)
+    weight = f" · 비중 {share}" if share is not None else ""
+    weight = weight.replace("% 미만", "% 미만")  # '1% 미만'도 통째로 넘어가게(#953 360dp 스냅샷에서 '1%' / '미만'으로 갈림)
     return list_item(str(x.get("name") or x.get("symbol")), supporting=f"{t.count(x.get('quantity'))} · 평균 {t.number(x.get('averagePurchasePrice'), cur)}{weight}",
                      trailing=column(text(t.money(amount, cur), style="body_large", font_weight="semibold", color="text", align="end"),
                                      text(t.with_percent(pnl.get("amount"), pnl.get("rate"), cur), style="body_medium", color=t.tint(pnl.get("amount")),
@@ -596,13 +599,45 @@ def _krw_value(x: dict[str, Any], rate: Decimal | None) -> Decimal | None:
     return amount if cur == "KRW" else amount * rate
 
 
-def _shares(items: list[dict[str, Any]], rate: Decimal | None) -> dict[str, Decimal]:
-    """종목 → 비중(원화 환산 평가액 ÷ 그 합). 하나라도 환산할 수 없으면 빈 것 — 틀린 비중을 보이지 않는다."""
+def _man(v: Decimal) -> float:
+    """도넛에 넘기는 값: 만원·소수 한 자리(#941). 줄 비중도 이 값으로 세야 도넛 %와 한 자리도 안 어긋난다(#953)."""
+    return float((Decimal(v) / 10000).quantize(Decimal("0.1"), ROUND_HALF_UP))
+
+
+def _percent_ints(values: list[float], budget: int = 100) -> list[int]:
+    """최대 나머지 방식(앱 ChartMath.chartPercents와 같음, LEADER-1161): 0보다 큰 값마다 내림한 %를 주고,
+    남은 %를 소수 나머지가 큰 값부터 1씩(같으면 앞 값 먼저). 합이 늘 budget."""
+    total = sum(v for v in values if v > 0)
+    if total <= 0:
+        return [0] * len(values)
+    exact = [v / total * budget if v > 0 else 0.0 for v in values]
+    whole = [math.floor(e + 1e-9) for e in exact]
+    left = budget - sum(whole)
+    for i in sorted((i for i in range(len(exact)) if exact[i] > 0), key=lambda i: -(exact[i] - whole[i]))[:max(left, 0)]:
+        whole[i] += 1
+    return whole
+
+
+def _percent_text(value: float, whole: int) -> str:
+    return "1% 미만" if value > 0 and whole == 0 else f"{whole}%"
+
+
+def _shares(items: list[dict[str, Any]], rate: Decimal | None) -> dict[str, str]:
+    """종목 → 비중 글("53%"·"1% 미만"). 도넛(_share_card)과 같은 값·순서·규칙이라 같은 화면에서 숫자가 같다(#953).
+    도넛이 여섯을 넘어 '기타'로 합치면 큰 다섯은 도넛 조각 %를, 나머지는 '기타' %를 그 안에서 같은 방식으로 나눈다.
+    하나라도 환산할 수 없으면 빈 것 — 틀린 비중을 보이지 않는다."""
     values = {x["symbol"]: _krw_value(x, rate) for x in items}
-    total = sum((v for v in values.values() if v), Decimal(0))
-    if not items or None in values.values() or total <= 0:
+    if not items or None in values.values() or sum(values.values(), Decimal(0)) <= 0:
         return {}
-    return {s: v / total for s, v in values.items()}
+    order = [(s, _man(v)) for s, v in sorted(values.items(), key=lambda p: -p[1])]  # 도넛과 같은 순(원화 평가액 큰 순, 같으면 앞 종목)
+    nums = [v for _, v in order]
+    if sum(1 for v in values.values() if v > 0) <= _MAX_SLICES:  # 도넛 조각 수(원화 평가액 > 0)
+        got = _percent_ints(nums)
+    else:  # 앱 Figures.slices: 큰 다섯 + '기타'
+        head, tail = nums[:_MAX_SLICES - 1], nums[_MAX_SLICES - 1:]
+        *top, rest = _percent_ints(head + [sum(tail)])
+        got = top + _percent_ints(tail, rest)
+    return {s: _percent_text(v, p) for (s, v), p in zip(order, got)}
 
 
 def _summary_card(h: Any, krw_power: Any, usd_power: Any, rate: Decimal | None, show_usd: bool) -> Node:
@@ -665,7 +700,7 @@ def _share_card(items: list[dict[str, Any]], rate: Decimal | None) -> Node | Non
         return None
     return card(text("보유 비중", style="title_medium"),
                 # 만원·소수 한 자리(#941): 값 글이 짧아 이름 칸이 넓어진다. 5천 원 아래도 0이 되지 않는다
-                chart("donut", [n for n, _ in vals], [{"name": "평가액", "values": [float((Decimal(v) / 10000).quantize(Decimal("0.1"), ROUND_HALF_UP)) for _, v in vals]}], unit="만원"))
+                chart("donut", [n for n, _ in vals], [{"name": "평가액", "values": [_man(v) for _, v in vals]}], unit="만원"))
 
 
 def _refresh_sectors(ctx: UiContext) -> None:
