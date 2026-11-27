@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -12,6 +14,7 @@ router = APIRouter(prefix="/api/app", tags=["app-updates"])
 # 첫 설치용 공개 다운로드. 앱이 없으니 로그인 토큰을 실을 수 없다(받아도 초대된 계정만 로그인된다).
 public_router = APIRouter(tags=["app-updates"])
 PUBLIC_DOWNLOAD_PLATFORMS = {"desktop", "windows"}
+KST = timezone(timedelta(hours=9))
 APP_NAMES = {"android": "Moonlet", "desktop": "Moonlet 데스크톱", "windows": "Moonlet 데스크톱"}
 
 
@@ -59,6 +62,41 @@ def _latest_or_404(request: Request, platform: str) -> Release:
 @router.get("/{platform}/latest")
 def latest_release(platform: str, request: Request, _: CurrentUser) -> ReleaseOut:
     return _out(_latest_or_404(request, platform))
+
+
+class ReleaseNoteOut(BaseModel):
+    version_code: int
+    version_name: str
+    date: str  # 게시 날짜(한국 시각) "11월 27일"
+    notes: str
+
+
+class ReleaseNotesOut(BaseModel):
+    # after 버전의 이름(기록에 없으면 None) — 앱 팝업 부제 "0.1.118 → 0.1.122"의 왼쪽
+    from_version_name: str | None
+    items: list[ReleaseNoteOut]
+
+
+def _day(at: str) -> str:
+    t = datetime.fromisoformat(at).astimezone(KST)
+    return f"{t.month}월 {t.day}일"
+
+
+@router.get("/{platform}/notes")
+def release_notes(platform: str, after: int, upto: int, request: Request, _: CurrentUser) -> ReleaseNotesOut:
+    """업데이트 뒤 첫 실행 팝업(집주인 지시 LEADER-1159): after < version_code <= upto인 게시 기록의 변경 내용, 최신순.
+    빈 노트는 뺀다. 업데이트 기록 화면(home/releases)과 같은 history.jsonl을 읽는다."""
+    try:
+        history = _store(request).history(platform)
+    except ValueError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    by_code = {r.version_code: r for r in history}
+    items = [
+        ReleaseNoteOut(version_code=r.version_code, version_name=r.version_name, notes=r.notes.strip(), date=_day(r.published_at))
+        for r in sorted(by_code.values(), key=lambda r: r.version_code, reverse=True)
+        if after < r.version_code <= upto and r.notes.strip()
+    ]
+    return ReleaseNotesOut(from_version_name=by_code[after].version_name if after in by_code else None, items=items)
 
 
 @router.get("/{platform}/download/{version_code}")

@@ -25,6 +25,7 @@ import com.stellaforge.moonlet.core.messaging.InboxMessage
 import com.stellaforge.moonlet.core.messaging.NoticeState
 import com.stellaforge.moonlet.core.model.DevLoginRequest
 import com.stellaforge.moonlet.core.update.AppRelease
+import com.stellaforge.moonlet.core.update.ReleaseNotes
 import com.stellaforge.moonlet.core.model.GoogleLoginRequest
 import com.stellaforge.moonlet.core.model.InviteRequest
 import com.stellaforge.moonlet.core.model.LoginResponse
@@ -247,6 +248,10 @@ class MoonletApi(
 
     // ---- 앱 업데이트 ----
     suspend fun latestRelease(platform: String): AppRelease = call(HttpMethod.Get, "api/app/$platform/latest")
+
+    /** after < versionCode <= upto인 게시 기록의 변경 내용, 최신순(업데이트 뒤 첫 실행 팝업, LEADER-1159). */
+    suspend fun releaseNotes(platform: String, after: Int, upto: Int): ReleaseNotes =
+        call(HttpMethod.Get, "api/app/$platform/notes?after=$after&upto=$upto")
 
     // ---- VPN ----
     internal suspend fun registerVpnPeer(request: VpnPeerRequest): VpnProfile =

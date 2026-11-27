@@ -77,6 +77,8 @@ import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.model.pinned
+import com.stellaforge.moonlet.core.ScreenLink
+import com.stellaforge.moonlet.core.update.ReleaseNotes
 import com.stellaforge.moonlet.core.update.UpdateState
 import com.stellaforge.moonlet.ui.admin.MembersScreen
 import com.stellaforge.moonlet.ui.admin.RolesScreen
@@ -120,6 +122,7 @@ import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Radius
 import com.stellaforge.moonlet.ui.theme.Space
+import com.stellaforge.moonlet.ui.update.ReleaseNotesDialog
 import com.stellaforge.moonlet.ui.update.UpdateBanner
 import com.stellaforge.moonlet.ui.vpn.VpnScreen
 import kotlinx.coroutines.Job
@@ -135,6 +138,9 @@ private val NATIVE_MENUS = setOf(Menu.ADMIN_MEMBERS, Menu.ADMIN_ROLES, Menu.ADMI
 
 /** 폰 막대 맨 끝 '전체' 칸이 여는 서버 화면(모든 메뉴 목록). 권한은 앞부분(home)으로 검사한다. */
 internal const val ALL = "home/all"
+
+/** 업데이트 기록 화면(서버 releases.py). 업데이트 뒤 팝업의 [업데이트 기록 보기]가 연다. */
+internal const val RELEASES_ROUTE = "home/releases"
 
 /** 막대는 홈 + 막대 메뉴 + '전체'로 5칸까지다. 막대 메뉴가 더 있으면 pin 앞쪽 것만 둔다. */
 private const val MAX_TABS = 5
@@ -406,6 +412,21 @@ internal fun Shell(core: MoonletCore, me: Me) {
     val tap: (String) -> Unit = {
         menuStacks.toRoot(it)
         selectedKey = it
+    }
+
+    // 업데이트 뒤 첫 실행 때 바뀐 점 팝업(LEADER-1159, 안 A LEADER-1160) — 받은 업데이트. 받을 업데이트 띠(UpdateBanner)는 그대로 둔다.
+    // 무엇으로 닫든 이 버전은 본 것으로 기록한다. [업데이트 기록 보기]는 홈 탭 위에 업데이트 기록을 쌓는다(알림과 같은 길).
+    var releaseNotes by remember { mutableStateOf<ReleaseNotes?>(null) }
+    LaunchedEffect(core) { releaseNotes = core.releaseNotes.load() }
+    releaseNotes?.let { notes ->
+        val close = {
+            core.releaseNotes.dismiss()
+            releaseNotes = null
+        }
+        ReleaseNotesDialog(notes, onDismiss = close, onOpenHistory = {
+            close()
+            core.openRequests.value = ScreenLink(Menu.HOME, RELEASES_ROUTE, emptyMap())
+        })
     }
 
     // 그리핀 화면 보기(LEADER-1029): 집주인 계정이면 화면 틀 전체를 레이어로 그려 두고 찍는다. 아니면 null — 그리기는 지금 그대로.

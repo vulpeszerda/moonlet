@@ -45,6 +45,8 @@ import com.stellaforge.moonlet.core.ui.FoldStore
 import com.stellaforge.moonlet.core.ui.LayoutStore
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.core.update.AppInstaller
+import com.stellaforge.moonlet.core.update.ReleaseNotesNotice
+import com.stellaforge.moonlet.core.update.SettingsSeenReleaseStore
 import com.stellaforge.moonlet.core.update.UpdateManager
 import com.stellaforge.moonlet.core.usage.UsageTracker
 import com.stellaforge.moonlet.core.vpn.VpnManager
@@ -195,6 +197,8 @@ class MoonletCore(private val platform: PlatformServices) {
         scope = scope,
         onDownloaded = { base, ms -> usage.track(NET_ROUTE, target = routeName(base), detail = "update", ms = ms) },
     )
+    /** 업데이트 뒤 첫 실행 때 바뀐 점 팝업(LEADER-1159). 화면 틀이 로그인 뒤 [ReleaseNotesNotice.load]로 묻는다. */
+    val releaseNotes = ReleaseNotesNotice(platform.appInstaller, SettingsSeenReleaseStore(), api::releaseNotes)
     val vpn = VpnManager(api, platform.vpnTunnel, device)
     /** 모양(시스템·라이트·다크)·글자 크기. '나' 화면에서 고른다. */
     val appearance = AppearanceStore()
@@ -304,6 +308,8 @@ class MoonletCore(private val platform: PlatformServices) {
         scope.launch {
             messages.incoming.collect { if (it.kind == "app_update") updates.check() }
         }
+        // 로그인 토큰이 없는 채 켠 기기(새로 깐 기기)는 지금 버전을 본 것으로 둔다 — 첫 로그인 뒤 팝업이 안 뜬다.
+        releaseNotes.onStart(signedIn = runCatching { platform.sessionStore.readToken() }.getOrNull() != null)
         scope.launch { session.restore() }
     }
 
