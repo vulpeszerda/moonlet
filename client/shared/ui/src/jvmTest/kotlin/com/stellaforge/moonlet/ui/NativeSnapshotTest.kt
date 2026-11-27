@@ -19,6 +19,9 @@ import com.stellaforge.moonlet.core.messaging.InboxMessage
 import com.stellaforge.moonlet.core.update.AppRelease
 import com.stellaforge.moonlet.core.update.UpdateState
 import com.stellaforge.moonlet.ui.update.UpdateBannerContent
+import com.stellaforge.moonlet.core.update.ReleaseNote
+import com.stellaforge.moonlet.core.update.ReleaseNotes
+import com.stellaforge.moonlet.ui.update.ReleaseNotesDialog
 import com.stellaforge.moonlet.ui.claude.ClaudeContent
 import com.stellaforge.moonlet.ui.claude.QuotaCard
 import com.stellaforge.moonlet.core.model.Me
@@ -76,6 +79,13 @@ class NativeSnapshotTest {
     private val bannerRelease = AppRelease(
         versionCode = 157, versionName = "0.1.57", sha256 = "", size = 0, mandatory = false, downloadPath = "",
         notes = "그리핀 세션 목록에서 왼쪽 아래 거르기와 새 세션 추가 버튼을 더 편하게 바꿨어요.",
+    )
+
+    private val releaseNotes = listOf(
+        ReleaseNote(11, "0.1.11", "10월 30일", "앱 사용 기록을 모아 더 편하게 고치는 데 써요(입력한 글은 남기지 않아요)"),
+        ReleaseNote(10, "0.1.10", "10월 29일", "화면을 옮길 때 기다리지 않고 바로 화면 뼈대가 보여요"),
+        ReleaseNote(9, "0.1.9", "10월 29일", "아래 막대에서 자주 쓰는 메뉴와 '전체' 메뉴를 바로 열 수 있어요"),
+        ReleaseNote(7, "0.1.7", "10월 29일", "tf가 의견을 물어 오면 소리와 진동으로 알려 드려요"),
     )
 
     @Test
@@ -161,6 +171,13 @@ class NativeSnapshotTest {
                     UpdateBannerContent(UpdateState.Available(bannerRelease), onAction = {})
                     UpdateBannerContent(UpdateState.Failed(bannerRelease, "내려받지 못했어요. 집 Wi-Fi나 데이터 연결을 확인한 뒤 다시 눌러 주세요."), onAction = {})
                 }
+            },
+            // 업데이트 뒤 첫 실행 팝업(LEADER-1159, 안 A): 한 버전 · 건너뛴 4개(3개 + "그 밖에 1개 더"). 문구는 실제 게시 기록(release_history.py).
+            "native-release-notes-one" to {
+                ReleaseNotesDialog(ReleaseNotes(null, releaseNotes.take(1)), {}, {})
+            },
+            "native-release-notes-many" to {
+                ReleaseNotesDialog(ReleaseNotes("0.1.6", releaseNotes), {}, {})
             },
         )
         for ((name, content) in screens) {

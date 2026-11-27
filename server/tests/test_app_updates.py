@@ -311,6 +311,34 @@ def test_deploy_status_without_any_release(env):
     assert [r["supporting"] for r in rows[1:]] == ["아직 배포된 버전이 없어요"] * 3
 
 
+@pytest.mark.parametrize("platform", ["android", "desktop", "windows"])
+def test_release_notes_range_newest_first_without_blank(env, platform):
+    # 업데이트 뒤 첫 실행 팝업(LEADER-1159): after < code <= upto, 최신순, 빈 노트 뺌, after 버전 이름도 함께.
+    client, store, tmp = env
+    headers = login(client, OWNER)
+    for code, notes in [(118, "옛 변경"), (119, "사진 첫 화면이 빨라졌어요"), (120, "  "), (121, "알림이 두 번 오던 것을 고쳤어요"),
+                        (122, "업데이트 뒤 바뀐 점을 보여 줘요"), (123, "아직 안 받은 버전")]:
+        store.publish(platform, fake_apk(tmp, str(code).encode()), version_code=code, version_name=f"0.1.{code}", notes=notes)
+    data = client.get(f"/api/app/{platform}/notes", params={"after": 118, "upto": 122}, headers=headers).json()
+    assert data["from_version_name"] == "0.1.118"
+    assert [(i["version_code"], i["notes"]) for i in data["items"]] == [
+        (122, "업데이트 뒤 바뀐 점을 보여 줘요"), (121, "알림이 두 번 오던 것을 고쳤어요"), (119, "사진 첫 화면이 빨라졌어요")]
+    item = data["items"][0]
+    at = datetime.fromisoformat(store.latest(platform).published_at).astimezone(KST)
+    assert item["version_name"] == "0.1.122" and item["date"] == f"{at.month}월 {at.day}일"
+    # 처음 들어간 기기(기록 없음): 지금 버전 하나만, after 버전은 기록에 없어 이름 없음
+    one = client.get(f"/api/app/{platform}/notes", params={"after": 121, "upto": 122}, headers=headers).json()
+    assert [i["version_code"] for i in one["items"]] == [122]
+    none = client.get(f"/api/app/{platform}/notes", params={"after": 1, "upto": 1}, headers=headers).json()
+    assert none == {"from_version_name": None, "items": []}
+
+
+def test_release_notes_needs_login_and_known_platform(env):
+    client, _, _ = env
+    assert client.get("/api/app/android/notes", params={"after": 1, "upto": 2}).status_code == 401
+    assert client.get("/api/app/ios/notes", params={"after": 1, "upto": 2}, headers=login(client, OWNER)).status_code == 404
+
+
 def _walk(node):
     if isinstance(node, list):
         for n in node:
