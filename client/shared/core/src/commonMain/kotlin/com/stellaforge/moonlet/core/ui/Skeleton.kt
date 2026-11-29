@@ -21,7 +21,9 @@ val DEFAULT_SKELETON = listOf("T", "l", "l", "l", "l")
 /** 세로로 쌓는 틀(column)은 몇 겹이든 풀어서 안의 줄을 하나씩 블록으로 만든다 — tf 화면처럼 row·column으로 짠 목록도 줄 수가 맞게. */
 fun skeletonOf(screen: UiScreen): List<String> = screen.body.flatMap(::lines).mapNotNull(::block).take(SKELETON_MAX_BLOCKS)
 
-private fun lines(node: JsonObject): List<JsonObject> = if (node.kind == "column") node.children().flatMap(::lines) else listOf(node)
+// grid(렌더러 43 카드 여러 열)는 뼈대에서 카드를 평평하게 놓은 것과 같다 — 폰 뼈대가 그대로다
+private fun lines(node: JsonObject): List<JsonObject> =
+    if (node.kind == "column" || node.kind == "grid") node.children().flatMap(::lines) else listOf(node)
 
 private fun block(node: JsonObject): String? = when (node.kind) {
     "divider", "spacer" -> null

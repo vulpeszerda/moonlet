@@ -98,8 +98,10 @@ import kotlinx.serialization.json.JsonObject
  *     (compat.INFO_LINE_RENDERER). 대화 안 UI 블록의 차트 색은 그대로다(UP-324).
  * 42: 명령 stock_key sign의 purpose "mandate"(노바 전략 위임장 서명, LEADER-1141·UX-334 2단계). 41 이하 앱은 그 purpose를 거절하므로
  *     서버가 위임장 화면에 지문 단추 대신 "앱을 업데이트해 주세요"를 보인다(compat.MANDATE_RENDERER).
+ * 43: 노드 grid(카드 여러 열 — min_column·max_columns, 같은 줄 카드 높이 맞춤), 브리핑 목록 넓은 창(LEADER-1173·UX-351, 결정 UP-357).
+ *     서버는 42 이하 앱에 카드를 지금처럼 평평하게 보낸다(compat.GRID_RENDERER — fallback 대신 버전 분기).
  */
-const val UI_RENDERER_VERSION = 42
+const val UI_RENDERER_VERSION = 43
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

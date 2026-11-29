@@ -25,10 +25,10 @@ from ...news import feed as news_feed
 from ...news import translate as news_translate
 from ...news.config import config_path, load_config
 from ..nodes import (
-    avatar, badge, box, button, call, card, chips, column, copy, empty_state, icon, icon_button, icon_item, image, keyed,
+    avatar, badge, box, button, call, card, chips, column, copy, empty_state, grid, icon, icon_button, icon_item, image, keyed,
     list_item, load_more, navigate, open_url, reload, row, screen, share, sheet, text, toast,
 )
-from ..compat import GLYPH_RENDERER, NEW_MARK_RENDERER, SEGMENTS_RENDERER
+from ..compat import GLYPH_RENDERER, GRID_RENDERER, NEW_MARK_RENDERER, SEGMENTS_RENDERER
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 KST = timezone(timedelta(hours=9))
@@ -263,15 +263,31 @@ def _group_head(run_id: int, group: dict, now: datetime) -> dict:
     ), f"group-{run_id}")
 
 
-def _feed_nodes(data: dict, labels: dict, now: datetime, all_view: bool, detail: bool) -> list[dict]:
-    """카드들 — 맨 위 회차 묶음은 머리 없이(화면 머리 줄이 그 회차다), 지난 묶음은 머리 줄과 함께."""
+def _feed_nodes(data: dict, labels: dict, now: datetime, all_view: bool, detail: bool, columns: bool = False) -> list[dict]:
+    """카드들 — 맨 위 회차 묶음은 머리 없이(화면 머리 줄이 그 회차다), 지난 묶음은 머리 줄과 함께.
+    columns(렌더러 43)면 구역마다 grid 하나로 싼다 — 넓은 창에서 여러 열(UX-351, 결정 UP-357): 맨 위 회차 큰 카드 · 맨 위 회차 작은 카드 ·
+    지난 회차마다 작은 카드. 큰 카드와 작은 카드가 한 줄에 섞이지 않게 나눈다. 머리 줄은 grid 밖(전폭)."""
     top, at, out = data["run"]["id"], data["run"]["id"], []
+    part: list[dict] = []  # 지금 구역의 카드
+    part_key = ""
+
+    def close() -> None:
+        if part:
+            out.extend([keyed(grid(*part), part_key)] if columns else part)
+            part.clear()
+
     for i, c in enumerate(data["items"]):
+        big = c["run_id"] == top and i < BIG
+        key = f"grid-{c['run_id']}-{'big' if big else 'small'}"
+        if key != part_key:
+            close()
+            part_key = key
         if c["run_id"] != at:
             at = c["run_id"]
             out.append(_group_head(at, data["groups"][at], now))
         c = {**c, "fresh": at == top and c["state"] == "new"}
-        out.append((big_card if at == top and i < BIG else small_card)(c, labels, now, all_view, detail))
+        part.append((big_card if big else small_card)(c, labels, now, all_view, detail))
+    close()
     return out
 
 
@@ -375,7 +391,7 @@ def news(ctx: UiContext) -> dict:
     filt = chips("p", options, p, action=call("filter"), style="scroll")
     all_view = p == "all"
     detail = ctx.client_version >= ARTICLE_RENDERER
-    nodes = _feed_nodes(data, labels, now, all_view, detail)
+    nodes = _feed_nodes(data, labels, now, all_view, detail, columns=ctx.client_version >= GRID_RENDERER)
     label = "지난 소식 더 보기"
     more = data["more"] and load_more("more", {"pages": pages + 1}, label, fallback=button(
         label, navigate("news", **{**ctx.params, "pages": pages + 1}), variant="text"))

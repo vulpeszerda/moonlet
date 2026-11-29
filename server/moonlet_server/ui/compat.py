@@ -91,6 +91,9 @@ INFO_LINE_RENDERER = 41
 # 렌더러 42: 명령 stock_key sign의 purpose "mandate"(노바 전략 위임장 서명, LEADER-1141·UX-334 2단계). 낮출 것은 없다 — 41 이하 앱은
 # 그 purpose를 거절하므로(서명하지 않음) 서버가 위임장 화면의 지문 단추 대신 "앱을 업데이트해 주세요"를 보인다(ui/screens/stock_mandate.py).
 MANDATE_RENDERER = 42
+# 렌더러 43: 노드 grid(카드 여러 열, LEADER-1173·UX-351 — 결정 UP-357). 낮출 것은 없다 — 화면이 이 값 미만 앱에는 grid 없이
+# 카드를 평평하게 보낸다(ui/screens/news.py). fallback(대체 글)로 낮추면 목록이 글 한 줄로 바뀌니 쓰지 않는다.
+GRID_RENDERER = 43
 
 
 def line_color(color: str, client_version: int) -> str:

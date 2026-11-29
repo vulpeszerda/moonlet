@@ -124,6 +124,7 @@ import com.stellaforge.moonlet.ui.sdui.FAB_SHADOW
 import com.stellaforge.moonlet.ui.sdui.FILLER_KEY
 import com.stellaforge.moonlet.ui.sdui.FloatingIn
 import com.stellaforge.moonlet.ui.sdui.JumpToBottom
+import com.stellaforge.moonlet.ui.sdui.LocalBodyWidth
 import com.stellaforge.moonlet.ui.sdui.QueueIn
 import com.stellaforge.moonlet.ui.sdui.SEARCH_ANIM_MS
 import com.stellaforge.moonlet.ui.sdui.SelectableText
@@ -521,7 +522,11 @@ internal fun ComposerLayout(
     SubcomposeLayout(modifier) { cs ->
         val bar = subcompose(ComposerSlot.Composer, composer).map { it.measure(cs.copy(minWidth = 0, minHeight = 0)) }
         val barHeight = bar.maxOfOrNull { it.height } ?: 0
-        val main = subcompose(ComposerSlot.Body) { body(barHeight.toDp()) }.map { it.measure(cs) }
+        // 본문 폭은 같은 측정 단계에서 넘긴다 — 카드 여러 열(grid, 렌더러 43)이 열 수를 한 프레임 늦지 않게 고른다
+        val width = cs.maxWidth.takeIf { cs.hasBoundedWidth }?.toDp()
+        val main = subcompose(ComposerSlot.Body) {
+            CompositionLocalProvider(LocalBodyWidth provides width) { body(barHeight.toDp()) }
+        }.map { it.measure(cs) }
         val w = cs.maxWidth
         val h = cs.maxHeight
         layout(w, h) {

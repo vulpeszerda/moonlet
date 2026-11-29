@@ -1354,9 +1354,6 @@ internal fun ServerScreenContent(
             // 전폭 목록은 줄마다 LazyColumn 항목으로 편다 — 화면 밖 줄은 그리지 않는다(#600). 맨 아래를 따라가는 화면(대화)은
             // 줄 간격·붙이기 스크롤이 항목 사이 간격에 기대어 그대로 둔다(대화에는 전폭 목록이 없다).
             val spread = !screen.stickBottom
-            val entries = remember(body, keys, filter, spread) { bodyEntries(body, keys, filter, spread) }
-            val itemKeys = remember(entries) { entries.map { it.key } }
-            val loadMore = rememberLoadMore(screen, body, keys, itemKeys, listState, scope)
             // 렌더러 16: 입력을 멈추면 서버에 대화 내용까지 찾기를 묻는다(DV-577). 더 치면 앞 물음은 버린다.
             val find = scope.search
             val searchAction = searchNode?.str("action")
@@ -1424,6 +1421,11 @@ internal fun ServerScreenContent(
                     }
                 }
             }) { composerHeight ->
+                // 카드 여러 열(grid, 렌더러 43)은 본문 폭으로 열 수를 골라 줄마다 한 항목으로 편다 — 폭은 같은 측정 단계에서 온다(ComposerLayout)
+                val bodyWidth = LocalBodyWidth.current
+                val entries = remember(body, keys, filter, spread, bodyWidth) { bodyEntries(body, keys, filter, spread, bodyWidth) }
+                val itemKeys = remember(entries) { entries.map { it.key } }
+                val loadMore = rememberLoadMore(screen, body, keys, itemKeys, listState, scope)
                 Box(Modifier.fillMaxSize().then(if (composer != null) Modifier.dismissComposerOnTap(focus) else Modifier)) {
                     // 목록은 화면 가로 끝까지 그리고, 화면 여백은 본문 한 덩이마다 준다 — 전폭 목록(list_group)만 여백 없이
                     // 끝까지 닿는다(LEADER-585). 넓은 화면도 칸 폭을 다 쓴다(DV-655).
@@ -1459,7 +1461,11 @@ internal fun ServerScreenContent(
                             val gap = if (spread && i > 0 && !e.joined) Modifier.padding(top = rowGap) else Modifier
                             PageColumn(edgeToEdge = e.edge, maxWidth = pageMax, modifier = move.then(gap)) {
                                 CompositionLocalProvider(LocalSearchFilter provides filter, LocalLoadMore provides loadMore) {
-                                    if (e.row) ListGroupRow(e.node, scope, divider = e.joined) else BodyItem(e.node, scope)
+                                    when {
+                                        e.row -> ListGroupRow(e.node, scope, divider = e.joined)
+                                        e.cells != null -> SelectableText { GridRow(e.cells, e.cellKeys, e.columns) { UiNode(it, scope) } }
+                                        else -> BodyItem(e.node, scope)
+                                    }
                                 }
                             }
                         }
@@ -1547,7 +1553,11 @@ internal fun BodyItem(node: JsonObject, scope: RenderScope) {
  * 본문 LazyColumn 항목 하나: 본문 덩이([row] false) 또는 펼친 전폭 목록의 줄 하나([row] true, #600).
  * [joined]는 같은 목록의 앞 줄에 붙는 줄(위 간격 없이 구분선), [moves]는 key가 서버에서 와 움직임을 낼 수 있는 항목.
  */
-internal class BodyEntry(val key: String, val node: JsonObject, val row: Boolean, val joined: Boolean, val moves: Boolean, val edge: Boolean)
+internal class BodyEntry(
+    val key: String, val node: JsonObject, val row: Boolean, val joined: Boolean, val moves: Boolean, val edge: Boolean,
+    /** grid(렌더러 43)의 여러 열 한 줄: 그 줄의 카드·칸 key·열 수. 1열이면 null — 카드마다 한 항목(평평하게 놓은 것과 같다). */
+    val cells: List<JsonObject>? = null, val cellKeys: List<String> = emptyList(), val columns: Int = 1,
+)
 
 /** 목록 key와 줄 key 사이 — 서버 key에 쓰지 않는 글자라 본문 줄 key와 겹치지 않는다. */
 private const val ROW_SEP = '\u001F'
@@ -1559,10 +1569,15 @@ private val SPREAD_KEYS = setOf("type", "variant", "padding", "spacing", "childr
  * 본문을 LazyColumn 항목으로 편다(#600): [spread]면 전폭 목록(list_group)을 줄마다 한 항목으로 — 수백 줄 목록도 보이는 줄만 그린다.
  * 줄 key는 [rowKeys](UX-161)라 다시 받아도 바뀐 줄만 움직이고, 거르는 동안 숨는 줄은 뺀다(DV-656 — 숨은 줄 몫의 선이 쌓이지 않게).
  */
-internal fun bodyEntries(body: List<JsonObject>, keys: List<String>, filter: SearchFilter, spread: Boolean): List<BodyEntry> {
+internal fun bodyEntries(body: List<JsonObject>, keys: List<String>, filter: SearchFilter, spread: Boolean, width: Dp? = null): List<BodyEntry> {
     val out = ArrayList<BodyEntry>(body.size)
+    val used = keys.toHashSet()
     body.forEachIndexed { i, node ->
         val key = keys[i]
+        if (spread && width != null && node.isGrid) {
+            gridEntries(node, key, filter, width, used, out)
+            return@forEachIndexed
+        }
         if (!spread || !node.isListGroup || !node.keys.all { it in SPREAD_KEYS }) {
             out += BodyEntry(key, node, row = false, joined = false, moves = !key.startsWith("#"), edge = node.isListGroup)
             return@forEachIndexed
@@ -1573,6 +1588,28 @@ internal fun bodyEntries(body: List<JsonObject>, keys: List<String>, filter: Sea
         }
     }
     return out
+}
+
+/**
+ * grid(렌더러 43, UX-351)를 LazyColumn 항목으로 편다: 1열이면 카드마다 한 항목(카드 key 그대로 — 평평하게 놓은 화면과 픽셀까지 같다),
+ * 여러 열이면 한 줄에 한 항목(key = grid key + 그 줄 첫 카드 key). 화면 밖 줄은 그리지 않는다.
+ */
+private fun gridEntries(node: JsonObject, key: String, filter: SearchFilter, width: Dp, used: MutableSet<String>, out: MutableList<BodyEntry>) {
+    val cells = node.gridCells(filter)
+    val cellKeys = rowKeys(cells)
+    val columns = node.gridColumnsAt(width)
+    fun own(k: String) = if (!k.startsWith("#") && used.add(k)) k else "$key$ROW_SEP$k"
+    if (columns == 1) {
+        cells.forEachIndexed { r, cell ->
+            out += BodyEntry(own(cellKeys[r]), cell, row = false, joined = false, moves = !cellKeys[r].startsWith("#"), edge = false)
+        }
+        return
+    }
+    cells.indices.chunked(columns).forEach { at ->
+        val first = cellKeys[at[0]]
+        out += BodyEntry("$key$ROW_SEP$first", node, row = false, joined = false, moves = !first.startsWith("#"), edge = false,
+            cells = at.map { cells[it] }, cellKeys = at.map { cellKeys[it] }, columns = columns)
+    }
 }
 
 /** 펼친 전폭 목록의 줄 하나: [ListGroup]과 같은 모양 — 둘째 줄부터 위에 0.5dp 선, 줄 안쪽 여백은 [Inset.PAGE]. */
