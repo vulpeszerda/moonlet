@@ -49,6 +49,8 @@ class UiContext:
     invalidated: set[str] = field(default_factory=set)
     # 액션이 끝난 뒤 이벤트 루프에서 할 일(웹소켓으로 보내기 등). 액션은 스레드에서 돈다.
     after: list[Callable[[], Awaitable[Any]]] = field(default_factory=list)
+    # 가족을 자기 기사 토론 노바 대화 길에 들였다(nova_guest.admit만 켠다, LEADER-1177). 켜지면 ui.screens.cc._member_only가 지나간다
+    nova_guest: bool = False
 
     @property
     def feature(self) -> str:

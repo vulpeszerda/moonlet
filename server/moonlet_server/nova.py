@@ -8,6 +8,7 @@
   - 모델·노력: 새 대화 입력창 모델 칩에서 고른 것(draft — 사람·메뉴마다 6시간 기억)을 첫 메시지에 싣고, 대화에서는 그리핀과 같은
     모델 칩(options)으로 바꾼다. 엔진이 세션 값을 쓴다 — 하네스 모델(nova_packs.MODEL)은 고르지 않았을 때의 기본값이다.
   - 볼 수 있는 사람: 그 메뉴를 볼 수 있는 사람. 그리핀은 집주인만이라 노바(admin.cc)도 집주인만 — 열기·목록·보내기 모두 여기서 막는다.
+    기사 토론만 가족도 자기 대화를 연다(LEADER-1177) — 그리핀 대화 길에 들이는 입구 검사는 nova_guest.py.
 """
 
 import tempfile
@@ -29,17 +30,20 @@ TOPIC = scope_topic(SCOPE)
 
 def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
     """메뉴 키 → 팩. 그 메뉴를 볼 수 있는 사람만(그리핀 = 집주인).
-    기사 토론(`news.article:<기사>:u<사람>`, ② PR-3·4)은 그 사람 본인만 — 노바 대화 길이 그리핀 권한이라 지금은 집주인만(설계 1절).
+    기사 토론(`news.article:<기사>:u<사람>`, ② PR-3·4)은 그 사람 본인만 — 가족도 연다(집주인 결정 LEADER-1177, UX-353).
+    가족 대화는 tf 도구가 보내기·읽기뿐이고(GUEST_TF_TOOLS), 프롬프트 끝에 '이 사람은 집주인이 아니다'를 붙인다. 다른 팩은 집주인만.
     돌려주는 팩의 menu는 대상 전체, prompt는 그 기사 맥락을 붙인 것이다(메시지마다 다시 만든다)."""
     p = nova_packs.pack(target)
     if p is None:
         raise UiError("노바가 없는 메뉴예요")
     if p.menu == nova_packs.ARTICLE:
-        ui._owner_only(ctx)
-        found = nova_packs.parse_article(target)
-        if found is None or found[1] != ctx.user.id:
+        if not nova_packs.guest_target(target, ctx.user.id):
             raise UiError("노바가 없는 메뉴예요")
-        return replace(p, menu=str(target), prompt=f"{p.prompt}\n\n{_article_context(ctx, found[0])}")
+        found = nova_packs.parse_article(target)
+        p = replace(p, menu=str(target), prompt=f"{p.prompt}\n\n{_article_context(ctx, found[0])}")
+        if not ctx.user.is_owner:
+            p = replace(p, tf_tools=nova_packs.GUEST_TF_TOOLS, prompt=f"{p.prompt}\n\n{nova_packs.GUEST_PROMPT}")
+        return p
     if p.menu == nova_packs.NEWS:
         ui._owner_only(ctx)
         if target != nova_packs.NEWS:  # `news:…` 같은 꼴은 받지 않는다 — 대상은 정확히 news(설계 4절, PR-6 쓰기 도구 경계)
@@ -148,8 +152,14 @@ def workdir() -> Path:
     return d
 
 
-def harness(p: nova_packs.NovaPack) -> dict:
-    return Harness(prompt=p.prompt, backend=nova_packs.BACKEND, model=nova_packs.MODEL, cwd=workdir(), tools=p.tools).payload()
+def harness(p: nova_packs.NovaPack, ctx: UiContext | None = None) -> dict:
+    """엔진 하네스. 가족 대화면 보낸 사람(이름·번호·메뉴)을 싣는다 — 엔진이 tf 티켓 경유·스레드 노트에 남긴다(UX-353).
+    이름은 표시 이름만(없으면 '사용자 N') — 메일 주소는 tf에 싣지 않는다."""
+    out = Harness(prompt=p.prompt, backend=nova_packs.BACKEND, model=nova_packs.MODEL, cwd=workdir(), tools=p.tools).payload()
+    if ctx is not None and not ctx.user.is_owner:
+        name = " ".join(str(ctx.user.display_name or "").split())[:40] or f"사용자 {ctx.user.id}"
+        out["sender"] = {"id": ctx.user.id, "name": name, "menu": nova_packs.GUEST_MENU}
+    return out
 
 
 # 새 대화 모델 칩에서 고르고 아직 보내지 않은 것(사람, 메뉴) → {"model", "effort", "at"}. 그리핀 새 대화 draft와 같은 6시간
@@ -194,7 +204,7 @@ def _model_tool(d: dict, rows: list[dict]) -> dict | None:
 
 def harness_for(ctx: UiContext, s: dict, question: str) -> dict[str, Any]:
     """대화 화면 [보내기](SDUI admin.cc/session send) — 그 세션 메뉴 팩의 이번 질문 하네스(권한도 여기서 다시 본다)."""
-    return {"harness": harness(_prompted(ctx, resolve(ctx, s.get("target"))))}
+    return {"harness": harness(_prompted(ctx, resolve(ctx, s.get("target"))), ctx)}
 
 
 def _off(title: str) -> dict:
@@ -273,7 +283,7 @@ def start(ctx: UiContext, body: dict) -> dict:
     same = backend == d["b"]  # draft 모델·노력은 그 draft 에이전트의 것 — 다른 에이전트로 보내면 기본으로
     model = str(body.get("model") or (d["model"] if same else "") or nova_packs.default_model(backend))
     effort = str(body.get("effort") or (d["effort"] if same else "") or "")
-    extra: dict[str, Any] = {"scope": SCOPE, "target": p.menu, "harness": harness(_prompted(ctx, p)), "backend": backend,
+    extra: dict[str, Any] = {"scope": SCOPE, "target": p.menu, "harness": harness(_prompted(ctx, p), ctx), "backend": backend,
                              **({"model": model} if model else {}), **({"effort": effort} if effort else {})}
     if cid := str(body.get("cid") or ""):
         extra["cid"] = view._command_key(ctx, cid)

@@ -17,6 +17,7 @@
 #     --dark     다크 모드로 찍는다
 #     --anim     애니메이션 배율을 끄지 않는다(기본은 0 — 화면 전환·키보드 움직임을 !rec로 녹화해 볼 때, LEADER-974)
 #     --no-build 이미 만든 APK(client/apps/android/build/outputs/apk/production/debug/)를 그대로 쓴다
+#     --family   집주인 대신 가족(family@moonlet.test, 브리핑을 보는 crew)으로 로그인한다(가족에게 보이는 화면, LEADER-1177)
 #   → <출력>/<이름>.png (1080×2400, AVD moonlet_pixel)
 #
 # 예: scripts/android-shot.sh --ime /tmp/shot cc-chat='admin.cc/session?s=3' cc-filter='admin.cc/repo?r=1@찾기'
@@ -27,10 +28,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-IME=0 DARK=0 BUILD=1 ANIM=0
+IME=0 DARK=0 BUILD=1 ANIM=0 FAMILY=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --ime) IME=1 ;;
+        --family) FAMILY=1 ;;
         --anim) ANIM=1 ;;
         --dark) DARK=1 ;;
         --no-build) BUILD=0 ;;
@@ -55,6 +57,8 @@ EPORT=5584
 SERIAL="emulator-$EPORT"
 SPORT=8791
 OWNER="owner@moonlet.test"
+GUEST="family@moonlet.test"  # --family: 시험 서버가 만든 가족(브리핑을 보는 crew)
+LOGIN="$([ "$FAMILY" = 1 ] && echo "$GUEST" || echo "$OWNER")"
 PKG=com.stellaforge.moonlet
 TMP="$(mktemp -d /tmp/android-shot.XXXXXX)"
 a() { "$ADB" -s "$SERIAL" "$@"; }
@@ -115,7 +119,7 @@ fi
 [ -f "$APK" ] || APK="$(ls "$ROOT"/client/apps/android/build/outputs/apk/production/debug/*.apk | head -1)"
 
 echo "==> 2/5 시험 서버(127.0.0.1:$SPORT, 임시 폴더 $TMP)"
-(cd "$ROOT/server" && exec uv run python ../scripts/android-shot-server.py "$TMP/server" "$SPORT" "$OWNER") > "$TMP/server.log" 2>&1 &
+(cd "$ROOT/server" && exec uv run python ../scripts/android-shot-server.py "$TMP/server" "$SPORT" "$OWNER" "$GUEST") > "$TMP/server.log" 2>&1 &
 SRV_PID=$!
 for i in $(seq 60); do curl -sf "http://127.0.0.1:$SPORT/health" >/dev/null && break; sleep 1; done
 curl -sf "http://127.0.0.1:$SPORT/health" >/dev/null || { cat "$TMP/server.log" >&2; echo "시험 서버가 안 뜸" >&2; exit 1; }
@@ -137,7 +141,7 @@ a shell cmd uimode night "$([ "$DARK" = 1 ] && echo yes || echo no)" >/dev/null
 # 부팅 1~2분 뒤 Play 스토어가 WebView를 자동 업데이트하며 WebView를 쓰는 앱(기사 화면)을 강제 종료한다 — 찍는 동안 끈다(-read-only라 AVD에는 안 남음, DV-1566)
 a shell pm disable-user --user 0 com.android.vending >/dev/null 2>&1 || true
 
-echo "==> 4/5 설치·개발용 로그인($OWNER)"
+echo "==> 4/5 설치·개발용 로그인($LOGIN)"
 # AVD에 서명이 다른 배포본이 깔려 있을 수 있다 — -read-only라 지워도 AVD에는 남지 않는다
 a uninstall "$PKG" >/dev/null 2>&1 || true
 a install "$APK" >/dev/null
@@ -149,10 +153,10 @@ wait_ime
 # 키보드가 뜨는 동안 친 글자가 섞이지 않게 칸을 비우고 치고, 들어간 값을 확인한다
 a shell input keycombination 113 29  # Ctrl+A
 a shell input keyevent KEYCODE_DEL
-a shell input text "$OWNER"
+a shell input text "$LOGIN"
 sleep 1
 got="$(a exec-out uiautomator dump /dev/tty 2>/dev/null | grep -o "text=\"[^\"]*@[^\"]*\"" | head -1)"
-[ "$got" = "text=\"$OWNER\"" ] || { echo "이메일 칸 값이 다름: $got" >&2; exit 1; }
+[ "$got" = "text=\"$LOGIN\"" ] || { echo "이메일 칸 값이 다름: $got" >&2; exit 1; }
 tap "이메일로 로그인"
 for i in $(seq 30); do [ -z "$(find_xy "이메일로 로그인" || true)" ] && break; sleep 1; done
 [ -z "$(find_xy "이메일로 로그인" || true)" ] || { a exec-out screencap -p > "$OUT/_login.png"; echo "로그인 실패(화면: $OUT/_login.png)" >&2; exit 1; }

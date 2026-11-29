@@ -614,6 +614,8 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None, hav
             return {"v": VIEW_VERSION, "id": sid, "off": True, "topics": topics, "refresh": ui.RECONNECT_REFRESH}
         info, events, offline = seen["info"], seen["events"], True
     s, live, asks = info["session"], info.get("live"), info.get("asks") or []
+    from . import nova_guest
+    nova_guest.not_others(ctx, s)  # 남의 기사 토론 대화는 집주인에게도 "없는 대화"(LEADER-1177)
     if offline:
         live, asks = ui.offline_live(live), []
     with contextlib.suppress(EngineOff, EngineError):
@@ -1293,14 +1295,16 @@ def start_session(ctx: UiContext, body: dict) -> dict:
 
 def command_data(ctx: UiContext, cid: str) -> dict:
     """GET /api/cc/commands/{cid}: 그 요청 번호로 연 세션(#590) → {state: "done", session: {id}}.
-    없으면 404 — 아직 아무것도 안 열었으니 같은 cid로 다시 보내도 세션은 하나다."""
-    ui._owner_only(ctx)
+    없으면 404 — 아직 아무것도 안 열었으니 같은 cid로 다시 보내도 세션은 하나다.
+    요청 번호는 사람마다 따로라(_command_key) 가족은 자기가 연 것만 본다 — 그래도 그 대화가 자기 기사 토론인지 다시 본다(LEADER-1177)."""
+    from . import nova_guest
     try:
         c = ui._engine(ctx).command(_command_key(ctx, cid))
     except EngineOff:
         raise CommandError("세션 엔진이 꺼져 있어요", 503) from None
     except EngineError as e:
         raise CommandError(e.detail, e.status if e.status == 404 else 400) from None
+    nova_guest.admit(ctx, sid=c["session"]["id"])
     return {"state": "done", "session": {"id": c["session"]["id"]}}
 
 
@@ -1663,7 +1667,7 @@ PAGES = {
 
 
 def page_view(ctx: UiContext) -> dict:
-    ui._owner_only(ctx)
+    ui._member_only(ctx)  # 가족은 라우터가 nova_guest.PAGES·자기 대화만 들인다
     return PAGES[ctx.route](ctx)
 
 
@@ -1723,7 +1727,7 @@ def run_op(ctx: UiContext, name: str) -> dict:
 def _run_op(ctx: UiContext, name: str) -> dict:
     """대기 글 [취소]는 거둔 글을 돌려준다 — 입력창에 되돌리는 것은 앱이 한다."""
     if name == "cancel_waiting":
-        ui._owner_only(ctx)
+        ui._member_only(ctx)
         try:
             wid = int(ctx.arg("id"))
         except (TypeError, ValueError):
@@ -1739,7 +1743,7 @@ def _run_op(ctx: UiContext, name: str) -> dict:
         ui._call(ui._engine(ctx).dismiss, ask_id)
         return {}
     if name == "rename":  # 제목 바꾸기 [저장](DV-957) — 앱이 목록·대화 제목을 먼저 바꾸고, 엔진이 다듬은 제목(session)으로 맞춘다
-        ui._owner_only(ctx)
+        ui._member_only(ctx)
         sid = ui._sid(ctx)
         s = ui._call(ui._engine(ctx).rename, sid, str(ctx.args.get("title") or ""))
         ctx.invalidate(ui.TOPIC, session_topic(sid))

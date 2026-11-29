@@ -741,17 +741,28 @@ class TfWatcher:
                 by_sid.setdefault(roots[tid]["session_id"], []).append(
                     {"ticket": tid, "kind": "done", "title": str(roots[tid].get("title") or "")[:300], "node": node.id})
         linked: set[str] = set()
+        guests = self._guest_sessions(links)
         for sid, items in by_sid.items():
             try:
                 await asyncio.to_thread(self.cc.tf_notify, sid, items)
             except (EngineOff, EngineError) as e:
                 log.warning("그리핀 세션 %s에 tf 소식을 넘기지 못해 tf 알림으로 둡니다: %s", sid, e)
                 continue
-            linked.update(i["ticket"] for i in items)
+            # 가족 대화(기사 토론 노바, LEADER-1177)로 넘긴 결정은 가족이 답할 수 없다 — 집주인 푸시에서 빼지 않는다(대화엔 알림 줄만)
+            linked.update(i["ticket"] for i in items if not (sid in guests and i["kind"] == "decision"))
             if self.notices is not None:  # 결정 요청이 답해지면 그 대화의 알림도 지운다(LEADER-512)
                 self.notices.link_tickets([i["ticket"] for i in items if i["kind"] == "decision"], f"cc:{sid}")
             log.info("그리핀 세션 %s ← tf %s", sid, ", ".join(i["ticket"] for i in items))
         return board, linked
+
+    def _guest_sessions(self, links: list[dict]) -> set[int]:
+        """연결 줄 중 가족 대화(기사 토론 노바, 대상의 사람이 집주인이 아님)의 세션 번호."""
+        from . import nova_guest  # 그리핀 쪽 모듈 — 부를 때만
+        if not links:
+            return set()
+        with self.db.open() as session:
+            owners = set(session.scalars(select(User.id).where(User.is_owner.is_(True))))
+        return {int(x["session_id"]) for x in links if nova_guest.guest_link(x, owners) is not None}
 
     async def notify_asks(self, node: Node, board: dict | None = None, skip: set[str] = frozenset()) -> None:
         """inbox의 의견 요청 중 아직 알리지 않은 것을 그 인스턴스를 볼 수 있는 사람의 안드로이드 기기로 보내고,

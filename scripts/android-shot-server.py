@@ -1,7 +1,8 @@
 """android-shot.sh가 띄우는 시험 서버: 개발용 로그인을 켜고, 그리핀 화면은 가짜 세션 엔진(server/tests/cc_fixtures.py)으로.
 브리핑은 server/tests/news_fixtures.py 회차, 기사 노바 대화는 가짜 엔진이 대상별로 기억한다(DV-1566).
 
-  cd server && uv run python ../scripts/android-shot-server.py <작업 폴더> <포트> <집주인 이메일>
+  cd server && uv run python ../scripts/android-shot-server.py <작업 폴더> <포트> <집주인 이메일> [<가족 이메일>]
+  가족 이메일을 주면 브리핑을 보는 가족(crew + news)을 하나 만든다 — android-shot.sh --family가 그 계정으로 로그인한다(LEADER-1177).
 
 운영 경로(~/srv/moonlet/)·server/.env·비밀 토큰 저장소·운영 세션 엔진·진짜 tf 노드를 쓰지 않는다. DB·releases·가짜 tf CLI는 <작업 폴더> 안에.
 시험 데이터는 ui-snapshot.sh와 같은 가짜 엔진이라, 에뮬레이터 그림과 JVM 그림을 같은 내용으로 맞대 볼 수 있다.
@@ -12,6 +13,7 @@ import sys
 from pathlib import Path
 
 work, port, owner = Path(sys.argv[1]).resolve(), int(sys.argv[2]), sys.argv[3]
+guest = sys.argv[4] if len(sys.argv) > 4 else None
 work.mkdir(parents=True, exist_ok=True)
 # moonlet_server를 불러오기 전에: 진짜 비밀 토큰 저장소·세션 엔진을 가리키지 않게(server/tests/conftest.py와 같은 이유)
 os.environ["SECRETS_VAULT_FILE"] = str(work / "vault.json")
@@ -41,7 +43,7 @@ from moonlet_server.cc import session_topic  # noqa: E402
 from moonlet_server.bootstrap import seed  # noqa: E402
 from moonlet_server.config import Settings  # noqa: E402
 from moonlet_server.db import Database  # noqa: E402
-from moonlet_server.models import User  # noqa: E402
+from moonlet_server.models import Role, RolePermission, User, UserStatus  # noqa: E402
 from moonlet_server.news.models import NewsIssue  # noqa: E402
 
 claude_quota.oauth_usage = lambda: None  # 이 맥의 진짜 Claude 로그인(키체인)을 읽지 않게
@@ -202,6 +204,12 @@ news_db.create_all()
 with news_db.open() as s:
     seed(s, owner)
     owner_id = s.query(User).filter(User.email == owner).one().id
+    if guest:  # --family: 브리핑을 보는 가족 하나(crew 역할에 news를 더한다 — 운영 가족 역할과 같은 권한을 흉내)
+        crew = s.get(Role, "crew")
+        if "news" not in crew.permission_keys:
+            crew.permissions.append(RolePermission(permission_key="news"))
+        s.add(User(email=guest, display_name="가족", role_key="crew", status=UserStatus.ACTIVE))
+        s.commit()
 news = fill_news(news_db, owner_id)
 with news_db.open() as s:
     s.get(NewsIssue, news["issues"][0]).questions = ["내 대출 금리엔 어떤 영향이 있어?", "환율은 어떻게 될까?"]

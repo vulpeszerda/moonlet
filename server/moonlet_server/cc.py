@@ -10,6 +10,7 @@
 """
 
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import json
@@ -394,6 +395,8 @@ class CcWatcher:
         self.dirty = False  # 서버 동작이 목록을 바꿈(touch) — 레포·보관 수까지 다시 본다
         self.notices: dict[str, dict[str, str]] = {}  # tag → 보낼 알림(같은 tag는 마지막 것만)
         self.notified_turns: set = set()  # moonlet-notify로 알림을 보낸 턴 — 그 턴 끝 알림은 보내지 않는다(DV-697, 알림이 두 개 뜨지 않게)
+        self.people: dict[int, int | None] = {}  # 세션 → 가족 대화면 그 사람(None = 집주인 몫) — 갱신 알림을 받을 사람(LEADER-1177)
+        self.scoped: set[int] = set()  # 이벤트 줄에 소속(scope)이 실려 온 세션 — 그 사람을 볼 세션
         self._tasks: list[asyncio.Task] = []
 
     def start(self) -> None:
@@ -444,6 +447,8 @@ class CcWatcher:
         elif kind == "event":
             self.last = max(self.last or 0, int(msg.get("seq") or 0))
             if msg.get("scope"):  # griffin 밖 소속(#571): 그 대화·그 소속 목록만 갱신 — 그리핀 목록·홈·뱃지·그리핀 알림에는 넣지 않는다
+                with contextlib.suppress(TypeError, ValueError):
+                    self.scoped.add(int(msg.get("session")))
                 self.pending.update({session_topic(msg.get("session")), *scope_topics(msg["scope"])})
                 return
             self.pending.update({TOPIC, session_topic(msg.get("session"))})
@@ -522,6 +527,7 @@ class CcWatcher:
             owners = set(session.scalars(select(User.id).where(User.is_owner.is_(True))))
             tokens = list(session.scalars(select(Device.push_token).where(
                 Device.user_id.in_(owners), Device.platform == "android", Device.push_token.is_not(None)))) if notices else []
+        guests = await asyncio.to_thread(self._guest_topics, topics, owners)
         # 푸시를 화면 갱신보다 먼저 보낸다: 그 세션을 보고 있던 기기가 갱신으로 화면을 다시 열면 바로 지워진다(LEADER-512).
         # 다만 FCM이 늦거나 멈춰도 화면 갱신은 PUSH_ORDER_GRACE까지만 기다린다(#587). 지우기는 같은 푸시 줄 뒤에 서서 늦은 알림도 지운다.
         sent = []
@@ -537,6 +543,30 @@ class CcWatcher:
             await self.hub.broadcast(event, user_ids=owners)
         if topics:
             await self.hub.broadcast({"type": "ui", "topics": sorted(topics)}, user_ids=owners)
+        for uid, mine in guests.items():
+            await self.hub.broadcast({"type": "ui", "topics": sorted(mine)}, user_ids={uid})
+
+    def _guest_topics(self, topics: set[str], owners: set[int]) -> dict[int, set[str]]:
+        """가족 대화(기사 토론 노바, LEADER-1177)의 주제를 topics에서 떼어 그 사람 몫으로 → {사람: 주제}. topics는 집주인 몫만 남는다.
+        세션 주제(`admin.cc:s:<번호>`)마다 그 대화의 사람을 엔진에서 한 번 보고 기억한다(대상은 바뀌지 않는다).
+        가족 대화가 있으면 노바 목록 주제(scope_topics)도 그 사람에게 — 목록 화면이 다시 받는다. 집주인에게도 그대로 둔다(글 없는 갱신 신호)."""
+        from . import nova_guest  # 이 모듈을 import한다 — 부를 때만
+        prefix = session_topic("")
+        out: dict[int, set[str]] = {}
+        for t in [t for t in topics if t.startswith(prefix) and t[len(prefix):].isdigit()]:
+            sid = int(t[len(prefix):])
+            if sid not in self.scoped:  # griffin 세션(이벤트 줄에 소속이 없던 것)은 엔진을 다시 부르지 않는다
+                continue
+            if sid not in self.people:
+                try:
+                    s = self._engine().session(sid)["session"]
+                except (EngineOff, EngineError):
+                    continue  # 모르면 지금처럼 집주인 몫(다음 묶음에 다시 본다)
+                self.people[sid] = nova_guest.person(s, owners)
+            if (uid := self.people[sid]) is not None:
+                topics.discard(t)
+                out.setdefault(uid, set()).update({t, *scope_topics(nova_guest.SCOPE)})
+        return out
 
 
 def shown_events(events: list[dict]) -> list[dict]:
