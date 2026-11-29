@@ -60,6 +60,8 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 - **넓은 창은 칸 폭을 다 쓴다**: 본문 폭 한도는 없다(DV-655). 사이드바를 뺀 본문 칸이 840dp 이상(창 1100dp부터)이면 목록-상세 두 칸 —
   메뉴 첫 화면(목록)이 왼쪽 360dp에 남고, 목록에서 연 화면은 오른쪽 칸을 바꾼다(쌓지 않음, 연 줄은 `accent_soft`로 칠함).
   오른쪽 칸 안에서 연 화면은 그 칸에 쌓이고 ←로 한 단계, ×·Esc(뒤로)로 닫는다. 더 좁으면 지금처럼 한 칸 쌓기. 서버 화면은 따로 할 일이 없다.
+  목록 카드는 `grid`로 여러 열(열 폭 340dp 이상, 최대 3열 — 브리핑 목록, UX-351·결정 UP-357): 칸 폭을 열끼리 똑같이 나누고, 같은 줄 카드는 높이를 맞춘다.
+  폰·좁은 칸(두 칸의 왼쪽 목록 칸 포함)은 1열이라 카드를 평평하게 놓은 것과 같다.
 - 시험: `ListRowWidthTest`가 360dp 폭 세션 줄의 제목 폭(248dp)·[⋮] 48dp·예시 제목 한 줄을 지킨다.
 
 ## 컴포넌트
@@ -79,6 +81,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 전폭 목록 | 카드 없이 화면 가로 끝까지 · 줄 사이 얇은 `line` 선 · LazyColumn 안에서는 줄마다 key + `animateItem`(공용 도우미 — 줄이 생기고 빠지고 자리 바뀌는 게 움직여 보인다, UX-156) | 그리핀 목록·체크리스트·원격·스튜디오·예약 | `card` variant=`list` = `nodes.list_group` | `ListGroup` · LazyColumn 안 `listGroupItems` |
 | 밀어서 실행 | 왼쪽으로 끝까지 밀면 실행 · 민 자리 뒤 `accent_soft` 면 + 아이콘·글 · 마우스는 우클릭 메뉴(렌더러 13) | 그리핀 세션 목록(밀어 보관 — SDUI·네이티브) | `list_item`의 `swipe` = `nodes.swipe_action` · 네이티브 목록은 세션 줄 `swipe`(`cc_view.list_swipe`) | `components/SwipeRow.kt`(SDUI는 `sdui/Swipe.kt`가 감쌈) |
 | 카드 | filled·elevated·outlined·tinted | 홈·tf | `card` | `MoonletCard` |
+| 카드 여러 열 | 열 수 = 본문 폭에 `min_column`(340dp) 열이 몇 개 드나(1~`max_columns` 3) · 열·줄 간격 12dp · 같은 줄 카드 높이 맞춤, 맨 아래 줄은 카드 바닥 · 덜 찬 마지막 줄은 왼쪽부터 · LazyColumn 안에서는 줄마다 한 항목(렌더러 43 — 42 이하 앱엔 서버가 평평하게) | 브리핑 목록 | `grid` = `nodes.grid` | `sdui/Grid.kt` `UiGrid` · `GridRow` |
 | 메시지 행 | — | 메시지(네이티브) | — | `MessageRow` |
 | 메시지 입력줄 | 한 줄(48dp) → 펼침 | 메시지(네이티브) | — | `messages/MessagesScreen.kt` |
 | 아바타 | s·m·l | 홈·메시지·나 | `avatar` | `Avatar` |

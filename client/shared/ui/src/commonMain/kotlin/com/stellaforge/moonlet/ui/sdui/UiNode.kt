@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -237,6 +239,7 @@ private fun UiNodeContent(node: JsonObject, scope: RenderScope, modifier: Modifi
         }
         "disclosure" -> UiDisclosure(node, scope, modifier) // 렌더러 12
         "load_more" -> UiLoadMore(node, scope, modifier) // 렌더러 21(AR-41) — 같은 화면 안에서 이어 받기
+        "grid" -> UiGrid(node, scope, modifier) // 렌더러 43(UX-351) — 카드 여러 열
         // 렌더러 12 style="working": 움직이는 점 + 짧은 상태 글(그리핀 작업 중 표시)
         "status" -> if (node.str("style") == "working") WorkingStatus(node.str("label").orEmpty(), modifier.common(node, scope))
         else StatusIndicator(
@@ -451,14 +454,25 @@ private fun UiCard(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     val padded = padding.calculateLeftPadding(LayoutDirection.Ltr) > 0.dp
     val spacing = node.space("spacing") ?: Space.SM.value
     val keyed = keyedKids(node, LocalSearchFilter.current)
-    MoonletCard(m.pressing(press.busy), CardVariant.of(node.str("variant")), container = uiColor(node.str("color")), onClick = onClick) {
+    // grid 칸(렌더러 43): 같은 줄의 가장 높은 카드에 맞춰 칸을 채우고, 맨 아래 줄(브리핑 출처·♡ 줄)은 카드 바닥에 붙인다(UX-351)
+    val cell = LocalGridCell.current
+    MoonletCard(m.pressing(press.busy).then(if (cell) Modifier.fillMaxHeight() else Modifier),
+        CardVariant.of(node.str("variant")), container = uiColor(node.str("color")), onClick = onClick) {
         Column(
-            Modifier.padding(padding),
+            Modifier.padding(padding).then(if (cell) Modifier.weight(1f) else Modifier),
             verticalArrangement = verticalArrangement(null, if (keyed != null) 0f else spacing),
         ) {
-            CompositionLocalProvider(LocalListRowSide provides if (padded) 0.dp else Inset.PAGE) {
+            CompositionLocalProvider(LocalListRowSide provides if (padded) 0.dp else Inset.PAGE, LocalGridCell provides false) {
                 if (keyed != null) KeyedKids(keyed, scope, spacing)
-                else node.objects("children").forEach { Child(it, scope) }
+                else {
+                    val kids = node.objects("children")
+                    kids.forEachIndexed { i, kid ->
+                        // 남는 높이는 맨 아래 줄 위에 둔다 — 빈 Spacer를 끼우면 카드 spacing이 한 번 더 들어간다
+                        if (cell && i == kids.lastIndex && kids.size > 1) {
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomStart) { UiNode(kid, scope) }
+                        } else Child(kid, scope)
+                    }
+                }
             }
         }
     }

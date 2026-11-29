@@ -94,6 +94,13 @@ class ScreenSnapshotTest {
                     File(out, "$name.${suffix}desktop.png").writeBytes(png(draw(screen, DESKTOP_HEIGHT, mode, widthDp = DESKTOP_WIDTH)))
                 }
             }
+            // 브리핑 목록 넓은 창(UX-351 — 카드 여러 열 grid): 1600×881 창의 본문 칸 1340dp · 1100dp 창의 본문 칸 840dp,
+            // 라이트·다크: <이름>.w1340.[dark.]desktop.png · <이름>.w840.[dark.]desktop.png (높이 881 = 집주인 창)
+            if (name == "news" || name == "news-ai") {
+                for (w in listOf(NEWS_WIDE, NEWS_MID)) for ((suffix, mode) in listOf("dark." to ThemeMode.DARK, "" to ThemeMode.LIGHT)) {
+                    File(out, "$name.w$w.${suffix}desktop.png").writeBytes(png(draw(screen, NEWS_HEIGHT, mode, widthDp = w)))
+                }
+            }
             drawGriffin(out, name, screen, element)
             drawSearch(out, name, screen, element)
         }
@@ -351,6 +358,11 @@ class ScreenSnapshotTest {
         /** 데스크톱 창 크기 쯤(대화 본문 칸). */
         const val DESKTOP_WIDTH = 900
         const val DESKTOP_HEIGHT = 640
+
+        /** 브리핑 목록 넓은 창(UX-351): 1600×881 창의 본문 칸 · 1100dp 창의 본문 칸 · 창 높이. */
+        const val NEWS_WIDE = 1340
+        const val NEWS_MID = 840
+        const val NEWS_HEIGHT = 881
         const val DENSITY = 2
         const val MARGIN = 24
         const val FRAME_NANOS = 16_000_000L

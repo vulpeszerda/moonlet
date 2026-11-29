@@ -273,6 +273,36 @@ def test_past_groups_and_load_more(env):
     assert _why(card) and "color" not in _title(card) and not any("읽음" in t for t in _texts(card))
 
 
+def test_grid_sections_for_new_app(env):
+    """렌더러 43 앱: 카드를 구역마다 grid로 싼다(넓은 창 여러 열, UX-351 — 결정 UP-357). 42 이하는 지금처럼 평평하게."""
+    client, owner, db, uid, data = _setup(env)
+    runs = fill_history(db, uid)
+    flat = _screen(client, owner)
+    new = client.post("/api/ui/screen", json={"route": "news", "params": {"pages": "2"}}, headers=owner | {"X-Moonlet-UI": "43"}).json()
+    assert not _violations(new), _violations(new)
+    body = new["body"]
+    grids = [n for n in body if n["type"] == "grid"]
+    assert not [n for n in body if n["type"] == "card"]  # 카드는 모두 grid 안
+    assert all((g["min_column"], g["max_columns"]) == (340, 3) for g in grids)
+    # 구역: 맨 위 회차 큰 카드 5 · 작은 카드 3 · 지난 회차마다 작은 카드(머리 줄 바로 뒤)
+    top, older = data["run"], data["older"]
+    assert [g["key"] for g in grids] == [f"grid-{top}-big", f"grid-{top}-small", f"grid-{older}-small",
+                                         *[f"grid-{r}-small" for r in runs]]
+    assert [len(g["children"]) for g in grids[:3]] == [5, 3, 1]
+    assert {_title(c)["style"] for c in grids[0]["children"]} == {"title_large"}
+    assert {_title(c)["style"] for g in grids[1:] for c in g["children"]} == {"title_medium"}
+    # 머리 줄·칩·더 보기는 grid 밖(전폭), 지난 회차 머리 줄 바로 뒤에 그 회차 grid
+    types = [n["type"] for n in body]
+    assert types[:3] == ["row", "row", "chips"] and types[3:5] == ["grid", "grid"]
+    for i, n in enumerate(body):
+        if str(n.get("key", "")).startswith("group-"):
+            assert body[i + 1]["key"] == f"grid-{n['key'].removeprefix('group-')}-small"
+    # 카드 순서·key는 평평한 화면과 같다(load_more로 더 받은 쪽까지)
+    old = client.post("/api/ui/screen", json={"route": "news", "params": {"pages": "2"}}, headers=owner | {"X-Moonlet-UI": "42"}).json()
+    assert [c["key"] for g in grids for c in g["children"]] == [c["key"] for c in _cards(old)]
+    assert not [n for n in old["body"] if n["type"] == "grid"] and _cards(flat)
+
+
 def test_group_label():
     from moonlet_server.ui.screens.news import group_label
     now = datetime(2026, 11, 25, 3, 0)  # 25일 12:00 KST

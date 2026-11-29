@@ -183,6 +183,12 @@ def list_group(*rows: Node | None, **mod: Any) -> Node:
     return card(*rows, variant="list", padding="none", spacing="none", **mod)
 
 
+def grid(*children: Node | None, min_column: float = 340, max_columns: int = 3, **mod: Any) -> Node:
+    """카드 여러 열(렌더러 43, compat.GRID_RENDERER — DS "카드 여러 열"). 열 수 = 칸 폭에 min_column dp 열이 몇 개 들어가나(1~max_columns).
+    왼쪽→오른쪽, 위→아래로 채우고 같은 줄 카드는 높이를 맞춘다. 1열이면 카드를 평평하게 놓은 것과 똑같다. 42 이하 앱은 모른다 — 화면이 버전으로 가른다."""
+    return _node("grid", children=_children(children), min_column=min_column, max_columns=max_columns, **mod)
+
+
 def keyed(node, key: str):
     """노드에 key(설계 AR-41 — 화면 안에서 겹치지 않는, 데이터에서 나온 이름)를 단다. 없는 노드(None·False·[])는 그대로."""
     return {**node, "key": key} if node else node
