@@ -58,7 +58,8 @@ class HarnessIn(BaseModel):
     prompt: str = Field(max_length=400_000)  # CLI 기본 시스템 프롬프트 뒤에 덧붙일 글(모듈 프롬프트 전문)
     model: str | None = Field(default=None, max_length=100)
     cwd: str = Field(min_length=1, max_length=1000)
-    tools: list[str] = Field(default_factory=list, max_length=10)
+    # 개수는 크기 막이일 뿐 — 실을 수 있는 도구는 소속·대상마다 profile.limit이 정한다. 주식 노바 = 팩 10 + tf 5(DV-3745, test_nova가 모든 팩을 맞댄다)
+    tools: list[str] = Field(default_factory=list, max_length=40)
 
 
 class SessionIn(BaseModel):
