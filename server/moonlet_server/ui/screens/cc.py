@@ -1527,6 +1527,21 @@ def tf_node(ctx: UiContext, node_id: str):
     return next((n for n in tfcore.load_nodes(ctx.app.state.settings) if n.id == node_id), None)
 
 
+def tf_openable(ctx: UiContext, node_id: str) -> bool:
+    """이 사람이 그 tf 인스턴스의 티켓 화면(tf/ticket)을 열 수 있나 — tf 화면과 같은 권한 검사(tf.granted_instances).
+    못 여는 사람(가족 노바 대화, LEADER-1177)에게는 카드·진행 띠·글 속 번호를 누를 수 없게 그린다(UX-354 — 누르면 403이었다)."""
+    granted = tfcore.granted_instances(ctx.session, ctx.user)
+    if granted is None:
+        return True
+    node = tf_node(ctx, node_id)
+    return node is not None and node.instance in granted
+
+
+def human_turn(is_owner: bool) -> str:
+    """사람 차례 상태 글: 집주인에게는 "내 차례", 가족에게는 "집주인 차례"(가족은 tf에 답할 수 없다, UX-354)."""
+    return "내 차례" if is_owner else "집주인 차례"
+
+
 def ticket_pattern(board: dict) -> re.Pattern | None:
     """그 tf의 티켓 번호 꼴(`LEADER-123`). 접두어는 board에 보이는 티켓 번호에서 모은다 + 사람 앞 UP.
     `UTF-8`·`ISO-8601` 같은 글자는 접두어가 아니라 잡히지 않는다.
@@ -1620,12 +1635,17 @@ def tf_states(ctx: UiContext, events: list[dict], links: bool = True) -> dict:
     # 글 안 번호는 이 대화가 마지막으로 쓴 tf 인스턴스 것으로 본다(없으면 그리핀 기본 tf, LEADER-688)
     node_id = next((d["node"] for e in reversed(tf_events) if (d := e.get("data") or {}).get("node")),
                    ctx.app.state.settings.cc_tf_node)
+    # 티켓을 열 수 없는 사람(가족)에게는 카드·번호를 누를 수 없게(UX-354). 노드마다 한 번.
+    locked = {n for n in {(e.get("data") or {}).get("node") or "" for e in tf_events} | {node_id}
+              if not tf_openable(ctx, n)}
+    links = links and node_id not in locked
     pattern, tops = tf_prefix(ctx, node_id) if links and ctx.client_version >= LINK_RENDERER else (None, {})
     if pattern:
         tops = fresh_tops(tops, tf_board(ctx, node_id) if node_id in read else None,
                           [d.get("ticket") or "" for e in tf_events if (d := e.get("data") or {}).get("node") == node_id])
     return {"v": ctx.client_version, "tickets": states, "read": read, "inbox": inbox, "answered": answered,
-            "last_ask": last_ask, "pattern": pattern, "tops": tops, "node": node_id}
+            "last_ask": last_ask, "pattern": pattern, "tops": tops, "node": node_id,
+            "locked": locked, "owner": ctx.user.is_owner}
 
 
 def tf_answered(ctx: UiContext, node_id: str, tid: str) -> str:
@@ -1653,7 +1673,7 @@ def tf_ask_card(d: dict, tf_info: dict) -> dict:
     word = TF_KIND.get(d.get("kind"), "결정 요청")
     answered = tf_info["answered"].get(tid)
     choices = [str(c) for c in d.get("choices") or []] or ["확인"]
-    open_ticket = tf_info["v"] >= LINK_RENDERER and button(
+    open_ticket = tf_info["v"] >= LINK_RENDERER and node_id not in tf_info.get("locked", ()) and button(
         "tf에서 보기", open_menu("tf", "tf/ticket", node=node_id, t=tid), variant="text")
     if answered:  # 끝난 결정은 티켓 카드와 같은 가벼운 블록(LEADER-598). 답을 기다리는 카드는 눈에 띄게 tinted 그대로.
         return tf_block(
@@ -1770,24 +1790,25 @@ def band_line(e: dict, names: dict[str, str]) -> str:
 BAND_FOLD_OVER = 2
 
 
-def tf_band(summary: dict | None, board: dict | None, sid: int, v: int) -> dict | None:
+def tf_band(summary: dict | None, board: dict | None, sid: int, v: int, locked: bool = False) -> dict | None:
     """입력창 바로 위 진행 띠(LEADER-582 → 587 → 590 → 797): 행은 지시마다 [상태 점(내 답 기다림은 노란 알약) · 번호 · 담당]
     + 제목 두 줄까지. 누르면 그 tf 티켓(내 답 기다림이면 그 결정)을 바로 연다. 행 안에 접힌 메모는 없다(두 단계 접힘 금지).
     지시가 [BAND_FOLD_OVER]개 이하면 행을 그대로, 넘으면 "tf 진행 중 N · 내 답 N" 한 줄로 접고 펼치면 모든 행을 보인다.
     접음·펼침은 앱이 기기에 기억한다(disclosure remember, 렌더러 19 — 18 앱은 화면을 열 때마다 접힌 채).
-    렌더러 18 앱은 화면 dock(입력창 위에 떠 있는 버블)에, 17 이하는 본문 끝에 넣는다(cc.session). 끝난 지시는 board에서 빠져 띠에서도 사라진다."""
+    렌더러 18 앱은 화면 dock(입력창 위에 떠 있는 버블)에, 17 이하는 본문 끝에 넣는다(cc.session). 끝난 지시는 board에서 빠져 띠에서도 사라진다.
+    locked: 티켓을 열 수 없는 사람(가족, UX-354) — 행을 누를 수 없고, 답할 수 없는 "내 답"을 세지 않고, [모두 보기]가 없다."""
     entries = (summary or {}).get("band") or []
     if not entries:
         return None
     node_id = summary["node"]
     names = {m["address"]: tf_ui._module_name(m, (board or {}).get("leader", "")) for m in (board or {}).get("modules") or []}
-    asks = sum(1 for e in entries if e["ask"])
+    asks = 0 if locked else sum(1 for e in entries if e["ask"])
     rows = []
     for e in sorted(entries, key=lambda e: not e["ask"]):  # 내 답을 기다리는 행이 위 — 목록이 길어 스크롤돼도 먼저 보이게
         _, tone = band_stage(e)
-        root, ask = e["root"], e["ask"]
+        root, ask = e["root"], (None if locked else e["ask"])
         target = ask["id"] if ask else band_own(e)["id"]
-        go = open_menu("tf", "tf/ticket", node=node_id, t=target) if v >= LINK_RENDERER else open_menu("tf")
+        go = None if locked else open_menu("tf", "tf/ticket", node=node_id, t=target) if v >= LINK_RENDERER else open_menu("tf")
         mark = status("내 답", "human") if ask else status("", tone, style="dot")
         who = band_who(e, names)
         rows.append(column(
@@ -1803,7 +1824,7 @@ def tf_band(summary: dict | None, board: dict | None, sid: int, v: int) -> dict 
     return disclosure(
         " · ".join(x for x in (f"tf 진행 중 {len(entries)}", asks and f"내 답 {asks}") if x),
         *rows,
-        button("이 대화의 tf 지시 모두 보기", navigate("admin.cc/session/tickets", s=sid), variant="text"),
+        not locked and button("이 대화의 tf 지시 모두 보기", navigate("admin.cc/session/tickets", s=sid), variant="text"),
         head=summary_head, scroll=True, remember="cc.tf_band",
     )
 
@@ -1916,10 +1937,11 @@ def tf_ticket_card(d: dict, tf_info: dict) -> dict:
         state = ("gone", "")
     dot = None
     if state:
-        label, tone = {"gone": ("끝남", "done"), "human": ("내 차례", "human")}.get(
+        label, tone = {"gone": ("끝남", "done"), "human": (human_turn(tf_info.get("owner", True)), "human")}.get(
             state[0], (tf_ui.STATUS_LABELS.get(state[0], state[0]), tf_ui.STATUS_TONES.get(state[0], "idle")))
         dot = status(label, tone, style="dot_text")
-    go = open_menu("tf", "tf/ticket", node=node_id, t=tid) if tf_info["v"] >= LINK_RENDERER else open_menu("tf")
+    go = (None if node_id in tf_info.get("locked", ()) else  # 티켓을 열 수 없는 가족에게는 눌림 없음(UX-354)
+          open_menu("tf", "tf/ticket", node=node_id, t=tid) if tf_info["v"] >= LINK_RENDERER else open_menu("tf"))
     owner = state and state[0] in ("todo", "doing", "blocked") and state[1]
     return tf_block(
         text(f"tf에 맡김 · {tid}", style="label_small", color="text_muted"),
@@ -2602,7 +2624,8 @@ def session_screen(ctx: UiContext) -> dict:
     tf_sum = seen.get("tf_sum")
     chip = None  # 맨 위 tf 칩은 없앴다 — 이 대화의 tf 지시 [모두 보기]는 좌상단 배지 메뉴에만(LEADER-796)
     # 진행 띠는 입력창 바로 위에 떠 있는 버블(dock, 렌더러 18 — LEADER-587·590). 17 이하는 대화 맨 끝, 칩을 쓰는 옛 앱(렌더러 7 이하)은 칩 자리에.
-    band = tf_band(tf_sum, tf_board(ctx, tf_sum["node"]) if tf_sum else None, sid, v)
+    band = tf_band(tf_sum, tf_board(ctx, tf_sum["node"]) if tf_sum else None, sid, v,
+                   locked=bool(tf_sum) and not tf_openable(ctx, tf_sum["node"]))
     if v >= DOCK_RENDERER:
         extra["dock"], band = band, None
     topics += band_topics(tf_sum)
