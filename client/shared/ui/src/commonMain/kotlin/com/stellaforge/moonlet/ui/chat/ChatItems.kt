@@ -368,7 +368,8 @@ internal fun ChatRow(item: ChatItem, session: ChatSession, open: OpenLink, copy:
         "file" -> FileLine("📎 ${item.name}", item.url, open)
         "todos" -> TodoList(item.items)
         "tf_ticket" -> DisableSelection {
-            TfTicketCard(item.head, item.title.keepWords().found(), item.state, item.owner) { session.perform(item.action) }
+            // do가 없으면(티켓을 열 수 없는 가족, UX-354) 눌리는 모양도 없다
+            TfTicketCard(item.head, item.title.keepWords().found(), item.state, item.owner, item.action?.let { a -> { session.perform(a) } })
         }
         "tf_ask" -> TfAsk(item, session)
         "ask" -> AskRecord(item.question.orEmpty(), item.text.orEmpty(), tinted = false)

@@ -593,7 +593,8 @@ def _tf_ctx(tmp_path, board, version):
                 raise TfError("꺼짐")
             return board
     state = SimpleNamespace(settings=Settings(_env_file=None, tf_nodes_file=str(nodes)), tf=Tf())
-    return SimpleNamespace(app=SimpleNamespace(state=state), client_version=version), calls
+    owner = SimpleNamespace(is_owner=True)  # 집주인 — tf 티켓을 열 수 있다(가족 읽기 전용은 test_nova_guest_tf_readonly)
+    return SimpleNamespace(app=SimpleNamespace(state=state), client_version=version, user=owner, session=None), calls
 
 
 def test_tf_ticket_card_status_owner_and_open(tmp_path):

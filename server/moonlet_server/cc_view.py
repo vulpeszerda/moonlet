@@ -69,7 +69,10 @@ def from_command(cmd: dict | None) -> dict | None:
     return None
 
 
-def tf_ticket_do(node_id: str, tid: str) -> dict:
+def tf_ticket_do(node_id: str, tid: str, tf_info: dict | None = None) -> dict | None:
+    """누르면 tf 티켓. 그 tf의 티켓을 열 수 없는 사람(가족, tf_info["locked"])에게는 None — 눌림 없음(UX-354, 전에는 403)."""
+    if tf_info and node_id in tf_info.get("locked", ()):
+        return None
     return go("tf/ticket", node=node_id, t=tid)
 
 
@@ -133,12 +136,12 @@ def tf_ticket_item(d: dict, tf_info: dict) -> dict:
         state = ("gone", "")
     dot = None
     if state:
-        label, tone = {"gone": ("끝남", "done"), "human": ("내 차례", "human")}.get(
+        label, tone = {"gone": ("끝남", "done"), "human": (ui.human_turn(tf_info.get("owner", True)), "human")}.get(
             state[0], (tf_ui.STATUS_LABELS.get(state[0], state[0]), tf_ui.STATUS_TONES.get(state[0], "idle")))
         dot = {"label": label, "tone": tone}
     owner = state and state[0] in ("todo", "doing", "blocked") and state[1]
     return {"type": "tf_ticket", "head": f"tf에 맡김 · {tid}",
-            "title": d.get("title") or tid, "state": dot, "owner": owner or None, "do": tf_ticket_do(node_id, tid)}
+            "title": d.get("title") or tid, "state": dot, "owner": owner or None, "do": tf_ticket_do(node_id, tid, tf_info)}
 
 
 def tf_ask_item(d: dict, tf_info: dict) -> dict:
@@ -156,7 +159,7 @@ def tf_ask_item(d: dict, tf_info: dict) -> dict:
             "needs": f"{'·'.join(needs)}{tf_ui._josa(needs[-1], '은')} 코멘트를 적어야 해요" if needs else None,
             "label": f"{tid.split('.', 1)[-1]}에 답하기", "chips": tfcore.answer_chips(choices, free), "free": free,
             "max_files": tfcore.ANSWER_MAX_FILES, "chunk": tfcore.ANSWER_CHUNK,
-            "do": tf_ticket_do(node_id, tid)}
+            "do": tf_ticket_do(node_id, tid, tf_info)}
 
 
 def line_item(ev: dict, url, tf_info: dict | None) -> dict | None:
@@ -422,26 +425,27 @@ def waiting_data(waiting: dict | None) -> dict | None:
 
 # ── tf 진행 띠 · 칩 ──
 
-def band_data(summary: dict | None, board: dict | None, sid: int) -> dict | None:
+def band_data(summary: dict | None, board: dict | None, sid: int, locked: bool = False) -> dict | None:
     """입력창 위 진행 띠(SDUI tf_band와 같은 줄·같은 접는 기준). 접음·펼침은 앱이 기기에 기억한다.
     행: id = 지시 번호, who = 지금 담당 모듈 이름 → 앱이 `번호 · 담당` / 제목 두 줄로 그린다(LEADER-797).
-    line(진행 한 줄)은 그리지 않지만 옛 앱이 읽어 남긴다."""
+    line(진행 한 줄)은 그리지 않지만 옛 앱이 읽어 남긴다.
+    locked: 티켓을 열 수 없는 사람(가족, UX-354) — 행 do·all 없음, 답할 수 없는 "내 답"(ask·asks)을 세지 않는다."""
     entries = (summary or {}).get("band") or []
     if not entries:
         return None
     node_id = summary["node"]
     names = {m["address"]: tf_ui._module_name(m, (board or {}).get("leader", "")) for m in (board or {}).get("modules") or []}
-    asks = sum(1 for e in entries if e["ask"])
+    asks = 0 if locked else sum(1 for e in entries if e["ask"])
     rows = []
     for e in sorted(entries, key=lambda e: not e["ask"]):
         _, tone = ui.band_stage(e)
         root, ask = e["root"], e["ask"]
-        rows.append({"ask": bool(ask), "tone": tone, "id": root["id"], "who": ui.band_who(e, names),
+        rows.append({"ask": bool(ask) and not locked, "tone": tone, "id": root["id"], "who": ui.band_who(e, names),
                      "title": e["title"], "line": ui.band_line(e, names),
-                     "do": tf_ticket_do(node_id, ask["id"] if ask else ui.band_own(e)["id"])})
+                     "do": None if locked else tf_ticket_do(node_id, ask["id"] if ask else ui.band_own(e)["id"])})
     return {"rows": rows, "fold": len(entries) > ui.BAND_FOLD_OVER, "count": len(entries), "asks": asks,
             "summary": " · ".join(x for x in (f"tf 진행 중 {len(entries)}", asks and f"내 답 {asks}") if x),
-            "all": go("admin.cc/session/tickets", s=sid)}
+            "all": None if locked else go("admin.cc/session/tickets", s=sid)}
 
 
 def chips_data(s: dict) -> list[dict]:
@@ -635,7 +639,8 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None, hav
     if not offline:
         seen["tf_sum"] = ui.tf_session_links(ctx, sid) if tf_on else None
     tf_sum = seen.get("tf_sum")
-    band = band_data(tf_sum, ui.tf_board(ctx, tf_sum["node"]) if tf_sum else None, sid)
+    band = band_data(tf_sum, ui.tf_board(ctx, tf_sum["node"]) if tf_sum else None, sid,
+                     locked=bool(tf_sum) and not ui.tf_openable(ctx, tf_sum["node"]))
     topics += ui.band_topics(tf_sum)
     can_regen = bool(s.get("regen") and "session.regen" in c and not closed and not offline and not stoppable and not live)
     items = chat(events, url, tf_info=tf_info, regen=can_regen, sid=sid, open_asks=None if offline else {a["id"] for a in asks})

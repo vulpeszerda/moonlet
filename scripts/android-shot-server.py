@@ -123,6 +123,12 @@ NOVA_ANSWER = ["연준이 금리를 그대로 두면 국내 은행도 대출 금
                "변동금리 대출이라면 다음 금리 조정 때 지금과 비슷한 이자가 나올 가능성이 커요.",
                "다만 한은이 따로 움직일 수 있으니 1월 금통위 결과를 함께 보면 좋아요."]
 NOVA_STEP = 2.0
+GUEST_TF_SID = 950  # --family: 가족 기사 토론 대화(tf 카드·진행 띠, 아래 seed에서 만든다)
+GUEST_TF_EVENTS = [cc_fixtures._ev(1, "user", {"text": "다크 모드 있으면 좋겠어. tf에 보내 줘"}, GUEST_TF_SID),
+                   cc_fixtures._ev(2, "tf_ticket", {"ticket": "LEADER-590", "title": "다크 모드 요청", "node": "tftf:/"}, GUEST_TF_SID),
+                   cc_fixtures._ev(3, "text", {"text": "LEADER-590으로 보냈어요. 집주인 결정 UP-14를 기다리고 있어요."}, GUEST_TF_SID),
+                   cc_fixtures._ev(4, "tf_ticket", {"ticket": "UP-14", "title": "머지 요청: PR #370", "node": "tftf:/"}, GUEST_TF_SID),
+                   cc_fixtures._ev(5, "turn_end", {"status": "ok", "duration_ms": 4000}, GUEST_TF_SID)]
 
 
 class ShotNovaEngine(ShotEngine):
@@ -150,6 +156,8 @@ class ShotNovaEngine(ShotEngine):
         return time.time() - self.sent[sid][1] >= len(NOVA_ANSWER) * NOVA_STEP
 
     def events(self, sid, limit=30):
+        if sid == GUEST_TF_SID:
+            return GUEST_TF_EVENTS[-limit:]
         if sid not in self.nova:
             return super().events(sid, limit)
         text, at = self.sent[sid]
@@ -210,6 +218,16 @@ with news_db.open() as s:
             crew.permissions.append(RolePermission(permission_key="news"))
         s.add(User(email=guest, display_name="가족", role_key="crew", status=UserStatus.ACTIVE))
         s.commit()
+        # 가족 기사 토론 대화(DV-3775, UX-354): tf 카드·진행 띠가 누를 수 없는 읽기 전용으로 보이는지 —
+        # moonlet://admin.cc/session?s=950. 지시 셋(띠가 접힌다), 그중 LEADER-590은 집주인 결정 UP-14를 기다린다.
+        gid = s.query(User).filter(User.email == guest).one().id
+        now = time.time()
+        FakeEngine.scoped_ = [*FakeEngine.scoped_, {**cc_fixtures.SESSIONS[0], "id": GUEST_TF_SID, "repo_id": 0, "title": "다크 모드 요청",
+                                                    "status": "idle", "scope": "nova", "target": f"news.article:1:u{gid}",
+                                                    "backend": "claude", "created_at": now, "updated_at": now}]
+        TF_LINKS.extend({**TF_LINKS[0], "id": 40 + i, "session_id": GUEST_TF_SID, "root": r, "title": t}
+                        for i, (r, t) in enumerate([("LEADER-581", "세션 목록 아이콘"), ("LEADER-582", "입력창 위 진행 띠"),
+                                                    ("LEADER-590", "다크 모드 요청")]))
 news = fill_news(news_db, owner_id)
 with news_db.open() as s:
     s.get(NewsIssue, news["issues"][0]).questions = ["내 대출 금리엔 어떤 영향이 있어?", "환율은 어떻게 될까?"]
