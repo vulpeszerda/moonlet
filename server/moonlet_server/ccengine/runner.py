@@ -554,7 +554,7 @@ class Engine:
 
     def _check_harness(self, h: dict | None, scope: str, target: str = "") -> dict:
         """서버가 준 하네스를 그 소속·대상 프로필의 한도로 검사한다: 도구는 profile.limit 안(tf_module = READ_TOOLS,
-        nova = READ_TOOLS + 노바 읽기 도구 NOVA_TOOLS, 그리고 노바 tf 대상(NOVA_TF_TARGETS — admin.cc·news)만 tf 도구 TF_TOOLS,
+        nova = READ_TOOLS + 노바 읽기 도구 NOVA_TOOLS, 그리고 노바면 tf 도구 TF_TOOLS(대상 무관, LEADER-1176),
         노바 브리핑 홈(NOVA_NEWS_TARGETS — 정확히 news)만 구성 쓰기 NEWS_TOOLS),
         실행 위치는 있는 절대 경로 폴더(배포 클론 밖)."""
         if not h:

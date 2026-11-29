@@ -470,10 +470,7 @@
    "bad_harness",
    "이 대화의 도구는 Read·Glob·Grep 안에서만 돼요"
   ],
-  "nova_tf_tool": [
-   "bad_harness",
-   "이 대화의 도구는 Read·Glob·Grep·mcp__moonlet_nova__find_sessions·mcp__moonlet_nova__read_session·mcp__moonlet_nova__session_status·mcp__moonlet_nova__list_schedules 안에서만 돼요"
-  ]
+  "nova_tf_tool": null
  },
  "griffin_overlay": [
   "<server>/.venv/bin/python",

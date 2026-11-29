@@ -135,6 +135,45 @@ def orderbook(stock, user_id: int, symbol: str) -> dict[str, Any]:
             "bids": [_pick(x, ("price", "volume")) for x in (b.get("bids") or [])[:BOOK_LEVELS]]}
 
 
+NEWS_MAX = 10  # 뉴스 도구 한 번에 돌려주는 기사 수 상한(기본 5)
+
+
+def _info_of(stock, user_id: int, symbol: str) -> dict[str, Any]:
+    info = next((x for x in stock.stocks(user_id, [symbol]) if x.get("symbol") == symbol), None)
+    if info is None:
+        raise StockError("no_stock", "없는 종목이다. find_stock으로 코드를 찾아라")
+    return info
+
+
+def news(stock, user_id: int, symbol: str, count: Any = None) -> dict[str, Any]:
+    """종목 화면 뉴스 칸과 같은 함수(stock/info.news — 종목 이름으로 구글 뉴스 RSS 최근 7일, 30분 캐시, LEADER-1175)."""
+    name = str(_info_of(stock, user_id, symbol).get("name") or "")
+    try:
+        n = max(1, min(NEWS_MAX, int(count)))
+    except (TypeError, ValueError):
+        n = 5
+    got = stock.info.news(name, n)
+    out: dict[str, Any] = {"symbol": symbol, "name": name, "articles": [
+        {"title": a.title, "press": a.press, "url": a.url, "published": a.published.isoformat(timespec="minutes") + "Z" if a.published else None}
+        for a in got]}
+    if not got:
+        out["note"] = "찾은 뉴스가 없다(최근 7일)"
+    return out
+
+
+def filings(stock, user_id: int, symbol: str) -> dict[str, Any]:
+    """종목 화면 공시 칸과 같은 함수(stock/info.filings — DART 최근 90일, 국내 종목만)."""
+    info = _info_of(stock, user_id, symbol)
+    if str(info.get("currency") or "") != "KRW":
+        return {"symbol": symbol, "name": info.get("name"), "filings": [], "note": "공시는 국내 종목만 볼 수 있다"}
+    got = stock.info.filings(symbol)
+    out: dict[str, Any] = {"symbol": symbol, "name": info.get("name"),
+                           "filings": [{"title": f.title, "day": f.day.isoformat(), "url": f.url} for f in got]}
+    if not got:
+        out["note"] = "찾은 공시가 없다(최근 90일)"
+    return out
+
+
 def _draft_view(o) -> dict[str, Any]:
     return {"id": o.id, "status": o.status, "title": o.title, "text": o.text, "expires_at": t.at_ms(o.expires_ms).isoformat(timespec="seconds"),
             "made_on": o.view.get("made_on"), "warnings": list(o.warnings)}
@@ -185,6 +224,10 @@ def run(stock, user_id: int, op: str, a: dict[str, Any]) -> dict[str, Any]:
             return quote(stock, user_id, symbol)
         if op == "orderbook":
             return orderbook(stock, user_id, symbol)
+        if op == "news":
+            return news(stock, user_id, symbol, a.get("count"))
+        if op == "filings":
+            return filings(stock, user_id, symbol)
         if op == "draft_order":
             return draft_order(stock, user_id, symbol, str(a.get("side") or ""), a.get("quantity"), str(a.get("order_type") or ""), a.get("price"))
     except StockError as e:

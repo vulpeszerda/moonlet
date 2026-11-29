@@ -16,7 +16,8 @@ from .stock_mcp import OPS
 
 _KEYS = {"text": 50, "symbol": 20, "side": 4, "order_type": 6, "price": 30, "status": 6,
          # 위임장 초안(draft_mandate) — 서명·고치기·넓히기 op는 없다
-         "sides": 4, "max_quantity": 12, "price_min": 30, "price_max": 30, "day_count": 12, "day_amount": 30, "until": 10, "owner_said": 500}
+         "sides": 4, "max_quantity": 12, "price_min": 30, "price_max": 30, "day_count": 12, "day_amount": 30, "until": 10, "owner_said": 500,
+         "count": 3}  # 뉴스 기사 수(news, LEADER-1175)
 
 
 async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:

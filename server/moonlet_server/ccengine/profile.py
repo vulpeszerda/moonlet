@@ -43,8 +43,8 @@ TF_RULES = Path(__file__).with_name("tf_rules.md")  # tf 창구 규칙 층 — �
 GRIFFIN, TF_MODULE, NOVA = "griffin", "tf_module", "nova"  # 소속(store.GRIFFIN·서버 chat_plugins와 같은 값)
 TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer", "cancel"))
 TF_SERVER = "moonlet_tf"
-# tf 쓰기를 여는 노바 대상(메뉴 키). 여기 없는 노바 팩·tf 모듈 대화가 tf 도구를 실으면 엔진이 거절한다(LEADER-934 3절)
-NOVA_TF_TARGETS = frozenset({"admin.cc", "news"})
+# tf 쓰기는 노바 세션이면 대상과 상관없이 연다(LEADER-1176 "모든 노바는 moonlet tf에 티켓 보낼 수 있어야" — 앞으로 더할 팩 포함).
+# tf 모듈 대화·모르는 소속이 tf 도구를 실으면 엔진이 거절한다(LEADER-934 3절). 확인 규칙(초안 먼저·owner_said)은 tf_rules.md 그대로
 # 브리핑 구성 쓰기(NEWS_TOOLS, news_mcp.py)를 여는 노바 대상 — 정확히 `news`(브리핑 홈)만(설계 AR-52 4절, ③ PR-6).
 # 기사 토론(`news.article:…`)·그리핀 팩·tf 모듈 대화가 실으면 엔진이 거절한다
 NOVA_NEWS_TARGETS = frozenset({"news"})
@@ -95,10 +95,10 @@ class AgentProfile:
         return replace(self, prompt=prompt, tools=tools, model=model, effort=effort, env=self.env if desk else ())
 
     def limit(self, scope: str, target: str) -> tuple[str, ...]:
-        """이 소속·대상이 실을 수 있는 도구: 프로필 tool_limit(+ 노바 tf 대상이면 tf 도구, + 노바 브리핑 홈이면 구성 쓰기).
+        """이 소속·대상이 실을 수 있는 도구: 프로필 tool_limit(+ 노바면 tf 도구, + 노바 브리핑 홈이면 구성 쓰기).
         하네스 소속은 늘 한도가 있다."""
         out = self.tool_limit or READ_TOOLS
-        if scope == NOVA and target in NOVA_TF_TARGETS:
+        if scope == NOVA:
             out += TF_TOOLS
         if news_allowed(scope, target):
             out += NEWS_TOOLS
@@ -127,7 +127,7 @@ PROFILES: dict[str, AgentProfile] = {p.name: p for p in (
                  env=(*MCP_ENV, "MOONLET_CC_PROTECTED", "MOONLET_CC_TOOL", "MOONLET_CC_TF_GUARD")),
     # tf 모듈 대화(#571 3단계): 모듈 홈을 읽기만. 서버 하네스(모듈 프롬프트·모델·도구)로 돈다
     AgentProfile(TF_MODULE, mcp=(UI_SERVER,), tool_limit=READ_TOOLS),
-    # 노바(LEADER-889): 메뉴별 도우미. 엔진 MCP moonlet_nova의 읽기 도구 + (그리핀 팩만, NOVA_TF_TARGETS) tf 창구 다섯(LEADER-934).
+    # 노바(LEADER-889): 메뉴별 도우미. 엔진 MCP moonlet_nova의 읽기 도구 + tf 창구 다섯(모든 노바 팩, LEADER-934·1176).
     # 모델·노력은 대화에서 고른다(switchable). 백엔드는 도구 제한을 실행 전에 지키는 꼴(백엔드마다 nova_argv)을 진짜 CLI로 잰 것만
     # (docs/chat-core.md 노바 백엔드 표, Moonlet #733 — 셸·쓰기·밖 읽기·다른 MCP가 실행 전에 막힘)
     # 브리핑 홈(NOVA_NEWS_TARGETS)만 구성 쓰기 `moonlet_news`(설계 AR-52 4절), 계산기 대상(calc_allowed)만 계산 `moonlet_calc`(LEADER-1047),
@@ -138,8 +138,9 @@ PROFILES: dict[str, AgentProfile] = {p.name: p for p in (
 
 
 def tf_allowed(scope: str | None, target: str | None) -> bool:
-    """tf 창구(`/v1/hook/tf`)를 쓸 수 있는 세션 소속: 그리핀 세션, 또는 tf를 연 노바 대상(LEADER-934 3절). 그 밖은 토큰이 있어도 거절."""
-    return (scope or GRIFFIN) == GRIFFIN or (scope == NOVA and (target or "") in NOVA_TF_TARGETS)
+    """tf 창구(`/v1/hook/tf`)를 쓸 수 있는 세션 소속: 그리핀 세션, 또는 노바 세션(대상 무관 — `stock:<코드>`·`calc:<slug>`·
+    `news.article:<기사>:u<사람>` 포함, LEADER-1176). 그 밖(tf 모듈 대화 등)은 토큰이 있어도 거절(LEADER-934 3절)."""
+    return (scope or GRIFFIN) == GRIFFIN or scope == NOVA
 
 
 def news_allowed(scope: str | None, target: str | None) -> bool:
