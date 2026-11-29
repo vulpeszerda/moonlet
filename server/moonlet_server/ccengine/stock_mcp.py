@@ -1,4 +1,4 @@
-"""주식 MCP 서버 `moonlet_stock`(집주인 지시 LEADER-1141, 화면 UX-334) — 노바 주식 대화의 도구: 읽기 여섯 + 주문 초안 하나.
+"""주식 MCP 서버 `moonlet_stock`(집주인 지시 LEADER-1141, 화면 UX-334) — 노바 주식 대화의 도구: 읽기 여덟(뉴스·공시 LEADER-1175) + 주문·위임장 초안.
 
 부동산 계산기(`calc_mcp.py`)와 같은 꼴의 얇은 중계다: 엔진 `/v1/hook/stock`(stockdesk.py)이 세션 대상을 보고
 Moonlet 서버 로컬 창구(`rc_local.py`의 `/stock/*`)에 묻는다. 조회는 서버가 주식 화면과 같은 함수(stock/service.py)로 한다.
@@ -13,7 +13,7 @@ import sys
 from .permission_mcp import _post, _text
 
 SERVER_NAME = "moonlet_stock"
-OPS = ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "draft_order", "draft_mandate")
+OPS = ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "news", "filings", "draft_order", "draft_mandate")
 TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in OPS)
 
 _SYMBOL = {"type": "string", "description": "종목 코드(국내 6자리 예 005930, 미국 티커 예 AAPL). 모르면 find_stock"}
@@ -32,6 +32,14 @@ _TOOLS = [
                                       "+ 확인을 기다리는 초안(waiting).",
      "inputSchema": {"type": "object", "properties": {"status": {"type": "string", "enum": ["OPEN", "CLOSED"]},
                                                       "symbol": {"type": "string", "description": "이 종목만(선택)"}}, "required": ["status"]}},
+    {"name": "news", "description": "종목 하나의 최근 7일 뉴스(종목 화면 뉴스 칸과 같은 자료 — 종목 이름으로 찾은 구글 뉴스, 새 것부터). "
+                                    "결과: articles[title·press(매체)·url·published(UTC)]. 비어 있으면 찾은 뉴스가 없는 것이다.",
+     "inputSchema": {"type": "object", "properties": {"symbol": _SYMBOL,
+                                                      "count": {"type": "integer", "minimum": 1, "maximum": 10, "description": "기사 수(기본 5)"}},
+                     "required": ["symbol"]}},
+    {"name": "filings", "description": "국내 종목의 최근 90일 DART 공시(종목 화면 공시 칸과 같은 자료, 새 것부터 3건). 결과: filings[title·day·url]. "
+                                       "해외 종목이면 note에 '공시는 국내 종목만'.",
+     "inputSchema": {"type": "object", "properties": {"symbol": _SYMBOL}, "required": ["symbol"]}},
     {"name": "draft_order", "description": "매수·매도 주문 초안을 만든다(보내지 않는다). 집주인 앱의 '확인을 기다리는 주문'에 2분 동안 뜨고, "
                                            "집주인이 확인 화면에서 지문을 대야 나간다. 검산(살 수 있는 돈·팔 수 있는 수량·호가 단위·상하한가)에 걸리면 ok false와 error. "
                                            "결과: id(초안 번호 — 확인 화면 링크에 쓴다)·요약·만료 시각.",

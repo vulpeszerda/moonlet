@@ -34,7 +34,12 @@ def test_server_pack_names_the_same_read_tools_as_the_engine():
     assert list(nova_packs.NOVA_READ_TOOLS) == NOVA_TOOLS
     assert nova_packs.TF_TOOLS == profile.TF_TOOLS
     assert nova_packs.pack("admin.cc").tools == nova_packs.NOVA_READ_TOOLS + nova_packs.TF_TOOLS
-    assert set(profile.NOVA_TF_TARGETS) <= set(nova_packs.PACKS)
+    # 모든 팩이 tf 창구를 싣고(LEADER-1176), 엔진은 노바면 대상 꼴(`:` 붙은 것 포함)과 상관없이 허락한다
+    for target in ("admin.cc", "news", "news.article:1:u1", "calc", "calc:loan", "stock", "stock:005930"):
+        p = nova_packs.pack(target)
+        assert p.tools[-len(nova_packs.TF_TOOLS):] == nova_packs.TF_TOOLS, target
+        assert set(p.tools) <= set(profile.of("nova").limit("nova", target)), target
+        assert profile.tf_allowed("nova", target), target
     assert nova_packs.NEWS_TOOLS == profile.NEWS_TOOLS and set(profile.NOVA_NEWS_TARGETS) == {nova_packs.NEWS}
 
 

@@ -10,7 +10,7 @@
   `POST /v1/sessions/{sid}/tf`로 넘기면 `notify()`가 알림 줄(`tf_notice`)을 남기고 깨우기 규칙(4.3)을 적용한다.
 - 깨우기: 첫 소식 뒤 2분, 직전 깨우기 뒤 10분까지 모아 한 턴. 세션당 하루 6번·전체 하루 20번. 깨우기 턴은 한 번에 하나.
   끝난 세션은 깨우지 않는다. 넘으면 `tf_unwoken`(서버가 푸시). 횟수는 `tf_wake` 이벤트를 센다(표를 더 두지 않는다).
-- 쓰는 곳: 그리핀 세션과 노바 그리핀 팩 대화(profile.tf_allowed, LEADER-934). 노바는 경유가 `노바 대화 N`이고 파일을 붙이지 않는다.
+- 쓰는 곳: 그리핀 세션과 모든 노바 대화(profile.tf_allowed, LEADER-934·1176). 노바는 경유가 `노바 대화 N`이고 파일을 붙이지 않는다.
 tf 엔진은 바꾸지 않는다. 표준 라이브러리만 쓴다.
 """
 
@@ -228,7 +228,7 @@ class TfDesk:
         if not self.e.backend(sid).agent:  # 에이전트 세션(claude·grok·Codex·OpenCode)은 모두 쓴다(DV-618, 집주인 지시 LEADER-614)
             return {"ok": False, "error": "tf 창구는 에이전트 세션에서만 쓸 수 있다"}
         s = self.e.store.session(sid)
-        if not s or not profile.tf_allowed(s["scope"], s["scope_target"]):  # 그리핀 세션·노바 그리핀 팩만(LEADER-934 3절)
+        if not s or not profile.tf_allowed(s["scope"], s["scope_target"]):  # 그리핀 세션·노바 대화만(LEADER-934 3절·1176)
             return {"ok": False, "error": "이 대화는 tf 창구를 쓸 수 없다"}
         if s["scope"] == profile.NOVA and args.get("files"):
             return {"ok": False, "error": "노바 대화는 tf에 파일을 붙일 수 없다 — files 없이 보내라"}

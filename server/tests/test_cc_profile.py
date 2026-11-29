@@ -83,7 +83,8 @@ def _snapshot(cfg, tmp: Path, monkeypatch) -> tuple[dict, list[str]]:  # noqa: F
     for name, scope, tools in (("tf_bash", "tf_module", ("Read", "Bash")), ("tf_nova_tool", "tf_module", nova_tools),
                                ("tf_tf_tool", "tf_module", ("Read", runner.TF_TOOLS[0])),
                                ("nova_tf_tool", "nova", ("Read", runner.TF_TOOLS[0]))):
-        # 빈 도구(nova_empty)는 #772부터 받는다 — test_cc_nova_tf.py의 도구 없는 하네스 시험이 본다
+        # 빈 도구(nova_empty)는 #772부터 받는다 — test_cc_nova_tf.py의 도구 없는 하네스 시험이 본다.
+        # nova_tf_tool은 LEADER-1176부터 받는다(노바면 대상 무관 tf) — 기준 파일의 그 칸을 null로 고쳤다
         try:
             e._check_harness(_harness(home, tools), scope)
             refused[name] = None
@@ -212,20 +213,21 @@ def test_profile_table():
         ("claude", "codex", "grok", "kimi", "opencode"))  # 도구 제한을 실행 전에 지키는 꼴을 잰 것만(#733)
     assert not t.switchable
     assert profile.of("모르는 소속").tool_limit == runner.READ_TOOLS  # 모르는 소속도 읽기 전용
-    # tf 도구 한도: 노바 그리핀 팩(admin.cc)만
+    # tf 도구 한도: 노바면 대상 무관(LEADER-1176) · tf 모듈 대화·모르는 소속은 안 됨
     assert n.limit("nova", "admin.cc") == runner.READ_TOOLS + runner.NOVA_TOOLS + runner.TF_TOOLS
-    assert n.limit("nova", "home.photos") == runner.READ_TOOLS + runner.NOVA_TOOLS
+    assert n.limit("nova", "home.photos") == runner.READ_TOOLS + runner.NOVA_TOOLS + runner.TF_TOOLS
     assert t.limit("tf_module", "admin.cc") == runner.READ_TOOLS
     assert [profile.tf_allowed(*x) for x in (("griffin", ""), (None, None), ("nova", "admin.cc"), ("nova", "home.photos"),
-                                             ("tf_module", "moonlet:/DV"))] == [True, True, True, False, False]
-    # 브리핑 ③ PR-6: 브리핑 홈(news)은 tf 창구 + 구성 쓰기, 기사 토론은 그대로 읽기만
+                                             ("nova", "stock:005930"), ("nova", "calc:loan"), ("nova", "news.article:1:u1"),
+                                             ("tf_module", "moonlet:/DV"), ("모름", "admin.cc"))] == [True, True, True, True, True, True, True, False, False]
+    # 브리핑 ③ PR-6: 브리핑 홈(news)은 tf 창구 + 구성 쓰기, 기사 토론은 tf 창구만(구성 쓰기 없음)
     assert n.limit("nova", "news") == runner.READ_TOOLS + runner.NOVA_TOOLS + runner.TF_TOOLS + profile.NEWS_TOOLS
-    assert n.limit("nova", "news.article:1:u1") == runner.READ_TOOLS + runner.NOVA_TOOLS
+    assert n.limit("nova", "news.article:1:u1") == runner.READ_TOOLS + runner.NOVA_TOOLS + runner.TF_TOOLS
     assert [profile.news_allowed(*x) for x in (("nova", "news"), ("nova", "news.article:1:u1"), ("nova", "admin.cc"),
                                                ("griffin", "news"), (None, None), ("tf_module", "news"))] == [
         True, False, False, False, False, False]
     # 부동산 계산기(LEADER-1047): `calc`·`calc:<slug>`만 계산 도구
-    assert n.limit("nova", "calc:loan") == runner.READ_TOOLS + runner.NOVA_TOOLS + profile.CALC_TOOLS
+    assert n.limit("nova", "calc:loan") == runner.READ_TOOLS + runner.NOVA_TOOLS + runner.TF_TOOLS + profile.CALC_TOOLS
     assert [profile.calc_allowed(*x) for x in (("nova", "calc"), ("nova", "calc:loan"), ("nova", "calc:a:b"), ("nova", "calc:"),
                                                ("griffin", "calc"), ("nova", "news"))] == [True, True, False, False, False, False]
 

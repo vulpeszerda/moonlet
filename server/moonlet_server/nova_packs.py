@@ -2,9 +2,9 @@
 
 노바(Nova)는 Moonlet 메뉴마다 붙는 AI 도우미다. 소속(scope)은 `nova`, 대상(target)은 메뉴 키(예: `admin.cc` = 그리핀)다.
 - 팩 더하기 = 아래 `PACKS`에 한 줄. 버튼은 그 메뉴 화면이 직접 넣는다(앱 `NovaButton(menu)` — 공통 토글·설정 없음).
-- 그리핀 팩: 엔진 MCP `moonlet_nova`(ccengine/nova_mcp.py)의 읽기 도구 + tf 창구 `moonlet_tf` 다섯(LEADER-934 — 그리핀 세션과 같은 도구·
-  같은 확인 규칙, 엔진이 이 대상에만 허락한다). 파일 수정·명령 실행·세션 열기·보관·예약 등록은 없다.
-- 주식 팩(LEADER-1141): 엔진 MCP `moonlet_stock`의 읽기 도구 + 주문 초안. 주문을 보내는 도구는 없다 — 확정은 앱 확인 화면 + 지문.
+- 모든 팩: tf 창구 `moonlet_tf` 다섯(LEADER-934·1176 — 그리핀 세션과 같은 도구·같은 확인 규칙, NovaPack.tools가 늘 붙인다).
+- 그리핀 팩: 엔진 MCP `moonlet_nova`(ccengine/nova_mcp.py)의 읽기 도구. 파일 수정·명령 실행·세션 열기·보관·예약 등록은 없다.
+- 주식 팩(LEADER-1141): 엔진 MCP `moonlet_stock`의 읽기 도구(뉴스·공시 포함, LEADER-1175) + 주문 초안. 주문을 보내는 도구는 없다 — 확정은 앱 확인 화면 + 지문.
 - 에이전트(BACKENDS)·모델·노력은 대화에서 고른다(새 대화 에이전트 칩·입력창 모델 칩). MODEL은 Claude의 기본값일 뿐이다.
 """
 
@@ -30,8 +30,20 @@ class NovaPack:
     menu: str  # 메뉴 키 = 세션 target
     label: str  # 메뉴 이름(앱 바 아래 줄)
     prompt: str  # CLI 기본 시스템 프롬프트 뒤에 붙일 글
-    tools: tuple[str, ...]  # 보이고 허용하는 도구(엔진이 nova 소속에만 허락하는 이름)
+    own_tools: tuple[str, ...]  # 이 팩만의 도구(엔진이 nova 소속에만 허락하는 이름)
     greeting: str  # 새 대화 빈 화면 안내 아래 줄
+
+    @property
+    def tools(self) -> tuple[str, ...]:
+        """보이고 허용하는 도구 = 팩 도구 + tf 창구(LEADER-1176 "모든 노바는 moonlet tf에 티켓 보낼 수 있어야" — 새 팩도 빠지지 않게
+        팩마다 적지 않고 여기서 늘 붙인다. 확인 규칙은 엔진이 tf 도구를 실은 턴에 붙이는 tf_rules.md 그대로)."""
+        return self.own_tools + TF_TOOLS
+
+
+# 팩 프롬프트에 넣는 tf 한 줄 — 쓰는 법·확인 규칙 전문은 엔진이 tf 도구를 실은 턴에 붙인다(ccengine/tf_rules.md)
+TF_LINE = """- tf 창구(moonlet_tf): send(지시 보내기) · show(티켓 보기) · inbox(집주인 답을 기다리는 것) · answer(결정에 답하기) · cancel(보낸 것 취소).
+  이 메뉴로 안 되는 요청(새 기능·화면·고칠 것)은 send로 moonlet tf(Moonlet을 고치는 모듈 팀)에 개발 지시를 보낼 수 있다.
+  send·answer는 초안을 대화에 먼저 보이고 집주인이 확인한 말을 owner_said에 원문 그대로 넣어야 나간다. 확인 말 없이는 보내지 마라."""
 
 
 GRIFFIN_PROMPT = """너는 노바다. Moonlet 앱 그리핀 메뉴의 AI 도우미다.
@@ -64,7 +76,10 @@ ARTICLE_PROMPT = """너는 노바다. Moonlet 앱 브리핑 메뉴의 AI 도우�
 - 기사에 있는 것과 네가 아는 배경을 구분해 말한다. 기사에 없는 숫자·사실은 지어내지 마라.
 - 해외 기사는 한국(경제·산업·생활)에 무슨 뜻인지 한 줄 붙여 주면 좋다.
 - 아래 '같은 소식의 다른 기사'는 같은 사건을 다룬 다른 언론 기사다. 매체마다 다른 점(숫자·관점·새 사실)이 있으면 어느 매체인지 밝혀 비교해 준다.
-- 도구는 없다. 맥락에 없는 다른 기사를 찾아 달라는 부탁에는 할 수 없다고 말해라."""
+- 기사를 찾는 도구는 없다. 맥락에 없는 다른 기사를 찾아 달라는 부탁에는 할 수 없다고 말해라.
+
+도구:
+""" + TF_LINE
 
 NEWS_PROMPT = """너는 노바다. Moonlet 앱 브리핑 메뉴의 AI 도우미다.
 브리핑은 하루 다섯 번(07·11·15·19·23시) 뉴스를 모아 국내경제·해외경제·AI·안드로이드·부동산 관점으로 가장 임팩트 있는 소식을 피드로 보여 주는 메뉴다.
@@ -93,6 +108,7 @@ CALC_PROMPT = """너는 노바다. Moonlet 앱 부동산 계산기 메뉴의 AI 
 - list_calcs: 계산기 목록(묶음·slug·이름).
 - describe_calc(slug): 그 계산기 칸 설명(이름·종류·단위·필수·기본값·선택지·보이는 조건 shown_when·세부 조건 detail).
 - calculate(slug, values): 계산. 손으로 [계산하기]를 누른 것과 같다 — 계산 화면·결과 화면에도 이 값과 결과가 남는다.
+""" + TF_LINE + """
 
 순서(지켜라):
 1. 무슨 계산인지 정한다. 애매하면 후보 2~3개를 이름으로 묻는다.
@@ -105,7 +121,7 @@ CALC_PROMPT = """너는 노바다. Moonlet 앱 부동산 계산기 메뉴의 AI 
 같은 값으로 거듭 계산하지 마라 — 계산 API 한도(1시간 500회·하루 3,000회)를 손 계산과 함께 쓴다. 값이 바뀔 때만 다시 부른다.
 아래 '이 계산기에 마지막으로 넣은 값'이 있으면 그 값을 써도 되지만, 쓸 때는 "지난번 넣은 값 ○○으로 할게요"처럼 대화에 밝힌다.
 도구 결과에 없는 숫자·세율을 지어내지 마라. 계산이 실패하면 받은 안내(error)를 그대로 전하고 고칠 값을 묻는다.
-할 수 없는 것: 계산기 밖의 일(시세 찾기, 파일·명령 등). 그런 부탁엔 할 수 없다고 말한다.
+할 수 없는 것: 계산기 밖의 일(시세 찾기, 파일·명령 등). 그런 부탁엔 할 수 없다고 말한다(Moonlet에 기능을 더해 달라는 부탁이면 tf로 보내는 길을 제안해도 된다).
 
 계산이 끝나면 답은 이 꼴로(위에서부터):
 1. 결론 한 줄, 굵게. 예: **취득세 등 합계 1,100만 원**이에요.
@@ -131,8 +147,11 @@ STOCK_PROMPT = """너는 노바다. Moonlet 앱 주식 메뉴의 AI 도우미다
 - orderbook(symbol): 호가(매도·매수 각 5단계).
 - holdings: 보유 종목과 살 수 있는 돈.
 - orders(status): 토스 주문 내역(OPEN 진행 중 · CLOSED 끝난 것 = 체결·취소)과 확인을 기다리는 초안.
+- news(symbol, count): 그 종목의 최근 7일 뉴스(제목·매체·링크·시각, 종목 화면 뉴스 칸과 같은 자료).
+- filings(symbol): 국내 종목의 최근 90일 공시(제목·날짜·링크). 해외 종목은 공시가 없다.
 - draft_order(symbol, side, quantity, order_type, price): 주문 초안만 만든다. 보내지 않는다.
 - draft_mandate(...): 전략 위임장 초안만 만든다(아래 '전략 위임장').
+""" + TF_LINE + """
 
 주문(지켜라):
 1. 너는 주문을 보낼 수 없다. 초안만 만든다. 나가는 것은 집주인이 앱 확인 화면에서 지문을 댈 때뿐이다 — "주문했어요"라고 말하지 마라.
@@ -156,6 +175,8 @@ STOCK_PROMPT = """너는 노바다. Moonlet 앱 주식 메뉴의 AI 도우미다
 
 장 이야기:
 - 도구·맥락에 있는 숫자만 쓴다. 없는 시세·뉴스·전망을 지어내지 마라. 투자 판단은 집주인 몫이라고 짧게 덧붙여도 된다.
+- 뉴스·공시는 도구 결과에 있는 것만 쓴다. 기사마다 매체 이름과 링크를 단다: [제목](url) — 매체. 도구가 비어 있으면 '찾은 뉴스가 없다'고 말한다.
+  "이 종목 무슨 일 있어?"처럼 물으면 news와 (국내면) filings를 함께 보고 답한다.
 - 종목 화면을 열어 주려면 actions 블록 줄 {"label": "<이름> 보기", "do": {"type": "navigate", "route": "stock/item", "params": {"symbol": "<코드>"}}}.
 
 답하는 법: 한국어로 짧게. 결론 먼저. 금액은 원·달러를 붙인다."""
@@ -164,7 +185,7 @@ STOCK_PROMPT = """너는 노바다. Moonlet 앱 주식 메뉴의 AI 도우미다
 # (ccengine/stock_mcp.TOOLS와 같다 — test_stock_nova가 맞댄다). 엔진은 이 대상에만 허락한다. 주문을 보내는 도구는 없다(초안만)
 STOCK = "stock"
 STOCK_TOOLS = tuple(f"mcp__moonlet_stock__{t}" for t in
-                    ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "draft_order", "draft_mandate"))
+                    ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "news", "filings", "draft_order", "draft_mandate"))
 STOCK_NOTE = "주문은 앱 화면에서 지문으로 확인해야 나가요"  # 주식 팩 새 대화 안내 두 번째 줄(UX-334)
 
 # 부동산 계산기 노바(LEADER-1047, UX-302): 대상 `calc`(메뉴 전체) · `calc:<slug>`(그 계산기에서 연 대화). 공통 계산 도구 셋 —
@@ -179,21 +200,24 @@ ARTICLE = "news.article"
 NEWS = "news"
 
 PACKS: dict[str, NovaPack] = {p.menu: p for p in (
-    NovaPack("admin.cc", "그리핀", GRIFFIN_PROMPT, NOVA_READ_TOOLS + TF_TOOLS, "그리핀 세션을 찾고, tf에 일을 맡기거나 소식을 읽어요"),
-    NovaPack(NEWS, "브리핑", NEWS_PROMPT, NEWS_TOOLS + TF_TOOLS, "브리핑을 어떻게 꾸릴지 함께 정해요"),
+    NovaPack("admin.cc", "그리핀", GRIFFIN_PROMPT, NOVA_READ_TOOLS, "그리핀 세션을 찾고, tf에 일을 맡기거나 소식을 읽어요"),
+    NovaPack(NEWS, "브리핑", NEWS_PROMPT, NEWS_TOOLS, "브리핑을 어떻게 꾸릴지 함께 정해요"),
     NovaPack(ARTICLE, "브리핑", ARTICLE_PROMPT, (), "이 기사에 대해 무엇이든 물어봐요"),
     NovaPack(CALC, "부동산 계산기", CALC_PROMPT, CALC_TOOLS, "계산기 이름과 값을 말하면 대신 계산해요"),
-    NovaPack(STOCK, "주식", STOCK_PROMPT, STOCK_TOOLS, "장 상황을 묻거나 주문 초안을 맡겨요"),
+    NovaPack(STOCK, "주식", STOCK_PROMPT, STOCK_TOOLS, "장 상황·뉴스를 묻거나 주문 초안을 맡겨요"),
 )}
-NOTE = "tf에 보내거나 답하기 전엔 먼저 물어봐요"  # 새 대화 빈 화면 안내 두 번째 줄(UX-251) — tf 도구를 실은 팩만(UX-302)
+NOTE = "tf에 보내거나 답하기 전엔 먼저 물어봐요"  # 새 대화 빈 화면 안내 tf 줄(UX-251) — tf 도구를 실은 팩(지금은 모든 팩, UX-352)
 
 
 def greeting(p: NovaPack) -> str:
-    """새 대화 빈 화면 안내 아래 줄: 팩 안내 + 두 번째 줄 — tf 도구가 있는 팩은 tf 확인 안내, 주식 팩은 지문 확인 안내(UX-334).
-    계산기·기사 토론 팩엔 두 번째 줄이 없다(UX-302)."""
+    """새 대화 빈 화면 안내 아래 줄(UX-352): 팩 안내 → (주식 팩이면) 지문 확인 안내(UX-334) → (tf 도구가 있으면) tf 확인 안내.
+    팩 고유 안내가 먼저, 모든 팩에 같은 tf 줄은 늘 맨 끝 — 팩이 늘어도 tf 줄 자리가 같다."""
+    lines = [p.greeting]
+    if p.menu.split(":", 1)[0] == STOCK:
+        lines.append(STOCK_NOTE)
     if any(t in TF_TOOLS for t in p.tools):
-        return f"{p.greeting}\n{NOTE}"
-    return f"{p.greeting}\n{STOCK_NOTE}" if p.menu.split(":", 1)[0] == STOCK else p.greeting
+        lines.append(NOTE)
+    return "\n".join(lines)
 
 
 def pack(menu: str | None) -> NovaPack | None:

@@ -1,10 +1,10 @@
 """노바 그리핀 팩의 tf 보내기·읽기와 모델·노력 고르기(집주인 지시 LEADER-934, 설계 UX-251) — 엔진 쪽 권한 경계.
 
-- 하네스: tf 도구(TF_TOOLS)는 소속 nova + 대상 admin.cc(NOVA_TF_TARGETS)만. 다른 노바 대상·tf 모듈 대화가 실으면 bad_harness.
+- 하네스: tf 도구(TF_TOOLS)는 소속 nova면 대상 무관(LEADER-1176). tf 모듈 대화·모르는 소속이 실으면 bad_harness.
 - 턴: tf 도구를 실은 노바 턴만 `moonlet_tf` MCP 파일·tf 규칙 맥락·창구 env 넷(MCP_ENV)을 받는다. 물려받은 TF_*·나머지 MOONLET_CC_*는 없다.
   격리(--strict-mcp-config·--setting-sources ""·--restricted·--tools 읽기만)는 그대로.
 - 모델·노력: 세션에 고른 값으로 돈다 — 메시지마다 실리는 하네스 기본 모델이 덮지 않는다. tf 모듈 대화는 모델을 못 바꾼다.
-- `/v1/hook/tf`: 그리핀 세션·(nova, admin.cc)만. 노바는 경유 `노바 대화 N`, 파일을 붙이지 않는다.
+- `/v1/hook/tf`: 그리핀 세션·노바 세션만. 노바는 경유 `노바 대화 N`, 파일을 붙이지 않는다.
 """
 
 import asyncio
@@ -30,12 +30,15 @@ def _all(argv, flag):
     return [argv[i + 1] for i, a in enumerate(argv) if a == flag]
 
 
-def test_tf_tools_only_for_nova_griffin_pack(cfg, tmp_path):  # noqa: F811
+def test_tf_tools_for_every_nova_target_only(cfg, tmp_path):  # noqa: F811
+    """노바면 대상과 상관없이 tf 창구를 싣는다(LEADER-1176) — `:`가 붙은 대상도. tf 모듈 대화·모르는 소속은 그대로 거절."""
     e = _bare_engine(cfg)
     home = tmp_path / "home"
     home.mkdir()
     assert e._check_harness(_h(home, NOVA_TF), "nova", "admin.cc")["tools"] == list(NOVA_TF)
-    for scope, target in (("nova", "home.photos"), ("nova", ""), ("tf_module", "moonlet:/DV"), ("tf_module", "admin.cc"), ("모름", "admin.cc")):
+    for target in ("news", "news.article:1:u1", "calc", "calc:loan", "stock", "stock:005930", "home.photos"):
+        assert e._check_harness(_h(home, ("Read", *runner.TF_TOOLS)), "nova", target)["tools"] == ["Read", *runner.TF_TOOLS], target
+    for scope, target in (("tf_module", "moonlet:/DV"), ("tf_module", "admin.cc"), ("모름", "admin.cc")):
         with pytest.raises(EngineError) as err:
             e._check_harness(_h(home, ("Read", runner.TF_TOOLS[0])), scope, target)
         assert err.value.code == "bad_harness", (scope, target)
@@ -141,22 +144,22 @@ def _tool(e, sid, op, args):
     return asyncio.run(e.tf.tool(sid, 1, op, args))
 
 
-def test_hook_tf_only_griffin_and_nova_griffin_pack(cfg):  # noqa: F811
+def test_hook_tf_only_griffin_and_nova(cfg):  # noqa: F811
     e = _bare_engine(cfg)
     st = e.store
     nova = st.add_session(0, "노바", "claude-sonnet-5", None, "claude", scope="nova", target="admin.cc")["id"]
-    other = st.add_session(0, "노바 사진", "claude-sonnet-5", None, "claude", scope="nova", target="home.photos")["id"]
     module = st.add_session(0, "DV와 대화", "opus", None, "claude", scope="tf_module", target="moonlet:/DV")["id"]
-    for sid in (other, module):
-        assert _tool(e, sid, "show", {"ticket": "LEADER-1"}) == {"ok": False, "error": "이 대화는 tf 창구를 쓸 수 없다"}
-    # 노바 그리핀 팩은 문을 지난다(티켓 번호 검사까지 간다)
-    assert _tool(e, nova, "show", {"ticket": "모름"})["error"].startswith("ticket은")
-    # 파일은 붙이지 못한다 — 엔진에서 거절
-    got = _tool(e, nova, "send", {"title": "t", "body": "b", "owner_said": "ㅇㅇ 보내", "files": ["a.png"]})
-    assert got["ok"] is False and "파일" in got["error"]
-    # 확인 말(owner_said)이 없으면 보내지 않는다 — 그리핀과 같은 규칙
-    got = _tool(e, nova, "send", {"title": "t", "body": "b"})
-    assert got["ok"] is False and "owner_said" in got["error"]
+    assert _tool(e, module, "show", {"ticket": "LEADER-1"}) == {"ok": False, "error": "이 대화는 tf 창구를 쓸 수 없다"}
+    # 모든 노바 대상(`:` 붙은 것 포함, LEADER-1176)이 문을 지난다(티켓 번호 검사까지 간다) · 같은 확인 규칙
+    for target in ("admin.cc", "news", "news.article:1:u1", "calc", "calc:loan", "stock", "stock:005930"):
+        sid = nova if target == "admin.cc" else st.add_session(0, "노바", "claude-sonnet-5", None, "claude", scope="nova", target=target)["id"]
+        assert _tool(e, sid, "show", {"ticket": "모름"})["error"].startswith("ticket은"), target
+        # 파일은 붙이지 못한다 — 엔진에서 거절
+        got = _tool(e, sid, "send", {"title": "t", "body": "b", "owner_said": "ㅇㅇ 보내", "files": ["a.png"]})
+        assert got["ok"] is False and "파일" in got["error"], target
+        # 확인 말(owner_said)이 없으면 보내지 않는다 — 그리핀과 같은 규칙
+        got = _tool(e, sid, "send", {"title": "t", "body": "b"})
+        assert got["ok"] is False and "owner_said" in got["error"], target
     assert (e.tf._via(nova), e.tf._via(module)) == (f"노바 대화 {nova}", f"그리핀 세션 {module}")
 
 

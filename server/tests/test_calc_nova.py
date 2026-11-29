@@ -80,17 +80,18 @@ def test_nova_button_hidden_for_non_owner():
 # ---- 팩·대상·맥락 -------------------------------------------------------------
 
 
-def test_calc_pack_names_engine_tools_and_greeting_drops_tf_line(client):  # noqa: F811
+def test_calc_pack_names_engine_tools_and_greeting_ends_with_tf_line(client):  # noqa: F811
     p = nova_packs.pack("calc")
     assert (p.menu, p.label, p.greeting) == ("calc", "부동산 계산기", "계산기 이름과 값을 말하면 대신 계산해요")
-    assert p.tools == nova_packs.CALC_TOOLS == profile.CALC_TOOLS == calc_mcp.TOOLS  # 서버 글 = 엔진 도구 이름
+    assert p.own_tools == nova_packs.CALC_TOOLS == profile.CALC_TOOLS == calc_mcp.TOOLS  # 서버 글 = 엔진 도구 이름
+    assert p.tools == nova_packs.CALC_TOOLS + nova_packs.TF_TOOLS  # tf 창구는 모든 팩에(LEADER-1176)
     assert nova_packs.pack("calc:loan") is p
     for need in ("만원", "100000", "한 번에", "기본값으로 둔 것", "출처: [부동산계산기.com](https://eznm.me/realestate)",
-                 '"route": "calc/result"', '"route": "calc/form"', "check_ui", "지어내지"):
+                 '"route": "calc/result"', '"route": "calc/form"', "check_ui", "지어내지", "moonlet_tf", "owner_said"):
         assert need in nova_packs.CALC_PROMPT, need
-    # 새 대화 빈 화면 둘째 줄: tf 도구 없는 팩(계산기·기사 토론)은 tf 안내 줄이 없다. 그리핀·브리핑 홈은 그대로
-    assert nova_packs.greeting(p) == p.greeting
-    assert nova_packs.greeting(nova_packs.pack("news.article:1:u1")) == "이 기사에 대해 무엇이든 물어봐요"
+    # 새 대화 빈 화면: 모든 팩이 tf 도구를 실어 tf 안내 줄이 맨 끝에 붙는다(UX-352). 그리핀·브리핑 홈은 그대로
+    assert nova_packs.greeting(p) == f"{p.greeting}\n{nova_packs.NOTE}"
+    assert nova_packs.greeting(nova_packs.pack("news.article:1:u1")) == f"이 기사에 대해 무엇이든 물어봐요\n{nova_packs.NOTE}"
     assert nova_packs.greeting(nova_packs.pack("admin.cc")).endswith(f"\n{nova_packs.NOTE}")
     assert nova_packs.greeting(nova_packs.pack("news")).endswith(f"\n{nova_packs.NOTE}")
     owner = login(client, OWNER)
@@ -98,7 +99,7 @@ def test_calc_pack_names_engine_tools_and_greeting_drops_tf_line(client):  # noq
     for target in ("calc", "calc:acquisition"):
         d = client.get("/api/cc/new", params={"scope": "nova", "target": target}, headers=owner).json()
         assert (d["title"], d["subtitle"], d["glyph"]) == ("노바", "부동산 계산기", "nova")
-        assert d["greeting"]["note"] == "계산기 이름과 값을 말하면 대신 계산해요"
+        assert d["greeting"]["note"] == f"계산기 이름과 값을 말하면 대신 계산해요\n{nova_packs.NOTE}"
         assert d["start"] == {"scope": "nova", "target": target}
     for bad in ("calc:nope", "calc:loan:x", "calc:", "calcx"):
         r = client.get("/api/cc/new", params={"scope": "nova", "target": bad}, headers=owner)
@@ -115,9 +116,9 @@ def _harness(client, owner, e, target, cid):
 def test_calc_slug_context_has_last_values_and_result(client):  # noqa: F811
     owner = login(client, OWNER)
     e = engine(client)
-    # 메뉴 전체 대화: 맥락 없이 팩 프롬프트만, 도구는 계산 셋
+    # 메뉴 전체 대화: 맥락 없이 팩 프롬프트만, 도구는 계산 셋 + tf 창구(LEADER-1176)
     h = _harness(client, owner, e, "calc", "c1")
-    assert h["prompt"] == nova_packs.CALC_PROMPT and h["tools"] == list(nova_packs.CALC_TOOLS)
+    assert h["prompt"] == nova_packs.CALC_PROMPT and h["tools"] == list(nova_packs.CALC_TOOLS + nova_packs.TF_TOOLS)
     # 계산기에서 연 대화, 아직 넣은 값 없음: 지금 연 계산기만
     p = _harness(client, owner, e, "calc:acquisition", "c2")["prompt"]
     assert "## 지금 연 계산기\n- slug: acquisition · 이름: 취득세" in p
@@ -335,10 +336,12 @@ def test_engine_allows_calc_tools_only_for_calc_targets(cfg, tmp_path):  # noqa:
         with pytest.raises(EngineError) as err:
             e._check_harness(_h(home, profile.CALC_TOOLS[:1]), scope, target)
         assert err.value.code == "bad_harness", (scope, target)
-    # 계산기 대화도 셸·쓰기·tf 도구는 못 싣는다
-    for bad in ("Bash", "Write", *profile.TF_TOOLS[:1]):
+    # 계산기 대화도 셸·쓰기·주식 도구는 못 싣는다(tf 창구는 실린다 — LEADER-1176)
+    for bad in ("Bash", "Write", *profile.STOCK_TOOLS[:1]):
         with pytest.raises(EngineError):
             e._check_harness(_h(home, (*profile.CALC_TOOLS, bad)), "nova", "calc")
+    assert e._check_harness(_h(home, (*profile.CALC_TOOLS, *profile.TF_TOOLS)), "nova", "calc:loan")["tools"] == [*profile.CALC_TOOLS,
+                                                                                                             *profile.TF_TOOLS]
     # 계산 턴은 moonlet_calc 서버와 창구 env를 받는다
     p = profile.of("nova").with_harness(e._check_harness(_h(home, profile.CALC_TOOLS), "nova", "calc:loan"), {})
     assert p.servers() == ("moonlet_calc", "moonlet_ui") and p.env == profile.MCP_ENV

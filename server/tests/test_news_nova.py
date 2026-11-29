@@ -27,7 +27,9 @@ def test_two_packs_found_by_target_head():
     assert (news.menu, news.label, news.tools, news.greeting) == (
         "news", "브리핑", nova_packs.NEWS_TOOLS + nova_packs.TF_TOOLS, "브리핑을 어떻게 꾸릴지 함께 정해요")
     assert "update_config" in news.prompt and "초안" in news.prompt and "owner_said" in news.prompt
-    assert nova_packs.pack("news.article:1:u1").tools == ()  # 기사 토론은 그대로 도구 없음
+    art = nova_packs.pack("news.article:1:u1")  # 기사 토론은 tf 창구만(LEADER-1176) — 기사 찾기·구성 쓰기는 없다
+    assert art.own_tools == () and art.tools == nova_packs.TF_TOOLS
+    assert "- 도구는 없다" not in art.prompt and "moonlet_tf" in art.prompt and "owner_said" in art.prompt
     assert nova_packs.pack("news.article:12:u3").menu == nova_packs.ARTICLE  # `:` 앞부분으로 — news 팩과 섞이지 않는다
     assert nova_packs.pack("news.articles") is None and nova_packs.pack("newsx") is None
     griffin = nova_packs.pack("admin.cc")  # 그리핀 팩 그대로
@@ -92,7 +94,7 @@ def test_article_context_has_other_articles_capped(env):
         s.commit()
     h = _harness(client, owner, e, nova_packs.article_target(world, uid), "a1")
     prompt = h["prompt"]
-    assert h["tools"] == [] and "브리핑 메뉴" in prompt and ISSUES[0][1] in prompt
+    assert h["tools"] == list(nova_packs.TF_TOOLS) and "브리핑 메뉴" in prompt and ISSUES[0][1] in prompt
     head, others = prompt.split("## 같은 소식의 다른 기사")
     assert "[bbc_biz 본문]" in head and "[bbc_biz 본문]" not in others  # 대표 기사는 위에, 다른 기사에서 빠진다
     assert others.count("\n### ") == feed.OTHER_MAX
